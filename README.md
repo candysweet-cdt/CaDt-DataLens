@@ -21,7 +21,7 @@
 
 ### 2. 数据查看与开发
 
-覆盖 JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI、Markdown、几十种代码、图片音视频与二进制；同一文件可在树视图、代码视图（Ace，语法高亮 / 折叠 / 括号匹配）、纯文本、结构大纲、预览、百万行级虚拟滚动表格、SQL 查询间自由切换；代码补全、代码截图、多窗口多标签、Git 图谱、写作 / 阅读模式，全面对齐 JetBrains 使用体验；插件可扩展新格式与主题。
+覆盖 JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI、Markdown、几十种代码、图片音视频与二进制；同一文件可在树视图、代码视图（Ace，语法高亮 / 折叠 / 括号匹配）、纯文本、结构大纲、预览、百万行级虚拟滚动表格、SQL 查询间自由切换；代码补全、代码截图、多窗口多标签、Git 图谱、写作 / 阅读模式，全面对齐 JetBrains 使用体验；插件可扩展新格式与主题。开发工具就地完成：数据工具箱（时间戳 / Base64 / URL / Hex / Unicode / JWT / Cron / JSON↔YAML）、接口调试页（收藏集 / 环境变量 / cURL 导入 / 响应对比）、正则测试器（Worker 隔离防回溯卡死）、批量转换队列、CSV/TSV 列级脱敏导出、文件哈希（MD5 / SHA 系）、JSON 光标路径复制与光标导航历史（Alt+← / Alt+→）、图片信息与取色器。
 
 完整细节见 [数据查看与开发](docs/features/data-viewing.md)。
 
@@ -61,6 +61,8 @@
 | 设置 | `Ctrl+,` |
 | 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` |
 | 格式化 | `Ctrl+Alt+L` |
+| 导航返回 / 前进（跳转历史） | `Alt+←` / `Alt+→`（JetBrains 风格 `Ctrl+Alt+±`） |
+| 复制光标处 JSON 路径 | `Alt+Shift+P` |
 | 文件侧边栏 | `Ctrl+B` |
 | 结构视图 | `Alt+7` |
 | AI 会话侧边栏 | `Alt+8` |
