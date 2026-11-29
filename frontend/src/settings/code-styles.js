@@ -1,3 +1,4 @@
+// @ts-check
 // code-styles.js：代码主题设置的兼容出口；声明真源在 core/themes.json。
 // 运行时的菜单、校验与插件扩展统一读取 core/theme-registry.js。
 import {
@@ -16,14 +17,17 @@ export {
 
 export const CODE_STYLES = BUILTIN_CODE_THEMES;
 
+/** @param {string} id @param {any[]} [styles] @returns {boolean} */
 export function isValidCodeStyleId(id, styles = CODE_STYLES) {
     return validCodeStyleId(id, styles);
 }
 
+/** @param {string} themeId @param {string} codeStyle @param {any[]} [styles] @param {any[]} [themes] */
 export function effectiveCodeStyleId(themeId, codeStyle, styles = CODE_STYLES, themes = BUILTIN_UI_THEMES) {
     return resolveCodeStyleId(themeId, codeStyle, styles, themes);
 }
 
+/** @param {string} themeId @param {string} codeStyle @param {any[]} [styles] @param {any[]} [themes] */
 export function currentCodeStyleName(themeId, codeStyle, styles = CODE_STYLES, themes = BUILTIN_UI_THEMES) {
     return codeStyleName(themeId, codeStyle, styles, themes);
 }
