@@ -266,6 +266,28 @@ test('描述里反引号标注的参数名必须已声明', () => {
     assert.deepEqual(problems, []);
 });
 
+// get_memo 的图片自动注入是「app_control 动作 → 宿主 → AI 面板」三段接线，
+// 漏一段模型就看不到便签贴图：这里静态钉住三段（任何一段改名/删除都会红）。
+test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队', () => {
+    const memoModel = read('bridge/memo-model.js');
+    const memoView = read('bridge/bridge-memo-view.js');
+    const main = read('main.js');
+    const ctxSrc = read('shell/app-action-context.js');
+    assert.ok(/export function formatMemoForAIStructured/.test(memoModel),
+        'memo-model 应导出结构化 {text, images} 格式化函数');
+    // 收紧：images 与 missingImages 两者都必须在回传里，删任一字段都会红（降级提示不静默丢）。
+    assert.ok(/return \{text: out\.text, images, missingImages\}/.test(memoView),
+        'memoApi.list 应把 {text, images, missingImages} 原样回传');
+    // 透传结构下沉到域模块 memoListResultOf（组合根超线治理），images/missingImages 在此钉死。
+    assert.ok(/function memoListResultOf\(scope, listed\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(ctxSrc),
+        '域模块 memoListResultOf 应透传 images 与 missingImages 给 AI 面板');
+    assert.ok(/memoListResultOf\(/.test(main), 'main.js 的 get_memo 分支应经域模块整形回传');
+    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage\(ctx\.session/.test(panelSrc),
+        'ai-panel 的 app_control 分支应把 get_memo 图片走 queueSessionImage 入队（轮末 flush）');
+    assert.ok(/贴图 .* 图片过大或无法读取，请 read_image 指定某张/.test(panelSrc),
+        '超限图片要有文本提示，不得静默丢弃');
+});
+
 test('执行分支不得读取未声明的参数', () => {
     const problems = [];
     for (const part of executeBody.split(/\n {12}case '/).slice(1)) {

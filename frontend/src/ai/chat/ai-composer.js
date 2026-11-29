@@ -31,7 +31,8 @@ function attachmentChipPrefix(item) {
 
 // 附件 chip 渲染的唯一实现：输入区附件条与消息原地编辑区共用，避免两套视觉漂移。
 // handlers：onRemove(item) 传了才给 × 按钮（历史附件只读时只画 chip）；onImageClick(item) 传了才可点开大图；
-// onQuoteClick(item) 传了才让引用卡片可点开全文（未传时只展示摘要，不绑定点击）。
+// onQuoteClick(item) 传了才让引用卡片可点开全文（未传时只展示摘要，不绑定点击）；
+// onFileClick(item) 传了才让文件 chip 可点开只读预览（粘贴文本附件 / 落盘文本附件）。
 export function renderAttachmentChips(container, items, handlers) {
     if (!container) return;
     const opts = handlers || {};
@@ -96,6 +97,19 @@ export function renderAttachmentChips(container, items, handlers) {
             label.className = 'ai-chip-label';
             label.textContent = attachmentChipPrefix(item) + (item.label || '');
             chip.appendChild(label);
+            if (opts.onFileClick) {
+                // 只让「文本类」附件可点开预览；skill / selection / reference 的 content 是
+                // 发给模型的说明片段，不是完整文件，点开会造成误解。
+                const previewable = item.kind === 'file' || (item.previewKind === 'text' && item.content);
+                if (previewable) {
+                    label.classList.add('clickable');
+                    label.addEventListener('click', (event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        opts.onFileClick(item);
+                    });
+                }
+            }
         }
         if (opts.onRemove) {
             const remove = document.createElement('button');
@@ -136,6 +150,8 @@ export function createAIComposer(ctx) {
     const settings = ctx.settings;
     // 工作区根：超长粘贴落盘时用（未注入时落盘路径不可用，退化为截断附件）。
     const getScopeRoot = typeof ctx.getScopeRoot === 'function' ? ctx.getScopeRoot : () => '';
+    // 附件只读预览：面板注入，输入区 chip 与已发送卡片共用同一实现（ai-panel.js 的 openAttachmentDoc）。
+    const openAttachmentDoc = typeof ctx.openAttachmentDoc === 'function' ? ctx.openAttachmentDoc : null;
     const showContextMenu = ctx.showContextMenu;
     const showImagePreview = ctx.showImagePreview;
     const showNote = ctx.showNote;
@@ -290,7 +306,9 @@ export function createAIComposer(ctx) {
         if (!value) return false;
         const label = (opts && opts.label) || '粘贴文本.txt';
         if (value.length <= PASTE_ATTACH_MAX_CHARS) {
-            return sameComposerSession(sessionId) && addAttachment({kind: 'file', label, content: value});
+            return sameComposerSession(sessionId) && addAttachment({
+                kind: 'file', label, content: value, source: 'paste', previewKind: 'text',
+            });
         }
         const path = await writePasteTempFile(value);
         if (!sameComposerSession(sessionId)) return false;
@@ -301,10 +319,14 @@ export function createAIComposer(ctx) {
                 label: name,
                 path,
                 content: pasteFileAttachmentText(path, value.length, countPasteLines(value)),
+                source: 'paste',
+                previewKind: 'text',
+                // 真实正文在 path 指向的文件里，content 只是给模型的说明文本；
+                // openAttachmentDoc 见 source='paste' 且有 path 时按 path 读全文。
             });
         }
         // 没有工作区 / 写盘失败：只能截断（addAttachment 内部按 64KB 截），但要明说，不静默丢。
-        const ok = addAttachment({kind: 'file', label, content: value});
+        const ok = addAttachment({kind: 'file', label, content: value, source: 'paste', previewKind: 'text'});
         if (ok) flash('粘贴内容过长，已截断到 64KB 附加（未找到可落盘的工作区）', true);
         return ok;
     }
@@ -357,6 +379,8 @@ export function createAIComposer(ctx) {
                 const doc = quoteFullDoc(item);
                 openVirtualDoc(doc.name, doc.content, {readOnlyFixed: true, viewKind: 'document'});
             },
+            // 文件 chip 点击开只读预览：粘贴文本直接看 content，落盘附件按 path 读全文。
+            onFileClick: (item) => openAttachmentDoc && openAttachmentDoc(item),
         });
         updateContextCount();
         updateSendState();

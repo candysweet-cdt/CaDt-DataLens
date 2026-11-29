@@ -3,6 +3,9 @@
 //    （chips-pop kind=schedules）、renderSchedulePop 全就位，唯独差一行 addEventListener，
 //    用户点胶囊永远没反应（2026-11-20 实测，计时胶囊 ai-timer.js 有同款接线可对照）。
 // ② 弹层内容口径：renderSchedulePop 只列绑定当前会话的任务，与胶囊角标同一口径。
+// ③ 弹层按钮点不了：renderSchedulePop 内曾调 refreshSchedulesUI，成功后经
+//    onSchedulesChanged → renderChipsPop → renderSchedulePop 无限递归，按钮在点击前
+//    被反复销毁重建，mousedown/mouseup 落不到同一元素，click 永不触发（2026-11-28 实测）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -25,4 +28,20 @@ test('定时胶囊显隐与角标都是「绑定当前会话」口径', () => {
         'currentSessionTasks 必须按会话 id 过滤（胶囊是当前会话口径，不是应用级总数）');
     assert.ok(scheduleSrc.includes("chip.classList.toggle('hidden'"),
         '无任务时胶囊必须隐藏');
+});
+
+test('renderSchedulePop 必须是纯渲染，不得在内部调 refreshSchedulesUI（防递归重建打断点击）', () => {
+    const start = scheduleSrc.indexOf('function renderSchedulePop(host) {');
+    assert.ok(start > 0, '找不到 renderSchedulePop');
+    // 取函数体到下一个顶层函数定义为止
+    const end = scheduleSrc.indexOf('\n    function renderScheduleRow', start);
+    assert.ok(end > start, '找不到 renderSchedulePop 的结束位置');
+    const body = scheduleSrc.slice(start, end);
+    assert.ok(!body.includes('refreshSchedulesUI'),
+        'renderSchedulePop 内禁止调 refreshSchedulesUI：refresh → onSchedulesChanged → '
+        + 'renderChipsPop → renderSchedulePop 会无限递归，弹层按钮在点击前被反复销毁，'
+        + '导致「新建任务/全部管理」点不了。刷新应放在胶囊 click 处');
+    // 「打开即拉最新」的刷新必须挪到胶囊点击处（在 togglePop 之前）
+    assert.ok(/refreshSchedulesUI\(\);[\s\S]{0,80}ctx\.togglePop\(schedChip\)/.test(scheduleSrc),
+        '打开弹层前应在胶囊 click 处拉一次最新列表，再 togglePop');
 });

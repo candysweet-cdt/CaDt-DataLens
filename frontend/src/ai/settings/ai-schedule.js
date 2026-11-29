@@ -344,7 +344,14 @@ export function createAISchedule(ctx) {
     // 头部胶囊点击开关弹层（chip 是静态 DOM，工厂时接线一次；与计时胶囊 ai-timer.js 同款）
     const schedChip = chipEl();
     if (schedChip && typeof ctx.togglePop === 'function') {
-        schedChip.addEventListener('click', () => ctx.togglePop(schedChip));
+        schedChip.addEventListener('click', () => {
+            // 打开弹层前拉一次最新列表：数据回来后 onSchedulesChanged 会重绘弹层。
+            // 注意：renderSchedulePop 内绝不能再调 refreshSchedulesUI，否则
+            //   refresh → onSchedulesChanged → renderChipsPop → renderSchedulePop → refresh
+            // 会无限递归，弹层按钮在点击前被反复销毁重建，出现「新建任务/全部管理点不了」。
+            refreshSchedulesUI();
+            ctx.togglePop(schedChip);
+        });
     }
 
     // 弹层（胶囊点开）：只列绑定**当前会话**的启用任务（与胶囊口径一致）；
@@ -356,7 +363,8 @@ export function createAISchedule(ctx) {
         title.className = 'ai-chips-pop-title';
         title.textContent = '本会话的定时任务';
         host.appendChild(title);
-        refreshSchedulesUI();
+        // 纯渲染：只读 scheduleListCache，不发后端请求。刷新由胶囊点击处负责，
+        // 数据回来经 onSchedulesChanged → renderChipsPop 重绘，避免递归重建打断点击。
         const sorted = currentSessionTasks();
         for (const s of sorted) {
             const row = document.createElement('button');
@@ -418,8 +426,6 @@ export function createAISchedule(ctx) {
             else if (typeof ctx.openSettings === 'function') ctx.openSettings('schedules');
         });
         host.appendChild(manageBtn);
-        // 弹层打开即拉最新列表（缓存是上次刷新的快照）
-        refreshSchedulesUI();
     }
 
     // onChange：可选的「任务数据变化后」回调（自动化对话框传入以原位重建）；缺省只刷设置列表

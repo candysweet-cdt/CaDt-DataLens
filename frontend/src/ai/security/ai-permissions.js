@@ -341,11 +341,20 @@ export function judgeLocalClassifier(score, strictness) {
 
 // ---------- 新会话默认权限档 ----------
 
-// 新会话默认权限档（设置 → AI）：只接受现有权限档集合内的值，
-// 非法 / 缺省回退 'read'（只读访问，历史默认行为）。
+// 新会话默认权限档（设置 → AI）：只接受现有权限档集合内的值。
+// 缺省 / 非法回退 'edit'（每次询问）——与设置页说明和 docs/features/agent-host.md 对齐；
+// 临时会话 / 无工作区会话仍由 createSessionData 固定为 read。
 export function normalizeDefaultScope(raw) {
     const value = String(raw == null ? '' : raw).trim();
-    return AI_SCOPES.includes(value) ? value : 'read';
+    return AI_SCOPES.includes(value) ? value : 'edit';
+}
+
+// 读取旧配置里的默认权限档：旧版本没有 explicit 标记，缺省被写成了 read；
+// 没有标记的 read 按旧的隐式默认迁移为 edit。带 explicit=true 的 read 是用户真实选择，保留。
+export function resolveStoredDefaultScope(raw, explicit) {
+    const value = String(raw == null ? '' : raw).trim();
+    if (explicit !== true && value === 'read') return normalizeDefaultScope('');
+    return normalizeDefaultScope(value);
 }
 
 // ---------- 操作留痕的 actor 归属 ----------

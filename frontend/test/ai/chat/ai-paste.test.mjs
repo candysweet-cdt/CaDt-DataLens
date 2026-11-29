@@ -2,6 +2,7 @@
 // 摘要单行化（换行问题）、时间格式。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {
     LARGE_PASTE_CHAR_THRESHOLD, AI_PASTE_MODES, DEFAULT_AI_PASTE_MODE,
     normalizePasteMode, shouldFoldPaste, makePasteMarker, pasteMarkerRe, pasteMarkerOneRe,
@@ -11,6 +12,9 @@ import {
     PASTE_INLINE_MAX_CHARS, PASTE_ATTACH_MAX_CHARS, decidePasteAction,
     pasteFileAttachmentText, pasteOverflowPlaceholder,
 } from '../../../src/ai/chat/ai-paste.js';
+
+// 粘贴附件带预览标记：输入区 chip / 已发送卡片据此点开只读预览（源码接线护栏）。
+const composerSrc = readFileSync(new URL('../../../src/ai/chat/ai-composer.js', import.meta.url), 'utf8');
 
 // 便捷构造器：固定摘要与时间，便于断言标记格式。
 const mark = (id, summary = '摘要', time = '12:34') => makePasteMarker(id, summary, time);
@@ -209,6 +213,16 @@ test('decidePasteAction：阈值可注入（便于单测与将来调参）', () 
     assert.equal(decidePasteAction('x'.repeat(2000), {mode: 'attachment', inlineMax: 3000, attachMax: 2500}), 'attach');
     // 非法阈值回落默认值
     assert.equal(decidePasteAction('x'.repeat(2000), {mode: 'attachment', inlineMax: 0, attachMax: -1}), 'attach');
+});
+
+test('粘贴转附件带 source=previewKind 标记，供 chip / 卡片点开只读预览', () => {
+    // ≤64KB：content 直接是正文（随消息走）
+    assert.match(composerSrc, /kind: 'file', label, content: value, source: 'paste', previewKind: 'text'/);
+    // >64KB：落盘 + 路径引用，content 只是说明；预览须按 path 读全文
+    assert.match(composerSrc, /content: pasteFileAttachmentText\(path, value\.length, countPasteLines\(value\)\)/);
+    assert.match(composerSrc, /source: 'paste',\s*previewKind: 'text',/);
+    // 输入区 file chip 绑定点击预览
+    assert.match(composerSrc, /onFileClick: \(item\) => openAttachmentDoc && openAttachmentDoc\(item\)/);
 });
 
 test('落盘附件说明与超长占位：都写明字符数与路径', () => {

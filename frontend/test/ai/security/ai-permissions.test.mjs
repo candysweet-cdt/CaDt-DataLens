@@ -12,6 +12,7 @@ import {
     matchPermissionRule,
     normalizeDefaultScope,
     normalizePermissionRules,
+    resolveStoredDefaultScope,
     parseRuleLines,
     permissionAuditActor,
     resolveClassifierProfileId,
@@ -237,23 +238,32 @@ test('classifierModelOptionLabel：与模型菜单一致的「model · 配置名
     assert.equal(classifierModelOptionLabel({}), '');
 });
 
-test('normalizeDefaultScope：非法 / 缺省回退只读访问，合法档位原样保留', () => {
+test('normalizeDefaultScope：非法 / 缺省回退每次询问，合法档位原样保留', () => {
     const cases = [
         ['read', 'read'],
         ['edit', 'edit'],
         ['auto', 'auto'],
         ['full', 'full'],
         [' full ', 'full'],
-        ['', 'read'],
-        [null, 'read'],
-        [undefined, 'read'],
-        [42, 'read'],
-        ['chat', 'read'],
-        ['write', 'read'],
+        ['', 'edit'],
+        [null, 'edit'],
+        [undefined, 'edit'],
+        [42, 'edit'],
+        ['chat', 'edit'],
+        ['write', 'edit'],
     ];
     for (const [raw, want] of cases) {
         assert.equal(normalizeDefaultScope(raw), want, 'input=' + String(raw));
     }
+});
+
+test('resolveStoredDefaultScope：旧配置隐式 read 迁移为 edit，显式 read 保留', () => {
+    assert.equal(resolveStoredDefaultScope('read', false), 'edit');
+    assert.equal(resolveStoredDefaultScope('read', undefined), 'edit');
+    assert.equal(resolveStoredDefaultScope('read', true), 'read');
+    assert.equal(resolveStoredDefaultScope('auto', false), 'auto');
+    assert.equal(resolveStoredDefaultScope('full', true), 'full');
+    assert.equal(resolveStoredDefaultScope('', false), 'edit');
 });
 
 // ---------- read kind：工作区外读取的项目规则与决策 ----------

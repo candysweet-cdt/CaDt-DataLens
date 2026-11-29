@@ -7,7 +7,7 @@ import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, aiClamp, aiClampInt, aiNowId, aiTextOf,
 } from '../core/ai-constants.js';
 import {
-    normalizeDefaultScope,
+    resolveStoredDefaultScope,
 } from '../security/ai-permissions.js';
 import {
     normalizeGenModel,
@@ -71,6 +71,7 @@ export function createAISettingsIO(ctx, extras) {
             })),
             memoryMode: getConfig().memoryMode,
             defaultScope: getConfig().defaultScope,
+            defaultScopeExplicit: getConfig().defaultScopeExplicit === true,
             approvedPaths: getConfig().approvedPaths,
             approvedReadRoots: getConfig().approvedReadRoots,
             disabledSkills: getConfig().disabledSkills,
@@ -191,7 +192,11 @@ export function createAISettingsIO(ctx, extras) {
                 });
             }
             if (data.memoryMode === 'app' || data.memoryMode === 'workspace') getConfig().memoryMode = data.memoryMode;
-            getConfig().defaultScope = normalizeDefaultScope(data.defaultScope);
+            // 旧版导出没有 explicit 标记：其中的 read 仍按隐式默认迁移成每次询问；
+            // 新版导出带标记，则原样保留用户显式选过的只读档。
+            const importedScopeExplicit = data.defaultScopeExplicit === true;
+            getConfig().defaultScopeExplicit = importedScopeExplicit;
+            getConfig().defaultScope = resolveStoredDefaultScope(data.defaultScope, importedScopeExplicit);
             if (Number.isFinite(Number(data.autoCompactThreshold))) {
                 getConfig().autoCompactThreshold = aiClamp(Number(data.autoCompactThreshold), 0.5, 0.95);
             }

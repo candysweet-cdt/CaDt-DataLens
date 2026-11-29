@@ -357,11 +357,19 @@ export function resolveWithinRoot(root, rel) {
 // 从工具入参收集删除目标清单：paths 数组优先（多路径批量），否则回退单条 path；
 // 空数组视为未传。逐条 trim、拒空串与通配符（批量删除的影响面必须在卡上逐条可见，
 // glob 让模型先查出具体路径再显式传入）、钳上限（超过让模型分批发起）。
+// 入参形态兜底（2026-11-29 真机实测）：schema 写了 path 是 string，模型仍会把数组
+// 塞进 path、或把单条字符串塞进 paths——谁是数组用谁，别把它 String 化成垃圾路径
+// （那样 GetPathInfo 只会报「不存在」，模型查 glob 又明明都在，来回打转）。
 // 返回 {ok:true, rawList} 或 {ok:false, error}（错误点名问题条目，模型可自行修正）。
 export function collectDeleteTargets(input, limit) {
     const max = Number(limit) || 20;
-    const rawPaths = input && Array.isArray(input.paths) && input.paths.length ? input.paths : null;
-    const list = rawPaths || (input && input.path != null && input.path !== '' ? [input.path] : []);
+    const raw = input || {};
+    const arrayIn = Array.isArray(raw.paths) && raw.paths.length ? raw.paths
+        : (typeof raw.paths === 'string' && raw.paths.trim() ? [raw.paths]
+            : (Array.isArray(raw.path) && raw.path.length ? raw.path : null));
+    // 纯空格串不算「缺参」：进清单由逐条 trim 判成空路径，错误信息更可行动
+    const single = typeof raw.path === 'string' && raw.path !== '' ? raw.path : '';
+    const list = arrayIn || (single ? [single] : []);
     if (!list.length) {
         return {ok: false, error: 'delete_path 需要提供 path（单条）或 paths（数组，一次最多 ' + max + ' 条）'};
     }
@@ -371,20 +379,20 @@ export function collectDeleteTargets(input, limit) {
     const bad = [];
     const rawList = [];
     for (const item of list) {
-        const raw = String(item == null ? '' : item).trim();
-        if (!raw) {
+        const itemRaw = String(item == null ? '' : item).trim();
+        if (!itemRaw) {
             bad.push('（空路径）');
             continue;
         }
-        if (/[*?]/.test(raw)) {
-            bad.push(raw);
+        if (/[*?]/.test(itemRaw)) {
+            bad.push(itemRaw);
             continue;
         }
-        rawList.push(raw);
+        rawList.push(itemRaw);
     }
     if (bad.length) {
         return {ok: false, error: 'delete_path 不支持通配符或空路径（一次只能删明确列出的条目' +
-            (rawPaths ? '，paths 共 ' + list.length + ' 条' : '') + '）：' + bad.join('、') +
+            (arrayIn ? '，清单共 ' + list.length + ' 条' : '') + '）：' + bad.join('、') +
             '。要删一类文件请先用 glob 查出具体路径，再显式传入 paths。'};
     }
     return {ok: true, rawList};

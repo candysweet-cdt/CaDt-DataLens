@@ -891,6 +891,8 @@ export function createAISettingsDialog(ctx) {
             if (next === before) return;
             const apply = () => {
                 getConfig().defaultScope = next;
+                // 用户显式选过（含选回只读）后，后续升级不再把 read 当成旧默认迁移。
+                getConfig().defaultScopeExplicit = true;
                 opt.defaultScope.value = next;
                 if (typeof enhanceSelect === 'function') enhanceSelect(opt.defaultScope);
                 saveAIConfig();

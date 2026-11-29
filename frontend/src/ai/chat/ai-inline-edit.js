@@ -9,6 +9,10 @@ export const INLINE_EDIT_SNAPSHOT_KINDS = ['file', 'skill', 'reference', 'select
 export const INLINE_EDIT_MAX_ITEMS = 40;
 export const INLINE_EDIT_LABEL_MAX = 200;
 export const INLINE_EDIT_CONTENT_MAX = 64 << 10;
+// 附件来源 / 预览形态：粘贴长文本转的附件带 source='paste'，供气泡卡片与 chip 点击开预览。
+// 白名单防脏值：字段有界字符串，缺省不写入——旧消息没有这两个字段，读取归一后照常工作。
+export const INLINE_EDIT_SNAPSHOT_SOURCES = ['paste', 'file', 'selection', 'skill', 'reference'];
+export const INLINE_EDIT_META_MAX = 32;
 
 function textOf(value) {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
@@ -25,6 +29,12 @@ function normalizeItem(raw) {
         path: textOf(raw.path),
         content: textOf(raw.content).slice(0, INLINE_EDIT_CONTENT_MAX),
     };
+    // 新增的预览元数据：只收白名单里的有界字符串，脏值 / 旧消息一律不写入。
+    // 缺省字段不出现在归一结果里，旧消息（没有 source/previewKind）的往返仍稳定。
+    if (INLINE_EDIT_SNAPSHOT_SOURCES.includes(raw.source)) item.source = raw.source;
+    if (typeof raw.previewKind === 'string' && raw.previewKind) {
+        item.previewKind = raw.previewKind.slice(0, INLINE_EDIT_META_MAX);
+    }
     // 选区引用的行列范围：随消息落盘，编辑后重发时原样带回
     const range = raw.range && typeof raw.range === 'object' ? raw.range : null;
     if (range) {

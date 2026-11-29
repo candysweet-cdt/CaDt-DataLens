@@ -288,6 +288,19 @@ test('collectDeleteTargets: 单 path / paths 数组 / paths 优先 / 空数组�
     assert.deepEqual(collectDeleteTargets({path: 'x.txt', paths: []}, 20), {ok: true, rawList: ['x.txt']});
 });
 
+// 入参形态兜底（2026-11-29 真机实测）：schema 写了 path 是 string，模型仍会把数组
+// 塞进 path、或把单条字符串塞进 paths——宽容收下，绝不 String 化成垃圾路径
+test('collectDeleteTargets: 数组塞进 path / 字符串塞进 paths 都宽容收下', () => {
+    assert.deepEqual(
+        collectDeleteTargets({path: [' .cadt/tmp/a.log ', '.cadt/tmp/b.log']}, 20),
+        {ok: true, rawList: ['.cadt/tmp/a.log', '.cadt/tmp/b.log']},
+    );
+    assert.deepEqual(collectDeleteTargets({paths: 'x.txt'}, 20), {ok: true, rawList: ['x.txt']});
+    // 数组里混空串：逐条 trim 后空串仍按坏条目点名
+    const mixed = collectDeleteTargets({path: ['a.txt', '   ']}, 20);
+    assert.ok(mixed.error.includes('空'));
+});
+
 test('collectDeleteTargets: 缺参 / 通配符 / 空串 / 超上限，错误点名条目', () => {
     assert.ok(collectDeleteTargets({}, 20).error.includes('path'));
     assert.ok(collectDeleteTargets({path: ''}, 20).error.includes('path'));

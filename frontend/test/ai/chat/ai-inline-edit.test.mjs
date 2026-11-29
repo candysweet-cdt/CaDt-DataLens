@@ -49,6 +49,33 @@ test('normalizeMessageAttachments：label / content 截断，数量封顶', () =
     assert.equal(many.length, INLINE_EDIT_MAX_ITEMS);
 });
 
+test('normalizeMessageAttachments：粘贴附件的 source / previewKind 白名单归一，兼容旧消息', () => {
+    const [pasted] = normalizeMessageAttachments([{
+        kind: 'file', label: '粘贴文本.txt', path: '/w/.cadt/tmp/paste/paste-1.txt',
+        content: '（粘贴的文本已存盘…）', source: 'paste', previewKind: 'text',
+    }]);
+    assert.equal(pasted.source, 'paste');
+    assert.equal(pasted.previewKind, 'text');
+    // 旧消息没有这两个字段：读取归一后不凭空添加，往返仍稳定（legacyPacked 提示照旧）
+    const [legacy] = normalizeMessageAttachments([{kind: 'file', label: 'a.txt', content: 'x'}]);
+    assert.equal('source' in legacy, false);
+    assert.equal('previewKind' in legacy, false);
+    // 脏值不入快照；previewKind 超长截断
+    const [dirty] = normalizeMessageAttachments([{
+        kind: 'file', content: 'x', source: '<script>', previewKind: 'y'.repeat(100),
+    }]);
+    assert.equal('source' in dirty, false);
+    assert.ok(dirty.previewKind.length <= 32);
+});
+
+test('snapshotFromAttachments：粘贴标记随快照落盘，编辑区往返不丢', () => {
+    const source = [{kind: 'file', label: '粘贴文本.txt', content: 'hello', source: 'paste', previewKind: 'text'}];
+    const snap = snapshotFromAttachments(source);
+    assert.equal(snap[0].source, 'paste');
+    assert.equal(snap[0].previewKind, 'text');
+    assert.deepEqual(normalizeMessageAttachments(snap), snap);
+});
+
 test('normalizeMessageAttachments：选区行列范围随消息保留', () => {
     const [item] = normalizeMessageAttachments([{
         kind: 'selection',

@@ -110,7 +110,7 @@ test('跳过确认：Ctrl/Cmd+Enter 与 Ctrl/Cmd+点击直接保存，普通发�
 test('退出：整面重画与切会话都会释放编辑态', () => {
     const render = sliceFunction(panel, 'function renderMessages(keepScroll) {');
     assert.match(render, /if \(inlineEdit\) inlineEdit = null;/);
-    const pick = sliceFunction(panel, 'function switchSession(id) {');
+    const pick = sliceFunction(panel, 'function switchSession(id, origin) {');
     assert.match(pick, /inlineEdit\.sessionId !== id/);
 });
 
@@ -145,6 +145,7 @@ test('附件：chip 渲染单一来源，编辑区复用输入区的附件链', 
     assert.match(editor, /attachmentsFromDataTransfer\(data, \{currentImages\}\)/);
     const chips = sliceFunction(panel, 'function renderInlineAttachments(state) {');
     assert.match(chips, /renderAttachmentChips\(state\.attachEl/, 'chip 渲染走单一来源');
+    assert.match(chips, /onFileClick: \(item\) => openAttachmentDoc\(item\)/, '编辑区文本 chip 也走统一只读预览');
     const add = sliceFunction(panel, 'async function addInlineAttachments(state) {');
     assert.match(add, /pickAttachmentFiles\(\{currentImages\}\)/);
     assert.match(add, /if \(inlineEdit !== state\) return;/);
@@ -168,6 +169,10 @@ test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位�
     assert.match(cards, /createFileIcon\(name/, '用文件图标');
     assert.match(cards, /文本 ' \+ chars \+ ' 字符/, '按字符数显示，不冒充文件大小');
     assert.match(cards, /item\.kind === 'reference'/, '引用类只显示类型，不显示 0 B');
+    // 已发送附件卡片点击开只读预览：file / previewKind=text 才绑定，走统一 openAttachmentDoc
+    assert.match(cards, /item\.kind === 'file' \|\| item\.previewKind === 'text'/);
+    assert.match(cards, /card\.classList\.add\('clickable'\)/);
+    assert.match(cards, /openAttachmentDoc\(item\)/);
     // 用户渲染分支必须调用卡片 helper
     const render = sliceFunction(panel, 'function renderMessage(message, index, session, parent, options) {');
     assert.match(render, /appendUserAttachmentCards\(bubble, message\)/);
@@ -178,6 +183,27 @@ test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位�
     // CSS 有卡片样式
     const style = read('../../src/style.css');
     assert.match(style, /\.ai-user-attach-card \{/);
+});
+
+test('附件预览：openAttachmentDoc 统一处理 content / path，读取失败明确提示', () => {
+    const open = sliceBetween(panel, 'const openAttachmentDoc = async (item) => {', '};');
+    // 落盘粘贴附件必须按 path 读全文，不能拿说明文本当正文
+    assert.match(open, /item\.source === 'paste'/);
+    // 旧消息没有 source 字段，靠 .cadt/tmp/paste/ 路径特征识别（用户抱怨的「已发送附件」）
+    assert.match(open, /\.cadt\/tmp\/paste\//);
+    assert.match(open, /readTextFile\(item\.path, null\)/);
+    // 读取失败给明确提示，提到临时目录被清理，不静默失败
+    assert.match(open, /附件文件已不存在或无法读取/);
+    assert.match(open, /\.cadt\/tmp\/paste/);
+    // 预览一律只读虚拟文档：内容经 openVirtualDoc 传入（DOM 渲染走 textContent，不用 innerHTML）
+    assert.match(open, /openVirtualDoc\(name, content, \{readOnlyFixed: true, viewKind: 'document'\}\)/);
+    assert.match(open, /openVirtualDoc\(name, aiTextOf\(read && read\.text\), \{readOnlyFixed: true, viewKind: 'document'\}\)/);
+    assert.doesNotMatch(open, /innerHTML/, '预览绝不 innerHTML 注入附件内容');
+    // composer 输入区 chip 与已发送卡片共用同一实现
+    assert.match(composer, /onFileClick: \(item\) => openAttachmentDoc && openAttachmentDoc\(item\)/);
+    const chip = sliceFunction(composer, 'export function renderAttachmentChips(container, items, handlers) {');
+    assert.match(chip, /opts\.onFileClick/, 'file chip 可点开预览');
+    assert.match(chip, /item\.kind === 'file' \|\| \(item\.previewKind === 'text' && item\.content\)/);
 });
 
 test('编辑区还原：媒体来自 images/videos、引用来自 content 前缀、文本类来自快照', () => {
