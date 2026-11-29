@@ -5,7 +5,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {loadPlugins} from '../shell/plugins.js';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
-import {createBridgeCliConvert} from './bridge-cli-convert.js';
+import {createBridgeCliConvert} from './bridge-cli-convert.ts';
 import {createBridgeGit} from './bridge-git.js';
 import {createBridgeTerminalView} from './bridge-terminal-view.js';
 import {createBridgeAgentView} from './bridge-agent-view.js';
@@ -14,9 +14,9 @@ import {createBridgeSideChat} from './bridge-sidechat-view.js';
 import {createBridgeGroupMemberView} from './bridge-group-member-view.js';
 import {createBridgeMemoView} from './bridge-memo-view.js';
 import {createBridgeAppPageView} from './bridge-app-page-view.js';
-import {createBridgeDatabaseView} from './bridge-database-view.js';
+import {createBridgeDatabaseView} from './bridge-database-view.ts';
 import {createBridgeOrchestrationView} from './bridge-orchestration-view.js';
-import {createSandboxStartupCheck} from '../ai/security/ai-sandbox-startup-check.js';
+import {createSandboxStartupCheck} from '../ai/security/ai-sandbox-startup-check.ts';
 
 export function createBridgeUI(deps) {
 

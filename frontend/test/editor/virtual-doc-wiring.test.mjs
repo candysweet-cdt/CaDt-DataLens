@@ -31,7 +31,7 @@ const mainSrc = read('main.js');
 // appTabViewOf / APP_TAB_KIND_LABELS 已拆到 shell/app-action-context.js（超线治理第 3 批）
 const appActionSrc = read('shell/app-action-context.js');
 const bridgeSrc = readdirSync(join(srcRoot, 'bridge'))
-    .filter((name) => name.endsWith('.js'))
+    .filter((name) => name.endsWith('.js') || (name.endsWith('.ts') && !name.endsWith('.d.ts')))
     .map((name) => read('bridge/' + name))
     .join('\n');
 
@@ -106,7 +106,7 @@ test('虚拟标签页卸载走统一契约 doc.tabUnmount', () => {
     const owners = [
         'bridge-terminal-view.js', 'bridge-agent-view.js', 'bridge-team-view.js',
         'bridge-sidechat-view.js', 'bridge-group-member-view.js', 'bridge-memo-view.js',
-        'bridge-database-view.js',
+        'bridge-database-view.ts',
     ];
     const missing = owners.filter((file) => !/doc\.tabUnmount\s*=/.test(read('bridge/' + file)));
     assert.deepEqual(missing, [], '这些域没挂 doc.tabUnmount：关标签后订阅 / 监听 / DOM 会泄漏');
