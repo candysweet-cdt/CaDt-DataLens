@@ -13,7 +13,7 @@ import {
 } from './ai-permissions.js';
 import {describeSandboxGrant, sandboxHasResidue} from './ai-sandbox-grant.js';
 import {createSwitch} from '../../core/form-controls.js';
-import {parseJson} from '../../core/json-safe.js';
+import {parseJson} from '../../core/json-safe.ts';
 // 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权
 import * as pluginToolsMod from '../../shell/plugin-tools.js';
 
@@ -35,6 +35,7 @@ export function createAIPermissionSettings(ctx, extras) {
     const aiProjectRoot = ctx.aiProjectRoot;
     const aiWorkspaceKey = ctx.aiWorkspaceKey;
     const getConfig = ctx.getConfig;
+    const getSessions = typeof ctx.getSessions === 'function' ? ctx.getSessions : () => [];
     const localClassifier = ctx.localClassifier;
     const openSettings = ctx.openSettings;
     const getPluginCommandClassifiers = ctx.getPluginCommandClassifiers;
@@ -83,7 +84,9 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                 opt.approved.appendChild(row);
             }
         }
-        if (opt.approvedClear) opt.approvedClear.disabled = !(getConfig().approvedPaths || []).length;
+        // 会话级压缩授权也算「总是允许」：只有它、没有写路径时按钮仍要可用，否则用户无处撤销
+        const compactGrants = getSessions().filter((session) => session && session.compactAllowAlways === true).length;
+        if (opt.approvedClear) opt.approvedClear.disabled = !(getConfig().approvedPaths || []).length && !compactGrants;
     }
 
     // 插件 AI 工具授权：三层开关（全局总闸 / 插件级 / 工具级）。

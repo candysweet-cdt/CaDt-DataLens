@@ -9,7 +9,7 @@
 // 宁可漏填也不能填错（填错窗口会静默截断输出，比不填更糟）。
 
 import {CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, MODALITY_KEYS, OUTPUT_WINDOW_MAX, OUTPUT_WINDOW_MIN} from './ai-config-model.js';
-import {parseJson} from '../../core/json-safe.js';
+import {parseJson} from '../../core/json-safe.ts';
 
 // 远端单文件仓库的默认地址（Gitee raw，公开组织 cadt-datalens-data）；设置页可覆盖。
 export const CATALOG_URL_DEFAULT = 'https://gitee.com/cadt-datalens-data/model-catalog/raw/main/catalog.json';
@@ -27,6 +27,8 @@ export const CATALOG_STALE_MS = 7 * 24 * 3600 * 1000;
 // 把远端仓库（cadt-datalens-data/model-catalog）那份一起提交，否则两边会漂。
 //
 // 出处（2026-11-17 核对）：
+//   ZCode     https://zcode.z.ai 下发的 builtin 配置（revision 48，2026-11-29 同步）：
+//             补 36 个新模型 ID（服务端权威值优先），不覆盖已逐条核对的既有条目。
 //   OpenCode  https://opencode.ai/inference/v1/models（官方元数据端点，覆盖 Anthropic /
 //             OpenAI / Google / DeepSeek / GLM / Kimi / MiniMax / Qwen / Grok / Mistral /
 //             Muse / Nemotron / 混元 Hy / 小米 MiMo 及全部 -free 免费档；窗口、模态、
@@ -39,7 +41,7 @@ export const CATALOG_STALE_MS = 7 * 24 * 3600 * 1000;
 // ⚠️ -free 免费档窗口普遍低于付费正主（如 deepseek-v4.1-flash-free 是 200K/32K，付费版
 //    1M/384K），所以 -free 一律作为独立条目按实测值录入，**不做后缀剥离复用正主窗口**。
 export const BUILTIN_CATALOG = {
-    version: '2026.11.17',
+    version: '2026.11.28',
     source: '内置',
     models: [
         // ================= DeepSeek（端点：1M 上下文 / 384K 输出；V4.1 Flash 收图）=================
@@ -47,6 +49,7 @@ export const BUILTIN_CATALOG = {
         {id: 'deepseek-v4.1-flash', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true, image: true}, reasoningEffort: true},
         {id: 'deepseek-v4.1-flash-free', vendor: 'deepseek', contextWindow: 200000, outputWindow: 32000, modalities: {text: true, image: true}, reasoningEffort: true},
         {id: 'deepseek-v4-pro', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'deepseek-pro', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
         // 百炼/方舟上带日期后缀的同款（运维常用这个 ID）
         {id: 'deepseek-v4-pro-0813', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
 
@@ -115,11 +118,14 @@ export const BUILTIN_CATALOG = {
 
         // ================= 通义千问（端点：qwen3.8-max/3.6/3.5-plus 262K；3.8-flash 1M）=================
         // 思考开关是 enable_thinking，不是 reasoning_effort，所以推理强度这行对它们是隐藏的
-        {id: 'qwen4-max-preview', aliases: ['qwen4-max'], vendor: 'qwen', contextWindow: 1048576, outputWindow: 393216, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
+        {id: 'qwen4-max', aliases: ['qwen4-max-preview'], vendor: 'qwen', contextWindow: 1048576, outputWindow: 393216, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
+        {id: 'qwen4-flash', vendor: 'qwen', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3.8-flash', vendor: 'qwen', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
+        // qwen3.8-27b：阿里云百炼官方（help.aliyun.com/zh/model-studio/qwen3-8-27b，2026-11-05）——输出 131072、输入 Image/Text/Video；窗口按 256K（开源原生上下文）
+        {id: 'qwen3.8-27b', vendor: 'qwen', contextWindow: 262144, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3.8-max', vendor: 'qwen', contextWindow: 262144, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: false},
         {id: 'qwen3.7-plus', vendor: 'qwen', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
-        {id: 'qwen3.7-max', vendor: 'qwen', contextWindow: 1048576, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
+        {id: 'qwen3.7-max', vendor: 'qwen', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3.7-flash', vendor: 'qwen', contextWindow: 1048576, outputWindow: 65536, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3.6-plus', vendor: 'qwen', contextWindow: 262144, outputWindow: 65536, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3.6-flash', vendor: 'qwen', contextWindow: 1048576, outputWindow: 65536, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
@@ -127,18 +133,18 @@ export const BUILTIN_CATALOG = {
         {id: 'qwen3.5-flash', vendor: 'qwen', contextWindow: 1048576, outputWindow: 65536, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3-coder-flash', vendor: 'qwen', contextWindow: 1048576, modalities: {text: true}, reasoningEffort: false},
         // 滚动别名：始终指向当期版本，输出上限文档没给就不写
-        {id: 'qwen-plus', vendor: 'qwen', contextWindow: 1048576, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
-        {id: 'qwen-flash', vendor: 'qwen', contextWindow: 1048576, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
+        {id: 'qwen-plus', vendor: 'qwen', contextWindow: 1048576, outputWindow: 32768, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
+        {id: 'qwen-flash', vendor: 'qwen', contextWindow: 1048576, outputWindow: 32768, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         // qwen-max 还停在 32K，且不支持思考
         {id: 'qwen-max', vendor: 'qwen', contextWindow: 32768, modalities: {text: true}, reasoningEffort: false},
 
         // ================= 智谱 GLM（端点：5.2/5.3/5.3-flash 1M/128K；5/5.1 200K/128K）=================
-        {id: 'glm-5.3', aliases: ['glm-latest'], vendor: 'glm', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true}, reasoningEffort: true},
+        {id: 'glm-5.3', aliases: ['glm-latest', 'glm5.3'], vendor: 'glm', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true}, reasoningEffort: true},
         {id: 'glm-5.2', vendor: 'glm', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true}, reasoningEffort: true},
         {id: 'glm-5.1', vendor: 'glm', contextWindow: 204800, outputWindow: 131072, modalities: {text: true}, thinking: true},
         {id: 'glm-5', vendor: 'glm', contextWindow: 204800, outputWindow: 131072, modalities: {text: true}, thinking: true},
         // flash 版是原生多模态，收图 + 视频
-        {id: 'glm-5.3-flash', vendor: 'glm', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: true},
+        {id: 'glm-5.3-flash', aliases: ['glm5.3-flash'], vendor: 'glm', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: true},
         {id: 'glm-5.3-flash-free', vendor: 'glm', contextWindow: 200000, outputWindow: 32000, modalities: {text: true, image: true, video: true}, reasoningEffort: true},
 
         // ================= Kimi（端点：K3 1M/1M；K2.x 262K；全系收图 + 视频）=================
@@ -238,6 +244,56 @@ export const BUILTIN_CATALOG = {
         // 按用户要求收录以覆盖自部署场景，窗口留空走兜底。
         {id: 'mimo-v2.5', vendor: 'xiaomi', modalities: {text: true, image: true}},
         {id: 'mimo-v2.5-pro', vendor: 'xiaomi', modalities: {text: true, image: true}},
+
+        // ================= 以下 36 条来自 ZCode 智能配置（revision 48，2026-11-29 同步）=================
+        // 来源：zcode.z.ai 下发的 builtin 配置规则展开；厂商前缀变体用 aliases 归并。
+        // 服务端已解析的权威值优先（如 GLM-5-Turbo 输出取 131072）；内部/测试型号、已下线型号已排除。
+        // ---- 智谱 GLM ----
+        {id: 'GLM-4-Flash-250414', vendor: 'glm', contextWindow: 131072, outputWindow: 16384, modalities: {text: true}, reasoningEffort: true},
+        {id: 'GLM-4-FlashX-250414', vendor: 'glm', contextWindow: 131072, outputWindow: 16384, modalities: {text: true}, reasoningEffort: true},
+        {id: 'GLM-4.1V-Thinking-Flash', vendor: 'glm', contextWindow: 65536, outputWindow: 32768, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-4.1V-Thinking-FlashX', vendor: 'glm', contextWindow: 65536, outputWindow: 32768, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-4.6V', aliases: ['z-ai/glm-4.6v'], vendor: 'glm', contextWindow: 131072, outputWindow: 32768, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-4.6V-Flash', vendor: 'glm', contextWindow: 131072, outputWindow: 32768, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-4.6V-FlashX', vendor: 'glm', contextWindow: 131072, outputWindow: 32768, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-4.7-FlashX', vendor: 'glm', contextWindow: 200000, outputWindow: 131072, modalities: {text: true}, reasoningEffort: true},
+        {id: 'GLM-4V-Flash', vendor: 'glm', contextWindow: 16384, outputWindow: 1024, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-5-Turbo', aliases: ['z-ai/glm-5-turbo'], vendor: 'glm', contextWindow: 204800, outputWindow: 131072, modalities: {text: true}, reasoningEffort: true},
+        {id: 'GLM-5.1-Highspeed', vendor: 'glm', contextWindow: 200000, outputWindow: 64000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'glm-5.3-flashx', aliases: ['z-ai/glm-5.3-flashx'], vendor: 'glm', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-5.4', aliases: ['glm5.4'], vendor: 'glm', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'GLM-5V-Turbo', aliases: ['z-ai/glm-5v-turbo'], vendor: 'glm', contextWindow: 200000, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: true},
+        // ---- DeepSeek ----
+        {id: 'deepseek-v4-flash', aliases: ['deepseek-ai/DeepSeek-V4-Flash','deepseek/deepseek-v4-flash'], vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'deepseek-v4-flash-vision-exp', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
+        // ---- OpenAI ----
+        {id: 'gpt-5.6', aliases: ['openai/gpt-5.6'], vendor: 'openai', contextWindow: 1050000, outputWindow: 128000, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'gpt-6.1-terra', vendor: 'openai', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true}, reasoningEffort: true},
+        // ---- xAI Grok ----
+        {id: 'grok-4.3', aliases: ['x-ai/grok-4.3'], vendor: 'xai', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true, image: true}, reasoningEffort: true},
+        // ---- Kimi ----
+        {id: 'k3', vendor: 'kimi', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'k3-256k', vendor: 'kimi', contextWindow: 262144, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'k3.1-pro', vendor: 'kimi', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'k3.1-pro-highspeed', vendor: 'kimi', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'kimi-for-coding', vendor: 'kimi', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'kimi-for-coding-highspeed', vendor: 'kimi', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'kimi-k2.7-code-highspeed', vendor: 'kimi', contextWindow: 262144, outputWindow: 98304, modalities: {text: true, image: true}, reasoningEffort: true},
+        // ---- MiniMax ----
+        {id: 'MiniMax-M2.5-highspeed', vendor: 'minimax', contextWindow: 204800, outputWindow: 32000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'MiniMax-M2.7-highspeed', vendor: 'minimax', contextWindow: 204800, outputWindow: 32000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'MiniMax-M3.1-Flash-Preview', vendor: 'minimax', contextWindow: 1000000, outputWindow: 32000, modalities: {text: true, image: true}, reasoningEffort: true},
+        // ---- 通义千问 ----
+        {id: 'qwen/qwen3-vl-flash', vendor: 'qwen', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'qwen/qwen3.8-max-0902', vendor: 'qwen', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'qwen3-max', vendor: 'qwen', contextWindow: 262144, outputWindow: 65536, modalities: {text: true}, reasoningEffort: true},
+        {id: 'qwen3-vl-plus', aliases: ['qwen/qwen3-vl-plus'], vendor: 'qwen', contextWindow: 262144, outputWindow: 32768, modalities: {text: true, image: true}, reasoningEffort: true},
+        {id: 'qwen3.8-omni-flash', vendor: 'qwen', contextWindow: 65536, outputWindow: 16384, modalities: {text: true, image: true}, reasoningEffort: true},
+        // ---- 腾讯混元 ----
+        {id: 'hy3-free', vendor: 'hunyuan', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true}, reasoningEffort: true},
+        // ---- 其它 ----
+        {id: 'codegeex-4', contextWindow: 131072, outputWindow: 32768, modalities: {text: true}, reasoningEffort: true},
+
     ],
 };
 

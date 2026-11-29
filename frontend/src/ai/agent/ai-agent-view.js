@@ -4,7 +4,7 @@
 import {iconSvg} from '../../core/icons.js';
 import {createTextarea} from '../../core/form-controls.js';
 import {agentLevelText} from '../group/ai-team-model.js';
-import {createScrollGesture, nextStickState} from '../chat/ai-scroll-follow.js';
+import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.js';
 
 export function createAIAgentView(ctx, extras) {
     const el = ctx.el;
@@ -230,7 +230,34 @@ export function createAIAgentView(ctx, extras) {
         return true;
     }
 
+    // 思考链折叠卡（与主消息区 .ai-think 同款交互：点头部开合，正文限高内滚动）。
+    // 子代理详情此前完全丢弃 reasoning（agentMessageBlocks 旧实现），这里补上只读速览。
+    // 折叠态存在节点 class 上，块按 key 复用，300ms 刷新不会弹回。
+    function agentThinkBlock(block) {
+        const wrap = document.createElement('div');
+        wrap.className = 'ai-think ai-agv-think collapsed';
+        const head = document.createElement('button');
+        head.type = 'button';
+        head.className = 'ai-think-head';
+        const chev = document.createElement('span');
+        chev.className = 'ai-think-chev';
+        chev.innerHTML = iconSvg('chevron-down', 10);
+        const label = document.createElement('span');
+        label.className = 'ai-think-label';
+        label.textContent = '已深度思考';
+        head.append(chev, label);
+        head.addEventListener('click', () => {
+            const nowCollapsed = wrap.classList.toggle('collapsed');
+            if (!nowCollapsed) refollowAfterToolToggle(toolRowOwner.get(wrap));
+        });
+        const body = document.createElement('div');
+        body.className = 'ai-think-body';
+        wrap.append(head, body);
+        return wrap;
+    }
+
     function createAgentBlockNode(block) {
+        if (block.kind === 'think') return agentThinkBlock(block);
         if (block.kind === 'assistant') return agentBlock('ai-agv-msg', '', true);
         if (block.kind === 'user') return agentBlock('ai-agv-user', '', false);
         if (block.kind === 'tip') return agentBlock('ai-agv-live-tip', '', false);
@@ -269,6 +296,11 @@ export function createAIAgentView(ctx, extras) {
     function fillAgentBlockNode(node, block, streaming) {
         if (block.kind === 'tool') {
             fillAgentToolRow(node, block);
+            return;
+        }
+        if (block.kind === 'think') {
+            const body = node.querySelector('.ai-think-body');
+            if (body) body.innerHTML = renderMarkdown(block.text || '', {widgets: false});
             return;
         }
         if (block.kind === 'inbox') {
@@ -330,8 +362,8 @@ export function createAIAgentView(ctx, extras) {
             if (!node) {
                 node = createAgentBlockNode(block);
                 node.dataset.agvKey = block.key;
-                // 工具行记下所属 view：折叠点击据此找滚动状态（多挂载点互不串扰）
-                if (block.kind === 'tool') toolRowOwner.set(node, view);
+                // 工具行/思考卡记下所属 view：折叠点击据此找滚动状态（多挂载点互不串扰）
+                if (block.kind === 'tool' || block.kind === 'think') toolRowOwner.set(node, view);
                 view.blockNodes.set(block.key, node);
             }
             // 只在「最后一块且子代理仍在跑」时按生成中处理：可视化卡片先占位不建实例
@@ -360,7 +392,10 @@ export function createAIAgentView(ctx, extras) {
         // 同步「上一帧位置」：滚动监听用它区分用户上滚与布局变化（首帧 DOM 刚落地，
         // 以实际写回的 scrollTop 为准，避免把首帧吸附误判成用户滚动）
         view.scrollLastTop = body.scrollTop;
-        view.scrollGesture.reset();
+        // 只在首帧清手势窗口：首帧的程序吸附会被 scroll 监听看到，需要抹掉。
+        // 之后每帧都 reset 会清掉用户滚轮的宽限期（900ms > 300ms 渲染间隔），
+        // 流式期间用户的上滚被当成布局变化、下一帧又被拽回底部——滚动条「不听话」的根因之一。
+        if (!view.scrollReady) view.scrollGesture.reset();
         view.scrollReady = true;
     }
 
@@ -374,13 +409,25 @@ export function createAIAgentView(ctx, extras) {
             const top = body.scrollTop;
             const distance = body.scrollHeight - top - body.clientHeight;
             const shrunk = top < view.scrollLastTop - 0.5;
-            const byUser = view.scrollGesture.active();
+            let byUser = view.scrollGesture.active();
+            // 无手势事件时凭连续减小认出拖动；单发布局钳位先观望，别立刻补底把它顶回去
+            // （与主消息区 ai-panel 的滚动监听同口径，见 ai-scroll-follow.js）。
+            let observing = false;
+            if (!byUser && shrunk) {
+                byUser = view.shrinkBurst.push();
+                observing = !byUser;
+            } else {
+                view.shrinkBurst.reset();
+            }
             const next = nextStickState(
                 {stickBottom: view.stick.stickBottom, lastTop: view.scrollLastTop, byUser},
                 {top, distance},
             );
             view.stick.stickBottom = next.stickBottom;
-            view.scrollLastTop = top;
+            // 贴底态被挤离底部（重排 / 工具卡收起）→ 补一次底；正在观望的减小不补，
+            // 否则连续减小兜底永远攒不起来。这正是「新消息一来滚动条跑回顶部」的修复点。
+            if (next.refollow && !observing) body.scrollTop = body.scrollHeight;
+            view.scrollLastTop = body.scrollTop;
         };
         const onWheel = () => view.scrollGesture.note();
         const onTouchStart = () => view.scrollGesture.begin();
@@ -757,6 +804,8 @@ export function createAIAgentView(ctx, extras) {
             stick: {stickBottom: true},
             scrollLastTop: 0,
             scrollGesture: createScrollGesture(),
+            // 无 wheel/touch 事件时凭「连续多次 scrollTop 减小」认出真实拖动（同主消息区）
+            shrinkBurst: createShrinkBurst(),
             scrollBound: false,
             scrollCleanup: null,
         };

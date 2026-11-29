@@ -6,6 +6,7 @@
 // frontend/test/ai/ai-tool-wiring.test.mjs（目录 ↔ 档位下发 ↔ executeTool 分支 ↔ 工具卡元数据 ↔ 图标注册）。
 // appControlOn（设置 → AI → 权限 → AI 工具权限开关）与 mcpToolDefs（ai-mcp.js 缓存快照）经 ctx 注入。
 import {AI_WRITE_SCOPES} from '../core/ai-constants.js';
+import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.js';
 // 显式 shell 的取值清单与审批口径同源：shellScriptPolicy 就按这份清单判定哪些值意味着
 // 「命令是脚本、内容不可静态分析」。Go 侧（aiShellInvocation 的 normalizeAIShell）对齐同一组名字。
 import {SHELL_VALUES} from '../security/ai-command-rules.js';
@@ -27,7 +28,7 @@ export const AI_TOOL_DEFS = {
     },
     read_file: {
         name: 'read_file',
-        description: 'Read a text file, at most 64KB per call. offset/limit page by characters; startLine/endLine read by line (1-based, inclusive, output prefixed with line numbers — the numbers are for reference only, never include them in edit_file oldString); the two groups are mutually exclusive. Paths outside the workspace: a named path is read directly, otherwise the read-only and ask-every-time tiers ask (already-approved directories are not asked again) and auto/full reads directly; the app data directory is always refused.',
+        description: 'Read a text file, at most 64KB per call. offset/limit page by characters; startLine/endLine read by line (1-based, inclusive, output prefixed with line numbers — the numbers are for reference only, never include them in edit_file oldString); the two groups are mutually exclusive. Paths outside the workspace: a named path is read directly, otherwise the read-only and ask-every-time tiers ask (already-approved directories are not asked again) and auto/full reads directly. The app data directory (API keys / session data) is refused in the read-only tier and asks for approval in the edit/auto tiers; the full tier reads it directly.',
         parameters: {
             type: 'object',
             properties: {
@@ -60,7 +61,7 @@ export const AI_TOOL_DEFS = {
     },
     read_image: {
         name: 'read_image',
-        description: 'Read an image file and attach the picture to the conversation (you then see it directly). Supports png / jpg / webp / gif / bmp / svg; an image beyond 2048px on the long edge (or the pixel/size budget) is downsampled automatically, so no preprocessing is needed. It also accepts a public image URL (http/https direct link, passed as path): the fetch is attached the same way, but intranet addresses, links that need a login, and hotlink-protected links fail. Outside paths follow read_file authorization (the app data directory is always refused). Returns dimensions and byte size; the image itself arrives as a separate message after the tool result. Each image costs roughly 800–1600 tokens of context: use it only when you really need the picture (screenshot, chart, UI check, photo) and do not re-read the same image; text still uses read_file, not this tool. When the current chat model has no image input enabled, the call fails outright.',
+        description: 'Read an image file and attach the picture to the conversation (you then see it directly). Supports png / jpg / webp / gif / bmp / svg; an image beyond 2048px on the long edge (or the pixel/size budget) is downsampled automatically, so no preprocessing is needed. It also accepts a public image URL (http/https direct link, passed as path): the fetch is attached the same way, but intranet addresses, links that need a login, and hotlink-protected links fail. Outside paths follow read_file authorization (the app data directory is tier-gated: refused in read-only, asks in edit/auto, direct in full). Returns dimensions and byte size; the image itself arrives as a separate message after the tool result. Each image costs roughly 800–1600 tokens of context: use it only when you really need the picture (screenshot, chart, UI check, photo) and do not re-read the same image; text still uses read_file, not this tool. When the current chat model has no image input enabled, the call fails outright.',
         parameters: {
             type: 'object',
             properties: {
@@ -71,7 +72,7 @@ export const AI_TOOL_DEFS = {
     },
     read_video: {
         name: 'read_video',
-        description: 'Read a local mp4 video file and attach the video to the conversation (you then see it directly). Only mp4 (at most 16 MB); public URLs and other containers such as webm / mov are unsupported, and no frame extraction or compression is applied — ask the user to compress an oversized file. Outside paths follow read_file authorization (the app data directory is always refused). Returns the file name, format, and byte size; the video itself arrives as a separate message after the tool result. Each video costs roughly 4000 tokens of context: use it only when you really need to understand the content (demo recording, operation sequence, monitoring clip) and do not re-read the same video; pictures use read_image, text still uses read_file. When the current chat model has no video input enabled, the call fails outright.',
+        description: 'Read a local mp4 video file and attach the video to the conversation (you then see it directly). Only mp4 (at most 16 MB); public URLs and other containers such as webm / mov are unsupported, and no frame extraction or compression is applied — ask the user to compress an oversized file. Outside paths follow read_file authorization (the app data directory is tier-gated: refused in read-only, asks in edit/auto, direct in full). Returns the file name, format, and byte size; the video itself arrives as a separate message after the tool result. Each video costs roughly 4000 tokens of context: use it only when you really need to understand the content (demo recording, operation sequence, monitoring clip) and do not re-read the same video; pictures use read_image, text still uses read_file. When the current chat model has no video input enabled, the call fails outright.',
         parameters: {
             type: 'object',
             properties: {
@@ -456,7 +457,7 @@ export const AI_TOOL_DEFS = {
     },
     write_file: {
         name: 'write_file',
-        description: 'Create a new file or fully overwrite a text file in the workspace. Before overwriting an existing file you must read_file its current content: a file this session never read, or one modified externally since it was read, is refused (so other sessions\' changes are not lost). The write shows a diff first: the ask-every-time tier asks the user, auto-approve / full access apply directly. Paths outside the workspace go through the same approval card in every non-full tier (never auto-applied; remembering covers that single file); full access applies directly, and the app data directory is always refused. Needs a write tier. Put temporary files and intermediate artifacts (verification snippets, debug output, drafts to preview) under .cadt/tmp/ — storage cleanup reclaims that directory wholesale and auto-approve skips confirmation; do not scatter them in the .cadt/ root or other directories. Write results you want to keep to their real location.',
+        description: 'Create a new file or fully overwrite a text file in the workspace. Before overwriting an existing file you must read_file its current content: a file this session never read, or one modified externally since it was read, is refused (so other sessions\' changes are not lost). The write shows a diff first: the ask-every-time tier asks the user, auto-approve / full access apply directly. Paths outside the workspace go through the same approval card in every non-full tier (never auto-applied; remembering covers that single file); full access applies directly. The app data directory is refused in the read-only tier and asks for approval in the edit/auto tiers (full writes it directly). Needs a write tier. Put temporary files and intermediate artifacts (verification snippets, debug output, drafts to preview) under .cadt/tmp/ — storage cleanup reclaims that directory wholesale and auto-approve skips confirmation; do not scatter them in the .cadt/ root or other directories. Write results you want to keep to their real location.',
         parameters: {
             type: 'object',
             properties: {
@@ -468,7 +469,7 @@ export const AI_TOOL_DEFS = {
     },
     edit_file: {
         name: 'edit_file',
-        description: 'Replace oldString with newString in a workspace file. oldString must be copied verbatim (never include the line-number prefix from read_file) and must match exactly once by default; multiple matches raise an error, so pass replaceAll=true to replace every hit. The write shows a diff first: the ask-every-time tier asks, auto-approve / full access apply directly. Paths outside the workspace go through the same approval card in every non-full tier (never auto-applied; remembering covers that single file); full access applies directly, and the app data directory is always refused. Needs a write tier.',
+        description: 'Replace oldString with newString in a workspace file. oldString must be copied verbatim (never include the line-number prefix from read_file) and must match exactly once by default; multiple matches raise an error, so pass replaceAll=true to replace every hit. The write shows a diff first: the ask-every-time tier asks, auto-approve / full access apply directly. Paths outside the workspace go through the same approval card in every non-full tier (never auto-applied; remembering covers that single file); full access applies directly. The app data directory is refused in the read-only tier and asks for approval in the edit/auto tiers (full writes it directly). Needs a write tier.',
         parameters: {
             type: 'object',
             properties: {
@@ -482,7 +483,7 @@ export const AI_TOOL_DEFS = {
     },
     delete_path: {
         name: 'delete_path',
-        description: 'Delete one or more files or directories. Prefer this tool over shell deletion commands (rm / Remove-Item / del / find -delete): the approval card shows exactly what is deleted, and the operation is audited here while shell deletions leave no structured trace. By default entries move to the system recycle bin (recoverable on Windows); to skip the recycle bin set permanent=true — the card then shows an unrecoverable warning and every non-full tier asks, regardless of size or tier. Use permanent only for confirmed garbage such as oversized build artifacts that would bloat the recycle bin. To delete several entries in one call pass up to 20 explicit paths as an array in paths (the path parameter takes a single plain string) — the card lists every entry; patterns are refused, so find concrete paths with glob first. In the auto-approve tier, workspace deletions of up to 40 expanded entries and 256 MB total, with no risky paths (.git / .cadt / AGENTS.md-like) and no unsaved editor changes, apply directly; anything bigger, outside the workspace, risky, or permanent asks first. No remember option. The app data directory is always refused. Needs a write tier.',
+        description: 'Delete one or more files or directories. Prefer this tool over shell deletion commands (rm / Remove-Item / del / find -delete): the approval card shows exactly what is deleted, and the operation is audited here while shell deletions leave no structured trace. By default entries move to the system recycle bin (recoverable on Windows); to skip the recycle bin set permanent=true — the card then shows an unrecoverable warning and every non-full tier asks, regardless of size or tier. Use permanent only for confirmed garbage such as oversized build artifacts that would bloat the recycle bin. To delete several entries in one call pass up to 20 explicit paths as an array in paths (the path parameter takes a single plain string) — the card lists every entry; patterns are refused, so find concrete paths with glob first. In the auto-approve tier, workspace deletions of up to 40 expanded entries and 256 MB total, with no risky paths (.git / .cadt / AGENTS.md-like) and no unsaved editor changes, apply directly; anything bigger, outside the workspace, risky, or permanent asks first. No remember option. The app data directory is refused in the read-only tier and asks for approval in the edit/auto tiers (full deletes it directly). Needs a write tier.',
         parameters: {
             type: 'object',
             properties: {
@@ -724,7 +725,7 @@ export const AI_TOOL_DEFS = {
         parameters: {
             type: 'object',
             properties: {
-                timeoutSec: {type: 'number', description: 'Maximum wait in seconds, 5–1800, default 60; below 5 is treated as 5 (no unlimited option, to prevent a permanent hang)'},
+                timeoutSec: {type: 'number', description: 'Maximum wait in seconds, 5–1800, default 300; below 5 is treated as 5 (no unlimited option, to prevent a permanent hang)'},
             },
         },
     },
@@ -1584,10 +1585,25 @@ export function createAIToolDefs(ctx) {
                 allowed.add('edit_file');
                 allowed.add('delete_path'); // 删除仍要过编排 owns 闸（fail-closed），通常仅限 owns 内清理
             }
-            return list.filter((def) => def && allowed.has(def.name));
+            return filterByScopePolicy(list.filter((def) => def && allowed.has(def.name)), scope, planMode);
         }
         // read_video 已在上方编排裁剪前注入；这里直接返回完整工具表。
-        return list;
+        return filterByScopePolicy(list, scope, planMode);
+    }
+
+    // 档位能力表末端过滤（docs/unfinished-plans/permission-policy-table.md P3）：
+    // 表说 deny 的能力，对应工具不得下发。工具表是「可见性」，执行侧 deny-only 是「安全边界」，
+    // 两处同源——只改这里不阻止幻觉调用，只改那里则模型会看见注定被拒的工具。
+    // 例外：计划模式的 propose_patch 是 dry_run 预检（不生成 .patch、不写索引、不弹卡，
+    // 见 executeToolInner 的 dryRun 分支），不属于「写」能力，read 档也要给。
+    function filterByScopePolicy(list, scope, planMode) {
+        return list.filter((def) => {
+            if (!def || !def.name) return false;
+            if (planMode && def.name === 'propose_patch') return true;
+            const catalog = AI_TOOL_CATALOG[def.name];
+            const capability = capabilityOfTool(def.name, catalog ? catalog.group : '');
+            return resolveScopePolicy(capability, scope) !== 'deny';
+        });
     }
 
     // 工具目录：给模型一张「有哪些工具、各自干什么、什么时候用」的分类地图。

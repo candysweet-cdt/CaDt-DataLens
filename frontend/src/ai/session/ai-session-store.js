@@ -693,6 +693,13 @@ export function buildSessionMeta(session) {
         // browser_evaluate 审批卡「本会话允许相同脚本」的指纹集合（随会话持久化，跨重启保留）
         browserScriptAllow: Array.isArray(session && session.browserScriptAllow)
             ? session.browserScriptAllow.filter((h) => typeof h === 'string' && h).slice(0, 200) : [],
+        // browser_click/type/... 审批卡「本会话允许操作该站点」的 origin 集合（随会话持久化）
+        browserActAllowOrigins: Array.isArray(session && session.browserActAllowOrigins)
+            ? session.browserActAllowOrigins.filter((o) => typeof o === 'string' && o).slice(0, 50) : [],
+        // 会话级「AI 可压缩」开关与已登记的压缩意图（轮末消费后清空）
+        compactAllowAlways: !!(session && session.compactAllowAlways === true),
+        pendingCompact: (session && session.pendingCompact && typeof session.pendingCompact === 'object')
+            ? session.pendingCompact : null,
         // 已批准的工作区外读根（读审批卡「本会话记住」；跨重启保留授权）
         readRoots: Array.isArray(session && session.readRoots) ? session.readRoots : [],
         // 支线对话：指向母会话 id（普通会话为空）。sideOf 不嵌套——创建时已扁平化到一层。

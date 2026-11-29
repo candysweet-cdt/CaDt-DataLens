@@ -12,6 +12,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
 const main = read('../../src/main.js');
 const constants = read('../../src/ai/core/ai-constants.js');
+// ai_new_session 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
+const sessionActions = read('../../src/ai/session/ai-session-app-actions.js');
 
 function sliceFunction(source, marker, nextMarker = '\n        bridge') {
     const start = source.indexOf(marker);
@@ -102,13 +104,14 @@ test('createSessionData 接受 scope/model/group 覆盖，省略仍走继承', (
     assert.match(create, /group: normalizeSessionGroup\(groupOverride\),/);
 });
 
-test('main.js 透传全部新参数，note 带生效档位/模型/分组', () => {
-    const start = main.indexOf("case 'ai_new_session': {");
+test('ai_new_session bundle 透传全部新参数，note 带生效档位/模型/分组', () => {
+    const start = sessionActions.indexOf('ai_new_session: async (p, actx) => {');
     assert.notEqual(start, -1);
-    const body = main.slice(start, start + 1400);
+    const body = sessionActions.slice(start, start + 1400);
     assert.match(body, /const focus = p\.focus === true;/);
     assert.match(body, /scope: p\.scope, model: p\.model, group: p\.group,/);
-    assert.match(body, /callerSessionId,/);
+    // 调用者会话 id 经 actx 透传（runAppAction bundle 契约），语义与原 case 一致
+    assert.match(body, /callerSessionId: actx\.callerSessionId,/);
     assert.match(body, /focus \? '并已切到该会话' : '（后台运行，面板当前会话未变）'/);
     assert.match(body, /'权限：' \+ session\.scope/);
     assert.match(body, /'分组：' \+ session\.group/);

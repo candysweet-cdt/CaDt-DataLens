@@ -9,8 +9,10 @@
 //    模型派单 task（from:'agent'）都不算点名——注入能改文件内容与模型输出，改不了真用户消息。
 // ② 已批准读根——session.readRoots（审批卡「本会话记住」）/ config.approvedReadRoots
 //    （「总是」）/ 项目规则 Read(...)（「本项目」），目录树语义（批准目录即批准其子树）。
-// ③ 应用数据目录硬拒——含 ai-config.json（API 密钥）与会话数据，任何档位、点名也不放行：
-//    密钥一旦被读就进会话 JSONL 落盘，与 activity-log「不存密钥」同一哲学。
+// ③ 应用数据目录按档位分流（appDataAccessVerdict，2026-11-29 作者裁定）——含
+//    ai-config.json（API 密钥）与会话数据：full 放行（命令通道本就能读，硬拒无实际意义）；
+//    read 硬拒（只读档没有命令通道，硬拒是它唯一的安全防线）；edit/auto 弹审批卡交用户审核。
+//    产物子树与会话沙盒两个例外始终可读（AI 自己的落盘区，不含密钥与会话正文）。
 import {extractDrivePaths} from './ai-scope-redact.js';
 
 const READ_ROOTS_LIMIT = 200;
@@ -170,27 +172,62 @@ export function scanRootDenyReason(root, appDir) {
         '请把 path 缩小到不含它的子目录。';
 }
 
-// 读类工具的硬拒判定（顺序：路径在应用数据目录内 → 扫描起点包含应用数据目录）。
-// 必须在作用域解析的最终绝对路径上调用，且先于「在范围内直接放行」——full 档与
-// 工作区内路径同样适用；opts.scanRoot 表示 search_text / glob 的目录起点。
-/** @param {string} path @param {string} appDir @param {{scanRoot?: string} | null | undefined} [opts] @returns {string | null} */
+// 读类工具的应用数据目录敏感性判定（顺序：路径在目录内 → 扫描起点包含目录）。
+// 本函数只判「路径是否敏感」，不看档位；档位分流（full 放行 / read 硬拒 / edit·auto
+// 弹卡）由 appDataAccessVerdict 负责。必须在作用域解析的最终绝对路径上调用，且先于
+// 「在范围内直接放行」——full 档下 appdata 路径 inScope=true，漏了顺序就绕过分流。
+// opts.scanRoot 表示 search_text / glob 的目录起点。
+/** @param {string} path @param {string} appDir @param {{scanRoot?: boolean} | null | undefined} [opts] @returns {string | null} */
 export function hardReadDenyReason(path, appDir, opts) {
     const deny = sensitiveReadDenyReason(path, appDir);
     if (deny) return deny;
     return opts && opts.scanRoot ? scanRootDenyReason(path, appDir) : null;
 }
 
-// 写类工具的应用数据目录硬拒（2026-11-28 写工作区外放行时补的对称闸）。判定与例外
-// 同 sensitiveReadDenyReason：产物子树是「AI 自己落盘的工具结果」，会话沙盒是未绑定
-// 工作区会话的作用域根，两者照常可写；其余子树含 ai-config.json（API 密钥）与会话
-// 正文，任何档位（含 full）都不允许 AI 覆盖——读侧 full 档 2026-11-16 已同口径收紧。
-// 必须先于写审批卡执行：硬拒不该消耗一次人工审批。
+// 写类工具的应用数据目录敏感性判定（2026-11-28 写工作区外放行时补的对称闸）。判定与
+// 例外同 sensitiveReadDenyReason：产物子树是「AI 自己落盘的工具结果」，会话沙盒是未绑定
+// 工作区会话的作用域根，两者照常可写；其余子树含 ai-config.json（API 密钥）与会话正文。
+// 本函数只判「路径是否敏感」，不看档位；档位分流由 appDataAccessVerdict 负责。
 /** @param {string} path @param {string} appDir @returns {string | null} */
-export function hardWriteDenyReason(path, appDir) {
+export function sensitiveWriteDenyReason(path, appDir) {
     const dir = normalizeReadRoot(appDir);
     if (!dir || !readRootCovers(dir, path)) return null;
     if (isArtifactPath(path, appDir)) return null;
     if (isBackingPath(path, appDir)) return null;
     return '拒绝写入：该路径位于应用数据目录（含 API 密钥与会话数据），AI 不写入其中的文件；' +
         '如需保存请写到工作区内的路径。';
+}
+
+// 兼容别名：保留旧导出名，供尚未迁移的调用方 / 外部测试使用。
+export const hardWriteDenyReason = sensitiveWriteDenyReason;
+
+/**
+ * 应用数据目录访问的档位裁决（2026-11-29 作者裁定，取代「任何档位硬拒」）。
+ * 背景：full 档本就能用 run_command 直读任意文件，硬拒只是纸面约束；read 档没有
+ * 命令通道，硬拒是它唯一的安全防线；edit/auto 介于两者之间，交用户审批卡决定。
+ *
+ * @param {'read'|'edit'|'auto'|'full'} scope 当前权限档
+ * @param {string} path 目标绝对路径
+ * @param {string} appDir 应用数据根目录
+ * @param {'read'|'write'} kind 动作类别
+ * @param {{scanRoot?: boolean} | null | undefined} [opts] scanRoot=true 时额外挡「扫描起点包含 appDir」
+ * @returns {{verdict: 'pass'|'deny'|'ask', reason: string | null}}
+ *   pass=放行；deny=硬拒（不弹卡）；ask=弹审批卡（reason 作为卡片提示文案）
+ */
+export function appDataAccessVerdict(scope, path, appDir, kind, opts) {
+    const sensitive = kind === 'write'
+        ? sensitiveWriteDenyReason(path, appDir)
+        : hardReadDenyReason(path, appDir, opts);
+    if (!sensitive) return {verdict: 'pass', reason: null};
+    // full：命令通道本就能读，硬拒无实际意义，放行。
+    if (scope === 'full') return {verdict: 'pass', reason: null};
+    // read：只读档没有命令通道，硬拒是唯一防线，连审批卡都不给。
+    if (scope === 'read') return {verdict: 'deny', reason: sensitive};
+    // edit / auto：弹审批卡交用户审核。文案直接生成干净的征询语气，不靠替换拒绝文案——
+    // scanRoot 场景（起点包含 appDir）与「请用主界面打开」的尾巴在替换后会语义矛盾。
+    const isScan = !!(opts && opts.scanRoot);
+    const action = kind === 'write' ? '写入' : (isScan ? '扫描' : '读取');
+    const ask = '该路径' + (isScan ? '（扫描起点）' : '') + '位于应用数据目录（含 API 密钥与会话数据），' +
+        '是否允许 AI ' + action + '？请确认放行范围。';
+    return {verdict: 'ask', reason: ask};
 }

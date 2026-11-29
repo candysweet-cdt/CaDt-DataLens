@@ -278,9 +278,11 @@ test('finishStream / stopGeneration：自然结束降级排队，停止或抢占
     assert.match(finish, /if \(shouldFlush && current\.stopped && session\) \{/);
     assert.match(finish, /dismissedPlanApproval = planKey;/);
 
-    const stop = sliceFunction(panel, 'function stopGeneration(target, byUser) {');
+    const stop = sliceFunction(panel, 'function stopGeneration(target, byUser, options) {');
     assert.match(stop, /queueMod\.clearSteer\(sessionId\)/);
     assert.ok(stop.indexOf('queueMod.clearSteer') < stop.indexOf('stopSubAgentsOf'));
+    // 「仅停止主会话」：options 透传给 stopSubAgentsOf，缺省时行为不变
+    assert.match(stop, /stopSubAgentsOf\(sessionId, options\)/);
 });
 
 test('输入区提示：按键说明只在 placeholder / tooltip，hint 不重复', () => {

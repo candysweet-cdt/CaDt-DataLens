@@ -52,8 +52,11 @@ export function createAIBackingWorkspace(deps) {
                     return root;
                 })
                 .catch((e) => {
-                    // 沙盒取不到就当无根：这一轮照旧能跑（只读 + 绝对路径），不打断对话
-                    console.debug('[会话沙盒] AIBackingWorkspace 失败（稍后重试）：' + ((e && (e.message || e)) || e));
+                    // 沙盒取不到就当无根：这一轮照旧能跑（只读 + 绝对路径），不打断对话。
+                    // 走 warn（stderr）而不是 debug（stdout）：node:test 的子进程把结果帧写在 stdout，
+                    // 纯文本混进去会让父进程按帧头错位解析，整批测试报
+                    // `Unable to deserialize cloned data`（上游 bug，纯文本走 stderr 才安全）。
+                    console.warn('[会话沙盒] AIBackingWorkspace 失败（稍后重试）：' + ((e && (e.message || e)) || e));
                     retryAt.set(id, Date.now() + RETRY_MS);
                     return '';
                 })

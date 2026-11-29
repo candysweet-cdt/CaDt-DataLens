@@ -1,0 +1,69 @@
+// 停止按钮「仅停止主会话」悬浮选项的接线护栏。
+// DOM / 弹层栈依赖 WebView2，node 里无法派发真实鼠标事件，按项目惯例用源码断言钉住：
+// ① 触发条件（有在飞流 + 有 running background 子代理）；② 停主会话时透传 keepBackground；
+// ③ 弹层经 overlay-stack 注册、定位走 placePopover；④ 默认点击行为零变化。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const mod = read('../../src/ai/chat/ai-stop-options.js');
+const panel = read('../../src/ai/ai-panel.js');
+const subagents = read('../../src/ai/agent/ai-subagents.js');
+
+test('ai-stop-options.js：触发条件同时要求有在飞流 + running background 子代理', () => {
+    const fn = mod.match(/function tryOpen\(\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'tryOpen 应存在');
+    assert.match(fn[0], /runningBackgroundCountOf\(currentSessionId\(\)\)/, '按当前会话查后台子代理数');
+    assert.match(fn[0], /count > 0 && hasLiveStream\(\)/, '两个条件同时成立才弹');
+    assert.match(fn[0], /if \(handle\) return;/, '已打开时不重复 open');
+});
+
+test('ai-stop-options.js：按钮点击只停主会话，透传 keepBackground:true', () => {
+    assert.match(mod, /btn\.textContent = '仅停止主会话'/, '实体按钮文案');
+    const click = mod.match(/btn\.addEventListener\('click', \(\) => \{[\s\S]*?\n    \}\);/);
+    assert.ok(click, '按钮 click 监听应存在');
+    assert.match(click[0], /stopGeneration\(undefined, true, \{keepBackground: true\}\)/,
+        'byUser=true 保持 stop 生命周期语义，keepBackground 保留后台子代理');
+});
+
+test('ai-stop-options.js：弹层注册进 overlay-stack，定位走 placePopover，关闭收口 dispose', () => {
+    assert.match(mod, /import \{overlayStack\} from '\.\.\/\.\.\/core\/overlay-stack\.js';/);
+    assert.match(mod, /import \{placePopover\} from '\.\.\/\.\.\/core\/popover-position\.js';/);
+    assert.match(mod, /overlayStack\.open\(\{/, '必须经全局弹层栈注册');
+    assert.match(mod, /kind: 'popover'/, 'popover 档位');
+    assert.match(mod, /closeOnOutsideClick: true/, '外点关闭走栈');
+    assert.match(mod, /anchors: \[stopBtn\]/, '停止按钮作为锚点，点它不算外点');
+    assert.match(mod, /placePopover\(popover, stopBtn\)/, '定位走唯一来源');
+    assert.match(mod, /h\.dispose\(\)/, '关闭收敛到 handle.dispose');
+    assert.doesNotMatch(mod, /document\.addEventListener\('keydown'/, '不另挂 Esc 监听（栈统一分发）');
+    assert.doesNotMatch(mod, /z-index/, '不手写弹层 z-index（档位由栈分配）');
+});
+
+test('ai-stop-options.js：悬浮期间摘掉 data-tip，关闭后恢复（避免双气泡）', () => {
+    assert.match(mod, /stopBtn\.removeAttribute\('data-tip'\)/, '打开时摘掉原生 tooltip');
+    assert.match(mod, /stopBtn\.setAttribute\('data-tip', savedTip\)/, '关闭后恢复');
+});
+
+test('ai-panel.js：停止按钮默认点击行为零变化 + 创建悬浮选项（依赖走 getter）', () => {
+    assert.match(panel, /el\.stop\.addEventListener\('click', \(\) => stopGeneration\(undefined, true\)\)/,
+        '默认点击仍是 stopGeneration(undefined, true)，不传第三参');
+    assert.match(panel, /createStopOptions\(\{/, '创建悬浮选项');
+    assert.match(panel, /runningBackgroundCountOf: \(id\) => subagentsMod\.runningBackgroundCountOf\(id\)/,
+        '后台子代理数经 subagentsMod 惰性转发');
+    assert.match(panel, /hasLiveStream: \(\) =>/, '在飞流判定走 getter');
+});
+
+test('ai-panel.js：stopGeneration 透传 options 给 stopSubAgentsOf，缺省行为不变', () => {
+    const fn = panel.match(/function stopGeneration\(target, byUser, options\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'stopGeneration 应接受第三参 options');
+    assert.match(fn[0], /stopSubAgentsOf\(sessionId, options\)/, 'options 透传给子代理域');
+});
+
+test('ai-subagents.js：stopSubAgentsOf 支持 keepBackground，runningBackgroundCountOf 已导出', () => {
+    const fn = subagents.match(/function stopSubAgentsOf\(sessionId, options\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'stopSubAgentsOf 应支持 options');
+    assert.match(fn[0], /shouldStopSubOnSessionStop\(sub, sessionId, keepBackground\)/, '判定走纯函数单一来源');
+    assert.match(subagents, /function runningBackgroundCountOf\(sessionId\) \{/, '计数函数存在');
+    assert.match(subagents, /activeSubCount, runningBackgroundCountOf,/, '已导出供面板转发');
+});

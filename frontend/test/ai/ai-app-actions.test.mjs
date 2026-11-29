@@ -3,9 +3,10 @@
 // app_control 的动作清单有三份，改一处忘另一处都不会报错：
 //   1. cadt-ui 技能里的「动作表」（`ai-constants.js`）：**模型唯一能看到的动作清单**——
 //      表里写了但代码没有 → 模型调用即「未知动作」；代码有但表里没写 → 模型永远不知道能用；
-//   2. `APP_ACTIONS`（`main.js`）：错误提示与可用性提示列的是它；
-//   3. `runAppAction` 的 switch（`main.js`）+ MCP 代配的 `MCP_CONFIG_ACTIONS`（`ai-panel.js`）：
-//      真正执行的分发。
+//   2. `APP_ACTIONS`（`shell/app-action-context.js`，tool-action-registry P2 迁家）：
+//      错误提示与可用性提示列的是它；
+//   3. `runAppAction` 的 switch（`main.js`）+ 构造区 `appActionRegistry` 注册表（同一文件）+
+//      MCP 代配的 `MCP_CONFIG_ACTIONS`（`ai-panel.js`）：真正执行的分发。
 //
 // 本守卫三者对账。技能表要求「一条一个动作」的固定格式（历史上同一行用 `；`/`/` 塞多个动作，
 // 没法机械核对）——格式本身也是测试的一部分。
@@ -14,6 +15,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.js';
+import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.js';
+import {createAppStateActions} from '../../src/shell/app-action-context.js';
 
 const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
@@ -37,10 +41,10 @@ function skillActions(text) {
     return [...segment.matchAll(/^\s*'- ([a-z][a-z0-9_]+)(?=[ {：])/gm)].map((m) => m[1]);
 }
 
-// 2) main.js 的 APP_ACTIONS 数组
+// 2) app-action-context.js 的 APP_ACTIONS 数组（tool-action-registry P2 迁家）
 function listedActions(text) {
-    const start = text.indexOf('const APP_ACTIONS = [');
-    assert.ok(start >= 0, '找不到 APP_ACTIONS');
+    const start = text.indexOf('export const APP_ACTIONS = [');
+    assert.ok(start >= 0, '找不到 APP_ACTIONS（已迁 shell/app-action-context.js）');
     const end = text.indexOf('];', start);
     return [...text.slice(start, end).matchAll(/'([a-z][a-z0-9_]+)'/g)].map((m) => m[1]);
 }
@@ -56,6 +60,54 @@ function dispatchedActions(text) {
     const body = next ? rest.slice(0, next.index) : rest;
     return [...body.matchAll(/case '([a-z][a-z0-9_]+)':/g)].map((m) => m[1]);
 }
+
+// 3a') 构造区 appActionRegistry 的注册表键（tool-action-registry P2）：实参块用圆括号配对
+// 取整（手法同 ai-tool-wiring 的 registryBlock），剥 `===/!== 'function'` 比较字面量后提引号串
+// （构造块内字符串只有标签名与守卫字面量，中文文案不匹配键正则）。
+function actionRegistryBlock(text) {
+    const anchor = 'const appActionRegistry = createAIToolRegistry([';
+    const at = text.indexOf(anchor);
+    assert.ok(at >= 0, '找不到 appActionRegistry 构造区（构造块被改名或删除？）');
+    let depth = 1; // anchor 尾部的 ( 已开启
+    for (let i = at + anchor.length; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '(') depth++;
+        else if (ch === ')') {
+            depth--;
+            if (depth === 0) return text.slice(at, i + 1);
+        }
+    }
+    assert.fail('appActionRegistry 构造块没闭合');
+    return '';
+}
+// 构造块文本：剥 typeof 比较字面量与注释行（注释里的引号串 / 工厂调用名不贡献，防假绿）
+const appActionRegistryBlock = actionRegistryBlock(mainSrc)
+    .replace(/(?:===|!==)\s*'function'/g, '')
+    .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n');
+// 域 bundle 行为化取键（tool-action-registry P3 首批启用）：ai/gen 工厂 bundle 的键是裸
+// 标识符对象键、不在构造块文本里——工厂被接进 bundles 数组才取键（接线事实绑定），mock
+// deps 真构造。删接线行 → 键消失 → 分发覆盖测试点名动作，不会假绿。
+const registryKeys = new Set(
+    [...appActionRegistryBlock.matchAll(/'([a-z][a-z0-9_]+)'/g)].map((m) => m[1])
+        .concat(appActionRegistryBlock.includes('createGenModelAppActions(')
+            ? Object.keys(createGenModelAppActions({aiPanel: () => null}))
+            : [])
+        .concat(appActionRegistryBlock.includes('createSessionAppActions(')
+            ? Object.keys(createSessionAppActions({aiPanel: () => null}))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppStateActions(')
+            ? Object.keys(createAppStateActions({
+                aiPanel: () => null,
+                backend: () => null,
+                explorer: () => null,
+                settings: () => ({}),
+                gitStateCache: () => ({map: new Map()}),
+                file: () => null,
+                terminalUI: () => ({sessions: new Map()}),
+                currentSidebarView: () => '',
+            }))
+            : []),
+);
 
 // 3b) MCP 代配动作（不进 switch，走 runMcpConfigAction）
 function mcpActions(text) {
@@ -75,8 +127,8 @@ const UNDOCUMENTED = {
 };
 
 const skill = skillActions(constantsSrc);
-const registered = listedActions(mainSrc);
-const dispatched = [...dispatchedActions(mainSrc), ...mcpActions(panelSrc)];
+const registered = listedActions(appActionCtxSrc);
+const dispatched = [...dispatchedActions(mainSrc), ...registryKeys, ...mcpActions(panelSrc)];
 
 test('技能动作表 ↔ APP_ACTIONS 双向一致', () => {
     const notInApp = skill.filter((action) => !registered.includes(action));
@@ -94,6 +146,36 @@ test('每个登记的动作都有分发（switch 或 MCP 代配）', () => {
 test('分发里没有未登记的动作（删动作时清干净）', () => {
     const phantom = dispatched.filter((action) => !registered.includes(action));
     assert.deepEqual(phantom, [], '这些动作有执行分支但不在 APP_ACTIONS 里（删动作时没清分发 / 错误提示不会列出）');
+});
+
+// 双注册死代码：switch 在 runAppAction 里排在注册表查表之后，优先级高——
+// 同名动作两边都注册时，注册表条目永远轮不到（tool-action-registry §2.3 不变量 1）。
+test('switch 与注册表互斥（双注册会让注册表条目变死代码）', () => {
+    const dup = dispatchedActions(mainSrc).filter((action) => registryKeys.has(action));
+    assert.deepEqual(dup, [], '这些动作同时在 switch case 与 appActionRegistry 注册：' + dup.join(' '));
+});
+
+// 插桩位置钉死：查表必须落在参数归一（const p / actionScope）之后、switch 之前——
+// 挪到 switch 后变死代码；归一前查表会拿到未 trim 的原始键。逐对断言顺序。
+test('插桩位置钉死：参数归一 → 注册表查表 → switch', () => {
+    const signature = 'async function runAppAction(action, params, scope';
+    const start = mainSrc.indexOf(signature);
+    assert.ok(start >= 0, '找不到 runAppAction');
+    const rest = mainSrc.slice(start + signature.length);
+    const next = /\n(?:async )?function [A-Za-z_]/.exec(rest);
+    const body = next ? rest.slice(0, next.index) : rest;
+    const at = (needle) => {
+        const i = body.indexOf(needle);
+        assert.ok(i >= 0, 'runAppAction 里找不到锚「' + needle + '」（插桩被挪走或删除？）');
+        return i;
+    };
+    const pDecl = at('const p = params || {};');
+    const regLookup = at('appActionRegistry.get(String(action || \'\').trim())');
+    const switchAt = at('switch (String(action || \'\').trim())');
+    assert.ok(pDecl < regLookup, '注册表查表必须在参数归一之后');
+    assert.ok(regLookup < switchAt, '注册表查表必须在 switch 之前（查不到走 default）');
+    assert.match(body, /if \(regAction\) return regAction\(p, \{scope: actionScope, callerSessionId, requestActionApproval\}\);/,
+        '查表放行行形态被改动');
 });
 
 test('动作清单无重复', () => {

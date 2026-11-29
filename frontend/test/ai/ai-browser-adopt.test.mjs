@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {buildActionApprovalSpec} from '../../src/ai/security/ai-action-specs.js';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const main = read('../../src/main.js');
@@ -17,7 +18,9 @@ const store = read('../../src/ai/session/ai-session-store.js');
 
 test('三处清单都登记了 adopt_browser_tab', () => {
     assert.ok(constants.includes("'- adopt_browser_tab {"), '技能表要下发动作，模型才知道能用');
-    assert.ok(/'open_browser_tab', 'close_browser_tab', 'adopt_browser_tab'/.test(main), 'APP_ACTIONS 要登记');
+    // APP_ACTIONS 已迁 shell/app-action-context.js（tool-action-registry P2），登记断言跟过去
+    assert.ok(/'open_browser_tab', 'close_browser_tab', 'adopt_browser_tab'/.test(appAction),
+        'APP_ACTIONS 要登记（shell/app-action-context.js）');
     assert.ok(main.includes("case 'adopt_browser_tab':"), 'runAppAction 要有执行分支');
 });
 
@@ -26,11 +29,15 @@ test('adopt case 全档弹高危审批卡，无审批通道时拒绝', () => {
     const end = main.indexOf("case 'close_browser_tab':", start);
     const body = main.slice(start, end);
     assert.ok(body.includes("typeof requestActionApproval !== 'function'"), '没有审批通道必须确定性拒绝');
-    assert.ok(body.includes("action: 'adopt_browser_tab'"), '审批规格动作名');
-    assert.ok(body.includes("risk: 'high'"), '必须高危卡（全档必弹）');
-    assert.ok(body.includes('登录态'), '警告要说明读取的是用户已登录页面');
+    // 审批文案与风险在注册表里（P4 第 2 步），case 只传 vars
+    assert.ok(body.includes("buildActionApprovalSpec('adopt_browser_tab'"), '审批规格要经注册表构造');
     assert.ok(body.includes('adopted: true'), '批准后回执');
     assert.ok(body.includes('adopted: false'), '拒绝后回执');
+
+    const spec = buildActionApprovalSpec('adopt_browser_tab', {url: 'https://x.test/', name: 'OA', id: 'b1', reason: 'r'});
+    assert.equal(spec.action, 'adopt_browser_tab', '审批规格动作名');
+    assert.equal(spec.risk, 'high', '必须高危卡（全档必弹）');
+    assert.ok(spec.warnings.some((w) => w.includes('登录态')), '警告要说明读取的是用户已登录页面');
 });
 
 test('close_browser_tab 有 protectedId 守卫，且在关闭之前', () => {

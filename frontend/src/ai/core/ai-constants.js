@@ -1,8 +1,8 @@
 // ai-constants.js：从 ai-panel.js 拆出的常量与纯辅助函数（无状态、无副作用）。
 // 消息/存储键、容量上限、工具白名单、时间与字数估算、图片元数据等。
 import {VISUAL_RULES} from '../../core/visual-spec.js';
-import {formatBytes} from '../../core/humanize.js';
-import {newId} from '../../core/id.js';
+import {formatBytes} from '../../core/humanize.ts';
+import {newId} from '../../core/id.ts';
 import {
     AI_CONFIG_KEY,
     AI_SESSIONS_KEY,
@@ -212,6 +212,11 @@ export const AI_BUILTIN_SKILLS = [
             '- get_content {target?, startLine?, endLine?, maxChars?}：读取编辑器内存里的实时文本（含未保存修改，可能与磁盘上的 read_file 结果不同），默认最多 20000 字符。',
             '- get_git：Git 状态——是否可用、仓库目录、当前分支、变更计数与列表（path + state，最多 300 条）、活动文件的变更状态。',
             '- get_ai：AI 面板状态——开关/显示方式、权限档、计划模式、当前模型与配置列表、会话信息（id/标题/消息数/轮次/工作区/分组）、记忆模式与偏好数量。**返回的 session 块是「AI 面板当前查看的会话」，不一定是调用者自己所在的会话**：用户切到别的会话时你在后台，callerIsBackground=true，此时要改自己的标题请用 callerSessionId（你的会话 id），别拿 session 块里的 id。**callerSession 块才是你自己所在的会话**（id/标题/分组/权限档/计划模式）；sessionGroups 是调用方工作区已有的会话分组名（新建/改分组时可复用，避免拼出近义分组）。',
+            '- get_session_stats {sessionId?}：读会话统计（只读、不弹审批、不发网络）：上下文占用与窗口（本会话＝实测锚点+增量估算，别的会话＝纯字符估算）、自动压缩阈值、消息/归档条数与角色拆分、累计用量（prompt/completion/cached/轮次/工具次数/耗时/TPS）、最近一次压缩记录、体积（字符口径，非磁盘字节）与附件数、绑定账号与模型（窗口/单次输出上限/思考档/会话上限）、子代理计数。不传 sessionId = 本会话；传了就读那个会话（id 从 session_list / session_search / get_ai 取）——**read 档只能读本会话**（传别人会被拒绝），edit/auto/full 可读任意会话，读别的会话时结果会标注工作区与「非本会话」。要压缩用 compact_session。',
+            '- get_usage_stats {range?, top?}：读本机用量账本（只读、不发网络，数据来自本地派生统计库）：全历史合计 tokens / 请求数 / 会话数 / 活跃天数 / 连续天数、峰值日与单轮最长、按模型的区间分布（range=7d|30d，缺省 7d；top=1–10，缺省 5）。**不含金额**（没有价格表）、不含请求正文；库被清理时返回空态。只回答「这台机器花了多少」，本会话数字用 get_session_stats。',
+            '- get_permissions {verbose?}：读当前会话的权限概览（只读）：权限档 / 计划模式 / 桌面控制、会话与全局的已授权数量（读根 / 写路径 / 脚本指纹 / 站点授权）、项目规则条数与 allow/ask/deny 分布；并给出一张「本档下会直通还是弹卡」的判定清单（工作区内/外读写、普通/危险命令、删除、网页抓取、页面交互、页面脚本、插件装/卸、MCP 工具）。用来预判某一步会不会打断用户；verbose=true 时附前 5 条规则原文。类别级结论，文件级细节以实际调用时的事件为准。',
+            '- compact_session {instruction?, reason?}：请求压缩**本会话**上下文（归档较早消息、生成摘要、保留最近若干条），用于上下文将满但还要继续干活的场景。**不接受会话 id**：只能压自己（要压别的会话由那个会话自己调，或父代理用 agent_compact）。read 档直接拒绝；edit/auto 弹审批卡（可勾「本会话总是允许 AI 压缩」，之后同一会话免问）；full 直通。**本轮内不会真正执行**——登记后在本轮结束、会话空闲时执行，结果下一轮才生效；执行会调用一次模型生成摘要（消耗 token）。',
+            '- get_health：本机环境自检（只读聚合，不初始化任何子系统）：版本 / 工作区根 / 面板状态、模型配置数与当前密钥有无、新会话默认档、云分类器、app_control 与 MCP（server 与工具数）/ 插件加载错误 / 桌面控制状态、当前会话（生成中 / 排队 / 压缩 / 待批准 / 权限档）、统计库可用性，并在最后给最多两条「会真正挡住工作」的提示。适合「为什么发不出去 / MCP 怎么没工具 / 现在在忙什么」这类排障；不含密钥内容与会话正文。',
             '- get_explorer：资源管理器——可见性、视图、模式（列表/树）、根目录、当前选中项（最多 50 条）。',
             '- get_plugins：已安装插件列表（id / name / version / author / 描述 / 启用状态 / 扩展名）。',
             '- get_terminal {id?, lines?}：终端状态——开关、会话列表（id / 标签 / shell / 是否活动）与指定会话（默认活动）缓冲区末尾文本（默认 40 行，最多 200）。',

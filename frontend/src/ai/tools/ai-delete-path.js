@@ -16,12 +16,13 @@
  * @property {string} relPath 工作区相对路径（展示 / 审批卡 / 审计 subject）
  * @property {{isDir: boolean, entries: number, truncated: boolean, size: number}} impact 影响面
  * @property {boolean} outOfWorkspace
+ * @property {boolean} appDataSensitive 目标位于应用数据目录敏感子树（需强制弹卡）
  * @property {boolean} riskyPath 命中 isAutoWriteRisky（风险路径清单）
  * @property {boolean} dirty 编辑器里有未保存改动
  */
 /**
  * @typedef {Object} AIDeletePathDeps
- * @property {(raw: string, session: unknown) => Promise<{path: string, outOfWorkspace: boolean}>} resolveWritePath
+ * @property {(raw: string, session: unknown) => Promise<{path: string, outOfWorkspace: boolean, appDataSensitive?: boolean}>} resolveWritePath
  * @property {(root: string, path: string) => string} aiRelPath
  * @property {(session: unknown) => string} sessionScopeRoot
  * @property {(relPath: string) => void} assertNotCognitionPath
@@ -79,6 +80,7 @@ export function createAIDeletePath(deps) {
             relPath,
             impact,
             outOfWorkspace: resolved.outOfWorkspace,
+            appDataSensitive: !!resolved.appDataSensitive,
             riskyPath: deps.isAutoWriteRisky(resolved.path, session),
             dirty: deps.isFileDirty(resolved.path),
         };

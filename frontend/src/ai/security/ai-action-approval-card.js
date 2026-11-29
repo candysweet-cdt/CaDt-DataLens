@@ -22,6 +22,8 @@ export function createAIActionApprovalCard(ctx, extras) {
         const approval = entry.approval;
         const risk = ['low', 'medium', 'high'].includes(approval.risk) ? approval.risk : 'medium';
         const titleText = approval.actionTitle || '动作审批';
+        // 「记住」勾选框文案：调用方给 rememberLabel 时用；旧的脚本审批沿用默认文案
+        const rememberLabel = approval.rememberLabel || (approval.scriptHash ? '本会话允许相同脚本' : '');
         const takeoverKey = 'approval:' + (toolMessage.toolCallId || '');
         el.takeover.dataset.takeoverKey = takeoverKey;
         if (getApprovalTakeoverKey() !== takeoverKey) {
@@ -126,9 +128,9 @@ export function createAIActionApprovalCard(ctx, extras) {
             noteIcon.className = 'ai-action-note-icon';
             noteIcon.innerHTML = iconSvg('warn', 12);
             const noteText = document.createElement('span');
-            // 脚本审批卡有「本会话允许相同脚本」勾选框，不能再说「不会记住」（M2：文案自相矛盾）
-            noteText.textContent = approval.scriptHash
-                ? '高风险操作：批准后会立即执行；勾选「本会话允许相同脚本」后，相同脚本在本会话不再重复询问。'
+            // 带「记住」勾选框时不能说「不会记住」（M2：文案自相矛盾）；文案跟着 rememberLabel 走
+            noteText.textContent = rememberLabel
+                ? '高风险操作：批准后会立即执行；勾选「' + rememberLabel + '」后，同类操作在本会话不再重复询问。'
                 : '高风险操作：批准后会立即执行，且不会记住本次授权。';
             note.append(noteIcon, noteText);
             body.appendChild(note);
@@ -139,12 +141,13 @@ export function createAIActionApprovalCard(ctx, extras) {
         const hint = document.createElement('span');
         hint.className = 'ai-takeover-hint';
         hint.textContent = '由 AI 发起 · 批准后才执行';
-        // browser_evaluate 脚本审批专有：勾上后本会话内相同脚本免重复确认（只记指纹，不落长期规则）。
+        // 「记住」勾选框：调用方给 rememberLabel 时画（页面操作「本会话允许操作该站点」）；
+        // 旧的 scriptHash 审批沿用同一勾选框，文案缺省为「本会话允许相同脚本」。
         let sessionBox = null;
-        if (approval.scriptHash) {
+        if (rememberLabel) {
             const box = createCheckbox({
-                label: '本会话允许相同脚本',
-                attrs: {'data-ai-script-remember': 'session'},
+                label: rememberLabel,
+                attrs: {'data-ai-action-remember': 'session'},
             });
             sessionBox = box.control;
             foot.appendChild(box.element);

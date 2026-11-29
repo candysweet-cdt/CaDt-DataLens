@@ -1,0 +1,103 @@
+// permission-gate-wiring.test.mjs —— 权限档位能力表的接线守卫（源码级）。
+//
+// 表本身的行为在 permission-policy.test.mjs 里；这里钉「真的接上了、且没接漏」：
+//   ① 执行侧 deny-only 兜底存在（executeToolInner 入口，读目录 group → 查表 → 只拦 deny）；
+//   ② 工具表末端按表过滤（toolsForScope 的两个返回点都过 filterByScopePolicy）；
+//   ③ 六个页面交互分支都调用 browserActGate（漏一个 = 该工具在 read 档能直接执行）；
+//   ④ 动作审批卡支持通用 rememberLabel，decideApproval 会把站点记进会话。
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
+const src = (rel) => readFileSync(fileURLToPath(new URL('../../../src/' + rel, import.meta.url)), 'utf8');
+
+const panel = src('ai/ai-panel.js');
+const toolDefs = src('ai/tools/ai-tool-defs.js');
+const card = src('ai/security/ai-action-approval-card.js');
+
+test('执行侧 deny-only 兜底：入口按能力表判定，只拦 deny', () => {
+    assert.ok(/import \{[^}]*capabilityOfTool[^}]*policyDenyText[^}]*\} from '\.\/security\/permission-policy\.js';/.test(panel),
+        'ai-panel 必须导入能力表查询函数');
+    assert.ok(panel.includes('const policyDenied = policyDenyText(name, capabilityOfTool(name, catalogEntry.group), currentScopeOf(ctx && ctx.session));'),
+        'executeToolInner 入口必须有 deny-only 兜底');
+    assert.ok(panel.includes('if (policyDenied) return policyDenied;'));
+});
+
+test('工具表末端过滤：两个返回点都过 filterByScopePolicy', () => {
+    assert.ok(toolDefs.includes("import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.js';"));
+    assert.ok(toolDefs.includes('function filterByScopePolicy(list, scope, planMode)'));
+    assert.ok(toolDefs.includes('return filterByScopePolicy(list.filter((def) => def && allowed.has(def.name)), scope, planMode);'),
+        '编排角色分支的返回也要过滤');
+    assert.ok(toolDefs.includes('return filterByScopePolicy(list, scope, planMode);'), '完整工具表的返回要过滤');
+});
+
+test('六个页面交互分支都过 browserActGate（漏一个就是 read 档可直接执行）', () => {
+    for (const tool of ['browser_click', 'browser_type', 'browser_press_key', 'browser_hover', 'browser_select', 'browser_resize']) {
+        const marker = "const actGate = await browserActGate(ctx, '" + tool + "', input, tab);";
+        assert.ok(panel.includes(marker), tool + ' 分支缺少审批闸');
+    }
+    assert.ok(panel.includes('if (resolveScopePolicy(\'web_act\', scope) !== \'ask\') return \'\';'),
+        '闸内必须查表决定是否弹卡');
+    // 文案搬进注册表（P4 第 4 步）：case 只传 vars，记住键与文案在 ai-action-specs.js
+    assert.ok(panel.includes("buildActionApprovalSpec('browser_act'"), '闸内审批必须经注册表构造');
+    assert.ok(src('ai/security/ai-action-specs.js').includes("rememberLabel: '本会话允许操作该站点'"),
+        '注册表必须带「记住」文案');
+});
+
+test('「记住」链路：卡片画勾选框、规格透传字段、decideApproval 落会话', () => {
+    assert.ok(card.includes('approval.rememberLabel ||'), '卡片要支持通用 rememberLabel');
+    assert.ok(card.includes("'data-ai-action-remember': 'session'"));
+    assert.ok(panel.includes('rememberLabel: spec.rememberLabel,'), 'requestActionApproval 必须把 rememberLabel 带进 approval');
+    assert.ok(panel.includes('rememberPayload: spec.rememberPayload,'));
+    assert.ok(panel.includes("approval.actionName === 'browser_act'"), 'decideApproval 必须有 browser_act 记住分支');
+    assert.ok(panel.includes('entry.session.browserActAllowOrigins'), '记住结果写进会话站点集合');
+});
+
+test('会话字段两处登记：normalizeSession 与 buildSessionMeta', () => {
+    assert.ok(panel.includes('browserActAllowOrigins: Array.isArray(raw.browserActAllowOrigins)'),
+        'normalizeSession 必须归一该字段');
+    const store = src('ai/session/ai-session-store.js');
+    assert.ok(store.includes('browserActAllowOrigins: Array.isArray(session && session.browserActAllowOrigins)'),
+        'buildSessionMeta 必须落盘该字段');
+});
+
+test('auto 档文案与行为同源（页面交互也会问）', () => {
+    assert.ok(panel.includes("仅在检测到潜在风险时询问（页面点击 / 输入也会问）"),
+        'auto 档说明必须承认页面交互会询问，否则又是文案漂移');
+});
+
+test('工具表可见性与表一致：read 档看不到任何 deny 能力的工具', async () => {
+    const {createAIToolDefs} = await import('../../../src/ai/tools/ai-tool-defs.js');
+    const {capabilityOfTool, resolveScopePolicy} = await import('../../../src/ai/security/permission-policy.js');
+    const {AI_TOOL_CATALOG} = await import('../../../src/ai/tools/ai-tool-defs.js');
+    const defs = createAIToolDefs({appControlOn: () => true, mcpToolDefs: () => []});
+    const session = {id: 's-snapshot', scope: 'auto'};
+
+    for (const scope of ['read', 'edit', 'auto', 'full']) {
+        const names = defs.toolsForScope(scope, false, {...session, scope}).map((t) => t.name);
+        for (const name of names) {
+            const catalog = AI_TOOL_CATALOG[name];
+            if (!catalog) continue;
+            const capability = capabilityOfTool(name, catalog.group);
+            assert.notEqual(resolveScopePolicy(capability, scope), 'deny',
+                scope + ' 档下发了被表 deny 的工具：' + name);
+        }
+    }
+
+    const readNames = defs.toolsForScope('read', false, {...session, scope: 'read'}).map((t) => t.name);
+    for (const name of ['read_file', 'list_dir', 'web_search', 'browser_navigate', 'browser_snapshot']) {
+        assert.ok(readNames.includes(name), 'read 档应能' + name);
+    }
+    for (const name of ['write_file', 'edit_file', 'delete_path', 'run_command', 'browser_click', 'browser_evaluate']) {
+        assert.ok(!readNames.includes(name), 'read 档不该下发 ' + name);
+    }
+    const editNames = defs.toolsForScope('edit', false, {...session, scope: 'edit'}).map((t) => t.name);
+    for (const name of ['write_file', 'delete_path', 'run_command', 'browser_click']) {
+        assert.ok(editNames.includes(name), 'edit 档应下发 ' + name + '（走审批卡）');
+    }
+    assert.ok(editNames.includes('browser_evaluate'), 'browser_evaluate 在写权限档下发（走脚本审批卡）');
+    const fullNames = defs.toolsForScope('full', false, {...session, scope: 'full'}).map((t) => t.name);
+    assert.ok(fullNames.includes('browser_evaluate'), 'full 档应下发 browser_evaluate');
+});

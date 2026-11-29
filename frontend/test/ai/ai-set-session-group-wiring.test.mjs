@@ -9,6 +9,10 @@ const panel = read('../../src/ai/ai-panel.js');
 const main = read('../../src/main.js');
 const constants = read('../../src/ai/core/ai-constants.js');
 const notices = read('../../src/ai/agent/ai-agent-notices.js');
+// ai_set_session_group 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
+const sessionActions = read('../../src/ai/session/ai-session-app-actions.js');
+// APP_ACTIONS 已迁 shell/app-action-context.js（tool-action-registry P2）
+const appActionCtx = read('../../src/shell/app-action-context.js');
 
 function sliceFunction(source, marker, nextMarker) {
     const start = source.indexOf(marker);
@@ -39,12 +43,12 @@ test("setSessionGroup 支持 actor=ai（AI 调用不闪 user 提示、留痕记 
     assert.match(panel, /const setSessionGroup = \(\.\.\.args\) => groupsMod\.setSessionGroup\(\.\.\.args\);/);
 });
 
-test('main.js 分发 ai_set_session_group，透传 id/group/callerSessionId', () => {
-    const body = sliceFunction(main, "case 'ai_set_session_group': {", '\n        case ');
-    assert.match(body, /bridgeSetSessionGroup\(p\.id, p\.group, callerSessionId\)/);
+test('ai_set_session_group bundle 分发，透传 id/group/callerSessionId', () => {
+    const body = sliceFunction(sessionActions, 'ai_set_session_group: async (p, actx) => {', '\n        ai_');
+    assert.match(body, /bridgeSetSessionGroup\(p\.id, p\.group, actx\.callerSessionId\)/);
     assert.match(body, /return \{updated:/);
-    // APP_ACTIONS 已登记（三方一致由 ai-app-actions.test.mjs 强制）
-    assert.ok(main.includes("'ai_set_session_group'"), 'APP_ACTIONS 缺 ai_set_session_group');
+    // APP_ACTIONS 已登记（清单已迁 app-action-context.js；三方一致由 ai-app-actions.test.mjs 强制）
+    assert.ok(appActionCtx.includes("'ai_set_session_group'"), 'APP_ACTIONS 缺 ai_set_session_group');
 });
 
 test('技能表声明 ai_set_session_group（不传 id 改自己、空串移出）', () => {

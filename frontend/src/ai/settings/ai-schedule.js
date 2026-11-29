@@ -278,16 +278,26 @@ export function createAISchedule(ctx) {
     // 面板初始化时 currentSession 可能还没就绪，那次 renderChip 算出来的 mine 是空的；
     // 之后切会话只读缓存就永远显示不出来（缓存有数据，但没人拿新 sid 重算过）。
     let scheduleLoaded = false;
+    // 弹层口径覆盖：从会话列表的「定时」胶囊点进来时，弹层按那条会话取数（而非当前会话）；
+    // 头部胶囊点击会清空它。空串 = 当前会话口径，与历史行为一致。
+    let popSessionId = '';
 
     function chipEl() {
         return ctx.chipSchedules || null;
+    }
+
+    // 按 sid 取该会话的启用任务（纯过滤，供头部胶囊与会话列表胶囊共用同一口径）。
+    function tasksOfSession(sid) {
+        sid = String(sid || '');
+        if (!sid) return [];
+        return scheduleListCache.filter((s) => s && s.enabled === true && s.sessionId === sid);
     }
 
     // 胶囊 = 当前会话口径（与计时胶囊一致）：只显示/统计绑定当前会话的启用任务；
     // 其他会话与未绑定任务在「自动化」对话框与设置页可见。
     function currentSessionTasks() {
         const sid = typeof ctx.getSessionId === 'function' ? ctx.getSessionId() : '';
-        return scheduleListCache.filter((s) => s && s.enabled && s.sessionId && s.sessionId === sid);
+        return tasksOfSession(sid);
     }
 
     // 胶囊 DOM 按缓存同步刷新（无后端往返）：显隐与角标都是「绑定当前会话」口径，
@@ -318,6 +328,8 @@ export function createAISchedule(ctx) {
             updateChipFromCache();
             // 弹层开着时原位重渲染（重新定位）
             if (typeof ctx.onSchedulesChanged === 'function') ctx.onSchedulesChanged();
+            // 会话列表条目的「定时」胶囊按同一份缓存取数，任务 CRUD / 触发后跟着重绘。
+            if (typeof ctx.renderSessionList === 'function') ctx.renderSessionList();
             if (typeof onReady === 'function') onReady(scheduleListCache);
         }).catch(() => {
             // 列表读取失败：胶囊回退隐藏（设置页打开时已有错误呈现）
@@ -345,6 +357,8 @@ export function createAISchedule(ctx) {
     const schedChip = chipEl();
     if (schedChip && typeof ctx.togglePop === 'function') {
         schedChip.addEventListener('click', () => {
+            // 头部胶囊 = 当前会话口径：清空会话列表胶囊可能留下的覆盖值。
+            popSessionId = '';
             // 打开弹层前拉一次最新列表：数据回来后 onSchedulesChanged 会重绘弹层。
             // 注意：renderSchedulePop 内绝不能再调 refreshSchedulesUI，否则
             //   refresh → onSchedulesChanged → renderChipsPop → renderSchedulePop → refresh
@@ -361,11 +375,15 @@ export function createAISchedule(ctx) {
         host.textContent = '';
         const title = document.createElement('div');
         title.className = 'ai-chips-pop-title';
-        title.textContent = '本会话的定时任务';
+        // 会话列表胶囊点进来时标题带上会话名，避免和「当前会话」口径混淆。
+        const popSession = popSessionId ? getSessions().find((s) => s.id === popSessionId) : null;
+        title.textContent = popSession
+            ? '会话「' + (popSession.title || '新会话') + '」的定时任务'
+            : '本会话的定时任务';
         host.appendChild(title);
         // 纯渲染：只读 scheduleListCache，不发后端请求。刷新由胶囊点击处负责，
         // 数据回来经 onSchedulesChanged → renderChipsPop 重绘，避免递归重建打断点击。
-        const sorted = currentSessionTasks();
+        const sorted = popSessionId ? tasksOfSession(popSessionId) : currentSessionTasks();
         for (const s of sorted) {
             const row = document.createElement('button');
             row.type = 'button';
@@ -934,5 +952,20 @@ export function createAISchedule(ctx) {
         openAIDialog('自动化 · 定时任务', [body], foot);
     }
 
-    return {renderScheduleSettings, mountSchedules, renderScheduleRow, renderSchedulePop, renderChip, syncChip, openScheduleEditor, openAutomationDialog, aiDelay, handleScheduleFire, runScheduledTurn};
+    // 供会话列表的「定时」胶囊取数：按 sid 返回该会话启用的任务（与头部胶囊同源口径）。
+    function tasksOf(sid) {
+        return tasksOfSession(sid);
+    }
+
+    // 供会话列表的「定时」胶囊点击：把弹层口径切到那条会话并打开，锚点用被点的胶囊。
+    function openPopForSession(session, anchor) {
+        if (!session || !session.id) return;
+        popSessionId = session.id;
+        refreshSchedulesUI();
+        // 先收再开：toggle 语义下若弹层正开着 schedules，直接 toggle 会关掉它。
+        if (typeof ctx.hideChipsPop === 'function') ctx.hideChipsPop();
+        if (typeof ctx.togglePop === 'function') ctx.togglePop(anchor || chipEl());
+    }
+
+    return {renderScheduleSettings, mountSchedules, renderScheduleRow, renderSchedulePop, renderChip, syncChip, openScheduleEditor, openAutomationDialog, openPopForSession, tasksOf, aiDelay, handleScheduleFire, runScheduledTurn};
 }

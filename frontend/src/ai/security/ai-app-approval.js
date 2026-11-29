@@ -129,6 +129,10 @@ export function normalizeActionApprovalSpec(raw) {
             // 2000 以内，二者上限一致），保证「展示的」与「执行的」是同一段脚本。其他动作为空。
             scriptHash: /^bs-[0-9a-f]{8}$/.test(raw.scriptHash) ? raw.scriptHash : '',
             scriptText: raw.scriptHash ? String(raw.scriptText == null ? '' : raw.scriptText) : '',
+            // 通用「记住」勾选框：文案 + 要记住的键（browser_act 记站点 origin；
+            // 脚本审批不带这两个字段，沿用 scriptHash 的默认文案与指纹）
+            rememberLabel: clampText(raw.rememberLabel, 60),
+            rememberPayload: clampText(raw.rememberPayload, 200),
         },
     };
 }

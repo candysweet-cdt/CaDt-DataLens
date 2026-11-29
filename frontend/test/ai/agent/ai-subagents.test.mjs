@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewTabName, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.js';
+import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewTabName, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.js';
 
 // 源码静态守卫：const sub = { ... } 对象字面量求值期间，const sub 尚未初始化，
 // 块内任何 `sub.` 自引用都会抛 TDZ（Cannot access 'sub' before initialization，
@@ -131,16 +131,16 @@ test('subTreeIdsOf：脏数据成环不死循环，非字符串 id 归一', () =
 
 test('resolveWaitTimeoutSec：null / 空串 / false 不许变成「不限时」（会永久悬挂）', () => {
     // aiClampInt(null) 会给出 0，而 0 是不建 deadline 的「不限时」——工具调用会永不返回。
-    assert.equal(resolveWaitTimeoutSec(null), 60, 'null 要回落默认，不能是 0');
-    assert.equal(resolveWaitTimeoutSec(undefined), 60);
-    assert.equal(resolveWaitTimeoutSec(''), 60, '空串同样不能当 0');
+    assert.equal(resolveWaitTimeoutSec(null), 300, 'null 要回落默认，不能是 0');
+    assert.equal(resolveWaitTimeoutSec(undefined), 300);
+    assert.equal(resolveWaitTimeoutSec(''), 300, '空串同样不能当 0');
     assert.equal(resolveWaitTimeoutSec(false), 5, 'false=0 也要被抬到最短 5 秒，不能是不限时');
     assert.equal(resolveWaitTimeoutSec(0), 5, '显式 0 也抬到最短值：不再保留「不限时」');
     assert.equal(resolveWaitTimeoutSec(-30), 5);
     assert.equal(resolveWaitTimeoutSec('30'), 30, '数字字符串照常解析');
     assert.equal(AI_INBOX_WAIT_MAX_SEC, 1800, '上限常量应为 1800');
     assert.equal(resolveWaitTimeoutSec(9999), 1800, '上限钳到 AI_INBOX_WAIT_MAX_SEC（1800）');
-    assert.equal(resolveWaitTimeoutSec('abc'), 60, '解析不了回落默认');
+    assert.equal(resolveWaitTimeoutSec('abc'), 300, '解析不了回落默认');
 });
 
 test('waitWakeText：按唤醒来源给不同的行动指令（排队不打扰等待，不会作为来源出现）', () => {
@@ -253,6 +253,19 @@ test('agentMessageBlocks：消息收敛成块，空白正文与未知角色不�
     assert.equal(blocks[1].text, '开始找');   // 两端空白裁掉，避免纯空白抖动触发重渲染
     assert.equal(blocks[3].error, true);
     assert.deepEqual(agentMessageBlocks(null), []);
+});
+
+test('agentMessageBlocks：assistant 的 reasoning 单独成 think 块，排在正文前且 key 独立', () => {
+    const blocks = agentMessageBlocks([
+        {role: 'assistant', reasoning: '先查范围，再逐个读', content: '查完了，结构完好'},
+        {role: 'assistant', reasoning: '   ', content: '   '}, // 空思考 + 空正文都不成块
+    ]);
+    assert.deepEqual(blocks.map((b) => b.kind), ['think', 'assistant']);
+    assert.deepEqual(blocks.map((b) => b.key), ['r0', 'm0']);
+    assert.equal(blocks[0].text, '先查范围，再逐个读');
+    assert.equal(blocks[1].text, '查完了，结构完好');
+    // 思考流式增长只改 r0 自己的签名，正文块 m0 不受影响（正文图表不重建）
+    assert.notEqual(agentBlockSig(blocks[0], false), agentBlockSig({...blocks[0], text: blocks[0].text + ' 再核对'}, false));
 });
 
 test('agentTranscriptBlocks：转录只收 assistant / tool，下标即 key', () => {
@@ -395,4 +408,27 @@ test('parseTranscriptLines：JSONL 解析，坏行跳过', () => {
     assert.deepEqual(entries[2], {role: 'assistant', name: '', text: ''}, '缺字段归一成空串');
     assert.deepEqual(parseTranscriptLines(''), []);
     assert.deepEqual(parseTranscriptLines(null), []);
+});
+
+// 会话停止时对子代理的处置判定（停止按钮「仅停止主会话」的核心）：
+// 归属口径 rootSessionId || parentSessionId，只停 running；keepBackground=true 保留 background。
+test('shouldStopSubOnSessionStop：归属 / 运行态 / keepBackground 过滤', () => {
+    const base = {rootSessionId: 'main', parentSessionId: 'main', state: 'running', mode: 'blocking'};
+    // 默认（keepBackground 关）：归属且 running 一律停，不分模式
+    assert.equal(shouldStopSubOnSessionStop(base, 'main', false), true);
+    assert.equal(shouldStopSubOnSessionStop({...base, mode: 'background'}, 'main', false), true);
+    assert.equal(shouldStopSubOnSessionStop({...base, mode: 'background'}, 'main'), true, 'options 缺省时行为不变');
+    // keepBackground=true：保留 background，停 blocking
+    assert.equal(shouldStopSubOnSessionStop({...base, mode: 'background'}, 'main', true), false);
+    assert.equal(shouldStopSubOnSessionStop({...base, mode: 'blocking'}, 'main', true), true);
+    assert.equal(shouldStopSubOnSessionStop({...base, mode: undefined}, 'main', true), true, '模式缺失按 blocking 处理');
+    // 归属不匹配：rootSessionId 优先，root 命中时即使 parent 不符也算本会话
+    assert.equal(shouldStopSubOnSessionStop({...base, rootSessionId: 'main', parentSessionId: 'other'}, 'main', true), true);
+    assert.equal(shouldStopSubOnSessionStop({rootSessionId: null, parentSessionId: 'other', state: 'running'}, 'main', false), false);
+    // 非 running 一律不停（done / stopped / error 都不重复结算）
+    for (const state of ['done', 'stopped', 'error', undefined]) {
+        assert.equal(shouldStopSubOnSessionStop({...base, state}, 'main', false), false);
+    }
+    // 空值安全
+    assert.equal(shouldStopSubOnSessionStop(null, 'main', false), false);
 });

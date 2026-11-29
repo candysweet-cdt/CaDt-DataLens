@@ -115,6 +115,16 @@ export function activeIdAfterConfigReload(viewedId, hasSession) {
     return typeof hasSession === 'function' && hasSession(id) ? id : '';
 }
 
+// activeSessionByWorkspace 的**读键 / 写键唯一来源**：只认窗口**绑定**的工作区目录。
+// 活动文件目录不能参与——未绑定窗口（多工作区 / 只开了文件）里活动文件一换目录 key 就变，
+// 若该目录恰有旧条目，面板当前会话会被静默带到那条会话上（2026-11-29 复查：「看着 md 被
+// 跳会话」除全局回退外的第二条路径；上一轮只挡住了「无条目时回退全局」，有条目照样命中）。
+// context 即宿主 getWorkspaceContext() 的返回值（只需要 workspaceFolder）。
+export function activeSessionKey(context) {
+    const folder = context && typeof context === 'object' ? context.workspaceFolder : '';
+    return workspaceKey(aiTextOf(folder));
+}
+
 // 记住某个工作区当前打开的会话（id 为空 = 清除该工作区条目）。
 // activeSessionId 同步写成同一个值，只作为欢迎页 / 老配置的兼容回退。
 export function rememberActiveSession(config, ownKey, id) {

@@ -34,6 +34,7 @@ export const READ_ONLY_CAPABILITIES = Object.freeze({
     granted: Object.freeze({pluginId: '', parentSessionId: '', at: 0}),
 });
 
+// ===== 文本与路径工具函数 =====
 function textOf(value) {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
@@ -72,6 +73,7 @@ function collapseDotDot(p) {
     return (isPosixRoot ? '/' : '') + out.join('/');
 }
 
+// ===== 可写根解析与路径判定 =====
 /**
  * writableRoots 前缀快筛：目标绝对路径是否落在任一可写根内。
  * 这是「前端快筛」层，只做字符串规范化比对；符号链接 / TOCTOU 由 Go 侧 WriteBoundaryCheck 兜底（§5.5）。
@@ -123,6 +125,7 @@ export function resolveWritableRoots(roots, workspaceRoot) {
     return out;
 }
 
+// ===== 能力组装与冻结 =====
 /**
  * 合成一份子代理能力快照（§3）。所有非法情形直接抛错（§4.2：派单时失败，错误信息带说明）。
  *
@@ -292,6 +295,7 @@ function deepFreezeCapabilities(value) {
     return value;
 }
 
+// ===== 子代理权限降级与裁定 =====
 /**
  * 结构化拒绝文案（§5.2 执行前 guard / §6.1：拒绝信息必须包含「缺什么权限/路径」）。
  * @param {string} toolName 被拒工具名
@@ -325,6 +329,7 @@ export function subWriteVerdict(caps, absPath) {
     return {verdict: 'deny', source: 'agent-caps', reason: '能力快照为只读（fs.mode=read-only），写工具本不该挂载'};
 }
 
+// ===== 序列化与解析 =====
 /**
  * 序列化能力快照（§8.1：全绝对路径，恢复时不需重新解析）。结构不完整返回 null。
  */

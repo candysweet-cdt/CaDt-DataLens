@@ -11,7 +11,7 @@ import {createAIModelSettings} from './ai-model-settings.js';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.js';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.js';
 import {createAIPreferenceSettings} from './ai-preference-settings.js';
-import {relativeTime} from '../../core/humanize.js';
+import {relativeTime} from '../../core/humanize.ts';
 import {createAISettingsIO} from './ai-settings-io.js';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.js';
 import {
@@ -1068,12 +1068,18 @@ export function createAISettingsDialog(ctx) {
         });
         if (opt.openLogs) opt.openLogs.addEventListener('click', openAILogDir);
         if (opt.approvedClear) opt.approvedClear.addEventListener('click', () => {
-            if (!getConfig().approvedPaths.length) return;
-            askConfirm('清除全部「总是允许」的文件写操作授权？清除后恢复逐次审批。', () => {
+            // 「总是允许」有两个作用域：全局写路径（config）与会话级压缩授权（session.compactAllowAlways）
+            const compactSessions = getSessions().filter((session) => session && session.compactAllowAlways === true);
+            if (!getConfig().approvedPaths.length && !compactSessions.length) return;
+            askConfirm('清除全部「总是允许」的授权（文件写操作 + AI 主动压缩）？清除后恢复逐次审批。', () => {
                 getConfig().approvedPaths = [];
+                for (const session of compactSessions) session.compactAllowAlways = false;
                 saveAIConfig();
+                if (compactSessions.length) persistSessions();
                 permMod.renderApprovedSettings();
-                flash('已清除全部写操作授权');
+                flash(compactSessions.length
+                    ? '已清除授权（含 ' + compactSessions.length + ' 个会话的压缩授权）'
+                    : '已清除全部写操作授权');
             }, '清除', '清除授权');
         });
         if (opt.permissionClassifier) opt.permissionClassifier.addEventListener('change', () => {

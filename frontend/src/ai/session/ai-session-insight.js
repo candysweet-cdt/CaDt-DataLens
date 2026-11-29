@@ -1,0 +1,418 @@
+// ai-session-insight.js：会话自省域——app_control 动作 get_session_stats 的统计装配（本会话 / 跨会话）。
+// 只读：不写会话、不发网络、不改配置；跨会话读只做「装配 + 标注」，不提供任何修改入口。
+// 依赖经 deps 注入（getter 活引用），本模块不 import ai-panel.js、不碰 DOM，便于单测。
+//
+// 两条口径（改动前先看 docs/unfinished-plans/ai-session-stats-compact-tool.md §4.2）：
+//   · 本会话：estimateCurrentTokens（实测锚点 + 增量），与状态栏/上下文弹层同源；
+//   · 别的会话：跨会话没有可信锚点，只能纯字符估算——且必须保存/还原调用者的锚点，
+//     否则 buildApiMessages 会把面板上下文环打回字符口径（ai-panel.js:7048）。
+
+const ROLE_LABELS = {user: 'user', assistant: 'assistant', tool: 'tool', system: 'system'};
+
+function textOf(value) {
+    return typeof value === 'string' ? value : (value == null ? '' : String(value));
+}
+
+// baseURL 只留 host：userinfo 与 query 里可能带密钥（?key= / user:pass@）
+export function baseURLHost(raw) {
+    const text = textOf(raw).trim();
+    if (!text) return '';
+    const match = /^([a-z][a-z0-9+.-]*:)?\/\/([^/?#]*)/i.exec(text);
+    let host = match ? match[2] : text.split(/[/?#]/)[0];
+    host = host.replace(/^.*@/, '');
+    return host.trim();
+}
+
+function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+}
+
+export function formatShortTime(ts) {
+    const value = Number(ts);
+    if (!value || value <= 0) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    return (d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+
+// 跨会话口径：先保存调用者锚点，再用「无锚点」组装目标会话的请求体。
+// finally 还原是硬要求——异常路径漏还原 = 用户上下文环永久掉到字符口径。
+export function estimateOtherSessionTokens(target, deps) {
+    const saved = deps.getBuildAnchor();
+    try {
+        const built = deps.buildApiMessages(target, null, deps.promptTextOf(target.id));
+        return deps.estimateApiMessagesContext(built, null).tokens;
+    } finally {
+        deps.setBuildAnchor(saved);
+    }
+}
+
+// 字符口径体积（不做整体 JSON.stringify：messages 里的图片 data URL 会把调用放大成几十 MB）
+export function countChars(session) {
+    const out = {body: 0, reasoning: 0, toolArgs: 0, summary: 0, images: 0, videos: 0, messages: 0};
+    const messages = Array.isArray(session && session.messages) ? session.messages : [];
+    for (const message of messages) {
+        if (!message) continue;
+        if (typeof message.content === 'string') out.body += message.content.length;
+        if (typeof message.reasoning === 'string') out.reasoning += message.reasoning.length;
+        if (Array.isArray(message.toolCalls)) {
+            for (const call of message.toolCalls) {
+                if (call && call.arguments != null) out.toolArgs += textOf(call.arguments).length;
+            }
+        }
+        if (Array.isArray(message.images)) out.images += message.images.length;
+        if (Array.isArray(message.videos)) out.videos += message.videos.length;
+    }
+    out.summary = textOf(session && session.summary && session.summary.text).length;
+    out.messages = messages.length;
+    return out;
+}
+
+function countRoles(messages) {
+    const counts = {user: 0, assistant: 0, tool: 0, other: 0};
+    for (const message of Array.isArray(messages) ? messages : []) {
+        const role = message && message.role;
+        if (role === 'user' || role === 'assistant' || role === 'tool') counts[role] += 1;
+        else counts.other += 1;
+    }
+    return counts;
+}
+
+function firstLastTs(messages) {
+    let first = 0;
+    let last = 0;
+    for (const message of Array.isArray(messages) ? messages : []) {
+        const ts = Number(message && message.ts) || 0;
+        if (!ts) continue;
+        if (!first) first = ts;
+        last = ts;
+    }
+    return {first, last};
+}
+
+const TRIGGER_LABELS = {auto: '自动触发', ai: 'ai 请求', manual: '手动触发'};
+
+export function createAISessionInsight(deps) {
+    const fmtTokens = deps.aiFormatCompactTokens;
+    const fmtDuration = deps.aiFormatCompactDuration || ((ms) => Math.round((Number(ms) || 0) / 1000) + 's');
+    // 操作留痕：宿主未注入 activityLog 时静默（功能优先，留痕是可选增强）
+    const logActivity = (action, target, detail) => {
+        if (typeof deps.logActivity !== 'function') return;
+        try {
+            deps.logActivity(action, target, detail);
+        } catch (e) {
+            // 留痕失败绝不影响主流程
+        }
+    };
+
+    // 读范围判定：read 档只允许本会话；其余档可读任意会话（只读、不弹审批）。
+    // 判定必须先于任何数据装配——先算一遍再拒绝既浪费也有信息泄漏面。
+    function resolveStatsTarget(session, params) {
+        if (!session) return {ok: false, message: '缺少会话上下文，无法读取统计。'};
+        const wanted = textOf(params && params.sessionId).trim();
+        if (!wanted || wanted === session.id) return {ok: true, target: session, isSelf: true};
+        if (deps.currentScopeOf(session) === 'read') {
+            return {
+                ok: false,
+                message: 'read 档只能读本会话的统计（' + (session.title || session.id) + '）。'
+                    + '要看别的会话请先把本会话切到 edit 档或更高，或让那个会话自己报。',
+            };
+        }
+        const target = deps.sessionById(wanted);
+        if (!target) {
+            return {
+                ok: false,
+                message: '找不到会话 ' + wanted + '：可能 id 拼错、会话已删除，或它属于别的窗口还没同步。'
+                    + '用 session_list 或 session_search 取准确 id 再试。',
+            };
+        }
+        return {ok: true, target, isSelf: false};
+    }
+
+    function headLine(isSelf, target) {
+        if (isSelf) return '会话统计（本会话，调用者自己）';
+        const bits = ['会话统计（其他会话，非本会话'];
+        const workspace = textOf(target.workspace) || '(无工作区)';
+        bits.push('工作区 ' + workspace);
+        bits.push('已归档=' + (target.archivedAt ? '是' : '否'));
+        return bits.join(' · ') + '）';
+    }
+
+    function contextLine(target, isSelf) {
+        const windowSize = deps.contextWindowOf(target);
+        let tokens = 0;
+        let caliber = '';
+        if (isSelf) {
+            const est = deps.estimateCurrentTokens(target);
+            tokens = Number(est.tokens) || 0;
+            caliber = '口径=实测锚点+增量估算';
+        } else {
+            tokens = estimateOtherSessionTokens(target, deps) + (Number(deps.toolsTokenEstimate(target)) || 0);
+            caliber = '口径=纯字符估算（跨会话无实测锚点，通常偏低 10–30%）';
+        }
+        const percent = windowSize > 0 ? Math.round(tokens / windowSize * 100) : 0;
+        const threshold = deps.compactThresholdOf(deps.getConfig());
+        const thresholdPct = Math.round(threshold * 100);
+        const gap = Math.max(0, Math.round(windowSize * threshold) - tokens);
+        const slim = deps.getConfig().aiContextSlim !== false ? '开' : '关';
+        return '上下文：约 ' + fmtTokens(tokens) + ' / ' + fmtTokens(windowSize) + '（' + percent + '%，' + caliber + '）'
+            + ' · 自动压缩阈值 ' + thresholdPct + '%（还差 ' + fmtTokens(gap) + '）· 实时瘦身=' + slim;
+    }
+
+    function modelLine(target) {
+        const profile = deps.profileOf(target) || {};
+        const entry = deps.entryOf(target) || {};
+        const windowSize = deps.contextWindowOf(target);
+        const parts = [];
+        parts.push('账号「' + (textOf(profile.name) || '(未绑定)') + '」' + (textOf(profile.provider) || 'openai')
+            + (baseURLHost(profile.baseURL) ? ' · ' + baseURLHost(profile.baseURL) : ''));
+        parts.push('模型 ' + (textOf(entry.model) || '(未选)'));
+        parts.push('窗口 ' + fmtTokens(windowSize));
+        if (entry.maxTokens) parts.push('单次输出上限 ' + fmtTokens(entry.maxTokens));
+        parts.push('思考=' + (entry.thinking ? '开' + (entry.thinkingBudget ? '(' + entry.thinkingBudget + ')' : '') : '关')
+            + (entry.reasoningEffort ? ' · 推理档=' + entry.reasoningEffort : ''));
+        if (target.ctxLimit) parts.push('本会话上限 ' + fmtTokens(target.ctxLimit) + '（生效 ' + fmtTokens(windowSize) + '）');
+        return '模型：' + parts.join(' · ');
+    }
+
+    function messageLine(target, counts) {
+        const current = target._stub
+            ? Math.max(0, Number(target._msgCount) || 0)
+            : (Array.isArray(target.messages) ? target.messages.length : 0);
+        const archived = target._stub
+            ? Math.max(0, Number(target._archivedCount) || 0)
+            : (Array.isArray(target.archived) ? target.archived.length : 0);
+        const roles = countRoles(target.messages);
+        const times = firstLastTs(target.messages);
+        const roleText = 'user ' + roles.user + ' / assistant ' + roles.assistant + ' / tool ' + roles.tool
+            + (roles.other ? ' / 其他 ' + roles.other : '');
+        return '消息：当前 ' + current + ' 条（' + roleText + '）· 归档 ' + archived + ' 条 · 合计 ' + (current + archived) + ' 条'
+            + (times.first ? ' · 首条 ' + formatShortTime(times.first) : '')
+            + (times.last ? ' · 最近 ' + formatShortTime(times.last) : '');
+    }
+
+    function compressLine(target) {
+        const summary = target.summary && typeof target.summary === 'object' ? target.summary : null;
+        if (!summary) return '压缩：本会话还没压缩过。';
+        const trigger = summary.trigger && typeof summary.trigger === 'object' ? summary.trigger : {};
+        const kind = TRIGGER_LABELS[trigger.kind] || textOf(trigger.kind) || '未知来源';
+        const before = summary.before && typeof summary.before === 'object' ? summary.before : {};
+        const textChars = textOf(summary.text).length;
+        const total = (Number(before.messages) || 0) || 1;
+        const ratio = Math.round(textChars / Math.max(1, total) * 1000) / 10;
+        const bits = ['最近一次 ' + (formatShortTime(summary.createdAt) || '时间未知'),
+            kind,
+            '归档 ' + (Number(before.archived) || 0) + ' 条',
+            '摘要 ' + fmtTokens(textChars) + ' 字符'];
+        if (trigger.estimate) bits.push('压缩前估算 ' + fmtTokens(trigger.estimate));
+        if (trigger.model) bits.push('用模型 ' + trigger.model);
+        return '压缩：' + bits.join(' · ') + ' · 摘要占比 ' + ratio + '%';
+    }
+
+    function usageLine(target) {
+        const totals = deps.sessionUsageTotals(target);
+        const parts = [];
+        if (!totals.total && !totals.prompt && !totals.completion) {
+            return '用量（累计，含归档）：还没有可统计的用量。';
+        }
+        parts.push('prompt ' + fmtTokens(totals.prompt));
+        parts.push('completion ' + fmtTokens(totals.completion));
+        parts.push('合计 ' + fmtTokens(totals.total));
+        if (totals.cached) parts.push('缓存命中 ' + fmtTokens(totals.cached));
+        parts.push(totals.rounds + ' 轮 / ' + totals.steps + ' 次工具');
+        if (totals.turnMs) {
+            parts.push(fmtDuration(totals.turnMs) + '（模型 ' + fmtDuration(totals.modelMs) + ' · 工具 ' + fmtDuration(totals.toolMs) + '）');
+        }
+        if (totals.ttftAvg) parts.push('首字均 ' + (Math.round(totals.ttftAvg) / 1000).toFixed(1) + 's');
+        if (totals.speed) parts.push(totals.speed + ' tok/s' + (totals.speedKind === 'e2e' ? '（端到端）' : ''));
+        return '用量（累计，含归档）：' + parts.join(' · ');
+    }
+
+    function sizeLine(target, chars) {
+        const parts = [
+            '正文 ' + fmtTokens(chars.body) + ' 字符',
+            '思考 ' + fmtTokens(chars.reasoning) + ' 字符',
+            '工具参数 ' + fmtTokens(chars.toolArgs) + ' 字符',
+            '摘要 ' + fmtTokens(chars.summary) + ' 字符',
+            '附件 ' + chars.images + ' 图 / ' + chars.videos + ' 视频',
+        ];
+        return '体积：' + parts.join(' · ') + '（字符口径，非磁盘字节）';
+    }
+
+    function agentLine(target) {
+        const runs = Array.isArray(target.agentRuns) ? target.agentRuns : [];
+        if (!runs.length) return '子代理：本会话还没起过子代理。';
+        const running = runs.filter((run) => run && (run.state === 'running')).length;
+        return '子代理：运行中 ' + running + ' · 已结算 ' + (runs.length - running) + '（各自 token 见 agent_tree）';
+    }
+
+    function hintLine(isSelf, target) {
+        if (!isSelf) {
+            return '提示：这是别的会话的统计，不能据此推断你自己的剩余上下文；查自己的请不传 sessionId。';
+        }
+        const threshold = Math.round(deps.compactThresholdOf(deps.getConfig()) * 100);
+        return '提示：占用 ≥' + threshold + '% 会自动压缩；要立刻压请调 compact_session（本轮结束后执行）。';
+    }
+
+    function identityLine(target) {
+        const scope = deps.currentScopeOf(target);
+        const group = textOf(target.group);
+        const root = deps.sessionScopeRoot ? (deps.sessionScopeRoot(target) || '') : '';
+        const bits = [
+            'id=' + textOf(target.id),
+            '标题《' + (textOf(target.title) || '新会话') + '》',
+            '分组=' + (group || '未分组'),
+            '权限档=' + scope,
+            '计划模式=' + (target.planMode ? '开' : '关'),
+            '工作区=' + (textOf(target.workspace) || '(无工作区)'),
+        ];
+        if (root && root !== textOf(target.workspace)) bits.push('根=' + root);
+        if (target.sideOf) bits.push('支线自 ' + textOf(target.sideOf));
+        if (target.archivedAt) bits.push('已归档');
+        return '身份：' + bits.join(' · ');
+    }
+
+    async function sessionStatsText(session, params) {
+        const resolved = resolveStatsTarget(session, params);
+        if (!resolved.ok) return resolved.message;
+        const target = resolved.target;
+        const isSelf = resolved.isSelf;
+        // 懒加载占位：messages 恒为空数组，不注水会把「没读到」报成「0 条 / 0 上下文」
+        if (target._stub && deps.ensureSessionLoaded) {
+            try {
+                await deps.ensureSessionLoaded(target);
+            } catch (e) {
+                // 注水失败不影响 meta 级统计，下面按占位口径输出并标注
+            }
+        }
+        const chars = countChars(target);
+        const lines = [
+            headLine(isSelf, target),
+            identityLine(target),
+            modelLine(target),
+            contextLine(target, isSelf),
+            messageLine(target, chars),
+            compressLine(target),
+            usageLine(target),
+            sizeLine(target, chars),
+            agentLine(target),
+            hintLine(isSelf, target),
+        ];
+        if (target._stub) lines.push('注意：该会话正文未读取成功（可能被清理或读盘失败），以上条数来自 meta，上下文用量不可用。');
+        // 留痕：读**别的会话**属于跨会话访问，记一行（只记 id 与行数，不记内容）；
+        // 读自己不留——自己的状态每轮都在变，记了只会淹没真正的跨会话访问。
+        if (!isSelf) logActivity('ai.session-stats', textOf(target.id), {crossSession: true, lines: lines.length});
+        return lines.join('\n');
+    }
+
+    // 本机用量账本（get_usage_stats）：与 sessionStatsText 的单会话视角互补。
+    // 数据来自 Go 的派生统计库（ai-usage.db，可删可重建）；空库给空态，不报 0 假装有账。
+    async function usageStatsText(params) {
+        const range = params && params.range === '30d' ? '30d' : '7d';
+        const topRaw = Number(params && params.top);
+        const top = Number.isFinite(topRaw) ? Math.min(10, Math.max(1, Math.round(topRaw))) : 5;
+        const snap = deps.getUsageSnapshot ? await deps.getUsageSnapshot(range) : null;
+        if (!snap || typeof snap !== 'object') {
+            return '用量统计：读取失败（当前版本没有统计接口或统计库不可用）。';
+        }
+        if (snap.error) return '用量统计读取失败：' + String(snap.error);
+        const summary = snap.summary && typeof snap.summary === 'object' ? snap.summary : {};
+        const totalTokens = Number(summary.totalTokens) || 0;
+        const totalRequests = Number(summary.totalRequests) || 0;
+        if (!totalTokens && !totalRequests) {
+            return '用量统计：还没有数据（统计库为空或刚被清理；完成一轮对话后就会有记录。删库不等于没花过 token）。';
+        }
+        const rangeLabel = range === '30d' ? '近 30 日' : '近 7 日';
+        const lines = ['用量统计（本机 · ' + rangeLabel + '；汇总为全历史）'];
+        const head = ['合计 ' + fmtTokens(totalTokens) + ' tokens',
+            totalRequests + ' 次请求'];
+        if (summary.totalSessions) head.push(Number(summary.totalSessions) + ' 个会话');
+        if (summary.activeDays) head.push('活跃 ' + Number(summary.activeDays) + ' 天');
+        if (summary.currentStreakDays) {
+            head.push('当前连续 ' + Number(summary.currentStreakDays) + ' 天'
+                + (summary.longestStreakDays ? '（最长 ' + Number(summary.longestStreakDays) + ' 天）' : ''));
+        }
+        lines.push('全历史：' + head.join(' · '));
+        const peak = [];
+        if (summary.peakDayTokens) peak.push('单日 ' + fmtTokens(Number(summary.peakDayTokens)) + (summary.peakDay ? '（' + summary.peakDay + '）' : ''));
+        if (summary.longestSessionMs) peak.push('单轮最长 ' + fmtDuration(Number(summary.longestSessionMs)));
+        if (peak.length) lines.push('峰值：' + peak.join(' · '));
+        if (summary.firstDay || summary.lastDay) lines.push('首末：' + (summary.firstDay || '?') + ' → ' + (summary.lastDay || '?'));
+        const models = Array.isArray(snap.models) ? snap.models.slice(0, top) : [];
+        if (models.length) {
+            const parts = models.map((row) => {
+                const share = Number(row.share) || 0;
+                return (textOf(row.model) || '(未知模型)') + ' ' + fmtTokens(Number(row.tokens) || 0)
+                    + '（' + Math.round(share * 100) + '%，' + (Number(row.requests) || 0) + ' 次）';
+            });
+            lines.push(rangeLabel + '按模型：' + parts.join(' · '));
+        }
+        lines.push('口径：本机派生统计库（ai-usage.db，可删除重建）；不含金额（没有价格表），不含请求正文。');
+        return lines.join('\n');
+    }
+
+    // 压缩请求（compact_session）：登记意图，轮末执行——轮内不可能真压（自己的流在跑）。
+    // 返回给模型的文本；拒绝时给可执行建议，不抛裸错。
+    async function requestCompactAction(ctx, params) {
+        const session = ctx && ctx.session;
+        if (!session) return '压缩请求缺少会话上下文，未登记。';
+        const scope = deps.currentScopeOf(session);
+        if (scope === 'read') {
+            return 'read 档不能压缩本会话历史（压缩会归档消息）。请先把本会话切到 edit 或更高档。';
+        }
+        if ((ctx && ctx.agentDepth > 0) || session.parentSessionId) {
+            return '子代理不能压缩自己的上下文：由父代理用 agent_compact 发起。';
+        }
+        if (session.archivedAt) return '该会话已归档，请先取消归档再压缩。';
+        const messageCount = Array.isArray(session.messages) ? session.messages.length : 0;
+        if (messageCount <= 6) return '消息太少（当前 ' + messageCount + ' 条，≤6 条无需压缩）。';
+        if (deps.streamOf && deps.streamOf(session.id)) {
+            return '本会话正在生成，压缩会登记但不会打断它；请在生成结束后再请求，或等这轮自然收尾。';
+        }
+        const instruction = textOf(params && params.instruction).slice(0, 500);
+        const reason = textOf(params && params.reason).slice(0, 200);
+        // full 档直通；edit / auto 走审批卡（已勾「总是允许」则免问）
+        if (scope !== 'full' && session.compactAllowAlways !== true) {
+            if (!deps.requestActionApproval || !ctx.toolMessage) {
+                return '压缩需要用户在界面审批；当前调用没有审批通道，未登记。';
+            }
+            const answer = await deps.requestActionApproval(session, ctx.toolMessage,
+                deps.buildActionApprovalSpec('compact_session', {instruction, reason}));
+            if (answer && answer.error) return '压缩审批失败：' + answer.error;
+            if (!answer || !answer.approved) {
+                return answer && answer.cancelled ? '用户已停止生成，压缩未登记。' : '用户拒绝了本次压缩请求，未登记。';
+            }
+        }
+        session.pendingCompact = {instruction, reason, requestedAt: Date.now(), trigger: 'ai'};
+        deps.persistSessions();
+        logActivity('ai.compact-request', textOf(session.id),
+            {messages: messageCount, focus: instruction.slice(0, 80), reason: reason.slice(0, 80)});
+        const focus = instruction ? '（焦点：' + instruction + '）' : '';
+        return '已登记压缩' + focus + '：本轮结束后、会话空闲时执行，结果到下一轮才生效。'
+            + '执行会调用一次模型生成摘要（消耗 token）。';
+    }
+
+    // 轮末消费：会话空闲才执行；忙则保留标记等下一次轮末（不抢 composer、不打断生成）。
+    function runPendingCompact(session) {
+        const pending = session && session.pendingCompact;
+        if (!pending) return false;
+        if (!deps.isSessionIdle || !deps.isSessionIdle(session)) return false;
+        session.pendingCompact = null;
+        if (!Array.isArray(session.messages) || session.messages.length <= 6) {
+            deps.persistSessions();
+            return false;
+        }
+        const ok = deps.startCompact({
+            session,
+            instruction: textOf(pending.instruction).slice(0, 500),
+            byAI: true,
+            force: false,
+        });
+        deps.persistSessions();
+        logActivity('ai.compact-run', textOf(session.id), {ok: !!ok, messages: session.messages.length});
+        if (!ok && deps.flash) deps.flash('AI 请求的压缩未执行（会话状态已变），登记已清除。', true);
+        return !!ok;
+    }
+
+    return {sessionStatsText, resolveStatsTarget, usageStatsText, requestCompactAction, runPendingCompact};
+}

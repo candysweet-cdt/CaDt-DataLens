@@ -38,29 +38,40 @@ export function createNamedSessionUI(depsInput) {
     function renderList() {
         if (!panel) return;
         panel.textContent = '';
+        // 标准 .dialog 头部：命中 createDialogDrag 的 .dialog-head 规则（可拖动）
         const head = document.createElement('div');
-        head.className = 'named-session-head';
-        const title = document.createElement('span');
-        title.textContent = '命名会话';
+        head.className = 'dialog-head named-session-head';
+        const headMain = document.createElement('div');
+        headMain.className = 'dialog-head-main';
+        const headIcon = document.createElement('span');
+        headIcon.className = 'dialog-icon';
+        headIcon.innerHTML = iconSvg('bookmark', 15);
+        headMain.append(headIcon, Object.assign(document.createElement('span'), {
+            className: 'dialog-title', textContent: '命名会话',
+        }));
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
-        closeBtn.className = 'named-session-close';
-        closeBtn.innerHTML = iconSvg('close', 14);
+        closeBtn.className = 'dialog-close';
+        closeBtn.innerHTML = iconSvg('close', 10);
         closeBtn.setAttribute('aria-label', '关闭');
         closeBtn.addEventListener('click', close);
-        head.append(title, closeBtn);
+        head.append(headMain, closeBtn);
         panel.appendChild(head);
+
+        const body = document.createElement('div');
+        body.className = 'dialog-body named-session-body';
 
         const list = deps.listNamedSessions();
         if (!list.length) {
             const empty = document.createElement('div');
             empty.className = 'named-session-empty';
             empty.textContent = '还没有保存的命名会话。用「保存标签页为命名会话」创建第一个。';
-            panel.appendChild(empty);
+            body.appendChild(empty);
+            panel.appendChild(body);
             return;
         }
-        const body = document.createElement('div');
-        body.className = 'named-session-list';
+        const listEl = document.createElement('div');
+        listEl.className = 'named-session-list';
         for (const snap of list) {
             const row = document.createElement('div');
             row.className = 'named-session-row';
@@ -119,15 +130,18 @@ export function createNamedSessionUI(depsInput) {
             });
 
             row.append(openBtn, renameBtn, delBtn);
-            body.appendChild(row);
+            listEl.appendChild(row);
         }
+        body.appendChild(listEl);
         panel.appendChild(body);
     }
 
     function openManager() {
         close();
         panel = document.createElement('div');
-        panel.className = 'named-session-panel';
+        panel.className = 'dialog named-session-panel';
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', '命名会话');
         document.body.appendChild(panel);
         renderList();
         handle = overlayStack.open({

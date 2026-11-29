@@ -3,7 +3,7 @@
 // 约定：占位符一律渲染为 JSON 字面量（bodyTemplate 里不手写引号，prompt 内容无法破坏 JSON 结构）；
 // headers / 轮询 URL 用纯文本替换（renderGenText）。方案细节见该文档 §3.1-§3.3。
 
-import {newId} from '../../core/id.js';
+import {newId} from '../../core/id.ts';
 
 export const GEN_KINDS = ['image', 'video'];
 export const GEN_KIND_LABELS = {image: '生图', video: '视频'};
@@ -635,3 +635,29 @@ export const GEN_MODEL_PRESETS = [
         },
     },
 ];
+
+// ---------- app_control 动作 bundle（tool-action-registry P3 首批） ----------
+// AI 生成模型管理三动作（get_gen_models / set_gen_model / delete_gen_model）：执行体从
+// main.js 的 switch 迁入本域模块（生成模型的装配 / 校验本就在这里），查表直达、case 热区
+// 停止生长。deps.aiPanel 是 getter 活引用（组合根的 aiPanel 是 let）；签名 (p, actx) 与
+// runAppAction 的 bundle 契约一致（actx 含 scope / callerSessionId / requestActionApproval，
+// 本组动作只读面板桥不使用）。守卫文案与原 case 逐字一致。
+export function createGenModelAppActions(deps) {
+    return {
+        get_gen_models: () => {
+            const aiPanel = deps.aiPanel();
+            if (!aiPanel || !aiPanel.bridgeGenModelsList) throw new Error('AI 面板未初始化');
+            return aiPanel.bridgeGenModelsList();
+        },
+        set_gen_model: (p) => {
+            const aiPanel = deps.aiPanel();
+            if (!aiPanel || !aiPanel.bridgeGenModelUpsert) throw new Error('AI 面板未初始化');
+            return aiPanel.bridgeGenModelUpsert(p.entry);
+        },
+        delete_gen_model: (p) => {
+            const aiPanel = deps.aiPanel();
+            if (!aiPanel || !aiPanel.bridgeGenModelDelete) throw new Error('AI 面板未初始化');
+            return aiPanel.bridgeGenModelDelete(p.ref);
+        },
+    };
+}

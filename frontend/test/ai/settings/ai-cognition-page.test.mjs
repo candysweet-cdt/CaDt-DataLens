@@ -18,6 +18,7 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const mainSrc = read('src/main.js');
+const navSrc = read('src/app-pages/app-pages-nav.js');
 const pageSrc = read('src/ai/settings/ai-cognition-page.js');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.js');
 const cssSrc = read('src/style.css');
@@ -62,11 +63,17 @@ test('main.js：挂载器登记 cognition，工厂 deps 完整', () => {
         '页面必须注入 getWorkspace（无挂载根时的回落来源）');
 });
 
-test('main.js：四个入口全部传 settings 给 appPageGroups（visibleWhen 的统一漏斗）', () => {
+test('四个入口全部传 settings 给 appPageGroups（visibleWhen 的统一漏斗）', () => {
+    // 侧栏面板已拆到 app-pages/app-pages-nav.js（组合根只留接线），漏斗随之下沉；
+    // main.js 侧只剩 ab-more 与 tools 菜单两处直接调用，故计数按 2 判。
     const bare = mainSrc.match(/appPageGroups\(\)/g) || [];
     assert.deepEqual(bare, [], 'main.js 不得再有 appPageGroups() 裸调用（条件页会永远隐藏）');
     const withSettings = mainSrc.match(/appPageGroups\(settings\)/g) || [];
-    assert.ok(withSettings.length >= 3, 'ab-more / renderAppPagesNav / tools 菜单三处都要传 settings，实得 ' + withSettings.length);
+    assert.ok(withSettings.length >= 2, 'ab-more / tools 菜单两处都要传 settings，实得 ' + withSettings.length);
+    assert.ok(/appPageGroups\(deps\.settings\(\)\)/.test(navSrc),
+        '侧栏「应用页面」面板必须传 deps.settings()（拆出去后漏斗在这里）');
+    assert.ok(/settings: \(\) => settings,/.test(mainSrc),
+        'main.js 创建 appPagesNav 时必须注入 getter（否则面板拿到启动时的死快照）');
     assert.ok(/appPageGroups\(deps\.settings\)/.test(dirPaneSrc),
         '设置目录 pane 必须传 deps.settings（main.js 侧注入 get settings）');
     assert.ok(/get settings\(\) \{ return settings; \},/.test(mainSrc),

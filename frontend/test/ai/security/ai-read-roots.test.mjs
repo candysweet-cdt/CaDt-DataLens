@@ -11,6 +11,7 @@ import {
     scanRootDenyReason,
     hardReadDenyReason,
     hardWriteDenyReason,
+    appDataAccessVerdict,
     ARTIFACT_DIR_NAME,
     BACKING_DIR_NAME,
 } from '../../../src/ai/security/ai-read-roots.js';
@@ -197,4 +198,57 @@ test('hardReadDenyReason：应用数据目录硬拒优先，扫描起点包含�
     // 无关路径 / 空 appDir 放过
     assert.equal(hardReadDenyReason('D:/Novel/a.md', appDir, {scanRoot: true}), null);
     assert.equal(hardReadDenyReason('D:/Novel', '', {scanRoot: true}), null);
+});
+
+// ---------- appDataAccessVerdict（档位分流，2026-11-29 作者裁定）----------
+
+const verdictAppDir = 'C:/Users/admin/AppData/Roaming/CandySweet/CaDt-DataLens';
+const secretPath = verdictAppDir + '/ai-config.json';
+const normalPath = 'D:/Novel/a.md';
+
+test('appDataAccessVerdict：敏感路径按档位分流 full 放行 / read 硬拒 / edit·auto 弹卡', () => {
+    // full：命令通道本就能读，放行（不拦截也不弹卡）
+    for (const kind of ['read', 'write']) {
+        assert.deepEqual(appDataAccessVerdict('full', secretPath, verdictAppDir, kind),
+            {verdict: 'pass', reason: null}, 'full 档敏感路径放行');
+    }
+    // read：只读档没有命令通道，硬拒且文案保留「拒绝」
+    const denied = appDataAccessVerdict('read', secretPath, verdictAppDir, 'read');
+    assert.equal(denied.verdict, 'deny');
+    assert.ok(denied.reason.includes('拒绝读取'));
+    // edit / auto：弹卡，文案去掉「拒绝」口吻改为征询
+    for (const scope of ['edit', 'auto']) {
+        const asked = appDataAccessVerdict(scope, secretPath, verdictAppDir, 'read');
+        assert.equal(asked.verdict, 'ask', scope + ' 档敏感路径弹卡');
+        assert.ok(asked.reason.includes('是否允许 AI 读取'), '弹卡文案应是征询语气');
+        assert.ok(!asked.reason.includes('拒绝'), '弹卡文案不应含「拒绝」');
+    }
+    // 写侧同理
+    assert.equal(appDataAccessVerdict('read', secretPath, verdictAppDir, 'write').verdict, 'deny');
+    const askedWrite = appDataAccessVerdict('auto', secretPath, verdictAppDir, 'write');
+    assert.equal(askedWrite.verdict, 'ask');
+    assert.ok(askedWrite.reason.includes('是否允许 AI 写入'));
+});
+
+test('appDataAccessVerdict：非敏感路径与例外子树所有档位放行', () => {
+    for (const scope of ['read', 'edit', 'auto', 'full']) {
+        assert.equal(appDataAccessVerdict(scope, normalPath, verdictAppDir, 'read').verdict, 'pass');
+        assert.equal(appDataAccessVerdict(scope, normalPath, verdictAppDir, 'write').verdict, 'pass');
+        // 产物 / 沙盒子树是 AI 自己的落盘区，任何档位都放行
+        assert.equal(appDataAccessVerdict(scope, verdictAppDir + '/' + ARTIFACT_DIR_NAME + '/x.txt', verdictAppDir, 'read').verdict, 'pass');
+        assert.equal(appDataAccessVerdict(scope, verdictAppDir + '/' + BACKING_DIR_NAME + '/s/x.md', verdictAppDir, 'write').verdict, 'pass');
+    }
+});
+
+test('appDataAccessVerdict：扫描起点包含 appDir 时同样按档位分流', () => {
+    const ancestor = 'C:/Users/admin/AppData/Roaming/CandySweet';
+    assert.equal(appDataAccessVerdict('full', ancestor, verdictAppDir, 'read', {scanRoot: true}).verdict, 'pass');
+    assert.equal(appDataAccessVerdict('read', ancestor, verdictAppDir, 'read', {scanRoot: true}).verdict, 'deny');
+    const scanAsk = appDataAccessVerdict('auto', ancestor, verdictAppDir, 'read', {scanRoot: true});
+    assert.equal(scanAsk.verdict, 'ask');
+    // 扫描 ask 文案说「扫描」、是征询语气，且不含「请用主界面打开」这类矛盾尾巴
+    assert.ok(scanAsk.reason.includes('扫描'), '扫描场景文案应说扫描');
+    assert.ok(!scanAsk.reason.includes('拒绝') && !scanAsk.reason.includes('主界面'), 'ask 文案不应含拒绝/主界面措辞');
+    // 不传 scanRoot 时祖先路径不算敏感（只有单文件读取才按目标文件判）
+    assert.equal(appDataAccessVerdict('read', ancestor, verdictAppDir, 'read').verdict, 'pass');
 });

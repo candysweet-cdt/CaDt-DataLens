@@ -39,7 +39,7 @@ import {createAIBackingWorkspace} from './session/ai-backing-workspace.js';
 import {createAISessionGroups} from './session/ai-session-groups.js';
 import {mergeLoadedSessions} from './session/ai-session-merge.js';
 import {buildGuardNotice} from './security/ai-wipeguard.js';
-import {decideSessionForWorkspace, activeSessionIdFor, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
+import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.js';
 import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.js';
 import {showNewSessionPicker} from './session/ai-new-session-picker.js';
@@ -114,8 +114,7 @@ import {
 import {arrayBufferToBase64, isDirectAsrPath, transcodeAudioToWav16k} from './tools/ai-audio-transcode.js';
 import {
     addReadRoot,
-    hardReadDenyReason,
-    hardWriteDenyReason,
+    appDataAccessVerdict,
     isArtifactPath,
     normalizeReadRoot,
     normalizeReadRoots,
@@ -153,13 +152,19 @@ import {
     writeRuleSubject,
 } from './security/ai-permissions.js';
 import {createAILocalClassifier, hasVerdictDisagreement} from './security/ai-local-classifier.js';
+import {capabilityOfTool, policyDenyText, resolveScopePolicy} from './security/permission-policy.js';
+import {createAIPermissionsReport} from './security/ai-permissions-report.js';
+import {createAIHealthReport} from './session/ai-health-report.js';
+import {browserActSummary, browserOriginOf} from './tools/ai-browser-act.js';
+import {buildActionApprovalSpec} from './security/ai-action-specs.js';
 import {parseClassifierVerdict} from './security/ai-classifier-verdict.js';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.js';
-import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked} from './chat/ai-reminders.js';
+import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.js';
 import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.js';
 import {normalizeActionApprovalSpec, browserScriptFingerprint, browserScriptRoute, browserScriptApprovalGuard} from './security/ai-app-approval.js';
 import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from './tools/ai-tool-args.js';
 import {createAIDeletePath} from './tools/ai-delete-path.js';
+import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.js';
 import {patchErrorParts} from './security/ai-patch-error.js';
 import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.js';
 import {
@@ -301,7 +306,7 @@ import {
     aiIsContextOverflowError,
 } from './core/ai-constants.js';
 import {recordRead, recordWrite, checkWriteFresh} from './security/ai-write-guard.js';
-import {createAIToolDefs} from './tools/ai-tool-defs.js';
+import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.js';
 import {createAISystemContext, truncateSkillDescription} from './core/ai-system-context.js';
 import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.js';
 import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.js';
@@ -323,8 +328,10 @@ import {createAIMessageQueue} from './chat/ai-message-queue.js';
 import {createAISchedule} from './settings/ai-schedule.js';
 import {createAITimer} from './settings/ai-timer.js';
 import {createAISessionList} from './session/ai-session-list.js';
+import {createAISessionInsight} from './session/ai-session-insight.js';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.js';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.js';
+import {createStopOptions} from './chat/ai-stop-options.js';
 import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.js';
 import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.js';
 import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.js';
@@ -349,6 +356,7 @@ import {createAIAgentNotices, buildBgJobExitNotice, buildTerminalExitNotice} fro
 import {createAISidechat} from './chat/ai-sidechat.js';
 import {forkMessages, forkSettings} from './session/ai-session-fork.js';
 import {createAISessionSend} from './session/ai-session-send.js';
+import {createAIPlanCleanup} from './session/ai-plan-cleanup.js';
 import {compactTranscriptOf, computeCompactCutoff, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from './chat/ai-compact.js';
 import {createAIMcp, mcpNotesBlock} from './tools/ai-mcp.js';
 import {createAIDesktopControl, isDesktopToolName, controlModeActionOf, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage, desktopAvailabilitySummary} from './tools/ai-desktop-control.js';
@@ -1390,7 +1398,7 @@ export function createAIPanel(options) {
         }
         const theirs = normalizeAIConfig(theirsRaw);
         const merged = mergeAIConfig(lastConfigSnapshot, config, theirs, {
-            ownWorkspaceKey: aiWorkspaceKey(windowWorkspacePath()),
+            ownWorkspaceKey: activeSessionKey(getWorkspaceContext()),
         });
         config = normalizeAIConfig(merged.config);
         configMutationSeq += 1;
@@ -1662,7 +1670,7 @@ export function createAIPanel(options) {
             );
             config = normalizeAIConfig(stored);
             if (viewedId && activeSessionId() !== viewedId) {
-                rememberActiveSession(config, aiWorkspaceKey(windowWorkspacePath()), viewedId);
+                rememberActiveSession(config, activeSessionKey(getWorkspaceContext()), viewedId);
             }
             lastConfigText = JSON.stringify(config);
             // 磁盘原文基线 + 合并快照：本窗口下次写盘拿它们做比较-交换与三方合并。
@@ -2230,6 +2238,23 @@ export function createAIPanel(options) {
             browserScriptAllow: Array.isArray(raw.browserScriptAllow)
                 ? raw.browserScriptAllow.filter((h) => typeof h === 'string' && h).slice(0, 200)
                 : [],
+            // 本会话已允许操作页面交互的站点（browser_click/type/... 审批卡「本会话允许操作该站点」）：
+            // 存 origin（scheme://host[:port]），命中即同站点免重复弹卡；仅本会话有效。
+            browserActAllowOrigins: Array.isArray(raw.browserActAllowOrigins)
+                ? raw.browserActAllowOrigins.filter((o) => typeof o === 'string' && o).slice(0, 50)
+                : [],
+            // 会话级「AI 可压缩」开关（审批卡勾选后置真；随会话 meta 持久化）
+            compactAllowAlways: raw.compactAllowAlways === true,
+            // AI 登记的压缩意图（轮末消费）：只认形状完整的对象，其余按无处理
+            pendingCompact: (raw.pendingCompact && typeof raw.pendingCompact === 'object'
+                && typeof raw.pendingCompact.requestedAt === 'number')
+                ? {
+                    instruction: typeof raw.pendingCompact.instruction === 'string' ? raw.pendingCompact.instruction.slice(0, 500) : '',
+                    reason: typeof raw.pendingCompact.reason === 'string' ? raw.pendingCompact.reason.slice(0, 200) : '',
+                    requestedAt: raw.pendingCompact.requestedAt,
+                    trigger: 'ai',
+                }
+                : null,
             // 已批准的工作区外读根（读审批卡「本会话记住」；目录树语义，判定见 ai-read-roots.js）
             readRoots: normalizeReadRoots(raw.readRoots),
             // 支线对话：指向母会话 id（普通会话为空）。不嵌套——读盘时也压成一层的语义。
@@ -2514,14 +2539,14 @@ export function createAIPanel(options) {
         return !sessionsLoaded;
     }
 
-    // 本窗口的当前会话 id：按工作区各记一条（config.activeSessionByWorkspace），
+    // 本窗口的当前会话 id：按**窗口绑定**工作区各记一条（config.activeSessionByWorkspace），
     // 单值 activeSessionId 只在启动恢复窗口（会话读盘完成前，老配置可能只有全局值）兜底。
     // 读写一律走这两个函数，别直接动 config.activeSessionId——多窗口会互相把对方的视图切走。
-    // 运行期 ownKey 没有条目时**粘滞**在 lastActiveId，不回退全局值：没绑工作区的窗口里
-    // ownKey 是活动文件目录，切个文件标签就会让解析结果翻到全局值上（别的窗口最后写的
-    // 会话，往往是正在运行的那条）——视图被静默偷走且不留痕（2026-11-29 跳会话 bug 根因）。
+    // key 只认绑定工作区（activeSessionKey）：未绑定窗口里活动文件目录不能当 key——切个 md
+    // 标签就会命中该目录的旧条目、把当前会话静默带走；运行期无条目时粘滞 lastActiveId，
+    // 不回退全局值（全局是别的窗口最后写入的指向）——两条都是 2026-11-29 跳会话的根因。
     function activeSessionId() {
-        const ownKey = aiWorkspaceKey(windowWorkspacePath());
+        const ownKey = activeSessionKey(getWorkspaceContext());
         const keyed = activeSessionIdFor(config, ownKey, {noGlobalFallback: true});
         if (keyed) {
             lastActiveId = keyed;
@@ -2538,7 +2563,7 @@ export function createAIPanel(options) {
 
     function setActiveSessionId(id, origin) {
         const prev = activeSessionId();
-        rememberActiveSession(config, aiWorkspaceKey(windowWorkspacePath()), id);
+        rememberActiveSession(config, activeSessionKey(getWorkspaceContext()), id);
         lastActiveId = aiTextOf(id);
         // 当前会话改指 → 支线对话标签页的「在位 / 失联」要重算。通知原先只挂在
         // switchSession 末尾，另外几处改指入口（新建 / 删除兜底 / 工作区对齐 / 磁盘重读）
@@ -3934,9 +3959,9 @@ export function createAIPanel(options) {
         updateHeadHud: (...args) => updateHeadHud(...args),
         toggleSessionPin,
         renameSession,
-        setSessionGroup,
-        renameSessionGroup,
-        dissolveSessionGroup,
+        setSessionGroup: (...args) => setSessionGroup(...args),
+        renameSessionGroup: (...args) => renameSessionGroup(...args),
+        dissolveSessionGroup: (...args) => dissolveSessionGroup(...args),
         newSessionInGroup,
         exportSession,
         showSessionDiagnostics,
@@ -3950,7 +3975,7 @@ export function createAIPanel(options) {
         workspaceMenu,
         getSessions: () => getVisibleSessions(),
         setStickBottom: (value) => { stickBottom = value; },
-        onBadgeChange: (...args) => onSessionBadgeChange(...args),
+        onBadgeChange: (...args) => onSessionBadgeChange(...args), getScheduleMod: () => scheduleMod,
     });
     const renderProfileSelect = () => sessionListMod.renderProfileSelect();
     const sessionActivity = (...args) => sessionListMod.sessionActivity(...args);
@@ -4608,7 +4633,7 @@ export function createAIPanel(options) {
         }
         if (!detailText && trigger && trigger.windowSize) {
             const pct = trigger.estimate > 0 ? Math.round(trigger.estimate / trigger.windowSize * 100) : 0;
-            detailText = (trigger.kind === 'auto' ? '自动触发' : '手动触发') +
+            detailText = (trigger.kind === 'auto' ? '自动触发' : trigger.kind === 'ai' ? 'AI 请求' : '手动触发') +
                 ' · 当时窗口 ' + aiFormatCompactTokens(trigger.windowSize) +
                 ' · 估算 ' + aiFormatCompactTokens(trigger.estimate) + '（' + pct + '%）' +
                 (trigger.threshold ? ' · 阈值 ' + Math.round(trigger.threshold * 100) + '%' : '') +
@@ -7360,6 +7385,15 @@ export function createAIPanel(options) {
     // 路径由会话推导（ai-plan-file.js）：同一会话永远覆盖同一个文件，继续规划的修订轮
     // 自然演进同一份文档；正文来自 session.activePlan.markdown（计划唯一真源）。
 
+    // 计划文件被「设置 → 存储与清理 → 计划文件」删掉后的收尾（ai/session/ai-plan-cleanup.js）：
+    // 本窗口会话清 activePlan（主路径），全员写墓碑（跨窗口兜底，防 openPlan 补写复活）。
+    const planCleanupMod = createAIPlanCleanup({
+        sessions: () => sessions,
+        persistSessions: () => persistSessions(),
+        backend: () => backend,
+        flash: (message, isError) => flash(message, isError),
+    });
+
     function planFileTarget(sessionOverride) {
         const session = sessionOverride || currentSession();
         const plan = session && session.activePlan;
@@ -7400,6 +7434,12 @@ export function createAIPanel(options) {
         const plan = session && session.activePlan;
         if (!plan || !String(plan.markdown || '').trim()) {
             flash('当前没有可查看的计划', true);
+            return false;
+        }
+        // 计划文件已被「计划文件清理」删过（墓碑时间不早于计划 ts）：两个分支都拦——
+        // 不再补写文件（附录 B7），也不拿内存里的旧内容做预览（正文 §3.4 已定）。
+        if (planCleanupMod.blocksOpen(await planCleanupMod.planClearedAt(session.id), plan)) {
+            flash('该计划已被清除（需要继续请重新提交计划）', true);
             return false;
         }
         if (plan.status === 'approved') {
@@ -7609,7 +7649,8 @@ export function createAIPanel(options) {
     // 返回；工作区外捕获越界标记继续走管线——applyWorkspaceWrite 里非 full 档一律弹
     // diff 审批卡（decidePermission 的 outOfWorkspace 输入），auto 档绝不自动应用。
     // 写侧不做读侧的「点名直写」：用户在对话里提过路径 ≠ 授权写入。
-    // 应用数据目录硬拒先于一切档位判定（full 档同样适用，对齐读侧 hardReadDenyReason）。
+    // 应用数据目录按档位分流（2026-11-29 作者裁定，对齐读侧）：full 放行；read 硬拒；
+    // edit/auto 标记 appDataSensitive，让下游 applyWorkspaceWrite 强制转 diff 审批卡。
     async function resolveWritePath(inputPath, session) {
         let abs = '';
         let outOfWorkspace = false;
@@ -7620,9 +7661,9 @@ export function createAIPanel(options) {
             abs = e.absPath;
             outOfWorkspace = true;
         }
-        const denyReason = hardWriteDenyReason(abs, await getAIAppDir());
-        if (denyReason) throw new Error(denyReason);
-        return {path: abs, outOfWorkspace};
+        const verdict = appDataAccessVerdict(currentScopeOf(session), abs, await getAIAppDir(), 'write');
+        if (verdict.verdict === 'deny') throw new Error(verdict.reason);
+        return {path: abs, outOfWorkspace, appDataSensitive: verdict.verdict === 'ask'};
     }
 
     // 命令 cwd 解析（run_command / background_command 共用）：会话持有隔离区且未显式传
@@ -7650,17 +7691,20 @@ export function createAIPanel(options) {
     }
 
     // 工作区外读取的授权链（各读类工具共用）。按「谁想读」分流：
-    // ① 应用数据目录任何档位硬拒（密钥不进转录落盘）；
-    // ② 用户点名（含子代理回查父会话）直接读——审批只区分「谁想读」；
-    // ③ 已批准读根（会话 readRoots / config.approvedReadRoots / 项目规则 Read(...)）直接读；
-    // ④ auto 档直接读（契约即非风险自主执行，命令通道本就绕行）；read/edit 档弹审批卡；
-    // ⑤ 子代理永不弹卡（接管卡按 currentSession 匹配，子会话不可达会永久悬挂），指引报回主代理。
-    // full 档在 aiResolveScopePath 就已放行（应用数据目录硬拒仍先于放行执行）。留痕口径：
-    // 点名/已批准的例行读不记审计，只记「模型起意」的放行（auto / 项目规则）与全部拒绝。
+    // ⓪ 应用数据目录按档位分流（appDataAccessVerdict，2026-11-29 作者裁定）：full 放行
+    //    （命令通道本就能读，硬拒只是纸面约束）；read 硬拒（只读档没有命令通道，这是唯一
+    //    防线，连审批卡都不给）；edit/auto 强制弹审批卡交用户审核（auto 本会静默放行，
+    //    这里拦下转成 ask）。产物/沙盒子树不敏感，照常走。
+    // ① 用户点名（含子代理回查父会话）直接读——审批只区分「谁想读」；
+    // ② 已批准读根（会话 readRoots / config.approvedReadRoots / 项目规则 Read(...)）直接读；
+    // ③ auto 档直接读（契约即非风险自主执行，命令通道本就绕行）；read/edit 档弹审批卡；
+    // ④ 子代理永不弹卡（接管卡按 currentSession 匹配，子会话不可达会永久悬挂），指引报回主代理。
+    // 留痕口径：点名/已批准的例行读不记审计，只记「模型起意」的放行（auto / 项目规则）与全部拒绝。
     // opts.scanRoot：扫描类工具（search_text / glob）的目录起点——多挡一层「起点包含应用数据目录」，
     // 且审批「记住」的粒度是目录本身（单文件读取记父目录）。
     async function resolveReadPathWithApproval(ctx, toolName, inputPath, opts) {
         const session = ctx && ctx.session;
+        const scope = currentScopeOf(session);
         let abs = '';
         let inScope = false;
         try {
@@ -7670,26 +7714,36 @@ export function createAIPanel(options) {
             if (!e || !e.outOfWorkspace) throw e;
             abs = e.absPath;
         }
-        // 硬拒先于「在范围内」提前返回：full 档与工作区内路径同样不能读应用数据目录
-        //（full 档曾因提前返回绕过此检查，2026-11-16 实测修复）。
-        const denyReason = hardReadDenyReason(abs, await getAIAppDir(), opts);
-        if (denyReason) return {ok: false, message: denyReason};
+        const appDir = await getAIAppDir();
+        // 应用数据目录档位裁决必须先于「在范围内」提前返回：full 档下 appdata 路径
+        // inScope=true，read 档下若工作区恰好是 appdata 的祖先也会 inScope=true，漏了顺序就绕开。
+        const verdict = appDataAccessVerdict(scope, abs, appDir, 'read', opts);
+        if (verdict.verdict === 'deny') return {ok: false, message: verdict.reason};
         // 产物子树是宿主给模型自己落盘的区域（appdata/ai-artifacts）：读它不需要
         // 工作区授权——路径天然在工作区外，走审批只会打断「读回上下文指针」这件事。
-        if (isArtifactPath(abs, await getAIAppDir())) return {ok: true, path: abs};
-        if (inScope) return {ok: true, path: abs};
+        if (verdict.verdict === 'pass' && isArtifactPath(abs, appDir)) return {ok: true, path: abs};
+        if (verdict.verdict === 'pass' && inScope) return {ok: true, path: abs};
+        // 走到这里：verdict=ask（appdata 敏感路径，edit/auto 档），或普通工作区外路径。
+        const isAppDataAsk = verdict.verdict === 'ask';
         const parent = session && session.parentSessionId ? sessionById(session.parentSessionId) : null;
         const named = userNamedPath(session, abs) || (parent ? userNamedPath(parent, abs) : false);
         const covered = readRootCoversAny(readRootsOf(session), abs) ||
             (parent ? readRootCoversAny(readRootsOf(parent), abs) : false) ||
             readRootCoversAny(config.approvedReadRoots, abs);
-        const decision = decidePermission({
-            scope: currentScopeOf(session),
+        let decision = decidePermission({
+            scope,
             kind: 'read',
             rules: await ensureProjectRules(false),
             subject: writeRuleSubject(abs),
-            sessionAllow: named || covered,
+            // appdata 敏感路径：文本点名（named）不算授权——模型复述路径就能绕过审批卡；
+            // 只认用户通过审批卡记住的读根 / 项目 allow 规则（covered），那是真正审核过的。
+            sessionAllow: isAppDataAsk ? covered : (named || covered),
         });
+        // appdata 敏感路径：auto 档的静默放行（source=auto）强制转 ask，交用户审核。
+        // session（已记住读根）/ project（显式 allow 规则）的放行予以保留，尊重用户显式授权。
+        if (isAppDataAsk && decision.decision === 'allow' && decision.source === 'auto') {
+            decision = {decision: 'ask', source: 'appdata', rule: ''};
+        }
         if (decision.decision === 'deny') {
             logPermission('read', abs, 'deny', decision.source, decision.rule);
             return {ok: false, message: '项目权限规则禁止读取该路径（' + decision.rule + '）。'};
@@ -7699,11 +7753,12 @@ export function createAIPanel(options) {
             return {ok: true, path: abs};
         }
         if (session && session.parentSessionId) {
-            return {ok: false, message: '该路径在工作区外且未获授权（权限档 ' + currentScopeOf(session) +
+            return {ok: false, message: '该路径在工作区外且未获授权（权限档 ' + scope +
                 '）。子代理不弹审批卡：请通过 agent_send 向主代理说明需要读取的目录，' +
                 '由主代理发起授权；获准后重试本读取。'};
         }
-        const answer = await requestReadApproval(ctx, toolName, abs, opts);
+        const answer = await requestReadApproval(ctx, toolName, abs, opts,
+            isAppDataAsk ? verdict.reason : '');
         if (!answer || !answer.approved) {
             return {ok: false, message: '用户未授权读取工作区外路径：' + abs +
                 '。不要重复尝试该路径；如确有必要，向用户说明需要读取该目录并等待其授权。'};
@@ -7711,7 +7766,7 @@ export function createAIPanel(options) {
         return {ok: true, path: abs};
     }
 
-    function requestReadApproval(ctx, toolName, abs, opts) {
+    function requestReadApproval(ctx, toolName, abs, opts, sensitiveHint) {
         const session = ctx && ctx.session;
         const toolMessage = ctx && ctx.toolMessage;
         if (!session || !toolMessage) return Promise.resolve({approved: false});
@@ -7721,23 +7776,29 @@ export function createAIPanel(options) {
             tool: toolName || 'read_file',
             path: abs,
             relPath: abs,
-            // 扫描类工具的授权对象就是目录本身，记住它；单文件读取记住父目录
-            rootDir: opts && opts.scanRoot ? normalizeReadRoot(abs) : readRootDirOf(abs),
+            // 扫描类工具的授权对象就是目录本身，记住它；单文件读取记住父目录。
+            // 应用数据目录敏感卡例外：rootDir 设为文件自身——父目录就是 appdata 根，
+            // 若按父目录记住，一次单文件批准会把整个 appdata 子树（含所有密钥/会话）放行。
+            rootDir: sensitiveHint ? normalizeReadRoot(abs)
+                : (opts && opts.scanRoot ? normalizeReadRoot(abs) : readRootDirOf(abs)),
             isDir: !!(opts && opts.scanRoot),
             remember: '',
+            // 应用数据目录审批卡带敏感提示，让用户看清批准的是密钥/会话数据目录
+            ...(sensitiveHint ? {sensitiveHint} : {}),
         };
         // scanRoot 只是「授权粒度记目录本身」；动词按工具名取——递归 list_dir 也走 scanRoot，
         // 但它不是搜索（此前会误弹「想搜索工作区外…」）
         const verb = toolName === 'list_dir' ? '列目录' : (opts && opts.scanRoot ? '搜索' : '读取');
+        const hint = sensitiveHint ? '（' + sensitiveHint + '）' : '工作区外';
         return registerPendingApproval(session, toolMessage, approval,
-            (session.title || '会话') + ' · 想' + verb + '工作区外 ' + abs + '，需要你确认');
+            (session.title || '会话') + ' · 想' + verb + hint + ' ' + abs + '，需要你确认');
     }
 
     // 扫描类工具（search_text / glob）的起点解析：缺省用范围根；显式 path 走 read_file
     // 同一条授权链（点名 / 已批准根 / 按档审批），并额外要求是已存在目录——Go 扫描
     // 会把文件路径静默改成父目录，实际范围会比模型预期的大。目录校验放在审批之前，
-    // 避免让用户批准一个不存在的路径。两条路径都先过 hardReadDenyReason
-    //（应用数据目录内 / 包含应用数据目录的起点一律拒绝）。
+    // 避免让用户批准一个不存在的路径。两条路径都先过 appDataAccessVerdict
+    //（full 放行 / read 硬拒 / edit·auto 弹卡；扫描起点包含应用数据目录同样按档分流）。
     async function resolveScanRoot(ctx, toolName, inputPath, opts) {
         const start = aiTextOf(inputPath).trim();
         if (!start) {
@@ -7745,10 +7806,11 @@ export function createAIPanel(options) {
             if (!scopeRoot) {
                 return {ok: false, message: '当前没有工作区范围，请先打开文件或文件夹，或用 path 指定目录'};
             }
-            // 默认扫描根也受硬拒约束：工作区若覆盖应用数据目录，不能整树扫进密钥与会话数据
-            const denyReason = hardReadDenyReason(scopeRoot, await getAIAppDir(), {scanRoot: true});
-            if (denyReason) return {ok: false, message: denyReason};
-            return {ok: true, path: scopeRoot};
+            // 默认扫描根与显式 path 走同一条授权链，口径一致：工作区若覆盖应用数据目录，
+            // read 档硬拒 / edit·auto 弹审批卡 / full 放行（resolveReadPathWithApproval 内
+            // verdict=ask 时不提前返回、继续走审批）。此前这里直接拒绝不弹卡，与显式分支不一致。
+            return resolveReadPathWithApproval(ctx, toolName, scopeRoot, {scanRoot: true})
+                .then((r) => r.ok ? {ok: true, path: r.path} : r);
         }
         let abs = '';
         try {
@@ -8317,6 +8379,30 @@ export function createAIPanel(options) {
 
     // ---- 浏览器使用（每会话独立标签页 + 独立 profile）----
 
+    // 页面交互闸（docs/unfinished-plans/permission-policy-table.md §2.3b）：
+    // ① 档位判定走能力表（read=deny / edit+auto=ask / full=allow），与执行侧兜底同源；
+    // ② ask 档弹动作审批卡，勾「本会话允许操作该站点」后同 origin 免重复询问；
+    // ③ 输入内容绝不回显（只给字数）——审批卡会随 toolMessage 落进会话 JSONL，密码一旦回显就永久留档。
+    async function browserActGate(ctx, toolName, input, tab) {
+        const session = ctx && ctx.session;
+        if (!session || !tab) return '';
+        const scope = currentScopeOf(session);
+        const denied = policyDenyText(toolName, 'web_act', scope);
+        if (denied) return denied;
+        if (resolveScopePolicy('web_act', scope) !== 'ask') return '';
+        const origin = await browserOriginOf(tab, backend.BrowserState ? (id) => backend.BrowserState(id) : null);
+        const allowed = Array.isArray(session.browserActAllowOrigins) ? session.browserActAllowOrigins : [];
+        if (origin && allowed.includes(origin)) return '';
+        const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('browser_act', {
+            origin,
+            toolName,
+            summary: browserActSummary(toolName, input),
+        }));
+        if (answer.error) return '页面操作审批失败：' + answer.error;
+        if (answer.approved) return '';
+        return answer.cancelled ? '用户已停止生成，页面操作未执行。' : '用户拒绝了本次页面操作，未执行。';
+    }
+
     async function ensureBrowserTab(session) {
         if (!browserHost) throw new Error('浏览器宿主不可用');
         if (session.browserTabId) {
@@ -8618,19 +8704,11 @@ export function createAIPanel(options) {
             return desktopAvailabilityMessage(avail);
         }
         const reason = aiTextOf(params && params.reason).slice(0, 300);
-        const answer = await requestActionApproval(session, ctx.toolMessage, {
-            action: 'request_desktop_control',
-            title: 'AI 请求控制你的电脑（桌面控制）',
-            target: (session.title || '本会话') + '（仅本会话生效，随时可关闭）',
-            newValue: '启用桌面控制：读取界面 / 点击 / 输入 / 滚动 / 剪贴板',
-            risk: 'high',
-            warnings: [
-                'AI 可读取其他窗口的控件树，并在其中点击与输入',
-                'AI 进入控制模式时，面板顶部会显示「AI 正在控制你的电脑」，随时可点它立即收回',
-                '10 秒内有你的键鼠输入时，AI 的操作会短暂让位给你',
-            ],
-            source: reason ? 'AI 申请理由：' + reason : 'AI 主动申请（未说明理由）',
-        });
+        // 文案与风险在 ai/security/ai-action-specs.js（P4 第 4 步）
+        const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('request_desktop_control', {
+            sessionTitle: session.title || '',
+            reason,
+        }));
         if (answer.error) return '桌面控制申请失败：' + answer.error;
         if (!answer.approved) {
             return answer.cancelled ? '用户已停止生成，桌面控制未开启。' : '用户拒绝了桌面控制授权：本会话不会操作桌面。';
@@ -8667,6 +8745,8 @@ async function requestActionApproval(session, toolMessage, info) {
         locate: spec.locate,
         scriptHash: spec.scriptHash,
         scriptText: spec.scriptText,
+        rememberLabel: spec.rememberLabel,
+        rememberPayload: spec.rememberPayload,
         sessionId: session.id,
         remember: '',
     };
@@ -9420,10 +9500,22 @@ async function requestApproval(session, toolMessage, info) {
                 }
             }
         } else if (approval.kind === 'action') {
-            // 动作审批默认一次性授权；唯独 browser_evaluate 审批卡勾了「本会话允许相同脚本」时，
-            // 把脚本指纹记进本会话放行集合（仅本会话有效，不落全局/项目规则）。
+            // 动作审批默认一次性授权；两类「记住」例外（都仅本会话有效，不落全局/项目规则）：
+            //   · browser_evaluate：记脚本指纹（相同脚本免重复确认）；
+            //   · browser_click/type/...：记站点 origin（同站点免重复确认）。
             if (approved && remember === 'session' && approval.scriptHash && entry.session) {
                 aiAddUnique(entry.session.browserScriptAllow, approval.scriptHash);
+                persistSessions();
+                approval.remember = 'session';
+            } else if (approved && remember === 'session' && approval.actionName === 'compact_session' && entry.session) {
+                // 「本会话总是允许 AI 压缩」：会话级开关，换会话重新问
+                entry.session.compactAllowAlways = true;
+                persistSessions();
+                approval.remember = 'session';
+            } else if (approved && remember === 'session' && approval.actionName === 'browser_act'
+                && approval.rememberPayload && entry.session) {
+                if (!Array.isArray(entry.session.browserActAllowOrigins)) entry.session.browserActAllowOrigins = [];
+                aiAddUnique(entry.session.browserActAllowOrigins, approval.rememberPayload);
                 persistSessions();
                 approval.remember = 'session';
             }
@@ -10061,6 +10153,17 @@ async function requestApproval(session, toolMessage, info) {
                         + '）。不要重试，在最终结论中说明该限制，由主代理决定如何处理。'
                     : '项目权限规则禁止写入：' + info.relPath + '（规则 ' + ruleHit.rule + '）';
             }
+            // 子代理没有审批通道：appdata 敏感写入确定性拒绝（对齐读侧 ask→deny）。
+            // 否则 full 父派出的 danger-full-access 子代理可写 appdata，却读不了同一文件（倒挂）。
+            if (info.appDataSensitive) {
+                logPermission('write', rel, 'deny', 'appdata', '');
+                toolMessage.status = 'done';
+                toolMessage.activityStatus = 'denied';
+                toolMessage.content = '子代理不能写入应用数据目录';
+                refreshToolWrap(session, toolMessage);
+                return '写入被拒绝：应用数据目录含 API 密钥与会话数据，子代理没有审批通道，不能写入其中的文件。' +
+                    '请在最终结论中说明需要写入的路径，由主代理发起并接受审批。';
+            }
             const verdict = subWriteVerdict(subCaps, info.path);
             if (verdict.verdict === 'deny') {
                 logPermission('write', rel, 'deny', 'agent-caps', '');
@@ -10083,6 +10186,11 @@ async function requestApproval(session, toolMessage, info) {
                 // 自动应用，非 full 档一律转人工——判定在 decidePermission write 分支。
                 outOfWorkspace: info.outOfWorkspace === true,
             });
+            // 应用数据目录敏感写入：auto 档的静默放行（source=auto）强制转 ask，交用户审核。
+            // session（已批准路径）/ project（显式 allow）的放行予以保留，尊重用户显式授权。
+            if (info.appDataSensitive && decision.decision === 'allow' && decision.source === 'auto') {
+                decision = {decision: 'ask', source: 'appdata', rule: ''};
+            }
         }
         logPermission('write', rel, decision.decision, decision.source, decision.rule);
         if (decision.decision === 'deny') {
@@ -10261,8 +10369,10 @@ async function requestApproval(session, toolMessage, info) {
             return '删除被拒绝：子代理没有审批通道，不能删除文件。请在最终结论中说明需要删除的路径，由主代理发起删除。';
         }
         // auto 档直删的风险合成（与 write 的 risky 同源口径）：工作区外 / 风险路径 / 脏文件 /
-        // 展开超量级 / 文件总大小超 AI_DELETE_SIZE_ASK / 模型请求彻底删除，任一命中整单转人工。
-        const risky = entries.some((e) => e.riskyPath || e.dirty || e.outOfWorkspace) ||
+        // 应用数据目录敏感子树 / 展开超量级 / 文件总大小超 AI_DELETE_SIZE_ASK / 模型请求彻底删除，
+        // 任一命中整单转人工。appDataSensitive 必须计入——否则 auto 档删 appdata 密钥文件静默放行，
+        // 与工具描述承诺的「edit/auto 弹卡」不符（2026-11-30 审查发现）。
+        const risky = entries.some((e) => e.riskyPath || e.dirty || e.outOfWorkspace || e.appDataSensitive) ||
             totalEntries > AI_DELETE_BULK_WARN || anyTruncated ||
             totalSize >= AI_DELETE_SIZE_ASK || permanent;
         // 逐条判定：任一 deny 整单拒；ask 与 allow 混合时整单弹卡（批准覆盖整单）
@@ -11334,6 +11444,19 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (name.startsWith('mcp__')) return executeMcpTool(name, input, ctx);
         // 插件工具：同样零侵入 switch，审批口径与 MCP 对齐（见 plugin-tool-security.md）
         if (name.startsWith('plugin__')) return executePluginTool(name, input, ctx);
+        // 档位能力表 deny-only 兜底（docs/unfinished-plans/permission-policy-table.md P2a）：
+        // 只拦「表明令禁止」的能力，allow / ask 一律不干预——read 卡、命令卡、动作卡照旧走
+        // 各域原有链路。未登记工具（MCP / 插件 / 未来新增）映射为 null，天然跳过、不被误杀。
+        const catalogEntry = AI_TOOL_CATALOG[name];
+        if (catalogEntry) {
+            const policyDenied = policyDenyText(name, capabilityOfTool(name, catalogEntry.group), currentScopeOf(ctx && ctx.session));
+            if (policyDenied) return policyDenied;
+        }
+        // 工具注册表查表（tool-action-registry P1）：注册表工具继承上方计划模式闸与 deny-only
+        // 兜底（与 switch case 同覆盖），查不到走原 switch/default 的「未知工具」报错——
+        // 顺序不许动（守卫钉死：闸 → 旁路 → 兜底 → 查表 → 预载 → switch）。
+        const regHandler = toolRegistry.get(name);
+        if (regHandler) return regHandler(input, ctx);
         // 外部工具执行前确保来源配置已读入（缓存命中时只是微任务；首次失败会重试）
         if (name === 'web_search' || name === 'web_fetch' || name === 'ocr' ||
             name === 'text_to_speech' || name === 'transcribe_audio') {
@@ -11403,6 +11526,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 // 否则 auto 档会用读授权放行工作区外路径、零审批写入（见 S4）。
                 let path;
                 let outOfWorkspace = false;
+                let appDataSensitive = false;
                 if (action === 'maintain') {
                     if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('维护大纲缺少会话上下文');
                     // 写闸四件套：计划模式零副作用 / 只读档无写权 / 无隔离区子代理只读 /
@@ -11417,6 +11541,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     const resolved = await resolveWritePath(input.path, ctx.session);
                     path = resolved.path;
                     outOfWorkspace = resolved.outOfWorkspace;
+                    appDataSensitive = resolved.appDataSensitive;
                 } else {
                     const resolved = await resolveReadPathWithApproval(ctx, 'code_outline', input.path);
                     if (!resolved.ok) return resolved.message;
@@ -11469,7 +11594,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const stats = diffStats(ops);
                 const preview = buildDiffPreview(ops);
                 const msg = await applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
-                    tool: 'code_outline', path, relPath, outOfWorkspace, content: next,
+                    tool: 'code_outline', path, relPath, outOfWorkspace, appDataSensitive, content: next,
                     eol: read.data.eol, hasBom: !!read.data.hasBom, enc: read.data.enc,
                     expectMtime: (read.data && read.data.mtime) || '', newFile: false,
                     added: stats.added, removed: stats.removed,
@@ -11896,67 +12021,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     ? '消息已弹出并送入状态栏【消息】中心：' + title
                     : '消息已送入状态栏【消息】中心：' + title;
             }
-            case 'reminder_add': {
-                if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
-                const title = aiTextOf(input.title).trim().slice(0, AI_REMINDER_TITLE_MAX);
-                if (!title) throw new Error('提醒标题为空');
-                const blocked = reminderAddBlocked(ctx.session.reminders);
-                if (blocked) throw new Error(blocked);
-                if (!Array.isArray(ctx.session.reminders)) ctx.session.reminders = [];
-                ctx.session.reminders = normalizeReminders(ctx.session.reminders.concat([{
-                    id: aiNowId('rem-'),
-                    title,
-                    detail: aiTextOf(input.detail).trim().slice(0, AI_REMINDER_DETAIL_MAX),
-                    status: 'open',
-                    createdAt: Date.now(),
-                }]));
-                persistSessions();
-                syncRemindersUI(ctx.session);
-                return '已添加任务提醒 [' + ctx.session.reminders[ctx.session.reminders.length - 1].id + ']：' + title +
-                    '（清单 ' + ctx.session.reminders.length + '/' + AI_REMINDER_LIMIT + '，每轮对话开始会注入给你）';
-            }
-            case 'reminder_list': {
-                if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
-                const list = Array.isArray(ctx.session.reminders) ? ctx.session.reminders : [];
-                if (!list.length) return '任务提醒清单为空（可用 reminder_add 添加，上限 ' + AI_REMINDER_LIMIT + ' 条）。';
-                return '任务提醒（' + list.length + '/' + AI_REMINDER_LIMIT + '）：\n' + list.map((item) =>
-                    '- [' + item.id + '] ' + (item.status === 'done' ? '（已完成）' : '') + item.title +
-                    (item.detail ? ' — ' + item.detail : '')
-                ).join('\n');
-            }
-            case 'reminder_update': {
-                if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
-                const id = aiTextOf(input.id).trim();
-                const list = Array.isArray(ctx.session.reminders) ? ctx.session.reminders : [];
-                const item = list.find((entry) => entry && entry.id === id);
-                if (!item) throw new Error('提醒不存在：' + id + '（先用 reminder_list 查看 id）');
-                if (input.status !== undefined) {
-                    if (input.status !== 'open' && input.status !== 'done') throw new Error('status 只能是 open 或 done');
-                    item.status = input.status;
-                }
-                if (input.title !== undefined) {
-                    const nextTitle = aiTextOf(input.title).trim();
-                    if (!nextTitle) throw new Error('提醒标题不能为空');
-                    item.title = nextTitle.slice(0, AI_REMINDER_TITLE_MAX);
-                }
-                if (input.detail !== undefined) item.detail = aiTextOf(input.detail).trim().slice(0, AI_REMINDER_DETAIL_MAX);
-                ctx.session.reminders = normalizeReminders(list);
-                persistSessions();
-                syncRemindersUI(ctx.session);
-                return '已更新任务提醒 [' + item.id + ']：' + item.title + (item.status === 'done' ? '（已完成）' : '（进行中）');
-            }
-            case 'reminder_remove': {
-                if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
-                const id = aiTextOf(input.id).trim();
-                const list = Array.isArray(ctx.session.reminders) ? ctx.session.reminders : [];
-                const index = list.findIndex((entry) => entry && entry.id === id);
-                if (index < 0) throw new Error('提醒不存在：' + id + '（先用 reminder_list 查看 id）');
-                const removed = list.splice(index, 1)[0];
-                ctx.session.reminders = normalizeReminders(list);
-                persistSessions();
-                syncRemindersUI(ctx.session);
-                return '已删除任务提醒 [' + removed.id + ']：' + removed.title;
-            }
+            // reminder_* 四工具执行体已迁 chat/ai-reminders.js 的 createReminderToolHandlers
+            // （tool-action-registry P3 首批），经构造区 toolRegistry 查表直达。
             // ---------- 计时器（timer_list / start_timer / stop_timer）：Go 侧计时，到点系统消息唤醒 ----------
             // timer_list：主代理与子/孙代理共享的只读时钟（按会话树过滤，只有读权）
             case 'timer_list': {
@@ -12312,6 +12378,29 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                      'add_pre_command', 'update_pre_command', 'remove_pre_command'].includes(action)) {
                     throw new Error('计划模式下禁止 ' + action + '：该动作会真实改变应用状态或触发模型调用，属于执行阶段，等用户批准计划后再执行（设置树 / 群列表等只读动作不受限）。');
                 }
+                // 会话统计（只读）：本会话或按 sessionId 读别的会话（read 档仅本会话）。
+                // 读范围判定与装配在 insightMod 内，这里只做薄转发。
+                if (action === 'get_session_stats') {
+                    return await insightMod.sessionStatsText(ctx && ctx.session, (input.params && typeof input.params === 'object') ? input.params : {});
+                }
+                // 本机用量账本（只读、不发网络：读的是本地派生统计库）
+                if (action === 'get_usage_stats') {
+                    return await insightMod.usageStatsText((input.params && typeof input.params === 'object') ? input.params : {});
+                }
+                // 压缩请求：read 拒绝 / edit+auto 审批 / full 直通；语义是「登记意图、轮末执行」
+                if (action === 'compact_session') {
+                    return await insightMod.requestCompactAction(ctx, (input.params && typeof input.params === 'object') ? input.params : {});
+                }
+                // 环境自检（只读聚合）：版本 / 配置 / 工具面 / 当前会话 / 统计库
+                if (action === 'get_health') {
+                    return await healthReportMod.healthText(ctx && ctx.session);
+                }
+                // 权限概览（只读）：现场探针问 decidePermission / 能力表，不维护静态矩阵
+                if (action === 'get_permissions') {
+                    const rules = await ensureProjectRules(false);
+                    return permissionReportMod.permissionsText(ctx && ctx.session,
+                        (input.params && typeof input.params === 'object') ? input.params : {}, rules);
+                }
                 // 桌面控制申请必须由用户在审批卡上批准（全档必弹，含完全权限）；执行体在本闭包内
                 // （要 session 与 pendingApprovals 通道），故不进 runAppAction 的 switch。
                 if (action === 'request_desktop_control') {
@@ -12583,6 +12672,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 if (!selector && !clickText) throw new Error('selector 与 text 至少给一个');
                 if (selector && clickText) throw new Error('selector 与 text 只能给一个');
                 const tab = await ensureBrowserTab(ctx.session);
+                const actGate = await browserActGate(ctx, 'browser_click', input, tab);
+                if (actGate) return actGate;
                 // 文本模式走「最小可点击元素」查找（选择器难写时更稳），选择器模式保持原行为
                 const script = clickText
                     ? buildTextClickScript(clickText)
@@ -12597,6 +12688,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const text = aiTextOf(input.text);
                 if (!selector) throw new Error('selector 为空');
                 const tab = await ensureBrowserTab(ctx.session);
+                const actGate = await browserActGate(ctx, 'browser_type', input, tab);
+                if (actGate) return actGate;
                 const script = '(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return JSON.stringify({ok: false, message: "未找到元素"}); el.focus(); el.value = ' + JSON.stringify(text) + '; el.dispatchEvent(new Event("input", {bubbles: true})); el.dispatchEvent(new Event("change", {bubbles: true})); return JSON.stringify({ok: true, tag: el.tagName}); })()';
                 const raw = await backend.BrowserEval(tab.id, script);
                 const result = browserEvalObject(raw);
@@ -12606,6 +12699,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             case 'browser_press_key': {
                 const key = aiTextOf(input.key).trim() || 'Enter';
                 const tab = await ensureBrowserTab(ctx.session);
+                const actGate = await browserActGate(ctx, 'browser_press_key', input, tab);
+                if (actGate) return actGate;
                 const raw = await backend.BrowserEval(tab.id, buildPressKeyScript(key, input.modifiers));
                 browserEvalObject(raw);
                 return '已派发按键：' + describeKeyCombo(key, input.modifiers);
@@ -12653,6 +12748,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const selector = aiTextOf(input.selector).trim();
                 const script = buildHoverScript(selector);
                 const tab = await ensureBrowserTab(ctx.session);
+                const actGate = await browserActGate(ctx, 'browser_hover', input, tab);
+                if (actGate) return actGate;
                 const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
                 if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '悬停失败');
                 return '已悬停：' + (result.tag || '元素') + (result.text ? '（' + result.text + '）' : '') +
@@ -12662,6 +12759,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const selector = aiTextOf(input.selector).trim();
                 const script = buildSelectScript(selector, {value: input.value, label: input.label});
                 const tab = await ensureBrowserTab(ctx.session);
+                const actGate = await browserActGate(ctx, 'browser_select', input, tab);
+                if (actGate) return actGate;
                 const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
                 if (!result || result.ok === false) {
                     const options = Array.isArray(result && result.options)
@@ -12688,20 +12787,12 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 if (route === 'deny') throw new Error('只读档不允许执行页面脚本');
                 if (route === 'approve') {
                     if (!guard.ok) throw new Error('页面脚本未执行：' + guard.reason);
-                    const answer = await requestActionApproval(ctx.session, ctx.toolMessage, {
-                        action: 'browser_evaluate',
-                        title: 'AI 请求在页面执行脚本',
-                        // 脚本全文走独立的 scriptText（不经 target 的截断）；target 只留一句摘要。
-                        target: '共 ' + script.length + ' 字符，全文见下方「脚本」栏',
-                        risk: 'high',
-                        warnings: [
-                            '将在本会话的浏览器标签页里执行这段 JavaScript，脚本可读取页面数据并操作 DOM',
-                            '脚本内容来自 AI，可能不可信：请逐字核对，确认没有敏感数据外发或破坏性操作后再批准',
-                        ],
-                        source: '本会话允许相同脚本后，相同脚本不再重复询问',
+                    const answer = await requestActionApproval(ctx.session, ctx.toolMessage, buildActionApprovalSpec('browser_evaluate', {
+                        scriptLength: script.length,
+                        // 全文与指纹经 passThrough 原样透传（不经 target 截断）
                         scriptHash: fingerprint,
                         scriptText: guard.text,
-                    });
+                    }));
                     if (answer.error) throw new Error('页面脚本审批失败：' + answer.error);
                     if (!answer.approved) {
                         return answer.cancelled ? '用户已停止生成，页面脚本未执行。' : '用户拒绝了页面脚本：未执行。';
@@ -12720,6 +12811,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     throw new Error('宽高需在 200–8000 像素之间');
                 }
                 const tab = await ensureBrowserTab(ctx.session);
+                const actGate = await browserActGate(ctx, 'browser_resize', input, tab);
+                if (actGate) return actGate;
                 const applied = browserHost && typeof browserHost.applyViewport === 'function'
                     ? await browserHost.applyViewport(tab.id, {mode: 'fixed', width, height})
                     : null;
@@ -12974,6 +13067,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const resolved = await resolveWritePath(input.path, ctx.session);
                 const path = resolved.path;
                 const outOfWorkspace = resolved.outOfWorkspace;
+                const appDataSensitive = resolved.appDataSensitive;
                 const relPath = aiRelPath(sessionScopeRoot(ctx.session), path);
                 assertNotCognitionPath(relPath);
                 const content = aiTextOf(input.content);
@@ -13012,6 +13106,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     path,
                     relPath,
                     outOfWorkspace,
+                    appDataSensitive,
                     content,
                     eol: existing.exists ? existing.data.eol : '',
                     hasBom: existing.exists ? !!existing.data.hasBom : false,
@@ -13029,6 +13124,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const resolved = await resolveWritePath(input.path, ctx.session);
                 const path = resolved.path;
                 const outOfWorkspace = resolved.outOfWorkspace;
+                const appDataSensitive = resolved.appDataSensitive;
                 const relPath = aiRelPath(sessionScopeRoot(ctx.session), path);
                 assertNotCognitionPath(relPath);
                 const oldString = aiTextOf(input.oldString);
@@ -13063,6 +13159,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     path,
                     relPath,
                     outOfWorkspace,
+                    appDataSensitive,
                     content: next,
                     eol: existing.data.eol,
                     hasBom: !!existing.data.hasBom,
@@ -13559,30 +13656,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     '（轮次 ' + (meta.rounds || 0) + ' · 用时 ' + Math.round((meta.ms || 0) / 1000) + 's' +
                     (meta.tokens ? ' · ' + meta.tokens + ' tokens' : '') + '）';
                 return head + '\n' + (outcome || '（无结论）');
-            }
-            // —— 会话消息化工具面（agent_send / agent_stop / wait_agent / agent_compact /
-            // session_list / session_send）：执行体按阶段落在 ai-subagents.js 与 ai-agent-notices.js，
-            // panel 只做这个薄分发（§4.11.2「施工即搬迁」）。
-            case 'agent_tree':
-            case 'agent_send':
-            case 'agent_stop':
-            case 'wait_agent':
-            case 'agent_compact':
-            case 'session_list':
-            case 'session_send': {
-                if (typeof agentToolHandler !== 'function') throw new Error('当前版本不支持工具：' + name);
-                return agentToolHandler(name, input, ctx);
-            }
-            // 多会话编排：计划审批 / 结构化回报 / 只读状态 / 仲裁控制。执行体在宿主的
-            // orchestration 域（票据、审批卡、会话派发都归它），ai/ 只做薄分发。
-            case 'orchestration_plan':
-            case 'orchestration_report':
-            case 'orchestration_status':
-            case 'orchestration_control': {
-                if (!orchestration || typeof orchestration.runTool !== 'function') {
-                    throw new Error('当前版本不支持编排工具（宿主未接线）');
-                }
-                return orchestration.runTool(name, input, ctx);
             }
             default:
                 throw new Error('未知工具：' + name);
@@ -15030,7 +15103,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             }
             setTimeout(() => {
                 if (!anyStreaming() && !oneShot && !compactStartingSessionId && !currentQueueItems().length) {
-                    maybeAutoCompact(session);
+                    // AI 登记的压缩优先于自动压缩：同一时刻只跑一个压缩任务（oneShot 是全局单例）
+                    if (!insightMod.runPendingCompact(session)) maybeAutoCompact(session);
                 }
             }, 0);
         }
@@ -15958,7 +16032,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         persistSessions();
     }
 
-    function stopGeneration(target, byUser) {
+    function stopGeneration(target, byUser, options) {
         const current = target || syncStreamView();
         if (!current) {
             const viewing = currentSession();
@@ -15979,7 +16053,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 抢占 = 放弃当前任务：挂着的 pending steer 一并作废（排队消息照旧保留）。
         queueMod.clearSteer(sessionId);
         renderMessageQueue();
-        stopSubAgentsOf(sessionId);
+        // keepBackground=true（停止按钮 popover「仅停止主会话」）时保留后台子代理，只停 blocking。
+        // 缺省 undefined 时行为完全不变——所有存量调用点都不传第三参。
+        stopSubAgentsOf(sessionId, options);
         // 排队的 / 在飞的自动审批分类请求也一并撤销：工具会转人工确认，不会白等 12 秒
         cancelClassifierJobs(sessionId);
         cancelPendingApprovals('用户已停止生成，写操作已取消', sessionId);
@@ -16039,7 +16115,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
 
     function scopeDescription(scope) {
         if (scope === 'full') return '不再询问，可自由访问用户的文件、终端和网络';
-        if (scope === 'auto') return '仅在检测到潜在风险时询问';
+        if (scope === 'auto') return '仅在检测到潜在风险时询问（页面点击 / 输入也会问）';
         if (scope === 'edit') return '执行命令、修改工作区文件前，始终询问';
         return '只能查看文件与页面，不执行修改';
     }
@@ -18900,6 +18976,70 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     const estimateApiMessagesContext = (...args) => dialogsMod.estimateApiMessagesContext(...args);
     const estimateCurrentTokens = (...args) => dialogsMod.estimateCurrentTokens(...args);
 
+    // 会话自省（app_control 的 get_session_stats）：装配与跨会话口径在 session/ai-session-insight.js，
+    // 这里只提供依赖（getter 活引用；config 是可变 let，锚点是 lastBuildAnchor）。
+    // 操作留痕（可选注入）：未注入时静默不记，不影响功能
+    const activityLogOf = () => (typeof opts.activityLog === 'function' ? opts.activityLog() : null);
+    const insightMod = createAISessionInsight({
+        logActivity: (action, target, detail) => {
+            const log = activityLogOf();
+            if (log && typeof log.log === 'function') log.log(action, target, detail, {actor: 'ai', source: 'ai'});
+        },
+        sessionById, currentScopeOf, ensureSessionLoaded,
+        buildApiMessages, promptTextOf, toolsTokenEstimate,
+        estimateApiMessagesContext: (...args) => estimateApiMessagesContext(...args),
+        estimateCurrentTokens: (...args) => estimateCurrentTokens(...args),
+        sessionUsageTotals: (...args) => sessionUsageTotals(...args),
+        contextWindowOf, compactThresholdOf, profileOf, entryOf, sessionScopeRoot,
+        getBuildAnchor: () => lastBuildAnchor,
+        setBuildAnchor: (value) => { lastBuildAnchor = value; },
+        getConfig: () => config,
+        aiFormatCompactTokens, aiFormatCompactDuration,
+        // 用量账本（get_usage_stats）：Go 侧派生统计库；绑定缺失时返回 null，由模块给失败文案
+        getUsageSnapshot: (range) => (backend && typeof backend.AIUsageStatsSnapshot === 'function'
+            ? backend.AIUsageStatsSnapshot(range) : null),
+        // 压缩请求（compact_session）：审批卡 + 轮末执行；startCompact / streamOf 都是本闭包的
+        // 函数声明（hoisted），构造期只存引用，调用发生在轮末。
+        buildActionApprovalSpec,
+        requestActionApproval: (...args) => requestActionApproval(...args),
+        persistSessions: () => persistSessions(),
+        streamOf: (id) => streamOf(id),
+        isSessionIdle: (target) => !streamOf(target && target.id) && !oneShot && !compactStartingSessionId,
+        startCompact: (options) => startCompact(options),
+        flash: (text, isError) => flash(text, isError),
+    });
+
+    // 权限概览（app_control 的 get_permissions）：探针表与文本在 security/ai-permissions-report.js。
+    const permissionReportMod = createAIPermissionsReport({
+        decidePermission, resolveScopePolicy, currentScopeOf,
+    });
+
+    // 环境自检（app_control 的 get_health）：只读聚合，不初始化任何子系统（不 refresh MCP）。
+    const healthReportMod = createAIHealthReport({
+        getVersion: () => (backend && typeof backend.GetAppVersion === 'function' ? backend.GetAppVersion() : ''),
+        getConfig: () => config,
+        profileOf: (target) => profileOf(target),
+        currentScopeOf: (target) => currentScopeOf(target),
+        sessionRoot: (target) => sessionScopeRoot(target),
+        panelOpen: () => isOpen(),
+        appControlOn: () => appControlOn(),
+        getMcpState: () => mcpMod.getState(),
+        getPluginLoadErrors: () => getPluginLoadErrors(),
+        desktopState: (target) => ({
+            installed: desktopInstalledForUI(),
+            enabled: !!(target && desktopMod.enabledOn(target)),
+            active: !!(target && desktopMod.activeOn(target)),
+        }),
+        sessionState: (target) => ({
+            busy: !!(target && streamOf(target.id)),
+            queued: currentQueueItems().length,
+            compacting: !!(oneShot || compactStartingSessionId),
+            approvals: pendingApprovals.size,
+        }),
+        getUsageSnapshot: (range) => (backend && typeof backend.AIUsageStatsSnapshot === 'function'
+            ? backend.AIUsageStatsSnapshot(range) : null),
+    });
+
     // 压缩转录与请求组装已归位 ai-compact.js（主会话与子代理共用一份）
     function compactTranscript(session) {
         return compactTranscriptOf(session);
@@ -19075,7 +19215,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     ? (typeof options.retryAfter === 'object' ? {...options.retryAfter} : {})
                     : null,
                 trigger: {
-                    kind: auto ? 'auto' : 'manual',
+                    // byAI：模型自己请求的压缩（compact_session），与 auto / manual 区分开留痕
+                    kind: (options && options.byAI) ? 'ai' : (auto ? 'auto' : 'manual'),
                     force: !!(options && options.force),
                     windowSize: triggerWindow,
                     threshold: triggerThreshold,
@@ -20328,6 +20469,13 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (el.send) el.send.addEventListener('click', (e) => submitFromComposer(e));
         // 注意：不能直接传函数引用，click 会把 MouseEvent 当第一个参数（会被当成要停止的流）
         if (el.stop) el.stop.addEventListener('click', () => stopGeneration(undefined, true));
+        // 停止按钮悬浮选项（逻辑在 chat/ai-stop-options.js）：依赖走 getter 惰性求值
+        if (el.stop) createStopOptions({
+            stopBtn: el.stop, stopGeneration: (...a) => stopGeneration(...a),
+            runningBackgroundCountOf: (id) => subagentsMod.runningBackgroundCountOf(id),
+            currentSessionId: () => (currentSession() || {}).id || '',
+            hasLiveStream: () => !!streamOf((currentSession() || {}).id),
+        });
         panel.querySelectorAll('.ai-resize').forEach((handle) => {
             handle.addEventListener('pointerdown', (e) => startResize(e, handle.dataset.aiResize));
         });
@@ -21100,6 +21248,32 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         return subagentsMod.handleAgentTool(name, input, ctx);
     }
 
+    // 工具执行注册表（tool-action-registry P1）：薄分发工具查表直达，case 热区停止生长。
+    // 新工具默认落域模块 bundle 后并入此处数组；switch case 仅用于存量工具。
+    // 原 switch 尾部两组薄分发（会话消息化 7 标签 → agentToolHandler、编排 4 标签 → orchestration.runTool）
+    // 迁出于此，各自 case 内的守卫随迁进 run 闭包，异常语义逐字保持。
+    const toolRegistry = createAIToolRegistry([
+        forwardEntries(
+            ['agent_tree', 'agent_send', 'agent_stop', 'wait_agent', 'agent_compact', 'session_list', 'session_send'],
+            (name, input, ctx) => {
+                if (typeof agentToolHandler !== 'function') throw new Error('当前版本不支持工具：' + name);
+                return agentToolHandler(name, input, ctx);
+            },
+        ),
+        forwardEntries(
+            ['orchestration_plan', 'orchestration_report', 'orchestration_status', 'orchestration_control'],
+            (name, input, ctx) => {
+                if (!orchestration || typeof orchestration.runTool !== 'function') {
+                    throw new Error('当前版本不支持编排工具（宿主未接线）');
+                }
+                return orchestration.runTool(name, input, ctx);
+            },
+        ),
+        // 任务提醒四工具（tool-action-registry P3 首批）：bundle 工厂落 chat/ai-reminders.js，
+        // deps 传工厂内函数引用（persistSessions / syncRemindersUI 是 hoisted function，安全）
+        createReminderToolHandlers({aiNowId, persistSessions, syncRemindersUI}),
+    ]);
+
     // 子代理域（阶段 3 拆出：ai-subagents.js；hudReady/chipsPopKind 经访问器，注册表经 ctx 注入）
     const subagentsMod = createAISubagents({
         el,
@@ -21431,6 +21605,15 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     // 路径一律 resolveWithinRoot 钳在**群所属工作区**内（越界即拒，无审批、无提权），
     // 无会话耦合（不记 write-guard 指纹——成员不写文件；无工具卡、无留痕注入）。
     // 返回文本直接作为 tool 结果回给成员模型；错误也以文本返回（工具轮不抛异常）。
+    // 应用数据目录：群成员一律按只读档处理且没有审批通道，敏感路径（含扫描起点包含
+    // appdata）确定性拒绝——否则群工作区若是用户主目录，成员模型能绕过主会话的档位闸
+    // 直接读到 ai-config.json（2026-11-30 审查发现）。
+    async function memberAppDataDeny(path, opts) {
+        const verdict = appDataAccessVerdict('read', path, await getAIAppDir(), 'read', opts);
+        if (verdict.verdict === 'pass') return null;
+        return '路径位于应用数据目录（含 API 密钥与会话数据），群成员工具不允许访问；' +
+            '请把 path 缩小到不含它的子目录。';
+    }
     async function execMemberTool(name, argsJson, workspace) {
         let input = {};
         try {
@@ -21443,6 +21626,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             if (name === 'read_file') {
                 const resolved = resolveWithinRoot(workspace, aiText(input.path));
                 if (!resolved.ok) return resolved.error;
+                const appDeny = await memberAppDataDeny(resolved.path);
+                if (appDeny) return appDeny;
                 let read;
                 try {
                     read = await readTextFile(resolved.path, null);
@@ -21466,6 +21651,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const depth = Math.max(1, Math.min(8, Math.round(Number(input.depth) || 1)));
                 const resolved = resolveWithinRoot(workspace, rel);
                 if (!resolved.ok) return resolved.error;
+                const appDeny = await memberAppDataDeny(resolved.path, depth > 1 ? {scanRoot: true} : undefined);
+                if (appDeny) return appDeny;
                 if (depth > 1) {
                     const tree = await backend.ReadDirTree(resolved.path, depth);
                     const lines = ['目录：' + rel + '（递归 ' + (tree ? tree.depth : depth) + ' 层）'];
@@ -21494,6 +21681,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const start = aiText(input.path).trim();
                 const resolved = resolveWithinRoot(workspace, start || '.');
                 if (!resolved.ok) return resolved.error;
+                const appDeny = await memberAppDataDeny(resolved.path, {scanRoot: true});
+                if (appDeny) return appDeny;
                 const root = resolved.path;
                 const opts = normalizeSearchOptions(input);
                 const hasAdvanced = typeof backend.SearchWorkspaceAdvanced === 'function';
@@ -21536,6 +21725,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const start = aiText(input.path).trim();
                 const resolved = resolveWithinRoot(workspace, start || '.');
                 if (!resolved.ok) return resolved.error;
+                const appDeny = await memberAppDataDeny(resolved.path, {scanRoot: true});
+                if (appDeny) return appDeny;
                 const maxResults = Math.max(1, Math.min(1000, Math.round(Number(input.maxResults) || 300)));
                 const result = await backend.FindFiles(resolved.path, pattern, maxResults);
                 const files = (result && result.files) || [];
@@ -21633,6 +21824,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         switchSession,
         // 活动栏会话图标状态点：宿主在工作区切换后主动重算（会话列表域统一计算并推回调）
         refreshSessionBadge: () => sessionListMod.refreshBadge(),
+        // 计划文件清除后的会话侧收尾（设置 → 存储与清理 → 计划文件）：清 activePlan + 写墓碑。
+        // 会话内存态只有本窗口摸得到，所以这一步必须由面板提供，settings 域经 deps 调进来。
+        planCleanup: planCleanupMod,
         whenReady: () => Promise.all([whenConfigReady(), whenSessionsReady()]).then(() => undefined),
         setMode,
         applySettings: applyPanelSettings,

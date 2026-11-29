@@ -4,12 +4,12 @@
 // 列表分组状态与搜索状态为域私有，随域迁入本模块。
 import {iconSvg} from '../../core/icons.js';
 import {renderEmptyState} from '../../core/empty-state.js';
-import {aiTextOf, aiFormatSessionTime, aiFormatBytes, AI_SESSION_READ_LIMIT} from '../core/ai-constants.js';
+import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.js';
 import {sessionActivityTs} from './ai-session-store.js';
 import {planAwaitingUserReply} from '../core/ai-plan-file.js';
 import {isTransientSession} from './ai-session-scope.js';
 import {isMultiWorkspace} from '../../core/root-scope.js';
-import {formatCount} from '../../core/humanize.js';
+import {formatCount} from '../../core/humanize.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.js';
 
 // 活动栏「AI 会话」图标状态点的聚合（纯函数，env 注入判定，便于单测）：
@@ -325,6 +325,26 @@ export function sessionMetaText(count, archived, timeText) {
     return (archived ? '已归档 · ' : '') + formatCount(count) + ' 条消息 · ' + timeText;
 }
 
+// 会话的「定时」胶囊：只统计绑定该会话且仍启用的任务（与头部定时胶囊同源口径，
+// 只是从「当前会话」换成「每条会话各自」）。停用的任务不显示——胶囊表达的是
+// 「这个会话还会被定时唤醒」，停用即不再是。纯函数，配 ai-session-list.test.mjs。
+export function sessionScheduleTasksOf(tasks, sessionId) {
+    const id = String(sessionId || '');
+    if (!id || !Array.isArray(tasks)) return [];
+    return tasks.filter((s) => s && s.enabled === true && s.sessionId === id);
+}
+
+// 定时胶囊的悬浮说明：逐条列任务名 + 排程描述（describeAISchedule 给「循环 · 每 N 分钟 · 下次 …」）。
+// 条数多时截到前 3 条，其余折叠成「还有 N 个」，避免长提示撑破列表。
+export function sessionScheduleTip(tasks) {
+    const list = Array.isArray(tasks) ? tasks : [];
+    if (!list.length) return '';
+    const MAX = 3;
+    const lines = list.slice(0, MAX).map((s) => (s.name || s.id || '任务') + '：' + describeAISchedule(s));
+    if (list.length > MAX) lines.push('还有 ' + (list.length - MAX) + ' 个任务');
+    return '本会话有 ' + list.length + ' 个启用中的定时任务\n' + lines.join('\n') + '\n点击打开该会话的定时任务';
+}
+
 export function createAISessionList(ctx) {
     const el = ctx.el;
     const sessionListEl = ctx.sessionListEl;
@@ -349,6 +369,9 @@ export function createAISessionList(ctx) {
     const stopSessionTurn = typeof ctx.stopSessionTurn === 'function' ? ctx.stopSessionTurn : () => {};
     const listFlash = typeof ctx.flash === 'function' ? ctx.flash : () => {};
     const copyText = typeof ctx.copyText === 'function' ? ctx.copyText : async () => {};
+    // 定时胶囊（会话列表条目）：任务域构造在本模块之后，经 getScheduleMod() 惰性取（闭包活引用），
+    // 缺省空操作保证浮窗与单测不报错。口径与头部定时胶囊同源，只是按每条会话取。
+    const getScheduleMod = typeof ctx.getScheduleMod === 'function' ? ctx.getScheduleMod : () => null;
     const currentSession = ctx.currentSession;
     // 首次读盘未完成（磁盘模式的启动瞬间）：sessions 还是占位，不能当真实列表画出来
     const sessionsPending = typeof ctx.sessionsPending === 'function' ? ctx.sessionsPending : () => false;
@@ -715,6 +738,24 @@ export function createAISessionList(ctx) {
                 const badge = document.createElement('span');
                 badge.className = 'ai-session-badge';
                 badge.textContent = '支线';
+                titleRow.appendChild(badge);
+            }
+            // 定时胶囊：绑定该会话且启用的定时任务（与头部定时胶囊同源口径）。
+            // 图标走注册表（iconSvg），不内联 SVG；点击打开该会话的定时任务弹层。
+            const schedMod = getScheduleMod();
+            const schedTasks = schedMod ? sessionScheduleTasksOf(schedMod.tasksOf(session.id), session.id) : [];
+            if (schedTasks.length) {
+                const badge = document.createElement('button');
+                badge.type = 'button';
+                badge.className = 'ai-session-badge sched';
+                badge.innerHTML = iconSvg('clock', 11) + '<span>' + (schedTasks.length > 1 ? '定时 ' + schedTasks.length : '定时') + '</span>';
+                const tip = sessionScheduleTip(schedTasks);
+                badge.dataset.tip = tip;
+                badge.setAttribute('aria-label', tip.replace(/\n/g, '，'));
+                badge.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    schedMod.openPopForSession(session, e.currentTarget);
+                });
                 titleRow.appendChild(badge);
             }
             // 编排：父会话显示进度汇总（同时是折叠开关）；批次子项显示自己的批次状态。

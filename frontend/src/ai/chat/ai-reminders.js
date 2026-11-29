@@ -419,3 +419,75 @@ export function createAIReminders(ctx) {
 
     return {mount, refresh, hidePopover, openCreateDialog, closeCreateDialog};
 }
+
+// ---------- reminder_* 工具执行 bundle（tool-action-registry P3 首批） ----------
+// 四个工具（reminder_add / list / update / remove）的执行体从 ai-panel.js 的 switch 迁入
+// 本域模块——提醒的清单语义（normalizeReminders / reminderAddBlocked）与每轮注入本就在
+// 这里，查表直达、case 热区停止生长。deps 注入面板侧函数引用（aiNowId / persistSessions /
+// syncRemindersUI）；aiTextOf 与上限常量文件头已 import。签名 (input, ctx) 与 switch case
+// 同参同返回值，异常文案逐字一致。
+export function createReminderToolHandlers(deps) {
+    return {
+        reminder_add: (input, ctx) => {
+            if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
+            const title = aiTextOf(input.title).trim().slice(0, AI_REMINDER_TITLE_MAX);
+            if (!title) throw new Error('提醒标题为空');
+            const blocked = reminderAddBlocked(ctx.session.reminders);
+            if (blocked) throw new Error(blocked);
+            if (!Array.isArray(ctx.session.reminders)) ctx.session.reminders = [];
+            ctx.session.reminders = normalizeReminders(ctx.session.reminders.concat([{
+                id: deps.aiNowId('rem-'),
+                title,
+                detail: aiTextOf(input.detail).trim().slice(0, AI_REMINDER_DETAIL_MAX),
+                status: 'open',
+                createdAt: Date.now(),
+            }]));
+            deps.persistSessions();
+            deps.syncRemindersUI(ctx.session);
+            return '已添加任务提醒 [' + ctx.session.reminders[ctx.session.reminders.length - 1].id + ']：' + title +
+                '（清单 ' + ctx.session.reminders.length + '/' + AI_REMINDER_LIMIT + '，每轮对话开始会注入给你）';
+        },
+        reminder_list: (input, ctx) => {
+            if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
+            const list = Array.isArray(ctx.session.reminders) ? ctx.session.reminders : [];
+            if (!list.length) return '任务提醒清单为空（可用 reminder_add 添加，上限 ' + AI_REMINDER_LIMIT + ' 条）。';
+            return '任务提醒（' + list.length + '/' + AI_REMINDER_LIMIT + '）：\n' + list.map((item) =>
+                '- [' + item.id + '] ' + (item.status === 'done' ? '（已完成）' : '') + item.title +
+                (item.detail ? ' — ' + item.detail : '')
+            ).join('\n');
+        },
+        reminder_update: (input, ctx) => {
+            if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
+            const id = aiTextOf(input.id).trim();
+            const list = Array.isArray(ctx.session.reminders) ? ctx.session.reminders : [];
+            const item = list.find((entry) => entry && entry.id === id);
+            if (!item) throw new Error('提醒不存在：' + id + '（先用 reminder_list 查看 id）');
+            if (input.status !== undefined) {
+                if (input.status !== 'open' && input.status !== 'done') throw new Error('status 只能是 open 或 done');
+                item.status = input.status;
+            }
+            if (input.title !== undefined) {
+                const nextTitle = aiTextOf(input.title).trim();
+                if (!nextTitle) throw new Error('提醒标题不能为空');
+                item.title = nextTitle.slice(0, AI_REMINDER_TITLE_MAX);
+            }
+            if (input.detail !== undefined) item.detail = aiTextOf(input.detail).trim().slice(0, AI_REMINDER_DETAIL_MAX);
+            ctx.session.reminders = normalizeReminders(list);
+            deps.persistSessions();
+            deps.syncRemindersUI(ctx.session);
+            return '已更新任务提醒 [' + item.id + ']：' + item.title + (item.status === 'done' ? '（已完成）' : '（进行中）');
+        },
+        reminder_remove: (input, ctx) => {
+            if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
+            const id = aiTextOf(input.id).trim();
+            const list = Array.isArray(ctx.session.reminders) ? ctx.session.reminders : [];
+            const index = list.findIndex((entry) => entry && entry.id === id);
+            if (index < 0) throw new Error('提醒不存在：' + id + '（先用 reminder_list 查看 id）');
+            const removed = list.splice(index, 1)[0];
+            ctx.session.reminders = normalizeReminders(list);
+            deps.persistSessions();
+            deps.syncRemindersUI(ctx.session);
+            return '已删除任务提醒 [' + removed.id + ']：' + removed.title;
+        },
+    };
+}

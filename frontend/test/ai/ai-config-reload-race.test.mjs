@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setImmediate} from 'node:timers/promises';
-import {rememberActiveSession as realRememberActiveSession, activeIdAfterConfigReload as realActiveIdAfterConfigReload} from '../../src/ai/session/ai-session-scope.js';
+import {rememberActiveSession as realRememberActiveSession, activeIdAfterConfigReload as realActiveIdAfterConfigReload, activeSessionKey as realActiveSessionKey} from '../../src/ai/session/ai-session-scope.js';
 
 const panel = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
 
@@ -60,6 +60,9 @@ function createHarness(options) {
         refreshSessionUI: () => {},
         windowWorkspacePath: () => 'W',
         aiWorkspaceKey: (value) => value,
+        // 热重读写回本工作区条目：键只认绑定工作区（activeSessionKey），活动文件不参与。
+        getWorkspaceContext: () => ({workspaceFolder: 'w', activeFile: null}),
+        activeSessionKey: realActiveSessionKey,
         // 热重读视图保留（2026-11-29）：面板正在显示的会话（viewedId）与内存会话表。
         // activeSessionId / rememberActiveSession / activeIdAfterConfigReload 用真实现，
         // 只把「本地 config」经 getLocalConfig 暴露给读数桩。
@@ -70,7 +73,7 @@ function createHarness(options) {
             if (!cfg) return '';
             const map = (cfg.activeSessionByWorkspace && typeof cfg.activeSessionByWorkspace === 'object')
                 ? cfg.activeSessionByWorkspace : {};
-            return map.W || cfg.activeSessionId || '';
+            return map.w || cfg.activeSessionId || '';
         },
         rememberActiveSession: realRememberActiveSession,
         activeIdAfterConfigReload: realActiveIdAfterConfigReload,
@@ -100,8 +103,8 @@ function createHarness(options) {
     return {api, state};
 }
 
-const oldConfig = {activeSessionId: 'old', activeSessionByWorkspace: {W: 'old'}};
-const newConfig = {activeSessionId: 'new', activeSessionByWorkspace: {W: 'new'}};
+const oldConfig = {activeSessionId: 'old', activeSessionByWorkspace: {w: 'old'}};
+const newConfig = {activeSessionId: 'new', activeSessionByWorkspace: {w: 'new'}};
 
 test('读取期间切到新会话：迟到旧快照不得把 currentSession 覆盖回老会话', async () => {
     const readResult = deferred();
@@ -116,7 +119,7 @@ test('读取期间切到新会话：迟到旧快照不得把 currentSession 覆�
     api.markMutation(); // 等价于 newSession -> saveAIConfig
     readResult.resolve(JSON.stringify(oldConfig));
     await pending;
-    assert.equal(api.current().activeSessionByWorkspace.W, 'new');
+    assert.equal(api.current().activeSessionByWorkspace.w, 'new');
     assert.equal(state.applied, 0, '过期快照不能进入配置应用链');
     assert.equal(state.refreshed, 0, '不能因此触发会话视图回退');
 });
@@ -132,7 +135,7 @@ test('没有本地变更：正常应用磁盘新配置', async () => {
     await readStarted.promise;
     readResult.resolve(JSON.stringify(newConfig));
     await pending;
-    assert.equal(api.current().activeSessionByWorkspace.W, 'new');
+    assert.equal(api.current().activeSessionByWorkspace.w, 'new');
     assert.equal(state.applied, 1);
     assert.equal(state.refreshed, 1);
 });
@@ -154,7 +157,7 @@ test('热重读不偷视图：面板正在显示的会话写回本工作区条�
     // 磁盘此刻是别的窗口写的 newConfig（W: 'new'），本窗口正看着 'view'
     readResult.resolve(JSON.stringify(newConfig));
     await pending;
-    assert.equal(api.current().activeSessionByWorkspace.W, 'view', '视图指向必须保留');
+    assert.equal(api.current().activeSessionByWorkspace.w, 'view', '视图指向必须保留');
     assert.equal(api.current().activeSessionId, 'view', '全局兼容值同步保留');
     assert.equal(state.applied, 1, '其余配置照常应用');
     assert.equal(state.refreshed, 1, 'adopt 照常兜底');
@@ -173,7 +176,7 @@ test('热重读：正在显示的会话已不存在 → 交给磁盘值走既有
     await readStarted.promise;
     readResult.resolve(JSON.stringify(newConfig));
     await pending;
-    assert.equal(api.current().activeSessionByWorkspace.W, 'new', '磁盘值不再被保留挡住');
+    assert.equal(api.current().activeSessionByWorkspace.w, 'new', '磁盘值不再被保留挡住');
     assert.equal(state.applied, 1);
 });
 
@@ -196,12 +199,12 @@ test('并发读取乱序返回：只允许最新一次读取落地', async () =>
     await firstStarted.promise;
     const pendingSecond = api.reload();
     await secondStarted.promise;
-    const latest = {activeSessionId: 'latest', activeSessionByWorkspace: {W: 'latest'}};
+    const latest = {activeSessionId: 'latest', activeSessionByWorkspace: {w: 'latest'}};
     second.resolve(JSON.stringify(latest));
     await pendingSecond;
     first.resolve(JSON.stringify(newConfig));
     await pendingFirst;
-    assert.equal(api.current().activeSessionByWorkspace.W, 'latest');
+    assert.equal(api.current().activeSessionByWorkspace.w, 'latest');
     assert.equal(state.applied, 1, '旧读取必须整份丢弃');
 });
 
@@ -220,7 +223,7 @@ test('重读先等已排队写盘：避免读到尚未落盘的新会话', async
     await readStarted.promise;
     readResult.resolve(JSON.stringify(newConfig));
     await pending;
-    assert.equal(api.current().activeSessionByWorkspace.W, 'new');
+    assert.equal(api.current().activeSessionByWorkspace.w, 'new');
 });
 
 test('等待写盘期间又发生保存：放弃本次重读，不拿旧磁盘快照回滚', async () => {
@@ -239,7 +242,7 @@ test('等待写盘期间又发生保存：放弃本次重读，不拿旧磁盘�
     writeDone.resolve();
     await pending;
     assert.equal(reads, 0, '等待期间出现新保存时不应再读旧快照');
-    assert.equal(api.current().activeSessionByWorkspace.W, 'new');
+    assert.equal(api.current().activeSessionByWorkspace.w, 'new');
     assert.equal(state.applied, 0);
 });
 

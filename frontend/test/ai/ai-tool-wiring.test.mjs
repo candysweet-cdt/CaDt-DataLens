@@ -7,7 +7,8 @@
 //   1. AI_TOOL_CATALOG + AI_TOOL_GROUPS：漏目录 → <tool_catalog> 里没有它，模型不知道有这个工具；
 //      group 写成未注册的 key 同样会静默丢（渲染按 AI_TOOL_GROUPS 遍历）。
 //   2. toolsForScope：定义了却一次都没 push → 永不下发（四档 × 计划模式取并集判断）。
-//   3. executeTool 分支（ai-panel.js，case 在包装层 executeToolInner）：漏了 → 模型调用时拿到「未知工具」。
+//   3. executeTool 分支（ai-panel.js：存量工具 case 在包装层 executeToolInner，新工具走构造区
+//      toolRegistry 注册表，tool-action-registry P1）：两边都不在 → 模型调用时拿到「未知工具」。
 //   4. 工具卡 toolMeta（ai-tool-cards.js）：漏了 → 卡头显示 `glob` 这种英文名 + 通用 doc 图标。
 //   5. 图标名必须在 core/icons.js 注册：iconSvg 对未知名返回空串，图标位静默留白。
 //
@@ -19,6 +20,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, createAIToolDefs} from '../../src/ai/tools/ai-tool-defs.js';
 import {ICONS} from '../../src/core/icons.js';
+import {createReminderToolHandlers} from '../../src/ai/chat/ai-reminders.js';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -49,6 +51,44 @@ const metaBody = sliceTopFunction(cardSrc, 'function toolMeta(name, approval) {'
 
 const casesIn = (text) => new Set([...text.matchAll(/case '([a-z_][a-z0-9_]*)':/g)].map((m) => m[1]));
 const executeCases = casesIn(executeBody);
+
+// 注册表键提取（tool-action-registry P1）：面板构造区 `const toolRegistry = createAIToolRegistry([...])`
+// 的实参块用圆括号配对取整（不能用固定长度切片，会越界到下一个函数；手法同 main-file-size-guard 的
+// factoryBlock）。块内提取单引号字符串前先剥掉 `===/!== 'function'` 比较字面量——迁移时随 case 带
+// 进 run 闭包的守卫用了它，不剥会被误提成一个叫 function 的幽灵键。
+function registryBlock(text) {
+    const anchor = 'const toolRegistry = createAIToolRegistry([';
+    const at = text.indexOf(anchor);
+    assert.ok(at >= 0, '找不到 toolRegistry 构造区（构造块被改名或删除？）');
+    let depth = 1; // anchor 尾部的 ( 已开启
+    for (let i = at + anchor.length; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '(') depth++;
+        else if (ch === ')') {
+            depth--;
+            if (depth === 0) return text.slice(at, i + 1);
+        }
+    }
+    assert.fail('toolRegistry 构造块没闭合');
+    return '';
+}
+// 构造块文本：剥 typeof 比较字面量与注释行（注释里的引号串 / 工厂调用名不贡献，防假绿）
+const toolRegistryBlock = registryBlock(panelSrc)
+    .replace(/(?:===|!==)\s*'function'/g, '')
+    .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n');
+// 域 bundle 行为化取键（tool-action-registry P3 首批启用）：域工厂 bundle 的键是裸标识符
+// 对象键、不在构造块文本里，静态提取天然看不到——工厂被接进 bundles 数组才取键（接线事实
+// 绑定），mock deps 真构造。删接线行 → 键消失 → 分支覆盖测试点名工具，不会假绿。
+const registryKeys = new Set(
+    [...toolRegistryBlock.matchAll(/'([a-z_][a-z0-9_]*)'/g)].map((m) => m[1])
+        .concat(toolRegistryBlock.includes('createReminderToolHandlers(')
+            ? Object.keys(createReminderToolHandlers({
+                aiNowId: () => '',
+                persistSessions: () => {},
+                syncRemindersUI: () => {},
+            }))
+            : []),
+);
 
 // toolMeta 的每个 case 是一条「verb + icon」的 return（write_file 的 verb 是三元表达式，
 // 个别条目换行写），按 12 空格缩进切段再取这两个字段。
@@ -199,11 +239,50 @@ test('每个工具至少在一个权限档下发（四档 × 计划模式取并�
     assert.deepEqual(missing, [], '这些工具定义了但任何档位都不下发；在 toolsForScope 里登记');
 });
 
-test('每个工具有 executeTool 分支（或在 EXECUTED_ELSEWHERE 登记）', () => {
-    const missing = toolNames.filter((name) => !executeCases.has(name) && !EXECUTED_ELSEWHERE[name]);
+test('每个工具有 executeTool 分支或在 toolRegistry 注册（或在 EXECUTED_ELSEWHERE 登记）', () => {
+    const missing = toolNames.filter((name) => !executeCases.has(name) && !registryKeys.has(name) && !EXECUTED_ELSEWHERE[name]);
     assert.deepEqual(missing, [],
         '这些工具没有执行分支：在 ai-panel.js 的 executeToolInner 加 case（异步要 await；executeTool 只是钩子包装层），' +
+        '或在构造区注册进 toolRegistry（域模块 bundle 并入 bundles 数组；switch case 仅用于存量工具），' +
         '或登记到本文件的 EXECUTED_ELSEWHERE 并写明文件与原因');
+});
+
+// 双注册死代码：switch 在 executeToolInner 里排在注册表查表之后，优先级高——
+// 同名工具两边都注册时，注册表条目永远轮不到，只会误导后来人以为改它有效。
+test('switch 与注册表互斥（双注册会让注册表条目变死代码）', () => {
+    const dup = [...executeCases].filter((name) => registryKeys.has(name));
+    assert.deepEqual(dup, [], '这些工具同时在 switch case 与 toolRegistry 注册：' + dup.join(' '));
+});
+
+// 无幽灵键：注册表里出现的每个键都必须是 AI_TOOL_DEFS 里已定义的工具——
+// 拼错名字时 switch 不在、注册表查得到但下游全断，只能靠这里拦。
+test('注册表无幽灵键（registryKeys ⊆ toolNames）', () => {
+    const ghost = [...registryKeys].filter((name) => !toolNames.includes(name));
+    assert.deepEqual(ghost, [], 'toolRegistry 注册了未定义的工具：' + ghost.join(' '));
+});
+
+// 插桩位置钉死（tool-action-registry P1）：查表必须落在计划模式闸与 mcp__/plugin__ 旁路
+// 之后（注册表工具天然继承计划模式闸）、外部工具预载与 switch 之前（查不到走原 default）。
+// 任何一环挪动都会静默改变语义，所以逐对断言顺序 + 查表两行的精确形态。
+test('插桩位置钉死：计划模式闸 → mcp__ → plugin__ → 注册表查表 → 外部预载 → switch', () => {
+    const at = (needle) => {
+        const i = executeBody.indexOf(needle);
+        assert.ok(i >= 0, 'executeToolInner 里找不到锚「' + needle + '」（插桩被挪走或删除？）');
+        return i;
+    };
+    const planGate = at('ctx.session.planMode === true');
+    const mcpBypass = at("name.startsWith('mcp__')");
+    const pluginBypass = at("name.startsWith('plugin__')");
+    const regLookup = at('toolRegistry.get(name)');
+    const preload = at('loadExternalToolsConfig()');
+    const switchAt = at('switch (name)');
+    assert.ok(planGate < mcpBypass, '计划模式闸必须在 mcp__ 旁路之前');
+    assert.ok(mcpBypass < pluginBypass, 'mcp__ 旁路必须在 plugin__ 旁路之前');
+    assert.ok(pluginBypass < regLookup, '注册表查表必须在 mcp__/plugin__ 旁路之后（注册表工具继承计划模式闸）');
+    assert.ok(regLookup < preload, '注册表查表必须在外部工具预载之前');
+    assert.ok(preload < switchAt, '外部工具预载必须在 switch 之前');
+    assert.match(executeBody, /const regHandler = toolRegistry\.get\(name\);/, '查表行形态被改动');
+    assert.match(executeBody, /if \(regHandler\) return regHandler\(input, ctx\);/, '查表放行行形态被改动');
 });
 
 test('每个工具有工具卡元数据，图标必须已注册', () => {
@@ -299,6 +378,18 @@ test('执行分支不得读取未声明的参数', () => {
         for (const key of new Set([...part.matchAll(/\binput\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]))) {
             if (!props.has(key)) {
                 problems.push(name + '：读了 input.' + key + '，但没在 parameters.properties 声明（模型不会知道要填）');
+            }
+        }
+    }
+    // registry 部分：P1 的 forwardEntries bundle 是纯转发（run 闭包只做守卫 + 委托，无 input.* 读取），
+    // 对构造块整体做同款扫描当前为空。未来域 bundle 落盘为独立文件后，把文件登记进 BUNDLE_SOURCES
+    // 清单（同 module-scope HOSTS 惯例），按键切 handler 体做同款对账。
+    const regInput = new Set([...registryBlock(panelSrc).matchAll(/\binput\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]));
+    for (const key of regInput) {
+        for (const name of registryKeys) {
+            const def = AI_TOOL_DEFS[name];
+            if (def && !def.parameters.properties[key]) {
+                problems.push(name + '：注册表闭包读了 input.' + key + '，但没在 parameters.properties 声明');
             }
         }
     }

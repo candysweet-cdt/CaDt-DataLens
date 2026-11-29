@@ -16,6 +16,36 @@
 import {tabKindOf} from '../core/tab-kinds.js';
 import {listModelOptions} from '../ai/agent/ai-agent-model.js';
 
+// ===== 动作清单（tool-action-registry P2 迁家）=====
+// 错误提示与可用性提示列的是它（main.js 经 hostAppActions 引用）；三方对账守卫
+// ai-app-actions.test.mjs 改读本文件。加动作先在这里登记，再落分发（switch case
+// 或 main.js 构造区 appActionRegistry bundle）。
+export const APP_ACTIONS = [
+    'get_state', 'screenshot', 'open_file', 'open_folder', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'move_tab',
+    'set_view', 'goto_line', 'list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark',
+    'toggle_sidebar', 'set_sidebar_view', 'toggle_terminal', 'set_dock_view', 'toggle_ai_panel',
+    'split_open', 'split_editor', 'move_tab_to_group', 'focus_editor_group', 'merge_editor_groups',
+    'toggle_fullscreen', 'toggle_always_on_top', 'set_theme', 'open_settings', 'open_app_page', 'set_setting',
+    'get_settings_tree', 'set_setting_row',
+    'ai_new_session', 'ai_switch_session', 'ai_rename_session', 'ai_set_session_group', 'flash', 'refresh_explorer', 'reveal_in_explorer',
+    'type_text', 'press_key', 'click',
+    'open_browser_tab', 'close_browser_tab', 'adopt_browser_tab', 'open_memo_panel', 'get_memo', 'add_memo', 'update_memo', 'remove_memo',
+    'get_settings', 'get_editor', 'get_content', 'get_git', 'get_ai', 'get_explorer', 'get_plugins', 'get_terminal', 'get_storage',
+    'get_session_stats', 'get_usage_stats', 'get_permissions', 'compact_session', 'get_health',
+    'get_activity', 'get_patch', 'patch_set_root', 'patch_repreview',
+    'get_gen_models', 'set_gen_model', 'delete_gen_model',
+    'get_lifecycle_hooks', 'add_lifecycle_hook', 'update_lifecycle_hook', 'remove_lifecycle_hook',
+    'db_list_connections', 'db_save_connection', 'db_delete_connection', 'db_test_connection',
+    // 旧名（pre-command 时代）：保留为静默别名——技能表不再下发，历史会话 / 记忆里的调用仍能命中
+    'get_pre_commands', 'add_pre_command', 'update_pre_command', 'remove_pre_command',
+    'get_agents', 'create_agent', 'create_group', 'get_groups', 'send_group_message',
+    'install_plugin', 'uninstall_plugin',
+    'get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server',
+    'cognition_toggle',
+    // 桌面控制授权：执行体在 AI 面板（需要会话上下文与审批卡通道），这里登记以保持动作对账
+    'request_desktop_control',
+];
+
 // ===== 上下文入口与文档信息 =====
 export function createAppActionContext(deps) {
     function appActionDocInfo(doc) {
@@ -428,5 +458,94 @@ export function createAppActionContext(deps) {
         appActionGroupBrief,
         appActionResolveGroup,
         appActionInstallUrlFromName,
+    };
+}
+
+// ---------- 应用状态只读快照 bundle（tool-action-registry P3 批3） ----------
+// 五个 get_* 动作（get_ai / get_plugins / get_terminal / get_explorer / get_git）：执行体从
+// main.js 的 switch 迁入本域模块（本模块职责即「读 + 整形」），查表直达、case 热区停止生长。
+// deps 一律 getter 活引用（main.js 的 let 与跨模块引用延迟求值，不拍快照）；签名 (p, actx)，
+// actx.callerSessionId 由 get_ai 透传给 bridgeGetState。守卫文案与原 case 逐字一致。
+export function createAppStateActions(deps) {
+    return {
+        get_ai: (p, actx) => {
+            const aiPanel = deps.aiPanel();
+            if (!aiPanel) throw new Error('AI 面板未初始化');
+            // 透传调用者会话 id：bridgeGetState 据此区分「调用者自己」与「面板查看的会话」。
+            if (aiPanel.bridgeGetState) return aiPanel.bridgeGetState(actx.callerSessionId);
+            return {open: !!(aiPanel.isOpen && aiPanel.isOpen()), mode: aiPanel.getMode ? aiPanel.getMode() : ''};
+        },
+        get_plugins: async () => {
+            let list;
+            try {
+                list = await deps.backend().GetPlugins();
+            } catch (e) {
+                throw new Error('读取插件失败：' + ((e && e.message) || e));
+            }
+            const plugins = (Array.isArray(list) ? list : []).map((plugin) => ({
+                id: plugin.id,
+                name: plugin.name,
+                version: plugin.version || '',
+                author: plugin.author || '',
+                description: plugin.description || '',
+                enabled: plugin.enabled !== false,
+                extensions: Array.isArray(plugin.extensions) ? plugin.extensions : [],
+            }));
+            return {count: plugins.length, plugins};
+        },
+        get_terminal: (p) => {
+            const terminalUI = deps.terminalUI();
+            const lines = Math.max(1, Math.min(200, Math.round(Number(p.lines) || 40)));
+            const sessions = [];
+            for (const session of terminalUI.sessions.values()) {
+                sessions.push({
+                    id: session.id,
+                    label: session.customName || session.defaultLabel || session.baseName || '',
+                    shell: session.shell || '',
+                    active: session.id === terminalUI.activeId,
+                });
+            }
+            const target = p.id ? terminalUI.sessions.get(String(p.id)) : (terminalUI.sessions.get(terminalUI.activeId) || null);
+            return {
+                open: !!(terminalUI && terminalUI.open),
+                activeId: terminalUI.activeId || '',
+                sessions,
+                tailSessionId: target ? target.id : '',
+                tail: target ? appActionTermTail(target.term, lines) : '',
+            };
+        },
+        get_explorer: () => {
+            const explorer = deps.explorer();
+            const selection = explorer && explorer.getSelection ? explorer.getSelection() : [];
+            return {
+                visible: !!deps.settings().showSidebar,
+                view: deps.currentSidebarView(),
+                mode: explorer && explorer.getMode ? explorer.getMode() : '',
+                root: (explorer && explorer.getRoot ? explorer.getRoot() : '') || '',
+                selectionCount: selection.length,
+                selection: selection.slice(0, 50).map((item) => ({path: item.path, name: item.name, isDir: !!item.isDir})),
+            };
+        },
+        get_git: () => {
+            const gitStateCache = deps.gitStateCache();
+            const file = deps.file();
+            const changes = [];
+            for (const [path, state] of gitStateCache.map) changes.push({path, state});
+            changes.sort((a, b) => a.path.localeCompare(b.path));
+            const counts = {};
+            for (const change of changes) counts[change.state] = (counts[change.state] || 0) + 1;
+            const activeKey = file && file.path ? String(file.path).replace(/\\/g, '/') : '';
+            return {
+                available: !!(gitStateCache.available && gitStateCache.dir),
+                dir: gitStateCache.dir || '',
+                branch: gitStateCache.branch || '',
+                reason: gitStateCache.reason || '',
+                counts,
+                total: changes.length,
+                changes: changes.slice(0, 300),
+                truncated: changes.length > 300,
+                activeFileState: activeKey ? (gitStateCache.map.get(activeKey) || '') : '',
+            };
+        },
     };
 }

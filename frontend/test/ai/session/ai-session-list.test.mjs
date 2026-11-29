@@ -3,7 +3,7 @@
 // 磁盘存储才有「复制会话路径」；普通对话不再出现一排灰掉的无关项。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText} from '../../../src/ai/session/ai-session-list.js';
+import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip} from '../../../src/ai/session/ai-session-list.js';
 import {ICONS} from '../../../src/core/icons.js';
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};
@@ -460,4 +460,43 @@ test('编排批次子项按计划顺序排列，review 紧跟其 work', () => {
     ];
     assert.deepEqual(orderSessionsWithOrchestration(list).map((s) => s.id),
         ['parent', 'work-a', 'review-a', 'work-b', 'review-b', 'final']);
+});
+
+test('sessionScheduleTasksOf：只统计绑定该会话且启用的任务', () => {
+    const tasks = [
+        {id: 't1', sessionId: 's1', enabled: true},
+        {id: 't2', sessionId: 's1', enabled: false},
+        {id: 't3', sessionId: 's2', enabled: true},
+        {id: 't4', sessionId: 's1', enabled: true},
+        {id: 't5', enabled: true},                 // 每次新建会话，不绑任何 sid
+        {id: 't6', sessionId: 's1'},               // 缺 enabled 不算启用
+        null,
+    ];
+    assert.deepEqual(sessionScheduleTasksOf(tasks, 's1').map((t) => t.id), ['t1', 't4']);
+    assert.deepEqual(sessionScheduleTasksOf(tasks, 's2').map((t) => t.id), ['t3']);
+    assert.deepEqual(sessionScheduleTasksOf(tasks, 's3'), []);
+    assert.deepEqual(sessionScheduleTasksOf(tasks, ''), [], '空 sid 不统计');
+    assert.deepEqual(sessionScheduleTasksOf(null, 's1'), [], '任务列表非数组返回空');
+});
+
+test('sessionScheduleTip：列任务名+排程，超过 3 条折叠剩余', () => {
+    assert.equal(sessionScheduleTip([]), '');
+    const tip = sessionScheduleTip([
+        {id: 't1', name: '每30分钟', kind: 'interval', intervalMinutes: 30, nextRunAt: 0, enabled: true},
+        {id: 't2', name: '每晨巡检', kind: 'cron', cron: '0 9 * * *', nextRunAt: 0, enabled: true},
+    ]);
+    assert.ok(tip.includes('本会话有 2 个启用中的定时任务'));
+    assert.ok(tip.includes('每30分钟：循环 · 每 30 分钟'));
+    assert.ok(tip.includes('每晨巡检：cron（0 9 * * *）'));
+    assert.ok(tip.includes('点击打开该会话的定时任务'));
+    const many = sessionScheduleTip([
+        {id: 'a', name: 'A', kind: 'once', nextRunAt: 0},
+        {id: 'b', name: 'B', kind: 'once', nextRunAt: 0},
+        {id: 'c', name: 'C', kind: 'once', nextRunAt: 0},
+        {id: 'd', name: 'D', kind: 'once', nextRunAt: 0},
+        {id: 'e', name: 'E', kind: 'once', nextRunAt: 0},
+    ]);
+    assert.ok(many.includes('本会话有 5 个启用中的定时任务'));
+    assert.ok(many.includes('还有 2 个任务'), '超过 3 条折叠');
+    assert.ok(!many.includes('D：'), '第 4 条不逐条列出');
 });

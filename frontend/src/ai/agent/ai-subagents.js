@@ -9,7 +9,7 @@ import {createAITeamView} from '../group/ai-team-view.js';
 import {agentTreeText} from '../group/ai-team-model.js';
 import {normalizeWorktreeState} from '../tools/ai-worktree.js';
 import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES} from '../core/ai-constants.js';
-import {parseJson} from '../../core/json-safe.js';
+import {parseJson} from '../../core/json-safe.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.js';
 import {encodeAgentEvent} from '../session/ai-session-store.js';
 import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resume.js';
@@ -23,6 +23,7 @@ import {
     HOST_PRESET_DEFAULT, HOST_PRESET_READ_ONLY,
 } from './ai-agent-preset-registry.js';
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.js';
+import {buildActionApprovalSpec} from '../security/ai-action-specs.js';
 import {inspectToolArguments} from '../tools/ai-tool-args.js';
 import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning} from './ai-agent-notices.js';
 import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.js';
@@ -77,7 +78,7 @@ export function parentSessionIdOf(agentId, liveOf, recordOf) {
 // wait_agent 默认 / 最短 / 最长等待时长（对齐 dsh：等的是「我自己下一步的新输入」）。
 // 最短 5 秒是防呆：0 曾表示「不限时」，不建 deadline 时会永久悬挂（见 resolveWaitTimeoutSec）。
 // 最长 1800 秒（30 分钟）：给长任务留足空等余量，但仍建 deadline，不做不限时。
-export const AI_INBOX_WAIT_DEFAULT_SEC = 60;
+export const AI_INBOX_WAIT_DEFAULT_SEC = 300;
 export const AI_INBOX_WAIT_MIN_SEC = 5;
 export const AI_INBOX_WAIT_MAX_SEC = 1800;
 
@@ -223,6 +224,18 @@ export function subReadScopeOf(parentScope) {
     return AI_SCOPES.includes(parentScope) ? parentScope : 'read';
 }
 
+// 会话停止时是否要停掉某个子代理（纯函数，供 stopSubAgentsOf 与测试共用，单一判定来源）。
+// 归属口径与 stopSubAgentsOf 一致：rootSessionId || parentSessionId 命中目标会话，且只停 running。
+// keepBackground=true（停止按钮 popover 的「仅停止主会话」）时保留 background 模式的子代理，
+// 只停 blocking——blocking 是主回合同步等待的依赖，主会话停后留着就是没人收结论的孤儿。
+export function shouldStopSubOnSessionStop(sub, sessionId, keepBackground) {
+    if (!sub || sub.state !== 'running') return false;
+    const owner = sub.rootSessionId || sub.parentSessionId;
+    if (owner !== sessionId) return false;
+    if (keepBackground === true && sub.mode === 'background') return false;
+    return true;
+}
+
 // 命令审计摘要（路 B 轻量版留痕）：只记命令族（第一个可执行名）与 cwd，绝不记命令正文 /
 // 参数——参数可能含密钥、令牌，方案 §5 不记输出正文同理。命令族取不到时返回 null，
 // 留痕就不带这两个字段。这是纯函数，供派单工具循环与测试共用。
@@ -281,8 +294,12 @@ export function agentMessageBlocks(messages) {
         if (m.role === 'user') {
             blocks.push({key: 'm' + index, kind: 'user', text: String(m.content || '')});
         } else if (m.role === 'assistant') {
+            // 思考链与主消息区同口径：reasoning 单独成块（r<i>），排在正文之前。
+            // 独立 key 保证思考流式增长时只重写自己，正文块 m<i> 不被连带重建（图表/滚动不抖）。
+            const reasoning = String(m.reasoning || '').trim();
+            if (reasoning) blocks.push({key: 'r' + index, kind: 'think', text: reasoning});
             const text = String(m.content || '').trim();
-            // 思考与流式中间态不渲染，只看已落定的正文与工具
+            // 正文流式中间态（空文本）不渲染，只看已落定的正文
             if (text) blocks.push({key: 'm' + index, kind: 'assistant', text});
         } else if (m.role === 'tool') {
             blocks.push({
@@ -906,19 +923,14 @@ export function createAISubagents(ctx) {
         if (hasPresetGrant(presetEntry.owner, presetEntry.preset.id, parentSession.workspace, decl)) return true;
         if (parentLiveSub || !requestActionApproval) return false;
         const rootsText = (decl.writableRoots || []).join('、') || '整个工作区';
-        const answer = await ctx.requestActionApproval(parentSession, toolMessage, {
-            action: 'agent-preset-grant',
-            title: 'AI 请求授予子代理 preset 写入能力',
-            target: 'preset「' + (presetEntry.preset.name || presetEntry.preset.id) + '」（插件 ' + presetEntry.owner + '）',
-            newValue: '工作区写入：' + rootsText,
-            risk: 'high',
-            warnings: [
-                '该 preset 的子代理可以直接修改授权范围内的文件（不再逐次审批）',
-                '可写范围由插件声明：' + rootsText,
-                '拒绝后本次子代理按只读运行；确认按 插件 + preset + 工作区 记住一次，preset 声明改动后需重新确认',
-            ],
-            source: '主代理派单点名 preset：' + presetEntry.preset.id,
-        });
+        // 文案与风险在 ai/security/ai-action-specs.js（P4 第 5 步）
+        const answer = await ctx.requestActionApproval(parentSession, toolMessage,
+            buildActionApprovalSpec('agent-preset-grant', {
+                presetName: presetEntry.preset.name || presetEntry.preset.id,
+                owner: presetEntry.owner,
+                rootsText,
+                presetId: presetEntry.preset.id,
+            }));
         if (answer && answer.approved) {
             recordPresetGrant(presetEntry.owner, presetEntry.preset.id, parentSession.workspace, decl);
             return true;
@@ -2618,12 +2630,23 @@ export function createAISubagents(ctx) {
         return '';
     }
 
-    function stopSubAgentsOf(sessionId) {
+    function stopSubAgentsOf(sessionId, options) {
+        const keepBackground = !!(options && options.keepBackground);
         for (const sub of [...subAgents.values()]) {
-            const owner = sub.rootSessionId || sub.parentSessionId;
-            if (owner !== sessionId || sub.state !== 'running') continue;
+            if (!shouldStopSubOnSessionStop(sub, sessionId, keepBackground)) continue;
             stopSubAgent(sub, '会话停止');
         }
+    }
+
+    // 归属本会话、仍在运行的 background 子代理个数（停止按钮 popover 的显示条件）。
+    // 归属口径与 stopSubAgentsOf 完全一致，只多一个 mode==='background' 过滤。
+    function runningBackgroundCountOf(sessionId) {
+        let n = 0;
+        for (const sub of subAgents.values()) {
+            if (sub.state === 'running' && sub.mode === 'background' &&
+                (sub.rootSessionId || sub.parentSessionId) === sessionId) n++;
+        }
+        return n;
     }
 
     // 本会话派生的子代理隔离区（含运行中与终态记录）：worktree_manage 的 export/discard
@@ -2774,7 +2797,7 @@ export function createAISubagents(ctx) {
 
     return {
         subAgentLimit, subAgentMaxDepth, subAgentCanSpawn, subSystemPromptFor, subToolsForCapabilities, subReadScopeOf,
-        activeSubCount, subTranscriptPush, subThrottleRender,
+        activeSubCount, runningBackgroundCountOf, subTranscriptPush, subThrottleRender,
         sessionTitleOf, sessionTitleById, updateHeadIdentity,
         bgJobStateOf, rootSessionIdOf, hudSessionId, bgEntryOwnerId, isBgEntryOfHud, hudBgEntries,
         sessionHasLiveBgJob, runningBgCount, listAgentsForHud, setChipCount,

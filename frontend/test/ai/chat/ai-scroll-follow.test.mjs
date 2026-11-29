@@ -105,6 +105,9 @@ test('消息滚动区必须关掉原生 scroll anchoring，避免新卡片顶走
     assert.match(aiMsgs, /overflow-anchor:\s*none/, '.ai-messages 必须 overflow-anchor:none');
     const gcScroll = css.slice(css.indexOf('.gc-scroll {'), css.indexOf('.gc-list {'));
     assert.match(gcScroll, /overflow-anchor:\s*none/, '.gc-scroll（群聊消息区）必须 overflow-anchor:none');
+    // 子代理详情正文同样按块增量渲染，原生 anchoring 会在新消息块插入时把用户阅读位置顶走
+    const agvBody = css.slice(css.indexOf('.ai-agent-view-body {'), css.indexOf('.ai-agv-user {'));
+    assert.match(agvBody, /overflow-anchor:\s*none/, '.ai-agent-view-body（子代理详情正文）必须 overflow-anchor:none');
 });
 
 test('连续减小兜底：单发布局钳位不算用户拖动', () => {

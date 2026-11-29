@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {decideSessionForWorkspace, activeSessionIdFor, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, normalizePath, pickWorkspaceSession, workspaceKey, decideSessionOpen} from '../../../src/ai/session/ai-session-scope.js';
+import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, normalizePath, pickWorkspaceSession, workspaceKey, decideSessionOpen} from '../../../src/ai/session/ai-session-scope.js';
 import {createSessionBusyProbe, canStartTurn, canSendMessage, isUnboundSession} from '../../../src/ai/session/ai-session-scope.js';
 
 const MINE = 'd:/work/other'; // 本窗口打开的工作区
@@ -169,6 +169,33 @@ test('noGlobalFallback：ownKey 无条目返回空串，有条目行为不变', 
     assert.equal(activeSessionIdFor(config, 'd:/b'), 's-legacy', '缺省保持全局回退（启动恢复语义）');
     assert.equal(activeSessionIdFor(config, 'd:/a', {noGlobalFallback: true}), 's-a', '有条目照常返回');
     assert.equal(activeSessionIdFor(config, '', {noGlobalFallback: true}), '', '空 key 同样不吃全局值');
+});
+
+// activeSessionKey：activeSessionByWorkspace 的读写键只认窗口**绑定**工作区。
+// 2026-11-29 复查「看着 md 被跳会话」：未绑定窗口里活动文件目录曾被当成 key——
+// 打开/切换 md 标签 → key 变成该文件目录 → 命中该目录曾记下的旧会话，面板被静默
+// 带走（上一轮粘滞修复只挡了「无条目回退全局」，有条目时照样命中）。
+// 复现路径锁死：活动文件目录不能参与 key，未绑定窗口必须恒为 ''（粘滞 lastActiveId）。
+test('activeSessionKey：只认绑定工作区，活动文件目录不参与', () => {
+    assert.equal(activeSessionKey({workspaceFolder: 'D:\\Repo\\A', activeFile: {path: 'D:/Repo/B/docs/x.md'}}), 'd:/repo/a',
+        '有绑定工作区时按绑定目录归一键（活动文件不影响）');
+    assert.equal(activeSessionKey({workspaceFolder: '  D:/Repo/A/  ', activeFile: null}), 'd:/repo/a',
+        '与 workspaceKey 同一归一口径（空白 / 尾斜杠）');
+    assert.equal(activeSessionKey({workspaceFolder: '', activeFile: {path: 'D:/Repo/B/docs/x.md'}}), '',
+        '未绑定窗口（多工作区 / 只开文件）：活动文件目录不能当 key');
+    assert.equal(activeSessionKey({}), '');
+    assert.equal(activeSessionKey(null), '');
+});
+
+test('未绑定窗口切 md 标签：不会命中该目录的旧会话（读键恒为空）', () => {
+    // 用户过去在该 md 目录下切换过会话，旧配置里留下了以文件目录为 key 的条目。
+    const config = {activeSessionId: 's-running', activeSessionByWorkspace: {'d:/repo/b/docs': 's-stale'}};
+    const mdContext = {workspaceFolder: '', activeFile: {path: 'D:/Repo/B/docs/x.md'}};
+    assert.equal(activeSessionIdFor(config, activeSessionKey(mdContext), {noGlobalFallback: true}), '',
+        '未绑定窗口不能按活动文件目录取条目（否则打开 md 就跳到 s-stale）');
+    // 绑定工作区的窗口仍按本工作区恢复（既有语义不变）
+    const bound = {workspaceFolder: 'D:/Repo/B', activeFile: {path: 'D:/Repo/B/docs/x.md'}};
+    assert.equal(activeSessionKey(bound), 'd:/repo/b');
 });
 
 // activeIdAfterConfigReload：config 热重读（磁盘值 = 别的窗口最后一次写入）不许把
