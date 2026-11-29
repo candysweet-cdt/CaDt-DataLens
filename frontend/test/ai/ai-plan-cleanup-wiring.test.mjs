@@ -39,6 +39,25 @@ test('设置页：删除与扫描都走绑定，且删除只传文件名 + mtime
     assert.match(pane, /api\.applyDeleted\(ids\)/, '删完要让面板收尾（清 activePlan + 写墓碑）');
 });
 
+// 事故护栏（2026-11-29 实机）：函数类 deps 走 resolveDep 会被「无参调一次」——
+// confirmAction 变成打开关窗确认框（点确认直接 ForceClose 退出应用）、openVirtualDoc 拿到
+// undefined 正文抛 length 错。值类才用 resolveDep。
+test('函数类 deps（flash / confirmAction / openVirtualDoc）不得走 resolveDep', () => {
+    for (const key of ['flash', 'confirmAction', 'openVirtualDoc']) {
+        const misuse = new RegExp('resolveDep\\(deps\\.' + key + '\\b');
+        assert.ok(!misuse.test(pane), 'deps.' + key + ' 是函数，不能交给 resolveDep（会把它无参调一次）');
+    }
+    assert.match(pane, /function depFn\(name\)/, '函数类 deps 走 depFn 取值');
+    assert.match(pane, /const confirm = depFn\('confirmAction'\)/);
+    assert.match(pane, /const opener = depFn\('openVirtualDoc'\)/);
+});
+
+// 预览读的是 FileData 的 content 字段：写成 read.text 会开出空白文档（实机踩过）。
+test('预览：正文取 OpenFile 的 content 字段', () => {
+    assert.match(pane, /read\.content != null \? String\(read\.content\)/);
+    assert.ok(!/read\.text\b/.test(pane), 'OpenFile 返回的是 content，不是 text');
+});
+
 test('openPlan：墓碑守卫在 status 分支之前（补写与预览都要拦）', () => {
     const start = panel.indexOf('async function openPlan(');
     assert.ok(start > 0, '找不到 openPlan');

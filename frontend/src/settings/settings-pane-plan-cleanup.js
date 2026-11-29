@@ -32,12 +32,21 @@ export function createSettingsPanePlanCleanup(deps) {
         notice: '',
     };
 
+    // deps 的形态约定（与 settings-pane-wipeguard 一致）：main.js 用 `get x() { return x }` 注入。
+    // **值类**（backend / root / planCleanup / aiPanel）走 resolveDep；**函数类**
+    // （flash / confirmAction / openVirtualDoc）本身就是函数，直接用——对函数类调 resolveDep
+    // 会把它「无参调一次」：confirmAction 会变成打开关窗确认框（点确认直接 ForceClose 退出应用），
+    // openVirtualDoc 会拿到 undefined 正文抛 length 错。
     function coreMod() { return resolveDep(deps.planCleanup, null); }
     function backendObj() { return resolveDep(deps.backend, null); }
     function rootVal() { return String(resolveDep(deps.root, '') || ''); }
+    function depFn(name) {
+        const value = deps[name];
+        return typeof value === 'function' ? value : null;
+    }
     function flashMsg(message, isError) {
-        const fn = resolveDep(deps.flash, null);
-        if (typeof fn === 'function') fn(message, isError === true);
+        const fn = depFn('flash');
+        if (fn) fn(message, isError === true);
     }
 
     function aiPanelObj() {
@@ -49,41 +58,68 @@ export function createSettingsPanePlanCleanup(deps) {
         const host = document.getElementById('plan-cleanup-section');
         if (!host) return;
         host.textContent = '';
-        host.appendChild(el('h3', 'wg-title', '计划文件（.cadt/plan）'));
-        host.appendChild(el('p', 'stg-row-meta',
-            '本工作区的计划模式正文（每会话一份，批准计划时写入）。只处理 .cadt/plan/plan-<会话id>.md，'
-            + '不碰仓库 docs/*-plans/ 方案文档，也不碰 .cadt/tmp/ 下的草稿。删除进系统回收站，'
-            + '应用内不可撤销、可从回收站还原；删掉后对应会话不会再把文件补写回来。'));
+        // 结构与 storage pane 的其它区块一致：set-card 卡片 + set-row 标题行 + 右侧控件 + 行列表
+        const head = el('div', 'set-row');
+        const main = el('div', 'set-main');
+        main.appendChild(el('div', 'set-title', '计划文件（.cadt/plan）'));
+        main.appendChild(el('div', 'set-desc',
+            '本工作区的计划模式正文（每会话一份）。只处理 .cadt/plan/plan-<会话id>.md，不碰仓库 docs/*-plans/ 与 .cadt/tmp/。'
+            + '删除进系统回收站，应用内不可撤销、可从回收站还原。'));
+        head.appendChild(main);
 
-        const bar = el('div', 'wg-list-head');
-        const scanBtn = el('button', 'stg-tile-open', state.busy ? '扫描中…' : (state.scanned ? '重新扫描' : '扫描过期计划…'));
+        const selected = selectedEntries();
+        const control = el('div', 'set-control');
+        const selectable = selectableEntries();
+        if (selectable.length) {
+            const allChecked = selectable.every((entry) => state.selected.has(entry.name));
+            const all = createCheckbox({
+                label: '全选',
+                checked: allChecked,
+                title: '勾选 / 取消全部可清理的计划文件',
+                onChange: (event) => {
+                    const target = /** @type {HTMLInputElement} */ (event.target);
+                    state.selected = target.checked
+                        ? new Set(selectable.map((entry) => entry.name))
+                        : new Set();
+                    paint();
+                },
+            });
+            control.appendChild(all.element);
+        }
+        const scanBtn = el('button', 'dlg-btn', state.busy ? '扫描中…' : (state.scanned ? '重新扫描' : '扫描过期计划'));
         scanBtn.type = 'button';
         scanBtn.disabled = state.busy;
         scanBtn.addEventListener('click', () => { void scan(); });
-        bar.appendChild(scanBtn);
-        const selected = selectedEntries();
-        const deleteBtn = el('button', 'stg-tile-open', deleteLabel(selected));
+        control.appendChild(scanBtn);
+        const deleteBtn = el('button', 'dlg-btn' + (selected.length ? ' danger' : ''), deleteLabel(selected));
         deleteBtn.type = 'button';
         deleteBtn.disabled = state.busy || !selected.length;
         deleteBtn.addEventListener('click', () => requestDelete(selected));
-        bar.appendChild(deleteBtn);
-        host.appendChild(bar);
+        control.appendChild(deleteBtn);
+        head.appendChild(control);
+        host.appendChild(head);
 
         const hint = state.error || state.notice
-            || (state.busy ? '正在处理…' : (state.scanned ? '' : '尚未扫描：点「扫描过期计划…」列出本工作区的计划文件。'));
-        if (hint) host.appendChild(el('p', 'stg-row-meta', hint));
+            || (state.busy ? '正在处理…' : (state.scanned ? '' : '尚未扫描：点「扫描过期计划」列出本工作区的计划文件。'));
+        if (hint) host.appendChild(el('div', 'set-desc', hint));
 
-        if (!state.scanned || state.busy) return;
+        if (!state.scanned) return;
         if (!state.entries.length) {
-            host.appendChild(el('p', 'stg-row-meta', '这个工作区没有计划文件。'));
+            host.appendChild(el('div', 'set-desc', '这个工作区没有计划文件。'));
             return;
         }
-        const list = el('div', 'wg-list');
+        const list = el('div', 'stg-rows');
+        list.id = 'plan-cleanup-list';
         for (const entry of state.entries) list.appendChild(buildRow(entry));
         host.appendChild(list);
-        host.appendChild(el('p', 'stg-row-meta',
-            '默认只勾「孤儿」（对应会话已不存在）。临时会话、未批准、在用的计划要自己勾选；'
-            + '「' + ttlDaysLabel() + ' 天未改」只是提示（按 mtime），不代表可以删。'));
+        host.appendChild(el('div', 'set-desc',
+            '默认只勾「孤儿」（对应会话已不存在）；临时会话、未批准、在用、残留要自己勾。'
+            + '「' + ttlDaysLabel() + ' 天未改」只是按 mtime 的提示，不代表可以删。'));
+    }
+
+    // 可勾选的条目：未识别文件名不参与（既不能预览也不能删）
+    function selectableEntries() {
+        return state.entries.filter((entry) => entry.kind !== 'invalid');
     }
 
     function ttlDaysLabel() {
@@ -181,12 +217,16 @@ export function createSettingsPanePlanCleanup(deps) {
     async function preview(entry) {
         const core = coreMod();
         const backend = backendObj();
-        const opener = resolveDep(deps.openVirtualDoc, null);
+        const opener = depFn('openVirtualDoc');
         const abs = core && typeof core.planCleanupPath === 'function' ? core.planCleanupPath(rootVal(), entry.name) : '';
-        if (!abs || typeof opener !== 'function' || !backend || typeof backend.OpenFile !== 'function') return;
+        if (!abs || !opener || !backend || typeof backend.OpenFile !== 'function') return;
         try {
+            // OpenFile 的正文在 content 字段（FileData），不是 text——读错字段会开出空文档
             const read = await backend.OpenFile(abs, 'auto');
-            const text = read && read.text != null ? String(read.text) : '';
+            if (!read) throw new Error('读取失败');
+            if (read.isDir) throw new Error('这是目录，不是文件');
+            if (read.binary) throw new Error('二进制文件不能预览');
+            const text = read.content != null ? String(read.content) : '';
             opener(entry.name, text, {readOnlyFixed: true, viewKind: 'plan'});
         } catch (e) {
             flashMsg('读取计划文件失败：' + ((e && e.message) || e), true);
@@ -201,10 +241,12 @@ export function createSettingsPanePlanCleanup(deps) {
             : {selectedCount: selected.length, selectedBytes: 0};
         const message = '删除 ' + totals.selectedCount + ' 份计划文件（约 ' + formatBytes(totals.selectedBytes)
             + '）？文件进系统回收站，应用内不可撤销（可从回收站还原）；对应会话不会再把它们补写回来。';
-        const confirm = resolveDep(deps.confirmAction, null);
+        // 确认框的 action 必须是真实函数：openConfirmDialog 在 action 为空时退化成
+        // 「ForceClose」默认动作（点确认会直接关掉应用）。
+        const confirm = depFn('confirmAction');
         /** @type {() => Promise<void>} */
         const run = () => doDelete(selected);
-        if (typeof confirm === 'function') confirm(message, run, '删除', '清除计划文件', 'danger');
+        if (confirm) confirm(message, run, '删除', '清除计划文件', 'danger');
         else void run();
     }
 
@@ -285,7 +327,8 @@ export function createSettingsPanePlanCleanup(deps) {
         if (!pane) return;
         let host = document.getElementById('plan-cleanup-section');
         if (!host) {
-            host = el('div', 'wg-section');
+            // 与「自动清理 / 缓存 / 数据」同样的卡片容器（set-card 自带边框与圆角）
+            host = el('div', 'set-card');
             host.id = 'plan-cleanup-section';
             pane.appendChild(host);
         }
