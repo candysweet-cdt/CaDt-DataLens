@@ -1,3 +1,4 @@
+// @ts-check
 // ai-sandbox-startup-check.js：启动后的异步沙箱残留自检。
 //
 // 2026-11-27 事故修复：workspace-write 的 Low 完整性标签若残留在真实工作区，
@@ -9,7 +10,7 @@ import {sandboxHasResidue, describeSandboxGrant} from './ai-sandbox-grant.js';
 /**
  * createSandboxStartupCheck 依赖（main.js 组合根传 getter）。
  * @typedef {Object} SandboxStartupCheckDeps
- * @property {import('../types/backend').Backend} backend Wails 绑定（SandboxScan / SandboxRevoke）
+ * @property {import('../../types/backend').Backend} backend Wails 绑定（SandboxScan / SandboxRevoke）
  * @property {() => string} currentRoot 当前工作区根
  * @property {(msg: string, isErr?: boolean) => void} flash
  * @property {(detail: string, onOk: () => unknown, okLabel?: string, title?: string, tone?: string) => void} openConfirmDialog

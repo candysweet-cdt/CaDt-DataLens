@@ -1,6 +1,8 @@
+// @ts-check
 // 图片写入系统剪贴板：Chromium 的异步剪贴板只接受 image/png，
 // 其他格式先转 PNG；能力缺失或用户未聚焦时返回 false，由调用方决定提示。
 
+/** @param {string} url @returns {Promise<HTMLImageElement>} */
 function loadImage(url) {
     return new Promise((resolve, reject) => {
         const img = new Image();
@@ -25,7 +27,7 @@ export async function blobToPngBlob(blob) {
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, img.naturalWidth || img.width || 1);
         canvas.height = Math.max(1, img.naturalHeight || img.height || 1);
-        canvas.getContext('2d').drawImage(img, 0, 0);
+        (/** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'))).drawImage(img, 0, 0);
         return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     } finally {
         URL.revokeObjectURL(url);

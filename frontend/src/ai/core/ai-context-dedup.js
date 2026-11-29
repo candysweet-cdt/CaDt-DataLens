@@ -1,3 +1,4 @@
+// @ts-check
 // ai-context-dedup.js：系统提示词的稳定前缀去重与 warm cache（平台原语 S6，对齐 Cordis）。
 //
 // 背景：assembleSystemContext 已把「稳定块」与 turnBlock（每轮动态块）拆开，系统提示词
@@ -30,6 +31,7 @@ export function contextDigest(text) {
  * @param {string} b
  */
 export function headerEquals(a, b) {
+    /** @param {unknown} v */
     const parts = (v) => String(v == null ? '' : v)
         .split(/\n{2,}/)
         .map((p) => p.trim())
@@ -63,6 +65,7 @@ export function createContextWarmCache(options = {}) {
      * @param {string} digest 内容摘要（由调用方对「会影响稳定区的输入」算 contextDigest）
      * @param {() => string} build 未命中时的重算函数
      */
+    /** @param {string} key @param {string} digest @param {() => string} build */
     function get(key, digest, build) {
         const k = String(key == null ? '' : key);
         const d = String(digest == null ? '' : digest);
@@ -87,6 +90,7 @@ export function createContextWarmCache(options = {}) {
     }
 
     /** 主动失效某会话（工作区切换 / 设置变更时调用）。 */
+    /** @param {string} key */
     function invalidate(key) {
         return slots.delete(String(key == null ? '' : key));
     }
@@ -99,7 +103,7 @@ export function createContextWarmCache(options = {}) {
         get,
         invalidate,
         clear,
-        has: (key) => slots.has(String(key == null ? '' : key)),
+        has: (/** @type {string} */ key) => slots.has(String(key == null ? '' : key)),
         get size() { return slots.size; },
         get stats() { return {hits, misses}; },
     };

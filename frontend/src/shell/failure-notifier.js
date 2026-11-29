@@ -1,3 +1,4 @@
+// @ts-check
 // failure-notifier.js：失败 / 后台事件的统一通知出口（factory + 依赖注入）。
 //
 // 为什么单独一层：状态栏 flash() 5 秒就清（writing-ui.js），后台静默失败用户根本看不见。
@@ -10,10 +11,21 @@
 //   now()                   可注入时钟（测试用）
 //   windowMs                节流窗口（默认 30s）
 //   enabled()               可选开关：返回 false 时只记 flash 不弹（保留扩展点，默认 true）
+/**
+ * createFailureNotifier 依赖（main.js 组合根注入；测试可覆写时钟与开关）。
+ * @typedef {Object} FailureNotifierDeps
+ * @property {(message: {kind: string, title: string, body: string, sessionId?: string}, opts?: {toast?: boolean}) => unknown} [addMessage] 消息中心投递
+ * @property {() => number} [now] 可注入时钟
+ * @property {number} [windowMs] 节流窗口（默认 30s）
+ * @property {() => boolean} [enabled] 总开关（false 时只记 flash 不弹）
+ */
+
+/** @param {FailureNotifierDeps} [deps] */
 export function createFailureNotifier(deps) {
     const d = deps || {};
     const addMessage = typeof d.addMessage === 'function' ? d.addMessage : () => {};
-    const windowMs = Number.isFinite(d.windowMs) && d.windowMs > 0 ? d.windowMs : 30000;
+    const rawWindowMs = Number(d.windowMs);
+    const windowMs = Number.isFinite(rawWindowMs) && rawWindowMs > 0 ? rawWindowMs : 30000;
     const now = typeof d.now === 'function' ? d.now : Date.now;
     const enabled = typeof d.enabled === 'function' ? d.enabled : () => true;
     const lastAt = new Map();
@@ -26,6 +38,7 @@ export function createFailureNotifier(deps) {
     //   opts.sessionId—— 关联会话，点 toast 可跳转
     //   opts.toast    —— 是否弹右下角（默认 true；C 级高频可传 false 只进列表）
     // 返回 true=实际投递，false=被节流 / 被开关挡掉。
+    /** @param {string} title @param {string} body @param {{kind?: string, key?: string, sessionId?: string, toast?: boolean}} [opts] @returns {boolean} */
     function notifyFailure(title, body, opts) {
         if (enabled() === false) return false;
         const o = opts || {};

@@ -1,3 +1,4 @@
+// @ts-check
 // dialog-drag.js：对话框头部拖动——把原先埋在 writing-mode.js 的 startDialogDrag 抽成独立纯模块。
 // 用 document 级事件委托，动态创建的弹窗（含 AI 弹窗）也自动获得拖动能力，不再依赖初始化时的
 // querySelectorAll 静态快照。定位策略：首次按下时把目标归一到 fixed + 像素 left/top，其后用增量位移；
@@ -12,23 +13,28 @@
  * @returns {{onMouseDown:Function, onMouseMove:Function, onMouseUp:Function, install:Function}}
  */
 export function createDialogDrag(rules) {
+    /** @type {{target: HTMLElement, sx: number, sy: number, left: number, top: number} | null} */
     let drag = null;
 
+    /** @param {EventTarget | null} target @returns {{handle: string, exclude?: string, targetOf?: Function, clearTransform?: boolean} | null} */
     function ruleFor(target) {
-        if (!target || typeof target.closest !== 'function') return null;
+        const el = /** @type {Element | null} */ (target);
+        if (!el || typeof el.closest !== 'function') return null;
         for (const rule of rules) {
-            if (target.closest(rule.handle)) return rule;
+            if (el.closest(rule.handle)) return rule;
         }
         return null;
     }
 
+    /** @param {MouseEvent} e */
     function onMouseDown(e) {
         if (e.button !== 0) return; // 只响应左键，右键菜单等不触发拖动
-        const rule = ruleFor(e.target);
+        const el = /** @type {Element} */ (e.target);
+        const rule = ruleFor(el);
         if (!rule) return;
-        if (rule.exclude && e.target.closest(rule.exclude)) return;
-        const handle = e.target.closest(rule.handle);
-        const target = rule.targetOf ? rule.targetOf(handle) : handle.parentElement;
+        if (rule.exclude && el.closest(rule.exclude)) return;
+        const handle = el.closest(rule.handle);
+        const target = rule.targetOf ? rule.targetOf(handle) : (/** @type {Element} */ (handle)).parentElement;
         if (!target || !target.style) return;
         // 首次按下：记录当前视觉位置，转成 fixed + 像素定位（清 transform 后视觉不跳）。
         // 之后重复按下是幂等的：读到的 rect 已是像素定位，再设一次值不变。
@@ -41,6 +47,7 @@ export function createDialogDrag(rules) {
         e.preventDefault();
     }
 
+    /** @param {MouseEvent} e */
     function onMouseMove(e) {
         if (!drag) return;
         drag.target.style.left = (drag.left + e.clientX - drag.sx) + 'px';
@@ -51,6 +58,7 @@ export function createDialogDrag(rules) {
         drag = null;
     }
 
+    /** @param {Window} win */
     function install(win) {
         win.addEventListener('mousedown', onMouseDown);
         win.addEventListener('mousemove', onMouseMove);

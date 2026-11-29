@@ -1,9 +1,30 @@
+// @ts-check
 // update-check.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 
 
+/**
+ * 更新信息（Go UpdateInfo 的字段子集；d.ts 尚为待补 unknown，本地收窄）。
+ * @typedef {{status?: string, hasUpdate?: boolean, currentVersion?: string, latestVersion?: string, publishedAt?: string, notes?: string, downloadUrl?: string, pageUrl?: string}} UpdateCheckInfo
+ */
+/**
+ * createUpdateCheck 依赖（main.js 组合根传 getter）。
+ * @typedef {Object} UpdateCheckDeps
+ * @property {import('../types/backend').Backend} backend Wails 绑定（Backend 生成类型真实消费方）
+ * @property {{update: HTMLElement, updateStatus: HTMLElement, updateNotes: HTMLElement, updateDownload: HTMLButtonElement, updatePage: HTMLButtonElement}} elsDialogs 更新对话框元素
+ * @property {(dlg: HTMLElement) => void} openDialogEl
+ * @property {() => void} closeDialogs
+ * @property {string} appReleasesUrl 发布页地址
+ * @property {(url: string) => void} openExternalUrl
+ * @property {(md: string) => string} renderMarkdownHtml
+ * @property {{autoCheckUpdate?: boolean}} settings
+ * @property {(message: {kind: string, title: string, body: string, actionId?: string}, opts?: {toast?: boolean}) => unknown} [addMessage] 消息中心投递
+ * @property {(level: string, message: string) => void} logFrontend
+ */
+
+/** @param {UpdateCheckDeps} deps */
 export function createUpdateCheck(deps) {
 
 
@@ -21,6 +42,7 @@ function openUpdateDialog() {
     deps.openDialogEl(deps.elsDialogs.update);
 }
 
+/** @param {UpdateCheckInfo} info */
 function renderUpdateResult(info) {
     const status = deps.elsDialogs.updateStatus;
     const pageUrl = info.pageUrl || deps.appReleasesUrl;
@@ -45,13 +67,14 @@ function renderUpdateResult(info) {
         deps.elsDialogs.updateNotes.querySelectorAll('a').forEach((a) => {
             a.addEventListener('click', (e) => {
                 e.preventDefault();
-                deps.openExternalUrl(a.getAttribute('href'));
+                // 渲染出的链接必然带 href，按 string 取值
+                deps.openExternalUrl(/** @type {string} */ (a.getAttribute('href')));
             });
         });
     }
     if (info.downloadUrl) {
         deps.elsDialogs.updateDownload.classList.remove('hidden');
-        deps.elsDialogs.updateDownload.onclick = () => deps.openExternalUrl(info.downloadUrl);
+        deps.elsDialogs.updateDownload.onclick = () => deps.openExternalUrl(info.downloadUrl || '');
     }
     if (pageUrl) {
         deps.elsDialogs.updatePage.classList.remove('hidden');
@@ -66,7 +89,7 @@ async function autoCheckUpdateOnStart() {
     if (updateChecking) return;
     updateChecking = true;
     try {
-        const info = await deps.backend.CheckForUpdates();
+        const info = /** @type {UpdateCheckInfo} */ (await deps.backend.CheckForUpdates());
         if (!info) throw new Error('未返回更新信息');
         if (info.hasUpdate && info.status !== 'no-release') {
             // 版本更新进消息中心（弹一条 toast，消息常驻列表，点击本条打开更新对话框）
@@ -93,7 +116,7 @@ async function checkForUpdates() {
     openUpdateDialog();
     try {
         if (!deps.backend.CheckForUpdates) throw new Error('当前版本不支持检查更新');
-        const info = await deps.backend.CheckForUpdates();
+        const info = /** @type {UpdateCheckInfo} */ (await deps.backend.CheckForUpdates());
         if (!info) throw new Error('未返回更新信息');
         renderUpdateResult(info);
     } catch (e) {
@@ -108,7 +131,7 @@ async function checkForUpdates() {
 }
 
 async function checkForUpdatesInline() {
-    const btn = document.getElementById('about-check-update');
+    const btn = /** @type {HTMLButtonElement} */ (document.getElementById('about-check-update'));
     const status = document.getElementById('about-update-status');
     if (!btn || !status) return;
     btn.disabled = true;
@@ -116,7 +139,7 @@ async function checkForUpdatesInline() {
     status.textContent = '正在检查…';
     try {
         if (!deps.backend.CheckForUpdates) throw new Error('当前版本不支持检查更新');
-        const info = await deps.backend.CheckForUpdates();
+        const info = /** @type {UpdateCheckInfo} */ (await deps.backend.CheckForUpdates());
         if (!info) throw new Error('未返回更新信息');
         status.className = 'about-update-status';
         status.textContent = '';
@@ -146,8 +169,8 @@ async function checkForUpdatesInline() {
     }
 }
 
-document.getElementById('btn-update-close').addEventListener('click', deps.closeDialogs);
-document.getElementById('about-check-update').addEventListener('click', checkForUpdatesInline);
+(/** @type {HTMLButtonElement} */ (document.getElementById('btn-update-close'))).addEventListener('click', deps.closeDialogs);
+(/** @type {HTMLButtonElement} */ (document.getElementById('about-check-update'))).addEventListener('click', checkForUpdatesInline);
 
 
     return {autoCheckUpdateOnStart, checkForUpdates};

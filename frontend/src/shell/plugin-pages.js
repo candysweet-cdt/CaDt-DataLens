@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-pages.js：插件注册的应用页面（cadt.registerPage）注册表——纯逻辑，无 DOM，可单测。
 //
 // 应用页面清单的单一来源仍是 core/app-pages.js 的 APP_PAGES（静态表）。插件页不直接改那张表
@@ -45,7 +46,7 @@ export function normalizePluginPage(pluginId, pluginName, spec) {
     };
 }
 
-/** @returns {() => void} */
+/** @param {string} pluginId @param {string} pluginName @param {any} spec @returns {() => void} */
 export function registerPluginPage(pluginId, pluginName, spec) {
     const record = normalizePluginPage(pluginId, pluginName, spec);
     if (pages.has(record.id)) bad(`页面 ${record.id} 已注册`);
@@ -62,22 +63,26 @@ export function registerPluginPage(pluginId, pluginName, spec) {
     };
 }
 
+/** 情况注册表（测试隔离用）。 */
 export function clearPluginPages() {
     pages.clear();
 }
 
+/** @param {string} pluginId */
 export function removePluginPagesByOwner(pluginId) {
     for (const [key, rec] of pages) if (rec.pluginId === pluginId) pages.delete(key);
 }
 
 /** 给 core/app-pages.js 接 resolver（core 不 import shell，由 main.js 调本函数完成接线）。 */
+/** @param {(getById: (id: string) => Record<string, any> | null, getAll: () => Array<Record<string, any>>) => void} setResolver */
 export function initPluginPages(setResolver) {
     if (typeof setResolver !== 'function') return;
     setResolver(
-        (id) => getPluginPages().find((p) => p.id === id) || null,
+        (/** @type {string} */ id) => getPluginPages().find((p) => p.id === id) || null,
         () => pluginPagesAsAppPages());
 }
 
+/** @returns {Array<Record<string, any>>} */
 export function getPluginPages() {
     return [...pages.values()];
 }
@@ -91,7 +96,9 @@ export function pluginPagesAsAppPages() {
 }
 
 /** 供 main.js 构造 appPageMounters：id → mount。 */
+/** @returns {Record<string, (root: HTMLElement, workspace?: string) => unknown>} */
 export function pluginPageMounters() {
+    /** @type {Record<string, (root: HTMLElement, workspace?: string) => unknown>} */
     const out = {};
     for (const p of pages.values()) out[p.id] = p.mount;
     return out;

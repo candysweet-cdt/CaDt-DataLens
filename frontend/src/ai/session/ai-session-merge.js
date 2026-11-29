@@ -1,3 +1,4 @@
+// @ts-check
 // ai-session-merge.js：磁盘全量重读结果与内存会话的合并（纯函数）。
 //
 // 背景：打开面板 / 别的窗口写过东西时，面板会走「loadMetas → flush → loadAll → 整份替换
@@ -18,9 +19,9 @@ const BODY_DERIVED_KEYS = new Set(['v', 'messageCount', 'archivedCount', 'turnTs
 
 /**
  * 用「本轮读盘开始之后被本窗口写过的会话」的内存 meta 覆盖磁盘结果。
- * @param {Array<object>} memory 当前内存里的 sessions
- * @param {Array<object>} next loadAll 读回来的会话（会被就地修改并返回）
- * @param {{readStartedAt?: number, metaOf?: (session: object) => object}} opts
+ * @param {Array<Record<string, any>> | null} memory 当前内存里的 sessions
+ * @param {Array<Record<string, any>>} next loadAll 读回来的会话（会被就地修改并返回）
+ * @param {{readStartedAt?: number, metaOf?: (session: Record<string, any>) => Record<string, any>}} [opts]
  *   metaOf：把会话对象转成 meta.json 形态（传 buildSessionMeta）
  * @returns {Array<object>} next
  */

@@ -1,3 +1,4 @@
+// @ts-check
 // ai-file-refs.js：AI 回复里的文件引用识别（纯函数，零 I/O）。
 // 只做形状判定与打开文件的 basename 匹配；存在性校验（GetPathInfo）与范围解析
 // （aiResolveScopePath）在渲染链（ai-panel 的 enhanceAIFileRefs）里做。
@@ -15,6 +16,7 @@ const EXT_RE = /\.[A-Za-z][A-Za-z0-9]{0,9}$/;
 // 该检查在行/区间后缀剥离之后做（见 parseFileRef 内注释），避免裸文件名+行号被误判。
 const SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:(?!\/\/[A-Za-z])/;
 
+/** @param {unknown} raw @returns {{path: string, line: number, col: number, lineEnd?: number} | null} */
 export function parseFileRef(raw) {
     let text = String(raw == null ? '' : raw).trim();
     if (!text || text.length > 300) return null;
@@ -52,6 +54,7 @@ export function parseFileRef(raw) {
     // Windows 盘符 "D:" 后跟 / 或 \ 放行）。
     if (SCHEME_RE.test(text) && !/^[A-Za-z]:[\\/]/.test(text)) return null;
     if (!/[A-Za-z]/.test(text)) return null;
+    /** @type {{path: string, line: number, col: number, lineEnd?: number}} */
     const out = {
         path: text.replace(/\\/g, '/'),
         line,
@@ -64,13 +67,14 @@ export function parseFileRef(raw) {
 
 // 裸文件名（不含目录）按「已打开的标签页」解析：模型常直接写 basename 谈论它刚编辑的
 // 文件，而那个文件通常正开着。命中返回打开文档的原始路径，未命中返回 ''。
+/** @param {{path: string}} ref @param {unknown} [openFiles] @returns {string} */
 export function pickOpenFileMatch(ref, openFiles) {
     if (!ref || ref.path.includes('/')) return '';
     const base = ref.path.toLowerCase();
     for (const p of Array.isArray(openFiles) ? openFiles : []) {
         const s = String(p || '');
         if (!s) continue;
-        const name = s.replace(/\\/g, '/').split('/').pop().toLowerCase();
+        const name = (s.replace(/\\/g, '/').split('/').pop() || '').toLowerCase();
         if (name === base) return s;
     }
     return '';
@@ -81,6 +85,7 @@ export function pickOpenFileMatch(ref, openFiles) {
 // 而 stat 结果缓存命中时这里是**同步**调用——曾经在「未挂载」分支直接 return，state 停在
 // pending 让该节点永不再试，表现就是「第一次进对话链接正常，切走再切回退化成普通代码」。
 // 换新节点也不怕：节点会随整块 innerHTML 一起丢弃，新节点自己会走一遍（缓存已命中）。
+/** @param {HTMLElement} code @param {string} abs @param {{path: string, line?: number, col?: number, lineEnd?: number} | null} [ref] */
 export function applyFileRefChip(code, abs, ref) {
     if (!code || !code.dataset) return;
     code.dataset.aiRefState = 'file';

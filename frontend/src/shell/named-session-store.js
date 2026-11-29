@@ -1,3 +1,4 @@
+// @ts-check
 // named-session-store.js：命名标签会话的 localStorage 存储（方案 tab-session-save.md 阶段 0）。
 // 单键内数组结构；配额/隐私模式失败返回 false 并记 warn，不静默。损坏 JSON 回退空列表不抛。
 // 纯数据层，不碰 DOM；快照结构校验与字节估算在 shell/tab-session-codec.js。
@@ -14,6 +15,7 @@ import {
 
 /** @param {(level: string, msg: string) => void} [log] */
 export function createNamedSessionStore(log) {
+    /** @param {string} msg */
     const warn = (msg) => { if (typeof log === 'function') log('warn', msg); };
 
     function readAll() {
