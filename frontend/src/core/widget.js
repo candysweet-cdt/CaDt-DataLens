@@ -9,7 +9,7 @@
 //   再放进 Shadow DOM：样式不外泄、主界面不受影响，脚本也不会执行。
 // - 卡片内的链接由外层拦截后交给系统浏览器，其它导航一律阻止。
 import DOMPurify from 'dompurify';
-import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, svgSanitizeConfig} from './visual-spec.js';
+import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, svgSanitizeConfig} from './visual-spec.ts';
 import {escapeHtml} from './escape.ts';
 // 限额与 Shadow 基础样式来自 core/visual-spec.js（规范单一来源，代码与提示词共用一份预算）。
 const MAX_WIDGET_CHARS = VISUAL_BUDGET.maxWidgetChars;
@@ -365,8 +365,8 @@ function mountCard(node, lang, kind, code, opts) {
 // ---- 异步渲染引擎（mermaid / echarts / graph / wordcloud） ----
 // 引擎模块动态 import：卡片首次挂载该类语言才加载，vendor 脚本随之按需注入，不进 Vite 主包。
 const ASYNC_RENDERERS = {
-    mermaid: () => import('./mermaid-render.js').then((m) => m.renderMermaidToSvg),
-    echarts: () => import('./chart-render.js').then((m) => m.renderEchartsToSvg),
+    mermaid: () => import('./mermaid-render.ts').then((m) => m.renderMermaidToSvg),
+    echarts: () => import('./chart-render.ts').then((m) => m.renderEchartsToSvg),
     graph: () => import('./layout-render.js').then((m) => m.renderGraphToSvg),
     wordcloud: () => import('./wordcloud-render.js').then((m) => m.renderWordCloudToSvg),
 };

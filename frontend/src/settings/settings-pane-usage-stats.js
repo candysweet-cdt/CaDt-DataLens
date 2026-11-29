@@ -648,8 +648,8 @@ export function createSettingsPaneUsageStats(deps) {
         try {
             // 动态加载：ECharts 加载器与主题色工具都不进主 bundle（图表只在进本页时才需要）
             const [chartMod, visualMod] = await Promise.all([
-                import('../core/chart-render.js'),
-                import('../core/visual-spec.js'),
+                import('../core/chart-render.ts'),
+                import('../core/visual-spec.ts'),
             ]);
             colors = visualMod.resolveThemeColors();
             echarts = await chartMod.ensureEcharts();

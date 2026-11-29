@@ -4,8 +4,27 @@
 // 卡片里从头到尾没有可执行代码，禁脚本边界不变。静态 SVG 不支持 CSS 变量，
 // 主题色在渲染时经 resolveThemeColors 注入具体色值；主题切换由 widget.js 触发重渲染。
 
-import {resolveThemeColors} from './visual-spec.js';
-import {createLruCache} from './render-cache.js';
+import {resolveThemeColors} from './visual-spec.ts';
+import {createLruCache} from './render-cache.ts';
+
+// ECharts option / 主题调色板是动态 JSON 对象（边界数据，按读写字段收窄）。
+type OptNode = Record<string, any>;
+type ThemeColors = Record<string, any>;
+
+// 解析后的颜色（rgb 各通道 0–255 + alpha 0–1）。
+interface Rgba {r: number; g: number; b: number; a: number}
+
+// 白名单校验结果。
+type ValidateResult = {ok: true, option: OptNode} | {ok: false, error: string};
+
+// ECharts 全局库（外部 vendor 脚本动态注入，运行时形态由库自身决定）。
+type EChartsLib = {
+    init: (dom: null, theme: null, opts: Record<string, unknown>) => {
+        setOption: (option: OptNode) => void;
+        renderToSVGString: () => string;
+        dispose: () => void;
+    };
+};
 
 // 白名单校验阈值：防止极端 JSON 拖住渲染进程。
 const MAX_OPTION_NODES = 20000;
@@ -19,23 +38,28 @@ const SSR_HEIGHT = 360;
 
 const cache = createLruCache(40);
 
-let echartsLoadPromise = null;
+let echartsLoadPromise: Promise<EChartsLib> | null = null;
+
+// window.echarts 由 vendor 脚本注入，非标准 DOM 属性，局部 cast 访问。
+const echartsOf = () => (window as unknown as {echarts?: EChartsLib}).echarts;
 
 // ensureEcharts 懒加载 ECharts（/vendor/echarts/echarts.min.js）。
 // AI 可视化卡片与设置 → 使用统计共用同一次加载；失败可重试（promise 置空）。
-export function ensureEcharts() {
-    if (window.echarts) return Promise.resolve(window.echarts);
+export function ensureEcharts(): Promise<EChartsLib> {
+    const existing = echartsOf();
+    if (existing) return Promise.resolve(existing);
     if (echartsLoadPromise) return echartsLoadPromise;
-    echartsLoadPromise = new Promise((resolve, reject) => {
+    echartsLoadPromise = new Promise<EChartsLib>((resolve, reject) => {
         const script = document.createElement('script');
         script.src = '/vendor/echarts/echarts.min.js';
         script.onload = () => {
-            if (!window.echarts) {
+            const lib = echartsOf();
+            if (!lib) {
                 echartsLoadPromise = null;
                 reject(new Error('echarts 库加载失败'));
                 return;
             }
-            resolve(window.echarts);
+            resolve(lib);
         };
         script.onerror = () => {
             echartsLoadPromise = null;
@@ -48,18 +72,18 @@ export function ensureEcharts() {
 
 // validateEchartsOption 解析并校验 option（纯函数，供测试）。
 // 返回 {ok:true, option} 或 {ok:false, error}；校验不过由卡片降级显示源码。
-export function validateEchartsOption(text) {
-    let option;
+export function validateEchartsOption(text: unknown): ValidateResult {
+    let option: OptNode;
     try {
         option = JSON.parse(String(text || ''));
     } catch (e) {
-        return {ok: false, error: 'option 不是合法 JSON：' + ((e && e.message) || e)};
+        return {ok: false, error: 'option 不是合法 JSON：' + String((e as {message?: string} | null)?.message || e)};
     }
     if (!option || typeof option !== 'object' || Array.isArray(option)) {
         return {ok: false, error: 'option 必须是 JSON 对象'};
     }
     let nodes = 0;
-    const walk = (value, key, depth) => {
+    const walk = (value: unknown, key: string | null, depth: number): void => {
         if (nodes++ > MAX_OPTION_NODES) throw new Error('option 过大');
         if (depth > MAX_OPTION_DEPTH) throw new Error('option 嵌套过深');
         if (key && FORBIDDEN_KEYS.has(key)) throw new Error('禁止使用 ' + key + ' 字段（可执行 / 富文本入口）');
@@ -72,26 +96,26 @@ export function validateEchartsOption(text) {
             return;
         }
         if (value && typeof value === 'object') {
-            for (const k of Object.keys(value)) walk(value[k], k, depth + 1);
+            for (const k of Object.keys(value)) walk((value as OptNode)[k], k, depth + 1);
         }
     };
     try {
         walk(option, null, 0);
     } catch (e) {
-        return {ok: false, error: (e && e.message) || String(e)};
+        return {ok: false, error: String((e as {message?: string} | null)?.message || e)};
     }
     return {ok: true, option};
 }
 
 // option 里的 var(--xxx) 字符串 → 当前主题具体色值；识别不了的变量保留原值。
-const VAR_SLOT = {
+const VAR_SLOT: Record<string, string> = {
     '--text': 'text', '--muted': 'muted', '--panel': 'panel', '--panel2': 'panel2',
     '--bg': 'bg', '--border': 'border', '--accent': 'accent', '--on-accent': 'onAccent',
     '--green': 'green', '--red': 'red', '--warn': 'warn',
 };
 const VAR_RE = /^var\((--[A-Za-z0-9-]+)\s*(?:,\s*([^)]+))?\)$/;
 
-function resolveVarValue(text, colors) {
+function resolveVarValue(text: unknown, colors: ThemeColors): string | null {
     const m = String(text).trim().match(VAR_RE);
     if (!m) return null;
     const slot = VAR_SLOT[m[1]];
@@ -105,18 +129,18 @@ function resolveVarValue(text, colors) {
 // 轴线 #54555a、系列标签「深灰字 + 白色描边」。整套直接搬到深色卡片上会同时翻车：
 // 轴标签几乎看不见（#54555a 在 #303236 上约 1.5:1）、分割线刺眼（#dbdee4 约 15:1）、
 // 数值标签糊成一团（深灰字被白描边包住）。所以主题注入除了填色，还要做「对比度体检」。
-function srgbToLinear(channel) {
+function srgbToLinear(channel: number): number {
     const c = channel / 255;
     return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
 // parseColor 解析 #rgb / #rrggbb / #rrggbbaa / rgb() / rgba()；解析不了返回 null。
-function parseColor(value) {
+function parseColor(value: unknown): Rgba | null {
     const text = String(value == null ? '' : value).trim().toLowerCase();
     if (!text) return null;
     if (text[0] === '#') {
         const hex = text.slice(1);
-        const expand = (s) => parseInt(s.length === 1 ? s + s : s, 16);
+        const expand = (s: string) => parseInt(s.length === 1 ? s + s : s, 16);
         if (hex.length === 3 || hex.length === 4) {
             return {
                 r: expand(hex[0]), g: expand(hex[1]), b: expand(hex[2]),
@@ -144,14 +168,14 @@ function parseColor(value) {
     return null;
 }
 
-function relativeLuminance(color) {
+function relativeLuminance(color: unknown): number | null {
     const c = parseColor(color);
     if (!c) return null;
     return 0.2126 * srgbToLinear(c.r) + 0.7152 * srgbToLinear(c.g) + 0.0722 * srgbToLinear(c.b);
 }
 
 // contrastRatio 算前景 / 背景对比度；半透明色先按背景合成。
-export function contrastRatio(foreground, background) {
+export function contrastRatio(foreground: unknown, background: unknown): number | null {
     const bg = parseColor(background);
     if (!bg) return null;
     const fg = parseColor(foreground);
@@ -162,7 +186,7 @@ export function contrastRatio(foreground, background) {
         fgc = fg.g * fg.a + bg.g * (1 - fg.a);
         fb = fg.b * fg.a + bg.b * (1 - fg.a);
     }
-    const lum = (r, g, b) => 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
+    const lum = (r: number, g: number, b: number) => 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
     const l1 = lum(fr, fgc, fb);
     const l2 = lum(bg.r, bg.g, bg.b);
     const hi = Math.max(l1, l2);
@@ -175,7 +199,7 @@ const TEXT_MIN_CONTRAST = 4.5;
 
 // enforceReadable 检查文字色在卡片底色上是否够清楚；不够就换成兜底色。
 // 模型偶尔会写死 #333 / #000 这类浅底专用色，深色主题下等于隐形——这里兜住。
-export function enforceReadableText(node, key, colors, fallback) {
+export function enforceReadableText(node: OptNode, key: string, colors: ThemeColors, fallback: unknown): void {
     if (!node || typeof node !== 'object') return;
     const value = node[key];
     if (typeof value !== 'string' || !value.trim()) return;
@@ -185,7 +209,7 @@ export function enforceReadableText(node, key, colors, fallback) {
 }
 
 // ensureObject 取 host[key] 子对象；不存在就建，存在但不是对象（如 false）返回 null。
-function ensureObject(host, key) {
+function ensureObject(host: OptNode, key: string): OptNode | null {
     if (!host || typeof host !== 'object') return null;
     if (host[key] === undefined || host[key] === null) {
         host[key] = {};
@@ -194,7 +218,7 @@ function ensureObject(host, key) {
 }
 
 // themeLineStyle 给轴线 / 刻度 / 分割线填主题边框色；显式设了颜色的不动。
-function themeLineStyle(host, key, colors) {
+function themeLineStyle(host: OptNode, key: string, colors: ThemeColors): void {
     const node = ensureObject(host, key);
     if (!node) return;
     const style = ensureObject(node, 'lineStyle');
@@ -204,7 +228,7 @@ function themeLineStyle(host, key, colors) {
 // 分类轴的标签是「名字」（主信息），用正文色；数值轴标签是刻度数字（次要信息），用次要色。
 const AXIS_TYPE_VALUE = new Set(['value', 'log', 'time']);
 
-function themeAxis(axis, colors) {
+function themeAxis(axis: OptNode, colors: ThemeColors): void {
     if (!axis || typeof axis !== 'object' || Array.isArray(axis)) return;
     const type = String(axis.type || 'value');
     const isCategory = type === 'category';
@@ -228,7 +252,7 @@ function themeAxis(axis, colors) {
     }
 }
 
-function themeAxes(option, colors) {
+function themeAxes(option: OptNode, colors: ThemeColors): void {
     for (const key of ['xAxis', 'yAxis', 'angleAxis', 'radiusAxis', 'singleAxis']) {
         const value = option[key];
         if (!value) continue;
@@ -237,7 +261,7 @@ function themeAxes(option, colors) {
     }
 }
 
-function themeTitle(option, colors) {
+function themeTitle(option: OptNode, colors: ThemeColors): void {
     const title = option.title;
     if (!title || typeof title !== 'object') return;
     const style = ensureObject(title, 'textStyle');
@@ -252,7 +276,7 @@ function themeTitle(option, colors) {
     }
 }
 
-function themeLegend(option, colors) {
+function themeLegend(option: OptNode, colors: ThemeColors): void {
     const legend = option.legend;
     if (!legend || typeof legend !== 'object') return;
     const list = Array.isArray(legend) ? legend : [legend];
@@ -268,7 +292,7 @@ function themeLegend(option, colors) {
     }
 }
 
-function themeSeriesLabels(option, colors) {
+function themeSeriesLabels(option: OptNode, colors: ThemeColors): void {
     const series = option.series;
     if (!Array.isArray(series)) return;
     for (const item of series) {
@@ -288,7 +312,7 @@ function themeSeriesLabels(option, colors) {
     }
 }
 
-function themeRadar(option, colors) {
+function themeRadar(option: OptNode, colors: ThemeColors): void {
     const radar = option.radar;
     if (!radar || typeof radar !== 'object') return;
     const name = ensureObject(radar, 'axisName');
@@ -303,7 +327,7 @@ function themeRadar(option, colors) {
     if (areaStyle && areaStyle.color === undefined) areaStyle.color = [colors.bg, colors.panel];
 }
 
-function themeVisualMap(option, colors) {
+function themeVisualMap(option: OptNode, colors: ThemeColors): void {
     const visualMap = option.visualMap;
     if (!visualMap) return;
     const list = Array.isArray(visualMap) ? visualMap : [visualMap];
@@ -319,7 +343,7 @@ function themeVisualMap(option, colors) {
 
 // applyThemeToOption 注入主题（纯函数，供测试）：调色板、文本色、强制关动画、透明背景，
 // 并把坐标轴 / 标签 / 图例 / 标题的默认配色换成主题色（模型显式指定的色值保留，只做对比度体检）。
-export function applyThemeToOption(option, colors) {
+export function applyThemeToOption(option: OptNode, colors: ThemeColors): OptNode {
     option.animation = false;
     option.animationDuration = 0;
     if (!option.backgroundColor) option.backgroundColor = 'transparent';
@@ -338,7 +362,7 @@ export function applyThemeToOption(option, colors) {
     return option;
 }
 
-function resolveVarDeep(node, colors) {
+function resolveVarDeep(node: unknown, colors: ThemeColors): void {
     if (typeof node === 'string') return;
     if (Array.isArray(node)) {
         for (let i = 0; i < node.length; i++) {
@@ -350,11 +374,12 @@ function resolveVarDeep(node, colors) {
         return;
     }
     if (node && typeof node === 'object') {
-        for (const key of Object.keys(node)) {
-            const value = node[key];
+        const rec = node as OptNode;
+        for (const key of Object.keys(rec)) {
+            const value = rec[key];
             if (typeof value === 'string') {
                 const resolved = resolveVarValue(value, colors);
-                if (resolved !== null) node[key] = resolved;
+                if (resolved !== null) rec[key] = resolved;
             } else resolveVarDeep(value, colors);
         }
     }
@@ -362,9 +387,10 @@ function resolveVarDeep(node, colors) {
 
 // renderEchartsToSvg 校验 + 注入主题 + SSR 出静态 SVG 字符串；失败抛错由卡片降级显示源码。
 // SSR 实例用完即 dispose，不持有活动实例；结果按「内容 + 主题」缓存（消息重渲染 / 主题切换都命中）。
-export async function renderEchartsToSvg(code, themeId) {
-    const {ok, option, error} = validateEchartsOption(code);
-    if (!ok) throw new Error(error);
+export async function renderEchartsToSvg(code: unknown, themeId: unknown): Promise<string> {
+    const validated = validateEchartsOption(code);
+    if (!validated.ok) throw new Error(validated.error);
+    const option = validated.option;
     const cacheKey = (themeId || '') + ':' + code;
     const hit = cache.get(cacheKey);
     if (hit !== undefined) return hit;

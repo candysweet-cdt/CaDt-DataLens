@@ -1,8 +1,8 @@
-// chart-render.js 的纯逻辑测试：option 白名单校验、主题注入、强制边界。
+// chart-render.ts 的纯逻辑测试：option 白名单校验、主题注入、强制边界。
 // renderEchartsToSvg 依赖浏览器（window.echarts / SSR），由浏览器冒烟覆盖，不在 node --test 跑。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyThemeToOption, contrastRatio, enforceReadableText, validateEchartsOption} from '../../src/core/chart-render.js';
+import {applyThemeToOption, contrastRatio, enforceReadableText, validateEchartsOption} from '../../src/core/chart-render.ts';
 
 const COLORS = {
     text: '#1f2328', muted: '#6b7280', panel: '#f4f6f8', panel2: '#fff', bg: '#eef1f5',
