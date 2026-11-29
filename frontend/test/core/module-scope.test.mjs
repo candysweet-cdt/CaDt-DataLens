@@ -128,6 +128,11 @@ const HOSTS = [
         modules: ['ai/session/ai-session-disk.js'],
     },
     {
+        // 用量渲染（phase5 C1）：额度胶囊 / 弹层 body 绘制拆到 usage 域，状态经 deps 注入
+        host: 'ai/ai-panel.js',
+        modules: ['ai/usage/ai-usage-render.js'],
+    },
+    {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），
         // 宿主函数一律经 extras 注入，故宿主侧只剩 ctx 解包与 binder 两种符号
         host: 'ai/settings/ai-settings-dialog.js',

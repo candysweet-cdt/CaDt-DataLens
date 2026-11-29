@@ -25,7 +25,8 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 拆分行数快照。**只许往下调**（拆得更多了就改小并写明批次）；上调必须在这里写明原因。
 // 22876（2026-11-29 立基线）：phase4 收口 19,474 后 5 天涨到 22,876（+3,402，11 个特性内联），
 // 从本行起恢复「只减不增」。
-const PANEL_BASELINE_LINES = 22876;
+// 22876 → 22740：phase5 C1 拆出 usage/ai-usage-render.js（额度胶囊 + 弹层 body 绘制，−136）。
+const PANEL_BASELINE_LINES = 22740;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -71,6 +72,10 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['notifyPanelView', 'ai/group/ai-group-bridge.js'],
         ['releaseGroupView', 'ai/group/ai-group-bridge.js'],
         ['setPanelView', 'ai/group/ai-group-bridge.js'],
+        // phase5 C1：用量渲染（额度胶囊 / 弹层 body 绘制）
+        ['paintUsageBody', 'ai/usage/ai-usage-render.js'],
+        ['usageItemVisual', 'ai/usage/ai-usage-render.js'],
+        ['formatCountCompact', 'ai/usage/ai-usage-render.js'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -82,20 +87,30 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
 });
 
 test('薄转发必须保持「单行委托」（批准的委托层不许长出新逻辑）', () => {
-    // phase4 P2：buildApiMessages 执行体在 ai/chat/ai-context-estimate.js，
-    // ai-panel.js 留 3 行薄转发（状态经模块 setter 写回主闭包）。
+    // 两种形态都认：
+    // - function 声明（phase4 P2 先例）：buildApiMessages 执行体在 ai/chat/ai-context-estimate.js，
+    //   面板留 3 行薄转发（状态经模块 setter 写回主闭包）；
+    // - const 箭头别名（phase5 C1 先例）：renderQuotaPill 指向 usageRender.renderQuotaPill。
     const forwarders = [
         ['buildApiMessages', 'contextEstimate.buildApiMessages('],
+        ['renderQuotaPill', 'usageRender.renderQuotaPill('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {
         const fn = findFunction(panelCode, name);
-        if (!fn) { problems.push(name + ': 薄转发声明消失了（调用点会断）'); continue; }
-        const codeLines = fn.text.split('\n')
-            .map((l) => l.trim())
-            .filter((l) => l && !l.startsWith('//') && l !== '{' && l !== '}');
-        if (codeLines.length > 3) problems.push(name + ': 转发体超过 3 行代码，长出逻辑了');
-        if (!fn.text.includes(delegate)) problems.push(name + ': 不再委托 ' + delegate.trim());
+        if (fn) {
+            const codeLines = fn.text.split('\n')
+                .map((l) => l.trim())
+                .filter((l) => l && !l.startsWith('//') && l !== '{' && l !== '}');
+            if (codeLines.length > 3) problems.push(name + ': 转发体超过 3 行代码，长出逻辑了');
+            if (!fn.text.includes(delegate)) problems.push(name + ': 不再委托 ' + delegate.trim());
+            continue;
+        }
+        // const 别名形态：单行箭头委托
+        const aliasRe = new RegExp('const\\s+' + name + '\\s*=\\s*[^\\n]*' + delegate.replace(/[()]/g, '\\$&'));
+        if (!aliasRe.test(panelCode)) {
+            problems.push(name + ': 薄转发消失了（调用点会断）——既没有 function 声明也没有 const 别名委托 ' + delegate.trim());
+        }
     }
     assert.deepEqual(problems, [], problems.join('\n'));
 });
