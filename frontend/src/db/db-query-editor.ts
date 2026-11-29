@@ -4,7 +4,7 @@
 
 import {iconSvg} from '../core/icons.ts';
 import {createTextarea, createSelect} from '../core/form-controls.js';
-import {createDbGrid} from './db-grid-core.js';
+import {createDbGrid} from './db-grid-core.ts';
 import {formatElapsed, confirmReasonLabel, DB_ROW_DEFAULT, DB_ROW_MAX} from './db-model.js';
 import {isSessionMissing} from './db-sessions.ts';
 import {normalizeCompletionSettings, isAceCompletionCapable, enableAceCompletion} from '../core/completion.js';

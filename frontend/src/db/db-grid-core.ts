@@ -1,7 +1,7 @@
-// db-grid-core.js：数据库结果的虚拟滚动表格——表数据网格与 SQL 控制台结果区共用。
+// db-grid-core.ts：数据库结果的虚拟滚动表格——表数据网格与 SQL 控制台结果区共用。
 //
 // 只做「列头 + 可视窗口行渲染 + 单元格事件」，不含业务：排序/筛选/编辑状态归
-// db-table-grid.js，查询状态条归 db-query-editor.js。行高固定，只渲染可视窗口 ±overscan，
+// db-table-grid.js，查询状态条归 db-query-editor.ts。行高固定，只渲染可视窗口 ±overscan，
 // 500 行默认页 / 5000 行上限都不会整段铺 DOM。
 //
 // 结构：head（横向滚动随 body 同步）+ body（纵向滚动）+ canvas（占位高度）+ window（绝对定位行窗）。
@@ -9,7 +9,21 @@
 
 const OVERSCAN = 6;
 
-export function createDbGrid(opts = {}) {
+// 网格选项与回调（外部注入，边界数据）。
+interface GridOptions {
+    onCellActivate?: (row: number, col: number, cell: HTMLElement) => void;
+    onCellClick?: (row: number, col: number, cell: HTMLElement) => void;
+    onHeaderClick?: (col: string) => void;
+    onRowNumberClick?: (row: number) => void;
+    rowClass?: (row: number) => string | null | undefined;
+    cellClass?: (row: number, col: number) => string | null | undefined;
+    rowNumberLabel?: boolean;
+    rowHeight?: number;
+}
+// 表格单元格值（不可信数据，一律 String 化后 textContent 写入）。
+type Cell = unknown;
+
+export function createDbGrid(opts: GridOptions = {}) {
     const onCellActivate = typeof opts.onCellActivate === 'function' ? opts.onCellActivate : null;
     const onCellClick = typeof opts.onCellClick === 'function' ? opts.onCellClick : null;
     const onHeaderClick = typeof opts.onHeaderClick === 'function' ? opts.onHeaderClick : null;
@@ -20,7 +34,7 @@ export function createDbGrid(opts = {}) {
     let sortColumn = '';
     let sortDesc = false;
     let rowHeight = opts.rowHeight || 26; // 行高档位（紧凑/常规/宽松），setRowHeight 切换
-    const colWidths = new Map(); // 列下标 → px（拖拽调整；未拖过的列保持 minmax 弹性）
+    const colWidths = new Map<number, number>(); // 列下标 → px（拖拽调整；未拖过的列保持 minmax 弹性）
 
     const el = document.createElement('div');
     el.className = 'db-grid';
@@ -40,21 +54,21 @@ export function createDbGrid(opts = {}) {
     body.appendChild(canvas);
     el.append(head, body);
 
-    let columns = [];
-    let rows = [];
-    let nulls = [];
+    let columns: string[] = [];
+    let rows: Cell[][] = [];
+    let nulls: boolean[][] = [];
     let startRow = 0; // 行号展示基数（分页时 = 页内偏移 + 1）
     let template = '';
 
-    function columnTrack(i) {
+    function columnTrack(i: number): string {
         // 拖拽过的列用固定 px，其余保持 minmax 弹性
         if (colWidths.has(i)) return colWidths.get(i) + 'px';
         return 'minmax(130px, 1fr)';
     }
 
-    function rebuildTemplate() {
+    function rebuildTemplate(): void {
         const n = Math.max(columns.length, 1);
-        const tracks = [];
+        const tracks: string[] = [];
         for (let i = 0; i < n; i++) tracks.push(columnTrack(i));
         template = '44px ' + tracks.join(' ');
         // 列模板挂在网格根的 CSS 变量上，表头与每个行窗内的行继承同一份
@@ -81,14 +95,14 @@ export function createDbGrid(opts = {}) {
             if (onHeaderClick) {
                 cell.addEventListener('click', (ev) => {
                     // 拖拽手柄的 click 不触发排序（拖完松手落把手处会被当成点击）
-                    if (ev.target.closest('.db-grid-colresize')) return;
+                    if ((ev.target as HTMLElement).closest('.db-grid-colresize')) return;
                     onHeaderClick(col);
                 });
             }
             // 列宽拖拽手柄：右缘 5px 命中区，横向拖动 = 调列宽（行窗与列头同模板联动）
             const grip = document.createElement('span');
             grip.className = 'db-grid-colresize';
-            grip.addEventListener('mousedown', (ev) => startColResize(ev, ci));
+            grip.addEventListener('mousedown', (ev) => startColResize(ev as MouseEvent, ci));
             grip.addEventListener('dblclick', (ev) => {
                 ev.stopPropagation();
                 colWidths.delete(ci);
@@ -100,15 +114,15 @@ export function createDbGrid(opts = {}) {
         }
     }
 
-    function startColResize(ev, ci) {
+    function startColResize(ev: MouseEvent, ci: number): void {
         ev.preventDefault();
         ev.stopPropagation();
         const startX = ev.clientX;
-        const startW = colWidths.get(ci) || (ev.target.closest('.db-grid-hcell') || {}).offsetWidth || 130;
-        const onMove = (e2) => {
+        const startW = colWidths.get(ci) || ((ev.target as HTMLElement).closest('.db-grid-hcell') as HTMLElement | null)?.offsetWidth || 130;
+        const onMove = (e2: MouseEvent) => {
             const w = Math.max(56, startW + e2.clientX - startX);
             colWidths.set(ci, w);
-            const tracks = [];
+            const tracks: string[] = [];
             for (let i = 0; i < Math.max(columns.length, 1); i++) tracks.push(columnTrack(i));
             el.style.setProperty('--db-grid-cols', '44px ' + tracks.join(' '));
             headInner.style.gridTemplateColumns = 'var(--db-grid-cols)';
@@ -122,8 +136,8 @@ export function createDbGrid(opts = {}) {
         document.addEventListener('mouseup', onUp);
     }
 
-    function buildRow(rowIdx) {
-        const row = rows[rowIdx];
+    function buildRow(rowIdx: number): HTMLElement {
+        const row = rows[rowIdx] || [];
         const rowNulls = nulls[rowIdx] || [];
         const elRow = document.createElement('div');
         elRow.className = 'db-grid-row' + (rowClassOf ? ' ' + (rowClassOf(rowIdx) || '') : '');
@@ -141,7 +155,7 @@ export function createDbGrid(opts = {}) {
             const isNull = !!(rowNulls && rowNulls[c]);
             cell.className = 'db-grid-cell' + (isNull ? ' db-null' : '') +
                 (cellClassOf ? ' ' + (cellClassOf(rowIdx, c) || '') : '');
-            cell.textContent = isNull ? 'NULL' : row[c];
+            cell.textContent = isNull ? 'NULL' : String(row[c] == null ? '' : row[c]);
             if (onCellActivate || onCellClick) {
                 cell.addEventListener('click', () => {
                     if (onCellClick) onCellClick(rowIdx, c, cell);
@@ -155,7 +169,7 @@ export function createDbGrid(opts = {}) {
         return elRow;
     }
 
-    function renderWindow() {
+    function renderWindow(): void {
         const viewH = body.clientHeight || 0;
         const scrollY = body.scrollTop;
         const first = Math.max(0, Math.floor(scrollY / rowHeight) - OVERSCAN);
@@ -175,7 +189,7 @@ export function createDbGrid(opts = {}) {
     return {
         el,
         /** 设置列并重建列头。 */
-        setColumns(cols) {
+        setColumns(cols: string[] | null | undefined): void {
             columns = cols || [];
             rebuildTemplate();
             renderWindow();
@@ -184,7 +198,7 @@ export function createDbGrid(opts = {}) {
          * 设置数据行（startRow：行号展示基数，0 起）。
          * keepScroll=true 保留纵向滚动位置（单元格编辑等本地状态变化；换页/换表走默认滚顶）。
          */
-        setRows(data, nullMatrix, base = 0, keepScroll = false) {
+        setRows(data: Cell[][] | null | undefined, nullMatrix: boolean[][] | null | undefined, base: unknown = 0, keepScroll = false): void {
             const prevScroll = body.scrollTop;
             rows = data || [];
             nulls = nullMatrix || [];
@@ -195,25 +209,25 @@ export function createDbGrid(opts = {}) {
             renderWindow();
         },
         /** 外部数据变化后重绘（如单元格编辑态）。 */
-        refresh() {
+        refresh(): void {
             renderWindow();
         },
         /** 排序标记（列名 + 方向；空串清除）。 */
-        setSort(col, desc) {
+        setSort(col: string | null | undefined, desc: unknown): void {
             sortColumn = col || '';
             sortDesc = !!desc;
             rebuildTemplate();
             renderWindow();
         },
         /** 行高（紧凑 22 / 常规 26 / 宽松 32）：canvas 高度与可视窗口重算，行内文字随之居中 */
-        setRowHeight(h) {
+        setRowHeight(h: unknown): void {
             rowHeight = Math.max(18, Number(h) || 26);
             el.style.setProperty('--db-grid-rowh', rowHeight + 'px');
             canvas.style.height = rows.length * rowHeight + 'px';
             renderWindow();
         },
         /** 行数（供空态判断）。 */
-        rowCount() {
+        rowCount(): number {
             return rows.length;
         },
     };

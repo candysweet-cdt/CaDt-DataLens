@@ -5,12 +5,12 @@
 // 行定位只认主键；无主键/视图/只读会话/全局只读锁一律不可编辑，工具栏给出原因。
 // 主键列本身不可编辑（改主键 = 改行身份，不支持）。
 
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {createInput, createSelect} from '../core/form-controls.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 import {formats} from '../core/formats.js';
-import {createDbGrid} from './db-grid-core.js';
-import {isSessionMissing} from './db-sessions.js';
+import {createDbGrid} from './db-grid-core.ts';
+import {isSessionMissing} from './db-sessions.ts';
 import {
     rowKeyOf, rowKeysMap, FILTER_OPS, filterOpNeedsValue,
     rowEstimateLabel, dirtySummary, tableEditable, formatElapsed, buildDDL,
