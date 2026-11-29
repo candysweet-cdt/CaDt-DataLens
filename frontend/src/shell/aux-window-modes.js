@@ -1,11 +1,11 @@
 // aux-window-modes.js：辅助独立窗（便签 / 会话监控 / 文件对比 / 查看 / 实时预览）的启动编排。
 // 从 main.js 拆出（phase4 M1），函数体逐字搬移；backend/rt/appEvents/applySettings/baseNameOf 经 deps 注入（getter 活引用）。
 
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {createContextMenu} from './contextmenu.js';
-import {normalizeTermText} from '../ai/tools/ai-terminal-tools.js';
+import {normalizeTermText} from '../ai/tools/ai-terminal-tools.ts';
 import {createBridgeMemoView} from '../bridge/bridge-memo-view.js';
-import {createAIMonitorView} from '../ai/agent/ai-monitor-view.js';
+import {createAIMonitorView} from '../ai/agent/ai-monitor-view.ts';
 import {createDiffWindowView} from '../editor/diff-window-view.ts';
 import {createLightView} from '../editor/light-view.ts';
 import {createPreviewWindowView, pickPreviewKind} from '../editor/preview-window-view.js';

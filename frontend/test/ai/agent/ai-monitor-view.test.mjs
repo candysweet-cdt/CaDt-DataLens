@@ -10,7 +10,7 @@ import {
     normalizeReplayRow,
     buildMonitorRows,
     formatMonitorStatus,
-} from '../../../src/ai/agent/ai-monitor-view.js';
+} from '../../../src/ai/agent/ai-monitor-view.ts';
 
 test('monitorEventMatches：只认领被监控会话的流式事件', () => {
     const state = createMonitorStreamState('s1');

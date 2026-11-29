@@ -1,4 +1,4 @@
-// ai-monitor-view.js：会话监控窗的只读镜像视图（辅助独立窗第一批）。
+// ai-monitor-view.ts：会话监控窗的只读镜像视图（辅助独立窗第一批）。
 // 数据 = 日志重放（会话 replaySessionLog / 群聊 replayGroupLog）+ 应用级广播的
 // ai-* 流事件尾随（aichat.Emit 是应用级广播，每个窗口都收得到，按 sessionId 认领）。
 // 会话归属不动：原窗口继续持有回合租约与输入权，这里只看；纯函数拆出可单测。
@@ -17,15 +17,24 @@ export const MONITOR_STREAM_EVENTS = [
 // 它由 ai-panel.handleEvent 单独按 roundId 路由（含非会话流的状态栏兜底提示）。
 // 覆盖范围见 frontend/test/ai/ai-monitor-view.test.mjs 的 MONITOR 断言。
 
+// 边界动态数据（流事件 payload / 重放行 / 渲染行）按读写字段收窄。
+type Dict = Record<string, any>;
+interface ToolCall {index: number; name: string; argsLen: number}
+interface StreamState {
+    sessionId: string; thinking: string; content: string; tools: ToolCall[];
+    running: boolean; note: string; error: string;
+}
+interface MonitorRow {role: string; name: string; text: string; reasoning?: string; live?: boolean}
+
 // ---- 纯函数（配 frontend/test/ai/ai-monitor-view.test.mjs）----
 
 // createMonitorStreamState 流式尾随状态：sessionId 认领键 + 增量缓冲。
-export function createMonitorStreamState(sessionId) {
+export function createMonitorStreamState(sessionId: unknown): StreamState {
     return {sessionId: String(sessionId || ''), thinking: '', content: '', tools: [], running: false, note: '', error: ''};
 }
 
 // monitorEventMatches 事件是否属于被监控会话（其余窗口的会话事件一律忽略）。
-export function monitorEventMatches(state, name, payload) {
+export function monitorEventMatches(state: StreamState, name: string, payload: Dict | null | undefined): boolean {
     return MONITOR_STREAM_EVENTS.includes(name) && !!payload && String(payload.sessionId || '') === state.sessionId;
 }
 
@@ -33,7 +42,7 @@ export function monitorEventMatches(state, name, payload) {
 //   'append' —— 增量（chunk/think/toolcall/queue/retry），就地更新活动行；
 //   'reload' —— 回合边界（done/error），从磁盘重放拿权威数据，丢弃缓冲；
 //   ''       —— 不关心（别窗会话 / 无增量）。
-export function applyMonitorEvent(state, name, payload) {
+export function applyMonitorEvent(state: StreamState, name: string, payload: Dict): 'append' | 'reload' | '' {
     if (!monitorEventMatches(state, name, payload)) return '';
     switch (name) {
         case 'ai-chunk':
@@ -81,7 +90,7 @@ export function applyMonitorEvent(state, name, payload) {
 
 // normalizeReplayRow 把重放条目压成渲染行（两种日志的形状差异在这里抹平）。
 // m：会话 = event.m 消息对象；群聊 = replayGroupLog 的 msg 条目。
-export function normalizeReplayRow(m) {
+export function normalizeReplayRow(m: Dict | null | undefined): {role: string, name: string, text: string} | null {
     if (!m || typeof m !== 'object') return null;
     const role = String(m.role || m.kind || 'assistant');
     const name = String(m.speaker || m.agentName || m.name || '');
@@ -92,8 +101,8 @@ export function normalizeReplayRow(m) {
 
 // buildMonitorRows 重放行 + 流式尾部 → 渲染行列表；state 有活增量时追加一行
 // 「(实时)」assistant，回合结束后由 reload 用磁盘权威数据替换。
-export function buildMonitorRows(entries, state) {
-    const rows = [];
+export function buildMonitorRows(entries: Dict[] | null | undefined, state: StreamState | null | undefined): MonitorRow[] {
+    const rows: MonitorRow[] = [];
     for (const m of (entries || [])) {
         const row = normalizeReplayRow(m);
         if (row) rows.push(row);
@@ -115,7 +124,7 @@ export function buildMonitorRows(entries, state) {
 }
 
 // formatMonitorStatus 监控状态文案（纯函数）。
-export function formatMonitorStatus(state) {
+export function formatMonitorStatus(state: StreamState): string {
     if (state.running) return '运行中';
     if (state.error) return '出错：' + state.error;
     if (state.note) return state.note;
@@ -124,22 +133,39 @@ export function formatMonitorStatus(state) {
 
 // ---- 控制器 ----
 
+// deps 注入面（宿主经 getter 传；bridge 域不反向 import）。
+interface MonitorViewDeps {
+    sessionId: unknown;
+    kind?: string;
+    workspace?: string;
+    origin?: unknown;
+    backend: {
+        AISessionRead?: (sid: unknown) => Promise<unknown>;
+        AIGroupRead?: (sid: unknown) => Promise<unknown>;
+        WindowFocusByName?: unknown;
+        [key: string]: unknown;
+    };
+    appEvents: {onApp: (name: string, fn: (payload: Dict) => void) => () => void};
+    onOpenHome?: () => void;
+    onClose?: () => void;
+}
+
 // createAIMonitorView 监控窗视图工厂：mount(container) 渲染头 + 时间线并订阅事件。
-export function createAIMonitorView(deps) {
+export function createAIMonitorView(deps: MonitorViewDeps) {
     const state = createMonitorStreamState(deps.sessionId);
-    const markdownRenderer = createMarkdownRenderer().renderMarkdownHtml;
-    let rootEl = null;
-    let bodyEl = null;
-    let statusEl = null;
-    let titleEl = null;
+    const markdownRenderer = createMarkdownRenderer().renderMarkdownHtml as (text: string) => string;
+    let rootEl: HTMLElement | null = null;
+    let bodyEl: HTMLElement | null = null;
+    let statusEl: HTMLElement | null = null;
+    let titleEl: HTMLElement | null = null;
     let disposed = false;
     let pinned = true; // 贴底跟随：用户向上滚动即让位，回到底部恢复
-    let unsubs = [];
+    let unsubs: Array<() => void> = [];
     let reloadTimer = 0;
 
-    function rowsEl() { return bodyEl; }
+    function rowsEl(): HTMLElement | null { return bodyEl; }
 
-    function scrollFollow() {
+    function scrollFollow(): void {
         if (!bodyEl) return;
         bodyEl.addEventListener('scroll', () => {
             if (!bodyEl) return;
@@ -147,7 +173,7 @@ export function createAIMonitorView(deps) {
         }, {passive: true});
     }
 
-    function renderRow(row) {
+    function renderRow(row: MonitorRow): HTMLElement {
         const wrap = document.createElement('div');
         wrap.className = 'monitor-row monitor-' + (row.role === 'user' ? 'user' : (row.live ? 'live' : 'assistant'));
         const meta = document.createElement('div');
@@ -168,14 +194,14 @@ export function createAIMonitorView(deps) {
                 body.textContent = row.text;
             } else {
                 // 助手消息走共享渲染链（DOMPurify 兜底，与面板同一来源）。
-                try { body.innerHTML = markdownRenderer(row.text); } catch (e) { body.textContent = row.text; }
+                try { body.innerHTML = markdownRenderer(row.text); } catch { body.textContent = row.text; }
             }
         }
         wrap.appendChild(body);
         return wrap;
     }
 
-    function renderAll() {
+    function renderAll(): void {
         if (!bodyEl) return;
         const entries = currentEntries();
         const rows = buildMonitorRows(entries, state);
@@ -190,29 +216,29 @@ export function createAIMonitorView(deps) {
         if (pinned) bodyEl.scrollTop = bodyEl.scrollHeight;
     }
 
-    function updateStatus() {
+    function updateStatus(): void {
         if (statusEl) statusEl.textContent = formatMonitorStatus(state);
         if (statusEl) statusEl.classList.toggle('running', !!state.running);
     }
 
-    function currentEntries() {
+    function currentEntries(): Dict[] {
         return lastReplayed;
     }
 
-    let lastReplayed = [];
+    let lastReplayed: Dict[] = [];
 
-    function applyReplay(text) {
+    function applyReplay(text: string): void {
         if (deps.kind === 'group') {
             const replay = replayGroupLog(text);
             lastReplayed = replay.messages || [];
-            if (replay.header && !titleEl.dataset.done) {
+            if (replay.header && !titleEl!.dataset.done) {
                 const name = replay.header.name || replay.header.title || '';
                 if (name) setTitle(String(name));
             }
         } else {
-            const replay = replaySessionLog(text);
+            const replay = replaySessionLog(text) as {header?: Dict | null, messages?: Dict[]};
             lastReplayed = replay.messages || [];
-            if (replay.header && !titleEl.dataset.done) {
+            if (replay.header && !titleEl!.dataset.done) {
                 const name = replay.header.title || replay.header.name || '';
                 if (name) setTitle(String(name));
             }
@@ -220,43 +246,46 @@ export function createAIMonitorView(deps) {
         renderAll();
     }
 
-    function setTitle(text) {
-        titleEl.dataset.done = '1';
-        titleEl.textContent = text;
-        try { if (window.runtime && window.runtime.WindowSetTitle) window.runtime.WindowSetTitle(text + ' · 会话监控 · CaDt-DataLens'); } catch (e) {}
+    function setTitle(text: string): void {
+        titleEl!.dataset.done = '1';
+        titleEl!.textContent = text;
+        try {
+            const rt = (window as unknown as {runtime?: {WindowSetTitle?: (t: string) => void}}).runtime;
+            if (rt && rt.WindowSetTitle) rt.WindowSetTitle(text + ' · 会话监控 · CaDt-DataLens');
+        } catch {}
     }
 
-    async function reload() {
+    async function reload(): Promise<void> {
         if (disposed) return;
         try {
             const text = deps.kind === 'group'
-                ? String(await deps.backend.AIGroupRead(deps.sessionId) || '')
-                : String(await deps.backend.AISessionRead(deps.sessionId) || '');
+                ? String(await deps.backend.AIGroupRead!(deps.sessionId) || '')
+                : String(await deps.backend.AISessionRead!(deps.sessionId) || '');
             applyReplay(text);
         } catch (e) {
             if (bodyEl) {
                 bodyEl.textContent = '';
                 const empty = document.createElement('div');
                 empty.className = 'monitor-empty';
-                empty.textContent = '会话数据读取失败：' + ((e && e.message) || e);
+                empty.textContent = '会话数据读取失败：' + String((e as {message?: string} | null)?.message || e);
                 bodyEl.appendChild(empty);
             }
         }
         updateStatus();
     }
 
-    function scheduleReload() {
+    function scheduleReload(): void {
         clearTimeout(reloadTimer);
         reloadTimer = setTimeout(() => reload().catch(() => {}), 300);
     }
 
     // 就地更新活动行：完整重渲染会打断长会话的阅读位置，增量直接改最后一行文本。
-    function appendLive() {
+    function appendLive(): void {
         if (!bodyEl) return;
         const entries = currentEntries();
         const rows = buildMonitorRows(entries, state);
         const liveRow = rows.length && rows[rows.length - 1].live ? rows[rows.length - 1] : null;
-        let last = bodyEl.lastElementChild;
+        const last = bodyEl.lastElementChild;
         if (!liveRow) { renderAll(); return; }
         if (!last || !last.classList.contains('monitor-live')) {
             renderAll();
@@ -265,14 +294,14 @@ export function createAIMonitorView(deps) {
         const textEl = last.querySelector('.monitor-row-text');
         const thinkEl = last.querySelector('.monitor-reasoning');
         if (textEl && liveRow.text) {
-            try { textEl.innerHTML = markdownRenderer(liveRow.text); } catch (e) { textEl.textContent = liveRow.text; }
+            try { textEl.innerHTML = markdownRenderer(liveRow.text); } catch { textEl.textContent = liveRow.text; }
         }
         if (thinkEl && liveRow.reasoning) thinkEl.textContent = liveRow.reasoning;
         if (pinned) bodyEl.scrollTop = bodyEl.scrollHeight;
         updateStatus();
     }
 
-    function mount(container) {
+    function mount(container: HTMLElement): void {
         rootEl = document.createElement('div');
         rootEl.className = 'monitor-root';
         const head = document.createElement('div');
@@ -299,7 +328,7 @@ export function createAIMonitorView(deps) {
         const spacer = document.createElement('div');
         spacer.className = 'aux-window-spacer';
         head.appendChild(spacer);
-        const actions = [];
+        const actions: Array<{icon: string, tip: string, onClick: () => void}> = [];
         if (deps.origin && deps.backend && deps.backend.WindowFocusByName) {
             actions.push({icon: 'new-window', tip: '回到主窗口', onClick: () => deps.onOpenHome && deps.onOpenHome()});
         }
@@ -311,7 +340,7 @@ export function createAIMonitorView(deps) {
             btn.dataset.tip = a.tip;
             btn.setAttribute('aria-label', a.tip);
             btn.innerHTML = iconSvgOf(a.icon);
-            btn.addEventListener('click', (e) => { e.stopPropagation(); a.onClick(e); });
+            btn.addEventListener('click', (e) => { e.stopPropagation(); a.onClick(); });
             head.appendChild(btn);
         }
         bodyEl = document.createElement('div');
@@ -331,10 +360,10 @@ export function createAIMonitorView(deps) {
         }
     }
 
-    function dispose() {
+    function dispose(): void {
         disposed = true;
         clearTimeout(reloadTimer);
-        for (const off of unsubs) { try { off(); } catch (e) {} }
+        for (const off of unsubs) { try { off(); } catch {} }
         unsubs = [];
     }
 
@@ -342,7 +371,7 @@ export function createAIMonitorView(deps) {
 }
 
 // iconSvgOf 监控窗的极小图标集：统一走注册表（尺寸对齐同窗 main.js 按钮的 iconSvg(_, 12) 惯例）。
-function iconSvgOf(name) {
-    const keys = {close: 'close', 'new-window': 'new-window', refresh: 'refresh'};
+function iconSvgOf(name: string): string {
+    const keys: Record<string, string> = {close: 'close', 'new-window': 'new-window', refresh: 'refresh'};
     return iconSvg(keys[name] || 'close', 12);
 }
