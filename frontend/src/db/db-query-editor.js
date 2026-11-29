@@ -2,13 +2,13 @@
 // 会话绑定由 db-page.js 切换（查询随连接会话走，不另开标签页，方案 §5.1 决策 2）。
 // 危险/缺 WHERE 语句走两阶段确认：Status=confirm 时出横幅，确认后带 confirmed=true 重发。
 
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {createTextarea, createSelect} from '../core/form-controls.js';
 import {createDbGrid} from './db-grid-core.js';
 import {formatElapsed, confirmReasonLabel, DB_ROW_DEFAULT, DB_ROW_MAX} from './db-model.js';
-import {isSessionMissing} from './db-sessions.js';
+import {isSessionMissing} from './db-sessions.ts';
 import {normalizeCompletionSettings, isAceCompletionCapable, enableAceCompletion} from '../core/completion.js';
-import {createSqlCompletion} from './db-completion.js';
+import {createSqlCompletion} from './db-completion.ts';
 
 export function createDbQueryEditor(deps) {
 

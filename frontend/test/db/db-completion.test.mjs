@@ -9,7 +9,7 @@ import {
     SQL_KEYWORDS, keywordsForKind,
     parseSqlContext, resolveAliasMap, tablesInSql, isDdlSql,
     createSqlCompletion,
-} from '../../src/db/db-completion.js';
+} from '../../src/db/db-completion.ts';
 
 // ── 纯函数 ──
 
