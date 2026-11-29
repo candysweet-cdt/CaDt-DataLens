@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
     batchDoneRatio, buildPlanRequest, computeAuditIdleMs, formatVerifyEditor, isTerminalStatus,
     normalizeBatch, ownsFromInput, parseVerifyEditor, statusLabel, stricterScope, summarizeView,
-} from '../../src/orchestration/orchestration-model.js';
+} from '../../src/orchestration/orchestration-model.ts';
 
 test('buildPlanRequest：执行会话继承母会话权限、默认不逐批审查、审计阈值随最长批次放大', () => {
     const req = buildPlanRequest({
