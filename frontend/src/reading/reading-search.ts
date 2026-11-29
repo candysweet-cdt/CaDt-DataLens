@@ -1,44 +1,57 @@
 // 阅读查找与全书搜索（docs/finished-plans/reading-mode.md §11）：
 // 章内查找优先 CSS Custom Highlight API（不改 DOM），WebView2 不支持时回退 <mark>。
 
-export function createReadingSearch(deps) {
-    // deps: {
-    //   getReader(): Element,                  // 当前正文容器
-    //   searchBook(query, opts): Promise<res>, // 后端 SearchReadingBook
-    //   cancelSearch(requestID): Promise,
-    //   onProgress(scanned, total): void,
-    // }
-    const supportsHighlight = typeof CSS !== 'undefined' && typeof CSS.highlights !== 'undefined' &&
-        typeof Highlight !== 'undefined';
+// deps 注入面：读当前正文容器 + 后端搜索 + 进度回调。
+interface ReadingSearchDeps {
+    getReader: () => Element | null;
+    searchBook: (requestID: string, root: unknown, query: string, opts: Record<string, unknown>) => Promise<unknown>;
+    cancelSearch?: (requestID: string) => Promise<unknown> | unknown;
+    onProgress?: (scanned: number, total: number) => void;
+}
 
-    let ranges = [];
+// CSS Custom Highlight API 不是 TS DOM lib 的标准成员，局部 cast 访问。
+type HighlightRegistry = {
+    delete: (name: string) => void;
+    set: (name: string, highlight: unknown) => void;
+};
+type HighlightCtor = new (...ranges: Range[]) => unknown;
+const cssHighlights = (): HighlightRegistry | undefined =>
+    (globalThis as unknown as {CSS?: {highlights?: HighlightRegistry}}).CSS?.highlights;
+const HighlightCtorOf = (): HighlightCtor | undefined =>
+    (globalThis as unknown as {Highlight?: HighlightCtor}).Highlight;
+
+export function createReadingSearch(deps: ReadingSearchDeps) {
+    const supportsHighlight = typeof CSS !== 'undefined' && typeof cssHighlights() !== 'undefined' &&
+        typeof HighlightCtorOf() !== 'undefined';
+
+    let ranges: Range[] = [];
     let current = -1;
-    let marks = []; // <mark> 回退用
+    let marks: HTMLElement[] = []; // <mark> 回退用
     let query = '';
 
-    function clear() {
+    function clear(): void {
         ranges = [];
         current = -1;
         query = '';
         if (supportsHighlight) {
-            CSS.highlights.delete('rd-find');
-            CSS.highlights.delete('rd-find-cur');
+            cssHighlights()!.delete('rd-find');
+            cssHighlights()!.delete('rd-find-cur');
         }
         for (const m of marks) {
             const parent = m.parentNode;
-            if (parent) parent.replaceChild(document.createTextNode(m.textContent), m);
+            if (parent) parent.replaceChild(document.createTextNode(m.textContent || ''), m);
             parent && parent.normalize();
         }
         marks = [];
     }
 
-    function foldNodeText(text) {
+    function foldNodeText(text: string | null): string {
         return String(text).toLowerCase();
     }
 
     // collectRanges 在 reader 内构建命中 Range 列表（不改 DOM）。
-    function collectRanges(root, q) {
-        const found = [];
+    function collectRanges(root: Node, q: string): Range[] {
+        const found: Range[] = [];
         const lq = q.toLowerCase();
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
             acceptNode(node) {
@@ -50,11 +63,11 @@ export function createReadingSearch(deps) {
                 return NodeFilter.FILTER_ACCEPT;
             },
         });
-        const lowerCache = new Map();
-        let node;
+        const lowerCache = new Map<string, string>();
+        let node: Node | null;
         while ((node = walker.nextNode())) {
             const text = node.nodeValue;
-            const lower = lowerCache.size < 4096 ? foldNodeText(text) : text.toLowerCase();
+            const lower = lowerCache.size < 4096 ? foldNodeText(text) : text!.toLowerCase();
             let idx = lower.indexOf(lq);
             while (idx >= 0) {
                 const r = document.createRange();
@@ -68,7 +81,7 @@ export function createReadingSearch(deps) {
     }
 
     // markFallback 用 <mark> 包裹命中（不支持 Highlight API 时）。
-    function markFallback(root, q) {
+    function markFallback(root: Node, q: string): void {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
             acceptNode(node) {
                 if (!node.nodeValue || !node.nodeValue.toLowerCase().includes(q.toLowerCase())) {
@@ -77,12 +90,12 @@ export function createReadingSearch(deps) {
                 return NodeFilter.FILTER_ACCEPT;
             },
         });
-        const targets = [];
-        let node;
-        while ((node = walker.nextNode())) targets.push(node);
+        const targets: Text[] = [];
+        let node: Node | null;
+        while ((node = walker.nextNode())) targets.push(node as Text);
         const lq = q.toLowerCase();
         for (const textNode of targets) {
-            const text = textNode.nodeValue;
+            const text = textNode.nodeValue || '';
             const lower = text.toLowerCase();
             const frag = document.createDocumentFragment();
             let pos = 0;
@@ -98,7 +111,7 @@ export function createReadingSearch(deps) {
                 idx = lower.indexOf(lq, pos);
             }
             if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
-            textNode.parentNode.replaceChild(frag, textNode);
+            textNode.parentNode!.replaceChild(frag, textNode);
         }
         ranges = marks.map((m) => {
             const r = document.createRange();
@@ -108,7 +121,7 @@ export function createReadingSearch(deps) {
     }
 
     // find(query) → 命中数
-    function find(q) {
+    function find(q: string): number {
         clear();
         query = q;
         if (!q) return 0;
@@ -117,7 +130,8 @@ export function createReadingSearch(deps) {
         if (supportsHighlight) {
             ranges = collectRanges(reader, q);
             if (ranges.length) {
-                CSS.highlights.set('rd-find', new Highlight(...ranges));
+                const HL = HighlightCtorOf()!;
+                cssHighlights()!.set('rd-find', new HL(...ranges));
             }
         } else {
             markFallback(reader, q);
@@ -129,11 +143,12 @@ export function createReadingSearch(deps) {
         return ranges.length;
     }
 
-    function showCurrent() {
+    function showCurrent(): void {
         if (current < 0 || current >= ranges.length) return;
         const r = ranges[current];
         if (supportsHighlight) {
-            CSS.highlights.set('rd-find-cur', new Highlight(r));
+            const HL = HighlightCtorOf()!;
+            cssHighlights()!.set('rd-find-cur', new HL(r));
         } else {
             marks.forEach((m, i) => m.classList.toggle('rd-mark-cur', i === current));
         }
@@ -143,14 +158,14 @@ export function createReadingSearch(deps) {
         }
     }
 
-    function next() {
+    function next(): number {
         if (!ranges.length) return 0;
         current = (current + 1) % ranges.length;
         showCurrent();
         return current;
     }
 
-    function prev() {
+    function prev(): number {
         if (!ranges.length) return 0;
         current = (current - 1 + ranges.length) % ranges.length;
         showCurrent();
@@ -161,7 +176,7 @@ export function createReadingSearch(deps) {
 
     let searchSeq = 0;
 
-    async function searchBook(root, q, opts) {
+    async function searchBook(root: unknown, q: string, opts: Record<string, unknown>): Promise<unknown> {
         const requestID = 'rd-search-' + Date.now() + '-' + (++searchSeq);
         const res = await deps.searchBook(requestID, root, q, opts || {});
         return res;
