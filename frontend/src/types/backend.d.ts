@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，455 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，457 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 288 / 含 unknown 167 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 288 / 含 unknown 169 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -226,6 +226,8 @@ export interface Backend {
     CognitionEdit(workspace: string, reqJSON: string): Promise<string>;
     CognitionRead(workspace: string, reqJSON: string): Promise<string>;
     CognitionStatus(workspace: string, verbose: boolean): Promise<string>;
+    /** @go ComputeFileHash(path string, algorithms []string) → (*Result, error) // 待补: Result */
+    ComputeFileHash(path: string, algorithms: string[]): Promise<unknown>;
     ConsumeStartupSettings(): Promise<string>;
     CopyEntry(src: string, destDir: string, newName: string): Promise<string>;
     CopyFileTo(srcPath: string, destPath: string): Promise<void>;
@@ -541,6 +543,8 @@ export interface Backend {
     /** @go ReadDirTree(path string, depth int) → (*DirTreeListing, error) // 待补: DirTreeListing */
     ReadDirTree(path: string, depth: number): Promise<unknown>;
     ReadImageAsDataURL(path: string): Promise<string>;
+    /** @go ReadImageInfo(path string) → (*Info, error) // 待补: Info */
+    ReadImageInfo(path: string): Promise<unknown>;
     ReadPluginAsset(id: string, relPath: string): Promise<string>;
     /** @go ReadReadingEpubChapter(epubID string, index int) → (*ReadingEpubChapter, error) // 待补: ReadingEpubChapter */
     ReadReadingEpubChapter(epubID: string, index: number): Promise<unknown>;

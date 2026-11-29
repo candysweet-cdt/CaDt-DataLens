@@ -132,6 +132,7 @@ CleanupRunTempStale
 CognitionEdit
 CognitionRead
 CognitionStatus
+ComputeFileHash
 ConsumeStartupSettings
 CopyEntry
 CopyFileTo
@@ -353,6 +354,7 @@ ReadAudioDataURL
 ReadDir
 ReadDirTree
 ReadImageAsDataURL
+ReadImageInfo
 ReadPluginAsset
 ReadReadingEpubChapter
 ReadVideoAsDataURL

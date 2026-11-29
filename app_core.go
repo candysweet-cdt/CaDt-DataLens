@@ -33,10 +33,12 @@ import (
 	"datalens/internal/debugconsole"
 	"datalens/internal/desktopmcp"
 	"datalens/internal/envvars"
+	"datalens/internal/filehash"
 	"datalens/internal/fileio"
 	"datalens/internal/fsops"
 	"datalens/internal/gitinfo"
 	"datalens/internal/httpclient"
+	"datalens/internal/imageinfo"
 	"datalens/internal/integration"
 	"datalens/internal/launchargs"
 	"datalens/internal/mavenproject"
@@ -71,7 +73,7 @@ import (
 	"datalens/internal/workspacemark"
 )
 
-const appVersion = "v1.3.2"
+const appVersion = "v1.3.5"
 
 // 绑定承载类型的别名：App 匿名嵌入后，包内 Service 的导出方法自动进 *App
 // 方法集（v3 的绑定面即方法集），前端 FQN 仍是 main.App.<Method>。
@@ -86,6 +88,8 @@ type (
 	usagestatsService    = usagestats.Service
 	previewassetsService = previewassets.Service
 	httpclientService    = httpclient.Service
+	filehashService      = filehash.Service
+	imageinfoService     = imageinfo.Service
 
 	aiArtifactService    = aiartifact.Service
 	aiBackingService     = aibacking.Service
@@ -147,6 +151,8 @@ type App struct {
 	*usagestatsService                           // AI 使用统计（internal/usagestats）
 	*previewassetsService                        // 预览资源注册表（internal/previewassets）
 	*httpclientService                           // 接口调试 HTTP 请求发送（internal/httpclient）
+	*filehashService                             // 文件哈希（MD5/SHA-1/SHA-256/SHA-512，internal/filehash）
+	*imageinfoService                            // 图片元信息与有限 EXIF（internal/imageinfo）
 	*aiArtifactService                           // AI 工具结果大对象落盘区（internal/aiartifact）
 	*aiBackingService                            // 会话沙盒工作区（internal/aibacking）
 	*aiCatalogService                            // 模型配置表（internal/aicatalog）
@@ -196,7 +202,7 @@ type App struct {
 type FileData = fileio.FileData
 
 func NewApp() *App {
-	return &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: &plugins.Manager{}, AppServices: appservices.New(), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: &aiworklog.Service{}, aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
+	return &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: &plugins.Manager{}, AppServices: appservices.New(), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: &aiworklog.Service{}, aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
 		applog.Write("info", "cognition: "+format, args...)
 	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: &update.Service{}, envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}}
 }

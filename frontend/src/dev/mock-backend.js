@@ -1832,6 +1832,46 @@ const mockBackend = {
         return JSON.stringify(String(id || '').startsWith('col-') || String(id || '').startsWith('env-')
             ? {ok: true} : {ok: false, err: '未找到要删除的条目'});
     },
+    // 文件哈希（explorer 右键「计算哈希」）：dev 模式返回确定性伪摘要（mock 恒定前缀 + 路径长度），
+    // 只演示链路；真实实现是 Go 侧 internal/filehash 一次读盘四算法
+    async ComputeFileHash(path, algorithms) {
+        // 与 Go 行为对齐（审查发现：mock 不校验未知算法会分叉）——未知算法 reject
+        const valid = ['md5', 'sha1', 'sha256', 'sha512'];
+        const names = (Array.isArray(algorithms) && algorithms.length ? algorithms : ['sha256'])
+            .map((a) => String(a).toLowerCase());
+        if (names.some((name) => !valid.includes(name))) {
+            throw new Error('不支持的算法（可用 md5 / sha1 / sha256 / sha512）');
+        }
+        const pseudo = (name) => name.slice(0, 4) + String(String(path).length).padStart(8, '0').repeat(4);
+        return {
+            path: String(path || ''),
+            size: 0,
+            elapsedMs: 1,
+            hashes: Object.fromEntries(names.map((name) => [name, pseudo(name)])),
+            mock: true,
+        };
+    },
+    // 图片元信息（图片视图「信息」面板 / 右键）：dev 模式返回固定样例（含一条 EXIF 与 GPS 摘要）
+    async ReadImageInfo(path) {
+        return {
+            format: 'jpeg',
+            width: 6000,
+            height: 4000,
+            size: 0,
+            modTime: '',
+            camera: 'Canon EOS R6',
+            lens: 'RF24-70 F2.8',
+            takenAt: '2024:11:29 10:20:00',
+            orientation: 1,
+            exposure: '1/250s',
+            fNumber: 'f/2.8',
+            iso: 1600,
+            focalLength: '35mm',
+            hasGps: true,
+            gpsSummary: 'N39°54′ E116°23′',
+            mock: true,
+        };
+    },
     async IsAIFloatWindow() { return false; },
     async IsDebugConsoleWindow() { return false; },
     async OpenDebugConsoleWindow() { return null; },
@@ -3132,7 +3172,7 @@ const mockBackend = {
         window.__mockDevTools = true;
     },
     async GetPlugins() {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         if (!st.present) return [];
         return [{
             id: 'demo-format',
@@ -3160,21 +3200,21 @@ const mockBackend = {
         window.__mockOpenPluginsDir = (window.__mockOpenPluginsDir || 0) + 1;
     },
     async GetPluginsPathMode() {
-        return (window.__mockPlugins || {}).mode || 'portable';
+        return (window.__mockPlugins || {}).mode || 'appdata';
     },
     async SetPluginsPathMode(mode) {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable', source: 'gitee'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata', source: 'gitee'});
         st.mode = mode === 'appdata' ? 'appdata' : 'portable';
     },
     async GetDataSource() {
         return (window.__mockPlugins || {}).source === 'github' ? 'github' : 'gitee';
     },
     async SetDataSource(source) {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable', source: 'gitee'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata', source: 'gitee'});
         st.source = source === 'github' ? 'github' : 'gitee';
     },
     async AddPluginFromFolder() {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         st.present = true;
         delete st.disabled['demo-format'];
         const list = await this.GetPlugins();
@@ -3184,23 +3224,23 @@ const mockBackend = {
         return this.AddPluginFromFolder();
     },
     async InstallPluginFromUrl(rawUrl) {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         st.present = true;
         delete st.disabled['demo-format'];
         const list = await this.GetPlugins();
         return list[0];
     },
     async DeletePlugin(id) {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         if (id === 'demo-format') st.present = false;
     },
     async SetPluginEnabled(id, enabled) {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         if (enabled) delete st.disabled[id];
         else st.disabled[id] = true;
     },
     async GetPluginSources() {
-        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'portable'});
+        const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         if (!st.present || st.disabled['demo-format']) return [];
         return [{
             id: 'demo-format',
