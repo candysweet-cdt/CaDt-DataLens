@@ -8,13 +8,13 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 设计目标：**单 exe、零依赖、系统提供引擎**——不自带 Chromium、不打包 Node、不做项目索引。许可证 Apache-2.0。
 
 ## 目录结构
-> 逐文件/逐包的职责、沿革与暗约束见 `docs/repo-layout.md`（按需读取，不随每轮上下文注入）；认知索引开启时可直接 `cognition_read` 按路径 / 标签 / 关键词查条目。以下只列顶层地图与最关键的结构性约束。
+> 逐文件/逐包的职责、沿革与暗约束见 `docs/repo-layout.md`（总入口，按需读取，不随每轮上下文注入）：Go 后端在 `docs/repo-layout/go.md`、前端在 `docs/repo-layout/frontend.md`、`docs/` 目录在 `docs/repo-layout/docs.md`；认知索引开启时可直接 `cognition_read` 按路径 / 标签 / 关键词查条目。以下只列顶层地图与最关键的结构性约束。
 
 - **根目录是扁平 Go 包 `main`**，没有顶层 `src/`。**`package main` 只能在仓库根**：`//go:embed all:frontend/dist` 以根目录为前提，`type App` 与全部 Wails 绑定方法必须留在根；根目录靠**文件名前缀 + 同包拆文件**分类。纯引擎下沉 `internal/<域>`（不 import main、不碰 App，外部动作经 `Deps` 钩子注入，根壳留 `*_app.go` 挂名绑定）；**平台 glue（`*_windows/_other` 成对文件）留在根**，不摊进 internal。
-- `internal/`：可下沉的纯引擎包（AI、存储、检索、终端、补丁、沙箱等各域），逐包职责见 `docs/repo-layout.md`。
+- `internal/`：可下沉的纯引擎包（AI、存储、检索、终端、补丁、沙箱等各域），逐包职责见 `docs/repo-layout/go.md`。
 - `frontend/`：原生 JS 前端（Vite 构建，Ace / jsoneditor / markdown-it / highlight.js）。`src/` 顶层只留 `main.js`（组合根），其余按域进 `core/` `editor/` `ai/` `shell/` `settings/` `bridge/` `terminal/` `explorer/` `reading/` `writing/` 等目录——新增模块放进对应域目录，不要往顶层加；Go 的目录即包，前端的目录只是分组。`dist/` 是 `go:embed` 产物，**不要手改**。
-- `docs/`：方案存档（`finished-plans/` 已实施、`unfinished-plans/` 未开工、`reports/` 评估与复盘）、插件/技能/示例/打包文档；本目录地图见 `docs/repo-layout.md`。
-- `plugins/`：随仓库分发的插件样例；`.cadt/`：本应用 AI 助手的本地状态（memory / plan / patches / logs / gen / answers）。
+- `docs/`：方案存档（`finished-plans/` 已实施、`unfinished-plans/` 未开工、`reports/` 评估与复盘）、插件/技能/示例/打包文档；本目录地图见 `docs/repo-layout/docs.md`，已实施方案另有 `docs/finished-plans/INDEX.md` 索引。
+- `plugins/`：**本机开发/试验目录，不入版本库**（`.gitignore` 的 `/plugins/` 整目录排除）；随仓库分发的插件样例在 `docs/plugins/`。`.cadt/`：本应用 AI 助手的本地状态（memory / plan / patches / logs / gen / answers）。
 - `build/` + `tools/` + `scripts/`：Wails 构建资源、一键重建脚本、安装包与签名脚本、跨 harness 命令守卫。
 
 ## 约定
@@ -24,7 +24,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - 修改文件前先读取确认；不要改动与任务无关的内容。
 - **维护者专属文件的软约定**：以下文件只有仓库维护者能改，其他人（含 AI 助手在非维护者身份下）不要动，改动前先交给维护者拍板：
   - **身份判断**：`git config user.name` 为 `OraSkyC` 即视为维护者。这是软约定不是安全边界——`user.name` 可随手伪造，本地无法可靠判断 GitHub 身份；真正的权限强制靠 GitHub 服务端的分支保护 / CODEOWNERS。
-  - **文档**：`CHANGELOG.md` / `README.md` / `docs/`（含方案归档、报告、技能文档）。
+  - **文档**：`CHANGELOG.md` / `README.md`。
   - **版本号**：`app_core.go` 的 `appVersion`、`wails.json`、`build/windows/info.json`、`build/windows/installer/wails_tools.nsh`、`build/config.yml`（版本号真源与同步产物，见「文档与提交」）。
   - **内置技能**：`docs/skills/**/SKILL.md` 及随仓库分发的技能资源。
   - **AI 工具与 MCP 定义**：`frontend/src/ai/tools/ai-tool-defs.js`、`ai-mcp-config.js`、`ai-mcp-settings.js`、`ai-mcp.js` 等工具 / MCP 配置定义文件。
@@ -70,6 +70,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - 禁止空 catch 吞错；`.catch(() => {})` 仅限尽力而为路径（事后清理/状态同步）并注明忽略原因。
 - `console.assert` 不中断执行，禁止当校验用；关键不变量显式 throw。
 - 用户可见错误走 flash/状态栏；诊断信息走调试日志（debug-console.jsonl），不要弹窗打断用户。
+- **测试路径上的代码不许往 stdout 写纯文本**（2026-11-30 教训）：`node --test` 的测试子进程把结果帧写在 stdout（`0xFF 0x0F` + 4 字节长度 + v8 序列化 payload），`console.log/debug/info` 的纯文本混进同一流，会让父进程在帧头处错位解析——高并发（16 个子进程）时更容易命中，全量跑报一条与断言无关的 `uncaughtException: Unable to deserialize cloned data`，失败项还会漂移到"这批里最慢的那个文件"（实测 `ai-backing-workspace.test.mjs` 3/3 必红；单独跑、或并发 ≤8 时全绿）。上游 bug（Node 22.23.x 的帧解析不带 `>>> 0`、0xFF 跨读时会重排字节），换 Node 更老的补丁版也未必好。**规避**：被测试覆盖的模块其诊断输出走 `console.warn/error`（stderr，runner 按行转发为 `test:stderr`，安全），或干脆不写；`--test-concurrency` 降并发只能降低概率、不是修复，别拿它当解法。**排查口径**：见到这条错误先单独重跑点名文件确认结果，再看该文件（及其 import 的 src）有没有 `console.log/debug` 落在被触发的失败路径上。
 
 **验证与提交**
 - 新增/修改纯逻辑必须配测试：Go 表驱动 `*_test.go`；前端测试统一放 `frontend/test/<域>/`（镜像 `src/<域>/`），**并登记进 `npm test` 清单**（漏登记 = 测试从未跑过）；护栏 `test/core/no-src-tests.test.mjs` 禁止 `src/` 下再出现 `*.test.mjs`。
@@ -79,11 +80,11 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - conventional commits + 中文描述（feat/fix/refactor/docs/test/chore/perf）；一次提交一个主题；重构类一批一 commit、可单独 revert；提交信息写明行为变化，提交前核对 `git show` 的 diff 与描述一致（d5ad6ac 教训）。
 
 ### Go 侧
-- **根目录只有四类文件**（2026-11-24 结构化后，方案见 `docs/finished-plans/go-layout.md` §15）：① 应用核心与生命周期（`main.go` / `app_core.go` / `app_window.go` / `app_infra.go` 应用数据+日志 · `app_dialogs.go` 文件对话框 · `crashrecovery_app.go`）；② 宿主接线（`host_wails.go` 事件出口与 wailsApp 指针 · `host_wiring.go` 各引擎 deps 注入 · `embed_assets.go` 三份 `//go:embed`）；③ 窗口宿主（`window_host.go` 注册表与跨窗投递 · `window_factory.go` 建窗 · `window_geometry.go` 几何记忆 · `window_close.go` 托盘与退出 · `window_aux.go` 辅助窗与热键 · `window_aux_bindings.go` 五类辅助窗绑定 · `window_route.go` 文件路由）；④ 平台 glue（`platform_windows.go` / `platform_other.go`，5 对 Wails glue 合并）与 CLI（`convert_cli.go` / `mcp_variant*.go`）。另有 `app_field_bindings.go`（包装 App 嵌入字段的绑定壳）。**新增根文件先想清楚属于哪一类**，不属于任何一类的多半该下沉 `internal/<域>`。
+- **根目录只有四类文件**（2026-11-24 结构化后，方案见 `docs/finished-plans/go-layout.md` §15）：① 应用核心与生命周期（`main.go` / `app_core.go` / `app_window.go` / `app_infra.go` 应用数据+日志 · `app_dialogs.go` 文件对话框 · `crashrecovery_app.go`）；② 宿主接线（`host.go` Wails 运行时兼容层 + 各引擎 deps 注入（原 host_wails.go + host_wiring.go） · `embed_assets.go` 三份 `//go:embed`）；③ 窗口宿主（`window_host.go` 注册表与跨窗投递 · `window_factory.go` 建窗（含外部拖放载荷收敛） · `window_geometry.go` 几何记忆 · `window_close.go` 托盘与退出 · `window_aux.go` 辅助窗与热键（终端弹窗 / 五类辅助窗 / 调试控制台） · `window_route.go` 文件路由）；④ 平台 glue（`platform_windows.go` / `platform_other.go`，5 对 Wails glue 合并）与 CLI（`convert_cli.go` / `mcp_variant*.go`）。另有 `app_field_bindings.go`（包装 App 嵌入字段的绑定壳）。**新增根文件先想清楚属于哪一类**，不属于任何一类的多半该下沉 `internal/<域>`。
 - **绑定承载走「服务化嵌入」而不是逐方法壳**：`internal/<域>` 里写 `type Service struct{}`，根 `app_core.go` 用**未导出类型别名**（`type memoService = memo.Service` + `*memoService`）匿名嵌入 `App`——Go 的方法集提升让这些方法自动进 `*App`，Wails v3 的绑定面就是 `*App` 方法集（`pkg/application/bindings.go:236` 用 `ptrType.NumMethod()`），前端 FQN 仍是 `main.App.<Method>`，**前端零改动**。别名是为了绕开「同一类型只能匿名嵌入一次」（`App` 已有 `*sessionstore.Service`）。
-  - **纪律**：`Service` 类型**只放确实要暴露给前端的方法**；包内其余能力保持包级函数或小写方法——每个导出方法都会变成前端可调绑定（历史事故：`Scheduler.Start`、`Manager.EnsureDir`）。服务化后把根壳文件整个删掉，`init` 注入移进 `host_wiring.go`。
-  - **守卫**：`app_bindings_guard_test.go` 用反射枚举 `*App` 方法集并与 `testdata/app_bindings_baseline.txt`（当前 420 条）逐行比对，多一个少一个都红。改完绑定面**必须**跑它：`go test -run TestAppBindingBaseline .`；确属预期的变更用 `UPDATE_BINDINGS_BASELINE=1 go test -run TestAppBindingBaseline .` 更新基线，并在提交信息里写明差集。
-- **`internal/` 零 Wails 框架依赖**（79 包一致；2026-11-24 复测 `grep -rn 'github.com/wailsapp/wails' internal --include='*.go'` 命中 0，验证时务必用这个完整模块路径，别写成 `wails.io/v3`）：窗口状态这类强依赖 `application.WebviewWindow` 的宿主编排留根；纯状态机用泛型参数注入窗口句柄（`internal/windowreg` 的 `State[W]` / `Registry[W]`，根传 `W = *application.WebviewWindow`）。例外：internal 里 `browser`/`winutil` 有 3 处 import Wails 组织维护的 `github.com/wailsapp/go-webview2`（纯 WebView2 封装，非 Wails 窗口编排），故「零依赖」严格指零 Wails **框架** / 零 `WebviewWindow` 句柄类型依赖。窗口几何 key、辅助窗查找、第二实例转发计划、事件归属表都已按此下沉（`windowreg` / `windowgeom` / `secondinstance` / `eventowner`）。纯平台能力（控制台附着、异步隐藏窗口、WebView2 参数注入、系统光标）下沉 `internal/winutil`；依赖 `findWailsWindow` / Wails 内部结构的 glue 合并为根 `platform_windows.go` / `platform_other.go`（原 windowicon / devtools / screenshot / trayhost / browser）。
+  - **纪律**：`Service` 类型**只放确实要暴露给前端的方法**；包内其余能力保持包级函数或小写方法——每个导出方法都会变成前端可调绑定（历史事故：`Scheduler.Start`、`Manager.EnsureDir`）。服务化后把根壳文件整个删掉，`init` 注入移进 `host.go`。
+  - **守卫**：`app_bindings_guard_test.go` 用反射枚举 `*App` 方法集并与 `testdata/app_bindings_baseline.txt`（当前 463 条）逐行比对，多一个少一个都红。改完绑定面**必须**跑它：`go test -run TestAppBindingBaseline .`；确属预期的变更用 `UPDATE_BINDINGS_BASELINE=1 go test -run TestAppBindingBaseline .` 更新基线，并在提交信息里写明差集。
+- **`internal/` 零 Wails 框架依赖**（89 包一致；2026-11-24 复测 `grep -rn 'github.com/wailsapp/wails' internal --include='*.go'` 命中 0，验证时务必用这个完整模块路径，别写成 `wails.io/v3`）：窗口状态这类强依赖 `application.WebviewWindow` 的宿主编排留根；纯状态机用泛型参数注入窗口句柄（`internal/windowreg` 的 `State[W]` / `Registry[W]`，根传 `W = *application.WebviewWindow`）。例外：internal 里 `browser`/`winutil` 有 3 处 import Wails 组织维护的 `github.com/wailsapp/go-webview2`（纯 WebView2 封装，非 Wails 窗口编排），故「零依赖」严格指零 Wails **框架** / 零 `WebviewWindow` 句柄类型依赖。窗口几何 key、辅助窗查找、第二实例转发计划、事件归属表都已按此下沉（`windowreg` / `windowgeom` / `secondinstance` / `eventowner`）。纯平台能力（控制台附着、异步隐藏窗口、WebView2 参数注入、系统光标）下沉 `internal/winutil`；依赖 `findWailsWindow` / Wails 内部结构的 glue 合并为根 `platform_windows.go` / `platform_other.go`（原 windowicon / devtools / screenshot / trayhost / browser）。
 - 平台相关代码成对出现：`xxx_windows.go` + `xxx_other.go`（或单文件内按 build tag 分节，如 `platform_windows.go` / `platform_other.go`），不要在一个文件里堆 `runtime.GOOS` 判断。**同 build tag 的多个平台文件可以直接合并**（Go 的 build 约束是文件级的，tag 相同的文件合并后编译语义不变），前提是别把 `OpenDevTools` 这类绑定方法在桩里漏掉。
 - 新增导出方法后无需生成绑定：前端经 `Call.ByName` 动态解析；**必须**在 `dev/mock-backend.js` 补同名 mock。
 - **平台无关文件里不许出现 Windows 专属符号**（`syscall` 的 `HideWindow`/`CreationFlags`、`UTF16PtrFromString`、`golang.org/x/sys/windows` 等）；防黑窗统一用 `executil.HideCommandWindow`。守两道：`crossplatform_guard_test.go`（静态扫，毫秒级）+ `tools\check-crossbuild.cmd`（真编 linux/darwin，约 5 秒）。`_other.go` 桩**同样要能编译**——2026-11-17 交叉编译发现三个包从未在非 Windows 下编过（其中 `browser_other.go` 连参数重名都没人发现）。评估与分期见 `docs/reports/cross-platform.md`。
@@ -97,7 +98,8 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - **表单控件硬规范（2026-11-15 定）**：禁止新增裸 `<input>` / `<select>` / `<textarea>`（含 checkbox / radio），一律用 `core/form-controls.js` 的 `createSwitch / createCheckbox / createSelect / createInput / createTextarea / createNumber / createSlider / createPathInput`（动态）或 `docs/frontend-form-controls.md` 里的静态 class 结构；设置页行式下拉用 `createSettingsSelect`，可过滤下拉用 `core/combo-select.js` 的 `createComboSelect`（外点/Esc 归 overlay-stack），胶囊徽标用 `core/badge.js` 的 `createBadge`，空状态占位用 `core/empty-state.js` 的 `renderEmptyState`。`style.css` 的 `:where()` 全局兜底只兜存量，不是继续写原生控件的许可；`test/core/form-controls-factory.test.mjs` 按文件基线卡新增，**基线只允许调小，不许调大**。
 - **弹层硬规范（2026-11-20 定）**：新增页面级浮层（对话框/模态/popover/菜单/灯箱）必须经 `core/overlay-stack.js` 的 `overlayStack.open({id, kind, el, onClose})` 注册、所有关闭路径收口 `handle.dispose()`，Esc 由栈按层序退——**不要再写自己的 window/document 级 Esc 监听，也不要在 style.css 手写弹层 z-index**（档位由栈分配）；**外点关闭走同一栈的 `open({closeOnOutsideClick: true, anchors})`，不要再自挂 document `pointerdown`/`mousedown` 外点监听**（护栏 `test/core/outside-click-guard.test.mjs`，白名单只许减不许增）；锚点定位走 `core/popover-position.js` 的 `placePopover`。面板/视图内部的小浮层不进栈、可自挂 Esc；元素级 Esc 语义 ≠「关所在层」的输入框打 `data-esc-local`。护栏 `test/core/overlay-esc-guard.test.mjs` 扫描全局 Esc 监听，非豁免文件直接红——**新弹层让测试变绿的正确做法是注册进栈，不是加豁免**。方案见 `docs/finished-plans/overlay-stack.md`。
 - **通用工具函数硬规范（2026-11-23 定）**：写工具函数前先查 `docs/core-capabilities.md`——转义（`core/escape.js`）、字节/时间格式化（`core/humanize.js`）、DOM 工厂（`core/dom.js`）、短 id（`core/id.js`）、JSON 容错解析（`core/json-safe.js`）、localStorage 读写（`core/kv-store.js`）、文本剪贴板（`core/clipboard.js`）等已有唯一实现，**禁止在业务模块重写**；护栏 `test/core/utility-duplication-guard.test.mjs` 按文件基线卡新增（只许减不许增），新文件出现重复实现直接红。语义相近但不同的转义（XML / 插件上下文 / 图表 SVG）不算重复，已在清单里逐条说明。
-- **类型检查硬规范（2026-11-24 定）**：`frontend/tsconfig.check.json` + `npm run typecheck` 已挂进 `npm test` 的**前置门**（`checkJs: false`，按文件首行 `// @ts-check` 开启）。新增或修改 `core/` 纯逻辑文件时顺手加 `// @ts-check` 并让 tsc 保持零错误，**不许写 `@ts-nocheck`**（真要豁免就照 `test/core/icon-guard.test.mjs` 的基线机制做「只减不增」）。Wails 绑定面类型在 `frontend/src/types/backend.d.ts`，由 `scripts/gen-backend-types.mjs` 从 `testdata/app_bindings_baseline.txt`（420 条）生成——**改绑定面就必须重跑生成器**（`node scripts/gen-backend-types.mjs --check` 可验），手改文件无效。方案与后续台阶见 `docs/finished-plans/frontend-typescript.md`（**其 §5 P0–P2 是进行中待办，不是存档**；2026-11-29 二次复评：P1 优先拆分产物接缝模块，新兄弟模块落盘时顺手带 `@ts-check` + deps JSDoc）。
+- **类型检查硬规范（2026-11-24 定）**：`frontend/tsconfig.check.json` + `npm run typecheck` 已挂进 `npm test` 的**前置门**（`checkJs: false`，按文件首行 `// @ts-check` 开启）。新增或修改 `core/` 纯逻辑文件时顺手加 `// @ts-check` 并让 tsc 保持零错误，**不许写 `@ts-nocheck`**（真要豁免就照 `test/core/icon-guard.test.mjs` 的基线机制做「只减不增」）。Wails 绑定面类型在 `frontend/src/types/backend.d.ts`，由 `scripts/gen-backend-types.mjs` 从 `testdata/app_bindings_baseline.txt`（463 条）生成——**改绑定面就必须重跑生成器**（`node scripts/gen-backend-types.mjs --check` 可验），手改文件无效。方案与后续台阶见 `docs/finished-plans/frontend-typescript.md`（**其 §5 P0–P2 是进行中待办，不是存档**；2026-11-29 二次复评：P1 优先拆分产物接缝模块，新兄弟模块落盘时顺手带 `@ts-check` + deps JSDoc）。
+- **后缀迁移硬规范（2026-12 定）**：新增前端源码文件一律 `.ts`；存量 `.js` 只减不增，由 `test/core/ts-migration-guard.test.mjs`（基线 `test/core/fixtures/legacy-js-baseline.txt`）强制——基线外新增 `.js` 直接红。注意 `.ts` 文件里 JSDoc 的 `@param {type}` / `@type` **不提供类型信息**，必须用 TS 原生注解（`function f(x: string): void`）；迁移时 import 说明符改 `.ts`，并同步适配按 `.js` 扫描 `src/` 的护栏。首批已迁 `core/` 6 个纯函数（`escape`/`id`/`json-safe`/`cron-next`/`humanize`/`codec`），方案见 `docs/unfinished-plans/frontend-ts-migration.md`。
 - **图标硬规范（2026-11-22 定，icon-consolidation 落地）**：通用 UI 图标一律走 `core/icons.js` 的 `iconSvg()`——业务代码**禁止内联 `<svg>` 字面量、禁止自建局部图标表 / 影子工厂（`icons` 对象、`icon()` 一类）、禁止遗留 MDL2 码位（`icon: 'E8C8'` 类）**；`iconHtml` 只允许 `iconSvg()` 来源，其他来源必须带 `// iconHtml-exception:` 原因注释。合理例外域（不算散落、禁止并入注册表）：文件类型 `core/fileicons*.js`、品牌 `ai/core/ai-provider-icons.js`、AI 可视化引擎 `core/widget.js` / `core/*-render.js`。护栏 `test/core/icon-guard.test.mjs`（已登记 `npm test`）按文件基线只减不增——**新图标让测试保持绿的正确做法是先登记注册表再用 iconSvg()，不是加豁免**；尺寸注意：无 CSS `svg` 规则的容器里 iconSvg 默认 14px 会替代 SVG 的 100% 默认撑满，按容器显式传尺寸。规范全文见 `docs/icon-guidelines.md`，方案见 `docs/finished-plans/icon-consolidation.md`。
 - **设置同步硬规范（2026-11-22 定）**：`settings` 的持久化与跨窗口同步只有三条通道，别开第四条——① `applySettings()`（settings-ui.js）：全量重绘 + 落盘 + `settings-changed` 广播，设置页/菜单等用户可见变更的唯一出口；② `persistSettingsLight()`：只落盘 + 广播不重绘，拖分割线 / `rememberScratchExt` 等高频或局部小改动走它；③ `applyRemoteSettings()`：跨窗快照**唯一合并入口**（剥 `PER_WINDOW_LAYOUT_KEYS` 后原地合并 + 落盘 + 重绘，不再广播防环）。**禁止**在任何其他文件直写 `localStorage.setItem(settingsKey…)`、新增第二个 `EventsEmit('settings-changed')`、或绕过合并入口直并快照（历史直写点漏广播 = 别的窗口内存副本停在旧值）。新增「窗口自身形态」类键（面板显隐/宽度/形态、窗口模式、当前选择——如 `runActiveProfile`）必须登记 `PER_WINDOW_LAYOUT_KEYS`（settings-sync.js），偏好与数据键默认同步；判类规则见该注释。`applyAlwaysOnTop` 带值未变守卫——Wails `SetAlwaysOnTop` 会无条件把窗口提到本档 Z 序最顶（win32 实测），去掉守卫会复现「点侧边栏图标两窗来回闪」。护栏 `test/settings/settings-windowops.test.mjs`（已登记 `npm test`）。
 - Markdown 渲染链：markdown-it → DOMPurify → hljs / KaTeX / mermaid；涉安全的改动（sanitize、外链、内嵌 HTML）必须保守，**原始 HTML 不执行是硬要求**。
@@ -130,7 +132,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   `.mjs` / `.py` / `.sh` 在进程内 `execSync` / `subprocess` / `eval` 起真实 shell 时，规则层完全看不到。
   `find . -delete` 本身判得出 `find-delete`（`ai-command-rules.js:536`）也进不了只读白名单，但那次执行绕过了整条判定链。
   因此：① 不要以为加了规则就防住了脚本逃逸；② 红队 / 渗透 / 批量文件操作类任务必须把探针沙箱固定到
-  `.cadt/tmp/sandbox-*` 并在脚本头断言 `pwd`；③ 改这类能力时评估「工作区完整性哨兵 / 工作树快照」兜底（方案见报告第五节）——**已落地**：wipeguard（`wipeguard_app.go` + `internal/wipeguard/`）做写前快照 + watcher 检测 + 定期快照，详见 Go 后端清单条目。
+  `.cadt/tmp/sandbox-*` 并在脚本头断言 `pwd`；③ 改这类能力时评估「工作区完整性哨兵 / 工作树快照」兜底（方案见报告第五节）——**已落地**：wipeguard（`internal/wipeguard/`，绑定随 `Bindings` 嵌入 App）做写前快照 + watcher 检测 + 定期快照，详见 Go 后端清单条目。
 
 **删除工具**
 - def、`AI_TOOL_CATALOG` 条目、`toolsForScope` / 计划模式 / 子代理白名单、`dev/mock-backend.js` 同名 mock、Go 绑定与调用分支一并清；测试里的精确断言同步删。
@@ -187,7 +189,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 
 ## 常用命令
 
-前置：Windows 10/11 + WebView2 Runtime、Go 1.26+、Node.js 20.19+（或 22.12+）、Wails CLI v3.1.0+（`wails3`，仅用于生成 Windows 资源）。
+前置：Windows 10/11 + WebView2 Runtime、Go 1.26+、Node.js 22.18+（原生类型剥离，跑 `.ts` 测试所需；不引 `tsx`）、Wails CLI v3.1.0+（`wails3`，仅用于生成 Windows 资源）。
 
 ```bash
 # 环境检查

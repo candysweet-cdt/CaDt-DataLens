@@ -4,6 +4,29 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 内部重构（前端 .js → .ts 渐进迁移启动）
+
+- 首批把 `core/` 下 6 个纯函数模块（`escape` / `id` / `json-safe` / `cron-next` / `humanize` / `codec`）改为 `.ts` 后缀，类型注解同步改为 TS 原生写法；Vite / Node 原生支持，产物无变化。
+- 新增机械护栏 `ts-migration-guard`：新增前端源码一律 `.ts`，存量 `.js` 只减不增；其余按 `.js` 扫描的护栏同步适配 `.ts`。
+- 开发用 Node 下限抬到 22.18+（原生类型剥离，测试直接跑 `.ts`），不引 `tsx`；用户运行 exe 不受影响。方案见 `docs/unfinished-plans/frontend-ts-migration.md`。
+
+### 新功能（应用页面侧栏：关键词搜索）
+
+- 侧栏「应用页面」面板顶部新增搜索框：输入关键词即时过滤页面列表，匹配名称 / 说明 / 分组 / 快捷键提示 / id（大小写与内部空白不敏感，`ai工具` 可命中「AI 工具」）；无命中时显示空状态。
+
+### 内部重构（根目录 Go 文件收敛 57 → 43）
+
+- **小文件合并**（同域才合，行数不是判据）：拖放载荷收敛 `window_drop.go` 并回 `window_factory.go`（唯一调用点就是建窗的 emit 点）；调试控制台绑定 `app_debugconsole.go` 与五类辅助窗绑定 `window_aux_bindings.go` 并入 `window_aux.go`；`appdata_test.go` + `logging_test.go` 合成 `app_infra_test.go`（源文件此前已合并，测试是遗留债）。
+- **服务化收编 6 个绑定壳**（`Service`/`Bindings` 匿名嵌入，方法集提升即绑定，前端零改动）：`oauthquota`（5 条纯转发）、`patch`（保存/预览/应用/撤销/列表共 11 条方法进 `patch.Service`）、`storage`（4 条 `Storage*`，不直嵌 `Service` 以免把 `Scan`/`Clear`/`ApplyPending` 提升成绑定）、`wipeguard`（12 条 `WipeGuard*`）、`aitimer`（4 条计时器方法，事件发射钩子经 `NewService` 注入）、`plugins`（3 条插件安装绑定，两个选择框经 `BindingsDeps` 注入）。宿主接线（存储位置映射、清理门闩、`patch.OnWriteBackup` / `plugins.OnBulkMutate` 钩子、wipe-guard 备份根、插件配置）统一搬进 `host.go`。
+- **宿主接线二合一**：`host_wails.go`（Wails 运行时兼容层）+ `host_wiring.go`（各引擎 deps 注入）→ `host.go`，init 文件名字典序与跨文件依赖不变。
+- **测试归位**：`app_fs_test.go` → `internal/fsops`、`save_conflict_test.go` → `internal/fileio`、`patch_app_test.go` + `patch_bindings_test.go` → `patch_test.go`。
+- 验证：`go test ./... -timeout 300s` 全绿、`tools/check-crossbuild.cmd` 三平台通过、绑定基线 463 条不变、`go vet` 无告警。
+
+### 变更（Markdown 预览宽度：默认档改为「自动」）
+
+- 状态栏「宽度」弹出菜单与预览右键菜单的档位改为与「AI 宽度」同一套：新增**自动（默认）**档——容器窄于 1320px 时跟随容器、更宽时列宽停在 1320px（CSS `min(100%, 1320px)`）；原「跟随窗口宽度」更名为「跟随」（不限宽，撑满容器）。升级时旧配置里的「跟随」一次性迁到自动档，与 AI 宽度引入自动档时的迁移同口径。
+- 档位表收进 `frontend/src/core/md-preview-width.js`：状态栏弹出菜单、预览右键菜单、命令面板、设置应用共用一份，不再四处各写列表（此前「跟随窗口宽度」与「自适应」两种叫法并存）。
+
 ### 新功能（应用页面：数据工具箱 / 接口调试）
 
 - **数据工具箱**（应用页面「开发」分组）：时间戳 ↔ 时间串（自动识别 秒 / 毫秒 / 微秒，批量按行对照）、Base64 / URL / Hex / Unicode 转义 / JWT 解码、Cron 下次执行预览（与 AI 定时任务同语义）、JSON↔YAML 快转；实时转换、失败行不中断、一键复制。
@@ -23,6 +46,23 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **图片信息**：图片视图工具条「信息」开关 / 右键「图片信息」——格式 / 像素 / 大小 / 修改时间，JPEG / TIFF 附相机 / 镜头 / 拍摄时间 / 曝光参数 / 方向（EXIF 自解析，零第三方依赖）；GPS 只显示度分摘要，不含精确坐标。
 - **取色器**：图片视图「取色」开关——7×7 放大镜跟随采样，点击复制 Hex、Shift+点击复制 RGB，Esc 退出；取色期间平移临时禁用。
 
+### 修复（图片视图：工具条按钮点不了）
+
+- 图片视图左上角「信息 / 取色」两个按钮此前看得见却点不动：滚动区用 `position:absolute; inset:0` 铺满整个视图，作为后出现的定位元素透明盖在工具条之上，拦走了全部鼠标点击。现在视图改纵向 flex 布局、滚动区只占工具条下方的剩余空间，两个按钮恢复正常点击。
+
+### 新功能（AI 主动压缩：`compact_session`，可审批、轮末执行）
+
+- 模型现在能在上下文将满时**自己请求压缩**（而不是等阈值自动触发或用户手动点按钮）：`app_control` 新增 `compact_session {instruction?, reason?}`——归档较早消息、生成摘要、保留最近若干条，`instruction` 作为摘要焦点。
+- 权限口径：`read` 档拒绝；`edit` / `auto` 弹动作审批卡，可勾「本会话总是允许 AI 压缩」（只对本会话有效，换会话重新问）；`full` 档直通。审批卡上写清「归档可翻回 / 摘要要花 token / 不会打断当前生成」三条后果。
+- **轮内不会真压**：请求只登记到会话（`session.pendingCompact`），在本轮结束、会话空闲时执行，结果到下一轮才生效；执行失败会清掉登记并提示，不会无限重试。
+- 压缩记录新增触发来源 `ai`：已归档消息的状态行会显示「AI 请求 · 当时窗口 · 估算占比」，事后能看出「凭什么压的」。
+- 撤销：设置 → AI → 权限的「清除全部『总是允许』」现在同时清掉各会话的压缩授权（按钮在有压缩授权时也可用）。
+
+### 变更（AI 权限：档位语义收进一张表，read 档补齐执行侧拒绝）
+
+- read 档（只读访问）此前只在工具表层隐藏写类工具，执行侧只有 `write_file` 有守卫：幻觉调用 `delete_path` / `run_command` 会弹出一张**可批准**的卡，`browser_click` / `browser_type` / `browser_press_key` / `browser_select` / `browser_hover` / `browser_resize` 则**直接执行**。现在由能力表（`frontend/src/ai/security/permission-policy.js`）在执行入口统一兜底：read 档这些操作直接拒绝，工具表末端也按表过滤（计划模式的 `propose_patch` 预检不属写能力，read 档保留）。
+- edit / auto 档的页面交互（点击 / 输入 / 按键 / 选择 / 悬停 / 视口调整）从「静默执行」改为动作审批卡；勾选「本会话允许操作该站点」后，同一站点在本会话内不再询问（换站点或换会话重新询问）。输入内容只显示字数、不回显原文（避免密码随审批记录落进会话日志）。
+- auto 档的档位说明同步为「仅在检测到潜在风险时询问（页面点击 / 输入也会问）」，与行为保持一致。
 
 ### 变更（AI 子代理：`wait_agent` 默认等待时长 60s → 300s）
 
@@ -106,6 +146,7 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 ### 修复（AI 面板当前会话被静默跳到别的会话）
 
 - 多窗口共享 `ai-config.json` 的当前会话指向会被「别的窗口最后一次写入」静默翻走：面板当前会话 id 是每次现读共享配置的（本工作区条目缺失时回退全局值），config 热重读（打开面板 / 窗口聚焦 / 2s 节流）整体替换配置后解析结果立即翻到磁盘值——往往是正在运行的会话（它每追加一条消息就推进 `updatedAt`），且绕过全部切换守卫、不留任何记录。修复后：热重读只换模型 / 设置不换视图，面板正在显示的会话仍存在时一律写回本工作区条目；运行期本工作区没有条目时粘滞在最近一次有效指向，不再吃全局值（窗口没绑工作区时，指向会跟着活动文件目录变——看着一个 md 文件就被切走正是这条路）；全局回退只留给启动恢复窗口。
+- 同一条 bug 的第二条路径（复查补修）：`activeSessionByWorkspace` 的读键曾被「活动文件目录」顶替——未绑定窗口（多工作区 / 只开了文件）里打开或切换一个 md 标签，key 就变成该文件所在目录，命中这个目录以前记下的旧会话，面板当前会话照样被静默带走（上一轮粘滞只挡住了「无条目回退全局」，有条目时仍会命中）。现在读写键统一收口到纯函数 `activeSessionKey`（只认窗口**绑定**工作区，未绑定窗口恒为空），热重读写回与三方合并的 `ownWorkspaceKey` 同口径，旧配置里以文件目录为键的条目不再被读取。
 - 跳转后的两个伴生现象一并修复：程序化重绘（后台会话的工具卡兜底 / 回合收尾等）此前传 keepScroll 却不判会话是否真的换了，旧会话的滚动位置被原样写到新会话 DOM 上——表现为「滚动条没变、看不到该会话的用户消息」；现在会话真换了就与手动切换同口径贴底并复位贴底跟随。会话滑轨的 `activeIndex` 也按会话复位，切换瞬间不再残留旧会话的高亮刻度。
 - 操作记录补齐归因：`switchSession` 记录来源标记（`via`：list-click / bridge / hydrate-retry / archive-fallback / notify-activate 等，此前程序化切换与手点在日志里完全同形）；其余静默改指路径（工作区对齐 / 磁盘重读兜底 / 空会话去重 / 删除兜底 / 模式恢复）此前完全不进操作记录，现在记 `op: 'adopt'`（actor=系统）。再出现「被跳会话」可直接从操作记录定位来源。
 
