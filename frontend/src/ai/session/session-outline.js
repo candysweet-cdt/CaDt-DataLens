@@ -1,3 +1,4 @@
+// @ts-check
 // 会话大纲数据层：把当前 AI 会话的用户消息压成定位项（buildSessionOutlineItems），
 // 供 AI 面板的会话滑轨（session-rail.js）渲染刻度与气泡。渲染/跳转已随「会话结构」来源
 // 下线，本模块只保留纯数据函数与定位条控制器（snapshot / 视口判定 / jumpTo）。
@@ -7,7 +8,34 @@ import {splitQuotePrefix} from '../chat/ai-quote.js';
 const MAX_TEXT = 160;
 const MAX_ITEMS = 400;
 
+/**
+ * 会话消息的最小面（ai-panel 的 session.messages 条目；边界动态数据按 unknown 收窄）。
+ * @typedef {Object} SessionOutlineMsg
+ * @property {string} role
+ * @property {unknown} [content]
+ * @property {{kind?: unknown, label?: unknown} | null} [app]
+ * @property {unknown} [systemNote]
+ * @property {unknown} [silent]
+ * @property {string} [kind]
+ * @property {boolean} [steer]
+ * @property {unknown[]} [images]
+ * @property {unknown[]} [videos]
+ * @property {unknown} [ts]
+ * @property {unknown} [turnStartedAt]
+ */
+/**
+ * 滑轨定位项。
+ * @typedef {Object} SessionOutlineItem
+ * @property {number} index 原始消息下标
+ * @property {number} round 轮号（插话不占新轮）
+ * @property {number} ts
+ * @property {string} text 气泡标题
+ * @property {string} summary 该轮助手回复预览
+ * @property {boolean} steer
+ */
+
 // 单行预览：把换行、连续空白压成空格，避免行高被撑开
+/** @param {unknown} text @returns {string} */
 function oneLine(text) {
     const s = String(text || '').replace(/\s+/g, ' ').trim();
     if (s.length <= MAX_TEXT) return s;
@@ -18,6 +46,7 @@ function oneLine(text) {
 // 是用户主动发起的一轮，与亲手键入的消息一样计入滑轨。所有快捷操作发送时 app.kind='git'
 // （见 ai-git-ui.js），旧会话的「维护文件大纲」是 kind='outline'；label 前缀作兜底兼容。
 // 定时任务（schedule）、截图（browser/read-image）、信箱通知等其余应用消息不算一轮。
+/** @param {SessionOutlineMsg | null | undefined} message @returns {boolean} */
 export function isShortcutMessage(message) {
     if (!message || message.role !== 'user') return false;
     const app = message.app;
@@ -32,10 +61,12 @@ export function isShortcutMessage(message) {
 // 遇到下一条真正的用户轮次（含插话 steer）即停——避免把下一轮的回复错配到本轮；
 // 找到第一条有效 assistant 就取 content 正文，压成一行并截断（与用户预览同款口径）。
 // 末尾待回复（无后续助手）返回空串。纯函数，配 session-outline.test.mjs 表驱动测试。
+/** @param {ReadonlyArray<SessionOutlineMsg | null | undefined>} messages @param {unknown} userIndex @returns {string} */
 export function assistantPreviewAfter(messages, userIndex) {
     const list = Array.isArray(messages) ? messages : [];
     const from = Number(userIndex);
     if (!Number.isFinite(from) || from < 0) return '';
+    /** @param {SessionOutlineMsg | null | undefined} m */
     const isInjected = (m) => !!(m && (m.systemNote || m.silent || m.app || m.kind === 'model-switch'));
     for (let i = Math.floor(from) + 1; i < list.length; i += 1) {
         const m = list[i];
@@ -54,10 +85,12 @@ export function assistantPreviewAfter(messages, userIndex) {
 // 同样要剥掉只留用户真正说的话（与气泡渲染/编辑重发口径一致），否则整行变成标记原文。
 // 只有环境块和引用、没有正文也没有图片/视频的纯注入消息没有可定位的内容，不占行。
 // options.max 限制最多返回多少条（保留最近的），返回里带 total / truncated。
+/** @param {ReadonlyArray<SessionOutlineMsg | null | undefined>} messages @param {{max?: unknown} | null | undefined} [options] @returns {{total: number, truncated: boolean, items: SessionOutlineItem[]}} */
 export function buildSessionOutlineItems(messages, options) {
     const opts = options || {};
     const max = Number(opts.max) > 0 ? Math.round(Number(opts.max)) : MAX_ITEMS;
     const list = Array.isArray(messages) ? messages : [];
+    /** @type {SessionOutlineItem[]} */
     const all = [];
     let round = 0;
     for (let i = 0; i < list.length; i += 1) {
@@ -97,6 +130,19 @@ export function buildSessionOutlineItems(messages, options) {
 // 数据快照 / 视口吸附 / 跳到某一轮；消息窗口（renderWindows）与重绘由宿主注入，
 // 结构面板的刷新通知（onPanelStateChange）也走宿主。面板侧保留同名函数声明做转发，
 // 既有调用点（renderMessages / appendToolCard 等）零改动。
+/**
+ * 控制器依赖（ai-panel 注入；面板侧保留同名转发）。
+ * @typedef {Object} SessionOutlineCtx
+ * @property {{messages: HTMLElement | null}} el 消息区容器
+ * @property {() => {id: string, messages: ReadonlyArray<SessionOutlineMsg | null | undefined>} | null} currentSession
+ * @property {() => void} [onPanelStateChange] 结构面板刷新通知（开合 / 显示方式 / 消息变化）
+ * @property {(session: {id: string}) => {start: number, len: number}} renderWindowState
+ * @property {{set: (id: string, state: {start: number, len: number}) => unknown}} renderWindows
+ * @property {(full?: boolean) => void} renderMessages
+ * @property {(index: number) => void} [onActiveChange]
+ */
+
+/** @param {SessionOutlineCtx} ctx */
 export function createSessionOutlineController(ctx) {
     const el = ctx.el;
     const currentSession = ctx.currentSession;
@@ -115,6 +161,7 @@ export function createSessionOutlineController(ctx) {
     let frame = 0;
     let timer = 0;
 
+    /** @returns {{sessionId: string, total?: number, truncated?: boolean, items: SessionOutlineItem[], activeIndex: number}} */
     function snapshot() {
         const session = currentSession();
         if (!session) return {sessionId: '', items: [], activeIndex: -1};
@@ -138,10 +185,11 @@ export function createSessionOutlineController(ctx) {
     function activeFromView() {
         if (!el.messages) return -1;
         const valid = new Set(snapshot().items.map((item) => item.index));
-        const nodes = [...el.messages.querySelectorAll('.ai-msg.user:not(.archived):not(.model-switch)')]
+        const nodes = [...(/** @type {NodeListOf<HTMLElement>} */ (el.messages.querySelectorAll('.ai-msg.user:not(.archived):not(.model-switch)')))]
             .filter((node) => valid.has(Number(node.dataset.aiIdx)));
         if (!nodes.length) return -1;
         const top = el.messages.getBoundingClientRect().top;
+        /** @param {HTMLElement} node */
         const pick = (node) => {
             const idx = Number(node.dataset.aiIdx);
             return Number.isFinite(idx) ? idx : -1;
@@ -176,6 +224,7 @@ export function createSessionOutlineController(ctx) {
     }
 
     // 跳到某一轮用户消息：目标在窗口之外时先把更早的消息放进来
+    /** @param {unknown} index @returns {boolean} */
     function jumpTo(index) {
         const session = currentSession();
         const idx = Math.round(Number(index));
@@ -187,7 +236,7 @@ export function createSessionOutlineController(ctx) {
             renderWindows.set(session.id, state);
             renderMessages(true);
         }
-        const node = el.messages ? el.messages.querySelector('.ai-msg[data-ai-idx="' + idx + '"]') : null;
+        const node = el.messages ? (/** @type {HTMLElement | null} */ (el.messages.querySelector('.ai-msg[data-ai-idx="' + idx + '"]'))) : null;
         if (!node) return false;
         if (node.scrollIntoView) node.scrollIntoView({block: 'center', behavior: 'smooth'});
         node.classList.remove('ai-msg-flash');

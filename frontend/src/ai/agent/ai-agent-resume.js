@@ -1,3 +1,4 @@
+// @ts-check
 // ai-agent-resume.js：子代理运行态快照与跨进程续跑（纯函数，S6）。
 //
 // 要解决的问题：子代理的四个运行态容器（subAgents / transcripts / records / compacts）全在内存，
@@ -25,10 +26,12 @@ export const AI_AGENT_RUN_VERSION = 2;
 
 const STATE_OK = new Set(['running', 'interrupted', 'done', 'error', 'stopped']);
 
+/** @param {unknown} value @returns {string} */
 function textOf(value) {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
+/** @param {unknown} value @param {number} min @param {number} max @param {number} fallback @returns {number} */
 function clampInt(value, min, max, fallback) {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return fallback;
@@ -36,6 +39,7 @@ function clampInt(value, min, max, fallback) {
 }
 
 // 转录裁剪：首条（派单 task）必留，其余从尾部取，保证「任务是什么」永远可读。
+/** @param {unknown} messages @returns {Array<Record<string, unknown>>} */
 function trimMessages(messages) {
     const list = Array.isArray(messages) ? messages.filter((m) => m && typeof m === 'object') : [];
     if (list.length <= AI_AGENT_RUN_MSG_MAX) return list;
@@ -66,7 +70,8 @@ export function encodeAgentRun(sub, state) {
         task: textOf(sub.task),
         depth: clampInt(sub.depth, 1, 8, 1),
         mode: textOf(sub.mode) || 'blocking',
-        state: STATE_OK.has(state) ? state : (STATE_OK.has(sub.state) ? sub.state : 'running'),
+        // state 缺省时 has(undefined) 恒假（cast 仅过类型）
+        state: STATE_OK.has(/** @type {string} */ (state)) ? state : (STATE_OK.has(sub.state) ? sub.state : 'running'),
         sandboxMode: textOf(sub.sandboxMode),
         presetId: capabilities ? capabilities.preset : '',
         capabilities,

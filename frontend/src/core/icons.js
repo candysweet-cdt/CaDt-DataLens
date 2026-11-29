@@ -1,3 +1,4 @@
+// @ts-check
 // 图标注册表：全项目唯一图标体系（规范见 docs/icon-guidelines.md）。
 // 规则：UI 图标一律内联 SVG；禁止用文字字符（＋ ▾ ✕ ▸ ★ ✓ ○ 等）、emoji 或
 // 图标字体（Segoe MDL2 等）充当图标。新图标先查这里，没有就登记后再用。
@@ -10,6 +11,7 @@ const STROKE_ATTRS = 'fill="none" stroke="currentColor" stroke-width="1.4" strok
 
 // 注册表整体导出（冻结）：供图标表页/测试枚举展示，业务代码请用 iconSvg()。
 // name -> 内部图形（不含 <svg> 壳）。实心图标在这里自带 fill/stroke 覆盖。
+/** @type {Record<string, string>} */
 const rawIcons = {
     // 生命周期（预指令/生命周期钩子设置页）：循环箭头 + 中心播放三角，表「随事件循环自动跑」
     'lifecycle': '<path d="M5.7 7v2l5 3.5z" fill="currentColor" stroke="none"/>'
@@ -206,6 +208,7 @@ export const ICONS = Object.freeze({...rawIcons});
 // 遗留映射：旧菜单数据里的 Segoe MDL2 码位 -> 注册表命名图标。
 // 2026-11-22 图标收编后本仓 src 已零码位（护栏 test/core/icon-guard.test.mjs 强制），
 // 这张表只为外部插件菜单数据的兼容保留；新代码一律直接写命名图标。
+/** @type {Record<string, string>} */
 const LEGACY_ICONS = {
     'E70D': 'chevron-down',
     'E70E': 'chevron-up',
@@ -250,6 +253,7 @@ const LEGACY_ICONS = {
 };
 
 // 菜单数据里的 icon 字段：MDL2 码位（迁移兼容）或命名图标，返回注册表键。
+/** @param {string | null | undefined} icon @returns {string | null} */
 export function resolveIconName(icon) {
     if (!icon) return null;
     if (/^E[0-9A-F]{3,4}$/.test(String(icon))) return LEGACY_ICONS[icon] || null;
@@ -257,6 +261,7 @@ export function resolveIconName(icon) {
 }
 
 // 返回可直接赋给 innerHTML 的 <svg> 字符串；未知键返回空串（不渲染占位符）。
+/** @param {string} name @param {number} [size=14] @returns {string} */
 export function iconSvg(name, size = 14) {
     const body = ICONS[name];
     if (!body) return '';
@@ -265,6 +270,7 @@ export function iconSvg(name, size = 14) {
 
 // 渲染菜单项图标槽（contextmenu.js 菜单与各弹出菜单共用）：
 // 优先级 checked(勾) > swatch(主题色板) > iconHtml(现成 HTML/SVG) > icon(命名/遗留码位)。
+/** @param {HTMLElement} iconEl @param {{checked?: unknown, swatch?: string, swatchAccent?: string, iconHtml?: string, iconClass?: string, icon?: string}} item */
 export function renderMenuIcon(iconEl, item) {
     iconEl.innerHTML = '';
     if (item.checked) {

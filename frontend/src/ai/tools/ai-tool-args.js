@@ -1,3 +1,4 @@
+// @ts-check
 // 工具调用参数规范化：保证发给 API 的 arguments 一定是合法 JSON 对象。
 // 模型偶发在参数末尾多写一个 } 或截断，非法文本一旦进入会话历史，
 // 之后每一轮请求都会被后端校验拒收，所以存储与发送两端都要过这一层。
@@ -9,6 +10,7 @@ import {WIDGET_LANGS} from '../../core/visual-spec.js';
 // 等正文围栏标记当成 function_call 的名字发出去（截图里还见过 svg</arg_value:xxx> 这种
 // 序列化噪声混进名字）。返回命中的规范围栏语言，否则返回 null。
 // 只在工具白名单拒绝的分支调用，即使误判也只是换一条提示文案，不影响任何执行。
+/** @param {string | null | undefined} name @returns {string | null} */
 export function detectFenceToolMisuse(name) {
     const raw = String(name == null ? '' : name).trim();
     if (!raw) return null;
@@ -20,12 +22,14 @@ export function detectFenceToolMisuse(name) {
 }
 
 // 围栏误用的针对性纠错文案：明确告诉模型可视化走正文围栏、不是工具调用。
+/** @param {string} lang @returns {string} */
 export function fenceToolMisuseMessage(lang) {
     return '「' + lang + '」是正文代码围栏的语言标记，不是可调用工具。' +
         '可视化内容请直接写在回复正文的 ```' + lang + ' 围栏代码块里，应用会把它渲染成卡片；' +
         '不要作为工具调用发出。';
 }
 
+/** @param {string} text @returns {Record<string, unknown> | null} */
 function parseObject(text) {
     if (!text) return null;
     const value = parseJson(text, null);
@@ -33,6 +37,7 @@ function parseObject(text) {
 }
 
 // 字符串感知的括号平衡扫描：取文本里第一个完整的 JSON 对象。
+/** @param {string | null | undefined} text @returns {string} */
 export function firstJsonObject(text) {
     const s = String(text || '');
     const start = s.indexOf('{');
@@ -62,11 +67,13 @@ export function firstJsonObject(text) {
     return '';
 }
 
+/** @param {string | null | undefined} text @returns {string} */
 function stripFence(text) {
     const m = String(text || '').trim().match(/^```[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\n?```$/);
     return m ? m[1].trim() : '';
 }
 
+/** @param {string | null | undefined} raw @returns {{text: string, valid: boolean, repaired: boolean}} */
 export function inspectToolArguments(raw) {
     const text = String(raw == null ? '' : raw).trim();
     if (!text) return {text: '{}', valid: false, repaired: false};
@@ -92,6 +99,7 @@ export function inspectToolArguments(raw) {
     return {text: '{}', valid: false, repaired: false};
 }
 
+/** @param {string | null | undefined} raw @returns {string} */
 export function safeToolArguments(raw) {
     return inspectToolArguments(raw).text;
 }

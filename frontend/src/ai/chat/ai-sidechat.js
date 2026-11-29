@@ -1,3 +1,4 @@
+// @ts-check
 // ai-sidechat.js：支线对话（用户向旁路会话）。
 // 形态：普通持久化会话 + `sideOf` 元数据（指向母会话），列表里紧跟母会话并带「支线」徽标。
 // 与「分支会话」（branchSessionAt）的区别：分支是在面板内换条路（切走当前会话）；支线是
@@ -8,8 +9,35 @@ import {aiTextOf} from '../core/ai-constants.js';
 import {forkMessages, forkSettings} from '../session/ai-session-fork.js';
 import {isUnboundSession} from '../session/ai-session-scope.js';
 
+/**
+ * 会话对象的最小面（ai-session-store 的会话数据；sideOf 是支线元数据）。
+ * @typedef {Object} SideChatSession
+ * @property {string} [id]
+ * @property {string} [title]
+ * @property {string} [sideOf]
+ * @property {string} [workspace]
+ * @property {ReadonlyArray<unknown>} [messages]
+ * @property {ReadonlyArray<{relPath?: unknown, path?: unknown, added?: unknown, removed?: unknown}>} [changes]
+ */
+/**
+ * @typedef {Object} AISidechatCtx
+ * @property {() => SideChatSession[]} getSessions
+ * @property {(id: string) => SideChatSession | null} sessionById
+ * @property {() => SideChatSession | null} currentSession
+ * @property {(title: string) => SideChatSession & {id: string}} createSessionData
+ * @property {() => void} persistSessions
+ * @property {(id: string, source?: string) => void} switchSession
+ * @property {() => void} renderSessionList
+ * @property {(id: string, text: string) => void} setDraft
+ * @property {(owner: SideChatSession, notice: {kind: string, label: string, content: string}) => {ok: boolean, woke?: boolean, reason?: string} | null} deliverAgentNotice
+ * @property {(message: string, isError?: boolean) => void} flash
+ * @property {(action: string, target: string, meta: Record<string, unknown>, opts?: {actor?: string, source?: string}) => void} logActivity
+ * @property {(spec: {sessionId: string, title: string | undefined, ownerTitle: string, snapAt: number}) => unknown} [openSideChatTab] 内容区开支线标签页（悬浮窗无内容区时不传）
+ */
+
 // 引用块：把源消息压成 markdown 引用。历史已经整段拷贝过来了，引用块只作为「从这句话
 // 接着问」的定位锚点，所以仍做截断——不重复搬一遍长文。
+/** @param {string | null | undefined} title @param {unknown} text @returns {string} */
 export function sideChatQuote(title, text) {
     const body = String(text == null ? '' : text).trim();
     if (!body) return '';
@@ -19,10 +47,12 @@ export function sideChatQuote(title, text) {
         (all.length > 8 ? '\n> …' : '') + '\n\n';
 }
 
+/** @param {SideChatSession | null | undefined} session @returns {boolean} */
 export function isSideChat(session) {
     return !!(session && aiTextOf(session.sideOf).trim());
 }
 
+/** @param {AISidechatCtx} ctx */
 export function createAISidechat(ctx) {
     const getSessions = ctx.getSessions;
     const sessionById = ctx.sessionById;
@@ -37,6 +67,7 @@ export function createAISidechat(ctx) {
     const logActivity = ctx.logActivity;
 
     // 支线归属的母会话（扁平到一层）：从支线再开支线时仍归到同一个母会话。
+    /** @param {SideChatSession | null | undefined} session @returns {SideChatSession | null} */
     function rootOf(session) {
         if (!session) return null;
         const sideOf = aiTextOf(session.sideOf).trim();
@@ -45,6 +76,7 @@ export function createAISidechat(ctx) {
     }
 
     // 新建支线并切过去。quote 非空时预填到新会话的输入草稿（切换后 loadComposerDraft 恢复）。
+    /** @param {{session?: SideChatSession | null, index?: unknown, quote?: unknown} | null | undefined} [options] @returns {SideChatSession | null} */
     function openSideChat(options) {
         const opts = options || {};
         const owner = rootOf(opts.session || currentSession());
@@ -96,6 +128,7 @@ export function createAISidechat(ctx) {
     }
 
     // 带回主对话：走会话信箱投递（母会话忙→下轮边界，闲→唤醒新轮，删除→兜底提示）。
+    /** @param {SideChatSession | null | undefined} session @param {unknown} textOverride @returns {{ok: boolean, reason?: string, woke?: boolean}} */
     function bringBackToParent(session, textOverride) {
         const side = session || currentSession();
         if (!side) return {ok: false, reason: 'no_session'};
@@ -151,10 +184,11 @@ export function createAISidechat(ctx) {
     }
 
     // 提升为独立会话：清掉 sideOf，列表里不再缩进/带徽标，母会话删除也不影响它。
+    /** @param {SideChatSession | null | undefined} session @returns {boolean} */
     function promoteSideChat(session) {
         const side = session || currentSession();
         if (!isSideChat(side)) return false;
-        side.sideOf = '';
+        (/** @type {SideChatSession} */ (side)).sideOf = '';
         persistSessions();
         renderSessionList();
         flash('已提升为独立会话');

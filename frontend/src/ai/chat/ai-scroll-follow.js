@@ -1,3 +1,4 @@
+// @ts-check
 // ai-scroll-follow.js：AI 消息区「贴底跟随」判定的单一来源。
 //
 // 只有**用户手势**（滚轮 / 触摸 / 拖滚动条）引起的 scrollTop 变化才算用户接管滚动。布局变化同样会改 scrollTop 与「距底距离」：任务清单、审批卡、消息队列都挂在
@@ -29,10 +30,12 @@ function defaultClock() {
 
 // 用户手势窗口：note() 刷新宽限期，begin()/end() 覆盖拖拽全程（拖滚动条可以持续几秒，
 // 中间不产生 wheel，只靠时间窗会把后段的滚动误判成布局变化）。
+/** @param {() => number} [clock] @returns {{note: (ms?: number) => void, begin: () => void, end: (ms?: number) => void, active: () => boolean, reset: () => void}} */
 export function createScrollGesture(clock) {
     const now = typeof clock === 'function' ? clock : defaultClock;
     let until = -Infinity;
     let held = false;
+    /** @param {number | undefined} [ms] */
     const note = (ms) => {
         until = now() + (typeof ms === 'number' ? ms : USER_SCROLL_GRACE_MS);
     };
@@ -61,6 +64,7 @@ export function createScrollGesture(clock) {
 }
 
 // 连续减小计数器：给「没有手势事件、但滚得像个真人」的路径兜底
+/** @param {() => number} [clock] @returns {{push: () => boolean, reset: () => void}} */
 export function createShrinkBurst(clock) {
     const now = typeof clock === 'function' ? clock : defaultClock;
     let count = 0;
@@ -82,6 +86,7 @@ export function createShrinkBurst(clock) {
 
 // 内容异步长高后要不要补底：工具卡自动展开、截图/图片 onload、widget 出图都只在
 // 「贴底态、且当前没有用户手势」时跟随；用户正在读历史就一个字都不动。
+/** @param {unknown} stickBottom @param {unknown} gap @param {unknown} byUser @returns {boolean} */
 export function shouldRefollowGrowth(stickBottom, gap, byUser) {
     if (stickBottom !== true || byUser === true) return false;
     const value = Number(gap);
@@ -99,6 +104,7 @@ export function shouldRefollowGrowth(stickBottom, gap, byUser) {
  * 一起开合，改变消息区高度、把视口内容顶走；CSS 的 overflow-anchor:none 只挡浏览器
  * 原生锚定，挡不住这种显式的 display 切换。以用户点的那条折叠头为锚最稳——点哪看哪。
  */
+/** @param {unknown} before @param {unknown} after @returns {number} */
 export function anchorScrollDelta(before, after) {
     const b = Number(before);
     const a = Number(after);
@@ -109,6 +115,7 @@ export function anchorScrollDelta(before, after) {
 // 一次 scroll 事件之后该不该继续贴底。
 // prev: {stickBottom, lastTop, byUser}；scroll: {top, distance}
 // 返回 {stickBottom, refollow}：refollow=true 表示「贴底态被非用户原因挤离了底部」，调用方补一次贴底。
+/** @param {{stickBottom?: unknown, lastTop?: unknown, byUser?: unknown} | null | undefined} prev @param {{top?: unknown, distance?: unknown} | null | undefined} scroll @returns {{stickBottom: boolean, refollow: boolean}} */
 export function nextStickState(prev, scroll) {
     const stick = !!(prev && prev.stickBottom);
     const lastTop = Number(prev && prev.lastTop) || 0;
