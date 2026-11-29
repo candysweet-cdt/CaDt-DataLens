@@ -45,8 +45,10 @@ func NormalizeCloseAction(action string) string {
 }
 
 // Default 返回无配置时的默认值。
+// 插件目录默认走全局应用数据目录（appdata），不落在 exe 旁——避免便携目录下
+// 插件随程序复制/升级而丢失，也避免写入 Program Files 等只读位置。
 func Default() Config {
-	return Config{OpenMode: "tab", CloseAction: CloseActionAsk, PluginsPathMode: "portable", DataSource: plugins.MarketSourceGitee}
+	return Config{OpenMode: "tab", CloseAction: CloseActionAsk, PluginsPathMode: "appdata", DataSource: plugins.MarketSourceGitee}
 }
 
 // Path 返回 config.json 的绝对路径（应用数据根目录不可用时返回空串）。
@@ -77,8 +79,9 @@ func Read() Config {
 	// 双开（会话/监听/租约按单打开语义设计），轻量查看窗评估前禁用（2026-11-21 用户裁定）。
 	// 旧配置里的 window 值一律回落 tab。
 	cfg.CloseAction = NormalizeCloseAction(stored.CloseAction)
-	if stored.PluginsPathMode == "appdata" {
-		cfg.PluginsPathMode = "appdata"
+	// 两种合法模式都认，尊重老用户显式保存的 portable（exe 旁）；其余取值回落默认 appdata。
+	if stored.PluginsPathMode == "appdata" || stored.PluginsPathMode == "portable" {
+		cfg.PluginsPathMode = stored.PluginsPathMode
 	}
 	if stored.DisabledPlugins != nil {
 		cfg.DisabledPlugins = stored.DisabledPlugins

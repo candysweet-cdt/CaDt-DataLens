@@ -158,6 +158,47 @@ export function toolAuthState(auth, pluginId, toolName) {
     };
 }
 
+// 批量授权（授权 UI 的「全选启用 / 全部取消 / 全选此插件」）：把 auth 里指定范围的
+// 插件 allow 与工具 on 设为 enabled。groups 来自 pluginToolsByPlugin()，提供工具名。
+// 返回新 auth（不改入参），保留未知字段与范围外的插件条目。
+// onlyPluginId=null 作用于所有插件；传插件 id 则只改那一个插件。
+// 安全口径：readOnlyOk（只读档可用）是默认关闭的独立子开关——「全选启用」只开工具级 on，
+// 不替用户放开只读档；「全部取消」则把 on 与 readOnlyOk 一并关掉（彻底关闭）。
+export function setPluginToolsAuth(auth, groups, enabled, onlyPluginId = null) {
+    const src = isPlainObject(auth) ? auth : {};
+    const plugins = {...(isPlainObject(src.plugins) ? src.plugins : {})};
+    for (const group of (Array.isArray(groups) ? groups : [])) {
+        if (onlyPluginId != null && group.pluginId !== onlyPluginId) continue;
+        const cur = isPlainObject(plugins[group.pluginId]) ? plugins[group.pluginId] : {};
+        const toolEntries = {...(isPlainObject(cur.tools) ? cur.tools : {})};
+        for (const tool of (Array.isArray(group.tools) ? group.tools : [])) {
+            const old = isPlainObject(toolEntries[tool.name]) ? toolEntries[tool.name] : {};
+            toolEntries[tool.name] = {
+                ...old,
+                on: enabled,
+                readOnlyOk: enabled ? old.readOnlyOk === true : false,
+            };
+        }
+        plugins[group.pluginId] = {...cur, allow: enabled, tools: toolEntries};
+    }
+    return {...src, plugins};
+}
+
+// 统计已授权的工具数（授权 UI 摘要行用）：只数插件级 allow + 工具级 on 都开的，
+// 不含全局总闸（总闸单独一行）。返回 {enabled, total}。
+export function countAuthorizedPluginTools(auth, groups) {
+    let enabled = 0;
+    let total = 0;
+    for (const group of (Array.isArray(groups) ? groups : [])) {
+        for (const tool of (Array.isArray(group.tools) ? group.tools : [])) {
+            total += 1;
+            const state = toolAuthState(auth, group.pluginId, tool.name);
+            if (state.pluginAllow && state.toolOn) enabled += 1;
+        }
+    }
+    return {enabled, total};
+}
+
 // 该工具在当前条件下是否应下发给模型。
 // scope ∈ {read, edit, auto, full}；planMode 恒为不给（与 MCP 同口径）。
 export function toolIsAvailable(tool, auth, scope, planMode) {

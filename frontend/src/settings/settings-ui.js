@@ -932,7 +932,8 @@ function selectSettingsPane(pane) {
         // 开发者页只剩日志与调试控制台；补丁库已迁为内容区标签页（应用页面 → 补丁库）
         // 外部工具同理已迁（应用页面 → 外部工具），AI 子页不再有它
     }
-    if (pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
+    // 插件工具页的授权列表来自运行时插件注册表，切进来时随 AI 设置一起刷新一次
+    if (pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences' || pane === 'plugin-tools') {
         if (!deps.aiPanel) deps.initAIPanel();
         if (deps.aiPanel && typeof deps.aiPanel.refreshSettings === 'function') {
             try { deps.aiPanel.refreshSettings(); } catch (e) {}

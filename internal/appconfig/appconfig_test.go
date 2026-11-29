@@ -13,8 +13,39 @@ func TestConfigPathUnderAppData(t *testing.T) {
 	if got, want := Path(), filepath.Join(root, "config.json"); got != want {
 		t.Fatalf("config.json 路径不符: %q != %q", got, want)
 	}
-	if got := Read(); got.OpenMode != "tab" || got.PluginsPathMode != "portable" {
+	if got := Read(); got.OpenMode != "tab" || got.PluginsPathMode != "appdata" {
 		t.Fatalf("默认配置不符: %+v", got)
+	}
+}
+
+func TestPluginsPathModeDefaultGlobalAndLegacyPortable(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("AppData", base)
+	root := filepath.Join(base, "CandySweet", "CaDt-DataLens")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 无 config.json：默认走全局应用数据目录（appdata）
+	if got := Read().PluginsPathMode; got != "appdata" {
+		t.Fatalf("默认插件目录模式 = %q，期望 appdata", got)
+	}
+
+	// 老用户显式保存的 portable 必须被尊重，不能被新默认值覆盖
+	cfgPath := filepath.Join(root, "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"openMode":"tab","pluginsPathMode":"portable"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Read().PluginsPathMode; got != "portable" {
+		t.Fatalf("旧配置 portable 被覆盖成 %q，期望保留 portable", got)
+	}
+
+	// 非法取值回落默认 appdata
+	if err := os.WriteFile(cfgPath, []byte(`{"openMode":"tab","pluginsPathMode":"weird"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Read().PluginsPathMode; got != "appdata" {
+		t.Fatalf("非法取值应回落 appdata，得到 %q", got)
 	}
 }
 

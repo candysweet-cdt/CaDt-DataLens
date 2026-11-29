@@ -44,6 +44,7 @@ const (
 // 用包级钩子而不是 import watch：本包保持纯引擎、可单独测试。
 var OnBulkMutate func() (done func())
 
+// ===== 批量变更通知 =====
 // beginBulkMutate 打开静默门，返回收尾函数（钩子未注入时是空操作）。
 func beginBulkMutate() func() {
 	if OnBulkMutate == nil {
@@ -88,6 +89,7 @@ var (
 	pluginVersionPattern = regexp.MustCompile(`^\d+(\.\d+){0,2}$`)
 )
 
+// ===== 清单数据类型与路径模式配置 =====
 type pluginManifest struct {
 	Id            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -188,6 +190,7 @@ func (pm *Manager) SetPluginsPathMode(mode string) error {
 	return savePathMode(mode)
 }
 
+// ===== 清单与静态资源读取 =====
 func readPluginManifest(dir string) (*pluginManifest, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, pluginManifestName))
 	if err != nil {
@@ -363,6 +366,7 @@ func pluginIconData(dir string, m *pluginManifest) string {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
 }
 
+// ===== 本地枚举与安装（文件夹 / ZIP） =====
 func listPluginsAt(root string, disabled map[string]bool) ([]*PluginInfo, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -540,6 +544,7 @@ func importPluginZipAt(root, zipPath string) (*PluginInfo, error) {
 	return installPluginAt(root, srcDir)
 }
 
+// ===== 远程安装与版本更新（URL / Git） =====
 // InstallPluginFromUrl 用系统 git 浅克隆插件仓库并安装；支持 https(s) 与 git@ 地址。
 func (pm *Manager) InstallPluginFromUrl(rawUrl string) (*PluginInfo, error) {
 	if strings.TrimSpace(rawUrl) == "" {
@@ -745,6 +750,7 @@ func pluginSourceAt(dir string, m *pluginManifest) (*PluginSource, error) {
 	}, nil
 }
 
+// ===== 对外绑定 API =====
 func (pm *Manager) GetPlugins() ([]*PluginInfo, error) {
 	root, err := pluginsRootFor(currentPathMode())
 	if err != nil {

@@ -8,7 +8,8 @@ import {
     DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_TOOLS_PER_PLUGIN, MAX_TOOLS_TOTAL,
     authorizedPluginToolDefs, clearPluginTools, getPluginTool, getPluginTools,
     isPluginToolName, normalizePluginTool, parsePluginToolName, pluginToolFullName,
-    pluginToolsByPlugin, registerPluginTool, toolAuthState, toolIsAvailable,
+    pluginToolsByPlugin, registerPluginTool, setPluginToolsAuth, countAuthorizedPluginTools,
+    toolAuthState, toolIsAvailable,
 } from '../../src/shell/plugin-tools.js';
 
 const plain = (over) => ({name: 'query_x', description: '查询 X', execute: async () => 'ok', ...over});
@@ -166,6 +167,84 @@ test('下发定义：形状对齐 AI_TOOL_DEFS，且按授权过滤', () => {
     assert.deepEqual(authorizedPluginToolDefs(auth, 'edit', true), [], '计划模式不下发');
     assert.deepEqual(authorizedPluginToolDefs({enabled: false}, 'edit', false), [], '总闸关不下发');
     assert.deepEqual(authorizedPluginToolDefs(auth, 'read', false), [], '只读档默认不下发');
+});
+
+// 批量授权（授权 UI 的「全选启用 / 全部取消 / 全选此插件」）：纯函数不改写入参，
+// 全选只开工具级 on、不替用户放开只读档子开关；取消则 on 与 readOnlyOk 一并关。
+test('setPluginToolsAuth：全选启用开所有插件 allow + 工具 on，不动只读档子开关', () => {
+    reset();
+    registerPluginTool('p1', 'P1', plain({name: 'a'}));
+    registerPluginTool('p1', 'P1', plain({name: 'b', readOnly: true}));
+    registerPluginTool('p2', 'P2', plain({name: 'c'}));
+    const groups = pluginToolsByPlugin();
+    const before = {enabled: true, plugins: {p1: {allow: false, tools: {b: {on: false, readOnlyOk: false}}}}};
+    const snapshot = JSON.stringify(before);
+
+    const next = setPluginToolsAuth(before, groups, true);
+    assert.equal(JSON.stringify(before), snapshot, '不改写入参');
+    assert.equal(next.plugins.p1.allow, true);
+    assert.equal(next.plugins.p1.tools.a.on, true);
+    assert.equal(next.plugins.p1.tools.b.on, true);
+    assert.equal(next.plugins.p1.tools.b.readOnlyOk, false, '全选启用不替用户放开只读档');
+    assert.equal(next.plugins.p2.allow, true);
+    assert.equal(next.plugins.p2.tools.c.on, true);
+    assert.equal(next.enabled, true, '保留全局总闸字段');
+});
+
+test('setPluginToolsAuth：全部取消关 on + readOnlyOk；可只作用于单个插件', () => {
+    reset();
+    registerPluginTool('p1', 'P1', plain({name: 'a', readOnly: true}));
+    registerPluginTool('p2', 'P2', plain({name: 'b'}));
+    const groups = pluginToolsByPlugin();
+    const allOn = setPluginToolsAuth({enabled: true, plugins: {}}, groups, true);
+    allOn.plugins.p1.tools.a.readOnlyOk = true;
+    allOn.plugins.p2.tools.b.readOnlyOk = true;
+
+    const offAll = setPluginToolsAuth(allOn, groups, false);
+    assert.equal(offAll.plugins.p1.allow, false);
+    assert.equal(offAll.plugins.p1.tools.a.on, false);
+    assert.equal(offAll.plugins.p1.tools.a.readOnlyOk, false, '取消时只读档子开关一并关');
+    assert.equal(offAll.plugins.p2.tools.b.on, false);
+
+    // 只作用于 p1：p2 原样保留（含 allow/on/readOnlyOk）
+    const onlyP1 = setPluginToolsAuth(allOn, groups, false, 'p1');
+    assert.equal(onlyP1.plugins.p1.allow, false);
+    assert.equal(onlyP1.plugins.p1.tools.a.on, false);
+    assert.equal(onlyP1.plugins.p2.allow, true);
+    assert.equal(onlyP1.plugins.p2.tools.b.on, true);
+    assert.equal(onlyP1.plugins.p2.tools.b.readOnlyOk, true);
+});
+
+test('setPluginToolsAuth：保留范围外插件条目与未知字段', () => {
+    reset();
+    registerPluginTool('p1', 'P1', plain({name: 'a'}));
+    const groups = pluginToolsByPlugin();
+    const src = {
+        enabled: true,
+        extra: 'keep',
+        plugins: {
+            p1: {allow: false, tools: {}, note: 'x'},
+            p9: {allow: true, tools: {z: {on: true}}}, // 已卸载插件的遗留授权
+        },
+    };
+    const next = setPluginToolsAuth(src, groups, true);
+    assert.equal(next.extra, 'keep');
+    assert.equal(next.plugins.p1.note, 'x');
+    assert.equal(next.plugins.p9.allow, true, '范围外插件原样保留');
+    assert.equal(next.plugins.p9.tools.z.on, true);
+});
+
+test('countAuthorizedPluginTools：只数 allow + on 都开的', () => {
+    reset();
+    registerPluginTool('p1', 'P1', plain({name: 'a'}));
+    registerPluginTool('p1', 'P1', plain({name: 'b'}));
+    registerPluginTool('p2', 'P2', plain({name: 'c'}));
+    const groups = pluginToolsByPlugin();
+    assert.deepEqual(countAuthorizedPluginTools({}, groups), {enabled: 0, total: 3});
+    const auth = {enabled: true, plugins: {p1: {allow: true, tools: {a: {on: true}, b: {on: false}}}}};
+    assert.deepEqual(countAuthorizedPluginTools(auth, groups), {enabled: 1, total: 3});
+    const all = setPluginToolsAuth(auth, groups, true);
+    assert.deepEqual(countAuthorizedPluginTools(all, groups), {enabled: 3, total: 3});
 });
 
 // 2026-11-29 长任务通道：longRunning 工具不套超时（超时只丢结果、不中断插件侧逻辑，

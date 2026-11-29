@@ -10618,7 +10618,7 @@ async function requestApproval(session, toolMessage, info) {
         // 下发时已按授权过滤，这里再判一次：档位可能在回合中途变化、插件可能被卸载、
         // 授权也可能被用户改动——执行前重判是最后一道闸。
         if (!pluginToolsMod.toolIsAvailable(tool, pluginToolAuth(), scope, !!(session && session.planMode))) {
-            throw new Error('插件工具未授权或当前档位不可用：' + name + '（设置 → AI → 权限 → 插件工具）');
+            throw new Error('插件工具未授权或当前档位不可用：' + name + '（设置 → 安全与权限 → 插件工具）');
         }
         const rules = await ensureProjectRules(false);
         const decision = decidePermission({

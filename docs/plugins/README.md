@@ -48,7 +48,7 @@ my-plugin/
 | `minAppVersion` | | 需要的最低应用版本（如 `1.0.2`）；当前应用版本过低时列表会黄字提醒 |
 | `icon` | | 图标文件（相对路径，png/jpg/svg，≤128 KB），显示在插件列表 |
 
-安装方式（设置 → 插件）：**添加插件** 选文件夹；**导入插件(.zip)** 选压缩包（zip 里 `plugin.json` 在根目录或唯一顶层子目录都可以）。插件目录默认在 exe 旁的 `plugins\`，可在设置里切换到 `%APPDATA%\CandySweet\CaDt-DataLens\plugins`。
+安装方式（设置 → 插件）：**添加插件** 选文件夹；**导入插件(.zip)** 选压缩包（zip 里 `plugin.json` 在根目录或唯一顶层子目录都可以）。插件目录默认在全局应用数据目录 `%APPDATA%\CandySweet\CaDt-DataLens\plugins`，可在设置里切换到 exe 旁的 `plugins\`。
 
 ## 插件 API
 
@@ -797,9 +797,9 @@ cadt.openVirtualDoc('Git 差异 — main.diff', patchText);  // 扩展名决定�
 
 ## 目录与切换
 
-- 默认（便携）：`<exe 目录>\plugins\<插件 id>\`，跟程序走，复制目录即可带走。
-- 可选（应用数据）：`%APPDATA%\CandySweet\CaDt-DataLens\plugins\<插件 id>\`。
-- 在 设置 → 插件 里切换目录模式；切换后列表按新目录展示，已安装插件不会自动迁移。
+- 默认（应用数据，全局）：`%APPDATA%\CandySweet\CaDt-DataLens\plugins\<插件 id>\`，与程序安装位置解耦，升级 / 换目录不丢插件，也不会写进 `Program Files` 等只读位置。
+- 可选（便携）：`<exe 目录>\plugins\<插件 id>\`，跟程序走，复制目录即可带走。
+- 在 设置 → 插件 里切换目录模式；切换后列表按新目录展示，已安装插件不会自动迁移。老用户此前保存的便携模式会被保留，不会被默认值覆盖。
 
 ## 发布到插件市场
 

@@ -14,7 +14,7 @@ import {
 import {describeSandboxGrant, sandboxHasResidue} from './ai-sandbox-grant.js';
 import {createSwitch} from '../../core/form-controls.js';
 import {parseJson} from '../../core/json-safe.js';
-// 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关
+// 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权
 import * as pluginToolsMod from '../../shell/plugin-tools.js';
 
 // 沙箱授权残留的可读描述来自 ai-sandbox-grant.js（纯模块：本文件顶层挂了 window 监听，
@@ -103,6 +103,9 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         const listEl = document.getElementById('ai-plugin-tools-list');
         const emptyEl = document.getElementById('ai-plugin-tools-empty');
         const masterEl = document.getElementById('ai-opt-plugin-tools');
+        const allOnEl = document.getElementById('ai-plugin-tools-all-on');
+        const allOffEl = document.getElementById('ai-plugin-tools-all-off');
+        const summaryEl = document.getElementById('ai-plugin-tools-summary');
         const mod = pluginToolsMod;
         if (!listEl || !masterEl || !mod || typeof mod.pluginToolsByPlugin !== 'function') return;
 
@@ -118,6 +121,38 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         masterEl.checked = auth.enabled === true;
 
         const groups = mod.pluginToolsByPlugin() || [];
+        // 批量授权：全选启用 / 全部取消作用于所有插件；只开工具级 on，不动只读档子开关。
+        // 每次 render 重绑（节点不重建，按钮身份稳定），闭包里读最新 groups。
+        const bulkApply = (enabled, onlyPluginId) => {
+            if (typeof mod.setPluginToolsAuth !== 'function') return;
+            // 走 ensurePluginToolAuth 拿到的就是 getConfig() 的同一个可变对象，
+            // 写回它的 pluginTools 字段后 saveAIConfig 才会落盘（与逐个开关同路径）。
+            const store = ensurePluginToolAuth();
+            const next = mod.setPluginToolsAuth(store, groups, enabled, onlyPluginId);
+            store.enabled = next.enabled;
+            store.plugins = next.plugins;
+            saveAIConfig();
+            renderPluginToolSettings();
+        };
+        if (allOnEl && !allOnEl.dataset.boundBulk) {
+            allOnEl.addEventListener('click', () => bulkApply(true, null));
+            allOnEl.dataset.boundBulk = '1';
+        }
+        if (allOffEl && !allOffEl.dataset.boundBulk) {
+            allOffEl.addEventListener('click', () => bulkApply(false, null));
+            allOffEl.dataset.boundBulk = '1';
+        }
+        const hasTools = groups.some((g) => (g.tools || []).length);
+        if (allOnEl) allOnEl.disabled = !hasTools;
+        if (allOffEl) allOffEl.disabled = !hasTools;
+        if (summaryEl) {
+            const count = typeof mod.countAuthorizedPluginTools === 'function'
+                ? mod.countAuthorizedPluginTools(auth, groups) : null;
+            summaryEl.textContent = count && count.total
+                ? '已启用 ' + count.enabled + ' / ' + count.total + ' 个工具'
+                : '';
+        }
+
         listEl.textContent = '';
         if (emptyEl) emptyEl.style.display = groups.length ? 'none' : '';
 
@@ -147,7 +182,21 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                     renderPluginToolSettings();
                 },
             });
-            head.append(nameEl, allowSwitch.element);
+            // 单插件批量：一键把该插件下所有工具开/关（同样不动只读档子开关）
+            const bulkBtn = document.createElement('button');
+            bulkBtn.type = 'button';
+            bulkBtn.className = 'ai-perm-mini ai-plugin-tools-bulk-one';
+            const allThisOn = (group.tools || []).length > 0
+                && group.tools.every((t) => {
+                    const st = mod.toolAuthState ? mod.toolAuthState(ensurePluginToolAuth(), pid, t.name) : null;
+                    return pluginState.allow === true && st && st.toolOn;
+                });
+            bulkBtn.textContent = allThisOn ? '取消此插件' : '全选此插件';
+            bulkBtn.dataset.tip = allThisOn
+                ? '关闭该插件下所有工具的授权'
+                : '一次开启该插件下所有工具的授权（只读档仍须逐个勾选）';
+            bulkBtn.addEventListener('click', () => bulkApply(!allThisOn, pid));
+            head.append(nameEl, bulkBtn, allowSwitch.element);
             listEl.appendChild(head);
 
             for (const tool of group.tools) {
