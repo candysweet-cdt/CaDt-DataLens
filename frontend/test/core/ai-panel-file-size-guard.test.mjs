@@ -27,7 +27,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 从本行起恢复「只减不增」。
 // 22876 → 22740：phase5 C1 拆出 usage/ai-usage-render.js（额度胶囊 + 弹层 body 绘制，−136）。
 // 22740 → 22691：phase5 C2 拆出 tools/ai-delete-path.js（delete_path 清单解析 + 审批卡组装，−49）。
-const PANEL_BASELINE_LINES = 22691;
+// 22691 → 22584：phase5 C3 拆出 session/ai-backing-workspace.js（沙盒根缓存）与
+// session/ai-session-groups.js（分组簿记），创建/切换会话状态机留守（−107）。
+const PANEL_BASELINE_LINES = 22584;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -80,6 +82,12 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         // phase5 C2：delete_path 清单解析 + 审批卡组装（闸门执行体 applyDelete 留守）
         ['resolveDeleteEntry', 'ai/tools/ai-delete-path.js'],
         ['requestDeleteApproval', 'ai/tools/ai-delete-path.js'],
+        // phase5 C3：会话沙盒根缓存 + 分组簿记（创建/切换会话状态机流程留守）
+        ['sessionBackingWorkspace', 'ai/session/ai-backing-workspace.js'],
+        ['setSessionGroup', 'ai/session/ai-session-groups.js'],
+        ['sessionsOfGroup', 'ai/session/ai-session-groups.js'],
+        ['renameSessionGroup', 'ai/session/ai-session-groups.js'],
+        ['dissolveSessionGroup', 'ai/session/ai-session-groups.js'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -100,6 +108,11 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['renderQuotaPill', 'usageRender.renderQuotaPill('],
         ['resolveDeleteEntry', 'deletePathMod.resolveDeleteEntry('],
         ['requestDeleteApproval', 'deletePathMod.requestDeleteApproval('],
+        ['sessionBackingWorkspace', 'backingWsMod.sessionBackingWorkspace('],
+        ['setSessionGroup', 'groupsMod.setSessionGroup('],
+        ['sessionsOfGroup', 'groupsMod.sessionsOfGroup('],
+        ['renameSessionGroup', 'groupsMod.renameSessionGroup('],
+        ['dissolveSessionGroup', 'groupsMod.dissolveSessionGroup('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

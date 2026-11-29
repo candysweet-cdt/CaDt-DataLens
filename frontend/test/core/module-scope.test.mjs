@@ -138,6 +138,11 @@ const HOSTS = [
         modules: ['ai/tools/ai-delete-path.js'],
     },
     {
+        // 会话沙盒根缓存 + 分组簿记（phase5 C3）；创建/切换会话状态机留在宿主
+        host: 'ai/ai-panel.js',
+        modules: ['ai/session/ai-backing-workspace.js', 'ai/session/ai-session-groups.js'],
+    },
+    {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），
         // 宿主函数一律经 extras 注入，故宿主侧只剩 ctx 解包与 binder 两种符号
         host: 'ai/settings/ai-settings-dialog.js',

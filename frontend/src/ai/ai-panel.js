@@ -35,6 +35,8 @@ import {
 } from './core/ai-mascot-phrases.js';
 import {createModelCatalogStore} from './core/model-catalog.js';
 import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.js';
+import {createAIBackingWorkspace} from './session/ai-backing-workspace.js';
+import {createAISessionGroups} from './session/ai-session-groups.js';
 import {mergeLoadedSessions} from './session/ai-session-merge.js';
 import {buildGuardNotice} from './security/ai-wipeguard.js';
 import {decideSessionForWorkspace, activeSessionIdFor, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
@@ -7561,40 +7563,9 @@ export function createAIPanel(options) {
     // 工具调用都要），每次过 IPC 太贵。
     // **失败不永久缓存**：一次 IPC 失败就把 '' 缓存下来，会让该会话在本次运行内永远没有沙盒根
     // （独立审查 🟡）。改为失败后 5 秒才允许重试，既不刷日志也能自愈。
-    const backingWorkspaceCache = new Map();     // sessionId -> 根（只缓存成功值）
-    const backingWorkspaceInflight = new Map();  // sessionId -> Promise（防重复 IPC）
-    const backingWorkspaceRetryAt = new Map();   // sessionId -> 最早重试时间戳
-    const BACKING_RETRY_MS = 5000;
-    function sessionBackingWorkspace(session) {
-        if (!session || session.noWorkspace !== true) return '';
-        const id = aiTextOf(session.id).trim();
-        if (!id) return '';
-        if (backingWorkspaceCache.has(id)) return backingWorkspaceCache.get(id);
-        const now = Date.now();
-        if ((backingWorkspaceRetryAt.get(id) || 0) > now) return '';
-        if (!backingWorkspaceInflight.has(id) && backend && typeof backend.AIBackingWorkspace === 'function') {
-            const pending = Promise.resolve(backend.AIBackingWorkspace(id))
-                .then((dir) => {
-                    const root = aiNormalizePath(aiTextOf(dir)).replace(/\/+$/, '');
-                    if (root) {
-                        backingWorkspaceCache.set(id, root);
-                        backingWorkspaceRetryAt.delete(id);
-                    } else {
-                        backingWorkspaceRetryAt.set(id, Date.now() + BACKING_RETRY_MS);
-                    }
-                    return root;
-                })
-                .catch((e) => {
-                    // 沙盒取不到就当无根：这一轮照旧能跑（只读 + 绝对路径），不打断对话
-                    console.debug('[会话沙盒] AIBackingWorkspace 失败（稍后重试）：' + ((e && (e.message || e)) || e));
-                    backingWorkspaceRetryAt.set(id, Date.now() + BACKING_RETRY_MS);
-                    return '';
-                })
-                .finally(() => { backingWorkspaceInflight.delete(id); });
-            backingWorkspaceInflight.set(id, pending);
-        }
-        return '';
-    }
+    // 会话沙盒根解析与缓存拆到 session/ai-backing-workspace.js（phase5 C3），缓存策略随模块走。
+    const backingWsMod = createAIBackingWorkspace({backend: () => backend});
+    const sessionBackingWorkspace = (session) => backingWsMod.sessionBackingWorkspace(session);
 
     function sessionScopeRoot(session) {
         return scopeRootOf(session || currentSession(), {
@@ -18419,101 +18390,23 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         });
     }
 
-    // 会话自定义分组（工作区内归类）：随会话 meta 持久化，与 pinned 同策略（不进 JSONL meta 事件）。
-    // 空值 = 移出分组（归「未分组」）；占位会话也能直接改——group 只写 meta.json，不需要正文。
-    function setSessionGroup(target, presetValue, actor) {
-        const session = target && target.id ? target : currentSession();
-        if (!session) return;
-        const who = actor === 'ai' ? 'ai' : 'user';
-        const apply = (value) => {
-            const next = normalizeSessionGroup(value);
-            if (next === normalizeSessionGroup(session.group)) return;
-            session.group = next;
-            logActivity('ai.session', session.id, {op: 'set-group', group: next, title: session.title || ''}, {actor: who, source: who});
-            persistSessions();
-            renderSessionList();
-            if (who === 'user') flash(next ? '已把会话移入分组：' + next : '已把会话移出分组');
-        };
-        const current = normalizeSessionGroup(session.group);
-        if (presetValue != null) {
-            apply(presetValue);
-            return;
-        }
-        if (!showNameDialog) {
-            const next = window.prompt('设置会话分组（留空 = 未分组）', current);
-            if (next != null) apply(next);
-            return;
-        }
-        showNameDialog({
-            title: '设置会话分组',
-            label: '分组名称（留空 = 未分组）',
-            value: current,
-            okLabel: '保存',
-            onSubmit: (value) => apply(value),
-        });
-    }
-
-    // 自定义分组是「工作区内归类」：同名分组可存在于不同工作区、也可同时存在于归档区与
-    // 进行中区，所以重命名 / 解散必须用 group.key + archived 双重限定，否则会误伤别处的同名分组。
-    function sessionsOfGroup(name, group, archived) {
-        const key = group ? group.key : '';
-        return sessions.filter((session) => !!session.group && session.group === name &&
-            !!session.archivedAt === !!archived &&
-            aiWorkspaceKey(sessionWorkspacePath(session)) === key);
-    }
-
-    // 分组头「⋯」→ 重命名分组：批量改该工作区内同组会话的 group 名。
-    // 空名拒绝；与同工作区其他分组近似重名（去空白 + 小写）时拒绝，避免列表被近义组切碎。
-    function renameSessionGroup(name, group, archived) {
-        if (!showNameDialog) {
-            const next = window.prompt('重命名分组（原名称：' + name + '）', name);
-            if (next != null) applyRename(next);
-            return;
-        }
-        showNameDialog({
-            title: '重命名分组',
-            label: '分组名称',
-            value: name,
-            okLabel: '重命名',
-            onSubmit: (value) => applyRename(value),
-        });
-        function applyRename(value) {
-            const wanted = normalizeSessionGroup(value);
-            if (!wanted) throw new Error('分组名称不能为空');
-            const targets = sessionsOfGroup(name, group, archived);
-            if (!targets.length) return;
-            const key = group ? group.key : '';
-            const others = [];
-            for (const session of sessions) {
-                if (!session.group || session.group === name) continue;
-                if (!!session.archivedAt !== !!archived) continue;
-                if (aiWorkspaceKey(sessionWorkspacePath(session)) !== key) continue;
-                if (!others.includes(session.group)) others.push(session.group);
-            }
-            if (resolveSessionGroupName(wanted, others) !== wanted) {
-                throw new Error('该工作区已有相近的分组，请换一个名字');
-            }
-            if (wanted === name) return;
-            for (const session of targets) session.group = wanted;
-            logActivity('ai.session', targets[0].id, {op: 'rename-group', from: name, to: wanted, count: targets.length}, {actor: 'user', source: 'user'});
-            persistSessions();
-            renderSessionList();
-            flash('已将分组「' + name + '」重命名为「' + wanted + '」（' + targets.length + ' 条）');
-        }
-    }
-
-    // 分组头「⋯」→ 解散分组：组内会话的 group 清空（移入「未分组」），会话本身不删。
-    function dissolveSessionGroup(name, group, archived) {
-        const targets = sessionsOfGroup(name, group, archived);
-        if (!targets.length) return;
-        askConfirm('解散分组「' + name + '」？组内 ' + targets.length + ' 条会话将移入「未分组」，会话本身不会被删除。', () => {
-            for (const session of targets) session.group = '';
-            logActivity('ai.session', targets[0].id, {op: 'dissolve-group', group: name, count: targets.length}, {actor: 'user', source: 'user'});
-            persistSessions();
-            renderSessionList();
-            flash('已解散分组「' + name + '」，' + targets.length + ' 条会话移入未分组');
-        }, '解散分组', undefined, 'danger');
-    }
+    // 分组簿记（phase5 C3 拆到 session/ai-session-groups.js）：设置/筛选/重命名/解散，
+    // 会话数组与持久化经 deps getter 注入；创建/切换会话的状态机流程留在宿主。
+    const groupsMod = createAISessionGroups({
+        sessions: () => sessions,
+        currentSession: () => currentSession(),
+        sessionWorkspacePath: (session) => sessionWorkspacePath(session),
+        logActivity: (...args) => logActivity(...args),
+        persistSessions: () => persistSessions(),
+        renderSessionList: () => renderSessionList(),
+        flash: (...args) => flash(...args),
+        showNameDialog: (...args) => showNameDialog(...args),
+        askConfirm: (...args) => askConfirm(...args),
+    });
+    const setSessionGroup = (...args) => groupsMod.setSessionGroup(...args);
+    const sessionsOfGroup = (...args) => groupsMod.sessionsOfGroup(...args);
+    const renameSessionGroup = (...args) => groupsMod.renameSessionGroup(...args);
+    const dissolveSessionGroup = (...args) => groupsMod.dissolveSessionGroup(...args);
 
     // 分组头「⋯」→ 在此分组新建会话：建在分组所属工作区，并直接归入该分组。
     // 跨工作区分组走软切换（对齐 newSessionInWorkspace）：落盘前不写 activeSessionId，

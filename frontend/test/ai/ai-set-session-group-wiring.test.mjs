@@ -29,10 +29,14 @@ test('bridgeSetSessionGroup：目标解析优先级与归一', () => {
 });
 
 test("setSessionGroup 支持 actor=ai（AI 调用不闪 user 提示、留痕记 ai）", () => {
-    const fn = sliceFunction(panel, 'function setSessionGroup(target, presetValue, actor) {', '\n    function ');
+    // phase5 C3：执行体拆到 session/ai-session-groups.js，面板留薄别名——切片改读新模块
+    const groups = read('../../src/ai/session/ai-session-groups.js');
+    const fn = sliceFunction(groups, 'function setSessionGroup(target, presetValue, actor) {', '\n    function ');
     assert.match(fn, /const who = actor === 'ai' \? 'ai' : 'user';/);
     assert.match(fn, /\{actor: who, source: who\}/);
-    assert.match(fn, /if \(who === 'user'\) flash\(/);
+    assert.match(fn, /if \(who === 'user'\) deps\.flash\(/);
+    // 面板侧只留别名转发（别把执行体写回去）
+    assert.match(panel, /const setSessionGroup = \(\.\.\.args\) => groupsMod\.setSessionGroup\(\.\.\.args\);/);
 });
 
 test('main.js 分发 ai_set_session_group，透传 id/group/callerSessionId', () => {
