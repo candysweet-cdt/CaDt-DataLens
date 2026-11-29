@@ -17928,16 +17928,14 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (!sessionId) return;
         const text = el.input ? String(el.input.value || '') : '';
         const items = getAttachments().slice();
-        const paste = typeof composerMod !== 'undefined' && composerMod.exportPasteEntries
-            ? composerMod.exportPasteEntries() : [];
-        if (!text.trim() && !items.length && !paste.length) {
+        if (!text.trim() && !items.length) {
             // 输入框已被清空（用户主动清空 / 发送后清空）：删除该会话草稿，而不是存一条空的。
             drafts.delete(sessionId);
             kvRemove(draftLSKey(sessionId));
             return;
         }
-        drafts.set(sessionId, {text, attachments: items, paste});
-        if (text.trim()) kvSetJson(draftLSKey(sessionId), {text, paste});
+        drafts.set(sessionId, {text, attachments: items});
+        if (text.trim()) kvSetJson(draftLSKey(sessionId), {text});
         else kvRemove(draftLSKey(sessionId));
     }
 
@@ -17947,9 +17945,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             // 内存里没有（重开面板 / 重启后的首次切换）：从 localStorage 兜底恢复文本草稿
             const parsed = kvGetJson(draftLSKey(sessionId), null);
             const text = parsed && typeof parsed.text === 'string' ? parsed.text : '';
-            const paste = parsed && Array.isArray(parsed.paste) ? parsed.paste : [];
-            if (text.trim() || paste.length) {
-                draft = {text, attachments: [], paste};
+            if (text.trim()) {
+                draft = {text, attachments: []};
                 drafts.set(sessionId, draft);
             }
         }
@@ -17961,9 +17958,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         }
         setAttachments(draft ? draft.attachments.slice() : []);
         if (el.input) el.input.value = draft ? draft.text : '';
-        if (typeof composerMod !== 'undefined' && composerMod.importPasteEntries) {
-            composerMod.importPasteEntries(draft ? draft.paste : []);
-        }
         resizeInput();
         renderAttachments();
         hideSlash();
@@ -17982,11 +17976,10 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (!draft) return;
         const text = String(draft.text == null ? '' : draft.text);
         const attachments = Array.isArray(draft.attachments) ? draft.attachments.slice() : [];
-        const paste = Array.isArray(draft.paste) ? draft.paste : [];
-        if (!text.trim() && !attachments.length && !paste.length) return;
+        if (!text.trim() && !attachments.length) return;
         const key = aiWorkspaceKey(sessionWorkspacePath(session));
-        workspaceDrafts.set(key, {text, attachments, paste});
-        if (text.trim() || paste.length) kvSetJson(wsDraftLSKey(key), {text, paste});
+        workspaceDrafts.set(key, {text, attachments});
+        if (text.trim()) kvSetJson(wsDraftLSKey(key), {text});
         else kvRemove(wsDraftLSKey(key));
     }
 
@@ -17998,8 +17991,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             // 重开面板 / 重启后内存槽没了：只剩文本能从 localStorage 恢复（附件本就不落盘）
             const parsed = kvGetJson(wsDraftLSKey(key), null);
             const text = parsed && typeof parsed.text === 'string' ? parsed.text : '';
-            const paste = parsed && Array.isArray(parsed.paste) ? parsed.paste : [];
-            if (text.trim() || paste.length) draft = {text, attachments: [], paste};
+            if (text.trim()) draft = {text, attachments: []};
         }
         if (!draft) return null;
         workspaceDrafts.delete(key);
@@ -20439,32 +20431,15 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 resizeInput();
                 updateSendState();
                 updateSlash();
-                refreshPasteMirror();
             });
-            el.input.addEventListener('keydown', (e) => {
-                if (handlePasteCapsuleKey(e)) return;
-                handleComposerKey(e);
-            });
+            el.input.addEventListener('keydown', handleComposerKey);
             el.input.addEventListener('keyup', handleComposerKeyUp);
             el.input.addEventListener('paste', handleInputPaste);
-            // 不在 textarea 上挂 click 开胶囊：光标落在行尾空白时 selectionStart 会落在
-            // 标记右边界（markerAtCursor 含 end），点一整行任意位置都会误开标签页。
-            // 胶囊点击只认镜像层 span 的精确命中（handlePasteMirrorClick，绑在 input 父节点）。
-            el.input.addEventListener('scroll', () => {
-                const mirror = el.input.parentNode && el.input.parentNode.querySelector('.ai-paste-mirror');
-                if (mirror) {
-                    mirror.scrollTop = el.input.scrollTop;
-                    mirror.scrollLeft = el.input.scrollLeft;
-                }
-            });
             el.input.addEventListener('blur', () => {
                 setTimeout(() => {
                     if (document.activeElement !== el.input) hideSlash();
                 }, 150);
             });
-            // 镜像层胶囊点击（事件委托）：镜像层惰性创建，故绑在 input 的父节点上。
-            const inputParent = el.input.parentNode;
-            if (inputParent) inputParent.addEventListener('click', handlePasteMirrorClick);
         }
         if (el.send) el.send.addEventListener('click', (e) => submitFromComposer(e));
         // 注意：不能直接传函数引用，click 会把 MouseEvent 当第一个参数（会被当成要停止的流）
@@ -20747,22 +20722,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     const imagePolicy = createImagePolicyStore({backend});
     const imageLimits = () => imagePolicy.get();
     // 输入区与附件域（阶段 3 拆出：ai-composer.js；attachments 随域迁入，attachSeq 经 nextAttachSeq 取号）
-    // 长文本粘贴胶囊点击：打开可编辑虚拟标签页，编辑内容经 onChange 实时回写 pasteStore。
-    // 惰性引用 composerMod（此刻尚未赋值，但回调在用户点击时才执行，安全）。
-    const openPasteDoc = (id, entry) => {
-        if (typeof openVirtualDoc !== 'function' || !entry) return;
-        openVirtualDoc('粘贴文本 #' + id + '.txt', entry.text, {
-            viewKind: 'document',
-            onChange: (text) => {
-                if (composerMod && typeof composerMod.updatePasteEntry === 'function') {
-                    composerMod.updatePasteEntry(id, text);
-                }
-            },
-        });
-    };
-
     // 通用附件只读预览：输入区 file chip / 已发送附件卡片 / 原地编辑 chip 共用。
-    // 粘贴胶囊（collapse 档）仍走上面可编辑的 openPasteDoc，这里只处理「已固化的附件」。
     // 规则：粘贴文本且已落盘 → 按 path 读全文（content 只是给模型的说明）；
     // 其余有 content 的 → 直接展示 content（≤64KB 的附件正文随消息走）；
     // 只有 path 的 → 按 path 读。任何读取失败都明确提示，不静默打开空白页。
@@ -20853,8 +20813,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         dropComposerDraft: (sessionId) => dropComposerDraft(sessionId),
         // 引用卡片点击开全文：复用主窗只读虚拟文档标签
         openVirtualDoc,
-        // 长文本粘贴胶囊点击开可编辑虚拟标签页
-        openPasteDoc,
         // 附件 chip 点击开只读预览（与已发送卡片 / 编辑区共用）
         openAttachmentDoc,
     });
@@ -20890,11 +20848,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     const captureComposerMessage = (...args) => composerMod.captureComposerMessage(...args);
     const editQueuedMessage = (...args) => composerMod.editQueuedMessage(...args);
     const handleInputPaste = (...args) => composerMod.handleInputPaste(...args);
-    const refreshPasteMirror = (...args) => composerMod.refreshPasteMirror(...args);
-    const handleComposerClick = (...args) => composerMod.handleComposerClick(...args);
-    const handleComposerHover = (...args) => composerMod.handleComposerHover(...args);
-    const handlePasteCapsuleKey = (...args) => composerMod.handlePasteCapsuleKey(...args);
-    const handlePasteMirrorClick = (...args) => composerMod.handlePasteMirrorClick(...args);
     const attachCurrentFile = (...args) => composerMod.attachCurrentFile(...args);
     const pickAttachmentFiles = (...args) => composerMod.pickAttachmentFiles(...args);
     const attachmentsFromDataTransfer = (...args) => composerMod.attachmentsFromDataTransfer(...args);

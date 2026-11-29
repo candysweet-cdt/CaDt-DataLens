@@ -10,9 +10,8 @@ import {attachmentPathHint} from '../tools/ai-file-tools.js';
 import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS} from '../tools/ai-image-policy.js';
 import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './ai-quote.js';
 import {dedupeAttachPaths, attachSummary} from './ai-attach-batch.js';
-import {normalizePasteMode, makePasteMarker, makePasteEntry, scanPasteMarkers,
-    markerAtCursor, buildPasteMirrorHtml, expandPasteMarkers, pasteSummary, formatPasteTime,
-    decidePasteAction, pasteFileAttachmentText, pasteOverflowPlaceholder, countPasteLines,
+import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
+    pasteOverflowPlaceholder, countPasteLines,
     PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.js';
 import {iconSvg} from '../../core/icons.js';
 import {dataUrlToFile} from '../../core/image-clipboard.js';
@@ -179,8 +178,6 @@ export function createAIComposer(ctx) {
     const nextAttachSeq = ctx.nextAttachSeq;
     // 引用卡片点击开全文：复用主窗的只读虚拟文档标签（未注入时卡片只展示摘要、不可点）。
     const openVirtualDoc = ctx.openVirtualDoc;
-    // 长文本粘贴胶囊点击：由面板注入，打开可编辑虚拟标签页并回写 pasteStore（未注入时胶囊不可点）。
-    const openPasteDoc = ctx.openPasteDoc;
     // 双击 Esc 停止生成：判定与全局搜索「双击 Shift」同一状态机（core/shift-double-tap.js，
     // key 换成 Escape）。监听在输入框上（面板侧挂 keydown/keyup）——只有 composer 聚焦时才接收事件。
     const stopGeneration = ctx.stopGeneration;
@@ -191,10 +188,6 @@ export function createAIComposer(ctx) {
 
     // —— 随域迁入的输入区状态（原 ai-panel.js 闭包级）——
     let attachments = [];
-    // 长文本粘贴胶囊：正文里只放标记文本 ⟦贴N⟧，全文存这里（含用户在虚拟标签页里编辑后的版本）。
-    // 与群聊 @ 胶囊同构：文本是唯一真源、镜像层画彩色胶囊；发送时标记原位展开成全文。
-    const pasteStore = new Map();
-    let pasteSeq = 0;
 
     function composerSessionId() {
         const session = typeof currentSession === 'function' ? currentSession() : null;
@@ -205,58 +198,9 @@ export function createAIComposer(ctx) {
         return !sessionId || composerSessionId() === sessionId;
     }
 
-    // 当前粘贴模式（每次读，设置改了下次粘贴即生效）。未注入 settings 时走默认 collapse。
+    // 当前粘贴模式（每次读，设置改了下次粘贴即生效）。未注入 settings 时走默认 off。
     function pasteMode() {
         return normalizePasteMode(settings && settings.aiLongPaste);
-    }
-
-    // 镜像层 DOM：textarea 文字正常可见（不透明），镜像层只在胶囊位置画不透明底盖住原生文字。
-    // 惰性创建，挂在 textarea 的父节点上（父节点需 position:relative，由 CSS 保证）。
-    let pasteMirror = null;
-    function ensurePasteMirror() {
-        if (pasteMirror || !el.input || !el.input.parentNode) return pasteMirror;
-        const parent = el.input.parentNode;
-        if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
-        pasteMirror = document.createElement('div');
-        pasteMirror.className = 'ai-paste-mirror';
-        pasteMirror.setAttribute('aria-hidden', 'true');
-        parent.insertBefore(pasteMirror, el.input);
-        return pasteMirror;
-    }
-
-    // 同步镜像层字体度量 + 重绘胶囊 + 滚动对齐（参考 ai-group-view.js 的 syncMirrorStyles/renderMirror）。
-    function refreshPasteMirror() {
-        if (!el.input) return;
-        const mirror = ensurePasteMirror();
-        if (!mirror) return;
-        const value = String(el.input.value || '');
-        // 没有胶囊时直接隐藏镜像层，省一次重绘。
-        if (!scanPasteMarkers(value).some((r) => pasteStore.has(r.id))) {
-            mirror.innerHTML = '';
-            mirror.style.display = 'none';
-            return;
-        }
-        mirror.style.display = '';
-        const cs = getComputedStyle(el.input);
-        const box = (prop, extra) => (parseFloat(cs[prop]) || 0) + (extra || 0);
-        mirror.style.fontFamily = cs.fontFamily;
-        mirror.style.fontSize = cs.fontSize;
-        mirror.style.fontWeight = cs.fontWeight;
-        mirror.style.fontStyle = cs.fontStyle;
-        mirror.style.lineHeight = cs.lineHeight;
-        mirror.style.letterSpacing = cs.letterSpacing;
-        mirror.style.whiteSpace = 'pre-wrap';
-        mirror.style.overflowWrap = 'anywhere';
-        mirror.style.wordBreak = cs.wordBreak === 'normal' ? 'normal' : cs.wordBreak;
-        mirror.style.padding = [
-            box('paddingTop', box('borderTopWidth')),
-            box('paddingRight', box('borderRightWidth')),
-            box('paddingBottom', box('borderBottomWidth')),
-            box('paddingLeft', box('borderLeftWidth')),
-        ].map((n) => n + 'px').join(' ');
-        mirror.innerHTML = buildPasteMirrorHtml(value, pasteStore);
-        mirror.scrollTop = el.input.scrollTop;
-        mirror.scrollLeft = el.input.scrollLeft;
     }
 
     // ---------- 超长粘贴：转附件（超过正文上限 / 超过附件单件上限） ----------
@@ -331,38 +275,15 @@ export function createAIComposer(ctx) {
         return ok;
     }
 
-    // 发送前兜底：展开胶囊后正文仍超过单条消息上限（多段长文本叠加 / 手打过长），
-    // 整段转附件并把正文换成一句占位——比内核直接「消息过长」拒发更能保住内容。
+    // 发送前兜底：正文超过单条消息上限（手打过长等）时整段转附件，
+    // 正文换成一句占位——比内核直接「消息过长」拒发更能保住内容。
     // 返回替换后的正文；无需处理时返回 null（调用方零成本）。
     async function absorbOverflowText(rawText) {
-        const expanded = expandPasteMarkers(rawText, pasteStore);
-        if (expanded.text.length <= PASTE_INLINE_MAX_CHARS) return null;
-        const ok = await attachPastedText(expanded.text, {label: '长文本.txt'});
+        const value = String(rawText == null ? '' : rawText);
+        if (value.length <= PASTE_INLINE_MAX_CHARS) return null;
+        const ok = await attachPastedText(value, {label: '长文本.txt'});
         if (!ok) return null;
-        for (const id of expanded.usedIds) pasteStore.delete(id);
-        return pasteOverflowPlaceholder(expanded.text.length);
-    }
-
-    // 在光标处插入一个胶囊标记（保留光标前后文 → 位置语义），触发 input 让面板重算状态。
-    function insertPasteMarker(text) {
-        if (!el.input) return false;
-        const id = ++pasteSeq;
-        const entry = makePasteEntry(text);
-        pasteStore.set(id, entry);
-        // 占位文本 = 摘要 + 粘贴时刻，镜像层逐字符显示它（与 textarea 严格等宽、恒单行）。
-        entry.summary = entry.summary || pasteSummary(text);
-        entry.time = entry.time || formatPasteTime();
-        const marker = makePasteMarker(id, entry.summary, entry.time);
-        const start = typeof el.input.selectionStart === 'number' ? el.input.selectionStart : el.input.value.length;
-        const end = typeof el.input.selectionEnd === 'number' ? el.input.selectionEnd : start;
-        try {
-            el.input.setRangeText(marker, start, end, 'end');
-        } catch (e) {
-            el.input.value = el.input.value.slice(0, start) + marker + el.input.value.slice(end);
-        }
-        el.input.dispatchEvent(new Event('input', {bubbles: true}));
-        refreshPasteMirror();
-        return true;
+        return pasteOverflowPlaceholder(value.length);
     }
 
     function renderAttachments() {
@@ -609,18 +530,13 @@ export function createAIComposer(ctx) {
             for (const item of added) addAttachment(item);
             return;
         }
-        // 纯文本：按三档设置 + 正文上限分派（超过上限的即使 off 档也转附件，否则必然发不出去）。
+        // 纯文本：按两档设置 + 正文上限分派（超过上限的即使 off 档也转附件，否则必然发不出去）。
         const text = data.getData('text/plain');
         if (!text) return;
         const action = decidePasteAction(text, {mode: pasteMode()});
         if (action === 'inline') return; // off 档且未超上限：浏览器默认原样全文插入。
         e.preventDefault();
-        if (action === 'marker') {
-            // collapse（默认）：光标处插彩色胶囊标记，全文存 pasteStore。
-            insertPasteMarker(text);
-            return;
-        }
-        // attachment：整段转文本附件，正文不留标记（位置丢失）；
+        // attachment：整段转文本附件；
         // file：超过附件单件上限，落盘到工作区临时文件、附件只带路径。
         const ok = await attachPastedText(text);
         if (ok && action === 'file') flash('内容超过单条消息上限，已作为附件附加', true);
@@ -973,22 +889,18 @@ export function createAIComposer(ctx) {
     async function sendComposerMessage(text, ev) {
         if (!el.input) return false;
         const sessionId = composerSessionId();
-        // 超长兜底：胶囊展开后正文仍超过单条消息上限（多段长文本叠加 / 手打过长）时整段转附件，
-        // 正文换成一句占位。放在排队分派之前，排队路径也不会带着超长正文入队。
+        // 超长兜底：正文超过单条消息上限（手打过长）时整段转附件，正文换成一句占位。
+        // 放在排队分派之前，排队路径也不会带着超长正文入队。
         const absorbed = await absorbOverflowText(text);
         if (!sameComposerSession(sessionId)) return false;
         if (absorbed != null) {
             text = absorbed;
             el.input.value = text;
             resizeInput();
-            refreshPasteMirror();
             updateSendState();
         }
         // 只有本会话在生成 / 压缩时才并入排队；别的会话在跑不影响本会话直接发送。
         if (isSessionBusy((currentSession() || {}).id)) {
-            // 排队/插话/抢占由 captureComposerMessage 从输入区读原文并展开胶囊。
-            // 这里不要预先展开、也不要改写 el.input.value——否则用户会看到胶囊在入队瞬间
-            // 「变回一大段原文」（发送后输入区随即清空，展开结果根本不需要显示出来）。
             const ctrl = !!(ev && (ev.ctrlKey || ev.metaKey));
             if (ctrl && ev.shiftKey) {
                 preemptComposerMessage({plain: true});
@@ -999,21 +911,9 @@ export function createAIComposer(ctx) {
             }
             return true;
         }
-        // 直发：把胶囊标记原位展开成全文（含虚拟标签页编辑后的版本）交给内核。
-        // 不把展开后的全文写回输入区：起轮成功时 onStarted 会清空输入区，写回只会让用户
-        // 在这一小段 await 窗口里看到胶囊变成一大段原文（问题「发送时变回原文」的根因）。
-        const expanded = expandPasteMarkers(text, pasteStore);
         // 返回 Promise：submitFromComposer 的防重入锁要等这次异步提交落定（起轮并清空输入区）
         // 才放行下一次提交，否则同一次 Enter 的双事件仍能在 await 窗口里各起一轮。
-        const ok = await submitText(expanded.text);
-        // 只在起轮成功（onStarted 已清空输入区）后清理胶囊条目。失败时输入区仍留着
-        // ⟦贴N⟧ 标记，保留 store 才能让胶囊继续渲染、用户可重试，不会退化成裸标记文本。
-        if (ok) {
-            for (const id of expanded.usedIds) pasteStore.delete(id);
-            // onStarted 清空了输入区但没派发 input 事件：手动重绘一次，撤掉可能残留的胶囊镜像。
-            refreshPasteMirror();
-        }
-        return ok;
+        return await submitText(text);
     }
 
     function handleComposerKey(e) {
@@ -1106,11 +1006,7 @@ export function createAIComposer(ctx) {
 
     function captureComposerMessage() {
         if (!el.input) return null;
-        const raw = String(el.input.value || '').trim();
-        // 排队路径同样展开胶囊标记（覆盖排队/插话/抢占），清理已用条目。
-        const expanded = expandPasteMarkers(raw, pasteStore);
-        const text = expanded.text;
-        for (const id of expanded.usedIds) pasteStore.delete(id);
+        const text = String(el.input.value || '').trim();
         const items = attachments.slice();
         if (!text && !items.length) return null;
         const session = currentSession();
@@ -1123,7 +1019,6 @@ export function createAIComposer(ctx) {
         };
         el.input.value = '';
         resizeInput();
-        refreshPasteMirror();
         attachments = [];
         renderAttachments();
         hideSlash();
@@ -1160,7 +1055,6 @@ export function createAIComposer(ctx) {
         attachments = (item.attachments || []).map((att) => ({...att}));
         renderAttachments();
         resizeInput();
-        refreshPasteMirror();
         updateSendState();
         renderMessageQueue();
         el.input.focus();
@@ -1210,14 +1104,12 @@ export function createAIComposer(ctx) {
             await pasteImageFromClipboard();
             return;
         }
-        // 与 Ctrl+V 同一分派：胶囊 / 文本附件 / 超长落盘；短文本与 off 档原样插入。
+        // 与 Ctrl+V 同一分派：文本附件 / 超长落盘；短文本与 off 档原样插入。
         // 右键粘贴只作用于输入区 textarea（菜单粘贴在编辑器里时不走这里）。
         const action = decidePasteAction(text, {mode: pasteMode()});
-        if (action === 'marker' || action === 'attach' || action === 'file') {
+        if (action === 'attach' || action === 'file') {
             target.focus();
-            if (action === 'marker') {
-                insertPasteMarker(text);
-            } else if (await attachPastedText(text)) {
+            if (await attachPastedText(text)) {
                 if (action === 'file') flash('内容超过单条消息上限，已作为附件附加', true);
             }
             return;
@@ -1238,109 +1130,9 @@ export function createAIComposer(ctx) {
         }
     }
 
-    // ---------- 长文本粘贴胶囊：点击开可编辑虚拟标签页 / 原子删除 ----------
-
-    // 点击输入框：光标落在胶囊标记内则打开可编辑虚拟标签页。
-    function handleComposerClick(e) {
-        if (!el.input || !openPasteDoc || pasteMode() !== 'collapse') return;
-        const pos = typeof el.input.selectionStart === 'number' ? el.input.selectionStart : -1;
-        const hit = markerAtCursor(el.input.value || '', pos);
-        if (!hit || !pasteStore.has(hit.id)) return;
-        e.preventDefault();
-        openPasteDoc(hit.id, pasteStore.get(hit.id));
-    }
-
-    // 悬停：光标落在胶囊上时给出手型 + 提示（tooltip 由 data-tip 的全局运行时负责显示）。
-    function handleComposerHover(e) {
-        if (!el.input || pasteMode() !== 'collapse') return;
-        // 用鼠标坐标换算字符位置较复杂；胶囊的 tooltip 已由镜像层 span 的 data-tip 承载，
-        // 镜像层 span 设 pointer-events:auto，故这里只需保证 textarea 不抢手型。
-        // 具体命中交给镜像层 span 的 CSS :hover。
-    }
-
-    // Backspace/Delete 命中胶囊整段删（对齐群聊 gc 的原子删除）。
-    function handlePasteCapsuleKey(e) {
-        if (!el.input || pasteMode() !== 'collapse') return false;
-        if (e.key !== 'Backspace' && e.key !== 'Delete') return false;
-        if (e.isComposing) return false;
-        const value = String(el.input.value || '');
-        const start = typeof el.input.selectionStart === 'number' ? el.input.selectionStart : -1;
-        const end = typeof el.input.selectionEnd === 'number' ? el.input.selectionEnd : -1;
-        if (start < 0 || end < 0) return false;
-        const markers = scanPasteMarkers(value).filter((r) => pasteStore.has(r.id));
-        let range = null;
-        if (start === end) {
-            const pos = start;
-            range = e.key === 'Backspace'
-                ? markers.find((r) => r.start < pos && pos <= r.end)
-                : markers.find((r) => r.start <= pos && pos < r.end);
-        } else {
-            const lo = Math.min(start, end);
-            const hi = Math.max(start, end);
-            const touched = markers.filter((r) => r.start < hi && r.end > lo);
-            if (touched.length) {
-                range = {
-                    start: Math.min(lo, touched[0].start),
-                    end: Math.max(hi, touched[touched.length - 1].end),
-                };
-            }
-        }
-        if (!range) return false;
-        e.preventDefault();
-        try {
-            el.input.setSelectionRange(range.start, range.end);
-            if (!document.execCommand('delete')) throw new Error('execCommand 不可用');
-        } catch (err) {
-            el.input.setRangeText('', range.start, range.end, 'end');
-            el.input.dispatchEvent(new Event('input', {bubbles: true}));
-        }
-        refreshPasteMirror();
-        return true;
-    }
-
-    // 删除单个胶囊标记（× 按钮 / 键盘共用）：按 id 找到 range，整段从 textarea 抹掉并清 store。
-    function removePasteMarker(id) {
-        if (!el.input || !pasteStore.has(id)) return false;
-        const range = scanPasteMarkers(String(el.input.value || '')).find((r) => r.id === id);
-        if (!range) return false;
-        try {
-            el.input.setRangeText('', range.start, range.end, 'start');
-        } catch (err) {
-            el.input.value = el.input.value.slice(0, range.start) + el.input.value.slice(range.end);
-        }
-        pasteStore.delete(id);
-        // dispatchEvent(input) 已触发面板的 input 监听器（内含 refreshPasteMirror），不再重复重绘。
-        el.input.dispatchEvent(new Event('input', {bubbles: true}));
-        el.input.focus();
-        return true;
-    }
-
-    // 镜像层胶囊点击（事件委托）：× 快捷删除；点胶囊本体打开对应虚拟标签页。
-    function handlePasteMirrorClick(e) {
-        if (pasteMode() !== 'collapse') return;
-        const el0 = e.target;
-        // × 优先：命中关闭按钮就整段删，不打开标签页。
-        if (el0 && el0.closest) {
-            const close = el0.closest('.ai-paste-pill-close');
-            if (close) {
-                e.preventDefault();
-                e.stopPropagation();
-                removePasteMarker(Number(close.getAttribute('data-paste-close')));
-                return;
-            }
-        }
-        if (!openPasteDoc) return;
-        const target = el0 && el0.closest ? el0.closest('.ai-paste-pill') : null;
-        if (!target) return;
-        const id = Number(target.getAttribute('data-paste-id'));
-        if (!pasteStore.has(id)) return;
-        e.preventDefault();
-        openPasteDoc(id, pasteStore.get(id));
-    }
-
     function showAIEditMenu(event, target) {
         // 菜单结构在 shell/edit-menu.js（全局兜底共用）；粘贴走 composer 专属流程
-        //（无文字时按图片粘贴进附件 / 长文本折叠胶囊），覆盖共享版默认粘贴。
+        //（无文字时按图片粘贴进附件），覆盖共享版默认粘贴。
         openEditMenu(showContextMenu, event, target, {paste: () => pasteIntoEditable(target)});
     }
 
@@ -1373,43 +1165,6 @@ export function createAIComposer(ctx) {
         attachCurrentFile,
         pickAttachmentFiles,
         showAIEditMenu,
-        refreshPasteMirror,
-        handleComposerClick,
-        handleComposerHover,
-        handlePasteCapsuleKey,
-        handlePasteMirrorClick,
-        // 供虚拟标签页 onChange 回写：按 id 取/更新条目，并刷新胶囊 tooltip。
-        getPasteEntry: (id) => pasteStore.get(id),
-        // 草稿持久化：胶囊全文必须随草稿走，否则重启后只剩标记文本。
-        exportPasteEntries: () => Array.from(pasteStore.entries()).map(([id, entry]) => ({
-            id,
-            text: String(entry && entry.text != null ? entry.text : ''),
-            summary: entry && entry.summary,
-            time: entry && entry.time,
-        })),
-        importPasteEntries: (entries) => {
-            pasteStore.clear();
-            for (const entry of Array.isArray(entries) ? entries : []) {
-                if (!entry) continue;
-                const id = Number(entry.id);
-                if (!Number.isInteger(id) || id <= 0) continue;
-                const normalized = makePasteEntry(entry.text);
-                normalized.summary = entry.summary || pasteSummary(normalized.text);
-                normalized.time = entry.time || formatPasteTime();
-                pasteStore.set(id, normalized);
-            }
-            pasteSeq = Math.max(pasteSeq, ...Array.from(pasteStore.keys(), Number));
-            refreshPasteMirror();
-        },
-        updatePasteEntry: (id, text) => {
-            const entry = pasteStore.get(id);
-            if (!entry) return;
-            const next = makePasteEntry(text);
-            entry.text = next.text;
-            entry.charCount = next.charCount;
-            entry.lineCount = next.lineCount;
-            refreshPasteMirror();
-        },
         getAttachments: () => attachments,
         setAttachments: (value) => { attachments = value; },
     };

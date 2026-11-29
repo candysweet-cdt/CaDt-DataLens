@@ -1979,8 +1979,8 @@ const defaultSettings = {
     // 会话消息导航滑轨：面板够宽时显示用户消息刻度（默认开启，用户可在设置 → AI → 界面关闭）
     aiSessionRail: true,
     aiSendKey: 'enter',
-    // 长文本粘贴模式：collapse 折叠为可点击胶囊（默认）/ attachment 转附件 / off 原样键入
-    aiLongPaste: 'collapse',
+    // 长文本粘贴模式：off 原样键入（默认）/ attachment 转附件
+    aiLongPaste: 'off',
     aiChatFont: 14,
     aiChatFontEn: 'follow',
     aiChatFontCjk: 'follow',
@@ -2193,8 +2193,8 @@ settings.aiFloatMode = ['dock', 'fullscreen'].includes(settings.aiFloatMode) ? s
 // AI 面板停靠侧（dock 分屏模式下与内容区互换左右）
 settings.aiPanelSide = settings.aiPanelSide === 'left' ? 'left' : 'right';
 settings.aiSendKey = settings.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
-// 长文本粘贴模式（三档，非法值回落 collapse）
-settings.aiLongPaste = ['off', 'attachment', 'collapse'].includes(settings.aiLongPaste) ? settings.aiLongPaste : 'collapse';
+// 长文本粘贴模式（两档，非法值含存量 collapse 回落 off）
+settings.aiLongPaste = ['off', 'attachment'].includes(settings.aiLongPaste) ? settings.aiLongPaste : 'off';
 // 2026-11-25 出厂字号调整（编辑器 13 → 15、聊天 13 → 14）：存量配置里仍停在旧出厂值的各跟一次，
 // 用户显式选过别的值不动；迁移只跑一次（flag 落进 localStorage，之后不再干预）。
 if (settings.fontDefaults15Migrated !== true) {

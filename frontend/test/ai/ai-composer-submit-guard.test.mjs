@@ -91,6 +91,6 @@ test('ai-panel.js：输入框 keydown 只绑定一处，不做重复接线', () 
     const src = read('ai/ai-panel.js');
     const hits = [...src.matchAll(/el\.input\.addEventListener\('keydown'/g)];
     assert.equal(hits.length, 1, '输入框 keydown 只能挂一处——重复绑定本身就是双发来源');
-    assert.match(src, /el\.input\.addEventListener\('keydown', \(e\) => \{\s*if \(handlePasteCapsuleKey\(e\)\) return;\s*handleComposerKey\(e\);/,
-        'keydown 包装层应先给胶囊删除、再交给 composer');
+    assert.match(src, /el\.input\.addEventListener\('keydown', handleComposerKey\)/,
+        'keydown 直接交给 composer（胶囊删除包装层已随胶囊移除）');
 });

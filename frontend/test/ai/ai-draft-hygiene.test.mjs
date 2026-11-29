@@ -67,11 +67,3 @@ test('面板接线：dropComposerDraft 注入 composer 消费方', () => {
     const queueCtx = panel.slice(queueCtxStart, panel.indexOf('});', queueCtxStart));
     assert.equal(queueCtx.includes('dropComposerDraft'), false, '冲刷不碰输入区，无需草稿补偿');
 });
-
-test('长文本胶囊全文随草稿持久化，重启后不再退化成裸标记', () => {
-    assert.match(composer, /exportPasteEntries:\s*\(\)\s*=>/);
-    assert.match(composer, /importPasteEntries:\s*\(entries\)\s*=>/);
-    assert.match(panel, /const paste = typeof composerMod !== 'undefined'[\s\S]{0,160}composerMod\.exportPasteEntries\(\)/);
-    assert.match(panel, /kvSetJson\(draftLSKey\(sessionId\), \{text, paste\}\)/);
-    assert.match(panel, /composerMod\.importPasteEntries\(draft \? draft\.paste : \[\]\)/);
-});

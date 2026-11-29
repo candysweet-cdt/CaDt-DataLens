@@ -8201,68 +8201,8 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 }
 .ai-input::placeholder { color: var(--placeholder); }
 .ai-input:focus { outline: none; }
-/* 长文本粘贴胶囊：textarea 包在相对定位容器里，镜像层绝对定位覆盖，按 range 画彩色胶囊 */
+/* 输入区包在相对定位容器里（镜像层已移除，容器保留供浮层定位参考） */
 .ai-input-wrap { position: relative; width: 100%; }
-.ai-paste-mirror {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    overflow: hidden;
-    /* 非胶囊文字透明：这些字符由 textarea 原生渲染；镜像只画胶囊。
-       textarea 文字保持正常可见——透明文字方案在 IME 组合期整段隐形（参见 .gc-input 注释）。 */
-    color: transparent;
-    pointer-events: none;
-    user-select: none;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-/* 彩色胶囊：占据的字符与标记文本严格一致（不改排版）；不透明底盖住 textarea 原生文字。
-   柔和玻璃质感：低饱和底色 + 细描边，避免大面积实色渐变在深色输入框里过于扎眼。 */
-.ai-paste-pill {
-    position: relative;
-    pointer-events: auto;
-    cursor: pointer;
-    border-radius: 6px;
-    /* 关键：镜像文字必须与 textarea 原生文字逐像素等宽等高，否则底下的原生字和光标会从胶囊边缘透出来。
-       font-weight 继承镜像层（JS 已按 textarea 计算样式同步），不能自行加粗；
-       padding 只给横向（配合负 margin 抵消宽度），纵向不设——否则镜像文字比原生文字低一行、上下透字。 */
-    padding: 0 4px;
-    margin: 0 -4px;
-    font-weight: inherit;
-    background: color-mix(in srgb, var(--accent) 20%, var(--panel));
-    color: var(--accent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent);
-    /* 不设 nowrap：占位文本较长，需随镜像层的 pre-wrap / overflow-wrap:anywhere 一起折行，
-       否则 textarea 折行而胶囊不折 → 错位（群聊 .gc-pill 同款约束）。 */
-    transition: background .12s ease, box-shadow .12s ease;
-}
-.ai-paste-pill:hover {
-    background: color-mix(in srgb, var(--accent) 30%, var(--panel));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 58%, transparent);
-}
-/* 胶囊最右侧的 × 快捷删除：绝对定位不占文本宽度（占宽会让原生字透出来 / 镜像错位），
-   盖住结尾的 】 一小段。默认半透明、hover 胶囊或自身时显现。 */
-.ai-paste-pill-close {
-    position: absolute;
-    right: 1px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 13px;
-    height: 13px;
-    display: grid;
-    place-items: center;
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--accent) 30%, var(--panel));
-    color: var(--accent);
-    font-size: 12px;
-    line-height: 1;
-    /* 默认低透明常显（让用户看得到有个 × 可删），hover 时提亮 */
-    opacity: .5;
-    transition: opacity .12s ease, background .12s ease;
-}
-.ai-paste-pill:hover .ai-paste-pill-close,
-.ai-paste-pill-close:hover { opacity: 1; }
-.ai-paste-pill-close:hover { background: color-mix(in srgb, var(--red) 55%, var(--panel)); color: var(--red); }
 .ai-composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ai-hint {
     min-width: 0;

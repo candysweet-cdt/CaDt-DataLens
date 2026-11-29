@@ -397,7 +397,7 @@ export function createAISettingsDialog(ctx) {
     function refreshChatSettings() {
         if (opt.displayMode) opt.displayMode.value = settings.aiFloatMode === 'fullscreen' ? 'fullscreen' : 'dock';
         if (opt.sendKey) opt.sendKey.value = settings.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
-        if (opt.longPaste) opt.longPaste.value = ['off', 'attachment', 'collapse'].includes(settings.aiLongPaste) ? settings.aiLongPaste : 'collapse';
+        if (opt.longPaste) opt.longPaste.value = ['off', 'attachment'].includes(settings.aiLongPaste) ? settings.aiLongPaste : 'off';
         if (opt.outputLang) opt.outputLang.value = ['zh', 'en', 'auto'].includes(getConfig().outputLanguage) ? getConfig().outputLanguage : 'zh';
         const chatFont = aiClampInt(settings.aiChatFont, 10, 32, 14);
         if (opt.chatFont) opt.chatFont.value = String(chatFont);
@@ -755,7 +755,7 @@ export function createAISettingsDialog(ctx) {
             updateSendState();
         });
         if (opt.longPaste) opt.longPaste.addEventListener('change', () => {
-            settings.aiLongPaste = ['off', 'attachment', 'collapse'].includes(opt.longPaste.value) ? opt.longPaste.value : 'collapse';
+            settings.aiLongPaste = ['off', 'attachment'].includes(opt.longPaste.value) ? opt.longPaste.value : 'off';
             saveSettings();
             setSettingsStatus('长文本粘贴方式已更新（下次粘贴生效）', 'ok');
         });
