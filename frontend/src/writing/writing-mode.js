@@ -412,9 +412,19 @@ function insertSceneSeparator() {
 function updateCursorPosition() {
     if (!deps.els.stPos) return;
     const pos = deps.cursorPositionForDoc();
-    const text = pos ? pos.line + ':' + pos.column : '';
-    if (deps.els.stPos.textContent !== text) deps.els.stPos.textContent = text;
-    deps.els.stPos.dataset.tip = text ? '当前光标位置（点击或 Ctrl+G 跳转）' : '';
+    // JSON / JSONL 文档显示光标处 JSONPath（≤5MB + (docId,行,列) 记忆；
+    // 编排全在 editor/json-path-copy.js，deps 未接线时跳过）。
+    // 路径放 #st-path 独立格子（fileinfo 最前的可变项）：宽度随路径变化只滑动自己，
+    // 不拼进行:列里推挤右侧稳定信息；st-path 不进 main.js 的 els（超线组合根只减不增），同 st-count 先例直接取
+    const path = pos && typeof deps.cursorPathForDoc === 'function' ? String(deps.cursorPathForDoc() || '') : '';
+    const posText = pos ? pos.line + ':' + pos.column : '';
+    if (deps.els.stPos.textContent !== posText) deps.els.stPos.textContent = posText;
+    deps.els.stPos.dataset.tip = posText ? '当前光标位置（点击或 Ctrl+G 跳转）' : '';
+    const stPath = document.getElementById('st-path');
+    if (stPath) {
+        if (stPath.textContent !== path) stPath.textContent = path;
+        stPath.dataset.tip = path ? '光标处 JSON 路径（编辑器右键 / Alt+Shift+P 复制）' : '';
+    }
 }
 
 function scheduleCursorPosition() {
@@ -440,6 +450,9 @@ function gotoDialogError(message) {
 }
 
 function jumpToPosition(line, column) {
+    // 导航历史埋点（docs/unfinished-plans/cursor-nav-history.md）：写作模式跳转也进栈；
+    // deps 未接线（单测环境）时静默跳过
+    const navFrom = typeof deps.navCaptureOrigin === 'function' ? deps.navCaptureOrigin() : null;
     if (deps.currentMode === 'code' && deps.file && deps.file.editor && deps.file.editor.aceEditor) {
         const ace = deps.file.editor.aceEditor;
         const total = ace.session.getLength();
@@ -452,6 +465,9 @@ function jumpToPosition(line, column) {
         ace.focus();
         updateCursorPosition();
         if (deps.structurePanel) deps.structurePanel.setCursor(targetLine);
+        if (navFrom && deps.file.id != null && typeof deps.navRecordJump === 'function') {
+            deps.navRecordJump(navFrom, {docId: deps.file.id, path: deps.file.path || '', line: targetLine, col: targetColumn});
+        }
         return true;
     }
     if (deps.currentMode === 'text' && deps.file && deps.file.pane) {
@@ -470,6 +486,9 @@ function jumpToPosition(line, column) {
         textarea.scrollTop = Math.max(0, (targetLine - 1) * lineHeight - textarea.clientHeight / 2 + lineHeight);
         updateCursorPosition();
         if (deps.structurePanel) deps.structurePanel.setCursor(targetLine);
+        if (navFrom && deps.file.id != null && typeof deps.navRecordJump === 'function') {
+            deps.navRecordJump(navFrom, {docId: deps.file.id, path: deps.file.path || '', line: targetLine, col: targetColumn});
+        }
         return true;
     }
     return false;

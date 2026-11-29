@@ -217,6 +217,15 @@ function showEditorMenu(x, y) {
         }] : []),
         {sep: true},
         {label: '查找…', shortcut: 'Ctrl+F', icon: 'search', disabled: !editable, action: ctxFind},
+        // 光标 → JSONPath（docs/unfinished-plans/json-cursor-path-copy.md）：编排全在 editor/json-path-copy.js，
+        // 只有 JSON / JSONL 文档才出现；路径取不到（越界等）时置灰
+        ...(deps.canCopyJsonPath ? [{
+            label: '复制 JSON 路径',
+            shortcut: 'Alt+Shift+P',
+            icon: 'copy',
+            disabled: !deps.canCopyJsonPath(),
+            action: deps.copyJsonPath,
+        }] : []),
         {label: '格式化', shortcut: 'Ctrl+Alt+L', disabled: !deps.file || readonly || !!deps.file.format.rawOnly, action: deps.formatDocument},
         {label: '重新加载', icon: 'refresh', disabled: !hasPath, action: deps.requestReload},
         ...(code ? [{sep: true}, {label: '运行', shortcut: 'F5', icon: 'play', disabled: !runSupported, action: () => deps.runController.run()}] : []),

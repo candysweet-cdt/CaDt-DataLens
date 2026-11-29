@@ -61,6 +61,11 @@ export const KEY_BINDINGS = [
     {id: 'edit.find', group: '编辑', label: '查找', kind: 'key', keys: {candysweet: ['Ctrl+F'], jetbrains: ['Ctrl+F'], vscode: ['Ctrl+F']}},
     {id: 'edit.globalSearch', group: '编辑', label: '全局搜索', kind: 'key', keys: {candysweet: [DOUBLE_SHIFT], jetbrains: [DOUBLE_SHIFT], vscode: ['Ctrl+P', 'Ctrl+Shift+F']}},
     {id: 'edit.gotoLine', group: '编辑', label: '代码/文本视图转到行:列', kind: 'key', keys: {candysweet: ['Ctrl+G'], jetbrains: ['Ctrl+G'], vscode: ['Ctrl+G']}},
+    {id: 'edit.copyJsonPath', group: '编辑', label: '复制光标处 JSON 路径', kind: 'key', keys: {candysweet: ['Alt+Shift+P'], jetbrains: ['Alt+Shift+P'], vscode: ['Alt+Shift+P']}},
+    // 导航历史（docs/unfinished-plans/cursor-nav-history.md）：JetBrains 风格用 Ctrl+Alt+±（Alt+± 留给返回编辑器内文本导航）。
+    // 组合串用规范名 ArrowLeft/ArrowRight——keymap.comboFromEvent 对方向键产出 e.key 原文，写 'Alt+Left' 永远命中不了分发
+    {id: 'edit.navBack', group: '编辑', label: '导航返回（跳转历史）', kind: 'key', keys: {candysweet: ['Alt+ArrowLeft'], jetbrains: ['Ctrl+Alt+ArrowLeft'], vscode: ['Alt+ArrowLeft']}},
+    {id: 'edit.navForward', group: '编辑', label: '导航前进（跳转历史）', kind: 'key', keys: {candysweet: ['Alt+ArrowRight'], jetbrains: ['Ctrl+Alt+ArrowRight'], vscode: ['Alt+ArrowRight']}},
     {id: 'edit.toggleBookmark', group: '编辑', label: '切换当前行书签', kind: 'key', keys: {candysweet: ['F11'], jetbrains: ['F11'], vscode: ['F11']}},
     {id: 'edit.nextBookmark', group: '编辑', label: '跳到下一个书签', kind: 'key', keys: {candysweet: ['F2'], jetbrains: ['F2'], vscode: ['F2']}},
     {id: 'edit.prevBookmark', group: '编辑', label: '跳到上一个书签', kind: 'key', keys: {candysweet: ['Shift+F2'], jetbrains: ['Shift+F2'], vscode: ['Shift+F2']}},

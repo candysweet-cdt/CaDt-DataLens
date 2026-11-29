@@ -416,40 +416,10 @@ function moveGlobalSearchSelection(delta) {
 }
 
 async function selectMatchInDoc(doc, line, column = 1, length = 1) {
-    if (!doc || doc.binary || !doc.editor) return;
-    if (doc !== deps.file) await deps.activateDoc(doc);
-    const mode = doc.format && doc.format.table ? 'text' : 'code';
-    if (deps.currentMode !== mode) deps.switchMode(mode);
-    if (mode === 'code') {
-        const ready = await deps.waitUntil(() => doc.editor && doc.editor.aceEditor);
-        if (!ready) return;
-        const ace = doc.editor.aceEditor;
-        const lineNo = Math.max(1, Math.min(Number(line) || 1, ace.session.getLength()));
-        const col = Math.max(0, (Number(column) || 1) - 1);
-        const len = Math.max(1, Number(length) || 1);
-        ace.gotoLine(lineNo, col, false);
-        ace.selection.setSelectionRange({
-            start: {row: lineNo - 1, column: col},
-            end: {row: lineNo - 1, column: col + len},
-        }, false);
-        ace.scrollToLine(lineNo, true, true, () => {});
-        ace.focus();
-        return;
-    }
-    const ready = await deps.waitUntil(() => doc.pane && doc.pane.querySelector('textarea.jsoneditor-text'));
-    if (!ready) return;
-    const textarea = doc.pane.querySelector('textarea.jsoneditor-text');
-    const lines = textarea.value.split('\n');
-    const index = Math.max(0, Math.min((Number(line) || 1) - 1, lines.length - 1));
-    let start = 0;
-    for (let i = 0; i < index; i++) start += lines[i].length + 1;
-    const lineStart = start;
-    start += Math.max(0, (Number(column) || 1) - 1);
-    const end = Math.min(start + Math.max(1, Number(length) || 1), lineStart + lines[index].length);
-    textarea.focus();
-    textarea.setSelectionRange(start, Math.max(start, end));
-    const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 18;
-    textarea.scrollTop = Math.max(0, index * lineHeight - textarea.clientHeight / 2);
+    // 近重复实现收敛（docs/unfinished-plans/cursor-nav-history.md §3.2）：原实现与
+    // selectLineInDoc 只差「定位后高亮 length」一点，现在转调 + opts.selectLength——
+    // 语义不变（列 1 基、end 钳行尾），导航历史埋点也随漏斗自动生效。
+    await deps.selectLineInDoc(doc, line, column, {selectLength: length});
 }
 
 async function openGlobalSearchHit(hit) {

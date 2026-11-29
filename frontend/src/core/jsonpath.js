@@ -2,11 +2,17 @@
 
 /**
  * 把对象键转成 JSONPath 括号路径段（如 key → ['key']）。
+ * 转义 \\ ' 与换行/回车——路径要进剪贴板和单行输入框，裸换行会贴成两行；
+ * parseJsonPath 的 unquote 能把 \n \r 还原回真名，查询链不受影响。
  * @param {string} key 对象键名
  * @returns {string} JSONPath 路径片段
  */
 export function jsonPathKey(key) {
-    return "['" + String(key).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "']";
+    return "['" + String(key)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n') + "']";
 }
 
 function isObject(value) {
@@ -683,4 +689,224 @@ export function buildJsonLineMap(text) {
         return new Map();
     }
     return map;
+}
+
+// ---- 光标位置 → JSONPath（jsonPathAt：「源码 → 路径」反向通道） ----
+
+/**
+ * 迭代式容错扫描：从源码起点走到 target（绝对 index），维护容器栈，返回光标处的 JSONPath。
+ * 不要求全文合法——结构编到一半（未闭合括号 / 悬挂逗号 / 未闭合字符串）返回「到光标为止」的
+ * 路径并标 truncated；只有空文本 / 越界才让上层返回 null。
+ * 口径：键一律 jsonPathKey 括号记法（与 buildJsonLineMap / queryJsonPath 同源，复制即可粘贴查询）；
+ * 光标压在键 token（含两引号）上时路径含该键；压在数组元素首字符上时路径含该下标；
+ * 压在元素间空白上停在容器层。
+ * @param {string} text 单份 JSON 源码
+ * @param {number} target 目标绝对字符 index
+ * @returns {{path: string, truncated: boolean}}
+ */
+function scanJsonPath(text, target) {
+    /** @type {Array<{kind: string, key: string|null, index: number, started: boolean}>} */
+    const frames = [];
+    let pos = 0;
+    let crossed = false;
+    let best = '$';
+    let truncated = false;
+    let state = 'value'; // value=期待值起点 / objectKey=期待键或} / objectColon=期待冒号 / after=期待逗号或收括号
+
+    const pathString = () => {
+        let out = '$';
+        for (const f of frames) {
+            if (f.kind === 'object') {
+                if (f.key != null) out += jsonPathKey(f.key);
+            } else if (f.started) {
+                out += '[' + f.index + ']';
+            }
+        }
+        return out;
+    };
+    const snap = () => {
+        if (crossed) return;
+        best = pathString();
+        crossed = true;
+    };
+    // pos 压在引号上：消费整个字符串（转义逐段吞），返回是否闭合；pos 停在收引号之后 / 末尾
+    const consumeString = () => {
+        const quote = text[pos];
+        let i = pos + 1;
+        let closed = false;
+        while (i < text.length) {
+            const ch = text[i];
+            if (ch === '\\') {
+                i += 2;
+                continue;
+            }
+            if (ch === quote) {
+                closed = true;
+                i++;
+                break;
+            }
+            i++;
+        }
+        pos = Math.min(i, text.length);
+        return closed;
+    };
+
+    while (pos < text.length) {
+        const ch = text[pos];
+        const isWs = ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+        // 数组元素起点的登记要赶在快照之前：光标压在元素首字符上时路径应含该下标。
+        // 收括号/收括号位不算元素起点（审查 P2：'[]' 上光标会登记出不存在的 $[0]）
+        if (state === 'value' && !isWs && ch !== ']' && ch !== '}') {
+            const top = frames[frames.length - 1];
+            if (top && top.kind === 'array' && !top.started) top.started = true;
+        }
+        if (!crossed && pos >= target) snap();
+        if (isWs) {
+            pos++;
+            continue;
+        }
+        if (state === 'value') {
+            if (ch === '{') {
+                frames.push({kind: 'object', key: null, index: 0, started: false});
+                pos++;
+                state = 'objectKey';
+                continue;
+            }
+            if (ch === '[') {
+                frames.push({kind: 'array', key: null, index: 0, started: false});
+                pos++;
+                state = 'value';
+                continue;
+            }
+            if (ch === '"') {
+                if (!consumeString()) truncated = true; // 编到一半的字符串值：路径仍给出，标不完整
+                state = 'after';
+                continue;
+            }
+            const start = pos;
+            while (pos < text.length && !',]} \t\n\r'.includes(text[pos])) pos++;
+            if (pos === start) {
+                truncated = true; // 值位置没有值（悬挂逗号等）
+                break;
+            }
+            state = 'after';
+            continue;
+        }
+        if (state === 'objectKey') {
+            const top = frames[frames.length - 1];
+            if (ch === '}') {
+                frames.pop();
+                pos++;
+                state = 'after';
+                continue;
+            }
+            if (ch !== '"') {
+                truncated = true;
+                break;
+            }
+            const keyStart = pos;
+            const closed = consumeString();
+            const keyEnd = pos;
+            if (!closed) {
+                truncated = true; // 未闭合的键：路径锁在上一级
+                break;
+            }
+            top.key = unquote(text.slice(keyStart, keyEnd));
+            // 光标压在键 token 上（含两个引号）：键名已落地，路径补上它——
+            // 不看 crossed：压在开引号上时通用快照已先行触发，这里要用更深的键路径覆盖它
+            if (target >= keyStart && target <= keyEnd) {
+                best = pathString();
+                crossed = true;
+            }
+            state = 'objectColon';
+            continue;
+        }
+        if (state === 'objectColon') {
+            if (ch === ':') {
+                pos++;
+                state = 'value';
+                continue;
+            }
+            truncated = true;
+            break;
+        }
+        // state === 'after'
+        const top = frames[frames.length - 1];
+        if (!top) break; // 根值已完结，后面的内容与本光标无关
+        if (top.kind === 'object') {
+            if (ch === ',') {
+                pos++;
+                top.key = null;
+                state = 'objectKey';
+                continue;
+            }
+            if (ch === '}') {
+                frames.pop();
+                pos++;
+                state = 'after';
+                continue;
+            }
+            truncated = true;
+            break;
+        }
+        if (ch === ',') {
+            pos++;
+            top.index++;
+            top.started = true;
+            state = 'value';
+            continue;
+        }
+        if (ch === ']') {
+            frames.pop();
+            pos++;
+            state = 'after';
+            continue;
+        }
+        truncated = true;
+        break;
+    }
+    if (!crossed) {
+        // 光标在文件末尾（target ≥ length）：停在已扫出的状态上
+        best = pathString();
+    }
+    if (frames.length > 0) truncated = true; // 扫描停在未闭合结构里（含「光标早于结构错误点」）
+    return {path: best, truncated};
+}
+
+/**
+ * 光标位置 → JSONPath（1 基行列）。轻量扫描器，不要求全文是合法 JSON（见 scanJsonPath）。
+ * @param {string} text JSON / JSONL 源码
+ * @param {number} line 1 基行号
+ * @param {number} column 1 基列号
+ * @param {{jsonl?: boolean}} [opts] jsonl=true：按第 line 行独立解析（路径不带行号前缀，与
+ *        queryJsonPath 对 JSONL 的逐行口径一致）
+ * @returns {{path: string, truncated: boolean}|null} 空文本 / 行列越界返回 null（调用方菜单项置灰）
+ */
+export function jsonPathAt(text, line, column, opts = {}) {
+    const source = String(text == null ? '' : text);
+    const ln = Math.max(1, Math.round(Number(line) || 1));
+    const col = Math.max(1, Math.round(Number(column) || 1));
+    if (opts.jsonl) {
+        const lines = source.split('\n');
+        if (lines[ln - 1] == null) return null;
+        const lineText = lines[ln - 1].replace(/\r$/, '');
+        if (!lineText.trim()) return null;
+        const target = Math.min(col - 1, lineText.length);
+        return scanJsonPath(lineText, target);
+    }
+    if (!source.trim()) return null;
+    let lineStart = 0;
+    let row = 1;
+    while (row < ln) {
+        const nl = source.indexOf('\n', lineStart);
+        if (nl < 0) return null; // 行号超出文件行数
+        lineStart = nl + 1;
+        row++;
+    }
+    let lineEnd = source.indexOf('\n', lineStart);
+    if (lineEnd < 0) lineEnd = source.length;
+    if (lineEnd > lineStart && source[lineEnd - 1] === '\r') lineEnd--;
+    if (col - 1 > lineEnd - lineStart) return null; // 列越界（行尾后一格允许：光标吸在行尾）
+    const target = lineStart + (col - 1);
+    return scanJsonPath(source, target);
 }

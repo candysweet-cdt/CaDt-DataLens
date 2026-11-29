@@ -295,6 +295,8 @@ function hookCursorTracking(ace) {
     const update = () => {
         if (deps.file && deps.currentMode === 'code' && deps.file.editor && deps.file.editor.aceEditor === ace) {
             deps.updateCursorPosition();
+            // 导航历史 dwell 锚点（editor/nav-history.js）：光标移动喂 2s 停留计时（deps 未接线时跳过）
+            if (typeof deps.noteNavCursorActivity === 'function') deps.noteNavCursorActivity();
             if (deps.structurePanel) deps.structurePanel.setCursor(ace.getCursorPosition().row + 1);
         }
     };
