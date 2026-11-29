@@ -12,7 +12,7 @@ import {registerEditorDecoration as regEditorDecoration, registerInlineSuggestPr
 import {registerTaskProvider as regTaskProvider, registerProgressReporter as regProgressReporter,
     registerBackgroundJob as regBackgroundJob, registerWorkspaceInitializer as regWorkspaceInitializer,
     clearTaskProviders, clearProgressReporters, clearBackgroundJobs, clearWorkspaceInitializers,
-    removeTaskExtensionsByOwner} from './plugin-task-providers.js';
+    removeTaskExtensionsByOwner} from './plugin-task-providers.ts';
 import {emitWorkspaceEvent as emitEvent} from './plugin-workspace-events.ts';
 
 /**

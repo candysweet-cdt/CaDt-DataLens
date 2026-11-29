@@ -19,7 +19,7 @@ import {
     registerTaskProvider, registerProgressReporter, registerBackgroundJob, registerWorkspaceInitializer,
     clearTaskProviders, clearProgressReporters, clearBackgroundJobs, clearWorkspaceInitializers,
     getTaskProviders, getBackgroundJobs,
-} from '../../src/shell/plugin-task-providers.js';
+} from '../../src/shell/plugin-task-providers.ts';
 import {parseCommandWriteback, writebackNeedsEditor} from '../../src/shell/plugin-command-writeback.js';
 
 test('ContextProvider：注册/求值/转义/上限/撤销', () => {
