@@ -15,7 +15,7 @@
 
 ### 1. Agent 宿主
 
-内置丰富的工具调用与创新型 agent 基础设施：多终端设计（多会话独立终端，避免编码打架）、内置搜索工具、认知索引与文件大纲自动建立；内置 MCP 客户端与桌面控制能力；对齐主流 harness 的绝大部分能力——生命周期钩子、子代理沙盒、worktree 隔离、多智能体群聊圆桌、定时任务与计时器、会话分叉 / 回退、模型配额外显；打通内置浏览器标签页，对齐 harness 的浏览器操作体验；创新提供按依赖图调度的多会话编排生产线，以及基于 linear / ONNX 的端侧自动分类器。
+内置丰富的工具调用与创新型 agent 基础设施：多终端设计（多会话独立终端，避免编码打架）、内置搜索工具、认知索引与文件大纲自动建立；内置 MCP 客户端与桌面控制能力；插件可注册 AI 工具（单插件最多 50 个、全局最多 200 个，逐层授权后下发）；对齐主流 harness 的绝大部分能力——生命周期钩子、子代理沙盒、worktree 隔离、多智能体群聊圆桌、定时任务与计时器、会话分叉 / 回退、模型配额外显；打通内置浏览器标签页，对齐 harness 的浏览器操作体验；创新提供按依赖图调度的多会话编排生产线，以及基于 linear / ONNX 的端侧自动分类器。
 
 完整细节见 [Agent 宿主能力](docs/features/agent-host.md)；生命周期钩子另见 [设计文档](docs/finished-plans/workspace-lifecycle-hooks.md)，编排见 [编排方案](docs/finished-plans/orchestration.md)，MCP 见 [MCP 客户端](docs/finished-plans/mcp-client.md) 与 [桌面 MCP](docs/finished-plans/desktop-mcp.md)。
 

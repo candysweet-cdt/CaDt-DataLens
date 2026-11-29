@@ -4,6 +4,20 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 新功能（插件平台：sidecar 三原语 / 子代理插件工具 / 长任务 / 多窗口服务声明）
+
+- **`registerService` 三原语**：`requires`（逐条探测运行时依赖并校验版本下限，`<插件目录>/runtime/<exe>` 优先、其次 PATH，失败分类 `missingRuntime` / `versionMismatch`）、`ports`（宿主分配本机空闲端口并以环境变量注入，`healthURL` 的 `{PORT}` 用同一端口替换，失败 `portUnavailable`）、`Status.reason`（新增失败分类枚举，`lastError` 保留原文）——sidecar 型插件不再需要写死端口或要求用户手动装对版本。
+- **自带运行时**：`exe` 是裸名字时优先用 `<插件目录>/runtime/<exe>`，插件可随包带便携 node；宿主只做发现与诊断，不下载不安装。
+- **子代理可用插件工具**：插件 preset 声明 `pluginTools: true` 后，子代理可按用户既有的工具级授权调用插件工具（默认关；独立维度，不写进 preset 的 `tools`——动态注册的工具名会触发「未知工具」派单校验）；档位由能力快照的只读性决定，只读快照只放 `readOnly` 工具。
+- **插件工具长任务**：`registerTool` 支持 `longRunning: true`——不套超时（普通工具上限 5 分钟，超时只丢结果却拦不住已发生的副作用），工具通过 `ctx.taskDone(text)` 把结果投回会话（与计时器到点同一份信箱投递）。
+- **多窗口服务声明不再互相顶掉**：`AppServiceSync` 按调用方窗口分槽存放声明、生效集合取并集，第二个窗口的插件加载/禁用不会停掉第一个窗口在用的服务；spec 冲突按 owner 字典序保留并写 warn 日志。窗口关闭时撤掉自己的声明。
+- **插件服务写盘归因**：工作区文件被外部修改时，若命中某个运行中的插件服务（`spec.cwd` 前缀），提示会补一句「插件「X」的后台服务修改了工作区文件」——只改提示文案，不改变自动重载与保存冲突判定。
+- 方案与验收口径见 `docs/unfinished-plans/plugin-host-sidecar-primitives.md`。
+
+### 变更（放宽插件 AI 工具注册上限）
+
+- 插件 AI 工具注册上限由单插件 20 个、全局 50 个调整为**单插件 50 个、全局 200 个**；超限仍在注册时报错并进入插件加载错误，不静默丢弃。
+
 ### 新功能（AI 删除工具 delete_path：回收站专用，引导替代 shell 删除）
 
 - 新增 `delete_path` 工具：删除文件或目录，**默认一律移入系统回收站**（Windows SHFileOperation + FOF_ALLOWUNDO，可在回收站还原；新增专用绑定 `DeleteEntryRecycle`，非 Windows 无回收站直接报错，绝不退化成不可恢复硬删）。删除前对文件做 wipeguard L1 内容快照，删错有回收站 + 快照双层兜底。支持一次传入最多 20 条显式路径（`paths` 数组）——**整单一张审批卡逐条列全清单、一次批准**；校验阶段任一条失败整单拒绝并列出问题条目；执行阶段单条失败不中断其余、结果汇总。禁止通配符——删一类文件先 glob 查具体路径再显式传入。
@@ -21,6 +35,14 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - 修复：写工具的 wipeguard 写前快照自接入以来从未真正触发（三个调用点漏传 `existed`，入口守卫直接短路返回），本次一并修复。
 - 方案与手工回归清单见 `docs/finished-plans/write-outside-workspace.md`。
 
+### 修复（定时任务弹层「新建任务 / 全部管理」点不了）
+
+- 头部「定时」胶囊点开弹层后，底部「新建任务…」「全部管理…」以及任务行点击全部无反应。根因是 `renderSchedulePop` 内调了 `refreshSchedulesUI`，其成功回调经 `onSchedulesChanged → renderChipsPop → renderSchedulePop` 又回到自身，形成无限递归：每次渲染先 `host.textContent = ''` 清空，再发两次后端拉取，弹层按钮在鼠标按下与抬起之间被反复销毁重建，click 永远落不到同一个元素上（计时器弹层是纯本地渲染，故无此问题）。改为 `renderSchedulePop` 只读缓存纯渲染、内部不再发请求，「打开即拉最新」的一次刷新挪到胶囊 click 处（在 `togglePop` 之前），数据回来由 `onSchedulesChanged` 原位重绘。接线守卫补断言钉死「弹层渲染函数内禁止调 refresh」。
+
+### 修复（编辑器滚到底部上下抖动）
+
+- 代码视图出现横向滚动条后，滚到底部时视图会反复上下跳 8px、鼠标继续向下滚也一直「有得滚」。原因是滚轮平滑滚动的可滚动上限自己算：用 `scroller.clientHeight`（DOM 高度，仍含横滚条那一条）+ 行高 × 行数，而 Ace 内部钳制用 `$size.scrollerHeight`（横滚条出现时已扣掉条高）。两者差一条滚动条高度，目标越过 Ace 上限就被钳回，下一格滚轮再推上去，于是每轮抖一次。改为按 Ace 的记账口径计算（新增导出纯函数 `scrollLimit`，`$size.scrollerHeight` 拿不到时退回 DOM 高度并计入 `scrollMargin.bottom`），滚到底一次到位、继续滚不再回跳。
+
 ### 修复（图标守卫与存储键白名单的既存红项）
 
 - 文件树「插件：<动作>」右键菜单项的图标键 `plugin` 从未在 `core/icons.js` 登记，`iconSvg` 一直静默渲染为空；改用已注册的 `puzzle`（拼图＝插件惯例图形）。
@@ -29,6 +51,12 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 ### 修复（调试台误报 ResizeObserver 良性通知）
 
 - 全局 error 兜底不再把 Chromium 的「ResizeObserver loop completed with undelivered notifications」记成 E 级未捕获异常：该通知无 error 对象、无栈，是 ResizeObserver 回调改布局触发新一轮观察时本帧已派发完毕的良性提示（下一帧自动重排，无功能影响）。只认「无 error 对象 + 消息命中（新旧两种 Chromium 措辞）」的形态静默丢弃，带真实 error 对象的异常照常上报。
+
+### 修复（AI 面板当前会话被静默跳到别的会话）
+
+- 多窗口共享 `ai-config.json` 的当前会话指向会被「别的窗口最后一次写入」静默翻走：面板当前会话 id 是每次现读共享配置的（本工作区条目缺失时回退全局值），config 热重读（打开面板 / 窗口聚焦 / 2s 节流）整体替换配置后解析结果立即翻到磁盘值——往往是正在运行的会话（它每追加一条消息就推进 `updatedAt`），且绕过全部切换守卫、不留任何记录。修复后：热重读只换模型 / 设置不换视图，面板正在显示的会话仍存在时一律写回本工作区条目；运行期本工作区没有条目时粘滞在最近一次有效指向，不再吃全局值（窗口没绑工作区时，指向会跟着活动文件目录变——看着一个 md 文件就被切走正是这条路）；全局回退只留给启动恢复窗口。
+- 跳转后的两个伴生现象一并修复：程序化重绘（后台会话的工具卡兜底 / 回合收尾等）此前传 keepScroll 却不判会话是否真的换了，旧会话的滚动位置被原样写到新会话 DOM 上——表现为「滚动条没变、看不到该会话的用户消息」；现在会话真换了就与手动切换同口径贴底并复位贴底跟随。会话滑轨的 `activeIndex` 也按会话复位，切换瞬间不再残留旧会话的高亮刻度。
+- 操作记录补齐归因：`switchSession` 记录来源标记（`via`：list-click / bridge / hydrate-retry / archive-fallback / notify-activate 等，此前程序化切换与手点在日志里完全同形）；其余静默改指路径（工作区对齐 / 磁盘重读兜底 / 空会话去重 / 删除兜底 / 模式恢复）此前完全不进操作记录，现在记 `op: 'adopt'`（actor=系统）。再出现「被跳会话」可直接从操作记录定位来源。
 
 ### 变更（模型提示词英文化：工具定义 / 工作区守则 / 工具目录）
 
@@ -239,6 +267,8 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **编排派发与投影健壮性**：六类编排事件在多工作区 harness 下统一按 `payload.root` 路由，聚焦别的仓库时仲裁唤醒/交接/停止不再被丢弃；派发链路 `ClaimBatch` 之后任何一步失败都会回滚 claim，连续 3 次起轮失败转为 `blocked`（`dispatch_unavailable`）交仲裁，不再每 90 秒无限重试；看板重叠刷新只让最后一次回包落盘，旧 attempt 快照也不会再归档当前执行会话或把状态倒回。
 - **编排看板窄宽度布局**：左栏在窄容器里改成一条横向可滚动的选择器（单条只占一个小卡片高度，多条横排），不再把整列目录竖着堆在详情上方；完成/失败批次不再残留「剩余：0s」。
 - **执行图与高级设置排版**：执行图按布局原始宽度渲染（`max-width:100%` 只在窄容器缩放），高度按实际行数收紧，单行计划不再被等比拉成一大块空画布；审批卡「高级设置」去掉 sticky 铺满整行的面板色底，只保留普通分隔行，不再出现突兀矩形。
+- **执行图汇合节点与窄看板选择器**：终审执行图补画「全部批次完成」屏障节点，不再只剩空泳道与悬空连线；窄看板横向选择器固定内容高度，详情再长也不会把选择器压成一条 24px 的空边框。
+- **新会话默认权限档修正**：设置页与文档一直是「每次询问」为默认，代码却把缺省值写成只读。现在缺省 / 非法值回退 `edit`，旧配置里没有显式标记的只读值自动迁移到 `edit`；用户明确选过只读（设置页或新版导入带 `defaultScopeExplicit`）仍保留只读。
 - **验证**：新增 `internal/orchestration` 表驱动测试（热路径、返工、静默屏障、超时、未知态、写闸、归属、超时回答、审计不改状态、终审门、多工作区提交）与前端纯函数/接线守卫；`npm test`、`go test ./...`、`go build ./...`、前端构建与 linux/darwin 交叉编译通过。
 
 ### 修复（多工作区后台通知不再卡在信箱）
@@ -984,7 +1014,7 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **工程（npm test 拆分）**：测试清单过 240 个文件后，单条 `node --test` 命令行超出 Windows cmd 8191 字符上限（「命令行太长」整批不跑）——`npm test` 拆为 `test:ai` / `test:ui-core` / `test:ui-shell` 三个子脚本串行（失败即停），`test-manifest` 守卫改为扫全部 npm script 字段的并集（双向核对 + 禁重复登记语义不变）。
 - **护栏**：0 新依赖、0 vendor 新增文件、无 Go 改动（无新绑定 → 无 mock-backend 义务）；新增 `core/completion.js` / `editor/editor-completion.js` / `db/db-completion.js` 三模块。测试 `test/core/completion.test.mjs`（13 例）+ `test/editor/editor-completion.test.mjs`（8 例）+ `test/db/db-completion.test.mjs`（15 例，假 backend 覆盖单飞 / 缓存失效 / 失败降级 / 跨库 / quick doc）已登记清单；候选弹层样式走主题变量，编辑器内部浮层不进 overlay-stack（弹层规范豁免）。
 
-- **实机反馈改进（2026-11-22）**：① JSON 解析错误托盘（编辑器底部，jsoneditor 原生 `.jsoneditor-text-errors`）现代化——杀掉原生黄顶线与酱色红底（真凶是 `tr.parse-error` 的 `rgba(238,46,46,.44)`，特异性 (0,3,1) 需单独覆盖 + !important），改为面板底色 + 主题分隔线 + 行 hover + 跳行 accent + 报错文本编辑器字体（红 X sprite 保留、「Ln N」列弱化）；② 补全弹层对齐 JetBrains 观感——行首类型图标（meta → `iconSvg`：关键词 `</>`、键 花括号、段 缩进行、标签/属性/表/视图/SQL 列分色，新登记注册图标 `braces`；装饰挂 MutationObserver——popup 晚于首回调创建需惰性重试，且 popup renderer 不发 afterRender，与 python 补色同款观察器机制）、行距/圆角/选中行底色/meta 弱化；弹层配色跟**界面主题**走（面板底色，与 tooltip/菜单等浮层同惯例——深色界面下弹层恒为深色；2026-11-28 实机反馈否决了此前的「跟编辑器代码主题」方案：深界面配浅色代码主题（github-light 的 `--editor-bg:#fff`）时弹层白底刺眼，代码主题只应影响编辑器区与语法 token）；③ 「输入时自动弹出」**默认关**：live 路径在 vendored bundle 上实测不可靠（最小 completer + live 也复现渲染冻结、真实键入后 completer 未创建——非本项目代码问题，详见方案 §15.2），设置变更热生效到已开编辑器的接线保留（开关切换即时生效，生效后仍可尝试）；④ 编辑器折叠箭头对齐 JetBrains：展开态（向下）hover 行号区才显示、折叠态（向右）常显。
+- **实机反馈改进（2026-11-22）**：① JSON 解析错误托盘（编辑器底部，jsoneditor 原生 `.jsoneditor-text-errors`）现代化——杀掉原生黄顶线与酱色红底（真凶是 `tr.parse-error` 的 `rgba(238,46,46,.44)`，特异性 (0,3,1) 需单独覆盖 + !important），改为面板底色 + 主题分隔线 + 行 hover + 跳行 accent + 报错文本编辑器字体（红 X sprite 保留、「Ln N」列弱化）；② 补全弹层对齐 JetBrains 观感——行首类型图标（meta → `iconSvg`：关键词 `</>`、键 花括号、段 缩进行、标签/属性/表/视图/SQL 列分色，新登记注册图标 `braces`；装饰挂 MutationObserver——popup 晚于首回调创建需惰性重试，且 popup renderer 不发 afterRender，与 python 补色同款观察器机制）、行距/圆角/选中行底色/meta 弱化；弹层配色跟**界面主题**走（面板底色，与 tooltip/菜单等浮层同惯例——深色界面下弹层恒为深色；2026-11-28 实机反馈否决了此前的「跟编辑器代码主题」方案：深界面配浅色代码主题（github-light 的 `--editor-bg:#fff`）时弹层白底刺眼，代码主题只应影响编辑器区与语法 token）。**2026-11-29 补真凶（截图定位，此前两轮都没打中）**：白底主体来自 jsoneditor 主题对弹层**内层**的直接涂色——弹层是完整迷你 Ace 实例且继承编辑器主题类，`.ace-jsoneditor .ace_scroller{background-color:#FFFFFF}` + `.ace-text-layer{color:gray}`（0,2,0 直接规则胜过容器颜色继承），容器级的深色覆盖被内层白 scroller 盖住；补内层全链路覆盖（scroller/content/layer 透明、text-layer 用界面文字色、滚动条主题化），实测同一主题类下各层 computed bg 全部透明/面板深色）；③ 「输入时自动弹出」**默认关**：live 路径在 vendored bundle 上实测不可靠（最小 completer + live 也复现渲染冻结、真实键入后 completer 未创建——非本项目代码问题，详见方案 §15.2），设置变更热生效到已开编辑器的接线保留（开关切换即时生效，生效后仍可尝试）；④ 编辑器折叠箭头对齐 JetBrains：展开态（向下）hover 行号区才显示、折叠态（向右）常显。
 - **护栏补充**：测试 36 → 41 例（normalize 默认值、热生效、弹层行图标装饰各一）；`braces` 图标先进注册表再用（icon-guard 合规路径）；JSON 错误托盘覆盖仅加 `.jsoneditor .jsoneditor-text-errors` 作用域，结构与跳行交互不动；折叠箭头为纯 CSS 作用域调整。
 
 ### 改进（数据库：从零建库建表，仅 SQLite）

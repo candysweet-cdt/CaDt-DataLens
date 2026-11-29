@@ -440,8 +440,9 @@ cadt.registerTool({
     },
     readOnly: true,                      // 声明「只读」——只是候选资格，见下
     timeoutMs: 60000,                    // 可选，默认 60s，上限 300s
+    longRunning: false,                  // 可选：true = 不套超时，走任务句柄（见下「长任务」）
     async execute(args, ctx) {
-        // ctx: {sessionId, scope（权限档）, signal（AbortSignal）}
+        // ctx: {sessionId, scope（权限档）, signal（AbortSignal）, taskDone?（仅长任务工具）}
         return JSON.stringify(await fetchJira(args.jql));
     },
 });
@@ -460,10 +461,11 @@ cadt.registerTool({
 - **下发条件**：三层授权全开 + 非计划模式 +（普通工具须 `edit` / `auto` / `full` 档；`readOnly` 工具在用户勾了「只读档可用」后，`read` 档也给）。
 - **执行一律走审批链**：与 MCP 工具同一套判定与同一张审批卡，按权限档、项目规则、端侧分类器决定放行或转人工。`readOnly` 只影响下发，不影响审批。
 - **工具名带来源**：对外公开名是 `plugin__<插件id>__<工具名>`，工具卡显示「插件 · 工具名」并标出插件来源。
-- **子代理默认看不到**插件工具（副作用在子代理里发生更难归因）；需要时在主会话调用。
-- **上限**：单插件 ≤ 20 个、全局 ≤ 50 个；`description` ≤ 2000 字符；`parameters` ≤ 16 KiB。超限**注册时报错**（进插件加载错误，不会静默丢弃）。
+- **子代理**默认看不到插件工具（副作用在子代理里发生更难归因）。要开，在插件 preset 里声明 `pluginTools: true` —— 这是独立维度，不写进 `tools` 数组（插件工具名是运行期动态注册的，写进 `tools` 会触发「未知工具」派单校验失败）；具体哪些仍受用户的工具级授权约束，只读快照只放 `readOnly` 工具。
+- **上限**：单插件 ≤ 50 个、全局 ≤ 200 个；`description` ≤ 2000 字符；`parameters` ≤ 16 KiB。超限**注册时报错**（进插件加载错误，不会静默丢弃）。
 - **计划模式**：一律拒绝，与内置写工具、MCP 同口径。
 - **返回值**：`string` 直接作为工具结果；`{text, images}` 取 `text`（当前版本不把 images 注入对话，会在正文里注明）。
+- **长任务**：`longRunning: true` 的工具**不套超时**（普通工具上限 5 分钟）。超时只丢弃结果、不中断插件侧逻辑，所以跑满上限时副作用已经发生而结果被扔掉。这类工具应立刻返回任务句柄文本，完成后调 `ctx.taskDone(text)` 把结果投回会话（与计时器到点同一份信箱投递：忙则排队、闲则唤醒一轮）。
 
 > **必须知道的限制**：审批只约束「**AI 调用插件工具**」这一条路径，**约束不了插件代码自己干活**。插件以 `new Function` 在主文档执行，加载那一刻就拥有与本应用相同的权限（可 `cadt.runCommand` 起进程、可读写本机文件）。所以插件工具授权的作用是**收窄 AI 的能力面**，不是把插件关进沙箱——真正的防线仍然是「只安装可信来源的插件」。详见 `docs/finished-plans/plugin-tool-security.md`。
 
@@ -562,10 +564,12 @@ const serverDir = dir.replace(/[\\/]+$/, '') + '/server';
 ```js
 cadt.registerService({
     id: 'server',                          // 插件内唯一，^[a-z0-9][a-z0-9-]{0,63}$
-    exe: 'python',                         // 可执行文件（在 PATH 里或完整路径）
-    args: ['main.py', 'serve'],            // 参数（≤128 个）
+    exe: 'node',                           // 可执行文件：裸名字先找插件自带 runtime/，其次 PATH
+    args: ['main.mjs', 'serve'],           // 参数（≤128 个）
     cwd: cadt.getPluginDir() + '/server',  // 工作目录；留空 = 插件目录
-    healthURL: 'http://127.0.0.1:3000/v1/models', // 可选：探活地址（http/https）
+    requires: [{name: 'node', minVersion: '24.9'}],        // 可选：运行时依赖 + 版本下限（≤8 条）
+    ports: [{env: 'PORT', health: true}],                  // 可选：请宿主分配端口并注入环境变量（≤8 条）
+    healthURL: 'http://127.0.0.1:{PORT}/v1/models', // 可选：探活地址；{PORT} 用 health 端口的分配值替换
     autoStart: true,                       // 软件启动时自动拉起
     pollIntervalMs: 5000,                  // 可选：探活间隔（≥500ms，默认 3000）
     logCapBytes: 262144,                   // 可选：日志环形缓冲上限（默认 256 KiB）
@@ -574,11 +578,16 @@ cadt.registerService({
 
 规则与边界：
 
-- 服务在插件加载完成后统一同步给应用：新增 / 变更的 `autoStart` 服务拉起，被禁用 / 卸载插件的服务自动停止。
+- 服务在插件加载完成后统一同步给应用：新增 / 变更的 `autoStart` 服务拉起，被禁用 / 卸载插件的服务自动停止。声明按**窗口**分槽合并，多个窗口同时开不会互相顶掉对方在用的服务。
+- **自带运行时优先**：`exe` 是裸名字（不含路径分隔符）时，先找 `<插件目录>/runtime/<exe>[.exe]`，找不到再走 PATH。想自带便携 node，把 `node.exe` 放进插件目录的 `runtime/` 即可（宿主不下载、不安装运行时）。
+- **`requires`**：启动前逐条探测依赖并校验版本（`<exe> --version` 取首行版本号，3 s 超时，结果按路径 + mtime 缓存）。缺依赖或版本不足时状态置 `failed`，`reason` 分别为 `missingRuntime` / `versionMismatch`，错误文案带「插件自带 / PATH」来源。
+- **`ports`**：宿主为每条声明取一个本机空闲端口（`127.0.0.1:0`）并以环境变量注入；带 `health: true` 的那条同时替换 `healthURL` 里的 `{PORT}`。取到端口到子进程 bind 之间仍可能被抢占，这种情况表现为健康检查失败，点「启动」重试即可（宿主不自动重分配，避免重启与健康检查协程互相纠缠）。
+- **失败分类**：`getServiceStatus(id).reason` ∈ `missingRuntime` / `versionMismatch` / `portUnavailable` / `cwdMissing` / `spawnFailed` / `exited` / `healthTimeout`，`lastError` 保留原文——按它给用户可执行的提示（「装 Node 24+」而不是裸的 failed）。
 - `healthURL` 非空时定期 GET 探活（超时 2s，2xx–4xx 视为存活），连续 5 次失败标记 `failed`；留空则只按进程存活判定。
 - 状态机：`stopped` / `starting` / `running` / `failed`；进程意外退出自动转 `failed` 并记录原因。
 - 日志按行收进环形缓冲（默认 256 KiB，超出丢最早的），可用 `cadt.getServiceLogs(id)` 或设置面板的 ctx 读取。
 - 服务声明只在内存里，不落盘；exe / args / cwd 的合法性由插件负责，应用只做启停与健康检查，**不做沙箱**。只托管可信来源的插件服务。
+- **业务数据请放在工作区内**：服务是独立进程，宿主看不见它的写调用。工作区内的写入会触发 `workspace-changed`（干净文档自动重载、脏文档标冲突），工作区外的写入宿主完全无感知、也不进破坏防护的统计口径。
 - 操作 API（均返回 Promise）：`cadt.startService(id)` / `cadt.stopService(id)` / `cadt.getServiceStatus(id)` / `cadt.getServiceLogs(id)`，其中 `id` 是插件内短 id。
 
 ### `cadt.registerDbDriver(spec)`
