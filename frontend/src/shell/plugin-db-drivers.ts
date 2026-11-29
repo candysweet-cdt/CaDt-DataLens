@@ -1,4 +1,4 @@
-// plugin-db-drivers.js：插件数据库驱动（cadt.registerDbDriver）注册表——纯逻辑、无 DOM，可单测。
+// plugin-db-drivers.ts：插件数据库驱动（cadt.registerDbDriver）注册表——纯逻辑、无 DOM，可单测。
 //
 // 「其他数据库交给插件」的扩展面：插件声明一个驱动（label + 连接表单字段 + connect(config)），
 // 侧栏「数据库」面板据此动态出表单，内容区「数据库」标签页复用既有对象树 / 网格 / 控制台。
@@ -28,24 +28,42 @@ export const DRIVER_FIELD_TYPES = ['text', 'number', 'password'];
 const ID_RULE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const FIELD_KEY_RULE = /^[a-z0-9_]{1,32}$/;
 
-/** @type {Map<string, object>} driverId → 归一化记录 */
-const drivers = new Map();
+// 驱动声明与归一化记录（边界动态数据，插件传入；connect/mount 是回调）。
+type Dict = Record<string, any>;
+interface DriverSpec {
+    id?: unknown; label?: unknown; fields?: unknown; views?: unknown;
+    console?: unknown; connect?: (config: Dict) => unknown;
+    [key: string]: unknown;
+}
+interface DriverField {
+    key: string; label: string; type: string; default: string;
+    required: boolean; hint: string; secret: boolean;
+}
+interface DriverView {id: string; label: string; mount: (...args: unknown[]) => unknown}
+interface DriverConsole {label: string; placeholder: string; limit: number}
+interface DriverRecord {
+    key: string; kind: string; pluginId: string; pluginName: string; id: string;
+    label: string; fields: DriverField[]; views: DriverView[];
+    console: DriverConsole | null; connect: (config: Dict) => unknown;
+}
 
-function bad(message) {
+const drivers: Map<string, DriverRecord> = new Map(); // driverId → 归一化记录
+
+function bad(message: string): never {
     throw new Error('[registerDbDriver] ' + message);
 }
 
-function isPlainObject(value) {
+function isPlainObject(value: unknown): boolean {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null;
 }
 
-export function pluginDbKind(pluginId, driverId) {
+export function pluginDbKind(pluginId: unknown, driverId: unknown): string {
     return PLUGIN_DB_KIND_PREFIX + pluginId + ':' + driverId;
 }
 
-export function isPluginDbKind(kind) {
+export function isPluginDbKind(kind: unknown): boolean {
     const k = String(kind || '');
     if (!k.startsWith(PLUGIN_DB_KIND_PREFIX)) return false;
     // 冒号判定只看前缀之后的剩余段（前缀自身含冒号，'plugin:acme' 不是合法 kind）
@@ -54,34 +72,35 @@ export function isPluginDbKind(kind) {
 }
 
 // kind → {pluginId, driverId}；非插件 kind 返回 null。
-export function splitPluginDbKind(kind) {
+export function splitPluginDbKind(kind: unknown): {pluginId: string, driverId: string} | null {
     if (!isPluginDbKind(kind)) return null;
     const rest = String(kind).slice(PLUGIN_DB_KIND_PREFIX.length);
     const at = rest.indexOf(':');
     return {pluginId: rest.slice(0, at), driverId: rest.slice(at + 1)};
 }
 
-function normalizeFields(driverId, raw) {
+function normalizeFields(driverId: string, raw: unknown): DriverField[] {
     const rawList = Array.isArray(raw) ? raw : [];
     if (!rawList.length) bad(`驱动 ${driverId} 缺少 fields（连接表单字段声明）`);
     if (rawList.length > MAX_DRIVER_FIELDS) bad(`驱动 ${driverId} 的 fields 超过 ${MAX_DRIVER_FIELDS} 项`);
-    const fields = [];
+    const fields: DriverField[] = [];
     for (const f of rawList) {
         if (!isPlainObject(f)) bad(`驱动 ${driverId} 的 fields 项必须是对象`);
-        const key = String(f.key || '').trim();
-        if (!FIELD_KEY_RULE.test(key)) bad(`驱动 ${driverId} 的字段键无效：${JSON.stringify(f.key)}（小写字母/数字/下划线，≤32）`);
-        const type = DRIVER_FIELD_TYPES.includes(f.type) ? f.type : 'text';
+        const field = f as Dict;
+        const key = String(field.key || '').trim();
+        if (!FIELD_KEY_RULE.test(key)) bad(`驱动 ${driverId} 的字段键无效：${JSON.stringify(field.key)}（小写字母/数字/下划线，≤32）`);
+        const type = DRIVER_FIELD_TYPES.includes(field.type) ? field.type : 'text';
         if (fields.some((x) => x.key === key)) bad(`驱动 ${driverId} 的字段键重复：${key}`);
         fields.push({
             key,
-            label: String(f.label == null ? key : f.label).trim().slice(0, 40) || key,
+            label: String(field.label == null ? key : field.label).trim().slice(0, 40) || key,
             type,
-            default: f.default == null ? '' : String(f.default),
-            required: !!f.required,
+            default: field.default == null ? '' : String(field.default),
+            required: !!field.required,
             // hint：字段级说明，渲染在输入框下一行（驱动用它解释语义，如「库名 = instance 内的逻辑库」）
-            hint: String(f.hint == null ? '' : f.hint).trim().slice(0, 120),
+            hint: String(field.hint == null ? '' : field.hint).trim().slice(0, 120),
             // password 字段天然是密文面：宿主存 dpapi 凭据库，不进工作区清单（localStorage）
-            secret: type === 'password' || !!f.secret,
+            secret: type === 'password' || !!field.secret,
         });
     }
     return fields;
@@ -90,21 +109,22 @@ function normalizeFields(driverId, raw) {
 // views 声明：数据表标签页可选的「自定义渲染视图」（图 / 画布 / 时间线…）。
 // 契约与 cadt.registerViewer 一致（mount 返回 {resize?, setTheme?, destroy}），
 // 差别是数据来源：ctx 给的是「库 + 表 + 查询通道」，不是文件文本。
-function normalizeViews(driverId, raw) {
+function normalizeViews(driverId: string, raw: unknown): DriverView[] {
     if (raw == null) return [];
     if (!Array.isArray(raw)) bad(`驱动 ${driverId} 的 views 必须是数组`);
     if (raw.length > MAX_DRIVER_VIEWS) bad(`驱动 ${driverId} 的 views 超过 ${MAX_DRIVER_VIEWS} 项`);
-    const out = [];
+    const out: DriverView[] = [];
     for (const v of raw) {
         if (!isPlainObject(v)) bad(`驱动 ${driverId} 的 views 项必须是对象`);
-        const id = String(v.id || '').trim();
-        if (!ID_RULE.test(id)) bad(`驱动 ${driverId} 的视图 id 无效：${JSON.stringify(v.id)}`);
-        if (typeof v.mount !== 'function') bad(`驱动 ${driverId} 的视图 ${id} 缺少 mount(container, ctx) 函数`);
+        const view = v as Dict;
+        const id = String(view.id || '').trim();
+        if (!ID_RULE.test(id)) bad(`驱动 ${driverId} 的视图 id 无效：${JSON.stringify(view.id)}`);
+        if (typeof view.mount !== 'function') bad(`驱动 ${driverId} 的视图 ${id} 缺少 mount(container, ctx) 函数`);
         if (out.some((x) => x.id === id)) bad(`驱动 ${driverId} 的视图 id 重复：${id}`);
         out.push({
             id,
-            label: String(v.label == null ? id : v.label).trim().slice(0, MAX_VIEW_LABEL) || id,
-            mount: v.mount,
+            label: String(view.label == null ? id : view.label).trim().slice(0, MAX_VIEW_LABEL) || id,
+            mount: view.mount,
         });
     }
     return out;
@@ -113,20 +133,21 @@ function normalizeViews(driverId, raw) {
 // console 声明：表标签页顶部的自由查询输入框。
 // 只描述「什么语言、怎么写提示」，执行一律走会话门面的 query（只读、受行数上限约束），
 // 与图视图的 ctx.query 同一条路——插件不需要为它再写执行逻辑。
-function normalizeConsole(driverId, raw) {
+function normalizeConsole(driverId: string, raw: unknown): DriverConsole | null {
     if (raw == null) return null;
     if (!isPlainObject(raw)) bad(`驱动 ${driverId} 的 console 必须是对象`);
+    const c = raw as Dict;
     // 非法 / 非正数的 limit 回落默认值（不是夹到 1，那等于把结果截成一行）
-    const n = Math.floor(Number(raw.limit));
+    const n = Math.floor(Number(c.limit));
     const limit = Number.isFinite(n) && n > 0 ? Math.min(2000, n) : 200;
     return {
-        label: String(raw.label == null ? '查询' : raw.label).trim().slice(0, MAX_CONSOLE_LABEL) || '查询',
-        placeholder: String(raw.placeholder == null ? '' : raw.placeholder).trim().slice(0, MAX_CONSOLE_PLACEHOLDER),
+        label: String(c.label == null ? '查询' : c.label).trim().slice(0, MAX_CONSOLE_LABEL) || '查询',
+        placeholder: String(c.placeholder == null ? '' : c.placeholder).trim().slice(0, MAX_CONSOLE_PLACEHOLDER),
         limit,
     };
 }
 
-export function normalizePluginDbDriver(pluginId, pluginName, spec) {
+export function normalizePluginDbDriver(pluginId: unknown, pluginName: unknown, spec: DriverSpec): DriverRecord {
     const owner = String(pluginId || '').trim();
     if (!ID_RULE.test(owner)) bad(`插件 id 无效：${JSON.stringify(pluginId)}`);
     if (!isPlainObject(spec)) bad('需要一个驱动对象');
@@ -147,11 +168,11 @@ export function normalizePluginDbDriver(pluginId, pluginName, spec) {
         fields,
         views,
         console: consoleSpec,
-        connect: spec.connect,
+        connect: spec.connect!,
     };
 }
 
-export function registerPluginDbDriver(pluginId, pluginName, spec) {
+export function registerPluginDbDriver(pluginId: unknown, pluginName: unknown, spec: DriverSpec): DriverRecord {
     const record = normalizePluginDbDriver(pluginId, pluginName, spec);
     if (drivers.has(record.kind)) bad(`驱动 ${record.id} 已注册`);
     if (drivers.size >= MAX_DRIVERS_TOTAL) bad(`数据库驱动总数超过上限 ${MAX_DRIVERS_TOTAL}`);
@@ -164,14 +185,14 @@ export function registerPluginDbDriver(pluginId, pluginName, spec) {
     return record;
 }
 
-export function clearPluginDbDrivers() {
+export function clearPluginDbDrivers(): void {
     drivers.clear();
 }
 
-export function getPluginDbDrivers() {
+export function getPluginDbDrivers(): DriverRecord[] {
     return [...drivers.values()].sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
 }
 
-export function getPluginDbDriverByKind(kind) {
+export function getPluginDbDriverByKind(kind: unknown): DriverRecord | null {
     return drivers.get(String(kind || '')) || null;
 }

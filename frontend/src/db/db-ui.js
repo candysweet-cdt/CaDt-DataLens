@@ -10,19 +10,19 @@
 //
 // 总开关 settings.dbToolsEnabled（默认关）：未启用时面板只显示启用门。
 
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {createInput, createSwitch} from '../core/form-controls.js';
-import {overlayStack} from '../core/overlay-stack.js';
-import {getPluginDbDrivers} from '../shell/plugin-db-drivers.js';
+import {overlayStack} from '../core/overlay-stack.ts';
+import {getPluginDbDrivers} from '../shell/plugin-db-drivers.ts';
 import {openConnectionsManager, confirmDeleteConnection} from './db-connections.js';
 import {createDbDropHandler} from './db-drop.ts';
 import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './db-plugin.js';
 import {createDbSessionTree} from './db-session-tree.js';
-import {disconnectSession, getSessionState} from './db-sessions.js';
+import {disconnectSession, getSessionState} from './db-sessions.ts';
 // 清单键的唯一来源在 db-registry.js（该模块还提供增删改语义）。
 // 这里曾自己硬编码一份同样的字符串——两处各写一份，改一处漏一处就会读到空清单。
-import {DB_REGISTRY_KEY} from './db-registry.js';
-import {legacyPathKey} from '../core/path-key.js';
+import {DB_REGISTRY_KEY} from './db-registry.ts';
+import {legacyPathKey} from '../core/path-key.ts';
 
 const REGISTRY_KEY = DB_REGISTRY_KEY;
 

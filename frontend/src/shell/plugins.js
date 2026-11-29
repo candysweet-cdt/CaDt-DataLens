@@ -10,7 +10,7 @@ import {clearPluginAIProviders, getPluginAIProviders, registerPluginAIProvider} 
 import {normalizePluginCommand} from './plugin-commands-model.ts';
 import {
     clearPluginDbDrivers, getPluginDbDrivers, registerPluginDbDriver,
-} from './plugin-db-drivers.js';
+} from './plugin-db-drivers.ts';
 import {
     bindServiceBackend, buildServiceSpecs, clearPluginServices, registerPluginService,
     serviceLogs, serviceStatus, startService, stopService,
