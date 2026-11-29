@@ -29,27 +29,38 @@ export function createGitGraphDialogs(ctx) {
 
     // ---- 模态骨架 ----
 
-    // openModal 建一个自持遮罩的模态卡片，返回 {card, close}。
+    // openModal 建一个自持遮罩的标准 .dialog 模态卡片，返回 {card, body, close}。
+    // 头部用 .dialog-head 命中 createDialogDrag 规则（可拖动）；内容挂 body，footer 挂 card。
     let modalCount = 0;
-    /** @param {string} title @returns {{card: HTMLElement, close: () => void}} */
+    /** @param {string} title @returns {{card: HTMLElement, body: HTMLElement, close: () => void}} */
     function openModal(title) {
         const overlay = document.createElement('div');
         overlay.className = 'gg-modal-overlay';
         const card = document.createElement('div');
-        card.className = 'gg-modal';
+        card.className = 'dialog gg-modal';
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-label', title);
         const head = document.createElement('div');
-        head.className = 'gg-modal-head';
-        const titleEl = document.createElement('div');
-        titleEl.className = 'gg-modal-title';
-        titleEl.textContent = title;
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'gg-modal-x';
-        closeBtn.setAttribute('aria-label', '关闭');
-        closeBtn.innerHTML = iconSvg('close', 14);
-        closeBtn.addEventListener('click', close);
-        head.append(titleEl, closeBtn);
+        head.className = 'dialog-head';
+        const headMain = document.createElement('div');
+        headMain.className = 'dialog-head-main';
+        const headIcon = document.createElement('span');
+        headIcon.className = 'dialog-icon';
+        headIcon.innerHTML = iconSvg('git-commit', 15);
+        headMain.append(headIcon, Object.assign(document.createElement('span'), {
+            className: 'dialog-title', textContent: title,
+        }));
+        const headClose = document.createElement('button');
+        headClose.type = 'button';
+        headClose.className = 'dialog-close';
+        headClose.setAttribute('aria-label', '关闭');
+        headClose.innerHTML = iconSvg('close', 10);
+        headClose.addEventListener('click', close);
+        head.append(headMain, headClose);
         card.appendChild(head);
+        const body = document.createElement('div');
+        body.className = 'dialog-body';
+        card.appendChild(body);
         overlay.appendChild(card);
         overlay.addEventListener('mousedown', (e) => {
             if (e.target === overlay) close();
@@ -60,7 +71,7 @@ export function createGitGraphDialogs(ctx) {
             id: 'gg-modal-' + (++modalCount), kind: 'modal', el: overlay,
             onClose: () => { close(); return true; },
         });
-        return {card, close};
+        return {card, body, close};
 
         function close() {
             stackHandle.dispose();
@@ -68,15 +79,15 @@ export function createGitGraphDialogs(ctx) {
         }
     }
 
-    // mkFooter 在卡片底部生成按钮行：[{label, primary, danger, onClick}]
+    // mkFooter 在卡片底部生成标准按钮行：[{label, primary, danger, onClick}]
     /** @param {HTMLElement} card @param {ReadonlyArray<{label: string, primary?: boolean, danger?: boolean, onClick: () => void}>} buttons @returns {HTMLElement} */
     function mkFooter(card, buttons) {
         const foot = document.createElement('div');
-        foot.className = 'gg-modal-foot';
+        foot.className = 'dialog-footer gg-modal-foot';
         for (const b of buttons) {
             const btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = 'gg-modal-btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
+            btn.className = 'dlg-btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
             btn.textContent = b.label;
             btn.addEventListener('click', b.onClick);
             foot.appendChild(btn);
@@ -85,11 +96,11 @@ export function createGitGraphDialogs(ctx) {
         return foot;
     }
 
-    /** @param {HTMLElement} card @returns {HTMLElement} */
-    function mkErr(card) {
+    /** @param {HTMLElement} body @returns {HTMLElement} */
+    function mkErr(body) {
         const err = document.createElement('div');
         err.className = 'gg-modal-err hidden';
-        card.appendChild(err);
+        body.appendChild(err);
         return err;
     }
 
@@ -102,7 +113,7 @@ export function createGitGraphDialogs(ctx) {
     // ---- 新建分支（IDEA 图4：分支名 + 签出分支勾选 + 创建/取消） ----
     /** @param {GitGraphDialogsCommitLike} c @param {((name?: string) => void) | null | undefined} [onDone] */
     function openBranchDialog(c, onDone) {
-        const {card, close} = openModal('从 ' + (c.sha || '').slice(0, 7) + ' 创建分支');
+        const {card, body, close} = openModal('从 ' + (c.sha || '').slice(0, 7) + ' 创建分支');
         const row = document.createElement('div');
         row.className = 'gg-modal-row';
         const label = document.createElement('span');
@@ -110,7 +121,7 @@ export function createGitGraphDialogs(ctx) {
         label.textContent = '分支名称:';
         const nameInput = createInput({placeholder: '分支名称…', spellcheck: false, autocomplete: 'off'});
         row.append(label, nameInput.element);
-        card.appendChild(row);
+        body.appendChild(row);
 
         const checkRow = document.createElement('div');
         checkRow.className = 'gg-modal-row gg-modal-check';
@@ -118,9 +129,9 @@ export function createGitGraphDialogs(ctx) {
         const swLabel = document.createElement('span');
         swLabel.textContent = '签出分支';
         checkRow.append(sw.element, swLabel);
-        card.appendChild(checkRow);
+        body.appendChild(checkRow);
 
-        const err = mkErr(card);
+        const err = mkErr(body);
         const submit = async () => {
             const name = (nameInput.control.value || '').trim();
             if (!name) {
@@ -162,17 +173,17 @@ export function createGitGraphDialogs(ctx) {
     ];
     /** @param {GitGraphDialogsCommitLike} c @param {(() => void) | null | undefined} [onDone] */
     function openResetDialog(c, onDone) {
-        const {card, close} = openModal('Git 重置');
+        const {card, body, close} = openModal('Git 重置');
         const branch = (ctx.state.refs && ctx.state.refs.current) || 'HEAD';
         const sub = document.createElement('div');
         sub.className = 'gg-modal-sub';
         sub.textContent = branch + ' -> ' + (c.sha || '').slice(0, 8) + ' "' + (c.subject || '') + '"，作者 ' + (c.author || '');
-        card.appendChild(sub);
+        body.appendChild(sub);
 
         const desc = document.createElement('div');
         desc.className = 'gg-modal-desc';
         desc.textContent = '这会将当前分支 HEAD 重置为所选提交，并根据所选模式更新工作区和索引:';
-        card.appendChild(desc);
+        body.appendChild(desc);
 
         let picked = 'mixed';
         const group = document.createElement('div');
@@ -209,9 +220,9 @@ export function createGitGraphDialogs(ctx) {
             rows.push(rowEl);
             group.appendChild(rowEl);
         }
-        card.appendChild(group);
+        body.appendChild(group);
 
-        const err = mkErr(card);
+        const err = mkErr(body);
         mkFooter(card, [
             {
                 label: '重置',
@@ -239,11 +250,11 @@ export function createGitGraphDialogs(ctx) {
     // ---- 签出冲突（IDEA 图5：列出会被覆盖的文件，强制/智能/不签出） ----
     /** @param {GitGraphDialogsCommitLike} c @param {string[]} files @param {(() => void) | null | undefined} [onDone] */
     function openCheckoutConflict(c, files, onDone) {
-        const {card, close} = openModal('Git 签出 问题');
+        const {card, body, close} = openModal('Git 签出 问题');
         const text = document.createElement('div');
         text.className = 'gg-modal-desc';
         text.textContent = '您对以下 ' + files.length + ' 个文件的本地更改将被签出覆盖。可以暂搁这些更改并签出（智能签出），之后自动恢复。';
-        card.appendChild(text);
+        body.appendChild(text);
 
         const list = document.createElement('div');
         list.className = 'gg-conflict-list';
@@ -253,9 +264,9 @@ export function createGitGraphDialogs(ctx) {
             item.textContent = f;
             list.appendChild(item);
         }
-        card.appendChild(list);
+        body.appendChild(list);
 
-        const err = mkErr(card);
+        const err = mkErr(body);
         /** @param {'force'|'smart'} kind @returns {() => Promise<void>} */
         const run = (kind) => async () => {
             const bind = kind === 'force' ? ctx.backend.GitGraphCheckoutForce : ctx.backend.GitGraphCheckoutSmart;

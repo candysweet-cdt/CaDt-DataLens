@@ -5,7 +5,8 @@
 // 2026-11-21 由 precommands.js 改名：旧名 pre-command 只表达「前置命令」，与 9 个事件
 // （含 post-tool-use / stop 这类事后钩子）不符。
 
-import {newId as makeId} from './id.js';
+import {newId as makeId} from './id.ts';
+import {buildActionApprovalSpec} from '../ai/security/ai-action-specs.js';
 
 export const LIFECYCLE_HOOK_EVENT = 'workspace-open'; // 缺省事件（老数据无 event 字段时沿用）
 
@@ -214,47 +215,18 @@ export function buildLifecycleHookApprovalSpec(op, entry, wsName, oldEntry) {
     // 审批卡必须给命令**全文**（含多行）：用户批准的与他批准后每次自动执行的必须是同一段
     // 文本（审查 P1-2）；摘要场景（列表行 / 消息中心）才用 commandDigest
     const command = String((entry && entry.command) || '').trim();
-    const base = {
-        action: op === 'add' ? 'add_lifecycle_hook'
-            : op === 'update' ? 'update_lifecycle_hook'
-            : 'remove_lifecycle_hook',
-        risk: 'high',
-        source: '设置 → 生命周期',
-    };
-    if (op === 'remove') {
-        return {
-            ...base,
-            title: '删除生命周期钩子（' + name + '）',
-            target: command,
-            oldValue: entrySummary(entry),
-            newValue: '（删除）',
-            warnings: ['删除后该命令不再随「' + when + '」事件自动执行'],
-        };
-    }
-    if (op === 'update') {
-        return {
-            ...base,
-            title: '修改生命周期钩子（' + name + '）',
-            target: command,
-            oldValue: entrySummary(oldEntry),
-            newValue: entrySummary(entry),
-            warnings: [
-                '批准后该命令将在「' + when + '」（' + name + '）时自动执行，无需再次审批',
-                '命令以本机权限运行，请确认内容与来源可信',
-            ],
-        };
-    }
-    return {
-        ...base,
-        title: '新增生命周期钩子（' + name + '）',
-        target: command,
-        oldValue: '（无）',
-        newValue: entrySummary(entry),
-        warnings: [
-            '批准后该命令将在「' + when + '」（' + name + '）时自动执行，无需再次审批',
-            '命令以本机权限运行，请确认内容与来源可信',
-        ],
-    };
+    const action = op === 'add' ? 'add_lifecycle_hook'
+        : op === 'update' ? 'update_lifecycle_hook'
+            : 'remove_lifecycle_hook';
+    // 文案与风险等级在 ai/security/ai-action-specs.js 的注册表里（P4 第 1 步迁移）；
+    // 这里只负责把条目算成可展示的文本，不再自己拼 title / warnings。
+    return buildActionApprovalSpec(action, {
+        name,
+        when,
+        command,
+        newSummary: entrySummary(entry),
+        oldSummary: entrySummary(oldEntry),
+    });
 }
 
 /**

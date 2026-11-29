@@ -61,8 +61,13 @@ test('四个编排工具定义、目录、分组与执行分支齐全', () => {
     }
     assert.equal(AI_TOOL_CATALOG.orchestration_report.group, 'orchestration');
     const panel = read('ai/ai-panel.js');
+    // tool-action-registry P1：编排四工具已迁出 switch，走构造区 forwardEntries labels——
+    // 两种承载（switch case 或注册表键）都算接线齐全，两边都不在才算缺。
     for (const name of names) {
-        assert.match(panel, new RegExp("case '" + name + "'"), name + ' 缺执行分支');
+        assert.ok(
+            new RegExp("case '" + name + "'").test(panel) || panel.includes("'" + name + "'"),
+            name + ' 缺执行分支（switch case 或 toolRegistry labels）',
+        );
     }
     const cards = read('ai/tools/ai-tool-cards.js');
     for (const name of names) {

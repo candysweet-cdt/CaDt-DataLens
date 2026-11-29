@@ -4,6 +4,7 @@ import './reading.css';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/formats.js';
+import {MD_PREVIEW_WIDTH_OPTIONS, normalizeMdPreviewWidth} from './core/md-preview-width.js';
 import {installTooltip, setTooltipActionHandler} from './core/tooltip.js';
 import {createExplorer} from './explorer/explorer.js';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure.js';
@@ -17,6 +18,7 @@ import {SETTINGS_KEY} from './core/storage-keys.js';
 import {prepareImagePayload} from './ai/tools/ai-image-encode.js';
 import {normalizeTermText} from './ai/tools/ai-terminal-tools.js';
 import {createAICognitionPage} from './ai/settings/ai-cognition-page.js';
+import {createAppPagesNav} from './app-pages/app-pages-nav.js';
 import {pickPreviewKind} from './editor/preview-window-view.js';
 import {createAuxWindowModes} from './shell/aux-window-modes.js';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from './core/code-shot.js';
@@ -68,6 +70,7 @@ import {createAIGroupMemberView} from './ai/group/ai-group-member-view.js';
 import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.js';
 import {buildGroupDraft} from './ai/group/ai-group-model.js';
 import {isOfficialPluginSource, pluginInstallRoute, pluginUninstallRoute} from './ai/security/ai-app-approval.js';
+import {buildActionApprovalSpec} from './ai/security/ai-action-specs.js';
 import {
     applySettingsValue, buildSettingsTree, coerceSettingsValue,
     describeSettingsInput, describeSettingsValue, findSettingsRow, settingsRowSnapshot,
@@ -109,10 +112,13 @@ import {createSettingsPaneUsageStats} from './settings/settings-pane-usage-stats
 import {mountOrchestrationSettings} from './settings/settings-pane-orchestration.js';
 import {createSettingsPaneAppPages} from './settings/settings-pane-app-pages.js';
 import {createSettingsPaneWipeguard} from './settings/settings-pane-wipeguard.js';
+import {createSettingsPanePlanCleanup} from './settings/settings-pane-plan-cleanup.js';
 import {createSettingsPaneNewFileMenu} from './settings/settings-pane-new-file-menu.js';
 import {createSettingsPaneLifecycle} from './settings/settings-pane-lifecycle.js';
 import {createLifecycleHooks} from './shell/lifecycle-hooks.js';
 import {analyzeDangerousCommand} from './ai/security/ai-command-rules.js';
+// 「计划文件」区块的纯函数（解析 / 分类 / 总量）从这里注入 settings 域：settings 不 import ai 域
+import * as planCleanupCore from './ai/core/plan-cleanup.js';
 import {createStorageAutoClean} from './settings/storage-autoclean.js';
 import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.js';
 import {createMenuBar} from './shell/menu-bar.js';
@@ -144,7 +150,10 @@ import {createWorkspaceHiddenCtl} from './shell/workspace-hidden-ctl.js';
 import {createAiSessionFocus} from './shell/ai-session-focus.js';
 import {createViewRoot} from './shell/view-root.js';
 import {createWipeguardRoots} from './shell/wipeguard-roots.js';
-import {createAppActionContext} from './shell/app-action-context.js';
+import {createAppActionContext, APP_ACTIONS, createAppStateActions} from './shell/app-action-context.js';
+import {createAIToolRegistry, forwardEntries} from './ai/tools/ai-tool-registry.js';
+import {createGenModelAppActions} from './ai/gen/ai-gen-model.js';
+import {createSessionAppActions} from './ai/session/ai-session-app-actions.js';
 
 // 「当前是否多工作区窗口」的唯一判定注入点（core/root-scope.js 消费）。
 // 全应用只有这里读 window.__harnessWindow 的**值**（其余地方一律 isMultiWorkspace()）。
@@ -843,30 +852,9 @@ const APP_SETTING_RULES = {
     // （2026-11-17 用户硬规则；别为了「顺手」把 aiPanelSide 加回来）。
 };
 
-const APP_ACTIONS = [
-    'get_state', 'screenshot', 'open_file', 'open_folder', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'move_tab',
-    'set_view', 'goto_line', 'list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark',
-    'toggle_sidebar', 'set_sidebar_view', 'toggle_terminal', 'set_dock_view', 'toggle_ai_panel',
-    'split_open', 'split_editor', 'move_tab_to_group', 'focus_editor_group', 'merge_editor_groups',
-    'toggle_fullscreen', 'toggle_always_on_top', 'set_theme', 'open_settings', 'open_app_page', 'set_setting',
-    'get_settings_tree', 'set_setting_row',
-    'ai_new_session', 'ai_switch_session', 'ai_rename_session', 'ai_set_session_group', 'flash', 'refresh_explorer', 'reveal_in_explorer',
-    'type_text', 'press_key', 'click',
-    'open_browser_tab', 'close_browser_tab', 'adopt_browser_tab', 'open_memo_panel', 'get_memo', 'add_memo', 'update_memo', 'remove_memo',
-    'get_settings', 'get_editor', 'get_content', 'get_git', 'get_ai', 'get_explorer', 'get_plugins', 'get_terminal', 'get_storage',
-    'get_activity', 'get_patch', 'patch_set_root', 'patch_repreview',
-    'get_gen_models', 'set_gen_model', 'delete_gen_model',
-    'get_lifecycle_hooks', 'add_lifecycle_hook', 'update_lifecycle_hook', 'remove_lifecycle_hook',
-    'db_list_connections', 'db_save_connection', 'db_delete_connection', 'db_test_connection',
-    // 旧名（pre-command 时代）：保留为静默别名——技能表不再下发，历史会话 / 记忆里的调用仍能命中
-    'get_pre_commands', 'add_pre_command', 'update_pre_command', 'remove_pre_command',
-    'get_agents', 'create_agent', 'create_group', 'get_groups', 'send_group_message',
-    'install_plugin', 'uninstall_plugin',
-    'get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server',
-    'cognition_toggle',
-    // 桌面控制授权：执行体在 AI 面板（需要会话上下文与审批卡通道），这里登记以保持动作对账
-    'request_desktop_control',
-];
+// APP_ACTIONS 动作清单已迁 shell/app-action-context.js 导出（tool-action-registry P2）：
+// 加动作不再必碰 main.js 的清单区，三方对账守卫 ai-app-actions.test.mjs 改读新位置。
+// main.js 经顶部 import 引用（错误提示 hostAppActions 处零改动）。
 
 const APP_SCREENSHOT_AREAS = {
     full: {selector: '', label: '整窗'},
@@ -901,6 +889,10 @@ const {
 async function runAppAction(action, params, scope, callerSessionId, requestActionApproval) {
     const actionScope = scope || 'full';
     const p = params || {};
+    // 动作注册表查表（tool-action-registry P2）：注册表动作查表直达，查不到走原
+    // switch/default 的「未知动作」报错——查表键与 switch 同口径归一（trim），顺序不许动（守卫钉死）。
+    const regAction = appActionRegistry.get(String(action || '').trim());
+    if (regAction) return regAction(p, {scope: actionScope, callerSessionId, requestActionApproval});
     switch (String(action || '').trim()) {
         case 'get_state': {
             const aiOpen = !!(aiPanel && aiPanel.isOpen && aiPanel.isOpen());
@@ -999,80 +991,9 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
                 content,
             };
         }
-        case 'get_git': {
-            const changes = [];
-            for (const [path, state] of gitStateCache.map) changes.push({path, state});
-            changes.sort((a, b) => a.path.localeCompare(b.path));
-            const counts = {};
-            for (const change of changes) counts[change.state] = (counts[change.state] || 0) + 1;
-            const activeKey = file && file.path ? String(file.path).replace(/\\/g, '/') : '';
-            return {
-                available: !!(gitStateCache.available && gitStateCache.dir),
-                dir: gitStateCache.dir || '',
-                branch: gitStateCache.branch || '',
-                reason: gitStateCache.reason || '',
-                counts,
-                total: changes.length,
-                changes: changes.slice(0, 300),
-                truncated: changes.length > 300,
-                activeFileState: activeKey ? (gitStateCache.map.get(activeKey) || '') : '',
-            };
-        }
-        case 'get_ai': {
-            if (!aiPanel) throw new Error('AI 面板未初始化');
-            // 透传调用者会话 id：bridgeGetState 据此区分「调用者自己」与「面板查看的会话」。
-            if (aiPanel.bridgeGetState) return aiPanel.bridgeGetState(callerSessionId);
-            return {open: !!(aiPanel.isOpen && aiPanel.isOpen()), mode: aiPanel.getMode ? aiPanel.getMode() : ''};
-        }
-        case 'get_explorer': {
-            const selection = explorer && explorer.getSelection ? explorer.getSelection() : [];
-            return {
-                visible: !!settings.showSidebar,
-                view: currentSidebarView(),
-                mode: explorer && explorer.getMode ? explorer.getMode() : '',
-                root: (explorer && explorer.getRoot ? explorer.getRoot() : '') || '',
-                selectionCount: selection.length,
-                selection: selection.slice(0, 50).map((item) => ({path: item.path, name: item.name, isDir: !!item.isDir})),
-            };
-        }
-        case 'get_plugins': {
-            let list;
-            try {
-                list = await backend.GetPlugins();
-            } catch (e) {
-                throw new Error('读取插件失败：' + ((e && e.message) || e));
-            }
-            const plugins = (Array.isArray(list) ? list : []).map((plugin) => ({
-                id: plugin.id,
-                name: plugin.name,
-                version: plugin.version || '',
-                author: plugin.author || '',
-                description: plugin.description || '',
-                enabled: plugin.enabled !== false,
-                extensions: Array.isArray(plugin.extensions) ? plugin.extensions : [],
-            }));
-            return {count: plugins.length, plugins};
-        }
-        case 'get_terminal': {
-            const lines = Math.max(1, Math.min(200, Math.round(Number(p.lines) || 40)));
-            const sessions = [];
-            for (const session of terminalUI.sessions.values()) {
-                sessions.push({
-                    id: session.id,
-                    label: session.customName || session.defaultLabel || session.baseName || '',
-                    shell: session.shell || '',
-                    active: session.id === terminalUI.activeId,
-                });
-            }
-            const target = p.id ? terminalUI.sessions.get(String(p.id)) : (terminalUI.sessions.get(terminalUI.activeId) || null);
-            return {
-                open: !!(terminalUI && terminalUI.open),
-                activeId: terminalUI.activeId || '',
-                sessions,
-                tailSessionId: target ? target.id : '',
-                tail: target ? appActionTermTail(target.term, lines) : '',
-            };
-        }
+        // get_git / get_ai / get_explorer / get_plugins / get_terminal 五个只读快照动作已迁
+        // shell/app-action-context.js 的 createAppStateActions（tool-action-registry P3 批3），
+        // 经构造区 appActionRegistry 查表直达。
         case 'get_storage': {
             // 只读占用统计（设置 → 存储与清理 同一份 StorageScan）；清理仍由用户操作
             if (typeof backend.StorageScan !== 'function') throw new Error('当前版本不支持存储扫描');
@@ -1290,22 +1211,11 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
                 throw new Error('接管浏览器标签需要用户在界面审批；当前调用没有审批通道，拒绝执行');
             }
             const url = doc.browserUrl || '';
-            const title = 'AI 请求接管你的浏览器标签页';
-            const warnings = [
-                'AI 将直接读取并操作这张标签的当前页面，包括你已登录的账号内容（邮箱 / 后台 / 网银等）',
-                'AI 的点击与脚本会在你的登录态下执行，可能改变页面数据；请确认页面内容允许 AI 查看和操作',
-                '接管后 AI 不能关闭这张标签，需要你手动关闭；file:// 页面不再重复走工作区外读取审批',
-            ];
             const reason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 300) : '';
-            const answer = await requestActionApproval({
-                action: 'adopt_browser_tab',
-                title,
-                target: url || doc.name || doc.id,
-                newValue: '本会话的 browser_* 工具将直接操作这张标签页及其登录态',
-                risk: 'high',
-                warnings,
-                source: reason ? 'AI 申请理由：' + reason : 'AI 主动申请（未说明理由）',
-            });
+            // 文案与风险在 ai/security/ai-action-specs.js 的注册表里（P4 第 2 步）
+            const answer = await requestActionApproval(buildActionApprovalSpec('adopt_browser_tab', {
+                url, name: doc.name, id: doc.id, reason,
+            }));
             if (answer.error) throw new Error('接管浏览器标签审批失败：' + answer.error);
             if (!answer.approved) {
                 return {adopted: false, message: answer.cancelled ? '用户已停止生成，未接管浏览器标签。' : '用户拒绝了接管请求：未接管浏览器标签。'};
@@ -1467,17 +1377,17 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
                 if (typeof requestActionApproval !== 'function') {
                     throw new Error('该设置属于中/高风险，需要用户在界面审批；当前调用没有审批通道，拒绝执行');
                 }
-                const answer = await requestActionApproval({
-                    action: 'set_setting',
-                    title: '修改设置：' + row.title,
-                    target: (row.paneLabel || row.pane) + (row.group ? ' / ' + row.group : '') + ' / ' + row.title + '（' + row.id + '）',
+                const answer = await requestActionApproval(buildActionApprovalSpec('set_setting', {
+                    title: row.title,
+                    path: (row.paneLabel || row.pane) + (row.group ? ' / ' + row.group : '') + ' / ' + row.title + '（' + row.id + '）',
                     oldValue,
                     newValue,
-                    risk: row.risk,
-                    warnings: [row.riskReason].filter(Boolean),
-                    source: '设置 → ' + (row.paneLabel || row.pane),
+                    // 与原 normalizeActionApprovalSpec 的默认值一致：行没登记 risk 时按 medium
+                    risk: row.risk || 'medium',
+                    riskReason: row.riskReason,
+                    paneLabel: row.paneLabel || row.pane,
                     locate: {pane: row.pane, row: row.id},
-                });
+                }));
                 if (!answer || !answer.approved) return {applied: false, denied: true, note: '用户拒绝了本次设置修改'};
             }
             applySettingsValue(row.kind, row.control, coerced.value);
@@ -1495,19 +1405,9 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
             if (typeof requestActionApproval !== 'function') {
                 throw new Error('cognition_toggle 需要用户在界面审批；当前调用没有审批通道，拒绝执行');
             }
-            const answer = await requestActionApproval({
-                action: 'cognition_toggle',
-                title: (enabled ? '启用' : '关闭') + ' AI 认知索引',
-                target: '设置 → AI → 上下文与记忆 / 认知索引（ai-opt-cognition）',
-                oldValue,
-                newValue,
-                risk: 'medium',
-                warnings: enabled
-                    ? ['启用后 AI 会话每会话注入一份路径地图（≤1–2K token，只注一次），并在改动代码后被期待维护 .cadt/cognition/ 认知卷；可选启用功能，工作区本地纯文本，可随时关闭或删除']
-                    : ['关闭后 AI 不再注入认知索引、不再维护认知卷；已写的 .cadt/cognition/ 保留在工作区（可在 设置 → 存储与清理 清除）'],
-                source: 'app_control · cognition_toggle',
-                locate: {pane: 'ai', row: 'ai-opt-cognition'},
-            });
+            const answer = await requestActionApproval(buildActionApprovalSpec('cognition_toggle', {
+                enabled, oldValue, newValue,
+            }));
             if (!answer || !answer.approved) return {applied: false, denied: true, note: '用户拒绝了本次认知索引' + (enabled ? '启用' : '关闭')};
             applySettingsValue('switch', control, enabled);
             return {applied: true, enabled, oldValue, newValue};
@@ -1517,6 +1417,31 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
             // pendingApprovals 审批通道）。ai-panel 的 app_control 分支已在分发前拦截并处理，
             // 走到这里说明调用来自没有面板的宿主（悬浮窗 / 调试台），确定性拒绝。
             throw new Error('request_desktop_control 只能由 AI 面板在当前会话内发起');
+        }
+        case 'get_session_stats': {
+            // 会话统计要读面板内存里的会话对象与上下文估算（含跨会话的锚点保存/还原），
+            // 只有 AI 面板能算；这里确定性拒绝，避免别的宿主返回「看起来像 0」的假数据。
+            throw new Error('get_session_stats 只能由 AI 面板在当前会话内发起');
+        }
+        case 'get_usage_stats': {
+            // 与 get_session_stats 同批：只读、由面板统一转发（口径与空态文案在
+            // session/ai-session-insight.js），面板外调用确定性拒绝，避免出现两套文案。
+            throw new Error('get_usage_stats 只能由 AI 面板在当前会话内发起');
+        }
+        case 'get_permissions': {
+            // 权限概览要读会话对象 + 项目规则 + 现场探针（decidePermission / 能力表），
+            // 只有面板能算；面板外调用确定性拒绝。
+            throw new Error('get_permissions 只能由 AI 面板在当前会话内发起');
+        }
+        case 'compact_session': {
+            // 压缩必须由面板登记到会话对象并在轮末执行（要 session + 审批通道 + 全局单例状态），
+            // 面板外调用确定性拒绝，避免出现「另一条压缩通道」绕过审批与 oneShot。
+            throw new Error('compact_session 只能由 AI 面板在当前会话内发起');
+        }
+        case 'get_health': {
+            // 自检要读会话运行时状态（流 / 队列 / 待批准 / 桌面控制会话开关），只有面板有；
+            // 面板外确定性拒绝，避免出现「另一份看起来像真的」健康报告。
+            throw new Error('get_health 只能由 AI 面板在当前会话内发起');
         }
         case 'get_activity': {
             // 操作留痕只读查询：帮用户回忆「刚才做了什么」与排障。
@@ -1575,73 +1500,9 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
             if (doc.patchReview) throw new Error('只读审阅文档不做预检');
             return repreviewPatchView(doc, patchViewContext(), {ignoreWhitespace: p.ignoreWhitespace, allowOffset: p.allowOffset});
         }
-        case 'ai_new_session': {
-            if (!aiPanel || !aiPanel.bridgeNewSession) throw new Error('AI 面板未初始化');
-            const focus = p.focus === true;
-            const session = await aiPanel.bridgeNewSession({
-                title: p.title, message: p.message, focus,
-                scope: p.scope, model: p.model, group: p.group,
-                callerSessionId,
-            });
-            const where = focus ? '并已切到该会话' : '（后台运行，面板当前会话未变）';
-            let sendPart;
-            if (!p.message) sendPart = '已创建空会话';
-            else if (session && session.sent === false) sendPart = '会话已建但消息发送失败（见面板错误提示）';
-            else sendPart = '已在新会话发送消息（真实触发一次模型调用）';
-            const opts = [];
-            if (session && session.scope) opts.push('权限：' + session.scope);
-            if (session && session.model && session.model.label) opts.push('模型：' + session.model.label);
-            if (session && session.group) opts.push('分组：' + session.group);
-            return {created: session, note: sendPart + where + (opts.length ? '（' + opts.join('，') + '）' : '')};
-        }
-        case 'ai_set_session_group': {
-            if (!aiPanel || !aiPanel.bridgeSetSessionGroup) throw new Error('AI 面板未初始化');
-            return {updated: await aiPanel.bridgeSetSessionGroup(p.id, p.group, callerSessionId)};
-        }
-        case 'ai_switch_session': {
-            if (!aiPanel || !aiPanel.bridgeSwitchSession) throw new Error('AI 面板未初始化');
-            const session = await aiPanel.bridgeSwitchSession(p.id);
-            if (!session) throw new Error('找不到会话：' + p.id);
-            return {switched: session};
-        }
-        case 'ai_rename_session': {
-            if (!aiPanel || !aiPanel.bridgeRenameSession) throw new Error('AI 面板未初始化');
-            // 透传调用者会话 id：不传 id 时默认改「调用者自己」的会话，后台会话不会误改前台。
-            return {renamed: await aiPanel.bridgeRenameSession(p.id, p.title, callerSessionId)};
-        }
-        case 'get_gen_models': {
-            if (!aiPanel || !aiPanel.bridgeGenModelsList) throw new Error('AI 面板未初始化');
-            return aiPanel.bridgeGenModelsList();
-        }
-        case 'set_gen_model': {
-            if (!aiPanel || !aiPanel.bridgeGenModelUpsert) throw new Error('AI 面板未初始化');
-            return aiPanel.bridgeGenModelUpsert(p.entry);
-        }
-        case 'delete_gen_model': {
-            if (!aiPanel || !aiPanel.bridgeGenModelDelete) throw new Error('AI 面板未初始化');
-            return aiPanel.bridgeGenModelDelete(p.ref);
-        }
-        // —— 工作区生命周期钩子（get 只读；三个写动作在 shell/lifecycle-hooks.js 无条件动作审批，
-        //    完全权限也不例外；刻意没有 run 动作，AI 验证走 run_command 审批链）——
-        case 'get_lifecycle_hooks':
-        case 'add_lifecycle_hook':
-        case 'update_lifecycle_hook':
-        case 'remove_lifecycle_hook':
-        // 旧名兼容：get_pre_commands / add_pre_command / update_pre_command / remove_pre_command
-        // 走同一分支（技能表已不下发，仅历史会话与记忆里的调用会命中）
-        case 'get_pre_commands':
-        case 'add_pre_command':
-        case 'update_pre_command':
-        case 'remove_pre_command': {
-            return await lifecycleHooksCtl.handleAppAction(action, p, requestActionApproval);
-        }
-        // —— 数据库连接（AI 代配：清单只读；保存/删除必弹审批卡；密码 DPAPI 落库后不回传）——
-        case 'db_list_connections':
-        case 'db_save_connection':
-        case 'db_delete_connection':
-        case 'db_test_connection': {
-            return await dbAppActions(action, p, requestActionApproval);
-        }
+        // ai_* 会话管理四动作（ai_new_session / ai_set_session_group / ai_switch_session /
+        // ai_rename_session）已迁 ai/session/ai-session-app-actions.js 的 createSessionAppActions
+        // （tool-action-registry P3 批2），经构造区 appActionRegistry 查表直达。
         // —— 插件安装 / 卸载（第三方代码，按权限档与来源走审批；卸载永久删除恒审批）——
         case 'install_plugin': {
             if (typeof backend.InstallPluginFromUrl !== 'function') throw new Error('当前版本不支持安装插件');
@@ -1661,24 +1522,13 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
                 if (typeof requestActionApproval !== 'function') {
                     throw new Error('安装该插件需要用户在界面审批；当前调用没有审批通道，拒绝执行');
                 }
-                const label = (marketItem && marketItem.name) || url;
-                const answer = await requestActionApproval({
-                    action: 'install_plugin',
-                    title: '安装插件：' + label,
-                    target: (marketItem && marketItem.name ? marketItem.name + ' · ' : '') + url,
-                    oldValue: '未安装',
-                    newValue: (marketItem && marketItem.name
-                        ? marketItem.name + (marketItem.version ? ' v' + marketItem.version : '')
-                        : '来自仓库地址'),
-                    risk: official ? 'medium' : 'high',
-                    warnings: [
-                        '插件代码以与应用相同的权限运行，可读写本机文件、执行命令',
-                        official
-                            ? '来源：官方插件市场（cadt-datalens-plugins）'
-                            : '未知来源：不是官方插件市场（cadt-datalens-plugins），请只在你信任时继续',
-                    ],
-                    source: url,
-                });
+                const answer = await requestActionApproval(buildActionApprovalSpec('install_plugin', {
+                    label: (marketItem && marketItem.name) || url,
+                    url,
+                    official,
+                    marketName: (marketItem && marketItem.name) || '',
+                    version: (marketItem && marketItem.version) || '',
+                }));
                 if (!answer || !answer.approved) return {installed: false, denied: true, note: '用户拒绝了本次插件安装'};
             }
             const installed = await backend.InstallPluginFromUrl(url);
@@ -1707,19 +1557,9 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
                 if (typeof requestActionApproval !== 'function') {
                     throw new Error('卸载插件需要用户在界面审批；当前调用没有审批通道，拒绝执行');
                 }
-                const answer = await requestActionApproval({
-                    action: 'uninstall_plugin',
-                    title: '卸载插件：' + (hit.name || id),
-                    target: (hit.name || id) + '（' + id + '）',
-                    oldValue: '已安装' + (hit.version ? ' v' + hit.version : ''),
-                    newValue: '已卸载（永久删除）',
-                    risk: 'high',
-                    warnings: [
-                        '插件代码会被永久删除，不进回收站',
-                        '依赖该插件扩展的格式 / 命令 / 主题会立即失效',
-                    ],
-                    source: '已安装插件（本地）',
-                });
+                const answer = await requestActionApproval(buildActionApprovalSpec('uninstall_plugin', {
+                    id, name: hit.name || '', version: hit.version || '',
+                }));
                 if (!answer || !answer.approved) return {uninstalled: false, denied: true, note: '用户拒绝了本次插件卸载'};
             }
             await backend.DeletePlugin(id);
@@ -2101,7 +1941,7 @@ const defaultSettings = {
     codeShotScale: 2,
     mdLineNumbers: false,
     mdScrollSync: true,
-    mdPreviewWidth: '0',
+    mdPreviewWidth: 'auto',
     aiFullscreenWidth: 'auto',
     autoCheckUpdate: true,
     structureExportLineNums: false,
@@ -2313,7 +2153,8 @@ settings.writingLineNumbers = !!settings.writingLineNumbers;
 settings.writingTypewriter = settings.writingTypewriter !== false;
 settings.writingFocus = settings.writingFocus !== false;
 settings.writingDailyGoal = Math.max(0, Number(settings.writingDailyGoal) || 0);
-if (!['0', '720', '860', '920', '1100', '1300'].includes(String(settings.mdPreviewWidth))) settings.mdPreviewWidth = '0';
+// Markdown 预览宽度：白名单归一 + 一次性迁移（旧默认「跟随」/ 920px → 自动档），逻辑在 core 模块内
+normalizeMdPreviewWidth(settings);
 if (!['auto', '0', '720', '860', '920', '1100', '1300'].includes(String(settings.aiFullscreenWidth))) settings.aiFullscreenWidth = 'auto';
 if (settings.aiWidthAutoDefaultMigrated !== true) {
     // 旧版默认是「跟随」；自动模式引入后，未显式选过固定宽度的用户迁到新默认
@@ -2321,11 +2162,6 @@ if (settings.aiWidthAutoDefaultMigrated !== true) {
     settings.aiWidthAutoDefaultMigrated = true;
 }
 settings.autoCheckUpdate = settings.autoCheckUpdate !== false;
-// 一次性迁移：曾以 920px 作为出厂默认被写入本地存储，改为新的默认值“自适应”
-if (settings.mdPreviewWidth === '920' && settings.mdWidthMigrated !== true) {
-    settings.mdPreviewWidth = '0';
-    settings.mdWidthMigrated = true;
-}
 settings.structureExportLineNums = !!settings.structureExportLineNums;
 if (!settings.langEnv || typeof settings.langEnv !== 'object') settings.langEnv = {};
 settings.runCwd = settings.runCwd === 'workspace' ? 'workspace' : 'file';
@@ -2492,6 +2328,10 @@ const settingsUI = createSettingsUI({
             await settingsPaneStorage.renderStoragePane();
             if (settingsPaneWipeguard && typeof settingsPaneWipeguard.renderSection === 'function') {
                 await settingsPaneWipeguard.renderSection();
+            }
+            // 再追加「计划文件（.cadt/plan）」区（过期计划清除）
+            if (typeof settingsPanePlanCleanup.renderSection === 'function') {
+                await settingsPanePlanCleanup.renderSection();
             }
         };
     },
@@ -4367,6 +4207,9 @@ function initAIPanel() {
     const panelEl = els.aiPanel || document.getElementById('ai-panel');
     if (!panelEl) return;
     aiPanel = createAIPanel({
+        // 操作留痕：面板侧有几个只读/审批动作需要记一行（AI 读他会话统计 / AI 请求压缩）。
+        // getter 惰性取值——activityLog 在本文件后面才构造，创建期直接取会是 undefined。
+        activityLog: () => activityLog,
         // 插件 AI 工具注册表（shell/plugin-tools.js）：面板内部按三层授权过滤下发，
         // 宿主未注入时面板降级为「无插件工具」，不影响既有能力。
         pluginTools: pluginToolsMod,
@@ -5879,52 +5722,15 @@ const APP_PAGE_ACTIONS = [
     {id: 'browser', label: '新建浏览器标签页', icon: 'browser', hint: 'Ctrl+Alt+B', run: () => openBrowserTab('about:blank')},
 ];
 
+// 渲染 + 关键词搜索拆到 app-pages/app-pages-nav.js（组合根只留接线）；
+// deps 全走函数/闭包惰性求值，避开 openAppPageTab / openBrowserTab 的定义顺序。
+const appPagesNav = createAppPagesNav({
+    settings: () => settings,
+    actions: () => APP_PAGE_ACTIONS,
+    openPage: (id) => openAppPageTab(id),
+});
 function renderAppPagesNav() {
-    const host = document.getElementById('app-pages-nav');
-    if (!host) return;
-    host.textContent = '';
-    // 顶部动作区：浏览器 / 便签这类「一次性开一个」的入口（不属 APP_PAGES）
-    for (const action of APP_PAGE_ACTIONS) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'app-pages-nav-item';
-        btn.dataset.pageId = action.id;
-        btn.dataset.tip = action.hint ? action.hint : '';
-        const ic = document.createElement('span');
-        ic.className = 'ap-ic';
-        ic.innerHTML = iconSvg(action.icon, 13);
-        const label = document.createElement('span');
-        label.className = 'ap-label';
-        label.textContent = action.label;
-        btn.append(ic, label);
-        btn.addEventListener('click', action.run);
-        host.appendChild(btn);
-    }
-    const sep = document.createElement('div');
-    sep.className = 'app-pages-nav-sep';
-    host.appendChild(sep);
-    for (const group of appPageGroups(settings)) {
-        const heading = document.createElement('div');
-        heading.className = 'app-pages-nav-group';
-        heading.textContent = group.group;
-        host.appendChild(heading);
-        for (const page of group.pages) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'app-pages-nav-item';
-            btn.dataset.pageId = page.id;
-            btn.dataset.tip = page.desc;
-            const ic = document.createElement('span');
-            ic.className = 'ap-ic';
-            ic.innerHTML = iconSvg(page.icon, 13);
-            const label = document.createElement('span');
-            label.className = 'ap-label';
-            label.textContent = page.label;
-            btn.append(ic, label);
-            btn.addEventListener('click', () => openAppPageTab(page.id));
-            host.appendChild(btn);
-        }
-    }
+    appPagesNav.render();
 }
 
 function toggleAppPagesPanel() {
@@ -5941,6 +5747,18 @@ const settingsPaneWipeguard = createSettingsPaneWipeguard({
     get syncConfig() { return () => wipeguardCtrl.syncConfig(); },
     get confirmAction() {
         return (message, action, okLabel, title, variant, options) => openConfirmDialog(message, action, okLabel, title, variant, options);
+    },
+});
+// 设置 → 存储与清理 → 「计划文件（.cadt/plan）」区：扫描 / 预览 / 逐项删除（过期计划清除方案）
+const settingsPanePlanCleanup = createSettingsPanePlanCleanup({
+    get backend() { return backend; },
+    get root() { return currentRoot() || ''; },
+    get aiPanel() { return aiPanel; },
+    get flash() { return flash; },
+    get openVirtualDoc() { return openVirtualDoc; },
+    get planCleanup() { return planCleanupCore; },
+    get confirmAction() {
+        return (message, action, okLabel, title, variant) => openConfirmDialog(message, action, okLabel, title, variant);
     },
 });
 // 工作区预指令：打开工作区自动执行（shell/lifecycle-hooks.js 控制器）；写动作无条件动作审批
@@ -6685,7 +6503,7 @@ function paletteActions() {
     actions.push({label: '数据： JSONPath 查询…', shortcut: 'Ctrl+Shift+J', action: openJsonQuery});
     actions.push({label: '数据： 比较两个已打开的文件…', action: () => openDiffDialog()});
     actions.push({label: '数据： JSON Schema 校验…', action: openSchemaValidation});
-    for (const [value, label] of [['720', '720px'], ['860', '860px'], ['920', '920px'], ['1100', '1100px'], ['1300', '1300px'], ['0', '自适应']]) {
+    for (const [value, label] of MD_PREVIEW_WIDTH_OPTIONS) {
         actions.push({label: '设置： Markdown 预览宽度 ' + label, action: () => {
             settings.mdPreviewWidth = value;
             applySettings();
@@ -8235,6 +8053,37 @@ const dbAppActions = createDbAppActions({
     get persistSettingsLight() { return persistSettingsLight; },
     get workspaceFolder() { return currentRoot(); },
 });
+
+// 动作执行注册表（tool-action-registry P2）：薄分发动作查表直达，case 热区停止生长。
+// 新动作默认落域模块 bundle 后并入此处数组；switch case 仅用于存量动作。
+// 原 switch 尾部两组薄分发（生命周期 8 标签 → lifecycleHooksCtl、数据库 4 标签 → dbAppActions）
+// 迁出于此；bundle 签名统一 (p, actx)，actx 含 scope / callerSessionId / requestActionApproval。
+const appActionRegistry = createAIToolRegistry([
+    forwardEntries(
+        ['get_lifecycle_hooks', 'add_lifecycle_hook', 'update_lifecycle_hook', 'remove_lifecycle_hook',
+            'get_pre_commands', 'add_pre_command', 'update_pre_command', 'remove_pre_command'],
+        (action, p, actx) => lifecycleHooksCtl.handleAppAction(action, p, actx.requestActionApproval),
+    ),
+    forwardEntries(
+        ['db_list_connections', 'db_save_connection', 'db_delete_connection', 'db_test_connection'],
+        (action, p, actx) => dbAppActions(action, p, actx.requestActionApproval),
+    ),
+    // AI 生成模型管理（tool-action-registry P3 首批）：bundle 工厂落 ai/gen 域模块
+    createGenModelAppActions({get aiPanel() { return aiPanel; }}),
+    // AI 会话管理四动作（tool-action-registry P3 批2）：bundle 工厂落 ai/session 域模块
+    createSessionAppActions({get aiPanel() { return aiPanel; }}),
+    // 应用状态只读快照五动作（tool-action-registry P3 批3）：bundle 落 shell/app-action-context.js
+    createAppStateActions({
+        get aiPanel() { return aiPanel; },
+        get backend() { return backend; },
+        get explorer() { return explorer; },
+        get settings() { return settings; },
+        get gitStateCache() { return gitStateCache; },
+        get file() { return file; },
+        get terminalUI() { return terminalUI; },
+        currentSidebarView: () => currentSidebarView(),
+    }),
+]);
 
 // 绑定便签真钩子（顶部早期 let 间接层的落点）：启动期事件先到也只摸到 null，不摸未初始化的 const
 memoFocusHook = () => { if (memoOnWindowFocus) memoOnWindowFocus(); };

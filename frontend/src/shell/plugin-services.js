@@ -209,3 +209,40 @@ export function runningServicesFor(path, statuses) {
     }
     return out;
 }
+
+// —— 写盘归因（宿主接线用）——————————————————————————————————————
+
+/**
+ * 工作区文件变更的插件服务归因：宿主把本工厂的返回值挂到 workspace-changed 事件上。
+ *
+ * sidecar 是独立进程，宿主看不见它的写调用，只能事后按「运行中的服务 × spec.cwd 前缀」
+ * 做启发式归因（runningServicesFor）——把「文件已在外部修改」补成「插件 X 的服务改的」，
+ * 让用户知道该信任谁；不改任何重载 / 冲突判定逻辑。防抖计时器归属本工厂实例。
+ */
+export function createServiceWriteAttribution(deps) {
+    let timer = 0;
+    return function attributeServiceWrites(payload) {
+        if (!payload || payload.overflow) return;
+        const paths = Array.isArray(payload.paths) ? payload.paths : [];
+        const root = String(payload.root || '');
+        if (!paths.length || !root) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            const be = deps.backend;
+            Promise.resolve(be && be.AppServiceList ? be.AppServiceList() : [])
+                .then((list) => {
+                    const owners = new Map();
+                    // 一批事件最多取前 50 条做归因：批量写入时结果一样，多的只是开销
+                    for (const rel of paths.slice(0, 50)) {
+                        for (const record of runningServicesFor(root + '/' + rel, list)) {
+                            owners.set(record.pluginId, record);
+                        }
+                    }
+                    if (!owners.size) return;
+                    const names = [...new Set([...owners.values()].map((r) => r.pluginName || r.pluginId))];
+                    deps.flash('插件「' + names.join('、') + '」的后台服务修改了工作区文件');
+                })
+                .catch(() => {}); // 归因是尽力而为的提示：backend 不在 / 服务清单失败时静默放弃
+        }, 400);
+    };
+}

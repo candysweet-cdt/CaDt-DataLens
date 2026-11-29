@@ -36,6 +36,13 @@ const ACTIVITY_ACTION_LABEL = {
     storage: '存储', activity: '记录',
 };
 
+// 少数 AI 侧动作值得给中文名（跨会话读统计 / 主动压缩），其余仍按「域 · 动作」显示
+const ACTIVITY_ACTION_NAME_LABEL = {
+    'ai.session-stats': '读取会话统计',
+    'ai.compact-request': '请求压缩上下文',
+    'ai.compact-run': '执行压缩',
+};
+
 function node(id) {
     return hostEl ? hostEl.querySelector('#' + id) : document.getElementById(id);
 }
@@ -161,6 +168,8 @@ const ACTIVITY_ACTOR_LABEL = {user: '用户', ai: 'AI', system: '系统'};
 // ===== 详情构造 =====
 function actionLabel(action) {
     const text = String(action || '');
+    const named = ACTIVITY_ACTION_NAME_LABEL[text];
+    if (named) return 'AI · ' + named;
     const domain = text.split('.')[0];
     const zh = ACTIVITY_ACTION_LABEL[domain];
     return zh ? zh + ' · ' + text.slice(domain.length + 1) : text;

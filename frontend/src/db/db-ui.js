@@ -161,7 +161,7 @@ async function addSqlite() {
 // 新建空库文件（方案 §11.9）：保存对话框选路径 → Go 建库（存在即报错，绝不覆盖）
 // → 默认允许编辑加入工作区（建库就是为了写，行菜单可改）。
 async function addSqliteNew() {
-    const pick = await deps.backend.ShowSaveFileDialog('新建 SQLite 数据库', '新数据库.db');
+    const pick = await deps.backend.ShowSaveFileDialog('新建 SQLite 数据库', '新数据库.db', '*.db');
     const path = String(pick || '');
     if (!path) return;
     try {

@@ -505,7 +505,7 @@ async function exportData(kind) {
     const target = (db && db !== 'main' ? db + '.' : '') + table;
     let path = '';
     try {
-        path = await deps.backend.ShowSaveFileDialog('导出数据（当前已加载的 ' + serverRows.length + ' 行）', target + '.' + ext);
+        path = await deps.backend.ShowSaveFileDialog('导出数据（当前已加载的 ' + serverRows.length + ' 行）', target + '.' + ext, ext === 'jsonl' ? '*.jsonl' : '*.csv');
     } catch (e) {
         return; // 用户取消保存对话框（尽力而为路径）
     }
@@ -559,7 +559,7 @@ ddlBtn.addEventListener('click', (ev) => {
             {label: '导出 DDL…', icon: 'download', action: async () => {
                 let path = '';
                 try {
-                    path = await deps.backend.ShowSaveFileDialog('导出 DDL', table + '.sql');
+                    path = await deps.backend.ShowSaveFileDialog('导出 DDL', table + '.sql', '*.sql');
                 } catch (e) {
                     return; // 取消保存对话框（尽力而为路径）
                 }

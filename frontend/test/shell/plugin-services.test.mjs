@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-    bindServiceBackend, buildServiceSpecs, clearPluginServices, getPluginServices,
+    bindServiceBackend, buildServiceSpecs, clearPluginServices, createServiceWriteAttribution, getPluginServices,
     registerPluginService, runningServicesFor, serviceLogs, serviceStatus, startService, stopService,
 } from '../../src/shell/plugin-services.js';
 
@@ -175,7 +175,41 @@ test('写盘归因：runningServicesFor 按 cwd 前缀命中运行中的服务',
 test('写盘归因接线（源码守卫）：main.js 在 workspace-changed 分支调用归因', () => {
     const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
     assert.match(main, /attributePluginServiceWrites\(payload\)/);
-    assert.match(main, /runningServicesFor\(root \+ '\/' \+ rel, list\)/);
+    // 归因实现下沉 plugin-services.js（2026-11-29 第 4 批）：组合根只留工厂接线
+    assert.match(main, /createServiceWriteAttribution\(\{/);
+    const svc = readFileSync(new URL('../../src/shell/plugin-services.js', import.meta.url), 'utf8');
+    assert.match(svc, /runningServicesFor\(root \+ '\/' \+ rel, list\)/);
     // 归因只补提示，不能因此改变重载 / 冲突判定：既有调用必须原样还在
     assert.match(main, /handleExternalDocChanges\(payload\)/);
+});
+
+test('写盘归因工厂：运行中服务 cwd 前缀命中 → 防抖后 flash 提示', async () => {
+    clearPluginServices();
+    registerPluginService('alpha', 'D:/ws/repo/services/alpha', {id: 'srv', exe: 'x'});
+    const flashes = [];
+    const attr = createServiceWriteAttribution({
+        get backend() { return {AppServiceList: async () => [{id: 'alpha-srv', state: 'running'}]}; },
+        get flash() { return (msg) => flashes.push(msg); },
+    });
+    attr({root: 'D:/ws/repo', paths: ['services/alpha/data/x.json']});
+    await new Promise((r) => setTimeout(r, 450)); // 防抖 400ms
+    assert.equal(flashes.length, 1);
+    assert.match(flashes[0], /alpha/);
+    assert.match(flashes[0], /后台服务修改了工作区文件/);
+});
+
+test('写盘归因工厂：未命中 / overflow / 空 root / 无 payload 都不提示', async () => {
+    clearPluginServices();
+    registerPluginService('alpha', 'D:/ws/repo/services/alpha', {id: 'srv', exe: 'x'});
+    const flashes = [];
+    const attr = createServiceWriteAttribution({
+        get backend() { return {AppServiceList: async () => [{id: 'alpha-srv', state: 'running'}]}; },
+        get flash() { return (msg) => flashes.push(msg); },
+    });
+    attr({root: 'D:/ws/repo', paths: ['other/x.json']});                        // 前缀未命中
+    attr({root: 'D:/ws/repo', paths: ['services/alpha/x.md'], overflow: true}); // 溢出事件不做归因
+    attr({root: '', paths: ['services/alpha/x.md']});                           // 无 root
+    attr(null);                                                                 // 无 payload
+    await new Promise((r) => setTimeout(r, 450)); // 防抖 400ms
+    assert.equal(flashes.length, 0);
 });

@@ -11,7 +11,7 @@ import {iconSvg} from '../core/icons.js';
 import {legacyPathKey} from '../core/path-key.js';
 import {el} from '../core/dom.js';
 import {overlayStack} from '../core/overlay-stack.js';
-import {formatBytes} from '../core/humanize.js';
+import {formatBytes} from '../core/humanize.ts';
 
 export function createExplorerOps(deps) {
 
@@ -85,6 +85,10 @@ function setFileClipboard(targets, cut) {
         !all.some((other) =>
             other.isDir && !samePathValue(other.path, item.path) && pathWithinValue(other.path, item.path)));
     if (!items.length) return;
+    // 同步写进系统剪贴板（CF_HDROP），资源管理器 / 其它吃文件剪贴板的程序据此粘贴。
+    // fire-and-forget：本函数是同步入口（菜单 action / 键盘处理直接调用），写系统剪贴板
+    // 失败不能打断内存态——应用内粘贴仍然可用。
+    syncFilesToSystemClipboard(items, !!cut);
     const same = deps.fileClipboard && deps.fileClipboard.cut === !!cut &&
         deps.fileClipboard.items.length === items.length &&
         items.every((item) => deps.fileClipboard.items.some((old) => samePathValue(old.path, item.path)));
@@ -97,6 +101,59 @@ function setFileClipboard(targets, cut) {
     deps.flash(items.length === 1
         ? (cut ? '已剪切：' : '已复制：') + items[0].name
         : (cut ? '已剪切 ' : '已复制 ') + items.length + ' 项');
+}
+
+// syncFilesToSystemClipboard 把文件列表写进系统剪贴板（后端 CF_HDROP）。
+// 绑定缺失（旧后端 / 非 Windows）时静默跳过，回退纯内存态，与改前行为一致。
+function syncFilesToSystemClipboard(items, cut) {
+    if (!deps.backend || !deps.backend.CopyFilesToClipboard) return;
+    try {
+        Promise.resolve(deps.backend.CopyFilesToClipboard(items.map((item) => item.path), cut))
+            .catch(() => deps.flash('复制到系统剪贴板失败，应用内粘贴仍可用', true));
+    } catch (e) {
+        // 同步抛出（后端代理本身异常）与异步失败同等处理：只提示，不影响内存态。
+        deps.flash('复制到系统剪贴板失败，应用内粘贴仍可用', true);
+    }
+}
+
+// externalClipItems 把 ReadClipboardFiles 的 entries 归一成内存态同款条目。
+// Go 侧已经滤掉不存在的路径（只计入 missing），这里只做去重与缺省名兜底。
+function externalClipItems(external) {
+    const entries = external && Array.isArray(external.entries) ? external.entries : [];
+    const items = [];
+    for (const entry of entries) {
+        if (!entry || !entry.path) continue;
+        if (items.some((old) => samePathValue(old.path, entry.path))) continue;
+        items.push({path: entry.path, name: entry.name || deps.baseNameOf(entry.path), isDir: !!entry.isDir});
+    }
+    return items;
+}
+
+// resolvePasteClip 是粘贴来源的唯一决策点（纯函数，单测直接调）：
+//   ① 系统剪贴板里有仍然存在的文件 → 用它（哪怕内存态也在：内存态可能已被外部复制覆盖）；
+//   ② 系统剪贴板列着文件但全都已不存在 → 明确报失效，不刷一串失败、也不退回陈旧内存态；
+//   ③ 系统剪贴板没有文件（文本/图片占着，或非 Windows）→ 回退内存态；
+//   ④ 两边都没有 → none。
+function resolvePasteClip(external, memory) {
+    const items = externalClipItems(external);
+    if (items.length) return {status: 'files', clip: {items, cut: !!external.cut}};
+    const missing = external ? Math.max(0, Math.floor(Number(external.missing) || 0)) : 0;
+    if (missing > 0) return {status: 'missing', clip: null};
+    if (memory && Array.isArray(memory.items) && memory.items.length) {
+        return {status: 'files', clip: {items: memory.items, cut: !!memory.cut}};
+    }
+    return {status: 'none', clip: null};
+}
+
+// readExternalClipboardFiles 读系统剪贴板里的文件列表；绑定缺失或读取失败返回 null，
+// 让 resolvePasteClip 走内存态回退（旧后端 / 剪贴板被别的程序占着）。
+async function readExternalClipboardFiles() {
+    if (!deps.backend || !deps.backend.ReadClipboardFiles) return null;
+    try {
+        return await deps.backend.ReadClipboardFiles();
+    } catch (e) {
+        return null;
+    }
 }
 
 function applyMovedPath(oldPath, newPath) {
@@ -275,15 +332,21 @@ async function moveEntriesByDrag(items, destDir) {
 }
 
 async function pasteFileClipboard(targetInfo) {
-    if (!deps.fileClipboard || !deps.fileClipboard.items.length) {
-        deps.flash('剪贴板中没有文件', true);
-        return;
-    }
     if (deps.settings.readOnlyMode) {
         deps.flash('只读模式下不能粘贴', true);
         return;
     }
-    const clip = deps.fileClipboard;
+    // 系统剪贴板优先：外部（资源管理器等）复制的文件靠它；没有才回退内存态。
+    const resolved = resolvePasteClip(await readExternalClipboardFiles(), deps.fileClipboard);
+    if (resolved.status === 'missing') {
+        deps.flash('剪贴板里的文件已不存在', true);
+        return;
+    }
+    if (!resolved.clip) {
+        deps.flash('剪贴板中没有文件', true);
+        return;
+    }
+    const clip = resolved.clip;
     const destDir = targetInfo && targetInfo.isDir ? targetInfo.path : parentFolderOf(targetInfo && targetInfo.path);
     if (!destDir) {
         deps.flash('无法确定粘贴目录', true);
@@ -937,7 +1000,9 @@ function showExplorerMenu(info, x, y) {
         label: '粘贴',
         shortcut: 'Ctrl+V',
         icon: 'paste',
-        disabled: !!deps.settings.readOnlyMode || !deps.fileClipboard || !deps.fileClipboard.items.length,
+        // 系统剪贴板里的文件只有异步读得到，菜单是同步渲染的，所以不再按内存态禁用：
+        // 只拦只读模式（写盘），点下去再异步判定「剪贴板里没有文件」并提示。
+        disabled: !!deps.settings.readOnlyMode,
         action: () => pasteFileClipboard(info),
     });
     items.push({sep: true});
@@ -998,16 +1063,35 @@ function showFileHashDialog(path) {
     }
     let disposed = false;
     const rows = {};
-    const root = el('div', 'explorer-hash-dlg');
+    const root = el('div', 'dialog explorer-hash-dlg');
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', '文件哈希');
+    // 标准 .dialog 外壳：头部用 .dialog-head 命中 main.js 的 createDialogDrag 规则（可拖动）
+    const head = el('div', 'dialog-head');
+    const headMain = el('div', 'dialog-head-main');
+    const headIcon = el('span', 'dialog-icon');
+    headIcon.innerHTML = iconSvg('shield', 16);
+    headMain.append(headIcon, el('span', 'dialog-title', '文件哈希'));
+    const headClose = el('button', 'dialog-close');
+    headClose.type = 'button';
+    headClose.setAttribute('aria-label', '关闭');
+    headClose.innerHTML = iconSvg('close', 10);
+    headClose.addEventListener('click', () => closeDialog());
+    head.append(headMain, headClose);
+    root.appendChild(head);
+
+    const body = el('div', 'dialog-body');
     const name = String(path).split(/[\\/]/).pop() || path;
-    const head = el('div', 'explorer-hash-head', name);
+    const fileCard = el('div', 'explorer-hash-file');
+    fileCard.appendChild(el('div', 'explorer-hash-fname', name));
     const meta = el('div', 'explorer-hash-meta', '计算中…');
-    root.append(head, meta);
+    fileCard.appendChild(meta);
+    body.appendChild(fileCard);
     for (const algo of FILE_HASH_ALGOS) {
-        const row = el('div', 'explorer-hash-row');
+        const row = el('div', 'explorer-hash-row' + (algo === 'sha256' ? ' rec' : ''));
         const label = el('span', 'explorer-hash-name', FILE_HASH_LABELS[algo] || algo);
         const value = el('span', 'explorer-hash-value mono', '…');
-        const copyBtn = el('button', 'explorer-hash-copy', '复制');
+        const copyBtn = el('button', 'dlg-btn explorer-hash-copy', '复制');
         copyBtn.type = 'button';
         copyBtn.disabled = true;
         copyBtn.addEventListener('click', () => {
@@ -1015,11 +1099,13 @@ function showFileHashDialog(path) {
             if (text) Promise.resolve(deps.copyText(text, algo.toUpperCase() + ' 哈希')).catch(() => {});
         });
         row.append(label, value, copyBtn);
-        root.append(row);
+        body.appendChild(row);
         rows[algo] = {value, copyBtn, done: false};
     }
-    const foot = el('div', 'explorer-hash-foot');
-    const copyAllBtn = el('button', 'explorer-hash-copy', '复制全部');
+    root.appendChild(body);
+
+    const foot = el('div', 'dialog-footer');
+    const copyAllBtn = el('button', 'dlg-btn', '复制全部');
     copyAllBtn.type = 'button';
     copyAllBtn.disabled = true;
     copyAllBtn.addEventListener('click', () => {
@@ -1029,11 +1115,11 @@ function showFileHashDialog(path) {
             .join('\r\n');
         if (text) Promise.resolve(deps.copyText(text, '全部哈希')).catch(() => {});
     });
-    const closeBtn = el('button', 'explorer-hash-copy', '关闭');
+    const closeBtn = el('button', 'dlg-btn', '关闭');
     closeBtn.type = 'button';
     closeBtn.addEventListener('click', () => closeDialog());
-    foot.append(copyAllBtn, closeBtn);
-    root.append(foot);
+    foot.append(closeBtn, copyAllBtn);
+    root.appendChild(foot);
     // 弹层硬规范：注册进 overlay-stack + 自挂 DOM（overlay-stack 只管栈序与 z-index，
     // el 的挂载 / 拆除是调用方职责——审查 P0；先 root.remove() 自拆再 dispose 出栈）
     const handle = overlayStack.open({
@@ -1089,6 +1175,7 @@ function showFileHashDialog(path) {
         pathWithinValue,
         clipboardItems,
         setFileClipboard,
+        resolvePasteClip,
         applyMovedPath,
         runPasteItems,
         moveEntriesByDrag,

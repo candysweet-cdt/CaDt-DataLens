@@ -461,16 +461,38 @@ export function createMavenPanel(deps) {
         const wrap = document.createElement('div');
         wrap.className = 'maven-goal-dialog';
         const box = document.createElement('div');
-        box.className = 'maven-goal-box';
-        const title = document.createElement('div');
-        title.className = 'maven-goal-title';
-        title.textContent = '执行 Maven 目标';
+        box.className = 'dialog maven-goal-box';
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-label', '执行 Maven 目标');
+        // 标准 .dialog 头部：命中 createDialogDrag 的 .dialog-head 规则（可拖动）
+        const head = document.createElement('div');
+        head.className = 'dialog-head';
+        const headMain = document.createElement('div');
+        headMain.className = 'dialog-head-main';
+        const headIcon = document.createElement('span');
+        headIcon.className = 'dialog-icon';
+        headIcon.innerHTML = iconSvg('maven', 15);
+        headMain.append(headIcon, Object.assign(document.createElement('span'), {
+            className: 'dialog-title', textContent: '执行 Maven 目标',
+        }));
+        const headClose = document.createElement('button');
+        headClose.type = 'button';
+        headClose.className = 'dialog-close';
+        headClose.setAttribute('aria-label', '关闭');
+        headClose.innerHTML = iconSvg('close', 10);
+        headClose.addEventListener('click', () => close());
+        head.append(headMain, headClose);
+        box.appendChild(head);
+        const body = document.createElement('div');
+        body.className = 'dialog-body maven-goal-body';
         const hint = document.createElement('div');
         hint.className = 'maven-goal-hint';
         hint.textContent = '输入 goal 与参数，空格分隔：如 clean package -DskipTests 或 org.example:plugin:1.0:go。在项目根执行，走运行面板输出。';
         const input = createInput({placeholder: 'clean package', attrs: {spellcheck: 'false'}});
+        body.append(hint, input.element);
+        box.appendChild(body);
         const actions = document.createElement('div');
-        actions.className = 'maven-goal-actions';
+        actions.className = 'dialog-footer maven-goal-actions';
         const cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.className = 'dlg-btn';
@@ -480,7 +502,7 @@ export function createMavenPanel(deps) {
         run.className = 'dlg-btn primary';
         run.textContent = '运行';
         actions.append(cancel, run);
-        box.append(title, hint, input.element, actions);
+        box.appendChild(actions);
         wrap.append(box);
         let handle = null;
         const close = () => {

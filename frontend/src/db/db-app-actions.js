@@ -10,6 +10,7 @@
 // 工作区清单走 db-registry.js 的纯函数（与侧栏同一套语义）。
 
 import {removeAllWorkspaceDbRefs, syncWorkspaceDbRef} from './db-registry.js';
+import {buildActionApprovalSpec} from '../ai/security/ai-action-specs.js';
 
 export function createDbAppActions(deps) {
     // deps：{backend, settings（活对象）, persistSettingsLight, workspaceFolder（字符串 getter）}
@@ -61,20 +62,16 @@ export function createDbAppActions(deps) {
                     driver: String(params.driver || 'mysql') === 'mariadb' ? 'mariadb' : 'mysql',
                 };
                 if (typeof requestActionApproval === 'function') {
-                    const answer = await requestActionApproval({
-                        action: 'db_save_connection',
-                        title: (cfg.id ? '更新' : '新建') + '数据库连接：' + name,
-                        target: host + ':' + cfg.port + (cfg.database ? '/' + cfg.database : ''),
-                        oldValue: cfg.id ? '已有连接（更新配置）' : '未配置',
-                        newValue: user + '@' + host + ':' + cfg.port +
-                            (cfg.allowEdit ? ' · 允许编辑' : ' · 只读') +
-                            (params.addToWorkspace !== false ? ' · 加入当前工作区' : ''),
-                        risk: 'medium',
-                        warnings: [
-                            '密码将经 DPAPI 加密存储在本机，不会回传到对话',
-                            '连接仅用于本应用的数据库浏览面板',
-                        ],
-                    });
+                    const answer = await requestActionApproval(buildActionApprovalSpec('db_save_connection', {
+                        hasId: !!cfg.id,
+                        name,
+                        host,
+                        port: cfg.port,
+                        database: cfg.database,
+                        user,
+                        allowEdit: cfg.allowEdit,
+                        addToWorkspace: params.addToWorkspace !== false,
+                    }));
                     if (!answer || !answer.approved) {
                         return {saved: false, denied: true, note: '用户拒绝了本次连接配置'};
                     }
@@ -101,15 +98,13 @@ export function createDbAppActions(deps) {
                 const list = await deps.backend.DBListConnections() || [];
                 const cfg = list.find((c) => c.id === id);
                 if (typeof requestActionApproval === 'function') {
-                    const answer = await requestActionApproval({
-                        action: 'db_delete_connection',
-                        title: '删除数据库连接：' + (cfg ? cfg.name : id),
-                        target: cfg ? cfg.host + ':' + cfg.port + (cfg.database ? '/' + cfg.database : '') : id,
-                        oldValue: '已配置',
-                        newValue: '删除（配置 + 加密凭据 + 工作区引用）',
-                        risk: 'high',
-                        warnings: ['保存的密码（加密凭据）一并删除，不可恢复；不影响数据库本身'],
-                    });
+                    const answer = await requestActionApproval(buildActionApprovalSpec('db_delete_connection', {
+                        id,
+                        name: cfg ? cfg.name : '',
+                        host: cfg ? cfg.host : '',
+                        port: cfg ? cfg.port : '',
+                        database: cfg ? cfg.database : '',
+                    }));
                     if (!answer || !answer.approved) {
                         return {deleted: false, denied: true, note: '用户拒绝了本次删除'};
                     }

@@ -34,7 +34,7 @@
 //   挂了 actions 自动启用 sticky（读完了才点得中链接）。
 // 动作链接只用 createElement + textContent 渲染，绝不 innerHTML——原始 HTML 不执行是硬要求。
 
-import {parseJson} from './json-safe.js';
+import {parseJson} from './json-safe.ts';
 
 export const SHOW_DELAY_MS = 1000; // 首次悬停的「停留」窗口（对齐 macOS 的 1s；别往下调回 250 = 悬停即弹）
 export const RESHOW_DELAY_MS = 150; // 热窗口内的再次显示（Windows TTDT_RESHOW 约 initial/5）
@@ -151,12 +151,14 @@ function pointerInBubble() {
 }
 
 // ===== 定位与内容渲染 =====
-// 默认摆在锚点下方；data-tip-placement=left/right 可显式选择左右侧（会话滑轨在左缘时用 right）。
+// 默认摆在锚点下方；data-tip-placement=left/right/top 可显式选择左右侧或上方
+// （会话滑轨在左缘时用 right；浏览器工具栏下方紧贴 WebView2 原生控件时用 top——
+// 原生 HWND 恒盖在主 WebView 之上，DOM 的 z-index 压不过，气泡弹到网页区域会被整块盖住）。
 // 空间不足时自动翻到对侧，最后再做视口钳制；follow/retether 重摆复用同一段数学。
 export function tipPosition(rect, width, height, viewportWidth, viewportHeight, placement = 'bottom') {
     const margin = VIEWPORT_MARGIN;
     const gap = GAP;
-    const side = placement === 'left' || placement === 'right' ? placement : 'bottom';
+    const side = placement === 'left' || placement === 'right' || placement === 'top' ? placement : 'bottom';
     let x = rect.left + rect.width / 2 - width / 2;
     let y = rect.bottom + gap;
     if (side === 'right') {
@@ -167,6 +169,9 @@ export function tipPosition(rect, width, height, viewportWidth, viewportHeight, 
         x = rect.left - width - gap;
         y = rect.top + rect.height / 2 - height / 2;
         if (x < margin && rect.right + gap + width <= viewportWidth - margin) x = rect.right + gap;
+    } else if (side === 'top') {
+        y = rect.top - height - gap;
+        if (y < margin && rect.bottom + gap + height <= viewportHeight - margin) y = rect.bottom + gap;
     } else if (y + height > viewportHeight - margin && rect.top - height - gap >= margin) {
         y = rect.top - height - gap;
     }

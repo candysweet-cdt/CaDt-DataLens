@@ -717,7 +717,7 @@ export function createDbSessionTree(deps) {
                     if (!sql) return;
                     let path = '';
                     try {
-                        path = await deps.backend.ShowSaveFileDialog('导出 DDL', obj.name + '.sql');
+                        path = await deps.backend.ShowSaveFileDialog('导出 DDL', obj.name + '.sql', '*.sql');
                     } catch (e) {
                         return; // 取消保存对话框（尽力而为路径）
                     }

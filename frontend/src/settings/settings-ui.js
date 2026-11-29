@@ -7,6 +7,7 @@
 import {createActivityLog} from '../core/activity-log.js';
 import {iconSvg} from '../core/icons.js';
 import {kvGetJson} from '../core/kv-store.js';
+import {mdPreviewWidthCss} from '../core/md-preview-width.js';
 import {isDocReadOnly} from '../core/readonly.js';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../core/code-shot.js';
 import {refreshFileIconElements, setFileIconTheme} from '../core/fileicons.js';
@@ -977,8 +978,8 @@ function syncAboutBannerByTime() {
 function applySettings() {
     // 便签字体档位非法值收敛（档位表见 bridge/memo-model.js 的 MEMO_FONT_TIERS）
     if (!['default', 'large', 'mono'].includes(deps.settings.memoFont)) deps.settings.memoFont = 'default';
-    const mdWidth = String(deps.settings.mdPreviewWidth || '0');
-    document.documentElement.style.setProperty('--md-preview-max', mdWidth === '0' ? 'none' : mdWidth + 'px');
+    // 阅读列宽：auto = min(容器宽度, 1320px)（默认），0 = 不限宽跟随，其余是固定像素
+    document.documentElement.style.setProperty('--md-preview-max', mdPreviewWidthCss(deps.settings.mdPreviewWidth));
     const aiWidth = String(deps.settings.aiFullscreenWidth || 'auto');
     document.documentElement.style.setProperty('--ai-fullscreen-width',
         aiWidth === 'auto' ? 'min(100%, 920px)' : (aiWidth === '0' ? '100%' : aiWidth + 'px'));

@@ -87,22 +87,30 @@ func registerClipboardFormat(name string) uintptr {
 	return id
 }
 
-// readClipboardFormat 读出某个剪贴板格式的原始字节。剪贴板随时可能被别的进程占用，
-// OpenClipboard 失败时短暂重试几次。
-func readClipboardFormat(format uintptr) []byte {
-	opened := false
+// openClipboardWithRetry 打开剪贴板。剪贴板随时可能被别的进程占用（Office 的剪贴板
+// 管理器、其它编辑器），失败时短暂重试几次。
+// 注意：OpenClipboard 与 CloseClipboard 必须在同一个 OS 线程上，调用方负责 LockOSThread。
+func openClipboardWithRetry() bool {
 	for attempt := 0; attempt < 6; attempt++ {
 		if ok, _, _ := procOpenClipboard.Call(0); ok != 0 {
-			opened = true
-			break
+			return true
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !opened {
+	return false
+}
+
+// readClipboardFormat 读出某个剪贴板格式的原始字节（自己开合剪贴板）。
+func readClipboardFormat(format uintptr) []byte {
+	if !openClipboardWithRetry() {
 		return nil
 	}
 	defer procCloseClipboard.Call()
+	return readFormatLocked(format)
+}
 
+// readFormatLocked 读出某个剪贴板格式的原始字节；调用方必须已经 OpenClipboard。
+func readFormatLocked(format uintptr) []byte {
 	handle, _, _ := procGetClipboardData.Call(format)
 	if handle == 0 {
 		return nil

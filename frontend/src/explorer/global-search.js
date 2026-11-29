@@ -6,6 +6,7 @@
 import {fileIconSpec} from '../core/fileicons.js';
 import {createSelect, createCheckbox} from '../core/form-controls.js';
 import {overlayStack} from '../core/overlay-stack.js';
+import {renderEmptyState} from '../core/empty-state.js';
 
 /**
  * 搜索命中（文件命中与会话命中的并集；会话命中带 aiSession 标记）。
@@ -268,13 +269,15 @@ function closeGlobalSearch() {
     }
 }
 
-/** @param {string} text */
+/**
+ * 全局搜索空态：走 core/empty-state 统一观感（图标圈 + 标题 + 提示）。
+ * @param {string} text
+ */
 function showGlobalSearchEmpty(text) {
     deps.els.gsList.textContent = '';
-    const empty = document.createElement('div');
-    empty.className = 'gs-empty';
-    empty.textContent = text;
-    deps.els.gsList.appendChild(empty);
+    deps.els.gsList.appendChild(renderEmptyState({
+        icon: 'search', title: text, hint: '换个关键词，或检查搜索范围是否包含当前工作区',
+    }));
 }
 
 // ===== 搜索执行 =====

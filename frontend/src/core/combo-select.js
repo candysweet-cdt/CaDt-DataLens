@@ -63,7 +63,8 @@ export function filterComboItems(items, query) {
  * value 是 getter 返回当前选中的 option value；setItems(items) 整体替换候选（模型列表重载用）。
  * @param {ComboSelectOptions} [o]
  * @returns {{element: HTMLElement, control: HTMLInputElement, value: string,
- *            close: () => void, setItems: (next: ComboItem[]) => void}}
+ *            close: () => void, setItems: (next: ComboItem[]) => void,
+ *            setValue: (next: string) => void}}
  */
 export function createComboSelect(o = {}) {
     // 快照持有：工厂复制调用方的数组，setItems 也整体替换内部列表——
@@ -250,6 +251,17 @@ export function createComboSelect(o = {}) {
          */
         setItems(next) {
             items = Array.isArray(next) ? next.slice() : [];
+            if (isOpen()) { activeIdx = -1; renderPanel(control.value); }
+        },
+        /**
+         * 回填选中值（载入历史 / 收藏等外部数据用）。值不在候选里时照常记下并写回输入框，
+         * 与 setItems 的语义一致——由调用方保证候选已就绪。
+         * @param {string} next
+         */
+        setValue(next) {
+            current = String(next == null ? '' : next);
+            const selected = items.find((it) => String(it.value) === current);
+            control.value = selected ? labelOf(selected) : current;
             if (isOpen()) { activeIdx = -1; renderPanel(control.value); }
         },
     };
