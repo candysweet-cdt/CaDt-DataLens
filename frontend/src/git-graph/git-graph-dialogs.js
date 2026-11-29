@@ -1,3 +1,4 @@
+// @ts-check
 // git-graph-dialogs.js：Git 图谱的三个操作对话框——新建分支（IDEA 图4）、
 // 分支重置（软/混合/硬三选一，图6）、签出冲突（强制/智能/不签出，图5）。
 // 轻量模态已进全局弹层栈（modal 档）：Esc 由栈按层序退（图谱面板域的层也在栈里），
@@ -7,12 +8,30 @@ import {iconSvg} from '../core/icons.js';
 import {overlayStack} from '../core/overlay-stack.js';
 import {createInput, createSwitch} from '../core/form-controls.js';
 
+/**
+ * git-graph 主模块下发的上下文（真实构造见 git-graph.js createGitGraph，getter 转发）。
+ * @typedef {Object} GitGraphDialogsCtx
+ * @property {import('../types/backend').Backend} backend Wails 绑定（Backend 生成类型真实消费方）
+ * @property {() => string} gitDir 当前仓库目录
+ * @property {(msg: string) => void} flash 用户可见提示
+ * @property {{refs?: {current?: string} | null}} state 图谱共享状态（本层只读当前分支名）
+ */
+/**
+ * 提交行最小形状（列表行数据，本层只读 sha / subject / author）。
+ * @typedef {Object} GitGraphDialogsCommitLike
+ * @property {string} sha
+ * @property {string} [subject]
+ * @property {string} [author]
+ */
+
+/** @param {GitGraphDialogsCtx} ctx */
 export function createGitGraphDialogs(ctx) {
 
     // ---- 模态骨架 ----
 
     // openModal 建一个自持遮罩的模态卡片，返回 {card, close}。
     let modalCount = 0;
+    /** @param {string} title @returns {{card: HTMLElement, close: () => void}} */
     function openModal(title) {
         const overlay = document.createElement('div');
         overlay.className = 'gg-modal-overlay';
@@ -50,6 +69,7 @@ export function createGitGraphDialogs(ctx) {
     }
 
     // mkFooter 在卡片底部生成按钮行：[{label, primary, danger, onClick}]
+    /** @param {HTMLElement} card @param {ReadonlyArray<{label: string, primary?: boolean, danger?: boolean, onClick: () => void}>} buttons @returns {HTMLElement} */
     function mkFooter(card, buttons) {
         const foot = document.createElement('div');
         foot.className = 'gg-modal-foot';
@@ -65,6 +85,7 @@ export function createGitGraphDialogs(ctx) {
         return foot;
     }
 
+    /** @param {HTMLElement} card @returns {HTMLElement} */
     function mkErr(card) {
         const err = document.createElement('div');
         err.className = 'gg-modal-err hidden';
@@ -72,12 +93,14 @@ export function createGitGraphDialogs(ctx) {
         return err;
     }
 
+    /** @param {HTMLElement} err @param {string} msg */
     function showErr(err, msg) {
         err.textContent = msg;
         err.classList.remove('hidden');
     }
 
     // ---- 新建分支（IDEA 图4：分支名 + 签出分支勾选 + 创建/取消） ----
+    /** @param {GitGraphDialogsCommitLike} c @param {((name?: string) => void) | null | undefined} [onDone] */
     function openBranchDialog(c, onDone) {
         const {card, close} = openModal('从 ' + (c.sha || '').slice(0, 7) + ' 创建分支');
         const row = document.createElement('div');
@@ -131,11 +154,13 @@ export function createGitGraphDialogs(ctx) {
     }
 
     // ---- 分支重置（IDEA 图6：当前分支 -> 提交，软/混合/硬三选一 + 说明） ----
+    /** @type {ReadonlyArray<{mode: string, name: string, desc: string, warn?: string}>} */
     const RESET_MODES = [
         {mode: 'soft', name: '软', desc: '文件不会更改，差异将暂存以待提交。'},
         {mode: 'mixed', name: '混合', desc: '文件不会更改，差异也不进行暂存。'},
         {mode: 'hard', name: '硬', desc: '文件将还原为所选提交的状态。', warn: '警告: 任何本地更改都将丢失。'},
     ];
+    /** @param {GitGraphDialogsCommitLike} c @param {(() => void) | null | undefined} [onDone] */
     function openResetDialog(c, onDone) {
         const {card, close} = openModal('Git 重置');
         const branch = (ctx.state.refs && ctx.state.refs.current) || 'HEAD';
@@ -152,7 +177,7 @@ export function createGitGraphDialogs(ctx) {
         let picked = 'mixed';
         const group = document.createElement('div');
         group.className = 'gg-reset-options';
-        const rows = [];
+        const rows = /** @type {HTMLButtonElement[]} */ ([]);
         for (const m of RESET_MODES) {
             const rowEl = document.createElement('button');
             rowEl.type = 'button';
@@ -177,7 +202,8 @@ export function createGitGraphDialogs(ctx) {
             rowEl.append(radio, box);
             rowEl.addEventListener('click', () => {
                 picked = m.mode;
-                for (const r of rows) r.firstChild.classList.toggle('on', r.dataset.mode === picked);
+                // 首个子节点恒是 radio 圆点（构造顺序保证），cast 为 HTMLElement 过类型门
+                for (const r of rows) (/** @type {HTMLElement} */ (r.firstChild)).classList.toggle('on', r.dataset.mode === picked);
             });
             rowEl.dataset.mode = m.mode;
             rows.push(rowEl);
@@ -211,6 +237,7 @@ export function createGitGraphDialogs(ctx) {
     }
 
     // ---- 签出冲突（IDEA 图5：列出会被覆盖的文件，强制/智能/不签出） ----
+    /** @param {GitGraphDialogsCommitLike} c @param {string[]} files @param {(() => void) | null | undefined} [onDone] */
     function openCheckoutConflict(c, files, onDone) {
         const {card, close} = openModal('Git 签出 问题');
         const text = document.createElement('div');
@@ -229,6 +256,7 @@ export function createGitGraphDialogs(ctx) {
         card.appendChild(list);
 
         const err = mkErr(card);
+        /** @param {'force'|'smart'} kind @returns {() => Promise<void>} */
         const run = (kind) => async () => {
             const bind = kind === 'force' ? ctx.backend.GitGraphCheckoutForce : ctx.backend.GitGraphCheckoutSmart;
             try {
