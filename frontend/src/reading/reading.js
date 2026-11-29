@@ -9,7 +9,7 @@ import {
 import {createContextMenu} from '../shell/contextmenu.js';
 import {fsPathContains} from '../core/path-key.ts';
 import {createReadingState} from './reading-state.js';
-import {createReadingRender} from './reading-render.js';
+import {createReadingRender} from './reading-render.ts';
 import {createReadingSearch} from './reading-search.ts';
 import {createReadingTts} from './reading-tts.ts';
 import {whenAppEvents} from '../core/app-events.js';
