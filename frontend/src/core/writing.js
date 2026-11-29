@@ -1,3 +1,4 @@
+// @ts-check
 // 写作模式纯函数：中文排版整理、起名器、场景分隔符。
 // 无 DOM 依赖，可独立 node 测试（参照 ai-command-rules.test.mjs 的模式）。
 
@@ -22,16 +23,19 @@ export const SCENE_SEPARATOR = '\n\n* * *\n\n';
 //  - 4 空格以上缩进的缩进式代码块
 const MD_SYNTAX_LINE = /^ {0,3}(?:#{1,6}(?: |\t|$)|>|[-*+](?: |\t|$)|\d+[.)](?: |\t|$)|\||`{3,}|~{3,})|^ {4,}/;
 
+/** @param {string} line @returns {boolean} */
 function isMdSyntaxLine(line) {
     return MD_SYNTAX_LINE.test(line);
 }
 
+/** @param {string} line @returns {string | null} */
 function stripTrailing(line) {
     // 全角空格 / nbsp 也算行尾空白
     const trimmed = line.replace(/[ \t\u3000\u00a0]+$/, '');
     return trimmed.length === line.length ? null : trimmed;
 }
 
+/** @param {string} line @returns {string | null} */
 function stripLeading(line) {
     // 只清 ASCII 空白；全角空格缩进（段首「　　」）是正文的一部分，保留
     const trimmed = line.replace(/^[ \t\u00a0]+/, '');
@@ -45,6 +49,7 @@ function stripLeading(line) {
 //  4. 行首空白清除；markdown 语法行与围栏代码块内不动行首
 //  5. indent=true：空行后（含文首）首个非空行首加两个全角空格「　　」，md 语法行除外
 // 返回 {text, trailing, collapsed, leading, indented}
+/** @param {string | null | undefined} text @param {{markdown?: boolean, indent?: boolean}} [options] @returns {{text: string, trailing: number, collapsed: number, leading: number, indented: number}} */
 export function formatWritingText(text, {markdown, indent} = {}) {
     const s = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
     const lines = s.split('\n');
@@ -82,7 +87,8 @@ export function formatWritingText(text, {markdown, indent} = {}) {
         }
         if (markdown && listIndent >= 0) {
             if (!line.trim()) continue; // 空行不结束列表（续段可跨空行）
-            const lead = /^[ \t\u00a0]*/.exec(line)[0].length;
+            // 零宽可匹配，exec 结果必非 null
+            const lead = (/** @type {RegExpExecArray} */ (/^[ \t\u00a0]*/.exec(line)))[0].length;
             if (lead > listIndent) continue; // 列表续段/子块：保留缩进，否则会被顶格拆出列表
             listIndent = -1; // 回到顶层，列表结束
         }
@@ -168,10 +174,12 @@ const NEUTRAL_CHARS = [
     '之', '言', '行', '木', '水', '山', '青', '玄',
 ];
 
+/** @param {ReadonlyArray<string>} list @returns {string} */
 function pick(list) {
     return list[Math.floor(Math.random() * list.length)];
 }
 
+/** @param {ReadonlyArray<string>} list @param {Set<string>} used @returns {string} */
 function pickUnique(list, used) {
     for (let i = 0; i < 8; i++) {
         const ch = pick(list);
@@ -184,6 +192,7 @@ function pickUnique(list, used) {
 }
 
 // genName(gender)：gender ∈ male / female / random，返回「姓 + 1~2 字名」
+/** @param {string} gender @returns {string} */
 export function genName(gender) {
     let g;
     if (gender === 'male' || gender === 'female') g = gender;

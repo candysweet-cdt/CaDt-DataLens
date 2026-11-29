@@ -1,3 +1,4 @@
+// @ts-check
 // ai-quote.js：对话引用（把 AI 回复 / 用户消息引用到输入框）的标记与展示纯函数单一来源。
 // 标记拼在 user content 前缀，不进 <attachments>：语义上是「用户在指这段」而不是系统规则，
 // 且随消息落 JSONL，历史可复查、压缩不丢。气泡渲染时由 ai-panel.js 拆出引用块单独展示。
@@ -6,15 +7,28 @@ import {aiTextOf} from '../core/ai-constants.js';
 export const AI_QUOTE_KIND = 'message_quote';
 export const AI_QUOTE_EXCERPT_LIMIT = 160;
 
+/**
+ * 一条对话引用（气泡引用与 composer 附件共用；content/text 兼容两种来源字段）。
+ * @typedef {Object} AIQuote
+ * @property {unknown} [source]
+ * @property {unknown} [index]
+ * @property {unknown} [scope]
+ * @property {unknown} [text]
+ * @property {unknown} [content]
+ * @property {unknown} [kind]
+ */
+
 // 只认 buildQuoteMarkup 生成的严格形状，避免把用户正文里手写的 <quote> 误判成引用块。
 const QUOTE_PREFIX_RE = /^<quote source="([^"]*)" index="(-?\d+)" scope="(message|selection)">\n([\s\S]*?)\n<\/quote>\s*/;
 
+/** @param {unknown} value @returns {string} */
 function escAttr(value) {
     return String(value == null ? '' : value)
         .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
         .replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+/** @param {unknown} value @returns {string} */
 function unescAttr(value) {
     return String(value == null ? '' : value)
         .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
@@ -22,10 +36,12 @@ function unescAttr(value) {
 }
 
 // 引用正文里的 </quote> 会提前闭合标记；换成全角斜杠，内容基本原样保留。
+/** @param {unknown} text @returns {string} */
 export function neutralizeQuoteText(text) {
     return aiTextOf(text).replace(/<\/quote\s*>/gi, '<／quote>');
 }
 
+/** @param {ReadonlyArray<AIQuote> | null | undefined} [quotes] @returns {string} */
 export function buildQuoteMarkup(quotes) {
     const list = (quotes || []).filter((item) => item && aiTextOf(item.text).trim());
     if (!list.length) return '';
@@ -38,8 +54,10 @@ export function buildQuoteMarkup(quotes) {
     }).join('\n\n');
 }
 
+/** @param {ReadonlyArray<unknown> | null | undefined} [attachments] @returns {string} */
 export function quoteMarkupFromAttachments(attachments) {
-    const list = (attachments || []).filter((item) => item && item.kind === AI_QUOTE_KIND);
+    const src = /** @type {AIQuote[]} */ (attachments || []);
+    const list = src.filter((item) => item && item.kind === AI_QUOTE_KIND);
     return buildQuoteMarkup(list.map((item) => ({
         source: item.source,
         index: item.index,
@@ -55,8 +73,9 @@ export function quoteMarkupFromAttachments(attachments) {
 // 三条路曾各写一份，口径一致但改一处必漏两处；现在统一到这里。
 // 注意：null 项要滤掉——三处旧实现的 texts 谓词对 null 会读到 undefined.kind 而抛错，
 // 这里统一安全处理。
+/** @param {ReadonlyArray<unknown> | null | undefined} [attachments] @returns {{images: AIQuote[], videos: AIQuote[], texts: AIQuote[]}} */
 export function groupAttachmentsForTurn(attachments) {
-    const list = Array.isArray(attachments) ? attachments : [];
+    const list = Array.isArray(attachments) ? /** @type {AIQuote[]} */ (attachments) : [];
     return {
         images: list.filter((att) => att && att.kind === 'image'),
         videos: list.filter((att) => att && att.kind === 'video'),
@@ -64,6 +83,7 @@ export function groupAttachmentsForTurn(attachments) {
     };
 }
 
+/** @param {unknown} content @returns {{quotes: Array<{source: string, index: number, scope: string, text: string}>, body: string}} */
 export function splitQuotePrefix(content) {
     const text = aiTextOf(content);
     const quotes = [];
@@ -83,6 +103,7 @@ export function splitQuotePrefix(content) {
 }
 
 // 气泡里截断成单行摘要；完整原文交给 title/tooltip，不改动持久化内容。
+/** @param {unknown} text @param {number} [limit=AI_QUOTE_EXCERPT_LIMIT] @returns {string} */
 export function quoteExcerpt(text, limit = AI_QUOTE_EXCERPT_LIMIT) {
     const full = aiTextOf(text);
     const flat = full.replace(/\s+/g, ' ').trim();
@@ -91,18 +112,21 @@ export function quoteExcerpt(text, limit = AI_QUOTE_EXCERPT_LIMIT) {
     return flat.slice(0, cap) + '…（共 ' + full.length + ' 字符，悬浮查看全部）';
 }
 
+/** @param {AIQuote | null | undefined} quote @returns {string} */
 export function quoteChipLabel(quote) {
     const role = quote && quote.source === 'user' ? '用户消息' : '助手回复';
     const index = (quote && Number(quote.index)) || 0;
     return role + ' #' + index + (quote && quote.scope === 'selection' ? '（选区）' : '（整条）');
 }
 
+/** @param {AIQuote | null | undefined} quote @returns {string} */
 export function quoteLabel(quote) {
     return '引用 · ' + quoteChipLabel(quote);
 }
 
 // 卡片摘要：压平空白后按 limit 截断，只补一个省略号。与 quoteExcerpt 不同，
 // 卡片已有 tooltip 与「点击看全文」，不再追加「（共 N 字符，悬浮查看全部）」的啰嗦尾巴。
+/** @param {unknown} text @param {number} [limit=120] @returns {string} */
 export function quoteCardExcerpt(text, limit = 120) {
     const flat = aiTextOf(text).replace(/\s+/g, ' ').trim();
     const cap = Math.max(20, Number(limit) || 120);
@@ -112,6 +136,7 @@ export function quoteCardExcerpt(text, limit = 120) {
 
 // 点击引用开全文时用的虚拟只读文档：标题含角色/索引/scope，content 兼容
 // composer 附件（item.content）与气泡引用（quote.text）两种字段名。
+/** @param {AIQuote | null | undefined} quote @returns {{name: string, content: string}} */
 export function quoteFullDoc(quote) {
     const name = '引用全文 — ' + quoteChipLabel(quote) + '.txt';
     const content = aiTextOf((quote && (quote.content || quote.text)) || '');
