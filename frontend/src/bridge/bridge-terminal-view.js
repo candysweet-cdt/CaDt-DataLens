@@ -1,8 +1,48 @@
+// @ts-check
 // bridge-terminal-view.js：后台终端标签页视图：AI background_command 作业在内容区的只读视图。
 // 从 bridge-ui.js 拆出；依赖仍经 deps 延迟求值，不持有宿主状态。
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
 import {kvGet, kvSet} from '../core/kv-store.js';
 import {BGTERM_SPLIT_KEY} from '../core/storage-keys.js';
+
+/**
+ * 后台作业快照（aiPanel.bridgeBgJob 的返回；运行态字段由 AI 面板闭包维护）。
+ * @typedef {Object} BgJobSnapshotLike
+ * @property {string} [command]
+ * @property {string} [state] running / exited / stopped / notfound / unknown
+ * @property {number | null} [code] 退出码
+ * @property {string} [cwd]
+ * @property {number | string} [startedAt]
+ * @property {string} [log]
+ */
+/** @typedef {{jobId?: string, command?: string}} BgJobInfoLike */
+/**
+ * 后台终端 doc 子集（bgTerm 族；bgTerm 在本分派路径必然存在）。
+ * @typedef {Object} BridgeTerminalDocLike
+ * @property {string} bgTerm 作业 id
+ * @property {string} [bgTermCommand]
+ * @property {number} [bgTermRatio] 上栏分割比例（0.15–0.85）
+ * @property {string} [name]
+ * @property {HTMLElement} [pane]
+ * @property {HTMLElement | null} [bgTermEl]
+ * @property {HTMLElement | null} [bgTermStateEl]
+ * @property {HTMLElement | null} [bgTermMetaEl]
+ * @property {(() => void) | null} [tabUnmount]
+ */
+/**
+ * createBridgeTerminalView 依赖（main.js 组合根传 getter）。
+ * @typedef {Object} BridgeTerminalViewDeps
+ * @property {BridgeTerminalDocLike[]} docs 内容区 doc 表
+ * @property {(doc: BridgeTerminalDocLike) => void} activateDoc
+ * @property {(doc: BridgeTerminalDocLike) => void} addDocToFocusedGroup
+ * @property {() => void} renderTabs
+ * @property {{editor: HTMLElement}} els
+ * @property {(text: string, label?: string) => unknown} copyText
+ * @property {(msg: string, isErr?: boolean) => void} flash
+ * @property {{bridgeStopBgJob?: (jobId: string) => Promise<void>, bridgeBgJob?: (jobId: string) => BgJobSnapshotLike | null, bridgeOnBgUpdate?: (fn: (jobId: string) => void) => () => void}} [aiPanel] AI 面板桥
+ */
+
+/** @param {BridgeTerminalViewDeps} deps */
 export function createBridgeTerminalView(deps) {
 
 // ===== 后台终端标签页（AI background_command 作业在内容区的视图）=====
@@ -16,12 +56,14 @@ function bgTermSplitRatio() {
     return raw;
 }
 
+/** @param {string | null | undefined} command @returns {string} */
 function bgTermTabName(command) {
     const line = String(command || '').split('\n', 1)[0].replace(/\s+/g, ' ').trim();
     if (!line) return '后台终端';
     return line.length > 28 ? line.slice(0, 28) + '…' : line;
 }
 
+/** @param {BgJobInfoLike | null} info @returns {BridgeTerminalDocLike | null} */
 function openBgTermTab(info) {
     const jobId = String((info && info.jobId) || '');
     if (!jobId) return null;
@@ -30,7 +72,8 @@ function openBgTermTab(info) {
         deps.activateDoc(existing);
         return existing;
     }
-    const doc = createVirtualTabDoc({
+    // createVirtualTabDoc 返回 Record<string, any>（core 声明），按本模块 doc 合同 cast
+    const doc = /** @type {BridgeTerminalDocLike} */ (createVirtualTabDoc({
         id: 'bgterm-' + jobId,
         name: bgTermTabName(info && info.command),
         format: {id: 'bgterm', name: '后台终端', extensions: [], aceMode: 'text', rawOnly: true},
@@ -38,13 +81,14 @@ function openBgTermTab(info) {
         marker: 'bgTerm',
         key: jobId,
         extra: {bgTermCommand: String((info && info.command) || '')},
-    });
+    }));
     deps.docs.push(doc);
     deps.addDocToFocusedGroup(doc);
     deps.activateDoc(doc);
     return doc;
 }
 
+/** @param {string} state @param {number | null | undefined} code @returns {string} */
 function bgTermStateLabel(state, code) {
     if (state === 'running') return '运行中';
     if (state === 'exited') return '已退出（' + (code == null ? '?' : code) + '）';
@@ -53,6 +97,7 @@ function bgTermStateLabel(state, code) {
     return state || '未知';
 }
 
+/** @param {BridgeTerminalDocLike} doc */
 function createBgTermView(doc) {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active bgterm-pane';
@@ -107,6 +152,7 @@ function createBgTermView(doc) {
     doc.bgTermRatio = bgTermSplitRatio();
     info.style.flexBasis = (doc.bgTermRatio * 100) + '%';
     let dragging = false;
+    /** @param {MouseEvent} e */
     const onMove = (e) => {
         if (!dragging || !pane.isConnected) return;
         const rect = pane.getBoundingClientRect();
@@ -138,7 +184,7 @@ function createBgTermView(doc) {
             await deps.aiPanel.bridgeStopBgJob(doc.bgTerm);
             deps.flash('已发送停止指令');
         } catch (e) {
-            deps.flash('停止失败：' + ((e && e.message) || e), true);
+            deps.flash('停止失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e), true);
         } finally {
             stopBtn.disabled = false;
         }
@@ -194,6 +240,7 @@ function createBgTermView(doc) {
     render();
 }
 
+/** @param {BridgeTerminalDocLike} doc @param {string | null | undefined} command */
 function renderBgTermTabTitle(doc, command) {
     const name = bgTermTabName(command || doc.bgTermCommand);
     if (name && name !== doc.name) {
