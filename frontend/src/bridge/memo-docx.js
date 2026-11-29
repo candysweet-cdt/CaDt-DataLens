@@ -1,9 +1,26 @@
+// @ts-check
 // memo-docx.js：快捷便签的 Word 原生 .docx 生成——纯模块（DOMParser 遍历 + OOXML 直排 +
 // store-mode ZIP），零第三方依赖。图片按 PNG IHDR 实际尺寸等比内嵌为 w:drawing（EMU 换算，
 // 超页宽自动缩）；PNG 本身已压缩，ZIP 用 store 模式（手写 CRC32）不损体积。
 // 排版：微软雅黑/Calibri 双字体、主题色标题与勾选符、完成划线置灰、代码块底纹、
 // 分组标题下边框——全部走直排格式化，不需要 styles.xml。
 // 消费方：bridge-memo-view.js 的内置导出「Word 文档（.docx 原生）」。
+
+/**
+ * run 级排版基调（rprOf 的入参；子层级按标签叠加）。
+ * @typedef {Object} MemoDocxRunStyle
+ * @property {boolean} [bold]
+ * @property {boolean} [italic]
+ * @property {boolean} [mono]
+ * @property {boolean} [strike]
+ * @property {string} [color] 6 位 hex
+ * @property {number} [size] 半磅（22 = 11pt）
+ */
+/**
+ * 导出时已解码为 base64 的贴图。
+ * @typedef {{name: string, mime?: string, base64: string}} MemoDocxImage
+ */
+/** @typedef {{name: string, data: Uint8Array}} MemoDocxZipFile */
 
 const EMU_PER_PX = 9525;
 const MAX_W_EMU = 5760000; // A4 页宽减边距内
@@ -22,6 +39,7 @@ const COLOR_PENDING_MARK = 'AAB2BD';
 const COLOR_BORDER = 'D6E0F0';
 const COLOR_CODE_BG = 'F5F5F5';
 
+/** @param {unknown} t @returns {string} */
 export function escapeXml(t) {
     return String(t == null ? '' : t)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -39,17 +57,21 @@ const CRC_TABLE = (() => {
     return t;
 })();
 
+/** @param {Uint8Array} bytes @returns {number} */
 function crc32(bytes) {
     let c = 0xFFFFFFFF;
     for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
     return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-function buildZip(files) { // files: [{name, data: Uint8Array}] → Uint8Array
+/** @param {ReadonlyArray<MemoDocxZipFile>} files @returns {Uint8Array} */
+function buildZip(files) {
     const now = new Date();
     const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
     const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    /** @type {Uint8Array[]} */
     const chunks = [];
+    /** @type {Array<{name: Uint8Array, crc: number, size: number, offset: number}>} */
     const central = [];
     let offset = 0;
     for (const f of files) {
@@ -101,21 +123,25 @@ function buildZip(files) { // files: [{name, data: Uint8Array}] → Uint8Array
     return out;
 }
 
+/** @param {string} s @returns {Uint8Array} */
 function bytesOf(s) {
     return new TextEncoder().encode(s);
 }
 
+/** @param {Uint8Array} bytes @returns {string} */
 function bytesToBase64(bytes) {
     let bin = '';
     const CHUNK = 0x8000;
     for (let i = 0; i < bytes.length; i += CHUNK) {
-        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+        // lib 的 apply 签名要 number[]，Uint8Array 走 unknown 双 cast（运行时同一对象）
+        bin += String.fromCharCode.apply(null, /** @type {number[]} */ (/** @type {unknown} */ (bytes.subarray(i, i + CHUNK))));
     }
     return btoa(bin);
 }
 
 // ---- 图片尺寸与 w:drawing ----
 // PNG 尺寸：IHDR 在字节 16..23（宽高各 4 字节大端）。base64 前 32 字符解码出前 24 字节。
+/** @param {string} base64 @returns {{w: number, h: number} | null} */
 function pngSize(base64) {
     try {
         const bin = atob(base64.slice(0, 32));
@@ -128,6 +154,7 @@ function pngSize(base64) {
     return null;
 }
 
+/** @param {string} base64 @returns {{cx: number, cy: number}} */
 function imageEmu(base64) {
     const size = pngSize(base64);
     let w = 280, h = 210; // 非 PNG / 读不出尺寸的兜底
@@ -138,6 +165,7 @@ function imageEmu(base64) {
     return {cx, cy};
 }
 
+/** @param {number} seq @param {string} relId @param {string} base64 @returns {string} */
 function drawingXml(seq, relId, base64) {
     const {cx, cy} = imageEmu(base64);
     return '<w:r><w:drawing>' +
@@ -154,8 +182,9 @@ function drawingXml(seq, relId, base64) {
 }
 
 // ---- run 级排版：base 对象 {bold, italic, mono, strike, color, size} → w:rPr ----
+/** @param {MemoDocxRunStyle | null} [base] @returns {string} */
 function rprOf(base) {
-    const b = base || {};
+    const b = /** @type {MemoDocxRunStyle} */ (base || {});
     let rPr = b.mono ? FONT_MONO : FONT_BODY;
     if (b.bold) rPr += '<w:b/>';
     if (b.italic) rPr += '<w:i/>';
@@ -169,6 +198,13 @@ function rprOf(base) {
 // base 透传给子层级并按标签叠加（li 完成态划线置灰整段生效；b/i/code 组合可嵌套）。
 // class="mark" 的字面勾选符（.doc/.html 路径用）在这里跳过——docx 的彩色勾选符由
 // li 分支自己按状态生成，避免双份。
+/**
+ * runsOf 把 DOM 节点序列转成 w:r 串：文本（保留换行）、b/strong、i/em、code、img。
+ * base 透传给子层级并按标签叠加（li 完成态划线置灰整段生效；b/i/code 组合可嵌套）。
+ * class="mark" 的字面勾选符（.doc/.html 路径用）在这里跳过——docx 的彩色勾选符由
+ * li 分支自己按状态生成，避免双份。
+ * @param {Node} node @param {Map<string, {seq: number, relId: string, base64: string}>} imagesByName @param {MemoDocxRunStyle | null} [base] @returns {string}
+ */
 function runsOf(node, imagesByName, base) {
     const b = base || {};
     let out = '';
@@ -183,27 +219,30 @@ function runsOf(node, imagesByName, base) {
             continue;
         }
         if (child.nodeType !== 1) continue;
-        const tag = child.tagName.toLowerCase();
-        if (child.classList.contains('mark')) continue;
+        // nodeType===1 即元素节点（TS 不按 nodeType 窄化，cast 取 HTMLElement 成员）
+        const el = /** @type {HTMLElement} */ (child);
+        const tag = el.tagName.toLowerCase();
+        if (el.classList.contains('mark')) continue;
         if (tag === 'img') {
-            const name = (child.getAttribute('src') || '').replace(/^img\//, '');
+            const name = (el.getAttribute('src') || '').replace(/^img\//, '');
             const image = imagesByName.get(name);
             if (image) out += drawingXml(image.seq, image.relId, image.base64);
             continue;
         }
         if (tag === 'br') { out += '<w:r>' + rprOf(b) + '<w:br/></w:r>'; continue; }
-        if (tag === 'b' || tag === 'strong') { out += runsOf(child, imagesByName, {...b, bold: true}); continue; }
-        if (tag === 'i' || tag === 'em') { out += runsOf(child, imagesByName, {...b, italic: true}); continue; }
-        if (tag === 'code') { out += runsOf(child, imagesByName, {...b, mono: true}); continue; }
-        const inner = runsOf(child, imagesByName, b);
+        if (tag === 'b' || tag === 'strong') { out += runsOf(el, imagesByName, {...b, bold: true}); continue; }
+        if (tag === 'i' || tag === 'em') { out += runsOf(el, imagesByName, {...b, italic: true}); continue; }
+        if (tag === 'code') { out += runsOf(el, imagesByName, {...b, mono: true}); continue; }
+        const inner = runsOf(el, imagesByName, b);
         if (inner) out += inner; // span 等透明容器
     }
     return out;
 }
 
 // para 段落封装：间距（before/after）、底部边框（分组标题分隔线）、底纹（代码块）
+/** @param {string} html @param {{before?: number, after?: number, ind?: number, border?: string, shd?: string} | null} [opts] @returns {string} */
 function para(html, opts) {
-    const o = opts || {};
+    const o = /** @type {{before?: number, after?: number, ind?: number, border?: string, shd?: string}} */ (opts || {});
     let pPr = '';
     if (o.before || o.after) {
         pPr += '<w:spacing ' +
@@ -221,11 +260,16 @@ function para(html, opts) {
 }
 
 // bodyWalk 把解析出的 body 子元素序列转成 OOXML 段落序列（带排版基调）
+/** @param {HTMLElement} body @param {Map<string, {seq: number, relId: string, base64: string}>} imagesByName @returns {string[]} */
 function bodyWalk(body, imagesByName) {
+    /** @type {string[]} */
     const parts = [];
+    /** @param {HTMLElement} node @param {number} listDepth */
     const walk = (node, listDepth) => {
-        for (const el of node.childNodes) {
-            if (el.nodeType !== 1) continue;
+        for (const child of node.childNodes) {
+            if (child.nodeType !== 1) continue;
+            // nodeType===1 即元素节点（TS 不按 nodeType 窄化，cast 取 HTMLElement 成员）
+            const el = /** @type {HTMLElement} */ (child);
             const tag = el.tagName.toLowerCase();
             if (tag === 'h1') {
                 parts.push(para(runsOf(el, imagesByName, {bold: true, color: COLOR_TITLE, size: 32}), {after: 140}));
@@ -272,7 +316,9 @@ function bodyWalk(body, imagesByName) {
 
 // memoDocxBuild 由导出场景组装的 HTML（图片为相对 img/<name> 引用）与字节就绪的
 // images（[{name, mime, base64}]）生成 .docx 字节。DOMParser 是 WebView 运行时 API。
+/** @param {string} html @param {ReadonlyArray<MemoDocxImage>} images @returns {Uint8Array} */
 export function memoDocxBuild(html, images) {
+    /** @type {Map<string, {seq: number, relId: string, base64: string}>} */
     const imagesByName = new Map();
     images.forEach((image, i) => {
         imagesByName.set(image.name, {
@@ -312,6 +358,7 @@ export function memoDocxBuild(html, images) {
         '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>' +
         '</w:body></w:document>';
 
+    /** @type {MemoDocxZipFile[]} */
     const files = [
         {name: '[Content_Types].xml', data: bytesOf(contentTypes)},
         {name: '_rels/.rels', data: bytesOf(rootRels)},
@@ -328,6 +375,7 @@ export function memoDocxBuild(html, images) {
 }
 
 // memoDocxBase64 便捷封装：直接产出 base64（供 SaveDataURL 写盘）。
+/** @param {string} html @param {ReadonlyArray<MemoDocxImage>} images @returns {string} */
 export function memoDocxBase64(html, images) {
     return bytesToBase64(memoDocxBuild(html, images));
 }
