@@ -1,3 +1,4 @@
+// @ts-check
 // mode-switch.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
@@ -5,8 +6,93 @@
 import {showPatchView, hidePatchView} from '../editor/patch-view.js';
 import {isPluginViewMode} from './plugin-viewers.js';
 
+/**
+ * 活动文档的最小面（覆盖层切换与 render/patch 退场；editor/bases/format 为本模块
+ * 无守卫解引用键，故必选）。
+ * @typedef {Object} ModeSwitchDoc
+ * @property {boolean} [splitActive]
+ * @property {boolean} [sqlActive]
+ * @property {boolean} [image]
+ * @property {boolean} [video]
+ * @property {boolean} [audio]
+ * @property {boolean} [binary]
+ * @property {boolean} [loading]
+ * @property {boolean} [dirty]
+ * @property {string} [rawText]
+ * @property {string} [text]
+ * @property {Record<string, string>} bases
+ * @property {string} [mode]
+ * @property {string} [_svgSrcText]
+ * @property {ModeSwitchFormat} format
+ * @property {{setMode: (mode: string) => void, setText: (text: string) => void}} editor
+ */
+/**
+ * 当前格式引擎的最小面（formats.js 门面）。
+ * @typedef {Object} ModeSwitchFormat
+ * @property {string} [id]
+ * @property {string} [name]
+ * @property {boolean} [patch]
+ * @property {boolean} [preview]
+ * @property {boolean} [table]
+ * @property {(text: string) => unknown} parse
+ * @property {(value: unknown) => string} stringify
+ */
+/**
+ * 编辑器门面的最小面（editor-groups）。
+ * @typedef {Object} ModeSwitchEditorLike
+ * @property {(mode: string) => void} setMode
+ * @property {(text: string) => void} setText
+ * @property {() => string} getText
+ * @property {() => unknown} get
+ * @property {(value: unknown) => void} set
+ * @property {unknown} [aceEditor] 仅整体透传给 hookCodeFoldRanges / hookMultiCursor
+ */
+/**
+ * @typedef {Object} ModeSwitchDeps
+ * @property {string} currentMode 当前视图模式（覆盖层退场时回写，可写键）
+ * @property {ModeSwitchDoc | null} [file] 当前活动文档
+ * @property {ModeSwitchEditorLike | null} [editor] 编辑器门面
+ * @property {boolean} [dirty] 是否有未保存修改（树→code 快路径）
+ * @property {{log: (action: string, target: string, meta?: Record<string, unknown>) => void}} activityLog
+ * @property {(doc: ModeSwitchDoc) => void} refreshPatchMarkers
+ * @property {(doc: ModeSwitchDoc) => void} enterSplitView
+ * @property {(doc: ModeSwitchDoc) => void} exitSplitView
+ * @property {(doc: ModeSwitchDoc | null | undefined) => void} enterSqlView 无文档时也入口（SQL 是覆盖层，无文档进入仅建空层）
+ * @property {(doc: ModeSwitchDoc) => void} closeSqlView
+ * @property {(doc: ModeSwitchDoc, mode: string) => void} enterPluginView
+ * @property {(doc: ModeSwitchDoc) => void} hidePluginView
+ * @property {(doc: ModeSwitchDoc) => void} enterImageView
+ * @property {(doc: ModeSwitchDoc) => void} enterVideoView
+ * @property {(doc: ModeSwitchDoc) => void} enterAudioView
+ * @property {(doc: ModeSwitchDoc) => void} hideVideoView
+ * @property {(doc: ModeSwitchDoc) => void} hideAudioView
+ * @property {(doc: ModeSwitchDoc) => void} enterBinaryView
+ * @property {(doc: ModeSwitchDoc) => void} enterTextView
+ * @property {(doc: ModeSwitchDoc) => void} enterMarkdownPreview
+ * @property {(doc: ModeSwitchDoc) => void} enterHtmlPreview
+ * @property {(doc: ModeSwitchDoc, mode: string) => void} leaveHtmlPreview
+ * @property {(doc: ModeSwitchDoc, mode: string) => void} leaveMarkdownPreview
+ * @property {(doc: ModeSwitchDoc) => void} enterSvgRender
+ * @property {(doc: ModeSwitchDoc) => void} hideSvgRender
+ * @property {(doc: ModeSwitchDoc) => void} enterCsvTable
+ * @property {(doc: ModeSwitchDoc, mode: string) => void} leaveCsvTable
+ * @property {(doc: ModeSwitchDoc) => boolean} isHtmlDoc
+ * @property {(doc: ModeSwitchDoc) => boolean} isSvgDoc
+ * @property {() => void} updateStatus
+ * @property {() => void} updateSearchState
+ * @property {(doc: ModeSwitchDoc) => void} applyReadOnlyToDoc
+ * @property {() => void} applyAceMode
+ * @property {(doc: ModeSwitchDoc, ms: number) => void} scheduleGitGutter
+ * @property {(ace: unknown) => void} hookCodeFoldRanges
+ * @property {(ace: unknown) => void} hookMultiCursor
+ * @property {(message: string, isError?: boolean) => void} flash
+ * @property {() => unknown} patchViewContext
+ */
+
+/** @param {ModeSwitchDeps} deps */
 export function createModeSwitch(deps) {
 
+/** @param {string} mode */
 function switchMode(mode) {
     const fromMode = deps.currentMode;
     const docBefore = deps.file;
@@ -19,6 +105,7 @@ function switchMode(mode) {
     }
 }
 
+/** @param {string} mode */
 function applySwitchMode(mode) {
     if (!deps.editor) return;
     const doc = deps.file;
@@ -171,7 +258,8 @@ function applySwitchMode(mode) {
         try {
             value = deps.editor.get();
         } catch (e) {
-            deps.flash('无法读取树内容：' + e.message, true);
+            const err = /** @type {Error} */ (e);
+            deps.flash('无法读取树内容：' + err.message, true);
             return;
         }
         const text = doc.format.stringify(value);
@@ -181,7 +269,8 @@ function applySwitchMode(mode) {
             deps.editor.setText(text);
             doc.text = text;
         } catch (e) {
-            deps.flash('切换视图失败：' + e.message, true);
+            const err = /** @type {Error} */ (e);
+            deps.flash('切换视图失败：' + err.message, true);
         } finally {
             doc.loading = false;
         }
@@ -205,7 +294,8 @@ function applySwitchMode(mode) {
         try {
             value = doc.format.parse(deps.editor.getText());
         } catch (e) {
-            deps.flash(doc.format.name + ' 解析失败：' + e.message, true);
+            const err = /** @type {Error} */ (e);
+            deps.flash(doc.format.name + ' 解析失败：' + err.message, true);
             return;
         }
         doc.loading = true;
@@ -214,7 +304,8 @@ function applySwitchMode(mode) {
             deps.editor.setMode('tree');
             deps.editor.set(value);
         } catch (e) {
-            deps.flash('切换树视图失败：' + e.message, true);
+            const err = /** @type {Error} */ (e);
+            deps.flash('切换树视图失败：' + err.message, true);
         } finally {
             doc.loading = false;
         }
