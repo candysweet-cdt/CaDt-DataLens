@@ -1,9 +1,64 @@
+// @ts-check
 // settings-tree.js：设置页 DOM → 可定位的设置树（app_control 的 get_settings_tree /
 // set_setting_row / open_settings row 共用）。
 // 行 id：控件自带 id 优先（如 ai-opt-subagent-depth），否则用「页 / 组 / 标题」的稳定哈希。
 // 危险分级与可写判定与树同源：中/高危险项写入前要过动作审批，布局形态永久不可写。
 // 纯逻辑（id 归一 / 分级 / 取值整形）不依赖 DOM，可单测。
 
+/**
+ * 行控件形态（controlKind 的产出；readonly/mixed/action 是 buildRow 的兜底分类）。
+ * @typedef {'none' | 'select' | 'textarea' | 'switch' | 'number' | 'text' | 'other' | 'readonly' | 'mixed' | 'action'} SettingKind
+ */
+/**
+ * 行危险分级（写前审批分级）。
+ * @typedef {'high' | 'medium' | 'low'} SettingsRisk
+ */
+/**
+ * 行内可写控件（fields 查询 input/select/textarea 的联合；按 kind 分支后 cast 取形状专属成员）。
+ * @typedef {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} SettingsFormControl
+ */
+/**
+ * 设置行（buildSettingsTree 产出的可定位行；rowEl / control 是 DOM 引用，
+ * settingsRowSnapshot 只出可序列化字段）。
+ * @typedef {Object} SettingsRow
+ * @property {string} id
+ * @property {string} pane
+ * @property {string} group
+ * @property {string} title
+ * @property {string} desc
+ * @property {SettingKind} kind
+ * @property {boolean} settable
+ * @property {boolean} protected
+ * @property {SettingsRisk} risk
+ * @property {string} riskReason
+ * @property {string} value
+ * @property {Array<{value: string, label: string}> | null} options
+ * @property {Element} rowEl
+ * @property {SettingsFormControl | null} control
+ */
+/**
+ * 跨窗可序列化行快照（settingsRowSnapshot 的产出，AI 树与审批卡共用）。
+ * @typedef {Object} SettingsRowSnapshot
+ * @property {string} id
+ * @property {string} pane
+ * @property {string} group
+ * @property {string} title
+ * @property {string} desc
+ * @property {SettingKind} kind
+ * @property {string} value
+ * @property {Array<{value: string, label: string}> | null} options
+ * @property {boolean} settable
+ * @property {boolean} protected
+ * @property {SettingsRisk} risk
+ * @property {string} riskReason
+ */
+/**
+ * 设置树（panes 顺序与侧栏一致）。
+ * @typedef {Object} SettingsTree
+ * @property {Array<{id: string, label: string, group: string, rows: SettingsRow[]}>} panes
+ */
+
+/** @type {Record<SettingsRisk, string>} */
 export const SETTINGS_RISK_LABELS = {low: '低', medium: '中', high: '高'};
 
 // 布局形态只能由用户手动切换（用户硬规则）：树里可见，但永远不可由 AI 写。
@@ -40,6 +95,7 @@ const MEDIUM_RISK_IDS = new Set([
 ]);
 
 // 审批卡上的警示文案（高风险项必须能说清为什么危险）。
+/** @type {Record<string, string>} */
 const RISK_REASONS = {
     'ai-opt-default-scope': '新建会话的默认权限档位，影响之后所有 AI 会话能做什么',
     'ai-opt-app-control': '应用操作工具开关，直接决定 AI 能否操作界面与创建群聊',
@@ -82,6 +138,7 @@ const RISK_REASONS = {
     'orch-opt-budget': '编排默认 token 预算是成本熔断线',
 };
 
+/** @param {string} [id] @returns {SettingsRisk} */
 export function classifySettingsRisk(id) {
     const key = String(id || '');
     if (HIGH_RISK_IDS.has(key)) return 'high';
@@ -90,10 +147,12 @@ export function classifySettingsRisk(id) {
     return 'low';
 }
 
+/** @param {string} [id] @returns {string} */
 export function settingsRiskReason(id) {
     return RISK_REASONS[String(id || '')] || '';
 }
 
+/** @param {string} text @returns {string} */
 function fnv1a(text) {
     let hash = 0x811c9dc5;
     for (let i = 0; i < text.length; i += 1) {
@@ -104,16 +163,19 @@ function fnv1a(text) {
 }
 
 // 行 id：控件 id 优先；无 id 的行用确定性哈希（同一页/组/标题永远得到同一个 id）。
+/** @param {{pane: string, group: string, title: string, controlId?: string}} parts @returns {string} */
 export function settingsRowId({pane, group, title, controlId}) {
     const raw = String(controlId || '').trim();
     if (raw) return raw;
     return 'set-' + fnv1a([pane, group, title].join('|'));
 }
 
+/** @param {Element | null} el @returns {string} */
 function textOf(el) {
     return el && el.textContent ? el.textContent.replace(/\s+/g, ' ').trim() : '';
 }
 
+/** @param {SettingsFormControl | null} control @returns {SettingKind} */
 function controlKind(control) {
     if (!control) return 'none';
     const tag = String(control.tagName || '').toUpperCase();
@@ -126,27 +188,31 @@ function controlKind(control) {
     return 'other';
 }
 
+/** @param {SettingKind} kind @param {SettingsFormControl | null} control @returns {string} */
 export function describeSettingsValue(kind, control) {
     if (!control) return '';
-    if (kind === 'switch') return control.checked ? '开启' : '关闭';
+    if (kind === 'switch') return (/** @type {HTMLInputElement} */ (control)).checked ? '开启' : '关闭';
     if (kind === 'select') {
-        const option = control.selectedOptions && control.selectedOptions[0];
+        const select = /** @type {HTMLSelectElement} */ (control);
+        const option = select.selectedOptions && select.selectedOptions[0];
         return String(control.value == null ? '' : control.value) + (option ? '（' + textOf(option) + '）' : '');
     }
     return String(control.value == null ? '' : control.value);
 }
 
 // 待写入值的展示形态（审批卡「原值 → 新值」用；select 带选项文案）。
+/** @param {SettingKind} kind @param {SettingsFormControl | null} control @param {unknown} value @returns {string} */
 export function describeSettingsInput(kind, control, value) {
     if (kind === 'switch') return value ? '开启' : '关闭';
     if (kind === 'select') {
-        const option = [...((control && control.options) || [])].find((item) => String(item.value) === String(value));
+        const option = [...((control && /** @type {HTMLSelectElement} */ (control).options) || [])].find((item) => String(item.value) === String(value));
         return String(value == null ? '' : value) + (option ? '（' + textOf(option) + '）' : '');
     }
     return String(value == null ? '' : value);
 }
 
 // 把模型给的值整形到控件可接受的形式；非法值返回错误而不是静默钳制。
+/** @param {SettingKind} kind @param {SettingsFormControl | null} control @param {unknown} raw @returns {{ok: true, value: string | number | boolean} | {ok: false, error: string}} */
 export function coerceSettingsValue(kind, control, raw) {
     if (!control) return {ok: false, error: '该行没有可写控件'};
     if (kind === 'switch') {
@@ -157,7 +223,7 @@ export function coerceSettingsValue(kind, control, raw) {
     }
     if (kind === 'select') {
         const text = String(raw == null ? '' : raw).trim();
-        const options = [...(control.options || [])];
+        const options = [...((/** @type {HTMLSelectElement} */ (control)).options || [])];
         const byValue = options.find((option) => String(option.value) === text);
         if (byValue) return {ok: true, value: String(byValue.value)};
         const byLabel = options.find((option) => textOf(option) === text);
@@ -167,19 +233,21 @@ export function coerceSettingsValue(kind, control, raw) {
     if (kind === 'number') {
         const num = Number(raw);
         if (!Number.isFinite(num)) return {ok: false, error: '需要数字'};
-        const min = Number(control.min);
-        const max = Number(control.max);
-        if (String(control.min || '') !== '' && Number.isFinite(min) && num < min) {
+        // kind=number 时控件必是数字输入（buildRow 分类保证），cast 取 min/max
+        const numInput = /** @type {HTMLInputElement} */ (control);
+        const min = Number(numInput.min);
+        const max = Number(numInput.max);
+        if (String(numInput.min || '') !== '' && Number.isFinite(min) && num < min) {
             return {ok: false, error: '不能小于 ' + min};
         }
-        if (String(control.max || '') !== '' && Number.isFinite(max) && num > max) {
+        if (String(numInput.max || '') !== '' && Number.isFinite(max) && num > max) {
             return {ok: false, error: '不能大于 ' + max};
         }
         return {ok: true, value: num};
     }
     if (kind === 'text' || kind === 'textarea') {
         const text = String(raw == null ? '' : raw);
-        const maxlength = Number(control.maxLength);
+        const maxlength = Number((/** @type {HTMLInputElement | HTMLTextAreaElement} */ (control)).maxLength);
         if (Number.isFinite(maxlength) && maxlength > 0 && text.length > maxlength) {
             return {ok: false, error: '文本超过长度上限 ' + maxlength};
         }
@@ -189,12 +257,14 @@ export function coerceSettingsValue(kind, control, raw) {
 }
 
 // 写入控件并触发 change：走设置页原有的校验 / 持久化 / 刷新通路，不另开一条写入口。
+/** @param {SettingKind} kind @param {SettingsFormControl} control @param {unknown} value */
 export function applySettingsValue(kind, control, value) {
-    if (kind === 'switch') control.checked = !!value;
+    if (kind === 'switch') (/** @type {HTMLInputElement} */ (control)).checked = !!value;
     else control.value = String(value);
     control.dispatchEvent(new Event('change', {bubbles: true}));
 }
 
+/** @param {string} pane @param {string} group @param {Element} rowEl @returns {SettingsRow} */
 function buildRow(pane, group, rowEl) {
     const titleEl = rowEl.querySelector('.set-main .set-title');
     const descEl = rowEl.querySelector('.set-main .set-desc');
@@ -202,10 +272,12 @@ function buildRow(pane, group, rowEl) {
     const desc = textOf(descEl).slice(0, 160);
     const controlBox = rowEl.querySelector('.set-control');
     const fields = controlBox
-        ? [...controlBox.querySelectorAll('input, select, textarea')].filter((el) => String(el.type || '').toLowerCase() !== 'file')
+        ? [...(/** @type {NodeListOf<SettingsFormControl>} */ (controlBox.querySelectorAll('input, select, textarea')))].filter((el) => String(el.type || '').toLowerCase() !== 'file')
         : [];
     const buttons = controlBox ? [...controlBox.querySelectorAll('button')] : [];
+    /** @type {SettingKind} */
     let kind = 'readonly';
+    /** @type {SettingsFormControl | null} */
     let control = null;
     if (fields.length === 1) {
         control = fields[0];
@@ -230,27 +302,33 @@ function buildRow(pane, group, rowEl) {
         risk: classifySettingsRisk(id),
         riskReason: settingsRiskReason(id),
         value: describeSettingsValue(kind, control),
-        options: kind === 'select' ? [...control.options].map((option) => ({value: String(option.value), label: textOf(option)})) : null,
+        // kind=select 时 fields.length===1 必有 control（buildRow 分类保证），cast 取 options
+        options: kind === 'select' ? [...(/** @type {HTMLSelectElement} */ (control)).options].map((option) => ({value: String(option.value), label: textOf(option)})) : null,
         rowEl,
         control,
     };
 }
 
 // 树构建：导航分组 → 每个 pane 的组标题 / 行；id 冲突加 -2 后缀（同一算法在查找时复用）。
+/** @param {Document | null} [root] @returns {SettingsTree} */
 export function buildSettingsTree(root) {
     const doc = root || (typeof document !== 'undefined' ? document : null);
     if (!doc || typeof doc.querySelectorAll !== 'function') return {panes: []};
+    /** @type {SettingsTree['panes']} */
     const panes = [];
     const seenPanes = new Set();
     const usedIds = new Set();
-    for (const navEl of doc.querySelectorAll('.snav-item[data-pane]')) {
+    for (const navEl of (/** @type {NodeListOf<HTMLElement>} */ (doc.querySelectorAll('.snav-item[data-pane]')))) {
         const pane = String(navEl.dataset.pane || '');
         if (!pane || seenPanes.has(pane)) continue;
         seenPanes.add(pane);
+        // closest 的两次调用是独立表达式，TS 不跨调用窄化，先落地再判空
+        const parentGroup = navEl.closest('.snav-group');
         const parentLabel = navEl.classList.contains('snav-child')
-            ? textOf(navEl.closest('.snav-group') && navEl.closest('.snav-group').querySelector('.snav-parent'))
+            ? textOf(parentGroup && parentGroup.querySelector('.snav-parent'))
             : '';
         const paneEl = doc.querySelector('.settings-pane[data-pane="' + pane + '"]');
+        /** @type {SettingsRow[]} */
         const rows = [];
         if (paneEl) {
             let group = '';
@@ -273,6 +351,7 @@ export function buildSettingsTree(root) {
     return {panes};
 }
 
+/** @param {string} [id] @param {Document | null} [root] @returns {(SettingsRow & {paneLabel: string}) | null} */
 export function findSettingsRow(id, root) {
     const key = String(id || '');
     if (!key) return null;
@@ -286,6 +365,7 @@ export function findSettingsRow(id, root) {
 }
 
 // 返回面只出可序列化字段（DOM 引用留给 set_setting_row / open_settings 行内使用）。
+/** @param {SettingsRow | null} row @returns {SettingsRowSnapshot | null} */
 export function settingsRowSnapshot(row) {
     if (!row) return null;
     return {
