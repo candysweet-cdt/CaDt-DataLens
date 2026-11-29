@@ -1,3 +1,4 @@
+// @ts-check
 // ai-session-groups.js：会话自定义分组的簿记（phase5 C3 自 ai-panel.js 拆出）——
 // 设置单会话分组 / 按组筛会话 / 重命名分组 / 解散分组。分组只写会话 meta（group 字段，
 // 随 meta 持久化，与 pinned 同策略），不碰会话正文；创建/切换会话这类状态机流程留在宿主。
@@ -7,13 +8,42 @@
 import {normalizeSessionGroup, resolveSessionGroupName} from './ai-session-store.js';
 import {workspaceKey as aiWorkspaceKey} from './ai-session-scope.js';
 
+/**
+ * @typedef {Object} AISessionGroupSession
+ * @property {string} id
+ * @property {string} [title]
+ * @property {string} [group] 自定义分组名（空 = 未分组）
+ * @property {number | null} [archivedAt] 归档时间戳（有值 = 在归档区）
+ */
+/**
+ * @typedef {Object} AISessionGroupsDeps
+ * @property {() => AISessionGroupSession[]} sessions 会话数组活引用 getter（禁值快照）
+ * @property {() => AISessionGroupSession | null} currentSession
+ * @property {(session: AISessionGroupSession) => string} sessionWorkspacePath
+ * @property {(channel: string, id: string, event: Record<string, unknown>, meta: Record<string, unknown>) => void} logActivity
+ * @property {() => void} persistSessions
+ * @property {() => void} renderSessionList
+ * @property {(message: string) => void} flash
+ * @property {((opts: {title: string, label: string, value: string, okLabel: string, onSubmit: (value: string) => void}) => void) | null} showNameDialog 可空（回落 window.prompt）
+ * @property {(message: string, onOk: () => void, okLabel?: string, opts?: unknown, tone?: string) => void} askConfirm
+ */
+/**
+ * @param {AISessionGroupsDeps} deps
+ */
 export function createAISessionGroups(deps) {
     // 会话自定义分组（工作区内归类）：随会话 meta 持久化，与 pinned 同策略（不进 JSONL meta 事件）。
     // 空值 = 移出分组（归「未分组」）；占位会话也能直接改——group 只写 meta.json，不需要正文。
+    /**
+     * @param {AISessionGroupSession | null} target 显式会话（缺省 = 当前会话）
+     * @param {string | null} [presetValue] 直接落值（不走对话框）；null = 移出分组
+     * @param {string} [actor] 'ai' 不闪 user 提示、留痕记 ai；缺省按 user
+     * @returns {void}
+     */
     function setSessionGroup(target, presetValue, actor) {
         const session = target && target.id ? target : deps.currentSession();
         if (!session) return;
         const who = actor === 'ai' ? 'ai' : 'user';
+        /** @param {string | null | undefined} value */
         const apply = (value) => {
             const next = normalizeSessionGroup(value);
             if (next === normalizeSessionGroup(session.group)) return;
@@ -44,6 +74,12 @@ export function createAISessionGroups(deps) {
 
     // 自定义分组是「工作区内归类」：同名分组可存在于不同工作区、也可同时存在于归档区与
     // 进行中区，所以重命名 / 解散必须用 group.key + archived 双重限定，否则会误伤别处的同名分组。
+    /**
+     * @param {string} name
+     * @param {{key: string} | null} group 工作区分组标识（key = 工作区键）
+     * @param {boolean | undefined} [archived] true 只看归档区
+     * @returns {AISessionGroupSession[]}
+     */
     function sessionsOfGroup(name, group, archived) {
         const key = group ? group.key : '';
         return deps.sessions().filter((session) => !!session.group && session.group === name &&
@@ -53,6 +89,12 @@ export function createAISessionGroups(deps) {
 
     // 分组头「⋯」→ 重命名分组：批量改该工作区内同组会话的 group 名。
     // 空名拒绝；与同工作区其他分组近似重名（去空白 + 小写）时拒绝，避免列表被近义组切碎。
+    /**
+     * @param {string} name
+     * @param {{key: string} | null} group
+     * @param {boolean | undefined} [archived]
+     * @returns {void}
+     */
     function renameSessionGroup(name, group, archived) {
         if (!deps.showNameDialog) {
             const next = window.prompt('重命名分组（原名称：' + name + '）', name);
@@ -66,12 +108,17 @@ export function createAISessionGroups(deps) {
             okLabel: '重命名',
             onSubmit: (value) => applyRename(value),
         });
+        /**
+         * @param {string} value
+         * @returns {void}
+         */
         function applyRename(value) {
             const wanted = normalizeSessionGroup(value);
             if (!wanted) throw new Error('分组名称不能为空');
             const targets = sessionsOfGroup(name, group, archived);
             if (!targets.length) return;
             const key = group ? group.key : '';
+            /** @type {string[]} */
             const others = [];
             for (const session of deps.sessions()) {
                 if (!session.group || session.group === name) continue;
@@ -92,6 +139,12 @@ export function createAISessionGroups(deps) {
     }
 
     // 分组头「⋯」→ 解散分组：组内会话的 group 清空（移入「未分组」），会话本身不删。
+    /**
+     * @param {string} name
+     * @param {{key: string} | null} group
+     * @param {boolean | undefined} [archived]
+     * @returns {void}
+     */
     function dissolveSessionGroup(name, group, archived) {
         const targets = sessionsOfGroup(name, group, archived);
         if (!targets.length) return;

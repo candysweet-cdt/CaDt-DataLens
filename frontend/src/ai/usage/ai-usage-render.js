@@ -1,3 +1,4 @@
+// @ts-check
 // ai-usage-render.js：用量渲染——composer 额度胶囊 + 用量弹层 body 的绘制（phase5 C1 自 ai-panel.js 拆出）。
 // 纯绘制层：会话 / 账号 / 开关状态经 deps 注入（getter 活引用）；条目可视化与弹层 body 只吃参数，
 // 直接 import 使用，不依赖面板生命周期。
@@ -5,7 +6,41 @@ import {iconSvg} from '../../core/icons.js';
 import {usageItemText, usageTone, usageTightSummary, formatUsageCountdown} from './ai-usage-quota.js';
 import {normalizeUsageConfig} from '../core/ai-config-model.js';
 
+/**
+ * @typedef {Object} UsageQuotaItem
+ * @property {string} [unit] '%' = 百分比型条目
+ * @property {number} [used]
+ * @property {number} [remaining]
+ * @property {number} [total]
+ * @property {string} [label]
+ * @property {string} [value]
+ * @property {string} [planName]
+ * @property {number} [resetAt] 重置时间戳（弹层倒计时用）
+ * @property {string} [extra]
+ * @property {boolean} [isValid] false = 已失效条目
+ * @property {string} [invalidMessage]
+ */
+/**
+ * @typedef {Object} UsageQuotaSnapshot
+ * @property {string} [state] 'error' = 查询失败
+ * @property {string} [error]
+ * @property {UsageQuotaItem[]} [items]
+ */
+/**
+ * @typedef {Object} AIUsageRenderDeps
+ * @property {() => HTMLElement | null} pillEl composer 状态栏额度胶囊（getter）
+ * @property {() => HTMLElement | null} pillTextEl 胶囊文案节点（getter）
+ * @property {() => unknown} currentSession
+ * @property {(session: unknown) => {profile: {id: string, usage?: unknown} | null}} sessionModelRef 永不返回 null（panel 契约：无钉选回落 activeProfile）
+ * @property {() => {aiShowQuotaPill?: boolean}} getSettings
+ * @property {() => {peek: (profileId: string) => UsageQuotaSnapshot | null}} usageQuota
+ */
+
 // 剩余额度紧凑显示：token 数按 K/M 缩写（弹层第二行里用）
+/**
+ * @param {number | string} value
+ * @returns {string}
+ */
 export function formatCountCompact(value) {
     const n = Number(value);
     if (!Number.isFinite(n)) return '—';
@@ -17,14 +52,19 @@ export function formatCountCompact(value) {
 // 单条目的「可视化」数据：是否画圆环 / 进度、百分比、tone、展示文案。
 // 余额型（无 remaining/total 比例、无 unit=% 的 used）不画圆环，只显示金额。
 // 百分比一律按「已用」画进度（与用户例子「5h 8%」一致）；tone 仍按剩余比例着色。
+/**
+ * @param {UsageQuotaItem | null} item
+ * @returns {{tone: string, invalid: boolean, pct: number | null, text: string}}
+ */
 export function usageItemVisual(item) {
     const tone = usageTone(item);
     const invalid = !item || item.isValid === false;
     let pct = null; // null = 余额型，不画圆环
     if (!invalid && item.unit === '%' && Number.isFinite(item.used)) {
-        pct = Math.min(100, Math.max(0, item.used));
-    } else if (!invalid && Number.isFinite(item.remaining) && Number.isFinite(item.total) && item.total > 0) {
-        pct = Math.min(100, Math.max(0, (1 - item.remaining / item.total) * 100));
+        // Number() 只是让 TS 看见 Number.isFinite 的运行时守卫（isFinite 非类型守卫），运行时恒等
+        pct = Math.min(100, Math.max(0, Number(item.used)));
+    } else if (!invalid && Number.isFinite(item.remaining) && Number.isFinite(item.total) && Number(item.total) > 0) {
+        pct = Math.min(100, Math.max(0, (1 - Number(item.remaining) / Number(item.total)) * 100));
     }
     let text = (item && item.label && item.value) ? item.value : usageItemText(item);
     if (item && item.planName && text.indexOf(item.planName + ' ') === 0) {
@@ -35,6 +75,10 @@ export function usageItemVisual(item) {
 
 // 把 snapshot 画进弹层 body（可重复调用：重新查询时原地刷新，不关弹层）。
 // 官方引擎条目 label/value 已在 officialSnapshotFromResult 折成同形状。
+/**
+ * @param {HTMLElement} body
+ * @param {UsageQuotaSnapshot | null} snapshot
+ */
 export function paintUsageBody(body, snapshot) {
     body.innerHTML = '';
     if (snapshot && snapshot.state === 'error') {
@@ -96,7 +140,7 @@ export function paintUsageBody(body, snapshot) {
         const countdown = formatUsageCountdown(item.resetAt);
         if (countdown) meta.push(countdown + ' 后重置');
         if (item.unit === '%' && Number.isFinite(item.remaining)) {
-            meta.push('剩余 ' + formatCountCompact(item.remaining));
+            meta.push('剩余 ' + formatCountCompact(Number(item.remaining)));
         }
         if (item.extra) meta.push(item.extra);
         if (item.isValid === false) meta.unshift(item.invalidMessage || '已失效');
@@ -115,7 +159,13 @@ export function paintUsageBody(body, snapshot) {
 // 无缓存 / 失败显示「待查询」（点击触发一次查询）；有缓存取「最紧」单值——
 // 百分比型（label 非空）画圆环，余额型（label 空）画中性小点、不画进度。
 // deps：pillEl/pillTextEl（胶囊 DOM，可空）、currentSession、sessionModelRef、getSettings、usageQuota。
+/**
+ * @param {AIUsageRenderDeps} deps
+ */
 export function createAIUsageRender(deps) {
+    /**
+     * @returns {void}
+     */
     function renderQuotaPill() {
         const pill = deps.pillEl();
         const pillText = deps.pillTextEl();

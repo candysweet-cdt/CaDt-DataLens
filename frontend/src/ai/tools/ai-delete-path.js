@@ -1,31 +1,70 @@
+// @ts-check
 // ai-delete-path.js：delete_path 的清单解析与审批卡组装（phase5 C2 自 ai-panel.js 拆出）。
 // 只搬「解析一条删除项」与「组装删除审批卡」两个纯前置步骤；统一闸门与执行
 // （applyDelete）读写审批留痕与权限判定机，留在宿主闭包（注入面 >15 不搬红线）。
 // deps：resolveWritePath / aiRelPath / sessionScopeRoot / assertNotCognitionPath /
 // backend（getter）/ wipeguardRef / isAutoWriteRisky / isFileDirty / registerPendingApproval。
+
+/**
+ * @typedef {Object} AIDeleteSession
+ * @property {string} id
+ * @property {string} [title]
+ */
+/**
+ * @typedef {Object} AIDeleteEntry
+ * @property {string} path 绝对路径
+ * @property {string} relPath 工作区相对路径（展示 / 审批卡 / 审计 subject）
+ * @property {{isDir: boolean, entries: number, truncated: boolean, size: number}} impact 影响面
+ * @property {boolean} outOfWorkspace
+ * @property {boolean} riskyPath 命中 isAutoWriteRisky（风险路径清单）
+ * @property {boolean} dirty 编辑器里有未保存改动
+ */
+/**
+ * @typedef {Object} AIDeletePathDeps
+ * @property {(raw: string, session: unknown) => Promise<{path: string, outOfWorkspace: boolean}>} resolveWritePath
+ * @property {(root: string, path: string) => string} aiRelPath
+ * @property {(session: unknown) => string} sessionScopeRoot
+ * @property {(relPath: string) => void} assertNotCognitionPath
+ * @property {() => import('../../types/backend').Backend} backend
+ * @property {() => {backupWrite: (info: {sessionId: string, tool: string, ws: string, relPath: string, absPath: string, content: string, existed: boolean}) => Promise<void>} | null} wipeguardRef
+ * @property {(path: string, session: unknown) => boolean} isAutoWriteRisky
+ * @property {(path: string) => boolean} isFileDirty
+ * @property {(session: AIDeleteSession, toolMessage: Record<string, unknown>, approval: Record<string, unknown>, notifyBody: string) => Promise<{approved: boolean, cancelled?: boolean, permanent?: boolean}>} registerPendingApproval
+ */
+/**
+ * @param {AIDeletePathDeps} deps
+ */
 export function createAIDeletePath(deps) {
     // 删除清单的单条解析（case delete_path 用，异常由调用方整单捕获）：路径解析 →
     // 存在性 + 影响面（文件大小 / 目录条目数，照 list_dir 目录树口径）→ 删除前快照
     // （仅文件：Go 侧 Backup 自读 absPath，content 传空即可拿到真实内容——删错的文件
     // 除了回收站还有 wipeguard 一层；目录靠回收站与 L3 兜底）。
+    /**
+     * @param {string} raw
+     * @param {AIDeleteSession} session
+     * @returns {Promise<AIDeleteEntry>}
+     */
     async function resolveDeleteEntry(raw, session) {
         const resolved = await deps.resolveWritePath(raw, session);
         const relPath = deps.aiRelPath(deps.sessionScopeRoot(session), resolved.path);
         deps.assertNotCognitionPath(relPath);
+        // GetPathInfo / ReadDirTree 在生成的 backend.d.ts 里仍是 unknown 档（结构体未解析），
+        // 按本工具实际消费的字段局部收窄；Go 侧结构变化时由运行时字段缺失自然暴露。
         let stat;
         try {
-            stat = await deps.backend().GetPathInfo(resolved.path);
+            stat = /** @type {{isDir?: boolean, size?: number}} */ (await deps.backend().GetPathInfo(resolved.path));
         } catch (e) {
             throw new Error('路径不存在或不可访问，请先用 read_file / glob 确认清单里的每一条路径');
         }
-        const impact = {isDir: !!stat.isDir, entries: 0, truncated: false, size: stat.isDir ? 0 : (stat.size || 0)};
+        const impact = {isDir: !!(stat && stat.isDir), entries: 0, truncated: false, size: stat && !stat.isDir ? (stat.size || 0) : 0};
         if (impact.isDir) {
-            const tree = await deps.backend().ReadDirTree(resolved.path, 8);
+            const tree = /** @type {{total?: number, truncated?: boolean} | null} */ (await deps.backend().ReadDirTree(resolved.path, 8));
             impact.entries = (tree && tree.total) || 0;
             impact.truncated = !!(tree && tree.truncated);
         }
-        if (deps.wipeguardRef() && !impact.isDir) {
-            await deps.wipeguardRef().backupWrite({
+        const wipeguard = deps.wipeguardRef();
+        if (wipeguard && !impact.isDir) {
+            await wipeguard.backupWrite({
                 sessionId: session.id,
                 tool: 'delete_path',
                 ws: deps.sessionScopeRoot(session),
@@ -48,6 +87,12 @@ export function createAIDeletePath(deps) {
     // 删除审批（delete_path）：无 diff、无「记住」——卡上是逐条清单 + 影响面汇总 +
     // 回收站说明；模型传 permanent 或清单含超大文件时由卡片提示 / 红块（人工拍板不可逆）。
     // relPath 多条时取「共 N 个条目」（卡头 / 收起条 / 审计 subject 消费）。
+    /**
+     * @param {AIDeleteSession} session
+     * @param {Record<string, unknown>} toolMessage
+     * @param {{tool?: string, permanent?: boolean, entries?: AIDeleteEntry[], totalEntries?: number, anyTruncated?: boolean, totalSize?: number}} info
+     * @returns {Promise<{approved: boolean, cancelled?: boolean, permanent?: boolean}>}
+     */
     async function requestDeleteApproval(session, toolMessage, info) {
         const entries = info.entries || [];
         const single = entries.length === 1 ? entries[0] : null;
