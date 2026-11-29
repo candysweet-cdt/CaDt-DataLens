@@ -1,3 +1,4 @@
+// @ts-check
 // ai-loop-guard.js：思考重复检测（纯逻辑，无 DOM）。
 // 尾部行窗口上同时看「最高同文重复次数」与「不同行占比」：只认完全相同的整行，
 // 正常清单 / 代码引用不会命中；达到阈值返回 warn / prompt，供流式接线决定提示或接管。
@@ -18,9 +19,10 @@ export const LOOP_GUARD_DEFAULTS = Object.freeze({
     promptRatio: 0.2,
 });
 
+/** @param {Record<string, unknown> | null} [options] @returns {Record<string, number>} */
 function normalizeConfig(options) {
-    const source = options && typeof options === 'object' ? options : {};
-    const config = {...LOOP_GUARD_DEFAULTS};
+    const source = /** @type {Record<string, unknown>} */ (options && typeof options === 'object' ? options : {});
+    const config = /** @type {Record<string, number>} */ ({...LOOP_GUARD_DEFAULTS});
     for (const key of Object.keys(LOOP_GUARD_DEFAULTS)) {
         const value = Number(source[key]);
         if (Number.isFinite(value) && value >= 0) config[key] = value;
@@ -32,20 +34,25 @@ function normalizeConfig(options) {
 }
 
 // 增量喂入流式增量；内部维护环形行窗口与行频表，push 的开销与窗口大小同级。
+/** @param {Record<string, unknown> | null} [options] @returns {{config: Record<string, number>, push: (delta: unknown) => void, flush: () => void, stats: () => {chars: number, lines: number, uniq: number, ratio: number, maxRepeat: number}, verdict: () => string, reset: () => void}} */
 export function createLoopGuard(options) {
     const config = normalizeConfig(options);
+    /** @type {string[]} */
     const ring = [];
+    /** @type {Map<string, number>} */
     const counts = new Map();
     let pending = '';
     let chars = 0;
 
     function evictOldest() {
-        const text = ring.shift();
+        // 环形窗口只在有行时淘汰，shift 必有值
+        const text = /** @type {string} */ (ring.shift());
         const next = (counts.get(text) || 0) - 1;
         if (next > 0) counts.set(text, next);
         else counts.delete(text);
     }
 
+    /** @param {unknown} raw */
     function addLine(raw) {
         const text = String(raw == null ? '' : raw).trim();
         if (text.length < config.minLineChars) return;
@@ -54,6 +61,7 @@ export function createLoopGuard(options) {
         while (ring.length > config.windowLines) evictOldest();
     }
 
+    /** @param {unknown} delta */
     function push(delta) {
         const text = String(delta == null ? '' : delta);
         if (!text) return;
@@ -106,6 +114,7 @@ export function createLoopGuard(options) {
 }
 
 // 离线分析入口：整段 reasoning 一次性判定（诊断历史会话 / 测试共用）。
+/** @param {unknown} reasoning @param {Record<string, unknown> | null} [options] @returns {{stats: {chars: number, lines: number, uniq: number, ratio: number, maxRepeat: number}, level: string}} */
 export function analyzeReasoningLoop(reasoning, options) {
     const guard = createLoopGuard(options);
     guard.push(reasoning);

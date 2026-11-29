@@ -1,13 +1,23 @@
+// @ts-check
 // explorer-history.js：文件树操作的会话内撤销栈（纯逻辑，不碰 DOM / 后端）。
 //
 // 每条记录是一对可逆动作：{label, undo, redo}，undo/redo 都是 () => Promise<boolean|void>，
 // 返回 false 表示动作失败——此时停止继续回放，且不改栈。
 // 不做持久化：重启后回收站里还在，但本会话的"刚刚操作"语义消失。
+/**
+ * 一条可逆动作记录（undo / redo 都是 () => Promise<boolean|void>，返回 false 表示失败停止回放）。
+ * @typedef {{label: string, undo: () => Promise<boolean | void>, redo: () => Promise<boolean | void>}} ExplorerHistoryEntry
+ */
+
+/** @param {number} [limit=50] @returns {{push: (entry: ExplorerHistoryEntry) => void, undo: () => Promise<boolean>, redo: () => Promise<boolean>, canUndo: () => boolean, canRedo: () => boolean, clear: () => void, peekUndo: () => string, peekRedo: () => string}} */
 export function createExplorerHistory(limit = 50) {
+    /** @type {ExplorerHistoryEntry[]} */
     let undoStack = [];
+    /** @type {ExplorerHistoryEntry[]} */
     let redoStack = [];
     let replaying = false;
 
+    /** @param {ExplorerHistoryEntry} entry */
     function push(entry) {
         if (!entry || typeof entry.undo !== 'function' || typeof entry.redo !== 'function') return;
         // 回放过程中触发的操作（如内部刷新）不记栈，避免自我循环
@@ -17,6 +27,7 @@ export function createExplorerHistory(limit = 50) {
         redoStack = [];
     }
 
+    /** @param {ExplorerHistoryEntry | undefined} entry @param {'undo' | 'redo'} direction @returns {Promise<boolean>} */
     async function play(entry, direction) {
         if (!entry) return false;
         const op = entry[direction];
