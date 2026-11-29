@@ -9,6 +9,9 @@ import {BUILTIN_FILE_TYPES, fileTypeMenuItem, resolveNewFileMenu} from './new-fi
 import {normalizeScratchExt, scratchDraftName, scratchDir} from '../core/scratch.js';
 import {iconSvg} from '../core/icons.js';
 import {legacyPathKey} from '../core/path-key.js';
+import {el} from '../core/dom.js';
+import {overlayStack} from '../core/overlay-stack.js';
+import {formatBytes} from '../core/humanize.js';
 
 export function createExplorerOps(deps) {
 
@@ -372,6 +375,9 @@ function openCreateEntryDialog(dirPath, isDir, suggestedName, title, initialCont
             if (body && deps.backend.SaveFile) await deps.backend.SaveFile(target, body, 'lf', false, 'utf-8');
             if (deps.explorer) {
                 await deps.explorer.refreshDir(dirPath);
+                // 新建目录此刻必然为空：立即按「已加载空目录」落树（真实读一次），
+                // 不给用户一个点开才发现是空的假箭头（2026-11-29 反馈：点开闪一下、箭头消失）。
+                if (isDir) await deps.explorer.primeCreatedDir(target);
                 deps.explorer.selectPath(target, isDir);
             }
             if (isDir) {
@@ -392,7 +398,10 @@ function openCreateEntryDialog(dirPath, isDir, suggestedName, title, initialCont
                     const created = await deps.backend.CreateEntry(dirPath, deps.baseNameOf(target), isDir);
                     if (body && deps.backend.SaveFile) await deps.backend.SaveFile(created, body, 'lf', false, 'utf-8');
                     afterHistoryChange([created]);
-                    if (deps.explorer) await deps.explorer.refreshDir(dirPath);
+                    if (deps.explorer) {
+                        await deps.explorer.refreshDir(dirPath);
+                        if (isDir) await deps.explorer.primeCreatedDir(created);
+                    }
                     return true;
                 },
             });
@@ -960,11 +969,117 @@ function showExplorerMenu(info, x, y) {
     });
     items.push({label: '复制路径', icon: 'copy', submenu: copyPathMenuItems(targets)});
     items.push({label: '在文件管理器中显示', icon: 'folder', action: () => deps.showPathInFolder(info.path)});
+    // 计算哈希（候选功能路线图 §4.5）：单文件动作，一次读盘四算法（下载校验 / 文件比对）
+    if (!isDir && targets.length === 1 && deps.backend && deps.backend.ComputeFileHash) {
+        items.push({label: '计算哈希…', icon: 'shield', action: () => showFileHashDialog(info.path)});
+    }
     items.push({sep: true});
     items.push({label: '刷新', icon: 'refresh', action: () => deps.explorer && deps.explorer.refresh()});
     items.push({sep: true});
     items.push({label: '属性…', icon: 'info', action: () => deps.showFileProperties(info.path)});
     deps.ctxMenu.open(items, x, y);
+}
+
+// —— 文件哈希（候选功能路线图 §4.5）：弹层立即出现并显示「计算中…」，
+// ComputeFileHash 返回后逐行填值；大文件读盘期间可随时 Esc 关闭（onClose 置 disposed，
+// 迟到的 resolve 不再碰 DOM）。只读源文件，不写盘。 ——
+const FILE_HASH_ALGOS = ['md5', 'sha1', 'sha256', 'sha512'];
+const FILE_HASH_LABELS = {
+    md5: 'MD5（仅校验用）',
+    sha1: 'SHA-1（仅校验用）',
+    sha256: 'SHA-256（推荐）',
+    sha512: 'SHA-512',
+};
+
+function showFileHashDialog(path) {
+    if (!deps.backend || !deps.backend.ComputeFileHash) {
+        deps.flash('当前版本不支持文件哈希', true);
+        return;
+    }
+    let disposed = false;
+    const rows = {};
+    const root = el('div', 'explorer-hash-dlg');
+    const name = String(path).split(/[\\/]/).pop() || path;
+    const head = el('div', 'explorer-hash-head', name);
+    const meta = el('div', 'explorer-hash-meta', '计算中…');
+    root.append(head, meta);
+    for (const algo of FILE_HASH_ALGOS) {
+        const row = el('div', 'explorer-hash-row');
+        const label = el('span', 'explorer-hash-name', FILE_HASH_LABELS[algo] || algo);
+        const value = el('span', 'explorer-hash-value mono', '…');
+        const copyBtn = el('button', 'explorer-hash-copy', '复制');
+        copyBtn.type = 'button';
+        copyBtn.disabled = true;
+        copyBtn.addEventListener('click', () => {
+            const text = rows[algo] && rows[algo].done ? value.textContent : '';
+            if (text) Promise.resolve(deps.copyText(text, algo.toUpperCase() + ' 哈希')).catch(() => {});
+        });
+        row.append(label, value, copyBtn);
+        root.append(row);
+        rows[algo] = {value, copyBtn, done: false};
+    }
+    const foot = el('div', 'explorer-hash-foot');
+    const copyAllBtn = el('button', 'explorer-hash-copy', '复制全部');
+    copyAllBtn.type = 'button';
+    copyAllBtn.disabled = true;
+    copyAllBtn.addEventListener('click', () => {
+        const text = FILE_HASH_ALGOS
+            .filter((algo) => rows[algo] && rows[algo].done)
+            .map((algo) => algo + '  ' + rows[algo].value.textContent)
+            .join('\r\n');
+        if (text) Promise.resolve(deps.copyText(text, '全部哈希')).catch(() => {});
+    });
+    const closeBtn = el('button', 'explorer-hash-copy', '关闭');
+    closeBtn.type = 'button';
+    closeBtn.addEventListener('click', () => closeDialog());
+    foot.append(copyAllBtn, closeBtn);
+    root.append(foot);
+    // 弹层硬规范：注册进 overlay-stack + 自挂 DOM（overlay-stack 只管栈序与 z-index，
+    // el 的挂载 / 拆除是调用方职责——审查 P0；先 root.remove() 自拆再 dispose 出栈）
+    const handle = overlayStack.open({
+        id: 'explorer-hash-dialog',
+        kind: 'modal',
+        el: root,
+        onClose: () => {
+            closeDialog();
+            return true;
+        },
+    });
+    document.body.appendChild(root);
+
+    function closeDialog() {
+        disposed = true;
+        root.remove();
+        handle.dispose();
+    }
+    const started = Date.now();
+    Promise.resolve(deps.backend.ComputeFileHash(path, FILE_HASH_ALGOS))
+        .then((result) => {
+            if (disposed || !result) return;
+            const hashes = (result && result.hashes) || {};
+            meta.textContent = formatBytes(Number(result.size) || 0) +
+                ' · ' + Math.max(0, Number(result.elapsedMs) || (Date.now() - started)) + ' ms' +
+                (result.mock ? ' · dev mock' : '');
+            let allDone = true;
+            for (const algo of FILE_HASH_ALGOS) {
+                const row = rows[algo];
+                const value = hashes[algo];
+                if (value) {
+                    row.value.textContent = String(value);
+                    row.copyBtn.disabled = false;
+                    row.done = true;
+                } else {
+                    row.value.textContent = '—（该算法未返回）';
+                    allDone = false;
+                }
+            }
+            copyAllBtn.disabled = !allDone;
+        })
+        .catch((e) => {
+            if (disposed) return;
+            meta.textContent = '计算失败：' + ((e && e.message) || e);
+            meta.classList.add('explorer-hash-error');
+        });
 }
 
     return {

@@ -154,6 +154,44 @@ export function verticalScrollFor(rowTop, rowBottom, viewTop, viewH) {
     return viewTop;
 }
 
+// walkForFilter：文件名过滤的全局扫描计划（纯异步逻辑，抽出供测试）。
+// 背景：过滤原本只看已加载节点——树是懒加载的，从未展开过的目录永远搜不到（2026-11-29 反馈）。
+// 过滤激活时按 BFS 把未加载目录逐层读进缓存，treeFilterHit 随缓存补全自然命中全局；
+// 命中目录「按展开渲染」沿用 appendTreeRows 既有链路。读进来的缓存与手动展开共用同一套节点，
+// 关掉过滤后展开这些目录零成本，不白读。
+// load(node)：读一个目录并写回缓存，返回该目录的子节点数组（已加载 / 加载中的目录实现方
+// 直接回缓存，不重复读盘）；skipDir(name)：返回 true 不深入（复用列表扫描与文件通知共用
+// 的 LIST_SKIP_DIRS，.git / node_modules 等不进扫描预算）；isCancelled() 为真立即中止，
+// 返回值按「未截断」作废。dirCap / depthCap / entryCap 任一触顶都置 truncated——
+// 截断是「结果可能不完整」的信号，宿主负责提示，不静默丢弃。
+export async function walkForFilter({roots, load, skipDir, dirCap, depthCap, entryCap, isCancelled}) {
+    let visited = 0;
+    let entries = 0;
+    let truncated = false;
+    const queue = (roots || []).filter(Boolean).map((node) => ({node, depth: 0}));
+    while (queue.length) {
+        if (isCancelled()) return {visited, truncated: false};
+        if (visited >= dirCap || entries >= entryCap) {
+            truncated = true;
+            break;
+        }
+        const {node, depth} = queue.shift();
+        visited++;
+        const children = (await load(node)) || [];
+        if (isCancelled()) return {visited, truncated: false};
+        entries += children.length;
+        // 深度到顶但该目录下还有可深入的子目录：如实标记结果不完整，而不是静默丢层
+        let deeper = false;
+        for (const child of children) {
+            if (!child.isDir || skipDir(child.name)) continue;
+            deeper = true;
+            if (depth + 1 < depthCap) queue.push({node: child, depth: depth + 1});
+        }
+        if (deeper && depth + 1 >= depthCap) truncated = true;
+    }
+    return {visited, truncated};
+}
+
 // revealRowVertically 只调整容器的垂直滚动，保留 scrollLeft（打开文件不该挪动横向滚动条）。
 function revealRowVertically(container, row) {
     if (!container || !row) return;
@@ -451,8 +489,59 @@ export function createExplorer(options) {
         const next = String(text || '').trim().toLowerCase();
         if (next === filterText) return;
         filterText = next;
-        if (mode === 'tree') renderTree();
-        else renderList();
+        if (mode === 'tree') {
+            renderTree();
+            // 清空过滤时这里不会启动（!filterText 早退），在途扫描经 isCancelled 自行中止；
+            // 输入新词则后台补读未加载目录，让过滤命中全局而不是只搜已展开的层级
+            kickFilterScan();
+        } else {
+            renderList();
+        }
+    }
+
+    // ---- 过滤的全局扫描：计划逻辑见导出的 walkForFilter ----
+    const FILTER_DIR_CAP = 400;    // 最多遍历的目录数（与列表扫描 LIST_DIR_LIMIT 同量级）
+    const FILTER_DEPTH_CAP = 12;   // 嵌套深度上限（与列表扫描一致）
+    const FILTER_ENTRY_CAP = 8000; // 扫描期间读入的条目总数上限（防超大仓库吃内存）
+    let filterScanRunning = false;
+    let filterScanTruncated = false;
+
+    async function filterLoadNode(node) {
+        if (!node.isDir) return [];
+        if (node.loadPromise) {
+            await node.loadPromise.catch(() => {}); // 尽力而为：读盘错误已由 loadNode 记到节点上（渲染为「无法读取」行）
+        } else if (!node.loaded) {
+            // seq=null：loadNode 完成后照常重渲染，扫描命中随读随出
+            await loadNode(node, null);
+        }
+        return node.children || [];
+    }
+
+    // kickFilterScan：过滤激活时后台补读未加载目录。已在跑就不重复起（在途扫描不感知
+    // 关键词变化也无妨——它按缓存推进，新词的命中由每次重渲染判定）；换根 / 清空过滤 /
+    // 切列表模式经 isCancelled 中止。
+    function kickFilterScan() {
+        if (filterScanRunning || !tree || !filterText || mode !== 'tree') return;
+        filterScanRunning = true;
+        filterScanTruncated = false;
+        const seq = treeSeq;
+        const cancelled = () => seq !== treeSeq || !filterText || mode !== 'tree' || !tree;
+        walkForFilter({
+            roots: [tree, ensureScratchNode()],
+            load: filterLoadNode,
+            skipDir: (name) => LIST_SKIP_DIRS.has(String(name || '').toLowerCase()),
+            dirCap: FILTER_DIR_CAP,
+            depthCap: FILTER_DEPTH_CAP,
+            entryCap: FILTER_ENTRY_CAP,
+            isCancelled: cancelled,
+        }).then((result) => {
+            if (!cancelled()) filterScanTruncated = !!(result && result.truncated);
+        }).catch(() => {
+            // 尽力而为路径：读盘错误已由 loadNode 记到对应节点上，扫描本身没有可恢复的错误
+        }).finally(() => {
+            filterScanRunning = false;
+            if (seq === treeSeq && filterText && mode === 'tree') renderTree();
+        });
     }
 
     function isEmptyDirNode(node) {
@@ -583,7 +672,10 @@ export function createExplorer(options) {
         if (!node.expanded && !expandForFilter) return;
         const box = el('div', 'sb-children');
         if (node.loading) {
-            box.appendChild(statusRow('加载中…'));
+            // 首次加载（还没有任何子行）不渲染「加载中…」占位行：本地目录毫秒级完成，
+            // 而读出来是空目录时占位行「出现又消失」会让高度闪一下（2026-11-29 反馈）。
+            // 重载已有目录时子行还在原位，占位行照旧显示进度。
+            if (node.children.length) box.appendChild(statusRow('加载中…'));
         } else if (node.error) {
             box.appendChild(statusRow('无法读取：' + node.error, true));
         } else {
@@ -620,6 +712,10 @@ export function createExplorer(options) {
         // 草稿固定节点跟在工作区根之后（JetBrains 把 Scratches 放在项目节点下方同一层）
         const sn = ensureScratchNode();
         if (sn) appendTreeRows(sn, frag);
+        // 全局扫描的状态行放最后（不打断树结构）：进行中提示还在推进；截断提示结果可能不完整
+        if (filterText && (filterScanRunning || filterScanTruncated)) {
+            frag.appendChild(statusRow(filterScanRunning ? '正在扫描全部目录…' : '已达扫描上限，结果可能不完整'));
+        }
         body.appendChild(frag);
         body.scrollTop = prevTop;
         updateTitle();
@@ -956,6 +1052,8 @@ export function createExplorer(options) {
             ensureTree();
             renderTree();
             revealActive();
+            // 列表模式期间在途扫描已被中止：切回树模式且过滤还开着就重新补扫
+            if (filterText) kickFilterScan();
         }
     }
 
@@ -1073,6 +1171,8 @@ export function createExplorer(options) {
             revealSeq++;
             ensureTree();
             renderTree();
+            // 显式刷新把树清空重建（全部回到未加载态）：过滤还开着就重新补扫，否则过滤结果只剩根
+            if (filterText) kickFilterScan();
             // 用户显式刷新：草稿固定节点也重读一遍（它不在 tree 子树里，不会随之重建）
             if (scratchNode) {
                 if (scratchNode.expanded) refreshScratch({expand: true});
@@ -1152,7 +1252,11 @@ export function createExplorer(options) {
             for (const child of node.children || []) await restore(child);
         };
         await restore(tree);
-        if (visible && mode === 'tree') renderTree();
+        if (visible && mode === 'tree') {
+            renderTree();
+            // 整树重建同样把已展开目录之外的缓存全丢了：过滤还开着就重新补扫
+            if (filterText) kickFilterScan();
+        }
     }
 
     async function refreshTreeSilently() {
@@ -1383,6 +1487,22 @@ export function createExplorer(options) {
         return true;
     }
 
+    // primeCreatedDir：新建目录后立刻真实读一次，让它以「已加载的空目录」落树——
+    // 空目录按设计不渲染展开箭头（treeRow 用 spacer 占位）。不 prime 的话新节点以
+    // 未加载态入树，必然先渲染一个假箭头；用户点开才读到空，高度闪一下、箭头又消失。
+    // 走 loadNode 真读而不是合成空节点：极端并发下（外部进程抢先往新目录写文件）以磁盘为准。
+    // 此后是否仍空交给文件监听与 mtime 比对，与其它已加载目录同一套新鲜度管线。
+    async function primeCreatedDir(path) {
+        if (!visible || mode !== 'tree' || !tree) return false;
+        const parentNode = findLoadedNode(tree, parentPath(path));
+        if (!parentNode) return false;
+        const node = (parentNode.children || []).find((child) => samePath(child.path, path));
+        if (!node || !node.isDir || node.loaded) return false;
+        node.expanded = false;
+        await loadNode(node, treeSeq);
+        return true;
+    }
+
     function detachNode(parent, path) {
         if (!parent || !parent.children) return false;
         const index = parent.children.findIndex((child) => samePath(child.path, path));
@@ -1517,6 +1637,7 @@ export function createExplorer(options) {
         refresh,
         toggleNode,
         refreshDir,
+        primeCreatedDir,
         refreshScratch,
         pathRenamed,
         handleExternalChanges,
