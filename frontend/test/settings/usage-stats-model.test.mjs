@@ -24,7 +24,7 @@ import {
     requestNewInputTokens,
     sliceDailyModels,
     splitModelSlices,
-} from '../../src/settings/usage-stats-model.js';
+} from '../../src/settings/usage-stats-model.ts';
 
 test('formatTokenCount 紧凑单位', () => {
     assert.equal(formatTokenCount(0), '0');

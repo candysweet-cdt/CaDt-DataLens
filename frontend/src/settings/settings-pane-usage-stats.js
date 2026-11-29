@@ -22,7 +22,7 @@ import {
     requestNewInputTokens,
     sliceDailyModels,
     splitModelSlices,
-} from './usage-stats-model.js';
+} from './usage-stats-model.ts';
 
 const HEATMAP_MODES = [
     {key: 'daily', label: '每日'},
