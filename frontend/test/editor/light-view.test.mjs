@@ -2,7 +2,7 @@
 // 规则：常见数据/代码格式有确定语言；未知扩展名回落纯文本不高亮。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pickLightLanguage, formatLightMeta} from '../../src/editor/light-view.js';
+import {pickLightLanguage, formatLightMeta} from '../../src/editor/light-view.ts';
 
 test('pickLightLanguage：常见格式映射', () => {
     assert.equal(pickLightLanguage('D:/x/a.json'), 'json');

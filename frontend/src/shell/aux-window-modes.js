@@ -6,8 +6,8 @@ import {createContextMenu} from './contextmenu.js';
 import {normalizeTermText} from '../ai/tools/ai-terminal-tools.js';
 import {createBridgeMemoView} from '../bridge/bridge-memo-view.js';
 import {createAIMonitorView} from '../ai/agent/ai-monitor-view.js';
-import {createDiffWindowView} from '../editor/diff-window-view.js';
-import {createLightView} from '../editor/light-view.js';
+import {createDiffWindowView} from '../editor/diff-window-view.ts';
+import {createLightView} from '../editor/light-view.ts';
 import {createPreviewWindowView, pickPreviewKind} from '../editor/preview-window-view.js';
 
 export function createAuxWindowModes(deps) {

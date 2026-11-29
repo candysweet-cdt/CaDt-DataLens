@@ -2,7 +2,7 @@
 // 对话框已退化为选择器：比较内核在窗口里跑，摘要文案这里锁住口径。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {formatDiffSummary, parseForDiff} from '../../src/editor/diff-window-view.js';
+import {formatDiffSummary, parseForDiff} from '../../src/editor/diff-window-view.ts';
 
 test('formatDiffSummary：相同 / 文本差异 / 语义差异口径', () => {
     assert.equal(formatDiffSummary({added: 0, removed: 0}, 0, true), '文本内容相同');
