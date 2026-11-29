@@ -54,7 +54,8 @@ test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步'
     const ui = readSrc('src/settings/settings-ui.js');
 
     assert.match(html, /id="opt-show-cad-dir"/, '设置页要有开关控件');
-    assert.match(ui, /showCadDir: document\.getElementById\('opt-show-cad-dir'\)/, 'elsSettings 要登记控件');
+    // @ts-check 类型化后键值可带 JSDoc cast 前缀与包裹括号，断言仍盯「登记控件」
+    assert.match(ui, /showCadDir:\s*(\/\*\* @type \{[^*]+\} \*\/\s*)?\(?document\.getElementById\('opt-show-cad-dir'\)\s*\)?/, 'elsSettings 要登记控件');
     assert.match(main, /showCadDir: \{type: 'bool'\}/, 'APP_SETTING_RULES 要登记白名单');
     assert.match(main, /showCadDir: true,/, '默认值必须是显示');
     assert.match(main, /settings\.showCadDir = settings\.showCadDir !== false;/, '非法值回落显示');

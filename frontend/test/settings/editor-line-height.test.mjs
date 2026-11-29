@@ -31,7 +31,8 @@ test('index.html + settings-ui.js：行高滑块存在且双向绑定', () => {
     assert.match(html, /id="opt-editor-line-height-val"/, '必须有行高数值回显');
 
     const ui = read('src/settings/settings-ui.js');
-    assert.match(ui, /editorLineHeight:\s*document\.getElementById\('opt-editor-line-height'\)/,
+    // @ts-check 类型化后键值可带 JSDoc cast 前缀与包裹括号（存在即用键按非空注解），断言仍盯「捕获该元素」
+    assert.match(ui, /editorLineHeight:\s*(\/\*\* @type \{[^*]+\} \*\/\s*)?\(?document\.getElementById\('opt-editor-line-height'\)\s*\)?/,
         'settings-ui 必须捕获行高滑块元素');
     assert.match(ui, /editorLineHeightVal:\s*document\.getElementById\('opt-editor-line-height-val'\)/,
         'settings-ui 必须捕获数值回显元素');

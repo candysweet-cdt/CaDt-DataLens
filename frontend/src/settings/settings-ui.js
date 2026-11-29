@@ -1,3 +1,4 @@
+// @ts-check
 // settings-ui.js：设置页核心（theme/字体/缩进/只读锁/applySettings/设置搜索/集成状态/字数统计）。
 // 操作留痕（docs/unfinished-plans/operation-audit-log.md）——只记状态改变类摘要，正文/剪贴板/密钥永不落盘。
 //
@@ -20,16 +21,311 @@ import {SCROLL_STYLES} from '../editor/editor-smooth-scroll.js';
 import {keymap} from '../core/keymap.js';
 import {mergeSettingsInto, stripPerWindowLayout} from './settings-sync.js';
 
+// ===== 契约类型（与 main.js 组合根的实际接线一一对应；探针见 docs/finished-plans/frontend-typescript.md）=====
+
+/**
+ * 字体表项（main.js 的 uiFonts / cjkFonts / editorFonts 共用形状；applySettings 需要 family 拼字体栈）。
+ * @typedef {Object} SettingsUiFontFace
+ * @property {string} id
+ * @property {string} name
+ * @property {string} family
+ */
+/**
+ * 编辑器补全开关（settings.completion，归一化语义与 core/completion.js 一致）。
+ * @typedef {Object} SettingsUiCompletion
+ * @property {boolean} [files]
+ * @property {boolean} [sql]
+ * @property {boolean} [live]
+ */
+/**
+ * 单格式设置（settings.formatSettings 的值形状）。
+ * @typedef {Object} SettingsUiFormatSettings
+ * @property {string} [encoding]
+ * @property {string} [indent]
+ * @property {string} [eol]
+ * @property {string} [view]
+ */
+/**
+ * 设置对象子集——本文件读写的键（main.js defaultSettings 的形状；真实对象还混存
+ * AI / 阅读 / 运行等大量键，由各域 deps 自行收窄，这里不穷举）。
+ * @typedef {Object} SettingsData
+ * @property {boolean} fixedKeys
+ * @property {boolean} autoSave
+ * @property {string} openMode
+ * @property {string} closeAction
+ * @property {number} keyWidth
+ * @property {number} sidebarFont
+ * @property {boolean} treeGuides
+ * @property {boolean} treeCounts
+ * @property {number} treeRefreshInterval
+ * @property {boolean} showCadDir
+ * @property {number} sidebarWidth
+ * @property {number} gitCommitAreaHeight
+ * @property {boolean} codeGuides
+ * @property {boolean} alwaysOnTop
+ * @property {number} editorFont
+ * @property {number} editorLineHeight
+ * @property {boolean} codeWrap
+ * @property {SettingsUiCompletion} completion
+ * @property {string} scrollStyle
+ * @property {boolean} codeShotTitle
+ * @property {boolean} codeShotLineNumbers
+ * @property {number} codeShotRadius
+ * @property {number} codeShotScale
+ * @property {boolean} mdLineNumbers
+ * @property {boolean} mdScrollSync
+ * @property {string} mdPreviewWidth
+ * @property {string} aiFullscreenWidth
+ * @property {string} aiPanelSide AI 面板停靠侧（left / right）
+ * @property {boolean} autoCheckUpdate
+ * @property {string} treeExpandDefault
+ * @property {boolean} showBanners
+ * @property {boolean} readOnlyMode
+ * @property {string} theme
+ * @property {string} codeStyle
+ * @property {string} iconTheme
+ * @property {string} keyStyle
+ * @property {string} uiFont
+ * @property {string} uiCjkFont
+ * @property {string} editorFontFamily
+ * @property {string} editorCjkFont
+ * @property {boolean} writingMode
+ * @property {string} memoFont
+ * @property {string} writingFont
+ * @property {number} writingFontSize
+ * @property {string} writingPaper
+ * @property {boolean} writingLineNumbers
+ * @property {boolean} writingTypewriter
+ * @property {boolean} writingFocus
+ * @property {number} writingDailyGoal
+ * @property {Record<string, SettingsUiFormatSettings>} formatSettings
+ * @property {boolean} activityLog
+ * @property {number} activityRetentionMonths
+ * @property {string} tabCloseMode
+ * @property {boolean} dblClickClose
+ * @property {boolean} shiftClickClose
+ */
+/**
+ * 设置页静态元素表（index.html 静态节点，65 个 id 按存在即用注解——本文件无守卫直接
+ * 解引用的键按非空；带 if 守卫的键保留可空。「操作记录」四键已迁应用页面标签页，
+ * index.html 无对应元素，恒为 null）。
+ * @typedef {Object} SettingsUiEls
+ * @property {HTMLInputElement} fixed
+ * @property {HTMLInputElement} width
+ * @property {HTMLElement} widthVal
+ * @property {HTMLInputElement} font
+ * @property {HTMLElement} fontVal
+ * @property {HTMLInputElement | null} editorLineHeight
+ * @property {HTMLElement | null} editorLineHeightVal
+ * @property {HTMLInputElement} sidebarFont
+ * @property {HTMLElement} sidebarFontVal
+ * @property {HTMLInputElement} treeGuides
+ * @property {HTMLInputElement} treeCounts
+ * @property {HTMLSelectElement} treeRefresh
+ * @property {HTMLInputElement | null} showCadDir
+ * @property {HTMLInputElement} codeGuides
+ * @property {HTMLInputElement} alwaysOnTop
+ * @property {HTMLInputElement} codeWrap
+ * @property {HTMLInputElement | null} completionFiles
+ * @property {HTMLInputElement | null} completionSql
+ * @property {HTMLInputElement | null} completionLive
+ * @property {HTMLSelectElement} scrollStyle
+ * @property {HTMLInputElement} codeShotTitle
+ * @property {HTMLInputElement} codeShotLineNumbers
+ * @property {HTMLSelectElement} codeShotRadius
+ * @property {HTMLSelectElement} codeShotScale
+ * @property {HTMLInputElement} mdLineNumbers
+ * @property {HTMLInputElement} mdScrollSync
+ * @property {HTMLElement | null} settingsSearch
+ * @property {HTMLElement | null} settingsSearchResults
+ * @property {HTMLSelectElement} mdPreviewWidth
+ * @property {HTMLInputElement} autoCheckUpdate
+ * @property {HTMLSelectElement | null} treeExpand
+ * @property {HTMLInputElement} showBanners
+ * @property {HTMLInputElement} autoSave
+ * @property {HTMLSelectElement} openMode
+ * @property {HTMLSelectElement | null} closeAction
+ * @property {HTMLSelectElement} codeStyle
+ * @property {HTMLSelectElement} iconTheme
+ * @property {HTMLSelectElement | null} tabClose
+ * @property {HTMLInputElement | null} dblClickClose
+ * @property {HTMLInputElement | null} shiftClickClose
+ * @property {HTMLSelectElement} uiFont
+ * @property {HTMLSelectElement} uiCjkFont
+ * @property {HTMLSelectElement} editorFontFamily
+ * @property {HTMLSelectElement} editorCjkFont
+ * @property {HTMLSelectElement} memoFont
+ * @property {HTMLInputElement} writingMode
+ * @property {HTMLSelectElement} writingFont
+ * @property {HTMLInputElement} writingFontSize
+ * @property {HTMLElement} writingFontSizeVal
+ * @property {HTMLSelectElement} writingPaper
+ * @property {HTMLInputElement} writingLineNumbers
+ * @property {HTMLInputElement} writingTypewriter
+ * @property {HTMLInputElement} writingFocus
+ * @property {HTMLInputElement} writingDailyGoal
+ * @property {HTMLSelectElement} aiChatFontEn
+ * @property {HTMLSelectElement} aiChatFontCjk
+ * @property {HTMLSelectElement} aiChatCodeFont
+ * @property {HTMLInputElement | null} fileAssoc
+ * @property {HTMLInputElement} contextMenu
+ * @property {HTMLInputElement | null} agentSkill
+ * @property {HTMLElement | null} skillDirs
+ * @property {HTMLElement} exePath
+ * @property {HTMLElement | null} refreshIntegration
+ * @property {HTMLInputElement | null} developerMode
+ * @property {HTMLElement | null} openLogs
+ * @property {HTMLElement | null} logPath
+ * @property {HTMLInputElement | null} activityLog
+ * @property {HTMLInputElement | null} activityRetention
+ * @property {HTMLElement | null} openActivity
+ * @property {HTMLElement | null} exportActivityJson
+ * @property {HTMLElement | null} exportActivityCsv
+ * @property {HTMLElement | null} clearActivity
+ */
+/**
+ * Wails 运行时子集（main.js 的 rt；窗口形态 / 事件广播）。
+ * @typedef {Object} SettingsUiRt
+ * @property {(value: boolean) => void | Promise<void>} WindowSetAlwaysOnTop
+ * @property {() => Promise<boolean>} WindowIsFullscreen
+ * @property {() => void | Promise<void>} WindowFullscreen
+ * @property {() => void | Promise<void>} WindowUnfullscreen
+ * @property {(event: string, data?: unknown) => void} EventsEmit
+ */
+/**
+ * Ace 编辑器实例子集（本文件触达的方法；调用都在 try/catch 或守卫内）。
+ * @typedef {Object} SettingsUiAce
+ * @property {() => {setUseWrapMode: (value: boolean) => void}} getSession
+ * @property {(value: boolean) => void} setDisplayIndentGuides
+ * @property {(value: boolean) => void} setHighlightIndentGuides
+ * @property {{updateFull: (value: boolean) => void, $textLayer?: {checkForSizeChanges: () => void}}} renderer
+ * @property {() => void} resize
+ * @property {(value: boolean) => void} setReadOnly
+ * @property {() => {row: number, column: number}} getCursorPosition
+ * @property {{isEmpty: () => boolean}} selection
+ * @property {() => string} getSelectedText
+ * @property {() => string} getText
+ * @property {(size: number | string) => void} setFontSize
+ */
+/**
+ * 标签页文档子集（main.js 的 docs / file / editor；形状兼容 core/readonly.js 的 ReadOnlyDoc）。
+ * @typedef {Object} SettingsUiDoc
+ * @property {{aceEditor?: SettingsUiAce, getText?: () => string}} [editor]
+ * @property {HTMLElement} [pane]
+ * @property {boolean} [large]
+ * @property {boolean} [binary]
+ * @property {boolean} [readOnlyFixed]
+ * @property {boolean} [readOnlyLocked]
+ * @property {boolean} [draft]
+ * @property {boolean} [splitActive]
+ * @property {{table?: unknown}} [format]
+ * @property {HTMLElement | null} [tableEl]
+ */
+/**
+ * 已确认存在编辑器的活动文档（updateWordCount 的 show 判定通过后的收窄形状）。
+ * @typedef {{editor: {aceEditor?: SettingsUiAce, getText: () => string}, binary?: boolean, large?: boolean}} SettingsUiActiveDoc
+ */
+/**
+ * 组合根元素表子集（main.js 的 els；全部可选，本文件都带守卫解引用）。
+ * @typedef {Object} SettingsUiElsHost
+ * @property {HTMLElement | null} [lock]
+ * @property {HTMLElement | null} [sidebar]
+ * @property {HTMLElement | null} [gitCommitArea]
+ * @property {HTMLElement | null} [stCount]
+ */
+/**
+ * 文件树实例子集（explorer 域工厂返回值）。
+ * @typedef {Object} SettingsUiExplorerLike
+ * @property {() => string} [getRoot]
+ * @property {(interval: number) => void} [setAutoRefresh]
+ * @property {(value: boolean) => void} [setShowCadDir]
+ */
+/**
+ * AI 面板子集（ai-panel.js 工厂返回值）。
+ * @typedef {Object} SettingsUiAIPanelLike
+ * @property {() => void} [applySettings]
+ * @property {() => void} [refreshSettings]
+ */
+/**
+ * 新建菜单管理 pane 子集（settings-pane-new-file-menu.js）。
+ * @typedef {Object} SettingsUiNewFileMenuLike
+ * @property {() => void} [renderNewFileMenuPane]
+ */
+/**
+ * 阅读模式实例子集（reading/reading.js）。
+ * @typedef {Object} SettingsUiReadingModeLike
+ * @property {() => void} applyReadingSettings
+ */
+/**
+ * createSettingsUI 依赖（main.js 组合根传 getter，全部延迟求值）。
+ * 必选 = 工厂体内无守卫直接解引用的键；可选 = 带 typeof / 空值守卫的键。
+ * @typedef {Object} SettingsUiDeps
+ * @property {import('../types/backend').Backend} backend Wails 绑定（Backend 生成类型真实消费方）
+ * @property {SettingsData} settings 设置对象（组合根持有的单一实例）
+ * @property {string} settingsKey 设置持久化键（localStorage）
+ * @property {() => void} cancelAutoSave
+ * @property {() => void} scheduleAutoSave
+ * @property {SettingsUiDoc[]} docs 已开标签页文档
+ * @property {SettingsUiDoc | null} file 当前活动文档
+ * @property {{aceEditor?: SettingsUiAce} | null} editor 当前代码编辑器宿主（Ace 包装对象，非 doc）
+ * @property {string} currentMode 当前视图模式（code / text / preview）
+ * @property {boolean} dirty 当前文档是否有未保存改动
+ * @property {SettingsUiElsHost} els 组合根元素表
+ * @property {SettingsUiRt} [rt] Wails 运行时（窗口 / 事件）
+ * @property {(msg: string, isErr?: boolean) => void} flash 用户可见提示
+ * @property {SettingsUiExplorerLike} [explorer] 文件树实例
+ * @property {string} workspaceFolder 当前工作区目录
+ * @property {(path: string, root: string) => string} relativePathFrom 绝对路径转工作区相对路径
+ * @property {SettingsUiFontFace[]} uiFonts 界面字体表
+ * @property {SettingsUiFontFace[]} cjkFonts 中文字体表
+ * @property {SettingsUiFontFace[]} editorFonts 等宽字体表
+ * @property {() => Record<string, SettingsUiFormatSettings>} defaultFormatSettings 格式设置默认值表
+ * @property {() => void} applyWritingMode
+ * @property {() => void} updateAiWidthWidget
+ * @property {() => void} syncRunButtonState
+ * @property {() => void} updateStatus
+ * @property {() => void} updateWritingStats
+ * @property {(doc: SettingsUiDoc) => void} renderCsvTableView
+ * @property {(doc: SettingsUiDoc) => void} renderMarkdownPreview
+ * @property {() => void} refreshDeveloperMode
+ * @property {() => void} refreshLogPath
+ * @property {string} LOCK_ICON
+ * @property {string} UNLOCK_ICON
+ * @property {() => void} initAIPanel
+ * @property {SettingsUiAIPanelLike} [aiPanel] AI 面板实例（initAIPanel 后可用）
+ * @property {SettingsUiReadingModeLike} [readingMode] 阅读模式实例
+ * @property {SettingsUiNewFileMenuLike} [newFileMenuPane] 新建菜单管理 pane
+ * @property {() => void} [applyEditorKeybindingsToAll]
+ * @property {() => void} [applyCompletionSettingsToAll]
+ * @property {() => void} [applySidebarUI]
+ * @property {() => void} [repaintMemoFont]
+ * @property {() => void} [syncTerminalTheme]
+ * @property {(icon: string, size?: number) => string} iconSvg 侧栏导航图标填充（core/icons.js 同源）
+ * @property {(pageId: string) => void} [openAppPageTab] 打开应用页面标签页
+ * @property {() => void} renderFmtTable
+ * @property {(id: string) => void} renderFormatPane
+ * @property {(id: string) => void} renderLangPane
+ * @property {() => void} renderPluginsPane
+ * @property {(pane: string) => void} [renderPluginSettingsPane]
+ * @property {() => void} renderRunPane
+ * @property {() => void} [renderLifecyclePane]
+ * @property {() => void} renderEnvVarsPane
+ * @property {() => void} [renderAppPagesPane]
+ * @property {() => void} renderStoragePane
+ */
+
 // ===== 设置 UI 入口与变更记录 =====
+/** @param {SettingsUiDeps} deps */
 export function createSettingsUI(deps) {
 
 const activityLog = createActivityLog({
     backend: deps.backend,
     settings: () => deps.settings,
-    relativize: (p) => actRel(p),
+    relativize: (/** @type {string} */ p) => actRel(p),
 });
 
 // actRel 工作区内转相对路径（正斜杠）；工作区外保留用户主动打开的绝对路径。
+/** @param {string} path @returns {string} */
 function actRel(path) {
     const raw = String(path || '');
     if (!raw) return '';
@@ -44,6 +340,7 @@ function actRel(path) {
 }
 
 // 设置变更留痕：与上次 applySettings 的快照对比；逐键记 ≤8 条，超出合并为一条汇总。
+/** @type {Record<string, unknown> | null} */
 let lastSettingsSnapshot = null;
 
 // 跨窗口设置同步（2026-11-22）：本窗口 applySettings 写完 localStorage 后广播 settings-changed；
@@ -54,8 +351,10 @@ let lastSettingsSnapshot = null;
 // 双保险：payload 到达后也顺手写回本窗口 localStorage，供方案 C（打开设置重读）兜底。
 let applyingRemoteSettings = false;
 
+/** @param {Record<string, unknown> | null} prev @param {Record<string, unknown>} next @returns {Array<{key: string, from: unknown, to: unknown}>} */
 function diffSettingsForLog(prev, next) {
     const keys = new Set([...Object.keys(prev || {}), ...Object.keys(next || {})]);
+    /** @type {Array<{key: string, from: unknown, to: unknown}>} */
     const changed = [];
     for (const key of keys) {
         const before = prev ? prev[key] : undefined;
@@ -66,6 +365,7 @@ function diffSettingsForLog(prev, next) {
     return changed;
 }
 
+/** @param {Record<string, unknown>} snapshot */
 function logSettingsChange(snapshot) {
     if (lastSettingsSnapshot === null) return;
     const changed = diffSettingsForLog(lastSettingsSnapshot, snapshot);
@@ -81,79 +381,84 @@ function logSettingsChange(snapshot) {
 }
 
 // ===== 格式设置读取 =====
+/** @param {string} id @returns {SettingsUiFormatSettings} */
 function getFormatSettings(id) {
     return deps.settings.formatSettings[id] || deps.defaultFormatSettings()[id] || {encoding: 'auto', indent: '2', eol: 'follow', view: 'tree'};
 }
 
+/** @type {SettingsUiEls} */
 const elsSettings = {
-    fixed: document.getElementById('opt-fixed-keys'),
-    width: document.getElementById('opt-key-width'),
-    widthVal: document.getElementById('opt-key-width-val'),
-    font: document.getElementById('opt-font-size'),
-    fontVal: document.getElementById('opt-font-size-val'),
-    editorLineHeight: document.getElementById('opt-editor-line-height'),
+    // 存在即用（无守卫直接解引用的键）：按 index.html 静态节点断言非空
+    fixed: /** @type {HTMLInputElement} */ (document.getElementById('opt-fixed-keys')),
+    width: /** @type {HTMLInputElement} */ (document.getElementById('opt-key-width')),
+    widthVal: /** @type {HTMLElement} */ (document.getElementById('opt-key-width-val')),
+    font: /** @type {HTMLInputElement} */ (document.getElementById('opt-font-size')),
+    fontVal: /** @type {HTMLElement} */ (document.getElementById('opt-font-size-val')),
+    editorLineHeight: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-editor-line-height')),
     editorLineHeightVal: document.getElementById('opt-editor-line-height-val'),
-    sidebarFont: document.getElementById('opt-sidebar-font'),
-    sidebarFontVal: document.getElementById('opt-sidebar-font-val'),
-    treeGuides: document.getElementById('opt-tree-guides'),
-    treeCounts: document.getElementById('opt-tree-counts'),
-    treeRefresh: document.getElementById('opt-tree-refresh'),
-    showCadDir: document.getElementById('opt-show-cad-dir'),
-    codeGuides: document.getElementById('opt-code-guides'),
-    alwaysOnTop: document.getElementById('opt-always-on-top'),
-    codeWrap: document.getElementById('opt-code-wrap'),
-    completionFiles: document.getElementById('opt-completion-files'),
-    completionSql: document.getElementById('opt-completion-sql'),
-    completionLive: document.getElementById('opt-completion-live'),
-    scrollStyle: document.getElementById('opt-scroll-style'),
-    codeShotTitle: document.getElementById('opt-code-shot-title'),
-    codeShotLineNumbers: document.getElementById('opt-code-shot-line-numbers'),
-    codeShotRadius: document.getElementById('opt-code-shot-radius'),
-    codeShotScale: document.getElementById('opt-code-shot-scale'),
-    mdLineNumbers: document.getElementById('opt-md-line-numbers'),
-    mdScrollSync: document.getElementById('opt-md-scroll-sync'),
+    sidebarFont: /** @type {HTMLInputElement} */ (document.getElementById('opt-sidebar-font')),
+    sidebarFontVal: /** @type {HTMLElement} */ (document.getElementById('opt-sidebar-font-val')),
+    treeGuides: /** @type {HTMLInputElement} */ (document.getElementById('opt-tree-guides')),
+    treeCounts: /** @type {HTMLInputElement} */ (document.getElementById('opt-tree-counts')),
+    treeRefresh: /** @type {HTMLSelectElement} */ (document.getElementById('opt-tree-refresh')),
+    showCadDir: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-show-cad-dir')),
+    codeGuides: /** @type {HTMLInputElement} */ (document.getElementById('opt-code-guides')),
+    alwaysOnTop: /** @type {HTMLInputElement} */ (document.getElementById('opt-always-on-top')),
+    codeWrap: /** @type {HTMLInputElement} */ (document.getElementById('opt-code-wrap')),
+    completionFiles: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-completion-files')),
+    completionSql: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-completion-sql')),
+    completionLive: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-completion-live')),
+    scrollStyle: /** @type {HTMLSelectElement} */ (document.getElementById('opt-scroll-style')),
+    codeShotTitle: /** @type {HTMLInputElement} */ (document.getElementById('opt-code-shot-title')),
+    codeShotLineNumbers: /** @type {HTMLInputElement} */ (document.getElementById('opt-code-shot-line-numbers')),
+    codeShotRadius: /** @type {HTMLSelectElement} */ (document.getElementById('opt-code-shot-radius')),
+    codeShotScale: /** @type {HTMLSelectElement} */ (document.getElementById('opt-code-shot-scale')),
+    mdLineNumbers: /** @type {HTMLInputElement} */ (document.getElementById('opt-md-line-numbers')),
+    mdScrollSync: /** @type {HTMLInputElement} */ (document.getElementById('opt-md-scroll-sync')),
     settingsSearch: document.getElementById('settings-search'),
     settingsSearchResults: document.getElementById('settings-search-results'),
-    mdPreviewWidth: document.getElementById('opt-md-preview-width'),
-    autoCheckUpdate: document.getElementById('opt-auto-update'),
-    treeExpand: document.getElementById('opt-tree-expand'),
-    showBanners: document.getElementById('opt-show-banners'),
-    autoSave: document.getElementById('opt-auto-save'),
-    openMode: document.getElementById('opt-open-mode'),
-    closeAction: document.getElementById('opt-close-action'),
-    codeStyle: document.getElementById('opt-code-style'),
-    iconTheme: document.getElementById('opt-icon-theme'),
-    tabClose: document.getElementById('opt-tab-close'),
-    dblClickClose: document.getElementById('opt-dblclick-close'),
-    shiftClickClose: document.getElementById('opt-shiftclick-close'),
-    uiFont: document.getElementById('opt-ui-font'),
-    uiCjkFont: document.getElementById('opt-ui-cjk-font'),
-    editorFontFamily: document.getElementById('opt-editor-font'),
-    editorCjkFont: document.getElementById('opt-editor-cjk-font'),
-    memoFont: document.getElementById('opt-memo-font'),
-    writingMode: document.getElementById('opt-writing-mode'),
-    writingFont: document.getElementById('opt-writing-font'),
-    writingFontSize: document.getElementById('opt-writing-size'),
-    writingFontSizeVal: document.getElementById('opt-writing-size-val'),
-    writingPaper: document.getElementById('opt-writing-paper'),
-    writingLineNumbers: document.getElementById('opt-writing-line-numbers'),
-    writingTypewriter: document.getElementById('opt-writing-typewriter'),
-    writingFocus: document.getElementById('opt-writing-focus'),
-    writingDailyGoal: document.getElementById('opt-writing-goal'),
-    aiChatFontEn: document.getElementById('ai-opt-chatfont-en'),
-    aiChatFontCjk: document.getElementById('ai-opt-chatfont-cjk'),
-    aiChatCodeFont: document.getElementById('ai-opt-chatfont-code'),
-    fileAssoc: document.getElementById('opt-file-assoc'),
-    contextMenu: document.getElementById('opt-context-menu'),
-    agentSkill: document.getElementById('opt-agent-skill'),
+    mdPreviewWidth: /** @type {HTMLSelectElement} */ (document.getElementById('opt-md-preview-width')),
+    autoCheckUpdate: /** @type {HTMLInputElement} */ (document.getElementById('opt-auto-update')),
+    treeExpand: /** @type {HTMLSelectElement | null} */ (document.getElementById('opt-tree-expand')),
+    showBanners: /** @type {HTMLInputElement} */ (document.getElementById('opt-show-banners')),
+    autoSave: /** @type {HTMLInputElement} */ (document.getElementById('opt-auto-save')),
+    openMode: /** @type {HTMLSelectElement} */ (document.getElementById('opt-open-mode')),
+    closeAction: /** @type {HTMLSelectElement | null} */ (document.getElementById('opt-close-action')),
+    // 字体类下拉在 change 回调闭包里二次解引用，非空注解免去闭包重窄化
+    codeStyle: /** @type {HTMLSelectElement} */ (document.getElementById('opt-code-style')),
+    iconTheme: /** @type {HTMLSelectElement} */ (document.getElementById('opt-icon-theme')),
+    tabClose: /** @type {HTMLSelectElement | null} */ (document.getElementById('opt-tab-close')),
+    dblClickClose: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-dblclick-close')),
+    shiftClickClose: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-shiftclick-close')),
+    uiFont: /** @type {HTMLSelectElement} */ (document.getElementById('opt-ui-font')),
+    uiCjkFont: /** @type {HTMLSelectElement} */ (document.getElementById('opt-ui-cjk-font')),
+    editorFontFamily: /** @type {HTMLSelectElement} */ (document.getElementById('opt-editor-font')),
+    editorCjkFont: /** @type {HTMLSelectElement} */ (document.getElementById('opt-editor-cjk-font')),
+    memoFont: /** @type {HTMLSelectElement} */ (document.getElementById('opt-memo-font')),
+    writingMode: /** @type {HTMLInputElement} */ (document.getElementById('opt-writing-mode')),
+    writingFont: /** @type {HTMLSelectElement} */ (document.getElementById('opt-writing-font')),
+    writingFontSize: /** @type {HTMLInputElement} */ (document.getElementById('opt-writing-size')),
+    writingFontSizeVal: /** @type {HTMLElement} */ (document.getElementById('opt-writing-size-val')),
+    writingPaper: /** @type {HTMLSelectElement} */ (document.getElementById('opt-writing-paper')),
+    writingLineNumbers: /** @type {HTMLInputElement} */ (document.getElementById('opt-writing-line-numbers')),
+    writingTypewriter: /** @type {HTMLInputElement} */ (document.getElementById('opt-writing-typewriter')),
+    writingFocus: /** @type {HTMLInputElement} */ (document.getElementById('opt-writing-focus')),
+    writingDailyGoal: /** @type {HTMLInputElement} */ (document.getElementById('opt-writing-goal')),
+    aiChatFontEn: /** @type {HTMLSelectElement} */ (document.getElementById('ai-opt-chatfont-en')),
+    aiChatFontCjk: /** @type {HTMLSelectElement} */ (document.getElementById('ai-opt-chatfont-cjk')),
+    aiChatCodeFont: /** @type {HTMLSelectElement} */ (document.getElementById('ai-opt-chatfont-code')),
+    fileAssoc: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-file-assoc')),
+    contextMenu: /** @type {HTMLInputElement} */ (document.getElementById('opt-context-menu')),
+    agentSkill: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-agent-skill')),
     skillDirs: document.getElementById('opt-skill-dirs'),
-    exePath: document.getElementById('opt-exe-path'),
+    exePath: /** @type {HTMLElement} */ (document.getElementById('opt-exe-path')),
     refreshIntegration: document.getElementById('opt-refresh-integration'),
-    developerMode: document.getElementById('opt-developer-mode'),
+    developerMode: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-developer-mode')),
     openLogs: document.getElementById('opt-open-logs'),
     logPath: document.getElementById('opt-log-path'),
-    activityLog: document.getElementById('opt-activity-log'),
-    activityRetention: document.getElementById('opt-activity-retention'),
+    activityLog: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-activity-log')),
+    activityRetention: /** @type {HTMLInputElement | null} */ (document.getElementById('opt-activity-retention')),
+    // 「操作记录」四键已迁应用页面标签页，index.html 无对应元素，恒为 null
     openActivity: document.getElementById('opt-open-activity'),
     exportActivityJson: document.getElementById('opt-export-activity-json'),
     exportActivityCsv: document.getElementById('opt-export-activity-csv'),
@@ -174,6 +479,7 @@ renderShortcuts();
 // 风格一变（设置页切换，或 main.js 启动时按存档切换）就重绘文案表。
 keymap.subscribe(() => renderShortcuts());
 
+/** @param {HTMLElement} select @param {ReadonlyArray<{id: string, name: string}>} list */
 function fillFontSelect(select, list) {
     select.textContent = '';
     for (const face of list) {
@@ -183,6 +489,7 @@ function fillFontSelect(select, list) {
         select.appendChild(opt);
     }
 }
+/** @param {HTMLSelectElement | null} select @param {ReadonlyArray<{id: string, name: string}>} items @param {string} selected */
 function fillThemeSelect(select, items, selected) {
     if (!select) return;
     select.textContent = '';
@@ -208,7 +515,8 @@ if (elsSettings.codeStyle) elsSettings.codeStyle.addEventListener('change', () =
 if (elsSettings.iconTheme) elsSettings.iconTheme.addEventListener('change', () => setIconTheme(elsSettings.iconTheme.value));
 // 快捷键风格下拉：选项来自 core/keybindings.js 单一来源（同代码主题下拉），
 // 必须早于 createSettingsSelect 的行式下拉增强（增强时会读取 options 生成自定义面板）。
-const keyStyleSelect = document.getElementById('opt-key-style');
+// 快捷键风格下拉在 change 回调闭包里二次解引用，断言非空免去闭包重窄化
+const keyStyleSelect = /** @type {HTMLSelectElement} */ (document.getElementById('opt-key-style'));
 if (keyStyleSelect) {
     keyStyleSelect.textContent = '';
     for (const style of KEY_STYLES) {
@@ -275,6 +583,7 @@ fillFontSelect(elsSettings.aiChatCodeFont, [
     ...deps.editorFonts.map((f) => ({id: 'mono:' + f.id, name: f.name})),
 ]);
 
+/** @type {Record<string, HTMLElement | null>} */
 const elsDialogs = {
     mask: document.getElementById('dialog-mask'),
     settings: document.getElementById('dlg-settings'),
@@ -332,8 +641,10 @@ const elsDialogs = {
     writingNameGender: document.getElementById('opt-writing-name-gender'),
 };
 
+/** @type {string | null} */
 let syncedOpenMode = null;
 // ===== 主题与代码样式 =====
+/** @param {string | null} value */
 function setSyncedOpenMode(value) {
     syncedOpenMode = value;
 }
@@ -354,6 +665,7 @@ function syncOpenMode() {
 
 // 关闭行为（ask / exit / tray）：判定在后端 beforeClose，所以每次变化都要推过去落盘。
 // 首次 applySettings 只记快照不推送——启动时后端已从 config.json 读到同一个值。
+/** @type {string | null} */
 let syncedCloseAction = null;
 function syncCloseAction() {
     const raw = deps.settings.closeAction;
@@ -390,6 +702,7 @@ function applyTheme(force = false) {
 }
 
 // 代码主题独立于界面主题；auto 不写属性，让 token 自然回落到界面变量。
+/** @type {string | null} */
 let appliedCodeStyle = null;
 function currentCodeStyle() {
     return String(deps.settings.codeStyle || CODE_STYLE_AUTO);
@@ -407,6 +720,7 @@ function applyCodeStyle(force = false) {
     }
 }
 
+/** @param {string} id */
 function setCodeStyle(id) {
     const value = String(id || CODE_STYLE_AUTO);
     if (!isValidCodeStyleId(value, themeRegistry.listCodeThemes())) return;
@@ -427,6 +741,7 @@ function applyFileIconTheme(force = false) {
     }
 }
 
+/** @param {string} id */
 function setIconTheme(id) {
     if (!themeRegistry.hasIconTheme(id)) return;
     deps.settings.iconTheme = id;
@@ -452,6 +767,7 @@ function refreshThemes() {
 // 快捷键风格：切换整套键位方案（settings.keyStyle）。
 // 运行时索引在 core/keymap.js（全局单例，main.js 的按键链查同一份），
 // 这里切完立即生效；文案表同步重绘，两者同源（core/keybindings.js 一张表）。
+/** @param {string} id */
 function setKeyStyle(id) {
     const value = String(id || '');
     if (!isValidKeyStyleId(value)) return;
@@ -464,6 +780,7 @@ function setKeyStyle(id) {
     deps.flash('快捷键风格：' + keyStyleName(value));
 }
 
+/** @param {string} id */
 function setTheme(id) {
     if (!themeRegistry.hasUiTheme(id)) return;
     deps.settings.theme = id;
@@ -508,6 +825,7 @@ function applyCodeGuides() {
 // SetWindowPos(HWND_TOPMOST/NOTOPMOST, 无 SWP_NOACTIVATE/NOZORDER) 时会把窗口无条件提到
 // 本档 Z 序最顶——值没变也一样（win32 实测，非 MSDN 文档语义）。不设防的话，任何窗口点
 // 侧边栏图标都会让另一个窗口跳到前台、再被发送方回声顶回来，表现为两窗来回闪一下。
+/** @type {boolean | null} */
 let lastAppliedAlwaysOnTop = null;
 
 function applyAlwaysOnTop() {
@@ -558,6 +876,7 @@ function toggleCodeWrap() {
     deps.flash('代码视图自动换行：' + (deps.settings.codeWrap ? '开' : '关'));
 }
 
+/** @type {boolean | null} */
 let appliedReadOnly = null;
 
 function updateLockButton() {
@@ -570,11 +889,17 @@ function updateLockButton() {
     }
 }
 
+/** @param {HTMLElement | null} pane @param {SettingsUiDoc | null} doc */
 function installReadOnlyGuards(pane, doc) {
     if (!pane) return;
     // 每次事件都重新求值：标签页只读锁可以在不刷新编辑器的情况下切换。
     const locked = () => isDocReadOnly(doc, deps.settings);
-    const inTreeField = (target) => target && target.closest && target.closest('.jsoneditor-field, .jsoneditor-value');
+    // e.target 按事件目标可能是非 Element 节点（文本节点等）先收窄，再沿用原有 closest 探测
+    /** @param {EventTarget | null} target */
+    const inTreeField = (target) => {
+        const el = /** @type {Element | null} */ (target);
+        return !!(el && el.closest && el.closest('.jsoneditor-field, .jsoneditor-value'));
+    };
     pane.addEventListener('beforeinput', (e) => {
         if (!locked() || !inTreeField(e.target)) return;
         e.preventDefault();
@@ -597,13 +922,15 @@ function installReadOnlyGuards(pane, doc) {
     }
     pane.addEventListener('contextmenu', (e) => {
         if (!locked()) return;
-        if (e.target.closest && e.target.closest('.jsoneditor-tree')) {
+        const target = /** @type {Element | null} */ (e.target);
+        if (target && target.closest && target.closest('.jsoneditor-tree')) {
             e.preventDefault();
             e.stopPropagation();
         }
     }, true);
 }
 
+/** @param {SettingsUiDoc | null} doc */
 function applyReadOnlyToDoc(doc) {
     if (!doc || !doc.editor) return;
     const locked = isDocReadOnly(doc, deps.settings);
@@ -614,9 +941,9 @@ function applyReadOnlyToDoc(doc) {
     }
     if (doc.pane) {
         doc.pane.classList.toggle('app-readonly', locked);
-        const textarea = doc.pane.querySelector('textarea.jsoneditor-text');
+        const textarea = /** @type {HTMLTextAreaElement | null} */ (doc.pane.querySelector('textarea.jsoneditor-text'));
         if (textarea) textarea.readOnly = locked || !!doc.binary;
-        doc.pane.querySelectorAll('.jsoneditor-tree input, .jsoneditor-tree select').forEach((control) => {
+        (/** @type {NodeListOf<HTMLInputElement | HTMLSelectElement>} */ (doc.pane.querySelectorAll('.jsoneditor-tree input, .jsoneditor-tree select'))).forEach((control) => {
             control.disabled = locked;
         });
         if (doc.format && doc.format.table && doc.tableEl && doc.pane.classList.contains('table-active')) {
@@ -709,7 +1036,7 @@ function applySettings() {
     elsSettings.alwaysOnTop.checked = !!deps.settings.alwaysOnTop;
     elsSettings.codeWrap.checked = !!deps.settings.codeWrap;
     // 补全三开关（settings.completion 归一化语义与 core/completion.js 一致：缺省=开/开/关）
-    const comp = deps.settings.completion && typeof deps.settings.completion === 'object' ? deps.settings.completion : {};
+    const comp = /** @type {SettingsUiCompletion} */ (deps.settings.completion && typeof deps.settings.completion === 'object' ? deps.settings.completion : {});
     if (elsSettings.completionFiles) elsSettings.completionFiles.checked = comp.files !== false;
     if (elsSettings.completionSql) elsSettings.completionSql.checked = comp.sql !== false;
     if (elsSettings.completionLive) elsSettings.completionLive.checked = comp.live === true;
@@ -840,6 +1167,7 @@ function persistSettingsLight() {
 // 必须原地合并（Object.assign）而非替换对象——ai-panel / ai-cognition 等模块持有 settings
 // 的值快照引用（ai-panel.js:327 `const settings = opts.settings`），换对象它们读不到新值。
 // payload 是权威来源；顺手写回本窗口 localStorage，供 openSettings 的方案 C 兜底。
+/** @param {unknown} values */
 function applyRemoteSettings(values) {
     if (!values || typeof values !== 'object') return;
     applyingRemoteSettings = true;
@@ -889,6 +1217,7 @@ async function fillAboutVersion() {
     }
 }
 
+/** @param {string} pane */
 function selectSettingsPane(pane) {
     searchMod.resetSettingsSearch();
     // 菜单管理是动态行：进本页时重建一次，保证显隐/顺序/模板改动立刻可见
@@ -897,8 +1226,8 @@ function selectSettingsPane(pane) {
     }
     // 同 pane 可能有多个入口（主入口 + data-anchor 锚点入口），只亮主入口；
     // 锚点入口的高亮由点击它的 writing-mode.js 单点纠正，避免点主入口时几颗一起亮。
-    document.querySelectorAll('.snav-item').forEach((b) => b.classList.toggle('active', b.dataset.pane === pane && !b.dataset.anchor));
-    document.querySelectorAll('.settings-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== pane));
+    (/** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.snav-item'))).forEach((b) => b.classList.toggle('active', b.dataset.pane === pane && !b.dataset.anchor));
+    (/** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.settings-pane'))).forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== pane));
     const group = document.getElementById('snav-formats');
     if (group) {
         const inFormats = pane === 'formats' || String(pane).startsWith('fmt-');
@@ -945,6 +1274,7 @@ function selectSettingsPane(pane) {
     selMod.enhanceSetSelects();
 }
 
+/** @param {string} [pane='general'] @param {string} [preset] */
 function openSettings(pane = 'general', preset) {
     // 方案 C：打开设置前先从 localStorage 重读一次，兜住事件广播错过的变更。
     reloadSettingsFromDisk();
@@ -953,7 +1283,7 @@ function openSettings(pane = 'general', preset) {
     selectSettingsPane(pane);
     // 插件市场搜索预设（端侧分类器状态行的「下载语义模型」跳转带 onnx 关键词进来）
     if (pane === 'plugins' && preset) {
-        const search = document.getElementById('plugin-market-search');
+        const search = /** @type {HTMLInputElement | null} */ (document.getElementById('plugin-market-search'));
         if (search) {
             search.value = preset;
             search.dispatchEvent(new Event('input', {bubbles: true}));
@@ -961,9 +1291,10 @@ function openSettings(pane = 'general', preset) {
     }
     // 左栏逐项图标：按 data-icon 用 iconSvg 填充（唯一图标来源，只填一次）
     if (deps.iconSvg) {
-        document.querySelectorAll('.snav-ic[data-icon]').forEach((el) => {
+        (/** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.snav-ic[data-icon]'))).forEach((el) => {
             if (!el.dataset.done) {
-                el.innerHTML = deps.iconSvg(el.dataset.icon, 13);
+                // 选择器已保证 data-icon 存在，按 string 取值
+                el.innerHTML = deps.iconSvg(/** @type {string} */ (el.dataset.icon), 13);
                 el.dataset.done = '1';
             }
         });
@@ -986,6 +1317,7 @@ function openSettings(pane = 'general', preset) {
 // 打开设置并定位到某行：pane 切过去后把目标行滚到视口中央并高亮闪烁
 // （.settings-hit 模式与 settings-search 的命中高亮同款，1600ms 同步）。
 // 传控件元素（如开关 input），向上找 .set-row；行不存在（pane 不对/已改名）静默跳过。
+/** @param {string} pane @param {HTMLElement | null} controlEl */
 function openSettingsAtRow(pane, controlEl) {
     openSettings(pane);
     const row = controlEl && controlEl.closest ? controlEl.closest('.set-row') : null;
@@ -1007,7 +1339,8 @@ async function syncIntegrationStatus() {
         return;
     }
     try {
-        const status = await deps.backend.GetIntegrationStatus();
+        // 绑定面该返回值还是 unknown（d.ts「待补」），按 Go 侧 IntegrationStatus 字段收窄
+        const status = /** @type {{fileAssoc?: boolean, contextMenu?: boolean, executable?: string}} */ (await deps.backend.GetIntegrationStatus());
         elsSettings.fileAssoc.checked = !!status.fileAssoc;
         elsSettings.contextMenu.checked = !!status.contextMenu;
         elsSettings.exePath.textContent = status.executable || '—';
@@ -1017,7 +1350,8 @@ async function syncIntegrationStatus() {
     }
     if (deps.backend.GetAgentSkillStatus && elsSettings.agentSkill) {
         try {
-            const skill = await deps.backend.GetAgentSkillStatus();
+            // 同上：AgentSkillStatus 也是 unknown，按 Go 侧字段收窄
+            const skill = /** @type {{home?: string, targets: Array<{dir: string, registered: boolean}>}} */ (await deps.backend.GetAgentSkillStatus());
             elsSettings.agentSkill.checked = skill.targets.some((t) => t.registered);
             if (elsSettings.skillDirs) {
                 const home = skill.home || '';
@@ -1034,6 +1368,7 @@ async function syncIntegrationStatus() {
     }
 }
 
+/** @param {'SetFileAssociation'|'SetContextMenu'|'SetAgentSkill'} kind @param {HTMLInputElement} checkbox @param {string} label */
 async function applyIntegration(kind, checkbox, label) {
     const enabled = checkbox.checked;
     if (!deps.backend[kind]) {
@@ -1066,7 +1401,7 @@ function cursorPositionForDoc() {
         return {line: pos.row + 1, column: pos.column + 1};
     }
     if (deps.currentMode === 'text' && deps.file.pane) {
-        const textarea = deps.file.pane.querySelector('textarea.jsoneditor-text');
+        const textarea = /** @type {HTMLTextAreaElement | null} */ (deps.file.pane.querySelector('textarea.jsoneditor-text'));
         if (textarea) {
             const lines = textarea.value.slice(0, textarea.selectionEnd).split('\n');
             return {line: lines.length, column: lines[lines.length - 1].length + 1};
@@ -1077,8 +1412,10 @@ function cursorPositionForDoc() {
 
 // countWords 字数统计：CJK 字符逐个计 + 拉丁单词计 1（IDEA 风格)
 // 对最近一次输入做备忘：updateWordCount 与写作统计同 tick 各调一次，大文本免二次正则
+/** @type {string | null} */
 let countWordsCacheText = null;
 let countWordsCacheTotal = 0;
+/** @param {string} text */
 function countWords(text) {
     const s = String(text || '');
     if (!s) return 0;
@@ -1097,14 +1434,17 @@ function updateWordCount() {
     const show = !!(deps.file && deps.file.editor && !deps.file.binary && !deps.file.large);
     deps.els.stCount.style.display = show ? '' : 'none';
     if (!show) return;
+    // show 判定已确认 file.editor 存在，收窄成活动文档形状再取编辑器
+    const file = /** @type {SettingsUiActiveDoc} */ (deps.file);
     let sel = 0;
-    const ace = deps.file.editor.aceEditor;
+    const ace = file.editor.aceEditor;
     if (ace && !ace.selection.isEmpty()) {
         sel = countWords(ace.getSelectedText());
     } else if (deps.currentMode === 'preview') {
-        sel = countWords(String(window.getSelection ? window.getSelection().toString() : ''));
+        // getSelection 在部分上下文返回 null（原代码会 TypeError），补空值回退
+        sel = countWords(String(window.getSelection ? (window.getSelection()?.toString() || '') : ''));
     }
-    const total = countWords(deps.file.editor.getText());
+    const total = countWords(file.editor.getText());
     deps.els.stCount.textContent = sel > 0 ? ('选中 ' + sel + ' · 全文 ' + total + ' 字') : ('全文 ' + total + ' 字');
     deps.els.stCount.dataset.tip = '字数统计（CJK 字符数 + 英文单词数）';
 }
@@ -1141,7 +1481,9 @@ themeRegistry.subscribe(refreshThemes);
 // openAppPageTab 由组合根在后面定义（getter 延迟求值），typeof 判断必须放在回调里避开 TDZ。
 if (elsDialogs.settings) {
     elsDialogs.settings.addEventListener('click', (e) => {
-        const appBtn = e.target && e.target.closest ? e.target.closest('[data-open-app-page]') : null;
+        // e.target 可能是非 Element 节点，先收窄再沿用原有 closest 探测
+        const target = /** @type {Element | null} */ (e.target);
+        const appBtn = target && target.closest ? target.closest('[data-open-app-page]') : null;
         if (appBtn) {
             const pageId = appBtn.getAttribute('data-open-app-page');
             if (!pageId || typeof deps.openAppPageTab !== 'function') return;
@@ -1150,12 +1492,12 @@ if (elsDialogs.settings) {
             return;
         }
         // 正交维度互跳（语言↔运行、插件↔权限）：只切 pane，不关设置弹层。
-        const paneBtn = e.target && e.target.closest ? e.target.closest('[data-open-pane],[data-open-pane-from]') : null;
+        const paneBtn = target && target.closest ? target.closest('[data-open-pane],[data-open-pane-from]') : null;
         if (paneBtn) {
             let pane = paneBtn.getAttribute('data-open-pane');
             const fromId = paneBtn.getAttribute('data-open-pane-from');
             if (fromId) {
-                const src = document.getElementById(fromId);
+                const src = /** @type {HTMLInputElement | null} */ (document.getElementById(fromId));
                 const prefix = paneBtn.getAttribute('data-open-pane-prefix') || '';
                 if (src && src.value) pane = prefix + src.value;
             }
