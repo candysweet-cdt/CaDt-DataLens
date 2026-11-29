@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {matchLinks, trimLinkTail, linkRangeInRows, linkHitAt} from '../../src/terminal/term-links.js';
+import {matchLinks, trimLinkTail, linkRangeInRows, linkHitAt} from '../../src/terminal/term-links.ts';
 
 test('trimLinkTail：普通标点与引号剪掉，配对括号保留、未配对括号剪掉', () => {
     assert.equal(trimLinkTail('http://x.com/a.'), 'http://x.com/a');
