@@ -1,3 +1,4 @@
+// @ts-check
 // git-graph.js：底部面板「Git 图谱」视图的域模块（factory + 显式依赖注入）。
 // 图形布局交给 git 自己（`git log --graph`，graph.c 权威实现）：Go 侧解析字形流并
 // 压缩成 flow 折线（paths[{f, p:[charPos, yFrac, ...]}]），这里只负责渲染 SVG、
@@ -11,6 +12,123 @@ import {createFileIcon} from '../core/fileicons.js';
 import {GITGRAPH_PANE_WIDTHS_KEY, GITGRAPH_INFO_HEIGHT_KEY} from '../core/storage-keys.js';
 import {kvGet, kvGetJson, kvSet, kvSetJson} from '../core/kv-store.js';
 import {createGitGraphDialogs} from './git-graph-dialogs.js';
+
+// ── 数据形状（真源：Go 侧 internal/gitinfo/graph.go；绑定面在 backend.d.ts 仍是 unknown 占位，
+//    见生成器「按真实调用需求补解析」口径，本层在此收窄）────────────────────────────
+
+/** Go 侧字形（`git log --graph` 字形流解析）：格位 p / 组内行号 r / 字形字符 c / flow 色号 f。
+ * @typedef {{p: number, r: number, c: string, f: number}} GitGraphGlyph
+ */
+/** Go 侧 GitGraphPage.commits 的单条提交行（graph.go CommitRow）。
+ * @typedef {Object} GitGraphCommit
+ * @property {string} sha
+ * @property {string} subject
+ * @property {string} author
+ * @property {string} email
+ * @property {string} date 格式化日期串（buildCommitMatcher 按 YYYY-MM-DD 前缀比较）
+ * @property {string} refs %D 装饰器原文（parseCommitRefs 拆徽章）
+ * @property {number} rows 组内关系行数（泳道行高按它等分）
+ * @property {GitGraphGlyph[]} [glyphs] 组内字形表
+ * @property {number} dotPos 圆点格位
+ * @property {number} dotFlow 圆点 flow 色号
+ */
+/** 单条 ref 徽章数据（本地 / 远程 / 标签 / worktree 四组通用）。
+ * @typedef {Object} GitGraphRef
+ * @property {string} name
+ * @property {string} [sha]
+ * @property {boolean} [current]
+ * @property {string} [worktree] worktree 路径（仅 worktrees 组）
+ */
+/** Go 侧 GitGraphRefsResult：四组 ref + 当前分支（数组由 Go marshal 恒存在）。
+ * @typedef {Object} GitGraphRefsInfo
+ * @property {boolean} available
+ * @property {string} [reason] 不可用原因（坏 ref / git log 失败时）
+ * @property {string} [current] 当前分支名（detached 为空）
+ * @property {string} [headSha]
+ * @property {GitGraphRef[]} local
+ * @property {GitGraphRef[]} remote
+ * @property {GitGraphRef[]} tags
+ * @property {GitGraphRef[]} worktrees
+ */
+/** Go 侧 GitGraphPage：一页提交 + 泳道数与翻页游标。
+ * @typedef {Object} GitGraphPage
+ * @property {boolean} available
+ * @property {string} [reason]
+ * @property {GitGraphCommit[]} commits
+ * @property {number} laneCount
+ * @property {boolean} hasMore
+ * @property {number} nextSkip
+ */
+/** Go 侧 GitGraphFileChange：单条文件变动行。
+ * @typedef {{path: string, status: string, oldPath: string}} GitGraphFileChange
+ */
+/** 「本次变动」树节点（目录 | 文件，判别字段 type）。
+ * @typedef {{type: 'dir', name: string, path: string, root?: boolean, children: GitGraphFileNode[]}} GitGraphDirNode
+ */
+/** @typedef {{type: 'file', name: string, path: string, status: string, oldPath: string}} GitGraphFileLeafNode */
+/** @typedef {GitGraphDirNode | GitGraphFileLeafNode} GitGraphFileNode */
+/** 右键菜单条目（真实菜单在 shell/contextmenu.js，本层只下发）。
+ * @typedef {{label?: string, icon?: string, action?: () => void, sep?: boolean}} GitGraphCtxMenuItem
+ */
+/** 宿主上下文（terminal-ui 构造 dock 图谱视图时下发）。
+ * @typedef {Object} GitGraphCtx
+ * @property {import('../types/backend').Backend} backend Wails 绑定（Backend 生成类型真实消费方）
+ * @property {{dir?: string}} gitStateCache 终端面板的 git 状态缓存（本层只读 dir）
+ * @property {string} workspaceFolder 当前工作区根
+ * @property {(show?: boolean) => void} toggleTerminalPanel 开关底部面板
+ * @property {((cursor: string | null) => void) | undefined} [setDragCursor] 拖动期间切换自定义光标
+ * @property {(() => void) | undefined} [refreshGitStatus] 刷底部 git 状态条
+ * @property {{open: (items: ReadonlyArray<GitGraphCtxMenuItem>, x: number, y: number) => void} | undefined} [ctxMenu] 右键菜单
+ * @property {((text: string, tip?: string) => unknown) | undefined} [copyText] 复制到剪贴板
+ * @property {(msg: string, isErr?: boolean) => void} flash 用户可见提示
+ * @property {(message: string, action: () => unknown, okLabel?: string, title?: string, variant?: string) => void} openConfirmDialog 确认弹窗（writing-mode 同签名）
+ * @property {((title: string, content: string, opts?: {readOnlyFixed?: boolean, viewKind?: string}) => unknown) | undefined} [openVirtualDoc] 开只读虚拟文档
+ * @property {{readOnlyMode?: boolean} | undefined} [settings] 宿主设置（只读模式判定）
+ */
+/** 三栏面板的固定元素集（ensureEls 一次性建好）。
+ * @typedef {Object} GitGraphEls
+ * @property {HTMLElement} root
+ * @property {HTMLElement} body
+ * @property {HTMLElement} refsCol
+ * @property {HTMLElement} refTree
+ * @property {HTMLElement} rightCol
+ * @property {HTMLElement} rightHead 提交搜索头（横跨提交列与详情列）
+ * @property {HTMLElement} commitWrap
+ * @property {HTMLElement} laneCol
+ * @property {HTMLElement} commitList
+ * @property {HTMLElement} detail
+ * @property {HTMLElement} hint
+ * @property {HTMLInputElement} filterInput 提交搜索框
+ * @property {HTMLInputElement} branchFilter 左栏分支过滤框
+ * @property {HTMLSelectElement} branchSel
+ * @property {HTMLSelectElement} userSel
+ * @property {HTMLSelectElement} dateSel
+ * @property {HTMLElement} skeleton 首次加载骨架屏
+ */
+/** 图谱模块内状态（get state 暴露给测试；dialogs 只读当前分支名）。
+ * @typedef {Object} GitGraphState
+ * @property {GitGraphRefsInfo | null} refs
+ * @property {GitGraphCommit[]} commits
+ * @property {number} laneCount
+ * @property {boolean} hasMore
+ * @property {number} nextSkip
+ * @property {boolean} loading
+ * @property {number} loadSeq 请求令牌：只有最新一次加载能写回列表
+ * @property {string} currentRef 空串 = 当前 HEAD
+ * @property {string} selectedSha
+ * @property {string} refFilter 左栏分支过滤词
+ * @property {boolean} searchRegex
+ * @property {boolean} searchCaseSensitive
+ * @property {string} userFilter
+ * @property {string} dateFilter
+ * @property {{local: boolean, remote: boolean, tags: boolean, worktrees: boolean}} expandedGroups
+ * @property {boolean} initialized
+ * @property {string} loadedDir 上次成功加载用的 git 目录：工作区/仓库变了要让 initialized 失效
+ * @property {number} refsW
+ * @property {number} detailW
+ * @property {Map<string, {files: GitGraphFileChange[], body: string}>} filesCache sha → 文件变动 LRU
+ * @property {Set<string>} fileCollapse 文件树折叠的目录路径
+ */
 
 const ROW_H = 26;        // 提交行高（px）
 const LANE_W = 16;       // 每条泳道宽（px）
@@ -27,7 +145,9 @@ const DIR_RETRY_MAX = 15;
 const FOLDER_SVG = iconSvg('folder');
 
 // diff-tree 状态 → git 树状态类（.git-file-row 的 FILESTATUS 映射同源）与悬停文案
+/** @type {Record<string, string | undefined>} */
 const GIT_STATUS_CLS = { A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'renamed', T: 'modified', U: 'conflict' };
+/** @type {Record<string, string | undefined>} */
 const GIT_STATUS_LABEL = { A: '新增', M: '修改', D: '删除', R: '重命名', C: '复制', T: '类型变更', U: '冲突' };
 
 // flow 配色：按 flow 色号循环取主题色板（CSS 变量在 style.css 定义，12 色降低撞色概率）
@@ -37,6 +157,7 @@ const LANE_COLORS = [
     'var(--gg-lane-8)', 'var(--gg-lane-9)', 'var(--gg-lane-10)', 'var(--gg-lane-11)',
 ];
 // flow 色号从 1 起（Go 侧解析器约定）
+/** @param {number} flow @returns {string} */
 function laneColor(flow) {
     return LANE_COLORS[(flow - 1 + LANE_COLORS.length * 16) % LANE_COLORS.length];
 }
@@ -48,11 +169,13 @@ const HALF_W = LANE_W / 2; // 8
 
 // glyphX 返回字形 pos 的「竖线 x」：竖线画在格子右边界（Gitea svgcontainer.tmpl 同款），
 // 斜线/横线以此为连接锚点，相邻字形天然首尾相接。
+/** @param {number} pos @returns {number} */
 export function glyphX(pos) {
     return LANE_PAD + (pos + 1) * HALF_W;
 }
 
 // laneSvgWidth 返回容纳 laneCount 条泳道的 SVG 宽度。
+/** @param {number} laneCount @returns {number} */
 export function laneSvgWidth(laneCount) {
     return LANE_PAD * 2 + Math.max(1, laneCount) * LANE_W;
 }
@@ -61,6 +184,7 @@ export function laneSvgWidth(laneCount) {
 // 曾用 S 形贝塞尔（控制点压向终点）追求「IDEA 观感」，但那让横向位移集中在行首：
 // 线先快速横移一格再竖直，形成台阶/凹陷（作者反馈「右边几条线没必要凹进去一块」）。
 // 直线让分叉/汇入在整行内均匀过渡，分支线更接近「直上」，不再有突兀的弯折。
+/** @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1 @returns {string} */
 function slant(x0, y0, x1, y1) {
     return `M${x0},${y0} L${x1},${y1}`;
 }
@@ -72,6 +196,7 @@ function slant(x0, y0, x1, y1) {
 // 相邻字形天然首尾相接，复合字形（`| |_|_|/`、`|/| | |`）全覆盖；组内行高按
 // Rows 等分压缩（IDEA 式过渡行折叠）。同一条分支线一个 flow 色号贯穿。
 // 返回 <svg> 的 innerHTML 字符串（不含 <svg> 壳）。
+/** @param {GitGraphCommit[]} commits @param {number} laneCount @returns {string} <svg> 内部 HTML（不含壳） */
 export function buildLaneSvg(commits, laneCount) {
     const width = laneSvgWidth(laneCount);
     const height = commits.length * ROW_H;
@@ -81,6 +206,7 @@ export function buildLaneSvg(commits, laneCount) {
         const c = commits[i];
         const yTop = i * ROW_H;
         const gh = c.rows > 0 ? ROW_H / c.rows : ROW_H; // 组内每行高
+        /** @param {string} d @param {number} flow */
         const seg = (d, flow) => parts.push(`<path d="${d}" class="gg-line" stroke="${laneColor(flow)}"/>`);
 
         for (const g of (c.glyphs || [])) {
@@ -119,6 +245,7 @@ export function buildLaneSvg(commits, laneCount) {
 // parseCommitRefs 把 %D 装饰器拆成 ref 徽章列表（纯函数，可单测）。
 // "HEAD -> master, origin/master, tag: v1.0" → [{kind:'head',name:'HEAD'},
 //   {kind:'local',name:'master'}, {kind:'remote',name:'origin/master'}, {kind:'tag',name:'v1.0'}]
+/** @param {string | null | undefined} refs @returns {Array<{kind: string, name: string}>} */
 export function parseCommitRefs(refs) {
     const chips = [];
     for (const raw of String(refs || '').split(',')) {
@@ -143,12 +270,14 @@ export function parseCommitRefs(refs) {
 // buildCommitMatcher 根据搜索选项构造提交匹配器（纯函数，可单测）。
 // opts: {query, regex, caseSensitive, user, date, now}；返回 (commit) => boolean。
 // 正则无效时返回 {error} 由调用方提示，不抛异常打断渲染。
+/** @param {{query?: string, regex?: boolean, caseSensitive?: boolean, user?: string, date?: string, now?: number}} opts @returns {{match: (c: GitGraphCommit) => boolean, error?: undefined} | {match?: undefined, error: string}} 正则无效时 error 为提示文案 */
 export function buildCommitMatcher(opts) {
     const query = String(opts.query || '').trim();
     const caseSensitive = !!opts.caseSensitive;
     const user = String(opts.user || '').trim().toLowerCase();
     const date = String(opts.date || '');
     const now = Number(opts.now) || Date.now();
+    /** @type {(s: string) => boolean} */
     let test;
     if (!query) {
         test = () => true;
@@ -157,11 +286,13 @@ export function buildCommitMatcher(opts) {
         try {
             re = new RegExp(query, caseSensitive ? '' : 'i');
         } catch (e) {
-            return {error: '正则表达式无效：' + (e && e.message ? e.message : e)};
+            // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
+            return {error: '正则表达式无效：' + (e && /** @type {{message?: string}} */ (e).message || e)};
         }
         test = (s) => re.test(s);
     } else {
         const q = caseSensitive ? query : query.toLowerCase();
+        /** @param {string | undefined} s @returns {string} */
         const fold = (s) => caseSensitive ? String(s || '') : String(s || '').toLowerCase();
         test = (s) => fold(s).includes(q);
     }
@@ -188,7 +319,9 @@ export function buildCommitMatcher(opts) {
 // 目录在前、同类型按名称升序。
 // rootName 非空时，额外套一层「工作区顶层目录」节点（JetBrains 式：最外层是仓库名，
 // 其下才是 docs/frontend 等），返回的数组只有一个根；不传则保持旧行为（匿名根被丢弃）。
+/** @param {GitGraphFileChange[] | null | undefined} files @param {string} [rootName] @returns {GitGraphFileNode[]} */
 export function fileTreeFromChanges(files, rootName) {
+    /** @type {GitGraphDirNode} */
     const root = {type: 'dir', name: rootName || '', path: '', children: [], root: !!rootName};
     for (const f of files || []) {
         const parts = String(f.path || '').split('/');
@@ -197,6 +330,7 @@ export function fileTreeFromChanges(files, rootName) {
             const seg = parts[i];
             if (!seg) continue;
             const p = cur.path ? cur.path + '/' + seg : seg;
+            /** @type {GitGraphDirNode | null} */
             let child = null;
             for (const n of cur.children) {
                 if (n.type === 'dir' && n.name === seg) { child = n; break; }
@@ -215,6 +349,7 @@ export function fileTreeFromChanges(files, rootName) {
             oldPath: f.oldPath || '',
         });
     }
+    /** @param {GitGraphDirNode} node */
     const sortRec = (node) => {
         node.children.sort((a, b) => {
             if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
@@ -232,6 +367,7 @@ export function fileTreeFromChanges(files, rootName) {
 // Go 侧 available 在跑 git log 之前就置 true（internal/gitinfo/graph.go:79），坏 ref /
 // git log 失败只写 reason 不撤 available；因此「有 reason 且零提交」也要按失败处理，
 // 否则前端会把坏 ref 当成功收尾：initialized=true、列表空，连刷新都救不回（currentRef 粘着坏值）。
+/** @param {GitGraphPage | null | undefined} page @returns {boolean} */
 export function graphPageFailed(page) {
     if (!page || !page.available) return true;
     const commits = Array.isArray(page.commits) ? page.commits : [];
@@ -263,6 +399,7 @@ const PANE_W_KEY = GITGRAPH_PANE_WIDTHS_KEY;
 
 // clampPaneWidth 把拖动请求的宽度限制在 [min, max] 内（纯函数，可单测）。
 // 非有限值回落到 min；max < min 时也回落到 min（窗口太窄的退化情形）。
+/** @param {number} requested @param {number} min @param {number} max @returns {number} */
 export function clampPaneWidth(requested, min, max) {
     if (!Number.isFinite(requested)) return min;
     if (max < min) return min;
@@ -271,7 +408,9 @@ export function clampPaneWidth(requested, min, max) {
 
 // ===== 域模块 =====
 
+/** @param {GitGraphCtx} ctx */
 export function createGitGraph(ctx) {
+    /** @type {GitGraphState} */
     const state = {
         refs: null,
         commits: [],
@@ -305,8 +444,10 @@ export function createGitGraph(ctx) {
         gitDir,
     });
 
+    /** @type {GitGraphEls | null} */
     let els = null; // {root, body, refsCol, refTree, rightCol, commitWrap, laneCol, commitList, detail, hint, filterInput, branchFilter, skeleton}
     let resizeWatched = false;
+    /** @type {Promise<unknown> | null} */
     let inflightReload = null; // 进行中的 reload()：并发 show() 复用它，避免后一次被 loading 守卫吞掉
     let dirRetryTimer = 0;     // 目录未就绪时的重试定时器
     let dirRetry = 0;          // 已重试次数（有上限，避免永久空转）
@@ -402,16 +543,19 @@ export function createGitGraph(ctx) {
             className: 'gg-filter-select',
             options: [{value: '', label: '分支'}],
             title: '按分支查看历史',
-            onChange: (e) => {
-                const ref = e.target.value;
+            onChange: /** @type {(e: Event) => void} */ ((e) => {
+                const ref = (/** @type {HTMLSelectElement} */ (e.target)).value;
                 loadCommits(ref);
-            },
+            }),
         }).element;
         const userSel = createSelect({
             className: 'gg-filter-select',
             options: [{value: '', label: '用户'}],
             title: '按作者筛选',
-            onChange: (e) => { state.userFilter = e.target.value; filteredCache = null; renderCommitList(true); },
+            onChange: /** @type {(e: Event) => void} */ ((e) => {
+                state.userFilter = (/** @type {HTMLSelectElement} */ (e.target)).value;
+                filteredCache = null; renderCommitList(true);
+            }),
         }).element;
         const dateSel = createSelect({
             className: 'gg-filter-select',
@@ -423,7 +567,10 @@ export function createGitGraph(ctx) {
                 {value: '1y', label: '最近一年'},
             ],
             title: '按日期筛选',
-            onChange: (e) => { state.dateFilter = e.target.value; filteredCache = null; renderCommitList(true); },
+            onChange: /** @type {(e: Event) => void} */ ((e) => {
+                state.dateFilter = (/** @type {HTMLSelectElement} */ (e.target)).value;
+                filteredCache = null; renderCommitList(true);
+            }),
         }).element;
         const filterBar = document.createElement('div');
         filterBar.className = 'gg-filter-bar';
@@ -471,7 +618,8 @@ export function createGitGraph(ctx) {
 
         commitWrap.addEventListener('scroll', onScroll);
 
-        els = {root, body, refsCol, refTree, rightCol, rightHead: commitsHead, commitWrap, laneCol, commitList: listCol, detail, hint, filterInput, branchFilter, branchSel, userSel, dateSel, skeleton};
+        // 三个下拉的推断源类型塌成 HTMLElement（form-controls 未开检查），此处按契约收窄
+        els = {root, body, refsCol, refTree, rightCol, rightHead: commitsHead, commitWrap, laneCol, commitList: listCol, detail, hint, filterInput, branchFilter, branchSel: /** @type {HTMLSelectElement} */ (branchSel), userSel: /** @type {HTMLSelectElement} */ (userSel), dateSel: /** @type {HTMLSelectElement} */ (dateSel), skeleton};
         loadPaneWidths();
         applyPaneWidths();
         watchPanelResize();
@@ -502,6 +650,7 @@ export function createGitGraph(ctx) {
     // 用 pointer 事件 + setPointerCapture：拖出条外也持续跟踪，松手/取消即结束。
     // 光标走自定义主题（setDragCursor('ew') → body.cursor-ew → 注入的系统光标），
     // 与侧栏 / 编辑器分栏一致，不再用原生 col-resize。
+    /** @param {'refs'|'detail'} which @returns {HTMLElement} */
     function mkSplitter(which) {
         const bar = document.createElement('div');
         bar.className = 'gg-splitter';
@@ -511,6 +660,7 @@ export function createGitGraph(ctx) {
         // hover/拖动「提交列 | 详情」分割条时，让头部那段静态竖线同步高亮，
         // 否则 body 里拖动条变蓝、头部线仍是灰色，视觉上断成两截（2026-11-21 修复）。
         // refs 那条分割条在头部没有对应竖线，不联动。
+        /** @param {boolean} on */
         const syncHeadLine = (on) => {
             if (which === 'detail' && els && els.rightHead) {
                 els.rightHead.classList.toggle('gg-head-line-active', on);
@@ -530,6 +680,7 @@ export function createGitGraph(ctx) {
             const startDetail = state.detailW;
             const total = els.body.clientWidth;
 
+            /** @param {PointerEvent} e */
             const onMove = (e) => {
                 const dx = e.clientX - startX;
                 if (which === 'refs') {
@@ -567,6 +718,7 @@ export function createGitGraph(ctx) {
         if (els && els.skeleton) els.skeleton.classList.add('hidden');
     }
 
+    /** @param {string} icon @param {string} tip @param {() => void} onClick @returns {HTMLButtonElement} */
     function mkIconBtn(icon, tip, onClick) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -579,6 +731,7 @@ export function createGitGraph(ctx) {
     }
 
     // mkToggleBtn 搜索选项开关按钮（正则 / 区分大小写）：SVG 图标 + active 态 + aria-pressed。
+    /** @param {string} icon @param {string} tip @param {() => void} onClick @returns {HTMLButtonElement} */
     function mkToggleBtn(icon, tip, onClick) {
         const b = mkIconBtn(icon, tip, onClick);
         b.classList.add('gg-search-toggle');
@@ -587,12 +740,14 @@ export function createGitGraph(ctx) {
     }
 
     // ---- 数据加载 ----
+    /** @returns {string} 当前仓库目录（git 状态缓存优先，回落工作区根） */
     function gitDir() {
         return ctx.gitStateCache.dir || ctx.workspaceFolder || '';
     }
 
     // workspaceRootName 取工作区路径的末段作为「本次变动」树的顶层节点名（JetBrains 式）。
     // 兼容 Windows 反斜杠 / POSIX 斜杠，路径末尾的斜杠先剥掉；取不到时回落到 '工作区'。
+    /** @returns {string} 取不到时回落 '工作区' */
     function workspaceRootName() {
         const dir = String(gitDir() || '').replace(/[\\/]+$/, '');
         const seg = dir.split(/[\\/]/).filter(Boolean).pop();
@@ -602,7 +757,7 @@ export function createGitGraph(ctx) {
     // fillBranchSelect 用 refs 的本地/远程分支填充头部「分支」下拉（切换查看该分支历史）。
     function fillBranchSelect() {
         if (!els || !els.branchSel) return;
-        const refs = state.refs || {};
+        const refs = state.refs || /** @type {GitGraphRefsInfo} */ ({});
         const names = [];
         for (const r of (refs.local || [])) if (r.name) names.push(r.name);
         for (const r of (refs.remote || [])) if (r.name) names.push(r.name);
@@ -646,7 +801,7 @@ export function createGitGraph(ctx) {
         const dir = gitDir();
         if (!dir) return;
         try {
-            const refs = await ctx.backend.GitGraphRefs(dir);
+            const refs = /** @type {GitGraphRefsInfo | null} */ (await ctx.backend.GitGraphRefs(dir));
             // 竞态守卫：await 期间可能已切到别的工作区。旧仓的响应写回去会让分支列表
             // 与「当前根」不一致（界面显示 A 仓分支，工具根已是 B）。同文件 loadCommitDetail
             // 有同款守卫（比较 selectedSha），这里对齐。
@@ -660,6 +815,7 @@ export function createGitGraph(ctx) {
         fillBranchSelect();
     }
 
+    /** @param {string | null | undefined} ref 空串 = 当前 HEAD @param {number} [skip=0] */
     async function loadCommits(ref, skip = 0) {
         if (!ctx.backend.GitGraphCommits) return;
         const dir = gitDir();
@@ -674,7 +830,7 @@ export function createGitGraph(ctx) {
         state.loading = true;
         hideHint();
         try {
-            const page = await ctx.backend.GitGraphCommits(dir, ref || '', DEFAULT_LIMIT, skip);
+            const page = /** @type {GitGraphPage} */ (await ctx.backend.GitGraphCommits(dir, ref || '', DEFAULT_LIMIT, skip));
             // 竞态守卫：await 期间切了工作区或又发起了新请求，就丢弃这次结果——
             // 否则旧仓/旧分支的提交会写进新列表（`state.loadedDir` 也会被旧值覆盖）。
             if (seq !== state.loadSeq) return;
@@ -776,7 +932,9 @@ export function createGitGraph(ctx) {
             return;
         }
         const q = state.refFilter.trim().toLowerCase();
+        /** @param {string | undefined} name @returns {boolean} */
         const hit = (name) => !q || String(name || '').toLowerCase().includes(q);
+        /** @param {GitGraphRef[] | null | undefined} items @returns {GitGraphRef[]} */
         const filtered = (items) => (!q || !items) ? (items || []) : items.filter((r) => hit(r.name));
         // HEAD / 当前分支
         if (refs.current || refs.headSha) {
@@ -801,6 +959,7 @@ export function createGitGraph(ctx) {
         }
     }
 
+    /** @param {HTMLElement} tree @param {'local'|'remote'|'tags'|'worktrees'} key @param {string} title @param {GitGraphRef[] | null | undefined} items @param {boolean} collapsedDefault @param {string} q */
     function addRefGroup(tree, key, title, items, collapsedDefault, q) {
         if (!items || !items.length) return;
         if (!(key in state.expandedGroups)) state.expandedGroups[key] = !collapsedDefault;
@@ -830,6 +989,7 @@ export function createGitGraph(ctx) {
         tree.appendChild(group);
     }
 
+    /** @param {GitGraphRef} ref @param {string} displayName @returns {HTMLElement} */
     function mkRefRow(ref, displayName) {
         const row = document.createElement('div');
         row.className = 'gg-ref-row' + (ref.current ? ' current' : '');
@@ -852,12 +1012,15 @@ export function createGitGraph(ctx) {
 
     // ---- 渲染：提交列表（虚拟滚动） ----
     // 缓存上次渲染的可见区与过滤结果，滚动时只在可见区变化时才重建 DOM
+    /** @type {{start: number, end: number}} */
     let lastRange = {start: -1, end: -1};
     let lastFilter = '';
+    /** @type {GitGraphCommit[] | null} */
     let filteredCache = null;
 
+    /** @returns {{start: number, end: number, padTop: number, padBottom: number}} 调用方已保证 els 就绪（renderCommitList 入口守卫） */
     function visibleRange() {
-        const wrap = els.commitWrap;
+        const wrap = /** @type {GitGraphEls} */ (els).commitWrap;
         const total = (filteredCache || state.commits).length;
         if (!wrap || total === 0) return {start: 0, end: 0, padTop: 0, padBottom: 0};
         const scrollTop = wrap.scrollTop;
@@ -867,22 +1030,27 @@ export function createGitGraph(ctx) {
         return {start, end, padTop: start * ROW_H, padBottom: (total - end) * ROW_H};
     }
 
+    /** @returns {GitGraphCommit[]} 调用方已保证 els 就绪 */
     function filterCommits() {
-        const query = (els.filterInput.value || '').trim();
+        const query = ((/** @type {GitGraphEls} */ (els)).filterInput.value || '').trim();
         // 缓存键必须覆盖所有筛选条件，否则切换开关/下拉后「点了没变化」
         const key = JSON.stringify([query, state.searchRegex, state.searchCaseSensitive, state.userFilter, state.dateFilter]);
         if (key === lastFilter && filteredCache) return filteredCache;
         lastFilter = key;
-        const {match, error} = buildCommitMatcher({
+        const matcher = buildCommitMatcher({
             query, regex: state.searchRegex, caseSensitive: state.searchCaseSensitive,
             user: state.userFilter, date: state.dateFilter,
         });
+        const {match, error} = matcher;
         if (error) {
             showHint(error);
             return filteredCache || (filteredCache = state.commits);
         }
         const anyFilter = !!(query || state.userFilter || state.dateFilter);
-        filteredCache = anyFilter ? state.commits.filter(match) : state.commits;
+        // error 分支已提前返回，此处 match 必有值（类型面 cast 收窄）
+        filteredCache = anyFilter
+            ? state.commits.filter(/** @type {(c: GitGraphCommit) => boolean} */ (matcher.match))
+            : state.commits;
         return filteredCache;
     }
 
@@ -891,6 +1059,7 @@ export function createGitGraph(ctx) {
         return !!(els && ((els.filterInput && els.filterInput.value || '').trim() || state.userFilter || state.dateFilter));
     }
 
+    /** @param {boolean} [force] */
     function renderCommitList(force) {
         if (!els || !els.commitList) return;
         const list = els.commitList;
@@ -956,6 +1125,7 @@ export function createGitGraph(ctx) {
         }
     }
 
+    /** @param {GitGraphCommit} c @param {number} idx @returns {HTMLElement} */
     function mkCommitRow(c, idx) {
         const row = document.createElement('div');
         row.className = 'gg-row' + (c.sha === state.selectedSha ? ' selected' : '');
@@ -991,7 +1161,9 @@ export function createGitGraph(ctx) {
 
     // openCommitMenu 提交行的右键菜单（JetBrains 式精选项：复制修订号 / 新建分支 /
     // 签出修订 / Cherry-Pick / 将当前分支重置到此处）。
+    /** @param {MouseEvent} ev @param {GitGraphCommit} c */
     function openCommitMenu(ev, c) {
+        /** @type {ReadonlyArray<GitGraphCtxMenuItem>} */
         const items = [
             {
                 label: '复制修订号',
@@ -1036,12 +1208,14 @@ export function createGitGraph(ctx) {
     }
 
     // ---- 详情面板（IDEA 式：消息正文 / 作者行 / ref 徽章 / 分支计数 / 操作 / 本次变动） ----
+    /** @param {string} sha */
     function selectCommit(sha) {
         state.selectedSha = sha;
         renderCommitList(true); // 选中高亮变了，强制刷新
         renderDetail();
     }
 
+    /** @param {string} sha @returns {GitGraphCommit | null} */
     function findCommit(sha) {
         return state.commits.find((c) => c.sha === sha) || null;
     }
@@ -1163,12 +1337,14 @@ export function createGitGraph(ctx) {
         if (!Number.isFinite(v) || v <= 0.05 || v >= 0.9) return null;
         return v;
     }
+    /** @param {number} ratio */
     function saveInfoH(ratio) {
         kvSet(INFO_H_KEY, String(ratio)); // 存储不可用：会话内仍生效
     }
 
     // mkDetailSplitter 详情内上下拖动条：拖动改信息区高度（其余给本次变动树）。
     // 比例 = infoH / detail 高度，松手持久化。
+    /** @param {HTMLElement} infoEl @returns {HTMLElement} */
     function mkDetailSplitter(infoEl) {
         const bar = document.createElement('div');
         bar.className = 'gg-detail-vsplit';
@@ -1185,6 +1361,7 @@ export function createGitGraph(ctx) {
             const detailH = els.detail.clientHeight;
             const startY = ev.clientY;
             const startH = infoEl.getBoundingClientRect().height;
+            /** @param {PointerEvent} e */
             const onMove = (e) => {
                 const h = Math.min(detailH - 120, Math.max(60, startH + (e.clientY - startY)));
                 infoEl.style.height = h + 'px';
@@ -1206,13 +1383,15 @@ export function createGitGraph(ctx) {
     }
 
     // loadCommitDetail 拉取选中提交的文件变动与完整正文（LRU 缓存；会话切换守卫）。
+    /** @param {string} sha @param {HTMLElement} filesWrap @param {HTMLElement} bodyEl */
     async function loadCommitDetail(sha, filesWrap, bodyEl) {
-        const title = filesWrap.querySelector('.gg-files-title');
-        const box = filesWrap.querySelector('.gg-files-body');
+        const title = /** @type {HTMLElement} */ (filesWrap.querySelector('.gg-files-title'));
+        const box = /** @type {HTMLElement} */ (filesWrap.querySelector('.gg-files-body'));
         if (!box) return;
         // fillFiles / fillBody 必须先声明再用：缓存命中路径（再次点同一提交）在首个 await
         // 之前就同步调用它们，声明放后面会踩 const TDZ（Cannot access 'fillFiles' before
         // initialization → 未处理的 Promise 拒绝，2026-11-20 实测）。
+        /** @param {GitGraphFileChange[]} files */
         const fillFiles = (files) => {
             title.textContent = '本次变动（' + files.length + '）';
             box.innerHTML = '';
@@ -1225,6 +1404,7 @@ export function createGitGraph(ctx) {
             }
             renderFileTree(box, fileTreeFromChanges(files, workspaceRootName()), 0);
         };
+        /** @param {HTMLElement} el @param {string} forSha @param {string} body */
         const fillBody = (el, forSha, body) => {
             if (el.dataset.bodySha !== forSha) return;
             el.textContent = body && body !== findCommit(forSha)?.subject ? body : '';
@@ -1240,14 +1420,14 @@ export function createGitGraph(ctx) {
             return;
         }
         try {
-            const [files, body] = await Promise.all([
+            const [files, body] = /** @type {[GitGraphFileChange[], string]} */ (await Promise.all([
                 ctx.backend.GitGraphCommitFiles(gitDir(), sha),
                 ctx.backend.GitGraphCommitBody ? ctx.backend.GitGraphCommitBody(gitDir(), sha) : Promise.resolve(''),
-            ]);
+            ]));
             if (state.selectedSha !== sha) return; // 请求期间选中的提交变了，丢弃
             if (state.filesCache.size >= FILES_CACHE_MAX) {
                 const first = state.filesCache.keys().next().value;
-                state.filesCache.delete(first);
+                state.filesCache.delete(/** @type {string} */ (first));
             }
             state.filesCache.set(sha, { files, body });
             fillFiles(files);
@@ -1260,6 +1440,7 @@ export function createGitGraph(ctx) {
     }
 
     // renderFileTree 递归渲染目录树；目录可折叠（折叠状态记在 state.fileCollapse）。
+    /** @param {HTMLElement} box @param {GitGraphFileNode[]} nodes @param {number} depth */
     function renderFileTree(box, nodes, depth) {
         for (const n of nodes) {
             if (n.type === 'dir') {
@@ -1277,7 +1458,7 @@ export function createGitGraph(ctx) {
                 name.textContent = n.name;
                 const count = document.createElement('span');
                 count.className = 'gg-file-dir-count';
-                count.textContent = countFiles(n);
+                count.textContent = String(countFiles(n));
                 row.append(chev, ico, name, count);
                 row.addEventListener('click', () => {
                     if (state.fileCollapse.has(n.path)) state.fileCollapse.delete(n.path);
@@ -1316,12 +1497,14 @@ export function createGitGraph(ctx) {
 
     // openFileDiff 打开「本次变动」树中某个文件在当前提交里的 diff（只读虚拟文档）。
     // 复用 bridge-git 的 showGitDiff 范式：GitGraphCommitFileDiff → 虚拟 .diff doc → patch-view 只读渲染。
+    /** @param {GitGraphFileLeafNode} n */
     async function openFileDiff(n) {
         if (!ctx.backend || !ctx.backend.GitGraphCommitFileDiff || !ctx.openVirtualDoc) return;
         const sha = state.selectedSha;
         if (!sha) return;
         try {
-            const res = await ctx.backend.GitGraphCommitFileDiff(gitDir(), sha, n.path, 4000);
+            const res = /** @type {{hasChanges?: boolean, diff?: string} | null} */ (
+                await ctx.backend.GitGraphCommitFileDiff(gitDir(), sha, n.path, 4000));
             if (!res || !res.hasChanges || !res.diff) {
                 ctx.flash && ctx.flash('该文件在此提交中无文本差异');
                 return;
@@ -1334,6 +1517,7 @@ export function createGitGraph(ctx) {
     }
 
     // countFiles 统计目录节点下的文件总数（含子目录）。
+    /** @param {GitGraphDirNode} node @returns {number} */
     function countFiles(node) {
         let n = 0;
         for (const ch of node.children) {
@@ -1344,6 +1528,7 @@ export function createGitGraph(ctx) {
     }
 
     // avatarColor 由邮箱/作者名派生一个稳定的头像底色（JetBrains 式彩色首字母块）
+    /** @param {string} seed @returns {string} */
     function avatarColor(seed) {
         let h = 0;
         for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
@@ -1351,6 +1536,7 @@ export function createGitGraph(ctx) {
         return 'hsl(' + hue + ' 45% 45%)';
     }
 
+    /** @param {string} label @param {() => void} onClick @returns {HTMLButtonElement} */
     function mkActionBtn(label, onClick) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -1369,6 +1555,7 @@ export function createGitGraph(ctx) {
         return false;
     }
 
+    /** @param {GitGraphCommit} c */
     async function doCheckout(c) {
         if (readOnlyBlocked()) return;
         const detached = !(state.refs && state.refs.local.some((r) => r.sha === c.sha));
@@ -1394,6 +1581,7 @@ export function createGitGraph(ctx) {
         }, '签出', '签出提交', detached ? 'danger' : undefined);
     }
 
+    /** @param {GitGraphCommit} c */
     async function doCherryPick(c) {
         if (readOnlyBlocked()) return;
         ctx.openConfirmDialog(
@@ -1415,6 +1603,7 @@ export function createGitGraph(ctx) {
     }
 
     // ---- 提示 ----
+    /** @param {string} msg */
     function showHint(msg) {
         if (!els || !els.hint) return;
         els.hint.textContent = msg;
