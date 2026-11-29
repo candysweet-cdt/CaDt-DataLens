@@ -73,13 +73,13 @@ test('失败回退：解不了就切二进制视图并说清原因', () => {
     const sp = src('editor/editor-split-preview.js');
     assert.match(sp, /function audioErrorMessage\(code\)/);
     assert.match(sp, /deps\.switchMode\('binary'\)/);
-    const ms = src('shell/mode-switch.js');
+    const ms = src('shell/mode-switch.ts');
     assert.match(ms, /if \(mode === 'audio'\) \{[\s\S]*?deps\.enterAudioView\(doc\)/);
     assert.match(ms, /deps\.currentMode === 'audio' && doc\) deps\.hideAudioView\(doc\)/);
 });
 
 test('横幅与右键菜单：音频视图不弹「二进制文件」提示，也不接管右键', () => {
-    assert.match(src('editor/editor-doc-extras.js'), /data\.audio && data\.mode === 'audio'/);
+    assert.match(src('editor/editor-doc-extras.ts'), /data\.audio && data\.mode === 'audio'/);
     assert.match(src('editor/editor-menus.js'), /deps\.currentMode === 'audio'/);
 });
 

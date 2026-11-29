@@ -1,22 +1,26 @@
-// editor-doc-extras.js：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
+// editor-doc-extras.ts：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
 // 文档周边杂项域：横幅、JSON 折叠预览、行书签、视图状态记忆、
 // Git 行级标记、树视图右键菜单。
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接核心函数
 // groupDocs / groupOfDoc / updateStatus / closeDocsWithConfirm / requestCloseDoc /
 // showPathInFolder / reopenClosedTab / renderMarkdownPreview / syncTabViewTools 的转发箭头。
-export function createEditorDocExtras(deps) {
 
-function hideBanner() {
+// 宿主注入面极宽（组合根传 getter 活引用），按 Dict 收窄逐字段访问。
+type Dict = Record<string, any>;
+
+export function createEditorDocExtras(deps: Dict) {
+
+function hideBanner(): void {
     deps.els.banner.classList.add('hidden');
 }
 
-function dismissBanner() {
+function dismissBanner(): void {
     if (deps.file) deps.file.bannerDismissed = true;
     hideBanner();
 }
 
-function showBanner(data, parseError) {
+function showBanner(data: Dict | null | undefined, parseError: Error | null | undefined): void {
     if (!data || data.bannerDismissed || !deps.settings.showBanners) {
         hideBanner();
         return;
@@ -42,8 +46,8 @@ function showBanner(data, parseError) {
     }
 }
 
-function foldDomCount(el) {
-    const raw = el.textContent.trim();
+function foldDomCount(el: HTMLElement): number | null {
+    const raw = el.textContent!.trim();
     const exact = raw.match(/^[[{]\s*(\d+)\s*[\]}]$/);
     if (exact) return Number(exact[1]);
     const loose = raw.match(/[[{]\s*(\d+)/);
@@ -52,28 +56,28 @@ function foldDomCount(el) {
     return null;
 }
 
-function foldValueAtPath(root, path) {
-    let value = root;
+function foldValueAtPath(root: unknown, path: unknown[]): unknown {
+    let value: any = root;
     for (const segment of path) {
         if (value == null) return undefined;
         if (Array.isArray(value)) value = value[Number(segment)];
-        else if (typeof value === 'object') value = value[segment];
+        else if (typeof value === 'object') value = value[segment as string];
         else return undefined;
     }
     return value;
 }
 
-function foldRowPaths(tbody) {
-    const paths = new Map();
-    const stack = [];
+function foldRowPaths(tbody: Element): Map<Element, string[]> {
+    const paths = new Map<Element, string[]>();
+    const stack: Array<string | null> = [];
     for (const tr of tbody.children) {
         if (!tr || tr.tagName !== 'TR') continue;
         const table = tr.querySelector('table.jsoneditor-values');
         const keyEl = table ? table.querySelector('.jsoneditor-field, .jsoneditor-readonly') : null;
         if (!keyEl) continue;
-        const key = keyEl.textContent.trim();
+        const key = keyEl.textContent!.trim();
         if (!key) continue;
-        const margin = table ? parseInt(table.style.marginLeft || '0', 10) : 0;
+        const margin = table ? parseInt((table as HTMLElement).style.marginLeft || '0', 10) : 0;
         const depth = Math.max(0, Math.round(margin / 24));
         if (depth === 0) {
             stack.length = 0;
@@ -82,12 +86,12 @@ function foldRowPaths(tbody) {
             stack.length = depth;
             stack[depth] = key;
         }
-        paths.set(tr, stack.slice(1, depth + 1));
+        paths.set(tr, stack.slice(1, depth + 1) as string[]);
     }
     return paths;
 }
 
-function foldPrimitive(value) {
+function foldPrimitive(value: unknown): string {
     if (typeof value === 'string') return JSON.stringify(value);
     if (value === null || value === undefined) return 'null';
     if (typeof value === 'boolean' || typeof value === 'number') return String(value);
@@ -96,12 +100,12 @@ function foldPrimitive(value) {
     return String(value);
 }
 
-function clipFoldText(text, max) {
+function clipFoldText(text: string, max: number): string {
     if (text.length <= max) return text;
     return text.slice(0, max) + (text.startsWith('"') ? '"' : '');
 }
 
-function foldObjectSpec(value) {
+function foldObjectSpec(value: unknown): {kind: string, keyText?: string, valueText?: string} | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const keys = Object.keys(value);
     if (!keys.length) return {kind: 'empty'};
@@ -109,18 +113,18 @@ function foldObjectSpec(value) {
     return {
         kind: 'object',
         keyText,
-        valueText: clipFoldText(foldPrimitive(value[keys[0]]), 30),
+        valueText: clipFoldText(foldPrimitive((value as Dict)[keys[0]]), 30),
     };
 }
 
-function foldSpan(parent, text, className) {
+function foldSpan(parent: Element, text: string, className: string): void {
     const span = document.createElement('span');
     span.className = className;
     span.textContent = text;
     parent.appendChild(span);
 }
 
-function renderFoldPreview(el, sig, build) {
+function renderFoldPreview(el: HTMLElement, sig: string, build: (wrap: HTMLElement) => void): void {
     if (el.dataset.foldSig === sig && el.querySelector('.jsoneditor-fold-preview')) return;
     el.textContent = '';
     const wrap = document.createElement('span');
@@ -130,18 +134,18 @@ function renderFoldPreview(el, sig, build) {
     el.dataset.foldSig = sig;
 }
 
-function humanizeCounts() {
+function humanizeCounts(): void {
     if (!deps.editor || deps.currentMode !== 'tree') return;
-    const root = deps.file && deps.file.pane ? deps.file.pane : deps.els.editor;
+    const root: Element = deps.file && deps.file.pane ? deps.file.pane : deps.els.editor;
     const nodes = root.querySelectorAll('div.jsoneditor-value.jsoneditor-object, div.jsoneditor-value.jsoneditor-array');
-    const pathMaps = new WeakMap();
-    let rootValue;
+    const pathMaps = new WeakMap<Element, Map<Element, string[]>>();
+    let rootValue: unknown;
     let rootLoaded = false;
-    const rootData = () => {
+    const rootData = (): unknown => {
         if (!rootLoaded) {
             try {
                 rootValue = deps.editor.get();
-            } catch (e) {
+            } catch {
                 rootValue = undefined;
             }
             rootLoaded = true;
@@ -149,57 +153,58 @@ function humanizeCounts() {
         return rootValue;
     };
     nodes.forEach((el) => {
-        const isObject = el.classList.contains('jsoneditor-object');
-        const collapsed = !!el.closest('tr.jsoneditor-collapsed');
-        const row = el.closest('tr.jsoneditor-expandable');
-        let path = null;
+        const nodeEl = el as HTMLElement;
+        const isObject = nodeEl.classList.contains('jsoneditor-object');
+        const collapsed = !!nodeEl.closest('tr.jsoneditor-collapsed');
+        const row = nodeEl.closest('tr.jsoneditor-expandable');
+        let path: string[] | null = null;
         if (row && row.parentElement) {
             if (!pathMaps.has(row.parentElement)) pathMaps.set(row.parentElement, foldRowPaths(row.parentElement));
-            const map = pathMaps.get(row.parentElement);
-            if (map.has(row)) path = map.get(row);
+            const map = pathMaps.get(row.parentElement)!;
+            if (map.has(row)) path = map.get(row) || null;
         }
         const value = path ? foldValueAtPath(rootData(), path) : undefined;
-        let count = foldDomCount(el);
+        let count = foldDomCount(nodeEl);
         if (isObject && value && typeof value === 'object' && !Array.isArray(value)) count = Object.keys(value).length;
         else if (!isObject && Array.isArray(value)) count = value.length;
         if (!Number.isFinite(count)) return;
-        el.dataset.count = String(count);
+        nodeEl.dataset.count = String(count);
         if (collapsed) {
             if (isObject) {
                 const spec = foldObjectSpec(value);
                 if (spec && spec.kind === 'empty') {
-                    renderFoldPreview(el, 'o:empty', (wrap) => foldSpan(wrap, '{}', 'jsoneditor-fold-text'));
+                    renderFoldPreview(nodeEl, 'o:empty', (wrap) => foldSpan(wrap, '{}', 'jsoneditor-fold-text'));
                 } else if (spec) {
-                    renderFoldPreview(el, 'o:' + JSON.stringify(spec), (wrap) => {
+                    renderFoldPreview(nodeEl, 'o:' + JSON.stringify(spec), (wrap) => {
                         foldSpan(wrap, '{', 'jsoneditor-fold-text');
-                        foldSpan(wrap, spec.keyText, 'jsoneditor-fold-text');
+                        foldSpan(wrap, spec.keyText!, 'jsoneditor-fold-text');
                         foldSpan(wrap, ': ', 'jsoneditor-fold-text');
-                        foldSpan(wrap, spec.valueText, 'jsoneditor-fold-text');
+                        foldSpan(wrap, spec.valueText!, 'jsoneditor-fold-text');
                         foldSpan(wrap, '...', 'jsoneditor-fold-text');
                         foldSpan(wrap, '}', 'jsoneditor-fold-text');
                     });
                 } else {
-                    renderFoldPreview(el, 'of:' + count, (wrap) => {
+                    renderFoldPreview(nodeEl, 'of:' + count, (wrap) => {
                         foldSpan(wrap, '{' + count + ' 项}', 'jsoneditor-fold-text');
                     });
                 }
             } else if (count === 0) {
-                renderFoldPreview(el, 'a:0', (wrap) => foldSpan(wrap, '[]', 'jsoneditor-fold-text'));
+                renderFoldPreview(nodeEl, 'a:0', (wrap) => foldSpan(wrap, '[]', 'jsoneditor-fold-text'));
             } else {
-                renderFoldPreview(el, 'a:' + count, (wrap) => {
+                renderFoldPreview(nodeEl, 'a:' + count, (wrap) => {
                     foldSpan(wrap, '[ ', 'jsoneditor-fold-text');
                     foldSpan(wrap, count + ' 个元素', 'jsoneditor-fold-text');
                     foldSpan(wrap, '... ]', 'jsoneditor-fold-text');
                 });
             }
-            el.removeAttribute('title');
+            nodeEl.removeAttribute('title');
         } else {
             const text = deps.settings.treeCounts ? count + ' 项' : '';
-            if (el.textContent !== text || el.querySelector('.jsoneditor-fold-preview')) el.textContent = text;
-            el.dataset.foldSig = 'e:' + count + ':' + (deps.settings.treeCounts ? '1' : '0');
+            if (nodeEl.textContent !== text || nodeEl.querySelector('.jsoneditor-fold-preview')) nodeEl.textContent = text;
+            nodeEl.dataset.foldSig = 'e:' + count + ':' + (deps.settings.treeCounts ? '1' : '0');
         }
-        el.classList.toggle('value-fold', collapsed);
-        el.classList.toggle('value-count', !collapsed && !!deps.settings.treeCounts);
+        nodeEl.classList.toggle('value-fold', collapsed);
+        nodeEl.classList.toggle('value-count', !collapsed && !!deps.settings.treeCounts);
     });
 }
 
@@ -216,38 +221,38 @@ countObserver.observe(deps.els.editor, {childList: true, subtree: true, characte
 
 // ---- 行书签：F11 切换光标行书签，F2/Shift+F2 循环跳转，gutter 紫色标记 ----
 
-function bookmarkRowsForDoc(doc) {
+function bookmarkRowsForDoc(doc: Dict | null | undefined): number[] {
     if (!doc || !doc.editor || !doc.editor.aceEditor) return [];
     try {
-        return [...(doc.bookmarks || [])].sort((a, b) => a - b);
-    } catch (e) {
+        return [...(doc.bookmarks || [])].sort((a: number, b: number) => a - b);
+    } catch {
         return [];
     }
 }
 
-function renderBookmarks(doc) {
+function renderBookmarks(doc: Dict): void {
     const ace = doc && doc.editor && doc.editor.aceEditor;
     if (!ace) return;
     if (doc.bmApplied) {
         for (const [row, cls] of doc.bmApplied) {
-            try { ace.session.removeGutterDecoration(row, cls); } catch (e) {}
+            try { ace.session.removeGutterDecoration(row, cls); } catch {}
         }
     }
-    const list = [];
+    const list: Array<[number, string]> = [];
     const rows = bookmarkRowsForDoc(doc);
     let lineCount = 0;
-    try { lineCount = ace.session.getLength(); } catch (e) { lineCount = 0; }
+    try { lineCount = ace.session.getLength(); } catch { lineCount = 0; }
     for (const row of rows) {
         if (!(row >= 0) || row >= lineCount) continue;
         try {
             ace.session.addGutterDecoration(row, 'bm-gutter');
             list.push([row, 'bm-gutter']);
-        } catch (e) {}
+        } catch {}
     }
     doc.bmApplied = list;
 }
 
-function toggleBookmark() {
+function toggleBookmark(): void {
     const ace = deps.file && deps.file.editor && deps.file.editor.aceEditor;
     if (!ace) {
         deps.flash('书签仅在代码/文本视图可用', true);
@@ -265,7 +270,7 @@ function toggleBookmark() {
     renderBookmarks(deps.file);
 }
 
-function jumpBookmark(delta) {
+function jumpBookmark(delta: number): void {
     const ace = deps.file && deps.file.editor && deps.file.editor.aceEditor;
     if (!ace) {
         deps.flash('书签仅在代码/文本视图可用', true);
@@ -277,8 +282,8 @@ function jumpBookmark(delta) {
         return;
     }
     const cur = ace.getCursorPosition().row;
-    let target = null;
-    if (delta > 0) target = rows.find((r) => r > cur);
+    let target: number | null = null;
+    if (delta > 0) target = rows.find((r) => r > cur) || null;
     else {
         for (let i = rows.length - 1; i >= 0; i--) {
             if (rows[i] < cur) { target = rows[i]; break; }
@@ -291,11 +296,11 @@ function jumpBookmark(delta) {
 
 // 按行号直接增删书签（app_control 书签动作与总览弹层共用）：row 为 0-based。
 // add 会钳到最后一行并幂等；remove/clear 对没有书签的输入静默返回原状，调用方靠返回值回执。
-function addBookmarkAt(doc, row) {
+function addBookmarkAt(doc: Dict, row: unknown): {row: number, existed: boolean} | null {
     const ace = doc && doc.editor && doc.editor.aceEditor;
     if (!ace) return null;
     let lineCount = 0;
-    try { lineCount = ace.session.getLength(); } catch (e) { lineCount = 0; }
+    try { lineCount = ace.session.getLength(); } catch { lineCount = 0; }
     const target = Math.max(0, Math.min(Math.round(Number(row) || 0), Math.max(0, lineCount - 1)));
     if (!doc.bookmarks) doc.bookmarks = new Set();
     const existed = doc.bookmarks.has(target);
@@ -304,14 +309,14 @@ function addBookmarkAt(doc, row) {
     return {row: target, existed};
 }
 
-function removeBookmarkAt(doc, row) {
+function removeBookmarkAt(doc: Dict | null | undefined, row: number): {row: number, existed: boolean} {
     if (!doc || !(doc.bookmarks && doc.bookmarks.has(row))) return {row, existed: false};
     doc.bookmarks.delete(row);
     renderBookmarks(doc);
     return {row, existed: true};
 }
 
-function clearDocBookmarks(doc) {
+function clearDocBookmarks(doc: Dict | null | undefined): number {
     if (!doc || !doc.bookmarks || !doc.bookmarks.size) return 0;
     const count = doc.bookmarks.size;
     doc.bookmarks.clear();
@@ -321,18 +326,18 @@ function clearDocBookmarks(doc) {
 
 // ---- 视图状态：光标/滚动/折叠/书签随会话保存 ----
 
-function captureDocView(doc) {
+function captureDocView(doc: Dict): Dict | null {
     const ace = doc && doc.editor && doc.editor.aceEditor;
     if (!ace) return null;
-    const view = {};
+    const view: Dict = {};
     try {
         const pos = ace.getCursorPosition();
         view.cursor = [pos.row, pos.column];
-    } catch (e) {}
-    try { view.scrollTop = Math.max(0, Math.round(ace.session.getScrollTop() || 0)); } catch (e) {}
+    } catch {}
+    try { view.scrollTop = Math.max(0, Math.round(ace.session.getScrollTop() || 0)); } catch {}
     try {
         const folds = typeof ace.session.getAllFolds === 'function' ? ace.session.getAllFolds() : [];
-        const ranges = [];
+        const ranges: number[][] = [];
         for (const fold of folds || []) {
             const start = fold && fold.start ? fold.start.row : -1;
             const end = fold && fold.end ? fold.end.row : -1;
@@ -340,24 +345,24 @@ function captureDocView(doc) {
             if (ranges.length >= 500) break;
         }
         if (ranges.length) view.folds = ranges;
-    } catch (e) {}
+    } catch {}
     const marks = bookmarkRowsForDoc(doc);
     if (marks.length) view.bookmarks = marks.slice(0, 500);
     if (!view.cursor && !view.scrollTop && !view.folds && !view.bookmarks) return null;
     return view;
 }
 
-function applyDocView(doc, view) {
+function applyDocView(doc: Dict, view: Dict | null | undefined): boolean {
     if (!doc || !view) return false;
     if (Array.isArray(view.bookmarks)) {
-        doc.bookmarks = new Set(view.bookmarks.filter((n) => Number.isInteger(n) && n >= 0));
+        doc.bookmarks = new Set(view.bookmarks.filter((n: unknown) => Number.isInteger(n) && (n as number) >= 0));
     }
     const ace = doc.editor && doc.editor.aceEditor;
     if (!ace) return false;
     renderBookmarks(doc);
     try {
         const Range = ace.Range || (ace.require && ace.require('ace/range').Range) ||
-            (window.ace && window.ace.require ? window.ace.require('ace/range').Range : null);
+            ((window as any).ace && (window as any).ace.require ? (window as any).ace.require('ace/range').Range : null);
         if (Range && Array.isArray(view.folds)) {
             const lineCount = ace.session.getLength();
             for (const pair of view.folds) {
@@ -365,10 +370,10 @@ function applyDocView(doc, view) {
                 const end = Number(pair && pair[1]);
                 if (!(start >= 0) || !(end > start) || start >= lineCount) continue;
                 // 占位符 "..."：恢复的折叠与手动折叠观感一致（此前 '' 配合旧的预览改写，现在会 invisible）
-                try { ace.session.addFold('...', new Range(start, 0, Math.min(end, lineCount - 1), Infinity)); } catch (e) {}
+                try { ace.session.addFold('...', new Range(start, 0, Math.min(end, lineCount - 1), Infinity)); } catch {}
             }
         }
-    } catch (e) {}
+    } catch {}
     try {
         if (Array.isArray(view.cursor)) {
             const lineCount = Math.max(1, ace.session.getLength());
@@ -377,14 +382,14 @@ function applyDocView(doc, view) {
             ace.clearSelection();
             ace.moveCursorTo(row, col);
         }
-    } catch (e) {}
+    } catch {}
     try {
         if (Number.isFinite(view.scrollTop)) ace.session.setScrollTop(view.scrollTop);
-    } catch (e) {}
+    } catch {}
     return true;
 }
 
-function applyPendingDocView(doc) {
+function applyPendingDocView(doc: Dict): void {
     if (!doc || !doc.path) return;
     const key = deps.sessionPathKey(doc.path);
     const view = deps.pendingDocViews.get(key);
@@ -393,7 +398,7 @@ function applyPendingDocView(doc) {
     applyDocView(doc, view);
 }
 
-function rememberDocView(doc) {
+function rememberDocView(doc: Dict): void {
     if (!doc || !doc.path) return;
     const key = deps.sessionPathKey(doc.path);
     const view = captureDocView(doc) || deps.knownDocViews.get(key);
@@ -407,25 +412,25 @@ const GIT_GUTTER_ADD = 'git-gutter-add';
 const GIT_GUTTER_MOD = 'git-gutter-mod';
 const GIT_GUTTER_DEL = 'git-gutter-del';
 
-function renderGitGutter(doc) {
+function renderGitGutter(doc: Dict): void {
     const ace = doc && doc.editor && doc.editor.aceEditor;
     if (!ace) return;
     if (doc.gitGutterApplied) {
         for (const [row, cls] of doc.gitGutterApplied) {
-            try { ace.session.removeGutterDecoration(row, cls); } catch (e) {}
+            try { ace.session.removeGutterDecoration(row, cls); } catch {}
         }
     }
-    const list = [];
+    const list: Array<[number, string]> = [];
     const marks = doc.gitGutterData;
     if (marks) {
         let lineCount = 0;
-        try { lineCount = ace.session.getLength(); } catch (e) { lineCount = 0; }
-        const put = (row, cls) => {
+        try { lineCount = ace.session.getLength(); } catch { lineCount = 0; }
+        const put = (row: number, cls: string) => {
             if (!(row >= 0) || row >= lineCount) return;
             try {
                 ace.session.addGutterDecoration(row, cls);
                 list.push([row, cls]);
-            } catch (e) {}
+            } catch {}
         };
         for (const row of marks.added) put(row, GIT_GUTTER_ADD);
         for (const row of marks.modified) put(row, GIT_GUTTER_MOD);
@@ -434,13 +439,13 @@ function renderGitGutter(doc) {
     doc.gitGutterApplied = list;
 }
 
-function clearGitGutterData(doc) {
+function clearGitGutterData(doc: Dict): void {
     doc.gitGutterData = null;
     renderGitGutter(doc);
 }
 
 // scheduleGitGutter 按需取 git diff 并刷新标记；900ms 防抖，状态机见 refreshGitStatus。
-function scheduleGitGutter(doc, delay) {
+function scheduleGitGutter(doc: Dict, delay: number): void {
     if (!doc || !doc.path || doc.large || !deps.gitStateCache.available || !deps.gitStateCache.dir) return;
     const key = doc.path.replace(/\\/g, '/');
     const st = deps.gitStateCache.map.get(key);
@@ -456,11 +461,11 @@ function scheduleGitGutter(doc, delay) {
         if (!deps.gitStateCache.available || !deps.gitStateCache.dir) return;
         if (!deps.backend.GitLineMarksFor) return;
         let text = '';
-        try { text = doc.editor.getText(); } catch (e) { return; }
+        try { text = doc.editor.getText(); } catch { return; }
         try {
             // 直接对比 HEAD 与编辑器当前内容：未保存的输入也实时参与
             doc.gitGutterData = await deps.backend.GitLineMarksFor(deps.gitStateCache.dir, doc.path, text);
-        } catch (e) {
+        } catch {
             doc.gitGutterData = null;
         }
         renderGitGutter(doc);
@@ -473,9 +478,9 @@ function scheduleGitGutter(doc, delay) {
 // 展开后界面也长时间卡顿。超过阈值先确认，并提示可右键逐层展开。
 const TREE_EXPAND_WARN_NODES = 12000;
 
-function estimateJsonNodes(value, budget) {
+function estimateJsonNodes(value: unknown, budget: number): number {
     let count = 0;
-    const stack = [value];
+    const stack: unknown[] = [value];
     while (stack.length) {
         const cur = stack.pop();
         count++;
@@ -485,7 +490,7 @@ function estimateJsonNodes(value, budget) {
                 for (const item of cur) stack.push(item);
             } else {
                 for (const key in cur) {
-                    if (Object.prototype.hasOwnProperty.call(cur, key)) stack.push(cur[key]);
+                    if (Object.prototype.hasOwnProperty.call(cur, key)) stack.push((cur as Dict)[key]);
                 }
             }
         }
@@ -493,12 +498,12 @@ function estimateJsonNodes(value, budget) {
     return count;
 }
 
-function expandAllWithGuard(doc) {
+function expandAllWithGuard(doc: Dict): void {
     const ed = doc && doc.editor;
     if (!ed) return;
     let nodes = 0;
-    try { nodes = estimateJsonNodes(ed.get(), 200000); } catch (e) { nodes = 0; }
-    const run = () => { try { ed.expandAll(); } catch (err) {} };
+    try { nodes = estimateJsonNodes(ed.get(), 200000); } catch { nodes = 0; }
+    const run = () => { try { ed.expandAll(); } catch {} };
     if (!nodes || nodes <= TREE_EXPAND_WARN_NODES) {
         run();
         return;
@@ -512,38 +517,38 @@ function expandAllWithGuard(doc) {
 // 子节点嵌在内嵌 values 表里）+ 内层「字段行」（直系第一个 td 就是本节点的
 // 展开/收起按钮）。右键可能落在这两层任意元素上，这里统一解析出本节点按钮。
 
-function jsonTreeNodeToggle(target) {
-    const tr = target && target.closest ? target.closest('tr') : null;
+function jsonTreeNodeToggle(target: EventTarget | null): {btn: HTMLElement, expanded: boolean} | null {
+    const tr = target && target instanceof Element ? target.closest('tr') : null;
     if (!tr || !tr.closest('.jsoneditor-tree')) return null;
     const fieldRow = tr.querySelector(':scope > td > table.jsoneditor-values > tbody > tr')
         || tr;
-    const btn = fieldRow.querySelector(':scope > td > button.jsoneditor-expanded, :scope > td > button.jsoneditor-collapsed');
+    const btn = fieldRow.querySelector(':scope > td > button.jsoneditor-expanded, :scope > td > button.jsoneditor-collapsed') as HTMLElement | null;
     return btn
         ? {btn, expanded: btn.classList.contains('jsoneditor-expanded')}
         : null;
 }
 
-function openTreeContextMenu(e, doc) {
+function openTreeContextMenu(e: MouseEvent, doc: Dict): void {
     if (!deps.ctxMenu || !doc || !doc.editor) return;
     const node = jsonTreeNodeToggle(e.target);
     const ed = doc.editor;
     deps.ctxMenu.open([
-        {label: '展开该节点', icon: 'chevron-down', disabled: !node || node.expanded, action: () => node.btn.click()},
-        {label: '折叠该节点', icon: 'chevron-up', disabled: !node || !node.expanded, action: () => node.btn.click()},
+        {label: '展开该节点', icon: 'chevron-down', disabled: !node || node.expanded, action: () => node!.btn.click()},
+        {label: '折叠该节点', icon: 'chevron-up', disabled: !node || !node.expanded, action: () => node!.btn.click()},
         {sep: true},
         {label: '全部展开', shortcut: 'Ctrl+Shift+=', action: () => expandAllWithGuard(doc)},
-        {label: '全部收起', shortcut: 'Ctrl+Shift+-', action: () => { try { ed.collapseAll(); } catch (err) {} }},
+        {label: '全部收起', shortcut: 'Ctrl+Shift+-', action: () => { try { ed.collapseAll(); } catch {} }},
         {sep: true},
-        {label: '复制树', action: () => { try { deps.copyText(ed.getText(), '树内容'); } catch (err) {} }},
+        {label: '复制树', action: () => { try { deps.copyText(ed.getText(), '树内容'); } catch {} }},
     ], e.clientX, e.clientY);
 }
 
-function setupTreeContextMenu(doc) {
+function setupTreeContextMenu(doc: Dict): void {
     if (!doc || !doc.editor || !doc.editor.container || doc.editor.container.dataset.treeCtxBound) return;
-    const container = doc.editor.container;
+    const container: HTMLElement = doc.editor.container;
     container.dataset.treeCtxBound = '1';
     container.addEventListener('contextmenu', (e) => {
-        if (!e.target || !e.target.closest || !e.target.closest('.jsoneditor-tree')) return;
+        if (!e.target || !(e.target instanceof Element) || !e.target.closest('.jsoneditor-tree')) return;
         e.preventDefault();
         e.stopPropagation();
         openTreeContextMenu(e, doc);

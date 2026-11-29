@@ -62,13 +62,13 @@ test('失败回退：解不了就切二进制视图并说清原因', () => {
     assert.match(sp, /function videoErrorMessage\(code\)/);
     assert.match(sp, /HEVC/);
     assert.match(sp, /deps\.switchMode\('binary'\)/);
-    const ms = src('shell/mode-switch.js');
+    const ms = src('shell/mode-switch.ts');
     assert.match(ms, /if \(mode === 'video'\) \{[\s\S]*?deps\.enterVideoView\(doc\)/);
     assert.match(ms, /deps\.currentMode === 'video' && doc\) deps\.hideVideoView\(doc\)/);
 });
 
 test('横幅与右键菜单：视频视图不弹「二进制文件」提示，也不接管右键', () => {
-    assert.match(src('editor/editor-doc-extras.js'), /data\.video && data\.mode === 'video'/);
+    assert.match(src('editor/editor-doc-extras.ts'), /data\.video && data\.mode === 'video'/);
     assert.match(src('editor/editor-menus.js'), /deps\.currentMode === 'video'/);
 });
 

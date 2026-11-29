@@ -14,7 +14,7 @@ import {createEditorCsvView} from './editor-csv-view.js';
 import {createEditorSplitPreview} from './editor-split-preview.js';
 import {createEditorBrowserTab} from './editor-browser-tab.js';
 import {createEditorSqlView} from './editor-sql-view.ts';
-import {createEditorDocExtras} from './editor-doc-extras.js';
+import {createEditorDocExtras} from './editor-doc-extras.ts';
 import {createEditorExportMenus} from './editor-export-menus.js';
 import {createEditorPluginView} from './editor-plugin-view.js';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.js';
