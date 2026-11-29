@@ -1781,6 +1781,57 @@ const mockBackend = {
     async UnwatchWorkspace() { return null; },
     async GetConvertRequest() { return null; },
     async FinishConvert() { return null; },
+    // 接口调试（应用页面 http-client）：dev 模式返回固定样例响应，页面链路可完整演示
+    async SendHttpRequest(requestJson) {
+        let id = '';
+        let method = 'GET';
+        let url = '';
+        try {
+            const parsed = JSON.parse(String(requestJson || '{}'));
+            id = parsed.id || '';
+            method = parsed.method || 'GET';
+            url = parsed.url || '';
+        } catch {
+            // dev mock 只做演示：坏 JSON 也返回一个可展示的信封
+        }
+        const bodyText = JSON.stringify({mock: true, method, url, message: '这是 dev mock 响应'}, null, 2);
+        return JSON.stringify({
+            id,
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            proto: 'HTTP/1.1',
+            headers: [
+                {name: 'Content-Type', value: 'application/json; charset=utf-8'},
+                {name: 'X-Mock', value: 'true'},
+            ],
+            body: {kind: 'text', text: bodyText, size: bodyText.length},
+            timeMs: 42,
+        });
+    },
+    async AbortHttpRequest() { return true; },
+    // 收藏集 / 环境（v2）：dev 模式给一个样例收藏与样例环境（值明文；真实实现里 Go 落盘时 DPAPI 密封）
+    async ListHttpCollections() {
+        return JSON.stringify({
+            ok: true,
+            collections: [{
+                id: 'col-mock-1', name: '登录接口', group: '认证',
+                method: 'POST', url: 'https://api.example.com/login',
+                headers: [{name: 'Content-Type', value: 'application/json'}],
+                body: {kind: 'raw', text: '{"username":"demo","password":"***"}'},
+                timeoutMs: 30000, followRedirects: true, verifyTls: true, ts: Date.now(),
+            }],
+            environments: [{
+                id: 'env-mock-1', name: '测试环境',
+                vars: [{key: 'baseUrl', value: 'https://test.example.com'}],
+            }],
+        });
+    },
+    async SaveHttpCollection() { return JSON.stringify({ok: true}); },
+    async DeleteHttpCollection(id) {
+        return JSON.stringify(String(id || '').startsWith('col-') || String(id || '').startsWith('env-')
+            ? {ok: true} : {ok: false, err: '未找到要删除的条目'});
+    },
     async IsAIFloatWindow() { return false; },
     async IsDebugConsoleWindow() { return false; },
     async OpenDebugConsoleWindow() { return null; },

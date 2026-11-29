@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，450 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，455 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 283 / 含 unknown 167 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 288 / 含 unknown 167 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -180,6 +180,7 @@ export interface Backend {
     AIUsageStatsSnapshot(rangeKey: string): Promise<unknown>;
     AIUsageStatsSync(): Promise<string>;
     AIWorklogAppend(root: string, title: string, summary: string): Promise<string>;
+    AbortHttpRequest(id: string): Promise<boolean>;
     ActivityAppend(entriesJSON: string): Promise<void>;
     ActivityClear(): Promise<void>;
     ActivityPath(): Promise<string>;
@@ -193,7 +194,7 @@ export interface Backend {
     /** @go AppServiceStatus(id string) → (appservices.Status, error) // 待补: Status */
     AppServiceStatus(id: string): Promise<unknown>;
     AppServiceStop(id: string): Promise<void>;
-    /** @go AppServiceSync(specs []appservices.Spec) → (error) // 待补: Spec */
+    /** @go AppServiceSync(ctx context.Context, specs []appservices.Spec) → (error) // 待补: Spec */
     AppServiceSync(specs: unknown[]): Promise<void>;
     AppWindowActive(): Promise<boolean>;
     BrowserCallCDP(id: string, method: string, paramsJSON: string): Promise<string>;
@@ -279,6 +280,7 @@ export interface Backend {
     DeleteEntry(path: string): Promise<void>;
     DeleteEntryPermanent(path: string): Promise<void>;
     DeleteEntryRecycle(path: string): Promise<void>;
+    DeleteHttpCollection(id: string): Promise<string>;
     DeletePlugin(id: string): Promise<void>;
     /** @go DetectRunProject(path string) → (*RunProjectInfo, error) // 待补: RunProjectInfo */
     DetectRunProject(path: string): Promise<unknown>;
@@ -406,6 +408,7 @@ export interface Backend {
     IsDebugConsoleWindow(): Promise<boolean>;
     IsTerminalWindow(): Promise<boolean>;
     IsWorkspaceOpen(dir: string): Promise<boolean>;
+    ListHttpCollections(): Promise<string>;
     /** @go ListLangPackages(kind string, scope string, target string) → (*LangPackageList, error) // 待补: LangPackageList */
     ListLangPackages(kind: string, scope: string, target: string): Promise<unknown>;
     /** @go ListTimers() → ([]aitimer.Info, error) // 待补: Info */
@@ -571,6 +574,7 @@ export interface Backend {
     /** @go SaveFileChecked(path string, content string, eol string, hasBom bool, enc string, expectMtime string) → (*SaveFileResult, error) // 待补: SaveFileResult */
     SaveFileChecked(path: string, content: string, eol: string, hasBom: boolean, enc: string, expectMtime: string): Promise<unknown>;
     SaveFileDialog(defaultName: string): Promise<string>;
+    SaveHttpCollection(payload: string): Promise<string>;
     /** @go ScanReadingRoot(root string, opts ReadingScanOptions) → (*ReadingScan, error) // 待补: ReadingScanOptions, ReadingScan */
     ScanReadingRoot(root: string, opts: unknown): Promise<unknown>;
     /** @go SearchReadingBook(requestID string, root string, query string, opts ReadingSearchOptions) → (*ReadingSearchResult, error) // 待补: ReadingSearchOptions, ReadingSearchResult */
@@ -583,6 +587,7 @@ export interface Backend {
     SearchWorkspaceFiltered(root: string, query: string, caseSensitive: boolean, maxResults: number, pattern: string): Promise<unknown>;
     /** @go SearchWorkspaceFuzzy(root string, query string, caseSensitive bool, maxResults int) → (*SearchResult, error) // 待补: SearchResult */
     SearchWorkspaceFuzzy(root: string, query: string, caseSensitive: boolean, maxResults: number): Promise<unknown>;
+    SendHttpRequest(req: string): Promise<string>;
     SetAIRunning(running: boolean): Promise<void>;
     SetAgentSkill(enabled: boolean): Promise<void>;
     SetCloseAction(action: string): Promise<void>;

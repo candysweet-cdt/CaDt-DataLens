@@ -91,6 +91,7 @@ AIUsageStatsRequests
 AIUsageStatsSnapshot
 AIUsageStatsSync
 AIWorklogAppend
+AbortHttpRequest
 ActivityAppend
 ActivityClear
 ActivityPath
@@ -166,6 +167,7 @@ DebugConsoleRead
 DeleteEntry
 DeleteEntryPermanent
 DeleteEntryRecycle
+DeleteHttpCollection
 DeletePlugin
 DetectRunProject
 DetectToolchain
@@ -262,6 +264,7 @@ IsAIFloatWindow
 IsDebugConsoleWindow
 IsTerminalWindow
 IsWorkspaceOpen
+ListHttpCollections
 ListLangPackages
 ListTimers
 LogFrontend
@@ -375,12 +378,14 @@ SaveFile
 SaveFileAtomic
 SaveFileChecked
 SaveFileDialog
+SaveHttpCollection
 ScanReadingRoot
 SearchReadingBook
 SearchWorkspace
 SearchWorkspaceAdvanced
 SearchWorkspaceFiltered
 SearchWorkspaceFuzzy
+SendHttpRequest
 SetAIRunning
 SetAgentSkill
 SetCloseAction

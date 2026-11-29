@@ -43,6 +43,9 @@ export const APP_PAGES = [
     {id: 'schedules', label: '定时任务', icon: 'clock', group: '定时', desc: '按时间自动触发会话，可查看下次运行与最近结果'},
     {id: 'activity', label: '操作记录', icon: 'history', group: '记录', desc: '按月的操作留痕，可按来源与关键词筛选、导出'},
     {id: 'patches', label: '补丁库', icon: 'git', group: '补丁', perWorkspace: true, desc: '.cadt/patches 的补丁列表、审阅与删除'},
+    // 「开发」分组：数据 / 接口工具页（docs/unfinished-plans/http-debug-client.md、codec-toolbox.md）
+    {id: 'http-client', label: '接口调试', icon: 'http', group: '开发', desc: '发送 HTTP 请求并调试接口，响应以 JSON / 表格 / JSONPath 视图打开'},
+    {id: 'codec-toolbox', label: '工具箱', icon: 'toolbox', group: '开发', desc: '时间戳 / Base64 / URL / Hex / Unicode / JWT 等轻量转换'},
 ];
 
 /**

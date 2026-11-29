@@ -1,0 +1,338 @@
+/* devtools.css：开发域两个应用页面（接口调试 http-client / 工具箱 codec-toolbox）的样式。
+   照 orchestration.css 先例：独立域样式文件，全部走主题变量，不写死颜色。 */
+
+/* ── 接口调试 ──────────────────────────────────────────────────────────── */
+
+.devtools-http {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    gap: 8px;
+    padding: 10px;
+}
+
+.devtools-http-toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex: none;
+}
+
+.devtools-http-toolbar .opt-select { flex: none; width: 110px; }
+.devtools-http-toolbar .dlg-input { flex: 1; min-width: 0; }
+
+.devtools-http-send {
+    flex: none;
+    min-width: 76px;
+    padding: 5px 14px;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--bg);
+    cursor: pointer;
+}
+.devtools-http-send:disabled { opacity: .55; cursor: default; }
+.devtools-http-send.is-stop { border-color: var(--border); background: var(--panel2); color: inherit; }
+
+.devtools-http-main {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+}
+.devtools-http.history-collapsed .devtools-http-history { display: none; }
+.devtools-http.history-collapsed .devtools-http-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+
+/* 历史侧栏 */
+.devtools-http-history {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    background: var(--panel);
+}
+.devtools-http-history-head { display: flex; align-items: center; gap: 6px; flex: none; }
+.devtools-http-history-head .dlg-input { flex: 1; min-width: 0; }
+.devtools-http-history-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.devtools-http-hist-group {
+    font-size: 11px;
+    color: color-mix(in srgb, currentColor 55%, transparent);
+    padding: 6px 4px 2px;
+}
+.devtools-http-hist-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    min-width: 0;
+}
+.devtools-http-hist-row:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.devtools-http-hist-row.is-active { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.devtools-http-hist-method {
+    flex: none;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    color: color-mix(in srgb, currentColor 75%, transparent);
+}
+.devtools-http-hist-url {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}
+.devtools-http-hist-pin {
+    flex: none;
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: color-mix(in srgb, currentColor 45%, transparent);
+    padding: 1px;
+    display: inline-flex;
+}
+.devtools-http-hist-row.is-pinned .devtools-http-hist-pin { color: var(--accent); }
+.devtools-http-history-footer { flex: none; display: flex; justify-content: flex-end; }
+.devtools-http-clear {
+    border: none;
+    background: none;
+    color: color-mix(in srgb, currentColor 50%, transparent);
+    font-size: 11px;
+    cursor: pointer;
+    padding: 2px 4px;
+}
+.devtools-http-clear.is-confirm { color: #e06c75; }
+
+/* 请求 / 响应两栏 */
+.devtools-http-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    background: var(--panel);
+}
+.devtools-http-section-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: color-mix(in srgb, currentColor 70%, transparent);
+    cursor: pointer;
+    user-select: none;
+}
+.devtools-http-section-head .chev { transition: transform .12s; display: inline-flex; }
+.devtools-http-section.is-collapsed .devtools-http-section-body { display: none; }
+.devtools-http-section.is-collapsed .chev { transform: rotate(-90deg); }
+.devtools-http-section-body { display: flex; flex-direction: column; gap: 6px; }
+
+/* 名值行（Query / Headers / urlencoded / formdata 共用） */
+.devtools-http-kv-row { display: flex; gap: 6px; align-items: center; }
+.devtools-http-kv-row .dlg-input { min-width: 0; }
+.devtools-http-kv-row .kv-name { flex: 2; }
+.devtools-http-kv-row .kv-value { flex: 3; }
+.devtools-http-kv-row .kv-path { flex: 3; min-width: 0; }
+.devtools-http-kv-del {
+    flex: none;
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: color-mix(in srgb, currentColor 45%, transparent);
+    display: inline-flex;
+    padding: 2px;
+}
+.devtools-http-kv-del:hover { color: #e06c75; }
+.devtools-http-kv-add {
+    align-self: flex-start;
+    border: 1px dashed var(--border);
+    background: none;
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    color: color-mix(in srgb, currentColor 60%, transparent);
+}
+.devtools-http-kv-add:hover { color: var(--accent); border-color: var(--accent); }
+
+.devtools-http-body-text .dlg-input { width: 100%; min-height: 130px; resize: vertical; font-family: ui-monospace, monospace; }
+.devtools-http-body-actions { display: flex; gap: 8px; align-items: center; }
+.devtools-http-body-actions .opt-select { width: auto; }
+
+.devtools-http-auth-row { display: flex; gap: 6px; align-items: center; }
+.devtools-http-auth-row .dlg-input { min-width: 0; flex: 1; }
+.devtools-http-auth-row .opt-select { width: auto; flex: none; }
+
+.devtools-http-settings { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 12px; }
+.devtools-http-settings label { display: inline-flex; gap: 6px; align-items: center; }
+
+/* 响应区 */
+.devtools-http-status-row { display: flex; align-items: center; gap: 10px; font-size: 12px; flex-wrap: wrap; }
+.devtools-http-status-row .mi-badge { font-size: 12px; padding: 2px 9px; }
+.devtools-http-meta { color: color-mix(in srgb, currentColor 60%, transparent); }
+
+.devtools-http-tabs { display: flex; gap: 4px; }
+.devtools-http-tab {
+    border: 1px solid var(--border);
+    background: none;
+    border-radius: 6px;
+    padding: 3px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    color: color-mix(in srgb, currentColor 65%, transparent);
+}
+.devtools-http-tab.is-active { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+
+.devtools-http-resp-actions { display: flex; gap: 6px; margin-left: auto; }
+.devtools-http-mini-btn {
+    border: 1px solid var(--border);
+    background: none;
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+}
+.devtools-http-mini-btn:hover { border-color: var(--accent); color: var(--accent); }
+.devtools-http-mini-btn:disabled { opacity: .5; cursor: default; }
+
+.devtools-http-body-box {
+    flex: 1;
+    min-height: 160px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel2);
+    padding: 8px;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.devtools-http-body-box code { font: inherit; }
+.devtools-http-body-box img { max-width: 100%; }
+.devtools-http-headers-list { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.devtools-http-header-row { display: flex; gap: 8px; min-width: 0; }
+.devtools-http-header-row .h-name { color: var(--accent); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.devtools-http-header-row .h-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, currentColor 80%, transparent); }
+.devtools-http-file-tip { display: flex; gap: 10px; align-items: center; font-size: 12px; color: color-mix(in srgb, currentColor 70%, transparent); }
+
+/* ── 工具箱 ───────────────────────────────────────────────────────────── */
+
+.devtools-toolbox {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    min-height: 0;
+    padding: 10px;
+}
+.devtools-toolbox-head { display: flex; gap: 8px; align-items: center; flex: none; flex-wrap: wrap; }
+.devtools-toolbox-head .opt-select { width: auto; min-width: 150px; }
+.devtools-toolbox-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+}
+.devtools-toolbox-grid.single { grid-template-columns: minmax(0, 1fr); }
+.devtools-toolbox-col { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.devtools-toolbox-col .dlg-input { flex: 1; min-height: 100px; resize: none; font-family: ui-monospace, monospace; }
+.devtools-toolbox-out {
+    flex: 1;
+    min-height: 100px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel2);
+    padding: 8px;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.devtools-toolbox-out .line-err { color: #e06c75; }
+.devtools-toolbox-out .line-empty { opacity: .35; }
+.devtools-toolbox-foot { display: flex; gap: 8px; align-items: center; flex: none; }
+.devtools-toolbox-hint { font-size: 11px; color: color-mix(in srgb, currentColor 55%, transparent); }
+
+/* ── 接口调试 v2：对话框（overlay-stack modal 档，z-index 由栈分配）──────── */
+.devtools-dialog-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, .42);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 8vh 16px 16px;
+    overflow: auto;
+}
+.devtools-dialog {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+    width: min(560px, 100%);
+    display: flex;
+    flex-direction: column;
+    max-height: 84vh;
+}
+.devtools-dialog-head {
+    display: flex;
+    align-items: center;
+    padding: 12px 16px 8px;
+    font-weight: 600;
+}
+.devtools-dialog-title { flex: 1; }
+.devtools-dialog-body {
+    padding: 6px 16px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: auto;
+    min-height: 0;
+}
+.devtools-dialog-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px 16px 12px;
+    border-top: 1px solid var(--border);
+}
+.devtools-dialog-ok { border-color: var(--accent); color: var(--accent); }
+.devtools-dialog-form { display: flex; flex-direction: column; gap: 8px; }
+.devtools-dialog-label {
+    flex: none;
+    width: 44px;
+    font-size: 12px;
+    color: color-mix(in srgb, currentColor 65%, transparent);
+}
+.devtools-dialog-body .dlg-input { min-width: 0; }
+.devtools-envwrap { display: inline-flex; }
+.devtools-envwrap .opt-select { width: auto; max-width: 130px; }
+.devtools-env-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.devtools-env-blocks { display: flex; flex-direction: column; gap: 12px; }
+.devtools-env-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+}

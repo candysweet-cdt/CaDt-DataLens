@@ -58,6 +58,8 @@ export const WORKSPACE_SESSIONS_KEY = 'cadt.workspace-sessions.v1';
 // 浏览器标签页的恢复快照 + 「哪个窗口持有」标记（多窗口下同一批标签页只恢复一次）。
 export const BROWSER_TABS_KEY = 'cadt.browser-tabs.v1';
 export const BROWSER_TABS_OWNER_KEY = 'cadt.browser-tabs.owner';
+// 「关闭工作区」隐藏集合（会话列表层语义）：全局、跨重启保持、跨窗口同步。
+export const HIDDEN_WORKSPACES_KEY = 'cadt.hiddenWorkspaces.v1';
 // 状态栏消息中心的历史列表。
 export const MESSAGE_CENTER_KEY = 'datalens-message-center';
 // 最近打开的文件（欢迎页 / 菜单入口）。
@@ -99,6 +101,11 @@ export const DYNAMIC_KEY_PREFIXES = Object.freeze([
     // 它认识业务形状，超出这里的「键名字面量 + 纯拼接」边界）
     AI_AGENT_PRESET_GRANT_KEY_PREFIX,
 ]);
+
+// ---------------- 接口调试 ----------------
+// 应用页面「接口调试」的请求历史 + 收藏（单键，LRU 上限 200 在 http-history.js 里钳制；
+// 敏感头落盘前已脱敏——真值不进 localStorage，见 devtools/http/http-history.js）。
+export const HTTP_HISTORY_KEY = 'cadt.http.history.v1';
 
 // @ts-check 下 builder 的入参一律先归一成字符串：调用方传 null / undefined / 数字都能拼出稳定的键
 // （历史上出现过 undefined 拼进键名，读回来的键与写的不一致 → 状态看起来「没保存」）。

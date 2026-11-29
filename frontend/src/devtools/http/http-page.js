@@ -1,0 +1,1180 @@
+// http-page.js：应用页面「接口调试」——发请求、看响应、响应当数据打开（docs/unfinished-plans/http-debug-client.md）。
+//
+// 形态：工具条（方法 + URL + 发送）｜历史侧栏｜请求区（Query / Headers / Body / Auth / 设置）｜响应区。
+// 请求发送在 Go 侧（internal/httpclient，无 CORS）；响应 JSON 一键开成内容区虚拟标签页，
+// 走通用编辑器的 JSONPath / 树 / 表格 / Schema 全链——这是相对 Postman 的差异化点。
+//
+// 纪律：配置归一化在 http-request.js、历史脱敏在 http-history.js；本文件只做 DOM 与编排。
+// 敏感头真值只在当前页面内存里，落盘前必经 maskEntry（http-history.js）。
+
+import '../devtools.css';
+import hljs from 'highlight.js/lib/common';
+import {el} from '../../core/dom.js';
+import {iconSvg} from '../../core/icons.js';
+import {createSelect, createInput, createTextarea, createNumber, createSwitch, createPathInput} from '../../core/form-controls.js';
+import {createBadge} from '../../core/badge.js';
+import {renderEmptyState} from '../../core/empty-state.js';
+import {copyTextToClipboard} from '../../core/clipboard.js';
+import {formatBytes, relativeTime} from '../../core/humanize.js';
+import {parseJson} from '../../core/json-safe.js';
+import {base64DecodeUtf8} from '../../core/codec.js';
+import {overlayStack} from '../../core/overlay-stack.js';
+import {unifiedDiff, semanticDiff, semanticEntryText} from '../../core/diff.js';
+import {HTTP_METHODS, normalizeRequestConfig, splitUrlQuery, joinUrlQuery, responseMediaType, applyEnvironmentToConfig, isSensitiveHeader} from './http-request.js';
+import {loadHistory, saveHistory, appendHistory, togglePinned, removeEntry, clearHistory, isMaskedValue} from './http-history.js';
+import {parseCurl} from './curl-import.js';
+import {loadCollections, saveStoreItem, deleteStoreItem} from './http-store.js';
+
+const BODY_KINDS = [
+    {value: 'none', label: '无'},
+    {value: 'raw', label: '原文'},
+    {value: 'urlencoded', label: 'x-www-form-urlencoded'},
+    {value: 'formdata', label: 'form-data'},
+    {value: 'binary', label: '二进制文件'},
+];
+
+const AUTH_KINDS = [
+    {value: 'none', label: '无'},
+    {value: 'bearer', label: 'Bearer Token'},
+    {value: 'basic', label: 'Basic 认证'},
+    {value: 'apikey', label: 'API Key'},
+];
+
+/**
+ * 接口调试页面工厂。deps 由 main.js 注入（getter 活引用，不拍快照）：
+ *   backend        Go 绑定代理（SendHttpRequest / AbortHttpRequest / ShowOpenFileDialog）
+ *   flash          用户可见错误提示
+ *   openVirtualDoc (name, content, opts) 开内容区虚拟标签页
+ *   openPath       (path) 按工作区路由打开文件标签页
+ * @param {object} deps
+ */
+export function createHttpPage(deps) {
+    const state = {
+        history: [],
+        activeHistoryId: null,
+        sendingId: null,
+        response: null,
+        prevResponse: null,
+        pretty: true,
+        syncing: false,
+        clearArmed: false,
+        clearTimer: 0,
+        queryRows: [],
+        headerRows: [],
+        bodyRows: [],
+        bodyKind: 'none',
+        authKind: 'none',
+        authFields: {},
+        binaryPath: '',
+        collections: [],
+        environments: [],
+        activeEnvId: '',
+        dialogHandle: null, // 当前打开的对话框（关标签页时统一 dispose，防孤儿弹窗）
+    };
+    const els = {};
+
+    // ── 挂载 ──────────────────────────────────────────────────────────────
+    function mount(root) {
+        root.classList.add('devtools-http-root');
+        const page = el('div', 'devtools-http');
+        root.append(page);
+        els.page = page;
+
+        buildToolbar(page);
+        const main = el('div', 'devtools-http-main');
+        page.append(main);
+        buildHistory(main);
+        buildRequest(main);
+        buildResponse(main);
+
+        state.history = loadHistory();
+        renderHistoryList();
+        refreshCollections();
+        return () => {
+            // 关标签页：在途请求立即取消（结果无处渲染）；打开中的对话框一并 dispose
+            // （mask 挂在 document.body 上，栈的 DOM 探活认不出这种「失去归属」的孤儿）
+            if (state.sendingId) abortRequest();
+            if (state.clearTimer) window.clearTimeout(state.clearTimer);
+            if (state.dialogHandle) state.dialogHandle.dispose();
+        };
+    }
+
+    /** 拉取收藏集与环境（Go 侧 DPAPI 存储）；失败只提示，不阻塞页面其余功能。 */
+    async function refreshCollections() {
+        const result = await loadCollections(deps.backend);
+        if ('error' in result) {
+            if (result.error) deps.flash(result.error);
+            return;
+        }
+        state.collections = result.collections;
+        state.environments = result.environments;
+        // 当前激活环境若已被删，回落到无环境
+        if (state.activeEnvId && !state.environments.some((e) => e.id === state.activeEnvId)) {
+            state.activeEnvId = '';
+        }
+        renderEnvSelect();
+        renderHistoryList();
+    }
+
+    // ── 工具条 ────────────────────────────────────────────────────────────
+    function buildToolbar(page) {
+        const bar = el('div', 'devtools-http-toolbar');
+        const method = createSelect({options: HTTP_METHODS.map((m) => ({value: m, label: m}))});
+        els.method = method.control;
+        els.url = createInput({
+            attrs: {placeholder: 'https://api.example.com/path?key=value', spellcheck: 'false'},
+        }).control;
+        els.url.addEventListener('input', onUrlInput);
+        els.send = el('button', 'devtools-http-send', '发送');
+        els.send.type = 'button';
+        els.send.addEventListener('click', () => (state.sendingId ? abortRequest() : sendRequest()));
+        els.toggleHistory = el('button', 'devtools-http-mini-btn', '历史');
+        els.toggleHistory.type = 'button';
+        els.toggleHistory.addEventListener('click', () => els.page.classList.toggle('history-collapsed'));
+        // 环境选择（v2）：{{var}} 替换的激活环境；管理入口在旁边
+        els.envSelect = createSelect({options: [{value: '', label: '无环境'}]});
+        els.envSelect.control.addEventListener('change', () => {
+            state.activeEnvId = els.envSelect.control.value;
+        });
+        els.envWrap = el('span', 'devtools-http-envwrap');
+        const curlBtn = el('button', 'devtools-http-mini-btn', 'cURL');
+        curlBtn.type = 'button';
+        curlBtn.title = '粘贴 cURL 导入';
+        curlBtn.addEventListener('click', openCurlDialog);
+        const saveColBtn = el('button', 'devtools-http-mini-btn', '存为收藏');
+        saveColBtn.type = 'button';
+        saveColBtn.title = '把当前请求保存进收藏集（秘密值 DPAPI 加密）';
+        saveColBtn.addEventListener('click', openSaveCollectionDialog);
+        const envBtn = el('button', 'devtools-http-mini-btn', '环境…');
+        envBtn.type = 'button';
+        envBtn.title = '管理环境变量（{{var}} 占位）';
+        envBtn.addEventListener('click', openEnvDialog);
+        els.envWrap.append(els.envSelect.element);
+        bar.append(method.element, els.url, els.send, els.toggleHistory, els.envWrap, curlBtn, saveColBtn, envBtn);
+        page.append(bar);
+        renderEnvSelect();
+    }
+
+    function renderEnvSelect() {
+        if (!els.envSelect) return;
+        els.envSelect.element.textContent = '';
+        const items = [{value: '', label: '无环境'},
+            ...state.environments.map((e) => ({value: e.id, label: e.name}))];
+        for (const item of items) {
+            const option = el('option');
+            option.value = item.value;
+            option.textContent = item.label;
+            if (item.value === state.activeEnvId) option.selected = true;
+            els.envSelect.element.append(option);
+        }
+    }
+
+    // ── 历史侧栏 ─────────────────────────────────────────────────────────
+    function buildHistory(main) {
+        const aside = el('aside', 'devtools-http-history');
+        els.historyAside = aside;
+        const head = el('div', 'devtools-http-history-head');
+        els.historySearch = createInput({attrs: {placeholder: '搜索历史…'}}).control;
+        els.historySearch.addEventListener('input', renderHistoryList);
+        head.append(els.historySearch);
+        aside.append(head);
+        els.historyList = el('div', 'devtools-http-history-list');
+        aside.append(els.historyList);
+        const footer = el('div', 'devtools-http-history-footer');
+        els.clearBtn = el('button', 'devtools-http-clear', '清空历史');
+        els.clearBtn.type = 'button';
+        els.clearBtn.addEventListener('click', onClearHistory);
+        footer.append(els.clearBtn);
+        aside.append(footer);
+        main.append(aside);
+    }
+
+    function onClearHistory() {
+        if (!state.clearArmed) {
+            // 两步确认（免模态）：第一次点亮「确认清空?」，3 秒不点自动回退
+            state.clearArmed = true;
+            els.clearBtn.textContent = '确认清空?';
+            els.clearBtn.classList.add('is-confirm');
+            state.clearTimer = window.setTimeout(disarmClear, 3000);
+            return;
+        }
+        disarmClear();
+        state.history = clearHistory();
+        state.activeHistoryId = null;
+        renderHistoryList();
+    }
+
+    function disarmClear() {
+        state.clearArmed = false;
+        els.clearBtn.textContent = '清空历史';
+        els.clearBtn.classList.remove('is-confirm');
+        if (state.clearTimer) {
+            window.clearTimeout(state.clearTimer);
+            state.clearTimer = 0;
+        }
+    }
+
+    function renderHistoryList() {
+        const list = els.historyList;
+        list.textContent = '';
+        const needle = els.historySearch.value.trim().toLowerCase();
+        renderCollectionSections(list, needle);
+        const entries = state.history.filter((e) => !needle
+            || e.url.toLowerCase().includes(needle)
+            || String(e.method).toLowerCase().includes(needle));
+        const hasCollections = state.collections.length > 0;
+        if (!entries.length && !hasCollections) {
+            list.append(renderEmptyState({icon: 'history', title: '暂无历史', hint: '发送第一个请求后会出现在这里'}));
+            return;
+        }
+        const pinned = entries.filter((e) => e.pinned);
+        const rest = entries.filter((e) => !e.pinned);
+        if (pinned.length) {
+            list.append(el('div', 'devtools-http-hist-group', '收藏（本机）'));
+            pinned.forEach((entry) => list.append(historyRow(entry)));
+        }
+        if (rest.length) {
+            list.append(el('div', 'devtools-http-hist-group', pinned.length || hasCollections ? '历史' : ''));
+            rest.forEach((entry) => list.append(historyRow(entry)));
+        }
+    }
+
+    /** 收藏集分组区（Go 存储，跨进程 / 秘密值加密）；按 group 归组，未分组归「收藏集」。 */
+    function renderCollectionSections(list, needle) {
+        if (!state.collections.length) return;
+        const matched = state.collections.filter((c) => !needle
+            || c.url.toLowerCase().includes(needle)
+            || c.name.toLowerCase().includes(needle)
+            || String(c.method).toLowerCase().includes(needle));
+        if (!matched.length) return;
+        const groups = new Map();
+        for (const item of matched) {
+            const key = item.group || '收藏集';
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(item);
+        }
+        for (const [group, items] of groups) {
+            list.append(el('div', 'devtools-http-hist-group', `收藏集 · ${group}`));
+            items.forEach((item) => list.append(collectionRow(item)));
+        }
+    }
+
+    function collectionRow(item) {
+        const row = el('div', 'devtools-http-hist-row');
+        row.append(el('span', 'devtools-http-hist-method', item.method));
+        row.append(el('span', 'devtools-http-hist-url', item.name));
+        const del = el('button', 'devtools-http-hist-pin');
+        del.type = 'button';
+        del.innerHTML = iconSvg('close', 12);
+        del.title = '删除收藏';
+        del.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (await deleteStoreItem(deps.backend, item.id)) {
+                state.collections = state.collections.filter((c) => c.id !== item.id);
+                renderHistoryList();
+            }
+        });
+        row.append(del);
+        row.title = `${item.method} ${item.url}`;
+        row.addEventListener('click', () => loadCollectionEntry(item));
+        return row;
+    }
+
+    /** 收藏集条目载入表单：与历史不同——还原完整设置（超时 / 开关），秘密值由 Go 解密回填。 */
+    function loadCollectionEntry(item) {
+        state.activeHistoryId = null;
+        setMethod(item.method);
+        els.url.value = item.url;
+        onUrlInput();
+        rebuildHeaderRows(item.headers || []);
+        const body = item.body || {kind: 'none'};
+        state.bodyKind = body.kind || 'none';
+        state.binaryPath = body.filePath || '';
+        renderBodyArea();
+        if (state.bodyKind === 'raw') els.bodyText.value = body.text || '';
+        if (body.parts) rebuildBodyRows(body.parts);
+        resetAuth();
+        if (item.timeoutMs) els.timeout.value = String(item.timeoutMs);
+        if (item.followRedirects != null) els.redirect.checked = !!item.followRedirects;
+        if (item.verifyTls != null) els.tls.checked = !!item.verifyTls;
+        renderHistoryList();
+    }
+
+    function historyRow(entry) {
+        const row = el('div', 'devtools-http-hist-row'
+            + (entry.id === state.activeHistoryId ? ' is-active' : '')
+            + (entry.pinned ? ' is-pinned' : ''));
+        row.append(el('span', 'devtools-http-hist-method', entry.method));
+        row.append(el('span', 'devtools-http-hist-url', entry.url));
+        const pin = el('button', 'devtools-http-hist-pin');
+        pin.type = 'button';
+        pin.innerHTML = iconSvg('star', 12);
+        pin.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.history = togglePinned(state.history, entry.id);
+            saveHistory(state.history);
+            renderHistoryList();
+        });
+        row.append(pin);
+        const del = el('button', 'devtools-http-hist-pin');
+        del.type = 'button';
+        del.innerHTML = iconSvg('close', 12);
+        del.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.history = removeEntry(state.history, entry.id);
+            saveHistory(state.history);
+            renderHistoryList();
+        });
+        row.append(del);
+        row.title = `${entry.method} ${entry.url} · ${relativeTime(entry.ts)}`;
+        row.addEventListener('click', () => loadEntry(entry));
+        return row;
+    }
+
+    function loadEntry(entry) {
+        state.activeHistoryId = entry.id;
+        setMethod(entry.method);
+        els.url.value = entry.url;
+        onUrlInput();
+        rebuildHeaderRows(entry.headers || []);
+        state.bodyKind = entry.body?.kind || 'none';
+        state.binaryPath = entry.body?.filePath || '';
+        renderBodyArea();
+        if (entry.body?.kind === 'raw') els.bodyText.value = entry.body?.text || '';
+        if (entry.body?.parts) rebuildBodyRows(entry.body.parts);
+        resetAuth();
+        // 脱敏占位符提示：历史里的敏感值不可恢复，需要用户重填
+        const masked = (entry.headers || []).filter((h) => isMaskedValue(h.value));
+        if (masked.length || entry.hasSecret) {
+            deps.flash('历史条目里的敏感值已脱敏，发送前请重填认证信息');
+        }
+        renderHistoryList();
+    }
+
+    // ── 请求区 ───────────────────────────────────────────────────────────
+    function buildRequest(main) {
+        const pane = el('section', 'devtools-http-pane');
+        // Query：行与 URL 双向实时同步（syncing 防回环），没有独立的请求字段
+        const query = makeSection('Query（与 URL 同步）', false);
+        els.queryList = el('div', 'devtools-http-section-body');
+        query.body.append(els.queryList, kvAddButton('添加参数', () => addQueryRow({name: '', value: ''})));
+        pane.append(query.section);
+        const headers = makeSection('Headers', true);
+        els.headerList = el('div', 'devtools-http-section-body');
+        headers.body.append(els.headerList, kvAddButton('添加 Header', () => addHeaderRow({name: '', value: ''})));
+        pane.append(headers.section);
+        const bodySec = makeSection('Body', true);
+        els.bodyArea = el('div', 'devtools-http-section-body');
+        bodySec.body.append(els.bodyArea);
+        pane.append(bodySec.section);
+        const auth = makeSection('Auth', true);
+        els.authArea = el('div', 'devtools-http-section-body');
+        auth.body.append(els.authArea);
+        pane.append(auth.section);
+        const settings = makeSection('设置', false);
+        buildSettings(settings.body);
+        pane.append(settings.section);
+        main.append(pane);
+        renderBodyArea();
+        renderAuthArea();
+        addHeaderRow({name: '', value: ''});
+    }
+
+    function makeSection(label, collapsible) {
+        const section = el('div', 'devtools-http-section');
+        const head = el('div', 'devtools-http-section-head');
+        const chev = el('span', 'chev');
+        chev.innerHTML = iconSvg('chevron-down', 12);
+        head.append(chev, el('span', null, label));
+        if (collapsible) head.addEventListener('click', () => section.classList.toggle('is-collapsed'));
+        else head.style.cursor = 'default';
+        const body = el('div', 'devtools-http-section-body');
+        section.append(head, body);
+        return {section, body};
+    }
+
+    function kvAddButton(label, onClick) {
+        const btn = el('button', 'devtools-http-kv-add', label);
+        btn.type = 'button';
+        btn.addEventListener('click', onClick);
+        return btn;
+    }
+
+    function kvDelButton(row) {
+        const del = el('button', 'devtools-http-kv-del');
+        del.type = 'button';
+        del.innerHTML = iconSvg('close', 12);
+        del.addEventListener('click', () => {
+            row.root.remove();
+            state.queryRows = state.queryRows.filter((r) => r !== row);
+            state.headerRows = state.headerRows.filter((r) => r !== row);
+            state.bodyRows = state.bodyRows.filter((r) => r !== row);
+        });
+        return del;
+    }
+
+    function miniNameValueInputs(row) {
+        row.name = createInput({attrs: {placeholder: '名称', spellcheck: 'false'}}).control;
+        row.name.classList.add('kv-name');
+        row.value = createInput({attrs: {placeholder: '值', spellcheck: 'false'}}).control;
+        row.value.classList.add('kv-value');
+    }
+
+    // Query 行与 URL 双向同步：改行写回 URL，改 URL 重建行（syncing 防回环）
+    function addQueryRow(init) {
+        const row = {root: el('div', 'devtools-http-kv-row'), ...init};
+        miniNameValueInputs(row);
+        for (const ctl of [row.name, row.value]) ctl.addEventListener('input', syncUrlFromQuery);
+        row.root.append(row.name, row.value, kvDelButton(row));
+        els.queryList.append(row.root);
+        state.queryRows.push(row);
+        return row;
+    }
+
+    function rebuildQueryRows(params) {
+        els.queryList.textContent = '';
+        state.queryRows = [];
+        for (const p of params) addQueryRow({name: p.name, value: p.value});
+        if (!params.length) addQueryRow({name: '', value: ''});
+    }
+
+    function onUrlInput() {
+        if (state.syncing) return;
+        state.syncing = true;
+        try {
+            const {params} = splitUrlQuery(els.url.value);
+            rebuildQueryRows(params);
+        } finally {
+            state.syncing = false;
+        }
+    }
+
+    function syncUrlFromQuery() {
+        if (state.syncing) return;
+        state.syncing = true;
+        try {
+            const {base} = splitUrlQuery(els.url.value);
+            els.url.value = joinUrlQuery(base, state.queryRows.map((r) => ({name: r.name.value.trim(), value: r.value.value})));
+        } finally {
+            state.syncing = false;
+        }
+    }
+
+    function addHeaderRow(init) {
+        const row = {root: el('div', 'devtools-http-kv-row'), ...init};
+        miniNameValueInputs(row);
+        row.root.append(row.name, row.value, kvDelButton(row));
+        els.headerList.append(row.root);
+        state.headerRows.push(row);
+        return row;
+    }
+
+    function rebuildHeaderRows(headers) {
+        els.headerList.textContent = '';
+        state.headerRows = [];
+        for (const h of headers) {
+            const row = addHeaderRow({name: h.name, value: ''});
+            if (isMaskedValue(h.value)) {
+                row.value.placeholder = '原值已脱敏，请重填';
+            } else {
+                row.value.value = h.value ?? '';
+            }
+        }
+        if (!headers.length) addHeaderRow({name: '', value: ''});
+    }
+
+    function collectHeaders() {
+        return state.headerRows
+            .map((r) => ({name: r.name.value.trim(), value: r.value.value}))
+            .filter((h) => h.name && !(isSensitiveHeader(h.name) && !h.value)); // 空值敏感头（脱敏行未重填）不发送
+    }
+
+    // ── Body 区 ──────────────────────────────────────────────────────────
+    function renderBodyArea() {
+        els.bodyArea.textContent = '';
+        state.bodyRows = [];
+        const kind = createSelect({options: BODY_KINDS, value: state.bodyKind});
+        kind.control.value = state.bodyKind;
+        kind.control.addEventListener('change', () => {
+            state.bodyKind = kind.control.value;
+            renderBodyArea();
+        });
+        const row = el('div', 'devtools-http-kv-row');
+        row.append(kind.element);
+        els.bodyArea.append(row);
+        if (state.bodyKind === 'raw') buildRawBody();
+        if (state.bodyKind === 'urlencoded' || state.bodyKind === 'formdata') buildPartsBody();
+        if (state.bodyKind === 'binary') buildBinaryBody();
+    }
+
+    function buildRawBody() {
+        els.bodyText = createTextarea({attrs: {spellcheck: 'false'}, rows: 8}).control;
+        els.bodyText.classList.add('body-text');
+        els.bodyText.value = '';
+        const wrap = el('div', 'devtools-http-body-text');
+        wrap.append(els.bodyText);
+        const actions = el('div', 'devtools-http-body-actions');
+        const formatBtn = el('button', 'devtools-http-mini-btn', '格式化 JSON');
+        formatBtn.type = 'button';
+        formatBtn.addEventListener('click', () => {
+            const parsed = parseJson(els.bodyText.value, undefined);
+            if (parsed === undefined) {
+                deps.flash('不是合法 JSON，无法格式化');
+                return;
+            }
+            els.bodyText.value = JSON.stringify(parsed, null, 2);
+        });
+        actions.append(formatBtn, el('span', 'devtools-http-hint', '发送时未设置 Content-Type 则默认 text/plain; charset=utf-8'));
+        wrap.append(actions);
+        els.bodyArea.append(wrap);
+    }
+
+    function buildPartsBody() {
+        els.bodyPartsList = el('div', 'devtools-http-section-body');
+        els.bodyArea.append(els.bodyPartsList);
+        els.bodyArea.append(kvAddButton(state.bodyKind === 'formdata' ? '添加字段 / 文件' : '添加字段',
+            () => addBodyPartRow({name: '', value: '', filePath: ''})));
+        addBodyPartRow({name: '', value: '', filePath: ''});
+    }
+
+    function addBodyPartRow(init) {
+        const row = {root: el('div', 'devtools-http-kv-row'), ...init};
+        miniNameValueInputs(row);
+        const fileBtn = el('button', 'devtools-http-mini-btn');
+        fileBtn.type = 'button';
+        fileBtn.innerHTML = iconSvg('folder', 12);
+        fileBtn.addEventListener('click', async () => {
+            const picked = await deps.backend.ShowOpenFileDialog('选择文件字段', '');
+            if (picked) {
+                row.filePath = String(picked);
+                row.value.value = `⇐ ${picked.split(/[\\/]/).pop()}`;
+                row.value.disabled = true;
+            }
+        });
+        row.root.append(row.name, row.value, fileBtn, kvDelButton(row));
+        els.bodyPartsList.append(row.root);
+        state.bodyRows.push(row);
+        return row;
+    }
+
+    function rebuildBodyRows(parts) {
+        if (!els.bodyPartsList) return;
+        els.bodyPartsList.textContent = '';
+        state.bodyRows = [];
+        for (const p of parts) {
+            const row = addBodyPartRow({name: p.name, value: p.value ?? '', filePath: p.filePath || ''});
+            if (row.filePath) {
+                // 载入历史 / 收藏的文件字段：补上与选中文件一致的「⇐ 文件名」指示
+                row.value.value = `⇐ ${row.filePath.split(/[\/]/).pop()}`;
+                row.value.disabled = true;
+            }
+        }
+    }
+
+    function buildBinaryBody() {
+        const path = createPathInput({
+            value: state.binaryPath,
+            placeholder: '选择本地文件…',
+            onBrowse: async (ctl) => {
+                const picked = await deps.backend.ShowOpenFileDialog('选择二进制请求体', '');
+                if (picked) {
+                    state.binaryPath = String(picked);
+                    ctl.value = state.binaryPath;
+                }
+            },
+        });
+        path.control.addEventListener('input', () => {
+            state.binaryPath = path.control.value.trim();
+        });
+        const row = el('div', 'devtools-http-kv-row');
+        row.append(path.element);
+        els.bodyArea.append(row);
+    }
+
+    function collectBody() {
+        if (state.bodyKind === 'raw') return {kind: 'raw', text: els.bodyText.value};
+        if (state.bodyKind === 'urlencoded' || state.bodyKind === 'formdata') {
+            return {
+                kind: state.bodyKind,
+                parts: state.bodyRows
+                    .map((r) => ({
+                        name: r.name.value.trim(),
+                        value: r.filePath ? undefined : r.value.value,
+                        filePath: r.filePath || undefined,
+                    }))
+                    .filter((p) => p.name),
+            };
+        }
+        if (state.bodyKind === 'binary') return {kind: 'binary', filePath: state.binaryPath};
+        return {kind: 'none'};
+    }
+
+    // ── Auth 区 ──────────────────────────────────────────────────────────
+    function renderAuthArea() {
+        els.authArea.textContent = '';
+        state.authFields = {};
+        const kind = createSelect({options: AUTH_KINDS});
+        kind.control.value = state.authKind;
+        kind.control.addEventListener('change', () => {
+            state.authKind = kind.control.value;
+            renderAuthArea();
+        });
+        const row = el('div', 'devtools-http-auth-row');
+        row.append(kind.element);
+        els.authArea.append(row);
+        const field = (key, placeholder, isSecret) => {
+            const ctl = createInput({attrs: {placeholder, spellcheck: 'false', type: isSecret ? 'password' : 'text'}}).control;
+            state.authFields[key] = ctl;
+            return ctl;
+        };
+        if (state.authKind === 'bearer') row.append(field('token', 'Bearer Token'));
+        if (state.authKind === 'basic') {
+            row.append(field('username', '用户名'));
+            row.append(field('password', '密码', true));
+        }
+        if (state.authKind === 'apikey') {
+            row.append(field('key', 'Header / 参数名'));
+            row.append(field('value', 'API Key', true));
+            const position = createSelect({options: [{value: 'header', label: '放在 Header'}, {value: 'query', label: '放在 Query'}]});
+            state.authFields.position = position.control;
+            row.append(position.element);
+        }
+    }
+
+    function resetAuth() {
+        state.authKind = 'none';
+        renderAuthArea();
+    }
+
+    function collectAuth() {
+        const f = state.authFields;
+        return {
+            kind: state.authKind,
+            token: f.token?.value.trim() || '',
+            username: f.username?.value || '',
+            password: f.password?.value || '',
+            key: f.key?.value.trim() || '',
+            value: f.value?.value || '',
+            position: f.position?.value || 'header',
+        };
+    }
+
+    // ── 设置行 ───────────────────────────────────────────────────────────
+    function buildSettings(body) {
+        const wrap = el('div', 'devtools-http-settings');
+        const timeout = createNumber({value: 30000, min: 1000, max: 300000, step: 1000});
+        els.timeout = timeout.control;
+        wrap.append(wrapLabel('超时(ms)', timeout.element));
+        const redirect = createSwitch({checked: true});
+        els.redirect = redirect.control;
+        wrap.append(wrapLabel('跟随重定向', redirect.element));
+        const tls = createSwitch({checked: true});
+        els.tls = tls.control;
+        wrap.append(wrapLabel('TLS 校验', tls.element));
+        body.append(wrap);
+    }
+
+    function wrapLabel(text, element) {
+        const label = el('label');
+        label.append(element, el('span', null, text));
+        return label;
+    }
+
+    // ── 发送与响应 ───────────────────────────────────────────────────────
+    function collectConfig() {
+        return {
+            method: els.method.value,
+            url: els.url.value.trim(),
+            headers: collectHeaders(),
+            auth: collectAuth(),
+            body: collectBody(),
+            timeoutMs: Number(els.timeout.value) || 30000,
+            followRedirects: els.redirect.checked,
+            verifyTls: els.tls.checked,
+        };
+    }
+
+    function setMethod(method) {
+        const upper = String(method || 'GET').toUpperCase();
+        if (![...els.method.options].some((o) => o.value === upper)) {
+            const option = el('option');
+            option.value = upper;
+            option.textContent = upper;
+            els.method.append(option);
+        }
+        els.method.value = upper;
+    }
+
+    async function sendRequest() {
+        // 环境变量替换（v2）：归一化之前统一替换；缺失变量保留字面量并发提示
+        let rawConfig = collectConfig();
+        const env = state.environments.find((e) => e.id === state.activeEnvId);
+        if (env) {
+            const sub = applyEnvironmentToConfig(rawConfig, env.vars);
+            rawConfig = sub.config;
+            if (sub.missing.length) deps.flash(`未解析的环境变量：${sub.missing.join('、')}（按字面量发送）`);
+        }
+        const norm = normalizeRequestConfig(rawConfig);
+        if (!norm.ok) {
+            deps.flash(norm.error);
+            return;
+        }
+        state.sendingId = norm.config.id;
+        setSending(true);
+        let rawResp = null;
+        try {
+            rawResp = await deps.backend.SendHttpRequest(JSON.stringify(norm.config));
+        } catch (err) {
+            deps.flash(`发送失败：${err?.message || err}`);
+            return;
+        } finally {
+            setSending(false);
+            state.sendingId = null;
+        }
+        const resp = parseJson(rawResp ?? '', null);
+        if (!resp) {
+            deps.flash('响应信封解析失败（看调试日志）');
+            return;
+        }
+        state.prevResponse = state.response; // 响应对比（v2）：保留上一次
+        state.response = resp;
+        state.pretty = true;
+        renderResponse(resp);
+        if (resp.ok && !resp.err) {
+            state.history = appendHistory(state.history, norm.config);
+            saveHistory(state.history);
+            renderHistoryList();
+        }
+    }
+
+    function abortRequest() {
+        if (!state.sendingId) return;
+        // 尽力而为的取消：绑定调用失败不影响页面状态（sendRequest 的 finally 会复位）
+        Promise.resolve(deps.backend.AbortHttpRequest(state.sendingId)).catch(() => {}); // 取消失败无需提示（请求可能刚结束）
+    }
+
+    function setSending(sending) {
+        els.send.textContent = sending ? '停止' : '发送';
+        els.send.classList.toggle('is-stop', sending);
+        els.method.disabled = sending;
+        els.url.disabled = sending;
+    }
+
+    function statusTone(status) {
+        if (status >= 200 && status < 300) return 'success';
+        if (status >= 300 && status < 400) return 'warn';
+        return 'danger';
+    }
+
+    function renderResponse(resp) {
+        els.statusRow.textContent = '';
+        if (resp.err) {
+            els.statusRow.append(createBadge({text: '失败', tone: 'danger'}), el('span', 'devtools-http-meta', resp.err));
+        } else {
+            els.statusRow.append(
+                createBadge({text: String(resp.status), tone: statusTone(resp.status)}),
+                el('span', 'devtools-http-meta', resp.statusText || ''),
+                el('span', 'devtools-http-meta', resp.proto || ''),
+                el('span', 'devtools-http-meta', `${resp.timeMs} ms · ${formatBytes(resp.body?.size || 0)}`),
+            );
+        }
+        renderRespActions();
+        renderHeaders(resp);
+        renderBodyBox(resp);
+    }
+
+    function renderRespActions() {
+        els.respActions.textContent = '';
+        const copy = el('button', 'devtools-http-mini-btn', '复制响应体');
+        copy.type = 'button';
+        copy.disabled = !decodedBodyText(state.response);
+        copy.addEventListener('click', () => {
+            copyTextToClipboard(decodedBodyText(state.response) || '')
+                .catch(() => deps.flash('复制失败')); // 剪贴板 API 可能被拒（非焦点），提示兜底
+        });
+        const openTab = el('button', 'devtools-http-mini-btn', '在新标签页打开');
+        openTab.type = 'button';
+        openTab.disabled = !decodedBodyText(state.response);
+        openTab.addEventListener('click', () => {
+            const resp = state.response;
+            if (!resp) return;
+            deps.openVirtualDoc(`响应 · ${els.method.value} ${shortUrl()}`.trim(), decodedBodyText(resp) || '', {viewKind: 'document'});
+        });
+        const compareBtn = el('button', 'devtools-http-mini-btn', '与上次对比');
+        compareBtn.type = 'button';
+        compareBtn.disabled = !state.prevResponse || !state.response
+            || !decodedBodyText(state.prevResponse) || !decodedBodyText(state.response);
+        compareBtn.title = '本次与上一次响应的差异（JSON 走语义 diff，其他走行 diff）';
+        compareBtn.addEventListener('click', compareWithPrevious);
+        els.respActions.append(copy, openTab, compareBtn);
+    }
+
+    /** 响应对比（v2）：JSON 走 semanticDiff（路径级变更清单），其余走 unifiedDiff 行差异。 */
+    function compareWithPrevious() {
+        const prev = decodedBodyText(state.prevResponse);
+        const cur = decodedBodyText(state.response);
+        if (prev == null || cur == null) return;
+        const prevJson = parseJson(prev, undefined);
+        const curJson = parseJson(cur, undefined);
+        let text;
+        let name;
+        if (prevJson !== undefined && curJson !== undefined) {
+            const entries = semanticDiff(prevJson, curJson);
+            text = entries.length
+                ? entries.map((entry) => `[${entry.kind}] ${entry.path} : ${semanticEntryText(entry)}`).join('\n')
+                : '（语义上完全一致）';
+            name = `响应对比 · ${shortUrl()}（语义）`;
+        } else {
+            text = unifiedDiff(prev, cur) || '（无差异）';
+            name = `响应对比 · ${shortUrl()}（行差异）`;
+        }
+        deps.openVirtualDoc(name, text, {viewKind: 'document', readOnly: true});
+    }
+
+    function shortUrl() {
+        try {
+            return new URL(els.url.value.trim()).pathname || '/';
+        } catch {
+            return els.url.value.trim();
+        }
+    }
+
+    /** 响应体解码成文本（base64 按 UTF-8 试解；文件 / 图片返回 null）。 */
+    function decodedBodyText(resp) {
+        if (!resp || resp.err) return null;
+        const body = resp.body || {};
+        if (body.kind === 'text') return body.text ?? '';
+        if (body.kind === 'base64') {
+            if (responseMediaType(resp).startsWith('image/')) return null;
+            return base64DecodeUtf8(body.base64 ?? '');
+        }
+        return null;
+    }
+
+    function renderHeaders(resp) {
+        els.respHeaders.textContent = '';
+        for (const h of resp.headers || []) {
+            const row = el('div', 'devtools-http-header-row');
+            row.append(el('span', 'h-name', h.name), el('span', 'h-value', h.value));
+            row.title = `${h.name}: ${h.value}`;
+            els.respHeaders.append(row);
+        }
+    }
+
+    function renderBodyBox(resp) {
+        els.respBody.textContent = '';
+        if (!resp) {
+            els.respBody.append(renderEmptyState({icon: 'tray', title: '尚未发送', hint: '构建请求后点「发送」，响应会显示在这里'}));
+            return;
+        }
+        if (resp.err) return;
+        if (!resp.body?.size) {
+            els.respBody.textContent = '（空响应体）'; // 204 / HEAD 等合法空体，不是「尚未发送」
+            return;
+        }
+        const body = resp.body || {};
+        if (body.kind === 'file') {
+            const tip = el('div', 'devtools-http-file-tip');
+            tip.append(el('span', null, `响应体 ${formatBytes(body.size)} 超过内嵌预览上限，已落盘：`));
+            const openBtn = el('button', 'devtools-http-mini-btn', '打开为文件标签页');
+            openBtn.type = 'button';
+            openBtn.addEventListener('click', () => deps.openPath(body.filePath));
+            tip.append(openBtn);
+            tip.append(el('span', 'devtools-http-hint', body.filePath || ''));
+            els.respBody.append(tip);
+            return;
+        }
+        if (body.kind === 'base64' && responseMediaType(resp).startsWith('image/')) {
+            const img = el('img');
+            img.src = `data:${responseMediaType(resp)};base64,${body.base64}`;
+            els.respBody.append(img);
+            return;
+        }
+        const text = decodedBodyText(resp) ?? '';
+        if (state.pretty) {
+            const code = el('code');
+            code.innerHTML = highlightText(prettyText(text, responseMediaType(resp)), prettyLanguage(text, responseMediaType(resp)));
+            els.respBody.append(code);
+        } else {
+            els.respBody.textContent = text;
+        }
+    }
+
+    function prettyText(text, mediaType) {
+        if (mediaType.includes('json') || /^[\s]*[[{]/.test(text)) {
+            const parsed = parseJson(text, undefined);
+            if (parsed !== undefined) return JSON.stringify(parsed, null, 2);
+        }
+        return text;
+    }
+
+    function prettyLanguage(text, mediaType) {
+        if (mediaType.includes('json') || /^[\s]*[[{]/.test(text)) return 'json';
+        if (mediaType.includes('xml') || mediaType.includes('html') || /^\s*</.test(text)) return 'xml';
+        return 'plaintext';
+    }
+
+    function highlightText(text, language) {
+        try {
+            return hljs.highlight(text, {language, ignoreIllegals: true}).value;
+        } catch {
+            // hljs 不认识的语言 / 非法输入：纯文本兜底（textContent 语义由调用方保证）
+            return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+    }
+
+    // ── 响应区静态骨架 ───────────────────────────────────────────────────
+    function buildResponse(main) {
+        const pane = el('section', 'devtools-http-pane');
+        els.statusRow = el('div', 'devtools-http-status-row');
+        pane.append(els.statusRow);
+        const tabsRow = el('div', 'devtools-http-status-row');
+        const tabs = el('div', 'devtools-http-tabs');
+        els.prettyBtn = el('button', 'devtools-http-tab is-active', '美化');
+        els.prettyBtn.type = 'button';
+        els.rawBtn = el('button', 'devtools-http-tab', '原文');
+        els.rawBtn.type = 'button';
+        const togglePretty = (pretty) => {
+            state.pretty = pretty;
+            els.prettyBtn.classList.toggle('is-active', pretty);
+            els.rawBtn.classList.toggle('is-active', !pretty);
+            renderBodyBox(state.response);
+        };
+        els.prettyBtn.addEventListener('click', () => togglePretty(true));
+        els.rawBtn.addEventListener('click', () => togglePretty(false));
+        tabs.append(els.prettyBtn, els.rawBtn);
+        tabsRow.append(tabs);
+        els.respActions = el('div', 'devtools-http-resp-actions');
+        tabsRow.append(els.respActions);
+        pane.append(tabsRow);
+        els.respBody = el('div', 'devtools-http-body-box');
+        pane.append(els.respBody);
+        pane.append(el('div', 'devtools-http-hist-group', '响应 Headers'));
+        els.respHeaders = el('div', 'devtools-http-headers-list');
+        pane.append(els.respHeaders);
+        main.append(pane);
+        renderBodyBox(null);
+    }
+
+    // ── 对话框骨架（v2）：遮罩 + 卡片进 overlay-stack（modal 档），Esc / 关闭收口 dispose ──
+    function openPageDialog({id, title, body, onOk, okLabel = '确定'}) {
+        const mask = el('div', 'devtools-dialog-mask');
+        const card = el('div', 'devtools-dialog');
+        const head = el('div', 'devtools-dialog-head');
+        head.append(el('span', 'devtools-dialog-title', title));
+        const bodyWrap = el('div', 'devtools-dialog-body');
+        bodyWrap.append(body);
+        const foot = el('div', 'devtools-dialog-foot');
+        const cancelBtn = el('button', 'devtools-http-mini-btn', '取消');
+        cancelBtn.type = 'button';
+        const okBtn = el('button', 'devtools-http-mini-btn devtools-dialog-ok', okLabel);
+        okBtn.type = 'button';
+        foot.append(cancelBtn, okBtn);
+        card.append(head, bodyWrap, foot);
+        mask.append(card);
+        document.body.append(mask);
+        const handle = overlayStack.open({
+            id, kind: 'modal', el: mask,
+            onClose: () => {
+                mask.remove();
+                if (state.dialogHandle === handle) state.dialogHandle = null;
+                return true;
+            },
+        });
+        // 记录当前对话框：关标签页时 unmount 要 dispose，否则 mask 挂在 body 上成孤儿弹窗
+        state.dialogHandle = handle;
+        cancelBtn.addEventListener('click', () => handle.dispose());
+        okBtn.addEventListener('click', () => {
+            // onOk 可能返回 Promise（异步保存）：等结果再关窗——直接拿返回值判真值会
+            // 「先关弹窗再谈成败」，Promise 恒 !== false，用户填的内容随 DOM 销毁丢失（审查 P1）
+            const result = onOk();
+            if (result && typeof result.then === 'function') {
+                okBtn.disabled = true;
+                result.then((ok) => {
+                    if (ok !== false) handle.dispose();
+                }).catch((err) => {
+                    deps.flash(`操作失败：${err instanceof Error ? err.message : String(err)}`);
+                }).finally(() => {
+                    okBtn.disabled = false;
+                });
+            } else if (result !== false) {
+                handle.dispose();
+            }
+        });
+        return handle;
+    }
+
+    function dialogField(labelText, control) {
+        const row = el('div', 'devtools-http-auth-row');
+        row.append(el('span', 'devtools-dialog-label', labelText), control);
+        return row;
+    }
+
+    /** 存为收藏（v2 ①）：保存的是**未做环境替换**的原始配置——收藏保持环境无关，发送时才替换。
+     * URL 带 {{var}} 占位（如 {{baseUrl}}/path）是环境变量的主用例，归一化时跳过协议前缀校验。 */
+    function openSaveCollectionDialog() {
+        const norm = normalizeRequestConfig(collectConfig(), {allowTemplateUrl: true});
+        if (!norm.ok) {
+            deps.flash(norm.error);
+            return;
+        }
+        const body = el('div', 'devtools-dialog-form');
+        const name = createInput({attrs: {placeholder: '收藏名称', spellcheck: 'false'}});
+        const group = createInput({attrs: {placeholder: '分组（可选，如「认证」）', spellcheck: 'false'}});
+        body.append(dialogField('名称', name.control), dialogField('分组', group.control));
+        openPageDialog({
+            id: 'http-save-collection', title: '存为收藏', body,
+            okLabel: '保存',
+            onOk: () => {
+                const trimmedName = name.control.value.trim();
+                if (!trimmedName) {
+                    deps.flash('收藏名称不能为空');
+                    return false;
+                }
+                // 异常路径由 openPageDialog 的 .catch 统一 flash（不再吞掉）
+                return Promise.resolve(saveStoreItem(deps.backend, 'collection', {
+                    ...norm.config,
+                    name: trimmedName,
+                    group: group.control.value.trim(),
+                    ts: Date.now(),
+                })).then((result) => {
+                    if (!result.ok) {
+                        deps.flash(result.error);
+                        return false;
+                    }
+                    deps.flash('已保存进收藏集');
+                    refreshCollections();
+                    return true;
+                });
+            },
+        });
+        setTimeout(() => name.control.focus(), 50);
+    }
+
+    /** cURL 导入（v2 ③）：解析 → 填入表单（不直接发送）。 */
+    function openCurlDialog() {
+        const body = el('div', 'devtools-dialog-form');
+        const text = createTextarea({attrs: {placeholder: '粘贴 cURL 命令…', spellcheck: 'false'}, rows: 8});
+        body.append(el('div', 'devtools-toolbox-hint', '支持 -X/-H/-d/-F/-u/-b/-A/-k/-L/-G/--json 等；未映射的输出类开关会被忽略'), text.element);
+        openPageDialog({
+            id: 'http-curl-import', title: '导入 cURL', body,
+            okLabel: '解析并填入',
+            onOk: () => {
+                const result = parseCurl(text.control.value);
+                if (!result.ok) {
+                    deps.flash(result.error);
+                    return false;
+                }
+                applyParsedConfig(result.config);
+                deps.flash('cURL 已导入表单');
+                return true;
+            },
+        });
+        setTimeout(() => text.control.focus(), 50);
+    }
+
+    /** 把解析出的配置填进表单（cURL 导入与收藏载入共用形态）。 */
+    function applyParsedConfig(cfg) {
+        setMethod(cfg.method);
+        els.url.value = cfg.url || '';
+        onUrlInput();
+        rebuildHeaderRows(cfg.headers || []);
+        const body = cfg.body || {kind: 'none'};
+        state.bodyKind = body.kind || 'none';
+        state.binaryPath = body.filePath || '';
+        renderBodyArea();
+        if (state.bodyKind === 'raw') els.bodyText.value = body.text || '';
+        if (body.parts) rebuildBodyRows(body.parts);
+        resetAuth();
+        if (cfg.verifyTls != null) els.tls.checked = !!cfg.verifyTls;
+        if (cfg.followRedirects != null) els.redirect.checked = !!cfg.followRedirects;
+        renderHistoryList();
+    }
+
+    /** 环境管理（v2 ②）：每个环境一块（名称 + 变量行）；「完成」批量保存，删除即时生效。 */
+    function openEnvDialog() {
+        const wrap = el('div', 'devtools-env-list');
+        /** @type {Array<{id: string, nameCtl: HTMLInputElement, rows: Array<object>, root: HTMLElement}>} */
+        const blocks = [];
+        const listWrap = el('div', 'devtools-env-blocks');
+        wrap.append(listWrap);
+        const addBtn = el('button', 'devtools-http-kv-add', '添加环境');
+        addBtn.type = 'button';
+        wrap.append(addBtn);
+
+        function addBlock(env) {
+            const block = {id: env?.id || '', nameCtl: null, rows: [], root: el('div', 'devtools-env-block')};
+            const head = el('div', 'devtools-http-auth-row');
+            block.nameCtl = createInput({attrs: {placeholder: '环境名称', spellcheck: 'false'}}).control;
+            block.nameCtl.value = env?.name || '';
+            const delEnv = el('button', 'devtools-http-mini-btn', '删除环境');
+            delEnv.type = 'button';
+            delEnv.addEventListener('click', async () => {
+                if (block.id && !(await deleteStoreItem(deps.backend, block.id))) {
+                    deps.flash('删除环境失败');
+                    return;
+                }
+                block.root.remove();
+                blocks.splice(blocks.indexOf(block), 1);
+                refreshCollections();
+            });
+            head.append(block.nameCtl, delEnv);
+            const rowsWrap = el('div', 'devtools-http-section-body');
+            function addVarRow(init) {
+                const row = {root: el('div', 'devtools-http-kv-row'), ...init};
+                row.key = createInput({attrs: {placeholder: '变量名（如 baseUrl）', spellcheck: 'false'}}).control;
+                row.key.classList.add('kv-name');
+                row.value = createInput({attrs: {placeholder: '值', spellcheck: 'false'}}).control;
+                row.value.classList.add('kv-value');
+                const del = el('button', 'devtools-http-kv-del');
+                del.type = 'button';
+                del.innerHTML = iconSvg('close', 12);
+                del.addEventListener('click', () => {
+                    row.root.remove();
+                    block.rows = block.rows.filter((r) => r !== row);
+                });
+                row.root.append(row.key, row.value, del);
+                rowsWrap.append(row.root);
+                block.rows.push(row);
+            }
+            (env?.vars || []).forEach((v) => addVarRow({key: v.key, value: v.value}));
+            addBtn.style.display = '';
+            block.root.append(head, rowsWrap, (() => {
+                const addVar = el('button', 'devtools-http-kv-add', '添加变量');
+                addVar.type = 'button';
+                addVar.addEventListener('click', () => addVarRow({key: '', value: ''}));
+                return addVar;
+            })());
+            listWrap.append(block.root);
+            blocks.push(block);
+        }
+        state.environments.forEach((env) => addBlock(env));
+        addBtn.addEventListener('click', () => addBlock(null));
+
+        openPageDialog({
+            id: 'http-env-editor', title: '环境变量', body: wrap,
+            okLabel: '完成',
+            onOk: async () => {
+                for (const block of blocks) {
+                    const name = block.nameCtl.value.trim();
+                    if (!name) {
+                        deps.flash('环境名称不能为空');
+                        return false;
+                    }
+                    const vars = block.rows
+                        .map((r) => ({key: r.key.value.trim(), value: r.value.value}))
+                        .filter((v) => v.key);
+                    const result = await saveStoreItem(deps.backend, 'environment', {id: block.id, name, vars});
+                    if (!result.ok) {
+                        deps.flash(result.error);
+                        return false;
+                    }
+                }
+                refreshCollections();
+                return true;
+            },
+        });
+    }
+
+    return {mount};
+}

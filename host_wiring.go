@@ -31,6 +31,7 @@ import (
 	"datalens/internal/envvars"
 	"datalens/internal/fileio"
 	"datalens/internal/gitinfo"
+	"datalens/internal/httpclient"
 	"datalens/internal/mcp"
 	"datalens/internal/memo"
 	"datalens/internal/notify"
@@ -160,6 +161,13 @@ func init() {
 	activity.AppDataDir = appDataRoot
 	activity.Logf = writeAppLog
 	usagestats.Logf = writeAppLog
+
+	// ---- 接口调试（HTTP 请求发送）----
+	// 绑定方法随 Service 嵌入 App（app_core.go 别名）；这里只注入大响应落盘
+	// 根目录与诊断日志。注意：调试页要能打 localhost / 内网，刻意不带
+	// internal/webtools 的 SSRF 防护（语义相反，见 internal/httpclient 包注释）。
+	httpclient.AppDataDir = appDataRoot
+	httpclient.Logf = writeAppLog
 
 	// ---- AI 侧的配置与日志注入（绑定方法已随 Service 嵌入 App）----
 	aicatalog.AppDataDir = appDataRoot

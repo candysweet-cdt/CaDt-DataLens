@@ -49,10 +49,10 @@ func init() {
 // ==================== 插件后台服务（原 appservices_app.go）====================
 // 引擎只负责声明服务的启停/健康/日志，声明本身由前端插件在加载完成后 Sync 推送。
 
-// AppServiceSync 用当前插件声明覆盖服务注册表：不再声明的服务停止并移除，
-// spec 变化的服务重启，autoStart 的服务拉起。前端每次 loadPlugins 后调用。
-func (a *App) AppServiceSync(specs []appservices.Spec) error {
-	return a.AppServices.Sync(specs)
+// AppServiceSync 推送调用方窗口的插件服务声明：生效集合是所有窗口声明的并集，
+// 因此第二个窗口的插件加载不会停掉第一个窗口在用的服务。插件每次 loadPlugins 后调用。
+func (a *App) AppServiceSync(ctx context.Context, specs []appservices.Spec) error {
+	return a.AppServices.Sync(watchOwnerName(ctx), specs)
 }
 
 // AppServiceStart 手动启动一个服务。
@@ -236,6 +236,10 @@ func (a *App) releaseWindowOwnedState(owner string) {
 		return
 	}
 	a.Watcher.UnwatchWorkspaceFor(owner)
+	// 插件后台服务声明按窗口分槽：窗口没了就撤掉自己那份，别的窗口还在声明的继续跑。
+	if err := a.AppServices.DropOwner(owner); err != nil {
+		writeAppLog("warn", "窗口关闭撤销后台服务声明失败：%s（%v）", owner, err)
+	}
 	if n := releaseWipeguardSlots(a.Watcher, owner); n > 0 {
 		writeAppLog("info", "窗口关闭摘除 wipe-guard 多根监听：%s ×%d", owner, n)
 	}
