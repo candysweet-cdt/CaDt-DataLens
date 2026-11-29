@@ -1,4 +1,4 @@
-// db-drop.js：外部文件拖进侧栏「数据库」面板的分派（DOM 无关，node 可直测）。
+// db-drop.ts：外部文件拖进侧栏「数据库」面板的分派（DOM 无关，node 可直测）。
 //
 // 两类文件、两条完全不同的路：
 //   - SQLite 库文件（.db/.db3/.sqlite/.sqlite3）→ 以只读加进工作区清单（settings.dbWorkspaceDatabases）
@@ -13,12 +13,39 @@
 
 const SQLITE_EXTS = ['.db', '.db3', '.sqlite', '.sqlite3'];
 
+// 工作区连接条目的最小面（清单条目的所有者是 db-ui.js，这里只读 name/id）。
+interface DbEntry {
+    id?: string;
+    name?: string;
+    [key: string]: unknown;
+}
+
+// 导入结果的最小面（backend.DBImportConnections 的返回）。
+interface ImportResult {
+    imported?: unknown[];
+    updated?: unknown[];
+    skipped?: Array<{name?: string, reason?: string}>;
+}
+
+// deps 最小面：清单读写与提示均为注入能力（惰性求值，不在创建期解构）。
+interface DbDropDeps {
+    isEnabled?: () => boolean;
+    baseNameOf?: (path: string) => string;
+    findSqliteEntry?: (path: string) => DbEntry | null | undefined;
+    addSqliteEntry: (path: string) => DbEntry;
+    removeEntry: (id: string) => void;
+    ensureConnectionEntry: (cfg: unknown) => DbEntry | null | undefined;
+    expandEntry: (entry: DbEntry) => unknown;
+    importConnections: (path: string) => Promise<ImportResult> | ImportResult;
+    flash?: (msg: string, isError?: boolean) => void;
+}
+
 /**
  * classifyDbDropPath 按扩展名给拖入文件分类。
- * @param {string} path
- * @returns {'sqlite'|'connection-config'|'unsupported'}
+ * @param path 拖入路径
+ * @returns 分类结果
  */
-export function classifyDbDropPath(path) {
+export function classifyDbDropPath(path: string): 'sqlite' | 'connection-config' | 'unsupported' {
     const lower = String(path == null ? '' : path).trim().toLowerCase();
     if (!lower) return 'unsupported';
     for (const ext of SQLITE_EXTS) {
@@ -29,10 +56,10 @@ export function classifyDbDropPath(path) {
 }
 
 // uniquePaths 批内去重（大小写不敏感、保留顺序）——拖 5 个文件进来不该开 5 次连接。
-function uniquePaths(paths) {
-    const seen = new Set();
-    const out = [];
-    for (const raw of paths || []) {
+function uniquePaths(paths: unknown): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of (Array.isArray(paths) ? paths : []) as unknown[]) {
         const path = String(raw == null ? '' : raw).trim();
         if (!path) continue;
         const key = path.replace(/\\/g, '/').toLowerCase();
@@ -45,7 +72,6 @@ function uniquePaths(paths) {
 
 /**
  * createDbDropHandler 组装数据库面板的拖放处理器。
- * @param {object} deps
  *   isEnabled()                        settings.dbToolsEnabled
  *   baseNameOf(path)
  *   findSqliteEntry(path)              工作区清单里同路径的 sqlite 条目（没有返回 null）
@@ -56,18 +82,18 @@ function uniquePaths(paths) {
  *   importConnections(path)            backend.DBImportConnections → {imported, updated, skipped}
  *   flash(msg, isError)
  */
-export function createDbDropHandler(deps) {
-    const d = deps || {};
+export function createDbDropHandler(deps: DbDropDeps) {
+    const d = deps || ({} as DbDropDeps);
 
-    function flash(message, isError) {
+    function flash(message: unknown, isError?: boolean): void {
         if (typeof d.flash === 'function') d.flash(String(message == null ? '' : message), !!isError);
     }
 
-    function nameOf(path) {
+    function nameOf(path: string): string {
         return typeof d.baseNameOf === 'function' ? d.baseNameOf(path) : String(path || '');
     }
 
-    async function openSqlite(path) {
+    async function openSqlite(path: string): Promise<{created: boolean, entry: DbEntry | null}> {
         const existing = typeof d.findSqliteEntry === 'function' ? d.findSqliteEntry(path) : null;
         if (existing) {
             // 已在清单里：只展开（连着就不用重连——ensureSession 幂等），不重复建条目
@@ -81,15 +107,15 @@ export function createDbDropHandler(deps) {
             flash('已加入数据库：' + (entry.name || nameOf(path)) + '（只读；需要写入时在条目菜单开启「允许编辑」）');
             return {created: true, entry};
         } catch (e) {
-            d.removeEntry(entry.id);
-            flash('不是可用的 SQLite 数据库：' + nameOf(path) + '（' + ((e && e.message) || e) + '）', true);
+            d.removeEntry(String(entry.id));
+            flash('不是可用的 SQLite 数据库：' + nameOf(path) + '（' + String((e as {message?: string} | null)?.message || e) + '）', true);
             return {created: false, entry: null};
         }
     }
 
-    async function importConfig(path) {
-        const result = await d.importConnections(path) || {};
-        const configs = [].concat(result.imported || [], result.updated || []);
+    async function importConfig(path: string): Promise<{added: number, updated: number, entries: DbEntry[]}> {
+        const result = (await d.importConnections(path)) || {};
+        const configs = ([] as unknown[]).concat(result.imported || [], result.updated || []);
         const added = result.imported ? result.imported.length : 0;
         const updated = result.updated ? result.updated.length : 0;
         const skipped = result.skipped || [];
@@ -98,7 +124,7 @@ export function createDbDropHandler(deps) {
             flash('连接配置里没有可导入的连接' + (reasons ? '：' + reasons : ''), true);
             return {added: 0, updated: 0, entries: []};
         }
-        const entries = [];
+        const entries: DbEntry[] = [];
         for (const cfg of configs) {
             const entry = d.ensureConnectionEntry(cfg);
             if (entry) entries.push(entry);
@@ -119,10 +145,10 @@ export function createDbDropHandler(deps) {
         return {added, updated, entries};
     }
 
-    async function handle(paths) {
+    async function handle(paths: unknown): Promise<{added: number, updated?: number, opened: number, skipped: number}> {
         if (typeof d.isEnabled === 'function' && !d.isEnabled()) {
             flash('数据库工具未启用：在侧栏「数据库」面板里打开「启用数据库工具」开关后再拖入', true);
-            return {added: 0, opened: 0, skipped: (paths || []).length};
+            return {added: 0, opened: 0, skipped: (Array.isArray(paths) ? paths : []).length};
         }
         const list = uniquePaths(paths);
         let added = 0;
@@ -146,7 +172,7 @@ export function createDbDropHandler(deps) {
                 }
             } catch (e) {
                 skipped++;
-                flash('数据库文件处理失败：' + nameOf(path) + '（' + ((e && e.message) || e) + '）', true);
+                flash('数据库文件处理失败：' + nameOf(path) + '（' + String((e as {message?: string} | null)?.message || e) + '）', true);
                 continue;
             }
             skipped++;

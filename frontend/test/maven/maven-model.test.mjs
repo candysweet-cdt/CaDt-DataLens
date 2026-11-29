@@ -13,7 +13,7 @@ import {
     parseDependencyTreeText,
     parseEffectivePomPlugins,
     parseEffectiveSettings,
-} from '../../src/maven/maven-model.js';
+} from '../../src/maven/maven-model.ts';
 
 test('生命周期是固定九件套', () => {
     assert.deepEqual(MAVEN_LIFECYCLE,

@@ -15,7 +15,7 @@ import {createInput, createSwitch} from '../core/form-controls.js';
 import {overlayStack} from '../core/overlay-stack.js';
 import {getPluginDbDrivers} from '../shell/plugin-db-drivers.js';
 import {openConnectionsManager, confirmDeleteConnection} from './db-connections.js';
-import {createDbDropHandler} from './db-drop.js';
+import {createDbDropHandler} from './db-drop.ts';
 import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './db-plugin.js';
 import {createDbSessionTree} from './db-session-tree.js';
 import {disconnectSession, getSessionState} from './db-sessions.js';

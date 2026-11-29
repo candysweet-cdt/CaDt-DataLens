@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {classifyDbDropPath, createDbDropHandler} from '../../src/db/db-drop.js';
+import {classifyDbDropPath, createDbDropHandler} from '../../src/db/db-drop.ts';
 
 function fakeDeps(overrides) {
     const state = {

@@ -13,7 +13,7 @@ import {
     parseDependencyTreeText,
     parseEffectivePomPlugins,
     parseEffectiveSettings,
-} from './maven-model.js';
+} from './maven-model.ts';
 
 // 数据命令超时：首次 effective-pom 可能要下载插件，给足余量（Go 侧另有 15 分钟硬上限）。
 const DATA_TIMEOUT_MS = 180000;
