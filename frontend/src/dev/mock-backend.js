@@ -2359,7 +2359,7 @@ const mockBackend = {
     async ReadImageAsDataURL() { return mockImageDataUrl; },
     async ReadVideoAsDataURL() { throw new Error('mock 环境不读取视频'); },
     async SaveFileDialog(name) { return 'mock://' + (window.__mockSaveDialogName || name); },
-    async ShowSaveFileDialog(title, defaultName) {
+    async ShowSaveFileDialog(title, defaultName, filter) {
         return 'mock://' + (window.__mockExportName || defaultName || 'export.json');
     },
     async ShowOpenFileDialog(title, filter) {
@@ -3384,6 +3384,58 @@ const mockBackend = {
     async OpenWithDefaultApp(path) { window.__mockOpenWithDefaultApp = path; },
     async StorageScan(root) { return buildMockStorageReport(root); },
     async StorageClear(ids, root) { return applyMockStorageClear(ids, root); },
+    // 计划文件（.cadt/plan）：dev 模式没有真实工作区磁盘内容，用内存态模拟
+    // window.__mockPlanFiles = [{name, mtimeMs, size}]；删除按 mtime 二次校验后从内存里移除。
+    async StorageScanPlanFiles(root) {
+        const files = window.__mockPlanFiles = window.__mockPlanFiles || [];
+        return files.map((file) => ({name: file.name, mtimeMs: file.mtimeMs, size: file.size}));
+    },
+    async StorageClearPlanFiles(root, items) {
+        const files = window.__mockPlanFiles = window.__mockPlanFiles || [];
+        return (Array.isArray(items) ? items : []).map((item) => {
+            const index = files.findIndex((file) => file.name === item.name);
+            if (index < 0) return {name: item.name, status: 'skipped', reason: '文件已不存在'};
+            if (files[index].mtimeMs !== item.mtimeMs) return {name: item.name, status: 'skipped', reason: '文件在扫描后被修改，已跳过（请重新扫描）'};
+            files.splice(index, 1);
+            return {name: item.name, status: 'deleted'};
+        });
+    },
+    // 计划「已清除」墓碑（Go 侧是会话目录里的独立标记文件）：dev 内存态
+    async AISessionPlanClearedAt(id) {
+        const marks = window.__mockPlanCleared = window.__mockPlanCleared || {};
+        return Number(marks[id]) || 0;
+    },
+    async AISessionMarkPlanCleared(ids) {
+        const marks = window.__mockPlanCleared = window.__mockPlanCleared || {};
+        const at = Date.now();
+        for (const id of Array.isArray(ids) ? ids : []) marks[String(id)] = at;
+        return at;
+    },
+    // 计划文件（设置 → 存储与清理）：mock 只有两个孤儿 + 一个在用会话的计划，
+    // 供 dev 模式手工验证「默认只勾孤儿」与删除后的会话收尾。
+    async StorageScanPlanFiles(root) {
+        const now = Date.now();
+        return [
+            {name: 'plan-session-mock-orphan-old.md', mtimeMs: now - 45 * 86400000, size: 4096},
+            {name: 'plan-session-mock-orphan.md', mtimeMs: now - 2 * 86400000, size: 2048},
+            {name: 'plan-session-mock-live.md', mtimeMs: now - 3600000, size: 8192},
+        ];
+    },
+    async StorageClearPlanFiles(root, items) {
+        const removed = (items || []).map((item) => item && item.name).filter(Boolean);
+        window.__mockPlanCleared = (window.__mockPlanCleared || []).concat(removed);
+        return removed.map((name) => ({name, status: 'deleted'}));
+    },
+    async AISessionPlanClearedAt(id) {
+        const marks = window.__mockPlanClearedAt = window.__mockPlanClearedAt || {};
+        return Number(marks[id]) || 0;
+    },
+    async AISessionMarkPlanCleared(ids) {
+        const at = Date.now();
+        const marks = window.__mockPlanClearedAt = window.__mockPlanClearedAt || {};
+        for (const id of ids || []) marks[id] = at;
+        return at;
+    },
     async LogFrontend(level, message) { (window.__mockLogs = window.__mockLogs || []).push(level + ': ' + message); },
     async GetDeveloperMode() { return !!window.__mockDevMode; },
     async SetDeveloperMode(on) { window.__mockDevMode = !!on; },
@@ -3395,6 +3447,27 @@ const mockBackend = {
     async GetClipboardText() { return window.__mockClipboard || ''; },
     // mock：浏览器调试时没有系统剪贴板图片，用 window.__mockClipboardImage 模拟 data URL。
     async GetClipboardImage() { return window.__mockClipboardImage || ''; },
+    // mock：文件剪贴板（跨应用 CF_HDROP）。__mockClipboardFiles = {paths:[], cut:false} 模拟
+    // 系统剪贴板里的文件列表：CopyFilesToClipboard 写入、ReadClipboardFiles 读回。
+    // 浏览器里没有真实磁盘可 stat，条目一律 isDir:false、missing:0（需要失效场景就手工改它）。
+    async CopyFilesToClipboard(paths, cut) {
+        window.__mockClipboardFiles = {paths: (paths || []).slice(), cut: !!cut};
+    },
+    async ReadClipboardFiles() {
+        const state = window.__mockClipboardFiles;
+        if (!state || !Array.isArray(state.paths) || !state.paths.length) {
+            return {entries: [], cut: false, missing: 0};
+        }
+        return {
+            entries: state.paths.map((path) => ({
+                path,
+                name: path.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || path,
+                isDir: false,
+            })),
+            cut: !!state.cut,
+            missing: 0,
+        };
+    },
     // mock：快捷便签存储。内存态按「作用域+工作区」键缓存，CAS 只对 mtime 做等值比较。
     async MemoLoad(scope, workspace) {
         const store = window.__mockMemo = window.__mockMemo || {};

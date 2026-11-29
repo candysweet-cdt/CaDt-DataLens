@@ -1,0 +1,64 @@
+// ai-plan-cleanup-wiring：过期计划清除的接线护栏（纯静态断言，不执行面板）。
+//
+// 锁住四件容易「改一半」的事：
+//   ① 设置页区块真的被挂进 storage pane（漏挂 = 功能完全不可达）；
+//   ② openPlan 的墓碑守卫在 status 分支**之前**（放在之后就只能拦预览、拦不住补写，附录 B7）；
+//   ③ 面板 API 暴露 planCleanup（设置页删完文件才能清 activePlan / 写墓碑）；
+//   ④ dev mock 补齐四个新绑定（漏一个 dev 模式一点就 TypeError）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const src = join(here, '..', '..', 'src');
+const read = (rel) => readFileSync(join(src, rel), 'utf8');
+
+const main = read('main.js');
+const panel = read('ai/ai-panel.js');
+const mock = read('dev/mock-backend.js');
+const pane = read('settings/settings-pane-plan-cleanup.js');
+
+test('设置页：storage pane 渲染完追加「计划文件」区块', () => {
+    assert.match(main, /import \{createSettingsPanePlanCleanup\} from '\.\/settings\/settings-pane-plan-cleanup\.js';/);
+    const at = main.indexOf('await settingsPaneStorage.renderStoragePane();');
+    assert.ok(at > 0, '找不到 storage pane 渲染调用');
+    const block = main.slice(at, at + 900);
+    assert.match(block, /await settingsPanePlanCleanup\.renderSection\(\);/, '区块必须在 storage pane 渲染后追加');
+    assert.match(main, /get planCleanup\(\) \{ return planCleanupCore; \}/, '纯函数经组合根注入（settings 不 import ai 域）');
+    assert.match(pane, /pane\.appendChild\(host\)/, '区块 append 到 storage pane');
+    assert.match(pane, /host\.id = 'plan-cleanup-section'/, '区块 id 固定');
+});
+
+test('设置页：删除与扫描都走绑定，且删除只传文件名 + mtime', () => {
+    assert.match(pane, /backend\.StorageScanPlanFiles\(root\)/);
+    assert.match(pane, /backend\.StorageClearPlanFiles\(root, items\)/);
+    assert.match(pane, /items = selected\.map\(\(entry\) => \(\{name: entry\.name, mtimeMs: entry\.mtimeMs\}\)\)/,
+        '只传文件名 + mtime，绝不传路径（附录 B1）');
+    assert.match(pane, /api\.applyDeleted\(ids\)/, '删完要让面板收尾（清 activePlan + 写墓碑）');
+});
+
+test('openPlan：墓碑守卫在 status 分支之前（补写与预览都要拦）', () => {
+    const start = panel.indexOf('async function openPlan(');
+    assert.ok(start > 0, '找不到 openPlan');
+    const body = panel.slice(start, start + 1400);
+    const guard = body.indexOf('planCleanupMod.blocksOpen(');
+    const status = body.indexOf("plan.status === 'approved'");
+    assert.ok(guard > 0, 'openPlan 缺墓碑守卫');
+    assert.ok(status > 0, '找不到 approved 分支');
+    assert.ok(guard < status, '守卫必须在 approved 分支之前——放在之后拦不住补写（附录 B7）');
+    assert.match(body, /flash\('该计划已被清除/, '命中时必须提示并拒绝，不预览内存旧内容');
+});
+
+test('面板 API 暴露 planCleanup（设置页经 deps 调进来）', () => {
+    assert.match(panel, /import \{createAIPlanCleanup\} from '\.\/session\/ai-plan-cleanup\.js';/);
+    assert.match(panel, /const planCleanupMod = createAIPlanCleanup\(\{/);
+    assert.match(panel, /planCleanup: planCleanupMod,/);
+});
+
+test('dev mock 补齐四个新绑定（缺一个 dev 模式即崩）', () => {
+    for (const name of ['StorageScanPlanFiles', 'StorageClearPlanFiles', 'AISessionPlanClearedAt', 'AISessionMarkPlanCleared']) {
+        assert.match(mock, new RegExp('async ' + name + '\\('), 'mock-backend 缺 ' + name);
+    }
+});
