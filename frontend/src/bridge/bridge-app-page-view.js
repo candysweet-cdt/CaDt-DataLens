@@ -1,3 +1,4 @@
+// @ts-check
 // bridge-app-page-view.js：应用页面在内容区的标签页（「一切皆标签页」的第二族）。
 //
 // 与第一族（子代理详情 / 支线对话 / 便签…）的区别：那族装载「一个具体业务对象」，
@@ -19,11 +20,35 @@ import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
 import {pathKey} from '../core/event-scope.js';
 import {isMultiWorkspace} from '../core/root-scope.js';
 
+/**
+ * 应用页面虚拟标签页 doc 子集（createVirtualTabDoc 产物 + 本模块写入的挂载字段）。
+ * @typedef {Object} AppPageViewDocLike
+ * @property {string} appPage
+ * @property {string} [appPageWorkspace]
+ * @property {HTMLElement} [pane]
+ * @property {HTMLElement | null} [appPageRoot]
+ * @property {(() => void) | null} [tabUnmount]
+ */
+/**
+ * createBridgeAppPageView 依赖（main.js 组合根传 getter；bridge 域不 import settings/ai 域）。
+ * @typedef {Object} BridgeAppPageViewDeps
+ * @property {AppPageViewDocLike[]} docs 内容区 doc 表（appPage 族按 (page, root) 去重）
+ * @property {(doc: AppPageViewDocLike) => void} activateDoc
+ * @property {(doc: AppPageViewDocLike) => void} addDocToFocusedGroup
+ * @property {() => string} [currentRoot] 当前工作区根（perWorkspace 页未传根时兜底）
+ * @property {Record<string, (root: HTMLElement, workspaceRoot: string) => (() => void) | void>} [appPageMounters] 页面挂载器（键 = appPage id）
+ * @property {(pageId: string) => ((root: HTMLElement, workspaceRoot: string) => (() => void) | void) | undefined} [pluginPageMountOf] 插件页挂载器动态回落
+ * @property {() => void} [enhanceSetSelects] 行式下拉增强（main.js 经 settingsUI 转发）
+ * @property {{editor: HTMLElement}} els
+ */
+
+/** @param {BridgeAppPageViewDeps} deps */
 export function createBridgeAppPageView(deps) {
 
 // 根比较走 core 的唯一实现 pathKey（分隔符/尾斜杠/大小写归一口径全仓一致）。
 // 不要在这里内联写 replace(/\\/g,'/')...——那是重复实现，改了这边忘那边就出现
 // 「同一个目录判定相等/不等」两套答案（本轮已因此踩过 bug）。
+/** @param {string | undefined} a @param {string} b */
 function sameRoot(a, b) {
     return pathKey(a) === pathKey(b);
 }
@@ -38,6 +63,7 @@ function isMulti() {
 // pageId：APP_PAGES 的 id。
 // workspaceRoot：可选，perWorkspace 页要绑的根（不传则取 deps.currentRoot()）。
 // 同一页 + 同一根已开着 → 切过去；perWorkspace 页换了根 → 另开一个标签页（不是复用）。
+/** @param {string} pageId @param {string} [workspaceRoot] @returns {AppPageViewDocLike | null} */
 function openAppPageTab(pageId, workspaceRoot) {
     const page = appPageOf(pageId);
     if (!page) return null;
@@ -57,14 +83,15 @@ function openAppPageTab(pageId, workspaceRoot) {
     // 工作区维度由 doc.appPageWorkspace 承担（上面 openAppPageTab 的去重已按 (page, root) 比对）。
     const rootKey = page.perWorkspace ? wantRoot.replace(/\\/g, '/').toLowerCase() : '';
     const title = appPageTabTitle(page, wantRoot, multi);
-    const doc = createVirtualTabDoc({
+    // createVirtualTabDoc 返回 Record<string, any>（core 声明），按本模块 doc 合同 cast
+    const doc = /** @type {AppPageViewDocLike} */ (createVirtualTabDoc({
         id: rootKey ? 'apppage-' + page.id + '-' + Math.abs(hashKey(rootKey)) : 'apppage-' + page.id,
         name: title,
         format: {id: 'apppage', name: title, extensions: [], aceMode: 'text', rawOnly: true},
         mode: 'apppage',
         marker: 'appPage',
         key: page.id,
-    });
+    }));
     doc.appPageWorkspace = wantRoot;
     deps.docs.push(doc);
     deps.addDocToFocusedGroup(doc);
@@ -73,6 +100,7 @@ function openAppPageTab(pageId, workspaceRoot) {
 }
 
 // 稳定的 32 位字符串哈希：只用于给标签 id 造不冲突的后缀（同一根每次得到同一个值）。
+/** @param {string} text @returns {number} */
 function hashKey(text) {
     let h = 0;
     for (let i = 0; i < text.length; i++) {
@@ -81,6 +109,7 @@ function hashKey(text) {
     return h;
 }
 
+/** @param {AppPageViewDocLike} doc */
 function createAppPageView(doc) {
     const page = appPageOf(doc.appPage);
     const pane = document.createElement('div');
@@ -97,6 +126,7 @@ function createAppPageView(doc) {
     doc.pane = pane;
     doc.appPageRoot = root;
 
+    /** @type {((root: HTMLElement, workspaceRoot: string) => (() => void) | void) | null | undefined} */
     let mount = deps.appPageMounters ? deps.appPageMounters[doc.appPage] : null;
     // 插件页在 loadPlugins 之后才注册，appPageMounters 建表时可能还没有——动态回落一次。
     if (typeof mount !== 'function' && typeof deps.pluginPageMountOf === 'function') {
