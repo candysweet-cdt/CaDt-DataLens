@@ -143,6 +143,12 @@ const HOSTS = [
         modules: ['ai/session/ai-backing-workspace.js', 'ai/session/ai-session-groups.js'],
     },
     {
+        // 工具执行注册表（tool-action-registry P1）：纯参数化模块，扫不出裸用，
+        // 登记后未来域 bundle 落在同文件时自动受查
+        host: 'ai/ai-panel.js',
+        modules: ['ai/tools/ai-tool-registry.js'],
+    },
+    {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），
         // 宿主函数一律经 extras 注入，故宿主侧只剩 ctx 解包与 binder 两种符号
         host: 'ai/settings/ai-settings-dialog.js',
