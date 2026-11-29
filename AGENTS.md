@@ -110,8 +110,8 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 **新增工具**
 - `AI_TOOL_DEFS` 定义（描述写清「何时用 / 何时不用 / 与相邻工具的分工」）；**必须**同步登记 `AI_TOOL_CATALOG` + `AI_TOOL_GROUPS`（一致性测试见 `ai-tool-defs.test.mjs`，漏目录直接红，规则详情 `.cadt/memory/ai-tool-catalog-rule.md`）。
 - 下发范围：`toolsForScope` 档位清单、计划模式白名单、子代理 `subToolsForScope`（`ai-subagents.js`）按需同步。
-- 执行分支：`ai-panel.js` 的 `executeToolInner` 加 `case '<名字>'`（异步记得 await；`executeTool` 是生命周期钩子包装层，case 一律写在内层）；工具卡 `ai-tool-cards.js` 的 `toolMeta` 补 `verb` + `icon`（图标名必须在 `core/icons.js` 注册，否则渲染为空不报错）。
-- **接线守卫**：`frontend/test/ai/ai-tool-wiring.test.mjs` 会逐个工具核对「目录 ↔ 档位下发 ↔ 执行分支 ↔ 工具卡元数据 ↔ 图标注册」，并交叉核对「描述里提到的参数名 ↔ `parameters.properties` ↔ 执行分支读的 `input.*`」，漏一处直接红；执行分支确实不在 `ai-panel.js` 时登记到该文件的 `EXECUTED_ELSEWHERE` 并写明原因。
+- 执行分支：新工具默认落**所属域模块 bundle**（factory 返回 `{工具名: (input, ctx) => …}`），在 `ai-panel.js` 构造区并入 `toolRegistry`（`tools/ai-tool-registry.js` 的 `createAIToolRegistry` bundles 数组；多标签 → 单委托用 `forwardEntries`，同域第 N 个工具对 ai-panel.js 零改动）——不再往 `executeToolInner` 的 switch 热区加 case（tool-action-registry P1，2026-11-29 落地）；`case` 仅用于存量工具与密集闭包共享执行体（异步记得 await；`executeTool` 是生命周期钩子包装层，case 一律写在内层）；接线守卫自动对账 switch ∪ registry，`EXECUTED_ELSEWHERE` 仅当两者都不在时登记；工具卡 `ai-tool-cards.js` 的 `toolMeta` 补 `verb` + `icon`（图标名必须在 `core/icons.js` 注册，否则渲染为空不报错）。
+- **接线守卫**：`frontend/test/ai/ai-tool-wiring.test.mjs` 会逐个工具核对「目录 ↔ 档位下发 ↔ 执行分支（switch case 或 toolRegistry 注册）↔ 工具卡元数据 ↔ 图标注册」，并交叉核对「描述里提到的参数名 ↔ `parameters.properties` ↔ 执行分支读的 `input.*`」，另钉死「switch ∩ registry = ∅、registry 无幽灵键、插桩位置（计划模式闸 → mcp__/plugin__ 旁路 → deny-only 兜底 → 查表 → 预载 → switch）」；漏一处直接红；执行分支确实不在 `ai-panel.js`（switch 与 registry 都没有）时登记到该文件的 `EXECUTED_ELSEWHERE` 并写明原因。
 - **加参数**（改已有工具同理）：`properties` 加字段 + 写 `description`（模型只看这个）；描述里提到参数名就必须已声明——词表命中的参数名会被守卫当「参数提及」校验，确属取值 / 输出字段 / 别的工具参数时登记 `PROSE_TOKENS` 并写原因。
 - Go 绑定方法（v3 无生成绑定目录）；**`dev/mock-backend.js` 补同名 mock**（漏了 dev 模式调用即崩）。
 - 配套测试：纯函数进 `*.test.mjs` / `*_test.go`，并登记 `npm test` 清单。
