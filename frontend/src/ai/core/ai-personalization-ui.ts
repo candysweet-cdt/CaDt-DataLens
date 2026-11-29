@@ -1,4 +1,4 @@
-// ai-personalization-ui.js：设置 → AI → 个性化（称呼 / 助手名 / 回复风格 / 人设 / 长期指令 / 记忆入口）。
+// ai-personalization-ui.ts：设置 → AI → 个性化（称呼 / 助手名 / 回复风格 / 人设 / 长期指令 / 记忆入口）。
 // 自管本域 DOM 与事件绑定：不往 640 行的 bindSettingsPane 里塞新域逻辑，
 // 首次 render 时幂等绑定一次，之后由 refreshSettingsPane / 导航点击驱动刷新。
 // 纯逻辑（归一化 / 双语名字 / 段生成 / 转义）在 ai-persona.js，本文件只管界面与落盘。
@@ -11,7 +11,54 @@ import {
 const MEMORY_PREVIEW_MAX = 800;
 const SAVE_DEBOUNCE_MS = 400;
 
-export function createAIPersonalizationSettings(ctx, extras) {
+// 输入控件的最小面（value 可读写）。
+type InputEl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+
+// persona 配置的最小面（真实形状由 ai-persona.js 的 normalizePersona 决定）。
+interface PersonaCfg {
+    userLabel?: string;
+    assistantName: {custom?: string};
+    replyStyle?: string;
+    customInstructions?: string;
+    personaText?: string;
+    [key: string]: unknown;
+}
+
+// AI 配置的最小面（本模块只读 outputLanguage / persona，其余透传给 saveAIConfig）。
+interface AIConfig {
+    outputLanguage?: string;
+    persona?: PersonaCfg;
+    [key: string]: unknown;
+}
+
+// 记忆目录解析结果。
+interface MemoryDir {dir: string; mode?: string}
+
+// 读文件结果。
+interface ReadTextResult {text?: string}
+
+// ctx 注入面（宿主经 getter 传，bridge/ai 域不反向 import）。
+interface PersonalizationCtx {
+    getConfig: () => AIConfig;
+    saveAIConfig: () => void;
+    readTextFile: (path: string, max: number) => Promise<ReadTextResult> | ReadTextResult;
+    resolveMemoryDir: () => Promise<MemoryDir | null> | MemoryDir | null;
+    showMemoryDialog?: (opts: {top: boolean}) => unknown;
+    aiJoinPath?: (dir: string, name: string) => string;
+    flash?: (msg: string) => void;
+    askConfirm: (msg: string, onOk: () => void, okLabel: string, title: string) => void;
+    currentSession?: () => {messages?: unknown[]} | null;
+    renderMessages?: (force: boolean) => void;
+    assistantName?: () => string;
+    activity?: {log: (action: string, target: string, meta?: Record<string, unknown>) => void};
+}
+
+// extras 注入面。
+interface PersonalizationExtras {
+    setSettingsStatus?: (msg: string, kind: string) => void;
+}
+
+export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras: PersonalizationExtras) {
 
     const getConfig = ctx.getConfig;
     const saveAIConfig = ctx.saveAIConfig;
@@ -27,40 +74,40 @@ export function createAIPersonalizationSettings(ctx, extras) {
     const activity = ctx.activity && typeof ctx.activity.log === 'function' ? ctx.activity : null;
     const setSettingsStatus = extras.setSettingsStatus;
 
-    const el = {
-        label: document.getElementById('ai-persona-user-label'),
-        name: document.getElementById('ai-persona-name'),
-        nameHint: document.getElementById('ai-persona-name-hint'),
-        style: document.getElementById('ai-persona-style'),
-        instructions: document.getElementById('ai-persona-instructions'),
-        instructionsCount: document.getElementById('ai-persona-instructions-count'),
-        persona: document.getElementById('ai-persona-text'),
-        personaCount: document.getElementById('ai-persona-text-count'),
-        personaLoad: document.getElementById('ai-persona-text-load'),
-        personaClear: document.getElementById('ai-persona-text-clear'),
-        memoryMode: document.getElementById('ai-persona-memory-mode'),
-        memoryPreview: document.getElementById('ai-persona-memory-preview'),
-        memoryOpen: document.getElementById('ai-persona-memory-open'),
-        reset: document.getElementById('ai-persona-reset'),
+    const el: Record<string, InputEl> = {
+        label: document.getElementById('ai-persona-user-label') as InputEl,
+        name: document.getElementById('ai-persona-name') as InputEl,
+        nameHint: document.getElementById('ai-persona-name-hint') as InputEl,
+        style: document.getElementById('ai-persona-style') as InputEl,
+        instructions: document.getElementById('ai-persona-instructions') as InputEl,
+        instructionsCount: document.getElementById('ai-persona-instructions-count') as InputEl,
+        persona: document.getElementById('ai-persona-text') as InputEl,
+        personaCount: document.getElementById('ai-persona-text-count') as InputEl,
+        personaLoad: document.getElementById('ai-persona-text-load') as InputEl,
+        personaClear: document.getElementById('ai-persona-text-clear') as InputEl,
+        memoryMode: document.getElementById('ai-persona-memory-mode') as InputEl,
+        memoryPreview: document.getElementById('ai-persona-memory-preview') as InputEl,
+        memoryOpen: document.getElementById('ai-persona-memory-open') as InputEl,
+        reset: document.getElementById('ai-persona-reset') as InputEl,
     };
 
     let bound = false;
     let saveTimer = 0;
     let memorySeq = 0;
 
-    function personaOf() {
+    function personaOf(): PersonaCfg {
         const cfg = getConfig();
-        if (!cfg.persona) cfg.persona = normalizePersona(null);
+        if (!cfg.persona) cfg.persona = normalizePersona(null) as PersonaCfg;
         return cfg.persona;
     }
 
     // 留痕只记字段名：称呼 / 指令 / 人设正文属个人内容，绝不进日志
-    function logChange(field) {
+    function logChange(field: string): void {
         if (!activity) return;
-        try { activity.log('persona.change', field, {}); } catch (e) {}
+        try { activity.log('persona.change', field, {}); } catch {}
     }
 
-    function scheduleSave() {
+    function scheduleSave(): void {
         clearTimeout(saveTimer);
         saveTimer = setTimeout(() => {
             saveTimer = 0;
@@ -68,7 +115,7 @@ export function createAIPersonalizationSettings(ctx, extras) {
         }, SAVE_DEBOUNCE_MS);
     }
 
-    function flushSave() {
+    function flushSave(): void {
         if (saveTimer) {
             clearTimeout(saveTimer);
             saveTimer = 0;
@@ -77,32 +124,32 @@ export function createAIPersonalizationSettings(ctx, extras) {
     }
 
     // 空态副标题即时换名字；历史消息气泡保持渲染时的样子（不重绘历史）
-    function refreshNameSurfaces() {
+    function refreshNameSurfaces(): void {
         const session = typeof currentSession === 'function' ? currentSession() : null;
         if (!session || !Array.isArray(session.messages) || !session.messages.length) {
             if (typeof renderMessages === 'function') {
-                try { renderMessages(false); } catch (e) {}
+                try { renderMessages(false); } catch {}
             }
         }
     }
 
-    function countText(value, max) {
+    function countText(value: unknown, max: number): string {
         return String(value || '').length + ' / ' + max;
     }
 
     // 超长一律按上限截断，并把截断结果写回控件：用户看到的就是实际会生效的内容
-    function clampInto(node, max) {
+    function clampInto(node: InputEl, max: number): string {
         const next = String((node && node.value) || '').slice(0, max);
         if (node && node.value !== next) node.value = next;
         return next;
     }
 
-    function updateCounts() {
+    function updateCounts(): void {
         if (el.instructionsCount) el.instructionsCount.textContent = countText(el.instructions && el.instructions.value, PERSONA_INSTRUCTION_MAX);
         if (el.personaCount) el.personaCount.textContent = countText(el.persona && el.persona.value, PERSONA_TEXT_MAX);
     }
 
-    function defaultNameHint() {
+    function defaultNameHint(): string {
         const en = getConfig().outputLanguage === 'en';
         const d = AI_PERSONA_NAME_DEFAULTS;
         return en
@@ -110,7 +157,7 @@ export function createAIPersonalizationSettings(ctx, extras) {
             : '留空即用默认名：' + d.zh + '（自称 ' + d.nickname + '），英文输出时用 ' + d.en;
     }
 
-    async function refreshMemoryPreview() {
+    async function refreshMemoryPreview(): Promise<void> {
         if (!el.memoryPreview) return;
         const seq = ++memorySeq;
         el.memoryPreview.textContent = '读取中…';
@@ -130,7 +177,7 @@ export function createAIPersonalizationSettings(ctx, extras) {
             try {
                 const read = await readTextFile(path, 8 << 10);
                 text = String((read && read.text) || '').trim();
-            } catch (e) {
+            } catch {
                 // 文件不存在 / 读不到：显示空态，不静默吞错也不新建文件
                 text = '';
             }
@@ -144,16 +191,16 @@ export function createAIPersonalizationSettings(ctx, extras) {
                 : text;
         } catch (e) {
             if (seq !== memorySeq) return;
-            el.memoryPreview.textContent = '（记忆目录不可用：' + ((e && e.message) || e) + '）';
+            el.memoryPreview.textContent = '（记忆目录不可用：' + String((e as {message?: string} | null)?.message || e) + '）';
         }
     }
 
     // 记忆预览要读磁盘（两跳 IPC）：只在页面可见时读，切到本页时由导航点击 / refreshSettings 触发
-    function paneVisible() {
+    function paneVisible(): boolean {
         return !!(el.memoryPreview && el.memoryPreview.getClientRects().length);
     }
 
-    function renderPersonalizationSettings(force) {
+    function renderPersonalizationSettings(force?: boolean): void {
         const p = personaOf();
         if (el.label) el.label.value = p.userLabel || '';
         if (el.name) el.name.value = p.assistantName.custom || '';
@@ -165,7 +212,7 @@ export function createAIPersonalizationSettings(ctx, extras) {
         if (force || paneVisible()) refreshMemoryPreview();
     }
 
-    function bind() {
+    function bind(): void {
         if (bound) return;
         bound = true;
 
@@ -193,7 +240,7 @@ export function createAIPersonalizationSettings(ctx, extras) {
 
         if (el.style) {
             el.style.addEventListener('change', () => {
-                personaOf().replyStyle = String(el.style.value || 'default');
+                personaOf().replyStyle = String(el.style!.value || 'default');
                 flushSave();
                 logChange('replyStyle');
                 // 甜澄风格会自动带内置人设；提示一句，免得以为只是换语气
@@ -252,7 +299,7 @@ export function createAIPersonalizationSettings(ctx, extras) {
 
         if (el.reset) el.reset.addEventListener('click', () => {
             askConfirm('恢复个性化默认设定？\n\n助手名回到「甜澄」、回复风格回到「默认」，并清空人设框与长期指令。\n长期记忆与用户偏好不受影响。', () => {
-                getConfig().persona = normalizePersona(null);
+                getConfig().persona = normalizePersona(null) as PersonaCfg;
                 flushSave();
                 logChange('reset');
                 renderPersonalizationSettings();
@@ -268,7 +315,7 @@ export function createAIPersonalizationSettings(ctx, extras) {
     }
 
     // 首次渲染即完成绑定（由 refreshSettingsPane 在设置页初始化时调用）
-    function ensureReady() {
+    function ensureReady(): void {
         bind();
         renderPersonalizationSettings();
     }

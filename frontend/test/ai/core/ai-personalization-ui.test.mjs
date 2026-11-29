@@ -56,7 +56,7 @@ function setup() {
     return {els, config, logs, statuses, saved, deps, memoryOpenCalls, fireConfirm: () => confirmCallback && confirmCallback()};
 }
 
-const modPath = '../../../src/ai/core/ai-personalization-ui.js';
+const modPath = '../../../src/ai/core/ai-personalization-ui.ts';
 const {createAIPersonalizationSettings} = await import(modPath);
 
 test('渲染：输入框 / 下拉 / 字数 / 记忆摘要都填上当前值与预览', async () => {

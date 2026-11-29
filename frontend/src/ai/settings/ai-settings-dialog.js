@@ -13,7 +13,7 @@ import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.js';
 import {createAIPreferenceSettings} from './ai-preference-settings.js';
 import {relativeTime} from '../../core/humanize.ts';
 import {createAISettingsIO} from './ai-settings-io.js';
-import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.js';
+import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';
 import {
     AI_INJECT_OPTION_MAP, AI_DEFAULT_SYSTEM_PROMPT, AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, AI_PRESETS,
     aiClamp, aiClampInt, aiNowId, aiTextOf,
