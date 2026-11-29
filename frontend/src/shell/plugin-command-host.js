@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-command-host.js：插件命令 ctx 构造 + 执行/写回的统一宿主接线。
 // 把 createPluginCommandEnv 与 createPluginCommandRunner 合到一个入口，main.js 只留一次注入。
 import {createPluginCommandEnv} from './plugin-command-env.js';
@@ -14,7 +15,7 @@ export function createPluginCommandHost(deps) {
         isDocReadOnly: deps.isDocReadOnly,
     });
     const runPluginCommand = createPluginCommandRunner({
-        buildEnv: (cmd) => pluginCommandEnv(cmd),
+        buildEnv: (/** @type {{pluginId?: string, pluginName?: string}} */ cmd) => pluginCommandEnv(cmd),
         flash: deps.flash,
         openVirtualDoc: deps.openVirtualDoc,
         editor: deps.editor,

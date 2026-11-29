@@ -1,3 +1,4 @@
+// @ts-check
 // ai-attach-batch.js：外部拖放「一次拖多个文件进 AI 面板」的纯逻辑（去重 + 汇总文案）。
 //
 // 附件的构造与准入在 ai-composer.js（图片降采样 / 视频校验 / 张数与预算），这里只做两件
@@ -5,6 +6,7 @@
 // 一句话汇总。分开是为了让这两条规则能在 node 里直接测，不必搭 DOM。
 
 // attachPathKey 路径比较键：Windows 下大小写不敏感，反斜杠统一成正斜杠。
+/** @param {unknown} path */
 function attachPathKey(path) {
     return String(path == null ? '' : path).trim().replace(/\\/g, '/').toLowerCase();
 }

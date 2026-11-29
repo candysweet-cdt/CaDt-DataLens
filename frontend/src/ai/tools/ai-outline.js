@@ -1,3 +1,4 @@
+// @ts-check
 // ai-outline.js：【维护文件大纲】快捷操作的提示词构造（纯函数，无 DOM）。
 // 仿 ai-git.js：菜单/按钮只把这段提示词注入当前会话，实际诊断与写入由 AI 通过
 // code_outline / glob / read_file 完成，权限与审批沿用当前会话设置。

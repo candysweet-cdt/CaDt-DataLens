@@ -6,9 +6,21 @@
 // 绝不参与启动 await 链，失败静默，不影响启动性能。
 import {sandboxHasResidue, describeSandboxGrant} from './ai-sandbox-grant.js';
 
+/**
+ * createSandboxStartupCheck 依赖（main.js 组合根传 getter）。
+ * @typedef {Object} SandboxStartupCheckDeps
+ * @property {import('../types/backend').Backend} backend Wails 绑定（SandboxScan / SandboxRevoke）
+ * @property {() => string} currentRoot 当前工作区根
+ * @property {(msg: string, isErr?: boolean) => void} flash
+ * @property {(detail: string, onOk: () => unknown, okLabel?: string, title?: string, tone?: string) => void} openConfirmDialog
+ * @property {(level: string, message: string) => void} [logFrontend] 前端诊断日志
+ */
+
+/** @param {SandboxStartupCheckDeps} deps */
 export function createSandboxStartupCheck(deps) {
     let checkedRoot = '';
 
+    /** @returns {Promise<void>} */
     async function check() {
         const root = typeof deps.currentRoot === 'function' ? String(deps.currentRoot() || '').trim() : '';
         if (!root) return;
@@ -16,17 +28,18 @@ export function createSandboxStartupCheck(deps) {
         if (root === checkedRoot) return;
         checkedRoot = root;
         try {
-            const state = await deps.backend.SandboxScan(root);
+            // SandboxScan 返回 unknown（d.ts 精确签名），按 Go 侧 GrantState 形状收窄
+            const state = /** @type {{granted?: boolean, denyPresent?: boolean, labeled?: boolean, root?: string, workspaceSid?: string} | null} */ (await deps.backend.SandboxScan(root));
             if (!sandboxHasResidue(state)) return;
             const detail = describeSandboxGrant(state);
             deps.openConfirmDialog(
                 detail + '。残留的 Low 完整性标签可能导致构建工具无法运行，是否现在清除？',
                 async () => {
                     try {
-                        const after = await deps.backend.SandboxRevoke(root);
+                        const after = /** @type {{granted?: boolean, denyPresent?: boolean, labeled?: boolean, root?: string, workspaceSid?: string} | null} */ (await deps.backend.SandboxRevoke(root));
                         deps.flash(sandboxHasResidue(after) ? '仍有残留，请在设置中检查' : '已清除工作区沙箱残留');
                     } catch (e) {
-                        deps.flash('清除沙箱残留失败：' + ((e && e.message) || e), true);
+                        deps.flash('清除沙箱残留失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e), true);
                     }
                 },
                 '清除残留',
@@ -36,7 +49,7 @@ export function createSandboxStartupCheck(deps) {
         } catch (e) {
             // 启动自检是尽力而为：失败只记诊断日志，不打断用户。
             if (typeof deps.logFrontend === 'function') {
-                deps.logFrontend('warn', '启动沙箱残留检查失败：' + ((e && (e.stack || e.message)) || e));
+                deps.logFrontend('warn', '启动沙箱残留检查失败：' + ((e && (/** @type {{stack?: string}} */ (e).stack || /** @type {{message?: string}} */ (e).message)) || e));
             }
         }
     }

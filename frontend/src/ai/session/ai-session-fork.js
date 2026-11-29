@@ -1,3 +1,4 @@
+// @ts-check
 // ai-session-fork.js：会话分叉的纯逻辑（支线对话与「从这里分支」共用一份）。
 // 2026-11-15 抽出：两个入口原本各写一份深拷贝，且都漏掉 approvedPaths / readRoots——
 // 分叉出来的会话第一次写文件要全部重新审批，母会话刚批过的路径不算数。
@@ -7,6 +8,7 @@
 // 纯 UI 注记：改动汇总卡只属于原会话的界面产物，分叉不带过去
 const DROP_KINDS = new Set(['changes-summary']);
 
+/** @param {unknown} value @param {unknown} fallback @returns {unknown} */
 function cloneJson(value, fallback) {
     if (value == null) return fallback;
     try {
@@ -18,9 +20,11 @@ function cloneJson(value, fallback) {
 
 // 取源会话的消息快照。index 为有效整数时取 [0..index]（「从这一轮分叉」），
 // 否则取全部（从列表 / 头部创建支线时没有具体轮次）。返回深拷贝，改结果不影响源。
+/** @param {unknown} source @param {unknown} [index] @returns {{ok: boolean, reason: string, messages: unknown[]}} */
 export function forkMessages(source, index) {
-    const messages = Array.isArray(source && source.messages) ? source.messages : [];
-    const atIndex = Number.isInteger(index) && index >= 0 && index < messages.length;
+    const src = /** @type {{messages?: unknown[]} | null} */ (source);
+    const messages = src && Array.isArray(src.messages) ? src.messages : [];
+    const atIndex = typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < messages.length;
     const slice = atIndex ? messages.slice(0, index + 1) : messages;
     const copied = cloneJson(slice, null);
     if (!Array.isArray(copied)) return {ok: false, reason: 'clone_failed', messages: []};
@@ -34,8 +38,9 @@ export function forkMessages(source, index) {
 // 会话级设置的一次性快照。授权凭据（approvedPaths / readRoots）随快照继承，之后各自
 // 演化、不联动——不继承的话用户刚在母会话批过的路径在支线里要全部重批一遍。
 // workspace 保留原值（可能为空），由调用方按当前工作区兜底。
+/** @param {unknown} [source] @returns {Record<string, unknown>} */
 export function forkSettings(source) {
-    const src = source || {};
+    const src = /** @type {Record<string, unknown>} */ (source || {});
     return {
         workspace: src.workspace || '',
         // 自定义分组随支线继承：母会话在某分组下，派生支线默认同一分组

@@ -9,6 +9,7 @@ import {createTitlebarRunConfig} from './titlebar-run-config.js';
 import {iconSvg} from '../core/icons.js';
 import {placePopover} from '../core/popover-position.js';
 
+/** @param {Record<string, unknown>} deps 标题栏弹层 deps（经 Object.create 委托给三兄弟模块，本文件只用其原型） */
 export function createTitlebarPopovers(deps) {
 
 // 局部键 → 注册表键（原散落 SVG 已收编 core/icons.js；尺寸保持原值）
@@ -25,11 +26,13 @@ const POP_ICONS = {
     chevron: iconSvg('chevron-down', 10),
 };
 
+/** @param {HTMLElement | null} [pop] @returns {boolean} */
 function isToolbarPopOpen(pop) {
     return !!pop && !pop.classList.contains('hidden');
 }
 
 // 定位统一走 core/popover-position：底部优先、放不下钳到视口底部（与旧行为一致，不翻上方）。
+/** @param {HTMLElement} pop @param {HTMLElement} anchor */
 function positionToolbarPopover(pop, anchor) {
     placePopover(pop, anchor, {placement: 'bottom', gap: 6});
 }

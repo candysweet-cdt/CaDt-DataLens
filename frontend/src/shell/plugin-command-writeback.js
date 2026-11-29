@@ -34,6 +34,7 @@ export function parseCommandWriteback(result) {
 }
 
 /** 写回意图是否需要当前有编辑器/选区（宿主据此决定要不要拦截）。 */
+/** @param {WritebackIntent} intent @returns {boolean} */
 export function writebackNeedsEditor(intent) {
     return intent.kind === 'replaceSelection' || intent.kind === 'insertText';
 }

@@ -6,20 +6,35 @@
 // state 是后端 `sandbox.GrantState`：三样痕迹（写权 ACE / ambient-delete deny /
 // Low 完整性标签）各自独立，任一存在都算「有残留」。
 
+/**
+ * 沙箱授权残留状态（Go sandbox.GrantState 的字段子集；后端返回 unknown 时本地收窄）。
+ * @typedef {Object} SandboxGrantState
+ * @property {boolean} [granted]
+ * @property {boolean} [denyPresent]
+ * @property {boolean} [labeled]
+ * @property {string} [root]
+ * @property {string} [workspaceSid]
+ */
+
+/** @param {SandboxGrantState | null} [state] @returns {boolean} */
 export function sandboxHasResidue(state) {
     return !!(state && (state.granted || state.denyPresent || state.labeled));
 }
 
 // 沙箱档位的中文短标签（HUD 副标题一行里放得下）。未知值原样回显，不猜。
+/** @param {unknown} mode @returns {string} */
 export function sandboxModeLabel(mode) {
+    /** @type {Record<string, string>} */
     const table = {'read-only': '只读', 'workspace-write': '可写', 'danger-full-access': '完全'};
     const key = String(mode || '').trim();
     return table[key] || key;
 }
 
+/** @param {SandboxGrantState | null} [state] @returns {string} */
 export function describeSandboxGrant(state) {
     if (!state || !state.root) return '（未打开工作区）';
     if (!sandboxHasResidue(state)) return '本工作区没有沙箱痕迹（未授权，或已清除）';
+    /** @type {string[]} */
     const parts = [];
     if (state.granted) parts.push('写权授权');
     if (state.denyPresent) parts.push('删除子项 deny');

@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-command-runner.js：插件命令统一执行器（写回契约）。
 // 从 main.js 拆出（组合根「只减不增」）：run(env) 返回写回意图时，经宿主注入的 editor 能力
 // 走编辑器既有通道替换——脏标记 / undo / 只读判定都在宿主手里，插件碰不到 doc 本体。
@@ -15,7 +16,7 @@ export function createPluginCommandRunner(deps) {
         try {
             result = await cmd.run(deps.buildEnv(cmd));
         } catch (e) {
-            deps.flash('插件命令执行失败：' + ((e && e.message) || e), true);
+            deps.flash('插件命令执行失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e), true);
             return;
         }
         const intent = parseCommandWriteback(result);
@@ -46,7 +47,7 @@ export function createPluginCommandRunner(deps) {
             if (file && deps.markDocDirty) deps.markDocDirty(file);
             if (deps.updateStatus) deps.updateStatus();
         } catch (e) {
-            deps.flash('插件命令写回失败：' + ((e && e.message) || e), true);
+            deps.flash('插件命令写回失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e), true);
         }
     };
 }

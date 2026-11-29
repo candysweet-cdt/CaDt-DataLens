@@ -1,3 +1,4 @@
+// @ts-check
 // ai-truncation.js：回复被截断的判定与文案（单一来源）。
 // 传输层把结束原因归一成 tool / length / stop / unknown 四档（见 internal/aitransport/sse.go
 // 的 aiFinishReason）；这里只回答「要不要告诉用户」与说什么，纯函数，便于单测。
@@ -10,6 +11,7 @@
 const DANGLING_TAIL = '：:，,、…—-—';
 
 // 返回 ''（不提示）/ 'length'（确定截断）/ 'suspect'（疑似被提前结束）。
+/** @param {unknown} finishReason @param {unknown} content @returns {'' | 'length' | 'suspect'} */
 export function resolveTruncation(finishReason, content) {
     const reason = (typeof finishReason === 'string' ? finishReason : '').trim().toLowerCase();
     if (reason === 'length') return 'length';
@@ -20,6 +22,7 @@ export function resolveTruncation(finishReason, content) {
 }
 
 // 提示条文案（'' = 不显示）
+/** @param {unknown} kind @returns {string} */
 export function truncatedNotice(kind) {
     if (kind === 'length') return '输出达到上限，回复可能不完整';
     if (kind === 'suspect') return '上游没给结束原因，回复可能不完整';

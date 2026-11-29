@@ -2,8 +2,20 @@
 // 渲染复用 quick-switch 的 bookmarks 层级；app_control 的 list_bookmarks 走 formatBookmarkListText。
 // 口径说明：书签随会话快照只持久化「打开中的标签页」（serializeSession 会把 knownDocViews
 // 修剪到当前打开的文档），所以聚合只看打开中的 docs，与功能真实持久化语义一致。
+// @ts-check
+// bookmark-list.js：书签总览的数据聚合与 AI 文本格式（纯函数，无 DOM）。
+// 渲染复用 quick-switch 的 bookmarks 层级；app_control 的 list_bookmarks 走 formatBookmarkListText。
+// 口径说明：书签随会话快照只持久化「打开中的标签页」（serializeSession 会把 knownDocViews
+// 修剪到当前打开的文档），所以聚合只看打开中的 docs，与功能真实持久化语义一致。
+
+/**
+ * 书签聚合用到的 doc 字段子集。
+ * @typedef {{path?: string, name?: string, content?: unknown, editor?: {getText?: () => string}, bookmarks?: number[]}} BookmarkDocLike
+ */
+
 const PREVIEW_MAX = 72;
 
+/** @param {BookmarkDocLike | null} doc @returns {string[] | null} */
 function docLines(doc) {
     try {
         if (doc && doc.editor && typeof doc.editor.getText === 'function') {
@@ -15,6 +27,7 @@ function docLines(doc) {
 }
 
 // linePreview：行内容去缩进截断，供总览与 AI 判断书签落点；越界行返回空串。
+/** @param {unknown} lines @param {number} line @param {number} [max] @returns {string} */
 export function linePreview(lines, line, max = PREVIEW_MAX) {
     if (!Array.isArray(lines) || !(line >= 1) || line > lines.length) return '';
     const text = String(lines[line - 1] || '').trim();
@@ -22,8 +35,10 @@ export function linePreview(lines, line, max = PREVIEW_MAX) {
 }
 
 // bookmarkOverview：按路径排序的书签分组，行号对外一律 1-based（line），内部 0-based（row）。
+/** @param {unknown} docs @returns {Array<{path: string, name: string, rows: Array<{row: number, line: number, preview: string}>}>} */
 export function bookmarkOverview(docs) {
     const list = Array.isArray(docs) ? docs : [];
+    /** @type {Array<{path: string, name: string, rows: Array<{row: number, line: number, preview: string}>}>} */
     const groups = [];
     for (const doc of list) {
         const rows = [...((doc && doc.bookmarks) || [])]
@@ -33,7 +48,7 @@ export function bookmarkOverview(docs) {
         const lines = docLines(doc);
         groups.push({
             path: doc.path,
-            name: doc.name || String(doc.path).split(/[\\/]/).pop(),
+            name: doc.name || (/** @type {string} */ (String(doc.path).split(/[\\/]/).pop())),
             rows: rows.map((row) => ({row, line: row + 1, preview: linePreview(lines, row + 1)})),
         });
     }
@@ -42,9 +57,11 @@ export function bookmarkOverview(docs) {
 }
 
 // formatBookmarkListText：给 AI 的紧凑文本（动作返回字符串直通模型）。
+/** @param {unknown} groups @returns {string} */
 export function formatBookmarkListText(groups) {
     const list = Array.isArray(groups) ? groups : [];
     if (!list.length) return '当前没有书签。在代码/文本视图把光标放到目标行按 F11 添加；或用 add_bookmark 指定文件与行。';
+    /** @type {string[]} */
     const out = [];
     let total = 0;
     for (const group of list) {

@@ -8,7 +8,15 @@
 // 事件）的 payload 形如 "ai-session=<id>"，解析出自带会话就跳；其余只享受「窗口已拉回前台」。
 // 面板未初始化时由宿主 hook 创建（deps.aiPanel 惰性求值）。
 
+/**
+ * createAiSessionFocus 依赖（main.js 组合根传 getter）。
+ * @typedef {Object} AiSessionFocusDeps
+ * @property {() => {open?: (force?: boolean) => void, switchSession?: (sessionId: string, source?: string) => void} | null} aiPanel AI 面板（宿主 hook 惰性创建）
+ */
+
+/** @param {AiSessionFocusDeps} deps */
 export function createAiSessionFocus(deps) {
+    /** @param {string} sessionId */
     function focusAISession(sessionId) {
         if (!sessionId) return;
         const panel = deps.aiPanel();
@@ -17,6 +25,7 @@ export function createAiSessionFocus(deps) {
         try { panel.switchSession(sessionId, 'notify-activate'); } catch (e) {}
     }
 
+    /** @param {unknown} payload */
     function handleNotifyActivation(payload) {
         const hit = /(?:^|&)ai-session=([^&]+)/.exec(String(payload || ''));
         if (!hit) return;

@@ -1,3 +1,4 @@
+// @ts-check
 // ai-classifier-verdict.js：自动审批「AI 分类器」（远程大模型）输出的容错解析。
 // 背景：模型经常不老实——带一段解释、套 ```json 代码块、把结论写进推理、甚至只回一个词。
 // 原来的实现在整段输出里抓**第一个** {..} 再 JSON.parse，正文为空或格式漂移时必然失败，
@@ -13,6 +14,7 @@ const PLAIN_ALLOW_LIMIT = 40;
 const REASON_LIMIT = 80;
 
 // 扫描平衡花括号，返回全部顶层 {...} 片段（容忍字符串内的花括号与反斜杠转义）。
+/** @param {unknown} text @returns {string[]} */
 export function jsonCandidates(text) {
     const src = String(text == null ? '' : text);
     const out = [];
@@ -53,16 +55,19 @@ export function jsonCandidates(text) {
 }
 
 // 诊断用片段：去掉换行与多余空白，截短进 reason（让审批卡能显示模型到底吐了什么）。
+/** @param {unknown} text @returns {string} */
 export function classifierVerdictSnippet(text) {
     const flat = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
     if (!flat) return '';
     return flat.length > SNIPPET_LIMIT ? flat.slice(0, SNIPPET_LIMIT) + '…' : flat;
 }
 
+/** @param {unknown} data @returns {{allow: boolean, reason: string} | null} */
 function verdictFromData(data) {
     if (!data || typeof data !== 'object') return null;
-    const decision = aiTextOf(data.decision ?? data.verdict ?? data.result).trim().toLowerCase();
-    const reason = aiTextOf(data.reason ?? data.note ?? data.explanation)
+    const d = /** @type {Record<string, unknown>} */ (data);
+    const decision = aiTextOf(d.decision ?? d.verdict ?? d.result).trim().toLowerCase();
+    const reason = aiTextOf(d.reason ?? d.note ?? d.explanation)
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, REASON_LIMIT);
@@ -71,6 +76,7 @@ function verdictFromData(data) {
     return {allow: false, reason: reason || '分类器建议人工确认'};
 }
 
+/** @param {string} text @returns {{allow: boolean, reason: string} | null} */
 function plainVerdict(text) {
     const plain = text.replace(/[`*_#>]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!plain || plain.length > PLAIN_ALLOW_LIMIT) return null;
@@ -86,6 +92,7 @@ function plainVerdict(text) {
 /**
  * 解析分类器输出 → {allow, reason}。空输出 / 无法解析 / 歧义一律 allow:false。
  */
+/** @param {unknown} buffer @returns {{allow: boolean, reason: string}} */
 export function parseClassifierVerdict(buffer) {
     const raw = String(buffer == null ? '' : buffer);
     const text = raw.trim();

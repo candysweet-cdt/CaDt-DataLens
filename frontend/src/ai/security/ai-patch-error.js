@@ -1,3 +1,4 @@
+// @ts-check
 // 补丁失败码还原（纯函数）。
 //
 // Go 侧 PatchSave 抛的 error 是 "PATCH_XXX: 说明（细节）"（patchError.Error()），
@@ -17,6 +18,7 @@ const PATCH_NON_RETRYABLE = new Set([
 
 // patchErrorParts 把后端错误文本拆成 {code, text, retryable}。
 // 认不出前缀时按 PATCH_PARSE 处理，并把原文原样带回（解析失败通常值得按建议修一次）。
+/** @param {unknown} message @returns {{code: string, text: string, retryable: boolean, matched: boolean}} */
 export function patchErrorParts(message) {
     const raw = String(message == null ? '' : message).trim();
     const matched = raw.match(/^(PATCH_[A-Z_]+)\s*:\s*([\s\S]*)$/);
