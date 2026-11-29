@@ -1,3 +1,4 @@
+// @ts-check
 // bridge-sidechat-view.js：支线对话在内容区的标签页（对齐子代理详情 / 后台终端的先例）。
 // 本模块负责「建标签页 + 外壳 + 输入行 + 胶囊 + 三态」；正文渲染归 AI 面板
 // （ai-panel 的 bridgeRenderSideChat，复用面板渲染函数，面板单例 UI 在外渲染时跳过）。
@@ -12,30 +13,119 @@ import {createTextarea} from '../core/form-controls.js';
 import {iconSvg} from '../core/icons.js';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
 
+/**
+ * 支线对话 doc 子集（sideChat 族；sideChat 在本分派路径必然存在）。
+ * @typedef {Object} SideChatDocLike
+ * @property {string} sideChat 会话 id
+ * @property {string} [name]
+ * @property {{ownerTitle?: string, snapAt?: number}} [sideChatMeta]
+ * @property {HTMLElement} [pane]
+ * @property {HTMLElement} [sideChatRoot]
+ * @property {HTMLElement} [sideChatBody]
+ * @property {SideChatViewHandles | null} [sideChatView]
+ * @property {(() => void) | null} [tabUnmount]
+ */
+/**
+ * 面板外的支线视图句柄（增量更新路径用；面板单例 UI 在外渲染时跳过这些节点）。
+ * @typedef {Object} SideChatViewHandles
+ * @property {HTMLElement} banner
+ * @property {HTMLElement} bannerText
+ * @property {HTMLButtonElement} bannerBtn
+ * @property {Map<string, {btn: HTMLButtonElement, badge: HTMLElement}>} chips
+ * @property {HTMLTextAreaElement} input
+ * @property {HTMLButtonElement} sendBtn
+ * @property {HTMLButtonElement} stopBtn
+ * @property {HTMLElement} hint
+ * @property {HTMLElement} stats
+ */
+/**
+ * 支线宿主（viewHosts 真表登记的形状，面板增量更新按此路由）。
+ * @typedef {{root: HTMLElement, body: HTMLElement, refresh: () => void}} SideChatHostLike
+ */
+/**
+ * 支线状态（aiPanel.bridgeSideChatState 的返回）。
+ * @typedef {Object} SideChatState
+ * @property {boolean} ok
+ * @property {boolean} [inPlace] 母会话是否在前台
+ * @property {boolean} [streaming]
+ * @property {boolean} [compacting]
+ * @property {boolean} [ownerGone] 母会话已删除
+ * @property {string} [title]
+ * @property {string} [ownerTitle]
+ * @property {string} [reason] ok=false 时的原因码
+ */
+/**
+ * 支线统计（aiPanel.bridgeSideChatStats 的返回，与面板底部统计行同口径）。
+ * @typedef {Object} SideChatStats
+ * @property {number} [rounds]
+ * @property {number} [steps]
+ * @property {number} [speed]
+ * @property {number} [total]
+ * @property {number} [cacheRate]
+ * @property {number} [windowSize]
+ * @property {number} [ctxPct]
+ */
+/**
+ * AI 面板桥方法子集（bridge 域不 import ai 域）。
+ * @typedef {Object} SideChatAIPanelLike
+ * @property {(kind: string) => void} [bridgeSideChatChip]
+ * @property {(e: MouseEvent, sessionId: string) => {handled?: boolean, edit?: {index: number, text?: string, hasMedia?: boolean}} | null} [bridgeSideChatClick]
+ * @property {(sessionId: string) => SideChatState | null} [bridgeSideChatState]
+ * @property {(sessionId: string) => Record<string, number> | null} [bridgeSideChatChips]
+ * @property {(sessionId: string) => SideChatStats | null} [bridgeSideChatStats]
+ * @property {(body: HTMLElement, sessionId: string) => boolean} [bridgeRenderSideChat]
+ * @property {(takeover: HTMLElement, sessionId: string) => void} [bridgeSideChatTakeover]
+ * @property {(sessionId: string, text: string, opts?: {editIndex?: number} | undefined) => Promise<{ok?: boolean, reason?: string} | null>} [bridgeSideChatSend]
+ * @property {(sessionId: string, name: string) => Promise<{message?: string} | null>} [bridgeSideChatSlash]
+ * @property {(sessionId: string) => void} [bridgeSideChatStop]
+ * @property {(sessionId: string) => void} [bridgeSideChatPromote]
+ * @property {(sessionId: string) => void} [bridgeSideChatReturnToOwner]
+ * @property {(sessionId: string, host: SideChatHostLike) => void} [bridgeSideChatHostRegister]
+ * @property {(sessionId: string, host: SideChatHostLike) => void} [bridgeSideChatHostUnregister]
+ * @property {(fn: () => void) => () => void} [bridgeOnSessionSwitch]
+ */
+/** @typedef {{sessionId?: string, title?: string, ownerTitle?: string, snapAt?: number}} SideChatTabSpecInput */
+/**
+ * createBridgeSideChat 依赖（main.js 组合根传 getter）。
+ * @typedef {Object} BridgeSideChatDeps
+ * @property {SideChatDocLike[]} docs 内容区 doc 表
+ * @property {(doc: SideChatDocLike) => void} activateDoc
+ * @property {(doc: SideChatDocLike) => void} addDocToFocusedGroup
+ * @property {(doc: SideChatDocLike, focus: boolean) => void} closeDocNow
+ * @property {{editor: HTMLElement}} els
+ * @property {SideChatAIPanelLike} [aiPanel] AI 面板桥（未就绪时视图降级）
+ */
+
+/** @param {BridgeSideChatDeps} deps */
 export function createBridgeSideChat(deps) {
     // 支线比子代理视图重（完整会话、可能正在跑流式），上限取 3 而不是 8
     const MAX_TABS = 3;
     const POLL_MS = 400;
 
+    /** @returns {SideChatAIPanelLike | null} */
     function api() {
         return deps.aiPanel || null;
     }
 
+    /** @param {string | null | undefined} [title] @returns {string} */
     function tabName(title) {
         const line = String(title || '支线对话').replace(/\s+/g, ' ').trim() || '支线对话';
         return line.length > 20 ? line.slice(0, 20) + '…' : line;
     }
 
+    /** @param {unknown} at @returns {string} */
     function snapLabel(at) {
         const ms = Number(at) || 0;
         if (!ms) return '';
         const d = new Date(ms);
         if (!Number.isFinite(d.getTime())) return '';
+        /** @param {number} n */
         const pad = (n) => (n < 10 ? '0' : '') + n;
         return '自 ' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' +
             pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' 的快照';
     }
 
+    /** @param {SideChatTabSpecInput | null} spec @returns {SideChatDocLike | null} */
     function openSideChatTab(spec) {
         const sessionId = String((spec && spec.sessionId) || '');
         if (!sessionId) return null;
@@ -49,7 +139,8 @@ export function createBridgeSideChat(deps) {
             const oldest = opened.shift();
             if (oldest) deps.closeDocNow(oldest, false);
         }
-        const doc = createVirtualTabDoc({
+        // createVirtualTabDoc 返回 Record<string, any>（core 声明），按本模块 doc 合同 cast
+        const doc = /** @type {SideChatDocLike} */ (createVirtualTabDoc({
             id: 'sidechat-' + sessionId,
             name: tabName(spec && spec.title),
             format: {id: 'sidechat', name: '支线对话', extensions: [], aceMode: 'text', rawOnly: true},
@@ -62,13 +153,14 @@ export function createBridgeSideChat(deps) {
                     snapAt: Number((spec && spec.snapAt) || 0),
                 },
             },
-        });
+        }));
         deps.docs.push(doc);
         deps.addDocToFocusedGroup(doc);
         deps.activateDoc(doc);
         return doc;
     }
 
+    /** @param {SideChatDocLike} doc */
     function createSideChatView(doc) {
         const pane = document.createElement('div');
         pane.className = 'jsoneditor-pane active sidechat-pane';
@@ -99,6 +191,7 @@ export function createBridgeSideChat(deps) {
             {kind: 'terms', icon: 'terminal', label: '后台终端'},
             {kind: 'timers', icon: 'clock', label: '计时器'},
         ];
+        /** @type {Map<string, {btn: HTMLButtonElement, badge: HTMLElement}>} */
         const chips = new Map();
         for (const def of chipDefs) {
             const btn = document.createElement('button');
@@ -136,6 +229,7 @@ export function createBridgeSideChat(deps) {
         // 消息区的点击走面板的代理（审批 / 环境变量 / 用量徽标 / 会话域消息动作：
         // 复制、分支、重试、回退、新建支线、带回、投递——不会误改面板当前会话）。
         // 「编辑」由代理返回预填文本，截断在发送时进行（与面板 pendingEdit 同语义）。
+        /** @type {{index: number} | null} */
         let editPending = null; // {index}：标签页自己的编辑重发状态，成功发送后清空
         body.addEventListener('click', (e) => {
             const panel = api();
@@ -187,12 +281,14 @@ export function createBridgeSideChat(deps) {
         let pollTimer = 0;
         let disposed = false;
 
+        /** @returns {SideChatState} */
         function state() {
             const panel = api();
             if (!panel || typeof panel.bridgeSideChatState !== 'function') return {ok: false, reason: 'no_panel'};
             return panel.bridgeSideChatState(doc.sideChat) || {ok: false, reason: 'unknown'};
         }
 
+        /** @param {SideChatState} st */
         function paintChips(st) {
             const panel = api();
             const counts = panel && typeof panel.bridgeSideChatChips === 'function'
@@ -210,16 +306,18 @@ export function createBridgeSideChat(deps) {
         // hint 粘滞：slash 返回消息与编辑提示不能被下一次 paintState 立刻冲掉。
         // busy（不可用 / 流式）总是覆盖；粘滞期内保留，过期后清空。
         let hintUntil = 0;
+        /** @param {string} text @param {number} [stickyMs] */
         function setHint(text, stickyMs) {
             hint.textContent = text || '';
             hintUntil = stickyMs ? Date.now() + stickyMs : 0;
         }
 
+        /** @param {SideChatState} st */
         function paintState(st) {
             const lost = st.ok && !st.inPlace;
             banner.classList.toggle('hidden', !lost);
             input.disabled = !st.ok || lost;
-            sendBtn.disabled = !st.ok || lost || st.streaming;
+            sendBtn.disabled = !st.ok || lost || !!st.streaming;
             stopBtn.classList.toggle('hidden', !st.streaming);
             if (!st.ok || st.streaming) {
                 hint.textContent = !st.ok ? '对话不可用' : '生成中…';
@@ -255,11 +353,13 @@ export function createBridgeSideChat(deps) {
         }
 
         // 统计行：与面板底部统计行同口径（轮 / 步 / 速度 / 累计 / 缓存 / 上下文占用）
+        /** @param {number} [n] @returns {string} */
         function formatCompact(n) {
             n = Math.max(0, Math.round(Number(n) || 0));
             return n >= 10000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
         }
 
+        /** @param {SideChatState} st */
         function paintStats(st) {
             const panel = api();
             const s = panel && typeof panel.bridgeSideChatStats === 'function'
@@ -271,10 +371,11 @@ export function createBridgeSideChat(deps) {
             }
             const parts = [];
             if (s.rounds || s.steps) parts.push(s.rounds + ' 轮 ' + s.steps + ' 步');
-            if (s.speed > 0) parts.push(s.speed + ' tok/s');
-            if (s.total > 0) parts.push(formatCompact(s.total) + ' tok');
-            if (s.cacheRate > 0) parts.push('缓存 ' + s.cacheRate + '%');
-            if (s.windowSize > 0) parts.push('上下文 ' + s.ctxPct + '%');
+            // stats 字段可缺省：|| 0 与原 undefined 比较在真值上等价
+            if ((s.speed || 0) > 0) parts.push((s.speed || 0) + ' tok/s');
+            if ((s.total || 0) > 0) parts.push(formatCompact(s.total || 0) + ' tok');
+            if ((s.cacheRate || 0) > 0) parts.push('缓存 ' + (s.cacheRate || 0) + '%');
+            if ((s.windowSize || 0) > 0) parts.push('上下文 ' + (s.ctxPct || 0) + '%');
             stats.textContent = parts.join(' · ');
             stats.classList.toggle('hidden', !parts.length);
         }
@@ -388,6 +489,7 @@ export function createBridgeSideChat(deps) {
             return !slashPop.classList.contains('hidden');
         }
 
+        /** @param {ReadonlyArray<{name: string, desc: string}>} items */
         function paintSlashPop(items) {
             slashPop.innerHTML = '';
             items.forEach((cmd, index) => {
@@ -423,6 +525,7 @@ export function createBridgeSideChat(deps) {
             paintSlashPop(items);
         }
 
+        /** @param {string} name @returns {Promise<void>} */
         async function runSlash(name) {
             hideSlashPop();
             input.value = '';
@@ -462,7 +565,7 @@ export function createBridgeSideChat(deps) {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 if (slashPopOpen()) {
-                    const picked = slashPop.querySelectorAll('.sidechat-slash-item')[slashIndex];
+                    const picked = (/** @type {NodeListOf<HTMLButtonElement>} */ (slashPop.querySelectorAll('.sidechat-slash-item')))[slashIndex];
                     if (picked && picked.dataset.cmd) {
                         void runSlash(picked.dataset.cmd);
                         return;
@@ -479,6 +582,7 @@ export function createBridgeSideChat(deps) {
         });
 
         // ---- 宿主登记（viewHosts 真表）：增量更新与数据改动通知按此路由 ----
+        /** @type {SideChatHostLike} */
         const hostObj = {root, body, refresh: () => refresh()};
         function ensureRegistered() {
             const panel = api();
@@ -488,6 +592,7 @@ export function createBridgeSideChat(deps) {
         }
 
         // 面板切换会话：立即重新判定在位 / 失联
+        /** @type {(() => void) | null} */
         let offSwitch = null;
         const panel = api();
         if (panel && typeof panel.bridgeOnSessionSwitch === 'function') {
