@@ -9,6 +9,8 @@ import {sessionActivityTs} from './ai-session-store.js';
 import {planAwaitingUserReply} from '../core/ai-plan-file.js';
 import {isTransientSession} from './ai-session-scope.js';
 import {isMultiWorkspace} from '../../core/root-scope.js';
+import {formatCount} from '../../core/humanize.js';
+import {isWorkspaceHidden} from './hidden-workspaces.js';
 
 // 活动栏「AI 会话」图标状态点的聚合（纯函数，env 注入判定，便于单测）：
 // 只统计当前工作区的非归档会话，按 error > pending > done 取最高优先级的一个；
@@ -244,14 +246,16 @@ export function buildSessionMenuItems(session, env) {
 
 // 工作区分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.mjs）：act 是符号动作键，
 // showWorkspaceMenu 负责映射成真实闭包。有 path 的分组给「资源管理器显示 / 复制路径 /
-// 新窗口打开 / 在此新建会话」；未关联工作区的分组只给「打开文件夹 / 最近打开」。
-// 关闭工作区只对当前工作区出现；最近打开以子菜单（act=openRecent + arg=path）给出。
+// 新窗口打开 / 在此新建会话 / 关闭此工作区」；未关联工作区的分组只给「打开文件夹 / 最近打开」。
+// 关闭工作区对所有带 path 的分组出现（隐藏是全局语义，不只当前工作区）；已隐藏的分组
+// （env.hidden）给「取消隐藏此工作区」。最近打开以子菜单（act=openRecent + arg=path）给出。
 export function buildWorkspaceMenuItems(group, env) {
     const path = group && group.path ? group.path : '';
     const isCurrent = !!(group && group.current && path);
     const recent = Array.isArray(env.recent) ? env.recent : [];
     const expanded = !!(env && env.expanded);
     const multiRoot = !!(env && env.multiRoot);
+    const hidden = !!(env && env.hidden);
     const items = [];
     if (path) {
         items.push({label: '在文件资源管理器中显示', act: 'reveal'});
@@ -263,6 +267,11 @@ export function buildWorkspaceMenuItems(group, env) {
         // 与「在新窗口打开」重复。多工作区下它把视图（树/面包屑/git）切到这个仓库。
         if (multiRoot) items.push({label: '切换到此工作区', icon: 'folder', act: 'switchHere'});
         items.push({sep: true});
+        // 「关闭此工作区」= 隐藏该工作区及其会话（单工作区下同时关掉文件夹，见宿主 closeWorkspace）。
+        // 已隐藏时给「取消隐藏」——被隐藏的分组通常已从列表过滤掉，这项主要供未来「隐藏区管理」入口复用。
+        items.push(hidden
+            ? {label: '取消隐藏此工作区', act: 'unhide'}
+            : {label: '关闭此工作区', act: 'close'});
     }
     // 展开 / 折叠：当前分组一个动作（按现状二选一），再加「全部」两个（分组多时省事）
     items.push(expanded
@@ -281,10 +290,6 @@ export function buildWorkspaceMenuItems(group, env) {
                 arg: entry.path,
             })),
         });
-    }
-    if (isCurrent) {
-        items.push({sep: true});
-        items.push({label: '关闭当前工作区', act: 'close'});
     }
     return items;
 }
@@ -312,6 +317,12 @@ export function buildSubgroupMenuItems(sub, env) {
 //（folded.has(key)）才收起。过滤时渲染层强制展开，不经过这里。
 export function subgroupFolded(key, env) {
     return !!(env && env.folded && typeof env.folded.has === 'function' && env.folded.has(key));
+}
+
+// 会话条目副标题文案（纯函数，配 ai-session-list.test.mjs）：条数经 core/humanize 的 formatCount
+// 加千分位，只作用于 UI 展示；给模型看的 session.messages 数字字段保持原值，不经这里。
+export function sessionMetaText(count, archived, timeText) {
+    return (archived ? '已归档 · ' : '') + formatCount(count) + ' 条消息 · ' + timeText;
 }
 
 export function createAISessionList(ctx) {
@@ -794,7 +805,7 @@ export function createAISessionList(ctx) {
             }
             const meta = document.createElement('div');
             meta.className = 'ai-session-meta';
-            meta.textContent = (archived ? '已归档 · ' : '') + messageCountOf(session) + ' 条消息 · ' + aiFormatSessionTime(sessionActivity(session));
+            meta.textContent = sessionMetaText(messageCountOf(session), archived, aiFormatSessionTime(sessionActivity(session)));
             main.append(titleRow, meta);
             // 右侧：未悬浮显示状态（运行中 / 待确认 / 已完成未查看），悬浮换成「⋯」会话操作。
             const side = document.createElement('div');
@@ -850,14 +861,14 @@ export function createAISessionList(ctx) {
             item.addEventListener('click', () => {
                 ensureOpen();
                 clearSessionUnread(session);
-                if (!current || current.id !== session.id) switchSession(session.id);
+                if (!current || current.id !== session.id) switchSession(session.id, 'list-click');
             });
             item.addEventListener('keydown', (e) => {
                 if (e.target !== item) return;
                 if (e.key !== 'Enter' && e.key !== ' ') return;
                 e.preventDefault();
                 ensureOpen();
-                switchSession(session.id);
+                switchSession(session.id, 'list-click');
             });
             item.addEventListener('contextmenu', (e) => {
                 e.preventDefault();
@@ -1228,7 +1239,9 @@ export function createAISessionList(ctx) {
             collapseAll: () => { setAllGroupsExpanded(false); },
             openFolder: () => { if (workspaceMenuHost.openFolder) workspaceMenuHost.openFolder(); },
             openRecent: (arg) => { if (arg && workspaceMenuHost.openFolderSmart) workspaceMenuHost.openFolderSmart(arg); },
-            close: () => { if (workspaceMenuHost.closeFolder) workspaceMenuHost.closeFolder(); },
+            // 关闭 = 隐藏该工作区及其会话（单工作区下同时关掉文件夹，见宿主 closeWorkspace）
+            close: () => { if (path && workspaceMenuHost.closeWorkspace) workspaceMenuHost.closeWorkspace(path); },
+            unhide: () => { if (path && workspaceMenuHost.unhideWorkspace) workspaceMenuHost.unhideWorkspace(path); },
         };
         const baseName = typeof workspaceMenuHost.baseName === 'function'
             ? workspaceMenuHost.baseName
@@ -1242,6 +1255,7 @@ export function createAISessionList(ctx) {
         });
         const items = buildWorkspaceMenuItems(group, {
             recent, baseName, expanded, multiRoot: !!isMultiWorkspace(),
+            hidden: !!path && isWorkspaceHidden(path),
         })
             .map((item) => {
                 if (item.submenu) {

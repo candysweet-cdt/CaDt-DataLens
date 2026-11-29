@@ -37,7 +37,7 @@ import {createModelCatalogStore} from './core/model-catalog.js';
 import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.js';
 import {mergeLoadedSessions} from './session/ai-session-merge.js';
 import {buildGuardNotice} from './security/ai-wipeguard.js';
-import {decideSessionForWorkspace, activeSessionIdFor, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
+import {decideSessionForWorkspace, activeSessionIdFor, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.js';
 import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.js';
 import {showNewSessionPicker} from './session/ai-new-session-picker.js';
@@ -141,6 +141,7 @@ import {
     formatRuleLines,
     isWebApproval,
     normalizeDefaultScope,
+    resolveStoredDefaultScope,
     normalizeLocalClassifierStrictness,
     normalizePermissionRules,
     parseRuleLines,
@@ -318,6 +319,7 @@ import {createAIMessageQueue} from './chat/ai-message-queue.js';
 import {createAISchedule} from './settings/ai-schedule.js';
 import {createAITimer} from './settings/ai-timer.js';
 import {createAISessionList} from './session/ai-session-list.js';
+import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.js';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.js';
 import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.js';
 import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.js';
@@ -542,6 +544,11 @@ export function createAIPanel(options) {
     // 两者都提前声明：switchSession 在初始化路径里也可能被调用，用 const 放在后面会踩 TDZ。
     let sideChatTabOutlet = null;
     const sessionSwitchListeners = new Set();
+    // 最近一次有效解析的当前会话 id（粘滞值）：ownKey 无条目时运行期读数回落到它，
+    // 不吃全局 activeSessionId——全局值是多窗口共享的「最后写入者」状态，且窗口没绑
+    // 工作区时 ownKey 跟着活动文件目录变，解析结果会随切标签静默翻到别的会话。
+    // 与 sessionSwitchListeners 同理提前声明：activeSessionId 在初始化路径就会被调用。
+    let lastActiveId = '';
 
     const el = {
         panel,
@@ -1089,6 +1096,9 @@ export function createAIPanel(options) {
 
     function normalizeAIConfig(rawStored) {
         const stored = rawStored && typeof rawStored === 'object' ? rawStored : {};
+        // 旧版本没有 explicit 标记，缺省统一写成了 read。Docs/设置页的默认是「每次询问」，
+        // 因此没有标记的旧 read 按隐式默认迁移到 edit；用户改过设置后一律带 explicit=true。
+        const defaultScopeExplicit = stored.defaultScopeExplicit === true;
         const out = {
             profiles: [],
             activeProfileId: '',
@@ -1100,7 +1110,8 @@ export function createAIPanel(options) {
             activeSessionByWorkspace: normalizeActiveSessionMap(stored.activeSessionByWorkspace),
             memoryMode: stored.memoryMode === 'app' ? 'app' : 'workspace',
             // 新会话默认权限档（设置 → AI → 权限 → 新会话）；只对新建会话生效，历史会话保持各自设置
-            defaultScope: normalizeDefaultScope(stored.defaultScope),
+            defaultScope: resolveStoredDefaultScope(stored.defaultScope, defaultScopeExplicit),
+            defaultScopeExplicit,
             // 新会话默认桌面控制（设置 → AI → 权限 → 新会话下方）：默认关。开启前用户要过
             // 二次确认；桌面服务器未安装时该设置项在设置页呈禁用态（installedCount()===0）。
             defaultDesktopControl: stored.defaultDesktopControl === true,
@@ -1636,7 +1647,19 @@ export function createAIPanel(options) {
             // 两个世代检查同时覆盖「旧读取后返回」与「并发读取乱序返回」。
             if (myReadSeq !== configReadSeq || mutationAtRead !== configMutationSeq) return;
             const stored = JSON.parse(text);
+            // 热重读只换模型 / 设置，不换视图：config 整体替换会让 activeSessionId() 瞬间
+            // 翻到磁盘值——那是「别的窗口最后一次写入」的指向（往往是正在运行的会话），
+            // 绕过 switchSeq / pendingSwitch 全部守卫且不留痕。面板正在显示的会话仍存在时，
+            // 一律把它写回本工作区条目（口径与写侧 mergeSessionMap 对 ownWorkspaceKey 的
+            // 「只有本窗口有权写」保护对齐）；它已不存在才交给磁盘值走既有兜底。
+            const viewedId = activeIdAfterConfigReload(
+                lastRenderedSessionId || activeSessionId(),
+                (id) => sessions.some((session) => session.id === id),
+            );
             config = normalizeAIConfig(stored);
+            if (viewedId && activeSessionId() !== viewedId) {
+                rememberActiveSession(config, aiWorkspaceKey(windowWorkspacePath()), viewedId);
+            }
             lastConfigText = JSON.stringify(config);
             // 磁盘原文基线 + 合并快照：本窗口下次写盘拿它们做比较-交换与三方合并。
             lastConfigDiskText = text;
@@ -1645,8 +1668,8 @@ export function createAIPanel(options) {
             // 读成功说明这份文件当前环境能解（用户可能手工换回了可用的配置）：解除留档待办。
             configSealedBroken = false;
             applyLoadedAIConfig();
-            // 重读回来的 activeSessionId 同样是全局的（可能是另一个窗口的工作区那个会话）：
-            // 按本窗口工作区对齐，换过就重绘，别让面板主区停在别人的对话上。
+            // 热重读不换视图（见上方 viewedId 保留逻辑）：adopt 只在「当前会话与窗口工作区
+            // 失配」这类结构性错位时兜底（如磁盘值指向的会话已被删），换过才重绘。
             if (adoptWorkspaceSession()) refreshSessionUI();
         } catch (e) {
             // 热重读失败不能静默吞掉 sealed：不置标记的话，下一次自动保存会绕过
@@ -2283,7 +2306,7 @@ export function createAIPanel(options) {
             updatedAt: Date.now(),
             pinned: false,
             unread: '',
-            // 新会话取「设置 → AI → 权限 → 新会话默认读写权限」；缺省回退只读访问（历史默认）
+            // 新会话取「设置 → AI → 权限 → 新会话默认读写权限」；缺省回退每次询问（edit）。
             // 临时 / 无工作区会话固定只读（无工作区、不注入工作区知识）
             // scopeOverride 由 ai_new_session 传入（已校验「不比调用方宽」），只在这里落值。
             scope: (transient || noWorkspace) ? 'read' : (AI_SCOPES.includes(scopeOverride) ? scopeOverride : normalizeDefaultScope(config.defaultScope)),
@@ -2488,19 +2511,44 @@ export function createAIPanel(options) {
     }
 
     // 本窗口的当前会话 id：按工作区各记一条（config.activeSessionByWorkspace），
-    // 单值 activeSessionId 只在没有本工作区条目时兜底。读写一律走这两个函数，
-    // 别直接动 config.activeSessionId——多窗口会互相把对方的视图切走。
+    // 单值 activeSessionId 只在启动恢复窗口（会话读盘完成前，老配置可能只有全局值）兜底。
+    // 读写一律走这两个函数，别直接动 config.activeSessionId——多窗口会互相把对方的视图切走。
+    // 运行期 ownKey 没有条目时**粘滞**在 lastActiveId，不回退全局值：没绑工作区的窗口里
+    // ownKey 是活动文件目录，切个文件标签就会让解析结果翻到全局值上（别的窗口最后写的
+    // 会话，往往是正在运行的那条）——视图被静默偷走且不留痕（2026-11-29 跳会话 bug 根因）。
     function activeSessionId() {
-        return activeSessionIdFor(config, aiWorkspaceKey(windowWorkspacePath()));
+        const ownKey = aiWorkspaceKey(windowWorkspacePath());
+        const keyed = activeSessionIdFor(config, ownKey, {noGlobalFallback: true});
+        if (keyed) {
+            lastActiveId = keyed;
+            return keyed;
+        }
+        if (!sessionsLoaded) {
+            // 启动恢复窗口：老配置只有全局值，按既有恢复语义回退，并把它当作粘滞初值。
+            const fallback = activeSessionIdFor(config, ownKey);
+            lastActiveId = fallback;
+            return fallback;
+        }
+        return lastActiveId;
     }
 
-    function setActiveSessionId(id) {
+    function setActiveSessionId(id, origin) {
         const prev = activeSessionId();
         rememberActiveSession(config, aiWorkspaceKey(windowWorkspacePath()), id);
+        lastActiveId = aiTextOf(id);
         // 当前会话改指 → 支线对话标签页的「在位 / 失联」要重算。通知原先只挂在
         // switchSession 末尾，另外几处改指入口（新建 / 删除兜底 / 工作区对齐 / 磁盘重读）
         // 全被漏掉，表现为标签页里按发送毫无反应（submit 因 inPlace=false 静默 return）。
-        if (id !== prev) notifySessionSwitchListeners(id);
+        if (id !== prev) {
+            notifySessionSwitchListeners(id);
+            // 这些来源有自己的专项记录（op switch / create / branch），这里不再重复记 adopt；
+            // 其余**静默改指**路径（工作区对齐 / 磁盘重读兜底 / 空会话去重 / 删除兜底 /
+            // 模式恢复）此前完全不进操作记录——「视图被偷走」类故障无法归因，在这里补上。
+            const hasOwnLog = origin === 'switch-session' || origin === 'new-session' || origin === 'fork';
+            if (!hasOwnLog) {
+                logActivity('ai.session', id, {op: 'adopt', from: prev || ''}, {actor: 'system', source: 'system'});
+            }
+        }
     }
 
     // 支线标签页的会话切换通知（在位/失联重算）。所有改指入口都经 setActiveSessionId，
@@ -2532,7 +2580,7 @@ export function createAIPanel(options) {
         if (isUnboundSession(current)) return false;
         const busy = !!(current && isSessionBusy(current.id));
         const decision = decideSessionForWorkspace(
-            current, ownKey, sessions,
+            current, ownKey, getVisibleSessions(),
             (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
             {busy},
         );
@@ -3896,7 +3944,7 @@ export function createAIPanel(options) {
         newSessionInWorkspace,
         showContextMenu,
         workspaceMenu,
-        getSessions: () => sessions,
+        getSessions: () => getVisibleSessions(),
         setStickBottom: (value) => { stickBottom = value; },
         onBadgeChange: (...args) => onSessionBadgeChange(...args),
     });
@@ -5017,7 +5065,7 @@ export function createAIPanel(options) {
         const ownerId = session ? aiTextOf(session.sideOf).trim() : '';
         if (!ownerId) return false;
         ensureOpen();
-        switchSession(ownerId);
+        switchSession(ownerId, 'sidechat-return');
         return true;
     }
 
@@ -5145,6 +5193,12 @@ export function createAIPanel(options) {
             syncStreamView();
         }
         const session = renderSessionOf();
+        // 会话是否真的换了（相对上次画进面板的）。keepScroll 只对「同一会话的重绘」有意义：
+        // 程序化改指路径（工作区对齐 / 磁盘重读兜底 / 后台会话事件的兜底重绘）传
+        // keepScroll=true 时若会话已变，旧会话的 scrollTop 会被原样写到新会话的 DOM 上——
+        // 视口停在工具卡 / 助手消息中部，「滑轨没变、看不到用户消息」（2026-11-29 跳会话
+        // bug 的第二个症状）。会话变了就与 switchSession 同口径：贴底 + 复位贴底跟随。
+        const sessionChanged = forPanel && lastRenderedSessionId !== (session ? session.id : '');
         // 面板视图落点：配置从磁盘读回后据此判断要不要把视图切到真正的当前会话
         //（支线标签页借用同一套渲染，不能覆盖这个标记）
         if (forPanel) lastRenderedSessionId = session ? session.id : '';
@@ -5241,6 +5295,19 @@ export function createAIPanel(options) {
             timer.textContent = aiFormatLiveDuration(Math.max(0, Date.now() - (Number(live.startedAt) || 0)));
             bar.append(mascot, label, dots, timer);
             host.appendChild(bar);
+            // 限流 / 排队提示是流状态的一部分：重绘换掉 bar 节点后只按状态重画，不清除。
+            // 切会话 / 换模型 / 资源变更触发的重绘因此能恢复提示，retryAt 是绝对时刻，
+            // 倒计时从剩余时间接着走（按当前渲染的会话取流，支线标签页同样成立）。
+            const noteStream = streamOf(session.id);
+            if (noteStream) {
+                // 跨轮残留防护：note 属于旧 roundId 时不重画（异常收尾没走权威清除事件时，
+                // 状态可能仍挂在 stream 上）。新一轮 roundId 已更新，旧提示自然失效。
+                const curRound = noteStream.roundId;
+                const retry = noteStream.retryNote;
+                const queue = noteStream.queueNote;
+                paintRetryNote(bar, retry && (!retry.roundId || retry.roundId === curRound) ? retry : null);
+                paintQueueNote(bar, queue && (!queue.roundId || queue.roundId === curRound) ? queue : null);
+            }
             // 走表针（进程中计时）只服务面板：外部宿主的流式条自己刷新，否则面板的
             // ticker 会来清一条它这边根本不存在的 bar
             if (forPanel) ensureProcessTicker();
@@ -5250,7 +5317,8 @@ export function createAIPanel(options) {
             host.scrollTop = keepScroll ? prevTop : host.scrollHeight;
             return;
         }
-        if (!keepScroll || stickBottom) {
+        if (!keepScroll || stickBottom || sessionChanged) {
+            if (sessionChanged) stickBottom = true;
             scrollToBottom(false);
         } else {
             host.scrollTop = prevTop;
@@ -6122,6 +6190,22 @@ export function createAIPanel(options) {
             meta.append(nameEl, subEl);
             card.append(icon, meta);
             card.dataset.tip = item.path || name;
+            // 文本类附件可点开只读预览：粘贴文本直接看 content，落盘附件按 path 读全文。
+            // 引用 / 技能附件的 content 只是说明片段，不给预览（避免误导）。
+            const previewable = item.kind === 'file' || item.previewKind === 'text';
+            if (previewable && (item.content || item.path)) {
+                card.classList.add('clickable');
+                card.setAttribute('role', 'button');
+                card.tabIndex = 0;
+                const open = () => openAttachmentDoc(item);
+                card.addEventListener('click', open);
+                card.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        open();
+                    }
+                });
+            }
             list.appendChild(card);
         }
         bubble.appendChild(list);
@@ -7422,6 +7506,13 @@ export function createAIPanel(options) {
 
     function sessionWorkspacePath(session) {
         return session && session.workspace ? aiNormalizePath(session.workspace) : '';
+    }
+
+    // 「关闭工作区」隐藏集合：会话列表 / 会话间投递选址 / 工作区收养三处统一走这里，
+    // 避免「列表里没有、却从别处被切进去」的不一致。getHiddenKeys 是活引用，广播更新后
+    // 下次调用即生效；未关联工作区会话（key 为空）恒保留。
+    function getVisibleSessions() {
+        return visibleSessions(sessions, getHiddenKeys(), (session) => aiWorkspaceKey(sessionWorkspacePath(session)));
     }
 
     // 「视图根」：新建会话 / 复用空会话时用来决定「这条新会话属于谁」的根。
@@ -10679,6 +10770,27 @@ async function requestApproval(session, toolMessage, info) {
         }
         // 超时保护：插件可能卡在外部请求上。超时只丢弃结果、不强制中断插件侧逻辑
         //（插件可能在做不可中断的外部调用），与设计稿 D7 一致。
+        //
+        // 长任务（2026-11-29）：声明 longRunning 的工具**不套超时**——正因为「超时只丢结果、
+        // 不中断插件」，跑满上限时副作用已经发生而结果被静默扔掉，比超时本身更危险。
+        // 这类工具立刻返回任务句柄文本，完成后经 ctx.taskDone 投回会话（见 notifyPluginTaskDone）。
+        const pluginCtx = withCtx(pluginCtxBase({
+            pluginId: tool.pluginId,
+            pluginName: tool.pluginName,
+            // 与会话同源（同 AIContext 的 workspace）：插件工具读 workspace 拿到的
+            // 必须是它被派活时所在的那个仓库，而不是窗口根。
+            workspace: sessionScopeRoot(session) || '',
+            sessionId: session && session.id ? session.id : '',
+            origin: PLUGIN_CTX_ORIGINS.tool,
+        }), {
+            scope,
+            signal: ctx && ctx.signal,
+            // 只有长任务工具拿得到：普通工具给 undefined，避免「以为提示发出去了」。
+            taskDone: tool.longRunning ? (text) => notifyPluginTaskDone(tool, session, text) : undefined,
+        });
+        if (tool.longRunning) {
+            return formatPluginToolResult(await tool.execute(input, pluginCtx));
+        }
         let timer = 0;
         try {
             const timeout = new Promise((_, reject) => {
@@ -10686,24 +10798,26 @@ async function requestApproval(session, toolMessage, info) {
                     '插件工具超时（' + Math.round(tool.timeoutMs / 1000) + ' 秒）：' + name)), tool.timeoutMs);
             });
             const result = await Promise.race([
-                Promise.resolve(tool.execute(input, withCtx(pluginCtxBase({
-                    pluginId: tool.pluginId,
-                    pluginName: tool.pluginName,
-                    // 与会话同源（同 AIContext 的 workspace）：插件工具读 workspace 拿到的
-                    // 必须是它被派活时所在的那个仓库，而不是窗口根。
-                    workspace: sessionScopeRoot(session) || '',
-                    sessionId: session && session.id ? session.id : '',
-                    origin: PLUGIN_CTX_ORIGINS.tool,
-                }), {
-                    scope,
-                    signal: ctx && ctx.signal,
-                }))),
+                Promise.resolve(tool.execute(input, pluginCtx)),
                 timeout,
             ]);
             return formatPluginToolResult(result);
         } finally {
             if (timer) clearTimeout(timer);
         }
+    }
+
+    // 插件长任务完成：走与计时器到点 / 生成任务完成同一份会话信箱投递（忙则排到下一轮
+    // 边界、闲则唤醒一轮），这样模型能在后续回合看到结果而不是干等或轮询。
+    function notifyPluginTaskDone(tool, session, text) {
+        if (!session) return false;
+        const body = String(text == null ? '' : text).trim() || '（无输出）';
+        const receipt = deliverAgentNotice(session, {
+            kind: 'plugin-task',
+            label: '插件任务 · ' + tool.name,
+            content: '[' + tool.pluginName + ' · ' + tool.name + ' 已完成]\n' + body,
+        });
+        return !!(receipt && receipt.ok);
     }
 
     // 插件工具返回值归一：string 直通；{text} 取正文；其余尽力序列化。
@@ -12376,6 +12490,79 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     });
                     persistSessions();
                     return '截图已捕获并作为图片附加到对话（下一轮请求模型可见）。';
+                }
+                // get_memo：便签命中条目带贴图时，宿主把图片 data URL 一并回传（内存态，
+                // 不写 memo.json）。与 read_image 共用「归一化 + queueSessionImage」链——
+                // 排到工具批次结束再落盘，避免中途 push 插在 assistant(tool_calls) 与 tool
+                // 结果之间被 OpenAI 拒收。回给模型的文本里剥掉 data URL，只留路径清单与附加说明。
+                if (action === 'get_memo' && result && typeof result === 'object' && Array.isArray(result.images)) {
+                    const memoImages = result.images;
+                    const base = {scope: result.scope, text: result.text};
+                    // 工具结果最终走 String(result) 进对话（executeTool 收尾），所以这里必须
+                    // 自己序列化：只带 text + 说明，**绝不能把 data URL 塞回工具结果**（会撑爆上下文）。
+                    const finish = (extra) => JSON.stringify(Object.assign({}, base, extra || {}));
+                    // 宿主侧读取失败的贴图先转成文本提示（即使一张都没读成，也不能静默丢）
+                    const notes = [];
+                    for (const rel of (Array.isArray(result.missingImages) ? result.missingImages : [])) {
+                        notes.push('贴图 ' + String(rel).split(/[\\/]/).pop() +
+                            ' 无法读取，请 read_image 指定某张。');
+                    }
+                    if (!memoImages.length) {
+                        return finish(notes.length ? {imageNote: notes.join(' ')} : {});
+                    }
+                    if (!ctx || !ctx.session) {
+                        notes.push('当前没有会话，便签贴图未附加到对话。');
+                        return finish({imageNote: notes.join(' ')});
+                    }
+                    const chatEntry = entryOf(ctx.session);
+                    if (chatEntry && chatEntry.modalities && chatEntry.modalities.image === false) {
+                        notes.push('当前模型未启用图像输入，便签贴图未附到对话；可让用户换用支持图像输入的模型。');
+                        return finish({imageNote: notes.join(' ')});
+                    }
+                    const limits = imageLimits();
+                    const normalized = [];
+                    for (const img of memoImages) {
+                        if (normalized.length >= limits.maxImagesPerMessage) {
+                            notes.push('便签贴图数量超过每次消息上限（' + limits.maxImagesPerMessage +
+                                ' 张），其余未附加，请用 get_memo 的过滤参数缩小范围。');
+                            break;
+                        }
+                        const rel = String((img && img.rel) || '').split(/[\\/]/).pop() || '便签贴图';
+                        try {
+                            const payload = await prepareImagePayload(img && img.dataUrl, {
+                                maxDim: limits.maxNormalizedDimension,
+                                maxPixels: limits.maxImagePixels,
+                                maxDimension: limits.maxImageDimension,
+                                maxBase64: AI_IMAGE_MAX_BASE64,
+                                name: rel,
+                            });
+                            const one = aiNormalizeImage(payload);
+                            if (!one) throw new Error('图片数据无法解析');
+                            normalized.push(one);
+                        } catch (e) {
+                            // 不静默丢弃：超限/无法读取的贴图留一句文本指引，模型可再调 read_image 定点查看
+                            notes.push('贴图 ' + rel + ' 图片过大或无法读取，请 read_image 指定某张。');
+                        }
+                    }
+                    // 单张按 AI_IMAGE_MAX_BASE64 降采样/压缩后，还要过一遍整条消息的预算：
+                    // 超预算就逐张退掉（末尾补文本提示），不能让整轮请求被服务商拒收。
+                    while (normalized.length && !checkRequestBudget(limits, normalized).ok) {
+                        normalized.pop();
+                        notes.push('便签贴图合计超过单条消息预算，部分未附加，请用 get_memo 的过滤参数缩小范围。');
+                    }
+                    if (normalized.length) {
+                        queueSessionImage(ctx.session, {
+                            role: 'user',
+                            content: '[便签贴图（get_memo 自动附加，' + normalized.length + ' 张）]',
+                            images: normalized,
+                            app: normalizeAppMessage({kind: 'read-image', label: '便签贴图', icon: 'image'}),
+                            ts: Date.now(),
+                        });
+                    }
+                    return finish({
+                        attachedImages: normalized.length,
+                        imageNote: notes.length ? notes.join(' ') : '',
+                    });
                 }
                 // app_control 的 open_browser_tab / adopt_browser_tab / close_browser_tab 与
                 // browser_* 工具共享会话标签页身份：否则 AI 用它打开网页后，browser_screenshot
@@ -14393,6 +14580,10 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         }
         s.roundNo += 1;
         s.roundId = session.id + '#' + s.baseRound + '-' + s.roundNo;
+        // 新一轮开始：上一轮若异常收尾没走权威清除事件，重试/排队提示会挂在 stream 上残留。
+        // roundId 已更新，重绘时按 roundId 校验即可丢弃旧提示；这里主动清掉更彻底。
+        s.retryNote = null;
+        s.queueNote = null;
         // 插桩点 agent/pre-step（Cordis waterfall）：回合起点，插件可改写 scopeRoot / 返回
         // 短路标记。只在首轮触发（续轮是同一回合内的工具循环），失败不影响回合。
         if (s.roundNo === 1) {
@@ -15236,53 +15427,143 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         startRound(s);
     }
 
-    // 请求重试提示：显示在流式状态条内（429/5xx/网络错误指数退避时），收到数据后清除
-    function clearRetryNote() {
-        const note = el.messages && el.messages.querySelector('.ai-retry-note');
-        if (note) note.remove();
+    // 请求重试 / 本地排队提示：元数据挂在所属 stream 上（按 sessionId 隔离），DOM 只是投影。
+    // 重绘（切会话 / 换模型 / 资源变更）换掉 bar 节点时只按状态重画，绝不清除状态；
+    // 只有收到数据 / 结束 / 错误等权威事件才清。retryAt 是绝对时刻，重绘后倒计时接着走。
+    // 多会话并发：事件先按 payload.id（roundId）路由到具体流，再按「当前查看会话」决定是否落 DOM，
+    // 后台会话的提示不会画到别人会话的 bar 上（切回去时由 renderMessagesInner 从状态恢复）。
+
+    function noteRoundId(payload, current) {
+        return String((payload && payload.id) || (current && current.roundId) || '');
     }
 
-    // 本地限流排队提示。必须显示：排队发生在 Go 侧 goroutine 里，前端在这段时间收不到
-    // 任何流，不提示的话用户看到的是纯空转——比 429 更像卡死。waitMs=0 是「已放行」的
-    // 清除信号（Go 侧发完请求后补发一次）。
+    function viewedStream(target) {
+        const session = currentSession();
+        return !!(target && session && session.id === target.sessionId);
+    }
+
+    function panelBar() {
+        return el.messages && el.messages.querySelector('.ai-streaming-bar');
+    }
+
+    // 在指定 bar 上按状态重画重试提示（bar 属于哪个会话由调用方保证）
+    function paintRetryNote(bar, note) {
+        if (!bar || !note) return;
+        let item = bar.querySelector('.ai-retry-note');
+        if (!item) {
+            item = document.createElement('span');
+            item.className = 'ai-retry-note';
+            const icon = document.createElement('span');
+            icon.className = 'ai-retry-icon';
+            icon.innerHTML = iconSvg('refresh', 11);
+            item.append(icon);
+            const timer = bar.querySelector('.ai-process-timer');
+            bar.insertBefore(item, timer || null);
+        }
+        const reason = note.reason || '请求失败';
+        const attempt = Math.max(1, Math.round(Number(note.attempt) || 1));
+        const max = Math.max(1, Math.round(Number(note.max) || 1));
+        const retryAt = Number(note.retryAt) || 0;
+        item.dataset.reason = reason;
+        item.dataset.attempt = String(attempt);
+        item.dataset.max = String(max);
+        item.dataset.retryAt = String(retryAt);
+        if (note.roundId) item.dataset.roundId = String(note.roundId);
+        else delete item.dataset.roundId;
+        const label = item.querySelector('.ai-retry-text') || document.createElement('span');
+        label.className = 'ai-retry-text';
+        // 首帧按剩余时间画；之后 tickRetryNote 每 100ms 用同一个 retryAt 覆盖
+        const remain = Math.max(0, retryAt - Date.now());
+        label.textContent = reason + ' · ' + (formatWaitDuration(remain) || '片刻') + '后重试 ' + attempt + '/' + max;
+        if (!label.parentNode) item.append(label);
+    }
+
+    // 在指定 bar 上按状态重画排队提示
+    function paintQueueNote(bar, note) {
+        if (!bar || !note) return;
+        let item = bar.querySelector('.ai-queue-note');
+        if (!item) {
+            item = document.createElement('span');
+            item.className = 'ai-queue-note';
+            const icon = document.createElement('span');
+            icon.className = 'ai-queue-icon';
+            icon.innerHTML = iconSvg('refresh', 11);
+            item.append(icon);
+            const timer = bar.querySelector('.ai-process-timer');
+            bar.insertBefore(item, timer || null);
+        }
+        const waitMs = Math.max(0, Number(note.waitMs) || 0);
+        item.dataset.waitMs = String(waitMs);
+        // 两种排队必须分开说：本地窗口满（≤60s，自己收手就好）与服务端 429 冻结
+        // （可能几小时后才恢复，删请求没用）。文案同源时用户会误判成因。
+        const kind = note.kind === 'frozen' ? 'frozen' : 'rpm';
+        const wait = formatWaitDuration(waitMs);
+        item.dataset.kind = kind;
+        if (note.roundId) item.dataset.roundId = String(note.roundId);
+        else delete item.dataset.roundId;
+        const label = item.querySelector('.ai-queue-text') || document.createElement('span');
+        label.className = 'ai-queue-text';
+        label.textContent = kind === 'frozen'
+            ? '服务商配额已用尽 · 约 ' + wait + '后恢复'
+            : '排队中 · 约 ' + wait;
+        if (!label.parentNode) item.append(label);
+    }
+
+    // handleEvent 按 roundId 路由后把命中的流放在这里；show / clear 一律针对它，
+    // 不用「当前查看会话」兜底——否则后台会话的权威事件会清掉前台会话的提示。
+    let noteRouteTarget = null;
+
+    // 事件入口：先写流状态，DOM 投影只在目标会话正显示时做
+    function showRetryNote(payload) {
+        const current = noteRouteTarget;
+        if (!current) return;
+        const attempt = Math.max(1, Math.round(Number(payload && payload.attempt) || 1));
+        const max = Math.max(1, Math.round(Number(payload && payload.max) || 1));
+        const delayMs = Math.max(0, Number(payload && payload.delayMs) || 0);
+        // 原始 reason 是「HTTP 429」这类协议描述：进 UI 前翻译成用户能懂的说法，状态里
+        // 存的也是翻译结果，倒计时刷新直接复用（原始值只在这里看一次）。
+        current.retryNote = {
+            reason: friendlyRetryReason(payload && payload.reason),
+            attempt, max,
+            retryAt: Date.now() + delayMs,
+            roundId: noteRoundId(payload, current),
+        };
+        if (viewedStream(current)) paintRetryNote(panelBar(), current.retryNote);
+    }
+
+    // waitMs=0 是 Go 侧「已放行」的清除信号，必须清状态而不只是摘 DOM
     function showQueueNote(payload) {
+        const current = noteRouteTarget;
+        if (!current) return;
         const waitMs = Math.max(0, Number(payload && payload.waitMs) || 0);
         if (waitMs <= 0) {
             clearQueueNote();
             return;
         }
-        const bar = el.messages && el.messages.querySelector('.ai-streaming-bar');
-        if (!bar) return;
-        let note = bar.querySelector('.ai-queue-note');
-        if (!note) {
-            note = document.createElement('span');
-            note.className = 'ai-queue-note';
-            const icon = document.createElement('span');
-            icon.className = 'ai-queue-icon';
-            icon.innerHTML = iconSvg('refresh', 11);
-            note.append(icon);
-            const timer = bar.querySelector('.ai-process-timer');
-            bar.insertBefore(note, timer || null);
-        }
-        note.dataset.waitMs = String(waitMs);
-        const label = note.querySelector('.ai-queue-text') || document.createElement('span');
-        label.className = 'ai-queue-text';
-        // 两种排队必须分开说：本地窗口满（≤60s，自己收手就好）与服务端 429 冻结
-        // （可能几小时后才恢复，删请求没用）。文案同源时用户会误判成因。
-        const wait = formatWaitDuration(waitMs);
-        const kind = String((payload && payload.kind) || '').trim();
-        if (kind === 'frozen') {
-            label.textContent = '服务商配额已用尽 · 约 ' + wait + '后恢复';
-            note.dataset.kind = 'frozen';
-        } else {
-            label.textContent = '排队中 · 约 ' + wait;
-            note.dataset.kind = 'rpm';
-        }
-        if (!label.parentNode) note.append(label);
+        current.queueNote = {
+            kind: String((payload && payload.kind) || '').trim() === 'frozen' ? 'frozen' : 'rpm',
+            waitMs,
+            roundId: noteRoundId(payload, current),
+        };
+        if (viewedStream(current)) paintQueueNote(panelBar(), current.queueNote);
+    }
+
+    // 权威清除：状态无条件清（后台会话也要清），DOM 只在目标会话正显示时摘
+    function clearRetryNote() {
+        const current = noteRouteTarget;
+        if (current) current.retryNote = null;
+        if (!viewedStream(current)) return;
+        const bar = panelBar();
+        const note = bar && bar.querySelector('.ai-retry-note');
+        if (note) note.remove();
     }
 
     function clearQueueNote() {
-        const note = el.messages && el.messages.querySelector('.ai-queue-note');
+        const current = noteRouteTarget;
+        if (current) current.queueNote = null;
+        if (!viewedStream(current)) return;
+        const bar = panelBar();
+        const note = bar && bar.querySelector('.ai-queue-note');
         if (note) note.remove();
     }
 
@@ -15299,36 +15580,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const text = (note.dataset.reason || '请求失败') + ' · ' + (formatWaitDuration(remain) || '片刻') + '后重试 ' +
             (note.dataset.attempt || 1) + '/' + (note.dataset.max || 1);
         if (label.textContent !== text) label.textContent = text;
-    }
-
-    function showRetryNote(payload) {
-        const bar = el.messages && el.messages.querySelector('.ai-streaming-bar');
-        if (!bar) return;
-        let note = bar.querySelector('.ai-retry-note');
-        if (!note) {
-            note = document.createElement('span');
-            note.className = 'ai-retry-note';
-            const icon = document.createElement('span');
-            icon.className = 'ai-retry-icon';
-            icon.innerHTML = iconSvg('refresh', 11);
-            note.append(icon);
-            const timer = bar.querySelector('.ai-process-timer');
-            bar.insertBefore(note, timer || null);
-        }
-        const attempt = Math.max(1, Math.round(Number(payload && payload.attempt) || 1));
-        const max = Math.max(1, Math.round(Number(payload && payload.max) || 1));
-        const delayMs = Math.max(0, Number(payload && payload.delayMs) || 0);
-        // 原始 reason 是「HTTP 429」这类协议描述：进 UI 前翻译成用户能懂的说法，dataset 里
-        // 存的也是翻译结果，倒计时刷新直接复用（原始值只在这里看一次）。
-        const reason = friendlyRetryReason(payload && payload.reason);
-        note.dataset.reason = reason;
-        note.dataset.attempt = String(attempt);
-        note.dataset.max = String(max);
-        note.dataset.retryAt = String(Date.now() + delayMs);
-        const label = note.querySelector('.ai-retry-text') || document.createElement('span');
-        label.className = 'ai-retry-text';
-        label.textContent = reason + ' · ' + (formatWaitDuration(delayMs) || '片刻') + '后重试 ' + attempt + '/' + max;
-        if (!label.parentNode) note.append(label);
     }
 
     // 服务端参数校验给出上限时（如 max_tokens 超模型上限），Go 侧已自动收敛并重试一次；
@@ -15611,13 +15862,15 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (!current) return;
         // 只更新「当前查看会话」可见的流式状态条 / 提示条
         const onScreen = !!(currentSession() && currentSession().id === current.sessionId);
+        // 提示的 show / clear 必须针对 roundId 命中的这条流，不能按当前查看会话兜底
+        noteRouteTarget = current;
         switch (name) {
             case 'ai-retry': {
-                if (onScreen) showRetryNote(payload);
+                showRetryNote(payload);
                 break;
             }
             case 'ai-queue': {
-                if (onScreen) showQueueNote(payload);
+                showQueueNote(payload);
                 break;
             }
             case 'ai-param-adjust': {
@@ -15626,7 +15879,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             }
             case 'ai-chunk':
                 if (payload.delta) {
-                    if (onScreen) { clearRetryNote(); clearQueueNote(); }
+                    clearRetryNote(); clearQueueNote();
                     markFirstToken(current);
                     current.assistant.content += payload.delta;
                     scheduleStreamRender(current);
@@ -15634,7 +15887,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 break;
             case 'ai-think':
                 if (payload.delta) {
-                    if (onScreen) { clearRetryNote(); clearQueueNote(); }
+                    clearRetryNote(); clearQueueNote();
                     markFirstToken(current);
                     if (!current.thinkStartedAt) current.thinkStartedAt = Date.now();
                     current.assistant.reasoning += payload.delta;
@@ -15658,7 +15911,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 break;
             }
             case 'ai-done': {
-                if (onScreen) { clearRetryNote(); clearQueueNote(); }
+                clearRetryNote(); clearQueueNote();
                 // 本轮思考已结束：挂起的循环确认卡没有继续等待的意义。
                 cancelLoopGuardPrompt(current, 'round-ended');
                 if (current.renderTimer) {
@@ -15773,7 +16026,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 break;
             }
             case 'ai-error':
-                if (onScreen) { clearRetryNote(); clearQueueNote(); }
+                clearRetryNote(); clearQueueNote();
                 if (retryTruncatedRound(current, payload)) break;
                 finishStreamError(payload.message || '请求失败', current);
                 break;
@@ -17258,11 +17511,11 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         saveComposerDraft(currentSession() && currentSession().id);
         pendingEdit = null;
         sessions.push(branch);
-        setActiveSessionId(branch.id);
+        setActiveSessionId(branch.id, 'fork');
         persistSessions();
         logActivity('ai.session', branch.id, {op: 'branch', title: branch.title, from: source.id}, {actor: 'user', source: 'user'});
         renderSessionList();
-        switchSession(branch.id);
+        switchSession(branch.id, 'fork');
         flash('已在新对话中分支（复制 ' + branch.messages.length + ' 条消息）');
     }
 
@@ -17371,6 +17624,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const doc = quoteFullDoc(item);
                 openVirtualDoc(doc.name, doc.content, {readOnlyFixed: true, viewKind: 'document'});
             },
+            // 文本 chip 也走同一份只读预览（与输入区 / 已发送卡片一致）
+            onFileClick: (item) => openAttachmentDoc(item),
         });
         // 旧消息的文本类附件已固化进环境块：给出说明，避免用户以为「我的文件没了」
         if (state.noteEl) {
@@ -17916,7 +18171,10 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         pendingSwitchId = '';
     }
 
-    async function switchSession(id) {
+    // 切会话。origin：调用来源，只进操作记录（detail.via），用于把「视图被谁切走」归因——
+    // 列表点击 / 桥（AI 工具 · 深链 · 跨窗复用事件）/ 补水重试 / 归档兜底等在日志里同形
+    // （actor 硬编码 user），不带来源就无法区分「用户点的」和「程序切的」。未传按 'user'。
+    async function switchSession(id, origin) {
         const mySeq = ++switchSeq;
         let target = sessions.find((s) => s.id === id);
         if (!target) return;
@@ -17938,7 +18196,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     flash('会话正文读取失败：' + (target._loadError || '未知原因'), true);
                     return;
                 }
-                switchSession(id);
+                switchSession(id, origin || 'hydrate-retry');
             });
             return;
         }
@@ -17977,7 +18235,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                         snapAt: Number(target.createdAt) || Date.now(),
                     });
                 }
-                return switchSession(owner.id);
+                return switchSession(owner.id, origin);
             }
             target.sideOf = '';
             persistSessions();
@@ -17992,13 +18250,13 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             // 没发过消息的空会话：切走就删（草稿已转存到工作区槽），列表里不留占位
             discardVirginOnLeave(previous);
         }
-        setActiveSessionId(id);
+        setActiveSessionId(id, 'switch-session');
         syncSessionWatch(id);
         // 切会话即「我改用这个模型了」：窗口默认同步成该会话的账号+条目，新会话才继承得对
         syncActiveFromSession(target);
         saveAIConfig();
         clearSessionUnread(target);
-        logActivity('ai.session', id, {op: 'switch', title: target.title || ''}, {actor: 'user', source: 'user'});
+        logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
         stickBottom = true;
         pendingEdit = null;
         // 输入框 / 附件换成目标会话自己的草稿（各会话互不夹带）；目标若是新建的空会话，
@@ -18075,7 +18333,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             const inherited = inheritModelTarget();
             pinSessionModel(spare, inherited.profile, inherited.entry);
             pendingEdit = null;
-            switchSession(spare.id);
+            switchSession(spare.id, 'new-session');
             flash('已复用空会话');
             if (el.input) el.input.focus();
             return;
@@ -18091,7 +18349,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 这个新建的空会话还会被当成「离开的空会话」删掉）。
         invalidatePendingSwitch();
         sessions.push(session);
-        setActiveSessionId(session.id);
+        setActiveSessionId(session.id, 'new-session');
         // 立刻落盘：不写的话磁盘上的 activeSessionId 还是别的工作区那条老会话，
         // 下一次配置重读（打开面板 / 窗口聚焦 / 2s 节流）就会把面板带回去。
         saveAIConfig();
@@ -18129,7 +18387,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 同 newSession：新建即作废在飞的切换意图
         invalidatePendingSwitch();
         sessions.push(session);
-        setActiveSessionId(session.id);
+        setActiveSessionId(session.id, 'new-session');
         // 立刻落盘，理由同 newSession：别的工作区那条老会话不能把面板带回去
         saveAIConfig();
         // 不接工作区草稿（第二个参数传 null 跳过「空会话接工作区草稿」分支）
@@ -18166,7 +18424,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         pendingEdit = null;
         invalidatePendingSwitch();
         sessions.push(session);
-        setActiveSessionId(session.id);
+        setActiveSessionId(session.id, 'new-session');
         saveAIConfig();
         // 不接工作区草稿（会话沙盒不该吃工作区草稿）
         loadComposerDraft(session.id, null);
@@ -18465,7 +18723,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 同工作区 / 未关联：立即切过去并接回草稿（含工作区槽里的暂存）。
         // 跨工作区：不写 active，靠 switchSession 在目标工作区落地（对齐 newSessionInWorkspace）。
         if (!crossWorkspace) {
-            setActiveSessionId(session.id);
+            setActiveSessionId(session.id, 'new-session');
             saveAIConfig();
         }
         loadComposerDraft(session.id, session);
@@ -18475,7 +18733,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (crossWorkspace) {
             Promise.resolve(sessionStore && sessionStore.flush ? sessionStore.flush() : null)
                 .catch(() => {})
-                .then(() => switchSession(session.id));
+                .then(() => switchSession(session.id, 'new-session'));
         } else {
             syncActiveSessionUI();
             if (el.input) el.input.focus();
@@ -18516,10 +18774,10 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 const fresh = makeSessionWithRoot();
                 sessions.push(fresh);
                 persistSessions();
-                switchSession(fresh.id);
+                switchSession(fresh.id, 'archive-fallback');
             } else {
                 persistSessions();
-                switchSession(next.id);
+                switchSession(next.id, 'archive-fallback');
             }
             flash('已归档会话：' + (session.title || '新会话'));
             return;
@@ -20647,6 +20905,47 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         });
     };
 
+    // 通用附件只读预览：输入区 file chip / 已发送附件卡片 / 原地编辑 chip 共用。
+    // 粘贴胶囊（collapse 档）仍走上面可编辑的 openPasteDoc，这里只处理「已固化的附件」。
+    // 规则：粘贴文本且已落盘 → 按 path 读全文（content 只是给模型的说明）；
+    // 其余有 content 的 → 直接展示 content（≤64KB 的附件正文随消息走）；
+    // 只有 path 的 → 按 path 读。任何读取失败都明确提示，不静默打开空白页。
+    const openAttachmentDoc = async (item) => {
+        if (typeof openVirtualDoc !== 'function' || !item) return;
+        const name = item.label || (String(item.path || '').split(/[\\/]/).pop()) || '附件';
+        const pastedPath = String(item.path || '').replace(/\\/g, '/');
+        // 新消息带 source='paste'；旧消息没有该字段，但粘贴落盘路径都在 .cadt/tmp/paste/ 下，
+        // 按路径特征也能认出来——否则旧消息只会展示给模型的说明文本，看不到真正正文。
+        const isPastedFile = item.source === 'paste' || /\.cadt\/tmp\/paste\//.test(pastedPath);
+        const needPath = !!item.path && (isPastedFile || !item.content);
+        if (!needPath) {
+            const content = aiTextOf(item.content);
+            if (!content) {
+                flash('这条附件没有可预览的正文', true);
+                return;
+            }
+            openVirtualDoc(name, content, {readOnlyFixed: true, viewKind: 'document'});
+            return;
+        }
+        let read;
+        try {
+            read = await readTextFile(item.path, null);
+        } catch (e) {
+            // >10MB 是预览闸（文件还在），不能误导用户去清缓存；其余才是文件缺失/损坏。
+            if (e && e.code === 'large') {
+                flash('附件超过 10MB，无法在预览中打开：' + item.path +
+                    '\n（可用 read_file 按行查看，或用外部编辑器打开）', true);
+            } else {
+                // .cadt/tmp/paste/ 会被一键清缓存回收，落盘附件可能已不存在——必须说清楚，
+                // 不能静默失败让用户以为「点了没反应」。
+                flash('附件文件已不存在或无法读取：' + item.path +
+                    '\n（临时粘贴目录 .cadt/tmp/paste 可能已被清理）', true);
+            }
+            return;
+        }
+        openVirtualDoc(name, aiTextOf(read && read.text), {readOnlyFixed: true, viewKind: 'document'});
+    };
+
     let composerMod = createAIComposer({
         el,
         backend,
@@ -20700,6 +20999,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         openVirtualDoc,
         // 长文本粘贴胶囊点击开可编辑虚拟标签页
         openPasteDoc,
+        // 附件 chip 点击开只读预览（与已发送卡片 / 编辑区共用）
+        openAttachmentDoc,
     });
     // 打字增行（composer 自动长高）不经过任何渲染路径：input 事件带一次刷新。
     // defer 到本轮事件循环末尾——事件接线函数里的 resizeInput 监听注册得更晚，
@@ -20876,7 +21177,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         row.append(body, go);
         row.addEventListener('click', () => {
             hideChipsPop();
-            switchSession(sessionId);
+            switchSession(sessionId, 'mailbox-click');
         });
         host.appendChild(row);
     }
@@ -21016,8 +21317,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         getPendingEdit: () => pendingEdit,
         // 上下文超阈时触发一次自动压缩；压缩统一收口后再恢复信箱。
         onOverBudget: (session) => maybeAutoCompact(session),
-        // 会话间投递（阶段 H）：选址列表按工作区过滤，默认只列同工作区
-        getSessions: () => sessions,
+        // 会话间投递（阶段 H）：选址列表按工作区过滤，默认只列同工作区；排除隐藏工作区的会话
+        getSessions: () => getVisibleSessions(),
         workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
         // 信箱增减 → 头部「信箱」胶囊角标刷新（noticesMod 内部各变更点回调）
         onChanged: () => updateMailboxChip(),
@@ -21108,6 +21409,17 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         requestActionApproval: (session, toolMessage, info) => requestActionApproval(session, toolMessage, info),
         // 认知索引只读两件的启用门（默认关；写能力由能力快照决定，认知 edit 不在子代理面内）
         cognitionOn: () => cognitionMod.isEnabled(),
+        // 插件工具（2026-11-29）：只有快照 tools.pluginTools=true 的 preset 才会被问到。这里
+        // 沿用主代理同一份三层授权（用户勾过的天然继承），档位由**快照的只读性**决定——
+        // 子代理的权限由 preset 定死，不看父会话档：只读快照只放 readOnly 工具，可写快照
+        // 走非只读档（非 readOnly 工具也下发）。计划模式恒 false（子代理没有计划模式）。
+        pluginToolDefsForSubagent: (sub) => {
+            if (!pluginToolsMod) return [];
+            const caps = sub && sub.capabilities;
+            if (!(caps && caps.tools && caps.tools.pluginTools === true)) return [];
+            const readOnlyFace = !!(caps.fs && caps.fs.mode === 'read-only');
+            return pluginToolsMod.authorizedPluginToolDefs(pluginToolAuth(), readOnlyFace ? 'read' : 'edit', false);
+        },
         // 子代理详情落在内容区标签页（编辑区收起时由 main.js 的 revealEditorForContent 展开；
         // 不动面板形态）。悬浮窗没有内容区，置 null 让调用方退回面板内覆盖层。
         openAgentTab: !openAgentTab || window.__aiFloatWindow ? null : (spec) => openAgentTab(spec),
@@ -22117,7 +22429,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             if (target && target._stub && !(await ensureSessionLoaded(target))) {
                 throw new Error('会话正文读取失败：' + (target._loadError || '未知原因'));
             }
-            await switchSession(String(id || ''));
+            await switchSession(String(id || ''), 'bridge');
             return currentSession() ? {id: currentSession().id, title: currentSession().title} : null;
         },
         bridgeRenameSession: async (id, title, callerSessionId) => {
@@ -22336,10 +22648,26 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             // 取最近活动的一条（与列表排序同源），避免切到一条很早以前的旧对话
             pool.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
             const target = pool[0];
-            if (target.id !== activeSessionId()) switchSession(target.id);
+            if (target.id !== activeSessionId()) switchSession(target.id, 'workspace-menu');
             // 切过去的会话可能在那组的很下面、或整组收着：展开分组并滚进视野，
             // 否则用户点了「切换到此工作区」却在列表里找不到它（主区已经换了，列表没跟）。
             sessionListMod.revealSession(target.id, target);
+            return true;
+        },
+        // 关闭工作区后：若当前会话归属被隐藏的工作区，切到第一条可见会话；
+        // 一条可见会话都没有就新建一条「无工作区沙盒」——绝不 newSession()，否则它的根
+        // 可能仍是刚隐藏的目录（活动文件父目录 / 多工作区焦点根），建出来立刻又被过滤掉。
+        bridgeEnsureVisibleSession: () => {
+            const visible = getVisibleSessions();
+            const current = currentSession();
+            if (current && visible.some((s) => s.id === current.id)) return false;
+            const pool = visible.filter((s) => isWorkspaceEligibleSession(s))
+                .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+            if (pool.length) {
+                switchSession(pool[0].id, 'ensure-visible');
+                return true;
+            }
+            newNoWorkspaceSession();
             return true;
         },
         // 把「当前会话」带到切换后的槽位。切模式会换 activeSession 的 key

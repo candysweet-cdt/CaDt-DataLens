@@ -94,11 +94,25 @@ export function scopeRootOf(session, env) {
 // B 窗口读到后按自己的工作区改回再写盘，面板就在两个会话之间来回跳（2026-11-19 报告）。
 // 每个工作区各记一条：切工作区时自然读到该工作区上次的会话，窗口之间不再互相驱动。
 // 老配置只有 activeSessionId：没有本工作区条目时回退到它（保持既有恢复语义）。
-export function activeSessionIdFor(config, ownKey) {
+// opts.noGlobalFallback：运行期读数用。全局值是多窗口共享的「最后写入者」状态，运行期
+// ownKey 没有条目时吃它会跟着别的窗口翻（2026-11-29「看着 md 被跳会话」根因之一），
+// 该场景由调用方粘滞在最近一次有效指向；全局回退只留给启动恢复窗口。
+export function activeSessionIdFor(config, ownKey, opts = {}) {
     const map = (config && config.activeSessionByWorkspace) || {};
     const keyed = ownKey && typeof map === 'object' ? aiTextOf(map[ownKey]) : '';
     if (keyed) return keyed;
+    if (opts.noGlobalFallback) return '';
     return aiTextOf(config && config.activeSessionId);
+}
+
+// 热重读后的视图指向裁决（纯函数）：config 整体替换（磁盘值 = 别的窗口最后一次写入）
+// 不许把本窗口视图偷走——面板正在显示的会话仍存在时一律返回它，由调用方写回本工作区
+// 条目；它已被删 / 被归档过滤才返回 ''，交给磁盘值与既有兜底。hasSession 由调用方注入
+// （面板闭包里的 sessions 表），保持本函数可表驱动测试。
+export function activeIdAfterConfigReload(viewedId, hasSession) {
+    const id = aiTextOf(viewedId);
+    if (!id) return '';
+    return typeof hasSession === 'function' && hasSession(id) ? id : '';
 }
 
 // 记住某个工作区当前打开的会话（id 为空 = 清除该工作区条目）。

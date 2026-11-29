@@ -3,7 +3,7 @@
 // 磁盘存储才有「复制会话路径」；普通对话不再出现一排灰掉的无关项。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration} from '../../../src/ai/session/ai-session-list.js';
+import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText} from '../../../src/ai/session/ai-session-list.js';
 import {ICONS} from '../../../src/core/icons.js';
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};
@@ -107,10 +107,11 @@ test('每个菜单项都有已注册的图标（菜单图标不缺、不拼错�
     }
 });
 
-// 工作区分组头「⋯」菜单：有路径给完整工作区操作、无路径只给打开类、关闭仅当前工作区出现。
-const wsEnv = (recent = []) => ({recent, baseName: (p) => String(p || '').split('/').pop()});
+// 工作区分组头「⋯」菜单：有路径给完整工作区操作+关闭此工作区、无路径只给打开类。
+// 关闭是全局语义，对所有带 path 的分组出现（不限当前工作区）。
+const wsEnv = (recent = [], hidden = false) => ({recent, hidden, baseName: (p) => String(p || '').split('/').pop()});
 
-test('工作区菜单（有路径，非当前）：资源管理器/复制路径/新窗口/新建会话，无关闭', () => {
+test('工作区菜单（有路径，非当前）：完整工作区操作，出现关闭此工作区', () => {
     const items = buildWorkspaceMenuItems({path: 'D:/repos/foo', current: false}, wsEnv());
     const labels = labelsOf(items);
     assert.ok(labels.includes('在文件资源管理器中显示'));
@@ -118,18 +119,26 @@ test('工作区菜单（有路径，非当前）：资源管理器/复制路径/
     assert.ok(labels.includes('在新窗口打开此工作区'));
     assert.ok(labels.includes('在此工作区新建会话'));
     assert.ok(labels.includes('打开文件夹…'));
-    assert.ok(!labels.includes('关闭当前工作区'));
+    assert.ok(labels.includes('关闭此工作区'), '非当前工作区也应能关闭（隐藏）');
+    assert.ok(!labels.includes('关闭当前工作区'), '旧文案不应再出现');
     // 每个非分隔、非子菜单项都要有 act
     for (const item of items) {
         if (!item.sep && !item.submenu) assert.ok(item.act, '缺少 act: ' + JSON.stringify(item));
     }
 });
 
-test('工作区菜单（当前工作区）：新窗口项禁用，出现关闭当前工作区', () => {
+test('工作区菜单（当前工作区）：新窗口项禁用，关闭此工作区仍出现', () => {
     const items = buildWorkspaceMenuItems({path: 'D:/repos/foo', current: true}, wsEnv());
     const labels = labelsOf(items);
-    assert.ok(labels.includes('关闭当前工作区'));
+    assert.ok(labels.includes('关闭此工作区'));
     assert.equal(items.find((it) => it.act === 'openNewWindow').disabled, true);
+});
+
+test('工作区菜单（已隐藏）：给取消隐藏此工作区，不再给关闭', () => {
+    const items = buildWorkspaceMenuItems({path: 'D:/repos/foo', current: false}, wsEnv([], true));
+    const labels = labelsOf(items);
+    assert.ok(labels.includes('取消隐藏此工作区'));
+    assert.ok(!labels.includes('关闭此工作区'));
 });
 
 test('工作区菜单（未关联工作区）：只给打开类，无路径相关项与关闭', () => {
@@ -137,7 +146,7 @@ test('工作区菜单（未关联工作区）：只给打开类，无路径相�
     const labels = labelsOf(items);
     assert.ok(labels.includes('打开文件夹…'));
     assert.ok(!labels.includes('复制工作区路径'));
-    assert.ok(!labels.includes('关闭当前工作区'));
+    assert.ok(!labels.includes('关闭此工作区'));
 });
 
 test('工作区菜单：最近打开以子菜单给出，act=openRecent 带路径', () => {
@@ -413,6 +422,15 @@ test('subgroupFolded：默认展开，仅显式折叠过才收起', () => {
     assert.equal(subgroupFolded('active:ws1:前端', {folded}), true, '显式折叠的桶收起');
     assert.equal(subgroupFolded('active:ws1:后端', {folded}), false, '没折叠过的默认展开');
     assert.equal(subgroupFolded('x', {}), false, '无 folded 集合不报错，默认展开');
+});
+
+// 会话条目副标题：条数走 core/humanize 千分位，只改 UI 文案，不动给模型看的数字字段。
+test('sessionMetaText：条数带千分位，归档前缀与时间文案原样拼接', () => {
+    assert.equal(sessionMetaText(12, false, '刚刚'), '12 条消息 · 刚刚');
+    assert.equal(sessionMetaText(1234, false, '今天 10:00'), '1,234 条消息 · 今天 10:00');
+    assert.equal(sessionMetaText(1234567, false, '昨天'), '1,234,567 条消息 · 昨天');
+    assert.equal(sessionMetaText(1234, true, '2026-01-02'), '已归档 · 1,234 条消息 · 2026-01-02');
+    assert.equal(sessionMetaText(0, false, '刚刚'), '0 条消息 · 刚刚');
 });
 
 

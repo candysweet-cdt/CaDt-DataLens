@@ -20,7 +20,10 @@ import {listModelOptions} from '../ai/agent/ai-agent-model.js';
 export function createAppActionContext(deps) {
     function appActionDocInfo(doc) {
         if (!doc) return null;
-        const info = {name: doc.name, path: doc.path || '', mode: doc.mode || '', dirty: !!doc.dirty, format: (doc.format && doc.format.id) || ''};
+        // id 是标签的稳定唯一标识：文件 doc 由 ++docSeq 生成（数字），虚拟 doc 由创建点传入
+        // （如 browser-xxx），DOM 上是 tab.dataset.docId。get_state 的 tabs 与 activate_tab {id}
+        // 用它精确定位——多分屏 / 同名文件 / 无 path 的虚拟标签靠 index/path 都可能选错。
+        const info = {id: doc.id, name: doc.name, path: doc.path || '', mode: doc.mode || '', dirty: !!doc.dirty, format: (doc.format && doc.format.id) || ''};
         // 浏览器标签给 AI 一个精确定位线索：name 可能是「新标签页」（无 URL），光靠 name/index
         // 不足以让模型选对要接管的标签。只读增强，文件标签不带这两个字段。
         if (doc.browser) {
@@ -154,6 +157,13 @@ export function createAppActionContext(deps) {
 
     function appActionResolveDoc(ref) {
         if (ref == null || ref === '') return deps.file();
+        // 对象形式 {id}：按 doc.id 精确匹配（文件 doc 是数字 id，虚拟 doc 是字符串 id，
+        // String 归一后都能命中）。必须用对象而不能是裸数字——文件 doc 的数字 id 会和
+        // 数字 index 撞车：activate_tab {id:2} 要的是 id=2 的标签，不是第 2 个标签。
+        if (typeof ref === 'object' && ref.id != null) {
+            const id = String(ref.id);
+            return deps.docs().find((d) => String(d.id) === id) || null;
+        }
         if (typeof ref === 'number' && Number.isFinite(ref)) {
             const idx = ref < 0 ? deps.docs().length + ref : ref;
             return deps.docs()[idx] || null;
@@ -369,7 +379,37 @@ export function createAppActionContext(deps) {
             (list.slice(0, 30).map((item) => item.name).join('、') || '（市场为空或拉取失败）'));
     }
 
+    // ===== app_control 三个新动作的参数整形（从 main.js 组合根下沉，超线治理）=====
+    // 全是「读 + 整形」，不写状态：把 p 归一成宿主可直接用的值，组合根只留接线。
+    function activateTabRefOf(p) {
+        return p.id != null ? {id: p.id} : (p.index != null ? p.index : p.path);
+    }
+    function activateTabMissingText(p) {
+        return p.id != null ? 'id=' + p.id : (p.index != null ? p.index : p.path);
+    }
+    function memoListFilterOf(p) {
+        const f = {};
+        if (p.block_id != null) f.blockId = String(p.block_id);
+        if (p.tag != null && String(p.tag).trim() !== '') f.tag = String(p.tag).trim();
+        if (p.q != null && String(p.q).trim() !== '') f.q = String(p.q);
+        return f;
+    }
+    function memoListResultOf(scope, listed) {
+        return {scope: scope === 'global' ? 'global' : 'workspace', text: listed.text,
+            images: Array.isArray(listed.images) ? listed.images : [],
+            missingImages: Array.isArray(listed.missingImages) ? listed.missingImages : []};
+    }
+    function assertAppPageId(pageId) {
+        if (!pageId) throw new Error('page_id 为空；用应用页面的纯 id（如 usage-stats / schedules / agents），不是中文名称');
+        return pageId;
+    }
+
     return {
+        activateTabRefOf,
+        activateTabMissingText,
+        memoListFilterOf,
+        memoListResultOf,
+        assertAppPageId,
         appActionDocInfo,
         appActionFindBrowserDoc,
         APP_TAB_KIND_LABELS,

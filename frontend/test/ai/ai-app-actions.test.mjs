@@ -21,6 +21,8 @@ const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
 const constantsSrc = read('ai/core/ai-constants.js');
 const panelSrc = read('ai/ai-panel.js');
 const mainSrc = read('main.js');
+// activate_tab 的参数整形已下沉到域模块（组合根超线治理），断言改在域模块里核对。
+const appActionCtxSrc = read('shell/app-action-context.js');
 
 // 1) cadt-ui 技能的动作表：`- action_name …`
 function skillActions(text) {
@@ -108,6 +110,61 @@ test('listSkillsRaw 接线：content 直取内置正文，cadt-ui 按开关隐�
     assert.ok(/builtin\.name === 'cadt-ui' && !appControlOn\(\)/.test(panelSrc),
         'cadt-ui 必须在应用操作关闭时隐藏（技能表跟着消失）');
     assert.ok(!/builtinSkillText/.test(panelSrc), 'builtinSkillText 已随技能文件化删除，不应再出现');
+});
+
+// get_memo 的图片自动注入是「技能表文案 ↔ 宿主透传 ↔ 面板入队」三方契约：
+// 技能表是模型唯一能看到的动作说明，写了自动附加但宿主没回传 images 就是骗模型；
+// 宿主回了 images 但面板没入队则模型永远看不到图。这里钉住三处。
+test('get_memo：技能表声明贴图自动附加，宿主与面板透传实现一致', () => {
+    const line = constantsSrc.split('\n').find((l) => /'- get_memo \{/.test(l));
+    assert.ok(line, '技能表应有 get_memo 动作行');
+    assert.ok(/多模态附件自动附加/.test(line), '技能表应告诉模型命中条目的贴图会自动附加到对话');
+    assert.ok(/read_image/.test(line), '技能表应说明超限贴图改用 read_image 定点查看');
+    const getMemoCase = mainSrc.slice(mainSrc.indexOf("case 'get_memo':"), mainSrc.indexOf("case 'add_memo':"));
+    assert.ok(/memoListResultOf\(/.test(getMemoCase), 'main.js 的 get_memo 应经域模块整形回传');
+    // 回传结构下沉到 memoListResultOf：images/missingImages 在这里钉死，删任一字段即红。
+    assert.ok(/function memoListResultOf\(scope, listed\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(appActionCtxSrc),
+        '域模块 memoListResultOf 应回传 images 与 missingImages 给 AI 面板');
+    const appCase = panelSrc.slice(panelSrc.indexOf("case 'app_control':"));
+    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage/.test(appCase),
+        'ai-panel 的 app_control 分支应把 get_memo 图片入队（轮末 flush）');
+});
+
+// open_app_page 是「直接开应用页面标签页」的只读导航动作：技能表用纯 id、宿主不传 root
+// （perWorkspace 页由 openAppPageTab 按当前工作区解析）、计划模式放行（不在拦截名单里）。
+// 三方对账之外再钉住这三条契约，避免有人改回中文 label / 传 root / 加进计划模式拦截。
+test('open_app_page：纯 id 导航、宿主按当前工作区解析、计划模式放行', () => {
+    const line = constantsSrc.split('\n').find((l) => /'- open_app_page \{/.test(l));
+    assert.ok(line, '技能表应有 open_app_page 动作行');
+    assert.ok(/page_id 用应用页面的纯 id/.test(line), '技能表应说明 page_id 用纯 id（不是中文名称）');
+    assert.ok(/计划模式可用/.test(line), '技能表应说明这是只读导航、计划模式可用');
+    const caseSrc = mainSrc.slice(mainSrc.indexOf("case 'open_app_page':"), mainSrc.indexOf("case 'set_setting':"));
+    assert.ok(/openAppPageTab\(pageId\)/.test(caseSrc), '宿主应调 openAppPageTab(pageId) 且只传纯 id（不传 root）');
+    assert.ok(/APP_PAGES\.map/.test(caseSrc), '未知 id 的错误提示应列 APP_PAGES 可用 id');
+    // 计划模式拦截名单（ai-panel.js app_control 分支）不得含 open_app_page——只读导航应放行
+    const appControlCase = panelSrc.slice(panelSrc.indexOf("case 'app_control':"), panelSrc.indexOf("const params = (input.params"));
+    assert.ok(!/open_app_page/.test(appControlCase), 'open_app_page 是只读导航，不应进计划模式拦截名单');
+});
+
+// activate_tab 扩展 id 定位：技能表参数说明 ↔ 宿主 resolve 契约必须对齐。
+// id 是 get_state.tabs 暴露的稳定唯一 id，多分屏 / 同名文件 / 无 path 虚拟标签靠
+// index/path 会选错；宿主把 id 包成对象传 appActionResolveDoc，避免数字 id 与 index 撞车。
+test('activate_tab：技能表声明 id 优先，宿主按 {id} 精确定位', () => {
+    const line = constantsSrc.split('\n').find((l) => /'- activate_tab \{/.test(l));
+    assert.ok(line, '技能表应有 activate_tab 动作行');
+    assert.ok(/\{id\|index\|path\}/.test(line), '技能表应声明 id / index / path 三种定位方式');
+    assert.ok(/get_state/.test(line) && /优先用 id/.test(line),
+        '技能表应说明 id 来自 get_state.tabs 且优先使用（否则模型不知道去哪拿 id）');
+    const start = mainSrc.indexOf("case 'activate_tab':");
+    const end = mainSrc.indexOf("case 'close_tab':", start);
+    assert.ok(start >= 0 && end > start, '找不到 activate_tab 分支');
+    const act = mainSrc.slice(start, end);
+    // ref 整形下沉到 app-action-context.js 的 activateTabRefOf：id 包成对象避免与 index 撞车。
+    assert.ok(/function activateTabRefOf\(p\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(appActionCtxSrc),
+        '域模块 activateTabRefOf 应把 id 包成对象传 appActionResolveDoc（裸数字会与 index 撞车）');
+    assert.ok(/activateTabRefOf\(p\)/.test(act), '宿主 activate_tab 应调用域模块的 activateTabRefOf');
+    assert.ok(/revealTabById\(doc\.id\)/.test(act),
+        '按 id 激活后应调 revealTabById 把目标标签滚进可视区');
 });
 
 // 改名后的别名方向守卫：旧名只能做静默别名，不能回潮进技能表；新名必须两处齐全。

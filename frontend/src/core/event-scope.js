@@ -32,6 +32,9 @@ export const EVENT_SCOPES = Object.freeze({
     // 设置变更广播（多窗口）：任一窗口改设置后发全量快照，其他窗口原地合并内存副本并重绘。
     // app 级不按 sender 过滤——发出的窗口自己也收，接收方按值比较，无变化即跳过（幂等）。
     'settings-changed': 'app',
+    // 「关闭工作区」隐藏集合变更（全局）：payload 为归一后的 workspace key 数组。
+    // 所有窗口都更新自己的隐藏集合并刷新会话列表；发送方自己也收，按值比较幂等。
+    'workspace-hidden-changed': 'app',
     // 桌面控制状态广播：payload {sessionId, enabled}——别的窗口改了同一会话的启用状态时，
     // 收到的一方刷新胶囊 / 权限面板显示（会话级授权，不再有单飞抢占语义）
     'desktop-grant-changed': 'app',

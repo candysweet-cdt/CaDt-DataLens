@@ -12,6 +12,7 @@ import {bindEditableContextMenuFallback} from './shell/edit-menu.js';
 import {copyImageBlobToClipboard} from './core/image-clipboard.js';
 import {copyTextToClipboard} from './core/clipboard.js';
 import {kvGetJson} from './core/kv-store.js';
+import {pathKey} from './core/event-scope.js';
 import {SETTINGS_KEY} from './core/storage-keys.js';
 import {prepareImagePayload} from './ai/tools/ai-image-encode.js';
 import {normalizeTermText} from './ai/tools/ai-terminal-tools.js';
@@ -24,6 +25,7 @@ import {createActivityLog} from './core/activity-log.js';
 import {createDbUi} from './db/db-ui.js';
 import {createMavenPanel} from './maven/maven-panel.js';
 import {createDbTableTabView, createDbConsoleTabView, createDbRedisKeyTabView} from './db/db-tab-views.js';
+import {devtoolsPageMounters} from './devtools/mounters.js';
 import {configureDbSessions} from './db/db-sessions.js';
 import {createDbAppActions} from './db/db-app-actions.js';
 import {iconSvg, renderMenuIcon} from './core/icons.js';
@@ -43,6 +45,7 @@ import {validateJsonSchema} from './core/jsonschema.js';
 import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './shell/plugins.js';
 import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './shell/plugin-commands-model.js';
 import * as pluginToolsMod from './shell/plugin-tools.js';
+import * as pluginServicesMod from './shell/plugin-services.js';
 import * as pluginHostWiring from './shell/plugin-host-wiring.js';
 import {createPluginImporter} from './shell/plugin-importer.js';
 import {createPluginCommandHost} from './shell/plugin-command-host.js';
@@ -131,6 +134,7 @@ import {createDialogDrag} from './core/dialog-drag.js';
 import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core/wails-runtime.js';
 import {createAppEventBridge, setAppEventBridge} from './core/app-events.js';
 import {isMultiWorkspace, configureMultiProbe} from './core/root-scope.js';
+import {createWorkspaceHiddenCtl} from './shell/workspace-hidden-ctl.js';
 import {createViewRoot} from './shell/view-root.js';
 import {createWipeguardRoots} from './shell/wipeguard-roots.js';
 import {createAppActionContext} from './shell/app-action-context.js';
@@ -200,6 +204,17 @@ window.__appEvents = appEvents;
 setAppEventBridge(appEvents);
 // 暴露给插件作者与调试：生产环境插件同样可以直接访问 window.go
 window.__backend = backend;
+// 「关闭工作区」隐藏集合的宿主接线（实现在 shell/workspace-hidden-ctl.js）。
+const workspaceHiddenCtl = createWorkspaceHiddenCtl(() => ({
+    get rt() { return rt; },
+    get appEvents() { return appEvents; },
+    get aiPanel() { return aiPanel; },
+    get isMultiWorkspace() { return isMultiWorkspace; },
+    get workspaceFolder() { return workspaceFolder; },
+    get closeFolder() { return closeFolder; },
+    get flash() { return flash; },
+    get baseNameOf() { return baseNameOf; },
+}));
 
 // ===== 文件地图（组合根，按职责分区）=====
 // 精确行号刻意不写在这里——会随改动漂移。查 main.map.md（由 scripts/gen-file-maps.mjs 生成/刷新）。
@@ -826,7 +841,7 @@ const APP_ACTIONS = [
     'set_view', 'goto_line', 'list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark',
     'toggle_sidebar', 'set_sidebar_view', 'toggle_terminal', 'set_dock_view', 'toggle_ai_panel',
     'split_open', 'split_editor', 'move_tab_to_group', 'focus_editor_group', 'merge_editor_groups',
-    'toggle_fullscreen', 'toggle_always_on_top', 'set_theme', 'open_settings', 'set_setting',
+    'toggle_fullscreen', 'toggle_always_on_top', 'set_theme', 'open_settings', 'open_app_page', 'set_setting',
     'get_settings_tree', 'set_setting_row',
     'ai_new_session', 'ai_switch_session', 'ai_rename_session', 'ai_set_session_group', 'flash', 'refresh_explorer', 'reveal_in_explorer',
     'type_text', 'press_key', 'click',
@@ -874,9 +889,8 @@ const {
     appActionDocCaret, appActionResolveDoc, appActionDispatchClick, appActionDispatchKey,
     appActionDescribeNode, appActionEditableTarget, appActionDocText, appActionTermTail,
     appActionAIConfig, appActionAgentSnapshot, appActionWorkspacePath, appActionGroupBrief,
-    appActionResolveGroup, appActionInstallUrlFromName,
+    appActionResolveGroup, appActionInstallUrlFromName, activateTabRefOf, activateTabMissingText, memoListFilterOf, memoListResultOf, assertAppPageId,
 } = appActionMod;
-
 async function runAppAction(action, params, scope, callerSessionId, requestActionApproval) {
     const actionScope = scope || 'full';
     const p = params || {};
@@ -1096,9 +1110,9 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
             return {workspace: workspaceFolder || dir};
         }
         case 'activate_tab': {
-            const doc = appActionResolveDoc(p.index != null ? p.index : p.path);
-            if (!doc) throw new Error('找不到标签：' + (p.index != null ? p.index : p.path));
-            await activateDoc(doc);
+            const doc = appActionResolveDoc(activateTabRefOf(p)); // id > index > path，id 按 data-doc-id 精确 reveal
+            if (!doc) throw new Error('找不到标签：' + activateTabMissingText(p));
+            await activateDoc(doc); if (p.id != null && editorGroupsMod.revealTabById) editorGroupsMod.revealTabById(doc.id);
             return {active: appActionDocInfo(file)};
         }
         case 'close_tab': {
@@ -1306,20 +1320,15 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
             return {opened: true, message: memoApi.open(p.scope)};
         }
         case 'get_memo': {
-            // 返回紧凑文本清单（含条目/块 id），模型后续 update/remove 直接引用；
-            // 可选过滤：block_id（某分组）/ tag（某标签）/ q（文本包含）
-            const filter = {};
-            if (p.block_id != null) filter.blockId = String(p.block_id);
-            if (p.tag != null && String(p.tag).trim() !== '') filter.tag = String(p.tag).trim();
-            if (p.q != null && String(p.q).trim() !== '') filter.q = String(p.q);
-            return {scope: p.scope === 'global' ? 'global' : 'workspace', text: await memoApi.list(p.scope, filter)};
+            return memoListResultOf(p.scope, await memoApi.list(p.scope, memoListFilterOf(p))); // 清单+贴图，整形在域模块
         }
         case 'add_memo': {
             const tags = Array.isArray(p.tags) ? p.tags.map((t) => String(t)) : undefined;
-            return {result: await memoApi.add(p.scope, p.kind, p.block_id, String(p.text == null ? '' : p.text), tags)};
+            return {result: await memoApi.add(p.scope, p.kind, p.block_id, String(p.text == null ? '' : p.text), tags, p.title)};
         }
         case 'update_memo': {
             const patch = {};
+            if (p.title != null) patch.title = String(p.title);
             if (p.text != null) patch.text = String(p.text);
             if (p.kind != null) patch.kind = String(p.kind);
             if (Array.isArray(p.tags)) patch.tags = p.tags.map((t) => String(t));
@@ -1359,6 +1368,12 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
             }
             openSettings(pane);
             return {opened: true, pane};
+        }
+        case 'open_app_page': {
+            const pageId = assertAppPageId(String(p.page_id || '').trim()); // 纯 id；宿主按当前工作区解析
+            const doc = openAppPageTab(pageId);
+            if (!doc) throw new Error('未知应用页面 id「' + pageId + '」。可用：' + APP_PAGES.map((page) => page.id).join(', '));
+            return {opened: true, page_id: pageId, id: doc.id};
         }
         case 'set_setting': {
             const key = String(p.key || '').trim();
@@ -2166,6 +2181,7 @@ const defaultSettings = {
     // 个性化（称呼 / 名字 / 风格 / 人设 / 长期指令）总开关；不进下方 fineInjectKeys 迁移列表
     aiInjectPersona: true,
     writingMode: false,
+    memoFont: 'default', // 便签正文字体档位：default / large / mono（档位表在 bridge/memo-model.js）
     writingFont: 'kaiti',
     writingFontSize: 16,
     writingPaper: 'off',
@@ -2420,6 +2436,8 @@ const settingsUI = createSettingsUI({
     get applyCompletionSettingsToAll() { return () => applyCompletionSettingsToAllDocs(); },
     get applySidebarUI() { return applySidebarUI; },
     get applyWritingMode() { return applyWritingMode; },
+    // 便签字体档位变更时重绘已开面板（bridgeUI 后置定义，getter 延迟求值避开 TDZ）
+    get repaintMemoFont() { return () => { if (bridgeUI && bridgeUI.repaintMemoFont) bridgeUI.repaintMemoFont(); }; },
     get backend() { return backend; },
     get cancelAutoSave() { return cancelAutoSave; },
     get cjkFonts() { return cjkFonts; },
@@ -2486,7 +2504,46 @@ const settingsUI = createSettingsUI({
     get updateWritingStats() { return updateWritingStats; },
     get workspaceFolder() { return currentRoot(); },
 });
-const {actRel, activityLog, applyIntegration, applyReadOnlyToDoc, applyRemoteSettings, applySettings, closeDialogs, closeTopDialog, getConfirmAction, setConfirmAction, countWords, currentTheme, cursorPositionForDoc, elsDialogs, elsSettings, getFormatSettings, installReadOnlyGuards, openDialogEl, openNameDialog, openSaveConflictDialog, openSettings, openSettingsAtRow, persistSettingsLight, reconcileThemes, refreshThemes, rtFullscreen, scheduleWordCount, selectSettingsPane, setCodeStyle, setIconTheme, setTheme, syncIntegrationStatus, setSyncedOpenMode, toggleAlwaysOnTop, toggleCodeWrap, toggleFullscreen, updateLockButton, updateWordCount} = settingsUI;
+const {
+    actRel,
+    activityLog,
+    applyIntegration,
+    applyReadOnlyToDoc,
+    applyRemoteSettings,
+    applySettings,
+    closeDialogs,
+    closeTopDialog,
+    getConfirmAction,
+    setConfirmAction,
+    countWords,
+    currentTheme,
+    cursorPositionForDoc,
+    elsDialogs,
+    elsSettings,
+    getFormatSettings,
+    installReadOnlyGuards,
+    openDialogEl,
+    openNameDialog,
+    openSaveConflictDialog,
+    openSettings,
+    openSettingsAtRow,
+    persistSettingsLight,
+    reconcileThemes,
+    refreshThemes,
+    rtFullscreen,
+    scheduleWordCount,
+    selectSettingsPane,
+    setCodeStyle,
+    setIconTheme,
+    setTheme,
+    syncIntegrationStatus,
+    setSyncedOpenMode,
+    toggleAlwaysOnTop,
+    toggleCodeWrap,
+    toggleFullscreen,
+    updateLockButton,
+    updateWordCount,
+} = settingsUI;
 const writingUI = createWritingUI({
     set flashTimer(v) { flashTimer = v; },
     set dirty(v) { dirty = v; },
@@ -2563,7 +2620,62 @@ const writingUI = createWritingUI({
     // 关窗脏标记把便签的防抖窗口算进去（anyDirty 可能在 bridgeUI 解构前被调用，读早期 flag 防 TDZ）
     get memoHasPending() { return () => memoPendingFlag; },
 });
-const {CSV_COL_MIN_WIDTH, CSV_ROW_NUM_WIDTH, INDENTS, LANG_DEFS, TREE_MAX_CHILDREN, applyRunProfile, applyWritingFormat, applyWritingMode, canSplitDoc, cancelAutoSave, closeFootPopover, editorLocale, effectiveToolEnv, flash, fmtSize, formatDisplayName, insertSceneSeparator, isHtmlDoc, isSqlSupportedDoc, isSvgDoc, jumpToPosition, markdownRenderer, mdPreviewWidthLabel, normalizeLegacySqlMode, openCloseConfirmDialog, openConfirmDialog, openGotoDialog, openWritingNameDialog, renderEnvVarsPane, renderFmtTable, renderFormatPane, renderLangPane, renderMarkdownHtml, renderMermaidBlocks, renderPluginsPane, renderRunPane, resolveMarkdownImages, scheduleAutoSave, scheduleCursorPosition, scheduleWritingCaret, setDirty, splitKindFor, toggleWritingMode, toolEnvFor, updateAiWidthWidget, updateBackendDirty, updateCursorPosition, updateTabDirty, updateWindowTitle, updateWritingStats, viewDisabled, viewLabel, viewOptionsFor, writingFormatable} = writingUI;
+const {
+    CSV_COL_MIN_WIDTH,
+    CSV_ROW_NUM_WIDTH,
+    INDENTS,
+    LANG_DEFS,
+    TREE_MAX_CHILDREN,
+    applyRunProfile,
+    applyWritingFormat,
+    applyWritingMode,
+    canSplitDoc,
+    cancelAutoSave,
+    closeFootPopover,
+    editorLocale,
+    effectiveToolEnv,
+    flash,
+    fmtSize,
+    formatDisplayName,
+    insertSceneSeparator,
+    isHtmlDoc,
+    isSqlSupportedDoc,
+    isSvgDoc,
+    jumpToPosition,
+    markdownRenderer,
+    mdPreviewWidthLabel,
+    normalizeLegacySqlMode,
+    openCloseConfirmDialog,
+    openConfirmDialog,
+    openGotoDialog,
+    openWritingNameDialog,
+    renderEnvVarsPane,
+    renderFmtTable,
+    renderFormatPane,
+    renderLangPane,
+    renderMarkdownHtml,
+    renderMermaidBlocks,
+    renderPluginsPane,
+    renderRunPane,
+    resolveMarkdownImages,
+    scheduleAutoSave,
+    scheduleCursorPosition,
+    scheduleWritingCaret,
+    setDirty,
+    splitKindFor,
+    toggleWritingMode,
+    toolEnvFor,
+    updateAiWidthWidget,
+    updateBackendDirty,
+    updateCursorPosition,
+    updateTabDirty,
+    updateWindowTitle,
+    updateWritingStats,
+    viewDisabled,
+    viewLabel,
+    viewOptionsFor,
+    writingFormatable,
+} = writingUI;
 const editorGroupsMod = createEditorGroups({
     set currentMode(v) { currentMode = v; },
     set dirty(v) { dirty = v; },
@@ -2676,7 +2788,100 @@ const editorGroupsMod = createEditorGroups({
     get viewOptionsFor() { return viewOptionsFor; },
     get workspaceFolder() { return currentRoot(); },
 });
-const {activateDoc, addDocToFocusedGroup, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo,  enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor,  groupDocs, setFocusedGroupId, setSplitRoot, groupOfDoc, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, reopenClosedTab, releaseAudio, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, showMdPreviewMenu, showPathInFolder, showSvgMenu,  syncAllBrowserTabs, syncBrowserTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy} = editorGroupsMod;
+const {
+    activateDoc,
+    addDocToFocusedGroup,
+    applyAceMode,
+    applyCsvTableZoom,
+    applyImageZoom,
+    browserViewportLabel,
+    closeDocNow,
+    closeDocsWithConfirm,
+    closeSqlView,
+    createDoc,
+    createDocEditor,
+    createGroup,
+    dismissBanner,
+    doRedo,
+    doUndo,
+    enterAudioView,
+    enterBinaryView,
+    enterCsvTable,
+    enterHtmlPreview,
+    enterImageView,
+    enterMarkdownPreview,
+    enterPluginView,
+    enterSplitView,
+    enterSqlView,
+    enterSvgRender,
+    enterTextView,
+    enterVideoView,
+    exitSplitView,
+    expandAllWithGuard,
+    flushCsvCellEditor,
+    groupDocs,
+    setFocusedGroupId,
+    setSplitRoot,
+    groupOfDoc,
+    handleAIWorkspaceFileChanged,
+    handleExternalDocChanges,
+    hideAudioView,
+    hideBanner,
+    hideHtmlPreview,
+    hidePluginView,
+    hideSvgRender,
+    hideVideoView,
+    hookCodeFoldRanges,
+    hookMultiCursor,
+    humanizeCounts,
+    initCodeFoldHover,
+    jumpBookmark,
+    addBookmarkAt,
+    removeBookmarkAt,
+    clearDocBookmarks,
+    leaveCsvTable,
+    leaveHtmlPreview,
+    leaveMarkdownPreview,
+    markDocDirty,
+    mdSyncScrollFromAce,
+    moveTabInGroup,
+    openWithDefaultApp,
+    patchViewContext,
+    refreshPatchMarkers,
+    rememberDocView,
+    renderBookmarks,
+    renderBreadcrumb,
+    renderCsvTableView,
+    renderEditorLayout,
+    renderMarkdownPreview,
+    renderTabs,
+    reopenClosedTab,
+    releaseAudio,
+    releaseVideo,
+    requestCloseDoc,
+    revertDocToSaved,
+    scheduleGitGutter,
+    setBrowserViewport,
+    setFilename,
+    showBanner,
+    showHtmlPreview,
+    showImageMenu,
+    showMdPreviewMenu,
+    showPathInFolder,
+    showSvgMenu,
+    syncAllBrowserTabs,
+    syncBrowserTab,
+    syncTabReadOnly,
+    textArea,
+    toggleBookmark,
+    toggleFocusedNode,
+    updateBrowserTitle,
+    updateDocChrome,
+    updateStatus,
+    zoomCsvTable,
+    zoomImageBy,
+    zoomSvgRenderBy,
+} = editorGroupsMod;
 // app_control 书签动作执行体（phase4 M2）：编辑器域函数经 getter 活引用注入。
 const bookmarkActions = createBookmarkActions({
     getDocs: () => docs,
@@ -3312,7 +3517,19 @@ const titlebarPopovers = createTitlebarPopovers({
     get switchSidebarView() { return switchSidebarView; },
     get workspaceFolder() { return currentRoot(); },
 });
-const {closeGitBranchPopover, closeRunConfigPopover, gitPopNewBranch, gitPopOpenCommit, gitPopPush, gitPopUpdateProject, showBranchMenu, showProjectMenu, showRunConfigMenu, syncRunConfigWidget, touchRunProfileRecency} = titlebarPopovers;
+const {
+    closeGitBranchPopover,
+    closeRunConfigPopover,
+    gitPopNewBranch,
+    gitPopOpenCommit,
+    gitPopPush,
+    gitPopUpdateProject,
+    showBranchMenu,
+    showProjectMenu,
+    showRunConfigMenu,
+    syncRunConfigWidget,
+    touchRunProfileRecency,
+} = titlebarPopovers;
 
 
 function defaultFolderDir() {
@@ -3383,6 +3600,8 @@ async function handleReuseSessionRequest(req) {
 
 function openFolderWorkspace(dir) {
     if (!dir) return;
+    // 重新打开 = 取消关闭（清隐藏标记）。不放在 applyViewRoot 内部——那里也被会话跟随调用，会误清。
+    workspaceHiddenCtl.revealOnOpen(dir);
     // 多工作区：窗口**不绑定工作区**（见 currentRoot 的注释）——所有「打开文件夹」入口
     // 在这里统一退化为「切换视图根」：树 / 面包屑 / 标题 / git / 便签 / AI 列表跟随，
     // 但不写 workspaceFolder、不跑 open 钩子（与 switchRootLight 同语义：换根不重跑重活）。
@@ -3451,6 +3670,7 @@ async function openFolderSmart(dir) {
     //   · 它末尾 refreshSessionList() 触发 adoptWorkspaceSession，把树改回会话所属仓库；
     // 于是「徽标 = 新目录、树 = 旧仓库」两个值打架（实测 cadt-wipeguard-drill vs CaDt-DataLens）。
     if (isMultiWorkspace()) {
+        workspaceHiddenCtl.revealOnOpen(dir);
         applyViewRoot(dir);
         flash('已切换到：' + (baseNameOf(dir) || dir));
         return;
@@ -3962,7 +4182,7 @@ function focusAISession(sessionId) {
     if (!aiPanel) initAIPanel();
     if (!aiPanel || !aiPanel.switchSession) return;
     aiPanel.open(true); // 强制打开：面板已开时无参 open() 是 toggle 关闭语义，会把面板关掉
-    try { aiPanel.switchSession(sessionId); } catch (e) {}
+    try { aiPanel.switchSession(sessionId, 'notify-activate'); } catch (e) {}
 }
 
 // 系统通知点击（Go 侧 COM 激活回调 → WindowShow + ai-notify-activate 事件）：
@@ -4410,9 +4630,9 @@ function initAIPanel() {
                     openFolderWorkspace(path);
                     return;
                 }
+                workspaceHiddenCtl.revealOnOpen(path);
                 applyViewRoot(path);
-                // 面板会话跟着切到该工作区（视图根与会话不一致会让人以为切错了地方）。
-                // 该工作区还没有会话时只提示，不擅自新建。
+                // 面板会话跟着切到该工作区；没有会话时只提示，不擅自新建。
                 let switched = false;
                 try {
                     if (aiPanel && typeof aiPanel.bridgeSwitchToWorkspaceSession === 'function') {
@@ -4422,6 +4642,9 @@ function initAIPanel() {
                 flash('已切换到：' + (baseNameOf(path) || path) + (switched ? '' : '（该工作区还没有会话）'));
             },
             closeFolder: () => closeFolder(),
+            // 「关闭此工作区」= 隐藏该工作区及其会话（实现在 workspace-hidden-ctl.js）
+            closeWorkspace: (p) => workspaceHiddenCtl.close(p),
+            unhideWorkspace: (p) => workspaceHiddenCtl.unhide(p),
             baseName: (path) => baseNameOf(path),
             recent: () => readRecentOpen().filter((entry) => entry && entry.isDir && entry.path),
         },
@@ -5581,6 +5804,13 @@ const appPageMounters = {
         if (root && typeof root === 'object') cognitionPageInstances.set(root, inst);
         return inst.mount(root, ws);
     },
+    // 接口调试 / 工具箱（devtools 域）：挂载器与页面实现都在 devtools/，组合根只传 deps getter
+    ...devtoolsPageMounters({
+        get backend() { return backend; },
+        get flash() { return flash; },
+        get openVirtualDoc() { return openVirtualDoc; },
+        get openPath() { return openPath; },
+    }),
 };
 
 // 设置 → 页面 → 应用页面：目录页，一行一个页面，点开在内容区打开对应标签页（顺带关设置弹层）
@@ -6177,6 +6407,7 @@ const sessionRestore = createSessionRestore({
     get focusedGroupId() { return editorGroupsMod.focusedGroupId; },
     get groupDocs() { return groupDocs; },
     get groupOfDoc() { return groupOfDoc; },
+    get isWorkspaceHidden() { return workspaceHiddenCtl.isWorkspaceHidden; },
     get logFrontend() { return logFrontend; },
     get openFolderWorkspace() { return openFolderWorkspace; },
     get openPathsHere() { return openPathsHere; },
@@ -6186,7 +6417,16 @@ const sessionRestore = createSessionRestore({
     get switchMode() { return switchMode; },
     get workspaceFolder() { return workspaceFolder; },
 });
-const {knownDocViews, pendingDocViews, readSession, readWorkspaceSession, restoreSession, saveSessionNow, scheduleSessionSave, sessionPathKey} = sessionRestore;
+const {
+    knownDocViews,
+    pendingDocViews,
+    readSession,
+    readWorkspaceSession,
+    restoreSession,
+    saveSessionNow,
+    scheduleSessionSave,
+    sessionPathKey,
+} = sessionRestore;
 // 个人浏览器标签的保存与启动恢复（shell/browser-tab-restore.js）：openBrowserTab getter
 // 指向下方 bridgeUI 解构出的函数——getter 延迟求值，创建期尚处 TDZ 也没关系。
 const browserTabRestore = createBrowserTabRestore({
@@ -6254,7 +6494,19 @@ const formatConvert = createFormatConvert({
 });
 const {convertMenuItems, repairJsonAction} = formatConvert;
 // 插件命令 ctx + 执行/写回（执行体在 shell/plugin-command-*.js，组合根只留接线）
-const cmdHostDeps = {currentMode: () => currentMode, editor: () => editor, textArea: () => textArea, file: () => file, settings: () => settings, workspace: () => currentRoot() || '', isDocReadOnly, flash: (...a) => flash(...a), openVirtualDoc: (...a) => openVirtualDoc(...a), markDocDirty: (d) => markDocDirty(d), updateStatus: () => updateStatus()};
+const cmdHostDeps = {
+    currentMode: () => currentMode,
+    editor: () => editor,
+    textArea: () => textArea,
+    file: () => file,
+    settings: () => settings,
+    workspace: () => currentRoot() || '',
+    isDocReadOnly,
+    flash: (...a) => flash(...a),
+    openVirtualDoc: (...a) => openVirtualDoc(...a),
+    markDocDirty: (d) => markDocDirty(d),
+    updateStatus: () => updateStatus(),
+};
 const {pluginCommandEnv, runPluginCommand} = createPluginCommandHost(cmdHostDeps);
 // 编辑器右键菜单里的插件命令：本函数组装好菜单项交给 editor-menus.js 展开，
 // 保持 editor 域不依赖插件域。分隔线只在确有命令时插入。
@@ -7212,11 +7464,40 @@ if (rt) {
     appEvents.onWorkspace('workspace-changed', () => currentRoot(), (payload) => {
         if (explorer && typeof explorer.handleExternalChanges === 'function') explorer.handleExternalChanges(payload);
         handleExternalDocChanges(payload);
+        // 写盘归因（2026-11-29）：补一句「插件 X 的后台服务改的」，不改变任何刷新行为
+        attributePluginServiceWrites(payload);
         // 快捷便签：其他窗口/外部改了 .cadt/memo/memo.json 时重读（面板开着才生效）
         if (memoWorkspaceEventHook) memoWorkspaceEventHook(payload);
         // 插件工作区事件转发进钩子总线（onWorkspaceEvent）
         pluginHostWiring.emitEvent(getPluginHookBus(), 'changed', currentRoot(), payload);
     });
+    // 插件后台服务写盘归因：sidecar 是独立进程，宿主看不见它的写调用，只能事后按
+    // 「运行中的服务 × spec.cwd 前缀」做启发式归因。目的很窄——把「文件已在外部修改」
+    // 补成「插件 X 的服务改的」，让用户知道该信任谁；不改任何重载 / 冲突判定逻辑。
+    let pluginWriteAttributionTimer = 0;
+    function attributePluginServiceWrites(payload) {
+        if (!payload || payload.overflow) return;
+        const paths = Array.isArray(payload.paths) ? payload.paths : [];
+        const root = String(payload.root || '');
+        if (!paths.length || !root) return;
+        clearTimeout(pluginWriteAttributionTimer);
+        pluginWriteAttributionTimer = setTimeout(() => {
+            Promise.resolve(backend.AppServiceList ? backend.AppServiceList() : [])
+                .then((list) => {
+                    const owners = new Map();
+                    // 一批事件最多取前 50 条做归因：批量写入时结果一样，多的只是开销
+                    for (const rel of paths.slice(0, 50)) {
+                        for (const record of pluginServicesMod.runningServicesFor(root + '/' + rel, list)) {
+                            owners.set(record.pluginId, record);
+                        }
+                    }
+                    if (!owners.size) return;
+                    const names = [...new Set([...owners.values()].map((r) => r.pluginName || r.pluginId))];
+                    flash('插件「' + names.join('、') + '」的后台服务修改了工作区文件');
+                })
+                .catch(() => {});
+        }, 400);
+    }
     // 工作区破坏防护的事件入口：**不能走 onWorkspace**——那按「payload.root === 本窗口
     // 工作区」过滤，多根 watcher 里旧根（切走后仍在防护）的事件会被桥直接丢掉，正好是
     // §4.9.7 F6 的失明场景。改走 app 级订阅 + 自己的「已防护根」白名单：本窗口挂过的根
@@ -7567,7 +7848,30 @@ const terminalMod = createTerminalUI({
     get toolEnvFor() { return toolEnvFor; },
     get workspaceFolder() { return currentRoot(); },
 });
-const {applyDockView, renderGitPanel, cmdExitHandlers, cmdOutHandlers, currentSidebarView, fitActiveTerm, runArgsText, runController, switchSidebarView, syncTerminalTheme, termCwd, terminalHostApi, terminalUI, toggleDockView, toggleSidebarView, toggleTerminalPanel, getDockView, setDockView, nextCmdSeq, nextMockBgSeq, nextMockSchedSeq, startRunProject} = terminalMod;
+const {
+    applyDockView,
+    renderGitPanel,
+    cmdExitHandlers,
+    cmdOutHandlers,
+    currentSidebarView,
+    fitActiveTerm,
+    runArgsText,
+    runController,
+    switchSidebarView,
+    syncTerminalTheme,
+    termCwd,
+    terminalHostApi,
+    terminalUI,
+    toggleDockView,
+    toggleSidebarView,
+    toggleTerminalPanel,
+    getDockView,
+    setDockView,
+    nextCmdSeq,
+    nextMockBgSeq,
+    nextMockSchedSeq,
+    startRunProject,
+} = terminalMod;
 // —— 启动初始化：必须在 terminalMod 解构之后（applySettings 经 deps 触达
 //    terminal-ui 导出），也必须在 bridgeUI 工厂之前（保持原始执行顺序）——
 applySettings();
@@ -7707,9 +8011,46 @@ const bridgeUI = createBridgeUI({
     get updateBrowserTitle() { return updateBrowserTitle; },
     get workspaceFolder() { return currentRoot(); },
 });
-const {createAgentView, createAgentTeamView, createSideChatView, createGroupMemberView, openGroupMemberTab, createOrchestrationView, openOrchestrationTab, createBgTermView, createAppPageView, openAppPageTab, gitGroupCollapsed, gitRootDir, gitStateCache, gitUncheckedFiles, notifyAIGitEntry, openAgentTab, openAgentTeamTab, openSideChatTab, openBgTermTab, openBrowserTab, openVirtualDoc, refreshGitStatus, showGitDiff, showGitFileHistory, showGitRecentLog, gitRollbackPaths,
-    openMemoTab, createMemoView, memoApi, memoHasPending, memoOnWorkspaceEvent, memoOnWindowFocus, memoOnResourceEvent, memoWorkspaceChanged,
-    createDatabaseTabView, openDbTableTab, openDbConsoleTab, openDbRedisKeyTab} = bridgeUI;
+const {
+    createAgentView,
+    createAgentTeamView,
+    createSideChatView,
+    createGroupMemberView,
+    openGroupMemberTab,
+    createOrchestrationView,
+    openOrchestrationTab,
+    createBgTermView,
+    createAppPageView,
+    openAppPageTab,
+    gitGroupCollapsed,
+    gitRootDir,
+    gitStateCache,
+    gitUncheckedFiles,
+    notifyAIGitEntry,
+    openAgentTab,
+    openAgentTeamTab,
+    openSideChatTab,
+    openBgTermTab,
+    openBrowserTab,
+    openVirtualDoc,
+    refreshGitStatus,
+    showGitDiff,
+    showGitFileHistory,
+    showGitRecentLog,
+    gitRollbackPaths,
+    openMemoTab,
+    createMemoView,
+    memoApi,
+    memoHasPending,
+    memoOnWorkspaceEvent,
+    memoOnWindowFocus,
+    memoOnResourceEvent,
+    memoWorkspaceChanged,
+    createDatabaseTabView,
+    openDbTableTab,
+    openDbConsoleTab,
+    openDbRedisKeyTab,
+} = bridgeUI;
 // 成员详情标签页出口回填（aiGroupView 的 openMemberTab 闭包在创建期引用本 hook，避免 TDZ）
 openGroupMemberTabHook = openGroupMemberTab;
 

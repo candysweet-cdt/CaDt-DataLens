@@ -258,7 +258,12 @@ async function restoreSession(sess) {
         return false;
     }
     try {
-        if (sess.workspace && !deps.workspaceFolder) {
+        // 「关闭工作区」隐藏状态跨重启保持：被隐藏的工作区不自动重开（用户得显式重新打开）。
+        // 只跳过重开，文件标签仍照常恢复——不能在这里 return，否则连标签都没了。
+        const workspaceHidden = !!(sess.workspace && typeof deps.isWorkspaceHidden === 'function'
+            && deps.isWorkspaceHidden(sess.workspace));
+        if (workspaceHidden) deps.logFrontend('info', '会话恢复跳过：工作区 ' + sess.workspace + ' 已关闭（隐藏）');
+        if (sess.workspace && !deps.workspaceFolder && !workspaceHidden) {
             // 同一工作区禁止双开（v3 会话/监听/租约按单打开设计）：已被其他窗口
             // 打开的工作区不再恢复，等用户回到那个窗口（2026-11-21 用户裁定）。
             if (deps.backend && deps.backend.IsWorkspaceOpen) {
@@ -283,13 +288,18 @@ async function restoreSession(sess) {
             knownDocViews.set(key, view);
             pendingDocViews.set(key, view);
         }
+        // 「关闭工作区」隐藏状态跨重启保持：被隐藏工作区下的标签不恢复，否则活动文件
+        // 落在隐藏目录、窗口又没绑定工作区时，当前根会从活动文件父目录回退到隐藏目录，
+        // 树/Git/AI 又指向那个已关闭的工作区。
+        const pathHidden = (p) => !!(p && typeof deps.isWorkspaceHidden === 'function' && deps.isWorkspaceHidden(p));
         const idxToGid = new Map();
         for (const gspec of (sess.groups || [])) {
+            const paths = (gspec.paths || []).filter((p) => !pathHidden(p && p.path ? p.path : p));
             const g = deps.createGroup();
             deps.setFocusedGroupId(g.id);
             idxToGid.set(idxToGid.size, g.id);
-            await deps.openPathsHere(gspec.paths || []);
-            const activeDoc = deps.findDocByPath(gspec.active);
+            await deps.openPathsHere(paths);
+            const activeDoc = pathHidden(gspec.active) ? null : deps.findDocByPath(gspec.active);
             if (activeDoc && deps.groupOfDoc(activeDoc.id) === g && g.activeId !== activeDoc.id) {
                 await deps.activateDoc(activeDoc);
             }
@@ -297,7 +307,7 @@ async function restoreSession(sess) {
         if (sess.split && typeof sess.split === 'object') {
             deps.setSplitRoot(deserializeSplitSession(sess.split, idxToGid));
         }
-        const current = sess.current ? deps.findDocByPath(sess.current) : null;
+        const current = sess.current && !pathHidden(sess.current) ? deps.findDocByPath(sess.current) : null;
         if (current) {
             await deps.activateDoc(current);
             // 媒体文档首屏固定用自己的视图（图片 / 视频 / 音频播放），忽略旧会话里

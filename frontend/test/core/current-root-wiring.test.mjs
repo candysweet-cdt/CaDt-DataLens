@@ -25,6 +25,7 @@ const src = readFileSync(mainPath, 'utf8');
 const RAW_INJECTION_ALLOWED = {
     createSessionRestore: '会话快照按窗口绑定分槽（多工作区用独立 harness 槽），必须真值',
     createExplorerOps: '重命名/移动后要写回窗口绑定根；「我在哪」另走 currentRootOf 注入',
+    createWorkspaceHiddenCtl: '「关闭此工作区」只在单工作区判定是否关掉本窗口绑定目录（多工作区不绑定文件夹），必须真值',
 };
 
 test('注入层的 workspaceFolder 默认是 currentRoot()', () => {

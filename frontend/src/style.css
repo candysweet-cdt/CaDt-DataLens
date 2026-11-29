@@ -2547,7 +2547,10 @@ aside[data-sidebar-view="app-pages"] #structure-panel,
 aside[data-sidebar-view="app-pages"] #ai-sessions-panel,
 aside[data-sidebar-view="database"] #git-panel,
 aside[data-sidebar-view="database"] #structure-panel,
-aside[data-sidebar-view="database"] #ai-sessions-panel { display: none; }
+aside[data-sidebar-view="database"] #ai-sessions-panel,
+aside[data-sidebar-view="maven"] #git-panel,
+aside[data-sidebar-view="maven"] #structure-panel,
+aside[data-sidebar-view="maven"] #ai-sessions-panel { display: none; }
 aside[data-sidebar-view="git"] #git-panel { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 6px 10px 8px; gap: 6px; overflow: hidden; }
 aside[data-sidebar-view="structure"] #structure-panel { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
 aside[data-sidebar-view="files"] #ai-sessions-panel,
@@ -4301,6 +4304,24 @@ a.jsoneditor-poweredBy { display: none !important; }
 .ace_editor.ace_autocomplete .ace_active-line { background: var(--hover) !important; }
 .ace_editor.ace_autocomplete .ace_completion-highlight { color: var(--accent) !important; font-weight: 600; }
 .ace_editor.ace_autocomplete .ace_completion-meta { color: var(--faint) !important; margin-left: 18px; font-family: var(--ui-font); font-size: 11.5px; }
+/* 内层全链路重漆（2026-11-29 实机截图定位）：弹层是完整迷你 Ace 实例且继承编辑器主题类，
+   jsoneditor 主题直接给内层上白底深字——`.ace-jsoneditor .ace_scroller{background-color:#FFFFFF}`
+   与 `.ace-jsoneditor .ace_text-layer{color:gray}`（0,2,0 直接规则，胜过容器颜色继承），
+   容器级的深色覆盖被白 scroller 盖住 = 深色模式下弹层主体仍是白的（此前探针只量了容器
+   computed bg 才一直误判已修好）。逐层压平： */
+.ace_editor.ace_autocomplete .ace_scroller,
+.ace_editor.ace_autocomplete .ace_content,
+.ace_editor.ace_autocomplete .ace_layer {
+    background: transparent !important;
+}
+.ace_editor.ace_autocomplete .ace_text-layer { color: var(--text) !important; }
+.ace_editor.ace_autocomplete .ace_gutter { background: var(--panel2) !important; }
+.ace_editor.ace_autocomplete .ace_gutter-cell { color: var(--faint) !important; }
+/* 弹层滚动条（贴 scroller 右缘，白底下默认白轨刺眼）。滑块圆角走语义令牌——
+   滚动条块的 width/height/border-radius 一律不准裸写 px（scrollbar-guard 卡）。 */
+.ace_editor.ace_autocomplete ::-webkit-scrollbar { background: transparent; }
+.ace_editor.ace_autocomplete ::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--scrollbar-thumb-radius); }
+.ace_editor.ace_autocomplete ::-webkit-scrollbar-thumb:hover { background: var(--faint); }
 /* 候选行图标（JetBrains 风格）：meta → iconSvg 装饰，editor-completion.js 注入 */
 .cadt-cmpl-icon {
     display: inline-flex;
@@ -8530,6 +8551,9 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* 文本类附件 chip 可点开只读预览：给出与引用摘要一致的悬停反馈。 */
+.ai-chip-label.clickable { cursor: pointer; }
+.ai-chip-label.clickable:hover { color: var(--accent); }
 .ai-chip-remove {
     flex: none;
     width: 14px;
@@ -8714,6 +8738,9 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     border-radius: 7px;
     background: var(--bg);
 }
+/* 文本类附件卡片可点开只读预览：与 chip 同款悬停反馈。 */
+.ai-user-attach-card.clickable { cursor: pointer; }
+.ai-user-attach-card.clickable:hover { border-color: var(--accent); }
 .ai-user-attach-icon { flex: none; display: grid; place-items: center; }
 .ai-user-attach-icon svg { width: 20px; height: 20px; display: block; }
 .ai-user-attach-meta { min-width: 0; }
@@ -8892,8 +8919,13 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 .ai-tool-verb { flex: none; color: var(--text); font-weight: 600; }
 .ai-tool-fileicon { flex: none; width: 14px; height: 14px; display: grid; place-items: center; }
 .ai-tool-fileicon svg { width: 13px; height: 13px; display: block; }
+/* 窄宽度下右侧状态徽标（.ai-tool-state: flex:none + margin-left:auto）必须留在卡片内，
+   让中间的文件名/路径先让位：flex-shrink:1 + min-width:0 使它们可收缩并用 ellipsis 截断。
+   overflow:hidden 已令自动最小尺寸为 0，显式 min-width:0 兜底，避免 flex 项拒绝收缩把状态字
+   挤出容器、被 .ai-tool-card 的 overflow:hidden 裁掉（窄宽度下「已应用/运行中」只剩半字）。 */
 .ai-tool-primary {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: 46%;
     overflow: hidden;
     color: var(--text);
@@ -8902,7 +8934,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 }
 .ai-tool-link { cursor: pointer; }
 .ai-tool-link:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.ai-tool-dir { flex: none; max-width: 30%; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-tool-dir { flex: 0 1 auto; min-width: 0; max-width: 30%; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 卡头 ± 统计：不用 tabular-nums——Inter 的表格数字在 11.5px 小字号下
    字形间距略大于字宽，+ 号与数字之间看着像多描了一道（截图放大才看得清）。
    换成等宽字体的比例数字，间距与字形严格对齐，不再有「重影」感。 */
@@ -12777,13 +12809,35 @@ html[data-writing="on"][data-writing-paper="dim"] .jsoneditor textarea.jsonedito
 .memo-item-text {
     flex: 1;
     min-width: 0;
-    font-size: 12.5px;
+    /* 字体档位由便签视图按 MEMO_FONT_TIERS 写进 --memo-font-*，默认档与旧值一致 */
+    font-size: var(--memo-font-size, 12.5px);
+    font-family: var(--memo-font-family, inherit);
     line-height: 1.6;
     word-break: break-word;
     white-space: pre-wrap;
     user-select: none;
     cursor: text;
 }
+/* 派生序号（块 / 条目）：仅展示，不落盘；弱化配色避免抢正文注意力 */
+.memo-block-no { color: var(--muted); font-weight: 600; margin-right: 3px; }
+.memo-item-no {
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1;
+    padding: 3px 5px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+}
+/* 条目标题（可选）：独占一行，点击进行行内编辑 */
+.memo-item-title {
+    flex: 0 0 100%;
+    font-weight: 600;
+    font-size: calc(var(--memo-font-size, 12.5px) + 0.5px);
+    color: var(--text);
+    cursor: text;
+    word-break: break-word;
+}
+.memo-item-title:hover { color: var(--accent, var(--muted)); }
 .memo-item-text.empty { color: var(--muted); font-style: italic; }
 .memo-item.st-completed .memo-item-text { color: var(--muted); text-decoration: line-through; }
 /* 超长条目默认折叠：超过 1 个视窗高度时只显示一屏 + 尾部渐隐，点「展开全文」看完整内容 */

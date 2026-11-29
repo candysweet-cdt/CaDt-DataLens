@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {decideSessionForWorkspace, activeSessionIdFor, rememberActiveSession, isTransientSession, normalizePath, pickWorkspaceSession, workspaceKey, decideSessionOpen} from '../../../src/ai/session/ai-session-scope.js';
+import {decideSessionForWorkspace, activeSessionIdFor, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, normalizePath, pickWorkspaceSession, workspaceKey, decideSessionOpen} from '../../../src/ai/session/ai-session-scope.js';
 import {createSessionBusyProbe, canStartTurn, canSendMessage, isUnboundSession} from '../../../src/ai/session/ai-session-scope.js';
 
 const MINE = 'd:/work/other'; // 本窗口打开的工作区
@@ -157,6 +157,37 @@ test('id 为空时删掉该工作区记录（并同步清空全局回退值）',
     rememberActiveSession(config, 'd:/a', '');
     assert.equal(activeSessionIdFor(config, 'd:/a'), '');
     assert.equal(config.activeSessionId, '');
+});
+
+// noGlobalFallback：运行期读数不许吃全局值。全局 activeSessionId 是多窗口共享的
+// 「最后写入者」状态，且窗口没绑工作区时 ownKey 跟着活动文件目录变——运行期回退
+// 全局值会让解析结果随切文件标签静默翻到别的会话（2026-11-29 跳会话 bug 根因）。
+// 全局回退只留给启动恢复窗口（缺省不传时保持老语义）。
+test('noGlobalFallback：ownKey 无条目返回空串，有条目行为不变', () => {
+    const config = {activeSessionId: 's-legacy', activeSessionByWorkspace: {'d:/a': 's-a'}};
+    assert.equal(activeSessionIdFor(config, 'd:/b', {noGlobalFallback: true}), '', '无条目不吃全局值');
+    assert.equal(activeSessionIdFor(config, 'd:/b'), 's-legacy', '缺省保持全局回退（启动恢复语义）');
+    assert.equal(activeSessionIdFor(config, 'd:/a', {noGlobalFallback: true}), 's-a', '有条目照常返回');
+    assert.equal(activeSessionIdFor(config, '', {noGlobalFallback: true}), '', '空 key 同样不吃全局值');
+});
+
+// activeIdAfterConfigReload：config 热重读（磁盘值 = 别的窗口最后一次写入）不许把
+// 本窗口视图偷走。面板正在显示的会话仍在会话表时一律保留；已被删/过滤才交还磁盘值。
+test('activeIdAfterConfigReload：正在显示的会话仍在 → 保留', () => {
+    const sessions = [{id: 's-view'}, {id: 's-other'}];
+    const has = (id) => sessions.some((s) => s.id === id);
+    assert.equal(activeIdAfterConfigReload('s-view', has), 's-view');
+    assert.equal(activeIdAfterConfigReload('', has), '', '无指向时不裁决');
+});
+
+test('activeIdAfterConfigReload：会话已不存在 → 返回空串交给磁盘值', () => {
+    const has = (id) => id === 's-view';
+    assert.equal(activeIdAfterConfigReload('s-deleted', has), '');
+});
+
+test('activeIdAfterConfigReload：hasSession 未注入（防御）→ 返回空串', () => {
+    assert.equal(activeIdAfterConfigReload('s-view', undefined), '');
+    assert.equal(activeIdAfterConfigReload('s-view', 'not-a-function'), '');
 });
 
 // decideSessionOpen：openWorkspaceFolder 的分支决策单一来源（返回值与 main.js 的

@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setImmediate} from 'node:timers/promises';
+import {rememberActiveSession as realRememberActiveSession, activeIdAfterConfigReload as realActiveIdAfterConfigReload} from '../../src/ai/session/ai-session-scope.js';
 
 const panel = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
 
@@ -29,6 +30,8 @@ function createHarness(options) {
         applied: 0,
         refreshed: 0,
         writeChain: opts.writeChain || Promise.resolve(),
+        // getLocalConfig：reload 函数体在替换 config 后暴露本地值给桩（见 new Function 前导）。
+        getLocalConfig: null,
     };
     const deps = {
         initialConfig: opts.config,
@@ -57,6 +60,20 @@ function createHarness(options) {
         refreshSessionUI: () => {},
         windowWorkspacePath: () => 'W',
         aiWorkspaceKey: (value) => value,
+        // 热重读视图保留（2026-11-29）：面板正在显示的会话（viewedId）与内存会话表。
+        // activeSessionId / rememberActiveSession / activeIdAfterConfigReload 用真实现，
+        // 只把「本地 config」经 getLocalConfig 暴露给读数桩。
+        lastRenderedSessionId: opts.viewedId || '',
+        sessions: opts.sessions || [],
+        activeSessionId: () => {
+            const cfg = state.getLocalConfig ? state.getLocalConfig() : state.config;
+            if (!cfg) return '';
+            const map = (cfg.activeSessionByWorkspace && typeof cfg.activeSessionByWorkspace === 'object')
+                ? cfg.activeSessionByWorkspace : {};
+            return map.W || cfg.activeSessionId || '';
+        },
+        rememberActiveSession: realRememberActiveSession,
+        activeIdAfterConfigReload: realActiveIdAfterConfigReload,
         initialState: state,
     };
     const names = Object.keys(deps);
@@ -70,6 +87,7 @@ function createHarness(options) {
         let configWriteChain = initialState.writeChain;
         let configReadSeq = 0;
         let configMutationSeq = 0;
+        initialState.getLocalConfig = () => config;
         ${reloadFunctionSource()}
         return {
             reload: reloadAIConfigFromDisk,
@@ -117,6 +135,46 @@ test('没有本地变更：正常应用磁盘新配置', async () => {
     assert.equal(api.current().activeSessionByWorkspace.W, 'new');
     assert.equal(state.applied, 1);
     assert.equal(state.refreshed, 1);
+});
+
+// 热重读视图保留（2026-11-29）：config 整体替换会让 activeSessionId() 翻到磁盘值
+// （别的窗口最后一次写入，往往是正在运行的会话），面板正在显示的会话被静默偷走。
+// 面板正在显示的会话仍在会话表时，重读必须把它写回本工作区条目。
+test('热重读不偷视图：面板正在显示的会话写回本工作区条目', async () => {
+    const readResult = deferred();
+    const readStarted = deferred();
+    const {api, state} = createHarness({
+        config: oldConfig,
+        viewedId: 'view',
+        sessions: [{id: 'view'}, {id: 'old'}],
+        read: () => { readStarted.resolve(); return readResult.promise; },
+    });
+    const pending = api.reload();
+    await readStarted.promise;
+    // 磁盘此刻是别的窗口写的 newConfig（W: 'new'），本窗口正看着 'view'
+    readResult.resolve(JSON.stringify(newConfig));
+    await pending;
+    assert.equal(api.current().activeSessionByWorkspace.W, 'view', '视图指向必须保留');
+    assert.equal(api.current().activeSessionId, 'view', '全局兼容值同步保留');
+    assert.equal(state.applied, 1, '其余配置照常应用');
+    assert.equal(state.refreshed, 1, 'adopt 照常兜底');
+});
+
+test('热重读：正在显示的会话已不存在 → 交给磁盘值走既有兜底', async () => {
+    const readResult = deferred();
+    const readStarted = deferred();
+    const {api, state} = createHarness({
+        config: oldConfig,
+        viewedId: 'gone',
+        sessions: [{id: 'old'}],
+        read: () => { readStarted.resolve(); return readResult.promise; },
+    });
+    const pending = api.reload();
+    await readStarted.promise;
+    readResult.resolve(JSON.stringify(newConfig));
+    await pending;
+    assert.equal(api.current().activeSessionByWorkspace.W, 'new', '磁盘值不再被保留挡住');
+    assert.equal(state.applied, 1);
 });
 
 test('并发读取乱序返回：只允许最新一次读取落地', async () => {

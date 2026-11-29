@@ -62,7 +62,7 @@ test('newTempSession 用 transient 造会话，且不接工作区草稿', () => 
     assert.match(fn, /loadComposerDraft\(session\.id, null\)/, '临时会话不接管工作区草稿');
     assert.match(fn, /sessions\.push\(session\)/);
     assert.match(fn, /persistSessions\(\)/, '仍要落盘（磁盘只作留档）');
-    assert.match(fn, /setActiveSessionId\(session\.id\)/);
+    assert.match(fn, /setActiveSessionId\(session\.id, 'new-session'\)/);
     // 它归「未关联工作区」分组，该分组默认收起：revealSession 展开分组并滚到新会话
     assert.match(fn, /sessionListMod\.revealSession\(session\.id, session\)/);
     // 离开的空会话一律清理（普通空会话也要删，否则留一条 0 消息残留）

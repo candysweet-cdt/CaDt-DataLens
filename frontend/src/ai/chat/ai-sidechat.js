@@ -87,7 +87,7 @@ export function createAISidechat(ctx) {
                 snapAt: Date.now(),
             })
             : null;
-        if (!opened) switchSession(child.id);
+        if (!opened) switchSession(child.id, 'sidechat');
         renderSessionList();
         flash(opened
             ? '已新建支线对话：在内容区标签页打开，主对话仍在面板；结论可「带回主对话」'

@@ -50,7 +50,7 @@ test('submitText onStarted：起轮成功清输入区时同步作废会话草稿
 });
 
 test('switchSession：同 id 重复切换保持输入区现场（不保存也不用草稿覆盖）', () => {
-    const body = sliceFunction(panel, 'async function switchSession(id) {');
+    const body = sliceFunction(panel, 'async function switchSession(id, origin) {');
     assert.match(body, /const sameSession = !!\(previous && previous\.id === id\);/);
     assert.match(body, /if \(previous && !sameSession\) \{\s*saveComposerDraft\(previous\.id\);/);
     // loadComposerDraft 必须在 sameSession 守卫下：同 id 切换不复活旧草稿、不打断正在敲的内容

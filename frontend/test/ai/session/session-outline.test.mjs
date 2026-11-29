@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildSessionOutlineItems, assistantPreviewAfter, isShortcutMessage} from '../../../src/ai/session/session-outline.js';
+import {buildSessionOutlineItems, assistantPreviewAfter, isShortcutMessage, createSessionOutlineController} from '../../../src/ai/session/session-outline.js';
 
 // 会话结构（用户消息定位条）的数据整理规则：
 // 只留用户说过的消息，轮次序号连续，超长文本压成一行，条数超上限只保留最近的。
@@ -73,6 +73,48 @@ test('气泡标题截断到 160 字符，超长提示词不会撑满 tooltip', (
 test('视觉契约：定位跳转时快捷操作卡片也会闪烁高亮', () => {
     const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
     assert.match(css, /\.ai-msg\.ai-msg-flash\.ai-app-msg \.ai-app-msg-card \{ animation: ai-msg-flash/);
+});
+
+// 控制器：activeIndex 是「某一份快照第 N 轮」的游标，换会话后对新会话毫无意义。
+// 不复位的话，切换瞬间滑轨高亮与轨道滚动位置还停在旧会话的刻度上（2026-11-29
+// 「跳会话后滑轨没变」的观感来源之一）。
+test('controller: 换会话复位 activeIndex，同会话保留', () => {
+    // 吞掉 jumpTo 的闪烁清理定时器（1600ms），避免拖慢测试退出。
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = () => 0;
+    try {
+        const sessionA = {id: 's-a', messages: [
+            {role: 'user', content: '甲一'},
+            {role: 'assistant', content: '回复'},
+            {role: 'user', content: '甲二'},
+        ]};
+        const sessionB = {id: 's-b', messages: [{role: 'user', content: '乙一'}]};
+        let current = sessionA;
+        const ctl = createSessionOutlineController({
+            el: {messages: {querySelector: () => ({
+                classList: {remove() {}, add() {}},
+                scrollIntoView() {},
+                get offsetWidth() { return 0; },
+            })}},
+            currentSession: () => current,
+            onPanelStateChange: null,
+            renderWindowState: () => ({start: 0}),
+            renderWindows: new Map(),
+            renderMessages: () => {},
+        });
+        assert.equal(ctl.snapshot().activeIndex, -1);
+        assert.equal(ctl.jumpTo(0), true);
+        assert.equal(ctl.snapshot().activeIndex, 0);
+        // 切到会话 B：上一份快照的游标（0 = A 的第 1 轮）必须复位
+        current = sessionB;
+        assert.equal(ctl.snapshot().activeIndex, -1);
+        // 同会话内反复快照不误复位
+        assert.equal(ctl.jumpTo(0), true);
+        assert.equal(ctl.snapshot().activeIndex, 0);
+        assert.equal(ctl.snapshot().activeIndex, 0);
+    } finally {
+        globalThis.setTimeout = realSetTimeout;
+    }
 });
 
 test('换行与连续空白压成单行，空文本用图片数量兜底', () => {
