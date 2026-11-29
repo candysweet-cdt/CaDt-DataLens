@@ -1,3 +1,4 @@
+// @ts-check
 // db-sessions.js：数据库会话管理器——侧栏会话树与表/控制台标签页共享的会话生命周期。
 //
 // 一个工作区条目（连接）至多一个会话：幂等连接（并发调用共享同一 pending）；
@@ -11,38 +12,86 @@
 
 import {isPluginDbKind, openPluginSession, pluginDbDriverOf} from './db-plugin.js';
 
+/**
+ * 数据库条目（侧栏连接条目快照；编辑连接保存后重连时传最新值）。
+ * @typedef {Object} DbSessionEntry
+ * @property {string} id
+ * @property {string} kind 'sqlite' / 连接串 kind / 插件 kind
+ * @property {string} [path] sqlite 文件路径
+ * @property {string} [connectionId] 连接型条目的连接 id
+ * @property {boolean} [allowEdit] sqlite 是否可写
+ */
+/**
+ * 连接成功的产物（插件 kind 经 openPluginSession 门面；内置 kind 直接走宿主绑定）。
+ * @typedef {Object} DbSessionOpened
+ * @property {{id: string}} info 会话信息（DBOpen/DBConnect 返回，至少含会话 id）
+ * @property {{DBClose: () => unknown} | null} api 插件会话门面；内置 kind 为 null
+ */
+/**
+ * 一个连接的会话状态（entryId → state；api 是活引用，门面对象本身不可变）。
+ * @typedef {Object} DbSessionState
+ * @property {DbSessionEntry} entry
+ * @property {'connecting'|'connected'|'error'|'closed'} status
+ * @property {{id: string} | null} info
+ * @property {{DBClose: () => unknown} | null} api
+ * @property {string} error
+ * @property {Promise<DbSessionOpened> | null} pending 在飞连接（并发调用共享）
+ * @property {number} epoch 连接世代（断开/重连使在飞连接 resolve 后自释放）
+ */
+/**
+ * 会话状态快照（getSessionState 供 UI 渲染；api 是活引用不复制）。
+ * @typedef {Object} DbSessionSnapshot
+ * @property {DbSessionEntry} entry
+ * @property {'connecting'|'connected'|'error'|'closed'} status
+ * @property {{id: string} | null} info
+ * @property {{DBClose: () => unknown} | null} api
+ * @property {string} error
+ */
+
+/** @type {import('../types/backend').Backend | null} */
 let backend = null; // 由组合根 configureDbSessions 注入（main.js 启动时一次）
 
+/** @param {{backend: import('../types/backend').Backend}} deps */
 export function configureDbSessions(deps) {
     backend = deps.backend;
 }
 
+/** @returns {import('../types/backend').Backend} */
 function db() {
     if (!backend) throw new Error('db-sessions 未初始化（configureDbSessions）');
     return backend;
 }
 
 // entryId → {entry, status: connecting|connected|error|closed, info, api, error, pending, epoch}
+/** @type {Map<string, DbSessionState>} */
 const states = new Map();
 // entryId → Set<listener>；会话状态变化（连接中/成功/失败/断开）时逐个通知
+/** @type {Map<string, Set<(snap: DbSessionSnapshot | null) => void>>} */
 const listeners = new Map();
 
+/** @param {string} entryId @param {(snap: DbSessionSnapshot | null) => void} cb @returns {() => void} */
 export function subscribeSession(entryId, cb) {
-    if (!listeners.has(entryId)) listeners.set(entryId, new Set());
-    listeners.get(entryId).add(cb);
+    let set = listeners.get(entryId);
+    if (!set) {
+        set = new Set();
+        listeners.set(entryId, set);
+    }
+    set.add(cb);
     return () => {
-        const set = listeners.get(entryId);
-        if (set) set.delete(cb);
+        const cur = listeners.get(entryId);
+        if (cur) cur.delete(cb);
     };
 }
 
 // 会话状态快照（供 UI 渲染；api 是活引用不复制——门面对象本身不可变）
+/** @param {string} entryId @returns {DbSessionSnapshot | null} */
 export function getSessionState(entryId) {
     const st = states.get(entryId);
     if (!st) return null;
     return {entry: st.entry, status: st.status, info: st.info, api: st.api, error: st.error};
 }
 
+/** @param {string} entryId */
 function notify(entryId) {
     const snap = getSessionState(entryId);
     const set = listeners.get(entryId);
@@ -56,6 +105,7 @@ function notify(entryId) {
     }
 }
 
+/** @param {DbSessionState} st @returns {Promise<DbSessionOpened>} */
 function startConnect(st) {
     const epoch = ++st.epoch;
     st.status = 'connecting';
@@ -65,12 +115,14 @@ function startConnect(st) {
         if (isPluginDbKind(st.entry.kind)) {
             const driver = pluginDbDriverOf(st.entry.kind);
             if (!driver) throw new Error('驱动未注册（插件已禁用或卸载）');
-            return openPluginSession(db(), st.entry, driver);
+            // openPluginSession 的推断形状是宽 object（db-plugin 未开检查），收口到本模块契约
+            return /** @type {DbSessionOpened} */ (await openPluginSession(db(), st.entry, driver));
         }
+        // sqlite 分支必有 path、连接分支必有 connectionId（条目形状由 db-ui 保证）
         const info = st.entry.kind === 'sqlite'
-            ? await db().DBOpen(st.entry.path, !!st.entry.allowEdit)
-            : await db().DBConnect(st.entry.connectionId);
-        return {info, api: null};
+            ? await db().DBOpen(/** @type {string} */ (st.entry.path), !!st.entry.allowEdit)
+            : await db().DBConnect(/** @type {string} */ (st.entry.connectionId));
+        return {info: /** @type {{id: string}} */ (info), api: null};
     })();
     const wrapped = attempt.then(
         (opened) => {
@@ -105,6 +157,7 @@ function startConnect(st) {
 
 // ensureSession 幂等连接：已连接复用；连接中共享同一 pending；否则发起新连接。
 // entry 每次传最新快照（编辑连接保存后重连生效）。
+/** @param {DbSessionEntry} entry @returns {Promise<DbSessionOpened>} */
 export function ensureSession(entry) {
     if (!entry || !entry.id) return Promise.reject(new Error('数据库条目无效'));
     let st = states.get(entry.id);
@@ -113,12 +166,14 @@ export function ensureSession(entry) {
         states.set(entry.id, st);
     }
     st.entry = entry;
-    if (st.status === 'connected') return Promise.resolve({info: st.info, api: st.api});
+    // status connected 时 info/api 必已就位（快照形状）
+    if (st.status === 'connected') return Promise.resolve(/** @type {DbSessionOpened} */ ({info: st.info, api: st.api}));
     if (st.pending) return st.pending;
     return startConnect(st);
 }
 
 // disconnectSession 断开并清理状态。在飞连接由 startConnect 的世代检查自行释放。
+/** @param {string} entryId @returns {Promise<void>} */
 export function disconnectSession(entryId) {
     const st = states.get(entryId);
     if (!st) return Promise.resolve();
@@ -138,13 +193,17 @@ export function disconnectSession(entryId) {
 }
 
 // reconnectSession 先断再连（编辑连接保存后 / 手动重连 / 会话被空闲回收后的恢复入口）。
+/** @param {DbSessionEntry} entry @returns {Promise<DbSessionOpened>} */
 export function reconnectSession(entry) {
     return disconnectSession(entry.id).then(() => ensureSession(entry));
 }
 
 // isSessionMissing 会话不存在类错误的判定（Go 侧空闲回收 / 手动断开后继续调用）。
+/** @param {unknown} e @returns {boolean} */
 export function isSessionMissing(e) {
-    const msg = String(e && e.message || e);
+    // src 与 e 同值（仅类型收窄）；保持 `e && e.message || e` 的原语义
+    const src = /** @type {{message?: unknown} | null | undefined} */ (e);
+    const msg = String(src && src.message || src);
     return /会话不存在|session (not found|expired)/i.test(msg);
 }
 

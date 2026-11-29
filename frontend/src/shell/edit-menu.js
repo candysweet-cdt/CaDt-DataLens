@@ -1,3 +1,4 @@
+// @ts-check
 // shell/edit-menu.js：输入框 / 可编辑元素的右键编辑菜单（剪切/复制/粘贴/全选）。
 // 撤销/重做不进右键菜单（2026-11-18 定、2026-11-29 推广：菜单只留操作，撤销走 Ctrl+Z/Y）。
 // WebView2 的原生编辑菜单与应用菜单风格脱节，还带打印 / 书写方向 / 更多工具等无关入口，
@@ -11,12 +12,42 @@ import {iconSvg} from '../core/icons.js';
 // 接管口径（与 composer 一致）：input / textarea / contenteditable。本模块的兜底按
 // closest('input, textarea, [contenteditable="true"]') 判定（target 可能是可编辑元素的子节点）。
 
+/**
+ * 可编辑目标的结构最小面：input / textarea 走 selection 系列精确插入，
+ * contenteditable 元素走 execCommand 分支（兜底入口经 cast 收口）。
+ * @typedef {Object} EditableTarget
+ * @property {() => void} focus
+ * @property {number | null} selectionStart
+ * @property {number | null} selectionEnd
+ * @property {string} value
+ * @property {(text: string, start: number, end: number, selectionMode?: string) => void} setRangeText
+ * @property {(event: Event) => boolean} dispatchEvent
+ */
+/**
+ * 右键菜单项（shell 上下文菜单的条目子集：编辑菜单只用这些字段）。
+ * @typedef {Object} EditMenuItem
+ * @property {string} [label]
+ * @property {string} [shortcut]
+ * @property {string} [icon]
+ * @property {boolean} [disabled]
+ * @property {boolean} [sep]
+ * @property {() => unknown} [action]
+ */
+/**
+ * @typedef {Object} EditMenuOptions
+ * @property {() => unknown} [paste] 覆盖默认粘贴（composer 的图片 / 折叠分支）
+ * @property {import('../types/backend').Backend} [backend] 供默认粘贴回读系统剪贴板
+ */
+
+/** @param {EditableTarget} target @returns {boolean} */
 export function editableHasSelection(target) {
-    if (typeof target.selectionStart === 'number') return target.selectionEnd > target.selectionStart;
+    // input/textarea 上 selectionStart 是数字时 selectionEnd 同为数字（cast 仅过类型）
+    if (typeof target.selectionStart === 'number') return /** @type {number} */ (target.selectionEnd) > target.selectionStart;
     const selection = window.getSelection ? window.getSelection() : null;
     return !!(selection && selection.rangeCount && !selection.isCollapsed);
 }
 
+/** @param {EditableTarget} target @param {string} command @returns {boolean} */
 export function execEditable(target, command) {
     target.focus();
     try {
@@ -29,6 +60,7 @@ export function execEditable(target, command) {
 // 右键菜单的「粘贴」拿不到 paste 事件（菜单点击不会触发剪贴板事件），文字只能
 // 回读系统剪贴板（后端优先，navigator 兜底）再插入；图片粘贴属 composer 专属流程，
 // 由调用方用 options.paste 覆盖，这里不做。
+/** @param {EditableTarget} target @param {import('../types/backend').Backend | null | undefined} backend @returns {Promise<boolean>} */
 export async function pasteTextIntoEditable(target, backend) {
     let text = '';
     try {
@@ -48,7 +80,8 @@ export async function pasteTextIntoEditable(target, backend) {
     } catch (e) {}
     if (!ok) {
         if (typeof target.selectionStart === 'number') {
-            target.setRangeText(text, target.selectionStart, target.selectionEnd, 'end');
+            // selectionStart 是数字时 selectionEnd 同为数字（cast 仅过类型）
+            target.setRangeText(text, target.selectionStart, /** @type {number} */ (target.selectionEnd), 'end');
         } else {
             target.value += text;
         }
@@ -59,6 +92,7 @@ export async function pasteTextIntoEditable(target, backend) {
 
 // 输入面的应用编辑菜单。options.paste 覆盖默认粘贴（composer 的图片 / 折叠分支）；
 // options.backend 供默认粘贴回读系统剪贴板。
+/** @param {(items: EditMenuItem[], x: number, y: number) => void} showContextMenu @param {MouseEvent} event @param {EditableTarget} target @param {EditMenuOptions} [options] */
 export function openEditMenu(showContextMenu, event, target, options = {}) {
     if (typeof showContextMenu !== 'function') return;
     const hasSel = editableHasSelection(target);
@@ -76,14 +110,16 @@ export function openEditMenu(showContextMenu, event, target, options = {}) {
 // 全局兜底（注册一次，main.js 组合根调用）：右键落在没人接管的输入面上时给应用编辑菜单。
 // 冒泡阶段监听，让域处理器先跑；它们 preventDefault（已开自定义菜单）或 stopPropagation
 // （接管判定中）时这里都不再出手。showContextMenu 惰性求值（ctxMenu 迟于本注册被创建）。
+/** @param {(items: EditMenuItem[], x: number, y: number) => void} showContextMenu @param {EditMenuOptions} [options] */
 export function bindEditableContextMenuFallback(showContextMenu, options = {}) {
     document.addEventListener('contextmenu', (e) => {
         if (e.defaultPrevented) return;
-        const target = e.target && e.target.closest
-            ? e.target.closest('input, textarea, [contenteditable="true"]')
+        const el = /** @type {Element | null} */ (e.target);
+        const target = el && el.closest
+            ? el.closest('input, textarea, [contenteditable="true"]')
             : null;
         if (!target) return;
         e.preventDefault();
-        openEditMenu(showContextMenu, e, target, options);
+        openEditMenu(showContextMenu, e, /** @type {EditableTarget} */ (/** @type {unknown} */ (target)), options);
     });
 }

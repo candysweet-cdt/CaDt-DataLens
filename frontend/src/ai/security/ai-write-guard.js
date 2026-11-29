@@ -1,3 +1,4 @@
+// @ts-check
 // ai-write-guard.js：write_file 陈旧缓冲防护（并发会话覆盖丢码防线）。
 // 背景：write_file 是「整文件覆盖」语义——会话拿着旧缓冲调用时会把其他会话/外部程序
 // 在此期间写入的内容静默清掉。edit_file（执行时重读盘 + oldString 严格唯一匹配）与
@@ -11,17 +12,43 @@
 
 const READ_STATS_FIELD = '_readStats';
 
+/**
+ * 单条读取指纹（path → {mtime, size, at}）。
+ * @typedef {Object} WriteGuardReadStat
+ * @property {string} mtime Go FileData.Mtime（UnixNano 字符串）；写入回写时可能为 ''
+ * @property {number | null} size 写入结果只有 mtime，尺寸未知
+ * @property {number} at Date.now()
+ */
+/**
+ * 最小会话形状：只要求能挂 _readStats 运行时字段（下划线字段不进持久化，同
+ * ai-session-store 的 _mids 等先例），其余字段由 ai-panel 的会话对象提供。
+ * @typedef {{[key: string]: unknown, _readStats?: Map<string, WriteGuardReadStat>}} WriteGuardSession
+ */
+/**
+ * write_file 新鲜度校验结论（ok=false 时带 reason 与用户可见 message）。
+ * @typedef {Object} WriteFreshVerdict
+ * @property {boolean} ok
+ * @property {'unread'|'stale'} [reason]
+ * @property {string} [message]
+ */
+
+/** @param {WriteGuardSession | null | undefined} session @returns {Map<string, WriteGuardReadStat> | null} */
 function readStatsOf(session) {
     if (!session || typeof session !== 'object') return null;
-    if (!(session[READ_STATS_FIELD] instanceof Map)) session[READ_STATS_FIELD] = new Map();
-    return session[READ_STATS_FIELD];
+    const existing = session[READ_STATS_FIELD];
+    if (existing instanceof Map) return existing;
+    const created = new Map();
+    session[READ_STATS_FIELD] = created;
+    return created;
 }
 
+/** @param {unknown} value @returns {string} */
 function normalizeMtime(value) {
     return value == null ? '' : String(value);
 }
 
 // 读取成功后记录指纹（read_file 执行成功时调用；offset 只影响展示，不影响指纹）
+/** @param {WriteGuardSession | null | undefined} session @param {string} path @param {unknown} mtime @param {unknown} size */
 export function recordRead(session, path, mtime, size) {
     const stats = readStatsOf(session);
     if (!stats || !path) return;
@@ -33,6 +60,7 @@ export function recordRead(session, path, mtime, size) {
 }
 
 // 写入成功后回写指纹（SaveFileChecked 返回新 mtime）：同会话对该文件的后续写入不需重读
+/** @param {WriteGuardSession | null | undefined} session @param {string} path @param {unknown} mtime */
 export function recordWrite(session, path, mtime) {
     const stats = readStatsOf(session);
     if (!stats || !path) return;
@@ -47,6 +75,7 @@ export function recordWrite(session, path, mtime) {
 // - 新文件（exists=false）：无覆盖风险，直接放行
 // - 本会话从未读过该文件：硬拒绝——凭旧记忆整体覆盖正是并发丢码的形态
 // - 读过但磁盘 mtime 与记录不一致：拒绝并提示重读
+/** @param {WriteGuardSession | null | undefined} session @param {string} path @param {{exists?: unknown, mtime?: unknown, size?: unknown} | null | undefined} disk @param {string | null | undefined} [label] @returns {WriteFreshVerdict} */
 export function checkWriteFresh(session, path, disk, label) {
     const info = disk || {};
     if (!info.exists) return {ok: true};

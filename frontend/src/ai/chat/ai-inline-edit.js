@@ -1,3 +1,4 @@
+// @ts-check
 // ai-inline-edit.js：用户消息原地编辑的纯数据层（快照归一 / 保存载荷组装）。
 // DOM 与控制器在 ai-panel.js；这里不碰 DOM，便于单测（test/ai/ai-inline-edit.test.mjs）。
 // 方案见 docs/finished-plans/inline-message-edit.md。
@@ -14,46 +15,70 @@ export const INLINE_EDIT_CONTENT_MAX = 64 << 10;
 export const INLINE_EDIT_SNAPSHOT_SOURCES = ['paste', 'file', 'selection', 'skill', 'reference'];
 export const INLINE_EDIT_META_MAX = 32;
 
+/**
+ * 一条附件快照项（随用户消息落 JSONL）。kind / source 只收白名单；缺省的预览元数据
+ * 字段不出现在归一结果里，旧消息（没有 source/previewKind）的往返仍稳定。
+ * @typedef {Object} InlineEditItem
+ * @property {string} kind 白名单内的种类（INLINE_EDIT_SNAPSHOT_KINDS）
+ * @property {string} label
+ * @property {string} path
+ * @property {string} content
+ * @property {string} [source]
+ * @property {string} [previewKind]
+ * @property {{start: {line: number, column: number}, end: {line: number, column: number}}} [range]
+ * @property {unknown} [start] 选区锚点等随行字段（原样透传）
+ * @property {unknown} [end]
+ */
+
+/** @param {unknown} value @returns {string} */
 function textOf(value) {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
 // 一条快照项：kind 白名单 + 字段规范化；非法项返回 null（由调用方丢弃）。
+/** @param {unknown} raw @returns {InlineEditItem | null} */
 function normalizeItem(raw) {
     if (!raw || typeof raw !== 'object') return null;
-    const kind = INLINE_EDIT_SNAPSHOT_KINDS.includes(raw.kind) ? raw.kind : '';
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    // typeof 守卫保证 includes 只收字符串（数组 .includes 对非字符串恒假，语义同旧写法）
+    const kind = typeof rec.kind === 'string' && INLINE_EDIT_SNAPSHOT_KINDS.includes(rec.kind) ? rec.kind : '';
     if (!kind) return null;
+    /** @type {InlineEditItem} */
     const item = {
         kind,
-        label: textOf(raw.label).slice(0, INLINE_EDIT_LABEL_MAX),
-        path: textOf(raw.path),
-        content: textOf(raw.content).slice(0, INLINE_EDIT_CONTENT_MAX),
+        label: textOf(rec.label).slice(0, INLINE_EDIT_LABEL_MAX),
+        path: textOf(rec.path),
+        content: textOf(rec.content).slice(0, INLINE_EDIT_CONTENT_MAX),
     };
     // 新增的预览元数据：只收白名单里的有界字符串，脏值 / 旧消息一律不写入。
     // 缺省字段不出现在归一结果里，旧消息（没有 source/previewKind）的往返仍稳定。
-    if (INLINE_EDIT_SNAPSHOT_SOURCES.includes(raw.source)) item.source = raw.source;
-    if (typeof raw.previewKind === 'string' && raw.previewKind) {
-        item.previewKind = raw.previewKind.slice(0, INLINE_EDIT_META_MAX);
+    if (typeof rec.source === 'string' && INLINE_EDIT_SNAPSHOT_SOURCES.includes(rec.source)) item.source = rec.source;
+    if (typeof rec.previewKind === 'string' && rec.previewKind) {
+        item.previewKind = rec.previewKind.slice(0, INLINE_EDIT_META_MAX);
     }
     // 选区引用的行列范围：随消息落盘，编辑后重发时原样带回
-    const range = raw.range && typeof raw.range === 'object' ? raw.range : null;
+    const range = rec.range && typeof rec.range === 'object'
+        ? /** @type {{start?: {line?: unknown, column?: unknown}, end?: {line?: unknown, column?: unknown}}} */ (rec.range)
+        : null;
     if (range) {
         item.range = {
             start: {line: Number(range.start && range.start.line) || 0, column: Number(range.start && range.start.column) || 0},
             end: {line: Number(range.end && range.end.line) || 0, column: Number(range.end && range.end.column) || 0},
         };
     }
-    if (raw.start && raw.end) {
-        item.start = raw.start;
-        item.end = raw.end;
+    if (rec.start && rec.end) {
+        item.start = rec.start;
+        item.end = rec.end;
     }
     return item;
 }
 
 // 落盘快照的读取归一：非数组 / null 安全；逐项校验 kind、截断长度、封顶数量。
 // 空数组返回 []（调用方据「有没有可编辑附件」决定是否显示附件条）。
+/** @param {unknown} raw @returns {InlineEditItem[]} */
 export function normalizeMessageAttachments(raw) {
     if (!Array.isArray(raw)) return [];
+    /** @type {InlineEditItem[]} */
     const out = [];
     for (const entry of raw) {
         const item = normalizeItem(entry);
@@ -67,6 +92,7 @@ export function normalizeMessageAttachments(raw) {
 // 保存载荷：与输入区 submitText 的口径逐条对齐——
 // 引用 chip 拼回正文前缀（不进 <attachments>），媒体/文本分组走 ai-quote.js 的
 // groupAttachmentsForTurn（三条发送路径共用，2026-11-27 收口）。
+/** @param {ReadonlyArray<unknown> | null | undefined} items @param {unknown} text @returns {{value: string}} 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） */
 export function inlineEditPayload(items, text) {
     const list = (Array.isArray(items) ? items : []).filter((item) => item && typeof item === 'object');
     const quoteMarkup = quoteMarkupFromAttachments(list);
@@ -79,8 +105,10 @@ export function inlineEditPayload(items, text) {
 
 // 发消息时把输入区的文本类附件固化成快照（随用户消息落 JSONL）。
 // 只收快照白名单里的种类；媒体 / 引用由既有字段与前缀承载，不重复存。
+/** @param {ReadonlyArray<unknown> | null | undefined} attachments @returns {InlineEditItem[]} */
 export function snapshotFromAttachments(attachments) {
     const list = Array.isArray(attachments) ? attachments : [];
+    /** @type {InlineEditItem[]} */
     const out = [];
     for (const item of list) {
         const normalized = normalizeItem(item);
