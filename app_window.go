@@ -200,6 +200,20 @@ func (a *App) GetClipboardImage() (string, error) {
 	return clipboard.ImageDataURL()
 }
 
+// CopyFilesToClipboard 把文件/目录列表写进系统剪贴板（CF_HDROP + Preferred DropEffect），
+// 资源管理器、微信、邮件客户端、IDE 等吃文件剪贴板的程序可以直接粘贴；
+// cut 为真时标记为移动（DROPEFFECT_MOVE），目标程序粘贴即移动、原位置消失。
+// 只写剪贴板不动文件：剪切语义延迟到目标处粘贴才生效。
+func (a *App) CopyFilesToClipboard(paths []string, cut bool) error {
+	return clipboard.SetFiles(paths, cut)
+}
+
+// ReadClipboardFiles 读系统剪贴板里当前的文件列表（资源管理器复制/剪切过来的），供文件树粘贴。
+// 没有文件时返回空列表且不报错；Missing 是列出但已不存在的条数（这些不进 Entries）。
+func (a *App) ReadClipboardFiles() (clipboard.ClipboardFiles, error) {
+	return clipboard.Files()
+}
+
 // OpenInNewWindows 兼容入口：原「一个文件一个窗口」在 v3 一进程多窗口下会造成
 // 同工作区双开（会话/监听/租约按单打开语义设计），2026-11-21 用户裁定禁用——
 // 退化为在主窗口以标签页打开（绑定名与前端调用面保留，行为变更）。

@@ -1,6 +1,7 @@
 package main
 
-// window_drop_test.go：外部拖放载荷收敛的表驱动测试（window_drop.go）。
+// window_factory_test.go：建窗路径里不依赖 Wails/桌面的纯逻辑测试。
+// 目前只有外部拖放载荷收敛（window_factory.go 的 fileDropEventPayload，原 window_drop.go）。
 //
 // 关注两件事：① 没有落点信息时不能凭空造 target（前端会因此误判成「编辑区打开」）；
 // ② 只透传 data-drop-* 属性——落点元素常常是 body 或整块面板，别的属性没有理由进 WebView。

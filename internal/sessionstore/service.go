@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"datalens/internal/fileio"
 	"datalens/internal/fsops"
@@ -304,4 +305,26 @@ func (s *Service) AISessionDeleteAll() error {
 		OnClear()
 	}
 	return nil
+}
+
+// AISessionPlanClearedAt 读该会话的计划「已清除」墓碑时间戳（毫秒；0 = 没有标记）。
+// openPlan 的补写守卫用：标记不早于 activePlan.ts 时不再补写、也不预览（附录 B3 方案 1）。
+// 会话目录已不在时同样返回 0——会话没了就没有会补写它的窗口。
+func (s *Service) AISessionPlanClearedAt(id string) (int64, error) {
+	store, err := s.store()
+	if err != nil {
+		return 0, err
+	}
+	return store.PlanClearedAt(strings.TrimSpace(id))
+}
+
+// AISessionMarkPlanCleared 批量给会话写计划「已清除」墓碑，返回写入的毫秒时间戳。
+// 计划文件被清除后由前端调用：墓碑决定别的窗口还能不能把文件补写回来。
+// 单个会话写失败只跳过（目录已删 / 磁盘错误），不因此让整批清理失败。
+func (s *Service) AISessionMarkPlanCleared(ids []string) (int64, error) {
+	store, err := s.store()
+	if err != nil {
+		return 0, err
+	}
+	return store.MarkPlansCleared(ids, nowMillis()), nil
 }

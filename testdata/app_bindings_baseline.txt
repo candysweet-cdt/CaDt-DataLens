@@ -62,7 +62,9 @@ AISessionLeaseRelease
 AISessionLeaseReleaseByOwner
 AISessionLeaseStatus
 AISessionList
+AISessionMarkPlanCleared
 AISessionPath
+AISessionPlanClearedAt
 AISessionRead
 AISessionReadArchive
 AISessionReadForce
@@ -136,6 +138,7 @@ ComputeFileHash
 ConsumeStartupSettings
 CopyEntry
 CopyFileTo
+CopyFilesToClipboard
 CopyText
 CreateEntry
 DBApplyChanges
@@ -351,6 +354,7 @@ PrepareReadingEpub
 PrepareRun
 QuitApp
 ReadAudioDataURL
+ReadClipboardFiles
 ReadDir
 ReadDirTree
 ReadImageAsDataURL
@@ -412,7 +416,9 @@ StartTimer
 StopCommand
 StopTimer
 StorageClear
+StorageClearPlanFiles
 StorageScan
+StorageScanPlanFiles
 StructureDir
 SuggestCopyName
 SuggestReadingBooks

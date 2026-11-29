@@ -175,3 +175,43 @@ func (a *App) SaveFileDialog(ctx context.Context, defaultName string) (string, e
 type DirEntry = fsops.DirEntry
 
 type DirListing = fsops.DirListing
+
+// ---- 插件安装用的两个窄对话框（internal/plugins 的 Bindings 经注入调用）----
+
+// promptPluginFolderDialog 选插件目录（内含 plugin.json）：用户取消返回空串。
+func promptPluginFolderDialog(ctx context.Context) (string, error) {
+	if wailsApp == nil {
+		return "", nil
+	}
+	dialog := wailsApp.Dialog.OpenFile().
+		SetTitle("选择插件文件夹（内含 plugin.json）").
+		CanChooseFiles(false).
+		CanChooseDirectories(true)
+	if w := dialogOwner(ctx); w != nil {
+		dialog = dialog.AttachToWindow(w)
+	}
+	dir, err := dialog.PromptForSingleSelection()
+	if isDialogCancelled(err) {
+		return "", nil
+	}
+	return dir, err
+}
+
+// promptPluginZipDialog 选插件包（多选，只认 .zip）：用户取消返回空切片。
+func promptPluginZipDialog(ctx context.Context) ([]string, error) {
+	if wailsApp == nil {
+		return nil, nil
+	}
+	dialog := wailsApp.Dialog.OpenFile().
+		SetTitle("导入插件包").
+		AddFilter("插件包 (*.zip)", "*.zip").
+		AddFilter("所有文件 (*.*)", "*.*")
+	if w := dialogOwner(ctx); w != nil {
+		dialog = dialog.AttachToWindow(w)
+	}
+	paths, err := dialog.PromptForMultipleSelection()
+	if isDialogCancelled(err) {
+		return nil, nil
+	}
+	return paths, err
+}

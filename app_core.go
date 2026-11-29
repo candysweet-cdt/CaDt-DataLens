@@ -46,6 +46,7 @@ import (
 	"datalens/internal/mcpsamples"
 	"datalens/internal/memo"
 	"datalens/internal/notify"
+	"datalens/internal/oauthquota"
 	"datalens/internal/orchestration"
 	"datalens/internal/patch"
 	"datalens/internal/plugins"
@@ -61,6 +62,7 @@ import (
 	"datalens/internal/sessionstore"
 	"datalens/internal/skills"
 	"datalens/internal/sqlview"
+	"datalens/internal/storage"
 	"datalens/internal/structuredir"
 	"datalens/internal/terminal"
 	"datalens/internal/toolchain"
@@ -70,6 +72,7 @@ import (
 	"datalens/internal/watch"
 	"datalens/internal/webtools"
 	"datalens/internal/winutil"
+	"datalens/internal/wipeguard"
 	"datalens/internal/workspacemark"
 )
 
@@ -102,6 +105,7 @@ type (
 	aiPermissionsService = aipermissions.Service
 	workspaceMarkService = workspacemark.Service
 	cognitionBindings    = cognition.Bindings
+	pluginsBindings      = plugins.Bindings
 
 	mavenService         = mavenproject.Service
 	sandboxService       = sandbox.Service
@@ -117,6 +121,10 @@ type (
 	desktopmcpService    = desktopmcp.Service
 	winutilService       = winutil.Service
 	orchestrationService = orchestration.Service
+	oauthQuotaService    = oauthquota.Service
+	storageBindings      = storage.Bindings
+	wipeguardBindings    = wipeguard.Bindings
+	aiTimerService       = aitimer.Service
 )
 
 // ===== App 结构与构造 =====
@@ -164,6 +172,7 @@ type App struct {
 	*aiPermissionsService                        // 工作区权限规则写通道（internal/aipermissions）
 	*workspaceMarkService                        // 工作区「已打开过」账本（internal/workspacemark）
 	*cognitionBindings                           // 工作区认知索引（internal/cognition）
+	*pluginsBindings                             // 插件安装对话框与目录入口（internal/plugins）
 	*mavenService                                // Maven 项目结构（internal/mavenproject）
 	*sandboxService                              // 子代理沙箱授权痕迹（internal/sandbox）
 	*runProjectService                           // 项目感知运行探测（internal/runproject）
@@ -178,9 +187,11 @@ type App struct {
 	*desktopmcpService                           // 桌面控制（windows-mcp）安装与诊断（internal/desktopmcp）
 	*winutilService                              // 系统光标等纯平台能力（internal/winutil）
 	*orchestrationService                        // 多会话编排控制面（internal/orchestration）
+	*oauthQuotaService                           // 通用 OAuth 额度查询（internal/oauthquota）
+	*storageBindings                             // 存储与清理（internal/storage）
+	*wipeguardBindings                           // 工作区破坏防护（internal/wipeguard）
+	*aiTimerService                              // AI 计时器（internal/aitimer）
 	ctx                    context.Context
-	aiTimersMu             sync.Mutex
-	aiTimers               *aitimer.Registry
 	convert                *convertcli.Options
 	convertExitCode        int
 	convertDone            atomic.Bool
@@ -204,7 +215,7 @@ type FileData = fileio.FileData
 func NewApp() *App {
 	return &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: &plugins.Manager{}, AppServices: appservices.New(), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: &aiworklog.Service{}, aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
 		applog.Write("info", "cognition: "+format, args...)
-	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: &update.Service{}, envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}}
+	}), pluginsBindings: newPluginsBindings(), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: &update.Service{}, envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, storageBindings: storage.NewBindings(storageService), wipeguardBindings: wipeguard.NewBindings(wipeGuardService), aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
 }
 
 // ===== 启动流程 =====

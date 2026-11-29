@@ -59,6 +59,7 @@ var (
 	maxTimeout            = 300 * time.Second
 )
 
+// ===== 请求/响应数据类型 =====
 // NameValue：请求 / 响应头的通用名值对（可重复——Set-Cookie 多值逐条保留不合并；
 // 响应侧按名字排序输出，HTTP/1 线序不可恢复）。
 type NameValue struct {
@@ -136,6 +137,7 @@ var tokenRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9!#$%&'*+.^_` + "`" + `|~-]*
 // key = id + 分隔符 + 自增序号；abort 按 id 前缀命中所有在途条目（对已结束请求 cancel 是 no-op）。
 var abortSeq int64
 
+// ===== 绑定入口与取消注册 =====
 // SendHttpRequest 发送一个 HTTP 请求并返回响应信封 JSON。
 // req 为 request 的 JSON 字符串；任何失败都以 {ok:false, err:…} 信封返回。
 func (s *Service) SendHttpRequest(req string) string {
@@ -204,6 +206,7 @@ func (s *Service) unregister(key string) {
 	delete(s.cancels, key)
 }
 
+// ===== 请求解析与校验 =====
 func parseRequest(raw string) (*request, error) {
 	r := &request{}
 	if strings.TrimSpace(raw) == "" {
@@ -270,6 +273,7 @@ func hasHeader(r *request, name string) bool {
 	return false
 }
 
+// ===== 请求构造与编码（URL / Header / Body / Multipart） =====
 // buildHTTPRequest 组装 *http.Request。Query / Auth 已由前端折好，这里只拼头与体。
 // 返回值第二个 bool 表示是否强制覆盖 Content-Type（multipart 场景，boundary 必须匹配）。
 func buildHTTPRequest(r *request) (*http.Request, error) {
@@ -407,6 +411,7 @@ var (
 	sharedTransportSkip = newTransport(true)
 )
 
+// ===== 传输层与发送（Transport / 客户端 / 错误映射） =====
 func newTransport(skipVerify bool) *http.Transport {
 	transport := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
@@ -476,6 +481,7 @@ func mapSendError(err error, timeout time.Duration) string {
 	return err.Error()
 }
 
+// ===== 响应头与响应体读取 =====
 func headersToNameValue(h http.Header) []NameValue {
 	keys := make([]string, 0, len(h))
 	for k := range h {
@@ -525,6 +531,7 @@ func readResponseBody(httpResp *http.Response) (bodyOut, error) {
 	return bodyOut{Kind: "base64", Base64: base64.StdEncoding.EncodeToString(raw), Size: size}, nil
 }
 
+// ===== 响应解码与落盘清理 =====
 // effectiveContentType：服务端未给 Content-Type 时按内容嗅探补齐
 // （http.DetectContentType 对文本返回 "text/plain; charset=utf-8"，二进制返回 octet-stream）。
 func effectiveContentType(ct string, raw []byte) string {

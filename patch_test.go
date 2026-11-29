@@ -1,16 +1,23 @@
 package main
 
-// 补丁 App 层测试：走 App 方法验证参数整理与副作用（落盘 / 索引 / 回收）。
-// 引擎纯函数测试在 internal/patch；测试小助手跨包无法共享，与包内同名同实现。
+// patch_test.go：补丁 App 层的集成测试（原 patch_app_test.go + patch_bindings_test.go，
+// 2026-11-29 合并）。走 App 方法验证参数整理与副作用（落盘 / 索引 / 回收 / 审阅行结构）；
+// 引擎纯函数与白盒断言在 internal/patch。
+//
+// 绑定方法本身已随 patch.Service 嵌入 App（app_core.go 别名），这里仍从 App 侧调用，
+// 是为了同时覆盖「方法名提升后前端仍能 main.App.Xxx 调到」。
 
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"datalens/internal/patch"
 )
+
+// ---- 保存 / 删除 / 预览（原 patch_app_test.go）----
 
 // useTempRecycle 把「删除进回收站」换成直接删除，避免测试往系统回收站丢东西。
 func useTempRecycle(t *testing.T) {
@@ -359,6 +366,93 @@ func TestPatchPreviewTextVirtual(t *testing.T) {
 func TestPatchPreviewTextEmpty(t *testing.T) {
 	app := &App{}
 	if _, err := app.PatchPreviewText("   \n", t.TempDir()); err == nil {
+		t.Fatalf("空文本应报错")
+	}
+}
+
+// ---- 绑定层审阅与预检一致性（原 patch_bindings_test.go）----
+
+// 只读审阅解析：不生成计划、不读目标文件、不带任何预检状态。
+// 「不注册计划」的白盒断言在 internal/patch/patch_review_test.go。
+func TestPatchParseTextReviewSnapshot(t *testing.T) {
+	app := &App{}
+	// 目标文件在磁盘上根本不存在：纯解析不应该关心它
+	text := "diff --git a/src/a.txt b/src/a.txt\n" +
+		"--- a/src/a.txt\n+++ b/src/a.txt\n" +
+		"@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+extra\n"
+	out, err := app.PatchParseText(text)
+	if err != nil {
+		t.Fatalf("PatchParseText: %v", err)
+	}
+	if out.PlanID != "" || out.PatchID != "" || out.Root != "" || out.Applicable || out.DefaultMode != "" {
+		t.Fatalf("审阅解析不应带计划 / 应用语义：%+v", out)
+	}
+	if out.Added != 2 || out.Removed != 1 {
+		t.Fatalf("统计 = +%d -%d，期望 +2 -1", out.Added, out.Removed)
+	}
+	if len(out.Files) != 1 {
+		t.Fatalf("文件数 = %d，期望 1", len(out.Files))
+	}
+	f := out.Files[0]
+	if f.RelPath != "src/a.txt" {
+		t.Fatalf("路径 = %q，期望 src/a.txt", f.RelPath)
+	}
+	if f.Status != "" || f.Reason != "" || f.Added != 2 || f.Removed != 1 {
+		t.Fatalf("文件不应带预检状态：%+v", f)
+	}
+	if len(f.Hunks) != 1 {
+		t.Fatalf("hunk 数 = %d，期望 1", len(f.Hunks))
+	}
+	h := f.Hunks[0]
+	if h.Status != "" || h.Reason != "" || h.ApplyAtLine != 0 {
+		t.Fatalf("hunk 不应带预检状态 / 落点：%+v", h)
+	}
+	if h.Header != "@@ -1,2 +1,3 @@" || h.OldStart != 1 || h.NewStart != 1 {
+		t.Fatalf("hunk 头 = %+v", h)
+	}
+	want := []patch.PatchLineOut{
+		{T: " ", Text: "keep", OldLine: 1, NewLine: 1},
+		{T: "-", Text: "old", OldLine: 2},
+		{T: "+", Text: "new", NewLine: 2},
+		{T: "+", Text: "extra", NewLine: 3},
+	}
+	if !reflect.DeepEqual(h.Lines, want) {
+		t.Fatalf("行号 = %+v，期望 %+v", h.Lines, want)
+	}
+}
+
+// 抽取 patchHunkToOut 后，预检路径产出的行结构必须与纯解析完全一致。
+func TestPatchParseTextHunksMatchPlanPreview(t *testing.T) {
+	root := t.TempDir()
+	writePatchTestFile(t, root, "a.txt", "a\nb\nc\n")
+	app := &App{}
+	text := simplePatch("a.txt")
+	planned, err := app.PatchPreviewText(text, root)
+	if err != nil {
+		t.Fatalf("PatchPreviewText: %v", err)
+	}
+	parsed, err := app.PatchParseText(text)
+	if err != nil {
+		t.Fatalf("PatchParseText: %v", err)
+	}
+	if len(planned.Files) != 1 || len(parsed.Files) != 1 {
+		t.Fatalf("文件数不一致：预检 %d / 解析 %d", len(planned.Files), len(parsed.Files))
+	}
+	ph, rh := planned.Files[0].Hunks[0], parsed.Files[0].Hunks[0]
+	if ph.Header != rh.Header || ph.OldStart != rh.OldStart || ph.NewStart != rh.NewStart {
+		t.Fatalf("hunk 头不一致：%+v / %+v", ph, rh)
+	}
+	if !reflect.DeepEqual(ph.Lines, rh.Lines) {
+		t.Fatalf("行结构不一致：%+v / %+v", ph.Lines, rh.Lines)
+	}
+	if planned.PlanID == "" || parsed.PlanID != "" {
+		t.Fatalf("计划 ID：预检 = %q，解析 = %q", planned.PlanID, parsed.PlanID)
+	}
+}
+
+func TestPatchParseTextEmpty(t *testing.T) {
+	app := &App{}
+	if _, err := app.PatchParseText("   \n"); err == nil {
 		t.Fatalf("空文本应报错")
 	}
 }

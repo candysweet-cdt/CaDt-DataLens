@@ -38,6 +38,7 @@ const (
 // 提示重新保存而不是覆盖——原密文保留在文件里，原用户还能解开）。
 const DecryptFailedPlaceholder = "<无法解密，请重新保存>"
 
+// ===== 存储数据类型与密封值 =====
 // sealedValue：落盘形态的值。Sealed=true 表示 Value 是 dpapi 密文（Protect 返回的串）。
 type sealedValue struct {
 	Value  string `json:"value"`
@@ -169,6 +170,7 @@ type plainEnvironment struct {
 	} `json:"vars"`
 }
 
+// ===== 明文结构与密封/解密转换 =====
 func sealBody(in *struct {
 	Kind  string `json:"kind"`
 	Text  string `json:"text"`
@@ -346,6 +348,7 @@ func decryptEnvironment(rec *environmentRecord) *decryptedEnvironment {
 
 // ── 文件读写（调用方需已持锁）───────────────────────────────────────────
 
+// ===== 存储读写与加锁 =====
 func storePath() (string, error) {
 	if AppDataDir == nil {
 		return "", errors.New("应用数据目录不可用")
@@ -416,6 +419,7 @@ func (s *Service) withStoreLock(fn func(data *storeData) error) error {
 
 // ── 绑定方法（Service 只放前端要调的）───────────────────────────────────
 
+// ===== 集合增删改绑定 API =====
 // ListHttpCollections 回读收藏集与环境（值已解密；解不开的给占位，原密文保留在文件里）。
 func (s *Service) ListHttpCollections() string {
 	path, err := storePath()
