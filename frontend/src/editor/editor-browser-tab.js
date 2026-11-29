@@ -306,6 +306,9 @@ function createBrowserView(doc) {
         // 项目统一走全局 tooltip（data-tip 驱动），别用原生 title——此前 title 参数
         // 收了却没写上去，导致后退/前进/刷新/更多等按钮悬停都没提示。
         if (title) b.dataset.tip = title;
+        // 气泡往上弹：工具栏下方紧贴 WebView2 原生控件（独立 HWND 恒盖主 WebView，
+        // DOM 的 z-index 压不过），默认往下弹会被网页整块盖住看不见。
+        b.dataset.tipPlacement = 'top';
         b.innerHTML = iconSvg(icon, 14);
         b.addEventListener('click', action);
         return b;
@@ -335,6 +338,7 @@ function createBrowserView(doc) {
         },
     });
     bgRefresh.element.classList.add('browser-bg-refresh');
+    bgRefresh.element.dataset.tipPlacement = 'top';
     doc.browserBgRefreshEl = bgRefresh.control;
     const addr = document.createElement('input');
     addr.className = 'browser-addr';
@@ -356,6 +360,7 @@ function createBrowserView(doc) {
     const viewportBtn = document.createElement('button');
     viewportBtn.type = 'button';
     viewportBtn.className = 'browser-btn browser-viewport-btn';
+    viewportBtn.dataset.tipPlacement = 'top';
     viewportBtn.addEventListener('click', () => showBrowserViewportMenu(doc, viewportBtn));
     toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, viewportBtn, bgRefresh.element, moreBtn);
     const surface = document.createElement('div');

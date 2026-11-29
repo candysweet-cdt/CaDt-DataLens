@@ -1,6 +1,6 @@
 // http-page.js：应用页面「接口调试」——发请求、看响应、响应当数据打开（docs/unfinished-plans/http-debug-client.md）。
 //
-// 形态：工具条（方法 + URL + 发送）｜历史侧栏｜请求区（Query / Headers / Body / Auth / 设置）｜响应区。
+// 形态：工具条（方法 + URL + 发送）｜上半区两栏（历史 | 请求区 Query/Headers/Body/Auth/设置，限高可整体折叠）｜下半区响应整宽。
 // 请求发送在 Go 侧（internal/httpclient，无 CORS）；响应 JSON 一键开成内容区虚拟标签页，
 // 走通用编辑器的 JSONPath / 树 / 表格 / Schema 全链——这是相对 Postman 的差异化点。
 //
@@ -11,13 +11,14 @@ import '../devtools.css';
 import hljs from 'highlight.js/lib/common';
 import {el} from '../../core/dom.js';
 import {iconSvg} from '../../core/icons.js';
-import {createSelect, createInput, createTextarea, createNumber, createSwitch, createPathInput} from '../../core/form-controls.js';
+import {createInput, createTextarea, createNumber, createSwitch, createPathInput} from '../../core/form-controls.js';
+import {createComboSelect} from '../../core/combo-select.js';
 import {createBadge} from '../../core/badge.js';
 import {renderEmptyState} from '../../core/empty-state.js';
 import {copyTextToClipboard} from '../../core/clipboard.js';
-import {formatBytes, relativeTime} from '../../core/humanize.js';
-import {parseJson} from '../../core/json-safe.js';
-import {base64DecodeUtf8} from '../../core/codec.js';
+import {formatBytes, relativeTime} from '../../core/humanize.ts';
+import {parseJson} from '../../core/json-safe.ts';
+import {base64DecodeUtf8} from '../../core/codec.ts';
 import {overlayStack} from '../../core/overlay-stack.js';
 import {unifiedDiff, semanticDiff, semanticEntryText} from '../../core/diff.js';
 import {HTTP_METHODS, normalizeRequestConfig, splitUrlQuery, joinUrlQuery, responseMediaType, applyEnvironmentToConfig, isSensitiveHeader} from './http-request.js';
@@ -70,9 +71,15 @@ export function createHttpPage(deps) {
         collections: [],
         environments: [],
         activeEnvId: '',
+        activeReqTab: 'query', // 请求区当前标签（query/headers/body/auth/settings）
+        respTab: 'pretty',     // 响应区当前标签（pretty/raw/headers）
         dialogClose: null, // 当前对话框的统一关闭函数（关标签页时走同一收口，防孤儿弹窗）
     };
     const els = {};
+    /** 所有 combo 实例：面板挂 body，关标签页时统一 close 防孤儿。 */
+    const combos = [];
+    /** 建 combo 并登记，统一收口。 */
+    function trackCombo(combo) { combos.push(combo); return combo; }
 
     // ── 挂载 ──────────────────────────────────────────────────────────────
     function mount(root) {
@@ -83,15 +90,18 @@ export function createHttpPage(deps) {
 
         buildToolbar(page);
         buildErrorBar(page);
-        const main = el('div', 'devtools-http-main');
-        page.append(main);
-        buildHistory(main);
-        buildRequest(main);
-        buildResponse(main);
+        // 上半区：历史 + 请求两栏（限高、可整体折叠）
+        const compose = el('div', 'devtools-http-compose');
+        els.compose = compose;
+        page.append(compose);
+        buildHistory(compose);
+        buildRequest(compose);
+        // 下半区：响应整宽，占满剩余高度
+        buildResponse(page);
 
         state.history = loadHistory();
-        // 窄窗口默认收起历史（≤1400px 两栏布局收不开三栏；用户仍可用「历史」按钮展开成整行）
-        if (window.matchMedia('(max-width: 1400px)').matches) {
+        // 窄窗口默认收起历史（≤920px 上半区改单列堆叠；用户仍可用「历史」按钮展开）
+        if (window.matchMedia('(max-width: 920px)').matches) {
             els.page.classList.add('history-collapsed');
         }
         renderHistoryList();
@@ -102,6 +112,10 @@ export function createHttpPage(deps) {
             if (state.sendingId) abortRequest();
             if (state.clearTimer) window.clearTimeout(state.clearTimer);
             if (state.dialogClose) state.dialogClose();
+            for (const combo of combos) combo.close();
+            // Body / Auth 区当前存活的 combo（每次重绘重建，不入 combos 常驻表）也要收口
+            if (els.bodyKindCombo) els.bodyKindCombo.close();
+            if (els.authCombos) for (const c of els.authCombos) c.close();
         };
     }
 
@@ -125,8 +139,15 @@ export function createHttpPage(deps) {
     // ── 工具条 ────────────────────────────────────────────────────────────
     function buildToolbar(page) {
         const bar = el('div', 'devtools-http-toolbar');
-        const method = createSelect({options: HTTP_METHODS.map((m) => ({value: m, label: m}))});
-        els.method = method.control;
+        const method = trackCombo(createComboSelect({
+            items: HTTP_METHODS.map((m) => ({value: m, label: m})),
+            value: 'GET',
+            className: 'devtools-http-method-combo',
+        }));
+        els.method = method;
+        method.element.dataset.m = 'GET';
+        // 方法变更同步语义色（data-m 供 CSS 着色）
+        method.control.addEventListener('change', () => { method.element.dataset.m = method.value; });
         els.url = createInput({
             attrs: {placeholder: 'https://api.example.com/path?key=value', spellcheck: 'false'},
         }).control;
@@ -137,10 +158,20 @@ export function createHttpPage(deps) {
         els.toggleHistory = el('button', 'devtools-http-mini-btn', '历史');
         els.toggleHistory.type = 'button';
         els.toggleHistory.addEventListener('click', () => els.page.classList.toggle('history-collapsed'));
+        // 上半区（历史 + 请求）整体折叠：收起后响应区独占整屏
+        els.toggleCompose = el('button', 'devtools-http-mini-btn devtools-http-compose-toggle');
+        els.toggleCompose.type = 'button';
+        els.toggleCompose.innerHTML = iconSvg('chevron-down', 12) + '';
+        els.toggleCompose.append(el('span', null, '收起'));
+        els.toggleCompose.title = '折叠 / 展开上半区（历史与请求参数）';
+        els.toggleCompose.addEventListener('click', () => {
+            const collapsed = els.page.classList.toggle('compose-collapsed');
+            els.toggleCompose.querySelector('span').textContent = collapsed ? '展开' : '收起';
+        });
         // 环境选择（v2）：{{var}} 替换的激活环境；管理入口在旁边
-        els.envSelect = createSelect({options: [{value: '', label: '无环境'}]});
+        els.envSelect = trackCombo(createComboSelect({items: [{value: '', label: '无环境'}], value: ''}));
         els.envSelect.control.addEventListener('change', () => {
-            state.activeEnvId = els.envSelect.control.value;
+            state.activeEnvId = els.envSelect.value;
         });
         els.envWrap = el('span', 'devtools-http-envwrap');
         const curlBtn = el('button', 'devtools-http-mini-btn', 'cURL');
@@ -156,7 +187,7 @@ export function createHttpPage(deps) {
         envBtn.title = '管理环境变量（{{var}} 占位）';
         envBtn.addEventListener('click', openEnvDialog);
         els.envWrap.append(els.envSelect.element);
-        bar.append(method.element, els.url, els.send, els.toggleHistory, els.envWrap, curlBtn, saveColBtn, envBtn);
+        bar.append(method.element, els.url, els.send, els.toggleHistory, els.toggleCompose, els.envWrap, curlBtn, saveColBtn, envBtn);
         page.append(bar);
         renderEnvSelect();
     }
@@ -198,20 +229,14 @@ export function createHttpPage(deps) {
 
     function renderEnvSelect() {
         if (!els.envSelect) return;
-        els.envSelect.element.textContent = '';
         const items = [{value: '', label: '无环境'},
             ...state.environments.map((e) => ({value: e.id, label: e.name}))];
-        for (const item of items) {
-            const option = el('option');
-            option.value = item.value;
-            option.textContent = item.label;
-            if (item.value === state.activeEnvId) option.selected = true;
-            els.envSelect.element.append(option);
-        }
+        els.envSelect.setItems(items);
+        els.envSelect.setValue(state.activeEnvId);
     }
 
     // ── 历史侧栏 ─────────────────────────────────────────────────────────
-    function buildHistory(main) {
+    function buildHistory(host) {
         const aside = el('aside', 'devtools-http-history');
         els.historyAside = aside;
         const head = el('div', 'devtools-http-history-head');
@@ -227,7 +252,7 @@ export function createHttpPage(deps) {
         els.clearBtn.addEventListener('click', onClearHistory);
         footer.append(els.clearBtn);
         aside.append(footer);
-        main.append(aside);
+        host.append(aside);
     }
 
     function onClearHistory() {
@@ -399,45 +424,73 @@ export function createHttpPage(deps) {
 
 // ===== 请求构造与 URL/Header 编辑 =====
     // ── 请求区 ───────────────────────────────────────────────────────────
-    function buildRequest(main) {
+    function buildRequest(host) {
         const pane = el('section', 'devtools-http-pane');
+        const tabsRow = el('div', 'devtools-http-tabs devtools-http-req-tabs');
+        const bodyWrap = el('div', 'devtools-http-req-body');
+        els.reqTabs = [];
+        els.reqPanels = [];
+        // 建一个标签 + 对应面板，登记到统一切换集合（一次只显示一个面板）
+        const addTab = (key, label, iconName, withCount) => {
+            const tab = el('button', 'devtools-http-tab'
+                + (state.activeReqTab === key ? ' is-active' : ''));
+            tab.type = 'button';
+            tab.innerHTML = iconSvg(iconName, 13);
+            tab.append(el('span', null, label));
+            const count = el('span', 'devtools-http-tab-cnt');
+            count.hidden = true;
+            if (withCount) tab.append(count);
+            const panel = el('div', 'devtools-http-req-panel'
+                + (state.activeReqTab === key ? ' is-active' : ''));
+            tab.addEventListener('click', () => {
+                state.activeReqTab = key;
+                for (const t of els.reqTabs) t.classList.toggle('is-active', t === tab);
+                for (const p of els.reqPanels) p.classList.toggle('is-active', p === panel);
+            });
+            els.reqTabs.push(tab);
+            els.reqPanels.push(panel);
+            tabsRow.append(tab);
+            bodyWrap.append(panel);
+            return {panel, count};
+        };
+
         // Query：行与 URL 双向实时同步（syncing 防回环），没有独立的请求字段
-        const query = makeSection('Query（与 URL 同步）', false);
+        const query = addTab('query', 'Query', 'list', true);
         els.queryList = el('div', 'devtools-http-section-body');
-        query.body.append(els.queryList, kvAddButton('添加参数', () => addQueryRow({name: '', value: ''})));
-        pane.append(query.section);
-        const headers = makeSection('Headers', true);
+        query.panel.append(els.queryList, kvAddButton('添加参数', () => addQueryRow({name: '', value: ''})));
+        const headers = addTab('headers', 'Headers', 'filter', true);
         els.headerList = el('div', 'devtools-http-section-body');
-        headers.body.append(els.headerList, kvAddButton('添加 Header', () => addHeaderRow({name: '', value: ''})));
-        pane.append(headers.section);
-        const bodySec = makeSection('Body', true);
+        headers.panel.append(els.headerList, kvAddButton('添加 Header', () => addHeaderRow({name: '', value: ''})));
+        const bodySec = addTab('body', 'Body', 'code', false);
         els.bodyArea = el('div', 'devtools-http-section-body');
-        bodySec.body.append(els.bodyArea);
-        pane.append(bodySec.section);
-        const auth = makeSection('Auth', true);
+        bodySec.panel.append(els.bodyArea);
+        const auth = addTab('auth', 'Auth', 'lock', false);
         els.authArea = el('div', 'devtools-http-section-body');
-        auth.body.append(els.authArea);
-        pane.append(auth.section);
-        const settings = makeSection('设置', false);
-        buildSettings(settings.body);
-        pane.append(settings.section);
-        main.append(pane);
+        auth.panel.append(els.authArea);
+        const settings = addTab('settings', '设置', 'gear', false);
+        buildSettings(settings.panel);
+        els.queryCount = query.count;
+        els.headerCount = headers.count;
+
+        pane.append(tabsRow, bodyWrap);
+        host.append(pane);
         renderBodyArea();
         renderAuthArea();
         addHeaderRow({name: '', value: ''});
+        refreshReqCounts();
     }
 
-    function makeSection(label, collapsible) {
-        const section = el('div', 'devtools-http-section');
-        const head = el('div', 'devtools-http-section-head');
-        const chev = el('span', 'chev');
-        chev.innerHTML = iconSvg('chevron-down', 12);
-        head.append(chev, el('span', null, label));
-        if (collapsible) head.addEventListener('click', () => section.classList.toggle('is-collapsed'));
-        else head.style.cursor = 'default';
-        const body = el('div', 'devtools-http-section-body');
-        section.append(head, body);
-        return {section, body};
+    /** 刷新 Query / Headers 标签上的有效行数徽标（空占位行不计，0 行时隐藏）。 */
+    function refreshReqCounts() {
+        if (!els.queryCount) return;
+        const count = (rows) => rows.filter((r) => r.name.value.trim() || r.value.value.trim()).length;
+        const set = (node, rows) => {
+            const n = count(rows);
+            node.textContent = String(n);
+            node.hidden = n === 0;
+        };
+        set(els.queryCount, state.queryRows);
+        set(els.headerCount, state.headerRows);
     }
 
     function kvAddButton(label, onClick) {
@@ -456,6 +509,7 @@ export function createHttpPage(deps) {
             state.queryRows = state.queryRows.filter((r) => r !== row);
             state.headerRows = state.headerRows.filter((r) => r !== row);
             state.bodyRows = state.bodyRows.filter((r) => r !== row);
+            refreshReqCounts();
         });
         return del;
     }
@@ -483,6 +537,7 @@ export function createHttpPage(deps) {
         state.queryRows = [];
         for (const p of params) addQueryRow({name: p.name, value: p.value});
         if (!params.length) addQueryRow({name: '', value: ''});
+        refreshReqCounts();
     }
 
     function onUrlInput() {
@@ -497,6 +552,7 @@ export function createHttpPage(deps) {
     }
 
     function syncUrlFromQuery() {
+        refreshReqCounts();
         if (state.syncing) return;
         state.syncing = true;
         try {
@@ -510,6 +566,7 @@ export function createHttpPage(deps) {
     function addHeaderRow(init) {
         const row = {root: el('div', 'devtools-http-kv-row'), ...init};
         miniNameValueInputs(row);
+        for (const ctl of [row.name, row.value]) ctl.addEventListener('input', refreshReqCounts);
         row.root.append(row.name, row.value, kvDelButton(row));
         els.headerList.append(row.root);
         state.headerRows.push(row);
@@ -528,6 +585,7 @@ export function createHttpPage(deps) {
             }
         }
         if (!headers.length) addHeaderRow({name: '', value: ''});
+        refreshReqCounts();
     }
 
     function collectHeaders() {
@@ -541,10 +599,12 @@ export function createHttpPage(deps) {
     function renderBodyArea() {
         els.bodyArea.textContent = '';
         state.bodyRows = [];
-        const kind = createSelect({options: BODY_KINDS, value: state.bodyKind});
-        kind.control.value = state.bodyKind;
+        // 重建前先收掉上一轮的 combo 面板（body 区每次切换类型都会重建）
+        if (els.bodyKindCombo) els.bodyKindCombo.close();
+        const kind = createComboSelect({items: BODY_KINDS, value: state.bodyKind});
+        els.bodyKindCombo = kind;
         kind.control.addEventListener('change', () => {
-            state.bodyKind = kind.control.value;
+            state.bodyKind = kind.value;
             renderBodyArea();
         });
         const row = el('div', 'devtools-http-kv-row');
@@ -662,10 +722,13 @@ export function createHttpPage(deps) {
     function renderAuthArea() {
         els.authArea.textContent = '';
         state.authFields = {};
-        const kind = createSelect({options: AUTH_KINDS});
-        kind.control.value = state.authKind;
+        // 重建前收掉上一轮的 combo 面板（Auth 类型 / position 都会随重绘重建）
+        if (els.authCombos) for (const c of els.authCombos) c.close();
+        els.authCombos = [];
+        const kind = createComboSelect({items: AUTH_KINDS, value: state.authKind});
+        els.authCombos.push(kind);
         kind.control.addEventListener('change', () => {
-            state.authKind = kind.control.value;
+            state.authKind = kind.value;
             renderAuthArea();
         });
         const row = el('div', 'devtools-http-auth-row');
@@ -684,8 +747,13 @@ export function createHttpPage(deps) {
         if (state.authKind === 'apikey') {
             row.append(field('key', 'Header / 参数名'));
             row.append(field('value', 'API Key', true));
-            const position = createSelect({options: [{value: 'header', label: '放在 Header'}, {value: 'query', label: '放在 Query'}]});
-            state.authFields.position = position.control;
+            const position = createComboSelect({
+                items: [{value: 'header', label: '放在 Header'}, {value: 'query', label: '放在 Query'}],
+                value: state.authPosition || 'header',
+            });
+            els.authCombos.push(position);
+            position.control.addEventListener('change', () => { state.authPosition = position.value; });
+            state.authFields.position = position;
             row.append(position.element);
         }
     }
@@ -713,7 +781,7 @@ export function createHttpPage(deps) {
         const wrap = el('div', 'devtools-http-settings');
         const timeout = createNumber({value: 30000, min: 1000, max: 300000, step: 1000});
         els.timeout = timeout.control;
-        wrap.append(wrapLabel('超时(ms)', timeout.element));
+        wrap.append(wrapLabel('超时(ms)', timeout.element, 'span'));
         const redirect = createSwitch({checked: true});
         els.redirect = redirect.control;
         wrap.append(wrapLabel('跟随重定向', redirect.element));
@@ -723,10 +791,13 @@ export function createHttpPage(deps) {
         body.append(wrap);
     }
 
-    function wrapLabel(text, element) {
-        const label = el('label');
-        label.append(element, el('span', null, text));
-        return label;
+    // tag 默认 label（开关靠外层 label 实现「点文字切换」）；复合控件传 'span'。
+    // createNumber 的 DOM 是 [button(-), input, button(+)]，若被 <label> 包住，浏览器
+    // 会隐式关联第一个 labelable 元素（减号按钮），hover 整行时减号就误入 :hover 高亮。
+    function wrapLabel(text, element, tag = 'label') {
+        const wrap = el(tag);
+        wrap.append(element, el('span', null, text));
+        return wrap;
     }
 
     // ── 发送与响应 ───────────────────────────────────────────────────────
@@ -746,13 +817,12 @@ export function createHttpPage(deps) {
 // ===== 发送与中止 =====
     function setMethod(method) {
         const upper = String(method || 'GET').toUpperCase();
-        if (![...els.method.options].some((o) => o.value === upper)) {
-            const option = el('option');
-            option.value = upper;
-            option.textContent = upper;
-            els.method.append(option);
-        }
-        els.method.value = upper;
+        // 自定义方法（RFC 7230 token）：不在预置清单里就补进候选，再回填
+        const items = HTTP_METHODS.map((m) => ({value: m, label: m}));
+        if (!items.some((it) => it.value === upper)) items.push({value: upper, label: upper});
+        els.method.setItems(items);
+        els.method.setValue(upper);
+        els.method.element.dataset.m = upper;
     }
 
     async function sendRequest() {
@@ -793,7 +863,13 @@ export function createHttpPage(deps) {
         }
         state.prevResponse = state.response; // 响应对比（v2）：保留上一次
         state.response = resp;
+        // 新响应到达：回到美化标签（与旧行为一致——每次发送默认展示格式化正文）
         state.pretty = true;
+        state.respTab = 'pretty';
+        for (const [k, tab] of Object.entries(els.respTabs || {})) {
+            tab.classList.toggle('is-active', k === 'pretty');
+        }
+        applyRespTabVisibility();
         renderResponse(resp);
         if (resp.ok && !resp.err) {
             state.history = appendHistory(state.history, norm.config);
@@ -811,7 +887,7 @@ export function createHttpPage(deps) {
     function setSending(sending) {
         els.send.textContent = sending ? '停止' : '发送';
         els.send.classList.toggle('is-stop', sending);
-        els.method.disabled = sending;
+        els.method.control.disabled = sending;
         els.url.disabled = sending;
     }
 
@@ -980,36 +1056,49 @@ export function createHttpPage(deps) {
     }
 
     // ── 响应区静态骨架 ───────────────────────────────────────────────────
-    function buildResponse(main) {
-        const pane = el('section', 'devtools-http-pane');
+    function buildResponse(host) {
+        const pane = el('section', 'devtools-http-pane devtools-http-response');
         els.statusRow = el('div', 'devtools-http-status-row');
         pane.append(els.statusRow);
         const tabsRow = el('div', 'devtools-http-status-row');
         const tabs = el('div', 'devtools-http-tabs');
-        els.prettyBtn = el('button', 'devtools-http-tab is-active', '美化');
-        els.prettyBtn.type = 'button';
-        els.rawBtn = el('button', 'devtools-http-tab', '原文');
-        els.rawBtn.type = 'button';
-        const togglePretty = (pretty) => {
-            state.pretty = pretty;
-            els.prettyBtn.classList.toggle('is-active', pretty);
-            els.rawBtn.classList.toggle('is-active', !pretty);
-            renderBodyBox(state.response);
-        };
-        els.prettyBtn.addEventListener('click', () => togglePretty(true));
-        els.rawBtn.addEventListener('click', () => togglePretty(false));
-        tabs.append(els.prettyBtn, els.rawBtn);
+        els.respTabs = {};
+        for (const [key, label] of [['pretty', '美化'], ['raw', '原文'], ['headers', 'Headers']]) {
+            const tab = el('button', 'devtools-http-tab'
+                + (state.respTab === key ? ' is-active' : ''), label);
+            tab.type = 'button';
+            tab.addEventListener('click', () => switchRespTab(key));
+            els.respTabs[key] = tab;
+            tabs.append(tab);
+        }
         tabsRow.append(tabs);
         els.respActions = el('div', 'devtools-http-resp-actions');
         tabsRow.append(els.respActions);
         pane.append(tabsRow);
         els.respBody = el('div', 'devtools-http-body-box');
-        pane.append(els.respBody);
-        pane.append(el('div', 'devtools-http-hist-group', '响应 Headers'));
         els.respHeaders = el('div', 'devtools-http-headers-list');
-        pane.append(els.respHeaders);
-        main.append(pane);
+        pane.append(els.respBody, els.respHeaders);
+        host.append(pane);
+        applyRespTabVisibility();
         renderBodyBox(null);
+    }
+
+    /** 切换响应区标签：pretty/raw 走正文框（pretty 控制格式化），headers 走响应头列表。 */
+    function switchRespTab(key) {
+        state.respTab = key;
+        if (key === 'pretty' || key === 'raw') state.pretty = (key === 'pretty');
+        for (const [k, tab] of Object.entries(els.respTabs)) {
+            tab.classList.toggle('is-active', k === key);
+        }
+        applyRespTabVisibility();
+        if (key === 'pretty' || key === 'raw') renderBodyBox(state.response);
+    }
+
+    function applyRespTabVisibility() {
+        if (!els.respBody) return;
+        const showHeaders = state.respTab === 'headers';
+        els.respBody.hidden = showHeaders;
+        els.respHeaders.hidden = !showHeaders;
     }
 
 // ===== 对话框（保存集合 / cURL 导入 / 环境变量） =====

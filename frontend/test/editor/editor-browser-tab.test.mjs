@@ -555,11 +555,16 @@ test('createBrowserView：工具栏按钮写入 data-tip（全局 tooltip，非�
         assert.equal(doc.browserBackBtn.dataset.tip, '后退');
         assert.equal(doc.browserFwdBtn.dataset.tip, '前进');
         assert.equal(doc.browserViewportBtn.dataset.tip.startsWith('视口尺寸与预览缩放：'), true);
+        // 工具栏 tooltip 一律往上弹：下方紧贴 WebView2 原生控件（HWND 盖住 DOM），默认往下会被整块盖住
+        assert.equal(doc.browserBackBtn.dataset.tipPlacement, 'top');
+        assert.equal(doc.browserFwdBtn.dataset.tipPlacement, 'top');
+        assert.equal(doc.browserViewportBtn.dataset.tipPlacement, 'top');
         // 后台刷新开关：form-controls 的 set-switch，默认关，id 带 doc.id
         assert.ok(doc.browserBgRefreshEl, '应创建后台刷新开关');
         assert.equal(doc.browserBgRefreshEl.type, 'checkbox');
         assert.equal(doc.browserBgRefreshEl.id, 'browser-bg-refresh-b1');
         assert.equal(doc.browserBgRefreshEl.checked, false, '默认关');
+        assert.equal(doc.browserBgRefreshEl.parentNode.dataset.tipPlacement, 'top');
     } finally {
         if (prevDocument === undefined) delete globalThis.document;
         else globalThis.document = prevDocument;

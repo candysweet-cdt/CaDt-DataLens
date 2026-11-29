@@ -8,6 +8,7 @@ import {iconSvg} from '../core/icons.js';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.js';
 import {isBlankDraftText} from '../core/scratch.js';
 import {createEditorAceHooks} from './editor-ace-hooks.js';
+import {beforeEditorRebuild, reopenCompletionAfterRebuild} from './editor-completion.js';
 import {createEditorSmoothScroll} from './editor-smooth-scroll.js';
 import {createEditorCsvView} from './editor-csv-view.js';
 import {createEditorSplitPreview} from './editor-split-preview.js';
@@ -132,6 +133,7 @@ const hideVideoView = (...a) => splitPreview.hideVideoView(...a);
 const enterVideoView = (...a) => splitPreview.enterVideoView(...a);
 const pauseVideoInDoc = (...a) => splitPreview.pauseVideoInDoc(...a);
 const releaseVideo = (...a) => splitPreview.releaseVideo(...a);
+const releaseImage = (...a) => splitPreview.releaseImage(...a);
 const createAudioView = (...a) => splitPreview.createAudioView(...a);
 const showAudioView = (...a) => splitPreview.showAudioView(...a);
 const hideAudioView = (...a) => splitPreview.hideAudioView(...a);
@@ -248,9 +250,12 @@ menusDeps.groupOfDoc = (...a) => groupOfDoc(...a);
 menusDeps.editorGroups = () => editorGroups;
 menusDeps.moveDocToGroup = (...a) => moveDocToGroup(...a);
 menusDeps.mergeEditorGroup = (...a) => mergeEditorGroup(...a);
+// 图片信息开关（editor-split-preview.js）：图片右键菜单「图片信息」与工具条开关同一入口
+menusDeps.toggleImageInfo = (...a) => splitPreview.toggleImageInfo(...a);
 const exportMenus = createEditorExportMenus(menusDeps);
 const showSvgMenu = (...a) => exportMenus.showSvgMenu(...a);
 const showImageMenu = (...a) => exportMenus.showImageMenu(...a);
+const toggleImageInfo = (...a) => splitPreview.toggleImageInfo(...a);
 const showMdPreviewMenu = (...a) => exportMenus.showMdPreviewMenu(...a);
 const showTabMenu = (...a) => exportMenus.showTabMenu(...a);
 
@@ -442,6 +447,12 @@ function renderEditorLayout() {
     const prevActive = document.activeElement;
     const prevActivePane = prevActive && prevActive.closest ? prevActive.closest('.jsoneditor-pane') : null;
     const hadFocusInEditor = !!(prevActive && deps.els.editor.contains(prevActive));
+    // 补全弹层重建存活：重建会让 completer 的 blur-detach 把开着弹层关掉（blur 瞬间不可拦，
+    // bundle showPopup 每次重挂监听），重建前记录、焦点归还后重开（editor-completion.js）
+    const rebuildAce = prevActivePane && deps.docs
+        ? ((deps.docs.find((d) => d.pane === prevActivePane) || {}).editor || {}).aceEditor || null
+        : null;
+    const completionWasOpen = rebuildAce ? beforeEditorRebuild(rebuildAce) : false;
     // 预览滚动位置存进 doc：整段重建会把 pane 摘除插回、DOM scrollTop 归零。
     // 自动保存等后台重绘也会触发本函数，别让用户正在看的预览跳回顶部。
     // 只对活动 doc capture——非活动 doc 的 pane 隐藏，DOM scrollTop 已归零，读了会覆盖持久值。
@@ -518,6 +529,8 @@ function renderEditorLayout() {
             }
         }
     }
+    // 补全弹层重开：重建前开着、且焦点已归还本编辑器时重开一次（blur-detach 的存活补丁）
+    if (rebuildAce) reopenCompletionAfterRebuild(rebuildAce, completionWasOpen);
     // 预览滚动恢复：整段重建后 DOM scrollTop 已归零，用 doc 上存的值还回去。
     // 分屏时 restorePreviewScroll 走 mdSyncScrollFromAce（以 Ace 滚动为真源对齐）。
     if (deps.file) restorePreviewScroll(deps.file);
@@ -1297,6 +1310,9 @@ function updateStatus() {
         if (stCount) stCount.textContent = '';
         if (deps.els.stWriting) deps.els.stWriting.style.display = 'none';
         deps.els.stPos.textContent = '';
+        // st-path 不进 main.js 的 els（超线组合根只减不增），同上 st-count 先例直接取
+        const stPath = document.getElementById('st-path');
+        if (stPath) stPath.textContent = '';
         return;
     }
     deps.els.stSize.textContent = deps.fmtSize(deps.file.size);
@@ -1322,6 +1338,8 @@ function updateStatus() {
         deps.els.stEol.style.display = 'none';
         deps.els.stEnc.style.display = 'none';
         deps.scheduleCursorPosition();
+        // 导航历史 dwell 锚点（editor/nav-history.js）：状态栏刷新即光标变动，喂给 2s 停留计时
+        if (typeof deps.noteNavCursorActivity === 'function') deps.noteNavCursorActivity();
         return;
     }
     deps.els.stEol.style.display = '';
@@ -1331,6 +1349,8 @@ function updateStatus() {
     const enc = (deps.file.enc || 'utf-8').toUpperCase();
     deps.els.stEnc.textContent = enc + (deps.file.hasBom && enc === 'UTF-8' ? ' BOM' : '');
     deps.scheduleCursorPosition();
+    // 导航历史 dwell 锚点（editor/nav-history.js）：同上
+    if (typeof deps.noteNavCursorActivity === 'function') deps.noteNavCursorActivity();
     if (typeof deps.scheduleStructureRefresh === 'function') deps.scheduleStructureRefresh(deps.file);
 }
 
@@ -1814,6 +1834,8 @@ function showWelcome() {
     deps.els.stCount.style.display = 'none';
     deps.els.stZoom.textContent = '';
     deps.els.stPos.textContent = '';
+    const stPath = document.getElementById('st-path');
+    if (stPath) stPath.textContent = '';
     deps.els.banner.classList.add('hidden');
     deps.closeFootPopover();
     deps.closeDialogs();
@@ -2032,6 +2054,7 @@ function closeDocNow(doc, remember = true) {
     // 视频视图：先断源再摘节点，否则解码器与文件句柄要等 GC 才释放
     releaseVideo(doc);
     releaseAudio(doc);
+    releaseImage(doc);
     releaseHtmlPreview(doc);
     // 插件视图：调插件自己的 destroy 再摘挂载点，漏了会留下定时器 / 全局监听
     disposePluginView(doc);
@@ -2163,5 +2186,5 @@ function reopenClosedTab() {
     function setFocusedGroupId(v) { focusedGroupId = v; }
     function setSplitRoot(v) { splitRoot = v; }
 
-    return {activateDoc, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
+    return {activateDoc, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseImage, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, toggleImageInfo, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
 }

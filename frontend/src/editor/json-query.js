@@ -5,6 +5,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {buildJsonLineMap, queryJsonPath} from '../core/jsonpath.js';
 import {overlayStack} from '../core/overlay-stack.js';
+import {renderEmptyState} from '../core/empty-state.js';
 
 export function createJsonQuery(deps) {
 
@@ -52,14 +53,24 @@ function jsonQueryValuePreview(value) {
     }
 }
 
-function showJsonQueryEmpty(text) {
+/** 结果行的值类型短标（string / number / …），用于类型徽标。 */
+function jsonValueTypeOf(value) {
+    if (value === null) return 'null';
+    if (Array.isArray(value)) return 'array';
+    return typeof value;
+}
+
+/**
+ * JSONPath 空态：走 core/empty-state 统一观感（图标圈 + 标题 + 提示）。
+ * @param {string} text 主文案
+ * @param {string} [icon] 图标名（icons.js 注册名）
+ * @param {string} [hint] 次级提示
+ */
+function showJsonQueryEmpty(text, icon = 'search', hint = '') {
     const {list} = jpEls();
     if (!list) return;
     list.textContent = '';
-    const empty = document.createElement('div');
-    empty.className = 'gs-empty';
-    empty.textContent = text;
-    list.appendChild(empty);
+    list.appendChild(renderEmptyState({icon, title: text, hint}));
 }
 
 function openJsonQuery() {
@@ -96,7 +107,7 @@ function openJsonQuery() {
     elsJp.count.textContent = '';
     const kind = Array.isArray(rootValue) ? '数组' : (rootValue && typeof rootValue === 'object' ? '对象' : typeof rootValue);
     elsJp.root.textContent = (doc.name || '') + ' · $ · ' + kind;
-    showJsonQueryEmpty('输入 JSONPath 后按 Enter 查看结果');
+    showJsonQueryEmpty('输入 JSONPath 开始查询', 'search', '支持 $.items[0].name 这类路径，输入后按 Enter');
     elsJp.input.focus();
 }
 
@@ -131,7 +142,7 @@ function renderJsonQueryResults(matches, truncated) {
     list.textContent = '';
     count.textContent = matches.length + ' 项' + (truncated ? '（仅显示前 ' + JSON_QUERY_LIMIT + '）' : '');
     if (!matches.length) {
-        showJsonQueryEmpty('没有匹配结果');
+        showJsonQueryEmpty('没有匹配结果', 'tray', '换个 JSONPath 表达式试试');
         return;
     }
     matches.forEach((match, index) => {
@@ -147,7 +158,11 @@ function renderJsonQueryResults(matches, truncated) {
         const value = document.createElement('div');
         value.className = 'jp-value';
         value.textContent = jsonQueryValuePreview(match.value);
-        main.append(path, value);
+        const type = document.createElement('span');
+        type.className = 'jp-type';
+        type.dataset.t = jsonValueTypeOf(match.value);
+        type.textContent = type.dataset.t;
+        main.append(path, type, value);
         const loc = jsonQuery.lineMap.get(match.path);
         const meta = document.createElement('span');
         meta.className = 'jp-meta';
@@ -176,7 +191,7 @@ function runJsonQuery() {
     const seq = ++jsonQuery.seq;
     if (!expr.trim()) {
         count.textContent = '';
-        showJsonQueryEmpty('输入 JSONPath 后按 Enter 查看结果');
+        showJsonQueryEmpty('输入 JSONPath 开始查询', 'search', '支持 $.items[0].name 这类路径，输入后按 Enter');
         return;
     }
     let matches;
@@ -184,7 +199,7 @@ function runJsonQuery() {
         matches = queryJsonPath(jsonQuery.rootValue, expr);
     } catch (e) {
         count.textContent = '语法错误';
-        showJsonQueryEmpty('JSONPath 无效：' + ((e && e.message) || e));
+        showJsonQueryEmpty('JSONPath 语法无效', 'warn', (e && e.message) || String(e));
         return;
     }
     if (!jsonQuery.open || seq !== jsonQuery.seq) return;

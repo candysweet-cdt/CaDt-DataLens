@@ -17,6 +17,7 @@
 import {formats, pluginFormats, detectFormat, convertTargetDriver} from '../core/formats.js';
 import {overlayStack} from '../core/overlay-stack.js';
 import {createSelect, createSwitch} from '../core/form-controls.js';
+import {iconSvg} from '../core/icons.js';
 
 /** 大文件预检阈值（>此值默认跳过，可勾选强制）——对齐 Go largeFileBytes。 */
 export const LARGE_FILE_BYTES = 10 * 1024 * 1024;
@@ -224,21 +225,44 @@ export function createBatchConvert(deps) {
 
         let disposed = false;
         const root = document.createElement('div');
-        root.className = 'batch-convert-dlg';
-        const title = document.createElement('div');
-        title.className = 'batch-convert-title';
-        title.textContent = '批量转换（输出为副本）';
-        root.appendChild(title);
+        root.className = 'dialog batch-convert-dlg';
+        root.setAttribute('role', 'dialog');
+        root.setAttribute('aria-label', '批量转换');
+        // 标准 .dialog 外壳：头部命中 createDialogDrag 的 .dialog-head 规则（可拖动）
+        const head = document.createElement('div');
+        head.className = 'dialog-head';
+        const headMain = document.createElement('div');
+        headMain.className = 'dialog-head-main';
+        const headIcon = document.createElement('span');
+        headIcon.className = 'dialog-icon';
+        headIcon.innerHTML = iconSvg('swap-side', 16);
+        headMain.append(headIcon, Object.assign(document.createElement('span'), {
+            className: 'dialog-title', textContent: '批量转换（输出为副本）',
+        }));
+        const headClose = document.createElement('button');
+        headClose.type = 'button';
+        headClose.className = 'dialog-close';
+        headClose.setAttribute('aria-label', '关闭');
+        headClose.innerHTML = iconSvg('close', 10);
+        headClose.addEventListener('click', () => closeDialog());
+        head.append(headMain, headClose);
+        root.appendChild(head);
 
-        // —— 来源行 ——
+        const body = document.createElement('div');
+        body.className = 'dialog-body';
+
+        // —— 来源 ——
+        body.appendChild(Object.assign(document.createElement('div'), {
+            className: 'batch-convert-sec', textContent: '来源',
+        }));
         const sourceRow = document.createElement('div');
         sourceRow.className = 'batch-convert-row';
         const dirBtn = document.createElement('button');
-        dirBtn.className = 'batch-convert-btn';
+        dirBtn.className = 'dlg-btn';
         dirBtn.type = 'button';
         dirBtn.textContent = '选择目录…';
         const filesBtn = document.createElement('button');
-        filesBtn.className = 'batch-convert-btn';
+        filesBtn.className = 'dlg-btn';
         filesBtn.type = 'button';
         filesBtn.textContent = '选择文件…';
         const recursiveSwitch = createSwitch({label: '含子目录', checked: false});
@@ -246,31 +270,30 @@ export function createBatchConvert(deps) {
         sourceCount.className = 'batch-convert-count';
         sourceCount.textContent = '未选择来源';
         sourceRow.append(dirBtn, filesBtn, recursiveSwitch.element, sourceCount);
-        root.appendChild(sourceRow);
+        body.appendChild(sourceRow);
 
-        // —— 目标行 ——
+        // —— 目标 ——
+        body.appendChild(Object.assign(document.createElement('div'), {
+            className: 'batch-convert-sec', textContent: '目标',
+        }));
         const targetRow = document.createElement('div');
         targetRow.className = 'batch-convert-row';
-        targetRow.append(document.createTextNode('目标格式'));
+        targetRow.appendChild(Object.assign(document.createElement('span'), {
+            className: 'batch-convert-label', textContent: '目标格式',
+        }));
         const targetSelect = createSelect({options: BATCH_TARGETS.map((id) => ({value: id, label: TARGET_LABELS[id] || id}))});
         const outDirBtn = document.createElement('button');
-        outDirBtn.className = 'batch-convert-btn';
+        outDirBtn.className = 'dlg-btn';
         outDirBtn.type = 'button';
         outDirBtn.textContent = '输出到各文件同目录';
         const overwriteSwitch = createSwitch({label: '覆盖已存在', checked: false});
         const largeSwitch = createSwitch({label: '含 >10MB 大文件', checked: false});
         targetRow.append(targetSelect.element, outDirBtn, overwriteSwitch.element, largeSwitch.element);
-        root.appendChild(targetRow);
+        body.appendChild(targetRow);
 
-        // —— 队列清单 ——
-        const list = document.createElement('div');
-        list.className = 'batch-convert-list';
-        list.textContent = '先选择目录或文件。';
-        root.appendChild(list);
-
-        // —— 进度行 ——
+        // —— 进度（总览在明细之上）——
         const progressRow = document.createElement('div');
-        progressRow.className = 'batch-convert-row';
+        progressRow.className = 'batch-convert-progress-row';
         const progressOuter = document.createElement('div');
         progressOuter.className = 'batch-convert-progress';
         const progressInner = document.createElement('div');
@@ -280,22 +303,32 @@ export function createBatchConvert(deps) {
         const statsEl = document.createElement('span');
         statsEl.className = 'batch-convert-count';
         progressRow.append(progressOuter, statsEl);
-        root.appendChild(progressRow);
+        body.appendChild(progressRow);
+
+        // —— 队列清单 ——
+        body.appendChild(Object.assign(document.createElement('div'), {
+            className: 'batch-convert-sec', textContent: '队列',
+        }));
+        const list = document.createElement('div');
+        list.className = 'batch-convert-list';
+        list.textContent = '先选择目录或文件。';
+        body.appendChild(list);
+        root.appendChild(body);
 
         const foot = document.createElement('div');
-        foot.className = 'batch-convert-foot';
+        foot.className = 'dialog-footer batch-convert-foot';
         const startBtn = document.createElement('button');
-        startBtn.className = 'batch-convert-btn primary';
+        startBtn.className = 'dlg-btn primary';
         startBtn.type = 'button';
         startBtn.textContent = '开始转换';
         startBtn.disabled = true;
         const retryBtn = document.createElement('button');
-        retryBtn.className = 'batch-convert-btn';
+        retryBtn.className = 'dlg-btn';
         retryBtn.type = 'button';
         retryBtn.textContent = '重试失败';
         retryBtn.disabled = true;
         const closeBtn = document.createElement('button');
-        closeBtn.className = 'batch-convert-btn';
+        closeBtn.className = 'dlg-btn';
         closeBtn.type = 'button';
         closeBtn.textContent = '关闭';
         closeBtn.addEventListener('click', () => {
@@ -305,7 +338,7 @@ export function createBatchConvert(deps) {
             }
             closeDialog();
         });
-        foot.append(startBtn, retryBtn, closeBtn);
+        foot.append(closeBtn, retryBtn, startBtn);
         root.appendChild(foot);
 
         // 弹层硬规范：进 overlay-stack + 自挂 DOM。overlay-stack 只管 z-index 与栈序，

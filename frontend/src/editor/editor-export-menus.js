@@ -8,6 +8,7 @@
 import DOMPurify from 'dompurify';
 import {copyImageBlobToClipboard} from '../core/image-clipboard.js';
 import {iconSvg} from '../core/icons.js';
+import {MD_PREVIEW_WIDTH_OPTIONS} from '../core/md-preview-width.js';
 import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.js';
 
 export function createEditorExportMenus(deps) {
@@ -136,7 +137,7 @@ function showImageMenu(doc, x, y) {
 function showMdPreviewMenu(doc, x, y) {
     if (!deps.ctxMenu || !doc) return;
     const selText = String(window.getSelection ? window.getSelection().toString() : '');
-    const widthOptions = [['720', '720px'], ['860', '860px'], ['920', '920px'], ['1100', '1100px'], ['1300', '1300px'], ['0', '跟随窗口宽度']];
+    const widthOptions = MD_PREVIEW_WIDTH_OPTIONS;
     const items = [
         {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !selText, submenu: [
             {label: '纯文本', action: () => deps.copyText(selText, '所选文本')},

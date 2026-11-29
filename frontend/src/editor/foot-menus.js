@@ -1,6 +1,7 @@
 // 状态栏底部弹出层：编码/BOM/换行符/视图切换/图片与表格缩放/md 与 AI 宽度。
 // 从 writing-ui.js 拆出（放 editor/）。视图模型（deps.viewOptionsFor/deps.viewLabel/deps.viewDisabled/deps.EOLS 等）由宿主经 deps 注入。
 import {iconSvg} from '../core/icons.js';
+import {MD_PREVIEW_AUTO_MAX, MD_PREVIEW_WIDTH_OPTIONS, mdPreviewWidthLabel} from '../core/md-preview-width.js';
 import {overlayStack} from '../core/overlay-stack.js';
 
 export function createFootMenus(deps) {
@@ -187,10 +188,6 @@ function renderTableZoomMenu() {
     footPopover.appendChild(popFoot('当前', Math.round((doc.tableZoom || 1) * 100) + '%'));
 }
 
-function mdPreviewWidthLabel(value) {
-    return String(value) === '0' ? '自适应' : value + 'px';
-}
-
 function aiFullscreenWidthLabel(value) {
     const current = String(value || 'auto');
     if (current === 'auto') return '自动';
@@ -229,10 +226,9 @@ function renderAiWidthMenu() {
 
 function renderMdWidthMenu() {
     footPopover.appendChild(popTitle('Markdown 预览宽度'));
-    const options = [['720', '720px'], ['860', '860px'], ['920', '920px'], ['1100', '1100px'], ['1300', '1300px'], ['0', '跟随窗口宽度']];
-    for (const [value, label] of options) {
+    for (const [value, label] of MD_PREVIEW_WIDTH_OPTIONS) {
         footPopover.appendChild(popItem(label, {
-            current: String(deps.settings.mdPreviewWidth) === value,
+            current: String(deps.settings.mdPreviewWidth || 'auto') === value,
             onClick: () => {
                 deps.settings.mdPreviewWidth = value;
                 deps.applySettings();
@@ -249,6 +245,7 @@ function renderMdWidthMenu() {
         },
     }));
     footPopover.appendChild(popFoot('当前', mdPreviewWidthLabel(deps.settings.mdPreviewWidth)));
+    footPopover.appendChild(popFoot('自动规则', '<' + MD_PREVIEW_AUTO_MAX + 'px 跟随 / ≥' + MD_PREVIEW_AUTO_MAX + 'px 最大 ' + MD_PREVIEW_AUTO_MAX + 'px'));
 }
 
 function chooseEol(value) {

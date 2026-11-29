@@ -6,6 +6,7 @@
 import {validateJsonSchema} from '../core/jsonschema.js';
 import {buildJsonLineMap} from '../core/jsonpath.js';
 import {overlayStack} from '../core/overlay-stack.js';
+import {iconSvg} from '../core/icons.js';
 
 export function createSchemaPanel(deps) {
 
@@ -48,7 +49,12 @@ function renderSchemaErrors(errors) {
     if (!errors.length) {
         const ok = document.createElement('div');
         ok.className = 'js-ok';
-        ok.textContent = '校验通过，没有发现不符合 Schema 的数据。';
+        const badge = document.createElement('span');
+        badge.className = 'js-ok-badge';
+        const check = document.createElement('span');
+        check.innerHTML = iconSvg('circle-check', 15);
+        badge.append(check, document.createTextNode('校验通过，没有发现不符合 Schema 的数据。'));
+        ok.appendChild(badge);
         list.appendChild(ok);
         return;
     }

@@ -622,12 +622,13 @@
                                 <div class="set-main"><div class="set-title">Markdown 预览宽度</div><div class="set-desc">仅影响完整预览视图的阅读列宽</div></div>
                                 <div class="set-control">
                                     <select id="opt-md-preview-width" class="opt-select">
+                                        <option value="auto">自动（默认，≤1320px）</option>
                                         <option value="720">720px</option>
                                         <option value="860">860px</option>
                                         <option value="920">920px</option>
                                         <option value="1100">1100px</option>
                                         <option value="1300">1300px</option>
-                                        <option value="0">跟随窗口宽度（默认）</option>
+                                        <option value="0">跟随窗口宽度</option>
                                     </select>
                                 </div>
                             </div>
@@ -2633,6 +2634,9 @@
                         <button type="button" class="sb-tool sb-collapse" data-tip="收起面板" aria-label="收起面板"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.5h11"/></svg></button>
                     </div>
                 </div>
+                <div id="app-pages-filter-row" class="sb-filter-row">
+                    <input id="app-pages-filter" type="text" class="sb-filter-input" placeholder="搜索应用页面…" spellcheck="false" autocomplete="off" aria-label="搜索应用页面">
+                </div>
                 <div id="app-pages-nav" class="app-pages-nav"></div>
             </div>
             <div id="database-panel" class="database-panel" data-file-drop-target="db" data-drop-hint="松开以导入数据库 / 连接">
@@ -2840,7 +2844,7 @@
                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.8 8.2h8.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
                         </button>
                         <button type="button" id="ai-side-btn" class="ai-icon-btn" data-tip="AI 面板换到另一侧（停靠分屏时生效）" aria-label="AI 面板换到另一侧（停靠分屏时生效）">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3" width="11.2" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.1"/><path d="M9.6 6.6 11.4 8.4 9.6 10.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3" width="11.2" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.1"/><path class="ai-side-arrow" d="M9.6 6.6 11.4 8.4 9.6 10.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </button>
                         <button type="button" id="ai-changes" class="ai-chip-btn hidden" data-tip="本会话的工作区文件改动" aria-label="本会话的工作区文件改动">变更 <span id="ai-changes-count">0</span></button>
                         <button type="button" id="ai-head-search" class="ai-icon-btn" data-tip="搜索 AI 会话（全局搜索可切换范围）" aria-label="搜索 AI 会话（全局搜索可切换范围）">

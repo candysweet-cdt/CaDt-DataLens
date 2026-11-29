@@ -7,6 +7,7 @@
 import {isDocReadOnly} from '../core/readonly.js';
 import {overlayStack} from '../core/overlay-stack.js';
 import {createSelect, createInput} from '../core/form-controls.js';
+import {iconSvg} from '../core/icons.js';
 import {
     MASK_RULES,
     maskTable,
@@ -433,15 +434,35 @@ function openCsvMaskDialog(doc) {
 
     let disposed = false;
     const root = document.createElement('div');
-    root.className = 'csv-mask-dlg';
-    const title = document.createElement('div');
-    title.className = 'csv-mask-title';
-    title.textContent = '脱敏导出（副本）· ' + (doc.name || '');
-    root.appendChild(title);
+    root.className = 'dialog csv-mask-dlg';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', '脱敏导出');
+    // 标准 .dialog 外壳：头部命中 createDialogDrag 的 .dialog-head 规则（可拖动）
+    const head = document.createElement('div');
+    head.className = 'dialog-head';
+    const headMain = document.createElement('div');
+    headMain.className = 'dialog-head-main';
+    const headIcon = document.createElement('span');
+    headIcon.className = 'dialog-icon';
+    headIcon.innerHTML = iconSvg('shield', 16);
+    headMain.append(headIcon, Object.assign(document.createElement('span'), {
+        className: 'dialog-title', textContent: '脱敏导出（副本）· ' + (doc.name || ''),
+    }));
+    const headClose = document.createElement('button');
+    headClose.type = 'button';
+    headClose.className = 'dialog-close';
+    headClose.setAttribute('aria-label', '关闭');
+    headClose.innerHTML = iconSvg('close', 10);
+    headClose.addEventListener('click', () => closeDialog());
+    head.append(headMain, headClose);
+    root.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'dialog-body';
     const hint = document.createElement('div');
     hint.className = 'csv-mask-hint';
     hint.textContent = '为各列选择规则，导出到新副本文件；原文件不做任何修改。';
-    root.appendChild(hint);
+    body.appendChild(hint);
 
     const colList = document.createElement('div');
     colList.className = 'csv-mask-cols';
@@ -467,24 +488,25 @@ function openCsvMaskDialog(doc) {
         selects.push(select.control);
         customInputs.push({pattern: patternInput.control, repl: replInput.control, el: custom});
     });
-    root.appendChild(colList);
+    body.appendChild(colList);
 
     const preview = document.createElement('div');
     preview.className = 'csv-mask-preview';
-    root.appendChild(preview);
+    body.appendChild(preview);
+    root.appendChild(body);
 
     const foot = document.createElement('div');
-    foot.className = 'csv-mask-foot';
+    foot.className = 'dialog-footer csv-mask-foot';
     const exportBtn = document.createElement('button');
-    exportBtn.className = 'csv-mask-btn primary';
+    exportBtn.className = 'dlg-btn primary';
     exportBtn.type = 'button';
     exportBtn.textContent = '导出…';
     const cancelBtn = document.createElement('button');
-    cancelBtn.className = 'csv-mask-btn';
+    cancelBtn.className = 'dlg-btn';
     cancelBtn.type = 'button';
     cancelBtn.textContent = '取消';
     cancelBtn.addEventListener('click', () => closeDialog());
-    foot.append(exportBtn, cancelBtn);
+    foot.append(cancelBtn, exportBtn);
     root.appendChild(foot);
 
     // 弹层硬规范：注册进 overlay-stack + 自挂 DOM（overlay-stack 只管栈序与 z-index，
@@ -541,9 +563,12 @@ function openCsvMaskDialog(doc) {
             sample.forEach((cellData, i) => {
                 const cell = document.createElement('span');
                 cell.className = 'csv-mask-preview-cell' + (view.columns[i].active ? ' active' : '');
-                cell.textContent = cellData.raw !== cellData.masked
-                    ? cellData.raw + ' ⟶ ' + cellData.masked
-                    : cellData.raw;
+                if (cellData.raw !== cellData.masked) {
+                    cell.append(document.createTextNode(cellData.raw + ' ⟶ '));
+                    cell.appendChild(Object.assign(document.createElement('b'), {textContent: cellData.masked}));
+                } else {
+                    cell.textContent = cellData.raw;
+                }
                 cell.title = cellData.raw;
                 rowEl.appendChild(cell);
             });

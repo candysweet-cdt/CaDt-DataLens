@@ -1,8 +1,8 @@
 /* devtools.css：开发域两个应用页面（接口调试 http-client / 工具箱 codec-toolbox）的样式。
    照 orchestration.css 先例：独立域样式文件，全部走主题变量，不写死颜色（中性阴影除外）。
-   响应式三档：宽屏三栏（历史 | 请求 | 响应）→ ≤1400px 两栏（历史默认收起，展开时整行铺顶）
-   → ≤920px 单列堆叠（主区整体滚动）。方法徽标按语义色着色（GET/PUT/DELETE…），语义来自
-   行元素的 data-m 属性（JS 写入）。 */
+   接口调试布局：上半区两栏（历史 | 请求，限高可整体折叠），下半区响应整宽占满剩余高度；
+   ≤920px 上半区单列堆叠。方法徽标按语义色着色（GET/PUT/DELETE…），语义来自行元素的
+   data-m 属性（JS 写入）。 */
 
 /* ── 接口调试 ──────────────────────────────────────────────────────────── */
 
@@ -111,36 +111,34 @@
 .devtools-http-envwrap { display: inline-flex; }
 .devtools-http-envwrap .opt-select { width: auto; max-width: 140px; }
 
-/* 主区三栏：历史 | 请求 | 响应 */
-.devtools-http-main {
+/* 上半区：历史 | 请求 两栏，限高；下半区响应整宽占满剩余高度。
+   上半区可整体折叠（工具条「收起/展开」按钮切 compose-collapsed），收起后响应独占整屏。 */
+.devtools-http-compose {
     display: grid;
-    grid-template-columns: 248px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: 320px minmax(0, 1fr);
     gap: 10px;
+    flex: none;
+    max-height: 42vh;          /* 上半区限高，历史/请求各自内部滚动 */
+    min-height: 180px;
+}
+.devtools-http.history-collapsed .devtools-http-history { display: none; }
+.devtools-http.history-collapsed .devtools-http-compose { grid-template-columns: minmax(0, 1fr); }
+.devtools-http.compose-collapsed .devtools-http-compose { display: none; }
+
+/* 折叠按钮：箭头随状态翻转 */
+.devtools-http-compose-toggle svg { transition: transform .12s; }
+.devtools-http.compose-collapsed .devtools-http-compose-toggle svg { transform: rotate(-90deg); }
+
+/* 响应区（下半区整宽）：作为 page 的直接子元素占满剩余高度 */
+.devtools-http-pane.devtools-http-response {
     flex: 1;
     min-height: 0;
 }
-.devtools-http.history-collapsed .devtools-http-history { display: none; }
-.devtools-http.history-collapsed .devtools-http-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 
-/* ≤1400px 两栏：历史默认收起（JS 按窗口宽度挂初始类），手动展开时整行铺顶 */
-@media (max-width: 1400px) {
-    .devtools-http-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .devtools-http:not(.history-collapsed) .devtools-http-history {
-        grid-column: 1 / -1;
-        max-height: 220px;
-    }
-}
-/* ≤920px 单列堆叠：主区整体滚动，各面板自然高度 */
+/* ≤920px 上半区改单列堆叠（历史默认收起），页面整体可滚动 */
 @media (max-width: 920px) {
-    .devtools-http { overflow: auto; }
-    .devtools-http-main {
-        grid-template-columns: minmax(0, 1fr);
-        flex: none;
-    }
-    .devtools-http:not(.history-collapsed) .devtools-http-history {
-        grid-column: auto;
-        max-height: 200px;
-    }
+    .devtools-http-compose { grid-template-columns: minmax(0, 1fr); max-height: none; }
+    .devtools-http:not(.history-collapsed) .devtools-http-history { max-height: 200px; }
     .devtools-http-pane { overflow: visible; }
     .devtools-http-body-box { min-height: 140px; }
 }
@@ -159,23 +157,7 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
 }
 
-/* 折叠节：节头小写标签风 + chevron */
-.devtools-http-section { display: flex; flex-direction: column; gap: 6px; }
-.devtools-http-section-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: .04em;
-    color: color-mix(in srgb, var(--text, currentColor) 58%, transparent);
-    cursor: pointer;
-    user-select: none;
-}
-.devtools-http-section-head:hover { color: var(--accent); }
-.devtools-http-section-head .chev { transition: transform .12s; display: inline-flex; }
-.devtools-http-section.is-collapsed .devtools-http-section-body { display: none; }
-.devtools-http-section.is-collapsed .chev { transform: rotate(-90deg); }
+/* 标签面板内的字段列（Query/Headers 行、Body/Auth 区共用） */
 .devtools-http-section-body { display: flex; flex-direction: column; gap: 6px; }
 
 /* 名值行（Query / Headers / urlencoded / formdata 共用）：hover 高亮 + 删除钮悬停浮现 */
@@ -190,8 +172,8 @@
 }
 .devtools-http-kv-row:hover { background: color-mix(in srgb, var(--hover, var(--accent)) 35%, transparent); }
 .devtools-http-kv-row .dlg-input { min-width: 0; }
-.devtools-http-kv-row .kv-name { flex: 2; font-family: ui-monospace, monospace; font-size: 12px; }
-.devtools-http-kv-row .kv-value { flex: 3; font-family: ui-monospace, monospace; font-size: 12px; }
+.devtools-http-kv-row .kv-name { flex: 2; font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace); font-size: 12px; }
+.devtools-http-kv-row .kv-value { flex: 3; font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace); font-size: 12px; }
 .devtools-http-kv-row .kv-path { flex: 3; min-width: 0; }
 .devtools-http-kv-del {
     flex: none;
@@ -223,7 +205,7 @@
     width: 100%;
     min-height: 130px;
     resize: vertical;
-    font-family: ui-monospace, monospace;
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
     font-size: 12px;
     line-height: 1.5;
 }
@@ -235,7 +217,7 @@
 .devtools-http-auth-row .opt-select { width: auto; flex: none; }
 
 .devtools-http-settings { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 12px; }
-.devtools-http-settings label { display: inline-flex; gap: 6px; align-items: center; }
+.devtools-http-settings > :is(label, span) { display: inline-flex; gap: 6px; align-items: center; }
 
 /* 历史侧栏 */
 .devtools-http-history {
@@ -328,22 +310,66 @@
 .devtools-http-status-row .mi-badge { font-size: 12px; padding: 2px 10px; }
 .devtools-http-meta { color: color-mix(in srgb, var(--text, currentColor) 55%, transparent); }
 
-.devtools-http-tabs { display: flex; gap: 4px; }
+/* 标签栏（请求区 Query/Headers/Body/Auth/设置 与响应区 美化/原文/Headers 共用）：
+   下划线风格——激活项强调色下划线 + 加粗，图标与计数徽标 inline。 */
+.devtools-http-tabs {
+    display: flex;
+    gap: 2px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+}
 .devtools-http-tab {
-    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: none;
+    border-bottom: 2px solid transparent;
     background: none;
-    border-radius: 7px;
-    padding: 3px 12px;
+    padding: 6px 10px;
+    margin-bottom: -1px;
     font-size: 12px;
     cursor: pointer;
+    white-space: nowrap;
     color: color-mix(in srgb, var(--text, currentColor) 62%, transparent);
-    transition: color .12s, background .12s;
+    transition: color .12s, border-color .12s;
 }
 .devtools-http-tab:hover { color: var(--text, currentColor); }
 .devtools-http-tab.is-active {
     color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
 }
+.devtools-http-tab svg { flex: none; }
+.devtools-http-tab-cnt {
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
+    font-size: 10px;
+    line-height: 1.5;
+    min-width: 16px;
+    padding: 0 5px;
+    text-align: center;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--text, currentColor) 12%, transparent);
+}
+.devtools-http-tab-cnt[hidden] { display: none; }
+
+/* 请求区：标签栏 + 单面板（一次显示一个标签的内容） */
+.devtools-http-req-tabs { flex: none; }
+.devtools-http-req-body { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+.devtools-http-req-panel { display: none; flex-direction: column; gap: 6px; min-height: 0; }
+.devtools-http-req-panel.is-active { display: flex; }
+
+/* 方法选择器：combo 的输入文本按 HTTP 方法语义色着色（data-m 由 JS 写入，同历史徽标） */
+.devtools-http-method-combo .dlg-input {
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: .03em;
+}
+.devtools-http-method-combo[data-m='GET'] .dlg-input { color: var(--green); }
+.devtools-http-method-combo[data-m='POST'] .dlg-input { color: var(--accent); }
+.devtools-http-method-combo[data-m='PUT'] .dlg-input,
+.devtools-http-method-combo[data-m='PATCH'] .dlg-input { color: var(--warn); }
+.devtools-http-method-combo[data-m='DELETE'] .dlg-input { color: var(--red); }
 
 .devtools-http-resp-actions { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; }
 
@@ -355,7 +381,7 @@
     border-radius: 10px;
     background: var(--panel2);
     padding: 10px 12px;
-    font-family: ui-monospace, monospace;
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
     font-size: 12px;
     line-height: 1.55;
     white-space: pre-wrap;
@@ -365,6 +391,7 @@
 .devtools-http-body-box code { font: inherit; }
 .devtools-http-body-box img { max-width: 100%; border-radius: 6px; }
 .devtools-http-headers-list { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.devtools-http-body-box[hidden], .devtools-http-headers-list[hidden] { display: none; }
 .devtools-http-header-row { display: flex; gap: 8px; min-width: 0; padding: 1px 0; }
 .devtools-http-header-row .h-name {
     color: var(--accent);
@@ -372,14 +399,14 @@
     max-width: 40%;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-family: ui-monospace, monospace;
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
 }
 .devtools-http-header-row .h-value {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: color-mix(in srgb, var(--text, currentColor) 78%, transparent);
-    font-family: ui-monospace, monospace;
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
 }
 .devtools-http-file-tip { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; color: color-mix(in srgb, var(--text, currentColor) 68%, transparent); }
 .devtools-http-hint { font-size: 11px; color: color-mix(in srgb, var(--text, currentColor) 48%, transparent); }
@@ -499,7 +526,7 @@
     flex: 1;
     min-height: 110px;
     resize: none;
-    font-family: ui-monospace, monospace;
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
     font-size: 12px;
     line-height: 1.55;
 }
@@ -511,7 +538,7 @@
     border-radius: 10px;
     background: var(--panel2);
     padding: 10px 12px;
-    font-family: ui-monospace, monospace;
+    font-family: var(--editor-font-family, "JetBrains Mono", Consolas, monospace);
     font-size: 12px;
     line-height: 1.55;
     white-space: pre-wrap;
