@@ -1,3 +1,4 @@
+// @ts-check
 // global-search.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
@@ -6,12 +7,74 @@ import {fileIconSpec} from '../core/fileicons.js';
 import {createSelect, createCheckbox} from '../core/form-controls.js';
 import {overlayStack} from '../core/overlay-stack.js';
 
+/**
+ * 搜索命中（文件命中与会话命中的并集；会话命中带 aiSession 标记）。
+ * @typedef {Object} GlobalSearchHit
+ * @property {boolean} [aiSession] true = AI 会话命中（宿主接线跳转）
+ * @property {string} [title] 会话标题
+ * @property {string} [kind] 'title' = 会话标题命中
+ * @property {string} [role] 'user' / 'assistant' / …
+ * @property {string} [snippet] 会话摘要（\x01/\x02 包住命中片段）
+ * @property {string} [name] 文件名
+ * @property {string} [dir] 相对目录
+ * @property {boolean} [nameOnly] 文件名兜底命中（无可跳行）
+ * @property {number} line 文件命中行号（1 基；会话命中无此字段）
+ * @property {number} [column]
+ * @property {number} [length]
+ * @property {string} [preview]
+ * @property {number} [matchStart]
+ * @property {number} [matchEnd]
+ * @property {string} [path] 文件命中路径
+ */
+/**
+ * 搜索结果最小形状（真源 Go 侧 SearchResult / ScopedSearchResult；d.ts 按 unknown 占位，
+ * 见生成器「按真实调用需求补解析」口径，本层在此收窄）。
+ * @typedef {Object} GlobalSearchResultLike
+ * @property {unknown} [hits]
+ * @property {boolean} [truncated]
+ * @property {unknown} [error] 搜索失败原因（.catch 兜底包装）
+ */
+/**
+ * 搜索面板的模块内状态。
+ * @typedef {Object} GlobalSearchState
+ * @property {boolean} open
+ * @property {number} seq
+ * @property {number} timer
+ * @property {GlobalSearchHit[]} hits
+ * @property {number} index
+ * @property {string} root
+ * @property {HTMLElement | null} previousFocus
+ * @property {boolean} filesEnabled
+ * @property {boolean} aiEnabled
+ * @property {'brief'|'full'} aiMode
+ * @property {boolean} fuzzyEnabled
+ * @property {boolean} aiControlsBound
+ */
+/**
+ * 宿主接线（main.js 传 getter / 值；els 元素常驻 DOM）。
+ * @typedef {Object} GlobalSearchDeps
+ * @property {{gsInput: HTMLInputElement, gsRoot: HTMLElement, gsCount: HTMLElement, gsMask: HTMLElement, gsList: HTMLElement}} els 搜索面板固定元素
+ * @property {string} workspaceFolder 窗口绑定工作区（单工作区真源；多工作区恒空串）
+ * @property {{path?: string} | null} file 当前文档（可能为 null）
+ * @property {import('../types/backend').Backend} backend Wails 绑定（Backend 生成类型真实消费方）
+ * @property {((sel: HTMLSelectElement) => void) | null | undefined} [enhanceSelect] 下拉增强器（未接线时保留原生外观兜底）
+ * @property {() => void} focusFindEditor 关闭后焦点回落
+ * @property {(msg: string, isErr?: boolean) => void} flash 用户可见提示
+ * @property {(paths: string[]) => unknown} openPaths 打开文件（可等待）
+ * @property {((hit: GlobalSearchHit) => unknown) | undefined} [openAISessionHit] 会话命中跳转（宿主接线，可缺省）
+ * @property {(path: string) => unknown} findDocByPath 按路径取已打开文档
+ * @property {(doc: unknown, line: number, column: number, opts?: {selectLength?: number}) => unknown} selectLineInDoc 定位到行（近重复收敛后的统一入口）
+ */
+
 // ===== 全局搜索入口 =====
+/** @param {GlobalSearchDeps} deps */
 export function createGlobalSearch(deps) {
 
 // 全局搜索的弹层栈条目（modal 档，遮罩即容器）；Esc 由栈按层序退
+/** @type {ReturnType<typeof import('../core/overlay-stack.js').overlayStack.open> | null} */
 let gsStackHandle = null;
 
+/** @type {GlobalSearchState} */
 const globalSearch = {
     open: false,
     seq: 0,
@@ -102,13 +165,15 @@ function ensureAISearchControls() {
         scheduleGlobalSearch();
     });
     row.append(files.element, fuzzy.element, ai.element, modeSel);
-    searchRow.parentElement.insertBefore(row, searchRow.nextSibling);
+    // searchRow 恒在 DOM 内，parentElement 非空（类型面上 HTMLElement|null，cast 收窄）
+    (/** @type {HTMLElement} */ (searchRow.parentElement)).insertBefore(row, searchRow.nextSibling);
     // 浮层增强（设置页同款触发器 + Portal 浮层，弹出不再走浏览器原生样式）；
     // 增强器幂等，原生 select 仍是值真源，deps 缺省（未接线）时保留原生外观兜底
     if (typeof deps.enhanceSelect === 'function') deps.enhanceSelect(modeSel);
     globalSearch.aiControlsBound = true;
 }
 
+/** @returns {string} 无工作区且无文档时为空串 */
 function globalSearchRoot() {
     if (deps.workspaceFolder) return deps.workspaceFolder;
     if (deps.file && deps.file.path) {
@@ -120,6 +185,7 @@ function globalSearchRoot() {
 }
 
 // opts.aiOnly：只勾选「AI 会话」打开（AI 面板头部搜索入口用）；不传 = 保持上次分类选择
+/** @param {{aiOnly?: boolean} | null | undefined} [opts] */
 function openGlobalSearch(opts) {
     if (globalSearch.open) {
         deps.els.gsInput.focus();
@@ -135,7 +201,8 @@ function openGlobalSearch(opts) {
     const root = globalSearchRoot();
     globalSearch.open = true;
     globalSearch.root = root;
-    globalSearch.previousFocus = document.activeElement;
+    // activeElement 按类型面是 Element|null，本层只用可聚焦元素的 focus()，cast 收窄
+    globalSearch.previousFocus = /** @type {HTMLElement | null} */ (document.activeElement);
     globalSearch.hits = [];
     globalSearch.index = -1;
     deps.els.gsRoot.textContent = root;
@@ -172,13 +239,14 @@ function syncScopeControls() {
     const fuzzyBox = document.getElementById('gs-fuzzy-enabled');
     const aiBox = document.getElementById('gs-ai-enabled');
     const modeSel = document.getElementById('gs-ai-mode');
-    if (filesBox) filesBox.checked = globalSearch.filesEnabled;
+    if (filesBox) (/** @type {HTMLInputElement} */ (filesBox)).checked = globalSearch.filesEnabled;
     if (fuzzyBox) {
-        fuzzyBox.checked = globalSearch.fuzzyEnabled;
-        fuzzyBox.disabled = !globalSearch.filesEnabled;
+        const fuzzyInput = /** @type {HTMLInputElement} */ (fuzzyBox);
+        fuzzyInput.checked = globalSearch.fuzzyEnabled;
+        fuzzyInput.disabled = !globalSearch.filesEnabled;
     }
-    if (aiBox) aiBox.checked = globalSearch.aiEnabled;
-    if (modeSel) modeSel.disabled = !globalSearch.aiEnabled;
+    if (aiBox) (/** @type {HTMLInputElement} */ (aiBox)).checked = globalSearch.aiEnabled;
+    if (modeSel) (/** @type {HTMLSelectElement} */ (modeSel)).disabled = !globalSearch.aiEnabled;
 }
 
 function closeGlobalSearch() {
@@ -200,6 +268,7 @@ function closeGlobalSearch() {
     }
 }
 
+/** @param {string} text */
 function showGlobalSearchEmpty(text) {
     deps.els.gsList.textContent = '';
     const empty = document.createElement('div');
@@ -244,17 +313,23 @@ async function runGlobalSearch() {
     const sessionTask = aiEnabled
         ? deps.backend.AISessionSearchScoped(query, 30, globalSearch.aiMode !== 'full').catch((e) => ({error: e}))
         : Promise.resolve(null);
-    const [res, sessionRes] = await Promise.all([workspaceTask, sessionTask]);
+    const [resRaw, sessionResRaw] = await Promise.all([workspaceTask, sessionTask]);
     if (!globalSearch.open || seq !== globalSearch.seq) return;
+    // 后端结果形状按 GlobalSearchResultLike 收窄（d.ts 对 SearchResult 仍是 unknown 占位）
+    /** @type {GlobalSearchResultLike} */
+    const res = /** @type {GlobalSearchResultLike} */ (resRaw);
+    /** @type {GlobalSearchResultLike | null} */
+    const sessionRes = /** @type {GlobalSearchResultLike | null} */ (sessionResRaw);
     if (res && res.error) {
         deps.els.gsCount.textContent = '搜索失败';
-        showGlobalSearchEmpty('搜索失败：' + res.error);
+        showGlobalSearchEmpty('搜索失败：' + String(res.error));
         return;
     }
     renderGlobalSearchResults(res || {hits: []}, sessionRes);
 }
 
 // ===== 结果渲染 =====
+/** @param {GlobalSearchHit} hit @param {number} index @returns {HTMLElement} */
 function globalSearchRow(hit, index) {
     const row = document.createElement('div');
     row.className = 'gs-row';
@@ -345,6 +420,7 @@ function globalSearchRow(hit, index) {
 }
 
 // makeSearchSnippet 用 \x01 / \x02 包住命中片段，这里转成 <mark>。
+/** @param {HTMLElement} preview @param {string} snippet */
 function appendSnippetWithMarks(preview, snippet) {
     const parts = String(snippet).split(/[\x01\x02]/);
     for (let i = 0; i < parts.length; i++) {
@@ -359,9 +435,10 @@ function appendSnippetWithMarks(preview, snippet) {
     }
 }
 
+/** @param {GlobalSearchResultLike} res @param {GlobalSearchResultLike | null | undefined} sessionRes */
 function renderGlobalSearchResults(res, sessionRes) {
-    const hits = Array.isArray(res.hits) ? res.hits.slice() : [];
-    const sessionHits = sessionRes && Array.isArray(sessionRes.hits) ? sessionRes.hits : [];
+    const hits = Array.isArray(res.hits) ? /** @type {GlobalSearchHit[]} */ (res.hits).slice() : [];
+    const sessionHits = sessionRes && Array.isArray(sessionRes.hits) ? /** @type {GlobalSearchHit[]} */ (sessionRes.hits) : [];
     // 会话命中挂在每个 hit 上供打开逻辑分流
     for (const hit of sessionHits) {
         hits.push(Object.assign({aiSession: true}, hit));
@@ -408,6 +485,7 @@ function updateGlobalSearchSelection() {
     }
 }
 
+/** @param {number} delta */
 function moveGlobalSearchSelection(delta) {
     const total = globalSearch.hits.length;
     if (!total) return;
@@ -415,6 +493,7 @@ function moveGlobalSearchSelection(delta) {
     updateGlobalSearchSelection();
 }
 
+/** @param {unknown} doc @param {number} line @param {number} [column=1] @param {number} [length=1] */
 async function selectMatchInDoc(doc, line, column = 1, length = 1) {
     // 近重复实现收敛（docs/unfinished-plans/cursor-nav-history.md §3.2）：原实现与
     // selectLineInDoc 只差「定位后高亮 length」一点，现在转调 + opts.selectLength——
@@ -422,6 +501,7 @@ async function selectMatchInDoc(doc, line, column = 1, length = 1) {
     await deps.selectLineInDoc(doc, line, column, {selectLength: length});
 }
 
+/** @param {GlobalSearchHit | null | undefined} hit */
 async function openGlobalSearchHit(hit) {
     if (!hit) return;
     // AI 会话命中：交给宿主接线（打开 AI 面板 → 切会话 → 定位到消息）
@@ -434,7 +514,8 @@ async function openGlobalSearchHit(hit) {
         try {
             await deps.openAISessionHit(hit);
         } catch (e) {
-            deps.flash('打开会话失败：' + ((e && e.message) || e), true);
+            // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
+            deps.flash('打开会话失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e), true);
         }
         return;
     }
@@ -452,6 +533,7 @@ async function openGlobalSearchHit(hit) {
 }
 
 // ===== 键盘与绑定 =====
+/** @param {KeyboardEvent} e */
 function handleGlobalSearchKey(e) {
     // Esc 不在这里处理：全局搜索已进弹层栈，栈按层序关；方向键 / Enter 仍归输入框
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
