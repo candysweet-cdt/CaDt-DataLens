@@ -168,8 +168,10 @@ test('每个 viewKind 都能在 APP_TAB_KIND_LABELS 里找到标签', () => {
     const labels = sliceObjectLiteral(appActionSrc, 'const APP_TAB_KIND_LABELS = {');
     // 键的缩进不必固定：main.js 里是 4 空格，模块里（factory 内）是 8 空格
     const known = new Set([...labels.matchAll(/^[ \t]+([A-Za-z]+)\s*:/gm)].map((m) => m[1]));
-    // viewKind 的取值来源：显式传 `viewKind: '...'` 与 openVirtualDoc 的兜底值
-    const used = new Set([...srcAll.matchAll(/viewKind:\s*'([A-Za-z]+)'/g)].map((m) => m[1]));
+    // viewKind 的取值来源：显式传 `viewKind: '...'` 与 openVirtualDoc 的兜底值。
+    // 左边界必须排除 previewKind 等以 viewKind 结尾的字段名——否则附件预览的
+    // `previewKind: 'text'` 会被误读成 viewKind='text'，凭空要求一个不存在的标签。
+    const used = new Set([...srcAll.matchAll(/(?<![A-Za-z])viewKind:\s*'([A-Za-z]+)'/g)].map((m) => m[1]));
     const fallback = /viewKind = options\.viewKind \|\| '([A-Za-z]+)'/.exec(bridgeSrc);
     if (fallback) used.add(fallback[1]);
     const missing = [...used].filter((k) => !known.has(k)).sort();

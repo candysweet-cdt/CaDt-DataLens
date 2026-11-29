@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     SCROLL_STYLES, DEFAULT_SCROLL_STYLE, resolveScrollStyle, styleOf,
-    expStep, easeOutStep, clampScrollTarget, createEditorSmoothScroll,
+    expStep, easeOutStep, clampScrollTarget, scrollLimit, createEditorSmoothScroll,
 } from '../../src/editor/editor-smooth-scroll.js';
 
 // Node 无 rAF：挂一个不真正执行的桩，hook 逻辑只依赖 id 与 cancel 存在。
@@ -99,6 +99,27 @@ test('clampScrollTarget: 上下界钳制', () => {
     assert.equal(clampScrollTarget(20, -100, 500), 0);
     assert.equal(clampScrollTarget(0, -10, 0), 0);
     assert.equal(clampScrollTarget(NaN, 40, 300), 40);
+});
+
+// 回归：滚到底抖动。Ace 用 $size.scrollerHeight 钳制 scrollTop，横滚条出现时它已扣掉
+// 滚动条高度；若平滑滚动改用 scroller.clientHeight（含滚动条），目标会越过上限 8px，
+// 被钳回后下一格滚轮再推上去 → 底部 1168↔1160 反复跳。
+test('scrollLimit: 横滚条场景对齐 Ace 的 $size.scrollerHeight', () => {
+    const session = {getScreenLength: () => 80};
+    const barred = {lineHeight: 23, $size: {scrollerHeight: 672}, scroller: {clientHeight: 680}};
+    assert.equal(scrollLimit(session, barred), 80 * 23 - 672, '扣横滚条后的上限 1168');
+    assert.notEqual(scrollLimit(session, barred), 80 * 23 - 680, '不能用含横滚条的 DOM 高度');
+    const plain = {lineHeight: 23, $size: {scrollerHeight: 680}, scroller: {clientHeight: 680}};
+    assert.equal(scrollLimit(session, plain), 80 * 23 - 680, '无横滚条时视口更高、上限更低');
+});
+
+test('scrollLimit: 回退与边界', () => {
+    const session = {getScreenLength: () => 100};
+    assert.equal(scrollLimit(session, {lineHeight: 16, scroller: {clientHeight: 400}}), 1200, '$size 缺失退回 DOM 高度');
+    assert.equal(scrollLimit(session, {lineHeight: 16, $size: {scrollerHeight: 0}, scroller: {clientHeight: 400}}), 1200, '$size 未算出时退回');
+    assert.equal(scrollLimit(session, {lineHeight: 16, $size: {scrollerHeight: 400}, scrollMargin: {bottom: 8}}), 1208, 'scrollMargin.bottom 计入');
+    assert.equal(scrollLimit({getScreenLength: () => 1}, {lineHeight: 16, $size: {scrollerHeight: 600}}), 0, '不足一屏为 0');
+    assert.equal(scrollLimit(null, null), 0, '缺参不抛错');
 });
 
 test('hookAce: 注册 mousewheel 监听、幂等、unhook 摘除', () => {

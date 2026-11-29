@@ -555,6 +555,149 @@ test('createBrowserView：工具栏按钮写入 data-tip（全局 tooltip，非�
         assert.equal(doc.browserBackBtn.dataset.tip, '后退');
         assert.equal(doc.browserFwdBtn.dataset.tip, '前进');
         assert.equal(doc.browserViewportBtn.dataset.tip.startsWith('视口尺寸与预览缩放：'), true);
+        // 后台刷新开关：form-controls 的 set-switch，默认关，id 带 doc.id
+        assert.ok(doc.browserBgRefreshEl, '应创建后台刷新开关');
+        assert.equal(doc.browserBgRefreshEl.type, 'checkbox');
+        assert.equal(doc.browserBgRefreshEl.id, 'browser-bg-refresh-b1');
+        assert.equal(doc.browserBgRefreshEl.checked, false, '默认关');
+    } finally {
+        if (prevDocument === undefined) delete globalThis.document;
+        else globalThis.document = prevDocument;
+        if (prevWindow === undefined) delete globalThis.window;
+        else globalThis.window = prevWindow;
+    }
+});
+
+// ---- 后台刷新非活动标签：只刷元信息，不 Show 隐藏控件 ----
+
+test('后台刷新默认关：syncAllBrowserTabs 不调 BrowserState', async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    try {
+        const calls = [];
+        const dom = fakeDom({popups: []});
+        globalThis.document = dom;
+        globalThis.window = {devicePixelRatio: 1};
+        const docA = {id: 'a', browser: true, browserEl: dom.surface, browserUrl: 'https://a.com'};
+        const docB = {id: 'b', browser: true, browserEl: dom.surface, browserUrl: 'https://b.com'};
+        const backend = {
+            BrowserSetBounds: async () => {},
+            BrowserSetVisible: async () => {},
+            BrowserEnsureZ: async () => {},
+            BrowserSnapshot: async () => '',
+            BrowserState: async () => { calls.push(['state']); return {url: 'https://b.com', title: 'B'}; },
+        };
+        const settings = {browserBgRefresh: false};
+        const mod = createEditorBrowserTab({file: docA, docs: [docA, docB], backend, settings});
+        mod.syncAllBrowserTabs();
+        await nextTick();
+        assert.equal(calls.length, 0, '开关关闭时不得跨进程读隐藏标签状态');
+    } finally {
+        if (prevDocument === undefined) delete globalThis.document;
+        else globalThis.document = prevDocument;
+        if (prevWindow === undefined) delete globalThis.window;
+        else globalThis.window = prevWindow;
+    }
+});
+
+test('后台刷新开启：非活动标签用 BrowserState 刷新网址/标题，不调 SetVisible(true)', async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    try {
+        const calls = [];
+        const dom = fakeDom({popups: []});
+        globalThis.document = dom;
+        globalThis.window = {devicePixelRatio: 1};
+        const docA = {id: 'a', browser: true, browserEl: dom.surface, browserUrl: 'https://a.com'};
+        const docB = {id: 'b', browser: true, browserEl: dom.surface, browserUrl: 'https://old.com'};
+        const backend = {
+            BrowserSetBounds: async (id) => { calls.push(['bounds', id]); },
+            BrowserSetVisible: async (id, v) => { calls.push(['visible', id, v]); },
+            BrowserEnsureZ: async () => {},
+            BrowserSnapshot: async () => '',
+            BrowserState: async (id) => {
+                calls.push(['state', id]);
+                return {url: 'https://new.com', title: '新标题'};
+            },
+        };
+        const settings = {browserBgRefresh: true};
+        const mod = createEditorBrowserTab({
+            file: docA, docs: [docA, docB], backend, settings,
+            renderTabs: () => {}, setFilename: () => {}, updateWindowTitle: () => {},
+        });
+        mod.syncAllBrowserTabs();
+        await nextTick();
+        // B 是非活动标签：应读状态刷新元信息
+        assert.ok(calls.some((c) => c[0] === 'state' && c[1] === 'b'), '应读非活动标签 B 的状态');
+        assert.equal(docB.browserUrl, 'https://new.com', '网址应更新为最新');
+        assert.equal(docB.name, '新标题', '标题应更新为最新');
+        // 硬约束：绝不能 Show 隐藏控件——没有任何 SetVisible(true)
+        assert.equal(calls.some((c) => c[0] === 'visible' && c[2] === true), false,
+            '后台刷新不得 Show 隐藏的 WebView2');
+        // 活动标签 A 不需要后台读状态
+        assert.equal(calls.some((c) => c[0] === 'state' && c[1] === 'a'), false, '活动标签不需要后台刷新');
+    } finally {
+        if (prevDocument === undefined) delete globalThis.document;
+        else globalThis.document = prevDocument;
+        if (prevWindow === undefined) delete globalThis.window;
+        else globalThis.window = prevWindow;
+    }
+});
+
+test('后台刷新失败：静默保留旧元信息与冻结帧，不抛错', async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    try {
+        const dom = fakeDom({popups: []});
+        globalThis.document = dom;
+        globalThis.window = {devicePixelRatio: 1};
+        const docA = {id: 'a', browser: true, browserEl: dom.surface, browserUrl: 'https://a.com'};
+        const docB = {id: 'b', browser: true, browserEl: dom.surface, browserUrl: 'https://keep.com'};
+        const backend = {
+            BrowserSetBounds: async () => {},
+            BrowserSetVisible: async () => {},
+            BrowserEnsureZ: async () => {},
+            BrowserSnapshot: async () => '',
+            BrowserState: async () => { throw new Error('宿主忙'); },
+        };
+        const settings = {browserBgRefresh: true};
+        const mod = createEditorBrowserTab({file: docA, docs: [docA, docB], backend, settings});
+        // 不应抛错
+        await mod.browserBgRefreshTick(true);
+        await nextTick();
+        assert.equal(docB.browserUrl, 'https://keep.com', '失败时保留旧网址');
+    } finally {
+        if (prevDocument === undefined) delete globalThis.document;
+        else globalThis.document = prevDocument;
+        if (prevWindow === undefined) delete globalThis.window;
+        else globalThis.window = prevWindow;
+    }
+});
+
+test('切回可见时强制抓新帧：从隐藏态恢复的那一帧 force=true', async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    try {
+        const snapshots = [];
+        const dom = fakeDom({popups: []});
+        globalThis.document = dom;
+        globalThis.window = {devicePixelRatio: 1};
+        const doc = {id: 'b1', browser: true, browserEl: dom.surface, browserUrl: 'https://example.com'};
+        const backend = {
+            BrowserSetBounds: async () => {},
+            BrowserSetVisible: async () => {},
+            BrowserEnsureZ: async () => {},
+            BrowserSnapshot: async () => { snapshots.push(Date.now()); return 'AAAA'; },
+        };
+        const mod = moduleFor(doc, {backend});
+        // 先隐藏：刚抓过一帧（就在节流周期内），非 force 刷新会被 2s 节流挡住
+        doc.browserApplied = {visible: false};
+        doc.browserSnapshot = {url: 'https://example.com', src: 'data:image/png;base64,AAAA'};
+        doc.browserSnapshotAt = Date.now();
+        // 切回可见：SetBounds 成功后应强制刷新（force 绕过 2s 节流）
+        mod.syncBrowserTab(doc);
+        await nextTick();
+        assert.ok(snapshots.length >= 1, '切回可见应强制抓一帧，即使仍在 2s 节流周期内');
     } finally {
         if (prevDocument === undefined) delete globalThis.document;
         else globalThis.document = prevDocument;

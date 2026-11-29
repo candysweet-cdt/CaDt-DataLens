@@ -14,6 +14,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.js', import.meta.url)), 'utf8');
+const menusSrc = readFileSync(fileURLToPath(new URL('../../src/editor/editor-export-menus.js', import.meta.url)), 'utf8');
 
 function between(startMark, endMark) {
     const a = src.indexOf(startMark);
@@ -55,4 +56,42 @@ test('标签条兜底只在内部标签拖动时生效，不干扰外部文件�
     const guards = stripBlock.match(/if \(dragTabId === null \|\| dragTabGroupId !== gid\) return;/g) || [];
     assert.ok(guards.length >= 2,
         '标签条 dragover/drop 兜底都必须先判「本组标签在拖」，否则会误拦外部文件拖放');
+});
+
+test('performDrop center 落点：跨组移动合回、同组只激活，不与组内排序冲突', () => {
+    const drop = between('function performDrop(dz, srcId)', 'function renderBreadcrumb');
+    // 源组只剩一个标签时任何落点都只激活，避免拆出空组
+    assert.ok(drop.includes("srcG.id === dz.gid && srcG.docIds.length <= 1"),
+        '源组单标签必须提前返回，避免拆出空组');
+    // center 分支：跨组走 moveDocToGroup（内部会 removeGroupIfEmpty + 收缩 splitRoot）
+    const center = between("if (dz.zone === 'center') {", 'const dir =');
+    assert.ok(center.includes("dz.gid !== srcG.id") && center.includes('moveDocToGroup(doc.id, dz.gid)'),
+        'center 落点跨组必须调用 moveDocToGroup 把标签移入目标组');
+    assert.ok(center.includes('activateDoc(doc)') && center.includes('renderTabs()'),
+        'center 落点同组仍只 activate + renderTabs，组内排序交给 commitTabDrop');
+    assert.ok(!center.includes('splitReplaceLeaf') && !center.includes('createGroup'),
+        'center 合回不能新建分组或替换分割树叶，splitRoot 收缩由 moveDocToGroup 统一处理');
+});
+
+test('标签右键菜单与标签条工具菜单提供「移动到分组」「合并分组」入口', () => {
+    // 右键菜单（editor-export-menus.js）：复用注入的 moveDocToGroup / mergeEditorGroup
+    assert.ok(menusSrc.includes("label: '移动到分组'") && menusSrc.includes("label: '合并分组'"),
+        '标签右键菜单要有移动到分组 / 合并分组两项');
+    assert.ok(menusSrc.includes('deps.moveDocToGroup(doc.id, g.id)') &&
+        menusSrc.includes('deps.mergeEditorGroup(g0 && g0.id, g.id)'),
+        '右键菜单动作必须复用现有函数，不新增 app_control 动作');
+    // editor-groups.js 接线：转发函数 + 工具菜单入口
+    const depsBlock = between('menusDeps.groupDocs =', 'const exportMenus =');
+    assert.ok(depsBlock.includes('menusDeps.moveDocToGroup') && depsBlock.includes('menusDeps.mergeEditorGroup'),
+        '必须把移动/合并函数注入菜单域');
+    const tools = between('function showTabbarToolsMenu', 'function focusGroupById');
+    assert.ok(tools.includes("label: '移动到分组'") && tools.includes("label: '合并分组'"),
+        '标签条工具菜单要有移动到分组 / 合并分组两项');
+    assert.ok(tools.includes('moveDocToGroup(activeDoc.id, g.id)') &&
+        tools.includes('mergeEditorGroup(src.id, g.id)'),
+        '工具菜单动作必须复用现有函数');
+    // 单组时置灰（disabled 由 targets.length 决定）
+    assert.ok(tools.includes('disabled: !activeDoc || !targets.length') &&
+        tools.includes('disabled: !src || targets.length < 1'),
+        '只有一个分组时两个入口都应置灰');
 });

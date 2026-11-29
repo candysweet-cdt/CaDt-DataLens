@@ -244,6 +244,10 @@ menusDeps.openWithDefaultApp = (...a) => openWithDefaultApp(...a);
 menusDeps.reopenClosedTab = (...a) => reopenClosedTab(...a);
 menusDeps.groupDocs = (...a) => groupDocs(...a);
 menusDeps.groupOfDoc = (...a) => groupOfDoc(...a);
+// 分栏合回入口：把分组状态与移动/合并函数转给菜单域（getter 活引用，不拍快照）
+menusDeps.editorGroups = () => editorGroups;
+menusDeps.moveDocToGroup = (...a) => moveDocToGroup(...a);
+menusDeps.mergeEditorGroup = (...a) => mergeEditorGroup(...a);
 const exportMenus = createEditorExportMenus(menusDeps);
 const showSvgMenu = (...a) => exportMenus.showSvgMenu(...a);
 const showImageMenu = (...a) => exportMenus.showImageMenu(...a);
@@ -369,7 +373,8 @@ function moveDocToGroup(docId, ref) {
     focusedGroupId = hit.group.id;
     renderTabs();
     activateDoc(doc);
-    return {ok: true, group: {index: hit.index, id: hit.group.id}};
+    // 源组若被 removeGroupIfEmpty 摘掉且排在目标组前面，hit.index 已过期——按 id 重算。
+    return {ok: true, group: {index: editorGroups.findIndex((g) => g.id === hit.group.id), id: hit.group.id}};
 }
 
 // 把标签拆到同组旁边的新分组（与拖拽到边缘同一条 performDrop 通路）。
@@ -725,7 +730,7 @@ function buildGroupTools(gid) {
     more.innerHTML = iconSvg('more-vertical', 14);
     more.addEventListener('click', () => {
         const r = more.getBoundingClientRect();
-        showTabbarToolsMenu(r.left, r.bottom + 4);
+        showTabbarToolsMenu(r.left, r.bottom + 4, gid);
     });
     tools.appendChild(more);
     return tools;
@@ -745,12 +750,27 @@ function syncTabViewTools() {
     }
 }
 
-function showTabbarToolsMenu(x, y) {
+function showTabbarToolsMenu(x, y, gid) {
     if (!deps.ctxMenu) return;
     const clean = deps.docs.filter((d) => !d.dirty);
+    const groups = editorGroups.filter((g) => g.docIds.length);
+    const src = groupById(gid) || focusedGroup();
+    const activeDoc = src ? deps.docs.find((d) => d.id === src.activeId) || groupDocs(src)[0] : null;
+    const targets = groups.filter((g) => g !== src);
+    const labelOf = (g) => (deps.docs.find((d) => d.id === g.activeId) || groupDocs(g)[0] || {}).name || '分组 ' + g.id;
     deps.ctxMenu.open([
         {label: '新建浏览器标签页', icon: 'search', action: () => deps.openBrowserTab('about:blank')},
         {label: '转到文件…', shortcut: 'Ctrl+Shift+N', icon: 'search', action: () => {}},
+        {sep: true},
+        // 分屏后把本组激活标签合回其他分组 / 把整个分组并回去。只有一组时没有目标，置灰。
+        {label: '移动到分组', icon: 'view-split', disabled: !activeDoc || !targets.length, submenu: targets.map((g) => ({
+            label: labelOf(g),
+            action: () => moveDocToGroup(activeDoc.id, g.id),
+        }))},
+        {label: '合并分组', icon: 'group', disabled: !src || targets.length < 1, submenu: targets.map((g) => ({
+            label: labelOf(g),
+            action: () => mergeEditorGroup(src.id, g.id),
+        }))},
         {sep: true},
         {label: '关闭所有标签页', action: () => closeDocsWithConfirm(deps.docs.slice(), '关闭所有标签页将丢弃未保存的修改。')},
         {label: '关闭未修改标签页', disabled: !clean.length, action: () => closeDocsWithConfirm(clean)},
@@ -898,7 +918,10 @@ function buildGroupTab(g, doc, strip) {
         pendingTabDrop = null;
         tab.classList.add('dragging');
         e.dataTransfer.effectAllowed = 'move';
-        try { e.dataTransfer.setData('text/plain', String(doc.id)); } catch (err) {}
+        // 用自定义 MIME 而非 text/plain：后者会让拖到 Ace 编辑器松手时把 doc.id 当文本
+        // 插入正文（用户实测出现孤立数字）。应用内拖拽靠 dragTabId 变量传递，这里只是
+        // 满足部分浏览器「不 setData 就不允许拖动」的要求（同 core/drop-mime.js 的理由）。
+        try { e.dataTransfer.setData('application/x-cadt-tab', String(doc.id)); } catch (err) {}
     });
     tab.addEventListener('dragend', () => {
         dragTabId = null;
@@ -941,6 +964,7 @@ function buildGroupTab(g, doc, strip) {
 // 标签不动作，导致激活标签经常停在可视区外。这里显式改 .etabs 自己的 scrollLeft。
 let revealTabsRaf = 0;
 let revealTabsFilter = null; // null = 全部组；Set(gid) = 只定位这些组（重建恢复过位置的组不再定位）
+let revealTargetDocId = null; // 按 id 精确定位的目标标签（app_control activate_tab 用）；null = 走 .tab.active
 function scheduleRevealActiveTabs(gids = null) {
     if (revealTabsRaf) {
         // 同帧合并：无条件定位（null）吞掉组过滤；否则取并集
@@ -956,14 +980,38 @@ function scheduleRevealActiveTabs(gids = null) {
         const filter = revealTabsFilter;
         revealTabsFilter = null;
         revealActiveTabs(filter);
+        revealTargetDocId = null;
     });
 }
+// 按 doc id 把目标标签滚进可视区（app_control activate_tab 的滚轮定位盲区修复）。
+// 复用 scheduleRevealActiveTabs 的同帧去重与越界判定，只把过滤范围收敛到目标所在的分组：
+// 多分屏下不能因为激活一个标签就把其他分栏用户手动滚出的位置拽回。
+function revealTabById(docId) {
+    if (docId == null) return;
+    // groupOfDoc 用 docIds.includes() 严格匹配，必须传原始 id（文件 doc 是数字）；
+    // DOM 的 data-doc-id 是字符串，比对时才 String 归一。两者口径不同，别混用。
+    const g = groupOfDoc(docId);
+    revealTargetDocId = String(docId);
+    const filter = g ? new Set([g.id]) : null;
+    if (revealTabsRaf) {
+        // activateDoc 刚调度过无参 reveal（filter=null，会吞掉后续 Set）：按 id 定位是
+        // 有明确目标的精确定位，直接覆盖过滤范围，确保只滚目标组、不碰其他分栏。
+        revealTabsFilter = filter;
+        return;
+    }
+    scheduleRevealActiveTabs(filter);
+}
+
 function revealActiveTabs(gids = null) {
     for (const wrap of deps.els.editor.querySelectorAll('.egroup[data-gid]')) {
         if (gids && !gids.has(wrap.dataset.gid)) continue;
         const strip = wrap.querySelector('.etabs');
         if (!strip || strip.classList.contains('hidden') || strip.scrollWidth <= strip.clientWidth) continue;
-        const tab = strip.querySelector('.tab.active[data-doc-id]');
+        // 指定了目标 id 时按 data-doc-id 精确找标签（不依赖 .active class 是否同步）；
+        // 否则沿用原口径找本组激活标签。多分屏下目标 id 只存在于它所在的组，其余组找不到即跳过。
+        const tab = revealTargetDocId
+            ? Array.from(strip.querySelectorAll('.tab[data-doc-id]')).find((t) => t.dataset.docId === revealTargetDocId)
+            : strip.querySelector('.tab.active[data-doc-id]');
         if (!tab) continue;
         // 右侧工具区是绝对定位覆盖在标签条上的；末尾 spacer 的宽度就是它占的宽度，
         // 滚到最右时给激活标签留出这段，别让「视图切换/更多」把标签压住。
@@ -1071,9 +1119,17 @@ function performDrop(dz, srcId) {
     if (!doc) { renderTabs(); return; }
     const srcG = groupOfDoc(doc.id);
     if (!srcG) { renderTabs(); return; }
-    if (dz.zone === 'center' || (srcG.id === dz.gid && srcG.docIds.length <= 1)) {
+    // 源组只剩这一个标签：拆出去会留下空组，任何落点都只激活（要合回去走「移动到分组」）。
+    if (srcG.id === dz.gid && srcG.docIds.length <= 1) {
         activateDoc(doc);
         renderTabs();
+        return;
+    }
+    // center 落点：跨组 = 把该标签移动到目标组（合回去，源组空了由 moveDocToGroup 收缩 splitRoot）；
+    // 同组 = 只激活。同组排序由 tab/strip 的 commitTabDrop 消费 pendingTabDrop，不进这里。
+    if (dz.zone === 'center') {
+        if (dz.gid !== srcG.id) moveDocToGroup(doc.id, dz.gid);
+        else { activateDoc(doc); renderTabs(); }
         return;
     }
     const dir = (dz.zone === 'left' || dz.zone === 'right') ? 'col' : 'row';
@@ -2107,5 +2163,5 @@ function reopenClosedTab() {
     function setFocusedGroupId(v) { focusedGroupId = v; }
     function setSplitRoot(v) { splitRoot = v; }
 
-    return {activateDoc, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, releaseAudio, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
+    return {activateDoc, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
 }

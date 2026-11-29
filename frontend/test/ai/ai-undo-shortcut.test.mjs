@@ -48,12 +48,13 @@ test('全局冒泡层与捕获层都要调用豁免判定', () => {
     assert.match(capture[0], /isPlainTextUndoTarget\(\)/, '捕获层也要豁免输入控件，否则在 AI 输入框撤销会回退代码文件');
 });
 
-test('右键菜单的撤销/重做仍保留（与键盘共用原生撤销栈）', () => {
-    // 菜单结构泛化到 shell/edit-menu.js（全局输入面兜底共用同一份），composer 经
-    // openEditMenu 委托并覆盖粘贴（图片 / 折叠分支）；撤销/重做仍是 execCommand 原生命令。
+test('右键菜单不放撤销/重做（2026-11-29 定：菜单只留操作，撤销走 Ctrl+Z/Y）', () => {
+    // 菜单结构在 shell/edit-menu.js（全局输入面兜底共用同一份），composer 经
+    // openEditMenu 委托并覆盖粘贴（图片 / 折叠分支）。
+    // 撤销/重做已移出右键菜单：输入控件原生 Ctrl+Z/Y 照常可用（冒泡拦截断言见上一条）。
     const src = read('shell/edit-menu.js');
-    assert.match(src, /label: '撤销', shortcut: 'Ctrl\+Z'[\s\S]*?execEditable\(target, 'undo'\)/);
-    assert.match(src, /label: '重做', shortcut: 'Ctrl\+Y'[\s\S]*?execEditable\(target, 'redo'\)/);
+    assert.doesNotMatch(src, /label: '撤销'/, '右键菜单不应有撤销');
+    assert.doesNotMatch(src, /label: '重做'/, '右键菜单不应有重做');
     const composer = read('ai/chat/ai-composer.js');
     assert.match(composer, /openEditMenu\(showContextMenu, event, target, \{paste: \(\) => pasteIntoEditable\(target\)\}\)/);
 });

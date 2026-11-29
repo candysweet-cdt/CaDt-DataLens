@@ -11,6 +11,25 @@ import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const panelSrc = readFileSync(join(root, 'src/maven/maven-panel.js'), 'utf8');
+const styleSrc = readFileSync(join(root, 'src/style.css'), 'utf8');
+
+// 回归：切到 Maven 视图时必须隐藏其它侧栏面板（结构 / AI 会话 / Git），
+// 否则它们会叠在 maven-panel 上面（实测：点 M 图标后仍显示「结构」头 + AI 会话列表）。
+// 与 database / app-pages 视图同款显隐机制，漏一条就红。
+test('V1：maven 视图隐藏其它侧栏面板（structure / ai-sessions / git）', () => {
+    // 三个 id 是一条逗号分隔的组合选择器，只有末位后面才是 `{ display: none; }`——
+    // 从首个 maven 隐藏选择器截取到该规则块的 `}`，再逐个断言。
+    const start = styleSrc.indexOf('aside[data-sidebar-view="maven"] #git-panel');
+    assert.ok(start >= 0, '必须有 maven 视图的面板隐藏规则');
+    const block = styleSrc.slice(start, styleSrc.indexOf('}', start));
+    for (const id of ['git-panel', 'structure-panel', 'ai-sessions-panel']) {
+        assert.ok(block.includes(`aside[data-sidebar-view="maven"] #${id}`),
+            `maven 视图必须隐藏 #${id}（否则面板叠在 Maven 上面）`);
+    }
+    assert.ok(/display:\s*none/.test(block), '该组合选择器必须是 display:none');
+    assert.ok(/aside:not\(\[data-sidebar-view="maven"\]\) #maven-panel\s*\{[^}]*display:\s*none/.test(styleSrc),
+        '非 maven 视图必须隐藏 #maven-panel');
+});
 
 test('H1：工作区切换清缓存（syncTrigger 检测 key 变化 → resetCaches）', () => {
     assert.ok(/function resetCaches\(\)/.test(panelSrc), '必须有统一的 resetCaches 清缓存入口');

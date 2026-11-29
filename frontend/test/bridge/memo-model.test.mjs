@@ -14,6 +14,7 @@ import {
     defaultMemoData,
     exportMemoMarkdown,
     formatMemoForAI,
+    formatMemoForAIStructured,
     findItem,
     moveItemToBlock,
     normalizeMemoData,
@@ -21,7 +22,10 @@ import {
     removeById,
     removeImageById,
     memoId,
+    memoDerivedNumbers,
     memoItemFoldHeight,
+    MEMO_FONT_TIERS,
+    normalizeMemoFontTier,
     shouldFoldMemoItem,
     updateById,
 } from '../../src/bridge/memo-model.js';
@@ -191,6 +195,48 @@ test('formatMemoForAI：含 id 与计数，空面板有引导语', () => {
     assert.ok(text.includes('{已验收/重要}'));
 });
 
+test('formatMemoForAIStructured：{text, images} 与文本清单同源，贴图去重', () => {
+    const empty = formatMemoForAIStructured(defaultMemoData(), '工作区');
+    assert.equal(empty.text, '工作区 是空的：还没有任何分组或条目。');
+    assert.deepEqual(empty.images, []);
+
+    let doc = addBlock(defaultMemoData(), '带图').doc;
+    const blkId = doc.blocks[0].id;
+    doc = addItem(doc, blkId, '看图 ![图](img/a.png) 完').doc;
+    doc = attachImage(doc, doc.blocks[0].items[0].id, 'img/b.png').doc;
+    // 同一引用既挂缩略图又写进正文：只收一次
+    doc = attachImage(doc, doc.blocks[0].items[0].id, 'img/a.png').doc;
+    const out = formatMemoForAIStructured(doc, '工作区快捷便签');
+    assert.equal(out.text, formatMemoForAI(doc, '工作区快捷便签'), 'text 与旧函数逐字一致');
+    assert.deepEqual(out.images, ['img/b.png', 'img/a.png'], '挂载引用 + 正文占位符，去重保序');
+});
+
+test('formatMemoForAIStructured：images 过滤口径与文本清单一致（只收命中条目）', () => {
+    let doc = addBlock(defaultMemoData(), 'A组').doc;
+    const aId = doc.blocks[0].id;
+    doc = addItem(doc, aId, 'Alpha ![图](img/alpha.png)', {tags: ['重要']}).doc;
+    doc = addBlock(doc, 'B组').doc;
+    doc = addItem(doc, doc.blocks[1].id, 'Beta ![图](img/beta.png)').doc;
+
+    // 按块过滤：只带 A 组的图
+    const byBlock = formatMemoForAIStructured(doc, '工作区', {blockId: aId});
+    assert.deepEqual(byBlock.images, ['img/alpha.png']);
+    assert.ok(!byBlock.text.includes('Beta'));
+
+    // 按标签过滤：只带重要条目的图
+    const byTag = formatMemoForAIStructured(doc, '工作区', {tag: '重要'});
+    assert.deepEqual(byTag.images, ['img/alpha.png']);
+
+    // 按 q 过滤：命中图片路径也算（与文本 hits 一致）
+    const byQ = formatMemoForAIStructured(doc, '工作区', {q: 'beta.png'});
+    assert.deepEqual(byQ.images, ['img/beta.png']);
+    const none = formatMemoForAIStructured(doc, '工作区', {q: '不存在xyz'});
+    assert.deepEqual(none.images, []);
+
+    // 无过滤：两组的图都带
+    assert.deepEqual(formatMemoForAIStructured(doc, '工作区').images, ['img/alpha.png', 'img/beta.png']);
+});
+
 test('memoId：同批调用不重复', () => {
     const ids = new Set(Array.from({length: 100}, () => memoId('it')));
     assert.equal(ids.size, 100);
@@ -306,7 +352,7 @@ test('exportMemoMarkdown：term 条目按普通清单条目导出（命令原文
     let doc = addBlock(defaultMemoData(), '部署').doc;
     doc = addItem(doc, doc.blocks[0].id, 'npm run build', {kind: 'term'}).doc;
     const out = exportMemoMarkdown(doc, '工作区');
-    assert.match(out.content, /- npm run build/);
+    assert.match(out.content, /- 1\.1 npm run build/);
 });
 
 test('collectImageRefs：item.images 与正文占位符合并收集', () => {
@@ -332,8 +378,8 @@ test('exportMemoMarkdown：任务清单 + md 原样 + 图片统一收集', () =>
     const out = exportMemoMarkdown(doc, '工作区');
     assert.match(out.content, /# 快捷便签 · 工作区/);
     assert.match(out.content, /## 1\. 阶段一/);
-    assert.match(out.content, /- \{已验收\} 223s 速度 !\[图\]\(img\/a\.png\) 完成/);
-    assert.match(out.content, /- \{重要\} 进行中任务/);
+    assert.match(out.content, /- 1\.1 \{已验收\} 223s 速度 !\[图\]\(img\/a\.png\) 完成/);
+    assert.match(out.content, /- 1\.2 \{重要\} 进行中任务/);
     assert.match(out.content, /  !\[b\.png\]\(img\/b\.png\)/, '缩略图挂载补成图片语法');
     assert.ok(out.content.includes('## 小节' + String.fromCharCode(10) + '- 列表'), 'md 条目原样嵌入');
     assert.deepEqual(out.images.sort(), ['img/a.png', 'img/b.png']);
@@ -481,4 +527,138 @@ test('formatMemoForAI：tags 显示 {a/b}', () => {
     const doc = updateById(base.doc, it.id, {tags: ['重要', '紧急']}).doc;
     const text = formatMemoForAI(doc, '工作区');
     assert.match(text, /\[it-[^\]]+\] \{重要\/紧急\}/);
+});
+
+// ===== 便签增强（title / 派生序号 / 字体档位）=====
+
+test('normalizeMemoData：title 旧数据补空串、超长截断', () => {
+    const doc = normalizeMemoData({blocks: [{items: [
+        {text: '无标题'},
+        {text: '有标题', title: '我的标题'},
+        {text: '超长', title: 'T'.repeat(MEMO_LIMITS.itemTitleMax + 20)},
+    ]}]});
+    assert.equal(doc.blocks[0].items[0].title, '');
+    assert.equal(doc.blocks[0].items[1].title, '我的标题');
+    assert.equal(doc.blocks[0].items[2].title.length, MEMO_LIMITS.itemTitleMax);
+});
+
+test('addItem / updateById：title 透传，空串清标题，超长截断', () => {
+    const base = addBlock(defaultMemoData(), '分组');
+    const added = addItem(base.doc, base.id, '正文', {title: '标题A'});
+    assert.equal(added.doc.blocks[0].items[0].title, '标题A');
+    const it = added.doc.blocks[0].items[0];
+    const cleared = updateById(added.doc, it.id, {title: ''});
+    assert.equal(cleared.doc.blocks[0].items[0].title, '', '空串 = 清标题');
+    const long = updateById(added.doc, it.id, {title: 'X'.repeat(100)});
+    assert.equal(long.doc.blocks[0].items[0].title.length, MEMO_LIMITS.itemTitleMax);
+    // 清标题不影响正文
+    assert.equal(cleared.doc.blocks[0].items[0].text, '正文');
+});
+
+test('memoDerivedNumbers：按块/条目顺序派生，增删后重算，不落盘', () => {
+    let doc = addBlock(defaultMemoData(), 'A').doc;
+    const b1 = doc.blocks[0].id;
+    const r1 = addItem(doc, b1, '1');
+    doc = addItem(r1.doc, b1, '2').doc;
+    const b2 = addBlock(doc, 'B').doc;
+    const r3 = addItem(b2, b2.blocks[1].id, '3');
+    doc = r3.doc;
+    const nums = memoDerivedNumbers(doc);
+    assert.equal(nums.blocks.get(b1), '1');
+    assert.equal(nums.items.get(r1.id), '1.1');
+    assert.equal(nums.items.get(doc.blocks[0].items[1].id), '1.2');
+    assert.equal(nums.items.get(doc.blocks[1].items[0].id), '2.1');
+    // 删掉第一条后，原第二条序号前移（派生值随当前顺序重算）
+    const removed = removeById(doc, r1.id).doc;
+    assert.equal(memoDerivedNumbers(removed).items.get(doc.blocks[0].items[1].id), '1.1');
+    // 纯函数不改 doc：逐字段断言条目没有序号字段（比搜字符串 '1.1' 更可靠）
+    assert.equal(doc.blocks[0].items.length, 2);
+    assert.deepEqual(Object.keys(doc.blocks[0].items[1]).sort(),
+        ['createdAt', 'id', 'images', 'kind', 'tags', 'text', 'title', 'updatedAt'],
+        '条目字段里不应有序号字段');
+    // 异常元素兜底：null block / null item 不抛（与 normalizeMemoData 同口径）
+    const dirty = memoDerivedNumbers({blocks: [null, {id: 'b', items: [null, {id: 'it'}]}]});
+    assert.equal(dirty.blocks.get('b'), '2', 'null block 占位但仍按原索引编号');
+    assert.equal(dirty.items.get('it'), '2.2', 'null item 占位但仍按原索引编号');
+});
+
+test('formatMemoForAIStructured：标题前缀 + q 按标题命中，序号与面板同源', () => {
+    let doc = addBlock(defaultMemoData(), '分组').doc;
+    doc = addItem(doc, doc.blocks[0].id, '正文内容', {title: '关键标题'}).doc;
+    const out = formatMemoForAIStructured(doc, '工作区');
+    assert.match(out.text, /1\.1.*《关键标题》正文内容/);
+    const byTitle = formatMemoForAIStructured(doc, '工作区', {q: '关键标题'});
+    assert.match(byTitle.text, /1 项命中/);
+    assert.ok(byTitle.text.includes('《关键标题》'));
+    const miss = formatMemoForAIStructured(doc, '工作区', {q: '正文内容'});
+    assert.ok(miss.text.includes('正文内容'), '正文仍可命中');
+    assert.equal(formatMemoForAI(doc, '工作区'), out.text, '薄包装逐字一致');
+});
+
+test('exportMemoMarkdown：标题作为加粗前缀，序号与面板同源', () => {
+    let doc = addBlock(defaultMemoData(), '分组').doc;
+    doc = addItem(doc, doc.blocks[0].id, '正文', {title: '标题', tags: ['重要']}).doc;
+    const {content} = exportMemoMarkdown(doc, '工作区');
+    assert.match(content, /## 1\. 分组/);
+    assert.match(content, /- 1\.1 \*\*标题\*\* \{重要\} 正文/);
+});
+
+test('memoItemFoldHeight / shouldFoldMemoItem：字体档位联动折叠判据', () => {
+    assert.equal(normalizeMemoFontTier('bogus'), 'default');
+    assert.equal(normalizeMemoFontTier('large'), 'large');
+    // default 档与旧常量逐字一致（回归保护）
+    assert.equal(memoItemFoldHeight('a\nb\nc', 'default'), 60);
+    assert.equal(memoItemFoldHeight('x'.repeat(120), 'default'), 40);
+    // large 档行高更大、每行字数更少 → 同一文本估算高度更高
+    assert.ok(memoItemFoldHeight('x'.repeat(120), 'large') > memoItemFoldHeight('x'.repeat(120), 'default'));
+    assert.ok(memoItemFoldHeight('x'.repeat(120), 'mono') > memoItemFoldHeight('x'.repeat(120), 'default'));
+    // 同一文本在 default 不折叠、large 折叠
+    const text = 'x'.repeat(1500);
+    assert.equal(shouldFoldMemoItem(text, 600, 'default'), false);
+    assert.equal(shouldFoldMemoItem(text, 600, 'large'), true);
+    // 档位表字段完整（视图注入 CSS 变量用）
+    for (const id of Object.keys(MEMO_FONT_TIERS)) {
+        const cfg = MEMO_FONT_TIERS[id];
+        assert.ok(cfg.fontSize > 0 && cfg.lineHeight > 0 && cfg.charsPerLine > 0);
+    }
+});
+
+// ===== 便签增强接线守卫（标题 / 派生序号 / 字体档位）=====
+
+test('bridge-memo-view：标题行 / 序号 / 字体档位接线齐全', () => {
+    const src = readFileSync(new URL('../../src/bridge/bridge-memo-view.js', import.meta.url), 'utf8');
+    assert.ok(/memoDerivedNumbers\(doc\)/.test(src), 'render 应调用 memoDerivedNumbers 派生序号');
+    assert.ok(/memo-item-title/.test(src) && /startItemTitleEdit/.test(src), '应有标题行与标题行内编辑');
+    assert.ok(/memo-item-no/.test(src) && /memo-block-no/.test(src), '应有条目/块序号样式类');
+    assert.ok(/--memo-font-size/.test(src) && /--memo-font-family/.test(src), '应写字体 CSS 变量');
+    assert.ok(/shouldFoldMemoItem\(item\.text,\s*viewportH,\s*fontTier\)/.test(src), '折叠判据应传字体档位');
+});
+
+test('style.css / settings-ui / ai-constants：字体档位与 AI 标题文案接线', () => {
+    const css = readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8');
+    assert.ok(/--memo-font-size,\s*12\.5px/.test(css), '.memo-item-text 应回退到 12.5px（默认档不变）');
+    assert.ok(/\.memo-item-title\s*\{/.test(css) && /\.memo-item-no\s*\{/.test(css), '标题与序号应有样式');
+    const settings = readFileSync(new URL('../../src/settings/settings-ui.js', import.meta.url), 'utf8');
+    assert.ok(/opt-memo-font/.test(settings), '设置页应有 memoFont 控件引用');
+    assert.ok(/--memo-font-size/.test(settings), 'applySettings 应写字号变量');
+    assert.ok(/repaintMemoFont\(\)/.test(settings), 'applySettings 应重绘已开便签面板（字号即时生效）');
+    // 字体档位双源等值护栏：settings-ui 硬编码的字号必须与 MEMO_FONT_TIERS 一致（P2-4）
+    assert.ok(settings.includes(String(MEMO_FONT_TIERS.large.fontSize) + 'px'), 'large 档字号双源不一致');
+    assert.ok(settings.includes(String(MEMO_FONT_TIERS.mono.fontSize) + 'px'), 'mono 档字号双源不一致');
+    assert.ok(settings.includes(String(MEMO_FONT_TIERS.default.fontSize) + 'px'), 'default 档字号双源不一致');
+    const constants = readFileSync(new URL('../../src/ai/core/ai-constants.js', import.meta.url), 'utf8');
+    assert.ok(/add_memo \{[^}]*title\?/.test(constants), 'add_memo 文案应含 title 参数');
+    assert.ok(/update_memo \{[^}]*title\?/.test(constants), 'update_memo 文案应含 title 参数');
+});
+
+test('index.html / main.js：便签字体设置项与 title 参数透传接线', () => {
+    const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+    assert.ok(/id="opt-memo-font"/.test(html), '设置页应有 opt-memo-font 控件');
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    assert.ok(/memoFont:\s*'default'/.test(main), 'defaultSettings 应有 memoFont');
+    assert.ok(/memoApi\.add\([\s\S]{0,200}p\.title\)/.test(main), 'add_memo 应把 title 透传给 memoApi.add');
+    assert.ok(/patch\.title\s*=\s*String\(p\.title\)/.test(main), 'update_memo 应把 title 透传进 patch');
+    assert.ok(/get repaintMemoFont\(\)/.test(main), 'main.js 应把 repaintMemoFont 注入 settingsUI（字体档位即时生效）');
+    const settings = readFileSync(new URL('../../src/settings/settings-ui.js', import.meta.url), 'utf8');
+    assert.ok(/settings\.memoFont/.test(settings), 'memoFont 归一化与事件绑定应在 settings-ui.js（组合根只留默认值）');
 });

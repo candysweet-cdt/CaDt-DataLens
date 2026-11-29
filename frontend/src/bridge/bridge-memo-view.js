@@ -15,13 +15,16 @@ import {getPluginDocConverters} from '../shell/plugins.js';
 import {memoDocxBase64} from './memo-docx.js';
 import {
     MEMO_LIMITS,
+    MEMO_FONT_TIERS,
     addBlock,
     addItem,
     attachImage,
     collectImageRefs,
     exportMemoMarkdown,
-    formatMemoForAI,
+    formatMemoForAIStructured,
+    memoDerivedNumbers,
     moveItemToBlock,
+    normalizeMemoFontTier,
     removeById,
     removeImageById,
     shouldFoldMemoItem,
@@ -250,12 +253,21 @@ function render(view) {
         return;
     }
 
+    // 派生序号（不落盘）：面板 / AI 清单 / 导出共用 memoDerivedNumbers。
+    const derived = memoDerivedNumbers(doc);
+    // 字体档位：CSS 变量写到 memo-root，折叠估算用同一档位（附录 A1）。
+    const fontTier = normalizeMemoFontTier(deps.settings && deps.settings.memoFont);
+    const fontCfg = MEMO_FONT_TIERS[fontTier];
+    root.style.setProperty('--memo-font-size', fontCfg.fontSize + 'px');
+    root.style.setProperty('--memo-font-family', fontCfg.family || 'inherit');
+    root.style.setProperty('--memo-font-tier', fontTier);
+
     const body = document.createElement('div');
     body.className = 'memo-body';
     if (!doc.blocks.length) {
         body.appendChild(hintBox('还没有分组。新建一个块开始记录，或直接粘贴图片。'));
     }
-    doc.blocks.forEach((block) => body.appendChild(buildBlock(view, block)));
+    doc.blocks.forEach((block) => body.appendChild(buildBlock(view, block, derived, fontTier)));
     root.appendChild(body);
     // buildItem 在入树之前就测量 .memo-body（那时 querySelector 恒 null，只能用
     // window.innerHeight，中等长度长条目就不折叠）。这里补测一次真实高度存起来，
@@ -485,7 +497,7 @@ function switchScope(view, next) {
     });
 }
 
-function buildBlock(view, block) {
+function buildBlock(view, block, derived, fontTier) {
     const box = document.createElement('div');
     box.className = 'memo-block' + (block.collapsed ? ' collapsed' : '');
     box.dataset.blockId = block.id;
@@ -509,7 +521,12 @@ function buildBlock(view, block) {
 
     const title = document.createElement('div');
     title.className = 'memo-block-title';
-    title.textContent = block.title;
+    // 派生块序号（1. / 2. …），仅显示不落盘；与 AI 清单 / 导出同源。
+    const blockNo = document.createElement('span');
+    blockNo.className = 'memo-block-no';
+    blockNo.textContent = (derived && derived.blocks.get(block.id) || '') + '. ';
+    title.appendChild(blockNo);
+    title.appendChild(document.createTextNode(block.title));
     title.addEventListener('dblclick', () => startBlockTitleEdit(view, block.id));
     head.appendChild(title);
 
@@ -536,7 +553,7 @@ function buildBlock(view, block) {
     if (!block.collapsed) {
         const items = document.createElement('div');
         items.className = 'memo-block-items';
-        block.items.forEach((item) => items.appendChild(buildItem(view, block, item)));
+        block.items.forEach((item) => items.appendChild(buildItem(view, block, item, derived, fontTier)));
         // 块尾快捷新建：居中三个按钮，点击在该分组末尾创建对应类型条目并进入编辑
         const addRow = document.createElement('div');
         addRow.className = 'memo-item-add';
@@ -647,7 +664,7 @@ function quickAddToBlock(view, blockId, kind) {
     }).catch(() => {});
 }
 
-function buildItem(view, block, item) {
+function buildItem(view, block, item, derived, fontTier) {
     const row = document.createElement('div');
     row.className = 'memo-item' + (item.kind === 'term' ? ' memo-item-term' : '');
     row.dataset.itemId = item.id;
@@ -656,6 +673,13 @@ function buildItem(view, block, item) {
     // 标签行独占第一行（flex 0 0 100%），内容在下一行——终端条目的运行按钮也在这行左侧。
     const tagWrap = document.createElement('span');
     tagWrap.className = 'memo-item-tags';
+    // 派生条目序号（如 1.2），仅显示不落盘；与 AI 清单 / 导出同源。
+    if (derived && derived.items.has(item.id)) {
+        const no = document.createElement('span');
+        no.className = 'memo-item-no';
+        no.textContent = derived.items.get(item.id);
+        tagWrap.appendChild(no);
+    }
     (item.tags || []).forEach((tag) => tagWrap.appendChild(tagChip(view, item.id, tag)));
     const addTag = document.createElement('button');
     addTag.type = 'button';
@@ -665,6 +689,19 @@ function buildItem(view, block, item) {
     onButton(addTag, (x, y) => openTagMenu(view, item.id, x, y));
     tagWrap.appendChild(addTag);
     row.appendChild(tagWrap);
+
+    // 条目标题（可选，≤60 字）：有标题才渲染一行，点击进行行内编辑（复用 startInlineEdit 模式）。
+    if (item.title) {
+        const titleEl = document.createElement('div');
+        titleEl.className = 'memo-item-title';
+        titleEl.textContent = item.title;
+        titleEl.setAttribute('data-tip', '点击编辑标题');
+        titleEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            startItemTitleEdit(view, item.id);
+        });
+        row.appendChild(titleEl);
+    }
 
     // 终端条目：内容行行首运行/停止按钮（点击运行/停止，输出渲染在条目下方）
     if (item.kind === 'term') row.appendChild(buildRunButton(view, item));
@@ -711,7 +748,7 @@ function buildItem(view, block, item) {
     // 首次渲染时 body 还没入树（clientHeight=0），回退到上一帧测到的高度，
     // 再回退窗口高度——直接用 window.innerHeight 会让面板内的长条目判不出折叠。
     const viewportH = (body && body.clientHeight) || lastMemoBodyHeight || window.innerHeight || 600;
-    if (shouldFoldMemoItem(item.text, viewportH)) {
+    if (shouldFoldMemoItem(item.text, viewportH, fontTier)) {
         const foldKey = item.id;
         text.classList.add('memo-item-foldable');
         // 折叠高度比可视区略小，给浮在底部的「展开全文」按钮留出空间，避免按钮被挤出屏幕。
@@ -867,9 +904,15 @@ function buildThumb(view, item, rel) {
 }
 
 async function resolveImage(view, rel) {
-    const key = imageKey(view.scope, rel);
+    return resolveImageForScope(view.scope, rel);
+}
+
+// resolveImageForScope 按作用域解析贴图 data URL（与视图渲染共用缓存，不重复读盘）。
+// memoApi.list 给 AI 注入图片时没有 view 实例，直接按 scope 走这条链。
+async function resolveImageForScope(scope, rel) {
+    const key = imageKey(scope, rel);
     if (imageDataUrls.has(key)) return imageDataUrls.get(key);
-    const rootDir = await memoRootDir(view.scope);
+    const rootDir = await memoRootDir(scope);
     if (!rootDir) return '';
     const abs = rootDir.replace(/[\\/]+$/, '') + '/' + rel.replace(/[\\/]+/g, '/');
     const url = await deps.backend.ReadImageAsDataURL(abs);
@@ -955,6 +998,30 @@ function startItemTextEdit(view, itemId) {
             return updateById(doc2, itemId, {text: value});
         });
     }, {multiLine: true, alwaysCommit: true});
+}
+
+// startItemTitleEdit 条目标题行内编辑（单行 input，Enter/blur 提交，空串 = 清标题）。
+// 无标题时当前 DOM 里没有标题行（buildItem 只在有 title 时渲染）：此时先在标签行后插入
+// 一个空的 .memo-item-title 再进入编辑，保证「添加标题」菜单项也能用。
+function startItemTitleEdit(view, itemId) {
+    const doc = store.cached(view.scope);
+    const item = doc && findItemIn(doc, itemId);
+    if (!item) return;
+    const row = view.root.querySelector('.memo-item[data-item-id="' + cssEscape(itemId) + '"]');
+    if (!row) return;
+    let titleEl = row.querySelector('.memo-item-title');
+    if (!titleEl) {
+        titleEl = document.createElement('div');
+        titleEl.className = 'memo-item-title';
+        titleEl.setAttribute('data-tip', '点击编辑标题');
+        titleEl.addEventListener('click', (e) => { e.stopPropagation(); startItemTitleEdit(view, itemId); });
+        const tagWrap = row.querySelector('.memo-item-tags');
+        if (tagWrap) tagWrap.after(titleEl);
+        else row.prepend(titleEl);
+    }
+    startInlineEdit(view, titleEl, item.title || '', MEMO_LIMITS.itemTitleMax, (value) => {
+        run(view, (doc2) => updateById(doc2, itemId, {title: value}));
+    });
 }
 
 // startInlineEdit 把展示元素换成行内编辑。
@@ -1171,6 +1238,10 @@ function openItemMenu(view, itemId, x, y) {
     const otherBlocks = doc.blocks.filter((b) => b.id !== hostBlock.id);
     deps.ctxMenu.open([
         {label: '编辑', icon: 'rename', action: () => startItemTextEdit(view, itemId)},
+        {label: item.title ? '编辑标题' : '添加标题', icon: 'rename', action: () => {
+            commitActive(view); // 先提交正在进行的正文编辑，避免 activeCommit 被新编辑器覆盖
+            startItemTitleEdit(view, itemId);
+        }},
         {label: '粘贴图片', icon: 'paste', action: () => pasteImageInto(view, itemId)},
         {label: '复制定位点', icon: 'copy', title: '复制给 AI / CLI 的定位串', action: () =>
             deps.copyText(memoLocator(view.scope, 'item', itemId), '定位点')},
@@ -1409,7 +1480,9 @@ function buildMemoHtml(doc, scopeLabel, urls) {
         const list = [];
         for (const item of block.items) {
             if (item.kind === 'md') continue;
-            // 标签以文本形式带出（导出不依赖状态勾选符）
+            // 标题作为加粗前缀（与 Markdown 导出同源），标签以文本形式带出
+            const titleText = item.title
+                ? '<strong>' + escapeHtml(item.title) + '</strong> ' : '';
             const tagText = item.tags && item.tags.length
                 ? '<span style="color:#548af7">{' + item.tags.map(escapeHtml).join('/') + '}</span> ' : '';
             let body = escapeHtml(item.text || '').replace(/!\[([^\]\n]*)\]\((img\/[^)\s]+)\)/g, (m, alt, rel) =>
@@ -1418,7 +1491,7 @@ function buildMemoHtml(doc, scopeLabel, urls) {
                 if ((urls && !urls.has(rel)) || body.indexOf('"' + src(rel) + '"') >= 0) continue;
                 body += '<img alt="贴图" src="' + src(rel) + '">';
             }
-            list.push('<li><span>' + (tagText + (body || '&nbsp;')) + '</span></li>');
+            list.push('<li><span>' + (titleText + tagText + (body || '&nbsp;')) + '</span></li>');
         }
         if (list.length) parts.push('<ul>' + list.join('') + '</ul>');
         for (const item of block.items) {
@@ -1699,15 +1772,32 @@ function jumpFlash(view, selector) {
 const memoApi = {
     normalizeScope(scope) { return scope === 'global' ? 'global' : 'workspace'; },
     // list(scope, filter)：filter {blockId?, tag?, q?} 可选——按分组/标签/文本过滤。
+    // 返回 {text, images}：text 是紧凑文本清单；images 是命中条目贴图的 data URL 列表
+    // （[{rel, dataUrl}]，去重、过滤口径与文本一致）。data URL 只在内存里回传，不写 memo.json。
     async list(scope, filter) {
         const s = this.normalizeScope(scope);
-        const f = filter && typeof filter === 'object' ? filter : {};
+        // 纯读接口不改调用方传入的 filter：先做浅副本再 trim，避免共享 filter 被污染。
+        const f = filter && typeof filter === 'object' ? {...filter} : {};
         if (f.blockId != null && typeof f.blockId === 'string') f.blockId = f.blockId.trim();
         const res = await store.load(s);
         if (res.error) throw new Error(res.error);
-        return formatMemoForAI(res.doc, s === 'global' ? '全局快捷便签' : '工作区快捷便签', f);
+        const out = formatMemoForAIStructured(res.doc, s === 'global' ? '全局快捷便签' : '工作区快捷便签', f);
+        const images = [];
+        const missingImages = [];
+        for (const rel of out.images) {
+            // 单张读失败（文件被删 / 超过后端 32MB 预览上限）不能拖垮整次 get_memo：
+            // 记进 missingImages，由 ai-panel 转成文本提示，让模型改用 read_image 定点查看。
+            try {
+                const dataUrl = await resolveImageForScope(s, rel);
+                if (dataUrl) images.push({rel, dataUrl});
+                else missingImages.push(rel);
+            } catch (e) {
+                missingImages.push(rel);
+            }
+        }
+        return {text: out.text, images, missingImages};
     },
-    async add(scope, kind, blockId, text, tags) {
+    async add(scope, kind, blockId, text, tags, title) {
         const s = this.normalizeScope(scope);
         if (kind === 'block') {
             const res = await store.mutate(s, (doc) => addBlock(doc, text));
@@ -1715,7 +1805,7 @@ const memoApi = {
             return '已新建分组，id：' + res.id + '。' + countsText(res.doc);
         }
         if (kind !== 'item') throw new Error('kind 只支持 item（条目）或 block（分组）');
-        const res = await store.mutate(s, (doc) => addItem(doc, blockId || '', text, {tags}));
+        const res = await store.mutate(s, (doc) => addItem(doc, blockId || '', text, {tags, title}));
         if (!res.ok) throw new Error(res.error);
         return '已添加条目，id：' + res.id + '（所在块 ' + res.blockId + '）。' + countsText(res.doc);
     },
@@ -1835,6 +1925,8 @@ function cssEscape(value) {
 return {
     openMemoTab,
     createMemoView,
+    // 字体档位变更时重绘所有打开的便签视图（字号 + 折叠判据一起刷新）。
+    repaintMemoFont() { for (const view of views) if (!view.disposed) render(view); },
     memoApi,
     memoOnWorkspaceEvent,
     memoOnWindowFocus,

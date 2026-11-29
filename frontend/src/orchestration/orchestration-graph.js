@@ -238,7 +238,8 @@ export function renderExecutionGraph(svg, layout) {
         }));
     }
 
-    for (const node of layout.nodes.concat(layout.finalNodes)) {
+    const visibleNodes = layout.nodes.concat(layout.barrier ? [layout.barrier] : [], layout.finalNodes);
+    for (const node of visibleNodes) {
         const g = svgEl('g', {class: 'orch-graph-node ' + node.kind});
         const title = svgEl('title');
         title.textContent = node.title || node.id;

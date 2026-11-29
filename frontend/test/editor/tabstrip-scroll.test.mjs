@@ -31,6 +31,7 @@ import {fileURLToPath} from 'node:url';
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const src = readFileSync(join(srcRoot, 'editor/editor-groups.js'), 'utf8');
 const mainSrc = readFileSync(join(srcRoot, 'main.js'), 'utf8');
+const ctxSrc = readFileSync(join(srcRoot, 'shell/app-action-context.js'), 'utf8');
 
 // 切出顶层函数体（editor-groups.js 的域函数都在 0 缩进的 `function` 层）。
 function sliceTopFunction(text, signature) {
@@ -167,4 +168,70 @@ test('main.js setEditorCollapsed 只在收起→展开的真实过渡时重量 s
     assert.ok(body.includes('if (!target && was) editorGroupsMod.refreshTabStripSpacers();'),
         '只在「收起→展开」真实过渡时调 refreshTabStripSpacers：' +
         '收起方向（hidden 态）量了也是 0；未变的重复调用不该拽滚动位置');
+});
+
+// ---- 标签唯一 id + app_control 按 id 定位（滚轮定位盲区修复）----
+
+test('revealTabById 按 data-doc-id 精确定位，且只滚目标分组', () => {
+    const body = sliceTopFunction(src, 'function revealTabById(docId)');
+    assert.ok(body.includes('const g = groupOfDoc(docId)'),
+        'groupOfDoc 用 includes 严格匹配，必须传原始 id（文件 doc 是数字，String 化会匹配失败）');
+    assert.ok(body.includes('revealTargetDocId = String(docId)'),
+        'DOM 的 data-doc-id 是字符串，比对前才 String 归一');
+    assert.ok(/const filter = g \? new Set\(\[g\.id\]\) : null/.test(body),
+        '多分屏下过滤范围收敛到目标分组（Set(gid)），不能无条件定位把其他分栏用户的滚动位置拽回');
+    assert.ok(body.includes('if (revealTabsRaf)') && body.includes('revealTabsFilter = filter'),
+        'activateDoc 刚调度的无参 reveal（filter=null）会吞掉 Set：同帧时必须覆盖过滤范围');
+    assert.ok(body.includes('scheduleRevealActiveTabs(filter)'),
+        '无同帧调度时走常规调度入口');
+});
+
+test('revealActiveTabs 支持按目标 id 精确找标签，无目标时仍走 .active', () => {
+    const body = sliceTopFunction(src, 'function revealActiveTabs(gids = null)');
+    assert.ok(body.includes('revealTargetDocId'),
+        '必须读取 revealTabById 设定的目标 id');
+    assert.ok(body.includes('t.dataset.docId === revealTargetDocId'),
+        '按 data-doc-id 精确匹配目标标签（不依赖 .active class 是否同步）');
+    assert.ok(body.includes("strip.querySelector('.tab.active[data-doc-id]')"),
+        '未指定目标 id 时必须保留原口径：找本组激活标签');
+    // 多分屏过滤与越界判定不能回归
+    assert.ok(body.includes('if (gids && !gids.has(wrap.dataset.gid)) continue;'),
+        '组过滤必须保留');
+    assert.ok(body.includes('tr.left < sr.left + pad') && body.includes('tr.right > sr.right - rightInset - pad'),
+        '左右越界判定必须保留');
+});
+
+test('工厂 API 导出 revealTabById（main.js activate_tab 按 id 定位要调）', () => {
+    assert.match(src, /\brevealTabById,/,
+        'createEditorGroups 返回对象必须导出 revealTabById');
+});
+
+test('activate_tab 支持 id 优先定位，并按 id 精确 reveal', () => {
+    const body = sliceTopFunction(mainSrc, 'async function runAppAction(action, params, scope');
+    const start = body.indexOf("case 'activate_tab':");
+    const end = body.indexOf("case 'close_tab':", start);
+    assert.ok(start >= 0 && end > start, '找不到 activate_tab 分支');
+    const act = body.slice(start, end);
+    // ref 整形下沉到 app-action-context.js 的 activateTabRefOf（组合根超线治理）。
+    assert.ok(/function activateTabRefOf\(p\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(ctxSrc),
+        '域模块 activateTabRefOf 必须把 id 包成对象传给 appActionResolveDoc（避免数字 id 与 index 撞车）');
+    assert.ok(/p\.index != null \? p\.index : p\.path/.test(ctxSrc),
+        'index / path 定位必须保留兼容');
+    assert.ok(/activateTabRefOf\(p\)/.test(act), '宿主 activate_tab 应调用域模块的 activateTabRefOf');
+    assert.ok(/editorGroupsMod\.revealTabById\(doc\.id\)/.test(act),
+        '按 id 激活后必须调 revealTabById 把目标标签滚进可视区');
+});
+
+test('appActionDocInfo 暴露 id，appActionResolveDoc 支持 {id} 精确定位', () => {
+    // 这两个函数缩进在 createAppActionContext 内部，sliceTopFunction 按顶层 0 缩进切分
+    // 会切到文件末尾，故直接对全文做唯一性断言。
+    assert.ok(/const info = \{id: doc\.id,/.test(ctxSrc),
+        'appActionDocInfo 必须在返回对象里带 id（get_state.tabs 据此定位）');
+    assert.ok(/typeof ref === 'object' && ref\.id != null/.test(ctxSrc),
+        '必须识别对象形式的 {id} 引用');
+    assert.ok(/String\(d\.id\) === id/.test(ctxSrc),
+        '按 String(doc.id) 精确匹配（数字/字符串 id 都命中）');
+    // 旧口径不能回归
+    assert.ok(ctxSrc.includes("text.toLowerCase() === 'active'"), 'active 口径保留');
+    assert.ok(ctxSrc.includes('/^\\d+$/.test(text)'), '数字 index 口径保留');
 });

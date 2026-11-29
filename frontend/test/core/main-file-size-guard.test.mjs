@@ -26,7 +26,8 @@ const mainLines = main.split('\n').length - (main.endsWith('\n') ? 1 : 0);
 
 // 拆分完成时的行数快照。**只许往下调**（拆得更多了就改小并说明）；上调等于给堆逻辑开绿灯。
 // 8110 → 7791：拆出 shell/app-action-context.js（app_control 动作前置，超线治理第 3 批）。
-// 注：基线含工作区里另一会话的编排功能改动（+38 行），仍是净减 319 行。
+// 本轮编排新增的 4 个 app_control 动作接线与 pathKey 修复，参数整形一律下沉到 app-action-context.js，
+// 组合根只留接线，行数仍压在 7791——守住「只减不增」红线。
 const MAIN_BASELINE_LINES = 7791;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function currentRoot()` 这类说明会误报。

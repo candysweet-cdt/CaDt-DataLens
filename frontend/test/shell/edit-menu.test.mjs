@@ -14,13 +14,14 @@ function makeEvent(x = 10, y = 20) {
     return {clientX: x, clientY: y, preventDefault() { this.defaultPrevented = true; }, defaultPrevented: false};
 }
 
-test('openEditMenu：七项结构齐全，有选区时剪切/复制可用', () => {
+test('openEditMenu：四项结构齐全，有选区时剪切/复制可用', () => {
     let captured = null;
     openEditMenu((items, x, y) => { captured = {items, x, y}; }, makeEvent(11, 22),
         {selectionStart: 2, selectionEnd: 5});
     assert.equal(captured.x, 11);
     assert.equal(captured.y, 22);
-    assert.deepEqual(labelsOf(captured.items), ['撤销', '重做', '剪切', '复制', '粘贴', '全选']);
+    // 撤销/重做不放右键菜单（2026-11-18 定，2026-11-29 推广到编辑区与输入框）
+    assert.deepEqual(labelsOf(captured.items), ['剪切', '复制', '粘贴', '全选']);
     const cut = captured.items.find((item) => item.label === '剪切');
     const copy = captured.items.find((item) => item.label === '复制');
     assert.equal(cut.disabled, false, '有选区可剪切');
@@ -133,5 +134,5 @@ test('兜底：目标不是输入面不出手；是输入面则 preventDefault +
     ctxHandler(hit);
     assert.equal(opened, 1);
     assert.equal(hit.defaultPrevented, true, '阻止原生菜单');
-    assert.equal(openedFirstItem, '撤销');
+    assert.equal(openedFirstItem, '剪切', '菜单首项是剪切（撤销/重做已移出右键菜单）');
 });

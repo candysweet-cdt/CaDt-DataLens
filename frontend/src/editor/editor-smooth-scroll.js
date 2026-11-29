@@ -2,7 +2,7 @@
 // 接管 jsoneditor 内嵌 Ace 的 mousewheel 默认处理器，把「一格滚轮瞬跳 3 行」改为平滑过渡；
 // 提供三种手感（标准 / 迅捷 / 轻快）+ 关闭，风格表 SCROLL_STYLES 是单一来源。
 // 与分屏同步共用 changeScrollTop 信号，互不冲突。
-// 纯逻辑（逼近 / 缓动 / 风格解析）导出供单测；运行时 hook 幂等且带能力探测，失败静默回退原生滚动。
+// 纯逻辑（逼近 / 缓动 / 风格解析 / 可滚动上限）导出供单测；运行时 hook 幂等且带能力探测，失败静默回退原生滚动。
 
 // 风格表（单一来源）：value 落盘，label 给用户看，mode 决定算法。
 // - exp：累积目标 + 指数逼近，factor 越大越快；连续滚动不断推高目标，跟手不拖尾。
@@ -56,6 +56,25 @@ export function clampScrollTarget(from, delta, max) {
     const limit = Math.max(0, Number(max) || 0);
     const to = (Number(from) || 0) + (Number(delta) || 0);
     return Math.min(limit, Math.max(0, to));
+}
+
+// 可滚动上限必须与渲染器自己的钳制口径一致，否则底部会来回跳：
+// Ace 算 max 用 $size.scrollerHeight（横滚条出现时已扣掉 scrollBarH 的高度），
+// 而 scroller.clientHeight 是 DOM 高度，横滚条出现后仍含那一条（实测差 8px）。
+// 目标越过 Ace 的上限 → setScrollTop 被钳回 → 下一格滚轮又把目标推上去，
+// 于是滚到底时视图每轮上下抖一次（且看起来「能一直往下滚」）。
+export function scrollLimit(session, renderer) {
+    const lineHeight = (renderer && Number(renderer.lineHeight)) || 16;
+    const screenLength = (session && typeof session.getScreenLength === 'function')
+        ? (Number(session.getScreenLength()) || 0) : 0;
+    const content = screenLength * lineHeight;
+    const size = renderer && renderer.$size;
+    const scrollerHeight = size && Number(size.scrollerHeight);
+    const domHeight = renderer && renderer.scroller ? Number(renderer.scroller.clientHeight) : 0;
+    // 首选 Ace 记账的视口高（横滚条、extraHeight 都已扣），没算出来时才退回 DOM 高度
+    const view = scrollerHeight > 0 ? scrollerHeight : (domHeight || 0);
+    const bottomMargin = (renderer && renderer.scrollMargin && Number(renderer.scrollMargin.bottom)) || 0;
+    return Math.max(0, content - view + bottomMargin);
 }
 
 export function createEditorSmoothScroll(deps) {
@@ -123,7 +142,7 @@ export function createEditorSmoothScroll(deps) {
             if (!delta) return;
             let max = 0;
             try {
-                max = Math.max(0, session.getScreenLength() * (renderer.lineHeight || 16) - (renderer.scroller ? renderer.scroller.clientHeight : 0));
+                max = scrollLimit(session, renderer);
             } catch (err) {}
             const from = session.getScrollTop();
             // 累积目标：动画进行中以 target 为基准，连续 wheel 不断推高，速度不被锁死

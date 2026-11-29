@@ -4,6 +4,7 @@
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集。
 import {iconSvg} from '../core/icons.js';
+import {createSwitch} from '../core/form-controls.js';
 
 // 纯函数：两个矩形是否真正相交。pad 用来忽略「边缘刚好相切」的 1px 误差，
 // 避免菜单贴着网页区域右边界就被判成遮挡。放在模块顶层供单测直接导入。
@@ -315,6 +316,26 @@ function createBrowserView(doc) {
     // 左侧浏览器图标：交给系统默认浏览器打开当前地址/文件；右侧「更多」：复制地址、新标签页、刷新等
     const externalBtn = mkBtn('browser', '用默认浏览器打开', () => openBrowserExternally(doc));
     const moreBtn = mkBtn('more', '更多操作', () => showBrowserMoreMenu(doc, moreBtn));
+    // 后台刷新开关（默认关，行为偏好全局同步）：只刷新隐藏标签的网址/标题元信息，
+    // 绝不 Show 隐藏的 WebView2（HWND 会遮挡菜单/浮层，是既有硬约束）。
+    const bgRefresh = createSwitch({
+        id: 'browser-bg-refresh-' + doc.id,
+        checked: !!(deps.settings && deps.settings.browserBgRefresh),
+        title: '后台刷新非活动浏览器标签的网址与标题（不显示隐藏的网页控件）',
+        onChange: (e) => {
+            const on = !!(e.target && e.target.checked);
+            if (deps.settings) deps.settings.browserBgRefresh = on;
+            // 走设置同步的轻量出口：只落盘 + 广播，不做全量重绘（行为偏好全局同步）
+            if (deps.persistSettingsLight) deps.persistSettingsLight();
+            // 同窗口其他浏览器标签的同款开关跟着更新（设置是全局的）
+            for (const d of deps.docs) {
+                if (d !== doc && d.browser && d.browserBgRefreshEl) d.browserBgRefreshEl.checked = on;
+            }
+            if (on) browserBgRefreshTick(true);
+        },
+    });
+    bgRefresh.element.classList.add('browser-bg-refresh');
+    doc.browserBgRefreshEl = bgRefresh.control;
     const addr = document.createElement('input');
     addr.className = 'browser-addr';
     addr.type = 'text';
@@ -336,7 +357,7 @@ function createBrowserView(doc) {
     viewportBtn.type = 'button';
     viewportBtn.className = 'browser-btn browser-viewport-btn';
     viewportBtn.addEventListener('click', () => showBrowserViewportMenu(doc, viewportBtn));
-    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, viewportBtn, moreBtn);
+    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, viewportBtn, bgRefresh.element, moreBtn);
     const surface = document.createElement('div');
     surface.className = 'browser-surface';
     const empty = document.createElement('div');
@@ -485,6 +506,43 @@ function browserVisibleFor(doc, surfaceRect, dom) {
 // 隐藏时把这一帧铺在 .browser-surface 上，浮层关闭后立刻移除恢复实时渲染。
 const BROWSER_SNAPSHOT_GAP = 2000; // ms，正常浏览时约 2s 刷一帧，不额外打扰宿主线程
 
+// 后台刷新（设置 browserBgRefresh，默认关）：非活动标签不 Show 原生控件（HWND 遮挡
+// 菜单/浮层是硬约束），所以冻结帧图片无法后台更新——Go 侧 BrowserSnapshot 隐藏态直接
+// 返回空串（internal/browser/browser_windows.go）；能安全刷新的是网址/标题元信息，走
+// BrowserState（读内部状态，不依赖渲染）。切回可见时控件已 Show，实时内容天然最新。
+// 这是行为偏好而非窗口形态键（settings-sync.js 的 PER_WINDOW_LAYOUT_KEYS 判类规则），
+// 因此全局同步、不进每窗独立列表。
+const BROWSER_BG_META_GAP = 5000; // ms，隐藏标签元信息刷新节流，别每 250ms 都跨进程
+
+function browserBgSyncSwitchDom(doc) {
+    if (!doc.browserBgRefreshEl || !deps.settings) return;
+    const want = !!deps.settings.browserBgRefresh;
+    if (doc.browserBgRefreshEl.checked !== want) doc.browserBgRefreshEl.checked = want;
+}
+
+function browserBgRefreshMeta(doc) {
+    browserBgSyncSwitchDom(doc); // 别的窗口广播改了设置后，本窗口开关 DOM 跟着更新
+    if (!deps.settings || !deps.settings.browserBgRefresh) return Promise.resolve();
+    if (!deps.backend.BrowserState || !deps.docs.includes(doc)) return Promise.resolve();
+    const now = Date.now();
+    if (doc.browserBgMetaPending || (doc.browserBgMetaAt && now - doc.browserBgMetaAt < BROWSER_BG_META_GAP)) return Promise.resolve();
+    doc.browserBgMetaAt = now;
+    // 尽力而为：后台刷新失败静默保留冻结帧与旧元信息，绝不打断用户/闪屏
+    const pending = Promise.resolve(deps.backend.BrowserState(doc.id)).then((st) => {
+        if (!st || !deps.docs.includes(doc)) return;
+        const url = typeof st.url === 'string' ? st.url : '';
+        if (url && url !== 'about:blank' && url !== doc.browserUrl) {
+            doc.browserUrl = url;
+            if (doc.browserAddr && document.activeElement !== doc.browserAddr) doc.browserAddr.value = url;
+        }
+        if (typeof st.title === 'string' && st.title) updateBrowserTitle(doc, st.title);
+    }).catch(() => {}).finally(() => {
+        if (doc.browserBgMetaPending === pending) doc.browserBgMetaPending = null;
+    });
+    doc.browserBgMetaPending = pending;
+    return pending;
+}
+
 function browserSnapshotRefresh(doc, force) {
     if (!doc.browser || !deps.backend.BrowserSnapshot || !doc.browserApplied || !doc.browserApplied.visible) return Promise.resolve('');
     if (doc.browserSnapshotPending) return doc.browserSnapshotPending;
@@ -560,6 +618,8 @@ function syncBrowserTab(doc) {
         const last = doc.browserApplied;
         // 轮询同步会反复进来：状态没变就别再跨进程调后端
         if (!visible) {
+            // 隐藏标签：若开了后台刷新，按节流刷新网址/标题（不 Show 控件、不碰冻结帧）
+            browserBgRefreshMeta(doc);
             if (last && !last.visible) return;
             const hidden = {visible: false};
             doc.browserApplied = hidden;
@@ -584,12 +644,15 @@ function syncBrowserTab(doc) {
                 doc.browserSnapshot.url !== (doc.browserUrl || ''));
             return;
         }
+        const wasHidden = !last || !last.visible;
         const applied = {visible: true, x: rect.x, y: rect.y, w: rect.w, h: rect.h, vpW: rect.vpW, vpH: rect.vpH};
         doc.browserApplied = applied;
         deps.backend.BrowserSetBounds(doc.id, rect.x, rect.y, rect.w, rect.h, rect.vpW, rect.vpH).then(() => {
             if (!deps.docs.includes(doc)) return;
             clearBrowserSnapshot(doc);      // 原生控件已 Show，撤掉定格帧
-            browserSnapshotRefresh(doc, false); // 为下一次浮层备好新帧
+            // 从隐藏态切回：控件刚 Show，页面实时内容已最新；强制抓一帧，让下次浮层
+            // 遮挡时的定格图也是最新的（否则节流周期内会沿用切走前的旧帧）。
+            browserSnapshotRefresh(doc, wasHidden);
         }).catch(() => {
             // 首次 Show/SetBounds 失败（宿主忙、看门狗超时）时若仍记成已应用，
             // 后面轮询全部走「状态没变」分支 → 原生控件永远不显示，只能靠点一下
@@ -599,10 +662,25 @@ function syncBrowserTab(doc) {
     }, 0);
 }
 
+// 后台刷新节拍：由主循环 250ms 定时器驱动；开关刚打开可传 force 立即刷一次。
+// 只处理「非活动」标签——活动标签本来就在实时渲染，无需跨进程读状态。
+function browserBgRefreshTick(force) {
+    if (!deps.settings) return;
+    // 先同步开关 DOM（别的窗口广播改了设置后本窗口也要跟着反映），再决定是否刷新
+    for (const d of deps.docs) if (d.browser) browserBgSyncSwitchDom(d);
+    if (!deps.settings.browserBgRefresh) return;
+    for (const d of deps.docs) {
+        if (!d.browser || d === deps.file) continue;
+        if (force) d.browserBgMetaAt = 0; // 绕过节流，立即刷一次
+        browserBgRefreshMeta(d);
+    }
+}
+
 function syncAllBrowserTabs() {
     for (const d of deps.docs) {
         if (d.browser) syncBrowserTab(d);
     }
+    browserBgRefreshTick(false);
 }
 
 function updateBrowserTitle(doc, title) {
@@ -631,6 +709,8 @@ function updateBrowserTitle(doc, title) {
         browserVisibleFor,
         syncBrowserTab,
         syncAllBrowserTabs,
+        browserBgRefreshTick,
+        browserBgSyncSwitchDom,
         updateBrowserTitle,
     };
 }

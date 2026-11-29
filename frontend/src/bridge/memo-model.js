@@ -13,31 +13,45 @@ export const MEMO_LIMITS = {
   itemsTotal: 300,
   textMax: 100000, // 便签按长笔记用（报错栈/配置/长文），放宽到 10 万字符；保留兜底防极端超大内容
   blockTitleMax: 60,
+  itemTitleMax: 60, // 条目标题，与块标题同口径
   imagesPerItem: 6,
   tagsPerItem: 4,
   tagMax: 12,
 };
 
-// 超长条目默认折叠的高度估算常量（与 .memo-item-text 的 12.5px×1.6 行高对齐）。
-const MEMO_ITEM_LINE_HEIGHT = 20;
-const MEMO_ITEM_CHARS_PER_LINE = 60; // 便签面板较窄，保守按每行 60 字估算
+// 便签字体档位：字号 / 行高倍数 / 每行估算字数（折叠判据用）/ 字体族（写进 CSS 变量）。
+// default 档刻意与旧常量一致（12.5×1.6=20px 行高、每行 60 字），保证老用户与既有单测行为不变。
+// 与 style.css 的 --memo-font-size / --memo-font-family 对应：改档位两边一起改。
+export const MEMO_FONT_TIERS = {
+  default: {fontSize: 12.5, lineHeight: 1.6, charsPerLine: 60, family: ''},
+  large: {fontSize: 16, lineHeight: 1.6, charsPerLine: 47, family: ''},
+  mono: {fontSize: 13, lineHeight: 1.6, charsPerLine: 34, family: 'Consolas, "Cascadia Mono", "Microsoft YaHei", monospace'},
+};
+export const MEMO_FONT_TIER_IDS = Object.keys(MEMO_FONT_TIERS);
+export function normalizeMemoFontTier(v) {
+  return Object.prototype.hasOwnProperty.call(MEMO_FONT_TIERS, v) ? v : 'default';
+}
 
 // memoItemFoldHeight 估算条目文本的渲染高度（px）：按换行 + 每行字数折行累加。
 // 纯函数、不依赖 DOM，便于单测；视图拿它和 memo-body 可视高度比对决定是否折叠。
-export function memoItemFoldHeight(text) {
+// tier 传字体档位 id（default/large/mono），缺省 default——行高与每行字数随档位变化，
+// 否则切到大字/等宽后折叠判据会偏（该折不折 / 提前折）。
+export function memoItemFoldHeight(text, tier) {
+  const cfg = MEMO_FONT_TIERS[normalizeMemoFontTier(tier)];
+  const lineHeight = cfg.fontSize * cfg.lineHeight;
   const lines = String(text == null ? '' : text).split('\n');
   let renderedLines = 0;
   for (const line of lines) {
-    renderedLines += Math.max(1, Math.ceil(line.length / MEMO_ITEM_CHARS_PER_LINE));
+    renderedLines += Math.max(1, Math.ceil(line.length / cfg.charsPerLine));
   }
-  return renderedLines * MEMO_ITEM_LINE_HEIGHT;
+  return renderedLines * lineHeight;
 }
 
 // shouldFoldMemoItem 超过 1 个视窗高度才折叠（viewportHeight 传 memo-body 的 clientHeight）。
-export function shouldFoldMemoItem(text, viewportHeight) {
+export function shouldFoldMemoItem(text, viewportHeight, tier) {
   if (!text) return false;
   const vh = Number(viewportHeight) > 0 ? Number(viewportHeight) : 600;
-  return memoItemFoldHeight(text) > vh;
+  return memoItemFoldHeight(text, tier) > vh;
 }
 
 let idSeq = 0;
@@ -94,6 +108,7 @@ export function normalizeMemoData(raw) {
       const tags = normalizeTags(rawItem.tags);
       block.items.push({
         id: typeof rawItem.id === 'string' && rawItem.id ? rawItem.id : memoId('it'),
+        title: clampStr(rawItem.title, MEMO_LIMITS.itemTitleMax),
         text: clampStr(rawItem.text, MEMO_LIMITS.textMax),
         kind: normalizeMemoKind(rawItem.kind),
         tags,
@@ -136,6 +151,26 @@ function cloneDoc(doc) {
 
 function stamp(doc) {
   doc.updatedAt = Date.now();
+}
+
+// memoDerivedNumbers 派生序号：运行时从文档顺序计算，不写进 JSON（跨窗口增删后序号
+// 永远与当前顺序一致，落盘会失配且触发无谓 CAS）。返回 {blocks: Map<blockId,'1'>, items: Map<itemId,'1.2'>}。
+// 纯函数、不依赖 DOM：面板渲染、AI 文本清单、Markdown/HTML 导出共用同一份算法。
+export function memoDerivedNumbers(doc) {
+  const blocks = new Map();
+  const items = new Map();
+  if (!doc || !Array.isArray(doc.blocks)) return {blocks, items};
+  doc.blocks.forEach((block, bi) => {
+    // 与 normalizeMemoData 同口径：跳过 null / 非对象元素（纯函数被导出，异常输入也要安全）
+    if (!block || typeof block !== 'object') return;
+    const prefix = String(bi + 1);
+    blocks.set(block.id, prefix);
+    (Array.isArray(block.items) ? block.items : []).forEach((item, ii) => {
+      if (!item || typeof item !== 'object') return;
+      items.set(item.id, prefix + '.' + String(ii + 1));
+    });
+  });
+  return {blocks, items};
 }
 
 // totalsOf 汇总条目数（AI 反馈计数用）。
@@ -189,6 +224,7 @@ export function addItem(doc, blockId, text, opts) {
   block.collapsed = false;
   const item = {
     id: memoId('it'),
+    title: clampStr(opts && opts.title, MEMO_LIMITS.itemTitleMax),
     text: value,
     kind,
     tags: normalizeTags(opts && opts.tags),
@@ -222,6 +258,11 @@ export function updateById(doc, id, patch) {
   }
   const found = findItem(next, id);
   if (!found) return {ok: false, error: '找不到条目或块 ' + id};
+  if (typeof patch.title === 'string') {
+    // 空串 = 清标题（与 text 的非空校验区分），超长截断
+    found.item.title = clampStr(patch.title, MEMO_LIMITS.itemTitleMax);
+    found.item.updatedAt = Date.now();
+  }
   if (typeof patch.text === 'string') {
     if (!patch.text.trim()) return {ok: false, error: '条目内容不能为空'};
     found.item.text = clampStr(patch.text, MEMO_LIMITS.textMax);
@@ -328,16 +369,21 @@ function moveInArray(arr, element, index) {
   arr.splice(to, 0, element);
 }
 
-// formatMemoForAI 面板内容转给模型看的紧凑文本（id 一并给出，供后续 update/remove）。
+// formatMemoForAIStructured 面板内容转给模型的结构化结果：{text, images}。
+// text 是紧凑文本清单（id 一并给出，供后续 update/remove）；images 是**命中条目**
+// 引用的贴图相对路径（挂载缩略图 + 正文占位符），去重、顺序稳定，供调用方把图片
+// 作为多模态附件注入本轮对话。images 只来自文本清单里出现的 hits——过滤口径与
+// 文本完全一致（blockId / tag / q），不会把被过滤掉的条目的图片带进来。
 // filter 可选：{blockId?, tag?, q?}——按分组 / 标签 / 文本包含过滤；首行永远汇报
 // 全局面板计数（模型不丢全局视野），过滤时注明条件与本次命中数。
-export function formatMemoForAI(doc, scopeLabel, filter) {
+export function formatMemoForAIStructured(doc, scopeLabel, filter) {
   const t = totalsOf(doc);
   if (!t.items && !t.blocks) {
-    return (scopeLabel || '面板') + ' 是空的：还没有任何分组或条目。';
+    return {text: (scopeLabel || '面板') + ' 是空的：还没有任何分组或条目。', images: []};
   }
   const f = filter || {};
   const q = typeof f.q === 'string' ? f.q.trim().toLowerCase() : '';
+  // 标题也纳入 q 过滤：面板能看到标题，模型按标题搜也必须命中（信息不差）。
   const matchQ = (text) => !q || String(text || '').toLowerCase().indexOf(q) >= 0;
   const tag = typeof f.tag === 'string' ? f.tag.trim() : '';
   const tagOk = (tags) => !tag || (Array.isArray(tags) && tags.indexOf(tag) >= 0);
@@ -349,19 +395,30 @@ export function formatMemoForAI(doc, scopeLabel, filter) {
     q ? 'q=' + f.q.trim() : '',
   ].filter(Boolean);
   if (filtersDesc.length) lines.push('（本次按 ' + filtersDesc.join('，') + ' 过滤）');
-  doc.blocks.forEach((block, bi) => {
+  const images = [];
+  const imageSet = new Set();
+  const noteImage = (rel) => {
+    const norm = String(rel || '').trim();
+    if (norm && !imageSet.has(norm)) { imageSet.add(norm); images.push(norm); }
+  };
+  const derived = memoDerivedNumbers(doc); // 与面板序号同源（附录 A4）
+  doc.blocks.forEach((block) => {
     if (f.blockId && block.id !== f.blockId) return;
     const hits = block.items.filter((item) => tagOk(item.tags) &&
-      (matchQ(item.text) || item.images.some((rel) => matchQ(rel))));
+      (matchQ(item.text) || matchQ(item.title) || item.images.some((rel) => matchQ(rel))));
     shown += hits.length;
-    lines.push('# [' + block.id + '] ' + (bi + 1) + '. ' + block.title +
+    lines.push('# [' + block.id + '] ' + derived.blocks.get(block.id) + '. ' + block.title +
       (block.collapsed ? '（已折叠）' : '') + '：' +
       (filtersDesc.length ? hits.length + '/' + block.items.length + ' 项命中' : block.items.length + ' 项'));
     for (const item of hits) {
       const kindTag = item.kind === 'md' ? ' [md]' : item.kind === 'term' ? ' [终端]' : '';
       const tagStr = item.tags && item.tags.length ? ' {' + item.tags.join('/') + '}' : '';
+      const titleStr = item.title ? '《' + item.title + '》' : '';
       const imgs = item.images.length ? '（贴图 ' + item.images.length + ' 张：' + item.images.join('、') + '）' : '';
-      lines.push('  ' + kindTag + ' [' + item.id + ']' + tagStr + ' ' + item.text + imgs);
+      lines.push('  ' + derived.items.get(item.id) + ' ' + kindTag + ' [' + item.id + ']' + tagStr + ' ' + titleStr + item.text + imgs);
+      // 与 collectImageRefs 同一口径：挂载缩略图 + 正文占位符，只收命中条目
+      for (const rel of item.images) noteImage(rel);
+      for (const m of String(item.text || '').matchAll(INLINE_IMAGE_RE)) noteImage(m[1]);
     }
   });
   if (filtersDesc.length) {
@@ -369,7 +426,12 @@ export function formatMemoForAI(doc, scopeLabel, filter) {
       ? '以上 ' + shown + ' 项为过滤命中；其余 ' + (t.items - shown) + ' 项未显示。'
       : '没有匹配过滤条件的条目（面板总数不变：' + t.items + ' 项）。');
   }
-  return lines.join('\n');
+  return {text: lines.join('\n'), images};
+}
+
+// formatMemoForAI 只取文本清单——保留既有调用方（含纯函数测试）的字符串契约。
+export function formatMemoForAI(doc, scopeLabel, filter) {
+  return formatMemoForAIStructured(doc, scopeLabel, filter).text;
 }
 
 // ===== 内联贴图与导出 =====
@@ -409,15 +471,17 @@ export function exportMemoMarkdown(doc, scopeLabel) {
     for (const rel of item.images) noteImage(rel);
     for (const m of String(item.text || '').matchAll(INLINE_IMAGE_RE)) noteImage(m[1]);
   };
-  doc.blocks.forEach((block, bi) => {
-    lines.push('', '## ' + (bi + 1) + '. ' + block.title, '');
+  const derived = memoDerivedNumbers(doc); // 与面板 / AI 清单同一套序号
+  doc.blocks.forEach((block) => {
+    lines.push('', '## ' + derived.blocks.get(block.id) + '. ' + block.title, '');
     let hasList = false;
     for (const item of block.items) {
       if (item.kind === 'md') continue;
       scanItem(item);
       const body = String(item.text || '').split('\n').join('\n  ');
       const tags = item.tags && item.tags.length ? '{' + item.tags.join('/') + '} ' : '';
-      lines.push('- ' + tags + (body || '（空）'));
+      const title = item.title ? '**' + item.title + '** ' : '';
+      lines.push('- ' + derived.items.get(item.id) + ' ' + title + tags + (body || '（空）'));
       // 挂载在缩略图上、还没写进正文的贴图：以图片语法补进条目末尾
       for (const rel of item.images) {
         if (String(item.text || '').indexOf(rel) >= 0) continue;

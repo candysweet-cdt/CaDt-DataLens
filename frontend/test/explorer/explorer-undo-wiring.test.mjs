@@ -66,6 +66,12 @@ test('右键菜单不放撤销/重做入口（2026-11-18 定：菜单只留操�
     assert.doesNotMatch(ops, /label: '重做' \+ \(history\.canRedo\(\) \? '：' \+ history\.peekRedo\(\) : ''\)/);
     // 快捷键路径仍走 explorerOps 的历史栈
     assert.match(ops, /async function undoExplorer\(\)/);
+    // 2026-11-29：同原则推广到编辑区与输入框右键菜单（原先只清了文件树）
+    for (const rel of ['editor/editor-menus.js', 'shell/edit-menu.js']) {
+        const srcRead = read(rel);
+        assert.doesNotMatch(srcRead, /label: '撤销'/, rel + ' 右键菜单不应有撤销（撤销走 Ctrl+Z）');
+        assert.doesNotMatch(srcRead, /label: '重做'/, rel + ' 右键菜单不应有重做（重做走 Ctrl+Y）');
+    }
 });
 
 test('mock 后端明确拒绝还原，不静默成功', () => {

@@ -130,6 +130,7 @@ const elsSettings = {
     uiCjkFont: document.getElementById('opt-ui-cjk-font'),
     editorFontFamily: document.getElementById('opt-editor-font'),
     editorCjkFont: document.getElementById('opt-editor-cjk-font'),
+    memoFont: document.getElementById('opt-memo-font'),
     writingMode: document.getElementById('opt-writing-mode'),
     writingFont: document.getElementById('opt-writing-font'),
     writingFontSize: document.getElementById('opt-writing-size'),
@@ -232,6 +233,11 @@ if (elsSettings.scrollStyle) {
         applySettings();
     });
 }
+// 便签字体档位：改完走 applySettings（落盘 + 广播 + 重绘），字号 CSS 变量在 applySettings 里写。
+if (elsSettings.memoFont) elsSettings.memoFont.addEventListener('change', () => {
+    deps.settings.memoFont = elsSettings.memoFont.value;
+    applySettings();
+});
 // 代码截图样式（渲染档位单一来源在 core/code-shot.js 的 CODE_SHOT_RADII / CODE_SHOT_SCALES）
 elsSettings.codeShotTitle.addEventListener('change', () => {
     deps.settings.codeShotTitle = elsSettings.codeShotTitle.checked;
@@ -641,6 +647,8 @@ function syncAboutBannerByTime() {
 }
 
 function applySettings() {
+    // 便签字体档位非法值收敛（档位表见 bridge/memo-model.js 的 MEMO_FONT_TIERS）
+    if (!['default', 'large', 'mono'].includes(deps.settings.memoFont)) deps.settings.memoFont = 'default';
     const mdWidth = String(deps.settings.mdPreviewWidth || '0');
     document.documentElement.style.setProperty('--md-preview-max', mdWidth === '0' ? 'none' : mdWidth + 'px');
     const aiWidth = String(deps.settings.aiFullscreenWidth || 'auto');
@@ -731,6 +739,18 @@ function applySettings() {
     // 继承 .ace_editor 的 line-height；变量须在下方 setFontSize（触发度量重算）之前写入。
     document.documentElement.style.setProperty('--editor-line-height', String(deps.settings.editorLineHeight));
     document.documentElement.style.setProperty('--sidebar-font', deps.settings.sidebarFont + 'px');
+    // 便签字体档位：写全局 CSS 变量，已打开的便签即时生效；档位值与 bridge/memo-model.js 的 MEMO_FONT_TIERS 对齐。
+    const memoFont = deps.settings.memoFont || 'default';
+    const memoFontSpec = memoFont === 'large' ? ['16px', 'inherit']
+        : memoFont === 'mono' ? ['13px', 'Consolas, "Cascadia Mono", "Microsoft YaHei", monospace']
+        : ['12.5px', 'inherit'];
+    document.documentElement.style.setProperty('--memo-font-size', memoFontSpec[0]);
+    document.documentElement.style.setProperty('--memo-font-family', memoFontSpec[1]);
+    // 便签视图把变量写成 .memo-root 内联样式（就近遮蔽 :root），且折叠判据按档位算——
+    // 必须重绘已开面板才能即时生效（字号 + 折叠一起刷新）。
+    if (typeof deps.repaintMemoFont === 'function') {
+        try { deps.repaintMemoFont(); } catch (e) {}
+    }
     const uiFace = deps.uiFonts.find((f) => f.id === deps.settings.uiFont) || deps.uiFonts[0];
     const editorFace = deps.editorFonts.find((f) => f.id === deps.settings.editorFontFamily) || deps.editorFonts[0];
     const uiCjk = deps.cjkFonts.find((f) => f.id === deps.settings.uiCjkFont) || deps.cjkFonts[0];
@@ -740,6 +760,7 @@ function applySettings() {
     if (deps.aiPanel && typeof deps.aiPanel.applySettings === 'function') {
         try { deps.aiPanel.applySettings(); } catch (e) {}
     }
+    if (elsSettings.memoFont) elsSettings.memoFont.value = deps.settings.memoFont || 'default';
     elsSettings.uiFont.value = uiFace.id;
     elsSettings.uiCjkFont.value = uiCjk.id;
     elsSettings.editorFontFamily.value = editorFace.id;

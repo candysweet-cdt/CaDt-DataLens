@@ -182,6 +182,11 @@ function showTabMenu(doc, x, y) {
     if (!deps.ctxMenu || !doc) return;
     const g0 = deps.groupOfDoc(doc.id);
     const gdocs = g0 ? deps.groupDocs(g0) : deps.docs.slice();
+    const groups = (deps.editorGroups ? deps.editorGroups() : []).filter((g) => g.docIds.length && g !== g0);
+    const labelOf = (g) => {
+        const active = deps.docs.find((d) => d.id === g.activeId) || deps.groupDocs(g)[0];
+        return (active && active.name) || '分组 ' + g.id;
+    };
     const idx = gdocs.indexOf(doc);
     const others = gdocs.filter((d) => d !== doc);
     const left = gdocs.slice(0, Math.max(0, idx));
@@ -212,6 +217,16 @@ function showTabMenu(doc, x, y) {
         }]),
         {label: '与另一个标签页比较…', icon: 'doc', disabled: gdocs.filter((d) => d.path && !d.binary).length < 2, action: () => deps.openDiffDialog(doc.path)},
         ...deps.aiReferenceFileMenuItems(doc),
+        {sep: true},
+        // 分屏合回：把本标签移到其他分组 / 把本标签所在整组合并到目标组。单组时无目标，置灰。
+        {label: '移动到分组', icon: 'view-split', disabled: !groups.length || !deps.moveDocToGroup, submenu: groups.map((g) => ({
+            label: labelOf(g),
+            action: () => deps.moveDocToGroup(doc.id, g.id),
+        }))},
+        {label: '合并分组', icon: 'group', disabled: !groups.length || !deps.mergeEditorGroup, submenu: groups.map((g) => ({
+            label: labelOf(g),
+            action: () => deps.mergeEditorGroup(g0 && g0.id, g.id),
+        }))},
         {sep: true},
         {label: '在新窗口中打开', shortcut: 'Shift+F4', icon: 'new-window', disabled: !hasPath, action: () => deps.openInNewWindows([doc.path])},
         {label: '重新打开关闭的标签页', shortcut: 'Ctrl+Shift+T', icon: 'undo', disabled: !deps.closedTabs.length, action: deps.reopenClosedTab},

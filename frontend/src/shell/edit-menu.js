@@ -1,4 +1,5 @@
-// shell/edit-menu.js：输入框 / 可编辑元素的右键编辑菜单（撤销/重做/剪切/复制/粘贴/全选）。
+// shell/edit-menu.js：输入框 / 可编辑元素的右键编辑菜单（剪切/复制/粘贴/全选）。
+// 撤销/重做不进右键菜单（2026-11-18 定、2026-11-29 推广：菜单只留操作，撤销走 Ctrl+Z/Y）。
 // WebView2 的原生编辑菜单与应用菜单风格脱节，还带打印 / 书写方向 / 更多工具等无关入口，
 // 各输入面统一走应用菜单。从 ai-composer.js 的 composer 专用版泛化成共享件（2026-11-22）：
 // 默认粘贴只回读系统剪贴板文本插入目标；composer 的图片 / 折叠粘贴分支由调用方用
@@ -63,9 +64,7 @@ export function openEditMenu(showContextMenu, event, target, options = {}) {
     const hasSel = editableHasSelection(target);
     const paste = options.paste || (() => pasteTextIntoEditable(target, options.backend));
     showContextMenu([
-        {label: '撤销', shortcut: 'Ctrl+Z', icon: 'undo', action: () => execEditable(target, 'undo')},
-        {label: '重做', shortcut: 'Ctrl+Y', icon: 'redo', action: () => execEditable(target, 'redo')},
-        {sep: true},
+        // 撤销/重做不放右键菜单（同上原则）；输入控件原生 Ctrl+Z/Y 照常可用。
         {label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: !hasSel, action: () => execEditable(target, 'cut')},
         {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !hasSel, action: () => execEditable(target, 'copy')},
         {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', action: paste},
