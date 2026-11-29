@@ -1,3 +1,4 @@
+// @ts-check
 // 设置页的行式下拉：把原生 select 增强为触发器 + 浮层面板，原生 select 仍是值真源。
 // 从 settings-ui.js 拆出；options 动态增删由 MutationObserver 自动重建。
 //
@@ -6,6 +7,36 @@
 // 选项一多就把窗口内容顶起来）。打开时按视口剩余空间决定向下 / 向上，并给出
 // 最大高度上限与左右边界约束；滚动 / 缩放会重新定位。
 
+/**
+ * 浮层几何约束（间距 / 边距 / 高度与宽度下限）。
+ * @typedef {Object} SSPopLimits
+ * @property {number} gap
+ * @property {number} edge
+ * @property {number} maxHeight
+ * @property {number} minWidth
+ */
+/** @typedef {{width: number, height: number, left: number, top: number, bottom: number}} SSPopRect */
+/** @typedef {{width: number, height: number}} SSPopViewport */
+/**
+ * 增强实例（sel = 原生 select 值真源；wrap/btn = 触发器；observer 监听 options 增删）。
+ * @typedef {Object} SettingsSelectInst
+ * @property {HTMLSelectElement} sel
+ * @property {HTMLElement} wrap
+ * @property {HTMLButtonElement} btn
+ * @property {HTMLElement} label 触发器文本 span（创建期 innerHTML 注入，必然存在）
+ * @property {MutationObserver | null} observer
+ */
+/**
+ * 截断检测的片段信息（scrollWidth 与 clientWidth 的差值超过容差即截断）。
+ * @typedef {{text: string | null, truncated: boolean}} SSSpanInfo
+ */
+/**
+ * createSettingsSelect 依赖（settings-ui / main.js 共用同一工厂）。
+ * @typedef {Object} SettingsSelectDeps
+ * @property {(icon: string, size?: number) => string} [iconSvg] 选中勾与下拉箭头（core/icons.js）
+ */
+
+/** @type {SSPopLimits} */
 export const SS_POP_LIMITS = {gap: 6, edge: 8, maxHeight: 320, minWidth: 160};
 
 // 浮层进全局弹层栈（popover 档）：实证须压过设置窗/编辑器（旧 CSS 1200 的由来），
@@ -14,6 +45,7 @@ import {overlayStack} from '../core/overlay-stack.js';
 
 // 纯函数：浮层宽度 = max(最小宽度, 触发器/容器宽度)，并受视口边界约束（不溢出屏幕）。
 // 不再设固定上限：宽 select（如 JDK 路径）展开后应与触发器同宽，选项文本才不会被截断。
+/** @param {SSPopRect} rect @param {SSPopViewport} viewport @param {SSPopLimits} [limits] @returns {number} */
 export function computePopWidth(rect, viewport, limits = SS_POP_LIMITS) {
     const maxByViewport = Math.max(0, viewport.width - limits.edge * 2);
     return Math.min(Math.max(rect.width, limits.minWidth), maxByViewport);
@@ -21,6 +53,7 @@ export function computePopWidth(rect, viewport, limits = SS_POP_LIMITS) {
 
 // 纯函数：给定触发器矩形 / 视口 / 浮层自然高度，算出浮层几何。
 // 规则：优先向下；下方放不下且上方更宽裕时向上；高度同时受 maxHeight 与可用空间约束。
+/** @param {SSPopRect} rect @param {SSPopViewport} viewport @param {number} naturalHeight @param {SSPopLimits} [limits] @returns {{width: number, height: number, left: number, top: number, up: boolean}} */
 export function computePopGeometry(rect, viewport, naturalHeight, limits = SS_POP_LIMITS) {
     const {gap, edge, maxHeight} = limits;
     const width = computePopWidth(rect, viewport, limits);
@@ -40,6 +73,7 @@ export function computePopGeometry(rect, viewport, naturalHeight, limits = SS_PO
 // 选项文本拆分：option.text 是主标题（也是触发器显示值），
 // data-subtitle 存在时浮层多渲染一行副标题。没有该属性的选项保持原来的单行样式。
 // 纯函数，便于单测；调用方只认这个约定，不猜任何分隔符。
+/** @param {HTMLOptionElement | null} option @returns {{title: string, subtitle: string}} */
 export function optionLabelParts(option) {
     return {
         title: option ? String(option.text || '') : '',
@@ -49,9 +83,10 @@ export function optionLabelParts(option) {
 
 // tooltip 文本组装（纯函数）：spans 为 [{text, truncated}]，只保留被截断的片段、\n 分行
 // （全局 tooltip 气泡对 \n 走 pre-line 换行）。返回空串 = 没有截断，调用方应移除 data-tip。
+/** @param {ReadonlyArray<SSSpanInfo | null> | null} spans @returns {string} */
 export function tipTextFromSpans(spans) {
     const hit = (spans || []).filter((s) => s && s.truncated && s.text);
-    return hit.length ? hit.map((s) => String(s.text)).join('\n') : '';
+    return hit.length ? hit.map((s) => String((/** @type {SSSpanInfo} */ (s)).text)).join('\n') : '';
 }
 
 // 截断判定容差：子像素取整误差不算截断
@@ -62,8 +97,9 @@ const TIP_DELAY_MS = 260;
 
 // 按 selectors 顺序找第一个命中的片段组做截断检测，被截断才挂 data-tip（完整文本 \n 分行）。
 // 富选项先查 .ss-main/.ss-sub（各自独立截断），单行选项落到 .ss-label；全程无截断则移除。
+/** @param {HTMLElement} el @param {ReadonlyArray<string>} selectors */
 function syncTipFromSpans(el, selectors) {
-    const apply = (text) => {
+    const apply = (/** @type {string} */ text) => {
         if (!text) {
             el.removeAttribute('data-tip');
             el.removeAttribute('data-tip-delay');
@@ -84,17 +120,22 @@ function syncTipFromSpans(el, selectors) {
     apply('');
 }
 
+/** @param {SettingsSelectDeps} deps */
 export function createSettingsSelect(deps) {
 
 const POP_ID = 'set-select-pop';
+/** @type {Set<SettingsSelectInst>} */
 const instances = new Set();
+/** @type {HTMLElement | null} */
 let popEl = null;
+/** @type {SettingsSelectInst | null} */
 let active = null;
 let activeIndex = -1;
 let typeahead = '';
 let typeaheadTimer = 0;
 let rafId = 0;
 // 浮层的弹层栈条目（openInstance/setSelectCloseAll 收口）
+/** @type {ReturnType<typeof import('../core/overlay-stack.js').overlayStack.open> | null} */
 let selectStackHandle = null;
 
 // ---- 全局浮层（唯一 DOM 节点，挂 body，绕过所有 overflow 裁剪） ----
@@ -112,10 +153,12 @@ function ensurePop() {
     return popEl;
 }
 
+/** @returns {HTMLButtonElement[]} */
 function itemNodes() {
-    return popEl ? [...popEl.querySelectorAll('.ss-opt')] : [];
+    return popEl ? [...(/** @type {NodeListOf<HTMLButtonElement>} */ (popEl.querySelectorAll('.ss-opt')))] : [];
 }
 
+/** @param {SettingsSelectInst} inst */
 function refresh(inst) {
     const sel = inst.sel;
     inst.label.textContent = sel.options[sel.selectedIndex]
@@ -126,13 +169,15 @@ function refresh(inst) {
     if (disabled && active === inst) setSelectCloseAll();
 }
 
+/** @param {SettingsSelectInst} inst */
 function renderOptions(inst) {
     const pop = ensurePop();
     pop.innerHTML = '';
     let group = '';
     [...inst.sel.options].forEach((option, idx) => {
         const parent = option.parentElement;
-        const g = parent && parent.tagName === 'OPTGROUP' ? (parent.label || '') : '';
+        // tagName==='OPTGROUP' 时按 optgroup 取 label（HTMLElement 上没有该成员）
+        const g = parent && parent.tagName === 'OPTGROUP' ? ((/** @type {HTMLOptGroupElement} */ (parent)).label || '') : '';
         if (g !== group) {
             group = g;
             if (g) {
@@ -213,6 +258,7 @@ function scheduleReposition() {
     });
 }
 
+/** @param {Event} e */
 function onViewportChange(e) {
     if (!active) return;
     if (e && e.target === popEl) return; // 面板内部滚动不改位置
@@ -226,6 +272,7 @@ function onViewportChange(e) {
 }
 
 // ---- 键盘 / 焦点 ----
+/** @param {number} idx @param {boolean} [scroll=true] */
 function setActiveIndex(idx, scroll = true) {
     const items = itemNodes();
     if (!items.length) return;
@@ -245,6 +292,7 @@ function setActiveIndex(idx, scroll = true) {
     }
 }
 
+/** @param {number} delta */
 function moveActive(delta) {
     const items = itemNodes();
     if (!items.length) return;
@@ -256,6 +304,7 @@ function moveActive(delta) {
     setActiveIndex(i);
 }
 
+/** @param {boolean} first */
 function jumpToEdge(first) {
     const items = itemNodes();
     let idx = -1;
@@ -264,15 +313,18 @@ function jumpToEdge(first) {
     if (idx >= 0) setActiveIndex(idx);
 }
 
+/** @param {string} ch */
 function typeaheadTo(ch) {
     clearTimeout(typeaheadTimer);
     typeahead += ch.toLowerCase();
     typeaheadTimer = setTimeout(() => { typeahead = ''; }, 600);
     const items = itemNodes();
-    const hit = items.findIndex((el) => !el.disabled && el.textContent.trim().toLowerCase().startsWith(typeahead));
+    // .ss-opt 文本由 renderOptions 注入，textContent 按非空 string 取值
+    const hit = items.findIndex((el) => !el.disabled && (/** @type {string} */ (el.textContent)).trim().toLowerCase().startsWith(typeahead));
     if (hit >= 0) setActiveIndex(hit);
 }
 
+/** @param {KeyboardEvent} e */
 function onPopKeydown(e) {
     if (!active) return;
     switch (e.key) {
@@ -300,15 +352,19 @@ function onPopKeydown(e) {
     }
 }
 
+/** @param {MouseEvent} e */
 function onPopHover(e) {
     if (!active) return;
-    const node = e.target && e.target.closest ? e.target.closest('.ss-opt') : null;
+    // e.target 可能是非 Element 节点，先收窄再沿用原有 closest 探测；命中项按按钮取 disabled
+    const target = /** @type {Element | null} */ (e.target);
+    const node = target && target.closest ? (/** @type {HTMLButtonElement} */ (target.closest('.ss-opt'))) : null;
     if (!node || node.disabled) return;
     const items = itemNodes();
     const idx = items.indexOf(node);
     if (idx >= 0) setActiveIndex(idx, false);
 }
 
+/** @param {SettingsSelectInst} inst @returns {(e: KeyboardEvent) => void} */
 function onBtnKeydown(inst) {
     return (e) => {
         const sel = inst.sel;
@@ -345,6 +401,7 @@ function onBtnKeydown(inst) {
 }
 
 // ---- 值提交 / 开合 ----
+/** @param {SettingsSelectInst} inst @param {number} idx */
 function pick(inst, idx) {
     const option = inst.sel.options[idx];
     if (!option || option.disabled) return;
@@ -356,6 +413,7 @@ function pick(inst, idx) {
     try { inst.btn.focus({preventScroll: true}); } catch (e) {}
 }
 
+/** @param {SettingsSelectInst} inst */
 function openInstance(inst) {
     if (inst.btn.disabled) return;
     if (active === inst) { setSelectCloseAll(); return; }
@@ -395,6 +453,7 @@ function openInstance(inst) {
     });
 }
 
+/** @param {HTMLElement} [except] */
 function setSelectCloseAll(except) {
     if (except && active && active.wrap === except) return;
     const inst = active;
@@ -426,6 +485,7 @@ function setSelectCloseAll(except) {
 // ---- 增强：把 select 替换为触发器 + 浮层（原生 select 仍是值真源，change 照常从它派发） ----
 // 单个 select 的增强（幂等）。设置页扫描器与设置页之外的域（如全局搜索，经 main.js deps
 // 注入 enhanceSelect）共用这一条路径；wrap 继承原 select 的布局类，外观类需各域自行适配。
+/** @param {HTMLSelectElement | null} sel @returns {SettingsSelectInst | null} */
 function enhanceSelect(sel) {
     if (!sel || sel.tagName !== 'SELECT' || sel.multiple || sel.size > 1) return null;
     // 已增强的 select 再调一次只重新同步触发器文本：程序化改 select.value 不触发 change，
@@ -453,11 +513,13 @@ function enhanceSelect(sel) {
     const aLabel = sel.getAttribute('aria-label') || sel.title || '';
     if (aLabel) btn.setAttribute('aria-label', aLabel);
     btn.innerHTML = '<span class="ss-label"></span><span class="ss-chev"></span>';
-    if (deps.iconSvg) btn.querySelector('.ss-chev').innerHTML = deps.iconSvg('chevron-down', 12);
+    if (deps.iconSvg) (/** @type {HTMLElement} */ (btn.querySelector('.ss-chev'))).innerHTML = deps.iconSvg('chevron-down', 12);
     wrap.appendChild(btn);
     sel.classList.add('set-select-native');
     sel.after(wrap);
-    const inst = {sel, wrap, btn, label: btn.querySelector('.ss-label'), observer: null};
+    // label span 由上一行 innerHTML 注入，必然存在；observer 先置 null、创建后立即挂
+    /** @type {SettingsSelectInst} */
+    const inst = {sel, wrap, btn, label: /** @type {HTMLElement} */ (btn.querySelector('.ss-label')), observer: null};
     btn.addEventListener('click', () => openInstance(inst));
     btn.addEventListener('keydown', onBtnKeydown(inst));
     // 触发器显示值被省略号截断时，hover / 键盘聚焦给完整 tooltip。
@@ -493,17 +555,21 @@ function enhanceSetSelects() {
     // 动态面板（格式总览等）每次重建都会留下旧节点，顺手回收 observer
     instances.forEach((inst) => {
         if (!inst.wrap.isConnected) {
-            inst.observer.disconnect();
+            // 实例入 Set 前必已挂 observer（enhanceSelect 创建序保证）
+            (/** @type {MutationObserver} */ (inst.observer)).disconnect();
             instances.delete(inst);
         }
     });
     // 应用页面标签页（外部工具等从设置迁出的页）用同一套行式下拉语言
-    document.querySelectorAll('.settings-pane select, .apppage-root select').forEach(enhanceSelect);
-    if (!window.__setSelectDelegated) {
-        window.__setSelectDelegated = true;
+    (/** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll('.settings-pane select, .apppage-root select'))).forEach(enhanceSelect);
+    // HMR 下模块可能重载，去重旗标挂 window 而不是模块作用域
+    const win = /** @type {{__setSelectDelegated?: boolean}} */ (window);
+    if (!win.__setSelectDelegated) {
+        win.__setSelectDelegated = true;
         // 外点关闭（浮层在 body 上，必须把它一并算作「内部」）
         document.addEventListener('click', (e) => {
-            if (e.target && e.target.closest && e.target.closest('.set-select, .set-select-pop')) return;
+            const target = /** @type {Element | null} */ (e.target);
+            if (target && target.closest && target.closest('.set-select, .set-select-pop')) return;
             setSelectCloseAll();
         });
         // Esc 兜底监听已删：浮层进了全局弹层栈（popover 档在对话框之上），
