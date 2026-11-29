@@ -5,7 +5,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {buildJsonLineMap, queryJsonPath} from '../core/jsonpath.js';
 import {overlayStack} from '../core/overlay-stack.js';
-import {renderEmptyState} from '../core/empty-state.js';
+import {renderEmptyState} from '../core/empty-state.ts';
 
 export function createJsonQuery(deps) {
 

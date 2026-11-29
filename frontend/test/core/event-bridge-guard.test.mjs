@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join, relative, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {EVENT_SCOPES} from '../../src/core/event-scope.js';
+import {EVENT_SCOPES} from '../../src/core/event-scope.ts';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
-import {buildOutlineMaintainPrompt} from '../../../src/ai/tools/ai-outline.js';
+import {buildOutlineMaintainPrompt} from '../../../src/ai/tools/ai-outline.ts';
 import {OTHER_ACTIONS, buildGitActionPrompt} from '../../../src/ai/tools/ai-git.js';
 import {ICONS} from '../../../src/core/icons.js';
 

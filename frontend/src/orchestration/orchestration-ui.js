@@ -6,7 +6,7 @@ import {createCheckbox, createInput, createTextarea} from '../core/form-controls
 import {copyTextToClipboard} from '../core/clipboard.js';
 import {iconSvg} from '../core/icons.js';
 import {overlayStack} from '../core/overlay-stack.js';
-import {isMultiWorkspace} from '../core/root-scope.js';
+import {isMultiWorkspace} from '../core/root-scope.ts';
 import {
     acceptsWorkspace, batchDoneRatio, batchStatusLabel, buildPlanRequest, computeAuditIdleMs, failureLabel,
     formatElapsed, isTerminalStatus, ownsFromInput, ownsToInput,

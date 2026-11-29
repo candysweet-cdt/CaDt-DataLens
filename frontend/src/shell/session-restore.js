@@ -4,7 +4,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {defaultMediaMode} from '../core/formats.js';
 import {kvGetJson, kvRemove, kvSetJson} from '../core/kv-store.js';
-import {isMultiWorkspace} from '../core/root-scope.js';
+import {isMultiWorkspace} from '../core/root-scope.ts';
 import {WORKSPACE_SESSIONS_KEY, windowSessionKeyOf} from '../core/storage-keys.js';
 
 

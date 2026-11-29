@@ -3,7 +3,7 @@
 // hover 立即出两段式气泡（标题=用户消息，描述=助手回复预览），点击/键盘定位到该消息。
 // 数据筛选、当前位置判定、跳转全部复用 createSessionOutlineController，本模块只做呈现与交互。
 // 显隐由宿主按「设置开关 && 面板宽度」判定后调 syncVisibility，本模块不读 window/布局。
-import {el} from '../../core/dom.js';
+import {el} from '../../core/dom.ts';
 
 // 正文理想宽度：低于这个宽度时，贴着左缘的滑轨会盖到正文上（滑轨是 absolute 浮层，
 // 不会推挤内容，只能靠「面板够不够宽」决定要不要出现）。

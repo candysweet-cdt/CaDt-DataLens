@@ -9,7 +9,7 @@
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.js';
 import {iconSvg} from '../../core/icons.js';
 import {overlayStack} from '../../core/overlay-stack.js';
-import {placePopover} from '../../core/popover-position.js';
+import {placePopover} from '../../core/popover-position.ts';
 import {aiNowId} from '../core/ai-constants.js';
 import {modelRefLabel} from '../core/ai-config-model.js';
 import {REPLY_STYLES} from '../core/ai-persona.js';

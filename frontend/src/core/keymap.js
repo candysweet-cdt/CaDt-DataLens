@@ -6,7 +6,7 @@
 // 也顺带解决输入法态下「按了字母却被当成中文」的老问题。
 //
 // 风格（settings.keyStyle）只换一张索引：行为立即跟着变，且与设置页文案同源
-// （两者都来自 core/keybindings.js 同一张表），不会出现「表里写一套、实际按另一套」。
+// （两者都来自 core/keybindings.ts 同一张表），不会出现「表里写一套、实际按另一套」。
 //
 // 一个动作可以登记多个组合（keys[style] 是数组）：数组每一项都能独立触发它，
 // 见 is(combo, id) —— 命中任一项即为真。
@@ -17,7 +17,7 @@
 import {
     KEY_BINDINGS, KEY_STYLES, DEFAULT_KEY_STYLE, DOUBLE_SHIFT,
     keyListFor, isValidKeyStyleId,
-} from './keybindings.js';
+} from './keybindings.ts';
 
 // 物理键位 → 组合串里的主键名（只列有专门写法的；其余走 e.key）
 /** @type {Record<string, string>} */

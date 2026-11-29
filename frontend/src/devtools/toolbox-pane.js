@@ -11,9 +11,9 @@
 //   · 无持久化（无状态转换器，每次打开干净输入），无弹层，无全局快捷键。
 
 import './devtools.css';
-import {el} from '../core/dom.js';
+import {el} from '../core/dom.ts';
 import {createSelect, createTextarea, createInput, createCheckbox} from '../core/form-controls.js';
-import {createBadge} from '../core/badge.js';
+import {createBadge} from '../core/badge.ts';
 import {copyTextToClipboard} from '../core/clipboard.js';
 import {formatFullTime} from '../core/humanize.ts';
 import {formats} from '../core/formats.js';

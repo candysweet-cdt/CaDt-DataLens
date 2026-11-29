@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {termKeyAction} from '../../src/terminal/term-keys.js';
+import {termKeyAction} from '../../src/terminal/term-keys.ts';
 
 function key(mods, k) {
     return {type: 'keydown', ctrlKey: !!mods.ctrl, shiftKey: !!mods.shift,

@@ -58,7 +58,7 @@ test('接线护栏：五动作三处清单 + 计划模式拦截 + quick-switch �
     const main = read('main.js');
     const panel = read('ai/ai-panel.js');
     const quickSwitch = read('shell/quick-switch.js');
-    const keybindings = read('core/keybindings.js');
+    const keybindings = read('core/keybindings.ts');
     const actions = ['list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark'];
     for (const action of actions) {
         assert.ok(constants.includes(`'- ${action}`), 'cadt-ui 技能动作表缺 ' + action);

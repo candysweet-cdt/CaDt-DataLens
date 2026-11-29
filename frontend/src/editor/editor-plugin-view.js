@@ -9,7 +9,7 @@
 //   2. 必须能 destroy：切视图 / 关标签一律调用（closeDocNow → disposePluginView）；
 //   3. >10 MB 与二进制档不挂插件视图（判定单一来源在 shell/plugin-viewers.js）；
 //   4. 主题切换调 setTheme，不重挂。
-import {isDocReadOnly} from '../core/readonly.js';
+import {isDocReadOnly} from '../core/readonly.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.js';
 import {
     getPluginViewerByMode, isPluginViewMode, pluginViewerBlockedReason, viewerIdFromMode,

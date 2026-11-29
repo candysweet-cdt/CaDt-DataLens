@@ -8,7 +8,7 @@
 
 import {createSwitch, createInput} from '../core/form-controls.js';
 import {formatBytes} from '../core/humanize.ts';
-import {el} from '../core/dom.js';
+import {el} from '../core/dom.ts';
 import {legacyPathKey} from '../core/path-key.js';
 
 // ---- 纯函数（测试见 test/settings/settings-pane-wipeguard.test.mjs）----

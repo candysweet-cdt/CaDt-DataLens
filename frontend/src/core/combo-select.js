@@ -10,7 +10,7 @@
 import {createInput} from './form-controls.js';
 import {iconSvg} from './icons.js';
 import {scoreMatch} from './completion.js';
-import {placePopover} from './popover-position.js';
+import {placePopover} from './popover-position.ts';
 import {overlayStack} from './overlay-stack.js';
 
 /**

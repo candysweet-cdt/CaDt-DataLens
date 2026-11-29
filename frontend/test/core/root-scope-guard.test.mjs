@@ -34,7 +34,7 @@ const rel = (p) => relative(srcRoot, p).replace(/\\/g, '/');
 
 // 允许出现 `window.__harnessWindow` 的位置，按用途分类，只减不增。
 const MULTI_MARK_ALLOWED = {
-    'core/root-scope.js': '唯一判定实现所在（注释里解释为什么不直接读）',
+    'core/root-scope.ts': '唯一判定实现所在（注释里解释为什么不直接读）',
     'main.js': 'configureMultiProbe 的定义处（全应用唯一读值点）+ switchWindowMode 的写入点',
     'bridge/bridge-ui.js': '启动恢复时置位（--harness / 上次模式记忆）',
 };
@@ -70,7 +70,7 @@ test('多工作区判定只允许在 root-scope 与其注入/置位点出现', (
 });
 
 test('root-scope 是唯一实现，且 main.js 注入了 probe', () => {
-    const core = readFileSync(join(srcRoot, 'core/root-scope.js'), 'utf8');
+    const core = readFileSync(join(srcRoot, 'core/root-scope.ts'), 'utf8');
     assert.match(core, /export function isMultiWorkspace\(\)/, 'core 必须导出唯一实现');
     assert.match(core, /export function configureMultiProbe\(/, '必须允许宿主注入 probe（core 不持有应用状态）');
     const main = readFileSync(join(srcRoot, 'main.js'), 'utf8');
@@ -115,7 +115,7 @@ test('ai-git-ui 的根来自会话作用域，不是窗口绑定', () => {
 });
 
 test('sessionHasWorkspace 三态不被真值判断替代', () => {
-    const core = readFileSync(join(srcRoot, 'core/root-scope.js'), 'utf8');
+    const core = readFileSync(join(srcRoot, 'core/root-scope.ts'), 'utf8');
     assert.match(core, /export function sessionHasWorkspace/, '必须提供三态判定');
     // 三态的价值：区分「确实没有」与「问不到」，前者要提示、后者要回落
     assert.match(core, /return null;/, '问不到（参数缺失）要返回 null 而不是 false');

@@ -9,7 +9,7 @@ import DOMPurify from 'dompurify';
 import {copyImageBlobToClipboard} from '../core/image-clipboard.js';
 import {iconSvg} from '../core/icons.js';
 import {MD_PREVIEW_WIDTH_OPTIONS} from '../core/md-preview-width.js';
-import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.js';
+import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 
 export function createEditorExportMenus(deps) {
 

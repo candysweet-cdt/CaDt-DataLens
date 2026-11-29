@@ -15,7 +15,7 @@ const DEFAULT_GAP = 4;
  *        viewport 仅供测试注入，缺省读 window.innerWidth/innerHeight
  * @returns {{left:number, top:number}|null} 计算坐标（整数像素）；入参不全返回 null
  */
-export function placePopover(el, anchor, opts = {}) {
+export function placePopover(el: HTMLElement, anchor: HTMLElement, opts: { margin?: number; gap?: number; placement?: 'auto' | 'bottom' | 'top'; align?: 'left' | 'center' | 'right'; viewport?: { width: number; height: number; }; } = {}): { left: number; top: number; } | null {
     if (!el || !anchor) return null;
     const margin = opts.margin == null ? DEFAULT_MARGIN : opts.margin;
     const gap = opts.gap == null ? DEFAULT_GAP : opts.gap;

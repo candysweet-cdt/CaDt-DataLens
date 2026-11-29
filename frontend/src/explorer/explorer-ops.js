@@ -9,7 +9,7 @@ import {BUILTIN_FILE_TYPES, fileTypeMenuItem, resolveNewFileMenu} from './new-fi
 import {normalizeScratchExt, scratchDraftName, scratchDir} from '../core/scratch.js';
 import {iconSvg} from '../core/icons.js';
 import {legacyPathKey} from '../core/path-key.js';
-import {el} from '../core/dom.js';
+import {el} from '../core/dom.ts';
 import {overlayStack} from '../core/overlay-stack.js';
 import {formatBytes} from '../core/humanize.ts';
 

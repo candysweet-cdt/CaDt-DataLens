@@ -11,20 +11,18 @@
 // 不要再各处散写 deps.settings.readOnlyMode —— 那样会漏掉标签页锁。
 // 文件树上的增删改（重命名 / 删除 / 剪贴板）只受全局锁约束，不走这个函数。
 
-/**
- * 只读判定用到的文档字段子集（不需要完整的 doc 类型）。
- * @typedef {object} ReadOnlyDoc
- * @property {boolean} [readOnlyFixed] 固定只读（审阅快照），不可解锁
- * @property {boolean} [readOnlyLocked] 标签页只读锁，可解锁
- * @property {boolean} [large] 大文件
- * @property {boolean} [binary] 二进制
- */
+// 只读判定用到的文档字段子集（不需要完整的 doc 类型）。
+type ReadOnlyDoc = {
+    readOnlyFixed?: boolean;
+    readOnlyLocked?: boolean;
+    large?: boolean;
+    binary?: boolean;
+};
 
-/**
- * 只读判定用到的设置子集。
- * @typedef {object} ReadOnlySettings
- * @property {boolean} [readOnlyMode] 全局只读锁
- */
+// 只读判定用到的设置子集。
+type ReadOnlySettings = {
+    readOnlyMode?: boolean;
+};
 
 /**
  * 判定当前文档是否只读（综合四层只读来源）。
@@ -32,7 +30,7 @@
  * @param {ReadOnlySettings|null} settings 应用设置，可含 readOnlyMode（全局只读锁）
  * @returns {boolean} true = 文档不可编辑/保存/运行/自动保存
  */
-export function isDocReadOnly(doc, settings) {
+export function isDocReadOnly(doc: ReadOnlyDoc | null, settings: ReadOnlySettings | null): boolean {
     if (settings && settings.readOnlyMode) return true;
     if (!doc) return false;
     return !!(doc.readOnlyFixed || doc.readOnlyLocked || doc.large || doc.binary);
@@ -44,7 +42,7 @@ export function isDocReadOnly(doc, settings) {
  * @param {ReadOnlyDoc|null} doc 文档对象
  * @returns {boolean} true = 连「解除」入口都不该出现
  */
-export function isTabReadOnlyFixed(doc) {
+export function isTabReadOnlyFixed(doc: ReadOnlyDoc | null): boolean {
     return !!(doc && doc.readOnlyFixed);
 }
 
@@ -54,6 +52,6 @@ export function isTabReadOnlyFixed(doc) {
  * @param {ReadOnlyDoc|null} doc 文档对象
  * @returns {boolean} true = 标签显示锁角标
  */
-export function isTabReadOnlyLocked(doc) {
+export function isTabReadOnlyLocked(doc: ReadOnlyDoc | null): boolean {
     return !!(doc && (doc.readOnlyLocked || doc.readOnlyFixed));
 }

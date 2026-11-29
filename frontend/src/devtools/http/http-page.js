@@ -9,12 +9,12 @@
 
 import '../devtools.css';
 import hljs from 'highlight.js/lib/common';
-import {el} from '../../core/dom.js';
+import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.js';
 import {createInput, createTextarea, createNumber, createSwitch, createPathInput} from '../../core/form-controls.js';
 import {createComboSelect} from '../../core/combo-select.js';
-import {createBadge} from '../../core/badge.js';
-import {renderEmptyState} from '../../core/empty-state.js';
+import {createBadge} from '../../core/badge.ts';
+import {renderEmptyState} from '../../core/empty-state.ts';
 import {copyTextToClipboard} from '../../core/clipboard.js';
 import {formatBytes, relativeTime} from '../../core/humanize.ts';
 import {parseJson} from '../../core/json-safe.ts';

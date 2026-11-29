@@ -92,13 +92,13 @@ export const EVENT_SCOPES = Object.freeze({
  * @param {string} name
  * @returns {string}
  */
-export function scopeOf(name) {
-    return /** @type {Record<string, string>} */ (EVENT_SCOPES)[name] || 'app';
+export function scopeOf(name: string): string {
+    return  (EVENT_SCOPES as (Record<string, string>))[name] || 'app';
 }
 
 // pathKey 把路径归一成可比较的小写 key（分隔符统一、去尾斜杠）。
 /** @param {string|null|undefined} p */
-export function pathKey(p) {
+export function pathKey(p: string | null | undefined) {
     return String(p == null ? '' : p)
         .replace(/\\/g, '/')
         .replace(/\/+$/, '')
@@ -110,7 +110,7 @@ export function pathKey(p) {
  * @param {{root?: string}|null|undefined} payload
  * @param {string|null|undefined} workspace
  */
-export function acceptWorkspace(payload, workspace) {
+export function acceptWorkspace(payload: { root?: string; } | null | undefined, workspace: string | null | undefined) {
     const root = payload && payload.root;
     if (!root || !workspace) return false;
     return pathKey(root) === pathKey(workspace);

@@ -7,8 +7,8 @@
 // 经 render() 惰性绑定，避免依赖构造顺序。
 
 import {appPageGroups} from '../core/app-pages.js';
-import {el} from '../core/dom.js';
-import {renderEmptyState} from '../core/empty-state.js';
+import {el} from '../core/dom.ts';
+import {renderEmptyState} from '../core/empty-state.ts';
 import {iconSvg} from '../core/icons.js';
 
 /**

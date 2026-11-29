@@ -13,7 +13,7 @@
 // 只按标题匹配（含 60 秒催办的「（仍在等待）」后缀），不动真正的「AI 任务失败」。
 // 就地修改并返回是否发生变化，供 load 决定是否写回 localStorage；抽成纯函数便于单测。
 import {overlayStack} from '../core/overlay-stack.js';
-import {placePopover} from '../core/popover-position.js';
+import {placePopover} from '../core/popover-position.ts';
 import {iconSvg} from '../core/icons.js';
 import {kvGetJson, kvSetJson} from '../core/kv-store.js';
 import {MESSAGE_CENTER_KEY} from '../core/storage-keys.js';

@@ -1,8 +1,8 @@
 // @ts-check
 // editor-keybindings.js：编辑器「内部文本编辑键」的键位单一来源（显示 + 运行时共用）。
 //
-// 与 core/keybindings.js 的分工：
-//   - core/keybindings.js 管「应用级全局键」（打开面板 / 搜索 / 书签…），由 main.js 的
+// 与 core/keybindings.ts 的分工：
+//   - core/keybindings.ts 管「应用级全局键」（打开面板 / 搜索 / 书签…），由 main.js 的
 //     document keydown 链分发；
 //   - 本文件管「编辑器内文本键」（代码 / 文本视图里 Ace 的复制行 / 删除行 / 多选…），
 //     由 editor/editor-keybindings.js 重绑 jsoneditor 内嵌 Ace 的 CommandManager。
@@ -12,7 +12,7 @@
 // keys[style] 用 Ace 的 bindKey 写法（'Ctrl-D' / 'Ctrl-Shift-K' / 'Alt-Shift-Down'）；
 // 空数组表示该风格下不启用这个动作。exec 为 'custom:*' 时由运行时模块提供实现。
 
-import {KEY_STYLES, DEFAULT_KEY_STYLE} from './keybindings.js';
+import {KEY_STYLES, DEFAULT_KEY_STYLE} from './keybindings.ts';
 
 export const CUSTOM_EXEC = {
     SELECT_NEXT_MATCH: 'custom:selectNextMatch',

@@ -1,7 +1,7 @@
 // hook-bus 单测：五模式语义 + 可逆注册（S4 平台原语）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHookBus} from '../../src/core/hook-bus.js';
+import {createHookBus} from '../../src/core/hook-bus.ts';
 
 test('emit：同步串行、按优先级降序、忽略返回值', () => {
     const bus = createHookBus();

@@ -5,11 +5,11 @@
 import {iconSvg} from '../core/icons.js';
 import {copyImageUrlToClipboard, dataUrlToFile} from '../core/image-clipboard.js';
 import {createInput, createTextarea} from '../core/form-controls.js';
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
+import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
 import {escapeHtml} from '../core/escape.ts';
 import {kvGet, kvSet} from '../core/kv-store.js';
 import {overlayStack} from '../core/overlay-stack.js';
-import {placePopover} from '../core/popover-position.js';
+import {placePopover} from '../core/popover-position.ts';
 import {MEMO_SCOPE_KEY} from '../core/storage-keys.js';
 import {createImageLightbox} from '../shell/image-lightbox.js';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.js';

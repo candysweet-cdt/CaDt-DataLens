@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../../src/core/readonly.js';
+import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../../src/core/readonly.ts';
 
 test('全局只读锁覆盖所有标签', () => {
     const settings = {readOnlyMode: true};

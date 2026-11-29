@@ -1,7 +1,7 @@
 // popover-position.test.mjs：锚点浮层定位的纯逻辑测试（node:test，手写桩，viewport 注入避免依赖 window）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {placePopover} from '../../src/core/popover-position.js';
+import {placePopover} from '../../src/core/popover-position.ts';
 
 function fakeEl(w, h) {
     return {style: {}, offsetWidth: w, offsetHeight: h};

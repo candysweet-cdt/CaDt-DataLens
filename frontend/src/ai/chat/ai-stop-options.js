@@ -3,7 +3,7 @@
 // 点按钮只停主会话、保留后台子代理（stopGeneration 传 keepBackground:true）。
 // 弹层注册进 overlay-stack（Esc / 外点统一收口），定位走 placePopover；状态经 deps getter 注入。
 import {overlayStack} from '../../core/overlay-stack.js';
-import {placePopover} from '../../core/popover-position.js';
+import {placePopover} from '../../core/popover-position.ts';
 
 const CLOSE_DELAY_MS = 150;
 

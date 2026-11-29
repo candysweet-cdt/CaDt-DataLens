@@ -10,7 +10,7 @@
 // 必须走 core/form-controls.js 的 createInput / createSelect（仓库硬规范）。
 
 import {overlayStack} from '../../core/overlay-stack.js';
-import {el} from '../../core/dom.js';
+import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.js';
 
 const PICKER_ID = 'ai-new-session-picker';

@@ -5,7 +5,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import DOMPurify from 'dompurify';
 import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.js';
-import {isDocReadOnly} from '../core/readonly.js';
+import {isDocReadOnly} from '../core/readonly.ts';
 import {suppressesViewOptions} from '../core/tab-kinds.js';
 import {RECIPES, SELF_TEST} from '../terminal/run.js';
 import {initPluginRuntime, loadPlugins} from '../shell/plugins.js';

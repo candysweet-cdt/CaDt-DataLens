@@ -1,7 +1,7 @@
 // 终端会话管理与菜单：新建/激活/关闭/移除标签页、主题同步、shell 与标签右键菜单、重命名。
 // 从 terminal-ui.js 拆出；terminalUI 状态、shell 标签、cwd/theme、runGitCommit 由宿主经 deps 注入。
 import {iconSvg} from '../core/icons.js';
-import {termKeyAction} from './term-keys.js';
+import {termKeyAction} from './term-keys.ts';
 import {matchLinks, linkRangeInRows, linkHitAt} from './term-links.js';
 
 // ===== 终端会话服务与输出缓冲 =====

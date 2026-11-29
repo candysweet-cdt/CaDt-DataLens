@@ -29,17 +29,11 @@
 //
 // 守卫：test/core/root-scope-guard.test.mjs 禁止 core/ 之外直接读 __harnessWindow。
 
-/**
- * 默认探针：直接读全局标记。
- * 这样即使宿主忘了注入（或某个模块被单独加载 / 测试直接 import），判定仍然正确——
- * 静默退化成「单工作区」是更糟的失败方式（功能会莫名其妙消失，还不报错）。
- * configureMultiProbe 的价值在于「可替换实现」（将来换多根窗口等形态时只改注入处）。
- * @type {() => boolean}
- */
-let multiProbe = () => {
+
+let multiProbe: () => boolean = () => {
     if (typeof window === 'undefined') return false;
     // __harnessWindow 是运行时挂到 window 上的标记，不在 TS 的 Window 类型里
-    return !!(/** @type {any} */ (window).__harnessWindow);
+    return !!(window as Window & {__harnessWindow?: boolean}).__harnessWindow;
 };
 
 /**
@@ -47,7 +41,7 @@ let multiProbe = () => {
  * 重复调用以最后一次为准（测试里会来回切）。
  * @param {() => boolean} probe
  */
-export function configureMultiProbe(probe) {
+export function configureMultiProbe(probe: () => boolean) {
     multiProbe = typeof probe === 'function' ? probe : () => false;
 }
 
@@ -78,7 +72,7 @@ export function isMultiWorkspace() {
  * @param {{workspace?: string}|null|undefined} session
  * @returns {boolean|null}
  */
-export function sessionHasWorkspace(session) {
+export function sessionHasWorkspace(session: { workspace?: string; } | null | undefined): boolean | null {
     if (!session || typeof session !== 'object') return null;
     return !!String(session.workspace || '').trim();
 }

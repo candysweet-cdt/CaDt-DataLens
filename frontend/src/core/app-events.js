@@ -7,7 +7,7 @@
 // 约定：域模块不再直接调 rt.EventsOn；需要订阅时经 main.js 暴露的
 // window.__appEvents 或依赖注入的桥实例（守卫测试强制）。
 
-import {acceptWorkspace, EVENT_SCOPES} from './event-scope.js';
+import {acceptWorkspace, EVENT_SCOPES} from './event-scope.ts';
 
 // createAppEventBridge 创建桥。
 //   rt          v2 兼容 runtime（真实适配器或 mockRt），只需 EventsOn

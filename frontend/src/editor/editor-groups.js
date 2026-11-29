@@ -5,7 +5,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import DOMPurify from 'dompurify';
 import {iconSvg} from '../core/icons.js';
-import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.js';
+import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 import {isBlankDraftText} from '../core/scratch.js';
 import {createEditorAceHooks} from './editor-ace-hooks.js';
 import {beforeEditorRebuild, reopenCompletionAfterRebuild} from './editor-completion.js';

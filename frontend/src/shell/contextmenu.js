@@ -1,4 +1,4 @@
-import {el} from '../core/dom.js';
+import {el} from '../core/dom.ts';
 import {iconSvg, renderMenuIcon} from '../core/icons.js';
 import {overlayStack} from '../core/overlay-stack.js';
 

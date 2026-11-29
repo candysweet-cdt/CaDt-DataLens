@@ -6,7 +6,7 @@ import {
     getEditorShortcut, findEditorStyleConflicts, editorStyleVariants,
     renderEditorShortcutsTable, CUSTOM_EXEC,
 } from '../../src/core/editor-keybindings.js';
-import {KEY_STYLES} from '../../src/core/keybindings.js';
+import {KEY_STYLES} from '../../src/core/keybindings.ts';
 
 test('表结构：id 唯一、三套风格字段齐全', () => {
     const ids = EDITOR_KEY_BINDINGS.map((b) => b.id);

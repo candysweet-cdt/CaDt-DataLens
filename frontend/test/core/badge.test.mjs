@@ -2,7 +2,7 @@
 // 档位样式本体在 style.css 的 .mi-badge 段，这里只验证类名拼装契约。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBadge} from '../../src/core/badge.js';
+import {createBadge} from '../../src/core/badge.ts';
 
 function fakeEl(tag) {
     return {

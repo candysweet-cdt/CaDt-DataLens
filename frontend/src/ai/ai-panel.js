@@ -13,7 +13,7 @@ export function setPermissionLifecycleHook(fn) {
     permissionLifecycleHook = typeof fn === 'function' ? fn : () => Promise.resolve();
 }
 import {iconSvg} from '../core/icons.js';
-import {isMultiWorkspace} from '../core/root-scope.js';
+import {isMultiWorkspace} from '../core/root-scope.ts';
 import {formatOutlineText} from '../core/file-outline.js';
 import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../core/code-outline.js';
 import {overlayStack} from '../core/overlay-stack.js';

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 import {createNavHistory} from '../../src/editor/nav-history.js';
-import {KEY_BINDINGS, findStyleConflicts, keyBindingsForStyle} from '../../src/core/keybindings.js';
+import {KEY_BINDINGS, findStyleConflicts, keyBindingsForStyle} from '../../src/core/keybindings.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');

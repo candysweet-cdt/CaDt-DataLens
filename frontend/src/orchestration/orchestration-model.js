@@ -2,7 +2,7 @@
 //
 // 这里不碰 DOM、不调后端：把 AI 给的不可信草稿包成本窗口的 PlanRequest、
 // 校验/格式化看板文本、解析审批卡里的 verify 编辑行。后端仍会整份重验。
-import {pathKey} from '../core/event-scope.js';
+import {pathKey} from '../core/event-scope.ts';
 
 export const ORCH_STATUS_LABELS = Object.freeze({
     planning: '规划中',

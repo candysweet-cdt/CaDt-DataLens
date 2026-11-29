@@ -3,9 +3,9 @@
 // 状态来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot）；DOM 只做渲染。
 // 面板切换视图时 dispose（退订/清 timer/摘除文档级监听）；群讨论在 runtime 里继续跑。
 import {createInput, createTextarea} from '../../core/form-controls.js';
-import {el} from '../../core/dom.js';
+import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.js';
-import {renderEmptyState} from '../../core/empty-state.js';
+import {renderEmptyState} from '../../core/empty-state.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.js';
 import {
     buildRichHtml,

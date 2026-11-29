@@ -3,12 +3,12 @@
 // sessions 为重赋值 let 且模块内只读（经 getSessions()），stickBottom 经 setStickBottom 写。
 // 列表分组状态与搜索状态为域私有，随域迁入本模块。
 import {iconSvg} from '../../core/icons.js';
-import {renderEmptyState} from '../../core/empty-state.js';
+import {renderEmptyState} from '../../core/empty-state.ts';
 import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.js';
 import {sessionActivityTs} from './ai-session-store.js';
 import {planAwaitingUserReply} from '../core/ai-plan-file.js';
 import {isTransientSession} from './ai-session-scope.js';
-import {isMultiWorkspace} from '../../core/root-scope.js';
+import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {formatCount} from '../../core/humanize.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.js';
 

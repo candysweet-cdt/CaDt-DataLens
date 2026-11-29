@@ -17,7 +17,7 @@ import {
     isAceCompletionCapable,
     enableAceCompletion,
 } from '../core/completion.js';
-import {isDocReadOnly} from '../core/readonly.js';
+import {isDocReadOnly} from '../core/readonly.ts';
 import {iconSvg} from '../core/icons.js';
 
 const MAX_RESULT = 60;

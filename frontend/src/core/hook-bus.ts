@@ -1,4 +1,4 @@
-// hook-bus.js：进程内钩子总线（插件平台原语 S4）。
+// hook-bus.ts：进程内钩子总线（插件平台原语 S4）。
 //
 // 与 core/app-events.js 的分工——**两条总线，两层语义，不要混用**：
 //   · app-events.js 管「Go → 前端」的跨窗口事件，事件名必须登记进 event-scope.js 的
@@ -23,23 +23,21 @@
 /** 监听器优先级：数值大者先执行；同优先级按注册顺序。 */
 export const HOOK_PRIORITY_DEFAULT = 0;
 
-/**
- * @typedef {(value: any, payload: any) => any} HookFn
- * @typedef {{id: number, fn: HookFn, priority: number, once: boolean, owner: string}} HookEntry
- */
+type HookFn = (value: any, payload: any) => any;
+type HookEntry = { id: number; fn: HookFn; priority: number; once: boolean; owner: string; };
 
 /**
  * 创建钩子总线。
  * @param {{logf?: (message: string) => void}} [options]
  */
-export function createHookBus(options = {}) {
+export function createHookBus(options: { logf?: (message: string) => void; } = {}) {
     const logf = typeof options.logf === 'function' ? options.logf : () => {};
-    /** @type {Map<string, HookEntry[]>} */
-    const handlers = new Map();
+    
+    const handlers: Map<string, HookEntry[]> = new Map();
     let seq = 0;
     let disposed = false;
 
-    function assertName(name) {
+    function assertName(name: string): string {
         const value = String(name == null ? '' : name).trim();
         if (!value) throw new Error('[hook-bus] 事件名不能为空');
         if (!/^[a-z0-9][a-z0-9._:/-]*$/i.test(value)) {
@@ -49,13 +47,13 @@ export function createHookBus(options = {}) {
     }
 
     /** 取该事件的监听器快照，按优先级降序、同优先级按注册序。 */
-    function listOf(name) {
+    function listOf(name: string): HookEntry[] {
         const list = handlers.get(name);
         if (!list || !list.length) return [];
         return list.slice().sort((a, b) => (b.priority - a.priority) || (a.id - b.id));
     }
 
-    function detach(name, entry) {
+    function detach(name: string, entry: HookEntry): void {
         const list = handlers.get(name);
         if (!list) return;
         const index = list.indexOf(entry);
@@ -70,12 +68,12 @@ export function createHookBus(options = {}) {
      * @param {{priority?: number, once?: boolean, owner?: string}} [opts]
      * @returns {() => void} 解绑函数（幂等）
      */
-    function on(name, fn, opts = {}) {
+    function on(name: string, fn: HookFn, opts: { priority?: number; once?: boolean; owner?: string; } = {}): () => void {
         const key = assertName(name);
         if (typeof fn !== 'function') throw new Error('[hook-bus] 监听器必须是函数：' + key);
         if (disposed) throw new Error('[hook-bus] 总线已释放');
-        /** @type {HookEntry} */
-        const entry = {
+        
+        const entry: HookEntry = {
             id: ++seq,
             fn,
             priority: Number.isFinite(opts.priority) ? Number(opts.priority) : HOOK_PRIORITY_DEFAULT,
@@ -89,7 +87,7 @@ export function createHookBus(options = {}) {
     }
 
     /** 撤销某个 owner（插件）注册的全部监听器，返回撤销条数。 */
-    function offOwner(owner) {
+    function offOwner(owner: string): number {
         const who = String(owner || '');
         if (!who) return 0;
         let removed = 0;
@@ -104,15 +102,15 @@ export function createHookBus(options = {}) {
         return removed;
     }
 
-    function isThenable(value) {
+    function isThenable(value: any): boolean {
         return !!value && typeof value.then === 'function';
     }
 
     /** 同步模式下误用 async 监听器：记一条诊断并吞掉拒绝，避免 unhandledRejection。 */
-    function swallowAsync(name, value) {
+    function swallowAsync(name: string, value: any): void {
         logf('[hook-bus] 同步模式不支持 async 监听器（' + name + '），其返回值被忽略；需要异步请用 serial / parallel');
         if (typeof value.catch === 'function') {
-            value.catch((e) => logf('[hook-bus] async 监听器拒绝被忽略 ' + name + '：' + ((e && e.message) || e)));
+            value.catch((e: any) => logf('[hook-bus] async 监听器拒绝被忽略 ' + name + '：' + ((e && e.message) || e)));
         }
     }
 
@@ -120,7 +118,7 @@ export function createHookBus(options = {}) {
      * 观察模式：同步串行，忽略返回值，单点失败不影响其他监听器。
      * @returns {number} 实际被调用的监听器数
      */
-    function emit(name, payload) {
+    function emit(name: string, payload: any): number {
         const key = assertName(name);
         const list = listOf(key);
         let called = 0;
@@ -132,7 +130,7 @@ export function createHookBus(options = {}) {
                 // async 监听器的拒绝不会进 catch：显式挂一个 catch，否则是 unhandledRejection。
                 if (isThenable(ret)) swallowAsync(key, ret);
             } catch (e) {
-                logf('[hook-bus] emit 监听器抛错 ' + key + '：' + ((e && e.message) || e));
+                logf('[hook-bus] emit 监听器抛错 ' + key + '：' + (e instanceof Error ? e.message : e));
             }
         }
         return called;
@@ -142,7 +140,7 @@ export function createHookBus(options = {}) {
      * 环绕中间件：值依次穿过监听器，返回 undefined 表示不接管。
      * @returns {any} 处理后的值
      */
-    function waterfall(name, value, payload) {
+    function waterfall(name: string, value: any, payload: any): any {
         const key = assertName(name);
         let current = value;
         for (const entry of listOf(key)) {
@@ -156,7 +154,7 @@ export function createHookBus(options = {}) {
                 }
                 if (next !== undefined) current = next;
             } catch (e) {
-                logf('[hook-bus] waterfall 监听器抛错 ' + key + '：' + ((e && e.message) || e));
+                logf('[hook-bus] waterfall 监听器抛错 ' + key + '：' + (e instanceof Error ? e.message : e));
             }
         }
         return current;
@@ -166,7 +164,7 @@ export function createHookBus(options = {}) {
      * 并行：全部监听器并发，等 allSettled；失败项记为 undefined。
      * @returns {Promise<any[]>}
      */
-    async function parallel(name, payload) {
+    async function parallel(name: string, payload: any): Promise<any[]> {
         const key = assertName(name);
         const list = listOf(key);
         if (!list.length) return [];
@@ -189,7 +187,7 @@ export function createHookBus(options = {}) {
      * 有序：顺序 await，任一抛错即中断并向上抛。
      * @returns {Promise<any[]>}
      */
-    async function serial(name, payload) {
+    async function serial(name: string, payload: any): Promise<any[]> {
         const key = assertName(name);
         const out = [];
         for (const entry of listOf(key)) {
@@ -203,7 +201,7 @@ export function createHookBus(options = {}) {
      * 首个返回值：顺序调用，第一个返回非 undefined 的监听器终止整条链。
      * @returns {any} 命中值，未命中为 undefined
      */
-    function bail(name, payload) {
+    function bail(name: string, payload: any): any {
         const key = assertName(name);
         for (const entry of listOf(key)) {
             if (entry.once) detach(key, entry);
@@ -216,13 +214,13 @@ export function createHookBus(options = {}) {
                 }
                 if (value !== undefined) return value;
             } catch (e) {
-                logf('[hook-bus] bail 监听器抛错 ' + key + '：' + ((e && e.message) || e));
+                logf('[hook-bus] bail 监听器抛错 ' + key + '：' + (e instanceof Error ? e.message : e));
             }
         }
         return undefined;
     }
 
-    function listenerCount(name) {
+    function listenerCount(name: string): number {
         const list = handlers.get(String(name || ''));
         return list ? list.length : 0;
     }

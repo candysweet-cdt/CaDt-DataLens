@@ -3,7 +3,7 @@
 // 请发言 / 静音 / 停止 / 打开群聊动作。挂载点由 bridge-group-member-view 提供（内容区标签页）。
 // 数据来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot / store.privateRead）。
 import {createInput} from '../../core/form-controls.js';
-import {el} from '../../core/dom.js';
+import {el} from '../../core/dom.ts';
 import {agentCapability} from '../agent/ai-agent-model.js';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.js';
 import {parsePrivateSteps} from './ai-group-store.js';

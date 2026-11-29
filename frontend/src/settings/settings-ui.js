@@ -8,7 +8,7 @@ import {createActivityLog} from '../core/activity-log.js';
 import {iconSvg} from '../core/icons.js';
 import {kvGetJson} from '../core/kv-store.js';
 import {mdPreviewWidthCss} from '../core/md-preview-width.js';
-import {isDocReadOnly} from '../core/readonly.js';
+import {isDocReadOnly} from '../core/readonly.ts';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../core/code-shot.js';
 import {refreshFileIconElements, setFileIconTheme} from '../core/fileicons.js';
 import {themeRegistry} from '../core/theme-registry.js';
@@ -16,7 +16,7 @@ import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './code-
 import {createSettingsDialogs} from './settings-dialogs.js';
 import {createSettingsSearch} from './settings-search.js';
 import {createSettingsSelect} from './settings-select.js';
-import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.js';
+import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.js';
 import {SCROLL_STYLES} from '../editor/editor-smooth-scroll.js';
 import {keymap} from '../core/keymap.js';
@@ -467,7 +467,7 @@ const elsSettings = {
     clearActivity: document.getElementById('opt-clear-activity'),
 };
 
-// 快捷键表：由 core/keybindings.js 单一来源渲染，不再在 index.html 手抄一份。
+// 快捷键表：由 core/keybindings.ts 单一来源渲染，不再在 index.html 手抄一份。
 // 表内容跟随当前快捷键风格（keymap.style），切换风格后立刻重绘。
 const shortcutsTable = document.getElementById('shortcuts-table');
 // ===== 快捷键与主题下拉 =====
@@ -515,7 +515,7 @@ function refreshThemeSelects() {
 refreshThemeSelects();
 if (elsSettings.codeStyle) elsSettings.codeStyle.addEventListener('change', () => setCodeStyle(elsSettings.codeStyle.value));
 if (elsSettings.iconTheme) elsSettings.iconTheme.addEventListener('change', () => setIconTheme(elsSettings.iconTheme.value));
-// 快捷键风格下拉：选项来自 core/keybindings.js 单一来源（同代码主题下拉），
+// 快捷键风格下拉：选项来自 core/keybindings.ts 单一来源（同代码主题下拉），
 // 必须早于 createSettingsSelect 的行式下拉增强（增强时会读取 options 生成自定义面板）。
 // 快捷键风格下拉在 change 回调闭包里二次解引用，断言非空免去闭包重窄化
 const keyStyleSelect = /** @type {HTMLSelectElement} */ (document.getElementById('opt-key-style'));
@@ -768,7 +768,7 @@ function refreshThemes() {
 
 // 快捷键风格：切换整套键位方案（settings.keyStyle）。
 // 运行时索引在 core/keymap.js（全局单例，main.js 的按键链查同一份），
-// 这里切完立即生效；文案表同步重绘，两者同源（core/keybindings.js 一张表）。
+// 这里切完立即生效；文案表同步重绘，两者同源（core/keybindings.ts 一张表）。
 /** @param {string} id */
 function setKeyStyle(id) {
     const value = String(id || '');

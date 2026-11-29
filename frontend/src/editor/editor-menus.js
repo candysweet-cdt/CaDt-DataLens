@@ -4,7 +4,7 @@
 //
 // deps 由 main.js 显式传入（getter 延迟求值）；原裸标识符引用已重写为 deps.X，
 // 对象简写位展开为 key: deps.X。
-import {isDocReadOnly} from '../core/readonly.js';
+import {isDocReadOnly} from '../core/readonly.ts';
 import {scratchExtFromName} from '../core/scratch.js';
 import {renderCodeShot, planCodeShot} from '../core/code-shot.js';
 import {copyImageBlobToClipboard} from '../core/image-clipboard.js';

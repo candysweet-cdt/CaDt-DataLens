@@ -6,8 +6,8 @@
 // 本模块只负责渲染与交互，不重复实现补丁逻辑。
 
 import {createCheckbox, createSelect} from '../core/form-controls.js';
-import {el} from '../core/dom.js';
-import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.js';
+import {el} from '../core/dom.ts';
+import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 
 const MODE_ATOMIC = 'atomic';
 const MODE_PARTIAL = 'partial';

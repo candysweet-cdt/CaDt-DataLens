@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createShiftDoubleTap, DOUBLE_TAP_WINDOW_MS} from '../../src/core/shift-double-tap.js';
-import {getShortcut, renderShortcutsTable} from '../../src/core/keybindings.js';
+import {getShortcut, renderShortcutsTable} from '../../src/core/keybindings.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');

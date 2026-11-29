@@ -3,7 +3,7 @@
 // 样式见 reading.css（.rd- 前缀）。
 
 import {minutesFor} from './reading-model.js';
-import {el} from '../core/dom.js';
+import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.js';
 
 const FONT_FAMILIES = {

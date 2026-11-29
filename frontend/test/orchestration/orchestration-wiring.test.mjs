@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {APP_PAGES, appPageOf} from '../../src/core/app-pages.js';
 import {TAB_KINDS, tabKindByName} from '../../src/core/tab-kinds.js';
-import {EVENT_SCOPES} from '../../src/core/event-scope.js';
+import {EVENT_SCOPES} from '../../src/core/event-scope.ts';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS} from '../../src/ai/tools/ai-tool-defs.js';
 import {ICONS} from '../../src/core/icons.js';
 

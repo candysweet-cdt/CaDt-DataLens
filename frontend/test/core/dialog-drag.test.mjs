@@ -3,7 +3,7 @@
 // 增量位移、左键限定、松开后停止、多规则（.dialog-head / .ai-dialog-head）、targetOf 自定义。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDialogDrag} from '../../src/core/dialog-drag.js';
+import {createDialogDrag} from '../../src/core/dialog-drag.ts';
 
 function fakeEl(classes = []) {
     const set = new Set(classes);

@@ -22,9 +22,17 @@
  * @param {*} [data.key] 标记位取值（`true` / jobId / sessionId / 复合键）
  * @param {object} [data.extra] 域私有字段（browserUrl / agentViewSpec / bgTermCommand …）
  */
-export function createVirtualTabDoc(data) {
-    /** @type {Record<string, any>} */
-    const doc = {
+export function createVirtualTabDoc(data: {
+    id: string | number;
+    name: string;
+    format: object;
+    mode: string;
+    marker?: string;
+    key?: any;
+    extra?: object;
+}) {
+    
+    const doc: Record<string, any> = {
         id: data.id,
         path: null,
         name: data.name,

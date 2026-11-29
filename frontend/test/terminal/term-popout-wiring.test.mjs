@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 const sessionsSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-sessions.js', import.meta.url)), 'utf8');
 const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.js', import.meta.url)), 'utf8');
 const bridgeSrc = readFileSync(fileURLToPath(new URL('../../src/bridge/bridge-ui.js', import.meta.url)), 'utf8');
-const scopeSrc = readFileSync(fileURLToPath(new URL('../../src/core/event-scope.js', import.meta.url)), 'utf8');
+const scopeSrc = readFileSync(fileURLToPath(new URL('../../src/core/event-scope.ts', import.meta.url)), 'utf8');
 
 test('终端页签菜单提供「在独立窗口打开」且走 PopOutTerminal', () => {
     assert.match(sessionsSrc, /'在独立窗口打开'/);

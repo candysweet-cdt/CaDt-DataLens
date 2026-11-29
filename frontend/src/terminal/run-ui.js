@@ -1,7 +1,7 @@
 // 运行代码（F5）接线：编辑器/设置/对话框这些宿主能力在此汇聚，配方与输出渲染在 run.js。
 // 从 terminal-ui.js 拆出；toggleTerminalPanel / toggleDockView 由宿主经 deps 注入。
 import {activeRunConfig, createRunController, splitRunArgs} from './run.js';
-import {isDocReadOnly} from '../core/readonly.js';
+import {isDocReadOnly} from '../core/readonly.ts';
 import {whenAppEvents} from '../core/app-events.js';
 
 export function createRunUI(deps) {

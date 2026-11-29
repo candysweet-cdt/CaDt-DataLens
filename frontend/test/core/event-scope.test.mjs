@@ -1,7 +1,7 @@
 // event-scope / app-events 纯逻辑测试：范围表完整性与过滤语义。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EVENT_SCOPES, scopeOf, pathKey, acceptWorkspace} from '../../src/core/event-scope.js';
+import {EVENT_SCOPES, scopeOf, pathKey, acceptWorkspace} from '../../src/core/event-scope.ts';
 import {createAppEventBridge} from '../../src/core/app-events.js';
 
 test('范围表：Go 发射的事件全部有分类', () => {

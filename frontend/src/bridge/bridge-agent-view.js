@@ -2,7 +2,7 @@
 // bridge-agent-view.js：子代理详情在内容区的标签页（对齐后台终端标签页的先例）。
 // 本模块只负责「建标签页 + 提供容器 + 关标签时卸载」；正文渲染归 AI 面板
 // （ai-subagents.js 的 mountAgentView）——子代理的运行态、收件箱与插话输入行都在面板闭包里。
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
+import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
 
 /**
  * 子代理视图规格（openAgentTab 写入 doc.agentViewSpec，AI 面板按它渲染详情与补读转录）。

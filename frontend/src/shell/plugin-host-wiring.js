@@ -13,7 +13,7 @@ import {registerTaskProvider as regTaskProvider, registerProgressReporter as reg
     registerBackgroundJob as regBackgroundJob, registerWorkspaceInitializer as regWorkspaceInitializer,
     clearTaskProviders, clearProgressReporters, clearBackgroundJobs, clearWorkspaceInitializers,
     removeTaskExtensionsByOwner} from './plugin-task-providers.js';
-import {emitWorkspaceEvent as emitEvent} from './plugin-workspace-events.js';
+import {emitWorkspaceEvent as emitEvent} from './plugin-workspace-events.ts';
 
 /**
  * 把平台扩展 API 挂到插件 apiFor 对象上（plugins.js 在 apiFor 里 spread 本对象）。

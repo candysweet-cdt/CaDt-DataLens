@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const quickSrc = read('../../src/shell/quick-switch.js');
 const mainSrc = read('../../src/main.js');
-const scopeSrc = read('../../src/core/event-scope.js');
+const scopeSrc = read('../../src/core/event-scope.ts');
 
 test('quick-switch 有「窗口」层：入口、子项来源与动态刷新', () => {
     assert.match(quickSrc, /\{label: '窗口', enter: 'windows'\}/);

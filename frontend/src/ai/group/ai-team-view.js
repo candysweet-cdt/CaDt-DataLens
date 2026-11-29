@@ -1,7 +1,7 @@
 // ai-team-view.js：智能体团队详情视图（内容区标签页）——主代理 + 子代理树的纵向卡片图。
 // 纯数据在 ai-team-model.js；本模块只负责 DOM、节流刷新与卡片点击（无持久化状态）。
 import {iconSvg} from '../../core/icons.js';
-import {el} from '../../core/dom.js';
+import {el} from '../../core/dom.ts';
 import {flattenAgentTree} from '../agent/ai-agent-tree.js';
 import {
     TEAM_MAIN_KEY, makeMainAgentNode, buildTeamTree, teamAgentStats,

@@ -2,7 +2,7 @@
 // 与 main.js 通过 initPluginRuntime(hooks) 单向注入，避免循环依赖。
 import {registerPluginFormat, unregisterAllPluginFormats} from '../core/formats.js';
 import {themeRegistry} from '../core/theme-registry.js';
-import {createHookBus} from '../core/hook-bus.js';
+import {createHookBus} from '../core/hook-bus.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.js';
 import {createPluginContainer} from './plugin-container.js';
 import {orderByDependencies} from './plugin-dependencies.js';

@@ -2,7 +2,7 @@
 // AI 面板 Git 快捷操作：动作表 + 预设提示词（纯函数，无 DOM）。
 // 菜单只负责把提示词注入当前会话，具体提交/推送/拉取由 AI 通过
 // run_command / ask_user / write_file 完成，权限与审批沿用当前会话设置。
-import {buildOutlineMaintainPrompt} from './ai-outline.js';
+import {buildOutlineMaintainPrompt} from './ai-outline.ts';
 
 // 每个工作区自己的提交风格配置（相对范围根）；首次提交时由 AI 询问用户后写入。
 export const GIT_COMMIT_STYLE_PATH = '.cadt/config/git-commit-style.json';

@@ -14,7 +14,7 @@ globalThis.document = {
     },
 };
 
-const {el} = await import('../../src/core/dom.js');
+const {el} = await import('../../src/core/dom.ts');
 
 test('el：建出请求的标签，空 cls / 缺省 text 时不写属性', () => {
     const node = el('div');

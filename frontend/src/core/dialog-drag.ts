@@ -12,13 +12,13 @@
  *        （.dialog 靠 translate(-50%,-50%) 居中需要清；靠 flex 居中的不需要）。
  * @returns {{onMouseDown:Function, onMouseMove:Function, onMouseUp:Function, install:Function}}
  */
-export function createDialogDrag(rules) {
-    /** @type {{target: HTMLElement, sx: number, sy: number, left: number, top: number} | null} */
-    let drag = null;
+export function createDialogDrag(rules: Array<{ handle: string; exclude?: string; targetOf?: Function; clearTransform?: boolean; }>): { onMouseDown: Function; onMouseMove: Function; onMouseUp: Function; install: Function; } {
+    
+    let drag: { target: HTMLElement; sx: number; sy: number; left: number; top: number; } | null = null;
 
     /** @param {EventTarget | null} target @returns {{handle: string, exclude?: string, targetOf?: Function, clearTransform?: boolean} | null} */
-    function ruleFor(target) {
-        const el = /** @type {Element | null} */ (target);
+    function ruleFor(target: EventTarget | null): { handle: string; exclude?: string; targetOf?: Function; clearTransform?: boolean; } | null {
+        const el =  (target) as (Element | null);
         if (!el || typeof el.closest !== 'function') return null;
         for (const rule of rules) {
             if (el.closest(rule.handle)) return rule;
@@ -27,14 +27,14 @@ export function createDialogDrag(rules) {
     }
 
     /** @param {MouseEvent} e */
-    function onMouseDown(e) {
+    function onMouseDown(e: MouseEvent) {
         if (e.button !== 0) return; // 只响应左键，右键菜单等不触发拖动
-        const el = /** @type {Element} */ (e.target);
+        const el =  (e.target) as (Element);
         const rule = ruleFor(el);
         if (!rule) return;
         if (rule.exclude && el.closest(rule.exclude)) return;
         const handle = el.closest(rule.handle);
-        const target = rule.targetOf ? rule.targetOf(handle) : (/** @type {Element} */ (handle)).parentElement;
+        const target = rule.targetOf ? rule.targetOf(handle) : ( (handle) as (Element)).parentElement;
         if (!target || !target.style) return;
         // 首次按下：记录当前视觉位置，转成 fixed + 像素定位（清 transform 后视觉不跳）。
         // 之后重复按下是幂等的：读到的 rect 已是像素定位，再设一次值不变。
@@ -48,7 +48,7 @@ export function createDialogDrag(rules) {
     }
 
     /** @param {MouseEvent} e */
-    function onMouseMove(e) {
+    function onMouseMove(e: MouseEvent) {
         if (!drag) return;
         drag.target.style.left = (drag.left + e.clientX - drag.sx) + 'px';
         drag.target.style.top = (drag.top + e.clientY - drag.sy) + 'px';
@@ -59,7 +59,7 @@ export function createDialogDrag(rules) {
     }
 
     /** @param {Window} win */
-    function install(win) {
+    function install(win: Window) {
         win.addEventListener('mousedown', onMouseDown);
         win.addEventListener('mousemove', onMouseMove);
         win.addEventListener('mouseup', onMouseUp);

@@ -11,7 +11,7 @@
 // 流式允许跑完。
 import {createTextarea} from '../core/form-controls.js';
 import {iconSvg} from '../core/icons.js';
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
+import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
 
 /**
  * 支线对话 doc 子集（sideChat 族；sideChat 在本分派路径必然存在）。

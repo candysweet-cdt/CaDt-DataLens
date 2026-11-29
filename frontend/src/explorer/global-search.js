@@ -6,7 +6,7 @@
 import {fileIconSpec} from '../core/fileicons.js';
 import {createSelect, createCheckbox} from '../core/form-controls.js';
 import {overlayStack} from '../core/overlay-stack.js';
-import {renderEmptyState} from '../core/empty-state.js';
+import {renderEmptyState} from '../core/empty-state.ts';
 
 /**
  * 搜索命中（文件命中与会话命中的并集；会话命中带 aiSession 标记）。

@@ -10,7 +10,7 @@
 //   3. 所有操作幂等：每次 apply 先清自己的专属命令再重注册；不碰 vendored 文件。
 
 import {EDITOR_KEY_BINDINGS, editorKeyListFor, CUSTOM_EXEC} from '../core/editor-keybindings.js';
-import {DEFAULT_KEY_STYLE} from '../core/keybindings.js';
+import {DEFAULT_KEY_STYLE} from '../core/keybindings.ts';
 
 const OWNED_PREFIX = 'cadtKey_';
 

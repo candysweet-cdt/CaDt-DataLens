@@ -1,7 +1,7 @@
-import {el} from '../core/dom.js';
+import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.js';
 import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.js';
-import {renderEmptyState} from '../core/empty-state.js';
+import {renderEmptyState} from '../core/empty-state.ts';
 
 // 局部键 → 注册表键（原散落 SVG 已收编 core/icons.js）；svg 尺寸由 .sb-chev/.sb-icon/.sb-tool 的 CSS 规则统一
 const ICONS = {
