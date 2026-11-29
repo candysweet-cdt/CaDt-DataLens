@@ -1,3 +1,4 @@
+// @ts-check
 // ai-terminal-tools.js：terminal 工具（内置终端读写）的纯函数——ANSI 清洗、read 结果整形、
 // send 文本的审批展示。工具执行在 ai-panel.js，这里只做无副作用的数据整形，
 // 配套测试见 ai-terminal-tools.test.mjs。
@@ -5,12 +6,14 @@
 // ANSI / OSC 控制序列：ConPTY 输出里带颜色、光标移动、标题设置等，模型不需要
 const ANSI_RE = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g;
 
+/** @param {unknown} text @returns {string} */
 export function stripAnsi(text) {
     return String(text == null ? '' : text).replace(ANSI_RE, '');
 }
 
 // 终端输出用 \r\n 换行，且存在「用 \r 回到行首重绘同一行」的进度条；
 // 这里统一成 \n，并把只含 \r 的重绘行保留为最后形态（简单起见：按 \r 切取最后一段）。
+/** @param {unknown} text @returns {string} */
 export function normalizeTermText(text) {
     const lines = stripAnsi(text).replace(/\r\n/g, '\n').split('\n');
     const out = [];
@@ -30,6 +33,7 @@ export function normalizeTermText(text) {
 }
 
 // 取文本最后 N 行（tail）：按 \n 切，丢掉尾部空行后取末尾 N 行。
+/** @param {unknown} text @param {unknown} n @returns {string} */
 export function tailText(text, n) {
     const count = Math.floor(Number(n));
     if (!Number.isFinite(count) || count <= 0) return String(text == null ? '' : text);
@@ -40,6 +44,7 @@ export function tailText(text, n) {
 
 // terminal read 的返回：头部状态 + 输出正文（截断时说明只给了尾部）
 // tailLines > 0 时按「最后 N 行」取（优先于 maxChars 的字符口径）。
+/** @param {unknown} id @param {{exited?: unknown, exitCode?: unknown, text?: unknown, truncated?: unknown} | null | undefined} res @param {unknown} maxChars @param {unknown} tailLines @returns {string} */
 export function formatTerminalRead(id, res, maxChars, tailLines) {
     const termId = String(id || '').trim() || '?';
     const exited = !!(res && res.exited);
@@ -58,12 +63,14 @@ export function formatTerminalRead(id, res, maxChars, tailLines) {
 }
 
 // 审批卡里展示的「要往终端写什么」：回车换成可见符号，超长截断
+/** @param {unknown} text @param {number} [max=400] @returns {string} */
 export function terminalSendLabel(text, max = 400) {
     const value = String(text == null ? '' : text).replace(/\r\n/g, '⏎').replace(/[\r\n]/g, '⏎');
     return value.length > max ? value.slice(0, max) + '…' : value;
 }
 
 // terminal list 的渲染：本地 UI 会话 + 后端状态合并（后端给 exited / last）
+/** @param {unknown} local @param {unknown} backendList @returns {string} */
 export function formatTerminalList(local, backendList) {
     const labelOf = new Map();
     for (const item of Array.isArray(local) ? local : []) {
@@ -73,6 +80,7 @@ export function formatTerminalList(local, backendList) {
     if (!labelOf.size && !infos.length) {
         return '当前没有打开的终端。需要长时间交互时先 terminal open（会自动打开底部终端面板）。';
     }
+    /** @type {unknown[]} */
     const order = [];
     for (const info of infos) {
         if (info && info.id && !order.includes(info.id)) order.push(info.id);
@@ -100,6 +108,7 @@ export function formatTerminalList(local, backendList) {
 // 与 formatCommandDuration 分开：那是「已经花了多久」（毫秒精度、英文单位），
 // 这是「还要等多久」（可能长达数小时，需要小时档，且 429 冻结常常是几十分钟起）。
 // 秒档取整：等待提示里的小数秒没有信息量，还逼着倒计时每 100ms 重写文案。
+/** @param {unknown} ms @returns {string} */
 export function formatWaitDuration(ms) {
     if (ms == null) return '';
     const n = Number(ms);
@@ -113,6 +122,7 @@ export function formatWaitDuration(ms) {
 // ai-retry 原因的用户可读文案：Go 侧给的是「HTTP 429」/「网络错误」这类原始描述，
 // 原样拼进提示条用户看不懂。可重试的只有 429 与 5xx（aiRetryableStatus），
 // 按类翻译；其余状态码理论上不会出现，原样透传兜底。
+/** @param {unknown} reason @returns {string} */
 export function friendlyRetryReason(reason) {
     const raw = String(reason || '').trim() || '请求失败';
     const m = /^HTTP (\d{3})$/.exec(raw);
@@ -125,6 +135,7 @@ export function friendlyRetryReason(reason) {
 
 // 命令耗时格式化（run_command 工具卡头部徽标用）：ms → 1.25 s / 12.3 s / 2 m 05 s。
 // 口径与 run.js 的 F5 运行计时一致（<10s 两位小数）；非法 / 负值返回 ''，调用方据此不渲染。
+/** @param {unknown} ms @returns {string} */
 export function formatCommandDuration(ms) {
     if (ms == null) return ''; // Number(null) 是 0，会伪装成「0.00 s」，先挡掉
     const n = Number(ms);

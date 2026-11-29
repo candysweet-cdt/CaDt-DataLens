@@ -1,3 +1,4 @@
+// @ts-check
 // ai-agent-preset.js：声明式 Agent Preset + 每 agent 的作用域注册层（平台原语 S6，对齐 Cordis）。
 //
 // DSH 的 Agent Preset 是「一个目录（agent.cordis.yml + preset.yml）决定工具集 + persona +
@@ -31,10 +32,12 @@ export const PRESET_ROOTS_MAX = 32;
 export const PRESET_FS_MODES = ['read-only', 'workspace-write', 'danger-full-access'];
 export const PRESET_COMMAND_EXECUTIONS = ['sandboxed', 'denied'];
 
+/** @param {unknown} value @returns {string} */
 function textOf(value) {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
+/** @param {unknown} value @param {number} max @returns {string} */
 function clampText(value, max) {
     return textOf(value).slice(0, max);
 }
@@ -68,6 +71,7 @@ export function normalizeAgentPreset(raw) {
             sections.push({id: sid, text: clampText(item.text, PRESET_SECTION_TEXT_MAX)});
         }
     }
+    /** @type {string[]} */
     const tools = [];
     if (Array.isArray(source.tools)) {
         for (const name of source.tools) {
@@ -92,7 +96,7 @@ export function normalizeAgentPreset(raw) {
     const fsSource = source.fs && typeof source.fs === 'object' && !Array.isArray(source.fs) ? source.fs : {};
     const fs = {
         mode: PRESET_FS_MODES.includes(fsSource.mode) ? fsSource.mode : 'read-only',
-        writableRoots: [] /** @type {string[]} */,
+        writableRoots: /** @type {string[]} */ ([]),
         followParent: fsSource.followParent === true,
     };
     if (Array.isArray(fsSource.writableRoots)) {
@@ -159,12 +163,14 @@ export function createAgentScope(meta = {}) {
     const vars = new Map();
     let disposed = false;
 
+    /** @param {unknown} key @returns {string} */
     function assertKey(key) {
         const k = textOf(key).trim();
         if (!k) throw new Error('[agent-scope] key 不能为空');
         return k;
     }
 
+    /** @template V @param {Map<string, V>} store @returns {(key: unknown, value: V) => () => void} */
     function setter(store) {
         return (key, value) => {
             if (disposed) throw new Error('[agent-scope] 作用域已释放');
@@ -179,6 +185,7 @@ export function createAgentScope(meta = {}) {
     const setVar = setter(vars);
 
     /** 用一份 preset 初始化作用域（工具集 / 提示片段 / 变量）。 */
+    /** @param {unknown} preset @returns {ReturnType<typeof normalizeAgentPreset>} */
     function applyPreset(preset) {
         const p = normalizeAgentPreset(preset);
         for (const name of p.tools) setTool(name, true);
@@ -201,9 +208,9 @@ export function createAgentScope(meta = {}) {
         setPrompt,
         setVar,
         applyPreset,
-        hasTool: (key) => tools.has(textOf(key).trim()),
-        getPrompt: (key) => prompts.get(textOf(key).trim()),
-        getVar: (key) => vars.get(textOf(key).trim()),
+        hasTool: (/** @type {unknown} */ key) => tools.has(textOf(key).trim()),
+        getPrompt: (/** @type {unknown} */ key) => prompts.get(textOf(key).trim()),
+        getVar: (/** @type {unknown} */ key) => vars.get(textOf(key).trim()),
         toolNames: () => [...tools.keys()],
         promptIds: () => [...prompts.keys()],
         varKeys: () => [...vars.keys()],

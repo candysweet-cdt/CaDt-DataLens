@@ -1,3 +1,4 @@
+// @ts-check
 // AI 面板 Git 快捷操作：动作表 + 预设提示词（纯函数，无 DOM）。
 // 菜单只负责把提示词注入当前会话，具体提交/推送/拉取由 AI 通过
 // run_command / ask_user / write_file 完成，权限与审批沿用当前会话设置。
@@ -54,12 +55,14 @@ const BEHAVIOR_RULES = [
     '- repository（远端名数组）：推送时按其中列出的每个 git remote 逐一执行 git push <远端名> <分支>；字段缺失或为空数组时退回默认行为（推当前分支的上游，无上游按 autoSetUpstream 处理），不要臆造远端名。',
 ].join('\n');
 
+/** @param {string} root @param {string} [branch] @returns {string} */
 function repoLine(root, branch) {
     const path = String(root || '').trim() || '（当前工作区）';
     const tip = String(branch || '').trim();
     return '工作区：' + path + (tip ? '\n当前分支：' + tip : '');
 }
 
+/** @param {string} root @param {string} [branch] @returns {string} */
 function commitFlow(root, branch) {
     return [
         '［Git 快捷操作 · 提交代码］',
@@ -79,6 +82,7 @@ function commitFlow(root, branch) {
     ].join('\n');
 }
 
+/** @param {string} root @param {string} [branch] @returns {string} */
 function pushFlow(root, branch) {
     const tip = String(branch || '').trim();
     return [
@@ -99,6 +103,7 @@ function pushFlow(root, branch) {
     ].join('\n');
 }
 
+/** @param {string} root @param {string} [branch] @returns {string} */
 function pullFlow(root, branch) {
     return [
         '［Git 快捷操作 · 拉取代码］',
@@ -117,6 +122,7 @@ function pullFlow(root, branch) {
     ].join('\n');
 }
 
+/** @param {string} root @param {string} [branch] @returns {string} */
 function commitPushFlow(root, branch) {
     const tip = String(branch || '').trim();
     return [
@@ -142,6 +148,7 @@ function commitPushFlow(root, branch) {
     ].join('\n');
 }
 
+/** @param {string} root @returns {string} */
 function cognitionMaintainFlow(root) {
     return [
         '［快捷操作 · 维护认知索引］',
@@ -159,6 +166,7 @@ function cognitionMaintainFlow(root) {
     ].join('\n');
 }
 
+/** @param {string} root @param {string} [branch] @returns {string} */
 function releaseNotesFlow(root, branch) {
     return [
         '［快捷操作 · 生成更新日志］',
@@ -175,6 +183,7 @@ function releaseNotesFlow(root, branch) {
     ].join('\n');
 }
 
+/** @param {string} id @param {{root?: string, branch?: string} | null | undefined} [context] @returns {string} */
 export function buildGitActionPrompt(id, context) {
     const root = (context && context.root) || '';
     const branch = (context && context.branch) || '';

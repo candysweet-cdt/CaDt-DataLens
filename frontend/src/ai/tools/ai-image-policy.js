@@ -1,3 +1,4 @@
+// @ts-check
 // ai-image-policy.js：AI 图片三层限制的前端消费端——投影拉取 + 两层准入纯函数。
 //
 // 数值的单一真源在 Go 的 internal/aiimagepolicy（经 Wails 绑定 AIImageLimits 投影过来），
@@ -11,7 +12,22 @@
 //   - 请求预算 ≡ dsh 的 maxMessageImageBytes 在请求层的形态（真正进模型的总量）
 // 所有校验只返回结果、不 flash，提示文案与展示交给调用方（与 Go 侧 ValidateBatch 同序）。
 
+/**
+ * 图片三层限制（Go internal/aiimagepolicy 投影的归一化形状）。
+ * @typedef {Object} ImageLimits
+ * @property {number} maxImagesPerMessage
+ * @property {number} maxSourceImageBytes
+ * @property {number} maxMessageSourceBytes
+ * @property {number} maxImagePixels
+ * @property {number} maxImageDimension
+ * @property {number} maxNormalizedDimension
+ * @property {number} maxNormalizedBase64
+ * @property {number} maxRequestImageBytes
+ * @property {ReadonlyArray<string>} mediaTypes
+ */
+
 // 与 Go internal/aiimagepolicy 镜像的默认值（Wails 绑定未就绪时的兜底）。
+/** @type {Readonly<Record<string, number | ReadonlyArray<string>>>} */
 export const DEFAULT_IMAGE_LIMITS = Object.freeze({
     maxImagesPerMessage: 10,
     maxSourceImageBytes: 50 * 1024 * 1024,
@@ -41,16 +57,19 @@ const SOURCE_EXTRA_MEDIA_TYPES = ['image/bmp', 'image/svg+xml', 'image/jpg', 'im
 
 // 把后端投影归一化成前端可用的形状：缺字段回落到默认值，mediaTypes 保证是数组。
 // 远端/绑定返回 null 或字段残缺都不能让前端拿到 undefined 阈值（会导致比较恒 false）。
+/** @param {unknown} raw @returns {ImageLimits} */
 export function normalizeImageLimits(raw) {
     const base = DEFAULT_IMAGE_LIMITS;
-    if (!raw || typeof raw !== 'object') return base;
+    if (!raw || typeof raw !== 'object') return /** @type {ImageLimits} */ (base);
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    /** @param {string} key @returns {number} */
     const pick = (key) => {
-        const value = Number(raw[key]);
-        return Number.isFinite(value) && value > 0 ? value : base[key];
+        const value = Number(rec[key]);
+        return Number.isFinite(value) && value > 0 ? value : /** @type {number} */ (base[key]);
     };
-    const mediaTypes = Array.isArray(raw.mediaTypes) && raw.mediaTypes.length
-        ? raw.mediaTypes.filter((mime) => typeof mime === 'string' && mime)
-        : Array.from(base.mediaTypes);
+    const mediaTypes = /** @type {string[]} */ (Array.isArray(rec.mediaTypes) && rec.mediaTypes.length
+        ? (/** @type {ReadonlyArray<unknown>} */ (rec.mediaTypes)).filter((/** @type {unknown} */ mime) => typeof mime === 'string' && mime)
+        : Array.from(/** @type {ReadonlyArray<string>} */ (DEFAULT_IMAGE_LIMITS.mediaTypes)));
     return {
         maxImagesPerMessage: pick('maxImagesPerMessage'),
         maxSourceImageBytes: pick('maxSourceImageBytes'),
@@ -66,10 +85,14 @@ export function normalizeImageLimits(raw) {
 
 // 投影仓库：load() 拉一次，get() 供各处读取。绑定缺失不是错误——静默用默认值。
 // 与 dsh「投影键缺席 = 不预检」的差别：这里改用内置快照兜底，因为 CaDt 的阈值恒有值。
+/** @param {{backend?: import('../../types/backend').Backend}} [deps] */
 export function createImagePolicyStore(deps) {
-    const backend = deps && deps.backend ? deps.backend : {};
-    let limits = DEFAULT_IMAGE_LIMITS;
+    // 绑定缺失不是错误：收窄成 Partial，缺方法时静默用默认值
+    const backend = /** @type {Partial<import('../../types/backend').Backend>} */ (deps && deps.backend ? deps.backend : {});
+    /** @type {ImageLimits} */
+    let limits = /** @type {ImageLimits} */ (DEFAULT_IMAGE_LIMITS);
     let loaded = false;
+    /** @type {Promise<ImageLimits> | null} */
     let pending = null;
 
     async function load() {
@@ -94,12 +117,14 @@ export function createImagePolicyStore(deps) {
         get: () => limits,
         isLoaded: () => loaded,
         // 测试与边界演练用：直接替换当前限制
-        set: (next) => { limits = normalizeImageLimits(next); },
+        set: (/** @type {unknown} */ next) => { limits = normalizeImageLimits(next); },
     };
 }
 
+/** @param {unknown} saved @returns {number} */
 function bytesOf(saved) {
-    const data = saved && saved.data;
+    const src = /** @type {{data?: unknown} | null | undefined} */ (saved);
+    const data = src && src.data;
     return typeof data === 'string' ? data.length : 0;
 }
 
@@ -107,8 +132,9 @@ function bytesOf(saved) {
 // existing 为当前已附加的图片（已归一化的载荷，用它取源字节不现实——这里只数张数），
 // incoming 为待加入的原始文件（{size, type}），按文件名/大小/类型判断。
 // 返回 {ok:true} 或 {ok:false, code, reason}。
+/** @param {ImageLimits | null | undefined} limits @param {unknown} existingImages @param {unknown} incoming @returns {{ok: boolean, code?: string, reason?: string}} */
 export function checkSourceBatch(limits, existingImages, incoming) {
-    const list = limits || DEFAULT_IMAGE_LIMITS;
+    const list = /** @type {ImageLimits} */ (limits || DEFAULT_IMAGE_LIMITS);
     const current = Array.isArray(existingImages) ? existingImages.length : 0;
     const files = Array.isArray(incoming) ? incoming : [];
     if (!files.length) return {ok: true};
@@ -155,8 +181,9 @@ export function checkSourceBatch(limits, existingImages, incoming) {
 
 // 请求预算层校验：图片已归一化成 {mime, data(base64), bytes...}，在组装请求前调用。
 // 单张超归一化上限、合计超请求预算是两条独立红线（与 Go ValidateBatch 同序）。
+/** @param {ImageLimits | null | undefined} limits @param {unknown} images @returns {{ok: boolean, code?: string, reason?: string}} */
 export function checkRequestBudget(limits, images) {
-    const list = limits || DEFAULT_IMAGE_LIMITS;
+    const list = /** @type {ImageLimits} */ (limits || DEFAULT_IMAGE_LIMITS);
     const items = Array.isArray(images) ? images : [];
     if (!items.length) return {ok: true};
     let total = 0;
