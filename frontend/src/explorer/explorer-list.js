@@ -1,3 +1,4 @@
+// @ts-check
 // explorer-list.js：资源管理器扁平列表视图引擎（BFS 扫描 + 渲染 + 静默刷新）。
 // 从 explorer.js 拆出（frontend-split-phase3 X1，同域兄弟模块）：树/列表共享的选择状态、
 // 渲染辅助与 options 经 deps 注入，let 状态一律 getter/setter 活引用。函数体逐字搬移
@@ -5,6 +6,62 @@
 import {createFileIcon} from '../core/fileicons.js';
 import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.js';
 
+/** 目录条目（readDir / 扫描结果与选择节点共用的最小形状）。
+ * @typedef {{path: string, name: string, isDir: boolean}} ExplorerListEntry
+ */
+/** 扁平列表模块内状态。
+ * @typedef {Object} ExplorerListState
+ * @property {string | null} root
+ * @property {ExplorerListEntry[]} entries
+ * @property {boolean} tooMany 超出目录数 / 条目数硬上限
+ * @property {string} error
+ * @property {boolean} loading
+ * @property {boolean} loaded
+ * @property {number} token 请求令牌：过期扫描直接丢弃
+ * @property {number} dirMtime 根目录 mtime（静默刷新的免扫依据）
+ */
+/**
+ * 宿主接线（explorer.js 构造时注入；options 直通 + 宿主辅助 + 共享状态访问器三类）。
+ * @typedef {Object} ExplorerListDeps
+ * @property {HTMLElement} body 列表容器
+ * @property {(dir: string, limit: number) => Promise<{mtime?: number, truncated?: boolean, entries?: ExplorerListEntry[]} | null>} readDir 目录读取
+ * @property {((root: string) => unknown) | undefined} [dirMtime] 目录 mtime 查询（未接线时跳过免扫）
+ * @property {((path: string) => void) | undefined} [openPath] 打开文件
+ * @property {(() => void) | undefined} [openFileDialog] 打开文件对话框
+ * @property {((info: {kind: string, name: string, path: string, isDir: boolean}, x: number, y: number, extra: unknown) => void) | undefined} [onContextMenu] 右键菜单
+ * @property {number} readLimit 单目录读取上限（透传 readDir）
+ * @property {number} listReadLimit 扁平扫描总条目上限
+ * @property {(a: string | null, b: string | null) => boolean} samePath 路径比较键
+ * @property {(a: ExplorerListEntry, b: ExplorerListEntry) => number} compareEntries 条目排序
+ * @property {(tag: string, cls?: string, text?: string) => HTMLElement} el DOM 工厂
+ * @property {(name: string) => boolean} canList 是否为可列出的数据文件
+ * @property {ReadonlySet<string>} skipDirs 忽略目录名表（宿主与文件系统通知共用）
+ * @property {(msg: string, actionLabel?: string, onAction?: () => void) => HTMLElement} emptyState 空态占位
+ * @property {(msg: string) => HTMLElement} statusRow 尾部状态行
+ * @property {() => void} updateTitle
+ * @property {() => void} updateSelectionBoundaries
+ * @property {() => void} scrollToActive
+ * @property {(path: string) => boolean} selectionHas
+ * @property {(node: ExplorerListEntry, extend?: boolean) => void} selectRangeTo
+ * @property {(node: ExplorerListEntry) => void} toggleSelection
+ * @property {(node: ExplorerListEntry) => void} selectOnly
+ * @property {(node: ExplorerListEntry) => void} selectForContext
+ * @property {() => string} listRootPath
+ * @property {(path: string) => string} parentDirOf
+ * @property {(() => string[]) | undefined} [getSelectionPaths] 选中路径列表（拖拽源用）
+ * @property {(() => boolean) | undefined} [canDrag] 是否允许应用内拖拽
+ * @property {() => string} getMode
+ * @property {() => boolean} getVisible
+ * @property {() => string | null} getActivePath
+ * @property {() => boolean} getFocused
+ * @property {() => string} getFilterText
+ * @property {() => string[]} getCutPaths
+ * @property {() => Array<{path: string}>} getSelection
+ * @property {(items: Array<{path: string}>) => void} setSelection
+ * @property {() => string | null} getAnchorPath
+ * @property {(path: string | null) => void} setAnchorPath
+ */
+/** @param {ExplorerListDeps} deps */
 export function createExplorerList(deps) {
     // options 直通
     const body = deps.body;
@@ -53,11 +110,13 @@ export function createExplorerList(deps) {
     const LIST_DEPTH_LIMIT = 12;    // 嵌套深度上限
 
     // 列表状态与「切换根/切换文件后滚到当前行」标记随域迁入
+    /** @type {ExplorerListState} */
     let listState = {root: null, entries: [], tooMany: false, error: '', loading: false, loaded: false, token: 0, dirMtime: 0};
     let listRevealPending = false;
 
     // 递归扫描 root 下所有受支持文件（BFS，带目录数/深度/条目数硬上限）。
     // 根目录读取失败视为整体失败（抛出），子目录失败跳过（无权限等）。
+    /** @param {string} root @param {number} token @returns {Promise<{files: ExplorerListEntry[], truncated: boolean, mtime: number} | null>} token 过期返回 null */
     async function scanListEntries(root, token) {
         const files = [];
         let truncated = false;
@@ -70,7 +129,7 @@ export function createExplorerList(deps) {
                 truncated = true;
                 break;
             }
-            const {path: dir, depth} = queue.shift();
+            const {path: dir, depth} = /** @type {{path: string, depth: number}} */ (queue.shift());
             visited++;
             let result;
             try {
@@ -103,6 +162,7 @@ export function createExplorerList(deps) {
         return {files, truncated, mtime: rootMtime};
     }
 
+    /** @param {boolean} [force] */
     async function loadList(force) {
         const root = listRootPath();
         if (!root) {
@@ -127,7 +187,8 @@ export function createExplorerList(deps) {
             listState.error = '';
         } catch (e) {
             if (token !== listState.token) return;
-            listState.error = String((e && e.message) || e);
+            // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
+            listState.error = String((e && /** @type {{message?: string}} */ (e).message) || e);
         } finally {
             if (token === listState.token) {
                 listState.loading = false;
@@ -137,6 +198,7 @@ export function createExplorerList(deps) {
         }
     }
 
+    /** @param {ExplorerListEntry} entry @returns {HTMLElement} */
     function listRow(entry) {
         const row = el('div', 'sb-row sb-list-row' + (samePath(entry.path, getActivePath()) ? ' current' : '') +
             (selectionHas(entry.path) ? ' selected' : '') +
@@ -157,10 +219,11 @@ export function createExplorerList(deps) {
             // 当前行没被选中时不拖走别处选中的项（与树视图 dragstart 的 selectOnly 语义一致）
             const selected = (typeof getSelectionPaths === 'function' ? getSelectionPaths() : []) || [];
             const list = selected.includes(entry.path) ? selected : [entry.path];
+            const dt = /** @type {DataTransfer} */ (e.dataTransfer);
             try {
-                e.dataTransfer.effectAllowed = 'copyMove';
-                e.dataTransfer.setData('text/plain', list.join('\n'));
-                e.dataTransfer.setData(INTERNAL_PATHS_MIME, encodeDropPaths(list));
+                dt.effectAllowed = 'copyMove';
+                dt.setData('text/plain', list.join('\n'));
+                dt.setData(INTERNAL_PATHS_MIME, encodeDropPaths(list));
             } catch (err) {}
         });
         row.append(createFileIcon(entry.name, 'sb-icon'), el('span', 'sb-name', entry.name));
@@ -224,7 +287,7 @@ export function createExplorerList(deps) {
             updateSelectionBoundaries();
             if (getFocused()) {
                 const row = body.querySelector('.sb-row.anchor') || body.querySelector('.sb-row.selected');
-                if (row) row.focus({preventScroll: true});
+                if (row) (/** @type {HTMLElement} */ (row)).focus({preventScroll: true});
             }
         }
         // 只有切换根/切换文件等主动动作才把当前文件滚进视野；静默刷新一律保持滚动位置
@@ -252,7 +315,8 @@ export function createExplorerList(deps) {
             scan = await scanListEntries(root, token);
         } catch (e) {
             if (token !== listState.token || getMode() !== 'list' || !samePath(root, listRootPath()) || listState.loading) return;
-            const message = String((e && e.message) || e);
+            // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
+            const message = String((e && /** @type {{message?: string}} */ (e).message) || e);
             if (listState.error !== message) {
                 listState.error = message;
                 listState.loaded = true;
