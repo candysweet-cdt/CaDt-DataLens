@@ -8,7 +8,7 @@ import {
     kindLabel, encodeRowKey, decodeRowKey, rowKeyOf, rowKeysMap,
     FILTER_OPS, filterOpNeedsValue, formatElapsed, rowEstimateLabel,
     dirtySummary, tableEditable, confirmReasonLabel, buildDDL,
-} from '../../src/db/db-model.js';
+} from '../../src/db/db-model.ts';
 
 const META = {
     pk: ['id'],

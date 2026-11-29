@@ -1,4 +1,4 @@
-// db-model.js：数据库连接页的纯函数——行键编解码、筛选算子、状态文案、修改摘要。
+// db-model.ts：数据库连接页的纯函数——行键编解码、筛选算子、状态文案、修改摘要。
 // 无 DOM、无依赖（core 层纯函数模块），测试在 frontend/test/db/db-model.test.mjs。
 
 // 结果行数的默认值与硬上限：与 Go 侧 internal/dbclient 的 rowDefault / rowMax 以及
@@ -7,8 +7,22 @@
 export const DB_ROW_DEFAULT = 500;
 export const DB_ROW_MAX = 5000;
 
+// 边界动态数据（表元数据 / 数据行 / 修改摘要）按读写字段收窄。
+type Dict = Record<string, any>;
+interface ColumnMeta {name?: string; type?: string; notNull?: boolean; default?: unknown; [key: string]: unknown}
+interface TableMeta {
+    table?: string; kind?: string; editable?: boolean;
+    pk?: string[]; columns?: ColumnMeta[];
+    indexes?: Array<{name?: string, unique?: boolean, columns?: string[]}>;
+    [key: string]: unknown;
+}
+interface DirtyState {
+    updates?: {size: number}; deletes?: {size: number}; inserts?: unknown[];
+    [key: string]: unknown;
+}
+
 /** 会话类型的展示名（插件 kind 由 db-plugin.js 按注册表解析，不走这里）。 */
-export function kindLabel(kind) {
+export function kindLabel(kind: string | undefined): string {
     switch (kind) {
         case 'sqlite': return 'SQLite';
         case 'mysql': return 'MySQL';
@@ -26,14 +40,13 @@ export const REDIS_KEY_SEP = ':';
 /**
  * redisPrefixTree 把扁平键列表聚合为前缀组 + 叶子的树（§5.4 的 key 虚拟树数据面）。
  * 同名前缀组与叶子共存时组名后缀 '/' 区分（user: 与 user:1001）。
- * @param {string[]} keys 键名全量
- * @returns {{groups: string[], leaves: string[]}} 本层结构——groups 是子前缀名（不含分隔符），
+ * @returns 本层结构——groups 是子前缀名（不含分隔符），
  *   leaves 是本层的叶子键名（完整键，供打开标签页精确传值）
  */
-export function redisPrefixTree(keys, prefix) {
+export function redisPrefixTree(keys: string[] | null | undefined, prefix: unknown): {groups: string[], leaves: string[]} {
     const base = typeof prefix === 'string' && prefix !== '' ? prefix + REDIS_KEY_SEP : '';
-    const groups = [];
-    const leaves = [];
+    const groups: string[] = [];
+    const leaves: string[] = [];
     for (const key of keys || []) {
         if (!key.startsWith(base)) continue;
         const rest = key.slice(base.length);
@@ -52,13 +65,13 @@ export function redisPrefixTree(keys, prefix) {
 }
 
 /** redisGroupPrefix 组节点的完整前缀（SCAN MATCH 参数用，组名本身不含尾分隔符）。 */
-export function redisGroupPrefix(prefix, group) {
+export function redisGroupPrefix(prefix: unknown, group: string): string {
     const base = typeof prefix === 'string' && prefix !== '' ? prefix + REDIS_KEY_SEP : '';
     return base + group;
 }
 
 /** redisKeyDisplayName 非 UTF-8 键名的显示转义（操作仍传精确键名）。 */
-export function redisKeyDisplayName(name) {
+export function redisKeyDisplayName(name: string): string {
     let printable = true;
     for (let i = 0; i < name.length; i++) {
         const c = name.charCodeAt(i);
@@ -76,7 +89,7 @@ export function redisKeyDisplayName(name) {
 }
 
 /** redisTTLLabel TTL 角标文案（-1 永久 / 秒数人性化）。 */
-export function redisTTLLabel(ttl) {
+export function redisTTLLabel(ttl: number): string {
     if (ttl === -1) return '永久';
     if (ttl <= 0) return '';
     if (ttl < 60) return ttl + 's';
@@ -86,7 +99,7 @@ export function redisTTLLabel(ttl) {
 }
 
 /** redisTTLDraftAction TTL 输入语义：0 是删除确认，-1 是永久，其余负数非法。 */
-export function redisTTLDraftAction(ttl) {
+export function redisTTLDraftAction(ttl: number): 'invalid' | 'persist' | 'delete' | 'set' {
     if (!Number.isFinite(ttl) || ttl < -1) return 'invalid';
     if (ttl === -1) return 'persist';
     if (ttl === 0) return 'delete';
@@ -94,17 +107,17 @@ export function redisTTLDraftAction(ttl) {
 }
 
 /** 行主键编解码：PK 值用 \x1f 连接（值里不可能出现单元分隔符的可靠分隔）。 */
-export function encodeRowKey(pkValues) {
+export function encodeRowKey(pkValues: unknown[] | null | undefined): string {
     return (pkValues || []).map((v) => (v == null ? '' : String(v))).join('\x1f');
 }
 
-export function decodeRowKey(key) {
+export function decodeRowKey(key: unknown): string[] {
     return String(key || '').split('\x1f');
 }
 
 /** 从一行数据提取主键值（按 meta.PK 列名对位）。 */
-export function rowKeyOf(meta, row, columns) {
-    const pkValues = [];
+export function rowKeyOf(meta: TableMeta, row: unknown[], columns: string[]): string {
+    const pkValues: unknown[] = [];
     for (const name of meta.pk || []) {
         const idx = columns.indexOf(name);
         pkValues.push(idx >= 0 ? row[idx] : '');
@@ -113,8 +126,8 @@ export function rowKeyOf(meta, row, columns) {
 }
 
 /** 从一行数据提取主键定位 map（列名 → 原值）。 */
-export function rowKeysMap(meta, row, columns) {
-    const map = {};
+export function rowKeysMap(meta: TableMeta, row: unknown[], columns: string[]): Dict {
+    const map: Dict = {};
     for (const name of meta.pk || []) {
         const idx = columns.indexOf(name);
         map[name] = idx >= 0 ? row[idx] : '';
@@ -135,19 +148,19 @@ export const FILTER_OPS = [
     {value: 'notNull', label: '非 NULL'},
 ];
 
-export function filterOpNeedsValue(op) {
+export function filterOpNeedsValue(op: string): boolean {
     return op !== 'null' && op !== 'notNull';
 }
 
 /** 耗时文案：<1s 显示毫秒，否则显示秒。 */
-export function formatElapsed(ms) {
+export function formatElapsed(ms: unknown): string {
     const n = Number(ms) || 0;
     if (n < 1000) return n + ' ms';
     return (n / 1000).toFixed(2) + ' s';
 }
 
 /** 行估算文案（information_schema 的估计值，以「约」开头；0 表示未知不显示）。 */
-export function rowEstimateLabel(n) {
+export function rowEstimateLabel(n: unknown): string {
     const v = Number(n) || 0;
     if (v <= 0) return '';
     if (v >= 1000000) return '约 ' + (v / 1000000).toFixed(1) + 'M 行';
@@ -156,9 +169,9 @@ export function rowEstimateLabel(n) {
 }
 
 /** 待提交修改摘要：{updates, deletes, inserts} → 「3 处修改 · 1 行待删 · 2 行待插」。 */
-export function dirtySummary(dirty) {
+export function dirtySummary(dirty: DirtyState | null | undefined): string {
     if (!dirty) return '';
-    const parts = [];
+    const parts: string[] = [];
     if (dirty.updates && dirty.updates.size) parts.push(dirty.updates.size + ' 处修改');
     if (dirty.deletes && dirty.deletes.size) parts.push(dirty.deletes.size + ' 行待删');
     if (dirty.inserts && dirty.inserts.length) parts.push(dirty.inserts.length + ' 行待插');
@@ -167,13 +180,13 @@ export function dirtySummary(dirty) {
 
 /** 表是否可编辑：有主键、非视图、会话允许编辑，且全局只读锁未开。
  *（Go 侧 meta.editable 是权威判定；这里把主键/视图再查一遍，UI 层双保险。） */
-export function tableEditable(meta, sessionEditable, globalReadonly) {
+export function tableEditable(meta: TableMeta | null | undefined, sessionEditable: unknown, globalReadonly: unknown): boolean {
     return !!(meta && meta.editable && sessionEditable && !globalReadonly &&
         meta.kind !== 'view' && (meta.pk || []).length);
 }
 
 /** 确认原因 → 提示文案（与 Go guard.go 的 confirmDanger / confirmMissingWhere 对应）。 */
-export function confirmReasonLabel(reason) {
+export function confirmReasonLabel(reason: string | undefined): string {
     if (reason === 'danger') return '危险操作';
     if (reason === 'missingWhere') return '缺 WHERE（全表生效）';
     return reason || '';
@@ -182,9 +195,9 @@ export function confirmReasonLabel(reason) {
 /** buildDDL 从表元数据生成建表语句（复制/导出 DDL 用）。
  * 方言：MySQL 反引号、SQLite 双引号；列定义 + 主键（单列落列内、复合落表级）+ 索引；
  * 朴素还原——不虚构引擎参数（ENGINE/CHARSET）与自增，导出的就是元数据里能确证的部分。 */
-export function buildDDL(kind, meta) {
+export function buildDDL(kind: string | undefined, meta: TableMeta | null | undefined): string {
     if (!meta || !meta.table) return '';
-    const q = (name) => (kind === 'mysql'
+    const q = (name: unknown) => (kind === 'mysql'
         ? '`' + String(name).replace(/`/g, '``') + '`'
         : '"' + String(name).replace(/"/g, '""') + '"');
     const pk = meta.pk || [];
@@ -208,7 +221,7 @@ export function buildDDL(kind, meta) {
     return stmts.join(';\n\n') + ';';
 }
 
-function defaultLiteral(v) {
+function defaultLiteral(v: string): string {
     const s = String(v);
     if (/^null$/i.test(s)) return 'NULL';
     if (/^-?\d+(\.\d+)?$/.test(s)) return s; // 数字字面量裸值

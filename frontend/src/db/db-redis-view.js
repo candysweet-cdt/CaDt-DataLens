@@ -10,7 +10,7 @@
 import {iconSvg} from '../core/icons.ts';
 import {createInput, createNumber, createSelect, createTextarea} from '../core/form-controls.js';
 import {createDbGrid} from './db-grid-core.ts';
-import {redisTTLLabel, redisTTLDraftAction} from './db-model.js';
+import {redisTTLLabel, redisTTLDraftAction} from './db-model.ts';
 
 // redisTypeLabel 类型徽标文案
 function redisTypeLabel(type) {

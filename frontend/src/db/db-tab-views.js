@@ -7,7 +7,7 @@ import {createTextarea} from '../core/form-controls.js';
 import {createDbQueryEditor} from './db-query-editor.ts';
 import {createDbTablePane} from './db-table-grid.js';
 import {createDbRedisKeyPane} from './db-redis-view.js';
-import {kindLabel} from './db-model.js';
+import {kindLabel} from './db-model.ts';
 import {isPluginDbKind, pluginDbDriverOf} from './db-plugin.js';
 import {ensureSession, getSessionState, disconnectSession, reconnectSession, subscribeSession} from './db-sessions.ts';
 

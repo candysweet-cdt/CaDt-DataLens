@@ -15,7 +15,7 @@ import {
     rowKeyOf, rowKeysMap, FILTER_OPS, filterOpNeedsValue,
     rowEstimateLabel, dirtySummary, tableEditable, formatElapsed, buildDDL,
     DB_ROW_DEFAULT, DB_ROW_MAX,
-} from './db-model.js';
+} from './db-model.ts';
 
 const PAGE_SIZES = [10, 100, 250, DB_ROW_DEFAULT, 1000, DB_ROW_MAX]; // 档位；末档 = 服务端 rowMax 上限（「所有」）
 const DEFAULT_PAGE_SIZE = DB_ROW_DEFAULT;

@@ -25,7 +25,7 @@ import {AI_PROVIDER_MAX_HEADERS, AI_PROVIDER_MAX_BODY_KEYS, AI_PROVIDER_MAX_BODY
 import {WORKTREE_PATCH_LIMIT} from '../../src/ai/tools/ai-worktree.js';
 import {SEARCH_DEFAULT_LIMIT, SEARCH_HARD_LIMIT} from '../../src/ai/tools/ai-search-advanced.js';
 import {WIPEGUARD_SNAPSHOT_INTERVAL_MS} from '../../src/ai/security/ai-wipeguard.js';
-import {DB_ROW_DEFAULT, DB_ROW_MAX} from '../../src/db/db-model.js';
+import {DB_ROW_DEFAULT, DB_ROW_MAX} from '../../src/db/db-model.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); // 仓库根
 const KIB = 1024;
