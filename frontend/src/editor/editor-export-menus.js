@@ -123,6 +123,8 @@ function showImageMenu(doc, x, y) {
             }
         }},
         {sep: true},
+        // 图片信息（候选功能路线图 §4.6）：与工具条「信息」开关同一入口
+        {label: '图片信息', icon: 'info', disabled: !doc.path || !(deps.backend && deps.backend.ReadImageInfo), action: () => deps.toggleImageInfo && deps.toggleImageInfo(doc)},
         ...deps.aiReferenceFileMenuItems(doc),
         {label: '复制文件路径', icon: 'copy', disabled: !doc.path, action: () => deps.copyText(doc.path, '路径')},
         {label: '打开文件位置', icon: 'folder', disabled: !doc.path, action: () => deps.showPathInFolder(doc.path)},

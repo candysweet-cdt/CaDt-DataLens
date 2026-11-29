@@ -5,6 +5,10 @@
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接
 // applyAceMode / updateStatus / showBanner / syncTabViewTools /
 // patchMarkdownPreview / renderMarkdownBlocksHtml 的转发箭头。
+import {iconSvg} from '../core/icons.js';
+import {imagePickPoint, formatColorHex, formatColorRgb} from '../core/image-pick.js';
+import {formatBytes} from '../core/humanize.js';
+
 export function createEditorSplitPreview(deps) {
 
 function createMarkdownPreview(doc) {
@@ -681,15 +685,35 @@ function createImageView(doc) {
     });
     canvas.appendChild(img);
     scroll.append(canvas, status);
-    wrap.appendChild(scroll);
+    // 工具条（image-tools.md §3.3 / 路线图 §4.6）：信息开关 + 取色开关；布局在滚动区上方
+    const toolbar = document.createElement('div');
+    toolbar.className = 'image-preview-toolbar';
+    const infoBtn = document.createElement('button');
+    infoBtn.className = 'image-tool-btn';
+    infoBtn.type = 'button';
+    infoBtn.dataset.tip = '图片信息（格式 / 尺寸 / EXIF / GPS 摘要）';
+    infoBtn.innerHTML = iconSvg('info');
+    infoBtn.addEventListener('click', () => toggleImageInfo(doc));
+    const pickBtn = document.createElement('button');
+    pickBtn.className = 'image-tool-btn';
+    pickBtn.type = 'button';
+    pickBtn.dataset.tip = '取色（点击复制 Hex，Shift+点击复制 RGB，Esc 退出）';
+    pickBtn.innerHTML = iconSvg('eyedropper');
+    pickBtn.addEventListener('click', () => toggleImagePick(doc));
+    toolbar.append(infoBtn, pickBtn);
+    doc.imageInfoBtn = infoBtn;
+    doc.imagePickBtn = pickBtn;
+    wrap.append(toolbar, scroll);
     doc.pane.appendChild(wrap);
     doc.imageEl = wrap;
+    doc.imageToolbar = toolbar;
     doc.imageScroll = scroll;
     doc.imageCanvas = canvas;
     doc.imageNode = img;
     doc.imageStatus = status;
 
     scroll.addEventListener('pointerdown', (e) => {
+        if (doc.imagePickMode) return; // 取色模式下平移短路（image-tools.md §3.4），退出恢复
         if (e.button !== 0) return;
         if (scroll.scrollWidth <= scroll.clientWidth + 1 && scroll.scrollHeight <= scroll.clientHeight + 1) return;
         e.preventDefault();
@@ -788,6 +812,7 @@ function loadImagePreview(doc) {
         : Promise.reject(new Error('当前后端不支持图片预览'));
     Promise.resolve(load).then((url) => {
         doc.imageLoading = false;
+        if (!doc.pane) return; // 文档已关闭（审查 P2：迟到回包不写已摘除 DOM）
         if (!url || !doc.imageNode) throw new Error('图片数据为空');
         doc.imageUrl = url;
         doc.imageNode.src = url;
@@ -802,6 +827,227 @@ function loadImagePreview(doc) {
             deps.switchMode('binary');
         }
     });
+}
+
+// —— 图片信息面板（候选功能路线图 §4.6）：可折叠，数据走 backend.ReadImageInfo（每次打开重取，迟到结果不碰 DOM）——
+const ORIENTATION_LABELS = {
+    1: '正常', 2: '水平翻转', 3: '旋转 180°', 4: '垂直翻转',
+    5: '转置', 6: '顺时针 90°', 7: '反转置', 8: '逆时针 90°',
+};
+
+function toggleImageInfo(doc) {
+    if (!doc || !doc.imageEl) return;
+    if (doc.imageInfoEl) {
+        doc.imageInfoEl.remove();
+        doc.imageInfoEl = null;
+        if (doc.imageInfoBtn) doc.imageInfoBtn.classList.remove('active');
+        return;
+    }
+    const panel = document.createElement('div');
+    panel.className = 'image-info-panel';
+    panel.textContent = '读取中…';
+    doc.imageToolbar.after(panel);
+    doc.imageInfoEl = panel;
+    if (doc.imageInfoBtn) doc.imageInfoBtn.classList.add('active');
+    const load = deps.backend && deps.backend.ReadImageInfo
+        ? Promise.resolve(deps.backend.ReadImageInfo(doc.path))
+        : Promise.reject(new Error('当前后端不支持图片信息'));
+    load.then((info) => {
+        if (doc.imageInfoEl !== panel) return; // 面板已被关闭：迟到结果不再碰 DOM
+        renderImageInfo(panel, info);
+    }).catch((e) => {
+        if (doc.imageInfoEl !== panel) return;
+        panel.textContent = '读取失败：' + ((e && e.message) || e);
+    });
+}
+
+function renderImageInfo(panel, info) {
+    if (!info) {
+        panel.textContent = '无信息';
+        return;
+    }
+    panel.textContent = '';
+    const rows = [];
+    const add = (label, value) => {
+        if (value === undefined || value === null || value === '') return;
+        const row = document.createElement('div');
+        row.className = 'image-info-row';
+        const name = document.createElement('span');
+        name.className = 'image-info-name';
+        name.textContent = label;
+        const val = document.createElement('span');
+        val.className = 'image-info-value';
+        val.textContent = String(value);
+        row.append(name, val);
+        rows.push(row);
+    };
+    add('格式', (info.format || '').toUpperCase());
+    if (info.width && info.height) add('尺寸', info.width + ' × ' + info.height + ' px');
+    if (Number(info.size) > 0) add('大小', formatBytes(Number(info.size)));
+    add('修改时间', info.modTime);
+    add('相机', info.camera);
+    add('镜头', info.lens);
+    add('拍摄时间', info.takenAt);
+    if (info.orientation) add('方向', ORIENTATION_LABELS[info.orientation] || ('方向 ' + info.orientation));
+    add('曝光', info.exposure);
+    add('光圈', info.fNumber);
+    add('ISO', info.iso ? String(info.iso) : '');
+    add('焦距', info.focalLength);
+    add('GPS', info.hasGps ? '有 · ' + (info.gpsSummary || '') : '无');
+    // 无 EXIF 明示（验收口径：显示「无」，不报错）；JPEG / TIFF 才有 EXIF 通道
+    if (!(info.format === 'jpeg' || info.format === 'tiff')) add('EXIF', '无');
+    if (info.mock) add('来源', 'dev mock');
+    if (!rows.length) {
+        panel.textContent = '无信息';
+        return;
+    }
+    for (const row of rows) panel.appendChild(row);
+}
+
+// —— 取色模式（docs/unfinished-plans/image-tools.md）：离屏采样 + 放大镜 + 点击复制 ——
+const PICK_LENS_PX = 7; // 放大镜采样 7×7 源像素
+
+function toggleImagePick(doc) {
+    if (!doc || !doc.imageNode || !doc.imageScroll || !doc.imageEl) return;
+    if (doc.imagePickMode) {
+        disableImagePick(doc);
+        return;
+    }
+    if (!doc.imageWidth) {
+        // 图还没解码完（naturalWidth=0 → 0×0 canvas → InvalidStateError）：单独提示，别误导成图源问题（审查 P2）
+        deps.flash('图片还在加载中，稍后再取色');
+        return;
+    }
+    // 离屏 canvas 只在开启时创建、退出即释放（§3.4：不缓存全图 ImageData，采样按坐标单点取）
+    try {
+        const canvas = document.createElement('canvas');
+        canvas.width = doc.imageNode.naturalWidth;
+        canvas.height = doc.imageNode.naturalHeight;
+        canvas.getContext('2d').drawImage(doc.imageNode, 0, 0);
+        doc.imagePickCanvas = canvas;
+    } catch (e) {
+        // getImageData 跨域污染（插件扩展给外链 URL）会 throw：明示原因不吞
+        deps.flash('该图源不支持取色：' + ((e && e.message) || e), true);
+        return;
+    }
+    doc.imagePickMode = true;
+    doc.imageScroll.classList.add('image-picking');
+    if (doc.imagePickBtn) doc.imagePickBtn.classList.add('active');
+    const lens = document.createElement('div');
+    lens.className = 'image-pick-lens';
+    lens.tabIndex = -1;
+    const lensCanvas = document.createElement('canvas');
+    lensCanvas.width = PICK_LENS_PX;
+    lensCanvas.height = PICK_LENS_PX;
+    lensCanvas.className = 'image-pick-lens-canvas';
+    const cursor = document.createElement('span');
+    cursor.className = 'image-pick-lens-cursor';
+    const chip = document.createElement('span');
+    chip.className = 'image-pick-chip';
+    lens.append(lensCanvas, cursor, chip);
+    lens.hidden = true;
+    doc.imageEl.appendChild(lens);
+    doc.imagePickLens = lens;
+    doc.imagePickLensCanvas = lensCanvas;
+    doc.imagePickChip = chip;
+
+    const onMove = (e) => updateImagePick(doc, e);
+    const onLeave = () => {
+        if (doc.imagePickLens) doc.imagePickLens.hidden = true;
+    };
+    const onClick = (e) => {
+        const rgb = pickColorAt(doc, e);
+        if (!rgb) return;
+        const text = e.shiftKey ? formatColorRgb(rgb[0], rgb[1], rgb[2]) : formatColorHex(rgb[0], rgb[1], rgb[2]);
+        // copyText 自身有失败 flash；这里的 catch 只兜 copyText 意外 reject 的尽力而为路径
+        Promise.resolve(deps.copyText(text, '色值 ' + text)).catch(() => {});
+        // 拾色点击会把焦点夺回 body：补聚焦让 Esc 退出始终可达（审查 P1）
+        if (doc.imagePickLens) doc.imagePickLens.focus();
+    };
+    // Esc 元素级监听（image-tools.md §3.3：放大镜可聚焦，不挂 document 级）
+    const onKey = (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            disableImagePick(doc);
+        }
+    };
+    doc.imageScroll.addEventListener('pointermove', onMove);
+    doc.imageScroll.addEventListener('pointerleave', onLeave);
+    doc.imageScroll.addEventListener('click', onClick);
+    lens.addEventListener('keydown', onKey);
+    doc.imagePickHandlers = {onMove, onLeave, onClick, onKey};
+    // 首次显示放大镜时再聚焦（审查 P1：hidden 元素不可聚焦，mount 时 focus 静默无效）
+}
+
+function updateImagePick(doc, e) {
+    const img = doc.imageNode;
+    const lens = doc.imagePickLens;
+    if (!img || !lens) return;
+    const point = imagePickPoint(e.clientX, e.clientY, img.getBoundingClientRect(), doc.imageWidth, doc.imageHeight);
+    if (!point.inside) {
+        lens.hidden = true;
+        return;
+    }
+    lens.hidden = false;
+    // 首次显示时聚焦（审查 P1：hidden 元素 focus 静默无效，Esc 元素级监听靠这个可达）
+    if (lens.ownerDocument && lens.ownerDocument.activeElement !== lens) lens.focus();
+    // 放大镜跟随鼠标（相对视图容器定位，右下偏移避免遮住采样点）；窄容器钳到 4px（审查 P2）
+    const wrapRect = doc.imageEl.getBoundingClientRect();
+    lens.style.left = Math.max(4, Math.min(wrapRect.width - 158, e.clientX - wrapRect.left + 14)) + 'px';
+    lens.style.top = Math.max(4, Math.min(wrapRect.height - 158, e.clientY - wrapRect.top + 14)) + 'px';
+    const rgb = samplePickColor(doc, point.x, point.y);
+    if (!rgb) return; // 采样失败路径已 disableImagePick 并移除 lens，别再碰空引用（审查 P2）
+    doc.imagePickChip.style.background = formatColorHex(rgb[0], rgb[1], rgb[2]);
+    doc.imagePickChip.textContent = formatColorHex(rgb[0], rgb[1], rgb[2]);
+    // 7×7 邻域绘制：imageSmoothing 关掉 + CSS pixelated 放大，中心格由 CSS 光标层描边
+    const ctx = doc.imagePickLensCanvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, PICK_LENS_PX, PICK_LENS_PX);
+    if (doc.imagePickCanvas) {
+        ctx.drawImage(doc.imagePickCanvas, point.x - 3, point.y - 3, PICK_LENS_PX, PICK_LENS_PX, 0, 0, PICK_LENS_PX, PICK_LENS_PX);
+    }
+}
+
+function pickColorAt(doc, e) {
+    const img = doc.imageNode;
+    if (!img) return null;
+    const point = imagePickPoint(e.clientX, e.clientY, img.getBoundingClientRect(), doc.imageWidth, doc.imageHeight);
+    if (!point.inside) return null;
+    return samplePickColor(doc, point.x, point.y);
+}
+
+function samplePickColor(doc, x, y) {
+    try {
+        const data = doc.imagePickCanvas.getContext('2d').getImageData(x, y, 1, 1).data;
+        return [data[0], data[1], data[2]];
+    } catch (e) {
+        // 跨域污染兜底（外链 URL 单点读取失败）：按取色不可用处理并退出，明示不吞
+        deps.flash('取色失败：' + ((e && e.message) || e), true);
+        disableImagePick(doc);
+        return null;
+    }
+}
+
+function disableImagePick(doc) {
+    if (!doc || !doc.imagePickMode) return;
+    doc.imagePickMode = false;
+    const h = doc.imagePickHandlers || {};
+    if (doc.imageScroll) {
+        doc.imageScroll.classList.remove('image-picking');
+        if (h.onMove) doc.imageScroll.removeEventListener('pointermove', h.onMove);
+        if (h.onLeave) doc.imageScroll.removeEventListener('pointerleave', h.onLeave);
+        if (h.onClick) doc.imageScroll.removeEventListener('click', h.onClick);
+    }
+    if (doc.imagePickLens) {
+        if (h.onKey) doc.imagePickLens.removeEventListener('keydown', h.onKey);
+        doc.imagePickLens.remove();
+    }
+    if (doc.imagePickBtn) doc.imagePickBtn.classList.remove('active');
+    doc.imagePickLens = null;
+    doc.imagePickLensCanvas = null;
+    doc.imagePickChip = null;
+    doc.imagePickCanvas = null; // 离屏 canvas 退出即释放（§3.4 内存口径）
+    doc.imagePickHandlers = null;
 }
 
 function applySvgZoom(doc) {
@@ -1066,6 +1312,24 @@ function pauseVideoInDoc(doc) {
 }
 
 // 关标签用：断源并释放解码器（不置 videoReleased 的话，清空 src 会触发一次 error 回调）
+// releaseImage：关标签时与 releaseVideo/releaseAudio 对称收口（审查 P2）——
+// 断开 ResizeObserver、退出取色模式（释放离屏 canvas + 移除 lens/监听）、摘除信息面板。
+function releaseImage(doc) {
+    if (!doc) return;
+    if (doc.imagePickMode) disableImagePick(doc);
+    if (doc.imageResizeObserver) {
+        try {
+            doc.imageResizeObserver.disconnect();
+        } catch (e) {} // 断开失败无资源后果（observer 随 doc GC），吞掉保关闭路径畅通
+        doc.imageResizeObserver = null;
+    }
+    if (doc.imageInfoEl) {
+        doc.imageInfoEl.remove();
+        doc.imageInfoEl = null;
+    }
+    doc.imagePickCanvas = null;
+}
+
 function releaseVideo(doc) {
     const node = doc && doc.videoNode;
     if (!node) return;
@@ -1356,6 +1620,7 @@ function enterTextView(doc) {
         enterSplitView,
         exitSplitView,
         createImageView,
+        toggleImageInfo,
         applyImageZoom,
         zoomImageBy,
         loadImagePreview,
@@ -1374,6 +1639,7 @@ function enterTextView(doc) {
         enterVideoView,
         pauseVideoInDoc,
         releaseVideo,
+        releaseImage,
         createAudioView,
         showAudioView,
         hideAudioView,

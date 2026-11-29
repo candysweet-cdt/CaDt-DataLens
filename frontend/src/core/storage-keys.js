@@ -58,6 +58,9 @@ export const WORKSPACE_SESSIONS_KEY = 'cadt.workspace-sessions.v1';
 // 浏览器标签页的恢复快照 + 「哪个窗口持有」标记（多窗口下同一批标签页只恢复一次）。
 export const BROWSER_TABS_KEY = 'cadt.browser-tabs.v1';
 export const BROWSER_TABS_OWNER_KEY = 'cadt.browser-tabs.owner';
+// 用户主动保存的「命名标签会话」（多快照，与上面的单槽自动恢复并存、互不覆盖）。
+// 单键内数组结构，上限与淘汰在 shell/named-session-store.js；不参与自动保存链。
+export const NAMED_TAB_SESSIONS_KEY = 'cadt.tab-sessions.v1';
 // 「关闭工作区」隐藏集合（会话列表层语义）：全局、跨重启保持、跨窗口同步。
 export const HIDDEN_WORKSPACES_KEY = 'cadt.hiddenWorkspaces.v1';
 // 状态栏消息中心的历史列表。
@@ -137,3 +140,6 @@ export function windowSessionKeyOf(isMultiWorkspace) {
 export function schedFireKey(scheduleId, runNo) {
     return SCHED_FIRE_KEY_PREFIX + keyPart(scheduleId) + '-' + keyPart(runNo || 0);
 }
+// 数据脱敏导出（editor-csv-view.js / mask-export.js）：上次每列的规则选择，
+// 值按「扩展名 + 列名序列摘要」分档记忆（方案 §3.2 / §6，不同文件结构不互相污染）。
+export const MASK_RULES_KEY = 'cadt.mask.rules.v1';

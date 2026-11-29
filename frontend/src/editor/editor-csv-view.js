@@ -5,6 +5,16 @@
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，
 // 另接内部函数 markDocDirty / updateStatus 的转发箭头。
 import {isDocReadOnly} from '../core/readonly.js';
+import {overlayStack} from '../core/overlay-stack.js';
+import {createSelect, createInput} from '../core/form-controls.js';
+import {
+    MASK_RULES,
+    maskTable,
+    maskPreview,
+    ruleSlotFor,
+    loadSavedRules,
+    saveRules,
+} from './mask-export.js';
 
 // ===== CSV 视图服务入口 =====
 export function createEditorCsvView(deps) {
@@ -379,6 +389,220 @@ function createCsvVirtualRow(doc, editable, headerCount) {
     return {tr, num, cells};
 }
 
+// ===== 脱敏导出（docs/unfinished-plans/data-mask-export.md）：规则分配 → 抽样预览 → 导出副本 =====
+function isValidRegex(pattern) {
+    try {
+        new RegExp(String(pattern || ''));
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function openCsvMaskDialog(doc) {
+    const headers = (doc.tableHeaders || []).map((h) => (h == null ? '' : String(h)));
+    const rows = doc.tableRows || [];
+    if (doc.large) {
+        // >10MB 只读文档：全量 parse+stringify 会卡顿数秒（审查 P1），明确拦下
+        deps.flash('大文件不支持脱敏导出', true);
+        return;
+    }
+    if (!headers.length) {
+        deps.flash('当前表格没有可脱敏的列', true);
+        return;
+    }
+    if (typeof doc.format.stringifyTable !== 'function') {
+        deps.flash('当前格式不支持表格导出', true);
+        return;
+    }
+    const extMatch = String(doc.name || '').match(/\.([^.]+)$/);
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'csv';
+    const slot = ruleSlotFor(doc.name, headers);
+    const saved = loadSavedRules(slot);
+    const rules = headers.map((_name, i) => {
+        const prior = saved && saved[i];
+        return prior && prior.id ? prior : {id: 'none'};
+    });
+    const sampleValues = headers.map((_name, i) => {
+        for (const row of rows) {
+            const v = row[i];
+            if (v != null && String(v) !== '') return String(v);
+        }
+        return '';
+    });
+
+    let disposed = false;
+    const root = document.createElement('div');
+    root.className = 'csv-mask-dlg';
+    const title = document.createElement('div');
+    title.className = 'csv-mask-title';
+    title.textContent = '脱敏导出（副本）· ' + (doc.name || '');
+    root.appendChild(title);
+    const hint = document.createElement('div');
+    hint.className = 'csv-mask-hint';
+    hint.textContent = '为各列选择规则，导出到新副本文件；原文件不做任何修改。';
+    root.appendChild(hint);
+
+    const colList = document.createElement('div');
+    colList.className = 'csv-mask-cols';
+    const selects = [];
+    const customInputs = [];
+    headers.forEach((name, i) => {
+        const row = document.createElement('div');
+        row.className = 'csv-mask-col';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'csv-mask-col-name';
+        nameEl.textContent = name || '(空列名)';
+        if (sampleValues[i]) nameEl.title = '样例：' + sampleValues[i].slice(0, 80);
+        const select = createSelect({
+            options: MASK_RULES.map((r) => ({value: r.id, label: r.label, selected: rules[i].id === r.id})),
+        });
+        const custom = document.createElement('span');
+        custom.className = 'csv-mask-custom';
+        const patternInput = createInput({attrs: {placeholder: '正则 pattern（regex 规则用）'}});
+        const replInput = createInput({attrs: {placeholder: '替换为（空 = 删除命中）'}});
+        custom.append(patternInput.element, replInput.element);
+        row.append(nameEl, select.element, custom);
+        colList.appendChild(row);
+        selects.push(select.control);
+        customInputs.push({pattern: patternInput.control, repl: replInput.control, el: custom});
+    });
+    root.appendChild(colList);
+
+    const preview = document.createElement('div');
+    preview.className = 'csv-mask-preview';
+    root.appendChild(preview);
+
+    const foot = document.createElement('div');
+    foot.className = 'csv-mask-foot';
+    const exportBtn = document.createElement('button');
+    exportBtn.className = 'csv-mask-btn primary';
+    exportBtn.type = 'button';
+    exportBtn.textContent = '导出…';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'csv-mask-btn';
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', () => closeDialog());
+    foot.append(exportBtn, cancelBtn);
+    root.appendChild(foot);
+
+    // 弹层硬规范：注册进 overlay-stack + 自挂 DOM（overlay-stack 只管栈序与 z-index，
+    // el 的挂载 / 拆除是调用方职责——审查 P0；先 root.remove() 自拆再 dispose 出栈）
+    const handle = overlayStack.open({
+        id: 'csv-mask-dialog',
+        kind: 'modal',
+        el: root,
+        onClose: () => {
+            closeDialog();
+            return true;
+        },
+    });
+    document.body.appendChild(root);
+
+    function closeDialog() {
+        disposed = true;
+        root.remove();
+        handle.dispose();
+    }
+
+    const currentRules = () => headers.map((_name, i) => {
+        const id = selects[i].value;
+        if (id === 'regex') {
+            return {id, pattern: customInputs[i].pattern.value, replacement: customInputs[i].repl.value};
+        }
+        return {id};
+    });
+
+    const renderPreview = () => {
+        const applied = currentRules();
+        // regex 规则合法性即时校验（方案 §3.3：非法标红不导出）
+        let regexInvalid = false;
+        applied.forEach((rule, i) => {
+            const invalid = rule.id === 'regex' && rule.pattern && !isValidRegex(rule.pattern);
+            customInputs[i].el.classList.toggle('invalid', !!invalid);
+            if (invalid) regexInvalid = true;
+        });
+        exportBtn.disabled = regexInvalid;
+        const view = maskPreview(headers, rows, applied, 5);
+        preview.textContent = '';
+        const headRow = document.createElement('div');
+        headRow.className = 'csv-mask-preview-row head';
+        view.columns.forEach((col) => {
+            const cell = document.createElement('span');
+            cell.className = 'csv-mask-preview-cell' + (col.active ? ' active' : '');
+            cell.textContent = col.name + (col.active ? ' ⟶ 脱敏' : '');
+            headRow.appendChild(cell);
+        });
+        preview.appendChild(headRow);
+        view.samples.forEach((sample) => {
+            const rowEl = document.createElement('div');
+            rowEl.className = 'csv-mask-preview-row';
+            sample.forEach((cellData, i) => {
+                const cell = document.createElement('span');
+                cell.className = 'csv-mask-preview-cell' + (view.columns[i].active ? ' active' : '');
+                cell.textContent = cellData.raw !== cellData.masked
+                    ? cellData.raw + ' ⟶ ' + cellData.masked
+                    : cellData.raw;
+                cell.title = cellData.raw;
+                rowEl.appendChild(cell);
+            });
+            preview.appendChild(rowEl);
+        });
+        if (!view.samples.length) {
+            const empty = document.createElement('div');
+            empty.className = 'csv-mask-preview-row';
+            empty.textContent = '（表格没有数据行）';
+            preview.appendChild(empty);
+        }
+    };
+    selects.forEach((sel, i) => {
+        sel.addEventListener('change', () => {
+            customInputs[i].el.style.display = sel.value === 'regex' ? '' : 'none';
+            renderPreview();
+        });
+        customInputs[i].pattern.addEventListener('input', renderPreview);
+        customInputs[i].repl.addEventListener('input', renderPreview);
+        customInputs[i].el.style.display = rules[i].id === 'regex' ? '' : 'none';
+    });
+    renderPreview();
+
+    exportBtn.addEventListener('click', async () => {
+        // async 期间防重复点击（审查 P2：两个保存对话框 / 两次导出）；照 http-page 先例
+        if (exportBtn.disabled) return;
+        exportBtn.disabled = true;
+        try {
+            const applied = currentRules();
+            if (!applied.some((r) => r.id !== 'none')) {
+                deps.flash('没有列被脱敏：先为至少一列选择规则', true);
+                return;
+            }
+            const stem = String(doc.name || 'table').replace(/\.[^.]+$/, '') || 'table';
+            let dest = '';
+            try {
+                dest = await deps.backend.SaveFileDialog(stem + '-masked.' + ext);
+            } catch (e) {
+                return; // 保存对话框取消 / 报错：中止导出（照 format-convert 惯例）
+            }
+            if (!dest || disposed) return;
+            try {
+                const masked = maskTable(headers, rows, applied);
+                const text = doc.format.stringifyTable(masked.headers, masked.rows);
+                const bom = doc.hasBom ? '\uFEFF' : '';
+                await deps.backend.SaveFile(dest, bom + text, '', false, 'utf-8');
+                saveRules(slot, applied);
+                const maskedCount = applied.filter((r) => r.id !== 'none').length;
+                deps.flash(maskedCount + ' 列已按规则处理，输出副本：' + deps.baseNameOf(dest));
+                closeDialog();
+            } catch (e) {
+                deps.flash('导出失败：' + ((e && e.message) || e), true);
+            }
+        } finally {
+            if (!disposed) exportBtn.disabled = false;
+        }
+    });
+}
+
 function scheduleCsvVirtualRender(doc) {
     if (!doc || !doc.csvVirtual || doc.csvRenderScheduled) return;
     doc.csvRenderScheduled = true;
@@ -609,6 +833,8 @@ function renderCsvTableView(doc, opts = {}) {
                 },
                 {sep: true},
                 {label: '列统计…', icon: 'chart', action: () => openCsvColumnStats(doc, col)},
+                // 脱敏导出（data-mask-export.md）：规则分配 → 抽样预览 → 导出副本，绝不回写原文件
+                {label: '脱敏导出…', icon: 'shield', action: () => openCsvMaskDialog(doc)},
             ], e.clientX, e.clientY);
         });
         th.append(label, handle);
