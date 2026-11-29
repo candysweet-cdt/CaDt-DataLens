@@ -20,7 +20,7 @@ import {
     shouldMerge,
     statusLineOf,
     timeLabel,
-} from '../../../src/ai/group/ai-group-ui-model.js';
+} from '../../../src/ai/group/ai-group-ui-model.ts';
 
 const NOW = new Date('2026-11-18T12:00:00').getTime();
 const msg = (over = {}) => ({

@@ -7,7 +7,7 @@ import {el} from '../../core/dom.ts';
 import {agentCapability} from '../agent/ai-agent-model.js';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.js';
 import {parsePrivateSteps} from './ai-group-store.js';
-import {memberColorHex, memberInitial, timeLabel} from './ai-group-ui-model.js';
+import {memberColorHex, memberInitial, timeLabel} from './ai-group-ui-model.ts';
 
 const REFRESH_THROTTLE_MS = 200;
 // 私有过程 / 发言记录最多展示的条数（更早的仍在本机日志里，不删）

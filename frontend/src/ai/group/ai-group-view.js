@@ -4,7 +4,7 @@
 // 面板切换视图时 dispose（退订/清 timer/摘除文档级监听）；群讨论在 runtime 里继续跑。
 import {createInput, createTextarea} from '../../core/form-controls.js';
 import {el} from '../../core/dom.ts';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {renderEmptyState} from '../../core/empty-state.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.js';
 import {
@@ -24,8 +24,8 @@ import {
     shouldMerge,
     statusLineOf,
     timeLabel,
-} from './ai-group-ui-model.js';
-import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.js';
+} from './ai-group-ui-model.ts';
+import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 
 const FLUSH_THROTTLE_MS = 80;
 // 输入框最大可视高度（约 6 行）

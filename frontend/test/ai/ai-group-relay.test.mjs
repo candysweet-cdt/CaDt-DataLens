@@ -16,7 +16,7 @@ import {
     relayWakes,
     stripHandoffMarker,
 } from '../../src/ai/group/ai-group-model.js';
-import {discussionActionLabel, groupStatusText} from '../../src/ai/group/ai-group-ui-model.js';
+import {discussionActionLabel, groupStatusText} from '../../src/ai/group/ai-group-ui-model.ts';
 
 async function waitFor(fn, ms = 4000) {
     const start = Date.now();
