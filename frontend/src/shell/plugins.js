@@ -1,13 +1,13 @@
 // 插件运行时：加载插件 JS、提供 cadt.* API、管理格式/命令/主题的注册生命周期。
 // 与 main.js 通过 initPluginRuntime(hooks) 单向注入，避免循环依赖。
 import {registerPluginFormat, unregisterAllPluginFormats} from '../core/formats.js';
-import {themeRegistry} from '../core/theme-registry.js';
+import {themeRegistry} from '../core/theme-registry.ts';
 import {createHookBus} from '../core/hook-bus.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.js';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
 import {createPluginContainer} from './plugin-container.ts';
-import {orderByDependencies} from './plugin-dependencies.js';
+import {orderByDependencies} from './plugin-dependencies.ts';
 import {clearPluginAIProviders, getPluginAIProviders, registerPluginAIProvider} from './plugin-ai-providers.js';
-import {normalizePluginCommand} from './plugin-commands-model.js';
+import {normalizePluginCommand} from './plugin-commands-model.ts';
 import {
     clearPluginDbDrivers, getPluginDbDrivers, registerPluginDbDriver,
 } from './plugin-db-drivers.js';
@@ -17,13 +17,13 @@ import {
 } from './plugin-services.js';
 import {
     clearPluginSettingsPanels, getPluginSettingsPanels, registerPluginSettingsPanel,
-} from './plugin-settings-panels.js';
+} from './plugin-settings-panels.ts';
 import {clearPluginTools, registerPluginTool} from './plugin-tools.js';
 import {clearPluginAIContexts, registerPluginAIContext} from './plugin-context.js';
-import {clearPluginImporters, registerPluginImporter} from './plugin-importers.js';
+import {clearPluginImporters, registerPluginImporter} from './plugin-importers.ts';
 import {clearPluginViewers, registerPluginViewer} from './plugin-viewers.js';
-import {registerPluginSkill, getPluginSkillList, clearPluginSkills} from './plugin-skills.js';
-import {dataUrlToText} from './plugin-text-asset.js';
+import {registerPluginSkill, getPluginSkillList, clearPluginSkills} from './plugin-skills.ts';
+import {dataUrlToText} from './plugin-text-asset.ts';
 import {platformApiFor, clearAllPlatformExtensions, revokePlatformOwner} from './plugin-host-wiring.js';
 
 const host = {

@@ -2,8 +2,8 @@
 // 从 main.js 拆出（phase4 M3），函数体逐字搬移；纯函数直接 import，UI/后端能力经 deps 注入。
 
 import {extOf} from '../terminal/run.js';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.js';
-import {findImporterFor, hexDumpToBase64} from './plugin-importers.js';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
+import {findImporterFor, hexDumpToBase64} from './plugin-importers.ts';
 
 export function createPluginImporter(deps) {
     // openConfirmDialog 的签名是 (message, action, okLabel, title, variant)：只有确认回调，
