@@ -1,12 +1,93 @@
+// @ts-check
 // 标题栏 Git 分支弹层（IDEA 式）：分支树、搜索、切换/新建/推送/拉取/更新项目、固定与键盘导航。
 // 从 titlebar-popovers.js 拆出；定位工具与 SVG 常量由宿主经 deps 注入，关闭项目弹层经 deps.closeProjectPopover。
 import {overlayStack} from '../core/overlay-stack.js';
 import {iconSvg} from '../core/icons.js';
 
+/** Go 侧 GitBranchesResult 里的单条分支（本层收窄；d.ts 该绑定仍是 unknown 占位）。
+ * @typedef {Object} GitBranchInfo
+ * @property {string} name
+ * @property {boolean} [current]
+ * @property {boolean} [gone] 上游已删除
+ * @property {string} [upstream]
+ * @property {number} [ahead] 领先上游提交数
+ * @property {number} [behind] 落后上游提交数
+ */
+/** Go 侧 GitBranchesResult：分支清单 + 标签 + 最近使用。
+ * @typedef {Object} GitBranchData
+ * @property {boolean} available
+ * @property {string} [reason] 不可用原因
+ * @property {GitBranchInfo[]} [local]
+ * @property {GitBranchInfo[]} [remote] 本地清单时由远程缓存回填
+ * @property {string[]} [tags]
+ * @property {string[]} [recent]
+ */
+/** 远程分支缓存：本地分支每次打开都刷新，远程只在 fetch 或 push/pull 后重读。
+ * @typedef {Object} GitBranchCache
+ * @property {string} dir
+ * @property {GitBranchInfo[]} remote
+ * @property {boolean} hasRemote
+ * @property {GitBranchData | null} result
+ */
+/** 键盘导航的行记录（高亮与 Enter 执行）。
+ * @typedef {{el: HTMLElement, run: () => void}} GitBranchRow
+ */
+/** 分支树节点（本地分支按 `/` 前缀分组）。
+ * @typedef {{children: Map<string, GitBranchTreeNode>, branches: GitBranchInfo[]}} GitBranchTreeNode
+ */
+/** 分支弹层模块内状态。
+ * @typedef {Object} GitBranchPopState
+ * @property {boolean} open
+ * @property {boolean} loading
+ * @property {GitBranchData | null} data
+ * @property {string} error
+ * @property {string} query
+ * @property {number} active 键盘导航当前行下标（-1 = 未激活）
+ * @property {boolean} pinned 固定窗口（外点不关闭）
+ * @property {Set<string>} collapsed 折叠的分组 key
+ * @property {Element | null} anchor 弹层锚点
+ * @property {string} dir
+ */
+/** 弹层相关的固定元素集（index.html 常驻）。
+ * @typedef {Object} TitlebarGitEls
+ * @property {HTMLElement} gitBranchPop 分支弹层容器
+ * @property {HTMLElement} gbBody 分支行容器
+ * @property {HTMLInputElement} gbSearch 搜索框
+ * @property {HTMLButtonElement} gbFetch fetch 按钮
+ * @property {HTMLButtonElement} gbPin 固定按钮
+ * @property {HTMLElement} gitMessage git 侧栏提交框（「提交…」入口聚焦用）
+ * @property {HTMLElement} projectPop 项目弹层容器
+ * @property {HTMLElement} wsProject 项目状态栏格子
+ * @property {HTMLElement} wsBranch 分支状态栏格子
+ * @property {HTMLElement} runConfigPop 运行配置弹层容器
+ * @property {HTMLElement} tbRunConfig 运行配置按钮
+ */
+/**
+ * 宿主接线（titlebar 区域；backend 为 Backend 生成类型真实消费方）。
+ * @typedef {Object} TitlebarGitBranchDeps
+ * @property {TitlebarGitEls} els
+ * @property {Record<string, string>} POP_ICONS 弹层图标表（宿主注入的 SVG 常量）
+ * @property {() => string} gitRootDir 当前 git 目录根
+ * @property {(el: HTMLElement, anchor: Element | null) => void} positionToolbarPopover 弹层定位
+ * @property {(el: HTMLElement) => boolean} isToolbarPopOpen 弹层是否开着
+ * @property {() => void} closeProjectPopover
+ * @property {() => void} closeRunConfigPopover
+ * @property {import('../types/backend').Backend} backend Wails 绑定
+ * @property {(a: string, b: string) => boolean} samePathValue 路径比较键
+ * @property {(msg: string, isErr?: boolean) => void} flash 用户可见提示
+ * @property {(name: string, content: string) => unknown} openVirtualDoc 开只读虚拟文档（git 输出）
+ * @property {() => unknown} refreshGitStatus 刷底部 git 状态条
+ * @property {() => unknown} reloadAllFromDisk 全量重载（签出 / 更新项目后）
+ * @property {(view: string) => void} switchSidebarView 切侧栏视图
+ * @property {{showSidebar: boolean}} settings 设置对象（本层写 showSidebar）
+ * @property {(opts: {title: string, label: string, placeholder?: string, okLabel?: string, onSubmit: (value: string) => unknown}) => void} openNameDialog 命名弹窗（onSubmit 抛错即提示）
+ */
+/** @param {TitlebarGitBranchDeps} deps */
 export function createTitlebarGitBranch(deps) {
 
 // ===== 标题栏弹层：Git 分支（IDEA 式） =====
 
+/** @type {GitBranchPopState} */
 const gitBranchPopState = {
     open: false,
     loading: false,
@@ -20,9 +101,12 @@ const gitBranchPopState = {
     dir: '',
 };
 // 本地分支每次打开都刷新；远程分支列表缓存，只在 fetch 按钮或 push/pull 后重读
+/** @type {GitBranchCache} */
 const gitBranchCache = {dir: '', remote: [], hasRemote: false, result: null};
+/** @type {GitBranchRow[]} */
 let gitBranchRows = [];
 // 分支弹层的弹层栈条目（showBranchMenu/closeGitBranchPopover 收口）
+/** @type {ReturnType<typeof import('../core/overlay-stack.js').overlayStack.open> | null} */
 let gbStackHandle = null;
 
 function invalidateGitBranchRemoteCache() {
@@ -49,6 +133,7 @@ function closeGitBranchPopover() {
     gitBranchRows = [];
 }
 
+/** @param {string} className @returns {HTMLButtonElement} */
 function gitBranchPopButton(className) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -57,15 +142,18 @@ function gitBranchPopButton(className) {
     return btn;
 }
 
+/** @returns {string} 空串回落 deps.gitRootDir() */
 function gitBranchPopDir() {
     return gitBranchPopState.dir || deps.gitRootDir();
 }
 
+/** @param {string | undefined} text @returns {boolean} */
 function gitBranchPopMatchesQuery(text) {
     const q = gitBranchPopState.query.trim().toLowerCase();
     return !q || String(text || '').toLowerCase().includes(q);
 }
 
+/** @param {HTMLButtonElement} btn @param {() => void} run */
 function addGitBranchRow(btn, run) {
     btn.addEventListener('click', () => run());
     btn.classList.toggle('active', gitBranchRows.length === gitBranchPopState.active);
@@ -73,7 +161,8 @@ function addGitBranchRow(btn, run) {
     gitBranchRows.push({el: btn, run});
 }
 
-function addGitBranchAction(icon, label, shortcut, run) {
+/** @param {string} icon @param {string} label @param {() => void} run @param {string} [shortcut] */
+function addGitBranchAction(icon, label, run, shortcut) {
     const btn = gitBranchPopButton('gb-row gb-action');
     const ic = document.createElement('span');
     ic.className = 'gb-row-icon';
@@ -91,6 +180,7 @@ function addGitBranchAction(icon, label, shortcut, run) {
     addGitBranchRow(btn, run);
 }
 
+/** @param {string} key @param {string} label @param {number | null} count @param {number} indent @param {boolean} [collapsible=true] */
 function addGitBranchGroup(key, label, count, indent, collapsible = true) {
     const collapsed = collapsible && gitBranchPopState.collapsed.has(key);
     const btn = gitBranchPopButton('gb-group' + (collapsed ? ' collapsed' : '') + (collapsible ? '' : ' gb-static'));
@@ -121,6 +211,7 @@ function addGitBranchGroup(key, label, count, indent, collapsible = true) {
     deps.els.gbBody.appendChild(btn);
 }
 
+/** @param {GitBranchInfo} branch @param {boolean} remote @param {number} indent */
 function addGitBranchRowItem(branch, remote, indent) {
     const btn = gitBranchPopButton('gb-row gb-branch' + (branch.current ? ' current' : ''));
     btn.style.paddingLeft = 12 + indent * 14 + 'px';
@@ -144,14 +235,14 @@ function addGitBranchRowItem(branch, remote, indent) {
             up.textContent = branch.upstream;
             meta.appendChild(up);
         }
-        if (branch.ahead > 0) {
+        if (branch.ahead != null && branch.ahead > 0) {
             const ahead = document.createElement('span');
             ahead.className = 'gb-ahead';
             ahead.textContent = '↑' + branch.ahead;
             ahead.dataset.tip = '领先上游 ' + branch.ahead + ' 个提交';
             meta.appendChild(ahead);
         }
-        if (branch.behind > 0) {
+        if (branch.behind != null && branch.behind > 0) {
             const behind = document.createElement('span');
             behind.className = 'gb-behind';
             behind.textContent = '↓' + branch.behind;
@@ -164,6 +255,7 @@ function addGitBranchRowItem(branch, remote, indent) {
     addGitBranchRow(btn, () => gitPopCheckout(branch, remote));
 }
 
+/** @param {string} name */
 function addGitBranchTag(name) {
     const btn = gitBranchPopButton('gb-row gb-tag');
     const ic = document.createElement('span');
@@ -183,6 +275,7 @@ function addGitBranchSep() {
     deps.els.gbBody.appendChild(sep);
 }
 
+/** @param {string} text @param {boolean} [isError] */
 function addGitBranchState(text, isError) {
     const state = document.createElement('div');
     state.className = 'gb-state' + (isError ? ' error' : '');
@@ -190,13 +283,16 @@ function addGitBranchState(text, isError) {
     deps.els.gbBody.appendChild(state);
 }
 
+/** @param {GitBranchTreeNode} node @returns {number} */
 function gitBranchCountTree(node) {
     let count = node.branches.length;
     for (const child of node.children.values()) count += gitBranchCountTree(child);
     return count;
 }
 
+/** @param {GitBranchInfo[]} branches @returns {GitBranchTreeNode} */
 function gitBranchBuildTree(branches) {
+    /** @type {GitBranchTreeNode} */
     const root = {children: new Map(), branches: []};
     for (const branch of branches) {
         const parts = String(branch.name || '').split('/');
@@ -204,13 +300,14 @@ function gitBranchBuildTree(branches) {
         for (let i = 0; i < parts.length - 1; i++) {
             const key = parts[i];
             if (!node.children.has(key)) node.children.set(key, {children: new Map(), branches: []});
-            node = node.children.get(key);
+            node = /** @type {GitBranchTreeNode} */ (node.children.get(key));
         }
         node.branches.push(branch);
     }
     return root;
 }
 
+/** @param {GitBranchTreeNode} node @param {number} depth @param {string} prefix */
 function gitBranchRenderTree(node, depth, prefix) {
     const groups = Array.from(node.children.entries()).sort((a, b) => a[0].localeCompare(b[0], 'zh-CN'));
     for (const [name, child] of groups) {
@@ -251,7 +348,9 @@ function renderGitBranchPopover() {
         return;
     }
     const q = state.query.trim().toLowerCase();
+    /** @param {string | undefined} text @returns {boolean} */
     const matches = (text) => !q || String(text || '').toLowerCase().includes(q);
+    /** @type {Array<{icon?: string, label?: string, shortcut?: string, run?: () => void, sep?: boolean}>} */
     const allActions = [
         {icon: deps.POP_ICONS.update, label: '更新项目…', shortcut: 'Ctrl+T', run: gitPopUpdateProject},
         {icon: deps.POP_ICONS.commit, label: '提交…', shortcut: 'Ctrl+K', run: gitPopOpenCommit},
@@ -263,7 +362,9 @@ function renderGitBranchPopover() {
     const actions = q ? allActions.filter((action) => !action.sep && matches(action.label)) : allActions;
     for (const action of actions) {
         if (action.sep) addGitBranchSep();
-        else addGitBranchAction(action.icon, action.label, action.shortcut, action.run);
+        // 非分隔行动作的 icon / label / run 恒存在（字面量保证），cast 收窄过类型门
+        else addGitBranchAction(/** @type {string} */ (action.icon), /** @type {string} */ (action.label),
+            /** @type {() => void} */ (action.run), action.shortcut);
     }
     const localAll = data.local || [];
     const local = localAll.filter((b) => matches(b.name));
@@ -310,6 +411,7 @@ function renderGitBranchPopover() {
     deps.positionToolbarPopover(deps.els.gitBranchPop, state.anchor);
 }
 
+/** @param {boolean | undefined} [includeRemote] */
 async function loadGitBranches(includeRemote) {
     if (!deps.backend.GitBranchesFor) return;
     const dir = gitBranchPopDir();
@@ -317,7 +419,7 @@ async function loadGitBranches(includeRemote) {
     gitBranchPopState.loading = true;
     if (!gitBranchPopState.data) renderGitBranchPopover();
     try {
-        const data = await deps.backend.GitBranchesFor(dir, !!includeRemote);
+        const data = /** @type {GitBranchData | null} */ (await deps.backend.GitBranchesFor(dir, !!includeRemote));
         if (data && data.available) {
             if (includeRemote) {
                 gitBranchCache.remote = data.remote || [];
@@ -336,7 +438,8 @@ async function loadGitBranches(includeRemote) {
         gitBranchPopState.data = data;
         gitBranchPopState.error = '';
     } catch (e) {
-        const message = '读取分支失败：' + ((e && e.message) || e);
+        // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
+        const message = '读取分支失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e);
         if (gitBranchPopState.data) deps.flash(message, true);
         else gitBranchPopState.error = message;
     }
@@ -344,6 +447,7 @@ async function loadGitBranches(includeRemote) {
     if (gitBranchPopState.open) renderGitBranchPopover();
 }
 
+/** @param {Element | null} anchor 弹层锚点（触发按钮） */
 function showBranchMenu(anchor) {
     if (!deps.els.gitBranchPop) return;
     if (deps.isToolbarPopOpen(deps.els.gitBranchPop)) {
@@ -392,6 +496,7 @@ function showBranchMenu(anchor) {
     loadGitBranches(!cached || !gitBranchCache.hasRemote);
 }
 
+/** @param {number} delta */
 function gitBranchMoveActive(delta) {
     if (!gitBranchRows.length) return;
     let next = gitBranchPopState.active + delta;
@@ -407,10 +512,12 @@ function gitBranchRunActive() {
     if (row) row.run();
 }
 
+/** @param {string} name @param {string} output */
 function openGitOutput(name, output) {
     deps.openVirtualDoc(name, output || '（命令没有输出）');
 }
 
+/** @param {GitBranchInfo} branch @param {boolean} remote */
 async function gitPopCheckout(branch, remote) {
     const dir = gitBranchPopDir();
     const name = branch.name;
@@ -428,7 +535,8 @@ async function gitPopCheckout(branch, remote) {
         await deps.refreshGitStatus();
         await deps.reloadAllFromDisk();
     } catch (e) {
-        deps.flash('切换分支失败：' + e, true);
+        // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
+        deps.flash('切换分支失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e), true);
     }
 }
 
@@ -505,6 +613,7 @@ function gitPopNewBranch() {
     });
 }
 
+/** @param {string} ref 分支 / 标记 / 提交 SHA */
 function gitPopCheckoutRefValue(ref) {
     const dir = gitBranchPopDir();
     closeGitBranchPopover();
@@ -616,7 +725,8 @@ if (deps.els.gbPin) deps.els.gbPin.addEventListener('click', gitPopTogglePin);
 syncGitPinButton();
 
 document.addEventListener('pointerdown', (e) => {
-    const target = e.target;
+    // 外点判定只做 contains 比较，target 按 Node 收窄（DOM 事件 target 实为 Node）
+    const target = /** @type {Node} */ (e.target);
     if (deps.isToolbarPopOpen(deps.els.projectPop) && !deps.els.projectPop.contains(target) && !deps.els.wsProject.contains(target)) {
         deps.closeProjectPopover();
     }
