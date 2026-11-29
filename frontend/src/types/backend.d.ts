@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，457 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，463 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 288 / 含 unknown 169 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 291 / 含 unknown 172 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -103,14 +103,14 @@ export interface Backend {
     AIModelCatalogCached(): Promise<unknown>;
     /** @go AIModelCatalogSync(rawURL string) → (*Blob, error) // 待补: Blob */
     AIModelCatalogSync(rawURL: string): Promise<unknown>;
-    /** @go AIOAuthQuotaFetch(providerID string, rawURL string) → (oauthquota.FetchResult) // 待补: FetchResult */
+    /** @go AIOAuthQuotaFetch(providerID string, rawURL string) → (FetchResult) // 待补: FetchResult */
     AIOAuthQuotaFetch(providerID: string, rawURL: string): Promise<unknown>;
-    /** @go AIOAuthQuotaLogin(providerID string, username string, password string) → (oauthquota.LoginResult) // 待补: LoginResult */
+    /** @go AIOAuthQuotaLogin(providerID string, username string, password string) → (LoginResult) // 待补: LoginResult */
     AIOAuthQuotaLogin(providerID: string, username: string, password: string): Promise<unknown>;
     AIOAuthQuotaLogout(providerID: string): Promise<string>;
     /** @go AIOAuthQuotaProviders() → ([]struct) // 待补: struct */
     AIOAuthQuotaProviders(): Promise<unknown[]>;
-    /** @go AIOAuthQuotaStatus(providerID string) → (oauthquota.StatusResult) // 待补: StatusResult */
+    /** @go AIOAuthQuotaStatus(providerID string) → (StatusResult) // 待补: StatusResult */
     AIOAuthQuotaStatus(providerID: string): Promise<unknown>;
     AIProjectRulesWrite(root: string, jsonText: string): Promise<string>;
     /** @go AIRunShellCommand(command string, cwd string, timeoutMs int, runId string, shell string) → (*AIShellCommandResult, error) // 待补: AIShellCommandResult */
@@ -141,7 +141,9 @@ export interface Backend {
     /** @go AISessionLeaseStatus(id string) → (LeaseStatus, error) // 待补: LeaseStatus */
     AISessionLeaseStatus(id: string): Promise<unknown>;
     AISessionList(): Promise<string[]>;
+    AISessionMarkPlanCleared(ids: string[]): Promise<number>;
     AISessionPath(id: string): Promise<string>;
+    AISessionPlanClearedAt(id: string): Promise<number>;
     AISessionRead(id: string): Promise<string>;
     /** @go AISessionReadArchive(id string, offset int, limit int) → (ArchivePage, error) // 待补: ArchivePage */
     AISessionReadArchive(id: string, offset: number, limit: number): Promise<unknown>;
@@ -231,6 +233,7 @@ export interface Backend {
     ConsumeStartupSettings(): Promise<string>;
     CopyEntry(src: string, destDir: string, newName: string): Promise<string>;
     CopyFileTo(srcPath: string, destPath: string): Promise<void>;
+    CopyFilesToClipboard(paths: string[], cut: boolean): Promise<void>;
     CopyText(text: string): Promise<void>;
     CreateEntry(dir: string, name: string, isDir: boolean): Promise<string>;
     /** @go DBApplyChanges(id string, changes TableChanges) → (ApplyResult, error) // 待补: TableChanges, ApplyResult */
@@ -413,7 +416,7 @@ export interface Backend {
     ListHttpCollections(): Promise<string>;
     /** @go ListLangPackages(kind string, scope string, target string) → (*LangPackageList, error) // 待补: LangPackageList */
     ListLangPackages(kind: string, scope: string, target: string): Promise<unknown>;
-    /** @go ListTimers() → ([]aitimer.Info, error) // 待补: Info */
+    /** @go ListTimers() → ([]Info, error) // 待补: Info */
     ListTimers(): Promise<unknown[]>;
     LogFrontend(level: string, message: string): Promise<void>;
     /** @go MCPCallTool(publicName string, args string) → (CallResult, error) // 待补: CallResult */
@@ -444,7 +447,7 @@ export interface Backend {
     MCPSnapshot(): Promise<unknown>;
     /** @go MCPWriteConfig(cfg MCPConfig) → (error) // 待补: MCPConfig */
     MCPWriteConfig(cfg: unknown): Promise<void>;
-    /** @go MarkTimer(id string, note string) → (aitimer.Info, error) // 待补: Info */
+    /** @go MarkTimer(id string, note string) → (Info, error) // 待补: Info */
     MarkTimer(id: string, note: string): Promise<unknown>;
     MavenData(workspaceRoot: string, mvnPath: string, timeoutMs: number, kind: string, moduleRelPath: string): Promise<string>;
     /** @go MavenProjectInfo(root string) → (*ProjectInfo, error) // 待补: ProjectInfo */
@@ -510,23 +513,23 @@ export interface Backend {
     OrchestrationUserControl(reqJSON: string): Promise<unknown>;
     /** @go ParseReadingDocx(path string) → (*ReadingDocx, error) // 待补: ReadingDocx */
     ParseReadingDocx(path: string): Promise<unknown>;
-    /** @go PatchApply(planID string, files []string, hunks map[string][]int, mode string) → (*patch.PatchApplyResult, error) // 待补: PatchApplyResult */
+    /** @go PatchApply(planID string, files []string, hunks map[string][]int, mode string) → (*PatchApplyResult, error) // 待补: PatchApplyResult */
     PatchApply(planID: string, files: string[], hunks: Record<string, number[]>, mode: string): Promise<unknown>;
     PatchDelete(id: string, root: string): Promise<void>;
-    /** @go PatchList(root string, limit int) → ([]patch.PatchMeta, error) // 待补: PatchMeta */
+    /** @go PatchList(root string, limit int) → ([]PatchMeta, error) // 待补: PatchMeta */
     PatchList(root: string, limit: number): Promise<unknown[]>;
     /** @go PatchParseText(text string) → (*PatchPreview, error) // 待补: PatchPreview */
     PatchParseText(text: string): Promise<unknown>;
-    /** @go PatchPreviewFile(path string, root string) → (*patch.PatchPreview, error) // 待补: PatchPreview */
+    /** @go PatchPreviewFile(path string, root string) → (*PatchPreview, error) // 待补: PatchPreview */
     PatchPreviewFile(path: string, root: string): Promise<unknown>;
-    /** @go PatchPreviewText(text string, root string) → (*patch.PatchPreview, error) // 待补: PatchPreview */
+    /** @go PatchPreviewText(text string, root string) → (*PatchPreview, error) // 待补: PatchPreview */
     PatchPreviewText(text: string, root: string): Promise<unknown>;
     PatchReadText(path: string): Promise<string>;
-    /** @go PatchRepreview(planID string, allowOffset bool, ignoreWhitespace bool) → (*patch.PatchPreview, error) // 待补: PatchPreview */
+    /** @go PatchRepreview(planID string, allowOffset bool, ignoreWhitespace bool) → (*PatchPreview, error) // 待补: PatchPreview */
     PatchRepreview(planID: string, allowOffset: boolean, ignoreWhitespace: boolean): Promise<unknown>;
-    /** @go PatchRevert(patchID string, root string, onConflict string) → (*patch.PatchRevertResult, error) // 待补: PatchRevertResult */
+    /** @go PatchRevert(patchID string, root string, onConflict string) → (*PatchRevertResult, error) // 待补: PatchRevertResult */
     PatchRevert(patchID: string, root: string, onConflict: string): Promise<unknown>;
-    /** @go PatchSave(root string, summary string, text string) → (*patch.PatchPreview, error) // 待补: PatchPreview */
+    /** @go PatchSave(root string, summary string, text string) → (*PatchPreview, error) // 待补: PatchPreview */
     PatchSave(root: string, summary: string, text: string): Promise<unknown>;
     PatchStoreDir(root: string): Promise<string>;
     PopOutMemo(scope: string, workspace: string): Promise<void>;
@@ -538,6 +541,8 @@ export interface Backend {
     PrepareRun(spec: unknown): Promise<unknown>;
     QuitApp(): Promise<void>;
     ReadAudioDataURL(path: string): Promise<string>;
+    /** @go ReadClipboardFiles() → (clipboard.ClipboardFiles, error) // 待补: ClipboardFiles */
+    ReadClipboardFiles(): Promise<unknown>;
     /** @go ReadDir(path string, limit int) → (*DirListing, error) // 待补: DirListing */
     ReadDir(path: string, limit: number): Promise<unknown>;
     /** @go ReadDirTree(path string, depth int) → (*DirTreeListing, error) // 待补: DirTreeListing */
@@ -613,15 +618,19 @@ export interface Backend {
     ShowOpenFileDialog(title: string, filter: string): Promise<string>;
     ShowSaveFileDialog(title: string, defaultName: string, filter: string): Promise<string>;
     StartCommand(id: string, exe: string, args: string[], cwd: string): Promise<void>;
-    /** @go StartTimer(mode string, seconds int, label string) → (aitimer.StartResult, error) // 待补: StartResult */
+    /** @go StartTimer(mode string, seconds int, label string) → (StartResult, error) // 待补: StartResult */
     StartTimer(mode: string, seconds: number, label: string): Promise<unknown>;
     StopCommand(id: string): Promise<void>;
-    /** @go StopTimer(id string) → (aitimer.StopResult, error) // 待补: StopResult */
+    /** @go StopTimer(id string) → (StopResult, error) // 待补: StopResult */
     StopTimer(id: string): Promise<unknown>;
-    /** @go StorageClear(ids []string, workspaceRoot string) → (storage.ClearReport, error) // 待补: ClearReport */
+    /** @go StorageClear(ids []string, workspaceRoot string) → (ClearReport, error) // 待补: ClearReport */
     StorageClear(ids: string[], workspaceRoot: string): Promise<unknown>;
-    /** @go StorageScan(workspaceRoot string) → (storage.Report, error) // 待补: Report */
+    /** @go StorageClearPlanFiles(workspaceRoot string, items []PlanFileRef) → ([]PlanClearResult, error) // 待补: PlanFileRef, PlanClearResult */
+    StorageClearPlanFiles(workspaceRoot: string, items: unknown[]): Promise<unknown[]>;
+    /** @go StorageScan(workspaceRoot string) → (Report, error) // 待补: Report */
     StorageScan(workspaceRoot: string): Promise<unknown>;
+    /** @go StorageScanPlanFiles(workspaceRoot string) → ([]PlanFileInfo, error) // 待补: PlanFileInfo */
+    StorageScanPlanFiles(workspaceRoot: string): Promise<unknown[]>;
     StructureDir(dir: string): Promise<string>;
     SuggestCopyName(dir: string, name: string, isDir: boolean): Promise<string>;
     /** @go SuggestReadingBooks(workspace string, limit int) → ([]ReadingBookSuggestion) // 待补: ReadingBookSuggestion */
@@ -662,24 +671,24 @@ export interface Backend {
     WindowReuseForSession(workspace: string, sessionID: string): Promise<string>;
     WindowReuseResult(reqID: string, status: string): Promise<void>;
     WipeGuardAlarm(level: string, reason: string, detail: string): Promise<void>;
-    /** @go WipeGuardBackup(call wipeguard.BackupCall) → (wipeguard.BackupResult, error) // 待补: BackupCall, BackupResult */
+    /** @go WipeGuardBackup(call BackupCall) → (BackupResult, error) // 待补: BackupCall, BackupResult */
     WipeGuardBackup(call: unknown): Promise<unknown>;
     WipeGuardClear(): Promise<void>;
-    /** @go WipeGuardCompare(before wipeguard.Fingerprint, after wipeguard.Fingerprint) → (wipeguard.Verdict) // 待补: Fingerprint, Verdict */
+    /** @go WipeGuardCompare(before Fingerprint, after Fingerprint) → (Verdict) // 待补: Fingerprint, Verdict */
     WipeGuardCompare(before: unknown, after: unknown): Promise<unknown>;
-    /** @go WipeGuardConfigure(settings wipeguard.Settings) → () // 待补: Settings */
+    /** @go WipeGuardConfigure(settings Settings) → () // 待补: Settings */
     WipeGuardConfigure(settings: unknown): Promise<void>;
-    /** @go WipeGuardFingerprint(ws string) → (wipeguard.Fingerprint) // 待补: Fingerprint */
+    /** @go WipeGuardFingerprint(ws string) → (Fingerprint) // 待补: Fingerprint */
     WipeGuardFingerprint(ws: string): Promise<unknown>;
-    /** @go WipeGuardList(ws string) → ([]wipeguard.IndexRow, error) // 待补: IndexRow */
+    /** @go WipeGuardList(ws string) → ([]IndexRow, error) // 待补: IndexRow */
     WipeGuardList(ws: string): Promise<unknown[]>;
     WipeGuardRestore(entryID: string, ws: string): Promise<string>;
-    /** @go WipeGuardSnapshot(ws string) → (wipeguard.SnapshotResult, error) // 待补: SnapshotResult */
+    /** @go WipeGuardSnapshot(ws string) → (SnapshotResult, error) // 待补: SnapshotResult */
     WipeGuardSnapshot(ws: string): Promise<unknown>;
-    /** @go WipeGuardSnapshotList(ws string) → ([]wipeguard.SnapshotEntry, error) // 待补: SnapshotEntry */
+    /** @go WipeGuardSnapshotList(ws string) → ([]SnapshotEntry, error) // 待补: SnapshotEntry */
     WipeGuardSnapshotList(ws: string): Promise<unknown[]>;
     WipeGuardSnapshotRestore(ws: string, name: string): Promise<string>;
-    /** @go WipeGuardStatus(ws string) → (wipeguard.ModeInfo) // 待补: ModeInfo */
+    /** @go WipeGuardStatus(ws string) → (ModeInfo) // 待补: ModeInfo */
     WipeGuardStatus(ws: string): Promise<unknown>;
     WorkspaceMarkOpened(dir: string): Promise<boolean>;
     WriteBoundaryCheck(rootsJSON: string, path: string): Promise<string>;
