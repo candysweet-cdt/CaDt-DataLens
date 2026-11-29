@@ -12,7 +12,7 @@ import {
     formatElapsed, isTerminalStatus, ownsFromInput, ownsToInput,
     statusLabel, summarizeView,
 } from './orchestration-model.ts';
-import {buildExecutionGraph, dependencyWaves, renderExecutionGraph} from './orchestration-graph.js';
+import {buildExecutionGraph, dependencyWaves, renderExecutionGraph} from './orchestration-graph.ts';
 
 function el(tag, className, text) {
     const node = document.createElement(tag);

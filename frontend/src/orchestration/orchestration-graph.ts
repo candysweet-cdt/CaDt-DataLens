@@ -13,16 +13,28 @@ const COL_STEP = 200;
 const Y0 = 62;
 const ROW_GAP = 60;
 
-function textOf(value) {
+// 边界动态数据（批次 / 计划 / dry-run 预览 / 布局）按本模块读写字段收窄。
+type Dict = Record<string, any>;
+interface GraphNode {id: string; title: string; kind: string; x: number; y: number}
+interface GraphEdge {from: GraphNode; to: GraphNode; dashed: boolean}
+interface GraphLayout {
+    width: number; height: number;
+    lanes: Array<{x: number, y: number, width: number, height: number}>;
+    waveLabels: Array<{x: number, y: number, label: string, count: string}>;
+    nodes: GraphNode[]; edges: GraphEdge[]; barrier: GraphNode | null; finalNodes: GraphNode[];
+    waves: string[][]; maxParallel: number;
+}
+
+function textOf(value: unknown): string {
     return value == null ? '' : String(value);
 }
 
-function clipText(value, max) {
+function clipText(value: unknown, max: number): string {
     const text = textOf(value);
     return text.length > max ? text.slice(0, max - 1) + '…' : text;
 }
 
-function svgEl(tag, attrs) {
+function svgEl(tag: string, attrs?: Record<string, unknown>): SVGElement {
     const node = document.createElementNS(SVG_NS, tag);
     if (attrs) {
         for (const [key, value] of Object.entries(attrs)) {
@@ -35,15 +47,15 @@ function svgEl(tag, attrs) {
 
 
 /** 从批次 dependsOn 推导依赖波次（看板没有 PlanDryRun 结果时用；不模拟并发上限）。 */
-export function dependencyWaves(batches) {
-    const works = (Array.isArray(batches) ? batches : []).filter((b) => b && b.kind !== 'review');
-    const byId = new Map(works.map((b) => [textOf(b.id), b]).filter(([id]) => id));
-    const depth = new Map();
-    const visiting = new Set();
-    const depthOf = (batch) => {
+export function dependencyWaves(batches: unknown): string[][] {
+    const works = ((Array.isArray(batches) ? batches : []) as Dict[]).filter((b) => b && b.kind !== 'review');
+    const byId = new Map(works.map((b) => [textOf(b.id), b] as [string, Dict]).filter(([id]) => id));
+    const depth = new Map<string, number>();
+    const visiting = new Set<string>();
+    const depthOf = (batch: Dict): number => {
         const id = textOf(batch && batch.id);
         if (!batch || !id) return 0;
-        if (depth.has(id)) return depth.get(id);
+        if (depth.has(id)) return depth.get(id)!;
         if (visiting.has(id)) return 0;
         visiting.add(id);
         let value = 1;
@@ -55,7 +67,7 @@ export function dependencyWaves(batches) {
         depth.set(id, value);
         return value;
     };
-    const waves = [];
+    const waves: string[][] = [];
     for (const batch of works) {
         const at = depthOf(batch) - 1;
         if (!waves[at]) waves[at] = [];
@@ -68,14 +80,16 @@ export function dependencyWaves(batches) {
  * 纯布局：输入计划与后端 dry-run 结果，输出可直接交给 renderExecutionGraph 的坐标。
  * options = {finalReview, finalReviewCount, maxParallel}
  */
-export function buildExecutionGraph(plan, preview, options) {
-    const opts = options || {};
-    const batches = Array.isArray(plan && plan.batches) ? plan.batches : [];
-    const byId = new Map(batches.map((b) => [textOf(b && b.id), b]).filter(([id]) => id));
-    const rawWaves = Array.isArray(preview && preview.waves) ? preview.waves : [];
-    let waves = rawWaves
+export function buildExecutionGraph(plan: unknown, preview: unknown, options: unknown): GraphLayout {
+    const opts = (options || {}) as Dict;
+    const p = plan as Dict | null | undefined;
+    const batches = (Array.isArray(p && p.batches) ? p!.batches : []) as Dict[];
+    const byId = new Map(batches.map((b) => [textOf(b && b.id), b] as [string, Dict]).filter(([id]) => id));
+    const pv = preview as Dict | null | undefined;
+    const rawWaves = Array.isArray(pv && pv.waves) ? pv!.waves : [];
+    let waves: string[][] = (rawWaves as unknown[])
         .map((ids) => (Array.isArray(ids) ? ids : []).map(textOf).filter((id) => byId.has(id)))
-        .filter((ids) => ids.length);
+        .filter((ids: string[]) => ids.length);
     const placed = new Set(waves.flat());
     const missing = batches.map((b) => textOf(b && b.id)).filter((id) => id && !placed.has(id));
     if (missing.length) waves = waves.concat([missing]);
@@ -85,7 +99,7 @@ export function buildExecutionGraph(plan, preview, options) {
     const finalCount = finalReview
         ? Math.max(1, Math.min(3, Number(opts.finalReviewCount) || 1)) : 0;
     const maxParallel = Math.max(1, Number(opts.maxParallel) || 2);
-    const columns = waves.map((ids) => ids.map((id) => byId.get(id)).filter(Boolean));
+    const columns: Dict[][] = waves.map((ids) => ids.map((id) => byId.get(id)).filter((b): b is Dict => !!b));
     const totalCols = columns.length + (finalReview ? 2 : 0);
     const width = Math.max(720, LANE_X0 * 2 + totalCols * LANE_W + Math.max(0, totalCols - 1) * (COL_STEP - LANE_W));
     const maxRows = Math.max(1, ...columns.map((col) => col.length), finalCount);
@@ -93,13 +107,13 @@ export function buildExecutionGraph(plan, preview, options) {
     // 一大块空画布。底边留 18px，单行时约 126px。
     const height = Math.max(126, Y0 + (maxRows - 1) * ROW_GAP + NODE_H + 18);
 
-    const lanes = [];
-    const waveLabels = [];
-    const nodes = [];
-    const edges = [];
-    const pos = new Map();
+    const lanes: GraphLayout["lanes"] = [];
+    const waveLabels: GraphLayout["waveLabels"] = [];
+    const nodes: GraphNode[] = [];
+    const edges: GraphEdge[] = [];
+    const pos = new Map<string, GraphNode>();
 
-    const makeLane = (index) => {
+    const makeLane = (index: number): void => {
         lanes.push({
             x: LANE_X0 + index * COL_STEP,
             y: 40,
@@ -134,8 +148,8 @@ export function buildExecutionGraph(plan, preview, options) {
         }
     }
 
-    let barrier = null;
-    const finalNodes = [];
+    let barrier: GraphNode | null = null;
+    const finalNodes: GraphNode[] = [];
     if (finalReview) {
         const barrierCol = columns.length;
         makeLane(barrierCol);
@@ -176,7 +190,7 @@ export function buildExecutionGraph(plan, preview, options) {
     };
 }
 
-function edgePath(from, to) {
+function edgePath(from: GraphNode, to: GraphNode): string {
     const x1 = from.x + NODE_W;
     const y1 = from.y + NODE_H / 2;
     const x2 = to.x;
@@ -186,7 +200,7 @@ function edgePath(from, to) {
         + (x2 - dx) + ' ' + y2 + ' ' + x2 + ' ' + y2;
 }
 
-function appendText(parent, className, x, y, text) {
+function appendText(parent: SVGElement, className: string, x: number, y: number, text: string): SVGElement {
     const node = svgEl('text', {class: className, x, y});
     node.textContent = text;
     parent.appendChild(node);
@@ -194,7 +208,7 @@ function appendText(parent, className, x, y, text) {
 }
 
 /** 把布局写入一个 SVG 元素；节点/边全部走 DOM，不拼字符串。 */
-export function renderExecutionGraph(svg, layout) {
+export function renderExecutionGraph(svg: SVGElement, layout: GraphLayout | null | undefined): void {
     if (!svg || !layout) return;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     svg.setAttribute('viewBox', '0 0 ' + layout.width + ' ' + layout.height);

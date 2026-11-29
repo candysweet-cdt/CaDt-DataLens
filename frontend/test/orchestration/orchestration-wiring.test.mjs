@@ -5,11 +5,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {APP_PAGES, appPageOf} from '../../src/core/app-pages.js';
-import {TAB_KINDS, tabKindByName} from '../../src/core/tab-kinds.js';
+import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
+import {TAB_KINDS, tabKindByName} from '../../src/core/tab-kinds.ts';
 import {EVENT_SCOPES} from '../../src/core/event-scope.ts';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS} from '../../src/ai/tools/ai-tool-defs.js';
-import {ICONS} from '../../src/core/icons.js';
+import {ICONS} from '../../src/core/icons.ts';
 
 const read = (rel) => readFileSync(new URL('../../src/' + rel, import.meta.url), 'utf8');
 
@@ -121,7 +121,7 @@ test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，
     assert.doesNotMatch(css, /var\(--fg[,)]/, '深色主题没有 --fg，必须用 --text');
     assert.match(css, /\.orch-plan-advanced \.orch-advanced-summary\s*\{[^}]*background: transparent/,
         '高级设置不能铺整条面板色矩形');
-    const graph = read('orchestration/orchestration-graph.js');
+    const graph = read('orchestration/orchestration-graph.ts');
     assert.match(graph, /svg\.style\.width = layout\.width/, '执行图必须按原始宽度渲染，不能 width:100% 等比虚高');
     assert.match(graph, /Math\.max\(126,/, '单行图不能预留大块空白高度');
     assert.match(graph, /layout\.barrier \? \[layout\.barrier\]/, '汇合屏障节点必须画出来，不能只剩空泳道和悬空连线');

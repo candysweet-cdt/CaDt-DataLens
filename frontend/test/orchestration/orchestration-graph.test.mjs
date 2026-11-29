@@ -1,7 +1,7 @@
 // orchestration-graph.test.mjs：执行顺序依赖图的纯布局（不碰 DOM）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildExecutionGraph, dependencyWaves} from '../../src/orchestration/orchestration-graph.js';
+import {buildExecutionGraph, dependencyWaves} from '../../src/orchestration/orchestration-graph.ts';
 
 const plan = {
     batches: [
