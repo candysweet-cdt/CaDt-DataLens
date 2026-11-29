@@ -538,3 +538,22 @@ const knownFileNames = new Set([
     'authors', 'contributors', 'contributing', 'changelog', 'codeowners', 'security', 'maintainers',
     '.npmrc', '.npmignore', '.gitconfig',
 ]);
+/**
+ * 目标格式 → 驱动解析器（CLI --convert 与批量转换队列两处共用这一份，
+ * 方案 batch-convert-queue.md §1「抽到共享纯函数」；落 formats.js 而非 editor/ 域——
+ * bridge 与 editor 是互不 import 的同级域，注册表毗邻的解析器归 core 是依赖单向的唯一解）。
+ * 支持 yml→yaml / ndjson→jsonl 别名与扩展名匹配；parse + stringify 不双全的驱动报错。
+ * @param {string} to 目标格式 id 或扩展名（可带前导点，大小写不敏感）
+ */
+export function convertTargetDriver(to) {
+    const id = String(to || '').toLowerCase().replace(/^\./, '');
+    const aliases = {yml: 'yaml', ndjson: 'jsonl'};
+    const targetID = aliases[id] || id;
+    const driver = formats[targetID] ||
+        pluginFormats.find((f) => f.id === targetID) ||
+        Object.values(formats).find((f) => f.extensions.includes(targetID));
+    if (!driver || typeof driver.parse !== 'function' || typeof driver.stringify !== 'function') {
+        throw new Error('不支持的目标格式：' + to);
+    }
+    return driver;
+}
