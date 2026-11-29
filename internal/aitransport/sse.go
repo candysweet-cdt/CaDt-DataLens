@@ -88,12 +88,16 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 		for _, choice := range chunk.Choices {
 			delta := choice.Delta
 			// DeepSeek/Qwen/GLM 系用 reasoning_content，OpenRouter 归一为 reasoning。
+			// 两者是同一内容的两种字段名：部分中转网关会同时填两个字段且值相同，
+			// 若各 emit 一次，思考链会逐字重复（表现为每个词连着出现两遍）。故二选一：
+			// 优先 reasoning_content，为空才回退 reasoning，每条 delta 只发一次。
 			// 注意：推理流的分块边界常带空格/换行，不能 TrimSpace，否则英文思考链会粘连。
-			if text := delta.ReasoningContent; text != "" {
-				emit(EventThink, ChunkPayload{Id: id, Delta: text})
+			think := delta.ReasoningContent
+			if think == "" {
+				think = delta.Reasoning
 			}
-			if text := delta.Reasoning; text != "" {
-				emit(EventThink, ChunkPayload{Id: id, Delta: text})
+			if think != "" {
+				emit(EventThink, ChunkPayload{Id: id, Delta: think})
 			}
 			for _, call := range delta.ToolCalls {
 				emit(EventToolCall, ToolCallPayload{

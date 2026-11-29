@@ -1024,6 +1024,57 @@ func TestAIStreamOpenAIReasoningKeepsWhitespace(t *testing.T) {
 	}
 }
 
+// TestAIStreamOpenAIReasoningDualFields：部分中转网关在同一 delta 里同时填
+// reasoning_content 与 reasoning 且值相同（两者是同一内容的别名）。解析器必须
+// 二选一、只 emit 一次，否则思考链会逐字重复（每个词连着出现两遍）。
+func TestAIStreamOpenAIReasoningDualFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		// 同一 delta 两个字段值相同：修复前会 emit 两遍，得到 "silently silently"。
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{
+				"reasoning_content": "silently",
+				"reasoning":         "silently",
+			},
+			"finish_reason": nil,
+		}}})
+		// 只有 reasoning 字段：验证回退分支仍生效。
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta":         map[string]any{"reasoning": " proceed"},
+			"finish_reason": nil,
+		}}})
+		// 两个字段值不同：按优先级取 reasoning_content，不得两个都发。
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{
+				"reasoning_content": " ok",
+				"reasoning":         " IGNORED",
+			},
+			"finish_reason": nil,
+		}}})
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta":         map[string]any{"content": "done"},
+			"finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{
+		Provider: "openai", BaseURL: server.URL + "/v1", APIKey: "test-key",
+		Model: "test-model", Temperature: 0.2, MaxTokens: 100, Proxy: "direct",
+	}
+	events, err := runAIStreamForTest(cfg, []Message{{Role: "user", Content: "hi"}}, nil)
+	if err != nil {
+		t.Fatalf("StreamResponse: %v", err)
+	}
+	if got, want := aiJoinedDelta(events, EventThink), "silently proceed ok"; got != want {
+		t.Fatalf("reasoning = %q, want %q", got, want)
+	}
+	if got := aiJoinedDelta(events, EventChunk); got != "done" {
+		t.Fatalf("content = %q", got)
+	}
+}
+
 // ===== 重试与退避测试 =====
 func TestAIStreamRetry429Backoff(t *testing.T) {
 	var requestCount int32
