@@ -9,7 +9,7 @@ import {createAIAgentSettings} from '../agent/ai-agent-settings.js';
 import {createAIGenSettings} from '../gen/ai-gen-settings.js';
 import {createAIModelSettings} from './ai-model-settings.js';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.js';
-import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.js';
+import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from './ai-preference-settings.js';
 import {relativeTime} from '../../core/humanize.ts';
 import {createAISettingsIO} from './ai-settings-io.js';

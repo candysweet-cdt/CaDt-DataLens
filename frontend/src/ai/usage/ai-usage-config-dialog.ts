@@ -15,7 +15,79 @@ import {
     usageTemplatePresetCode,
 } from './ai-usage-templates.js';
 
-export function createAIUsageConfigDialog(ctx, extras) {
+// 用量配置草稿（normalizeUsageConfig 产物，边界数据，字段按本模块读写收窄）。
+interface UsageDraft {
+    template?: unknown;
+    planProvider?: unknown;
+    code?: string;
+    extraFields: Record<string, unknown>;
+    apiKey?: string;
+    baseUrl?: string;
+    enabled?: boolean;
+    timeoutSec?: unknown;
+    autoIntervalMin?: unknown;
+    [key: string]: unknown;
+}
+
+// 账号 profile 的最小面。
+interface UsageProfile {
+    id?: string;
+    name?: string;
+    usage?: unknown;
+    [key: string]: unknown;
+}
+
+// 配置对象最小面。
+interface UsageConfig {profiles: UsageProfile[]; [key: string]: unknown}
+
+// ctx 注入面（宿主经 getter 传）。
+interface UsageDialogCtx {
+    getConfig: () => UsageConfig;
+    saveAIConfig: () => void;
+    flash: (msg: string, isError?: boolean) => void;
+    dialogButton: (label: string, className: string, onClick: (...args: any[]) => void) => HTMLButtonElement;
+    openAIDialog: (title: string, body: unknown[], footer: unknown[], opts: Record<string, unknown>) => void;
+    closeAIDialog: () => void;
+}
+
+// OAuth 状态 / 登录结果的最小面。
+interface OAuthStatus {
+    error?: string;
+    loggedIn?: boolean;
+    username?: string;
+    canRenew?: boolean;
+    expiresAt?: number;
+}
+interface OAuthResult {ok?: boolean; username?: string; error?: string}
+
+// extras 注入面。
+interface UsageDialogExtras {
+    oauth?: {
+        status: (id: unknown) => Promise<OAuthStatus>;
+        login: (id: unknown, user: string, pass: string) => Promise<OAuthResult>;
+        logout: (id: unknown) => Promise<string | null>;
+    };
+    testUsageConfig: (profile: UsageProfile | undefined, draft: UsageDraft) => Promise<unknown>;
+    refreshSettingsPane: () => void;
+    renderModelList: () => void;
+    onUsageQuotaUpdated?: () => void;
+}
+
+// 测试快照的最小面。
+interface TestSnapshot {
+    state?: string;
+    error?: string;
+    items: Array<{
+        isValid?: boolean; invalidMessage?: string; planName?: unknown;
+        label?: unknown; value?: unknown; remaining?: unknown; used?: unknown;
+        unit?: unknown; extra?: unknown;
+    }>;
+}
+
+// 打开中的编辑态。
+interface DialogState {profileId: string; draft: UsageDraft}
+
+export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDialogExtras) {
     const getConfig = ctx.getConfig;
     const saveAIConfig = ctx.saveAIConfig;
     const flash = ctx.flash;
@@ -24,22 +96,22 @@ export function createAIUsageConfigDialog(ctx, extras) {
     const closeAIDialog = ctx.closeAIDialog;
 
     // 打开中的编辑态：{profileId, draft}；重开 / 保存后清空
-    let state = null;
+    let state: DialogState | null = null;
 
-    function dialogNode(tag, className, text) {
+    function dialogNode(tag: string, className?: string, text?: unknown): HTMLElement {
         const node = document.createElement(tag);
         if (className) node.className = className;
-        if (text != null) node.textContent = text;
+        if (text != null) node.textContent = String(text);
         return node;
     }
 
-    function section(title) {
+    function section(title?: string): HTMLElement {
         const box = dialogNode('div', 'ai-usage-section');
         if (title) box.appendChild(dialogNode('div', 'ai-usage-section-title', title));
         return box;
     }
 
-    function fieldRow(label, control, hint) {
+    function fieldRow(label: unknown, control: HTMLElement, hint?: unknown): HTMLElement {
         const row = dialogNode('div', 'ai-usage-field');
         if (label) row.appendChild(dialogNode('span', 'ai-usage-field-label', label));
         row.appendChild(control);
@@ -47,13 +119,13 @@ export function createAIUsageConfigDialog(ctx, extras) {
         return row;
     }
 
-    function chipsRow(items, activeValue, onPick) {
+    function chipsRow(items: Array<{value: unknown, label: unknown}>, activeValue: unknown, onPick: (value: unknown) => void): HTMLElement {
         const wrap = dialogNode('div', 'ai-usage-chips');
         for (const item of items) {
             const chip = document.createElement('button');
             chip.type = 'button';
             chip.className = 'ai-usage-chip' + (item.value === activeValue ? ' active' : '');
-            chip.textContent = item.label;
+            chip.textContent = String(item.label);
             chip.addEventListener('click', () => onPick(item.value));
             wrap.appendChild(chip);
         }
@@ -62,7 +134,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
 
     // 密钥输入（password + 显隐切换）：配置随 ai-config.json 本地明文存储（与账号
     // apiKey 同语义），掩码只是防肩窥。
-    function secretInput(value, placeholder, onInput) {
+    function secretInput(value: unknown, placeholder: unknown, onInput: (value: string) => void): HTMLElement {
         const wrap = dialogNode('div', 'ai-usage-secret');
         const {control} = createInput({
             type: 'password',
@@ -70,7 +142,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
             placeholder: placeholder || '留空则使用账号的 API Key',
             spellcheck: false,
             autocomplete: 'off',
-            onInput: (event) => onInput(event.target.value),
+            onInput: (event: Event) => onInput((event.target as HTMLInputElement).value),
         });
         const toggle = document.createElement('button');
         toggle.type = 'button';
@@ -86,7 +158,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
         return wrap;
     }
 
-    function numberInput(value, min, max, onInput) {
+    function numberInput(value: unknown, min: unknown, max: unknown, onInput: (value: string) => void): HTMLElement {
         // 收编 core/form-controls.js 的 createNumber（2026-11-28）：步进/钳制/非法回退内建
         const {element, control} = createNumber({
             value,
@@ -97,28 +169,28 @@ export function createAIUsageConfigDialog(ctx, extras) {
         return element;
     }
 
-    function scriptTextarea(code) {
+    function scriptTextarea(code: unknown): HTMLElement {
         const {control} = createTextarea({
             rows: 12,
             value: code || '',
             spellcheck: false,
             className: 'dlg-input ai-settings-textarea ai-usage-script',
             placeholder: '粘贴或编写脚本：({ request: {...}, extractor: function (response) {...} })',
-            onInput: (event) => {
-                state.draft.code = event.target.value;
+            onInput: (event: Event) => {
+                state!.draft.code = (event.target as HTMLTextAreaElement).value;
             },
         });
         return control;
     }
 
     // 当前模板应显示的脚本文本（预设展示原脚本，便于照抄成自定义）。
-    function draftScriptOf(draft) {
+    function draftScriptOf(draft: UsageDraft): string {
         if (draft.template === 'official') return '';
-        if (draft.template === 'custom') return draft.code;
-        return usageTemplatePresetCode(draft.template, draft.planProvider) || draft.code;
+        if (draft.template === 'custom') return draft.code || '';
+        return usageTemplatePresetCode(draft.template as string, draft.planProvider as string) || draft.code || '';
     }
 
-    function renderStatus(statusNode, snapshot) {
+    function renderStatus(statusNode: HTMLElement, snapshot: TestSnapshot | null | undefined): void {
         statusNode.innerHTML = '';
         statusNode.classList.remove('hidden');
         if (!snapshot) return;
@@ -142,7 +214,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
 
     // OAuth 登录框：provider 选择后显示登录状态 + 用户名/密码 + 登录/登出。
     // 密码只在点登录时经绑定传给 Go 引擎（JWE 加密后发），不进配置、不落盘。
-    function buildOAuthLoginBox(providerID) {
+    function buildOAuthLoginBox(providerID: unknown): HTMLElement {
         const box = section('控制台登录');
         const oauth = extras.oauth;
         if (!oauth) {
@@ -166,7 +238,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
                         : '未登录——填账号密码点「登录」');
                 return status;
             } catch (e) {
-                statusLine.textContent = '状态读取失败：' + ((e && e.message) || e);
+                statusLine.textContent = '状态读取失败：' + String((e as {message?: string} | null)?.message || e);
                 return null;
             }
         };
@@ -204,14 +276,14 @@ export function createAIUsageConfigDialog(ctx, extras) {
     }
 
     // 模板字段区（切模板 / 套餐时整块重建）。
-    function buildTemplateFields() {
-        const draft = state.draft;
+    function buildTemplateFields(): {fields: HTMLElement, scriptBox?: HTMLElement} {
+        const draft = state!.draft;
         const box = section('凭证与字段');
         if (draft.template === 'official') {
             box.appendChild(dialogNode('div', 'ai-usage-hint',
                 '使用内置官方查询（DeepSeek / OpenRouter / SiliconFlow），按账号 Base URL 的域名匹配；' +
                 '其他服务商请选脚本模板。'));
-            return box;
+            return {fields: box};
         }
         if (draft.template === 'plan') {
             box.appendChild(dialogNode('div', 'ai-usage-hint', '自动使用账号的 API Key 和 Base URL 查询套餐额度'));
@@ -219,7 +291,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
                 USAGE_PLAN_PRESETS.map((item) => ({value: item.id, label: item.label})),
                 draft.planProvider,
                 (value) => {
-                    state.draft.planProvider = value;
+                    state!.draft.planProvider = value;
                     openDialog(); // 重建字段区（plan 专属 extraFields 跟着套餐走）
                 },
             ));
@@ -231,7 +303,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
                 USAGE_OAUTH_PROVIDERS.map((item) => ({value: item.id, label: item.label})),
                 draft.planProvider,
                 (value) => {
-                    state.draft.planProvider = value;
+                    state!.draft.planProvider = value;
                     openDialog(); // 重建字段区（登录状态按 provider 重新读）
                 },
             ));
@@ -245,8 +317,8 @@ export function createAIUsageConfigDialog(ctx, extras) {
                     value: String(draft.extraFields[field.key] || ''),
                     placeholder: field.placeholder,
                     spellcheck: false,
-                    onInput: (event) => {
-                        state.draft.extraFields[field.key] = event.target.value;
+                    onInput: (event: Event) => {
+                        state!.draft.extraFields[field.key] = (event.target as HTMLInputElement).value;
                     },
                 });
                 box.appendChild(fieldRow(field.label, control));
@@ -258,8 +330,8 @@ export function createAIUsageConfigDialog(ctx, extras) {
                     value: String(draft.extraFields[field.key] || ''),
                     placeholder: field.placeholder,
                     spellcheck: false,
-                    onInput: (event) => {
-                        state.draft.extraFields[field.key] = event.target.value;
+                    onInput: (event: Event) => {
+                        state!.draft.extraFields[field.key] = (event.target as HTMLInputElement).value;
                     },
                 });
                 box.appendChild(fieldRow(field.label, control));
@@ -269,7 +341,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
         if (draft.template !== 'newapi' && draft.template !== 'oauth') {
             box.appendChild(fieldRow('API Key（可选）',
                 secretInput(draft.apiKey, '留空则使用账号的 API Key', (value) => {
-                    state.draft.apiKey = value;
+                    state!.draft.apiKey = value;
                 })));
         }
         if (draft.template !== 'plan' && draft.template !== 'oauth' || draft.template === 'plan' && (draft.planProvider === 'kimi' || draft.planProvider === 'zenmux')) {
@@ -277,8 +349,8 @@ export function createAIUsageConfigDialog(ctx, extras) {
                 value: draft.baseUrl,
                 placeholder: '留空则使用账号的 Base URL',
                 spellcheck: false,
-                onInput: (event) => {
-                    state.draft.baseUrl = event.target.value;
+                onInput: (event: Event) => {
+                    state!.draft.baseUrl = (event.target as HTMLInputElement).value;
                 },
             });
             box.appendChild(fieldRow('请求地址（可选）', control));
@@ -297,32 +369,32 @@ export function createAIUsageConfigDialog(ctx, extras) {
         }
         return {fields: box};
     }
-    function buildDialogNodes() {
-        const draft = state.draft;
-        const profile = getConfig().profiles.find((item) => item.id === state.profileId);
+    function buildDialogNodes(): {body: HTMLElement, footer: HTMLButtonElement[]} {
+        const draft = state!.draft;
+        const profile = getConfig().profiles.find((item) => item.id === state!.profileId);
         const body = dialogNode('div', 'ai-usage-dialog-body');
 
         const enableSection = section('');
         const {element: switchEl, control: enableControl} = createSwitch({
             checked: draft.enabled,
-            onChange: (event) => {
-                state.draft.enabled = event.target.checked;
+            onChange: (event: Event) => {
+                state!.draft.enabled = (event.target as HTMLInputElement).checked;
             },
         });
         const enableRow = dialogNode('div', 'ai-usage-enable-row');
         enableRow.append(dialogNode('span', 'ai-usage-enable-label', '启用用量查询'), switchEl);
         enableSection.appendChild(enableRow);
-        enableControl.checked = draft.enabled;
+        enableControl.checked = !!draft.enabled;
         body.appendChild(enableSection);
 
         const templateSection = section('预设模板');
         templateSection.appendChild(chipsRow(
-            USAGE_TEMPLATE_KEYS.map((key) => ({value: key, label: USAGE_TEMPLATE_LABELS[key]})),
+            USAGE_TEMPLATE_KEYS.map((key) => ({value: key, label: (USAGE_TEMPLATE_LABELS as Record<string, string>)[key]})),
             draft.template,
             (value) => {
                 // 切模板不清 draft.code：预设模板运行时走预设表（code 只在 custom 用），
                 // 清空会让「custom → 其他 → custom」丢掉已写脚本
-                state.draft.template = value;
+                state!.draft.template = value;
                 openDialog();
             },
         ));
@@ -336,11 +408,11 @@ export function createAIUsageConfigDialog(ctx, extras) {
         const timing = section('查询节奏');
         timing.appendChild(fieldRow('超时时间（秒）',
             numberInput(draft.timeoutSec, 5, 60, (value) => {
-                state.draft.timeoutSec = Number(value) || 10;
+                state!.draft.timeoutSec = Number(value) || 10;
             })));
         timing.appendChild(fieldRow('自动查询间隔（分钟，0 表示不自动查询）',
             numberInput(draft.autoIntervalMin, 0, 1440, (value) => {
-                state.draft.autoIntervalMin = Number(value) || 0;
+                state!.draft.autoIntervalMin = Number(value) || 0;
             })));
         body.appendChild(timing);
         body.appendChild(statusNode);
@@ -349,8 +421,8 @@ export function createAIUsageConfigDialog(ctx, extras) {
             testBtn.disabled = true;
             testBtn.textContent = '测试中…';
             try {
-                const snapshot = await extras.testUsageConfig(profile, state.draft);
-                renderStatus(statusNode, snapshot);
+                const snapshot = await extras.testUsageConfig(profile, state!.draft);
+                renderStatus(statusNode, snapshot as TestSnapshot | null | undefined);
             } finally {
                 testBtn.disabled = false;
                 testBtn.textContent = '测试脚本';
@@ -361,12 +433,12 @@ export function createAIUsageConfigDialog(ctx, extras) {
             closeAIDialog();
         });
         const saveBtn = dialogButton('保存配置', 'dlg-btn primary', () => {
-            const target = getConfig().profiles.find((item) => item.id === state.profileId);
+            const target = getConfig().profiles.find((item) => item.id === state!.profileId);
             if (!target) {
                 flash('账号不存在，配置未保存', true);
                 return;
             }
-            target.usage = normalizeUsageConfig(state.draft);
+            target.usage = normalizeUsageConfig(state!.draft);
             saveAIConfig();
             state = null;
             closeAIDialog();
@@ -374,7 +446,7 @@ export function createAIUsageConfigDialog(ctx, extras) {
             extras.renderModelList();
             // 外显开关 / 启用状态变了：立即刷新 composer 胶囊
             if (typeof extras.onUsageQuotaUpdated === 'function') extras.onUsageQuotaUpdated();
-            flash(target.usage.enabled
+            flash((target.usage as UsageDraft).enabled
                 ? '已启用「' + (target.name || '账号') + '」的用量查询'
                 : '已保存「' + (target.name || '账号') + '」的用量配置（未启用）');
         });
@@ -382,21 +454,21 @@ export function createAIUsageConfigDialog(ctx, extras) {
         return {body, footer: [testBtn, cancelBtn, saveBtn]};
     }
 
-    function openDialog() {
+    function openDialog(): void {
         if (!state) return;
-        const profile = getConfig().profiles.find((item) => item.id === state.profileId);
+        const profile = getConfig().profiles.find((item) => item.id === state!.profileId);
         if (!profile) return;
         const nodes = buildDialogNodes();
         openAIDialog('配置用量查询 · ' + (profile.name || '未命名账号'), [nodes.body], nodes.footer, {top: true, wide: true});
     }
 
-    function openUsageConfigDialog(profileId) {
+    function openUsageConfigDialog(profileId: unknown): void {
         const profile = getConfig().profiles.find((item) => item.id === profileId);
         if (!profile) return;
-        state = {profileId, draft: normalizeUsageConfig(profile.usage)};
-        if (!state.draft.code && state.draft.template === 'custom') {
+        state = {profileId: String(profileId), draft: normalizeUsageConfig(profile.usage) as UsageDraft};
+        if (!state!.draft.code && state!.draft.template === 'custom') {
             // 自定义模板首开给一份通用底稿，可改可清
-            state.draft.code = usageTemplatePresetCode('custom');
+            state!.draft.code = usageTemplatePresetCode('custom');
         }
         openDialog();
     }
