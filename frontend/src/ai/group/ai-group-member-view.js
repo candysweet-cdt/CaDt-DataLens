@@ -4,9 +4,9 @@
 // 数据来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot / store.privateRead）。
 import {createInput} from '../../core/form-controls.js';
 import {el} from '../../core/dom.ts';
-import {agentCapability} from '../agent/ai-agent-model.js';
+import {agentCapability} from '../agent/ai-agent-model.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.js';
-import {parsePrivateSteps} from './ai-group-store.js';
+import {parsePrivateSteps} from './ai-group-store.ts';
 import {memberColorHex, memberInitial, timeLabel} from './ai-group-ui-model.ts';
 
 const REFRESH_THROTTLE_MS = 200;

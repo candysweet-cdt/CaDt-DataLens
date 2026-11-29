@@ -8,7 +8,7 @@ import {
     encodeGroupMessage,
     groupHeaderLine,
     replayGroupLog,
-} from '../../../src/ai/group/ai-group-store.js';
+} from '../../../src/ai/group/ai-group-store.ts';
 
 test('groupHeaderLine / encodeGroupMessage：字段与形状', () => {
     const header = JSON.parse(groupHeaderLine({id: 'g1', title: '评审', createdAt: 123, memberIds: ['a1', 'a2']}));

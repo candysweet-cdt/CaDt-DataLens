@@ -4,8 +4,8 @@
 // main.js 把 ai-* 事件转发到 handleEvent（payload.id === roundId 精确认领）；侧栏与
 // 标签页视图经 subscribe 拿快照。
 import {aiClampInt, aiEstimateTokens, aiNowId} from '../core/ai-constants.js';
-import {friendlyRetryReason} from '../tools/ai-terminal-tools.js';
-import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.js';
+import {friendlyRetryReason} from '../tools/ai-terminal-tools.ts';
+import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {
     FREE_CHAT_CAPS,
     GROUP_LAST_PREVIEW_MAX,
@@ -49,9 +49,9 @@ import {
     memberToolsNote,
     toolArgsSummary,
     toolResultApiMessage,
-} from './ai-group-tools.js';
-import {inspectToolArguments} from '../tools/ai-tool-args.js';
-import {createGroupStoreAdapter, encodeGroupEvent, encodeGroupMessage, groupHeaderLine, parsePrivateSteps, replayGroupLog} from './ai-group-store.js';
+} from './ai-group-tools.ts';
+import {inspectToolArguments} from '../tools/ai-tool-args.ts';
+import {createGroupStoreAdapter, encodeGroupEvent, encodeGroupMessage, groupHeaderLine, parsePrivateSteps, replayGroupLog} from './ai-group-store.ts';
 
 export function createAIGroupRuntime(deps) {
     const backend = deps.backend;

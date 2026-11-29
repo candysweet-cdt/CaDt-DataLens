@@ -4,9 +4,9 @@
 // 会话归属不动：原窗口继续持有回合租约与输入权，这里只看；纯函数拆出可单测。
 
 import {replaySessionLog, textOf} from '../session/ai-session-store.js';
-import {replayGroupLog} from '../group/ai-group-store.js';
+import {replayGroupLog} from '../group/ai-group-store.ts';
 import {createMarkdownRenderer} from '../../core/markdown.js';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 
 // 尾随的流式事件集合（与 event-scope.js 的 'session' 档一致，按 sessionId 认领）。
 export const MONITOR_STREAM_EVENTS = [
