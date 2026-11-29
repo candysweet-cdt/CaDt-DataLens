@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {buildAgentTree, flattenAgentTree} from '../../../src/ai/agent/ai-agent-tree.js';
+import {buildAgentTree, flattenAgentTree} from '../../../src/ai/agent/ai-agent-tree.ts';
 
 const agent = (key, extra = {}) => ({
     key,

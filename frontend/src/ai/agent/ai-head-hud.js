@@ -4,7 +4,7 @@
 // 构造期即绑定 chip 点击 / 面板点击关弹层 / 标题行 ResizeObserver（时机与拆分前一致）。
 import {iconSvg} from '../../core/icons.js';
 import {sandboxModeLabel} from '../security/ai-sandbox-grant.js';
-import {buildAgentTree, flattenAgentTree} from './ai-agent-tree.js';
+import {buildAgentTree, flattenAgentTree} from './ai-agent-tree.ts';
 import {agentLevelText} from '../group/ai-team-model.js';
 
 // 子代理 HUD 条目的双维度判重器：key（agent-*）与 toolCallId（模型 call.id）任一命中即视为同一条。

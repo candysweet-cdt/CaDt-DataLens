@@ -1,16 +1,48 @@
-// ai-agent-tree.js：智能体团队弹层的嵌套树构建（纯函数，无 DOM）。
+// ai-agent-tree.ts：智能体团队弹层的嵌套树构建（纯函数，无 DOM）。
 // 父子靠 parentSessionId ↔ 子代理会话 id（HUD 条目的 subId）还原；
 // 父不在列表 / 成环一律回落为根，排序沿用「运行中优先、新派在前」。
 
-function startedDesc(a, b) {
+// HUD 条目的最小面（listAgentsForHud() 产物，可带 subId / parentSessionId / state / startedAt）。
+interface AgentLike {
+    id?: string;
+    subId?: string;
+    key?: string;
+    toolCallId?: string;
+    parentSessionId?: string;
+    state?: string;
+    startedAt?: number;
+    [key: string]: unknown;
+}
+
+// 树节点：agent + 父子指针 + 子树计数。
+interface AgentTreeNode {
+    agent: AgentLike;
+    parent: AgentTreeNode | null;
+    children: AgentTreeNode[];
+    descendantCount: number;
+}
+
+// 展开行的最小面。
+interface AgentTreeRow {
+    agent: AgentLike;
+    level: number;
+    key: string;
+    guides: boolean[];
+    isLast: boolean;
+    childCount: number;
+    descendantCount: number;
+    collapsed: boolean;
+}
+
+function startedDesc(a: AgentLike, b: AgentLike): number {
     return (b.startedAt || 0) - (a.startedAt || 0);
 }
 
-function levelCompare(a, b) {
-    return ((b.agent.state === 'running') - (a.agent.state === 'running')) || startedDesc(a.agent, b.agent);
+function levelCompare(a: AgentTreeNode, b: AgentTreeNode): number {
+    return (Number(b.agent.state === 'running') - Number(a.agent.state === 'running')) || startedDesc(a.agent, b.agent);
 }
 
-function countDescendants(node) {
+function countDescendants(node: AgentTreeNode): number {
     let n = 0;
     for (const child of node.children) n += 1 + countDescendants(child);
     return n;
@@ -18,7 +50,7 @@ function countDescendants(node) {
 
 // 成环保护：沿 parent 链最多走 list.length 步，回到自己就说明有环。
 // （正常数据不会成环，这里只防脏数据把渲染挂死。）
-function createsCycle(node, maxSteps) {
+function createsCycle(node: AgentTreeNode, maxSteps: number): boolean {
     let cur = node.parent;
     for (let i = 0; i < maxSteps && cur; i++) {
         if (cur === node) return true;
@@ -29,10 +61,10 @@ function createsCycle(node, maxSteps) {
 
 // agents: listAgentsForHud() 的条目（可带 subId / parentSessionId / state / startedAt）
 // 返回根节点数组；每个节点 {agent, children, descendantCount}。
-export function buildAgentTree(agents) {
-    const list = Array.isArray(agents) ? agents.filter(Boolean) : [];
-    const nodes = list.map((agent) => ({agent, parent: null, children: [], descendantCount: 0}));
-    const nodeOf = new Map();
+export function buildAgentTree(agents: unknown): AgentTreeNode[] {
+    const list: AgentLike[] = Array.isArray(agents) ? agents.filter(Boolean) : [];
+    const nodes: AgentTreeNode[] = list.map((agent) => ({agent, parent: null, children: [], descendantCount: 0}));
+    const nodeOf = new Map<string, AgentTreeNode>();
     for (const node of nodes) {
         const sid = node.agent.subId || node.agent.id;
         // 同一会话 id 只认第一条（上游已按 key 去重，这里再兜一层脏数据）
@@ -68,10 +100,10 @@ export function buildAgentTree(agents) {
 //             渲染树形连线时，guides[i] 为真表示第 i 列竖线要贯穿到下一行。
 //   isLast —— 本节点是否为父的最后一个孩子；决定自己那列竖线是止于本行中心还是贯穿。
 // 只描述结构、不含 DOM/CSS，团队协作视图据此画连线（层级封顶由视图侧处理）。
-export function flattenAgentTree(roots, isCollapsed) {
-    const rows = [];
-    const collapsedOf = typeof isCollapsed === 'function' ? isCollapsed : () => false;
-    const walk = (nodes, level, guides) => {
+export function flattenAgentTree(roots: unknown, isCollapsed?: unknown): AgentTreeRow[] {
+    const rows: AgentTreeRow[] = [];
+    const collapsedOf = typeof isCollapsed === 'function' ? (isCollapsed as (key: string) => boolean) : () => false;
+    const walk = (nodes: AgentTreeNode[], level: number, guides: boolean[]): void => {
         for (let index = 0; index < nodes.length; index++) {
             const node = nodes[index];
             const key = node.agent.key || node.agent.toolCallId || node.agent.subId || '';

@@ -2,7 +2,7 @@
 // 纯数据在 ai-team-model.js；本模块只负责 DOM、节流刷新与卡片点击（无持久化状态）。
 import {iconSvg} from '../../core/icons.js';
 import {el} from '../../core/dom.ts';
-import {flattenAgentTree} from '../agent/ai-agent-tree.js';
+import {flattenAgentTree} from '../agent/ai-agent-tree.ts';
 import {
     TEAM_MAIN_KEY, makeMainAgentNode, buildTeamTree, teamAgentStats,
     agentNodeMeta, taskSnippet,
