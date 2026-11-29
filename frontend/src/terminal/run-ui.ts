@@ -4,22 +4,30 @@ import {activeRunConfig, createRunController, splitRunArgs} from './run.js';
 import {isDocReadOnly} from '../core/readonly.ts';
 import {whenAppEvents} from '../core/app-events.js';
 
-export function createRunUI(deps) {
+// 宿主注入的 deps 面（组合根传 getter 活引用；这里只按本模块读到的字段收窄）。
+type Dict = Record<string, any>;
+type RunUI = {
+    showProjectChoice: (info: Dict) => void;
+    mount: () => void;
+    [key: string]: unknown;
+};
+
+export function createRunUI(deps: Dict) {
 
 // ---- 运行代码（F5）----
 // 语言配方与输出渲染在 src/run.js；这里只提供「编辑器 / 设置 / 对话框」这些宿主能力。
 
-let runDirtyResolve = null;
-let runConfirmResolve = null;
+let runDirtyResolve: ((choice: string) => void) | null = null;
+let runConfirmResolve: ((ok: boolean) => void) | null = null;
 
 // 当前文档的文本（与插件 runtime 的 getActiveText 同源，按视图取正确的那份）
-function activeDocText() {
+function activeDocText(): string {
     if (!deps.file) return '';
     if (deps.currentMode === 'code' && deps.editor && deps.editor.aceEditor) return deps.editor.aceEditor.getValue();
     if (deps.currentMode === 'tree' && deps.editor && deps.file.format && typeof deps.file.format.stringify === 'function') {
         try {
             return deps.file.format.stringify(deps.editor.get());
-        } catch (e) {
+        } catch {
             return '';
         }
     }
@@ -28,7 +36,7 @@ function activeDocText() {
     return deps.file.binary ? '' : (deps.file.content || '');
 }
 
-function finishRunDirty(choice) {
+function finishRunDirty(choice: string): void {
     const resolve = runDirtyResolve;
     runDirtyResolve = null;
     const remember = !!(deps.elsDialogs.runDirtyRemember && deps.elsDialogs.runDirtyRemember.checked);
@@ -41,7 +49,7 @@ function finishRunDirty(choice) {
     if (resolve) resolve(choice);
 }
 
-function finishRunConfirm(ok) {
+function finishRunConfirm(ok: unknown): void {
     const resolve = runConfirmResolve;
     runConfirmResolve = null;
     deps.closeTopDialog();
@@ -49,7 +57,7 @@ function finishRunConfirm(ok) {
 }
 
 // 未保存修改的处理：设置里固定的模式直接返回，否则弹三选一
-function askRunDirty(info) {
+function askRunDirty(info: Dict): Promise<string> {
     return new Promise((resolve) => {
         if (deps.settings.runDirtyMode === 'temp') {
             resolve('temp');
@@ -69,7 +77,7 @@ function askRunDirty(info) {
 }
 
 // 首次运行某种语言：明示风险，确认后记住
-function confirmRunOnce(label) {
+function confirmRunOnce(label: string): Promise<boolean> {
     return new Promise((resolve) => {
         deps.elsDialogs.runConfirmText.textContent =
             '将以你的 Windows 账户权限在本机执行 ' + label + ' 代码。只运行你自己写的或可信的文件。';
@@ -93,7 +101,7 @@ if (deps.elsDialogs.runConfirmOk) {
 }
 
 // 工具链：优先用设置里缓存的扫描结果，没扫过就现场扫一次
-async function ensureToolchainForRun(langId, toolId) {
+async function ensureToolchainForRun(langId: string, toolId: string): Promise<Dict | null> {
     let eff = deps.effectiveToolEnv(langId, toolId);
     if (eff && eff.ok && eff.path) return eff;
     const env = deps.toolEnvFor(langId, toolId);
@@ -106,7 +114,7 @@ async function ensureToolchainForRun(langId, toolId) {
             env.error = list.length ? '' : ((res && res.error) || '未找到可用环境');
             deps.applySettings();
         } catch (e) {
-            env.error = (e && e.message) || String(e);
+            env.error = String((e as Error | null)?.message || e);
         }
         eff = deps.effectiveToolEnv(langId, toolId);
     }
@@ -114,7 +122,7 @@ async function ensureToolchainForRun(langId, toolId) {
 }
 
 // 从运行输出里点位置引用 → 打开（或切到）对应文件的对应行列
-async function openDocAtLocation(path, line, column) {
+async function openDocAtLocation(path: string, line: number, column: number): Promise<void> {
     if (!path) return;
     let doc = deps.findDocByPath(path);
     if (!doc) {
@@ -130,13 +138,13 @@ async function openDocAtLocation(path, line, column) {
 
 // 运行参数：按语言记住输入框原文（回显用），执行时才拆成 argv。
 // 输入过程中只改内存并防抖落盘，避免每个字符都重同步整份设置。
-function runArgsText(langId) {
+function runArgsText(langId: string): string {
     const value = deps.settings.runArgs && deps.settings.runArgs[langId];
     if (Array.isArray(value)) return value.join(' '); // 兼容早期按数组存的写法
     return typeof value === 'string' ? value : '';
 }
 let runArgsSaveTimer = 0;
-function setRunArgs(langId, text) {
+function setRunArgs(langId: string, text: string): void {
     if (!deps.settings.runArgs || typeof deps.settings.runArgs !== 'object') deps.settings.runArgs = {};
     if (runArgsText(langId) === text) return;
     deps.settings.runArgs[langId] = text;
@@ -144,11 +152,11 @@ function setRunArgs(langId, text) {
     runArgsSaveTimer = setTimeout(deps.applySettings, 400);
 }
 
-const runController = createRunController({
+const runController: RunUI = createRunController({
     backend: deps.backend,
-    onEvent: (name, cb) => {
+    onEvent: (name: string, cb: (...args: unknown[]) => void) => {
         // 事件统一经桥；本模块在模块顶层 mount()，早于 main.js 创建桥，经就绪队列注册。
-        whenAppEvents((bridge) => bridge.onWindowOrBroadcast(name, cb));
+        whenAppEvents((bridge: Dict) => bridge.onWindowOrBroadcast(name, cb));
     },
     getActiveDoc: () => (deps.file ? {
         path: deps.file.path || '',
@@ -162,9 +170,9 @@ const runController = createRunController({
     saveDoc: () => deps.saveDoc(deps.file, {silent: true}),
     isReadOnly: () => isDocReadOnly(deps.file, deps.settings),
     flash: deps.flash,
-    askDirtyChoice: (info) => askRunDirty(info),
-    hasConfirmed: (lang) => (deps.settings.runConfirmSeen || []).includes(lang),
-    confirmRun: async (label, lang) => {
+    askDirtyChoice: (info: Dict) => askRunDirty(info),
+    hasConfirmed: (lang: string) => (deps.settings.runConfirmSeen || []).includes(lang),
+    confirmRun: async (label: string, lang: string) => {
         const ok = await confirmRunOnce(label);
         if (ok && !deps.settings.runConfirmSeen.includes(lang)) {
             deps.settings.runConfirmSeen.push(lang);
@@ -172,15 +180,15 @@ const runController = createRunController({
         }
         return ok;
     },
-    openLocation: (path, line, column) => openDocAtLocation(path, line, column),
-    ensureToolchain: (langId, toolId) => ensureToolchainForRun(langId, toolId),
-    copyText: (text, label) => deps.copyText(text, label),
-    logActivity: (name, meta) => deps.activityLog.log('code.run', name, meta),
-    askAI: (text) => deps.openAIPanelWithDraft(text),
-    argsFor: (langId) => splitRunArgs(runArgsText(langId)),
-    argsText: (langId) => runArgsText(langId),
-    setArgs: (langId, text) => setRunArgs(langId, text),
-    templateFor: (langId, override) => {
+    openLocation: (path: string, line: number, column: number) => openDocAtLocation(path, line, column),
+    ensureToolchain: (langId: string, toolId: string) => ensureToolchainForRun(langId, toolId),
+    copyText: (text: string, label: string) => deps.copyText(text, label),
+    logActivity: (name: string, meta: Dict) => deps.activityLog.log('code.run', name, meta),
+    askAI: (text: string) => deps.openAIPanelWithDraft(text),
+    argsFor: (langId: string) => splitRunArgs(runArgsText(langId)),
+    argsText: (langId: string) => runArgsText(langId),
+    setArgs: (langId: string, text: string) => setRunArgs(langId, text),
+    templateFor: (langId: string, override: unknown) => {
         // 绑定文件的配置自带命令模板：非空覆盖优先，否则回落该语言的模板（settings.runConfigs）
         const picked = typeof override === 'string' && override.trim() ? override
             : (deps.settings.runConfigs && deps.settings.runConfigs[langId]);
@@ -188,14 +196,14 @@ const runController = createRunController({
     },
     // 绑定文件的配置：运行目标由 settings.runActiveProfile 决定（activeRunConfig 纯函数在 run.js）
     activeRunConfig: () => activeRunConfig(deps.settings),
-    readRunFile: async (path) => deps.backend.OpenFile(path, ''),
-    samePathValue: (a, b) => (deps.samePathValue ? deps.samePathValue(a, b) : String(a) === String(b)),
-    openDocDirtyByPath: (path) => (deps.openDocDirtyByPath ? deps.openDocDirtyByPath(path) : false),
+    readRunFile: async (path: string) => deps.backend.OpenFile(path, ''),
+    samePathValue: (a: unknown, b: unknown) => (deps.samePathValue ? deps.samePathValue(a, b) : String(a) === String(b)),
+    openDocDirtyByPath: (path: string) => (deps.openDocDirtyByPath ? deps.openDocDirtyByPath(path) : false),
     // 「最近的配置」口径：run() 校验全过后回调，绑定/旧预设配置都记 lastUsedAt
-    onRunStart: (lang, cfg) => {
+    onRunStart: (lang: string, cfg: Dict) => {
         if (deps.touchRunProfileRecency && cfg) deps.touchRunProfileRecency(cfg);
     },
-    resolveWorkDir: (fallback) => (deps.settings.runCwd === 'workspace' && deps.workspaceFolder ? deps.workspaceFolder : fallback),
+    resolveWorkDir: (fallback: string) => (deps.settings.runCwd === 'workspace' && deps.workspaceFolder ? deps.workspaceFolder : fallback),
     // 运行超时（毫秒）：0 / 未配置 = 不限时；默认关（settings.runTimeoutMs 缺省即 0）
     runTimeoutMs: () => Math.max(0, Math.round(Number(deps.settings.runTimeoutMs) || 0)),
     showRunPanel: () => deps.toggleDockView('run'),
@@ -203,17 +211,17 @@ const runController = createRunController({
 });
 
 // Ctrl+F5：探测当前文件 / 工作区所属项目，把候选命令列在面板里由用户确认后执行
-async function startRunProject() {
+async function startRunProject(): Promise<void> {
     const path = (deps.file && deps.file.path) || deps.workspaceFolder || '';
     if (!path) {
         deps.flash('先打开一个文件或工作区', true);
         return;
     }
-    let info;
+    let info: Dict | null;
     try {
         info = await deps.backend.DetectRunProject(path);
     } catch (e) {
-        deps.flash('项目探测失败：' + ((e && e.message) || e), true);
+        deps.flash('项目探测失败：' + String((e as Error | null)?.message || e), true);
         return;
     }
     if (!info || !info.commands || !info.commands.length) {

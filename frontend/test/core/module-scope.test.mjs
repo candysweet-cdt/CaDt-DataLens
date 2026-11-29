@@ -91,15 +91,15 @@ function locals(text) {
 // 宿主 → 它拆出来的兄弟模块
 const HOSTS = [
     {
-        host: 'settings/settings-ui.js',
-        modules: ['settings/settings-dialogs.js', 'settings/settings-select.js', 'settings/settings-search.js'],
+        host: 'settings/settings-ui.ts',
+        modules: ['settings/settings-dialogs.ts', 'settings/settings-select.ts', 'settings/settings-search.ts'],
     },
     {
         host: 'writing/writing-ui.js',
         modules: [
             'writing/writing-mode.js',
             'editor/foot-menus.js',
-            'editor/markdown-mermaid.js',
+            'editor/markdown-mermaid.ts',
             'settings/settings-pane-run.js',
             'settings/settings-pane-plugins.js',
             'settings/settings-pane-envvars.js',
@@ -108,20 +108,20 @@ const HOSTS = [
     },
     {
         host: 'terminal/terminal-ui.js',
-        modules: ['terminal/run-ui.js', 'terminal/terminal-sessions.js'],
+        modules: ['terminal/run-ui.ts', 'terminal/terminal-sessions.js'],
     },
     {
         host: 'bridge/bridge-ui.js',
-        modules: ['bridge/bridge-git.js', 'bridge/bridge-terminal-view.js', 'bridge/bridge-cli-convert.js'],
+        modules: ['bridge/bridge-git.ts', 'bridge/bridge-terminal-view.ts', 'bridge/bridge-cli-convert.ts'],
     },
     {
         // 扁平列表引擎与宿主共享选择状态 / 渲染辅助 / options，经 deps 注入；let 状态走 getter/setter
         host: 'explorer/explorer.js',
-        modules: ['explorer/explorer-list.js'],
+        modules: ['explorer/explorer-list.ts'],
     },
     {
-        host: 'shell/titlebar-popovers.js',
-        modules: ['shell/titlebar-project.js', 'shell/titlebar-git-branch.js'],
+        host: 'shell/titlebar-popovers.ts',
+        modules: ['shell/titlebar-project.js', 'shell/titlebar-git-branch.ts'],
     },
     {
         host: 'ai/session/ai-session-store.js',
@@ -130,23 +130,23 @@ const HOSTS = [
     {
         // 用量渲染（phase5 C1）：额度胶囊 / 弹层 body 绘制拆到 usage 域，状态经 deps 注入
         host: 'ai/ai-panel.js',
-        modules: ['ai/usage/ai-usage-render.js'],
+        modules: ['ai/usage/ai-usage-render.ts'],
     },
     {
         // 删除前置域（phase5 C2）：清单解析 + 审批卡组装拆到 tools 域；闸门执行体留在宿主
         host: 'ai/ai-panel.js',
-        modules: ['ai/tools/ai-delete-path.js'],
+        modules: ['ai/tools/ai-delete-path.ts'],
     },
     {
         // 会话沙盒根缓存 + 分组簿记（phase5 C3）；创建/切换会话状态机留在宿主
         host: 'ai/ai-panel.js',
-        modules: ['ai/session/ai-backing-workspace.js', 'ai/session/ai-session-groups.js'],
+        modules: ['ai/session/ai-backing-workspace.ts', 'ai/session/ai-session-groups.ts'],
     },
     {
         // 工具执行注册表（tool-action-registry P1）：纯参数化模块，扫不出裸用，
         // 登记后未来域 bundle 落在同文件时自动受查
         host: 'ai/ai-panel.js',
-        modules: ['ai/tools/ai-tool-registry.js'],
+        modules: ['ai/tools/ai-tool-registry.ts'],
     },
     {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），
