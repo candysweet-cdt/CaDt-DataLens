@@ -1,3 +1,4 @@
+// @ts-check
 // wipeguard-roots.js：工作区破坏防护的「多根监听」域——从 main.js 拆出（超线治理第 2 批）。
 //
 // ── 为什么主信号必须跟会话 ────────────────────────────────────────────────
@@ -18,11 +19,22 @@
 //   继续盯着但前端不再认它，条目被下一次事件建回来，LRU 淘汰永远压不下去。
 
 /**
+ * 破坏防护控制器最小形状（真实控制器在 main.js 构造，本层只认这两个方法）。
+ * @typedef {Object} WipeguardCtrlLike
+ * @property {(root: string) => void} trackRoot 登记防护范围（LRU 与事件分流的依据）
+ * @property {(root: string) => void} [untrackRoot] 摘条目；缺省时退回 releaseWipeguardWatch
+ */
+/**
+ * 文件树最小形状：只读根；缺省 getRoot 按「无根」处理。
+ * @typedef {Object} WipeguardExplorerLike
+ * @property {() => string} [getRoot]
+ */
+/**
  * @param {object} deps
- * @param {() => any} deps.backend Wails 后端（可能尚未就绪）
- * @param {() => any} deps.wipeguardCtrl 破坏防护控制器（在 main.js 4k 行处构造，故用 getter）
+ * @param {() => import('../types/backend').Backend | null} deps.backend Wails 后端（可能尚未就绪；签名真源 src/types/backend.d.ts）
+ * @param {() => WipeguardCtrlLike | null} deps.wipeguardCtrl 破坏防护控制器（在 main.js 4k 行处构造，故用 getter）
  * @param {() => string} deps.currentSessionScopeRoot 当前会话的作用域根（可能为空）
- * @param {() => any} deps.explorer 文件树
+ * @param {() => WipeguardExplorerLike | null} deps.explorer 文件树
  * @param {() => string} deps.currentRoot 当前根（视图根）
  * @param {(ws: string) => string} deps.normalizeWsKey 工作区归一 key
  */
@@ -31,11 +43,13 @@ export function createWipeguardRoots(deps) {
     // 否则每个文件事件都来两遍）。
     let watchedWorkspaceRoot = '';
     // 本窗口正在防扩的根（多根 watcher）：wsKey -> root。切走后旧根留在这里继续盯。
+    /** @type {Map<string, string>} */
     const roots = new Map();
     // 告警投递冷却表：wsKey -> 上次投递时间。
     // 按根计而不是全局（方案 §4.9.7 F5）：A 根报过警不该让 B 根的真破坏静默 2 分钟。
     // 它原先只增不减（根被 LRU 淘汰后键仍留着），随历史工作区单调增长，所以在
     // release 时一并回收。
+    /** @type {Map<string, number>} */
     const notifyAt = new Map();
 
     // 本窗口「当前根」：会话根优先（harness / 会话换手后），否则树根，否则视图根。
@@ -48,6 +62,7 @@ export function createWipeguardRoots(deps) {
             || deps.currentRoot();
     }
 
+    /** @param {string} root */
     function watchWipeguardRoot(root) {
         const key = deps.normalizeWsKey(root);
         if (!key || roots.has(key)) return;
@@ -71,6 +86,7 @@ export function createWipeguardRoots(deps) {
     }
 
     // 摘登记表 + 后端退订，**不回调控制器**（控制器淘汰条目时也走这里）。
+    /** @param {string} root */
     function releaseWipeguardWatch(root) {
         const key = deps.normalizeWsKey(root);
         if (!key || !roots.has(key)) return;
@@ -91,6 +107,7 @@ export function createWipeguardRoots(deps) {
     }
 
     // 显式退订：控制器条目一起摘（摘条目会回调 onRootEvicted → releaseWipeguardWatch）。
+    /** @param {string} root */
     function unwatchWipeguardRoot(root) {
         const ctrl = deps.wipeguardCtrl();
         if (ctrl && typeof ctrl.untrackRoot === 'function') ctrl.untrackRoot(root);
@@ -127,6 +144,7 @@ export function createWipeguardRoots(deps) {
     // 所以它不是一个纯查询——同一个 key 连续调两次，第二次必然返回 true。
     // 命名用 tryMark 而不是 isCoolingDown，就是要让调用方看出它「消耗」了一次额度。
     // 返回 true = 在冷却期内（调用方应当直接 return，不要投递）。
+    /** @param {string} key @param {number} now @param {number} cooldownMs @returns {boolean} */
     function tryMarkNotify(key, now, cooldownMs) {
         if (now - (notifyAt.get(key) || 0) < cooldownMs) return true;
         notifyAt.set(key, now);
@@ -152,6 +170,7 @@ export function createWipeguardRoots(deps) {
         // 只读快照：诊断 / 测试用（不要拿它去改表，改动一律走上面的函数）
         get watchedRoot() { return watchedWorkspaceRoot; },
         get watchedRoots() { return Array.from(roots.values()); },
+        /** @param {string} keyOrRoot */
         hasRoot(keyOrRoot) { return roots.has(deps.normalizeWsKey(keyOrRoot)); },
     };
 }
