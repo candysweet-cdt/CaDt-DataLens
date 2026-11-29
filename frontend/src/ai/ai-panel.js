@@ -157,6 +157,7 @@ import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBl
 import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.js';
 import {normalizeActionApprovalSpec, browserScriptFingerprint, browserScriptRoute, browserScriptApprovalGuard} from './security/ai-app-approval.js';
 import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from './tools/ai-tool-args.js';
+import {createAIDeletePath} from './tools/ai-delete-path.js';
 import {patchErrorParts} from './security/ai-patch-error.js';
 import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.js';
 import {
@@ -8721,73 +8722,8 @@ async function requestApproval(session, toolMessage, info) {
             (session.title || '会话') + ' · ' + (info.relPath || info.tool || '操作') + ' 需要你确认');
     }
 
-    // 删除清单的单条解析（case delete_path 用，异常由调用方整单捕获）：路径解析 →
-    // 存在性 + 影响面（文件大小 / 目录条目数，照 list_dir 目录树口径）→ 删除前快照
-    // （仅文件：Go 侧 Backup 自读 absPath，content 传空即可拿到真实内容——删错的文件
-    // 除了回收站还有 wipeguard 一层；目录靠回收站与 L3 兜底）。
-    async function resolveDeleteEntry(raw, session) {
-        const resolved = await resolveWritePath(raw, session);
-        const relPath = aiRelPath(sessionScopeRoot(session), resolved.path);
-        assertNotCognitionPath(relPath);
-        let stat;
-        try {
-            stat = await backend.GetPathInfo(resolved.path);
-        } catch (e) {
-            throw new Error('路径不存在或不可访问，请先用 read_file / glob 确认清单里的每一条路径');
-        }
-        const impact = {isDir: !!stat.isDir, entries: 0, truncated: false, size: stat.isDir ? 0 : (stat.size || 0)};
-        if (impact.isDir) {
-            const tree = await backend.ReadDirTree(resolved.path, 8);
-            impact.entries = (tree && tree.total) || 0;
-            impact.truncated = !!(tree && tree.truncated);
-        }
-        if (wipeguardRef() && !impact.isDir) {
-            await wipeguardRef().backupWrite({
-                sessionId: session.id,
-                tool: 'delete_path',
-                ws: sessionScopeRoot(session),
-                relPath,
-                absPath: resolved.path,
-                content: '',
-                existed: true,
-            });
-        }
-        return {
-            path: resolved.path,
-            relPath,
-            impact,
-            outOfWorkspace: resolved.outOfWorkspace,
-            riskyPath: isAutoWriteRisky(resolved.path, session),
-            dirty: isFileDirty(resolved.path),
-        };
-    }
-
-    // 删除审批（delete_path）：无 diff、无「记住」——卡上是逐条清单 + 影响面汇总 +
-    // 回收站说明；模型传 permanent 或清单含超大文件时由卡片提示 / 红块（人工拍板不可逆）。
-    // relPath 多条时取「共 N 个条目」（卡头 / 收起条 / 审计 subject 消费）。
-    async function requestDeleteApproval(session, toolMessage, info) {
-        const entries = info.entries || [];
-        const single = entries.length === 1 ? entries[0] : null;
-        const approval = {
-            state: 'pending',
-            kind: 'delete',
-            tool: info.tool || 'delete_path',
-            path: single ? single.path : '',
-            relPath: single ? single.relPath : '共 ' + entries.length + ' 个条目',
-            outOfWorkspace: entries.some((e) => e.outOfWorkspace),
-            permanent: !!info.permanent,
-            impact: {
-                totalEntries: info.totalEntries || 0,
-                anyTruncated: !!info.anyTruncated,
-                entriesCount: entries.length,
-                totalSize: info.totalSize || 0,
-            },
-            entries: entries.map((e) => ({relPath: e.relPath, impact: e.impact})),
-            remember: '',
-        };
-        return registerPendingApproval(session, toolMessage, approval,
-            (session.title || '会话') + ' · 删除 ' + approval.relPath + '，需要你确认');
-    }
+    // resolveDeleteEntry / requestDeleteApproval 拆到 tools/ai-delete-path.js（phase5 C2），
+    // 薄别名在 applyDelete 前的 deletePathMod 构造区；applyDelete 闸门执行体留守（注入面红线）。
 
     // ---- 后台命令（background_command）----
     // 实时输出：cmd-out 广播 → bgLog（限长）→ 节流重渲卡片；面板关闭时只更新数据。
@@ -10288,6 +10224,21 @@ async function requestApproval(session, toolMessage, info) {
         notifyFileChanged(info.path);
         return '已应用更改：' + info.relPath + '（+' + info.added + ' −' + info.removed + '）';
     }
+
+    // 删除前置域（phase5 C2 拆到 tools/ai-delete-path.js）：清单解析 + 审批卡组装，deps getter 注入。
+    const deletePathMod = createAIDeletePath({
+        resolveWritePath: (path, session) => resolveWritePath(path, session),
+        aiRelPath: (root, path) => aiRelPath(root, path),
+        sessionScopeRoot: (session) => sessionScopeRoot(session),
+        assertNotCognitionPath: (relPath) => assertNotCognitionPath(relPath),
+        backend: () => backend,
+        wipeguardRef: () => wipeguardRef(),
+        isAutoWriteRisky: (path, session) => isAutoWriteRisky(path, session),
+        isFileDirty: (path) => isFileDirty(path),
+        registerPendingApproval: (...args) => registerPendingApproval(...args),
+    });
+    const resolveDeleteEntry = (...args) => deletePathMod.resolveDeleteEntry(...args);
+    const requestDeleteApproval = (...args) => deletePathMod.requestDeleteApproval(...args);
 
     // 删除的统一闸门与执行（delete_path 专用，2026-11-28）。与 applyWorkspaceWrite 平行但更严：
     // 无「记住」通道（decidePermission 不传 sessionAllow——授权写 ≠ 授权删）、子代理确定性拒绝。

@@ -133,6 +133,11 @@ const HOSTS = [
         modules: ['ai/usage/ai-usage-render.js'],
     },
     {
+        // 删除前置域（phase5 C2）：清单解析 + 审批卡组装拆到 tools 域；闸门执行体留在宿主
+        host: 'ai/ai-panel.js',
+        modules: ['ai/tools/ai-delete-path.js'],
+    },
+    {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），
         // 宿主函数一律经 extras 注入，故宿主侧只剩 ctx 解包与 binder 两种符号
         host: 'ai/settings/ai-settings-dialog.js',

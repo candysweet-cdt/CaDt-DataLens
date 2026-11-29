@@ -26,7 +26,8 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 22876（2026-11-29 立基线）：phase4 收口 19,474 后 5 天涨到 22,876（+3,402，11 个特性内联），
 // 从本行起恢复「只减不增」。
 // 22876 → 22740：phase5 C1 拆出 usage/ai-usage-render.js（额度胶囊 + 弹层 body 绘制，−136）。
-const PANEL_BASELINE_LINES = 22740;
+// 22740 → 22691：phase5 C2 拆出 tools/ai-delete-path.js（delete_path 清单解析 + 审批卡组装，−49）。
+const PANEL_BASELINE_LINES = 22691;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -76,6 +77,9 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['paintUsageBody', 'ai/usage/ai-usage-render.js'],
         ['usageItemVisual', 'ai/usage/ai-usage-render.js'],
         ['formatCountCompact', 'ai/usage/ai-usage-render.js'],
+        // phase5 C2：delete_path 清单解析 + 审批卡组装（闸门执行体 applyDelete 留守）
+        ['resolveDeleteEntry', 'ai/tools/ai-delete-path.js'],
+        ['requestDeleteApproval', 'ai/tools/ai-delete-path.js'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -94,6 +98,8 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
     const forwarders = [
         ['buildApiMessages', 'contextEstimate.buildApiMessages('],
         ['renderQuotaPill', 'usageRender.renderQuotaPill('],
+        ['resolveDeleteEntry', 'deletePathMod.resolveDeleteEntry('],
+        ['requestDeleteApproval', 'deletePathMod.requestDeleteApproval('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {
