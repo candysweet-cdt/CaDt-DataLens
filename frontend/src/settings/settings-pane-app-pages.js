@@ -1,3 +1,4 @@
+// @ts-check
 // settings-pane-app-pages.js：设置 → 页面 → 应用页面（目录页）。
 //
 // 「一切皆标签页」的分发口：使用统计 / 外部工具 / 定时任务 / 操作记录 / 补丁库这些功能页
@@ -8,8 +9,18 @@
 
 import {appPageGroups} from '../core/app-pages.js';
 
+/**
+ * @typedef {Object} SettingsPaneAppPagesDeps
+ * @property {(id: string) => void} openAppPageTab 打开对应应用页面标签页
+ * @property {() => void} [closeSettings] 关闭设置弹层（目录页点行后顺带收起）
+ * @property {Record<string, unknown>} settings 全量设置（条件可见页按此过滤）
+ * @property {(name: string, size?: number) => string} [iconSvg]
+ */
+
+/** @param {SettingsPaneAppPagesDeps} deps */
 export function createSettingsPaneAppPages(deps) {
     // 打开目标页并收掉设置弹层：页面已是内容区标签页，设置窗留着只会挡视线。
+    /** @param {import('../core/app-pages.js').AppPage} page */
     function openPage(page) {
         deps.openAppPageTab(page.id);
         if (typeof deps.closeSettings === 'function') deps.closeSettings();
@@ -22,7 +33,7 @@ export function createSettingsPaneAppPages(deps) {
         if (!host) return;
         host.textContent = '';
         for (const group of appPageGroups(deps.settings)) {
-            for (const page of group.pages) {
+            for (const page of /** @type {import('../core/app-pages.js').AppPage[]} */ (group.pages)) {
                 const row = document.createElement('div');
                 row.className = 'set-row app-pages-row';
                 row.dataset.pageId = page.id;

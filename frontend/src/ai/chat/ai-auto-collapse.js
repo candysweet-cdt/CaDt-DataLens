@@ -1,3 +1,4 @@
+// @ts-check
 // AI 回合驱动「编辑区自动收起」的判定（副作用留给 main.js）。
 //
 // 为什么抽成纯函数：自动收起会改变布局，规则一旦叠上粘性位、脏文档、面板形态，
@@ -42,6 +43,7 @@ export function decideAutoCollapse(state) {
 // 「新标签页出现 → 取消收起」的判定（settings.editorExpandOnNewTab，默认开）。
 // 收起只是把位置让给对话，不是固定锁：有新内容要显示就该让出来。
 // 只在停靠分屏生效——全屏盖住内容区、悬浮是另一个窗口，展开都看不见。
+/** @param {{enabled?: boolean, collapsed?: boolean, mode?: string}} state @returns {boolean} */
 export function shouldExpandEditorOnTab(state) {
     const s = state || {};
     if (s.enabled === false) return false;

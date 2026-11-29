@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-editor-extensions.js：编辑器装饰与行内建议提供者注册表。纯逻辑，无 DOM，可单测。
 // 装饰：插件声明 marker 范围与样式，宿主复用 Ace marker 生命周期；
 // 行内建议：插件提供异步建议，宿主管理 widget 幽灵文本，采纳/拒绝由宿主统一。
@@ -6,7 +7,30 @@ export const MAX_DECORATIONS_TOTAL = 40;
 export const MAX_SUGGEST_TOTAL = 16;
 const ID_RULE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+/**
+ * 编辑器装饰器记录（cadt.registerEditorDecoration）。
+ * @typedef {Object} EditorDecorationRecord
+ * @property {string} key
+ * @property {string} pluginId
+ * @property {string} pluginName
+ * @property {string} id
+ * @property {string[]} formats
+ * @property {(spec: Record<string, unknown>) => unknown} provide
+ */
+/**
+ * 行内建议提供者记录（cadt.registerInlineSuggestProvider）。
+ * @typedef {Object} InlineSuggestRecord
+ * @property {string} key
+ * @property {string} pluginId
+ * @property {string} pluginName
+ * @property {string} id
+ * @property {string[]} formats
+ * @property {number} debounceMs
+ * @property {(spec: Record<string, unknown>) => unknown} suggest
+ */
+/** @type {Map<string, EditorDecorationRecord>} */
 const decorations = new Map();
+/** @type {Map<string, InlineSuggestRecord>} */
 const suggestProviders = new Map();
 
 /** @param {string} message */
@@ -61,6 +85,7 @@ export function registerInlineSuggestProvider(pluginId, pluginName, spec) {
 
 export function clearEditorDecorations() { decorations.clear(); }
 export function clearInlineSuggestProviders() { suggestProviders.clear(); }
+/** @param {string} pluginId */
 export function removeEditorExtensionsByOwner(pluginId) {
     for (const [key, rec] of decorations) if (rec.pluginId === pluginId) decorations.delete(key);
     for (const [key, rec] of suggestProviders) if (rec.pluginId === pluginId) suggestProviders.delete(key);
@@ -69,19 +94,22 @@ export function getEditorDecorations() { return [...decorations.values()]; }
 export function getInlineSuggestProviders() { return [...suggestProviders.values()]; }
 
 /** 某格式命中的装饰（provide 求值，抛错跳过）。 */
+/** @param {string} formatId @param {{path?: string} | null | undefined} doc @param {Record<string, unknown> | null | undefined} [ctx] @returns {Array<{pluginId: string, markers: unknown[]}>} */
 export function decorationsForFormat(formatId, doc, ctx) {
+    /** @type {Array<{pluginId: string, markers: unknown[]}>} */
     const out = [];
     for (const d of decorations.values()) {
         if (d.formats.length && !d.formats.includes(String(formatId || ''))) continue;
         try {
             const r = d.provide({formatId: String(formatId || ''), path: String((doc && doc.path) || ''), ...(ctx || {})});
-            if (Array.isArray(r)) out.push({pluginId: d.pluginId, markers: r.filter((m) => m && typeof m === 'object')});
+            if (Array.isArray(r)) out.push({pluginId: d.pluginId, markers: r.filter((/** @type {unknown} */ m) => m && typeof m === 'object')});
         } catch (e) {}
     }
     return out;
 }
 
 /** 某格式命中的行内建议提供者。 */
+/** @param {string} formatId @returns {InlineSuggestRecord[]} */
 export function suggestProvidersForFormat(formatId) {
     return [...suggestProviders.values()].filter((p) => !p.formats.length || p.formats.includes(String(formatId || '')));
 }

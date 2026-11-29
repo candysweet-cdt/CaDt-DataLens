@@ -1,9 +1,26 @@
+// @ts-check
 // ai-diff-view.js：行级 diff 纯函数域——LCS 行 diff、± 统计、审批卡预览裁剪。
 // 方案 V4 从 ai-panel.js 逐字搬移（docs/finished-plans/side-chat-tab.md §7.3）；
 // 写审批卡的「放弃 / 应用」外壳在 ai-takeover.js，消费这里产出的 ops / stats / preview。
 // 上限常量沿用 ai-constants.js 的单一来源（AI_DIFF_MAX_LINES / AI_DIFF_PREVIEW_LIMIT）。
 import {aiTextOf, AI_DIFF_MAX_LINES, AI_DIFF_PREVIEW_LIMIT} from '../core/ai-constants.js';
 
+/**
+ * 一条行级 diff 操作（t: ' ' 未改 / '+' 新增 / '-' 删除；预览裁剪会插入 '…' 占位行）。
+ * @typedef {Object} DiffOp
+ * @property {' '|'+'|'-'} t
+ * @property {string} text
+ */
+/**
+ * 带双侧行号的 diff 行（0 = 该侧不适用；'…' 占位行不带行号）。
+ * @typedef {Object} DiffOpWithNo
+ * @property {' '|'+'|'-'|'…'} t
+ * @property {string} text
+ * @property {number} [oldLine]
+ * @property {number} [newLine]
+ */
+
+/** @param {string | null | undefined} text @returns {string[]} */
 export function diffLinesOf(text) {
     const normalized = aiTextOf(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     if (!normalized) return [];
@@ -12,9 +29,11 @@ export function diffLinesOf(text) {
     return lines;
 }
 
+/** @param {string | null | undefined} oldText @param {string | null | undefined} newText @returns {DiffOp[]} */
 export function computeLineDiff(oldText, newText) {
     const a = diffLinesOf(oldText);
     const b = diffLinesOf(newText);
+    /** @type {DiffOp[]} */
     const ops = [];
     if (a.length + b.length > AI_DIFF_MAX_LINES || a.length * b.length > 4000000) {
         let start = 0;
@@ -62,6 +81,7 @@ export function computeLineDiff(oldText, newText) {
     return ops;
 }
 
+/** @param {ReadonlyArray<DiffOp>} ops @returns {{added: number, removed: number}} */
 export function diffStats(ops) {
     let added = 0;
     let removed = 0;
@@ -72,6 +92,7 @@ export function diffStats(ops) {
     return {added, removed};
 }
 
+/** @param {ReadonlyArray<DiffOp>} ops @returns {{lines: DiffOpWithNo[], truncated: boolean}} */
 export function buildDiffPreview(ops) {
     const keep = new Array(ops.length).fill(false);
     let changed = false;
@@ -81,6 +102,7 @@ export function buildDiffPreview(ops) {
         for (let k = Math.max(0, i - 2); k <= Math.min(ops.length - 1, i + 2); k++) keep[k] = true;
     }
     if (!changed && ops.length) keep[0] = true;
+    /** @type {DiffOpWithNo[]} */
     const lines = [];
     let last = -1;
     let truncated = false;
@@ -115,6 +137,7 @@ export function buildDiffPreview(ops) {
 // 行号列的位数预算：取整份 diff 里最大的真实行号。渲染端据此设行号列宽——
 // 固定 22px 只装得下 3 位数，四位数行号（如 main.js 3091）会被继承的
 // overflow-wrap: anywhere 从数字中间截断换行（309/1 两行）。
+/** @param {ReadonlyArray<{oldLine?: unknown, newLine?: unknown}> | null | undefined} lines @returns {number} */
 export function diffNoDigits(lines) {
     const list = Array.isArray(lines) ? lines : [];
     let maxNo = 0;

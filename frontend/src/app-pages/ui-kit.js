@@ -1,3 +1,4 @@
+// @ts-check
 // ui-kit.js：应用页面（外部工具 / 定时任务 / 操作记录 / 补丁库）共用的视觉原子。
 //
 // 只抽公共原子，不强制四页同构（用户 2026-11-22 取舍：各页定制，只统一视觉 token）。
@@ -18,7 +19,7 @@ import {overlayStack} from '../core/overlay-stack.js';
 
 /**
  * 页头：标题 + 一句话说明 + 右侧主操作区。
- * @param {{title:string, desc?:string, actions?:HTMLElement[]}} o
+ * @param {{title?:string, desc?:string, actions?:HTMLElement[]}} o 各字段缺省时代码侧有兜底（''）
  * @returns {HTMLElement}
  */
 export function pageHeader(o = {}) {
@@ -119,15 +120,17 @@ export function commandBar(o = {}) {
 
 /**
  * 筛选 chips：一组单选按钮，点击切换 active 并回调。
- * @param {{items:Array<{value:string,label:string}>, value?:string, onChange?:(v:string)=>void}} o
+ * @param {{items?:Array<{value:string,label:string}>, value?:string, onChange?:(v:string)=>void}} o items 缺省不渲染 chips
  * @returns {{element:HTMLElement, setValue:(v:string)=>void}}
  */
 export function filterChips(o = {}) {
     const wrap = document.createElement('div');
     wrap.className = 'ap-chips';
     let current = String(o.value == null ? '' : o.value);
+    /** @type {HTMLButtonElement[]} */
     const buttons = [];
 
+    /** @param {string} v */
     function setValue(v) {
         current = String(v == null ? '' : v);
         for (const b of buttons) b.classList.toggle('active', b.dataset.value === current);
@@ -242,7 +245,7 @@ export function copyButton(getText, o = {}) {
 
 /**
  * 图标动作按钮：统一 data-tip + aria-label，消除「只有图标没有语义」的问题。
- * @param {{icon:string, tip:string, onClick:()=>void, danger?:boolean, label?:string}} o
+ * @param {{icon?:string, tip?:string, onClick?:()=>void, danger?:boolean, label?:string}} o onClick/tip 缺省时按钮降级为纯图标
  */
 export function iconButton(o = {}) {
     const btn = document.createElement('button');

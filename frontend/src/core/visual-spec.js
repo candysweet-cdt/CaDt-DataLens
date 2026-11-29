@@ -1,3 +1,4 @@
+// @ts-check
 // visual-spec.js：AI 可视化规范的单一来源——主题 token、尺寸预算、提示词规范文本、路由决策表。
 // 消费方：core/widget.js（SHADOW_STYLE 与限额）、ai/core/ai-constants.js（技能文本拼装）、图表引擎
 // （resolveThemeColors 给 SSR 注入当前主题的具体色值——静态 SVG 里 CSS 变量不会被解析）。
@@ -59,6 +60,7 @@ export const SHADOW_STYLE = [
 // - USE_PROFILES 要带 html，否则 div/span 根本不在标签白名单里。
 // 放宽的只是「允许 foreignObject 内的 HTML 标签存在」：script / 事件属性 / javascript: / FORBID_TAGS
 // 里的标签照旧被剥（前端有对应断言，见 core/visual-spec.test.mjs）。
+/** @param {Record<string, unknown> | null | undefined} [extra] 追加的 DOMPurify 配置键（三个消费方目前都无参调用） */
 export function svgSanitizeConfig(extra) {
     return Object.assign({
         USE_PROFILES: {html: true, svg: true, svgFilters: true, mathMl: true},
@@ -96,6 +98,7 @@ export const VISUAL_TOKENS = {shadowAlias: SHADOW_ALIAS, colorSlots: THEME_COLOR
 // 不维护第二份 JS 色板——单一来源仍是 CSS，这里只做运行时读取。
 // 非 DOM 环境（node --test）直接返回兜底值，不抛错。
 export function resolveThemeColors() {
+    /** @type {CSSStyleDeclaration | null} */
     let styles = null;
     try {
         if (typeof document !== 'undefined' && document.documentElement) {
@@ -104,6 +107,7 @@ export function resolveThemeColors() {
     } catch (e) {
         styles = null;
     }
+    /** @type {Record<string, string>} */
     const out = {};
     for (const [key, v, fb] of THEME_COLOR_SLOTS) {
         let value = '';
@@ -117,6 +121,7 @@ export function resolveThemeColors() {
 
 // mermaid 主题映射与 editor/markdown-mermaid.js 的 mermaidThemeForCurrent 保持一致；
 // night 背景是深色（#16181f），必须落到 dark，否则图表配色脱节。
+/** @param {string | null | undefined} themeId @returns {'dark'|'neutral'} */
 export function mermaidThemeIdFor(themeId) {
     return /dark|darcula|night/.test(String(themeId || '')) ? 'dark' : 'neutral';
 }

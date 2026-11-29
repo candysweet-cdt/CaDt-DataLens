@@ -1,3 +1,4 @@
+// @ts-check
 // ai-session-focus.js：AI 会话聚焦与系统通知激活（从 main.js 拆出的域模块，factory + 显式依赖注入）。
 //
 // focusAISession：跳到指定会话并前置窗口。跳转逻辑被它收口——消息中心的消息行/toast 点击
@@ -11,7 +12,7 @@
 /**
  * createAiSessionFocus 依赖（main.js 组合根传 getter）。
  * @typedef {Object} AiSessionFocusDeps
- * @property {() => {open?: (force?: boolean) => void, switchSession?: (sessionId: string, source?: string) => void} | null} aiPanel AI 面板（宿主 hook 惰性创建）
+ * @property {() => {open: (force?: boolean) => void, switchSession?: (sessionId: string, source?: string) => void} | null} aiPanel AI 面板（宿主 hook 惰性创建；open 是聚焦语义的硬要求）
  */
 
 /** @param {AiSessionFocusDeps} deps */

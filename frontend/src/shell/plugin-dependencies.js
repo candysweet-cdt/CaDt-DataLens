@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-dependencies.js：插件依赖排序（纯函数，S7）。
 //
 // 为什么需要：插件 A 提供 `plugin.a.llm`，插件 B `inject(['plugin.a.llm'])`。若 B 先执行，
@@ -17,6 +18,7 @@
  * @returns {Array<{id: string, name?: string, dependencies?: string[]}>}
  */
 export function orderByDependencies(sources, errors) {
+    /** @param {string} message */
     const push = (message) => {
         if (Array.isArray(errors)) errors.push(message);
     };
@@ -81,7 +83,8 @@ export function orderByDependencies(sources, errors) {
         // 按原始下标取最小者：只靠 FIFO 会让「刚就绪」的节点排到队尾，
         // 于是 [a, b(dep a), c] 会排成 [a, c, b]，与「无依赖关系的插件保持原顺序」不符。
         ready.sort((x, y) => (indexOf.get(x) || 0) - (indexOf.get(y) || 0));
-        const id = ready.shift();
+        // while (ready.length) 保证 shift 必有值
+        const id = /** @type {string} */ (ready.shift());
         placed.add(id);
         out.push(byId.get(id));
         for (const kid of dependents.get(id) || []) {
@@ -100,7 +103,8 @@ export function orderByDependencies(sources, errors) {
             const seen = new Set();
             let hit = false;
             while (stack.length) {
-                const next = stack.pop();
+                // while (stack.length) 保证 pop 必有值
+                const next = /** @type {string} */ (stack.pop());
                 if (next === id) { hit = true; break; }
                 if (seen.has(next)) continue;
                 seen.add(next);
@@ -110,6 +114,7 @@ export function orderByDependencies(sources, errors) {
             }
             if (hit) inCycle.add(id);
         }
+        /** @param {string} id */
         const nameOf = (id) => (byId.get(id) || {}).name || id;
         if (inCycle.size) {
             push(`循环依赖：${[...inCycle].map(nameOf).join('、')}，已跳过`);

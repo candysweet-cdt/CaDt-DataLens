@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-context-provider.js：按轮惰性求值的插件上下文提供者（cadt.registerContextProvider）。
 //
 // 与 registerAIContext 的区别：后者是「稳定知识」（进系统提示词稳定区，单条 4 KiB / 合计 12 KiB）；
@@ -44,7 +45,7 @@ export function normalizeContextProvider(pluginId, pluginName, spec) {
     };
 }
 
-/** @returns {() => void} */
+/** @param {string} pluginId @param {string} pluginName @param {any} spec @returns {() => void} */
 export function registerContextProvider(pluginId, pluginName, spec) {
     const record = normalizeContextProvider(pluginId, pluginName, spec);
     if (providers.has(record.key)) bad(`提供者 ${record.id} 已注册`);
@@ -62,6 +63,7 @@ export function registerContextProvider(pluginId, pluginName, spec) {
 }
 
 /** 半插件失败时按 owner 撤销该插件的全部注册。 */
+/** @param {string} pluginId */
 export function removeContextProvidersByOwner(pluginId) {
     for (const [key, rec] of providers) if (rec.pluginId === pluginId) providers.delete(key);
 }
@@ -101,7 +103,7 @@ export function renderContextProviders(runtimeCtx) {
         }
         if (!text) continue;
         // 先全局转义属性与正文，闭合标签的 < 已被转成 &lt;，跳不出数据区。
-        const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+        const esc = (/** @type {string} */ s) => String(s).replace(/[&<>"]/g, (c) => (/** @type {Record<string, string>} */ ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}))[c]);
         const safe = esc(text);
         // 按**转义后**长度计数/截断：原文里的 & < > " 会被放大（最长 6 倍），
         // 按原文计数会让实际注入的提示词突破 16 KiB 预算。
