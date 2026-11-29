@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-command-env.js：插件命令上下文环境（run(env) / when(env)）的构造。
 //
 // 从 main.js 拆出（组合根「只减不增」）：这段要做的是「读一遍当前编辑器状态 + 拼 ctx 基座」，
@@ -8,21 +9,37 @@
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.js';
 
 /**
+ * Ace 编辑器宿主最小形状（真实对象在 main.js 构造，本层只读选区与焦点）。
+ * @typedef {Object} PluginCommandEditorLike
+ * @property {{getSelectedText: () => string, isFocused: () => boolean} | null | undefined} [aceEditor]
+ */
+/**
+ * 当前文档最小形状（真实对象是通用编辑器的 doc，本层只读 format.id 与只读转发）。
+ * @typedef {Object} PluginCommandFileLike
+ * @property {{id?: string} | null | undefined} [format]
+ */
+/**
+ * 插件命令对象最小形状（真实对象由插件命令注册表下发，本层只读插件身份）。
+ * @typedef {Object} PluginCommandCmdLike
+ * @property {string} [pluginId]
+ * @property {string} [pluginName]
+ */
+/**
  * @typedef {object} PluginCommandEnvDeps
  * @property {() => string} currentMode 当前视图模式（'code' 才有 Ace 选区/焦点）
- * @property {() => any} editor 编辑器实例（可能为 null）
- * @property {() => any} textArea 纯文本编辑区（非 code 模式下的选区来源）
- * @property {() => any} file 当前文档（可能为 null）
- * @property {() => any} settings 设置对象（只读判定要用）
+ * @property {() => PluginCommandEditorLike | null} editor 编辑器实例（可能为 null）
+ * @property {() => HTMLTextAreaElement | null} textArea 纯文本编辑区（非 code 模式下的选区来源）
+ * @property {() => PluginCommandFileLike | null} file 当前文档（可能为 null）
+ * @property {() => Record<string, unknown>} settings 设置对象（只读判定要用）
  * @property {() => string} workspace 当前工作区根（多工作区下是聚焦会话的仓库）
- * @property {(doc: any, settings: any) => boolean} isDocReadOnly 只读判定（与编辑器同一实现）
+ * @property {(doc: unknown, settings: unknown) => boolean} isDocReadOnly 只读判定（与编辑器同一实现）
  */
 
 /**
  * 返回 pluginCommandEnv(cmd)：一次性只读快照。cmd 缺省时只拼基座（快捷键匹配阶段还不知道
  * 会命中哪条命令）；给了 cmd 时把插件身份带进 env，命令在 run 里读 `env.plugin.id` 即可认出自己。
  * @param {PluginCommandEnvDeps} deps
- * @returns {(cmd?: any) => Record<string, any>}
+ * @returns {(cmd?: PluginCommandCmdLike) => Record<string, unknown>}
  */
 export function createPluginCommandEnv(deps) {
     function safeEditor() {
@@ -33,6 +50,7 @@ export function createPluginCommandEnv(deps) {
         }
     }
 
+    /** @param {PluginCommandCmdLike | undefined} [cmd] */
     return function pluginCommandEnv(cmd) {
         let hasSelection = false;
         try {

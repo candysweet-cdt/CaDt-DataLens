@@ -1,3 +1,4 @@
+// @ts-check
 // view-root.js：「当前根 / 视图跟随」域——从 main.js 拆出（2026-11-27 重构，main.js 超线治理）。
 //
 // ── 这域在讲什么 ──────────────────────────────────────────────────────────
@@ -28,18 +29,35 @@
 import {isMultiWorkspace} from '../core/root-scope.js';
 
 /**
+ * 文件树最小形状（真实面板在 explorer.js 构造，本层只认这两个方法）。
+ * @typedef {Object} ViewRootExplorerLike
+ * @property {(mode: string, notify?: boolean) => void} setMode
+ * @property {(path: string) => void} setRoot
+ */
+/**
+ * AI 面板最小形状（真实面板在 ai-panel.js 构造，本层只认会话列表与切换订阅）。
+ * @typedef {Object} ViewRootAIPanelLike
+ * @property {() => Array<{id: string, workspace?: unknown, active?: boolean}>} [bridgeListSessions]
+ * @property {(cb: (id: string) => void) => void} [bridgeOnSessionSwitch]
+ */
+/**
+ * Maven 面板最小形状（真实面板在 maven-panel.js 构造，本层只认触发判定）。
+ * @typedef {Object} ViewRootMavenUiLike
+ * @property {() => void} syncTrigger
+ */
+/**
  * @param {object} deps
  * @param {() => string|null} deps.windowWorkspace 窗口绑定的工作区（单工作区真源；多工作区恒空）
- * @param {() => any} deps.explorer 文件树（可能尚未创建）
- * @param {() => any} deps.aiPanel AI 面板（可能尚未创建）
- * @param {() => any} deps.mavenUi Maven 面板（可能尚未创建）
+ * @param {() => ViewRootExplorerLike | null} deps.explorer 文件树（可能尚未创建）
+ * @param {() => ViewRootAIPanelLike | null} deps.aiPanel AI 面板（可能尚未创建）
+ * @param {() => ViewRootMavenUiLike | null} deps.mavenUi Maven 面板（可能尚未创建）
  * @param {() => void} deps.syncWorkspaceWatcher 跟随根换监听
  * @param {() => void} deps.renderWorkspaceCrumbs 重绘面包屑
  * @param {() => void} deps.updateWindowTitle 更新标题
- * @param {() => any} deps.refreshGitStatus 刷 git 状态（可能尚未接线）
- * @param {() => any} deps.memoWorkspaceChanged 便签作用域变更
+ * @param {() => (() => void) | null | undefined} deps.refreshGitStatus 刷 git 状态（可能尚未接线）
+ * @param {() => (() => void) | null | undefined} deps.memoWorkspaceChanged 便签作用域变更（可能尚未接线）
  * @param {(level: string, msg: string) => void} deps.logFrontend 前端日志
- * @param {(path: any) => string} deps.sessionPathKey 路径比较键
+ * @param {(path: string) => string} deps.sessionPathKey 路径比较键
  * @param {(root: string) => void} [deps.onRootChanged] 视图根真正变化后的回调（插件事件用）
  */
 export function createViewRoot(deps) {
@@ -65,6 +83,7 @@ export function createViewRoot(deps) {
 
     // 把「树 / 面包屑 / 标题 / 监听 / git / 便签 / Maven」切到 root，**不写窗口绑定根**。
     // 返回是否真的换了根（false = 同根短路 / 无根保持原样 / 重入被挡）。
+    /** @param {string} root @param {{logEmpty?: boolean} | null | undefined} [opts] @returns {boolean} false = 同根短路 / 无根保持原样 / 重入被挡 */
     function applyViewRoot(root, opts) {
         const next = String(root || '');
         if (deps.sessionPathKey(next) === deps.sessionPathKey(lastFocusedRoot)) {
@@ -133,6 +152,7 @@ export function createViewRoot(deps) {
 
     // 把视图跟到某个会话的工作区。与 switchRootLight 的区别：**不写窗口绑定根**——
     // 多工作区窗口的窗口级工作区必须恒为空。AI 的工具根另由 sessionScopeRoot(session) 决定。
+    /** @param {string} id */
     function followSessionWorkspace(id) {
         if (!isMultiWorkspace()) return;
         const aiPanel = deps.aiPanel();
@@ -157,12 +177,14 @@ export function createViewRoot(deps) {
             followSessionWorkspace(active.id);
             return !!lastFocusedRoot;
         } catch (e) {
-            console.debug('[视图跟随] 读取当前会话失败：' + ((e && e.message) || e));
+            // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
+            console.debug('[视图跟随] 读取当前会话失败：' + ((e && /** @type {{message?: string}} */ (e).message) || e));
             return false;
         }
     }
 
     // 订阅面板的会话切换（只装一次）。
+    /** @returns {boolean} true = 已装（含装过短路） */
     function installSessionFollow() {
         if (sessionFollowInstalled) return true;
         const aiPanel = deps.aiPanel();

@@ -9,7 +9,19 @@ import {
 import {HIDDEN_WORKSPACES_KEY} from '../core/storage-keys.js';
 import {workspaceKey} from '../ai/session/ai-session-scope.js';
 
-/** @param {() => any} getDeps */
+/**
+ * 宿主能力对象（main.js 以 thunk 惰性提供，每次调用取最新值；部分字段可能晚于本工厂就绪）。
+ * @typedef {Object} WorkspaceHiddenCtlDeps
+ * @property {{EventsEmit: (name: string, data?: unknown) => unknown} | null | undefined} rt v2 运行时适配（浏览器 mock 为空，广播降级单窗口语义）
+ * @property {{refreshSessionList?: () => void, refreshSessionBadge?: () => void, bridgeEnsureVisibleSession?: () => void} | null | undefined} aiPanel AI 面板（可能未就绪）
+ * @property {{onApp: (name: string, cb: () => void) => void} | null | undefined} appEvents 应用级事件桥
+ * @property {() => boolean} isMultiWorkspace
+ * @property {string} workspaceFolder 窗口绑定工作区（单工作区真源；多工作区恒空串）
+ * @property {() => void} closeFolder 完整关闭（清文件树 / 绑定）
+ * @property {(msg: string) => void} flash
+ * @property {(path: string) => string} baseNameOf
+ */
+/** @param {() => WorkspaceHiddenCtlDeps} getDeps */
 export function createWorkspaceHiddenCtl(getDeps) {
     // 广播最新隐藏集合；浏览器 mock（rt 为空）静默降级为单窗口语义。
     function broadcast() {
