@@ -728,6 +728,16 @@ export function createAISubagents(ctx) {
                 : (list.includes(AI_TOOL_DEFS.read_image) ? list.indexOf(AI_TOOL_DEFS.read_image) : -1);
             list.splice(anchor >= 0 ? anchor + 1 : 0, 0, AI_TOOL_DEFS.read_video);
         }
+        // 插件工具（2026-11-29）：快照 tools.pluginTools 决定「这类来源要不要」，具体哪些由
+        // 用户的工具级授权 + 能力快照的只读性共同决定——**不走 allow 白名单**，因为插件工具名
+        // 是运行期动态注册的，写进 preset 的 tools 会触发「未知工具」派单校验失败。
+        // deny 里显式点名的仍然拦（deny 表达「我明确不要这个」）。
+        if (caps.tools && caps.tools.pluginTools === true && typeof ctx.pluginToolDefsForSubagent === 'function') {
+            for (const def of ctx.pluginToolDefsForSubagent(sub)) {
+                if (!def || !def.name || deny.has(def.name)) continue;
+                list.push(def);
+            }
+        }
         return list;
     }
 

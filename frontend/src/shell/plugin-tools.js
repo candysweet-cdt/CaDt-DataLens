@@ -8,8 +8,8 @@
 // - 插件工具不许声明 dangerous：审批一律走既有权限链，不给短路口子。
 
 export const PLUGIN_TOOL_PREFIX = 'plugin__';
-export const MAX_TOOLS_PER_PLUGIN = 20;
-export const MAX_TOOLS_TOTAL = 50;
+export const MAX_TOOLS_PER_PLUGIN = 50;
+export const MAX_TOOLS_TOTAL = 200;
 export const DEFAULT_TIMEOUT_MS = 60000;
 export const MAX_TIMEOUT_MS = 300000;
 
@@ -82,9 +82,15 @@ export function normalizePluginTool(pluginId, pluginName, spec) {
     if (typeof spec.execute !== 'function') bad(`工具 ${name} 缺少 execute 函数`);
 
     const timeoutRaw = Math.round(Number(spec.timeoutMs));
-    const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0
-        ? Math.min(MAX_TIMEOUT_MS, Math.max(1000, timeoutRaw))
-        : DEFAULT_TIMEOUT_MS;
+    // 长任务（2026-11-29）：不受超时保护约束——超时只丢弃结果、不中断插件侧逻辑，跑满 5 分钟
+    // 的整章生成 / 批量索引会被静默丢结果而副作用已经发生。这类工具自己返回任务句柄，
+    // 完成后经 ctx.taskDone 把结果投回会话。
+    const longRunning = spec.longRunning === true;
+    const timeoutMs = longRunning
+        ? 0
+        : (Number.isFinite(timeoutRaw) && timeoutRaw > 0
+            ? Math.min(MAX_TIMEOUT_MS, Math.max(1000, timeoutRaw))
+            : DEFAULT_TIMEOUT_MS);
 
     return {
         fullName: pluginToolFullName(owner, name),
@@ -94,6 +100,7 @@ export function normalizePluginTool(pluginId, pluginName, spec) {
         description,
         parameters,
         readOnly: spec.readOnly === true,
+        longRunning,
         timeoutMs,
         execute: spec.execute,
     };

@@ -6,10 +6,13 @@ package appservices
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +29,7 @@ func (r *Registry) start(svc *service) error {
 		return nil
 	}
 	svc.state = StateStarting
+	svc.reason = ""
 	svc.lastError = ""
 	svc.stopping = false
 	svc.mu.Unlock()
@@ -36,48 +40,72 @@ func (r *Registry) start(svc *service) error {
 	if dir != "" {
 		info, statErr := os.Stat(dir)
 		if statErr != nil {
-			return r.markStartFailed(svc, fmt.Errorf("工作目录不可用：%s（%v）", dir, statErr))
+			return r.markStartFailed(svc, ReasonCwdMissing, fmt.Errorf("工作目录不可用：%s（%v）", dir, statErr))
 		}
 		if !info.IsDir() {
-			return r.markStartFailed(svc, fmt.Errorf("工作目录不是目录：%s", dir))
+			return r.markStartFailed(svc, ReasonCwdMissing, fmt.Errorf("工作目录不是目录：%s", dir))
 		}
+	}
+
+	// 运行时：裸名字先看 <PluginDir>/runtime/，其次 PATH；requires 逐条探测版本。
+	exe, err := resolveServiceExecutable(svc.spec)
+	if err != nil {
+		return r.markStartFailed(svc, ReasonSpawnFailed, err)
+	}
+	if err := checkRequirements(svc.spec.Requires, runtimeRootOf(svc.spec)); err != nil {
+		reason := ReasonMissingRuntime
+		if errors.Is(err, errVersionTooLow) {
+			reason = ReasonVersionMismatch
+		}
+		return r.markStartFailed(svc, reason, err)
+	}
+
+	// 端口：宿主分配后以环境变量注入，healthURL 的 {PORT} 用同一端口替换。
+	portEnv, healthURL, portErr := allocatePorts(svc.spec)
+	if portErr != nil {
+		return r.markStartFailed(svc, ReasonPortUnavailable, portErr)
 	}
 
 	// ctx 必须先于 exec 创建：procctl.ApplyCancel 会写 cmd.Cancel，而 os/exec 只接受
 	// 「由 CommandContext 创建」的命令带 Cancel，裸 exec.Command 会在 cmd.Start()
 	// 直接报 "command with a non-nil Cancel was not created with CommandContext"。
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, svc.spec.Exe, svc.spec.Args...)
+	cmd := exec.CommandContext(ctx, exe, svc.spec.Args...)
 	procctlApplyCancel(cmd)
 	cmd.Dir = dir
-	cmd.Env = envvars.SanitizeChildEnv(os.Environ())
+	env := envvars.SanitizeChildEnv(os.Environ())
+	if len(portEnv) > 0 {
+		env = append(env, portEnv...)
+	}
+	cmd.Env = env
 	executilHideWindow(cmd)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
-		return r.markStartFailed(svc, err)
+		return r.markStartFailed(svc, ReasonSpawnFailed, err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		cancel()
-		return r.markStartFailed(svc, err)
+		return r.markStartFailed(svc, ReasonSpawnFailed, err)
 	}
 
 	if err := procctlRegister(procIDPrefix+svc.spec.ID, cancel); err != nil {
 		cancel()
-		return r.markStartFailed(svc, err)
+		return r.markStartFailed(svc, ReasonSpawnFailed, err)
 	}
 	if err := cmd.Start(); err != nil {
 		procctlStop(procIDPrefix + svc.spec.ID)
-		return r.markStartFailed(svc, err)
+		return r.markStartFailed(svc, ReasonSpawnFailed, err)
 	}
 
 	svc.mu.Lock()
 	svc.pid = cmd.Process.Pid
 	svc.startedAt = time.Now().UnixMilli()
 	svc.state = StateRunning
-	svc.healthOK = svc.spec.HealthURL == ""
+	svc.healthURL = healthURL
+	svc.healthOK = healthURL == ""
 	svc.healthFailed = false // 新一轮启动，上一轮的健康判死标记不能带过来
 	svc.stopping = false
 	healthCtx, healthCancel := context.WithCancel(ctx)
@@ -87,17 +115,19 @@ func (r *Registry) start(svc *service) error {
 	go r.pumpOutput(svc, stdout)
 	go r.pumpOutput(svc, stderr)
 	go r.watchProcess(svc, cmd, ctx, healthCancel)
-	if svc.spec.HealthURL != "" {
+	if healthURL != "" {
 		go r.watchHealth(svc, healthCtx)
 	}
 	logf("info", "后台服务 %s 已启动（pid %d）", svc.spec.ID, svc.pid)
 	return nil
 }
 
-func (r *Registry) markStartFailed(svc *service, err error) error {
+// markStartFailed 记录启动失败。reason 是给用户/插件看的分类，err 保留原文。
+func (r *Registry) markStartFailed(svc *service, reason string, err error) error {
 	svc.mu.Lock()
 	svc.state = StateFailed
 	svc.pid = 0
+	svc.reason = reason
 	svc.lastError = err.Error()
 	svc.mu.Unlock()
 	return fmt.Errorf("启动服务 %s 失败：%w", svc.spec.ID, err)
@@ -120,8 +150,10 @@ func (r *Registry) stopLocked(svc *service) {
 	svc.mu.Lock()
 	svc.state = StateStopped
 	svc.pid = 0
+	svc.reason = ""
 	svc.lastError = ""
 	svc.healthOK = svc.spec.HealthURL == ""
+	svc.healthURL = svc.spec.HealthURL
 	svc.mu.Unlock()
 	logf("info", "后台服务 %s 已停止", svc.spec.ID)
 }
@@ -167,6 +199,7 @@ func (r *Registry) watchProcess(svc *service, cmd *exec.Cmd, ctx context.Context
 	// 健康检查判死后是我们主动杀的：保留"健康检查连续失败"这个更准确的原因，
 	// 不要被退出码文案覆盖。
 	if !svc.healthFailed {
+		svc.reason = ReasonExited
 		if err != nil {
 			svc.lastError = err.Error()
 		} else {
@@ -179,6 +212,12 @@ func (r *Registry) watchProcess(svc *service, cmd *exec.Cmd, ctx context.Context
 
 // watchHealth 定期探活；连续失败 healthFailThreshold 次置 failed。进程已退出时本协程随 healthCancel 结束。
 func (r *Registry) watchHealth(svc *service, ctx context.Context) {
+	svc.mu.Lock()
+	url := svc.healthURL
+	svc.mu.Unlock()
+	if url == "" {
+		return
+	}
 	interval := time.Duration(svc.spec.PollIntervalMs) * time.Millisecond
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -189,7 +228,7 @@ func (r *Registry) watchHealth(svc *service, ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		ok := r.probe(svc.spec.HealthURL)
+		ok := r.probe(url)
 		svc.mu.Lock()
 		if svc.stopping || svc.state != StateRunning {
 			svc.mu.Unlock()
@@ -203,7 +242,8 @@ func (r *Registry) watchHealth(svc *service, ctx context.Context) {
 			svc.healthOK = false
 			if fails >= healthFailThreshold {
 				svc.state = StateFailed
-				svc.lastError = "健康检查连续失败：" + svc.spec.HealthURL
+				svc.reason = ReasonHealthTimeout
+				svc.lastError = "健康检查连续失败：" + url
 				svc.healthFailed = true
 				svc.mu.Unlock()
 				logf("warn", "%s", svc.lastError)
@@ -228,6 +268,46 @@ func (r *Registry) probe(url string) bool {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 	return resp.StatusCode < 500
+}
+
+// allocatePort 取一个本机空闲端口（在 127.0.0.1:0 上监听后立即关闭）。
+// 这是 var：单测可替换，不依赖真实端口占用情况。
+var allocatePort = func() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return 0, fmt.Errorf("无法读取分配的端口")
+	}
+	return addr.Port, nil
+}
+
+// allocatePorts 为每条端口声明分配一个端口，返回环境变量条目与替换过 {PORT} 的探活地址。
+//
+// 已知竞态：取到端口到子进程 bind 之间可能被别的进程抢占。这里不做自动重分配
+// （重启进程会与 Registry 锁、健康检查协程纠缠），而是让健康检查连续失败后给出
+// ReasonPortUnavailable 之外的明确 lastError，由用户在设置页点「启动」重试。
+func allocatePorts(spec Spec) ([]string, string, error) {
+	healthURL := spec.HealthURL
+	if len(spec.Ports) == 0 {
+		return nil, healthURL, nil
+	}
+	env := make([]string, 0, len(spec.Ports))
+	for _, binding := range spec.Ports {
+		port, err := allocatePort()
+		if err != nil {
+			return nil, "", fmt.Errorf("服务 %s 无法分配端口（%s）：%v", spec.ID, binding.Env, err)
+		}
+		text := strconv.Itoa(port)
+		env = append(env, binding.Env+"="+text)
+		if binding.Health && healthURL != "" {
+			healthURL = strings.ReplaceAll(healthURL, "{PORT}", text)
+		}
+	}
+	return env, healthURL, nil
 }
 
 // 以下 indirection 便于单测替换（避免在测试里真起进程）；默认指向真实实现。

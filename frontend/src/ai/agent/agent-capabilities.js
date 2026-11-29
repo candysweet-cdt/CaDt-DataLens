@@ -26,7 +26,7 @@ export const PARENT_FS_CAP = Object.freeze({
 // 无快照（异常 / 旧数据）时的防御性缺省：最窄。
 export const READ_ONLY_CAPABILITIES = Object.freeze({
     preset: '',
-    tools: Object.freeze({allow: Object.freeze([]), deny: Object.freeze([])}),
+    tools: Object.freeze({allow: Object.freeze([]), deny: Object.freeze([]), pluginTools: false}),
     fs: Object.freeze({mode: 'read-only', workspaceRoot: '', writableRoots: Object.freeze([]), readRoots: null}),
     execution: Object.freeze({approval: 'never', command: 'denied'}),
     delegation: Object.freeze({canSpawn: false, maxDepth: 0}),
@@ -261,7 +261,10 @@ export function composeAgentCapabilities(options) {
     // tools/fs 的数组）在 ESM 严格模式下直接 TypeError，而不是悄悄造成授权漂移。
     return deepFreezeCapabilities({
         preset: textOf(preset.id),
-        tools: {allow, deny: []},
+        // pluginTools 是「这类来源要不要」的独立维度（2026-11-29）：插件工具名在运行期动态注册，
+        // 不能写进 allow（preset 的 tools 会走「未知工具」派单校验，动态名必然不在 known 里）；
+        // 具体哪些工具仍由用户的工具级授权 + 档位在拼装时决定。
+        tools: {allow, deny: [], pluginTools: preset.pluginTools === true},
         fs: {
             mode: fsMode,
             workspaceRoot: sandboxRoot,
@@ -339,6 +342,7 @@ export function serializeCapabilities(caps) {
         tools: {
             allow: (Array.isArray(tools.allow) ? tools.allow : []).map(textOf).filter(Boolean),
             deny: (Array.isArray(tools.deny) ? tools.deny : []).map(textOf).filter(Boolean),
+            pluginTools: tools.pluginTools === true,
         },
         fs: {
             mode: fs.mode,

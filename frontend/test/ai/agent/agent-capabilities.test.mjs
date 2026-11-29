@@ -448,3 +448,53 @@ test('源码钉住：spawn_agent 不再有 sandbox 参数，subToolsForScope 不
     const subs = readFileSync(new URL('../../../src/ai/agent/ai-subagents.js', import.meta.url), 'utf8');
     assert.ok(!/if \(hasWorktree\) list\.push/.test(subs), 'worktree 写工具特判应已删除');
 });
+
+// 2026-11-29 插件工具进子代理面：快照 tools.pluginTools 是**独立维度**（默认 false），
+// 不写进 allow 白名单——插件工具名是运行期动态注册的，写进 preset.tools 会触发
+// 「未知工具」派单校验失败（composeAgentCapabilities 的 knownTools 检查）。
+test('pluginTools：默认 false，声明 true 才进快照，且不污染 allow', () => {
+    const off = composeAgentCapabilities({
+        preset: makePreset(), owner: 'host', parentScope: 'auto', workspaceRoot: 'D:/ws', knownTools: KNOWN,
+    });
+    assert.equal(off.tools.pluginTools, false);
+
+    const on = composeAgentCapabilities({
+        preset: makePreset({pluginTools: true}), owner: 'host', parentScope: 'auto',
+        workspaceRoot: 'D:/ws', knownTools: KNOWN,
+    });
+    assert.equal(on.tools.pluginTools, true);
+    assert.equal(on.tools.allow.some((n) => n.startsWith('plugin__')), false,
+        'pluginTools 是独立维度，不该往 allow 里塞动态工具名');
+});
+
+test('pluginTools：序列化往返保留，旧快照缺字段按 false', () => {
+    const caps = composeAgentCapabilities({
+        preset: makePreset({pluginTools: true}), owner: 'host', parentScope: 'auto',
+        workspaceRoot: 'D:/ws', knownTools: KNOWN,
+    });
+    assert.equal(parseCapabilities(serializeCapabilities(caps)).tools.pluginTools, true);
+
+    // 旧数据（升级前落盘的快照没有该字段）：不能因为升级就默认放开
+    const legacy = serializeCapabilities(caps);
+    delete legacy.tools.pluginTools;
+    assert.equal(parseCapabilities(legacy).tools.pluginTools, false);
+    assert.equal(READ_ONLY_CAPABILITIES.tools.pluginTools, false);
+});
+
+test('pluginTools：preset 归一化保留声明（非 true 一律 false）', () => {
+    assert.equal(normalizeAgentPreset({id: 'p', pluginTools: true}).pluginTools, true);
+    assert.equal(normalizeAgentPreset({id: 'p'}).pluginTools, false);
+    assert.equal(normalizeAgentPreset({id: 'p', pluginTools: 'yes'}).pluginTools, false);
+});
+
+test('pluginTools：投影层接线（源码守卫）', () => {
+    const subs = readFileSync(new URL('../../../src/ai/agent/ai-subagents.js', import.meta.url), 'utf8');
+    assert.match(subs, /caps\.tools\.pluginTools === true/, '子代理工具面应判快照的 pluginTools 维度');
+    assert.match(subs, /pluginToolDefsForSubagent/, '拼装应经宿主注入的读口');
+    assert.match(subs, /deny\.has\(def\.name\)/, 'deny 里显式点名仍要拦');
+
+    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    assert.match(panel, /pluginToolDefsForSubagent: \(sub\) =>/, '面板应注入子代理插件工具读口');
+    assert.match(panel, /readOnlyFace \? 'read' : 'edit'/,
+        '档位由快照只读性决定，不看父会话档');
+});

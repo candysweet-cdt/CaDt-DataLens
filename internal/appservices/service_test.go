@@ -70,7 +70,7 @@ func TestRegisterDuplicate(t *testing.T) {
 
 func TestSyncRemovesAndRestarts(t *testing.T) {
 	r := New()
-	if err := r.Sync([]Spec{
+	if err := r.Sync("w", []Spec{
 		{ID: "a", Exe: "one"},
 		{ID: "b", Exe: "two"},
 	}); err != nil {
@@ -80,7 +80,7 @@ func TestSyncRemovesAndRestarts(t *testing.T) {
 		t.Fatalf("List len = %d", len(r.List()))
 	}
 	// spec 变化触发重建（这里只验证注册表内容，不真起进程）
-	if err := r.Sync([]Spec{{ID: "a", Exe: "three"}}); err != nil {
+	if err := r.Sync("w", []Spec{{ID: "a", Exe: "three"}}); err != nil {
 		t.Fatal(err)
 	}
 	list := r.List()
@@ -92,6 +92,99 @@ func TestSyncRemovesAndRestarts(t *testing.T) {
 	defer svc.mu.Unlock()
 	if svc.spec.Exe != "three" {
 		t.Fatalf("spec.Exe = %q", svc.spec.Exe)
+	}
+}
+
+// 多窗口（2026-11-29）：声明按 owner 分槽，生效集合取并集。以下四条是核心回归。
+func TestSyncSameOwnerReplacesOwnDecls(t *testing.T) {
+	r := New()
+	if err := r.Sync("w", []Spec{{ID: "a", Exe: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	// 同一个 owner 的第二次推送 = 换自己那份（该 owner 的完整声明），不是追加
+	if err := r.Sync("w", []Spec{{ID: "b", Exe: "two"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.lookup("a"); err == nil {
+		t.Fatal("同一 owner 的新声明应替换旧声明")
+	}
+	if _, err := r.lookup("b"); err != nil {
+		t.Fatal("新声明的服务应在注册表里")
+	}
+}
+
+func TestSyncMergesOwnersWithoutRebuild(t *testing.T) {
+	r := New()
+	if err := r.Sync("win-a", []Spec{{ID: "svc", Exe: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := r.lookup("svc")
+	if err := r.Sync("win-b", []Spec{{ID: "svc", Exe: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.lookup("svc")
+	if err != nil || first != second {
+		t.Fatal("两个窗口声明同一个 spec 时不应重建服务实例")
+	}
+	if len(r.List()) != 1 {
+		t.Fatalf("并集应只有一条，实际 %d", len(r.List()))
+	}
+}
+
+func TestSyncSecondWindowEmptyDoesNotStopFirst(t *testing.T) {
+	r := New()
+	if err := r.Sync("win-a", []Spec{{ID: "svc", Exe: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	// 第二个窗口插件加载失败 / 无可启用插件 → 推空集合。修复前这里会把 A 的服务停掉。
+	if err := r.Sync("win-b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.lookup("svc"); err != nil {
+		t.Fatal("B 推空集合不应停掉 A 声明的服务")
+	}
+}
+
+func TestDropOwnerRemovesOnlyOwnDecls(t *testing.T) {
+	r := New()
+	if err := r.Sync("win-a", []Spec{{ID: "a-svc", Exe: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync("win-b", []Spec{{ID: "b-svc", Exe: "two"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DropOwner("win-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.lookup("a-svc"); err == nil {
+		t.Fatal("owner 撤销后它独有的服务应移除")
+	}
+	if _, err := r.lookup("b-svc"); err != nil {
+		t.Fatal("别的 owner 的服务不受影响")
+	}
+	// 重复撤销幂等
+	if err := r.DropOwner("win-a"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncConflictKeepsFirstOwnerDeterministic(t *testing.T) {
+	r := New()
+	// 故意让字典序靠后的 owner 先 Sync：结果必须由 owner 名决定，与到达顺序无关
+	if err := r.Sync("win-b", []Spec{{ID: "svc", Exe: "two"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync("win-a", []Spec{{ID: "svc", Exe: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := r.lookup("svc")
+	if err != nil {
+		t.Fatal("冲突时应保留一份声明")
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.spec.Exe != "one" {
+		t.Fatalf("应按 owner 字典序保留 win-a 的声明，实际 %q", svc.spec.Exe)
 	}
 }
 

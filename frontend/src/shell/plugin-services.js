@@ -7,6 +7,11 @@
 
 const ID_RULE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const FULL_ID_RULE = /^[a-z0-9][a-z0-9-]{0,127}$/;
+const MAX_REQUIREMENTS = 8;
+const MAX_PORT_BINDINGS = 8;
+const EXECUTABLE_NAME_RULE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const PORT_ENV_RULE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const MIN_VERSION_RULE = /^v?\d+(?:\.\d+){0,2}$/;
 
 const services = new Map();
 let backend = null;
@@ -31,6 +36,56 @@ function fullServiceId(pluginId, shortId) {
     return String(pluginId) + '-' + String(shortId);
 }
 
+// requires 声明额外运行时依赖（宿主探测 + 版本检查），ports 请宿主分配端口并注入环境变量。
+// 两边都做校验（这里先报给插件作者，Go 侧是权威判定），形状与 internal/appservices 一致。
+function normalizeRequires(serviceId, raw) {
+    if (raw == null) return [];
+    if (!Array.isArray(raw)) bad(`服务 ${serviceId} 的 requires 必须是数组`);
+    if (raw.length > MAX_REQUIREMENTS) bad(`服务 ${serviceId} 的 requires 超过 ${MAX_REQUIREMENTS} 条`);
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+        if (!isPlainObject(item)) bad(`服务 ${serviceId} 的 requires 条目必须是对象`);
+        const name = String(item.name || '').trim();
+        if (!EXECUTABLE_NAME_RULE.test(name)) bad(`服务 ${serviceId} 的依赖名无效：${JSON.stringify(item.name)}`);
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const minVersion = String(item.minVersion == null ? '' : item.minVersion).trim();
+        if (minVersion && !MIN_VERSION_RULE.test(minVersion)) {
+            bad(`服务 ${serviceId} 的依赖 ${name} 版本号无效：${JSON.stringify(item.minVersion)}（需形如 24.9 或 v24.9.0）`);
+        }
+        out.push({name, minVersion});
+    }
+    return out;
+}
+
+function normalizePorts(serviceId, raw, healthURL) {
+    if (raw == null) return [];
+    if (!Array.isArray(raw)) bad(`服务 ${serviceId} 的 ports 必须是数组`);
+    if (raw.length > MAX_PORT_BINDINGS) bad(`服务 ${serviceId} 的 ports 超过 ${MAX_PORT_BINDINGS} 条`);
+    const seen = new Set();
+    let healthSeen = false;
+    const out = [];
+    for (const item of raw) {
+        if (!isPlainObject(item)) bad(`服务 ${serviceId} 的 ports 条目必须是对象`);
+        const env = String(item.env || '').trim();
+        if (!PORT_ENV_RULE.test(env)) bad(`服务 ${serviceId} 的端口环境变量名无效：${JSON.stringify(item.env)}`);
+        if (seen.has(env)) continue;
+        seen.add(env);
+        const health = item.health === true;
+        if (health) {
+            if (healthSeen) bad(`服务 ${serviceId} 只能有一个端口绑定 health 占位`);
+            if (!String(healthURL || '').includes('{PORT}')) {
+                bad(`服务 ${serviceId} 声明了 health 端口，但 healthURL 里没有 {PORT} 占位`);
+            }
+            healthSeen = true;
+        }
+        out.push({env, health});
+    }
+    return out;
+}
+
 function normalizeSpec(pluginId, pluginDir, raw) {
     if (!isPlainObject(raw)) bad('需要一个服务对象');
     const id = String(raw.id || '').trim();
@@ -49,11 +104,15 @@ function normalizeSpec(pluginId, pluginDir, raw) {
     if (healthURL && !/^https?:\/\//i.test(healthURL)) bad(`服务 ${id} 的 healthURL 仅支持 http/https`);
     const pollIntervalMs = Math.max(500, Math.round(Number(raw.pollIntervalMs)) || 3000);
     const logCapBytes = Math.max(1024, Math.round(Number(raw.logCapBytes)) || 262144);
+    // pluginDir 原样传给 Go：自带运行时从 <pluginDir>/runtime/ 找（cwd 可能已指向 server/ 子目录）。
+    const pluginDirAbs = String(pluginDir || '').trim();
     return {
-        id, exe, args, cwd, healthURL,
+        id, exe, args, cwd, pluginDir: pluginDirAbs, healthURL,
         autoStart: raw.autoStart === true,
         pollIntervalMs,
         logCapBytes,
+        requires: normalizeRequires(id, raw.requires),
+        ports: normalizePorts(id, raw.ports, healthURL),
     };
 }
 
@@ -119,4 +178,34 @@ export function serviceLogs(pluginId, shortId) {
 // 供插件设置页按插件 id 列出其服务（短 id + 全局 id）。
 export function servicesOfPlugin(pluginId) {
     return getPluginServices().filter((r) => r.pluginId === pluginId);
+}
+
+// 路径归一（归因用）：正斜杠 + 小写 + 去尾斜杠。
+function servicePathKey(path) {
+    return String(path || '').replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+}
+
+/**
+ * 某路径被哪些**正在运行**的插件服务覆盖（写盘归因的启发式判定，2026-11-29）。
+ *
+ * 只用 spec.cwd 做前缀比对：判断不出真正是谁写的（sidecar 是独立进程，宿主看不见它的
+ * 写调用），但足以把「文件已在外部修改」补成「插件 X 的服务改的」——用户才知道该信任谁。
+ * statuses 来自 AppServiceList()（{id, state, ...}）。
+ */
+export function runningServicesFor(path, statuses) {
+    const target = servicePathKey(path);
+    if (!target) return [];
+    const running = new Set();
+    for (const item of Array.isArray(statuses) ? statuses : []) {
+        if (item && item.state === 'running' && item.id) running.add(String(item.id));
+    }
+    if (!running.size) return [];
+    const out = [];
+    for (const record of services.values()) {
+        if (!running.has(record.fullId)) continue;
+        const base = servicePathKey(record.spec.cwd);
+        if (!base) continue;
+        if (target === base || target.startsWith(base + '/')) out.push(record);
+    }
+    return out;
 }

@@ -49,7 +49,8 @@ const REALM_RULE = /^[a-z0-9][a-z0-9._:/-]*$/i;
  *    fs: {mode, writableRoots, followParent?},          // 写边界声明（能力快照 §3）
  *    delegation: {canSpawn, maxDepth},                  // 再派子代理的授权
  *    execution: {command},                              // 命令通道形态
- *    interaction: {askParent}}                          // 能否 ask_user 向父代理提问
+ *    interaction: {askParent},                          // 能否 ask_user 向父代理提问
+ *    pluginTools: boolean}                              // 是否可用插件注册的工具（默认 false）
  * 输出字段全部有值，数组/对象为新建副本（不引用入参），便于冻结与比较。
  * @param {any} raw
  */
@@ -123,6 +124,9 @@ export function normalizeAgentPreset(raw) {
         delegation,
         execution,
         interaction,
+        // 插件工具默认不给（副作用在子代理里发生更难归因）；声明 true 才进工具面，
+        // 具体哪些仍由用户的工具级授权决定（见 agent-capabilities 的 tools.pluginTools）。
+        pluginTools: source.pluginTools === true,
     };
 }
 

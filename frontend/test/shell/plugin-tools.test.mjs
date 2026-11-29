@@ -3,6 +3,7 @@
 // 安全口径见 docs/unfinished-plans/plugin-tool-security.md（M2 定稿）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {
     DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_TOOLS_PER_PLUGIN, MAX_TOOLS_TOTAL,
     authorizedPluginToolDefs, clearPluginTools, getPluginTool, getPluginTools,
@@ -64,6 +65,9 @@ test('归一化：非法声明抛错', () => {
 });
 
 test('注册：重复与上限', () => {
+    assert.equal(MAX_TOOLS_PER_PLUGIN, 50);
+    assert.equal(MAX_TOOLS_TOTAL, 200);
+
     reset();
     registerPluginTool('p1', 'P1', plain());
     assert.throws(() => registerPluginTool('p1', 'P1', plain()), /已注册/);
@@ -162,4 +166,39 @@ test('下发定义：形状对齐 AI_TOOL_DEFS，且按授权过滤', () => {
     assert.deepEqual(authorizedPluginToolDefs(auth, 'edit', true), [], '计划模式不下发');
     assert.deepEqual(authorizedPluginToolDefs({enabled: false}, 'edit', false), [], '总闸关不下发');
     assert.deepEqual(authorizedPluginToolDefs(auth, 'read', false), [], '只读档默认不下发');
+});
+
+// 2026-11-29 长任务通道：longRunning 工具不套超时（超时只丢结果、不中断插件侧逻辑，
+// 副作用已经发生时静默丢结果比超时更危险）。
+test('longRunning：默认 false 且走默认超时；声明后 timeoutMs 归零（不参与超时保护）', () => {
+    reset();
+    const normal = normalizePluginTool('p1', 'P1', plain({name: 'a'}));
+    assert.equal(normal.longRunning, false);
+    assert.equal(normal.timeoutMs, DEFAULT_TIMEOUT_MS);
+
+    const long = normalizePluginTool('p1', 'P1', plain({name: 'b', longRunning: true}));
+    assert.equal(long.longRunning, true);
+    assert.equal(long.timeoutMs, 0);
+
+    // 声明 longRunning 时 timeoutMs 一律归零（即使显式传了上限值）
+    const both = normalizePluginTool('p1', 'P1', plain({name: 'c', longRunning: true, timeoutMs: MAX_TIMEOUT_MS}));
+    assert.equal(both.timeoutMs, 0);
+
+    // 非 true 的脏值不生效
+    assert.equal(normalizePluginTool('p1', 'P1', plain({name: 'd', longRunning: 'yes'})).longRunning, false);
+
+    // 下发定义里不暴露这个内部字段（模型只看 name/description/parameters）
+    registerPluginTool('p1', 'P1', plain({name: 'b', longRunning: true}));
+    const auth = {enabled: true, plugins: {p1: {allow: true, tools: {b: {on: true}}}}};
+    const defs = authorizedPluginToolDefs(auth, 'edit', false);
+    assert.deepEqual(Object.keys(defs[0]).sort(), ['description', 'name', 'parameters']);
+});
+
+test('长任务接线（源码守卫）：执行端不套超时 + 注入 taskDone 投递通道', () => {
+    const panel = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    assert.match(panel, /if \(tool\.longRunning\) \{/, '长任务走单独分支，不套 Promise.race');
+    assert.match(panel, /taskDone: tool\.longRunning \?/, 'taskDone 只给长任务工具');
+    assert.match(panel, /function notifyPluginTaskDone/, '完成通知应走会话信箱投递');
+    assert.match(panel, /deliverAgentNotice\(session, \{[\s\S]{0,200}kind: 'plugin-task'/,
+        '长任务完成复用计时器/生成任务同一份投递');
 });

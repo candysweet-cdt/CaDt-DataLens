@@ -3,9 +3,10 @@
 // 本模块只管声明与转发，测试锁住这层契约。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {
     bindServiceBackend, buildServiceSpecs, clearPluginServices, getPluginServices,
-    registerPluginService, serviceLogs, serviceStatus, startService, stopService,
+    registerPluginService, runningServicesFor, serviceLogs, serviceStatus, startService, stopService,
 } from '../../src/shell/plugin-services.js';
 
 const backend = (calls) => ({
@@ -83,4 +84,98 @@ test('服务操作：未绑定 backend 时 reject', async () => {
     bindServiceBackend(null);
     registerPluginService('p', 'd', {id: 's', exe: 'x'});
     await assert.rejects(() => startService('p', 's'), /不支持/);
+});
+
+// 2026-11-29 三原语：requires（运行时探测 + 版本下限）/ ports（宿主分配端口注入）/
+// pluginDir（自带 runtime 的查找根，cwd 可能已指向 server/ 子目录）。
+test('服务注册：requires / ports / pluginDir 透传', () => {
+    clearPluginServices();
+    const rec = registerPluginService('p', 'D:/plugins/p', {
+        id: 's', exe: 'node', cwd: 'server',
+        healthURL: 'http://127.0.0.1:{PORT}/v1/models',
+        requires: [{name: 'node', minVersion: '24.9'}],
+        ports: [{env: 'PORT', health: true}],
+    });
+    assert.equal(rec.spec.pluginDir, 'D:/plugins/p');
+    assert.equal(rec.spec.cwd, 'D:/plugins/p/server');
+    assert.deepEqual(rec.spec.requires, [{name: 'node', minVersion: '24.9'}]);
+    assert.deepEqual(rec.spec.ports, [{env: 'PORT', health: true}]);
+
+    // 未声明时是空数组：buildServiceSpecs 直接展开，形状稳定
+    const plain = registerPluginService('q', 'D:/q', {id: 't', exe: 'x'});
+    assert.deepEqual(plain.spec.requires, []);
+    assert.deepEqual(plain.spec.ports, []);
+});
+
+test('服务注册：requires / ports 非法声明报错', () => {
+    clearPluginServices();
+    assert.throws(
+        () => registerPluginService('p', 'd', {id: 's', exe: 'x', requires: [{name: '../evil'}]}),
+        /依赖名无效/,
+    );
+    assert.throws(
+        () => registerPluginService('p', 'd', {id: 's', exe: 'x', requires: [{name: 'node', minVersion: '--help'}]}),
+        /版本号无效/,
+    );
+    assert.throws(
+        () => registerPluginService('p', 'd', {id: 's', exe: 'x', ports: [{env: '1BAD'}]}),
+        /环境变量名无效/,
+    );
+    assert.throws(
+        () => registerPluginService('p', 'd', {
+            id: 's', exe: 'x', healthURL: 'http://x', ports: [{env: 'PORT', health: true}],
+        }),
+        /没有 \{PORT\} 占位/,
+    );
+    assert.throws(
+        () => registerPluginService('p', 'd', {
+            id: 's', exe: 'x', healthURL: 'http://x:{PORT}',
+            ports: [{env: 'A', health: true}, {env: 'B', health: true}],
+        }),
+        /只能有一个端口绑定 health/,
+    );
+});
+
+// 2026-11-29 写盘归因：sidecar 是独立进程，宿主只能事后按「运行中的服务 × cwd 前缀」
+// 做启发式归因。这条只影响提示文案，不改任何重载 / 冲突判定。
+test('写盘归因：runningServicesFor 按 cwd 前缀命中运行中的服务', () => {
+    clearPluginServices();
+    registerPluginService('p', 'D:/plugins/p', {id: 'server', exe: 'node', cwd: 'server'});
+
+    // 未运行 → 不算（仅注册不产生归因）
+    assert.deepEqual(
+        runningServicesFor('D:/plugins/p/server/out/ch1.md', [{id: 'p-server', state: 'stopped'}]),
+        [],
+    );
+    // 运行中 + 前缀命中
+    const hit = runningServicesFor('D:/plugins/p/server/out/ch1.md', [{id: 'p-server', state: 'running'}]);
+    assert.equal(hit.length, 1);
+    assert.equal(hit[0].pluginId, 'p');
+    assert.equal(hit[0].fullId, 'p-server');
+    // 反斜杠 / 大小写等价
+    assert.equal(
+        runningServicesFor('d:\\plugins\\p\\server\\OUT\\ch1.md', [{id: 'p-server', state: 'running'}]).length,
+        1,
+    );
+    // 前缀边界：server2 不在 server 内
+    assert.equal(
+        runningServicesFor('D:/plugins/p/server2/x.md', [{id: 'p-server', state: 'running'}]).length,
+        0,
+    );
+    // 服务根自身算命中
+    assert.equal(
+        runningServicesFor('D:/plugins/p/server', [{id: 'p-server', state: 'running'}]).length,
+        1,
+    );
+    // 空路径 / 空状态列表不炸
+    assert.deepEqual(runningServicesFor('', [{id: 'p-server', state: 'running'}]), []);
+    assert.deepEqual(runningServicesFor('D:/plugins/p/server/x.md', null), []);
+});
+
+test('写盘归因接线（源码守卫）：main.js 在 workspace-changed 分支调用归因', () => {
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    assert.match(main, /attributePluginServiceWrites\(payload\)/);
+    assert.match(main, /runningServicesFor\(root \+ '\/' \+ rel, list\)/);
+    // 归因只补提示，不能因此改变重载 / 冲突判定：既有调用必须原样还在
+    assert.match(main, /handleExternalDocChanges\(payload\)/);
 });
