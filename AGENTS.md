@@ -136,7 +136,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - def、`AI_TOOL_CATALOG` 条目、`toolsForScope` / 计划模式 / 子代理白名单、`dev/mock-backend.js` 同名 mock、Go 绑定与调用分支一并清；测试里的精确断言同步删。
 
 **app_control 动作（第二套「工具」，同样三处对齐）**
-- 动作清单有三份：`ai-constants.js` 的 cadt-ui 技能「动作表」（模型唯一看得到的清单）、`main.js` 的 `APP_ACTIONS`（错误提示列它）、`runAppAction` 的 `switch` + `MCP_CONFIG_ACTIONS`（真正分发）。新增/删除动作三处必须同时改。
+- 动作清单有三份：`ai-constants.js` 的 cadt-ui 技能「动作表」（模型唯一看得到的清单）、`shell/app-action-context.js` 导出的 `APP_ACTIONS`（错误提示列它；tool-action-registry P2 迁家，main.js 经 import 引用）、`runAppAction` 的 `switch` + main.js 构造区 `appActionRegistry`（tool-action-registry P2，薄分发动作查表直达）+ `MCP_CONFIG_ACTIONS`（真正分发）。新增/删除动作三处必须同时改；**新动作默认落所属域模块 bundle 并入 main.js 构造区 `appActionRegistry`**（bundle 签名 `(p, actx)`，actx 含 scope / callerSessionId / requestActionApproval），`switch` case 仅用于存量动作；守卫 ai-app-actions.test.mjs 自动对账 switch ∪ registry ∪ MCP 并钉死插桩位置。
 - 守卫 `frontend/test/ai/ai-app-actions.test.mjs` 三方对账，并要求技能表**一条一个动作**（`- action_name {params}：说明`）——历史上用 `；` / `/` 塞多个动作的行没法机械核对，格式现在由测试强制。
 - 已实现但刻意不给模型的动作，登记该文件的 `UNDOCUMENTED`（写原因）；参数写进技能表，别只写在 `description` 里。
 
