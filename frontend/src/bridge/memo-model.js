@@ -1,9 +1,70 @@
+// @ts-check
 // memo-model.js：快捷便签的纯数据层——结构常量、归一化与增删改移纯函数。
 // 用户编辑（bridge-todo-view.js）与 AI 工具（ai-panel.js 经 store 转发）共用同一套
 // 变更函数，保证两条路径走同一条上限校验与 id 生成。变更函数一律返回
 // {ok, doc?, id?, error?}，不抛异常——工具路径要把失败原因原样回给模型。
 
+/**
+ * 便签字目形态（term：正文是命令，点运行按钮执行，输出内存态不落盘）。
+ * @typedef {'text' | 'md' | 'term'} MemoItemKind
+ */
+/**
+ * 便签条目。
+ * @typedef {Object} MemoItem
+ * @property {string} id
+ * @property {string} title
+ * @property {string} text
+ * @property {MemoItemKind} kind
+ * @property {string[]} tags
+ * @property {number} createdAt
+ * @property {number} updatedAt
+ * @property {string[]} images 贴图相对引用（img/xxx.png；正文占位符另算）
+ */
+/**
+ * 便签分组块。
+ * @typedef {Object} MemoBlock
+ * @property {string} id
+ * @property {string} title
+ * @property {boolean} collapsed
+ * @property {MemoItem[]} items
+ */
+/**
+ * 便签文档（version: 1；updatedAt 落盘时间戳，CAS 用）。
+ * @typedef {Object} MemoDoc
+ * @property {number} version
+ * @property {number} updatedAt
+ * @property {MemoBlock[]} blocks
+ */
+/**
+ * 字体档位配置（MEMO_FONT_TIERS 的值；与 style.css 的 --memo-font-* 对应）。
+ * @typedef {Object} MemoFontTier
+ * @property {number} fontSize
+ * @property {number} lineHeight
+ * @property {number} charsPerLine
+ * @property {string} family
+ */
+/**
+ * findItem 的定位结果。
+ * @typedef {{item: MemoItem, block: MemoBlock, itemIndex: number, blockIndex: number}} MemoFindResult
+ */
+/**
+ * 变更函数统一返回（store.mutate 的 fn 契约即此形状）。
+ * @typedef {{ok: true, doc: MemoDoc, id?: string, blockId?: string, kind?: 'block' | 'item', removedImages?: string[], removedItems?: number} | {ok: false, error: string}} MemoMutationResult
+ */
+/**
+ * 面板内跳转命中（number 为派生序号，仅显示用）。
+ * @typedef {Object} MemoJumpHit
+ * @property {'block' | 'item'} kind
+ * @property {string} id
+ * @property {string} [number]
+ * @property {number} blockIndex
+ * @property {number} [itemIndex]
+ * @property {string} label
+ * @property {string} snippet
+ */
+
 // kind：text 普通文本 / md Markdown 渲染 / term 终端条目（正文是命令，点运行按钮执行，输出内存态不落盘）。
+/** @type {ReadonlyArray<MemoItemKind>} */
 export const MEMO_KINDS = ['text', 'md', 'term'];
 export const DEFAULT_BLOCK_TITLE = '便签';
 
@@ -22,20 +83,23 @@ export const MEMO_LIMITS = {
 // 便签字体档位：字号 / 行高倍数 / 每行估算字数（折叠判据用）/ 字体族（写进 CSS 变量）。
 // default 档刻意与旧常量一致（12.5×1.6=20px 行高、每行 60 字），保证老用户与既有单测行为不变。
 // 与 style.css 的 --memo-font-size / --memo-font-family 对应：改档位两边一起改。
+/** @type {Record<'default' | 'large' | 'mono', MemoFontTier>} */
 export const MEMO_FONT_TIERS = {
   default: {fontSize: 12.5, lineHeight: 1.6, charsPerLine: 60, family: ''},
   large: {fontSize: 16, lineHeight: 1.6, charsPerLine: 47, family: ''},
   mono: {fontSize: 13, lineHeight: 1.6, charsPerLine: 34, family: 'Consolas, "Cascadia Mono", "Microsoft YaHei", monospace'},
 };
 export const MEMO_FONT_TIER_IDS = Object.keys(MEMO_FONT_TIERS);
+/** @param {unknown} v @returns {'default' | 'large' | 'mono'} */
 export function normalizeMemoFontTier(v) {
-  return Object.prototype.hasOwnProperty.call(MEMO_FONT_TIERS, v) ? v : 'default';
+  return /** @type {'default' | 'large' | 'mono'} */ (Object.prototype.hasOwnProperty.call(MEMO_FONT_TIERS, /** @type {PropertyKey} */ (v)) ? v : 'default');
 }
 
 // memoItemFoldHeight 估算条目文本的渲染高度（px）：按换行 + 每行字数折行累加。
 // 纯函数、不依赖 DOM，便于单测；视图拿它和 memo-body 可视高度比对决定是否折叠。
 // tier 传字体档位 id（default/large/mono），缺省 default——行高与每行字数随档位变化，
 // 否则切到大字/等宽后折叠判据会偏（该折不折 / 提前折）。
+/** @param {string | null | undefined} text @param {unknown} [tier] @returns {number} */
 export function memoItemFoldHeight(text, tier) {
   const cfg = MEMO_FONT_TIERS[normalizeMemoFontTier(tier)];
   const lineHeight = cfg.fontSize * cfg.lineHeight;
@@ -48,6 +112,7 @@ export function memoItemFoldHeight(text, tier) {
 }
 
 // shouldFoldMemoItem 超过 1 个视窗高度才折叠（viewportHeight 传 memo-body 的 clientHeight）。
+/** @param {string | null | undefined} text @param {unknown} viewportHeight @param {unknown} [tier] @returns {boolean} */
 export function shouldFoldMemoItem(text, viewportHeight, tier) {
   if (!text) return false;
   const vh = Number(viewportHeight) > 0 ? Number(viewportHeight) : 600;
@@ -57,27 +122,33 @@ export function shouldFoldMemoItem(text, viewportHeight, tier) {
 let idSeq = 0;
 
 // memoId 纳秒时间戳 + 短自增，页面内重复调用也不会撞（前缀区分块/条目）。
+/** @param {string} prefix @returns {string} */
 export function memoId(prefix) {
   idSeq = (idSeq + 1) & 0xffff;
   return prefix + '-' + Date.now().toString(36) + '-' + idSeq.toString(36);
 }
 
+/** @returns {MemoDoc} */
 export function defaultMemoData() {
   return {version: 1, updatedAt: 0, blocks: []};
 }
 
+/** @param {unknown} v @returns {boolean} */
 export function isMemoKind(v) {
-  return MEMO_KINDS.includes(v);
+  return (/** @type {ReadonlyArray<string>} */ (MEMO_KINDS)).includes(/** @type {string} */ (v));
 }
 
 // normalizeMemoKind 任意输入收敛成合法 kind（旧数据/手改坏数据兜底）。
+/** @param {unknown} v @returns {MemoItemKind} */
 export function normalizeMemoKind(v) {
-  return isMemoKind(v) ? v : 'text';
+  return isMemoKind(v) ? /** @type {MemoItemKind} */ (v) : 'text';
 }
 
+/** @param {unknown} v @param {number} max */
 const clampStr = (v, max) => String(v == null ? '' : v).slice(0, max);
 
 // normalizeTags 标签数组归一：截断/去空白/去重/限量（normalize 与 addItem 共用同一口径）。
+/** @param {unknown} v @returns {string[]} */
 export function normalizeTags(v) {
   if (!Array.isArray(v)) return [];
   return v.map((t) => clampStr(t, MEMO_LIMITS.tagMax).trim())
@@ -88,44 +159,54 @@ export function normalizeTags(v) {
 
 // normalizeMemoData 把任意输入修成合法结构：缺字段补默认、超限截断、状态枚举纠正。
 // 手改坏/旧版本的数据也能安全打开。
+/** @param {unknown} raw @returns {MemoDoc} */
 export function normalizeMemoData(raw) {
   const doc = defaultMemoData();
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.blocks)) return doc;
+  // JSON.parse 产物按宽松形状收窄，逐字段运行时校验
+  const src = /** @type {{blocks?: unknown, updatedAt?: unknown}} */ (raw);
+  if (!src || typeof src !== 'object' || !Array.isArray(src.blocks)) return doc;
+  /** @type {MemoBlock[]} */
   const blocks = [];
-  for (const rawBlock of raw.blocks.slice(0, MEMO_LIMITS.blocks)) {
+  for (const rawBlock of (/** @type {unknown[]} */ (src.blocks)).slice(0, MEMO_LIMITS.blocks)) {
     if (!rawBlock || typeof rawBlock !== 'object') continue;
+    const rb = /** @type {Record<string, unknown>} */ (rawBlock);
+    /** @type {MemoBlock} */
     const block = {
-      id: typeof rawBlock.id === 'string' && rawBlock.id ? rawBlock.id : memoId('blk'),
-      title: clampStr(rawBlock.title || DEFAULT_BLOCK_TITLE, MEMO_LIMITS.blockTitleMax) || DEFAULT_BLOCK_TITLE,
-      collapsed: rawBlock.collapsed === true,
+      id: typeof rb.id === 'string' && rb.id ? rb.id : memoId('blk'),
+      title: clampStr(rb.title || DEFAULT_BLOCK_TITLE, MEMO_LIMITS.blockTitleMax) || DEFAULT_BLOCK_TITLE,
+      collapsed: rb.collapsed === true,
       items: [],
     };
-    for (const rawItem of (Array.isArray(rawBlock.items) ? rawBlock.items : []).slice(0, MEMO_LIMITS.itemsPerBlock)) {
+    for (const rawItem of (Array.isArray(rb.items) ? rb.items : []).slice(0, MEMO_LIMITS.itemsPerBlock)) {
       if (!rawItem || typeof rawItem !== 'object') continue;
-      const images = (Array.isArray(rawItem.images) ? rawItem.images : [])
+      const ri = /** @type {Record<string, unknown>} */ (rawItem);
+      /** @type {string[]} */
+      const images = (Array.isArray(ri.images) ? ri.images : [])
         .filter((p) => typeof p === 'string' && p)
         .slice(0, MEMO_LIMITS.imagesPerItem);
-      const tags = normalizeTags(rawItem.tags);
+      const tags = normalizeTags(ri.tags);
       block.items.push({
-        id: typeof rawItem.id === 'string' && rawItem.id ? rawItem.id : memoId('it'),
-        title: clampStr(rawItem.title, MEMO_LIMITS.itemTitleMax),
-        text: clampStr(rawItem.text, MEMO_LIMITS.textMax),
-        kind: normalizeMemoKind(rawItem.kind),
+        id: typeof ri.id === 'string' && ri.id ? ri.id : memoId('it'),
+        title: clampStr(ri.title, MEMO_LIMITS.itemTitleMax),
+        text: clampStr(ri.text, MEMO_LIMITS.textMax),
+        kind: normalizeMemoKind(ri.kind),
         tags,
-        createdAt: Number(rawItem.createdAt) || 0,
-        updatedAt: Number(rawItem.updatedAt) || 0,
+        createdAt: Number(ri.createdAt) || 0,
+        updatedAt: Number(ri.updatedAt) || 0,
         images,
       });
     }
     blocks.push(block);
   }
   doc.blocks = blocks;
-  doc.updatedAt = Number(raw.updatedAt) || 0;
+  doc.updatedAt = Number(src.updatedAt) || 0;
   return doc;
 }
 
 // parseMemoDoc JSON 解析 + 归一化；解析失败返回默认结构（坏数据不影响面板打开）。
+/** @param {unknown} text @returns {MemoDoc} */
 export function parseMemoDoc(text) {
+  /** @type {unknown} */
   let raw = null;
   try {
     raw = JSON.parse(String(text || ''));
@@ -136,6 +217,7 @@ export function parseMemoDoc(text) {
 }
 
 // findItem 在 doc 里定位条目，返回 {item, block, itemIndex, blockIndex} 或 null。
+/** @param {MemoDoc} doc @param {string} itemId @returns {MemoFindResult | null} */
 export function findItem(doc, itemId) {
   for (let bi = 0; bi < doc.blocks.length; bi++) {
     const block = doc.blocks[bi];
@@ -145,10 +227,12 @@ export function findItem(doc, itemId) {
   return null;
 }
 
+/** @param {MemoDoc} doc @returns {MemoDoc} */
 function cloneDoc(doc) {
   return normalizeMemoData(JSON.parse(JSON.stringify(doc)));
 }
 
+/** @param {MemoDoc} doc */
 function stamp(doc) {
   doc.updatedAt = Date.now();
 }
@@ -156,8 +240,11 @@ function stamp(doc) {
 // memoDerivedNumbers 派生序号：运行时从文档顺序计算，不写进 JSON（跨窗口增删后序号
 // 永远与当前顺序一致，落盘会失配且触发无谓 CAS）。返回 {blocks: Map<blockId,'1'>, items: Map<itemId,'1.2'>}。
 // 纯函数、不依赖 DOM：面板渲染、AI 文本清单、Markdown/HTML 导出共用同一份算法。
+/** @param {MemoDoc | null} doc @returns {{blocks: Map<string, string>, items: Map<string, string>}} */
 export function memoDerivedNumbers(doc) {
+  /** @type {Map<string, string>} */
   const blocks = new Map();
+  /** @type {Map<string, string>} */
   const items = new Map();
   if (!doc || !Array.isArray(doc.blocks)) return {blocks, items};
   doc.blocks.forEach((block, bi) => {
@@ -177,12 +264,16 @@ export function memoDerivedNumbers(doc) {
 // 直接读 doc.blocks[].items，不经过 DOM，因此折叠块里的条目同样能命中（修掉旧平铺菜单
 // 「折叠块条目看不到」的缺陷）。返回扁平结果数组，按文档顺序；块自身命中时带出其全部条目。
 // 序号取自 memoDerivedNumbers，与面板 / AI / 导出同源，仅作显示，定位一律用 id。
+/** @param {MemoDoc | null} doc @param {unknown} query @returns {MemoJumpHit[]} */
 export function filterMemoForJump(doc, query) {
   const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  /** @type {MemoJumpHit[]} */
   const out = [];
   if (!q || !doc || !Array.isArray(doc.blocks)) return out;
   const derived = memoDerivedNumbers(doc);
+  /** @param {unknown} s */
   const hit = (s) => String(s == null ? '' : s).toLowerCase().indexOf(q) >= 0;
+  /** @param {unknown} text */
   const excerpt = (text) => {
     const body = String(text == null ? '' : text).split('\n').join(' ').trim();
     return body.length > 40 ? body.slice(0, 40) + '…' : (body || '（空）');
@@ -216,6 +307,7 @@ export function filterMemoForJump(doc, query) {
 }
 
 // totalsOf 汇总条目数（AI 反馈计数用）。
+/** @param {MemoDoc} doc @returns {{blocks: number, items: number}} */
 export function totalsOf(doc) {
   let items = 0;
   for (const block of doc.blocks) items += block.items.length;
@@ -223,6 +315,7 @@ export function totalsOf(doc) {
 }
 
 // addBlock 新建分组小节；title 空则用「新建分组」。
+/** @param {MemoDoc} doc @param {unknown} [title] @returns {MemoMutationResult} */
 export function addBlock(doc, title) {
   if (doc.blocks.length >= MEMO_LIMITS.blocks) {
     return {ok: false, error: '块数已达上限 ' + MEMO_LIMITS.blocks};
@@ -243,6 +336,7 @@ export function addBlock(doc, title) {
 // opts: {tags, kind: 'text'|'md'|'term', position: 'top'|'bottom', afterId, allowEmpty}
 // afterId：插到该条目之后（工具栏「正在编辑某条目时点新建」的智能插入）；优先于 position。
 // allowEmpty 仅供 UI 的新建行（提交空则删行），AI 工具不走这条通路。
+/** @param {MemoDoc} doc @param {string | null | undefined} blockId @param {unknown} text @param {{tags?: unknown, kind?: unknown, position?: string, afterId?: string, allowEmpty?: boolean, title?: unknown} | undefined} [opts] @returns {MemoMutationResult} */
 export function addItem(doc, blockId, text, opts) {
   const value = clampStr(text, MEMO_LIMITS.textMax);
   if (!value.trim() && !(opts && opts.allowEmpty)) return {ok: false, error: '条目内容为空'};
@@ -250,6 +344,7 @@ export function addItem(doc, blockId, text, opts) {
   const position = opts && opts.position === 'top' ? 'top' : 'bottom';
   const afterId = opts && typeof opts.afterId === 'string' ? opts.afterId : '';
   const next = cloneDoc(doc);
+  /** @type {MemoBlock | null | undefined} */
   let block = blockId ? next.blocks.find((b) => b.id === blockId) : null;
   if (!block && blockId) return {ok: false, error: '找不到块 ' + blockId};
   if (!block) {
@@ -284,6 +379,7 @@ export function addItem(doc, blockId, text, opts) {
 
 // updateById 单参数入口（AI 的 app_control update_memo 动作与 UI 的就地编辑共用）：
 // id 命中条目 → text/tags/kind/index 作用于条目；命中块 → text 当作块标题、index 当块位置。
+/** @param {MemoDoc} doc @param {string} id @param {Record<string, unknown>} patch @returns {MemoMutationResult} */
 export function updateById(doc, id, patch) {
   if (!id) return {ok: false, error: '缺少 id'};
   const next = cloneDoc(doc);
@@ -294,7 +390,7 @@ export function updateById(doc, id, patch) {
       block.title = clampStr(patch.text, MEMO_LIMITS.blockTitleMax);
     }
     if (typeof patch.collapsed === 'boolean') block.collapsed = patch.collapsed;
-    if (Number.isFinite(patch.index)) moveInArray(next.blocks, block, patch.index);
+    if (Number.isFinite(patch.index)) moveInArray(next.blocks, block, /** @type {number} */ (patch.index));
     stamp(next);
     return {ok: true, doc: next, kind: 'block'};
   }
@@ -314,7 +410,7 @@ export function updateById(doc, id, patch) {
     if (!isMemoKind(patch.kind)) {
       return {ok: false, error: 'kind 只支持 text / md / term'};
     }
-    found.item.kind = patch.kind;
+    found.item.kind = /** @type {MemoItemKind} */ (patch.kind);
     found.item.updatedAt = Date.now();
   }
   if (patch.tags !== undefined) {
@@ -326,7 +422,7 @@ export function updateById(doc, id, patch) {
     found.item.updatedAt = Date.now();
   }
   if (Number.isFinite(patch.index)) {
-    moveInArray(found.block.items, found.item, patch.index);
+    moveInArray(found.block.items, found.item, /** @type {number} */ (patch.index));
   }
   stamp(next);
   return {ok: true, doc: next, kind: 'item'};
@@ -334,6 +430,7 @@ export function updateById(doc, id, patch) {
 
 // removeById 按 id 删条目或块（块连带全部条目）。返回被删贴图引用，供调用方决定
 // 是否清理（v1 不清理，孤儿图由存储清理页兜底）。
+/** @param {MemoDoc} doc @param {string} id @returns {MemoMutationResult} */
 export function removeById(doc, id) {
   if (!id) return {ok: false, error: '缺少 id'};
   const next = cloneDoc(doc);
@@ -355,6 +452,7 @@ export function removeById(doc, id) {
 }
 
 // moveItemToBlock 把条目挪到另一个块（UI「移到块」菜单用；AI 面不做跨块移动）。
+/** @param {MemoDoc} doc @param {string} itemId @param {string} targetBlockId @returns {MemoMutationResult} */
 export function moveItemToBlock(doc, itemId, targetBlockId) {
   const found = findItem(doc, itemId);
   if (!found) return {ok: false, error: '找不到条目 ' + itemId};
@@ -365,8 +463,9 @@ export function moveItemToBlock(doc, itemId, targetBlockId) {
     return {ok: false, error: '目标块已有 ' + MEMO_LIMITS.itemsPerBlock + ' 项，已达上限'};
   }
   const next = cloneDoc(doc);
-  const src = findItem(next, itemId);
-  const dst = next.blocks.find((b) => b.id === targetBlockId);
+  // 前面已在原 doc 上验证过 (itemId, targetBlockId) 存在，clone 结构一致，cast 免判空
+  const src = /** @type {MemoFindResult} */ (findItem(next, itemId));
+  const dst = /** @type {MemoBlock} */ (next.blocks.find((b) => b.id === targetBlockId));
   src.block.items.splice(src.itemIndex, 1);
   dst.items.push(src.item);
   dst.collapsed = false; // 移到折叠块同样展开，保证条目可见
@@ -376,12 +475,14 @@ export function moveItemToBlock(doc, itemId, targetBlockId) {
 
 // removeImageById 从条目上摘掉一张贴图引用；removedImages 回传给 store——保存成功后
 // 按最新文档 GC（不再被引用才删文件进回收站，见 memo-store 的 gcImages）。
+/** @param {MemoDoc} doc @param {string} itemId @param {string} rel @returns {MemoMutationResult} */
 export function removeImageById(doc, itemId, rel) {
   const found = findItem(doc, itemId);
   if (!found) return {ok: false, error: '找不到条目 ' + itemId};
   if (!found.item.images.includes(rel)) return {ok: false, error: '条目上没有贴图 ' + rel};
   const next = cloneDoc(doc);
-  const item = findItem(next, itemId).item;
+  // 前面已验证条目存在，clone 结构一致，cast 免判空
+  const item = /** @type {MemoFindResult} */ (findItem(next, itemId)).item;
   item.images = item.images.filter((p) => p !== rel);
   item.updatedAt = Date.now();
   stamp(next);
@@ -389,6 +490,7 @@ export function removeImageById(doc, itemId, rel) {
 }
 
 // attachImage 给条目追加贴图引用（落盘成功后调用）。ref 形如 img/xxx.png。
+/** @param {MemoDoc} doc @param {string} itemId @param {unknown} ref @returns {MemoMutationResult} */
 export function attachImage(doc, itemId, ref) {
   const found = findItem(doc, itemId);
   if (!found) return {ok: false, error: '找不到条目 ' + itemId};
@@ -396,13 +498,20 @@ export function attachImage(doc, itemId, ref) {
     return {ok: false, error: '该条目贴图已达 ' + MEMO_LIMITS.imagesPerItem + ' 张上限'};
   }
   const next = cloneDoc(doc);
-  const item = findItem(next, itemId).item;
+  const item = /** @type {MemoFindResult} */ (findItem(next, itemId)).item;
   item.images.push(String(ref));
   item.updatedAt = Date.now();
   stamp(next);
   return {ok: true, doc: next};
 }
 
+/**
+ * 元素在数组内换位（越界钳制；from===to 或找不到时不动）。
+ * @template {MemoBlock | MemoItem} T
+ * @param {T[]} arr
+ * @param {T} element
+ * @param {number} index
+ */
 function moveInArray(arr, element, index) {
   const from = arr.indexOf(element);
   const to = Math.max(0, Math.min(arr.length - 1, Math.floor(index)));
@@ -418,27 +527,34 @@ function moveInArray(arr, element, index) {
 // 文本完全一致（blockId / tag / q），不会把被过滤掉的条目的图片带进来。
 // filter 可选：{blockId?, tag?, q?}——按分组 / 标签 / 文本包含过滤；首行永远汇报
 // 全局面板计数（模型不丢全局视野），过滤时注明条件与本次命中数。
+/** @param {MemoDoc} doc @param {string} scopeLabel @param {{blockId?: string, tag?: string, q?: string} | null} [filter] @returns {{text: string, images: string[]}} */
 export function formatMemoForAIStructured(doc, scopeLabel, filter) {
   const t = totalsOf(doc);
   if (!t.items && !t.blocks) {
     return {text: (scopeLabel || '面板') + ' 是空的：还没有任何分组或条目。', images: []};
   }
-  const f = filter || {};
+  const f = /** @type {{blockId?: string, tag?: string, q?: string}} */ (filter || {});
   const q = typeof f.q === 'string' ? f.q.trim().toLowerCase() : '';
   // 标题也纳入 q 过滤：面板能看到标题，模型按标题搜也必须命中（信息不差）。
+  /** @param {unknown} text */
   const matchQ = (text) => !q || String(text || '').toLowerCase().indexOf(q) >= 0;
   const tag = typeof f.tag === 'string' ? f.tag.trim() : '';
+  /** @param {unknown} tags */
   const tagOk = (tags) => !tag || (Array.isArray(tags) && tags.indexOf(tag) >= 0);
   let shown = 0;
   const lines = [(scopeLabel || '面板') + ' 共 ' + t.blocks + ' 块 ' + t.items + ' 项'];
   const filtersDesc = [
     f.blockId ? 'block=' + f.blockId : '',
     tag ? 'tag=' + tag : '',
-    q ? 'q=' + f.q.trim() : '',
+    // 展示用原文（q 是小写化后的匹配串，回显不能变大小写）；q 非空时 f.q 必为 string
+    q ? 'q=' + (/** @type {string} */ (f.q)).trim() : '',
   ].filter(Boolean);
   if (filtersDesc.length) lines.push('（本次按 ' + filtersDesc.join('，') + ' 过滤）');
+  /** @type {string[]} */
   const images = [];
+  /** @type {Set<string>} */
   const imageSet = new Set();
+  /** @param {string} rel */
   const noteImage = (rel) => {
     const norm = String(rel || '').trim();
     if (norm && !imageSet.has(norm)) { imageSet.add(norm); images.push(norm); }
@@ -472,6 +588,7 @@ export function formatMemoForAIStructured(doc, scopeLabel, filter) {
 }
 
 // formatMemoForAI 只取文本清单——保留既有调用方（含纯函数测试）的字符串契约。
+/** @param {MemoDoc} doc @param {string} scopeLabel @param {{blockId?: string, tag?: string, q?: string} | null} [filter] @returns {string} */
 export function formatMemoForAI(doc, scopeLabel, filter) {
   return formatMemoForAIStructured(doc, scopeLabel, filter).text;
 }
@@ -485,7 +602,9 @@ export const INLINE_IMAGE_RE = /!\[[^\]\n]*\]\((img\/[^)\s]+)\)/g;
 
 // collectImageRefs 文档里全部贴图引用：item.images（缩略图挂载）+ 正文占位符。
 // 贴图 GC 与导出共用这一份口径——正文里删掉占位符同样会触发文件回收。
+/** @param {MemoDoc} doc @returns {Set<string>} */
 export function collectImageRefs(doc) {
+  /** @type {Set<string>} */
   const refs = new Set();
   for (const block of doc.blocks) {
     for (const item of block.items) {
@@ -499,16 +618,21 @@ export function collectImageRefs(doc) {
 // exportMemoMarkdown 便签导出为 Markdown：文本条目 = 任务清单（勾选框，多行续行缩进），
 // md 条目原样嵌入，缩略图与正文占位符统一成标准图片语法（含挂载在 item.images 上的）。
 // images 返回全部被引用的相对路径（导出方负责把文件复制到旁侧 img/）。
+/** @param {MemoDoc} doc @param {string} scopeLabel @returns {{content: string, images: string[]}} */
 export function exportMemoMarkdown(doc, scopeLabel) {
   const now = new Date();
+  /** @param {number} n */
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) +
     ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
   const lines = ['# 快捷便签 · ' + (scopeLabel || ''), '', '- 导出时间：' + stamp, ''];
+  /** @type {string[]} */
   const images = [];
+  /** @param {string} rel */
   const noteImage = (rel) => {
     if (rel && !images.includes(rel)) images.push(rel);
   };
+  /** @param {MemoItem} item */
   const scanItem = (item) => {
     for (const rel of item.images) noteImage(rel);
     for (const m of String(item.text || '').matchAll(INLINE_IMAGE_RE)) noteImage(m[1]);
