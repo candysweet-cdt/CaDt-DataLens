@@ -2,13 +2,15 @@
 // 用法：npm test（package.json 的 test 脚本里显式列出本文件）
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 
 import {
     RECIPES, extOf, stemOf, joinPath, cmdText, versionOf, versionAtLeast,
     ansiSegments, splitRefs, splitRunArgs, applyRunTemplate, SELF_TEST, SELF_TEST_MARK,
     buildRunAnalysisPrompt, runTimeoutRemaining, timeoutLabel,
     activeRunConfig, configRowSubtitle, recentConfigs, resolveRunTarget, resolveRunWidgetLabel,
-    findReusableRunSession,
+    findReusableRunSession, shouldFollowOnReveal,
 } from '../../src/terminal/run.js';
 
 test('配方表：每项都有 run，编译型必须有 build 与 outExt', () => {
@@ -302,4 +304,26 @@ test('findReusableRunSession：空会话表与异常输入不抛错', () => {
     assert.equal(findReusableRunSession(null, 'D:/w/a.py'), null);
     assert.equal(findReusableRunSession(undefined, 'D:/w/a.py'), null);
     assert.equal(findReusableRunSession([null, undefined], 'D:/w/a.py'), null, '坏条目跳过');
+});
+
+// ---- 运行面板重开时补置底（隐藏期间 scrollTop 被钳成 0）----
+
+test('shouldFollowOnReveal：pinned 且有输出节点才跟随', () => {
+    const out = {scrollTop: 0, scrollHeight: 100};
+    assert.equal(shouldFollowOnReveal({pinned: true, outEl: out}), true, '默认 pinned 跟随');
+    assert.equal(shouldFollowOnReveal({outEl: out}), true, 'pinned 未设置时按跟随处理');
+    assert.equal(shouldFollowOnReveal({pinned: false, outEl: out}), false, '用户上滚过不打扰');
+    assert.equal(shouldFollowOnReveal({pinned: true}), false, '无输出节点不跟随');
+    assert.equal(shouldFollowOnReveal(null), false);
+    assert.equal(shouldFollowOnReveal(undefined), false);
+});
+
+test('面板重开补置底：applyDockView 在 runOpen 时调用 followActiveOnReveal', () => {
+    const src = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-ui.js', import.meta.url)), 'utf8');
+    assert.match(src, /if \(runOpen && runMod && runMod\.runController\) runMod\.runController\.followActiveOnReveal\(\);/,
+        'applyDockView 应在切到运行面板时补一次置底');
+    const runSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/run.js', import.meta.url)), 'utf8');
+    assert.match(runSrc, /function followActiveOnReveal\(\)[\s\S]*?shouldFollowOnReveal\(session\)[\s\S]*?scrollTop = session\.outEl\.scrollHeight/,
+        'controller 应以 pinned 守卫置底');
+    assert.match(runSrc, /return \{[^}]*followActiveOnReveal\}/, 'followActiveOnReveal 必须导出');
 });

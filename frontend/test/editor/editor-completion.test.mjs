@@ -4,11 +4,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 
 import {
     routeForMode, shouldEnableFileCompletion, modeKeywords,
     wordsForSession, itemsForSession, createFileCompleter, setupEditorCompletion,
     refreshCompletionSettings, decoratePopupRows,
+    beforeEditorRebuild, reopenCompletionAfterRebuild,
 } from '../../src/editor/editor-completion.js';
 
 // ── 路由 ──
@@ -135,8 +137,7 @@ test('refreshCompletionSettings：已挂载编辑器热更新 live，未挂载�
     assert.equal(refreshCompletionSettings([{aceEditor: null}], {}), undefined, '缺 aceEditor 的条目跳过');
 });
 
-test('decoratePopupRows：按 meta 注入图标 span（幂等，无 meta 行跳过）', () => {
-    // 轻量 DOM 桩：querySelectorAll/querySelector 按预置结构应答
+test('decoratePopupRows：按 meta 注入图标 span（幂等，无 meta 行跳过）', () => {    // 轻量 DOM 桩：querySelectorAll/querySelector 按预置结构应答
     function el(metaText, withIcon) {
         return {
             _meta: metaText,
@@ -173,4 +174,49 @@ test('decoratePopupRows：按 meta 注入图标 span（幂等，无 meta 行跳�
     assert.equal(rowB.children[0].dataset.cadtType, 'column', '未知 meta（列类型串）走默认图标');
     assert.equal(rowC.children.length, 0, '无 meta 行跳过');
     assert.equal(rowD.children.length, 0, '已装饰行跳过（幂等）');
+});
+
+// ── 弹层重建存活（renderEditorLayout 重建 blur-detach 补丁）──
+
+test('beforeEditorRebuild：按弹层 isOpen 记录，无 completer/popup 返回 false', () => {
+    assert.equal(beforeEditorRebuild(null), false);
+    assert.equal(beforeEditorRebuild({}), false);
+    assert.equal(beforeEditorRebuild({completer: {}}), false);
+    assert.equal(beforeEditorRebuild({completer: {popup: {isOpen: false}}}), false, '已关闭不记录');
+    assert.equal(beforeEditorRebuild({completer: {popup: {isOpen: true}}}), true, '开着要记录');
+});
+
+test('reopenCompletionAfterRebuild：焦点归还才重开，无 completer / 未记录 / 抛错都不动', () => {
+    const calls = [];
+    const ed = {container: {}, completer: {}, execCommand: (c) => calls.push(c)};
+    assert.equal(reopenCompletionAfterRebuild(ed, false, true), false, '重建前弹层没开不重开');
+    assert.deepEqual(calls, []);
+    assert.equal(reopenCompletionAfterRebuild(null, true, true), false);
+    assert.equal(reopenCompletionAfterRebuild({container: {}}, true, true), false, '无 completer（补全未挂）不重开');
+    assert.equal(reopenCompletionAfterRebuild(ed, true, false), false, '焦点没回到本编辑器不抢弹层');
+    assert.deepEqual(calls, []);
+    assert.equal(reopenCompletionAfterRebuild(ed, true, true), true, '开着 + 焦点归还 → startAutocomplete 重开');
+    assert.deepEqual(calls, ['startAutocomplete']);
+    const bad = {container: {}, completer: {}, execCommand: () => { throw new Error('boom'); }};
+    assert.equal(reopenCompletionAfterRebuild(bad, true, true), false, '重开失败静默，不影响输入');
+});
+
+// 接线守卫（源码断言，镜像 editor-keybindings-wiring 模式）：renderEditorLayout 必须成对挂
+// 「重建前记录 / 焦点归还后重开」，且重开在焦点恢复之后——漏挂 = 保存/后台重绘必关弹层。
+test('renderEditorLayout 接线：重建前记录、焦点恢复后重开（editor-groups.js）', () => {
+    const src = readFileSync(new URL('../../src/editor/editor-groups.js', import.meta.url), 'utf8');
+    assert.match(src, /import \{beforeEditorRebuild, reopenCompletionAfterRebuild\} from '\.\/editor-completion\.js'/);
+    const layoutStart = src.indexOf('function renderEditorLayout()');
+    const layoutEnd = src.indexOf('function buildSplitNode(', layoutStart);
+    const layout = src.slice(layoutStart, layoutEnd);
+    assert.match(layout, /const completionWasOpen = rebuildAce \? beforeEditorRebuild\(rebuildAce\) : false;/,
+        '重建前必须记录弹层开启态');
+    const clearPos = layout.indexOf("textContent = ''");
+    const rebuildPos = layout.indexOf('beforeEditorRebuild(rebuildAce)');
+    assert.ok(rebuildPos > 0 && rebuildPos < clearPos,
+        '记录必须发生在整段清空之前（焦点/弹层还在时）');
+    const focusRestore = layout.indexOf('aceEditor.focus()');
+    const reopen = layout.indexOf('reopenCompletionAfterRebuild(rebuildAce, completionWasOpen)');
+    assert.ok(focusRestore > 0, '焦点恢复块必须在');
+    assert.ok(reopen > focusRestore, '重开必须在焦点恢复之后（否则焦点还没回来，isFocused 判否）');
 });

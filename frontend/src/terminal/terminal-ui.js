@@ -379,6 +379,9 @@ function applyDockView() {
     if (debugView) debugView.classList.toggle('hidden', !debugOpen);
     const runView = document.getElementById('run-view');
     if (runView) runView.classList.toggle('hidden', !runOpen);
+    // 面板隐藏时布局盒为 0，输出流的 scrollTop 会被钳成 0；重开「运行」面板补一次置底。
+    // pinned 守卫保证用户主动上滚过就不打扰（见 run.js shouldFollowOnReveal）。
+    if (runOpen && runMod && runMod.runController) runMod.runController.followActiveOnReveal();
     const graphView = document.getElementById('git-graph-view');
     if (graphView) graphView.classList.toggle('hidden', !graphOpen);
     if (deps.els.abTerminal) {

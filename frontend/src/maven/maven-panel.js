@@ -253,24 +253,24 @@ export function createMavenPanel(deps) {
         renderTreeNow();
     }
 
-    function lifecycleGroup(rel) {
+    function lifecycleGroup(rel, depth) {
         return {
             id: 'life:' + rel,
             label: '生存期',
             group: true,
             expandable: true,
-            depth: 0,
+            depth,
             children: MAVEN_LIFECYCLE.map((goal) => ({
                 id: 'goal:' + rel + ':' + goal,
                 icon: 'play',
                 label: goal,
-                depth: 1,
+                depth: depth + 1,
                 action: () => runGoal(rel, goal),
             })),
         };
     }
 
-    function lazyGroup(kind, rel, label, icon) {
+    function lazyGroup(kind, rel, label, icon, depth) {
         const id = kind + ':' + rel;
         return {
             id,
@@ -280,8 +280,8 @@ export function createMavenPanel(deps) {
             expandable: true,
             lazy: kind,
             rel,
-            depth: 0,
-            children: lazyChildren(id, kind, rel, 1),
+            depth,
+            children: lazyChildren(id, kind, rel, depth + 1),
         };
     }
 
@@ -335,14 +335,15 @@ export function createMavenPanel(deps) {
         return rows;
     }
 
-    function projectChildren(info, rel) {
+    // depth 是「项目节点」自身层级，其子节点（生存期/依赖项/插件/仓库/模块）统一 +1。
+    function projectChildren(info, rel, depth) {
         const kids = [
-            lifecycleGroup(rel),
-            lazyGroup('dependency-tree', rel, '依赖项', 'list'),
+            lifecycleGroup(rel, depth),
+            lazyGroup('dependency-tree', rel, '依赖项', 'list', depth),
         ];
         if (!rel) {
-            kids.push(lazyGroup('effective-pom', '', '插件', 'gear'));
-            kids.push(lazyGroup('effective-settings', '', '仓库', 'globe'));
+            kids.push(lazyGroup('effective-pom', '', '插件', 'gear', depth));
+            kids.push(lazyGroup('effective-settings', '', '仓库', 'globe', depth));
         }
         for (const mod of info.modules || []) {
             kids.push({
@@ -351,8 +352,8 @@ export function createMavenPanel(deps) {
                 label: mod.artifactId || mod.name,
                 sub: mod.hasPom ? '' : '（没有 pom.xml）',
                 expandable: !!mod.hasPom,
-                depth: 0,
-                children: mod.hasPom ? projectChildren(mod, mod.relPath) : [],
+                depth,
+                children: mod.hasPom ? projectChildren(mod, mod.relPath, depth + 1) : [],
             });
         }
         return kids;
@@ -368,6 +369,7 @@ export function createMavenPanel(deps) {
         }
         nodes.push({id: 'files', label: '配置文件', group: true, expandable: true, depth: 0, children: fileRows});
         const projLabel = info.name || info.artifactId;
+        // 项目节点在 depth 0，其子节点（生存期/依赖项/模块…）从 depth 1 起逐层递增。
         nodes.push({
             id: 'proj',
             icon: 'maven',
@@ -375,7 +377,7 @@ export function createMavenPanel(deps) {
             sub: projLabel !== info.artifactId ? info.artifactId : '',
             expandable: true,
             depth: 0,
-            children: projectChildren(info, ''),
+            children: projectChildren(info, '', 1),
         });
         return nodes;
     }

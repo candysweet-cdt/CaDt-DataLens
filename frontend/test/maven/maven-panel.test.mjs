@@ -13,6 +13,32 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const panelSrc = readFileSync(join(root, 'src/maven/maven-panel.js'), 'utf8');
 const styleSrc = readFileSync(join(root, 'src/style.css'), 'utf8');
 
+// 回归：树节点 depth 必须随层级递增。曾把生存期/依赖项/模块全写死 depth:0，
+// 导致它们与父项目齐平、整体缩进错乱。这里钉住 depth 作为参数据级传递。
+test('V3：树节点 depth 随层级递增（不再写死 0/1）', () => {
+    assert.ok(/function projectChildren\(info, rel, depth\)/.test(panelSrc), 'projectChildren 必须接收 depth 参数');
+    assert.ok(/function lifecycleGroup\(rel, depth\)/.test(panelSrc), 'lifecycleGroup 必须接收 depth');
+    assert.ok(/function lazyGroup\(kind, rel, label, icon, depth\)/.test(panelSrc), 'lazyGroup 必须接收 depth');
+    // 子节点 = 父 depth + 1（叶子 / 模块递归 / lazy 子层）
+    assert.ok(/depth: depth \+ 1/.test(panelSrc), '叶子节点 depth 必须是父级 +1');
+    assert.ok(/projectChildren\(mod, mod\.relPath, depth \+ 1\)/.test(panelSrc), '模块递归 depth 必须 +1');
+    assert.ok(/children: lazyChildren\(id, kind, rel, depth \+ 1\)/.test(panelSrc), 'lazy 子节点 depth 必须 +1');
+    assert.ok(/children: projectChildren\(info, '', 1\)/.test(panelSrc), '根项目子节点从 depth 1 起');
+});
+
+// 回归：依赖坐标很长，树行必须能横向撑开 + 容器横滚，不能用 ellipsis 截断（用户看不全坐标）。
+test('V2：maven 树行横向撑开、不 ellipsis 截断（依赖坐标看全）', () => {
+    const row = styleSrc.slice(styleSrc.indexOf('.mv-row {'), styleSrc.indexOf('.mv-row:hover'));
+    assert.ok(/width:\s*max-content/.test(row), '.mv-row 必须 width:max-content 让长行撑开');
+    assert.ok(/min-width:\s*100%/.test(row), '.mv-row 短行需 min-width:100% 占满以便 hover 高亮整行');
+    const label = styleSrc.slice(styleSrc.indexOf('.mv-label {'), styleSrc.indexOf('.mv-sub {'));
+    assert.ok(!/text-overflow:\s*ellipsis/.test(label), '.mv-label 不得用 ellipsis 截断坐标');
+    const sub = styleSrc.slice(styleSrc.indexOf('.mv-sub {'), styleSrc.indexOf('.mv-group {'));
+    assert.ok(!/text-overflow:\s*ellipsis/.test(sub), '.mv-sub 不得用 ellipsis 截断');
+    const tree = styleSrc.slice(styleSrc.indexOf('.maven-tree {'), styleSrc.indexOf('.mv-row {'));
+    assert.ok(/overflow:\s*auto/.test(tree), '.maven-tree 需 overflow:auto 提供横滚条');
+});
+
 // 回归：切到 Maven 视图时必须隐藏其它侧栏面板（结构 / AI 会话 / Git），
 // 否则它们会叠在 maven-panel 上面（实测：点 M 图标后仍显示「结构」头 + AI 会话列表）。
 // 与 database / app-pages 视图同款显隐机制，漏一条就红。

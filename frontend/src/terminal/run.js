@@ -372,6 +372,12 @@ export function findReusableRunSession(sessions, path) {
     return null;
 }
 
+// 面板从隐藏切回可见时是否补一次置底：仅当用户没主动上滚（pinned）且有输出节点时跟随。
+// 隐藏期间布局盒为 0，浏览器会把 scrollTop 钳成 0，所以重开面板必须补写一次（见 terminal-ui.js applyDockView）。
+export function shouldFollowOnReveal(session) {
+    return !!session && session.pinned !== false && !!session.outEl;
+}
+
 // ---- 控制器 ----
 
 export function createRunController(deps) {
@@ -1412,5 +1418,12 @@ export function createRunController(deps) {
         return e.message || String(e);
     }
 
-    return {mount, run, selfTest, showProjectChoice, currentLang, stop, togglePanel, isSupported, hasRunning, clearActive, closeAll, runCommand};
+    // 面板重开时补置底用：只读返回活动会话，不暴露可写状态。
+    function followActiveOnReveal() {
+        const session = sessions.get(activeId);
+        if (!shouldFollowOnReveal(session)) return;
+        session.outEl.scrollTop = session.outEl.scrollHeight;
+    }
+
+    return {mount, run, selfTest, showProjectChoice, currentLang, stop, togglePanel, isSupported, hasRunning, clearActive, closeAll, runCommand, followActiveOnReveal};
 }

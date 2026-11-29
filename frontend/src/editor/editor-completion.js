@@ -229,3 +229,33 @@ export function refreshCompletionSettings(entries, settings) {
         if (c.files) setupEditorCompletion(aceEditor, entry.doc, settings);
     }
 }
+
+// ── 弹层重建存活（2026-11-29 实机反馈）──
+// renderEditorLayout 整段重建（textContent='' 把 pane 摘除插回）会让 Ace 隐藏 textarea 瞬时
+// blur——bundle completer 的 blurListener 见 blur 即把弹层永久 detach：保存/自动保存/后台重绘
+// 一到，弹层必没（旧失焦修复只把焦点抢回来，打字恢复但弹层在那一瞬已经没了）。
+// 不碰 bundle 内部（showPopup 每次都重挂 blurListener，事件注册表按引用去重，off/on 包装会被
+// 下次 showPopup 绕过）：重建前记录弹层开着，焦点归还后用 startAutocomplete 重开一次——候选按
+// 当前光标前缀重算，纯词表 <50ms，视觉一帧闪烁。editor-groups.renderEditorLayout 成对调用。
+export function beforeEditorRebuild(aceEditor) {
+    const popup = aceEditor && aceEditor.completer && aceEditor.completer.popup;
+    return !!(popup && popup.isOpen);
+}
+
+function defaultFocusedInEditor(aceEditor) {
+    // node 测试环境无 document；浏览器里 activeElement 应是重建后归还焦点的 Ace 隐藏 textarea
+    if (typeof document === 'undefined' || !aceEditor || !aceEditor.container) return false;
+    const active = document.activeElement;
+    return !!(active && aceEditor.container.contains(active));
+}
+
+export function reopenCompletionAfterRebuild(aceEditor, wasOpen, isFocused = defaultFocusedInEditor(aceEditor)) {
+    if (!wasOpen || !aceEditor || !aceEditor.completer) return false;
+    if (!isFocused) return false; // 重建期间焦点没回到本编辑器（pane 非激活/用户点走）不抢弹层
+    try {
+        aceEditor.execCommand('startAutocomplete');
+        return true;
+    } catch (e) {
+        return false; // 重开失败不抢眼：用户手动 Ctrl+Space / Alt+/ 即可，不影响输入
+    }
+}
