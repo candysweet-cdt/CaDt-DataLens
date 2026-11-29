@@ -328,5 +328,39 @@ async function restoreSession(sess) {
 }
 
 
-    return {knownDocViews, pendingDocViews, readSession, readWorkspaceSession, restoreSession, saveSessionNow, scheduleSessionSave, sessionPathKey};
+// 单条「跨窗口复用会话」请求的处理（P2 由 app-open-ai-session 事件直达）：
+// 本窗口工作区仍匹配 → 开面板 + 切到请求的会话并前置；否则只记日志（源窗口已按命中处理）。
+async function handleReuseSessionRequest(req) {
+    const wantKey = sessionPathKey(req && req.workspace);
+    if (!req || !req.sessionId || !wantKey) return 'mismatch';
+    // 多工作区窗口不按「窗口工作区」筛：它按设计**不绑定**任何目录（workspaceFolder 恒空），
+    // 硬比就永远 mismatch——跨窗口复用会话请求投过来必然被拒，投递方只能退化成另开新窗口，
+    // 多工作区窗口等于永远接不了这类请求。
+    // 这里改成「先接着试」：真不持有该会话时，下面 bridgeSwitchSession 的返回值校验会
+    // 判 mismatch，让投递方照常兜底。单工作区行为不变。
+    if (!isMultiWorkspace() && wantKey !== sessionPathKey(deps.workspaceFolder)) return 'mismatch';
+    const panel = deps.aiPanel;
+    if (!panel || typeof panel.bridgeSwitchSession !== 'function') return 'mismatch';
+    // 面板收着时先强制展开：只切会话不开面板的话，用户只看到窗口前置、画面无任何变化
+    //（与 focusAISession 同做法；open(true) = 强制打开，无参 open() 是 toggle 语义会关面板）
+    if (typeof panel.open === 'function') {
+        try { panel.open(true); } catch (e) { /* 展开失败不阻断切换 */ }
+    }
+    try {
+        const res = await panel.bridgeSwitchSession(String(req.sessionId));
+        // switchSession 对「会话已删 / 软切换短路 / 支线重定向到母会话」不报错——
+        // 用返回值校验是否真的落到了请求的那个会话上，没落地按 mismatch 让投递方兜底
+        if (!res || res.id !== String(req.sessionId)) return 'mismatch';
+        try {
+            if (deps.backend && deps.backend.WindowActivate) await deps.backend.WindowActivate();
+        } catch (e) {
+            // 置前失败不影响会话已打开
+        }
+        return 'ok';
+    } catch (e) {
+        return 'mismatch'; // 会话已删/懒加载失败：投递方兜底（新窗口按 --ai-session 自行处理）
+    }
+}
+
+    return {knownDocViews, pendingDocViews, readSession, readWorkspaceSession, restoreSession, saveSessionNow, scheduleSessionSave, handleReuseSessionRequest, sessionPathKey};
 }

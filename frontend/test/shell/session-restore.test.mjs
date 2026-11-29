@@ -242,3 +242,71 @@ test('harness 窗口写独立槽：共享槽不被覆盖，读也读自己的槽
     globalThis.window = {addEventListener() {}};
     assert.deepEqual(restore.readSession(), shared, '普通窗口仍读共享槽');
 });
+
+// 跨窗口会话复用（2026-11-29 第 4 批从 main.js 下沉）：单工作区按窗口工作区匹配；
+// 匹配则强制展开面板 → 切会话 → 前置窗口，三步次序不能乱。
+test('跨窗口复用会话：工作区匹配 → 展开面板切会话并前置，返回 ok', async () => {
+    globalThis.window = {addEventListener() {}};
+    globalThis.localStorage = makeStore();
+    const calls = [];
+    const restore = createSessionRestore({
+        docs: [], workspaceFolder: WS,
+        get aiPanel() {
+            return {
+                open(force) { calls.push(['open', force]); },
+                async bridgeSwitchSession(id) { calls.push(['switch', id]); return {id}; },
+            };
+        },
+        backend: {WindowActivate: async () => calls.push(['activate'])},
+        editorGroups: [], file: null, splitRoot: null,
+        groupDocs: () => [], rememberDocView() {}, logFrontend() {},
+        activityLog: {log() {}, flush() {}},
+    });
+    assert.equal(
+        await restore.handleReuseSessionRequest({workspace: 'D:/work/Other', sessionId: 's1'}),
+        'mismatch', '工作区不匹配 → 让投递方兜底');
+    assert.equal(await restore.handleReuseSessionRequest({workspace: WS, sessionId: 's1'}), 'ok');
+    assert.deepEqual(
+        calls, [['open', true], ['switch', 's1'], ['activate']],
+        '次序：先强制展开面板，再切会话，最后前置窗口');
+});
+
+test('跨窗口复用会话：面板缺失 / 切换落空 / 会话抛错都判 mismatch', async () => {
+    globalThis.window = {addEventListener() {}};
+    globalThis.localStorage = makeStore();
+    const mk = (aiPanel, backend) => createSessionRestore({
+        docs: [], workspaceFolder: WS,
+        get aiPanel() { return aiPanel; },
+        backend,
+        editorGroups: [], file: null, splitRoot: null,
+        groupDocs: () => [], rememberDocView() {}, logFrontend() {},
+        activityLog: {log() {}, flush() {}},
+    });
+    assert.equal(
+        await mk(null, null).handleReuseSessionRequest({workspace: WS, sessionId: 's1'}),
+        'mismatch', '面板未初始化');
+    assert.equal(
+        await mk({bridgeSwitchSession: async () => ({id: 'other'})}, null)
+            .handleReuseSessionRequest({workspace: WS, sessionId: 's1'}),
+        'mismatch', '切换没落到请求的会话（软切换短路 / 重定向）');
+    assert.equal(
+        await mk({bridgeSwitchSession: async () => { throw new Error('gone'); }}, null)
+            .handleReuseSessionRequest({workspace: WS, sessionId: 's1'}),
+        'mismatch', '会话已删 / 懒加载失败');
+    assert.equal(
+        await mk({open() {}, bridgeSwitchSession: async () => ({id: 's1'})}, null)
+            .handleReuseSessionRequest({sessionId: 's1'}),
+        'mismatch', '请求缺 workspace');
+});
+
+test('命名会话与自动槽互不串台：命名模块只写新键，恢复后只 scheduleSessionSave 一次', () => {
+    // 命名快照是「用户资产」，自动槽是「过程状态」：两套并存。守卫钉住命名模块不引用
+    // WINDOW_SESSION_KEY / WORKSPACE_SESSINGS_KEY，也不直接调 saveSessionNow（只 schedule）。
+    const namedStore = src('shell/named-session-store.js');
+    const namedSessions = src('shell/named-sessions.js');
+    assert.ok(!/WINDOW_SESSION_KEY|WORKSPACE_SESSIONS_KEY|windowSessionKeyOf/.test(namedStore + namedSessions),
+        '命名会话不应碰自动槽键');
+    assert.ok(!/saveSessionNow/.test(namedSessions), '命名会话恢复不直接写自动槽，只 scheduleSessionSave');
+    assert.ok(/scheduleSessionSave/.test(namedSessions), '恢复后同步一次自动槽');
+    assert.ok(/NAMED_TAB_SESSIONS_KEY/.test(namedStore), '命名会话走独立键');
+});
