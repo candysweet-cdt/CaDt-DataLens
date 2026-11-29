@@ -331,7 +331,7 @@ const BASELINE = {
     'src/ai/tools/ai-tool-cards.js': 2,
     'src/editor/editor-browser-tab.js': 1,
     'src/editor/editor-csv-view.js': 1,
-    'src/editor/editor-sql-view.js': 2,
+    'src/editor/editor-sql-view.ts': 2,
     'src/editor/foot-menus.js': 1,
     'src/editor/patch-view.js': 4,
     'src/reading/reading.js': 1,

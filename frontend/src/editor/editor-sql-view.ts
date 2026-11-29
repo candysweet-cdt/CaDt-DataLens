@@ -1,20 +1,68 @@
-// editor-sql-view.js：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
+// editor-sql-view.ts：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
 // 大文件只读 SQL 查询视图：查询执行、状态条、结果表渲染、文档销毁。
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接
 // updateStatus（核心）与 exitSplitView（分屏预览域）的转发箭头。
-export function createEditorSqlView(deps) {
+
+// 边界动态数据（doc / SQL 结果 / 导入信息）按读写字段收窄。
+type Dict = Record<string, any>;
+interface SqlEl {
+    wrap: HTMLElement; meta: HTMLElement; input: HTMLTextAreaElement;
+    run: HTMLButtonElement; status: HTMLElement; result: HTMLElement;
+    limit: HTMLSelectElement; reimport: HTMLButtonElement;
+}
+interface SqlInfo {id: string; rows?: number; columns?: unknown[]; elapsedMs?: number; truncated?: boolean}
+interface SqlResult {
+    columns?: string[]; rows?: unknown[][]; nulls?: boolean[][];
+    elapsedMs?: number; truncated?: boolean; message?: string;
+}
+interface SqlDoc {
+    name?: string;
+    path?: string | null;
+    dirty?: boolean;
+    enc?: string;
+    text?: string;
+    savedText?: string;
+    content?: string;
+    mode?: string;
+    sqlSourceMode?: string;
+    format?: {id?: string; stringify?: (v: unknown) => string};
+    editor?: {get: () => unknown; getText: () => string};
+    pane: HTMLElement;
+    sqlEl?: SqlEl | null;
+    sqlInfo?: SqlInfo | null;
+    sqlImporting?: boolean;
+    sqlQuery?: string;
+    sqlActive?: boolean;
+    splitActive?: boolean;
+    [key: string]: unknown;
+}
+interface SqlViewDeps {
+    backend: {
+        SQLImport?: (path: string, kind: string, enc: string, text: string, useText: boolean) => Promise<SqlInfo>;
+        SQLQuery?: (id: string, query: string, limit: number) => Promise<SqlResult>;
+        SQLClose?: (id: string) => unknown;
+        [key: string]: unknown;
+    };
+    isSqlSupportedDoc: (doc: SqlDoc) => boolean;
+    exitSplitView: (doc: SqlDoc) => void;
+    currentMode: string;
+    updateStatus: () => void;
+    updateSearchState: () => void;
+}
+
+export function createEditorSqlView(deps: SqlViewDeps) {
 
 // ---------- 大文件只读 SQL 查询视图 ----------
 
-function sqlKindFor(doc) {
+function sqlKindFor(doc: SqlDoc | null | undefined): string {
     if (!doc) return '';
     if (doc.format && doc.format.id === 'jsonl') return 'jsonl';
-    const ext = String(doc.name || '').split('.').pop().toLowerCase();
+    const ext = String(doc.name || '').split('.').pop()!.toLowerCase();
     return ext === 'tsv' ? 'tsv' : 'csv';
 }
 
-function currentSqlSourceText(doc) {
+function currentSqlSourceText(doc: SqlDoc | null | undefined): string {
     try {
         if (doc && doc.editor) {
             const sourceMode = doc.sqlSourceMode || doc.mode;
@@ -23,11 +71,11 @@ function currentSqlSourceText(doc) {
             }
             return doc.editor.getText();
         }
-    } catch (e) {}
+    } catch {}
     return (doc && (doc.text || doc.savedText || doc.content)) || '';
 }
 
-function createSqlView(doc) {
+function createSqlView(doc: SqlDoc): void {
     if (!doc || !doc.pane || doc.sqlEl) return;
     const wrap = document.createElement('div');
     wrap.className = 'sql-view';
@@ -85,13 +133,13 @@ function createSqlView(doc) {
     });
 }
 
-function sqlSetStatus(doc, text, isError) {
+function sqlSetStatus(doc: SqlDoc, text: string | null | undefined, isError: unknown): void {
     if (!doc || !doc.sqlEl) return;
     doc.sqlEl.status.textContent = text || '';
     doc.sqlEl.status.classList.toggle('error', !!isError);
 }
 
-async function importSqlDoc(doc, force) {
+async function importSqlDoc(doc: SqlDoc, force: boolean): Promise<void> {
     if (!doc || !doc.sqlEl || doc.sqlImporting) return;
     if (doc.sqlInfo && !force) return;
     if (!deps.backend.SQLImport) {
@@ -99,7 +147,7 @@ async function importSqlDoc(doc, force) {
         return;
     }
     if (doc.sqlInfo) {
-        try { await deps.backend.SQLClose(doc.sqlInfo.id); } catch (e) {}
+        try { await deps.backend.SQLClose!(doc.sqlInfo.id); } catch {}
         doc.sqlInfo = null;
     }
     doc.sqlImporting = true;
@@ -109,7 +157,7 @@ async function importSqlDoc(doc, force) {
         const kind = sqlKindFor(doc);
         const useText = !doc.path || !!doc.dirty;
         const text = useText ? currentSqlSourceText(doc) : '';
-        const info = await deps.backend.SQLImport(doc.path || '', kind, doc.enc || 'utf-8', text, useText);
+        const info = await deps.backend.SQLImport!(doc.path || '', kind, doc.enc || 'utf-8', text, useText);
         doc.sqlInfo = info;
         doc.sqlEl.meta.textContent = info.rows + ' 行 × ' + (info.columns || []).length + ' 列 · 导入 ' +
             info.elapsedMs + ' ms' + (info.truncated ? ' · 已截断' : '');
@@ -118,14 +166,14 @@ async function importSqlDoc(doc, force) {
         sqlSetStatus(doc, useText ? '已导入编辑器当前内容（含未保存修改）' : '已导入磁盘文件', false);
         await runSqlQuery(doc);
     } catch (e) {
-        sqlSetStatus(doc, '导入失败：' + ((e && e.message) || e), true);
+        sqlSetStatus(doc, '导入失败：' + String((e as {message?: string} | null)?.message || e), true);
     } finally {
         doc.sqlImporting = false;
         if (doc.sqlEl && doc.sqlEl.run) doc.sqlEl.run.disabled = false;
     }
 }
 
-async function runSqlQuery(doc) {
+async function runSqlQuery(doc: SqlDoc): Promise<void> {
     if (!doc || !doc.sqlEl || !doc.sqlInfo) return;
     if (!deps.backend.SQLQuery) {
         sqlSetStatus(doc, '当前版本不支持 SQL 查询', true);
@@ -141,30 +189,30 @@ async function runSqlQuery(doc) {
     doc.sqlEl.run.disabled = true;
     sqlSetStatus(doc, '查询中…', false);
     try {
-        const result = await deps.backend.SQLQuery(doc.sqlInfo.id, query, limit);
+        const result = await deps.backend.SQLQuery!(doc.sqlInfo.id, query, limit);
         renderSqlResult(doc, result);
     } catch (e) {
         doc.sqlEl.result.textContent = '';
-        sqlSetStatus(doc, '查询失败：' + ((e && e.message) || e), true);
+        sqlSetStatus(doc, '查询失败：' + String((e as {message?: string} | null)?.message || e), true);
     } finally {
         doc.sqlEl.run.disabled = false;
     }
 }
 
-function renderSqlResult(doc, result) {
-    const box = doc.sqlEl.result;
+function renderSqlResult(doc: SqlDoc, result: SqlResult | null | undefined): void {
+    const box = doc.sqlEl!.result;
     box.textContent = '';
     const columns = (result && result.columns) || [];
     const rows = (result && result.rows) || [];
     const nulls = (result && result.nulls) || [];
-    const meta = rows.length + ' 行 × ' + columns.length + ' 列 · ' + (result.elapsedMs || 0) + ' ms' +
-        (result.truncated ? ' · 已截断（可加 LIMIT 或调大上限）' : '') +
-        (result.message ? ' · ' + result.message : '');
+    const meta = rows.length + ' 行 × ' + columns.length + ' 列 · ' + (result?.elapsedMs || 0) + ' ms' +
+        (result?.truncated ? ' · 已截断（可加 LIMIT 或调大上限）' : '') +
+        (result?.message ? ' · ' + result.message : '');
     sqlSetStatus(doc, meta, false);
     if (!columns.length) {
         const empty = document.createElement('div');
         empty.className = 'sql-empty';
-        empty.textContent = result.message || '语句已执行（无结果集）';
+        empty.textContent = result?.message || '语句已执行（无结果集）';
         box.appendChild(empty);
         return;
     }
@@ -203,18 +251,18 @@ function renderSqlResult(doc, result) {
     box.appendChild(table);
 }
 
-function disposeSqlDoc(doc) {
+function disposeSqlDoc(doc: SqlDoc): void {
     if (!doc || !doc.sqlInfo) return;
     const id = doc.sqlInfo.id;
     doc.sqlInfo = null;
     try {
         if (deps.backend.SQLClose) Promise.resolve(deps.backend.SQLClose(id)).catch(() => {});
-    } catch (e) {}
+    } catch {}
 }
 
 // SQL 查询是可开关的覆盖层（类似搜索栏）：打开时盖在当前视图上，视图选中态不变；
 // 关闭时直接移除覆盖层，底层视图原样恢复，无需重新解析。
-function enterSqlView(doc) {
+function enterSqlView(doc: SqlDoc): void {
     if (!doc || !deps.isSqlSupportedDoc(doc) || !doc.editor) return;
     if (doc.splitActive) deps.exitSplitView(doc);
     doc.sqlSourceMode = deps.currentMode;
@@ -230,7 +278,7 @@ function enterSqlView(doc) {
     }, 0);
 }
 
-function closeSqlView(doc) {
+function closeSqlView(doc: SqlDoc): void {
     if (!doc || !doc.sqlActive || !doc.pane) return;
     doc.pane.classList.remove('sql-active');
     doc.sqlActive = false;

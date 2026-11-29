@@ -4,25 +4,25 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import DOMPurify from 'dompurify';
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
-import {isBlankDraftText} from '../core/scratch.js';
+import {isBlankDraftText} from '../core/scratch.ts';
 import {createEditorAceHooks} from './editor-ace-hooks.js';
 import {beforeEditorRebuild, reopenCompletionAfterRebuild} from './editor-completion.js';
 import {createEditorSmoothScroll} from './editor-smooth-scroll.js';
 import {createEditorCsvView} from './editor-csv-view.js';
 import {createEditorSplitPreview} from './editor-split-preview.js';
 import {createEditorBrowserTab} from './editor-browser-tab.js';
-import {createEditorSqlView} from './editor-sql-view.js';
+import {createEditorSqlView} from './editor-sql-view.ts';
 import {createEditorDocExtras} from './editor-doc-extras.js';
 import {createEditorExportMenus} from './editor-export-menus.js';
 import {createEditorPluginView} from './editor-plugin-view.js';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.js';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.js';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.js';
-import {tabKindOf, tabIconName} from '../core/tab-kinds.js';
+import {tabKindOf, tabIconName} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.js';
-import {legacyPathKey} from '../core/path-key.js';
+import {legacyPathKey} from '../core/path-key.ts';
 
 export function createEditorGroups(deps) {
 
