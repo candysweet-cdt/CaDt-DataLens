@@ -136,8 +136,8 @@ import {mergeSettingsInto, stripPerWindowLayout} from './settings-sync.js';
  * @property {HTMLSelectElement} codeShotScale
  * @property {HTMLInputElement} mdLineNumbers
  * @property {HTMLInputElement} mdScrollSync
- * @property {HTMLElement | null} settingsSearch
- * @property {HTMLElement | null} settingsSearchResults
+ * @property {HTMLInputElement} settingsSearch 搜索框（settings-search 闭包内二次解引用，非空注解）
+ * @property {HTMLElement} settingsSearchResults 结果容器（同上）
  * @property {HTMLSelectElement} mdPreviewWidth
  * @property {HTMLInputElement} autoCheckUpdate
  * @property {HTMLSelectElement | null} treeExpand
@@ -245,6 +245,7 @@ import {mergeSettingsInto, stripPerWindowLayout} from './settings-sync.js';
  * @typedef {Object} SettingsUiAIPanelLike
  * @property {() => void} [applySettings]
  * @property {() => void} [refreshSettings]
+ * @property {(keepOpen: boolean) => void} [closeModelEditor]
  */
 /**
  * 新建菜单管理 pane 子集（settings-pane-new-file-menu.js）。
@@ -415,8 +416,8 @@ const elsSettings = {
     codeShotScale: /** @type {HTMLSelectElement} */ (document.getElementById('opt-code-shot-scale')),
     mdLineNumbers: /** @type {HTMLInputElement} */ (document.getElementById('opt-md-line-numbers')),
     mdScrollSync: /** @type {HTMLInputElement} */ (document.getElementById('opt-md-scroll-sync')),
-    settingsSearch: document.getElementById('settings-search'),
-    settingsSearchResults: document.getElementById('settings-search-results'),
+    settingsSearch: /** @type {HTMLInputElement} */ (document.getElementById('settings-search')),
+    settingsSearchResults: /** @type {HTMLElement} */ (document.getElementById('settings-search-results')),
     mdPreviewWidth: /** @type {HTMLSelectElement} */ (document.getElementById('opt-md-preview-width')),
     autoCheckUpdate: /** @type {HTMLInputElement} */ (document.getElementById('opt-auto-update')),
     treeExpand: /** @type {HTMLSelectElement | null} */ (document.getElementById('opt-tree-expand')),
@@ -1278,7 +1279,7 @@ function selectSettingsPane(pane) {
 function openSettings(pane = 'general', preset) {
     // 方案 C：打开设置前先从 localStorage 重读一次，兜住事件广播错过的变更。
     reloadSettingsFromDisk();
-    dlgMod.openDialogEl(elsDialogs.settings);
+    dlgMod.openDialogEl(/** @type {HTMLElement} */ (elsDialogs.settings));
     searchMod.resetSettingsSearch();
     selectSettingsPane(pane);
     // 插件市场搜索预设（端侧分类器状态行的「下载语义模型」跳转带 onnx 关键词进来）

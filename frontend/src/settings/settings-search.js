@@ -1,36 +1,68 @@
+// @ts-check
 // 设置搜索：左栏顶部搜索框，跨面板检索设置项并跳转。
 // 从 settings-ui.js 拆出；设置项跳转经 selectSettingsPane，应用页面跳转经 openAppPageTab。
+
+/**
+ * 搜索索引条目（pane 定位 + 命中文案 + 可选的行内元素 / 应用页面跳转）。
+ * @typedef {Object} SettingsSearchEntry
+ * @property {string} pane
+ * @property {string} text
+ * @property {Element | null} el
+ * @property {string} [appPage]
+ * @property {string} [nav]
+ */
+/**
+ * createSettingsSearch 依赖（settings-ui 以 Object.create 委托原 deps，再补 4 键）。
+ * elsSettings 完整形状见 settings-ui.js 的 SettingsUiEls，此处只约束本工厂读到的两个键
+ * （结构化兼容：传完整表可过）。settings 真实对象混存各域键，故为宽 Record。
+ * @typedef {Object} SettingsSearchDeps
+ * @property {{settingsSearch: HTMLInputElement, settingsSearchResults: HTMLElement}} elsSettings 搜索框与结果容器
+ * @property {(pane: string) => void} selectSettingsPane 切设置 pane（搜索命中跳转）
+ * @property {() => void} [closeSettings] 收掉设置弹层（应用页面命中时）
+ * @property {(pageId: string) => void} [openAppPageTab] 打开应用页面标签页
+ * @property {Record<string, unknown>} [settings] 应用设置（visibleWhen 条件页过滤）
+ * @property {() => Array<{id: string, name: string}>} allFormatDefs 数据格式定义表
+ * @property {ReadonlyArray<{id: string, name: string, tools?: Array<{name: string}>}>} LANG_DEFS 编程语言定义表
+ * @property {ReadonlyArray<import('../core/app-pages.js').AppPage>} APP_PAGES 应用页面清单
+ */
+
+/** @param {SettingsSearchDeps} deps */
 export function createSettingsSearch(deps) {
 
 // ---- 设置搜索：左栏顶部搜索框，跨面板检索设置项并跳转 ----
 
 function buildSettingsSearchIndex() {
+    /** @type {SettingsSearchEntry[]} */
     const entries = [];
+    /** @type {Record<string, string>} */
     const navLabels = {};
+    /** @type {Record<string, string>} */
     const navSections = {};
     let currentSection = '';
     // 侧栏是 section 标题 + 按钮交替的平铺结构，顺序走过即可给每个 pane 记所属 section，
     // 让搜索结果显示「环境变量 · 集成与自动化」而不是两个都叫「环境变量」的裸 pane 名。
     const navRoot = document.querySelector('.settings-nav');
     if (navRoot) {
-        navRoot.querySelectorAll('.snav-section, .snav-item[data-pane]').forEach((el) => {
+        (/** @type {NodeListOf<HTMLElement>} */ (navRoot.querySelectorAll('.snav-section, .snav-item[data-pane]'))).forEach((el) => {
             if (el.classList.contains('snav-section')) {
                 currentSection = (el.textContent || '').trim();
                 return;
             }
             if (el.dataset.anchor) return;
-            navLabels[el.dataset.pane] = (el.textContent || '').trim();
-            navSections[el.dataset.pane] = currentSection;
+            // 选择器 .snav-item[data-pane] 保证 data-pane 存在
+            navLabels[/** @type {string} */ (el.dataset.pane)] = (el.textContent || '').trim();
+            navSections[/** @type {string} */ (el.dataset.pane)] = currentSection;
         });
     }
-    for (const paneEl of document.querySelectorAll('.settings-pane')) {
-        const pane = paneEl.dataset.pane;
+    for (const paneEl of (/** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.settings-pane')))) {
+        // .settings-pane 均带 data-pane（nav 跳转目标），按 string 取值
+        const pane = /** @type {string} */ (paneEl.dataset.pane);
         // 动态面板（数据格式 / 编程语言子页）打开前没有内容，跳过，用下面的静态条目兜底
         if (paneEl.classList.contains('hidden') && (pane.startsWith('fmt-') || pane.startsWith('lang-'))) continue;
         for (const row of paneEl.querySelectorAll('.set-row, .popover-row, .fmt-pane-title, .fmt-pane-sub, .settings-section-title')) {
             let text = (row.textContent || '').replace(/\s+/g, ' ').trim();
             // ⓘ 气泡里的长说明也参与检索（data-tip 不在 textContent 里）
-            const tip = row.querySelector ? row.querySelector('.info-tip[data-tip]') : null;
+            const tip = row.querySelector ? /** @type {HTMLElement | null} */ (row.querySelector('.info-tip[data-tip]')) : null;
             if (tip) text = (text + ' ' + tip.dataset.tip).replace(/\s+/g, ' ').trim();
             if (text) entries.push({pane, text, el: row});
         }
@@ -59,6 +91,7 @@ function buildSettingsSearchIndex() {
     return {entries, navLabels, navSections};
 }
 
+/** @param {string | null} [query] */
 function renderSettingsSearch(query) {
     const box = deps.elsSettings.settingsSearchResults;
     if (!box) return;
@@ -69,6 +102,7 @@ function renderSettingsSearch(query) {
         return;
     }
     const {entries, navLabels, navSections} = buildSettingsSearchIndex();
+    /** @type {SettingsSearchEntry[]} */
     const hits = [];
     for (const e of entries) {
         const hay = (navLabels[e.pane] || '') + ' ' + e.text;
@@ -105,9 +139,11 @@ function renderSettingsSearch(query) {
                 }
                 deps.selectSettingsPane(hit.pane);
                 if (hit.el && hit.el.isConnected) {
-                    hit.el.scrollIntoView({block: 'center'});
-                    hit.el.classList.add('settings-hit');
-                    setTimeout(() => hit.el.classList.remove('settings-hit'), 1600);
+                    // 闭包内窄化失效，先落地到 const 再用
+                    const hitEl = hit.el;
+                    hitEl.scrollIntoView({block: 'center'});
+                    hitEl.classList.add('settings-hit');
+                    setTimeout(() => hitEl.classList.remove('settings-hit'), 1600);
                 }
             });
             box.appendChild(row);
@@ -133,7 +169,7 @@ if (deps.elsSettings.settingsSearch) {
             resetSettingsSearch();
             deps.elsSettings.settingsSearch.blur();
         } else if (e.key === 'Enter') {
-            const first = deps.elsSettings.settingsSearchResults.querySelector('.settings-search-item');
+            const first = /** @type {HTMLElement | null} */ (deps.elsSettings.settingsSearchResults.querySelector('.settings-search-item'));
             if (first) first.click();
         }
     });
