@@ -40,6 +40,7 @@ const AUTH_KINDS = [
     {value: 'apikey', label: 'API Key'},
 ];
 
+// ===== 页面装配与工具栏/历史入口 =====
 /**
  * 接口调试页面工厂。deps 由 main.js 注入（getter 活引用，不拍快照）：
  *   backend        Go 绑定代理（SendHttpRequest / AbortHttpRequest / ShowOpenFileDialog）
@@ -69,7 +70,7 @@ export function createHttpPage(deps) {
         collections: [],
         environments: [],
         activeEnvId: '',
-        dialogHandle: null, // 当前打开的对话框（关标签页时统一 dispose，防孤儿弹窗）
+        dialogClose: null, // 当前对话框的统一关闭函数（关标签页时走同一收口，防孤儿弹窗）
     };
     const els = {};
 
@@ -81,6 +82,7 @@ export function createHttpPage(deps) {
         els.page = page;
 
         buildToolbar(page);
+        buildErrorBar(page);
         const main = el('div', 'devtools-http-main');
         page.append(main);
         buildHistory(main);
@@ -88,6 +90,10 @@ export function createHttpPage(deps) {
         buildResponse(main);
 
         state.history = loadHistory();
+        // 窄窗口默认收起历史（≤1400px 两栏布局收不开三栏；用户仍可用「历史」按钮展开成整行）
+        if (window.matchMedia('(max-width: 1400px)').matches) {
+            els.page.classList.add('history-collapsed');
+        }
         renderHistoryList();
         refreshCollections();
         return () => {
@@ -95,7 +101,7 @@ export function createHttpPage(deps) {
             // （mask 挂在 document.body 上，栈的 DOM 探活认不出这种「失去归属」的孤儿）
             if (state.sendingId) abortRequest();
             if (state.clearTimer) window.clearTimeout(state.clearTimer);
-            if (state.dialogHandle) state.dialogHandle.dispose();
+            if (state.dialogClose) state.dialogClose();
         };
     }
 
@@ -153,6 +159,41 @@ export function createHttpPage(deps) {
         bar.append(method.element, els.url, els.send, els.toggleHistory, els.envWrap, curlBtn, saveColBtn, envBtn);
         page.append(bar);
         renderEnvSelect();
+    }
+
+    // ── 页面内错误横幅 ────────────────────────────────────────────────────
+    // 发送失败（URL 校验 / 网络异常 / 信封解析）不能只走状态栏 flash：那条 5s 自动清、
+    // 位置在右下角，一闪而过没人看得见。横幅常驻在工具条正下方，直到下次发送或手动关闭。
+    function buildErrorBar(page) {
+        const bar = el('div', 'devtools-http-error-bar');
+        bar.hidden = true;
+        bar.setAttribute('role', 'alert');
+        const icon = el('span', 'devtools-http-error-icon');
+        icon.innerHTML = iconSvg('info', 14);
+        const text = el('span', 'devtools-http-error-text');
+        const close = el('button', 'devtools-http-error-close');
+        close.type = 'button';
+        close.title = '关闭提示';
+        close.innerHTML = iconSvg('close', 12);
+        close.addEventListener('click', clearError);
+        bar.append(icon, text, close);
+        page.append(bar);
+        els.errorBar = bar;
+        els.errorText = text;
+    }
+
+    function showError(message) {
+        if (!els.errorBar) return;
+        els.errorText.textContent = String(message || '');
+        els.errorBar.hidden = false;
+        // 尽力而为：某些 WebView 对 scrollIntoView 的 options 不支持，滚动失败不影响提示显示
+        try { els.errorBar.scrollIntoView({block: 'nearest'}); } catch (e) {}
+    }
+
+    function clearError() {
+        if (!els.errorBar) return;
+        els.errorBar.hidden = true;
+        els.errorText.textContent = '';
     }
 
     function renderEnvSelect() {
@@ -239,6 +280,7 @@ export function createHttpPage(deps) {
         }
     }
 
+// ===== 集合与历史列表渲染 =====
     /** 收藏集分组区（Go 存储，跨进程 / 秘密值加密）；按 group 归组，未分组归「收藏集」。 */
     function renderCollectionSections(list, needle) {
         if (!state.collections.length) return;
@@ -261,7 +303,9 @@ export function createHttpPage(deps) {
 
     function collectionRow(item) {
         const row = el('div', 'devtools-http-hist-row');
-        row.append(el('span', 'devtools-http-hist-method', item.method));
+        const chip = el('span', 'devtools-http-hist-method', item.method);
+        chip.dataset.m = item.method;
+        row.append(chip);
         row.append(el('span', 'devtools-http-hist-url', item.name));
         const del = el('button', 'devtools-http-hist-pin');
         del.type = 'button';
@@ -304,7 +348,9 @@ export function createHttpPage(deps) {
         const row = el('div', 'devtools-http-hist-row'
             + (entry.id === state.activeHistoryId ? ' is-active' : '')
             + (entry.pinned ? ' is-pinned' : ''));
-        row.append(el('span', 'devtools-http-hist-method', entry.method));
+        const chip = el('span', 'devtools-http-hist-method', entry.method);
+        chip.dataset.m = entry.method; // 方法语义色（devtools.css 按 data-m 着色）
+        row.append(chip);
         row.append(el('span', 'devtools-http-hist-url', entry.url));
         const pin = el('button', 'devtools-http-hist-pin');
         pin.type = 'button';
@@ -351,6 +397,7 @@ export function createHttpPage(deps) {
         renderHistoryList();
     }
 
+// ===== 请求构造与 URL/Header 编辑 =====
     // ── 请求区 ───────────────────────────────────────────────────────────
     function buildRequest(main) {
         const pane = el('section', 'devtools-http-pane');
@@ -489,6 +536,7 @@ export function createHttpPage(deps) {
             .filter((h) => h.name && !(isSensitiveHeader(h.name) && !h.value)); // 空值敏感头（脱敏行未重填）不发送
     }
 
+// ===== 请求体编辑与收集 =====
     // ── Body 区 ──────────────────────────────────────────────────────────
     function renderBodyArea() {
         els.bodyArea.textContent = '';
@@ -609,6 +657,7 @@ export function createHttpPage(deps) {
         return {kind: 'none'};
     }
 
+// ===== 鉴权与请求设置 =====
     // ── Auth 区 ──────────────────────────────────────────────────────────
     function renderAuthArea() {
         els.authArea.textContent = '';
@@ -694,6 +743,7 @@ export function createHttpPage(deps) {
         };
     }
 
+// ===== 发送与中止 =====
     function setMethod(method) {
         const upper = String(method || 'GET').toUpperCase();
         if (![...els.method.options].some((o) => o.value === upper)) {
@@ -706,6 +756,7 @@ export function createHttpPage(deps) {
     }
 
     async function sendRequest() {
+        clearError(); // 每次发送清掉上次的错误横幅（成功或新错误会重新决定显示）
         // 环境变量替换（v2）：归一化之前统一替换；缺失变量保留字面量并发提示
         let rawConfig = collectConfig();
         const env = state.environments.find((e) => e.id === state.activeEnvId);
@@ -716,7 +767,8 @@ export function createHttpPage(deps) {
         }
         const norm = normalizeRequestConfig(rawConfig);
         if (!norm.ok) {
-            deps.flash(norm.error);
+            showError(norm.error);
+            deps.flash(norm.error); // 同时落调试日志
             return;
         }
         state.sendingId = norm.config.id;
@@ -725,7 +777,9 @@ export function createHttpPage(deps) {
         try {
             rawResp = await deps.backend.SendHttpRequest(JSON.stringify(norm.config));
         } catch (err) {
-            deps.flash(`发送失败：${err?.message || err}`);
+            const msg = `发送失败：${err?.message || err}`;
+            showError(msg);
+            deps.flash(msg);
             return;
         } finally {
             setSending(false);
@@ -733,6 +787,7 @@ export function createHttpPage(deps) {
         }
         const resp = parseJson(rawResp ?? '', null);
         if (!resp) {
+            showError('响应信封解析失败（看调试日志）');
             deps.flash('响应信封解析失败（看调试日志）');
             return;
         }
@@ -760,6 +815,7 @@ export function createHttpPage(deps) {
         els.url.disabled = sending;
     }
 
+// ===== 响应渲染与格式化 =====
     function statusTone(status) {
         if (status >= 200 && status < 300) return 'success';
         if (status >= 300 && status < 400) return 'warn';
@@ -956,7 +1012,12 @@ export function createHttpPage(deps) {
         renderBodyBox(null);
     }
 
-    // ── 对话框骨架（v2）：遮罩 + 卡片进 overlay-stack（modal 档），Esc / 关闭收口 dispose ──
+// ===== 对话框（保存集合 / cURL 导入 / 环境变量） =====
+    // ── 对话框骨架（v2）：遮罩 + 卡片进 overlay-stack（modal 档），所有关闭路径收口 closeDialog ──
+    // 关键（用户实测踩坑）：overlayStack 的 dispose() 只出栈 + 清 z-index，**不删 DOM、不调 onClose**——
+    // 关闭路径只调 dispose 会留下「已出栈但还悬浮的遮罩」（取消按钮点不动就是这个，Esc 反而能关）。
+    // 正确姿势：先 mask.remove() 自拆 DOM，再 handle.dispose() 出栈；Esc 路径 safeClose → onClose →
+    // closeDialog，closed 标志保证幂等。
     function openPageDialog({id, title, body, onOk, okLabel = '确定'}) {
         const mask = el('div', 'devtools-dialog-mask');
         const card = el('div', 'devtools-dialog');
@@ -973,17 +1034,25 @@ export function createHttpPage(deps) {
         card.append(head, bodyWrap, foot);
         mask.append(card);
         document.body.append(mask);
-        const handle = overlayStack.open({
+        let closed = false;
+        let handle = null;
+        const closeDialog = () => {
+            if (closed) return;
+            closed = true;
+            mask.remove();
+            if (state.dialogClose === closeDialog) state.dialogClose = null;
+            if (handle) handle.dispose();
+        };
+        handle = overlayStack.open({
             id, kind: 'modal', el: mask,
             onClose: () => {
-                mask.remove();
-                if (state.dialogHandle === handle) state.dialogHandle = null;
+                closeDialog();
                 return true;
             },
         });
-        // 记录当前对话框：关标签页时 unmount 要 dispose，否则 mask 挂在 body 上成孤儿弹窗
-        state.dialogHandle = handle;
-        cancelBtn.addEventListener('click', () => handle.dispose());
+        // 记录关闭函数：关标签页时 unmount 走同一收口（mask 挂在 body 上，栈的 DOM 探活认不出孤儿）
+        state.dialogClose = closeDialog;
+        cancelBtn.addEventListener('click', closeDialog);
         okBtn.addEventListener('click', () => {
             // onOk 可能返回 Promise（异步保存）：等结果再关窗——直接拿返回值判真值会
             // 「先关弹窗再谈成败」，Promise 恒 !== false，用户填的内容随 DOM 销毁丢失（审查 P1）
@@ -991,17 +1060,16 @@ export function createHttpPage(deps) {
             if (result && typeof result.then === 'function') {
                 okBtn.disabled = true;
                 result.then((ok) => {
-                    if (ok !== false) handle.dispose();
+                    if (ok !== false) closeDialog();
                 }).catch((err) => {
                     deps.flash(`操作失败：${err instanceof Error ? err.message : String(err)}`);
                 }).finally(() => {
                     okBtn.disabled = false;
                 });
             } else if (result !== false) {
-                handle.dispose();
+                closeDialog();
             }
         });
-        return handle;
     }
 
     function dialogField(labelText, control) {

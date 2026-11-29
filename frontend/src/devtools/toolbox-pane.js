@@ -1,22 +1,25 @@
-// toolbox-pane.js：应用页面「工具箱」——时间戳 / Base64 / URL / Hex / Unicode / JWT 轻量转换
-// （docs/unfinished-plans/codec-toolbox.md）。转换引擎全在 core/codec.js + core/humanize.js，
-// 本文件只做编排与 DOM：转换器切换、输入 / 输出双栏、实时防抖、复制。
+// toolbox-pane.js：应用页面「工具箱」——时间戳 / Base64 / URL / Hex / Unicode / JWT /
+// 正则 / Cron 轻量转换（docs/unfinished-plans/codec-toolbox.md + 路线图 §4.2）。
+// 转换引擎全在 core/codec.js + core/humanize.js + core/regex-test.js，本文件只做编排与 DOM。
 //
 // 设计要点：
 //   · 时间戳类转换器按**行**批量处理（日志场景整段粘贴，失败行不中断、行号对齐）；
 //   · 其余转换器整段处理；
 //   · JWT 只解码不验签，页面常驻「未验证签名」徽标明示；
+//   · 正则测试器：用户正则放 Worker 执行（regex-worker.js），200ms 超时 terminate 重建，
+//     主线程禁止同步跑用户正则（灾难性回溯会卡死页面）；
 //   · 无持久化（无状态转换器，每次打开干净输入），无弹层，无全局快捷键。
 
 import './devtools.css';
 import {el} from '../core/dom.js';
-import {createSelect, createTextarea} from '../core/form-controls.js';
+import {createSelect, createTextarea, createInput, createCheckbox} from '../core/form-controls.js';
 import {createBadge} from '../core/badge.js';
 import {copyTextToClipboard} from '../core/clipboard.js';
 import {formatFullTime} from '../core/humanize.js';
 import {formats} from '../core/formats.js';
 import {parseJson} from '../core/json-safe.js';
 import {parseCronSpec, cronNextTimes} from '../core/cron-next.js';
+import {REGEX_FLAGS, DEFAULT_MATCH_LIMIT} from '../core/regex-test.js';
 import {
     timestampLinesToFormats,
     dateTimeLinesToEpoch,
@@ -55,17 +58,24 @@ const CONVERTERS = [
     {id: 'cron', label: 'Cron 下次执行', hint: '5 字段：分 时 日 月 周，支持 * , - /（与 AI 定时任务同语义；周 0/7=周日）'},
     {id: 'json-yaml', label: 'JSON → YAML', hint: '经 core/formats.js 的 yaml 驱动'},
     {id: 'yaml-json', label: 'YAML → JSON', hint: '美化输出（2 空格缩进）'},
+    // 正则测试器（路线图 §4.2）：custom 头部（正则 + flags + 替换串），输入区当样例文本
+    {id: 'regex', label: '正则测试', custom: 'regex', hint: 'Worker 隔离执行，200ms 超时防灾难性回溯'},
 ];
 
 const DEBOUNCE_MS = 150;
 const MAX_INPUT_CHARS = 1_000_000; // 1 MB 截断（工具箱场景够用，防大文本卡顿）
+const REGEX_TIMEOUT_MS = 200;      // 单次执行超时：超时 terminate Worker 重建（路线图 §4.2）
 
 /**
  * 工具箱页面工厂。deps：{flash} 可选（复制失败提示）。
  * @param {{flash?: (msg: string) => void}} deps
  */
 export function createToolboxPane(deps) {
-    const state = {converter: CONVERTERS[0], option: CONVERTERS[0].options?.[0]?.value ?? '', timer: 0, output: ''};
+    const state = {
+        converter: CONVERTERS[0], option: CONVERTERS[0].options?.[0]?.value ?? '',
+        timer: 0, output: '',
+        regexWorker: null, regexSeq: 0, regexTimer: 0, regexFlags: new Set(['g']),
+    };
     const els = {};
 
     function mount(root) {
@@ -75,9 +85,13 @@ export function createToolboxPane(deps) {
         els.page = page;
         buildHead(page);
         buildGrid(page);
+        buildRegexHead(page);
+        syncRegexHead();
         runConvert();
         return () => {
             if (state.timer) window.clearTimeout(state.timer);
+            if (state.regexTimer) window.clearTimeout(state.regexTimer); // 挂起的正则超时随页面卸载（审查 P2）
+            disposeRegexWorker(); // Worker 随页面卸载释放（守卫面：监听器/Worker/定时器全释放）
         };
     }
 
@@ -88,9 +102,13 @@ export function createToolboxPane(deps) {
         converter.control.addEventListener('change', () => {
             state.converter = CONVERTERS.find((c) => c.id === converter.control.value) || CONVERTERS[0];
             state.option = state.converter.options?.[0]?.value ?? '';
+            // 切走正则转换器：作废在途作业（迟到的超时/回包由 seq + 转换器双守卫拦下，审查 P1）
+            state.regexSeq++;
+            state.regexTruncated = false;
             renderOptionSelect();
             els.hint.textContent = state.converter.hint || '';
             els.grid.classList.toggle('single', !state.converter.options);
+            syncRegexHead();
             runConvert();
         });
         els.optionSel = createSelect({options: []});
@@ -147,6 +165,146 @@ export function createToolboxPane(deps) {
         page.append(els.grid);
     }
 
+    // ── 正则测试器头部（路线图 §4.2）：正则 + flags 开关 + 替换串；输入区当样例文本 ──
+
+    function buildRegexHead(page) {
+        els.regexHead = el('div', 'devtools-toolbox-regex-head');
+        els.regexPattern = createInput({attrs: {placeholder: '正则表达式，如 (\\w+)@(\\w+)\\.com', spellcheck: 'false'}}).control;
+        els.regexPattern.addEventListener('input', scheduleConvert);
+        els.regexHead.append(els.regexPattern);
+        const flagGroup = el('div', 'devtools-toolbox-regex-flags');
+        for (const item of REGEX_FLAGS) {
+            const box = createCheckbox({label: item.flag + ' ' + item.label, checked: state.regexFlags.has(item.flag)});
+            box.control.addEventListener('change', () => {
+                if (box.control.checked) state.regexFlags.add(item.flag);
+                else state.regexFlags.delete(item.flag);
+                scheduleConvert();
+            });
+            flagGroup.append(box.element);
+        }
+        els.regexHead.append(flagGroup);
+        els.regexReplace = createInput({attrs: {placeholder: '替换为…（$1 / $& / $<name>），空 = 不替换', spellcheck: 'false'}}).control;
+        els.regexReplace.addEventListener('input', scheduleConvert);
+        els.regexHead.append(els.regexReplace);
+        page.append(els.regexHead);
+    }
+
+    /** 正则转换器与其他转换器共用输入/输出双栏，只切换专属头部的显隐与输入占位。 */
+    function syncRegexHead() {
+        if (!els.regexHead) return;
+        const on = state.converter.custom === 'regex';
+        els.regexHead.style.display = on ? '' : 'none';
+        els.input.placeholder = on ? '粘贴样例文本…' : '粘贴要转换的内容…';
+    }
+
+    function ensureRegexWorker() {
+        if (state.regexWorker) return state.regexWorker;
+        state.regexWorker = new Worker(new URL('./regex-worker.js', import.meta.url), {type: 'module'});
+        return state.regexWorker;
+    }
+
+    function disposeRegexWorker() {
+        if (!state.regexWorker) return;
+        state.regexWorker.terminate(); // 超时 / 卸载路径都走这里，不留后台执行体
+        state.regexWorker = null;
+    }
+
+    function runRegex(raw) {
+        if (state.regexTimer) window.clearTimeout(state.regexTimer);
+        const pattern = els.regexPattern.value;
+        if (!pattern.trim()) {
+            // 空正则早退也要作废在途作业（审查 P2：删掉 pattern 后迟到的回包仍会渲染旧命中）
+            state.regexSeq++;
+            state.regexTimer = 0;
+            renderRegexOutput(null);
+            els.output.textContent = '— 输入正则表达式（flags 按需勾选）';
+            return;
+        }
+        const id = ++state.regexSeq;
+        const timer = window.setTimeout(() => {
+            // 超时：terminate 防灾难性回溯拖死主线程；下一轮 runRegex 重建 Worker。
+            // seq 校验保证被新一轮取代的旧定时器不再误杀当前作业；
+            // 转换器校验保证 200ms 内切走别的转换器后，定时器不再把正则结果写进别人的输出区（审查 P1）
+            if (id !== state.regexSeq || state.converter.custom !== 'regex') return;
+            state.regexTimer = 0;
+            disposeRegexWorker();
+            renderRegexOutput({id, ok: false, error: '执行超时（' + REGEX_TIMEOUT_MS + 'ms）——正则可能存在灾难性回溯'});
+        }, REGEX_TIMEOUT_MS);
+        state.regexTimer = timer;
+        try {
+            const worker = ensureRegexWorker();
+            worker.onmessage = (e) => {
+                const data = e.data || {};
+                if (data.id !== id || state.converter.custom !== 'regex') return; // 迟到回包不覆盖别的转换器（审查 P1）
+                window.clearTimeout(timer);
+                state.regexTimer = 0;
+                renderRegexOutput(data);
+            };
+            worker.onerror = (e) => {
+                window.clearTimeout(timer);
+                state.regexTimer = 0;
+                if (state.converter.custom !== 'regex') return; // 同上（审查 P1）
+                renderRegexOutput({id, ok: false, error: 'Worker 执行失败：' + ((e && e.message) || e)});
+            };
+            worker.postMessage({
+                id,
+                pattern,
+                flags: [...state.regexFlags].join(''),
+                text: raw,
+                replacement: els.regexReplace.value,
+                limit: DEFAULT_MATCH_LIMIT,
+            });
+        } catch (e) {
+            window.clearTimeout(timer);
+            state.regexTimer = 0;
+            renderRegexOutput({id, ok: false, error: 'Worker 创建失败：' + ((e && e.message) || e)});
+        }
+    }
+
+    function renderRegexOutput(data) {
+        els.output.textContent = '';
+        state.output = '';
+        if (!data) return;
+        if (!data.ok) {
+            els.output.append(el('div', 'line-err', '— 无法执行：' + data.error));
+            return;
+        }
+        /** @type {string[]} */
+        const lines = [];
+        const head = '命中 ' + data.count + ' 处' + (data.truncated ? '（仅显示前 ' + DEFAULT_MATCH_LIMIT + ' 条）' : '');
+        els.output.append(el('div', 'devtools-toolbox-regex-count', head));
+        lines.push(head);
+        if (!data.count) {
+            els.output.append(el('div', 'line-empty', '（无命中）'));
+            lines.push('（无命中）');
+        }
+        data.matches.forEach((m, i) => {
+            const bits = ['#' + i + ' @' + m.index + ' ' + JSON.stringify(m.text)];
+            m.groups.forEach((g, gi) => {
+                bits.push('$' + (gi + 1) + (g.present ? '=' + JSON.stringify(g.value) : '（未参与）'));
+            });
+            if (m.named) {
+                for (const [k, v] of Object.entries(m.named)) bits.push('$<' + k + '>=' + JSON.stringify(v));
+            }
+            const row = el('div', null, bits.join('  '));
+            els.output.append(row);
+            lines.push(bits.join('  '));
+        });
+        if (data.replacementError) {
+            const row = el('div', 'line-err', '— 替换预览失败：' + data.replacementError);
+            els.output.append(row);
+            lines.push(row.textContent);
+        } else if (data.replacementText != null) {
+            els.output.append(el('div', 'devtools-toolbox-regex-count', '替换预览'), el('div', null, data.replacementText));
+            lines.push('替换预览', data.replacementText);
+        }
+        if (state.regexTruncated) {
+            els.output.append(el('div', 'line-err', '⚠ 输入超过 1 MB，已截断处理'));
+            lines.push('⚠ 输入超过 1 MB，已截断处理');
+        }
+        state.output = lines.join('\n');
+    }
+
     function scheduleConvert() {
         if (state.timer) window.clearTimeout(state.timer);
         state.timer = window.setTimeout(() => {
@@ -167,6 +325,12 @@ export function createToolboxPane(deps) {
         }
         if (state.converter.id === 'cron') {
             runCron(raw);
+            return;
+        }
+        if (state.converter.custom === 'regex') {
+            // 截断标记挂到 state：结果异步回包时由 renderRegexOutput 补在末尾（直接 append 会被回包渲染清掉）
+            state.regexTruncated = truncated;
+            runRegex(raw);
             return;
         }
         if (state.converter.lineMode) {

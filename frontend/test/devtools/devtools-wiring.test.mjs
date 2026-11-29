@@ -82,6 +82,26 @@ test('http-page 不自挂 document 级监听、不写裸表单控件（弹层 / 
     assert.match(page, /createInput\(/); // 控件一律走 core/form-controls.js 工厂
 });
 
+test('发送失败走页面内常驻错误横幅（不能只靠右下角 5s flash）', () => {
+    const page = read('src/devtools/http/http-page.js');
+    const css = read('src/devtools/devtools.css');
+    // 横幅三件套：构建 / 显示 / 清除，且 role=alert 可被辅助技术读到
+    assert.match(page, /function buildErrorBar\(/);
+    assert.match(page, /function showError\(message\)/);
+    assert.match(page, /function clearError\(/);
+    assert.match(page, /setAttribute\('role', 'alert'\)/);
+    // 页面装配时挂上横幅、发送开头清旧错误
+    assert.match(page, /buildToolbar\(page\);\s*buildErrorBar\(page\);/);
+    assert.match(page, /async function sendRequest\(\) \{\s*clearError\(\);/);
+    // 三条致命失败路径都叠加了 showError（URL 校验 / 网络异常 / 信封解析）
+    assert.match(page, /if \(!norm\.ok\) \{\s*showError\(norm\.error\);/);
+    assert.match(page, /showError\(msg\);/);
+    assert.match(page, /showError\('响应信封解析失败/);
+    // 样式存在且用主题红（不写死颜色）
+    assert.match(css, /\.devtools-http-error-bar\[hidden\] \{ display: none; \}/);
+    assert.match(css, /\.devtools-http-error-bar \{[\s\S]*?var\(--red\)/);
+});
+
 test('测试清单已登记：package.json test:devtools 三个文件 + codec 并入 ui-core', () => {
     const pkg = JSON.parse(read('package.json'));
     assert.match(pkg.scripts.test, /npm run -s test:devtools/);
@@ -89,4 +109,25 @@ test('测试清单已登记：package.json test:devtools 三个文件 + codec �
     assert.match(pkg.scripts['test:devtools'], /test\/devtools\/http-history\.test\.mjs/);
     assert.match(pkg.scripts['test:devtools'], /test\/devtools\/devtools-wiring\.test\.mjs/);
     assert.match(pkg.scripts['test:ui-core'], /test\/core\/codec\.test\.mjs/);
+});
+
+test('正则测试器接线：转换器注册 + Worker 隔离 + 主线程禁跑用户正则（路线图 §4.2）', () => {
+    const pane = read('src/devtools/toolbox-pane.js');
+    const worker = read('src/devtools/regex-worker.js');
+    const core = read('src/core/regex-test.js');
+    // 转换器注册与引擎导入
+    assert.match(pane, /id: 'regex', label: '正则测试', custom: 'regex'/);
+    assert.match(pane, /import \{REGEX_FLAGS, DEFAULT_MATCH_LIMIT\} from '\.\.\/core\/regex-test\.js';/);
+    // Worker 隔离：经 new Worker(URL) 执行 regex-worker.js，200ms 超时常量存在
+    assert.match(pane, /new Worker\(new URL\('\.\/regex-worker\.js', import\.meta\.url\), \{type: 'module'\}\)/);
+    assert.match(pane, /REGEX_TIMEOUT_MS = 200/);
+    assert.match(pane, /disposeRegexWorker\(\); \/\/ Worker 随页面卸载释放/);
+    // 主线程不 new RegExp（用户正则只在 Worker 里编译执行）
+    assert.doesNotMatch(pane, /new RegExp\(/);
+    // Worker 壳：实现收口在 core/regex-test.js，Node 测试走 handleRegexJob
+    assert.match(worker, /import \{runRegexJob\} from '\.\.\/core\/regex-test\.js';/);
+    assert.match(worker, /export function handleRegexJob\(/);
+    assert.match(core, /export function runRegexJob\(/);
+    // 专属样式已落 devtools.css
+    assert.match(read('src/devtools/devtools.css'), /\.devtools-toolbox-regex-head/);
 });
