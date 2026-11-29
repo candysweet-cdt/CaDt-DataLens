@@ -1,3 +1,4 @@
+// @ts-check
 // ai-inbox-wait.js：等待原语（对齐 dsh 的 wait_agent 语义）——等「我自己下一步的新输入」，
 // 不消费输入、不指向具体代理。
 //
@@ -16,16 +17,33 @@
 
 const DEFAULT_TICK_MS = 250;
 
+/**
+ * 等待结果：false = 有新输入可消费（notify 唤醒时带 source）；true = 超时或被停止。
+ * @typedef {{timedOut: boolean, stopped?: boolean, source?: string}} InboxWaitResult
+ */
+/**
+ * 一条等待（等待期间挂在 waiters 表；settle 后出表且幂等）。
+ * @typedef {Object} InboxWaiter
+ * @property {string} ownerId
+ * @property {boolean} done
+ * @property {(result: InboxWaitResult) => void} resolve
+ * @property {number} deadlineTimer
+ * @property {number} pollTimer
+ */
+
 // opts 仅供测试注入时钟；生产不传，走全局 setTimeout。
+/** @param {{setTimeout?: (fn: () => void, ms: number) => number, clearTimeout?: (id: number) => void, tickMs?: unknown}} [opts] */
 export function createInboxWaiters(opts) {
     const options = opts || {};
-    const setTimer = options.setTimeout || ((fn, ms) => setTimeout(fn, ms));
-    const clearTimer = options.clearTimeout || ((id) => clearTimeout(id));
+    const setTimer = options.setTimeout || ((/** @type {() => void} */ fn, /** @type {number} */ ms) => setTimeout(fn, ms));
+    const clearTimer = options.clearTimeout || ((/** @type {number} */ id) => clearTimeout(id));
     const tickMs = Math.max(10, Number(options.tickMs) || DEFAULT_TICK_MS);
 
     // ownerId（会话 id / 子代理 id）→ Set<waiter>
+    /** @type {Map<string, Set<InboxWaiter>>} */
     const waiters = new Map();
 
+    /** @param {unknown} ownerId @returns {Set<InboxWaiter>} */
     function groupOf(ownerId) {
         const key = String(ownerId || '');
         let set = waiters.get(key);
@@ -37,6 +55,7 @@ export function createInboxWaiters(opts) {
     }
 
     // 落定一次等待：清理定时器 + 出表 + resolve。done 标记保证幂等（去重后可能被多次触发）。
+    /** @param {InboxWaiter} waiter @param {InboxWaitResult} result @returns {boolean} */
     function settle(waiter, result) {
         if (waiter.done) return false;
         waiter.done = true;
@@ -59,6 +78,7 @@ export function createInboxWaiters(opts) {
     //   isStopped()：调用方是否已被停止（用户停止 / agent_stop）
     // 返回 {timedOut, source?}：false = 有新输入可消费（经 notify 唤醒时 source 标明来源）；
     // true = 超时或被停止（stopped 标记区分）。
+    /** @param {unknown} ownerId @param {{hasPending?: () => boolean, isStopped?: () => boolean, timeoutMs?: unknown} | null | undefined} config @returns {Promise<InboxWaitResult>} */
     function wait(ownerId, config) {
         const cfg = config || {};
         const hasPending = typeof cfg.hasPending === 'function' ? cfg.hasPending : () => false;
@@ -101,6 +121,7 @@ export function createInboxWaiters(opts) {
     // 若把 notify 当成「立即注入」，会破坏轮次模型（消息在工具调用中间插进上下文）。
     // source：唤醒来源（'steer' 用户插话 / 'notice' 代理通知 / 'agent' 子代理收件箱），
     // 随结果带回给调用方分文案；排队车道（queue）不打扰等待，不走 notify。
+    /** @param {unknown} ownerId @param {string | undefined} [source] @returns {number} */
     function notify(ownerId, source) {
         const set = waiters.get(String(ownerId || ''));
         if (!set || !set.size) return 0;
@@ -114,6 +135,7 @@ export function createInboxWaiters(opts) {
     }
 
     // 调用方被停止 / 卸载：立刻放行所有等待，别让它干等满超时。
+    /** @param {unknown} ownerId @returns {number} */
     function cancel(ownerId) {
         const set = waiters.get(String(ownerId || ''));
         if (!set || !set.size) return 0;
@@ -124,6 +146,7 @@ export function createInboxWaiters(opts) {
         return n;
     }
 
+    /** @param {unknown} ownerId @returns {number} */
     function sizeOf(ownerId) {
         const set = waiters.get(String(ownerId || ''));
         return set ? set.size : 0;

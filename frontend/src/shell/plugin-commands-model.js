@@ -1,3 +1,4 @@
+// @ts-check
 // plugin-commands-model.js：插件命令（cadt.addCommand）的纯逻辑——声明归一化、入口上下文、
 // when 条件求值、快捷键校验。无 DOM 依赖，可单测。
 //
@@ -7,6 +8,22 @@
 
 import {comboSpecFromText} from '../core/keymap.js';
 
+/**
+ * 归一化后的插件命令记录（宿主直接消费，无需再校验）。
+ * @typedef {Object} PluginCommand
+ * @property {string} id 全局唯一（pluginId:命令 id）
+ * @property {string} pluginId
+ * @property {string} pluginName
+ * @property {string} label
+ * @property {string} icon
+ * @property {string} description
+ * @property {string} category
+ * @property {string[]} contexts
+ * @property {((env: Record<string, unknown>) => unknown) | null} when
+ * @property {{combo: string, label: string, when: string} | null} shortcut
+ * @property {(env: Record<string, unknown>) => unknown} run
+ */
+
 // 命令可出现的入口。palette（命令面板）对全部插件命令开放，不在此清单里——
 // 它是所有命令的兜底入口，不需要插件声明。
 export const COMMAND_CONTEXTS = ['tools', 'editorContext'];
@@ -14,6 +31,7 @@ export const COMMAND_CONTEXTS = ['tools', 'editorContext'];
 // 命令面板分组。plugin 是插件命令的默认分组，其余复用宿主既有分组名。
 export const COMMAND_CATEGORIES = ['file', 'edit', 'format', 'view', 'tools', 'plugin'];
 
+/** @type {Record<string, string>} */
 export const COMMAND_CATEGORY_LABELS = {
     file: '文件', edit: '编辑', format: '格式',
     view: '视图', tools: '工具', plugin: '插件',
@@ -24,12 +42,14 @@ const LABEL_MAX = 60;
 const DESCRIPTION_MAX = 200;
 const ICON_MAX = 40;
 
+/** @param {unknown} value @returns {boolean} */
 function isPlainObject(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null;
 }
 
+/** @param {unknown} value @param {number} max @returns {string} */
 function clip(value, max) {
     const text = String(value == null ? '' : value).trim();
     return text.length > max ? text.slice(0, max) : text;
@@ -38,22 +58,26 @@ function clip(value, max) {
 // 快捷键声明：{key: 'Ctrl+Alt+F', when?: 'editorFocus'}。
 // key 用 keymap 的同一套语法校验并归一成组合串，避免插件写 'ctrl+alt+f' 之类匹配不上。
 // when 目前只认 'editorFocus'（编辑器有焦点时生效），其余一律当全局键。
+/** @param {unknown} raw @returns {{combo: string, label: string, when: string} | null} */
 export function normalizeCommandShortcut(raw) {
     if (raw == null) return null;
     if (!isPlainObject(raw)) throw new Error('shortcut 需要一个对象：{key, when?}');
-    const key = String(raw.key == null ? '' : raw.key).trim();
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const key = String(rec.key == null ? '' : rec.key).trim();
     if (!key) throw new Error('shortcut 缺少 key');
     const spec = comboSpecFromText(key);
     if (!spec.ok) throw new Error('shortcut.key 无效：' + spec.error);
-    const when = raw.when == null ? '' : String(raw.when).trim();
+    const when = rec.when == null ? '' : String(rec.when).trim();
     if (when && when !== 'editorFocus') {
-        throw new Error(`shortcut.when 目前只支持 'editorFocus'：${JSON.stringify(raw.when)}`);
+        throw new Error(`shortcut.when 目前只支持 'editorFocus'：${JSON.stringify(rec.when)}`);
     }
-    return {combo: spec.combo, label: spec.combo, when};
+    // spec.ok 已保证 combo 存在（keymap.js 未开检查，推断为可选）
+    return {combo: /** @type {string} */ (spec.combo), label: /** @type {string} */ (spec.combo), when};
 }
 
 // 归一化一条插件命令声明。校验失败抛错（由 plugins.js 包成插件名前缀的错误）。
 // 返回的记录字段全部是可安全消费的，宿主不需要再校验。
+/** @param {string} pluginId @param {string} pluginName @param {any} spec @returns {PluginCommand} */
 export function normalizePluginCommand(pluginId, pluginName, spec) {
     const owner = String(pluginId || '').trim();
     if (!owner) throw new Error('缺少插件 id');
@@ -96,6 +120,7 @@ export function normalizePluginCommand(pluginId, pluginName, spec) {
 }
 
 // 该命令是否属于某个入口。
+/** @param {PluginCommand | null | undefined} cmd @param {string} context @returns {boolean} */
 export function commandAppliesTo(cmd, context) {
     if (!cmd) return false;
     if (context === 'palette') return true; // 命令面板对所有插件命令开放
@@ -103,6 +128,7 @@ export function commandAppliesTo(cmd, context) {
 }
 
 // when 条件求值：插件函数抛错一律当「不满足」，绝不让一条坏命令阻断菜单渲染。
+/** @param {PluginCommand | null | undefined} cmd @param {Record<string, unknown> | null | undefined} [env] @returns {boolean} */
 export function evalCommandWhen(cmd, env) {
     if (!cmd || typeof cmd.when !== 'function') return true;
     try {
@@ -113,12 +139,14 @@ export function evalCommandWhen(cmd, env) {
 }
 
 // 命令面板里的显示前缀（'插件： xxx'）。
+/** @param {PluginCommand | null | undefined} cmd @returns {string} */
 export function commandCategoryLabel(cmd) {
     const key = cmd && cmd.category ? cmd.category : 'plugin';
     return COMMAND_CATEGORY_LABELS[key] || COMMAND_CATEGORY_LABELS.plugin;
 }
 
 // 在给定组合串下找出应触发的插件命令：同键多命令时先注册的优先（与 keymap 先到先得一致）。
+/** @param {ReadonlyArray<PluginCommand>} commands @param {unknown} combo @param {Record<string, unknown> | null | undefined} [env] @returns {PluginCommand | null} */
 export function matchCommandShortcut(commands, combo, env) {
     const key = String(combo || '');
     if (!key || !Array.isArray(commands)) return null;

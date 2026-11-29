@@ -1,3 +1,4 @@
+// @ts-check
 // keybindings.js：快捷键动作的单一来源（显示 + 分发共用同一张表）。
 //
 // 背景：设置页快捷键表原先是 index.html 里手抄的一份静态 HTML，与 main.js 的真实绑定
@@ -20,6 +21,16 @@
 //   - 'key'  真实键盘组合，参与风格内冲突检测；**在风格间有差异时必须能被 keymap 分发**
 //   - 'text' 描述性文本（鼠标手势 / 菜单路径 / 多键组合说明），不参与冲突检测
 
+/**
+ * 一条快捷键绑定。keys 按风格 id 索引（三套风格），数组里每项都能独立触发。
+ * @typedef {Object} KeyBinding
+ * @property {string} id
+ * @property {string} group
+ * @property {string} label
+ * @property {'key'|'text'} kind
+ * @property {Record<string, string[]>} keys
+ */
+
 export const KEY_STYLE_CANDYSWEET = 'candysweet';
 export const KEY_STYLE_JETBRAINS = 'jetbrains';
 export const KEY_STYLE_VSCODE = 'vscode';
@@ -38,6 +49,7 @@ export const KEY_STYLES = [
 export const KEY_GROUPS = ['文件', '编辑', '运行', '视图与窗口', 'AI 助手', '文件树', '编辑器'];
 
 // 漂移已修正：全屏无键（菜单操作）、重命名无键（右键菜单）、书签 F11 / F2 / Shift+F2 补录。
+/** @type {KeyBinding[]} */
 export const KEY_BINDINGS = [
     // —— 文件 ——
     {id: 'file.new', group: '文件', label: '新建', kind: 'key', keys: {candysweet: ['Ctrl+N'], jetbrains: ['Ctrl+N'], vscode: ['Ctrl+N']}},
@@ -118,16 +130,19 @@ export const KEY_BINDINGS = [
     {id: 'editor.foldAll', group: '编辑器', label: '全部展开 / 收起', kind: 'key', keys: {candysweet: ['Ctrl+Shift+=', 'Ctrl+Shift+-'], jetbrains: ['Ctrl+Shift+=', 'Ctrl+Shift+-'], vscode: ['Ctrl+Shift+=', 'Ctrl+Shift+-']}},
 ];
 
+/** @param {string} id @returns {boolean} */
 export function isValidKeyStyleId(id) {
     return KEY_STYLES.some((s) => s.id === id);
 }
 
+/** @param {string} id @returns {string} */
 export function keyStyleName(id) {
     const style = KEY_STYLES.find((s) => s.id === id);
     return style ? style.name : id;
 }
 
 // 某个动作在某风格下的键位列表（数组；可能含 DOUBLE_SHIFT 这类特殊触发）。
+/** @param {KeyBinding | null | undefined} binding @param {string} [style=DEFAULT_KEY_STYLE] @returns {string[]} */
 export function keyListFor(binding, style = DEFAULT_KEY_STYLE) {
     if (!binding || !binding.keys) return [];
     const list = binding.keys[style];
@@ -136,17 +151,24 @@ export function keyListFor(binding, style = DEFAULT_KEY_STYLE) {
 }
 
 // 展示用文案：多组合用 ' / ' 连接（'Ctrl+Y / Ctrl+Shift+Z'）。
+/** @param {string} id @param {string} [style=DEFAULT_KEY_STYLE] @returns {string} */
 export function getShortcut(id, style = DEFAULT_KEY_STYLE) {
     const binding = KEY_BINDINGS.find((b) => b.id === id);
     if (!binding) return '';
     return keyListFor(binding, style).join(' / ');
 }
 
+/** @param {string} [style=DEFAULT_KEY_STYLE] @returns {Map<string, Array<{id: string, label: string, key: string}>>} */
 export function shortcutsByGroup(style = DEFAULT_KEY_STYLE) {
+    /** @type {Map<string, Array<{id: string, label: string, key: string}>>} */
     const groups = new Map(KEY_GROUPS.map((g) => [g, []]));
     for (const binding of KEY_BINDINGS) {
-        if (!groups.has(binding.group)) groups.set(binding.group, []);
-        groups.get(binding.group).push({
+        let rows = groups.get(binding.group);
+        if (!rows) {
+            rows = [];
+            groups.set(binding.group, rows);
+        }
+        rows.push({
             id: binding.id,
             label: binding.label,
             key: keyListFor(binding, style).join(' / '),
@@ -156,6 +178,7 @@ export function shortcutsByGroup(style = DEFAULT_KEY_STYLE) {
 }
 
 // 生成设置页「快捷键」表格内容（.popover-shortcuts 的内部 HTML）。
+/** @param {string} [style=DEFAULT_KEY_STYLE] @returns {string} */
 export function renderShortcutsTable(style = DEFAULT_KEY_STYLE) {
     let html = '';
     for (const [group, rows] of shortcutsByGroup(style)) {
@@ -169,7 +192,9 @@ export function renderShortcutsTable(style = DEFAULT_KEY_STYLE) {
 }
 
 // 供测试做风格内冲突检测：只返回真实键盘组合，跳过描述性文本与特殊触发。
+/** @param {string} [style=DEFAULT_KEY_STYLE] @returns {Array<{id: string, combo: string}>} */
 export function keyBindingsForStyle(style = DEFAULT_KEY_STYLE) {
+    /** @type {Array<{id: string, combo: string}>} */
     const out = [];
     for (const b of KEY_BINDINGS) {
         if (b.kind !== 'key') continue;
@@ -182,14 +207,18 @@ export function keyBindingsForStyle(style = DEFAULT_KEY_STYLE) {
 }
 
 // 同一风格内两个动作抢同一个组合 → 返回冲突清单（正常应为空）。
+/** @param {string} [style=DEFAULT_KEY_STYLE] @returns {Array<{combo: string, ids: string[]}>} */
 export function findStyleConflicts(style = DEFAULT_KEY_STYLE) {
+    /** @type {Map<string, string>} */
     const seen = new Map();
+    /** @type {Array<{combo: string, ids: string[]}>} */
     const conflicts = [];
     for (const {id, combo} of keyBindingsForStyle(style)) {
         if (seen.has(combo)) {
             const hit = conflicts.find((c) => c.combo === combo);
             if (hit) hit.ids.push(id);
-            else conflicts.push({combo, ids: [seen.get(combo), id]});
+            // seen.has(combo) 保证 get 必有值
+            else conflicts.push({combo, ids: [/** @type {string} */ (seen.get(combo)), id]});
         } else {
             seen.set(combo, id);
         }
@@ -198,14 +227,17 @@ export function findStyleConflicts(style = DEFAULT_KEY_STYLE) {
 }
 
 // 该动作在各风格下的键位（不一致 = 风格切换会改变行为，必须能被 keymap 分发）。
+/** @param {string} id @returns {Record<string, string>} */
 export function styleVariants(id) {
     const binding = KEY_BINDINGS.find((b) => b.id === id);
     if (!binding) return {};
+    /** @type {Record<string, string>} */
     const out = {};
     for (const style of KEY_STYLES) out[style.id] = keyListFor(binding, style.id).join(' / ');
     return out;
 }
 
+/** @param {string} id @returns {boolean} */
 export function variesByStyle(id) {
     const values = Object.values(styleVariants(id));
     return values.some((v) => v !== values[0]);
