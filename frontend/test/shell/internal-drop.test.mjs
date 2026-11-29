@@ -142,7 +142,8 @@ test('接线：explorer 写 MIME、main 安装内部落点并喂给 dropRouter',
 
     const list = read('explorer/explorer-list.js');
     assert.match(list, /row\.draggable = /, '列表行可拖动');
-    assert.match(list, /e\.dataTransfer\.setData\(INTERNAL_PATHS_MIME, encodeDropPaths\(/, '列表行 dragstart 写 MIME');
+    // @ts-check 类型化后 dataTransfer 可空，dragstart 里收窄成 dt 别名再写 MIME（运行时同一对象）
+    assert.match(list, /(e\.dataTransfer|dt)\.setData\(INTERNAL_PATHS_MIME, encodeDropPaths\(/, '列表行 dragstart 写 MIME');
 
     const main = read('main.js');
     assert.match(main, /import \{installInternalDrop\} from '\.\/shell\/internal-drop\.js';/, 'main 引入');
