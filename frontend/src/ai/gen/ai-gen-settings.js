@@ -8,7 +8,7 @@
 import {iconSvg} from '../../core/icons.js';
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/form-controls.js';
 import {aiNowId} from '../core/ai-constants.js';
-import {parseJson} from '../../core/json-safe.js';
+import {parseJson} from '../../core/json-safe.ts';
 import {
     buildGenConfigExport,
     buildGenVars,

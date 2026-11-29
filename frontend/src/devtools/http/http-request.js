@@ -5,8 +5,8 @@
 // URL ↔ Query 双向同步、Auth → Headers/Query 翻译、敏感头判定都在这里（表驱动测试锁口径）。
 // 纯函数、无 DOM；非法输入返回 {ok:false, error}，不 throw。
 
-import {newId} from '../../core/id.js';
-import {base64EncodeUtf8} from '../../core/codec.js';
+import {newId} from '../../core/id.ts';
+import {base64EncodeUtf8} from '../../core/codec.ts';
 
 /**
  * @typedef {{name: string, value: string}} NameValue

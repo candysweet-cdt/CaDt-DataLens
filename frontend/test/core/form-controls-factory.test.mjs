@@ -346,7 +346,7 @@ function sourceFiles() {
     const src = join(FRONTEND, 'src');
     for (const rel of readdirSync(src, {recursive: true, encoding: 'utf8'})) {
         const norm = rel.replace(/\\/g, '/');
-        if (!norm.endsWith('.js')) continue;
+        if (!norm.endsWith('.js') && !norm.endsWith('.ts')) continue;
         if (norm === 'core/form-controls.js') continue; // 封装实现本身是唯一例外
         out.push(join(src, rel));
     }

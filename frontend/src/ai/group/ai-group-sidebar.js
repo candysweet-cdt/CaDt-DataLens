@@ -4,7 +4,7 @@
 // 预检纯函数与内置主持人模板在 ai-group-model.js。
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/form-controls.js';
 import {iconSvg} from '../../core/icons.js';
-import {relativeTime} from '../../core/humanize.js';
+import {relativeTime} from '../../core/humanize.ts';
 import {aiNowId} from '../core/ai-constants.js';
 import {AGENT_COLOR_HEX, agentGroups, agentsByGroup} from '../agent/ai-agent-model.js';
 import {agentsUpsert} from '../agent/ai-agent-model.js';

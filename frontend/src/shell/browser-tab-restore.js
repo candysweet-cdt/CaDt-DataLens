@@ -17,7 +17,7 @@
 // 恢复前先问 Go 侧 BrowserState——个人浏览器实例 id 全进程唯一，已在别的窗口活着
 // 就跳过（WebView2 不允许两个 environment 共用同一 user data 目录，第二个必失败）。
 
-import {parseJson} from '../core/json-safe.js';
+import {parseJson} from '../core/json-safe.ts';
 import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.js';
 import {BROWSER_TABS_KEY, BROWSER_TABS_OWNER_KEY} from '../core/storage-keys.js';
 

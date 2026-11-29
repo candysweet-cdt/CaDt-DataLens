@@ -2,7 +2,7 @@
 // 覆盖 formatBytes（默认/紧凑两种口径）、formatCount（千分位）、formatFullTime、relativeTime（各时间档与边界）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {formatBytes, formatCount, formatFullTime, relativeTime, formatIso8601, formatRfc2822, parseTimestamp, parseDateTimeString} from '../../src/core/humanize.js';
+import {formatBytes, formatCount, formatFullTime, relativeTime, formatIso8601, formatRfc2822, parseTimestamp, parseDateTimeString} from '../../src/core/humanize.ts';
 
 test('formatBytes 默认口径：B/KB/MB/GB/TB，≥100 取整、其余 1 位', () => {
     assert.equal(formatBytes(0), '0 B');

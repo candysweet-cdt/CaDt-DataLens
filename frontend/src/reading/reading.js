@@ -13,7 +13,7 @@ import {createReadingRender} from './reading-render.js';
 import {createReadingSearch} from './reading-search.js';
 import {createReadingTts} from './reading-tts.js';
 import {whenAppEvents} from '../core/app-events.js';
-import {escapeHtml} from '../core/escape.js';
+import {escapeHtml} from '../core/escape.ts';
 import {
     buildSkeleton, renderBookshelf, renderDetail, renderToc, scrollTocToActive,
     renderBookmarks, renderSearchResults, renderSettingsPopover, renderStats,

@@ -13,7 +13,7 @@ function listJS(dir, out = []) {
     for (const name of readdirSync(dir)) {
         const full = join(dir, name);
         if (statSync(full).isDirectory()) listJS(full, out);
-        else if (name.endsWith('.js')) out.push(full);
+        else if (name.endsWith('.js') || name.endsWith('.ts')) out.push(full);
     }
     return out;
 }

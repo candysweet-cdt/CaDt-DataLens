@@ -64,6 +64,15 @@ test('tooltip 支持左右侧放置，空间不足时自动翻到对侧', () => 
     assert.deepEqual(tipPosition(right, 200, 80, 800, 600, 'left'), {x: 494, y: 70});
 });
 
+test('tooltip 支持上方放置（浏览器工具栏避开下方 WebView2），空间不足时翻到下方', () => {
+    const rect = {left: 100, right: 140, top: 100, bottom: 120, width: 40, height: 20};
+    // 默认 top：气泡底边贴锚点顶边上方 GAP(6)
+    assert.deepEqual(tipPosition(rect, 200, 80, 800, 600, 'top'), {x: 20, y: 14});
+    // 上方放不下（锚点贴视口顶）→ 翻到锚点下方
+    const nearTop = {...rect, top: 5, bottom: 25};
+    assert.deepEqual(tipPosition(nearTop, 200, 80, 800, 600, 'top'), {x: 20, y: 31});
+});
+
 test('data-tip-actions 正常解析：label+action 均非空才收，空白裁掉', () => {
     assert.deepEqual(
         parseTipActions('[{"label":"去关闭","action":"ai:context-slim"}]'),

@@ -3,7 +3,7 @@
 // 模型偶发在参数末尾多写一个 } 或截断，非法文本一旦进入会话历史，
 // 之后每一轮请求都会被后端校验拒收，所以存储与发送两端都要过这一层。
 import {repairJson} from '../../core/jsonrepair.js';
-import {parseJson} from '../../core/json-safe.js';
+import {parseJson} from '../../core/json-safe.ts';
 import {WIDGET_LANGS} from '../../core/visual-spec.js';
 
 // 识别「可视化围栏语言被误发成工具名」：模型偶尔把 ```svg / ```mermaid / ```graph

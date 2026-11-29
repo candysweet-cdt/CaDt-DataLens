@@ -7,7 +7,7 @@
 // 配额满时 setItem 抛 QuotaExceededError。散落的 try/catch 各写各的兜底返回值，
 // 这里统一成「读不到给 null/fallback，写不进给 false」，调用方只需判断结果。
 
-import {parseJson} from './json-safe.js';
+import {parseJson} from './json-safe.ts';
 
 // store 取 localStorage；访问本身也可能抛（隐私模式 / 策略禁用）。
 function store() {

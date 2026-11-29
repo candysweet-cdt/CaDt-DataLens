@@ -63,7 +63,7 @@ test('① 凡有 Object.create(deps) 委托的文件必须登记进 DELEGATE_FIL
         for (const name of readdirSync(dir, {withFileTypes: true})) {
             const full = join(dir, name.name);
             if (name.isDirectory()) walk(full);
-            else if (name.name.endsWith('.js') && !name.name.endsWith('.test.mjs')) files.push(full);
+            else if ((name.name.endsWith('.js') || name.name.endsWith('.ts')) && !name.name.endsWith('.test.mjs')) files.push(full);
         }
     };
     walk(SRC);

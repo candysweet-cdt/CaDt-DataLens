@@ -4,7 +4,7 @@
 // 图标取自 cc-switch（MIT）收录的官方/社区 SVG（本地提取，见方案文档 ai-quota-display.md），
 // 仅在「列表指代该服务」的场景使用；未命中退首字母瓦片（Unicode 安全切分）。
 // 本模块纯字符串输出，不依赖 DOM。
-import {escapeHtml} from '../../core/escape.js';
+import {escapeHtml} from '../../core/escape.ts';
 
 /**
  * AI 账号 profile 的最小面（模型账号条目；baseURL/name 为边界动态数据）。

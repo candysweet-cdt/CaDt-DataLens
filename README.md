@@ -171,7 +171,7 @@ CaDt-DataLens.exe --convert config.yaml --to json --stdout
 
 - Windows 10/11（需要 WebView2 Runtime）。
 - Go 1.26+。
-- Node.js 20.19+（或 22.12+）。
+- Node.js 22.18+（原生类型剥离，前端测试直接跑 `.ts` 所需）。
 - Wails CLI v3.1.0+（`wails3`，用于生成 Windows 图标/清单资源）。
 
 ```bash

@@ -59,7 +59,7 @@ function listJsFiles(dir) {
         const full = join(dir, name);
         const st = statSync(full);
         if (st.isDirectory()) out.push(...listJsFiles(full));
-        else if (name.endsWith('.js')) out.push(full);
+        else if (name.endsWith('.js') || name.endsWith('.ts')) out.push(full);
     }
     return out;
 }

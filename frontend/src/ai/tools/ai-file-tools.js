@@ -2,7 +2,7 @@
 // search_text 通配过滤 / list_dir 人类可读大小 / browser_navigate 的 file:// 解析）。
 // ai-panel.js 超线只减不增，这些逻辑从 executeTool 各 case 抽到这里，
 // 配套测试见 ai-file-tools.test.mjs。
-import {formatBytes} from '../../core/humanize.js';
+import {formatBytes} from '../../core/humanize.ts';
 
 export const AI_READ_MAX_CHARS = 64 << 10;
 

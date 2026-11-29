@@ -44,7 +44,28 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       无域逻辑回流组合根，故按实上调基线。
 //       7829 → 7830（2026-11-30 审查修复）：命名会话打开前补 isWorkspaceHidden 注入 1 行
 //       （工作区守卫，与 createSessionRestore 同款真值语义），无域逻辑回流。
-const MAIN_BASELINE_LINES = 7830;
+//       7830 → 7835（2026-11-29 get_session_stats 接线）：APP_ACTIONS 登记 1 行 + 面板外宿主
+//       确定性拒绝的占位 case 4 行（照 request_desktop_control 先例）；统计装配与跨会话口径全在
+//       ai/session/ai-session-insight.js，无域逻辑回流组合根，故按实上调基线。
+//       7835 → 7813（2026-11-29 tool-action-registry P2）：APP_ACTIONS 迁 shell/app-action-context.js
+//       （−25，main.js 留 3 行指引注释）、生命周期 8 标签 + 数据库 4 标签迁构造区 appActionRegistry
+//       （−21）；构造区 forwardEntries +16、插桩 +4、import +1；净 −22。
+//       7813 → 7804（2026-11-29 tool-action-registry P3 首批）：gen_models 三动作执行体迁
+//       ai/gen/ai-gen-model.js 的 createGenModelAppActions（−12）；构造区并入域 bundle +2、
+//       import +1。首个域 bundle 落地，守卫同步启用行为化取键。
+//       7804 → 7777（2026-11-29 tool-action-registry P3 批2）：ai_* 会话管理四动作执行体迁
+//       ai/session/ai-session-app-actions.js 的 createSessionAppActions（−34）；构造区并入 +2、
+//       import +1、迁出锚注释 +3。deps 仅 aiPanel getter 活引用，零切片。
+//       7777 → 7722（2026-11-29 tool-action-registry P3 批3）：get_git / get_ai / get_explorer /
+//       get_plugins / get_terminal 五个只读快照动作执行体迁 shell/app-action-context.js 的
+//       createAppStateActions（−76）；构造区并入 +12、锚注释 +3、import ±0（并入既有行）。deps
+//       全 getter 活引用（8 项），零切片。
+//       7722 → 7726（2026-11-29 get_health）：面板外占位 case（4 行内容）——自检文本与聚合
+//       全在 ai/session/ai-health-report.js，main 只做「面板外确定性拒绝」。
+//       7726 → 不变（2026-11-29 应用页面搜索）：侧栏 renderAppPagesNav 的整段渲染 + 搜索逻辑
+//       拆到 app-pages/app-pages-nav.js，main 只留工厂接线 + 薄转发（净减约 36 行），
+//       故基线不动（只减不增，无需上调）。
+const MAIN_BASELINE_LINES = 7726;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -157,6 +178,29 @@ test('依赖必须传函数形状（传 getter 属性会在运行时炸）', () 
     assert.ok(!/refreshGitStatus:\s*\(\)\s*=>\s*\(\)\s*=>/.test(joined),
         'refreshGitStatus 不要写成 `() => () => xxx`：模块拿到的是函数工厂而非函数，'
         + 'typeof === "function" 恒真，但真正的刷新从未执行（静默失效）');
+});
+
+test('createAppPagesNav 接线也是函数形状（应用页面搜索面板）', () => {
+    // 同上：新拆出的 app-pages-nav 模块契约同样是 deps.xxx()。它不在上面 joined 的
+    // 三工厂之列，单独钉死，避免误写成 getter 后启动即崩却测试全绿。
+    const at = mainCode.indexOf('createAppPagesNav({');
+    assert.ok(at > 0, '找不到 createAppPagesNav 的接线');
+    let depth = 0;
+    let block = '';
+    for (let i = at + 'createAppPagesNav'.length; i < mainCode.length; i++) {
+        const ch = mainCode[i];
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+            depth--;
+            if (depth === 0) { block = mainCode.slice(at, i + 1); break; }
+        }
+    }
+    assert.ok(block, 'createAppPagesNav 的接线块没闭合');
+    assert.ok(!/\bget\s+\w+\s*\(\)\s*\{/.test(block), 'createAppPagesNav 的 deps 不能用 getter 属性');
+    for (const key of ['settings', 'actions', 'openPage']) {
+        assert.match(block, new RegExp('\\b' + key + ':\\s*(\\(\\)\\s*=>|\\([^)]*\\)\\s*=>)'),
+            'deps.' + key + ' 必须以函数形式接线');
+    }
 });
 
 test('view-root 模块能用函数形状 deps 跑通（运行时契约）', () => {

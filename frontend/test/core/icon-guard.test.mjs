@@ -56,7 +56,7 @@ function sourceFiles() {
     const out = [];
     for (const rel of readdirSync(SRC, {recursive: true, encoding: 'utf8'})) {
         const norm = rel.replace(/\\/g, '/');
-        if (!norm.endsWith('.js')) continue;
+        if (!norm.endsWith('.js') && !norm.endsWith('.ts')) continue;
         if (EXEMPT_FILES.has(norm)) continue;
         out.push({norm, path: join(SRC, rel)});
     }

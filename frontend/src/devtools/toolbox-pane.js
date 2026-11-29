@@ -15,10 +15,10 @@ import {el} from '../core/dom.js';
 import {createSelect, createTextarea, createInput, createCheckbox} from '../core/form-controls.js';
 import {createBadge} from '../core/badge.js';
 import {copyTextToClipboard} from '../core/clipboard.js';
-import {formatFullTime} from '../core/humanize.js';
+import {formatFullTime} from '../core/humanize.ts';
 import {formats} from '../core/formats.js';
-import {parseJson} from '../core/json-safe.js';
-import {parseCronSpec, cronNextTimes} from '../core/cron-next.js';
+import {parseJson} from '../core/json-safe.ts';
+import {parseCronSpec, cronNextTimes} from '../core/cron-next.ts';
 import {REGEX_FLAGS, DEFAULT_MATCH_LIMIT} from '../core/regex-test.js';
 import {
     timestampLinesToFormats,
@@ -32,7 +32,7 @@ import {
     unicodeEscape,
     unicodeUnescape,
     decodeJwt,
-} from '../core/codec.js';
+} from '../core/codec.ts';
 
 // 转换器清单（顺序即下拉顺序）。lineMode = 逐行批量；options = 输出选项。
 const CONVERTERS = [

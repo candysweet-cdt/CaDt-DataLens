@@ -2,7 +2,7 @@
 // CLI 转换模式：隐藏窗口加载前端格式层，转换完立即退出（--convert）。
 // 从 bridge-ui.js 拆出。
 import {detectFormat, convertTargetDriver} from '../core/formats.js';
-import {parseJson} from '../core/json-safe.js';
+import {parseJson} from '../core/json-safe.ts';
 
 /**
  * formats.js 格式驱动的最小面（formats.js 未开检查，推断形状是宽 object）。

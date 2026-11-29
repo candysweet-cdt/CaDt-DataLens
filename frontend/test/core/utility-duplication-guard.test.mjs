@@ -17,7 +17,7 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 function walkJs(dir, out = []) {
     for (const name of readdirSync(dir, {recursive: true, encoding: 'utf8'})) {
         const norm = name.replace(/\\/g, '/');
-        if (norm.endsWith('.js')) out.push(norm);
+        if (norm.endsWith('.js') || norm.endsWith('.ts')) out.push(norm);
     }
     return out;
 }
@@ -30,7 +30,7 @@ const RULES = [
         // 用精确名而非 escape\w*：escapeXmlText / escapeAttr / escapeClosingTag 是给模型/图表/插件上下文的
         // 不同语义转义，不该算 HTML innerHTML 转义的重复（见下方豁免表，双保险）。
         re: /(?:function\s+escapeHtml\s*\(|escapeHtml\s*=\s*(?:\(|function))[\s\S]{0,400}?&amp;[\s\S]{0,200}?&lt;/i,
-        owner: 'core/escape.js',
+        owner: 'core/escape.ts',
         // 语义不同的转义函数，写明原因；只许减不许增
         exempt: {
             'ai/core/ai-persona.js': 'escapeXmlText 是给模型看的 XML 转义（&<>，无引号），非 HTML innerHTML',
@@ -44,7 +44,7 @@ const RULES = [
         name: '字节数人可读格式化',
         // 函数体内出现 KB/MB 单位表 + 1024 换算（真正的实现，不是委托）
         re: /(?:function\s+\w*(?:formatBytes|humanBytes|humanSizeBytes|aiFormatBytes)\w*\s*\(|\w*(?:formatBytes|humanBytes|humanSizeBytes|aiFormatBytes)\w*\s*=\s*\()[\s\S]{0,300}?['"]KB['"][\s\S]{0,100}?['"]MB['"]/,
-        owner: 'core/humanize.js',
+        owner: 'core/humanize.ts',
         exempt: {},
     },
 ];

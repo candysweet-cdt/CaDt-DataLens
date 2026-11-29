@@ -2,7 +2,7 @@
 // 五个实体全转（含单引号，属性上下文安全）；null/undefined 兜底为空串。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {escapeHtml} from '../../src/core/escape.js';
+import {escapeHtml} from '../../src/core/escape.ts';
 
 test('escapeHtml：& < > " \' 全部转义', () => {
     assert.equal(escapeHtml('&'), '&amp;');

@@ -5,7 +5,7 @@
 import DOMPurify from 'dompurify';
 import {createMarkdownRenderer} from '../core/markdown.js';
 import {joinSoftLines, stripFrontMatter, unitIdOf} from './reading-model.js';
-import {escapeHtml} from '../core/escape.js';
+import {escapeHtml} from '../core/escape.ts';
 
 const CACHE_MAX_BYTES = 8 << 20;
 const CACHE_MAX_UNITS = 12;

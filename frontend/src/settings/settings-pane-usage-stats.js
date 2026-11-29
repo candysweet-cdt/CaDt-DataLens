@@ -3,7 +3,7 @@
 // 热力图用 CSS Grid 手写（53 周 × 7 天，每日/每周/累计三种模式）。
 
 import {createSelect} from '../core/form-controls.js';
-import {escapeHtml} from '../core/escape.js';
+import {escapeHtml} from '../core/escape.ts';
 import {
     buildHeatmapModel,
     buildTrendModel,

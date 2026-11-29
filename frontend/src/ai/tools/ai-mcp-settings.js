@@ -6,7 +6,7 @@
 import {aiEstimateTokens} from '../core/ai-constants.js';
 import {createInput, createNumber, createTextarea} from '../../core/form-controls.js';
 import {DESKTOP_MCP_SERVER} from './ai-desktop-control.js';
-import {escapeHtml} from '../../core/escape.js';
+import {escapeHtml} from '../../core/escape.ts';
 
 const MCP_SERVER_NAME_RULE = /^[A-Za-z0-9_-]{1,32}$/;
 // MCP 服务器超时上限（毫秒）：与 Go 侧 internal/mcp 的 mcpTimeoutMaxMs 同值，

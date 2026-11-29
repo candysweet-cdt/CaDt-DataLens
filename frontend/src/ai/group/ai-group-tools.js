@@ -6,7 +6,7 @@
 // 路径边界一律 resolveWithinRoot（群所属工作区，越界即拒）。
 // 本模块只放纯函数：工具清单过滤、API 消息形状、参数摘要、系统提示词片段。可单测。
 import {AI_TOOL_DEFS} from '../tools/ai-tool-defs.js';
-import {parseJson} from '../../core/json-safe.js';
+import {parseJson} from '../../core/json-safe.ts';
 
 // 成员可用的只读工具名（不含写工具 / 命令 / 联网——群成员的权限面固定为此清单）
 export const MEMBER_TOOL_NAMES = ['read_file', 'list_dir', 'search_text', 'glob'];

@@ -7,7 +7,7 @@
 // DOM 复用 storage pane 的 stg-row 系列类（同一张设置页，视觉一致）。
 
 import {createSwitch, createInput} from '../core/form-controls.js';
-import {formatBytes} from '../core/humanize.js';
+import {formatBytes} from '../core/humanize.ts';
 import {el} from '../core/dom.js';
 import {legacyPathKey} from '../core/path-key.js';
 

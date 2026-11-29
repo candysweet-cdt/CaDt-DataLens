@@ -18,7 +18,7 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
 function walkJs(dir, out = []) {
     for (const name of readdirSync(dir, {recursive: true, encoding: 'utf8'})) {
-        if (name.replace(/\\/g, '/').endsWith('.js')) out.push(name.replace(/\\/g, '/'));
+        if (name.replace(/\\/g, '/').endsWith('.js') || name.replace(/\\/g, '/').endsWith('.ts')) out.push(name.replace(/\\/g, '/'));
     }
     return out;
 }

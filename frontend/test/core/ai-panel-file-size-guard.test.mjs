@@ -29,7 +29,44 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 22740 → 22691：phase5 C2 拆出 tools/ai-delete-path.js（delete_path 清单解析 + 审批卡组装，−49）。
 // 22691 → 22584：phase5 C3 拆出 session/ai-backing-workspace.js（沙盒根缓存）与
 // session/ai-session-groups.js（分组簿记），创建/切换会话状态机留守（−107）。
-const PANEL_BASELINE_LINES = 22584;
+// 22584 → 22605（2026-11-29 get_session_stats 接线）：app_control 的只读会话统计动作——
+// 装配、跨会话口径（锚点保存/还原）与读范围判定全在 session/ai-session-insight.js，
+// 主文件只增 import 1 行 + 工厂接线 16 行 + 薄转发 4 行；无域逻辑回流。
+// 22605 → 22676（2026-11-29 权限能力表接线）：executeToolInner 入口 +6（deny-only 兜底）、
+// browserActGate +37（页面交互审批闸，文案/站点键已下沉 tools/ai-browser-act.js）、
+// 六个分支各 +2 行调用（+12）、decideApproval 记住分支 +10、会话字段归一 +5、
+// scopeDescription 文案 1 行（同一行内改写）；表与过滤逻辑全在 security/permission-policy.js。
+// 22676 → 22681（2026-11-29 tool-action-registry P1）：11 个薄分发标签迁出 switch（−24）、
+// executeToolInner 查表插桩 +5（3 注释 + 2 代码）、import +1、构造区 forwardEntries bundle +23
+// （原 case 内守卫随迁进 run 闭包，异常语义逐字保持）；净 +5，未能下调（守卫随迁是必要成本）。
+// 22681 → 22625（2026-11-29 tool-action-registry P3 首批）：reminder_* 四工具执行体迁
+// chat/ai-reminders.js 的 createReminderToolHandlers（−61）；构造区并入域 bundle +4、
+// 迁出锚注释 +2。首个域 bundle 落地，守卫同步启用行为化取键。
+// 22625 → 22628（2026-11-29 B 批只读动作）：governance/usage 两个动作的转发分支（+3）与
+// factory 接线（+4）——但同批把 permissions-report / usage 文本全放进 security/ 与 session/ 模块，
+// 净增仅 3 行（另有并行会话的提取抵掉了其余增量），故按实上调。
+// 22628 → 22660（2026-11-29 A 批 P1 compact_session 接线）：insightMod 增 6 个依赖（审批/落盘/
+// 空闲判定/startCompact/flash，+10 行）、app_control 分支 +4、轮末消费钩子替换 +3、trigger.kind
+// 支持 'ai' +2、normalizeSession 两个字段 +11；文案、登记语义与轮末逻辑全在 session/ai-session-insight.js，
+// 审批规格在 security/ai-action-specs.js。
+// 22660 → 22666（2026-11-29 activity 留痕）：面板取宿主注入的 activityLog 并转成 logActivity
+// 注入给 insightMod（+6 行）；具体记什么（跨会话读统计 / 压缩登记与执行）在
+// session/ai-session-insight.js，中文动作名在 settings/activity-pane.js。
+// 22666 → 22685（2026-11-29 过期计划清除）：import +1、工厂接线 +9（`createAIPlanCleanup`，
+// 4 个 getter 依赖）、openPlan 墓碑守卫 +6（放在 plan 判空之后 / status 分支之前，approve 补写与
+// 虚拟预览两个分支都拦）、返回面 `planCleanup` +3；清 activePlan / 写墓碑的判定全在
+// session/ai-plan-cleanup.js（含独立测试），分类纯函数在 core/plan-cleanup.js。
+// 22685 → 22716（2026-11-29 get_health）：自检聚合器工厂注入 12 个 getter（+30 行，含注释）+
+// 一个转发分支（+4）；文本装配全在 session/ai-health-report.js，面板不留逻辑。
+// 22716 → 22778（2026-11-30 appdata 访问审查修复 + 会话指向收口，未提交批次）：净 +62，没有域逻辑
+// 回流，增量全在审批/执行入口的接线——① appdata 敏感路径的审批侧收口：子代理写 appdata 确定性
+// 拒绝（requestApproval +11）、auto 档的静默放行（source=auto）强制转 ask（+5）、appDataSensitive
+// 计入 delete 风险合成（+4）、compact_session / browser_act 的「本会话总是允许」remember 分支
+// （+11）；② 群成员 appdata 读拒绝 memberAppDataDeny（+9，判定在 security/permission-policy.js 的
+// appDataAccessVerdict）+ read / outline / search / grep 四个执行体各 +2；③ 会话指向收口：读写键
+// 统一到 session/ai-session-scope.js 的 activeSessionKey（含新 import 面）。该批仍在并行会话里
+// 收口，未逐块对齐 CHANGELOG；收口后若继续增长，按新批次另记一行，别在此行上累加。
+const PANEL_BASELINE_LINES = 22778;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

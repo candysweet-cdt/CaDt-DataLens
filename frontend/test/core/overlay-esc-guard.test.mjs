@@ -36,7 +36,7 @@ function walkJs(dir) {
         const p = join(dir, name);
         const st = statSync(p);
         if (st.isDirectory()) out.push(...walkJs(p));
-        else if (name.endsWith('.js')) out.push(p);
+        else if (name.endsWith('.js') || name.endsWith('.ts')) out.push(p);
     }
     return out;
 }

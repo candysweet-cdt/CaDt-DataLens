@@ -28,7 +28,7 @@ function walkJs(dir, out = []) {
     for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) walkJs(p, out);
-        else if (name.endsWith('.js')) out.push(p);
+        else if (name.endsWith('.js') || name.endsWith('.ts')) out.push(p);
     }
     return out;
 }

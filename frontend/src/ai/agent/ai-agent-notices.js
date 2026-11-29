@@ -3,7 +3,7 @@
 // 每会话维护 pending / inFlight / timer / generation：忙则排队，闲则起轮；异步失败回填后
 // 持续低频重试，终态失败停泊可见；清空/删除作废在飞结果，绝不依赖用户手动发送兜底。
 import {normalizeAppMessage} from '../security/ai-app-message.js';
-import {newId} from '../../core/id.js';
+import {newId} from '../../core/id.ts';
 import {AI_CHAT_INPUT_LIMIT} from '../core/ai-constants.js';
 
 // 信箱深度（pending 条数）上限：满则拒收回执——会话投递可丢，结算 / 提问只合并不丢弃（§4.12.4）。

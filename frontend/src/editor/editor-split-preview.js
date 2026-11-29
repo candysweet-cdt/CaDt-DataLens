@@ -7,7 +7,7 @@
 // patchMarkdownPreview / renderMarkdownBlocksHtml 的转发箭头。
 import {iconSvg} from '../core/icons.js';
 import {imagePickPoint, formatColorHex, formatColorRgb} from '../core/image-pick.js';
-import {formatBytes} from '../core/humanize.js';
+import {formatBytes} from '../core/humanize.ts';
 
 export function createEditorSplitPreview(deps) {
 

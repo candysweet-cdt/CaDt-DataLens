@@ -3,7 +3,7 @@
 // 缓存直删，数据进回收站，WebView2 相关的两项排到下次启动前执行。
 
 import {createSelect, createSwitch} from '../core/form-controls.js';
-import {formatBytes} from '../core/humanize.js';
+import {formatBytes} from '../core/humanize.ts';
 import {kvGet} from '../core/kv-store.js';
 import {AUTO_CLEAN_LAST_KEY} from '../core/storage-keys.js';
 

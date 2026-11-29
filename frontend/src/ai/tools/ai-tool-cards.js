@@ -5,7 +5,7 @@ import {iconSvg} from '../../core/icons.js';
 import {createFileIcon} from '../../core/fileicons.js';
 import {enhanceWidgets, parkPendingWidgets, restoreParkedWidgets} from '../../core/widget.js';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.js';
-import {parseJson} from '../../core/json-safe.js';
+import {parseJson} from '../../core/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.js';
 import {agentLevelText} from '../group/ai-team-model.js';
 import {formatCommandDuration} from './ai-terminal-tools.js';

@@ -4,7 +4,7 @@
 // 旧版单模型字段（model / maxTokens / contextWindow / …）保留为激活条目的镜像，
 // 旧版本 exe 回滚后仍能读到一份可用配置；新逻辑一律以 models[] 为准。
 import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../usage/ai-usage-templates.js';
-import {newId} from '../../core/id.js';
+import {newId} from '../../core/id.ts';
 
 export const CONTEXT_WINDOW_MIN = 2048;
 export const CONTEXT_WINDOW_MAX = 8388608; // 8M tokens

@@ -13,7 +13,7 @@
 
 import {createInput} from '../core/form-controls.js';
 import {copyTextToClipboard} from '../core/clipboard.js';
-import {randomIdSuffix} from '../core/id.js';
+import {randomIdSuffix} from '../core/id.ts';
 import {iconSvg} from '../core/icons.js';
 import {overlayStack} from '../core/overlay-stack.js';
 
@@ -219,7 +219,7 @@ export function detailDrawer(o = {}) {
 }
 
 // 完整时间 / 相对时间：统一到 core/humanize.js，这里 re-export 供应用页面沿用。
-export {formatFullTime, relativeTime} from '../core/humanize.js';
+export {formatFullTime, relativeTime} from '../core/humanize.ts';
 
 /**
  * 复制按钮：点击把 text 写入剪贴板并 flash 反馈。

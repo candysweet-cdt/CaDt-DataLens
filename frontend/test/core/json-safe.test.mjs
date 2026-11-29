@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {parseJson} from '../../src/core/json-safe.js';
+import {parseJson} from '../../src/core/json-safe.ts';
 
 test('parseJson：合法 JSON 原样返回', () => {
     assert.deepEqual(parseJson('[1,2]', []), [1, 2]);

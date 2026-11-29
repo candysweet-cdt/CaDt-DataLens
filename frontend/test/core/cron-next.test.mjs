@@ -4,7 +4,7 @@
 // 时间断言全部用本地时区构造（new Date(y, m, d, ...)），不依赖运行机时区。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseCronSpec, cronNextAfter, cronNextTimes} from '../../src/core/cron-next.js';
+import {parseCronSpec, cronNextAfter, cronNextTimes} from '../../src/core/cron-next.ts';
 
 test('解析：5 字段合法通过；字段数 / 步进 / 范围 / 数值 / 空字段报错（文案与 Go 侧同源）', () => {
     assert.ok(parseCronSpec('*/5 * * * *').ok);

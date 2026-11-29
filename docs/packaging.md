@@ -12,7 +12,7 @@
 | 工具 | 用途 | 获取方式 |
 | --- | --- | --- |
 | Go 1.26+ | 编译后端 | 系统安装 |
-| Node.js 20.19+ / 22.12+ | 构建前端 | 系统安装 |
+| Node.js 22.18+ | 构建前端（原生类型剥离，跑 `.ts` 测试） | 系统安装 |
 | Wails CLI v3.1.0（`wails3`） | 生成 Windows 图标/清单/版本资源（syso） | `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0` |
 | NSIS 3（`makensis`） | 生成安装包 | 安装 [NSIS](https://nsis.sourceforge.io/)，或用便携版目录 |
 | `signtool` | 代码签名 | Windows SDK，或 NuGet 包 `Microsoft.Windows.SDK.BuildTools` |

@@ -24,7 +24,7 @@ function listJs(dir, out = []) {
     for (const name of readdirSync(dir)) {
         const abs = join(dir, name);
         if (statSync(abs).isDirectory()) listJs(abs, out);
-        else if (name.endsWith('.js')) out.push(abs);
+        else if (name.endsWith('.js') || name.endsWith('.ts')) out.push(abs);
     }
     return out;
 }

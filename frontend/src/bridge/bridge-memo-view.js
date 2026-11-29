@@ -6,7 +6,7 @@ import {iconSvg} from '../core/icons.js';
 import {copyImageUrlToClipboard, dataUrlToFile} from '../core/image-clipboard.js';
 import {createInput, createTextarea} from '../core/form-controls.js';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
-import {escapeHtml} from '../core/escape.js';
+import {escapeHtml} from '../core/escape.ts';
 import {kvGet, kvSet} from '../core/kv-store.js';
 import {overlayStack} from '../core/overlay-stack.js';
 import {placePopover} from '../core/popover-position.js';

@@ -106,6 +106,17 @@ test('createComboSelect：结构、初值回填、value getter、setItems 替换
     assert.ok(!body.children.includes(panel));
 });
 
+test('createComboSelect：setValue 回填选中值（载入历史用），写回 label 且 value getter 同步', () => {
+    const combo = createComboSelect({items: ITEMS, value: 'glm-4.7'});
+    combo.setValue('zeta');
+    assert.equal(combo.value, 'zeta');
+    assert.equal(combo.control.value, 'Zeta');
+    // 不在候选里的值照常记下（调用方保证候选就绪，与 setItems 语义一致）
+    combo.setValue('custom-method');
+    assert.equal(combo.value, 'custom-method');
+    assert.equal(combo.control.value, 'custom-method');
+});
+
 test('createComboSelect：聚焦开面板 → 输入过滤 → 点候选选中关面板并派发 change', () => {
     const seen = [];
     const combo = createComboSelect({items: ITEMS, value: 'glm-4.7', onChange: (e) => seen.push(e.type)});

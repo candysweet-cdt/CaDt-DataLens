@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {newId, randomIdSuffix} from '../../src/core/id.js';
+import {newId, randomIdSuffix} from '../../src/core/id.ts';
 
 const BASE36 = /^[0-9a-z]*$/;
 

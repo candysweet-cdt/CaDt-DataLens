@@ -28,7 +28,7 @@ import {
     aiSafeFileStem,
 } from '../core/ai-constants.js';
 import {isTransientSession} from './ai-session-scope.js';
-import {newId} from '../../core/id.js';
+import {newId} from '../../core/id.ts';
 
 // ---------- 磁盘适配 ----------
 

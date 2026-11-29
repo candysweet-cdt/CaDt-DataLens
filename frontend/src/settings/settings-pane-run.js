@@ -3,7 +3,7 @@
 // 配置语义：带 file 的绑定目标文件（标题栏 ▶ / F5 直接运行那个文件），不带的为旧版参数预设。
 import {RECIPES, SELF_TEST, configRowSubtitle, extOf} from '../terminal/run.js';
 import {createInput} from '../core/form-controls.js';
-import {newId} from '../core/id.js';
+import {newId} from '../core/id.ts';
 
 export function createSettingsPaneRun(deps) {
 
