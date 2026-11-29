@@ -10,17 +10,58 @@ import {isSessionMissing} from './db-sessions.ts';
 import {normalizeCompletionSettings, isAceCompletionCapable, enableAceCompletion} from '../core/completion.js';
 import {createSqlCompletion} from './db-completion.ts';
 
-export function createDbQueryEditor(deps) {
+// 边界动态数据（会话 / 查询结果 / 后端 outcome / Ace 实例）按读写字段收窄。
+type Dict = Record<string, any>;
+interface SqlResult {columns?: unknown[]; rows?: unknown[]; nulls?: unknown[]; message?: string; elapsedMs?: unknown; truncated?: boolean}
+interface QueryOutcome {
+    status?: string; confirm?: string; message?: string; result?: SqlResult;
+    results?: Array<{sql: string, result: SqlResult, wrote?: boolean}>;
+    writes?: number; statements?: number;
+}
+interface ResultEntry {sql: string; result: SqlResult; wrote?: boolean}
+interface SessionLike {id: string; kind?: string; name?: string; server?: string}
+
+// Ace 编辑器实例（外部库动态对象，按本模块用到的成员收窄）。
+interface AceEditor {
+    setValue?: (v: string) => void;
+    getValue: () => string;
+    setOptions: (o: Dict) => void;
+    setOption: (k: string, v: unknown) => void;
+    setFontSize?: (n: number) => void;
+    session: {setMode: (m: string) => void; on: (ev: string, fn: () => void) => void};
+    commands: {addCommand: (c: Dict) => void};
+    execCommand?: (name: string) => void;
+    resize: () => void;
+    destroy: () => void;
+}
+interface AceLib {edit: (el: HTMLElement) => AceEditor}
+// textarea 兜底控件（createTextarea 返回 {control}）。
+interface TextareaCtl {control: HTMLTextAreaElement; element: HTMLElement}
+
+interface QueryEditorDeps {
+    settings?: Dict;
+    backend: Dict & {
+        DBQuery: (sid: string, qid: string, sql: string, confirmed: boolean, limit: number) => Promise<QueryOutcome>;
+        DBCancel: (sid: string, qid: string) => Promise<unknown>;
+    };
+    flash: (msg: string, isError?: boolean) => void;
+    enhanceSelect?: (el: HTMLElement) => void;
+    logActivity?: (action: string, target: string, meta: Dict) => void;
+    sessionLost?: () => Promise<boolean>;
+    sessionRecovered?: () => void;
+}
+
+export function createDbQueryEditor(deps: QueryEditorDeps) {
 
 const el = document.createElement('div');
 el.className = 'db-query';
 
-let session = null;
+let session: SessionLike | null = null;
 let runningQueryID = 0; // 自增查询号：取消与两阶段确认都对准这一次
 let lastSQL = '';   // 被确认横幅锁定的语句：确认执行只跑这条（编辑输入框即失效）
 
 // placeholderText 按会话方言切换提示（Redis：每行一条命令）
-function placeholderText(kind) {
+function placeholderText(kind: unknown): string {
     return kind === 'redis'
         ? 'GET key …（Ctrl+Enter 执行；每行一条命令，写命令需开启「允许编辑」）'
         : 'SELECT … （Ctrl+Enter 执行；多条语句逐条分类，任一条非只读即整批拒）';
@@ -76,57 +117,58 @@ sqlAceWrap.className = 'db-sql-ace-wrap';
 const sqlAceEl = document.createElement('div');
 sqlAceEl.className = 'db-sql-ace';
 sqlAceWrap.appendChild(sqlAceEl);
-let sqlEditor = null; // Ace 实例（可用时）
-let sqlResizeObserver = null; // 容器尺寸观察器：dispose 时必须 disconnect
-let sqlInput = null;  // textarea 兜底（Ace 不可用时）
-let sqlCompletion = null;
+let sqlEditor: AceEditor | null = null; // Ace 实例（可用时）
+let sqlResizeObserver: ResizeObserver | null = null; // 容器尺寸观察器：dispose 时必须 disconnect
+let sqlInput: TextareaCtl | null = null;  // textarea 兜底（Ace 不可用时）
+let sqlCompletion: ReturnType<typeof createSqlCompletion> | null = null;
 
-function getSqlText() {
+function getSqlText(): string {
     if (sqlEditor) return sqlEditor.getValue();
     if (sqlInput) return sqlInput.control.value;
     return '';
 }
 
 try {
-    const ace = window.ace;
+    const ace = (window as unknown as {ace?: AceLib}).ace;
     if (ace && typeof ace.edit === 'function') {
-        sqlEditor = ace.edit(sqlAceEl);
-        sqlEditor.setOptions({showPrintMargin: false, useSoftTabs: true, tabSize: 2});
-        try { sqlEditor.setFontSize((deps.settings && deps.settings.editorFont) || 15); } catch (e) {}
-        sqlEditor.session.setMode('ace/mode/sql');
-        try { sqlEditor.setOption('placeholder', placeholderText(null)); } catch (e) {}
+        const ed = ace.edit(sqlAceEl);
+        sqlEditor = ed;
+        ed.setOptions({showPrintMargin: false, useSoftTabs: true, tabSize: 2});
+        try { ed.setFontSize!((deps.settings && deps.settings.editorFont) || 15); } catch {}
+        ed.session.setMode('ace/mode/sql');
+        try { ed.setOption('placeholder', placeholderText(null)); } catch {}
         // 容器脱离/进入 DOM、三栏尺寸变化都要 resize（Ace 只监听 window resize 不够）。
         // 实例必须存下来：不 disconnect 的话浏览器会一直持有 wrap → 闭包 → 编辑器，
         // 断线重连重建时旧实例全部滞留。
         try {
             if (typeof ResizeObserver === 'function') {
-                sqlResizeObserver = new ResizeObserver(() => { try { sqlEditor.resize(); } catch (e) {} });
+                sqlResizeObserver = new ResizeObserver(() => { try { ed.resize(); } catch {} });
                 sqlResizeObserver.observe(sqlAceWrap);
             }
-        } catch (e) {}
+        } catch {}
         // 执行键位：Ctrl/Cmd+Enter（原 textarea keydown 的等价物）
-        sqlEditor.commands.addCommand({
+        ed.commands.addCommand({
             name: 'cadtSqlRun',
             bindKey: 'Ctrl-Enter|Command-Enter',
             exec: () => run(false),
         });
         // 横幅弹出后改动输入框 = 被锁定的语句作废，横幅收起（原 textarea input 事件的等价物）
-        sqlEditor.session.on('change', () => {
+        ed.session.on('change', () => {
             if (!confirmBar.classList.contains('hidden')) hideConfirm();
         });
         // 补全：方言关键词 + 库/表/视图 + 列（点号/别名上下文）；Alt-/ 备用触发键
         // （Ctrl+Space 被 Windows 中文输入法占成中英切换）
         const comp = normalizeCompletionSettings(deps.settings);
         if (comp.sql && isAceCompletionCapable(ace)) {
-            sqlCompletion = createSqlCompletion({backend: deps.backend, getSession: () => session});
-            enableAceCompletion(sqlEditor, [sqlCompletion.completer], comp.live);
+            sqlCompletion = createSqlCompletion({backend: deps.backend as any, getSession: () => (session as any)});
+            enableAceCompletion(ed as any, [sqlCompletion.completer], comp.live);
             try {
-                sqlEditor.commands.addCommand({
+                ed.commands.addCommand({
                     name: 'cadtSqlAltSlash',
                     bindKey: 'Alt-/',
-                    exec: () => sqlEditor.execCommand('startAutocomplete'),
+                    exec: () => ed.execCommand!('startAutocomplete'),
                 });
-            } catch (e) {}
+            } catch {}
         }
     }
 } catch (e) {
@@ -134,18 +176,19 @@ try {
     sqlEditor = null;
 }
 if (!sqlEditor) {
-    sqlInput = createTextarea({
+    const ti = createTextarea({
         rows: 5,
         placeholder: placeholderText(null),
         spellcheck: false,
-    });
-    sqlInput.control.addEventListener('keydown', (ev) => {
+    }) as unknown as TextareaCtl;
+    sqlInput = ti;
+    ti.control.addEventListener('keydown', (ev) => {
         if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
             ev.preventDefault();
             run(false);
         }
     });
-    sqlInput.control.addEventListener('input', () => {
+    ti.control.addEventListener('input', () => {
         if (!confirmBar.classList.contains('hidden')) hideConfirm();
     });
 }
@@ -162,12 +205,12 @@ const empty = document.createElement('div');
 empty.className = 'db-query-empty';
 empty.textContent = '连接会话的查询结果在这里显示；选中对象树里的表也可直接浏览数据。';
 
-let curResults = []; // 本次的逐条结果（{sql, result, wrote}；mock 无 results 时兜底单条）
-let curTab = 'output'; // 当前结果 tab（'output' 或 'r<idx>'）
+let curResults: ResultEntry[] = []; // 本次的逐条结果（{sql, result, wrote}；mock 无 results 时兜底单条）
+let curTab: string = 'output'; // 当前结果 tab（'output' 或 'r<idx>'）
 
-el.append(toolbar, confirmBar, sqlEditor ? sqlAceWrap : sqlInput.element, status, rtabs, outputView, resultGrid.el, empty);
+el.append(toolbar, confirmBar, sqlEditor ? sqlAceWrap : sqlInput!.element, status, rtabs, outputView, resultGrid.el, empty);
 
-function renderTabs() {
+function renderTabs(): void {
     rtabs.textContent = '';
     if (!curResults.length) {
         rtabs.classList.add('hidden');
@@ -175,7 +218,7 @@ function renderTabs() {
         return;
     }
     rtabs.classList.remove('hidden');
-    const mk = (id, label, count) => {
+    const mk = (id: string, label: string, count?: unknown): HTMLButtonElement => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'db-query-rtab' + (curTab === id ? ' active' : '');
@@ -190,13 +233,13 @@ function renderTabs() {
         n++;
         rtabs.appendChild(mk('r' + i, '#' + (i + 1) + ' ' + short(i, r.sql), r.result.rows ? r.result.rows.length : 0));
     });
-    function short(idx, s) {
+    function short(idx: number, s: unknown): string {
         const t = String(s || '').replace(/\s+/g, ' ').trim();
         return t.length > 18 ? t.slice(0, 18) + '…' : t || ('语句 ' + (idx + 1));
     }
 }
 
-function showTab(id) {
+function showTab(id: string): void {
     curTab = id;
     renderTabs();
     const isOut = id === 'output';
@@ -211,7 +254,7 @@ function showTab(id) {
     }
 }
 
-function renderOutput() {
+function renderOutput(): void {
     outputView.textContent = '';
     for (let i = 0; i < curResults.length; i++) {
         const r = curResults[i];
@@ -236,7 +279,7 @@ function renderOutput() {
     outputView.appendChild(total);
 }
 
-function setSession(s) {
+function setSession(s: SessionLike | null): void {
     session = s;
     lastSQL = '';
     if (sqlCompletion) sqlCompletion.reset(); // 换会话 = 补全元数据缓存整体作废
@@ -253,22 +296,22 @@ function setSession(s) {
     status.textContent = s ? '' : '没有活动连接';
 }
 
-function setRunning(running) {
+function setRunning(running: boolean): void {
     runBtn.disabled = running;
     cancelBtn.hidden = !running;
 }
 
-function showConfirm(reason, message) {
+function showConfirm(reason: unknown, message: unknown): void {
     confirmMsg.textContent = '【' + confirmReasonLabel(reason) + '】' + (message || '');
     confirmBar.classList.remove('hidden');
 }
 
-function hideConfirm() {
+function hideConfirm(): void {
     lastSQL = ''; // 横幅失效 = 锁定的语句作废（用户改了输入框或主动放弃）
     confirmBar.classList.add('hidden');
 }
 
-async function run(forceConfirm) {
+async function run(forceConfirm: boolean): Promise<void> {
     if (!session) {
         deps.flash('没有活动连接', true);
         return;
@@ -314,11 +357,11 @@ async function run(forceConfirm) {
             status.textContent = parts.join(' · ');
         }
         // 写语句留痕：连接/库/类型摘要，不含参数值（方案 §5.3）
-        if (outcome && outcome.writes > 0 && deps.logActivity) {
+        if (outcome && (outcome.writes as number) > 0 && deps.logActivity) {
             deps.logActivity('db.exec', sessionLabel(session), {kind: session.kind, writes: outcome.writes, statements: outcome.statements});
         }
         // 补全缓存失效：写语句 / DDL 后让对象与列清单下次重拉（DDL 让下次 DBDescribe 带 noCache）
-        if (sqlCompletion) sqlCompletion.noteQueryOutcome(outcome, sql);
+        if (sqlCompletion) sqlCompletion.noteQueryOutcome(outcome as any, sql);
     } catch (e) {
         if (myRun !== runningQueryID) return;
         // 会话被空闲回收：自动重连，成功后重建控制台（session 换新，用户重跑即可）
@@ -337,14 +380,14 @@ async function run(forceConfirm) {
         outputView.classList.add('hidden');
         resultGrid.el.classList.remove('hidden');
         empty.hidden = false;
-        empty.textContent = String(e && e.message || e);
-        deps.flash('SQL 执行失败：' + (e && e.message || e), true);
+        empty.textContent = String((e as {message?: string} | null)?.message || e);
+        deps.flash('SQL 执行失败：' + String((e as {message?: string} | null)?.message || e), true);
     } finally {
         if (myRun === runningQueryID) setRunning(false);
     }
 }
 
-function sessionLabel(s) {
+function sessionLabel(s: SessionLike | null): string {
     return s ? (s.kind + ':' + s.name + (s.server ? '@' + s.server : '')) : '';
 }
 
@@ -358,7 +401,7 @@ confirmNo.addEventListener('click', hideConfirm);
 
 // dispose 解绑编辑器侧资源（ResizeObserver / Ace 实例）。
 // 卸载链 db-tab-views 会在 tabUnmount 时调用。
-function dispose() {
+function dispose(): void {
     if (sqlResizeObserver) {
         try { sqlResizeObserver.disconnect(); } catch (e) {}
         sqlResizeObserver = null;
