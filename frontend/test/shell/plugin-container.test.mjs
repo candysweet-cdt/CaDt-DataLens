@@ -1,7 +1,7 @@
 // plugin-container 单测：服务提供 / 查找 / 替换 / 就绪等待 / 撤销（S4 平台原语）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPluginContainer} from '../../src/shell/plugin-container.js';
+import {createPluginContainer} from '../../src/shell/plugin-container.ts';
 
 test('provide + get + has + require', () => {
     const box = createPluginContainer();

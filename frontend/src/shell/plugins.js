@@ -4,7 +4,7 @@ import {registerPluginFormat, unregisterAllPluginFormats} from '../core/formats.
 import {themeRegistry} from '../core/theme-registry.js';
 import {createHookBus} from '../core/hook-bus.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.js';
-import {createPluginContainer} from './plugin-container.js';
+import {createPluginContainer} from './plugin-container.ts';
 import {orderByDependencies} from './plugin-dependencies.js';
 import {clearPluginAIProviders, getPluginAIProviders, registerPluginAIProvider} from './plugin-ai-providers.js';
 import {normalizePluginCommand} from './plugin-commands-model.js';

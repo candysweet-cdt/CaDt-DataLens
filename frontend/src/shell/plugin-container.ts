@@ -27,12 +27,10 @@ const NAME_RULE = /^[a-z0-9][a-z0-9._:/-]*$/i;
 /** 默认就绪等待上限（毫秒）。插件加载期多为同步，5s 足够；超时按「服务未提供」报错。 */
 export const CONTAINER_READY_TIMEOUT_MS = 5000;
 
-/**
- * @typedef {{name: string, value: any, owner: string, group: string, providedAt: number, dispose?: () => void}} ServiceRecord
- */
+type ServiceRecord = { name: string; value: any; owner: string; group: string; providedAt: number; dispose?: () => void; };
 
 /** 复合 slot key：group 与 name 用 NUL 分隔（name 规则不允许 NUL，无歧义）。 */
-function slotKey(name, group) {
+function slotKey(name: unknown, group: unknown): string {
     return String(group || '') + '\u0000' + name;
 }
 
@@ -40,19 +38,19 @@ function slotKey(name, group) {
  * 创建容器。
  * @param {{logf?: (message: string) => void, timeoutMs?: number}} [options]
  */
-export function createPluginContainer(options = {}) {
+export function createPluginContainer(options: { logf?: (message: string) => void; timeoutMs?: number; } = {}) {
     const logf = typeof options.logf === 'function' ? options.logf : () => {};
     const defaultTimeout = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : CONTAINER_READY_TIMEOUT_MS;
-    /** @type {Map<string, ServiceRecord>} */
-    const services = new Map();
-    /** @type {Map<string, Array<{resolve: (v:any)=>void, reject: (e:Error)=>void, timer: any}>>} */
-    const waiters = new Map();
-    /** @type {Map<string, ServiceRecord>} effect 记录（与 services 分开，避免污染服务清单） */
-    const effects = new Map();
+    
+    const services: Map<string, ServiceRecord> = new Map();
+    
+    const waiters: Map<string, Array<{ resolve: (v: any) => void; reject: (e: Error) => void; timer: any; }>> = new Map();
+    
+    const effects: Map<string, ServiceRecord> = new Map();
     let effectSeq = 0;
     let disposed = false;
 
-    function assertName(name) {
+    function assertName(name: unknown): string {
         const value = String(name == null ? '' : name).trim();
         if (!value) throw new Error('[plugin-container] 服务名不能为空');
         if (!NAME_RULE.test(value)) {
@@ -61,14 +59,14 @@ export function createPluginContainer(options = {}) {
         return value;
     }
 
-    function settleWaiters(name, ok, value) {
+    function settleWaiters(name: string, ok: boolean, value: unknown): void {
         const list = waiters.get(name);
         if (!list || !list.length) return;
         waiters.delete(name);
         for (const item of list) {
             clearTimeout(item.timer);
             if (ok) item.resolve(value);
-            else item.reject(value);
+            else item.reject(value as Error);
         }
     }
 
@@ -80,7 +78,7 @@ export function createPluginContainer(options = {}) {
      * @param {{owner?: string, group?: string, replace?: boolean, dispose?: () => void}} [opts]
      * @returns {() => void} 撤销函数（只撤自己提供的那一份；已被替换时是空操作）
      */
-    function provide(name, value, opts = {}) {
+    function provide(name: string, value: unknown, opts: { owner?: string; group?: string; replace?: boolean; dispose?: () => void; } = {}): () => void {
         if (disposed) throw new Error('[plugin-container] 容器已释放');
         const key = assertName(name);
         const owner = String(opts.owner || '');
@@ -94,11 +92,11 @@ export function createPluginContainer(options = {}) {
         }
         if (existing && typeof existing.dispose === 'function' && existing.value !== value) {
             try { existing.dispose(); } catch (e) {
-                logf('[plugin-container] 旧服务的 dispose 抛错 ' + key + '：' + ((e && e.message) || e));
+                logf('[plugin-container] 旧服务的 dispose 抛错 ' + key + '：' + String((e as {message?: string} | null)?.message || e));
             }
         }
-        /** @type {ServiceRecord} */
-        const record = {
+        
+        const record: ServiceRecord = {
             name: key,
             value,
             owner,
@@ -116,14 +114,14 @@ export function createPluginContainer(options = {}) {
             // 自己的 dispose，否则插件用 off() 主动撤服务时定时器 / 子资源会静默泄漏。
             if (typeof record.dispose === 'function') {
                 try { record.dispose(); } catch (e) {
-                    logf('[plugin-container] 撤销时 dispose 抛错 ' + key + '：' + ((e && e.message) || e));
+                    logf('[plugin-container] 撤销时 dispose 抛错 ' + key + '：' + String((e as {message?: string} | null)?.message || e));
                 }
             }
         };
     }
 
     /** 查找记录：先认同组（slotKey(name, group)），再回落全局（group=''）。 */
-    function recordOf(name, group) {
+    function recordOf(name: unknown, group: unknown): ServiceRecord | null {
         const key = String(name || '');
         const g = String(group || '');
         if (g) {
@@ -133,18 +131,18 @@ export function createPluginContainer(options = {}) {
         return services.get(slotKey(key, '')) || null;
     }
 
-    function has(name, opts = {}) {
+    function has(name: unknown, opts: {group?: string} = {}): boolean {
         return !!recordOf(name, opts.group);
     }
 
     /** 取服务，缺失返回 undefined（不抛）。给「有就用、没有就降级」的场景。 */
-    function get(name, opts = {}) {
+    function get(name: unknown, opts: {group?: string} = {}): unknown {
         const record = recordOf(name, opts.group);
         return record ? record.value : undefined;
     }
 
     /** 取服务，缺失抛错。给「必须有」的场景——错误信息带上已注册的 key，便于排查拼写。 */
-    function requireService(name, opts = {}) {
+    function requireService(name: unknown, opts: {group?: string} = {}): unknown {
         const key = String(name || '');
         const record = recordOf(key, opts.group);
         if (!record) {
@@ -162,7 +160,7 @@ export function createPluginContainer(options = {}) {
      * @param {{timeoutMs?: number, group?: string}} [opts]
      * @returns {Promise<any>}
      */
-    function whenReady(name, opts = {}) {
+    function whenReady(name: string, opts: { timeoutMs?: number; group?: string; } = {}): Promise<any> {
         const key = assertName(name);
         const group = String(opts.group || '');
         const slot = slotKey(key, group);
@@ -190,11 +188,11 @@ export function createPluginContainer(options = {}) {
      * @param {{timeoutMs?: number, group?: string}} [opts]
      * @returns {Promise<Record<string, any>>}
      */
-    async function inject(names, opts = {}) {
+    async function inject(names: string[], opts: { timeoutMs?: number; group?: string; } = {}): Promise<Record<string, any>> {
         const wanted = Array.isArray(names) ? names.map((n) => assertName(n)) : [];
         const values = await Promise.all(wanted.map((name) => whenReady(name, opts)));
-        /** @type {Record<string, any>} */
-        const out = {};
+        
+        const out: Record<string, any> = {};
         wanted.forEach((name, index) => { out[name] = values[index]; });
         return out;
     }
@@ -207,7 +205,7 @@ export function createPluginContainer(options = {}) {
      * @param {{owner?: string, group?: string}} [opts]
      * @returns {() => void} 手动撤销函数（幂等）
      */
-    function effect(fn, opts = {}) {
+    function effect(fn: () => (void | (() => void)), opts: { owner?: string; group?: string; } = {}): () => void {
         if (disposed) throw new Error('[plugin-container] 容器已释放');
         if (typeof fn !== 'function') throw new Error('[plugin-container] effect 必须是函数');
         const owner = String(opts.owner || '');
@@ -219,7 +217,7 @@ export function createPluginContainer(options = {}) {
             const ret = fn();
             if (typeof ret === 'function') cleanup = ret;
         } catch (e) {
-            logf('[plugin-container] effect 抛错 ' + id + '：' + ((e && e.message) || e));
+            logf('[plugin-container] effect 抛错 ' + id + '：' + String((e as {message?: string} | null)?.message || e));
         }
         const record = {
             name: id,
@@ -232,7 +230,7 @@ export function createPluginContainer(options = {}) {
                 undone = true;
                 if (typeof cleanup === 'function') {
                     try { cleanup(); } catch (e) {
-                        logf('[plugin-container] effect 清理抛错 ' + id + '：' + ((e && e.message) || e));
+                        logf('[plugin-container] effect 清理抛错 ' + id + '：' + String((e as {message?: string} | null)?.message || e));
                     }
                 }
             },
@@ -247,16 +245,16 @@ export function createPluginContainer(options = {}) {
     }
 
     /** 执行一条记录的 disposer（统一吞错，不打断其余撤销）。 */
-    function runDispose(record, label) {
+    function runDispose(record: ServiceRecord, label: string): void {
         if (typeof record.dispose === 'function') {
             try { record.dispose(); } catch (e) {
-                logf('[plugin-container] dispose 抛错 ' + label + '：' + ((e && e.message) || e));
+                logf('[plugin-container] dispose 抛错 ' + label + '：' + String((e as {message?: string} | null)?.message || e));
             }
         }
     }
 
     /** 撤销某个 owner 提供的全部服务与 effect，返回条数（服务 + effect 合计）。 */
-    function disposeOwner(owner) {
+    function disposeOwner(owner: unknown): number {
         const who = String(owner || '');
         if (!who) return 0;
         let removed = 0;
