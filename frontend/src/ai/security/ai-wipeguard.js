@@ -527,21 +527,21 @@ export function createAIWipeguard(deps) {
         // （插件更新删旧目录再复制：旧文件消失半程不该算破坏）。
         const removedPaths = (payload && Array.isArray(payload.removed)) ? payload.removed : [];
         const presentPaths = (payload && Array.isArray(payload.present)) ? payload.present : [];
-        const prevSeq = (entry.watchWindow && entry.watchWindow.seq) || 0;
-        entry.watchWindow = registerDeleteEvents(entry.watchWindow, removedPaths, now, presentPaths);
+        const prevWindow = entry.watchWindow || {events: [], seq: 0};
+        const prevSeq = prevWindow.seq || 0;
+        entry.watchWindow = registerDeleteEvents(prevWindow, removedPaths, now, presentPaths);
         // 演练可观测性（方案 §6.1 D1）：`watchWindow.seq` 是纯函数内部值，不打日志就无法
         // 用机械判据区分「换根后窗口清零」与「窗口延续」——只能靠告警 reason 里的 N 猜。
-        // 但判据只能是「窗口 seq 有增量」而不是「原批事件非空」：watcher 每批变更都会推
-        // 事件，git status 写 `.git/index.lock`、构建写 dist、应用写 .cadt 都是批批都有，
-        // 而这些路径全被排除表滤掉、seq 不动（2026-11-26 实录：工作区里有 git 轮询时调试台
-        // 每秒刷一条 `seq=0 events=0 removed=0`，纯噪音）。真实删除/重建仍有增量，
-        // 再叠同根 2s 节流防事件洪峰刷屏。debug 级别：只进调试台，不影响正常用户。
-        const delta = ((entry.watchWindow && entry.watchWindow.seq) || 0) - prevSeq;
-        if (delta > 0 && now - (entry.lastWindowLogAt || 0) >= WIPEGUARD_WINDOW_LOG_MIN_MS) {
+        // 判据必须是「新增未排除的删除事件」：seq 也会被 present（修改 / 重建）推进，
+        // git status、构建写 dist、应用写 .cadt 因而能刷出 `events=0 removed=0 delta=1`
+        // （2026-11-29 实录）。被排除的路径与同路径重复删除同样不进窗口，不能因为原批
+        // removed 非空就打日志；再叠同根 2s 节流防真实删除洪峰刷屏。
+        const deletedDelta = entry.watchWindow.events.length - prevWindow.events.length;
+        if (deletedDelta > 0 && now - (entry.lastWindowLogAt || 0) >= WIPEGUARD_WINDOW_LOG_MIN_MS) {
             entry.lastWindowLogAt = now;
             console.debug('[wipeguard] 窗口 N/seq', root, 'seq=' + entry.watchWindow.seq,
                 'events=' + entry.watchWindow.events.length, 'removed=' + removedPaths.length,
-                'delta=' + delta);
+                'delta=' + deletedDelta);
         }
         if (shouldAlarmFromWatch(entry.watchWindow, now)) armSettle(entry);
     }

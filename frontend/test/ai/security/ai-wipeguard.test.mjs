@@ -405,22 +405,25 @@ test('handleWorkspaceEvent：只计 removed 事件——added/modified（回灌/
     assert.equal(backend.calls.alarms.length, 1);
 });
 
-test('handleWorkspaceEvent：整批事件都被排除表滤掉时不打「窗口 N/seq」日志（调试台防刷屏）', async () => {
+test('handleWorkspaceEvent：没有新增有效删除时不打「窗口 N/seq」日志（调试台防刷屏）', async () => {
     const {ctrl} = makeController();
     const logs = [];
     const orig = console.debug;
     console.debug = (...a) => logs.push(a);
     try {
-        // 真实形态（2026-11-26 实录）：git status 写 .git/index.lock、应用写 .cadt、构建写 dist，
-        // 每批都推事件但全被 wipeGuardSkipPath 滤掉、窗口 seq 不动 —— 这些批次不该刷调试台。
+        // 被排除表滤掉的删除、修改 / 重建、窗口内同路径重复删除都不该刷调试台。
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['.git/index.lock'], present: ['.git/index.lock'], overflow: false});
         ctrl.handleWorkspaceEvent({root: 'D:/demo', present: ['.cadt/logs/2026/11/2026-11-26.md'], overflow: false});
         ctrl.handleWorkspaceEvent({root: 'D:/demo', present: ['frontend/dist/assets/index.js', 'node_modules/x/index.js'], overflow: false});
-        assert.equal(logs.length, 0, '被排除的事件不进窗口，也不该打日志');
-        // 真删除仍要留可观测性（演练 §6.1 D1 靠这条日志区分「换根清零」与「窗口延续」）
+        ctrl.handleWorkspaceEvent({root: 'D:/demo', present: ['src/edited.js'], overflow: false});
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['src/gone.js'], overflow: false});
-        assert.equal(logs.length, 1, '窗口 seq 有增量时照常记一条');
+        ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['src/gone.js'], overflow: false});
+        assert.equal(logs.length, 1, '只有首次真删除记一条，present 与重复 removed 不追加');
         assert.match(String(logs[0][0]), /窗口 N\/seq/);
+        assert.equal(logs[0][5], 'delta=1', '日志 delta 只统计新增删除');
+        // 再出现一个真删除仍保留可观测性（演练 §6.1 D1 靠这条日志区分「换根清零」与「窗口延续」）。
+        ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['src/gone2.js'], overflow: false});
+        assert.equal(logs.length, 1, '同根 2s 节流仍然生效');
     } finally {
         console.debug = orig;
     }

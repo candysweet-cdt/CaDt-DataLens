@@ -173,6 +173,48 @@ export function memoDerivedNumbers(doc) {
   return {blocks, items};
 }
 
+// filterMemoForJump 面板内跳转搜索的纯过滤：块标题 / 条目标题 / 正文 / 标签做小写子串匹配。
+// 直接读 doc.blocks[].items，不经过 DOM，因此折叠块里的条目同样能命中（修掉旧平铺菜单
+// 「折叠块条目看不到」的缺陷）。返回扁平结果数组，按文档顺序；块自身命中时带出其全部条目。
+// 序号取自 memoDerivedNumbers，与面板 / AI / 导出同源，仅作显示，定位一律用 id。
+export function filterMemoForJump(doc, query) {
+  const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  const out = [];
+  if (!q || !doc || !Array.isArray(doc.blocks)) return out;
+  const derived = memoDerivedNumbers(doc);
+  const hit = (s) => String(s == null ? '' : s).toLowerCase().indexOf(q) >= 0;
+  const excerpt = (text) => {
+    const body = String(text == null ? '' : text).split('\n').join(' ').trim();
+    return body.length > 40 ? body.slice(0, 40) + '…' : (body || '（空）');
+  };
+  doc.blocks.forEach((block, bi) => {
+    if (!block || typeof block !== 'object') return;
+    const blockHit = hit(block.title);
+    const items = Array.isArray(block.items) ? block.items : [];
+    if (blockHit) {
+      out.push({
+        kind: 'block', id: block.id, number: derived.blocks.get(block.id), blockIndex: bi,
+        label: String(block.title || '（无标题分组）'), snippet: items.length + ' 项',
+      });
+    }
+    items.forEach((item, ii) => {
+      if (!item || typeof item !== 'object') return;
+      const itemHit = hit(item.title) || hit(item.text) ||
+        (Array.isArray(item.tags) && item.tags.some(hit));
+      // 块自身命中时带出全部条目；否则只收条目自身命中的
+      if (!blockHit && !itemHit) return;
+      out.push({
+        kind: 'item', id: item.id, number: derived.items.get(item.id),
+        blockIndex: bi, itemIndex: ii,
+        label: item.title ? String(item.title) : excerpt(item.text),
+        snippet: item.title ? excerpt(item.text)
+          : (Array.isArray(item.tags) && item.tags.length ? '{' + item.tags.join('/') + '}' : ''),
+      });
+    });
+  });
+  return out;
+}
+
 // totalsOf 汇总条目数（AI 反馈计数用）。
 export function totalsOf(doc) {
   let items = 0;

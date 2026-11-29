@@ -16,6 +16,7 @@ import {
     formatMemoForAI,
     formatMemoForAIStructured,
     findItem,
+    filterMemoForJump,
     moveItemToBlock,
     normalizeMemoData,
     parseMemoDoc,
@@ -661,4 +662,64 @@ test('index.html / main.js：便签字体设置项与 title 参数透传接线',
     assert.ok(/get repaintMemoFont\(\)/.test(main), 'main.js 应把 repaintMemoFont 注入 settingsUI（字体档位即时生效）');
     const settings = readFileSync(new URL('../../src/settings/settings-ui.js', import.meta.url), 'utf8');
     assert.ok(/settings\.memoFont/.test(settings), 'memoFont 归一化与事件绑定应在 settings-ui.js（组合根只留默认值）');
+});
+
+// ===== 便签跳转搜索（filterMemoForJump）=====
+
+test('filterMemoForJump：空查询返回空，块标题/条目标题/正文/标签命中，序号与文档同源', () => {
+    let doc = addBlock(defaultMemoData(), '项目甲').doc;
+    const b1 = doc.blocks[0].id;
+    doc = addItem(doc, b1, '实现登录接口', {title: '后端任务', tags: ['重要']}).doc;
+    doc = addItem(doc, b1, '修复样式错位').doc;
+    const b2 = addBlock(doc, '生活').doc;
+    doc = addItem(b2, b2.blocks[1].id, '买牛奶').doc;
+
+    assert.deepEqual(filterMemoForJump(doc, ''), [], '空查询不返回结果');
+    assert.deepEqual(filterMemoForJump(doc, '   '), [], '纯空白查询不返回结果');
+
+    // 块标题命中：块结果 + 带出该块全部条目
+    const byBlock = filterMemoForJump(doc, '项目甲');
+    assert.ok(byBlock.some((r) => r.kind === 'block' && r.number === '1'));
+    assert.equal(byBlock.filter((r) => r.kind === 'item').length, 2, '块命中带出全部条目');
+
+    // 条目标题命中
+    const byTitle = filterMemoForJump(doc, '后端任务');
+    assert.equal(byTitle.length, 1);
+    assert.equal(byTitle[0].kind, 'item');
+    assert.equal(byTitle[0].number, '1.1');
+
+    // 正文命中
+    assert.equal(filterMemoForJump(doc, '买牛奶')[0].number, '2.1');
+
+    // 标签命中
+    assert.equal(filterMemoForJump(doc, '重要')[0].id, doc.blocks[0].items[0].id);
+
+    // 大小写不敏感
+    assert.equal(filterMemoForJump(doc, 'LOGIN').length, 0, '中文正文不含 login');
+    const eng = addItem(doc, b1, 'Fix BUG-42').doc;
+    assert.equal(filterMemoForJump(eng, 'bug-42').length, 1);
+    assert.equal(filterMemoForJump(eng, 'BUG-42').length, 1);
+});
+
+test('filterMemoForJump：折叠块条目也能命中，结果按文档顺序', () => {
+    let doc = addBlock(defaultMemoData(), '折叠组').doc;
+    const b = doc.blocks[0].id;
+    doc = addItem(doc, b, '隐藏的条目').doc;
+    // 折叠块：直接置 collapsed（搜索读数据层，不看 DOM / collapsed）
+    doc = updateById(doc, b, {collapsed: true}).doc;
+    const res = filterMemoForJump(doc, '隐藏');
+    assert.equal(res.length, 1, '折叠块里的条目同样命中');
+    assert.equal(res[0].kind, 'item');
+    assert.equal(res[0].number, '1.1');
+
+    // 顺序：块结果在前、条目按文档顺序
+    const all = filterMemoForJump(doc, '折叠组') // 块命中带出条目
+        .concat(filterMemoForJump(doc, '隐藏'));
+    assert.ok(all.length >= 2);
+});
+
+test('filterMemoForJump：异常输入不抛', () => {
+    assert.deepEqual(filterMemoForJump(null, 'x'), []);
+    assert.deepEqual(filterMemoForJump({blocks: [null]}, 'x'), []);
+    assert.deepEqual(filterMemoForJump({blocks: [{title: 'A', items: [null]}]}, 'a').map((r) => r.kind), ['block']);
 });

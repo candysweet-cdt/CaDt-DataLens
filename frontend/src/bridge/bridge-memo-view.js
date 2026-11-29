@@ -8,6 +8,8 @@ import {createInput, createTextarea} from '../core/form-controls.js';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.js';
 import {escapeHtml} from '../core/escape.js';
 import {kvGet, kvSet} from '../core/kv-store.js';
+import {overlayStack} from '../core/overlay-stack.js';
+import {placePopover} from '../core/popover-position.js';
 import {MEMO_SCOPE_KEY} from '../core/storage-keys.js';
 import {createImageLightbox} from '../shell/image-lightbox.js';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.js';
@@ -21,6 +23,7 @@ import {
     attachImage,
     collectImageRefs,
     exportMemoMarkdown,
+    filterMemoForJump,
     formatMemoForAIStructured,
     memoDerivedNumbers,
     moveItemToBlock,
@@ -55,6 +58,14 @@ const store = createMemoStore({
     // 贴图 GC 定位：用缓存捕获的 workspace 解析作用域根（换过工作区也删对文件）
     resolveRoot: memoRootDirFor,
 });
+
+// 跳转搜索浮层的运行期句柄（面板每次 render 会重建输入节点，浮层锚点随之失效，
+// 所以 render 开头统一 closeJumpPanel）。不落盘、不跨窗口。
+let jumpHandle = null;
+let jumpPanel = null;
+let jumpDebounce = null;
+let jumpAnchor = null; // 当前浮层锚点（搜索框容器），重定位用
+let jumpInputEl = null; // 当前搜索框：浮层关闭时清空输入（Esc/外点/结果点击统一收口）
 
 // 终端条目运行时：命令走 RunExec 通道（120s 超时/停止/杀树），输出是内存态。
 // findRow 给活更新定位条目行（流式 append 不整面板重渲染，避免打断行内编辑）；
@@ -168,6 +179,7 @@ function createMemoView(doc) {
 
     doc.tabUnmount = () => {
         view.disposed = true;
+        closeJumpPanel(); // 浮层挂 body，关标签时程序化收口（不会触发外点）
         unsubscribe();
         root.removeEventListener('paste', onPaste);
         root.removeEventListener('contextmenu', onContextMenu);
@@ -227,6 +239,7 @@ let lastMemoBodyHeight = 0;
 
 function render(view) {
     if (view.disposed || !view.root.isConnected) return;
+    closeJumpPanel(); // 重建 DOM 前先收掉搜索浮层，旧锚点随之作废
     const root = view.root;
     // 全量重建会换掉 .memo-body 滚动容器，导致任何改动后跳回顶部。
     // 重建前记下滚动位置，重建后原地还原（切作用域/首次加载时 body 不存在，记 0）。
@@ -291,16 +304,124 @@ function render(view) {
         }).catch(() => {});
     });
     footer.appendChild(newBlock);
-    const jumpBtn = document.createElement('button');
-    jumpBtn.type = 'button';
-    jumpBtn.className = 'memo-new-block';
-    jumpBtn.innerHTML = iconSvg('search', 12) + '<span>跳转</span>';
-    onButton(jumpBtn, (x, y) => openJumpMenu(view, x, y));
-    footer.appendChild(jumpBtn);
+    // 跳转搜索框：原位替换旧「跳转」平铺菜单。输入按标题/正文/标签过滤（含折叠块条目），
+    // 结果浮层进 overlay-stack（Esc/外点收口），点击统一走 jumpToLocator 保证展开+高亮一致。
+    const jumpWrap = document.createElement('div');
+    jumpWrap.className = 'memo-jump-wrap';
+    const jumpSearch = createInput({
+        placeholder: '搜索便签…',
+        title: '按块标题 / 条目标题 / 正文 / 标签搜索，回车跳到第一条',
+        tabFillPlaceholder: false,
+    });
+    const jumpInput = jumpSearch.control;
+    jumpInput.classList.add('memo-jump-input');
+    jumpInput.setAttribute('aria-label', '搜索便签');
+    jumpWrap.appendChild(jumpSearch.element);
+    footer.appendChild(jumpWrap);
     root.appendChild(footer);
+
+    bindJumpSearch(view, jumpInput, jumpWrap);
 
     // 还原滚动位置（footer/top 都已入树，clientHeight 与重渲染前一致，clamp 才是真实 max）
     if (scrollTop) body.scrollTop = scrollTop;
+}
+
+// ===== 便签跳转搜索：输入 → 过滤 → 结果浮层（进 overlay-stack）=====
+
+// closeJumpPanel 收口浮层：所有关闭路径统一走 handle.dispose()，清 DOM、清防抖。
+function closeJumpPanel() {
+    if (jumpDebounce) { clearTimeout(jumpDebounce); jumpDebounce = null; }
+    if (jumpHandle) { jumpHandle.dispose(); jumpHandle = null; }
+    if (jumpPanel) { jumpPanel.remove(); jumpPanel = null; }
+    // 一次 Esc = 关浮层 + 清词：overlay-stack 的 window 捕获先消费 Esc 并调 onClose →
+    // 这里统一清空输入，不再依赖输入框自己的 Esc handler（那个 handler 因捕获层
+    // stopImmediatePropagation 根本收不到事件）。外点/结果点击同理，关闭即清词。
+    if (jumpInputEl) jumpInputEl.value = '';
+    jumpAnchor = null;
+}
+
+// openJumpPanel 建结果浮层并注册进 overlay-stack：Esc 按层序退、外点关闭，都不自挂监听。
+function openJumpPanel(view, anchor) {
+    closeJumpPanel();
+    jumpAnchor = anchor;
+    jumpPanel = document.createElement('div');
+    jumpPanel.className = 'memo-jump-panel';
+    document.body.appendChild(jumpPanel);
+    jumpHandle = overlayStack.open({
+        id: 'memo-jump',
+        kind: 'popover',
+        el: jumpPanel,
+        onClose: () => closeJumpPanel(),
+        isAlive: () => anchor.isConnected && !view.disposed,
+        closeOnOutsideClick: true,
+        anchors: [anchor],
+    });
+}
+
+// renderJumpResults 渲染过滤结果行。序号仅显示，定位一律用 id（序号随增删变化）。
+function renderJumpResults(view, rows) {
+    if (!jumpPanel) return;
+    jumpPanel.textContent = '';
+    if (!rows.length) {
+        const empty = document.createElement('div');
+        empty.className = 'memo-jump-empty';
+        empty.textContent = '没有匹配项';
+        jumpPanel.appendChild(empty);
+        if (jumpAnchor) placePopover(jumpPanel, jumpAnchor, {placement: 'top', align: 'right', gap: 6});
+        return;
+    }
+    for (const row of rows) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'memo-jump-row' + (row.kind === 'block' ? ' is-block' : '');
+        const num = document.createElement('span');
+        num.className = 'memo-jump-no';
+        num.textContent = row.number || '';
+        const label = document.createElement('span');
+        label.className = 'memo-jump-label';
+        label.textContent = row.label;
+        el.append(num, label);
+        if (row.snippet) {
+            const snip = document.createElement('span');
+            snip.className = 'memo-jump-snippet';
+            snip.textContent = row.snippet;
+            el.appendChild(snip);
+        }
+        // 统一走 jumpToLocator：折叠展开 + 滚动高亮与 CLI/AI 路径同一套内核。
+        el.addEventListener('mousedown', (e) => e.preventDefault()); // 不抢输入焦点
+        el.addEventListener('click', () => {
+            closeJumpPanel();
+            jumpToLocator(memoLocator(view.scope, row.kind, row.id));
+        });
+        jumpPanel.appendChild(el);
+    }
+    if (jumpAnchor) placePopover(jumpPanel, jumpAnchor, {placement: 'top', align: 'right', gap: 6});
+}
+
+// bindJumpSearch 给搜索框接输入防抖（~120ms）与 Enter 跳第一条。Esc 归 overlay-stack：
+// 浮层开着时 window 捕获层消费 Esc → onClose → closeJumpPanel 清词+关浮层；浮层没开时
+// Esc 交还上层语义。输入框不再打 data-esc-local，也不自挂 Esc handler（捕获层会抢先消费）。
+function bindJumpSearch(view, input, anchor) {
+    jumpInputEl = input;
+    input.addEventListener('input', () => {
+        if (jumpDebounce) { clearTimeout(jumpDebounce); jumpDebounce = null; }
+        const q = input.value;
+        if (!q.trim()) { closeJumpPanel(); return; }
+        jumpDebounce = setTimeout(() => {
+            jumpDebounce = null;
+            if (view.disposed) return; // 关标签后防抖回调不再建浮层
+            const doc = store.cached(view.scope);
+            const rows = filterMemoForJump(doc, q);
+            openJumpPanel(view, anchor);
+            renderJumpResults(view, rows);
+        }, 120);
+    });
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && jumpPanel) {
+            const first = jumpPanel.querySelector('.memo-jump-row');
+            if (first) { e.preventDefault(); first.click(); }
+        }
+    });
 }
 
 function hintBox(text) {
@@ -1687,86 +1808,8 @@ async function jumpToLocator(locator) {
     return '已定位';
 }
 
-// openJumpMenu 快捷跳转菜单：按文档顺序平铺块（点击跳到块）与块内条目（缩进，点击跳到条目）。
-// 条目在折叠块里也能跳：跳转前先展开该块。
-function openJumpMenu(view, x, y) {
-    const doc = store.cached(view.scope);
-    if (!doc || !doc.blocks.length) { deps.flash('当前便签还没有内容'); return; }
-    const items = [];
-    doc.blocks.forEach((block, bi) => {
-        // 分组行 = 子菜单（行首 chevron 只指示展开子菜单；「展开/折叠」在子菜单里分立可点，
-        // 菜单行无法像面板 chevron 那样做行内分立点击）
-        items.push({
-            label: (bi + 1) + '. ' + block.title + '（分组，' + block.items.length + ' 项）',
-            icon: block.collapsed ? 'chevron-down' : 'chevron-up',
-            submenu: [
-                {label: '跳转到该分组', icon: 'open-folder', action: () => jumpToBlock(view, block.id)},
-                {
-                    label: block.collapsed ? '展开该分组' : '折叠该分组',
-                    icon: block.collapsed ? 'chevron-down' : 'chevron-up',
-                    action: () => run(view, (d) => updateById(d, block.id, {collapsed: !block.collapsed})),
-                },
-                {label: '复制定位点', icon: 'copy', action: () =>
-                    deps.copyText(memoLocator(view.scope, 'block', block.id), '定位点')},
-            ],
-        });
-        if (!block.collapsed) {
-            block.items.forEach((item) => {
-                const snippet = item.text
-                    ? (item.text.length > 26 ? item.text.slice(0, 26) + '…' : item.text)
-                    : '（空）';
-                items.push({
-                    label: '　' + snippet,
-                    action: () => jumpToItem(view, item.id),
-                });
-            });
-        }
-    });
-    deps.ctxMenu.open(items, x, y);
-}
-
-// jumpToBlock / jumpToItem：展开（若折叠）→ 重渲染 → 滚动 + 高亮。locate 由 jumpToLocator 复用。
-async function jumpToBlock(view, blockId) {
-    commitActive(view);
-    const doc = store.cached(view.scope);
-    const block = doc && doc.blocks.find((b) => b.id === blockId);
-    if (block && block.collapsed) {
-        const r = await run(view, (d) => updateById(d, blockId, {collapsed: false}));
-        if (!r.ok) deps.flash(r.error, true);
-    }
-    jumpFlash(view, '.memo-block[data-block-id="' + cssEscape(blockId) + '"]');
-}
-
-async function jumpToItem(view, itemId) {
-    commitActive(view);
-    const doc = store.cached(view.scope);
-    const found = doc && (function() {
-        for (const block of doc.blocks) {
-            const i = block.items.findIndex((it) => it.id === itemId);
-            if (i >= 0) return {block, item: block.items[i]};
-        }
-        return null;
-    })();
-    if (!found) { deps.flash('条目不存在', true); return; }
-    if (found.block.collapsed) {
-        const r = await run(view, (d) => updateById(d, found.block.id, {collapsed: false}));
-        if (!r.ok) { deps.flash(r.error, true); return; }
-    }
-    jumpFlash(view, '.memo-item[data-item-id="' + cssEscape(itemId) + '"]');
-}
-
-// jumpFlash 滚动到元素并闪一段定位高亮
-function jumpFlash(view, selector) {
-    requestAnimationFrame(() => {
-        const el = view.root.querySelector(selector);
-        if (!el) return;
-        el.scrollIntoView({behavior: 'smooth', block: 'center'});
-        el.classList.remove('memo-jump-flash');
-        void el.offsetWidth; // 重启动画
-        el.classList.add('memo-jump-flash');
-        setTimeout(() => el.classList.remove('memo-jump-flash'), 1500);
-    });
-}
+// 旧 openJumpMenu / jumpToBlock / jumpToItem / jumpFlash 已由搜索框替换（见 jump-redesign 方案）：
+// 面板内定位统一走 jumpToLocator（含折叠展开 + 滚动高亮），CLI / AI 的 cadt-memo:// 链路不变。
 
 // memoApi：AI 工具（memo 动作）的执行通道。改完即防抖保存并广播刷新。
 const memoApi = {
