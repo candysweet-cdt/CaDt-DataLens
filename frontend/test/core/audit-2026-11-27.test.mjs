@@ -53,11 +53,12 @@ test('清空全部会话后的兜底会话要补根', () => {
 });
 
 test('跨窗口复用会话：多工作区窗口不拿窗口根硬比', () => {
-    const src = read('src/main.js');
+    // 实现下沉 shell/session-restore.js（2026-11-29 第 4 批）：组合根只留工厂接线
+    const src = read('src/shell/session-restore.js');
     const start = src.indexOf('async function handleReuseSessionRequest(');
     assert.ok(start > 0, '找不到 handleReuseSessionRequest');
     const body = src.slice(start, start + 900);
-    assert.match(body, /if \(!isMultiWorkspace\(\) && wantKey !== sessionPathKey\(workspaceFolder\)\)/,
+    assert.match(body, /if \(!isMultiWorkspace\(\) && wantKey !== sessionPathKey\(deps\.workspaceFolder\)\)/,
         '多工作区窗口的 workspaceFolder 恒空，硬比工作区会永远 mismatch——'
         + '跨窗口复用请求永远接不了，投递方只能退化成另开窗口');
 });

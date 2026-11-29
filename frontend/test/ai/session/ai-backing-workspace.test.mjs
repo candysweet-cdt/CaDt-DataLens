@@ -50,3 +50,36 @@ test('无 backend / 无 AIBackingWorkspace 方法：安全返回空串', () => {
     const mod = createAIBackingWorkspace({backend: () => null});
     assert.equal(mod.sessionBackingWorkspace({id: 's4', noWorkspace: true}), '');
 });
+
+test('失败冷却 5 秒后自愈：重新发起 IPC 并成功缓存', async () => {
+    // 这是本模块的核心承诺（失败不永久缓存）；用可控 Date.now 推进过冷却窗口，
+    // 避免真实等待 5 秒。模块每次调用都读全局 Date.now，故 mock 生效。
+    const realNow = Date.now;
+    let now = 1000;
+    Date.now = () => now;
+    try {
+        let calls = 0;
+        const mod = createAIBackingWorkspace({
+            backend: () => ({AIBackingWorkspace: async () => {
+                calls++;
+                if (calls === 1) throw new Error('ipc down');
+                return 'D:/sb/ok/';
+            }}),
+        });
+        const session = {id: 's5', noWorkspace: true};
+        assert.equal(mod.sessionBackingWorkspace(session), '');
+        await tick();
+        assert.equal(calls, 1, '首次失败');
+        assert.equal(mod.sessionBackingWorkspace(session), '', '冷却窗口内不重试');
+        assert.equal(calls, 1);
+
+        now += 5001; // 越过 5 秒冷却窗口
+        assert.equal(mod.sessionBackingWorkspace(session), '', '重试发起，异步未落地同步返回空');
+        await tick();
+        assert.equal(calls, 2, '冷却后重新发起 IPC');
+        assert.equal(mod.sessionBackingWorkspace(session), 'D:/sb/ok', '成功后去尾斜杠并缓存');
+        assert.equal(calls, 2, '成功值走缓存，不再发起');
+    } finally {
+        Date.now = realNow;
+    }
+});

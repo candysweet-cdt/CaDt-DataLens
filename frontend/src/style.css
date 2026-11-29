@@ -3426,6 +3426,22 @@ html.tree-guides .sb-children { border-left: 1px solid var(--border); }
 .st-zoom:focus { outline: none; }
 .st-zoom.active { background: var(--accent-weak); color: var(--accent); }
 .st-zoom:empty { display: none; }
+/* 光标位置（行:列）定宽右对齐：预留到 9999:9999，行列位数增减（1:1 ↔ 125:45）不再推挤左侧信息 */
+#st-pos {
+    min-width: 10ch;
+    text-align: right;
+}
+/* 光标处 JSON 路径（jsonPathAt 状态栏常显）：fileinfo 最前的可变项，
+   宽度随路径变化只滑动自己；超长省略号截断（完整路径右键 / Alt+Shift+P 复制） */
+#st-path {
+    font-size: 11px;
+    color: var(--ace-gutter);
+    max-width: 40ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#st-path:empty { display: none; }
 #st-mode,
 #st-eol,
 #st-enc {
@@ -9505,6 +9521,12 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 .ai-perm-row-actions { flex: none; display: flex; gap: 3px; }
 .ai-perm-mini { flex: none; padding: 0 5px; height: 17px; border: 1px solid var(--border); border-radius: 3px; background: none; color: var(--muted); font-size: 9.5px; line-height: 15px; cursor: pointer; }
 .ai-perm-mini:hover { background: var(--hover); color: var(--text); }
+/* 插件工具授权：批量操作条 + 每个插件的全选按钮；列表比普通授权清单高，工具多时好操作 */
+.ai-plugin-tools-bulk { align-items: center; gap: 10px; margin-bottom: 2px; }
+.ai-plugin-tools-bulk-actions { flex: none; display: flex; gap: 6px; }
+.ai-plugin-tools-bulk-actions .dlg-btn { padding: 3px 10px; }
+.ai-plugin-tools-bulk-one { margin-right: 2px; }
+.settings-pane[data-pane="plugin-tools"] .ai-approved-list { max-height: 340px; }
 .ai-perm-add { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
 .ai-perm-add .ai-settings-input { flex: 1 1 auto; min-width: 0; }
 .ai-perm-add .opt-select { flex: none; }
@@ -13068,6 +13090,76 @@ html[data-writing="on"][data-writing-paper="dim"] .jsoneditor textarea.jsonedito
 }
 .memo-new-block:hover { background: var(--hover); color: var(--text); border-color: var(--muted); }
 .memo-new-block svg { flex: none; }
+
+/* 便签跳转搜索：footer 内输入框 + body 挂载的结果浮层（z-index 由 overlay-stack 分配）。 */
+.memo-jump-wrap { flex: 1; min-width: 0; max-width: 220px; margin-left: auto; display: flex; }
+.memo-jump-input { width: 100%; font-size: 12.5px; }
+.memo-jump-panel {
+    position: fixed;
+    min-width: 220px;
+    max-width: 360px;
+    max-height: 320px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+}
+.memo-jump-empty { padding: 10px 12px; color: var(--muted); font-size: 12.5px; text-align: center; }
+.memo-jump-row {
+    appearance: none;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+.memo-jump-row:hover, .memo-jump-row:focus-visible { background: var(--hover); outline: none; }
+.memo-jump-row.is-block { color: var(--accent, var(--text)); font-weight: 600; }
+.memo-jump-no { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.memo-jump-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memo-jump-snippet { flex: none; max-width: 45%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 命名标签会话管理对话框（z-index 由 overlay-stack 分配）。 */
+.named-session-panel {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(520px, 90vw);
+    max-height: 70vh;
+    overflow-y: auto;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, .4);
+}
+.named-session-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 15px; font-weight: 600; }
+.named-session-close, .named-session-icon-btn {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    cursor: pointer; display: inline-grid; place-items: center; padding: 5px; border-radius: 6px;
+}
+.named-session-close:hover, .named-session-icon-btn:hover { background: var(--hover); color: var(--text); }
+.named-session-icon-btn.danger:hover { color: var(--error, #e06c75); }
+.named-session-empty { padding: 20px 8px; color: var(--muted); font-size: 13px; text-align: center; }
+.named-session-list { display: flex; flex-direction: column; gap: 6px; }
+.named-session-row { display: flex; align-items: stretch; gap: 4px; border: 1px solid var(--border); border-radius: 8px; }
+.named-session-open {
+    appearance: none; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;
+    padding: 8px 10px; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer;
+}
+.named-session-open:hover { background: var(--hover); }
+.named-session-name { font-size: 13px; font-weight: 600; }
+.named-session-meta { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
     .memo-block .memo-chev svg,
     .memo-block-actions,
@@ -16015,15 +16107,17 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .maven-flags.hidden { display: none; }
 .maven-flag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); cursor: pointer; }
 .maven-tree { flex: 1; min-height: 0; overflow: auto; padding: 6px 4px 8px; }
+/* 坐标（groupId:artifactId:scope:version）可能很长：行宽随内容撑开（width:max-content），
+   .maven-tree 的 overflow:auto 提供横滚条看全，不用 ellipsis 截断。短行靠 min-width:100% 占满，
+   hover 高亮整行；长行超出容器触发横向滚动。 */
 .mv-row { display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 5px; cursor: pointer;
-    font-size: 12.5px; color: var(--text); min-width: 0; user-select: none; }
+    font-size: 12.5px; color: var(--text); min-width: 100%; width: max-content; user-select: none; }
 .mv-row:hover { background: var(--panel2); }
 .mv-caret { display: inline-flex; color: var(--muted); flex: none; }
 .mv-caret.hidden { visibility: hidden; }
 .mv-icon { display: inline-flex; color: var(--muted); flex: none; }
-.mv-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.mv-sub { color: var(--muted); font-size: 11px; flex: 1 1 auto; text-align: right; overflow: hidden;
-    text-overflow: ellipsis; white-space: nowrap; }
+.mv-label { white-space: nowrap; flex: none; }
+.mv-sub { color: var(--muted); font-size: 11px; flex: 1 1 auto; text-align: right; white-space: nowrap; }
 .mv-group { font-size: 11px; font-weight: 600; color: var(--muted); cursor: default; }
 .mv-group:hover { background: transparent; }
 .mv-hint { padding: 6px 10px; font-size: 12px; color: var(--muted); line-height: 1.7; }
@@ -16353,3 +16447,143 @@ html[data-theme="light"] .set-card {
 html[data-theme="light"] .set-row + .set-row,
 html[data-theme="light"] .set-row-top + .set-row-top { border-color: #eff0f2; }
 html[data-theme="light"] .dlg-btn.primary { box-shadow: 0 1px 2px rgba(15, 23, 42, 0.10); }
+
+/* 文件哈希弹层（explorer-ops.js，候选功能路线图 §4.5）：算法行 + 复制 */
+.explorer-hash-dlg {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); /* 无定位则 stack 的 inline z-index 无效、静态块被裁在视口外（审查 P0） */
+    display: flex; flex-direction: column; gap: 8px;
+    background: var(--bg, #fff); color: var(--text, #111);
+    border: 1px solid var(--border, #ccc); border-radius: 10px;
+    padding: 14px 16px; width: min(560px, 92vw); max-height: 80vh; overflow: auto;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+}
+.explorer-hash-head { font-size: 13px; font-weight: 600; }
+.explorer-hash-meta { font-size: 11px; color: var(--text-secondary, #888); }
+.explorer-hash-meta.explorer-hash-error { color: var(--red, #d33); }
+.explorer-hash-row {
+    display: flex; gap: 8px; align-items: center;
+    padding: 4px 0; border-bottom: 1px solid var(--border-weak, #eee);
+}
+.explorer-hash-row:last-of-type { border-bottom: none; }
+.explorer-hash-name { flex: 0 0 150px; font-size: 12px; color: var(--text-secondary, #888); }
+.explorer-hash-value {
+    flex: 1 1 auto; font-family: Consolas, monospace; font-size: 11.5px;
+    word-break: break-all; user-select: text;
+}
+.explorer-hash-copy {
+    flex: none; border: 1px solid var(--border, #ccc); background: transparent;
+    color: inherit; border-radius: 6px; padding: 2px 10px; font-size: 11px; cursor: pointer;
+}
+.explorer-hash-copy:disabled { opacity: .45; cursor: default; }
+.explorer-hash-copy:not(:disabled):hover { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
+.explorer-hash-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+
+/* 图片工具条 + 信息面板 + 取色放大镜（editor-split-preview.js，路线图 §4.6 / image-tools.md） */
+.image-preview-toolbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; flex: none; }
+.image-tool-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border: 1px solid var(--border, #ccc);
+    background: transparent; color: inherit; border-radius: 6px; cursor: pointer; padding: 0;
+}
+.image-tool-btn:hover { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
+.image-tool-btn.active { border-color: var(--accent, #4a7); color: var(--accent, #4a7); background: color-mix(in srgb, var(--accent, #4a7) 12%, transparent); }
+.image-info-panel {
+    flex: none; max-height: 40%; overflow: auto; margin: 0 10px 8px;
+    border: 1px solid var(--border, #ccc); border-radius: 8px; padding: 8px 10px;
+    background: color-mix(in srgb, var(--bg, #fff) 92%, transparent);
+}
+.image-info-row { display: flex; gap: 10px; padding: 2px 0; font-size: 12px; }
+.image-info-name { flex: 0 0 70px; color: var(--text-secondary, #888); }
+.image-info-value { flex: 1 1 auto; word-break: break-all; user-select: text; }
+.image-preview-scroll.image-picking { cursor: crosshair; }
+.image-pick-lens {
+    position: absolute; z-index: 5; width: 148px; padding: 4px;
+    border: 1px solid var(--border, #ccc); border-radius: 8px;
+    background: var(--bg, #fff); box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
+    display: flex; flex-direction: column; gap: 4px; align-items: center;
+    pointer-events: none; outline: none;
+}
+.image-pick-lens[hidden] { display: none; }
+.image-pick-lens-canvas {
+    width: 140px; height: 140px; image-rendering: pixelated;
+    border: 1px solid var(--border-weak, #eee); background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+}
+.image-pick-lens-cursor {
+    position: absolute; left: 50%; top: calc(50% - 8px); transform: translate(-50%, -50%);
+    width: 20px; height: 20px; border: 1.5px solid #fff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .55);
+    pointer-events: none;
+}
+.image-pick-chip {
+    max-width: 140px; font-size: 11px; font-family: Consolas, monospace;
+    padding: 2px 6px; border-radius: 5px; text-align: center; user-select: text;
+    color: #111; text-shadow: 0 0 3px rgba(255, 255, 255, .8);
+}
+
+/* 脱敏导出对话框（editor-csv-view.js，data-mask-export.md） */
+.csv-mask-dlg {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); /* 同上（审查 P0） */
+    display: flex; flex-direction: column; gap: 10px;
+    background: var(--bg, #fff); color: var(--text, #111);
+    border: 1px solid var(--border, #ccc); border-radius: 10px;
+    padding: 14px 16px; width: min(680px, 94vw); max-height: 84vh; overflow: auto;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+}
+.csv-mask-title { font-size: 13px; font-weight: 600; }
+.csv-mask-hint { font-size: 11px; color: var(--text-secondary, #888); }
+.csv-mask-cols { display: flex; flex-direction: column; gap: 4px; max-height: 34vh; overflow: auto; }
+.csv-mask-col { display: flex; gap: 8px; align-items: center; }
+.csv-mask-col-name { flex: 0 0 130px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csv-mask-col .opt-select { flex: 0 0 170px; }
+.csv-mask-custom { flex: 1 1 auto; display: flex; gap: 4px; }
+.csv-mask-custom .opt-input { flex: 1 1 auto; min-width: 0; font-size: 11px; }
+.csv-mask-custom.invalid .opt-input:first-child { border-color: var(--red, #d33); }
+.csv-mask-preview {
+    border: 1px solid var(--border-weak, #eee); border-radius: 8px;
+    padding: 6px 8px; max-height: 26vh; overflow: auto; font-size: 11px;
+}
+.csv-mask-preview-row { display: flex; gap: 8px; padding: 1px 0; }
+.csv-mask-preview-row.head { font-weight: 600; color: var(--text-secondary, #888); }
+.csv-mask-preview-cell { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csv-mask-preview-cell.active { color: var(--accent, #4a7); }
+.csv-mask-foot { display: flex; gap: 8px; justify-content: flex-end; }
+.csv-mask-btn {
+    border: 1px solid var(--border, #ccc); background: transparent; color: inherit;
+    border-radius: 6px; padding: 4px 14px; font-size: 12px; cursor: pointer;
+}
+.csv-mask-btn.primary { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
+.csv-mask-btn:hover { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
+
+/* 批量转换队列对话框（editor/batch-convert.js，batch-convert-queue.md） */
+.batch-convert-dlg {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); /* 同上（审查 P0） */
+    display: flex; flex-direction: column; gap: 10px;
+    background: var(--bg, #fff); color: var(--text, #111);
+    border: 1px solid var(--border, #ccc); border-radius: 10px;
+    padding: 14px 16px; width: min(720px, 94vw); max-height: 86vh; overflow: auto;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+}
+.batch-convert-title { font-size: 13px; font-weight: 600; }
+.batch-convert-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.batch-convert-row .set-check { font-size: 11px; white-space: nowrap; }
+.batch-convert-row .opt-select { flex: 0 0 120px; }
+.batch-convert-btn {
+    border: 1px solid var(--border, #ccc); background: transparent; color: inherit;
+    border-radius: 6px; padding: 4px 12px; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.batch-convert-btn.primary { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
+.batch-convert-btn:disabled { opacity: .45; cursor: default; }
+.batch-convert-btn:not(:disabled):hover { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
+.batch-convert-count { font-size: 11px; color: var(--text-secondary, #888); }
+.batch-convert-list {
+    border: 1px solid var(--border-weak, #eee); border-radius: 8px;
+    padding: 4px 8px; min-height: 60px; max-height: 34vh; overflow: auto; font-size: 11.5px;
+}
+.batch-convert-item { display: flex; gap: 10px; padding: 1px 0; align-items: baseline; }
+.batch-convert-item-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-convert-item-status { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary, #888); }
+.batch-convert-item.status-ok .batch-convert-item-status { color: var(--accent, #4a7); }
+.batch-convert-item.status-error .batch-convert-item-status { color: var(--red, #d33); }
+.batch-convert-progress { flex: 1 1 auto; height: 6px; border-radius: 3px; background: var(--border-weak, #eee); overflow: hidden; }
+.batch-convert-progress-inner { height: 100%; background: var(--accent, #4a7); transition: width .15s ease; }
+.batch-convert-foot { display: flex; gap: 8px; justify-content: flex-end; }

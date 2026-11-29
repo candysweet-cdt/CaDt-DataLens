@@ -184,3 +184,17 @@ test('文本型虚拟文档不屏蔽文件视图下拉（计划 / 差异该有�
     assert.doesNotMatch(viewOptionsBody, /viewKind/,
         'viewKind 不该进 viewOptionsFor 的屏蔽条件：.md 计划文档需要预览视图');
 });
+
+test('命名会话 codec 覆盖所有 TAB_KINDS，且快照不含运行时对象字段', () => {
+    // 命名标签会话的 codec 以 TAB_KINDS 为单一来源逐类编码；新增一类虚拟标签时，
+    // 这里与 codec 测试一起逼着实现方同步补 case，否则旧快照恢复时会静默丢标签。
+    const codecSrc = read('shell/tab-session-codec.js');
+    for (const spec of TAB_KINDS) {
+        assert.ok(codecSrc.includes("case '" + spec.kind + "':"),
+            '命名会话 codec 缺 ' + spec.kind + ' 的序列化分支');
+    }
+    for (const banned of ['tabUnmount', 'onChange', 'pane:', 'editor:']) {
+        assert.ok(!new RegExp('spec\\.' + banned.replace(':', '')).test(codecSrc),
+            'VirtualSpec 不应写运行时字段 ' + banned);
+    }
+});

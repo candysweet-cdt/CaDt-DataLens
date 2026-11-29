@@ -26,6 +26,7 @@ const RAW_INJECTION_ALLOWED = {
     createSessionRestore: '会话快照按窗口绑定分槽（多工作区用独立 harness 槽），必须真值',
     createExplorerOps: '重命名/移动后要写回窗口绑定根；「我在哪」另走 currentRootOf 注入',
     createWorkspaceHiddenCtl: '「关闭此工作区」只在单工作区判定是否关掉本窗口绑定目录（多工作区不绑定文件夹），必须真值',
+    createNamedSessions: '命名标签会话的快照归属按窗口绑定工作区判定（与 createSessionRestore 同款：快照属于哪个窗口目录），必须真值',
 };
 
 test('注入层的 workspaceFolder 默认是 currentRoot()', () => {
@@ -36,17 +37,28 @@ test('注入层的 workspaceFolder 默认是 currentRoot()', () => {
 
 test('裸 workspaceFolder 注入只允许白名单模块', () => {
     // 找到每个裸注入点，回溯最近的 `const X = createY(` 声明，核对 X 是否在白名单里。
+    // 两种形态都要认：① getter `get workspaceFolder() { return workspaceFolder; }`；
+    // ② 上下文工厂简写 `createX(() => ({ ..., workspaceFolder, ... }))`（命名会话用这种，
+    //    早先扫描器只认 getter，导致白名单条目空转、形同虚设）。
     const lines = src.split('\n');
     const offenders = [];
     let currentFactory = '';
+    let inFactoryCtx = false; // 是否处在 createX(() => ({ ... })) 的上下文对象内
+    let ctxDepth = 0;
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         const decl = line.match(/^const \w+ = (create\w+)\(/);
-        if (decl) currentFactory = decl[1];
-        if (/get workspaceFolder\(\) \{ return workspaceFolder; \}/.test(line)) {
-            if (!RAW_INJECTION_ALLOWED[currentFactory]) {
-                offenders.push((i + 1) + '（' + (currentFactory || '?') + '）');
-            }
+        if (decl) { currentFactory = decl[1]; inFactoryCtx = false; ctxDepth = 0; }
+        // 工厂上下文起始：`createX(() => ({` 或紧随其后的行
+        if (/create\w+\(\(\) => \(\{/.test(line)) { inFactoryCtx = true; ctxDepth = 1; }
+        let hit = /get workspaceFolder\(\) \{ return workspaceFolder; \}/.test(line);
+        if (inFactoryCtx && /^\s*workspaceFolder,?\s*$/.test(line)) hit = true;
+        if (hit && !RAW_INJECTION_ALLOWED[currentFactory]) {
+            offenders.push((i + 1) + '（' + (currentFactory || '?') + '）');
+        }
+        if (inFactoryCtx) {
+            ctxDepth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+            if (ctxDepth <= 0) inFactoryCtx = false;
         }
     }
     assert.deepEqual(offenders, [],

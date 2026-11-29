@@ -118,11 +118,16 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
     assert.ok(
         /NotifySystemToast\(title, body, buildNotifyActivationPayload\(sessionId\),/.test(panelSrc),
         'notifyDesktop 发系统通知必须带 buildNotifyActivationPayload(sessionId)');
-    // ③ main.js 监听 Go 转发的激活事件并按参数跳会话
+    // ③ main.js 监听 Go 转发的激活事件并按参数跳会话（实现下沉 shell/ai-session-focus.js，
+    // 2026-11-29 第 4 批：组合根只留工厂接线，面板未初始化时经 hook 创建再返回）
     const mainSrc = read('src/main.js');
+    const focusSrc = read('src/shell/ai-session-focus.js');
     assert.ok(/(?:EventsOn|onWindow)\('ai-notify-activate'/.test(mainSrc), "main.js 必须监听 'ai-notify-activate'（控制命令走事件桥 onWindow）");
-    assert.ok(mainSrc.includes('function focusAISession'), 'main.js 必须有 focusAISession 收口');
-    assert.ok(/aiPanel\.switchSession/.test(mainSrc), 'focusAISession 必须调 aiPanel.switchSession');
+    assert.ok(/createAiSessionFocus\(\{/.test(mainSrc), 'main.js 必须经 createAiSessionFocus 接线 focusAISession');
+    assert.match(mainSrc, /aiPanel: \(\) => \{ if \(!aiPanel\) initAIPanel\(\); return aiPanel; \}/,
+        'aiPanel hook 必须先确保面板初始化再返回');
+    assert.ok(/panel\.switchSession\(sessionId, 'notify-activate'\)/.test(focusSrc),
+        'focusAISession 必须调 panel.switchSession（带 notify-activate 来源）');
     // ④ Go 侧接激活钩子 + 原样转发事件名；前端解析键与 Go 注释里的契约一致
     const goCore = readRepo('app_core.go');
     assert.ok(goCore.includes('notify.OnToastActivation = a.onToastActivation'), 'app_core 必须接 OnToastActivation 钩子');

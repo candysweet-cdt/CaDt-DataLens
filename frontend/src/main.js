@@ -45,7 +45,7 @@ import {validateJsonSchema} from './core/jsonschema.js';
 import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './shell/plugins.js';
 import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './shell/plugin-commands-model.js';
 import * as pluginToolsMod from './shell/plugin-tools.js';
-import * as pluginServicesMod from './shell/plugin-services.js';
+import {createServiceWriteAttribution} from './shell/plugin-services.js';
 import * as pluginHostWiring from './shell/plugin-host-wiring.js';
 import {createPluginImporter} from './shell/plugin-importer.js';
 import {createPluginCommandHost} from './shell/plugin-command-host.js';
@@ -80,6 +80,9 @@ import {createUpdateCheck} from './shell/update-check.js';
 import {createAppLinks} from './shell/app-links.js';
 import {createPropertiesUI} from './shell/properties-ui.js';
 import {createSessionRestore} from './shell/session-restore.js';
+import {createNamedSessionStore} from './shell/named-session-store.js';
+import {createNamedSessions} from './shell/named-sessions.js';
+import {createNamedSessionUI} from './shell/named-session-ui.js';
 import {createBrowserTabRestore} from './shell/browser-tab-restore.js';
 import {decideSessionOpen} from './ai/session/ai-session-scope.js';
 import {createAppActions} from './shell/app-actions.js';
@@ -121,6 +124,9 @@ import {createWritingUI} from './writing/writing-ui.js';
 import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgentPresets, countPresetGrantsByOwner, revokePresetGrantsByOwner} from './ai/agent/ai-agent-preset-registry.js';
 import {createStructurePanelController} from './editor/structure-panel.js';
 import {createEditorMenus} from './editor/editor-menus.js';
+import {createJsonPathCopy} from './editor/json-path-copy.js';
+import {createNavHistory} from './editor/nav-history.js';
+import {createBatchConvert} from './editor/batch-convert.js';
 import {createExplorerOps} from './explorer/explorer-ops.js';
 import {createEditorGroups} from './editor/editor-groups.js';
 import {bookmarkOverview, formatBookmarkListText} from './editor/bookmark-list.js';
@@ -135,6 +141,7 @@ import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core
 import {createAppEventBridge, setAppEventBridge} from './core/app-events.js';
 import {isMultiWorkspace, configureMultiProbe} from './core/root-scope.js';
 import {createWorkspaceHiddenCtl} from './shell/workspace-hidden-ctl.js';
+import {createAiSessionFocus} from './shell/ai-session-focus.js';
 import {createViewRoot} from './shell/view-root.js';
 import {createWipeguardRoots} from './shell/wipeguard-roots.js';
 import {createAppActionContext} from './shell/app-action-context.js';
@@ -2579,6 +2586,11 @@ const writingUI = createWritingUI({
     get currentMode() { return currentMode; },
     get currentTheme() { return currentTheme; },
     get cursorPositionForDoc() { return cursorPositionForDoc; },
+    // 状态栏 行:列 后追加光标处 JSONPath（JSON/JSONL；编排全在 editor/json-path-copy.js，wmDeps 经原型委托拿到）
+    get cursorPathForDoc() { return jsonPathCopy.statusPathForDoc; },
+    // 导航历史（editor/nav-history.js）：写作模式 jumpToPosition 也进栈（wmDeps 经原型委托拿到）
+    get navCaptureOrigin() { return navHistory.captureOrigin; },
+    get navRecordJump() { return navHistory.recordJump; },
     get dirty() { return dirty; },
     get docs() { return docs; },
     get editor() { return editor; },
@@ -2693,6 +2705,8 @@ const editorGroupsMod = createEditorGroups({
     get applyEditorKeybindings() { return (aceEditor) => editorKeybindings.applyTo(aceEditor); },
     get applySettings() { return applySettings; },
     get applyWritingMode() { return applyWritingMode; },
+    // 导航历史 dwell 锚点（editor/nav-history.js）：光标停留 ≥2s 记一个可返回锚点
+    get noteNavCursorActivity() { return navHistory.noteCursorActivity; },
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
     // 个人浏览器标签关闭时从恢复列表移除（shell/browser-tab-restore.js）
@@ -2867,6 +2881,7 @@ const {
     showHtmlPreview,
     showImageMenu,
     showMdPreviewMenu,
+    toggleImageInfo,
     showPathInFolder,
     showSvgMenu,
     syncAllBrowserTabs,
@@ -2968,6 +2983,56 @@ const structureTreeText = (...a) => structurePanelCtrl.structureTreeText(...a);
 const showStructureExportMenu = (...a) => structurePanelCtrl.showStructureExportMenu(...a);
 const toggleStructureExportLineNums = (...a) => structurePanelCtrl.toggleStructureExportLineNums(...a);
 
+// —— 光标路径复制 + 导航历史（docs/unfinished-plans/json-cursor-path-copy.md / cursor-nav-history.md）——
+// 域逻辑全在 editor/ 兄弟模块（超线增量纪律），这里只接 deps 与两个宿主能力：取当前光标、执行跳转。
+const jsonPathCopy = createJsonPathCopy({
+    get file() { return file; },
+    get currentMode() { return currentMode; },
+    get editor() { return editor; },
+    get textArea() { return textArea; },
+    get structureTextForDoc() { return structureTextForDoc; },
+    get copyText() { return copyText; },
+    get flash() { return flash; },
+});
+
+function navCaptureCursor() {
+    try {
+        if (file && file.editor && file.editor.aceEditor) {
+            const pos = file.editor.aceEditor.getCursorPosition();
+            return {docId: file.id, path: file.path || '', line: pos.row + 1, col: pos.column + 1};
+        }
+        if (file && file.pane) {
+            const ta = file.pane.querySelector('textarea.jsoneditor-text');
+            if (ta) {
+                const idx = Number(ta.selectionStart) || 0;
+                const before = String(ta.value || '').slice(0, idx).split('\n');
+                return {docId: file.id, path: file.path || '', line: before.length, col: (before[before.length - 1] || '').length + 1};
+            }
+        }
+    } catch (e) {}
+    return null;
+}
+
+// doc 还开着按 id 定位；关了按 path 重开（重开失败由 nav-history 跳过该条继续）
+async function navJumpToEntry(entry) {
+    if (!entry) return false;
+    let doc = entry.docId != null ? docs.find((d) => d.id === entry.docId) : null;
+    if (!doc && entry.path) {
+        doc = findDocByPath(entry.path);
+        if (!doc) {
+            await openPaths([entry.path]);
+            doc = findDocByPath(entry.path);
+        }
+    }
+    if (!doc) return false;
+    return !!(await selectLineInDoc(doc, entry.line, entry.col));
+}
+
+const navHistory = createNavHistory({
+    get getCurrent() { return navCaptureCursor; },
+    get jumpTo() { return navJumpToEntry; },
+});
+
 const editorMenus = createEditorMenus({
     get aiEditorReferenceMenuItems() { return aiEditorReferenceMenuItems; },
     get applySettings() { return applySettings; },
@@ -3010,6 +3075,7 @@ const editorMenus = createEditorMenus({
     get runController() { return runController; },
     get settings() { return settings; },
     get showImageMenu() { return showImageMenu; },
+    get toggleImageInfo() { return toggleImageInfo; },
     get showInFolder() { return showInFolder; },
     get pickPreviewKind() { return pickPreviewKind; },
     get openLivePreview() {
@@ -3025,6 +3091,9 @@ const editorMenus = createEditorMenus({
     get clearCurrentDocBookmarks() { return clearDocBookmarksCurrent; },
     get textArea() { return textArea; },
     get workspaceFolder() { return currentRoot(); },
+    // 光标 → JSONPath（editor/json-path-copy.js）：右键菜单「复制 JSON 路径」的可用判定与动作
+    get canCopyJsonPath() { return jsonPathCopy.canCopyJsonPath; },
+    get copyJsonPath() { return jsonPathCopy.copyJsonPath; },
     // 窗口**绑定**的工作区（多工作区恒空）：「关闭文件夹」这类「关掉窗口绑定的目录」的动作
     // 必须看它，不能看 currentRoot——后者在多工作区下是聚焦会话的仓库，关不掉。
     get boundWorkspaceFolder() { return () => workspaceFolder || ''; },
@@ -3299,8 +3368,13 @@ function waitUntil(check, timeout = 1200) {
     });
 }
 
-async function selectLineInDoc(doc, line, column = 0) {
+async function selectLineInDoc(doc, line, column = 0, opts = null) {
     if (!doc || doc.binary || !doc.editor) return null;
+    // 导航历史埋点（docs/unfinished-plans/cursor-nav-history.md）：所有「跳转」都经此漏斗，
+    // 这里取跳转前光标，落点处 recordJump——JSONPath 命中 / 报错跳行 / 书签 / 大纲 / CLI 定位自动进栈
+    const navFrom = navHistory.captureOrigin();
+    // opts.selectLength > 0：定位后高亮区间（全局搜索命中语义），否则只定位不选
+    const selectLength = opts && Number(opts.selectLength) > 0 ? Math.round(Number(opts.selectLength)) : 0;
     if (doc !== file) await activateDoc(doc);
     const mode = doc.format && doc.format.table ? 'text' : 'code';
     if (currentMode !== mode) switchMode(mode);
@@ -3315,11 +3389,21 @@ async function selectLineInDoc(doc, line, column = 0) {
         const requestedColumn = Math.max(1, Math.round(Number(column) || 1));
         const columnNo = Math.min(requestedColumn, lineText.length + 1);
         ace.gotoLine(lineNo, columnNo - 1, false);
-        // 只定位、不选中：跳过来就整行高亮，看起来像误触了选中（用户报的就是这个）。
-        // 需要高亮区间时由调用方自己加 marker，不靠选区顶替。
-        ace.clearSelection();
+        if (selectLength > 0) {
+            // 高亮命中区间（end 钳在行尾内）
+            const endCol = Math.min(columnNo - 1 + selectLength, lineText.length);
+            ace.selection.setSelectionRange({
+                start: {row: lineNo - 1, column: columnNo - 1},
+                end: {row: lineNo - 1, column: endCol},
+            }, false);
+        } else {
+            // 只定位、不选中：跳过来就整行高亮，看起来像误触了选中（用户报的就是这个）。
+            // 需要高亮区间时由调用方自己加 marker，不靠选区顶替。
+            ace.clearSelection();
+        }
         ace.scrollToLine(lineNo, true, true, () => {});
         ace.focus();
+        if (navFrom) navHistory.recordJump(navFrom, {docId: doc.id, path: doc.path || '', line: lineNo, col: columnNo});
         return {
             mode: 'code',
             line: lineNo,
@@ -3339,10 +3423,18 @@ async function selectLineInDoc(doc, line, column = 0) {
     let start = 0;
     for (let i = 0; i < index; i++) start += lines[i].length + 1;
     textarea.focus();
-    // 同上：光标落在行首即可，不把整行选成选区
-    textarea.setSelectionRange(start, start);
+    if (selectLength > 0) {
+        // 高亮命中区间：列 1 基，end 钳在本行行尾（与 global-search 原实现同口径）
+        const selStart = start + Math.max(0, (Math.round(Number(column)) || 1) - 1);
+        const selEnd = Math.min(selStart + selectLength, start + lines[index].length);
+        textarea.setSelectionRange(selStart, Math.max(selStart, selEnd));
+    } else {
+        // 同上：光标落在行首即可，不把整行选成选区
+        textarea.setSelectionRange(start, start);
+    }
     const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 18;
     textarea.scrollTop = Math.max(0, index * lineHeight - textarea.clientHeight / 2);
+    if (navFrom) navHistory.recordJump(navFrom, {docId: doc.id, path: doc.path || '', line: index + 1, col: 1});
     return {
         mode: 'text',
         line: index + 1,
@@ -3563,39 +3655,6 @@ function syncWindowRegRegistration(dir) {
     // 序号必传第二参：Go 侧签名是 WindowRegister(ctx, workspace, seq)，少传会被绑定层拒绝。
     Promise.resolve(backend.WindowRegister(dir || '', windowRegSeq))
         .catch((e) => console.error('window-register: 工作区登记失败', e));
-}
-
-// 单条「跨窗口复用会话」请求的处理（P2 由 app-open-ai-session 事件直达）：
-// 本窗口工作区仍匹配 → 开面板 + 切到请求的会话并前置；否则只记日志（源窗口已按命中处理）。
-async function handleReuseSessionRequest(req) {
-    const wantKey = sessionPathKey(req && req.workspace);
-    if (!req || !req.sessionId || !wantKey) return 'mismatch';
-    // 多工作区窗口不按「窗口工作区」筛：它按设计**不绑定**任何目录（workspaceFolder 恒空），
-    // 硬比就永远 mismatch——跨窗口复用会话请求投过来必然被拒，投递方只能退化成另开新窗口，
-    // 多工作区窗口等于永远接不了这类请求。
-    // 这里改成「先接着试」：真不持有该会话时，下面 bridgeSwitchSession 的返回值校验会
-    // 判 mismatch，让投递方照常兜底。单工作区行为不变。
-    if (!isMultiWorkspace() && wantKey !== sessionPathKey(workspaceFolder)) return 'mismatch';
-    if (!aiPanel || typeof aiPanel.bridgeSwitchSession !== 'function') return 'mismatch';
-    // 面板收着时先强制展开：只切会话不开面板的话，用户只看到窗口前置、画面无任何变化
-    //（与 focusAISession 同做法；open(true) = 强制打开，无参 open() 是 toggle 语义会关面板）
-    if (typeof aiPanel.open === 'function') {
-        try { aiPanel.open(true); } catch (e) { /* 展开失败不阻断切换 */ }
-    }
-    try {
-        const res = await aiPanel.bridgeSwitchSession(String(req.sessionId));
-        // switchSession 对「会话已删 / 软切换短路 / 支线重定向到母会话」不报错——
-        // 用返回值校验是否真的落到了请求的那个会话上，没落地按 mismatch 让投递方兜底
-        if (!res || res.id !== String(req.sessionId)) return 'mismatch';
-        try {
-            if (backend.WindowActivate) await backend.WindowActivate();
-        } catch (e) {
-            // 置前失败不影响会话已打开
-        }
-        return 'ok';
-    } catch (e) {
-        return 'mismatch'; // 会话已删/懒加载失败：投递方兜底（新窗口按 --ai-session 自行处理）
-    }
 }
 
 function openFolderWorkspace(dir) {
@@ -4177,21 +4236,10 @@ function setAIPanelMode(mode) {
 // 例行「任务完成」不进——会刷屏，见 ai/core/ai-notify-policy.js）。
 // toast 点击与消息行点击：带 actionId 的分派动作（如打开更新对话框），否则跳转到对应 AI 会话。
 // 跳转逻辑被 focusAISession 收口：系统通知点击（ai-notify-activate 事件）走同一条路。
-function focusAISession(sessionId) {
-    if (!sessionId) return;
-    if (!aiPanel) initAIPanel();
-    if (!aiPanel || !aiPanel.switchSession) return;
-    aiPanel.open(true); // 强制打开：面板已开时无参 open() 是 toggle 关闭语义，会把面板关掉
-    try { aiPanel.switchSession(sessionId, 'notify-activate'); } catch (e) {}
-}
-
-// 系统通知点击（Go 侧 COM 激活回调 → WindowShow + ai-notify-activate 事件）：
-// payload 形如 "ai-session=<id>"，解析出自带会话就跳；其余只享受「窗口已拉回前台」。
-function handleNotifyActivation(payload) {
-    const hit = /(?:^|&)ai-session=([^&]+)/.exec(String(payload || ''));
-    if (!hit) return;
-    try { focusAISession(decodeURIComponent(hit[1])); } catch (e) {}
-}
+// 两者实现在 shell/ai-session-focus.js；面板未初始化时经 hook 创建（惰性求值避开 TDZ）。
+const {focusAISession, handleNotifyActivation} = createAiSessionFocus({
+    aiPanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
+});
 
 const messageCenter = createMessageCenter({
     focusSession: focusAISession,
@@ -6211,11 +6259,11 @@ const findBar = createFindBar({
 });
 const {closeFindBar, ensureFindBarHost, findState, findTarget, focusFindEditor, openFindBar, runFind} = findBar;
 const globalSearch = createGlobalSearch({
-    get activateDoc() { return activateDoc; },
     get backend() { return backend; },
-    get currentMode() { return currentMode; },
-    get editor() { return editor; },
     get els() { return els; },
+    // 命中定位转调主漏斗（nav-history 埋点随之生效），不再自带近重复实现；
+    // activateDoc/currentMode/editor/switchMode/waitUntil 随收敛移除（审查 P2 死接线）
+    get selectLineInDoc() { return selectLineInDoc; },
     // 行式下拉的浮层增强器（settings-select）：AI 会话范围下拉弹出统一 Portal 浮层，不落原生样式
     get enhanceSelect() { return settingsUI.enhanceSelect; },
     get file() { return file; },
@@ -6224,8 +6272,6 @@ const globalSearch = createGlobalSearch({
     get focusFindEditor() { return focusFindEditor; },
     get openPaths() { return openPaths; },
     get openAISessionHit() { return openAISessionHit; },
-    get switchMode() { return switchMode; },
-    get waitUntil() { return waitUntil; },
     get workspaceFolder() { return currentRoot(); },
 });
 const {isGlobalSearchOpen, openGlobalSearch} = globalSearch;
@@ -6397,6 +6443,7 @@ const sessionRestore = createSessionRestore({
     get setSplitRoot() { return setSplitRoot; },
     get activateDoc() { return activateDoc; },
     get activityLog() { return activityLog; },
+    get aiPanel() { return aiPanel; },
     get createGroup() { return createGroup; },
     get currentMode() { return currentMode; },
     get docs() { return docs; },
@@ -6418,6 +6465,7 @@ const sessionRestore = createSessionRestore({
     get workspaceFolder() { return workspaceFolder; },
 });
 const {
+    handleReuseSessionRequest,
     knownDocViews,
     pendingDocViews,
     readSession,
@@ -6427,6 +6475,65 @@ const {
     scheduleSessionSave,
     sessionPathKey,
 } = sessionRestore;
+
+// 命名标签会话（多快照，与单槽自动恢复并存、互不覆盖）。传上下文工厂函数延迟求值：
+// bridgeUI 的 openXxxTab 在文件更下方才解构，工厂在首次调用时才读，避开 TDZ 且不拍快照。
+const namedSessionStore = createNamedSessionStore((level, msg) => logFrontend(level, msg));
+const namedSessions = createNamedSessions(() => ({
+    store: namedSessionStore,
+    backend,
+    docs,
+    file,
+    editorGroups: editorGroupsMod.editorGroups,
+    groupDocs,
+    splitRoot: editorGroupsMod.splitRoot,
+    workspaceFolder,
+    currentMode,
+    isWorkspaceHidden: workspaceHiddenCtl.isWorkspaceHidden,
+    knownDocViews,
+    pendingDocViews,
+    rememberDocView,
+    closeDocNow,
+    openConfirmDialog,
+    createGroup,
+    setFocusedGroupId,
+    setSplitRoot,
+    openPathsHere,
+    findDocByPath,
+    activateDoc,
+    groupOfDoc,
+    switchMode,
+    renderEditorLayout,
+    openFolderWorkspace,
+    scheduleSessionSave,
+    flash,
+    logFrontend,
+    tabOpeners: {
+        openVirtualDoc,
+        openBrowserTab,
+        openMemoTab,
+        openBgTermTab,
+        openAppPageTab,
+        openAgentTab,
+        openAgentTeamTab,
+        openSideChatTab,
+        openGroupMemberTab,
+        openOrchestrationTab,
+        openDbTableTab,
+        openDbConsoleTab,
+        openDbRedisKeyTab,
+    },
+}));
+const {saveNamedSession, openNamedSession, deleteNamedSession, listNamedSessions} = namedSessions;
+const namedSessionUI = createNamedSessionUI(() => ({
+    store: namedSessionStore,
+    openNameDialog,
+    openConfirmDialog,
+    saveNamedSession,
+    openNamedSession,
+    deleteNamedSession,
+    listNamedSessions,
+}));
 // 个人浏览器标签的保存与启动恢复（shell/browser-tab-restore.js）：openBrowserTab getter
 // 指向下方 bridgeUI 解构出的函数——getter 延迟求值，创建期尚处 TDZ 也没关系。
 const browserTabRestore = createBrowserTabRestore({
@@ -6493,6 +6600,13 @@ const formatConvert = createFormatConvert({
     get openPath() { return openPath; },
 });
 const {convertMenuItems, repairJsonAction} = formatConvert;
+// 批量转换队列（docs/unfinished-plans/batch-convert-queue.md）：队列状态机与对话框全在
+// editor/batch-convert.js（复用 convertTargetDriver，与 CLI --convert 同源）；组合根只留工厂与菜单项
+const batchConvert = createBatchConvert({
+    get backend() { return backend; },
+    get flash() { return flash; },
+    get baseNameOf() { return baseNameOf; },
+});
 // 插件命令 ctx + 执行/写回（执行体在 shell/plugin-command-*.js，组合根只留接线）
 const cmdHostDeps = {
     currentMode: () => currentMode,
@@ -6617,6 +6731,13 @@ function menuItems(kind) {
                 {label: '打开文件夹…', icon: 'folder', action: openFolderDialog},
                 {label: '打开书籍…', icon: 'doc', action: () => readingMode && readingMode.openBookshelf()},
                 {label: '最近打开', icon: 'history', submenu: recentOpenMenuItems()},
+                {
+                    label: '命名标签会话', icon: 'bookmark', submenu: [
+                        {label: '保存标签页为命名会话…', icon: 'save', action: () => namedSessionUI.promptSave()},
+                        {label: '打开命名会话…', icon: 'open-folder', action: () => namedSessionUI.openManager()},
+                        {label: '管理命名会话…', icon: 'gear', action: () => namedSessionUI.openManager()},
+                    ],
+                },
                 {label: '关闭文件夹', icon: 'close', disabled: !workspaceFolder, action: closeFolder},
                 {sep: true},
                 {label: '保存', shortcut: 'Ctrl+S', icon: 'save', disabled: !canSave, action: () => save()},
@@ -6802,6 +6923,11 @@ function menuItems(kind) {
                 icon: 'search',
                 disabled: !jsonQuerySupported(file),
                 action: openJsonQuery,
+            }, {
+                // 批量转换队列（batch-convert-queue.md）：目录 / 多文件 → 目标格式 → 逐个写副本
+                label: '批量转换…',
+                icon: 'refresh',
+                action: () => batchConvert.openBatchConvertDialog(),
             }, {
                 label: '比较两个文件…',
                 icon: 'doc',
@@ -7272,6 +7398,24 @@ window.addEventListener('keydown', (e) => {
             e.stopPropagation();
             openGotoDialog();
         }
+    } else if (keymap.is(kb, 'edit.copyJsonPath')) {
+        // Alt+Shift+P：复制光标处 JSON 路径（JSON/JSONL；可用性与编排全在 editor/json-path-copy.js）
+        if (!isDialogOpen() && jsonPathCopy.canCopyJsonPath()) {
+            e.preventDefault();
+            e.stopPropagation();
+            jsonPathCopy.copyJsonPath();
+        }
+    } else if (keymap.is(kb, 'edit.navBack') || keymap.is(kb, 'edit.navForward')) {
+        // 导航返回 / 前进（editor/nav-history.js）：按实际方向判栈（审查 P2：联合判定会在
+        // 「back 栈空但 forward 非空」时吞掉 Alt+←）；该向栈空时不拦截默认行为
+        const wantsBack = keymap.is(kb, 'edit.navBack');
+        const canNav = wantsBack ? navHistory.canBack() : navHistory.canForward();
+        if (!isDialogOpen() && canNav) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (wantsBack) navHistory.back();
+            else navHistory.forward();
+        }
     } else if (keymap.is(kb, 'edit.format')) {
         e.preventDefault();
         e.stopPropagation();
@@ -7471,33 +7615,12 @@ if (rt) {
         // 插件工作区事件转发进钩子总线（onWorkspaceEvent）
         pluginHostWiring.emitEvent(getPluginHookBus(), 'changed', currentRoot(), payload);
     });
-    // 插件后台服务写盘归因：sidecar 是独立进程，宿主看不见它的写调用，只能事后按
-    // 「运行中的服务 × spec.cwd 前缀」做启发式归因。目的很窄——把「文件已在外部修改」
-    // 补成「插件 X 的服务改的」，让用户知道该信任谁；不改任何重载 / 冲突判定逻辑。
-    let pluginWriteAttributionTimer = 0;
-    function attributePluginServiceWrites(payload) {
-        if (!payload || payload.overflow) return;
-        const paths = Array.isArray(payload.paths) ? payload.paths : [];
-        const root = String(payload.root || '');
-        if (!paths.length || !root) return;
-        clearTimeout(pluginWriteAttributionTimer);
-        pluginWriteAttributionTimer = setTimeout(() => {
-            Promise.resolve(backend.AppServiceList ? backend.AppServiceList() : [])
-                .then((list) => {
-                    const owners = new Map();
-                    // 一批事件最多取前 50 条做归因：批量写入时结果一样，多的只是开销
-                    for (const rel of paths.slice(0, 50)) {
-                        for (const record of pluginServicesMod.runningServicesFor(root + '/' + rel, list)) {
-                            owners.set(record.pluginId, record);
-                        }
-                    }
-                    if (!owners.size) return;
-                    const names = [...new Set([...owners.values()].map((r) => r.pluginName || r.pluginId))];
-                    flash('插件「' + names.join('、') + '」的后台服务修改了工作区文件');
-                })
-                .catch(() => {});
-        }, 400);
-    }
+    // 插件后台服务写盘归因（实现下沉 shell/plugin-services.js）：把「文件已在外部修改」
+    // 补成「插件 X 的服务改的」，归因是尽力而为的提示，不改任何刷新行为
+    const attributePluginServiceWrites = createServiceWriteAttribution({
+        get backend() { return backend; },
+        get flash() { return flash; },
+    });
     // 工作区破坏防护的事件入口：**不能走 onWorkspace**——那按「payload.root === 本窗口
     // 工作区」过滤，多根 watcher 里旧根（切走后仍在防护）的事件会被桥直接丢掉，正好是
     // §4.9.7 F6 的失明场景。改走 app 级订阅 + 自己的「已防护根」白名单：本窗口挂过的根
