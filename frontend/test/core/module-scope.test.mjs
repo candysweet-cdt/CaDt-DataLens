@@ -103,7 +103,7 @@ const HOSTS = [
             'settings/settings-pane-run.ts',
             'settings/settings-pane-plugins.js',
             'settings/settings-pane-envvars.js',
-            'settings/settings-pane-lang.js',
+            'settings/settings-pane-lang.ts',
         ],
     },
     {

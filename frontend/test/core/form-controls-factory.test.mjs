@@ -336,7 +336,7 @@ const BASELINE = {
     'src/editor/patch-view.js': 4,
     'src/reading/reading.js': 1,
     'src/settings/settings-pane-envvars.js': 1,
-    'src/settings/settings-pane-lang.js': 3,
+    'src/settings/settings-pane-lang.ts': 3,
     'src/settings/settings-pane-plugins.js': 1,
     'src/terminal/terminal-ui.js': 2,
 };

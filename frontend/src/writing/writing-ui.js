@@ -20,7 +20,7 @@ import {createFootMenus} from '../editor/foot-menus.js';
 import {createSettingsPaneRun} from '../settings/settings-pane-run.ts';
 import {createSettingsPanePlugins} from '../settings/settings-pane-plugins.js';
 import {createSettingsPaneEnvvars} from '../settings/settings-pane-envvars.js';
-import {createSettingsPaneLang} from '../settings/settings-pane-lang.js';
+import {createSettingsPaneLang} from '../settings/settings-pane-lang.ts';
 export function createWritingUI(deps) {
 
 

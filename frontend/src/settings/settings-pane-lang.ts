@@ -2,14 +2,18 @@
 // 从 writing-ui.js 拆出；视图模型（deps.LANG_DEFS/deps.ENCODINGS/deps.INDENTS/deps.EOLS/viewOptionsFor）与 makeSelect 由宿主注入。
 import {formats} from '../core/formats.js';
 
+// 宿主注入面极宽（getter 活引用），按 Dict 收窄逐字段访问。
+type Dict = Record<string, any>;
+interface ScanRun {langId: string; toolId: string}
+
 // 全空判定：所有语言的全部工具都没有扫描结果、也没有任何一项在扫 → 返回全语言扫描
 // 清单（首次打开「编程语言」时自动触发一次）；只要有任何一条结果或在扫，返回 null，
 // 走各语言自己 pane 的首开补扫。readEnv(langId, toolId) 只读读取，缺档视为未扫。
-export function firstFullScanRuns(langDefs, readEnv) {
-    const langs = Array.isArray(langDefs) ? langDefs : [];
-    const runs = [];
+export function firstFullScanRuns(langDefs: unknown, readEnv: (langId: string, toolId: string) => Dict | null): ScanRun[] | null {
+    const langs = (Array.isArray(langDefs) ? langDefs : []) as Dict[];
+    const runs: ScanRun[] = [];
     for (const lang of langs) {
-        for (const tool of lang.tools || []) {
+        for (const tool of (lang.tools || []) as Dict[]) {
             const env = readEnv(lang.id, tool.id);
             if (env && (env.scannedAt || env.scanning)) return null;
             runs.push({langId: lang.id, toolId: tool.id});
@@ -18,9 +22,9 @@ export function firstFullScanRuns(langDefs, readEnv) {
     return runs;
 }
 
-export function createSettingsPaneLang(deps) {
+export function createSettingsPaneLang(deps: Dict) {
 
-function setupFormatSettings() {
+function setupFormatSettings(): void {
     const children = document.querySelector('#snav-formats .snav-children');
     const content = document.querySelector('.settings-content');
     if (!children || !content) return;
@@ -41,7 +45,7 @@ function setupFormatSettings() {
     }
 }
 
-function setupLanguageSettings() {
+function setupLanguageSettings(): void {
     const children = document.getElementById('snav-lang-children');
     const content = document.querySelector('.settings-content');
     if (!children || !content) return;
@@ -63,14 +67,14 @@ function setupLanguageSettings() {
 }
 
 // 每个语言的环境状态按工具拆分存放在 settings.langEnv[id].tools[toolId]
-function langEnvFor(id) {
+function langEnvFor(id: string): Dict {
     if (!deps.settings.langEnv || typeof deps.settings.langEnv !== 'object') deps.settings.langEnv = {};
     const entry = deps.settings.langEnv[id];
     if (!entry || typeof entry !== 'object') {
         deps.settings.langEnv[id] = {tools: {}};
     } else if (Array.isArray(entry.envs) && !entry.tools) {
         // 旧结构迁移：语言级缓存挪到该语言的主工具下
-        const lang = deps.LANG_DEFS.find((l) => l.id === id);
+        const lang = deps.LANG_DEFS.find((l: Dict) => l.id === id);
         const primary = lang && lang.tools && lang.tools[0] ? lang.tools[0].id : id;
         const migrated = {
             envs: entry.envs,
@@ -85,23 +89,23 @@ function langEnvFor(id) {
     return deps.settings.langEnv[id];
 }
 
-function toolEnvFor(id, toolId) {
+function toolEnvFor(id: string, toolId: string): Dict {
     const e = langEnvFor(id);
     if (!e.tools[toolId] || typeof e.tools[toolId] !== 'object') e.tools[toolId] = {};
     return e.tools[toolId];
 }
 
 // 只读读取（不建空档）：全空判定用，避免为没打开过的语言预创建空工具条目
-function readLangToolEnv(id, toolId) {
+function readLangToolEnv(id: string, toolId: string): Dict | null {
     const entry = deps.settings.langEnv && deps.settings.langEnv[id];
     const tools = entry && entry.tools;
     return (tools && tools[toolId]) || null;
 }
 
 // effectiveToolEnv 当前生效的环境：手动指定 > 手动选择 > 默认第一个
-function effectiveToolEnv(id, toolId) {
+function effectiveToolEnv(id: string, toolId: string): Dict {
     const env = toolEnvFor(id, toolId);
-    const list = Array.isArray(env.envs) ? env.envs : [];
+    const list = (Array.isArray(env.envs) ? env.envs : []) as Dict[];
     if (env.pathOverride) {
         const hit = list.find((x) => x.path && String(x.path).toLowerCase() === env.pathOverride.toLowerCase());
         if (hit) return hit;
@@ -111,8 +115,8 @@ function effectiveToolEnv(id, toolId) {
     return hit || list[0] || {ok: false, error: env.error || '未找到可用环境'};
 }
 
-function renderLangPane(id) {
-    const lang = deps.LANG_DEFS.find((l) => l.id === id);
+function renderLangPane(id: string): void {
+    const lang = deps.LANG_DEFS.find((l: Dict) => l.id === id);
     const pane = document.querySelector(`.settings-pane[data-pane="lang-${id}"]`);
     if (!lang || !pane) return;
     pane.textContent = '';
@@ -134,7 +138,7 @@ function renderLangPane(id) {
 
     for (const tool of lang.tools) {
         const env = toolEnvFor(id, tool.id);
-        const list = Array.isArray(env.envs) ? env.envs : [];
+        const list = (Array.isArray(env.envs) ? env.envs : []) as Dict[];
         const eff = effectiveToolEnv(id, tool.id);
 
         const sec = document.createElement('div');
@@ -255,7 +259,7 @@ function renderLangPane(id) {
                 if (tool.id === 'python') resetLangPkgs(id);
                 await scanLanguageTool(id, tool.id);
             } catch (e) {
-                deps.flash('选择文件失败：' + ((e && e.message) || e), true);
+                deps.flash('选择文件失败：' + String((e as Error | null)?.message || e), true);
             }
         });
         overrideRow.append(overrideInput, browseBtn);
@@ -264,13 +268,13 @@ function renderLangPane(id) {
         pane.appendChild(sec);
     }
 
-    const anyScanning = lang.tools.some((t) => toolEnvFor(id, t.id).scanning);
+    const anyScanning = lang.tools.some((t: Dict) => toolEnvFor(id, t.id).scanning);
     const btnRow = document.createElement('div');
     btnRow.className = 'popover-row';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'tb-btn';
-    const scanned = lang.tools.every((t) => toolEnvFor(id, t.id).scannedAt);
+    const scanned = lang.tools.every((t: Dict) => toolEnvFor(id, t.id).scannedAt);
     btn.textContent = scanned ? '重新扫描' : '扫描环境';
     btn.disabled = anyScanning;
     btn.addEventListener('click', () => scanLanguageAll(id));
@@ -317,7 +321,7 @@ function renderLangPane(id) {
             })();
         }
     } else if (!firstRuns) {
-        const pending = lang.tools.filter((t) => {
+        const pending = lang.tools.filter((t: Dict) => {
             const e = toolEnvFor(id, t.id);
             return !e.scanning && !e.scannedAt;
         });
@@ -337,7 +341,7 @@ function renderLangPane(id) {
 
     // 包列表：还没有缓存结果的作用域按顺序补一次
     if (lang.pkgs && lang.pkgs.length) {
-        const pendingPkgs = lang.pkgs.filter((s) => {
+        const pendingPkgs = lang.pkgs.filter((s: Dict) => {
             const st = pkgStateFor(id, s.id);
             return !st.scanning && !st.scannedAt;
         });
@@ -359,20 +363,20 @@ function renderLangPane(id) {
 // 全语言首扫进行中标记（工厂级，跨语言 pane 共享）：防止各 pane 的补扫与全语言扫描并发重复
 let fullAutoScanning = false;
 
-async function scanLanguageTool(id, toolId) {
+async function scanLanguageTool(id: string, toolId: string): Promise<void> {
     const env = toolEnvFor(id, toolId);
     if (env.scanning) return;
     env.scanning = true;
     renderLangPane(id);
-    let res = null;
+    let res: Dict | null = null;
     try {
         res = deps.backend.DetectToolchain ? await deps.backend.DetectToolchain(toolId, env.pathOverride || '') : null;
-    } catch (e) {
+    } catch {
         res = {envs: []};
     }
     env.scanning = false;
     env.scannedAt = Date.now();
-    const list = res && Array.isArray(res.envs) ? res.envs : [];
+    const list = (res && Array.isArray(res.envs) ? res.envs : []) as Dict[];
     env.envs = list;
     const prev = env.selectedPath;
     env.selectedPath = prev && list.some((x) => x.path && String(x.path).toLowerCase() === prev.toLowerCase()) ? prev : '';
@@ -381,8 +385,8 @@ async function scanLanguageTool(id, toolId) {
     renderLangPane(id);
 }
 
-async function scanLanguageAll(id) {
-    const lang = deps.LANG_DEFS.find((l) => l.id === id);
+async function scanLanguageAll(id: string): Promise<void> {
+    const lang = deps.LANG_DEFS.find((l: Dict) => l.id === id);
     if (!lang) return;
     for (const tool of lang.tools) {
         await scanLanguageTool(id, tool.id);
@@ -391,14 +395,14 @@ async function scanLanguageAll(id) {
 
 // ---- 已安装的包列表：python（pip）与 node（npm）----
 
-function pkgStateFor(id, scope) {
+function pkgStateFor(id: string, scope: string): Dict {
     const container = langEnvFor(id);
     if (!container.pkgs || typeof container.pkgs !== 'object') container.pkgs = {};
     if (!container.pkgs[scope] || typeof container.pkgs[scope] !== 'object') container.pkgs[scope] = {};
     return container.pkgs[scope];
 }
 
-function resetLangPkgs(id) {
+function resetLangPkgs(id: string): void {
     const container = langEnvFor(id);
     if (!container.pkgs || typeof container.pkgs !== 'object') return;
     for (const key of Object.keys(container.pkgs)) {
@@ -406,12 +410,12 @@ function resetLangPkgs(id) {
     }
 }
 
-function renderPkgScope(id, scope) {
-    const lang = deps.LANG_DEFS.find((l) => l.id === id);
+function renderPkgScope(id: string, scope: Dict | string): HTMLElement {
+    const lang = deps.LANG_DEFS.find((l: Dict) => l.id === id);
     // scope 兼容传对象或 id 字符串
-    const scopeDef = typeof scope === 'object'
+    const scopeDef = (typeof scope === 'object'
         ? scope
-        : ((lang.pkgs || []).find((s) => s.id === scope) || {id: scope, label: scope});
+        : (((lang && lang.pkgs || []).find((s: Dict) => s.id === scope)) || {id: scope, label: scope})) as Dict;
     const scopeId = scopeDef.id;
     const st = pkgStateFor(id, scopeId);
     const wrap = document.createElement('div');
@@ -482,7 +486,7 @@ function renderPkgScope(id, scope) {
             return;
         }
         const q = (st.filterText || '').trim().toLowerCase();
-        const list = (Array.isArray(st.list) ? st.list : []).filter((p) => !q || String(p.name).toLowerCase().includes(q));
+        const list = ((Array.isArray(st.list) ? st.list : []) as Dict[]).filter((p) => !q || String(p.name).toLowerCase().includes(q));
         if (!list.length) {
             const line = document.createElement('div');
             line.className = 'pkg-empty';
@@ -508,7 +512,7 @@ function renderPkgScope(id, scope) {
     return wrap;
 }
 
-async function scanLanguagePkgs(id, scope) {
+async function scanLanguagePkgs(id: string, scope: Dict | string): Promise<void> {
     const scopeId = typeof scope === 'object' ? scope.id : scope;
     const st = pkgStateFor(id, scopeId);
     if (st.scanning) return;
@@ -523,23 +527,23 @@ async function scanLanguagePkgs(id, scope) {
     } else if (scopeId === 'project') {
         target = deps.termCwd() || '';
     }
-    let res = null;
+    let res: Dict | null = null;
     try {
         res = deps.backend.ListLangPackages ? await deps.backend.ListLangPackages(kind, scopeId, target) : null;
     } catch (e) {
-        res = {packages: [], exists: true, error: String((e && e.message) || e)};
+        res = {packages: [], exists: true, error: String((e as Error | null)?.message || e)};
     }
     st.scanning = false;
     st.scannedAt = Date.now();
-    st.list = res && Array.isArray(res.packages) ? res.packages : [];
+    st.list = (res && Array.isArray(res.packages) ? res.packages : []) as Dict[];
     st.exists = !!(res && res.exists !== false);
     st.error = (res && res.error) || '';
     deps.applySettings();
     renderLangPane(id);
 }
 
-function renderFormatPane(id) {
-    const f = deps.allFormatDefs().find((item) => item.id === id);
+function renderFormatPane(id: string): void {
+    const f = deps.allFormatDefs().find((item: Dict) => item.id === id);
     const pane = document.querySelector(`.settings-pane[data-pane="fmt-${id}"]`);
     if (!f || !pane) return;
     const fs = deps.getFormatSettings(id);
@@ -548,14 +552,14 @@ function renderFormatPane(id) {
     title.className = 'fmt-pane-title';
     title.textContent = f.name + ' 文件';
     // 扩展名列表太长很难看（纯文本有几十个），收进标题悬停提示
-    const extensions = formats[id] && formats[id].extensions ? formats[id].extensions : [];
+    const extensions = (formats as Record<string, any>)[id] && (formats as Record<string, any>)[id].extensions ? (formats as Record<string, any>)[id].extensions : [];
     if (extensions.length) title.dataset.tip = '扩展名：' + extensions.join('、');
     pane.append(title);
-    const update = (key) => (value) => {
+    const update = (key: string) => (value: unknown) => {
         deps.settings.formatSettings[id][key] = value;
         deps.applySettings();
     };
-    const addRow = (label, control) => {
+    const addRow = (label: string, control: HTMLElement) => {
         const row = document.createElement('div');
         row.className = 'popover-row';
         const text = document.createElement('span');
@@ -567,7 +571,7 @@ function renderFormatPane(id) {
     addRow('编码', deps.makeSelect(deps.ENCODINGS, fs.encoding, update('encoding')));
     addRow('缩进', deps.makeSelect(deps.INDENTS, fs.indent, update('indent')));
     addRow('保存换行', deps.makeSelect(deps.EOLS, fs.eol, update('eol')));
-    const viewSel = deps.makeSelect(deps.viewOptionsFor(f), fs.view, (value) => {
+    const viewSel = deps.makeSelect(deps.viewOptionsFor(f), fs.view, (value: unknown) => {
         deps.settings.formatSettings[id].view = value;
         deps.applySettings();
         if (deps.file && deps.file.format.id === id) deps.switchMode(value);
@@ -581,8 +585,8 @@ function renderFormatPane(id) {
     pane.appendChild(hint);
 }
 
-function renderFmtTable() {
-    const table = document.getElementById('fmt-table');
+function renderFmtTable(): void {
+    const table = document.getElementById('fmt-table')!;
     table.textContent = '';
     const head = document.createElement('div');
     head.className = 'fmt-row fmt-head';
@@ -600,13 +604,13 @@ function renderFmtTable() {
         name.textContent = f.name;
         name.dataset.tip = f.name; // 长名称单行省略后仍可悬停看全
         row.appendChild(name);
-        const update = (key) => (value) => {
+        const update = (key: string) => (value: unknown) => {
             deps.settings.formatSettings[f.id][key] = value;
             deps.applySettings();
         };
         // 挂 opt-select 布局类：增强后 wrap 会继承它，宽度与设置页其它下拉一致；
         // aria-label 会传给自绘触发器，让每一列都读得出含义。
-        const decorate = (sel, label) => {
+        const decorate = (sel: HTMLSelectElement, label: string) => {
             sel.classList.add('opt-select');
             sel.setAttribute('aria-label', f.name + ' · ' + label);
             return sel;
@@ -614,7 +618,7 @@ function renderFmtTable() {
         row.appendChild(decorate(deps.makeSelect(deps.ENCODINGS, fs.encoding, update('encoding')), '编码'));
         row.appendChild(decorate(deps.makeSelect(deps.INDENTS, fs.indent, update('indent')), '缩进'));
         row.appendChild(decorate(deps.makeSelect(deps.EOLS, fs.eol, update('eol')), '保存换行'));
-        const viewSel = deps.makeSelect(deps.viewOptionsFor(f), fs.view, (value) => {
+        const viewSel = deps.makeSelect(deps.viewOptionsFor(f), fs.view, (value: unknown) => {
             deps.settings.formatSettings[f.id].view = value;
             deps.applySettings();
             if (deps.file && deps.file.format.id === f.id) deps.switchMode(value);
@@ -625,7 +629,7 @@ function renderFmtTable() {
     }
 }
 
-function fmtSize(n) {
+function fmtSize(n: number): string {
     if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
     return (n / 1024 / 1024).toFixed(2) + ' MB';
