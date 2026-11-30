@@ -21,6 +21,7 @@ import {readFileSync} from 'node:fs';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, createAIToolDefs} from '../../src/ai/tools/ai-tool-defs.ts';
 import {ICONS} from '../../src/core/icons.ts';
 import {createReminderToolHandlers} from '../../src/ai/chat/ai-reminders.ts';
+import {createReadToolHandlers} from '../../src/ai/tools/bundles/read-bundle.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -87,6 +88,10 @@ const registryKeys = new Set(
                 persistSessions: () => {},
                 syncRemindersUI: () => {},
             }))
+            : [])
+        // 只读工具七件（AP-15a）：bundle 工厂的键同样是裸标识符对象键，靠接线事实取键
+        .concat(toolRegistryBlock.includes('createReadToolHandlers(')
+            ? Object.keys(createReadToolHandlers({}))
             : []),
 );
 
@@ -384,6 +389,29 @@ test('执行分支不得读取未声明的参数', () => {
     // registry 部分：P1 的 forwardEntries bundle 是纯转发（run 闭包只做守卫 + 委托，无 input.* 读取），
     // 对构造块整体做同款扫描当前为空。未来域 bundle 落盘为独立文件后，把文件登记进 BUNDLE_SOURCES
     // 清单（同 module-scope HOSTS 惯例），按键切 handler 体做同款对账。
+    // 独立 bundle 文件的 handler 不在构造块文本里：按 handler 体逐个对账它读的 input 字段
+    // （AGENTS.md 的 AP-15 前置③：BUNDLE_SOURCES 补齐，否则独立 bundle 不参与参数校验）
+    const BUNDLE_SOURCES = [
+        {file: 'ai/tools/bundles/read-bundle.ts', keys: ['list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob']},
+    ];
+    for (const bundle of BUNDLE_SOURCES) {
+        const text = read(bundle.file);
+        for (const key of bundle.keys) {
+            const start = text.indexOf(key + ': async (input: any, ctx: any) => {');
+            assert.ok(start >= 0, bundle.file + ' 找不到 handler：' + key);
+            const rest = text.slice(start);
+            const nextIdx = rest.slice(1).search(/\n {8}[a-z_][a-z0-9_]*: async \(input: any, ctx: any\) => \{/);
+            const body = nextIdx < 0 ? rest : rest.slice(0, nextIdx + 1);
+            const used = new Set([...body.matchAll(/\binput\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]));
+            const def = AI_TOOL_DEFS[key];
+            for (const name of used) {
+                if (def && !def.parameters.properties[name]) {
+                    problems.push(key + '（' + bundle.file + '）：读了 input.' + name + '，但没在 parameters.properties 声明');
+                }
+            }
+        }
+    }
+
     const regInput = new Set([...registryBlock(panelSrc).matchAll(/\binput\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]));
     for (const key of regInput) {
         for (const name of registryKeys) {

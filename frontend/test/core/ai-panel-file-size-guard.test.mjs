@@ -111,7 +111,12 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 句柄 processTicker，净 −46）。deps 11 键全读（三张待办表 / 会话与流查询 / 人设文案 / 面板节点）。
 // 21842 → 21796（2026-12-01 AP-17g）：文件引用升级拆到 tools/ai-file-ref-enhance.ts
 // （enhanceAIFileRefs / markFileRefChip + stat 缓存 aiRefStatCache，净 −46）。deps 4 键全读。
-const PANEL_BASELINE_LINES = 21796;
+// 21796 → 21484（2026-12-01 AP-15a）：只读工具七件（list_dir / read_file / code_outline /
+// read_image / read_video / search_text / glob）的执行体从 executeToolInner 的 switch 抽到
+// tools/bundles/read-bundle.ts，注册表查表直达（净 −312）。插桩顺序不变（闸 → 旁路 → 兜底 →
+// 查表 → 预载 → switch）；code_outline 的 maintain 写闸四件套原样迁入，仍走原写审批链。
+// 同批把 ai-tool-wiring 的 BUNDLE_SOURCES 补齐（独立 bundle 的 input 字段参与参数对账）。
+const PANEL_BASELINE_LINES = 21484;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

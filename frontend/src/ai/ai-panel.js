@@ -166,6 +166,7 @@ import {normalizeActionApprovalSpec, browserScriptFingerprint, browserScriptRout
 import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from './tools/ai-tool-args.ts';
 import {createAIDeletePath} from './tools/ai-delete-path.ts';
 import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.ts';
+import {createReadToolHandlers} from './tools/bundles/read-bundle.ts';
 import {patchErrorParts} from './security/ai-patch-error.ts';
 import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.ts';
 import {
@@ -10506,342 +10507,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             await loadExternalToolsConfig();
         }
         switch (name) {
-            case 'list_dir': {
-                const rel = aiTextOf(input.path).trim() || '.';
-                const depth = Math.max(1, Math.min(8, Math.round(Number(input.depth) || 1)));
-                // 递归时整个子树都在授权范围内：授权粒度记目录本身，与 search_text 的起点同语义
-                const resolved = await resolveReadPathWithApproval(ctx, 'list_dir', rel, depth > 1 ? {scanRoot: true} : undefined);
-                if (!resolved.ok) return resolved.message;
-                const path = resolved.path;
-                if (depth > 1) {
-                    const tree = await backend.ReadDirTree(path, depth);
-                    const lines = ['目录：' + redactToolText(rel, ctx && ctx.session) + '（递归 ' + (tree ? tree.depth : depth) + ' 层）'];
-                    const treeLines = renderDirTreeText(tree && tree.root ? tree.root.children : null);
-                    if (treeLines.length) lines.push(...treeLines);
-                    else lines.push('（空目录）');
-                    if (tree && tree.truncated) {
-                        lines.push('…（条目超预算已截断：共收录 ' + tree.total + ' 项，树不完整；可收窄 path 或改用 glob）');
-                    }
-                    return lines.join('\n');
-                }
-                const listing = await backend.ReadDir(path, 200);
-                const entries = (listing && listing.entries) || [];
-                const lines = ['目录：' + redactToolText(rel, ctx && ctx.session)];
-                for (const entry of entries) {
-                    const sizeText = entry.isDir ? '' : humanSizeBytes(entry.size);
-                    lines.push((entry.isDir ? '[D] ' : '[F] ') + entry.name + (sizeText ? '（' + sizeText + '）' : ''));
-                }
-                if (!entries.length) lines.push('（空目录）');
-                if (listing && listing.truncated) {
-                    lines.push('…（条目过多已截断：共 ' + (listing.total != null ? listing.total : entries.length + '+') + ' 项，只列前 ' + entries.length + ' 项）');
-                }
-                return lines.join('\n');
-            }
-            case 'read_file': {
-                const resolved = await resolveReadPathWithApproval(ctx, 'read_file', input.path);
-                if (!resolved.ok) return resolved.message;
-                const path = resolved.path;
-                let read;
-                try {
-                    read = await readTextFile(path, null);
-                } catch (err) {
-                    const hint = await missingFileHint(err, input.path, path, ctx);
-                    if (hint) return hint; // 不存在 → 给模型可行动的替代路径，省一轮 glob
-                    throw err;
-                }
-                // 记录读取时磁盘指纹：write_file 陈旧性防护的基线（见 ai-write-guard.js）
-                recordRead(ctx && ctx.session, path, read.data && read.data.mtime, read.data && read.data.size);
-                const view = readWindowOf(read.text, normalizeReadWindow(input));
-                // 卡片路径超链接的跳转行：窗口起始行（1-based）挂到工具卡
-                if (ctx && ctx.toolMessage) {
-                    ctx.toolMessage.targetPath = path;
-                    ctx.toolMessage.targetLine = view.targetLine;
-                }
-                let head = '文件：' + redactToolText(input.path || path, ctx && ctx.session) + '（' + (read.data && read.data.size) + ' 字节';
-                if (view.startLine != null) head += '，行 ' + view.startLine + '-' + view.endLine + '，共 ' + view.totalLines + ' 行';
-                head += '）\n\n';
-                return head + view.text + (view.hint ? '\n' + view.hint : '');
-            }
-            case 'code_outline': {
-                const action = input.action === 'maintain' ? 'maintain' : 'read';
-                // 双模式工具：read 走读授权链（工作区外 read/edit 弹卡、auto/full 直读、点名直读）；
-                // maintain 是写操作，必须与 edit_file 同源走 aiResolveScopePath（非 full 档拒绝越界），
-                // 否则 auto 档会用读授权放行工作区外路径、零审批写入（见 S4）。
-                let path;
-                let outOfWorkspace = false;
-                let appDataSensitive = false;
-                if (action === 'maintain') {
-                    if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('维护大纲缺少会话上下文');
-                    // 写闸四件套：计划模式零副作用 / 只读档无写权 / 无隔离区子代理只读 /
-                    // 路径不越界（越界不再硬拒：resolveWritePath 捕获后走 diff 审批卡）。
-                    if (ctx.session.planMode === true) throw new Error('计划模式下不能写入文件，请先退出计划模式');
-                    if (!AI_WRITE_SCOPES.includes(currentScopeOf(ctx.session))) {
-                        throw new Error('维护大纲需要写权限：请把底部权限切到「每次询问」或更高');
-                    }
-                    if (ctx.session.parentSessionId && !normalizeWorktreeState(ctx.session.worktree)) {
-                        throw new Error('子代理没有隔离区，不能写入主工作区文件');
-                    }
-                    const resolved = await resolveWritePath(input.path, ctx.session);
-                    path = resolved.path;
-                    outOfWorkspace = resolved.outOfWorkspace;
-                    appDataSensitive = resolved.appDataSensitive;
-                } else {
-                    const resolved = await resolveReadPathWithApproval(ctx, 'code_outline', input.path);
-                    if (!resolved.ok) return resolved.message;
-                    path = resolved.path;
-                }
-                let read;
-                try {
-                    // 大纲只输出分节/函数/行号，不返回正文，故放开 10MB 闸（allowLarge）；
-                    // 后端 >100MB 硬闸与二进制拒绝仍由 readTextFile / OpenFile 照常拦截。
-                    read = await readTextFile(path, null, true);
-                } catch (err) {
-                    const hint = await missingFileHint(err, input.path, path, ctx);
-                    if (hint) return hint;
-                    throw err;
-                }
-                recordRead(ctx && ctx.session, path, read.data && read.data.mtime, read.data && read.data.size);
-                if (ctx && ctx.toolMessage) ctx.toolMessage.targetPath = path;
-                const langId = aiTextOf(input.language).trim() || detectLanguage(path, read.text).id;
-                const outline = outlineForLanguage(read.text, langId);
-                const shown = redactToolText(input.path || path, ctx && ctx.session);
-
-                if (action === 'read') {
-                    return formatOutlineText(shown, outline, {
-                        sectionsOnly: !!input.sectionsOnly,
-                        offset: input.offset,
-                        limit: input.limit,
-                        section: input.section,
-                    }) + '\n\n（语言：' + outline.language + '。大纲仅供定位；要某段正文请用 read_file 指定 startLine/endLine。）';
-                }
-
-                // ---- maintain：把语义分区写成分节注释，走与 edit_file 同源的写守卫 ----
-                if (!Array.isArray(input.sections) || !input.sections.length) {
-                    throw new Error('maintain 需要提供 sections（5~10 个语义分区，每项含语义标题与符号名）');
-                }
-                if (input.sections.length > 20) throw new Error('sections 过多（上限 20 个分区）');
-                const relPath = aiRelPath(sessionScopeRoot(ctx.session), path);
-                assertNotCognitionPath(relPath);
-                const edits = planSectionComments(read.text, langId, input.sections);
-                if (!edits.length) return '没有可写入的分节：符号名未匹配到任何函数/类，或分区为空。先用 read 拿准确符号名再试。';
-                const next = applySectionEdits(read.text, edits);
-                if (next === read.text) return '文件内容未变化：' + relPath;
-                if (wipeguardRef()) {
-                    await wipeguardRef().backupWrite({
-                        sessionId: ctx.session.id, tool: 'code_outline',
-                        ws: sessionScopeRoot(ctx.session), relPath, absPath: path, content: read.text,
-                        existed: true,
-                    });
-                }
-                const ops = computeLineDiff(read.text, next);
-                const stats = diffStats(ops);
-                const preview = buildDiffPreview(ops);
-                const msg = await applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
-                    tool: 'code_outline', path, relPath, outOfWorkspace, appDataSensitive, content: next,
-                    eol: read.data.eol, hasBom: !!read.data.hasBom, enc: read.data.enc,
-                    expectMtime: (read.data && read.data.mtime) || '', newFile: false,
-                    added: stats.added, removed: stats.removed,
-                    truncated: preview.truncated, diff: preview.lines,
-                });
-                return msg + '（语言：' + langId + '，插入 ' + edits.length + ' 处分节注释）';
-            }
-            case 'read_image': {
-                const target = aiTextOf(input.path).trim();
-                // 公网图片直接传 URL：与本地文件共用同一条「图片进对话」注入链，只有取字节的通道不同
-                const remote = /^https?:\/\//i.test(target);
-                const session = ctx && ctx.session;
-                if (!session) throw new Error('当前没有会话，无法把图片附加到对话');
-                let path = '';
-                let shown = '';
-                if (remote) {
-                    // 联网开关与域名规则与 web_fetch 同源；内网 / 保留地址由 Go 侧 webValidateURL 兜底
-                    const blocked = await gateWebTarget(target, ctx, 'read_image');
-                    if (blocked) return blocked;
-                    shown = target;
-                } else {
-                    // 与 read_file 同一条路径授权链（工作区外 read/edit 档弹卡、auto/full 直读、点名直读）
-                    const resolved = await resolveReadPathWithApproval(ctx, 'read_image', input.path);
-                    if (!resolved.ok) return resolved.message;
-                    path = resolved.path;
-                    shown = redactToolText(input.path || path, session);
-                }
-                // modalities.image === false 才是「明确不支持」；字段缺省表示不清楚，放行由服务商判定
-                const chatEntry = entryOf(session);
-                if (chatEntry && chatEntry.modalities && chatEntry.modalities.image === false) {
-                    return '当前聊天模型未启用图像输入（设置 → AI → 该模型条目的「图像输入」），图片无法交给它看。' +
-                        '不要重试：请让用户换用支持图像输入的模型，或改用文字/代码方式说明。';
-                }
-                let dataURL = '';
-                let label = '图片';
-                try {
-                    if (remote) {
-                        if (!backend.WebFetchImage) throw new Error('当前版本不支持读取网络图片（请重新构建或更新应用）');
-                        const fetched = await backend.WebFetchImage(target);
-                        dataURL = aiTextOf(fetched && fetched.dataUrl).trim();
-                        if (!dataURL) throw new Error('没有取到图片内容');
-                        label = aiTextOf(fetched && fetched.name).trim() || '网络图片';
-                    } else {
-                        if (!backend.ReadImageAsDataURL) throw new Error('当前版本不支持读取图片');
-                        dataURL = await backend.ReadImageAsDataURL(path);
-                        label = String(input.path || path).split(/[\\/]/).pop() || '图片';
-                    }
-                } catch (e) {
-                    const reason = (e && e.message) || String(e || '');
-                    if (remote) {
-                        throw new Error('抓不了这张网图：' + reason +
-                            '。只支持公网可直链访问的 png / jpg / webp / gif / bmp / svg（需要登录或防盗链的地址取不到）；' +
-                            '文本页面请用 web_fetch。');
-                    }
-                    if (/不支持的图片格式|图片过大/.test(reason)) {
-                        throw new Error('读不了这张图：' + reason + '（read_image 支持 png / jpg / webp / gif / bmp / svg）。' +
-                            '文本内容请用 read_file。');
-                    }
-                    throw e;
-                }
-                const readLimits = imageLimits();
-                const payload = await prepareImagePayload(dataURL, {
-                    maxDim: readLimits.maxNormalizedDimension,
-                    maxPixels: readLimits.maxImagePixels,
-                    maxDimension: readLimits.maxImageDimension,
-                    maxBase64: AI_IMAGE_MAX_BASE64,
-                    name: label,
-                });
-                const normalized = aiNormalizeImage(payload);
-                if (!normalized) throw new Error('图片数据无法解析（格式不支持或压缩后仍然过大）');
-                queueSessionImage(session, {
-                    role: 'user',
-                    content: '[图片：' + shown + '（read_image 自动附加）]',
-                    images: [normalized],
-                    app: normalizeAppMessage({kind: 'read-image', label: remote ? '读取网络图片' : '读取图片', icon: 'image'}),
-                    ts: Date.now(),
-                });
-                if (ctx && ctx.toolMessage) {
-                    if (remote) ctx.toolMessage.targetUrl = target;
-                    else ctx.toolMessage.targetPath = path;
-                }
-                return '已把图片附加到对话：' + shown + '（' + payload.width + '×' + payload.height + '，' +
-                    payload.mime + '，' + humanSizeBytes(payload.bytes) + '）。图片作为独立消息挂在工具结果之后，' +
-                    '直接按画面内容回答即可；不要再用 read_file 读它。';
-            }
-            case 'read_video': {
-                const target = aiTextOf(input.path).trim();
-                if (/^https?:\/\//i.test(target)) {
-                    return 'read_video 不支持公网 URL：只读本地/工作区 mp4 文件（网页视频无法直链转存）。';
-                }
-                const session = ctx && ctx.session;
-                if (!session) throw new Error('当前没有会话，无法把视频附加到对话');
-                // 与 read_file 同一条路径授权链（工作区外 read/edit 档弹卡、auto/full 直读、点名直读）
-                const resolved = await resolveReadPathWithApproval(ctx, 'read_video', input.path);
-                if (!resolved.ok) return resolved.message;
-                const path = resolved.path;
-                const shown = redactToolText(input.path || path, session);
-                // 与下发/目录/起轮门禁同一判定（协议 + 模态位），杜绝「下发放行、执行另判」的双口径
-                if (!videoCapableOf(session)) {
-                    return '当前聊天模型或协议不支持视频输入（协议需 OpenAI 兼容，且模型条目勾选了「视频输入」），视频无法交给它看。' +
-                        '不要重试：请让用户换用支持视频输入的模型与协议，或改用文字方式描述视频内容。';
-                }
-                if (!backend.ReadVideoAsDataURL) throw new Error('当前版本不支持读取视频');
-                const dataURL = await backend.ReadVideoAsDataURL(path);
-                const payload = aiVideoFromSrc(dataURL, String(path).split(/[\\/]/).pop());
-                if (!payload) throw new Error('视频数据无法解析（当前仅支持 mp4，且不超过 16 MB）');
-                const normalized = aiNormalizeVideo(payload);
-                if (!normalized) throw new Error('视频数据无法解析（格式不支持或超过大小上限）');
-                queueSessionImage(session, {
-                    role: 'user',
-                    content: '[视频：' + shown + '（read_video 自动附加）]',
-                    videos: [normalized],
-                    app: normalizeAppMessage({kind: 'read-video', label: '读取视频', icon: 'play'}),
-                    ts: Date.now(),
-                });
-                if (ctx && ctx.toolMessage) ctx.toolMessage.targetPath = path;
-                return '已把视频附加到对话：' + shown + '（' + payload.mime + '，' +
-                    humanSizeBytes(payload.bytes) + '）。视频作为独立消息挂在工具结果之后，' +
-                    '直接按视频内容回答即可；不要再用 read_file 读它。';
-            }
-            case 'search_text': {
-                const query = aiTextOf(input.query).trim();
-                if (!query) throw new Error('搜索内容为空');
-                const start = aiTextOf(input.path).trim();
-                const resolvedRoot = await resolveScanRoot(ctx, 'search_text', start, {allowFile: true});
-                if (!resolvedRoot.ok) return resolvedRoot.message;
-                const root = resolvedRoot.path;
-                const fileOnly = !!resolvedRoot.fileOnly;
-                const onlyFile = fileOnly ? root : '';
-                const parentRoot = fileOnly ? (resolvedRoot.parent || '') : root;
-                const hasAdvancedBackend = typeof backend.SearchWorkspaceAdvanced === 'function';
-                // 旧后端不支持 FileOnly：退回父目录 + 文件名 pattern 的老办法
-                const searchRoot = hasAdvancedBackend ? root : parentRoot;
-                const opts = normalizeSearchOptions(input);
-                const implicitPattern = fileOnly && !hasAdvancedBackend ? onlyFile.split(/[\\/]/).pop() : '';
-                const pattern = opts.pattern || implicitPattern;
-                let result;
-                if (hasAdvancedBackend) {
-                    // 新后端：正则 / 全词 / 排除 / 聚合 / 上下文全部下推到 Go（两条扫描路径同语义）；
-                    // fileOnly 让 Go 直接以单个文件为根，不再遍历兄弟目录。
-                    result = await backend.SearchWorkspaceAdvanced(searchRoot, query, {
-                        caseSensitive: !!input.caseSensitive,
-                        regex: opts.regex,
-                        wholeWord: opts.wholeWord,
-                        pattern,
-                        excludePattern: opts.excludePattern,
-                        outputMode: opts.outputMode,
-                        context: opts.context,
-                        offset: opts.offset,
-                        limit: opts.limit,
-                        fileOnly,
-                        includeIgnored: !!input.includeIgnored,
-                    });
-                } else {
-                    const advanced = opts.regex || opts.wholeWord || opts.excludePattern ||
-                        opts.outputMode !== 'content' || opts.context > 0 || opts.includeIgnored;
-                    if (advanced) {
-                        return '当前后端不支持高级搜索参数（regex / wholeWord / excludePattern / outputMode / context / includeIgnored），请更新应用后重试';
-                    }
-                    // 旧后端不支持分页：把扫描窗口放大到 offset+limit，前端过滤后再截。
-                    const legacyCap = Math.min(1000, opts.offset + opts.limit);
-                    result = (pattern && backend.SearchWorkspaceFiltered)
-                        ? await backend.SearchWorkspaceFiltered(searchRoot, query, !!input.caseSensitive, 1000, pattern)
-                        : await backend.SearchWorkspace(searchRoot, query, !!input.caseSensitive, pattern ? 1000 : legacyCap);
-                }
-                const rootNorm = aiNormalizePath(parentRoot).replace(/\/+$/, '');
-                const filtered = filterSearchResult(result, pattern, rootNorm, globMatchPath);
-                // 隐式文件名过滤不算用户过滤：不给模型看「按 xxx 过滤」的噪音
-                if (!opts.pattern) filtered.note = '';
-                const narrowed = onlyFile
-                    ? filterSearchResultToFile(filtered.result, onlyFile, rootNorm)
-                    : filtered.result;
-                return formatSearchAnswer(narrowed, opts, {
-                    rootNorm,
-                    start,
-                    query,
-                    filterNote: filtered.note,
-                    scopeNote: onlyFile ? '只搜索文件：' + onlyFile + '（路径相对其所在目录）' : '',
-                });
-            }
-            case 'glob': {
-                // 文件发现：Go FindFiles 只列名字与大小（不读内容），跳过表与时间预算与 search_text 共用。
-                const pattern = aiTextOf(input.pattern).trim();
-                if (!pattern) throw new Error('pattern 不能为空（如 *.go、src/**/*.ts）');
-                if (!backend.FindFiles) throw new Error('当前版本不支持文件发现（请重新构建或更新应用）');
-                const start = aiTextOf(input.path).trim();
-                const resolvedRoot = await resolveScanRoot(ctx, 'glob', start);
-                if (!resolvedRoot.ok) return resolvedRoot.message;
-                const root = resolvedRoot.path;
-                const maxResults = aiClampInt(input.maxResults, 1, 1000, 300);
-                const result = await backend.FindFiles(root, pattern, maxResults);
-                const files = (result && result.files) || [];
-                if (!files.length) {
-                    return '没有匹配的文件：' + pattern + (start ? '（起点：' + start + '）' : '') +
-                        '；可放宽 pattern，或确认目录存在且已获授权。';
-                }
-                // Go 侧返回的 path 已相对 root（斜杠分隔）；起点不是范围根时在头部说明口径，避免误当工作区相对路径
-                const head = '匹配 ' + files.length + ' 个文件（pattern: ' + pattern +
-                    (start ? '，起点：' + start : '') + '）' +
-                    (start ? '；以下路径相对该起点' : '；以下路径相对工作区根') + '：';
-                const lines = files.map((file) => file.path + (file.size ? '  ' + humanSizeBytes(file.size) : ''));
-                if (result && result.truncated) lines.push('…（结果已截断：缩小 pattern 或用 path 限定目录）');
-                return head + '\n' + lines.join('\n');
-            }
             case 'web_search': {
                 const query = aiTextOf(input.query).trim();
                 if (!query) throw new Error('搜索词为空');
@@ -20290,6 +19955,29 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 任务提醒四工具（tool-action-registry P3 首批）：bundle 工厂落 chat/ai-reminders.js，
         // deps 传工厂内函数引用（persistSessions / syncRemindersUI 是 hoisted function，安全）
         createReminderToolHandlers({aiNowId, persistSessions, syncRemindersUI}),
+        // 只读工具七件（AP-15a）：list_dir / read_file / code_outline / read_image / read_video /
+        // search_text / glob，执行体在 tools/bundles/read-bundle.ts。deps 一律惰性箭头（多数是
+        // 闭包里靠后的 const）；code_outline 的 maintain 模式仍走原写审批链，语义未变。
+        createReadToolHandlers({
+            aiRelPath: (root, path) => aiRelPath(root, path),
+            applyWorkspaceWrite: (session, toolMessage, info) => applyWorkspaceWrite(session, toolMessage, info),
+            assertNotCognitionPath: (relPath) => assertNotCognitionPath(relPath),
+            backend: backend,
+            currentScopeOf: (session) => currentScopeOf(session),
+            entryOf: (session) => entryOf(session),
+            formatOutlineText: (outline, lang) => formatOutlineText(outline, lang),
+            gateWebTarget: (target, ctx, toolName) => gateWebTarget(target, ctx, toolName),
+            imageLimits: imageLimits,
+            queueSessionImage: (session, message) => queueSessionImage(session, message),
+            readTextFile: (path, session, force) => readTextFile(path, session, force),
+            redactToolText: (text, session) => redactToolText(text, session),
+            resolveReadPathWithApproval: (ctx, tool, path, options) => resolveReadPathWithApproval(ctx, tool, path, options),
+            resolveScanRoot: (ctx, tool, path) => resolveScanRoot(ctx, tool, path),
+            resolveWritePath: (path, session) => resolveWritePath(path, session),
+            sessionScopeRoot: (session) => sessionScopeRoot(session),
+            videoCapableOf: (session) => videoCapableOf(session),
+            wipeguardRef: () => wipeguardRef(),
+        }),
     ]);
 
     // 子代理域（阶段 3 拆出：ai-subagents.js；hudReady/chipsPopKind 经访问器，注册表经 ctx 注入）

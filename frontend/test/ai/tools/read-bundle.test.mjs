@@ -1,0 +1,142 @@
+// read-bundle.test.mjs：只读工具七件的执行体（AP-15a 从 executeToolInner switch 抽出的
+// tools/bundles/read-bundle.ts）。之前它们在 switch 里只能靠 ai-tool-wiring 的源码切片兜着，
+// 现在能直接构造执行：这里锁「读授权链被调用（工具名/越界指令原样透传）→ 输出脱敏 → 卡片跳转
+// 目标写回」这条主链，以及 code_outline 维护模式的写闸四件套（计划模式 / 只读档 / 子代理隔离）。
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createReadToolHandlers} from '../../../src/ai/tools/bundles/read-bundle.ts';
+
+const TOOLS = ['list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob'];
+
+function setup(over = {}) {
+    const calls = {approve: [], write: [], records: [], redact: [], scanned: []};
+    const handlers = createReadToolHandlers({
+        aiRelPath: (root, path) => 'rel:' + path,
+        applyWorkspaceWrite: async (session, toolMessage, info) => {
+            calls.write.push(info);
+            return '已应用更改：' + info.relPath;
+        },
+        assertNotCognitionPath: () => {},
+        backend: {
+            ReadDir: async (path, limit) => {
+                if (over.dirError) throw new Error('dir fail');
+                return over.listing || {entries: [], truncated: false};
+            },
+            ReadDirTree: async () => ({depth: 2, root: {children: []}, truncated: false, total: 0}),
+            ...(over.backend || {}),
+        },
+        currentScopeOf: () => over.scope || 'read',
+        entryOf: () => ({modalities: {image: true, video: true}}),
+        formatOutlineText: () => 'OUTLINE',
+        gateWebTarget: () => null,
+        imageLimits: {maxPixels: 1000, maxDim: 1000, maxBase64: 1000},
+        queueSessionImage: () => {},
+        readTextFile: async (path) => {
+            if (over.missing) throw new Error('ENOENT');
+            return {text: 'line1\nline2', data: {size: 11, mtime: 1, eol: '\n', enc: 'utf8', hasBom: false}};
+        },
+        redactToolText: (text, session) => {
+            calls.redact.push(text);
+            return String(text);
+        },
+        resolveReadPathWithApproval: async (ctx, tool, path, options) => {
+            calls.approve.push([tool, path, options]);
+            if (over.denied) return {ok: false, message: '越界：' + path};
+            return {ok: true, path: '/ws/' + path};
+        },
+        resolveScanRoot: (ctx, tool, path) => {
+            calls.scanned.push([tool, path]);
+            return {ok: true, path: '/ws/' + path, rel: path};
+        },
+        resolveWritePath: async (path, session) => {
+            if (over.writeDenied) throw new Error('越界写');
+            return {path: '/ws/' + path, relPath: path, outOfWorkspace: false, appDataSensitive: false};
+        },
+        sessionScopeRoot: () => '/ws',
+        videoCapableOf: () => true,
+        wipeguardRef: () => null,
+    });
+    return {handlers, calls};
+}
+
+test('七个只读工具都注册成了执行体（防漏名）', () => {
+    const {handlers} = setup();
+    for (const name of TOOLS) {
+        assert.equal(typeof handlers[name], 'function', name + ' 没有执行体');
+    }
+});
+
+test('list_dir：空目录给明确文案，且走的是读授权链', async () => {
+    const {handlers, calls} = setup();
+    const text = await handlers.list_dir({path: 'src'}, {session: {}});
+    assert.match(text, /目录：src/);
+    assert.match(text, /（空目录）/);
+    assert.deepEqual(calls.approve[0].slice(0, 2), ['list_dir', 'src']);
+});
+
+test('list_dir：条目带类型前缀与体积；截断有说明', async () => {
+    const {handlers} = setup({listing: {entries: [{name: 'a.ts', size: 2048}, {name: 'dir', isDir: true}], truncated: true, total: 9}});
+    const text = await handlers.list_dir({path: '.'}, {session: {}});
+    assert.match(text, /\[F\] a\.ts/);
+    assert.match(text, /\[D\] dir/);
+    assert.match(text, /共 9 项，只列前 2 项/);
+});
+
+test('list_dir 递归：授权按目录本身记（scanRoot），并用树形输出', async () => {
+    const {handlers, calls} = setup();
+    const text = await handlers.list_dir({path: 'src', depth: 3}, {session: {}});
+    assert.deepEqual(calls.approve[0][2], {scanRoot: true}, '递归时整棵子树都要在授权范围内');
+    assert.match(text, /递归 2 层/);
+});
+
+test('读授权被拒：原样把拒绝理由交给模型，不吞', async () => {
+    const {handlers} = setup({denied: true});
+    assert.equal(await handlers.read_file({path: '../x'}, {session: {}}), '越界：../x');
+});
+
+test('read_file：缺文件走 missingFileHint；成功时记录指纹并写回卡片跳转目标', async () => {
+    // 缺文件：missingFileHint 给不出替代路径时，原错误必须往外抛（上层据此报给模型），不能吞
+    const missing = setup({missing: true});
+    await assert.rejects(() => missing.handlers.read_file({path: 'gone.ts'}, {session: {}, toolMessage: {}}), /ENOENT/);
+
+    const {handlers, calls} = setup();
+    const toolMessage = {};
+    const text = await handlers.read_file({path: 'a.ts'}, {session: {}, toolMessage});
+    assert.match(text, /文件：a\.ts/);
+    assert.equal(toolMessage.targetPath, '/ws/a.ts', '卡片要能跳到读的文件');
+    assert.ok('targetLine' in toolMessage);
+    assert.equal(calls.redact.length > 0, true, '给模型的路径必须过脱敏');
+});
+
+test('code_outline 维护模式：计划模式直接拒绝，且不触达写链路', async () => {
+    const {handlers, calls} = setup();
+    await assert.rejects(
+        () => handlers.code_outline({action: 'maintain', path: 'a.ts'}, {session: {planMode: true}, toolMessage: {}}),
+        /计划模式下不能写入文件/,
+    );
+    assert.equal(calls.write.length, 0);
+});
+
+test('code_outline 维护模式：只读档拒绝（写权限提示）', async () => {
+    const {handlers} = setup({scope: 'read'});
+    await assert.rejects(
+        () => handlers.code_outline({action: 'maintain', path: 'a.ts'}, {session: {}, toolMessage: {}}),
+        /写权限/,
+    );
+});
+
+test('code_outline 维护模式：无隔离区的子代理不许写主工作区', async () => {
+    const {handlers} = setup({scope: 'edit'});
+    await assert.rejects(
+        () => handlers.code_outline({action: 'maintain', path: 'a.ts'}, {session: {parentSessionId: 'p1'}, toolMessage: {}}),
+        /子代理没有隔离区/,
+    );
+});
+
+test('code_outline 读模式：走读授权链而不是写链', async () => {
+    const {handlers, calls} = setup();
+    const text = await handlers.code_outline({path: 'a.ts'}, {session: {}});
+    assert.match(String(text), /OUTLINE/, '读模式要把大纲文本交回模型');
+    assert.deepEqual(calls.approve[0].slice(0, 2), ['code_outline', 'a.ts']);
+    assert.equal(calls.write.length, 0);
+});
