@@ -12,7 +12,7 @@ import {
     mergePluginAIRequest,
     pluginAIAccounts,
     registerPluginAIProvider,
-} from '../../src/shell/plugin-ai-providers.ts';
+} from '../../src/plugin/plugin-ai-providers.ts';
 
 const baseSpec = (extra = {}) => ({
     id: 'demo-provider',
@@ -153,7 +153,7 @@ test('Responses 协议：插件可声明并一路透传到 AIConfig', () => {
 // 任何一处重构漏掉都该让测试变红，而不是「装了插件但模型选择器里没有」。
 test('接线护栏：宿主 / 面板 / Go 侧 / 文档 / 测试清单五处齐全', () => {
     const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-    const plugins = read('../../src/shell/plugins.ts');
+    const plugins = read('../../src/plugin/plugins.ts');
     const panel = read('../../src/ai/ai-panel.js');
     const goTypes = read('../../../internal/aitransport/types.go');
     const goHttp = read('../../../internal/aitransport/http.go');

@@ -9,11 +9,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve} from 'node:path';
-import {registerPluginSkill, clearPluginSkills, getPluginSkillList} from '../../src/shell/plugin-skills.ts';
+import {registerPluginSkill, clearPluginSkills, getPluginSkillList} from '../../src/plugin/plugin-skills.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const panelSrc = readFileSync(resolve(here, '../../src/ai/ai-panel.js'), 'utf8');
-const pluginsSrc = readFileSync(resolve(here, '../../src/shell/plugins.ts'), 'utf8');
+const pluginsSrc = readFileSync(resolve(here, '../../src/plugin/plugins.ts'), 'utf8');
 const mainSrc = readFileSync(resolve(here, '../../src/main.js'), 'utf8');
 
 // 模拟 ai-panel.js 的合并排序（同一口径：rank → rootOrder → localOrder，先到先得）

@@ -1,6 +1,6 @@
 // plugin-container.js：插件依赖注入容器（平台原语 S4）。
 //
-// ⚠️ 与 shell/plugin-services.js **不是一回事，不要合并**：
+// ⚠️ 与 plugin/plugin-services.js **不是一回事，不要合并**：
 //   · plugin-services.js 管「插件声明的后台子进程」（exe + healthURL + 启停 + 日志，
 //     Go 侧 internal/appservices 托管）。名字里的 service 是「进程服务」。
 //   · 本模块管「能力对象挂在稳定 key 上、谁提供谁使用、可替换、可等待就绪、可整体撤销」。

@@ -1,7 +1,7 @@
 // plugin-dependencies 单测：依赖排序 / 缺依赖 / 循环 / 顺序稳定（S7）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {orderByDependencies} from '../../src/shell/plugin-dependencies.ts';
+import {orderByDependencies} from '../../src/plugin/plugin-dependencies.ts';
 
 test('无依赖时保持原顺序', () => {
     const errors = [];

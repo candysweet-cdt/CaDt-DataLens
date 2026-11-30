@@ -17,7 +17,7 @@ import {createEditorSqlView} from './editor-sql-view.ts';
 import {createEditorDocExtras} from './editor-doc-extras.ts';
 import {createEditorExportMenus} from './editor-export-menus.ts';
 import {createEditorPluginView} from './editor-plugin-view.ts';
-import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.ts';
+import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../plugin/plugin-viewers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
 
@@ -790,7 +790,7 @@ function viewIconFor(mode: any) {
 
 function viewDisabledFor(doc: any, mode: any) {
     if (!doc) return true;
-    // 插件视图：注册表缺失 / 二进制 / 大文件 / 归属不符，判定单一来源在 shell/plugin-viewers.ts
+    // 插件视图：注册表缺失 / 二进制 / 大文件 / 归属不符，判定单一来源在 plugin/plugin-viewers.ts
     if (isPluginViewMode(mode)) return !!pluginViewUnavailable(doc, mode);
     if (mode === 'image') return !doc.image;
     if (mode === 'video') return !doc.video;

@@ -188,7 +188,7 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['handleReuseSessionRequest', 'shell/session-restore.ts'],
         ['focusAISession', 'shell/ai-session-focus.ts'],
         ['handleNotifyActivation', 'shell/ai-session-focus.ts'],
-        ['attributePluginServiceWrites', 'shell/plugin-services.ts'],
+        ['attributePluginServiceWrites', 'plugin/plugin-services.ts'],
         // MB1（2026-12）：保存族拆出到 editor/doc-save.ts
         ['requestReload', 'editor/doc-save.ts'],
         ['reloadActive', 'editor/doc-save.ts'],

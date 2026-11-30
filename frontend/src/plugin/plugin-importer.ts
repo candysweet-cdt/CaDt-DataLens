@@ -42,7 +42,7 @@ export function createPluginImporter(deps: PluginImporterDeps) {
     }
 
     // 导入器拿到的读接口：复用既有绑定（OpenFile / ReadImageAsDataURL），不新造 Go 绑定。
-    // 身份与位置来自 shell/plugin-ctx.js 的基座；source:'open' 是历史键（字符串场景名），
+    // 身份与位置来自 plugin/plugin-ctx.js 的基座；source:'open' 是历史键（字符串场景名），
     // 保留不动，另有 origin:'open' 与新入口统一口径（见 plugin-ctx.js 头注释）。
     function importerReadContext(base: any, path: any, data: any, plugin: any) {
         const meta = plugin && typeof plugin === 'object' ? plugin : {};

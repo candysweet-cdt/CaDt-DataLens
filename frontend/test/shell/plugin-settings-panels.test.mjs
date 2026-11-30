@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
     clearPluginSettingsPanels, getPluginSettingsPanel, getPluginSettingsPanels,
     panelPaneKey, panelsOfPlugin, registerPluginSettingsPanel,
-} from '../../src/shell/plugin-settings-panels.ts';
+} from '../../src/plugin/plugin-settings-panels.ts';
 
 test('面板注册：pane key + 列举 + 按插件筛选', () => {
     clearPluginSettingsPanels();

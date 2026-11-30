@@ -5,7 +5,7 @@
 // 真注册表直连（不走捕获桩）：注册结果用 ai-agent-preset-registry 的查询口断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initPluginRuntime, loadPlugins} from '../../src/shell/plugins.ts';
+import {initPluginRuntime, loadPlugins} from '../../src/plugin/plugins.ts';
 import {
     registerAgentPreset,
     unregisterAgentPresetsByOwner,

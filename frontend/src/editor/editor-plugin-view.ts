@@ -7,13 +7,13 @@
 // 四条硬约束（docs/unfinished-plans/plugin-extension-roadmap.md 2.2）：
 //   1. 视图只渲染不改数据——ctx 没有写接口，写回一律经 requestSave 上抛编辑器；
 //   2. 必须能 destroy：切视图 / 关标签一律调用（closeDocNow → disposePluginView）；
-//   3. >10 MB 与二进制档不挂插件视图（判定单一来源在 shell/plugin-viewers.ts）；
+//   3. >10 MB 与二进制档不挂插件视图（判定单一来源在 plugin/plugin-viewers.ts）；
 //   4. 主题切换调 setTheme，不重挂。
 import {isDocReadOnly} from '../core/readonly.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/plugin-ctx.ts';
 import {
     getPluginViewerByMode, isPluginViewMode, pluginViewerBlockedReason, viewerIdFromMode,
-} from '../shell/plugin-viewers.ts';
+} from '../plugin/plugin-viewers.ts';
 
 // 宿主注入的宽 deps 与 doc/插件句柄，逐字段在消费处收窄。
 type Dict = Record<string, any>;
@@ -146,7 +146,7 @@ function buildContext(doc: Dict, viewer: Dict): Dict {
             }
         }
     };
-    // 身份与位置走 shell/plugin-ctx.js 的基座（plugin / workspace / origin 恒存在）；
+    // 身份与位置走 plugin/plugin-ctx.js 的基座（plugin / workspace / origin 恒存在）；
     // source 是历史键（对象形态，{path,name,size}），doc 是同一对象的语义明确别名——
     // 导入器 / 导出转换器那边 source 是字符串场景名，两者不能同名同义，见 plugin-ctx.js 头注释。
     const docRef = {path: doc.path || '', name: doc.name || '', size: Number(doc.size || 0) || 0};

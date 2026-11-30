@@ -1,13 +1,13 @@
 // 插件命令入口矩阵护栏（cadt.addCommand 的表单扩展）：声明归一化 → contexts 入口归属 →
 // when 条件求值 → 快捷键校验与命中 → 旧式命令仍兼容 → 重载清空。
-// 纯逻辑在 src/shell/plugin-commands-model.js；宿主（main.js / editor-menus.js）只消费判定结果。
+// 纯逻辑在 src/plugin/plugin-commands-model.js；宿主（main.js / editor-menus.js）只消费判定结果。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     COMMAND_CATEGORY_LABELS, commandAppliesTo, commandCategoryLabel,
     evalCommandWhen, matchCommandShortcut, normalizeCommandShortcut, normalizePluginCommand,
-} from '../../src/shell/plugin-commands-model.ts';
-import {initPluginRuntime, loadPlugins, getPluginCommands} from '../../src/shell/plugins.ts';
+} from '../../src/plugin/plugin-commands-model.ts';
+import {initPluginRuntime, loadPlugins, getPluginCommands} from '../../src/plugin/plugins.ts';
 
 const source = (code) => ({GetPluginSources: async () => [{id: 'p1', name: 'P1', code}]});
 

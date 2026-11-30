@@ -3,24 +3,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     registerContextProvider, clearContextProviders, renderContextProviders,
-} from '../../src/shell/plugin-context-provider.ts';
+} from '../../src/plugin/plugin-context-provider.ts';
 import {
     registerPluginPage, clearPluginPages, pluginPagesAsAppPages, pluginPageMounters,
-} from '../../src/shell/plugin-pages.ts';
+} from '../../src/plugin/plugin-pages.ts';
 import {
     registerFileDecorator, registerFileAction, clearFileDecorators, clearFileActions,
     decoratorsFor, actionsFor,
-} from '../../src/shell/plugin-file-actions.ts';
+} from '../../src/plugin/plugin-file-actions.ts';
 import {
     registerEditorDecoration, registerInlineSuggestProvider, clearEditorDecorations,
     clearInlineSuggestProviders, decorationsForFormat, suggestProvidersForFormat,
-} from '../../src/shell/plugin-editor-extensions.ts';
+} from '../../src/plugin/plugin-editor-extensions.ts';
 import {
     registerTaskProvider, registerProgressReporter, registerBackgroundJob, registerWorkspaceInitializer,
     clearTaskProviders, clearProgressReporters, clearBackgroundJobs, clearWorkspaceInitializers,
     getTaskProviders, getBackgroundJobs,
-} from '../../src/shell/plugin-task-providers.ts';
-import {parseCommandWriteback, writebackNeedsEditor} from '../../src/shell/plugin-command-writeback.ts';
+} from '../../src/plugin/plugin-task-providers.ts';
+import {parseCommandWriteback, writebackNeedsEditor} from '../../src/plugin/plugin-command-writeback.ts';
 
 test('ContextProvider：注册/求值/转义/上限/撤销', () => {
     clearContextProviders();

@@ -8,8 +8,8 @@ import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../cor
 import {isDocReadOnly} from '../core/readonly.ts';
 import {suppressesViewOptions} from '../core/tab-kinds.ts';
 import {RECIPES, SELF_TEST} from '../terminal/run.ts';
-import {initPluginRuntime, loadPlugins} from '../shell/plugins.ts';
-import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../shell/plugin-viewers.ts';
+import {initPluginRuntime, loadPlugins} from '../plugin/plugins.ts';
+import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../plugin/plugin-viewers.ts';
 import {iconSvg} from '../core/icons.ts';
 import {aceModeFor, formats} from '../core/formats.ts';
 import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.ts';

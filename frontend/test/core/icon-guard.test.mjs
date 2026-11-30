@@ -36,7 +36,7 @@ const EXEMPT_FILES = new Set([
     'ai/core/ai-provider-icons.ts', // 供应商品牌图标域
     // 非图标命中（文件级豁免，写明原因）：
     'dev/mock-backend.ts',     // mock 的文件内容/插件图标数据，非 UI 图标
-    'shell/plugins.ts',        // 插件运行时只检查插件提供的字符串是否含 SVG，不自产图标
+    'plugin/plugins.ts',        // 插件运行时只检查插件提供的字符串是否含 SVG，不自产图标
 ]);
 
 // 引号紧跟 <svg> 才算图标字面量：放行正则字面量 /<svg[\s>]/、报错文案「缺少 <svg> 根元素」、

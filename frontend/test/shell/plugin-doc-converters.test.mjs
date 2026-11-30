@@ -4,7 +4,7 @@
 // 服务所有接入场景（便签面板 / AI 回答另存 / 阅读导出…）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initPluginRuntime, loadPlugins, getPluginDocConverters} from '../../src/shell/plugins.ts';
+import {initPluginRuntime, loadPlugins, getPluginDocConverters} from '../../src/plugin/plugins.ts';
 
 const source = (code) => ({GetPluginSources: async () => [{id: 't1', name: 'T1', code}]});
 

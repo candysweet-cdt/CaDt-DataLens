@@ -13,7 +13,7 @@
 import {iconSvg} from '../core/icons.ts';
 import {createInput, createSwitch} from '../core/form-controls.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
-import {getPluginDbDrivers} from '../shell/plugin-db-drivers.ts';
+import {getPluginDbDrivers} from '../plugin/plugin-db-drivers.ts';
 import {openConnectionsManager, confirmDeleteConnection} from './db-connections.ts';
 import {createDbDropHandler} from './db-drop.ts';
 import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './db-plugin.ts';

@@ -55,7 +55,7 @@ export function appPageOf(id: string): AppPage | null {
     return extraPageOf ? extraPageOf(key) || null : null;
 }
 
-// 插件页 resolver（由 main.js 启动时接上 shell/plugin-pages.js 的合并结果）。
+// 插件页 resolver（由 main.js 启动时接上 plugin/plugin-pages.js 的合并结果）。
 // 不写进 APP_PAGES 静态表：那会让 core 反向依赖 shell 域。
 
 let extraPageOf: ((id: string) => AppPage | undefined) | null = null;

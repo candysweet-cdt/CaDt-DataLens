@@ -66,13 +66,13 @@ import {RECIPES, activeRunConfig, extOf, SELF_TEST} from './terminal/run.ts';
 import {queryJsonPath} from './core/jsonpath.ts';
 import {unifiedDiff} from './core/diff.ts';
 import {validateJsonSchema} from './core/jsonschema.ts';
-import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './shell/plugins.ts';
-import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './shell/plugin-commands-model.ts';
-import * as pluginToolsMod from './shell/plugin-tools.ts';
-import {createServiceWriteAttribution} from './shell/plugin-services.ts';
-import * as pluginHostWiring from './shell/plugin-host-wiring.ts';
-import {createPluginImporter} from './shell/plugin-importer.ts';
-import {createPluginCommandHost} from './shell/plugin-command-host.ts';
+import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './plugin/plugins.ts';
+import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './plugin/plugin-commands-model.ts';
+import * as pluginToolsMod from './plugin/plugin-tools.ts';
+import {createServiceWriteAttribution} from './plugin/plugin-services.ts';
+import * as pluginHostWiring from './plugin/plugin-host-wiring.ts';
+import {createPluginImporter} from './plugin/plugin-importer.ts';
+import {createPluginCommandHost} from './plugin/plugin-command-host.ts';
 import {createMarkdownRenderer} from './core/markdown.ts';
 import {
     showPatchView, hidePatchView, disposePatchView, refreshPatchView,
@@ -1664,7 +1664,7 @@ async function pickRunFile() {
     }
 }
 
-// 插件文档导入器编排拆到 shell/plugin-importer.js（phase4 M3）；UI/后端能力经 deps 注入。
+// 插件文档导入器编排拆到 plugin/plugin-importer.js（phase4 M3）；UI/后端能力经 deps 注入。
 const pluginImporter = createPluginImporter({
     elsDialogs,
     openConfirmDialog,
@@ -2306,14 +2306,14 @@ function initAIPanel() {
         // 操作留痕：面板侧有几个只读/审批动作需要记一行（AI 读他会话统计 / AI 请求压缩）。
         // getter 惰性取值——activityLog 在本文件后面才构造，创建期直接取会是 undefined。
         activityLog: () => activityLog,
-        // 插件 AI 工具注册表（shell/plugin-tools.js）：面板内部按三层授权过滤下发，
+        // 插件 AI 工具注册表（plugin/plugin-tools.js）：面板内部按三层授权过滤下发，
         // 宿主未注入时面板降级为「无插件工具」，不影响既有能力。
         pluginTools: pluginToolsMod,
         pluginSkills: pluginHostWiring.pluginSkillsMod,
         // 插件钩子总线（S6 插桩点）：getter 延迟求值——总线在 loadPlugins 后才初始化。
         // agent/pre-step / agent/request / agent/request-error 三个 waterfall 点经此接线。
         hookBus: () => getPluginHookBus(),
-        // 插件注入的 AI 上下文注册表（shell/plugin-context.js）
+        // 插件注入的 AI 上下文注册表（plugin/plugin-context.js）
         pluginContext: pluginHostWiring.pluginContextMod,
         pluginContextProviders: pluginHostWiring.pluginContextProviderMod,
         // 桌面授权单飞广播出口（desktop-grant-changed）：面板 grant/revoke 时经这里全窗广播，
@@ -4121,7 +4121,7 @@ const batchConvert = createBatchConvert({
     get flash() { return flash; },
     get baseNameOf() { return baseNameOf; },
 });
-// 插件命令 ctx + 执行/写回（执行体在 shell/plugin-command-*.js，组合根只留接线）
+// 插件命令 ctx + 执行/写回（执行体在 plugin/plugin-command-*.js，组合根只留接线）
 const cmdHostDeps = {
     currentMode: () => docSvc.currentMode,
     editor: () => docSvc.editor,
@@ -4871,7 +4871,7 @@ if (rt) {
         // 插件工作区事件转发进钩子总线（onWorkspaceEvent）
         pluginHostWiring.emitEvent(getPluginHookBus(), 'changed', currentRoot(), payload);
     });
-    // 插件后台服务写盘归因（实现下沉 shell/plugin-services.js）：把「文件已在外部修改」
+    // 插件后台服务写盘归因（实现下沉 plugin/plugin-services.js）：把「文件已在外部修改」
     // 补成「插件 X 的服务改的」，归因是尽力而为的提示，不改任何刷新行为
     const attributePluginServiceWrites = createServiceWriteAttribution({
         get backend() { return backend; },

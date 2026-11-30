@@ -1,11 +1,11 @@
-// plugin-command-env.test.mjs —— 插件命令 env 构造（shell/plugin-command-env.js）。
+// plugin-command-env.test.mjs —— 插件命令 env 构造（plugin/plugin-command-env.js）。
 //
 // 这层是从 main.js 迁出的（组合根「只减不增」），所以测试顺带钉住迁出后的运行时契约：
 // deps 一律传函数（传值会在编辑器整体替换后读到旧对象）、异常一律降级为 false 而不是冒泡。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPluginCommandEnv} from '../../src/shell/plugin-command-env.ts';
+import {createPluginCommandEnv} from '../../src/plugin/plugin-command-env.ts';
 
 function makeDeps(overrides = {}) {
     const state = {

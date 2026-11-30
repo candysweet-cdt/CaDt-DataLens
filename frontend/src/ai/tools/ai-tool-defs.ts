@@ -1569,7 +1569,7 @@ export function createAIToolDefs(ctx: any) {
             }
         }
         // 插件工具：同样是外部来源、能力未知。具体下发条件（全局总闸 + 插件级 + 工具级 +
-        // readOnly 的只读档子开关 + 非计划模式）统一由 shell/plugin-tools.js 判定，
+        // readOnly 的只读档子开关 + 非计划模式）统一由 plugin/plugin-tools.js 判定，
         // 这里只负责把结果并进列表。见 docs/unfinished-plans/plugin-tool-security.md。
         if (ctx.pluginToolDefs) {
             list.push(...ctx.pluginToolDefs(scope, planMode));

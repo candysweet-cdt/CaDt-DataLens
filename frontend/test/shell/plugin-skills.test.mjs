@@ -1,4 +1,4 @@
-// plugin-skills.test.mjs —— 插件斜杠技能注册表（shell/plugin-skills.js）。
+// plugin-skills.test.mjs —— 插件斜杠技能注册表（plugin/plugin-skills.js）。
 // 钉住：归一化校验、上限、重名、撤销、when 条件、content 惰性求值/错误隔离/截断。
 
 import test from 'node:test';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
     registerPluginSkill, clearPluginSkills, getPluginSkillRecords, getPluginSkillList,
     MAX_SKILLS_PER_PLUGIN, MAX_SKILL_CONTENT,
-} from '../../src/shell/plugin-skills.ts';
+} from '../../src/plugin/plugin-skills.ts';
 
 function reset() {
     clearPluginSkills();

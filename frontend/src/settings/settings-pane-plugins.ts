@@ -3,10 +3,10 @@
 import {iconSvg} from '../core/icons.ts';
 
 import {formats} from '../core/formats.ts';
-import {initPluginRuntime, loadPlugins} from '../shell/plugins.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
-import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../shell/plugin-settings-panels.ts';
-import {serviceLogs, serviceStatus, startService, stopService} from '../shell/plugin-services.ts';
+import {initPluginRuntime, loadPlugins} from '../plugin/plugins.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/plugin-ctx.ts';
+import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../plugin/plugin-settings-panels.ts';
+import {serviceLogs, serviceStatus, startService, stopService} from '../plugin/plugin-services.ts';
 
 export function createSettingsPanePlugins(deps?: any) {
 
@@ -94,7 +94,7 @@ function renderPluginSettingsPane(key?: any) {
     const spec = getPluginSettingsPanel(key);
     if (!pane || !spec) return;
     pane.textContent = '';
-    // 身份与位置走 shell/plugin-ctx.js 的基座（ctx.plugin / ctx.workspace / ctx.origin）；
+    // 身份与位置走 plugin/plugin-ctx.js 的基座（ctx.plugin / ctx.workspace / ctx.origin）；
     // 设置面板是全局 UI，工作区可能为空——插件要判「有没有工作区」就读空串。
     const ctx = withCtx(pluginCtxBase({
         pluginId: spec.pluginId,

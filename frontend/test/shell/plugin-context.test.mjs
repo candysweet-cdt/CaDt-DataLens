@@ -2,13 +2,13 @@
 //
 // 回归点（2026-11-28）：注释一直写着 runtimeCtx 含 {scope, sessionId, workspace}，
 // 实际面板只传了前两个，插件里 `if (ctx.workspace)` 永远是 false。现在 text(ctx) 由
-// shell/plugin-ctx.js 的基座组装——身份、workspace、origin 都在，漏传时是空串不是 undefined。
+// plugin/plugin-ctx.js 的基座组装——身份、workspace、origin 都在，漏传时是空串不是 undefined。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     MAX_TOTAL_CHARS, clearPluginAIContexts, registerPluginAIContext, renderPluginContextBlocks,
-} from '../../src/shell/plugin-context.ts';
+} from '../../src/plugin/plugin-context.ts';
 
 function fresh() {
     clearPluginAIContexts();

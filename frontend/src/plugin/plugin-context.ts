@@ -92,7 +92,7 @@ export function pluginAIContextsByPlugin(): Array<{pluginId: string, pluginName:
 }
 
 // 渲染本轮要注入的块。runtimeCtx 形如 {scope, sessionId, workspace}（由 ai-panel 的面板组装，
-// 经 shell/plugin-ctx.js 的基座补齐身份与 origin 后传给插件的 text()）；调用方漏传 workspace
+// 经 plugin/plugin-ctx.js 的基座补齐身份与 origin 后传给插件的 text()）；调用方漏传 workspace
 // 时会退化成空串而不是 undefined——插件里 `if (ctx.workspace)` 的判定才可靠。
 // 单个插件抛错只跳过该块，绝不影响系统提示词组装。
 /**

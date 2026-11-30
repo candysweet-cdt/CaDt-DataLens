@@ -59,8 +59,8 @@ test('基线纪律：每条都写明理由，且格式可被检查器消费', ()
 
 test('基线只减不增：条目数不得超过登记时的上限', () => {
     // 收窄代码依赖后请同步下调这个数字（与 icon-guard / utility-duplication-guard 同款纪律）。
-    const MAX_BASELINE_EDGES = 43;
-    const MAX_BASELINE_CYCLES = 6;
+    const MAX_BASELINE_EDGES = 25;
+    const MAX_BASELINE_CYCLES = 0;
     const baseline = loadBaseline();
     assert.ok(baseline.edges.length <= MAX_BASELINE_EDGES,
         `基线边数 ${baseline.edges.length} 超过上限 ${MAX_BASELINE_EDGES}：新增违规应改设计，不是往基线里塞`);

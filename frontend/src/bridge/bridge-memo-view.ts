@@ -12,8 +12,8 @@ import {overlayStack} from '../core/overlay-stack.ts';
 import {placePopover} from '../core/popover-position.ts';
 import {MEMO_SCOPE_KEY} from '../core/storage-keys.ts';
 import {createImageLightbox} from '../core/image-lightbox.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
-import {getPluginDocConverters} from '../shell/plugins.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/plugin-ctx.ts';
+import {getPluginDocConverters} from '../plugin/plugins.ts';
 import {memoDocxBase64} from './memo-docx.ts';
 import {
     MEMO_LIMITS,
@@ -1709,7 +1709,7 @@ async function runDocConverter(view: any, converter: any) {
             base64: url.slice(at + 7),
         });
     }
-    // 身份与位置走 shell/plugin-ctx.js 的基座；source:'memo' 是历史键（字符串场景名），
+    // 身份与位置走 plugin/plugin-ctx.js 的基座；source:'memo' 是历史键（字符串场景名），
     // 保留不动，另有 origin:'export' 与新入口统一口径。
     const ctx = withCtx(pluginCtxBase({
         pluginId: converter.pluginId,

@@ -21,7 +21,7 @@ const htmlSrc = read('index.html');
 const uiSrc = read('src/settings/settings-ui.ts');
 const pluginsPaneSrc = read('src/settings/settings-pane-plugins.ts');
 const panelSrc = read('src/ai/ai-panel.js');
-const pluginsSrc = read('src/shell/plugins.ts');
+const pluginsSrc = read('src/plugin/plugins.ts');
 
 // 抽出 settings-pane[data-pane=...] 的内容片段（到下一个 settings-pane 为止）。
 // 必须锚定 settings-pane，否则会先命中左侧导航按钮上的同名 data-pane。

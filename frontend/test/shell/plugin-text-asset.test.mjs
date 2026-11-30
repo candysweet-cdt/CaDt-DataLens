@@ -1,9 +1,9 @@
-// plugin-text-asset.test.mjs —— 插件文本资产解码层（shell/plugin-text-asset.js）。
+// plugin-text-asset.test.mjs —— 插件文本资产解码层（plugin/plugin-text-asset.js）。
 // 钉住：data URL 形状、base64 解码的 UTF-8 正确性（中文不乱码）、大小闸、非 UTF-8 拒绝。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeDataUrl, dataUrlToText, MAX_TEXT_ASSET_BYTES} from '../../src/shell/plugin-text-asset.ts';
+import {decodeDataUrl, dataUrlToText, MAX_TEXT_ASSET_BYTES} from '../../src/plugin/plugin-text-asset.ts';
 
 // 用 TextEncoder + btoa 造 Go 侧同款 data URL（UTF-8 安全 base64）
 function dataUrl(text, mime = 'text/markdown') {

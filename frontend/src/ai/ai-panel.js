@@ -18,9 +18,9 @@ import {formatOutlineText} from '../core/file-outline.ts';
 import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../core/code-outline.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {createContextMenu} from '../core/contextmenu.ts';
-import {mergePluginAIRequest, pluginAIAccounts} from '../shell/plugin-ai-providers.ts';
+import {mergePluginAIRequest, pluginAIAccounts} from '../plugin/plugin-ai-providers.ts';
 import {mergePluginContextText} from './ai-plugin-context-merge.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/plugin-ctx.ts';
 import {copyImageUrlToClipboard} from '../core/image-clipboard.ts';
 import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.ts';
 import {createImageLightbox} from '../core/image-lightbox.ts';
@@ -7216,7 +7216,7 @@ export function createAIPanel(options) {
                 localOrder += 1;
             }
         }
-        // 插件注册的斜杠技能（shell/plugin-skills.js）：与文件技能并列合并。
+        // 插件注册的斜杠技能（plugin/plugin-skills.js）：与文件技能并列合并。
         // content() 惰性求值 + 单点超时在纯模块里做；这里只 catch 整体失败（如模块未注入）。
         if (pluginSkillsMod && typeof pluginSkillsMod.getPluginSkillList === 'function') {
             let pluginSkills = [];
@@ -7390,14 +7390,14 @@ export function createAIPanel(options) {
         closeAIDialog,
         dialogButton,
     });
-    // 插件 AI 工具（shell/plugin-tools.js）：注册表与三层授权判定都在纯模块里，
+    // 插件 AI 工具（plugin/plugin-tools.js）：注册表与三层授权判定都在纯模块里，
     // 面板只提供两个读口 + 一份授权快照。宿主未注入时降级为「无插件工具」。
     const pluginToolsMod = opts.pluginTools || null;
-    // 插件斜杠技能（shell/plugin-skills.js）：注册表与求值都在纯模块里，面板只合并候选。
+    // 插件斜杠技能（plugin/plugin-skills.js）：注册表与求值都在纯模块里，面板只合并候选。
     const pluginSkillsMod = opts.pluginSkills || null;
-    // 插件注入的 AI 上下文（shell/plugin-context.js）：与工具注册表同样由宿主注入
+    // 插件注入的 AI 上下文（plugin/plugin-context.js）：与工具注册表同样由宿主注入
     const pluginContextMod = opts.pluginContext || null;
-    // 插件按轮求值的上下文提供者（shell/plugin-context-provider.js）
+    // 插件按轮求值的上下文提供者（plugin/plugin-context-provider.js）
     const pluginCtxProviderMod = opts.pluginContextProviders || null;
     // 认知索引（可选启用，默认关）：会话指纹登记 / overview 预取与轮上下文注入都在
     // ai-cognition.js；面板只提供 backend / settings / 范围根三件依赖（§5.3 注入落点约束）。

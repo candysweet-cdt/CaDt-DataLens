@@ -9,7 +9,7 @@ import {
     isPluginViewMode, normalizePluginViewer, normalizeViewToken, pluginViewLabel, pluginViewMode,
     pluginViewOptions, pluginViewUnavailable, pluginViewerBlockedReason, registerPluginViewer,
     viewerIdFromMode, viewerMatches, viewersFor, viewMatchTokens,
-} from '../../src/shell/plugin-viewers.ts';
+} from '../../src/plugin/plugin-viewers.ts';
 
 const mount = () => ({destroy() {}});
 const plain = (over) => ({id: 'geo-map', label: '地图', formats: ['geojson'], mount, ...over});

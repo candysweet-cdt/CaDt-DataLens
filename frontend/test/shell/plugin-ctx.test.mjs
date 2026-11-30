@@ -1,11 +1,11 @@
-// plugin-ctx.test.mjs —— 插件回调上下文基座（shell/plugin-ctx.js）的契约。
+// plugin-ctx.test.mjs —— 插件回调上下文基座（plugin/plugin-ctx.js）的契约。
 //
 // 这里钉住的是「只加键、不改键」这条纪律的可执行部分：基座必须有哪几个键、
 // 身份不能被某个入口的域字段抹掉、flash 不给就没有（而不是留个静默空实现）。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../src/shell/plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../src/plugin/plugin-ctx.ts';
 
 test('基座恒有 plugin / workspace / sessionId / origin 四个键', () => {
     const ctx = pluginCtxBase();

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
     bytesToBase64, clearPluginImporters, findImporterFor, getPluginImporters,
     hexDumpToBase64, normalizeExt, normalizePluginImporter, registerPluginImporter,
-} from '../../src/shell/plugin-importers.ts';
+} from '../../src/plugin/plugin-importers.ts';
 
 const convert = async () => '# md';
 const plain = (over) => ({id: 'pdf-md', label: 'PDF 转 Markdown', extensions: ['pdf'], convert, ...over});

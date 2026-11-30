@@ -3,7 +3,7 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
-import {loadPlugins} from '../shell/plugins.ts';
+import {loadPlugins} from '../plugin/plugins.ts';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
 import {createBridgeCliConvert} from './bridge-cli-convert.ts';
 import {createBridgeGit} from './bridge-git.ts';
