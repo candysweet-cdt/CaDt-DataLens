@@ -13,7 +13,7 @@ const main = read('src/main.js');
 const groups = read('src/editor/editor-groups.js');
 const aceHooks = read('src/editor/editor-ace-hooks.js');
 const ui = read('src/settings/settings-ui.ts');
-const runtime = read('src/editor/editor-keybindings.js');
+const runtime = read('src/editor/editor-keybindings.ts');
 
 test('组合根创建实例并注入两个消费方', () => {
     assert.match(main, /import \{createEditorKeybindings\} from '\.\/editor\/editor-keybindings\.ts'/);
@@ -53,8 +53,8 @@ test('运行时重绑策略：精确解绑冲突键 + 专属命令名 + 幂等',
 });
 
 test('自定义多选命令用 session 文本查找 + addRange，不依赖缺失的 Ace 命令', () => {
-    assert.match(runtime, /function selectNextMatch\(editor\)/);
-    assert.match(runtime, /function selectAllMatches\(editor\)/);
+    assert.match(runtime, /function selectNextMatch\(editor[):]/);
+    assert.match(runtime, /function selectAllMatches\(editor[):]/);
     assert.match(runtime, /sel\.addRange\(target, true\)/, '多选下一个匹配要把新 range 加入选区');
     assert.match(runtime, /function allMatchRanges\(/, '自己逐行查找，不依赖 session.find 的 options 机制');
     assert.match(runtime, /got\.bareWord/, '光标停在词上第一次按 Ctrl+D 先选中该词');

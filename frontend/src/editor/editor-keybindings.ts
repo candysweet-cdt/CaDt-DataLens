@@ -1,4 +1,4 @@
-// editor-keybindings.js：编辑器内键位的运行时。
+// editor-keybindings.ts：编辑器内键位的运行时。
 // 把 core/editor-keybindings.js 的键位表重绑到 jsoneditor 内嵌 Ace 的 CommandManager。
 // factory + 依赖注入：deps.settings.keyStyle 决定当前风格，deps.docs 提供所有已开编辑器。
 //
@@ -12,31 +12,64 @@
 import {EDITOR_KEY_BINDINGS, editorKeyListFor, CUSTOM_EXEC} from '../core/editor-keybindings.ts';
 import {DEFAULT_KEY_STYLE} from '../core/keybindings.ts';
 
+// Ace 编辑器/命令对象是外部库动态形态，按本模块用到的成员收窄。
+type Dict = Record<string, any>;
+interface AceRange {
+    start: {row: number; column: number};
+    end: {row: number; column: number};
+    isEmpty: () => boolean;
+}
+interface AceSelection {
+    getRange: () => AceRange;
+    getCursor: () => {row: number; column: number};
+    toSingleRange: (r: AceRange) => void;
+    addRange: (r: AceRange, $by: boolean) => void;
+}
+interface AceSession {
+    getTextRange: (r: AceRange) => string;
+    getWordRange: (row: number, col: number) => AceRange;
+    getLength: () => number;
+    getLine: (row: number) => string;
+    replace: (r: AceRange, text: string) => void;
+}
+interface AceEditorLike {
+    session: AceSession;
+    selection: AceSelection;
+    commands: {
+        commands: Dict;
+        bindKey: (key: string, cmd: unknown) => void;
+        removeCommand: (name: string) => void;
+        addCommand: (cmd: Dict) => void;
+    };
+    renderer?: {scrollCursorIntoView: (pos: unknown, offset: number) => void};
+}
+type RangeCtor = new (r: number, c: number, r2: number, c2: number) => AceRange;
+
 const OWNED_PREFIX = 'cadtKey_';
 
-function ownCommandName(id) {
+function ownCommandName(id: unknown): string {
     return OWNED_PREFIX + String(id).replace(/[^A-Za-z0-9_]/g, '_');
 }
 
-function rangeClass(editor) {
+function rangeClass(editor: AceEditorLike): RangeCtor | null {
     try {
-        const ace = window.ace;
+        const ace = (window as unknown as {ace?: {require?: (m: string) => {Range: RangeCtor}}}).ace;
         if (ace && typeof ace.require === 'function') return ace.require('ace/range').Range;
-    } catch (e) {}
+    } catch {}
     try {
         const r = editor.selection.getRange();
-        if (r && r.constructor) return r.constructor;
-    } catch (e) {}
+        if (r && r.constructor) return r.constructor as RangeCtor;
+    } catch {}
     return null;
 }
 
-function makeRange(Range, r, c, r2, c2) {
+function makeRange(Range: RangeCtor | null, r: number, c: number, r2: number, c2: number): AceRange {
     if (Range) return new Range(r, c, r2, c2);
-    return {start: {row: r, column: c}, end: {row: r2, column: c2}};
+    return {start: {row: r, column: c}, end: {row: r2, column: c2}, isEmpty: () => false};
 }
 
 // 取当前选区文本作为 needle；无选区时取光标下的词。返回 null 表示无从下手。
-function needleFromSelection(editor, Range) {
+function needleFromSelection(editor: AceEditorLike, Range: RangeCtor | null): {needle: string, range: AceRange, bareWord?: boolean} | null {
     const session = editor.session;
     const sel = editor.selection;
     if (!session || !sel) return null;
@@ -45,15 +78,15 @@ function needleFromSelection(editor, Range) {
         return {needle: session.getTextRange(range), range};
     }
     const pos = sel.getCursor();
-    let word = null;
-    try { word = session.getWordRange(pos.row, pos.column); } catch (e) {}
+    let word: AceRange | null = null;
+    try { word = session.getWordRange(pos.row, pos.column); } catch {}
     if (word && !word.isEmpty()) return {needle: session.getTextRange(word), range: word, bareWord: true};
     return null;
 }
 
 // 自己实现查找（不依赖 Ace 的 session.find options 机制）：逐行 indexOf，返回所有匹配的 Range。
-function allMatchRanges(session, needle, Range) {
-    const out = [];
+function allMatchRanges(session: AceSession, needle: string, Range: RangeCtor | null): AceRange[] {
+    const out: AceRange[] = [];
     if (!needle) return out;
     const total = typeof session.getLength === 'function' ? session.getLength() : 0;
     for (let row = 0; row < total; row += 1) {
@@ -67,35 +100,35 @@ function allMatchRanges(session, needle, Range) {
     return out;
 }
 
-function cmpRange(a, b) {
+function cmpRange(a: AceRange, b: AceRange): number {
     return (a.start.row - b.start.row) || (a.start.column - b.start.column);
 }
 
-function selectNextMatch(editor) {
+function selectNextMatch(editor: AceEditorLike): void {
     const Range = rangeClass(editor);
     const got = needleFromSelection(editor, Range);
     if (!got) return;
     const sel = editor.selection;
     // 光标停在词上、还没有选区：第一次按 Ctrl+D 先选中这个词（VSCode 语义）
     if (got.bareWord) {
-        try { sel.toSingleRange(got.range); } catch (e) {}
+        try { sel.toSingleRange(got.range); } catch {}
         return;
     }
     const matches = allMatchRanges(editor.session, got.needle, Range);
     if (!matches.length) return;
     matches.sort(cmpRange);
     const from = got.range.end;
-    const ahead = matches.find((r) => cmpRange(r, from) > 0);
-    const target = ahead || matches[0]; // 走到文末回绕到第一个
+    const ahead = matches.find((r) => cmpRange(r, from as unknown as AceRange) > 0);
+    const target = ahead || matches[0];
     try {
         sel.addRange(target, true);
         if (editor.renderer && typeof editor.renderer.scrollCursorIntoView === 'function') {
             editor.renderer.scrollCursorIntoView(target.end, 0.15);
         }
-    } catch (e) {}
+    } catch {}
 }
 
-function selectAllMatches(editor) {
+function selectAllMatches(editor: AceEditorLike): void {
     const Range = rangeClass(editor);
     const got = needleFromSelection(editor, Range);
     if (!got) return;
@@ -106,10 +139,10 @@ function selectAllMatches(editor) {
     try {
         sel.toSingleRange(matches[0]);
         for (let i = 1; i < matches.length; i += 1) sel.addRange(matches[i], true);
-    } catch (e) {}
+    } catch {}
 }
 
-function toggleCase(editor) {
+function toggleCase(editor: AceEditorLike): void {
     const session = editor.session;
     const sel = editor.selection;
     if (!session || !sel) return;
@@ -119,29 +152,29 @@ function toggleCase(editor) {
     if (!text) return;
     const next = text === text.toUpperCase() ? text.toLowerCase() : text.toUpperCase();
     if (next === text) return;
-    try { session.replace(range, next); } catch (e) {}
+    try { session.replace(range, next); } catch {}
 }
 
-const CUSTOM_IMPL = {
+const CUSTOM_IMPL: Record<string, (editor: AceEditorLike) => void> = {
     [CUSTOM_EXEC.SELECT_NEXT_MATCH]: selectNextMatch,
     [CUSTOM_EXEC.SELECT_ALL_MATCHES]: selectAllMatches,
     [CUSTOM_EXEC.TOGGLE_CASE]: toggleCase,
 };
 
-export function createEditorKeybindings(deps) {
+export function createEditorKeybindings(deps: Dict) {
 
-    function execFor(aceCommand, commands) {
+    function execFor(aceCommand: string, commands: {commands: Dict}): ((...args: any[]) => void) | null {
         if (Object.prototype.hasOwnProperty.call(CUSTOM_IMPL, aceCommand)) return CUSTOM_IMPL[aceCommand];
         const cmd = commands.commands && commands.commands[aceCommand];
         return cmd && typeof cmd.exec === 'function' ? cmd.exec : null;
     }
 
-    function applyTo(aceEditor) {
+    function applyTo(aceEditor: AceEditorLike): void {
         if (!aceEditor || !aceEditor.commands) return;
         const commands = aceEditor.commands;
         const style = (deps.settings && deps.settings.keyStyle) || DEFAULT_KEY_STYLE;
-        const claimed = new Set();
-        const register = [];
+        const claimed = new Set<string>();
+        const register: Array<{name: string, exec: (...args: any[]) => void, keys: string[]}> = [];
         for (const b of EDITOR_KEY_BINDINGS) {
             const keys = editorKeyListFor(b, style);
             for (const k of keys) claimed.add(k);
@@ -152,23 +185,23 @@ export function createEditorKeybindings(deps) {
         }
         // 1) 解绑被本表占用的键（Ace 内部会把它从原命令上摘掉，不动原命令其他键位）
         for (const key of claimed) {
-            try { commands.bindKey(key, null); } catch (e) {}
+            try { commands.bindKey(key, null); } catch {}
         }
         // 2) 清掉本模块上次注册的专属命令（幂等）
         for (const name of Object.keys(commands.commands || {})) {
             if (name.indexOf(OWNED_PREFIX) === 0) {
-                try { commands.removeCommand(name); } catch (e) {}
+                try { commands.removeCommand(name); } catch {}
             }
         }
         // 3) 按当前风格重新绑定
         for (const item of register) {
             try {
                 commands.addCommand({name: item.name, exec: item.exec, bindKey: item.keys.join('|')});
-            } catch (e) {}
+            } catch {}
         }
     }
 
-    function applyToAll() {
+    function applyToAll(): void {
         const docs = deps.docs || [];
         for (const doc of docs) {
             const ed = doc && doc.editor && doc.editor.aceEditor;
