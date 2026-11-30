@@ -1850,22 +1850,29 @@ const mockBackend: any = {
     async AITouchStream() { return null; },
     async AISessionSearch() { return []; },
     // 跨会话检索（session_search 工具 / 全局搜索的 AI 会话分类）：直接从 mock 会话日志里搜
-    async AISessionSearchScoped(query: any, limit: any, brief: any) {
+    async AISessionSearchScoped(query: any, limit: any, brief: any, workspace?: any) {
         const q = String(query || '').trim().toLowerCase();
         const hits: any[] = [];
         const max = Math.max(1, Number(limit) || 30);
         if (!q) return {hits, truncated: false, brief: !!brief};
+        // workspace 归一化口径与 Go 侧一致：\→/、去尾斜杠、小写。空串 = 不过滤。
+        // 复用 core/path-key 的唯一实现（legacyPathKey 不 trim，外层先 trim）。
+        const wsKey = legacyPathKey(String(workspace || '').trim());
+        const wsKeyOf = (v: any) => legacyPathKey(String(v || '').trim());
         for (const [id, item] of mockAISessions) {
             const log = String(item.log || '');
             const at = log.toLowerCase().indexOf(q);
             if (at < 0) continue;
             let title = '';
             let group = '';
+            let metaWorkspace = '';
             try {
                 const meta = JSON.parse(item.meta || '{}') || {};
                 title = meta.title || '';
                 group = meta.group || '';
+                metaWorkspace = meta.workspace || '';
             } catch (e) {}
+            if (wsKey && wsKeyOf(metaWorkspace) !== wsKey) continue;
             hits.push({
                 sessionId: id,
                 title: title || '(mock 会话)',

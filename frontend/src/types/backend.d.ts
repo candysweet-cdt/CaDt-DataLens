@@ -156,8 +156,8 @@ export interface Backend {
     AISessionSaveVideo(id: string, name: string, dataURL: string, workspace: string): Promise<string>;
     /** @go AISessionSearch(query string, limit int) → ([]SearchHit, error) // 待补: SearchHit */
     AISessionSearch(query: string, limit: number): Promise<unknown[]>;
-    /** @go AISessionSearchScoped(query string, limit int, brief bool) → (ScopedSearchResult, error) // 待补: ScopedSearchResult */
-    AISessionSearchScoped(query: string, limit: number, brief: boolean): Promise<unknown>;
+    /** @go AISessionSearchScoped(query string, limit int, brief bool, workspace string) → (ScopedSearchResult, error) // 待补: ScopedSearchResult */
+    AISessionSearchScoped(query: string, limit: number, brief: boolean, workspace: string): Promise<unknown>;
     /** @go AISessionStat(id string) → (LogStat, error) // 待补: LogStat */
     AISessionStat(id: string): Promise<unknown>;
     AISessionStoreRoot(): Promise<string>;
