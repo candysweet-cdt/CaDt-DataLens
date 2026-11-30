@@ -32,16 +32,36 @@ type dialogFilter struct {
 }
 
 var dialogFilters = map[string][]dialogFilter{
-	"exe": {{DisplayName: "可执行文件 (*.exe)", Pattern: "*.exe"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
-	"txt": {{DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
-	"log": {{DisplayName: "日志文件 (*.log)", Pattern: "*.log"}, {DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
-	"mmd": {{DisplayName: "Mermaid (*.mmd)", Pattern: "*.mmd"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
-	"any": {{DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"exe":   {{DisplayName: "可执行文件 (*.exe)", Pattern: "*.exe"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"txt":   {{DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"log":   {{DisplayName: "日志文件 (*.log)", Pattern: "*.log"}, {DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"mmd":   {{DisplayName: "Mermaid (*.mmd)", Pattern: "*.mmd"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"json":  {{DisplayName: "JSON (*.json)", Pattern: "*.json"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"jsonl": {{DisplayName: "JSONL (*.jsonl)", Pattern: "*.jsonl"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"csv":   {{DisplayName: "CSV (*.csv)", Pattern: "*.csv"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"sql":   {{DisplayName: "SQL (*.sql)", Pattern: "*.sql"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"db":    {{DisplayName: "SQLite 数据库 (*.db)", Pattern: "*.db"}, {DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
+	"any":   {{DisplayName: "所有文件 (*.*)", Pattern: "*.*"}},
 }
 
 func dialogFilterOrAny(filter string) []dialogFilter {
-	if filters, ok := dialogFilters[strings.ToLower(strings.TrimSpace(filter))]; ok {
+	key := strings.ToLower(strings.TrimSpace(filter))
+	if filters, ok := dialogFilters[key]; ok {
 		return filters
+	}
+	// 调用方也传 glob 模式（如 "*.csv" / "*.sql" / "*.db"）：按扩展名归一到登记项，
+	// 避免过滤器静默退化成「所有文件」。未登记的新扩展名仍按原样构造一条过滤 + 所有文件。
+	if strings.HasPrefix(key, "*.") {
+		ext := strings.TrimPrefix(key, "*.")
+		if ext != "" {
+			if filters, ok := dialogFilters[ext]; ok {
+				return filters
+			}
+			return []dialogFilter{
+				{DisplayName: strings.ToUpper(ext) + " 文件 (*." + ext + ")", Pattern: "*." + ext},
+				dialogFilters["any"][0],
+			}
+		}
 	}
 	return dialogFilters["any"]
 }
