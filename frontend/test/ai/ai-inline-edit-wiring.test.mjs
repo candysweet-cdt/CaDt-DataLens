@@ -10,6 +10,8 @@ const composer = read('../../src/ai/chat/ai-composer.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
 // AP-17c：用户气泡的附件卡渲染已下沉到 chat/ai-message-attachments.ts，断言照旧、只换切片对象
 const attachRender = read('../../src/ai/chat/ai-message-attachments.ts');
+// AP-17d：消息分发渲染与纯附件占位常量已下沉 chat/ai-message-render.ts
+const messageRender = read('../../src/ai/chat/ai-message-render.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
@@ -176,12 +178,12 @@ test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位�
     assert.match(cards, /card\.classList\.add\('clickable'\)/);
     assert.match(cards, /openAttachmentDoc\(item\)/);
     // 用户渲染分支必须调用卡片 helper
-    const render = sliceFunction(panel, 'function renderMessage(message, index, session, parent, options) {');
+    const render = sliceFunction(messageRender, 'function renderMessage(');
     assert.match(render, /appendUserAttachmentCards\(bubble, message\)/);
     // 占位文本只在有附件卡片时隐藏（无附件时照常显示）
     assert.match(render, /isAttachPlaceholder/);
     assert.match(render, /AI_ATTACH_PLACEHOLDER/);
-    assert.match(panel, /const AI_ATTACH_PLACEHOLDER = '（已附加引用\/文件，见 <attachments>）'/, '常量与发送端一致');
+    assert.match(messageRender, /export const AI_ATTACH_PLACEHOLDER = '（已附加引用\/文件，见 <attachments>）'/, '常量与发送端一致');
     // CSS 有卡片样式
     const style = read('../../src/style.css');
     assert.match(style, /\.ai-user-attach-card \{/);

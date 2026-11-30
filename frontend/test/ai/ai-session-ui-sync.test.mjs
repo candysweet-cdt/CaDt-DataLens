@@ -12,6 +12,8 @@ import {fileURLToPath} from 'node:url';
 
 const src = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
 const cardSrc = readFileSync(fileURLToPath(new URL('../../src/ai/tools/ai-tool-cards.ts', import.meta.url)), 'utf8');
+// AP-17d：消息分发渲染已下沉 chat/ai-message-render.ts，渲染会话透传改在该模块里断言
+const messageRenderSrc = readFileSync(fileURLToPath(new URL('../../src/ai/chat/ai-message-render.ts', import.meta.url)), 'utf8');
 
 // 按函数声明切片：从 `function NAME(` 到下一个同缩进（4 空格）的兄弟函数声明。
 // 模块惯例：createAIPanel 体内函数声明一律 4 空格缩进，嵌套箭头函数不会命中。
@@ -91,7 +93,7 @@ test('工具卡 / 助手操作按钮按渲染会话取 owner，不直接落 curr
         '助手操作按钮的会话（最后一条 / 忙判定）必须取渲染会话');
     assert.ok(src.includes('renderToolMessage(wrap, message, options, session)'),
         'renderMessage 必须把渲染目标会话传给工具卡');
-    assert.ok(src.includes('Object.assign({}, options, {session})'),
+    assert.ok(messageRenderSrc.includes('Object.assign({}, options, {session})'),
         'renderMessage 必须把渲染目标会话传给 updateAssistantElement');
 });
 
