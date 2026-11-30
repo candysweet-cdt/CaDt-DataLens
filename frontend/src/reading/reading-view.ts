@@ -6,7 +6,10 @@ import {minutesFor} from './reading-model.js';
 import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.ts';
 
-const FONT_FAMILIES = {
+// 宿主/模型注入的动态对象（书、目录节点、统计、设置），逐字段在消费处收窄。
+type Dict = Record<string, any>;
+
+const FONT_FAMILIES: Record<string, string> = {
     songti: '"SimSun", "宋体", "Noto Serif CJK SC", serif',
     kaiti: '"KaiTi", "楷体", "Noto Serif CJK SC", serif',
     yahei: '"Microsoft YaHei", "微软雅黑", "Noto Sans CJK SC", sans-serif',
@@ -14,34 +17,35 @@ const FONT_FAMILIES = {
     system: 'system-ui, "Segoe UI", "Microsoft YaHei", sans-serif',
 };
 
-export function fontFamilyFor(id) {
-    return FONT_FAMILIES[id] || FONT_FAMILIES.songti;
+export function fontFamilyFor(id: unknown): string {
+    return FONT_FAMILIES[String(id)] || FONT_FAMILIES.songti;
 }
 
-export const READING_THEMES = ['auto', 'paper', 'sepia', 'light', 'dark'];
+export const READING_THEMES: string[] = ['auto', 'paper', 'sepia', 'light', 'dark'];
 
-function btn(className, text) {
+function btn(className: string, text?: string, _tip?: string): HTMLElement {
     const b = el('button', className, text);
-    b.type = 'button';
+    (b as HTMLButtonElement).type = 'button';
     return b;
 }
 
-function fmtWords(n) {
-    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + ' 万字';
-    return (n || 0) + ' 字';
+function fmtWords(n: unknown): string {
+    const v = Number(n) || 0;
+    if (v >= 10000) return (v / 10000).toFixed(1).replace(/\.0$/, '') + ' 万字';
+    return v + ' 字';
 }
 
-function fmtTime(sec) {
-    sec = Math.round(sec || 0);
-    if (sec < 60) return sec + ' 秒';
-    const m = Math.floor(sec / 60);
+function fmtTime(sec: unknown): string {
+    const s = Math.round(Number(sec) || 0);
+    if (s < 60) return s + ' 秒';
+    const m = Math.floor(s / 60);
     if (m < 60) return m + ' 分钟';
     return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
 }
 
-function fmtAgo(ts) {
+function fmtAgo(ts: unknown): string {
     if (!ts) return '';
-    const diff = Date.now() - ts;
+    const diff = Date.now() - Number(ts);
     if (diff < 60000) return '刚刚';
     if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
     if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
@@ -50,7 +54,7 @@ function fmtAgo(ts) {
 
 // ---- 骨架 ----
 
-export function buildSkeleton(container) {
+export function buildSkeleton(container: HTMLElement): Dict {
     container.textContent = '';
     const topbar = el('div', 'rd-topbar');
     const back = btn('rd-btn', '←');
@@ -78,8 +82,8 @@ export function buildSkeleton(container) {
     const tabSearch = btn('rd-tab', '搜索');
     tabs.append(tabToc, tabBm, tabSearch);
     const tocFilter = el('input', 'rd-toc-filter hidden');
-    tocFilter.type = 'text';
-    tocFilter.placeholder = '过滤目录…';
+    (tocFilter as HTMLInputElement).type = 'text';
+    (tocFilter as HTMLInputElement).placeholder = '过滤目录…';
     const tocPane = el('div', 'rd-pane');
     const bmPane = el('div', 'rd-pane hidden');
     const searchPane = el('div', 'rd-pane hidden');
@@ -89,8 +93,8 @@ export function buildSkeleton(container) {
     const reader = el('div', 'rd-reader');
     const findbar = el('div', 'rd-findbar hidden');
     const findInput = el('input');
-    findInput.type = 'text';
-    findInput.placeholder = '本章查找 (Enter 下一个)';
+    (findInput as HTMLInputElement).type = 'text';
+    (findInput as HTMLInputElement).placeholder = '本章查找 (Enter 下一个)';
     const findCount = el('span', 'rd-find-count');
     const findPrev = btn('rd-btn', '↑', '上一个 (Shift+Enter)');
     const findNext = btn('rd-btn', '↓', '下一个 (Enter)');
@@ -120,7 +124,7 @@ export function buildSkeleton(container) {
 
 // ---- 书架（§3.2） ----
 
-export function renderBookshelf(container, data) {
+export function renderBookshelf(container: HTMLElement, data: Dict): void {
     container.textContent = '';
     const wrap = el('div', 'rd-bookshelf');
     wrap.appendChild(el('h2', 'rd-shelf-title', '阅读模式'));
@@ -129,7 +133,7 @@ export function renderBookshelf(container, data) {
         sec.appendChild(el('h3', '', '最近阅读'));
         for (const b of data.recent) {
             const card = el('button', 'rd-book-card rd-recent-card');
-            card.type = 'button';
+            (card as HTMLButtonElement).type = 'button';
             const cover = el('span', 'rd-book-cover', (b.title || '?').slice(0, 1));
             const info = el('span', 'rd-book-info');
             const t = el('span', 'rd-book-name', b.title || b.key);
@@ -149,7 +153,7 @@ export function renderBookshelf(container, data) {
     }
     for (const s of data.suggestions || []) {
         const card = el('button', 'rd-book-card');
-        card.type = 'button';
+        (card as HTMLButtonElement).type = 'button';
         const cover = el('span', 'rd-book-cover', (s.name || '?').slice(0, 1));
         const info = el('span', 'rd-book-info');
         info.append(
@@ -171,7 +175,7 @@ export function renderBookshelf(container, data) {
 
 // ---- 详情页（§3.2） ----
 
-export function renderDetail(container, data) {
+export function renderDetail(container: HTMLElement, data: Dict): void {
     container.textContent = '';
     const wrap = el('div', 'rd-detail');
     wrap.appendChild(el('h2', 'rd-shelf-title', data.title || '未命名'));
@@ -207,32 +211,32 @@ export function renderDetail(container, data) {
     const levelSel = el('select');
     for (const [v, label] of [['', '自动'], ['1', 'h1'], ['2', 'h2'], ['3', 'h3']]) {
         const opt = el('option', '', label);
-        opt.value = v;
+        (opt as HTMLOptionElement).value = v;
         levelSel.appendChild(opt);
     }
-    levelSel.value = data.chapterLevel ? String(data.chapterLevel) : '';
-    levelSel.addEventListener('change', () => data.onChapterLevel(levelSel.value ? parseInt(levelSel.value, 10) : null));
+    (levelSel as HTMLSelectElement).value = data.chapterLevel ? String(data.chapterLevel) : '';
+    levelSel.addEventListener('change', () => data.onChapterLevel((levelSel as HTMLSelectElement).value ? parseInt((levelSel as HTMLSelectElement).value, 10) : null));
     row1.appendChild(levelSel);
     struct.appendChild(row1);
     const row2 = el('label', 'rd-struct-row');
     row2.append(el('span', '', '文档树默认'));
     const treeCheck = el('input');
-    treeCheck.type = 'checkbox';
-    treeCheck.checked = !!data.treeMode;
-    treeCheck.addEventListener('change', () => data.onTreeMode(treeCheck.checked));
+    (treeCheck as HTMLInputElement).type = 'checkbox';
+    (treeCheck as HTMLInputElement).checked = !!data.treeMode;
+    treeCheck.addEventListener('change', () => data.onTreeMode((treeCheck as HTMLInputElement).checked));
     row2.appendChild(treeCheck);
     struct.appendChild(row2);
     // 忽略目录（§4.3 用户覆盖，逗号分隔）
     const row3 = el('label', 'rd-struct-row');
     row3.append(el('span', '', '忽略目录'));
     const ignoreInput = el('input');
-    ignoreInput.type = 'text';
-    ignoreInput.placeholder = '如：backup, 草稿';
-    ignoreInput.value = (data.ignoreDirs || []).join(', ');
+    (ignoreInput as HTMLInputElement).type = 'text';
+    (ignoreInput as HTMLInputElement).placeholder = '如：backup, 草稿';
+    (ignoreInput as HTMLInputElement).value = (data.ignoreDirs || []).join(', ');
     row3.appendChild(ignoreInput);
     const applyIgnore = btn('rd-btn', '应用', '按忽略目录重扫本书');
     applyIgnore.addEventListener('click', () => {
-        const list = ignoreInput.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+        const list = (ignoreInput as HTMLInputElement).value.split(/[,，]/).map((s: string) => s.trim()).filter(Boolean);
         data.onIgnoreDirs(list);
     });
     row3.appendChild(applyIgnore);
@@ -248,11 +252,11 @@ export function renderDetail(container, data) {
 
 // renderToc 渲染目录树。nodes: 模型 top；activeId 高亮；depth 展开层级；
 // cap 限制渲染节点总数（>300 显示「显示更多」），onShowMore 提升上限重渲染。
-export function renderToc(container, data) {
+export function renderToc(container: HTMLElement, data: Dict): void {
     container.textContent = '';
     const cap = data.cap || 300;
     if (data.filter) {
-        const matches = [];
+        const matches: Dict[][] = [];
         collectMatches(data.nodes, data.filter.toLowerCase(), [], matches, 200);
         if (!matches.length) {
             container.appendChild(el('p', 'rd-toc-empty', '没有匹配的目录项'));
@@ -261,8 +265,8 @@ export function renderToc(container, data) {
         const list = el('div', 'rd-toc-list');
         for (const path of matches) {
             const row = el('button', 'rd-toc-row');
-            row.type = 'button';
-            row.appendChild(el('span', 'rd-toc-title', path.map((n) => n.title).join(' / ')));
+            (row as HTMLButtonElement).type = 'button';
+            row.appendChild(el('span', 'rd-toc-title', path.map((n: Dict) => n.title).join(' / ')));
             row.addEventListener('click', () => data.onJump(path[path.length - 1]));
             list.appendChild(row);
         }
@@ -272,7 +276,7 @@ export function renderToc(container, data) {
     const list = el('div', 'rd-toc-list');
     let rendered = 0;
     let truncated = false;
-    const walk = (nodes, parent, depth) => {
+    const walk = (nodes: Dict[], parent: HTMLElement, depth: number): void => {
         for (const node of nodes) {
             if (rendered >= cap) {
                 truncated = true;
@@ -284,7 +288,7 @@ export function renderToc(container, data) {
                 (node.id === data.activeId ? ' active' : '') +
                 (node.renderable ? '' : ' rd-toc-group'));
             const label = el('button', 'rd-toc-title');
-            label.type = 'button';
+            (label as HTMLButtonElement).type = 'button';
             label.appendChild(el('span', '', node.title));
             if (node.words) {
                 label.appendChild(el('span', 'rd-toc-words', fmtWords(node.words)));
@@ -324,7 +328,7 @@ export function renderToc(container, data) {
     }
 }
 
-function collectMatches(nodes, filter, path, out, max) {
+function collectMatches(nodes: Dict[], filter: string, path: Dict[], out: Dict[][], max: number): void {
     if (out.length >= max) return;
     for (const n of nodes) {
         const here = path.concat([n]);
@@ -337,7 +341,7 @@ function collectMatches(nodes, filter, path, out, max) {
 }
 
 // 滚动当前节点到可视区
-export function scrollTocToActive(container) {
+export function scrollTocToActive(container: HTMLElement): void {
     const active = container.querySelector('.rd-toc-row.active');
     if (active && active.scrollIntoView) {
         active.scrollIntoView({block: 'nearest'});
@@ -346,7 +350,7 @@ export function scrollTocToActive(container) {
 
 // ---- 书签（§8.4） ----
 
-export function renderBookmarks(container, data) {
+export function renderBookmarks(container: HTMLElement, data: Dict): void {
     container.textContent = '';
     if (!data.bookmarks.length) {
         container.appendChild(el('p', 'rd-toc-empty', '还没有书签（Ctrl+D 添加）。'));
@@ -356,7 +360,7 @@ export function renderBookmarks(container, data) {
     for (const bm of data.bookmarks) {
         const row = el('div', 'rd-bm-row');
         const main = btn('rd-bm-main');
-        main.type = 'button';
+        (main as HTMLButtonElement).type = 'button';
         main.append(
             el('span', 'rd-bm-title', bm.title || bm.rel),
             el('span', 'rd-bm-excerpt', bm.excerpt || ''),
@@ -373,7 +377,7 @@ export function renderBookmarks(container, data) {
 
 // ---- 全书搜索结果（§11.2） ----
 
-export function renderSearchResults(container, data) {
+export function renderSearchResults(container: HTMLElement, data: Dict): void {
     container.textContent = '';
     if (data.status) {
         const row = el('div', 'rd-search-status-row');
@@ -395,20 +399,20 @@ export function renderSearchResults(container, data) {
         (res.truncated ? '（已截断）' : '') + ' · ' + res.elapsedMs + ' ms');
     container.appendChild(head);
     // 按 文件/单元 分组
-    const groups = new Map();
+    const groups = new Map<string, Dict>();
     for (const hit of res.hits) {
         const key = hit.rel + '#' + hit.unitOffset;
         if (!groups.has(key)) groups.set(key, {rel: hit.rel, unitOffset: hit.unitOffset, unitTitle: hit.unitTitle, hits: []});
-        groups.get(key).hits.push(hit);
+        groups.get(key)!.hits.push(hit);
     }
     for (const g of groups.values()) {
         const group = el('div', 'rd-search-group');
         const title = btn('rd-search-group-title', (g.unitTitle || g.rel) + '（' + g.hits.length + '）');
         title.addEventListener('click', () => data.onGo(g.rel, g.unitOffset, g.hits[0], 0));
         group.appendChild(title);
-        g.hits.forEach((hit, i) => {
+        g.hits.forEach((hit: Dict, i: number) => {
             const row = btn('rd-search-hit');
-            row.type = 'button';
+            (row as HTMLButtonElement).type = 'button';
             const ctx = el('span', 'rd-search-ctx');
             ctx.append(
                 el('span', 'rd-search-before', hit.before),
@@ -425,51 +429,51 @@ export function renderSearchResults(container, data) {
 
 // ---- 排版设置弹层（§6.2/§14.1） ----
 
-export function renderSettingsPopover(popover, data) {
+export function renderSettingsPopover(popover: HTMLElement, data: Dict): void {
     popover.textContent = '';
     popover.classList.add('rd-aa-pop');
     const settings = data.settings;
-    const rows = [];
+    const rows: HTMLElement[] = [];
 
-    const addSelect = (label, key, options) => {
+    const addSelect = (label: string, key: string, options: Array<[string, string]>): HTMLElement => {
         const row = el('label', 'rd-aa-row');
         row.append(el('span', '', label));
         const sel = el('select');
         for (const [v, text] of options) {
             const opt = el('option', '', text);
-            opt.value = v;
+            (opt as HTMLOptionElement).value = v;
             sel.appendChild(opt);
         }
-        sel.value = String(settings[key]);
-        sel.addEventListener('change', () => data.onChange(key, sel.value));
+        (sel as HTMLSelectElement).value = String(settings[key]);
+        sel.addEventListener('change', () => data.onChange(key, (sel as HTMLSelectElement).value));
         row.appendChild(sel);
         rows.push(row);
         return sel;
     };
-    const addRange = (label, key, min, max, step, unit) => {
+    const addRange = (label: string, key: string, min: number, max: number, step: number, unit?: string): void => {
         const row = el('label', 'rd-aa-row');
         row.append(el('span', '', label));
         const input = el('input');
-        input.type = 'range';
-        input.min = String(min);
-        input.max = String(max);
-        input.step = String(step);
-        input.value = String(settings[key]);
+        (input as HTMLInputElement).type = 'range';
+        (input as HTMLInputElement).min = String(min);
+        (input as HTMLInputElement).max = String(max);
+        (input as HTMLInputElement).step = String(step);
+        (input as HTMLInputElement).value = String(settings[key]);
         const val = el('span', 'rd-aa-val', settings[key] + (unit || ''));
         input.addEventListener('input', () => {
-            val.textContent = input.value + (unit || '');
-            data.onChange(key, input.value);
+            val.textContent = (input as HTMLInputElement).value + (unit || '');
+            data.onChange(key, (input as HTMLInputElement).value);
         });
         row.append(input, val);
         rows.push(row);
     };
-    const addCheck = (label, key) => {
+    const addCheck = (label: string, key: string): void => {
         const row = el('label', 'rd-aa-row');
         row.append(el('span', '', label));
         const input = el('input');
-        input.type = 'checkbox';
-        input.checked = !!settings[key];
-        input.addEventListener('change', () => data.onChange(key, input.checked));
+        (input as HTMLInputElement).type = 'checkbox';
+        (input as HTMLInputElement).checked = !!settings[key];
+        input.addEventListener('change', () => data.onChange(key, (input as HTMLInputElement).checked));
         row.appendChild(input);
         rows.push(row);
     };
@@ -497,7 +501,7 @@ export function renderSettingsPopover(popover, data) {
 
 // ---- 阅读统计弹层（§8.5） ----
 
-export function renderStats(container, data) {
+export function renderStats(container: HTMLElement, data: Dict): void {
     container.textContent = '';
     container.appendChild(el('h3', 'rd-stats-title', '阅读统计'));
     const grid = el('div', 'rd-stats-grid');
@@ -516,7 +520,7 @@ export function renderStats(container, data) {
     // 最近 7 天柱状图（纯 CSS）
     if (data.daily && Object.keys(data.daily).length) {
         const chart = el('div', 'rd-stats-chart');
-        const max = Math.max(...Object.values(data.daily), 1);
+        const max = Math.max(...Object.values(data.daily as Record<string, number>), 1);
         for (let i = 6; i >= 0; i--) {
             const d = new Date();
             d.setDate(d.getDate() - i);

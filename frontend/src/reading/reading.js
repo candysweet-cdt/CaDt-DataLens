@@ -18,7 +18,7 @@ import {
     buildSkeleton, renderBookshelf, renderDetail, renderToc, scrollTocToActive,
     renderBookmarks, renderSearchResults, renderSettingsPopover, renderStats,
     fontFamilyFor,
-} from './reading-view.js';
+} from './reading-view.ts';
 
 const READING_SETTINGS_DEFAULTS = {
     readingFont: 'songti',
