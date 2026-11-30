@@ -237,8 +237,13 @@ func TestAdvancedOptionsClampAndErrors(t *testing.T) {
 	if _, err := app.SearchWorkspaceAdvanced(dir, "foo", SearchOptions{Regex: true, OutputMode: "bogus"}); err == nil {
 		t.Fatal("非法 outputMode 应报错")
 	}
-	if _, err := app.SearchWorkspaceAdvanced(dir, "(", SearchOptions{Regex: true}); err == nil {
+	_, err := app.SearchWorkspaceAdvanced(dir, "(", SearchOptions{Regex: true})
+	if err == nil {
 		t.Fatal("非法正则应报错")
+	}
+	// 报错要点明不支持的语法与字面量替代，帮模型一轮改对（而非只回 Go 原始英文）
+	if !strings.Contains(err.Error(), "前瞻") || !strings.Contains(err.Error(), "regex=false") {
+		t.Fatalf("非法正则报错缺可行动提示：%v", err)
 	}
 	// context 上界钳到 3，不报错
 	res, err := app.SearchWorkspaceAdvanced(dir, "foo", SearchOptions{Context: 99, ExcludePattern: "*.test.go", MaxResults: 100})

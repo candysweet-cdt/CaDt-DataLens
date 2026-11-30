@@ -470,7 +470,11 @@ func newSearchSpec(query string, opts SearchOptions) (*searchSpec, error) {
 		}
 		re, err := regexp.Compile(pat)
 		if err != nil {
-			return nil, errors.New("正则表达式无效：" + err.Error())
+			// RE2 刻意不支持前瞻/后顾与反向引用（换 PCRE 会引入依赖并失去线性时间保证）。
+			// 模型常写 JS 风格正则踩坑，报错里直接点明限制与可行替代，省一轮试错。
+			return nil, errors.New("正则表达式无效：" + err.Error() +
+				"（不支持前瞻 (?=)/(?!) 、后顾 (?<=)/(?<!) 与反向引用；" +
+				"只需匹配字面文本请用 regex=false，否则改用兼容写法）")
 		}
 		spec.re = re
 	} else {
