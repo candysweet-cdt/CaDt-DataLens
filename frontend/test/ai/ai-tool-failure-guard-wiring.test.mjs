@@ -8,6 +8,8 @@ import {fileURLToPath} from 'node:url';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const panelSrc = src('ai/ai-panel.js');
+// config 归一化已迁 ai/config/ai-config-normalize.ts（2026-12 拆分）
+const cfgNormSrc = src('ai/config/ai-config-normalize.ts');
 const settingsSrc = src('ai/settings/ai-settings-dialog.ts');
 const htmlSrc = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
 const treeSrc = src('settings/settings-tree.ts');
@@ -49,7 +51,7 @@ test('guard 创建用 getter 实时读配置阈值（改设置立即生效）', 
 });
 
 test('配置闭环：归一化 → 设置渲染 → change 写回 → 持久化', () => {
-    assert.match(panelSrc, /toolFailureMax: resolveToolFailureMax\(stored\.toolFailureMax\)/,
+    assert.match(cfgNormSrc, /toolFailureMax: resolveToolFailureMax\(stored\.toolFailureMax\)/,
         'config 归一化必须走 resolveToolFailureMax（0 关闭 / 有效 3–20）');
     assert.match(settingsSrc, /opt\.toolFailureMax\.value = String\(resolveToolFailureMax\(getConfig\(\)\.toolFailureMax\)\)/,
         '设置页渲染必须走同一归一化');

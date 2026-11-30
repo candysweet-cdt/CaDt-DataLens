@@ -119,7 +119,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 21484 → 21487（2026-12-01 审查 P0 修复）：read-bundle 的 deps 接线改 `(...args)` 展开透传，
 // 附 4 行原因注释，净 +3。基线是上界，故并行会话未提交的改动（sessionModelRef 回落）落地后
 // 若使主文件更小则天然满足，无需再调；若其净增行，则由那批自行上调并在注释里说明。
-const PANEL_BASELINE_LINES = 21487;
+//       21487 → 21236（2026-12）：normalizeAIConfig（209 行）+ normalizeProfile（27 行）
+//       + normalizeActiveSessionMap（13 行）整体搬到 ai/config/ai-config-normalize.ts。
+//       它们都是纯函数（输入脏数据 → 输出结构完整的配置），此前无法单测；
+//       唯一的宿主耦合 isMock/mockEmpty（dev mock 演示配置）改成显式参数。
+const PANEL_BASELINE_LINES = 21236;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

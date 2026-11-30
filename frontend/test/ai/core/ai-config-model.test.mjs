@@ -441,9 +441,11 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     // 'switch-session' 来源标记让 switchSession 的改指不重复记 adopt（观测点收口在 setActiveSessionId）
     assert.match(src, /setActiveSessionId\(id, 'switch-session'\);[\s\S]{0,400}?syncActiveFromSession\(target\);\s*\n\s*saveAIConfig\(\);/,
         'switchSession 里必须在保存配置前同步窗口默认');
-    assert.match(src, /out\.activeModelId = resolveModelId\(activeAccount, out\.activeModelId, activeAccount\.lastModelId\)/,
+    // config 归一化已迁 ai/config/ai-config-normalize.ts（2026-12 拆分）
+    const cfgNorm = readFileSync(new URL('../../../src/ai/config/ai-config-normalize.ts', import.meta.url), 'utf8');
+    assert.match(cfgNorm, /out\.activeModelId = resolveModelId\(activeAccount, out\.activeModelId, activeAccount\.lastModelId\)/,
         '配置归一化的激活模型兜底必须走 resolveModelId');
-    assert.doesNotMatch(src, /if \(!modelEntryOf\([^)]*\)\)/, '不得再用恒假的 modelEntryOf 做校验');
+    assert.doesNotMatch(cfgNorm, /if \(!modelEntryOf\([^)]*\)\)/, '不得再用恒假的 modelEntryOf 做校验');
 });
 
 test('设置页模型选择接线：chip 点击同步 lastModelId，兜底用严格查找', () => {

@@ -137,9 +137,11 @@ test('wasInterrupted：只认进程退出时仍在 running 的快照', () => {
 
 test('接线：面板在启动补载后重建记录，且不自动续跑', () => {
     const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    // agentRuns 归一已随 normalizeAIConfig 迁到 ai/config/ai-config-normalize.ts（2026-12 拆分）
+    const cfgNorm = readFileSync(new URL('../../../src/ai/config/ai-config-normalize.ts', import.meta.url), 'utf8');
     assert.match(panel, /subagentsMod\.restoreAgentRuns\(session\)/);
     assert.match(panel, /saveAgentRun: \(snapshot\) =>/);
-    assert.match(panel, /agentRuns: normalizeAgentRuns\(stored\.agentRuns\)/);
+    assert.match(cfgNorm, /agentRuns: normalizeAgentRuns\(stored\.agentRuns\)/);
 });
 
 test('接线：子代理在轮边界与终态写快照', () => {

@@ -44,6 +44,9 @@ function createHarness(options) {
             },
         },
         normalizeAIConfig: (value) => value,
+        // normalizeAIConfig 的 dev-mock 演示配置开关（宿主 createAIPanel 作用域里的同名常量）
+        isMock: false,
+        mockEmpty: false,
         cloneConfig: (value) => JSON.parse(JSON.stringify(value)),
         configForSave: () => state.config,
         applyLoadedAIConfig: () => { state.applied += 1; },
