@@ -1,7 +1,7 @@
 // ai-system-takeover 单测：定时结算、默认动作、幂等、按会话取消与优先级选择。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSystemTakeoverHost} from '../../../src/ai/core/ai-system-takeover.js';
+import {createSystemTakeoverHost} from '../../../src/ai/core/ai-system-takeover.ts';
 
 function fakeClock(start = 1000) {
     let now = start;
