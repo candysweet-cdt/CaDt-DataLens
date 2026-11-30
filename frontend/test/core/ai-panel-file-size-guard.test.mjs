@@ -82,7 +82,12 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // ——宿主既不读也不清，按消息 key 记忆。deps 仅 3 键（appendUserVideos / buildImageStrip /
 // renderMarkdown）。窗口切换的渲染家族（renderTarget / renderMessages / renderMessagesInner）
 // 仍留主文件，属 AP-17 本批。
-const PANEL_BASELINE_LINES = 22466;
+// 22466 → 22370（2026-12-01 AP-17b）：工具卡 / 审批卡的文字层拆到 tools/ai-tool-card-text.ts
+// （toolArgsSummary / toolStateText / renderPendingApprovalPlaceholder / approvalTraceNote /
+// APPROVAL_SOURCE_LABELS，净 −96）。**零 deps**——全是纯函数 + 一个无状态占位条渲染器，
+// 只有 APPROVAL_SOURCE_LABELS 与 approvalTraceNote 内部互调，不再引用宿主闭包。
+// ai/tools/ai-tool-cards.ts 的 ctx 形状不变（仍按这四个名字取用，只是绑到模块）。
+const PANEL_BASELINE_LINES = 22370;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -150,6 +155,11 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         // AP-17a：应用注入消息卡渲染（展开记忆 / 原文视图 / Markdown 懒渲染缓存随迁）
         ['appMessageKey', 'ai/chat/ai-app-message-render.ts'],
         ['renderAppMessage', 'ai/chat/ai-app-message-render.ts'],
+        // AP-17b：工具卡 / 审批卡文字层（零 deps）
+        ['toolArgsSummary', 'ai/tools/ai-tool-card-text.ts'],
+        ['toolStateText', 'ai/tools/ai-tool-card-text.ts'],
+        ['renderPendingApprovalPlaceholder', 'ai/tools/ai-tool-card-text.ts'],
+        ['approvalTraceNote', 'ai/tools/ai-tool-card-text.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -178,6 +188,10 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['appendInterruptedTurnNotice', 'interruptBannerMod.appendInterruptedTurnNotice('],
         ['runSessionHistoryQuery', 'sessionHistoryMod.runSessionHistoryQuery('],
         ['renderAppMessage', 'appMessageRenderMod.renderAppMessage('],
+        ['toolArgsSummary', 'toolCardText.toolArgsSummary('],
+        ['toolStateText', 'toolCardText.toolStateText('],
+        ['renderPendingApprovalPlaceholder', 'toolCardText.renderPendingApprovalPlaceholder('],
+        ['approvalTraceNote', 'toolCardText.approvalTraceNote('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

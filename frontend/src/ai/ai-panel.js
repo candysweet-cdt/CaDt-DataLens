@@ -339,6 +339,7 @@ import {createAIToolCards} from './tools/ai-tool-cards.ts';
 import {createAITakeover} from './chat/ai-takeover.ts';
 import {createAIInterruptBanner, AI_INTERRUPT_RESUME_PROMPT} from './chat/ai-interrupt-banner.ts';
 import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
+import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {
     PLAN_DIR_REL,
     planDigest,
@@ -6391,111 +6392,14 @@ export function createAIPanel(options) {
     });
     const renderAppMessage = (...args) => appMessageRenderMod.renderAppMessage(...args);
 
-    function toolArgsSummary(value) {
-        const text = aiTextOf(value);
-        if (!text) return '';
-        try {
-            const parsed = JSON.parse(text);
-            return JSON.stringify(parsed).slice(0, 120);
-        } catch (e) {
-            return text.replace(/\s+/g, ' ').slice(0, 120);
-        }
-    }
-
-    function toolStateText(message) {
-        if (message.name === 'spawn_agent' && message.agent) {
-            if (message.agent.state === 'running') return '运行中…';
-            if (message.agent.state === 'stopped') return '已停止';
-            if (message.agent.state === 'error') return '失败';
-            if (message.agent.state === 'done') return '完成';
-        }
-        if (message.name === 'background_command' && message.bg) {
-            if (message.bg.state === 'running') return '后台运行中…';
-            if (message.bg.state === 'stopped') return '已停止（退出码 ' + message.bg.code + '）';
-            if (message.bg.state === 'exited') return '已结束（退出码 ' + message.bg.code + '）';
-        }
-        const approval = message.approval;
-        if (approval) {
-            const command = approval.kind === 'command';
-            const worktree = approval.kind === 'worktree';
-            const worktreeDone = approval.action === 'discard' ? '已丢弃' : '已创建';
-            if (approval.state === 'pending') return '等待审批…';
-            if (approval.state === 'approved') {
-                if (message.interrupted) return '已停止';
-                if (message.status === 'running') {
-                    return command ? '执行中…' : (worktree ? (approval.action === 'discard' ? '丢弃中…' : '创建中…') : '应用中…');
-                }
-                return command ? '已执行' : (worktree ? worktreeDone : '已应用');
-            }
-            if (approval.state === 'denied') return worktree ? (approval.action === 'discard' ? '已保留' : '未创建') : '已放弃';
-            if (approval.state === 'cancelled') return '已取消';
-            if (approval.state === 'failed') return command ? '执行失败' : (worktree ? '操作失败' : '应用失败');
-        }
-        if (message.activityStatus === 'denied') return '已拒绝';
-        if (message.status === 'pending') return '等待审批…';
-        if (message.status === 'running') return '执行中…';
-        if (message.interrupted) return '中断';
-        return message.status === 'error' ? '失败' : '完成';
-    }
-
-    // renderPendingApprovalPlaceholder 待审批时消息流只留占位：
-    // 完整 diff 与「放弃 / 应用」在 composer 接管区（renderApprovalTakeover），
-    // 避免长 diff 把消息流撑高、按钮被推到底部视野外。
-    function renderPendingApprovalPlaceholder(container, approval) {
-        const hint = document.createElement('div');
-        hint.className = 'ai-approval-placeholder';
-        const isCommand = approval.kind === 'command';
-        const isWorktree = approval.kind === 'worktree';
-        const isAction = approval.kind === 'action';
-        const isOrchestration = approval.kind === 'orchestration';
-        const isOrchestrationControl = isOrchestration && approval.mode === 'control';
-        const dot = document.createElement('span');
-        dot.className = 'ai-approval-placeholder-dot';
-        const text = document.createElement('span');
-        text.className = 'ai-approval-placeholder-text';
-        text.textContent = isCommand
-            ? '命令待审批，请在下方输入区确认执行'
-            : isWorktree
-                ? '隔离工作区操作待审批，请在下方输入区确认'
-                : isAction
-                    ? '操作待审批，请在下方输入区确认'
-                    : (isOrchestration
-                        ? (isOrchestrationControl
-                            ? '编排控制待确认，请在下方输入区确认'
-                            : '编排计划待批准，请在下方输入区确认')
-                        : '更改待审批，请在下方输入区确认应用');
-        hint.append(dot, text);
-        container.appendChild(hint);
-    }
-
-    const APPROVAL_SOURCE_LABELS = {
-        readonly: '只读命令',
-        family: '已知命令族',
-        classifier: 'AI 分类器',
-        session: '本会话授权',
-        project: '项目规则',
-        full: '完全权限',
-        // 子代理能力快照的放行来源（能力快照方案 §5.3）
-        'agent-caps': '子代理可写范围',
-        'agent-full': '子代理完全授权',
-    };
-
-    function approvalTraceNote(approval) {
-        if (!approval) return '';
-        if (approval.actor === 'auto') {
-            const label = APPROVAL_SOURCE_LABELS[approval.autoRule] || '';
-            return label ? '（自动放行：' + label + '）' : '（自动放行）';
-        }
-        if (approval.actor === 'user') {
-            if (approval.remember === 'family') return '（用户已批准；本会话同类命令已记住）';
-            if (approval.remember === 'session' || approval.remember === 'project' || approval.remember === 'always') {
-                return '（用户已批准；已记住本次授权）';
-            }
-            return '（用户已批准）';
-        }
-        return '';
-    }
-
+    // 工具卡 / 审批卡的文字层（AP-17b 拆到 tools/ai-tool-card-text.ts，零 deps）：
+    // 参数摘要 / 工具状态 / 待审批占位条 / 审批来源标签全部由模块提供，
+    // ai-tool-cards.ts 仍经下面这四个绑定取用（ctx 形状不变）。
+    const toolCardText = createAIToolCardText();
+    const toolArgsSummary = (...args) => toolCardText.toolArgsSummary(...args);
+    const toolStateText = (...args) => toolCardText.toolStateText(...args);
+    const renderPendingApprovalPlaceholder = (...args) => toolCardText.renderPendingApprovalPlaceholder(...args);
+    const approvalTraceNote = (...args) => toolCardText.approvalTraceNote(...args);
 
     function appendActions(wrap, message, index, session, target) {
         // 归档消息只读：没有可信的 messages 索引，任何操作都会指错条目。
