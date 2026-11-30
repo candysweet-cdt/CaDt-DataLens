@@ -102,7 +102,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 超长折叠、稀疏信息行判定都在模块里；deps 14 键（含 settings 对象与可能为 null 的
 // openVirtualDoc，后者必须直传——包成箭头会让「无主窗注入」从静默跳过变成运行时炸）。
 // 渲染家族的 renderTarget / renderMessages / renderMessagesInner 仍留主文件。
-const PANEL_BASELINE_LINES = 21978;
+// 21978 → 21888（2026-12-01 AP-17e）：图片预览 / 全屏灯箱 / 右键菜单拆到 chat/ai-image-preview.ts
+// （showImagePreview / showImagePreviewMenu / showImageFullscreen / openWidgetFullscreen /
+// openMarkdownImage / closeHostLightbox / lightboxForHost / copyPreviewImage / savePreviewImage，
+// 净 −90）。两份内存态（预览菜单单例、hostLightboxes WeakMap）随迁；deps 6 键。
+const PANEL_BASELINE_LINES = 21888;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -197,6 +201,16 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['renderModelSwitchNote', 'ai/chat/ai-message-render.ts'],
         ['renderSlimShrinkNote', 'ai/chat/ai-message-render.ts'],
         ['shouldShowTurnMeta', 'ai/chat/ai-message-render.ts'],
+        // AP-17e：图片预览 / 灯箱 / 右键菜单（菜单单例与各宿主灯箱 WeakMap 随迁）
+        ['showImagePreview', 'ai/chat/ai-image-preview.ts'],
+        ['showImagePreviewMenu', 'ai/chat/ai-image-preview.ts'],
+        ['showImageFullscreen', 'ai/chat/ai-image-preview.ts'],
+        ['openWidgetFullscreen', 'ai/chat/ai-image-preview.ts'],
+        ['openMarkdownImage', 'ai/chat/ai-image-preview.ts'],
+        ['closeHostLightbox', 'ai/chat/ai-image-preview.ts'],
+        ['lightboxForHost', 'ai/chat/ai-image-preview.ts'],
+        ['copyPreviewImage', 'ai/chat/ai-image-preview.ts'],
+        ['savePreviewImage', 'ai/chat/ai-image-preview.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -233,6 +247,12 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['appendUserVideos', 'messageAttachMod.appendUserVideos('],
         ['appendUserAttachmentCards', 'messageAttachMod.appendUserAttachmentCards('],
         ['renderMessage', 'messageRenderMod.renderMessage('],
+        ['showImagePreview', 'imagePreviewMod.showImagePreview('],
+        ['showImagePreviewMenu', 'imagePreviewMod.showImagePreviewMenu('],
+        ['showImageFullscreen', 'imagePreviewMod.showImageFullscreen('],
+        ['openWidgetFullscreen', 'imagePreviewMod.openWidgetFullscreen('],
+        ['openMarkdownImage', 'imagePreviewMod.openMarkdownImage('],
+        ['closeHostLightbox', 'imagePreviewMod.closeHostLightbox('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

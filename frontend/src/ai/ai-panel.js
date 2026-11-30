@@ -341,6 +341,7 @@ import {createAIInterruptBanner, AI_INTERRUPT_RESUME_PROMPT} from './chat/ai-int
 import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
 import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
 import {createAIMessageRender} from './chat/ai-message-render.ts';
+import {createAIImagePreview} from './chat/ai-image-preview.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
 import {
@@ -5824,113 +5825,22 @@ export function createAIPanel(options) {
         processTicker = 0;
     }
 
-    // 图片预览：复制到剪贴板 / 另存为；右键图片也弹同一组操作
-    let imagePreviewMenu = null;
-
-    async function copyPreviewImage(image) {
-        const ok = await copyImageUrlToClipboard(aiImageSrc(image));
-        flash(ok ? '已复制图片' : '剪贴板不支持图片', !ok);
-        return ok;
-    }
-
-    async function savePreviewImage(image) {
-        if (!backend.SaveFileDialog || !backend.SaveDataURL) {
-            flash('当前版本不支持保存图片', true);
-            return;
-        }
-        const src = aiImageSrc(image);
-        if (!src) return;
-        const name = aiSafeFileStem(image.name || '图片') + '.' + aiImageExt(image.mime);
-        let dest = '';
-        try {
-            dest = await backend.SaveFileDialog(name);
-        } catch (e) {
-            return;
-        }
-        if (!dest) return;
-        try {
-            await backend.SaveDataURL(dest, src);
-            flash('已保存图片：' + String(dest).replace(/^.*[\\/]/, ''));
-        } catch (e) {
-            flash('保存图片失败：' + ((e && e.message) || e), true);
-        }
-    }
-
-    function showImagePreviewMenu(image, x, y) {
-        if (!image || !image.data) return;
-        if (!imagePreviewMenu) imagePreviewMenu = createContextMenu();
-        imagePreviewMenu.open([
-            {label: '复制图片', icon: 'copy', action: () => { copyPreviewImage(image); }},
-            {label: '另存为…', icon: 'save', action: () => { savePreviewImage(image); }},
-        ], x, y);
-    }
-
-    function showImagePreview(image) {
-        if (!image || !image.data) return;
-        const img = document.createElement('img');
-        img.className = 'ai-image-preview';
-        img.src = aiImageSrc(image);
-        img.alt = image.name || '图片';
-        img.addEventListener('click', () => {
-            // 预览对话框是 modal 档（z 3100），灯箱是 lightbox 档（z 1100）：两者同时开着时
-            // 对话框会盖在灯箱上、挡住大图。点图进全屏就先收掉这个中间态对话框，只留灯箱。
-            closeAIDialog();
-            showImageFullscreen(image);
-        });
-        img.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            showImagePreviewMenu(image, e.clientX, e.clientY);
-        });
-        openAIDialog('图片预览 · ' + (image.name || '图片'), [img], [
-            dialogButton('复制', 'dlg-btn', () => { copyPreviewImage(image); }),
-            dialogButton('关闭', 'dlg-btn primary', closeAIDialog),
-        ]);
-    }
-
-    // 面板内全屏看图：查看层铺满图片所在容器（AI 面板 / 子代理详情标签页），不覆盖窗口其他区域。
-    // 每个宿主只建一个实例——查看层挂了 window 级 Esc/resize 监听且不会解绑，重复创建会泄漏。
-    const hostLightboxes = new WeakMap();
-
-    function lightboxForHost(host) {
-        let box = hostLightboxes.get(host);
-        if (!box) {
-            box = createImageLightbox(host, {
-                onContextMenu: (target, x, y) => showImagePreviewMenu(target, x, y),
-            });
-            hostLightboxes.set(host, box);
-        }
-        return box;
-    }
-
-    function closeHostLightbox(host) {
-        const box = hostLightboxes.get(host);
-        if (box) box.close();
-    }
-
-    function showImageFullscreen(image) {
-        if (!image || !image.data) return;
-        lightboxForHost(panel).open(image, aiImageSrc(image), (image.name || '图片') +
-            (image.width && image.height ? ' · ' + image.width + '×' + image.height : ''));
-    }
-
-    // 可视化卡片「全屏」：把渲染后的静态 SVG 编成 data URL 交给图片灯箱。
-    // SVG 是矢量，放大不失真，正好用于看长流程图的细节；灯箱已有滚轮缩放 / 拖拽平移 / Esc。
-    // 不传 image 对象 → 灯箱右键菜单拿不到 .data 会静默跳过，无副作用。
-    function openWidgetFullscreen(svg, label) {
-        if (!svg) return;
-        lightboxForHost(panel).open(null, svgToDataUrl(svg), label || '可视化');
-    }
-
-    // 正文 Markdown 图片限高展示，点击进查看层看原图；本地图片仍可右键复制 / 另存为。
-    function openMarkdownImage(img) {
-        const src = img.src || '';
-        if (!src || img.classList.contains('ai-img-broken')) return;
-        const image = aiImageFromSrc(src, img.dataset.aiLocalName || img.alt);
-        const size = img.naturalWidth && img.naturalHeight ? ' · ' + img.naturalWidth + '×' + img.naturalHeight : '';
-        lightboxForHost(img.closest('.agentview-pane') || panel)
-            .open(image, src, ((image && image.name) || '图片') + size);
-    }
+    // 图片预览 / 全屏灯箱 / 右键菜单（AP-17e 拆到 chat/ai-image-preview.ts）：
+    // 两份内存态（预览菜单单例、各宿主灯箱 WeakMap）随模块走，宿主只注入面板容器与对话框三件。
+    const imagePreviewMod = createAIImagePreview({
+        panel: () => panel,
+        flash: (message, isError) => flash(message, isError),
+        backend: () => backend,
+        openAIDialog: (title, nodes, buttons) => openAIDialog(title, nodes, buttons),
+        closeAIDialog: () => closeAIDialog(),
+        dialogButton: (label, className, onClick) => dialogButton(label, className, onClick),
+    });
+    const showImagePreview = (...args) => imagePreviewMod.showImagePreview(...args);
+    const showImagePreviewMenu = (...args) => imagePreviewMod.showImagePreviewMenu(...args);
+    const showImageFullscreen = (...args) => imagePreviewMod.showImageFullscreen(...args);
+    const openWidgetFullscreen = (...args) => imagePreviewMod.openWidgetFullscreen(...args);
+    const openMarkdownImage = (...args) => imagePreviewMod.openMarkdownImage(...args);
+    const closeHostLightbox = (...args) => imagePreviewMod.closeHostLightbox(...args);
 
     function buildImageStrip(images, stripClass, imgClass) {
         if (!Array.isArray(images) || !images.length) return null;
