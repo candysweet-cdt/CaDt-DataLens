@@ -213,16 +213,20 @@ type App struct {
 type FileData = fileio.FileData
 
 func NewApp() *App {
-	return &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: &plugins.Manager{}, AppServices: appservices.New(), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: &aiworklog.Service{}, aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
+	return &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: &plugins.Manager{}, AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
 		applog.Write("info", "cognition: "+format, args...)
-	}), pluginsBindings: newPluginsBindings(), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: &update.Service{}, envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, storageBindings: storage.NewBindings(storageService), wipeguardBindings: wipeguard.NewBindings(wipeGuardService), aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+	}), pluginsBindings: newPluginsBindings(), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, storageBindings: storage.NewBindings(storageService), wipeguardBindings: wipeguard.NewBindings(wipeGuardService), aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
 }
 
 // ===== 启动流程 =====
-func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
-	// 关闭行为（点 X 退出还是最小化到托盘）：配置在 config.json，前端设置页只负责推过来。
-	a.closeAction = appconfig.CloseAction()
+
+// wireEventHooks 接线各引擎的事件出口与应用级日志。
+//
+// 为什么单拎出来（2026-12-01）：这些钩子原本散在 startup() 里，只能靠「启动一次应用看看」
+// 验证；漏一个的表现是某个功能永远不响应、且不报错（Emit 为 nil 时引擎静默丢事件）。
+// 现在它是纯赋值、无副作用（emitAppEvent 在 wailsApp 为 nil 时直接返回），
+// app_wiring_test.go 可以直接调用它再断言探针。
+func (a *App) wireEventHooks() {
 	reading.Emit = func(event string, data any) {
 		routeOwnedEvent("reading", event, data)
 	}
@@ -248,14 +252,22 @@ func (a *App) startup(ctx context.Context) {
 		emitAppEvent(event, payload)
 	}
 	watch.Logf = writeAppLog
+	// 点通知的激活回调：把窗口拉回前台 + 把激活参数转给前端。
+	notify.OnToastActivation = a.onToastActivation
+}
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	// 关闭行为（点 X 退出还是最小化到托盘）：配置在 config.json，前端设置页只负责推过来。
+	a.closeAction = appconfig.CloseAction()
+	// 事件出口与应用级日志：抽成独立方法，测试可以在不起 Wails 的情况下断言「都接上了」。
+	a.wireEventHooks()
 	if a.convert != nil {
 		a.waitConvertTimeout()
 		return
 	}
 	// 系统通知的应用标识必须在发出第一条 Toast 之前登记好，
 	// 否则 Windows 只返回成功、不显示（见 internal/notify 的 ensureToastAppID）。
-	// 点击通知的激活回调也在这里接上：把窗口拉回前台 + 把激活参数转给前端。
-	notify.OnToastActivation = a.onToastActivation
+	// 点击通知的激活回调在 wireEventHooks 里接（同一批事件出口，便于守卫统一断言）。
 	notify.Prepare()
 	sqlview.CleanupTempFiles()
 	reading.CleanupCacheOnStartup()

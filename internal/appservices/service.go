@@ -33,10 +33,10 @@ var (
 
 // Spec 是插件声明的一个后台服务。HealthURL 为空时只按进程存活判定健康。
 type Spec struct {
-	ID             string   `json:"id"`
-	Exe            string   `json:"exe"`
-	Args           []string `json:"args"`
-	Cwd            string   `json:"cwd"`
+	ID   string   `json:"id"`
+	Exe  string   `json:"exe"`
+	Args []string `json:"args"`
+	Cwd  string   `json:"cwd"`
 	// PluginDir 是插件安装目录（由前端补）：自带运行时从 <PluginDir>/runtime/ 找。
 	// 留空时退回 Cwd。它不改变启动目标，只影响解析顺序。
 	PluginDir      string `json:"pluginDir,omitempty"`
@@ -111,13 +111,16 @@ func newService(spec Spec) *service {
 // 单真源语义，供测试与非绑定路径使用。
 type Registry struct {
 	mu       sync.RWMutex
+	deps     Deps
 	decls    map[string]map[string]Spec // owner → 服务 id → spec
 	services map[string]*service        // 所有 owner 声明的并集（实际生效集合）
 	client   *http.Client
 }
 
-func New() *Registry {
+// New 构造注册表。依赖走构造函数注入（2026-12-01 deps 契约），不再有包级 Logf。
+func New(deps Deps) *Registry {
 	return &Registry{
+		deps:     deps,
 		decls:    map[string]map[string]Spec{},
 		services: map[string]*service{},
 		client:   &http.Client{Timeout: healthTimeout},
@@ -269,7 +272,7 @@ func (r *Registry) Sync(owner string, specs []Spec) error {
 	r.mu.Unlock()
 
 	for _, c := range conflicts {
-		logf("warn", "后台服务 %s 的声明冲突：%s 与 %s 不一致，保留 %s 的声明", c.ID, c.Owner, c.KeptBy, c.KeptBy)
+		r.logf("warn", "后台服务 %s 的声明冲突：%s 与 %s 不一致，保留 %s 的声明", c.ID, c.Owner, c.KeptBy, c.KeptBy)
 	}
 	r.startAuto(auto)
 	return nil
@@ -388,7 +391,7 @@ func (r *Registry) reconcileLocked(merged map[string]Spec) []*service {
 func (r *Registry) startAuto(svcs []*service) {
 	for _, svc := range svcs {
 		if err := r.start(svc); err != nil {
-			logf("warn", "后台服务 %s 自启失败：%v", svc.spec.ID, err)
+			r.logf("warn", "后台服务 %s 自启失败：%v", svc.spec.ID, err)
 		}
 	}
 }

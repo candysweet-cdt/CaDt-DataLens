@@ -48,19 +48,23 @@ type updateAsset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
-// Version 宿主注入：当前编译版本（main/app_core.go 的 appVersion）。
-var Version = ""
+// Deps 是宿主注入的引擎依赖。
+type Deps struct {
+	// Version 当前编译版本（根 app_core.go 的 appVersion），用于比较新旧与 User-Agent。
+	Version string
+}
 
-// Check 读取 Gitee 最新 Release，并与当前编译版本比较。
-func Check() (*UpdateInfo, error) {
-	return check(updateReleaseAPI, Version)
+// check 读取 Gitee 最新 Release，并与当前编译版本比较。
+// 刻意不导出：导出会随 Service 嵌入 App 被提升成前端可调绑定（守卫会红）。
+func (s *Service) check() (*UpdateInfo, error) {
+	return check(updateReleaseAPI, s.deps.Version)
 }
 
 func check(apiURL, current string) (*UpdateInfo, error) {
 	info := &UpdateInfo{CurrentVersion: current, Status: "ok", PageUrl: updateReleasesPage}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	release, found, err := fetchLatestRelease(ctx, apiURL)
+	release, found, err := fetchLatestRelease(ctx, apiURL, current)
 	if err != nil {
 		return info, err
 	}
@@ -80,13 +84,13 @@ func check(apiURL, current string) (*UpdateInfo, error) {
 	return info, nil
 }
 
-func fetchLatestRelease(ctx context.Context, apiURL string) (*updateRelease, bool, error) {
+func fetchLatestRelease(ctx context.Context, apiURL, version string) (*updateRelease, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(Version, "v"))
+	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(version, "v"))
 	resp, err := updateHTTPClient.Do(req)
 	if err != nil {
 		return nil, false, fmt.Errorf("无法连接 Gitee：%w", err)

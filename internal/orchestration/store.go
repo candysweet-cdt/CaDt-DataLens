@@ -15,9 +15,6 @@ import (
 	"datalens/internal/atomfile"
 )
 
-// AppDataDir 宿主注入（main 的 appDataRoot）。为空时拒绝落盘。
-var AppDataDir func() string
-
 // Logf 宿主注入诊断日志；nil 静默。
 var Logf func(level, format string, args ...any)
 
@@ -31,17 +28,6 @@ func logf(level, format string, args ...any) {
 type Store struct {
 	root string
 	mu   sync.Mutex
-}
-
-func orchestrationRoot() (string, error) {
-	base := ""
-	if AppDataDir != nil {
-		base = strings.TrimSpace(AppDataDir())
-	}
-	if base == "" {
-		return "", fmt.Errorf("应用数据目录不可用")
-	}
-	return filepath.Join(base, "orchestrations"), nil
 }
 
 func NewStore(root string) *Store { return &Store{root: root} }

@@ -36,7 +36,7 @@ func TestStartRealProcess(t *testing.T) {
 	}
 	t.Setenv(helperEnv, "1")
 
-	r := New()
+	r := New(Deps{})
 	if err := r.Register(Spec{ID: "helper", Exe: exe}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestStartRealProcess(t *testing.T) {
 // 而不是把 Windows 的 "The directory name is invalid" 抛给用户。
 func TestStartMissingCwdFails(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "no-such-dir")
-	r := New()
+	r := New(Deps{})
 	if err := r.Register(Spec{ID: "svc", Exe: "python", Cwd: missing}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestStartCwdIsFileFails(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := New()
+	r := New(Deps{})
 	if err := r.Register(Spec{ID: "svc", Exe: "python", Cwd: file}); err != nil {
 		t.Fatal(err)
 	}

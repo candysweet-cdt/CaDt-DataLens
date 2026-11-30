@@ -58,7 +58,7 @@ func TestNormalizeSpec(t *testing.T) {
 }
 
 func TestRegisterDuplicate(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	spec := Spec{ID: "svc-a", Exe: "python"}
 	if err := r.Register(spec); err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestRegisterDuplicate(t *testing.T) {
 }
 
 func TestSyncRemovesAndRestarts(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	if err := r.Sync("w", []Spec{
 		{ID: "a", Exe: "one"},
 		{ID: "b", Exe: "two"},
@@ -97,7 +97,7 @@ func TestSyncRemovesAndRestarts(t *testing.T) {
 
 // 多窗口（2026-11-29）：声明按 owner 分槽，生效集合取并集。以下四条是核心回归。
 func TestSyncSameOwnerReplacesOwnDecls(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	if err := r.Sync("w", []Spec{{ID: "a", Exe: "one"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestSyncSameOwnerReplacesOwnDecls(t *testing.T) {
 }
 
 func TestSyncMergesOwnersWithoutRebuild(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	if err := r.Sync("win-a", []Spec{{ID: "svc", Exe: "one"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestSyncMergesOwnersWithoutRebuild(t *testing.T) {
 }
 
 func TestSyncSecondWindowEmptyDoesNotStopFirst(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	if err := r.Sync("win-a", []Spec{{ID: "svc", Exe: "one"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestSyncSecondWindowEmptyDoesNotStopFirst(t *testing.T) {
 }
 
 func TestDropOwnerRemovesOnlyOwnDecls(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	if err := r.Sync("win-a", []Spec{{ID: "a-svc", Exe: "one"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestDropOwnerRemovesOnlyOwnDecls(t *testing.T) {
 }
 
 func TestSyncConflictKeepsFirstOwnerDeterministic(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	// 故意让字典序靠后的 owner 先 Sync：结果必须由 owner 名决定，与到达顺序无关
 	if err := r.Sync("win-b", []Spec{{ID: "svc", Exe: "two"}}); err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestStartStopLifecycle(t *testing.T) {
 		return true
 	}
 
-	r := New()
+	r := New(Deps{})
 	spec := Spec{ID: "svc", Exe: "nonexistent-exe-for-test-xyz"}
 	if err := r.Register(spec); err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestProbeHealth(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
-	r := New()
+	r := New(Deps{})
 	if !r.probe(srv.URL) {
 		t.Fatal("200 应判健康")
 	}
@@ -265,7 +265,7 @@ func TestProbeHealth(t *testing.T) {
 }
 
 func TestStopIdempotent(t *testing.T) {
-	r := New()
+	r := New(Deps{})
 	if err := r.Register(Spec{ID: "a", Exe: "x"}); err != nil {
 		t.Fatal(err)
 	}

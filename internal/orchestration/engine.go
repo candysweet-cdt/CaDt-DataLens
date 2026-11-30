@@ -107,11 +107,10 @@ type Engine struct {
 	lastTickAt       atomic.Int64
 }
 
-// NewEngine 创建引擎；root 为空时使用宿主 AppDataDir。
+// NewEngine 创建引擎。root 由宿主传入（<应用数据>/orchestrations 的父目录）；
+// 为空时不回落到任何全局目录——Store.Ensure 会直接报「目录未配置」，
+// 比悄悄写到一个猜出来的位置安全。
 func NewEngine(root string, deps Deps) *Engine {
-	if root == "" {
-		root, _ = orchestrationRoot()
-	}
 	if deps.RunVerify == nil {
 		deps.RunVerify = RunVerifySpec
 	}

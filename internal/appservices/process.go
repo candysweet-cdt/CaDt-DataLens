@@ -118,7 +118,7 @@ func (r *Registry) start(svc *service) error {
 	if healthURL != "" {
 		go r.watchHealth(svc, healthCtx)
 	}
-	logf("info", "后台服务 %s 已启动（pid %d）", svc.spec.ID, svc.pid)
+	r.logf("info", "后台服务 %s 已启动（pid %d）", svc.spec.ID, svc.pid)
 	return nil
 }
 
@@ -155,7 +155,7 @@ func (r *Registry) stopLocked(svc *service) {
 	svc.healthOK = svc.spec.HealthURL == ""
 	svc.healthURL = svc.spec.HealthURL
 	svc.mu.Unlock()
-	logf("info", "后台服务 %s 已停止", svc.spec.ID)
+	r.logf("info", "后台服务 %s 已停止", svc.spec.ID)
 }
 
 // pumpOutput 按行读取子进程输出，写进环形日志缓冲。
@@ -207,7 +207,7 @@ func (r *Registry) watchProcess(svc *service, cmd *exec.Cmd, ctx context.Context
 		}
 	}
 	svc.healthOK = false
-	logf("warn", "后台服务 %s 意外退出：%s", svc.spec.ID, svc.lastError)
+	r.logf("warn", "后台服务 %s 意外退出：%s", svc.spec.ID, svc.lastError)
 }
 
 // watchHealth 定期探活；连续失败 healthFailThreshold 次置 failed。进程已退出时本协程随 healthCancel 结束。
@@ -246,7 +246,7 @@ func (r *Registry) watchHealth(svc *service, ctx context.Context) {
 				svc.lastError = "健康检查连续失败：" + url
 				svc.healthFailed = true
 				svc.mu.Unlock()
-				logf("warn", "%s", svc.lastError)
+				r.logf("warn", "%s", svc.lastError)
 				// 判死之后必须把进程收掉：否则 procctl 的任务 id 一直被占，
 				// 用户点 Start 只会反复报"任务 id 已在运行"，服务再也起不来。
 				// 这里只杀进程（不置 stopped），由 watchProcess 完成退出收尾。

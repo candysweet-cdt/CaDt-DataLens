@@ -23,8 +23,11 @@ import (
 	"datalens/internal/sessionlock"
 )
 
-// Logf 宿主注入：诊断日志（main/logging.go 的 writeAppLog）。
-var Logf func(level, format string, args ...any)
+// Deps 是宿主注入的引擎依赖。引擎不认识 App / Wails，日志一律走这里。
+type Deps struct {
+	// Logf 诊断日志（根 host.go 的 writeAppLog）；为空表示不记日志。
+	Logf func(level, format string, args ...any)
+}
 
 const (
 	worklogLockName   = ".worklog.lock"
@@ -165,7 +168,7 @@ func appendFileText(path, text string) error {
 
 // Append write_worklog 工具的后端通道：向 <工作区>/.cadt/logs/ 追加一条工作日志，
 // 返回条目正文的绝对路径。root 必须是绝对路径的工作区根；标题必填，摘要可选。
-func Append(root string, title string, summary string) (string, error) {
+func (s *Service) append(root, title, summary string) (string, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return "", errors.New("没有工作区，无法写工作日志")
@@ -180,12 +183,12 @@ func Append(root string, title string, summary string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	logf("INFO", "AI 工作日志已记录：%s", dayPath)
+	s.logf("INFO", "AI 工作日志已记录：%s", dayPath)
 	return dayPath, nil
 }
 
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (s *Service) logf(level, format string, args ...any) {
+	if s.deps.Logf != nil {
+		s.deps.Logf(level, format, args...)
 	}
 }

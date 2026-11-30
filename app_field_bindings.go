@@ -25,8 +25,6 @@ import (
 )
 
 func init() {
-	appservices.Logf = writeAppLog
-
 	// 资源目录监听的 ai-session 变更异步标脏派生索引（MarkDirty 走 SQLite，回调必须快）。
 	watch.Resources.OnEvent = func(kind, key string, paths []string, overflow bool) {
 		if kind != "ai-session" {

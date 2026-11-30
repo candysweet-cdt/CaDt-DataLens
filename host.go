@@ -32,7 +32,6 @@ import (
 	"datalens/internal/aischedule"
 	"datalens/internal/aitransport"
 	"datalens/internal/aiusage"
-	"datalens/internal/aiworklog"
 	"datalens/internal/appconfig"
 	"datalens/internal/applog"
 	"datalens/internal/browser"
@@ -56,7 +55,6 @@ import (
 	"datalens/internal/sessionstore"
 	"datalens/internal/storage"
 	"datalens/internal/structuredir"
-	"datalens/internal/update"
 	"datalens/internal/usagestats"
 	"datalens/internal/watch"
 	"datalens/internal/wipeguard"
@@ -225,6 +223,11 @@ func init() {
 	aigroups.OwnerForCall = callerWindowName
 	aigroups.AppDataDir = appDataRoot
 
+	// ---- 系统通知（internal/notify）----
+	// 2026-12-01 补：此前只注入了 OnToastActivation（startup），Logf 漏了，
+	// 通知注册/激活失败的诊断日志一直静默丢弃。创建通知前的任何日志都走这里。
+	notify.Logf = writeAppLog
+
 	// ---- 阅读模式（internal/reading）----
 	// 事件推送在 startup 拿到 ctx 后接线（见 app_core.go）。
 	reading.Logf = writeAppLog
@@ -273,7 +276,6 @@ func init() {
 	aicatalog.Version = appVersion
 	aigen.Version = appVersion
 	aiusage.Version = appVersion
-	aiworklog.Logf = writeAppLog
 
 	// ---- Git 浅集成 ----
 	// 切换/检出分支、丢弃改动、清理这类 git 操作会成批删除工作树文件（切走的那个分支
@@ -314,7 +316,6 @@ func init() {
 	}
 
 	// ---- 开发者工具的宿主注入 ----
-	update.Version = appVersion
 	envvars.AppDataDir = appDataRoot
 	dbclient.AppDataDir = appDataRoot
 	dbclient.Logf = writeAppLog
