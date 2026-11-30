@@ -115,6 +115,8 @@ test('quoteFullDoc：标题含角色索引 scope，content 兼容 content/text �
 
 test('接线护栏：引用只进 user content，气泡截断 + title 全文，纯文本附件可空文本发送', () => {
     const panel = read('../../../src/ai/ai-panel.js');
+    // AP-17d：用户气泡里的引用块渲染已下沉 chat/ai-message-render.ts
+    const messageRender = read('../../../src/ai/chat/ai-message-render.ts');
     const composer = read('../../../src/ai/chat/ai-composer.ts');
     const context = read('../../../src/ai/core/ai-system-context.ts');
     assert.ok(panel.includes('quoteMarkupFromAttachments(attached)'));
@@ -126,7 +128,7 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     // 气泡 / 编辑重发 / 支线编辑三条路径：先剥开头的 <system-reminder> 环境块，再拆 <quote>
     assert.ok(panel.includes('splitTurnReminderPrefix(message.content'));
     assert.ok(panel.includes('splitQuotePrefix(parsedReminder.body)'));
-    assert.ok(panel.includes('excerpt.dataset.tip = quote.text'));
+    assert.ok(messageRender.includes('excerpt.dataset.tip = quote.text'));
     assert.ok(panel.includes('引用所选到输入框'));
     // 右键菜单图标语义：复制类用 copy、引用类用 quote、全选补 select-all，不再四个都挂同一个图标
     assert.ok(panel.includes("label: '复制所选', shortcut: 'Ctrl+C', icon: 'copy'"));
@@ -146,11 +148,13 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
 test('接线护栏：气泡与输入区引用都能点击开只读全文虚拟标签', () => {
     const panel = read('../../../src/ai/ai-panel.js');
     const composer = read('../../../src/ai/chat/ai-composer.ts');
+    // AP-17d：气泡侧引用块渲染在 chat/ai-message-render.ts（点击 → quoteFullDoc → openVirtualDoc）
+    const bubble = read('../../../src/ai/chat/ai-message-render.ts');
     // 气泡：摘要仍保留 tooltip，且绑定 openFull → quoteFullDoc → openVirtualDoc
-    assert.ok(panel.includes('excerpt.dataset.tip = quote.text'));
-    assert.ok(panel.includes('const openFull = () => {'));
-    assert.ok(panel.includes('quoteFullDoc(quote)'));
-    assert.ok(panel.includes("openVirtualDoc(doc.name, doc.content, {readOnlyFixed: true, viewKind: 'document'})"));
+    assert.ok(bubble.includes('excerpt.dataset.tip = quote.text'));
+    assert.ok(bubble.includes('const openFull = () => {'));
+    assert.ok(bubble.includes('quoteFullDoc(quote)'));
+    assert.ok(bubble.includes("deps.openVirtualDoc(doc.name, doc.content, {readOnlyFixed: true, viewKind: 'document'})"));
     // 输入区 / 编辑区：openVirtualDoc 从主窗注入 composer，两个渲染点都传 onQuoteClick
     assert.ok(composer.includes('const openVirtualDoc = ctx.openVirtualDoc;'));
     assert.ok(composer.includes('quoteFullDoc(item)'));
