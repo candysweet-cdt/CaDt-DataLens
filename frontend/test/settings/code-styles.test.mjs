@@ -15,7 +15,7 @@ const frontend = join(here, '..', '..');
 const css = readFileSync(join(frontend, 'src', 'style.css'), 'utf8');
 const generated = compileBuiltInThemeCss();
 const html = readFileSync(join(frontend, 'index.html'), 'utf8');
-const main = readFileSync(join(frontend, 'src', 'main.js'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'format-settings.ts'), 'utf8');
+const main = readFileSync(join(frontend, 'src', 'main.js'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'format-settings.ts'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'setting-rules.ts'), 'utf8');
 const settingsUi = readFileSync(join(frontend, 'src', 'settings', 'settings-ui.ts'), 'utf8');
 
 test('代码主题列表：id 唯一、明暗分组与来源齐全', () => {
