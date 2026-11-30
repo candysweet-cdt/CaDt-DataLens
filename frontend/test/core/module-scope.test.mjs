@@ -154,7 +154,7 @@ const HOSTS = [
         // sessionUseDisk），纯函数（iconSvg、aiTextOf、aiClampInt、replaySessionLog、
         // AI_SESSION_HISTORY_*）都是模块自己 import——登记进来是防「以后有人图省事改成裸用」。
         host: 'ai/ai-panel.js',
-        modules: ['ai/chat/ai-interrupt-banner.ts', 'ai/session/ai-session-history.ts', 'ai/chat/ai-app-message-render.ts', 'ai/tools/ai-tool-card-text.ts', 'ai/chat/ai-message-attachments.ts'],
+        modules: ['ai/chat/ai-interrupt-banner.ts', 'ai/session/ai-session-history.ts', 'ai/chat/ai-app-message-render.ts', 'ai/tools/ai-tool-card-text.ts', 'ai/chat/ai-message-attachments.ts', 'ai/chat/ai-sidechat-bridge.ts'],
     },
     {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），

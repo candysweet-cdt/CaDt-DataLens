@@ -91,7 +91,12 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // （appendUserImages / appendUserVideos / appendUserAttachmentCards，净 −64）。图片条走宿主
 // buildImageStrip、文本附件卡走 openAttachmentDoc，deps 仅 2 键；AI_ATTACH_PLACEHOLDER 留守
 // （renderMessage 的「纯附件占位不显示」判定还在主文件）。
-const PANEL_BASELINE_LINES = 22306;
+// 22306 → 22143（2026-12-01 AP-4b）：支线对话标签页的桥拆到 chat/ai-sidechat-bridge.ts
+// （12 个函数 + 内存态 sideChatEditMedia 随迁，净 −163）。deps 26 键全是惰性箭头（多数被注入项
+// 是闭包里靠后的 const，直传会 TDZ），模块内零写宿主状态——按 2026-12-01 修订的 deps 判据放行，
+// 由 test/core/ai-panel-deps-contract.test.mjs 对账（该批把覆盖从 18 提到 19 个契约工厂）。
+// 调用点改为直调 sideChatBridge.x(...)，不留薄转发，所以 movedOut 只登记不转发。
+const PANEL_BASELINE_LINES = 22143;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -168,6 +173,19 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['appendUserImages', 'ai/chat/ai-message-attachments.ts'],
         ['appendUserVideos', 'ai/chat/ai-message-attachments.ts'],
         ['appendUserAttachmentCards', 'ai/chat/ai-message-attachments.ts'],
+        // AP-4b：支线对话标签页的桥（状态 / 发送 / 停止 / 胶囊 / 接管 / 统计 / slash 子集）
+        ['sideChatState', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['sendSideChatMessage', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['stopSideChatMessage', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['sideChatChipsOf', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['openSideChatChip', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['returnToSideChatOwner', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['promoteSideChatFromTab', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['renderSideChatTakeover', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['sideChatClick', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['beginSideChatEdit', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['sideChatStatsOf', 'ai/chat/ai-sidechat-bridge.ts'],
+        ['sideChatSlash', 'ai/chat/ai-sidechat-bridge.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut

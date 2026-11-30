@@ -339,6 +339,7 @@ import {createAIToolCards} from './tools/ai-tool-cards.ts';
 import {createAITakeover} from './chat/ai-takeover.ts';
 import {createAIInterruptBanner, AI_INTERRUPT_RESUME_PROMPT} from './chat/ai-interrupt-banner.ts';
 import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
+import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
 import {
@@ -5005,201 +5006,37 @@ export function createAIPanel(options) {
     }
 
     // ---------- 支线对话标签页的桥（状态 / 发送 / 停止 / 胶囊 / 会话切换通知） ----------
-    // 标签页是「另一个视图」，但会话状态、流、审批登记表都在面板闭包里：这里只做薄转发，
-    // 不复制任何状态。失联态靠 sessionSwitchListeners 通知各标签页重新判定。
-
-    function sideChatState(sessionId) {
-        const session = sessionById(sessionId);
-        if (!session) return {ok: false, reason: 'gone'};
-        const ownerId = aiTextOf(session.sideOf).trim();
-        const owner = ownerId ? sessionById(ownerId) : null;
-        const viewing = currentSession();
-        return {
-            ok: true,
-            sessionId: session.id,
-            title: session.title || '支线对话',
-            ownerId,
-            ownerTitle: owner ? (owner.title || '主对话') : '',
-            ownerGone: !!ownerId && !owner,
-            // 无 sideOf（转正后的独立会话）不受「与母会话同场」约束，视为在位
-            inPlace: ownerId ? (!!owner && !!viewing && viewing.id === owner.id) : true,
-            streaming: !!streamOf(session.id),
-            // 压缩也靠轮询推进（标签页轮询条件见 bridge-sidechat-view 的 refresh）
-            compacting: !!compactOf(session.id),
-            scope: session.scope || 'read',
-            count: (session.messages || []).length,
-        };
-    }
-
-    async function sendSideChatMessage(sessionId, text, options) {
-        const session = sessionById(sessionId);
-        if (!session) return {ok: false, reason: 'gone'};
-        const opts = options || {};
-        // 「编辑重发」：截断在发送时进行（与面板 pendingEdit 同语义）。编辑时记下的
-        // 图片 / 视频附件这里自动带回——标签页输入行没有附件区，丢了就只能重贴。
-        const attachments = {};
-        if (opts.editIndex != null) {
-            const media = sideChatEditMedia.get(sessionId);
-            if (media) {
-                if (media.images.length) attachments.images = media.images;
-                if (media.videos.length) attachments.videos = media.videos;
-                sideChatEditMedia.delete(sessionId);
-            }
-        }
-        return await startSessionTurn(session, text, {
-            truncateAt: opts.editIndex != null ? opts.editIndex : null,
-            attachments: Object.keys(attachments).length ? attachments : undefined,
-        });
-    }
-
-    function stopSideChatMessage(sessionId) {
-        const live = streamOf(sessionId);
-        if (!live) return {ok: false, reason: 'idle'};
-        stopGeneration(live);
-        return {ok: true};
-    }
-
-    function sideChatChipsOf(sessionId) {
-        const session = sessionById(sessionId);
-        let terms = 0;
-        if (session) {
-            for (const entry of bgJobIndex.values()) if (entry.session === session) terms++;
-        }
-        let timers = 0;
-        try {
-            const snap = timerMod.snapshot([sessionId]);
-            timers = Array.isArray(snap) ? snap.length : 0;
-        } catch (e) {}
-        return {agents: activeSubCount(), terms, timers};
-    }
-
-    // 胶囊点击：回到面板并展开对应的头部弹层（列表与定位都由面板那套负责）
-    function openSideChatChip(kind) {
-        ensureOpen();
-        const chip = kind === 'agents' ? el.chipAgents
-            : kind === 'terms' ? el.chipTerms
-                : kind === 'timers' ? el.chipTimers
-                    : el.chipSchedules;
-        if (!chip) return false;
-        toggleChipsPop(kind, chip);
-        return true;
-    }
-
-    // 失联横幅的两个动作：回到母会话 / 把支线转正（母会话已删除时的唯一出路）
-    function returnToSideChatOwner(sessionId) {
-        const session = sessionById(sessionId);
-        const ownerId = session ? aiTextOf(session.sideOf).trim() : '';
-        if (!ownerId) return false;
-        ensureOpen();
-        switchSession(ownerId, 'sidechat-return');
-        return true;
-    }
-
-    function promoteSideChatFromTab(sessionId) {
-        const session = sessionById(sessionId);
-        if (!session) return false;
-        return promoteSideChat(session);
-    }
-
-    // 标签页里的接管区（写审批 / ask / env / 计划批准）：把面板那套渲染按会话画进宿主容器。
-    // 支线要「工具完整」，写文件审批就必须能在标签页里点，否则支线一遇到写操作就卡死。
-    function renderSideChatTakeover(root, sessionId) {
-        const session = sessionById(sessionId);
-        if (!root || !session) return false;
-        takeoverMod.updateComposerTakeover(false, session, root);
-        return true;
-    }
-
-    // 标签页里的消息点击代理：审批 / 环境变量 / 用量徽标 / 消息动作（复制、分支、重试、
-    // 回退、新建支线、带回、投递——都会话域动作，不会误伤面板当前会话）。
-    // 返回 {handled, edit?}：edit 由标签页用来预填输入框（截断在发送时进行）。
-    function sideChatClick(e, sessionId) {
-        const session = sessionById(sessionId);
-        if (!session) return {handled: false};
-        const target = e.target;
-        if (!target || !target.closest) return {handled: false};
-        const actionBtn = target.closest('.ai-msg-action');
-        if (actionBtn) {
-            handleMessageClick(e, session);
-            if (actionBtn.dataset.aiAct === 'edit') {
-                // 编辑交给标签页自己的输入框：这里只算出要回填的文本与消息位置
-                const edit = beginSideChatEdit(session);
-                return {handled: true, edit: edit.ok ? edit : null};
-            }
-            return {handled: true};
-        }
-        if (!target.closest('[data-ai-approve],[data-ai-env],[data-ai-act="usage"]')) return {handled: false};
-        handleMessageClick(e, session);
-        return {handled: true};
-    }
-
-    // 标签页的「编辑重发」：与面板 editLast 同语义（截断延后到发送、引用块还原成正文），
-    // 但不碰面板 composer——附件条 / pendingEdit 都属于面板当前会话。编辑的媒体附件暂存
-    // sideChatEditMedia，发送时由 sendSideChatMessage 自动带回。
-    const sideChatEditMedia = new Map(); // sessionId -> {images, videos}
-    function beginSideChatEdit(session) {
-        if (!session) return {ok: false};
-        if (isSessionBusy(session.id)) return {ok: false};
-        const userIndex = lastUserIndex(session);
-        if (userIndex < 0) return {ok: false};
-        const message = session.messages[userIndex];
-        const parsedReminder = splitTurnReminderPrefix(message.content);
-        const parsedQuote = splitQuotePrefix(parsedReminder.body);
-        sideChatEditMedia.set(session.id, {
-            images: attachmentsFromImages(message.images),
-            videos: attachmentsFromVideos(message.videos),
-        });
-        return {
-            ok: true,
-            index: userIndex,
-            text: parsedQuote.quotes.length ? parsedQuote.body : parsedReminder.body,
-            hasMedia: !!(message.images || []).length || !!(message.videos || []).length,
-        };
-    }
-
-    // 标签页统计行：与面板底部统计行同口径（sessionUsageTotals / estimateCurrentTokens）
-    function sideChatStatsOf(sessionId) {
-        const session = sessionById(sessionId);
-        if (!session) return null;
-        const totals = sessionUsageTotals(session);
-        const est = estimateCurrentTokens(session);
-        return {
-            rounds: totals.rounds,
-            steps: totals.steps,
-            speed: totals.speed,
-            total: totals.total,
-            cacheRate: totals.prompt > 0 && totals.cached > 0 ? Math.round(totals.cached / totals.prompt * 100) : 0,
-            ctxTokens: est.tokens,
-            windowSize: est.windowSize,
-            ctxPct: est.windowSize > 0 ? Math.max(0, Math.round(est.percent * 100)) : 0,
-        };
-    }
-
-    // 标签页的 slash 子集：只放行「会话域」命令。模型 / 技能 / 计划等面板外壳命令不进
-    // 支线——那些动作读写面板输入区与外壳状态，语义上属于主对话。
-    function sideChatSlash(sessionId, name) {
-        const session = sessionById(sessionId);
-        if (!session) return {ok: false, message: '会话不存在'};
-        const cmd = String(name || '').trim().toLowerCase();
-        if (cmd === '/help') {
-            return {ok: true, message: '支线可用命令：/compact 压缩上下文 · /clear 清空会话 · /context 查看占用 · /help'};
-        }
-        if (cmd === '/compact') {
-            const ok = startCompact({session, flashNotify: true});
-            return {ok, message: ok ? '已开始压缩这个支线的上下文' : '压缩未开始'};
-        }
-        if (cmd === '/clear') {
-            clearCurrentSession(session);
-            return {ok: true, message: ''};
-        }
-        if (cmd === '/context') {
-            contextSummaryText(session).then((text) => {
-                if (text) flash(text);
-            }).catch(() => {}); // 统计文本失败属尽力而为路径
-            return {ok: true, message: ''};
-        }
-        return {ok: false, message: '支线标签页只支持 /compact /clear /context /help，其余命令请回主对话面板使用'};
-    }
+    // 标签页是「另一个视图」，但会话状态、流、审批登记表都在面板闭包里：桥只做薄转发，
+    // 不复制任何状态。实现在 chat/ai-sidechat-bridge.ts（AP-4b 拆出）；deps 全用惰性箭头，
+    // 因为被注入的多数是闭包里靠后的 const（sessionUsageTotals / takeoverMod / 各渲染器）。
+    const sideChatBridge = createAISideChatBridge({
+        sessionById: (id) => sessionById(id),
+        currentSession: () => currentSession(),
+        streamOf: (id) => streamOf(id),
+        compactOf: (id) => compactOf(id),
+        startSessionTurn: (session, text, options) => startSessionTurn(session, text, options),
+        stopGeneration: (live) => stopGeneration(live),
+        bgJobIndex: () => bgJobIndex,
+        activeSubCount: () => activeSubCount(),
+        timerMod: () => timerMod,
+        ensureOpen: () => ensureOpen(),
+        el: () => el,
+        toggleChipsPop: (kind, chip) => toggleChipsPop(kind, chip),
+        switchSession: (id, reason) => switchSession(id, reason),
+        promoteSideChat: (session) => promoteSideChat(session),
+        takeoverMod: () => takeoverMod,
+        handleMessageClick: (e, session) => handleMessageClick(e, session),
+        isSessionBusy: (id) => isSessionBusy(id),
+        lastUserIndex: (session) => lastUserIndex(session),
+        attachmentsFromImages: (images) => attachmentsFromImages(images),
+        attachmentsFromVideos: (videos) => attachmentsFromVideos(videos),
+        sessionUsageTotals: (session) => sessionUsageTotals(session),
+        estimateCurrentTokens: (session) => estimateCurrentTokens(session),
+        startCompact: (options) => startCompact(options),
+        clearCurrentSession: (session) => clearCurrentSession(session),
+        contextSummaryText: (session) => contextSummaryText(session),
+        flash: (message, isError) => flash(message, isError),
+    });
 
     // 面板单例 UI 的收尾刷新：外部宿主渲染时跳过（宿主自己管滚动与状态条）
     function finishRender(forPanel) {
@@ -22034,21 +21871,21 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 面板单例 UI 在外渲染时跳过；滚动由宿主自己管）
         bridgeRenderSideChat: (root, sessionId) => renderSideChatInto(root, sessionId),
         // 支线标签页的状态与动作（薄转发，状态仍在面板闭包里）
-        bridgeSideChatState: (id) => sideChatState(id),
-        bridgeSideChatSend: (id, text, options) => sendSideChatMessage(id, text, options),
-        bridgeSideChatStop: (id) => stopSideChatMessage(id),
-        bridgeSideChatChips: (id) => sideChatChipsOf(id),
-        bridgeSideChatChip: (kind) => openSideChatChip(kind),
-        bridgeSideChatReturnToOwner: (id) => returnToSideChatOwner(id),
-        bridgeSideChatPromote: (id) => promoteSideChatFromTab(id),
-        bridgeSideChatTakeover: (root, id) => renderSideChatTakeover(root, id),
-        bridgeSideChatClick: (e, id) => sideChatClick(e, id),
+        bridgeSideChatState: (id) => sideChatBridge.sideChatState(id),
+        bridgeSideChatSend: (id, text, options) => sideChatBridge.sendSideChatMessage(id, text, options),
+        bridgeSideChatStop: (id) => sideChatBridge.stopSideChatMessage(id),
+        bridgeSideChatChips: (id) => sideChatBridge.sideChatChipsOf(id),
+        bridgeSideChatChip: (kind) => sideChatBridge.openSideChatChip(kind),
+        bridgeSideChatReturnToOwner: (id) => sideChatBridge.returnToSideChatOwner(id),
+        bridgeSideChatPromote: (id) => sideChatBridge.promoteSideChatFromTab(id),
+        bridgeSideChatTakeover: (root, id) => sideChatBridge.renderSideChatTakeover(root, id),
+        bridgeSideChatClick: (e, id) => sideChatBridge.sideChatClick(e, id),
         // 宿主登记（viewHosts 真表）：增量更新（工具卡 / ask 倒计时）与数据改动通知按此路由
         bridgeSideChatHostRegister: (id, host) => registerSideChatHost(id, host),
         bridgeSideChatHostUnregister: (id, host) => unregisterSideChatHost(id, host),
         // 统计行与 slash 子集（/compact /clear /context /help）——面板外壳命令不进支线
-        bridgeSideChatStats: (id) => sideChatStatsOf(id),
-        bridgeSideChatSlash: (id, name) => sideChatSlash(id, name),
+        bridgeSideChatStats: (id) => sideChatBridge.sideChatStatsOf(id),
+        bridgeSideChatSlash: (id, name) => sideChatBridge.sideChatSlash(id, name),
         // 面板切换会话（支线标签页据此判定在位 / 失联）；返回取消订阅
         bridgeOnSessionSwitch: (cb) => {
             if (typeof cb !== 'function') return () => {};
