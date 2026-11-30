@@ -12,6 +12,7 @@ import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure.ts';
 import {createDocSave} from './editor/doc-save.ts';
+import {installUndoGuard} from './editor/undo-guard.ts';
 import {createDocOpen} from './shell/doc-open.ts';
 import {createWorkspaceCrumbs} from './shell/workspace-crumbs.ts';
 import {createWorkspaceOpen} from './shell/workspace-open.ts';
@@ -6562,21 +6563,14 @@ els.editor.addEventListener('wheel', (e) => {
     strip.scrollLeft += delta * unit;
 }, {passive: false});
 
-// ===== Ctrl+Z 捕获拦截（ace 空栈静默时回退已保存状态）+ 全局收尾 =====
-// Ctrl+Z 捕获拦截：代码模式下 ace 聚焦时会吞掉 Ctrl+Z（空栈静默），这里在捕获阶段先判空栈+脏 → 直接回退已保存状态
-window.addEventListener('keydown', (e) => {
-    if (!e.ctrlKey || e.shiftKey || e.altKey) return;
-    if ((e.key || '').toLowerCase() !== 'z') return;
-    if (isPlainTextUndoTarget()) return;
-    if (handleExplorerUndoKey(e)) return;
-    if (currentMode !== 'code' || !editor || !editor.aceEditor || isDocReadOnly(file, settings)) return;
-    let um = null;
-    try { um = editor.aceEditor.session.getUndoManager(); } catch (err) { return; }
-    if (um && um.hasUndo()) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (file && file.dirty) revertDocToSaved(file);
-}, true);
+// Ctrl+Z 捕获拦截（ace 空栈静默回退）：MB6 拆到 editor/undo-guard.ts，此处安装一次。
+installUndoGuard({
+    isPlainTextUndoTarget, handleExplorerUndoKey, revertDocToSaved, isDocReadOnly,
+    get currentMode() { return currentMode; },
+    get editor() { return editor; },
+    get file() { return file; },
+    get settings() { return settings; },
+});
 
 els.wsProject.addEventListener('click', (e) => {
     e.stopPropagation();

@@ -38,7 +38,7 @@ test('全局豁免只放行普通输入控件，Ace / jsoneditor 仍走编辑器
 });
 
 test('全局冒泡层与捕获层都要调用豁免判定', () => {
-    const main = read('main.js');
+    const main = read('main.js') + read('editor/undo-guard.ts');
     // 撤销 / 重做走快捷键风格查表（core/keymap.js），条件是「keymap.is(kb, 'edit.undo')」
     assert.match(main, /keymap\.is\(kb, 'edit\.undo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;/);
     assert.match(main, /keymap\.is\(kb, 'edit\.redo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;/);

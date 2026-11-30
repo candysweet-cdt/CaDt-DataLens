@@ -84,7 +84,9 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       6714 → 6557（2026-12 MB12 部分）：DOM 元素引用表 els（133 行，含 1 处重复
 //       sidebar 定义去重）拆到 shell/dom-refs.ts；设置项 schema 白名单 APP_SETTING_RULES
 //       （30 行）拆到 core/setting-rules.ts。两者均为纯静态数据，main 只留 import。
-const MAIN_BASELINE_LINES = 6557;
+//       6557 → 6551（2026-12 MB6）：Ctrl+Z 捕获拦截（15 行）拆到 editor/undo-guard.ts，
+//       main 只留 installUndoGuard 接线（8 行）。
+const MAIN_BASELINE_LINES = 6551;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))

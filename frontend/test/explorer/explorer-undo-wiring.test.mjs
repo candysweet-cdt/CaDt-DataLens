@@ -47,7 +47,7 @@ test('刷新走差量通知而非整树 refresh', () => {
 });
 
 test('Ctrl+Z/Y 在文件树焦点时改走 explorerOps，不让编辑器撤销', () => {
-    const main = read('main.js');
+    const main = read('main.js') + read('editor/undo-guard.ts');
     assert.match(main, /function isExplorerUndoTarget\(\)[\s\S]*?explorer\.hasFocus\(\)/);
     const handler = `function handleExplorerUndoKey(e) {`;
     assert.ok(norm(main).includes(norm(handler)), '应有文件树快捷键统一入口');
