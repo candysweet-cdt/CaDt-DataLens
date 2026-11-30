@@ -27,8 +27,8 @@ test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫
         'ai-panel.js 的面板 return 对象必须带 currentSessionScopeRoot 属性——'
         + '只定义函数不算，main.js 的 typeof aiPanel.currentSessionScopeRoot 会恒假、'
         + 'currentWatchRoot() 回落树根，harness 下树根为空 ⇒ wipe-guard 监听与周期校准全部不注册');
-    assert.ok(mainSrc.includes("typeof aiPanel.currentSessionScopeRoot !== 'function'"),
-        'main.js 的 currentSessionScopeRoot 必须保留 typeof 守卫（面板未初始化 / 旧宿主）');
+    assert.ok(src('shell/workspace-open.ts').includes("typeof deps.aiPanel.currentSessionScopeRoot !== 'function'"),
+        'workspace-open.ts 的 currentSessionScopeRoot 必须保留 typeof 守卫（面板未初始化 / 旧宿主）');
     // currentWatchRoot 已拆到 shell/wipeguard-roots.js（main.js 超线治理）
     const rootsSrc = src('shell/wipeguard-roots.ts');
     assert.match(rootsSrc, /deps\.currentSessionScopeRoot\(\)[\s\S]{0,120}?deps\.currentRoot\(\)/,
@@ -95,9 +95,11 @@ test('⑤ session-restore：harness 用独立快照槽，且不被 auxWindowNoSe
 });
 
 test('⑥ WindowRegister 必须带自增序号（Go 侧签名是 (workspace, seq)）', () => {
-    assert.ok(/backend\.WindowRegister\(dir \|\| '', windowRegSeq\)/.test(mainSrc),
-        'main.js 必须传第二个自增序号：Go 侧 WindowRegister(ctx, workspace, seq) 少传会被绑定层拒绝');
-    assert.ok(/windowRegSeq \+= 1/.test(mainSrc), '序号要自增');
+    // MB4 后 syncWindowRegRegistration 已拆到 shell/workspace-open.ts，断言改读新模块源码。
+    const wsSrc = src('shell/workspace-open.ts');
+    assert.ok(/deps\.backend\.WindowRegister\(dir \|\| '', windowRegSeq\)/.test(wsSrc),
+        'workspace-open.ts 必须传第二个自增序号：Go 侧 WindowRegister(ctx, workspace, seq) 少传会被绑定层拒绝');
+    assert.ok(/windowRegSeq \+= 1/.test(wsSrc), '序号要自增');
 });
 
 test('⑦ harness 下切会话走原地换手（switchRootLight），不是开新窗口', () => {

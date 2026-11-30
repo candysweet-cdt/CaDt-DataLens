@@ -27,6 +27,7 @@ const RAW_INJECTION_ALLOWED = {
     createExplorerOps: '重命名/移动后要写回窗口绑定根；「我在哪」另走 currentRootOf 注入',
     createWorkspaceHiddenCtl: '「关闭此工作区」只在单工作区判定是否关掉本窗口绑定目录（多工作区不绑定文件夹），必须真值',
     createNamedSessions: '命名标签会话的快照归属按窗口绑定工作区判定（与 createSessionRestore 同款：快照属于哪个窗口目录），必须真值',
+    createWorkspaceOpen: '工作区打开族要读写窗口绑定工作区（openFolderWorkspace/closeFolder 写空/置位，多工作区下经 isMultiWorkspace 守卫短路），必须真值',
 };
 
 test('注入层的 workspaceFolder 默认是 currentRoot()', () => {
@@ -98,17 +99,22 @@ test('switchRootLight 在多工作区下不写 workspaceFolder', () => {
 // 又把文件树改回会话所属仓库。结果**顶部徽标显示新目录、树显示旧仓库**，两个值打架。
 // 修法是入口统一守卫 + currentRoot 多工作区优先，这里锁这两点。
 test('openFolderWorkspace 在多工作区下不写 workspaceFolder', () => {
-    const start = src.indexOf('function openFolderWorkspace(dir) {');
+    // MB4 后 openFolderWorkspace 已拆到 shell/workspace-open.ts，断言改读新模块源码。
+    const wsSrc = readFileSync(join(here, '../../src/shell/workspace-open.ts'), 'utf8');
+    const start = wsSrc.indexOf('function openFolderWorkspace(dir: string) {');
     assert.ok(start > 0, '找不到 openFolderWorkspace');
-    const head = src.slice(start, start + 1600);
+    const head = wsSrc.slice(start, start + 1600);
     assert.match(head, /isMultiWorkspace\(\)\)\s*\{[\s\S]{0,400}?applyViewRoot/,
         'openFolderWorkspace 必须在 harness 下改走 applyViewRoot：'
         + '它被多个入口调用（标题栏「打开…」/ app_control 的 open_folder / decideSessionOpen 的 current 分支），'
         + '逐处补会漏（实测漏了两处）');
     const guardIdx = head.indexOf('isMultiWorkspace');
-    const writeIdx = head.indexOf('workspaceFolder = dir;');
+    const writeIdx = head.indexOf('deps.workspaceFolder = dir;');
     assert.ok(guardIdx > 0 && (writeIdx < 0 || guardIdx < writeIdx),
         'harness 守卫必须在 `workspaceFolder = dir;` 之前，否则多工作区下仍会被写脏');
+    // main.js 里不应再有 openFolderWorkspace 的实现（已拆走）
+    assert.ok(!/^function openFolderWorkspace\(/m.test(src),
+        'main.js 不该再有 openFolderWorkspace 实现（已迁到 shell/workspace-open.ts）');
 });
 
 test('currentRoot 在多工作区下优先于 workspaceFolder（防脏值凌驾）', () => {

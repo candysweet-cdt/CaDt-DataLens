@@ -12,6 +12,7 @@ import {createStructurePanel, parseStructureWithOutline} from './editor/structur
 import {createDocSave} from './editor/doc-save.ts';
 import {createDocOpen} from './shell/doc-open.ts';
 import {createWorkspaceCrumbs} from './shell/workspace-crumbs.ts';
+import {createWorkspaceOpen} from './shell/workspace-open.ts';
 import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './shell/contextmenu.ts';
 import {bindEditableContextMenuFallback} from './shell/edit-menu.ts';
 import {copyImageBlobToClipboard} from './core/image-clipboard.ts';
@@ -3001,271 +3002,44 @@ const {
 } = titlebarPopovers;
 
 
-function defaultFolderDir() {
-    if (workspaceFolder) return workspaceFolder;
-    if (file && file.path) {
-        const s = String(file.path).replace(/\\/g, '/');
-        const i = s.lastIndexOf('/');
-        if (i > 0) return s.slice(0, i);
-    }
-    return '';
-}
-
-async function openFolderDialog() {
-    try {
-        const dir = await backend.OpenFolderDialog(defaultFolderDir());
-        if (dir) await openFolderSmart(dir);
-    } catch (e) {
-        flash('打开文件夹失败：' + e, true);
-    }
-}
-
-// ===== 跨窗口会话复用（方案 docs/finished-plans/multi-window-session-reuse.md）=====
-
-// 本窗口可匹配工作区登记（fire-and-forget；Go 侧浮窗/调试窗静默忽略，失败走日志）。
-// seq 是**自增序号**：Go 侧只接受比已记录值更大的请求（`windowreg.State.SetWorkspaceSeq`），
-// 换手瞬间在途的旧登记不会覆盖新值。seq 从 1 起，只增不减（重载也不回退）。
-let windowRegSeq = 0;
-function syncWindowRegRegistration(dir) {
-    if (!backend.WindowRegister) return;
-    windowRegSeq += 1;
-    // 序号必传第二参：Go 侧签名是 WindowRegister(ctx, workspace, seq)，少传会被绑定层拒绝。
-    Promise.resolve(backend.WindowRegister(dir || '', windowRegSeq))
-        .catch((e) => console.error('window-register: 工作区登记失败', e));
-}
-
-function openFolderWorkspace(dir) {
-    if (!dir) return;
-    // 重新打开 = 取消关闭（清隐藏标记）。不放在 applyViewRoot 内部——那里也被会话跟随调用，会误清。
-    workspaceHiddenCtl.revealOnOpen(dir);
-    // 多工作区：窗口**不绑定工作区**（见 currentRoot 的注释）——所有「打开文件夹」入口
-    // 在这里统一退化为「切换视图根」：树 / 面包屑 / 标题 / git / 便签 / AI 列表跟随，
-    // 但不写 workspaceFolder、不跑 open 钩子（与 switchRootLight 同语义：换根不重跑重活）。
-    //
-    // 为什么不逐处补调用点：入口不止一个（标题栏「打开…」、app_control 的 open_folder、
-    // decideSessionOpen 的 current 分支、会话恢复…），实测已经漏了两个；漏掉的那个会把
-    // workspaceFolder 写脏，而 currentRoot 之前优先读它 → 顶部徽标与文件树显示两个不同仓库。
-    if (isMultiWorkspace()) {
-        rememberRecentOpen(dir, baseNameOf(dir) || dir, true);
-        applyViewRoot(dir); // onRootChanged 钩子会发插件 opened 事件
-        return;
-    }
-    if (workspaceFolder && sessionPathKey(dir) !== sessionPathKey(workspaceFolder)) {
-        // 切换工作区前先落盘旧工作区环境（per-workspace 会话恢复需要）。
-        saveSessionNow();
-        // 预指令：切走 = 旧工作区的 workspace-close 事件（fire-and-forget，不阻塞切换）
-        Promise.resolve(lifecycleHooksCtl.runForWorkspaceClose(workspaceFolder))
-            .catch((e) => console.error('lifecycle: 关闭执行失败', e));
-    }
-    workspaceFolder = dir;
-    // 窗口注册表：本窗口可匹配工作区更新（fire-and-forget；失败由日志吸收）
-    syncWindowRegRegistration(dir);
-    // 插件 opened：单工作区不走 applyViewRoot，这里显式发；多工作区由 onRootChanged 钩子发
-    pluginHostWiring.emitEvent(getPluginHookBus(), 'opened', dir, null);
-    // Maven 图标显隐随工作区重算（pom 探测 + 工具链惰性扫描在面板内做，见 maven-panel.js）
-    if (mavenUi) mavenUi.syncTrigger();
-    // 快捷便签：工作区变了，丢弃旧工作区的缓存并刷新打开中的面板
-    if (memoWorkspaceChanged) memoWorkspaceChanged();
-    toggleSidebarFilter(false);
-    scheduleSessionSave();
-    rememberRecentOpen(dir, baseNameOf(dir) || dir, true);
-    settings.sidebarMode = 'tree';
-    settings.showSidebar = true;
-    applySettings();
-    if (explorer) {
-        explorer.setMode('tree', false);
-        explorer.setRoot(dir);
-    }
-    syncWorkspaceWatcher();
-    applySidebarUI();
-    renderWorkspaceCrumbs();
-    updateWindowTitle();
-    refreshGitStatus();
-    if (aiPanel && aiPanel.refreshSessionList) aiPanel.refreshSessionList();
-    if (aiPanel && aiPanel.refreshSessionBadge) aiPanel.refreshSessionBadge();
-    activityLog.log('workspace.open', dir, {}, {noRel: true});
-    flash('已打开文件夹：' + (baseNameOf(dir) || dir));
-    // 预指令：打开（含启动恢复 / 切回）后自动执行该工作区的启用条目；单条失败在
-    // runForWorkspace 内部消化，这里只兜底不让打开流程被预指令中断。
-    // 进程级去重（§4.6 硬设计 2）：同一工作区在一次运行内 open 钩子只跑一次——
-    // lifecycle-hooks 的 runningByWs 只防并发，不防「先后重复」（关掉再打开、两窗口各开一次）。
-    workspaceMarkOpened(dir)
-        .then((first) => (first ? lifecycleHooksCtl.runForWorkspace(dir) : null))
-        .catch((e) => console.error('lifecycle: 执行失败', e));
-}
-
-// 一目录一窗口：本窗口已有工作区目录时，新目录另开窗口；
-// 当前窗口没有目录时才在本窗口打开。
-async function openFolderSmart(dir) {
-    if (!dir) return;
-    // 多工作区：窗口**不绑定工作区**（currentRoot 的注释：写进 workspaceFolder 会连环出错）。
-    // 「打开文件夹」在这里 = 切换视图根（树 / 面包屑 / git / 便签跟随），与本窗口无关。
-    //
-    // 之前没有这个分支，走了下面的 openFolderWorkspace：
-    //   · 它 workspaceFolder = dir      → currentRoot() 第一行命中，顶部徽标显示新目录；
-    //   · 它末尾 refreshSessionList() 触发 adoptWorkspaceSession，把树改回会话所属仓库；
-    // 于是「徽标 = 新目录、树 = 旧仓库」两个值打架（实测 cadt-wipeguard-drill vs CaDt-DataLens）。
-    if (isMultiWorkspace()) {
-        workspaceHiddenCtl.revealOnOpen(dir);
-        applyViewRoot(dir);
-        flash('已切换到：' + (baseNameOf(dir) || dir));
-        return;
-    }
-    if (workspaceFolder) {
-        // 用全仓唯一的 pathKey 归一，别内联 replace：两套归一口径会让「同一个目录」在
-        // 不同判定点得出不同结论（本轮已踩过）。
-        if (pathKey(dir) === pathKey(workspaceFolder)) {
-            flash('该目录已在当前窗口打开');
-            return;
-        }
-        try {
-            if (backend.OpenDirInNewWindow) await backend.OpenDirInNewWindow(dir);
-            else await backend.OpenInNewWindows([dir]);
-            flash('已在新窗口打开：' + (baseNameOf(dir) || dir));
-        } catch (e) {
-            flash('打开新窗口失败：' + e, true);
-        }
-        return;
-    }
-    openFolderWorkspace(dir);
-}
-
-function closeFolder() {
-    if (!workspaceFolder) return;
-    const closedDir = workspaceFolder;
-    saveSessionNow({allowEmpty: true});
-    workspaceFolder = null;
-    // 窗口注册表：清掉本窗口的可匹配工作区（空串 = 退出匹配集合）
-    syncWindowRegRegistration('');
-    // Maven 图标显隐随工作区重算（关工作区后图标应隐藏）
-    if (mavenUi) mavenUi.syncTrigger();
-    if (memoWorkspaceChanged) memoWorkspaceChanged();
-    // 工作区破坏防护：无工作区时停掉周期校准（诱饵与备份随工作区走）
-    if (wipeguardCtrl) wipeguardCtrl.stopCalibrationLoop();
-    if (explorer) explorer.setRoot(null);
-    syncWorkspaceWatcher();
-    // 显式关工作区：刚被 syncWorkspaceWatcher 挂上的多根监听一并退订。关闭是「用户不想再
-    // 盯着这个目录」，与切走不同（切走期间可能还在跑命令，那时才需要继续盯）。
-    unwatchWipeguardRoot(closedDir);
-    gitStateCache.available = false;
-    gitStateCache.branch = '';
-    renderWorkspaceCrumbs();
-    updateWindowTitle();
-    notifyAIGitEntry();
-    scheduleSessionSave();
-    if (aiPanel && aiPanel.refreshSessionList) aiPanel.refreshSessionList();
-    if (aiPanel && aiPanel.refreshSessionBadge) aiPanel.refreshSessionBadge();
-    flash('已关闭文件夹');
-    // 预指令：显式关闭工作区触发 workspace-close 事件（fire-and-forget，不阻塞关闭流程；
-    // 应用整体退出不走这里——退出路径没有可靠等待窗口，见方案 §6）
-    Promise.resolve(lifecycleHooksCtl.runForWorkspaceClose(closedDir))
-        .catch((e) => console.error('lifecycle: 关闭执行失败', e));
-}
-
-function applySidebarUI() {
-    if (!els.sidebar) return;
-    els.sidebar.classList.toggle('hidden', !settings.showSidebar);
-    els.sidebar.dataset.sidebarView = currentSidebarView();
-    if (els.btnSidebar) {
-        els.btnSidebar.classList.toggle('active', !!settings.showSidebar);
-        els.btnSidebar.setAttribute('aria-pressed', String(!!settings.showSidebar));
-    }
-    if (els.abFiles) {
-        // 文件 icon 在文件侧边栏可见时保持选中，列表/树模式都算
-        const filesActive = !!settings.showSidebar && settings.sidebarView === 'files';
-        els.abFiles.classList.toggle('active', filesActive);
-        els.abFiles.setAttribute('aria-pressed', String(filesActive));
-    }
-    if (els.abGit) {
-        const gitActive = !!settings.showSidebar && settings.sidebarView === 'git';
-        els.abGit.classList.toggle('active', gitActive);
-        els.abGit.setAttribute('aria-pressed', String(gitActive));
-    }
-    if (els.abStructure) {
-        const structureActive = !!settings.showSidebar && settings.sidebarView === 'structure';
-        els.abStructure.classList.toggle('active', structureActive);
-        els.abStructure.setAttribute('aria-pressed', String(structureActive));
-    }
-    if (els.abChats) {
-        const chatsActive = !!settings.showSidebar && settings.sidebarView === 'chats';
-        els.abChats.classList.toggle('active', chatsActive);
-        els.abChats.setAttribute('aria-pressed', String(chatsActive));
-    }
-    if (els.abAppPages) {
-        const appPagesActive = !!settings.showSidebar && settings.sidebarView === 'app-pages';
-        els.abAppPages.classList.toggle('active', appPagesActive);
-        els.abAppPages.setAttribute('aria-pressed', String(appPagesActive));
-    }
-    if (els.abDatabase) {
-        const dbActive = !!settings.showSidebar && settings.sidebarView === 'database';
-        els.abDatabase.classList.toggle('active', dbActive);
-        els.abDatabase.setAttribute('aria-pressed', String(dbActive));
-    }
-    if (els.abMaven) {
-        const mavenActive = !!settings.showSidebar && settings.sidebarView === 'maven';
-        els.abMaven.classList.toggle('active', mavenActive);
-        els.abMaven.setAttribute('aria-pressed', String(mavenActive));
-    }
-    // 切进应用页面面板时按需渲染（首次 / 注册表变动后）
-    if (els.sidebar.dataset.sidebarView === 'app-pages' && !document.querySelector('#app-pages-nav .app-pages-nav-item')) {
-        try { renderAppPagesNav(); } catch (e) {}
-    }
-    // 切进数据库面板时重绘（工作区清单可能被别的窗口改过）；dbUi 建得晚，经早期 hook 间接层
-    if (els.sidebar.dataset.sidebarView === 'database' && dbSidebarRenderHook) {
-        try { dbSidebarRenderHook(); } catch (e) {}
-    }
-    // 切进 Maven 面板时重绘（触发判定 / 项目结构可能变过）
-    if (els.sidebar.dataset.sidebarView === 'maven' && mavenSidebarRenderHook) {
-        try { mavenSidebarRenderHook(); } catch (e) {}
-    }
-    const filesVisible = !!settings.showSidebar && currentSidebarView() === 'files';
-    if (explorer) explorer.setVisible(filesVisible);
-    if (structurePanel) structurePanel.setVisible(!!settings.showSidebar && currentSidebarView() === 'structure');
-    requestAnimationFrame(() => {
-        if (!editor) return;
-        try {
-            if (editor.resize) editor.resize();
-            if (editor.aceEditor) editor.aceEditor.resize();
-        } catch (e) {}
-    });
-}
-
-function toggleSidebar(force) {
-    settings.showSidebar = typeof force === 'boolean' ? force : !settings.showSidebar;
-    applySettings();
-    applySidebarUI();
-}
-
-function setSidebarMode(mode) {
-    if (mode !== 'list' && mode !== 'tree') return;
-    settings.sidebarMode = mode;
-    settings.showSidebar = true;
-    applySettings();
-    if (explorer) explorer.setMode(mode, false);
-    syncWorkspaceWatcher();
-    applySidebarUI();
-}
-
-// 文件树跟随活动文件。opts.reveal=false（切换标签页走这条）：只更新高亮，
-// 不展开目录、不滚动 —— 对齐 JetBrains，切标签不动文件树视图。
-// 需要「把当前文件摆到眼前」时用侧栏的「定位当前文件」按钮（explorer.revealActiveFile）。
-function syncExplorerActive(opts) {
-    if (explorer) explorer.setActive(file && file.path ? file.path : null, opts);
-    syncWorkspaceWatcher();
-}
-
-// 当前会话根（可选调用：ai-panel 侧的会话根透出由并发改造新增，未就绪时为空）。
-// 面板未初始化 / 方法不存在一律回落旧行为——监听同步发生在启动早期，不能因缺 API 而断。
-function currentSessionScopeRoot() {
-    if (!aiPanel || typeof aiPanel.currentSessionScopeRoot !== 'function') return '';
-    try {
-        const root = aiPanel.currentSessionScopeRoot();
-        return root ? String(root) : '';
-    } catch (e) {
-        console.debug('[workspace] 会话根读取失败，按窗口根处理', e);
-        return '';
-    }
-}
+// 工作区打开族（MB4）：域逻辑在 shell/workspace-open.ts，宿主状态经 getter/setter 延迟求值。
+const workspaceOpen = createWorkspaceOpen({
+  get workspaceFolder() { return workspaceFolder; },
+  set workspaceFolder(v) { workspaceFolder = v; },
+  get file() { return file; },
+  get backend() { return backend; },
+  get settings() { return settings; },
+  get els() { return els; },
+  get explorer() { return explorer; },
+  get editor() { return editor; },
+  get structurePanel() { return structurePanel; },
+  get aiPanel() { return aiPanel; },
+  get mavenUi() { return mavenUi; },
+  get dbSidebarRenderHook() { return dbSidebarRenderHook; },
+  get mavenSidebarRenderHook() { return mavenSidebarRenderHook; },
+  get wipeguardCtrl() { return wipeguardCtrl; },
+  get gitStateCache() { return gitStateCache; },
+  get memoWorkspaceChanged() { return memoWorkspaceChanged; },
+  get notifyAIGitEntry() { return notifyAIGitEntry; },
+  get refreshGitStatus() { return refreshGitStatus; },
+  applyViewRoot, syncWorkspaceWatcher, unwatchWipeguardRoot,
+  renderWorkspaceCrumbs, updateWindowTitle, flash, applySettings, activityLog,
+  baseNameOf, isMultiWorkspace, pathKey, normalizeWsKey,
+  pluginHostWiring, getPluginHookBus, workspaceHiddenCtl,
+  get toggleSidebarFilter() { return toggleSidebarFilter; },
+  get renderAppPagesNav() { return renderAppPagesNav; },
+  get currentSidebarView() { return currentSidebarView; },
+  get rememberRecentOpen() { return rememberRecentOpen; },
+  get saveSessionNow() { return saveSessionNow; },
+  get scheduleSessionSave() { return scheduleSessionSave; },
+  get sessionPathKey() { return sessionPathKey; },
+  get lifecycleHooksCtl() { return lifecycleHooksCtl; },
+});
+const {
+  defaultFolderDir, openFolderDialog, syncWindowRegRegistration, openFolderWorkspace,
+  openFolderSmart, closeFolder, applySidebarUI, toggleSidebar, setSidebarMode,
+  syncExplorerActive, currentSessionScopeRoot, workspaceMarkOpened,
+} = workspaceOpen;
 
 // ===== 轻量换根（方案 §4.6 / §4.9.7 F6）=====
 // 会话切换引起的根变更只做「切根 + 轻刷」：树、面包屑、标题、监听换根、AI 面板当前根。
@@ -3315,31 +3089,7 @@ function switchRootLight(dir) {
 }
 
 
-// 重活去重（§4.6 硬设计 2）：同一工作区在一次**进程**运行内，open 钩子只跑一次。
-// 权威表在 Go 侧（WorkspaceMarkOpened，多窗口共享）；绑定尚未就绪时退回本窗口集合——
-// 多窗口下各算各的会重复跑钩子，属**临时兜底**（见 STATUS.md 与 TASKS.md 批次 F6）。
-const openedWorkspaces = new Set(); // wsKey（前端兜底表）
-let workspaceMarkWarned = false;
-async function workspaceMarkOpened(dir) {
-    const key = normalizeWsKey(dir);
-    if (!key) return false;
-    if (typeof backend.WorkspaceMarkOpened === 'function') {
-        try {
-            return !!(await backend.WorkspaceMarkOpened(dir));
-        } catch (e) {
-            console.warn('[workspace] WorkspaceMarkOpened 调用失败，退回本窗口去重表', e);
-        }
-    } else if (!workspaceMarkWarned) {
-        workspaceMarkWarned = true;
-        console.info('[workspace] 后端暂无 WorkspaceMarkOpened：重活去重回退为本窗口集合（多窗口下可能重复跑钩子）');
-    }
-    if (openedWorkspaces.has(key)) return false;
-    openedWorkspaces.add(key);
-    return true;
-}
 
-// 标题栏 ▶ 与工具菜单保持一致的可用状态（菜单是在打开时算的，按钮要随文件切换实时同步）。
-// 绑定文件的配置激活时，▶ 的可用性跟随配置目标文件而不是当前文档；widget 标签一并刷新。
 function syncRunButtonState() {
     if (!els.tbRun) return;
     const cfg = activeRunConfig(settings);

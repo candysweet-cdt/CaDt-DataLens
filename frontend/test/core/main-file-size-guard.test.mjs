@@ -77,7 +77,11 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       264 行）拆到 shell/doc-open.ts；标题栏工作区面包屑 3 函数（displayRoot/
 //       focusedSessionWorkspace/renderWorkspaceCrumbs，48 行）拆到 shell/workspace-crumbs.ts；
 //       main 只留两处工厂接线，净降 248 行。
-const MAIN_BASELINE_LINES = 6966;
+//       6966 → 6714（2026-12 MB4）：工作区打开族 12 函数（defaultFolderDir/openFolderDialog/
+//       syncWindowRegRegistration/openFolderWorkspace/openFolderSmart/closeFolder/applySidebarUI/
+//       toggleSidebar/setSidebarMode/syncExplorerActive/currentSessionScopeRoot/workspaceMarkOpened，
+//       259 行）拆到 shell/workspace-open.ts；main 只留一处工厂接线，净降 252 行。
+const MAIN_BASELINE_LINES = 6714;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -168,6 +172,19 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['displayRoot', 'shell/workspace-crumbs.ts'],
         ['focusedSessionWorkspace', 'shell/workspace-crumbs.ts'],
         ['renderWorkspaceCrumbs', 'shell/workspace-crumbs.ts'],
+        // MB4（2026-12）：工作区打开族拆到 shell/workspace-open.ts
+        ['defaultFolderDir', 'shell/workspace-open.ts'],
+        ['openFolderDialog', 'shell/workspace-open.ts'],
+        ['syncWindowRegRegistration', 'shell/workspace-open.ts'],
+        ['openFolderWorkspace', 'shell/workspace-open.ts'],
+        ['openFolderSmart', 'shell/workspace-open.ts'],
+        ['closeFolder', 'shell/workspace-open.ts'],
+        ['applySidebarUI', 'shell/workspace-open.ts'],
+        ['toggleSidebar', 'shell/workspace-open.ts'],
+        ['setSidebarMode', 'shell/workspace-open.ts'],
+        ['syncExplorerActive', 'shell/workspace-open.ts'],
+        ['currentSessionScopeRoot', 'shell/workspace-open.ts'],
+        ['workspaceMarkOpened', 'shell/workspace-open.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))
