@@ -68,7 +68,11 @@ type cachedMode struct {
 }
 
 // New 构造服务。deps 可以后补（SetDeps）——根壳在应用数据目录就绪后注入。
+// Root 是必需项：nil 时备份根解析不出目录，快照会「成功」但落在空路径上。
 func New(deps Deps) *Service {
+	if deps.Root == nil {
+		panic("wipeguard: Deps.Root 未注入（应用数据根目录）")
+	}
 	return &Service{deps: deps, settings: DefaultSettings(), modeCache: map[string]cachedMode{}}
 }
 

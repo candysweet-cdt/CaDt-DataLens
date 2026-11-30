@@ -13,6 +13,16 @@ import (
 )
 
 // ===== 测试环境与工具 =====
+
+// testDeps 是纯表逻辑测试用的最小 Deps：位置恒空、删除动作不做事。
+// 真实宿主两个都必须提供（New 会 fail-fast，见 deps_contract_test.go）。
+func testDeps() Deps {
+	return Deps{
+		Location:           func(string) string { return "" },
+		RemoveToRecycleBin: func(string) error { return nil },
+	}
+}
+
 type testEnv struct {
 	service  *Service
 	appRoot  string
@@ -144,7 +154,7 @@ func resultByID(t *testing.T, report ClearReport, id string) ClearResult {
 // ===== 缓存 ID 测试 =====
 // TestSpecTable 卡住条目表本身的合法性：新增条目时这里先报错，好过界面上出怪行。
 func TestSpecTable(t *testing.T) {
-	svc := New(Deps{})
+	svc := New(testDeps())
 	specs := svc.specs()
 	seen := map[string]bool{}
 	for _, sp := range specs {
@@ -195,7 +205,7 @@ func TestCacheIDs(t *testing.T) {
 		// 「全文在 xxx」指针失效、需要时由 AI 重新调工具取。
 		"ai-artifacts",
 	}
-	got := New(Deps{}).CacheIDs()
+	got := New(testDeps()).CacheIDs()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("一键清缓存的范围变了\n 期望：%v\n 实际：%v", want, got)
 	}
@@ -205,12 +215,12 @@ func TestCacheIDs(t *testing.T) {
 // 就是这批 id（必须全部属于一键清缓存范围，缓存直删即可）。
 func TestWorkspaceCacheIDs(t *testing.T) {
 	want := []string{"ws-worklog", "ws-tmp"}
-	got := New(Deps{}).WorkspaceCacheIDs()
+	got := New(testDeps()).WorkspaceCacheIDs()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("工作区段缓存条目变了\n 期望：%v\n 实际：%v", want, got)
 	}
 	for _, id := range got {
-		if !containsID(New(Deps{}).CacheIDs(), id) {
+		if !containsID(New(testDeps()).CacheIDs(), id) {
 			t.Errorf("%s 应同时属于一键清缓存范围", id)
 		}
 	}
@@ -228,7 +238,7 @@ func TestMustNotBeCached(t *testing.T) {
 		// wipe-guard 是破坏防护的备份库：例行清缓存拆掉保险 = 没有防护（方案 §4.3 的负向断言）
 		"wipe-guard",
 	} {
-		if containsID(New(Deps{}).CacheIDs(), id) {
+		if containsID(New(testDeps()).CacheIDs(), id) {
 			t.Errorf("%s 绝不能进「清除缓存」一键范围", id)
 		}
 	}
@@ -547,7 +557,7 @@ func TestWritePendingRejectsUnknownIDAndRoundTrips(t *testing.T) {
 // ===== 位置与孤儿目标测试 =====
 func TestLocationFromHostMissingMeansNoPath(t *testing.T) {
 	// 宿主什么都给不出（应用数据目录定位失败）时，扫描要全空而不是去删相对路径
-	report := New(Deps{}).Scan("")
+	report := New(testDeps()).Scan("")
 	for _, item := range report.Items {
 		if item.Path != "" || item.Exists || item.Bytes != 0 {
 			t.Fatalf("没有位置来源时条目 %s 不该有路径：%+v", item.ID, item)
@@ -558,7 +568,7 @@ func TestLocationFromHostMissingMeansNoPath(t *testing.T) {
 			t.Fatalf("格子应全空：%+v", tile)
 		}
 	}
-	if cleared := New(Deps{}).Clear(nil, ""); cleared.Succeeded != 0 || cleared.Freed != 0 {
+	if cleared := New(testDeps()).Clear(nil, ""); cleared.Succeeded != 0 || cleared.Freed != 0 {
 		t.Fatalf("没有位置时清除应无事发生：%+v", cleared)
 	}
 }
@@ -598,14 +608,16 @@ func TestOrphanWorktreeTargets(t *testing.T) {
 	}
 
 	// 未注入钩子：一个都不列
-	if got := namesOf(New(Deps{}).targetFiles(targetOfID(New(Deps{})), root)); len(got) != 0 {
+	if got := namesOf(New(testDeps()).targetFiles(targetOfID(New(testDeps())), root)); len(got) != 0 {
 		t.Fatalf("未注入登记钩子应一个都不列，实际 %v", got)
 	}
 	// 注入钩子：登记内（active，大小写不敏感匹配）保留，其余全列
 	keepDir := filepath.Join(wt, "active")
-	svc := New(Deps{KeepWorktreeNames: func() []string {
+	withKeep := testDeps()
+	withKeep.KeepWorktreeNames = func() []string {
 		return []string{keepDir, filepath.Join(wt, "ACTIVE-X")}
-	}})
+	}
+	svc := New(withKeep)
 	got := namesOf(svc.targetFiles(targetOfID(svc), root))
 	if strings.Join(got, ",") != "orphan" {
 		t.Fatalf("孤儿过滤不对，实际 %v", got)

@@ -24,8 +24,19 @@ type BindingsDeps struct {
 // Bindings 是插件的绑定承载类型。
 type Bindings struct{ deps BindingsDeps }
 
-// NewBindings 构造绑定承载类型。
-func NewBindings(deps BindingsDeps) *Bindings { return &Bindings{deps: deps} }
+// NewBindings 构造绑定承载类型。三个对话框/定位能力都是必需项（缺一个就是
+// 一条前端可见的功能静默不工作），缺了直接 fail-fast。
+func NewBindings(deps BindingsDeps) *Bindings {
+	switch {
+	case deps.OpenFolderDialog == nil:
+		panic("plugins: BindingsDeps.OpenFolderDialog 未注入")
+	case deps.OpenZipDialog == nil:
+		panic("plugins: BindingsDeps.OpenZipDialog 未注入")
+	case deps.ShowInFolder == nil:
+		panic("plugins: BindingsDeps.ShowInFolder 未注入")
+	}
+	return &Bindings{deps: deps}
+}
 
 // OpenPluginsDir 确保插件目录存在后在资源管理器中打开它。
 func (b *Bindings) OpenPluginsDir() error {
