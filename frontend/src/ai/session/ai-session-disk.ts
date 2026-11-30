@@ -14,6 +14,7 @@ import {
     interruptedTurnIds,
     messageFingerprint,
     metaSignature,
+    preserveSuspiciousMeta,
     replaySessionLog,
     safeImageName,
     safeVideoName,
@@ -330,13 +331,22 @@ export function createSessionDiskStore(options: any) {
     }
 
     async function writeMetaIfChanged(session: any, force: any) {
-        const meta = buildSessionMeta(session);
+        // 缺省兜底值不许覆盖磁盘旧值：会话对象可能来自残缺副本（占位 / 读盘失败 / 重读替换），
+        // 而 buildSessionMeta 对每个字段都兜底，直接写会把 scope/profileId/modelId/worktree/
+        // archivedUsage 一起写成"合法缺省值"并永久固化（2026-12-01 事故，四个字段同时丢）。
+        const meta = preserveSuspiciousMeta(buildSessionMeta(session), session._metaDisk, {
+            session,
+            worktreeCleared: session._worktreeCleared === true,
+            archivedUsageCleared: session._archivedUsageCleared === true,
+        });
         const signature = metaSignature(meta);
         if (!force && signature === session._metaSig) return;
         session.updatedAt = Date.now();
         meta.updatedAt = session.updatedAt;
         await backend.AISessionWriteMeta(session.id, JSON.stringify(meta));
         session._metaSig = signature;
+        // 本次写下去的就是磁盘现状：后续兜底以它为旧值（避免二次读盘，也避免读到并发写入）
+        session._metaDisk = meta;
         // 本窗口真正写 meta 的时刻：磁盘全量重读（applyLoadedSessions）据此判断
         // 「这个会话的 meta 是本轮读盘开始之后我改的」，从而保留内存版本而不是被更早
         // 的磁盘快照回滚。只是内存字段，不进 meta.json。
@@ -729,6 +739,8 @@ export function createSessionDiskStore(options: any) {
         });
         const session = normalizeSession ? normalizeSession(combined) : combined;
         if (!session) return null;
+        // 磁盘 meta 快照：写盘兜底用（缺省兜底值不许覆盖它，见 writeMetaIfChanged）
+        session._metaDisk = meta;
         // 载入自愈：重复 mid 改配新 mid（历史脏数据就地收敛），并标记整份重写把磁盘上的
         // 冗余复印行物理清掉——不标记的话日志永远瘦不回来（2026-11-28 事故，300 MB 会话）。
         const midDupes = dedupeMessageMids(session.messages, newMid);
@@ -838,6 +850,8 @@ export function createSessionDiskStore(options: any) {
             const session = normalizeSession ? normalizeSession(meta, out.length) : Object.assign({}, meta);
             if (!session) continue;
             session._stub = true;
+            // 占位会话只有 meta：它就是磁盘现状，写盘兜底以它为准（见 writeMetaIfChanged）
+            session._metaDisk = meta;
             session._msgCount = Math.max(0, Number(meta.messageCount) || 0);
             session._archivedCount = Math.max(0, Number(meta.archivedCount) || 0);
             // 排序键缓存：占位没有正文，列表的时间与顺序只能读 meta 里的结束时间 / 轮次起点

@@ -213,7 +213,7 @@ test('worktreeBlockText：主根只读与导出冲突指引（2026-11-17 真机�
 
 // ---- worktree_manage AI 动作审批闸（2026-11-17 真机：AI 主动进出隔离区要接管 composer） ----
 
-function makeWorktreeMod({scope = 'full', approval = {approved: true}, backend = {}, session = {id: 's1', title: '会话'}, calls = []} = {}) {
+function makeWorktreeMod({scope = 'full', approval = {approved: true}, backend = {}, session = {id: 's1', title: '会话'}, calls = [], persistSessions = () => {}, logPermission = null} = {}) {
     const mod = createAIWorktree({
         backend: {
             GitWorktreeAdd: async (...args) => {
@@ -236,7 +236,7 @@ function makeWorktreeMod({scope = 'full', approval = {approved: true}, backend =
         getScopeRoot: () => 'D:/repo',
         currentSession: () => session,
         currentScopeOf: () => scope,
-        persistSessions() {},
+        persistSessions,
         flash() {},
         requestPatchApproval: async () => ({approved: false}),
         requestWorktreeApproval: async (s, tm, info) => {
@@ -251,7 +251,7 @@ function makeWorktreeMod({scope = 'full', approval = {approved: true}, backend =
         notifyFileChanged() {},
         refreshToolWrap() {},
         toolHalted: () => false,
-        logPermission() {},
+        logPermission: logPermission || (() => {}),
         getSessions: () => [session],
         getSubWorktrees: () => [],
         joinPath: (...parts) => parts.join('/'),
@@ -500,4 +500,63 @@ test('normalizeWorktreeState：lastExportReport / lastExportPreviewAt 透传（�
     assert.equal(wt.lastExportPreviewAt, 1234567890);
     assert.equal(normalizeWorktreeState({name: 'demo-ab12'}).lastExportReport, '');
     assert.equal(normalizeWorktreeState({name: 'demo-ab12'}).lastExportPreviewAt, 0);
+});
+
+// ---- blockFor：登记自愈只认「明确不存在」（2026-12-01 事故：一次 stat 失败把会话的
+// 隔离区归属永久写没了，目录与分支其实都还在，用户只看到胶囊消失、写闸失效）----
+const WT_STATE = {name: 'demo-ab12', branch: 'cadt/wt/demo-ab12', path: 'D:/repo/.cadt/worktree/demo-ab12', baseSha: 'abcdef1234', createdAt: 1};
+
+test('blockFor：确认不存在才清登记，同时写盘并留痕', async () => {
+    const persists = [];
+    const perms = [];
+    const session = {id: 's1', worktree: {...WT_STATE}};
+    const {mod} = makeWorktreeMod({
+        session,
+        backend: {GetPathInfo: async () => { throw new Error('path-not-found: 路径不存在: CreateFile ...'); }},
+        persistSessions: () => persists.push(1),
+        logPermission: (...args) => perms.push(args),
+    });
+    const block = await mod.blockFor(session);
+    assert.equal(session.worktree, null);
+    assert.equal(session._worktreeCleared, true, '显式清空标记：写盘兜底据此放行 null');
+    assert.equal(persists.length, 1);
+    assert.ok(block.includes('已不存在'));
+    assert.deepEqual(perms[0], ['worktree', '.cadt/worktree/demo-ab12', 'auto-cleared', 'blockFor', 'path-not-found']);
+});
+
+test('blockFor：瞬时错误不清登记（stat 失败 ≠ 目录被删）', async () => {
+    const persists = [];
+    const session = {id: 's1', worktree: {...WT_STATE}};
+    const {mod} = makeWorktreeMod({
+        session,
+        backend: {GetPathInfo: async () => { throw new Error('Access is denied.'); }},
+        persistSessions: () => persists.push(1),
+    });
+    const block = await mod.blockFor(session);
+    assert.equal(session.worktree.name, 'demo-ab12', '读不到不等于被删，登记必须留着');
+    assert.equal(persists.length, 0);
+    assert.ok(block.includes('<worktree>'));
+});
+
+test('blockFor：老登记没有 path 时按会话根 + 相对前缀探测，不拿空串去 stat', async () => {
+    const probed = [];
+    const session = {id: 's1', worktree: {name: 'demo-ab12', branch: 'cadt/wt/demo-ab12', baseSha: 'abcdef1234', createdAt: 1}};
+    const {mod} = makeWorktreeMod({
+        session,
+        backend: {GetPathInfo: async (path) => { probed.push(path); return {path}; }},
+    });
+    const block = await mod.blockFor(session);
+    assert.deepEqual(probed, ['D:/repo/.cadt/worktree/demo-ab12']);
+    assert.equal(session.worktree.name, 'demo-ab12');
+    assert.ok(block.includes('<worktree>'));
+});
+
+test('blockFor：后端没有 GetPathInfo（旧宿主 / mock）时不判失效', async () => {
+    const persists = [];
+    const session = {id: 's1', worktree: {...WT_STATE}};
+    const {mod} = makeWorktreeMod({session, persistSessions: () => persists.push(1)});
+    const block = await mod.blockFor(session);
+    assert.equal(session.worktree.name, 'demo-ab12');
+    assert.equal(persists.length, 0);
+    assert.ok(block.includes('<worktree>'));
 });

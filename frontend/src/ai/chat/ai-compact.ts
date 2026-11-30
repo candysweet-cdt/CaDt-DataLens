@@ -97,6 +97,8 @@ export function applyCompactToSession(session?: any, summary?: any, cutoff?: any
     const archived = session.messages.slice(0, limit);
     const prior = session.archivedUsage ? [] : ((session.archived || []).slice());
     session.archivedUsage = addArchivedUsage(session.archivedUsage, prior.concat(archived));
+    // 新建了有效累加器：撤掉 /clear 的「显式清空」标记，让写盘兜底重新生效
+    session._archivedUsageCleared = false;
     session.messages = session.messages.slice(limit);
     stampPreCompactUsage(session.messages);
     session.summary = summary;

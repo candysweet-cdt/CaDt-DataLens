@@ -36,6 +36,7 @@ import {
 import {createModelCatalogStore} from './core/model-catalog.ts';
 import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
+import {resolveSessionModelRef} from './session/ai-session-model-ref.ts';
 import {createAISessionHistory} from './session/ai-session-history.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions} from './session/ai-session-merge.ts';
@@ -898,7 +899,9 @@ export function createAIPanel(options) {
         compactOf,
         compactStartingOf: (sessionId) => !!sessionId && sessionId === compactStartingSessionId,
     });
-    let titleJob = null;
+    // 标题任务跨会话并行（对齐别家四家取法：用户消息发出后、第一轮回复完成前就并行发起，
+    // 后端流注册表按 id 路由、多路并发天然支持）；同会话在途不重复，排队的会话等结束后补。
+    const titleJobs = new Map(); // sessionId -> job
     // 自动标题最多尝试 2 次：失败（4xx / 空回复 / 被取消）后下一轮还能补，但不会每轮白跑请求。
     // 用计数而非「试过就永久跳过」——原逻辑把一次偶发失败变成该会话永久停留在首条消息截断。
     const AI_TITLE_MAX_ATTEMPTS = 2;
@@ -3484,20 +3487,10 @@ export function createAIPanel(options) {
     }
 
     // ---------- 会话级模型 ----------
-    // 参考 dsh：模型选择属于会话（随会话持久化），没选过的会话回落到窗口默认；
-    // 手动切换会同时更新「这个会话的选择」与「窗口默认」（新会话继承上次用的）。
+    // 选择属于会话（随会话持久化），没选过的回落窗口默认；解析本体与 fallback 语义见 ai-session-model-ref.ts。
     function sessionModelRef(session) {
         const target = session === undefined ? currentSession() : session;
-        const pinnedProfile = target && target.profileId
-            ? config.profiles.find((p) => p.id === target.profileId)
-            : null;
-        if (!pinnedProfile) return {profile: activeProfile(), entry: activeModelEntry(), pinned: false};
-        let modelId = aiTextOf(target.modelId);
-        if (!modelId) {
-            // 旧会话只有账号没有条目：按窗口当前条目 / 账号记住的条目回落
-            modelId = pinnedProfile.id === config.activeProfileId ? config.activeModelId : pinnedProfile.lastModelId;
-        }
-        return {profile: pinnedProfile, entry: modelEntryOf(pinnedProfile, modelId), pinned: true};
+        return resolveSessionModelRef(target, config);
     }
 
     function profileOf(session) {
@@ -3546,6 +3539,7 @@ export function createAIPanel(options) {
     function syncActiveFromSession(session) {
         const ref = sessionModelRef(session);
         if (!ref.profile || !ref.entry) return;
+        if (ref.fallback) return; // 回落值不是这个会话的选择，别把它写成窗口默认
         if (ref.profile.pluginAI) return;
         config.activeProfileId = ref.profile.id;
         config.activeModelId = ref.entry.id;
@@ -3680,48 +3674,43 @@ export function createAIPanel(options) {
         console.warn('[AI 标题] 会话 ' + job.sessionId + ' 生成失败（' + reason + '），标题保留为：' + job.titleBase);
     }
 
-    function finishTitleJob() {
-        const job = titleJob;
-        titleJob = null;
-        if (job) {
-            const session = sessionById(job.sessionId);
-            const title = session && session.title === job.titleBase ? generatedTitle(job.buffer) : '';
-            if (title && title !== session.title) {
-                session.title = title;
-                persistSessions();
-                renderSessionList();
-                queueLogSave(session);
-            } else if (session && session.title !== job.titleBase) {
-                // 用户/AI 在生成期间改过名：不覆盖、不算失败（改名优先于自动生成）
-            } else {
-                // ai-done 但没拿到可用标题（空回复 / 答非所问 / 被取消）——按失败处理，允许下轮重试
-                failTitleJob(job, '未返回有效标题');
-            }
+    function finishTitleJob(job) {
+        if (titleJobs.get(job.sessionId) !== job) return; // 已被取代/清理的过期 job 不落标题
+        titleJobs.delete(job.sessionId);
+        const session = sessionById(job.sessionId);
+        const title = session && session.title === job.titleBase ? generatedTitle(job.buffer) : '';
+        if (title && title !== session.title) {
+            session.title = title;
+            persistSessions();
+            renderSessionList();
+            queueLogSave(session);
+        } else if (session && session.title !== job.titleBase) {
+            // 用户/AI 在生成期间改过名：不覆盖、不算失败（改名优先于自动生成）
+        } else {
+            // ai-done 但没拿到可用标题（空回复 / 答非所问 / 被取消）——按失败处理，允许下轮重试
+            failTitleJob(job, '未返回有效标题');
         }
         // 结束（无论成败）后再处理排队的会话：多会话同时收尾时都能拿到标题
         drainTitleQueue();
     }
 
-    // 标题任务同一时间只跑一个（后端也要按 id 路由事件），但排队的会话不能丢：
-    // 以前 titleJob 忙时第二个会话的标题会被静默跳过，要等它下一轮才补。
+    // 排队的会话不能丢：以前 titleJob 忙时第二个会话的标题会被静默跳过，要等它下一轮才补。
     const pendingTitleSessions = [];
 
     function drainTitleQueue() {
-        while (!titleJob && pendingTitleSessions.length) {
+        while (pendingTitleSessions.length) {
             const session = sessionById(pendingTitleSessions.shift());
             if (session) maybeAutoTitle(session);
         }
     }
 
-    // 首轮结束后额外请求一次模型生成标题；失败/用户已改名时保留原标题。
+    // 首轮进行中就并行请求一次模型生成标题（与主对话流分离）；失败/用户已改名时保留原标题。
     function maybeAutoTitle(session) {
         if (!config.autoTitle) return false;
         if (!session || session.archivedAt || !backend.AISendChat) return false;
         if ((titleAttempts.get(session.id) || 0) >= AI_TITLE_MAX_ATTEMPTS) return false;
-        const messages = session.messages || [];
-        if (messages.length < 2) return false;
-        const user = messages[0];
-        if (!user || user.role !== 'user' || user.systemNote) return false;
+        const user = (session.messages || []).find((m) => m && m.role === 'user' && !m.systemNote);
+        if (!user) return false;
         // 标题只依据用户正文：开头的 <system-reminder> 环境块是宿主注入的每轮状态，不参与命名
         //（fallback 与落标题时的口径必须一致，否则「标题仍是首条消息截断」的判定永远不成立）
         const text = splitTurnReminderPrefix(aiTextOf(user.content)).body.trim();
@@ -3730,19 +3719,19 @@ export function createAIPanel(options) {
         if (session.title !== fallback) return false;
         const profile = profileOf(session);
         if (!profile) return false;
-        // 已经有标题任务在跑：排队，等它结束后再补（多会话并发生成时很常见）
-        if (titleJob) {
+        // 同一会话已有标题任务在途：排队等它结束（同会话连发多条消息时常见）
+        if (titleJobs.has(session.id)) {
             if (!pendingTitleSessions.includes(session.id)) pendingTitleSessions.push(session.id);
             return false;
         }
         titleAttempts.set(session.id, (titleAttempts.get(session.id) || 0) + 1);
-        // 关键：id 不能带「会话id#」前缀，否则用户在生成期间点停止时，
-        // AIStop(会话id) 的前缀匹配（chat.go:129）会把标题请求一起取消，标题永远停在截断文本。
-        // 用独立前缀，让标题请求与主对话流、压缩流、分类器流互相隔离。
+        // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
+        // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
         const id = 'ai-title-' + (++titleJobSeq);
-        titleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title};
-        // 任务框架写进用户消息（deepseek-harness 的取法）：素材用 JSON 数组包住，
-        // 模型把它当「待命名的材料」而不是一轮对话，弱指令跟随的模型也少答话。
+        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title};
+        titleJobs.set(session.id, job);
+        // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，
+        // 弱指令跟随的模型也少答话。
         const requestMessages = [
             {role: 'system', content: AI_TITLE_SYSTEM_PROMPT},
             {role: 'user', content: 'Generate the session title from this JSON array of human messages:\n'
@@ -3755,9 +3744,8 @@ export function createAIPanel(options) {
             reasoningEffort: '',
         });
         Promise.resolve(backend.AISendChat(id, titleConfig, requestMessages, [], 0)).catch((e) => {
-            if (titleJob && titleJob.id === id) {
-                const job = titleJob;
-                titleJob = null;
+            if (titleJobs.get(session.id) === job) {
+                titleJobs.delete(session.id);
                 failTitleJob(job, '请求异常：' + ((e && e.message) || e));
             }
             drainTitleQueue();
@@ -12816,8 +12804,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             const current = windowWorkspacePath();
             if (current) session.workspace = current;
         }
-        const profile = profileOf(session);
-        const entry = entryOf(session);
+        // fallback=true：会话绑定的账号/条目已失效，profile/entry 只供本次请求，不许写回
+        const modelRef = sessionModelRef(session);
+        const {profile, entry} = modelRef;
         if (!profile) return {ok: false, reason: 'no_profile'};
         if (!backend.AISendChat) return {ok: false, reason: 'no_backend'};
         // 视频只有 OpenAI 兼容 chat completions 有公认内容段：用与 read_video 下发/执行
@@ -13048,14 +13037,21 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 手动发了一条」的滞留竞态。顺序固定为「用户消息 → notices → 系统提醒」。
         foldNoticesBeforeTurn(session);
         updateSessionTitleFromText(session, value || '图片对话');
+        // 标题生成与主对话流并行（别家四家一致）：用户消息一落盘就发起，不等第一轮回复完成
+        //（标题只用首条用户消息，提前触发不损失信息）。
+        maybeAutoTitle(session);
         // 用户在这个会话里说话了：之前后台结束留下的未读标记立刻作废。
         clearSessionUnread(session);
         renderSessionList();
-        // 这条消息用哪个模型，就把它固定成该会话自己的选择（其他会话不受影响）
-        pinSessionModel(session, profile, entry);
+        // 这条消息用哪个模型，就把它固定成该会话自己的选择（其他会话不受影响）。
+        // 回落值（会话绑定的账号/条目已失效）不 pin：那会把一次「读不到」永久改写成窗口当前
+        // 账号（2026-12-01 事故：会话的 OpenCode 账号被静默换成 Deepseek，且无任何留痕）。
+        if (!modelRef.fallback) pinSessionModel(session, profile, entry);
         queueLogSave(session);
         const scope = currentScopeOf(session);
-        session.scope = scope;
+        // 权限档缺失时 currentScopeOf 兜底 read（安全），但只在会话本来就有合法档位时才写回：
+        // 否则一次读侧残缺就会把 full 永久降成 read（当时的工具集也随之只剩只读）。
+        if (AI_SCOPES.includes(session.scope)) session.scope = scope;
         const assistant = newAssistantMessage(profile, entry);
         assistant.planMode = !!session.planMode;
         session.messages.push(assistant);
@@ -14483,12 +14479,13 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             else if (name === 'ai-error') resolveClassifierJob(job, {allow: false, reason: '分类器请求失败'});
             return;
         }
-        if (titleJob && payload && payload.id === titleJob.id) {
+        const titleJob = payload && payload.id ? [...titleJobs.values()].find((job) => job.id === payload.id) : null;
+        if (titleJob) {
             if (name === 'ai-chunk' && payload.delta) titleJob.buffer += payload.delta;
-            else if (name === 'ai-done') finishTitleJob();
+            else if (name === 'ai-done') finishTitleJob(titleJob);
             else if (name === 'ai-error') {
                 const job = titleJob;
-                titleJob = null;
+                titleJobs.delete(job.sessionId);
                 failTitleJob(job, '服务端返回错误：' + (String((payload && payload.message) || '').slice(0, 120) || '未知'));
                 drainTitleQueue();
             }
@@ -18380,6 +18377,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 session.archived = [];
                 // 清空会话也要抹掉压缩累计用量，否则统计行残留旧 token（审查 M1）
                 session.archivedUsage = null;
+                // 显式清空：写盘兜底据此放行 null（否则归档段旧值会被塞回来）
+                session._archivedUsageCleared = true;
                 archivedFlowOpen.delete(session.id);
                 // 清空要真正抹掉磁盘上的历史，而不是追加 reset 事件继续留着明文。
                 if (sessionUseDisk()) sessionStore.resetSession(session);

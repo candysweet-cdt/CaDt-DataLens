@@ -18,6 +18,7 @@ import {
     sessionActivityTs,
     buildSessionMeta,
     metaSignature,
+    preserveSuspiciousMeta,
     messageFingerprint,
     addArchivedUsage,
     normalizeArchivedUsage,
@@ -1009,4 +1010,59 @@ test('buildSessionMeta：browserScriptAllow 随 meta 落盘（脚本审批「本
     // 集合变化必须改变 meta 签名，否则 writeMetaIfChanged 不会补写
     const sig = (m) => metaSignature(buildSessionMeta(m));
     assert.notEqual(sig({id: 's4'}), sig({id: 's4', browserScriptAllow: ['bs-12345678']}));
+});
+
+// ---- 缺省兜底值不许覆盖磁盘旧值（2026-12-01 事故：同一会话的 scope / profileId /
+// modelId / worktree / archivedUsage 被一次读侧残缺一起写坏并永久固化）----
+test('preserveSuspiciousMeta：scope 非法才沿用磁盘值，合法档位照常写入', () => {
+    const disk = {scope: 'full'};
+    // 会话对象上的档位缺失 / 非法（meta 里的 'read' 只是 buildSessionMeta 的兜底产物）→ 沿用磁盘
+    const lost = {id: 's1'};
+    assert.equal(preserveSuspiciousMeta(buildSessionMeta(lost), disk, {session: lost}).scope, 'full');
+    const bogus = {id: 's1', scope: 'bogus'};
+    assert.equal(preserveSuspiciousMeta(buildSessionMeta(bogus), disk, {session: bogus}).scope, 'full');
+    // 用户真的改成 read → 必须写下去（不能把显式降档当成残缺）
+    const read = {id: 's1', scope: 'read'};
+    assert.equal(preserveSuspiciousMeta(buildSessionMeta(read), disk, {session: read}).scope, 'read');
+    // 磁盘也没有可用旧值：保持 buildSessionMeta 的兜底
+    assert.equal(preserveSuspiciousMeta(buildSessionMeta({id: 's1'}), {}).scope, 'read');
+});
+
+test('preserveSuspiciousMeta：空模型绑定沿用磁盘值，非空不覆盖', () => {
+    const disk = {profileId: 'p-old', modelId: 'm-old'};
+    const empty = preserveSuspiciousMeta(buildSessionMeta({id: 's1'}), disk);
+    assert.equal(empty.profileId, 'p-old');
+    assert.equal(empty.modelId, 'm-old');
+    // 会话自己绑了别的账号：以会话为准
+    const pinned = preserveSuspiciousMeta(buildSessionMeta({id: 's1', profileId: 'p-new', modelId: 'm-new'}), disk);
+    assert.equal(pinned.profileId, 'p-new');
+    assert.equal(pinned.modelId, 'm-new');
+    // 只有 modelId 缺失时单独补
+    const half = preserveSuspiciousMeta(buildSessionMeta({id: 's1', profileId: 'p-new'}), disk);
+    assert.equal(half.modelId, 'm-old');
+});
+
+test('preserveSuspiciousMeta：worktree 登记丢失时沿用磁盘值，显式丢弃才允许 null', () => {
+    const wt = {name: 'demo-ab12', branch: 'cadt/wt/demo-ab12', path: 'D:/repo/.cadt/worktree/demo-ab12', baseSha: 'abc', createdAt: 1};
+    const disk = {worktree: wt};
+    const lost = preserveSuspiciousMeta(buildSessionMeta({id: 's1'}), disk);
+    assert.deepEqual(lost.worktree, wt);
+    // 显式丢弃（discard）：允许写 null
+    const cleared = preserveSuspiciousMeta(buildSessionMeta({id: 's1'}), disk, {worktreeCleared: true});
+    assert.equal(cleared.worktree, null);
+    assert.equal(preserveSuspiciousMeta(buildSessionMeta({id: 's1'}), {}).worktree, null);
+});
+
+test('preserveSuspiciousMeta：归档累计用量丢失时沿用磁盘值，/clear 才允许 null', () => {
+    const disk = {archivedUsage: {prompt: 1150497493, completion: 619079, total: 1151116572}};
+    const lost = preserveSuspiciousMeta(buildSessionMeta({id: 's1'}), disk);
+    assert.equal(lost.archivedUsage.total, 1151116572);
+    const cleared = preserveSuspiciousMeta(buildSessionMeta({id: 's1'}), disk, {archivedUsageCleared: true});
+    assert.equal(cleared.archivedUsage, null);
+});
+
+test('preserveSuspiciousMeta：没有磁盘快照时原样返回（新会话 / 无旧 meta）', () => {
+    const meta = buildSessionMeta({id: 's1', scope: 'auto'});
+    assert.deepEqual(preserveSuspiciousMeta(meta, null), meta);
+    assert.deepEqual(preserveSuspiciousMeta(meta, undefined), meta);
 });

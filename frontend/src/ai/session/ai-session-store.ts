@@ -714,3 +714,34 @@ export function buildSessionMeta(session: any) {
         summary,
     };
 }
+
+// 写盘前置：把「缺省兜底值」与「用户真的这么设」区分开。
+// buildSessionMeta 对每个字段都做缺省兜底，于是任何一次读侧残缺（懒加载占位、读盘失败、
+// 重读替换、字段不全的副本）都会在下一次 persistSessions 被写成"合法值"并永久固化。
+// 2026-12-01 实测同一会话四个字段一起被写坏：scope→read、profileId/modelId→窗口默认、
+// worktree→null（隔离区目录还在）、archivedUsage→null（用量统计从 1.33B 掉到 176M）。
+// 这里只处理「不可重建」的字段：内存值是缺省形态、磁盘有可用旧值时沿用旧值。
+// 显式清空（/clear 抹掉压缩累计、discard 丢弃隔离区）由调用方打标记放行。
+export function preserveSuspiciousMeta(meta: any, diskMeta: any, opts?: any) {
+    if (!meta || typeof meta !== 'object') return meta;
+    if (!diskMeta || typeof diskMeta !== 'object') return meta;
+    const flags = opts && typeof opts === 'object' ? opts : {};
+    const session = flags.session && typeof flags.session === 'object' ? flags.session : null;
+    const out = meta;
+    // 权限档：以「会话对象上的原始值」判可疑——meta 里的 'read' 是 buildSessionMeta 的兜底
+    // 产物，光看 meta 分不出「用户真的设成 read」与「读侧没读出来」。非法/缺失才沿用磁盘值。
+    const validScope = (value: any) => ['read', 'edit', 'auto', 'full'].includes(value);
+    const rawScope = session ? session.scope : out.scope;
+    if (!validScope(rawScope) && validScope(diskMeta.scope)) out.scope = diskMeta.scope;
+    // 模型绑定：空值只可能来自「读侧没读出来」或「新建还没 pin」。磁盘有值就沿用。
+    for (const key of ['profileId', 'modelId']) {
+        if (!textOf(out[key]) && textOf(diskMeta[key])) out[key] = diskMeta[key];
+    }
+    // 隔离区登记：只有显式 discard 才允许写 null（否则一次 stat 失败就永久丢掉归属）
+    if (!out.worktree && diskMeta.worktree && flags.worktreeCleared !== true) out.worktree = diskMeta.worktree;
+    // 压缩累计用量：只有 /clear 才允许写 null（否则统计行会静默失去归档段）
+    if (!out.archivedUsage && diskMeta.archivedUsage && flags.archivedUsageCleared !== true) {
+        out.archivedUsage = diskMeta.archivedUsage;
+    }
+    return out;
+}

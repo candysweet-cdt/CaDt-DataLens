@@ -1,0 +1,61 @@
+// ai-session-model-ref.ts：会话级模型解析（单一来源）。
+// 从 ai-panel.js 的 sessionModelRef 搬出（2026-12-01 事故：账号失效时静默回落窗口默认，
+// 起轮又无条件把回落值 pin 回会话，把一次「读不到」永久改写成另一个账号）。
+//
+// fallback=true 表示「会话自己绑定的账号/条目已经不存在，本结果只是回落值」：
+//   · 可用于本次请求（不能因为账号被删就发不出消息）；
+//   · 绝不可写回会话、也不可写回窗口默认（否则失效绑定被静默替换并扩散到别的会话）。
+// 纯函数、无 DOM、无闭包状态：面板侧只做 config 取值与薄转发。
+import {aiTextOf} from '../core/ai-constants.ts';
+import {findModelEntry, modelEntryOf} from '../core/ai-config-model.ts';
+
+export type SessionModelRef = {
+    profile: any;
+    entry: any;
+    /** 会话自己绑定的账号+条目仍然有效（可安全写回会话） */
+    pinned: boolean;
+    /** 结果来自回落（账号被删 / 条目被删）：只用于本次请求 */
+    fallback: boolean;
+    /** fallback 且原因是账号不存在时，给出那个失效的账号 id（诊断/提示用） */
+    missingProfileId?: string;
+};
+
+export type SessionModelRefConfig = {
+    profiles?: any;
+    activeProfileId?: any;
+    activeModelId?: any;
+};
+
+// 窗口默认账号（与 ai-panel 的 activeProfile 同口径：按 id 匹配，缺省退首条目）
+function activeProfileOf(config: SessionModelRefConfig) {
+    const list = Array.isArray(config && config.profiles) ? config.profiles : [];
+    return list.find((profile: any) => profile && profile.id === config.activeProfileId) || list[0] || null;
+}
+
+export function resolveSessionModelRef(session: any, config: SessionModelRefConfig): SessionModelRef {
+    const cfg = config || {};
+    const list = Array.isArray(cfg.profiles) ? cfg.profiles : [];
+    const activeProfile = activeProfileOf(cfg);
+    const activeEntry = activeProfile ? modelEntryOf(activeProfile, cfg.activeModelId) : null;
+    const activeRef: SessionModelRef = {profile: activeProfile, entry: activeEntry, pinned: false, fallback: false};
+
+    const pinnedProfileId = aiTextOf(session && session.profileId);
+    // 没绑过账号：新会话 / 老会话，按窗口默认用，首次发送时才 pin
+    if (!pinnedProfileId) return activeRef;
+    const pinnedProfile = list.find((profile: any) => profile && profile.id === pinnedProfileId);
+    // 账号已被删除 / 改名换了 id：回落窗口默认，但标记 fallback 且不视为 pinned
+    if (!pinnedProfile) return Object.assign({}, activeRef, {fallback: true, missingProfileId: pinnedProfileId});
+
+    const rawModelId = aiTextOf(session && session.modelId);
+    // 旧会话只有账号没有条目：按窗口当前条目 / 账号记住的条目回落（账号本身有效，不算失效）
+    const modelId = rawModelId
+        || (pinnedProfile.id === cfg.activeProfileId ? cfg.activeModelId : pinnedProfile.lastModelId);
+    // 条目 id 失效（账号被改过模型列表 / 导入覆盖）：同样按回落处理，不写回会话
+    const missedEntry = !!rawModelId && !findModelEntry(pinnedProfile, rawModelId);
+    return {
+        profile: pinnedProfile,
+        entry: modelEntryOf(pinnedProfile, modelId),
+        pinned: !missedEntry,
+        fallback: missedEntry,
+    };
+}

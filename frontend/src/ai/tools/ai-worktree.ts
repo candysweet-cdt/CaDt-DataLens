@@ -570,6 +570,8 @@ export function createAIWorktree(deps: WorktreeDeps) {
             await backend.GitWorktreeRemove(root, wt.name, true);
             if (session.worktree && session.worktree.name === wt.name) {
                 session.worktree = null;
+                // 显式丢弃：写盘兜底据此放行 null（否则旧登记会被 preserveSuspiciousMeta 塞回来）
+                session._worktreeCleared = true;
                 persistSessions();
             }
             syncChip(currentSession() === session ? session : null);
@@ -670,29 +672,46 @@ export function createAIWorktree(deps: WorktreeDeps) {
         } catch (e) {} // 无 git / 非仓库时静默（这是尽力而为的清理）
     }
 
-    // 恢复校验：会话登记的 worktree 目录已不存在（被手动删 / prune 过）时清字段，
-    // 返回给注入块的提示；目录仍在时返回 <worktree> 块。由 assembleSystemContext 每轮调用。
+    // 恢复校验：会话登记的 worktree 目录已确认不存在（被手动删 / prune 过）时清字段，
+    // 返回给注入块的提示；目录仍在（或暂时读不到）时返回 <worktree> 块。由 assembleSystemContext 每轮调用。
     async function blockFor(session: any) {
         const wt = normalizeWorktreeState(session && session.worktree);
         if (!wt) return '';
-        let exists = true;
+        // 老登记 / 残缺副本可能没有 path：先按「会话根 + 相对前缀」推导，别拿空串去 stat
+        //（空路径必然被后端判成不存在，会误清一条本来有效的登记）。
+        const probe = wt.path || (() => {
+            const root = getScopeRoot(session);
+            return root ? joinPath(root, worktreeRelPath(wt.name)) : '';
+        })();
+        let missing = false;
         try {
-            if (backend.GetPathInfo) await backend.GetPathInfo(wt.path);
+            if (backend.GetPathInfo) await backend.GetPathInfo(probe);
         } catch (e) {
-            exists = false;
+            // 只有「明确不存在」才清登记：瞬时 IO / 权限 / 桥接异常一律按「暂时读不到」处理，
+            // 不动会话字段（2026-12-01 事故：一次 stat 失败把会话的隔离区归属永久写没了，
+            // 目录与分支其实都还在，用户只看到胶囊消失、写闸失效）。
+            const msg = String(((e as Error)?.message) || e || '');
+            missing = /^path-not-found:/i.test(msg);
+            if (!missing) return worktreeBlockText(wt);
         }
-        if (!exists) {
-            session.worktree = null;
-            persistSessions();
-            syncChip(currentSession() === session ? session : null);
-            return [
-                '<worktree>',
-                '本会话此前登记的隔离工作区 ' + worktreeRelPath(wt.name) + ' 已不存在（被手动删除或清理），登记已清除。',
-                '需要隔离时重新调 worktree_manage(action=create)。',
-                '</worktree>',
-            ].join('\n');
+        if (!missing) return worktreeBlockText(wt);
+        session.worktree = null;
+        // 显式标记：写盘兜底（preserveSuspiciousMeta）据此放行 null，否则旧值会被塞回来
+        session._worktreeCleared = true;
+        persistSessions();
+        syncChip(currentSession() === session ? session : null);
+        // 破坏性动作必须留痕：以前这里只往系统提示写一句话，不 flash、不记日志、也不进会话历史，
+        // 事后完全查不到是「谁在什么时候把隔离区登记清掉的」。
+        logPermission('worktree', worktreeRelPath(wt.name), 'auto-cleared', 'blockFor', 'path-not-found');
+        if (currentSession() === session) {
+            flash('隔离工作区 ' + worktreeRelPath(wt.name) + ' 已不存在，已清除本会话的隔离区登记', true);
         }
-        return worktreeBlockText(wt);
+        return [
+            '<worktree>',
+            '本会话此前登记的隔离工作区 ' + worktreeRelPath(wt.name) + ' 已不存在（被手动删除或清理），登记已清除。',
+            '需要隔离时重新调 worktree_manage(action=create)。',
+            '</worktree>',
+        ].join('\n');
     }
 
     // ---------- worktree_manage 工具执行 ----------
@@ -797,6 +816,8 @@ export function createAIWorktree(deps: WorktreeDeps) {
             baseSha: added.baseSha,
             createdAt: Date.now(),
         });
+        // 新登记成立：撤掉此前「显式丢弃」标记，让写盘兜底重新生效
+        session._worktreeCleared = false;
         persistSessions();
         syncChip(currentSession() === session ? session : null);
         flash('已创建隔离工作区 ' + added.name);
@@ -900,6 +921,8 @@ export function createAIWorktree(deps: WorktreeDeps) {
             baseSha: added.baseSha,
             createdAt: Date.now(),
         });
+        // 新登记成立：撤掉此前「显式丢弃」标记，让写盘兜底重新生效
+        session._worktreeCleared = false;
         persistSessions();
         syncChip(currentSession() === session ? session : null);
         flash('已创建隔离工作区 ' + added.name);
@@ -1206,6 +1229,8 @@ export function createAIWorktree(deps: WorktreeDeps) {
         if (target.own) {
             // 只清本会话自己的登记；丢的是子代理隔离区时不动 session.worktree
             session.worktree = null;
+            // 显式丢弃：写盘兜底据此放行 null（否则旧登记会被 preserveSuspiciousMeta 塞回来）
+            session._worktreeCleared = true;
             persistSessions();
             syncChip(currentSession() === session ? session : null);
         }
