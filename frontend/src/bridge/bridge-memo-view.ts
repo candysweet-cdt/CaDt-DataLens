@@ -11,7 +11,7 @@ import {kvGet, kvSet} from '../core/kv-store.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {placePopover} from '../core/popover-position.ts';
 import {MEMO_SCOPE_KEY} from '../core/storage-keys.ts';
-import {createImageLightbox} from '../shell/image-lightbox.ts';
+import {createImageLightbox} from '../core/image-lightbox.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
 import {getPluginDocConverters} from '../shell/plugins.ts';
 import {memoDocxBase64} from './memo-docx.ts';

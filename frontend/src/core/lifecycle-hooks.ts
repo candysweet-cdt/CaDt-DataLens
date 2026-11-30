@@ -6,7 +6,7 @@
 // （含 post-tool-use / stop 这类事后钩子）不符。
 
 import {newId as makeId} from './id.ts';
-import {buildActionApprovalSpec} from '../ai/security/ai-action-specs.ts';
+import {buildActionApprovalSpec} from './action-approval-spec.ts';
 
 export const LIFECYCLE_HOOK_EVENT = 'workspace-open'; // 缺省事件（老数据无 event 字段时沿用）
 

@@ -61,7 +61,7 @@ test('旧跨层特判已退役：抢跑监听与 DOM 反查', () => {
     const envvars = read('settings/settings-pane-envvars.ts');
     assert.ok(!/addEventListener\('keydown'[\s\S]{0,120}stopImmediatePropagation/.test(envvars),
         '环境变量编辑器的 window capture 抢跑监听应已删除（归栈）');
-    const lightbox = read('shell/image-lightbox.ts');
+    const lightbox = read('core/image-lightbox.ts');
     assert.ok(!lightbox.includes("querySelector('.ctx-menu"), '灯箱的右键菜单 DOM 反查应已删除（归栈）');
     const gitBranch = read('shell/titlebar-git-branch.ts');
     assert.ok(!/isToolbarPopOpen\(deps\.els\.runConfigPop\) && e\.key === 'Escape'/.test(gitBranch),

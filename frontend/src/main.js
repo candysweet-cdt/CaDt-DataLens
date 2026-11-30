@@ -30,8 +30,8 @@ import {installUndoGuard} from './editor/undo-guard.ts';
 import {createDocOpen} from './shell/doc-open.ts';
 import {createWorkspaceCrumbs} from './shell/workspace-crumbs.ts';
 import {createWorkspaceOpen} from './shell/workspace-open.ts';
-import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './shell/contextmenu.ts';
-import {bindEditableContextMenuFallback} from './shell/edit-menu.ts';
+import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './core/contextmenu.ts';
+import {bindEditableContextMenuFallback} from './core/edit-menu.ts';
 import {copyImageBlobToClipboard} from './core/image-clipboard.ts';
 import {copyTextToClipboard} from './core/clipboard.ts';
 import {kvGetJson} from './core/kv-store.ts';
@@ -92,7 +92,7 @@ import {createAIGroupMemberView} from './ai/group/ai-group-member-view.ts';
 import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.ts';
 import {buildGroupDraft} from './ai/group/ai-group-model.ts';
 import {isOfficialPluginSource, pluginInstallRoute, pluginUninstallRoute} from './ai/security/ai-app-approval.ts';
-import {buildActionApprovalSpec} from './ai/security/ai-action-specs.ts';
+import {buildActionApprovalSpec} from './core/action-approval-spec.ts';
 import {
     applySettingsValue, buildSettingsTree, coerceSettingsValue,
     describeSettingsInput, describeSettingsValue, findSettingsRow, settingsRowSnapshot,

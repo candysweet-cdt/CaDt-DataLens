@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildActionApprovalSpec} from '../../src/ai/security/ai-action-specs.ts';
+import {buildActionApprovalSpec} from '../../src/core/action-approval-spec.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const main = read('../../src/main.js');

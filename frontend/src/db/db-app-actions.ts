@@ -10,7 +10,7 @@
 // 工作区清单走 db-registry.js 的纯函数（与侧栏同一套语义）。
 
 import {removeAllWorkspaceDbRefs, syncWorkspaceDbRef} from './db-registry.ts';
-import {buildActionApprovalSpec} from '../ai/security/ai-action-specs.ts';
+import {buildActionApprovalSpec} from '../core/action-approval-spec.ts';
 
 type DbAppActionsDeps = {
     backend: {

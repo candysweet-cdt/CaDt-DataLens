@@ -7,7 +7,7 @@ import {APP_PAGES} from '../core/app-pages.ts';
 import {APP_SETTING_RULES} from '../core/setting-rules.ts';
 import {themeRegistry} from '../core/theme-registry.ts';
 import {CODE_STYLE_AUTO} from '../settings/code-styles.ts';
-import {buildActionApprovalSpec} from '../ai/security/ai-action-specs.ts';
+import {buildActionApprovalSpec} from '../core/action-approval-spec.ts';
 type AnyFn = (...args: any[]) => any;
 type AppSettingsDeps = {
     buildSettingsTree: AnyFn; settingsRowSnapshot: AnyFn; coerceSettingsValue: AnyFn;

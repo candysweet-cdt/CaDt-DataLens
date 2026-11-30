@@ -23,7 +23,7 @@ import {
     HOST_PRESET_DEFAULT, HOST_PRESET_READ_ONLY,
 } from './ai-agent-preset-registry.ts';
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.ts';
-import {buildActionApprovalSpec} from '../security/ai-action-specs.ts';
+import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning} from './ai-agent-notices.ts';
 import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';

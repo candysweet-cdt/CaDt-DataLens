@@ -6,7 +6,7 @@ import {
     buildBookModel, flattenChapters, locateUnit, computeProgress,
     normalizeBookKey, flattenTreePreorder,
 } from './reading-model.ts';
-import {createContextMenu} from '../shell/contextmenu.ts';
+import {createContextMenu} from '../core/contextmenu.ts';
 import {fsPathContains} from '../core/path-key.ts';
 import {createReadingState} from './reading-state.ts';
 import {createReadingRender, type RenderPayload} from './reading-render.ts';

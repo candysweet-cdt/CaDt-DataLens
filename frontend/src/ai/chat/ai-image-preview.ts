@@ -6,8 +6,8 @@
 // 两份内存态（imagePreviewMenu 单例、hostLightboxes WeakMap）只服务本模块，随迁。
 // deps：panel（宿主容器）/ flash / backend（存图两个方法）/ 对话框三件（modal 档）。
 import {copyImageUrlToClipboard} from '../../core/image-clipboard.ts';
-import {createImageLightbox} from '../../shell/image-lightbox.ts';
-import {createContextMenu} from '../../shell/contextmenu.ts';
+import {createImageLightbox} from '../../core/image-lightbox.ts';
+import {createContextMenu} from '../../core/contextmenu.ts';
 import {svgToDataUrl} from '../../core/widget.ts';
 import {aiImageFromSrc, aiImageSrc, aiSafeFileStem, aiImageExt} from '../core/ai-constants.ts';
 

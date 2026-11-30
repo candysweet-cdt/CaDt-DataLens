@@ -30,7 +30,7 @@ export const TIERS = {
 export const AREAS = {
   core: {
     tier: 0,
-    role: '纯基础：转义 / 格式化 / DOM 工厂 / 图标 / 存储 / 事件总线 / 格式化器',
+    role: '纯基础：转义 / 格式化 / DOM 工厂 / 图标 / 存储 / 事件总线 / 格式化器 / 通用 UI 原语（右键菜单、图片灯箱、编辑菜单）/ 审批规格构造',
     constraint: '不得出现业务语义、不得 import 任何域分区',
   },
   types: {
@@ -54,7 +54,7 @@ export const AREAS = {
   shell: {
     tier: 3,
     role: '宿主集成层：app_control 动作、菜单、文档服务、窗口形态、插件接线',
-    constraint: '不含纯 UI 原语（contextmenu / lightbox 这类应下沉 core）',
+    constraint: '不含纯 UI 原语（已下沉 core）；插件基础设施待独立成 plugin 分区',
   },
   bridge: {tier: 3, role: '跨域桥：虚拟标签页创建点、AI 会话与内容区的接线'},
   ai: {tier: 3, role: 'AI 域：面板、会话、工具执行、子代理'},

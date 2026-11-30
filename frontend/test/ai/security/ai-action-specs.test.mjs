@@ -14,7 +14,7 @@ import {
     ACTION_APPROVAL_SPECS,
     buildActionApprovalSpec,
     isRegisteredActionSpec,
-} from '../../../src/ai/security/ai-action-specs.ts';
+} from '../../../src/core/action-approval-spec.ts';
 import {buildLifecycleHookApprovalSpec} from '../../../src/core/lifecycle-hooks.ts';
 
 const ENTRY = {event: 'workspace-open', command: 'npm run prepare\nnpm run gen', enabled: true, timeoutMs: 30000, id: 'h1'};

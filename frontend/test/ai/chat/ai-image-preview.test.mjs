@@ -1,6 +1,6 @@
 // ai-image-preview.test.mjs：图片预览对话框 / 复制 / 另存为（AP-17e 拆出的 chat/ai-image-preview.ts）。
 // 这里锁的是「用户点下去会发生什么」：对话框里两个按钮的文案与类名、点图进全屏前先收对话框、
-// 另存为的取消/失败路径都不许静默。灯箱本体在 shell/image-lightbox.ts，有它自己的测试。
+// 另存为的取消/失败路径都不许静默。灯箱本体在 core/image-lightbox.ts，有它自己的测试。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIImagePreview} from '../../../src/ai/chat/ai-image-preview.ts';

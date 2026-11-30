@@ -2,7 +2,7 @@
 // 从 main.js 拆出（phase4 M1），函数体逐字搬移；backend/rt/appEvents/applySettings/baseNameOf 经 deps 注入（getter 活引用）。
 
 import {iconSvg} from '../core/icons.ts';
-import {createContextMenu} from './contextmenu.ts';
+import {createContextMenu} from '../core/contextmenu.ts';
 import {normalizeTermText} from '../ai/tools/ai-terminal-tools.ts';
 import {createBridgeMemoView} from '../bridge/bridge-memo-view.ts';
 import {createAIMonitorView} from '../ai/agent/ai-monitor-view.ts';

@@ -16,7 +16,7 @@ import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
 import {iconSvg} from '../../core/icons.ts';
 import {dataUrlToFile} from '../../core/image-clipboard.ts';
 import {createShiftDoubleTap} from '../../core/shift-double-tap.ts';
-import {openEditMenu} from '../../shell/edit-menu.ts';
+import {openEditMenu} from '../../core/edit-menu.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 
 function attachmentChipPrefix(item: any) {
