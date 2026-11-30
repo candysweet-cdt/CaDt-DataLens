@@ -32,8 +32,9 @@ test('点空白关闭用 pointerdown 记下的原始 target，且 dragMoved 判�
 test('从图片预览对话框点图进全屏前先关对话框，避免 modal 盖住灯箱', () => {
     // 预览对话框是 modal 档（z 3100），灯箱是 lightbox 档（z 1100）：两者同时开着时
     // 对话框会盖在灯箱上挡住大图。点图进全屏必须先 closeAIDialog 再 showImageFullscreen。
-    const PANEL = readFileSync(join(ROOT, 'src', 'ai', 'ai-panel.js'), 'utf8');
-    const click = PANEL.match(/img\.addEventListener\('click', \(\) => \{[\s\S]{0,300}?closeAIDialog\(\);[\s\S]{0,300}?showImageFullscreen\(image\);/);
+    // AP-17e：预览对话框/灯箱已下沉 chat/ai-image-preview.ts，断言不变、只换读取文件
+    const PREVIEW = readFileSync(join(ROOT, 'src', 'ai', 'chat', 'ai-image-preview.ts'), 'utf8');
+    const click = PREVIEW.match(/img\.addEventListener\('click', \(\) => \{[\s\S]{0,300}?closeAIDialog\(\);[\s\S]{0,300}?showImageFullscreen\(image\);/);
     assert.ok(click, '预览图 click 应先 closeAIDialog() 再 showImageFullscreen(image)');
 });
 
