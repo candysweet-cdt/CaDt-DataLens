@@ -12,7 +12,7 @@ import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './a
 import {dedupeAttachPaths, attachSummary} from './ai-attach-batch.ts';
 import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
     pasteOverflowPlaceholder, countPasteLines,
-    PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.js';
+    PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {dataUrlToFile} from '../../core/image-clipboard.ts';
 import {createShiftDoubleTap} from '../../core/shift-double-tap.ts';

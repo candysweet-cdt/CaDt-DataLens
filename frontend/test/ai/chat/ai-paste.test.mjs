@@ -8,7 +8,7 @@ import {
     normalizePasteMode, shouldFoldPaste, countPasteLines,
     PASTE_INLINE_MAX_CHARS, PASTE_ATTACH_MAX_CHARS, decidePasteAction,
     pasteFileAttachmentText, pasteOverflowPlaceholder,
-} from '../../../src/ai/chat/ai-paste.js';
+} from '../../../src/ai/chat/ai-paste.ts';
 
 // 粘贴附件带预览标记：输入区 chip / 已发送卡片据此点开只读预览（源码接线护栏）。
 const composerSrc = readFileSync(new URL('../../../src/ai/chat/ai-composer.js', import.meta.url), 'utf8');
