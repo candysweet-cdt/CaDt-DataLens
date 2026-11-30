@@ -5,7 +5,7 @@
 // （bridge-agent-view.js），悬浮窗退回面板内覆盖层 #ai-agent-view。
 import {createAIAgentView} from './ai-agent-view.js';
 import {createAIHeadHud} from './ai-head-hud.js';
-import {createAITeamView} from '../group/ai-team-view.js';
+import {createAITeamView} from '../group/ai-team-view.ts';
 import {agentTreeText} from '../group/ai-team-model.js';
 import {normalizeWorktreeState} from '../tools/ai-worktree.js';
 import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES} from '../core/ai-constants.js';

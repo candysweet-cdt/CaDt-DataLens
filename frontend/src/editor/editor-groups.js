@@ -16,9 +16,9 @@ import {createEditorBrowserTab} from './editor-browser-tab.js';
 import {createEditorSqlView} from './editor-sql-view.ts';
 import {createEditorDocExtras} from './editor-doc-extras.ts';
 import {createEditorExportMenus} from './editor-export-menus.js';
-import {createEditorPluginView} from './editor-plugin-view.js';
+import {createEditorPluginView} from './editor-plugin-view.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.ts';
-import {createFileIcon, fileIconSpec} from '../core/fileicons.js';
+import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.js';
 import {tabKindOf, tabIconName} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.js';
@@ -148,7 +148,7 @@ const zoomSvgRenderBy = (...a) => splitPreview.zoomSvgRenderBy(...a);
 const enterBinaryView = (...a) => splitPreview.enterBinaryView(...a);
 const enterTextView = (...a) => splitPreview.enterTextView(...a);
 
-// ---- 插件自定义视图域（editor-plugin-view.js） ----
+// ---- 插件自定义视图域（editor-plugin-view.ts） ----
 // 覆盖层形态：底层编辑器照常持有内容，切走 destroy、切回重新 mount。
 const pvDeps = Object.create(deps);
 pvDeps.hideImageView = (...a) => splitPreview.hideImageView(...a);

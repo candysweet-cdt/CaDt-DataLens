@@ -1,4 +1,4 @@
-// editor-plugin-view.js：插件自定义视图（cadt.registerViewer）的宿主运行时。
+// editor-plugin-view.ts：插件自定义视图（cadt.registerViewer）的宿主运行时。
 //
 // 形态与图片 / 视频 / 音频视图一致——**覆盖层**：底层 JSONEditor 照常创建并持有内容，
 // 插件视图是 pane 里的一个绝对定位容器。切走就 destroy 并清空容器，切回来重新 mount，
@@ -15,18 +15,33 @@ import {
     getPluginViewerByMode, isPluginViewMode, pluginViewerBlockedReason, viewerIdFromMode,
 } from '../shell/plugin-viewers.ts';
 
-export function createEditorPluginView(deps) {
+// 宿主注入的宽 deps 与 doc/插件句柄，逐字段在消费处收窄。
+type Dict = Record<string, any>;
+interface PluginHandle {
+    destroy?: () => void; resize?: () => void; setTheme?: (theme: string) => void;
+    [key: string]: any;
+}
+interface PluginDeps {
+    settings: Dict; file: Dict | null; currentMode: string; workspaceFolder?: string;
+    editor: {setMode(mode: string): void};
+    flash(msg: unknown, isError?: boolean): void;
+    markDocDirty(doc: Dict): void; updateStatus(): void; updateSearchState(): void;
+    hideImageView(doc: Dict): void; hideVideoView(doc: Dict): void; hideAudioView(doc: Dict): void;
+    applyAceMode(): void; showBanner(doc: Dict, err: unknown): void;
+}
+
+export function createEditorPluginView(deps: PluginDeps) {
 
 // 已 mount 的 doc 集合：主题变更时只遍历这些（不扫全部标签页）
-const live = new Set();
-let themeObserver = null;
+const live = new Set<Dict>();
+let themeObserver: MutationObserver | null = null;
 
-function currentTheme() {
+function currentTheme(): string {
     const root = document.documentElement;
     return (root && root.dataset && root.dataset.theme) || 'dark';
 }
 
-function docText(doc) {
+function docText(doc: Dict | null | undefined): string {
     const editor = doc && doc.editor;
     if (editor) {
         try {
@@ -40,7 +55,7 @@ function docText(doc) {
     return String(doc.text != null ? doc.text : (doc.content || ''));
 }
 
-function docSelection(doc) {
+function docSelection(doc: Dict | null | undefined): {start: number, end: number} | null {
     const ace = doc && doc.editor && doc.editor.aceEditor;
     if (!ace) return null;
     try {
@@ -55,11 +70,12 @@ function docSelection(doc) {
     }
 }
 
-function setDocSelection(doc, sel) {
+function setDocSelection(doc: Dict | null | undefined, sel: {start?: unknown, end?: unknown} | null): boolean {
     const ace = doc && doc.editor && doc.editor.aceEditor;
     if (!ace || !sel) return false;
     try {
-        const Range = ace.Range || (window.ace && window.ace.require && window.ace.require('ace/range').Range);
+        const w = window as unknown as Dict;
+        const Range = ace.Range || (w.ace && w.ace.require && w.ace.require('ace/range').Range);
         if (!Range) return false;
         const model = ace.session.doc;
         const length = model.getLength();
@@ -78,7 +94,7 @@ function setDocSelection(doc, sel) {
 
 // 写回：只走编辑器文本通道，脏标记与只读判定全用既有实现。
 // 视图自己绝不碰 doc.content / doc.dirty —— 那是「插件绕过脏标记」的口子。
-function requestSave(doc, text) {
+function requestSave(doc: Dict, text: unknown): boolean {
     if (!doc || typeof text !== 'string') return false;
     if (isDocReadOnly(doc, deps.settings)) {
         deps.flash('只读模式下插件视图不能写回内容', true);
@@ -104,7 +120,7 @@ function requestSave(doc, text) {
         editor.setText(text);
         doc.text = text;
     } catch (e) {
-        deps.flash('写回失败：' + ((e && e.message) || e), true);
+        deps.flash('写回失败：' + ((e as Error | null)?.message || e), true);
         return false;
     } finally {
         doc.loading = loading;
@@ -118,10 +134,10 @@ function requestSave(doc, text) {
     return true;
 }
 
-function buildContext(doc, viewer) {
-    const callbacks = new Set();
+function buildContext(doc: Dict, viewer: Dict): Dict {
+    const callbacks = new Set<(text: string) => void>();
     doc.pluginViewCallbacks = callbacks;
-    doc.pluginViewNotify = (text) => {
+    doc.pluginViewNotify = (text: string) => {
         for (const cb of [...callbacks]) {
             try {
                 cb(text);
@@ -150,19 +166,19 @@ function buildContext(doc, viewer) {
         readOnly: isDocReadOnly(doc, deps.settings),
         getData: () => docText(doc),
         getSelection: () => docSelection(doc),
-        setSelection: (sel) => setDocSelection(doc, sel),
+        setSelection: (sel: {start?: unknown, end?: unknown} | null) => setDocSelection(doc, sel),
         getTheme: currentTheme,
-        onChange: (cb) => {
+        onChange: (cb: (text: string) => void) => {
             if (typeof cb !== 'function') return () => {};
             callbacks.add(cb);
             return () => callbacks.delete(cb);
         },
-        requestSave: (text) => requestSave(doc, text),
-        flash: (msg, isError) => deps.flash(String(msg == null ? '' : msg), !!isError),
+        requestSave: (text: string) => requestSave(doc, text),
+        flash: (msg: unknown, isError?: boolean) => deps.flash(String(msg == null ? '' : msg), !!isError),
     });
 }
 
-function ensureHost(doc) {
+function ensureHost(doc: Dict): HTMLElement | null {
     if (!doc || !doc.pane) return null;
     if (doc.pluginViewHost && doc.pluginViewBody) return doc.pluginViewHost;
     const host = document.createElement('div');
@@ -177,7 +193,7 @@ function ensureHost(doc) {
 }
 
 // 拆掉当前 mount：destroy → 清容器 → 断观察者。可重复调用（幂等）。
-function teardown(doc) {
+function teardown(doc: Dict): void {
     if (!doc) return;
     live.delete(doc);
     const handle = doc.pluginViewHandle;
@@ -209,7 +225,7 @@ function teardown(doc) {
     if (body) body.textContent = '';
 }
 
-function callResize(doc) {
+function callResize(doc: Dict): void {
     const handle = doc && doc.pluginViewHandle;
     if (!handle || typeof handle.resize !== 'function') return;
     try {
@@ -220,7 +236,7 @@ function callResize(doc) {
 }
 
 // 布局变化（分栏拖拽 / 窗口缩放 / 面板开合）合并成一次 resize：只走 rAF，不重建视图
-function scheduleResize(doc) {
+function scheduleResize(doc: Dict): void {
     if (!doc || doc.pluginViewFrame) return;
     doc.pluginViewFrame = requestAnimationFrame(() => {
         doc.pluginViewFrame = 0;
@@ -228,7 +244,7 @@ function scheduleResize(doc) {
     });
 }
 
-function ensureThemeObserver() {
+function ensureThemeObserver(): void {
     if (themeObserver) return;
     const root = document.documentElement;
     if (!root || typeof MutationObserver !== 'function') return;
@@ -238,7 +254,7 @@ function ensureThemeObserver() {
     themeObserver.observe(root, {attributes: true, attributeFilter: ['data-theme']});
 }
 
-function applyTheme() {
+function applyTheme(): void {
     const theme = currentTheme();
     for (const doc of live) {
         const handle = doc.pluginViewHandle;
@@ -251,7 +267,7 @@ function applyTheme() {
     }
 }
 
-function mountFor(doc) {
+function mountFor(doc: Dict): boolean {
     const viewer = getPluginViewerByMode(doc && doc.mode);
     if (!viewer) {
         deps.flash('插件视图不可用（插件已禁用或卸载）', true);
@@ -266,15 +282,15 @@ function mountFor(doc) {
     if (!host) return false;
     teardown(doc);
     const ctx = buildContext(doc, viewer);
-    let handle = null;
+    let handle: PluginHandle | null = null;
     try {
-        handle = viewer.mount(doc.pluginViewBody, ctx);
+        handle = viewer.mount(doc.pluginViewBody, ctx) as PluginHandle;
     } catch (e) {
         console.warn('[plugin-viewer] mount 抛错：', e);
         doc.pluginViewNotify = null;
         doc.pluginViewCallbacks = null;
         if (doc.pluginViewBody) doc.pluginViewBody.textContent = '';
-        deps.flash('插件视图「' + viewer.label + '」加载失败：' + ((e && e.message) || e), true);
+        deps.flash('插件视图「' + viewer.label + '」加载失败：' + String((e as Error | null)?.message || e), true);
         return false;
     }
     if (handle && typeof handle === 'object') {
@@ -294,7 +310,7 @@ function mountFor(doc) {
     return true;
 }
 
-function showPluginView(doc) {
+function showPluginView(doc: Dict): boolean {
     if (!doc || !doc.pane) return false;
     if (!doc.pluginViewHandle || doc.pluginViewMode !== doc.mode) {
         if (!mountFor(doc)) return false;
@@ -304,16 +320,16 @@ function showPluginView(doc) {
     return true;
 }
 
-function hidePluginView(doc) {
+function hidePluginView(doc: Dict): void {
     if (!doc) return;
     if (doc.pane) doc.pane.classList.remove('plugin-view-active');
     teardown(doc);
 }
 
 // 切到插件视图：与 enterImageView / enterBinaryView 同构（先收起其它覆盖层再定位模式）
-function enterPluginView(doc, mode) {
+function enterPluginView(doc: Dict, mode: string): void {
     if (!doc || !doc.editor || !isPluginViewMode(mode)) return;
-    const previous = doc.mode;
+    const previous: string = doc.mode || '';
     deps.hideImageView(doc);
     deps.hideVideoView(doc);
     deps.hideAudioView(doc);
@@ -339,7 +355,7 @@ function enterPluginView(doc, mode) {
 }
 
 // 关标签：销毁视图并摘掉挂载点（closeDocNow 调用；漏了不报错但会泄漏）
-function disposePluginView(doc) {
+function disposePluginView(doc: Dict): void {
     if (!doc) return;
     teardown(doc);
     if (doc.pane) doc.pane.classList.remove('plugin-view-active');
@@ -351,7 +367,7 @@ function disposePluginView(doc) {
 }
 
 // 当前文档的视图是否还能挂（插件被卸载后标签页停在旧模式时，createDocEditor 用它回落）
-function pluginViewAvailable(mode) {
+function pluginViewAvailable(mode: unknown): boolean {
     return !!getPluginViewerByMode(mode);
 }
 
