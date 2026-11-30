@@ -2,7 +2,7 @@
 // localStorage key "datalens-reading-state"，版本化；进度/书签/统计不进设置。
 // storage 可注入（Node --test 用内存 mock）。
 
-import {normalizeBookKey} from './reading-model.js';
+import {normalizeBookKey} from './reading-model.ts';
 import {newId} from '../core/id.ts';
 import {parseJson} from '../core/json-safe.ts';
 import {READING_STATE_KEY} from '../core/storage-keys.ts';

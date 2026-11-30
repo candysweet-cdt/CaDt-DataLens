@@ -8,15 +8,18 @@ export const RE_VOLUME = new RegExp('^\\s{0,8}(第\\s*[' + CN_NUM + ']+\\s*[卷�
 export const RE_CHAPTER = new RegExp('^\\s{0,8}(第\\s*[' + CN_NUM + ']+\\s*[章回节话]|序章|楔子|引子|前言|引言|尾声|终章|后记|附录|番外(?:篇|中|之外)?(?:\\s*[' + CN_NUM + ']+)?(?:\\s|[-—·:：、.．]|$))(.*)$');
 export const RE_NUM_PRE = new RegExp('^\\s{0,4}([' + CN_NUM + ']+)\\s*[:：、.．]\\s*(.*)$');
 
-const CN_DIGIT = {'零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9};
-const CN_UNIT = {'十': 10, '百': 100, '千': 1000, '万': 10000, '亿': 1e8};
+// 扫描结果 / 标题 / 节点等动态对象，统一用 Dict 承载，逐字段在消费处收窄。
+type Dict = Record<string, any>;
 
-export function parseCnNumeral(s) {
-    s = String(s || '').trim();
-    if (!s) return NaN;
-    if (/^[0-9]+$/.test(s)) return parseFloat(s);
+const CN_DIGIT: Record<string, number> = {'零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9};
+const CN_UNIT: Record<string, number> = {'十': 10, '百': 100, '千': 1000, '万': 10000, '亿': 1e8};
+
+export function parseCnNumeral(s: unknown): number {
+    const text = String(s || '').trim();
+    if (!text) return NaN;
+    if (/^[0-9]+$/.test(text)) return parseFloat(text);
     let total = 0, section = 0, digit = 0;
-    for (const ch of s) {
+    for (const ch of text) {
         if (ch in CN_DIGIT) {
             digit = CN_DIGIT[ch];
         } else if (ch in CN_UNIT) {
@@ -42,24 +45,25 @@ export function parseCnNumeral(s) {
 // 阅读分组：详情 -1 → 前言 0 → 正文 1 → 番外 2 → 扩展/附录 3
 export const GROUP = {DETAIL: -1, FRONT: 0, MAIN: 1, EXTRA: 2, APPENDIX: 3};
 
-export function numeralPart(head) {
-    head = String(head || '').trim();
-    if (head.startsWith('第')) head = head.slice(1).replace(/^[\s\t]+/, '');
-    let end = head.length;
-    for (let j = 0; j < head.length; j++) {
-        const ch = head[j];
+export function numeralPart(head: unknown): string {
+    const text = String(head || '').trim();
+    let h = text;
+    if (h.startsWith('第')) h = h.slice(1).replace(/^[\s\t]+/, '');
+    let end = h.length;
+    for (let j = 0; j < h.length; j++) {
+        const ch = h[j];
         if (!((ch >= '0' && ch <= '9') || ch in CN_DIGIT)) {
             end = j;
             break;
         }
     }
-    return head.slice(0, end);
+    return h.slice(0, end);
 }
 
 // classifyChapterTitle 标题/文件名 → {group, num, hasNum, ok}
-export function classifyChapterTitle(s) {
+export function classifyChapterTitle(s: unknown): Dict {
     const key = {group: GROUP.MAIN, num: 0, hasNum: false, ok: false};
-    const m = RE_VOLUME.exec(s || '');
+    const m = RE_VOLUME.exec(String(s || ''));
     if (m) {
         const head = m[1].trim();
         if (head.startsWith('第')) {
@@ -78,7 +82,7 @@ export function classifyChapterTitle(s) {
         key.ok = true;
         return key;
     }
-    const c = RE_CHAPTER.exec(s || '');
+    const c = RE_CHAPTER.exec(String(s || ''));
     if (c) {
         const head = c[1].trim();
         if (head.startsWith('第')) {
@@ -107,7 +111,7 @@ export function classifyChapterTitle(s) {
         key.ok = true;
         return key;
     }
-    const p = RE_NUM_PRE.exec(s || '');
+    const p = RE_NUM_PRE.exec(String(s || ''));
     if (p) {
         const n = parseCnNumeral(p[1]);
         if (Number.isFinite(n)) {
@@ -118,7 +122,7 @@ export function classifyChapterTitle(s) {
 }
 
 // naturalLess 自然序：数字段按数值，其余按码点；相等返回 false。
-export function naturalLess(a, b) {
+export function naturalLess(a: unknown, b: unknown): boolean {
     const ra = Array.from(String(a));
     const rb = Array.from(String(b));
     let i = 0, j = 0;
@@ -138,14 +142,14 @@ export function naturalLess(a, b) {
         }
         const ca = ra[i].codePointAt(0);
         const cb = rb[j].codePointAt(0);
-        if (ca !== cb) return ca < cb;
+        if (ca !== cb) return ca! < cb!;
         i++;
         j++;
     }
     return ra.length - i < rb.length - j;
 }
 
-export function compareSortKeys(a, b) {
+export function compareSortKeys(a: Dict, b: Dict): number {
     if (a.group !== b.group) return a.group - b.group;
     if (a.hasNum !== b.hasNum) return a.hasNum ? -1 : 1;
     if (a.hasNum && a.num !== b.num) return a.num - b.num;
@@ -153,17 +157,17 @@ export function compareSortKeys(a, b) {
     return a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0;
 }
 
-export function minutesFor(words) {
-    return Math.max(1, Math.ceil((words || 0) / 400));
+export function minutesFor(words: unknown): number {
+    return Math.max(1, Math.ceil((Number(words) || 0) / 400));
 }
 
 // --- 单元 ID ---
 
-export function unitIdOf(rel, offset, block) {
+export function unitIdOf(rel: unknown, offset: unknown, block: unknown): string {
     return rel + '#' + (block ? 'B' : 'L') + offset;
 }
 
-export function parseUnitId(id) {
+export function parseUnitId(id: unknown): Dict | null {
     const m = /^(.*)#([LB])(\d+)$/.exec(String(id || ''));
     if (!m) return null;
     return {rel: m[1], block: m[2] === 'B', offset: parseInt(m[3], 10)};
@@ -171,7 +175,7 @@ export function parseUnitId(id) {
 
 // --- 路径归一化（localStorage key） ---
 
-export function normalizeBookKey(path) {
+export function normalizeBookKey(path: unknown): string {
     // Windows 路径大小写不敏感：整体小写（CJK 无大小写不受影响），/ 分隔，去尾 /
     let p = String(path || '').replace(/\\/g, '/').trim().toLowerCase();
     p = p.replace(/\/+$/, '');
@@ -180,16 +184,16 @@ export function normalizeBookKey(path) {
 
 // --- 节点工厂 ---
 
-function fileBase(name) {
+function fileBase(name: string): string {
     const i = name.lastIndexOf('.');
     return i > 0 ? name.slice(0, i) : name;
 }
 
-function isVolumeName(name) {
+function isVolumeName(name: string): boolean {
     return RE_VOLUME.test(name);
 }
 
-function makeNode(partial) {
+function makeNode(partial: Dict): Dict {
     return Object.assign({
         id: '', kind: 'section', title: '', rel: '', offset: 1, endOffset: Infinity,
         level: 1, words: 0, minutes: 1, children: [], renderable: true, group: GROUP.MAIN,
@@ -197,9 +201,9 @@ function makeNode(partial) {
 }
 
 // buildHeadingTree 把扁平标题列表按 level 嵌套。
-export function buildHeadingTree(headings) {
-    const root = {children: [], level: 0};
-    const stack = [root];
+export function buildHeadingTree(headings: Dict[]): Dict[] {
+    const root: Dict = {children: [], level: 0};
+    const stack: Dict[] = [root];
     for (const h of headings) {
         const node = Object.assign({}, h, {children: []});
         while (stack.length > 1 && stack[stack.length - 1].level >= h.level) stack.pop();
@@ -212,34 +216,34 @@ export function buildHeadingTree(headings) {
 // --- 章区间计算 ---
 
 // chapterRanges 计算文件内的章区间：章关键词命中 → split 兜底（最浅层 ≥2）→ 整文件一章。
-function chapterRanges(f, options) {
-    const headings = f.headings || [];
+function chapterRanges(f: Dict, options: Dict | null): Dict[] {
+    const headings: Dict[] = f.headings || [];
     if (f.ext === '.epub') {
         // spine 项即章：headings 由 Go 侧生成（offset = spine 序号）
         if (!headings.length) {
             return [{title: fileBase(f.name), offset: 1, endOffset: Infinity, words: f.words || 0, level: 1}];
         }
-        return headings.map((h, i) => ({
+        return headings.map((h: Dict, i: number) => ({
             title: h.title, offset: h.offset,
             endOffset: i + 1 < headings.length ? headings[i + 1].offset : Infinity,
             words: h.words || 0, level: 1,
         }));
     }
     if (options && options.chapterLevel) {
-        const at = headings.filter((h) => h.level === options.chapterLevel);
+        const at = headings.filter((h: Dict) => h.level === options.chapterLevel);
         if (at.length) {
             extendFirstChapterPreamble(f, at);
-            return at.map((h, i) => ({
+            return at.map((h: Dict, i: number) => ({
                 title: h.title, offset: h.offset,
                 endOffset: i + 1 < at.length ? at[i + 1].offset : Infinity,
                 words: h.words || 0, level: h.level,
             }));
         }
     }
-    const hits = headings.filter((h) => RE_CHAPTER.test(h.title));
+    const hits = headings.filter((h: Dict) => RE_CHAPTER.test(h.title));
     if (hits.length) {
         extendFirstChapterPreamble(f, hits);
-        return hits.map((h, i) => ({
+        return hits.map((h: Dict, i: number) => ({
             title: h.title, offset: h.offset,
             endOffset: i + 1 < hits.length ? hits[i + 1].offset : Infinity,
             words: h.words || 0, level: h.level,
@@ -249,9 +253,9 @@ function chapterRanges(f, options) {
     if (headings.length >= 2) {
         let minLevel = Infinity;
         for (const h of headings) minLevel = Math.min(minLevel, h.level);
-        const tops = headings.filter((h) => h.level === minLevel);
+        const tops = headings.filter((h: Dict) => h.level === minLevel);
         if (tops.length >= 2) {
-            return tops.map((h, i) => ({
+            return tops.map((h: Dict, i: number) => ({
                 title: h.title, offset: h.offset,
                 endOffset: i + 1 < tops.length ? tops[i + 1].offset : Infinity,
                 words: h.words || 0, level: h.level,
@@ -267,9 +271,9 @@ function chapterRanges(f, options) {
 }
 
 // sectionsFor 章区间内的子标题（嵌套树）。
-function sectionsFor(headings, range, block, rel) {
+function sectionsFor(headings: Dict[], range: Dict, block: boolean, rel: string): Dict[] {
     if (range.wholeFile) {
-        const rest = headings.filter((h) => h.offset > 1);
+        const rest = headings.filter((h: Dict) => h.offset > 1);
         return buildHeadingTree(rest.map((h) => sectionNode(h, rel, block)));
     }
     const rest = headings.filter((h) => h.offset > range.offset &&
@@ -282,9 +286,9 @@ function sectionsFor(headings, range, block, rel) {
 // 「第1卷.md」的卷名与题记），把第一章起点扩到文件头，避免前序内容成为渲染不到的孤儿。
 // 字数同步修正：Go 侧标题 words 覆盖「本标题 → 下一同级标题」，
 // 前序字数 = 全文字数 − Σ各章 words。
-function extendFirstChapterPreamble(f, ranges) {
+function extendFirstChapterPreamble(f: Dict, ranges: Dict[]): void {
     if (!ranges.length || ranges[0].offset <= 1) return;
-    const sumWords = ranges.reduce((s, h) => s + (h.words || 0), 0);
+    const sumWords = ranges.reduce((s: number, h: Dict) => s + (h.words || 0), 0);
     const preambleWords = Math.max(0, (f.words || 0) - sumWords);
     ranges[0] = Object.assign({}, ranges[0], {
         offset: 1,
@@ -292,7 +296,7 @@ function extendFirstChapterPreamble(f, ranges) {
     });
 }
 
-function sectionNode(h, rel, block) {
+function sectionNode(h: Dict, rel: string, block: boolean): Dict {
     const ck = classifyChapterTitle(h.title);
     const node = makeNode({
         id: unitIdOf(rel, h.offset, block),
@@ -311,13 +315,13 @@ function sectionNode(h, rel, block) {
 }
 
 // buildFileChapters 普通文件 → 章节点数组（split 一文件多章；file 一文件一章）。
-function buildFileChapters(f, options) {
+function buildFileChapters(f: Dict, options: Dict): Dict[] {
     const base = fileBase(f.name);
     const block = f.ext === '.docx' || f.ext === '.epub';
     const fileKey = classifyChapterTitle(base);
     const ranges = chapterRanges(f, options);
-    const headings = f.headings || [];
-    return ranges.map((r) => {
+    const headings: Dict[] = f.headings || [];
+    return ranges.map((r: Dict) => {
         const ck = classifyChapterTitle(r.title);
         const node = makeNode({
             id: unitIdOf(f.rel, r.offset, block),
@@ -339,21 +343,21 @@ function buildFileChapters(f, options) {
 }
 
 // buildVolumeFile 第N卷.md / 番外卷.md：文件本身是卷，章为文件内章级标题。
-function buildVolumeFile(f, options) {
+function buildVolumeFile(f: Dict, options: Dict): Dict {
     const base = fileBase(f.name);
     const key = classifyChapterTitle(base);
-    const headings = f.headings || [];
-    let hits = headings.filter((h) => RE_CHAPTER.test(h.title));
+    const headings: Dict[] = f.headings || [];
+    let hits: Dict[] = headings.filter((h: Dict) => RE_CHAPTER.test(h.title));
     if (!hits.length && headings.length >= 2) {
         let minLevel = Infinity;
         for (const h of headings) minLevel = Math.min(minLevel, h.level);
-        const tops = headings.filter((h) => h.level === minLevel);
+        const tops = headings.filter((h: Dict) => h.level === minLevel);
         if (tops.length >= 2) hits = tops;
     }
     // 卷名与题记并入第一章（章流模式不产生孤儿内容；卷首语区间随之收窄）
     extendFirstChapterPreamble(f, hits);
     const block = f.ext === '.docx';
-    const children = hits.map((h, i) => {
+    const children = hits.map((h: Dict, i: number) => {
         const ck = classifyChapterTitle(h.title);
         const node = makeNode({
             id: unitIdOf(f.rel, h.offset, block),
@@ -389,9 +393,9 @@ function buildVolumeFile(f, options) {
 // --- TOC 构建 ---
 
 // buildBookModel 从扫描结果构建全书模型。options: {chapterLevel: null|1|2|3}
-export function buildBookModel(scan, options) {
-    options = options || {};
-    const model = {
+export function buildBookModel(scan: Dict, options?: Dict | null): Dict {
+    const opts = options || {};
+    const model: Dict = {
         root: scan.root,
         title: scan.title || '',
         author: scan.author || '',
@@ -405,28 +409,28 @@ export function buildBookModel(scan, options) {
         chapters: [],
         totalWords: 0,
     };
-    const rootItems = [];
-    const dirGroups = new Map(); // 一级目录 → 文件列表
-    for (const f of scan.files || []) {
+    const rootItems: Dict[] = [];
+    const dirGroups = new Map<string, Dict[]>(); // 一级目录 → 文件列表
+    for (const f of (scan.files || []) as Dict[]) {
         model.totalWords += f.words || 0;
         const slash = f.rel.lastIndexOf('/');
         const dir = slash >= 0 ? f.rel.slice(0, slash) : '';
         const base = fileBase(f.name);
         if (!dir && isVolumeName(base)) {
-            rootItems.push(buildVolumeFile(f, options));
+            rootItems.push(buildVolumeFile(f, opts));
         } else if (!dir) {
-            rootItems.push(...buildFileChapters(f, options));
+            rootItems.push(...buildFileChapters(f, opts));
         } else {
             const top = dir.split('/')[0];
             if (!dirGroups.has(top)) dirGroups.set(top, []);
-            dirGroups.get(top).push(f);
+            dirGroups.get(top)!.push(f);
         }
     }
     for (const [top, bucket] of dirGroups) {
         const key = classifyChapterTitle(top);
-        const children = [];
+        const children: Dict[] = [];
         // 目录下可再有子目录卷（如 扩展章/沈世安列传/），一层展开
-        const subGroups = new Map();
+        const subGroups = new Map<string, Dict[]>();
         for (const f of bucket) {
             const slash = f.rel.indexOf('/');
             const rest = f.rel.slice(slash + 1);
@@ -434,18 +438,18 @@ export function buildBookModel(scan, options) {
             if (innerSlash >= 0) {
                 const sub = rest.slice(0, innerSlash);
                 if (!subGroups.has(sub)) subGroups.set(sub, []);
-                subGroups.get(sub).push(f);
+                subGroups.get(sub)!.push(f);
             } else if (isVolumeName(fileBase(f.name))) {
-                children.push(buildVolumeFile(f, options));
+                children.push(buildVolumeFile(f, opts));
             } else {
-                children.push(...buildFileChapters(f, options));
+                children.push(...buildFileChapters(f, opts));
             }
         }
         for (const [sub, subBucket] of subGroups) {
             const subKey = classifyChapterTitle(sub);
-            const subChildren = [];
-            for (const f of subBucket) subChildren.push(...buildFileChapters(f, options));
-            subChildren.sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
+            const subChildren: Dict[] = [];
+            for (const f of subBucket) subChildren.push(...buildFileChapters(f, opts));
+            subChildren.sort((a: Dict, b: Dict) => compareSortKeys(a.sortKey, b.sortKey));
             const vol = makeNode({
                 kind: 'volume', title: sub, rel: top + '/' + sub,
                 renderable: false, group: subKey.group, children: subChildren,
@@ -453,7 +457,7 @@ export function buildBookModel(scan, options) {
             vol.sortKey = {group: subKey.group, num: subKey.num, hasNum: subKey.hasNum, title: sub, rel: top + '/' + sub};
             children.push(vol);
         }
-        children.sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
+        children.sort((a: Dict, b: Dict) => compareSortKeys(a.sortKey, b.sortKey));
         const vol = makeNode({
             kind: 'volume', title: top, rel: top,
             renderable: false, group: key.group, children,
@@ -461,9 +465,9 @@ export function buildBookModel(scan, options) {
         vol.sortKey = {group: key.group, num: key.num, hasNum: key.hasNum, title: top, rel: top};
         rootItems.push(vol);
     }
-    rootItems.sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
+    rootItems.sort((a: Dict, b: Dict) => compareSortKeys(a.sortKey, b.sortKey));
     model.top = rootItems;
-    model.detail = rootItems.find((n) => n.group === GROUP.DETAIL) || null;
+    model.detail = rootItems.find((n: Dict) => n.group === GROUP.DETAIL) || null;
     // 展平章流（详情页除外；卷内章按目录序），并给章标注所属卷标题
     for (const item of rootItems) {
         if (item === model.detail) continue;
@@ -472,7 +476,7 @@ export function buildBookModel(scan, options) {
     return model;
 }
 
-function collectChapters(node, out, volumeTitle) {
+function collectChapters(node: Dict, out: Dict[], volumeTitle: string): void {
     if (node.kind === 'volume') {
         for (const child of node.children) collectChapters(child, out, node.title);
         return;
@@ -484,9 +488,9 @@ function collectChapters(node, out, volumeTitle) {
 }
 
 // flattenTreePreorder 文档树先序（§7.2 上一节/下一节用）：父 → 子 → 下一兄弟。
-export function flattenTreePreorder(nodes) {
-    const out = [];
-    const walk = (list) => {
+export function flattenTreePreorder(nodes: Dict[] | null): Dict[] {
+    const out: Dict[] = [];
+    const walk = (list: Dict[]): void => {
         for (const n of list) {
             out.push(n);
             if (n.children && n.children.length) walk(n.children);
@@ -499,10 +503,10 @@ export function flattenTreePreorder(nodes) {
 // --- 章流定位与进度 ---
 
 // flattenChapters 返回章流并附 cumWords（字数加权用）。
-export function flattenChapters(model) {
-    const out = [];
+export function flattenChapters(model: Dict): Dict[] {
+    const out: Dict[] = [];
     let cum = 0;
-    for (const ch of model.chapters) {
+    for (const ch of model.chapters as Dict[]) {
         ch.cumWords = cum;
         out.push(ch);
         cum += ch.words || 0;
@@ -512,35 +516,35 @@ export function flattenChapters(model) {
 }
 
 // computeProgress 字数加权进度：已读单元字数 + 当前单元 × 单元内比例。
-export function computeProgress(chapters, totalWords, currentIndex, ratio) {
+export function computeProgress(chapters: Dict[], totalWords: unknown, currentIndex: number, ratio: unknown): number {
     if (!chapters.length) return 0;
-    totalWords = totalWords || chapters.reduce((s, c) => s + (c.words || 0), 0) || 1;
+    const total = Number(totalWords) || chapters.reduce((s: number, c: Dict) => s + (c.words || 0), 0) || 1;
     const idx = Math.max(0, Math.min(currentIndex, chapters.length - 1));
     const before = chapters[idx].cumWords || 0;
-    const cur = (chapters[idx].words || 0) * Math.max(0, Math.min(1, ratio || 0));
-    return Math.max(0, Math.min(1, (before + cur) / totalWords));
+    const cur = (chapters[idx].words || 0) * Math.max(0, Math.min(1, Number(ratio) || 0));
+    return Math.max(0, Math.min(1, (before + cur) / total));
 }
 
 // locateUnit 进度恢复（§8.2）：ID → rel+标题+序号 → 全书标题 → 比例 → 第一章。
-export function locateUnit(chapters, saved, model) {
+export function locateUnit(chapters: Dict[], saved: Dict | null, model: Dict | null): Dict {
     if (!chapters.length) return {index: 0, matched: 'empty'};
     if (saved) {
         if (saved.lastUnitId) {
-            const i = chapters.findIndex((c) => c.id === saved.lastUnitId);
+            const i = chapters.findIndex((c: Dict) => c.id === saved.lastUnitId);
             if (i >= 0) return {index: i, matched: 'id'};
         }
         if (saved.lastRel && saved.lastUnitTitle) {
-            const hit = nearestBy(chapters, (c) => c.rel === saved.lastRel && c.title === saved.lastUnitTitle, saved.lastUnitOrdinal);
+            const hit = nearestBy(chapters, (c: Dict) => c.rel === saved.lastRel && c.title === saved.lastUnitTitle, saved.lastUnitOrdinal);
             if (hit >= 0) return {index: hit, matched: 'rel-title'};
         }
         if (saved.lastUnitTitle) {
-            const hit = nearestBy(chapters, (c) => c.title === saved.lastUnitTitle, saved.lastUnitOrdinal);
+            const hit = nearestBy(chapters, (c: Dict) => c.title === saved.lastUnitTitle, saved.lastUnitOrdinal);
             if (hit >= 0) return {index: hit, matched: 'title'};
         }
         if (typeof saved.progress === 'number' && saved.progress > 0) {
             const total = model && model.totalWords ? model.totalWords : 1;
             let best = 0, bestDiff = Infinity;
-            chapters.forEach((c, i) => {
+            chapters.forEach((c: Dict, i: number) => {
                 const center = ((c.cumWords || 0) + (c.words || 0) / 2) / total;
                 const diff = Math.abs(center - saved.progress);
                 if (diff < bestDiff) {
@@ -554,10 +558,10 @@ export function locateUnit(chapters, saved, model) {
     return {index: 0, matched: 'first'};
 }
 
-function nearestBy(chapters, predicate, ordinal) {
-    const ord = ordinal || 0;
+function nearestBy(chapters: Dict[], predicate: (c: Dict) => boolean, ordinal: unknown): number {
+    const ord = Number(ordinal) || 0;
     let best = -1, bestDiff = Infinity;
-    chapters.forEach((c, i) => {
+    chapters.forEach((c: Dict, i: number) => {
         if (!predicate(c)) return;
         const diff = Math.abs(c.offset - ord);
         if (diff < bestDiff) {
@@ -580,10 +584,10 @@ const HARD_BREAK_RE = /(\s{2,}|\\)$/;
 
 // joinSoftLines 合并段内单换行：CJK 相邻直接拼接，否则补空格；
 // 硬换行（行尾两空格或反斜杠）保留。跳过围栏代码/缩进代码/表格/HTML/标题/列表/引用。
-export function joinSoftLines(md) {
+export function joinSoftLines(md: unknown): string {
     const lines = String(md || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-    const out = [];
-    let segment = [];
+    const out: string[] = [];
+    let segment: string[] = [];
     let inFence = false;
     const flush = () => {
         if (segment.length) {
@@ -630,13 +634,13 @@ export function joinSoftLines(md) {
 }
 
 // stripFrontMatter 提取并移除 YAML front matter，返回 {text, meta}。
-export function stripFrontMatter(md) {
+export function stripFrontMatter(md: unknown): {text: string, meta: Dict | null} {
     const s = String(md || '').replace(/\r\n/g, '\n');
     if (!s.startsWith('---')) return {text: s, meta: null};
     const end = s.indexOf('\n---', 3);
     if (end < 0) return {text: s, meta: null};
     const block = s.slice(4, end);
-    const meta = {};
+    const meta: Dict = {};
     for (const line of block.split('\n')) {
         const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line.trim());
         if (m) meta[m[1].toLowerCase()] = m[2].replace(/^["']|["']$/g, '');

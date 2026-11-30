@@ -6,7 +6,7 @@ import {
     buildBookModel, flattenChapters, computeProgress, locateUnit,
     joinSoftLines, stripFrontMatter, normalizeBookKey, unitIdOf, parseUnitId,
     GROUP, minutesFor,
-} from '../../src/reading/reading-model.js';
+} from '../../src/reading/reading-model.ts';
 
 // ---- parseCnNumeral ----
 

@@ -2,7 +2,7 @@
 // 全部结构由 JS 构建进 #reading-view 容器，index.html 只放空容器。
 // 样式见 reading.css（.rd- 前缀）。
 
-import {minutesFor} from './reading-model.js';
+import {minutesFor} from './reading-model.ts';
 import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.ts';
 
