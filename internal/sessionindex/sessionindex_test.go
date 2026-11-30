@@ -254,7 +254,7 @@ func TestScopedSessionSearchBriefAndFull(t *testing.T) {
 	}
 	// 简要：user 两条都命中；assistant 只留每轮最后一条（m3 / m6），中间的 m2 与工具消息不出现
 	deadline := time.Now().Add(3 * time.Second)
-	result, err := searchScopedSessionIndex(db, trigram, "慢查询", 50, true, deadline)
+	result, err := searchScopedSessionIndex(db, trigram, "慢查询", 50, true, deadline, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestScopedSessionSearchBriefAndFull(t *testing.T) {
 	}
 
 	// 详细：中间 assistant m2 与工具消息也可命中
-	result, err = searchScopedSessionIndex(db, trigram, "索引缺失", 50, false, deadline)
+	result, err = searchScopedSessionIndex(db, trigram, "索引缺失", 50, false, deadline, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestScopedSessionSearchBriefPerSessionRounds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := searchScopedSessionIndex(db, trigram, "关键词", 50, true, time.Now().Add(3*time.Second))
+	result, err := searchScopedSessionIndex(db, trigram, "关键词", 50, true, time.Now().Add(3*time.Second), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestScopedSessionSearchExcludesArchivedSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, brief := range []bool{true, false} {
-		result, err := searchScopedSessionIndex(db, trigram, "目标内容", 50, brief, time.Now().Add(3*time.Second))
+		result, err := searchScopedSessionIndex(db, trigram, "目标内容", 50, brief, time.Now().Add(3*time.Second), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -370,12 +370,78 @@ func TestScopedSessionSearchLimitBudget(t *testing.T) {
 	if err := indexSessionLog(db, "s1", raw.String()); err != nil {
 		t.Fatal(err)
 	}
-	result, err := searchScopedSessionIndex(db, trigram, "预算词", 3, true, time.Now().Add(3*time.Second))
+	result, err := searchScopedSessionIndex(db, trigram, "预算词", 3, true, time.Now().Add(3*time.Second), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Hits) != 3 || !result.Truncated {
 		t.Fatalf("limit=3 时应恰好 3 条且 Truncated=true：%d 条，%+v", len(result.Hits), result)
+	}
+}
+
+// 工作区过滤：brief/detail 两条路径都按归一化 key 收窄，且过滤发生在检索阶段
+// （limit=1 时别的工作区的命中不占名额——前端后筛做不到这一点）。
+func TestScopedSessionSearchWorkspaceFilter(t *testing.T) {
+	db, trigram := newTestSessionIndex(t)
+	for _, tc := range []struct {
+		id, title, workspace string
+	}{
+		{"sa", "甲关键词标题", "D:/WorkA/"},
+		{"sb", "乙关键词标题", "D:/workb"},
+	} {
+		raw := strings.Join([]string{
+			`{"v":1,"t":"header","id":"` + tc.id + `"}`,
+			`{"v":1,"t":"msg","mid":"` + tc.id + `-u1","m":{"role":"user","content":"` + tc.title + `正文关键词","ts":1}}`,
+			`{"v":1,"t":"msg","mid":"` + tc.id + `-a1","m":{"role":"assistant","content":"结论关键词","ts":2}}`,
+		}, "\n") + "\n"
+		if _, err := db.Exec(`INSERT INTO sessions(id, title, workspace, updated_at) VALUES(?,?,?,1)`, tc.id, tc.title, tc.workspace); err != nil {
+			t.Fatal(err)
+		}
+		if err := indexSessionLog(db, tc.id, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	// workspaceKey 传值刻意混用大小写 / 反斜杠 / 尾斜杠，验证归一化口径。
+	for _, tc := range []struct {
+		label, workspace string
+		wantIDs          string
+	}{
+		{"不过滤", "", "sa,sb"},
+		{"工作区 A", `D:\WorkA\`, "sa"},
+		{"工作区 B 大写尾斜杠", "d:/WORKB/", "sb"},
+		{"不存在的工作区", "d:/none", ""},
+	} {
+		for _, brief := range []bool{true, false} {
+			result, err := searchScopedSessionIndex(db, trigram, "关键词", 50, brief, deadline, tc.workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := make(map[string]bool)
+			for _, hit := range result.Hits {
+				seen[hit.SessionID] = true
+			}
+			var got []string
+			if seen["sa"] {
+				got = append(got, "sa")
+			}
+			if seen["sb"] {
+				got = append(got, "sb")
+			}
+			if strings.Join(got, ",") != tc.wantIDs {
+				t.Fatalf("%s（brief=%v）：命中会话应为 [%s]，实际 [%s]：%+v", tc.label, brief, tc.wantIDs, strings.Join(got, ","), result.Hits)
+			}
+		}
+	}
+	// limit=1 且只要 B：若过滤发生在前端后筛，唯一名额会被 A 占掉导致空结果。
+	for _, brief := range []bool{true, false} {
+		result, err := searchScopedSessionIndex(db, trigram, "关键词", 1, brief, deadline, "d:/workb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Hits) != 1 || result.Hits[0].SessionID != "sb" {
+			t.Fatalf("limit=1 下推过滤应命中 sb（brief=%v）：%+v", brief, result.Hits)
+		}
 	}
 }
 
@@ -493,7 +559,7 @@ func TestSearchHitsCarryGroup(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	check := func(label string, brief bool, query string) {
 		t.Helper()
-		result, err := searchScopedSessionIndex(db, trigram, query, 50, brief, deadline)
+		result, err := searchScopedSessionIndex(db, trigram, query, 50, brief, deadline, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -529,7 +595,7 @@ func TestSearchHitsCarryGroup(t *testing.T) {
 	}
 	recheck := func(label string, brief bool, query string) {
 		t.Helper()
-		result, err := searchScopedSessionIndex(db, trigram, query, 50, brief, deadline)
+		result, err := searchScopedSessionIndex(db, trigram, query, 50, brief, deadline, "")
 		if err != nil {
 			t.Fatal(err)
 		}

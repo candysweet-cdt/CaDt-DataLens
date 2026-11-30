@@ -21,12 +21,13 @@ func (s *Service) AISessionSearch(query string, limit int) ([]SearchHit, error) 
 }
 
 // AISessionSearchScoped 跨会话检索（brief=true 时走简要模式）。
-func (s *Service) AISessionSearchScoped(query string, limit int, brief bool) (ScopedSearchResult, error) {
+// workspace 非空时按工作区收窄（归一化 key），空串 = 搜全部工作区。
+func (s *Service) AISessionSearchScoped(query string, limit int, brief bool, workspace string) (ScopedSearchResult, error) {
 	store, err := sessionstore.Default()
 	if err != nil {
 		return ScopedSearchResult{}, err
 	}
-	return SearchScoped(store, query, limit, brief)
+	return SearchScoped(store, query, limit, brief, workspace)
 }
 
 // AISessionReindex 重建索引（JSONL 仍是唯一真源）。

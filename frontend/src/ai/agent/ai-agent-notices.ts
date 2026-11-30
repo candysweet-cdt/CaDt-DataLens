@@ -1,4 +1,3 @@
-// @ts-check
 // ai-agent-notices.js：会话信箱（后台注入的唯一通道）与可靠投递状态机。
 // 一条管道 N 个发送方：子代理结算 / 提问、支线结论、会话投递、定时任务 / 计时器。
 // 每会话维护 pending / inFlight / timer / generation：忙则排队，闲则起轮；异步失败回填后
@@ -801,6 +800,10 @@ export function createAIAgentNotices(ctx: any) {
             : (current ? current.id : '');
         const ownKey = current ? workspaceKeyOf(current) : '';
         const includeAll = opts.allWorkspaces === true;
+        // workspace 优先于 allWorkspaces："current" = 当前会话工作区，其它值当作路径归一化。
+        // UI 选择器不传这个参数，行为不变。
+        const workspaceRaw = opts.workspace == null ? '' : String(opts.workspace).trim();
+        const wantWorkspace = workspaceRaw ? workspaceKeyOf(workspaceRaw === 'current' ? (ownKey || '') : workspaceRaw) : '';
         // 可选过滤（模型侧 session_list 的参数；UI 选择器不传这些，行为不变）：
         // state 只认三个合法值，非法值当不过滤；多个条件同时满足才保留。
         const wantState = ['idle', 'streaming', 'compacting'].includes(opts.state) ? opts.state : '';
@@ -810,6 +813,7 @@ export function createAIAgentNotices(ctx: any) {
             .filter((session: any) => session && !session.archivedAt)
             .filter((session: any) => !excludeId || session.id !== excludeId)
             .filter((session: any) => {
+                if (wantWorkspace) return workspaceKeyOf(session) === wantWorkspace;
                 if (includeAll || !ownKey) return true;
                 return workspaceKeyOf(session) === ownKey;
             })
@@ -823,7 +827,7 @@ export function createAIAgentNotices(ctx: any) {
     function sessionListText(options: any) {
         const rows = listSessionsForSend(options);
         if (!rows.length) {
-            return '没有符合条件的会话（默认只列同工作区、未归档、不含当前会话；可传 allWorkspaces=true 跨工作区，或放宽 state / unreadOnly / titleContains 过滤）。';
+            return '没有符合条件的会话（默认只列同工作区、未归档、不含当前会话；可传 allWorkspaces=true 跨工作区，或用 workspace 指定某个工作区，或放宽 state / unreadOnly / titleContains 过滤）。';
         }
         const lines = ['可投递的会话（最近活动倒序，最多 50 条）：'];
         for (const session of rows) {

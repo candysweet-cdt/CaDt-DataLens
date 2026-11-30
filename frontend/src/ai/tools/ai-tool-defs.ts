@@ -1,4 +1,3 @@
-// @ts-check
 // ai-tool-defs.js：AI 工具的单一声明处——定义表（AI_TOOL_DEFS）、权限档清单（toolsForScope）、
 // 工具目录数据（AI_TOOL_CATALOG / AI_TOOL_GROUPS）与 <tool_catalog> 渲染（toolCatalogText）。
 // 定义表逐字搬移自 ai-panel.js（docs/unfinished-plans/structure-cleanup.md 阶段 3）；
@@ -212,13 +211,14 @@ export const AI_TOOL_DEFS = {
     },
     session_search: {
         name: 'session_search',
-        description: 'Search unarchived conversation history across sessions (possibly another workspace): by keyword, find which session discussed something, returning session titles, ids, and hit snippets; grouped sessions show their group. Use session_read for the surrounding context.',
+        description: 'Search unarchived conversation history across sessions (possibly another workspace): by keyword, find which session discussed something, returning session titles, ids, and hit snippets; grouped sessions show their group. Use session_read for the surrounding context. The optional workspace narrows results to one workspace (filtered at search time so other workspaces never consume the hit budget).',
         parameters: {
             type: 'object',
             properties: {
                 query: {type: 'string', description: 'Keyword (case-insensitive)'},
                 limit: {type: 'integer', description: 'Maximum hits to return (1–100, default 20)'},
                 full: {type: 'boolean', description: 'true = full-text search; default false uses brief mode (user messages plus the last assistant reply of each turn, faster and cheaper)'},
+                workspace: {type: 'string', description: 'Workspace to restrict the search to: "current" = the calling session\'s workspace, or a workspace path (normalized: backslashes to slashes, trailing slash and case ignored). Omitted = search all workspaces.'},
             },
             required: ['query'],
         },
@@ -694,14 +694,15 @@ export const AI_TOOL_DEFS = {
     },
     session_list: {
         name: 'session_list',
-        description: 'List the AI sessions in this window that accept delivery (id / title / state / unread flag), most recent first, at most 50. By default it lists the same workspace only, excludes archived sessions, and excludes the current one — you do not know other session ids, so always look before sending. Filter by state (running state), unreadOnly (unread only), and titleContains (title keyword, case-insensitive); every condition must match. Grouped sessions show their group.',
+        description: 'List the AI sessions in this window that accept delivery (id / title / state / unread flag), most recent first, at most 50. By default it lists the same workspace only, excludes archived sessions, and excludes the current one — you do not know other session ids, so always look before sending. Filter by state (running state), unreadOnly (unread only), titleContains (title keyword, case-insensitive), and workspace (one workspace); every condition must match. When workspace is given it takes precedence over allWorkspaces. Grouped sessions show their group.',
         parameters: {
             type: 'object',
             properties: {
-                allWorkspaces: {type: 'boolean', description: 'true = include sessions from other workspaces (default lists the same workspace only, to avoid title confusion)'},
+                allWorkspaces: {type: 'boolean', description: 'true = include sessions from other workspaces (default lists the same workspace only, to avoid title confusion); ignored when workspace is given'},
                 state: {type: 'string', enum: ['idle', 'streaming', 'compacting'], description: 'Only sessions in this state: idle / streaming / compacting; omitted = no filter'},
                 unreadOnly: {type: 'boolean', description: 'true = only sessions with an unread flag; omitted or false = no filter'},
                 titleContains: {type: 'string', description: 'Only sessions whose title contains this keyword (case-insensitive); omitted = no filter'},
+                workspace: {type: 'string', description: 'Only sessions in this workspace: "current" = the calling session\'s workspace, or a workspace path (normalized: backslashes to slashes, trailing slash and case ignored). Takes precedence over allWorkspaces; omitted = use the default same-workspace behavior.'},
             },
         },
     },

@@ -12200,7 +12200,13 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 if (!backend.AISessionSearchScoped) throw new Error('当前版本不支持会话检索（请重新构建或更新应用）');
                 const limit = aiClampInt(input.limit, 1, 100, 20);
                 const brief = input.full !== true;
-                const result = await backend.AISessionSearchScoped(query, limit, brief);
+                // workspace 下推到 Go 检索阶段（别的工作区命中不占 limit）。
+                // "current" → 发起会话的根；具体路径 → 归一化 key；省略 → 空串（搜全部）。
+                const workspaceRaw = aiTextOf(input.workspace).trim();
+                const workspaceKey = workspaceRaw
+                    ? aiWorkspaceKey(workspaceRaw === 'current' ? (sessionScopeRoot(ctx && ctx.session) || '') : workspaceRaw)
+                    : '';
+                const result = await backend.AISessionSearchScoped(query, limit, brief, workspaceKey);
                 return formatSessionSearchResult(query, result);
             }
             case 'session_read': {
@@ -19025,6 +19031,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     // 权限概览（app_control 的 get_permissions）：探针表与文本在 security/ai-permissions-report.js。
     const permissionReportMod = createAIPermissionsReport({
         decidePermission, resolveScopePolicy, currentScopeOf,
+        getConfig: () => config,
     });
 
     // 环境自检（app_control 的 get_health）：只读聚合，不初始化任何子系统（不 refresh MCP）。
@@ -21149,7 +21156,8 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         onOverBudget: (session) => maybeAutoCompact(session),
         // 会话间投递（阶段 H）：选址列表按工作区过滤，默认只列同工作区；排除隐藏工作区的会话
         getSessions: () => getVisibleSessions(),
-        workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
+        // 兼容两种入参：session 对象取其工作区路径，字符串直接归一化（workspace 筛选参数用）。
+        workspaceKeyOf: (value) => aiWorkspaceKey(typeof value === 'string' ? value : sessionWorkspacePath(value)),
         // 信箱增减 → 头部「信箱」胶囊角标刷新（noticesMod 内部各变更点回调）
         onChanged: () => updateMailboxChip(),
     });

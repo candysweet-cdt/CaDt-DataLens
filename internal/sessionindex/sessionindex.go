@@ -801,18 +801,26 @@ func (w *briefSessionWalk) flush(query string, out *[]SearchHit, limit int) {
 	w.hasAssistant = false
 }
 
+// workspaceMatchSQL 工作区过滤片段（s 为 sessions 别名）：首个 ? 为空串时不过滤，
+// 否则按 \→/、去尾斜杠、小写的口径比较 s.workspace（对齐前端 aiWorkspaceKey）。
+// 叠斜杠与 . / .. 段不做 SQL 清理——工作区路径来自 openFolder，实践中规范。
+const workspaceMatchSQL = `(? = '' OR lower(rtrim(replace(s.workspace, '\', '/'), '/')) = ?)`
+
 // searchScopedSessionIndex 核心实现：
 //   - brief=false（详细）：标题 + 全部 live 消息全文（FTS/LIKE，与侧栏会话搜索同源）；
 //   - brief=true（简要）：标题 + 每条 user 消息 + 每轮最后一条 assistant 消息（作为该轮总结），
 //     流式扫描带硬预算（总字节 / 墙钟 / 结果条数），超限置 Truncated。
 //
 // 两种模式都只搜未归档会话（archived_at = 0）与未压缩的 live 消息（live_index >= 0）。
-func searchScopedSessionIndex(db *sql.DB, trigram bool, query string, limit int, brief bool, deadline time.Time) (ScopedSearchResult, error) {
+// workspaceKey 非空时按工作区收窄（下推到 SQL，避免别的工作区命中占满 limit）；空串 = 不过滤。
+func searchScopedSessionIndex(db *sql.DB, trigram bool, query string, limit int, brief bool, deadline time.Time, workspaceKey string) (ScopedSearchResult, error) {
 	result := ScopedSearchResult{Hits: make([]SearchHit, 0, 16), Brief: brief}
 	lowerQuery := strings.ToLower(query)
+	// 归一化传入 key，与 SQL 对 s.workspace 的处理同口径（\→/、去尾斜杠、小写）。
+	workspaceKey = strings.ToLower(strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(workspaceKey), "\\", "/"), "/"))
 
 	// 标题命中
-	rows, err := db.Query(`SELECT id, title, group_name FROM sessions WHERE archived_at=0 AND instr(lower(title), lower(?)) > 0 ORDER BY updated_at DESC LIMIT ?`, query, limit)
+	rows, err := db.Query(`SELECT s.id, s.title, s.group_name FROM sessions s WHERE s.archived_at=0 AND instr(lower(s.title), lower(?)) > 0 AND `+workspaceMatchSQL+` ORDER BY s.updated_at DESC LIMIT ?`, query, workspaceKey, workspaceKey, limit)
 	if err != nil {
 		return result, err
 	}
@@ -841,13 +849,13 @@ func searchScopedSessionIndex(db *sql.DB, trigram bool, query string, limit int,
 				FROM ai_messages_fts
 				JOIN messages m ON m.rowid = ai_messages_fts.rowid
 				JOIN sessions s ON s.id = m.session_id
-				WHERE ai_messages_fts MATCH ? AND m.live_index >= 0 AND s.archived_at = 0
-				ORDER BY bm25(ai_messages_fts) LIMIT ?`, match, limit-len(result.Hits))
+				WHERE ai_messages_fts MATCH ? AND m.live_index >= 0 AND s.archived_at = 0 AND `+workspaceMatchSQL+`
+				ORDER BY bm25(ai_messages_fts) LIMIT ?`, match, workspaceKey, workspaceKey, limit-len(result.Hits))
 		} else {
 			rows, err = db.Query(`SELECT m.session_id, s.title, s.group_name, m.role, m.name, m.mid, m.live_index, m.ts, m.text
 				FROM messages m JOIN sessions s ON s.id = m.session_id
-				WHERE m.live_index >= 0 AND s.archived_at = 0 AND instr(lower(m.text), lower(?)) > 0
-				ORDER BY s.updated_at DESC, m.live_index DESC LIMIT ?`, query, limit-len(result.Hits))
+				WHERE m.live_index >= 0 AND s.archived_at = 0 AND instr(lower(m.text), lower(?)) > 0 AND `+workspaceMatchSQL+`
+				ORDER BY s.updated_at DESC, m.live_index DESC LIMIT ?`, query, workspaceKey, workspaceKey, limit-len(result.Hits))
 		}
 		if err != nil {
 			return result, err
@@ -879,8 +887,8 @@ func searchScopedSessionIndex(db *sql.DB, trigram bool, query string, limit int,
 	// 只保留 user 消息与每轮最后一条 assistant。
 	rows, err = db.Query(`SELECT m.session_id, s.title, s.group_name, m.role, m.mid, m.live_index, m.ts, m.text
 		FROM messages m JOIN sessions s ON s.id = m.session_id
-		WHERE m.live_index >= 0 AND s.archived_at = 0
-		ORDER BY m.session_id, m.live_index`)
+		WHERE m.live_index >= 0 AND s.archived_at = 0 AND `+workspaceMatchSQL+`
+		ORDER BY m.session_id, m.live_index`, workspaceKey, workspaceKey)
 	if err != nil {
 		return result, err
 	}
@@ -972,8 +980,9 @@ func Search(store Store, query string, limit int) ([]SearchHit, error) {
 
 // SearchScoped 全局搜索的 AI 会话通道：只搜未归档会话；brief=true 时只搜用户消息
 // + 每轮最后一条 assistant（简要），false 为全文（详细）。
+// workspaceKey 非空时按工作区收窄（归一化 key：\→/、去尾斜杠、小写），空串 = 搜全部。
 // 硬预算：结果 ≤100 条、简要扫描 ≤32MB、脏索引重建 ≤1.5s、整次 ≤3s。
-func SearchScoped(store Store, query string, limit int, brief bool) (ScopedSearchResult, error) {
+func SearchScoped(store Store, query string, limit int, brief bool, workspaceKey string) (ScopedSearchResult, error) {
 	q := strings.TrimSpace(query)
 	result := ScopedSearchResult{Hits: []SearchHit{}, Brief: brief}
 	if q == "" {
@@ -990,7 +999,7 @@ func SearchScoped(store Store, query string, limit int, brief bool) (ScopedSearc
 	if err := syncSessionIndexBudgeted(db, store, aiScopedSearchSyncBudget); err != nil {
 		return result, err
 	}
-	return searchScopedSessionIndex(db, aiIndexTrigram, q, limit, brief, deadline)
+	return searchScopedSessionIndex(db, aiIndexTrigram, q, limit, brief, deadline, workspaceKey)
 }
 
 // Reindex 显式重建 = 删掉派生索引后从 JSONL 全量重来，也用来恢复损坏的索引。

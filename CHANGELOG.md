@@ -4,6 +4,11 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 新功能（AI 会话查询按工作区筛选）
+
+- `session_search` / `session_list` 新增可选 `workspace` 参数：`"current"` 表示当前会话所在工作区，也可传具体工作区路径（反斜杠 / 尾斜杠 / 大小写不敏感）；省略时保持原行为。
+- `session_search` 的工作区过滤下推到 Go 检索阶段（标题 / 全文 / 简要三条路径），别的工作区的命中不再占用结果名额；`session_list` 的 `workspace` 优先于原有 `allWorkspaces` 开关。
+
 ### 变更（AI 应用操作技能瘦身与改名）
 
 - AI 内置技能 `cadt-ui` 更名为 `app-operations`（名字更贴合「操作当前应用」而非 UI 开发），技能正文由 33 KB 的 94 条完整动作表瘦身为约 6 KB 的精简索引——不再触发 `skill_use` 结果截断，模型无需二次读盘补全文。
