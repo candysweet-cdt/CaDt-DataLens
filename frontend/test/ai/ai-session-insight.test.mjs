@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAISessionInsight, baseURLHost, countChars, formatShortTime} from '../../src/ai/session/ai-session-insight.js';
+import {createAISessionInsight, baseURLHost, countChars, formatShortTime} from '../../src/ai/session/ai-session-insight.ts';
 
 function makeMessage(role, content, extra = {}) {
     return {role, content, ts: 1764400000000, ...extra};

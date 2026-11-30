@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAISessionInsight} from '../../../src/ai/session/ai-session-insight.js';
+import {createAISessionInsight} from '../../../src/ai/session/ai-session-insight.ts';
 import {buildActionApprovalSpec} from '../../../src/ai/security/ai-action-specs.js';
 
 function makeSession(over = {}) {

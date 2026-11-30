@@ -1,4 +1,4 @@
-// ai-session-insight.js：会话自省域——app_control 动作 get_session_stats 的统计装配（本会话 / 跨会话）。
+// ai-session-insight.ts：会话自省域——app_control 动作 get_session_stats 的统计装配（本会话 / 跨会话）。
 // 只读：不写会话、不发网络、不改配置；跨会话读只做「装配 + 标注」，不提供任何修改入口。
 // 依赖经 deps 注入（getter 活引用），本模块不 import ai-panel.js、不碰 DOM，便于单测。
 //
@@ -7,27 +7,30 @@
 //   · 别的会话：跨会话没有可信锚点，只能纯字符估算——且必须保存/还原调用者的锚点，
 //     否则 buildApiMessages 会把面板上下文环打回字符口径（ai-panel.js:7048）。
 
-const ROLE_LABELS = {user: 'user', assistant: 'assistant', tool: 'tool', system: 'system'};
+// 宿主注入的 deps 与会话/用量动态对象，统一用 Dict 承载，逐字段收窄。
+type Dict = Record<string, any>;
 
-function textOf(value) {
+const ROLE_LABELS: Record<string, string> = {user: 'user', assistant: 'assistant', tool: 'tool', system: 'system'};
+
+function textOf(value: unknown): string {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
 // baseURL 只留 host：userinfo 与 query 里可能带密钥（?key= / user:pass@）
-export function baseURLHost(raw) {
+export function baseURLHost(raw: unknown): string {
     const text = textOf(raw).trim();
     if (!text) return '';
     const match = /^([a-z][a-z0-9+.-]*:)?\/\/([^/?#]*)/i.exec(text);
-    let host = match ? match[2] : text.split(/[/?#]/)[0];
+    let host = match ? match[2] : text.split(/[/?#]/)[0] || '';
     host = host.replace(/^.*@/, '');
     return host.trim();
 }
 
-function pad2(n) {
+function pad2(n: number): string {
     return n < 10 ? '0' + n : String(n);
 }
 
-export function formatShortTime(ts) {
+export function formatShortTime(ts: unknown): string {
     const value = Number(ts);
     if (!value || value <= 0) return '';
     const d = new Date(value);
@@ -37,7 +40,7 @@ export function formatShortTime(ts) {
 
 // 跨会话口径：先保存调用者锚点，再用「无锚点」组装目标会话的请求体。
 // finally 还原是硬要求——异常路径漏还原 = 用户上下文环永久掉到字符口径。
-export function estimateOtherSessionTokens(target, deps) {
+export function estimateOtherSessionTokens(target: Dict, deps: Dict): number {
     const saved = deps.getBuildAnchor();
     try {
         const built = deps.buildApiMessages(target, null, deps.promptTextOf(target.id));
@@ -48,9 +51,10 @@ export function estimateOtherSessionTokens(target, deps) {
 }
 
 // 字符口径体积（不做整体 JSON.stringify：messages 里的图片 data URL 会把调用放大成几十 MB）
-export function countChars(session) {
-    const out = {body: 0, reasoning: 0, toolArgs: 0, summary: 0, images: 0, videos: 0, messages: 0};
-    const messages = Array.isArray(session && session.messages) ? session.messages : [];
+export function countChars(session: unknown): Dict {
+    const out: Dict = {body: 0, reasoning: 0, toolArgs: 0, summary: 0, images: 0, videos: 0, messages: 0};
+    const s = session as Dict | null | undefined;
+    const messages: Dict[] = Array.isArray(s && s.messages) ? s!.messages : [];
     for (const message of messages) {
         if (!message) continue;
         if (typeof message.content === 'string') out.body += message.content.length;
@@ -63,13 +67,13 @@ export function countChars(session) {
         if (Array.isArray(message.images)) out.images += message.images.length;
         if (Array.isArray(message.videos)) out.videos += message.videos.length;
     }
-    out.summary = textOf(session && session.summary && session.summary.text).length;
+    out.summary = textOf(s && s.summary && s.summary.text).length;
     out.messages = messages.length;
     return out;
 }
 
-function countRoles(messages) {
-    const counts = {user: 0, assistant: 0, tool: 0, other: 0};
+function countRoles(messages: unknown): Dict {
+    const counts: Dict = {user: 0, assistant: 0, tool: 0, other: 0};
     for (const message of Array.isArray(messages) ? messages : []) {
         const role = message && message.role;
         if (role === 'user' || role === 'assistant' || role === 'tool') counts[role] += 1;
@@ -78,7 +82,7 @@ function countRoles(messages) {
     return counts;
 }
 
-function firstLastTs(messages) {
+function firstLastTs(messages: unknown): {first: number, last: number} {
     let first = 0;
     let last = 0;
     for (const message of Array.isArray(messages) ? messages : []) {
@@ -90,13 +94,13 @@ function firstLastTs(messages) {
     return {first, last};
 }
 
-const TRIGGER_LABELS = {auto: '自动触发', ai: 'ai 请求', manual: '手动触发'};
+const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai 请求', manual: '手动触发'};
 
-export function createAISessionInsight(deps) {
+export function createAISessionInsight(deps: Dict) {
     const fmtTokens = deps.aiFormatCompactTokens;
-    const fmtDuration = deps.aiFormatCompactDuration || ((ms) => Math.round((Number(ms) || 0) / 1000) + 's');
+    const fmtDuration: (ms: unknown) => string = deps.aiFormatCompactDuration || ((ms: unknown) => Math.round((Number(ms) || 0) / 1000) + 's');
     // 操作留痕：宿主未注入 activityLog 时静默（功能优先，留痕是可选增强）
-    const logActivity = (action, target, detail) => {
+    const logActivity = (action: string, target: string, detail: Dict): void => {
         if (typeof deps.logActivity !== 'function') return;
         try {
             deps.logActivity(action, target, detail);
@@ -107,7 +111,7 @@ export function createAISessionInsight(deps) {
 
     // 读范围判定：read 档只允许本会话；其余档可读任意会话（只读、不弹审批）。
     // 判定必须先于任何数据装配——先算一遍再拒绝既浪费也有信息泄漏面。
-    function resolveStatsTarget(session, params) {
+    function resolveStatsTarget(session: Dict | null | undefined, params: Dict | null | undefined): Dict {
         if (!session) return {ok: false, message: '缺少会话上下文，无法读取统计。'};
         const wanted = textOf(params && params.sessionId).trim();
         if (!wanted || wanted === session.id) return {ok: true, target: session, isSelf: true};
@@ -129,16 +133,16 @@ export function createAISessionInsight(deps) {
         return {ok: true, target, isSelf: false};
     }
 
-    function headLine(isSelf, target) {
+    function headLine(isSelf: boolean, target: Dict): string {
         if (isSelf) return '会话统计（本会话，调用者自己）';
-        const bits = ['会话统计（其他会话，非本会话'];
+        const bits: string[] = ['会话统计（其他会话，非本会话'];
         const workspace = textOf(target.workspace) || '(无工作区)';
         bits.push('工作区 ' + workspace);
         bits.push('已归档=' + (target.archivedAt ? '是' : '否'));
         return bits.join(' · ') + '）';
     }
 
-    function contextLine(target, isSelf) {
+    function contextLine(target: Dict, isSelf: boolean): string {
         const windowSize = deps.contextWindowOf(target);
         let tokens = 0;
         let caliber = '';
@@ -159,11 +163,11 @@ export function createAISessionInsight(deps) {
             + ' · 自动压缩阈值 ' + thresholdPct + '%（还差 ' + fmtTokens(gap) + '）· 实时瘦身=' + slim;
     }
 
-    function modelLine(target) {
+    function modelLine(target: Dict): string {
         const profile = deps.profileOf(target) || {};
         const entry = deps.entryOf(target) || {};
         const windowSize = deps.contextWindowOf(target);
-        const parts = [];
+        const parts: string[] = [];
         parts.push('账号「' + (textOf(profile.name) || '(未绑定)') + '」' + (textOf(profile.provider) || 'openai')
             + (baseURLHost(profile.baseURL) ? ' · ' + baseURLHost(profile.baseURL) : ''));
         parts.push('模型 ' + (textOf(entry.model) || '(未选)'));
@@ -175,7 +179,7 @@ export function createAISessionInsight(deps) {
         return '模型：' + parts.join(' · ');
     }
 
-    function messageLine(target, counts) {
+    function messageLine(target: Dict, counts: Dict): string {
         const current = target._stub
             ? Math.max(0, Number(target._msgCount) || 0)
             : (Array.isArray(target.messages) ? target.messages.length : 0);
@@ -191,7 +195,7 @@ export function createAISessionInsight(deps) {
             + (times.last ? ' · 最近 ' + formatShortTime(times.last) : '');
     }
 
-    function compressLine(target) {
+    function compressLine(target: Dict): string {
         const summary = target.summary && typeof target.summary === 'object' ? target.summary : null;
         if (!summary) return '压缩：本会话还没压缩过。';
         const trigger = summary.trigger && typeof summary.trigger === 'object' ? summary.trigger : {};
@@ -209,7 +213,7 @@ export function createAISessionInsight(deps) {
         return '压缩：' + bits.join(' · ') + ' · 摘要占比 ' + ratio + '%';
     }
 
-    function usageLine(target) {
+    function usageLine(target: Dict): string {
         const totals = deps.sessionUsageTotals(target);
         const parts = [];
         if (!totals.total && !totals.prompt && !totals.completion) {
@@ -228,7 +232,7 @@ export function createAISessionInsight(deps) {
         return '用量（累计，含归档）：' + parts.join(' · ');
     }
 
-    function sizeLine(target, chars) {
+    function sizeLine(target: Dict, chars: Dict): string {
         const parts = [
             '正文 ' + fmtTokens(chars.body) + ' 字符',
             '思考 ' + fmtTokens(chars.reasoning) + ' 字符',
@@ -239,14 +243,14 @@ export function createAISessionInsight(deps) {
         return '体积：' + parts.join(' · ') + '（字符口径，非磁盘字节）';
     }
 
-    function agentLine(target) {
+    function agentLine(target: Dict): string {
         const runs = Array.isArray(target.agentRuns) ? target.agentRuns : [];
         if (!runs.length) return '子代理：本会话还没起过子代理。';
-        const running = runs.filter((run) => run && (run.state === 'running')).length;
+        const running = runs.filter((run: Dict) => run && (run.state === 'running')).length;
         return '子代理：运行中 ' + running + ' · 已结算 ' + (runs.length - running) + '（各自 token 见 agent_tree）';
     }
 
-    function hintLine(isSelf, target) {
+    function hintLine(isSelf: boolean, target: Dict): string {
         if (!isSelf) {
             return '提示：这是别的会话的统计，不能据此推断你自己的剩余上下文；查自己的请不传 sessionId。';
         }
@@ -254,7 +258,7 @@ export function createAISessionInsight(deps) {
         return '提示：占用 ≥' + threshold + '% 会自动压缩；要立刻压请调 compact_session（本轮结束后执行）。';
     }
 
-    function identityLine(target) {
+    function identityLine(target: Dict): string {
         const scope = deps.currentScopeOf(target);
         const group = textOf(target.group);
         const root = deps.sessionScopeRoot ? (deps.sessionScopeRoot(target) || '') : '';
@@ -272,7 +276,7 @@ export function createAISessionInsight(deps) {
         return '身份：' + bits.join(' · ');
     }
 
-    async function sessionStatsText(session, params) {
+    async function sessionStatsText(session: Dict | null | undefined, params: Dict | null | undefined): Promise<string> {
         const resolved = resolveStatsTarget(session, params);
         if (!resolved.ok) return resolved.message;
         const target = resolved.target;
@@ -286,7 +290,7 @@ export function createAISessionInsight(deps) {
             }
         }
         const chars = countChars(target);
-        const lines = [
+        const lines: string[] = [
             headLine(isSelf, target),
             identityLine(target),
             modelLine(target),
@@ -307,7 +311,7 @@ export function createAISessionInsight(deps) {
 
     // 本机用量账本（get_usage_stats）：与 sessionStatsText 的单会话视角互补。
     // 数据来自 Go 的派生统计库（ai-usage.db，可删可重建）；空库给空态，不报 0 假装有账。
-    async function usageStatsText(params) {
+    async function usageStatsText(params: Dict | null | undefined): Promise<string> {
         const range = params && params.range === '30d' ? '30d' : '7d';
         const topRaw = Number(params && params.top);
         const top = Number.isFinite(topRaw) ? Math.min(10, Math.max(1, Math.round(topRaw))) : 5;
@@ -333,14 +337,14 @@ export function createAISessionInsight(deps) {
                 + (summary.longestStreakDays ? '（最长 ' + Number(summary.longestStreakDays) + ' 天）' : ''));
         }
         lines.push('全历史：' + head.join(' · '));
-        const peak = [];
+        const peak: string[] = [];
         if (summary.peakDayTokens) peak.push('单日 ' + fmtTokens(Number(summary.peakDayTokens)) + (summary.peakDay ? '（' + summary.peakDay + '）' : ''));
         if (summary.longestSessionMs) peak.push('单轮最长 ' + fmtDuration(Number(summary.longestSessionMs)));
         if (peak.length) lines.push('峰值：' + peak.join(' · '));
         if (summary.firstDay || summary.lastDay) lines.push('首末：' + (summary.firstDay || '?') + ' → ' + (summary.lastDay || '?'));
         const models = Array.isArray(snap.models) ? snap.models.slice(0, top) : [];
         if (models.length) {
-            const parts = models.map((row) => {
+            const parts = models.map((row: Dict) => {
                 const share = Number(row.share) || 0;
                 return (textOf(row.model) || '(未知模型)') + ' ' + fmtTokens(Number(row.tokens) || 0)
                     + '（' + Math.round(share * 100) + '%，' + (Number(row.requests) || 0) + ' 次）';
@@ -353,7 +357,7 @@ export function createAISessionInsight(deps) {
 
     // 压缩请求（compact_session）：登记意图，轮末执行——轮内不可能真压（自己的流在跑）。
     // 返回给模型的文本；拒绝时给可执行建议，不抛裸错。
-    async function requestCompactAction(ctx, params) {
+    async function requestCompactAction(ctx: Dict | null | undefined, params: Dict | null | undefined): Promise<string> {
         const session = ctx && ctx.session;
         if (!session) return '压缩请求缺少会话上下文，未登记。';
         const scope = deps.currentScopeOf(session);
@@ -393,7 +397,7 @@ export function createAISessionInsight(deps) {
     }
 
     // 轮末消费：会话空闲才执行；忙则保留标记等下一次轮末（不抢 composer、不打断生成）。
-    function runPendingCompact(session) {
+    function runPendingCompact(session: Dict | null | undefined): boolean {
         const pending = session && session.pendingCompact;
         if (!pending) return false;
         if (!deps.isSessionIdle || !deps.isSessionIdle(session)) return false;

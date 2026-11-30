@@ -324,11 +324,11 @@ import {aiStreamRetryBudget, shouldAutoRetryStream} from './chat/ai-stream-retry
 import {resolveTruncation, truncatedNotice} from './chat/ai-truncation.ts';
 import {createAIGitUi} from './tools/ai-git-ui.ts';
 import {createAISlash} from './chat/ai-slash.ts';
-import {createAIMessageQueue} from './chat/ai-message-queue.js';
+import {createAIMessageQueue} from './chat/ai-message-queue.ts';
 import {createAISchedule} from './settings/ai-schedule.js';
 import {createAITimer} from './settings/ai-timer.js';
 import {createAISessionList} from './session/ai-session-list.ts';
-import {createAISessionInsight} from './session/ai-session-insight.js';
+import {createAISessionInsight} from './session/ai-session-insight.ts';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.js';
 import {createStopOptions} from './chat/ai-stop-options.ts';
@@ -336,7 +336,7 @@ import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments}
 import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.ts';
 import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.ts';
 import {parseFileRef, pickOpenFileMatch, applyFileRefChip} from './tools/ai-file-refs.ts';
-import {createAIToolCards} from './tools/ai-tool-cards.js';
+import {createAIToolCards} from './tools/ai-tool-cards.ts';
 import {createAITakeover} from './chat/ai-takeover.js';
 import {
     PLAN_DIR_REL,
@@ -352,7 +352,7 @@ import {
 import {createAIManageDialogs} from './settings/ai-manage-dialogs.js';
 import {createAISettingsDialog} from './settings/ai-settings-dialog.js';
 import {createAISubagents, subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
-import {createAIAgentNotices, buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.js';
+import {createAIAgentNotices, buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.ts';
 import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
 import {createAISessionSend} from './session/ai-session-send.js';
@@ -18974,7 +18974,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     const estimateApiMessagesContext = (...args) => dialogsMod.estimateApiMessagesContext(...args);
     const estimateCurrentTokens = (...args) => dialogsMod.estimateCurrentTokens(...args);
 
-    // 会话自省（app_control 的 get_session_stats）：装配与跨会话口径在 session/ai-session-insight.js，
+    // 会话自省（app_control 的 get_session_stats）：装配与跨会话口径在 session/ai-session-insight.ts，
     // 这里只提供依赖（getter 活引用；config 是可变 let，锚点是 lastBuildAnchor）。
     // 操作留痕（可选注入）：未注入时静默不记，不影响功能
     const activityLogOf = () => (typeof opts.activityLog === 'function' ? opts.activityLog() : null);
