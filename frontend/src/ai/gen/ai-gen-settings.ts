@@ -1,4 +1,4 @@
-// ai-gen-settings.js：设置 → AI → 生图与视频模型 pane（条目列表 + 编辑器弹窗 + 测试连接）。
+// ai-gen-settings.ts：设置 → AI → 生图与视频模型 pane（条目列表 + 编辑器弹窗 + 测试连接）。
 // 编辑器用居中动态弹窗（openAIDialog 三件套，仿计时器创建对话框），表单控件一律走
 // core/form-controls.js 工厂（表单控件硬规范：禁止裸原生控件）。条目数据层在 ai-gen-model.js。
 //
@@ -26,7 +26,10 @@ import {
     renderGenJson,
 } from './ai-gen-model.js';
 
-export function createAIGenSettings(ctx, extras) {
+// 宿主注入的宽对象与生成条目动态字段，统一用 Dict 承载，逐字段收窄。
+type Dict = Record<string, any>;
+
+export function createAIGenSettings(ctx: Dict, extras: Dict) {
 
     const getConfig = ctx.getConfig;
     const saveAIConfig = ctx.saveAIConfig;
@@ -37,21 +40,21 @@ export function createAIGenSettings(ctx, extras) {
     const presetSelect = document.getElementById('ai-gen-preset');
 
     // 编辑器状态：editingId = null 表示新建；无临时插入 config 的中间态（保存才落）。
-    let genEditorState = null;  // {editingId, entry}
-    let genEditorControls = null; // 弹窗打开期间的控件表（collectDraft 读取）
+    let genEditorState: Dict | null = null;  // {editingId, entry}
+    let genEditorControls: Dict | null = null; // 弹窗打开期间的控件表（collectDraft 读取）
 
-    function entries() {
+    function entries(): Dict[] {
         return getConfig().genModels || [];
     }
 
     // ---------- 列表 ----------
 
     // 按类型分组的渲染顺序固定为 GEN_KINDS（生图在前、视频在后），与数据里的穿插顺序无关。
-    function kindGroupOf(list, kind) {
-        return list.filter((entry) => entry && entry.kind === kind);
+    function kindGroupOf(list: Dict[], kind: string): Dict[] {
+        return list.filter((entry: Dict) => entry && entry.kind === kind);
     }
 
-    function renderGenList() {
+    function renderGenList(): void {
         if (!listEl) return;
         listEl.innerHTML = '';
         const list = entries();
@@ -87,14 +90,14 @@ export function createAIGenSettings(ctx, extras) {
 
     // 组头只报类型与条数：优先级这件事由条目的 #n / 缺省徽标与上移下移按钮的提示自己说明，
     // 每组再挂一句重复的说明只是噪声（顶部说明已经交代过「组内顺序即优先级」）。
-    function buildKindHead(kind, count) {
+    function buildKindHead(kind: string, count: number): HTMLElement {
         const head = document.createElement('div');
         head.className = 'set-group-title';
-        head.textContent = (GEN_KIND_LABELS[kind] || kind) + (count ? ' · ' + count + ' 条' : '');
+        head.textContent = ((GEN_KIND_LABELS as Record<string, string>)[kind] || kind) + (count ? ' · ' + count + ' 条' : '');
         return head;
     }
 
-    function buildKindEmpty(kind) {
+    function buildKindEmpty(kind: string): HTMLElement {
         const card = document.createElement('div');
         card.className = 'set-card';
         const row = document.createElement('div');
@@ -113,7 +116,7 @@ export function createAIGenSettings(ctx, extras) {
     }
 
     // 组内上移 / 下移：只改同类型的槽位顺序，另一组的相对顺序与所有条目的绝对位置都不受影响。
-    function moveEntry(entry, delta) {
+    function moveEntry(entry: Dict, delta: number): void {
         const list = getConfig().genModels || [];
         const next = moveGenModelWithinKind(list, entry.id, delta);
         if (next === list) return;
@@ -122,7 +125,7 @@ export function createAIGenSettings(ctx, extras) {
         renderGenList();
     }
 
-    function moveButton(label, icon, disabled, onClick) {
+    function moveButton(label: string, icon: string, disabled: boolean, onClick: () => void): HTMLButtonElement {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'dlg-btn gen-move';
@@ -134,9 +137,9 @@ export function createAIGenSettings(ctx, extras) {
         return btn;
     }
 
-    function buildRow(entry, group) {
+    function buildRow(entry: Dict, group: Dict[]): HTMLElement {
         const pos = group.indexOf(entry);
-        const enabledEntries = group.filter((item) => item.enabled !== false);
+        const enabledEntries = group.filter((item: Dict) => item.enabled !== false);
         const isDefault = entry.enabled !== false && enabledEntries[0] === entry;
 
         const card = document.createElement('div');
@@ -147,7 +150,7 @@ export function createAIGenSettings(ctx, extras) {
         main.className = 'set-main';
         const title = document.createElement('div');
         title.className = 'set-title';
-        title.textContent = (entry.name || '（未命名条目）') + ' · ' + (GEN_KIND_LABELS[entry.kind] || entry.kind);
+        title.textContent = (entry.name || '（未命名条目）') + ' · ' + ((GEN_KIND_LABELS as Record<string, string>)[entry.kind] || entry.kind);
         if (entry.enabled === false) title.textContent += '（停用）';
         const badge = document.createElement('span');
         badge.className = 'gen-prio' + (isDefault ? ' is-default' : '');
@@ -188,7 +191,7 @@ export function createAIGenSettings(ctx, extras) {
             const clone = normalizeGenModel({...entry, id: '', name: (entry.name || '条目') + ' 副本'}, () => aiNowId('gen-'));
             // 副本紧跟在原件之后：复制出来的条目优先级就在原件下一位，不必再手动上移
             const list = entries();
-            const index = list.findIndex((item) => item.id === entry.id);
+            const index = list.findIndex((item: Dict) => item.id === entry.id);
             const next = list.slice();
             next.splice(index < 0 ? next.length : index + 1, 0, clone);
             getConfig().genModels = next;
@@ -202,7 +205,7 @@ export function createAIGenSettings(ctx, extras) {
         delBtn.textContent = '删除';
         delBtn.addEventListener('click', () => {
             askConfirm('删除生成条目「' + (entry.name || entry.id) + '」？', () => {
-                getConfig().genModels = entries().filter((item) => item.id !== entry.id);
+                getConfig().genModels = entries().filter((item: Dict) => item.id !== entry.id);
                 saveAIConfig();
                 renderGenList();
                 setSettingsStatus('已删除生成条目', 'ok');
@@ -216,7 +219,7 @@ export function createAIGenSettings(ctx, extras) {
 
     // ---------- 编辑器弹窗 ----------
 
-    function fieldRow(title, desc, ...controlEls) {
+    function fieldRow(title: string, desc: string, ...controlEls: Array<HTMLElement | null>): HTMLElement {
         const row = document.createElement('div');
         row.className = 'set-row';
         const main = document.createElement('div');
@@ -243,7 +246,7 @@ export function createAIGenSettings(ctx, extras) {
     // 多行输入独占一行：塞进 .set-control 会被 210px 定宽压成一条窄缝（还和标题挤在同一行），
     // 请求头 / 请求体模板这种要逐行读的内容根本看不清。沿用设置页「标题一行 + 控件整行」的
     // .set-row-top 结构（style.css 里 `.set-row-top > textarea` 负责撑满宽度）。
-    function fieldStack(title, desc, controlEl) {
+    function fieldStack(title: string, desc: string, controlEl: HTMLElement | null): HTMLElement {
         const row = document.createElement('div');
         row.className = 'set-row-top';
         const main = document.createElement('div');
@@ -263,22 +266,22 @@ export function createAIGenSettings(ctx, extras) {
         return row;
     }
 
-    function groupTitle(text) {
+    function groupTitle(text: string): HTMLElement {
         const title = document.createElement('div');
         title.className = 'set-group-title';
         title.textContent = text;
         return title;
     }
 
-    function openGenEditor(entryId, presetEntry) {
+    function openGenEditor(entryId: string | null, presetEntry?: Dict | null): void {
         const list = entries();
-        const current = entryId ? list.find((item) => item.id === entryId) : null;
+        const current = entryId ? list.find((item: Dict) => item.id === entryId) : null;
         const base = current ? {...current} : normalizeGenModel({...((presetEntry && presetEntry.entry) || {}), id: '', enabled: true}, () => aiNowId('gen-'));
         genEditorState = {editingId: current ? current.id : null, entry: current ? {...current} : null};
 
         const nameCtl = createInput({value: base.name, placeholder: '如 SiliconFlow Kolors', spellcheck: false});
         const kindCtl = createSelect({
-            options: GEN_KINDS.map((kind) => ({value: kind, label: GEN_KIND_LABELS[kind] + '（' + (kind === 'image' ? 'image' : 'video') + '）'})),
+            options: GEN_KINDS.map((kind: string) => ({value: kind, label: (GEN_KIND_LABELS as Record<string, string>)[kind] + '（' + (kind === 'image' ? 'image' : 'video') + '）'})),
             value: base.kind,
         });
         const enabledCtl = createSwitch({checked: base.enabled !== false});
@@ -402,8 +405,8 @@ export function createAIGenSettings(ctx, extras) {
             statusPath: statusPathCtl, doneValue: doneValueCtl, failedValue: failedValueCtl,
             pollInterval: pollIntervalCtl, maxPolls: maxPollsCtl, probePath: probePathCtl,
         };
-        ctx.openAIDialog((genEditorState.editingId ? '编辑生成条目' : '新建生成条目') +
-            (genEditorState.entry && genEditorState.entry.name ? ' · ' + genEditorState.entry.name : ''),
+        ctx.openAIDialog((genEditorState!.editingId ? '编辑生成条目' : '新建生成条目') +
+            (genEditorState!.entry && genEditorState.entry.name ? ' · ' + genEditorState.entry.name : ''),
             [body], [testBtn, statusLine, cancelBtn, saveBtn], {top: true, wide: true});
         // 弹窗里的三个下拉同样走设置页的行式下拉（enhanceSelect）：原生 select 会露出系统下拉，
         // 跟自绘触发器混在一起像两套控件。必须在 openAIDialog 之后增强——wrap 要插进已入 DOM 的节点。
@@ -412,15 +415,15 @@ export function createAIGenSettings(ctx, extras) {
         }
     }
 
-    function isProxyURL(value) {
+    function isProxyURL(value: unknown): boolean {
         return /^(https?|socks5):\/\//i.test(String(value || ''));
     }
 
-    function headersToText(headers) {
-        return (headers || []).map((item) => item.key + ': ' + item.value).join('\n');
+    function headersToText(headers: unknown): string {
+        return ((headers as Dict[]) || []).map((item: Dict) => item.key + ': ' + item.value).join('\n');
     }
 
-    function collectDraft() {
+    function collectDraft(): Dict {
         const c = genEditorControls;
         if (!c) throw new Error('编辑器未初始化');
         return {
@@ -456,10 +459,10 @@ export function createAIGenSettings(ctx, extras) {
         };
     }
 
-    function saveGenEditor(draft, statusLine) {
+    function saveGenEditor(draft: Dict, statusLine: HTMLElement): void {
         try {
             const entry = normalizeGenModel({
-                id: genEditorState.editingId || '',
+                id: genEditorState!.editingId || '',
                 name: draft.name,
                 kind: draft.kind,
                 enabled: draft.enabled,
@@ -492,7 +495,7 @@ export function createAIGenSettings(ctx, extras) {
             if (!entry.name) throw new Error('条目名称为空');
             if (!entry.baseURL) throw new Error('服务地址（baseURL）为空');
             const list = entries();
-            const index = genEditorState.editingId ? list.findIndex((item) => item.id === genEditorState.editingId) : -1;
+            const index = genEditorState!.editingId ? list.findIndex((item) => item.id === genEditorState!.editingId) : -1;
             if (index >= 0) list[index] = entry;
             else list.push(entry);
             getConfig().genModels = list;
@@ -501,11 +504,11 @@ export function createAIGenSettings(ctx, extras) {
             ctx.closeAIDialog();
             setSettingsStatus('已保存生成条目：' + (entry.name || entry.id), 'ok');
         } catch (e) {
-            statusLine.textContent = '保存失败：' + ((e && e.message) || e);
+            statusLine.textContent = '保存失败：' + String((e as Error | null)?.message || e);
         }
     }
 
-    async function testGenConnection(draft, statusLine, testBtn) {
+    async function testGenConnection(draft: Dict, statusLine: HTMLElement, testBtn: HTMLButtonElement): Promise<void> {
         statusLine.textContent = '测试中…';
         testBtn.disabled = true;
         try {
@@ -540,7 +543,7 @@ export function createAIGenSettings(ctx, extras) {
                 ? '测试通过：HTTP ' + resp.status + '，提取到 ' + hit + ' 个产物' + (useAsync ? '（任务型接口请再跑一次真实生成验证轮询）' : '')
                 : 'HTTP ' + resp.status + '，但产物提取路径未命中' + (useAsync ? '（任务型接口提交成功，轮询段请用真实生成验证）' : '——请检查 resultPath');
         } catch (e) {
-            statusLine.textContent = '测试失败：' + ((e && e.message) || e);
+            statusLine.textContent = '测试失败：' + String((e as Error | null)?.message || e);
         } finally {
             testBtn.disabled = false;
         }
@@ -548,9 +551,9 @@ export function createAIGenSettings(ctx, extras) {
 
     // ---------- 导入 / 导出配置 ----------
 
-    async function exportGenConfig() {
-        const includeKeys = !!(document.getElementById('ai-gen-export-keys') &&
-            document.getElementById('ai-gen-export-keys').checked);
+    async function exportGenConfig(): Promise<void> {
+        const includeKeys = !!((document.getElementById('ai-gen-export-keys') as HTMLInputElement | null) &&
+            (document.getElementById('ai-gen-export-keys') as HTMLInputElement).checked);
         const json = JSON.stringify(buildGenConfigExport(entries(), {includeKeys}), null, 2);
         try {
             let path = '';
@@ -568,11 +571,11 @@ export function createAIGenSettings(ctx, extras) {
             await backend.SaveFile(path, json, 'lf', false, 'utf-8');
             setSettingsStatus('生成条目配置已导出：' + path + (includeKeys ? '（含密钥，请妥善保管）' : '（不含密钥）'), 'ok');
         } catch (e) {
-            setSettingsStatus('导出失败：' + ((e && e.message) || e), 'error');
+            setSettingsStatus('导出失败：' + String((e as Error | null)?.message || e), 'error');
         }
     }
 
-    async function importGenConfig() {
+    async function importGenConfig(): Promise<void> {
         if (!backend.ShowOpenFileDialog) {
             setSettingsStatus('当前版本不支持导入对话框', 'error');
             return;
@@ -581,7 +584,7 @@ export function createAIGenSettings(ctx, extras) {
         try {
             path = await backend.ShowOpenFileDialog('导入生成条目配置', '*.json');
         } catch (e) {
-            setSettingsStatus('导入失败：' + ((e && e.message) || e), 'error');
+            setSettingsStatus('导入失败：' + String((e as Error | null)?.message || e), 'error');
             return;
         }
         if (!path) {
@@ -592,18 +595,18 @@ export function createAIGenSettings(ctx, extras) {
         try {
             read = await ctx.readTextFile(path, 4 << 20);
         } catch (e) {
-            setSettingsStatus('导入失败：读取文件出错——' + ((e && e.message) || e), 'error');
+            setSettingsStatus('导入失败：读取文件出错——' + String((e as Error | null)?.message || e), 'error');
             return;
         }
         let incoming;
         try {
             incoming = parseGenConfigImport(read.text, () => aiNowId('gen-'));
         } catch (e) {
-            setSettingsStatus('导入失败：' + ((e && e.message) || e), 'error');
+            setSettingsStatus('导入失败：' + String((e as Error | null)?.message || e), 'error');
             return;
         }
-        const replaceMode = !!(document.getElementById('ai-gen-import-replace') &&
-            document.getElementById('ai-gen-import-replace').checked);
+        const replaceMode = !!((document.getElementById('ai-gen-import-replace') as HTMLInputElement | null) &&
+            (document.getElementById('ai-gen-import-replace') as HTMLInputElement).checked);
         const confirmLabel = replaceMode
             ? '导入 ' + incoming.length + ' 条生成条目，并替换当前全部条目？当前条目将被清除，此操作不可撤销。'
             : '导入 ' + incoming.length + ' 条生成条目？同 id 条目将被覆盖，其余条目保留。';
@@ -625,7 +628,7 @@ export function createAIGenSettings(ctx, extras) {
 
     // ---------- 预设与新建 ----------
 
-    function renderGenPresetSelect() {
+    function renderGenPresetSelect(): void {
         if (!presetSelect) return;
         presetSelect.innerHTML = '';
         for (const preset of GEN_MODEL_PRESETS) {
@@ -636,7 +639,7 @@ export function createAIGenSettings(ctx, extras) {
         }
     }
 
-    function bindGenPane() {
+    function bindGenPane(): void {
         const createBtn = document.getElementById('ai-gen-create');
         const presetAdd = document.getElementById('ai-gen-preset-add');
         const exportBtn = document.getElementById('ai-gen-export');
@@ -648,7 +651,7 @@ export function createAIGenSettings(ctx, extras) {
         if (presetAdd && !presetAdd.dataset.bound) {
             presetAdd.dataset.bound = '1';
             presetAdd.addEventListener('click', () => {
-                const preset = GEN_MODEL_PRESETS.find((item) => item.key === (presetSelect && presetSelect.value)) || GEN_MODEL_PRESETS[0];
+                const preset = GEN_MODEL_PRESETS.find((item: Dict) => item.key === (presetSelect && (presetSelect as HTMLSelectElement).value)) || GEN_MODEL_PRESETS[0];
                 openGenEditor(null, preset);
             });
         }

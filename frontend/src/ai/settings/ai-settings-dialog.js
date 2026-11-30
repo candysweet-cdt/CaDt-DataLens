@@ -6,7 +6,7 @@
 // settingsStatusTimer 为本域私有 let 随域迁入；skillsCache/permissionAudit 经访问器触达。
 
 import {createAIAgentSettings} from '../agent/ai-agent-settings.js';
-import {createAIGenSettings} from '../gen/ai-gen-settings.js';
+import {createAIGenSettings} from '../gen/ai-gen-settings.ts';
 import {createAIModelSettings} from './ai-model-settings.js';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.js';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
