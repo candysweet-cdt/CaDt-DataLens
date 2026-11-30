@@ -106,7 +106,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // （showImagePreview / showImagePreviewMenu / showImageFullscreen / openWidgetFullscreen /
 // openMarkdownImage / closeHostLightbox / lightboxForHost / copyPreviewImage / savePreviewImage，
 // 净 −90）。两份内存态（预览菜单单例、hostLightboxes WeakMap）随迁；deps 6 键。
-const PANEL_BASELINE_LINES = 21888;
+// 21888 → 21842（2026-12-01 AP-17f）：流式状态条的 ticker 与阶段文案拆到 chat/ai-stream-ticker.ts
+// （streamPhaseOf / refreshStreamingPhrase / ensureProcessTicker / stopProcessTicker + ticker
+// 句柄 processTicker，净 −46）。deps 11 键全读（三张待办表 / 会话与流查询 / 人设文案 / 面板节点）。
+const PANEL_BASELINE_LINES = 21842;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -211,6 +214,11 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['lightboxForHost', 'ai/chat/ai-image-preview.ts'],
         ['copyPreviewImage', 'ai/chat/ai-image-preview.ts'],
         ['savePreviewImage', 'ai/chat/ai-image-preview.ts'],
+        // AP-17f：流式状态条 ticker 与阶段文案（句柄随模块走）
+        ['streamPhaseOf', 'ai/chat/ai-stream-ticker.ts'],
+        ['refreshStreamingPhrase', 'ai/chat/ai-stream-ticker.ts'],
+        ['ensureProcessTicker', 'ai/chat/ai-stream-ticker.ts'],
+        ['stopProcessTicker', 'ai/chat/ai-stream-ticker.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -253,6 +261,8 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['openWidgetFullscreen', 'imagePreviewMod.openWidgetFullscreen('],
         ['openMarkdownImage', 'imagePreviewMod.openMarkdownImage('],
         ['closeHostLightbox', 'imagePreviewMod.closeHostLightbox('],
+        ['ensureProcessTicker', 'streamTickerMod.ensureProcessTicker('],
+        ['stopProcessTicker', 'streamTickerMod.stopProcessTicker('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

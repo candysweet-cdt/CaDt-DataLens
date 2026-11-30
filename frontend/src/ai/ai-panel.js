@@ -342,6 +342,7 @@ import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
 import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
 import {createAIMessageRender} from './chat/ai-message-render.ts';
 import {createAIImagePreview} from './chat/ai-image-preview.ts';
+import {createAIStreamTicker} from './chat/ai-stream-ticker.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
 import {
@@ -973,7 +974,6 @@ export function createAIPanel(options) {
     // 归档消息可就地展开回看（只读，不参与请求）。key = session.id，value = 是否展开。
     const archivedFlowOpen = new Map();
     let loadingEarlier = false;
-    let processTicker = 0;
     let pendingEdit = null;
     let attachSeq = 0;
     let appDirPromise = null;
@@ -5761,69 +5761,23 @@ export function createAIPanel(options) {
     // 看板娘文案池与轮换索引见 ai-mascot-phrases.ts（纯逻辑 + 单测护栏），此处只做接线。
 
     // 当前流的工作阶段：等待审批/回答 > 工具执行 > 思考 > 作答 > 往返等待
-    function streamPhaseOf(sessionId, live) {
-        const pendingHere = (map) => {
-            for (const entry of map.values()) {
-                if (entry && entry.session && entry.session.id === sessionId) return true;
-            }
-            return false;
-        };
-        if (pendingHere(pendingApprovals)) return 'approval';
-        if (pendingHere(pendingAsks)) return 'ask';
-        if (pendingHere(pendingEnvCreations)) return 'env';
-        if (live.toolCalls && live.toolCalls.size > 0) return 'tool';
-        const session = sessionById(sessionId);
-        const last = session && session.messages.length ? session.messages[session.messages.length - 1] : null;
-        if (last && last.role === 'tool') return 'tool';
-        if (live.assistant && live.assistant.content) return 'talk';
-        return live.thinkStartedAt ? 'think' : 'wait';
-    }
-
-    // 按 phase 选池刷新状态条文案：phase 只决定用哪组，时间与偏移基准在整条流式内不动，
-    // 换阶段不清零 → 索引随 8 秒 tick 连续漂移；开场随机偏移 → 每次开场第一条都不同。
-    function refreshStreamingPhrase(bar) {
-        const label = bar.querySelector('.ai-streaming-label');
-        if (!label) return;
-        const session = currentSession();
-        const live = session ? streamOf(session.id) : null;
-        if (!live) return;
-        const phase = streamPhaseOf(session.id, live);
-        const now = Date.now();
-        // 兜底：基准/偏移缺失时补一次（正常路径在状态条创建时已定）。
-        if (bar.dataset.phraseBaseAt === undefined) {
-            bar.dataset.phraseBaseAt = String(now);
-            bar.dataset.phraseSalt = String(randomMascotSalt(phrasesForPhase(phase).length));
-        }
-        bar.dataset.phase = phase;
-        const baseAt = Number(bar.dataset.phraseBaseAt) || now;
-        const salt = Number(bar.dataset.phraseSalt) || 0;
-        const phrases = phrasesForPhase(phase);
-        const text = personaText(phrases[mascotPhraseIndex(now - baseAt, salt, phrases.length)]);
-        if (label.textContent !== text) label.textContent = text;
-    }
-
-    function ensureProcessTicker() {
-        if (processTicker || !anyStreaming()) return;
-        processTicker = setInterval(() => {
-            if (!anyStreaming() || !isOpen()) {
-                stopProcessTicker();
-                return;
-            }
-            for (const bar of el.messages.querySelectorAll('.ai-streaming-bar')) {
-                const timer = bar.querySelector('.ai-process-timer');
-                const start = Number(bar.dataset.processStart) || 0;
-                if (timer && start) timer.textContent = aiFormatLiveDuration(Date.now() - start);
-                tickRetryNote(bar);
-                refreshStreamingPhrase(bar);
-            }
-        }, 100);
-    }
-
-    function stopProcessTicker() {
-        if (!processTicker) return;
-        clearInterval(processTicker);
-        processTicker = 0;
-    }
+    // 流式状态条的 ticker 与阶段文案（AP-17f 拆到 chat/ai-stream-ticker.ts）：
+    // ticker 句柄随模块走，宿主只留两个薄转发（渲染时启动、轮结束时收掉）。
+    const streamTickerMod = createAIStreamTicker({
+        pendingApprovals: () => pendingApprovals,
+        pendingAsks: () => pendingAsks,
+        pendingEnvCreations: () => pendingEnvCreations,
+        sessionById: (id) => sessionById(id),
+        currentSession: () => currentSession(),
+        streamOf: (id) => streamOf(id),
+        anyStreaming: () => anyStreaming(),
+        isOpen: () => isOpen(),
+        el: () => el,
+        personaText: (text) => personaText(text),
+        tickRetryNote: (bar) => tickRetryNote(bar),
+    });
+    const ensureProcessTicker = (...args) => streamTickerMod.ensureProcessTicker(...args);
+    const stopProcessTicker = (...args) => streamTickerMod.stopProcessTicker(...args);
 
     // 图片预览 / 全屏灯箱 / 右键菜单（AP-17e 拆到 chat/ai-image-preview.ts）：
     // 两份内存态（预览菜单单例、各宿主灯箱 WeakMap）随模块走，宿主只注入面板容器与对话框三件。
