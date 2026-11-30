@@ -41,8 +41,18 @@ var ownSession struct {
 	startedAt string
 }
 
-// processAliveFn 存活探针，测试可替换。
+// processAliveFn 存活探针，测试可替换。接收完整 Marker 以便校验进程身份（防 PID 复用）。
 var processAliveFn = processAlive
+
+// processIdentitySlack 进程创建时间与标记 StartedAt 的容差：StartedAt 是写标记时的
+// time.Now()，正常略晚于进程创建时间；容差只吸收时钟精度，远小于 PID 复用间隔。
+const processIdentitySlack = 2 * time.Second
+
+// sameProcess 判断一个「仍活着」的进程是否与标记身份一致：进程创建时间明显晚于
+// StartedAt 说明旧 PID 已被另一个进程占用，该标记其实属于早已退出的会话。
+func sameProcess(created, started time.Time) bool {
+	return !created.After(started.Add(processIdentitySlack))
+}
 
 // MarkAlive 登记本次 GUI 会话存活。appdata 不可用或写失败时返回错误，
 // 调用方降级处理（无标记 = 该次崩溃不会触发自愈，功能不受影响）。
@@ -130,7 +140,7 @@ func takeAbandonedAt(root string) (*Marker, bool) {
 			_ = os.Remove(p)
 			continue
 		}
-		if processAliveFn(m.PID) {
+		if markerProcessAlive(m) {
 			continue
 		}
 		if err := os.Remove(p); err != nil {
@@ -139,6 +149,21 @@ func takeAbandonedAt(root string) (*Marker, bool) {
 		return &m, true
 	}
 	return nil, false
+}
+
+// markerProcessAlive 判断标记的属主进程是否真的还在运行。
+// 探针返回 (是否找到进程, 进程创建时间)；创建时间用于识别 PID 复用。
+// StartedAt 解析失败（老版本标记字段异常）时退化为「只信进程存在」，不误杀活实例。
+func markerProcessAlive(m Marker) bool {
+	found, created := processAliveFn(m.PID)
+	if !found {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339Nano, m.StartedAt)
+	if err != nil || created.IsZero() {
+		return true // 拿不到身份信息：保守当作活着，不误清别人的标记
+	}
+	return sameProcess(created, started)
 }
 
 func markerDir(root string) string {

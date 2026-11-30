@@ -8,10 +8,17 @@ import (
 	"time"
 )
 
-// withDeadProbe / withLiveProbe 替换存活探针（defer 恢复）。
+// withDeadProbe 替换存活探针为「进程不存在」（defer 恢复）。
 func withDeadProbe(t *testing.T) {
 	t.Helper()
-	processAliveFn = func(int) bool { return false }
+	processAliveFn = func(int) (bool, time.Time) { return false, time.Time{} }
+	t.Cleanup(func() { processAliveFn = processAlive })
+}
+
+// withProbe 注入自定义存活探针（defer 恢复）。
+func withProbe(t *testing.T, fn func(int) (bool, time.Time)) {
+	t.Helper()
+	processAliveFn = fn
 	t.Cleanup(func() { processAliveFn = processAlive })
 }
 
@@ -52,6 +59,92 @@ func TestTakeAbandonedLiveOwnerKept(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(dir, markerDirName))
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("标记文件应保留（err=%v，剩 %d 项）", err, len(entries))
+	}
+}
+
+func TestTakeAbandonedReusedPID(t *testing.T) {
+	// 标记里的 StartedAt 是 14:23；如今该 PID 已被 17:00 启动的另一进程占用。
+	// 旧实现只看 PID 存在就保留，导致自愈永久跳过——这里必须判定为崩溃并取走。
+	started := time.Date(2026, 11, 30, 14, 23, 39, 0, time.FixedZone("CST", 8*3600))
+	reusedCreate := started.Add(2 * time.Hour) // 远晚于容差
+	withProbe(t, func(int) (bool, time.Time) { return true, reusedCreate })
+
+	dir := t.TempDir()
+	d := filepath.Join(dir, markerDirName)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := Marker{PID: 4242, Exe: "x.exe", Mode: "main", StartedAt: started.Format(time.RFC3339Nano)}
+	data, _ := json.Marshal(m)
+	p := filepath.Join(d, "pid-4242-1.json")
+	_ = os.WriteFile(p, data, 0o644)
+
+	got, crashed := takeAbandonedAt(dir)
+	if !crashed || got == nil || got.PID != 4242 {
+		t.Fatalf("PID 复用（创建时间晚于标记）应判定为上次崩溃并取走：%+v crashed=%v", got, crashed)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("取走后标记文件应删除")
+	}
+}
+
+func TestTakeAbandonedSameIdentityKept(t *testing.T) {
+	// 进程创建时间与标记 StartedAt 一致：确属另一实例在跑，标记必须保留。
+	started := time.Date(2026, 11, 30, 17, 1, 4, 0, time.FixedZone("CST", 8*3600))
+	withProbe(t, func(int) (bool, time.Time) { return true, started })
+
+	dir := t.TempDir()
+	d := filepath.Join(dir, markerDirName)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := Marker{PID: 4242, Exe: "x.exe", Mode: "main", StartedAt: started.Format(time.RFC3339Nano)}
+	data, _ := json.Marshal(m)
+	p := filepath.Join(d, "pid-4242-2.json")
+	_ = os.WriteFile(p, data, 0o644)
+
+	if _, crashed := takeAbandonedAt(dir); crashed {
+		t.Fatal("身份一致（进程创建时间≈StartedAt）的标记不应被取走")
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatal("另一实例的标记应保留")
+	}
+}
+
+func TestTakeAbandonedBadStartedAtKept(t *testing.T) {
+	// StartedAt 无法解析时保守处理：只信「进程存在」，不误清别人的标记。
+	withProbe(t, func(int) (bool, time.Time) { return true, time.Time{} })
+
+	dir := t.TempDir()
+	d := filepath.Join(dir, markerDirName)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "pid-4242-3.json")
+	_ = os.WriteFile(p, []byte(`{"pid":4242,"startedAt":"not-a-time","mode":"main"}`), 0o644)
+
+	if _, crashed := takeAbandonedAt(dir); crashed {
+		t.Fatal("身份信息不可判定时应保守保留标记")
+	}
+}
+
+func TestSameProcessBoundary(t *testing.T) {
+	base := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		created time.Time
+		want    bool
+	}{
+		{"创建早于标记", base.Add(-time.Hour), true},
+		{"创建等于标记", base, true},
+		{"容差内略晚", base.Add(processIdentitySlack - time.Millisecond), true},
+		{"超出容差", base.Add(processIdentitySlack + time.Millisecond), false},
+		{"远超容差", base.Add(time.Hour), false},
+	}
+	for _, c := range cases {
+		if got := sameProcess(c.created, base); got != c.want {
+			t.Errorf("%s: sameProcess=%v want %v", c.name, got, c.want)
+		}
 	}
 }
 

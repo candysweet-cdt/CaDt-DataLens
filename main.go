@@ -194,12 +194,17 @@ func main() {
 		app.createWindow(primary)
 	}
 
+	// 进出主消息循环各留一条带时间戳的日志：进程若在 Run 内部被原生层硬终止
+	// （WebView2/Chromium OOM、外部强杀），只有「进入」没有「返回」，据此可区分
+	// 「Run 内部终止」与「正常/错误返回」——原生层终止既无 panic 堆栈也无 WER。
+	writeAppLog("info", "进入 wails.Run 主消息循环")
 	err := wailsApp.Run()
 	if err != nil {
-		writeAppLog("error", "wails.Run 退出：%v", err)
+		writeAppLog("error", "wails.Run 已返回（错误）：%v", err)
 		// 启动期失败（如 MCP 变体端口被抢）不能静默 exit 0：调用方/启动器需要失败信号。
 		os.Exit(1)
 	}
+	writeAppLog("info", "wails.Run 已返回（正常）")
 	// 兜底落盘：正常路径在最后一个窗口的 WindowClosing 钩子里已经 flush，
 	// 这里覆盖非关窗退出（托盘退出/外部结束）时防抖计时器还没到点的情况。
 	winGeom.flush()
