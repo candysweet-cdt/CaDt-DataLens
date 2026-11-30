@@ -14,7 +14,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.js', import.meta.url)), 'utf8');
-const menusSrc = readFileSync(fileURLToPath(new URL('../../src/editor/editor-export-menus.js', import.meta.url)), 'utf8');
+const menusSrc = readFileSync(fileURLToPath(new URL('../../src/editor/editor-export-menus.ts', import.meta.url)), 'utf8');
 
 function between(startMark, endMark) {
     const a = src.indexOf(startMark);
@@ -74,7 +74,7 @@ test('performDrop center 落点：跨组移动合回、同组只激活，不与�
 });
 
 test('标签右键菜单与标签条工具菜单提供「移动到分组」「合并分组」入口', () => {
-    // 右键菜单（editor-export-menus.js）：复用注入的 moveDocToGroup / mergeEditorGroup
+    // 右键菜单（editor-export-menus.ts）：复用注入的 moveDocToGroup / mergeEditorGroup
     assert.ok(menusSrc.includes("label: '移动到分组'") && menusSrc.includes("label: '合并分组'"),
         '标签右键菜单要有移动到分组 / 合并分组两项');
     assert.ok(menusSrc.includes('deps.moveDocToGroup(doc.id, g.id)') &&

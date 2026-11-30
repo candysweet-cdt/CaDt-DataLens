@@ -16,7 +16,7 @@ import {fileURLToPath} from 'node:url';
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const mdSrc = readFileSync(join(srcRoot, 'core/markdown.js'), 'utf8');
 const splitSrc = readFileSync(join(srcRoot, 'editor/editor-split-preview.js'), 'utf8');
-const exportSrc = readFileSync(join(srcRoot, 'editor/editor-export-menus.js'), 'utf8');
+const exportSrc = readFileSync(join(srcRoot, 'editor/editor-export-menus.ts'), 'utf8');
 
 function slice(text, signature, nextSignature) {
     const start = text.indexOf(signature);
@@ -39,10 +39,10 @@ test('三处 sanitize 都放行 id 属性', () => {
     // core/markdown.js 的 renderMarkdownHtml
     const htmlBody = slice(mdSrc, 'function renderMarkdownHtml(text, env)');
     assert.ok(/ADD_ATTR:\s*\[[^\]]*'id'/.test(htmlBody), 'renderMarkdownHtml 必须放行 id');
-    // editor-export-menus.js 的两处 sanitize
+    // editor-export-menus.ts 的两处 sanitize
     assert.ok(/ADD_ATTR:\s*\[[^\]]*'id'/.test(exportSrc), '导出菜单的 sanitize 必须放行 id');
     assert.equal((exportSrc.match(/ADD_ATTR:\s*\[[^\]]*'id'/g) || []).length, 2,
-        'editor-export-menus.js 两处 sanitize 都要放行 id');
+        'editor-export-menus.ts 两处 sanitize 都要放行 id');
 });
 
 test('预览点击一律 preventDefault，#锚点在容器内滚动', () => {

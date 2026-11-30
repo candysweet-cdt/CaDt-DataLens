@@ -94,7 +94,7 @@ test('接线链完整：split-preview → editor-groups → main → 右键菜�
     const main = read('src/main.js');
     assert.match(main, /get toggleImageInfo\(\) \{ return toggleImageInfo; \},/);
     // 右键菜单入口
-    const menus = read('src/editor/editor-export-menus.js');
+    const menus = read('src/editor/editor-export-menus.ts');
     assert.match(menus, /label: '图片信息', icon: 'info'/);
     assert.match(menus, /deps\.toggleImageInfo && deps\.toggleImageInfo\(doc\)/);
 });

@@ -1,4 +1,4 @@
-// editor-export-menus.js：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
+// editor-export-menus.ts：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
 // Markdown 块级渲染与选区复制（预览反向取源）、SVG→PNG 导出、
 // svg/image/md 预览右键菜单与标签页右键菜单。
 //
@@ -11,13 +11,16 @@ import {iconSvg} from '../core/icons.ts';
 import {MD_PREVIEW_WIDTH_OPTIONS} from '../core/md-preview-width.ts';
 import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 
-export function createEditorExportMenus(deps) {
+// 宿主注入的宽 deps 与 doc / 菜单项动态字段，统一用 Dict 承载。
+type Dict = Record<string, any>;
+
+export function createEditorExportMenus(deps: Dict) {
 
 
 // copyImageBlobToClipboard 把图片 Blob 写入剪贴板（image/png）。
 // svgToPngBlob 把 SVG 文本转成 2x 尺寸的 PNG Blob。
-function svgToPngBlob(svgText) {
-    return new Promise((resolve, reject) => {
+function svgToPngBlob(svgText: string): Promise<Blob> {
+    return new Promise<Blob>((resolve, reject) => {
         const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgText);
         const img = new Image();
         img.onload = () => {
@@ -29,7 +32,7 @@ function svgToPngBlob(svgText) {
                 canvas.width = Math.round(w * scale);
                 canvas.height = Math.round(h * scale);
                 const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                ctx!.drawImage(img, 0, 0, canvas.width, canvas.height);
                 canvas.toBlob((blob) => {
                     if (blob) resolve(blob);
                     else reject(new Error('canvas 转换失败'));
@@ -43,23 +46,23 @@ function svgToPngBlob(svgText) {
     });
 }
 
-function fileStem(name) {
+function fileStem(name: unknown): string {
     const base = deps.baseNameOf(name || '图表');
     const dot = base.lastIndexOf('.');
     return dot > 0 ? base.slice(0, dot) : base;
 }
 
 // showSvgMenu SVG 渲染视图的右键菜单（完整渲染 + 分屏右栏）。
-function showSvgMenu(doc, x, y) {
+function showSvgMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
-    const items = [
+    const items: Dict[] = [
         {label: '导出为 PNG…（2x）', icon: 'save', action: async () => {
             try {
                 const svgText = doc.editor.getText();
                 const blob = await svgToPngBlob(svgText);
-                const dataUrl = await new Promise((resolve) => {
+                const dataUrl = await new Promise<string>((resolve) => {
                     const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result);
+                    reader.onload = () => resolve(String(reader.result || ''));
                     reader.onerror = () => resolve('');
                     reader.readAsDataURL(blob);
                 });
@@ -74,7 +77,7 @@ function showSvgMenu(doc, x, y) {
                 await deps.backend.SaveDataURL(dest, dataUrl);
                 deps.flash('已导出 PNG：' + deps.baseNameOf(dest));
             } catch (e) {
-                deps.flash('导出失败：' + (e && e.message || e), true);
+                deps.flash('导出失败：' + String((e as Error | null)?.message || e), true);
             }
         }},
         {label: '复制图片', icon: 'copy', action: async () => {
@@ -83,7 +86,7 @@ function showSvgMenu(doc, x, y) {
                 const ok = await copyImageBlobToClipboard(blob);
                 deps.flash(ok ? '已复制图片' : '剪贴板不支持图片', !ok);
             } catch (e) {
-                deps.flash('复制失败：' + (e && e.message || e), true);
+                deps.flash('复制失败：' + String((e as Error | null)?.message || e), true);
             }
         }},
         {sep: true},
@@ -95,9 +98,9 @@ function showSvgMenu(doc, x, y) {
 }
 
 // showImageMenu 图片视图的右键菜单。
-function showImageMenu(doc, x, y) {
+function showImageMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
-    const items = [
+    const items: Dict[] = [
         {label: '另存为…', icon: 'save', disabled: !doc.path, action: async () => {
             let dest = '';
             try {
@@ -110,7 +113,7 @@ function showImageMenu(doc, x, y) {
                 await deps.backend.CopyFileTo(doc.path, dest);
                 deps.flash('已另存为：' + deps.baseNameOf(dest));
             } catch (e) {
-                deps.flash('另存为失败：' + (e && e.message || e), true);
+                deps.flash('另存为失败：' + String((e as Error | null)?.message || e), true);
             }
         }},
         {label: '复制图片', icon: 'copy', action: async () => {
@@ -120,7 +123,7 @@ function showImageMenu(doc, x, y) {
                 const ok = await copyImageBlobToClipboard(blob);
                 deps.flash(ok ? '已复制图片' : '剪贴板不支持图片', !ok);
             } catch (e) {
-                deps.flash('复制失败：' + (e && e.message || e), true);
+                deps.flash('复制失败：' + String((e as Error | null)?.message || e), true);
             }
         }},
         {sep: true},
@@ -134,11 +137,11 @@ function showImageMenu(doc, x, y) {
 }
 
 // showMdPreviewMenu Markdown 预览区的右键菜单：常用操作 + 预览宽度调整。
-function showMdPreviewMenu(doc, x, y) {
+function showMdPreviewMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
-    const selText = String(window.getSelection ? window.getSelection().toString() : '');
-    const widthOptions = MD_PREVIEW_WIDTH_OPTIONS;
-    const items = [
+    const selText = String(window.getSelection ? window.getSelection()?.toString() || '' : '');
+    const widthOptions: Array<[string, string]> = MD_PREVIEW_WIDTH_OPTIONS;
+    const items: Dict[] = [
         {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !selText, submenu: [
             {label: '纯文本', action: () => deps.copyText(selText, '所选文本')},
             {label: '富文本', action: async () => {
@@ -181,19 +184,19 @@ function showMdPreviewMenu(doc, x, y) {
     deps.ctxMenu.open(items, x, y);
 }
 
-function showTabMenu(doc, x, y) {
+function showTabMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
     const g0 = deps.groupOfDoc(doc.id);
     const gdocs = g0 ? deps.groupDocs(g0) : deps.docs.slice();
-    const groups = (deps.editorGroups ? deps.editorGroups() : []).filter((g) => g.docIds.length && g !== g0);
-    const labelOf = (g) => {
-        const active = deps.docs.find((d) => d.id === g.activeId) || deps.groupDocs(g)[0];
+    const groups: Dict[] = (deps.editorGroups ? deps.editorGroups() : []).filter((g: Dict) => g.docIds.length && g !== g0);
+    const labelOf = (g: Dict): string => {
+        const active = deps.docs.find((d: Dict) => d.id === g.activeId) || deps.groupDocs(g)[0];
         return (active && active.name) || '分组 ' + g.id;
     };
     const idx = gdocs.indexOf(doc);
-    const others = gdocs.filter((d) => d !== doc);
+    const others = gdocs.filter((d: Dict) => d !== doc);
     const left = gdocs.slice(0, Math.max(0, idx));
-    const clean = gdocs.filter((d) => !d.dirty);
+    const clean = gdocs.filter((d: Dict) => !d.dirty);
     const hasPath = !!doc.path;
     deps.ctxMenu.open([
         {label: '关闭', shortcut: 'Ctrl+W / Shift+点击', icon: 'close', action: () => deps.requestCloseDoc(doc)},
@@ -218,11 +221,11 @@ function showTabMenu(doc, x, y) {
             title: '只影响当前标签，与编辑器全局只读锁互不干扰',
             action: () => deps.setDocReadOnly(doc, !isTabReadOnlyLocked(doc)),
         }]),
-        {label: '与另一个标签页比较…', icon: 'doc', disabled: gdocs.filter((d) => d.path && !d.binary).length < 2, action: () => deps.openDiffDialog(doc.path)},
+        {label: '与另一个标签页比较…', icon: 'doc', disabled: gdocs.filter((d: Dict) => d.path && !d.binary).length < 2, action: () => deps.openDiffDialog(doc.path)},
         ...deps.aiReferenceFileMenuItems(doc),
         {sep: true},
         // 分屏合回：把本标签移到其他分组 / 把本标签所在整组合并到目标组。单组时无目标，置灰。
-        {label: '移动到分组', icon: 'view-split', disabled: !groups.length || !deps.moveDocToGroup, submenu: groups.map((g) => ({
+        {label: '移动到分组', icon: 'view-split', disabled: !groups.length || !deps.moveDocToGroup, submenu: groups.map((g: Dict) => ({
             label: labelOf(g),
             action: () => deps.moveDocToGroup(doc.id, g.id),
         }))},
@@ -238,10 +241,10 @@ function showTabMenu(doc, x, y) {
 
 // renderMarkdownBlocks 按顶层块渲染 Markdown，并用 data-md-start/end
 // 标注每块对应的源码行区间（0 基，含头不含尾），供预览选区反向取 md 源码。
-function renderMarkdownBlocks(text) {
+function renderMarkdownBlocks(text: string): Dict[] {
     const env = {};
     const tokens = deps.markdownRenderer.parse(text || '', env);
-    const blocks = [];
+    const blocks: Dict[] = [];
     let i = 0;
     while (i < tokens.length) {
         const start = i;
@@ -264,7 +267,7 @@ function renderMarkdownBlocks(text) {
     return blocks;
 }
 
-function markdownBlockHash(html) {
+function markdownBlockHash(html: string): string {
     let hash = 2166136261 >>> 0;
     for (let i = 0; i < html.length; i++) {
         hash ^= html.charCodeAt(i);
@@ -273,15 +276,15 @@ function markdownBlockHash(html) {
     return hash.toString(36) + ':' + html.length.toString(36);
 }
 
-function sanitizeMarkdownSegment(html) {
+function sanitizeMarkdownSegment(html: string): string {
     return DOMPurify.sanitize(html, {
         USE_PROFILES: {html: true, mathMl: true, svg: true},
         ADD_ATTR: ['target', 'rel', 'id'],
     });
 }
 
-function renderMarkdownBlocksHtml(text) {
-    let blocks;
+function renderMarkdownBlocksHtml(text: string): string {
+    let blocks: Dict[];
     try {
         blocks = renderMarkdownBlocks(text);
     } catch (e) {
@@ -306,7 +309,7 @@ function renderMarkdownBlocksHtml(text) {
 
 // patchMarkdownPreview 复用未变化块的 DOM，只更新行区间或替换变化块；
 // 任一块缺少源码行区间（无法安全对齐）时返回 false，调用方回退整页渲染。
-function patchMarkdownPreview(doc) {
+function patchMarkdownPreview(doc: Dict): boolean {
     const body = doc && doc.previewBody;
     if (!body) return false;
     let blocks;
@@ -315,9 +318,9 @@ function patchMarkdownPreview(doc) {
     } catch (e) {
         return false;
     }
-    if (blocks.some((block) => block.start == null || block.end == null)) return false;
-    const oldEls = Array.from(body.children);
-    if (oldEls.some((el) => !el.classList || !el.classList.contains('md-block'))) return false;
+    if (blocks.some((block: Dict) => block.start == null || block.end == null)) return false;
+    const oldEls: HTMLElement[] = Array.from(body.children as HTMLCollectionOf<HTMLElement>);
+    if (oldEls.some((el: Element) => !el.classList || !el.classList.contains('md-block'))) return false;
     for (let i = 0; i < blocks.length; i++) {
         const block = blocks[i];
         let el = oldEls[i];
@@ -340,7 +343,7 @@ function patchMarkdownPreview(doc) {
 }
 
 // rangeIntersectsNode 判断选区 range 是否与节点内容相交。
-function rangeIntersectsNode(range, node) {
+function rangeIntersectsNode(range: Range, node: Node): boolean {
     try {
         const nr = document.createRange();
         nr.selectNodeContents(node);
@@ -353,12 +356,12 @@ function rangeIntersectsNode(range, node) {
 
 // copySelectedMarkdown 把预览选区还原成对应的 markdown 源码行并复制。
 // 精度是块级：选中段落的任何部分都会取回该块（及跨到的最后一个块）的完整源码行。
-function copySelectedMarkdown(doc) {
+function copySelectedMarkdown(doc: Dict): boolean {
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return false;
     const range = sel.getRangeAt(0);
-    const blocks = doc.previewBody ? Array.from(doc.previewBody.querySelectorAll('.md-block[data-md-start]')) : [];
-    const hit = blocks.filter((b) => rangeIntersectsNode(range, b));
+    const blocks: HTMLElement[] = doc.previewBody ? Array.from(doc.previewBody.querySelectorAll('.md-block[data-md-start]')) as HTMLElement[] : [];
+    const hit = blocks.filter((b: HTMLElement) => rangeIntersectsNode(range, b));
     if (!hit.length) return false;
     const start = Number(hit[0].dataset.mdStart);
     const end = Number(hit[hit.length - 1].dataset.mdEnd);
@@ -369,7 +372,7 @@ function copySelectedMarkdown(doc) {
 }
 
 // getSelectionHtml 取当前选区的 HTML 片段（支持多选区）。
-function getSelectionHtml(sel) {
+function getSelectionHtml(sel: Selection | null): string {
     if (!sel || !sel.rangeCount) return '';
     const container = document.createElement('div');
     for (let i = 0; i < sel.rangeCount; i++) {
@@ -380,13 +383,13 @@ function getSelectionHtml(sel) {
 
 // copySelectionRich 富文本复制：同时写入 text/html 与 text/plain，
 // 粘到 Word/微信等会保留渲染样式。Clipboard API 不可用时回退临时选区 + execCommand。
-async function copySelectionRich() {
+async function copySelectionRich(): Promise<boolean> {
     const sel = window.getSelection();
     const plain = sel ? sel.toString() : '';
     if (!plain) return false;
     const html = getSelectionHtml(sel);
     try {
-        if (navigator.clipboard && window.ClipboardItem) {
+        if (navigator.clipboard && (window as unknown as Dict).ClipboardItem) {
             await navigator.clipboard.write([new ClipboardItem({
                 'text/html': new Blob([html], {type: 'text/html'}),
                 'text/plain': new Blob([plain], {type: 'text/plain'}),
@@ -403,10 +406,10 @@ async function copySelectionRich() {
         const range = document.createRange();
         range.selectNodeContents(holder);
         const tmpSel = window.getSelection();
-        tmpSel.removeAllRanges();
-        tmpSel.addRange(range);
+        tmpSel!.removeAllRanges();
+        tmpSel!.addRange(range);
         const ok = document.execCommand('copy');
-        tmpSel.removeAllRanges();
+        tmpSel!.removeAllRanges();
         holder.remove();
         if (ok) return true;
     } catch (e) {}

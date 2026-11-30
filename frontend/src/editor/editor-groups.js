@@ -15,7 +15,7 @@ import {createEditorSplitPreview} from './editor-split-preview.js';
 import {createEditorBrowserTab} from './editor-browser-tab.js';
 import {createEditorSqlView} from './editor-sql-view.ts';
 import {createEditorDocExtras} from './editor-doc-extras.ts';
-import {createEditorExportMenus} from './editor-export-menus.js';
+import {createEditorExportMenus} from './editor-export-menus.ts';
 import {createEditorPluginView} from './editor-plugin-view.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
@@ -235,7 +235,7 @@ const scheduleGitGutter = (...a) => docExtras.scheduleGitGutter(...a);
 const expandAllWithGuard = (...a) => docExtras.expandAllWithGuard(...a);
 const setupTreeContextMenu = (...a) => docExtras.setupTreeContextMenu(...a);
 
-// ---- Markdown 块渲染与导出菜单域（editor-export-menus.js） ----
+// ---- Markdown 块渲染与导出菜单域（editor-export-menus.ts） ----
 const menusDeps = Object.create(deps);
 menusDeps.renderMarkdownPreview = (...a) => renderMarkdownPreview(...a);
 menusDeps.updateStatus = (...a) => updateStatus(...a);
