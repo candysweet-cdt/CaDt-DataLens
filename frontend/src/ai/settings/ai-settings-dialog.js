@@ -10,9 +10,9 @@ import {createAIGenSettings} from '../gen/ai-gen-settings.js';
 import {createAIModelSettings} from './ai-model-settings.js';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.js';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
-import {createAIPreferenceSettings} from './ai-preference-settings.js';
+import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
-import {createAISettingsIO} from './ai-settings-io.js';
+import {createAISettingsIO} from './ai-settings-io.ts';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';
 import {
     AI_INJECT_OPTION_MAP, AI_DEFAULT_SYSTEM_PROMPT, AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, AI_PRESETS,

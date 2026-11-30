@@ -5,7 +5,10 @@ import {
 } from '../core/ai-constants.js';
 import {iconSvg} from '../../core/icons.ts';
 
-export function createAIPreferenceSettings(ctx, extras) {
+// 宿主注入的宽配置对象（ctx / extras / opt / 配置项），逐字段在消费处收窄。
+type Dict = Record<string, any>;
+
+export function createAIPreferenceSettings(ctx: Dict, extras: Dict) {
 
     const opt = ctx.opt;
     const flash = ctx.flash;
@@ -20,12 +23,12 @@ export function createAIPreferenceSettings(ctx, extras) {
 // 状态条（宿主）经 extras 注入
     const setSettingsStatus = extras.setSettingsStatus;
 
-    function renderPreferenceSettings() {
+    function renderPreferenceSettings(): void {
         if (!opt.prefs) return;
         opt.prefs.innerHTML = '';
         const prefs = getConfig().preferences || [];
         const query = opt.prefFilter ? String(opt.prefFilter.value || '').trim().toLowerCase() : '';
-        const shown = query ? prefs.filter((pref) => String(pref.text).toLowerCase().includes(query)) : prefs;
+        const shown = query ? prefs.filter((pref: Dict) => String(pref.text).toLowerCase().includes(query)) : prefs;
         if (!prefs.length) {
             const empty = document.createElement('div');
             empty.className = 'ai-pref-empty';
@@ -63,7 +66,7 @@ export function createAIPreferenceSettings(ctx, extras) {
                 remove.setAttribute('aria-label', '删除');
                 remove.innerHTML = iconSvg('close', 12);
                 remove.addEventListener('click', () => {
-                    getConfig().preferences = getConfig().preferences.filter((item) => item.id !== pref.id);
+                    getConfig().preferences = getConfig().preferences.filter((item: Dict) => item.id !== pref.id);
                     saveAIConfig();
                     renderPreferenceSettings();
                     flash('已删除偏好：' + pref.text);
@@ -83,27 +86,28 @@ export function createAIPreferenceSettings(ctx, extras) {
         if (opt.prefAdd) opt.prefAdd.disabled = prefs.length >= AI_PREF_LIMIT;
     }
 
-    function submitPreferenceText(title, value, okLabel, onSubmit) {
-        const validate = (raw) => {
+    function submitPreferenceText(title: unknown, value: unknown, okLabel: unknown,
+                                  onSubmit: (text: string) => void): void {
+        const validate = (raw: unknown): string => {
             const text = String(raw || '').trim();
             if (!text) throw new Error('偏好内容不能为空');
             if (text.length > AI_PREF_TEXT_LIMIT) throw new Error('偏好最多 ' + AI_PREF_TEXT_LIMIT + ' 字符');
             return text;
         };
         if (showNameDialog) {
-            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, onSubmit: (raw) => onSubmit(validate(raw))});
+            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, onSubmit: (raw: unknown) => onSubmit(validate(raw))});
             return;
         }
-        const raw = window.prompt(title, value || '');
+        const raw = window.prompt(String(title || ''), String(value || ''));
         if (raw == null) return;
         try {
             onSubmit(validate(raw));
         } catch (e) {
-            flash((e && e.message) || String(e), true);
+            flash(String((e as Error | null)?.message || e), true);
         }
     }
 
-    function editPreference(pref) {
+    function editPreference(pref: Dict): void {
         submitPreferenceText('编辑偏好', pref.text, '保存', (text) => {
             pref.text = text;
             pref.updatedAt = Date.now();
@@ -112,13 +116,13 @@ export function createAIPreferenceSettings(ctx, extras) {
         });
     }
 
-    function addPreference() {
+    function addPreference(): void {
         if ((getConfig().preferences || []).length >= AI_PREF_LIMIT) {
             flash('偏好数量已达上限（' + AI_PREF_LIMIT + ' 条）', true);
             return;
         }
         submitPreferenceText('添加偏好', '', '添加', (text) => {
-            if (getConfig().preferences.some((pref) => pref.text === text)) throw new Error('已存在相同偏好');
+            if (getConfig().preferences.some((pref: Dict) => pref.text === text)) throw new Error('已存在相同偏好');
             getConfig().preferences.push({
                 id: aiNowId('pref-'),
                 text,
@@ -132,13 +136,13 @@ export function createAIPreferenceSettings(ctx, extras) {
     }
 
 
-    function aiAddUnique(list, value) {
+    function aiAddUnique(list: unknown, value: unknown): void {
         if (!Array.isArray(list) || !value) return;
         const key = aiPathKey(value);
         if (!list.some((item) => aiPathKey(item) === key)) list.push(value);
     }
 
-    function renderPresetSelect() {
+    function renderPresetSelect(): void {
         if (!opt.preset) return;
         opt.preset.innerHTML = '';
         for (const preset of AI_PRESETS) {
@@ -149,7 +153,7 @@ export function createAIPreferenceSettings(ctx, extras) {
         }
     }
 
-    function refreshPromptSettings() {
+    function refreshPromptSettings(): void {
         if (!opt.prompt) return;
         const previous = opt.prompt.value;
         opt.prompt.innerHTML = '';
@@ -167,7 +171,7 @@ export function createAIPreferenceSettings(ctx, extras) {
         if (opt.promptDel) opt.promptDel.disabled = !selected || !!selected.builtin;
     }
 
-    function addPresetProfile() {
+    function addPresetProfile(): void {
         if (!opt.preset) return;
         const preset = AI_PRESETS.find((item) => item.id === opt.preset.value);
         if (!preset) return;

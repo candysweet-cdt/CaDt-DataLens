@@ -102,7 +102,7 @@ const HOSTS = [
             'editor/markdown-mermaid.ts',
             'settings/settings-pane-run.ts',
             'settings/settings-pane-plugins.js',
-            'settings/settings-pane-envvars.js',
+            'settings/settings-pane-envvars.ts',
             'settings/settings-pane-lang.ts',
         ],
     },
@@ -154,9 +154,9 @@ const HOSTS = [
         host: 'ai/settings/ai-settings-dialog.js',
         modules: [
             'ai/security/ai-permission-settings.js',
-            'ai/settings/ai-preference-settings.js',
+            'ai/settings/ai-preference-settings.ts',
             'ai/settings/ai-model-settings.js',
-            'ai/settings/ai-settings-io.js',
+            'ai/settings/ai-settings-io.ts',
         ],
     },
     {

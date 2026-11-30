@@ -16,7 +16,10 @@ import {
     normalizePersona,
 } from '../core/ai-persona.js';
 
-export function createAISettingsIO(ctx, extras) {
+// 宿主注入的宽对象与导入文件的动态字段，统一用 Dict 承载，逐字段收窄。
+type Dict = Record<string, any>;
+
+export function createAISettingsIO(ctx: Dict, extras: Dict) {
 
     const opt = ctx.opt;
     const flash = ctx.flash;
@@ -34,36 +37,36 @@ export function createAISettingsIO(ctx, extras) {
 
     // scope: 'accounts' = 只导账号模型（profiles + genModels，供模型面板）；
     //        'all'      = 导出整份 AI 配置（含其他面板设置，供 AI 助手面板）。
-    function exportAIConfig(scope) {
+    function exportAIConfig(scope: string): void {
         const includeKeys = !!(opt.exportKeys && opt.exportKeys.checked);
         // 个性化含用户称呼 / 长期指令 / 人设正文，属个人内容：默认不导出，显式勾选才带
         const includePersona = !!(opt.exportPersona && opt.exportPersona.checked);
         const all = scope !== 'accounts';
-        const data = {
+        const data: Dict = {
             version: 1,
             exportedAt: new Date().toISOString(),
             scope: all ? 'all' : 'accounts',
-            profiles: getConfig().profiles.map((profile) => ({
+            profiles: getConfig().profiles.map((profile: Dict) => ({
                 ...profile,
                 apiKey: includeKeys ? profile.apiKey : '',
                 // 额度查询的覆盖密钥与账号 apiKey 同一脱敏语义（随 includeKeys 开关）
                 usage: profile.usage ? {...profile.usage, apiKey: includeKeys ? profile.usage.apiKey : ''} : profile.usage,
             })),
             // 生成条目（生图/视频）：密钥与账号 apiKey 同一脱敏语义
-            genModels: (getConfig().genModels || []).map((entry) => ({
+            genModels: (getConfig().genModels || []).map((entry: Dict) => ({
                 ...entry,
                 apiKey: includeKeys ? entry.apiKey : '',
             })),
         };
         if (all) Object.assign(data, {
-            prompts: getConfig().prompts.map((prompt) => ({
+            prompts: getConfig().prompts.map((prompt: Dict) => ({
                 id: prompt.id,
                 name: prompt.name,
                 content: prompt.content,
                 builtin: !!prompt.builtin,
             })),
             activePromptId: getConfig().activePromptId,
-            preferences: getConfig().preferences.map((pref) => ({
+            preferences: getConfig().preferences.map((pref: Dict) => ({
                 id: pref.id,
                 text: pref.text,
                 source: pref.source,
@@ -117,12 +120,12 @@ export function createAISettingsIO(ctx, extras) {
             await backend.SaveFile(path, json, 'lf', false, 'utf-8');
             flash('AI 配置已导出：' + path);
         };
-        save().catch((e) => flash('导出失败：' + ((e && e.message) || e), true));
+        save().catch((e) => flash('导出失败：' + String((e as Error | null)?.message || e), true));
     }
 
     // scope: 'accounts' = 只合并账号模型（供模型面板）；'all' = 合并整份 AI 配置。
     // 两个入口都按 scope 决定合并范围，与文件里实际有哪些字段解耦，行为可预期。
-    async function importAIConfig(scope) {
+    async function importAIConfig(scope: string): Promise<void> {
         const all = scope !== 'accounts';
         if (!backend.ShowOpenFileDialog) {
             flash('当前版本不支持导入对话框', true);
@@ -135,13 +138,13 @@ export function createAISettingsIO(ctx, extras) {
                 return;
             }
             const read = await readTextFile(path, 4 << 20);
-            const data = JSON.parse(read.text);
+            const data = JSON.parse(read.text) as Dict;
             if (!data || typeof data !== 'object') throw new Error('配置格式无效');
             let importedProfiles = 0;
             for (const raw of Array.isArray(data.profiles) ? data.profiles : []) {
                 const profile = normalizeProfile(raw, getConfig().profiles.length);
                 if (!profile) continue;
-                const existing = getConfig().profiles.find((item) => item.id === profile.id);
+                const existing = getConfig().profiles.find((item: Dict) => item.id === profile.id);
                 if (existing) {
                     const keepKey = existing.apiKey;
                     // 额度覆盖密钥与主 key 同语义：导入空值时保留本机旧值（脱敏导出的配置能无损回灌）
@@ -160,7 +163,7 @@ export function createAISettingsIO(ctx, extras) {
                 for (const raw of Array.isArray(data.prompts) ? data.prompts : []) {
                 if (!raw || !aiTextOf(raw.id) || !aiTextOf(raw.content).trim()) continue;
                 if (String(raw.id).startsWith('builtin-')) continue;
-                const existing = getConfig().prompts.find((item) => item.id === raw.id);
+                const existing = getConfig().prompts.find((item: Dict) => item.id === raw.id);
                 if (existing) {
                     if (existing.builtin) continue;
                     existing.name = aiTextOf(raw.name) || existing.name;
@@ -181,7 +184,7 @@ export function createAISettingsIO(ctx, extras) {
                 if (!raw || typeof raw !== 'object') continue;
                 const text = aiTextOf(raw.text).trim().slice(0, AI_PREF_TEXT_LIMIT);
                 if (!text) continue;
-                if (getConfig().preferences.some((pref) => pref.text === text)) continue;
+                if (getConfig().preferences.some((pref: Dict) => pref.text === text)) continue;
                 if (getConfig().preferences.length >= AI_PREF_LIMIT) break;
                 getConfig().preferences.push({
                     id: aiTextOf(raw.id) || aiNowId('pref-'),
@@ -240,7 +243,7 @@ export function createAISettingsIO(ctx, extras) {
             for (const raw of Array.isArray(data.genModels) ? data.genModels : []) {
                 if (!raw || typeof raw !== 'object') continue;
                 const entry = normalizeGenModel(raw, () => aiNowId('gen-'));
-                const existing = (getConfig().genModels || []).find((item) => item.id === entry.id);
+                const existing = (getConfig().genModels || []).find((item: Dict) => item.id === entry.id);
                 if (existing) {
                     const keepKey = existing.apiKey;
                     Object.assign(existing, entry);
@@ -251,10 +254,10 @@ export function createAISettingsIO(ctx, extras) {
                 importedGenModels++;
             }
             if (importedGenModels) extras.refreshSettingsPane();
-            if (!getConfig().profiles.some((profile) => profile.id === getConfig().activeProfileId)) {
+            if (!getConfig().profiles.some((profile: Dict) => profile.id === getConfig().activeProfileId)) {
                 getConfig().activeProfileId = getConfig().profiles[0] ? getConfig().profiles[0].id : '';
             }
-            const activeAccount = getConfig().profiles.find((profile) => profile.id === getConfig().activeProfileId);
+            const activeAccount = getConfig().profiles.find((profile: Dict) => profile.id === getConfig().activeProfileId);
             if (activeAccount) {
                 if (!findModelEntry(activeAccount, getConfig().activeModelId)) {
                     getConfig().activeModelId = resolveModelId(activeAccount, activeAccount.lastModelId, '');
@@ -294,7 +297,7 @@ export function createAISettingsIO(ctx, extras) {
             if (isOpen()) renderMessages(true);
             extras.setSettingsStatus('已导入 ' + importedProfiles + ' 个模型账号' + (all ? '及 AI 配置' : ''), 'ok');
         } catch (e) {
-            flash('导入失败：' + ((e && e.message) || e), true);
+            flash('导入失败：' + String((e as Error | null)?.message || e), true);
         }
     }
 
