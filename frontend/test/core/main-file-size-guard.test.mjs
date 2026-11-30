@@ -89,7 +89,10 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       6551 → 6496（2026-12 MB11 部分）：quick-switch 窗口/草稿层数据源（缓存状态 +
 //       refreshWindowSwitchEntries/windowSwitchEntries/refreshScratchEntries/scratchMtimeText/
 //       scratchSwitchEntries 共 5 函数）拆到 shell/quick-switch-entries.ts，main 只留工厂接线。
-const MAIN_BASELINE_LINES = 6496;
+//       6496 → 6452（2026-12 MB10）：关窗/退出确认（closeReasonsText + 三个
+//       onWindow 订阅：close-choice/confirm-close/app-quit-request）拆到 shell/window-close.ts，
+//       main 只留 installWindowCloseHandlers 接线。
+const MAIN_BASELINE_LINES = 6452;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -199,6 +202,8 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['refreshScratchEntries', 'shell/quick-switch-entries.ts'],
         ['scratchMtimeText', 'shell/quick-switch-entries.ts'],
         ['scratchSwitchEntries', 'shell/quick-switch-entries.ts'],
+        // MB10（2026-12）：关窗/退出确认拆出
+        ['closeReasonsText', 'shell/window-close.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

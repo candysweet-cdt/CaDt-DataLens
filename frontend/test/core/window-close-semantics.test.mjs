@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.js', import.meta.url)), 'utf8');
 const aiPanelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
+const closeSrc = readFileSync(fileURLToPath(new URL('../../src/shell/window-close.ts', import.meta.url)), 'utf8');
 const appActionsSrc = readFileSync(fileURLToPath(new URL('../../src/shell/app-actions.ts', import.meta.url)), 'utf8');
 
 // 从函数声明截到所属函数结束（顶层 `}` 或 4 空格缩进的 `}`）。
@@ -43,9 +44,9 @@ test('AI 浮窗关闭兜底不退出整个应用', () => {
 
 test('显式退出走应用级退出请求（确认后 ForceQuitAll）', () => {
     // Go 的 QuitApp 汇总全部窗口风险后发 app-quit-request；前端确认后调 ForceQuitAll。
-    const start = mainSrc.indexOf("appEvents.onWindow('app-quit-request'");
+    const start = closeSrc.indexOf("appEvents.onWindow('app-quit-request'");
     assert.ok(start >= 0, '找不到 app-quit-request 处理器');
-    assert.match(mainSrc.slice(start, start + 900), /backend\.ForceQuitAll/);
+    assert.match(closeSrc.slice(start, start + 900), /backend\.ForceQuitAll/);
 
     const exitStart = appActionsSrc.indexOf('function exitApp()');
     assert.ok(exitStart >= 0, '找不到 exitApp');

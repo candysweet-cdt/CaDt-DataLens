@@ -1,4 +1,5 @@
 import 'katex/dist/katex.min.css';
+import {installWindowCloseHandlers} from './shell/window-close.ts';
 import {createQuickSwitchEntries} from './shell/quick-switch-entries.ts';
 import {els} from './shell/dom-refs.ts';
 import {APP_SETTING_RULES} from './core/setting-rules.ts';
@@ -6326,57 +6327,11 @@ if (rt) {
         } catch (e) {}
         return routerResult;
     });
-    // 关窗/退出确认文案（Go 侧 beforeClose 与显式退出共用同一份理由）。
-    // 来源分组：AI 回合 / 后台命令作业 / 终端；terms 只数 shell 里有活命令进程的终端。
-    // ===== 关窗 / 退出确认（confirm-close / app-quit-request）=====
-    function closeReasonsText(r, actionWord) {
-        const bgJobs = Number(r.bgJobs) || 0;
-        const terms = Number(r.terms) || 0;
-        const active = [];
-        if (r.aiRunning) active.push('AI 会话正在进行中');
-        if (bgJobs > 0) active.push(bgJobs + ' 个 AI 后台命令仍在运行');
-        if (terms > 0) active.push(terms + ' 个终端正在执行任务');
-        if (!active.length) return '';
-        return (r.dirty ? '有未保存的修改，且 ' : '') + active.join('，') +
-            '；' + actionWord + '将终止这些任务' + (r.dirty ? '并丢弃未保存的修改' : '') + '。';
-    }
-
-    // close-choice：ask 模式点 X 的三选一（取消 / 退出应用 / 最小化到托盘）。勾选「不再询问」
-    // 即把 closeAction 改成所选值并 applySettings（统一落盘通道），之后点 X 直接执行不再弹框。
-    const rememberClose = (remember, value) => { if (remember) { settings.closeAction = value; applySettings(); } };
-    appEvents.onWindow('close-choice', (reasons) => {
-        flushCsvCellEditor();
-        if (memoFlushHook) memoFlushHook();
-        openCloseConfirmDialog(closeReasonsText(reasons || {}, '退出'), {
-            cancel: () => {},
-            exit: (remember) => { rememberClose(remember, 'exit'); if (backend.ForceQuitAll) backend.ForceQuitAll(); },
-            tray: (remember) => { rememberClose(remember, 'tray'); if (backend.MinimizeToTray) backend.MinimizeToTray(); },
-        });
-    });
-    appEvents.onWindow('confirm-close', (reasons) => {
-        flushCsvCellEditor();
-        // 快捷便签：挂着的防抖保存在弹确认框前先落盘（自动保存语义，之后无论选哪个退出按钮都不丢）
-        if (memoFlushHook) memoFlushHook();
-        const message = closeReasonsText(reasons || {}, '关闭');
-        if (message) {
-            openConfirmDialog(
-                message,
-                () => { if (backend.ForceClose) backend.ForceClose(); },
-                '终止并关闭', '关闭', 'danger');
-            return;
-        }
-        openConfirmDialog(undefined, undefined, undefined, undefined, 'danger');
-    });
-    // 显式退出（菜单/托盘）：Go 汇总全部窗口的风险后发来；确认后一次关闭所有窗口。
-    appEvents.onWindow('app-quit-request', (reasons) => {
-        flushCsvCellEditor();
-        if (memoFlushHook) memoFlushHook();
-        const message = closeReasonsText(reasons || {}, '退出');
-        openConfirmDialog(
-            message || '确定退出应用？',
-            () => { if (backend.ForceQuitAll) backend.ForceQuitAll(); },
-            '退出', '退出应用', 'danger');
-    });
+// 关窗/退出确认（MB10）：shell/window-close.ts，安装三个窗口事件订阅。
+installWindowCloseHandlers({
+  appEvents, backend, flushCsvCellEditor, memoFlushHook, openCloseConfirmDialog, openConfirmDialog, applySettings,
+  get settings() { return settings; },
+});
     // 外部优雅退出（--quit 经单实例转发，重建脚本在替换 exe 前调用）：每个窗口结算
     // 自己的 AI 回合（标中断、落盘、释放租约）后 ack；Go 收齐全部窗口 ack（或 6s
     // 超时）才 ForceQuitAll。onApp 而非 onWindow：广播不带 sender。

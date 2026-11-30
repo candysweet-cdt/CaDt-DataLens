@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
 const mainSrc = read('main.js');
+const closeSrc = read('shell/window-close.ts');
 const wmSrc = read('writing/writing-mode.ts');
 const dialogsSrc = read('settings/settings-dialogs.ts');
 const scopeSrc = read('core/event-scope.ts');
@@ -31,17 +32,17 @@ test('对话框 DOM：三按钮 + 不再询问复选框齐备', () => {
 
 test('close-choice 事件接线：window 作用域 + 前端监听', () => {
     assert.match(scopeSrc, /'close-choice': 'window'/, 'close-choice 必须按窗口消费');
-    assert.ok(mainSrc.includes("appEvents.onWindow('close-choice'"), 'main.js 缺 close-choice 处理器');
+    assert.ok(closeSrc.includes("appEvents.onWindow('close-choice'"), 'window-close.ts 缺 close-choice 处理器');
 });
 
 test('三按钮回调：退出走 ForceQuitAll，托盘走 MinimizeToTray，不再询问走 applySettings', () => {
-    const body = sliceTo(mainSrc, "appEvents.onWindow('close-choice'", "appEvents.onWindow('confirm-close'");
+    const body = sliceTo(closeSrc, "appEvents.onWindow('close-choice'", "appEvents.onWindow('confirm-close'");
     assert.match(body, /backend\.ForceQuitAll/, '退出应用应调 ForceQuitAll（退出整个应用）');
     assert.match(body, /backend\.MinimizeToTray/, '最小化到托盘应调 MinimizeToTray');
     assert.match(body, /rememberClose\(remember, 'exit'\)/, '退出分支要处理「不再询问」');
     assert.match(body, /rememberClose\(remember, 'tray'\)/, '托盘分支要处理「不再询问」');
     // helper 把 closeAction 写回并 applySettings（统一落盘/广播通道）
-    const helper = sliceTo(mainSrc, 'const rememberClose =', "appEvents.onWindow('close-choice'");
+    const helper = sliceTo(closeSrc, 'const rememberClose =', "appEvents.onWindow('close-choice'");
     assert.match(helper, /settings\.closeAction = value/, '不再询问应写 settings.closeAction');
     assert.match(helper, /applySettings\(\)/, '不再询问应 applySettings 落盘');
 });
