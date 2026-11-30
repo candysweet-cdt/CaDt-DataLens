@@ -173,7 +173,7 @@ test('键表登记：三风格键位 + 风格内无冲突', () => {
 
 test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => {
     const main = read('src/main.js');
-    assert.match(main, /import \{createNavHistory\} from '\.\/editor\/nav-history\.ts';/);
+    assert.match(main, /import \{createNavHistory, createNavCapture\} from '\.\/editor\/nav-history\.ts';/);
     assert.match(main, /const navHistory = createNavHistory\(/);
     // 漏斗埋点（MB3 后 selectLineInDoc 拆到 shell/doc-open.ts）：开头 captureOrigin，两个落点 recordJump
     const docOpen = read('src/shell/doc-open.ts');

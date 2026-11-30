@@ -95,7 +95,9 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       6452 → 6376（2026-12 MB11 另一半）：结构树复制/导出 + 文件剪贴板动作
 //       （copyText/copyStructureTree/exportStructureTree/showInFolder/copyStructuredDir/
 //       exportStructuredDir 共 6 函数）拆到 editor/structure-tree-actions.ts，main 只留工厂接线。
-const MAIN_BASELINE_LINES = 6376;
+//       6376 → 6351（2026-12 MB15 部分）：导航条目采集/跳转 2 函数（navCaptureCursor/
+//       navJumpToEntry）归入 editor/nav-history.ts 的 createNavCapture，main 只留工厂接线。
+const MAIN_BASELINE_LINES = 6351;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -214,6 +216,9 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['showInFolder', 'editor/structure-tree-actions.ts'],
         ['copyStructuredDir', 'editor/structure-tree-actions.ts'],
         ['exportStructuredDir', 'editor/structure-tree-actions.ts'],
+        // MB15 部分（2026-12）：导航条目采集/跳转归入 nav-history
+        ['navCaptureCursor', 'editor/nav-history.ts'],
+        ['navJumpToEntry', 'editor/nav-history.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

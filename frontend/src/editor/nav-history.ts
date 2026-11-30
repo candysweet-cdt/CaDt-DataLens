@@ -166,3 +166,49 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
 
     return {captureOrigin, recordJump, noteCursorActivity, back, forward, canBack, canForward, list, dispose};
 }
+
+// 导航条目采集/跳转（main.js 拆分 MB15）：从当前编辑器取光标位置，或按条目跳转
+// （doc 还开着按 id 定位；关了按 path 重开，重开失败由 nav-history 跳过该条继续）。
+export function createNavCapture(deps: {
+    getFile: () => any;
+    getDocs: () => any[];
+    findDocByPath: (path: string) => any;
+    openPaths: (paths: string[]) => Promise<void>;
+    selectLineInDoc: (doc: any, line: number, col: number) => Promise<any>;
+}) {
+    function navCaptureCursor() {
+        const f = deps.getFile();
+        try {
+            if (f && f.editor && f.editor.aceEditor) {
+                const pos = f.editor.aceEditor.getCursorPosition();
+                return {docId: f.id, path: f.path || '', line: pos.row + 1, col: pos.column + 1};
+            }
+            if (f && f.pane) {
+                const ta = f.pane.querySelector('textarea.jsoneditor-text');
+                if (ta) {
+                    const idx = Number(ta.selectionStart) || 0;
+                    const before = String(ta.value || '').slice(0, idx).split('\n');
+                    return {docId: f.id, path: f.path || '', line: before.length, col: (before[before.length - 1] || '').length + 1};
+                }
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    async function navJumpToEntry(entry: any) {
+        if (!entry) return false;
+        const docs = deps.getDocs();
+        let doc = entry.docId != null ? docs.find((d) => d.id === entry.docId) : null;
+        if (!doc && entry.path) {
+            doc = deps.findDocByPath(entry.path);
+            if (!doc) {
+                await deps.openPaths([entry.path]);
+                doc = deps.findDocByPath(entry.path);
+            }
+        }
+        if (!doc) return false;
+        return !!(await deps.selectLineInDoc(doc, entry.line, entry.col));
+    }
+
+    return {navCaptureCursor, navJumpToEntry};
+}

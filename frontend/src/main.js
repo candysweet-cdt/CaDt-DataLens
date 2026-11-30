@@ -143,7 +143,7 @@ import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgent
 import {createStructurePanelController} from './editor/structure-panel.ts';
 import {createEditorMenus} from './editor/editor-menus.ts';
 import {createJsonPathCopy} from './editor/json-path-copy.ts';
-import {createNavHistory} from './editor/nav-history.ts';
+import {createNavHistory, createNavCapture} from './editor/nav-history.ts';
 import {createBatchConvert} from './editor/batch-convert.ts';
 import {createExplorerOps} from './explorer/explorer-ops.ts';
 import {createEditorGroups} from './editor/editor-groups.ts';
@@ -2474,38 +2474,13 @@ const jsonPathCopy = createJsonPathCopy({
     get flash() { return flash; },
 });
 
-function navCaptureCursor() {
-    try {
-        if (file && file.editor && file.editor.aceEditor) {
-            const pos = file.editor.aceEditor.getCursorPosition();
-            return {docId: file.id, path: file.path || '', line: pos.row + 1, col: pos.column + 1};
-        }
-        if (file && file.pane) {
-            const ta = file.pane.querySelector('textarea.jsoneditor-text');
-            if (ta) {
-                const idx = Number(ta.selectionStart) || 0;
-                const before = String(ta.value || '').slice(0, idx).split('\n');
-                return {docId: file.id, path: file.path || '', line: before.length, col: (before[before.length - 1] || '').length + 1};
-            }
-        }
-    } catch (e) {}
-    return null;
-}
-
-// doc 还开着按 id 定位；关了按 path 重开（重开失败由 nav-history 跳过该条继续）
-async function navJumpToEntry(entry) {
-    if (!entry) return false;
-    let doc = entry.docId != null ? docs.find((d) => d.id === entry.docId) : null;
-    if (!doc && entry.path) {
-        doc = findDocByPath(entry.path);
-        if (!doc) {
-            await openPaths([entry.path]);
-            doc = findDocByPath(entry.path);
-        }
-    }
-    if (!doc) return false;
-    return !!(await selectLineInDoc(doc, entry.line, entry.col));
-}
+// 导航条目采集/跳转（MB15）：editor/nav-history.ts 的 createNavCapture。
+const navCapture = createNavCapture({
+  getFile: () => file, getDocs: () => docs, findDocByPath,
+  // openPaths/selectLineInDoc 来自 createDocOpen（在其后才解构），薄箭头延迟到调用时解析，避免 TDZ
+  openPaths: (...a) => openPaths(...a), selectLineInDoc: (...a) => selectLineInDoc(...a),
+});
+const {navCaptureCursor, navJumpToEntry} = navCapture;
 
 const navHistory = createNavHistory({
     get getCurrent() { return navCaptureCursor; },
