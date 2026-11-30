@@ -68,7 +68,11 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       7726 → 7423（2026-12 MB1）：保存族 7 函数（requestReload/reloadActive/saveDoc/save/
 //       discardDocAndReload/saveAs/saveAll，276 行）拆到 editor/doc-save.ts，main 只留
 //       createDocSave 接线（16 行），守卫口径净降 303 行。
-const MAIN_BASELINE_LINES = 7423;
+//       7423 → 7214（2026-12 MB2）：格式默认值数据（formatDefs/allFormatDefs/
+//       defaultFormatSettings/defaultSettings，约 200 行）拆到 core/format-settings.ts；
+//       补全应用（4 行）拆到 editor/format-completion.ts；新建菜单合成与草稿扩展名记忆
+//       （约 30 行）拆到 explorer/new-file-menu.ts；main 只留工厂接线，净降 209 行。
+const MAIN_BASELINE_LINES = 7214;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -140,6 +144,11 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['discardDocAndReload', 'editor/doc-save.ts'],
         ['saveAs', 'editor/doc-save.ts'],
         ['saveAll', 'editor/doc-save.ts'],
+        // MB2（2026-12）：格式默认值 / 补全 / 新建菜单拆出
+        ['allFormatDefs', 'core/format-settings.ts'],
+        ['defaultFormatSettings', 'core/format-settings.ts'],
+        ['newFileTypeMenuItems', 'explorer/new-file-menu.ts'],
+        ['rememberScratchExt', 'explorer/new-file-menu.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

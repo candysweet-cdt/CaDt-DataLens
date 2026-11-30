@@ -11,6 +11,7 @@
 //   - 自定义模板在 order 里就是一级，不在就进「更多」；新建时 UI 会把它追加进 order。
 
 import {fileIconSpec} from '../core/fileicons.ts';
+import {normalizeScratchExt} from '../core/scratch.ts';
 
 export const CUSTOM_LABEL_LIMIT = 40;
 export const CUSTOM_NAME_LIMIT = 80;
@@ -245,5 +246,34 @@ export function fileTypeMenuItem(type: any, action: any) {
         iconHtml: spec.svg,
         iconClass: spec.className,
         action: () => action(type),
+    };
+}
+
+// MB2：从 main.js 搬入的「新建文件类型」菜单项合成（纯函数，复用模块内 BUILTIN_FILE_TYPES）。
+const NEW_FILE_TYPES = BUILTIN_FILE_TYPES.filter((t) => t.group === 'top').map(({id, ...type}) => type);
+const NEW_FILE_TYPES_MORE = BUILTIN_FILE_TYPES.filter((t) => t.group === 'more').map(({id, ...type}) => type);
+
+export function newFileTypeMenuItems(action: any) {
+    return [
+        ...NEW_FILE_TYPES.map((type) => fileTypeMenuItem(type, action)),
+        {sep: true},
+        {
+            label: '更多',
+            icon: 'more',
+            submenu: NEW_FILE_TYPES_MORE.map((type) => fileTypeMenuItem(type, action)),
+        },
+    ];
+}
+
+// MB2：临时草稿「上次用过的扩展名」——走 persistSettingsLight 轻量出口（不触发全量重绘）。
+// settings 是活对象，经 getter 延迟求值；persistSettingsLight 由宿主注入。
+export function createRememberScratchExt(deps: {getSettings: () => any; persistSettingsLight: () => void}) {
+    return function rememberScratchExt(ext: any) {
+        const next = normalizeScratchExt(ext);
+        const settings = deps.getSettings();
+        if (settings.scratchExt === next) return next;
+        settings.scratchExt = next;
+        deps.persistSettingsLight();
+        return next;
     };
 }

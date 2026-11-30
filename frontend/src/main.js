@@ -4,6 +4,7 @@ import './reading.css';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/formats.ts';
+import {formatDefs, allFormatDefs, defaultFormatSettings, createDefaultSettings} from './core/format-settings.ts';
 import {MD_PREVIEW_WIDTH_OPTIONS, normalizeMdPreviewWidth} from './core/md-preview-width.ts';
 import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
@@ -40,7 +41,7 @@ import {createReadingMode} from './reading/reading.ts';
 import {repairJson} from './core/jsonrepair.ts';
 import {fileIconSpec} from './core/fileicons.ts';
 import {themeRegistry} from './core/theme-registry.ts';
-import {BUILTIN_FILE_TYPES, defaultNewFileMenu, fileTypeMenuItem, normalizeNewFileMenu} from './explorer/new-file-menu.ts';
+import {BUILTIN_FILE_TYPES, defaultNewFileMenu, fileTypeMenuItem, normalizeNewFileMenu, newFileTypeMenuItems, createRememberScratchExt} from './explorer/new-file-menu.ts';
 import {RECIPES, activeRunConfig, extOf, SELF_TEST} from './terminal/run.ts';
 import {queryJsonPath} from './core/jsonpath.ts';
 import {unifiedDiff} from './core/diff.ts';
@@ -103,6 +104,7 @@ import {keymap, comboSpecFromText} from './core/keymap.ts';
 import {DOUBLE_SHIFT, DEFAULT_KEY_STYLE, isValidKeyStyleId, getShortcut} from './core/keybindings.ts';
 import {createEditorKeybindings} from './editor/editor-keybindings.ts';
 import {refreshCompletionSettings} from './editor/editor-completion.ts';
+import {createApplyCompletionSettingsToAllDocs} from './editor/format-completion.ts';
 import {createMessageCenter} from './shell/message-center.ts';
 import {createFailureNotifier} from './shell/failure-notifier.ts';
 import {createFindBar} from './editor/find-bar.ts';
@@ -1871,200 +1873,9 @@ const treeCjkFonts = [
     {id: 'follow', name: '跟随界面中文字体', family: null},
     ...cjkFonts.filter((f) => f.id !== 'auto'),
 ];
-const formatDefs = [
-    {id: 'json', name: 'JSON'},
-    {id: 'jsonl', name: 'JSONL'},
-    {id: 'yaml', name: 'YAML'},
-    {id: 'xml', name: 'XML'},
-    {id: 'csv', name: 'CSV'},
-    {id: 'toml', name: 'TOML'},
-    {id: 'ini', name: 'INI/Properties'},
-    {id: 'markdown', name: 'Markdown'},
-    // 代码语言组（formats.js 里与 text 拆开）：indent/view 为该组默认值
-    {id: 'python', name: 'Python', indent: '4', view: 'code'},
-    {id: 'golang', name: 'Go', indent: 'tab', view: 'code'},
-    {id: 'web', name: 'Web 前端', indent: '2', view: 'code'},
-    {id: 'clang', name: 'C/C++', indent: '4', view: 'code'},
-    {id: 'jvm', name: 'Java/Kotlin/C#', indent: '4', view: 'code'},
-    {id: 'shell', name: 'Shell/Batch', indent: '4', view: 'code'},
-    {id: 'script', name: 'Ruby/PHP/Lua 等', indent: '4', view: 'code'},
-    {id: 'sql', name: 'SQL', indent: '4', view: 'code'},
-    {id: 'text', name: '纯文本', view: 'code'},
-];
-
-function allFormatDefs() {
-    return formatDefs.concat(pluginFormats.map((f) => ({id: f.id, name: f.name})));
-}
-
-function defaultFormatSettings() {
-    return Object.fromEntries(formatDefs.map((f) => [f.id, {
-        encoding: 'auto',
-        indent: f.indent || '2',
-        eol: 'follow',
-        view: f.id === 'csv' ? 'table' : f.id === 'markdown' ? 'preview' : f.view || 'tree',
-    }]));
-}
-const defaultSettings = {
-    fixedKeys: true,
-    autoSave: false,
-    openMode: 'tab',
-    // 点窗口 X 的行为：ask 每次询问（默认）/ exit 直接退出 / tray 最小化到托盘（后端 config.json 为真源）
-    closeAction: 'ask',
-    sidebarMode: 'tree',
-    sidebarView: 'files',
-    showSidebar: false,
-    csvTableMigrated: false,
-    keyWidth: 160,
-    sidebarFont: 12.5,
-    treeGuides: false,
-    treeCounts: false,
-    treeRefreshInterval: 3,
-    // 文件树/列表是否显示应用状态目录 .cadt（默认显示；关掉只在根层隐藏）
-    showCadDir: true,
-    terminalHeight: 240,
-    sidebarWidth: 264,
-    gitCommitAreaHeight: 0,
-    codeGuides: false,
-    alwaysOnTop: false,
-    editorFont: 15,
-    // 代码编辑器行高倍数（默认 1.5，对齐 JetBrains 观感；比 Ace 默认 1.3 松）
-    editorLineHeight: 1.5,
-    codeWrap: false,
-    // 编辑器补全（docs/finished-plans/editor-completion.md §8/§15.2；偏好键，默认跨窗同步）。
-    // live「输入时自动弹出」默认关：vendored bundle 的 live afterExec 路径实测不可靠
-    // （最小 completer 也复现冻结 + 真实键入后 completer 未创建），待升级 vendored Ace 后再评估
-    completion: {files: true, sql: true, live: false},
-    scrollStyle: 'standard',
-    // 代码截图样式（档位单一来源 core/code-shot.js）
-    codeShotTitle: false,
-    codeShotLineNumbers: true,
-    codeShotRadius: 10,
-    codeShotScale: 2,
-    mdLineNumbers: false,
-    mdScrollSync: true,
-    mdPreviewWidth: 'auto',
-    aiFullscreenWidth: 'auto',
-    autoCheckUpdate: true,
-    structureExportLineNums: false,
-    langEnv: {},
-    // 运行代码（docs/finished-plans/run-code.md）
-    runCwd: 'file',
-    runDirtyMode: 'ask',
-    runArgs: {},
-    runConfigs: {},
-    runProfiles: [],
-    runActiveProfile: '',
-    // 窗口模式（'single' | 'multi'）：关闭时是多工作区，下次启动就恢复成多工作区。
-    // 窗口自身形态（进 PER_WINDOW_LAYOUT_KEYS，不跨窗同步）；命令行 --harness 仍优先
-    // （显式指定的形态不该被上次的记忆覆盖）。
-    windowMode: 'single',
-    runConfirmSeen: [],
-    mavenFlags: {}, // Maven 工具窗口执行开关（离线 / 跳过测试 / 更新快照 / 精简进度）
-    treeExpandDefault: 'expand',
-    showBanners: true,
-    readOnlyMode: false,
-    theme: 'dark',
-    codeStyle: CODE_STYLE_AUTO,
-    iconTheme: 'opensource',
-    // 快捷键风格（candysweet / jetbrains / vscode）：键位单一来源在 core/keybindings.ts，
-    // 运行时索引在 core/keymap.js；切换立即生效。
-    keyStyle: DEFAULT_KEY_STYLE,
-    uiFont: 'inter',
-    uiCjkFont: 'auto',
-    editorFontFamily: 'jetbrains',
-    editorCjkFont: 'auto',
-    splitRatio: 0.5,
-    aiPanelOpen: false,
-    aiPanelWidth: 380,
-    aiFloatMode: 'dock',
-    // 会话消息导航滑轨：面板够宽时显示用户消息刻度（默认开启，用户可在设置 → AI → 界面关闭）
-    aiSessionRail: true,
-    aiSendKey: 'enter',
-    // 长文本粘贴模式：off 原样键入（默认）/ attachment 转附件
-    aiLongPaste: 'off',
-    aiChatFont: 14,
-    aiChatFontEn: 'follow',
-    aiChatFontCjk: 'follow',
-    aiChatCodeFont: 'follow',
-    aiShowThinking: true,
-    aiShowEveryTurnMeta: false,
-    aiContextSlim: true,
-    // 认知索引（可选启用，默认关）：显式播种让 get_settings 能看到键——技能表教模型
-    // 用 get_settings 查当前状态，缺省不存在会被误读成「版本不支持」（2026-11-22 审查）
-    aiCognition: false,
-    // 多会话编排默认策略（审批卡可逐次覆盖；模型白名单是单次授权，不做全局设置）。
-    orchMaxParallel: 2,
-    orchMaxAttempts: 2,
-    orchBatchTimeoutSec: 1200,
-    orchAuditIdleSec: 7200,
-    orchFinalReview: false,
-    orchBudgetTokens: 0,
-    aiShowUsage: true,
-    // composer 状态栏额度胶囊（全局外显开关，默认关；需账号启用用量查询才有数据）
-    aiShowQuotaPill: false,
-    // 回复操作按钮颗粒度：full 全部完整出现（默认）/ mid-basic 中间步骤只留复制+回退 / last-only 只在最后一条显示
-    aiMsgActions: 'full',
-    aiAssistantCard: false,
-    aiInlineWidgets: true,
-    // 任务清单默认展开（默认收起：只占一行进度摘要，设置页可改）
-    aiTodosDefaultExpanded: false,
-    // AI 回合开始时自动收起编辑区，把内容区位置让给对话（默认关：会改变布局，须主动开启）
-    aiAutoCollapseEditor: false,
-    // AI 过程区（思考链 / 工具卡 / 中间回复）从流式开始就默认收起，只显示最终结果（默认关）
-    aiAlwaysCollapse: false,
-    // 编辑区被收起时，任何新标签页打开都自动展开（默认开；仅停靠分屏生效）
-    editorExpandOnNewTab: true,
-    aiMaxSessions: 50,
-    aiInjectContext: true,
-    aiInjectRoot: true,
-    aiInjectActiveFile: true,
-    aiInjectCaret: true,
-    aiInjectViewport: true,
-    aiInjectOpenFiles: true,
-    aiInjectAgentsMd: true,
-    aiInjectMemory: true,
-    aiInjectSkills: true,
-    aiInjectPreferences: true,
-    aiInjectEnvVars: true,
-    // 个性化（称呼 / 名字 / 风格 / 人设 / 长期指令）总开关；不进下方 fineInjectKeys 迁移列表
-    aiInjectPersona: true,
-    writingMode: false,
-    memoFont: 'default', // 便签正文字体档位：default / large / mono（档位表在 bridge/memo-model.js）
-    writingFont: 'kaiti',
-    writingFontSize: 16,
-    writingPaper: 'off',
-    writingLineNumbers: false,
-    writingTypewriter: true,
-    writingFocus: true,
-    writingDailyGoal: 0,
-    formatSettings: defaultFormatSettings(),
-    // 阅读模式（docs/finished-plans/reading-mode.md §14.1）
-    readingFont: 'songti',
-    readingFontSize: 19,
-    readingLineHeight: 1.9,
-    readingPageWidth: 42,
-    readingParagraphGap: 0.6,
-    readingIndent: false,
-    readingTheme: 'auto',
-    readingJoinSoftLines: true,
-    readingContinuous: false,
-    readingPaged: false,
-    readingTocDepth: 2,
-    readingRestoreSession: true,
-    readingTtsRate: 1,
-    readingTtsAutoNext: true,
-    // 操作留痕（docs/unfinished-plans/operation-audit-log.md）
-    activityLog: true,
-    activityRetentionMonths: 12,
-    // 存储自动清理（docs/finished-plans/auto-cache-cleanup.md）：天数 0 = 仅按大小，MB 0 = 仅按时间
-    storageAutoClean: false,
-    storageAutoCleanDays: 7,
-    storageAutoCleanMB: 500,
-    // 右键「新建」菜单定制（docs/finished-plans/feature-evaluations-2026-11-18.md §1）
-    newFileMenu: defaultNewFileMenu(),
-    // 临时草稿上次用过的扩展名（docs/finished-plans/scratch-file.md §6）：一键建草稿的默认语言
-    scratchExt: '.md',
-};
+// 格式默认值（MB2）：formatDefs / allFormatDefs / defaultFormatSettings 已移入 core/format-settings.ts。
+// 默认设置数据（MB2）：core/format-settings.ts；newFileMenu 经 deps 注入避免反向依赖。
+const defaultSettings = createDefaultSettings({defaultNewFileMenu});
 let settings = JSON.parse(JSON.stringify(defaultSettings));
 try {
     const stored = kvGetJson(settingsKey, {}) || {};
@@ -2266,10 +2077,9 @@ const editorKeybindings = createEditorKeybindings({
 
 // 补全设置热生效：settings 变更（含跨窗广播）后对已开编辑器即时更新 live / 补挂
 // （镜像 editorKeybindings.applyToAll 的接线方式；启动时 docs 为空，无副作用）
-const applyCompletionSettingsToAllDocs = () => refreshCompletionSettings(
-    (docs || []).map((d) => ({aceEditor: d && d.editor && d.editor.aceEditor, doc: d})),
-    settings,
-);
+const applyCompletionSettingsToAllDocs = createApplyCompletionSettingsToAllDocs({
+  getDocs: () => docs, getSettings: () => settings,
+});
 
 const settingsUI = createSettingsUI({
     get aiPanel() { return aiPanel; },
@@ -2752,31 +2562,10 @@ const bookmarkActions = createBookmarkActions({
 });
 // 内置类型表由 new-file-menu.js 单一来源派生；属性面板的「新建文档」菜单保持既有行为，
 // 资源管理器右键的「新建」子菜单则按 settings.newFileMenu 合成（见 explorer-ops.js）。
-const NEW_FILE_TYPES = BUILTIN_FILE_TYPES.filter((t) => t.group === 'top').map(({id, ...type}) => type);
-const NEW_FILE_TYPES_MORE = BUILTIN_FILE_TYPES.filter((t) => t.group === 'more').map(({id, ...type}) => type);
+// 新建文件类型菜单项（MB2）：NEW_FILE_TYPES 派生与合成已移入 explorer/new-file-menu.ts。
 
-function newFileTypeMenuItems(action) {
-    return [
-        ...NEW_FILE_TYPES.map((type) => fileTypeMenuItem(type, action)),
-        {sep: true},
-        {
-            label: '更多',
-            icon: 'more',
-            submenu: NEW_FILE_TYPES_MORE.map((type) => fileTypeMenuItem(type, action)),
-        },
-    ];
-}
-
-// rememberScratchExt：临时草稿「上次用过的扩展名」（下一份草稿一键建的默认语言）。
-// 只为一个字符串走整份 applySettings 会重刷主题/字体/写作模式，走 persistSettingsLight
-// 轻量出口：同样落 localStorage + 广播（别窗内存副本不落旧值），但不做全量重绘。
-function rememberScratchExt(ext) {
-    const next = normalizeScratchExt(ext);
-    if (settings.scratchExt === next) return next;
-    settings.scratchExt = next;
-    persistSettingsLight();
-    return next;
-}
+// 临时草稿扩展名记忆（MB2）：域逻辑在 explorer/new-file-menu.ts。
+const rememberScratchExt = createRememberScratchExt({getSettings: () => settings, persistSettingsLight});
 
 // ---- 资源管理器域操作（explorer-ops.js） ----
 // ---- 编辑器右键菜单域（editor-menus.js） ----

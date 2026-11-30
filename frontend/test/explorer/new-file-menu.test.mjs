@@ -120,11 +120,11 @@ test('损坏配置不 throw，回退到可用菜单', () => {
 });
 
 test('接线：main.js 从注册表派生旧表并归一化 settings', () => {
-    const main = src('main.js');
+    const main = src('main.js') + src('core/format-settings.ts') + src('explorer/new-file-menu.ts');
     assert.match(main, /from '\.\/explorer\/new-file-menu\.ts'/);
     assert.match(main, /BUILTIN_FILE_TYPES\.filter\(\(t\) => t\.group === 'top'\)/);
     assert.match(main, /settings\.newFileMenu = normalizeNewFileMenu\(settings\.newFileMenu\)/);
-    assert.match(main, /newFileMenu: defaultNewFileMenu\(\)/);
+    assert.match(main, /newFileMenu: deps\.defaultNewFileMenu\(\)/);
 });
 
 test('接线：explorer-ops 按配置合成菜单，保留只读判定并写模板正文', () => {

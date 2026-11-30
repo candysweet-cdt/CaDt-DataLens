@@ -50,7 +50,7 @@ test('explorer.js：列表跳过表不含 .cadt，setShowCadDir 同步增删并�
 
 test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步', () => {
     const html = readSrc('index.html');
-    const main = readSrc('src/main.js');
+    const main = readSrc('src/main.js') + readSrc('src/core/format-settings.ts');
     const ui = readSrc('src/settings/settings-ui.ts');
 
     assert.match(html, /id="opt-show-cad-dir"/, '设置页要有开关控件');

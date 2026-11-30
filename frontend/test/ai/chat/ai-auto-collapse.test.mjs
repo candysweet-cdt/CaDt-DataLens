@@ -77,7 +77,7 @@ test('有未保存修改时不收（收起会把脏标记藏起来）', () => {
 });
 
 test('接线：main.js 用双原因位，AI 自动收起不得覆盖用户意图', () => {
-    const code = read('src/main.js');
+    const code = read('src/main.js') + read('src/core/format-settings.ts');
     assert.match(code, /let editorCollapseReason = ''/, '缺少收起原因位');
     assert.match(code, /reason === 'auto' \? 'auto' : 'manual'/, 'setEditorCollapsed 未区分收起原因');
     assert.match(code, /let autoCollapseSuppressed = false/, '缺少自动收起的粘性位');
@@ -150,7 +150,7 @@ test('新标签页展开：开关关、未收起、缺参数都不动', () => {
 });
 
 test('接线：新标签页展开的判定走进 revealEditorForContent（不再无条件展开）', () => {
-    const code = read('src/main.js');
+    const code = read('src/main.js') + read('src/core/format-settings.ts');
     const fn = code.slice(code.indexOf('function revealEditorForContent'));
     const body = fn.slice(0, fn.indexOf('\n}'));
     assert.match(body, /shouldExpandEditorOnTab\(/, 'revealEditorForContent 必须走纯函数判定');
