@@ -1,4 +1,4 @@
-// ai-gen-jobs.js：生图/视频生成运行时——同步执行与异步任务注册表。
+// ai-gen-jobs.ts：生图/视频生成运行时——同步执行与异步任务注册表。
 // 模板渲染/提取/参数合并走 ai-gen-model.js 纯函数；HTTP 与落盘走 Go 哑通道
 // （AIGenHTTPRequest / AIGenSaveProducts）。异步任务在前端轮询（submit → jobId →
 // pollPath 到点取产物），完成后经 ctx.onJobDone 唤醒归属会话（ai-agent-notices 信箱）；
@@ -21,21 +21,24 @@ import {
     renderGenText,
 } from './ai-gen-model.js';
 
+// 宿主注入的 ctx 与任务/响应动态对象，统一用 Dict 承载，逐字段收窄。
+type Dict = Record<string, any>;
+
 const GEN_MAX_JOBS = 16;        // 全局运行中任务上限
 const GEN_MAX_PER_SESSION = 4;  // 单会话运行中任务上限
 const GEN_POLL_ERROR_BUDGET = 3; // 连续轮询失败容忍（瞬时网络错误不杀死任务）
 
-export function createAIGenJobs(ctx) {
+export function createAIGenJobs(ctx: Dict) {
 
-    const jobs = new Map(); // jobId -> job
+    const jobs = new Map<string, Dict>(); // jobId -> job
 
-    function getBackend() {
+    function getBackend(): Dict {
         const backend = typeof ctx.getBackend === 'function' ? ctx.getBackend() : ctx.backend;
         if (!backend) throw new Error('后端通道不可用');
         return backend;
     }
 
-    function snapshotOf(job) {
+    function snapshotOf(job: Dict): Dict {
         return {
             jobId: job.id,
             kind: job.kind,
@@ -47,12 +50,12 @@ export function createAIGenJobs(ctx) {
         };
     }
 
-    function updateJob(job) {
+    function updateJob(job: Dict): void {
         if (job.toolMessage) job.toolMessage.gen = normalizeGenSnapshot(snapshotOf(job));
         if (typeof ctx.onJobUpdate === 'function') ctx.onJobUpdate(job);
     }
 
-    function finishJob(job, status, error) {
+    function finishJob(job: Dict, status: string, error?: unknown): void {
         if (job._timer) clearTimeout(job._timer);
         job._timer = 0;
         if (job.status === 'running') {
@@ -66,11 +69,11 @@ export function createAIGenJobs(ctx) {
         }
     }
 
-    function runningJobs() {
+    function runningJobs(): Dict[] {
         return [...jobs.values()].filter((job) => job.status === 'running');
     }
 
-    function assertJobSlots(sessionId) {
+    function assertJobSlots(sessionId: unknown): void {
         const running = runningJobs();
         if (running.length >= GEN_MAX_JOBS) throw new Error('生成任务过多（全局上限 ' + GEN_MAX_JOBS + '），请稍后再试');
         const mine = running.filter((job) => job.sessionId === sessionId).length;
@@ -79,7 +82,7 @@ export function createAIGenJobs(ctx) {
 
     // ---------- 共用：单次请求 / 错误提取 / 产物落盘 ----------
 
-    function assertOk(resp, entry) {
+    function assertOk(resp: Dict | null | undefined, entry: Dict | null | undefined): void {
         if (resp && resp.error) throw new Error(resp.error);
         if (entry && entry.errorPath) {
             const parsed = parseJson(resp && resp.body, null);
@@ -95,7 +98,7 @@ export function createAIGenJobs(ctx) {
         }
     }
 
-    function parseRespJSON(resp) {
+    function parseRespJSON(resp: Dict): Dict {
         try {
             return JSON.parse(resp.body || '');
         } catch (e) {
@@ -103,11 +106,11 @@ export function createAIGenJobs(ctx) {
         }
     }
 
-    async function saveProducts(workspace, entry, params, values) {
-        const items = (Array.isArray(values) ? values : [])
-            .filter((value) => value !== null && value !== undefined && String(value).trim() !== '')
+    async function saveProducts(workspace: unknown, entry: Dict, params: Dict, values: unknown): Promise<unknown[]> {
+        const items = (Array.isArray(values) ? values as unknown[] : [])
+            .filter((value: unknown) => value !== null && value !== undefined && String(value).trim() !== '')
             .slice(0, 16)
-            .map((value) => entry.resultType === 'url'
+            .map((value: unknown) => entry.resultType === 'url'
                 ? {type: 'url', url: String(value).trim()}
                 : {type: 'b64', data: String(value)});
         if (!items.length) throw new Error('没有可落盘的产物');
@@ -133,17 +136,17 @@ export function createAIGenJobs(ctx) {
 
     // ---------- 同步型条目：阻塞到产物落盘 ----------
 
-    async function runSync(workspace, entry, params) {
+    async function runSync(workspace: unknown, entry: Dict, params: Dict): Promise<unknown[]> {
         const vars = buildGenVars(entry, params);
         const backend = getBackend();
         if (!backend.AIGenHTTPRequest) throw new Error('生成请求通道不可用（请重新构建或更新应用）');
         // 带参考图走条目的编辑端点（editPath），纯文生图仍走 path。
         // 编辑端点两种请求体格式：json（渲染后的模板直接当 body，多数服务商）/
         // multipart（图片走独立的 image 文件字段，如 Qwen-Image、OpenAI 官方 /v1/images/edits）。
-        const refs = Array.isArray(params && params.references) ? params.references : [];
+        const refs: Dict[] = Array.isArray(params && params.references) ? params.references : [];
         const url = genJoinURL(entry.baseURL, genRequestPath(entry, params));
-        const headers = genHeaderMap(entry, vars);
-        const spec = {url, method: 'POST', headers, body: renderGenJson(entry.bodyTemplate, vars)};
+        const headers: Dict = genHeaderMap(entry, vars);
+        const spec: Dict = {url, method: 'POST', headers, body: renderGenJson(entry.bodyTemplate, vars)};
         if (refs.length && entry.editFormat === 'multipart') {
             const multipart = buildGenMultipart(entry, vars, refs);
             // 用户手写的 Content-Type 可能是任意大小写，先清掉再设 multipart
@@ -169,13 +172,13 @@ export function createAIGenJobs(ctx) {
 
     // ---------- 异步型条目：提交 → 后台轮询 → 落盘 → 通知 ----------
 
-    async function submitJob(workspace, sessionId, entry, params, toolMessage) {
+    async function submitJob(workspace: unknown, sessionId: unknown, entry: Dict, params: Dict, toolMessage: Dict | null): Promise<string> {
         assertJobSlots(sessionId);
         if (!isAsyncGenModel(entry)) throw new Error('该条目不是异步型（未配置提交/轮询端点）');
         const vars = buildGenVars(entry, params);
         const backend = getBackend();
         if (!backend.AIGenHTTPRequest) throw new Error('生成请求通道不可用（请重新构建或更新应用）');
-        const job = {
+        const job: Dict = {
             id: aiNowId('genjob-'),
             kind: entry.kind,
             entryId: entry.id,
@@ -223,14 +226,14 @@ export function createAIGenJobs(ctx) {
         return job.id;
     }
 
-    function schedulePoll(job, entry, params, delayMs) {
+    function schedulePoll(job: Dict, entry: Dict, params: Dict, delayMs: number): void {
         if (job.status !== 'running') return;
         job._timer = setTimeout(() => {
             pollOnce(job, entry, params).catch((e) => {
                 // 瞬时网络错误不立刻杀死任务：连续超预算才判失败
                 job.pollErrors = (job.pollErrors || 0) + 1;
                 if (job.pollErrors >= GEN_POLL_ERROR_BUDGET) {
-                    failJob(job, '轮询失败：' + ((e && e.message) || e));
+                    failJob(job, '轮询失败：' + String((e as Error | null)?.message || e));
                 } else {
                     schedulePoll(job, entry, params, entry.pollIntervalSec * 1000);
                 }
@@ -241,13 +244,13 @@ export function createAIGenJobs(ctx) {
     // 探针：GET probePath（支持 {{jobId}}），2xx 即视为「产物已就绪」，返回可下载的绝对 URL。
     // 只取状态码（maxBytes 很小）、不读体——产物随后由 saveProducts 完整下载。
     // 探针本身失败不改变任务状态（继续按原节奏轮询），避免把瞬时网络问题当成任务失败。
-    async function probeProducts(job, entry, vars) {
+    async function probeProducts(job: Dict, entry: Dict, vars: Dict): Promise<string> {
         const path = String(entry.probePath || '').trim();
         if (!path) return '';
         const url = genJoinURL(entry.baseURL, renderGenText(path, vars));
         if (!url) return '';
         const backend = getBackend();
-        let resp;
+        let resp: Dict;
         try {
             resp = await backend.AIGenHTTPRequest(JSON.stringify({
                 url,
@@ -264,7 +267,7 @@ export function createAIGenJobs(ctx) {
         return '';
     }
 
-    async function pollOnce(job, entry, params) {
+    async function pollOnce(job: Dict, entry: Dict, params: Dict): Promise<void> {
         if (job.status !== 'running') return;
         job.pollCount++;
         const vars = buildGenVars(entry, params);
@@ -332,30 +335,30 @@ export function createAIGenJobs(ctx) {
         schedulePoll(job, entry, params, entry.pollIntervalSec * 1000);
     }
 
-    function failJob(job, message) {
+    function failJob(job: Dict, message: string): void {
         finishJob(job, 'failed', message);
     }
 
     // ---------- 查询 / 停止 ----------
 
-    function checkJob(jobId) {
+    function checkJob(jobId: unknown): Dict | null {
         const job = jobs.get(String(jobId || '').trim());
         if (!job) return null;
         return {job, snapshot: normalizeGenSnapshot(snapshotOf(job))};
     }
 
-    function stopJob(jobId) {
+    function stopJob(jobId: unknown): boolean {
         const job = jobs.get(String(jobId || '').trim());
         if (!job || job.status !== 'running') return false;
         finishJob(job, 'stopped');
         return true;
     }
 
-    function stopAll() {
+    function stopAll(): void {
         for (const job of runningJobs()) finishJob(job, 'stopped');
     }
 
-    function jobsForSession(sessionId) {
+    function jobsForSession(sessionId: unknown): Dict[] {
         return [...jobs.values()].filter((job) => job.sessionId === sessionId);
     }
 

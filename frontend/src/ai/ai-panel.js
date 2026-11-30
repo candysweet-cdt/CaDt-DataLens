@@ -132,7 +132,7 @@ import {
     matchCommandRule,
     normalizePlanDeclaredCommands,
     shellScriptPolicy,
-} from './security/ai-command-rules.js';
+} from './security/ai-command-rules.ts';
 import {
     PERMISSION_VERSION,
     countPermissionRules,
@@ -151,7 +151,7 @@ import {
     webRuleSubject,
     writeRuleSubject,
 } from './security/ai-permissions.ts';
-import {createAILocalClassifier, hasVerdictDisagreement} from './security/ai-local-classifier.js';
+import {createAILocalClassifier, hasVerdictDisagreement} from './security/ai-local-classifier.ts';
 import {capabilityOfTool, policyDenyText, resolveScopePolicy} from './security/permission-policy.ts';
 import {createAIPermissionsReport} from './security/ai-permissions-report.ts';
 import {createAIHealthReport} from './session/ai-health-report.ts';
@@ -216,7 +216,7 @@ import {
     normalizeGenModels,
     normalizeGenSnapshot,
 } from './gen/ai-gen-model.js';
-import {createAIGenJobs} from './gen/ai-gen-jobs.js';
+import {createAIGenJobs} from './gen/ai-gen-jobs.ts';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
 import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
 import {agentLevelText} from './group/ai-team-model.js';
@@ -316,7 +316,7 @@ import {anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickStat
 import {createAIChangesUI} from './chat/ai-changes-ui.js';
 import {createAIModelPicker} from './settings/ai-model-picker.ts';
 import {createAIUsageUI, aiFormatCompactTokens, aiFormatExactCount, aiFormatCompactDuration, turnUsageTotal} from './usage/ai-usage-ui.ts';
-import {createAIUsageQuota, formatUsageAge} from './usage/ai-usage-quota.js';
+import {createAIUsageQuota, formatUsageAge} from './usage/ai-usage-quota.ts';
 import {createAIUsageRender, paintUsageBody} from './usage/ai-usage-render.ts';
 import {computeLineDiff, diffStats, buildDiffPreview} from './chat/ai-diff-view.ts';
 import {commandCwdHint, missingFileHint} from './tools/ai-path-hints.ts';
@@ -4271,7 +4271,7 @@ export function createAIPanel(options) {
     // 头部定时任务胶囊初查（无启用任务时保持隐藏）
     scheduleMod.renderChip();
 
-    // 生图/视频生成任务运行时（ai-gen-jobs.js）：模板渲染在纯函数层，Go 侧是哑通道。
+    // 生图/视频生成任务运行时（ai-gen-jobs.ts）：模板渲染在纯函数层，Go 侧是哑通道。
     // 工具卡刷新与完成唤醒经回调进本域（wakeSessionByGenDone 走 ai-agent-notices 信箱）。
     const genJobsMod = createAIGenJobs({
         getBackend: () => backend,
