@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.js', import.meta.url)), 'utf8');
+const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/dev-window-modes.ts', import.meta.url)), 'utf8');
 const aiPanelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
 const closeSrc = readFileSync(fileURLToPath(new URL('../../src/shell/window-close.ts', import.meta.url)), 'utf8');
 const appActionsSrc = readFileSync(fileURLToPath(new URL('../../src/shell/app-actions.ts', import.meta.url)), 'utf8');
@@ -31,7 +32,7 @@ test('主窗口标题栏 X 先走窗口级关闭', () => {
 });
 
 test('独立调试控制台关闭不退出整个应用', () => {
-    const body = blockAt(mainSrc, 'function startConsoleWindowMode()');
+    const body = blockAt(devSrc, 'function startConsoleWindowMode()');
     assert.ok(!/runtime\.Quit\s*\(/.test(body), '调试台 onClose 不得调用 runtime.Quit');
     assert.match(body, /backend\.ForceClose/, '调试台应经 ForceClose 只关当前窗口');
 });

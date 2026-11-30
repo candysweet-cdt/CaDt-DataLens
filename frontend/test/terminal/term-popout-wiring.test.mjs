@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 
 const sessionsSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-sessions.ts', import.meta.url)), 'utf8');
 const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.js', import.meta.url)), 'utf8');
+const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/dev-window-modes.ts', import.meta.url)), 'utf8');
 const bridgeSrc = readFileSync(fileURLToPath(new URL('../../src/bridge/bridge-ui.ts', import.meta.url)), 'utf8');
 const scopeSrc = readFileSync(fileURLToPath(new URL('../../src/core/event-scope.ts', import.meta.url)), 'utf8');
 
@@ -51,7 +52,7 @@ test('主窗口监听 term-popout-closed 并按 target 接回', () => {
 test('终端独立窗口启动走 terminal-only 分支', () => {
     assert.match(bridgeSrc, /await deps\.terminalWindowMode/);
     assert.match(bridgeSrc, /deps\.startTerminalWindowMode\(\)/);
-    const fn = mainSrc.slice(mainSrc.indexOf('async function startTerminalWindowMode'));
+    const fn = devSrc.slice(devSrc.indexOf('async function startTerminalWindowMode'));
     assert.match(fn, /terminal-only/, '必须打 terminal-only 形态标记');
     assert.match(fn, /GetStartupTermID/);
     assert.match(fn, /attachResumedTermSession/);

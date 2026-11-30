@@ -97,7 +97,11 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       exportStructuredDir 共 6 函数）拆到 editor/structure-tree-actions.ts，main 只留工厂接线。
 //       6376 → 6351（2026-12 MB15 部分）：导航条目采集/跳转 2 函数（navCaptureCursor/
 //       navJumpToEntry）归入 editor/nav-history.ts 的 createNavCapture，main 只留工厂接线。
-const MAIN_BASELINE_LINES = 6351;
+//       6351 → 6226（2026-12 MB5 部分）：独立调试控制台 / 终端窗口启动编排
+//       （notifyConsoleWindow / startConsoleWindowMode / startTerminalWindowMode，127 行）
+//       拆到 shell/dev-window-modes.ts；formatLogArg / exportDebugConsoleLog 留守
+//       （分别被 console 补丁与 debugConsole 工厂 onExport 直接引用）。
+const MAIN_BASELINE_LINES = 6226;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -219,6 +223,10 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         // MB15 部分（2026-12）：导航条目采集/跳转归入 nav-history
         ['navCaptureCursor', 'editor/nav-history.ts'],
         ['navJumpToEntry', 'editor/nav-history.ts'],
+        // MB5 部分（2026-12）：独立调试控制台 / 终端窗口启动编排拆出
+        ['notifyConsoleWindow', 'shell/dev-window-modes.ts'],
+        ['startConsoleWindowMode', 'shell/dev-window-modes.ts'],
+        ['startTerminalWindowMode', 'shell/dev-window-modes.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))
