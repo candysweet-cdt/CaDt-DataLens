@@ -20,7 +20,7 @@ function listJS(dir, out = []) {
 
 const allowEventsOn = new Set([
     join('core', 'app-events.ts'),
-    join('dev', 'mock-backend.js'),
+    join('dev', 'mock-backend.ts'),
 ]);
 
 test('EventsOn 只允许出现在桥与 mock', () => {

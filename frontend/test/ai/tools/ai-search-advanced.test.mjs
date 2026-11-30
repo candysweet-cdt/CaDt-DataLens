@@ -125,7 +125,7 @@ test('工具定义 / Go 绑定 / mock 三处接线齐全', () => {
     const read = (rel) => readFileSync(new URL('../../../' + rel, import.meta.url), 'utf8');
     // v3 不再生成 wailsjs：绑定由 runtime Call.ByName 动态解析，接线核对直接对 Go 方法签名。
     assert.match(read('../internal/search/search.go'), /func \(s \*Searcher\) SearchWorkspaceAdvanced\(root, query string, opts SearchOptions\)/);
-    assert.match(read('src/dev/mock-backend.js'), /async SearchWorkspaceAdvanced\(/);
+    assert.match(read('src/dev/mock-backend.ts'), /async SearchWorkspaceAdvanced\(/);
     const panel = read('src/ai/ai-panel.js');
     assert.match(panel, /backend\.SearchWorkspaceAdvanced\(searchRoot, query,/);
     // 群成员执行分支 execMemberTool 是第二处 search_text 执行体，必须同样下传 offset/limit。

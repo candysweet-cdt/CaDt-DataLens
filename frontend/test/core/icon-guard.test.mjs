@@ -35,7 +35,7 @@ const EXEMPT_FILES = new Set([
     'core/wordcloud-render.ts',// 词云渲染（图表产物，非图标）
     'ai/core/ai-provider-icons.ts', // 供应商品牌图标域
     // 非图标命中（文件级豁免，写明原因）：
-    'dev/mock-backend.js',     // mock 的文件内容/插件图标数据，非 UI 图标
+    'dev/mock-backend.ts',     // mock 的文件内容/插件图标数据，非 UI 图标
     'shell/plugins.ts',        // 插件运行时只检查插件提供的字符串是否含 SVG，不自产图标
 ]);
 

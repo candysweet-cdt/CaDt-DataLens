@@ -138,7 +138,7 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
     assert.ok(goNotify.includes('toast.SetAppData'), '必须登记 CustomActivator / LocalServer32');
     // mock 与设置页测试按钮跟签名走（4 参：title/body/payload/silent）
     assert.ok(
-        /NotifySystemToast\(title, body, payload, silent\)/.test(read('src/dev/mock-backend.js')),
+        /NotifySystemToast\(title: any, body: any, payload: any, silent: any\)/.test(read('src/dev/mock-backend.ts')),
         'mock-backend 的 NotifySystemToast 必须收 payload 参数');
     assert.ok(
         /NotifySystemToast\('CaDt-DataLens · 测试通知', '能看到这条，说明系统通知已通。', '', false\)/.test(read('src/ai/settings/ai-settings-dialog.ts')),

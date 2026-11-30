@@ -12,4 +12,7 @@ interface Window {
     FitAddon?: any;
     ELK?: any;
     elk?: any;
+    // dev/mock-backend 与调试用钩子统一挂在 __ 前缀下（127+ 种），用索引签名一次收口；
+    // 只匹配双下划线前缀，不影响其它 Window 属性的类型检查。
+    [key: `__${string}`]: any;
 }

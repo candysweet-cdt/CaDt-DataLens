@@ -51,12 +51,12 @@ test('mounters.js 两个页面键名与 APP_PAGES 对齐', () => {
 });
 
 test('mock-backend 有全部五个绑定的同名 mock（漏了 dev 模式调用即崩）', () => {
-    const mock = read('src/dev/mock-backend.js');
-    assert.match(mock, /async SendHttpRequest\(requestJson\)/);
+    const mock = read('src/dev/mock-backend.ts');
+    assert.match(mock, /async SendHttpRequest\(requestJson: any\)/);
     assert.match(mock, /async AbortHttpRequest\(\)/);
     assert.match(mock, /async ListHttpCollections\(\)/);
     assert.match(mock, /async SaveHttpCollection\(\)/);
-    assert.match(mock, /async DeleteHttpCollection\(id\)/);
+    assert.match(mock, /async DeleteHttpCollection\(id: any\)/);
     // mock 返回的信封形状含 ok / status / body.kind（页面渲染依赖）
     assert.match(mock, /kind: 'text'/);
 });

@@ -14,8 +14,8 @@ test('绑定税三处一致：基线 + 类型生成器产物 + mock 同名', () 
     assert.match(read('../testdata/app_bindings_baseline.txt'), /^ComputeFileHash$/m);
     const types = read('src/types/backend.d.ts');
     assert.match(types, /ComputeFileHash\(path: string, algorithms: string\[\]\)/);
-    const mock = read('src/dev/mock-backend.js');
-    assert.match(mock, /async ComputeFileHash\(path, algorithms\)/);
+    const mock = read('src/dev/mock-backend.ts');
+    assert.match(mock, /async ComputeFileHash\(path: any, algorithms: any\)/);
     // mock 标记 mock:true，页面在 dev 模式下明确标注来源
     assert.match(mock, /mock: true/);
 });

@@ -22,7 +22,7 @@ const navSrc = read('src/app-pages/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
 const cssSrc = read('src/style.css');
-const mockSrc = read('src/dev/mock-backend.js');
+const mockSrc = read('src/dev/mock-backend.ts');
 
 test('APP_PAGES 注册 cognition：图标在册、条件键是 aiCognition', () => {
     const page = appPageOf('cognition');

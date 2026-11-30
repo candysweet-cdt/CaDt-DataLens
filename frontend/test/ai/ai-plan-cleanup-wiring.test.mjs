@@ -17,7 +17,7 @@ const read = (rel) => readFileSync(join(src, rel), 'utf8');
 
 const main = read('main.js');
 const panel = read('ai/ai-panel.js');
-const mock = read('dev/mock-backend.js');
+const mock = read('dev/mock-backend.ts');
 const pane = read('settings/settings-pane-plan-cleanup.ts');
 
 test('设置页：storage pane 渲染完追加「计划文件」区块', () => {

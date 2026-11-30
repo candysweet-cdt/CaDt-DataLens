@@ -246,7 +246,7 @@ src/db/db-session-tree.js
 src/db/db-table-grid.js
 src/db/db-tab-views.js
 src/db/db-ui.js
-src/dev/mock-backend.js
+src/dev/mock-backend.ts
 src/devtools/http/curl-import.js
 src/devtools/http/http-history.js
 src/devtools/http/http-page.js

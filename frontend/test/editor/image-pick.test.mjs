@@ -101,6 +101,6 @@ test('接线链完整：split-preview → editor-groups → main → 右键菜�
 
 test('图标与 mock：eyedropper 已注册、ReadImageInfo mock 同名、绑定基线含 ReadImageInfo', () => {
     assert.match(read('src/core/icons.ts'), /'eyedropper':/);
-    assert.match(read('src/dev/mock-backend.js'), /async ReadImageInfo\(path\)/);
+    assert.match(read('src/dev/mock-backend.ts'), /async ReadImageInfo\(path: any\)/);
     assert.match(read('../testdata/app_bindings_baseline.txt'), /^ReadImageInfo$/m);
 });

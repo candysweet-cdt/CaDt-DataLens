@@ -75,6 +75,6 @@ test('右键菜单不放撤销/重做入口（2026-11-18 定：菜单只留操�
 });
 
 test('mock 后端明确拒绝还原，不静默成功', () => {
-    const mock = read('dev/mock-backend.js');
-    assert.match(mock, /async RestoreEntry\(path\)[\s\S]*?throw new Error\('调试模式不支持从回收站还原/);
+    const mock = read('dev/mock-backend.ts');
+    assert.match(mock, /async RestoreEntry\(path: any\)[\s\S]*?throw new Error\('调试模式不支持从回收站还原/);
 });

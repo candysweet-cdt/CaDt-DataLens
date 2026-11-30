@@ -1,4 +1,4 @@
-// dev/mock-backend.js：vite dev 浏览器调试用的 mock 后端（动态 import，不进生产包）。
+// dev/mock-backend.ts：vite dev 浏览器调试用的 mock 后端（动态 import，不进生产包）。
 // 模拟 Wails 桥（window.go.main.App）、窗口运行时（mockRt）与全部后端接口；
 // mock 场景由 URL 参数驱动（?jsonl ?csv ?text ?image ?large ?invalid ?multi ?empty ?gbk ?ai* …）。
 // 由 main.js 在 !hasWails 时动态加载；生产环境永不触碰本模块。
@@ -9,6 +9,13 @@ import {legacyPathKey} from '../core/path-key.ts';
 import {pathWithin} from '../ai/agent/agent-capabilities.ts';
 
 const mockScenario = new URLSearchParams(location.search);
+
+// dev mock 的 id 自增器：AICommandStart / AIScheduleCreate 用。此前 JS 里直接调用
+// nextMockBgSeq() / nextMockSchedSeq() 但从未定义，dev 下会 ReferenceError（TS 迁移暴露）。
+let mockBgSeq = 0;
+let mockSchedSeq = 0;
+const nextMockBgSeq = () => ++mockBgSeq;
+const nextMockSchedSeq = () => ++mockSchedSeq;
 
 const sampleJson = `{
   "name": "时空纪元",
@@ -295,7 +302,7 @@ function mockTimerList() {
 }
 const mockHex = '00000000  89 50 4e 47 0d 0a 1a 0a  00 00 00 0d 49 48 44 52  |.PNG........IHDR|';
 const mockImageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAAFjUlEQVR42u3dS0jU+wLA8d84MyTOpmUGRZALD4ExdKiF0CJ6bjwJQQWRVJyKmlUrF+VkT6KzyejdQiuTooVBYkJUKwOppANigtCDCFq0qLB8ztzFXOaGo3O4J7r3lJ/Paob/7zH68zv/mZWR3/7IhqJ6zy6a7lJpPFp87vDYxHSXknv67Gtf+37jviUB+GEJGAQMCBgQMAgYEDAgYEDAIGBAwICAQcCAgAEBAwIGAQMCBgQMCBgEDAgYEDAIGBAwIGBAwCBgQMCAgAEBg4ABAQMCBgEDAgYEDAgYBAwIGBAwCBgQMCBgQMAgYEDAgIABAcPPJPYjvuhffv/z+y2e3NP3f/mh7PtP2Lf/UpU7MCBg4Kf8CJ032PKrI+TbVdQ9dgcGBAwIGAQMCBgQMCBgEDAgYEDAIGBAwICAAQGDgAEBAwIGBAwCBgQMCBgEDAgYEDAgYBAwIGBAwMAP/s/NvoeVK1euXr36y5cvw8PDFy9efP/+feGY1tbWwcHBbDYbi8Xu3bv38OHDEML69evb29v/ctgkhbNyWlpa6urqHAcC/i9UVVVVV1fv379/dHQ0mUymUqnGxsbCYePj4+l0OoQwa9as+vr6kZGRR48e1dbWTkpxymGTliqcBQL+m2pqatra2kZHR0MIvb29S5cujUajc+fO3blzZyKRuH///p07d74ePzIycvXq1W3bts2fP7+0tPTAgQOHDx8uXDY/7M2bN18vtXHjxtys5ubm6bbISSQSO3bsmD17diwWu3LlyuDgYO4ufffu3crKykQicfPmzZ6ennXr1q1YsSKbzba2tj579syB+g48s8ybN+/Fixf5pxcuXJiYmFi7du3169cbGhpqamoKp7x69aq8vPzGjRvDw8NT1vv1sElL5WcV3yKEsHXr1s7OzkOHDjU1Ne3atevf776x2KdPn9Lp9MmTJ7dv3x5C2LBhQ0NDw6lTp5YvX+403YFn3vtZyRTvaNeuXauurl6yZElZWVnh1Wg0Oj4+nn+6efPmysrKjo6Onp6ewmHTLVV8ixDC4sWL58yZk3tcWlpaUlKSyWQikciDBw9CCO/evctNfPr0aSqV6urqOn36tNN0B55x3r59u2DBgtzjSCSSSqVCCPv27QshdHZ2ZjKZwikVFRWvX7/OP21ra0un05PqzQ+bbqniW+T6P3LkSDqdPnjw4Llz53LDxsfHh4aGcgOy2WwI4cyZMx0dHWvWrNm7d6/TFPCM09XVtWnTpng8HkKorq7OPVi4cGF3d3c8Hs89nfTVdMuWLbdv384FH4lEplw2P6xwqdysIlvkPH/+fNmyZSGEZDJZW1v7dbR5ZWVljY2NAwMDTU1NyWTSafoIPeN0d3eXl5efOHHi48ePHz58uHz5cq7qo0ePvnz5cmhoKB6Pj42NxWKxxsbGbDYbjUbb29v7+vpCCP39/fX19cePH//PL7dgWOFSuVlTbpH/Rj0wMNDc3Lx79+5Vq1ZlMpnz589P+eI/f/785MmTY8eOlZSU3Lp1y2nOBJHf/sgWH9F7dtF0l0rj0eJzh8cmpruU3NP3t/fNzx1s+dUR8u0q6h7nHvRfqvrf/z1/S0c+QoPvwICAAQGDgAEBAwIGBAwCBgQMCBgEDAgYEDAgYBAwIGBAwICAQcCAgAEBg4ABAQMCBgQMAgYEDAgYEDAIGBAwIGAQMCBgQMCAgOEnFPuhX31F3WNHiDswIGDAR+i/1H+pqviA4bGJ6S4l9/QVn9t7dtF0l0rjUfvO5H3dgQEBAwIGAQMCBgQMAgYEDAgYEDAIGBAwIGAQMCBgQMCAgEHAgIABAQMCBgEDAgYEDAIGBAwIGBAwCBgQMCBgQMAgYEDAgIBBwICAAQEDAgYBAwIGBAwIGAQMCBgQMAgYEDDwXf0LSiE2qQDYwMoAAAAASUVORK5CYII=';
-const mockFiles = {
+const mockFiles: any = {
     yaml: {name: 'sample.yaml', content: sampleYaml},
     xml: {name: 'sample.xml', content: sampleXml},
     svg: {name: 'diagram.svg', content: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" rx="10" fill="#4f8cff"/><circle cx="52" cy="60" r="26" fill="#ffb648"/><text x="96" y="68" fill="#fff" font-family="sans-serif" font-size="20">SVG OK</text></svg>'},
@@ -323,7 +330,7 @@ const mockFiles = {
     workspaceAgentsSkill: {name: 'workspace-agents-skill.md', content: '---\nname: workspace-agents-skill\ndescription: 工作区通用技能：来自 <工作区>/.agents/skills\n---\n\n# Workspace Agents Skill\n\n来自工作区通用目录的示例技能。\n'},
     userAgentsSkill: {name: 'agents-skill.md', content: '---\nname: agents-skill\ndescription: 用户通用技能：来自 ~/.agents/skills\n---\n\n# User Agents Skill\n\n来自用户主目录通用技能目录的示例技能。\n'},
 };
-const mockTree = {
+const mockTree: Record<string, any[]> = {
     'mock://samples': [
         {name: 'cache', path: 'mock://samples/cache', isDir: true},
         {name: 'config', path: 'mock://samples/config', isDir: true},
@@ -406,7 +413,7 @@ const mockTree = {
     ],
 };
 
-function mockFindEntry(path) {
+function mockFindEntry(path: any) {
     for (const entries of Object.values(mockTree)) {
         const index = entries.findIndex((entry) => entry.path === path);
         if (index >= 0) return {entries, index, entry: entries[index]};
@@ -414,7 +421,7 @@ function mockFindEntry(path) {
     return null;
 }
 
-function mockPasteNode(entry, destDir, name) {
+function mockPasteNode(entry: any, destDir: any, name: any) {
     const target = destDir + '/' + name;
     mockTree[destDir].push({name, path: target, isDir: !!entry.isDir});
     if (entry.isDir) {
@@ -428,7 +435,7 @@ function mockPasteNode(entry, destDir, name) {
     return target;
 }
 
-function mockDropPath(path) {
+function mockDropPath(path: any) {
     const found = mockFindEntry(path);
     if (found) found.entries.splice(found.index, 1);
     for (const key of Object.keys(mockTree)) {
@@ -447,7 +454,7 @@ const mockAISessions = new Map();
 const mockAISessionImages = new Map();
 // AI 群聊（ai-groups）：meta + 共享日志 + 各成员私有日志，纯内存
 const mockAIGroups = new Map();
-function mockAIGroupEnsure(id) {
+function mockAIGroupEnsure(id: any) {
     const key = String(id);
     let item = mockAIGroups.get(key);
     if (!item) {
@@ -458,14 +465,14 @@ function mockAIGroupEnsure(id) {
 }
 let mockAIConfigText = '';
 const dbCredentialMock = new Map(); // 插件数据库驱动的通用凭据（模拟 dpapi 表）
-const mockDbSession = {tables: []}; // 演示会话内存状态：editable（DBOpen 的 allowEdit）、tables（建表表单/控制台新建的表）
+const mockDbSession: any = {tables: []}; // 演示会话内存状态：editable（DBOpen 的 allowEdit）、tables（建表表单/控制台新建的表）
 // mockDbConnections / mockRedis：连接管理对话框落盘的演示连接 + Redis 键空间的内存 store
 // （演示键覆盖五类型 + 中文前缀组，方案 §5.4 的键空间树/键查看器/控制台全流程浏览器实测用；
 //  连接经 localStorage 持久化——模拟 Go 侧 db-connections.json，页面刷新后连接仍在）
 function loadMockConnections() {
     try { return JSON.parse(localStorage.getItem(MOCK_DB_CONNECTIONS_KEY) || '[]'); } catch (e) { return []; }
 }
-function persistMockConnections(list) {
+function persistMockConnections(list: any) {
     try { localStorage.setItem(MOCK_DB_CONNECTIONS_KEY, JSON.stringify(list)); } catch (e) { /* 尽力而为：mock 存储失败不影响演示 */ }
 }
 const mockDbConnections = loadMockConnections();
@@ -480,12 +487,12 @@ const mockRedis = {
         'tags:java': {type: 'set', value: ['ee', 'spring', 'jvm']},
         'leaderboard': {type: 'zset', value: [['alice', '98.5'], ['bob', '88'], ['carol', '77.5']]},
         'logs:2026': {type: 'stream', value: [['1-1', 'level', 'info'], ['1-2', 'level', 'warn'], ['1-3', 'level', 'error']]},
-    },
-    ttl: {'user:1001': 3600, 'config:debug': -1, 'leaderboard': -1},
+    } as Record<string, {type: string; value: any}>,
+    ttl: {'user:1001': 3600, 'config:debug': -1, 'leaderboard': -1} as Record<string, number>,
 };
 
 // mockRedisEntry(key) → {name, type, ttl, length}（树摘要形状，对齐 Go RedisKeyEntry）
-function mockRedisEntry(name) {
+function mockRedisEntry(name: any) {
     const d = mockRedis.data[name];
     if (!d) return null;
     const ttl = mockRedis.ttl[name] != null ? mockRedis.ttl[name] : -1;
@@ -498,7 +505,7 @@ function mockRedisEntry(name) {
 }
 
 // mockRedisApplyOps 结构化编辑的内存落地（对齐 Go redisOpCommands：setString 带 TTL 补偿）
-function mockRedisApplyOps(ops) {
+function mockRedisApplyOps(ops: any) {
     const rows = [];
     for (const op of ops || []) {
         let result = 'OK';
@@ -547,14 +554,14 @@ function mockRedisApplyOps(ops) {
                 const score = String(op.Score != null ? op.Score : op.score);
                 if (!mockRedis.data[key]) mockRedis.data[key] = {type: 'zset', value: []};
                 const list = mockRedis.data[key].value;
-                const at = list.findIndex((m) => m[0] === String(value));
+                const at = list.findIndex((m: any) => m[0] === String(value));
                 if (at >= 0) list[at][1] = score;
                 else list.push([String(value), score]);
                 break;
             }
             case 'delZSetMember': {
                 const list = mockRedis.data[key] && mockRedis.data[key].value || [];
-                const at = list.findIndex((m) => m[0] === String(value));
+                const at = list.findIndex((m: any) => m[0] === String(value));
                 if (at >= 0) list.splice(at, 1);
                 else result = '失败：成员不存在（ERR no such member）';
                 break;
@@ -585,7 +592,7 @@ function mockRedisApplyOps(ops) {
 }
 
 // 与 frontend/src/ai/tools/ai-file-tools.js / Go globMatchPath 同规则的简易通配（mock 专用，避免跨模块依赖）
-function mockGlobMatch(pattern, relPath, name) {
+function mockGlobMatch(pattern: any, relPath: any, name: any) {
     const pat = String(pattern || '').trim();
     if (!pat) return true;
     const subject = String(relPath || '').replace(/\\/g, '/');
@@ -608,9 +615,9 @@ function mockGlobMatch(pattern, relPath, name) {
 
 // mock 侧的 fzf 式子序列匹配：返回收紧后的最小窗口 [start, end)，无命中返回 [-1, -1]。
 // 规则与 Go 侧 internal/search/fuzzy.go 对齐（正向贪婪 + 反向收紧、200 字符窗口上限）。
-function mockFuzzyWindow(line, needle, caseSensitive) {
+function mockFuzzyWindow(line: any, needle: any, caseSensitive: any) {
     if (!needle) return [-1, -1];
-    const fold = (ch) => (caseSensitive ? ch : ch.toLowerCase());
+    const fold = (ch: any) => (caseSensitive ? ch : ch.toLowerCase());
     const want = Array.from(needle);
     const chars = Array.from(line);
     let hi = 0;
@@ -662,7 +669,7 @@ const mockStorageItems = [
 // 覆盖有参数 / 长对象 / 短对象三种形态，供列表、展开区、复制、分页实测。
 function mockActivityEntries() {
     const now = Date.now();
-    const mk = (i, actor, action, target, detail) => ({
+    const mk = (i: any, actor: any, action: any, target: any, detail?: any) => ({
         v: 1,
         ts: now - i * 61 * 1000,
         actor,
@@ -686,10 +693,10 @@ function mockActivityEntries() {
     ];
 }
 
-function buildMockStorageReport(workspaceRoot) {
+function buildMockStorageReport(workspaceRoot: any) {
     const items = mockStorageItems.map((item) => ({...item}));
     if (workspaceRoot) {
-        const apply = (id, sub, bytes, files) => {
+        const apply = (id: any, sub: any, bytes: any, files: any) => {
             const item = items.find((row) => row.id === id);
             if (item) Object.assign(item, {path: workspaceRoot + '\\.cadt\\' + sub, bytes, files, entries: 0, exists: bytes > 0});
         };
@@ -697,10 +704,10 @@ function buildMockStorageReport(workspaceRoot) {
         apply('ws-gen', 'gen', 2200 * 1024, 24);
         apply('ws-memory', 'memory', 48 * 1024, 3);
     }
-    const tile = (scope, label, path, bytes, files, otherBytes) => ({scope, label, path, bytes, files, otherBytes, otherFiles: otherBytes ? 3 : 0, available: bytes > 0});
-    const sum = (scope) => items.filter((item) => (item.scope === 'webview' ? 'app' : item.scope) === scope)
+    const tile = (scope: any, label: any, path: any, bytes: any, files: any, otherBytes: any) => ({scope, label, path, bytes, files, otherBytes, otherFiles: otherBytes ? 3 : 0, available: bytes > 0});
+    const sum = (scope: any) => items.filter((item) => (item.scope === 'webview' ? 'app' : item.scope) === scope)
         .reduce((acc, item) => acc + item.bytes, 0);
-    const sumFiles = (scope) => items.filter((item) => (item.scope === 'webview' ? 'app' : item.scope) === scope)
+    const sumFiles = (scope: any) => items.filter((item) => (item.scope === 'webview' ? 'app' : item.scope) === scope)
         .reduce((acc, item) => acc + item.files, 0);
     const tiles = [
         tile('app', '应用数据目录', MOCK_APP_ROOT, sum('app'), sumFiles('app'), 4 * 1024 * 1024),
@@ -719,8 +726,8 @@ function buildMockStorageReport(workspaceRoot) {
     };
 }
 
-function applyMockStorageClear(ids, workspaceRoot) {
-    const report = {results: [], freed: 0, succeeded: 0, scheduled: [], skipped: [], failed: []};
+function applyMockStorageClear(ids: any, workspaceRoot: any) {
+    const report: any = {results: [], freed: 0, succeeded: 0, scheduled: [], skipped: [], failed: []};
     for (const id of ids || []) {
         const item = mockStorageItems.find((row) => row.id === id);
         if (!item) {
@@ -741,7 +748,7 @@ function applyMockStorageClear(ids, workspaceRoot) {
 }
 
 // 显式 shell → 展示名（与 Go 侧 aiShellInvocation 的 shellName 对齐；空串 = 自动档）
-function mockShellLabel(shell) {
+function mockShellLabel(shell: any) {
     switch (String(shell || '').trim().toLowerCase()) {
         case 'gitbash':
         case 'bash':
@@ -759,7 +766,7 @@ function mockShellLabel(shell) {
 }
 
 // mockUsageStats 生成一份稳定的演示快照（模块级缓存，多次打开面板数字不跳）。
-let mockUsageCache = null;
+let mockUsageCache: any = null;
 function mockUsageStats() {
     if (mockUsageCache) return mockUsageCache;
     const now = new Date();
@@ -767,7 +774,7 @@ function mockUsageStats() {
     const heatDays = [];
     const dailyModelUsage = [];
     const modelTotals = new Map();
-    const pad = (v) => String(v).padStart(2, '0');
+    const pad = (v: any) => String(v).padStart(2, '0');
     for (let i = HEAT_DAYS - 1; i >= 0; i--) {
         const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
         const key = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
@@ -830,7 +837,7 @@ function mockUsageStats() {
 }
 
 // mockUsageRequests 请求日志演示数据：确定性生成 137 条，覆盖分页/缓存/速度/首字。
-let mockUsageRequestsCache = null;
+let mockUsageRequestsCache: any = null;
 function mockUsageRequests() {
     if (mockUsageRequestsCache) return mockUsageRequestsCache;
     const now = Date.now();
@@ -863,16 +870,18 @@ function mockUsageRequests() {
     return rows;
 }
 
-const mockBackend = {
+// mock 对象刻意用动态属性（this._calls / __mockXxx 钩子、分节覆盖方法），标注 any 让
+// dev mock 的自由形态不触发 tsc 的属性检查；生产包不含本模块。
+const mockBackend: any = {
     async AIConfigRead() {
         return mockAIConfigText;
     },
-    async AIConfigWrite(data) {
+    async AIConfigWrite(data: any) {
         mockAIConfigText = String(data || '');
         return null;
     },
     // 比较-交换写：dev 模式下也要能复现「另一窗口改过配置」的冲突路径。
-    async AIConfigWriteIfUnchanged(base, data) {
+    async AIConfigWriteIfUnchanged(base: any, data: any) {
         const current = String(mockAIConfigText || '');
         if (current !== String(base == null ? '' : base)) {
             return {written: false, current};
@@ -887,7 +896,7 @@ const mockBackend = {
     async AIUsageStatsSync() {
         return '';
     },
-    async AIUsageStatsSnapshot(rangeKey) {
+    async AIUsageStatsSnapshot(rangeKey: any) {
         const {snapshot} = mockUsageStats();
         const days = rangeKey === '7d' ? 7 : 30;
         const dailyModelUsage = snapshot.dailyModelUsage.slice(-days);
@@ -916,7 +925,7 @@ const mockBackend = {
             models,
         };
     },
-    async AIUsageStatsRequests(offset, limit) {
+    async AIUsageStatsRequests(offset: any, limit: any) {
         const rows = mockUsageRequests();
         const start = Math.max(0, Number(offset) || 0);
         const size = Math.max(1, Math.min(200, Number(limit) || 10));
@@ -937,7 +946,7 @@ const mockBackend = {
     async AIOAuthQuotaProviders() {
         return [{id: 'sensenova', name: 'SenseNova'}];
     },
-    async AIOAuthQuotaLogin(providerID, username) {
+    async AIOAuthQuotaLogin(providerID: any, username: any) {
         return {ok: true, username: String(username || 'mock'), expiresAt: Math.floor(Date.now() / 1000) + 10800};
     },
     async AIOAuthQuotaStatus() {
@@ -957,7 +966,7 @@ const mockBackend = {
         };
     },
     // 脚本额度查询哑通道 mock：回 200 + 通用 balance 形态（通用模板 extractor 可直接解析）
-    async AIUsageHTTPRequest(specJSON) {
+    async AIUsageHTTPRequest(specJSON: any) {
         let url = '';
         try {
             url = String((JSON.parse(String(specJSON || '{}')) || {}).url || '');
@@ -976,12 +985,12 @@ const mockBackend = {
     async AISessionList() {
         return Array.from(mockAISessions.values()).map((item) => item.meta);
     },
-    async AISessionPath(id) {
+    async AISessionPath(id: any) {
         const item = mockAISessions.get(String(id));
         if (!item) throw new Error('session-gone: 会话已被删除');
         return 'C:\\mock\\ai-sessions\\_unbound\\' + String(id) + '\\session.v1.jsonl';
     },
-    async AISessionRead(id) {
+    async AISessionRead(id: any) {
         const item = mockAISessions.get(String(id));
         // window.__mockSessionTooLarge = true 可模拟超限会话（S2「打开即自动整理」链路的 dev 联调）。
         if (window.__mockSessionTooLarge) {
@@ -989,7 +998,7 @@ const mockBackend = {
         }
         return item ? item.log : '';
     },
-    async AISessionAppend(id, lines, allowCreate) {
+    async AISessionAppend(id: any, lines: any, allowCreate: any) {
         const key = String(id);
         const existing = mockAISessions.get(key);
         if (!existing && allowCreate === false) throw new Error('session-gone: 会话已被删除');
@@ -1002,7 +1011,7 @@ const mockBackend = {
         mockAISessions.set(key, item);
         return null;
     },
-    async AISessionRewrite(id, content) {
+    async AISessionRewrite(id: any, content: any) {
         const key = String(id);
         const item = mockAISessions.get(key) || {meta: '{}', log: ''};
         item.log = content;
@@ -1013,17 +1022,22 @@ const mockBackend = {
         mockAISessions.set(key, item);
         return null;
     },
-    async AISessionWriteMeta(id, data) {
+    async AISessionWriteMeta(id: any, data: any) {
         const key = String(id);
         const item = mockAISessions.get(key) || {meta: '{}', log: ''};
         item.meta = data;
         mockAISessions.set(key, item);
         return null;
     },
-    async AISessionStat(id) {
+    
+    // mock：会话回合租约。window.__mockSessionLeaseBusy=true 可模拟另一窗口正在跑。
+    
+    
+    
+    async AISessionStat(id: any) {
         const item = mockAISessions.get(String(id));
         if (!item) return {exists: false, mtimeMs: 0, size: 0};
-        const stat = {exists: true, mtimeMs: Number(item.mtimeMs) || 0, size: Number(item.bytes) || 0};
+        const stat: any = {exists: true, mtimeMs: Number(item.mtimeMs) || 0, size: Number(item.bytes) || 0};
         if (item.archive) {
             stat.archiveExists = true;
             stat.archiveSize = item.archive.length;
@@ -1031,7 +1045,7 @@ const mockBackend = {
         return stat;
     },
     // mock：会话回合租约。window.__mockSessionLeaseBusy=true 可模拟另一窗口正在跑。
-    async AISessionLeaseAcquire(id, purpose, label, timeoutMs) {
+    async AISessionLeaseAcquire(id: any, purpose: any, label: any, timeoutMs: any) {
         const key = String(id);
         if (window.__mockSessionLeaseBusy) {
             return {acquired: false, busy: true, owner: {pid: 999, label: '另一窗口'}, stat: await this.AISessionStat(key)};
@@ -1045,13 +1059,13 @@ const mockBackend = {
             stat: await this.AISessionStat(key),
         };
     },
-    async AISessionLeaseRelease(id) {
+    async AISessionLeaseRelease(id: any) {
         const key = String(id);
         const leases = window.__mockSessionLeases = window.__mockSessionLeases || {};
         if (leases[key] > 0) leases[key]--;
         return null;
     },
-    async AISessionLeaseStatus(id) {
+    async AISessionLeaseStatus(id: any) {
         const key = String(id);
         const leases = window.__mockSessionLeases = window.__mockSessionLeases || {};
         if (leases[key] > 0) {
@@ -1062,63 +1076,21 @@ const mockBackend = {
         }
         return {acquired: false, busy: false, stat: await this.AISessionStat(key)};
     },
-    async AISessionStat(id) {
-        const item = mockAISessions.get(String(id));
-        if (!item) return {exists: false, mtimeMs: 0, size: 0};
-        const stat = {exists: true, mtimeMs: Number(item.mtimeMs) || 0, size: Number(item.bytes) || 0};
-        if (item.archive) {
-            stat.archiveExists = true;
-            stat.archiveSize = item.archive.length;
-        }
-        return stat;
-    },
-    // mock：会话回合租约。window.__mockSessionLeaseBusy=true 可模拟另一窗口正在跑。
-    async AISessionLeaseAcquire(id, purpose, label, timeoutMs) {
-        const key = String(id);
-        if (window.__mockSessionLeaseBusy) {
-            return {acquired: false, busy: true, owner: {pid: 999, label: '另一窗口'}, stat: await this.AISessionStat(key)};
-        }
-        window.__mockSessionLeases = window.__mockSessionLeases || {};
-        window.__mockSessionLeases[key] = (window.__mockSessionLeases[key] || 0) + 1;
-        return {
-            acquired: true,
-            busy: false,
-            owner: {pid: 1, label: String(label || 'mock')},
-            stat: await this.AISessionStat(key),
-        };
-    },
-    async AISessionLeaseRelease(id) {
-        const key = String(id);
-        const leases = window.__mockSessionLeases = window.__mockSessionLeases || {};
-        if (leases[key] > 0) leases[key]--;
-        return null;
-    },
-    async AISessionLeaseStatus(id) {
-        const key = String(id);
-        const leases = window.__mockSessionLeases = window.__mockSessionLeases || {};
-        if (leases[key] > 0) {
-            return {acquired: true, busy: false, owner: {pid: 1, label: 'mock'}, stat: await this.AISessionStat(key)};
-        }
-        if (window.__mockSessionLeaseBusy) {
-            return {acquired: false, busy: true, owner: {pid: 999, label: '另一窗口'}, stat: await this.AISessionStat(key)};
-        }
-        return {acquired: false, busy: false, stat: await this.AISessionStat(key)};
-    },
-    async AISessionSaveImage(id, name, dataURL, workspace) {
+    async AISessionSaveImage(id: any, name: any, dataURL: any, workspace: any) {
         mockAISessionImages.set(String(id) + '/' + name, dataURL);
         return 'images/' + name;
     },
-    async AISessionReadImage(id, name) {
+    async AISessionReadImage(id: any, name: any) {
         return mockAISessionImages.get(String(id) + '/' + name) || '';
     },
-    async AISessionSaveVideo(id, name, dataURL, workspace) {
+    async AISessionSaveVideo(id: any, name: any, dataURL: any, workspace: any) {
         mockAISessionImages.set(String(id) + '/videos/' + name, dataURL);
         return 'videos/' + name;
     },
-    async AISessionReadVideo(id, name) {
+    async AISessionReadVideo(id: any, name: any) {
         return mockAISessionImages.get(String(id) + '/videos/' + name) || '';
     },
-    async AISessionDelete(id) {
+    async AISessionDelete(id: any) {
         mockAISessions.delete(String(id));
         return null;
     },
@@ -1129,9 +1101,9 @@ const mockBackend = {
     // —— 会话数据整形 mock（vacuum / 侧车读回 / 临时加载 / 侧车清理，随 Go 绑定同名）——
     // dev mock 的极简重放：只认 msg（含 a:1）/ truncate / archive / reset / meta.summary，
     // 坏行按 issues 计数跳过。dedupeKey 折叠与 torn 细节不在 dev 演示范围。
-    __mockVacuumPlan(log) {
+    __mockVacuumPlan(log: any) {
         const lines = log.split('\n');
-        const live = [];
+        const live: any[] = [];
         const archived = [];
         let summary = null;
         let issues = 0;
@@ -1163,7 +1135,7 @@ const mockBackend = {
         }
         return {live, archived, summary, issues};
     },
-    async AISessionVacuum(id, force) {
+    async AISessionVacuum(id: any, force: any) {
         const key = String(id);
         const item = mockAISessions.get(key);
         const before = item ? item.log.length : 0;
@@ -1180,10 +1152,10 @@ const mockBackend = {
             result.liveDominant = before > 256 * 1024 * 1024;
             return result;
         }
-        const header = item.log.split('\n').find((line) => line.includes('"t":"header"')) || '';
+        const header = item.log.split('\n').find((line: any) => line.includes('"t":"header"')) || '';
         const out = [header];
         if (plan.summary) out.push(JSON.stringify({v: 1, t: 'meta', patch: {summary: plan.summary}}));
-        const stripMid = (message) => {
+        const stripMid = (message: any) => {
             const copy = Object.assign({}, message);
             delete copy._mid;
             return copy;
@@ -1191,7 +1163,7 @@ const mockBackend = {
         for (const message of plan.live) {
             out.push(JSON.stringify({v: 1, t: 'msg', mid: message._mid, m: stripMid(message)}));
         }
-        const sidecarLines = plan.archived.map((message) => JSON.stringify({v: 1, t: 'msg', mid: message._mid, a: 1, m: stripMid(message)}));
+        const sidecarLines = plan.archived.map((message: any) => JSON.stringify({v: 1, t: 'msg', mid: message._mid, a: 1, m: stripMid(message)}));
         item.archive = (item.archive || '') + sidecarLines.join('\n') + '\n';
         item.log = out.filter(Boolean).join('\n') + '\n';
         item.mtimeMs = Date.now();
@@ -1202,23 +1174,23 @@ const mockBackend = {
         result.beforeBytes = before;
         result.afterBytes = item.log.length;
         result.sidecarAppendedLines = sidecarLines.length;
-        result.sidecarLines = item.archive.split('\n').filter((line) => line.trim()).length;
+        result.sidecarLines = item.archive.split('\n').filter((line: any) => line.trim()).length;
         result.liveDominant = result.afterBytes > 256 * 1024 * 1024;
         return result;
     },
-    async AISessionReadArchive(id, offset, limit) {
+    async AISessionReadArchive(id: any, offset: any, limit: any) {
         const item = mockAISessions.get(String(id));
-        const lines = (item && item.archive ? item.archive.split('\n') : []).filter((line) => line.trim());
+        const lines = (item && item.archive ? item.archive.split('\n') : []).filter((line: any) => line.trim());
         const total = lines.length;
         const start = Math.max(0, Math.min(total, Math.max(0, Math.round(Number(offset) || 0))));
         const count = Math.max(0, Math.round(Number(limit) || 0));
         return {total, offset: start, events: lines.slice(start, start + count)};
     },
-    async AISessionReadForce(id) {
+    async AISessionReadForce(id: any) {
         const item = mockAISessions.get(String(id));
         return item ? item.log : '';
     },
-    async AISessionArchiveClear(id) {
+    async AISessionArchiveClear(id: any) {
         const item = mockAISessions.get(String(id));
         if (item) item.archive = '';
         return null;
@@ -1227,26 +1199,26 @@ const mockBackend = {
     async AIGroupList() {
         return Array.from(mockAIGroups.values()).map((item) => item.meta);
     },
-    async AIGroupRead(id) {
+    async AIGroupRead(id: any) {
         const item = mockAIGroups.get(String(id));
         return item ? item.log : '';
     },
-    async AIGroupAppend(id, lines) {
+    async AIGroupAppend(id: any, lines: any) {
         const item = mockAIGroupEnsure(id);
         item.log += lines.endsWith('\n') ? lines : lines + '\n';
         return null;
     },
-    async AIGroupRewrite(id, content) {
+    async AIGroupRewrite(id: any, content: any) {
         const item = mockAIGroupEnsure(id);
         item.log = content;
         return null;
     },
-    async AIGroupWriteMeta(id, data) {
+    async AIGroupWriteMeta(id: any, data: any) {
         const item = mockAIGroupEnsure(id);
         item.meta = data;
         return null;
     },
-    async AIGroupDelete(id) {
+    async AIGroupDelete(id: any) {
         mockAIGroups.delete(String(id));
         return null;
     },
@@ -1254,17 +1226,17 @@ const mockBackend = {
         mockAIGroups.clear();
         return null;
     },
-    async AIGroupPrivateRead(groupId, agentId) {
+    async AIGroupPrivateRead(groupId: any, agentId: any) {
         const item = mockAIGroups.get(String(groupId));
         return item && item.priv[String(agentId)] ? item.priv[String(agentId)] : '';
     },
-    async AIGroupPrivateAppend(groupId, agentId, lines) {
+    async AIGroupPrivateAppend(groupId: any, agentId: any, lines: any) {
         const item = mockAIGroupEnsure(groupId);
         const key = String(agentId);
         item.priv[key] = (item.priv[key] || '') + (lines.endsWith('\n') ? lines : lines + '\n');
         return null;
     },
-    async AIGroupPrivateRewrite(groupId, agentId, content) {
+    async AIGroupPrivateRewrite(groupId: any, agentId: any, content: any) {
         const item = mockAIGroupEnsure(groupId);
         item.priv[String(agentId)] = content;
         return null;
@@ -1286,13 +1258,13 @@ const mockBackend = {
         if (mockScenario.has('line')) return [{path: mockDir + 'sample.json', line: 5, column: 3}];
         if (mockScenario.has('wsdir')) return [{path: mockScenario.get('wsdir') || mockDir.slice(0, -1), line: 0, column: 0}];
         const files = await this.GetStartupFiles();
-        return files.map((path) => ({path, line: 0, column: 0}));
+        return files.map((path: any) => ({path, line: 0, column: 0}));
     },
     async GetStartupMemoLocator() { return window.__mockStartupMemoLocator || ''; },
     async GetStartupAISession() {
         return window.__mockStartupAISession || mockScenario.get('aisession') || '';
     },
-    async OpenFile(path, enc) {
+    async OpenFile(path: any, enc: any) {
         window.__mockLastOpenEnc = enc;
         const dirKey = String(path || '').replace(/\/+$/, '');
         if (mockTree[dirKey]) {
@@ -1346,9 +1318,9 @@ const mockBackend = {
         };
     },
     // ---- 阅读模式（浏览器 mock：内存里造一本书，字段名与 Go 的 json tag 一致） ----
-    async ScanReadingRoot(root) {
+    async ScanReadingRoot(root: any) {
         const base = String(root || 'mock://books').replace(/[\\/]+$/, '');
-        const file = (name, words, title) => ({
+        const file = (name: any, words: any, title: any) => ({
             rel: name, name, ext: name.split('.').pop().toLowerCase(), size: words * 3,
             modTime: 0, encoding: 'utf-8', words,
             headings: title ? [{offset: 1, level: 1, title, words}] : [],
@@ -1363,7 +1335,7 @@ const mockBackend = {
             ],
         };
     },
-    async PrepareReadingEpub(path) {
+    async PrepareReadingEpub(path: any) {
         return {
             id: 'mock-epub', path, title: '演示 EPUB', author: '甜澄',
             cacheDir: '', token: '', modTime: 0,
@@ -1373,7 +1345,7 @@ const mockBackend = {
             ],
         };
     },
-    async ReadReadingEpubChapter(id, index) {
+    async ReadReadingEpubChapter(id: any, index: any) {
         return {index: Number(index) || 0, title: '演示章节', html: '<p>这是 EPUB 演示章节的正文。</p>', words: 12};
     },
     async ParseReadingDocx() {
@@ -1388,7 +1360,7 @@ const mockBackend = {
             ],
         };
     },
-    async SearchReadingBook(requestID, root, query) {
+    async SearchReadingBook(requestID: any, root: any, query: any) {
         const q = String(query || '');
         const hits = q ? [
             {rel: '01-山雨欲来.txt', offset: 3, before: '少年推开', match: q, after: '，山风扑面而来。', unitOffset: 1, unitTitle: '第一章 山雨欲来'},
@@ -1401,7 +1373,7 @@ const mockBackend = {
         return [{root: 'mock://books/demo', name: '演示书籍', bookFiles: 3, namedFiles: 3, bytes: 5100, estWords: 1700, score: 1}];
     },
     // ---- 其余后端能力：给中性返回，避免浏览器 dev 下调用到 undefined ----
-    async SQLImport(path, kind, enc, text) {
+    async SQLImport(path: any, kind: any, enc: any, text: any) {
         return {id: 'mock-sql', kind, rows: 2, columns: ['id', 'name'], bytes: String(text || '').length, elapsedMs: 1, truncated: false};
     },
     async SQLQuery() {
@@ -1415,22 +1387,22 @@ const mockBackend = {
     async SQLClose() { return null; },
     // ---- 数据库连接页（internal/dbclient 的同名绑定；dev 下返回静态演示数据）----
     // mockDbSession：演示会话的内存状态（SQLite 打开时的 allowEdit 决定 Describe 的 editable）
-    async DBOpen(path, allowEdit) {
+    async DBOpen(path: any, allowEdit: any) {
         mockDbSession.editable = !!allowEdit;
         return {id: 'mock-db-sqlite', kind: 'sqlite', name: '演示.db', editable: !!allowEdit, immutable: false};
     },
-    async DBReadImportFile(path) {
+    async DBReadImportFile(path: any) {
         const w = (window.__mockWrites || {})[String(path || '')];
         if (w != null) return w;
         throw new Error('mock 场景没有该文件的内容（先导出再导入可闭环）');
     },
-    async DBCreateSQLite(path) {
+    async DBCreateSQLite(path: any) {
         mockDbSession.created = String(path || '');
         return null;
     },
-    async DBConnect(connectionID) {
+    async DBConnect(connectionID: any) {
         // 演示连接管理里保存的 Redis 连接 → redis 会话（键空间树/键查看器/控制台全流程）
-        const cfg = mockDbConnections.find((c) => c.id === connectionID);
+        const cfg = mockDbConnections.find((c: any) => c.id === connectionID);
         if (cfg && cfg.kind === 'redis') {
             mockRedis.editable = !!cfg.allowEdit;
             return {
@@ -1442,7 +1414,7 @@ const mockBackend = {
         return {id: 'mock-db-mysql', kind: 'mysql', name: '演示 MySQL', server: '127.0.0.1:3306', database: 'demo', editable: false};
     },
     // ---------- Redis 键空间（方案 §11.13；演示 store 在 mockRedis） ----------
-    async DBRedisScan(id, database, pattern, cursor, count) {
+    async DBRedisScan(id: any, database: any, pattern: any, cursor: any, count: any) {
         const p = String(pattern || '').replace(/\*/g, '');
         let names = Object.keys(mockRedis.data);
         if (p) names = names.filter((n) => n.startsWith(p) || (!p.endsWith(':') && n.includes(p)));
@@ -1453,7 +1425,7 @@ const mockBackend = {
         const next = start + batch.length;
         return {cursor: next < total ? next : 0, keys: batch.map(mockRedisEntry).filter(Boolean)};
     },
-    async DBRedisFetchValue(id, database, key) {
+    async DBRedisFetchValue(id: any, database: any, key: any) {
         const d = mockRedis.data[String(key || '')];
         if (!d) return {type: 'none', ttl: -2, length: 0, isBinary: false, text: '', hexText: '', columns: [], rows: [], nulls: [], truncated: false, message: '键不存在（可能已被删除）'};
         const ttl = mockRedis.ttl[String(key)] != null ? mockRedis.ttl[String(key)] : -1;
@@ -1473,35 +1445,35 @@ const mockBackend = {
             case 'list':
                 return Object.assign(base, {
                     length: d.value.length, columns: ['index', 'value'],
-                    rows: d.value.map((x, i) => [String(i), String(x)]),
+                    rows: d.value.map((x: any, i: any) => [String(i), String(x)]),
                     nulls: d.value.map(() => [false, false]),
                 });
             case 'set':
                 return Object.assign(base, {
                     length: d.value.length, columns: ['member'],
-                    rows: d.value.map((x) => [String(x)]), nulls: d.value.map(() => [false]),
+                    rows: d.value.map((x: any) => [String(x)]), nulls: d.value.map(() => [false]),
                 });
             case 'zset':
                 return Object.assign(base, {
                     length: d.value.length, columns: ['member', 'score'],
-                    rows: d.value.map(([m, s]) => [String(m), String(s)]),
+                    rows: d.value.map(([m, s]: any[]) => [String(m), String(s)]),
                     nulls: d.value.map(() => [false, false]),
                 });
             case 'stream':
                 return Object.assign(base, {
                     length: d.value.length, columns: ['id', 'field', 'value'],
-                    rows: d.value.map(([sid, f, v]) => [String(sid), String(f), String(v)]),
+                    rows: d.value.map(([sid, f, v]: any[]) => [String(sid), String(f), String(v)]),
                     nulls: d.value.map(() => [false, false, false]),
                 });
             default:
                 return Object.assign(base, {length: 0, message: '该类型请用查询控制台查看'});
         }
     },
-    async DBRedisApply(id, ops) {
+    async DBRedisApply(id: any, ops: any) {
         const rows = mockRedisApplyOps(ops);
         return {columns: ['操作', '结果'], rows, nulls: rows.map(() => [false, false]), truncated: false, elapsedMs: 1, message: '已执行 ' + rows.length + ' 条操作'};
     },
-    async DBRedisDeleteByPrefix(id, database, prefix) {
+    async DBRedisDeleteByPrefix(id: any, database: any, prefix: any) {
         const p = String(prefix || '').replace(/\*/g, '');
         let deleted = 0;
         for (const name of Object.keys(mockRedis.data)) {
@@ -1513,7 +1485,7 @@ const mockBackend = {
         }
         return {deleted};
     },
-    async DBListDatabases(id) {
+    async DBListDatabases(id: any) {
         // Redis 会话返回连接绑定的库（对齐 Go listDatabasesMeta 的 redis 分支）
         if (id === 'mock-db-redis') return ['db0'];
         return ['main'];
@@ -1525,7 +1497,7 @@ const mockBackend = {
             {name: 'v_summary', kind: 'view', rowEstimate: 0, comment: '汇总视图'},
         ];
         // 建表表单在 mock 会话里新建的表（DBQuery 捕获 CREATE TABLE），让树刷新可见
-        const extra = mockDbSession.tables.map((t) => ({name: t, kind: 'table', rowEstimate: 0, comment: ''}));
+        const extra = mockDbSession.tables.map((t: any) => ({name: t, kind: 'table', rowEstimate: 0, comment: ''}));
         return base.concat(extra);
     },
     async DBListServerObjects() {
@@ -1535,7 +1507,7 @@ const mockBackend = {
             {id: 'sysviews', label: '虚拟视图', items: ['SCHEMATA', 'TABLES']},
         ]};
     },
-    async DBDescribe(id, database, table) {
+    async DBDescribe(id: any, database: any, table: any) {
         const hasPk = table !== 'logs';
         return {
             table: String(table || 'products'), database: '', kind: 'table',
@@ -1549,7 +1521,7 @@ const mockBackend = {
             rowEstimate: 3, tableComment: hasPk ? '演示商品表' : '', editable: hasPk && !!mockDbSession.editable,
         };
     },
-    async DBBrowse(id, req) {
+    async DBBrowse(id: any, req: any) {
         const rows = [
             ['1', 'alpha', '1.5'],
             ['2', 'beta', '2.5'],
@@ -1564,7 +1536,7 @@ const mockBackend = {
             truncated, elapsedMs: 1, message: '',
         };
     },
-    async DBQuery(id, queryID, query, confirmed) {
+    async DBQuery(id: any, queryID: any, query: any, confirmed: any) {
         const q = String(query || '');
         // Redis 会话：按行拆命令，读命令演示真值，写命令走 editable + 确认链（对齐 Go guard 行为）
         if (id === 'mock-db-redis') {
@@ -1635,25 +1607,25 @@ const mockBackend = {
     async DBCancel() { return null; },
     async DBClose() { return null; },
     async DBListConnections() { return mockDbConnections; },
-    async DBSaveConnection(cfg) {
+    async DBSaveConnection(cfg: any) {
         const saved = Object.assign({}, cfg, {id: cfg.id || 'mock-dbc-' + Date.now(), updatedAt: Date.now()});
-        const at = mockDbConnections.findIndex((c) => c.id === saved.id);
+        const at = mockDbConnections.findIndex((c: any) => c.id === saved.id);
         if (at >= 0) mockDbConnections[at] = saved;
         else mockDbConnections.push(saved);
         persistMockConnections(mockDbConnections);
         return saved;
     },
-    async DBDeleteConnection(id) {
-        const at = mockDbConnections.findIndex((c) => c.id === id);
+    async DBDeleteConnection(id: any) {
+        const at = mockDbConnections.findIndex((c: any) => c.id === id);
         if (at >= 0) mockDbConnections.splice(at, 1);
         persistMockConnections(mockDbConnections);
         return null;
     },
-    async DBTestConnection(cfg) {
+    async DBTestConnection(cfg: any) {
         return cfg && cfg.kind === 'redis' ? 'Redis 7.2（mock）' : 'MySQL 8.0（mock）';
     },
     // 连接配置文件导入（dev 下演示「导入一条 + 跳过一条」，不读磁盘）
-    async DBImportConnections(path) {
+    async DBImportConnections(path: any) {
         return {
             imported: [{
                 id: 'mock-dbc-imported', name: '导入的演示库（' + String(path || '').split(/[\\/]/).pop() + '）',
@@ -1663,13 +1635,13 @@ const mockBackend = {
             skipped: [{name: 'demo-redis', reason: '演示模式：跳过条目'}],
         };
     },
-    async DBPreviewChanges(id, changes) {
-        return (changes && changes.updates || []).map((u) => ({
+    async DBPreviewChanges(id: any, changes: any) {
+        return (changes && changes.updates || []).map((u: any) => ({
             kind: 'update',
             sql: 'UPDATE ' + changes.table + ' SET ' + u.column + " = '" + (u.newValue || '') + "' WHERE id = " + ((u.keys && u.keys.id) || '?'),
         }));
     },
-    async DBApplyChanges(id, changes) {
+    async DBApplyChanges(id: any, changes: any) {
         return {
             updates: (changes && changes.updates || []).length,
             deletes: (changes && changes.deletes || []).length,
@@ -1678,20 +1650,20 @@ const mockBackend = {
         };
     },
     // 插件数据库驱动的通用凭据存取（dev 下内存 Map 模拟 dpapi 表）
-    async DBCredentialPut(key, plain) {
+    async DBCredentialPut(key: any, plain: any) {
         if (!plain) dbCredentialMock.delete(String(key || ''));
         else dbCredentialMock.set(String(key), String(plain));
         return null;
     },
-    async DBCredentialGet(key) {
+    async DBCredentialGet(key: any) {
         return dbCredentialMock.get(String(key || '')) || '';
     },
     async TermShells() { return [{id: 'bash', name: 'Git Bash'}]; },
     async DetectToolchain() { return {envs: []}; },
-    async PrepareRun(spec) {
+    async PrepareRun(spec: any) {
         return {sourcePath: (spec && spec.srcPath) || 'mock://run/main.py', workDir: 'mock://run', tempDir: '', tempCopy: !!(spec && spec.content)};
     },
-    async RunExec(id, exe, args, cwd, pathPrepend, timeoutMs) {
+    async RunExec(id: any, exe: any, args: any, cwd: any, pathPrepend: any, timeoutMs: any) {
         setTimeout(() => {
             if (rt && rt.EventsEmit) {
                 rt.EventsEmit('run-out', {id, stream: 'out', data: '模拟运行输出：' + exe + ' ' + (args || []).join(' ') + '\n'});
@@ -1724,7 +1696,7 @@ const mockBackend = {
             settingsPath: 'mock://home/.m2/settings.xml', settingsExists: true,
         };
     },
-    async MavenData(workspaceRoot, mvnPath, timeoutMs, kind, moduleRelPath) {
+    async MavenData(workspaceRoot: any, mvnPath: any, timeoutMs: any, kind: any, moduleRelPath: any) {
         if (kind === 'dependency-tree') {
             return [
                 'com.sky:sky:jar:1.0.0',
@@ -1751,26 +1723,26 @@ const mockBackend = {
     async GetSystemCursors() { return {}; },
     async RegisterPreviewRoot() { return null; },
     async ExportStructureText() { return null; },
-    async DebugConsoleRead(offset) {
+    async DebugConsoleRead(offset: any) {
         const all = window.__mockDebugEntries || [];
         return all.slice(Number(offset) || 0);
     },
     async WatchWorkspace() { return null; },
     // wipe-guard 多根监听（真实后端用合成工作区槽，事件仍是 workspace-changed 带
     // removed/present）。mock 只记订阅表，供 dev 下核对前端有没有多订/漏退。
-    async WatchWipeguardRoot(root) {
+    async WatchWipeguardRoot(root: any) {
         const list = window.__mockWipeguardRoots || (window.__mockWipeguardRoots = []);
         const key = legacyPathKey(root || '')
         if (key && !list.includes(key)) list.push(key);
         return null;
     },
-    async UnwatchWipeguardRoot(root) {
+    async UnwatchWipeguardRoot(root: any) {
         const key = legacyPathKey(root || '')
-        window.__mockWipeguardRoots = (window.__mockWipeguardRoots || []).filter((item) => item !== key);
+        window.__mockWipeguardRoots = (window.__mockWipeguardRoots || []).filter((item: any) => item !== key);
         return null;
     },
     // 「本进程已打开过」账本：mock 用同一个 Map 复现首次/重复语义（归一化同真实后端）。
-    async WorkspaceMarkOpened(dir) {
+    async WorkspaceMarkOpened(dir: any) {
         const map = window.__mockOpenedWorkspaces || (window.__mockOpenedWorkspaces = {});
         const key = legacyPathKey(dir || '')
         if (!key) return false;
@@ -1782,7 +1754,7 @@ const mockBackend = {
     async GetConvertRequest() { return null; },
     async FinishConvert() { return null; },
     // 接口调试（应用页面 http-client）：dev 模式返回固定样例响应，页面链路可完整演示
-    async SendHttpRequest(requestJson) {
+    async SendHttpRequest(requestJson: any) {
         let id = '';
         let method = 'GET';
         let url = '';
@@ -1828,13 +1800,13 @@ const mockBackend = {
         });
     },
     async SaveHttpCollection() { return JSON.stringify({ok: true}); },
-    async DeleteHttpCollection(id) {
+    async DeleteHttpCollection(id: any) {
         return JSON.stringify(String(id || '').startsWith('col-') || String(id || '').startsWith('env-')
             ? {ok: true} : {ok: false, err: '未找到要删除的条目'});
     },
     // 文件哈希（explorer 右键「计算哈希」）：dev 模式返回确定性伪摘要（mock 恒定前缀 + 路径长度），
     // 只演示链路；真实实现是 Go 侧 internal/filehash 一次读盘四算法
-    async ComputeFileHash(path, algorithms) {
+    async ComputeFileHash(path: any, algorithms: any) {
         // 与 Go 行为对齐（审查发现：mock 不校验未知算法会分叉）——未知算法 reject
         const valid = ['md5', 'sha1', 'sha256', 'sha512'];
         const names = (Array.isArray(algorithms) && algorithms.length ? algorithms : ['sha256'])
@@ -1842,7 +1814,7 @@ const mockBackend = {
         if (names.some((name) => !valid.includes(name))) {
             throw new Error('不支持的算法（可用 md5 / sha1 / sha256 / sha512）');
         }
-        const pseudo = (name) => name.slice(0, 4) + String(String(path).length).padStart(8, '0').repeat(4);
+        const pseudo = (name: any) => name.slice(0, 4) + String(String(path).length).padStart(8, '0').repeat(4);
         return {
             path: String(path || ''),
             size: 0,
@@ -1852,7 +1824,7 @@ const mockBackend = {
         };
     },
     // 图片元信息（图片视图「信息」面板 / 右键）：dev 模式返回固定样例（含一条 EXIF 与 GPS 摘要）
-    async ReadImageInfo(path) {
+    async ReadImageInfo(path: any) {
         return {
             format: 'jpeg',
             width: 6000,
@@ -1878,9 +1850,9 @@ const mockBackend = {
     async AITouchStream() { return null; },
     async AISessionSearch() { return []; },
     // 跨会话检索（session_search 工具 / 全局搜索的 AI 会话分类）：直接从 mock 会话日志里搜
-    async AISessionSearchScoped(query, limit, brief) {
+    async AISessionSearchScoped(query: any, limit: any, brief: any) {
         const q = String(query || '').trim().toLowerCase();
-        const hits = [];
+        const hits: any[] = [];
         const max = Math.max(1, Number(limit) || 30);
         if (!q) return {hits, truncated: false, brief: !!brief};
         for (const [id, item] of mockAISessions) {
@@ -1912,7 +1884,7 @@ const mockBackend = {
     },
     async AISessionIndexStats() { return {exists: true, sessions: 0, messages: 0, dirty: 0, bytes: 0, trigram: false}; },
     async AISessionReindex() { return 0; },
-    async GetPathInfo(path) {
+    async GetPathInfo(path: any) {
         const base = String(path || '').split('/').pop();
         const isDir = !!mockTree[String(path || '').replace(/\/+$/, '')];
         return {
@@ -1930,9 +1902,9 @@ const mockBackend = {
     },
     async OpenFolderDialog() { return 'mock://samples'; },
     // ---- AI 计时器 mock（类一-11）：内存计时 + 到点广播，供浏览器端验证胶囊与唤醒链路 ----
-    async StartTimer(mode, seconds, label) {
+    async StartTimer(mode: any, seconds: any, label: any) {
         if (mockTimerStore.size >= 5) throw new Error('最多同时运行 5 个计时器，请先停止部分计时器');
-        const info = {
+        const info: any = {
             id: 't-' + Math.random().toString(36).slice(2, 10),
             mode: mode === 'countup' ? 'countup' : 'countdown',
             label: String(label || '').slice(0, 60),
@@ -1949,7 +1921,7 @@ const mockBackend = {
         mockTimerStore.set(info.id, info);
         return {list: mockTimerList(), created: {...info, _h: undefined}};
     },
-    async StopTimer(id) {
+    async StopTimer(id: any) {
         const info = mockTimerStore.get(id);
         const found = !!info;
         if (found) {
@@ -1964,17 +1936,17 @@ const mockBackend = {
         };
     },
     async ListTimers() { return mockTimerList(); },
-    async StructureDir(dir) {
+    async StructureDir(dir: any) {
         const norm = String(dir || '').replace(/\/+$/, '');
         const ignored = new Set(['.git', '__pycache__']);
         const lines = [norm.split('/').pop() || norm];
-        const walk = (path, prefix) => {
-            const entries = (mockTree[path] || []).filter((entry) => !ignored.has(entry.name)).slice();
-            entries.sort((a, b) => {
+        const walk = (path: any, prefix: any) => {
+            const entries = (mockTree[path] || []).filter((entry: any) => !ignored.has(entry.name)).slice();
+            entries.sort((a: any, b: any) => {
                 if (!!a.isDir !== !!b.isDir) return a.isDir ? -1 : 1;
                 return a.name.localeCompare(b.name, 'zh-CN', {numeric: true, sensitivity: 'base'});
             });
-            entries.forEach((entry, index) => {
+            entries.forEach((entry: any, index: any) => {
                 const last = index === entries.length - 1;
                 lines.push(prefix + (last ? '└── ' : '├── ') + entry.name);
                 if (entry.isDir) walk(entry.path, prefix + (last ? '    ' : '│   '));
@@ -1984,7 +1956,7 @@ const mockBackend = {
         window.__mockStructuredDir = lines.join('\n');
         return window.__mockStructuredDir;
     },
-    async ExportStructureDir(dir) {
+    async ExportStructureDir(dir: any) {
         const text = await this.StructureDir(dir);
         const name = (String(dir || '').replace(/\/+$/, '').split('/').pop() || '目录') + '-目录结构.txt';
         // 浏览器 mock 没有系统保存对话框，用 prompt 模拟选择路径（测试可通过 __mockExportPath 指定）
@@ -1996,7 +1968,7 @@ const mockBackend = {
         await this.SaveFile(path, text, 'lf', false, 'utf-8');
         return path;
     },
-    async ReadDir(path, limit) {
+    async ReadDir(path: any, limit: any) {
         const key = String(path || '').replace(/\/+$/, '');
         let entries = mockTree[key];
         if (!entries) throw new Error('目录不存在');
@@ -2010,7 +1982,7 @@ const mockBackend = {
         const cap = limit > 0 ? limit : 1000;
         return {entries: entries.slice(0, cap), truncated: entries.length > cap, mtime: 0};
     },
-    async ReadDirTree(path, depth) {
+    async ReadDirTree(path: any, depth: any) {
         // 与 app_fs.go ReadDirTree 同语义的 mock：跳过垃圾目录、400 项预算、深度钳 1–8
         const key = String(path || '').replace(/\/+$/, '');
         if (!mockTree[key]) throw new Error('目录不存在');
@@ -2019,12 +1991,12 @@ const mockBackend = {
         let budget = 400;
         let total = 0;
         let truncated = false;
-        const walk = (dir, remaining) => {
-            const node = {name: dir.split('/').pop() || dir, isDir: true, children: []};
+        const walk = (dir: any, remaining: any) => {
+            const node: any = {name: dir.split('/').pop() || dir, isDir: true, children: []};
             if (remaining <= 0) return node;
             const entries = mockTree[dir];
             if (!entries) return node;
-            const sorted = entries.slice().sort((a, b) => ((b.isDir ? 1 : 0) - (a.isDir ? 1 : 0)) || a.name.localeCompare(b.name));
+            const sorted = entries.slice().sort((a: any, b: any) => ((b.isDir ? 1 : 0) - (a.isDir ? 1 : 0)) || a.name.localeCompare(b.name));
             for (const entry of sorted) {
                 if (entry.isDir && skip.has(entry.name)) continue;
                 if (budget <= 0) {
@@ -2034,7 +2006,7 @@ const mockBackend = {
                 }
                 budget -= 1;
                 total += 1;
-                const child = {name: entry.name, isDir: !!entry.isDir};
+                const child: any = {name: entry.name, isDir: !!entry.isDir};
                 if (!entry.isDir) child.size = 128;
                 node.children.push(child);
                 if (entry.isDir) {
@@ -2048,26 +2020,26 @@ const mockBackend = {
         const root = walk(key, maxDepth);
         return {root, depth: maxDepth, total, truncated};
     },
-    async DirMtime(path) {
+    async DirMtime(path: any) {
         const key = String(path || '').replace(/\/+$/, '');
         if (!mockTree[key]) throw new Error('目录不存在');
         return 0;
     },
-    async CreateEntry(dir, name, isDir) {
+    async CreateEntry(dir: any, name: any, isDir: any) {
         const key = String(dir || '').replace(/\/+$/, '');
         const entries = mockTree[key];
         if (!entries) throw new Error('目录不存在');
         const clean = String(name || '').trim();
         if (!clean) throw new Error('名称不能为空');
         if (/[\\/]/.test(clean)) throw new Error('名称不能包含路径分隔符');
-        if (entries.some((e) => e.name.toLowerCase() === clean.toLowerCase())) throw new Error('“' + clean + '”已存在');
+        if (entries.some((e: any) => e.name.toLowerCase() === clean.toLowerCase())) throw new Error('“' + clean + '”已存在');
         const path = key + '/' + clean;
         entries.push({name: clean, path, isDir: !!isDir});
         if (isDir) mockTree[path] = [];
         else (window.__mockCreated || (window.__mockCreated = {}))[path] = true;
         return path;
     },
-    async RenameEntry(path, newName) {
+    async RenameEntry(path: any, newName: any) {
         const clean = String(newName || '').trim();
         if (!clean) throw new Error('名称不能为空');
         if (/[\\/]/.test(clean)) throw new Error('名称不能包含路径分隔符');
@@ -2075,17 +2047,17 @@ const mockBackend = {
         const parent = path.slice(0, slash);
         const entries = mockTree[parent];
         if (!entries) throw new Error('目录不存在');
-        const index = entries.findIndex((e) => e.path === path);
+        const index = entries.findIndex((e: any) => e.path === path);
         if (index < 0) throw new Error('文件不存在');
         if (entries[index].name === clean) return path;
-        if (entries.some((e) => e.path !== path && e.name.toLowerCase() === clean.toLowerCase())) {
+        if (entries.some((e: any) => e.path !== path && e.name.toLowerCase() === clean.toLowerCase())) {
             throw new Error('“' + clean + '”已存在');
         }
         const target = parent + '/' + clean;
         const wasDir = entries[index].isDir;
         entries[index] = {name: clean, path: target, isDir: wasDir};
         if (wasDir) {
-            const moved = {};
+            const moved: Record<string, any> = {};
             for (const [key, value] of Object.entries(mockTree)) {
                 if (key !== path && !key.startsWith(path + '/')) continue;
                 moved[target + key.slice(path.length)] = value.map((entry) => ({
@@ -2102,11 +2074,11 @@ const mockBackend = {
         }
         return target;
     },
-    async SuggestCopyName(dir, name, isDir) {
+    async SuggestCopyName(dir: any, name: any, isDir: any) {
         const key = String(dir || '').replace(/\/+$/, '');
         const entries = mockTree[key];
         if (!entries) throw new Error('目录不存在');
-        if (!entries.some((e) => e.name.toLowerCase() === String(name).toLowerCase())) return name;
+        if (!entries.some((e: any) => e.name.toLowerCase() === String(name).toLowerCase())) return name;
         let stem = name;
         let ext = '';
         if (!isDir) {
@@ -2118,53 +2090,53 @@ const mockBackend = {
         }
         for (let i = 1; i <= 500; i++) {
             const candidate = stem + (i === 1 ? ' - 副本' : ' - 副本 ' + i) + ext;
-            if (!entries.some((e) => e.name.toLowerCase() === candidate.toLowerCase())) return candidate;
+            if (!entries.some((e: any) => e.name.toLowerCase() === candidate.toLowerCase())) return candidate;
         }
         throw new Error('无法生成可用的名称');
     },
-    async CopyEntry(src, destDir, name) {
+    async CopyEntry(src: any, destDir: any, name: any) {
         const key = String(destDir || '').replace(/\/+$/, '');
         if (!mockTree[key]) throw new Error('目录不存在');
         const found = mockFindEntry(src);
         if (!found) throw new Error('源文件不存在');
-        if (mockTree[key].some((e) => e.name.toLowerCase() === String(name).toLowerCase())) throw new Error('“' + name + '”已存在');
+        if (mockTree[key].some((e: any) => e.name.toLowerCase() === String(name).toLowerCase())) throw new Error('“' + name + '”已存在');
         return mockPasteNode(found.entry, key, name);
     },
-    async MoveEntry(src, destDir, name) {
+    async MoveEntry(src: any, destDir: any, name: any) {
         const key = String(destDir || '').replace(/\/+$/, '');
         if (!mockTree[key]) throw new Error('目录不存在');
         const found = mockFindEntry(src);
         if (!found) throw new Error('源文件不存在');
-        if (mockTree[key].some((e) => e.name.toLowerCase() === String(name).toLowerCase())) throw new Error('“' + name + '”已存在');
+        if (mockTree[key].some((e: any) => e.name.toLowerCase() === String(name).toLowerCase())) throw new Error('“' + name + '”已存在');
         const target = mockPasteNode(found.entry, key, name);
         mockDropPath(src);
         return target;
     },
-    async DeleteEntry(path) {
+    async DeleteEntry(path: any) {
         const key = String(path || '').replace(/\/+$/, '');
         if (!mockFindEntry(key)) throw new Error('文件不存在');
         mockDropPath(key);
     },
     // AI delete_path 专用（真实后端进系统回收站；mock 内存 FS 直接移除，语义一致）
-    async DeleteEntryRecycle(path) {
+    async DeleteEntryRecycle(path: any) {
         return this.DeleteEntry(path);
     },
     // 彻底删除通道（真实后端不进回收站；mock 内存 FS 无回收站概念，行为一致）
-    async DeleteEntryPermanent(path) {
+    async DeleteEntryPermanent(path: any) {
         return this.DeleteEntry(path);
     },
-    async RestoreEntry(path) {
+    async RestoreEntry(path: any) {
         // mock 后端是内存文件系统，没有系统回收站可还原
         throw new Error('调试模式不支持从回收站还原：' + String(path || ''));
     },
-    async SearchWorkspace(root, query, caseSensitive, maxResults) {
+    async SearchWorkspace(root: any, query: any, caseSensitive: any, maxResults: any) {
         const text = String(query == null ? '' : query);
         const limit = Math.max(1, Math.min(Number(maxResults) || 400, 1000));
-        const hits = [];
+        const hits: any[] = [];
         if (!text) return {hits, truncated: false, files: 0};
         const needle = caseSensitive ? text : text.toLowerCase();
         let files = 0;
-        for (const item of Object.values(mockFiles)) {
+        for (const item of Object.values(mockFiles) as any[]) {
             files++;
             const lines = String(item.content || '').split('\n');
             for (let i = 0; i < lines.length && hits.length < limit; i++) {
@@ -2192,13 +2164,13 @@ const mockBackend = {
         }
         return {hits, truncated: hits.length >= limit, files};
     },
-    async SearchWorkspaceFuzzy(root, query, caseSensitive, maxResults) {
+    async SearchWorkspaceFuzzy(root: any, query: any, caseSensitive: any, maxResults: any) {
         const text = String(query == null ? '' : query);
         const limit = Math.max(1, Math.min(Number(maxResults) || 400, 1000));
-        const hits = [];
+        const hits: any[] = [];
         if (!text) return {hits, truncated: false, files: 0};
         const needle = caseSensitive ? text : text.toLowerCase();
-        const pushHit = (item, lineNo, line, start, end) => hits.push({
+        const pushHit = (item: any, lineNo: any, line: any, start: any, end: any) => hits.push({
             path: mockDir + item.name,
             name: item.name,
             dir: 'samples',
@@ -2210,7 +2182,7 @@ const mockBackend = {
             matchEnd: end,
         });
         let files = 0;
-        for (const item of Object.values(mockFiles)) {
+        for (const item of Object.values(mockFiles) as any[]) {
             files++;
             const lines = String(item.content || '').split('\n');
             for (let i = 0; i < lines.length && hits.length < limit; i++) {
@@ -2234,18 +2206,18 @@ const mockBackend = {
         }
         return {hits, truncated: hits.length >= limit, files};
     },
-    async SearchWorkspaceFiltered(root, query, caseSensitive, maxResults, pattern) {
+    async SearchWorkspaceFiltered(root: any, query: any, caseSensitive: any, maxResults: any, pattern: any) {
         const pat = String(pattern || '').trim();
         // mock 里文件都在 samples 一层，先取大窗再按通配过滤即可
         const res = await this.SearchWorkspace(root, query, caseSensitive, 1000);
-        const hits = pat ? (res.hits || []).filter((hit) => mockGlobMatch(pat, hit.name || '', hit.name || '')) : (res.hits || []);
+        const hits = pat ? (res.hits || []).filter((hit: any) => mockGlobMatch(pat, hit.name || '', hit.name || '')) : (res.hits || []);
         const limit = Math.max(1, Math.min(Number(maxResults) || 400, 1000));
         return {hits: hits.slice(0, limit), truncated: !!res.truncated || hits.length > limit, files: res.files || 0};
     },
     // 与 Go SearchWorkspaceAdvanced 同参数面的 mock：dev 模式下 AI 调高级搜索不会崩，
     // 且 regex / wholeWord / excludePattern / outputMode / context / maxResults / includeIgnored 的行为可调试。
     // includeIgnored：mockFiles 都是样本文件、无目录忽略表，接收参数但无需过滤（对齐参数面）。
-    async SearchWorkspaceAdvanced(root, query, opts = {}) {
+    async SearchWorkspaceAdvanced(root: any, query: any, opts: any = {}) {
         const text = String(query == null ? '' : query);
         // 分页：offset/limit 与 Go 同口径；旧 maxResults 作为 limit 兼容别名。
         const legacy = Number(opts.maxResults);
@@ -2263,16 +2235,16 @@ const mockBackend = {
             try {
                 re = new RegExp(src, caseSensitive ? '' : 'i');
             } catch (e) {
-                throw new Error('正则表达式无效：' + e.message);
+                throw new Error('正则表达式无效：' + (e as any).message);
             }
         }
         const needle = caseSensitive ? text : text.toLowerCase();
-        const isWord = (ch) => !!ch && /[\w\u0080-\uffff]/.test(ch);
-        const hits = [];
+        const isWord = (ch: any) => !!ch && /[\w\u0080-\uffff]/.test(ch);
+        const hits: any[] = [];
         let files = 0;
         // fileOnly：root 是单个文件时只扫该文件（与真实 Go 后端同语义）
         const fileOnlyName = opts.fileOnly ? String(root || '').split('/').pop() : '';
-        for (const item of Object.values(mockFiles)) {
+        for (const item of Object.values(mockFiles) as any[]) {
             const name = String(item.name || '');
             if (opts.fileOnly && name !== fileOnlyName) continue;
             if (opts.pattern && !mockGlobMatch(opts.pattern, name, name)) continue;
@@ -2324,7 +2296,7 @@ const mockBackend = {
         }
         const total = hits.length;
         const page = hits.slice(offset, offset + limit);
-        const result = {hits: page, truncated: total > offset + limit, files, total, returned: page.length, offset};
+        const result: any = {hits: page, truncated: total > offset + limit, files, total, returned: page.length, offset};
         if (mode === 'files') {
             // 与 Go applyPagination 同口径：先对全量命中去重成文件清单，再按 offset/limit 切文件。
             const allFiles = [...new Set(hits.map((hit) => hit.path))];
@@ -2343,11 +2315,11 @@ const mockBackend = {
         }
         return result;
     },
-    async FindFiles(root, pattern, maxResults) {
+    async FindFiles(root: any, pattern: any, maxResults: any) {
         const pat = String(pattern || '*').trim() || '*';
         const limit = Math.max(1, Math.min(Number(maxResults) || 300, 1000));
         const files = [];
-        for (const item of Object.values(mockFiles)) {
+        for (const item of Object.values(mockFiles) as any[]) {
             const name = String(item.name || '');
             if (!mockGlobMatch(pat, name, name)) continue;
             files.push({path: name, name, dir: '', size: String(item.content || '').length});
@@ -2356,16 +2328,16 @@ const mockBackend = {
         files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
         return {files, truncated: files.length >= limit, scanned: Object.keys(mockFiles).length};
     },
-    async ReadImageAsDataURL() { return mockImageDataUrl; },
-    async ReadVideoAsDataURL() { throw new Error('mock 环境不读取视频'); },
-    async SaveFileDialog(name) { return 'mock://' + (window.__mockSaveDialogName || name); },
-    async ShowSaveFileDialog(title, defaultName, filter) {
+    
+    
+    async SaveFileDialog(name: any) { return 'mock://' + (window.__mockSaveDialogName || name); },
+    async ShowSaveFileDialog(title: any, defaultName: any, filter: any) {
         return 'mock://' + (window.__mockExportName || defaultName || 'export.json');
     },
-    async ShowOpenFileDialog(title, filter) {
+    async ShowOpenFileDialog(title: any, filter: any) {
         return window.__mockOpenDialogPath || 'mock://import-ai-config.json';
     },
-    async ExportDebugConsoleLog(defaultName, content) {
+    async ExportDebugConsoleLog(defaultName: any, content: any) {
         const path = 'mock://' + (window.__mockExportName || defaultName || 'debug-console.log');
         window.__mockWrites = window.__mockWrites || {};
         window.__mockWrites[path] = String(content == null ? '' : content);
@@ -2373,7 +2345,7 @@ const mockBackend = {
         window.__mockLastSavePath = path;
         return path;
     },
-    async SaveFile(path, content, eol, hasBom, enc) {
+    async SaveFile(path: any, content: any, eol: any, hasBom: any, enc: any) {
         window.__mockLastSaveEnc = enc;
         window.__mockLastSavePath = path;
         window.__mockSaves = (window.__mockSaves || []).concat([{path, content, eol, hasBom, enc}]);
@@ -2383,7 +2355,7 @@ const mockBackend = {
             const idx = String(path).lastIndexOf('/');
             const dir = idx > 0 ? String(path).slice(0, idx) : '';
             const name = idx > 0 ? String(path).slice(idx + 1) : String(path);
-            if (dir && mockTree[dir] && !mockTree[dir].some((entry) => entry.name === name)) {
+            if (dir && mockTree[dir] && !mockTree[dir].some((entry: any) => entry.name === name)) {
                 mockTree[dir].push({name, path, isDir: false});
             }
         } catch (e) {}
@@ -2392,22 +2364,22 @@ const mockBackend = {
     },
     // .cadt/** 内务文件的原子落盘（真实后端走临时文件 + fsync + 替换）；
     // mock 复用 SaveFile 的记录语义，另记一条原子写清单供测试断言。
-    async SaveFileAtomic(path, content, eol, hasBom, enc) {
+    async SaveFileAtomic(path: any, content: any, eol: any, hasBom: any, enc: any) {
         await this.SaveFile(path, content, eol, hasBom, enc);
         window.__mockAtomicSaves = (window.__mockAtomicSaves || []).concat([{path, content, eol, hasBom, enc}]);
     },
-    async SetDirty(flag) { console.info('[mock] SetDirty', flag); },
-    async SetWindowBg(r, g, b) { window.__mockWindowBg = [r, g, b]; },
+    async SetDirty(flag: any) { console.info('[mock] SetDirty', flag); },
+    async SetWindowBg(r: any, g: any, b: any) { window.__mockWindowBg = [r, g, b]; },
     async GetOpenMode() {
         if (!window.__mockOpenMode) window.__mockOpenMode = 'tab';
         return window.__mockOpenMode;
     },
-    async SetOpenMode(mode) { window.__mockOpenMode = mode; },
+    async SetOpenMode(mode: any) { window.__mockOpenMode = mode; },
     async GetCloseAction() {
         if (!window.__mockCloseAction) window.__mockCloseAction = 'ask';
         return window.__mockCloseAction;
     },
-    async SetCloseAction(action) { window.__mockCloseAction = action === 'tray' || action === 'ask' ? action : 'exit'; },
+    async SetCloseAction(action: any) { window.__mockCloseAction = action === 'tray' || action === 'ask' ? action : 'exit'; },
     async MinimizeToTray() { window.__mockMinimizeToTray = (window.__mockMinimizeToTray || 0) + 1; return true; },
     async QuitApp() { this._calls.push('quit-app'); },
     async ForceQuitAll() { window.__mockForceQuitAll = (window.__mockForceQuitAll || 0) + 1; },
@@ -2424,19 +2396,19 @@ const mockBackend = {
             contextMenu: !!window.__mockIntegration.contextMenu,
         };
     },
-    async SetPathRegistered(enabled) {
+    async SetPathRegistered(enabled: any) {
         if (!window.__mockIntegration) {
             window.__mockIntegration = {fileAssoc: false, contextMenu: false};
         }
         window.__mockIntegration.pathCmd = !!enabled;
     },
-    async SetFileAssociation(enabled) {
+    async SetFileAssociation(enabled: any) {
         if (!window.__mockIntegration) {
             window.__mockIntegration = {fileAssoc: false, contextMenu: false};
         }
         window.__mockIntegration.fileAssoc = !!enabled;
     },
-    async SetContextMenu(enabled) {
+    async SetContextMenu(enabled: any) {
         if (!window.__mockIntegration) {
             window.__mockIntegration = {fileAssoc: false, contextMenu: false};
         }
@@ -2454,13 +2426,13 @@ const mockBackend = {
             ],
         };
     },
-    async SetAgentSkill(enabled) {
+    async SetAgentSkill(enabled: any) {
         if (!window.__mockSkill) {
             window.__mockSkill = {registered: false};
         }
         window.__mockSkill.registered = !!enabled;
     },
-    async TermCreate(cols, rows, shell, cwd) {
+    async TermCreate(cols: any, rows: any, shell: any, cwd: any) {
         window.__mockTermSeq = (window.__mockTermSeq || 0) + 1;
         const id = 'term-' + window.__mockTermSeq;
         const usedShell = shell || 'pwsh';
@@ -2469,7 +2441,7 @@ const mockBackend = {
         window.__mockTermShells[id] = usedShell;
         window.__mockTermLogs = window.__mockTermLogs || {};
         window.__mockTermPush = window.__mockTermPush || {};
-        const push = (data) => {
+        const push = (data: any) => {
             window.__mockTermLogs[id] = String(window.__mockTermLogs[id] || '') + data;
             if (rt && rt.EventsEmit) rt.EventsEmit('term-out', {id, data});
         };
@@ -2479,7 +2451,7 @@ const mockBackend = {
         }, 200);
         return {id, shell: usedShell};
     },
-    async TermWrite(id, data) {
+    async TermWrite(id: any, data: any) {
         const push = (window.__mockTermPush || {})[id];
         if (!push || !data) return;
         // 带回车 = 执行一行：回显命令并给一句模拟结果（AI 的 terminal send/read 在 dev 下可用）
@@ -2490,7 +2462,7 @@ const mockBackend = {
             push(data);
         }
     },
-    async TermRead(id, maxChars) {
+    async TermRead(id: any, maxChars: any) {
         const text = String((window.__mockTermLogs || {})[id] || '');
         const limit = Math.max(200, Math.min(Number(maxChars) || 4000, 20000));
         const truncated = text.length > limit;
@@ -2507,7 +2479,7 @@ const mockBackend = {
     },
     async TermList() {
         const logs = window.__mockTermLogs || {};
-        return (window.__mockTermIds || []).map((id) => {
+        return (window.__mockTermIds || []).map((id: any) => {
             const text = String(logs[id] || '');
             const lines = text.split(/\r?\n/).filter((line) => line.trim());
             return {
@@ -2521,46 +2493,46 @@ const mockBackend = {
             };
         });
     },
-    async PopOutTerminal(id) { this._calls.push('popout-terminal:' + id); },
+    async PopOutTerminal(id: any) { this._calls.push('popout-terminal:' + id); },
     async IsTerminalWindow() { return !!window.__mockTerminalWindow; },
     async GetStartupTermID() { return window.__mockTerminalTermId || ''; },
     // 辅助独立窗（便签/会话监控/文件对比，aux_windows.go）：dev 浏览器调试按普通窗口处理，
     // 弹出动作只记调用；要调试窗口形态本身请用真实 exe。
     async GetAuxWindowKind() { return window.__mockAuxWindowKind || ''; },
-    async PopOutMemo(scope, workspace) { this._calls.push('popout-memo:' + scope + ':' + (workspace || '')); },
-    async PopOutSession(sessionId, kind, workspace) { this._calls.push('popout-session:' + kind + ':' + sessionId); },
-    async OpenDiffWindow(pathA, pathB) { this._calls.push('open-diff:' + pathA + '|' + pathB); },
-    async OpenLightView(path) { this._calls.push('open-light:' + path); },
-    async OpenLivePreview(path) { this._calls.push('open-preview:' + path); },
+    async PopOutMemo(scope: any, workspace: any) { this._calls.push('popout-memo:' + scope + ':' + (workspace || '')); },
+    async PopOutSession(sessionId: any, kind: any, workspace: any) { this._calls.push('popout-session:' + kind + ':' + sessionId); },
+    async OpenDiffWindow(pathA: any, pathB: any) { this._calls.push('open-diff:' + pathA + '|' + pathB); },
+    async OpenLightView(path: any) { this._calls.push('open-light:' + path); },
+    async OpenLivePreview(path: any) { this._calls.push('open-preview:' + path); },
     async GetStartupMemo() { return window.__mockAuxWindowKind === 'memo' ? {scope: 'global', workspace: ''} : null; },
     async GetStartupMonitorSession() { return null; },
     async GetStartupDiff() { return null; },
     async GetStartupLight() { return window.__mockAuxWindowKind === 'light' ? {path: ''} : null; },
     async GetStartupPreview() { return window.__mockAuxWindowKind === 'preview' ? {path: '', origin: ''} : null; },
     // 群讨论租约（multi-instance-sync P6）：mock 恒成功（dev 单窗口）
-    async GroupLeaseAcquire(id, label) { this._calls.push('group-lease-acquire:' + id); return {acquired: true}; },
-    async GroupLeaseRelease(id) { this._calls.push('group-lease-release:' + id); },
-    async GroupLeaseStatus(id) { return {acquired: false, busy: false}; },
+    async GroupLeaseAcquire(id: any, label: any) { this._calls.push('group-lease-acquire:' + id); return {acquired: true}; },
+    async GroupLeaseRelease(id: any) { this._calls.push('group-lease-release:' + id); },
+    async GroupLeaseStatus(id: any) { return {acquired: false, busy: false}; },
     async WindowList() {
         return (window.__mockWindows || [{name: 'main', mode: 'main', self: '1'}]).slice();
     },
-    async WindowFocusByName(name) { this._calls.push('focus-window:' + name); return true; },
-    async IsWorkspaceOpen(dir) { return !!(window.__mockWorkspaceOpenDirs || []).some((d) => d === dir); },
+    async WindowFocusByName(name: any) { this._calls.push('focus-window:' + name); return true; },
+    async IsWorkspaceOpen(dir: any) { return !!(window.__mockWorkspaceOpenDirs || []).some((d: any) => d === dir); },
     async TermResize() {},
     async TermClose() {},
-    async RunCommandSync(exe, args, cwd, timeoutMs) {
+    async RunCommandSync(exe: any, args: any, cwd: any, timeoutMs: any) {
         return {code: 0, stdout: '[mock] ' + exe + ' ' + (args || []).join(' ') + (cwd ? ' (cwd ' + cwd + ')' : ''), stderr: ''};
     },
     // 插件后台服务（mock）：状态存内存，供插件设置面板/服务 API 在 dev 模式调试。
-    async AppServiceSync(specs) {
+    async AppServiceSync(specs: any) {
         const st = window.__mockAppServices || (window.__mockAppServices = {});
-        const wanted = new Set((specs || []).map((s) => s.id));
+        const wanted = new Set((specs || []).map((s: any) => s.id));
         for (const id of Object.keys(st)) if (!wanted.has(id)) delete st[id];
         for (const s of specs || []) {
             if (!st[s.id]) st[s.id] = {id: s.id, state: 'stopped', pid: 0, healthOK: !s.healthURL, logs: [], spec: s};
         }
     },
-    async AppServiceStart(id) {
+    async AppServiceStart(id: any) {
         const st = window.__mockAppServices || (window.__mockAppServices = {});
         const svc = st[id] || (st[id] = {id, state: 'stopped', pid: 0, healthOK: false, logs: []});
         svc.state = 'running';
@@ -2568,21 +2540,21 @@ const mockBackend = {
         svc.healthOK = true;
         svc.logs.push('[mock] service started');
     },
-    async AppServiceStop(id) {
+    async AppServiceStop(id: any) {
         const st = window.__mockAppServices || {};
         if (st[id]) { st[id].state = 'stopped'; st[id].pid = 0; st[id].logs.push('[mock] service stopped'); }
     },
-    async AppServiceStatus(id) {
+    async AppServiceStatus(id: any) {
         const st = window.__mockAppServices || {};
         const svc = st[id];
         if (!svc) return {id, state: 'stopped', pid: 0, healthOK: false};
         return {id: svc.id, state: svc.state, pid: svc.pid, healthOK: svc.healthOK};
     },
     async AppServiceList() {
-        const st = window.__mockAppServices || {};
+        const st: Record<string, any> = window.__mockAppServices || {};
         return Object.values(st).map((s) => ({id: s.id, state: s.state, pid: s.pid, healthOK: s.healthOK}));
     },
-    async AppServiceLogs(id) {
+    async AppServiceLogs(id: any) {
         const st = window.__mockAppServices || {};
         return st[id] ? [...st[id].logs] : [];
     },
@@ -2596,17 +2568,17 @@ const mockBackend = {
         }
         return JSON.parse(JSON.stringify(window.__mockEnvVars));
     },
-    async SetEnvVars(vars) {
+    async SetEnvVars(vars: any) {
         if (!window.__mockEnvVars) window.__mockEnvVars = {encrypted: true, vars: []};
         window.__mockEnvVars.vars = JSON.parse(JSON.stringify(vars || []));
         return null;
     },
-    async SetEnvVarEncrypted(on) {
+    async SetEnvVarEncrypted(on: any) {
         if (!window.__mockEnvVars) window.__mockEnvVars = {encrypted: false, vars: []};
         window.__mockEnvVars.encrypted = !!on;
         return null;
     },
-    async AIRunShellCommand(command, cwd, timeoutMs, runId, shell) {
+    async AIRunShellCommand(command: any, cwd: any, timeoutMs: any, runId: any, shell: any) {
         (window.__mockShellLog || (window.__mockShellLog = [])).push({command, cwd, timeoutMs, shell});
         await new Promise((resolve) => setTimeout(resolve, 200));
         // 显式 shell 时如实回显该 shell（与真后端一致：指定了就一定用它）
@@ -2624,7 +2596,7 @@ const mockBackend = {
             durationMs: 200,
         };
     },
-    async AIRunShellCommandConfined(command, cwd, timeoutMs, runId, mode, workspaceRoot, shell) {
+    async AIRunShellCommandConfined(command: any, cwd: any, timeoutMs: any, runId: any, mode: any, workspaceRoot: any, shell: any) {
         (window.__mockShellLog || (window.__mockShellLog = [])).push({command, cwd, timeoutMs, mode, workspaceRoot, shell});
         await new Promise((resolve) => setTimeout(resolve, 200));
         const sandboxed = mode !== 'danger-full-access';
@@ -2641,19 +2613,19 @@ const mockBackend = {
             ...(sandboxed ? {sandboxMode: mode, enforcement: 'partial', tempDir: 'C:/Temp/cadt-sandbox-mock'} : {}),
         };
     },
-    async SandboxScan(root) {
+    async SandboxScan(root: any) {
         return {root, workspaceSid: 'S-1-4-1001-2002', granted: false, denyPresent: false, labeled: false};
     },
-    async SandboxRevoke(root) {
+    async SandboxRevoke(root: any) {
         // mock 里没有真实 ACL：直接回一个「已清空」的状态
         return {root, workspaceSid: 'S-1-4-1001-2002', granted: false, denyPresent: false, labeled: false};
     },
-    async AICommandStart(command, cwd, shell) {
+    async AICommandStart(command: any, cwd: any, shell: any) {
         const jobs = window.__mockBgJobs || (window.__mockBgJobs = new Map());
         const id = 'bg-mock-' + nextMockBgSeq();
-        const job = {id, state: 'running', code: null, output: [], startedAtMs: Date.now()};
+        const job: any = {id, state: 'running', code: null, output: [], startedAtMs: Date.now()};
         jobs.set(id, job);
-        const emit = (name, data) => {
+        const emit = (name: any, data: any) => {
             if (rt && rt.EventsEmit) rt.EventsEmit(name, data);
         };
         setTimeout(() => {
@@ -2677,7 +2649,7 @@ const mockBackend = {
         }, 950);
         return {jobId: id, shell: mockShellLabel(shell) || 'Git Bash'};
     },
-    async AICommandStartConfined(command, cwd, mode, workspaceRoot, shell) {
+    async AICommandStartConfined(command: any, cwd: any, mode: any, workspaceRoot: any, shell: any) {
         // 沙箱档的后台作业：结构与 AICommandStart 相同，额外回显档位与写根
         const started = await this.AICommandStart(command, cwd, shell);
         const sandboxed = mode !== 'danger-full-access';
@@ -2691,7 +2663,7 @@ const mockBackend = {
             workspaceRoot,
         };
     },
-    async AICommandStatus(jobId, since) {
+    async AICommandStatus(jobId: any, since: any) {
         const jobs = window.__mockBgJobs || (window.__mockBgJobs = new Map());
         const job = jobs.get(jobId);
         if (!job) {
@@ -2710,7 +2682,7 @@ const mockBackend = {
             startedAtMs: job.startedAtMs,
         };
     },
-    async AICommandStop(jobId) {
+    async AICommandStop(jobId: any) {
         const jobs = window.__mockBgJobs || (window.__mockBgJobs = new Map());
         const job = jobs.get(jobId);
         if (!job) {
@@ -2727,7 +2699,7 @@ const mockBackend = {
         return [...(window.__mockSchedules || (window.__mockSchedules = new Map())).values()]
             .sort((a, b) => (a.nextRunAt || 0) - (b.nextRunAt || 0));
     },
-    async AIScheduleCreate(input) {
+    async AIScheduleCreate(input: any) {
         const store = window.__mockSchedules || (window.__mockSchedules = new Map());
         const kind = String(input.kind || 'once');
         const now = Date.now();
@@ -2758,7 +2730,7 @@ const mockBackend = {
         if (rt && rt.EventsEmit) rt.EventsEmit('schedules-changed', {changed: true});
         return JSON.parse(JSON.stringify(schedule));
     },
-    async AIScheduleUpdate(id, input) {
+    async AIScheduleUpdate(id: any, input: any) {
         const store = window.__mockSchedules || (window.__mockSchedules = new Map());
         const schedule = store.get(id);
         if (!schedule) throw new Error('定时任务不存在：' + id);
@@ -2779,13 +2751,13 @@ const mockBackend = {
         if (rt && rt.EventsEmit) rt.EventsEmit('schedules-changed', {changed: true});
         return JSON.parse(JSON.stringify(schedule));
     },
-    async AIScheduleDelete(id) {
+    async AIScheduleDelete(id: any) {
         const store = window.__mockSchedules || (window.__mockSchedules = new Map());
         if (!store.delete(id)) throw new Error('定时任务不存在：' + id);
         if (rt && rt.EventsEmit) rt.EventsEmit('schedules-changed', {changed: true});
         return null;
     },
-    async AIScheduleToggle(id, enabled) {
+    async AIScheduleToggle(id: any, enabled: any) {
         const store = window.__mockSchedules || (window.__mockSchedules = new Map());
         const schedule = store.get(id);
         if (!schedule) throw new Error('定时任务不存在：' + id);
@@ -2794,13 +2766,13 @@ const mockBackend = {
         if (rt && rt.EventsEmit) rt.EventsEmit('schedules-changed', {changed: true});
         return JSON.parse(JSON.stringify(schedule));
     },
-    async AIScheduleSetResult(id, ok, note) {
+    async AIScheduleSetResult(id: any, ok: any, note: any) {
         const store = window.__mockSchedules || (window.__mockSchedules = new Map());
         const schedule = store.get(id);
         if (schedule) schedule.lastResult = (ok ? '执行成功' : '执行失败') + (note ? '：' + note : '');
         return null;
     },
-    async StartCommand(id, exe, args) {
+    async StartCommand(id: any, exe: any, args: any) {
         setTimeout(() => {
             if (rt && rt.EventsEmit) {
                 rt.EventsEmit('cmd-out', {id, stream: 'out', data: '[mock] ' + exe + ' ' + (args || []).join(' ')});
@@ -2810,30 +2782,30 @@ const mockBackend = {
         return null;
     },
     async StopCommand() {},
-    async BrowserOpen(id, url, profileKey) {
+    async BrowserOpen(id: any, url: any, profileKey: any) {
         if (!window.__mockBrowserTabs) window.__mockBrowserTabs = new Map();
         if (window.__mockBrowserTabs.size >= 4) throw new Error('浏览器标签页最多同时 4 个');
         const title = (url && url !== 'about:blank') ? '[mock] ' + url.replace(/^https?:\/\//, '') : '[mock] 新标签页';
         window.__mockBrowserTabs.set(id, {id, url: url || 'about:blank', title});
         return {id, url: url || 'about:blank', title};
     },
-    async BrowserNavigate(id, url) {
+    async BrowserNavigate(id: any, url: any) {
         const tab = window.__mockBrowserTabs && window.__mockBrowserTabs.get(id);
         if (!tab) throw new Error('浏览器标签页不存在');
         tab.url = url;
         tab.dataset.tip = '[mock] ' + url.replace(/^https?:\/\//, '');
         return null;
     },
-    async BrowserGoBack(id) { return null; },
-    async BrowserGoForward(id) { return null; },
-    async BrowserReload(id) { return null; },
-    async BrowserStop(id) { return null; },
-    async BrowserState(id) {
+    async BrowserGoBack(id: any) { return null; },
+    async BrowserGoForward(id: any) { return null; },
+    async BrowserReload(id: any) { return null; },
+    async BrowserStop(id: any) { return null; },
+    async BrowserState(id: any) {
         const tab = window.__mockBrowserTabs && window.__mockBrowserTabs.get(id);
         if (!tab) throw new Error('浏览器标签页不存在');
         return {id, url: tab.url, title: tab.title, canGoBack: false, canGoForward: false, loading: false};
     },
-    async BrowserEval(id, script) {
+    async BrowserEval(id: any, script: any) {
         const s = String(script);
         // browser_wait / scroll / hover / select / 按文本点击都靠 JSON.stringify({ok:...}) 回执：
         // dev 模式直接给成功回执，让这些工具链在 mock 里能走通（不模拟真实 DOM 效果）
@@ -2842,20 +2814,20 @@ const mockBackend = {
         }
         return JSON.stringify({result: {value: '[mock eval] ' + s.slice(0, 60)}});
     },
-    async BrowserCallCDP(id, method, paramsJSON) {
+    async BrowserCallCDP(id: any, method: any, paramsJSON: any) {
         throw new Error('CDP 通道暂不可用（' + method + '）');
     },
-    async BrowserCaptureScreenshot(id) {
+    async BrowserCaptureScreenshot(id: any) {
         const tab = window.__mockBrowserTabs && window.__mockBrowserTabs.get(id);
         window.__mockShotUrl = tab ? tab.url : id;
         return 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     },
-    async BrowserSnapshot(id) {
+    async BrowserSnapshot(id: any) {
         // 前端定格帧：dev 桩没有原生 WebView2，给一张 1×1 占位图以便走通显隐链路
         return 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     },
     // viewportWidth/viewportHeight > 0：页面 CSS 视口（固定分辨率），0 = 自适应
-    async BrowserSetBounds(id, x, y, w, h, viewportWidth, viewportHeight) {
+    async BrowserSetBounds(id: any, x: any, y: any, w: any, h: any, viewportWidth: any, viewportHeight: any) {
         if (!window.__mockBrowserBounds) window.__mockBrowserBounds = new Map();
         window.__mockBrowserBounds.set(id, {x, y, w, h, viewportWidth, viewportHeight});
         if (w > 0 && h > 0) {
@@ -2864,18 +2836,18 @@ const mockBackend = {
         }
         return null;
     },
-    async BrowserSetVisible(id, visible) {
+    async BrowserSetVisible(id: any, visible: any) {
         if (!window.__mockBrowserVisible) window.__mockBrowserVisible = new Map();
         window.__mockBrowserVisible.set(id, !!visible);
         return null;
     },
-    async BrowserFocus(id) { return null; },
-    async BrowserClose(id) {
+    async BrowserFocus(id: any) { return null; },
+    async BrowserClose(id: any) {
         if (window.__mockBrowserTabs) window.__mockBrowserTabs.delete(id);
         return null;
     },
-    async GitWorktreeList(dir) {
-        const items = (window.__mockWorktrees || []).map((w) => ({
+    async GitWorktreeList(dir: any) {
+        const items = (window.__mockWorktrees || []).map((w: any) => ({
             path: dir + '\\.cadt\\worktree\\' + w.name,
             relPath: '.cadt/worktree/' + w.name,
             branch: 'cadt/wt/' + w.name,
@@ -2884,7 +2856,7 @@ const mockBackend = {
         }));
         return {available: mockScenario.has('gitmock'), root: dir, items};
     },
-    async GitWorktreeAdd(dir, label, sessionKey, carry) {
+    async GitWorktreeAdd(dir: any, label: any, sessionKey: any, carry: any) {
         if (!mockScenario.has('gitmock')) throw new Error('mock 无 git');
         const slug = String(label || 'wt').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'wt';
         const idPart = String(sessionKey || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(-8);
@@ -2903,29 +2875,29 @@ const mockBackend = {
             carried: carry ? 3 : 0,
         };
     },
-    async GitWorktreeRemove(dir, name, deleteBranch) {
-        window.__mockWorktrees = (window.__mockWorktrees || []).filter((w) => w.name !== name);
+    async GitWorktreeRemove(dir: any, name: any, deleteBranch: any) {
+        window.__mockWorktrees = (window.__mockWorktrees || []).filter((w: any) => w.name !== name);
         return null;
     },
-    async GitWorktreePrune(dir) {
+    async GitWorktreePrune(dir: any) {
         return null;
     },
-    async GitWorktreeStat(dir, name, baseSha) {
+    async GitWorktreeStat(dir: any, name: any, baseSha: any) {
         if (!mockScenario.has('gitmock')) throw new Error('mock 无 git');
         if (mockScenario.has('wtempty')) return '';
         return ' sample.js | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)';
     },
-    async GitWorktreeDiff(dir, name, baseSha) {
+    async GitWorktreeDiff(dir: any, name: any, baseSha: any) {
         if (!mockScenario.has('gitmock')) throw new Error('mock 无 git');
         if (mockScenario.has('wtempty')) throw new Error('worktree 没有改动');
         return 'diff --git a/sample.js b/sample.js\n--- a/sample.js\n+++ b/sample.js\n@@ -1,1 +1,2 @@\n old line\n+new line from worktree\n';
     },
-    async GitGraphCommits(dir, ref, limit, skip) {
+    async GitGraphCommits(dir: any, ref: any, limit: any, skip: any) {
         if (!mockScenario.has('gitmock')) {
             return {available: false, reason: 'mock 无 git', commits: [], laneCount: 0, hasMore: false, nextSkip: 0};
         }
         const n = Math.min(limit || 500, 20);
-        const commits = [];
+        const commits: any[] = [];
         for (let i = 0; i < n; i++) {
             const idx = (skip || 0) + i;
             const isMerge = idx % 7 === 3;
@@ -2969,7 +2941,7 @@ const mockBackend = {
             hasMore: (skip || 0) + n < 100, nextSkip: (skip || 0) + n,
         };
     },
-    async GitGraphRefs(dir) {
+    async GitGraphRefs(dir: any) {
         if (!mockScenario.has('gitmock')) {
             return {available: false, reason: 'mock 无 git', local: [], remote: [], tags: [], worktrees: []};
         }
@@ -2990,12 +2962,12 @@ const mockBackend = {
                 {name: 'v1.0.1', sha: 'c000005'},
                 {name: 'v1.0.0', sha: 'c000009'},
             ],
-            worktrees: (window.__mockWorktrees || []).map((w) => ({
+            worktrees: (window.__mockWorktrees || []).map((w: any) => ({
                 name: 'cadt/wt/' + w.name, sha: w.baseSha, worktree: '.cadt/worktree/' + w.name,
             })),
         };
     },
-    async GitStatusFor(dir) {
+    async GitStatusFor(dir: any) {
         if (!mockScenario.has('gitmock')) {
             return {available: false, reason: 'mock 无 git', entries: []};
         }
@@ -3015,7 +2987,7 @@ const mockBackend = {
             ],
         };
     },
-    async GitBranchesFor(dir, includeRemote) {
+    async GitBranchesFor(dir: any, includeRemote: any) {
         window.__mockBranchCalls = (window.__mockBranchCalls || []).concat([{includeRemote: !!includeRemote}]);
         if (!mockScenario.has('gitmock')) {
             return {available: false, reason: 'mock 无 git', recent: [], local: [], remote: [], tags: []};
@@ -3042,97 +3014,97 @@ const mockBackend = {
             tags: ['v1.0.0', 'v1.0.1', 'v1.1.0'],
         };
     },
-    async GitCheckoutBranch(dir, name, remote) {
+    async GitCheckoutBranch(dir: any, name: any, remote: any) {
         const branch = remote ? name.replace(/^[^/]+\//, '') : name;
         window.__mockBranch = branch;
         return {success: true, output: '[mock] switched to ' + branch, branch};
     },
-    async GitCreateBranch(dir, name) {
+    async GitCreateBranch(dir: any, name: any) {
         window.__mockBranch = name;
         return {success: true, output: '[mock] created ' + name, branch: name};
     },
-    async GitCheckoutRefFor(dir, ref) {
+    async GitCheckoutRefFor(dir: any, ref: any) {
         return {success: true, output: '[mock] checkout ' + ref, branch: ref};
     },
-    async GitGraphCheckout(dir, ref) {
+    async GitGraphCheckout(dir: any, ref: any) {
         window.__mockBranch = ref;
         return {success: true, output: '[mock] 图谱签出 ' + ref, branch: ref};
     },
-    async GitGraphReset(dir, sha, mode) {
+    async GitGraphReset(dir: any, sha: any, mode: any) {
         return {success: true, output: '[mock] 重置（' + mode + '）到 ' + sha};
     },
-    async GitGraphCherryPick(dir, sha) {
+    async GitGraphCherryPick(dir: any, sha: any) {
         return {success: true, output: '[mock] cherry-pick ' + sha};
     },
-    async GitGraphCreateBranch(dir, name, sha, checkout) {
+    async GitGraphCreateBranch(dir: any, name: any, sha: any, checkout: any) {
         if (checkout) window.__mockBranch = name;
         return {success: true, output: '[mock] branch ' + name + ' @ ' + sha, branch: name};
     },
-    async GitGraphCheckoutForce(dir, ref) {
+    async GitGraphCheckoutForce(dir: any, ref: any) {
         window.__mockBranch = ref;
         return {success: true, output: '[mock] checkout -f ' + ref, branch: ref};
     },
-    async GitGraphCheckoutSmart(dir, ref) {
+    async GitGraphCheckoutSmart(dir: any, ref: any) {
         window.__mockBranch = ref;
         return {success: true, output: '[mock] stash + checkout + stash pop ' + ref, branch: ref};
     },
-    async GitGraphCommitBody(dir, sha) {
+    async GitGraphCommitBody(dir: any, sha: any) {
         return 'mock 正文第 1 行\n\nmock 正文第 2 行';
     },
-    async GitGraphCommitFiles(dir, sha) {
+    async GitGraphCommitFiles(dir: any, sha: any) {
         return [
             {path: 'frontend/src/git-graph/git-graph.ts', status: 'M'},
             {path: 'internal/gitinfo/graph.go', status: 'M'},
             {path: 'docs/finished-plans/graph-lanes.md', status: 'A'},
-            {path: 'frontend/src/dev/mock-backend.js', status: 'M'},
+            {path: 'frontend/src/dev/mock-backend.ts', status: 'M'},
             {path: 'old-name.js', oldPath: 'legacy.js', status: 'R'},
         ];
     },
-    async GitGraphCommitFileDiff(dir, sha, path, maxLines) {
+    async GitGraphCommitFileDiff(dir: any, sha: any, path: any, maxLines: any) {
         return {
             hasChanges: true,
             diff: 'diff --git a/' + path + ' b/' + path + '\n--- a/' + path + '\n+++ b/' + path + '\n@@ -1 +1 @@\n-旧内容\n+新内容（' + sha + ' 的 mock diff）\n',
         };
     },
-    async GitPullFor(dir) {
+    async GitPullFor(dir: any) {
         return {success: true, output: '[mock] Already up to date.'};
     },
-    async GitPushFor(dir) {
+    async GitPushFor(dir: any) {
         return {success: true, output: '[mock] Everything up-to-date'};
     },
-    async GitFetchFor(dir) {
+    async GitFetchFor(dir: any) {
         return {success: true, output: '[mock] fetched'};
     },
-    async GitCloneRepository(url, target) {
+    async GitCloneRepository(url: any, target: any) {
         return {success: true, output: '[mock] cloned ' + url, path: target};
     },
-    async GitRollbackFor(dir, paths, untracked) {
+    async GitRollbackFor(dir: any, paths: any, untracked: any) {
         return null;
     },
-    async GitFileHistoryFor(dir, path, limit) {
+    async GitFileHistoryFor(dir: any, path: any, limit: any) {
         return '[mock] a1b2c3d | 2026-11-08 12:00 | CandySweet | 提交 ' + path;
     },
-    async GitRecentLogFor(dir, limit) {
+    async GitRecentLogFor(dir: any, limit: any) {
         return '[mock] a1b2c3d | 2026-11-08 12:00 | CandySweet | 提交一';
     },
-    async GitCommitChanges(dir, message, paths, amend, push) {
+    async GitCommitChanges(dir: any, message: any, paths: any, amend: any, push: any) {
         return {success: true, output: '[mock] ' + (amend ? '修正提交' : '提交') + ' ' + (paths || []).length + ' 个文件' + (push ? ' 并推送' : '')};
     },
-    async GitDiffFor(dir, path) {
+    async GitDiffFor(dir: any, path: any) {
         return {
             hasChanges: true,
             diff: 'diff --git a/' + path + ' b/' + path + '\n--- a/' + path + '\n+++ b/' + path + '\n@@ -1 +1 @@\n-旧内容\n+新内容（mock）\n',
         };
     },
-    async ReadImageAsDataURL(path) {
+    async ReadImageAsDataURL(path: any) {
         return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR42mNkYPjPgAyYGBgYmRgAHPoBG0gGtMUAAAAASUVORK5CYII=';
     },
     // read_video 的读取通道：mock 环境造不出真 mp4（magic 校验过不了），直接报错
-    async ReadVideoAsDataURL(path) {
+    async ReadVideoAsDataURL(path: any) {
         throw new Error('mock 环境不读取视频');
     },
     // read_image 的网图通道：dev 下给一张 8×8 png 占位，不真联网
-    async WebFetchImage(url) {
+    async WebFetchImage(url: any) {
         window.__mockWebFetchImage = {url};
         return {
             url,
@@ -3202,14 +3174,14 @@ const mockBackend = {
     async GetPluginsPathMode() {
         return (window.__mockPlugins || {}).mode || 'appdata';
     },
-    async SetPluginsPathMode(mode) {
+    async SetPluginsPathMode(mode: any) {
         const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata', source: 'gitee'});
         st.mode = mode === 'appdata' ? 'appdata' : 'portable';
     },
     async GetDataSource() {
         return (window.__mockPlugins || {}).source === 'github' ? 'github' : 'gitee';
     },
-    async SetDataSource(source) {
+    async SetDataSource(source: any) {
         const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata', source: 'gitee'});
         st.source = source === 'github' ? 'github' : 'gitee';
     },
@@ -3223,18 +3195,18 @@ const mockBackend = {
     async ImportPluginFromZip() {
         return this.AddPluginFromFolder();
     },
-    async InstallPluginFromUrl(rawUrl) {
+    async InstallPluginFromUrl(rawUrl: any) {
         const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         st.present = true;
         delete st.disabled['demo-format'];
         const list = await this.GetPlugins();
         return list[0];
     },
-    async DeletePlugin(id) {
+    async DeletePlugin(id: any) {
         const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         if (id === 'demo-format') st.present = false;
     },
-    async SetPluginEnabled(id, enabled) {
+    async SetPluginEnabled(id: any, enabled: any) {
         const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         if (enabled) delete st.disabled[id];
         else st.disabled[id] = true;
@@ -3319,45 +3291,45 @@ const mockBackend = {
         }
         return items;
     },
-    async ReadPluginAsset(pluginId, relPath) {
+    async ReadPluginAsset(pluginId: any, relPath: any) {
         if (!relPath) throw new Error('资产路径为空');
         window.__mockPluginAssets = (window.__mockPluginAssets || []).concat([pluginId + ':' + relPath]);
         return mockImageDataUrl;
     },
     async OpenNewWindow() { window.__mockNewWindow = (window.__mockNewWindow || 0) + 1; },
     async OpenHarnessWindow() { window.__mockHarnessWindow = (window.__mockHarnessWindow || 0) + 1; },
-    async UpdatePluginFromUrl(id, url) {
+    async UpdatePluginFromUrl(id: any, url: any) {
         window.__mockUpdated = (window.__mockUpdated || []).concat([[id, url]]);
         return {id, name: 'JSON 备份查看', version: '1.0.0'};
     },
-    async OpenInNewWindows(paths) { window.__mockNewWindows = (window.__mockNewWindows || []).concat([paths]); },
-    async OpenDirInNewWindow(dir) { window.__mockNewWindowDir = dir; window.__mockNewWindows = (window.__mockNewWindows || []).concat([[dir]]); },
-    async OpenWorkspaceForConversation(dir, sessionId) {
+    async OpenInNewWindows(paths: any) { window.__mockNewWindows = (window.__mockNewWindows || []).concat([paths]); },
+    async OpenDirInNewWindow(dir: any) { window.__mockNewWindowDir = dir; window.__mockNewWindows = (window.__mockNewWindows || []).concat([[dir]]); },
+    async OpenWorkspaceForConversation(dir: any, sessionId: any) {
         window.__mockSoftSwitch = {dir, sessionId: sessionId || ''};
         window.__mockNewWindows = (window.__mockNewWindows || []).concat([[dir]]);
     },
     // 窗口注册表 / 跨窗口会话复用（window_app.go）：浏览器 dev 无跨窗口概念，全部空实现
-    async WindowRegister(workspace, seq) { window.__mockWindowReg = workspace || ''; window.__mockWindowRegSeq = Number(seq) || 0; },
+    async WindowRegister(workspace: any, seq: any) { window.__mockWindowReg = workspace || ''; window.__mockWindowRegSeq = Number(seq) || 0; },
     // --harness 窗口探测（不恢复工作区、独立会话快照槽）：mock 下默认关，dev 可置位验证
     async GetWindowHarness() { return !!window.__mockHarnessWindow; },
-    async WindowReuseForSession(workspace, sessionId) {
+    async WindowReuseForSession(workspace: any, sessionId: any) {
         window.__mockWindowReuse = {workspace, sessionId: sessionId || ''};
         return ''; // mock 永远没有可用窗口：走软切换行为
     },
-    async WindowReuseResult(reqId, status) { window.__mockWindowReuseResult = {reqId, status}; },
-    async RegisterEventOwner(kind, id) { window.__mockEventOwners = (window.__mockEventOwners || []).concat([[kind, id]]); },
-    async UnregisterEventOwner(kind, id) { window.__mockEventOwnerOff = {kind, id}; },
+    async WindowReuseResult(reqId: any, status: any) { window.__mockWindowReuseResult = {reqId, status}; },
+    async RegisterEventOwner(kind: any, id: any) { window.__mockEventOwners = (window.__mockEventOwners || []).concat([[kind, id]]); },
+    async UnregisterEventOwner(kind: any, id: any) { window.__mockEventOwnerOff = {kind, id}; },
     async WindowActivate() { window.__mockWindowActivated = true; },
-    async ShowInFolder(path) { window.__mockShowInFolder = path; },
+    async ShowInFolder(path: any) { window.__mockShowInFolder = path; },
     // 操作记录（应用页面 → 操作记录）：合成一批记录，覆盖「有参数 / 长对象 / 短对象」三种形态，
     // 让列表、展开区、复制、分页在 dev 浏览器里都能实测（缺这条 mock 时该页永远走「旧版后端」分支）。
-    async ActivityRead(queryJSON) {
+    async ActivityRead(queryJSON: any) {
         const q = JSON.parse(queryJSON || '{}');
         const limit = Math.min(Math.max(Number(q.limit) || 200, 1), 500);
         let list = mockActivityEntries();
         const actions = Array.isArray(q.actions) ? q.actions.filter(Boolean) : [];
         if (actions.length) {
-            list = list.filter((e) => actions.some((a) => e.action === a || e.action.startsWith(a + '.')));
+            list = list.filter((e) => actions.some((a: any) => e.action === a || e.action.startsWith(a + '.')));
         }
         if (q.actor) list = list.filter((e) => e.actor === q.actor);
         if (q.keyword) {
@@ -3376,44 +3348,24 @@ const mockBackend = {
             files: ['2026-11.jsonl'],
         });
     },
-    async ActivityAppend(entriesJSON) {
+    async ActivityAppend(entriesJSON: any) {
         window.__mockActivityAppends = (window.__mockActivityAppends || []).concat([entriesJSON]);
     },
     async ActivityPath() { return 'C:\\Users\\dev\\AppData\\Roaming\\CandySweet\\CaDt-DataLens\\activity'; },
     async ActivityClear() { window.__mockActivityCleared = (window.__mockActivityCleared || 0) + 1; },
-    async OpenWithDefaultApp(path) { window.__mockOpenWithDefaultApp = path; },
-    async StorageScan(root) { return buildMockStorageReport(root); },
-    async StorageClear(ids, root) { return applyMockStorageClear(ids, root); },
+    async OpenWithDefaultApp(path: any) { window.__mockOpenWithDefaultApp = path; },
+    async StorageScan(root: any) { return buildMockStorageReport(root); },
+    async StorageClear(ids: any, root: any) { return applyMockStorageClear(ids, root); },
     // 计划文件（.cadt/plan）：dev 模式没有真实工作区磁盘内容，用内存态模拟
     // window.__mockPlanFiles = [{name, mtimeMs, size}]；删除按 mtime 二次校验后从内存里移除。
-    async StorageScanPlanFiles(root) {
-        const files = window.__mockPlanFiles = window.__mockPlanFiles || [];
-        return files.map((file) => ({name: file.name, mtimeMs: file.mtimeMs, size: file.size}));
-    },
-    async StorageClearPlanFiles(root, items) {
-        const files = window.__mockPlanFiles = window.__mockPlanFiles || [];
-        return (Array.isArray(items) ? items : []).map((item) => {
-            const index = files.findIndex((file) => file.name === item.name);
-            if (index < 0) return {name: item.name, status: 'skipped', reason: '文件已不存在'};
-            if (files[index].mtimeMs !== item.mtimeMs) return {name: item.name, status: 'skipped', reason: '文件在扫描后被修改，已跳过（请重新扫描）'};
-            files.splice(index, 1);
-            return {name: item.name, status: 'deleted'};
-        });
-    },
+    
+    
     // 计划「已清除」墓碑（Go 侧是会话目录里的独立标记文件）：dev 内存态
-    async AISessionPlanClearedAt(id) {
-        const marks = window.__mockPlanCleared = window.__mockPlanCleared || {};
-        return Number(marks[id]) || 0;
-    },
-    async AISessionMarkPlanCleared(ids) {
-        const marks = window.__mockPlanCleared = window.__mockPlanCleared || {};
-        const at = Date.now();
-        for (const id of Array.isArray(ids) ? ids : []) marks[String(id)] = at;
-        return at;
-    },
+    
+    
     // 计划文件（设置 → 存储与清理）：mock 只有两个孤儿 + 一个在用会话的计划，
     // 供 dev 模式手工验证「默认只勾孤儿」与删除后的会话收尾。
-    async StorageScanPlanFiles(root) {
+    async StorageScanPlanFiles(root: any) {
         const now = Date.now();
         return [
             {name: 'plan-session-mock-orphan-old.md', mtimeMs: now - 45 * 86400000, size: 4096},
@@ -3421,36 +3373,36 @@ const mockBackend = {
             {name: 'plan-session-mock-live.md', mtimeMs: now - 3600000, size: 8192},
         ];
     },
-    async StorageClearPlanFiles(root, items) {
-        const removed = (items || []).map((item) => item && item.name).filter(Boolean);
+    async StorageClearPlanFiles(root: any, items: any) {
+        const removed = (items || []).map((item: any) => item && item.name).filter(Boolean);
         window.__mockPlanCleared = (window.__mockPlanCleared || []).concat(removed);
-        return removed.map((name) => ({name, status: 'deleted'}));
+        return removed.map((name: any) => ({name, status: 'deleted'}));
     },
-    async AISessionPlanClearedAt(id) {
+    async AISessionPlanClearedAt(id: any) {
         const marks = window.__mockPlanClearedAt = window.__mockPlanClearedAt || {};
         return Number(marks[id]) || 0;
     },
-    async AISessionMarkPlanCleared(ids) {
+    async AISessionMarkPlanCleared(ids: any) {
         const at = Date.now();
         const marks = window.__mockPlanClearedAt = window.__mockPlanClearedAt || {};
         for (const id of ids || []) marks[id] = at;
         return at;
     },
-    async LogFrontend(level, message) { (window.__mockLogs = window.__mockLogs || []).push(level + ': ' + message); },
+    async LogFrontend(level: any, message: any) { (window.__mockLogs = window.__mockLogs || []).push(level + ': ' + message); },
     async GetDeveloperMode() { return !!window.__mockDevMode; },
-    async SetDeveloperMode(on) { window.__mockDevMode = !!on; },
+    async SetDeveloperMode(on: any) { window.__mockDevMode = !!on; },
     async GetLogPath() { return 'C:\\Users\\dev\\AppData\\Roaming\\CandySweet\\CaDt-DataLens\\logs\\2026-11-09_13-00-00.txt'; },
     async OpenLogDir() { window.__mockOpenLogDir = (window.__mockOpenLogDir || 0) + 1; },
-    async CopyText(text) { window.__mockCopied = text; window.__mockClipboard = text; },
-    async SaveDataURL(path) { window.__mockSaved = path; return path; },
-    async CopyFileTo(srcPath) { return srcPath; },
+    async CopyText(text: any) { window.__mockCopied = text; window.__mockClipboard = text; },
+    async SaveDataURL(path: any) { window.__mockSaved = path; return path; },
+    async CopyFileTo(srcPath: any) { return srcPath; },
     async GetClipboardText() { return window.__mockClipboard || ''; },
     // mock：浏览器调试时没有系统剪贴板图片，用 window.__mockClipboardImage 模拟 data URL。
     async GetClipboardImage() { return window.__mockClipboardImage || ''; },
     // mock：文件剪贴板（跨应用 CF_HDROP）。__mockClipboardFiles = {paths:[], cut:false} 模拟
     // 系统剪贴板里的文件列表：CopyFilesToClipboard 写入、ReadClipboardFiles 读回。
     // 浏览器里没有真实磁盘可 stat，条目一律 isDir:false、missing:0（需要失效场景就手工改它）。
-    async CopyFilesToClipboard(paths, cut) {
+    async CopyFilesToClipboard(paths: any, cut: any) {
         window.__mockClipboardFiles = {paths: (paths || []).slice(), cut: !!cut};
     },
     async ReadClipboardFiles() {
@@ -3459,7 +3411,7 @@ const mockBackend = {
             return {entries: [], cut: false, missing: 0};
         }
         return {
-            entries: state.paths.map((path) => ({
+            entries: state.paths.map((path: any) => ({
                 path,
                 name: path.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || path,
                 isDir: false,
@@ -3469,13 +3421,13 @@ const mockBackend = {
         };
     },
     // mock：快捷便签存储。内存态按「作用域+工作区」键缓存，CAS 只对 mtime 做等值比较。
-    async MemoLoad(scope, workspace) {
+    async MemoLoad(scope: any, workspace: any) {
         const store = window.__mockMemo = window.__mockMemo || {};
         const key = scope + '|' + (workspace || '');
         if (!store[key]) store[key] = {data: '{"version":1,"updatedAt":0,"blocks":[]}', mtimeMs: 0};
         return JSON.stringify({data: store[key].data, mtimeMs: store[key].mtimeMs});
     },
-    async MemoSave(scope, workspace, doc, baseMtimeMs) {
+    async MemoSave(scope: any, workspace: any, doc: any, baseMtimeMs: any) {
         const store = window.__mockMemo = window.__mockMemo || {};
         const key = scope + '|' + (workspace || '');
         const cur = store[key];
@@ -3488,51 +3440,32 @@ const mockBackend = {
         store[key] = {data: String(doc || ''), mtimeMs: Date.now()};
         return {ok: true, mtimeMs: store[key].mtimeMs};
     },
-    async MemoSaveImage(scope, workspace, dataURL) {
+    async MemoSaveImage(scope: any, workspace: any, dataURL: any) {
         window.__mockMemoImages = window.__mockMemoImages || [];
         window.__mockMemoImages.push({scope, workspace, bytes: String(dataURL || '').length});
         return 'img/img-' + Date.now().toString(36) + '.png';
     },
     // mock：便签写权租约。window.__mockMemoLeaseBusy=true 可模拟另一窗口正在编辑。
-    async MemoLeaseAcquire(scope, workspace, label) {
-        const key = scope + '|' + (workspace || '');
-        if (window.__mockMemoLeaseBusy) {
-            return {acquired: false, busy: true, owner: {pid: 999, label: '另一窗口'}};
-        }
-        window.__mockMemoLeases = window.__mockMemoLeases || {};
-        window.__mockMemoLeases[key] = (window.__mockMemoLeases[key] || 0) + 1;
-        return {acquired: true, busy: false, owner: {pid: 1, label: String(label || 'mock')}};
-    },
-    async MemoLeaseRelease(scope, workspace) {
-        const key = scope + '|' + (workspace || '');
-        const leases = window.__mockMemoLeases = window.__mockMemoLeases || {};
-        if (leases[key] > 0) leases[key]--;
-        return null;
-    },
-    async MemoLeaseStatus(scope, workspace) {
-        const key = scope + '|' + (workspace || '');
-        const leases = window.__mockMemoLeases = window.__mockMemoLeases || {};
-        if (leases[key] > 0) return {acquired: true, busy: false, owner: {pid: 1, label: 'mock'}};
-        if (window.__mockMemoLeaseBusy) return {acquired: false, busy: true, owner: {pid: 999, label: '另一窗口'}};
-        return {acquired: false, busy: false};
-    },
+    
+    
+    
     // mock：认知索引三件（CognitionRead / CognitionEdit / CognitionStatus）。dev 浏览器调试
     // 用——卷是 3 条样例条目（含目录条目），让「认知索引」应用页面在 dev 下有东西可看；
     // 指纹按工作区稳定（CAS base 自洽），edit 模拟成功。
-    async CognitionRead(workspace, reqJSON) {
+    async CognitionRead(workspace: any, reqJSON: any) {
         const req = JSON.parse(reqJSON || '{}');
         const sample = [
             {path: 'frontend/src/core/app-pages.ts', labels: ['registry'], f: '应用页面注册表：可开成内容区标签页的功能页单一来源', r: 'frontend/src/bridge/bridge-app-page-view.ts', a: 'APP_PAGES / appPageOf / appPageGroups', s: '视图工厂不进表（core/ 不反向依赖域）'},
             {path: 'frontend/src/ai/', labels: ['domain', 'dir'], dir: true, f: 'AI 域模块目录：面板、群聊、调度、认知索引等'},
             {path: 'internal/cognition/service.go', f: '认知索引引擎：Read / Edit（CAS）/ Status / 清理门闩', a: 'CognitionRead 收发 JSON 字符串', s: '写路径全部在同一把独占租约内（src=service.go 头注释）'},
         ];
-        const prefixes = (Array.isArray(req.paths) ? req.paths : []).map((p) => String(p || '').toLowerCase().replace(/\\/g, '/')).filter(Boolean);
-        const labels = (Array.isArray(req.labels) ? req.labels : []).map((l) => String(l || '').toLowerCase()).filter(Boolean);
+        const prefixes = (Array.isArray(req.paths) ? req.paths : []).map((p: any) => String(p || '').toLowerCase().replace(/\\/g, '/')).filter(Boolean);
+        const labels = (Array.isArray(req.labels) ? req.labels : []).map((l: any) => String(l || '').toLowerCase()).filter(Boolean);
         const query = String(req.query || '').trim().toLowerCase();
         const filterOn = prefixes.length > 0 || labels.length > 0 || query !== '';
         const hit = sample.filter((e) => {
             const key = e.path.toLowerCase();
-            if (prefixes.length && !prefixes.some((pre) => key.startsWith(pre))) return false;
+            if (prefixes.length && !prefixes.some((pre: any) => key.startsWith(pre))) return false;
             if (labels.length && !(e.labels || []).some((t) => labels.includes(String(t).toLowerCase()))) return false;
             if (query && ![e.f, e.r, e.a, e.s].some((v) => v && String(v).toLowerCase().includes(query))) return false;
             return true;
@@ -3558,7 +3491,7 @@ const mockBackend = {
             lines: sample.map((e) => ({path: e.path, labels: e.labels, dir: !!e.dir})),
         });
     },
-    async CognitionEdit(workspace, reqJSON) {
+    async CognitionEdit(workspace: any, reqJSON: any) {
         const req = JSON.parse(reqJSON || '{}');
         const warnings = ['mock dev 环境：未写真实卷'];
         if (typeof req.ignore === 'string' && req.ignore.trim()) {
@@ -3573,7 +3506,7 @@ const mockBackend = {
             warnings,
         });
     },
-    async CognitionStatus(workspace, verbose) {
+    async CognitionStatus(workspace: any, verbose: any) {
         return JSON.stringify({
             exists: true,
             scene: 'code',
@@ -3591,7 +3524,7 @@ const mockBackend = {
         });
     },
     // mock：便签写权租约。window.__mockMemoLeaseBusy=true 可模拟另一窗口正在编辑。
-    async MemoLeaseAcquire(scope, workspace, label) {
+    async MemoLeaseAcquire(scope: any, workspace: any, label: any) {
         const key = scope + '|' + (workspace || '');
         if (window.__mockMemoLeaseBusy) {
             return {acquired: false, busy: true, owner: {pid: 999, label: '另一窗口'}};
@@ -3600,13 +3533,13 @@ const mockBackend = {
         window.__mockMemoLeases[key] = (window.__mockMemoLeases[key] || 0) + 1;
         return {acquired: true, busy: false, owner: {pid: 1, label: String(label || 'mock')}};
     },
-    async MemoLeaseRelease(scope, workspace) {
+    async MemoLeaseRelease(scope: any, workspace: any) {
         const key = scope + '|' + (workspace || '');
         const leases = window.__mockMemoLeases = window.__mockMemoLeases || {};
         if (leases[key] > 0) leases[key]--;
         return null;
     },
-    async MemoLeaseStatus(scope, workspace) {
+    async MemoLeaseStatus(scope: any, workspace: any) {
         const key = scope + '|' + (workspace || '');
         const leases = window.__mockMemoLeases = window.__mockMemoLeases || {};
         if (leases[key] > 0) return {acquired: true, busy: false, owner: {pid: 1, label: 'mock'}};
@@ -3614,8 +3547,8 @@ const mockBackend = {
         return {acquired: false, busy: false};
     },
     async ForceClose() { window.__mockForceClosed = (window.__mockForceClosed || 0) + 1; },
-    async SetWindowCollapsed(collapsed) { window.__mockWindowCollapsed = !!collapsed; },
-    async WebSearch(query, maxResults) {
+    async SetWindowCollapsed(collapsed: any) { window.__mockWindowCollapsed = !!collapsed; },
+    async WebSearch(query: any, maxResults: any) {
         window.__mockWebSearch = {query, maxResults};
         return {
             query,
@@ -3637,7 +3570,7 @@ const mockBackend = {
             ].slice(0, maxResults || 8),
         };
     },
-    async WebFetch(url, maxChars) {
+    async WebFetch(url: any, maxChars: any) {
         window.__mockWebFetch = {url, maxChars};
         return {
             url,
@@ -3670,7 +3603,7 @@ const mockBackend = {
             defaultBaseUrl: 'https://api.deepseek.com/v1/tools',
         };
     },
-    async WebToolsConfigSave(payload) {
+    async WebToolsConfigSave(payload: any) {
         const prev = await this.WebToolsConfigGet();
         const next = Object.assign({}, prev, payload || {});
         next.apiKeySet = !!((payload && payload.apiKey) || prev.apiKeySet);
@@ -3682,24 +3615,24 @@ const mockBackend = {
         window.__mockExternalTools = Object.assign({}, prev, {apiKeySet: false});
     },
     // ---- wipe-guard（工作区破坏防护）：内存态 mock，够 dev 模式冒烟 ----
-    async WipeGuardConfigure(settings) {
+    async WipeGuardConfigure(settings: any) {
         window.__mockWipeGuard = Object.assign({enabled: true, snapshots: true, backupRoot: ''}, window.__mockWipeGuard, settings || {});
         return window.__mockWipeGuard;
     },
-    async WipeGuardFingerprint(ws) {
+    async WipeGuardFingerprint(ws: any) {
         return {rootEntries: 8, depth1Dirs: 5, markers: {'.git': true, 'go.mod': true}, fileCount: 1611, sampled: false};
     },
-    async WipeGuardCompare(before, after) {
+    async WipeGuardCompare(before: any, after: any) {
         if (after && before && after.rootEntries <= 1 && before.rootEntries >= 5) {
             return {level: 'critical', reason: '整仓顶层条目被清空（' + before.rootEntries + ' → ' + after.rootEntries + '）'};
         }
         return {level: '', reason: ''};
     },
-    async WipeGuardAlarm(level, reason, detail) {
+    async WipeGuardAlarm(level: any, reason: any, detail: any) {
         window.__mockWipeGuardAlarms = window.__mockWipeGuardAlarms || [];
         window.__mockWipeGuardAlarms.push({level, reason, detail, at: Date.now()});
     },
-    async WipeGuardBackup(call) {
+    async WipeGuardBackup(call: any) {
         window.__mockWipeGuardRows = window.__mockWipeGuardRows || [];
         const row = {
             id: 'b-' + Date.now() + '-mock',
@@ -3711,15 +3644,15 @@ const mockBackend = {
         window.__mockWipeGuardRows.push(row);
         return {entryId: row.id, skipped: row.skipped, bytes: row.bytes};
     },
-    async WipeGuardList(ws) { return (window.__mockWipeGuardRows || []).slice().reverse(); },
-    async WipeGuardRestore(entryId, ws) { return 'D:\\mock\\' + entryId; },
+    async WipeGuardList(ws: any) { return (window.__mockWipeGuardRows || []).slice().reverse(); },
+    async WipeGuardRestore(entryId: any, ws: any) { return 'D:\\mock\\' + entryId; },
     async WipeGuardClear() { window.__mockWipeGuardRows = []; },
-    async WipeGuardStatus(ws) { return {mode: 'git', reason: '有版本控制'}; },
-    async WipeGuardSnapshot(ws) { return {mode: 'git', name: '20260119-010000.tar', path: 'D:\\mock\\snap.tar', files: -1, bytes: 550000}; },
-    async WipeGuardSnapshotList(ws) {
+    async WipeGuardStatus(ws: any) { return {mode: 'git', reason: '有版本控制'}; },
+    async WipeGuardSnapshot(ws: any) { return {mode: 'git', name: '20260119-010000.tar', path: 'D:\\mock\\snap.tar', files: -1, bytes: 550000}; },
+    async WipeGuardSnapshotList(ws: any) {
         return [{name: '20260119-010000.tar', kind: 'tar', at: Date.now() - 600000, bytes: 550000}];
     },
-    async WipeGuardSnapshotRestore(ws, name) { return 'D:\\mock\\' + name; },
+    async WipeGuardSnapshotRestore(ws: any, name: any) { return 'D:\\mock\\' + name; },
     async MCPSamplesList() {
         const installed = window.__mockMcpInstalled || new Set();
         const base = [
@@ -3729,7 +3662,7 @@ const mockBackend = {
         ];
         return base.map((item) => Object.assign({}, item, {installed: installed.has(item.id)}));
     },
-    async MCPInstallSample(id) {
+    async MCPInstallSample(id: any) {
         window.__mockMcpInstalled = window.__mockMcpInstalled || new Set();
         window.__mockMcpInstalled.add(id);
         return {installed: true, id, publicToolName: 'mcp__' + id + '__' + id, note: 'mock 安装完成'};
@@ -3739,7 +3672,7 @@ const mockBackend = {
     // 缺这个方法时 refreshDesktopAvailability 会把 configKnown=false、判定退化成 FAILED。
     async MCPGetConfig() {
         const installed = window.__mockMcpInstalled || new Set();
-        const mcpServers = {};
+        const mcpServers: Record<string, any> = {};
         if (installed.has('tts_sapi')) {
             mcpServers.tts_sapi = {command: 'powershell', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\mock\\tts-sapi.ps1'], enabledTools: ['tts_sapi']};
         }
@@ -3808,7 +3741,7 @@ const mockBackend = {
         // 不要用局部 const rt = window.__wailsRuntime：mock 环境里 __wailsRuntime
         // 从不赋值（恒 undefined），而且它会遮蔽模块级别名 rt（= mockRt），
         // 结果三条进度事件全部空转，界面进度条不实时刷新。
-        const emit = (payload) => {
+        const emit = (payload: any) => {
             if (rt && rt.EventsEmit) rt.EventsEmit('mcp-desktop-install', payload);
         };
         window.__mockDesktopInstall = {running: true, percent: 1, stage: 'release', detail: '准备安装'};
@@ -3836,22 +3769,22 @@ const mockBackend = {
     async ExternalTTS() { throw new Error('mock 环境不调用外部服务'); },
     async ExternalASR() { throw new Error('mock 环境不调用外部服务'); },
     async ReadAudioDataURL() { throw new Error('mock 环境不读取音频'); },
-    async AISendChat(sessionId, cfg, messages, tools, retryMax) {
-        const run = {stopped: false, timers: []};
+    async AISendChat(sessionId: any, cfg: any, messages: any, tools: any, retryMax: any) {
+        const run: any = {stopped: false, timers: []};
         window.__mockAiRuns = window.__mockAiRuns || new Map();
         window.__mockAiRuns.set(sessionId, run);
-        const emit = (name, payload) => {
+        const emit = (name: any, payload: any) => {
             if (typeof window.__mockAiEmit !== 'function') return;
             try { window.__mockAiEmit(name, payload); } catch (e) {}
         };
-        const last = (messages || []).filter((m) => m.role === 'user').pop();
+        const last = (messages || []).filter((m: any) => m.role === 'user').pop();
         const prompt = last ? String(last.content || '') : '';
         window.__mockAiLastCfg = cfg;
         window.__mockAiLastMessages = messages;
         window.__mockAiLastTools = tools;
-        const systemMessage = (messages || []).find((message) => message.role === 'system');
+        const systemMessage = (messages || []).find((message: any) => message.role === 'system');
         window.__mockAiSystemLog = (window.__mockAiSystemLog || []).concat([systemMessage ? systemMessage.content : '']);
-        window.__mockAiToolsLog = (window.__mockAiToolsLog || []).concat([(tools || []).map((tool) => tool.name)]);
+        window.__mockAiToolsLog = (window.__mockAiToolsLog || []).concat([(tools || []).map((tool: any) => tool.name)]);
         if (mockScenario.has('aierr')) {
             run.timers.push(setTimeout(() => {
                 if (run.stopped) return;
@@ -3875,7 +3808,7 @@ const mockBackend = {
         const thinkChunks = reasoningText ? reasoningText.match(/[^\n]{1,4}/g) || [] : [];
         const contentChunks = content.match(/[^\n]{1,8}|[\n]{1,2}/g) || [];
         let delay = 30 + leadDelay;
-        const schedule = (fn, ms) => {
+        const schedule = (fn: any, ms: any) => {
             const timer = setTimeout(() => {
                 if (run.stopped) return;
                 fn();
@@ -3890,7 +3823,7 @@ const mockBackend = {
         const isGroupRound = /#/.test(String(sessionId || ''));
         // 接力轮（G7）：接力焦点（棒次/回问/纪要）出现时不走 G5 工具模拟，让链能推进
         const relayRound = isGroupRound && /接力第|【交棒】|成果纪要/.test(prompt);
-        const hasReadTool = (tools || []).some((tool) => tool && tool.name === 'read_file');
+        const hasReadTool = (tools || []).some((tool: any) => tool && tool.name === 'read_file');
         const lastIsToolResult = !!(messages || []).length && ((messages[messages.length - 1] || {}).role === 'tool');
         if (isGroupRound && !relayRound && hasReadTool && !lastIsToolResult) {
             const mention = (prompt.match(/[\w\u4e00-\u9fff-]+\.(?:md|json|txt|csv|yaml)/) || [])[0] || 'sample.json';
@@ -3957,9 +3890,9 @@ const mockBackend = {
         if (mockScenario.has('aibrowser')) {
             const lastMsg = (messages || [])[messages.length - 1];
             const isToolRound = !!(lastMsg && lastMsg.role === 'tool');
-            const emitToolcall = (name, args) => {
+            const emitToolcall = (name: any, args: any) => {
                 const argChunks = args.match(/.{1,16}/gs) || [];
-                argChunks.forEach((chunk, i) => {
+                argChunks.forEach((chunk: any, i: any) => {
                     schedule(() => emit('ai-toolcall', {
                         id: sessionId,
                         index: 0,
@@ -3970,7 +3903,7 @@ const mockBackend = {
                 });
                 schedule(() => emit('ai-done', {id: sessionId, finishReason: 'tool'}), 90 + argChunks.length * 40 + 50);
             };
-            const hasBrowserTool = (messages || []).some((m) => m.role === 'tool' && /^browser_/.test(m.name || ''));
+            const hasBrowserTool = (messages || []).some((m: any) => m.role === 'tool' && /^browser_/.test(m.name || ''));
             if (!isToolRound && !hasBrowserTool) {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我来打开页面并截图。' + String.fromCharCode(10) + String.fromCharCode(10)}), 20);
                 emitToolcall('browser_navigate', '{"url": "https://mock.example.com"}');
@@ -4039,10 +3972,10 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aiweb')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
-            const emitToolcall = (name, args) => {
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
+            const emitToolcall = (name: any, args: any) => {
                 const argChunks = args.match(/.{1,16}/gs) || [];
-                argChunks.forEach((chunk, i) => {
+                argChunks.forEach((chunk: any, i: any) => {
                     schedule(() => emit('ai-toolcall', {
                         id: sessionId,
                         index: 0,
@@ -4086,7 +4019,7 @@ const mockBackend = {
         }
         if (mockScenario.has('aisearchfile')) {
             // search_text 单文件起点：path 直接给文件，结果应只含该文件
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我在单个文件里搜一下。\n\n'}), 20);
                 const args = '{"query":"name","path":"mock://samples/sample.json"}';
@@ -4120,7 +4053,7 @@ const mockBackend = {
         if (mockScenario.has('aiapproval')) {
             // 高危动作审批链路：发一条 app_control set_setting_row（子代理层级，high 风险），
             // 由真实面板弹 composer 接管卡；批准/拒绝后继续收尾。
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我来调整子代理层级上限。\n\n'}), 20);
                 const args = '{"action":"set_setting_row","params":{"id":"ai-opt-subagent-depth","value":6}}';
@@ -4152,7 +4085,7 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aitool')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我先查看一下目录。\n\n'}), 20);
                 const argChunks = ['{"pa', 'th": "."}'];
@@ -4193,7 +4126,7 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('airun')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 // ?airun&aithink：模拟「只有思考链、没有正文」的工具轮（回归：工具执行期间思考链不能消失）
                 if (mockScenario.has('aithink')) {
@@ -4237,7 +4170,7 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aibg')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我在后台启动一个耗时命令。\n\n'}), 20);
                 schedule(() => emit('ai-toolcall', {
@@ -4284,7 +4217,7 @@ const mockBackend = {
                 schedule(() => emit('ai-done', {id: sessionId, finishReason: 'stop'}), 160);
                 return null;
             }
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我派一个子代理去做只读探索。\n\n'}), 20);
                 schedule(() => emit('ai-toolcall', {
@@ -4312,7 +4245,7 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('airunseq')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             const steps = ['git status --short', 'git status --porcelain'];
             if (toolMessages.length < steps.length) {
                 const index = toolMessages.length;
@@ -4342,7 +4275,7 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('airunpower')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             const steps = [
                 'powershell -NoProfile -Command "Get-Process"',
                 'powershell -NoProfile -Command "Get-Date"',
@@ -4376,7 +4309,7 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aiask')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我需要你确认一下方案。\n\n'}), 20);
                 schedule(() => emit('ai-toolcall', {
@@ -4434,9 +4367,9 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aibigwrite')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
-                const lines = [];
+                const lines: any[] = [];
                 for (let i = 1; i <= 80; i += 1) lines.push('- 第 ' + i + ' 行：mock 大 diff 演示内容');
                 schedule(() => emit('ai-toolcall', {
                     id: sessionId,
@@ -4465,11 +4398,11 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aipref')) {
-            const userCount = (messages || []).filter((message) => message.role === 'user').length;
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const userCount = (messages || []).filter((message: any) => message.role === 'user').length;
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             const lastTool = toolMessages[toolMessages.length - 1];
             const lastContent = String((lastTool && lastTool.content) || '');
-            const emitTool = (callId, name, args) => {
+            const emitTool = (callId: any, name: any, args: any) => {
                 schedule(() => emit('ai-toolcall', {
                     id: sessionId,
                     index: 0,
@@ -4516,8 +4449,8 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aiwrite') || mockScenario.has('aiedit') || mockScenario.has('aitodo')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
-            const emitToolCall = (callId, name, args, doneDelay) => {
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
+            const emitToolCall = (callId: any, name: any, args: any, doneDelay?: any) => {
                 schedule(() => emit('ai-chunk', {id: sessionId, delta: '我先执行工具操作。\n\n'}), 20);
                 schedule(() => emit('ai-toolcall', {
                     id: sessionId,
@@ -4582,7 +4515,7 @@ const mockBackend = {
             return null;
         }
         if (mockScenario.has('aiskill') || mockScenario.has('aimem')) {
-            const toolMessages = (messages || []).filter((message) => message.role === 'tool');
+            const toolMessages = (messages || []).filter((message: any) => message.role === 'tool');
             if (!toolMessages.length) {
                 const isSkill = mockScenario.has('aiskill');
                 const toolName = isSkill ? 'skill_use' : 'memory_write';
@@ -4639,12 +4572,12 @@ const mockBackend = {
         }, delay + 40);
         return null;
     },
-    async AIStop(sessionId) {
+    async AIStop(sessionId: any) {
         const map = window.__mockAiRuns || new Map();
         for (const [id, run] of map) {
             if (id === sessionId || id.startsWith(sessionId + '#')) {
                 run.stopped = true;
-                run.timers.forEach((timer) => clearTimeout(timer));
+                run.timers.forEach((timer: any) => clearTimeout(timer));
                 map.delete(id);
                 if (typeof window.__mockAiEmit === 'function') {
                     try { window.__mockAiEmit('ai-done', {id, finishReason: 'stopped'}); } catch (e) {}
@@ -4654,12 +4587,12 @@ const mockBackend = {
     },
     // mock 环境没有原生窗口判定：退化成页面焦点，行为与真实构建一致（后台才弹系统卡片）
     async AppWindowActive() { return typeof document.hasFocus === 'function' ? document.hasFocus() : true; },
-    async NotifyAttention(beep) { window.__mockNotify = (window.__mockNotify || []).concat([!!beep]); },
-    async NotifySystemToast(title, body, payload, silent) {
+    async NotifyAttention(beep: any) { window.__mockNotify = (window.__mockNotify || []).concat([!!beep]); },
+    async NotifySystemToast(title: any, body: any, payload: any, silent: any) {
         window.__mockSystemToast = (window.__mockSystemToast || []).concat([{title, body, payload: String(payload || ''), silent: !!silent}]);
     },
-    async AITestConnection(cfg) { window.__mockAiTestCfg = cfg; return '连接成功（mock）'; },
-    async AIListModels(cfg) { window.__mockAiModelsCfg = cfg; return ['deepseek-flash', 'deepseek-v4-pro', 'qwen3.7-plus', 'kimi-k3.1-pro']; },
+    async AITestConnection(cfg: any) { window.__mockAiTestCfg = cfg; return '连接成功（mock）'; },
+    async AIListModels(cfg: any) { window.__mockAiModelsCfg = cfg; return ['deepseek-flash', 'deepseek-v4-pro', 'qwen3.7-plus', 'kimi-k3.1-pro']; },
     // 图片三层限制（internal/aiimagepolicy 的投影）：数值必须与 Go 侧保持一致，
     // 否则 dev 模式的预检行为会和真机分叉（window.__mockImageLimits 可覆盖做边界演练）。
     async AIImageLimits() {
@@ -4677,7 +4610,7 @@ const mockBackend = {
     },
     // 模型配置表：mock 里不落盘，同步返回一份固定表，便于验证回填与提示行
     async AIModelCatalogCached() { return {text: window.__mockModelCatalog || '', fetchedAt: window.__mockModelCatalogAt || 0}; },
-    async AIModelCatalogSync(url) {
+    async AIModelCatalogSync(url: any) {
         window.__mockModelCatalogUrl = url;
         const text = JSON.stringify({
             version: 'mock-2026.11.15',
@@ -4695,20 +4628,20 @@ const mockBackend = {
     async AIAppDir() { return 'mock://appdata/CandySweet/CaDt-DataLens'; },
     // 未绑定工作区会话的沙盒目录：mock 没有真实磁盘，返回空串表示「无 backing」，
     // 前端按 scopeRootOf 第 2 步落空（与真实后端「会话不存在/无根」同一退路）。
-    async AIBackingWorkspace(sessionId) { return ''; },
+    async AIBackingWorkspace(sessionId: any) { return ''; },
     async AIHomeDir() { return window.__mockHomeDir || 'mock://home'; },
     async AIBuiltinSkillsDir() { return window.__mockBuiltinSkillsDir || ''; },
     async AIExePath() { return window.__mockExePath || 'mock://bin/datalens.exe'; },
     // 记忆 / 权限规则的后端写通道（真实后端：跨窗口锁 + 原子替换）。mock 只记内容；
     // 权限规则的「必须是 JSON 对象」校验照做，免得 dev 下把坏 JSON 当成功。
-    async AIMemoryWrite(dir, name, content) {
+    async AIMemoryWrite(dir: any, name: any, content: any) {
         const path = String(dir || '').replace(/\/+$/, '') + '/' + name;
         window.__mockWrites = window.__mockWrites || {};
         window.__mockWrites[path] = String(content == null ? '' : content);
         window.__mockMemoryWrites = (window.__mockMemoryWrites || []).concat([{path, name, content}]);
         return path;
     },
-    async AIProjectRulesWrite(root, jsonText) {
+    async AIProjectRulesWrite(root: any, jsonText: any) {
         if (String(jsonText || '').trim() === '') throw new Error('权限规则为空');
         const parsed = JSON.parse(jsonText);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -4720,10 +4653,10 @@ const mockBackend = {
         window.__mockPermissionsWrites = (window.__mockPermissionsWrites || []).concat([{path, jsonText}]);
         return path;
     },
-    async OpenAIFloatWindow(root) { window.__mockAIFloatRoot = root; return null; },
-    async OpenSettingsInMainWindow(pane) { window.__mockOpenSettingsInMain = pane; return null; },
+    async OpenAIFloatWindow(root: any) { window.__mockAIFloatRoot = root; return null; },
+    async OpenSettingsInMainWindow(pane: any) { window.__mockOpenSettingsInMain = pane; return null; },
     async ConsumeStartupSettings() { const pane = window.__mockStartupSettings || ''; window.__mockStartupSettings = ''; return pane; },
-    async AIEnsureDir(path) {
+    async AIEnsureDir(path: any) {
         window.__mockLastEnsureDir = path;
         const key = String(path || '').replace(/\/+$/, '');
         if (!key) return null;
@@ -4736,14 +4669,14 @@ const mockBackend = {
             if (!part) continue;
             cur += (cur && !cur.endsWith('/') ? '/' : '') + part;
             if (!mockTree[cur]) mockTree[cur] = [];
-            if (prev && mockTree[prev] && !mockTree[prev].some((entry) => entry.name === part && entry.isDir)) {
+            if (prev && mockTree[prev] && !mockTree[prev].some((entry: any) => entry.name === part && entry.isDir)) {
                 mockTree[prev].push({name: part, path: cur, isDir: true});
             }
             prev = cur;
         }
         return null;
     },
-    async CheckEncoding(content, enc) {
+    async CheckEncoding(content: any, enc: any) {
         if (enc === 'utf-8' || enc === 'gbk' || enc === 'gb18030') return true;
         if (enc === 'us-ascii') return !/[^\x00-\x7f]/.test(content);
         if (enc === 'iso-8859-1') return !/[^\x00-\xff]/.test(content);
@@ -4752,7 +4685,7 @@ const mockBackend = {
     // 子代理写边界判定（能力快照方案 §5.5）的 mock：复用生产侧 pathWithin（与 Go 同语义的
     // 字符串快筛——含 `.`/`..` 段折叠、大小写与分隔符归一、前缀边界），避免「mock 放行、
     // 真机拒绝」的宽严倒挂。符号链接 / junction 不模拟（dev 无真实文件系统，Go 侧才权威）。
-    async WriteBoundaryCheck(rootsJSON, path) {
+    async WriteBoundaryCheck(rootsJSON: any, path: any) {
         let roots = [];
         try { roots = JSON.parse(String(rootsJSON || '[]')); } catch (e) {
             throw new Error('可写根参数无效（需要 JSON 字符串数组）');
@@ -4767,27 +4700,27 @@ const mockBackend = {
     },
     // 编排 mock：让浏览器 dev 能打开审批卡 / 看板，不模拟真实调度（没有模型会话）。
     _orch: [],
-    async OrchestrationPlanPreview(reqJSON) {
+    async OrchestrationPlanPreview(reqJSON: any) {
         const plan = JSON.parse(reqJSON || '{}');
         return {
             valid: Array.isArray(plan.batches) && plan.batches.length > 0,
             errors: Array.isArray(plan.batches) && plan.batches.length > 0 ? [] : ['至少需要一个批次'],
             warnings: [], plan: plan,
-            waves: (plan.batches || []).map((b) => [b.id]),
+            waves: (plan.batches || []).map((b: any) => [b.id]),
             reviewEnabled: !!(plan.policy && plan.policy.review),
             finalReviewEnabled: !!(plan.policy && plan.policy.finalReview),
             finalReviewCount: (plan.policy && plan.policy.finalReviewCount) || 0,
             auditMinMs: 7200000,
         };
     },
-    async OrchestrationCreate(reqJSON) {
+    async OrchestrationCreate(reqJSON: any) {
         const plan = JSON.parse(reqJSON || '{}');
         const id = 'orch-mock-' + (this._orch.length + 1);
         this._orch.push({
             id, title: plan.title, goal: plan.goal, status: 'running',
             workspaces: [plan.workspace], parentSessionId: plan.parentSessionId,
             policy: plan.policy || {}, stats: {dispatched: 0, done: 0, failed: 0, rework: 0, tokensUsed: 0, rounds: 0},
-            batches: (plan.batches || []).map((b) => ({
+            batches: (plan.batches || []).map((b: any) => ({
                 id: b.id, title: b.title, kind: 'work', spec: b.spec, owns: b.owns || [],
                 dependsOn: b.dependsOn || [], verify: b.verify || [], status: 'pending', attempts: 0,
                 writeLog: [], history: [],
@@ -4797,16 +4730,16 @@ const mockBackend = {
         return {id, status: 'running'};
     },
     async OrchestrationList() {
-        return this._orch.map((o) => ({
+        return this._orch.map((o: any) => ({
             id: o.id, title: o.title, goal: o.goal, workspace: o.workspaces[0],
             parentSessionId: o.parentSessionId, status: o.status,
-            totalWork: o.batches.length, doneWork: o.batches.filter((b) => b.status === 'done').length,
-            failedWork: o.batches.filter((b) => b.status === 'failed').length,
+            totalWork: o.batches.length, doneWork: o.batches.filter((b: any) => b.status === 'done').length,
+            failedWork: o.batches.filter((b: any) => b.status === 'failed').length,
             createdAt: 0, updatedAt: 0, hasAttention: false,
         }));
     },
-    async OrchestrationGet(id) {
-        const o = this._orch.find((x) => x.id === id);
+    async OrchestrationGet(id: any) {
+        const o = this._orch.find((x: any) => x.id === id);
         if (!o) throw new Error('编排不存在');
         return {orchestration: o, batches: o.batches, recentEvents: []};
     },
@@ -4818,22 +4751,22 @@ const mockBackend = {
     async OrchestrationTurnEvent() {},
     async OrchestrationControl() { return {ok: true, status: 'running', message: 'mock 已受理'}; },
     async OrchestrationUserControl() { return {ok: true, status: 'running'}; },
-    async OrchestrationDelete(id) { this._orch = this._orch.filter((o) => o.id !== id); },
+    async OrchestrationDelete(id: any) { this._orch = this._orch.filter((o: any) => o.id !== id); },
     async OrchestrationSetArbiter() {},
     async OrchestrationReportArbiterUsage() {},
 };
 
 
 
-const mockRt = {
+const mockRt: any = {
     _max: false,
     _calls: [],
     _events: {},
-    EventsOn(name, cb) {
+    EventsOn(name: any, cb: any) {
         (this._events[name] = this._events[name] || []).push(cb);
     },
-    EventsEmit(name, data) {
-        (this._events[name] || []).slice().forEach((cb) => cb(data));
+    EventsEmit(name: any, data: any) {
+        (this._events[name] || []).slice().forEach((cb: any) => cb(data));
     },
     async WindowIsMaximised() { return this._max; },
     WindowToggleMaximise() { this._max = !this._max; this._calls.push('toggle:' + this._max); },
@@ -4841,12 +4774,12 @@ const mockRt = {
     WindowUnminimise() { this._calls.push('unmin'); },
     WindowClose() { this._calls.push('close'); },
     Quit() { this._calls.push('quit'); },
-    WindowSetTitle(title) { this._title = title; this._calls.push('title:' + title); },
-    WindowSetAlwaysOnTop(b) { window.__mockAlwaysOnTop = !!b; this._topmost = !!b; this._calls.push('topmost:' + !!b); },
+    WindowSetTitle(title: any) { this._title = title; this._calls.push('title:' + title); },
+    WindowSetAlwaysOnTop(b: any) { window.__mockAlwaysOnTop = !!b; this._topmost = !!b; this._calls.push('topmost:' + !!b); },
     WindowFullscreen() { this._fs = true; this._calls.push('fs:on'); },
     WindowUnfullscreen() { this._fs = false; this._calls.push('fs:off'); },
     async WindowIsFullscreen() { return !!this._fs; },
-    BrowserOpenURL(url) { window.__mockOpenUrl = url; this._calls.push('url:' + url); },
+    BrowserOpenURL(url: any) { window.__mockOpenUrl = url; this._calls.push('url:' + url); },
 };
 // 调试/测试用：暴露 mock 运行时（仅 mock 场景存在）
 // 裸 rt 别名：mockBackend 里 RunExec / term-out / cmd-exit 等事件都写 ，
