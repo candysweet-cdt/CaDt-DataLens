@@ -1,4 +1,4 @@
-// db-connections.js：MySQL 连接管理对话框——对齐 JetBrains「数据源和驱动程序」形态。
+// db-connections.ts：MySQL 连接管理对话框——对齐 JetBrains「数据源和驱动程序」形态。
 //
 // 左列表（全部全局连接 + 工作区徽标，+ 新建 / − 删除）| 右表单（名称自动建议 user@host:port、
 // 主机端口并排、URL 预览、允许编辑开关、加入当前工作区开关）| 底部 测试连接 / 取消 / 应用 / 确定。
@@ -13,17 +13,26 @@ import {iconSvg} from '../core/icons.ts';
 import {createInput, createNumber, createSelect, createSwitch} from '../core/form-controls.js';
 import {overlayStack} from '../core/overlay-stack.ts';
 
+type Dict = Record<string, any>;
+interface ConnectionDeps {
+    backend: Dict; flash(msg: unknown, isError?: boolean): void;
+    syncWorkspaceRef(id: string, inWorkspace: boolean, name: string, kind?: string): Promise<unknown>;
+    listWorkspaceRefs(): Dict[]; workspaceFolder?(): string;
+    enhanceSelect?(el: HTMLElement): void;
+    openConfirmDialog(msg: string, onOk: () => void, okLabel: string, title: string, tone: string): void;
+}
+
 // openMaskDialog：通用模态骨架——遮罩 + overlayStack 注册。
 // 关键：overlay-stack 的 dispose() **不触发 onClose**（onClose 只在 Esc 路径走），所以 DOM
 // 清理必须由骨架自己的 close()/onClose 两条路径收口，否则取消/遮罩点击会把 mask 留在 DOM
 // （失去内联 z-index 后按绘制顺序盖住侧栏等非定位区）。
 // onClosed 在所有关闭路径（Esc / 遮罩点击 / 按钮 close()）上恰好触发一次，调用方用它
 // resolve 外层 Promise，否则 await 悬挂（闭包泄漏 + 刷新丢失）。
-function openMaskDialog(id, panel, onClosed) {
+function openMaskDialog(id: string, panel: HTMLElement, onClosed?: () => void): {mask: HTMLElement, panel: HTMLElement, close: () => void} {
     const mask = document.createElement('div');
     mask.className = 'db-preview-mask';
     mask.appendChild(panel);
-    let handle = null;
+    let handle: ReturnType<typeof overlayStack.open> | null = null;
     let cleaned = false;
     const cleanup = () => {
         if (cleaned) return;
@@ -55,7 +64,7 @@ function openMaskDialog(id, panel, onClosed) {
     return {mask, panel, close};
 }
 
-function formRow(form, label, control) {
+function formRow(form: HTMLElement, label: string, control: HTMLElement): HTMLLabelElement {
     const row = document.createElement('label');
     row.className = 'db-conn-rowline';
     const text = document.createElement('span');
@@ -66,30 +75,27 @@ function formRow(form, label, control) {
     return row;
 }
 
-function suggestedName(draft) {
+function suggestedName(draft: Dict): string {
     const host = draft.host || 'localhost';
     return (draft.user ? draft.user + '@' : '') + host + ':' + (draft.port || 3306);
 }
 
-function draftEquals(a, b) {
-    const strip = (d) => JSON.stringify({
+function draftEquals(a: Dict, b: Dict): boolean {
+    const strip = (d: Dict) => JSON.stringify({
         name: d.name, host: d.host, port: d.port, database: d.database,
         user: d.user, allowEdit: d.allowEdit,
     });
     return strip(a) === strip(b);
 }
 
-/**
- * 连接管理对话框（JetBrains「数据源和驱动程序」对齐版）。
- * @param {object} deps {backend, flash, syncWorkspaceRef(id, inWorkspace, name), workspaceFolder()}
- * @param {object} [opts] {initialSelectId}: 打开时选中的连接（侧栏「编辑连接…」直达）
- * @returns {Promise<void>} 关闭即完成（工作区引用已在应用时同步）
- */
-export function openConnectionsManager(deps, opts = {}) {
+// 连接管理对话框（JetBrains「数据源和驱动程序」对齐版）。
+// deps: backend / flash / syncWorkspaceRef / workspaceFolder；
+// opts.initialSelectId 为侧栏「编辑连接…」直达时选中的连接。
+export function openConnectionsManager(deps: ConnectionDeps, opts: {initialSelectId?: string} = {}): Promise<void> {
     return new Promise((resolve) => {
-        let connections = [];
+        let connections: Dict[] = [];
         let selectedId = opts.initialSelectId || '';
-        let draft = null;        // 当前选中连接的可编辑副本（含 id；新建草稿 id 为 ''）
+        let draft: Dict | null = null;        // 当前选中连接的可编辑副本（含 id；新建草稿 id 为 ''）
         let nameTouched = true;  // 选中已有连接时保持已存名称；新建草稿为 false 让名称自动跟随
 
         const panel = document.createElement('div');
@@ -200,7 +206,7 @@ export function openConnectionsManager(deps, opts = {}) {
         foot.append(testBtn, driverLabel, cancelBtn, applyBtn, okBtn);
         const msgEl = document.createElement('div');
         msgEl.className = 'db-ds-msg';
-        function setMsg(text, kind) {
+        function setMsg(text: unknown, kind?: string): void {
             msgEl.textContent = String(text || '');
             msgEl.className = 'db-ds-msg' + (kind ? ' ' + kind : '');
         }
@@ -218,10 +224,10 @@ export function openConnectionsManager(deps, opts = {}) {
 
         // ---------- 数据与渲染 ----------
 
-        async function reload(selected) {
+        async function reload(selected?: string): Promise<void> {
             connections = await deps.backend.DBListConnections() || [];
             if (selected !== undefined) selectedId = selected;
-            if (!selectedId) selectedId = opts.initialSelectId && connections.some((c) => c.id === opts.initialSelectId)
+            if (!selectedId) selectedId = opts.initialSelectId && connections.some((c: Dict) => c.id === opts.initialSelectId)
                 ? opts.initialSelectId
                 : (connections[0] ? connections[0].id : '');
             const refs = deps.listWorkspaceRefs();
@@ -229,8 +235,8 @@ export function openConnectionsManager(deps, opts = {}) {
             select(selectedId, refs);
         }
 
-        function renderList(refs) {
-            const wsSet = new Set(refs.map((r) => r.connectionId));
+        function renderList(refs: Dict[]): void {
+            const wsSet = new Set(refs.map((r: Dict) => r.connectionId));
             listEl.textContent = '';
             if (!connections.length) {
                 const hint = document.createElement('div');
@@ -263,14 +269,14 @@ export function openConnectionsManager(deps, opts = {}) {
             }
         }
 
-        function select(id, refsArg) {
+        function select(id: string, refsArg?: Dict[]): void {
             const refs = refsArg || deps.listWorkspaceRefs();
             const wsSet = new Set(refs.map((r) => r.connectionId));
             if (draft && !draft.id && !draftEquals(draft, blankDraft())) {
                 deps.flash('未保存的新建草稿已丢弃');
             }
             selectedId = id;
-            const cfg = connections.find((c) => c.id === id);
+            const cfg = connections.find((c: Dict) => c.id === id);
             if (!cfg) {
                 draft = null;
                 renderList(refs);
@@ -281,7 +287,7 @@ export function openConnectionsManager(deps, opts = {}) {
             nameTouched = true;
             wsSwitch.control.checked = wsSet.has(id);
             // 驱动标签跟随连接 kind 与工作区引用条目（mysql | mariadb | redis）
-            const ref = refs.find((r) => r.connectionId === id);
+            const ref = refs.find((r: Dict) => r.connectionId === id);
             protocolSelect.control.value = draft.kind === 'redis' || (ref && ref.kind === 'redis')
                 ? 'redis'
                 : (ref && ref.kind === 'mariadb' ? 'mariadb' : 'mysql');
@@ -289,11 +295,11 @@ export function openConnectionsManager(deps, opts = {}) {
             renderForm();
         }
 
-        function blankDraft() {
+        function blankDraft(): Dict {
             return {id: '', kind: 'mysql', name: '', host: '', port: 3306, database: '', user: '', allowEdit: false};
         }
 
-        function newDraft() {
+        function newDraft(): void {
             selectedId = '';
             draft = blankDraft();
             nameTouched = false; // 名称自动跟随 user@host:port（JetBrains 的 @localhost 习惯）
@@ -305,11 +311,11 @@ export function openConnectionsManager(deps, opts = {}) {
 
         // ---------- 驱动分支（MySQL/MariaDB 同引擎；Redis 独立 kind） ----------
 
-        const rowLabel = (row) => row.firstChild; // formRow 的标签 span
-        const defaultPort = (p) => (p === 'redis' ? 6379 : 3306);
+        const rowLabel = (row: HTMLElement): Node => row.firstChild!; // formRow 的标签 span
+        const defaultPort = (p: string): number => (p === 'redis' ? 6379 : 3306);
 
         // applyProtocolUI 按当前驱动切换标签/占位文案与端口默认值（3306 ↔ 6379 跟随）
-        function applyProtocolUI(p) {
+        function applyProtocolUI(p: string): void {
             const isRedis = p === 'redis';
             rowLabel(userRow).textContent = isRedis ? '用户名（可选，Redis 6+ ACL）' : '用户';
             rowLabel(dbRow).textContent = isRedis ? '数据库编号' : '数据库';
@@ -318,13 +324,13 @@ export function openConnectionsManager(deps, opts = {}) {
             driverLabel.textContent = isRedis ? 'Redis' : 'MySQL';
             const cur = Number(portInput.control.value) || 0;
             if (cur === 0 || cur === 3306 || cur === 6379) {
-                portInput.control.value = defaultPort(p);
+                portInput.control.value = String(defaultPort(p));
             }
             updateUrl();
         }
         protocolSelect.control.addEventListener('change', () => applyProtocolUI(protocolSelect.control.value));
 
-        function renderForm() {
+        function renderForm(): void {
             const empty = !draft;
             form.classList.toggle('hidden', empty);
             rightEmpty.hidden = !empty;
@@ -333,7 +339,7 @@ export function openConnectionsManager(deps, opts = {}) {
             applyBtn.disabled = empty;
             okBtn.disabled = empty;
             delBtn.disabled = !selectedId;
-            if (empty) {
+            if (!draft) {
                 urlLine.textContent = '';
                 return;
             }
@@ -348,10 +354,10 @@ export function openConnectionsManager(deps, opts = {}) {
             applyProtocolUI(protocolSelect.control.value);
         }
 
-        function collectDraft() {
+        function collectDraft(): Dict {
             const p = protocolSelect.control.value;
             return {
-                id: draft.id || '',
+                id: draft!.id || '',
                 name: nameInput.control.value.trim(),
                 kind: p === 'redis' ? 'redis' : 'mysql',
                 host: hostInput.control.value.trim(),
@@ -359,11 +365,11 @@ export function openConnectionsManager(deps, opts = {}) {
                 database: dbInput.control.value.trim(),
                 user: userInput.control.value.trim(),
                 allowEdit: editSwitch.control.checked,
-                updatedAt: draft.updatedAt || 0,
+                updatedAt: draft!.updatedAt || 0,
             };
         }
 
-        function updateUrl() {
+        function updateUrl(): void {
             const d = collectDraft();
             const p = protocolSelect.control.value;
             urlLine.textContent = (p === 'redis' ? 'redis://' : 'mysql://')
@@ -373,7 +379,7 @@ export function openConnectionsManager(deps, opts = {}) {
 
         // ---------- 动作 ----------
 
-        async function applyDraft() {
+        async function applyDraft(): Promise<boolean> {
             if (!draft) return false;
             const d = collectDraft();
             if (!d.name) d.name = suggestedName(d); // 名称留空时按建议值落盘
@@ -384,13 +390,13 @@ export function openConnectionsManager(deps, opts = {}) {
                     await deps.syncWorkspaceRef(saved.id, wsSwitch.control.checked, saved.name, protocolSelect.control.value);
                     workspaceNote = '（已' + (wsSwitch.control.checked ? '加入' : '移出') + '当前工作区）';
                 } catch (syncErr) {
-                    workspaceNote = '（加入工作区失败：' + (syncErr && syncErr.message || syncErr) + '——连接本身已保存）';
+                    workspaceNote = '（加入工作区失败：' + String((syncErr as Error | null)?.message || syncErr) + '——连接本身已保存）';
                 }
                 await reload(saved.id);
                 setMsg('已保存：' + saved.name + workspaceNote, 'ok');
                 return true;
             } catch (e) {
-                setMsg('保存失败：' + (e && e.message || e), 'error');
+                setMsg('保存失败：' + String((e as Error | null)?.message || e), 'error');
                 return false;
             }
         }
@@ -411,7 +417,7 @@ export function openConnectionsManager(deps, opts = {}) {
 
         addBtn.addEventListener('click', newDraft);
         delBtn.addEventListener('click', () => {
-            const cfg = connections.find((c) => c.id === selectedId);
+            const cfg = connections.find((c: Dict) => c.id === selectedId);
             if (!cfg) return;
             confirmDeleteConnection(deps, cfg, async () => {
                 await deps.syncWorkspaceRef(cfg.id, false, cfg.name);
@@ -423,9 +429,9 @@ export function openConnectionsManager(deps, opts = {}) {
             setMsg('测试中…', '');
             try {
                 const version = await deps.backend.DBTestConnection(collectDraft(), passInput.control.value);
-                setMsg('连接正常：' + version + (draft.id ? '' : '（测试通过 ≠ 已保存：点「应用」或「确定」后侧栏才能使用）'), 'ok');
+                setMsg('连接正常：' + version + (draft!.id ? '' : '（测试通过 ≠ 已保存：点「应用」或「确定」后侧栏才能使用）'), 'ok');
             } catch (e) {
-                setMsg('测试失败：' + (e && e.message || e), 'error');
+                setMsg('测试失败：' + String((e as Error | null)?.message || e), 'error');
             } finally {
                 testBtn.disabled = false;
             }
@@ -442,11 +448,8 @@ export function openConnectionsManager(deps, opts = {}) {
     });
 }
 
-/**
- * 删除连接确认（全局删除：配置 + 加密凭据一并清）。
- * @returns {Promise<boolean>} true = 用户确认删除且已删除
- */
-export function confirmDeleteConnection(deps, cfg, onDone) {
+// 删除连接确认（全局删除：配置 + 加密凭据一并清）；回调式，取消即什么都不发生。
+export function confirmDeleteConnection(deps: ConnectionDeps, cfg: Dict, onDone?: () => void): void {
     // 统一确认弹窗（writing-mode 的 openConfirmDialog）：与全应用的删除确认同一观感。
     // callback 式——取消即什么都不发生（不再自建 Promise，避免 Esc/取消路径悬挂）。
     deps.openConfirmDialog(
@@ -457,7 +460,7 @@ export function confirmDeleteConnection(deps, cfg, onDone) {
                 deps.flash('连接已删除：' + cfg.name);
                 if (onDone) onDone();
             } catch (e) {
-                deps.flash('删除失败：' + (e && e.message || e), true);
+                deps.flash('删除失败：' + String((e as Error | null)?.message || e), true);
             }
         },
         '删除',

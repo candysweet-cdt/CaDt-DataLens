@@ -2,7 +2,7 @@
 // regex-test.js：正则测试器的纯函数层（docs/unfinished-plans/new-features-roadmap.md §4.2）。
 //
 // 职责：flags 校验、正则编译、命中收集（含捕获组）、替换预览——全部是原生 RegExp 一层皮，
-// 不自写匹配引擎。UI 在 devtools/toolbox-pane.js；用户正则的实际执行放 Worker
+// 不自写匹配引擎。UI 在 devtools/toolbox-pane.ts；用户正则的实际执行放 Worker
 // （devtools/regex-worker.js，200ms 超时 terminate），主线程禁止同步跑用户正则。
 //
 // 口径：

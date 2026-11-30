@@ -14,7 +14,7 @@ import {iconSvg} from '../core/icons.ts';
 import {createInput, createSwitch} from '../core/form-controls.js';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {getPluginDbDrivers} from '../shell/plugin-db-drivers.ts';
-import {openConnectionsManager, confirmDeleteConnection} from './db-connections.js';
+import {openConnectionsManager, confirmDeleteConnection} from './db-connections.ts';
 import {createDbDropHandler} from './db-drop.ts';
 import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './db-plugin.ts';
 import {createDbSessionTree} from './db-session-tree.js';
@@ -395,7 +395,7 @@ function openPluginEntryDialog(driver, existing) {
         panel.append(head, form, msgEl, foot);
 
         // 遮罩弹层（overlayStack 注册）。close() 必须自己做 DOM 清理——dispose() 不触发
-        // onClose，只 dispose 会把 mask 留在 DOM（与 db-connections.js 同款修复）
+        // onClose，只 dispose 会把 mask 留在 DOM（与 db-connections.ts 同款修复）
         const mask = document.createElement('div');
         mask.className = 'db-preview-mask';
         mask.appendChild(panel);

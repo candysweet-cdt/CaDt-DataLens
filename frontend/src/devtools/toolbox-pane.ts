@@ -1,4 +1,4 @@
-// toolbox-pane.js：应用页面「工具箱」——时间戳 / Base64 / URL / Hex / Unicode / JWT /
+// toolbox-pane.ts：应用页面「工具箱」——时间戳 / Base64 / URL / Hex / Unicode / JWT /
 // 正则 / Cron 轻量转换（docs/unfinished-plans/codec-toolbox.md + 路线图 §4.2）。
 // 转换引擎全在 core/codec.js + core/humanize.js + core/regex-test.js，本文件只做编排与 DOM。
 //
@@ -35,7 +35,19 @@ import {
 } from '../core/codec.ts';
 
 // 转换器清单（顺序即下拉顺序）。lineMode = 逐行批量；options = 输出选项。
-const CONVERTERS = [
+type Dict = Record<string, any>;
+interface Converter {
+    id: string; label: string; lineMode?: boolean; custom?: string; hint?: string;
+    options?: Array<{value: string, label: string}>;
+}
+interface ToolboxDeps {flash?: (msg: string) => void}
+interface ToolboxState {
+    converter: Converter; option: string; timer: number; output: string;
+    regexWorker: Worker | null; regexSeq: number; regexTimer: number;
+    regexFlags: Set<string>; regexTruncated?: boolean;
+}
+
+const CONVERTERS: Converter[] = [
     {id: 'timestamp', label: '时间戳 → 时间', lineMode: true, options: [
         {value: 'local', label: '本地时间'},
         {value: 'iso', label: 'ISO 8601'},
@@ -66,19 +78,16 @@ const DEBOUNCE_MS = 150;
 const MAX_INPUT_CHARS = 1_000_000; // 1 MB 截断（工具箱场景够用，防大文本卡顿）
 const REGEX_TIMEOUT_MS = 200;      // 单次执行超时：超时 terminate Worker 重建（路线图 §4.2）
 
-/**
- * 工具箱页面工厂。deps：{flash} 可选（复制失败提示）。
- * @param {{flash?: (msg: string) => void}} deps
- */
-export function createToolboxPane(deps) {
-    const state = {
+// 工具箱页面工厂。deps：{flash} 可选（复制失败提示）。
+export function createToolboxPane(deps: ToolboxDeps) {
+    const state: ToolboxState = {
         converter: CONVERTERS[0], option: CONVERTERS[0].options?.[0]?.value ?? '',
         timer: 0, output: '',
         regexWorker: null, regexSeq: 0, regexTimer: 0, regexFlags: new Set(['g']),
     };
-    const els = {};
+    const els: Dict = {};
 
-    function mount(root) {
+    function mount(root: HTMLElement): () => void {
         root.classList.add('devtools-toolbox-root');
         const page = el('div', 'devtools-toolbox');
         root.append(page);
@@ -95,7 +104,7 @@ export function createToolboxPane(deps) {
         };
     }
 
-    function buildHead(page) {
+    function buildHead(page: HTMLElement): void {
         const head = el('div', 'devtools-toolbox-head');
         const converter = createSelect({options: CONVERTERS.map((c) => ({value: c.id, label: c.label}))});
         els.converter = converter.control;
@@ -125,20 +134,20 @@ export function createToolboxPane(deps) {
         els.hint.textContent = state.converter.hint || '';
     }
 
-    function renderOptionSelect() {
+    function renderOptionSelect(): void {
         els.optionSel.element.style.display = state.converter.options ? '' : 'none';
         els.optionSel.element.textContent = '';
         if (!state.converter.options) return;
         for (const opt of state.converter.options) {
             const item = el('option');
-            item.value = opt.value;
+            (item as HTMLOptionElement).value = opt.value;
             item.textContent = opt.label;
-            if (opt.value === state.option) item.selected = true;
+            if (opt.value === state.option) (item as HTMLOptionElement).selected = true;
             els.optionSel.element.append(item);
         }
     }
 
-    function buildGrid(page) {
+    function buildGrid(page: HTMLElement): void {
         els.grid = el('div', 'devtools-toolbox-grid');
         const inCol = el('div', 'devtools-toolbox-col');
         inCol.append(el('div', 'devtools-toolbox-hint', '输入'));
@@ -152,7 +161,7 @@ export function createToolboxPane(deps) {
         els.jwtBadge.style.display = 'none';
         outHead.append(els.jwtBadge);
         const copyBtn = el('button', 'devtools-http-mini-btn', '复制全部');
-        copyBtn.type = 'button';
+        (copyBtn as HTMLButtonElement).type = 'button';
         copyBtn.addEventListener('click', () => {
             // 剪贴板 API 可能被拒（窗口非焦点）：失败走 flash 提示，不吞错
             copyTextToClipboard(state.output).catch(() => deps.flash?.('复制失败'));
@@ -167,7 +176,7 @@ export function createToolboxPane(deps) {
 
     // ── 正则测试器头部（路线图 §4.2）：正则 + flags 开关 + 替换串；输入区当样例文本 ──
 
-    function buildRegexHead(page) {
+    function buildRegexHead(page: HTMLElement): void {
         els.regexHead = el('div', 'devtools-toolbox-regex-head');
         els.regexPattern = createInput({attrs: {placeholder: '正则表达式，如 (\\w+)@(\\w+)\\.com', spellcheck: 'false'}}).control;
         els.regexPattern.addEventListener('input', scheduleConvert);
@@ -190,26 +199,26 @@ export function createToolboxPane(deps) {
     }
 
     /** 正则转换器与其他转换器共用输入/输出双栏，只切换专属头部的显隐与输入占位。 */
-    function syncRegexHead() {
+    function syncRegexHead(): void {
         if (!els.regexHead) return;
         const on = state.converter.custom === 'regex';
         els.regexHead.style.display = on ? '' : 'none';
         els.input.placeholder = on ? '粘贴样例文本…' : '粘贴要转换的内容…';
     }
 
-    function ensureRegexWorker() {
+    function ensureRegexWorker(): Worker {
         if (state.regexWorker) return state.regexWorker;
         state.regexWorker = new Worker(new URL('./regex-worker.ts', import.meta.url), {type: 'module'});
         return state.regexWorker;
     }
 
-    function disposeRegexWorker() {
+    function disposeRegexWorker(): void {
         if (!state.regexWorker) return;
         state.regexWorker.terminate(); // 超时 / 卸载路径都走这里，不留后台执行体
         state.regexWorker = null;
     }
 
-    function runRegex(raw) {
+    function runRegex(raw: string): void {
         if (state.regexTimer) window.clearTimeout(state.regexTimer);
         const pattern = els.regexPattern.value;
         if (!pattern.trim()) {
@@ -244,7 +253,7 @@ export function createToolboxPane(deps) {
                 window.clearTimeout(timer);
                 state.regexTimer = 0;
                 if (state.converter.custom !== 'regex') return; // 同上（审查 P1）
-                renderRegexOutput({id, ok: false, error: 'Worker 执行失败：' + ((e && e.message) || e)});
+                renderRegexOutput({id, ok: false, error: 'Worker 执行失败：' + String((e as unknown as Error | null)?.message || e)});
             };
             worker.postMessage({
                 id,
@@ -257,11 +266,11 @@ export function createToolboxPane(deps) {
         } catch (e) {
             window.clearTimeout(timer);
             state.regexTimer = 0;
-            renderRegexOutput({id, ok: false, error: 'Worker 创建失败：' + ((e && e.message) || e)});
+            renderRegexOutput({id, ok: false, error: 'Worker 创建失败：' + String((e as Error | null)?.message || e)});
         }
     }
 
-    function renderRegexOutput(data) {
+    function renderRegexOutput(data: Dict | null): void {
         els.output.textContent = '';
         state.output = '';
         if (!data) return;
@@ -269,8 +278,7 @@ export function createToolboxPane(deps) {
             els.output.append(el('div', 'line-err', '— 无法执行：' + data.error));
             return;
         }
-        /** @type {string[]} */
-        const lines = [];
+        const lines: string[] = [];
         const head = '命中 ' + data.count + ' 处' + (data.truncated ? '（仅显示前 ' + DEFAULT_MATCH_LIMIT + ' 条）' : '');
         els.output.append(el('div', 'devtools-toolbox-regex-count', head));
         lines.push(head);
@@ -278,15 +286,15 @@ export function createToolboxPane(deps) {
             els.output.append(el('div', 'line-empty', '（无命中）'));
             lines.push('（无命中）');
         }
-        data.matches.forEach((m, i) => {
+        data.matches.forEach((m: Dict, i: number) => {
             const bits = ['#' + i + ' @' + m.index + ' ' + JSON.stringify(m.text)];
-            m.groups.forEach((g, gi) => {
+            m.groups.forEach((g: Dict, gi: number) => {
                 bits.push('$' + (gi + 1) + (g.present ? '=' + JSON.stringify(g.value) : '（未参与）'));
             });
             if (m.named) {
                 for (const [k, v] of Object.entries(m.named)) bits.push('$<' + k + '>=' + JSON.stringify(v));
             }
-            const row = el('div', null, bits.join('  '));
+            const row = el('div', undefined, bits.join('  '));
             els.output.append(row);
             lines.push(bits.join('  '));
         });
@@ -295,7 +303,7 @@ export function createToolboxPane(deps) {
             els.output.append(row);
             lines.push(row.textContent);
         } else if (data.replacementText != null) {
-            els.output.append(el('div', 'devtools-toolbox-regex-count', '替换预览'), el('div', null, data.replacementText));
+            els.output.append(el('div', 'devtools-toolbox-regex-count', '替换预览'), el('div', undefined, data.replacementText));
             lines.push('替换预览', data.replacementText);
         }
         if (state.regexTruncated) {
@@ -305,7 +313,7 @@ export function createToolboxPane(deps) {
         state.output = lines.join('\n');
     }
 
-    function scheduleConvert() {
+    function scheduleConvert(): void {
         if (state.timer) window.clearTimeout(state.timer);
         state.timer = window.setTimeout(() => {
             state.timer = 0;
@@ -313,7 +321,7 @@ export function createToolboxPane(deps) {
         }, DEBOUNCE_MS);
     }
 
-    function runConvert() {
+    function runConvert(): void {
         const raw = els.input.value.slice(0, MAX_INPUT_CHARS);
         const truncated = els.input.value.length > MAX_INPUT_CHARS;
         state.output = '';
@@ -335,8 +343,8 @@ export function createToolboxPane(deps) {
         }
         if (state.converter.lineMode) {
             const results = state.converter.id === 'timestamp'
-                ? timestampLinesToFormats(raw, state.option)
-                : dateTimeLinesToEpoch(raw, state.option);
+                ? timestampLinesToFormats(raw, state.option as 'local' | 'iso' | 'rfc2822' | 'relative')
+                : dateTimeLinesToEpoch(raw, state.option as 's' | 'ms');
             renderLineResults(results);
         } else {
             const value = wholeConvert(state.converter.id, raw);
@@ -346,7 +354,7 @@ export function createToolboxPane(deps) {
         if (truncated) els.output.append(el('div', 'line-err', '⚠ 输入超过 1 MB，已截断处理'));
     }
 
-    function wholeConvert(id, text) {
+    function wholeConvert(id: string, text: string): string | null {
         switch (id) {
             case 'base64-encode': return base64EncodeUtf8(text);
             case 'base64-decode': return base64DecodeUtf8(text);
@@ -369,7 +377,7 @@ export function createToolboxPane(deps) {
     }
 
     /** js-yaml 对非法输入抛异常——转换器约定「失败返回 null 不 throw」，这里收口。 */
-    function safeYamlDump(value) {
+    function safeYamlDump(value: unknown): string | null {
         try {
             return formats.yaml.stringify(value);
         } catch {
@@ -377,7 +385,7 @@ export function createToolboxPane(deps) {
         }
     }
 
-    function safeYamlLoad(text) {
+    function safeYamlLoad(text: string): unknown {
         try {
             return formats.yaml.parse(text);
         } catch {
@@ -386,7 +394,7 @@ export function createToolboxPane(deps) {
     }
 
     /** cron 下次执行预览（v2）：单条表达式 → 未来 5 个执行时刻（本地时区）。 */
-    function runCron(raw) {
+    function runCron(raw: string): void {
         const spec = String(raw ?? '').trim().split(/\r?\n/).find((line) => line.trim() !== '');
         if (!spec) {
             els.output.textContent = '— 输入一条 cron 表达式（5 字段：分 时 日 月 周）';
@@ -404,7 +412,7 @@ export function createToolboxPane(deps) {
             return;
         }
         times.forEach((t, i) => {
-            const row = el('div', null, `${i === 0 ? '下次' : `第 ${i + 1} 次`}  ${formatFullTime(t.getTime())}`);
+            const row = el('div', undefined, `${i === 0 ? '下次' : `第 ${i + 1} 次`}  ${formatFullTime(t.getTime())}`);
             if (i === 0) row.style.color = 'var(--accent)';
             els.output.append(row);
         });
@@ -412,16 +420,16 @@ export function createToolboxPane(deps) {
         return;
     }
 
-    function renderLineResults(results) {
+    function renderLineResults(results: Dict[]): void {
         for (const line of results) {
-            const row = el('div', line.ok ? (line.value === '' ? 'line-empty' : null) : 'line-err');
+            const row = el('div', line.ok ? (line.value === '' ? 'line-empty' : undefined) : 'line-err');
             row.textContent = line.value === '' ? '·' : line.value;
             els.output.append(row);
         }
-        state.output = results.map((line) => line.value).join('\n');
+        state.output = results.map((line: Dict) => line.value).join('\n');
     }
 
-    function runJwt(raw) {
+    function runJwt(raw: string): void {
         const result = decodeJwt(raw);
         if (!result.ok) {
             els.output.textContent = `— 无法解码：${result.error}`;
@@ -434,7 +442,7 @@ export function createToolboxPane(deps) {
         if (result.signaturePresent) parts.push('// signature\n（不校验）');
         else parts.push('// signature\n（缺失）');
         els.output.textContent = parts.join('\n\n');
-        state.output = els.output.textContent;
+        state.output = els.output.textContent || '';
         els.jwtBadge.style.display = ''; // 常驻明示：解码 ≠ 验签
     }
 

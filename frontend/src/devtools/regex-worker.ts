@@ -1,7 +1,7 @@
 // @ts-check
 // regex-worker.js：用户正则的 Worker 执行体（docs/unfinished-plans/new-features-roadmap.md §4.2）。
 //
-// 灾难性回溯会把主线程卡死，所以用户输入的正则一律在这颗 Worker 里跑；toolbox-pane.js
+// 灾难性回溯会把主线程卡死，所以用户输入的正则一律在这颗 Worker 里跑；toolbox-pane.ts
 // 200ms 收不到回包就 terminate() 本文件实例并重建。匹配/收集/替换的真正实现全在
 // core/regex-test.js——这里只是消息壳，导出 handleRegexJob 供 Node 测试直接调用。
 

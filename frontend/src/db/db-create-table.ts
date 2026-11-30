@@ -167,7 +167,7 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
     panel.append(head, form, msgEl, foot);
 
     // 遮罩弹层（overlayStack 注册）。close() 必须自己做 DOM 清理——dispose() 不触发
-    // onClose，只 dispose 会把 mask 留在 DOM（与 db-connections.js 同款收口）
+    // onClose，只 dispose 会把 mask 留在 DOM（与 db-connections.ts 同款收口）
     const mask = document.createElement('div');
     mask.className = 'db-preview-mask';
     mask.appendChild(panel);

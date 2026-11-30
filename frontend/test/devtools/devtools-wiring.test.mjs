@@ -124,7 +124,7 @@ test('测试清单已登记：package.json test:devtools 三个文件 + codec �
 });
 
 test('正则测试器接线：转换器注册 + Worker 隔离 + 主线程禁跑用户正则（路线图 §4.2）', () => {
-    const pane = read('src/devtools/toolbox-pane.js');
+    const pane = read('src/devtools/toolbox-pane.ts');
     const worker = read('src/devtools/regex-worker.ts');
     const core = read('src/core/regex-test.ts');
     // 转换器注册与引擎导入
