@@ -19,7 +19,7 @@ test('组合根创建实例并注入两个消费方', () => {
     assert.match(main, /import \{createEditorKeybindings\} from '\.\/editor\/editor-keybindings\.ts'/);
     assert.match(main, /const editorKeybindings = createEditorKeybindings\(/);
     // settingsUI 切风格时 applyToAll
-    assert.match(main, /get applyEditorKeybindingsToAll\(\) \{ return \(\) => editorKeybindings\.applyToAll\(\); \}/);
+    assert.match(main, /applyEditorKeybindingsToAll: \(\) => editorKeybindings\.applyToAll\(\)/);
     // editorGroups 建编辑器时 applyTo
     assert.match(main, /get applyEditorKeybindings\(\) \{ return \(aceEditor\) => editorKeybindings\.applyTo\(aceEditor\); \}/);
 });
@@ -34,7 +34,7 @@ test('建编辑器时调用 applyTo（Ace commands 就绪后）', () => {
 test('切风格时调用 applyToAll（已开编辑器即时换键位）', () => {
     assert.match(ui, /function setKeyStyle\(id: string\)/);
     assert.match(ui, /keymap\.setStyle\(value\)/);
-    assert.match(ui, /deps\.applyEditorKeybindingsToAll\(\)/,
+    assert.match(ui, /deps\.host\.applyEditorKeybindingsToAll\(\)/,
         'setKeyStyle 必须重绑所有已开编辑器');
 });
 

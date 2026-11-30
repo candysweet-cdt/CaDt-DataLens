@@ -44,7 +44,7 @@ test('settings-ui.js：跨窗合并入口必须先剥布局键（侧栏状态不
     const at = src.indexOf('function applyRemoteSettings');
     assert.ok(at >= 0, 'applyRemoteSettings 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));
-    assert.ok(body.includes('mergeSettingsInto(deps.settings, stripPerWindowLayout(values))'),
+    assert.ok(body.includes('mergeSettingsInto(deps.settings.value, stripPerWindowLayout(values))'),
         'applyRemoteSettings 是广播 + 方案 C 重读的共同必经点，合并前必须过 stripPerWindowLayout');
     assert.ok(!/mergeSettingsInto\(deps\.settings,\s*values\)/.test(body),
         '不得把未剥离的 payload 直并进内存——布局键会被远端快照覆盖');
@@ -84,7 +84,7 @@ test('统一出口：settings 落盘（localStorage.setItem）只允许发生在
     for (const file of walkJs(SRC_ROOT)) {
         const text = readFileSync(file, 'utf8');
         const isSettingsUi = file.endsWith(join('settings', 'settings-ui.ts'));
-        const re = /localStorage\.setItem\((?:deps\.)?settingsKey/g;
+        const re = /localStorage\.setItem\(deps\.settings\.value\.key/g;
         const count = (text.match(re) || []).length;
         if (isSettingsUi) {
             assert.ok(count >= 1, 'settings-ui.js 应承载落盘');

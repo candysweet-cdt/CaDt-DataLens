@@ -1,7 +1,10 @@
 import 'katex/dist/katex.min.css';
-import {DocService} from './shell/doc-service.ts';
+import {DocService} from './state/doc-service.ts';
 import {Container} from './core/container.ts';
-import {WorkspaceService} from './shell/workspace-service.ts';
+import {WorkspaceService} from './state/workspace-service.ts';
+import {SettingsService} from './state/settings-service.ts';
+import {NotifyService} from './state/notify-service.ts';
+import {UiShellService} from './state/ui-shell-service.ts';
 import {createMenuItems} from './shell/menu-items.ts';
 import {createAppMiscActions} from './shell/app-action-misc.ts';
 import {createAppPluginAgentActions} from './shell/app-action-plugin-agent.ts';
@@ -925,86 +928,89 @@ const applyCompletionSettingsToAllDocs = createApplyCompletionSettingsToAllDocs(
   getDocs: () => docSvc.docs, getSettings: () => settings,
 });
 
-const settingsUI = createSettingsUI({
-    get aiPanel() { return aiPanel; },
-    get allFormatDefs() { return allFormatDefs; },
-    // 设置搜索要能搜到应用页面（它们不在任何 .settings-pane 里）
-    get APP_PAGES() { return APP_PAGES; },
-    get applyEditorKeybindingsToAll() { return () => editorKeybindings.applyToAll(); },
-    get applyCompletionSettingsToAll() { return () => applyCompletionSettingsToAllDocs(); },
-    get applySidebarUI() { return applySidebarUI; },
-    get applyWritingMode() { return applyWritingMode; },
-    // 便签字体档位变更时重绘已开面板（bridgeUI 后置定义，getter 延迟求值避开 TDZ）
-    get repaintMemoFont() { return () => { if (bridgeUI && bridgeUI.repaintMemoFont) bridgeUI.repaintMemoFont(); }; },
-    get backend() { return backend; },
-    get cancelAutoSave() { return cancelAutoSave; },
-    get cjkFonts() { return cjkFonts; },
-    get currentMode() { return docSvc.currentMode; },
-    get defaultFormatSettings() { return defaultFormatSettings; },
+// 设置域三个状态服务（state/）：把原先 60 个 getter 转发收成有接口的实例。
+// 全部字段用 getter / 箭头：创建期不求值，避免拍 let 快照与 TDZ（applySettings 由
+// createSettingsUI 返回，此时尚未定义，只在真正 apply() 时读）。
+const settingsSvc = new SettingsService({
+    get value() { return settings; },
+    get key() { return settingsKey; },
+    apply: () => applySettings(),
+    defaultFormatSettings: () => defaultFormatSettings(),
+    listThemes: () => themeRegistry.listUiThemes(),
     get developerMode() { return developerMode; },
-    get dirty() { return docSvc.dirty; },
-    get docs() { return docSvc.docs; },
-    get editor() { return docSvc.editor; },
-    get editorFonts() { return editorFonts; },
+    refreshDeveloperMode: () => refreshDeveloperMode(),
+    refreshLogPath: () => refreshLogPath(),
+    applySidebarUI: () => applySidebarUI(),
+});
+const notifySvc = new NotifyService({flash: (msg, isErr) => flash(msg, isErr)});
+const uiSvc = new UiShellService({
     get els() { return els; },
-    get explorer() { return explorer; },
-    get file() { return docSvc.file; },
-    get flash() { return flash; },
-    get iconSvg() { return iconSvg; },
-    get initAIPanel() { return initAIPanel; },
-    // 设置页里「需先到应用页面配置」的跳转按钮（data-open-app-page）用；
-    // openAppPageTab 由 bridgeUI 在后面定义，getter 延迟求值避开 TDZ。
-    get openAppPageTab() { return openAppPageTab; },
-    get LANG_DEFS() { return LANG_DEFS; },
-    get LOCK_ICON() { return LOCK_ICON; },
-    get readingMode() { return readingMode; },
-    // 补丁库 / 认知索引是 perWorkspace 应用页面：实例由各自的 mounter 按标签创建
-    // （见 makePatchesPane / makeCognitionPage），这里不再暴露单例。
-    get newFileMenuPane() { return settingsPaneNewFileMenu; },
-    get refreshDeveloperMode() { return refreshDeveloperMode; },
-    get refreshLogPath() { return refreshLogPath; },
-    get relativePathFrom() { return relativePathFrom; },
-    get renderActivityPane() { return renderActivityPane; },
-    get renderAppPagesPane() { return settingsPaneAppPages.renderAppPagesPane; },
-    get renderCsvTableView() { return renderCsvTableView; },
-    get renderEnvVarsPane() { return renderEnvVarsPane; },
-    get renderFmtTable() { return renderFmtTable; },
-    get renderFormatPane() { return renderFormatPane; },
-    get renderLangPane() { return renderLangPane; },
-    get renderMarkdownPreview() { return renderMarkdownPreview; },
-    get renderPluginsPane() { return renderPluginsPane; },
-    get renderPluginSettingsPane() { return writingUI && writingUI.renderPluginSettingsPane; },
-    get renderRunPane() { return renderRunPane; },
-    get renderLifecyclePane() { return () => settingsPaneLifecycle.renderLifecyclePane(); },
-    get renderUsageStatsPane() { return settingsPaneUsageStats.renderUsageStatsPane; },
-    get renderStoragePane() {
-        // storage 条目渲染完追加「工作区防护」区（组合根接线，两 pane 不互相 import）
-        return async () => {
+    get rt() { return rt; },
+    get uiFonts() { return uiFonts; },
+    get cjkFonts() { return cjkFonts; },
+    get editorFonts() { return editorFonts; },
+    iconSvg: (icon, size) => iconSvg(icon, size),
+    get lockIcon() { return LOCK_ICON; },
+    get unlockIcon() { return UNLOCK_ICON; },
+});
+
+const settingsUI = createSettingsUI({
+    doc: docSvc,
+    workspace: wsSvc,
+    settings: settingsSvc,
+    notify: notifySvc,
+    ui: uiSvc,
+    backend,
+    // 设置页自己的各 pane：同域兄弟模块，这里只做汇总（不再逐个经组合根转发）
+    panes: {
+        activity: () => renderActivityPane(),
+        appPages: () => settingsPaneAppPages.renderAppPagesPane(),
+        envVars: () => renderEnvVarsPane(),
+        fmtTable: () => renderFmtTable(),
+        formatPane: (id) => renderFormatPane(id),
+        langPane: (id) => renderLangPane(id),
+        plugins: () => renderPluginsPane(),
+        pluginSettingsPane: (pane) => (writingUI && writingUI.renderPluginSettingsPane
+            ? writingUI.renderPluginSettingsPane(pane) : undefined),
+        run: () => renderRunPane(),
+        lifecycle: () => settingsPaneLifecycle.renderLifecyclePane(),
+        usageStats: () => settingsPaneUsageStats.renderUsageStatsPane(),
+        storage: async () => {
+            // storage 条目渲染完追加「工作区防护」区与「计划文件」区（组合根接线，两 pane 不互相 import）
             await settingsPaneStorage.renderStoragePane();
             if (settingsPaneWipeguard && typeof settingsPaneWipeguard.renderSection === 'function') {
                 await settingsPaneWipeguard.renderSection();
             }
-            // 再追加「计划文件（.cadt/plan）」区（过期计划清除）
             if (typeof settingsPanePlanCleanup.renderSection === 'function') {
                 await settingsPanePlanCleanup.renderSection();
             }
-        };
+        },
     },
-    // 外部工具已迁为应用页面标签页，settings-ui 不再渲染它（挂载器见 appPageMounters）
-    get rt() { return rt; },
-    get scheduleAutoSave() { return scheduleAutoSave; },
-    get settings() { return settings; },
-    get settingsKey() { return settingsKey; },
-    get syncAllBrowserTabs() { return syncAllBrowserTabs; },
-    get syncRunButtonState() { return syncRunButtonState; },
-    get syncTerminalTheme() { return syncTerminalTheme; },
-    get themes() { return themeRegistry.listUiThemes(); },
-    get uiFonts() { return uiFonts; },
-    get UNLOCK_ICON() { return UNLOCK_ICON; },
-    get updateAiWidthWidget() { return updateAiWidthWidget; },
-    get updateStatus() { return updateStatus; },
-    get updateWritingStats() { return updateWritingStats; },
-    get workspaceFolder() { return currentRoot(); },
+    // 跨域动作与目录数据：不属于设置域，只能由组合根注入
+    host: {
+        get readingMode() { return readingMode; },
+        get newFileMenuPane() { return settingsPaneNewFileMenu; },
+        get allFormatDefs() { return allFormatDefs; },
+        get appPages() { return APP_PAGES; },
+        get langDefs() { return LANG_DEFS; },
+        applyWritingMode: () => applyWritingMode(),
+        applyEditorKeybindingsToAll: () => editorKeybindings.applyToAll(),
+        applyCompletionSettingsToAll: () => applyCompletionSettingsToAllDocs(),
+        repaintMemoFont: () => { if (bridgeUI && bridgeUI.repaintMemoFont) bridgeUI.repaintMemoFont(); },
+        renderCsvTableView: (doc) => renderCsvTableView(doc),
+        renderMarkdownPreview: (doc) => renderMarkdownPreview(doc),
+        syncAllBrowserTabs: () => syncAllBrowserTabs(),
+        syncRunButtonState: () => syncRunButtonState(),
+        syncTerminalTheme: () => syncTerminalTheme(),
+        updateAiWidthWidget: () => updateAiWidthWidget(),
+        updateStatus: () => updateStatus(),
+        updateWritingStats: () => updateWritingStats(),
+        openAppPageTab: (pageId) => openAppPageTab(pageId),
+    },
+    ai: {
+        get panel() { return aiPanel; },
+        init: () => initAIPanel(),
+    },
 });
 const {
     actRel,

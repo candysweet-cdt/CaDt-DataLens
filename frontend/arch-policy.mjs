@@ -66,6 +66,11 @@ export const AREAS = {
     role: '插件基础设施：加载与生命周期、上下文隔离、命令/工具/服务/视图/设置面板注册、AI provider 桥',
     constraint: '只依赖 core；各功能域可直接使用它（它是横向能力，不是宿主的一部分）',
   },
+  state: {
+    tier: 1,
+    role: '状态服务：有明确所有者的共享状态（文档 / 工作区 / 设置 / 通知 / UI 宿主）',
+    constraint: '只依赖 core；不得依赖任何业务域。服务之间单向依赖，出现循环说明划分错了',
+  },
   editor: {tier: 2, role: '编辑器域：Ace/jsoneditor 封装、视图模式、查找替换、多光标'},
   explorer: {tier: 2, role: '文件树域：树/列表渲染、展开态、文件操作入口'},
   reading: {tier: 2, role: '阅读模式域：书籍、分页、阅读主题'},

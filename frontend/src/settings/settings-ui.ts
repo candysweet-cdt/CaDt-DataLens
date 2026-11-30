@@ -244,59 +244,71 @@ type SettingsUiReadingModeLike = {
 };
 // createSettingsUI 依赖（main.js 组合根传 getter，全部延迟求值）。
 // 必选 = 工厂体内无守卫直接解引用的键；可选 = 带 typeof / 空值守卫的键。
-type SettingsUiDeps = {
-    backend: import('../types/backend').Backend;
-    settings: SettingsData;
-    settingsKey: string;
-    cancelAutoSave: () => void;
-    scheduleAutoSave: () => void;
-    docs: SettingsUiDoc[];
-    file: SettingsUiDoc | null;
-    editor: { aceEditor?: SettingsUiAce; } | null;
-    currentMode: string;
-    dirty: boolean;
-    els: SettingsUiElsHost;
-    rt?: SettingsUiRt;
-    flash: (msg: string, isErr?: boolean) => void;
-    explorer?: SettingsUiExplorerLike;
-    workspaceFolder: string;
-    relativePathFrom: (path: string, root: string) => string;
-    uiFonts: SettingsUiFontFace[];
-    cjkFonts: SettingsUiFontFace[];
-    editorFonts: SettingsUiFontFace[];
-    defaultFormatSettings: () => Record<string, SettingsUiFormatSettings>;
-    applyWritingMode: () => void;
-    updateAiWidthWidget: () => void;
-    syncRunButtonState: () => void;
-    updateStatus: () => void;
-    updateWritingStats: () => void;
-    renderCsvTableView: (doc: SettingsUiDoc) => void;
-    renderMarkdownPreview: (doc: SettingsUiDoc) => void;
-    refreshDeveloperMode: () => void;
-    refreshLogPath: () => void;
-    LOCK_ICON: string;
-    UNLOCK_ICON: string;
-    initAIPanel: () => void;
-    aiPanel?: SettingsUiAIPanelLike;
-    readingMode?: SettingsUiReadingModeLike;
-    newFileMenuPane?: SettingsUiNewFileMenuLike;
+/** 设置页内部各 pane 的渲染器（同域兄弟模块，经组合根汇总注入）。 */
+export type SettingsPanesApi = {
+    activity(): any;
+    appPages(): any;
+    envVars(): any;
+    fmtTable(): any;
+    formatPane(id: string): any;
+    langPane(id: string): any;
+    plugins(): any;
+    pluginSettingsPane?: (pane: string) => void;
+    run(): any;
+    lifecycle(): any;
+    usageStats(): any;
+    storage(): any;
+};
+
+/** 跨域动作与目录数据：不属于设置域，只能由组合根注入。 */
+export type SettingsHostExtra = {
+    readingMode?: any;
+    newFileMenuPane?: any;
+    allFormatDefs: any[];
+    appPages: any[];
+    langDefs: any[];
+    applyWritingMode(): void;
     applyEditorKeybindingsToAll?: () => void;
     applyCompletionSettingsToAll?: () => void;
-    applySidebarUI?: () => void;
     repaintMemoFont?: () => void;
+    renderCsvTableView(doc: any): void;
+    renderMarkdownPreview(doc: any): void;
+    syncAllBrowserTabs?: () => void;
+    syncRunButtonState(): void;
     syncTerminalTheme?: () => void;
-    iconSvg: (icon: string, size?: number) => string;
+    updateAiWidthWidget(): void;
+    updateStatus(): void;
+    updateWritingStats(): void;
     openAppPageTab?: (pageId: string) => void;
-    renderFmtTable: () => void;
-    renderFormatPane: (id: string) => void;
-    renderLangPane: (id: string) => void;
-    renderPluginsPane: () => void;
-    renderPluginSettingsPane?: (pane: string) => void;
-    renderRunPane: () => void;
-    renderLifecyclePane?: () => void;
-    renderEnvVarsPane: () => void;
-    renderAppPagesPane?: () => void;
-    renderStoragePane: () => void;
+};
+
+/** AI 域入口。 */
+export type SettingsAiApi = {
+    panel?: any;
+    init(): void;
+};
+
+/**
+ * 设置页依赖：从 60 个平权字段收成 9 个入口。
+ *
+ * 之前每个键都是 main.js 的一个 getter（`get renderLangPane() { return renderLangPane; }`），
+ * 消费者无法判断哪些是状态、哪些是行为、哪些是别域的东西。现在按归属分组：
+ *   · doc / workspace / settings / notify / ui —— 有主的状态服务（state/，tier 1）
+ *   · backend —— 宿主后端桥
+ *   · panes —— 设置页自己的兄弟模块
+ *   · host —— 跨域动作与目录数据
+ *   · ai —— AI 域
+ */
+type SettingsUiDeps = {
+    doc: import('../state/doc-service.ts').DocService;
+    workspace: import('../state/workspace-service.ts').WorkspaceService;
+    settings: import('../state/settings-service.ts').SettingsService;
+    notify: import('../state/notify-service.ts').NotifyService;
+    ui: import('../state/ui-shell-service.ts').UiShellService;
+    backend: import('../types/backend').Backend;
+    panes: SettingsPanesApi;
+    host: SettingsHostExtra;
+    ai: SettingsAiApi;
 };
 
 // ===== 设置 UI 入口与变更记录 =====
@@ -305,7 +317,7 @@ export function createSettingsUI(deps: SettingsUiDeps) {
 
 const activityLog = createActivityLog({
     backend: deps.backend,
-    settings: () => deps.settings,
+    settings: () => deps.settings.value,
     relativize: (p: string) => actRel(p),
 });
 
@@ -315,9 +327,9 @@ function actRel(path: string): string {
     const raw = String(path || '');
     if (!raw) return '';
     try {
-        const root = deps.workspaceFolder || (deps.explorer && deps.explorer.getRoot ? deps.explorer.getRoot() : '');
+        const root = deps.workspace.folder || (deps.workspace.explorer && deps.workspace.explorer.getRoot ? deps.workspace.explorer.getRoot() : '');
         if (root) {
-            const rel = deps.relativePathFrom(raw, root);
+            const rel = deps.workspace.relativePathFrom(raw, root);
             if (rel) return rel;
         }
     } catch (e) {}
@@ -368,7 +380,7 @@ function logSettingsChange(snapshot: Record<string, unknown>) {
 // ===== 格式设置读取 =====
 /** @param {string} id @returns {SettingsUiFormatSettings} */
 function getFormatSettings(id: string): SettingsUiFormatSettings {
-    return deps.settings.formatSettings[id] || deps.defaultFormatSettings()[id] || {encoding: 'auto', indent: '2', eol: 'follow', view: 'tree'};
+    return deps.settings.value.formatSettings[id] || deps.settings.value.defaultFormatSettings()[id] || {encoding: 'auto', indent: '2', eol: 'follow', view: 'tree'};
 }
 
 
@@ -492,7 +504,7 @@ function refreshThemeSelects() {
         {id: CODE_STYLE_AUTO, name: '跟随软件主题'},
         ...themeRegistry.listCodeThemes(),
     ], currentCodeStyle());
-    fillThemeSelect(elsSettings.iconTheme, themeRegistry.listIconThemes(), deps.settings.iconTheme || 'opensource');
+    fillThemeSelect(elsSettings.iconTheme, themeRegistry.listIconThemes(), deps.settings.value.iconTheme || 'opensource');
 }
 
 refreshThemeSelects();
@@ -522,50 +534,50 @@ if (elsSettings.scrollStyle) {
         elsSettings.scrollStyle.appendChild(opt);
     }
     elsSettings.scrollStyle.addEventListener('change', () => {
-        deps.settings.scrollStyle = elsSettings.scrollStyle.value;
+        deps.settings.value.scrollStyle = elsSettings.scrollStyle.value;
         applySettings();
     });
 }
 // 便签字体档位：改完走 applySettings（落盘 + 广播 + 重绘），字号 CSS 变量在 applySettings 里写。
 if (elsSettings.memoFont) elsSettings.memoFont.addEventListener('change', () => {
-    deps.settings.memoFont = elsSettings.memoFont.value;
+    deps.settings.value.memoFont = elsSettings.memoFont.value;
     applySettings();
 });
 // 代码截图样式（渲染档位单一来源在 core/code-shot.js 的 CODE_SHOT_RADII / CODE_SHOT_SCALES）
 elsSettings.codeShotTitle.addEventListener('change', () => {
-    deps.settings.codeShotTitle = elsSettings.codeShotTitle.checked;
+    deps.settings.value.codeShotTitle = elsSettings.codeShotTitle.checked;
     applySettings();
 });
 elsSettings.codeShotLineNumbers.addEventListener('change', () => {
-    deps.settings.codeShotLineNumbers = elsSettings.codeShotLineNumbers.checked;
+    deps.settings.value.codeShotLineNumbers = elsSettings.codeShotLineNumbers.checked;
     applySettings();
 });
 elsSettings.codeShotRadius.addEventListener('change', () => {
     const radius = Number(elsSettings.codeShotRadius.value);
-    deps.settings.codeShotRadius = CODE_SHOT_RADII.includes(radius) ? radius : 10;
+    deps.settings.value.codeShotRadius = CODE_SHOT_RADII.includes(radius) ? radius : 10;
     applySettings();
 });
 elsSettings.codeShotScale.addEventListener('change', () => {
     const scale = Number(elsSettings.codeShotScale.value);
-    deps.settings.codeShotScale = CODE_SHOT_SCALES.includes(scale) ? scale : 2;
+    deps.settings.value.codeShotScale = CODE_SHOT_SCALES.includes(scale) ? scale : 2;
     applySettings();
 });
-fillFontSelect(elsSettings.uiFont, deps.uiFonts);
-fillFontSelect(elsSettings.uiCjkFont, deps.cjkFonts);
-fillFontSelect(elsSettings.editorFontFamily, deps.editorFonts);
-fillFontSelect(elsSettings.editorCjkFont, deps.cjkFonts);
+fillFontSelect(elsSettings.uiFont, deps.ui.fonts.ui);
+fillFontSelect(elsSettings.uiCjkFont, deps.ui.fonts.cjk);
+fillFontSelect(elsSettings.editorFontFamily, deps.ui.fonts.editor);
+fillFontSelect(elsSettings.editorCjkFont, deps.ui.fonts.cjk);
 fillFontSelect(elsSettings.aiChatFontEn, [
     {id: 'follow', name: '跟随界面英文字体'},
-    ...deps.uiFonts.map((f) => ({id: 'ui:' + f.id, name: f.name})),
-    ...deps.editorFonts.map((f) => ({id: 'mono:' + f.id, name: f.name + '（等宽）'})),
+    ...deps.ui.fonts.ui.map((f) => ({id: 'ui:' + f.id, name: f.name})),
+    ...deps.ui.fonts.editor.map((f) => ({id: 'mono:' + f.id, name: f.name + '（等宽）'})),
 ]);
 fillFontSelect(elsSettings.aiChatFontCjk, [
     {id: 'follow', name: '跟随界面中文字体'},
-    ...deps.cjkFonts.map((f) => ({id: 'cjk:' + f.id, name: f.name})),
+    ...deps.ui.fonts.cjk.map((f) => ({id: 'cjk:' + f.id, name: f.name})),
 ]);
 fillFontSelect(elsSettings.aiChatCodeFont, [
     {id: 'follow', name: '跟随编辑器字体'},
-    ...deps.editorFonts.map((f) => ({id: 'mono:' + f.id, name: f.name})),
+    ...deps.ui.fonts.editor.map((f) => ({id: 'mono:' + f.id, name: f.name})),
 ]);
 
 
@@ -636,14 +648,14 @@ function setSyncedOpenMode(value: string | null) {
 
 function syncOpenMode() {
     if (syncedOpenMode === null) {
-        syncedOpenMode = deps.settings.openMode;
+        syncedOpenMode = deps.settings.value.openMode;
         return;
     }
-    if (syncedOpenMode === deps.settings.openMode) return;
-    syncedOpenMode = deps.settings.openMode;
+    if (syncedOpenMode === deps.settings.value.openMode) return;
+    syncedOpenMode = deps.settings.value.openMode;
     if (deps.backend && deps.backend.SetOpenMode) {
         try {
-            deps.backend.SetOpenMode(deps.settings.openMode);
+            deps.backend.SetOpenMode(deps.settings.value.openMode);
         } catch (e) {}
     }
 }
@@ -653,7 +665,7 @@ function syncOpenMode() {
 
 let syncedCloseAction: string | null = null;
 function syncCloseAction() {
-    const raw = deps.settings.closeAction;
+    const raw = deps.settings.value.closeAction;
     const value = raw === 'tray' || raw === 'ask' ? raw : 'exit';
     if (syncedCloseAction === null) {
         syncedCloseAction = value;
@@ -670,7 +682,7 @@ function syncCloseAction() {
 
 let appliedTheme = '';
 function currentTheme() {
-    return themeRegistry.getUiTheme(deps.settings.theme) || themeRegistry.listUiThemes()[0];
+    return themeRegistry.getUiTheme(deps.settings.value.theme) || themeRegistry.listUiThemes()[0];
 }
 
 function applyTheme(force = false) {
@@ -690,7 +702,7 @@ function applyTheme(force = false) {
 
 let appliedCodeStyle: string | null = null;
 function currentCodeStyle() {
-    return String(deps.settings.codeStyle || CODE_STYLE_AUTO);
+    return String(deps.settings.value.codeStyle || CODE_STYLE_AUTO);
 }
 
 function applyCodeStyle(force = false) {
@@ -709,14 +721,14 @@ function applyCodeStyle(force = false) {
 function setCodeStyle(id: string) {
     const value = String(id || CODE_STYLE_AUTO);
     if (!isValidCodeStyleId(value, themeRegistry.listCodeThemes())) return;
-    deps.settings.codeStyle = value;
+    deps.settings.value.codeStyle = value;
     applySettings();
-    deps.flash('代码主题：' + currentCodeStyleName(deps.settings.theme, value, themeRegistry.listCodeThemes(), themeRegistry.listUiThemes()));
+    deps.notify.flash('代码主题：' + currentCodeStyleName(deps.settings.value.theme, value, themeRegistry.listCodeThemes(), themeRegistry.listUiThemes()));
 }
 
 let appliedIconTheme = '';
 function applyFileIconTheme(force = false) {
-    const id = themeRegistry.hasIconTheme(deps.settings.iconTheme) ? deps.settings.iconTheme : 'opensource';
+    const id = themeRegistry.hasIconTheme(deps.settings.value.iconTheme) ? deps.settings.value.iconTheme : 'opensource';
     if (!force && appliedIconTheme === id) return;
     setFileIconTheme(id, themeRegistry.iconThemeMap());
     refreshFileIconElements();
@@ -729,13 +741,13 @@ function applyFileIconTheme(force = false) {
 /** @param {string} id */
 function setIconTheme(id: string) {
     if (!themeRegistry.hasIconTheme(id)) return;
-    deps.settings.iconTheme = id;
+    deps.settings.value.iconTheme = id;
     applySettings();
-    deps.flash('文件图标主题：' + (themeRegistry.getIconTheme(id)?.name || id));
+    deps.notify.flash('文件图标主题：' + (themeRegistry.getIconTheme(id)?.name || id));
 }
 
 function reconcileThemes() {
-    return themeRegistry.reconcileSettings(deps.settings);
+    return themeRegistry.reconcileSettings(deps.settings.value);
 }
 
 function refreshThemes() {
@@ -756,50 +768,50 @@ function refreshThemes() {
 function setKeyStyle(id: string) {
     const value = String(id || '');
     if (!isValidKeyStyleId(value)) return;
-    deps.settings.keyStyle = value;
+    deps.settings.value.keyStyle = value;
     keymap.setStyle(value);   // 运行时索引立即切换，行为随之生效；文案表由订阅回调重绘
     // 编辑器内键位（Ace CommandManager）不走全局 keymap，需单独重绑所有已开编辑器
-    if (typeof deps.applyEditorKeybindingsToAll === 'function') deps.applyEditorKeybindingsToAll();
+    if (typeof deps.host.applyEditorKeybindingsToAll === 'function') deps.host.applyEditorKeybindingsToAll();
     if (keyStyleSelect) keyStyleSelect.value = value;
     applySettings();
-    deps.flash('快捷键风格：' + keyStyleName(value));
+    deps.notify.flash('快捷键风格：' + keyStyleName(value));
 }
 
 /** @param {string} id */
 function setTheme(id: string) {
     if (!themeRegistry.hasUiTheme(id)) return;
-    deps.settings.theme = id;
+    deps.settings.value.theme = id;
     applySettings();
     // 主题切换后必须重绘预览：mermaid 出的 SVG 颜色是渲染时写死的，不重绘会把深色图表贴在浅色界面上。
     // （原先这里有一行 `&& doc && false` 的残留判断，preview 下会先抛 ReferenceError 把重绘掐掉。）
     // 分屏视图 currentMode 是 'code' 但右侧预览同样挂着 mermaid 图，一并重绘（报告 §1.3.2）。
-    if (deps.file && (deps.currentMode === 'preview' || deps.file.splitActive)) deps.renderMarkdownPreview(deps.file);
-    deps.flash('主题：' + currentTheme().name);
+    if (deps.doc.file && (deps.doc.currentMode === 'preview' || deps.doc.file.splitActive)) deps.host.renderMarkdownPreview(deps.doc.file);
+    deps.notify.flash('主题：' + currentTheme().name);
 }
 
 // ===== 窗口与只读模式 =====
 function applyCodeWrap() {
-    for (const doc of deps.docs) {
+    for (const doc of deps.doc.docs) {
         const ace = doc && doc.editor && doc.editor.aceEditor;
         if (!ace) continue;
         try {
-            ace.getSession().setUseWrapMode(!!deps.settings.codeWrap);
+            ace.getSession().setUseWrapMode(!!deps.settings.value.codeWrap);
         } catch (e) {}
     }
-    if (deps.editor && deps.editor.aceEditor) {
+    if (deps.doc.editor && deps.doc.editor.aceEditor) {
         try {
-            deps.editor.aceEditor.resize();
+            deps.doc.editor.aceEditor.resize();
         } catch (e) {}
     }
 }
 
 function applyCodeGuides() {
-    for (const doc of deps.docs) {
+    for (const doc of deps.doc.docs) {
         const ace = doc && doc.editor && doc.editor.aceEditor;
         if (!ace) continue;
         try {
-            ace.setDisplayIndentGuides(!!deps.settings.codeGuides);
-            ace.setHighlightIndentGuides(!!deps.settings.codeGuides);
+            ace.setDisplayIndentGuides(!!deps.settings.value.codeGuides);
+            ace.setHighlightIndentGuides(!!deps.settings.value.codeGuides);
             ace.renderer.updateFull(true);
         } catch (e) {}
     }
@@ -814,11 +826,11 @@ function applyCodeGuides() {
 let lastAppliedAlwaysOnTop: boolean | null = null;
 
 function applyAlwaysOnTop() {
-    const next = !!deps.settings.alwaysOnTop;
+    const next = !!deps.settings.value.alwaysOnTop;
     if (lastAppliedAlwaysOnTop === next) return;
-    if (!deps.rt || !deps.rt.WindowSetAlwaysOnTop) return;
+    if (!deps.ui.rt || !deps.ui.rt.WindowSetAlwaysOnTop) return;
     try {
-        deps.rt.WindowSetAlwaysOnTop(next);
+        deps.ui.rt.WindowSetAlwaysOnTop(next);
         lastAppliedAlwaysOnTop = next;
     } catch (e) {}
 }
@@ -826,51 +838,51 @@ function applyAlwaysOnTop() {
 let rtFullscreen = false;
 
 async function syncFullscreenState() {
-    if (!deps.rt || !deps.rt.WindowIsFullscreen) return;
+    if (!deps.ui.rt || !deps.ui.rt.WindowIsFullscreen) return;
     try {
-        rtFullscreen = !!(await deps.rt.WindowIsFullscreen());
+        rtFullscreen = !!(await deps.ui.rt.WindowIsFullscreen());
     } catch (e) {}
 }
 
 async function toggleFullscreen() {
-    if (!deps.rt || !deps.rt.WindowFullscreen) return;
+    if (!deps.ui.rt || !deps.ui.rt.WindowFullscreen) return;
     await syncFullscreenState();
     try {
         if (rtFullscreen) {
-            deps.rt.WindowUnfullscreen();
+            deps.ui.rt.WindowUnfullscreen();
             rtFullscreen = false;
         } else {
-            deps.rt.WindowFullscreen();
+            deps.ui.rt.WindowFullscreen();
             rtFullscreen = true;
         }
-        deps.flash('全屏：' + (rtFullscreen ? '开' : '关'));
+        deps.notify.flash('全屏：' + (rtFullscreen ? '开' : '关'));
     } catch (e) {
-        deps.flash('全屏切换失败：' + e, true);
+        deps.notify.flash('全屏切换失败：' + e, true);
     }
 }
 
 function toggleAlwaysOnTop() {
-    deps.settings.alwaysOnTop = !deps.settings.alwaysOnTop;
+    deps.settings.value.alwaysOnTop = !deps.settings.value.alwaysOnTop;
     applySettings();
-    deps.flash('窗口置顶：' + (deps.settings.alwaysOnTop ? '开' : '关'));
+    deps.notify.flash('窗口置顶：' + (deps.settings.value.alwaysOnTop ? '开' : '关'));
 }
 
 function toggleCodeWrap() {
-    deps.settings.codeWrap = !deps.settings.codeWrap;
+    deps.settings.value.codeWrap = !deps.settings.value.codeWrap;
     applySettings();
-    deps.flash('代码视图自动换行：' + (deps.settings.codeWrap ? '开' : '关'));
+    deps.notify.flash('代码视图自动换行：' + (deps.settings.value.codeWrap ? '开' : '关'));
 }
 
 
 let appliedReadOnly: boolean | null = null;
 
 function updateLockButton() {
-    const locked = !!deps.settings.readOnlyMode;
-    if (deps.els.lock) {
-        deps.els.lock.classList.toggle('locked', locked);
-        deps.els.lock.setAttribute('aria-pressed', String(locked));
-        deps.els.lock.dataset.tip = locked ? '解除只读锁定' : '只读锁定';
-        deps.els.lock.innerHTML = locked ? deps.LOCK_ICON : deps.UNLOCK_ICON;
+    const locked = !!deps.settings.value.readOnlyMode;
+    if (deps.ui.els.lock) {
+        deps.ui.els.lock.classList.toggle('locked', locked);
+        deps.ui.els.lock.setAttribute('aria-pressed', String(locked));
+        deps.ui.els.lock.dataset.tip = locked ? '解除只读锁定' : '只读锁定';
+        deps.ui.els.lock.innerHTML = locked ? deps.ui.lockIcon : deps.ui.unlockIcon;
     }
 }
 
@@ -878,7 +890,7 @@ function updateLockButton() {
 function installReadOnlyGuards(pane: HTMLElement | null, doc: SettingsUiDoc | null) {
     if (!pane) return;
     // 每次事件都重新求值：标签页只读锁可以在不刷新编辑器的情况下切换。
-    const locked = () => isDocReadOnly(doc, deps.settings);
+    const locked = () => isDocReadOnly(doc, deps.settings.value);
     // e.target 按事件目标可能是非 Element 节点（文本节点等）先收窄，再沿用原有 closest 探测
     /** @param {EventTarget | null} target */
     const inTreeField = (target: EventTarget | null) => {
@@ -918,7 +930,7 @@ function installReadOnlyGuards(pane: HTMLElement | null, doc: SettingsUiDoc | nu
 /** @param {SettingsUiDoc | null} doc */
 function applyReadOnlyToDoc(doc: SettingsUiDoc | null) {
     if (!doc || !doc.editor) return;
-    const locked = isDocReadOnly(doc, deps.settings);
+    const locked = isDocReadOnly(doc, deps.settings.value);
     if (doc.editor.aceEditor) {
         try {
             doc.editor.aceEditor.setReadOnly(!!(doc.large || doc.binary || locked));
@@ -932,22 +944,22 @@ function applyReadOnlyToDoc(doc: SettingsUiDoc | null) {
             control.disabled = locked;
         });
         if (doc.format && doc.format.table && doc.tableEl && doc.pane.classList.contains('table-active')) {
-            deps.renderCsvTableView(doc);
+            deps.host.renderCsvTableView(doc);
         }
     }
 }
 
 function applyReadOnlyMode() {
-    deps.syncRunButtonState();
+    deps.host.syncRunButtonState();
     updateLockButton();
-    const locked = !!deps.settings.readOnlyMode;
+    const locked = !!deps.settings.value.readOnlyMode;
     if (appliedReadOnly === locked) return;
     appliedReadOnly = locked;
     document.documentElement.classList.toggle('app-locked', locked);
-    for (const doc of deps.docs) applyReadOnlyToDoc(doc);
-    if (deps.file) deps.updateStatus();
-    if (locked) deps.cancelAutoSave();
-    else if (deps.settings.autoSave && deps.dirty) deps.scheduleAutoSave();
+    for (const doc of deps.doc.docs) applyReadOnlyToDoc(doc);
+    if (deps.doc.file) deps.host.updateStatus();
+    if (locked) deps.doc.cancelAutoSave();
+    else if (deps.settings.value.autoSave && deps.doc.dirty) deps.doc.scheduleAutoSave();
 }
 
 // ===== 设置应用 =====
@@ -960,99 +972,99 @@ function syncAboutBannerByTime() {
 
 function applySettings() {
     // 便签字体档位非法值收敛（档位表见 bridge/memo-model.js 的 MEMO_FONT_TIERS）
-    if (!['default', 'large', 'mono'].includes(deps.settings.memoFont)) deps.settings.memoFont = 'default';
+    if (!['default', 'large', 'mono'].includes(deps.settings.value.memoFont)) deps.settings.value.memoFont = 'default';
     // 阅读列宽：auto = min(容器宽度, 1320px)（默认），0 = 不限宽跟随，其余是固定像素
-    document.documentElement.style.setProperty('--md-preview-max', mdPreviewWidthCss(deps.settings.mdPreviewWidth));
-    const aiWidth = String(deps.settings.aiFullscreenWidth || 'auto');
+    document.documentElement.style.setProperty('--md-preview-max', mdPreviewWidthCss(deps.settings.value.mdPreviewWidth));
+    const aiWidth = String(deps.settings.value.aiFullscreenWidth || 'auto');
     document.documentElement.style.setProperty('--ai-fullscreen-width',
         aiWidth === 'auto' ? 'min(100%, 920px)' : (aiWidth === '0' ? '100%' : aiWidth + 'px'));
-    deps.updateAiWidthWidget();
-    document.documentElement.classList.toggle('keycol-natural', !deps.settings.fixedKeys);
-    document.documentElement.classList.toggle('tree-guides', !!deps.settings.treeGuides);
+    deps.host.updateAiWidthWidget();
+    document.documentElement.classList.toggle('keycol-natural', !deps.settings.value.fixedKeys);
+    document.documentElement.classList.toggle('tree-guides', !!deps.settings.value.treeGuides);
     syncAboutBannerByTime();
     applyTheme();
     applyCodeStyle();
     applyFileIconTheme();
-    if (keyStyleSelect) keyStyleSelect.value = String(deps.settings.keyStyle || DEFAULT_KEY_STYLE);
-    if (typeof deps.syncTerminalTheme === 'function') {
+    if (keyStyleSelect) keyStyleSelect.value = String(deps.settings.value.keyStyle || DEFAULT_KEY_STYLE);
+    if (typeof deps.host.syncTerminalTheme === 'function') {
         try {
-            deps.syncTerminalTheme();
+            deps.host.syncTerminalTheme();
         } catch (e) {}
     }
-    if (deps.els.sidebar && deps.settings.sidebarWidth) {
-        deps.els.sidebar.style.width = deps.settings.sidebarWidth + 'px';
+    if (deps.ui.els.sidebar && deps.settings.value.sidebarWidth) {
+        deps.ui.els.sidebar.style.width = deps.settings.value.sidebarWidth + 'px';
     }
     // AI 面板停靠侧（dock 分屏与内容区互换；ai-panel.js 的 applyPanelSide 同步按钮态）
     const topRowEl = document.getElementById('top-row');
-    if (topRowEl) topRowEl.classList.toggle('ai-left', deps.settings.aiPanelSide === 'left');
-    if (deps.els.gitCommitArea) {
-        if (deps.settings.gitCommitAreaHeight) {
-            deps.els.gitCommitArea.style.height = deps.settings.gitCommitAreaHeight + 'px';
-            deps.els.gitCommitArea.style.flex = 'none';
+    if (topRowEl) topRowEl.classList.toggle('ai-left', deps.settings.value.aiPanelSide === 'left');
+    if (deps.ui.els.gitCommitArea) {
+        if (deps.settings.value.gitCommitAreaHeight) {
+            deps.ui.els.gitCommitArea.style.height = deps.settings.value.gitCommitAreaHeight + 'px';
+            deps.ui.els.gitCommitArea.style.flex = 'none';
         } else {
-            deps.els.gitCommitArea.style.height = '';
-            deps.els.gitCommitArea.style.flex = '';
+            deps.ui.els.gitCommitArea.style.height = '';
+            deps.ui.els.gitCommitArea.style.flex = '';
         }
     }
-    if (typeof deps.applySidebarUI === 'function') {
+    if (typeof deps.settings.value.applySidebarUI === 'function') {
         try {
-            deps.applySidebarUI();
+            deps.settings.value.applySidebarUI();
         } catch (e) {}
     }
-    document.documentElement.style.setProperty('--key-col-w', deps.settings.keyWidth + 'px');
-    elsSettings.fixed.checked = deps.settings.fixedKeys;
-    elsSettings.width.value = String(deps.settings.keyWidth);
-    elsSettings.width.disabled = !deps.settings.fixedKeys;
-    elsSettings.widthVal.textContent = String(deps.settings.keyWidth);
-    elsSettings.font.value = String(deps.settings.editorFont);
-    elsSettings.fontVal.textContent = String(deps.settings.editorFont);
-    if (elsSettings.editorLineHeight) elsSettings.editorLineHeight.value = String(deps.settings.editorLineHeight);
-    if (elsSettings.editorLineHeightVal) elsSettings.editorLineHeightVal.textContent = String(deps.settings.editorLineHeight);
-    elsSettings.sidebarFont.value = String(deps.settings.sidebarFont);
-    elsSettings.sidebarFontVal.textContent = String(deps.settings.sidebarFont);
-    elsSettings.treeGuides.checked = !!deps.settings.treeGuides;
-    elsSettings.treeCounts.checked = !!deps.settings.treeCounts;
-    elsSettings.treeRefresh.value = String(deps.settings.treeRefreshInterval);
-    if (deps.explorer && deps.explorer.setAutoRefresh) deps.explorer.setAutoRefresh(deps.settings.treeRefreshInterval);
-    if (elsSettings.showCadDir) elsSettings.showCadDir.checked = deps.settings.showCadDir !== false;
-    if (deps.explorer && deps.explorer.setShowCadDir) deps.explorer.setShowCadDir(deps.settings.showCadDir !== false);
-    elsSettings.autoSave.checked = !!deps.settings.autoSave;
-    elsSettings.codeGuides.checked = !!deps.settings.codeGuides;
-    elsSettings.alwaysOnTop.checked = !!deps.settings.alwaysOnTop;
-    elsSettings.codeWrap.checked = !!deps.settings.codeWrap;
+    document.documentElement.style.setProperty('--key-col-w', deps.settings.value.keyWidth + 'px');
+    elsSettings.fixed.checked = deps.settings.value.fixedKeys;
+    elsSettings.width.value = String(deps.settings.value.keyWidth);
+    elsSettings.width.disabled = !deps.settings.value.fixedKeys;
+    elsSettings.widthVal.textContent = String(deps.settings.value.keyWidth);
+    elsSettings.font.value = String(deps.settings.value.editorFont);
+    elsSettings.fontVal.textContent = String(deps.settings.value.editorFont);
+    if (elsSettings.editorLineHeight) elsSettings.editorLineHeight.value = String(deps.settings.value.editorLineHeight);
+    if (elsSettings.editorLineHeightVal) elsSettings.editorLineHeightVal.textContent = String(deps.settings.value.editorLineHeight);
+    elsSettings.sidebarFont.value = String(deps.settings.value.sidebarFont);
+    elsSettings.sidebarFontVal.textContent = String(deps.settings.value.sidebarFont);
+    elsSettings.treeGuides.checked = !!deps.settings.value.treeGuides;
+    elsSettings.treeCounts.checked = !!deps.settings.value.treeCounts;
+    elsSettings.treeRefresh.value = String(deps.settings.value.treeRefreshInterval);
+    if (deps.workspace.explorer && deps.workspace.explorer.setAutoRefresh) deps.workspace.explorer.setAutoRefresh(deps.settings.value.treeRefreshInterval);
+    if (elsSettings.showCadDir) elsSettings.showCadDir.checked = deps.settings.value.showCadDir !== false;
+    if (deps.workspace.explorer && deps.workspace.explorer.setShowCadDir) deps.workspace.explorer.setShowCadDir(deps.settings.value.showCadDir !== false);
+    elsSettings.autoSave.checked = !!deps.settings.value.autoSave;
+    elsSettings.codeGuides.checked = !!deps.settings.value.codeGuides;
+    elsSettings.alwaysOnTop.checked = !!deps.settings.value.alwaysOnTop;
+    elsSettings.codeWrap.checked = !!deps.settings.value.codeWrap;
     // 补全三开关（settings.completion 归一化语义与 core/completion.js 一致：缺省=开/开/关）
-    const comp =  (deps.settings.completion && typeof deps.settings.completion === 'object' ? deps.settings.completion : {}) as (SettingsUiCompletion);
+    const comp =  (deps.settings.value.completion && typeof deps.settings.value.completion === 'object' ? deps.settings.value.completion : {}) as (SettingsUiCompletion);
     if (elsSettings.completionFiles) elsSettings.completionFiles.checked = comp.files !== false;
     if (elsSettings.completionSql) elsSettings.completionSql.checked = comp.sql !== false;
     if (elsSettings.completionLive) elsSettings.completionLive.checked = comp.live === true;
-    if (elsSettings.scrollStyle) elsSettings.scrollStyle.value = SCROLL_STYLES.some((s) => s.value === deps.settings.scrollStyle) ? deps.settings.scrollStyle : 'standard';
-    elsSettings.codeShotTitle.checked = !!deps.settings.codeShotTitle;
-    elsSettings.codeShotLineNumbers.checked = deps.settings.codeShotLineNumbers !== false;
-    elsSettings.codeShotRadius.value = String(CODE_SHOT_RADII.includes(Number(deps.settings.codeShotRadius)) ? Number(deps.settings.codeShotRadius) : 10);
-    elsSettings.codeShotScale.value = String(CODE_SHOT_SCALES.includes(Number(deps.settings.codeShotScale)) ? Number(deps.settings.codeShotScale) : 2);
-    elsSettings.mdLineNumbers.checked = !!deps.settings.mdLineNumbers;
-    elsSettings.mdScrollSync.checked = deps.settings.mdScrollSync !== false;
-    elsSettings.mdPreviewWidth.value = String(deps.settings.mdPreviewWidth);
-    elsSettings.autoCheckUpdate.checked = deps.settings.autoCheckUpdate !== false;
-    if (elsSettings.treeExpand) elsSettings.treeExpand.value = deps.settings.treeExpandDefault;
-    elsSettings.showBanners.checked = !!deps.settings.showBanners;
-    elsSettings.openMode.value = deps.settings.openMode;
-    if (elsSettings.closeAction) elsSettings.closeAction.value = deps.settings.closeAction === 'tray' ? 'tray' : 'exit';
-    if (elsSettings.activityLog) elsSettings.activityLog.checked = deps.settings.activityLog !== false;
-    if (elsSettings.activityRetention) elsSettings.activityRetention.value = String(deps.settings.activityRetentionMonths || 12);
-    document.documentElement.dataset.tabClose = deps.settings.tabCloseMode;
-    if (elsSettings.tabClose) elsSettings.tabClose.value = deps.settings.tabCloseMode;
-    if (elsSettings.dblClickClose) elsSettings.dblClickClose.checked = !!deps.settings.dblClickClose;
-    if (elsSettings.shiftClickClose) elsSettings.shiftClickClose.checked = deps.settings.shiftClickClose !== false;
+    if (elsSettings.scrollStyle) elsSettings.scrollStyle.value = SCROLL_STYLES.some((s) => s.value === deps.settings.value.scrollStyle) ? deps.settings.value.scrollStyle : 'standard';
+    elsSettings.codeShotTitle.checked = !!deps.settings.value.codeShotTitle;
+    elsSettings.codeShotLineNumbers.checked = deps.settings.value.codeShotLineNumbers !== false;
+    elsSettings.codeShotRadius.value = String(CODE_SHOT_RADII.includes(Number(deps.settings.value.codeShotRadius)) ? Number(deps.settings.value.codeShotRadius) : 10);
+    elsSettings.codeShotScale.value = String(CODE_SHOT_SCALES.includes(Number(deps.settings.value.codeShotScale)) ? Number(deps.settings.value.codeShotScale) : 2);
+    elsSettings.mdLineNumbers.checked = !!deps.settings.value.mdLineNumbers;
+    elsSettings.mdScrollSync.checked = deps.settings.value.mdScrollSync !== false;
+    elsSettings.mdPreviewWidth.value = String(deps.settings.value.mdPreviewWidth);
+    elsSettings.autoCheckUpdate.checked = deps.settings.value.autoCheckUpdate !== false;
+    if (elsSettings.treeExpand) elsSettings.treeExpand.value = deps.settings.value.treeExpandDefault;
+    elsSettings.showBanners.checked = !!deps.settings.value.showBanners;
+    elsSettings.openMode.value = deps.settings.value.openMode;
+    if (elsSettings.closeAction) elsSettings.closeAction.value = deps.settings.value.closeAction === 'tray' ? 'tray' : 'exit';
+    if (elsSettings.activityLog) elsSettings.activityLog.checked = deps.settings.value.activityLog !== false;
+    if (elsSettings.activityRetention) elsSettings.activityRetention.value = String(deps.settings.value.activityRetentionMonths || 12);
+    document.documentElement.dataset.tabClose = deps.settings.value.tabCloseMode;
+    if (elsSettings.tabClose) elsSettings.tabClose.value = deps.settings.value.tabCloseMode;
+    if (elsSettings.dblClickClose) elsSettings.dblClickClose.checked = !!deps.settings.value.dblClickClose;
+    if (elsSettings.shiftClickClose) elsSettings.shiftClickClose.checked = deps.settings.value.shiftClickClose !== false;
     syncOpenMode();
     syncCloseAction();
-    document.documentElement.style.setProperty('--editor-font', deps.settings.editorFont + 'px');
+    document.documentElement.style.setProperty('--editor-font', deps.settings.value.editorFont + 'px');
     // 代码编辑器行高：Ace 从字体度量（measureNode.clientHeight）算行高，measureNode 用 font:inherit
     // 继承 .ace_editor 的 line-height；变量须在下方 setFontSize（触发度量重算）之前写入。
-    document.documentElement.style.setProperty('--editor-line-height', String(deps.settings.editorLineHeight));
-    document.documentElement.style.setProperty('--sidebar-font', deps.settings.sidebarFont + 'px');
+    document.documentElement.style.setProperty('--editor-line-height', String(deps.settings.value.editorLineHeight));
+    document.documentElement.style.setProperty('--sidebar-font', deps.settings.value.sidebarFont + 'px');
     // 便签字体档位：写全局 CSS 变量，已打开的便签即时生效；档位值与 bridge/memo-model.js 的 MEMO_FONT_TIERS 对齐。
-    const memoFont = deps.settings.memoFont || 'default';
+    const memoFont = deps.settings.value.memoFont || 'default';
     const memoFontSpec = memoFont === 'large' ? ['16px', 'inherit']
         : memoFont === 'mono' ? ['13px', 'Consolas, "Cascadia Mono", "Microsoft YaHei", monospace']
         : ['12.5px', 'inherit'];
@@ -1060,36 +1072,36 @@ function applySettings() {
     document.documentElement.style.setProperty('--memo-font-family', memoFontSpec[1]);
     // 便签视图把变量写成 .memo-root 内联样式（就近遮蔽 :root），且折叠判据按档位算——
     // 必须重绘已开面板才能即时生效（字号 + 折叠一起刷新）。
-    if (typeof deps.repaintMemoFont === 'function') {
-        try { deps.repaintMemoFont(); } catch (e) {}
+    if (typeof deps.host.repaintMemoFont === 'function') {
+        try { deps.host.repaintMemoFont(); } catch (e) {}
     }
-    const uiFace = deps.uiFonts.find((f) => f.id === deps.settings.uiFont) || deps.uiFonts[0];
-    const editorFace = deps.editorFonts.find((f) => f.id === deps.settings.editorFontFamily) || deps.editorFonts[0];
-    const uiCjk = deps.cjkFonts.find((f) => f.id === deps.settings.uiCjkFont) || deps.cjkFonts[0];
-    const editorCjk = deps.cjkFonts.find((f) => f.id === deps.settings.editorCjkFont) || deps.cjkFonts[0];
+    const uiFace = deps.ui.fonts.ui.find((f) => f.id === deps.settings.value.uiFont) || deps.ui.fonts.ui[0];
+    const editorFace = deps.ui.fonts.editor.find((f) => f.id === deps.settings.value.editorFontFamily) || deps.ui.fonts.editor[0];
+    const uiCjk = deps.ui.fonts.cjk.find((f) => f.id === deps.settings.value.uiCjkFont) || deps.ui.fonts.cjk[0];
+    const editorCjk = deps.ui.fonts.cjk.find((f) => f.id === deps.settings.value.editorCjkFont) || deps.ui.fonts.cjk[0];
     document.documentElement.style.setProperty('--ui-font', uiFace.family + ', ' + uiCjk.family + ', sans-serif');
     document.documentElement.style.setProperty('--editor-font-family', editorFace.family + ', ' + editorCjk.family + ', monospace');
-    if (deps.aiPanel && typeof deps.aiPanel.applySettings === 'function') {
-        try { deps.aiPanel.applySettings(); } catch (e) {}
+    if (deps.ai.panel && typeof deps.ai.panel.applySettings === 'function') {
+        try { deps.ai.panel.applySettings(); } catch (e) {}
     }
-    if (elsSettings.memoFont) elsSettings.memoFont.value = deps.settings.memoFont || 'default';
+    if (elsSettings.memoFont) elsSettings.memoFont.value = deps.settings.value.memoFont || 'default';
     elsSettings.uiFont.value = uiFace.id;
     elsSettings.uiCjkFont.value = uiCjk.id;
     elsSettings.editorFontFamily.value = editorFace.id;
     elsSettings.editorCjkFont.value = editorCjk.id;
-    elsSettings.writingMode.checked = !!deps.settings.writingMode;
-    elsSettings.writingFont.value = deps.settings.writingFont;
-    elsSettings.writingFontSize.value = String(deps.settings.writingFontSize);
-    elsSettings.writingFontSizeVal.textContent = String(deps.settings.writingFontSize);
-    elsSettings.writingPaper.value = deps.settings.writingPaper;
-    elsSettings.writingLineNumbers.checked = !!deps.settings.writingLineNumbers;
-    elsSettings.writingTypewriter.checked = deps.settings.writingTypewriter !== false;
-    elsSettings.writingFocus.checked = deps.settings.writingFocus !== false;
-    elsSettings.writingDailyGoal.value = String(deps.settings.writingDailyGoal || 0);
-    if (deps.editor && deps.editor.aceEditor) {
+    elsSettings.writingMode.checked = !!deps.settings.value.writingMode;
+    elsSettings.writingFont.value = deps.settings.value.writingFont;
+    elsSettings.writingFontSize.value = String(deps.settings.value.writingFontSize);
+    elsSettings.writingFontSizeVal.textContent = String(deps.settings.value.writingFontSize);
+    elsSettings.writingPaper.value = deps.settings.value.writingPaper;
+    elsSettings.writingLineNumbers.checked = !!deps.settings.value.writingLineNumbers;
+    elsSettings.writingTypewriter.checked = deps.settings.value.writingTypewriter !== false;
+    elsSettings.writingFocus.checked = deps.settings.value.writingFocus !== false;
+    elsSettings.writingDailyGoal.value = String(deps.settings.value.writingDailyGoal || 0);
+    if (deps.doc.editor && deps.doc.editor.aceEditor) {
         try {
-            const ace = deps.editor.aceEditor;
-            ace.setFontSize(deps.settings.editorFont);
+            const ace = deps.doc.editor.aceEditor;
+            ace.setFontSize(deps.settings.value.editorFont);
             // 行高由 --editor-line-height 驱动；setFontSize 在字号未变时会跳过度量重算，
             // 这里显式触发一次，让 Ace 重新测量 measureNode.clientHeight 并更新每行像素。
             if (ace.renderer && ace.renderer.$textLayer && typeof ace.renderer.$textLayer.checkForSizeChanges === 'function') {
@@ -1102,28 +1114,28 @@ function applySettings() {
     applyAlwaysOnTop();
     applyReadOnlyMode();
     // 补全设置热生效：live/总开关变更即时应用到已开编辑器（依赖 main.js 注入的组合根回调）
-    if (typeof deps.applyCompletionSettingsToAll === 'function') {
-        try { deps.applyCompletionSettingsToAll(); } catch (e) {}
+    if (typeof deps.host.applyCompletionSettingsToAll === 'function') {
+        try { deps.host.applyCompletionSettingsToAll(); } catch (e) {}
     }
-    deps.applyWritingMode();
-    if (deps.aiPanel && deps.aiPanel.applySettings) {
-        try { deps.aiPanel.applySettings(); } catch (e) {}
+    deps.host.applyWritingMode();
+    if (deps.ai.panel && deps.ai.panel.applySettings) {
+        try { deps.ai.panel.applySettings(); } catch (e) {}
     }
-    if (deps.readingMode) {
-        try { deps.readingMode.applyReadingSettings(); } catch (e) {}
+    if (deps.host.readingMode) {
+        try { deps.host.readingMode.applyReadingSettings(); } catch (e) {}
     }
     try {
-        localStorage.setItem(deps.settingsKey, JSON.stringify(deps.settings));
+        localStorage.setItem(deps.settings.value.key, JSON.stringify(deps.settings.value));
     } catch (e) {}
     // 设置变更留痕：首次调用（启动恢复）只建快照，不记变更。
     try {
-        logSettingsChange(JSON.parse(JSON.stringify(deps.settings)));
-        lastSettingsSnapshot = JSON.parse(JSON.stringify(deps.settings));
+        logSettingsChange(JSON.parse(JSON.stringify(deps.settings.value)));
+        lastSettingsSnapshot = JSON.parse(JSON.stringify(deps.settings.value));
     } catch (e) {}
     // 临时草稿（doc.draft）不依赖 autoSave 开关，设置变更后也要把它的防抖保存重新挂上
-    if ((deps.settings.autoSave || (deps.file && deps.file.draft)) && deps.dirty &&
-        !isDocReadOnly(deps.file, deps.settings)) deps.scheduleAutoSave();
-    else deps.cancelAutoSave();
+    if ((deps.settings.value.autoSave || (deps.doc.file && deps.doc.file.draft)) && deps.doc.dirty &&
+        !isDocReadOnly(deps.doc.file, deps.settings.value)) deps.doc.scheduleAutoSave();
+    else deps.doc.cancelAutoSave();
     broadcastSettings();
 }
 
@@ -1131,9 +1143,9 @@ function applySettings() {
 // broadcastSettings：settings-changed 的唯一广播点（applySettings / persistSettingsLight 共用）。
 // 全量快照走 payload（localStorage 是否跨窗口共享不强依赖）；远端触发期间静默，防回声环。
 function broadcastSettings() {
-    if (applyingRemoteSettings || !deps.rt || typeof deps.rt.EventsEmit !== 'function') return;
+    if (applyingRemoteSettings || !deps.ui.rt || typeof deps.ui.rt.EventsEmit !== 'function') return;
     try {
-        deps.rt.EventsEmit('settings-changed', {values: JSON.parse(JSON.stringify(deps.settings))});
+        deps.ui.rt.EventsEmit('settings-changed', {values: JSON.parse(JSON.stringify(deps.settings.value))});
     } catch (e) {}
 }
 
@@ -1143,7 +1155,7 @@ function broadcastSettings() {
 // 布局键进广播无害：接收方 applyRemoteSettings 会剥掉（PER_WINDOW_LAYOUT_KEYS）。
 function persistSettingsLight() {
     try {
-        localStorage.setItem(deps.settingsKey, JSON.stringify(deps.settings));
+        localStorage.setItem(deps.settings.value.key, JSON.stringify(deps.settings.value));
     } catch (e) {}
     broadcastSettings();
 }
@@ -1159,9 +1171,9 @@ function applyRemoteSettings(values: unknown) {
     try {
         // 布局键（侧栏显隐/视图/宽度、AI 面板形态等）每窗口独立，跨窗合并前剥掉——
         // 这里是广播与方案 C 重读（reloadSettingsFromDisk）的共同必经点，别处不要再直并。
-        const changed = mergeSettingsInto(deps.settings, stripPerWindowLayout(values));
+        const changed = mergeSettingsInto(deps.settings.value, stripPerWindowLayout(values));
         if (!changed.length) return; // 同源回声（发出的窗口自己也收）：值没变，不重绘
-        try { localStorage.setItem(deps.settingsKey, JSON.stringify(deps.settings)); } catch (e) {}
+        try { localStorage.setItem(deps.settings.value.key, JSON.stringify(deps.settings.value)); } catch (e) {}
         applySettings();
     } finally {
         applyingRemoteSettings = false;
@@ -1173,7 +1185,7 @@ function applyRemoteSettings(values: unknown) {
 // 读到的仍是旧值，此时纯靠事件广播（applyRemoteSettings）保证正确，本函数无副作用。
 function reloadSettingsFromDisk() {
     // 只读一次本窗口 localStorage 快照；读不到 / 损坏时保持现状（正确性由事件广播兜底）
-    const stored = kvGetJson(deps.settingsKey, null);
+    const stored = kvGetJson(deps.settings.value.key, null);
     if (!stored || typeof stored !== 'object') return;
     applyRemoteSettings(stored);
 }
@@ -1206,8 +1218,8 @@ async function fillAboutVersion() {
 function selectSettingsPane(pane: string) {
     searchMod.resetSettingsSearch();
     // 菜单管理是动态行：进本页时重建一次，保证显隐/顺序/模板改动立刻可见
-    if (pane === 'new-file-menu' && deps.newFileMenuPane && typeof deps.newFileMenuPane.renderNewFileMenuPane === 'function') {
-        deps.newFileMenuPane.renderNewFileMenuPane();
+    if (pane === 'new-file-menu' && deps.host.newFileMenuPane && typeof deps.host.newFileMenuPane.renderNewFileMenuPane === 'function') {
+        deps.host.newFileMenuPane.renderNewFileMenuPane();
     }
     // 同 pane 可能有多个入口（主入口 + data-anchor 锚点入口），只亮主入口；
     // 锚点入口的高亮由点击它的 writing-mode.js 单点纠正，避免点主入口时几颗一起亮。
@@ -1232,25 +1244,25 @@ function selectSettingsPane(pane: string) {
         }
     }
     // AI 分组已平铺到「AI」section 下（无 snav-ai 折叠组），无需展开逻辑。
-    if (pane === 'formats') deps.renderFmtTable();
-    else if (String(pane).startsWith('fmt-')) deps.renderFormatPane(pane.slice(4));
-    else if (String(pane).startsWith('lang-')) deps.renderLangPane(pane.slice(5));
-    else if (pane === 'plugins') deps.renderPluginsPane();
-    else if (String(pane).startsWith('plugin-') && deps.renderPluginSettingsPane) deps.renderPluginSettingsPane(pane);
-    else if (pane === 'run') deps.renderRunPane();
-    else if (pane === 'lifecycle' && typeof deps.renderLifecyclePane === 'function') deps.renderLifecyclePane();
-    else if (pane === 'envvars') deps.renderEnvVarsPane();
-    else if (pane === 'app-pages' && typeof deps.renderAppPagesPane === 'function') deps.renderAppPagesPane();
-    else if (pane === 'storage') deps.renderStoragePane();
+    if (pane === 'formats') deps.panes.fmtTable();
+    else if (String(pane).startsWith('fmt-')) deps.panes.formatPane(pane.slice(4));
+    else if (String(pane).startsWith('lang-')) deps.panes.langPane(pane.slice(5));
+    else if (pane === 'plugins') deps.panes.plugins();
+    else if (String(pane).startsWith('plugin-') && deps.panes.pluginSettingsPane) deps.panes.pluginSettingsPane(pane);
+    else if (pane === 'run') deps.panes.run();
+    else if (pane === 'lifecycle' && typeof deps.panes.lifecycle === 'function') deps.panes.lifecycle();
+    else if (pane === 'envvars') deps.panes.envVars();
+    else if (pane === 'app-pages' && typeof deps.panes.appPages === 'function') deps.panes.appPages();
+    else if (pane === 'storage') deps.panes.storage();
     else if (pane === 'developer') {
         // 开发者页只剩日志与调试控制台；补丁库已迁为内容区标签页（应用页面 → 补丁库）
         // 外部工具同理已迁（应用页面 → 外部工具），AI 子页不再有它
     }
     // 插件工具页的授权列表来自运行时插件注册表，切进来时随 AI 设置一起刷新一次
     if (pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences' || pane === 'plugin-tools') {
-        if (!deps.aiPanel) deps.initAIPanel();
-        if (deps.aiPanel && typeof deps.aiPanel.refreshSettings === 'function') {
-            try { deps.aiPanel.refreshSettings(); } catch (e) {}
+        if (!deps.ai.panel) deps.ai.init();
+        if (deps.ai.panel && typeof deps.ai.panel.refreshSettings === 'function') {
+            try { deps.ai.panel.refreshSettings(); } catch (e) {}
         }
     }
     // 定时任务已迁为内容区标签页（应用页面 → 定时任务），CRUD 后由页面自己刷新列表
@@ -1275,19 +1287,19 @@ function openSettings(pane: string = 'general', preset?: string) {
         }
     }
     // 左栏逐项图标：按 data-icon 用 iconSvg 填充（唯一图标来源，只填一次）
-    if (deps.iconSvg) {
+    if (deps.ui.iconSvg) {
         ( (document.querySelectorAll('.snav-ic[data-icon]')) as (NodeListOf<HTMLElement>)).forEach((el) => {
             if (!el.dataset.done) {
                 // 选择器已保证 data-icon 存在，按 string 取值
-                el.innerHTML = deps.iconSvg( (el.dataset.icon) as (string), 13);
+                el.innerHTML = deps.ui.iconSvg( (el.dataset.icon) as (string), 13);
                 el.dataset.done = '1';
             }
         });
     }
     // 横幅配图按打开时刻刷新：设置页可能跨过白天/夜间边界一直开着
     syncAboutBannerByTime();
-    deps.refreshDeveloperMode();
-    deps.refreshLogPath();
+    deps.settings.value.refreshDeveloperMode();
+    deps.settings.value.refreshLogPath();
     if (pane === 'about') {
         const status = document.getElementById('about-update-status');
         if (status) {
@@ -1331,7 +1343,7 @@ async function syncIntegrationStatus() {
         elsSettings.exePath.textContent = status.executable || '—';
         elsSettings.exePath.dataset.tip = status.executable || '';
     } catch (e) {
-        deps.flash('读取系统集成状态失败：' + e, true);
+        deps.notify.flash('读取系统集成状态失败：' + e, true);
     }
     if (deps.backend.GetAgentSkillStatus && elsSettings.agentSkill) {
         try {
@@ -1358,7 +1370,7 @@ async function applyIntegration(kind: 'SetFileAssociation' | 'SetContextMenu' | 
     const enabled = checkbox.checked;
     if (!deps.backend[kind]) {
         checkbox.checked = !enabled;
-        deps.flash('当前版本不支持系统集成', true);
+        deps.notify.flash('当前版本不支持系统集成', true);
         return;
     }
     for (const el of [elsSettings.fileAssoc, elsSettings.contextMenu, elsSettings.agentSkill]) {
@@ -1366,9 +1378,9 @@ async function applyIntegration(kind: 'SetFileAssociation' | 'SetContextMenu' | 
     }
     try {
         await deps.backend[kind](enabled);
-        deps.flash(label + (enabled ? '已注册' : '已取消'));
+        deps.notify.flash(label + (enabled ? '已注册' : '已取消'));
     } catch (e) {
-        deps.flash(label + (enabled ? '注册失败：' : '取消注册失败：') + e, true);
+        deps.notify.flash(label + (enabled ? '注册失败：' : '取消注册失败：') + e, true);
     } finally {
         for (const el of [elsSettings.fileAssoc, elsSettings.contextMenu, elsSettings.agentSkill]) {
             if (el) el.disabled = false;
@@ -1380,13 +1392,13 @@ async function applyIntegration(kind: 'SetFileAssociation' | 'SetContextMenu' | 
 
 // ===== 字数统计 =====
 function cursorPositionForDoc() {
-    if (!deps.file) return null;
-    if (deps.currentMode === 'code' && deps.file.editor && deps.file.editor.aceEditor) {
-        const pos = deps.file.editor.aceEditor.getCursorPosition();
+    if (!deps.doc.file) return null;
+    if (deps.doc.currentMode === 'code' && deps.doc.file.editor && deps.doc.file.editor.aceEditor) {
+        const pos = deps.doc.file.editor.aceEditor.getCursorPosition();
         return {line: pos.row + 1, column: pos.column + 1};
     }
-    if (deps.currentMode === 'text' && deps.file.pane) {
-        const textarea =  (deps.file.pane.querySelector('textarea.jsoneditor-text')) as (HTMLTextAreaElement | null);
+    if (deps.doc.currentMode === 'text' && deps.doc.file.pane) {
+        const textarea =  (deps.doc.file.pane.querySelector('textarea.jsoneditor-text')) as (HTMLTextAreaElement | null);
         if (textarea) {
             const lines = textarea.value.slice(0, textarea.selectionEnd).split('\n');
             return {line: lines.length, column: lines[lines.length - 1].length + 1};
@@ -1415,30 +1427,30 @@ function countWords(text: string) {
 let wordCountTimer = 0;
 
 function updateWordCount() {
-    if (!deps.els.stCount) return;
-    const show = !!(deps.file && deps.file.editor && !deps.file.binary && !deps.file.large);
-    deps.els.stCount.style.display = show ? '' : 'none';
+    if (!deps.ui.els.stCount) return;
+    const show = !!(deps.doc.file && deps.doc.file.editor && !deps.doc.file.binary && !deps.doc.file.large);
+    deps.ui.els.stCount.style.display = show ? '' : 'none';
     if (!show) return;
     // show 判定已确认 file.editor 存在，收窄成活动文档形状再取编辑器
-    const file =  (deps.file) as (SettingsUiActiveDoc);
+    const file =  (deps.doc.file) as (SettingsUiActiveDoc);
     let sel = 0;
     const ace = file.editor.aceEditor;
     if (ace && !ace.selection.isEmpty()) {
         sel = countWords(ace.getSelectedText());
-    } else if (deps.currentMode === 'preview') {
+    } else if (deps.doc.currentMode === 'preview') {
         // getSelection 在部分上下文返回 null（原代码会 TypeError），补空值回退
         sel = countWords(String(window.getSelection ? (window.getSelection()?.toString() || '') : ''));
     }
     const total = countWords(file.editor.getText());
-    deps.els.stCount.textContent = sel > 0 ? ('选中 ' + sel + ' · 全文 ' + total + ' 字') : ('全文 ' + total + ' 字');
-    deps.els.stCount.dataset.tip = '字数统计（CJK 字符数 + 英文单词数）';
+    deps.ui.els.stCount.textContent = sel > 0 ? ('选中 ' + sel + ' · 全文 ' + total + ' 字') : ('全文 ' + total + ' 字');
+    deps.ui.els.stCount.dataset.tip = '字数统计（CJK 字符数 + 英文单词数）';
 }
 
 function scheduleWordCount() {
     clearTimeout(wordCountTimer);
     wordCountTimer = setTimeout(() => {
         updateWordCount();
-        deps.updateWritingStats();
+        deps.host.updateWritingStats();
     }, 150);
 }
 
@@ -1450,7 +1462,8 @@ dlgDeps.elsDialogs = elsDialogs;
 dlgDeps.openSettings = openSettings;
 const dlgMod = createSettingsDialogs(dlgDeps);
 
-const selMod = createSettingsSelect(deps);
+// settings-select 只用到图标工厂；deps 已按服务分组，这里传收窄后的依赖
+const selMod = createSettingsSelect({iconSvg: deps.ui.iconSvg});
 
 const searchDeps = Object.create(deps);
 searchDeps.selectSettingsPane = selectSettingsPane;
@@ -1471,8 +1484,8 @@ if (elsDialogs.settings) {
         const appBtn = target && target.closest ? target.closest('[data-open-app-page]') : null;
         if (appBtn) {
             const pageId = appBtn.getAttribute('data-open-app-page');
-            if (!pageId || typeof deps.openAppPageTab !== 'function') return;
-            deps.openAppPageTab(pageId);
+            if (!pageId || typeof deps.host.openAppPageTab !== 'function') return;
+            deps.host.openAppPageTab(pageId);
             dlgMod.closeDialogs();
             return;
         }

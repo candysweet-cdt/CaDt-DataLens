@@ -143,7 +143,7 @@ test('接线：设置页有独立「菜单管理」页、容器与渲染入口�
     assert.match(html, /class="snav-item" data-pane="new-file-menu"/);
     assert.match(html, /class="settings-pane hidden" data-pane="new-file-menu"/);
     const ui = src('settings/settings-ui.ts');
-    assert.match(ui, /pane === 'new-file-menu' && deps\.newFileMenuPane/);
+    assert.match(ui, /pane === 'new-file-menu' && deps\.host\.newFileMenuPane/);
     const pane = src('settings/settings-pane-new-file-menu.ts');
     assert.match(pane, /from '\.\.\/core\/form-controls\.ts'/);
     assert.match(pane, /createSwitch\(/);

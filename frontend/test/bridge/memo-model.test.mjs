@@ -659,9 +659,9 @@ test('index.html / main.js：便签字体设置项与 title 参数透传接线',
     assert.ok(/memoFont:\s*'default'/.test(main), 'defaultSettings 应有 memoFont');
     assert.ok(/memoApi\(\)\.add\([\s\S]{0,200}p\.title\)/.test(main), 'add_memo 应把 title 透传给 memoApi.add');
     assert.ok(/patch\.title\s*=\s*String\(p\.title\)/.test(main), 'update_memo 应把 title 透传进 patch');
-    assert.ok(/get repaintMemoFont\(\)/.test(main), 'main.js 应把 repaintMemoFont 注入 settingsUI（字体档位即时生效）');
+    assert.ok(/repaintMemoFont: \(\) =>/.test(main), 'main.js 应把 repaintMemoFont 注入 settingsUI（字体档位即时生效）');
     const settings = readFileSync(new URL('../../src/settings/settings-ui.ts', import.meta.url), 'utf8');
-    assert.ok(/settings\.memoFont/.test(settings), 'memoFont 归一化与事件绑定应在 settings-ui.js（组合根只留默认值）');
+    assert.ok(/settings\.value\.memoFont/.test(settings), 'memoFont 归一化与事件绑定应在 settings-ui.js（组合根只留默认值）');
 });
 
 // ===== 便签跳转搜索（filterMemoForJump）=====

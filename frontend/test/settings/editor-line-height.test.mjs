@@ -36,9 +36,9 @@ test('index.html + settings-ui.js：行高滑块存在且双向绑定', () => {
         'settings-ui 必须捕获行高滑块元素');
     assert.match(ui, /editorLineHeightVal:\s*document\.getElementById\('opt-editor-line-height-val'\)/,
         'settings-ui 必须捕获数值回显元素');
-    assert.match(ui, /elsSettings\.editorLineHeight\.value\s*=\s*String\(deps\.settings\.editorLineHeight\)/,
+    assert.match(ui, /elsSettings\.editorLineHeight\.value\s*=\s*String\(deps\.settings\.value\.editorLineHeight\)/,
         'applySettings 必须把当前行高回填到滑块');
-    assert.match(ui, /elsSettings\.editorLineHeightVal\.textContent\s*=\s*String\(deps\.settings\.editorLineHeight\)/,
+    assert.match(ui, /elsSettings\.editorLineHeightVal\.textContent\s*=\s*String\(deps\.settings\.value\.editorLineHeight\)/,
         'applySettings 必须回填数值回显');
 });
 

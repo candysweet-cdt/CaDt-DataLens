@@ -1,4 +1,4 @@
-// shell/doc-service.ts：文档域状态的所有者（main.js 阶段 B 试点）。
+// state/doc-service.ts：文档域状态的所有者（main.js 阶段 B 试点）。
 //
 // 背景：main.js 顶层曾有 6 个散落的 let（file/docs/dirty/closedTabs/currentMode/editor），
 // 没有所有者、无法独立测试，且每个消费者都要自己包一层 `get file() { return file; }`。
@@ -19,4 +19,8 @@ export class DocService {
     currentMode = 'tree';
     /** 当前文档的编辑器宿主实例。 */
     editor: any = null;
+    /** 取消挂起的自动保存（组合根注入；settings-ui 的 deps.cancelAutoSave）。 */
+    cancelAutoSave: () => void = () => {};
+    /** 排一次自动保存（组合根注入；settings-ui 的 deps.scheduleAutoSave）。 */
+    scheduleAutoSave: () => void = () => {};
 }

@@ -1,4 +1,4 @@
-// shell/workspace-service.ts：窗口绑定工作区的所有者。
+// state/workspace-service.ts：窗口绑定工作区的所有者。
 //
 // 语义（改之前务必先读）：
 // - folder 是**窗口绑定**的工作区根，不是「当前在哪个目录」。后者是 currentRoot()，
@@ -13,6 +13,11 @@
 export class WorkspaceService {
     /** 窗口绑定的工作区根目录；多工作区窗口下恒为空。 */
     folder: string | null = null;
+
+    /** 文件树实例（组合根创建后注入；未初始化时为 null）。 */
+    explorer: any = null;
+    /** 相对路径计算（组合根注入；缺省时调用方自行兜底）。 */
+    relativePathFrom: (path: string, root: string) => string = () => '';
 
     /** 是否已绑定工作区。 */
     get bound(): boolean {

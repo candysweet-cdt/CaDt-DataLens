@@ -154,5 +154,5 @@ test('设置页表格由注册表渲染，index.html 不再手抄快捷键条目
     assert.match(html, /id="opt-key-style"/, '设置页要有快捷键风格下拉');
     assert.match(ui, /function setKeyStyle\(id: string\)/);
     assert.match(ui, /keymap\.setStyle\(value\)/, '切换必须换运行时索引');
-    assert.match(ui, /deps\.settings\.keyStyle = value;/, '选择必须落盘');
+    assert.match(ui, /deps\.settings\.value\.keyStyle = value;/, '选择必须落盘（settings 服务）');
 });
