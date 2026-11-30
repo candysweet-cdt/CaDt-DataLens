@@ -8,6 +8,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
+// AP-17c：用户气泡的附件卡渲染已下沉到 chat/ai-message-attachments.ts，断言照旧、只换切片对象
+const attachRender = read('../../src/ai/chat/ai-message-attachments.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
@@ -163,7 +165,7 @@ test('编辑区：占满整行并随内容自动增高', () => {
 });
 
 test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位文本', () => {
-    const cards = sliceFunction(panel, 'function appendUserAttachmentCards(bubble, message) {');
+    const cards = sliceFunction(attachRender, 'function appendUserAttachmentCards(');
     assert.match(cards, /normalizeMessageAttachments\(message && message\.attachments\)/, '读快照结构');
     assert.match(cards, /ai-user-attach-card/, '渲染卡片节点');
     assert.match(cards, /createFileIcon\(name/, '用文件图标');
