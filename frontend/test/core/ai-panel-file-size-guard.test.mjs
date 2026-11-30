@@ -76,7 +76,13 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // （runSessionHistoryQuery / sessionHistoryMessageText，净 −93）。磁盘 JSONL 优先 + 归档 sidecar
 // 拼接 + 硬预算截断 + 翻页文案全在模块里，主文件只注入 backend / sessionUseDisk 两个活引用；
 // 同时清掉迁走后不再使用的三个 AI_SESSION_HISTORY_* import。
-const PANEL_BASELINE_LINES = 22628;
+// 22628 → 22466（2026-12-01 AP-17a）：应用注入消息卡的渲染拆到 chat/ai-app-message-render.ts
+// （appMessageKey / renderAppMessage，净 −162）。卡片结构、收起展开、渲染↔原文切换、Markdown
+// 懒渲染缓存全在模块里；三份内存态（appMsgExpanded / appMsgRawView / appMsgHtmlCache）随模块迁走
+// ——宿主既不读也不清，按消息 key 记忆。deps 仅 3 键（appendUserVideos / buildImageStrip /
+// renderMarkdown）。窗口切换的渲染家族（renderTarget / renderMessages / renderMessagesInner）
+// 仍留主文件，属 AP-17 本批。
+const PANEL_BASELINE_LINES = 22466;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -141,6 +147,9 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         // AP-8a：session_history 执行体（数据源优先级 / 归档 sidecar / 硬预算 / 翻页文案）
         ['runSessionHistoryQuery', 'ai/session/ai-session-history.ts'],
         ['sessionHistoryMessageText', 'ai/session/ai-session-history.ts'],
+        // AP-17a：应用注入消息卡渲染（展开记忆 / 原文视图 / Markdown 懒渲染缓存随迁）
+        ['appMessageKey', 'ai/chat/ai-app-message-render.ts'],
+        ['renderAppMessage', 'ai/chat/ai-app-message-render.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -168,6 +177,7 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['dissolveSessionGroup', 'groupsMod.dissolveSessionGroup('],
         ['appendInterruptedTurnNotice', 'interruptBannerMod.appendInterruptedTurnNotice('],
         ['runSessionHistoryQuery', 'sessionHistoryMod.runSessionHistoryQuery('],
+        ['renderAppMessage', 'appMessageRenderMod.renderAppMessage('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

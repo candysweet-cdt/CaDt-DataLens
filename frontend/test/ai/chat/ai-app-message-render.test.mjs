@@ -1,0 +1,215 @@
+// ai-app-message-render.test.mjs：应用注入消息卡渲染的行为测试（AP-17a 拆出的 chat/ai-app-message-render.ts）。
+// 锁四件事：① 折叠/展开与「渲染↔原文」切换的状态记忆（重渲染不弹回，是用户实测过两次的回归点）；
+// ② Markdown 懒渲染 + 按 key 缓存（收起时不许跑 markdown，展开两次只渲染一次）；
+// ③ 图片/视频消息走早退分支，不出折叠区；④ 跨会话 key 不撞（同 index + 同 ts 的两个会话不能共享展开态）。
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createAIAppMessageRender} from '../../../src/ai/chat/ai-app-message-render.ts';
+
+/** 极简 DOM 桩：只实现本渲染器用到的 API。 */
+function makeDom() {
+    const created = [];
+    function node(tag) {
+        const el = {
+            tag,
+            children: [],
+            listeners: {},
+            dataset: {},
+            className: '',
+            textContent: '',
+            innerHTML: '',
+            type: '',
+            classList: {
+                add(name) { el.className = (el.className + ' ' + name).trim(); },
+                toggle(name, on) {
+                    const has = el.className.split(' ').includes(name);
+                    const want = on === undefined ? !has : !!on;
+                    if (want && !has) el.className = (el.className + ' ' + name).trim();
+                    if (!want && has) el.className = el.className.split(' ').filter((c) => c !== name).join(' ');
+                },
+                contains(name) { return el.className.split(' ').includes(name); },
+            },
+            append(...kids) { for (const kid of kids) el.appendChild(kid); },
+            appendChild(kid) { kid.parent = el; el.children.push(kid); },
+            addEventListener(type, fn) { (el.listeners[type] = el.listeners[type] || []).push(fn); },
+            click() { for (const fn of el.listeners.click || []) fn({target: el}); },
+            /** 深度优先找第一个满足条件的后代 */
+            find(pred) {
+                for (const kid of el.children) {
+                    if (pred(kid)) return kid;
+                    const deep = kid.find ? kid.find(pred) : null;
+                    if (deep) return deep;
+                }
+                return null;
+            },
+            findAll(pred, acc = []) {
+                for (const kid of el.children) {
+                    if (pred(kid)) acc.push(kid);
+                    if (kid.findAll) kid.findAll(pred, acc);
+                }
+                return acc;
+            },
+        };
+        created.push(el);
+        return el;
+    }
+    globalThis.document = {createElement: node};
+    return {created, make: node, host: node('div')};
+}
+
+const byClass = (name) => (el) => String(el.className).split(' ').includes(name);
+// 「查看指令」主按钮：结论型卡片里还有个同样带 ai-app-msg-toggle 类的「查看原文」按钮，
+// 且在 DOM 里排在前面，直接按类名找会拿错。
+const mainToggle = (card) => card.find((el) => byClass('ai-app-msg-toggle')(el) && !byClass('ai-app-msg-view-toggle')(el));
+
+function setup() {
+    const dom = makeDom();
+    const mdCalls = [];
+    const mod = createAIAppMessageRender({
+        appendUserVideos: (container, videos) => {
+            const strip = dom.make('div');
+            strip.className = 'ai-user-videos';
+            strip.dataset.count = String(videos.length);
+            container.appendChild(strip);
+        },
+        buildImageStrip: (images, stripClass) => {
+            const strip = dom.make('div');
+            strip.className = stripClass;
+            strip.dataset.count = String(images.length);
+            return strip;
+        },
+        renderMarkdown: (text) => { mdCalls.push(text); return '<p>' + text + '</p>'; },
+    });
+    return {dom, mdCalls, mod};
+}
+
+/** 造一条普通（无图）应用消息。 */
+function appMsg(app, content, extra = {}) {
+    return {ts: 1700000000000, content, app, ...extra};
+}
+
+test('appMessageKey：跨会话同 index 同 ts 也不能撞（否则两个会话共享展开态）', () => {
+    const {mod} = setup();
+    const message = {ts: 1700000000000};
+    const a = mod.appMessageKey(message, 3, {id: 's-a'});
+    const b = mod.appMessageKey(message, 3, {id: 's-b'});
+    assert.notEqual(a, b);
+    assert.equal(mod.appMessageKey(message, 3, {id: 's-a'}), a, '同键必须稳定（重渲染靠它记住状态）');
+    assert.match(a, /^s-a:3:/);
+});
+
+test('指令型消息：默认收起、正文用 pre 原文，点「查看指令」展开并记住', () => {
+    const {dom, mdCalls, mod} = setup();
+    const session = {id: 's1'};
+    const message = appMsg({kind: 'git', label: 'Git 操作'}, '- 提交 abc123');
+    mod.renderAppMessage(dom.host, message, 0, session);
+
+    const card = dom.host.find(byClass('ai-app-msg-card'));
+    assert.ok(card, '卡片要挂上');
+    const label = card.find(byClass('ai-app-msg-label'));
+    assert.equal(label.textContent, 'Git 操作');
+    const tag = card.find(byClass('ai-app-msg-tag'));
+    assert.equal(tag.textContent, '应用消息');
+    const body = card.find(byClass('ai-app-msg-body'));
+    assert.ok(String(body.className).includes('hidden'), '指令型默认收起');
+    const pre = body.find(byClass('ai-app-msg-text'));
+    assert.equal(pre.textContent, '- 提交 abc123', '指令型必须原文，渲染会吃掉标记符号');
+    assert.equal(mdCalls.length, 0, '指令型不该跑 markdown');
+
+    const toggle = mainToggle(card);
+    assert.ok(toggle.children.some((c) => c.textContent === '查看指令'));
+    toggle.click();
+    assert.ok(!String(body.className).includes('hidden'), '点一次要展开');
+
+    // 重渲染同一消息：靠 key 记忆保持展开
+    const host2 = dom.make('div');
+    mod.renderAppMessage(host2, message, 0, session);
+    const body2 = host2.find(byClass('ai-app-msg-body'));
+    assert.ok(!String(body2.className).includes('hidden'), '展开态要按 key 记住，重渲染不弹回');
+});
+
+test('结论型消息（sidechat）：Markdown 懒渲染，收起时不跑、展开只跑一次（缓存）', () => {
+    const {dom, mdCalls, mod} = setup();
+    const session = {id: 's1'};
+    const message = appMsg({kind: 'sidechat', label: '支线结论'}, '## 结论\n- 甲\n- 乙');
+    mod.renderAppMessage(dom.host, message, 1, session);
+
+    const card = dom.host.find(byClass('ai-app-msg-card'));
+    assert.equal(mdCalls.length, 0, '收起状态不许跑 markdown（懒渲染）');
+
+    const toggle = mainToggle(card);
+    toggle.click();
+    assert.equal(mdCalls.length, 1, '展开时渲染一次');
+    const md = card.find(byClass('ai-md'));
+    assert.equal(md.innerHTML, '<p>## 结论\n- 甲\n- 乙</p>');
+
+    toggle.click();  // 收起
+    toggle.click();  // 再展开
+    assert.equal(mdCalls.length, 1, '同一 key 的 HTML 命中缓存，不重跑 markdown');
+});
+
+test('「查看原文」切换：切到原文后记住，重渲染仍是原文视图', () => {
+    const {dom, mod} = setup();
+    const session = {id: 's1'};
+    const message = appMsg({kind: 'subagent', label: '子代理结算'}, '**完成**');
+    mod.renderAppMessage(dom.host, message, 2, session);
+    const card = dom.host.find(byClass('ai-app-msg-card'));
+    const toggle = mainToggle(card);
+    toggle.click(); // 先展开，切换按钮才可见可用
+
+    const viewToggle = card.find(byClass('ai-app-msg-view-toggle'));
+    assert.ok(viewToggle, '结论型要有「查看原文」切换');
+    const rawPre = card.find((el) => byClass('ai-app-msg-text')(el));
+    assert.ok(String(rawPre.className).includes('hidden'), '默认是渲染视图，原文先藏着');
+    viewToggle.click();
+    assert.ok(!String(rawPre.className).includes('hidden'), '切到原文后原文要露出来');
+
+    const host2 = dom.make('div');
+    mod.renderAppMessage(host2, message, 2, session);
+    const rawPre2 = host2.find((el) => byClass('ai-app-msg-text')(el));
+    assert.ok(!String(rawPre2.className).includes('hidden'), '原文视图选择要按 key 记住');
+});
+
+test('图片应用消息：铺图后早退，不建折叠区；hint 按来源分支', () => {
+    const {dom, mod} = setup();
+    const session = {id: 's1'};
+    mod.renderAppMessage(dom.host, appMsg({kind: 'browser'}, '截图', {images: [{data: 'x'}]}), 0, session);
+    let card = dom.host.find(byClass('ai-app-msg-card'));
+    assert.equal(card.find(byClass('ai-app-msg-toggle')), null, '带图消息不该有折叠区');
+    assert.match(card.find(byClass('ai-app-msg-hint')).textContent, /浏览器工具截图/);
+
+    const host2 = dom.make('div');
+    mod.renderAppMessage(host2, appMsg({kind: 'app'}, '窗口', {images: [{data: 'x'}]}), 0, session);
+    assert.match(host2.find(byClass('ai-app-msg-hint')).textContent, /应用窗口截图/);
+
+    // 其它带图来源（read_image）：用正文做页脚，去掉注入用的方括号
+    const host3 = dom.make('div');
+    mod.renderAppMessage(host3, appMsg({kind: 'image'}, '[已读取图片]', {images: [{data: 'x'}]}), 0, session);
+    assert.equal(host3.find(byClass('ai-app-msg-hint')).textContent, '已读取图片');
+});
+
+test('视频应用消息：走 appendUserVideos 并给提示，正文仍可折叠', () => {
+    const {dom, mod} = setup();
+    const session = {id: 's1'};
+    mod.renderAppMessage(dom.host, appMsg({kind: 'app'}, '录屏', {videos: [{data: 'x'}, {data: 'y'}]}), 0, session);
+    const card = dom.host.find(byClass('ai-app-msg-card'));
+    const strip = card.find(byClass('ai-user-videos'));
+    assert.ok(strip, '视频要经 appendUserVideos 挂上');
+    assert.equal(strip.dataset.count, '2');
+    assert.ok(card.find(byClass('ai-app-msg-toggle')), '无图时仍有折叠区');
+});
+
+test('宿主环境块（system-reminder）原文弱化展示，不参与 Markdown', () => {
+    const {dom, mod} = setup();
+    const session = {id: 's1'};
+    // 起轮注入的宿主环境块形状：<system-reminder>\n<子块名>…\n</system-reminder>（见 ai-turn-reminder.ts）
+    const content = '<system-reminder>\n<workspace_context>工作区 D:/ws</workspace_context>\n</system-reminder>\n## 结论';
+    mod.renderAppMessage(dom.host, appMsg({kind: 'sidechat'}, content), 0, session);
+    const card = dom.host.find(byClass('ai-app-msg-card'));
+    assert.ok(card.find(byClass('ai-app-msg-env')), '宿主环境块要单独 pre 展示');
+    const toggle = mainToggle(card);
+    toggle.click();
+    // 环境块被剥离后剩下的正文才进 markdown
+    const md = card.find(byClass('ai-md'));
+    assert.equal(md.innerHTML, '<p>## 结论</p>');
+});
