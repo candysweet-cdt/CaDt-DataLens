@@ -1,0 +1,361 @@
+package main
+
+// arch_policy_test.go：Go 侧分层与依赖契约的守卫（对应前端 test/core/arch-policy.test.mjs）。
+//
+// 前端靠 tier + 基线管住「分区不互相乱穿」，Go 侧此前只有绑定面基线，
+// 引擎之间的依赖边、引擎是否认识 Wails、包级注入钩子有多少——全靠人记。
+// 三条规则都是「只减不增」：存量登记在基线里，新增即红。
+//
+//   R1 未登记分区：internal/ 下每个包必须在 L0 叶子表或引擎表里出现一次。
+//   R2 反向依赖：internal 包不许 import 根包（datalens）或 Wails——引擎不认识 UI。
+//   R3 跨域边：引擎包之间的 import 边必须已登记在 testdata/go_arch_baseline.txt。
+//   R4 包级钩子：internal 下的包级函数型变量（宿主注入点）必须已登记在
+//      testdata/go_hooks_baseline.txt；迁移到构造函数 Deps 的域要从基线里删行。
+//
+// 编译期循环依赖由 Go 编译器保证（import cycle 直接编译失败），这里不重复检测；
+// 真正管不住的是「经根壳中转的运行时双向调用」，它靠 R3 的边登记间接可见。
+//
+// 更新基线（改完必须人工核对差集，并在提交信息里说明）：
+//
+//	UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
+//
+// 基线文件一行一条，已排序；# 开头是注释。
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+
+	"sort"
+	"strings"
+	"testing"
+)
+
+// goLeafPackages 是 L0 叶子包：纯函数/常量/路径拼接，允许被任何引擎使用。
+// 往里加包的判据只有一条——它不 import 任何其他 internal 包，也不持可变状态。
+var goLeafPackages = map[string]bool{
+	"appdata":   true, // 应用数据路径拼接
+	"atomfile":  true, // 原子替换 + 残行修复
+	"chardec":   true, // GBK/GB18030 编解码
+	"executil":  true, // 防黑窗 / 杀进程树
+	"pathkey":   true, // 路径比对键（2026-12-01 新增，windowreg / cognition 共用）
+	"procctl":   true, // 进程取消表
+	"redact":    true, // 敏感串脱敏
+	"recycle":   true, // 回收站
+	"shellpath": true, // Git Bash / pwsh 探测
+	"vercmp":    true, // 版本比较
+}
+
+// goEnginePackages 是引擎包登记表：新增 internal 包必须在这里登记，
+// 逼一次「它属于哪一层」的判断，而不是让包自己悄悄长出来。
+var goEnginePackages = map[string]bool{
+	"activity": true, "aiartifact": true, "aibacking": true, "aicatalog": true,
+	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,
+	"aiimagepolicy": true, "aimemory": true, "aipermissions": true, "aischedule": true,
+	"aitimer": true, "aitransport": true, "aiusage": true, "aiworklog": true,
+	"appconfig": true, "applog": true, "appservices": true, "browser": true,
+	"clipboard": true, "cmdbridge": true, "cognition": true, "convertcli": true,
+	"crashrecovery": true, "dbclient": true, "debugconsole": true, "desktopmcp": true,
+	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,
+	"fileio": true, "fsops": true, "gitinfo": true, "httpclient": true,
+	"imageinfo":    true,
+	"installercli": true, "integration": true, "launchargs": true, "mavenproject": true,
+	"mcp": true, "mcpsamples": true, "memo": true, "netguard": true,
+	"notify": true, "oauthquota": true, "orchestration": true, "patch": true,
+	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,
+	"resourcelease": true, "run": true, "runproject": true, "sandbox": true,
+	"screenshot": true, "search": true, "secondinstance": true, "sessionindex": true,
+	"sessionlock": true, "sessionstore": true, "shellexec": true, "skills": true,
+	"sqlview": true, "storage": true, "structuredir": true, "terminal": true,
+	"toolchain": true, "tray": true, "update": true, "usagestats": true,
+	"watch": true, "webtools": true, "windowgeom": true, "windowreg": true,
+	"winutil": true, "wipeguard": true, "workspacemark": true,
+}
+
+const (
+	goArchBaselinePath  = "testdata/go_arch_baseline.txt"
+	goHooksBaselinePath = "testdata/go_hooks_baseline.txt"
+)
+
+// goImports 是 internal/<pkg> 的 import 集合（只解析 import，不解析函数体）。
+type goPkgImports struct {
+	name       string
+	imports    map[string]bool // internal 包名
+	mainImport bool            // import 了根包 datalens
+	wails      bool            // import 了 Wails
+}
+
+func scanInternalImports(t *testing.T) map[string]*goPkgImports {
+	t.Helper()
+	out := map[string]*goPkgImports{}
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir("internal")
+	if err != nil {
+		t.Fatalf("读 internal 目录失败：%v", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		pkg := e.Name()
+		info := &goPkgImports{name: pkg, imports: map[string]bool{}}
+		files, _ := filepath.Glob(filepath.Join("internal", pkg, "*.go"))
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			af, err := parser.ParseFile(fset, f, nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatalf("解析 %s 失败：%v", f, err)
+			}
+			for _, spec := range af.Imports {
+				path := strings.Trim(spec.Path.Value, `"`)
+				switch {
+				case path == "datalens":
+					info.mainImport = true
+				case strings.HasPrefix(path, "github.com/wailsapp/wails/"):
+					info.wails = true
+				case strings.HasPrefix(path, "datalens/internal/"):
+					target := strings.TrimPrefix(path, "datalens/internal/")
+					if target != pkg {
+						info.imports[target] = true
+					}
+				}
+			}
+		}
+		out[pkg] = info
+	}
+	return out
+}
+
+// scanPackageHooks 收集 internal 下的包级注入钩子。
+// 判据（AST，不是正则——分组 var (...) 里的钩子也要算）：
+//   - 包级 var 且类型是 func（宿主注入的能力）；
+//   - 包级 var 且初值是空串（`var Version = ""` 这种「等宿主填」的哑变量）；
+//   - 包级 var 且初值是函数字面量。
+//
+// Err* 哨兵错误、表驱动常量、*Engine 这类单例指针都不算钩子。
+func scanPackageHooks(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	fset := token.NewFileSet()
+	entries, _ := os.ReadDir("internal")
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		for _, f := range goFilesOf(t, filepath.Join("internal", e.Name())) {
+			af, err := parser.ParseFile(fset, f, nil, 0)
+			if err != nil {
+				t.Fatalf("解析 %s 失败：%v", f, err)
+			}
+			for _, decl := range af.Decls {
+				gen, ok := decl.(*ast.GenDecl)
+				if !ok || gen.Tok != token.VAR {
+					continue
+				}
+				for _, spec := range gen.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					if !isInjectionHook(vs) {
+						continue
+					}
+					for _, n := range vs.Names {
+						if n.Name == "_" || !ast.IsExported(n.Name) {
+							continue
+						}
+						out = append(out, e.Name()+"."+n.Name)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// isInjectionHook 判断单个 var 声明是不是「等宿主注入」的钩子。
+func isInjectionHook(vs *ast.ValueSpec) bool {
+	if _, ok := vs.Type.(*ast.FuncType); ok {
+		return true
+	}
+	if len(vs.Values) == 0 {
+		return false
+	}
+	if _, ok := vs.Values[0].(*ast.FuncLit); ok {
+		return true
+	}
+	if lit, ok := vs.Values[0].(*ast.BasicLit); ok && lit.Kind == token.STRING && lit.Value == `""` {
+		return true
+	}
+	return false
+}
+
+// goFilesOf 返回目录下的非测试 .go 文件。
+func goFilesOf(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatalf("列 %s 失败：%v", dir, err)
+	}
+	out := files[:0]
+	for _, f := range files {
+		if !strings.HasSuffix(f, "_test.go") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func loadBaselineLines(t *testing.T, path string) ([]string, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false
+		}
+		t.Fatalf("读基线 %s 失败：%v", path, err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out, true
+}
+
+func writeBaseline(t *testing.T, path string, header string, lines []string) {
+	t.Helper()
+	sort.Strings(lines)
+	body := header + "\n" + strings.Join(lines, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("写基线 %s 失败：%v", path, err)
+	}
+}
+
+// archEdges 返回所有「引擎 → 非叶子引擎」的跨域依赖边，形如 "a -> b"。
+func archEdges(pkgs map[string]*goPkgImports) []string {
+	var out []string
+	for name, info := range pkgs {
+		for target := range info.imports {
+			if goLeafPackages[target] {
+				continue
+			}
+			out = append(out, name+" -> "+target)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestGoArchPolicy(t *testing.T) {
+	pkgs := scanInternalImports(t)
+
+	var unknown []string
+	for name := range pkgs {
+		if !goLeafPackages[name] && !goEnginePackages[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	sort.Strings(unknown)
+	if len(unknown) > 0 {
+		t.Fatalf("出现未登记的 internal 分区：%s\n请判断它属于 L0 叶子（goLeafPackages）还是引擎（goEnginePackages），登记后再跑", strings.Join(unknown, ", "))
+	}
+
+	for name, info := range pkgs {
+		if info.mainImport {
+			t.Errorf("internal/%s import 了根包 datalens——引擎不认识 App，宿主能力请走构造函数注入", name)
+		}
+		if info.wails {
+			t.Errorf("internal/%s import 了 Wails——引擎不碰 UI，事件/窗口能力请走注入钩子", name)
+		}
+	}
+
+	// L0 叶子不允许反向 import 引擎（否则它就不是叶子了）。
+	for name, info := range pkgs {
+		if !goLeafPackages[name] {
+			continue
+		}
+		for target := range info.imports {
+			if !goLeafPackages[target] {
+				t.Errorf("L0 叶子 internal/%s import 了引擎 internal/%s——叶子只放纯函数，请把共用逻辑下沉", name, target)
+			}
+		}
+	}
+
+	edges := archEdges(pkgs)
+	baseline, exists := loadBaselineLines(t, goArchBaselinePath)
+	if os.Getenv("UPDATE_GO_ARCH_BASELINE") == "1" || !exists {
+		writeBaseline(t, goArchBaselinePath, goArchBaselineHeader, edges)
+		if !exists {
+			t.Fatalf("基线 %s 不存在，已按当前状态生成；请人工核对后重跑", goArchBaselinePath)
+		}
+		t.Logf("已更新 %s（%d 条边）", goArchBaselinePath, len(edges))
+		return
+	}
+	assertNoNewEntries(t, "跨域依赖边", edges, baseline, goArchBaselinePath)
+}
+
+func TestGoHookBudget(t *testing.T) {
+	hooks := scanPackageHooks(t)
+	baseline, exists := loadBaselineLines(t, goHooksBaselinePath)
+	if os.Getenv("UPDATE_GO_ARCH_BASELINE") == "1" || !exists {
+		writeBaseline(t, goHooksBaselinePath, goHooksBaselineHeader, hooks)
+		if !exists {
+			t.Fatalf("基线 %s 不存在，已按当前状态生成；请人工核对后重跑", goHooksBaselinePath)
+		}
+		t.Logf("已更新 %s（%d 个钩子）", goHooksBaselinePath, len(hooks))
+		return
+	}
+	assertNoNewEntries(t, "包级注入钩子", hooks, baseline, goHooksBaselinePath)
+}
+
+// assertNoNewEntries 双向比对：新增即红；已收敛的条目允许留在基线里
+// （提示删行，但不判失败，避免多会话并行时互相等着改同一个基线文件）。
+func assertNoNewEntries(t *testing.T, kind string, actual, baseline []string, path string) {
+	t.Helper()
+	known := make(map[string]bool, len(baseline))
+	for _, b := range baseline {
+		known[b] = true
+	}
+	now := make(map[string]bool, len(actual))
+	for _, a := range actual {
+		now[a] = true
+	}
+	var added []string
+	for _, a := range actual {
+		if !known[a] {
+			added = append(added, a)
+		}
+	}
+	if len(added) > 0 {
+		t.Fatalf("新增%s未登记（%s）：\n  %s\n确属必要请跑 UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy . 并人工核对差集",
+			kind, path, strings.Join(added, "\n  "))
+	}
+	var stale []string
+	for _, b := range baseline {
+		if !now[b] {
+			stale = append(stale, b)
+		}
+	}
+	if len(stale) > 0 {
+		t.Logf("提示：%s 里有 %d 条已不存在的%s，可以删掉：\n  %s", path, len(stale), kind, strings.Join(stale, "\n  "))
+	}
+}
+
+const goArchBaselineHeader = `# internal 引擎之间的跨域依赖边基线（from -> to，排序，一行一条）。
+# 由 arch_policy_test.go 校验，不要手改：
+#   UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
+# 只减不增：新增跨域边必须先问「能不能走注入的窄接口，而不是 import 对方」。`
+
+const goHooksBaselineHeader = `# internal 包级函数型变量（宿主注入钩子）基线（pkg.Name，排序，一行一条）。
+# 由 arch_policy_test.go 校验，不要手改：
+#   UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
+# 只减不增：新域一律走「构造函数 Deps」；这些是待收编的存量。`
