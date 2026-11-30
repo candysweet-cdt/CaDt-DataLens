@@ -106,18 +106,10 @@ export function buildRunAnalysisPrompt(text: any, meta: any) {
 
 // ---- 小工具 ----
 
-// 下面几个纯函数导出给 node:test 用（src/run.test.mjs），业务代码不直接依赖
-export function extOf(name: any) {
-    const base = String(name || '').replace(/\\/g, '/').split('/').pop() || '';
-    const dot = base.lastIndexOf('.');
-    return dot < 0 ? '' : base.slice(dot + 1).toLowerCase();
-}
-
-export function stemOf(name: any) {
-    const base = String(name || '').replace(/\\/g, '/').split('/').pop() || '';
-    const dot = base.lastIndexOf('.');
-    return dot <= 0 ? base : base.slice(0, dot);
-}
+// extOf / stemOf 已下沉 core/file-ext.ts（2026-12 架构收编）：纯字符串函数，
+// 插件导入器等非终端模块也要用，留在这里会让它们反向依赖 terminal 域。
+export {extOf, stemOf} from '../core/file-ext.ts';
+import {extOf, stemOf} from '../core/file-ext.ts';
 
 export function joinPath(dir: any, name: any) {
     const d = String(dir || '').replace(/[\\/]+$/, '');
