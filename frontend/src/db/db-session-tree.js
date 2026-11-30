@@ -14,7 +14,7 @@ import {
 } from './db-model.ts';
 import {pluginDbLabel} from './db-plugin.ts';
 import {ensureSession, getSessionState, disconnectSession, subscribeSession} from './db-sessions.ts';
-import {openCreateTableForm} from './db-create-table.js';
+import {openCreateTableForm} from './db-create-table.ts';
 
 const SERVER_OBJ_ID = 'server-objects';
 
