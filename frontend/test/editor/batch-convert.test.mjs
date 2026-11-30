@@ -146,8 +146,10 @@ test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
     const main = read('src/main.js');
     assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/batch-convert\.ts';/);
     assert.match(main, /const batchConvert = createBatchConvert\(/);
-    assert.match(main, /label: '批量转换…',/);
-    assert.match(main, /batchConvert\.openBatchConvertDialog\(\)/);
+    // 工具菜单项已迁 shell/menu-items.ts（MB8）
+    const menuSrc = read('src/shell/menu-items.ts');
+    assert.match(menuSrc, /label: '批量转换…',/);
+    assert.match(menuSrc, /deps\.batchConvert\(\)\.openBatchConvertDialog\(\)/);
     const bc = read('src/editor/batch-convert.ts');
     assert.match(bc, /overlayStack\.open\(\{\s*id: 'batch-convert-dialog',\s*kind: 'modal',/);
     // 冲突默认跳过（比 CLI --force 保守）、运行期让出渲染、写副本固定 utf-8

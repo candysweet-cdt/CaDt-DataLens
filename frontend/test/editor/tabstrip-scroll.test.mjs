@@ -32,6 +32,8 @@ const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const src = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8');
 const mainSrc = readFileSync(join(srcRoot, 'main.js'), 'utf8');
 const ctxSrc = readFileSync(join(srcRoot, 'shell/app-action-context.ts'), 'utf8');
+// 文件/标签动作执行体已迁 shell/app-action-tabs.ts（MB7b）
+const tabsSrc = readFileSync(join(srcRoot, 'shell/app-action-tabs.ts'), 'utf8');
 
 // 切出顶层函数体（editor-groups.js 的域函数都在 0 缩进的 `function` 层）。
 function sliceTopFunction(text, signature) {
@@ -207,18 +209,17 @@ test('工厂 API 导出 revealTabById（main.js activate_tab 按 id 定位要调
 });
 
 test('activate_tab 支持 id 优先定位，并按 id 精确 reveal', () => {
-    const body = sliceTopFunction(mainSrc, 'async function runAppAction(action, params, scope');
-    const start = body.indexOf("case 'activate_tab':");
-    const end = body.indexOf("case 'close_tab':", start);
+    const start = tabsSrc.indexOf('activate_tab: async (p) => {');
+    const end = tabsSrc.indexOf('close_tab: (p) => {', start);
     assert.ok(start >= 0 && end > start, '找不到 activate_tab 分支');
-    const act = body.slice(start, end);
+    const act = tabsSrc.slice(start, end);
     // ref 整形下沉到 app-action-context.ts 的 activateTabRefOf（组合根超线治理）。
     assert.ok(/function activateTabRefOf\(p: any\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(ctxSrc),
         '域模块 activateTabRefOf 必须把 id 包成对象传给 appActionResolveDoc（避免数字 id 与 index 撞车）');
     assert.ok(/p\.index != null \? p\.index : p\.path/.test(ctxSrc),
         'index / path 定位必须保留兼容');
     assert.ok(/activateTabRefOf\(p\)/.test(act), '宿主 activate_tab 应调用域模块的 activateTabRefOf');
-    assert.ok(/editorGroupsMod\.revealTabById\(doc\.id\)/.test(act),
+    assert.ok(/editorGroupsMod\(\)\.revealTabById\(doc\.id\)/.test(act),
         '按 id 激活后必须调 revealTabById 把目标标签滚进可视区');
 });
 

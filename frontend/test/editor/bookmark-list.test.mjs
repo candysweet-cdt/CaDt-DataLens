@@ -56,14 +56,16 @@ test('formatBookmarkListText：分组文本、计数与空态指引', () => {
 test('接线护栏：五动作三处清单 + 计划模式拦截 + quick-switch 层级 + 键位', () => {
     const catalog = read('ai/core/app-action-catalog.ts');
     const main = read('main.js');
+    // 书签五动作分发已迁 shell/app-action-view.ts（MB7c）
+    const appView = read('shell/app-action-view.ts');
     const panel = read('ai/ai-panel.js');
     const quickSwitch = read('shell/quick-switch.ts');
     const keybindings = read('core/keybindings.ts');
     const actions = ['list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark'];
     for (const action of actions) {
         assert.ok(catalog.includes(`name: '${action}'`), '动作目录 app-action-catalog 缺 ' + action);
-        assert.ok(main.includes(`'${action}'`), 'main.js 缺 ' + action + ' 登记');
-        assert.ok(main.includes(`case '${action}':`), 'runAppAction 缺 ' + action + ' 分发');
+        assert.ok(appView.includes(action), 'app-action-view 缺 ' + action + ' 登记');
+        assert.ok(appView.includes(`${action}: (p) =>`), 'app-action-view 缺 ' + action + ' 分发');
     }
     assert.ok(panel.includes("action === 'add_bookmark' || action === 'remove_bookmark' || action === 'clear_bookmarks'"),
         '计划模式拦截缺书签写动作');

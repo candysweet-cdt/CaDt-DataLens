@@ -655,9 +655,9 @@ test('style.css / settings-ui / ai-constants：字体档位与 AI 标题文案�
 test('index.html / main.js：便签字体设置项与 title 参数透传接线', () => {
     const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
     assert.ok(/id="opt-memo-font"/.test(html), '设置页应有 opt-memo-font 控件');
-    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8') + readFileSync(new URL('../../src/core/format-settings.ts', import.meta.url), 'utf8');
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8') + readFileSync(new URL('../../src/core/format-settings.ts', import.meta.url), 'utf8') + readFileSync(new URL('../../src/shell/app-action-browser-memo.ts', import.meta.url), 'utf8');
     assert.ok(/memoFont:\s*'default'/.test(main), 'defaultSettings 应有 memoFont');
-    assert.ok(/memoApi\.add\([\s\S]{0,200}p\.title\)/.test(main), 'add_memo 应把 title 透传给 memoApi.add');
+    assert.ok(/memoApi\(\)\.add\([\s\S]{0,200}p\.title\)/.test(main), 'add_memo 应把 title 透传给 memoApi.add');
     assert.ok(/patch\.title\s*=\s*String\(p\.title\)/.test(main), 'update_memo 应把 title 透传进 patch');
     assert.ok(/get repaintMemoFont\(\)/.test(main), 'main.js 应把 repaintMemoFont 注入 settingsUI（字体档位即时生效）');
     const settings = readFileSync(new URL('../../src/settings/settings-ui.ts', import.meta.url), 'utf8');

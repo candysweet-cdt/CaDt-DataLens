@@ -1,4 +1,14 @@
 import 'katex/dist/katex.min.css';
+import {DocService} from './shell/doc-service.ts';
+import {createMenuItems} from './shell/menu-items.ts';
+import {createAppMiscActions} from './shell/app-action-misc.ts';
+import {createAppPluginAgentActions} from './shell/app-action-plugin-agent.ts';
+import {createAppSessionActivityActions} from './shell/app-action-session-activity.ts';
+import {createAppSettingsActions} from './shell/app-action-settings.ts';
+import {createAppBrowserMemoActions} from './shell/app-action-browser-memo.ts';
+import {createAppViewActions} from './shell/app-action-view.ts';
+import {createAppTabActions} from './shell/app-action-tabs.ts';
+import {createAppReadActions} from './shell/app-action-read.ts';
 import {createDevWindowModes} from './shell/dev-window-modes.ts';
 import {createStructureTreeActions} from './editor/structure-tree-actions.ts';
 import {installWindowCloseHandlers} from './shell/window-close.ts';
@@ -484,9 +494,7 @@ async function refreshLogPath() {
 
 // DOM 元素引用表（MB12）：shell/dom-refs.ts
 
-let editor = null;
-let file = null;
-let docs = [];
+const docSvc = new DocService();
 let docSeq = 0;
 let autoSaveTimer = 0;
 let explorer = null;
@@ -573,7 +581,6 @@ let aiGroupSidebar = null;
 let aiGroupView = null;
 let aiGroupMemberView = null;
 let openGroupMemberTabHook = null;
-let closedTabs = [];
 
 // 应用操作桥：AI 面板 app_control 工具的执行端（仅当前窗口，语义化动作，不模拟 DOM 事件）。
 // 设置项 schema 白名单（MB12）：core/setting-rules.ts
@@ -597,8 +604,8 @@ const APP_SCREENSHOT_AREAS = {
 // 依赖一律传函数（不是 getter 属性）：docs / file / aiPanel 等是后面的 let，findDocByPath
 // 定义在更下方，延迟求值才不踩 TDZ、不拍快照（见该模块文件头的踩坑说明）。
 const appActionMod = createAppActionContext({
-    docs: () => docs,
-    file: () => file,
+    docs: () => docSvc.docs,
+    file: () => docSvc.file,
     findDocByPath: (path) => findDocByPath(path),
     currentRoot: () => currentRoot(),
     aiPanel: () => aiPanel,
@@ -620,937 +627,46 @@ async function runAppAction(action, params, scope, callerSessionId, requestActio
     const regAction = appActionRegistry.get(String(action || '').trim());
     if (regAction) return regAction(p, {scope: actionScope, callerSessionId, requestActionApproval});
     switch (String(action || '').trim()) {
-        case 'get_state': {
-            const aiOpen = !!(aiPanel && aiPanel.isOpen && aiPanel.isOpen());
-            return {
-                workspace: workspaceFolder || null,
-                activeFile: appActionDocInfo(file),
-                tabs: docs.map((doc, index) => ({index, ...appActionDocInfo(doc), active: doc === file})),
-                editorGroups: editorGroupsMod.groupSnapshot(),
-                closedTabsCount: closedTabs.length,
-                sidebar: {visible: !!settings.showSidebar, view: currentSidebarView()},
-                terminal: {open: !!(terminalUI && terminalUI.open), view: getDockView()},
-                aiPanel: {
-                    open: aiOpen,
-                    mode: aiPanel && aiPanel.getMode ? aiPanel.getMode() : '',
-                    sessions: aiPanel && aiPanel.bridgeListSessionsBrief ? aiPanel.bridgeListSessionsBrief(callerSessionId) : [],
-                    workspaces: aiPanel && aiPanel.bridgeListWorkspaces ? aiPanel.bridgeListWorkspaces() : [],
-                },
-                theme: settings.theme,
-                codeStyle: settings.codeStyle || CODE_STYLE_AUTO,
-                iconTheme: settings.iconTheme || 'opensource',
-                fullscreen: !!rtFullscreen,
-                alwaysOnTop: !!settings.alwaysOnTop,
-                readOnlyMode: !!settings.readOnlyMode,
-                // click 坐标口径：可视区是 CSS 像素，截图是物理像素（÷ dpr）
-                viewport: {width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1},
-            };
-        }
-        case 'get_settings': {
-            const all = JSON.parse(JSON.stringify(settings));
-            const keys = Array.isArray(p.keys) ? p.keys.map((key) => String(key)) : null;
-            if (!keys) return {values: all, writableKeys: Object.keys(APP_SETTING_RULES)};
-            const values = {};
-            const missing = [];
-            for (const key of keys) {
-                if (Object.prototype.hasOwnProperty.call(all, key)) values[key] = all[key];
-                else missing.push(key);
-            }
-            return {values, missing, writableKeys: Object.keys(APP_SETTING_RULES)};
-        }
-        case 'get_editor': {
-            const doc = appActionResolveDoc(p.target);
-            if (!doc) throw new Error('找不到文档：' + (p.target == null ? 'active' : p.target));
-            const text = appActionDocText(doc);
-            const detail = {
-                ...appActionDocInfo(doc),
-                path: doc.path || '',
-                active: doc === file,
-                enc: doc.enc || '',
-                eol: doc.eol || '',
-                hasBom: !!doc.hasBom,
-                size: Number(doc.size) || 0,
-                large: !!doc.large,
-                binary: !!doc.binary,
-                image: !!doc.image,
-                untitled: !!doc.untitled,
-                treeAvailable: !!doc.treeAvailable,
-                parseError: doc.parseError ? String((doc.parseError && doc.parseError.message) || doc.parseError) : '',
-                readOnly: isDocReadOnly(doc, settings),
-                tabReadOnly: isTabReadOnlyLocked(doc),
-                tabReadOnlyFixed: isTabReadOnlyFixed(doc),
-                lines: doc.binary ? 0 : (text ? text.split('\n').length : 0),
-                chars: doc.binary ? 0 : text.length,
-                cursor: null,
-                selection: null,
-            };
-            const caret = appActionDocCaret(doc);
-            detail.cursor = caret.cursor;
-            detail.selection = caret.selection;
-            detail.viewport = caret.viewport || null;
-            return detail;
-        }
-        case 'get_content': {
-            const doc = appActionResolveDoc(p.target);
-            if (!doc) throw new Error('找不到文档：' + (p.target == null ? 'active' : p.target));
-            if (doc.binary) throw new Error('二进制/图片文档没有文本内容；可改用 read_file 读取磁盘文件');
-            const text = appActionDocText(doc);
-            const allLines = text.split('\n');
-            const startLine = Math.max(1, Math.round(Number(p.startLine) || 1));
-            const endLine = p.endLine != null && p.endLine !== '' ? Math.max(startLine, Math.round(Number(p.endLine))) : 0;
-            const maxChars = Math.max(1000, Math.min(60000, Math.round(Number(p.maxChars) || 20000)));
-            let content = endLine ? allLines.slice(startLine - 1, endLine).join('\n') : text;
-            let truncated = endLine ? endLine < allLines.length : text.length > maxChars;
-            if (content.length > maxChars) {
-                content = content.slice(0, maxChars);
-                truncated = true;
-            }
-            return {
-                name: doc.name,
-                path: doc.path || '',
-                dirty: !!doc.dirty,
-                totalLines: allLines.length,
-                totalChars: text.length,
-                startLine,
-                endLine: endLine || undefined,
-                truncated,
-                content,
-            };
-        }
-        // get_git / get_ai / get_explorer / get_plugins / get_terminal 五个只读快照动作已迁
-        // shell/app-action-context.js 的 createAppStateActions（tool-action-registry P3 批3），
-        // 经构造区 appActionRegistry 查表直达。
-        case 'get_storage': {
-            // 只读占用统计（设置 → 存储与清理 同一份 StorageScan）；清理仍由用户操作
-            if (typeof backend.StorageScan !== 'function') throw new Error('当前版本不支持存储扫描');
-            const report = (await backend.StorageScan(workspaceFolder || '')) || {};
-            const items = (report.items || [])
-                .filter((item) => item && item.exists)
-                .map((item) => ({
-                    id: item.id,
-                    label: item.label,
-                    kind: item.kind,
-                    scope: item.scope,
-                    bytes: Number(item.bytes) || 0,
-                    files: Number(item.files) || 0,
-                    entries: Number(item.entries) || 0,
-                    approx: !!item.approx,
-                    note: item.note || '',
-                }))
-                .sort((a, b) => b.bytes - a.bytes);
-            return {
-                tiles: report.tiles || [],
-                cacheBytes: Number(report.cacheBytes) || 0,
-                dataBytes: Number(report.dataBytes) || 0,
-                truncated: !!report.truncated,
-                pending: report.pending || [],
-                scannedAt: Number(report.scannedAt) || 0,
-                items: items.slice(0, 120),
-                note: '只读统计；清除缓存 / 送回收站 / 自动清理参数仍由用户在 设置 → 存储与清理 操作',
-            };
-        }
-        case 'open_file': {
-            const target = String(p.path || '').trim();
-            if (!target) throw new Error('open_file 需要 path');
-            await openPathsHere([target], {readOnly: !!p.readOnly});
-            const doc = findDocByPath(target);
-            if (!doc) throw new Error('打开失败或文件不存在：' + target);
-            return {opened: appActionDocInfo(doc), tabs: docs.length};
-        }
-        case 'open_folder': {
-            const dir = String(p.dir || '').trim();
-            if (!dir) throw new Error('open_folder 需要 dir');
-            openFolderWorkspace(dir);
-            return {workspace: workspaceFolder || dir};
-        }
-        case 'activate_tab': {
-            const doc = appActionResolveDoc(activateTabRefOf(p)); // id > index > path，id 按 data-doc-id 精确 reveal
-            if (!doc) throw new Error('找不到标签：' + activateTabMissingText(p));
-            await activateDoc(doc); if (p.id != null && editorGroupsMod.revealTabById) editorGroupsMod.revealTabById(doc.id);
-            return {active: appActionDocInfo(file)};
-        }
-        case 'close_tab': {
-            const target = p.target == null ? 'active' : p.target;
-            if (target === 'all') {
-                closeDocsWithConfirm(docs.slice(), '关闭全部标签页？未保存的修改将丢弃。');
-                return {closing: 'all', count: docs.length};
-            }
-            if (target === 'unmodified') {
-                const list = docs.filter((doc) => !doc.dirty);
-                closeDocsWithConfirm(list.slice(), '关闭全部未修改标签页？');
-                return {closing: 'unmodified', count: list.length};
-            }
-            const doc = appActionResolveDoc(target);
-            if (!doc) throw new Error('找不到标签：' + target);
-            const info = appActionDocInfo(doc);
-            requestCloseDoc(doc);
-            return {closing: info, note: info.dirty ? '该标签有未保存修改，已弹出确认框等待用户选择' : '已关闭'};
-        }
-        case 'reopen_closed_tab': {
-            reopenClosedTab();
-            return {active: appActionDocInfo(file)};
-        }
-        case 'move_tab': {
-            const src = appActionResolveDoc(p.source);
-            const dst = appActionResolveDoc(p.target);
-            if (!src || !dst) throw new Error('move_tab 需要 source 与 target（索引或路径）');
-            if (src === dst) throw new Error('source 与 target 是同一标签');
-            const group = groupOfDoc(src.id);
-            if (!group || !group.docIds.includes(dst.id)) throw new Error('两个标签不在同一分栏，无法移动');
-            moveTabInGroup(group.id, src.id, dst.id, p.before !== false);
-            return {order: groupDocs(group).map((doc) => doc.name)};
-        }
-        // —— 编辑器分组（完整分组操作）：索引 0 起或分组 id（g12）都能定位 ——
-        case 'split_open': {
-            // 两个文件左右（或上下）并排：先都开在当前组，再把右侧标签拆到新组
-            const rawPaths = Array.isArray(p.paths) ? p.paths : [p.left, p.right];
-            const paths = rawPaths.map((item) => appActionWorkspacePath(item)).filter(Boolean);
-            if (paths.length !== 2) throw new Error('split_open 需要 paths: [左文件, 右文件]（或 left / right）');
-            if (paths[0].replace(/\\/g, '/').toLowerCase() === paths[1].replace(/\\/g, '/').toLowerCase()) {
-                throw new Error('两个路径相同');
-            }
-            if (!currentRoot()) throw new Error('没有打开工作区');
-            await openPathsHere(paths, {});
-            const leftDoc = findDocByPath(paths[0]);
-            const rightDoc = findDocByPath(paths[1]);
-            if (!leftDoc || !rightDoc) {
-                throw new Error('文件未全部打开（检查路径是否存在）：' + paths.filter((path) => !findDocByPath(path)).join(' / '));
-            }
-            // 已经分属不同分组：无需再拆，直接报现状
-            const leftGroup = editorGroupsMod.groupOfDoc(leftDoc.id);
-            const rightGroup = editorGroupsMod.groupOfDoc(rightDoc.id);
-            if (leftGroup && rightGroup && leftGroup.id !== rightGroup.id) {
-                return {split: {ok: true, already: true}, groups: editorGroupsMod.groupSnapshot()};
-            }
-            const result = editorGroupsMod.splitDocToGroup(rightDoc.id, p.side || 'right');
-            if (!result.ok) throw new Error(result.error || '拆分失败');
-            return {split: result, groups: editorGroupsMod.groupSnapshot()};
-        }
-        case 'split_editor': {
-            const doc = appActionResolveDoc(p.target);
-            if (!doc) throw new Error('找不到要拆分的标签：' + (p.target == null ? 'active' : p.target));
-            const result = editorGroupsMod.splitDocToGroup(doc.id, p.side || 'right');
-            if (!result.ok) throw new Error(result.error || '拆分失败');
-            return {split: result, groups: editorGroupsMod.groupSnapshot()};
-        }
-        case 'move_tab_to_group': {
-            const doc = appActionResolveDoc(p.target);
-            if (!doc) throw new Error('找不到标签：' + (p.target == null ? 'active' : p.target));
-            if (p.group == null || p.group === '') throw new Error('move_tab_to_group 需要 group（索引或分组 id，见 get_state 的 editorGroups）');
-            const result = editorGroupsMod.moveDocToGroup(doc.id, p.group);
-            if (!result.ok) throw new Error(result.error || '移动失败');
-            return {moved: result.group, groups: editorGroupsMod.groupSnapshot()};
-        }
-        case 'focus_editor_group': {
-            if (p.group == null || p.group === '') throw new Error('focus_editor_group 需要 group（索引或分组 id）');
-            const result = editorGroupsMod.focusEditorGroup(p.group);
-            if (!result.ok) throw new Error(result.error || '切换失败');
-            return {focused: {index: result.index, id: result.id}, groups: editorGroupsMod.groupSnapshot()};
-        }
-        case 'merge_editor_groups': {
-            const result = editorGroupsMod.mergeEditorGroup(p.group, p.into);
-            if (!result.ok) throw new Error(result.error || '合并失败');
-            return {merged: result.group, groups: editorGroupsMod.groupSnapshot()};
-        }
-        case 'set_view': {
-            const mode = String(p.mode || '').trim();
-            if (!mode) throw new Error('set_view 需要 mode');
-            if (!file || !editor) throw new Error('当前没有打开的文件');
-            switchMode(mode);
-            return {activeFile: appActionDocInfo(file), mode: file.mode || currentMode};
-        }
-        case 'goto_line': {
-            const line = Math.round(Number(p.line));
-            if (!line || line < 1) throw new Error('goto_line 需要正整数 line');
-            if (!file) throw new Error('当前没有打开的文件');
-            if (file.binary) throw new Error('当前文档是二进制或图片文件，没有行号可定位');
-            const column = Math.max(0, Math.round(Number(p.column) || 0));
-            const landed = await selectLineInDoc(file, line, column);
-            if (!landed) throw new Error('当前文档不支持按行定位（该视图没有行号）');
-            const result = {file: file.name, line: landed.line, column: landed.column};
-            if (landed.clamped) {
-                result.requestedLine = landed.requestedLine;
-                if (landed.requestedColumn && landed.requestedColumn !== landed.column) {
-                    result.requestedColumn = landed.requestedColumn;
-                }
-                result.note = '请求位置超出范围（共 ' + landed.lineCount + ' 行），已定位到第 ' + landed.line + ' 行';
-            }
-            return result;
-        }
-        // ===== 书签（跨文件行书签；执行体拆到 editor/bookmark-actions.js，phase4 M2）=====
-        case 'list_bookmarks': {
-            return bookmarkActions.listBookmarks();
-        }
-        case 'add_bookmark': {
-            return bookmarkActions.addBookmark(p);
-        }
-        case 'remove_bookmark': {
-            return bookmarkActions.removeBookmark(p);
-        }
-        case 'clear_bookmarks': {
-            return bookmarkActions.clearBookmarks(p);
-        }
-        case 'goto_bookmark': {
-            return bookmarkActions.gotoBookmark(p);
-        }
-        case 'toggle_sidebar': {
-            toggleSidebarView(['files', 'git', 'structure', 'chats'].includes(p.view) ? p.view : settings.sidebarView || 'files');
-            return {sidebar: {visible: !!settings.showSidebar, view: currentSidebarView()}};
-        }
-        case 'set_sidebar_view': {
-            if (!['files', 'git', 'structure'].includes(p.view)) throw new Error('set_sidebar_view 需要 view = files / git / structure');
-            switchSidebarView(p.view);
-            if (!settings.showSidebar) {
-                settings.showSidebar = true;
-                applySettings();
-            }
-            return {sidebar: {visible: !!settings.showSidebar, view: currentSidebarView()}};
-        }
-        case 'toggle_terminal': {
-            toggleDockView('terminal');
-            return {terminal: {open: !!(terminalUI && terminalUI.open), view: getDockView()}};
-        }
-        case 'set_dock_view': {
-            // 底部面板切换内容（terminal / debug / run / graph）；面板收起时一并打开
-            const view = String(p.view || '').trim().toLowerCase();
-            if (!['terminal', 'debug', 'run', 'graph'].includes(view)) {
-                throw new Error('view 只能是 terminal / debug / run / graph');
-            }
-            setDockView(view);
-            applyDockView();
-            if (terminalUI && !terminalUI.open) toggleTerminalPanel(true);
-            return {terminal: {open: !!(terminalUI && terminalUI.open), view: getDockView()}};
-        }
-        case 'open_browser_tab': {
-            const doc = openBrowserTab(p.url || 'about:blank', p.profileKey || '');
-            // 必须等 Go 侧 WebView2 创建完成再返回：否则 AI 拿到 id 立刻 BrowserNavigate，
-            // 两个绑定调用在 Go 侧并发排队，导航先到就报「浏览器标签页不存在或未就绪」，
-            // 模型只能重试一次，白烧一轮工具调用（2026-11-16）。失败会原样抛出。
-            if (doc && doc.browserOpenPromise) await doc.browserOpenPromise;
-            return {browserTab: {id: doc.id, name: doc.name, url: doc.browserUrl}};
-        }
-        case 'adopt_browser_tab': {
-            // 把用户手动打开的浏览器标签交给当前 AI 会话：全档必弹高危审批卡（含完全权限），
-            // 一次性授权、不写长期放行规则。批准后只回标签信息，会话身份由 ai-panel 落盘。
-            const doc = appActionFindBrowserDoc(p);
-            if (typeof requestActionApproval !== 'function') {
-                throw new Error('接管浏览器标签需要用户在界面审批；当前调用没有审批通道，拒绝执行');
-            }
-            const url = doc.browserUrl || '';
-            const reason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 300) : '';
-            // 文案与风险在 ai/security/ai-action-specs.js 的注册表里（P4 第 2 步）
-            const answer = await requestActionApproval(buildActionApprovalSpec('adopt_browser_tab', {
-                url, name: doc.name, id: doc.id, reason,
-            }));
-            if (answer.error) throw new Error('接管浏览器标签审批失败：' + answer.error);
-            if (!answer.approved) {
-                return {adopted: false, message: answer.cancelled ? '用户已停止生成，未接管浏览器标签。' : '用户拒绝了接管请求：未接管浏览器标签。'};
-            }
-            return {adopted: true, browserTab: {id: doc.id, name: doc.name, url}};
-        }
-        case 'close_browser_tab': {
-            if (p.protectedId != null && p.protectedId !== '') {
-                const protectedDoc = docs.find((d) => d.browser && d.id === p.protectedId);
-                if (protectedDoc) throw new Error('这是你交给 AI 的浏览器标签页，AI 不能关闭，请手动关闭');
-            }
-            const target = docs.find((d) => d.browser && (d.id === p.id || d.name === p.name || d.browserUrl === p.url));
-            if (!target) throw new Error('未找到浏览器标签页');
-            closeDocNow(target, false);
-            return {closed: true};
-        }
-        // ===== 快捷便签（数据与变更通路在 bridge-memo-view 的 memoApi，AI 与界面同源）=====
-        case 'open_memo_panel': {
-            return {opened: true, message: memoApi.open(p.scope)};
-        }
-        case 'get_memo': {
-            return memoListResultOf(p.scope, await memoApi.list(p.scope, memoListFilterOf(p))); // 清单+贴图，整形在域模块
-        }
-        case 'add_memo': {
-            const tags = Array.isArray(p.tags) ? p.tags.map((t) => String(t)) : undefined;
-            return {result: await memoApi.add(p.scope, p.kind, p.block_id, String(p.text == null ? '' : p.text), tags, p.title)};
-        }
-        case 'update_memo': {
-            const patch = {};
-            if (p.title != null) patch.title = String(p.title);
-            if (p.text != null) patch.text = String(p.text);
-            if (p.kind != null) patch.kind = String(p.kind);
-            if (Array.isArray(p.tags)) patch.tags = p.tags.map((t) => String(t));
-            if (p.index != null) patch.index = Number(p.index);
-            return {result: await memoApi.update(p.scope, String(p.id == null ? '' : p.id), patch)};
-        }
-        case 'remove_memo': {
-            return {result: await memoApi.remove(p.scope, String(p.id == null ? '' : p.id))};
-        }
-        case 'toggle_ai_panel': {
-            if (!aiPanel) throw new Error('AI 面板未初始化');
-            if (p.open == null) aiPanel.toggle();
-            else aiPanel.open(!!p.open);
-            return {aiPanel: {open: !!(aiPanel.isOpen && aiPanel.isOpen())}};
-        }
-        case 'toggle_fullscreen': {
-            await toggleFullscreen();
-            return {fullscreen: !!rtFullscreen};
-        }
-        case 'toggle_always_on_top': {
-            toggleAlwaysOnTop();
-            return {alwaysOnTop: !!settings.alwaysOnTop};
-        }
-        case 'set_theme': {
-            if (!p.theme) throw new Error('set_theme 需要 theme');
-            setTheme(String(p.theme));
-            return {theme: settings.theme};
-        }
-        case 'open_settings': {
-            const pane = String(p.pane || 'general').trim() || 'general';
-            const rowId = String(p.row || '').trim();
-            if (rowId) {
-                const row = findSettingsRow(rowId);
-                if (!row) throw new Error('找不到设置行 id：' + rowId + '（先用 get_settings_tree 取 id）');
-                openSettingsAtRow(row.pane, row.rowEl || row.control);
-                return {opened: row.pane, row: row.id, title: row.title};
-            }
-            openSettings(pane);
-            return {opened: true, pane};
-        }
-        case 'open_app_page': {
-            const pageId = assertAppPageId(String(p.page_id || '').trim()); // 纯 id；宿主按当前工作区解析
-            const doc = openAppPageTab(pageId);
-            if (!doc) throw new Error('未知应用页面 id「' + pageId + '」。可用：' + APP_PAGES.map((page) => page.id).join(', '));
-            return {opened: true, page_id: pageId, id: doc.id};
-        }
-        case 'set_setting': {
-            const key = String(p.key || '').trim();
-            const rule = APP_SETTING_RULES[key];
-            if (!rule) {
-                throw new Error('不支持设置「' + key + '」。可写键：' + Object.keys(APP_SETTING_RULES).join(', '));
-            }
-            let value = p.value;
-            if (rule.type === 'bool') {
-                value = !!value;
-            } else if (rule.type === 'number') {
-                value = Math.round(Number(value));
-                if (!Number.isFinite(value) || value < rule.min || value > rule.max) {
-                    throw new Error(key + ' 需要数字 ' + rule.min + '–' + rule.max);
-                }
-            } else if (rule.type === 'enum') {
-                const num = Number(value);
-                const match = rule.values.some((v) => v === value) || (typeof value === 'string' && value !== '' && rule.values.includes(num));
-                if (!match) throw new Error(key + ' 仅支持：' + rule.values.join(' / '));
-                value = typeof rule.values[0] === 'number' ? num : value;
-            } else if (rule.type === 'theme') {
-                value = String(value || '').trim();
-                if (!themeRegistry.hasUiTheme(value)) {
-                    throw new Error('theme 仅支持：' + themeRegistry.listUiThemes().map((theme) => theme.id).join(' / '));
-                }
-            } else if (rule.type === 'codeStyle') {
-                value = String(value || CODE_STYLE_AUTO);
-                if (!themeRegistry.hasCodeTheme(value) && value !== CODE_STYLE_AUTO) {
-                    throw new Error('codeStyle 仅支持：auto / ' + themeRegistry.listCodeThemes().map((style) => style.id).join(' / '));
-                }
-            } else if (rule.type === 'iconTheme') {
-                value = String(value || '').trim();
-                if (!themeRegistry.hasIconTheme(value)) {
-                    throw new Error('iconTheme 仅支持：' + themeRegistry.listIconThemes().map((theme) => theme.id).join(' / '));
-                }
-            }
-            if (key === 'theme') {
-                setTheme(value);
-                return {key, value: settings.theme};
-            }
-            if (key === 'iconTheme') {
-                setIconTheme(value);
-                return {key, value: settings.iconTheme};
-            }
-            settings[key] = value;
-            applySettings();
-            return {key, value: settings[key]};
-        }
-        // —— 设置树：只读清单 + 按行 id 写入（中/高风险走动作审批；布局形态永久不可写）——
-        case 'get_settings_tree': {
-            const paneId = String(p.pane || '').trim();
-            const tree = buildSettingsTree();
-            if (!paneId) {
-                return {
-                    panes: tree.panes.map((pane) => ({
-                        id: pane.id, label: pane.label, group: pane.group, rowCount: pane.rows.length,
-                    })),
-                    note: '传 pane 查看该页的分组与行（id / 当前值 / 危险度 / 是否可写）',
-                };
-            }
-            const pane = tree.panes.find((item) => item.id === paneId);
-            if (!pane) throw new Error('未知设置页「' + paneId + '」；可用：' + tree.panes.map((item) => item.id).join(' / '));
-            const groups = [];
-            for (const row of pane.rows) {
-                let group = groups[groups.length - 1];
-                if (!group || group.name !== row.group) {
-                    group = {name: row.group, rows: []};
-                    groups.push(group);
-                }
-                group.rows.push(settingsRowSnapshot(row));
-            }
-            return {pane: {id: pane.id, label: pane.label, group: pane.group}, groups};
-        }
-        case 'set_setting_row': {
-            const row = findSettingsRow(String(p.id || ''));
-            if (!row) throw new Error('找不到设置行 id：' + p.id + '（先用 get_settings_tree 取 id）');
-            if (row.protected) throw new Error('该设置行只能由用户手动修改：' + row.title);
-            if (!row.settable) throw new Error('该设置行不可由 AI 写入：' + row.title + '（' + row.kind + '）');
-            const coerced = coerceSettingsValue(row.kind, row.control, p.value);
-            if (!coerced.ok) throw new Error(coerced.error);
-            const oldValue = describeSettingsValue(row.kind, row.control);
-            const newValue = describeSettingsInput(row.kind, row.control, coerced.value);
-            if (row.risk !== 'low') {
-                if (typeof requestActionApproval !== 'function') {
-                    throw new Error('该设置属于中/高风险，需要用户在界面审批；当前调用没有审批通道，拒绝执行');
-                }
-                const answer = await requestActionApproval(buildActionApprovalSpec('set_setting', {
-                    title: row.title,
-                    path: (row.paneLabel || row.pane) + (row.group ? ' / ' + row.group : '') + ' / ' + row.title + '（' + row.id + '）',
-                    oldValue,
-                    newValue,
-                    // 与原 normalizeActionApprovalSpec 的默认值一致：行没登记 risk 时按 medium
-                    risk: row.risk || 'medium',
-                    riskReason: row.riskReason,
-                    paneLabel: row.paneLabel || row.pane,
-                    locate: {pane: row.pane, row: row.id},
-                }));
-                if (!answer || !answer.approved) return {applied: false, denied: true, note: '用户拒绝了本次设置修改'};
-            }
-            applySettingsValue(row.kind, row.control, coerced.value);
-            return {applied: true, id: row.id, pane: row.pane, title: row.title, oldValue, newValue, risk: row.risk};
-        }
-        case 'cognition_toggle': {
-            // 认知索引启停（可选启用功能，默认关）：**无条件动作审批卡**——对齐生命周期钩子
-            // / worktree 的口径，不管什么权限档都弹，用户拍板后才写。设置树里该行登记为
-            // protected（settings-tree.js）：AI 的唯一写路径就是这张审批卡；手动开关走设置页。
-            const control = document.getElementById('ai-opt-cognition');
-            if (!control) throw new Error('当前版本没有认知索引设置项');
-            const enabled = p.enabled === undefined ? !control.checked : p.enabled === true;
-            const oldValue = control.checked ? '开启' : '关闭';
-            const newValue = enabled ? '开启' : '关闭';
-            if (typeof requestActionApproval !== 'function') {
-                throw new Error('cognition_toggle 需要用户在界面审批；当前调用没有审批通道，拒绝执行');
-            }
-            const answer = await requestActionApproval(buildActionApprovalSpec('cognition_toggle', {
-                enabled, oldValue, newValue,
-            }));
-            if (!answer || !answer.approved) return {applied: false, denied: true, note: '用户拒绝了本次认知索引' + (enabled ? '启用' : '关闭')};
-            applySettingsValue('switch', control, enabled);
-            return {applied: true, enabled, oldValue, newValue};
-        }
-        case 'request_desktop_control': {
-            // 会话级桌面控制授权：必须由 AI 面板在会话上下文里执行（要 session + 桌面控制状态 +
-            // pendingApprovals 审批通道）。ai-panel 的 app_control 分支已在分发前拦截并处理，
-            // 走到这里说明调用来自没有面板的宿主（悬浮窗 / 调试台），确定性拒绝。
-            throw new Error('request_desktop_control 只能由 AI 面板在当前会话内发起');
-        }
-        case 'get_session_stats': {
-            // 会话统计要读面板内存里的会话对象与上下文估算（含跨会话的锚点保存/还原），
-            // 只有 AI 面板能算；这里确定性拒绝，避免别的宿主返回「看起来像 0」的假数据。
-            throw new Error('get_session_stats 只能由 AI 面板在当前会话内发起');
-        }
-        case 'get_usage_stats': {
-            // 与 get_session_stats 同批：只读、由面板统一转发（口径与空态文案在
-            // session/ai-session-insight.js），面板外调用确定性拒绝，避免出现两套文案。
-            throw new Error('get_usage_stats 只能由 AI 面板在当前会话内发起');
-        }
-        case 'get_permissions': {
-            // 权限概览要读会话对象 + 项目规则 + 现场探针（decidePermission / 能力表），
-            // 只有面板能算；面板外调用确定性拒绝。
-            throw new Error('get_permissions 只能由 AI 面板在当前会话内发起');
-        }
-        case 'compact_session': {
-            // 压缩必须由面板登记到会话对象并在轮末执行（要 session + 审批通道 + 全局单例状态），
-            // 面板外调用确定性拒绝，避免出现「另一条压缩通道」绕过审批与 oneShot。
-            throw new Error('compact_session 只能由 AI 面板在当前会话内发起');
-        }
-        case 'get_health': {
-            // 自检要读会话运行时状态（流 / 队列 / 待批准 / 桌面控制会话开关），只有面板有；
-            // 面板外确定性拒绝，避免出现「另一份看起来像真的」健康报告。
-            throw new Error('get_health 只能由 AI 面板在当前会话内发起');
-        }
-        case 'get_activity': {
-            // 操作留痕只读查询：帮用户回忆「刚才做了什么」与排障。
-            if (!backend.ActivityRead) throw new Error('当前版本不支持操作记录');
-            const query = {
-                limit: Math.min(500, Math.max(1, Math.round(Number(p.limit) || 50))),
-                sinceTs: Number(p.sinceTs) || 0,
-                beforeTs: Number(p.beforeTs) || 0,
-                actions: Array.isArray(p.actions) ? p.actions.filter((a) => typeof a === 'string' && a) : [],
-                actor: String(p.actor || ''),
-                keyword: String(p.keyword || ''),
-            };
-            let parsed;
-            try {
-                parsed = JSON.parse(await backend.ActivityRead(JSON.stringify(query)));
-            } catch (e) {
-                throw new Error('操作记录读取失败：' + ((e && e.message) || e));
-            }
-            const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
-            if (!entries.length) {
-                return '最近没有匹配的操作记录（功能开关在 设置 → 操作记录；仅记录操作摘要，不记录内容）';
-            }
-            const lines = entries.map((entry) => {
-                const time = new Date(entry.ts || 0).toLocaleTimeString();
-                const target = entry.target ? ' → ' + entry.target : '';
-                const detail = entry.detail && Object.keys(entry.detail).length ? ' ' + JSON.stringify(entry.detail) : '';
-                return '[' + time + '] ' + (entry.actor || '?') + '/' + (entry.source || '?') + ' ' +
-                    (entry.action || '?') + target + detail;
-            });
-            return lines.join('\n') + (parsed.truncated ? '\n（结果超出上限被截断；可用 limit / sinceTs / keyword 缩小范围）' : '');
-        }
-        case 'get_patch': {
-            const doc = appActionResolveDoc(p.target);
-            if (!doc) throw new Error('找不到文档：' + (p.target == null ? 'active' : p.target));
-            if (!(doc.format && doc.format.patch)) throw new Error('目标标签不是 .patch / .diff：' + (doc.path || doc.name));
-            if (!doc.patchState || !doc.patchState.plan) {
-                await refreshPatchView(doc, patchViewContext());
-            }
-            const snap = patchViewSnapshot(doc);
-            if (snap) return snap;
-            const err = doc.patchState && doc.patchState.error;
-            if (err) throw new Error(err);
-            return {loaded: false, name: doc.name, path: doc.path || ''};
-        }
-        case 'patch_set_root': {
-            const doc = appActionResolveDoc(p.target);
-            if (!doc) throw new Error('找不到文档：' + (p.target == null ? 'active' : p.target));
-            if (!(doc.format && doc.format.patch)) throw new Error('目标标签不是 .patch / .diff：' + (doc.path || doc.name));
-            if (doc.patchReview) throw new Error('只读审阅文档不支持设置目标目录');
-            return setPatchTargetRoot(doc, patchViewContext(), p.root);
-        }
-        case 'patch_repreview': {
-            const doc = appActionResolveDoc(p.target);
-            if (!doc) throw new Error('找不到文档：' + (p.target == null ? 'active' : p.target));
-            if (!(doc.format && doc.format.patch)) throw new Error('目标标签不是 .patch / .diff：' + (doc.path || doc.name));
-            if (doc.patchReview) throw new Error('只读审阅文档不做预检');
-            return repreviewPatchView(doc, patchViewContext(), {ignoreWhitespace: p.ignoreWhitespace, allowOffset: p.allowOffset});
-        }
+        // get_state / get_settings / get_editor / get_content / get_storage 五个只读快照动作
+        // 已迁 shell/app-action-read.ts 的 createAppReadActions（MB7a），经构造区 appActionRegistry 查表直达。
+        // open_file / open_folder / activate_tab / close_tab / reopen_closed_tab / move_tab /
+        // split_open / split_editor / move_tab_to_group / focus_editor_group / merge_editor_groups
+        // 十一个文件/标签动作已迁 shell/app-action-tabs.ts 的 createAppTabActions（MB7b）。
+        // set_view / goto_line / 五个书签动作 / toggle_sidebar / set_sidebar_view /
+        // toggle_terminal / set_dock_view 十一个视图导航动作已迁
+        // shell/app-action-view.ts 的 createAppViewActions（MB7c）。
+        // open_browser_tab / adopt_browser_tab / close_browser_tab + 五个快捷便签动作
+        // 八个 case 已迁 shell/app-action-browser-memo.ts 的 createAppBrowserMemoActions（MB7d）。
+        // toggle_ai_panel / toggle_fullscreen / toggle_always_on_top / set_theme / open_settings /
+        // open_app_page / set_setting / get_settings_tree / set_setting_row / cognition_toggle /
+        // request_desktop_control 十一个面板/设置动作已迁 shell/app-action-settings.ts（MB7e）。
+        // get_session_stats / get_usage_stats / get_permissions / compact_session / get_health
+        // + get_activity / get_patch / patch_set_root / patch_repreview 九个动作已迁
+        // shell/app-action-session-activity.ts 的 createAppSessionActivityActions（MB7f）。
         // ai_* 会话管理四动作（ai_new_session / ai_set_session_group / ai_switch_session /
         // ai_rename_session）已迁 ai/session/ai-session-app-actions.js 的 createSessionAppActions
         // （tool-action-registry P3 批2），经构造区 appActionRegistry 查表直达。
         // —— 插件安装 / 卸载（第三方代码，按权限档与来源走审批；卸载永久删除恒审批）——
-        case 'install_plugin': {
-            if (typeof backend.InstallPluginFromUrl !== 'function') throw new Error('当前版本不支持安装插件');
-            let url = String(p.url || '').trim();
-            let marketItem = null;
-            if (!url) {
-                const name = String(p.name || '').trim();
-                if (!name) throw new Error('install_plugin 需要 name（官方市场插件名）或 url（仓库地址）');
-                marketItem = await appActionInstallUrlFromName(name);
-                url = String(marketItem.url || '').trim();
-                if (!url) throw new Error('市场条目缺少仓库地址：' + name);
-            }
-            const official = isOfficialPluginSource(url);
-            const route = pluginInstallRoute(actionScope, official);
-            if (route === 'deny') throw new Error('只读权限档不能安装插件');
-            if (route === 'approve') {
-                if (typeof requestActionApproval !== 'function') {
-                    throw new Error('安装该插件需要用户在界面审批；当前调用没有审批通道，拒绝执行');
-                }
-                const answer = await requestActionApproval(buildActionApprovalSpec('install_plugin', {
-                    label: (marketItem && marketItem.name) || url,
-                    url,
-                    official,
-                    marketName: (marketItem && marketItem.name) || '',
-                    version: (marketItem && marketItem.version) || '',
-                }));
-                if (!answer || !answer.approved) return {installed: false, denied: true, note: '用户拒绝了本次插件安装'};
-            }
-            const installed = await backend.InstallPluginFromUrl(url);
-            Promise.resolve().then(() => loadPlugins(backend)).catch(() => {});
-            activityLog.log('plugin.change', (installed && (installed.id || installed.name)) || url, {op: 'install-url'});
-            return {
-                installed: {
-                    id: (installed && installed.id) || '',
-                    name: (installed && installed.name) || '',
-                    version: (installed && installed.version) || '',
-                },
-                official,
-                approval: route,
-            };
-        }
-        case 'uninstall_plugin': {
-            if (typeof backend.DeletePlugin !== 'function') throw new Error('当前版本不支持删除插件');
-            const id = String(p.id || '').trim();
-            if (!id) throw new Error('uninstall_plugin 需要 id（见 get_plugins）');
-            const installed = (typeof backend.GetPlugins === 'function' ? (await backend.GetPlugins()) : []) || [];
-            const hit = installed.find((plugin) => plugin && plugin.id === id);
-            if (!hit) throw new Error('找不到已安装插件：' + id + '（用 get_plugins 查看）');
-            const route = pluginUninstallRoute(actionScope);
-            if (route === 'deny') throw new Error('只读权限档不能卸载插件');
-            if (route === 'approve') {
-                if (typeof requestActionApproval !== 'function') {
-                    throw new Error('卸载插件需要用户在界面审批；当前调用没有审批通道，拒绝执行');
-                }
-                const answer = await requestActionApproval(buildActionApprovalSpec('uninstall_plugin', {
-                    id, name: hit.name || '', version: hit.version || '',
-                }));
-                if (!answer || !answer.approved) return {uninstalled: false, denied: true, note: '用户拒绝了本次插件卸载'};
-            }
-            await backend.DeletePlugin(id);
-            Promise.resolve().then(() => loadPlugins(backend)).catch(() => {});
-            activityLog.log('plugin.change', id, {op: 'uninstall'});
-            return {uninstalled: {id, name: hit.name || id}, approval: route};
-        }
-        // —— 智能体（群聊成员）：get_agents 只读快照 / create_agent 代建 ——
-        // 智能体存 ai-config.json 的 agents[]（面板 aiGroupApi 持有配置与持久化）
-        case 'get_agents': {
-            return appActionAgentSnapshot();
-        }
-        case 'create_agent': {
-            const config = appActionAIConfig();
-            const name = String(p.name == null ? '' : p.name).trim();
-            if (!name) throw new Error('create_agent 需要 name');
-            const resolved = resolveModelByKeyword(config.profiles, p.model);
-            if (!resolved.ok) {
-                if (resolved.reason === 'ambiguous') {
-                    throw new Error('模型名有多个匹配，请用「账号名/模型名」明确一个：' +
-                        resolved.candidates.map((c) => c.label + '（' + c.account + '）').join('；'));
-                }
-                if (resolved.reason === 'empty') throw new Error('create_agent 需要 model（可用模型见 get_agents 的 models）');
-                const options = listModelOptions(config.profiles);
-                throw new Error('找不到模型：' + p.model + '；可用模型：' +
-                    (options.map((o) => o.label).join('、') || '（暂无，先在 设置 → AI → 模型 添加账号与模型）'));
-            }
-            const result = agentsUpsert(config.agents || [], {
-                name,
-                modelRef: resolved.option.ref,
-                role: p.role,
-                group: p.group,
-                personaText: p.persona,
-                replyStyle: p.style,
-                temperature: p.temperature,
-                chair: p.chair === true,
-                slowTier: p.slowTier === true,
-                enabled: p.enabled !== false,
-                color: p.color,
-            }, () => aiNowId('agent-'));
-            if (!result.ok) throw new Error(result.error);
-            if (aiPanel && aiPanel.aiGroupApi) aiPanel.aiGroupApi.saveConfig();
-            // 智能体应用页标签开着就即时重绘（saveAIConfig 不广播，判法同 schedules-changed 订阅先例）
-            const agentsDoc = docs.find((d) => d && d.appPage === 'agents');
-            if (agentsDoc && agentsDoc.appPageRoot && agentsDoc.appPageRoot.isConnected
-                && aiPanel && typeof aiPanel.bridgeRefreshAgents === 'function') {
-                aiPanel.bridgeRefreshAgents();
-            }
-            return {
-                created: {
-                    id: result.agent.id,
-                    name: result.agent.name,
-                    model: resolved.option.label,
-                    role: result.agent.role,
-                    group: result.agent.group,
-                    chair: result.agent.chair,
-                    enabled: result.agent.enabled,
-                },
-                note: '已创建智能体；人设/角色可在 应用页面 → 智能体 再编辑，或直接在「新建群聊」里选用它',
-            };
-        }
-        // —— 群聊（AI 代建）：成员/主持人按 id 或名字定位（纯函数在 ai-group-model），
-        // 校验与落盘复用群聊运行时 createGroup（与「新建群聊」弹窗同一条路径）——
-        case 'create_group': {
-            if (!aiGroupRuntime) throw new Error('群聊运行时未初始化');
-            const config = appActionAIConfig();
-            const draft = buildGroupDraft({agents: config.agents || [], params: p});
-            if (!draft.ok) throw new Error(draft.error);
-            const result = await aiGroupRuntime.createGroup(draft.spec);
-            if (!result.ok) throw new Error(result.error || '群聊创建失败');
-            const group = aiGroupRuntime.groupById(result.id);
-            return {
-                created: {
-                    id: result.id,
-                    title: (group && group.meta && group.meta.title) || draft.spec.title || '未命名群聊',
-                    mode: draft.spec.mode,
-                    goal: draft.spec.goal,
-                    members: draft.members.map((member) => member.name),
-                    chair: draft.chair,
-                    rounds: draft.spec.maxRounds,
-                },
-                note: '群聊已创建并在内容区标签页打开；讨论不会自动开始——由用户点「开始讨论」或发第一条消息触发（会真实调用成员模型），不要声称讨论已开始',
-            };
-        }
-        // —— 群聊只读列表 / 用户身份发言（发言会触发成员模型调用，计划模式在面板侧拦截）——
-        case 'get_groups': {
-            if (!aiGroupRuntime) throw new Error('群聊运行时未初始化');
-            const query = String(p.id || p.title || '').trim();
-            if (!query) return {groups: (aiGroupRuntime.groupList() || []).map(appActionGroupBrief)};
-            const meta = appActionResolveGroup(query);
-            const brief = appActionGroupBrief(meta);
-            return {
-                group: {
-                    ...brief,
-                    minutesText: meta.minutes && meta.minutes.text ? String(meta.minutes.text).slice(0, 4000) : '',
-                },
-            };
-        }
-        case 'send_group_message': {
-            if (!aiGroupRuntime) throw new Error('群聊运行时未初始化');
-            const meta = appActionResolveGroup(p.id || p.title);
-            const text = String(p.text == null ? '' : p.text).trim();
-            if (!text) throw new Error('send_group_message 需要 text');
-            const result = await aiGroupRuntime.sendUserMessage(meta.id, text);
-            if (!result.ok) throw new Error(result.error || '发送失败');
-            return {
-                sent: {group: meta.title || meta.id, groupId: meta.id, gid: result.gid},
-                note: '已作为用户消息发出；自由聊天会唤醒成员（真实模型调用），讨论中会进入点名队列',
-            };
-        }
-        case 'flash': {
-            const message = String(p.message || '').trim();
-            if (!message) throw new Error('flash 需要 message');
-            flash(message, !!p.isError);
-            return {shown: true};
-        }
-        case 'refresh_explorer': {
-            if (explorer && explorer.refresh) explorer.refresh();
-            return {refreshed: true};
-        }
-        case 'reveal_in_explorer': {
-            // 在文件树里展开并选中指定路径（缺省当前活动文件）
-            if (!explorer || typeof explorer.revealPath !== 'function') throw new Error('文件树未初始化');
-            const raw = String(p.path || '').trim() || (file && file.path) || '';
-            if (!raw) throw new Error('reveal_in_explorer 需要 path（当前没有活动文件）');
-            if (!currentRoot()) throw new Error('没有打开工作区');
-            const target = appActionWorkspacePath(raw);
-            if (!settings.showSidebar) toggleSidebar(true);
-            switchSidebarView('files');
-            if (typeof explorer.setMode === 'function') explorer.setMode('tree', false);
-            // revealPath 自己会建树并对沿途逐层强制重读（新建的文件/目录也能找到），
-            // 不再先全量 refresh —— 那会把用户已展开的目录全部折叠。
-            const ok = await explorer.revealPath(target);
-            if (!ok) throw new Error('文件树展开失败：路径不在当前工作区或列表未加载：' + target);
-            return {revealed: target};
-        }
-        case 'type_text': {
-            // 模拟键盘输入（仅完全权限档）：输入到焦点元素或 target 选择器匹配的输入框
-            if (actionScope !== 'full') throw new Error('type_text 需要「完全权限」权限档');
-            const text = String(p.text == null ? '' : p.text);
-            if (!text) throw new Error('type_text 需要 text');
-            const target = appActionEditableTarget(p.target);
-            if (!target) throw new Error('找不到可输入目标：先聚焦输入框，或用 target 传选择器');
-            target.focus();
-            let ok = false;
-            try {
-                ok = document.execCommand('insertText', false, text);
-            } catch (e) {}
-            if (!ok) {
-                if (typeof target.selectionStart === 'number') {
-                    target.setRangeText(text, target.selectionStart, target.selectionEnd, 'end');
-                } else {
-                    target.value += text;
-                }
-                target.dispatchEvent(new Event('input', {bubbles: true}));
-            }
-            return {typed: text.length, target: target.id || target.name || 'activeElement'};
-        }
-        case 'press_key': {
-            // 模拟按键 / 组合键（仅完全权限档）：派发 keydown/keyup 并冒泡，可触发全局快捷键、对话框确认、Esc 关闭等
-            if (actionScope !== 'full') throw new Error('press_key 需要「完全权限」权限档');
-            const rawKey = String(p.key || '').trim();
-            if (!rawKey) throw new Error('press_key 需要 key（如 Enter / Escape / F3 / a / Ctrl+Shift+P）');
-            const spec = comboSpecFromText(rawKey);
-            if (!spec.ok) throw new Error(spec.error + '；收到的组合串：' + rawKey);
-            const target = appActionEditableTarget(p.target, true) || document.activeElement || document.body;
-            target.focus && target.focus();
-            appActionDispatchKey(target, spec);
-            return {
-                dispatched: spec.combo,
-                key: spec.key,
-                code: spec.code,
-                modifiers: spec.modifiers,
-                target: target.id || target.name || target.tagName || 'body',
-            };
-        }
-        case 'click': {
-            // 合成一次界面单击（仅完全权限档）：DOM 事件不移动系统鼠标，不产生真实用户激活
-            if (actionScope !== 'full') throw new Error('click 需要「完全权限」权限档');
-            const viewport = {width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1};
-            const selector = String(p.selector || '').trim();
-            let el = null;
-            let x = 0;
-            let y = 0;
-            if (selector) {
-                try {
-                    el = document.querySelector(selector);
-                } catch (e) {
-                    throw new Error('selector 无效：' + selector);
-                }
-                if (!el) throw new Error('找不到元素：' + selector);
-                try {
-                    el.scrollIntoView({block: 'center', inline: 'center'});
-                } catch (e) {}
-                const rect = el.getBoundingClientRect();
-                if (!(rect.width > 0 && rect.height > 0)) throw new Error('元素当前不可见：' + selector);
-                x = Math.round(Math.min(viewport.width - 1, Math.max(0, rect.left + rect.width / 2)));
-                y = Math.round(Math.min(viewport.height - 1, Math.max(0, rect.top + rect.height / 2)));
-            } else {
-                x = Math.round(Number(p.x));
-                y = Math.round(Number(p.y));
-                if (!Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) {
-                    throw new Error('click 需要数字坐标 x / y（CSS 像素，相对窗口可视区），或传 selector');
-                }
-                if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) {
-                    throw new Error('坐标超出可视区：(' + x + ', ' + y + ')，当前可视区 ' +
-                        viewport.width + '×' + viewport.height + ' CSS 像素（截图是物理像素，请除以 DPR=' + viewport.dpr + '）');
-                }
-                el = document.elementFromPoint(x, y);
-                if (!el) throw new Error('该坐标没有可点击元素：(' + x + ', ' + y + ')');
-            }
-            appActionDispatchClick(el, x, y);
-            const target = appActionDescribeNode(el);
-            return {
-                clicked: {x, y, target},
-                viewport,
-                note: '合成点击（isTrusted=false，不带用户激活）：依赖真实点击校验的行为可能无响应；结果用 screenshot 核对。' +
-                    (target && target.tag === 'iframe' ? '目标是 iframe 容器，页面内部请用 browser_click 系列。' : ''),
-            };
-        }
-        case 'screenshot': {
-            // 截取应用主窗口或指定板块（含 WebView2 与内嵌浏览器）；由 ai-panel 转成图片消息附加给模型
-            const area = String(p.area || 'full').trim().toLowerCase();
-            const spec = APP_SCREENSHOT_AREAS[area];
-            if (!spec) throw new Error('未知截图区域「' + area + '」；可用：' + Object.keys(APP_SCREENSHOT_AREAS).join(' / '));
-            if (!spec.selector) {
-                if (!backend.CaptureAppScreenshot) throw new Error('截图通道不可用（请重新构建或更新应用）');
-                const image = await backend.CaptureAppScreenshot();
-                if (!image || image.length < 50) throw new Error('截图数据为空');
-                return {image, mime: 'image/png', name: '应用截图'};
-            }
-            const el = document.querySelector(spec.selector);
-            if (!el) {
-                let hint = '';
-                if (area === 'ai') hint = '（AI 面板可能已弹出为独立窗口，先停靠回来）';
-                if (area === 'patch') hint = '（先在顶部视图切换里进入补丁视图）';
-                throw new Error('找不到板块：' + spec.label + hint);
-            }
-            const rect = el.getBoundingClientRect();
-            if (!(rect.width > 0 && rect.height > 0)) throw new Error('板块当前不可见：' + spec.label);
-            if (!backend.CaptureAppScreenshotRegion) throw new Error('区域截图通道不可用（请重新构建或更新应用）');
-            const dpr = window.devicePixelRatio || 1;
-            const image = await backend.CaptureAppScreenshotRegion(
-                Math.round(rect.left * dpr),
-                Math.round(rect.top * dpr),
-                Math.max(1, Math.round(rect.width * dpr)),
-                Math.max(1, Math.round(rect.height * dpr))
-            );
-            if (!image || image.length < 50) throw new Error('截图数据为空');
-            return {image, mime: 'image/png', name: '应用截图 · ' + spec.label};
-        }
+        // install_plugin / uninstall_plugin / get_agents / create_agent / create_group /
+        // get_groups / send_group_message 七个动作已迁
+        // shell/app-action-plugin-agent.ts 的 createAppPluginAgentActions（MB7g）。
+        // flash / refresh_explorer / reveal_in_explorer / type_text / press_key / click /
+        // screenshot 七个动作已迁 shell/app-action-misc.ts 的 createAppMiscActions（MB7h）；
+        // 至此 runAppAction 的 switch 只剩 default（未知动作报错），执行体全部在域 bundle。
         default:
             throw new Error('未知动作「' + action + '」');
     }
 }
 
 window.__lens = {
-    get editor() { return editor; },
-    get file() { return file; },
-    get docs() { return docs; },
-    get currentMode() { return currentMode; },
+    get editor() { return docSvc.editor; },
+    get file() { return docSvc.file; },
+    get docs() { return docSvc.docs; },
+    get currentMode() { return docSvc.currentMode; },
     get explorer() { return explorer; },
     get structurePanel() { return structurePanel; },
     get terminalUI() { return terminalUI; },
-    get closedTabs() { return closedTabs; },
+    get closedTabs() { return docSvc.closedTabs; },
     // 这些函数拆分到域模块后经 const 解构引入（不再有函数声明提升），
     // 这里必须用 getter 延迟求值，否则顶层急切求值会 TDZ
     get openConfirmDialog() { return openConfirmDialog; },
@@ -1561,8 +677,6 @@ window.__lens = {
     get setTheme() { return setTheme; },
     runAppAction,
 };
-let dirty = false;
-let currentMode = 'tree';
 let flashTimer = 0;
 let readingMode = null;
 
@@ -1795,13 +909,13 @@ if (!['split', 'preview', 'code', 'text'].includes(settings.formatSettings.markd
 // 纯运行时，deps 全 getter 延迟求值；创建后注入 settingsUI（切风格时 applyToAll）与 editorGroups（建编辑器时 applyTo）。
 const editorKeybindings = createEditorKeybindings({
     get settings() { return settings; },
-    get docs() { return docs; },
+    get docs() { return docSvc.docs; },
 });
 
 // 补全设置热生效：settings 变更（含跨窗广播）后对已开编辑器即时更新 live / 补挂
 // （镜像 editorKeybindings.applyToAll 的接线方式；启动时 docs 为空，无副作用）
 const applyCompletionSettingsToAllDocs = createApplyCompletionSettingsToAllDocs({
-  getDocs: () => docs, getSettings: () => settings,
+  getDocs: () => docSvc.docs, getSettings: () => settings,
 });
 
 const settingsUI = createSettingsUI({
@@ -1818,16 +932,16 @@ const settingsUI = createSettingsUI({
     get backend() { return backend; },
     get cancelAutoSave() { return cancelAutoSave; },
     get cjkFonts() { return cjkFonts; },
-    get currentMode() { return currentMode; },
+    get currentMode() { return docSvc.currentMode; },
     get defaultFormatSettings() { return defaultFormatSettings; },
     get developerMode() { return developerMode; },
-    get dirty() { return dirty; },
-    get docs() { return docs; },
-    get editor() { return editor; },
+    get dirty() { return docSvc.dirty; },
+    get docs() { return docSvc.docs; },
+    get editor() { return docSvc.editor; },
     get editorFonts() { return editorFonts; },
     get els() { return els; },
     get explorer() { return explorer; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get iconSvg() { return iconSvg; },
     get initAIPanel() { return initAIPanel; },
@@ -1927,7 +1041,7 @@ const {
 } = settingsUI;
 const writingUI = createWritingUI({
     set flashTimer(v) { flashTimer = v; },
-    set dirty(v) { dirty = v; },
+    set dirty(v) { docSvc.dirty = v; },
     set autoSaveTimer(v) { autoSaveTimer = v; },
     get nextCmdSeq() { return nextCmdSeq; },
     get activityLog() { return activityLog; },
@@ -1957,7 +1071,7 @@ const writingUI = createWritingUI({
     get cmdOutHandlers() { return cmdOutHandlers; },
     get copyText() { return copyText; },
     get countWords() { return countWords; },
-    get currentMode() { return currentMode; },
+    get currentMode() { return docSvc.currentMode; },
     get currentTheme() { return currentTheme; },
     get cursorPositionForDoc() { return cursorPositionForDoc; },
     // 状态栏 行:列 后追加光标处 JSONPath（JSON/JSONL；编排全在 editor/json-path-copy.js，wmDeps 经原型委托拿到）
@@ -1965,14 +1079,14 @@ const writingUI = createWritingUI({
     // 导航历史（editor/nav-history.js）：写作模式 jumpToPosition 也进栈（wmDeps 经原型委托拿到）
     get navCaptureOrigin() { return navHistory.captureOrigin; },
     get navRecordJump() { return navHistory.recordJump; },
-    get dirty() { return dirty; },
-    get docs() { return docs; },
-    get editor() { return editor; },
+    get dirty() { return docSvc.dirty; },
+    get docs() { return docSvc.docs; },
+    get editor() { return docSvc.editor; },
     get editorFonts() { return editorFonts; },
     get els() { return els; },
     get elsDialogs() { return elsDialogs; },
     get elsSettings() { return elsSettings; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flashTimer() { return flashTimer; },
     get getConfirmAction() { return getConfirmAction; },
     get getFormatSettings() { return getFormatSettings; },
@@ -2063,10 +1177,10 @@ const {
     writingFormatable,
 } = writingUI;
 const editorGroupsMod = createEditorGroups({
-    set currentMode(v) { currentMode = v; },
-    set dirty(v) { dirty = v; },
-    set file(v) { file = v; },
-    set editor(v) { editor = v; },
+    set currentMode(v) { docSvc.currentMode = v; },
+    set dirty(v) { docSvc.dirty = v; },
+    set file(v) { docSvc.file = v; },
+    set editor(v) { docSvc.editor = v; },
     set docSeq(v) { docSeq = v; },
     get activityLog() { return activityLog; },
     get aiPanel() { return aiPanel; },
@@ -2088,7 +1202,7 @@ const editorGroupsMod = createEditorGroups({
     get cancelAutoSave() { return cancelAutoSave; },
     get canSplitDoc() { return canSplitDoc; },
     get closeDialogs() { return closeDialogs; },
-    get closedTabs() { return closedTabs; },
+    get closedTabs() { return docSvc.closedTabs; },
     get closeFootPopover() { return closeFootPopover; },
     // 原生 select 的浮层增强（设置页同款触发器 + Portal 浮层），补丁视图的「应用模式」用它去掉浏览器原生外观
     get enhanceSelect() { return settingsUI.enhanceSelect; },
@@ -2105,15 +1219,15 @@ const editorGroupsMod = createEditorGroups({
     get CSV_COL_MIN_WIDTH() { return CSV_COL_MIN_WIDTH; },
     get CSV_ROW_NUM_WIDTH() { return CSV_ROW_NUM_WIDTH; },
     get ctxMenu() { return ctxMenu; },
-    get currentMode() { return currentMode; },
-    get dirty() { return dirty; },
-    get docs() { return docs; },
+    get currentMode() { return docSvc.currentMode; },
+    get dirty() { return docSvc.dirty; },
+    get docs() { return docSvc.docs; },
     get docSeq() { return docSeq; },
-    get editor() { return editor; },
+    get editor() { return docSvc.editor; },
     get editorLocale() { return editorLocale; },
     get els() { return els; },
     get explorer() { return explorer; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
     get fmtSize() { return fmtSize; },
@@ -2273,8 +1387,8 @@ const {
 } = editorGroupsMod;
 // app_control 书签动作执行体（phase4 M2）：编辑器域函数经 getter 活引用注入。
 const bookmarkActions = createBookmarkActions({
-    getDocs: () => docs,
-    getFile: () => file,
+    getDocs: () => docSvc.docs,
+    getFile: () => docSvc.file,
     findDocByPath,
     // openPaths / selectLineInDoc 在下方 docOpen 工厂才接线（TDZ 规避）：薄箭头延迟求值。
     openPaths: (...a) => openPaths(...a),
@@ -2301,11 +1415,11 @@ const structurePanelCtrl = createStructurePanelController({
     get copyStructureTree() { return copyStructureTree; },
     get createStructurePanel() { return createStructurePanel; },
     get ctxMenu() { return ctxMenu; },
-    get currentMode() { return currentMode; },
+    get currentMode() { return docSvc.currentMode; },
     get currentSidebarView() { return currentSidebarView; },
     get els() { return els; },
     get exportStructureTree() { return exportStructureTree; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get iconSvg() { return iconSvg; },
     get parseStructure() { return parseStructureWithOutline; },
     get selectLineInDoc() { return selectLineInDoc; },
@@ -2340,9 +1454,9 @@ const toggleStructureExportLineNums = (...a) => structurePanelCtrl.toggleStructu
 // —— 光标路径复制 + 导航历史（docs/unfinished-plans/json-cursor-path-copy.md / cursor-nav-history.md）——
 // 域逻辑全在 editor/ 兄弟模块（超线增量纪律），这里只接 deps 与两个宿主能力：取当前光标、执行跳转。
 const jsonPathCopy = createJsonPathCopy({
-    get file() { return file; },
-    get currentMode() { return currentMode; },
-    get editor() { return editor; },
+    get file() { return docSvc.file; },
+    get currentMode() { return docSvc.currentMode; },
+    get editor() { return docSvc.editor; },
     get textArea() { return textArea; },
     get structureTextForDoc() { return structureTextForDoc; },
     get copyText() { return copyText; },
@@ -2351,7 +1465,7 @@ const jsonPathCopy = createJsonPathCopy({
 
 // 导航条目采集/跳转（MB15）：editor/nav-history.ts 的 createNavCapture。
 const navCapture = createNavCapture({
-  getFile: () => file, getDocs: () => docs, findDocByPath,
+  getFile: () => docSvc.file, getDocs: () => docSvc.docs, findDocByPath,
   // openPaths/selectLineInDoc 来自 createDocOpen（在其后才解构），薄箭头延迟到调用时解析，避免 TDZ
   openPaths: (...a) => openPaths(...a), selectLineInDoc: (...a) => selectLineInDoc(...a),
 });
@@ -2376,14 +1490,14 @@ const editorMenus = createEditorMenus({
     get createScratchFile() { return createScratchFile; },
     get ctxMenu() { return ctxMenu; },
     set ctxMenu(v) { ctxMenu = v; },
-    get currentMode() { return currentMode; },
+    get currentMode() { return docSvc.currentMode; },
     get defaultFolderDir() { return defaultFolderDir; },
     get doRedo() { return doRedo; },
     get doUndo() { return doUndo; },
-    get docs() { return docs; },
-    get editor() { return editor; },
+    get docs() { return docSvc.docs; },
+    get editor() { return docSvc.editor; },
     get els() { return els; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get formatDocument() { return formatDocument; },
     get isDialogOpen() { return isDialogOpen; },
@@ -2409,8 +1523,8 @@ const editorMenus = createEditorMenus({
     get pickPreviewKind() { return pickPreviewKind; },
     get openLivePreview() {
         return () => {
-            if (!file || !file.path) return;
-            backend.OpenLivePreview(file.path).catch((e) => flash('打开实时预览窗失败：' + ((e && e.message) || e), true));
+            if (!docSvc.file || !docSvc.file.path) return;
+            backend.OpenLivePreview(docSvc.file.path).catch((e) => flash('打开实时预览窗失败：' + ((e && e.message) || e), true));
         };
     },
     get showMdPreviewMenu() { return showMdPreviewMenu; },
@@ -2449,15 +1563,15 @@ const explorerOps = createExplorerOps({
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
     get closeDocNow() { return closeDocNow; },
-    get closedTabs() { return closedTabs; },
-    set closedTabs(v) { closedTabs = v; },
+    get closedTabs() { return docSvc.closedTabs; },
+    set closedTabs(v) { docSvc.closedTabs = v; },
     get copyStructuredDir() { return copyStructuredDir; },
     get copyText() { return copyText; },
     get ctxMenu() { return ctxMenu; },
-    get docs() { return docs; },
+    get docs() { return docSvc.docs; },
     get explorer() { return explorer; },
     get exportStructuredDir() { return exportStructuredDir; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get fileClipboard() { return fileClipboard; },
     set fileClipboard(v) { fileClipboard = v; },
     get flash() { return flash; },
@@ -2531,7 +1645,7 @@ function closeReadingForEditor() {
 
 function findDocByPath(path) {
     const key = String(path || '').replace(/\\/g, '/').toLowerCase();
-    return docs.find((d) => String(d.path || '').replace(/\\/g, '/').toLowerCase() === key) || null;
+    return docSvc.docs.find((d) => String(d.path || '').replace(/\\/g, '/').toLowerCase() === key) || null;
 }
 
 // 运行配置的目标文件在某个标签里有未保存修改（磁盘目标运行前提示用）
@@ -2565,11 +1679,11 @@ const {openWithPluginImporter} = pluginImporter;
 
 // 文档打开族（MB3）：域逻辑在 shell/doc-open.ts，宿主状态经 getter 延迟求值。
 const docOpen = createDocOpen({
-  get file() { return file; },
-  get docs() { return docs; },
+  get file() { return docSvc.file; },
+  get docs() { return docSvc.docs; },
   get backend() { return backend; },
   get settings() { return settings; },
-  get currentMode() { return currentMode; },
+  get currentMode() { return docSvc.currentMode; },
   findDocByPath, flash, detectFormat, getFormatSettings,
   get openFolderSmart() { return openFolderSmart; },
   openWithPluginImporter, createDoc, isScratchPath, currentRoot,
@@ -2590,7 +1704,7 @@ const {
 // 口径：书签随会话快照只持久化打开中的标签页，聚合/增删只针对打开中的文档；
 // 动作里 path 指到未打开文件时先打开（add/goto），未打开文件的删除直接报错。
 function bookmarkOverviewForUI() {
-    return bookmarkOverview(docs);
+    return bookmarkOverview(docSvc.docs);
 }
 
 function openBookmarkList() {
@@ -2598,16 +1712,16 @@ function openBookmarkList() {
 }
 
 function clearDocBookmarksCurrent() {
-    if (!file) {
+    if (!docSvc.file) {
         flash('当前没有打开的文件');
         return;
     }
-    const count = clearDocBookmarks(file);
+    const count = clearDocBookmarks(docSvc.file);
     if (!count) {
         flash('当前文件没有书签');
         return;
     }
-    rememberDocView(file);
+    rememberDocView(docSvc.file);
     flash('已清除 ' + count + ' 个书签');
 }
 
@@ -2664,7 +1778,7 @@ const titlebarPopovers = createTitlebarPopovers({
     get baseNameOf() { return baseNameOf; },
     get els() { return els; },
     get elsDialogs() { return elsDialogs; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get fileIconSpec() { return fileIconSpec; },
     get flash() { return flash; },
     get gitRootDir() { return gitRootDir; },
@@ -2701,12 +1815,12 @@ const {
 const workspaceOpen = createWorkspaceOpen({
   get workspaceFolder() { return workspaceFolder; },
   set workspaceFolder(v) { workspaceFolder = v; },
-  get file() { return file; },
+  get file() { return docSvc.file; },
   get backend() { return backend; },
   get settings() { return settings; },
   get els() { return els; },
   get explorer() { return explorer; },
-  get editor() { return editor; },
+  get editor() { return docSvc.editor; },
   get structurePanel() { return structurePanel; },
   get aiPanel() { return aiPanel; },
   get mavenUi() { return mavenUi; },
@@ -2795,12 +1909,12 @@ function syncRunButtonState() {
         els.tbRun.dataset.tip = supported ? '运行配置「' + cfg.name + '」 (F5)'
             : '配置目标文件不支持运行：' + (targetName || cfg.file);
     } else {
-        const ro = isDocReadOnly(file, settings);
-        const supported = !!file && !file.binary && !file.large &&
-            !!RECIPES[extOf(file.name || file.path)] && !ro;
+        const ro = isDocReadOnly(docSvc.file, settings);
+        const supported = !!docSvc.file && !docSvc.file.binary && !docSvc.file.large &&
+            !!RECIPES[extOf(docSvc.file.name || docSvc.file.path)] && !ro;
         els.tbRun.disabled = !supported;
-        els.tbRun.dataset.tip = supported || !file ? '运行当前文件 (F5)'
-            : ro ? (isTabReadOnlyLocked(file) ? '本标签已只读，不执行代码' : '只读模式下不执行代码')
+        els.tbRun.dataset.tip = supported || !docSvc.file ? '运行当前文件 (F5)'
+            : ro ? (isTabReadOnlyLocked(docSvc.file) ? '本标签已只读，不执行代码' : '只读模式下不执行代码')
                 : '当前文件不支持运行';
     }
     if (syncRunConfigWidget) syncRunConfigWidget();
@@ -2898,8 +2012,8 @@ function setEditorCollapsed(next, reason) {
         els.editorCollapseStrip.dataset.tip = target ? '展开编辑区' : '收起编辑区（标签页保留，位置让给 AI 助手）';
     }
     updateAiWidthWidget();
-    if (editor && editor.resize) {
-        try { editor.resize(); } catch (e) {}
+    if (docSvc.editor && docSvc.editor.resize) {
+        try { docSvc.editor.resize(); } catch (e) {}
     }
     try { if (terminalUI.open) fitActiveTerm(); } catch (e) {}
 }
@@ -2948,7 +2062,7 @@ function applyAutoCollapse(running, sessionId, isCurrent) {
         suppressed: autoCollapseSuppressed,
         mode: (aiPanel && aiPanel.getMode) ? aiPanel.getMode() : 'dock',
         panelOpen: !!(aiPanel && aiPanel.isOpen && aiPanel.isOpen()),
-        hasDirtyDoc: docs.some((doc) => doc && doc.dirty),
+        hasDirtyDoc: docSvc.docs.some((doc) => doc && doc.dirty),
     });
     if (action === 'collapse') setEditorCollapsed(true, 'auto');
     else if (action === 'expand') setEditorCollapsed(false);
@@ -3022,10 +2136,10 @@ function aiReferenceFileMenuItems(doc) {
 }
 
 function aiEditorReferenceMenuItems() {
-    if (!file || !file.path) return [];
+    if (!docSvc.file || !docSvc.file.path) return [];
     const selected = selectedText();
     if (selected && selected.trim()) {
-        const caret = appActionDocCaret(file);
+        const caret = appActionDocCaret(docSvc.file);
         if (caret.selection) {
             return [{
                 label: '引用选取',
@@ -3045,7 +2159,7 @@ function aiEditorReferenceMenuItems() {
     return [{
         label: '引用该文件',
         icon: 'sparkles',
-        action: () => aiReferencePath(file.path, file.name || ''),
+        action: () => aiReferencePath(docSvc.file.path, docSvc.file.name || ''),
     }];
 }
 
@@ -3293,7 +2407,7 @@ function initAIPanel() {
             ws || workspaceFolder || '', event, toolName || ''),
         browserHost: {
             ensureTab: async (id, url, profileKey) => {
-                const existed = docs.find((d) => d.id === id);
+                const existed = docSvc.docs.find((d) => d.id === id);
                 if (existed && backend.BrowserState) {
                     try {
                         const st = await backend.BrowserState(id);
@@ -3306,12 +2420,12 @@ function initAIPanel() {
                 return {id: doc.id, url: doc.browserUrl, title: doc.name};
             },
             closeTab: async (id) => {
-                const doc = docs.find((d) => d.id === id);
+                const doc = docSvc.docs.find((d) => d.id === id);
                 if (doc) closeDocNow(doc, false);
                 return {closed: true};
             },
             applyViewport: (id, viewport) => {
-                const doc = docs.find((d) => d.id === id && d.browser);
+                const doc = docSvc.docs.find((d) => d.id === id && d.browser);
                 if (!doc || !doc.browserEl) return {applied: false};
                 const ok = setBrowserViewport(doc, viewport);
                 return {applied: ok, viewport: browserViewportLabel(doc)};
@@ -3377,14 +2491,14 @@ function initAIPanel() {
         floatWindow: !!window.__aiFloatWindow || (!hasWails && mockScenario.has('aifloat')),
         mockEmpty: mockScenario.has('aiempty'),
         getWorkspaceContext: () => {
-            const caret = file ? appActionDocCaret(file) : {cursor: null, selection: null};
+            const caret = docSvc.file ? appActionDocCaret(docSvc.file) : {cursor: null, selection: null};
             return {
                 workspaceFolder: workspaceFolder || '',
-                activeFile: file ? {
-                    path: file.path || '',
-                    name: file.name || '',
-                    mode: file.mode || '',
-                    dirty: !!file.dirty,
+                activeFile: docSvc.file ? {
+                    path: docSvc.file.path || '',
+                    name: docSvc.file.name || '',
+                    mode: docSvc.file.mode || '',
+                    dirty: !!docSvc.file.dirty,
                     cursor: caret.cursor,
                     selection: caret.selection ? {
                         start: caret.selection.start,
@@ -3395,8 +2509,8 @@ function initAIPanel() {
                 } : null,
                 // 只收真文件（有 path）：浏览器 / 便签 / 计划视图等虚拟标签页单独进 openViews，
                 // 不再被当成「范围外的文件」
-                openFiles: docs.filter((doc) => doc.path).map((doc) => doc.path),
-                openViews: docs.map(appTabViewOf).filter(Boolean),
+                openFiles: docSvc.docs.filter((doc) => doc.path).map((doc) => doc.path),
+                openViews: docSvc.docs.map(appTabViewOf).filter(Boolean),
             };
         },
         getGitRepo: () => {
@@ -3419,7 +2533,7 @@ function initAIPanel() {
         // 另存为 / 子代理沙箱授权 / 隔离 worktree）。多工作区下 workspaceFolder 恒空，必须走
         // currentRoot()：否则这些功能报「没有打开的工作区」；有活动文件时还会退化成那个文件
         // 所在目录（可能是别的仓库）→ 直接写到错的地方。activeFile 兜底留给「连视图根都没有」。
-        getScopeRoot: () => currentRoot() || (file && file.path ? parentDirOf(file.path) : ''),
+        getScopeRoot: () => currentRoot() || (docSvc.file && docSvc.file.path ? parentDirOf(docSvc.file.path) : ''),
         // 「点别的 AI 会话 → 怎么开」的接线（方案 docs/finished-plans/multi-window-session-reuse.md）：
         // 分支决策单一来源在 ai-session-scope.decideSessionOpen（纯函数，测试锁各分支），这里只做探测与执行。
         // 复用探测快路径无感：目标工作区无存活窗口时 WindowReuseForSession 立即返回空，不等待。
@@ -3523,11 +2637,11 @@ function initAIPanel() {
         },
         getSelection: () => {
             const text = selectedText();
-            if (!file || !text) return null;
-            const caret = appActionDocCaret(file);
+            if (!docSvc.file || !text) return null;
+            const caret = appActionDocCaret(docSvc.file);
             return {
-                path: file.path || '',
-                name: file.name || '选中内容',
+                path: docSvc.file.path || '',
+                name: docSvc.file.name || '选中内容',
                 text,
                 selection: caret.selection,
             };
@@ -3555,8 +2669,8 @@ function initAIPanel() {
         },
         onLayout: () => {
             updateAiWidthWidget();
-            if (editor && editor.resize) {
-                try { editor.resize(); } catch (e) {}
+            if (docSvc.editor && docSvc.editor.resize) {
+                try { docSvc.editor.resize(); } catch (e) {}
             }
             // terminalUI 在模块尾部声明：面板按上次状态自动打开时本回调可能先于其初始化
             // 执行（TDZ），一并用 try/catch 兜底，避免中断整个模块求值。
@@ -3715,7 +2829,7 @@ function initAIPanel() {
                 try { aiPanel.refreshScheduleSettings(); } catch (e) {}
             }
             // 应用页面标签页开着时也要刷新（修复跨窗口/工具 CRUD 后标签页陈旧）
-            const schedDoc = docs.find((d) => d.appPage === 'schedules');
+            const schedDoc = docSvc.docs.find((d) => d.appPage === 'schedules');
             if (schedDoc && schedDoc.appPageRoot && schedDoc.appPageRoot.isConnected
                 && aiPanel && typeof aiPanel.refreshScheduleSettings === 'function') {
                 try { aiPanel.refreshScheduleSettings(); } catch (e) {}
@@ -3835,7 +2949,7 @@ function initExplorer() {
         settings.readOnlyMode = !settings.readOnlyMode;
         applySettings();
         if (settings.readOnlyMode) {
-            const hasDirty = docs.some((doc) => doc.dirty);
+            const hasDirty = docSvc.docs.some((doc) => doc.dirty);
             flash(hasDirty ? '已切换为只读；有未保存修改，解锁后可保存' : '已切换为只读');
         } else {
             flash('已解除只读锁定');
@@ -3851,7 +2965,7 @@ function initExplorer() {
 // 结构树复制/导出 + 文件剪贴板动作（MB11）：editor/structure-tree-actions.ts。
 const structureTreeActions = createStructureTreeActions({
   backend, flash, structureTreeText, copyTextToClipboard, baseNameOf,
-  get file() { return file; },
+  get file() { return docSvc.file; },
 });
 const {copyText, copyStructureTree, exportStructureTree, showInFolder, copyStructuredDir, exportStructuredDir} = structureTreeActions;
 
@@ -3876,7 +2990,7 @@ function newDocumentWith(baseName, content) {
     });
     doc.untitled = true;
     doc.dirty = true;
-    docs.push(doc);
+    docSvc.docs.push(doc);
     activityLog.log('tab.open', name, {format: (doc.format && doc.format.id) || ''});
     activateDoc(doc);
 }
@@ -4090,13 +3204,13 @@ function restoreActiveSessionAfterModeSwitch(keepId) {
 
 // 保存族（MB1）：域逻辑在 editor/doc-save.ts，宿主状态经 getter/setter 延迟求值。
 const docSave = createDocSave({
-  get file() { return file; },
-  get editor() { return editor; }, set editor(v) { editor = v; },
-  get docs() { return docs; },
+  get file() { return docSvc.file; },
+  get editor() { return docSvc.editor; }, set editor(v) { docSvc.editor = v; },
+  get docs() { return docSvc.docs; },
   get settings() { return settings; },
   get backend() { return backend; },
   get els() { return els; },
-  get currentMode() { return currentMode; }, set currentMode(v) { currentMode = v; },
+  get currentMode() { return docSvc.currentMode; }, set currentMode(v) { docSvc.currentMode = v; },
   flash, createDoc, createDocEditor, renderBookmarks, updateDocChrome, setDirty, applyAceMode,
   canSplitDoc, enterSplitView, humanizeCounts, releaseVideo, releaseAudio, flushCsvCellEditor,
   getFormatSettings, openConfirmDialog, openSaveConflictDialog, isScratchPath, currentRoot,
@@ -4181,13 +3295,13 @@ elsSettings.treeExpand.addEventListener('change', () => {
 elsSettings.mdLineNumbers.addEventListener('change', () => {
     settings.mdLineNumbers = elsSettings.mdLineNumbers.checked;
     applySettings();
-    if (currentMode === 'preview' && file) renderMarkdownPreview(file);
+    if (docSvc.currentMode === 'preview' && docSvc.file) renderMarkdownPreview(docSvc.file);
 });
 elsSettings.mdScrollSync.addEventListener('change', () => {
     settings.mdScrollSync = elsSettings.mdScrollSync.checked;
     applySettings();
     // 关闭后如果预览已经滚偏，立即按当前设置拉回/不再跟随
-    if (settings.mdScrollSync && file) mdSyncScrollFromAce(file);
+    if (settings.mdScrollSync && docSvc.file) mdSyncScrollFromAce(docSvc.file);
 });
 elsSettings.mdPreviewWidth.addEventListener('change', () => {
     settings.mdPreviewWidth = elsSettings.mdPreviewWidth.value;
@@ -4201,7 +3315,7 @@ elsSettings.autoCheckUpdate.addEventListener('change', () => {
 elsSettings.showBanners.addEventListener('change', () => {
     settings.showBanners = elsSettings.showBanners.checked;
     applySettings();
-    if (file) showBanner(file, file.parseError);
+    if (docSvc.file) showBanner(docSvc.file, docSvc.file.parseError);
     else hideBanner();
 });
 if (elsSettings.developerMode) {
@@ -4460,7 +3574,7 @@ const settingsPaneExternalTools = createSettingsPaneExternalTools({
 });
 function refreshExternalToolsPaneIfVisible() {
     // 外部工具已是应用页面标签页：标签开着才刷新（关着时 DOM 在停靠区，不重绘）
-    const doc = docs.find((d) => d.appPage === 'external-tools');
+    const doc = docSvc.docs.find((d) => d.appPage === 'external-tools');
     if (doc && doc.appPageRoot && doc.appPageRoot.isConnected) {
         settingsPaneExternalTools.renderExternalToolsPane();
     }
@@ -4476,7 +3590,7 @@ function refreshAppPagesNavIfVisible() {
 // 认知索引页刷新：多工作区下同一个页面可能开着好几份（各绑一个仓库），要逐份刷。
 // 以前是 `docs.find(...)` 只找第一个 + 调模块单例的 refresh()——开两份时第二份永远不刷。
 function refreshCognitionPageIfVisible() {
-    for (const doc of docs) {
+    for (const doc of docSvc.docs) {
         if (!doc || doc.appPage !== 'cognition') continue;
         if (!doc.appPageRoot || !doc.appPageRoot.isConnected) continue;
         const inst = cognitionPageInstances.get(doc.appPageRoot);
@@ -4590,16 +3704,16 @@ window.addEventListener('wheel', (e) => {
     if (!e.ctrlKey) return;
     e.preventDefault();
     if (!els.editor.contains(e.target)) return;
-    if (currentMode === 'table' && file && file.format.table) {
-        zoomCsvTable(file, e.deltaY);
+    if (docSvc.currentMode === 'table' && docSvc.file && docSvc.file.format.table) {
+        zoomCsvTable(docSvc.file, e.deltaY);
         return;
     }
-    if (currentMode === 'image' && file && file.image) {
-        zoomImageBy(file, e.deltaY);
+    if (docSvc.currentMode === 'image' && docSvc.file && docSvc.file.image) {
+        zoomImageBy(docSvc.file, e.deltaY);
         return;
     }
-    if (currentMode === 'render' && file && isSvgDoc(file)) {
-        zoomSvgRenderBy(file, e.deltaY);
+    if (docSvc.currentMode === 'render' && docSvc.file && isSvgDoc(docSvc.file)) {
+        zoomSvgRenderBy(docSvc.file, e.deltaY);
         return;
     }
     const dir = e.deltaY < 0 ? 1 : -1;
@@ -4646,10 +3760,10 @@ if (rt) {
 const menuBarMod = createMenuBar({
     get activityLog() { return activityLog; },
     get closeAllMenus() { return closeAllMenus; },
-    get currentMode() { return currentMode; },
-    get editor() { return editor; },
+    get currentMode() { return docSvc.currentMode; },
+    get editor() { return docSvc.editor; },
     get els() { return els; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get flushCsvCellEditor() { return flushCsvCellEditor; },
     get getFormatSettings() { return getFormatSettings; },
@@ -4663,14 +3777,14 @@ const menuBarMod = createMenuBar({
 const {clickEditorButton, formatDocument, getOpenMenuEl, hideMenuBar, menuBar, menuKeyMap, openMenuByKind, setOpenMenuEl, showMenuBar} = menuBarMod;
 // switchMode 外壳负责操作留痕（view.switch）；实际切换在 applySwitchMode。
 const modeSwitch = createModeSwitch({
-    set currentMode(v) { currentMode = v; },
+    set currentMode(v) { docSvc.currentMode = v; },
     get activityLog() { return activityLog; },
     get applyAceMode() { return applyAceMode; },
     get applyReadOnlyToDoc() { return applyReadOnlyToDoc; },
     get closeSqlView() { return closeSqlView; },
-    get currentMode() { return currentMode; },
-    get dirty() { return dirty; },
-    get editor() { return editor; },
+    get currentMode() { return docSvc.currentMode; },
+    get dirty() { return docSvc.dirty; },
+    get editor() { return docSvc.editor; },
     get enterAudioView() { return enterAudioView; },
     get enterBinaryView() { return enterBinaryView; },
     get enterCsvTable() { return enterCsvTable; },
@@ -4684,7 +3798,7 @@ const modeSwitch = createModeSwitch({
     get enterTextView() { return enterTextView; },
     get enterVideoView() { return enterVideoView; },
     get exitSplitView() { return exitSplitView; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get hideAudioView() { return hideAudioView; },
     get hidePluginView() { return hidePluginView; },
@@ -4706,10 +3820,10 @@ const modeSwitch = createModeSwitch({
 const {switchMode} = modeSwitch;
 
 const findBar = createFindBar({
-    get currentMode() { return currentMode; },
-    get editor() { return editor; },
+    get currentMode() { return docSvc.currentMode; },
+    get editor() { return docSvc.editor; },
     get els() { return els; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get groupOfDoc() { return groupOfDoc; },
 });
@@ -4722,7 +3836,7 @@ const globalSearch = createGlobalSearch({
     get selectLineInDoc() { return selectLineInDoc; },
     // 行式下拉的浮层增强器（settings-select）：AI 会话范围下拉弹出统一 Portal 浮层，不落原生样式
     get enhanceSelect() { return settingsUI.enhanceSelect; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
     get focusFindEditor() { return focusFindEditor; },
@@ -4749,8 +3863,8 @@ async function openAISessionHit(hit) {
 }
 const jsonQuery = createJsonQuery({
     get copyText() { return copyText; },
-    get docs() { return docs; },
-    get file() { return file; },
+    get docs() { return docSvc.docs; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get selectLineInDoc() { return selectLineInDoc; },
     get structureTextForDoc() { return structureTextForDoc; },
@@ -4760,8 +3874,8 @@ const diffDialog = createDiffDialog({
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
     get copyText() { return copyText; },
-    get docs() { return docs; },
-    get editor() { return editor; },
+    get docs() { return docSvc.docs; },
+    get editor() { return docSvc.editor; },
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
     get samePathValue() { return samePathValue; },
@@ -4771,8 +3885,8 @@ const schemaPanel = createSchemaPanel({
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
     get copyText() { return copyText; },
-    get docs() { return docs; },
-    get file() { return file; },
+    get docs() { return docSvc.docs; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get selectLineInDoc() { return selectLineInDoc; },
     get structureTextForDoc() { return structureTextForDoc; },
@@ -4791,13 +3905,13 @@ const quickSwitchMod = createQuickSwitch({
     get CODE_STYLES() { return themeRegistry.listCodeThemes(); },
     get CODE_STYLE_AUTO() { return CODE_STYLE_AUTO; },
     get setCodeStyle() { return setCodeStyle; },
-    get currentMode() { return currentMode; },
+    get currentMode() { return docSvc.currentMode; },
     get currentSidebarView() { return currentSidebarView; },
     get currentTheme() { return currentTheme; },
-    get editor() { return editor; },
+    get editor() { return docSvc.editor; },
     get editorFonts() { return editorFonts; },
     get els() { return els; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get focusFindEditor() { return focusFindEditor; },
     get getFormatSettings() { return getFormatSettings; },
     get INDENTS() { return INDENTS; },
@@ -4845,10 +3959,10 @@ const sessionRestore = createSessionRestore({
     get activityLog() { return activityLog; },
     get aiPanel() { return aiPanel; },
     get createGroup() { return createGroup; },
-    get currentMode() { return currentMode; },
-    get docs() { return docs; },
+    get currentMode() { return docSvc.currentMode; },
+    get docs() { return docSvc.docs; },
     get editorGroups() { return editorGroupsMod.editorGroups; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
     get focusedGroupId() { return editorGroupsMod.focusedGroupId; },
@@ -4882,13 +3996,13 @@ const namedSessionStore = createNamedSessionStore((level, msg) => logFrontend(le
 const namedSessions = createNamedSessions(() => ({
     store: namedSessionStore,
     backend,
-    docs,
-    file,
+    docs: docSvc.docs,
+    file: docSvc.file,
     editorGroups: editorGroupsMod.editorGroups,
     groupDocs,
     splitRoot: editorGroupsMod.splitRoot,
     workspaceFolder,
-    currentMode,
+    currentMode: docSvc.currentMode,
     isWorkspaceHidden: workspaceHiddenCtl.isWorkspaceHidden,
     knownDocViews,
     pendingDocViews,
@@ -4945,10 +4059,10 @@ const propertiesUI = createPropertiesUI({
     get activateDoc() { return activateDoc; },
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
-    get dirty() { return dirty; },
-    get docs() { return docs; },
+    get dirty() { return docSvc.dirty; },
+    get docs() { return docSvc.docs; },
     get elsDialogs() { return elsDialogs; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get fmtSize() { return fmtSize; },
     get newDocumentWith() { return newDocumentWith; },
@@ -4967,7 +4081,7 @@ const {newDocumentMenuItems, propsTimeText, reloadAllFromDisk, showFilePropertie
 const appLinks = createAppLinks({
     get activateDoc() { return activateDoc; },
     get backend() { return backend; },
-    get docs() { return docs; },
+    get docs() { return docSvc.docs; },
     get flash() { return flash; },
     get logFrontend() { return logFrontend; },
     get openBrowserTab() { return openBrowserTab; },
@@ -4994,8 +4108,8 @@ const {autoCheckUpdateOnStart, checkForUpdates} = updateCheck;
 const formatConvert = createFormatConvert({
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
-    get editor() { return editor; },
-    get file() { return file; },
+    get editor() { return docSvc.editor; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get openPath() { return openPath; },
 });
@@ -5009,10 +4123,10 @@ const batchConvert = createBatchConvert({
 });
 // 插件命令 ctx + 执行/写回（执行体在 shell/plugin-command-*.js，组合根只留接线）
 const cmdHostDeps = {
-    currentMode: () => currentMode,
-    editor: () => editor,
+    currentMode: () => docSvc.currentMode,
+    editor: () => docSvc.editor,
     textArea: () => textArea,
-    file: () => file,
+    file: () => docSvc.file,
     settings: () => settings,
     workspace: () => currentRoot() || '',
     isDocReadOnly,
@@ -5109,294 +4223,36 @@ function paletteActions() {
 }
 
 // ===== 菜单栏构造（menuItems 各分类 + renderDropdown + 下拉浮层开关）=====
-function menuItems(kind) {
-    const tree = currentMode === 'tree' && !!file && !(file.format && file.format.rawOnly);
-    const canSave = !!file && !file.large && !file.binary;
-    const hasPath = !!(file && file.path);
-    const hasDirty = docs.some((d) => d.dirty);
-    switch (kind) {
-        case 'file': {
-            const otherDocs = docs.filter((d) => d !== file);
-            const reloadable = docs.some((d) => d.path);
-            const exportDir = workspaceFolder || (hasPath ? parentDirOf(file.path) : '');
-            return [
-                {label: '新建', shortcut: 'Ctrl+N', icon: 'plus', submenu: newDocumentMenuItems()},
-                {label: '新建窗口', shortcut: 'Ctrl+Shift+N', icon: 'new-window', action: openNewWindow},
-                {label: '新建 harness 窗口', icon: 'sparkles', action: openHarnessWindow},
-                {label: '新建浏览器标签页', shortcut: 'Ctrl+Alt+B', icon: 'browser', action: () => openBrowserTab('about:blank')},
-                {label: '打开我的浏览器（保留登录）', icon: 'browser', action: () => openBrowserTab('about:blank', '', {personal: true})},
-                {label: '快捷便签面板', shortcut: 'Ctrl+Alt+T', icon: 'memo', action: () => openMemoTab()},
-                {sep: true},
-                {label: '打开…', shortcut: 'Ctrl+O', icon: 'open-folder', action: openDialog},
-                {label: '打开文件夹…', icon: 'folder', action: openFolderDialog},
-                {label: '打开书籍…', icon: 'doc', action: () => readingMode && readingMode.openBookshelf()},
-                {label: '最近打开', icon: 'history', submenu: recentOpenMenuItems()},
-                {
-                    label: '命名标签会话', icon: 'bookmark', submenu: [
-                        {label: '保存标签页为命名会话…', icon: 'save', action: () => namedSessionUI.promptSave()},
-                        {label: '打开命名会话…', icon: 'open-folder', action: () => namedSessionUI.openManager()},
-                        {label: '管理命名会话…', icon: 'gear', action: () => namedSessionUI.openManager()},
-                    ],
-                },
-                {label: '关闭文件夹', icon: 'close', disabled: !workspaceFolder, action: closeFolder},
-                {sep: true},
-                {label: '保存', shortcut: 'Ctrl+S', icon: 'save', disabled: !canSave, action: () => save()},
-                {label: '另存为…', shortcut: 'Ctrl+Shift+S', icon: 'save', disabled: !canSave, action: saveAs},
-                {label: '保存全部', disabled: !hasDirty, action: saveAll},
-                {sep: true},
-                {label: '重新加载', icon: 'refresh', disabled: !hasPath, action: requestReload},
-                {label: '从磁盘全部重新加载', icon: 'download', disabled: !reloadable, action: reloadAllFromDisk},
-                {sep: true},
-                {label: '打开文件位置', icon: 'folder', disabled: !hasPath, action: showInFolder},
-                {
-                    label: '复制路径',
-                    icon: 'copy',
-                    disabled: !hasPath,
-                    submenu: [
-                        {label: '复制完整路径', icon: 'copy', action: () => copyText(file.path, '路径')},
-                        {label: '复制所在目录', icon: 'copy', action: () => copyText(parentDirOf(file.path), '目录路径')},
-                        {label: '复制文件名', icon: 'copy', action: () => copyText(file.name, '文件名')},
-                    ],
-                },
-                {sep: true},
-                {label: '文件属性…', icon: 'info', disabled: !hasPath, action: showFileProperties},
-                {
-                    label: '导出',
-                    icon: 'export',
-                    submenu: [
-                        {label: '复制结构化目录', disabled: !exportDir, action: () => copyStructuredDir(exportDir)},
-                        {label: '导出结构化目录…', disabled: !exportDir, action: () => exportStructuredDir(exportDir)},
-                    ],
-                },
-                {sep: true},
-                {label: '关闭标签', shortcut: 'Ctrl+W', icon: 'close', disabled: !file, action: () => requestCloseDoc(file)},
-                {label: '关闭其他标签', disabled: !otherDocs.length, action: () => closeDocsWithConfirm(otherDocs)},
-                {label: '关闭所有标签', disabled: !docs.length, action: () => closeDocsWithConfirm(docs.slice(), '关闭所有标签页将丢弃未保存的修改。')},
-                {label: '重新打开关闭的标签页', shortcut: 'Ctrl+Shift+T', icon: 'undo', disabled: !closedTabs.length, action: reopenClosedTab},
-                {sep: true},
-                {label: '设置…', shortcut: 'Ctrl+,', icon: 'gear', action: () => openSettings('general')},
-                {sep: true},
-                {label: '退出', icon: 'close', action: exitApp},
-            ];
-        }
-        case 'edit':
-            return [
-                {label: '撤销', shortcut: 'Ctrl+Z', icon: 'undo', action: doUndo},
-                {label: '重做', shortcut: 'Ctrl+Y', icon: 'redo', action: doRedo},
-                {sep: true},
-                {label: '查找…', shortcut: 'Ctrl+F', icon: 'search', disabled: !findTarget(), action: openFindBar},
-                {label: '全局搜索…', shortcut: getShortcut('edit.globalSearch', keymap.style), icon: 'search', action: openGlobalSearch},
-            ];
-        case 'format':
-            return [
-                {label: '格式化', shortcut: 'Ctrl+Alt+L', action: formatDocument},
-                {label: '压缩', action: () => clickEditorButton('.jsoneditor-compact')},
-                {sep: true},
-                {label: '修复 JSON', disabled: !file || !file.format || file.format.id !== 'json' || !!file.binary, action: repairJsonAction},
-                {label: '转换为…', disabled: !file || !file.format || !!file.binary || !!file.large, submenu: convertMenuItems()},
-                {sep: true},
-                {
-                    label: '小说排版',
-                    disabled: !writingFormatable(),
-                    submenu: [
-                        {label: '整理段落', action: () => applyWritingFormat(false)},
-                        {label: '段首缩进两格', disabled: !file || !file.format || file.format.id !== 'text', action: () => applyWritingFormat(true)},
-                    ],
-                },
-                {sep: true},
-                {label: '排序', disabled: !tree, action: () => clickEditorButton('.jsoneditor-sort')},
-                {label: '变换…', disabled: !tree, action: () => clickEditorButton('.jsoneditor-transform')},
-            ];
-        case 'view': {
-            const structured = !!file && !!file.treeAvailable;
-            const items = [
-                {label: '快速切换…', shortcut: 'Ctrl+`', icon: 'select-all', action: openQuickSwitch},
-                {label: '书签总览', shortcut: getShortcut('edit.bookmarkList', keymap.style), action: openBookmarkList},
-                {sep: true},
-            ];
-            const splitActive = !!(file && file.splitActive);
-            items.push(...viewOptionsFor(file && file.format, file).map(([mode, label]) => ({
-                label,
-                checked: mode === 'split' ? splitActive
-                    : (mode === 'sql' ? !!(file && file.sqlActive) : (!splitActive && currentMode === mode)),
-                disabled: viewDisabled(mode),
-                action: () => switchMode(mode),
-            })));
-            items.push(
-                {sep: true},
-                {label: '终端面板', shortcut: 'Alt+F12', checked: terminalUI.open && getDockView() === 'terminal', action: () => toggleDockView('terminal')},
-                ...(developerMode ? [{label: '调试控制台', shortcut: 'F12', checked: terminalUI.open && getDockView() === 'debug', action: () => toggleDockView('debug')}] : []),
-                {label: '文件侧边栏', shortcut: 'Ctrl+B', checked: !!settings.showSidebar, action: () => toggleSidebar()},
-                {label: '文件列表', checked: settings.sidebarMode === 'list', action: () => setSidebarMode('list')},
-                {label: '文件树', checked: settings.sidebarMode === 'tree', action: () => setSidebarMode('tree')},
-                {label: '结构视图', shortcut: 'Alt+7', checked: !!settings.showSidebar && currentSidebarView() === 'structure', action: () => toggleSidebarView('structure')},
-                {label: 'AI 会话', shortcut: 'Alt+8', checked: !!settings.showSidebar && currentSidebarView() === 'chats', action: () => toggleSidebarView('chats')},
-                {sep: true},
-                {label: '自动换行', checked: !!settings.codeWrap, action: toggleCodeWrap},
-                {label: '写作模式', checked: !!settings.writingMode, action: toggleWritingMode},
-                {label: '阅读模式', checked: !!(readingMode && readingMode.isActive()), action: () => readingMode && readingMode.toggle()},
-                {label: '展开全部', shortcut: 'Ctrl+Shift+=', disabled: !tree, action: () => file && expandAllWithGuard(file)},
-                {label: '收起全部', shortcut: 'Ctrl+Shift+-', disabled: !tree, action: () => editor && editor.collapseAll()},
-                {sep: true},
-                {label: '全屏', checked: !!rtFullscreen, action: toggleFullscreen},
-                {label: '窗口置顶', checked: !!settings.alwaysOnTop, action: toggleAlwaysOnTop},
-                {sep: true},
-                {
-                    label: 'AI 助手面板',
-                    shortcut: 'Alt+9',
-                    checked: aiPanel ? aiPanel.isOpen() : !!settings.aiPanelOpen,
-                    action: () => toggleAIPanel(),
-                },
-                {
-                    label: 'AI 面板显示方式',
-                    submenu: [
-                        {label: '停靠（无文件时占满，打开后分屏）', checked: settings.aiFloatMode === 'dock', action: () => setAIPanelMode('dock')},
-                        {label: '全屏（仅覆盖文件内容区）', checked: settings.aiFloatMode === 'fullscreen', action: () => setAIPanelMode('fullscreen')},
-                        {label: '悬浮（独立窗口）', action: () => setAIPanelMode('float')},
-                    ],
-                },
-                {label: '收起编辑区（标签页保留）', checked: isEditorCollapsed(), action: () => toggleEditorCollapsed()},
-            );
-            return items;
-        }
-        case 'theme': {
-            const items = [];
-            let prevGroup = '';
-            themeRegistry.listUiThemes().forEach((theme) => {
-                if (prevGroup && theme.group !== prevGroup) items.push({sep: true});
-                items.push({
-                    label: theme.name,
-                    checked: settings.theme === theme.id,
-                    swatch: theme.bg,
-                    swatchAccent: theme.accent,
-                    action: () => setTheme(theme.id),
-                });
-                prevGroup = theme.group;
-            });
-            // 代码风格是独立通道：与上面的软件主题自由组合，切换只改代码着色。
-            items.push({sep: true});
-            const codeItems = [{
-                label: '跟随软件主题',
-                checked: (settings.codeStyle || CODE_STYLE_AUTO) === CODE_STYLE_AUTO,
-                action: () => setCodeStyle(CODE_STYLE_AUTO),
-            }];
-            let prevCodeGroup = '';
-            themeRegistry.listCodeThemes().forEach((style) => {
-                if (prevCodeGroup && style.group !== prevCodeGroup) codeItems.push({sep: true});
-                codeItems.push({
-                    label: style.name,
-                    checked: settings.codeStyle === style.id,
-                    action: () => setCodeStyle(style.id),
-                });
-                prevCodeGroup = style.group;
-            });
-            items.push({label: '代码主题', submenu: codeItems});
-            return items;
-        }
-        case 'tools': {
-            const items = [{
-                label: '运行当前文件',
-                shortcut: 'F5',
-                icon: 'play',
-                disabled: !file || !runController.isSupported({name: file.name, path: file.path}) || isDocReadOnly(file, settings),
-                action: () => runController.run(),
-            }, {
-                label: '停止运行',
-                shortcut: 'Shift+F5',
-                icon: 'close',
-                disabled: !runController.hasRunning(),
-                action: () => runController.stop(),
-            }, {
-                label: '运行面板',
-                shortcut: 'Alt+F11',
-                icon: 'terminal',
-                action: () => runController.togglePanel(),
-            }, {
-                label: '运行项目…',
-                shortcut: 'Ctrl+F5',
-                icon: 'terminal',
-                disabled: !file && !workspaceFolder,
-                action: () => startRunProject(),
-            }, {sep: true}, {
-                label: 'JSONPath 查询…',
-                shortcut: 'Ctrl+Shift+J',
-                icon: 'search',
-                disabled: !jsonQuerySupported(file),
-                action: openJsonQuery,
-            }, {
-                // 批量转换队列（batch-convert-queue.md）：目录 / 多文件 → 目标格式 → 逐个写副本
-                label: '批量转换…',
-                icon: 'refresh',
-                action: () => batchConvert.openBatchConvertDialog(),
-            }, {
-                label: '比较两个文件…',
-                icon: 'doc',
-                disabled: docs.filter((d) => d.path && !d.binary).length < 2,
-                action: () => openDiffDialog(),
-            }, {
-                label: 'JSON Schema 校验…',
-                icon: 'check',
-                disabled: !file || file.binary || !file.format || (file.format.id !== 'json' && file.format.id !== 'jsonl'),
-                action: openSchemaValidation,
-            }];
-            items.push({sep: true},
-                {label: '起名器…', icon: 'sparkles', action: openWritingNameDialog},
-                {label: '插入： 场景分隔符', icon: 'plus', disabled: !file || !!file.binary || !!file.large, action: insertSceneSeparator});
-            // 应用页面（使用统计 / 外部工具 / 定时任务 / 操作记录 / 补丁库）：从设置对话框搬出来的
-            // 数据浏览面板，现在各自是一个内容区标签页。清单单一来源 core/app-pages.js；
-            // 提示：paletteActions() 会递归展开 submenu，所以命令面板自动就能搜到这几项。
-            items.push({sep: true}, {
-                label: '应用页面',
-                icon: 'list',
-                submenu: appPageGroups(settings).flatMap((group, index) => [
-                    ...(index ? [{sep: true}] : []),
-                    ...group.pages.map((page) => ({
-                        label: page.label,
-                        icon: page.icon,
-                        action: () => openAppPageTab(page.id),
-                    })),
-                ]),
-            });
-            const toolCmds = getPluginCommands().filter((cmd) => commandAppliesTo(cmd, 'tools'));
-            if (!toolCmds.length) {
-                items.push({sep: true}, {label: '（暂无插件命令）', disabled: true});
-            } else {
-                items.push({sep: true}, ...toolCmds.map((cmd) => {
-                    const cmdEnv = pluginCommandEnv(cmd);
-                    return {
-                        label: cmd.label,
-                        icon: cmd.icon || undefined,
-                        shortcut: cmd.shortcut ? cmd.shortcut.label : '',
-                        // 标记来源：命令面板遍历菜单时据此跳过，改用插件自己的分组前缀
-                        pluginCommand: true,
-                        disabled: !evalCommandWhen(cmd, cmdEnv),
-                        action: () => runPluginCommand(cmd),
-                    };
-                }));
-            }
-            return items;
-        }
-        case 'help': {
-            const items = [
-                {label: '检查更新…', icon: 'download', action: checkForUpdates},
-                {label: '更新日志', icon: 'doc', action: showChangelog},
-                {label: '教程', icon: 'doc', action: showTutorial},
-                {label: '反馈', icon: 'feedback', action: () => openExternalUrl(appFeedbackUrl)},
-                {sep: true},
-                {label: '用户协议', icon: 'doc', action: showTerms},
-                {label: '隐私协议', icon: 'shield', action: showPrivacy},
-                {sep: true},
-                {label: '命令面板', shortcut: 'Ctrl+Shift+P', icon: 'search', action: () => palette && palette.toggle()},
-                {label: '快捷键', action: () => openSettings('shortcuts')},
-            ];
-            if (developerMode) items.push({label: '开发者工具', icon: 'terminal', action: openDevTools});
-            items.push({label: '关于 CaDt-DataLens', action: () => openSettings('about')});
-            return items;
-        }
-        default:
-            return [];
-    }
-}
+// 菜单条各下拉的菜单项清单（MB8）：shell/menu-items.ts。
+// 全部 deps 延迟求值：本文件的创建点早于多数被调用符号的定义，裸引用会在模块求值期 TDZ 崩溃。
+const menuItems = createMenuItems({
+    currentMode: () => docSvc.currentMode, file: () => docSvc.file, docs: () => docSvc.docs, workspaceFolder: () => workspaceFolder,
+    closedTabs: () => docSvc.closedTabs, settings: () => settings, terminalUI: () => terminalUI, developerMode: () => developerMode,
+    rtFullscreen: () => rtFullscreen, aiPanel: () => aiPanel, editor: () => docSvc.editor, palette: () => palette,
+    keymap: () => keymap, themeRegistry: () => themeRegistry, runController: () => runController, batchConvert: () => batchConvert,
+    readingMode: () => readingMode, namedSessionUI: () => namedSessionUI, CODE_STYLE_AUTO: () => CODE_STYLE_AUTO, appFeedbackUrl: () => appFeedbackUrl,
+    parentDirOf: (...a) => parentDirOf(...a), newDocumentMenuItems: (...a) => newDocumentMenuItems(...a), openNewWindow: (...a) => openNewWindow(...a), openHarnessWindow: (...a) => openHarnessWindow(...a),
+    openBrowserTab: (...a) => openBrowserTab(...a), openMemoTab: (...a) => openMemoTab(...a), openDialog: (...a) => openDialog(...a), openFolderDialog: (...a) => openFolderDialog(...a),
+    recentOpenMenuItems: (...a) => recentOpenMenuItems(...a), save: (...a) => save(...a), closeFolder: (...a) => closeFolder(...a), saveAs: (...a) => saveAs(...a),
+    saveAll: (...a) => saveAll(...a), requestReload: (...a) => requestReload(...a), reloadAllFromDisk: (...a) => reloadAllFromDisk(...a), showInFolder: (...a) => showInFolder(...a),
+    copyText: (...a) => copyText(...a), showFileProperties: (...a) => showFileProperties(...a), copyStructuredDir: (...a) => copyStructuredDir(...a), exportStructuredDir: (...a) => exportStructuredDir(...a),
+    requestCloseDoc: (...a) => requestCloseDoc(...a), closeDocsWithConfirm: (...a) => closeDocsWithConfirm(...a), reopenClosedTab: (...a) => reopenClosedTab(...a), openSettings: (...a) => openSettings(...a),
+    exitApp: (...a) => exitApp(...a), doUndo: (...a) => doUndo(...a), doRedo: (...a) => doRedo(...a), findTarget: (...a) => findTarget(...a),
+    openFindBar: (...a) => openFindBar(...a), getShortcut: (...a) => getShortcut(...a), openGlobalSearch: (...a) => openGlobalSearch(...a), formatDocument: (...a) => formatDocument(...a),
+    clickEditorButton: (...a) => clickEditorButton(...a), repairJsonAction: (...a) => repairJsonAction(...a), convertMenuItems: (...a) => convertMenuItems(...a), writingFormatable: (...a) => writingFormatable(...a),
+    applyWritingFormat: (...a) => applyWritingFormat(...a), openQuickSwitch: (...a) => openQuickSwitch(...a), openBookmarkList: (...a) => openBookmarkList(...a), viewOptionsFor: (...a) => viewOptionsFor(...a),
+    viewDisabled: (...a) => viewDisabled(...a), switchMode: (...a) => switchMode(...a), getDockView: (...a) => getDockView(...a), toggleDockView: (...a) => toggleDockView(...a),
+    toggleSidebar: (...a) => toggleSidebar(...a), setSidebarMode: (...a) => setSidebarMode(...a), currentSidebarView: (...a) => currentSidebarView(...a), toggleSidebarView: (...a) => toggleSidebarView(...a),
+    toggleCodeWrap: (...a) => toggleCodeWrap(...a), toggleWritingMode: (...a) => toggleWritingMode(...a), expandAllWithGuard: (...a) => expandAllWithGuard(...a), toggleFullscreen: (...a) => toggleFullscreen(...a),
+    toggleAlwaysOnTop: (...a) => toggleAlwaysOnTop(...a), toggleAIPanel: (...a) => toggleAIPanel(...a), setAIPanelMode: (...a) => setAIPanelMode(...a), isEditorCollapsed: (...a) => isEditorCollapsed(...a),
+    toggleEditorCollapsed: (...a) => toggleEditorCollapsed(...a), setTheme: (...a) => setTheme(...a), setCodeStyle: (...a) => setCodeStyle(...a), isDocReadOnly: (...a) => isDocReadOnly(...a),
+    startRunProject: (...a) => startRunProject(...a), jsonQuerySupported: (...a) => jsonQuerySupported(...a), openJsonQuery: (...a) => openJsonQuery(...a), openDiffDialog: (...a) => openDiffDialog(...a),
+    openSchemaValidation: (...a) => openSchemaValidation(...a), openWritingNameDialog: (...a) => openWritingNameDialog(...a), insertSceneSeparator: (...a) => insertSceneSeparator(...a), appPageGroups: (...a) => appPageGroups(...a),
+    openAppPageTab: (...a) => openAppPageTab(...a), getPluginCommands: (...a) => getPluginCommands(...a), commandAppliesTo: (...a) => commandAppliesTo(...a), pluginCommandEnv: (...a) => pluginCommandEnv(...a),
+    evalCommandWhen: (...a) => evalCommandWhen(...a), runPluginCommand: (...a) => runPluginCommand(...a), checkForUpdates: (...a) => checkForUpdates(...a), showChangelog: (...a) => showChangelog(...a),
+    showTutorial: (...a) => showTutorial(...a), openExternalUrl: (...a) => openExternalUrl(...a), showTerms: (...a) => showTerms(...a), showPrivacy: (...a) => showPrivacy(...a),
+    openDevTools: (...a) => openDevTools(...a),
+});
 
 function renderDropdown(menuEl) {
     const dd = menuEl.querySelector('.dropdown');
@@ -5758,7 +4614,7 @@ window.addEventListener('keydown', (e) => {
     } else if (keymap.is(kb, 'file.openInNewWindow')) {
         e.preventDefault();
         e.stopPropagation();
-        if (file && file.path) openInNewWindows([file.path]);
+        if (docSvc.file && docSvc.file.path) openInNewWindows([docSvc.file.path]);
     } else if (keymap.is(kb, 'edit.nextBookmark')) {
         e.preventDefault();
         e.stopPropagation();
@@ -5793,7 +4649,7 @@ window.addEventListener('keydown', (e) => {
             }
         }
     } else if (keymap.is(kb, 'edit.gotoLine')) {
-        if ((currentMode === 'code' || currentMode === 'text') && file && !isDialogOpen()) {
+        if ((docSvc.currentMode === 'code' || docSvc.currentMode === 'text') && docSvc.file && !isDialogOpen()) {
             e.preventDefault();
             e.stopPropagation();
             openGotoDialog();
@@ -5857,7 +4713,7 @@ window.addEventListener('keydown', (e) => {
     } else if (keymap.is(kb, 'file.closeTab')) {
         e.preventDefault();
         e.stopPropagation();
-        if (file) requestCloseDoc(file);
+        if (docSvc.file) requestCloseDoc(docSvc.file);
     } else if (keymap.is(kb, 'file.settings')) {
         e.preventDefault();
         e.stopPropagation();
@@ -5923,31 +4779,31 @@ window.addEventListener('keydown', (e) => {
     } else if (e.ctrlKey && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' ||
         e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) {
         const vplus = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
-        if (currentMode === 'image' && file && file.image) {
+        if (docSvc.currentMode === 'image' && docSvc.file && docSvc.file.image) {
             e.preventDefault();
             e.stopPropagation();
-            zoomImageBy(file, vplus ? -1 : 1);
+            zoomImageBy(docSvc.file, vplus ? -1 : 1);
             return;
         }
-        if (currentMode === 'table' && file && file.format && file.format.table) {
+        if (docSvc.currentMode === 'table' && docSvc.file && docSvc.file.format && docSvc.file.format.table) {
             e.preventDefault();
             e.stopPropagation();
-            zoomCsvTable(file, vplus ? -1 : 1);
+            zoomCsvTable(docSvc.file, vplus ? -1 : 1);
             return;
         }
-        if (currentMode === 'render' && file && isSvgDoc(file)) {
+        if (docSvc.currentMode === 'render' && docSvc.file && isSvgDoc(docSvc.file)) {
             e.preventDefault();
             e.stopPropagation();
-            zoomSvgRenderBy(file, vplus ? -1 : 1);
+            zoomSvgRenderBy(docSvc.file, vplus ? -1 : 1);
             return;
         }
         e.preventDefault();
         e.stopPropagation();
-        if (!editor || currentMode !== 'tree' || !file || file.format.rawOnly) return;
+        if (!docSvc.editor || docSvc.currentMode !== 'tree' || !docSvc.file || docSvc.file.format.rawOnly) return;
         const plus = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
         if (e.shiftKey) {
-            if (plus) expandAllWithGuard(file);
-            else editor.collapseAll();
+            if (plus) expandAllWithGuard(docSvc.file);
+            else docSvc.editor.collapseAll();
         } else {
             toggleFocusedNode(plus ? 'expand' : 'collapse');
         }
@@ -6134,7 +4990,7 @@ installWindowCloseHandlers({
         } catch (e) {}
     }, 800);
     appEvents.onWindowOrBroadcast('browser-nav', (data) => {
-        const doc = docs.find((d) => d.id === (data && data.id));
+        const doc = docSvc.docs.find((d) => d.id === (data && data.id));
         if (!doc) return;
         if (data.loading !== undefined) doc.loading = !!data.loading;
         if (doc.browserEmpty) {
@@ -6158,11 +5014,11 @@ installWindowCloseHandlers({
     // DocumentTitleChanged（SPA 内改 document.title 不触发导航事件，只能走独立通道）。
     // 不要因为「看着像死代码」就删——删了将来要重新找。也别把它当成标题的常规来源。
     appEvents.onWindowOrBroadcast('browser-title', (data) => {
-        const doc = docs.find((d) => d.id === (data && data.id));
+        const doc = docSvc.docs.find((d) => d.id === (data && data.id));
         if (doc && data && data.title) updateBrowserTitle(doc, data.title);
     });
     appEvents.onWindowOrBroadcast('browser-error', (data) => {
-        const doc = docs.find((d) => d.id === (data && data.id));
+        const doc = docSvc.docs.find((d) => d.id === (data && data.id));
         if (doc) flash('浏览器进程异常，标签页可能需要重新打开', true);
     });
     // ===== 浏览器标签显隐同步（resize + 定时兜底，防 WebView2 HWND 永久盖住其他视图）=====
@@ -6240,9 +5096,9 @@ els.editor.addEventListener('wheel', (e) => {
 // Ctrl+Z 捕获拦截（ace 空栈静默回退）：MB6 拆到 editor/undo-guard.ts，此处安装一次。
 installUndoGuard({
     isPlainTextUndoTarget, handleExplorerUndoKey, revertDocToSaved, isDocReadOnly,
-    get currentMode() { return currentMode; },
-    get editor() { return editor; },
-    get file() { return file; },
+    get currentMode() { return docSvc.currentMode; },
+    get editor() { return docSvc.editor; },
+    get file() { return docSvc.file; },
     get settings() { return settings; },
 });
 
@@ -6288,13 +5144,13 @@ const terminalMod = createTerminalUI({
     get closeTopDialog() { return closeTopDialog; },
     get copyText() { return copyText; },
     get ctxMenu() { return ctxMenu; },
-    get currentMode() { return currentMode; },
-    get dirty() { return dirty; },
-    get editor() { return editor; },
+    get currentMode() { return docSvc.currentMode; },
+    get dirty() { return docSvc.dirty; },
+    get editor() { return docSvc.editor; },
     get effectiveToolEnv() { return effectiveToolEnv; },
     get els() { return els; },
     get elsDialogs() { return elsDialogs; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
     get gitStateCache() { return gitStateCache; },
@@ -6449,11 +5305,11 @@ const bridgeUI = createBridgeUI({
     get copyText() { return copyText; },
     get createDoc() { return createDoc; },
     get currentSidebarView() { return currentSidebarView; },
-    get dirty() { return dirty; },
-    get docs() { return docs; },
-    get editor() { return editor; },
+    get dirty() { return docSvc.dirty; },
+    get docs() { return docSvc.docs; },
+    get editor() { return docSvc.editor; },
     get els() { return els; },
-    get file() { return file; },
+    get file() { return docSvc.file; },
     get flash() { return flash; },
     get hasWails() { return hasWails; },
     get initAIPanel() { return initAIPanel; },
@@ -6610,9 +5466,73 @@ const appActionRegistry = createAIToolRegistry([
         explorer: () => explorer,
         settings: () => settings,
         gitStateCache: () => gitStateCache,
-        file: () => file,
+        file: () => docSvc.file,
         terminalUI: () => terminalUI,
         currentSidebarView: () => currentSidebarView(),
+    }),
+    // 只读快照五动作（MB7a）：bundle 落 shell/app-action-read.ts
+    createAppReadActions({
+        aiPanel: () => aiPanel, backend: () => backend, docs: () => docSvc.docs, file: () => docSvc.file,
+        settings: () => settings, workspaceFolder: () => workspaceFolder, closedTabs: () => docSvc.closedTabs,
+        editorGroupsMod: () => editorGroupsMod, terminalUI: () => terminalUI,
+        currentSidebarView: () => currentSidebarView(), getDockView: () => getDockView(),
+        rtFullscreen: () => rtFullscreen, CODE_STYLE_AUTO, APP_SETTING_RULES,
+        appActionDocInfo, appActionDocCaret, appActionResolveDoc, appActionDocText,
+        isDocReadOnly, isTabReadOnlyLocked, isTabReadOnlyFixed,
+    }),
+    // 文件/标签十一动作（MB7b）：bundle 落 shell/app-action-tabs.ts
+    createAppTabActions({
+        openPathsHere, findDocByPath, appActionDocInfo, openFolderWorkspace, appActionResolveDoc,
+        activateTabRefOf, activateTabMissingText, activateDoc, closeDocsWithConfirm, requestCloseDoc,
+        reopenClosedTab, groupOfDoc, moveTabInGroup, groupDocs, appActionWorkspacePath,
+        workspaceFolder: () => workspaceFolder, docs: () => docSvc.docs, file: () => docSvc.file,
+        currentRoot: () => currentRoot(), editorGroupsMod: () => editorGroupsMod,
+    }),
+    // 视图/导航/书签十一动作（MB7c）：bundle 落 shell/app-action-view.ts
+    createAppViewActions({
+        switchMode, appActionDocInfo, selectLineInDoc, toggleSidebarView, currentSidebarView,
+        switchSidebarView, applySettings, toggleDockView, getDockView, setDockView, applyDockView,
+        toggleTerminalPanel, bookmarkActions,
+        file: () => docSvc.file, editor: () => docSvc.editor, settings: () => settings,
+        terminalUI: () => terminalUI, currentMode: () => docSvc.currentMode,
+        setShowSidebar: (v) => { settings.showSidebar = v; },
+    }),
+    // 浏览器标签 + 快捷便签八动作（MB7d）：bundle 落 shell/app-action-browser-memo.ts
+    createAppBrowserMemoActions({
+        openBrowserTab, appActionFindBrowserDoc, buildActionApprovalSpec,
+        memoListResultOf, memoListFilterOf, closeDocNow,
+        memoApi, docs: () => docSvc.docs,
+    }),
+    // 面板/主题/设置十一动作（MB7e）：bundle 落 shell/app-action-settings.ts
+    createAppSettingsActions({
+        buildSettingsTree, settingsRowSnapshot, coerceSettingsValue, describeSettingsValue,
+        describeSettingsInput, applySettingsValue, findSettingsRow, openSettingsAtRow, openSettings,
+        setIconTheme, setTheme, toggleFullscreen, toggleAlwaysOnTop, openAppPageTab, assertAppPageId,
+        applySettings,
+        aiPanel: () => aiPanel, settings: () => settings, rtFullscreen: () => rtFullscreen,
+        // 宿主写入口：模块不得直接改 settings（deps 面判据「零写宿主状态」），只经 setter。
+        setSetting: (key, value) => { settings[key] = value; },
+    }),
+    // 会话统计 + 活动/补丁九动作（MB7f）：bundle 落 shell/app-action-session-activity.ts
+    createAppSessionActivityActions({
+        appActionResolveDoc, refreshPatchView, patchViewContext, patchViewSnapshot,
+        setPatchTargetRoot, repreviewPatchView,
+        backend: () => backend,
+    }),
+    // 插件 + 智能体/群聊七动作（MB7g）：bundle 落 shell/app-action-plugin-agent.ts
+    createAppPluginAgentActions({
+        appActionInstallUrlFromName, isOfficialPluginSource, pluginInstallRoute, pluginUninstallRoute,
+        loadPlugins, activityLog, buildActionApprovalSpec, appActionAgentSnapshot, appActionAIConfig,
+        resolveModelByKeyword, listModelOptions, agentsUpsert, aiNowId, buildGroupDraft,
+        appActionGroupBrief, appActionResolveGroup,
+        backend: () => backend, aiPanel: () => aiPanel, aiGroupRuntime: () => aiGroupRuntime, docs: () => docSvc.docs,
+    }),
+    // 杂项输入/截图七动作（MB7h）：bundle 落 shell/app-action-misc.ts
+    createAppMiscActions({
+        flash, currentRoot: () => currentRoot(), appActionWorkspacePath, toggleSidebar, switchSidebarView,
+        appActionEditableTarget, comboSpecFromText, appActionDispatchKey, appActionDispatchClick,
+        appActionDescribeNode, APP_SCREENSHOT_AREAS,
+        explorer: () => explorer, file: () => docSvc.file, settings: () => settings, backend: () => backend,
     }),
 ]);
 

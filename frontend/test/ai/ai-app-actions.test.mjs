@@ -20,6 +20,14 @@ import {APP_ACTION_SPECS} from '../../src/ai/core/app-action-catalog.ts';
 import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.ts';
 import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.ts';
 import {createAppStateActions} from '../../src/shell/app-action-context.ts';
+import {createAppReadActions} from '../../src/shell/app-action-read.ts';
+import {createAppTabActions} from '../../src/shell/app-action-tabs.ts';
+import {createAppViewActions} from '../../src/shell/app-action-view.ts';
+import {createAppBrowserMemoActions} from '../../src/shell/app-action-browser-memo.ts';
+import {createAppSettingsActions} from '../../src/shell/app-action-settings.ts';
+import {createAppSessionActivityActions} from '../../src/shell/app-action-session-activity.ts';
+import {createAppPluginAgentActions} from '../../src/shell/app-action-plugin-agent.ts';
+import {createAppMiscActions} from '../../src/shell/app-action-misc.ts';
 
 const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
@@ -28,6 +36,10 @@ const panelSrc = read('ai/ai-panel.js');
 const mainSrc = read('main.js');
 // activate_tab 的参数整形已下沉到域模块（组合根超线治理），断言改在域模块里核对。
 const appActionCtxSrc = read('shell/app-action-context.ts');
+// 文件/标签动作执行体已迁 shell/app-action-tabs.ts（MB7b）
+const appTabsSrc = read('shell/app-action-tabs.ts');
+const appMemoSrc = read('shell/app-action-browser-memo.ts');
+const appSettingsSrc = read('shell/app-action-settings.ts');
 
 // 1) 动作单一来源：APP_ACTION_SPECS 的 name（技能索引 / 查询工具都由它派生）
 function skillActions() {
@@ -93,6 +105,84 @@ const registryKeys = new Set(
             : [])
         .concat(appActionRegistryBlock.includes('createSessionAppActions(')
             ? Object.keys(createSessionAppActions({aiPanel: () => null}))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppMiscActions(')
+            ? Object.keys(createAppMiscActions({
+                flash: () => {}, currentRoot: () => '', appActionWorkspacePath: () => '',
+                toggleSidebar: () => {}, switchSidebarView: () => {}, appActionEditableTarget: () => null,
+                comboSpecFromText: () => ({ok: false}), appActionDispatchKey: () => {},
+                appActionDispatchClick: () => {}, appActionDescribeNode: () => ({}),
+                explorer: () => null, file: () => null, settings: () => ({}), backend: () => null,
+                APP_SCREENSHOT_AREAS: {},
+            }))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppPluginAgentActions(')
+            ? Object.keys(createAppPluginAgentActions({
+                appActionInstallUrlFromName: () => ({}), isOfficialPluginSource: () => false,
+                pluginInstallRoute: () => 'deny', pluginUninstallRoute: () => 'deny', loadPlugins: () => {},
+                activityLog: {log: () => {}}, buildActionApprovalSpec: () => ({}), appActionAgentSnapshot: () => ({}),
+                appActionAIConfig: () => ({agents: [], profiles: []}), resolveModelByKeyword: () => ({ok: false}),
+                listModelOptions: () => [], agentsUpsert: () => ({ok: false}), aiNowId: () => '',
+                buildGroupDraft: () => ({ok: false}), appActionGroupBrief: () => ({}), appActionResolveGroup: () => ({}),
+                backend: () => null, aiPanel: () => null, aiGroupRuntime: () => null, docs: () => [],
+            }))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppSessionActivityActions(')
+            ? Object.keys(createAppSessionActivityActions({
+                appActionResolveDoc: () => null, refreshPatchView: () => {}, patchViewContext: () => ({}),
+                patchViewSnapshot: () => null, setPatchTargetRoot: () => ({}), repreviewPatchView: () => ({}),
+                backend: () => null,
+            }))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppSettingsActions(')
+            ? Object.keys(createAppSettingsActions({
+                buildSettingsTree: () => ({panes: []}), settingsRowSnapshot: () => ({}), coerceSettingsValue: () => ({ok: true}),
+                describeSettingsValue: () => '', describeSettingsInput: () => '', applySettingsValue: () => {},
+                findSettingsRow: () => null, openSettingsAtRow: () => {}, openSettings: () => {}, setIconTheme: () => {},
+                setTheme: () => {}, toggleFullscreen: () => {}, toggleAlwaysOnTop: () => {}, openAppPageTab: () => null,
+                assertAppPageId: (x) => x, applySettings: () => {},
+                aiPanel: () => null, settings: () => ({}), rtFullscreen: () => false,
+            }))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppBrowserMemoActions(')
+            ? Object.keys(createAppBrowserMemoActions({
+                openBrowserTab: () => ({}), appActionFindBrowserDoc: () => ({}), buildActionApprovalSpec: () => ({}),
+                memoListResultOf: () => ({}), memoListFilterOf: () => ({}), closeDocNow: () => {},
+                memoApi: {}, docs: () => [],
+            }))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppViewActions(')
+            ? Object.keys(createAppViewActions({
+                switchMode: () => {}, appActionDocInfo: () => ({}), selectLineInDoc: () => null,
+                toggleSidebarView: () => {}, currentSidebarView: () => '', switchSidebarView: () => {},
+                applySettings: () => {}, toggleDockView: () => {}, getDockView: () => '', setDockView: () => {},
+                applyDockView: () => {}, toggleTerminalPanel: () => {},
+                file: () => null, editor: () => null, settings: () => ({}),
+                terminalUI: () => ({open: false}), currentMode: '', bookmarkActions: {},
+            }))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppTabActions(')
+            ? Object.keys(createAppTabActions({
+                openPathsHere: () => {}, findDocByPath: () => null, appActionDocInfo: () => ({}),
+                openFolderWorkspace: () => {}, appActionResolveDoc: () => null, activateTabRefOf: () => null,
+                activateTabMissingText: () => '', activateDoc: () => {}, closeDocsWithConfirm: () => {},
+                requestCloseDoc: () => {}, reopenClosedTab: () => {}, groupOfDoc: () => null,
+                moveTabInGroup: () => {}, groupDocs: () => [], appActionWorkspacePath: () => '',
+                workspaceFolder: () => '', docs: () => [], file: () => null,
+                currentRoot: () => '', editorGroupsMod: () => ({}),
+            }))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAppReadActions(')
+            ? Object.keys(createAppReadActions({
+                aiPanel: () => null, backend: () => null, docs: () => [], file: () => null,
+                settings: () => ({}), workspaceFolder: () => '', closedTabs: () => [],
+                editorGroupsMod: () => ({groupSnapshot: () => ({})}), terminalUI: () => ({open: false}),
+                currentSidebarView: () => '', getDockView: () => 'terminal', rtFullscreen: () => false,
+                CODE_STYLE_AUTO: 'auto', APP_SETTING_RULES: {},
+                appActionDocInfo: () => ({}), appActionDocCaret: () => ({cursor: null, selection: null}),
+                appActionResolveDoc: () => null, appActionDocText: () => '',
+                isDocReadOnly: () => false, isTabReadOnlyLocked: () => false, isTabReadOnlyFixed: () => false,
+            }))
             : [])
         .concat(appActionRegistryBlock.includes('createAppStateActions(')
             ? Object.keys(createAppStateActions({
@@ -200,8 +290,8 @@ test('get_memo：技能表声明贴图自动附加，宿主与面板透传实现
     const line = detailOf('get_memo');
     assert.ok(/多模态附件自动附加/.test(line), '技能表应告诉模型命中条目的贴图会自动附加到对话');
     assert.ok(/read_image/.test(line), '技能表应说明超限贴图改用 read_image 定点查看');
-    const getMemoCase = mainSrc.slice(mainSrc.indexOf("case 'get_memo':"), mainSrc.indexOf("case 'add_memo':"));
-    assert.ok(/memoListResultOf\(/.test(getMemoCase), 'main.js 的 get_memo 应经域模块整形回传');
+    const getMemoCase = appMemoSrc.slice(appMemoSrc.indexOf('get_memo: async (p, ctx) => {'), appMemoSrc.indexOf('add_memo: async (p, ctx) => {'));
+    assert.ok(/memoListResultOf\(/.test(getMemoCase), 'app-action-browser-memo 的 get_memo 应经域模块整形回传');
     // 回传结构下沉到 memoListResultOf：images/missingImages 在这里钉死，删任一字段即红。
     assert.ok(/function memoListResultOf\(scope: any, listed: any\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(appActionCtxSrc),
         '域模块 memoListResultOf 应回传 images 与 missingImages 给 AI 面板');
@@ -217,7 +307,7 @@ test('open_app_page：纯 id 导航、宿主按当前工作区解析、计划模
     const line = detailOf('open_app_page');
     assert.ok(/page_id 用应用页面的纯 id/.test(line), '技能表应说明 page_id 用纯 id（不是中文名称）');
     assert.ok(/计划模式可用/.test(line), '技能表应说明这是只读导航、计划模式可用');
-    const caseSrc = mainSrc.slice(mainSrc.indexOf("case 'open_app_page':"), mainSrc.indexOf("case 'set_setting':"));
+    const caseSrc = appSettingsSrc.slice(appSettingsSrc.indexOf('open_app_page: (p, ctx) => {'), appSettingsSrc.indexOf('set_setting: (p, ctx) => {'));
     assert.ok(/openAppPageTab\(pageId\)/.test(caseSrc), '宿主应调 openAppPageTab(pageId) 且只传纯 id（不传 root）');
     assert.ok(/APP_PAGES\.map/.test(caseSrc), '未知 id 的错误提示应列 APP_PAGES 可用 id');
     // 计划模式拦截名单（ai-panel.js app_control 分支）不得含 open_app_page——只读导航应放行
@@ -233,10 +323,10 @@ test('activate_tab：技能表声明 id 优先，宿主按 {id} 精确定位', (
     assert.ok(/\{id\|index\|path\}/.test(line), '技能表应声明 id / index / path 三种定位方式');
     assert.ok(/get_state/.test(line) && /优先用 id/.test(line),
         '技能表应说明 id 来自 get_state.tabs 且优先使用（否则模型不知道去哪拿 id）');
-    const start = mainSrc.indexOf("case 'activate_tab':");
-    const end = mainSrc.indexOf("case 'close_tab':", start);
+    const start = appTabsSrc.indexOf('activate_tab: async (p) => {');
+    const end = appTabsSrc.indexOf('close_tab: (p) => {', start);
     assert.ok(start >= 0 && end > start, '找不到 activate_tab 分支');
-    const act = mainSrc.slice(start, end);
+    const act = appTabsSrc.slice(start, end);
     // ref 整形下沉到 app-action-context.ts 的 activateTabRefOf：id 包成对象避免与 index 撞车。
     assert.ok(/function activateTabRefOf\(p: any\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(appActionCtxSrc),
         '域模块 activateTabRefOf 应把 id 包成对象传 appActionResolveDoc（裸数字会与 index 撞车）');

@@ -109,8 +109,12 @@ test('双通道接线：设置页、默认值、AI 白名单、主题菜单、ap
     assert.ok(main.includes('iconTheme: \'opensource\''), 'defaultSettings 缺少 iconTheme');
     assert.ok(main.includes("codeStyle: {type: 'codeStyle'}"), 'set_setting 白名单未接动态代码主题');
     assert.ok(main.includes("iconTheme: {type: 'iconTheme'}"), 'set_setting 白名单未接动态图标主题');
-    assert.ok(main.includes('get_state') && main.includes('settings.codeStyle || CODE_STYLE_AUTO'), 'get_state 未返回 codeStyle');
-    assert.ok(main.includes("{label: '代码主题', submenu: codeItems}"), '主题菜单缺少代码主题入口');
+    // get_state 执行体已迁 shell/app-action-read.ts（MB7a）
+    const appReadSrc = readFileSync(join(frontend, 'src', 'shell', 'app-action-read.ts'), 'utf8');
+    assert.ok(appReadSrc.includes('settings.codeStyle || deps.CODE_STYLE_AUTO'), 'get_state 未返回 codeStyle');
+    // 主题菜单项已迁 shell/menu-items.ts（MB8）
+    const menuSrc = readFileSync(join(frontend, 'src', 'shell', 'menu-items.ts'), 'utf8');
+    assert.ok(menuSrc.includes("{label: '代码主题', submenu: codeItems}"), '主题菜单缺少代码主题入口');
     assert.ok(settingsUi.includes('delete document.documentElement.dataset.codeStyle'), 'auto 必须移除属性');
     assert.ok(settingsUi.includes('document.documentElement.dataset.codeStyle = id'), '显式风格必须写属性');
     assert.ok(settingsUi.includes('applyCodeStyle();'), 'applySettings 未接独立通道');

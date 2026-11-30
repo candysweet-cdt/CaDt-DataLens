@@ -1,0 +1,75 @@
+// shell/app-action-browser-memo.ts：app_control 浏览器标签 / 快捷便签动作（main.js 拆分 MB7d）。
+// open_browser_tab / adopt_browser_tab / close_browser_tab / open_memo_panel / get_memo /
+// add_memo / update_memo / remove_memo 八个 case 的执行体，从 runAppAction 的 switch 迁入。
+// adopt_browser_tab 的审批通道走 ctx.requestActionApproval（runAppAction 透传），不另开路径。
+type AnyFn = (...args: any[]) => any;
+type AppBrowserMemoDeps = {
+    openBrowserTab: AnyFn; appActionFindBrowserDoc: AnyFn; buildActionApprovalSpec: AnyFn;
+    memoListResultOf: AnyFn; memoListFilterOf: AnyFn; closeDocNow: AnyFn;
+    memoApi: any; docs: () => any[];
+};
+
+export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<string, (p: any, ctx: any) => any> {
+    return {
+        open_browser_tab: async (p, ctx) => {
+            const doc = deps.openBrowserTab(p.url || 'about:blank', p.profileKey || '');
+            // 必须等 Go 侧 WebView2 创建完成再返回：否则 AI 拿到 id 立刻 BrowserNavigate，
+            // 两个绑定调用在 Go 侧并发排队，导航先到就报「浏览器标签页不存在或未就绪」，
+            // 模型只能重试一次，白烧一轮工具调用（2026-11-16）。失败会原样抛出。
+            if (doc && doc.browserOpenPromise) await doc.browserOpenPromise;
+            return {browserTab: {id: doc.id, name: doc.name, url: doc.browserUrl}};
+        },
+        adopt_browser_tab: async (p, ctx) => {
+            // 把用户手动打开的浏览器标签交给当前 AI 会话：全档必弹高危审批卡（含完全权限），
+            // 一次性授权、不写长期放行规则。批准后只回标签信息，会话身份由 ai-panel 落盘。
+            const doc = deps.appActionFindBrowserDoc(p);
+            if (typeof ctx.requestActionApproval !== 'function') {
+                throw new Error('接管浏览器标签需要用户在界面审批；当前调用没有审批通道，拒绝执行');
+            }
+            const url = doc.browserUrl || '';
+            const reason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 300) : '';
+            // 文案与风险在 ai/security/ai-action-specs.js 的注册表里（P4 第 2 步）
+            const answer = await ctx.requestActionApproval(deps.buildActionApprovalSpec('adopt_browser_tab', {
+                url, name: doc.name, id: doc.id, reason,
+            }));
+            if (answer.error) throw new Error('接管浏览器标签审批失败：' + answer.error);
+            if (!answer.approved) {
+                return {adopted: false, message: answer.cancelled ? '用户已停止生成，未接管浏览器标签。' : '用户拒绝了接管请求：未接管浏览器标签。'};
+            }
+            return {adopted: true, browserTab: {id: doc.id, name: doc.name, url}};
+        },
+        close_browser_tab: (p, ctx) => {
+            if (p.protectedId != null && p.protectedId !== '') {
+                const protectedDoc = deps.docs().find((d: any) => d.browser && d.id === p.protectedId);
+                if (protectedDoc) throw new Error('这是你交给 AI 的浏览器标签页，AI 不能关闭，请手动关闭');
+            }
+            const target = deps.docs().find((d: any) => d.browser && (d.id === p.id || d.name === p.name || d.browserUrl === p.url));
+            if (!target) throw new Error('未找到浏览器标签页');
+            deps.closeDocNow(target, false);
+            return {closed: true};
+        },
+        // ===== 快捷便签（数据与变更通路在 bridge-memo-view 的 deps.memoApi()，AI 与界面同源）=====
+        open_memo_panel: (p, ctx) => {
+            return {opened: true, message: deps.memoApi().open(p.scope)};
+        },
+        get_memo: async (p, ctx) => {
+            return deps.memoListResultOf(p.scope, await deps.memoApi().list(p.scope, deps.memoListFilterOf(p))); // 清单+贴图，整形在域模块
+        },
+        add_memo: async (p, ctx) => {
+            const tags = Array.isArray(p.tags) ? p.tags.map((t: any) => String(t)) : undefined;
+            return {result: await deps.memoApi().add(p.scope, p.kind, p.block_id, String(p.text == null ? '' : p.text), tags, p.title)};
+        },
+        update_memo: async (p, ctx) => {
+            const patch: Record<string, any> = {};
+            if (p.title != null) patch.title = String(p.title);
+            if (p.text != null) patch.text = String(p.text);
+            if (p.kind != null) patch.kind = String(p.kind);
+            if (Array.isArray(p.tags)) patch.tags = p.tags.map((t: any) => String(t));
+            if (p.index != null) patch.index = Number(p.index);
+            return {result: await deps.memoApi().update(p.scope, String(p.id == null ? '' : p.id), patch)};
+        },
+        remove_memo: async (p, ctx) => {
+            return {result: await deps.memoApi().remove(p.scope, String(p.id == null ? '' : p.id))};
+        },
+    };
+}

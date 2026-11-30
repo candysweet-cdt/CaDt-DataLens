@@ -31,15 +31,16 @@ test('named-session-ui：图标走 iconSvg，重命名/删除接线', () => {
 });
 
 test('main.js：命名会话工厂接线 + 菜单三项入口', () => {
+    const menuSrc = readFileSync(new URL('../../src/shell/menu-items.ts', import.meta.url), 'utf8');
     assert.ok(/import \{createNamedSessionStore\}/.test(main));
     assert.ok(/import \{createNamedSessions\}/.test(main));
     assert.ok(/import \{createNamedSessionUI\}/.test(main));
     assert.ok(/createNamedSessionStore\(/.test(main));
     assert.ok(/createNamedSessions\(/.test(main));
     assert.ok(/createNamedSessionUI\(/.test(main));
-    assert.ok(/保存标签页为命名会话/.test(main), '菜单：保存');
-    assert.ok(/打开命名会话/.test(main), '菜单：打开');
-    assert.ok(/管理命名会话/.test(main), '菜单：管理');
+    assert.ok(/保存标签页为命名会话/.test(menuSrc), '菜单：保存（shell/menu-items.ts）');
+    assert.ok(/打开命名会话/.test(menuSrc), '菜单：打开（shell/menu-items.ts）');
+    assert.ok(/管理命名会话/.test(menuSrc), '菜单：管理（shell/menu-items.ts）');
     // 上下文工厂函数延迟求值（bridgeUI 在文件更下方，避开 TDZ），tabOpeners 聚合创建点
     assert.ok(/createNamedSessions\(\(\) => \(/.test(main));
     assert.ok(/createNamedSessionUI\(\(\) => \(/.test(main));

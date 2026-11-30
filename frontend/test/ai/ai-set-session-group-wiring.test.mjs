@@ -13,6 +13,8 @@ const notices = read('../../src/ai/agent/ai-agent-notices.ts');
 const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');
 // APP_ACTIONS 已迁 shell/app-action-context.ts（tool-action-registry P2）
 const appActionCtx = read('../../src/shell/app-action-context.ts');
+// get_state 执行体已迁 shell/app-action-read.ts（MB7a）
+const appRead = read('../../src/shell/app-action-read.ts');
 
 function sliceFunction(source, marker, nextMarker) {
     const start = source.indexOf(marker);
@@ -78,7 +80,7 @@ test('session_list 输出带分组（有分组才显示）', () => {
 });
 
 test('get_state 用精简会话列表 + 工作区列表，不再下发全量会话表', () => {
-    const state = sliceFunction(main, "case 'get_state': {", "\n        case 'get_settings'");
+    const state = sliceFunction(appRead, 'get_state: (p, ctx) => {', '\n        get_settings: (p) => {');
     // sessions 走精简 bridge，不再调用全量 bridgeListSessions
     assert.match(state, /bridgeListSessionsBrief\(callerSessionId\)/);
     assert.doesNotMatch(state, /bridgeListSessions\(callerSessionId\)/);

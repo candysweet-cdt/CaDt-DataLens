@@ -83,7 +83,7 @@ test('每个标签页独立实例：共用单例会让两个标签互相覆盖',
         '补丁库 mounter 必须每标签新建实例');
     assert.match(main, /cognitionPageInstances = new WeakMap\(\)/, '认知索引实例要按 root 记录（供逐标签刷新）');
     // 刷新要遍历所有开着的认知页标签，不能只刷第一个
-    assert.match(main, /function refreshCognitionPageIfVisible\(\) \{[\s\S]{0,400}?for \(const doc of docs\)/,
+    assert.match(main, /function refreshCognitionPageIfVisible\(\) \{[\s\S]{0,400}?for \(const doc of docSvc\.docs\)/,
         '认知页刷新必须遍历所有标签（多工作区下同一页可能开着多份）');
 });
 

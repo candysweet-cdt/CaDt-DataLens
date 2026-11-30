@@ -101,7 +101,30 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       （notifyConsoleWindow / startConsoleWindowMode / startTerminalWindowMode，127 行）
 //       拆到 shell/dev-window-modes.ts；formatLogArg / exportDebugConsoleLog 留守
 //       （分别被 console 补丁与 debugConsole 工厂 onExport 直接引用）。
-const MAIN_BASELINE_LINES = 6226;
+//       6226 → 6117（2026-12 MB7a）：runAppAction 的 5 个只读快照 case
+//       （get_state/get_settings/get_editor/get_content/get_storage，129 行）拆到
+//       shell/app-action-read.ts 的 createAppReadActions，经 appActionRegistry 查表直达。
+//       6117 → 6026（2026-12 MB7b）：runAppAction 的 11 个文件/标签 case
+//       （open_file/open_folder/activate_tab/close_tab/reopen_closed_tab/move_tab/split_open/
+//       split_editor/move_tab_to_group/focus_editor_group/merge_editor_groups）拆到
+//       shell/app-action-tabs.ts 的 createAppTabActions，经 appActionRegistry 查表直达。
+//       6026 → 5969（2026-12 MB7c）：runAppAction 的 11 个视图/导航/书签 case
+//       （set_view/goto_line/五个书签/toggle_sidebar/set_sidebar_view/toggle_terminal/
+//       set_dock_view）拆到 shell/app-action-view.ts 的 createAppViewActions。
+//       5969 → 5918（2026-12 MB7d）：runAppAction 的 8 个浏览器/便签 case
+//       （open_browser_tab/adopt_browser_tab/close_browser_tab/open_memo_panel/get_memo/
+//       add_memo/update_memo/remove_memo）拆到 shell/app-action-browser-memo.ts。
+//       6226 → 5426（2026-12 MB7 全部完成）：runAppAction 的 69 个 case 全部迁出到
+//       7 个域 bundle（app-action-read / tabs / view / browser-memo / settings /
+//       session-activity / plugin-agent / misc），switch 只剩 default 未知动作报错；
+//       runAppAction 从 929 行降到 38 行（查表 + default），查表顺序不变。
+//       5426 → 5171（2026-12 MB8）：菜单条 menuItems（289 行，7 个下拉的条目树）拆到
+//       shell/menu-items.ts 的 createMenuItems；main 只留 87 键 deps 接线（全部薄箭头，
+//       避免创建点早于符号定义时在模块求值期 TDZ 崩溃）。renderDropdown 等交互逻辑留守。
+//       5171 → 5173（2026-12 合规改造）：按 AGENTS.md 新 deps 判据「模块内零写宿主状态」，
+//       set_setting / set_sidebar_view 两处对 settings 的直接写改成宿主 setter 注入
+//       （setSetting / setShowSidebar），组合根各 +1 行接线。无域逻辑回流。
+const MAIN_BASELINE_LINES = 5173;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -223,6 +246,8 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         // MB15 部分（2026-12）：导航条目采集/跳转归入 nav-history
         ['navCaptureCursor', 'editor/nav-history.ts'],
         ['navJumpToEntry', 'editor/nav-history.ts'],
+        // MB8（2026-12）：菜单条目树拆出
+        ['menuItems', 'shell/menu-items.ts'],
         // MB5 部分（2026-12）：独立调试控制台 / 终端窗口启动编排拆出
         ['notifyConsoleWindow', 'shell/dev-window-modes.ts'],
         ['startConsoleWindowMode', 'shell/dev-window-modes.ts'],

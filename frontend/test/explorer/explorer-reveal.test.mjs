@@ -80,14 +80,15 @@ test('外部拖入复制的收尾不整树重建（refreshDir + notifyDirChange�
 });
 
 test('reveal_in_explorer 不再先整树刷新（revealPath 自己逐层重读）', () => {
-    const src = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-    const start = src.indexOf("case 'reveal_in_explorer':");
+    // reveal_in_explorer 执行体已迁 shell/app-action-misc.ts（MB7h）
+    const src = readFileSync(new URL('../../src/shell/app-action-misc.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const start = src.indexOf('reveal_in_explorer: async (p, ctx) => {');
     assert.ok(start > 0, '找不到 reveal_in_explorer 分支');
-    const end = src.indexOf('case ', start + 10);
+    const end = src.indexOf('type_text:', start + 10);
     const body = src.slice(start, end > start ? end : undefined);
-    assert.doesNotMatch(body, /explorer\.refresh\(\)/,
+    assert.doesNotMatch(body, /explorer\(\)\.refresh\(\)/,
         'reveal_in_explorer 不应先调 explorer.refresh()：那会折叠用户已展开的目录');
-    assert.match(body, /explorer\.revealPath\(target\)/, '仍应走 revealPath 展开目标');
+    assert.match(body, /explorer\(\)\.revealPath\(target\)/, '仍应走 revealPath 展开目标');
 });
 
 test('文件监听溢出的大批量重建保留展开态', () => {

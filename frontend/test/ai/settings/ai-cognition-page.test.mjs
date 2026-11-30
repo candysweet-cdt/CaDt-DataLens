@@ -69,7 +69,11 @@ test('四个入口全部传 settings 给 appPageGroups（visibleWhen 的统一�
     const bare = mainSrc.match(/appPageGroups\(\)/g) || [];
     assert.deepEqual(bare, [], 'main.js 不得再有 appPageGroups() 裸调用（条件页会永远隐藏）');
     const withSettings = mainSrc.match(/appPageGroups\(settings\)/g) || [];
-    assert.ok(withSettings.length >= 2, 'ab-more / tools 菜单两处都要传 settings，实得 ' + withSettings.length);
+    // tools 菜单那处已迁 shell/menu-items.ts（MB8），按 deps.appPageGroups(deps.settings()) 形态核对。
+    const menuSrc = read('src/shell/menu-items.ts');
+    const menuWithSettings = /appPageGroups\(deps\.settings\(\)\)/.test(menuSrc) ? 1 : 0;
+    assert.ok(withSettings.length + menuWithSettings >= 2,
+        'ab-more / tools 菜单两处都要传 settings，实得 ' + (withSettings.length + menuWithSettings));
     assert.ok(/appPageGroups\(deps\.settings\(\)\)/.test(navSrc),
         '侧栏「应用页面」面板必须传 deps.settings()（拆出去后漏斗在这里）');
     assert.ok(/settings: \(\) => settings,/.test(mainSrc),
@@ -95,7 +99,7 @@ test('main.js：settings-changed 用 payload 权威值 + lastCog 基线判翻转
     // 多工作区下同一个页面可能开着多份（各绑一个仓库），所以要遍历全部标签而不是 find 第一个
     assert.ok(/doc\.appPage !== 'cognition'/.test(helper) && /appPageRoot\.isConnected/.test(helper),
         '认知页刷新必须逐标签判「开着」（同 refreshExternalToolsPaneIfVisible 先例）');
-    assert.ok(/for \(const doc of docs\)/.test(helper),
+    assert.ok(/for \(const doc of docSvc\.docs\)/.test(helper),
         '必须遍历所有认知页标签：perWorkspace 页可以同时开多个工作区各一份');
 });
 
