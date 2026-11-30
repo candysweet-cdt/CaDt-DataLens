@@ -65,7 +65,10 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       7726 → 不变（2026-11-29 应用页面搜索）：侧栏 renderAppPagesNav 的整段渲染 + 搜索逻辑
 //       拆到 app-pages/app-pages-nav.js，main 只留工厂接线 + 薄转发（净减约 36 行），
 //       故基线不动（只减不增，无需上调）。
-const MAIN_BASELINE_LINES = 7726;
+//       7726 → 7423（2026-12 MB1）：保存族 7 函数（requestReload/reloadActive/saveDoc/save/
+//       discardDocAndReload/saveAs/saveAll，276 行）拆到 editor/doc-save.ts，main 只留
+//       createDocSave 接线（16 行），守卫口径净降 303 行。
+const MAIN_BASELINE_LINES = 7423;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -130,6 +133,13 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['focusAISession', 'shell/ai-session-focus.ts'],
         ['handleNotifyActivation', 'shell/ai-session-focus.ts'],
         ['attributePluginServiceWrites', 'shell/plugin-services.ts'],
+        // MB1（2026-12）：保存族拆出到 editor/doc-save.ts
+        ['requestReload', 'editor/doc-save.ts'],
+        ['reloadActive', 'editor/doc-save.ts'],
+        ['saveDoc', 'editor/doc-save.ts'],
+        ['discardDocAndReload', 'editor/doc-save.ts'],
+        ['saveAs', 'editor/doc-save.ts'],
+        ['saveAll', 'editor/doc-save.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

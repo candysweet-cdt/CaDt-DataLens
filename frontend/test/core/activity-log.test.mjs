@@ -144,7 +144,7 @@ test('ACTIVITY_DOMAINS 覆盖全部动作大类', () => {
 // 静态断言（方案 §8）：每个 P0/P1 action 在触发点代码里都有字面量调用。
 test('每个操作事件都有触发点', () => {
     const dir = new URL('../../src/core/', import.meta.url);
-    const files = ['../main.js', '../../src/ai/ai-panel.js', '../shell/mode-switch.ts', '../settings/settings-ui.ts', '../writing/writing-ui.ts', '../writing/writing-mode.ts', '../settings/settings-pane-plugins.ts', '../editor/editor-groups.ts', '../terminal/terminal-ui.ts', '../bridge/bridge-ui.ts', '../shell/quick-switch.ts', '../shell/menu-bar.ts', '../shell/session-restore.ts', '../shell/app-actions.ts', '../shell/properties-ui.ts', '../shell/update-check.ts', '../explorer/explorer-ops.ts'];
+    const files = ['../main.js', '../../src/ai/ai-panel.js', '../shell/mode-switch.ts', '../settings/settings-ui.ts', '../writing/writing-ui.ts', '../writing/writing-mode.ts', '../settings/settings-pane-plugins.ts', '../editor/editor-groups.ts', '../editor/doc-save.ts', '../terminal/terminal-ui.ts', '../bridge/bridge-ui.ts', '../shell/quick-switch.ts', '../shell/menu-bar.ts', '../shell/session-restore.ts', '../shell/app-actions.ts', '../shell/properties-ui.ts', '../shell/update-check.ts', '../explorer/explorer-ops.ts'];
     const src = files.map((f) => readFileSync(new URL(f, dir), 'utf8')).join('\n');
     const required = [
         'file.open', 'file.save', 'file.saveAs', 'file.create', 'file.delete', 'file.rename', 'file.move', 'file.format',
