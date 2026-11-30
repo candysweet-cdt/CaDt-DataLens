@@ -60,7 +60,7 @@ export const AREAS = {
   shell: {
     tier: 3,
     role: '宿主集成层：app_control 动作、菜单、文档服务、窗口形态、插件接线',
-    constraint: '不含纯 UI 原语（已下沉 core）；插件基础设施待独立成 plugin 分区',
+    constraint: '不含纯 UI 原语（已下沉 core）；不含插件基础设施（已独立为 plugin 分区）',
   },
   bridge: {tier: 3, role: '跨域桥：虚拟标签页创建点、AI 会话与内容区的接线'},
   ai: {tier: 3, role: 'AI 域：面板、会话、工具执行、子代理'},
