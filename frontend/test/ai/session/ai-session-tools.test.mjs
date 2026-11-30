@@ -7,7 +7,7 @@ import {
     formatSessionSearchResult,
     messageTextOf,
     sessionLogDigest,
-} from '../../../src/ai/session/ai-session-tools.js';
+} from '../../../src/ai/session/ai-session-tools.ts';
 
 function logOf(events) {
     return events.map((event) => JSON.stringify(event)).join('\n') + '\n';

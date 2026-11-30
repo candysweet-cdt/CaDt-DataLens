@@ -1,25 +1,28 @@
-// ai-session-tools.js：AI 跨会话检索工具（session_search / session_read）的纯函数——
+// ai-session-tools.ts：AI 跨会话检索工具（session_search / session_read）的纯函数——
 // 搜索结果分组渲染与会话 JSONL 摘要。工具执行在 ai-panel.js，这里只做无副作用整形，
 // 配套测试见 ai-session-tools.test.mjs。
 import {replaySessionLog, textOf} from './ai-session-store.js';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 
+// 会话 JSONL / 检索结果等动态对象，统一用 Dict 承载，逐字段收窄。
+type Dict = Record<string, any>;
+
 // 单次 session_read 的输出预算：总字符上限与单条消息截断长度（跨会话上下文，宁可少给不要灌满）
 export const AI_SESSION_DIGEST_MAX_CHARS = 8000;
 export const AI_SESSION_MESSAGE_MAX_CHARS = 800;
 
-function clampInt(value, min, max, fallback) {
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return fallback;
     return Math.min(max, Math.max(min, n));
 }
 
-function oneLine(text, max) {
+function oneLine(text: unknown, max: number): string {
     const value = textOf(text).replace(/\s+/g, ' ').trim();
     return value.length > max ? value.slice(0, max) + '…' : value;
 }
 
-function roleLabel(role) {
+function roleLabel(role: unknown): string {
     switch (textOf(role)) {
         case 'user': return '用户';
         case 'assistant': return '助手';
@@ -30,23 +33,24 @@ function roleLabel(role) {
 }
 
 // 本地时间「YYYY-MM-DD HH:mm」；顺手作为模型判断会话新旧的可读依据（不参与逻辑）
-function formatTs(ts) {
+function formatTs(ts: unknown): string {
     const n = Number(ts);
     if (!Number.isFinite(n) || n <= 0) return '';
     const d = new Date(n);
-    const pad = (x) => String(x).padStart(2, '0');
+    const pad = (x: number) => String(x).padStart(2, '0');
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
         ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
 }
 
 // 消息正文提取：content 可能是字符串，也可能是分段数组（部分供应商的格式）
-export function messageTextOf(message) {
-    const content = message && message.content;
+export function messageTextOf(message: unknown): string {
+    const m = message as Dict | null | undefined;
+    const content = m && m.content;
     if (typeof content === 'string') return content;
     if (Array.isArray(content)) {
-        return content.map((part) => {
+        return content.map((part: unknown) => {
             if (typeof part === 'string') return part;
-            if (part && typeof part === 'object') return textOf(part.text);
+            if (part && typeof part === 'object') return textOf((part as Dict).text);
             return '';
         }).join('');
     }
@@ -54,17 +58,18 @@ export function messageTextOf(message) {
 }
 
 // session_search 结果：按会话分组列出命中片段（跨会话检索的语义就是「先看哪个会话说过」）
-export function formatSessionSearchResult(query, result) {
+export function formatSessionSearchResult(query: unknown, result: unknown): string {
     const q = textOf(query).trim();
-    const hits = Array.isArray(result && result.hits) ? result.hits : [];
-    const brief = !!(result && result.brief);
-    const truncated = !!(result && result.truncated);
+    const r = result as Dict | null | undefined;
+    const hits = Array.isArray(r && r.hits) ? r!.hits : [];
+    const brief = !!(r && r.brief);
+    const truncated = !!(r && r.truncated);
     const lines = ['会话检索：' + q + '（' + (brief ? '简要：用户消息 + 每轮最后一条助手回复' : '全文') + '）'];
     if (!hits.length) {
         lines.push('没有找到匹配的会话内容。换个关键词再试，或让用户自己用全局搜索的「AI 会话」分类查看。');
         return lines.join('\n');
     }
-    const groups = new Map();
+    const groups = new Map<string, Dict>();
     for (const hit of hits) {
         if (!hit || typeof hit !== 'object') continue;
         const id = textOf(hit.sessionId);
@@ -75,7 +80,7 @@ export function formatSessionSearchResult(query, result) {
                 group: textOf(hit.group).trim(), ts: Number(hit.ts) || 0, items: [],
             });
         }
-        const group = groups.get(id);
+        const group = groups.get(id)!;
         group.items.push(hit);
         if (!group.ts && Number(hit.ts)) group.ts = Number(hit.ts);
     }
@@ -101,12 +106,12 @@ export function formatSessionSearchResult(query, result) {
 
 // session_read：把会话 JSONL 原文摘要成「头部信息 + 若干条消息」。
 // options.query 给了就按关键词定位（返回命中消息及其前后各一条），否则取最近 limit 条。
-export function sessionLogDigest(raw, options = {}) {
+export function sessionLogDigest(raw: unknown, options: Dict = {}): string {
     const limit = clampInt(options.limit, 1, 50, 20);
     const query = textOf(options.query).trim();
     const currentWorkspace = textOf(options.workspace).trim();
     const replayed = replaySessionLog(raw);
-    const header = replayed.header && typeof replayed.header === 'object' ? replayed.header : {};
+    const header: Dict = replayed.header && typeof replayed.header === 'object' ? replayed.header : {};
     const messages = Array.isArray(replayed.messages) ? replayed.messages : [];
     const title = textOf(header.title) || textOf(options.title) || '(无标题)';
     const workspace = textOf(header.workspace);
@@ -128,18 +133,18 @@ export function sessionLogDigest(raw, options = {}) {
         return head.join('\n');
     }
 
-    const picked = [];
+    const picked: Array<{index: number, message: Dict}> = [];
     if (query) {
         const needle = query.toLowerCase();
-        const hitIndexes = [];
-        messages.forEach((message, index) => {
+        const hitIndexes: number[] = [];
+        messages.forEach((message: Dict, index: number) => {
             if (messageTextOf(message).toLowerCase().includes(needle)) hitIndexes.push(index);
         });
         if (!hitIndexes.length) {
             head.push('没有在该会话里找到关键词：' + query + '（可省略 query 直接读最近 ' + limit + ' 条）');
             return head.join('\n');
         }
-        const seen = new Set();
+        const seen = new Set<number>();
         for (const center of hitIndexes.slice(0, limit)) {
             for (let i = center - 1; i <= center + 1; i++) {
                 if (i < 0 || i >= messages.length || seen.has(i)) continue;

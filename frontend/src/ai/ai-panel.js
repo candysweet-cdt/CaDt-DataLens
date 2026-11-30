@@ -41,7 +41,7 @@ import {mergeLoadedSessions} from './session/ai-session-merge.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.js';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
-import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.js';
+import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.ts';
 import {showNewSessionPicker} from './session/ai-new-session-picker.ts';
 import {
     spillWanted,
