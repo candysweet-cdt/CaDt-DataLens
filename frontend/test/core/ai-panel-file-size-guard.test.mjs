@@ -66,7 +66,13 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // appDataAccessVerdict）+ read / outline / search / grep 四个执行体各 +2；③ 会话指向收口：读写键
 // 统一到 session/ai-session-scope.js 的 activeSessionKey（含新 import 面）。该批仍在并行会话里
 // 收口，未逐块对齐 CHANGELOG；收口后若继续增长，按新批次另记一行，别在此行上累加。
-const PANEL_BASELINE_LINES = 22778;
+// 22778 → 22721（2026-12-01 AP-4a）：中断回合横幅的渲染与续跑话术拆到
+// chat/ai-interrupt-banner.ts（appendInterruptedTurnNotice / renderInterruptedTurnNotice /
+// AI_INTERRUPT_RESUME_PROMPT，净 −39：import +1、工厂接线 +6、薄转发 +1）。「继续回合」的收口
+// resumeInterruptedTurn 留守（忙判定 / 重绘 / 用户可见失败的 flash，test/core/audit-2026-11-27
+// 按本文件源码锚定其非空 catch），横幅点按经 deps 回调进主文件。AP-4 的另一半（支线对话桥
+// sideChat* 十三个函数）本批未拆：实测 deps 面 26 键 > 20，按「deps 面超标即停手」搁置。
+const PANEL_BASELINE_LINES = 22721;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -125,6 +131,9 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['sessionsOfGroup', 'ai/session/ai-session-groups.ts'],
         ['renameSessionGroup', 'ai/session/ai-session-groups.ts'],
         ['dissolveSessionGroup', 'ai/session/ai-session-groups.ts'],
+        // AP-4a：中断回合横幅的渲染与续跑话术（「继续回合」的收口 resumeInterruptedTurn 留守）
+        ['appendInterruptedTurnNotice', 'ai/chat/ai-interrupt-banner.ts'],
+        ['renderInterruptedTurnNotice', 'ai/chat/ai-interrupt-banner.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -150,6 +159,7 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['sessionsOfGroup', 'groupsMod.sessionsOfGroup('],
         ['renameSessionGroup', 'groupsMod.renameSessionGroup('],
         ['dissolveSessionGroup', 'groupsMod.dissolveSessionGroup('],
+        ['appendInterruptedTurnNotice', 'interruptBannerMod.appendInterruptedTurnNotice('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {
