@@ -343,6 +343,7 @@ import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
 import {createAIMessageRender} from './chat/ai-message-render.ts';
 import {createAIImagePreview} from './chat/ai-image-preview.ts';
 import {createAIStreamTicker} from './chat/ai-stream-ticker.ts';
+import {createAIFileRefEnhance} from './tools/ai-file-ref-enhance.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
 import {
@@ -5476,62 +5477,15 @@ export function createAIPanel(options) {
     }
 
     // ---------- 文件引用链接 ----------
-    // enhanceAIFileRefs 把 AI 回复 inline code 里的文件引用升级成可点击的文件链接：
-    // 形状判定（parseFileRef，纯函数）→ 解析绝对路径（裸文件名先按已开标签页匹配，
-    // 其余走 aiResolveScopePath 工作区相对解析）→ GetPathInfo 校验真实存在（不存在的
-    // 保持普通 code，零误伤）→ 点击 openTargets 在编辑器打开并跳行。
-    // stat 结果按绝对路径缓存：流式期间每帧重渲染会重建 code 节点，缓存避免同一路径反复 stat。
-    const aiRefStatCache = new Map();
-
-    function markFileRefChip(code, abs, ref, ok) {
-        if (!ok) {
-            code.dataset.aiRefState = 'none';
-            return;
-        }
-        // 上 class / dataset 交给 ai-file-refs（那里刻意不检查 isConnected：重放渲染时
-        // 节点还没 append，缓存命中又是同步调用，检查就会把引用永久退化成普通 code）
-        applyFileRefChip(code, abs, ref);
-    }
-
-    function enhanceAIFileRefs(scopeEl) {
-        if (!scopeEl) return;
-        for (const code of scopeEl.querySelectorAll('code')) {
-            if (code.closest('pre')) continue; // 围栏代码块不做文件引用
-            if (code.dataset.aiRefState) continue;
-            const ref = parseFileRef(code.textContent);
-            if (!ref) continue;
-            code.dataset.aiRefState = 'pending';
-            let abs = pickOpenFileMatch(ref, (getWorkspaceContext() || {}).openFiles);
-            if (!abs) {
-                try {
-                    abs = aiResolveScopePath(ref.path, currentSession());
-                } catch (e) {
-                    code.dataset.aiRefState = 'none';
-                    continue;
-                }
-            }
-            const cached = aiRefStatCache.get(abs);
-            if (cached !== undefined) {
-                markFileRefChip(code, abs, ref, cached);
-                continue;
-            }
-            if (!backend.GetPathInfo) {
-                code.dataset.aiRefState = 'none';
-                continue;
-            }
-            Promise.resolve(backend.GetPathInfo(abs)).then((info) => {
-                const ok = !!(info && !info.isDir);
-                if (aiRefStatCache.size > 512) aiRefStatCache.clear();
-                aiRefStatCache.set(abs, ok);
-                markFileRefChip(code, abs, ref, ok);
-            }).catch(() => {
-                // 尽力而为：stat 失败（不存在/越界/虚拟文档）保持普通 code 样式
-                if (aiRefStatCache.size > 512) aiRefStatCache.clear();
-                aiRefStatCache.set(abs, false);
-                code.dataset.aiRefState = 'none';
-            });
-        }
-    }
+    // 执行体在 tools/ai-file-ref-enhance.ts（AP-17g 拆出）：形状判定 → 取根解析 →
+    // stat 校验（结果按路径缓存，上限 512）→ 交给 ai-file-refs 上 chip。宿主只注入四个读入口。
+    const fileRefEnhanceMod = createAIFileRefEnhance({
+        getWorkspaceContext: () => getWorkspaceContext(),
+        aiResolveScopePath: (path, session) => aiResolveScopePath(path, session),
+        currentSession: () => currentSession(),
+        backend: () => backend,
+    });
+    const enhanceAIFileRefs = (...args) => fileRefEnhanceMod.enhanceAIFileRefs(...args);
 
     function toggleThink(think) {
         if (!think) return;
