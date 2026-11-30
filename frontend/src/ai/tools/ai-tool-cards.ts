@@ -876,7 +876,7 @@ export function createAIToolCards(ctx: any) {
                 return {primary: aiTextOf(args.action).trim() || '—', dir: ''};
             case 'query_app_action':
                 return {primary: aiTextOf(args.query).trim() || (args.group ? '域：' + aiTextOf(args.group).trim() : '—'), dir: ''};
-            case 'ask_user': case 'todo_write': case 'env_list': case 'env_create':
+            case 'ask_user': case 'todo_write':
                 return {primary: '', dir: ''};
             default:
                 return {primary: toolArgsSummary(message.arguments), dir: ''};
