@@ -204,3 +204,40 @@ test('ai-panel.js 的工厂调用点必须给全 deps 类型声明的必填键',
     assert.ok(factoriesWithCall >= 10,
         '只找到 ' + factoriesWithCall + ' 个在面板里被构造的契约工厂，低于预期（10）：同样说明扫描坏了。');
 });
+
+// ── 第二层：bundle 透传必须用展开形式 ────────────────────────────────────────────────
+// 缘起（2026-12-01 审查实测，两处 P0）：只读工具 bundle 的 deps 在宿主侧写成固定参数箭头
+// `(outline, lang) => formatOutlineText(outline, lang)`，而模块里实际调用是三个实参
+// `formatOutlineText(path, outline, {section, sectionsOnly, offset, limit})` → 第三个实参被
+// 静默截断，code_outline 的分页/过滤整条失效；`(ctx, tool, path) => resolveScanRoot(ctx, tool,
+// path)` 同样丢掉 `{allowFile:true}`，search_text 搜单个文件直接报「path 必须是目录」。
+// 键集合守卫看不见这种错（键都在），bundle 自身的测试也看不见（它直接构造模块、绕过接线）。
+// 规则：bundle 工厂的 deps 是宿主函数的**逐字透传**，一律 `(...args) => fn(...args)`；
+// 只有零参适配器 `() => fn()` 允许例外（模块也按零参调用）。
+const BUNDLE_FACTORY_CALLS = [
+    {factory: 'createReadToolHandlers', module: 'ai/tools/bundles/read-bundle.ts'},
+];
+
+test('bundle 工厂的 deps 必须展开透传（固定参数箭头会静默丢实参）', () => {
+    const panel = strip(readFileSync(PANEL, 'utf8'));
+    const problems = [];
+    let checked = 0;
+    for (const {factory, module} of BUNDLE_FACTORY_CALLS) {
+        const at = panel.indexOf(factory + '(');
+        assert.ok(at >= 0, '找不到 bundle 工厂调用：' + factory);
+        let i = panel.indexOf('{', at);
+        const body = panel.slice(i, panel.indexOf('})', i));
+        for (const m of body.matchAll(/^\s{8,}([A-Za-z_$][\w$]*):\s*(.+?),?$/gm)) {
+            const key = m[1];
+            const rhs = m[2].trim();
+            checked += 1;
+            // 裸标识符（对象 / 已绑定函数）直传：形状由调用点负责，不在此规则内
+            if (/^[A-Za-z_$][\w$]*$/.test(rhs)) continue;
+            if (/^\(\.\.\.args\)\s*=>\s*[A-Za-z_$][\w$]*\(\.\.\.args\)$/.test(rhs)) continue;
+            if (/^\(\)\s*=>\s*[A-Za-z_$][\w$]*\(\)$/.test(rhs)) continue;
+            problems.push(factory + ' 的 ' + key + ' 用了非展开形式：' + rhs + '（见 ' + module + ' 的实际调用实参个数）');
+        }
+    }
+    assert.deepEqual(problems, [], 'bundle 透传丢实参：\n' + problems.join('\n'));
+    assert.ok(checked >= 10, '只检查到 ' + checked + ' 个 bundle dep，扫描可能失效');
+});

@@ -126,7 +126,9 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     assert.ok(panel.includes('!value && !imageAttachments.length && !videoAttachments.length && !textAttachments.length'));
     assert.ok(panel.includes('!hasText && !hasImages && !hasVideos && !hasTextAttachments'));
     // 气泡 / 编辑重发 / 支线编辑三条路径：先剥开头的 <system-reminder> 环境块，再拆 <quote>
-    assert.ok(panel.includes('splitTurnReminderPrefix(message.content'));
+    // 三条路径都要先剥环境块：面板侧是编辑重发（editLast），气泡侧在 message-render 里
+    assert.ok(panel.includes('splitTurnReminderPrefix(message.content'), '编辑重发路径');
+    assert.ok(messageRender.includes('splitTurnReminderPrefix(message.content'), '用户气泡路径');
     assert.ok(panel.includes('splitQuotePrefix(parsedReminder.body)'));
     assert.ok(messageRender.includes('excerpt.dataset.tip = quote.text'));
     assert.ok(panel.includes('引用所选到输入框'));

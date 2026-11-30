@@ -128,7 +128,7 @@ test('refreshStreamingPhrase：写入阶段与文案基准，且相同文案不�
         bar2.dataset.phraseBaseAt = bar.dataset.phraseBaseAt;
         bar2.dataset.phraseSalt = bar.dataset.phraseSalt;
         mod.refreshStreamingPhrase(bar2);
-        assert.equal(writes <= 1, true);
+        assert.equal(writes, 0, '文案没变时不该再写 DOM（每 100ms 一次的白写会拖慢流式渲染）');
     } finally { restore(); }
 });
 

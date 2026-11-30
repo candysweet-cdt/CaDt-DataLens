@@ -9,7 +9,7 @@ import {createReadToolHandlers} from '../../../src/ai/tools/bundles/read-bundle.
 const TOOLS = ['list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob'];
 
 function setup(over = {}) {
-    const calls = {approve: [], write: [], records: [], redact: [], scanned: []};
+    const calls = {approve: [], write: [], records: [], redact: [], scanned: [], outlineArgs: []};
     const handlers = createReadToolHandlers({
         aiRelPath: (root, path) => 'rel:' + path,
         applyWorkspaceWrite: async (session, toolMessage, info) => {
@@ -23,11 +23,16 @@ function setup(over = {}) {
                 return over.listing || {entries: [], truncated: false};
             },
             ReadDirTree: async () => ({depth: 2, root: {children: []}, truncated: false, total: 0}),
+            FindFiles: async () => ({files: [{path: 'a.md', size: 12}], truncated: false}),
+            SearchWorkspace: async () => ({matches: [], truncated: false}),
             ...(over.backend || {}),
         },
         currentScopeOf: () => over.scope || 'read',
         entryOf: () => ({modalities: {image: true, video: true}}),
-        formatOutlineText: () => 'OUTLINE',
+        formatOutlineText: (...args) => {
+            calls.outlineArgs.push(args);
+            return 'OUTLINE for ' + String(args[0]);
+        },
         gateWebTarget: () => null,
         imageLimits: {maxPixels: 1000, maxDim: 1000, maxBase64: 1000},
         queueSessionImage: () => {},
@@ -44,9 +49,11 @@ function setup(over = {}) {
             if (over.denied) return {ok: false, message: '越界：' + path};
             return {ok: true, path: '/ws/' + path};
         },
-        resolveScanRoot: (ctx, tool, path) => {
-            calls.scanned.push([tool, path]);
-            return {ok: true, path: '/ws/' + path, rel: path};
+        resolveScanRoot: (...args) => {
+            // 记录全部实参：丢了第 4 个 {allowFile} 会让「搜单个文件」整条死掉
+            calls.scanned.push(args);
+            const [ctx, tool, path] = args;
+            return {ok: true, path: '/ws/' + path, rel: path, fileOnly: false};
         },
         resolveWritePath: async (path, session) => {
             if (over.writeDenied) throw new Error('越界写');
@@ -80,6 +87,15 @@ test('list_dir：条目带类型前缀与体积；截断有说明', async () => 
     assert.match(text, /\[F\] a\.ts/);
     assert.match(text, /\[D\] dir/);
     assert.match(text, /共 9 项，只列前 2 项/);
+});
+
+test('glob：走作用域根解析（不带 allowFile，glob 只认目录）', async () => {
+    const {handlers, calls} = setup({listing: {entries: []}});
+    await handlers.glob({pattern: '*.md', path: 'src'}, {session: {}});
+    const [, tool, path, opts] = calls.scanned[0];
+    assert.equal(tool, 'glob');
+    assert.equal(path, 'src');
+    assert.equal(opts, undefined, 'glob 不该传 allowFile');
 });
 
 test('list_dir 递归：授权按目录本身记（scanRoot），并用树形输出', async () => {
@@ -133,10 +149,32 @@ test('code_outline 维护模式：无隔离区的子代理不许写主工作区'
     );
 });
 
-test('code_outline 读模式：走读授权链而不是写链', async () => {
+test('code_outline 读模式：走读授权链，并把 section/sectionsOnly/offset/limit 透传给格式化器', async () => {
     const {handlers, calls} = setup();
-    const text = await handlers.code_outline({path: 'a.ts'}, {session: {}});
+    const text = await handlers.code_outline(
+        {path: 'a.ts', section: 'render', sectionsOnly: true, offset: 5, limit: 3},
+        {session: {}},
+    );
     assert.match(String(text), /OUTLINE/, '读模式要把大纲文本交回模型');
     assert.deepEqual(calls.approve[0].slice(0, 2), ['code_outline', 'a.ts']);
     assert.equal(calls.write.length, 0);
+    // 回归网（2026-12-01 审查 P0）：接线曾把第 3 个实参（opts）丢掉，
+    // 分页/过滤静默失效 → 模型按 offset 续取永远拿同一页
+    const args = calls.outlineArgs[0];
+    assert.equal(args.length, 3, 'formatOutlineText 必须收到 (srcPath, outline, opts) 三个实参');
+    assert.equal(args[2].limit, 3, 'limit 必须原样透传');
+    assert.equal(args[2].offset, 5, 'offset 必须原样透传');
+    assert.equal(args[2].sectionsOnly, true);
+    assert.equal(args[2].section, 'render');
+});
+
+test('search_text：搜单个文件时必须带 {allowFile:true}（丢了就只能搜目录）', async () => {
+    const {handlers, calls} = setup();
+    await handlers.search_text({query: 'foo', path: 'src/a.ts'}, {session: {}});
+    const [ctx, tool, path, opts] = calls.scanned[0];
+    assert.equal(tool, 'search_text');
+    assert.equal(path, 'src/a.ts');
+    // 回归网（2026-12-01 审查 P0）：接线曾只转发 3 个实参，allowFile 丢失 →
+    // 走 resolveScanRoot 的目录校验直接报「path 必须是目录」
+    assert.deepEqual(opts, {allowFile: true});
 });

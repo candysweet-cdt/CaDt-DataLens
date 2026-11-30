@@ -19958,25 +19958,28 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 只读工具七件（AP-15a）：list_dir / read_file / code_outline / read_image / read_video /
         // search_text / glob，执行体在 tools/bundles/read-bundle.ts。deps 一律惰性箭头（多数是
         // 闭包里靠后的 const）；code_outline 的 maintain 模式仍走原写审批链，语义未变。
+        // 一律 (...args) 透传：固定参数箭头会静默丢实参（2026-12-01 审查实测两处 P0——
+        // formatOutlineText 丢 opts 导致分页/过滤失效、resolveScanRoot 丢 {allowFile:true}
+        // 导致 search_text 搜不了单文件），两侧签名变化时不会有任何报错。
         createReadToolHandlers({
-            aiRelPath: (root, path) => aiRelPath(root, path),
-            applyWorkspaceWrite: (session, toolMessage, info) => applyWorkspaceWrite(session, toolMessage, info),
-            assertNotCognitionPath: (relPath) => assertNotCognitionPath(relPath),
+            aiRelPath: (...args) => aiRelPath(...args),
+            applyWorkspaceWrite: (...args) => applyWorkspaceWrite(...args),
+            assertNotCognitionPath: (...args) => assertNotCognitionPath(...args),
             backend: backend,
-            currentScopeOf: (session) => currentScopeOf(session),
-            entryOf: (session) => entryOf(session),
-            formatOutlineText: (outline, lang) => formatOutlineText(outline, lang),
-            gateWebTarget: (target, ctx, toolName) => gateWebTarget(target, ctx, toolName),
+            currentScopeOf: (...args) => currentScopeOf(...args),
+            entryOf: (...args) => entryOf(...args),
+            formatOutlineText: (...args) => formatOutlineText(...args),
+            gateWebTarget: (...args) => gateWebTarget(...args),
             imageLimits: imageLimits,
-            queueSessionImage: (session, message) => queueSessionImage(session, message),
-            readTextFile: (path, session, force) => readTextFile(path, session, force),
-            redactToolText: (text, session) => redactToolText(text, session),
-            resolveReadPathWithApproval: (ctx, tool, path, options) => resolveReadPathWithApproval(ctx, tool, path, options),
-            resolveScanRoot: (ctx, tool, path) => resolveScanRoot(ctx, tool, path),
-            resolveWritePath: (path, session) => resolveWritePath(path, session),
-            sessionScopeRoot: (session) => sessionScopeRoot(session),
-            videoCapableOf: (session) => videoCapableOf(session),
-            wipeguardRef: () => wipeguardRef(),
+            queueSessionImage: (...args) => queueSessionImage(...args),
+            readTextFile: (...args) => readTextFile(...args),
+            redactToolText: (...args) => redactToolText(...args),
+            resolveReadPathWithApproval: (...args) => resolveReadPathWithApproval(...args),
+            resolveScanRoot: (...args) => resolveScanRoot(...args),
+            resolveWritePath: (...args) => resolveWritePath(...args),
+            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
+            videoCapableOf: (...args) => videoCapableOf(...args),
+            wipeguardRef: (...args) => wipeguardRef(...args),
         }),
     ]);
 

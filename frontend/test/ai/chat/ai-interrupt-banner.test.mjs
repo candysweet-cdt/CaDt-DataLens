@@ -116,7 +116,15 @@ test('「忽略」只清显隐态并从宿主摘掉横幅', () => {
     assert.equal(dom.host.children.length, 0);
 });
 
-test('续跑话术：不重复已完成的工作，指向「从中断处继续」', () => {
+test('横幅文案说清「发生了什么」，续跑话术要求不重复已完成的工作', () => {
+    // 用户看到的是横幅正文，不是 PROMPT 常量：断言渲染出来的那句话（常量断言等于自证）
+    const {dom, mod} = setup();
+    mod.appendInterruptedTurnNotice(dom.host, {turnInFlight: true});
+    const text = dom.find('ai-interrupt-text') || dom.host.children[0].find((el) =>
+        String(el.className).includes('text'));
+    assert.ok(text && /强制关闭/.test(text.textContent), '横幅要说明「应用被强制关闭」这个事实');
+    assert.ok(text && /中断/.test(text.textContent), '要指明回合中断在这里');
+    // 常量的作用是喂给下一次请求：要求模型从中断处继续、别重跑已完成步骤
     assert.match(AI_INTERRUPT_RESUME_PROMPT, /中断/);
     assert.match(AI_INTERRUPT_RESUME_PROMPT, /不要重复已完成的工作/);
 });

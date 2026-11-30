@@ -50,9 +50,11 @@ const IMAGE = {data: 'data:image/png;base64,AAA', name: '截图.png', mime: 'ima
 test('复制：成功与「剪贴板不支持」都要给用户回话', async () => {
     const {calls, mod} = setup();
     const ok = await mod.copyPreviewImage(IMAGE);
-    assert.equal(typeof ok, 'boolean');
     assert.equal(calls.flash.length, 1, '复制必须有反馈，不能静默');
     assert.ok(/已复制图片|剪贴板不支持图片/.test(calls.flash[0][0]));
+    // 返回值与提示必须同源：成功才说「已复制」，失败必须带错误标
+    assert.equal(ok, calls.flash[0][0] === '已复制图片');
+    assert.equal(calls.flash[0][1], !ok, '失败要带 error 标，让宿主按错误样式提示');
 });
 
 test('另存为：后端缺方法时明确提示，不静默失败', async () => {

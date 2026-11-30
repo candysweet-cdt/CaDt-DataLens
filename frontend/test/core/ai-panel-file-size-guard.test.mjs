@@ -116,7 +116,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // tools/bundles/read-bundle.ts，注册表查表直达（净 −312）。插桩顺序不变（闸 → 旁路 → 兜底 →
 // 查表 → 预载 → switch）；code_outline 的 maintain 写闸四件套原样迁入，仍走原写审批链。
 // 同批把 ai-tool-wiring 的 BUNDLE_SOURCES 补齐（独立 bundle 的 input 字段参与参数对账）。
-const PANEL_BASELINE_LINES = 21484;
+// 21484 → 21487（2026-12-01 审查 P0 修复）：read-bundle 的 deps 接线改 `(...args)` 展开透传，
+// 附 4 行原因注释，净 +3。基线是上界，故并行会话未提交的改动（sessionModelRef 回落）落地后
+// 若使主文件更小则天然满足，无需再调；若其净增行，则由那批自行上调并在注释里说明。
+const PANEL_BASELINE_LINES = 21487;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -231,8 +234,13 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['markFileRefChip', 'ai/tools/ai-file-ref-enhance.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
+    // 两种「搬回来」的形态都要抓：function 声明，以及块体箭头 const（`const x = (a) => {…}`）。
+    // 后者 2026-12-01 审查指出是漏洞：只匹配 function 声明时，写成 const 就两个守卫都放行。
+    // 薄转发（`const x = (...a) => mod.x(...a)`）是单表达式箭头，不会被这里误判。
+    const redeclaredAsBlockArrow = (name) => new RegExp(
+        '^ {0,4}(?:const|let)\\s+' + name + '\\s*=\\s*(?:async\\s*)?\\([^)]*\\)\\s*=>\\s*\\{', 'm').test(panelCode);
     const offenders = movedOut
-        .filter(([name]) => findFunction(panelCode, name))
+        .filter(([name]) => findFunction(panelCode, name) || redeclaredAsBlockArrow(name))
         .map(([name, target]) => name + '  ← 应留在 ' + target);
     assert.deepEqual(offenders, [],
         '这些实现已迁到独立兄弟模块，不要再写回 ai-panel.js（主文件只做接线与薄转发）：\n'
