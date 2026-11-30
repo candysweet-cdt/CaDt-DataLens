@@ -96,7 +96,13 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 是闭包里靠后的 const，直传会 TDZ），模块内零写宿主状态——按 2026-12-01 修订的 deps 判据放行，
 // 由 test/core/ai-panel-deps-contract.test.mjs 对账（该批把覆盖从 18 提到 19 个契约工厂）。
 // 调用点改为直调 sideChatBridge.x(...)，不留薄转发，所以 movedOut 只登记不转发。
-const PANEL_BASELINE_LINES = 22143;
+// 22143 → 21978（2026-12-01 AP-17d）：消息分发渲染拆到 chat/ai-message-render.ts
+// （renderMessage / renderModelSwitchNote / renderSlimShrinkNote / shouldShowTurnMeta +
+// 纯附件占位常量 AI_ATTACH_PLACEHOLDER，净 −165）。七条分支的路由、用户气泡、引用块、
+// 超长折叠、稀疏信息行判定都在模块里；deps 14 键（含 settings 对象与可能为 null 的
+// openVirtualDoc，后者必须直传——包成箭头会让「无主窗注入」从静默跳过变成运行时炸）。
+// 渲染家族的 renderTarget / renderMessages / renderMessagesInner 仍留主文件。
+const PANEL_BASELINE_LINES = 21978;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -186,6 +192,11 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['beginSideChatEdit', 'ai/chat/ai-sidechat-bridge.ts'],
         ['sideChatStatsOf', 'ai/chat/ai-sidechat-bridge.ts'],
         ['sideChatSlash', 'ai/chat/ai-sidechat-bridge.ts'],
+        // AP-17d：消息分发渲染 + 两条分隔线 + 稀疏信息行判定
+        ['renderMessage', 'ai/chat/ai-message-render.ts'],
+        ['renderModelSwitchNote', 'ai/chat/ai-message-render.ts'],
+        ['renderSlimShrinkNote', 'ai/chat/ai-message-render.ts'],
+        ['shouldShowTurnMeta', 'ai/chat/ai-message-render.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -221,6 +232,7 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['appendUserImages', 'messageAttachMod.appendUserImages('],
         ['appendUserVideos', 'messageAttachMod.appendUserVideos('],
         ['appendUserAttachmentCards', 'messageAttachMod.appendUserAttachmentCards('],
+        ['renderMessage', 'messageRenderMod.renderMessage('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

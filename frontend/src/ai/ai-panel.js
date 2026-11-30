@@ -340,6 +340,7 @@ import {createAITakeover} from './chat/ai-takeover.ts';
 import {createAIInterruptBanner, AI_INTERRUPT_RESUME_PROMPT} from './chat/ai-interrupt-banner.ts';
 import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
 import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
+import {createAIMessageRender} from './chat/ai-message-render.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
 import {
@@ -5965,194 +5966,28 @@ export function createAIPanel(options) {
     const appendUserVideos = (...args) => messageAttachMod.appendUserVideos(...args);
     const appendUserAttachmentCards = (...args) => messageAttachMod.appendUserAttachmentCards(...args);
 
-    // 纯文本附件占位：startSessionTurn 在「只有附件、没有输入」时用它保证 API 收到非空 content，
-    // 但它是发给模型的提示，不该在用户气泡里显示（用户 2026-11-27 反馈：消息显示成这句占位）。
-    const AI_ATTACH_PLACEHOLDER = '（已附加引用/文件，见 <attachments>）';
-
     // 对话内模型切换记录：分隔线 + 文案。原先末尾挂了个 info 图标想显示账号/推理等级/
     // 切换时间，但悬停 tooltip 实际不弹出、图标成了摆设，按用户反馈去掉，只留文案。
-    function renderModelSwitchNote(wrap, message) {
-        const row = document.createElement('div');
-        row.className = 'ai-model-switch';
-        const text = document.createElement('span');
-        text.className = 'ai-model-switch-text';
-        text.textContent = message.content || '模型已切换';
-        row.appendChild(text);
-        wrap.appendChild(row);
-    }
-
-    // 应急收缩留痕行：与模型切换行同款低调分隔样式；详情（触发占用 / 影响范围 / 解除
-    // 条件）收进 ⓘ 的 data-tip，行位留给布局本身。
-    function renderSlimShrinkNote(wrap, message) {
-        const note = message.slimNote && typeof message.slimNote === 'object' ? message.slimNote : {};
-        const row = document.createElement('div');
-        row.className = 'ai-model-switch';
-        const text = document.createElement('span');
-        text.className = 'ai-model-switch-text';
-        text.textContent = message.content || '上下文应急瘦身已介入';
-        const info = document.createElement('span');
-        info.className = 'ai-model-switch-info';
-        info.innerHTML = iconSvg('info', 12);
-        info.setAttribute('aria-label', '应急收缩说明');
-        const tipLines = [];
-        if (note.percent) tipLines.push('触发时估算占用：约 ' + note.percent + '%');
-        tipLines.push('窗口占用达到 90% 时，组装请求会把最近 ' + (note.keptToolResults || 5) +
-            ' 个工具结果之外的历史工具结果修剪或换成落盘指针（会话历史原样保留），占用回落后自动解除。');
-        info.dataset.tip = tipLines.join('\n');
-        row.append(text, info);
-        wrap.appendChild(row);
-    }
-
-    // 回复头「AI 模型 时间」信息行的稀疏显示判定（默认关）：只在**轮次开头**（上一条
-    // 非工具消息不是 AI 回复——用户消息 / 系统注记等）与**模型切换**时显示；连续工具轮
-    // 的中间回复全部隐藏，时间跳变不算节点（连续对话隔几分钟很正常）。设置
-    // 「每条回复都显示 AI 信息行」开启后恢复全显。
-    function shouldShowTurnMeta(session, index, message) {
-        if (settings.aiShowEveryTurnMeta === true) return true;
-        const messages = (session && session.messages) || [];
-        for (let i = index - 1; i >= 0; i -= 1) {
-            const prev = messages[i];
-            if (!prev || prev.role === 'tool') continue;
-            if (prev.role !== 'assistant') return true;
-            return aiTextOf(prev.model) !== aiTextOf(message.model);
-        }
-        return true;
-    }
-
-    function renderMessage(message, index, session, parent, options) {
-        const wrap = document.createElement('div');
-        wrap.className = 'ai-msg ' + message.role;
-        // 渲染后按实际高度补折叠的候选（见 renderMessage 末尾）
-        let pendingFold = null;
-        // silent 机械提醒（给模型的注入块）：保留 DOM 与索引（buildApiMessages / 定位都用），
-        // 视觉隐藏——用户不需要看模型上下文的内部维护信息
-        if (message.silent) wrap.classList.add('msg-silent');
-        // 系统注记（轮次提醒 / 待办检查等 user 注入）同理藏视觉：只留在数据层参与请求
-        // 与回合切分。模型切换（kind=model-switch）与应急收缩（kind=slim-note）留痕
-        // 是给用户看的分隔线，例外保留。
-        if (message.systemNote && message.kind !== 'model-switch' && message.kind !== 'slim-note') wrap.classList.add('msg-silent');
-        // 归档回看：索引指向的是「当前 messages」，直接复用会让复制/编辑重发/重新生成
-        // 打到错误的条目。标记只读并清掉索引，appendActions 会据此跳过全部操作按钮。
-        const archivedView = !!(options && options.archived);
-        if (archivedView) {
-            wrap.classList.add('archived');
-            wrap.dataset.aiArchived = '1';
-        } else {
-            wrap.dataset.aiIdx = String(index);
-        }
-        // 文件改动汇总卡：任何渲染路径（正常轮尾 / 防御性兜底）都按卡片呈现
-        if (message.role === 'assistant' && message.kind === 'changes-summary') {
-            wrap.appendChild(renderChangesSummaryCard(message, session));
-            return wrap;
-        }
-        if (message.role === 'tool') {
-            // 带上这张卡所属的会话：支线标签页渲染时 card 内动作（查看计划）不能落到面板会话
-            renderToolMessage(wrap, message, options, session);
-        } else if (message.role === 'assistant') {
-            if (message.status === 'error') wrap.classList.add('error');
-            if (message.status === 'streaming') wrap.classList.add('streaming');
-            // 回复头「AI 模型 时间」信息行稀疏显示（默认关）：连续工具轮的中间回复隐藏，
-            // 只在轮次开头与模型切换时出现；设置「每条回复都显示 AI 信息行」恢复全显
-            const sparseMeta = !shouldShowTurnMeta(session, index, message);
-            if (!sparseMeta) {
-                const meta = document.createElement('div');
-                meta.className = 'ai-msg-meta';
-                wrap.appendChild(meta);
-            }
-            // 连续工具轮的空回复（无正文无思考、非流式非错误）整条压没——信息行没了但
-            // 空 wrap 还占一格 gap，视觉上「不显示了还隔这么远」；display:none 后只剩
-            // 工具卡之间的标准间距。流式期间正常渲染（内容到达即显示）。
-            if (sparseMeta && message.status !== 'streaming' && message.status !== 'error'
-                && !aiTextOf(message.content) && !aiTextOf(message.reasoning)) {
-                wrap.classList.add('turn-blank');
-            }
-            const bubble = document.createElement('div');
-            bubble.className = 'ai-bubble';
-            const md = document.createElement('div');
-            md.className = 'ai-md';
-            bubble.appendChild(md);
-            wrap.appendChild(bubble);
-            updateAssistantElement(wrap, message, message.status === 'streaming', Object.assign({}, options, {session}));
-        } else if (message.kind === 'model-switch') {
-            wrap.classList.add('model-switch');
-            renderModelSwitchNote(wrap, message);
-        } else if (message.kind === 'slim-note') {
-            wrap.classList.add('model-switch');
-            renderSlimShrinkNote(wrap, message);
-        } else if (message.app) {
-            renderAppMessage(wrap, message, index, session);
-        } else {
-            const bubble = document.createElement('div');
-            bubble.className = 'ai-user-bubble';
-            appendUserImages(bubble, message.images);
-            appendUserVideos(bubble, message.videos);
-            appendUserAttachmentCards(bubble, message);
-            // 环境块（<system-reminder>）是宿主注入的每轮状态，不展示；引用块拆出来单独渲染。
-            const parsedReminder = splitTurnReminderPrefix(message.content || '');
-            const parsedQuote = splitQuotePrefix(parsedReminder.body);
-            if (parsedQuote.quotes.length) {
-                const quoteBox = document.createElement('div');
-                quoteBox.className = 'ai-user-quote';
-                for (const quote of parsedQuote.quotes) {
-                    const row = document.createElement('div');
-                    row.className = 'ai-user-quote-row';
-                    // 点击标签或摘要：在只读虚拟标签页打开引用全文（openVirtualDoc 由主窗注入）。
-                    const openFull = () => {
-                        if (typeof openVirtualDoc !== 'function') return;
-                        const doc = quoteFullDoc(quote);
-                        openVirtualDoc(doc.name, doc.content, {readOnlyFixed: true, viewKind: 'document'});
-                    };
-                    const quoteLabelEl = document.createElement('span');
-                    quoteLabelEl.className = 'ai-user-quote-label clickable';
-                    quoteLabelEl.innerHTML = iconSvg('quote', 12) + '<span></span>';
-                    quoteLabelEl.lastChild.textContent = quoteLabel(quote);
-                    quoteLabelEl.addEventListener('click', openFull);
-                    const excerpt = document.createElement('span');
-                    excerpt.className = 'ai-user-quote-excerpt clickable';
-                    excerpt.textContent = quoteCardExcerpt(quote.text, 120);
-                    excerpt.dataset.tip = quote.text;
-                    excerpt.addEventListener('click', openFull);
-                    row.append(quoteLabelEl, excerpt);
-                    quoteBox.appendChild(row);
-                }
-                bubble.appendChild(quoteBox);
-            }
-            const shownText = parsedQuote.quotes.length ? parsedQuote.body : parsedReminder.body;
-            // 纯附件消息的占位是发给模型的提示，不是给用户看的正文：有附件卡片时不再显示它。
-            const isAttachPlaceholder = shownText === AI_ATTACH_PLACEHOLDER &&
-                normalizeMessageAttachments(message && message.attachments).length > 0;
-            if (shownText && !isAttachPlaceholder) {
-                const text = document.createElement('div');
-                text.className = 'ai-user-text';
-                text.textContent = shownText;
-                bubble.appendChild(text);
-                // 超长消息默认折叠：只露出开头一段 + 渐隐，点「展开全文」看完整内容
-                //（展开后全文可选中复制）；手动展开/收起按消息 key 记住，重渲染不弹回。
-                const foldKey = (session ? session.id : '') + ':' + (Number(message.ts) || 0) + ':' + shownText.length;
-                if (isLongUserMessage(shownText)) {
-                    attachUserFold(bubble, text, foldKey);
-                } else if (shownText.length > 200) {
-                    // 字符数没到阈值但可能已经很高（中文长段）：等元素进 DOM 后按实际渲染高度再判一次
-                    pendingFold = {bubble, text, foldKey};
-                }
-            }
-            wrap.appendChild(bubble);
-            // 时间和操作仿 dsh：平时隐藏，hover 用户消息时显示在胶囊下方。
-            const foot = document.createElement('div');
-            foot.className = 'ai-user-foot';
-            const meta = document.createElement('div');
-            meta.className = 'ai-msg-meta';
-            meta.textContent = aiFormatTime(message.ts);
-            foot.appendChild(meta);
-            wrap.appendChild(foot);
-            appendActions(wrap, message, index, session, foot);
-        }
-        (parent || msgHost()).appendChild(wrap);
-        // 进 DOM 后按实际渲染高度补判一次：字符阈值没到、但中文长段在窄面板里已经很占屏幕时也折叠
-        if (pendingFold && pendingFold.text.offsetHeight > AI_USER_FOLD_PX) {
-            attachUserFold(pendingFold.bubble, pendingFold.text, pendingFold.foldKey);
-        }
-    }
+    // 消息分发渲染（AP-17d 拆到 chat/ai-message-render.ts）：role/kind 路由、用户气泡、
+    // 引用块、超长折叠、两条分隔线文案与稀疏信息行判定都在模块里；宿主注入渲染器本体。
+    const messageRenderMod = createAIMessageRender({
+        renderChangesSummaryCard: (message, session) => renderChangesSummaryCard(message, session),
+        renderToolMessage: (wrap, message, options, session) => renderToolMessage(wrap, message, options, session),
+        updateAssistantElement: (wrap, message, streaming, options) => updateAssistantElement(wrap, message, streaming, options),
+        renderAppMessage: (wrap, message, index, session) => renderAppMessage(wrap, message, index, session),
+        appendUserImages: (bubble, images) => appendUserImages(bubble, images),
+        appendUserVideos: (bubble, videos) => appendUserVideos(bubble, videos),
+        appendUserAttachmentCards: (bubble, message) => appendUserAttachmentCards(bubble, message),
+        appendActions: (wrap, message, index, session, target) => appendActions(wrap, message, index, session, target),
+        msgHost: () => msgHost(),
+        // 直传（可能为 null）：模块里靠 typeof 判定，包成箭头会让「无主窗注入」变成运行时炸
+        openVirtualDoc,
+        isLongUserMessage: (content) => isLongUserMessage(content),
+        attachUserFold: (bubble, text, foldKey) => attachUserFold(bubble, text, foldKey),
+        settings,
+        AI_USER_FOLD_PX: AI_USER_FOLD_PX,
+    });
+    const renderMessage = (...args) => messageRenderMod.renderMessage(...args);
 
     // 应用注入的消息（Git 快捷操作 / 定时任务）：全宽卡片 + 来源标识，不用用户胶囊；
     // 指令全文默认收起，点「查看指令」展开。
