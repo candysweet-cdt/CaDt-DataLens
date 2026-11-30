@@ -1,8 +1,11 @@
-// ai-browser-tools.js：内嵌浏览器工具（AI）的纯函数层——注入脚本构造 + 入参归一。
+// ai-browser-tools.ts：内嵌浏览器工具（AI）的纯函数层——注入脚本构造 + 入参归一。
 // 只做字符串与参数处理，不碰 DOM、不调后端；执行与结果整形仍在 ai-panel 的 executeTool。
 // 注入脚本一律走 BrowserEval（WebView2 ExecuteScript，CDP 通道已禁用），因此：
 //   · 单次脚本不能 await（返回值是完成值，不是 Promise）；
 //   · CSS :hover / :active 这类伪类不会因派发事件而改变，只能触发 JS 监听器。
+
+// 工具入参 / 结果等动态对象，统一用 Dict 承载，逐字段收窄。
+type Dict = Record<string, any>;
 
 export const WAIT_DEFAULT_MS = 5000;
 export const WAIT_MIN_MS = 200;
@@ -10,16 +13,16 @@ export const WAIT_MAX_MS = 60000;
 export const WAIT_POLL_MS = 200;
 
 // 等待超时归一：非法 / 缺省用 5000，夹在 200–60000。
-export function clampWaitTimeout(value) {
+export function clampWaitTimeout(value: unknown): number {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n) || n <= 0) return WAIT_DEFAULT_MS;
     return Math.min(WAIT_MAX_MS, Math.max(WAIT_MIN_MS, Number.isFinite(n) ? n : WAIT_DEFAULT_MS));
 }
 
 // 等待条件的可读描述（错误信息与成功回执共用）；无任何条件返回空串。
-export function describeWait(cond) {
-    const {selector, text, url} = cond || {};
-    const parts = [];
+export function describeWait(cond: unknown): string {
+    const {selector, text, url} = (cond || {}) as Dict;
+    const parts: string[] = [];
     if (selector) parts.push('元素 ' + selector + ' 出现');
     if (text) parts.push('页面出现文本「' + text + '」');
     if (url) parts.push('地址包含 ' + url);
@@ -27,9 +30,9 @@ export function describeWait(cond) {
 }
 
 // 轮询用探针脚本：返回 JSON 字符串 {"ok":true|false}，条件之间是「与」关系。
-export function buildWaitProbe(cond) {
-    const {selector, text, url} = cond || {};
-    const checks = [];
+export function buildWaitProbe(cond: unknown): string {
+    const {selector, text, url} = (cond || {}) as Dict;
+    const checks: string[] = [];
     if (selector) checks.push('!!document.querySelector(' + JSON.stringify(selector) + ')');
     if (text) {
         checks.push('((document.body ? document.body.innerText : "").indexOf(' + JSON.stringify(text) + ') >= 0)');
@@ -40,8 +43,8 @@ export function buildWaitProbe(cond) {
 }
 
 // 滚动脚本：selector（滚到元素）/ byPx（按像素）/ position（top|bottom）三选一。
-export function buildScrollScript(opts) {
-    const {selector, byPx, position} = opts || {};
+export function buildScrollScript(opts: unknown): string {
+    const {selector, byPx, position} = (opts || {}) as Dict;
     const sel = String(selector || '').trim();
     const hasBy = byPx !== undefined && byPx !== null && String(byPx).trim() !== '' && Number.isFinite(Number(byPx)) && Number(byPx) !== 0;
     const pos = String(position || '').trim().toLowerCase();
@@ -64,7 +67,7 @@ export function buildScrollScript(opts) {
 }
 
 // 悬停脚本：派发 mouseover / mouseenter / mousemove（不改变 CSS :hover 伪类）。
-export function buildHoverScript(selector) {
+export function buildHoverScript(selector: unknown): string {
     const sel = String(selector || '').trim();
     if (!sel) throw new Error('selector 为空');
     return '(() => { const el = document.querySelector(' + JSON.stringify(sel) + ');' +
@@ -81,9 +84,9 @@ export function buildHoverScript(selector) {
 }
 
 // 原生下拉（select 元素）选中脚本：先按 value 精确匹配，再按可见文本（trim 相等 → 包含）匹配。
-export function buildSelectScript(selector, opts) {
+export function buildSelectScript(selector: unknown, opts: unknown): string {
     const sel = String(selector || '').trim();
-    const {value, label} = opts || {};
+    const {value, label} = (opts || {}) as Dict;
     const wantValue = value === undefined || value === null ? '' : String(value);
     const wantLabel = label === undefined || label === null ? '' : String(label);
     if (!sel) throw new Error('selector 为空');
@@ -105,7 +108,7 @@ export function buildSelectScript(selector, opts) {
 }
 
 // 按可见文本点击：找文本相等或包含目标的最小可见可点击元素。
-export function buildTextClickScript(text) {
+export function buildTextClickScript(text: unknown): string {
     const want = String(text || '').trim();
     if (!want) throw new Error('text 为空');
     return '(() => { const want = ' + JSON.stringify(want) + ';' +
@@ -125,15 +128,15 @@ export function buildTextClickScript(text) {
 }
 
 // 修饰符别名 → KeyboardEvent 的布尔字段。未识别的别名忽略（不报错，避免为了少一个词就失败）。
-export const KEY_MODIFIER_PROPS = Object.freeze({
+export const KEY_MODIFIER_PROPS: Record<string, string> = Object.freeze({
     ctrl: 'ctrlKey', control: 'ctrlKey',
     shift: 'shiftKey',
     alt: 'altKey', option: 'altKey',
     meta: 'metaKey', cmd: 'metaKey', command: 'metaKey', win: 'metaKey',
 });
 
-export function keyEventInit(key, modifiers) {
-    const init = {key: String(key || '').trim() || 'Enter', bubbles: true, cancelable: true};
+export function keyEventInit(key: unknown, modifiers: unknown): Dict {
+    const init: Dict = {key: String(key || '').trim() || 'Enter', bubbles: true, cancelable: true};
     for (const raw of Array.isArray(modifiers) ? modifiers : []) {
         const prop = KEY_MODIFIER_PROPS[String(raw || '').trim().toLowerCase()];
         if (prop) init[prop] = true;
@@ -142,18 +145,18 @@ export function keyEventInit(key, modifiers) {
 }
 
 // 组合键的可读文案（回执用），如 Ctrl+Shift+K。
-export function describeKeyCombo(key, modifiers) {
-    const names = [];
+export function describeKeyCombo(key: unknown, modifiers: unknown): string {
+    const names: string[] = [];
     for (const raw of Array.isArray(modifiers) ? modifiers : []) {
         const prop = KEY_MODIFIER_PROPS[String(raw || '').trim().toLowerCase()];
-        const label = {ctrlKey: 'Ctrl', shiftKey: 'Shift', altKey: 'Alt', metaKey: 'Meta'}[prop];
+        const label = ({ctrlKey: 'Ctrl', shiftKey: 'Shift', altKey: 'Alt', metaKey: 'Meta'} as Dict)[prop];
         if (label && !names.includes(label)) names.push(label);
     }
     return names.concat([String(key || '').trim() || 'Enter']).join('+');
 }
 
 // 派发按键：带上修饰符，在 document.activeElement 上 fired（事件冒泡到 document）。
-export function buildPressKeyScript(key, modifiers) {
+export function buildPressKeyScript(key: unknown, modifiers: unknown): string {
     const init = JSON.stringify(keyEventInit(key, modifiers));
     return '(() => { const el = document.activeElement || document.body; const init = ' + init + ';' +
         ' el.dispatchEvent(new KeyboardEvent("keydown", init));' +
@@ -172,14 +175,14 @@ export function buildPressKeyScript(key, modifiers) {
 //   · open_browser_tab / adopt_browser_tab 成功返回 {browserTab:{id,...}} → 登记该 id；
 //   · close_browser_tab 关掉当前标签页（params.id === current）→ 清空；
 //   · 其它动作 / 异常返回 → 保持原值。
-export function resolveSessionBrowserTabId(action, params, result, currentId) {
+export function resolveSessionBrowserTabId(action: unknown, params: unknown, result: unknown, currentId: unknown): string {
     const current = typeof currentId === 'string' ? currentId : '';
     if (action === 'open_browser_tab' || action === 'adopt_browser_tab') {
-        const id = result && result.browserTab && result.browserTab.id;
+        const id = (result as Dict | null)?.browserTab?.id;
         return typeof id === 'string' && id ? id : current;
     }
     if (action === 'close_browser_tab') {
-        const closedId = params && params.id;
+        const closedId = (params as Dict | null)?.id;
         return typeof closedId === 'string' && closedId && closedId === current ? '' : current;
     }
     return current;
@@ -190,10 +193,10 @@ export function resolveSessionBrowserTabId(action, params, result, currentId) {
 //   · adopt_browser_tab 拿到有效 id → true；
 //   · open_browser_tab / close_browser_tab → false（新建 / 关闭后不再是接管标签）；
 //   · 其它动作 / 无 id → 保持原值。
-export function resolveBrowserTabAdoption(action, result, currentAdopted) {
+export function resolveBrowserTabAdoption(action: unknown, result: unknown, currentAdopted: unknown): boolean {
     const current = currentAdopted === true;
     if (action === 'adopt_browser_tab') {
-        const id = result && result.browserTab && result.browserTab.id;
+        const id = (result as Dict | null)?.browserTab?.id;
         return typeof id === 'string' && id ? true : current;
     }
     if (action === 'open_browser_tab' || action === 'close_browser_tab') return false;

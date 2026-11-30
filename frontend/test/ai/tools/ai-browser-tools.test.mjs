@@ -19,7 +19,7 @@ import {
     keyEventInit,
     resolveBrowserTabAdoption,
     resolveSessionBrowserTabId,
-} from '../../../src/ai/tools/ai-browser-tools.js';
+} from '../../../src/ai/tools/ai-browser-tools.ts';
 
 test('clampWaitTimeout：缺省 5000，非法回落默认，夹在 200–60000', () => {
     assert.equal(clampWaitTimeout(undefined), WAIT_DEFAULT_MS);

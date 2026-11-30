@@ -28,7 +28,7 @@ import {svgToDataUrl} from '../core/widget.js';
 import {createFileIcon} from '../core/fileicons.ts';
 import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.js';
-import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.js';
+import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 import {mergeAIConfig} from './core/ai-config-merge.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
@@ -68,7 +68,7 @@ import {
     resolveBrowserTabAdoption,
     resolveSessionBrowserTabId,
     WAIT_POLL_MS,
-} from './tools/ai-browser-tools.js';
+} from './tools/ai-browser-tools.ts';
 import {formatTerminalList, formatTerminalRead, formatWaitDuration, friendlyRetryReason, terminalSendLabel} from './tools/ai-terminal-tools.ts';
 import {
     collectDeleteTargets,
@@ -309,7 +309,7 @@ import {recordRead, recordWrite, checkWriteFresh} from './security/ai-write-guar
 import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.js';
 import {createAISystemContext, truncateSkillDescription} from './core/ai-system-context.js';
 import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.js';
-import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.js';
+import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
 import {subWriteVerdict} from './agent/agent-capabilities.ts';
 import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from './chat/ai-todos.ts';
 import {anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';

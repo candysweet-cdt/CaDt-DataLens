@@ -10,10 +10,10 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
-const browserTools = read('../../src/ai/tools/ai-browser-tools.js');
+const browserTools = read('../../src/ai/tools/ai-browser-tools.ts');
 
 test('ai-panel 从 ai-browser-tools 导入 resolveSessionBrowserTabId', () => {
-    assert.match(panel, /import\s*\{[\s\S]*?resolveSessionBrowserTabId[\s\S]*?\}\s*from\s*['"]\.\/tools\/ai-browser-tools\.js['"]/);
+    assert.match(panel, /import\s*\{[\s\S]*?resolveSessionBrowserTabId[\s\S]*?\}\s*from\s*['"]\.\/tools\/ai-browser-tools\.ts['"]/);
 });
 
 test('app_control 分支在 open/adopt/close 后同步会话标签页身份与接管态', () => {
@@ -34,7 +34,7 @@ test('同步接线覆盖 open / adopt / close 三个动作', () => {
 });
 
 test('ai-panel 从 ai-browser-tools 导入 resolveBrowserTabAdoption', () => {
-    assert.match(panel, /import\s*\{[\s\S]*?resolveBrowserTabAdoption[\s\S]*?\}\s*from\s*['"]\.\/tools\/ai-browser-tools\.js['"]/);
+    assert.match(panel, /import\s*\{[\s\S]*?resolveBrowserTabAdoption[\s\S]*?\}\s*from\s*['"]\.\/tools\/ai-browser-tools\.ts['"]/);
 });
 
 test('resolveSessionBrowserTabId / resolveBrowserTabAdoption 落在纯函数层而非面板内联', () => {
