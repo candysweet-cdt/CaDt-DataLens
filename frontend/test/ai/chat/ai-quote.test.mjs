@@ -115,8 +115,8 @@ test('quoteFullDoc：标题含角色索引 scope，content 兼容 content/text �
 
 test('接线护栏：引用只进 user content，气泡截断 + title 全文，纯文本附件可空文本发送', () => {
     const panel = read('../../../src/ai/ai-panel.js');
-    const composer = read('../../../src/ai/chat/ai-composer.js');
-    const context = read('../../../src/ai/core/ai-system-context.js');
+    const composer = read('../../../src/ai/chat/ai-composer.ts');
+    const context = read('../../../src/ai/core/ai-system-context.ts');
     assert.ok(panel.includes('quoteMarkupFromAttachments(attached)'));
     // 引用不进 <attachments> 的过滤已收口到 ai-quote.js 的 groupAttachmentsForTurn
     // （2026-11-27），panel 只调共享函数；分组函数排除 message_quote 由上面的纯函数测试锁住
@@ -145,7 +145,7 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
 
 test('接线护栏：气泡与输入区引用都能点击开只读全文虚拟标签', () => {
     const panel = read('../../../src/ai/ai-panel.js');
-    const composer = read('../../../src/ai/chat/ai-composer.js');
+    const composer = read('../../../src/ai/chat/ai-composer.ts');
     // 气泡：摘要仍保留 tooltip，且绑定 openFull → quoteFullDoc → openVirtualDoc
     assert.ok(panel.includes('excerpt.dataset.tip = quote.text'));
     assert.ok(panel.includes('const openFull = () => {'));
@@ -155,7 +155,7 @@ test('接线护栏：气泡与输入区引用都能点击开只读全文虚拟�
     assert.ok(composer.includes('const openVirtualDoc = ctx.openVirtualDoc;'));
     assert.ok(composer.includes('quoteFullDoc(item)'));
     // 输入区在 composer 内部、编辑区在 panel 内，两处都传了 onQuoteClick
-    assert.ok(composer.includes('onQuoteClick: (item) =>'));
+    assert.ok(composer.includes('onQuoteClick: (item: any) =>'));
     assert.ok(panel.includes('onQuoteClick: (item) =>'));
     assert.ok(panel.includes('openVirtualDoc,') && panel.includes('nextAttachSeq: () => ++attachSeq'));
 });
@@ -176,7 +176,7 @@ test('groupAttachmentsForTurn：媒体分组、引用与 null 不进文本附件
 });
 
 test('接线护栏：三条发送路径都复用 groupAttachmentsForTurn，不再各写一份分组', () => {
-    const queue = read('../../../src/ai/chat/ai-message-queue.js');
+    const queue = read('../../../src/ai/chat/ai-message-queue.ts');
     const inline = read('../../../src/ai/chat/ai-inline-edit.ts');
     const panel = read('../../../src/ai/ai-panel.js');
     for (const [name, src] of [['queue', queue], ['inline', inline], ['panel', panel]]) {
@@ -189,8 +189,8 @@ test('接线护栏：三条发送路径都复用 groupAttachmentsForTurn，不�
 });
 
 test('接线护栏：编辑器右键代码截图复用剪贴板与保存链路', () => {
-    const menus = read('../../../src/editor/editor-menus.js');
-    assert.ok(menus.includes("from '../core/code-shot.js'"));
+    const menus = read('../../../src/editor/editor-menus.ts');
+    assert.ok(menus.includes("from '../core/code-shot.ts'"));
     assert.ok(menus.includes("from '../core/image-clipboard.ts'"));
     assert.ok(menus.includes("label: '代码截图'"));
     assert.ok(menus.includes('copyCodeShot') && menus.includes('exportCodeShot'));

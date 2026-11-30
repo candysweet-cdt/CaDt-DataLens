@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setImmediate} from 'node:timers/promises';
-import {rememberActiveSession as realRememberActiveSession, activeIdAfterConfigReload as realActiveIdAfterConfigReload, activeSessionKey as realActiveSessionKey} from '../../src/ai/session/ai-session-scope.js';
+import {rememberActiveSession as realRememberActiveSession, activeIdAfterConfigReload as realActiveIdAfterConfigReload, activeSessionKey as realActiveSessionKey} from '../../src/ai/session/ai-session-scope.ts';
 
 const panel = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
 

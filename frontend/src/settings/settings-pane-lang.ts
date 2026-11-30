@@ -1,6 +1,6 @@
 // 设置 → 格式与语言：格式表、语言/工具链扫描与包管理、fmtSize 等格式化助手。
 // 从 writing-ui.js 拆出；视图模型（deps.LANG_DEFS/deps.ENCODINGS/deps.INDENTS/deps.EOLS/viewOptionsFor）与 makeSelect 由宿主注入。
-import {formats} from '../core/formats.js';
+import {formats} from '../core/formats.ts';
 
 // 宿主注入面极宽（getter 活引用），按 Dict 收窄逐字段访问。
 type Dict = Record<string, any>;

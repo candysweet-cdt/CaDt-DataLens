@@ -12,7 +12,7 @@ import {
     formatOcrOutput,
     formatTtsOutput,
     normalizeExternalToolsConfig,
-} from '../../../src/ai/tools/ai-external-tools.js';
+} from '../../../src/ai/tools/ai-external-tools.ts';
 
 test('默认配置：搜索/抓取内置，OCR/TTS/ASR 关闭，提供商总开关关', () => {
     const cfg = defaultExternalToolsConfig();

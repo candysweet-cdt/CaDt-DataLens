@@ -3,8 +3,8 @@
 // AI 只能碰当前工作区的条目。方案见 docs/finished-plans/workspace-lifecycle-hooks.md。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLifecycleHooks} from '../../src/shell/lifecycle-hooks.js';
-import {LIFECYCLE_HOOK_MAX_PER_WS, LIFECYCLE_HOOK_MAX_TOTAL} from '../../src/core/lifecycle-hooks.js';
+import {createLifecycleHooks} from '../../src/shell/lifecycle-hooks.ts';
+import {LIFECYCLE_HOOK_MAX_PER_WS, LIFECYCLE_HOOK_MAX_TOTAL} from '../../src/core/lifecycle-hooks.ts';
 
 // ---- 测试脚手架 ----
 

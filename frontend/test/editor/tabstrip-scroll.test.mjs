@@ -29,9 +29,9 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const src = readFileSync(join(srcRoot, 'editor/editor-groups.js'), 'utf8');
+const src = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8');
 const mainSrc = readFileSync(join(srcRoot, 'main.js'), 'utf8');
-const ctxSrc = readFileSync(join(srcRoot, 'shell/app-action-context.js'), 'utf8');
+const ctxSrc = readFileSync(join(srcRoot, 'shell/app-action-context.ts'), 'utf8');
 
 // 切出顶层函数体（editor-groups.js 的域函数都在 0 缩进的 `function` 层）。
 function sliceTopFunction(text, signature) {
@@ -71,7 +71,7 @@ test('renderEditorLayout 重建后恢复已存在的标签条位置，仅首次�
 });
 
 test('scheduleRevealActiveTabs 支持组过滤，同帧合并时 null 吞掉组过滤', () => {
-    const body = sliceTopFunction(src, 'function scheduleRevealActiveTabs(gids = null)');
+    const body = sliceTopFunction(src, 'function scheduleRevealActiveTabs(gids: any = null)');
     assert.ok(body.includes('revealTabsFilter'),
         '必须用 revealTabsFilter 保存本次调度的过滤范围');
     assert.ok(body.includes('if (revealTabsRaf)'),
@@ -82,7 +82,7 @@ test('scheduleRevealActiveTabs 支持组过滤，同帧合并时 null 吞掉组�
 });
 
 test('revealActiveTabs 只处理过滤范围内的组', () => {
-    const body = sliceTopFunction(src, 'function revealActiveTabs(gids = null)');
+    const body = sliceTopFunction(src, 'function revealActiveTabs(gids: any = null)');
     assert.ok(body.includes('if (gids && !gids.has(wrap.dataset.gid)) continue;'),
         '组不在过滤范围内时必须跳过（恢复过位置的组不再被拽回激活标签）');
     // 定位判定本身保持原契约：超出可视区才滚动
@@ -91,7 +91,7 @@ test('revealActiveTabs 只处理过滤范围内的组', () => {
 });
 
 test('activateDoc 切换分支显式补发激活标签定位', () => {
-    const body = sliceTopFunction(src, 'async function activateDoc(doc)');
+    const body = sliceTopFunction(src, 'async function activateDoc(doc: any)');
     assert.ok(/updateDocChrome\(\);[\s\S]{0,240}scheduleRevealActiveTabs\(\);/.test(body),
         '切换 doc 后（updateDocChrome → renderTabs）必须显式调度 reveal，' +
         '否则标签条恢复用户滚动位置后，新激活标签可能停在可视区外');
@@ -126,7 +126,7 @@ test('renderEditorLayout 重建前记录焦点、重建后恢复焦点', () => {
 });
 
 test('buildGroup 的 spacer 宽度测量收敛到 syncTabSpacer（不许内联量 offsetWidth）', () => {
-    const body = sliceTopFunction(src, 'function buildGroup(parent, gid)');
+    const body = sliceTopFunction(src, 'function buildGroup(parent: any, gid: any)');
     assert.ok(body.includes('syncTabSpacer(wrap)'),
         'buildGroup 必须经 syncTabSpacer 建 spacer（测量要能在展开时重量）');
     assert.ok(!body.includes('.offsetWidth'),
@@ -134,7 +134,7 @@ test('buildGroup 的 spacer 宽度测量收敛到 syncTabSpacer（不许内联�
 });
 
 test('syncTabSpacer 从工具区实测宽度更新 spacer，宽度不变时返回 false', () => {
-    const body = sliceTopFunction(src, 'function syncTabSpacer(wrap)');
+    const body = sliceTopFunction(src, 'function syncTabSpacer(wrap: any)');
     assert.ok(body.includes("wrap.querySelector('.tb-tools')"),
         '必须从 .tb-tools 实测宽度（绝对定位覆盖层占的滚动余量）');
     assert.ok(body.includes("strip.querySelector(':scope > .tb-spacer')"),
@@ -173,7 +173,7 @@ test('main.js setEditorCollapsed 只在收起→展开的真实过渡时重量 s
 // ---- 标签唯一 id + app_control 按 id 定位（滚轮定位盲区修复）----
 
 test('revealTabById 按 data-doc-id 精确定位，且只滚目标分组', () => {
-    const body = sliceTopFunction(src, 'function revealTabById(docId)');
+    const body = sliceTopFunction(src, 'function revealTabById(docId: any)');
     assert.ok(body.includes('const g = groupOfDoc(docId)'),
         'groupOfDoc 用 includes 严格匹配，必须传原始 id（文件 doc 是数字，String 化会匹配失败）');
     assert.ok(body.includes('revealTargetDocId = String(docId)'),
@@ -187,7 +187,7 @@ test('revealTabById 按 data-doc-id 精确定位，且只滚目标分组', () =>
 });
 
 test('revealActiveTabs 支持按目标 id 精确找标签，无目标时仍走 .active', () => {
-    const body = sliceTopFunction(src, 'function revealActiveTabs(gids = null)');
+    const body = sliceTopFunction(src, 'function revealActiveTabs(gids: any = null)');
     assert.ok(body.includes('revealTargetDocId'),
         '必须读取 revealTabById 设定的目标 id');
     assert.ok(body.includes('t.dataset.docId === revealTargetDocId'),
@@ -212,8 +212,8 @@ test('activate_tab 支持 id 优先定位，并按 id 精确 reveal', () => {
     const end = body.indexOf("case 'close_tab':", start);
     assert.ok(start >= 0 && end > start, '找不到 activate_tab 分支');
     const act = body.slice(start, end);
-    // ref 整形下沉到 app-action-context.js 的 activateTabRefOf（组合根超线治理）。
-    assert.ok(/function activateTabRefOf\(p\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(ctxSrc),
+    // ref 整形下沉到 app-action-context.ts 的 activateTabRefOf（组合根超线治理）。
+    assert.ok(/function activateTabRefOf\(p: any\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(ctxSrc),
         '域模块 activateTabRefOf 必须把 id 包成对象传给 appActionResolveDoc（避免数字 id 与 index 撞车）');
     assert.ok(/p\.index != null \? p\.index : p\.path/.test(ctxSrc),
         'index / path 定位必须保留兼容');

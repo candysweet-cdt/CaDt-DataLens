@@ -7,7 +7,7 @@ import {
     mcpServerCommandPreview,
     mergeMcpServerConfig,
     planMcpServerDelete,
-} from '../../../src/ai/tools/ai-mcp-config.js';
+} from '../../../src/ai/tools/ai-mcp-config.ts';
 
 const sampleConfig = () => ({
     version: 1,

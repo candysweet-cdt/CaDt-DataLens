@@ -11,7 +11,7 @@ import {
     buildRunAnalysisPrompt, runTimeoutRemaining, timeoutLabel,
     activeRunConfig, configRowSubtitle, recentConfigs, resolveRunTarget, resolveRunWidgetLabel,
     findReusableRunSession, shouldFollowOnReveal,
-} from '../../src/terminal/run.js';
+} from '../../src/terminal/run.ts';
 
 test('配方表：每项都有 run，编译型必须有 build 与 outExt', () => {
     for (const [ext, recipe] of Object.entries(RECIPES)) {
@@ -319,10 +319,10 @@ test('shouldFollowOnReveal：pinned 且有输出节点才跟随', () => {
 });
 
 test('面板重开补置底：applyDockView 在 runOpen 时调用 followActiveOnReveal', () => {
-    const src = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-ui.js', import.meta.url)), 'utf8');
-    assert.match(src, /if \(runOpen && runMod && runMod\.runController\) runMod\.runController\.followActiveOnReveal\(\);/,
+    const src = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-ui.ts', import.meta.url)), 'utf8');
+    assert.match(src, /if \(runOpen && runMod && \(runMod as any\)\.runController\) \(runMod as any\)\.runController\.followActiveOnReveal\(\);/,
         'applyDockView 应在切到运行面板时补一次置底');
-    const runSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/run.js', import.meta.url)), 'utf8');
+    const runSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/run.ts', import.meta.url)), 'utf8');
     assert.match(runSrc, /function followActiveOnReveal\(\)[\s\S]*?shouldFollowOnReveal\(session\)[\s\S]*?scrollTop = session\.outEl\.scrollHeight/,
         'controller 应以 pinned 守卫置底');
     assert.match(runSrc, /return \{[^}]*followActiveOnReveal\}/, 'followActiveOnReveal 必须导出');

@@ -9,12 +9,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const scope = read('../../src/ai/session/ai-session-scope.js');
+const scope = read('../../src/ai/session/ai-session-scope.ts');
 const panel = read('../../src/ai/ai-panel.js');
-const store = read('../../src/ai/session/ai-session-store.js');
+const store = read('../../src/ai/session/ai-session-store.ts');
 const fork = read('../../src/ai/session/ai-session-fork.ts');
 const sidechat = read('../../src/ai/chat/ai-sidechat.ts');
-const systemCtx = read('../../src/ai/core/ai-system-context.js');
+const systemCtx = read('../../src/ai/core/ai-system-context.ts');
 
 function sliceFunction(source, marker, nextMarker = '\n    function ') {
     const start = source.indexOf(marker);
@@ -26,7 +26,7 @@ function sliceFunction(source, marker, nextMarker = '\n    function ') {
 // ---- 纯函数：判定（用真实导出验证严格 true 语义） ----
 
 test('isNoWorkspaceSession：只认严格 true', async () => {
-    const mod = await import('../../src/ai/session/ai-session-scope.js');
+    const mod = await import('../../src/ai/session/ai-session-scope.ts');
     assert.equal(mod.isNoWorkspaceSession({noWorkspace: true}), true);
     assert.equal(mod.isNoWorkspaceSession({noWorkspace: false}), false);
     assert.equal(mod.isNoWorkspaceSession({}), false);
@@ -57,7 +57,7 @@ test('normalizeSession 读回 noWorkspace（只认 === true）', () => {
 test('buildSessionMeta 落盘 noWorkspace（与 temp 同口径，但读盘不过滤）', () => {
     assert.match(store, /noWorkspace: \(session && session\.noWorkspace\) === true,/);
     // 读盘过滤只认 temp，不能把 noWorkspace 也滤掉（否则就不是持久会话了）
-    const disk = read('../../src/ai/session/ai-session-disk.js');
+    const disk = read('../../src/ai/session/ai-session-disk.ts');
     assert.match(disk, /isTransientSession\(\{temp: meta\.temp\}\)/);
     assert.doesNotMatch(disk, /isNoWorkspaceSession\(\{noWorkspace: meta\.noWorkspace\}\)/);
 });
@@ -143,7 +143,7 @@ test('dedupe：无工作区空会话用独立 key，避免跨窗口误删', () =
 });
 
 test('会话列表不给无工作区会话加「临时」徽标', () => {
-    const list = read('../../src/ai/session/ai-session-list.js');
+    const list = read('../../src/ai/session/ai-session-list.ts');
     // 徽标判定只认 isTransientSession：新类型不设 temp，不会命中，无需改列表代码
     assert.match(list, /if \(isTransientSession\(session\)\) \{/);
     assert.match(list, /badge\.textContent = '临时';/);

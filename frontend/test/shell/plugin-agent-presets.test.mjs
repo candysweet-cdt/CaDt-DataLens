@@ -5,14 +5,14 @@
 // 真注册表直连（不走捕获桩）：注册结果用 ai-agent-preset-registry 的查询口断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initPluginRuntime, loadPlugins} from '../../src/shell/plugins.js';
+import {initPluginRuntime, loadPlugins} from '../../src/shell/plugins.ts';
 import {
     registerAgentPreset,
     unregisterAgentPresetsByOwner,
     revokeAllPluginAgentPresets,
     getAgentPreset,
     listAgentPresetIds,
-} from '../../src/ai/agent/ai-agent-preset-registry.js';
+} from '../../src/ai/agent/ai-agent-preset-registry.ts';
 
 const source = (id, name, code) => ({GetPluginSources: async () => [{id, name, code}]});
 const OK = 'cadt.registerAgentPreset({id: "webnovel.drafting", name: "正文起草", tools: ["read_file", "search_text"], fs: {mode: "workspace-write", writableRoots: ["草稿区"]}})';

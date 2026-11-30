@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {verticalScrollFor} from '../../src/explorer/explorer.js';
+import {verticalScrollFor} from '../../src/explorer/explorer.ts';
 
 test('verticalScrollFor：行在可视区上方 → 贴顶', () => {
     // 行 0–20，可视区从 100 开始
@@ -29,7 +29,7 @@ test('verticalScrollFor：viewH<=0 兜底返回当前 scrollTop（不产生非�
 
 test('revealRowVertically 接线：文件树不再用 scrollIntoView 挪横向', () => {
     // 读源码确认三处 reveal 都走 revealRowVertically，且文件树区域无 scrollIntoView
-    const src = readFileSync(new URL('../../src/explorer/explorer.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/explorer/explorer.ts', import.meta.url), 'utf8');
     const treeReveals = src.match(/revealRowVertically\(body, row\)/g) || [];
     assert.ok(treeReveals.length >= 3, 'scrollToActive/selectPath/selectPaths 三处应走 revealRowVertically');
     // 除注释外不应再有 scrollIntoView 调用
@@ -40,14 +40,14 @@ test('revealRowVertically 接线：文件树不再用 scrollIntoView 挪横向',
 // 对齐 JetBrains：切换标签页只更新文件树的当前行高亮，不展开目录、不滚进视野；
 // 「定位当前文件」是用户显式动作（侧栏 sb-reveal 按钮 → revealActiveFile）。
 test('切标签不抢文件树：activateDoc 以 reveal:false 同步活动文件', () => {
-    const src = readFileSync(new URL('../../src/editor/editor-groups.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/editor/editor-groups.ts', import.meta.url), 'utf8');
     assert.match(src, /deps\.syncExplorerActive\(\{reveal: false\}\)/,
         'activateDoc 必须传 reveal:false，否则切标签会把文件树展开并滚走');
 });
 
 test('setActive 支持 reveal 开关，并暴露 revealActiveFile 显式定位入口', () => {
-    const src = readFileSync(new URL('../../src/explorer/explorer.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-    assert.match(src, /function setActive\(path, opts = \{\}\)/, 'setActive 需要 opts 参数');
+    const src = readFileSync(new URL('../../src/explorer/explorer.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    assert.match(src, /function setActive\(path: any, opts: any = \{\}\)/, 'setActive 需要 opts 参数');
     assert.match(src, /const reveal = opts\.reveal !== false;/, 'setActive 需按 opts.reveal 决定是否滚动');
     assert.match(src, /function revealActiveFile\(\)/, '缺少显式定位入口 revealActiveFile（侧栏「定位当前文件」用它）');
     assert.match(src, /\n        revealActiveFile,\n/, 'revealActiveFile 必须出现在宿主可见的返回面里');
@@ -56,7 +56,7 @@ test('setActive 支持 reveal 开关，并暴露 revealActiveFile 显式定位�
 // 删除文件后不能全量重建文件树：那会丢掉展开态并让整棵树闪一下。
 // 正确路径是 removePath 就地摘除 + notifyFileChange 按目录标脏走差量刷新。
 test('删除后不做全量刷新：performDelete 不调 explorer.refresh()', () => {
-    const src = readFileSync(new URL('../../src/explorer/explorer-ops.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const src = readFileSync(new URL('../../src/explorer/explorer-ops.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const start = src.indexOf('async function performDelete(');
     assert.ok(start > 0, '找不到 performDelete');
     const end = src.indexOf('\n}\n', start);
@@ -68,7 +68,7 @@ test('删除后不做全量刷新：performDelete 不调 explorer.refresh()', ()
 
 // 其余「自己写盘 / 定位」的入口同样不许整树重建（刷新按钮与切工作区除外）。
 test('外部拖入复制的收尾不整树重建（refreshDir + notifyDirChange）', () => {
-    const src = readFileSync(new URL('../../src/shell/app-actions.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const src = readFileSync(new URL('../../src/shell/app-actions.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const start = src.indexOf('async function copyExternalIntoDir(');
     assert.ok(start > 0, '找不到 copyExternalIntoDir');
     const end = src.indexOf('\n}\n', start);
@@ -91,7 +91,7 @@ test('reveal_in_explorer 不再先整树刷新（revealPath 自己逐层重读�
 });
 
 test('文件监听溢出的大批量重建保留展开态', () => {
-    const src = readFileSync(new URL('../../src/explorer/explorer.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const src = readFileSync(new URL('../../src/explorer/explorer.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     assert.match(src, /async function rebuildTreeKeepingExpansion\(\)/, '缺少保留展开态的重建函数');
     const start = src.indexOf('if (externalOverflow) {');
     assert.ok(start > 0, '找不到溢出分支');

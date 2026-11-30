@@ -15,7 +15,7 @@ import {
     shellScriptPolicy,
     deletionHintFor,
     SHELL_VALUES,
-} from '../../../src/ai/security/ai-command-rules.js';
+} from '../../../src/ai/security/ai-command-rules.ts';
 
 test('同类签名：白名单开发命令', () => {
     const cases = [

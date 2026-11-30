@@ -3,7 +3,7 @@
 // 从 writing-ui.js 拆出（放 editor/ 与 markdown.js 同域）。
 
 import DOMPurify from 'dompurify';
-import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.js';
+import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.ts';
 import {svgSanitizeConfig} from '../core/visual-spec.ts';
 
 // 活动文档的最小面（writing-ui 的 doc；本模块只用到预览容器与路径）。

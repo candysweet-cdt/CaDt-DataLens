@@ -133,12 +133,13 @@ test('spillWanted：跳过表内不处理；内置 8 K、外部工具（MCP/插�
 });
 
 test('pruneToolResult：头 4096 + 尾 1024，中段打标记', () => {
-    const text = 'H'.repeat(5000) + 'M'.repeat(5000) + 'T'.repeat(5000);
+    // 文本须超过落盘阈值才会裁剪（阈值见 SLIM_PRUNE_THRESHOLD，当前 16K）
+    const text = 'H'.repeat(5000) + 'M'.repeat(10000) + 'T'.repeat(5000);
     const pruned = pruneToolResult('web_fetch', text);
     assert.ok(pruned.startsWith('H'.repeat(SLIM_HEAD_CHARS)));
     assert.ok(pruned.endsWith('T'.repeat(1024)));
     assert.ok(!pruned.includes('M'), '中段必须被裁掉');
-    assert.ok(pruned.includes('原文 15000 字符'));
+    assert.ok(pruned.includes('原文 20000 字符'));
     assert.ok(pruned.includes('不要凭记忆引用被修剪的中段内容'), '标记必须禁止凭记忆引用中段');
     assert.ok(pruned.includes('重新调用该工具获取'));
     assert.ok(pruned.length < text.length);
@@ -146,7 +147,7 @@ test('pruneToolResult：头 4096 + 尾 1024，中段打标记', () => {
 });
 
 test('pruneToolResult：命令类尾部预算放宽到 2048', () => {
-    const text = bigText(9000) + 'Z'.repeat(3000);
+    const text = bigText(15000) + 'Z'.repeat(5000);
     for (const name of ['run_command', 'background_command']) {
         const pruned = pruneToolResult(name, text);
         assert.ok(pruned.endsWith('Z'.repeat(2048)), name + ' 尾部应保留 2048');

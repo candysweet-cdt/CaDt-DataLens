@@ -8,7 +8,7 @@
 // 真实 Win32 剪贴板由 Go 侧 internal/clipboard 的单测与手工验收覆盖，这里只测 JS 决策。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createExplorerOps} from '../../src/explorer/explorer-ops.js';
+import {createExplorerOps} from '../../src/explorer/explorer-ops.ts';
 
 // makeDeps 造一份最小可用 deps：backend / explorer / settings 是浅合并，
 // 用例只覆盖自己关心的方法，其余保持默认。
@@ -114,6 +114,18 @@ test('剪贴板里的文件全部失效时明确报失效，不退回陈旧内�
     assert.equal(resolved.clip, null);
 });
 
+test('systemTrusted=false：完全忽略系统剪贴板，只用内存态（写入失败/未完成）', () => {
+    const {mod} = makeDeps();
+    const resolved = mod.resolvePasteClip(
+        {entries: [{path: 'C:/外部/B.txt', name: 'B.txt', isDir: false}], cut: true, missing: 0},
+        {items: [{path: 'D:/ws/A.txt', name: 'A.txt', isDir: false}], cut: false},
+        false,
+    );
+    assert.equal(resolved.status, 'files');
+    assert.deepEqual(resolved.clip.items.map((item) => item.path), ['D:/ws/A.txt']);
+    assert.equal(resolved.clip.cut, false, '剪切标记也必须取内存态，不能沿用系统剪贴板的');
+});
+
 test('外部条目缺 name 时用 basename 兜底，重复路径只留一条', () => {
     const {mod} = makeDeps();
     const resolved = mod.resolvePasteClip({
@@ -159,6 +171,24 @@ test('旧后端没有 CopyFilesToClipboard 时静默跳过（不抛、不提示�
     await tick();
     assert.deepEqual(calls.flashed, ['已复制：a.json']);
     assert.equal(deps.fileClipboard.items.length, 1);
+});
+
+test('系统写入失败：粘贴用应用内复制的文件，绝不误动系统剪贴板残留的外部文件', async () => {
+    // 高危回归：应用内复制 A → 写系统剪贴板失败 → 系统剪贴板仍是外部 B（且带剪切标记）。
+    // 若粘贴误信系统剪贴板，会移动 B（误删用户外部文件）。必须回退内存态用 A。
+    const {calls, mod} = makeDeps({
+        backend: {
+            CopyFilesToClipboard: async () => { throw new Error('clipboard busy'); },
+            ReadClipboardFiles: async () => ({
+                entries: [{path: 'C:/外部/B.txt', name: 'B.txt', isDir: false}], cut: true, missing: 0,
+            }),
+        },
+    });
+    mod.setFileClipboard([{path: 'D:/ws/A.txt', name: 'A.txt', isDir: false}], false);
+    await tick();
+    await mod.pasteFileClipboard(DEST);
+    assert.deepEqual(calls.copied.map((item) => item.src), ['D:/ws/A.txt'], '应复制应用内的 A');
+    assert.deepEqual(calls.moved, [], '绝不能移动系统剪贴板残留的外部 B');
 });
 
 // ---- pasteFileClipboard：读哪边、怎么粘贴 ----

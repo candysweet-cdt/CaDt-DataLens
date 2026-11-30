@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     CODE_SHOT_LIMITS, planCodeShot, tokenClasses, flattenLine, modeClassOf, renderCodeShot, shotStyleOptions,
-} from '../../src/core/code-shot.js';
+} from '../../src/core/code-shot.ts';
 
 function makeDomStub() {
     const makeEl = (tag) => ({

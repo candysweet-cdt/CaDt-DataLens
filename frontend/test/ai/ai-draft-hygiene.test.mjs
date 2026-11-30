@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const composer = read('../../src/ai/chat/ai-composer.js');
+const composer = read('../../src/ai/chat/ai-composer.ts');
 const panel = read('../../src/ai/ai-panel.js');
 
 function sliceFunction(source, marker) {
@@ -31,7 +31,7 @@ test('captureComposerMessage：输入被排队/插话/抢占消费后立即作�
 });
 
 test('editQueuedMessage：输入区原有内容挪进队列时同步作废草稿', () => {
-    const body = sliceFunction(composer, 'function editQueuedMessage(item) {');
+    const body = sliceFunction(composer, 'function editQueuedMessage(item: any) {');
     const enqueueAt = body.indexOf('queue.enqueue({');
     assert.notEqual(enqueueAt, -1);
     const dropAt = body.indexOf('dropComposerDraft(session.id)');

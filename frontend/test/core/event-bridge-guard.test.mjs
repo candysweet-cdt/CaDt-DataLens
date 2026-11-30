@@ -19,7 +19,7 @@ function listJS(dir, out = []) {
 }
 
 const allowEventsOn = new Set([
-    join('core', 'app-events.js'),
+    join('core', 'app-events.ts'),
     join('dev', 'mock-backend.js'),
 ]);
 

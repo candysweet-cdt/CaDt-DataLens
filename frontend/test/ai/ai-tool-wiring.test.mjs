@@ -18,9 +18,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, createAIToolDefs} from '../../src/ai/tools/ai-tool-defs.js';
+import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, createAIToolDefs} from '../../src/ai/tools/ai-tool-defs.ts';
 import {ICONS} from '../../src/core/icons.ts';
-import {createReminderToolHandlers} from '../../src/ai/chat/ai-reminders.js';
+import {createReminderToolHandlers} from '../../src/ai/chat/ai-reminders.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -41,13 +41,13 @@ function sliceTopFunction(text, signature) {
 }
 
 const panelSrc = read('ai/ai-panel.js');
-const cardSrc = read('ai/tools/ai-tool-cards.js');
-const subSrc = read('ai/agent/ai-subagents.js');
+const cardSrc = read('ai/tools/ai-tool-cards.ts');
+const subSrc = read('ai/agent/ai-subagents.ts');
 
 // executeTool 是生命周期钩子包装层（pre/post-tool-use 挂钩），真正的 case 分支在 executeToolInner
 const executeBody = sliceTopFunction(panelSrc, 'async function executeTool(name, args, ctx) {') +
     sliceTopFunction(panelSrc, 'async function executeToolInner(name, args, ctx) {');
-const metaBody = sliceTopFunction(cardSrc, 'function toolMeta(name, approval) {');
+const metaBody = sliceTopFunction(cardSrc, 'function toolMeta(name: any, approval?: any) {');
 
 const casesIn = (text) => new Set([...text.matchAll(/case '([a-z_][a-z0-9_]*)':/g)].map((m) => m[1]));
 const executeCases = casesIn(executeBody);
@@ -349,16 +349,16 @@ test('描述里反引号标注的参数名必须已声明', () => {
 // 漏一段模型就看不到便签贴图：这里静态钉住三段（任何一段改名/删除都会红）。
 test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队', () => {
     const memoModel = read('bridge/memo-model.ts');
-    const memoView = read('bridge/bridge-memo-view.js');
+    const memoView = read('bridge/bridge-memo-view.ts');
     const main = read('main.js');
-    const ctxSrc = read('shell/app-action-context.js');
+    const ctxSrc = read('shell/app-action-context.ts');
     assert.ok(/export function formatMemoForAIStructured/.test(memoModel),
         'memo-model 应导出结构化 {text, images} 格式化函数');
     // 收紧：images 与 missingImages 两者都必须在回传里，删任一字段都会红（降级提示不静默丢）。
     assert.ok(/return \{text: out\.text, images, missingImages\}/.test(memoView),
         'memoApi.list 应把 {text, images, missingImages} 原样回传');
     // 透传结构下沉到域模块 memoListResultOf（组合根超线治理），images/missingImages 在此钉死。
-    assert.ok(/function memoListResultOf\(scope, listed\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(ctxSrc),
+    assert.ok(/function memoListResultOf\(scope: any, listed: any\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(ctxSrc),
         '域模块 memoListResultOf 应透传 images 与 missingImages 给 AI 面板');
     assert.ok(/memoListResultOf\(/.test(main), 'main.js 的 get_memo 分支应经域模块整形回传');
     assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage\(ctx\.session/.test(panelSrc),

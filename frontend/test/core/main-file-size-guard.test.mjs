@@ -17,7 +17,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {createViewRoot} from '../../src/shell/view-root.ts';
 import {createWipeguardRoots} from '../../src/shell/wipeguard-roots.ts';
-import {createAppActionContext} from '../../src/shell/app-action-context.js';
+import {createAppActionContext} from '../../src/shell/app-action-context.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const main = readFileSync(here + '../../src/main.js', 'utf8');
@@ -30,7 +30,7 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 // ② 块的开闭括号行：`const {` / `} = xxx;` / `};` 只标记边界，逻辑不可能写在上面。
 // 基线 = 50f77b61（app-action-context 拆出、原 7791 原始行口径最后一次守绿）的内容行数。
 // **只许往下调**（拆得更多了就改小并说明）；上调必须在这里写明「新增接线 vs 同步下沉」的对账。
-// 沿革：8110 → 7791（原始行）拆出 shell/app-action-context.js（超线治理第 3 批）；
+// 沿革：8110 → 7791（原始行）拆出 shell/app-action-context.ts（超线治理第 3 批）；
 //       7791 → 7688（内容行）切换口径，同时第 4 批下沉会话复用 / AI 会话聚焦 / 插件写盘归因。
 //       7688 → 7815（2026-11-30 对账上调）：期间并行会话已落地「光标导航历史」（keybindings/
 //       nav-history 接线）等功能带来约 +120 行既有漂移；本次「命名标签会话」新增的全部域逻辑
@@ -47,7 +47,7 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       7830 → 7835（2026-11-29 get_session_stats 接线）：APP_ACTIONS 登记 1 行 + 面板外宿主
 //       确定性拒绝的占位 case 4 行（照 request_desktop_control 先例）；统计装配与跨会话口径全在
 //       ai/session/ai-session-insight.js，无域逻辑回流组合根，故按实上调基线。
-//       7835 → 7813（2026-11-29 tool-action-registry P2）：APP_ACTIONS 迁 shell/app-action-context.js
+//       7835 → 7813（2026-11-29 tool-action-registry P2）：APP_ACTIONS 迁 shell/app-action-context.ts
 //       （−25，main.js 留 3 行指引注释）、生命周期 8 标签 + 数据库 4 标签迁构造区 appActionRegistry
 //       （−21）；构造区 forwardEntries +16、插桩 +4、import +1；净 −22。
 //       7813 → 7804（2026-11-29 tool-action-registry P3 首批）：gen_models 三动作执行体迁
@@ -57,7 +57,7 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       ai/session/ai-session-app-actions.js 的 createSessionAppActions（−34）；构造区并入 +2、
 //       import +1、迁出锚注释 +3。deps 仅 aiPanel getter 活引用，零切片。
 //       7777 → 7722（2026-11-29 tool-action-registry P3 批3）：get_git / get_ai / get_explorer /
-//       get_plugins / get_terminal 五个只读快照动作执行体迁 shell/app-action-context.js 的
+//       get_plugins / get_terminal 五个只读快照动作执行体迁 shell/app-action-context.ts 的
 //       createAppStateActions（−76）；构造区并入 +12、锚注释 +3、import ±0（并入既有行）。deps
 //       全 getter 活引用（8 项），零切片。
 //       7722 → 7726（2026-11-29 get_health）：面板外占位 case（4 行内容）——自检文本与聚合
@@ -108,28 +108,28 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['releaseWipeguardWatch', 'shell/wipeguard-roots.ts'],
         ['unwatchWipeguardRoot', 'shell/wipeguard-roots.ts'],
         // app_control 动作前置（第 3 批）
-        ['appActionDocInfo', 'shell/app-action-context.js'],
-        ['appActionFindBrowserDoc', 'shell/app-action-context.js'],
-        ['appTabViewOf', 'shell/app-action-context.js'],
-        ['appActionDocCaret', 'shell/app-action-context.js'],
-        ['appActionResolveDoc', 'shell/app-action-context.js'],
-        ['appActionDispatchClick', 'shell/app-action-context.js'],
-        ['appActionDispatchKey', 'shell/app-action-context.js'],
-        ['appActionDescribeNode', 'shell/app-action-context.js'],
-        ['appActionEditableTarget', 'shell/app-action-context.js'],
-        ['appActionDocText', 'shell/app-action-context.js'],
-        ['appActionTermTail', 'shell/app-action-context.js'],
-        ['appActionAIConfig', 'shell/app-action-context.js'],
-        ['appActionAgentSnapshot', 'shell/app-action-context.js'],
-        ['appActionWorkspacePath', 'shell/app-action-context.js'],
-        ['appActionGroupBrief', 'shell/app-action-context.js'],
-        ['appActionResolveGroup', 'shell/app-action-context.js'],
-        ['appActionInstallUrlFromName', 'shell/app-action-context.js'],
+        ['appActionDocInfo', 'shell/app-action-context.ts'],
+        ['appActionFindBrowserDoc', 'shell/app-action-context.ts'],
+        ['appTabViewOf', 'shell/app-action-context.ts'],
+        ['appActionDocCaret', 'shell/app-action-context.ts'],
+        ['appActionResolveDoc', 'shell/app-action-context.ts'],
+        ['appActionDispatchClick', 'shell/app-action-context.ts'],
+        ['appActionDispatchKey', 'shell/app-action-context.ts'],
+        ['appActionDescribeNode', 'shell/app-action-context.ts'],
+        ['appActionEditableTarget', 'shell/app-action-context.ts'],
+        ['appActionDocText', 'shell/app-action-context.ts'],
+        ['appActionTermTail', 'shell/app-action-context.ts'],
+        ['appActionAIConfig', 'shell/app-action-context.ts'],
+        ['appActionAgentSnapshot', 'shell/app-action-context.ts'],
+        ['appActionWorkspacePath', 'shell/app-action-context.ts'],
+        ['appActionGroupBrief', 'shell/app-action-context.ts'],
+        ['appActionResolveGroup', 'shell/app-action-context.ts'],
+        ['appActionInstallUrlFromName', 'shell/app-action-context.ts'],
         // 第 4 批（2026-11-29）：跨窗口会话复用 / AI 会话聚焦 / 插件写盘归因
-        ['handleReuseSessionRequest', 'shell/session-restore.js'],
+        ['handleReuseSessionRequest', 'shell/session-restore.ts'],
         ['focusAISession', 'shell/ai-session-focus.ts'],
         ['handleNotifyActivation', 'shell/ai-session-focus.ts'],
-        ['attributePluginServiceWrites', 'shell/plugin-services.js'],
+        ['attributePluginServiceWrites', 'shell/plugin-services.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

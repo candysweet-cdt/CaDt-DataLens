@@ -13,9 +13,9 @@ import {fileURLToPath} from 'node:url';
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const panelSrc = src('ai/ai-panel.js');
 const mainSrc = src('main.js');
-const bridgeUiSrc = src('bridge/bridge-ui.js');
-const restoreSrc = src('shell/session-restore.js');
-const pickerSrc = src('ai/session/ai-new-session-picker.js');
+const bridgeUiSrc = src('bridge/bridge-ui.ts');
+const restoreSrc = src('shell/session-restore.ts');
+const pickerSrc = src('ai/session/ai-new-session-picker.ts');
 
 test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫嗅探）', () => {
     // 两条都要：ctx getter 供内部注入用；**面板 return 对象上的属性**才是 main.js 真正调到的那个。

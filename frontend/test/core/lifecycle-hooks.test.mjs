@@ -23,7 +23,7 @@ import {
     wsDisplayName,
     commandDigest,
     formatTimeoutText,
-} from '../../src/core/lifecycle-hooks.js';
+} from '../../src/core/lifecycle-hooks.ts';
 
 // ---- wsDisplayName / commandDigest / formatTimeoutText ----
 

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const js = readFileSync(new URL('../../../src/ai/settings/ai-model-picker.js', import.meta.url), 'utf8');
+const js = readFileSync(new URL('../../../src/ai/settings/ai-model-picker.ts', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
 
 test('设置齿轮挂在 topRow 上，与 searchWrap 平级而非塞在搜索框内', () => {

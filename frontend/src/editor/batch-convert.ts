@@ -14,9 +14,9 @@
 //
 // deps 全部 getter 惰性：backend / flash / baseNameOf。
 
-import {formats, pluginFormats, detectFormat, convertTargetDriver} from '../core/formats.js';
+import {formats, pluginFormats, detectFormat, convertTargetDriver} from '../core/formats.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
-import {createSelect, createSwitch} from '../core/form-controls.js';
+import {createSelect, createSwitch} from '../core/form-controls.ts';
 import {iconSvg} from '../core/icons.ts';
 
 /** 大文件预检阈值（>此值默认跳过，可勾选强制）——对齐 Go largeFileBytes。 */

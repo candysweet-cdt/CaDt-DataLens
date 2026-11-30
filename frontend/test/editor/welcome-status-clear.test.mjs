@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.js', import.meta.url)), 'utf8');
+const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.ts', import.meta.url)), 'utf8');
 
 // 按大括号匹配切出顶层函数体（函数内无含花括号的字符串/注释）。
 function extractFunction(signature) {

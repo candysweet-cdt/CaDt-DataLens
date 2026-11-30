@@ -6,8 +6,8 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
-const composer = read('../../src/ai/chat/ai-composer.js');
-const store = read('../../src/ai/session/ai-session-store.js');
+const composer = read('../../src/ai/chat/ai-composer.ts');
+const store = read('../../src/ai/session/ai-session-store.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
@@ -127,14 +127,14 @@ test('数据：发送时写快照、重放时回填、序列化自动透传', ()
 });
 
 test('附件：chip 渲染单一来源，编辑区复用输入区的附件链', () => {
-    assert.match(composer, /export function renderAttachmentChips\(container, items, handlers\)/);
+    assert.match(composer, /export function renderAttachmentChips\(container: any, items: any, handlers: any\)/);
     assert.match(composer, /const pickFiles = ctx\.pickFiles;/);
-    assert.match(composer, /async function pickAttachmentFiles\(opts\)/);
+    assert.match(composer, /async function pickAttachmentFiles\(opts: any\)/);
     assert.match(composer, /pickAttachmentFiles,/);
     // 粘贴解析抽成单一来源：输入区 Ctrl+V 与编辑区 paste 走同一份（图片/视频/源准入）
-    assert.match(composer, /async function attachmentsFromDataTransfer\(data, opts\)/);
+    assert.match(composer, /async function attachmentsFromDataTransfer\(data: any, opts\?: any\)/);
     assert.match(composer, /attachmentsFromDataTransfer,/);
-    const inputPaste = sliceFunction(composer, 'async function handleInputPaste(e) {');
+    const inputPaste = sliceFunction(composer, 'async function handleInputPaste(e: any) {');
     assert.match(inputPaste, /await attachmentsFromDataTransfer\(data\)/);
 
     const editor = sliceFunction(panel, 'function renderInlineEditor(state) {');
@@ -200,8 +200,8 @@ test('附件预览：openAttachmentDoc 统一处理 content / path，读取失�
     assert.match(open, /openVirtualDoc\(name, aiTextOf\(read && read\.text\), \{readOnlyFixed: true, viewKind: 'document'\}\)/);
     assert.doesNotMatch(open, /innerHTML/, '预览绝不 innerHTML 注入附件内容');
     // composer 输入区 chip 与已发送卡片共用同一实现
-    assert.match(composer, /onFileClick: \(item\) => openAttachmentDoc && openAttachmentDoc\(item\)/);
-    const chip = sliceFunction(composer, 'export function renderAttachmentChips(container, items, handlers) {');
+    assert.match(composer, /onFileClick: \(item: any\) => openAttachmentDoc && openAttachmentDoc\(item\)/);
+    const chip = sliceFunction(composer, 'export function renderAttachmentChips(container: any, items: any, handlers: any) {');
     assert.match(chip, /opts\.onFileClick/, 'file chip 可点开预览');
     assert.match(chip, /item\.kind === 'file' \|\| \(item\.previewKind === 'text' && item\.content\)/);
 });

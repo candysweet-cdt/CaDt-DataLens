@@ -13,7 +13,7 @@
 // **slug 清洗不可逆**，判定只能「对每个会话 id 调 planSessionSlug 生成集合再比对文件名」，
 // 绝不能拿文件名里的 slug 反查会话表（会把活跃会话误判成孤儿）。
 
-import {PLAN_DIR_REL, planSessionSlug} from './ai-plan-file.js';
+import {PLAN_DIR_REL, planSessionSlug} from './ai-plan-file.ts';
 
 /** 默认 mtime 阈值（天）：仅作展示与排序的次要信号。 */
 export const PLAN_TTL_DAYS_DEFAULT = 30;

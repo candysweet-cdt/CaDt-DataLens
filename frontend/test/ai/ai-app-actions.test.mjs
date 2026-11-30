@@ -1,50 +1,49 @@
 // ai-app-actions.test.mjs —— app_control 动作表的三方一致守卫。
 //
 // app_control 的动作清单有三份，改一处忘另一处都不会报错：
-//   1. cadt-ui 技能里的「动作表」（`ai-constants.js`）：**模型唯一能看到的动作清单**——
-//      表里写了但代码没有 → 模型调用即「未知动作」；代码有但表里没写 → 模型永远不知道能用；
-//   2. `APP_ACTIONS`（`shell/app-action-context.js`，tool-action-registry P2 迁家）：
+//   1. `APP_ACTION_SPECS`（`ai/core/app-action-catalog.ts`）：**动作单一来源**——app-operations
+//      技能索引、query_app_action 查询工具都由它派生；表里写了但代码没有 → 模型调用即「未知动作」；
+//      代码有但表里没写 → 模型永远不知道能用；
+//   2. `APP_ACTIONS`（`shell/app-action-context.ts`，tool-action-registry P2 迁家）：
 //      错误提示与可用性提示列的是它；
 //   3. `runAppAction` 的 switch（`main.js`）+ 构造区 `appActionRegistry` 注册表（同一文件）+
 //      MCP 代配的 `MCP_CONFIG_ACTIONS`（`ai-panel.js`）：真正执行的分发。
 //
-// 本守卫三者对账。技能表要求「一条一个动作」的固定格式（历史上同一行用 `；`/`/` 塞多个动作，
-// 没法机械核对）——格式本身也是测试的一部分。
+// 本守卫三者对账。动作描述逐字保存在 APP_ACTION_SPECS 的 detail 字段里（模型行为依据），
+// 本文件另有若干断言钉住关键动作的文案细节。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.js';
+import {APP_ACTION_SPECS} from '../../src/ai/core/app-action-catalog.ts';
+import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.ts';
 import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.ts';
-import {createAppStateActions} from '../../src/shell/app-action-context.js';
+import {createAppStateActions} from '../../src/shell/app-action-context.ts';
 
 const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
 
-const constantsSrc = read('ai/core/ai-constants.js');
 const panelSrc = read('ai/ai-panel.js');
 const mainSrc = read('main.js');
 // activate_tab 的参数整形已下沉到域模块（组合根超线治理），断言改在域模块里核对。
-const appActionCtxSrc = read('shell/app-action-context.js');
+const appActionCtxSrc = read('shell/app-action-context.ts');
 
-// 1) cadt-ui 技能的动作表：`- action_name …`
-function skillActions(text) {
-    const start = text.indexOf("name: 'cadt-ui'");
-    assert.ok(start >= 0, '找不到 cadt-ui 技能');
-    // 右界用通用锚点（下一个技能条目的 `    {` + `        name: '`），不依赖具体技能名：
-    // 内置技能陆续文件化搬走后，写死名字的 indexOf 会返回 -1，区间退化成「cadt-ui 到文件末尾」。
-    const rest = text.slice(start);
-    const next = rest.search(/\n {4}\{\n {8}name: '/);
-    assert.ok(next > 0, 'cadt-ui 之后找不到下一个技能条目');
-    const segment = rest.slice(0, next);
-    return [...segment.matchAll(/^\s*'- ([a-z][a-z0-9_]+)(?=[ {：])/gm)].map((m) => m[1]);
+// 1) 动作单一来源：APP_ACTION_SPECS 的 name（技能索引 / 查询工具都由它派生）
+function skillActions() {
+    return APP_ACTION_SPECS.map((s) => s.name);
+}
+// 按动作名取完整描述（模型行为依据），供下方按行文案断言使用。
+function detailOf(name) {
+    const spec = APP_ACTION_SPECS.find((s) => s.name === name);
+    assert.ok(spec, '动作目录缺 ' + name);
+    return spec.detail;
 }
 
-// 2) app-action-context.js 的 APP_ACTIONS 数组（tool-action-registry P2 迁家）
+// 2) app-action-context.ts 的 APP_ACTIONS 数组（tool-action-registry P2 迁家）
 function listedActions(text) {
     const start = text.indexOf('export const APP_ACTIONS = [');
-    assert.ok(start >= 0, '找不到 APP_ACTIONS（已迁 shell/app-action-context.js）');
+    assert.ok(start >= 0, '找不到 APP_ACTIONS（已迁 shell/app-action-context.ts）');
     const end = text.indexOf('];', start);
     return [...text.slice(start, end).matchAll(/'([a-z][a-z0-9_]+)'/g)].map((m) => m[1]);
 }
@@ -126,7 +125,7 @@ const UNDOCUMENTED = {
     remove_pre_command: '生命周期钩子旧动作名（现 remove_lifecycle_hook），仅兼容历史调用',
 };
 
-const skill = skillActions(constantsSrc);
+const skill = skillActions();
 const registered = listedActions(appActionCtxSrc);
 const dispatched = [...dispatchedActions(mainSrc), ...registryKeys, ...mcpActions(panelSrc)];
 
@@ -185,12 +184,12 @@ test('动作清单无重复', () => {
     }
 });
 
-// 内置技能在 listSkillsRaw 里的接线（ai-panel.js）：正文直取内置 content、cadt-ui 按 appControlOn() 隐藏。
+// 内置技能在 listSkillsRaw 里的接线（ai-panel.js）：正文直取内置 content、app-operations 按 appControlOn() 隐藏。
 // 这两处只有运行时路径，删掉 / 改回替换函数都不会让其他守卫变红——用静态断言钉住。
-test('listSkillsRaw 接线：content 直取内置正文，cadt-ui 按开关隐藏', () => {
+test('listSkillsRaw 接线：content 直取内置正文，app-operations 按开关隐藏', () => {
     assert.ok(/content: builtin\.content,/.test(panelSrc), '内置技能正文必须直取 builtin.content');
-    assert.ok(/builtin\.name === 'cadt-ui' && !appControlOn\(\)/.test(panelSrc),
-        'cadt-ui 必须在应用操作关闭时隐藏（技能表跟着消失）');
+    assert.ok(/builtin\.name === 'app-operations' && !appControlOn\(\)/.test(panelSrc),
+        'app-operations 必须在应用操作关闭时隐藏（技能表跟着消失）');
     assert.ok(!/builtinSkillText/.test(panelSrc), 'builtinSkillText 已随技能文件化删除，不应再出现');
 });
 
@@ -198,14 +197,13 @@ test('listSkillsRaw 接线：content 直取内置正文，cadt-ui 按开关隐�
 // 技能表是模型唯一能看到的动作说明，写了自动附加但宿主没回传 images 就是骗模型；
 // 宿主回了 images 但面板没入队则模型永远看不到图。这里钉住三处。
 test('get_memo：技能表声明贴图自动附加，宿主与面板透传实现一致', () => {
-    const line = constantsSrc.split('\n').find((l) => /'- get_memo \{/.test(l));
-    assert.ok(line, '技能表应有 get_memo 动作行');
+    const line = detailOf('get_memo');
     assert.ok(/多模态附件自动附加/.test(line), '技能表应告诉模型命中条目的贴图会自动附加到对话');
     assert.ok(/read_image/.test(line), '技能表应说明超限贴图改用 read_image 定点查看');
     const getMemoCase = mainSrc.slice(mainSrc.indexOf("case 'get_memo':"), mainSrc.indexOf("case 'add_memo':"));
     assert.ok(/memoListResultOf\(/.test(getMemoCase), 'main.js 的 get_memo 应经域模块整形回传');
     // 回传结构下沉到 memoListResultOf：images/missingImages 在这里钉死，删任一字段即红。
-    assert.ok(/function memoListResultOf\(scope, listed\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(appActionCtxSrc),
+    assert.ok(/function memoListResultOf\(scope: any, listed: any\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(appActionCtxSrc),
         '域模块 memoListResultOf 应回传 images 与 missingImages 给 AI 面板');
     const appCase = panelSrc.slice(panelSrc.indexOf("case 'app_control':"));
     assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage/.test(appCase),
@@ -216,8 +214,7 @@ test('get_memo：技能表声明贴图自动附加，宿主与面板透传实现
 // （perWorkspace 页由 openAppPageTab 按当前工作区解析）、计划模式放行（不在拦截名单里）。
 // 三方对账之外再钉住这三条契约，避免有人改回中文 label / 传 root / 加进计划模式拦截。
 test('open_app_page：纯 id 导航、宿主按当前工作区解析、计划模式放行', () => {
-    const line = constantsSrc.split('\n').find((l) => /'- open_app_page \{/.test(l));
-    assert.ok(line, '技能表应有 open_app_page 动作行');
+    const line = detailOf('open_app_page');
     assert.ok(/page_id 用应用页面的纯 id/.test(line), '技能表应说明 page_id 用纯 id（不是中文名称）');
     assert.ok(/计划模式可用/.test(line), '技能表应说明这是只读导航、计划模式可用');
     const caseSrc = mainSrc.slice(mainSrc.indexOf("case 'open_app_page':"), mainSrc.indexOf("case 'set_setting':"));
@@ -232,8 +229,7 @@ test('open_app_page：纯 id 导航、宿主按当前工作区解析、计划模
 // id 是 get_state.tabs 暴露的稳定唯一 id，多分屏 / 同名文件 / 无 path 虚拟标签靠
 // index/path 会选错；宿主把 id 包成对象传 appActionResolveDoc，避免数字 id 与 index 撞车。
 test('activate_tab：技能表声明 id 优先，宿主按 {id} 精确定位', () => {
-    const line = constantsSrc.split('\n').find((l) => /'- activate_tab \{/.test(l));
-    assert.ok(line, '技能表应有 activate_tab 动作行');
+    const line = detailOf('activate_tab');
     assert.ok(/\{id\|index\|path\}/.test(line), '技能表应声明 id / index / path 三种定位方式');
     assert.ok(/get_state/.test(line) && /优先用 id/.test(line),
         '技能表应说明 id 来自 get_state.tabs 且优先使用（否则模型不知道去哪拿 id）');
@@ -241,8 +237,8 @@ test('activate_tab：技能表声明 id 优先，宿主按 {id} 精确定位', (
     const end = mainSrc.indexOf("case 'close_tab':", start);
     assert.ok(start >= 0 && end > start, '找不到 activate_tab 分支');
     const act = mainSrc.slice(start, end);
-    // ref 整形下沉到 app-action-context.js 的 activateTabRefOf：id 包成对象避免与 index 撞车。
-    assert.ok(/function activateTabRefOf\(p\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(appActionCtxSrc),
+    // ref 整形下沉到 app-action-context.ts 的 activateTabRefOf：id 包成对象避免与 index 撞车。
+    assert.ok(/function activateTabRefOf\(p: any\)[\s\S]{0,160}p\.id != null \? \{id: p\.id\}/.test(appActionCtxSrc),
         '域模块 activateTabRefOf 应把 id 包成对象传 appActionResolveDoc（裸数字会与 index 撞车）');
     assert.ok(/activateTabRefOf\(p\)/.test(act), '宿主 activate_tab 应调用域模块的 activateTabRefOf');
     assert.ok(/revealTabById\(doc\.id\)/.test(act),
@@ -262,4 +258,17 @@ test('生命周期钩子：技能表只发新名，旧名仅兼容', () => {
         assert.ok(registered.includes(action), '新名必须进 APP_ACTIONS：' + action);
         assert.ok(dispatched.includes(action), '新名必须有分发：' + action);
     }
+});
+
+// deps 注入形态守卫（2026-11-30 ai_new_session 崩溃）：bundle 内部统一写 `deps.aiPanel()`，
+// 接线就必须传**函数**（`aiPanel: () => aiPanel`），不能传 getter 属性（`get aiPanel() {...}`）。
+// 传 getter 时 deps.aiPanel 直接是面板对象，「对象当函数调」→ TypeError；而三方对账 /
+// typecheck / node --check 全绿（它们都不真正执行这些函数），只有运行时调动作才崩。
+// 本文件上面的 mock 恰好传的是函数，所以过去一直没抓到——这里直接静态钉死接线形态。
+test('appActionRegistry 的 bundle deps 必须传函数，不是 getter 属性', () => {
+    const block = actionRegistryBlock(mainSrc);
+    const getters = [...block.matchAll(/\bget\s+([a-z]\w*)\s*\(\s*\)\s*\{/gi)].map((m) => m[1]);
+    assert.deepEqual(getters, [],
+        'appActionRegistry 里传了 getter 属性：' + getters.join(', ') +
+        '；bundle 内部写 deps.xxx() 会「对象当函数调」崩溃，应改成 xxx: () => xxx');
 });

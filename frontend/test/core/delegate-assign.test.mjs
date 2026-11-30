@@ -19,11 +19,11 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
 // 委托文件 → main.js 里对应工厂的 deps 变量名。新增含 Object.create(deps) 的文件时登记。
 const DELEGATE_FILES = [
-    {file: 'writing/writing-ui.js', factoryVar: 'writingUI'},
-    {file: 'editor/editor-groups.js', factoryVar: 'editorGroupsMod'},
-    {file: 'bridge/bridge-ui.js', factoryVar: 'bridgeUI'},
+    {file: 'writing/writing-ui.ts', factoryVar: 'writingUI'},
+    {file: 'editor/editor-groups.ts', factoryVar: 'editorGroupsMod'},
+    {file: 'bridge/bridge-ui.ts', factoryVar: 'bridgeUI'},
     {file: 'settings/settings-ui.ts', factoryVar: 'settingsUI'},
-    {file: 'terminal/terminal-ui.js', factoryVar: 'terminalMod'},
+    {file: 'terminal/terminal-ui.ts', factoryVar: 'terminalMod'},
     {file: 'shell/titlebar-popovers.ts', factoryVar: 'titlebarPopovers'},
 ];
 

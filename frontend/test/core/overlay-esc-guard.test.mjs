@@ -21,13 +21,13 @@ const ESCAPE_LOCAL_WHITELIST = {
     // 全局键链宿主：Esc 分支本身已是弹层栈分发 + 空栈守卫兜底，不是弹层自管监听
     'main.js': '全局键链（分发器宿主 + Shift+Esc dock 关闭）',
     // 气泡不进弹层栈（跟随指针的转瞬浮层）：任何 Esc 顺手隐藏且不消费事件
-    'core/tooltip.js': 'tooltip 非栈成员：任何 Esc 顺手藏气泡，不 preventDefault',
+    'core/tooltip.ts': 'tooltip 非栈成员：任何 Esc 顺手藏气泡，不 preventDefault',
     // 面板层叠上下文内自管的小浮层（栈消费时被抢占、栈空时自关，见 AGENTS.md）
     'ai/ai-panel.js': '面板内 ctx/changes pop：面板层叠上下文内自管',
-    'ai/group/ai-group-view.js': '群聊菜单/mention pop：挂群聊视图 shell 内自管',
+    'ai/group/ai-group-view.ts': '群聊菜单/mention pop：挂群聊视图 shell 内自管',
     // 全屏视图 / 文档内浮层：非页面级弹层
-    'reading/reading.js': '阅读模式是全屏视图状态机，Esc 链只管视图内部',
-    'editor/editor-csv-view.js': 'CSV 统计面板挂 doc.tableEl 内，per-doc 自管',
+    'reading/reading.ts': '阅读模式是全屏视图状态机，Esc 链只管视图内部',
+    'editor/editor-csv-view.ts': 'CSV 统计面板挂 doc.tableEl 内，per-doc 自管',
 };
 
 function walkJs(dir) {

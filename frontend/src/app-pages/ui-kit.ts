@@ -11,7 +11,7 @@
 // - 页面级浮层（detailDrawer）经 overlay-stack 注册，Esc 由栈序分发，不自挂全局监听。
 // - 颜色只用主题变量（--panel2/--border/--text/--muted/--accent/--on-accent/--green/--red/--warn）。
 
-import {createInput} from '../core/form-controls.js';
+import {createInput} from '../core/form-controls.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
 import {randomIdSuffix} from '../core/id.ts';
 import {iconSvg} from '../core/icons.ts';

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const ui = readFileSync(new URL('../../src/shell/named-session-ui.js', import.meta.url), 'utf8');
+const ui = readFileSync(new URL('../../src/shell/named-session-ui.ts', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
 
 test('named-session-ui：三个入口齐全，管理对话框进 overlay-stack', () => {

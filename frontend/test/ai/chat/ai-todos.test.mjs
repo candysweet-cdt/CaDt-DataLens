@@ -3,7 +3,7 @@
 // 另测轮末提醒 <task_todos_check> 的文案口径与节流（todosCheckText / shouldSendTodosCheck）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage, todosDefaultCollapsed} from '../../../src/ai/chat/ai-todos.js';
+import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage, todosDefaultCollapsed} from '../../../src/ai/chat/ai-todos.ts';
 
 function makeMod(settings, todoStates) {
     return createAITodos({

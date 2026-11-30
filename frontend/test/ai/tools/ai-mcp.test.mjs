@@ -1,7 +1,7 @@
 // ai-mcp.test.mjs：MCP 前端逻辑层——schema 兜底、结果转字符串、isError 不当异常、整代快照原子性。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIMcp, mcpNotesBlock} from '../../../src/ai/tools/ai-mcp.js';
+import {createAIMcp, mcpNotesBlock} from '../../../src/ai/tools/ai-mcp.ts';
 
 function makeMod(backend) {
     return createAIMcp({backend: backend || {}});

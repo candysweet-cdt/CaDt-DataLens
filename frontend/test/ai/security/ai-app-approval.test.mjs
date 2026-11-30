@@ -12,7 +12,7 @@ import {
     parsePluginRepoUrl,
     pluginInstallRoute,
     pluginUninstallRoute,
-} from '../../../src/ai/security/ai-app-approval.js';
+} from '../../../src/ai/security/ai-app-approval.ts';
 
 test('parsePluginRepoUrl：https / git@ / ssh / .git 后缀', () => {
     assert.deepEqual(parsePluginRepoUrl('https://gitee.com/cadt-datalens-plugins/git-flow'), {

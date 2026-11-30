@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createNamedSessionStore} from '../../src/shell/named-session-store.ts';
 import {NAMED_TAB_SESSIONS_KEY} from '../../src/core/storage-keys.ts';
-import {NAMED_SESSION_BYTES_MAX, NAMED_SESSION_LIMIT, NAMED_SESSION_VERSION} from '../../src/shell/tab-session-codec.js';
+import {NAMED_SESSION_BYTES_MAX, NAMED_SESSION_LIMIT, NAMED_SESSION_VERSION} from '../../src/shell/tab-session-codec.ts';
 
 function installFakeStorage(overrides = {}) {
     const map = new Map();

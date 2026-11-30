@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const panelSrc = src('ai/ai-panel.js');
-const settingsSrc = src('ai/settings/ai-settings-dialog.js');
+const settingsSrc = src('ai/settings/ai-settings-dialog.ts');
 const htmlSrc = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
 const treeSrc = src('settings/settings-tree.ts');
 

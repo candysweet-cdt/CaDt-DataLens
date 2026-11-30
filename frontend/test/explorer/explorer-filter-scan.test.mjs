@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {walkForFilter} from '../../src/explorer/explorer.js';
+import {walkForFilter} from '../../src/explorer/explorer.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const readSrc = (rel) => readFileSync(join(here, '..', '..', rel), 'utf8');
@@ -171,8 +171,8 @@ test('walkForFilter：取消后立即中止且不标记截断（清空过滤 / �
 // ---- 接线守卫：explorer.js 源码层面保证扫描真的被触发、状态真的被提示 ----
 
 test('接线：setFilter 在树模式触发 kickFilterScan，渲染链路有扫描状态提示', () => {
-    const src = readSrc('src/explorer/explorer.js');
-    assert.match(src, /function setFilter\(text\)[\s\S]{0,600}?kickFilterScan\(\)/,
+    const src = readSrc('src/explorer/explorer.ts');
+    assert.match(src, /function setFilter\(text: any\)[\s\S]{0,600}?kickFilterScan\(\)/,
         'setFilter 的树分支必须触发全局扫描');
     assert.match(src, /正在扫描全部目录/, '扫描进行中要有状态行');
     assert.match(src, /已达扫描上限，结果可能不完整/, '截断要有提示，不静默丢结果');
@@ -181,7 +181,7 @@ test('接线：setFilter 在树模式触发 kickFilterScan，渲染链路有扫�
 });
 
 test('接线：刷新 / 整树重建 / 切回树模式都会重新补扫', () => {
-    const src = readSrc('src/explorer/explorer.js');
+    const src = readSrc('src/explorer/explorer.ts');
     // 树清空重建的三条路径（用户刷新按钮、外部变更溢出重建、列表切回树）都不能漏 kick，
     // 否则过滤开着但结果只剩根一层
     const kickCount = (src.match(/kickFilterScan\(\);/g) || []).length;

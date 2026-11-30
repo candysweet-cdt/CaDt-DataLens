@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {mergeChildren, createExplorer, isMissingDirError} from '../../src/explorer/explorer.js';
+import {mergeChildren, createExplorer, isMissingDirError} from '../../src/explorer/explorer.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -106,8 +106,8 @@ function fnBody(src, signature) {
 }
 
 test('接线护栏：AI 写盘 / 补丁应用都走 notifyFileChange，不再整树 refresh', () => {
-    const editorGroups = readFileSync(join(here, '..', '..', 'src', 'editor', 'editor-groups.js'), 'utf8');
-    const explorer = readFileSync(join(here, '..', '..', 'src', 'explorer', 'explorer.js'), 'utf8');
+    const editorGroups = readFileSync(join(here, '..', '..', 'src', 'editor', 'editor-groups.ts'), 'utf8');
+    const explorer = readFileSync(join(here, '..', '..', 'src', 'explorer', 'explorer.ts'), 'utf8');
     const main = readFileSync(join(here, '..', '..', 'src', 'main.js'), 'utf8');
 
     // 全量刷新调用（refresh(...)）不能出现在这些函数里；
@@ -115,18 +115,18 @@ test('接线护栏：AI 写盘 / 补丁应用都走 notifyFileChange，不再整
     const noFullRefresh = (src, label) => assert.ok(!/(?:^|[^A-Za-z])refresh\s*\(/.test(src),
         label + ' 仍在做整树全量刷新（会闪）');
 
-    const aiFn = fnBody(editorGroups, 'async function handleAIWorkspaceFileChanged(path) {');
+    const aiFn = fnBody(editorGroups, 'async function handleAIWorkspaceFileChanged(path: any) {');
     assert.ok(aiFn.includes('notifyFileChange(path)'), 'AI 写盘回调未接 notifyFileChange');
     noFullRefresh(aiFn, 'AI 写盘回调');
 
-    const patchFn = fnBody(editorGroups, 'async function reloadAfterPatch(files) {');
+    const patchFn = fnBody(editorGroups, 'async function reloadAfterPatch(files: any) {');
     assert.ok(patchFn.includes('notifyFileChange(patchAbsPath(rel))'), '补丁应用未接 notifyFileChange');
     noFullRefresh(patchFn, '补丁应用');
 
     assert.ok(main.includes('onFileChanged: (path) => handleAIWorkspaceFileChanged(path)'),
         'main.js 的 onFileChanged 接线断了');
 
-    const notifyFn = fnBody(explorer, 'function notifyFileChange(path) {');
+    const notifyFn = fnBody(explorer, 'function notifyFileChange(path: any) {');
     assert.ok(notifyFn.includes('externalDirs.add(parentPath(full))'), 'notifyFileChange 未把父目录标脏');
     assert.ok(notifyFn.includes('scheduleExternalRefresh()'), 'notifyFileChange 未接 120ms 防抖');
     assert.ok(!/(?:^|[^A-Za-z])refresh\s*\(/.test(notifyFn),
@@ -229,8 +229,8 @@ test('isMissingDirError：识别跨平台的「目录不存在」错误，不误
 });
 
 test('scratch 节点加载失败：目录不存在当空目录，不显示 GetFileAttributesEx', () => {
-    const src = readFileSync(join(here, '../../src/explorer/explorer.js'), 'utf8');
-    const start = src.indexOf('async function loadNode(node, seq)');
+    const src = readFileSync(join(here, '../../src/explorer/explorer.ts'), 'utf8');
+    const start = src.indexOf('async function loadNode(node: any, seq: any)');
     assert.ok(start >= 0, '找不到 loadNode');
     const rest = src.slice(start);
     const next = /\n    async function |\n    function /.exec(rest.slice(1));
@@ -242,8 +242,8 @@ test('scratch 节点加载失败：目录不存在当空目录，不显示 GetFi
 });
 
 test('refreshScratch：新建后强制重置加载态并重读，保证新文件显示', () => {
-    const src = readFileSync(join(here, '../../src/explorer/explorer.js'), 'utf8');
-    const start = src.indexOf('async function refreshScratch(opts = {})');
+    const src = readFileSync(join(here, '../../src/explorer/explorer.ts'), 'utf8');
+    const start = src.indexOf('async function refreshScratch(opts: any = {})');
     assert.ok(start >= 0, '找不到 refreshScratch');
     const rest = src.slice(start);
     const next = /\n    return \{/.exec(rest);

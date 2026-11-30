@@ -1,7 +1,7 @@
 // @ts-check
 // ai-sandbox-grant.js：子代理沙箱授权残留的可读描述（纯函数）。
 //
-// 为什么单独一个文件：`ai-permission-settings.js` 在模块顶层挂了 window 事件监听，
+// 为什么单独一个文件：`ai-permission-settings.ts` 在模块顶层挂了 window 事件监听，
 // Node 测试里 import 会直接炸；这段文案是设置页与单测共用的唯一来源，放这里最干净。
 //
 // state 是后端 `sandbox.GrantState`：三样痕迹（写权 ACE / ambient-delete deny /

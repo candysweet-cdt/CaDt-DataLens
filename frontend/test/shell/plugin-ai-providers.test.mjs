@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {configForModel} from '../../src/ai/core/ai-config-model.js';
+import {configForModel} from '../../src/ai/core/ai-config-model.ts';
 import {
     AI_PROVIDER_ACCOUNT_PREFIX,
     AI_PROVIDER_MAX_HEADERS,
@@ -12,7 +12,7 @@ import {
     mergePluginAIRequest,
     pluginAIAccounts,
     registerPluginAIProvider,
-} from '../../src/shell/plugin-ai-providers.js';
+} from '../../src/shell/plugin-ai-providers.ts';
 
 const baseSpec = (extra = {}) => ({
     id: 'demo-provider',
@@ -153,7 +153,7 @@ test('Responses 协议：插件可声明并一路透传到 AIConfig', () => {
 // 任何一处重构漏掉都该让测试变红，而不是「装了插件但模型选择器里没有」。
 test('接线护栏：宿主 / 面板 / Go 侧 / 文档 / 测试清单五处齐全', () => {
     const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-    const plugins = read('../../src/shell/plugins.js');
+    const plugins = read('../../src/shell/plugins.ts');
     const panel = read('../../src/ai/ai-panel.js');
     const goTypes = read('../../../internal/aitransport/types.go');
     const goHttp = read('../../../internal/aitransport/http.go');
@@ -164,7 +164,7 @@ test('接线护栏：宿主 / 面板 / Go 侧 / 文档 / 测试清单五处齐�
     const goStream = read('../../../internal/aitransport/stream.go');
     const goSSE = read('../../../internal/aitransport/sse.go');
 
-    assert.match(plugins, /registerAIProvider\(spec\)/);
+    assert.match(plugins, /registerAIProvider\(spec\?: any\)/);
     assert.match(plugins, /clearPluginAIProviders\(\)/);
     assert.match(panel, /pluginAIAccounts\(\)/);
     assert.match(panel, /mergePluginAIRequest\(cfg, \{/);

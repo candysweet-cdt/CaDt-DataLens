@@ -24,7 +24,7 @@ import {
     normalizeSessionGroup,
     resolveSessionGroupName,
     AI_SESSION_GROUP_MAX,
-} from '../../../src/ai/session/ai-session-store.js';
+} from '../../../src/ai/session/ai-session-store.ts';
 
 test('archivedUsage 累加器：只增、轮/步同源，归一钳掉脏值', () => {
     const messages = [
@@ -78,7 +78,7 @@ test('buildSessionMeta：archivedUsage 随 meta 持久化', () => {
     // 无累加器不写空壳
     assert.equal(buildSessionMeta({id: 's2'}).archivedUsage, null);
 });
-import {createSessionDiskStore} from '../../../src/ai/session/ai-session-disk.js';
+import {createSessionDiskStore} from '../../../src/ai/session/ai-session-disk.ts';
 
 function logOf(...events) {
     return encodeSessionLines(events);

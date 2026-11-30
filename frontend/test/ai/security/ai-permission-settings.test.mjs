@@ -4,7 +4,7 @@
 // 纯工厂测试：opt 传空对象即可——各 renderXxx 都有「元素不存在就早退」的守卫，不需要 DOM。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIPermissionSettings} from '../../../src/ai/security/ai-permission-settings.js';
+import {createAIPermissionSettings} from '../../../src/ai/security/ai-permission-settings.ts';
 import {emptyPermissionRules, PERMISSION_VERSION} from '../../../src/ai/security/ai-permissions.ts';
 
 // 工厂构造时会给 window 挂 cadt-plugins-loaded 监听（插件注册表变化时原位刷新下拉）

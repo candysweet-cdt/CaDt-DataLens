@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createOrchestrationHost} from '../../src/orchestration/orchestration-ui.js';
+import {createOrchestrationHost} from '../../src/orchestration/orchestration-ui.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const sourceOf = (rel) => readFileSync(join(SRC, rel), 'utf8');
@@ -71,7 +71,7 @@ test('编排派生子代理：票据缺失（跨进程续跑）fail-closed 拒�
 });
 
 test('arbiter 会话本身维持原放行语义（无写工具，走不到写路径），不误伤', async () => {
-    // arbiter 的工具表只给 orchestration_control，没有 write_file/edit_file（ai-tool-defs.js
+    // arbiter 的工具表只给 orchestration_control，没有 write_file/edit_file（ai-tool-defs.ts
     // 的 Worker/arbiter 裁剪），走不到 applyWorkspaceWrite；写闸保持原行为，不因 role 误伤。
     // arbiter 派生的子代理由 _orchestrationDerived + 无票据 fail-closed 覆盖（见上一条测试）。
     const {adapter, calls} = makeHost({allowed: true});
@@ -94,7 +94,7 @@ test('arbiter 派生的子代理同样 fail-closed（无票据拒绝）', async 
 });
 
 test('派单与续跑都写入派生标记；票据逐层继承、不落盘快照', () => {
-    const agents = sourceOf('ai/agent/ai-subagents.js');
+    const agents = sourceOf('ai/agent/ai-subagents.ts');
     const spawn = agents.slice(agents.indexOf('const orcDerived ='), agents.indexOf('sub.profile = profile;'));
     assert.match(spawn, /_orchestrationDerived:\s*orcDerived/, '派单必须给子会话打派生标记');
     assert.match(spawn, /_orchestrationWriteToken:\s*orcWriteToken/, '派单必须继承私有票据');

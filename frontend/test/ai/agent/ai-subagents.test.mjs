@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewTabName, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.js';
+import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewTabName, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.ts';
 
 // 源码静态守卫：const sub = { ... } 对象字面量求值期间，const sub 尚未初始化，
 // 块内任何 `sub.` 自引用都会抛 TDZ（Cannot access 'sub' before initialization，
@@ -13,9 +13,9 @@ import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subRea
 // 让所有 spawn_agent 失败，纯函数测试与 tsc 都抓不到，只有打包运行才暴露。
 // 修法：id 先落到局部常量（subId），字面量里引用它。本守卫锁住这个不变量。
 test('startSubAgent：const sub 字面量块内不得自引用 sub.', () => {
-    const srcPath = fileURLToPath(new URL('../../../src/ai/agent/ai-subagents.js', import.meta.url));
+    const srcPath = fileURLToPath(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url));
     const src = readFileSync(srcPath, 'utf8');
-    const start = src.indexOf('const sub = {');
+    const start = src.indexOf('const sub:');
     assert.ok(start >= 0, '应能定位到 const sub 字面量');
     // 从 `{` 起做花括号配平，取出整个字面量块（忽略字符串/注释里的括号对本判定足够——
     // 该块内没有含裸花括号的字符串字面量；若将来加了，配平会提前结束，届时再收紧解析器）。
@@ -371,7 +371,7 @@ test('subScopeDowngrade 已随能力快照重构删除：防提权改由快照�
     // 旧「sandbox 参数单向降档」机制删除（方案 §10.1）：沙箱 / 工具面 / 写边界改由
     // composeAgentCapabilities 在派单时合成（父档上限取交，见 agent-capabilities.test.mjs）。
     // 这里钉住删除事实，防止旧降档函数回潮。
-    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
     for (const gone of ['subScopeDowngrade', 'SUB_SCOPES', 'SCOPE_STRICTNESS', 'SUB_SANDBOX_MODE_BY_SCOPE']) {
         assert.ok(!src.includes(gone), '旧降档机制 ' + gone + ' 不应回归');
     }

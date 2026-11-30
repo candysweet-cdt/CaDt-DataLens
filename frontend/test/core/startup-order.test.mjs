@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 const frontend = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const main = readFileSync(join(frontend, 'src', 'main.js'), 'utf8');
 const settingsUi = readFileSync(join(frontend, 'src', 'settings', 'settings-ui.ts'), 'utf8');
-const bridgeUi = readFileSync(join(frontend, 'src', 'bridge', 'bridge-ui.js'), 'utf8');
+const bridgeUi = readFileSync(join(frontend, 'src', 'bridge', 'bridge-ui.ts'), 'utf8');
 const vite = readFileSync(join(frontend, 'vite.config.js'), 'utf8');
 
 test('打开方式同步走显式 setter，不赋值给 const 快照', () => {

@@ -17,7 +17,7 @@ import {
     preflightGroup,
     relayWakes,
     resolveChairModel,
-} from '../../../src/ai/group/ai-group-model.js';
+} from '../../../src/ai/group/ai-group-model.ts';
 import {agentsUpsert, normalizeAgents} from '../../../src/ai/agent/ai-agent-model.ts';
 
 const profiles = [
@@ -169,7 +169,7 @@ import {
     GROUP_RULES_TEXT,
     memberTimeouts,
     outputLanguageRuleText,
-} from '../../../src/ai/group/ai-group-model.js';
+} from '../../../src/ai/group/ai-group-model.ts';
 
 const member = agents[0];
 const groupMeta = normalizeGroupMeta({id: 'g1', title: '评审', topic: '存储', memberIds: ['a1', 'a2'], goal: 'decide'});
@@ -489,12 +489,12 @@ test('normalizeGroupMode：三值直传，其他值回落圆桌', () => {
 
 test('群模式接线：草稿层与运行时都经 normalizeGroupMode，不再自己写三元', () => {
     const read = (rel) => readFileSync(new URL('../../../src/ai' + rel, import.meta.url), 'utf8');
-    const sidebar = read('/group/ai-group-sidebar.js');
+    const sidebar = read('/group/ai-group-sidebar.ts');
     // 两种写法都算合规：对象字面量直传，或先存局部 const mode 再简写返回（relay 模式重构后用后者）
     const goesThroughNormalize = sidebar.includes('mode: normalizeGroupMode(createControls.mode.control.value)') ||
         sidebar.includes('const mode = normalizeGroupMode(createControls.mode.control.value)');
     assert.ok(goesThroughNormalize, '草稿层的 mode 必须经 normalizeGroupMode 归一');
     assert.equal(sidebar.includes("=== 'task' ? 'task' : 'roundtable'"), false);
-    const runtime = read('/group/ai-group-runtime.js');
+    const runtime = read('/group/ai-group-runtime.ts');
     assert.ok(runtime.includes('mode: normalizeGroupMode(source.mode)'));
 });

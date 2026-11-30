@@ -21,7 +21,7 @@ import {
     desktopServerConfigRow,
     isDesktopToolDef,
     isDesktopToolName,
-} from '../../../src/ai/tools/ai-desktop-control.js';
+} from '../../../src/ai/tools/ai-desktop-control.ts';
 
 const defs = (names) => names.map((n) => ({
     name: 'mcp__windows__' + n,

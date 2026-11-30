@@ -23,8 +23,8 @@ import {
     usageStale,
     usageTightSummary,
     usageTone,
-} from '../../../src/ai/usage/ai-usage-quota.js';
-import {normalizeUsageConfig} from '../../../src/ai/core/ai-config-model.js';
+} from '../../../src/ai/usage/ai-usage-quota.ts';
+import {normalizeUsageConfig} from '../../../src/ai/core/ai-config-model.ts';
 
 // node 没有 Worker：注入假件走同一消息协议（run → request / response → result），
 // 在测试进程里 new Function 解析脚本——只验管线编排，沙箱隔离本身在 WebView 里人工验收。

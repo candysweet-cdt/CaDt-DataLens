@@ -2,7 +2,7 @@
 // workspace_rules 按档位给守则。面板闭包状态全部经 ctx getter 注入，这里用假 ctx。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAISystemContext, buildSkillsIndexEntries, truncateSkillDescription} from '../../../src/ai/core/ai-system-context.js';
+import {createAISystemContext, buildSkillsIndexEntries, truncateSkillDescription} from '../../../src/ai/core/ai-system-context.ts';
 
 function makeCtx(overrides = {}) {
     const settings = {
@@ -480,14 +480,14 @@ test('技能 / 环境变量在系统提示词，任务清单 / 提醒随环境�
 test('附件块：随环境块注入（skill_manual / file_reference / selection_reference / attachment 四种格式）', async () => {
     const mod = createAISystemContext(makeCtx());
     const {text, meta, turnBlock} = await mod.assembleSystemContext({todos: []}, [
-        {kind: 'skill', label: 'cadt-ui', content: '动作表'},
+        {kind: 'skill', label: 'app-operations', content: '动作表'},
         {kind: 'reference', label: 'a.txt', path: '/w/a.txt'},
         {kind: 'selection_reference', label: 'a.txt', path: '/w/a.txt', start: {line: 2, column: 3}, end: {line: 4, column: 6}},
         {kind: 'file', label: 'data.csv', path: '/w/data.csv', content: 'x,y'},
     ]);
     assert.equal(sectionOf(text, 'attachments'), null, '附件不再进系统提示词');
     const block = sectionOf(turnBlock, 'attachments');
-    assert.ok(block.includes('<skill_manual name="cadt-ui">\n动作表\n</skill_manual>'));
+    assert.ok(block.includes('<skill_manual name="app-operations">\n动作表\n</skill_manual>'));
     assert.ok(block.includes('<file_reference name="a.txt" path="/w/a.txt" />'));
     assert.ok(block.includes('startLine="2" startColumn="3" endLine="4" endColumn="6"'));
     assert.ok(block.includes('<attachment name="data.csv" path="/w/data.csv">\nx,y\n</attachment>'));

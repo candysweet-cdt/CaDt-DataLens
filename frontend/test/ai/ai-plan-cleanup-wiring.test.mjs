@@ -18,10 +18,10 @@ const read = (rel) => readFileSync(join(src, rel), 'utf8');
 const main = read('main.js');
 const panel = read('ai/ai-panel.js');
 const mock = read('dev/mock-backend.js');
-const pane = read('settings/settings-pane-plan-cleanup.js');
+const pane = read('settings/settings-pane-plan-cleanup.ts');
 
 test('设置页：storage pane 渲染完追加「计划文件」区块', () => {
-    assert.match(main, /import \{createSettingsPanePlanCleanup\} from '\.\/settings\/settings-pane-plan-cleanup\.js';/);
+    assert.match(main, /import \{createSettingsPanePlanCleanup\} from '\.\/settings\/settings-pane-plan-cleanup\.ts';/);
     const at = main.indexOf('await settingsPaneStorage.renderStoragePane();');
     assert.ok(at > 0, '找不到 storage pane 渲染调用');
     const block = main.slice(at, at + 900);
@@ -34,7 +34,7 @@ test('设置页：storage pane 渲染完追加「计划文件」区块', () => {
 test('设置页：删除与扫描都走绑定，且删除只传文件名 + mtime', () => {
     assert.match(pane, /backend\.StorageScanPlanFiles\(root\)/);
     assert.match(pane, /backend\.StorageClearPlanFiles\(root, items\)/);
-    assert.match(pane, /items = selected\.map\(\(entry\) => \(\{name: entry\.name, mtimeMs: entry\.mtimeMs\}\)\)/,
+    assert.match(pane, /items = selected\.map\(\(entry: any\) => \(\{name: entry\.name, mtimeMs: entry\.mtimeMs\}\)\)/,
         '只传文件名 + mtime，绝不传路径（附录 B1）');
     assert.match(pane, /api\.applyDeleted\(ids\)/, '删完要让面板收尾（清 activePlan + 写墓碑）');
 });
@@ -47,7 +47,7 @@ test('函数类 deps（flash / confirmAction / openVirtualDoc）不得走 resolv
         const misuse = new RegExp('resolveDep\\(deps\\.' + key + '\\b');
         assert.ok(!misuse.test(pane), 'deps.' + key + ' 是函数，不能交给 resolveDep（会把它无参调一次）');
     }
-    assert.match(pane, /function depFn\(name\)/, '函数类 deps 走 depFn 取值');
+    assert.match(pane, /function depFn\(name: any\)/, '函数类 deps 走 depFn 取值');
     assert.match(pane, /const confirm = depFn\('confirmAction'\)/);
     assert.match(pane, /const opener = depFn\('openVirtualDoc'\)/);
 });

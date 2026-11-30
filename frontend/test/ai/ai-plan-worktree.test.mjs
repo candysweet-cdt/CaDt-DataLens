@@ -3,13 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {planApprovalInstruction} from '../../src/ai/tools/ai-tool-cards.js';
+import {planApprovalInstruction} from '../../src/ai/tools/ai-tool-cards.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const takeover = read('../../src/ai/chat/ai-takeover.js');
-const toolCards = read('../../src/ai/tools/ai-tool-cards.js');
+const takeover = read('../../src/ai/chat/ai-takeover.ts');
+const toolCards = read('../../src/ai/tools/ai-tool-cards.ts');
 const panel = read('../../src/ai/ai-panel.js');
-const worktree = read('../../src/ai/tools/ai-worktree.js');
+const worktree = read('../../src/ai/tools/ai-worktree.ts');
 
 function sliceFunction(source, marker) {
     const start = source.indexOf(marker);
@@ -47,7 +47,7 @@ test('planApprovalInstruction：勾选但会话没有 worktree 名时用占位 s
 // ---- 接线：开关默认关 + 透传 + 建区时序 ----
 
 test('接管卡：左下角静态提示已换成开关，默认关，勾选随 acceptPlan 透传', () => {
-    const render = sliceFunction(takeover, 'function renderPlanTakeover(session, plan) {');
+    const render = sliceFunction(takeover, 'function renderPlanTakeover(session: any, plan: any) {');
     assert.doesNotMatch(render, /'批准后开始执行'/, '静态提示必须删掉');
     assert.match(render, /textContent = '在隔离区中执行'/);
     assert.match(render, /createSwitch\(\{[\s\S]*?checked: false/, '默认不勾选');
@@ -67,13 +67,13 @@ test('面板包装层：落盘前先建隔离区，失败即返回（审批卡�
 });
 
 test('工具卡：批准指令按 inWorktree 差异化，且不再自建隔离区（已前移到包装层）', () => {
-    const fn = sliceFunction(toolCards, 'async function acceptPlan(session, grantItems, opts) {');
+    const fn = sliceFunction(toolCards, 'async function acceptPlan(session: any, grantItems: any, opts: any) {');
     assert.match(fn, /planApprovalInstruction\(inWorktree, session\)/);
     assert.doesNotMatch(fn, /createWorktreeForPlan/, '建区已前移到包装层，这里不该再建');
 });
 
 test('createForSession：skipConfirm / allowRunning 两个选项接线存在', () => {
-    const fn = sliceFunction(worktree, 'async function createForSession(session, label, opts) {');
+    const fn = sliceFunction(worktree, 'async function createForSession(session: any, label: any, opts?: any) {');
     assert.match(fn, /scope !== 'full' && !\(opts && opts\.skipConfirm\)/);
     assert.match(fn, /isRunning\(session\.id\) && !\(opts && opts\.allowRunning\)/);
 });

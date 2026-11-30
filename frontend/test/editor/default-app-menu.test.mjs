@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createEditorExportMenus} from '../../src/editor/editor-export-menus.ts';
-import {createExplorerOps} from '../../src/explorer/explorer-ops.js';
+import {createExplorerOps} from '../../src/explorer/explorer-ops.ts';
 
 const LABEL = '用默认应用打开';
 

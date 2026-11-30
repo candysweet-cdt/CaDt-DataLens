@@ -17,7 +17,7 @@ import {
     createAIWorktree,
     predictWorktreeSlug,
     worktreeStatTotals,
-} from '../../../src/ai/tools/ai-worktree.js';
+} from '../../../src/ai/tools/ai-worktree.ts';
 
 test('normalizeWorktreeState：合法 / 缺 name / 非对象', () => {
     const wt = normalizeWorktreeState({
@@ -126,7 +126,7 @@ test('worktree 写闸已迁能力快照：前缀判定由 writableRoots + subWri
     // agentWorktreeWriteVerdict 随能力快照重构删除（2026-11-28）：子代理 worktree 前缀
     // 由派单快照的 writableRoots 注入，判定收口到 subWriteVerdict（agent-capabilities.js）
     // 与 Go 侧 WriteBoundaryCheck。这里钉住删除事实，防止旧特判回潮。
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-worktree.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-worktree.ts', import.meta.url), 'utf8');
     assert.ok(!src.includes('agentWorktreeWriteVerdict'), '旧特判不应回归');
 });
 

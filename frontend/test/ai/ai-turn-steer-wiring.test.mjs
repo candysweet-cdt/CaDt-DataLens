@@ -4,17 +4,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createAIMessageQueue} from '../../src/ai/chat/ai-message-queue.js';
+import {createAIMessageQueue} from '../../src/ai/chat/ai-message-queue.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const composer = read('../../src/ai/chat/ai-composer.js');
-const queue = read('../../src/ai/chat/ai-message-queue.js');
+const composer = read('../../src/ai/chat/ai-composer.ts');
+const queue = read('../../src/ai/chat/ai-message-queue.ts');
 const panel = read('../../src/ai/ai-panel.js');
-const estimate = read('../../src/ai/chat/ai-context-estimate.js');
-const store = read('../../src/ai/session/ai-session-store.js');
-const usage = read('../../src/ai/usage/ai-usage-ui.js');
+const estimate = read('../../src/ai/chat/ai-context-estimate.ts');
+const store = read('../../src/ai/session/ai-session-store.ts');
+const usage = read('../../src/ai/usage/ai-usage-ui.ts');
 const outline = read('../../src/ai/session/session-outline.ts');
-const rail = read('../../src/ai/session/session-rail.js');
+const rail = read('../../src/ai/session/session-rail.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
@@ -35,7 +35,7 @@ function sliceFunction(source, marker) {
 const makeShell = () => createAIMessageQueue({el: {}});
 
 test('生成中手势：Enter 排队 / Ctrl+Enter 插话 / Ctrl+Shift+Enter 抢占 / Shift+Enter 换行', () => {
-    const handler = sliceBetween(composer, 'function handleComposerKey(e) {', 'function currentQueueItems()');
+    const handler = sliceBetween(composer, 'function handleComposerKey(e: any) {', 'function currentQueueItems()');
     const branchStart = handler.indexOf('if (isSessionBusy(');
     assert.notEqual(branchStart, -1, '找不到生成中分支');
     const branch = handler.slice(branchStart);
@@ -49,26 +49,26 @@ test('生成中手势：Enter 排队 / Ctrl+Enter 插话 / Ctrl+Shift+Enter 抢�
 
 test('点击发送：Ctrl+点击 = 插话，Ctrl+Shift+点击 = 抢占', () => {
     // Ctrl 分流已收口到 sendComposerMessage（submitFromComposer 与斜杠技能调用共用）
-    const send = sliceFunction(composer, 'function sendComposerMessage(text, ev) {');
+    const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev: any) {');
     assert.match(send, /if \(ctrl && ev\.shiftKey\) \{\s*preemptComposerMessage\(\{plain: true\}\);/);
     assert.match(send, /else if \(ctrl\) \{\s*interjectComposerMessage\(\{plain: true\}\);/);
     // 斜杠命令仍从 submitFromComposer 短路进 handleSlashText
-    const submit = sliceFunction(composer, 'function submitFromComposer(ev) {');
+    const submit = sliceFunction(composer, 'function submitFromComposer(ev?: any) {');
     assert.match(submit, /handleSlashText\(trimmed\)/);
 });
 
 test('斜杠技能调用排队走 plain 旁路：/ 开头的待发消息不再转回 handleSlashText', () => {
-    for (const fn of ['function enqueueComposerMessage(opts) {', 'function interjectComposerMessage(opts) {',
-        'function preemptComposerMessage(opts) {']) {
+    for (const fn of ['function enqueueComposerMessage(opts: any) {', 'function interjectComposerMessage(opts: any) {',
+        'function preemptComposerMessage(opts: any) {']) {
         const body = sliceFunction(queue, fn);
         assert.match(body, /!\(opts && opts\.plain\) && text\.startsWith\('\/'\)/, fn + ' 缺少 plain 旁路');
     }
-    const send = sliceFunction(composer, 'function sendComposerMessage(text, ev) {');
+    const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev: any) {');
     assert.match(send, /enqueueComposerMessage\(\{plain: true\}\)/);
 });
 
 test('interjectComposerMessage：只入队 delivery:steer，不再停当前轮', () => {
-    const interject = sliceBetween(queue, 'function interjectComposerMessage(opts) {', 'function preemptComposerMessage(opts) {');
+    const interject = sliceBetween(queue, 'function interjectComposerMessage(opts: any) {', 'function preemptComposerMessage(opts: any) {');
     assert.match(interject, /delivery: 'steer'/);
     assert.equal(interject.includes('stopGeneration()'), false, '插话不得停掉当前轮');
     // 不可 steer 的附件（文件 / 技能 / 选区）降级排队；引用 kind 走 ai-quote.js 单一来源
@@ -80,26 +80,26 @@ test('interjectComposerMessage：只入队 delivery:steer，不再停当前轮',
 });
 
 test('停止 / 收尾窗口：steer 降级为排队，避免被 clearSteer 静默丢弃', () => {
-    const interject = sliceBetween(queue, 'function interjectComposerMessage(opts) {', 'function preemptComposerMessage(opts) {');
+    const interject = sliceBetween(queue, 'function interjectComposerMessage(opts: any) {', 'function preemptComposerMessage(opts: any) {');
     assert.match(interject, /liveSteerableStream\(session\.id\)/);
     assert.match(interject, /当前轮已停止，消息将在收尾后发送/);
     const row = sliceBetween(queue, 'const interject = document.createElement', 'const remove = document.createElement');
     assert.match(row, /liveSteerableStream\(item\.sessionId\)/);
     assert.match(row, /当前轮正在停止，消息将随后发送/);
-    const preempt = sliceBetween(queue, 'function preemptComposerMessage(opts) {', 'async function flushMessageQueue');
+    const preempt = sliceBetween(queue, 'function preemptComposerMessage(opts: any) {', 'async function flushMessageQueue');
     assert.match(preempt, /liveSteerableStream\(session\.id\)/);
     // 已停止的流不再重复 stopGeneration（避免叠 1.2s 兜底定时器）
     assert.ok(preempt.indexOf('if (!liveSteerableStream(session.id))') < preempt.indexOf('stopGeneration()'));
 });
 
 test('视频插话与正常发送同一条协议门禁', () => {
-    const interject = sliceBetween(queue, 'function interjectComposerMessage(opts) {', 'function preemptComposerMessage(opts) {');
+    const interject = sliceBetween(queue, 'function interjectComposerMessage(opts: any) {', 'function preemptComposerMessage(opts: any) {');
     assert.match(interject, /hasVideo && !videoSteerAllowed\(session\)/);
     assert.match(panel, /videoSteerAllowed: \(session\) => modelVideoInputEnabled\(profileOf\(session\), entryOf\(session\)\)/);
 });
 
 test('preemptComposerMessage：停轮 + 队首 + 抢占待发标记 + 保留其它 steer', () => {
-    const preempt = sliceFunction(queue, 'function preemptComposerMessage(opts) {');
+    const preempt = sliceFunction(queue, 'function preemptComposerMessage(opts: any) {');
     assert.match(preempt, /model\.enqueueFront\(payload\)/);
     assert.match(preempt, /interjectPending\.add\(session\.id\)/);
     assert.match(preempt, /stopGeneration\(\)/);
@@ -117,7 +117,7 @@ test('wait_agent 唤醒语义：排队不打扰等待，只有 steer 唤醒并�
     assert.match(onChange, /item\.delivery === 'steer'/, '只有 steer 车道唤醒');
     assert.match(onChange, /notify\(item\.sessionId, 'steer'\)/, '唤醒要带来源');
     // 排队入队路径（Enter）不得出现 notify
-    const enqueue = sliceFunction(queue, 'function enqueueComposerMessage(opts) {');
+    const enqueue = sliceFunction(queue, 'function enqueueComposerMessage(opts: any) {');
     assert.equal(enqueue.includes('notify'), false, '排队不打扰等待');
     // 停止收尾窗口内排队也要登记待冲刷：shouldFlush 只认 interjectPending
     assert.match(enqueue, /!liveSteerableStream\(session\.id\)\) interjectPending\.add\(session\.id\)/);
@@ -125,10 +125,10 @@ test('wait_agent 唤醒语义：排队不打扰等待，只有 steer 唤醒并�
 
 test('flushMessageQueue：唯一分派路径走内核起轮，失败自动重试一次（瞬态失败自愈，不无限打转）', () => {
     // 重试逻辑收在 scheduleFlushRetry（唯一发送路径共用），fromRetry 是防无限打转的标记
-    const retry = sliceFunction(queue, 'function scheduleFlushRetry(sessionId, opts) {');
+    const retry = sliceFunction(queue, 'function scheduleFlushRetry(sessionId: any, opts: any) {');
     assert.match(retry, /opts && opts\.fromRetry/, '重试那次调用必须带标记');
     assert.match(retry, /setTimeout\(\(\) => \{ flushMessageQueue\(sessionId, \{fromRetry: true\}\); \}, 2500\)/);
-    const dispatch = sliceBetween(queue, 'async function dispatchQueuedItem(session, item, opts) {',
+    const dispatch = sliceBetween(queue, 'async function dispatchQueuedItem(session: any, item: any, opts: any) {',
         '// 发送失败要让用户看得见');
     assert.match(dispatch, /scheduleFlushRetry\(session\.id, opts\)/, '起轮失败要排重试');
     // 所有会话（含当前会话）都走内核起轮，不能退回「当前会话灌输入区代发」的第二条路
@@ -137,7 +137,7 @@ test('flushMessageQueue：唯一分派路径走内核起轮，失败自动重试
     assert.match(dispatch, /truncateAt: null/);
     assert.match(dispatch, /preserveScroll: true/);
     // 冲刷只有一条分派：不许再按 currentSession 分叉、也不许再碰 submitText
-    const flush = sliceBetween(queue, 'async function flushMessageQueue(sessionId, opts) {',
+    const flush = sliceBetween(queue, 'async function flushMessageQueue(sessionId: any, opts?: any) {',
         'function clearQueueForSession');
     assert.match(flush, /dispatchQueuedItem\(taken\.session, taken\.item, opts\)/);
     assert.equal(flush.includes('submitText'), false, '冲刷不再经过输入区代发');
@@ -153,7 +153,7 @@ test('队列行按钮：按 delivery 切换插话 / 排队，改投是同步 set
 
 test('takeQueuedItem：计划审批卡「正显示」才拦队列，收起后与手动发送同口径放行', () => {
     // 2026-11-22 实测：pending 计划曾把队列冲刷永远钉住（plan 模式抢占消息停在排队框）
-    const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId) {');
+    const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any) {');
     assert.match(guard, /getDismissedPlanApproval\(\) !== planApprovalKey\(session, pendingPlan\)/);
     // 待回答（ask 卡）仍然无条件拦：它必须被回答或取消，没有「收起」语义
     assert.match(guard, /currentPendingAskEntry\(sessionId\)/);
@@ -164,7 +164,7 @@ test('队列行提供点击抢占（⚡ 图标，仅当前轮活着时显示）'
     assert.match(row, /iconSvg\('zap'/);
     assert.match(row, /preemptQueuedItem\(item\)/);
     assert.match(row, /抢占：停止当前回复并立即发送这条消息/);
-    const preemptItem = sliceBetween(queue, 'function preemptQueuedItem(item) {', 'async function flushMessageQueue');
+    const preemptItem = sliceBetween(queue, 'function preemptQueuedItem(item: any) {', 'async function flushMessageQueue');
     assert.match(preemptItem, /model\.setDelivery\(item, 'queue'\)/);
     assert.match(preemptItem, /interjectPending\.add\(sessionId\)/);
     assert.match(preemptItem, /stopGeneration\(\)/);
@@ -184,9 +184,9 @@ test('队列行拖动排序：3×3 点阵手柄 + 标签页式让位插槽', () 
     assert.match(row, /drop-gap-before/);
     assert.match(row, /drop-gap-after/);
     assert.match(row, /reorderQueueItem\(draggedId, row\.dataset\.queueId, !before\)/);
-    const reorder = sliceBetween(queue, 'function reorderQueueItem(draggedId, targetId, after) {', 'function renderMessageQueue() {');
+    const reorder = sliceBetween(queue, 'function reorderQueueItem(draggedId: any, targetId: any, after: any) {', 'function renderMessageQueue() {');
     assert.match(reorder, /model\.reorderSession\(session\.id, ids\)/);
-    assert.match(queue, /reorderSession: \(sessionId, ids\) => model\.reorderSession\(sessionId, ids\)/);
+    assert.match(queue, /reorderSession: \(sessionId: any, ids: any\) => model\.reorderSession\(sessionId, ids\)/);
     // 手柄必须在行首（最左边）
     assert.match(queue, /row\.append\(handle, badge, text, edit, interject, preempt, remove\)/);
     // 视觉契约：插槽是 margin，不是 border / box-shadow 线
@@ -211,8 +211,8 @@ test('startRound：第 2 次及以后请求前 drain，且先落盘再组装请�
 });
 
 test('buildApiMessages：steer 消息只在请求里包 user_steer 模板', () => {
-    assert.match(estimate, /import \{formatSteerMessage\} from '\.\/ai-message-queue\.js';/);
-    const build = sliceFunction(estimate, 'function buildApiMessages(session, endIndex, systemText) {');
+    assert.match(estimate, /import \{formatSteerMessage\} from '\.\/ai-message-queue\.ts';/);
+    const build = sliceFunction(estimate, 'function buildApiMessages(session: any, endIndex: any, systemText: any) {');
     assert.match(build, /message\.role === 'user' && message\.steer/);
     assert.match(build, /content = formatSteerMessage\(content\)/);
 });
@@ -226,11 +226,11 @@ test('steer 不进轮次口径：lastUserIndex / 回合边界 / 统计', () => {
     const lastUser = sliceFunction(panel, 'function lastUserIndex(session) {');
     // 轮次口径收敛到单一判据：lastUserIndex 直接复用 isTurnBoundaryMessage（steer 在那边排除）
     assert.match(lastUser, /if \(isTurnBoundaryMessage\(session\.messages\[i\]\)\) return i;/);
-    const boundary = sliceBetween(store, 'export function isTurnBoundaryMessage(message) {', '// 轮次起点：最后一条边界消息的时间');
+    const boundary = sliceBetween(store, 'export function isTurnBoundaryMessage(message: any) {', '// 轮次起点：最后一条边界消息的时间');
     assert.match(boundary, /if \(message\.steer\) return false;/);
     // 统计口径也走同一判据（steer 在 isTurnBoundaryMessage 里排除，这里不能再各写一份）。
     // 逐条累加已抽到 store.accumulateUsage，sessionUsageTotals 与归档累加器共用它。
-    assert.match(store, /export function accumulateUsage\(acc, message\)/);
+    assert.match(store, /export function accumulateUsage\(acc: any, message: any\)/);
     assert.match(store, /if \(isTurnBoundaryMessage\(message\)\) acc\.rounds \+= 1;/);
     assert.match(usage, /accumulateUsage\(acc, message\)/, '统计行走共享累加核');
 });
@@ -287,7 +287,7 @@ test('finishStream / stopGeneration：自然结束降级排队，停止或抢占
 
 test('输入区提示：按键说明只在 placeholder / tooltip，hint 不重复', () => {
     // hint（生成中状态行、排队条数行）不再显示按键提示：手势说明已在 placeholder 与发送按钮 tooltip 给出
-    const render = sliceBetween(queue, 'function renderMessageQueue() {', 'function enqueueComposerMessage(opts) {');
+    const render = sliceBetween(queue, 'function renderMessageQueue() {', 'function enqueueComposerMessage(opts: any) {');
     assert.doesNotMatch(render, /Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
     assert.match(render, /el\.hint\.textContent = '生成中'/);
     const streaming = sliceBetween(panel, 'function setStreamingUI() {', 'function updateSendState() {');
@@ -338,7 +338,7 @@ test('接线：composer 拿到 preempt，队列壳导出 steer 车道与手势 A
         assert.equal(typeof shell[api], 'function', '队列壳缺少导出：' + api);
     }
     // 纯模型现在接受可选的 {onChange}（steer 入队即唤醒 wait_agent 的调用方），签名不再是无参
-    assert.match(queue, /export function createQueueModel\(options\)/);
+    assert.match(queue, /export function createQueueModel\(options: any\)/);
     // 引用 kind 与附件分组的单一来源（对话引用前缀、起轮载荷分组都从同一模块取）
     assert.match(queue, /import \{AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn\} from '\.\/ai-quote\.ts';/);
 });

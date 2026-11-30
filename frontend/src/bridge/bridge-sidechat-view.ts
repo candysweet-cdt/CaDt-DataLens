@@ -9,7 +9,7 @@
 // 不变量（见 docs/finished-plans/side-chat-tab.md §3）：支线只与它的母会话同时在场。
 // 面板切走母会话时标签页进入「失联」——不销毁、消息只读、给一个回位按钮；正在跑的
 // 流式允许跑完。
-import {createTextarea} from '../core/form-controls.js';
+import {createTextarea} from '../core/form-controls.ts';
 import {iconSvg} from '../core/icons.ts';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
 

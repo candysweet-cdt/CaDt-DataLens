@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from '../../src/shell/contextmenu.js';
+import {inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from '../../src/shell/contextmenu.ts';
 
 // 典型布局：菜单面板 x∈[100,300]，锚点行 y∈[40,60]；子菜单右开紧贴 x∈[302,500]
 const ANCHOR = {left: 100, top: 40, right: 300, bottom: 60, width: 200, height: 20};

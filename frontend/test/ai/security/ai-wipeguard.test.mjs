@@ -9,6 +9,7 @@ import {
     WIPEGUARD_FINGERPRINT_DEBOUNCE_MS,
     WIPEGUARD_NOTIFY_COOLDOWN_MS,
     WIPEGUARD_PER_ROOT_LIMIT,
+    WIPEGUARD_WINDOW_LOG_MIN_DELETES,
     wipeGuardSkipPath,
     registerDeleteEvents,
     shouldAlarmFromWatch,
@@ -17,7 +18,7 @@ import {
     recoveryHintText,
     buildGuardNotice,
     createAIWipeguard,
-} from '../../../src/ai/security/ai-wipeguard.js';
+} from '../../../src/ai/security/ai-wipeguard.ts';
 
 // ---- 哈希口径（与 Go 共享向量）----
 
@@ -77,7 +78,7 @@ test('wipeGuardSkipPath：临时/机械文件不计入——原子写与补丁�
     ]) {
         assert.ok(wipeGuardSkipPath(p), `${p} 应被排除`);
     }
-    for (const p of ['frontend/src/terminal/terminal-sessions.js', 'docs/plugins/README.md', 'a.tmpx', 'lockfile']) {
+    for (const p of ['frontend/src/terminal/terminal-sessions.ts', 'docs/plugins/README.md', 'a.tmpx', 'lockfile']) {
         assert.ok(!wipeGuardSkipPath(p), `${p} 不应被排除`);
     }
 });
@@ -88,18 +89,18 @@ test('registerDeleteEvents：同一路径窗口内去重——rename 的多条 a
         'frontend/src/terminal/terminal-sessions.js.tmp.29772.x',
         'frontend/src/terminal/terminal-sessions.js.tmp.29772.x',   // temp 重复
         'frontend/src/terminal',
-        'frontend/src/terminal/terminal-sessions.js',
-        'frontend/src/terminal/terminal-sessions.js',               // 目标重复
+        'frontend/src/terminal/terminal-sessions.ts',
+        'frontend/src/terminal/terminal-sessions.ts',               // 目标重复
         'frontend/src/terminal',                                     // 目录重复
     ];
     const win = registerDeleteEvents(null, batch, now);
     // temp 被形态排除；目标与目录各计一次
     assert.deepEqual(win.events.map((e) => e.path), [
         'frontend/src/terminal',
-        'frontend/src/terminal/terminal-sessions.js',
+        'frontend/src/terminal/terminal-sessions.ts',
     ]);
     // 跨批次重复也去重（窗口滑动前）
-    const win2 = registerDeleteEvents(win, ['frontend/src/terminal/terminal-sessions.js'], now + 100);
+    const win2 = registerDeleteEvents(win, ['frontend/src/terminal/terminal-sessions.ts'], now + 100);
     assert.equal(win2.events.length, 2);
 });
 
@@ -416,14 +417,19 @@ test('handleWorkspaceEvent：没有新增有效删除时不打「窗口 N/seq」
         ctrl.handleWorkspaceEvent({root: 'D:/demo', present: ['.cadt/logs/2026/11/2026-11-26.md'], overflow: false});
         ctrl.handleWorkspaceEvent({root: 'D:/demo', present: ['frontend/dist/assets/index.js', 'node_modules/x/index.js'], overflow: false});
         ctrl.handleWorkspaceEvent({root: 'D:/demo', present: ['src/edited.js'], overflow: false});
+        // 低频单删除（工作区里持续写文件的进程）也不刷屏——演练 D1 只关心批量删除。
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['src/gone.js'], overflow: false});
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['src/gone.js'], overflow: false});
-        assert.equal(logs.length, 1, '只有首次真删除记一条，present 与重复 removed 不追加');
+        assert.equal(logs.length, 0, 'present / 排除路径 / 零散单删除都不打日志');
+        // 单批新增删除达到门槛才打一条（演练 §6.1 D1 靠 seq 区分「换根清零」与「窗口延续」）。
+        const batch = Array.from({length: WIPEGUARD_WINDOW_LOG_MIN_DELETES}, (_, i) => `src/batch${i}.js`);
+        ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: batch, overflow: false});
+        assert.equal(logs.length, 1, '批量删除记一条');
         assert.match(String(logs[0][0]), /窗口 N\/seq/);
-        assert.equal(logs[0][5], 'delta=1', '日志 delta 只统计新增删除');
-        // 再出现一个真删除仍保留可观测性（演练 §6.1 D1 靠这条日志区分「换根清零」与「窗口延续」）。
+        assert.equal(logs[0][5], `delta=${WIPEGUARD_WINDOW_LOG_MIN_DELETES}`, '日志 delta 只统计新增删除');
+        // 门槛内的后续删除仍静默；同根 2s 节流也保留。
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['src/gone2.js'], overflow: false});
-        assert.equal(logs.length, 1, '同根 2s 节流仍然生效');
+        assert.equal(logs.length, 1, '零散删除与同根 2s 节流都不追加日志');
     } finally {
         console.debug = orig;
     }

@@ -9,7 +9,7 @@ import {
     validateBackupRoot,
     wipeGuardDefaults,
     resolveDep,
-} from '../../src/settings/settings-pane-wipeguard.js';
+} from '../../src/settings/settings-pane-wipeguard.ts';
 
 // ---- resolveDep（deps getter 契约：值 vs 函数）----
 // 回归护栏：本面板曾因把 getter 求值结果（对象/字符串）当函数调用，导致

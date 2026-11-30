@@ -8,11 +8,11 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
-const paneSrc = read('src/settings/settings-pane-patches.js');
+const paneSrc = read('src/settings/settings-pane-patches.ts');
 const mainSrc = read('src/main.js');
 
 test('补丁库应用页：卡片列表 + 整行可点 + 状态徽标', () => {
-    assert.ok(/function buildRow\(meta\)/.test(paneSrc), '必须有卡片行渲染');
+    assert.ok(/function buildRow\(meta: any\)/.test(paneSrc), '必须有卡片行渲染');
     assert.ok(/row\.addEventListener\('click', \(\) => showDetail\(meta\)\)/.test(paneSrc),
         '整行必须可点开详情（旧版只有删除按钮可点）');
     assert.ok(/statusBadge\(label\.text, toneOf\(label\.tone\)\)/.test(paneSrc), '必须用 ui-kit 状态徽标');
@@ -28,7 +28,7 @@ test('补丁库应用页：状态筛选 + 搜索 + 排序 + 前端分页', () =>
 });
 
 test('补丁库应用页：详情抽屉 + 打开视图 + 撤销入口', () => {
-    assert.ok(/function showDetail\(meta\)/.test(paneSrc), '必须有详情抽屉');
+    assert.ok(/function showDetail\(meta: any\)/.test(paneSrc), '必须有详情抽屉');
     assert.ok(/detailDrawer\(\{/.test(paneSrc), '必须用 ui-kit 的 detailDrawer（走 overlay-stack）');
     assert.ok(/openPatch\(meta\)/.test(paneSrc), '必须能打开补丁视图');
     assert.ok(/PatchRevert/.test(paneSrc), '已应用补丁必须提供撤销入口');

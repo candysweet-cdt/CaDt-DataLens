@@ -21,8 +21,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const splitSrc = readFileSync(join(srcRoot, 'editor/editor-split-preview.js'), 'utf8');
-const groupsSrc = readFileSync(join(srcRoot, 'editor/editor-groups.js'), 'utf8');
+const splitSrc = readFileSync(join(srcRoot, 'editor/editor-split-preview.ts'), 'utf8');
+const groupsSrc = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8');
 
 function sliceTopFunction(text, signature) {
     const start = text.indexOf(signature);
@@ -33,7 +33,7 @@ function sliceTopFunction(text, signature) {
 }
 
 test('renderMarkdownPreview 用 doc.previewScrollTop 恢复，不读当前 DOM scrollTop', () => {
-    const body = sliceTopFunction(splitSrc, 'function renderMarkdownPreview(doc, opts = {})');
+    const body = sliceTopFunction(splitSrc, 'function renderMarkdownPreview(doc: any, opts: any = {})');
     assert.ok(body.includes('Number.isFinite(doc.previewScrollTop)'),
         '恢复值必须来自 doc.previewScrollTop（持久真源）');
     assert.ok(/doc\.previewScroll\.scrollTop = scrollTop/.test(body),
@@ -44,13 +44,13 @@ test('renderMarkdownPreview 用 doc.previewScrollTop 恢复，不读当前 DOM s
 });
 
 test('capturePreviewScroll 把 DOM scrollTop 存进 doc.previewScrollTop', () => {
-    const body = sliceTopFunction(splitSrc, 'function capturePreviewScroll(doc)');
+    const body = sliceTopFunction(splitSrc, 'function capturePreviewScroll(doc: any)');
     assert.ok(/doc\.previewScrollTop = Math\.round\(doc\.previewScroll\.scrollTop/.test(body),
         'capture 必须把 DOM scrollTop 写入 doc.previewScrollTop');
 });
 
 test('restorePreviewScroll：纯预览用持久值，分屏走 Ace 对齐', () => {
-    const body = sliceTopFunction(splitSrc, 'function restorePreviewScroll(doc)');
+    const body = sliceTopFunction(splitSrc, 'function restorePreviewScroll(doc: any)');
     assert.ok(body.includes('doc.splitActive && doc.splitKind === \'markdown\''),
         '必须区分分屏 / 纯预览');
     assert.ok(body.includes('mdSyncScrollFromAce(doc)'),
@@ -60,7 +60,7 @@ test('restorePreviewScroll：纯预览用持久值，分屏走 Ace 对齐', () =
 });
 
 test('createMarkdownPreview 挂 scroll 监听，纯预览滚动写入持久值', () => {
-    const body = sliceTopFunction(splitSrc, 'function createMarkdownPreview(doc)');
+    const body = sliceTopFunction(splitSrc, 'function createMarkdownPreview(doc: any)');
     assert.ok(body.includes("addEventListener('scroll'"),
         '必须在创建预览时挂 scroll 监听（纯预览模式也要持久化）');
     assert.ok(/doc\.previewScrollTop = Math\.round\(scroll\.scrollTop/.test(body),
@@ -70,7 +70,7 @@ test('createMarkdownPreview 挂 scroll 监听，纯预览滚动写入持久值',
 });
 
 test('mdSyncScrollFromAce 同步时回写持久值', () => {
-    const body = sliceTopFunction(splitSrc, 'function mdSyncScrollFromAce(doc)');
+    const body = sliceTopFunction(splitSrc, 'function mdSyncScrollFromAce(doc: any)');
     assert.ok(/doc\.previewScrollTop = doc\._previewEcho/.test(body),
         '分屏同步预览滚动时必须回写 doc.previewScrollTop，保持持久值与实际一致');
 });
@@ -82,7 +82,7 @@ test('snapshotActiveDoc 切走时 capture 预览滚动', () => {
 });
 
 test('activateDoc 切回时（布局就绪后）restore 预览滚动', () => {
-    const body = sliceTopFunction(groupsSrc, 'async function activateDoc(doc)');
+    const body = sliceTopFunction(groupsSrc, 'async function activateDoc(doc: any)');
     assert.ok(body.includes('restorePreviewScroll(doc)'),
         '切回标签后必须 restore 预览滚动');
     // restore 必须在 setTimeout（ace.resize 之后）——布局未就绪时 scrollHeight 读不到

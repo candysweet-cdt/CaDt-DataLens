@@ -9,11 +9,11 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
-const scheduleSrc = read('src/ai/settings/ai-schedule.js');
+const scheduleSrc = read('src/ai/settings/ai-schedule.ts');
 const mainSrc = read('src/main.js');
 
 test('定时任务应用页：表格式排程列表 + 列头', () => {
-    assert.ok(/function renderScheduleTableRow\(s\)/.test(scheduleSrc),
+    assert.ok(/function renderScheduleTableRow\(s: any\)/.test(scheduleSrc),
         '必须有独立的表格行渲染（与弹层窄列表 renderScheduleRow 分开）');
     assert.ok(/ap-sched-thead/.test(scheduleSrc), '必须有表头容器');
     assert.ok(/ap-sched-table/.test(scheduleSrc), '必须有表格容器 class');

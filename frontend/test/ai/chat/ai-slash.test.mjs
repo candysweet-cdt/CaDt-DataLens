@@ -1,7 +1,7 @@
 // ai-slash 测试：斜杠补全的过滤分组与技能带参调用解析（纯函数，无 DOM）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AI_COMMANDS} from '../../../src/ai/core/ai-constants.js';
+import {AI_COMMANDS} from '../../../src/ai/core/ai-constants.ts';
 import {
     extractSlashArgs,
     filterSlashCommands,

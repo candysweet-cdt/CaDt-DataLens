@@ -2,7 +2,7 @@
 // ai-quote.js：对话引用（把 AI 回复 / 用户消息引用到输入框）的标记与展示纯函数单一来源。
 // 标记拼在 user content 前缀，不进 <attachments>：语义上是「用户在指这段」而不是系统规则，
 // 且随消息落 JSONL，历史可复查、压缩不丢。气泡渲染时由 ai-panel.js 拆出引用块单独展示。
-import {aiTextOf} from '../core/ai-constants.js';
+import {aiTextOf} from '../core/ai-constants.ts';
 
 export const AI_QUOTE_KIND = 'message_quote';
 export const AI_QUOTE_EXCERPT_LIMIT = 160;

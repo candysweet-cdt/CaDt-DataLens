@@ -11,7 +11,7 @@ import {readFileSync} from 'node:fs';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
 const main = read('../../src/main.js');
-const constants = read('../../src/ai/core/ai-constants.js');
+const constants = read('../../src/ai/core/app-action-catalog.ts');
 // ai_new_session 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
 const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');
 
@@ -120,7 +120,7 @@ test('ai_new_session bundle 透传全部新参数，note 带生效档位/模型/
 });
 
 test('技能表声明全部参数与继承/更严语义', () => {
-    const line = constants.split('\n').find((l) => l.includes("'- ai_new_session"));
+    const line = constants.split('\n').find((l) => l.includes("name: 'ai_new_session'"));
     assert.ok(line, '找不到技能表 ai_new_session 行');
     assert.match(line, /focus\?/);
     assert.match(line, /默认后台创建/);

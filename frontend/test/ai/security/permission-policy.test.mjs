@@ -18,10 +18,10 @@ import {
     capabilityOfTool,
     resolveScopePolicy,
     policyDenyText,
-} from '../../../src/ai/security/permission-policy.js';
-import {AI_TOOL_CATALOG} from '../../../src/ai/tools/ai-tool-defs.js';
+} from '../../../src/ai/security/permission-policy.ts';
+import {AI_TOOL_CATALOG} from '../../../src/ai/tools/ai-tool-defs.ts';
 import {decidePermission} from '../../../src/ai/security/ai-permissions.ts';
-import {pluginInstallRoute, pluginUninstallRoute} from '../../../src/ai/security/ai-app-approval.js';
+import {pluginInstallRoute, pluginUninstallRoute} from '../../../src/ai/security/ai-app-approval.ts';
 
 const VERDICTS = new Set(['allow', 'ask', 'deny']);
 

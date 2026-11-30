@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {mergeLoadedSessions} from '../../../src/ai/session/ai-session-merge.ts';
-import {buildSessionMeta} from '../../../src/ai/session/ai-session-store.js';
+import {buildSessionMeta} from '../../../src/ai/session/ai-session-store.ts';
 
 const metaOf = (session) => buildSessionMeta(session);
 

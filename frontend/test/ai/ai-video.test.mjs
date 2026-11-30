@@ -1,5 +1,5 @@
 // ai-video.test.mjs：视频附件链路的纯函数——aiNormalizeVideo / aiVideoFromSrc /
-// bufferToBase64 / isReadableVideoPath（ai-constants.js）与 ai-session-store 的
+// bufferToBase64 / isReadableVideoPath（ai-constants.ts）与 ai-session-store 的
 // safeVideoName / serializeSessionMessage videos 落盘引用（丢 base64 留 file）。
 // DOM 相关的编解码入口在 ai-composer（不可直测），门禁行为由 ai-tool-defs / wiring 守卫兜底。
 import {test} from 'node:test';
@@ -15,8 +15,8 @@ import {
     bufferToBase64,
     isReadableVideoPath,
     aiEstimateVideoTokens,
-} from '../../src/ai/core/ai-constants.js';
-import {safeVideoName, serializeSessionMessage} from '../../src/ai/session/ai-session-store.js';
+} from '../../src/ai/core/ai-constants.ts';
+import {safeVideoName, serializeSessionMessage} from '../../src/ai/session/ai-session-store.ts';
 
 test('isReadableVideoPath：只认 .mp4，其他容器拒绝', () => {
     assert.equal(isReadableVideoPath('D:/a/b/clip.mp4'), true);

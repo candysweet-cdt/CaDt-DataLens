@@ -18,11 +18,11 @@ import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = readFileSync(join(here, '../../../src/ai/settings/ai-schedule.js'), 'utf8');
+const src = readFileSync(join(here, '../../../src/ai/settings/ai-schedule.ts'), 'utf8');
 const html = readFileSync(join(here, '../../../index.html'), 'utf8');
 
 test('renderScheduleSettings：刷新胶囊在 target 判空之前', () => {
-    const start = src.indexOf('function renderScheduleSettings(host) {');
+    const start = src.indexOf('function renderScheduleSettings(host?: any) {');
     assert.ok(start > 0, '找不到 renderScheduleSettings');
     const head = src.slice(start, start + 900);
     const refreshIdx = head.indexOf('refreshSchedulesUI()');

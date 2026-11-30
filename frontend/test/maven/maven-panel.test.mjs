@@ -10,15 +10,15 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const panelSrc = readFileSync(join(root, 'src/maven/maven-panel.js'), 'utf8');
+const panelSrc = readFileSync(join(root, 'src/maven/maven-panel.ts'), 'utf8');
 const styleSrc = readFileSync(join(root, 'src/style.css'), 'utf8');
 
 // 回归：树节点 depth 必须随层级递增。曾把生存期/依赖项/模块全写死 depth:0，
 // 导致它们与父项目齐平、整体缩进错乱。这里钉住 depth 作为参数据级传递。
 test('V3：树节点 depth 随层级递增（不再写死 0/1）', () => {
-    assert.ok(/function projectChildren\(info, rel, depth\)/.test(panelSrc), 'projectChildren 必须接收 depth 参数');
-    assert.ok(/function lifecycleGroup\(rel, depth\)/.test(panelSrc), 'lifecycleGroup 必须接收 depth');
-    assert.ok(/function lazyGroup\(kind, rel, label, icon, depth\)/.test(panelSrc), 'lazyGroup 必须接收 depth');
+    assert.ok(/function projectChildren\(info: any, rel: any, depth: any\)/.test(panelSrc), 'projectChildren 必须接收 depth 参数');
+    assert.ok(/function lifecycleGroup\(rel: any, depth: any\)/.test(panelSrc), 'lifecycleGroup 必须接收 depth');
+    assert.ok(/function lazyGroup\(kind: any, rel: any, label: any, icon: any, depth: any\)/.test(panelSrc), 'lazyGroup 必须接收 depth');
     // 子节点 = 父 depth + 1（叶子 / 模块递归 / lazy 子层）
     assert.ok(/depth: depth \+ 1/.test(panelSrc), '叶子节点 depth 必须是父级 +1');
     assert.ok(/projectChildren\(mod, mod\.relPath, depth \+ 1\)/.test(panelSrc), '模块递归 depth 必须 +1');

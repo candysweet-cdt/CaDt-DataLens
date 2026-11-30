@@ -1,8 +1,8 @@
 // 设置 → 运行：语言运行配置（绑定文件的管理/编辑、模板）、自检与首次运行确认。
 // 从 writing-ui.js 拆出；deps.LANG_DEFS 与 deps.flash 由宿主注入。
 // 配置语义：带 file 的绑定目标文件（标题栏 ▶ / F5 直接运行那个文件），不带的为旧版参数预设。
-import {RECIPES, SELF_TEST, configRowSubtitle, extOf} from '../terminal/run.js';
-import {createInput} from '../core/form-controls.js';
+import {RECIPES, SELF_TEST, configRowSubtitle, extOf} from '../terminal/run.ts';
+import {createInput} from '../core/form-controls.ts';
 import {newId} from '../core/id.ts';
 
 // 宿主注入面极宽，按 Dict 收窄逐字段访问。

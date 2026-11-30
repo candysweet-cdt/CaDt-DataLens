@@ -7,8 +7,8 @@
 // 写操作（签出 / cherry-pick / 重置 / 新建分支，右键菜单入口，对话框在 git-graph-dialogs.js）。
 // 写操作是用户主动 UI 动作：走只读锁 + 确认弹窗，不涉 AI 审批链。
 import {iconSvg} from '../core/icons.ts';
-import {createInput, createSelect} from '../core/form-controls.js';
-import {createFileIcon} from '../core/fileicons.js';
+import {createInput, createSelect} from '../core/form-controls.ts';
+import {createFileIcon} from '../core/fileicons.ts';
 import {GITGRAPH_PANE_WIDTHS_KEY, GITGRAPH_INFO_HEIGHT_KEY} from '../core/storage-keys.ts';
 import {kvGet, kvGetJson, kvSet, kvSetJson} from '../core/kv-store.ts';
 import {createGitGraphDialogs} from './git-graph-dialogs.ts';

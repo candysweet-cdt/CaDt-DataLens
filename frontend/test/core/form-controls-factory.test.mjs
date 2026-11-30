@@ -24,7 +24,7 @@ import {
     normalizeNumberInput,
     stepNumber,
     formatNumberValue,
-} from '../../src/core/form-controls.js';
+} from '../../src/core/form-controls.ts';
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -317,28 +317,28 @@ test('createPathInput：dlg-input + 浏览按钮，onBrowse 收到 control；无
 // 2026-11-15 存量快照。迁移一处就把对应数字减一；新增一处会让测试失败。
 const BASELINE = {
     'index.html': 19, // palette-input 已改用 .dlg-input 封装
-    'src/ai/settings/ai-manage-dialogs.js': 1,
-    'src/ai/tools/ai-mcp-settings.js': 2,
+    'src/ai/settings/ai-manage-dialogs.ts': 1,
+    'src/ai/tools/ai-mcp-settings.ts': 2,
     // phase3 A2 把 ai-takeover 的补丁卡 / ask 卡拆成兄弟模块：4 处裸控件随域迁移
     // （ask-cards 2 + patch-card 2），宿主 11 → 7，总量不变、非新增债务
-    'src/ai/chat/ai-ask-cards.js': 2,
+    'src/ai/chat/ai-ask-cards.ts': 2,
     'src/ai/ai-panel.js': 2,
-    'src/ai/chat/ai-patch-card.js': 2,
-    'src/ai/chat/ai-reminders.js': 4,
-    'src/ai/session/ai-session-list.js': 1,
-    'src/ai/chat/ai-takeover.js': 7,
-    'src/ai/settings/ai-timer.js': 3,
-    'src/ai/tools/ai-tool-cards.js': 2,
-    'src/editor/editor-browser-tab.js': 1,
-    'src/editor/editor-csv-view.js': 1,
+    'src/ai/chat/ai-patch-card.ts': 2,
+    'src/ai/chat/ai-reminders.ts': 4,
+    'src/ai/session/ai-session-list.ts': 1,
+    'src/ai/chat/ai-takeover.ts': 7,
+    'src/ai/settings/ai-timer.ts': 3,
+    'src/ai/tools/ai-tool-cards.ts': 2,
+    'src/editor/editor-browser-tab.ts': 1,
+    'src/editor/editor-csv-view.ts': 1,
     'src/editor/editor-sql-view.ts': 2,
-    'src/editor/foot-menus.js': 1,
-    'src/editor/patch-view.js': 4,
-    'src/reading/reading.js': 1,
-    'src/settings/settings-pane-envvars.js': 1,
+    'src/editor/foot-menus.ts': 1,
+    'src/editor/patch-view.ts': 4,
+    'src/reading/reading.ts': 1,
+    'src/settings/settings-pane-envvars.ts': 1,
     'src/settings/settings-pane-lang.ts': 3,
-    'src/settings/settings-pane-plugins.js': 1,
-    'src/terminal/terminal-ui.js': 2,
+    'src/settings/settings-pane-plugins.ts': 1,
+    'src/terminal/terminal-ui.ts': 2,
 };
 
 function sourceFiles() {
@@ -347,7 +347,7 @@ function sourceFiles() {
     for (const rel of readdirSync(src, {recursive: true, encoding: 'utf8'})) {
         const norm = rel.replace(/\\/g, '/');
         if (!norm.endsWith('.js') && !norm.endsWith('.ts')) continue;
-        if (norm === 'core/form-controls.js') continue; // 封装实现本身是唯一例外
+        if (norm === 'core/form-controls.ts') continue; // 封装实现本身是唯一例外
         out.push(join(src, rel));
     }
     return out;

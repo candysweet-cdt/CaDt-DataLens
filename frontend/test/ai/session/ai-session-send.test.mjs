@@ -3,7 +3,7 @@
 // 标题过滤的大小写与空白处理、上限内的勾选增删、计数文案。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterSessionRows, togglePicked, pickedLabel, canSubmit, SESSION_PICK_MAX} from '../../../src/ai/session/ai-session-send.js';
+import {filterSessionRows, togglePicked, pickedLabel, canSubmit, SESSION_PICK_MAX} from '../../../src/ai/session/ai-session-send.ts';
 
 const rows = [
     {id: 's1', title: '重构补丁库'},

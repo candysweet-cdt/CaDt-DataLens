@@ -3,7 +3,7 @@
 // 随清洗调用一起传给 DOMPurify；配置留在模块（PREVIEW_SANITIZE_CONFIG），实例可注入。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pickPreviewKind, sanitizePreviewHtml, PREVIEW_SANITIZE_CONFIG} from '../../src/editor/preview-window-view.js';
+import {pickPreviewKind, sanitizePreviewHtml, PREVIEW_SANITIZE_CONFIG} from '../../src/editor/preview-window-view.ts';
 
 test('pickPreviewKind：支持形态判定', () => {
     assert.equal(pickPreviewKind('notes.md'), 'markdown');

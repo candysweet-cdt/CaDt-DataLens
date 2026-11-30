@@ -7,9 +7,9 @@
 // 值真源：createInput 的原生 input。选中项把 label 写回输入框、current 记 option value；
 // 重新聚焦全选文本、输入即过滤；↑↓ 换档、Enter 确认、Esc 归栈按层序退。
 
-import {createInput} from './form-controls.js';
+import {createInput} from './form-controls.ts';
 import {iconSvg} from './icons.ts';
-import {scoreMatch} from './completion.js';
+import {scoreMatch} from './completion.ts';
 import {placePopover} from './popover-position.ts';
 import {overlayStack} from './overlay-stack.ts';
 

@@ -10,7 +10,7 @@ import {
     turnUsageTotal,
     sessionUsageTotals,
     createAIUsageUI,
-} from '../../../src/ai/usage/ai-usage-ui.js';
+} from '../../../src/ai/usage/ai-usage-ui.ts';
 
 test('aiFormatCompactTokens：K/M 分档与去尾零', () => {
     assert.equal(aiFormatCompactTokens(999), '999');

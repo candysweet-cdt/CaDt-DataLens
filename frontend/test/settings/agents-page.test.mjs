@@ -23,14 +23,14 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
-const agentSrc = read('src/ai/agent/ai-agent-settings.js');
-const dlgSrc = read('src/ai/settings/ai-settings-dialog.js');
+const agentSrc = read('src/ai/agent/ai-agent-settings.ts');
+const dlgSrc = read('src/ai/settings/ai-settings-dialog.ts');
 const panelSrc = read('src/ai/ai-panel.js');
 const mainSrc = read('src/main.js');
 const uiSrc = read('src/settings/settings-ui.ts');
-const sidebarSrc = read('src/ai/group/ai-group-sidebar.js');
-const runtimeSrc = read('src/ai/group/ai-group-runtime.js');
-const constSrc = read('src/ai/core/ai-constants.js');
+const sidebarSrc = read('src/ai/group/ai-group-sidebar.ts');
+const runtimeSrc = read('src/ai/group/ai-group-runtime.ts');
+const constSrc = read('src/ai/core/app-action-catalog.ts');
 const cssSrc = read('src/style.css');
 
 test('APP_PAGES 注册 agents，图标已在注册表', () => {
@@ -62,9 +62,9 @@ test('index.html：设置导航不再有 agents 子页，停靠区在设置弹�
 });
 
 test('ai-agent-settings.js：mountAgentsPane 搬运停靠区、卸载搬回并收口建议弹层', () => {
-    assert.ok(/function mountAgentsPane\(root\)/.test(agentSrc),
+    assert.ok(/function mountAgentsPane\(root: any\)/.test(agentSrc),
         '必须提供 mountAgentsPane(root) 供 ai-panel 桥转发给 appPageMounters');
-    const mountBody = agentSrc.slice(agentSrc.indexOf('function mountAgentsPane(root)'), agentSrc.indexOf('return {bindAgentsPane'));
+    const mountBody = agentSrc.slice(agentSrc.indexOf('function mountAgentsPane(root: any)'), agentSrc.indexOf('return {bindAgentsPane'));
     assert.ok(/getElementById\('agents-park'\)/.test(mountBody),
         'unmount 必须以 #agents-park 为搬运目标（节点身份不变，id 引用与绑定才有效）');
     assert.ok(/classList\.remove\('hidden'\)/.test(mountBody),
@@ -121,7 +121,7 @@ test('群聊域：建群齿轮直达标签页，文案统一新口径', () => {
         'ai-group-runtime 的空群提示必须用新口径');
 });
 
-test('ai-constants.js：open_settings 不再接受 agents pane，指引指应用页面', () => {
+test('ai-constants.ts：open_settings 不再接受 agents pane，指引指应用页面', () => {
     assert.ok(!/models \/ agents \//.test(constSrc),
         'open_settings 的 pane 枚举必须去掉 agents（设置窗不再有它，传了会失败）');
     assert.ok(/「应用页面 → 智能体」/.test(constSrc), '动作表必须给出新口径的指引句');

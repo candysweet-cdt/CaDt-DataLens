@@ -11,8 +11,8 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../../src/ai/ai-panel.js');
-const subagents = read('../../../src/ai/agent/ai-subagents.js');
-const disk = read('../../../src/ai/session/ai-session-disk.js');
+const subagents = read('../../../src/ai/agent/ai-subagents.ts');
+const disk = read('../../../src/ai/session/ai-session-disk.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);

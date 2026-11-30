@@ -13,7 +13,7 @@ const GUARD = fileURLToPath(new URL('../../../tools/hooks/git-guard.mjs', import
 
 test('拦下 git checkout 的各种写法', () => {
     const blocked = [
-        'git checkout -- explorer.js',
+        'git checkout -- explorer.ts',
         'git checkout .',
         'git checkout main',
         'git checkout',
@@ -52,7 +52,7 @@ test('拦下 git checkout 的各种写法', () => {
 
 test('拦下 git restore（与 checkout 同效的新写法）', () => {
     const blocked = [
-        'git restore explorer.js',
+        'git restore explorer.ts',
         'git restore .',
         'git restore --source=HEAD~1 -- src/main.js',
         'git restore --worktree a.js',
@@ -93,9 +93,9 @@ test('不误伤：非 checkout 的 git、以及命令位置不是 git 的字符�
         'git switch -c feat/x',
         'git status',
         'git branch -a',
-        'git diff HEAD -- explorer.js',
+        'git diff HEAD -- explorer.ts',
         'git stash -u',
-        'git show HEAD:explorer.js',
+        'git show HEAD:explorer.ts',
         'git checkout-index -a', // 是另一个命令
         // 只在参数/正文里出现 "git checkout"，命令位置不是 git
         'grep -rn "git checkout" docs',
@@ -104,7 +104,7 @@ test('不误伤：非 checkout 的 git、以及命令位置不是 git 的字符�
         'git commit -m "docs: 为什么禁用 git checkout"',
         'node tools/hooks/git-guard.mjs --check "git checkout -- x"',
         // 其他 git 子命令照常可用（撤销暂存、回滚提交、看历史都不碰工作区文件）
-        'git reset HEAD -- explorer.js',
+        'git reset HEAD -- explorer.ts',
         'git reset --soft HEAD~1',
         'git revert --no-edit HEAD',
         'git log --oneline -5',
@@ -123,7 +123,7 @@ test('切段与切词：引号内的控制符不当分隔', () => {
 
 test('协议：PreToolUse 拦截 = 退出码 2，放行 = 0', () => {
     const deny = spawnSync(process.execPath, [GUARD], {
-        input: JSON.stringify({tool_name: 'Bash', tool_input: {command: 'git checkout -- explorer.js'}}),
+        input: JSON.stringify({tool_name: 'Bash', tool_input: {command: 'git checkout -- explorer.ts'}}),
         encoding: 'utf8',
     });
     assert.equal(deny.status, 2);

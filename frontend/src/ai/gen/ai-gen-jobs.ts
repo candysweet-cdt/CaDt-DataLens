@@ -3,7 +3,7 @@
 // （AIGenHTTPRequest / AIGenSaveProducts）。异步任务在前端轮询（submit → jobId →
 // pollPath 到点取产物），完成后经 ctx.onJobDone 唤醒归属会话（ai-agent-notices 信箱）；
 // ctx.onJobUpdate 刷新工具卡。轮询不跨重启：normalizeMessage 恢复时运行中任务收敛为失败。
-import {aiNowId} from '../core/ai-constants.js';
+import {aiNowId} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json-safe.ts';
 import {
     buildGenMultipart,
@@ -19,7 +19,7 @@ import {
     normalizeGenSnapshot,
     renderGenJson,
     renderGenText,
-} from './ai-gen-model.js';
+} from './ai-gen-model.ts';
 
 // 宿主注入的 ctx 与任务/响应动态对象，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;

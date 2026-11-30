@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.js', import.meta.url)), 'utf8');
+const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.ts', import.meta.url)), 'utf8');
 const menusSrc = readFileSync(fileURLToPath(new URL('../../src/editor/editor-export-menus.ts', import.meta.url)), 'utf8');
 
 function between(startMark, endMark) {
@@ -35,7 +35,7 @@ test('dragover 记录独立意图 pendingTabDrop，不依赖 drop 落点元素',
 });
 
 test('drop 提交意图，标签与标签条兜底都调用 commitTabDrop', () => {
-    const commit = between('function commitTabDrop(gid)', '// ---- app_control 分组动作');
+    const commit = between('function commitTabDrop(gid: any)', '// ---- app_control 分组动作');
     assert.ok(commit.includes('moveTabInGroup(gid, srcId, pending.targetId, pending.before)'),
         'commitTabDrop 必须用记录的意图调用 moveTabInGroup');
     assert.ok(commit.includes('pendingTabDrop = null') && commit.includes('dragTabId = null'),
@@ -59,7 +59,7 @@ test('标签条兜底只在内部标签拖动时生效，不干扰外部文件�
 });
 
 test('performDrop center 落点：跨组移动合回、同组只激活，不与组内排序冲突', () => {
-    const drop = between('function performDrop(dz, srcId)', 'function renderBreadcrumb');
+    const drop = between('function performDrop(dz: any, srcId: any)', 'function renderBreadcrumb');
     // 源组只剩一个标签时任何落点都只激活，避免拆出空组
     assert.ok(drop.includes("srcG.id === dz.gid && srcG.docIds.length <= 1"),
         '源组单标签必须提前返回，避免拆出空组');

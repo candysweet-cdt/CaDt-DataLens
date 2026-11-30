@@ -11,7 +11,7 @@ import {
     defaultNewFileMenu, moveMenuItem, normalizeNewFileMenu, promoteMenuItem,
     removeCustomTemplate, reorderMenuItem, resolveNewFileMenu, setMenuItemHidden,
     upsertCustomTemplate, validateCustomTemplate,
-} from '../../src/explorer/new-file-menu.js';
+} from '../../src/explorer/new-file-menu.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (rel) => readFileSync(join(here, '..', '..', 'src', rel), 'utf8');
@@ -121,14 +121,14 @@ test('损坏配置不 throw，回退到可用菜单', () => {
 
 test('接线：main.js 从注册表派生旧表并归一化 settings', () => {
     const main = src('main.js');
-    assert.match(main, /from '\.\/explorer\/new-file-menu\.js'/);
+    assert.match(main, /from '\.\/explorer\/new-file-menu\.ts'/);
     assert.match(main, /BUILTIN_FILE_TYPES\.filter\(\(t\) => t\.group === 'top'\)/);
     assert.match(main, /settings\.newFileMenu = normalizeNewFileMenu\(settings\.newFileMenu\)/);
     assert.match(main, /newFileMenu: defaultNewFileMenu\(\)/);
 });
 
 test('接线：explorer-ops 按配置合成菜单，保留只读判定并写模板正文', () => {
-    const ops = src('explorer/explorer-ops.js');
+    const ops = src('explorer/explorer-ops.ts');
     assert.match(ops, /resolveNewFileMenu\(deps\.settings && deps\.settings\.newFileMenu\)/);
     assert.match(ops, /fileTypeMenuItem\(entry, createType\)/);
     assert.match(ops, /disabled: readOnly/);
@@ -144,15 +144,15 @@ test('接线：设置页有独立「菜单管理」页、容器与渲染入口�
     assert.match(html, /class="settings-pane hidden" data-pane="new-file-menu"/);
     const ui = src('settings/settings-ui.ts');
     assert.match(ui, /pane === 'new-file-menu' && deps\.newFileMenuPane/);
-    const pane = src('settings/settings-pane-new-file-menu.js');
-    assert.match(pane, /from '\.\.\/core\/form-controls\.js'/);
+    const pane = src('settings/settings-pane-new-file-menu.ts');
+    assert.match(pane, /from '\.\.\/core\/form-controls\.ts'/);
     assert.match(pane, /createSwitch\(/);
     assert.match(pane, /createTextarea\(/);
     assert.doesNotMatch(pane, /document\.createElement\('input'\)/);
 });
 
 test('接线：拖拽排序用排队消息同款手柄 + 让位插槽，上下移保留', () => {
-    const pane = src('settings/settings-pane-new-file-menu.js');
+    const pane = src('settings/settings-pane-new-file-menu.ts');
     assert.match(pane, /iconSvg\('grip', 12\)/);
     assert.match(pane, /handle\.draggable = true/);
     assert.match(pane, /drop-gap-before/);

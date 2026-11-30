@@ -21,7 +21,7 @@ test('绑定税三处一致：基线 + 类型生成器产物 + mock 同名', () 
 });
 
 test('explorer 右键入口：单文件 + backend 能力守卫 + shield 图标（已注册）', () => {
-    const ops = read('src/explorer/explorer-ops.js');
+    const ops = read('src/explorer/explorer-ops.ts');
     assert.match(ops, /label: '计算哈希…', icon: 'shield'/);
     assert.match(ops, /!isDir && targets\.length === 1 && deps\.backend && deps\.backend\.ComputeFileHash/);
     // 图标必须已在注册表（icon-guard 口径）
@@ -30,7 +30,7 @@ test('explorer 右键入口：单文件 + backend 能力守卫 + shield 图标�
 });
 
 test('哈希弹层走 overlay-stack（弹层硬规范），迟到 resolve 不碰 DOM', () => {
-    const ops = read('src/explorer/explorer-ops.js');
+    const ops = read('src/explorer/explorer-ops.ts');
     assert.match(ops, /overlayStack\.open\(\{\s*id: 'explorer-hash-dialog',\s*kind: 'modal',/);
     assert.match(ops, /disposed = true;/);
     assert.match(ops, /if \(disposed \|\| !result\) return;/);
@@ -43,7 +43,7 @@ test('哈希弹层走 overlay-stack（弹层硬规范），迟到 resolve 不碰
 });
 
 test('展示口径：SHA-256 标推荐、MD5/SHA-1 标仅校验用、含大小与耗时', () => {
-    const ops = read('src/explorer/explorer-ops.js');
+    const ops = read('src/explorer/explorer-ops.ts');
     assert.match(ops, /SHA-256（推荐）/);
     assert.match(ops, /MD5（仅校验用）/);
     assert.match(ops, /SHA-1（仅校验用）/);

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EVENT_SCOPES, scopeOf, pathKey, acceptWorkspace} from '../../src/core/event-scope.ts';
-import {createAppEventBridge} from '../../src/core/app-events.js';
+import {createAppEventBridge} from '../../src/core/app-events.ts';
 
 test('范围表：Go 发射的事件全部有分类', () => {
     const expected = [

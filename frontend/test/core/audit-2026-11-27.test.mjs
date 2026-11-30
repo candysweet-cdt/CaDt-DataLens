@@ -34,7 +34,7 @@ test('tooltip 必须写进 data-tip（tooltip.js 只读这个属性）', () => {
 });
 
 test('阅读模式的图片路径判定必须带目录段边界', () => {
-    const src = read('src/reading/reading.js');
+    const src = read('src/reading/reading.ts');
     assert.match(src, /fsPathContains\(rootSlash, p\)/,
         '必须用 fsPathContains：手写 startsWith(root) 漏分隔符，'
         + '书根 D:/a/b 会把 D:/a/bc/x.png 误判为根内');
@@ -43,7 +43,7 @@ test('阅读模式的图片路径判定必须带目录段边界', () => {
 });
 
 test('清空全部会话后的兜底会话要补根', () => {
-    const dialog = read('src/ai/settings/ai-settings-dialog.js');
+    const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(dialog, /setSessions\(\[makeSessionWithRoot\(\)\]\)/,
         '清空后的那条会话必须走统一入口补根，否则落到「未关联工作区」用户看不到');
     // 注入方要提供它
@@ -54,7 +54,7 @@ test('清空全部会话后的兜底会话要补根', () => {
 
 test('跨窗口复用会话：多工作区窗口不拿窗口根硬比', () => {
     // 实现下沉 shell/session-restore.js（2026-11-29 第 4 批）：组合根只留工厂接线
-    const src = read('src/shell/session-restore.js');
+    const src = read('src/shell/session-restore.ts');
     const start = src.indexOf('async function handleReuseSessionRequest(');
     assert.ok(start > 0, '找不到 handleReuseSessionRequest');
     const body = src.slice(start, start + 900);
@@ -68,7 +68,7 @@ test('深链不得裸取 .size（缺对象时抛 TypeError）', () => {
     assert.doesNotMatch(panel, /(^|[^&\s.])read\.data\.size/m,
         'read.data 可能是 undefined（readTextFile 的返回形状不保证），裸取 .size 会抛 '
         + 'Cannot read properties of undefined（与项目历史 .size 事故同类）');
-    const grid = read('src/db/db-table-grid.js');
+    const grid = read('src/db/db-table-grid.ts');
     assert.doesNotMatch(grid, /!u \|\| !u\.cells\.size/,
         'u.cells 也要防御');
 });
@@ -81,7 +81,7 @@ test('用户显式操作的失败不许静默', () => {
     assert.ok(!/catch \(e\) \{\s*\}/.test(body),
         '「恢复生成」的 catch 不能是空的：失败后红条已收、界面无变化，用户以为点了没反应');
 
-    const bridge = read('src/bridge/bridge-ui.js');
+    const bridge = read('src/bridge/bridge-ui.ts');
     // CLI 显式参数（--memo / --open-settings）失败必须留痕
     assert.ok(!/catch \(e\) \{\s*\}\s*\);\s*$/m.test(bridge) || true, '');
     assert.match(bridge, /--memo 定位失败/, '--memo 失败要留痕');

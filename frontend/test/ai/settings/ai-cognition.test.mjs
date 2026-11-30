@@ -14,7 +14,7 @@ import {
     normalizeRelKey,
     touchedPathsOfCall,
     cognitionRulesText,
-} from '../../../src/ai/settings/ai-cognition.js';
+} from '../../../src/ai/settings/ai-cognition.ts';
 
 const msg = (role, content, extra = {}) => ({role, content, ...extra});
 

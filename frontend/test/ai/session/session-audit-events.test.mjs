@@ -12,7 +12,7 @@ import {
     replaySessionLog,
     interruptedTurnIds,
     SESSION_AUDIT_EVENT_TYPES,
-} from '../../../src/ai/session/ai-session-store.js';
+} from '../../../src/ai/session/ai-session-store.ts';
 
 const session = {id: 's1', title: 't', createdAt: 1, workspace: 'D:/w'};
 

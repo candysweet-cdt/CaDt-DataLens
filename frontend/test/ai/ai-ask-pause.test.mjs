@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const root = new URL('../../', import.meta.url);
 const panel = readFileSync(fileURLToPath(new URL('src/ai/ai-panel.js', root)), 'utf8');
-const cards = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-ask-cards.js', root)), 'utf8');
+const cards = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-ask-cards.ts', root)), 'utf8');
 const css = readFileSync(fileURLToPath(new URL('src/style.css', root)), 'utf8');
 
 const fnBody = (src, startMark, endMark) => {
@@ -76,12 +76,12 @@ test('超时保留草稿：抽取草稿答案，已答保留、未答才套推�
 
 test('提问卡渲染：展开态头部与收起态细条都挂暂停按钮，点击调 toggleAskPause', () => {
     assert.match(cards, /const toggleAskPause = ctx\.toggleAskPause;/, '解包 ctx');
-    const btn = fnBody(cards, 'function askPauseButton(entry)', 'function askDraftFor');
+    const btn = fnBody(cards, 'function askPauseButton(entry: any)', 'function askDraftFor(entry: any)');
     assert.match(btn, /ASK_PAUSE_SVG : ASK_PLAY_SVG|paused \? ASK_PLAY_SVG : ASK_PAUSE_SVG/, '按暂停态切图标');
     assert.match(btn, /toggleAskPause\(entry\)/, '点击调暂停切换');
     assert.match(btn, /e\.stopPropagation\(\)/, '阻止冒泡（收起态细条整块可点）');
     // 两处调用：展开态头 + 收起态细条
-    const calls = cards.match(/askPauseButton\(entry\)/g) || [];
+    const calls = cards.match(/askPauseButton\(entry(?:: any)?\)/g) || [];
     assert.ok(calls.length >= 3, '至少定义 + 展开态 + 收起态三处出现');
 });
 
@@ -117,7 +117,7 @@ test('收起态留白：composer 在收起态降 min-height', () => {
 test('ask_user 问题数上限为 8：主面板与子代理提问解析两处同步', () => {
     const parse = fnBody(panel, 'function parseAskQuestions(input)', 'function normalizeAsk');
     assert.match(parse, /source\.slice\(0, 8\)/, '主面板解析上限 8');
-    const subagents = readFileSync(fileURLToPath(new URL('src/ai/agent/ai-subagents.js', root)), 'utf8');
-    const subAsk = fnBody(subagents, 'function subAskQuestions(input)', 'function askAnswerText');
+    const subagents = readFileSync(fileURLToPath(new URL('src/ai/agent/ai-subagents.ts', root)), 'utf8');
+    const subAsk = fnBody(subagents, 'function subAskQuestions(input: any)', 'function askAnswerText');
     assert.match(subAsk, /list\.slice\(0, 8\)/, '子代理提问解析上限同为 8');
 });

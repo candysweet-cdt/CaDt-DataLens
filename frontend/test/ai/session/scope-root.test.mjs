@@ -10,7 +10,7 @@ import {
     decideSessionOpen,
     scopeRootOf,
     windowWorkspace,
-} from '../../../src/ai/session/ai-session-scope.js';
+} from '../../../src/ai/session/ai-session-scope.ts';
 
 const SESSION_WS = 'D:\\Work\\MyRepo'; // 会话绑定的工作区
 const WINDOW_WS = 'D:/code/OtherRepo'; // 本窗口打开的工作区

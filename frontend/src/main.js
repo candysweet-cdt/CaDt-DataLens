@@ -3,59 +3,59 @@ import './style.css';
 import './reading.css';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
-import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/formats.js';
+import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/formats.ts';
 import {MD_PREVIEW_WIDTH_OPTIONS, normalizeMdPreviewWidth} from './core/md-preview-width.ts';
-import {installTooltip, setTooltipActionHandler} from './core/tooltip.js';
+import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure.ts';
-import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './shell/contextmenu.js';
+import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './shell/contextmenu.ts';
 import {bindEditableContextMenuFallback} from './shell/edit-menu.js';
 import {copyImageBlobToClipboard} from './core/image-clipboard.ts';
 import {copyTextToClipboard} from './core/clipboard.ts';
 import {kvGetJson} from './core/kv-store.ts';
 import {pathKey} from './core/event-scope.ts';
 import {SETTINGS_KEY} from './core/storage-keys.ts';
-import {prepareImagePayload} from './ai/tools/ai-image-encode.js';
+import {prepareImagePayload} from './ai/tools/ai-image-encode.ts';
 import {normalizeTermText} from './ai/tools/ai-terminal-tools.ts';
-import {createAICognitionPage} from './ai/settings/ai-cognition-page.js';
+import {createAICognitionPage} from './ai/settings/ai-cognition-page.ts';
 import {createAppPagesNav} from './app-pages/app-pages-nav.ts';
 import {pickPreviewKind} from './editor/preview-window-view.ts';
 import {createAuxWindowModes} from './shell/aux-window-modes.ts';
-import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from './core/code-shot.js';
-import {createDebugConsole} from './terminal/debugconsole.js';
+import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from './core/code-shot.ts';
+import {createDebugConsole} from './terminal/debugconsole.ts';
 import {createActivityLog} from './core/activity-log.ts';
-import {createDbUi} from './db/db-ui.js';
-import {createMavenPanel} from './maven/maven-panel.js';
-import {createDbTableTabView, createDbConsoleTabView, createDbRedisKeyTabView} from './db/db-tab-views.js';
+import {createDbUi} from './db/db-ui.ts';
+import {createMavenPanel} from './maven/maven-panel.ts';
+import {createDbTableTabView, createDbConsoleTabView, createDbRedisKeyTabView} from './db/db-tab-views.ts';
 import {devtoolsPageMounters} from './devtools/mounters.ts';
 import {configureDbSessions} from './db/db-sessions.ts';
 import {createDbAppActions} from './db/db-app-actions.ts';
 import {iconSvg, renderMenuIcon} from './core/icons.ts';
 import {createPalette} from './shell/palette.ts';
 import {createAIPanel} from './ai/ai-panel.js';
-import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.js';
+import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.ts';
 import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.ts';
 import {createReadingMode} from './reading/reading.ts';
 import {repairJson} from './core/jsonrepair.ts';
 import {fileIconSpec} from './core/fileicons.ts';
 import {themeRegistry} from './core/theme-registry.ts';
-import {BUILTIN_FILE_TYPES, defaultNewFileMenu, fileTypeMenuItem, normalizeNewFileMenu} from './explorer/new-file-menu.js';
+import {BUILTIN_FILE_TYPES, defaultNewFileMenu, fileTypeMenuItem, normalizeNewFileMenu} from './explorer/new-file-menu.ts';
 import {RECIPES, activeRunConfig, extOf, SELF_TEST} from './terminal/run.ts';
 import {queryJsonPath} from './core/jsonpath.ts';
 import {unifiedDiff} from './core/diff.ts';
 import {validateJsonSchema} from './core/jsonschema.ts';
-import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './shell/plugins.js';
+import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './shell/plugins.ts';
 import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './shell/plugin-commands-model.ts';
-import * as pluginToolsMod from './shell/plugin-tools.js';
-import {createServiceWriteAttribution} from './shell/plugin-services.js';
-import * as pluginHostWiring from './shell/plugin-host-wiring.js';
+import * as pluginToolsMod from './shell/plugin-tools.ts';
+import {createServiceWriteAttribution} from './shell/plugin-services.ts';
+import * as pluginHostWiring from './shell/plugin-host-wiring.ts';
 import {createPluginImporter} from './shell/plugin-importer.ts';
 import {createPluginCommandHost} from './shell/plugin-command-host.ts';
-import {createMarkdownRenderer} from './core/markdown.js';
+import {createMarkdownRenderer} from './core/markdown.ts';
 import {
     showPatchView, hidePatchView, disposePatchView, refreshPatchView,
     patchViewSnapshot, setPatchTargetRoot, repreviewPatchView,
-} from './editor/patch-view.js';
+} from './editor/patch-view.ts';
 import {WRITING_FONTS, WRITING_PAPERS, SCENE_SEPARATOR} from './core/writing.js';
 import termsText from '../../docs/legal/terms.md?raw';
 import privacyText from '../../docs/legal/privacy.md?raw';
@@ -63,32 +63,32 @@ import {createBridgeUI} from './bridge/bridge-ui.ts';
 import {createOrchestrationHost} from './orchestration/orchestration-ui.ts';
 import './orchestration/orchestration.css';
 import {createAIGroupRuntime} from './ai/group/ai-group-runtime.ts';
-import {createAIGroupSidebar} from './ai/group/ai-group-sidebar.js';
+import {createAIGroupSidebar} from './ai/group/ai-group-sidebar.ts';
 import {createAIGroupView} from './ai/group/ai-group-view.ts';
-import {createAIGroupMemberView} from './ai/group/ai-group-member-view.js';
+import {createAIGroupMemberView} from './ai/group/ai-group-member-view.ts';
 // app_control 代建智能体 / 群聊：数据层纯函数（模型清单/关键词解析/校验/群草稿）+ 唯一 id 生成
 import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.ts';
 import {buildGroupDraft} from './ai/group/ai-group-model.ts';
 import {isOfficialPluginSource, pluginInstallRoute, pluginUninstallRoute} from './ai/security/ai-app-approval.ts';
-import {buildActionApprovalSpec} from './ai/security/ai-action-specs.js';
+import {buildActionApprovalSpec} from './ai/security/ai-action-specs.ts';
 import {
     applySettingsValue, buildSettingsTree, coerceSettingsValue,
     describeSettingsInput, describeSettingsValue, findSettingsRow, settingsRowSnapshot,
 } from './settings/settings-tree.ts';
-import {aiNowId} from './ai/core/ai-constants.js';
+import {aiNowId} from './ai/core/ai-constants.ts';
 import {createCursorThemes} from './shell/cursor-themes.ts';
-import {createTerminalUI} from './terminal/terminal-ui.js';
+import {createTerminalUI} from './terminal/terminal-ui.ts';
 import {createFormatConvert} from './editor/format-convert.ts';
 import {createUpdateCheck} from './shell/update-check.ts';
 import {createAppLinks} from './shell/app-links.ts';
 import {createPropertiesUI} from './shell/properties-ui.ts';
-import {createSessionRestore} from './shell/session-restore.js';
+import {createSessionRestore} from './shell/session-restore.ts';
 import {createNamedSessionStore} from './shell/named-session-store.ts';
-import {createNamedSessions} from './shell/named-sessions.js';
+import {createNamedSessions} from './shell/named-sessions.ts';
 import {createNamedSessionUI} from './shell/named-session-ui.ts';
 import {createBrowserTabRestore} from './shell/browser-tab-restore.ts';
-import {decideSessionOpen} from './ai/session/ai-session-scope.js';
-import {createAppActions} from './shell/app-actions.js';
+import {decideSessionOpen} from './ai/session/ai-session-scope.ts';
+import {createAppActions} from './shell/app-actions.ts';
 import {createFileDropRouter} from './shell/file-drop-router.ts';
 import {installDropHighlightFallback} from './shell/file-drop-highlight.ts';
 import {installInternalDrop} from './shell/internal-drop.ts';
@@ -101,33 +101,33 @@ import {createShiftDoubleTap} from './core/shift-double-tap.ts';
 import {keymap, comboSpecFromText} from './core/keymap.ts';
 import {DOUBLE_SHIFT, DEFAULT_KEY_STYLE, isValidKeyStyleId, getShortcut} from './core/keybindings.ts';
 import {createEditorKeybindings} from './editor/editor-keybindings.ts';
-import {refreshCompletionSettings} from './editor/editor-completion.js';
+import {refreshCompletionSettings} from './editor/editor-completion.ts';
 import {createMessageCenter} from './shell/message-center.ts';
 import {createFailureNotifier} from './shell/failure-notifier.ts';
 import {createFindBar} from './editor/find-bar.ts';
-import {createActivityPane} from './settings/activity-pane.js';
-import {createSettingsPanePatches} from './settings/settings-pane-patches.js';
-import {createSettingsPaneStorage} from './settings/settings-pane-storage.js';
-import {createSettingsPaneUsageStats} from './settings/settings-pane-usage-stats.js';
+import {createActivityPane} from './settings/activity-pane.ts';
+import {createSettingsPanePatches} from './settings/settings-pane-patches.ts';
+import {createSettingsPaneStorage} from './settings/settings-pane-storage.ts';
+import {createSettingsPaneUsageStats} from './settings/settings-pane-usage-stats.ts';
 import {mountOrchestrationSettings} from './settings/settings-pane-orchestration.ts';
 import {createSettingsPaneAppPages} from './settings/settings-pane-app-pages.ts';
 import {createSettingsPaneWipeguard} from './settings/settings-pane-wipeguard.ts';
-import {createSettingsPanePlanCleanup} from './settings/settings-pane-plan-cleanup.js';
-import {createSettingsPaneNewFileMenu} from './settings/settings-pane-new-file-menu.js';
-import {createSettingsPaneLifecycle} from './settings/settings-pane-lifecycle.js';
-import {createLifecycleHooks} from './shell/lifecycle-hooks.js';
+import {createSettingsPanePlanCleanup} from './settings/settings-pane-plan-cleanup.ts';
+import {createSettingsPaneNewFileMenu} from './settings/settings-pane-new-file-menu.ts';
+import {createSettingsPaneLifecycle} from './settings/settings-pane-lifecycle.ts';
+import {createLifecycleHooks} from './shell/lifecycle-hooks.ts';
 import {analyzeDangerousCommand} from './ai/security/ai-command-rules.ts';
 // 「计划文件」区块的纯函数（解析 / 分类 / 总量）从这里注入 settings 域：settings 不 import ai 域
 import * as planCleanupCore from './ai/core/plan-cleanup.ts';
 import {createStorageAutoClean} from './settings/storage-autoclean.ts';
-import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.js';
+import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/menu-bar.js';
 import {createModeSwitch} from './shell/mode-switch.ts';
 import {createTitlebarPopovers} from './shell/titlebar-popovers.ts';
 import {createSettingsUI} from './settings/settings-ui.ts';
 import {CODE_STYLE_AUTO, migrateLegacyTheme} from './settings/code-styles.ts';
-import {createWritingUI} from './writing/writing-ui.js';
-import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgentPresets, countPresetGrantsByOwner, revokePresetGrantsByOwner} from './ai/agent/ai-agent-preset-registry.js';
+import {createWritingUI} from './writing/writing-ui.ts';
+import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgentPresets, countPresetGrantsByOwner, revokePresetGrantsByOwner} from './ai/agent/ai-agent-preset-registry.ts';
 import {createStructurePanelController} from './editor/structure-panel.ts';
 import {createEditorMenus} from './editor/editor-menus.ts';
 import {createJsonPathCopy} from './editor/json-path-copy.ts';
@@ -144,15 +144,15 @@ import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core
 import {overlayStack} from './core/overlay-stack.ts';
 import {createDialogDrag} from './core/dialog-drag.ts';
 import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core/wails-runtime.ts';
-import {createAppEventBridge, setAppEventBridge} from './core/app-events.js';
+import {createAppEventBridge, setAppEventBridge} from './core/app-events.ts';
 import {isMultiWorkspace, configureMultiProbe} from './core/root-scope.ts';
 import {createWorkspaceHiddenCtl} from './shell/workspace-hidden-ctl.ts';
 import {createAiSessionFocus} from './shell/ai-session-focus.ts';
 import {createViewRoot} from './shell/view-root.ts';
 import {createWipeguardRoots} from './shell/wipeguard-roots.ts';
-import {createAppActionContext, APP_ACTIONS, createAppStateActions} from './shell/app-action-context.js';
+import {createAppActionContext, APP_ACTIONS, createAppStateActions} from './shell/app-action-context.ts';
 import {createAIToolRegistry, forwardEntries} from './ai/tools/ai-tool-registry.ts';
-import {createGenModelAppActions} from './ai/gen/ai-gen-model.js';
+import {createGenModelAppActions} from './ai/gen/ai-gen-model.ts';
 import {createSessionAppActions} from './ai/session/ai-session-app-actions.ts';
 
 // 「当前是否多工作区窗口」的唯一判定注入点（core/root-scope.js 消费）。
@@ -4123,7 +4123,7 @@ const storageAutoClean = createStorageAutoClean({
 });
 storageAutoClean.start();
 
-// 工作区破坏防护控制器（ai/security/ai-wipeguard.js，方案 docs/finished-plans/workspace-wipe-guard.md）：
+// 工作区破坏防护控制器（ai/security/ai-wipeguard.ts，方案 docs/finished-plans/workspace-wipe-guard.md）：
 // 两信号检测（watcher 滚动净消失计数为主 + 指纹兜底）→ critical 时**不停会话**，只出
 // 状态栏红条并向活跃会话插队投递应用消息（2026-11-19 作者裁定）。写前备份与恢复出口
 // 不在本处（ai-panel 写路径 + 设置页）。
@@ -4133,7 +4133,7 @@ wipeguardCtrl = createAIWipeguard({
     getBackend: () => backend,
     getWsRoot: () => currentWatchRoot(),
     getSettings: () => settings,
-    // L3 快照失败 / 跳过文件升级进消息中心（snapshotTick 内部 30 分钟节流，见 ai-wipeguard.js）
+    // L3 快照失败 / 跳过文件升级进消息中心（snapshotTick 内部 30 分钟节流，见 ai-wipeguard.ts）
     notify: (msg, opts) => messageCenter.add(msg, opts),
     isAIActive: (root) => !!(aiPanel && typeof aiPanel.wipeguardIsAIActive === 'function' && aiPanel.wipeguardIsAIActive(root || currentWatchRoot())),
     // LRU 淘汰 / 显式退订一个根：后端 watcher 跟着一起收（条目没了还开着监听，事件会立刻把
@@ -4175,7 +4175,7 @@ wipeguardCtrl.syncConfig();
 // 那时 wipeguardCtrl 还没构造，当前根漏了 trackRoot——根不在防护表里，LRU 与事件分流
 // 都少一层保护。此刻 watchedWorkspaceRoot 已与当前根一致，这次调用只补登记，不重订阅。
 syncWorkspaceWatcher();
-// L3 定期状态快照：10 分钟一拍（开关关闭时 tick 内部直接返回）。节拍常量在 ai-wipeguard.js，
+// L3 定期状态快照：10 分钟一拍（开关关闭时 tick 内部直接返回）。节拍常量在 ai-wipeguard.ts，
 // 与 Go 侧 internal/wipeguard 的 snapshotInterval 同值（护栏 test/core/backend-constants-parity）。
 const wipeguardSnapshotTimer = setInterval(() => wipeguardCtrl.snapshotTick(), WIPEGUARD_SNAPSHOT_INTERVAL_MS);
 window.__lens.wipeguard = wipeguardCtrl;
@@ -4231,7 +4231,7 @@ function initAIPanel() {
         backend,
         orchestration: ensureOrchestrationHost().adapter,
         settings,
-        // 工作区破坏防护（ai-wipeguard.js）：写路径备份 / run_command 指纹保底 / 熔断判定
+        // 工作区破坏防护（ai-wipeguard.ts）：写路径备份 / run_command 指纹保底 / 熔断判定
         wipeguard: wipeguardCtrl,
         // 消息中心投递回调：notify_send 工具与「需要用户处理」的通知都走这里（message-center.js）；
         // 是否真的写进列表由 ai-notify-policy 的 centerRecord 决定（任务完成不写）
@@ -5737,7 +5737,7 @@ function toggleAppPagesPanel() {
     toggleSidebarView('app-pages');
 }
 // 设置 → 存储与清理 → 「工作区防护」区：开关组 / 备份时间线 / 快照清单
-//（ai-wipeguard.js 的恢复出口；storage pane 渲染完后由 renderStoragePane 包装追加渲染）
+//（ai-wipeguard.ts 的恢复出口；storage pane 渲染完后由 renderStoragePane 包装追加渲染）
 const settingsPaneWipeguard = createSettingsPaneWipeguard({
     get backend() { return backend; },
     get root() { return currentRoot() || ''; },
@@ -8068,19 +8068,21 @@ const appActionRegistry = createAIToolRegistry([
         ['db_list_connections', 'db_save_connection', 'db_delete_connection', 'db_test_connection'],
         (action, p, actx) => dbAppActions(action, p, actx.requestActionApproval),
     ),
+    // deps 一律传**函数**（不是 getter 属性）：bundle 内部写 `deps.aiPanel()`，传 getter
+    // 会让 deps.aiPanel 直接是面板对象，「对象当函数调」→ TypeError（见 app-action-context.js 文件头踩坑）。
     // AI 生成模型管理（tool-action-registry P3 首批）：bundle 工厂落 ai/gen 域模块
-    createGenModelAppActions({get aiPanel() { return aiPanel; }}),
+    createGenModelAppActions({aiPanel: () => aiPanel}),
     // AI 会话管理四动作（tool-action-registry P3 批2）：bundle 工厂落 ai/session 域模块
-    createSessionAppActions({get aiPanel() { return aiPanel; }}),
+    createSessionAppActions({aiPanel: () => aiPanel}),
     // 应用状态只读快照五动作（tool-action-registry P3 批3）：bundle 落 shell/app-action-context.js
     createAppStateActions({
-        get aiPanel() { return aiPanel; },
-        get backend() { return backend; },
-        get explorer() { return explorer; },
-        get settings() { return settings; },
-        get gitStateCache() { return gitStateCache; },
-        get file() { return file; },
-        get terminalUI() { return terminalUI; },
+        aiPanel: () => aiPanel,
+        backend: () => backend,
+        explorer: () => explorer,
+        settings: () => settings,
+        gitStateCache: () => gitStateCache,
+        file: () => file,
+        terminalUI: () => terminalUI,
         currentSidebarView: () => currentSidebarView(),
     }),
 ]);

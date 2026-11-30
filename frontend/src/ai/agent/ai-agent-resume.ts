@@ -15,7 +15,7 @@
 //   · **不自动续跑**：载入只把状态标成 interrupted 并标记可续。自动起轮会在用户不知情时
 //     消耗 token，且可能重复执行上次未完成的写操作——续跑必须由用户/主代理显式触发。
 
-import {serializeCapabilities, parseCapabilities} from './agent-capabilities.js';
+import {serializeCapabilities, parseCapabilities} from './agent-capabilities.ts';
 
 /** 每个会话最多保留多少条运行态快照（与终态记录 LRU 同量级）。 */
 export const AI_AGENT_RUN_MAX = 12;

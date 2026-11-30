@@ -10,7 +10,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {DROP_ROUTES, normalizeDropPaths, routeExternalDrop, createFileDropRouter} from '../../src/shell/file-drop-router.js';
+import {DROP_ROUTES, normalizeDropPaths, routeExternalDrop, createFileDropRouter} from '../../src/shell/file-drop-router.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const readSrc = (rel) => readFileSync(join(ROOT, 'src', rel), 'utf8');
@@ -116,7 +116,7 @@ test('落点遮罩：面板级提示遮罩走 CSS 伪元素，不进弹层栈、
 });
 
 test('文件树行标注 data-drop-dir；旧 5 秒 pending 目录 hack 已彻底移除', () => {
-    const tree = readSrc('explorer/explorer.js');
+    const tree = readSrc('explorer/explorer.ts');
     assert.match(tree, /row\.dataset\.fileDropTarget = 'files';/, '树行必须标 files 落点');
     assert.match(tree, /row\.dataset\.dropDir = node\.isDir \? node\.path : parentPath\(node\.path\);/, '目录行=自身、文件行=父目录');
     assert.doesNotMatch(tree, /onExternalDrop/, '树模块不再有 onExternalDrop 接缝');
@@ -124,7 +124,7 @@ test('文件树行标注 data-drop-dir；旧 5 秒 pending 目录 hack 已彻底
     const list = readSrc('explorer/explorer-list.ts');
     assert.match(list, /row\.dataset\.dropDir = parentDirOf\(entry\.path\);/, '列表行落点=父目录');
 
-    const appActions = readSrc('shell/app-actions.js');
+    const appActions = readSrc('shell/app-actions.ts');
     const main = readSrc('main.js');
     assert.doesNotMatch(appActions, /pendingExternalDrop/, 'app-actions 不该再有 pending 目录状态');
     assert.doesNotMatch(main, /pendingExternalDrop|setPendingExternalDrop|getPendingExternalDrop/,

@@ -16,7 +16,7 @@ import {
     buildCompactMessages,
     compactThresholdOf,
     COMPACT_KEEP_TAIL,
-} from '../../../src/ai/chat/ai-compact.js';
+} from '../../../src/ai/chat/ai-compact.ts';
 
 const msg = (role, extra) => Object.assign({role, content: role}, extra || {});
 

@@ -16,7 +16,7 @@ import {
     mergeCatalogs,
     normalizeCatalog,
     normalizeModelId,
-} from '../../../src/ai/core/model-catalog.js';
+} from '../../../src/ai/core/model-catalog.ts';
 
 const entryWith = (overrides) => ({
     id: 'm1',

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {makeHudDeduper} from '../../../src/ai/agent/ai-head-hud.js';
+import {makeHudDeduper} from '../../../src/ai/agent/ai-head-hud.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../../src/ai/ai-panel.js');

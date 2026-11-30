@@ -1,7 +1,7 @@
 // ai-session-tools.ts：AI 跨会话检索工具（session_search / session_read）的纯函数——
 // 搜索结果分组渲染与会话 JSONL 摘要。工具执行在 ai-panel.js，这里只做无副作用整形，
 // 配套测试见 ai-session-tools.test.mjs。
-import {replaySessionLog, textOf} from './ai-session-store.js';
+import {replaySessionLog, textOf} from './ai-session-store.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 
 // 会话 JSONL / 检索结果等动态对象，统一用 Dict 承载，逐字段收窄。

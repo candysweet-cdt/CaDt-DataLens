@@ -17,29 +17,29 @@ import {isMultiWorkspace} from '../core/root-scope.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
 import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../core/code-outline.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
-import {createContextMenu} from '../shell/contextmenu.js';
+import {createContextMenu} from '../shell/contextmenu.ts';
 import {mergePluginAIRequest, pluginAIAccounts} from '../shell/plugin-ai-providers.ts';
 import {mergePluginContextText} from './ai-plugin-context-merge.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
 import {copyImageUrlToClipboard} from '../core/image-clipboard.ts';
 import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.ts';
 import {createImageLightbox} from '../shell/image-lightbox.ts';
-import {svgToDataUrl} from '../core/widget.js';
+import {svgToDataUrl} from '../core/widget.ts';
 import {createFileIcon} from '../core/fileicons.ts';
 import {createSessionOutlineController} from './session/session-outline.ts';
-import {createSessionRail} from './session/session-rail.js';
+import {createSessionRail} from './session/session-rail.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 import {mergeAIConfig} from './core/ai-config-merge.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
-import {createModelCatalogStore} from './core/model-catalog.js';
-import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.js';
+import {createModelCatalogStore} from './core/model-catalog.ts';
+import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions} from './session/ai-session-merge.ts';
-import {buildGuardNotice} from './security/ai-wipeguard.js';
-import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
+import {buildGuardNotice} from './security/ai-wipeguard.ts';
+import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
 import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.ts';
 import {showNewSessionPicker} from './session/ai-new-session-picker.ts';
@@ -54,7 +54,7 @@ import {
 import {createAIContextEstimate} from './chat/ai-context-estimate.ts';
 import {groupToolCalls, isParallelToolCall, isParallelSpawnCall} from './tools/ai-tool-schedule.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './chat/ai-layout-motion.ts';
-import {isBlockingEvent} from '../core/lifecycle-hooks.js';
+import {isBlockingEvent} from '../core/lifecycle-hooks.ts';
 import {
     buildHoverScript,
     buildPressKeyScript,
@@ -80,10 +80,10 @@ import {
     readWindowOf,
     renderDirTreeText,
     resolveWithinRoot,
-} from './tools/ai-file-tools.js';
+} from './tools/ai-file-tools.ts';
 import {
     filterSearchResult, filterSearchResultToFile, formatSearchAnswer, normalizeSearchOptions,
-} from './tools/ai-search-advanced.js';
+} from './tools/ai-search-advanced.ts';
 import {redactScopePaths} from './security/ai-scope-redact.ts';
 import {createLoopGuard} from './chat/ai-loop-guard.ts';
 import {
@@ -98,7 +98,7 @@ import {
 } from './chat/ai-always-collapse.ts';
 import {createSystemTakeoverHost} from './core/ai-system-takeover.ts';
 import {buildNotifyActivationPayload, desktopNotifyTargets} from './core/ai-notify-policy.ts';
-import {prepareImagePayload} from './tools/ai-image-encode.js';
+import {prepareImagePayload} from './tools/ai-image-encode.ts';
 import {
     DEFAULT_PROVIDER_BASE_URL,
     defaultExternalToolsConfig,
@@ -110,7 +110,7 @@ import {
     formatOcrOutput,
     formatTtsOutput,
     normalizeExternalToolsConfig,
-} from './tools/ai-external-tools.js';
+} from './tools/ai-external-tools.ts';
 import {arrayBufferToBase64, isDirectAsrPath, transcodeAudioToWav16k} from './tools/ai-audio-transcode.ts';
 import {
     addReadRoot,
@@ -156,10 +156,10 @@ import {capabilityOfTool, policyDenyText, resolveScopePolicy} from './security/p
 import {createAIPermissionsReport} from './security/ai-permissions-report.ts';
 import {createAIHealthReport} from './session/ai-health-report.ts';
 import {browserActSummary, browserOriginOf} from './tools/ai-browser-act.ts';
-import {buildActionApprovalSpec} from './security/ai-action-specs.js';
+import {buildActionApprovalSpec} from './security/ai-action-specs.ts';
 import {parseClassifierVerdict} from './security/ai-classifier-verdict.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
-import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.js';
+import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.ts';
 import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.ts';
 import {normalizeActionApprovalSpec, browserScriptFingerprint, browserScriptRoute, browserScriptApprovalGuard} from './security/ai-app-approval.ts';
 import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from './tools/ai-tool-args.ts';
@@ -202,7 +202,7 @@ import {
     subAgentModelChoicesFrom,
     windowValue,
     withOpencodeSessionHeader,
-} from './core/ai-config-model.js';
+} from './core/ai-config-model.ts';
 import {
     classifyGenRef,
     dataURLBytes,
@@ -215,11 +215,12 @@ import {
     randomGenSeed,
     normalizeGenModels,
     normalizeGenSnapshot,
-} from './gen/ai-gen-model.js';
+} from './gen/ai-gen-model.ts';
 import {createAIGenJobs} from './gen/ai-gen-jobs.ts';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
 import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
-import {agentLevelText} from './group/ai-team-model.js';
+import {queryAppActions, appActionDomainText} from './core/app-action-catalog.ts';
+import {agentLevelText} from './group/ai-team-model.ts';
 import {createAIGroupBridge} from './group/ai-group-bridge.ts';
 import {normalizeAgents} from './agent/ai-agent-model.ts';
 import {mergeAgentRun, normalizeAgentRuns} from './agent/ai-agent-resume.ts';
@@ -304,16 +305,16 @@ import {
     aiSafeFileStem,
     AI_CTX_SEND_BLOCK_RATIO,
     aiIsContextOverflowError,
-} from './core/ai-constants.js';
+} from './core/ai-constants.ts';
 import {recordRead, recordWrite, checkWriteFresh} from './security/ai-write-guard.ts';
-import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.js';
-import {createAISystemContext, truncateSkillDescription} from './core/ai-system-context.js';
-import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.js';
+import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.ts';
+import {createAISystemContext, truncateSkillDescription} from './core/ai-system-context.ts';
+import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.ts';
 import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
 import {subWriteVerdict} from './agent/agent-capabilities.ts';
 import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from './chat/ai-todos.ts';
 import {anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
-import {createAIChangesUI} from './chat/ai-changes-ui.js';
+import {createAIChangesUI} from './chat/ai-changes-ui.ts';
 import {createAIModelPicker} from './settings/ai-model-picker.ts';
 import {createAIUsageUI, aiFormatCompactTokens, aiFormatExactCount, aiFormatCompactDuration, turnUsageTotal} from './usage/ai-usage-ui.ts';
 import {createAIUsageQuota, formatUsageAge} from './usage/ai-usage-quota.ts';
@@ -325,19 +326,19 @@ import {resolveTruncation, truncatedNotice} from './chat/ai-truncation.ts';
 import {createAIGitUi} from './tools/ai-git-ui.ts';
 import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.ts';
-import {createAISchedule} from './settings/ai-schedule.js';
-import {createAITimer} from './settings/ai-timer.js';
+import {createAISchedule} from './settings/ai-schedule.ts';
+import {createAITimer} from './settings/ai-timer.ts';
 import {createAISessionList} from './session/ai-session-list.ts';
 import {createAISessionInsight} from './session/ai-session-insight.ts';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
-import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.js';
+import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.ts';
 import {createStopOptions} from './chat/ai-stop-options.ts';
 import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.ts';
 import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.ts';
 import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.ts';
 import {parseFileRef, pickOpenFileMatch, applyFileRefChip} from './tools/ai-file-refs.ts';
 import {createAIToolCards} from './tools/ai-tool-cards.ts';
-import {createAITakeover} from './chat/ai-takeover.js';
+import {createAITakeover} from './chat/ai-takeover.ts';
 import {
     PLAN_DIR_REL,
     planDigest,
@@ -348,20 +349,20 @@ import {
     normalizeActivePlan,
     normalizePlanSections,
     planSectionsChars,
-} from './core/ai-plan-file.js';
-import {createAIManageDialogs} from './settings/ai-manage-dialogs.js';
-import {createAISettingsDialog} from './settings/ai-settings-dialog.js';
+} from './core/ai-plan-file.ts';
+import {createAIManageDialogs} from './settings/ai-manage-dialogs.ts';
+import {createAISettingsDialog} from './settings/ai-settings-dialog.ts';
 import {createAISubagents, subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
 import {createAIAgentNotices, buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.ts';
 import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
-import {createAISessionSend} from './session/ai-session-send.js';
+import {createAISessionSend} from './session/ai-session-send.ts';
 import {createAIPlanCleanup} from './session/ai-plan-cleanup.ts';
-import {compactTranscriptOf, computeCompactCutoff, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from './chat/ai-compact.js';
+import {compactTranscriptOf, computeCompactCutoff, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from './chat/ai-compact.ts';
 import {createAIMcp, mcpNotesBlock} from './tools/ai-mcp.ts';
-import {createAIDesktopControl, isDesktopToolName, controlModeActionOf, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage, desktopAvailabilitySummary} from './tools/ai-desktop-control.js';
+import {createAIDesktopControl, isDesktopToolName, controlModeActionOf, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage, desktopAvailabilitySummary} from './tools/ai-desktop-control.ts';
 import {mcpConfigView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpServerDelete} from './tools/ai-mcp-config.ts';
-import {createAIMcpSettings} from './tools/ai-mcp-settings.js';
+import {createAIMcpSettings} from './tools/ai-mcp-settings.ts';
 import {
     escapeXmlText, normalizePersona, personaSegments, resolveAssistantName,
 } from './core/ai-persona.ts';
@@ -383,7 +384,7 @@ export function createAIPanel(options) {
     // 面板不认识 App/会话列表之外的编排内部结构，这保证 ai/ 不反向依赖 orchestration/ 域实现。
     const orchestration = opts.orchestration || null;
     const settings = opts.settings || {};
-    // 工作区破坏防护控制器（main.js 创建传入，见 ai-wipeguard.js）：写前备份 / 指纹兜底 /
+    // 工作区破坏防护控制器（main.js 创建传入，见 ai-wipeguard.ts）：写前备份 / 指纹兜底 /
     // 熔断判定。备份与检测都尽力而为，任何失败只进调试日志，不阻断工具执行。
     const wipeguardRef = () => opts.wipeguard || null;
     // AI 活跃度（critical 是否停会话用）：在途工具数 + 最近活动时间戳
@@ -4001,7 +4002,7 @@ export function createAIPanel(options) {
     }
     const clearSessionUnread = (...args) => sessionListMod.clearSessionUnread(...args);
 
-    // AI 设置页（阶段 3 拆出：ai-settings-dialog.js；config 经 getConfig 读，sessions 写经 setSessions）
+    // AI 设置页（阶段 3 拆出：ai-settings-dialog.ts；config 经 getConfig 读，sessions 写经 setSessions）
     const settingsMod = createAISettingsDialog({
         el, panel, opt, settings, saveSettings, flash, askConfirm, backend, readTextFile,
         modelCatalog,
@@ -8028,8 +8029,8 @@ export function createAIPanel(options) {
         const candidates = [];
         for (let index = 0; index < AI_BUILTIN_SKILLS.length; index += 1) {
             const builtin = AI_BUILTIN_SKILLS[index];
-            // 应用操作关闭时 cadt-ui 技能一并隐藏（避免模型加载用不到的动作表）
-            if (builtin.name === 'cadt-ui' && !appControlOn()) continue;
+            // 应用操作关闭时 app-operations 技能一并隐藏（避免模型加载用不到的动作表）
+            if (builtin.name === 'app-operations' && !appControlOn()) continue;
             candidates.push({
                 name: builtin.name,
                 description: builtin.description,
@@ -8149,7 +8150,7 @@ export function createAIPanel(options) {
     }
 
 
-    // 应用操作开关（设置 → AI → 权限 → AI 工具权限）：关闭时工具从列表移除、执行器硬拒绝、cadt-ui 技能隐藏
+    // 应用操作开关（设置 → AI → 权限 → AI 工具权限）：关闭时工具从列表移除、执行器硬拒绝、app-operations 技能隐藏
     function appControlOn() {
         return config.appControlEnabled !== false;
     }
@@ -12173,6 +12174,20 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 }
                 return '全部技能（' + skills.length + ' 个）：\n' + lines.join('\n');
             }
+            case 'query_app_action': {
+                // app_control 动作详情查询：只读、不触发任何宿主动作，所有档位与计划模式可用。
+                // 传 group 时整域返回（用 appActionDomainText 给全量 detail），否则模糊查询最多 8 条。
+                const group = aiTextOf(input.group).trim();
+                const validGroups = ['window', 'settings', 'ai-session', 'group', 'external', 'inspect'];
+                if (group && validGroups.indexOf(group) < 0) {
+                    throw new Error('未知域：' + group + '；可选 ' + validGroups.join(' / '));
+                }
+                const query = aiTextOf(input.query).trim();
+                if (group && !query) return appActionDomainText(group);
+                const hits = queryAppActions(query, group || undefined, aiClampInt(input.limit, 1, 20, 8));
+                if (!hits.length) return '没有匹配的动作。换关键词试试，或传 group 浏览整域（' + validGroups.join(' / ') + '）。';
+                return hits.map((s) => '【' + s.name + '｜' + s.group + '】' + s.detail).join('\n\n');
+            }
             case 'session_history': {
                 if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
                 return await runSessionHistoryQuery(ctx.session, input);
@@ -12355,7 +12370,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 if (!appControlOn()) throw new Error('应用操作已被禁用（设置 → AI → 权限 → AI 工具权限）');
                 if (typeof runHostAppAction !== 'function') throw new Error('当前宿主不支持应用操作桥');
                 const action = aiTextOf(input.action).trim();
-                if (!action) throw new Error('action 为空；先用 skill_use 加载 cadt-ui 获取动作表');
+                if (!action) throw new Error('action 为空；先用 skill_use 加载 app-operations 获取动作索引，或用 query_app_action 查动作');
                 // 快捷便签的写动作：用户可见的面板，批准计划前写入会误导用户（get_memo 只读不受限）
                 if (ctx && ctx.session && ctx.session.planMode === true &&
                     (action === 'add_memo' || action === 'update_memo' || action === 'remove_memo')) {
@@ -12443,7 +12458,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                             (spec) => requestActionApproval(ctx && ctx.session, ctx && ctx.toolMessage, spec));
                 } catch (e) {
                     const known = typeof hostAppActions === 'function' ? hostAppActions() : null;
-                    const hint = Array.isArray(known) && known.length ? '可用动作：' + known.join(', ') : '可用动作见 cadt-ui 技能';
+                    const hint = Array.isArray(known) && known.length ? '可用动作：' + known.join(', ') : '可用动作见 app-operations 技能，或用 query_app_action 查询';
                     throw new Error(((e && e.message) || String(e)) + '（' + hint + '）');
                 }
                 // 视觉动作（screenshot）：宿主回传 base64 PNG，转成图片消息附加给模型
@@ -21743,7 +21758,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 改为以**应用消息插队投递**给挂在该工作区、正在运行的会话——模型知道自己刚在
         // 做什么，让它自己判断相关性（插件更新 / 切分支 / 装依赖都会合法批量删文件）。
         // 空闲会话不唤醒（白烧 token，用户看状态栏与消息中心即可）。
-        // 正文由 ai-wipeguard.js 的 buildGuardNotice 拼：只带截断样例 + 一行快照/备份
+        // 正文由 ai-wipeguard.ts 的 buildGuardNotice 拼：只带截断样例 + 一行快照/备份
         // 恢复提示，不把全量路径塞进上下文。
         // 返回实际投递成功的会话数。
         wipeguardNotifyForWorkspace: async (root, info) => {

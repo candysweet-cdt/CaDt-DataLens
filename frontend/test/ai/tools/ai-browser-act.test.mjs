@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {browserActSummary, browserOriginFromState, browserOriginOf} from '../../../src/ai/tools/ai-browser-act.js';
+import {browserActSummary, browserOriginFromState, browserOriginOf} from '../../../src/ai/tools/ai-browser-act.ts';
 
 test('browser_type：只给字数，绝不回显输入内容', () => {
     const secret = 'hunter2-我的密码';

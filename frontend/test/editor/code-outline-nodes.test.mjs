@@ -2,7 +2,7 @@
 // （与 AI 工具 code_outline / .map.md 共用 core/code-outline.js 解析真源），数据语言原样返回。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseStructureWithOutline} from '../../src/editor/structure.js';
+import {parseStructureWithOutline} from '../../src/editor/structure.ts';
 
 function findGroup(root, label) {
     return (root.children || []).find((n) => n.label === label);

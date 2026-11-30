@@ -10,8 +10,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 const main = read('src/main.js');
-const groups = read('src/editor/editor-groups.js');
-const aceHooks = read('src/editor/editor-ace-hooks.js');
+const groups = read('src/editor/editor-groups.ts');
+const aceHooks = read('src/editor/editor-ace-hooks.ts');
 const ui = read('src/settings/settings-ui.ts');
 const runtime = read('src/editor/editor-keybindings.ts');
 

@@ -7,12 +7,12 @@ import {readFileSync} from 'node:fs';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
 const main = read('../../src/main.js');
-const constants = read('../../src/ai/core/ai-constants.js');
-const notices = read('../../src/ai/agent/ai-agent-notices.js');
+const constants = read('../../src/ai/core/app-action-catalog.ts');
+const notices = read('../../src/ai/agent/ai-agent-notices.ts');
 // ai_set_session_group 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
 const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');
-// APP_ACTIONS 已迁 shell/app-action-context.js（tool-action-registry P2）
-const appActionCtx = read('../../src/shell/app-action-context.js');
+// APP_ACTIONS 已迁 shell/app-action-context.ts（tool-action-registry P2）
+const appActionCtx = read('../../src/shell/app-action-context.ts');
 
 function sliceFunction(source, marker, nextMarker) {
     const start = source.indexOf(marker);
@@ -47,12 +47,12 @@ test('ai_set_session_group bundle 分发，透传 id/group/callerSessionId', () 
     const body = sliceFunction(sessionActions, 'ai_set_session_group: async (p, actx) => {', '\n        ai_');
     assert.match(body, /bridgeSetSessionGroup\(p\.id, p\.group, actx\.callerSessionId\)/);
     assert.match(body, /return \{updated:/);
-    // APP_ACTIONS 已登记（清单已迁 app-action-context.js；三方一致由 ai-app-actions.test.mjs 强制）
+    // APP_ACTIONS 已登记（清单已迁 app-action-context.ts；三方一致由 ai-app-actions.test.mjs 强制）
     assert.ok(appActionCtx.includes("'ai_set_session_group'"), 'APP_ACTIONS 缺 ai_set_session_group');
 });
 
 test('技能表声明 ai_set_session_group（不传 id 改自己、空串移出）', () => {
-    const line = constants.split('\n').find((l) => l.includes("'- ai_set_session_group"));
+    const line = constants.split('\n').find((l) => l.includes("name: 'ai_set_session_group'"));
     assert.ok(line, '找不到技能表 ai_set_session_group 行');
     assert.match(line, /group,id\?/);
     assert.match(line, /改的是调用者自己所在的会话/);
@@ -85,7 +85,7 @@ test('get_state 用精简会话列表 + 工作区列表，不再下发全量会�
     // 工作区聚合列表
     assert.match(state, /workspaces: aiPanel && aiPanel\.bridgeListWorkspaces \? aiPanel\.bridgeListWorkspaces\(\) : \[\]/);
     // 技能表同步：声明身份 2 + 运行中 20 的语义与「按 id 找走 session_list / get_ai」的指引
-    const line = constants.split('\n').find((l) => l.includes("'- get_state"));
+    const line = constants.split('\n').find((l) => l.includes("name: 'get_state'"));
     assert.ok(line, '找不到技能表 get_state 行');
     assert.match(line, /身份会话/);
     assert.match(line, /运行中会话/);

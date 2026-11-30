@@ -25,11 +25,11 @@ import {ICONS} from '../../src/core/icons.ts';
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const read = (rel) => readFileSync(join(srcRoot, rel), 'utf8');
 
-const groupsSrc = read('editor/editor-groups.js');
-const writingSrc = read('writing/writing-ui.js');
+const groupsSrc = read('editor/editor-groups.ts');
+const writingSrc = read('writing/writing-ui.ts');
 const mainSrc = read('main.js');
-// appTabViewOf / APP_TAB_KIND_LABELS 已拆到 shell/app-action-context.js（超线治理第 3 批）
-const appActionSrc = read('shell/app-action-context.js');
+// appTabViewOf / APP_TAB_KIND_LABELS 已拆到 shell/app-action-context.ts（超线治理第 3 批）
+const appActionSrc = read('shell/app-action-context.ts');
 const bridgeSrc = readdirSync(join(srcRoot, 'bridge'))
     .filter((name) => name.endsWith('.js') || (name.endsWith('.ts') && !name.endsWith('.d.ts')))
     .map((name) => read('bridge/' + name))
@@ -68,13 +68,13 @@ function sliceObjectLiteral(text, signature) {
     return rest.slice(0, end);
 }
 
-const createEditorBody = sliceTopFunction(groupsSrc, 'function createDocEditor(doc) {');
-const closeDocBody = sliceTopFunction(groupsSrc, 'function closeDocNow(doc, remember = true) {');
-const buildTabBody = sliceTopFunction(groupsSrc, 'function buildGroupTab(g, doc, strip) {');
+const createEditorBody = sliceTopFunction(groupsSrc, 'function createDocEditor(doc: any) {');
+const closeDocBody = sliceTopFunction(groupsSrc, 'function closeDocNow(doc: any, remember: any = true) {');
+const buildTabBody = sliceTopFunction(groupsSrc, 'function buildGroupTab(g: any, doc: any, strip: any) {');
 const viewDispatchBody = sliceObjectLiteral(groupsSrc, 'const VIRTUAL_TAB_VIEWS = {');
-const viewOptionsBody = sliceTopFunction(writingSrc, 'function viewOptionsFor(fmt, doc) {');
-const appTabViewBody = sliceTopFunction(appActionSrc, 'function appTabViewOf(doc) {');
-const viewDocBody = sliceTopFunction(bridgeSrc, 'function openVirtualDoc(name, content, opts) {');
+const viewOptionsBody = sliceTopFunction(writingSrc, 'function viewOptionsFor(fmt: any, doc: any) {');
+const appTabViewBody = sliceTopFunction(appActionSrc, 'function appTabViewOf(doc: any) {');
+const viewDocBody = sliceTopFunction(bridgeSrc, 'function openVirtualDoc(name: any, content: any, opts: any) {');
 
 const markers = TAB_KINDS.map((s) => s.marker).sort();
 const kinds = TAB_KINDS.map((s) => s.kind).sort();
@@ -105,7 +105,7 @@ test('虚拟标签页卸载走统一契约 doc.tabUnmount', () => {
     // 各域建视图时必须挂上清理函数（浏览器例外：走 BrowserClose 释放 WebView2 实例）
     const owners = [
         'bridge-terminal-view.ts', 'bridge-agent-view.ts', 'bridge-team-view.ts',
-        'bridge-sidechat-view.ts', 'bridge-group-member-view.ts', 'bridge-memo-view.js',
+        'bridge-sidechat-view.ts', 'bridge-group-member-view.ts', 'bridge-memo-view.ts',
         'bridge-database-view.ts',
     ];
     const missing = owners.filter((file) => !/doc\.tabUnmount\s*=/.test(read('bridge/' + file)));
@@ -188,7 +188,7 @@ test('文本型虚拟文档不屏蔽文件视图下拉（计划 / 差异该有�
 test('命名会话 codec 覆盖所有 TAB_KINDS，且快照不含运行时对象字段', () => {
     // 命名标签会话的 codec 以 TAB_KINDS 为单一来源逐类编码；新增一类虚拟标签时，
     // 这里与 codec 测试一起逼着实现方同步补 case，否则旧快照恢复时会静默丢标签。
-    const codecSrc = read('shell/tab-session-codec.js');
+    const codecSrc = read('shell/tab-session-codec.ts');
     for (const spec of TAB_KINDS) {
         assert.ok(codecSrc.includes("case '" + spec.kind + "':"),
             '命名会话 codec 缺 ' + spec.kind + ' 的序列化分支');

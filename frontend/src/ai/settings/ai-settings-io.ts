@@ -1,20 +1,20 @@
 // AI 设置 → 导入导出：配置导出（可选是否含密钥）与导入（合并/覆盖、旧格式兼容）。
-// 从 ai-settings-dialog.js 拆出；renderModelList / refreshPromptSettings / aiAddUnique 等由兄弟模块注入。
+// 从 ai-settings-dialog.ts 拆出；renderModelList / refreshPromptSettings / aiAddUnique 等由兄弟模块注入。
 import {
     findModelEntry, resolveModelId, resolveModelRef, subAgentModelChoicesFrom,
-} from '../core/ai-config-model.js';
+} from '../core/ai-config-model.ts';
 import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, aiClamp, aiClampInt, aiNowId, aiTextOf,
-} from '../core/ai-constants.js';
+} from '../core/ai-constants.ts';
 import {
     resolveStoredDefaultScope,
 } from '../security/ai-permissions.ts';
 import {
     normalizeGenModel,
-} from '../gen/ai-gen-model.js';
+} from '../gen/ai-gen-model.ts';
 import {
     normalizePersona,
-} from '../core/ai-persona.js';
+} from '../core/ai-persona.ts';
 
 // 宿主注入的宽对象与导入文件的动态字段，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;

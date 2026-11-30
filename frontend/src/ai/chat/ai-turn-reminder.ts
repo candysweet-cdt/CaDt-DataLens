@@ -4,7 +4,7 @@
 // 服务商前缀缓存才能命中）；气泡渲染 / 编辑重发 / 导出 / 会话摘要用 splitTurnReminderPrefix
 // 拆掉包装只取用户正文。只认本模块包装生成的严格形状（开头紧跟已知子块标签），
 // 避免把用户手写的同名标签误判成注入块。
-import {aiTextOf} from '../core/ai-constants.js';
+import {aiTextOf} from '../core/ai-constants.ts';
 
 const OPEN_TAG = '<system-reminder>';
 // 注入块至少含一个子块才生成，所以开头必须是已知子块标签之一。

@@ -11,7 +11,7 @@
 //     仍归 core/kv-store.js——那层刻意不认识任何业务键，也不做清理/过期策略。
 //   - camelCase 的**设置字段**（如 dbWorkspaceDatabases / runActiveProfile）不是 localStorage
 //     键，它们住在 SETTINGS_KEY 那一份快照里，不登记在这。
-//   - 只有名字长得像键的东西更不登记：技能名（cadt-ui / cadt-gen-models）、CSS 类
+//   - 只有名字长得像键的东西更不登记：技能名（cadt-gen-models）、CSS 类
 //     （cadt-cmpl-icon）、对话框默认文件名（cadt-ai-config.json）、窗口事件名
 //     （cadt-plugins-loaded）、插件组织名（cadt-datalens-plugins）、id 前缀（newId('datalens-')）。
 //     守卫 test/core/storage-key-guard.test.mjs 逐条列了这些同前缀但不同语义的字面量。

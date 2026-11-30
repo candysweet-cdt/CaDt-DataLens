@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sideChatQuote, isSideChat} from '../../../src/ai/chat/ai-sidechat.ts';
-import {orderSessionsWithSides} from '../../../src/ai/session/ai-session-list.js';
+import {orderSessionsWithSides} from '../../../src/ai/session/ai-session-list.ts';
 
 test('sideChatQuote：带来源标注，超长按行截断', () => {
     const quote = sideChatQuote('依赖调查', '第一行\n第二行');

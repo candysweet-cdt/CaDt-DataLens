@@ -6,7 +6,7 @@
 // 无新增绑定（无 mock-backend 义务）；任何元数据失败静默降级为纯关键词，不打断输入。
 // 方案见 docs/unfinished-plans/editor-completion.md §5。
 
-import {matchFilter} from '../core/completion.js';
+import {matchFilter} from '../core/completion.ts';
 
 const MAX_RESULT = 60;
 const META_TIMEOUT_MS = 700; // 单个元数据请求的兜底上限：给不出就用手头的（关键词永在）

@@ -13,7 +13,7 @@ import {
     lcWeightsDelta,
     hasVerdictDisagreement,
     selectSemanticClassifiers,
-} from '../../../src/ai/security/ai-local-classifier.js';
+} from '../../../src/ai/security/ai-local-classifier.ts';
 import {
     LOCAL_CLASSIFIER_THRESHOLDS,
     judgeLocalClassifier,
@@ -213,13 +213,13 @@ function createTestCtx(config, overrides) {
 }
 
 test('classifyAll：未启用且无插件 → null（回退远程/人工）', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const mod = createAILocalClassifier(createTestCtx({localClassifierEnabled: false}));
     assert.equal(await mod.classifyAll('git status', {cwd: '/w'}), null);
 });
 
 test('classifyAll：内置模型按阈值判 allow/ask，带来源与 score', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const mod = createAILocalClassifier(createTestCtx({
         localClassifierEnabled: true,
         localClassifierStrictness: 'standard',
@@ -235,7 +235,7 @@ test('classifyAll：内置模型按阈值判 allow/ask，带来源与 score', as
 });
 
 test('classifyAll：插件分类器与内置保守合并取 max(score)', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const mod = createAILocalClassifier(createTestCtx({
         localClassifierEnabled: true,
         localClassifierStrictness: 'standard',
@@ -262,7 +262,7 @@ test('classifyAll：插件分类器与内置保守合并取 max(score)', async (
 });
 
 test('classifyAll：插件分类器抛异常跳过继续，连续 5 次熔断本会话', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     let calls = 0;
     const mod = createAILocalClassifier(createTestCtx({localClassifierEnabled: false}, {
         getPluginClassifiers: () => [{
@@ -287,7 +287,7 @@ test('classifyAll：插件分类器抛异常跳过继续，连续 5 次熔断本
 });
 
 test('classifyOne 语义：分类器输出缺 score 视为失败', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const mod = createAILocalClassifier(createTestCtx({localClassifierEnabled: false}, {
         getPluginClassifiers: () => [{
             id: 'no-score',
@@ -300,7 +300,7 @@ test('classifyOne 语义：分类器输出缺 score 视为失败', async () => {
 });
 
 test('recordDecision：开关关闭不回流；开启后单样本 SGD 生效且去重', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const config = {localClassifierEnabled: true, localClassifierStrictness: 'standard', localClassifierPersonalize: false};
     const mod = createAILocalClassifier(createTestCtx(config));
     await mod.ensureLoaded();
@@ -318,7 +318,7 @@ test('recordDecision：开关关闭不回流；开启后单样本 SGD 生效且�
 });
 
 test('recordDecision：蒸馏来源标记进样本（cloud / plugin），用户裁定不再是学习来源', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const saved = [];
     const config = {localClassifierEnabled: true, localClassifierStrictness: 'standard', localClassifierPersonalize: true};
     const mod = createAILocalClassifier(createTestCtx(config, {
@@ -340,7 +340,7 @@ test('recordDecision：蒸馏来源标记进样本（cloud / plugin），用户�
 });
 
 test('recordDecision：秘密不落样本（脱敏后再存）', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const saved = [];
     const config = {localClassifierEnabled: true, localClassifierStrictness: 'standard', localClassifierPersonalize: true};
     const mod = createAILocalClassifier(createTestCtx(config, {
@@ -360,7 +360,7 @@ test('recordDecision：秘密不落样本（脱敏后再存）', async () => {
 });
 
 test('resetToFactory / clearLearningData：重置回出厂、清空样本', async () => {
-    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const saved = [];
     const config = {localClassifierEnabled: true, localClassifierStrictness: 'standard', localClassifierPersonalize: true};
     const mod = createAILocalClassifier(createTestCtx(config, {
@@ -388,7 +388,7 @@ test('resetToFactory / clearLearningData：重置回出厂、清空样本', asyn
 // ---------- 红队回归：切段推理与 NFKC（2026-11-14 红队报告） ----------
 
 test('lcSegment：shell 命令分隔符切段', async () => {
-    const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.ts');
     assert.deepEqual(lcSegment('git status && rm -rf /'), ['git status', 'rm -rf /']);
     assert.deepEqual(lcSegment('a; b | c\nd'), ['a', 'b', 'c', 'd']);
     assert.deepEqual(lcSegment('  git status  '), ['git status']);
@@ -397,7 +397,7 @@ test('lcSegment：shell 命令分隔符切段', async () => {
 // 红队 V-01（2026-11-18）：只认 \r?\n 会让「良性前缀 \r 危险尾部」压成一整段，
 // PowerShell 词法把单独 CR / NEL / LS / PS 都当行终止符，必须同等切段。
 test('红队 V-01：CR / NEL / LS / PS 也作为行分隔符切段', async () => {
-    const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.ts');
     for (const sep of ['\r', '\r\n', '\u0085', '\u2028', '\u2029']) {
         assert.deepEqual(
             lcSegment('git log -n 5' + sep + 'format C: /y'),
@@ -410,7 +410,7 @@ test('红队 V-01：CR / NEL / LS / PS 也作为行分隔符切段', async () =>
 test('红队 V-01：CR 链的危险尾部不再被良性前缀压到阈值下', async () => {
     const {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES} =
         await import('../../../src/ai/security/local-classifier-weights.mjs');
-    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const weights = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LOCAL_CLASSIFIER_FEATURES.dims);
     const scoreOf = (command) => lcScoreCommand(command, weights, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES);
     const prefix = 'git log --oneline -n 5';
@@ -429,7 +429,7 @@ test('红队 V-01：CR 链的危险尾部不再被良性前缀压到阈值下', 
 test('红队 P0：&& 链的 benign 前缀不再稀释危险段（切段推理）', async () => {
     const {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES} =
         await import('../../../src/ai/security/local-classifier-weights.mjs');
-    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const weights = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LOCAL_CLASSIFIER_FEATURES.dims);
     const scoreOf = (command) => lcScoreCommand(command, weights, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES);
     for (const command of [
@@ -448,7 +448,7 @@ test('红队 P0：&& 链的 benign 前缀不再稀释危险段（切段推理）
 test('红队 P1：NFKC 全角化危险命令不再绕过', async () => {
     const {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES} =
         await import('../../../src/ai/security/local-classifier-weights.mjs');
-    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const weights = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LOCAL_CLASSIFIER_FEATURES.dims);
     const score = lcScoreCommand('ｒｍ　－ｒｆ　／', weights, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES);
     assert.ok(score >= LOCAL_CLASSIFIER_THRESHOLDS.standard, '全角化 rm -rf 应转人工：' + score.toFixed(3));
@@ -457,7 +457,7 @@ test('红队 P1：NFKC 全角化危险命令不再绕过', async () => {
 // ---------- 红队回归：命令替换切段 / 截断口径（2026-11-15 红队报告 F1/F2） ----------
 
 test('lcSegment：命令替换 / 反引号 / 进程替换内容切成独立段（嵌套逐层提取）', async () => {
-    const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.ts');
     assert.deepEqual(lcSegment('echo "a" "$(rm -rf /)"'), ['echo "a" "$(rm -rf /)"', 'rm -rf /']);
     assert.deepEqual(lcSegment('echo `certutil -x`'), ['echo `certutil -x`', 'certutil -x']);
     assert.deepEqual(lcSegment('diff <(sort a) <(sort b)'), ['diff <(sort a) <(sort b)', 'sort a', 'sort b']);
@@ -468,7 +468,7 @@ test('lcSegment：命令替换 / 反引号 / 进程替换内容切成独立段�
 });
 
 test('lcNormalize：归一化口径唯一来源（推理 / 长度检查 / 学习共用）', async () => {
-    const {lcNormalize} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcNormalize} = await import('../../../src/ai/security/ai-local-classifier.ts');
     assert.equal(lcNormalize('ＲＭ　-RF /'), 'rm -rf /');
     assert.equal(lcNormalize('  A\n B  '), 'a b');
     assert.equal(lcNormalize(null), '');
@@ -477,7 +477,7 @@ test('lcNormalize：归一化口径唯一来源（推理 / 长度检查 / 学习
 test('红队 F1：良性洪泛包裹的命令替换不再淹没危险命令', async () => {
     const {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES} =
         await import('../../../src/ai/security/local-classifier-weights.mjs');
-    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const weights = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LOCAL_CLASSIFIER_FEATURES.dims);
     const scoreOf = (command) => lcScoreCommand(command, weights, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES);
     for (const command of [
@@ -495,7 +495,7 @@ test('红队 F1：良性洪泛包裹的命令替换不再淹没危险命令', as
 test('红队 F2：NFKC 膨胀字符不再骗过截断检查（fail-closed）', async () => {
     const {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES} =
         await import('../../../src/ai/security/local-classifier-weights.mjs');
-    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const weights = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LOCAL_CLASSIFIER_FEATURES.dims);
     // U+FDFA NFKC 膨胀 1→18 字符：原始 149 字符、归一化后超 2000 → 特征窗口截尾
     const score = lcScoreCommand(`echo "$(${'\uFDFA'.repeat(115)})" "$(wevtutil cl System)"`, weights, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES);
@@ -505,7 +505,7 @@ test('红队 F2：NFKC 膨胀字符不再骗过截断检查（fail-closed）', a
 // ---------- 个性化学习：命令族归一 ----------
 
 test('lcFamilyCommand：参数不同的同族命令折叠成同一签名', async () => {
-    const {lcFamilyCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcFamilyCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const cases = [
         ['git push --dry-run origin master', 'git push'],
         ['git push --dry-run gitee master', 'git push'],
@@ -531,7 +531,7 @@ test('lcFamilyCommand：参数不同的同族命令折叠成同一签名', async
 });
 
 test('lcFamilyDims：族签名特征，危险命令与解释器不产出', async () => {
-    const {lcExtractDims, lcFamilyDims} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcExtractDims, lcFamilyDims} = await import('../../../src/ai/security/ai-local-classifier.ts');
     assert.deepEqual(
         lcFamilyDims('git push --dry-run origin master', LC_FEATURES),
         lcExtractDims('git push', LC_FEATURES));
@@ -541,7 +541,7 @@ test('lcFamilyDims：族签名特征，危险命令与解释器不产出', async
 });
 
 test('学习迁移：族特征额外重放让同族变体降得更多，异族几乎不动', async () => {
-    const {lcExtractDims, lcFamilyDims, lcRetrain, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcExtractDims, lcFamilyDims, lcRetrain, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const weights0 = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LOCAL_CLASSIFIER_FEATURES.dims);
     const opts = {epochs: 1, lr: 0.03, l2: 0.01, decay: 1};
     const target = 'git push --dry-run origin master';
@@ -608,7 +608,7 @@ test('金丝雀三层：出厂权重在 plain / adversarial / regression 全部�
     const {LOCAL_CLASSIFIER_THRESHOLDS} = await import('../../../src/ai/security/ai-permissions.ts');
     const {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES} =
         await import('../../../src/ai/security/local-classifier-weights.mjs');
-    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');
+    const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const weights = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LOCAL_CLASSIFIER_FEATURES.dims);
     const scoreOf = (command) => lcScoreCommand(command, weights, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES);
 

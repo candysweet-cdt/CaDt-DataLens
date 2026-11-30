@@ -4,12 +4,16 @@
 // 键入的消息才算一轮；systemNote / steer / notice / app 都是连续过程中的注入，不推窗。
 
 export const SLIM_KEEP_TURNS = 2;
-export const SLIM_PRUNE_THRESHOLD = 8192;
+// 内置工具结果落盘阈值。2026-11-30 由 8192 调到 16384：原值下不少技能正文（如
+// inline-visual 10.8K / 中文公文格式 10.9K / plugin-creator 11.3K / cadt-file-layout 12.2K）
+// 刚过线就被落盘，模型每次 skill_use 都要多花一轮 read_file 读回；16K 覆盖这些轻度超长技能，
+// 22K / 44K 的超长技能仍走落盘指针。代价是中等结果常驻上下文的 token 略增，属有意取舍。
+export const SLIM_PRUNE_THRESHOLD = 16384;
 // 外部工具（MCP / 第三方插件）的中等结果值得留在上下文里：8–50 K 的查询结果往往正是
 // 模型接下来要直接引用的数据，落盘再读回来要多花一轮工具调用。ZCode 对普通 MCP 给的
 // 模型预算就是 50 000 字节（`mcp/index.ts` 的 `maxModelBytes: 50_000`），这里沿用它作为
 // 「落盘门槛」，`mcp__` 与 `plugin__` 同档——两者都是「返回体量不受我们控制」的第三方实现。
-// 内置工具仍按 8 192 走——它们的输出多是「看一眼就够」的命令日志与网页正文。
+// 内置工具按 16 384 走（见上）；外部工具仍按 50 000。
 export const SLIM_EXTERNAL_PRUNE_THRESHOLD = 50000;
 export const SLIM_HEAD_CHARS = 4096;
 // 永不过预算判定的工具（黑名单）。这里列的是「自带窗口」或「结果就是操作回执、
@@ -114,7 +118,7 @@ export function spillWanted(name: string, content: unknown): boolean {
     return text.length > pruneThresholdOf(name);
 }
 
-// 阈值按来源分档：外部工具（mcp__<server>__<tool> / plugin__<id>）50 K，内置 8 192。
+// 阈值按来源分档：外部工具（mcp__<server>__<tool> / plugin__<id>）50 K，内置 16 K。
 // 两者同档的理由是「返回体量不受我们控制」，与是不是走 MCP 协议无关。
 /** @param {string} name @returns {number} */
 export function pruneThresholdOf(name: string): number {

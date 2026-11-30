@@ -11,7 +11,7 @@ import {
     estimateBytes,
     normalizeSnapshots,
     validateSnapshot,
-} from './tab-session-codec.js';
+} from './tab-session-codec.ts';
 
 /** @param {(level: string, msg: string) => void} [log] */
 export function createNamedSessionStore(log?: (level: string, msg: string) => void) {

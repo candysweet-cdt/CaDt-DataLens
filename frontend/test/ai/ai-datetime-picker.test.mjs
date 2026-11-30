@@ -35,7 +35,7 @@ test('接线：浮层走 overlay-stack + placePopover，图标走 iconSvg，无�
 });
 
 test('接线：弹窗用自绘控件替换原生 datetime，日历头部箭头分列两侧', () => {
-    const sched = read('src/ai/settings/ai-schedule.js');
+    const sched = read('src/ai/settings/ai-schedule.ts');
     assert.ok(/createDateTimePicker\(/.test(sched), '编辑器必须创建自绘日期时间控件');
     assert.ok(!/type:\s*'datetime-local'/.test(sched), '编辑器不得再建原生 datetime-local');
     const picker = read('src/ai/settings/ai-datetime-picker.ts');

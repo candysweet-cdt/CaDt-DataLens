@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeGitDiffBlock} from '../../../src/ai/chat/ai-changes-ui.js';
+import {normalizeGitDiffBlock} from '../../../src/ai/chat/ai-changes-ui.ts';
 
 // 回归背景：审阅虚拟文档此前对 GitDiffFor 输出整串 .trim()——hunk 以空上下文行
 // （单个空格）结尾时整行被吃掉，PatchParseText 数出「头部声明 -141,7 +141,7，

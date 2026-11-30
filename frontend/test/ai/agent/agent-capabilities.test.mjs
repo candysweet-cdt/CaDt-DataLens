@@ -18,7 +18,7 @@ import {
     pathWithin,
     PARENT_FS_CAP,
     READ_ONLY_CAPABILITIES,
-} from '../../../src/ai/agent/agent-capabilities.js';
+} from '../../../src/ai/agent/agent-capabilities.ts';
 import {
     registerAgentPreset,
     unregisterAgentPresetsByOwner,
@@ -31,7 +31,7 @@ import {
     HOST_PRESET_DEFAULT,
     HOST_PRESET_READ_ONLY,
     HOST_PRESET_FULL_WRITE,
-} from '../../../src/ai/agent/ai-agent-preset-registry.js';
+} from '../../../src/ai/agent/ai-agent-preset-registry.ts';
 import {normalizeAgentPreset} from '../../../src/ai/agent/ai-agent-preset.ts';
 
 // 已知工具全集（真实工具表）：未知名拒绝的判定来源
@@ -439,13 +439,13 @@ test('语义定案：插件写 preset + worktree + 低父档仍派单失败（pr
 });
 
 test('源码钉住：spawn_agent 不再有 sandbox 参数，subToolsForScope 不再有 hasWorktree 写分支', () => {
-    const defs = readFileSync(new URL('../../../src/ai/tools/ai-tool-defs.js', import.meta.url), 'utf8');
+    const defs = readFileSync(new URL('../../../src/ai/tools/ai-tool-defs.ts', import.meta.url), 'utf8');
     const defStart = defs.indexOf('spawn_agent: {');
     const defEnd = defs.indexOf('env_list: {', defStart);
     const spawnDef = defs.slice(defStart, defEnd);
     assert.ok(!/sandbox\s*:/.test(spawnDef), 'spawn_agent 的 sandbox 参数应已删除');
     assert.ok(spawnDef.includes('preset:'), 'spawn_agent 应声明 preset 参数');
-    const subs = readFileSync(new URL('../../../src/ai/agent/ai-subagents.js', import.meta.url), 'utf8');
+    const subs = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
     assert.ok(!/if \(hasWorktree\) list\.push/.test(subs), 'worktree 写工具特判应已删除');
 });
 
@@ -488,7 +488,7 @@ test('pluginTools：preset 归一化保留声明（非 true 一律 false）', ()
 });
 
 test('pluginTools：投影层接线（源码守卫）', () => {
-    const subs = readFileSync(new URL('../../../src/ai/agent/ai-subagents.js', import.meta.url), 'utf8');
+    const subs = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
     assert.match(subs, /caps\.tools\.pluginTools === true/, '子代理工具面应判快照的 pluginTools 维度');
     assert.match(subs, /pluginToolDefsForSubagent/, '拼装应经宿主注入的读口');
     assert.match(subs, /deny\.has\(def\.name\)/, 'deny 里显式点名仍要拦');

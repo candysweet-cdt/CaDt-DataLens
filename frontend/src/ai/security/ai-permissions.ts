@@ -5,7 +5,7 @@
 // 设置页用行语法编辑：一行一条 Bash(...) / Write(...) / Delete(...) / Web(...) / Read(...)，空行与 # 注释忽略。
 // read 桶：工作区外读取的项目级授权（Read(D:/xxx/**) 目录树 glob），判定链见 decidePermission。
 // delete 桶：AI delete_path 工具的项目级授权（2026-11-28 新增）——授权写 ≠ 授权删，独立成桶。
-import {AI_SCOPES} from '../core/ai-constants.js';
+import {AI_SCOPES} from '../core/ai-constants.ts';
 
 export const PERMISSION_VERSION = 1;
 

@@ -1,6 +1,6 @@
 // @ts-check
 // visual-spec.js：AI 可视化规范的单一来源——主题 token、尺寸预算、提示词规范文本、路由决策表。
-// 消费方：core/widget.js（SHADOW_STYLE 与限额）、ai/core/ai-constants.js（技能文本拼装）、图表引擎
+// 消费方：core/widget.js（SHADOW_STYLE 与限额）、ai/core/ai-constants.ts（技能文本拼装）、图表引擎
 // （resolveThemeColors 给 SSR 注入当前主题的具体色值——静态 SVG 里 CSS 变量不会被解析）。
 // 阶段 1（docs/unfinished-plans/visualizer.md §4）：只搬运既有常量与文本，行为零变化。
 
@@ -141,7 +141,7 @@ export const VISUAL_ROUTING = [
 ];
 
 // 提示词规范文本（单一来源）：ai-constants 的技能 content 从这里拼装。
-// inline-visual 正文自 ai-constants.js 原文逐句搬运（阶段 1 纯重构，字节级一致由测试保证）；
+// inline-visual 正文自 ai-constants.ts 原文逐句搬运（阶段 1 纯重构，字节级一致由测试保证）；
 // 阶段 3 在此追加 mermaid 图型速查与 echarts 模板。
 const INLINE_VISUAL_BASE = [
     '# 内联可视化（inline-visual）',

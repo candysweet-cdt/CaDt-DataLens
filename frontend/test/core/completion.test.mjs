@@ -11,7 +11,7 @@ import {
     extractIniSections, extractIniKeys, extractXmlTags, extractXmlAttrs,
     normalizeCompletionSettings,
     isAceCompletionCapable, enableAceCompletion,
-} from '../../src/core/completion.js';
+} from '../../src/core/completion.ts';
 
 // ── 打分 ──
 

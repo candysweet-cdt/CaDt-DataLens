@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {
     bindServiceBackend, buildServiceSpecs, clearPluginServices, createServiceWriteAttribution, getPluginServices,
     registerPluginService, runningServicesFor, serviceLogs, serviceStatus, startService, stopService,
-} from '../../src/shell/plugin-services.js';
+} from '../../src/shell/plugin-services.ts';
 
 const backend = (calls) => ({
     AppServiceStart: async (id) => calls.push(['start', id]),
@@ -175,9 +175,9 @@ test('写盘归因：runningServicesFor 按 cwd 前缀命中运行中的服务',
 test('写盘归因接线（源码守卫）：main.js 在 workspace-changed 分支调用归因', () => {
     const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
     assert.match(main, /attributePluginServiceWrites\(payload\)/);
-    // 归因实现下沉 plugin-services.js（2026-11-29 第 4 批）：组合根只留工厂接线
+    // 归因实现下沉 plugin-services.ts（2026-11-29 第 4 批）：组合根只留工厂接线
     assert.match(main, /createServiceWriteAttribution\(\{/);
-    const svc = readFileSync(new URL('../../src/shell/plugin-services.js', import.meta.url), 'utf8');
+    const svc = readFileSync(new URL('../../src/shell/plugin-services.ts', import.meta.url), 'utf8');
     assert.match(svc, /runningServicesFor\(root \+ '\/' \+ rel, list\)/);
     // 归因只补提示，不能因此改变重载 / 冲突判定：既有调用必须原样还在
     assert.match(main, /handleExternalDocChanges\(payload\)/);

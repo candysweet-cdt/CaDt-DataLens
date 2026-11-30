@@ -5,8 +5,8 @@
 // modelRef = '账号id|模型id'（复用 ai-config-model 的 resolveModelRef）；失效显示
 // 「模型不可用」，不静默回退。
 
-import {PERSONA_TEXT_MAX, REPLY_STYLES} from '../core/ai-persona.js';
-import {findModelEntry, modelRefLabel, resolveModelRef} from '../core/ai-config-model.js';
+import {PERSONA_TEXT_MAX, REPLY_STYLES} from '../core/ai-persona.ts';
+import {findModelEntry, modelRefLabel, resolveModelRef} from '../core/ai-config-model.ts';
 import {normalizeAgentPreset} from './ai-agent-preset.ts';
 
 export const AGENT_MAX_COUNT = 32;

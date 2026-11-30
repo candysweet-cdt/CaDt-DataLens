@@ -7,9 +7,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const mod = read('../../src/ai/chat/ai-stop-options.js');
+const mod = read('../../src/ai/chat/ai-stop-options.ts');
 const panel = read('../../src/ai/ai-panel.js');
-const subagents = read('../../src/ai/agent/ai-subagents.js');
+const subagents = read('../../src/ai/agent/ai-subagents.ts');
 
 test('ai-stop-options.js：触发条件同时要求有在飞流 + running background 子代理', () => {
     const fn = mod.match(/function tryOpen\(\) \{[\s\S]*?\n    \}/);
@@ -61,9 +61,9 @@ test('ai-panel.js：stopGeneration 透传 options 给 stopSubAgentsOf，缺省�
 });
 
 test('ai-subagents.js：stopSubAgentsOf 支持 keepBackground，runningBackgroundCountOf 已导出', () => {
-    const fn = subagents.match(/function stopSubAgentsOf\(sessionId, options\) \{[\s\S]*?\n    \}/);
+    const fn = subagents.match(/function stopSubAgentsOf\(sessionId: any, options: any\) \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'stopSubAgentsOf 应支持 options');
     assert.match(fn[0], /shouldStopSubOnSessionStop\(sub, sessionId, keepBackground\)/, '判定走纯函数单一来源');
-    assert.match(subagents, /function runningBackgroundCountOf\(sessionId\) \{/, '计数函数存在');
+    assert.match(subagents, /function runningBackgroundCountOf\(sessionId: any\) \{/, '计数函数存在');
     assert.match(subagents, /activeSubCount, runningBackgroundCountOf,/, '已导出供面板转发');
 });

@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.js', import.meta.url)), 'utf8');
 const aiPanelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
-const appActionsSrc = readFileSync(fileURLToPath(new URL('../../src/shell/app-actions.js', import.meta.url)), 'utf8');
+const appActionsSrc = readFileSync(fileURLToPath(new URL('../../src/shell/app-actions.ts', import.meta.url)), 'utf8');
 
 // 从函数声明截到所属函数结束（顶层 `}` 或 4 空格缩进的 `}`）。
 function blockAt(src, marker) {

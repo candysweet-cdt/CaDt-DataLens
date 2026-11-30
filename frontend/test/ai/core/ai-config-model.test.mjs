@@ -28,7 +28,7 @@ import {
     subAgentModelChoicesFrom,
     matchSubAgentModelChoice,
     withOpencodeSessionHeader,
-} from '../../../src/ai/core/ai-config-model.js';
+} from '../../../src/ai/core/ai-config-model.ts';
 
 test('parseTokenAmount：支持 K / M / 纯数字 / 小数 / 千分位，非法返回 null', () => {
     assert.equal(parseTokenAmount('256K'), 262144);
@@ -447,7 +447,7 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
 });
 
 test('设置页模型选择接线：chip 点击同步 lastModelId，兜底用严格查找', () => {
-    const src = readFileSync(new URL('../../../src/ai/settings/ai-model-settings.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/settings/ai-model-settings.ts', import.meta.url), 'utf8');
     const chipBlock = /chip\.addEventListener\('click', \(\) => \{[\s\S]*?\}\);/.exec(src);
     assert.ok(chipBlock, '条目 chip 点击处理应存在');
     assert.match(chipBlock[0], /profile\.lastModelId = entry\.id/, '选条目必须同时写账号记忆');

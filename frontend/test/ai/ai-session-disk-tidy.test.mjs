@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createSessionDiskStore, createAIConversationLog} from '../../src/ai/session/ai-session-disk.js';
+import {createSessionDiskStore, createAIConversationLog} from '../../src/ai/session/ai-session-disk.ts';
 import {
     buildSessionMeta,
     encodeMessageEvent,
@@ -20,7 +20,7 @@ import {
     encodeSessionLines,
     encodeArchiveEvent,
     encodeMetaEvent,
-} from '../../src/ai/session/ai-session-store.js';
+} from '../../src/ai/session/ai-session-store.ts';
 import {persistBudgetText, SLIM_PERSIST_HARD_LIMIT} from '../../src/ai/chat/ai-context-slim.ts';
 
 const TOO_LARGE = 'session-too-large: 会话正文 300 MB，超过 256 MB 上限（打开时将自动整理归档）';

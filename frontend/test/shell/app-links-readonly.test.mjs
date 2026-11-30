@@ -7,7 +7,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const src = readFileSync(new URL('../../src/shell/app-links.js', import.meta.url), 'utf8');
+const src = readFileSync(new URL('../../src/shell/app-links.ts', import.meta.url), 'utf8');
 const mainSrc = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
 
 test('openBundledDoc 把 readOnlyFixed 标记透传给 openVirtualDoc', () => {
@@ -46,7 +46,7 @@ test('showChangelog 走 openBrowserTab，同地址标签复用，缺省降级系
     assert.ok(fn, '必须存在 showChangelog');
     assert.match(fn[1], /typeof deps\.openBrowserTab\s*!==\s*'function'/, '未注入时降级');
     assert.match(fn[1], /openExternalUrl\(appChangelogUrl\)/, '降级走系统浏览器打开在线地址');
-    assert.match(fn[1], /deps\.docs\.find\(\(d\)\s*=>\s*d\.browser\s*&&\s*d\.browserUrl\s*===\s*appChangelogUrl\)/,
+    assert.match(fn[1], /deps\.docs\.find\(\(d: any\)\s*=>\s*d\.browser\s*&&\s*d\.browserUrl\s*===\s*appChangelogUrl\)/,
         '复用已打开的同地址浏览器标签');
     assert.match(fn[1], /deps\.activateDoc\(existing\)/, '复用时激活已有标签');
     assert.match(fn[1], /deps\.openBrowserTab\(appChangelogUrl\)/, '新建时走内置浏览器标签');

@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAIHealthReport} from '../../../src/ai/session/ai-health-report.js';
+import {createAIHealthReport} from '../../../src/ai/session/ai-health-report.ts';
 
 function makeDeps(over = {}) {
     return {

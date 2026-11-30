@@ -1,7 +1,7 @@
 // ai-timer 纯函数测试：计时器的会话隔离（显示过滤 + 会话内上限计数）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterTimersForSession, countSessionTimers, snapshotTimersForTree, secondsUntilClock, secondsUntilDatetime, createAITimer} from '../../../src/ai/settings/ai-timer.js';
+import {filterTimersForSession, countSessionTimers, snapshotTimersForTree, secondsUntilClock, secondsUntilDatetime, createAITimer} from '../../../src/ai/settings/ai-timer.ts';
 
 function makeTimers(entries) {
     const timers = new Map();

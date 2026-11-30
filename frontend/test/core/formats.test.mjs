@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {aceModeFor, defaultMediaMode, isKnownCodeFileName, isSupportedFile} from '../../src/core/formats.js';
+import {aceModeFor, defaultMediaMode, isKnownCodeFileName, isSupportedFile} from '../../src/core/formats.ts';
 
 test('仓库元信息约定名受支持且按代码文件名处理', () => {
     for (const name of ['LICENSE', 'licence', 'NOTICE', 'COPYING', 'AUTHORS', 'CONTRIBUTORS',

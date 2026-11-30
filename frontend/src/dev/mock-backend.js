@@ -6,7 +6,7 @@ import {MOCK_DB_CONNECTIONS_KEY, MOCK_SAVE_KEY} from '../core/storage-keys.ts';
 // 三点 wipeguard 绑定（WatchWipeguardRoot / UnwatchWipeguardRoot / WorkspaceMarkOpened）
 // 要用它；此前这行 import 被误嵌进上面的 Go 示例模板字符串，运行时恒抛 ReferenceError。
 import {legacyPathKey} from '../core/path-key.ts';
-import {pathWithin} from '../ai/agent/agent-capabilities.js';
+import {pathWithin} from '../ai/agent/agent-capabilities.ts';
 
 const mockScenario = new URLSearchParams(location.search);
 

@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {mergeAIConfig} from '../../../src/ai/core/ai-config-merge.js';
+import {mergeAIConfig} from '../../../src/ai/core/ai-config-merge.ts';
 
 test('只有本窗口改过：用本窗口的值', () => {
     const base = {autoTitle: true, retryMax: 5};

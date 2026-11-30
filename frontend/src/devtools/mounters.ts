@@ -5,7 +5,7 @@
 //
 // deps：{backend, flash, openVirtualDoc, openPath} getter 活引用（两个页面各取所需）。
 
-import {createHttpPage} from './http/http-page.js';
+import {createHttpPage} from './http/http-page.ts';
 import {createToolboxPane} from './toolbox-pane.ts';
 
 /**

@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createSessionDiskStore} from '../../../src/ai/session/ai-session-disk.js';
+import {createSessionDiskStore} from '../../../src/ai/session/ai-session-disk.ts';
 import {
     dedupeMessageMids,
     encodeMessageEvent,
@@ -17,7 +17,7 @@ import {
     encodeSessionLines,
     messageFingerprint,
     replaySessionLog,
-} from '../../../src/ai/session/ai-session-store.js';
+} from '../../../src/ai/session/ai-session-store.ts';
 
 function makeBackend(logText) {
     const calls = {append: [], rewrite: []};

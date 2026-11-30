@@ -118,11 +118,11 @@ test('同形不同义：这些实现必须留在原地（不能误合并）', ()
     // 每条都要有「为什么不合并」的依据，否则下一个人会把它们收编掉，然后行为漂移。
     const mustStay = [
         // 含点段解析 + 保留 scheme/盘符：输出是 Go 侧 WorkspaceBucketKey 的 sha256 输入
-        ['ai/session/ai-session-scope.js', /export function workspaceKey/],
+        ['ai/session/ai-session-scope.ts', /export function workspaceKey/],
         // wipeguard per-root 状态表 key：UNC `//` 与 scheme 的口径与上面故意不同
-        ['ai/security/ai-wipeguard.js', /export function normalizeWsKey/],
+        ['ai/security/ai-wipeguard.ts', /export function normalizeWsKey/],
         // 安全边界：越界必须**拒绝**而非静默归一（`..` 语义与 legacyPathKey 相反）
-        ['ai/tools/ai-file-tools.js', /export function resolveWithinRoot/],
+        ['ai/tools/ai-file-tools.ts', /export function resolveWithinRoot/],
         // JSONPath 段转义（['a\\b']），与文件系统无关，只是形态像
         ['core/jsonpath.ts', /export function jsonPathKey/],
     ];

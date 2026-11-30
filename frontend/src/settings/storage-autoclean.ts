@@ -5,7 +5,7 @@
 // 安全子集交给 StorageClear 执行——范围不含登录态与任何用户数据，无需确认。
 // 浮窗 / 调试控制台窗口（__aiFloatWindow / __consoleWindowMode）不参与，避免重复检查；
 // 多窗口并发时 StorageClear 有互斥锁且缓存直删幂等，最坏重复清一次，无害。
-import {AUTO_CLEAN_LAST_KEY, autoCleanScope, clearReportText, shouldAutoClean} from './settings-pane-storage.js';
+import {AUTO_CLEAN_LAST_KEY, autoCleanScope, clearReportText, shouldAutoClean} from './settings-pane-storage.ts';
 import {kvGet, kvSet} from '../core/kv-store.ts';
 
 const CHECK_DELAY_MS = 2 * 60 * 1000;

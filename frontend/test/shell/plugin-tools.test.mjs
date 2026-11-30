@@ -10,7 +10,7 @@ import {
     isPluginToolName, normalizePluginTool, parsePluginToolName, pluginToolFullName,
     pluginToolsByPlugin, registerPluginTool, setPluginToolsAuth, countAuthorizedPluginTools,
     toolAuthState, toolIsAvailable,
-} from '../../src/shell/plugin-tools.js';
+} from '../../src/shell/plugin-tools.ts';
 
 const plain = (over) => ({name: 'query_x', description: '查询 X', execute: async () => 'ok', ...over});
 

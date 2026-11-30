@@ -3,8 +3,8 @@
 // 纯绘制层：会话 / 账号 / 开关状态经 deps 注入（getter 活引用）；条目可视化与弹层 body 只吃参数，
 // 直接 import 使用，不依赖面板生命周期。
 import {iconSvg} from '../../core/icons.ts';
-import {usageItemText, usageTone, usageTightSummary, formatUsageCountdown} from './ai-usage-quota.js';
-import {normalizeUsageConfig} from '../core/ai-config-model.js';
+import {usageItemText, usageTone, usageTightSummary, formatUsageCountdown} from './ai-usage-quota.ts';
+import {normalizeUsageConfig} from '../core/ai-config-model.ts';
 
 type UsageQuotaItem = {
     unit?: string;

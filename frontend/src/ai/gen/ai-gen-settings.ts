@@ -6,8 +6,8 @@
 // defaultGenModelOf 取同类型第一个启用的条目）——数据仍是同一个 genModels[]，
 // 上移/下移只在同类型的槽位之间交换（moveGenModelWithinKind），不会打乱另一组。
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/form-controls.js';
-import {aiNowId} from '../core/ai-constants.js';
+import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
+import {aiNowId} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json-safe.ts';
 import {
     buildGenConfigExport,
@@ -24,7 +24,7 @@ import {
     normalizeGenModel,
     parseGenConfigImport,
     renderGenJson,
-} from './ai-gen-model.js';
+} from './ai-gen-model.ts';
 
 // 宿主注入的宽对象与生成条目动态字段，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;

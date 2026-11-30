@@ -95,28 +95,28 @@ const HOSTS = [
         modules: ['settings/settings-dialogs.ts', 'settings/settings-select.ts', 'settings/settings-search.ts'],
     },
     {
-        host: 'writing/writing-ui.js',
+        host: 'writing/writing-ui.ts',
         modules: [
-            'writing/writing-mode.js',
-            'editor/foot-menus.js',
+            'writing/writing-mode.ts',
+            'editor/foot-menus.ts',
             'editor/markdown-mermaid.ts',
             'settings/settings-pane-run.ts',
-            'settings/settings-pane-plugins.js',
+            'settings/settings-pane-plugins.ts',
             'settings/settings-pane-envvars.ts',
             'settings/settings-pane-lang.ts',
         ],
     },
     {
-        host: 'terminal/terminal-ui.js',
-        modules: ['terminal/run-ui.ts', 'terminal/terminal-sessions.js'],
+        host: 'terminal/terminal-ui.ts',
+        modules: ['terminal/run-ui.ts', 'terminal/terminal-sessions.ts'],
     },
     {
-        host: 'bridge/bridge-ui.js',
+        host: 'bridge/bridge-ui.ts',
         modules: ['bridge/bridge-git.ts', 'bridge/bridge-terminal-view.ts', 'bridge/bridge-cli-convert.ts'],
     },
     {
         // 扁平列表引擎与宿主共享选择状态 / 渲染辅助 / options，经 deps 注入；let 状态走 getter/setter
-        host: 'explorer/explorer.js',
+        host: 'explorer/explorer.ts',
         modules: ['explorer/explorer-list.ts'],
     },
     {
@@ -124,8 +124,8 @@ const HOSTS = [
         modules: ['shell/titlebar-project.ts', 'shell/titlebar-git-branch.ts'],
     },
     {
-        host: 'ai/session/ai-session-store.js',
-        modules: ['ai/session/ai-session-disk.js'],
+        host: 'ai/session/ai-session-store.ts',
+        modules: ['ai/session/ai-session-disk.ts'],
     },
     {
         // 用量渲染（phase5 C1）：额度胶囊 / 弹层 body 绘制拆到 usage 域，状态经 deps 注入
@@ -151,25 +151,25 @@ const HOSTS = [
     {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），
         // 宿主函数一律经 extras 注入，故宿主侧只剩 ctx 解包与 binder 两种符号
-        host: 'ai/settings/ai-settings-dialog.js',
+        host: 'ai/settings/ai-settings-dialog.ts',
         modules: [
-            'ai/security/ai-permission-settings.js',
+            'ai/security/ai-permission-settings.ts',
             'ai/settings/ai-preference-settings.ts',
-            'ai/settings/ai-model-settings.js',
+            'ai/settings/ai-model-settings.ts',
             'ai/settings/ai-settings-io.ts',
         ],
     },
     {
         // 补丁卡 / 提问卡与宿主共享同一个 ctx；宿主的 updateComposerTakeover / askNavAction
         // 经 extras 注入（分发器在宿主工厂内后定义，extras 传惰性箭头）
-        host: 'ai/chat/ai-takeover.js',
-        modules: ['ai/chat/ai-patch-card.js', 'ai/chat/ai-ask-cards.js'],
+        host: 'ai/chat/ai-takeover.ts',
+        modules: ['ai/chat/ai-patch-card.ts', 'ai/chat/ai-ask-cards.ts'],
     },
     {
         // 详情视图 / 头部 HUD 与宿主共享同一个 ctx；块模型纯函数与运行态注册表
         // （const Map 活引用）、运行时动作经 extras 注入
-        host: 'ai/agent/ai-subagents.js',
-        modules: ['ai/agent/ai-agent-view.js', 'ai/agent/ai-head-hud.js'],
+        host: 'ai/agent/ai-subagents.ts',
+        modules: ['ai/agent/ai-agent-view.ts', 'ai/agent/ai-head-hud.ts'],
     },
     // 注：main.js 是无 export 的顶层脚本，module-scope 的「宿主顶层符号」扫描对它误报
     // （deps 对象的 getter 键如 get flash()/get backend() 会被当成裸用宿主同名符号）。
@@ -226,7 +226,7 @@ test('AI 设置域在 mock ctx 下可构造（捕获工厂执行期的 Reference
     g.window = {addEventListener() {}, removeEventListener() {}};
     g.document = {getElementById: () => null, createElement: () => anyObj};
     try {
-        const mod = await import(new URL('../../src/ai/settings/ai-settings-dialog.js', import.meta.url).href);
+        const mod = await import(new URL('../../src/ai/settings/ai-settings-dialog.ts', import.meta.url).href);
         const api = mod.createAISettingsDialog(new Proxy({}, {get: () => anyFn}));
         const required = [
             'bindSettingsPane', 'refreshSettingsPane', 'refreshChatSettings', 'setSettingsStatus',
@@ -260,7 +260,7 @@ test('AI 接管卡域在 mock ctx 下可构造（捕获工厂执行期的 Refere
     g.window = {addEventListener() {}, removeEventListener() {}};
     g.document = {getElementById: () => null, createElement: () => anyObj};
     try {
-        const mod = await import(new URL('../../src/ai/chat/ai-takeover.js', import.meta.url).href);
+        const mod = await import(new URL('../../src/ai/chat/ai-takeover.ts', import.meta.url).href);
         const api = mod.createAITakeover(new Proxy({}, {get: () => anyFn}));
         // 返回面 9 键 = ai-panel.js 转发层的全部取用面，缺一即面板接管区失灵
         const required = [
@@ -294,7 +294,7 @@ test('AI 子代理域在 mock ctx 下可构造（捕获工厂执行期的 Refere
     g.window = {addEventListener() {}, removeEventListener() {}};
     g.document = {getElementById: () => null, createElement: () => anyObj};
     try {
-        const mod = await import(new URL('../../src/ai/agent/ai-subagents.js', import.meta.url).href);
+        const mod = await import(new URL('../../src/ai/agent/ai-subagents.ts', import.meta.url).href);
         const api = mod.createAISubagents(new Proxy({}, {get: () => anyFn}));
         // 覆盖三个域：运行时核心 / 头部 HUD / 详情视图（返回面 55 键的代表性子集）
         const required = [

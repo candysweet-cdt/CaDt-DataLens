@@ -12,8 +12,8 @@ import {
     regexHintFor,
     SEARCH_DEFAULT_LIMIT,
     SEARCH_OUTPUT_CHAR_BUDGET,
-} from '../../../src/ai/tools/ai-search-advanced.js';
-import {AI_TOOL_DEFS} from '../../../src/ai/tools/ai-tool-defs.js';
+} from '../../../src/ai/tools/ai-search-advanced.ts';
+import {AI_TOOL_DEFS} from '../../../src/ai/tools/ai-tool-defs.ts';
 
 const simpleGlob = (pattern, rel, name) => {
     const target = String(pattern).includes('/') ? rel : (name || rel.split('/').pop());

@@ -1,8 +1,8 @@
 // ai-reminders 纯函数测试：归一化上限截断 / 注入清单过滤 / 超限报错。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AI_REMINDER_LIMIT} from '../../../src/ai/core/ai-constants.js';
-import {normalizeReminders, remindersForPrompt, reminderAddBlocked} from '../../../src/ai/chat/ai-reminders.js';
+import {AI_REMINDER_LIMIT} from '../../../src/ai/core/ai-constants.ts';
+import {normalizeReminders, remindersForPrompt, reminderAddBlocked} from '../../../src/ai/chat/ai-reminders.ts';
 
 test('normalizeReminders：过滤非法条目、补 id、截断到上限', () => {
     const out = normalizeReminders([

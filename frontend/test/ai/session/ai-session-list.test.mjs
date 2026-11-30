@@ -3,7 +3,7 @@
 // 磁盘存储才有「复制会话路径」；普通对话不再出现一排灰掉的无关项。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip} from '../../../src/ai/session/ai-session-list.js';
+import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip} from '../../../src/ai/session/ai-session-list.ts';
 import {ICONS} from '../../../src/core/icons.ts';
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};

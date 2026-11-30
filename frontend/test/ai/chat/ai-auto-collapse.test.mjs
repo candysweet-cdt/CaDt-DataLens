@@ -88,7 +88,7 @@ test('接线：main.js 用双原因位，AI 自动收起不得覆盖用户意图
 });
 
 test('接线：有内容打开时解开收起态（含 AI 打开文件 / 浏览器与子代理标签页）', () => {
-    const groups = read('src/editor/editor-groups.js');
+    const groups = read('src/editor/editor-groups.ts');
     const main = read('src/main.js');
     // 唯一收敛点：activateDoc → updateDocChrome。挂在这里才能一网打尽
     // 用户点文件、AI 打开文件、浏览器标签、子代理标签、补丁预览。
@@ -105,7 +105,7 @@ test('接线：有内容打开时解开收起态（含 AI 打开文件 / 浏览�
 });
 
 test('接线：同一文档重新激活也要解开收起态（单例虚拟文档入口 / 点已激活标签页）', () => {
-    const groups = read('src/editor/editor-groups.js');
+    const groups = read('src/editor/editor-groups.ts');
     // activateDoc 对 doc === deps.file 早退、不走 updateDocChrome——便签是每窗口单例，
     // 已激活时再点活动栏便签按钮 / Ctrl+Alt+T / AI 的 open_memo_panel 都落进这条分支；
     // 收起不是固定锁，「再看一次」的意图必须仍然通知宿主展开，否则点了毫无反应。
@@ -124,7 +124,7 @@ test('接线：AI 面板在流注册/注销处广播回合状态', () => {
 test('接线：设置页开关四处齐全', () => {
     const html = read('index.html');
     const panel = read('src/ai/ai-panel.js');
-    const dialog = read('src/ai/settings/ai-settings-dialog.js');
+    const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(html, /id="ai-opt-auto-collapse-editor"/, '设置页缺少开关 DOM');
     assert.match(panel, /autoCollapseEditor:\s*document\.getElementById\('ai-opt-auto-collapse-editor'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.autoCollapseEditor\.checked = settings\.aiAutoCollapseEditor === true/, '缺回填');
@@ -162,7 +162,7 @@ test('接线：新标签页展开的判定走进 revealEditorForContent（不再
 test('接线：新标签页展开设置四处齐全', () => {
     const html = read('index.html');
     const panel = read('src/ai/ai-panel.js');
-    const dialog = read('src/ai/settings/ai-settings-dialog.js');
+    const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(html, /id="ai-opt-expand-editor-on-tab"/, '设置页缺少开关 DOM');
     assert.match(panel, /expandEditorOnTab:\s*document\.getElementById\('ai-opt-expand-editor-on-tab'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.expandEditorOnTab\.checked = settings\.editorExpandOnNewTab !== false/, '缺回填（缺省即开）');

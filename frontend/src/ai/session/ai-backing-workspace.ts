@@ -4,8 +4,8 @@
 // 靠「成功值缓存 + inflight 防重 + 失败 5 秒重试」三条把 IPC 压到一次；
 // 沙盒取不到就当无根，这一轮照旧能跑（只读 + 绝对路径），不打断对话。
 // deps：backend（getter）。
-import {aiTextOf} from '../core/ai-constants.js';
-import {normalizePath as aiNormalizePath} from './ai-session-scope.js';
+import {aiTextOf} from '../core/ai-constants.ts';
+import {normalizePath as aiNormalizePath} from './ai-session-scope.ts';
 
 type AIBackingWorkspaceSession = {
     id: string;

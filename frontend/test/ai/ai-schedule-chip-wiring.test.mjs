@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const scheduleSrc = readFileSync(fileURLToPath(new URL('../../src/ai/settings/ai-schedule.js', import.meta.url)), 'utf8');
+const scheduleSrc = readFileSync(fileURLToPath(new URL('../../src/ai/settings/ai-schedule.ts', import.meta.url)), 'utf8');
 const panelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
 
 test('定时胶囊必须在工厂时绑 click → ctx.togglePop（与计时胶囊同款）', () => {
@@ -31,7 +31,7 @@ test('定时胶囊显隐与角标都是「绑定当前会话」口径', () => {
 });
 
 test('renderSchedulePop 必须是纯渲染，不得在内部调 refreshSchedulesUI（防递归重建打断点击）', () => {
-    const start = scheduleSrc.indexOf('function renderSchedulePop(host) {');
+    const start = scheduleSrc.indexOf('function renderSchedulePop(host: any) {');
     assert.ok(start > 0, '找不到 renderSchedulePop');
     // 取函数体到下一个顶层函数定义为止
     const end = scheduleSrc.indexOf('\n    function renderScheduleRow', start);

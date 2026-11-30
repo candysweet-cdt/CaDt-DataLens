@@ -13,7 +13,7 @@ import {
     serializeVirtual,
     sessionPathKey,
     validateSnapshot,
-} from '../../src/shell/tab-session-codec.js';
+} from '../../src/shell/tab-session-codec.ts';
 import {TAB_KINDS} from '../../src/core/tab-kinds.ts';
 
 function baseVirtualDoc(kind, marker, extra) {
@@ -108,7 +108,7 @@ test('sessionPathKey / estimateBytes：口径与自动恢复一致，字节估�
 });
 
 test('codec 覆盖守卫：serializeVirtual 的 switch 列出 TAB_KINDS 全部 kind', () => {
-    const src = readFileSync(new URL('../../src/shell/tab-session-codec.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/shell/tab-session-codec.ts', import.meta.url), 'utf8');
     for (const spec of TAB_KINDS) {
         assert.ok(src.includes("case '" + spec.kind + "':"), 'codec switch 缺 ' + spec.kind);
     }

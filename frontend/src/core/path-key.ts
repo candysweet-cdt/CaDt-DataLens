@@ -24,7 +24,7 @@
 //   · ai/session/ai-session-scope.js 的 normalizePath / workspaceKey —— 要解析 `.`/`..`
 //     且要保留 scheme/盘符，其输出是 Go 侧 WorkspaceBucketKey 的 sha256 输入，
 //     改一个字符就换磁盘分桶（有跨语言测试锁死）。
-//   · ai/security/ai-wipeguard.js 的 normalizeWsKey —— UNC `//` 与 scheme 口径不同，
+//   · ai/security/ai-wipeguard.ts 的 normalizeWsKey —— UNC `//` 与 scheme 口径不同，
 //     是 wipeguard per-root 状态表的 key，合并会让 watcher 归属漂移。
 //   · ai/tools/ai-file-tools.js 的 normalizeLocalFilePath / resolveWithinRoot ——
 //     安全边界，越界必须**拒绝**而不是静默归一（`..` 语义相反）。

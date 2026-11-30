@@ -3,8 +3,8 @@
 // 以及「新增工具必须写进目录」的作者规则（.cadt/memory/ai-tool-catalog-rule.md）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, buildSpawnAgentDef, createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.js';
-import {externalCapabilityUsable} from '../../../src/ai/tools/ai-external-tools.js';
+import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, buildSpawnAgentDef, createAIToolDefs} from '../../../src/ai/tools/ai-tool-defs.ts';
+import {externalCapabilityUsable} from '../../../src/ai/tools/ai-external-tools.ts';
 
 const {toolsForScope} = createAIToolDefs({appControlOn: () => false});
 const names = (scope, planMode) => toolsForScope(scope, planMode).map((t) => t.name);

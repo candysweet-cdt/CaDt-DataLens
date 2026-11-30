@@ -9,7 +9,7 @@ import {
     fitImageSize,
     isReadableImagePath,
     prepareImagePayload,
-} from '../../../src/ai/tools/ai-image-encode.js';
+} from '../../../src/ai/tools/ai-image-encode.ts';
 
 // 假画布：toDataURL 交给 handler 决定返回什么，便于驱动 png → jpeg 降质分支
 function makeCanvas(handler, opts) {

@@ -37,10 +37,10 @@ test('attachSummary：单条成功不打扰，多条或确有跳过才提示', (
 });
 
 test('接线：composer 提供 attachPaths（顺序附加 / 触上限后同类静默跳过 / 汇总一次）', () => {
-    const src = read('ai/chat/ai-composer.js');
+    const src = read('ai/chat/ai-composer.ts');
     assert.match(src, /import \{dedupeAttachPaths, attachSummary\} from '\.\/ai-attach-batch\.ts';/,
         '去重与汇总走单一实现，不在 composer 里重写');
-    const fn = src.match(/async function attachPaths\(paths, opts\) \{[\s\S]*?\n    \}/);
+    const fn = src.match(/async function attachPaths\(paths: any, opts: any\) \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'attachPaths 应存在');
     assert.match(fn[0], /dedupeAttachPaths\(paths, existing\)/, '先按路径去重（含已有附件）');
     assert.match(fn[0], /if \(blocked\.has\(kind\)\) \{/, '某类触上限后同批同类静默跳过，不再逐条报错');

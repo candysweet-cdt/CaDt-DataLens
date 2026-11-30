@@ -11,7 +11,7 @@ import {
     wordsForSession, itemsForSession, createFileCompleter, setupEditorCompletion,
     refreshCompletionSettings, decoratePopupRows,
     beforeEditorRebuild, reopenCompletionAfterRebuild,
-} from '../../src/editor/editor-completion.js';
+} from '../../src/editor/editor-completion.ts';
 
 // ── 路由 ──
 
@@ -204,8 +204,8 @@ test('reopenCompletionAfterRebuild：焦点归还才重开，无 completer / 未
 // 接线守卫（源码断言，镜像 editor-keybindings-wiring 模式）：renderEditorLayout 必须成对挂
 // 「重建前记录 / 焦点归还后重开」，且重开在焦点恢复之后——漏挂 = 保存/后台重绘必关弹层。
 test('renderEditorLayout 接线：重建前记录、焦点恢复后重开（editor-groups.js）', () => {
-    const src = readFileSync(new URL('../../src/editor/editor-groups.js', import.meta.url), 'utf8');
-    assert.match(src, /import \{beforeEditorRebuild, reopenCompletionAfterRebuild\} from '\.\/editor-completion\.js'/);
+    const src = readFileSync(new URL('../../src/editor/editor-groups.ts', import.meta.url), 'utf8');
+    assert.match(src, /import \{beforeEditorRebuild, reopenCompletionAfterRebuild\} from '\.\/editor-completion\.ts'/);
     const layoutStart = src.indexOf('function renderEditorLayout()');
     const layoutEnd = src.indexOf('function buildSplitNode(', layoutStart);
     const layout = src.slice(layoutStart, layoutEnd);

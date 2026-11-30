@@ -20,7 +20,7 @@ import {
     planSessionSlug,
     planStamp,
     planTitleOf,
-} from '../../../src/ai/core/ai-plan-file.js';
+} from '../../../src/ai/core/ai-plan-file.ts';
 
 const PLAN_TEXT = '# 底部面板新视图「Git 图谱」一期\n\n## 目标与现状\n\n在底部面板加一个泳道视图。\n';
 

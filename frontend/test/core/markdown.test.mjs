@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {decodeMermaidSource, encodeMermaidSource, slugifyHeading} from '../../src/core/markdown.js';
+import {decodeMermaidSource, encodeMermaidSource, slugifyHeading} from '../../src/core/markdown.ts';
 
 test('mermaid 源码 base64 往返无损（含中文与特殊符号）', () => {
     const cases = [

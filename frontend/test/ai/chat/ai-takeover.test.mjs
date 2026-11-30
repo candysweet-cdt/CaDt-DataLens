@@ -1,7 +1,7 @@
 // ai-takeover 纯函数测试：审批卡判定区的行描述（classifyVerdictRows）、ask 键盘导航（askNavAction）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classifyVerdictRows, askNavAction} from '../../../src/ai/chat/ai-takeover.js';
+import {classifyVerdictRows, askNavAction} from '../../../src/ai/chat/ai-takeover.ts';
 
 test('classifyVerdictRows：端侧 + AI 复核双层输出两行', () => {
     const rows = classifyVerdictRows({engine: '线性', score: 1.0, threshold: 0.15, aiReason: '联网请求并写入文件，非只读'});

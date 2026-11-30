@@ -36,7 +36,8 @@ const rel = (p) => relative(srcRoot, p).replace(/\\/g, '/');
 const MULTI_MARK_ALLOWED = {
     'core/root-scope.ts': '唯一判定实现所在（注释里解释为什么不直接读）',
     'main.js': 'configureMultiProbe 的定义处（全应用唯一读值点）+ switchWindowMode 的写入点',
-    'bridge/bridge-ui.js': '启动恢复时置位（--harness / 上次模式记忆）',
+    'bridge/bridge-ui.ts': '启动恢复时置位（--harness / 上次模式记忆）',
+    'types/window-globals.d.ts': 'Window 类型声明（__harnessWindow 字段类型，非运行时读写）',
 };
 
 // 允许在「需要当前根」的位置使用 windowWorkspacePath 的白名单。
@@ -44,7 +45,7 @@ const MULTI_MARK_ALLOWED = {
 // 合法用途只有两类：activeSessionByWorkspace 的 key、单工作区分支。
 const WINDOW_PATH_ALLOWED = {
     'ai/ai-panel.js': 'activeSession key / 单工作区分支（已在每条路径上加 isMultiWorkspace 早退）',
-    'ai/session/ai-session-list.js': '会话列表的「当前工作区分组」判定（窗口级语义，单工作区才用）',
+    'ai/session/ai-session-list.ts': '会话列表的「当前工作区分组」判定（窗口级语义，单工作区才用）',
     'main.js': '注释引用（说明面板内部语义）',
 };
 

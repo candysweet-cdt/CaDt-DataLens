@@ -1,8 +1,8 @@
 // AI 设置 → 偏好：偏好清单（增删改）、预设账号与系统提示词。
-// 从 ai-settings-dialog.js 拆出；openModelEditor / renderModelList 由 model 模块经 extras 注入。
+// 从 ai-settings-dialog.ts 拆出；openModelEditor / renderModelList 由 model 模块经 extras 注入。
 import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, AI_PRESETS, aiNowId,
-} from '../core/ai-constants.js';
+} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 // 宿主注入的宽配置对象（ctx / extras / opt / 配置项），逐字段在消费处收窄。

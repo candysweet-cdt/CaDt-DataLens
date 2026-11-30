@@ -24,7 +24,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const paneSrc = readFileSync(join(srcRoot, 'settings/settings-pane-usage-stats.js'), 'utf8');
+const paneSrc = readFileSync(join(srcRoot, 'settings/settings-pane-usage-stats.ts'), 'utf8');
 const cssSrc = readFileSync(join(srcRoot, 'style.css'), 'utf8');
 const mainSrc = readFileSync(join(srcRoot, 'main.js'), 'utf8');
 
@@ -37,7 +37,7 @@ function sliceFunction(text, signature) {
 }
 
 test('mountSkeleton 给 host 加 .us-root class（板块间距的来源）', () => {
-    const body = sliceFunction(paneSrc, 'function mountSkeleton(host)');
+    const body = sliceFunction(paneSrc, 'function mountSkeleton(host?: any)');
     assert.ok(body.includes("host.classList.add('us-root')"),
         'mountSkeleton 必须给 host 加 .us-root，否则 .us-root 的 flex gap 不生效、板块紧贴');
     // 加 class 必须在 innerHTML 之前（骨架内容依赖父容器的 gap 布局）
@@ -49,7 +49,7 @@ test('mountSkeleton 给 host 加 .us-root class（板块间距的来源）', () 
 
 test('卸载函数移除 .us-root class', () => {
     // mount 返回的卸载函数里必须清理 hostEl 上的 .us-root
-    const mountBody = sliceFunction(paneSrc, 'function mount(host)');
+    const mountBody = sliceFunction(paneSrc, 'function mount(host?: any)');
     assert.ok(mountBody.includes("hostEl.classList.remove('us-root')"),
         '关标签卸载时必须移除 .us-root，避免 host 复用时残留 class');
 });
@@ -67,7 +67,7 @@ test('.us-root CSS 提供 flex column + gap 板块间距', () => {
 });
 
 test('图表容器宽度变化用 ResizeObserver 观察（不依赖 window.resize）', () => {
-    const body = sliceFunction(paneSrc, 'function mountSkeleton(host)');
+    const body = sliceFunction(paneSrc, 'function mountSkeleton(host?: any)');
     assert.ok(/new ResizeObserver\(/.test(body),
         'mountSkeleton 必须用 ResizeObserver 观察图表容器，否则侧栏/分栏/标签页宽度变化不会触发图表重建');
     // 两个图表容器都要观察：趋势图 us-trend + 环形图 us-donut
@@ -79,7 +79,7 @@ test('图表容器宽度变化用 ResizeObserver 观察（不依赖 window.resiz
 });
 
 test('卸载时对称解绑 resize 监听与 RO（避免重挂重复绑定/实例泄漏）', () => {
-    const mountBody = sliceFunction(paneSrc, 'function mount(host)');
+    const mountBody = sliceFunction(paneSrc, 'function mount(host?: any)');
     assert.ok(/chartResizeObserver\.disconnect\(\)/.test(mountBody),
         '卸载必须 disconnect ResizeObserver，否则图表容器与实例一起泄漏');
     assert.ok(/removeEventListener\('resize',\s*scheduleChartResize\)/.test(mountBody),

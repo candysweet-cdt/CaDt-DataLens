@@ -7,14 +7,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createSessionDiskStore, createAIConversationLog} from '../../../src/ai/session/ai-session-disk.js';
+import {createSessionDiskStore, createAIConversationLog} from '../../../src/ai/session/ai-session-disk.ts';
 import {
     buildSessionMeta,
     encodeMessageEvent,
     encodeSessionHeader,
     encodeSessionLines,
     metaSignature,
-} from '../../../src/ai/session/ai-session-store.js';
+} from '../../../src/ai/session/ai-session-store.ts';
 
 // 正文与 meta 必须同源：logOf 写的消息形状，meta 的 messageCount / turnTs 就得算出同一个值，
 // 否则「补水后签名不该误判成 meta 变了」这条不变量会被假数据自己打破。

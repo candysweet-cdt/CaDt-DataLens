@@ -5,7 +5,7 @@
 import {
     AI_PERSONA_NAME_DEFAULTS, AI_PERSONA_TANGERINE, PERSONA_INSTRUCTION_MAX, PERSONA_LABEL_MAX,
     PERSONA_NAME_MAX, PERSONA_TEXT_MAX, normalizePersona,
-} from './ai-persona.js';
+} from './ai-persona.ts';
 
 // 摘要预览上限：与 <memory> 注入量级对齐（8 KiB），超出只显示开头。
 const MEMORY_PREVIEW_MAX = 800;

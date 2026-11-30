@@ -14,11 +14,11 @@ import {fileURLToPath} from 'node:url';
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../../src/' + rel, import.meta.url)), 'utf8');
 
 const panel = src('ai/ai-panel.js');
-const toolDefs = src('ai/tools/ai-tool-defs.js');
-const card = src('ai/security/ai-action-approval-card.js');
+const toolDefs = src('ai/tools/ai-tool-defs.ts');
+const card = src('ai/security/ai-action-approval-card.ts');
 
 test('执行侧 deny-only 兜底：入口按能力表判定，只拦 deny', () => {
-    assert.ok(/import \{[^}]*capabilityOfTool[^}]*policyDenyText[^}]*\} from '\.\/security\/permission-policy\.js';/.test(panel),
+    assert.ok(/import \{[^}]*capabilityOfTool[^}]*policyDenyText[^}]*\} from '\.\/security\/permission-policy\.ts';/.test(panel),
         'ai-panel 必须导入能力表查询函数');
     assert.ok(panel.includes('const policyDenied = policyDenyText(name, capabilityOfTool(name, catalogEntry.group), currentScopeOf(ctx && ctx.session));'),
         'executeToolInner 入口必须有 deny-only 兜底');
@@ -26,9 +26,9 @@ test('执行侧 deny-only 兜底：入口按能力表判定，只拦 deny', () =
 });
 
 test('工具表末端过滤：两个返回点都过 filterByScopePolicy', () => {
-    assert.ok(toolDefs.includes("import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.js';"));
-    assert.ok(toolDefs.includes('function filterByScopePolicy(list, scope, planMode)'));
-    assert.ok(toolDefs.includes('return filterByScopePolicy(list.filter((def) => def && allowed.has(def.name)), scope, planMode);'),
+    assert.ok(toolDefs.includes("import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.ts';"));
+    assert.ok(toolDefs.includes('function filterByScopePolicy(list: any, scope: any, planMode: any)'));
+    assert.ok(toolDefs.includes('return filterByScopePolicy(list.filter((def: any) => def && allowed.has(def.name)), scope, planMode);'),
         '编排角色分支的返回也要过滤');
     assert.ok(toolDefs.includes('return filterByScopePolicy(list, scope, planMode);'), '完整工具表的返回要过滤');
 });
@@ -42,7 +42,7 @@ test('六个页面交互分支都过 browserActGate（漏一个就是 read 档�
         '闸内必须查表决定是否弹卡');
     // 文案搬进注册表（P4 第 4 步）：case 只传 vars，记住键与文案在 ai-action-specs.js
     assert.ok(panel.includes("buildActionApprovalSpec('browser_act'"), '闸内审批必须经注册表构造');
-    assert.ok(src('ai/security/ai-action-specs.js').includes("rememberLabel: '本会话允许操作该站点'"),
+    assert.ok(src('ai/security/ai-action-specs.ts').includes("rememberLabel: '本会话允许操作该站点'"),
         '注册表必须带「记住」文案');
 });
 
@@ -58,7 +58,7 @@ test('「记住」链路：卡片画勾选框、规格透传字段、decideAppro
 test('会话字段两处登记：normalizeSession 与 buildSessionMeta', () => {
     assert.ok(panel.includes('browserActAllowOrigins: Array.isArray(raw.browserActAllowOrigins)'),
         'normalizeSession 必须归一该字段');
-    const store = src('ai/session/ai-session-store.js');
+    const store = src('ai/session/ai-session-store.ts');
     assert.ok(store.includes('browserActAllowOrigins: Array.isArray(session && session.browserActAllowOrigins)'),
         'buildSessionMeta 必须落盘该字段');
 });
@@ -69,9 +69,9 @@ test('auto 档文案与行为同源（页面交互也会问）', () => {
 });
 
 test('工具表可见性与表一致：read 档看不到任何 deny 能力的工具', async () => {
-    const {createAIToolDefs} = await import('../../../src/ai/tools/ai-tool-defs.js');
-    const {capabilityOfTool, resolveScopePolicy} = await import('../../../src/ai/security/permission-policy.js');
-    const {AI_TOOL_CATALOG} = await import('../../../src/ai/tools/ai-tool-defs.js');
+    const {createAIToolDefs} = await import('../../../src/ai/tools/ai-tool-defs.ts');
+    const {capabilityOfTool, resolveScopePolicy} = await import('../../../src/ai/security/permission-policy.ts');
+    const {AI_TOOL_CATALOG} = await import('../../../src/ai/tools/ai-tool-defs.ts');
     const defs = createAIToolDefs({appControlOn: () => true, mcpToolDefs: () => []});
     const session = {id: 's-snapshot', scope: 'auto'};
 

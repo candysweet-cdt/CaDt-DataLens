@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import {
     getHiddenKeys, isWorkspaceHidden, hideWorkspace, unhideWorkspace,
     setHiddenKeys, visibleSessions,
-} from '../../../src/ai/session/hidden-workspaces.js';
-import {workspaceKey} from '../../../src/ai/session/ai-session-scope.js';
+} from '../../../src/ai/session/hidden-workspaces.ts';
+import {workspaceKey} from '../../../src/ai/session/ai-session-scope.ts';
 
 // 每个测试前把模块内单例集合清空，避免测试间互相污染。
 function reset() {

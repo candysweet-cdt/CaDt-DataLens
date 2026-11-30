@@ -27,16 +27,16 @@ const SRC = join(FRONTEND, 'src');
 // 禁止并入通用注册表，也不参与护栏计数。
 const EXEMPT_FILES = new Set([
     'core/icons.ts',           // 注册表本体（iconSvg 包壳所在；LEGACY_ICONS 的码位键形态也在豁免内）
-    'core/fileicons.js',       // 文件类型图标域
+    'core/fileicons.ts',       // 文件类型图标域
     'core/fileicons-os.ts',    // 文件类型图标域（OS 主题）
     'core/visual-spec.ts',     // 可视化规范内嵌示例 SVG
-    'core/widget.js',          // AI 可视化引擎（检测/补壳用户 SVG 产物）
-    'core/layout-render.js',   // graph 关系图渲染（图表产物，非图标）
-    'core/wordcloud-render.js',// 词云渲染（图表产物，非图标）
+    'core/widget.ts',          // AI 可视化引擎（检测/补壳用户 SVG 产物）
+    'core/layout-render.ts',   // graph 关系图渲染（图表产物，非图标）
+    'core/wordcloud-render.ts',// 词云渲染（图表产物，非图标）
     'ai/core/ai-provider-icons.ts', // 供应商品牌图标域
     // 非图标命中（文件级豁免，写明原因）：
     'dev/mock-backend.js',     // mock 的文件内容/插件图标数据，非 UI 图标
-    'shell/plugins.js',        // 插件运行时只检查插件提供的字符串是否含 SVG，不自产图标
+    'shell/plugins.ts',        // 插件运行时只检查插件提供的字符串是否含 SVG，不自产图标
 ]);
 
 // 引号紧跟 <svg> 才算图标字面量：放行正则字面量 /<svg[\s>]/、报错文案「缺少 <svg> 根元素」、
@@ -89,7 +89,7 @@ const INLINE_SVG_BASELINE = {
 const LEGACY_CODE_BASELINE = {};
 
 // iconHtml 非 iconSvg() 来源且无例外注释：已清零。永久合规的两处
-// （shell/app-actions.js、explorer/new-file-menu.js 走 fileIconSpec 文件类型域）带
+// （shell/app-actions.ts、explorer/new-file-menu.js 走 fileIconSpec 文件类型域）带
 // // iconHtml-exception: 注释放行。
 const ICON_HTML_BASELINE = {};
 

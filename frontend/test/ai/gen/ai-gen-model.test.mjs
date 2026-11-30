@@ -32,7 +32,7 @@ import {
     renderGenImages,
     renderGenJson,
     renderGenText,
-} from '../../../src/ai/gen/ai-gen-model.js';
+} from '../../../src/ai/gen/ai-gen-model.ts';
 
 test('normalizeGenModel：缺省值与 clamp，kind 非法回落 image', () => {
     const entry = normalizeGenModel({id: 'g1', name: '  测试  '}, () => 'gen-x');

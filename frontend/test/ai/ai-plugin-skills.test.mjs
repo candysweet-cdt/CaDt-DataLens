@@ -13,7 +13,7 @@ import {registerPluginSkill, clearPluginSkills, getPluginSkillList} from '../../
 
 const here = dirname(fileURLToPath(import.meta.url));
 const panelSrc = readFileSync(resolve(here, '../../src/ai/ai-panel.js'), 'utf8');
-const pluginsSrc = readFileSync(resolve(here, '../../src/shell/plugins.js'), 'utf8');
+const pluginsSrc = readFileSync(resolve(here, '../../src/shell/plugins.ts'), 'utf8');
 const mainSrc = readFileSync(resolve(here, '../../src/main.js'), 'utf8');
 
 // 模拟 ai-panel.js 的合并排序（同一口径：rank → rootOrder → localOrder，先到先得）
@@ -63,8 +63,8 @@ test('接线守卫：ai-panel.js 有 rank 300 / source label / 合并 / 缓存�
 });
 
 test('接线守卫：plugins.js 导出 registerSkill/readTextAsset 并在重载时清空技能', () => {
-    assert.match(pluginsSrc, /registerSkill\(spec\)/, 'apiFor 需提供 registerSkill');
-    assert.match(pluginsSrc, /readTextAsset\(path\)/, 'apiFor 需提供 readTextAsset');
+    assert.match(pluginsSrc, /registerSkill\(spec\?: any\)/, 'apiFor 需提供 registerSkill');
+    assert.match(pluginsSrc, /readTextAsset\(path\?: any\)/, 'apiFor 需提供 readTextAsset');
     assert.match(pluginsSrc, /clearPluginSkills\(\)/, 'reloadPlugins 需清空插件技能');
 });
 

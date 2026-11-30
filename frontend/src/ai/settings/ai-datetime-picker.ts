@@ -8,7 +8,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/overlay-stack.ts';
 import {placePopover} from '../../core/popover-position.ts';
-import {createInput} from '../../core/form-controls.js';
+import {createInput} from '../../core/form-controls.ts';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 /** @param {number} n */

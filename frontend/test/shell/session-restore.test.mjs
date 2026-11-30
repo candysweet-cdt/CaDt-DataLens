@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {createSessionRestore} from '../../src/shell/session-restore.js';
+import {createSessionRestore} from '../../src/shell/session-restore.ts';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 
@@ -103,7 +103,7 @@ test('allowEmpty 粘滞：后续无参调度不覆盖，空快照能落地', asy
 // main.js 传给 session-restore 的就是 undefined；serializeSession 的 for...of 抛
 // TypeError 并被静默吞掉 → 之后每次保存都失败，旧快照原地残留，关掉的标签重启又回来。
 test('接线：editorGroups 必须是活引用导出，session-restore 才拿得到分组', () => {
-    assert.match(src('editor/editor-groups.js'), /get editorGroups\(\) \{ return editorGroups; \}/,
+    assert.match(src('editor/editor-groups.ts'), /get editorGroups\(\) \{ return editorGroups; \}/,
         'createEditorGroups 的导出对象必须带 editorGroups getter');
     assert.match(src('main.js'), /get editorGroups\(\) \{ return editorGroupsMod\.editorGroups; \}/,
         'main.js 必须把 editorGroups 以 getter 注入 session-restore');
@@ -303,7 +303,7 @@ test('命名会话与自动槽互不串台：命名模块只写新键，恢复�
     // 命名快照是「用户资产」，自动槽是「过程状态」：两套并存。守卫钉住命名模块不引用
     // WINDOW_SESSION_KEY / WORKSPACE_SESSINGS_KEY，也不直接调 saveSessionNow（只 schedule）。
     const namedStore = src('shell/named-session-store.ts');
-    const namedSessions = src('shell/named-sessions.js');
+    const namedSessions = src('shell/named-sessions.ts');
     assert.ok(!/WINDOW_SESSION_KEY|WORKSPACE_SESSIONS_KEY|windowSessionKeyOf/.test(namedStore + namedSessions),
         '命名会话不应碰自动槽键');
     assert.ok(!/saveSessionNow/.test(namedSessions), '命名会话恢复不直接写自动槽，只 scheduleSessionSave');

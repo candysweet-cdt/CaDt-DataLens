@@ -8,7 +8,7 @@
 // 前缀，与 F5 的 run-N-build/run 互不干扰（run.js 对未知 id 静默忽略）。
 // 顶部纯函数不依赖 DOM/Wails，node:test 直接导入（memo-term.test.mjs）。
 import {iconSvg} from '../core/icons.ts';
-import {whenAppEvents} from '../core/app-events.js';
+import {whenAppEvents} from '../core/app-events.ts';
 
 // 终端输出行（stream 区分 stdout / stderr 着色）。
 type MemoTermLine = { text: string; stream: 'out' | 'err'; };

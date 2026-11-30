@@ -2,7 +2,7 @@
 // 方案见 docs/finished-plans/ai-turn-steering.md §6.1。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createQueueModel, createAIMessageQueue, formatSteerMessage, queuedAttachmentsPayload, persistSafeItem, restorableQueueItems} from '../../../src/ai/chat/ai-message-queue.js';
+import {createQueueModel, createAIMessageQueue, formatSteerMessage, queuedAttachmentsPayload, persistSafeItem, restorableQueueItems} from '../../../src/ai/chat/ai-message-queue.ts';
 
 const item = (over = {}) => ({sessionId: 's1', text: 'hi', attachments: [], ...over});
 

@@ -3,7 +3,7 @@
 // 背景：权限页原同时容纳命令审批 / 分类器 / 插件工具授权，内容过长拥挤。
 // 2026-12 把「插件工具」三层授权（全局总闸 / 插件级 / 工具级）拆到独立页，
 // 挂在「安全与权限」section 的「权限」下方。控件 id 保持不变（ai-opt-plugin-tools /
-// ai-plugin-tools-list / ai-plugin-tools-empty），渲染逻辑仍在 ai-permission-settings.js，
+// ai-plugin-tools-list / ai-plugin-tools-empty），渲染逻辑仍在 ai-permission-settings.ts，
 // 只是 DOM 换了归属页。漏接线的代价是静默降级——切到新页列表不刷新、插件页跳转按钮
 // 停在旧锚点、错误提示指错位置，都不会报错，所以必须有守卫。
 
@@ -19,9 +19,9 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
 const uiSrc = read('src/settings/settings-ui.ts');
-const pluginsPaneSrc = read('src/settings/settings-pane-plugins.js');
+const pluginsPaneSrc = read('src/settings/settings-pane-plugins.ts');
 const panelSrc = read('src/ai/ai-panel.js');
-const pluginsSrc = read('src/shell/plugins.js');
+const pluginsSrc = read('src/shell/plugins.ts');
 
 // 抽出 settings-pane[data-pane=...] 的内容片段（到下一个 settings-pane 为止）。
 // 必须锚定 settings-pane，否则会先命中左侧导航按钮上的同名 data-pane。
@@ -82,7 +82,7 @@ test('插件工具页：全选启用 / 全部取消 批量按钮与接线齐备'
     assert.ok(body.includes('id="ai-plugin-tools-all-on"'), '须有「全选启用」按钮');
     assert.ok(body.includes('id="ai-plugin-tools-all-off"'), '须有「全部取消」按钮');
 
-    const permSrc = read('src/ai/security/ai-permission-settings.js');
+    const permSrc = read('src/ai/security/ai-permission-settings.ts');
     assert.ok(/ai-plugin-tools-all-on/.test(permSrc) && /ai-plugin-tools-all-off/.test(permSrc),
         '渲染函数须绑定两个批量按钮');
     assert.ok(/setPluginToolsAuth\(/.test(permSrc), '批量按钮须走 setPluginToolsAuth 纯函数');

@@ -3,7 +3,7 @@
 // 从 explorer.js 拆出（frontend-split-phase3 X1，同域兄弟模块）：树/列表共享的选择状态、
 // 渲染辅助与 options 经 deps 注入，let 状态一律 getter/setter 活引用。函数体逐字搬移
 // （仅跨模块状态读写改走 deps 访问器，禁止反向 import 宿主）。
-import {createFileIcon} from '../core/fileicons.js';
+import {createFileIcon} from '../core/fileicons.ts';
 import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.ts';
 
 // 目录条目（readDir / 扫描结果与选择节点共用的最小形状）。

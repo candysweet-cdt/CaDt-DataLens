@@ -76,30 +76,30 @@ test('storage-keys 已登记 HTTP_HISTORY_KEY，键名符合命名约定', () =>
 });
 
 test('http-page 不自挂 document 级监听、不写裸表单控件（弹层 / 控件硬规范）', () => {
-    const page = read('src/devtools/http/http-page.js');
+    const page = read('src/devtools/http/http-page.ts');
     assert.doesNotMatch(page, /document\.addEventListener\('?(keydown|pointerdown|mousedown)/);
     assert.doesNotMatch(page, /createElement\('(input|select|textarea)'\)/);
     assert.match(page, /createInput\(/); // 控件一律走 core/form-controls.js 工厂
 });
 
 test('超时数字控件外层用 span 而非 label（label 隐式关联减号按钮致 hover 误高亮）', () => {
-    const page = read('src/devtools/http/http-page.js');
+    const page = read('src/devtools/http/http-page.ts');
     const css = read('src/devtools/devtools.css');
     // createNumber 的 DOM 是 [button(-), input, button(+)]，被 <label> 包住时浏览器
     // 隐式关联第一个 labelable 元素（减号按钮），hover 整行会让减号误入 :hover 高亮。
     // 数字控件必须显式传 'span' 外壳；开关仍用默认 label 以支持「点文字切换」。
     assert.match(page, /wrapLabel\('超时\(ms\)', timeout\.element, 'span'\)/);
-    assert.match(page, /function wrapLabel\(text, element, tag = 'label'\)/);
+    assert.match(page, /function wrapLabel\(text: any, element: any, tag: any = 'label'\)/);
     // 样式选择器要同时覆盖 label（开关）与 span（数字）两种外壳
     assert.match(css, /\.devtools-http-settings > :is\(label, span\)/);
 });
 
 test('发送失败走页面内常驻错误横幅（不能只靠右下角 5s flash）', () => {
-    const page = read('src/devtools/http/http-page.js');
+    const page = read('src/devtools/http/http-page.ts');
     const css = read('src/devtools/devtools.css');
     // 横幅三件套：构建 / 显示 / 清除，且 role=alert 可被辅助技术读到
     assert.match(page, /function buildErrorBar\(/);
-    assert.match(page, /function showError\(message\)/);
+    assert.match(page, /function showError\(message: any\)/);
     assert.match(page, /function clearError\(/);
     assert.match(page, /setAttribute\('role', 'alert'\)/);
     // 页面装配时挂上横幅、发送开头清旧错误

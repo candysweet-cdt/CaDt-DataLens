@@ -2,7 +2,7 @@
 // 从 diff-dialog.js 的比较内核拆出来供窗口形态复用：读两个文件 → 行级 diff
 // （unifiedDiff）+ 可选语义差异（格式感知），只读展示。纯函数拆出可单测。
 
-import {detectFormat} from '../core/formats.js';
+import {detectFormat} from '../core/formats.ts';
 import {unifiedDiff, semanticDiff, semanticEntryText} from '../core/diff.ts';
 import type {Backend} from '../types/backend';
 

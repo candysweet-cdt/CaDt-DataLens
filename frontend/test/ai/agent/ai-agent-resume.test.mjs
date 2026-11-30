@@ -6,7 +6,7 @@ import {
     encodeAgentRun, normalizeAgentRuns, mergeAgentRun, resumePlanOf, wasInterrupted,
     AI_AGENT_RUN_MAX, AI_AGENT_RUN_MSG_MAX, AI_AGENT_RUN_VERSION,
 } from '../../../src/ai/agent/ai-agent-resume.ts';
-import {serializeCapabilities} from '../../../src/ai/agent/agent-capabilities.js';
+import {serializeCapabilities} from '../../../src/ai/agent/agent-capabilities.ts';
 
 // v2 快照必带的能力快照（§8.1）：缺它 resumePlanOf 拒绝续跑（§8.2）
 const CAPS = {
@@ -143,8 +143,8 @@ test('接线：面板在启动补载后重建记录，且不自动续跑', () =>
 });
 
 test('接线：子代理在轮边界与终态写快照', () => {
-    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.js', import.meta.url), 'utf8');
-    const round = src.slice(src.indexOf('function runSubRound(sub) {'), src.indexOf('function runSubRound(sub) {') + 400);
+    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    const round = src.slice(src.indexOf('function runSubRound(sub: any) {'), src.indexOf('function runSubRound(sub: any) {') + 400);
     assert.match(round, /persistRun\(sub, 'running'\)/);
     const finalize = src.slice(src.indexOf('function finalizeSubAgent('), src.indexOf('function finalizeSubAgent(') + 400);
     assert.match(finalize, /persistRun\(sub, state\)/);

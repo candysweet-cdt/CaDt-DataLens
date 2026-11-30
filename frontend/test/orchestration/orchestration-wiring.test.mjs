@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
 import {TAB_KINDS, tabKindByName} from '../../src/core/tab-kinds.ts';
 import {EVENT_SCOPES} from '../../src/core/event-scope.ts';
-import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS} from '../../src/ai/tools/ai-tool-defs.js';
+import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS} from '../../src/ai/tools/ai-tool-defs.ts';
 import {ICONS} from '../../src/core/icons.ts';
 
 const read = (rel) => readFileSync(new URL('../../src/' + rel, import.meta.url), 'utf8');
@@ -69,26 +69,26 @@ test('四个编排工具定义、目录、分组与执行分支齐全', () => {
             name + ' 缺执行分支（switch case 或 toolRegistry labels）',
         );
     }
-    const cards = read('ai/tools/ai-tool-cards.js');
+    const cards = read('ai/tools/ai-tool-cards.ts');
     for (const name of names) {
         assert.match(cards, new RegExp("case '" + name + "'"), name + ' 缺工具卡元数据');
     }
 });
 
 test('Worker 工具裁剪与写闸都在宿主接线里，不靠 prompt', () => {
-    const defs = read('ai/tools/ai-tool-defs.js');
+    const defs = read('ai/tools/ai-tool-defs.ts');
     assert.match(defs, /orcRole === 'work' \|\| orcRole === 'review'/, '缺 Worker/审查者工具裁剪');
     assert.match(defs, /orchestration_report/, 'Worker 必须能拿到 report');
     const panel = read('ai/ai-panel.js');
     assert.match(panel, /orchestration\.authorizeWrite/, '受控写入前没有调用编排写闸');
     assert.match(panel, /orchestration\.onTurnStarted/, '起轮事实没有交给编排宿主');
     assert.match(panel, /orchestration\.onTurnFinished/, '回合结束事实没有交给编排宿主');
-    const domain = read('orchestration/orchestration-ui.js');
+    const domain = read('orchestration/orchestration-ui.ts');
     assert.match(domain, /OrchestrationTurnEvent/, '编排宿主没有把回合生命周期事实写入 Go');
 });
 
 test('审批卡回归：mock this / audit 阈值 / 提交中关闭 / 跨工作区根 / 停止竞态', () => {
-    const domain = read('orchestration/orchestration-ui.js');
+    const domain = read('orchestration/orchestration-ui.ts');
     assert.match(domain, /fn\.apply\(target, args\)/, '后端方法必须以 mock 对象为 this 调用');
     assert.match(domain, /computeAuditIdleMs\(/, '审批卡必须按逐批 timeout 重算审计阈值');
     assert.match(domain, /waitForSubmit/, '提交中关闭审批卡必须等创建落定再回报，避免误报未创建');
@@ -101,8 +101,8 @@ test('审批卡回归：mock this / audit 阈值 / 提交中关闭 / 跨工作�
 });
 
 test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，模型收进高级设置', () => {
-    const domain = read('orchestration/orchestration-ui.js');
-    const takeover = read('ai/chat/ai-takeover.js');
+    const domain = read('orchestration/orchestration-ui.ts');
+    const takeover = read('ai/chat/ai-takeover.ts');
     assert.match(takeover, /renderOrchestrationTakeover/, '接管卡缺编排审批分支');
     assert.match(takeover, /orchestrationTakeoverCollapsed/, '编排审批卡必须可折叠');
     assert.match(domain, /bridgeRequestOrchestrationPlanApproval/, '审批必须走 composer 接管通道');
@@ -111,7 +111,7 @@ test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，
     assert.match(domain, /renderExecutionGraph\(/, '审批卡必须渲染 SVG 执行图');
     assert.match(domain, /orch-graph-card/, '执行顺序图必须是常驻卡片');
     assert.match(domain, /orch-board-dir-toggle/, '看板目录必须可折叠');
-    assert.match(read('ai/session/ai-session-list.js'), /ai-session-orch-open/, '母会话行必须有打开编排入口');
+    assert.match(read('ai/session/ai-session-list.ts'), /ai-session-orch-open/, '母会话行必须有打开编排入口');
     assert.match(domain, /batchSessionSuffix/, 'orchestration_status 必须输出子会话 id/运行态');
     assert.match(domain, /bridgeListSessions/, 'orchestration_status 必须从会话列表取运行态');
     assert.match(domain, /finalReview = finalReviewBox\.control/, '终审 checkbox 必须保存原生 control');
@@ -137,7 +137,7 @@ test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，
 });
 
 test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', () => {
-    const domain = read('orchestration/orchestration-ui.js');
+    const domain = read('orchestration/orchestration-ui.ts');
     const subscribe = domain.slice(domain.indexOf('function subscribe('));
     assert.match(subscribe, /appEvents\.onApp\(eventName/, '六类编排事件都要跨当前聚焦根接收');
     assert.match(subscribe, /isMultiWorkspace\(\) && !acceptsWorkspace/, '非 harness 仍需按工作区过滤');

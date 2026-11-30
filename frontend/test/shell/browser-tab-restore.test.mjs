@@ -21,7 +21,7 @@ import {
     normalizeBrowserUrls,
     parseBrowserUrls,
     serializeBrowserTabs,
-} from '../../src/shell/browser-tab-restore.js';
+} from '../../src/shell/browser-tab-restore.ts';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -282,7 +282,7 @@ test('恢复：openBrowserTab 缺失时放弃并释放租约', async () => {
 
 test('PERSONAL_BROWSER_ID 两处定义同值（防改一处漏一处）', () => {
     assert.equal(PERSONAL_BROWSER_ID, 'browser-user');
-    assert.match(src('bridge/bridge-ui.js'), /const PERSONAL_BROWSER_ID = 'browser-user';/,
+    assert.match(src('bridge/bridge-ui.ts'), /const PERSONAL_BROWSER_ID = 'browser-user';/,
         'bridge-ui 的固定实例 id 必须与 browser-tab-restore.js 的同值');
 });
 
@@ -292,24 +292,24 @@ test('接线：main.js 注入 getter、browser-nav 通知、bridge-ui 恢复调�
     const main = src('main.js');
     const getters = main.match(/get browserTabRestore\(\) \{ return browserTabRestore; \}/g) || [];
     assert.ok(getters.length >= 2, 'main.js 必须把 browserTabRestore 以 getter 注入 editor-groups 与 bridge-ui 两处 deps');
-    assert.match(main, /import \{createBrowserTabRestore\} from '\.\/shell\/browser-tab-restore\.js';/,
+    assert.match(main, /import \{createBrowserTabRestore\} from '\.\/shell\/browser-tab-restore\.ts';/,
         'main.js 必须引入 browser-tab-restore 模块');
     assert.match(main, /if \(doc\.browserPersist && browserTabRestore\) browserTabRestore\.notePersonalNav\(data\.url\);/,
         'browser-nav 事件必须把个人浏览器地址变化通知恢复模块');
 
-    const bridge = src('bridge/bridge-ui.js');
+    const bridge = src('bridge/bridge-ui.ts');
     assert.match(bridge, /if \(!floatWindow && deps\.browserTabRestore\) \{/,
         '启动编排必须仅主窗口调用恢复');
     assert.match(bridge, /await deps\.browserTabRestore\.restoreOnStartup\(\)/,
         '启动编排必须在 restoreSession 之后调用 restoreOnStartup');
-    assert.match(bridge, /const onOpened = \(info\) => \{[\s\S]*?if \(doc\.browserPersist && deps\.browserTabRestore\) \{\s*deps\.browserTabRestore\.notePersonalOpened\(target\);/,
+    assert.match(bridge, /const onOpened = \(info: any\) => \{[\s\S]*?if \(doc\.browserPersist && deps\.browserTabRestore\) \{\s*deps\.browserTabRestore\.notePersonalOpened\(target\);/,
         '建个人标签必须在实例确认打开成功（onOpened）后才通知恢复模块——写权 = 真持有实例');
     assert.match(bridge, /if \(deps\.browserTabRestore\) deps\.browserTabRestore\.notePersonalOpened\(target\);/,
         '已开着再导航的分支必须同步恢复列表');
     assert.doesNotMatch(bridge, /if \(personal && deps\.browserTabRestore\)/,
         '建标签本身不得提前通知（打开失败回滚不能置写权）');
 
-    const groups = src('editor/editor-groups.js');
+    const groups = src('editor/editor-groups.ts');
     assert.match(groups, /if \(doc\.browser && doc\.browserPersist && deps\.browserTabRestore\) \{\s*deps\.browserTabRestore\.notePersonalClosed\(\);/,
         'closeDocNow 必须在个人浏览器分支通知移除地址');
 });

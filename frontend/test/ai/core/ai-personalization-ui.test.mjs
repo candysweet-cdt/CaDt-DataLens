@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AI_PERSONA_TANGERINE, PERSONA_INSTRUCTION_MAX, normalizePersona} from '../../../src/ai/core/ai-persona.js';
+import {AI_PERSONA_TANGERINE, PERSONA_INSTRUCTION_MAX, normalizePersona} from '../../../src/ai/core/ai-persona.ts';
 
 // 极简 DOM 桩：本模块只在工厂期取 element、在事件里读写 value，不需要真 DOM。
 function makeEl() {

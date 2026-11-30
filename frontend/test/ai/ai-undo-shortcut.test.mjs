@@ -14,7 +14,7 @@ const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
 
 test('AI 输入框：Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 只挡冒泡，不 preventDefault', () => {
-    const src = read('ai/chat/ai-composer.js');
+    const src = read('ai/chat/ai-composer.ts');
     const guard = `(e.ctrlKey || e.metaKey) && !e.altKey && e.key &&
             (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
             e.stopPropagation();
@@ -55,6 +55,6 @@ test('右键菜单不放撤销/重做（2026-11-29 定：菜单只留操作，�
     const src = read('shell/edit-menu.ts');
     assert.doesNotMatch(src, /label: '撤销'/, '右键菜单不应有撤销');
     assert.doesNotMatch(src, /label: '重做'/, '右键菜单不应有重做');
-    const composer = read('ai/chat/ai-composer.js');
+    const composer = read('ai/chat/ai-composer.ts');
     assert.match(composer, /openEditMenu\(showContextMenu, event, target, \{paste: \(\) => pasteIntoEditable\(target\)\}\)/);
 });

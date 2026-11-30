@@ -14,8 +14,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const mdSrc = readFileSync(join(srcRoot, 'core/markdown.js'), 'utf8');
-const splitSrc = readFileSync(join(srcRoot, 'editor/editor-split-preview.js'), 'utf8');
+const mdSrc = readFileSync(join(srcRoot, 'core/markdown.ts'), 'utf8');
+const splitSrc = readFileSync(join(srcRoot, 'editor/editor-split-preview.ts'), 'utf8');
 const exportSrc = readFileSync(join(srcRoot, 'editor/editor-export-menus.ts'), 'utf8');
 
 function slice(text, signature, nextSignature) {
@@ -37,7 +37,7 @@ test('共享 markdown 渲染器注册 heading_open 生成 id', () => {
 
 test('三处 sanitize 都放行 id 属性', () => {
     // core/markdown.js 的 renderMarkdownHtml
-    const htmlBody = slice(mdSrc, 'function renderMarkdownHtml(text, env)');
+    const htmlBody = slice(mdSrc, 'function renderMarkdownHtml(text: any, env: any)');
     assert.ok(/ADD_ATTR:\s*\[[^\]]*'id'/.test(htmlBody), 'renderMarkdownHtml 必须放行 id');
     // editor-export-menus.ts 的两处 sanitize
     assert.ok(/ADD_ATTR:\s*\[[^\]]*'id'/.test(exportSrc), '导出菜单的 sanitize 必须放行 id');
@@ -46,7 +46,7 @@ test('三处 sanitize 都放行 id 属性', () => {
 });
 
 test('预览点击一律 preventDefault，#锚点在容器内滚动', () => {
-    const clickBody = slice(splitSrc, "wrap.addEventListener('click', (e) => {", "function renderMarkdownPreview");
+    const clickBody = slice(splitSrc, "wrap.addEventListener('click', (e: any) => {", "function renderMarkdownPreview");
     // 必须在 href 分支之前就 preventDefault，覆盖 # 锚点（Ctrl+点击也不会外跳）
     const preventAt = clickBody.indexOf('e.preventDefault()');
     const hashAt = clickBody.indexOf("href.startsWith('#')");

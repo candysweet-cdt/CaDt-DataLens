@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createThemeRegistry, themeRegistry} from '../../src/core/theme-registry.ts';
-import {initPluginRuntime, loadPlugins} from '../../src/shell/plugins.js';
+import {initPluginRuntime, loadPlugins} from '../../src/shell/plugins.ts';
 
 function fakeDocument() {
     const created = [];

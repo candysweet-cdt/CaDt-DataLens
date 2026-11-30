@@ -13,7 +13,7 @@ import {
     normalizeReadWindow,
     readWindowOf,
     renderDirTreeText,
-} from '../../../src/ai/tools/ai-file-tools.js';
+} from '../../../src/ai/tools/ai-file-tools.ts';
 
 // —— normalizeReadWindow ——
 

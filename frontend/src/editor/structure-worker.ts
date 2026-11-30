@@ -1,6 +1,6 @@
 // @ts-check
 // structure-worker.js：结构解析 Web Worker 入口（parseStructureWithOutline 在子线程跑，主线程不卡）。
-import {parseStructureWithOutline} from './structure.js';
+import {parseStructureWithOutline} from './structure.ts';
 
 self.onmessage = (event) => {
     const data = event.data || {};

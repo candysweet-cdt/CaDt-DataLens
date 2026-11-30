@@ -2,7 +2,7 @@
 // 时间线合并（消息 + 关键系统事件）、日期/轮次分隔、连续消息合并、@ 补全解析、
 // 头像与状态文案、预览截断。无 DOM、无副作用，可单测。
 import {AGENT_COLOR_HEX} from '../agent/ai-agent-model.ts';
-import {GROUP_LAST_PREVIEW_MAX} from './ai-group-model.js';
+import {GROUP_LAST_PREVIEW_MAX} from './ai-group-model.ts';
 
 // 连续消息合并窗口：同一作者 5 分钟内的发言收成一块（QQ/微信群式）
 export const MERGE_WINDOW_MS = 5 * 60 * 1000;

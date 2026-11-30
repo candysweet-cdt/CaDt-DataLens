@@ -11,7 +11,7 @@ const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
 
 test('四类文件树操作都进入撤销栈', () => {
-    const ops = read('explorer/explorer-ops.js');
+    const ops = read('explorer/explorer-ops.ts');
     // 删除 / 重命名 / 新建 / 移动（粘贴剪切与拖拽共用 recordMove）
     for (const pattern of [
         /history\.push\(\{[\s\S]*?undo: \(\) => performRestore\(items\)/,
@@ -25,15 +25,15 @@ test('四类文件树操作都进入撤销栈', () => {
 });
 
 test('删除的撤销走后端回收站还原，且不走不可恢复的直删', () => {
-    const ops = read('explorer/explorer-ops.js');
+    const ops = read('explorer/explorer-ops.ts');
     assert.match(ops, /deps\.backend\.RestoreEntry\(item\.path\)/);
     assert.match(ops, /当前版本不支持从回收站还原/);
     // performDelete 与 performRestore 是显式的两个函数：撤销时不能复用"删除"动作
-    assert.match(ops, /async function performRestore\(items\)/);
+    assert.match(ops, /async function performRestore\(items: any\)/);
 });
 
 test('回放不重复记操作留痕，也不产生新历史', () => {
-    const ops = read('explorer/explorer-ops.js');
+    const ops = read('explorer/explorer-ops.ts');
     assert.match(ops, /if \(!skipLog\) \{[\s\S]*?activityLog\.log\('file\.delete'/);
     assert.match(ops, /redo: \(\) => performDelete\(items, \{skipLog: true\}\)[\s\S]*?\}/);
     const hist = read('explorer/explorer-history.ts');
@@ -41,8 +41,8 @@ test('回放不重复记操作留痕，也不产生新历史', () => {
 });
 
 test('刷新走差量通知而非整树 refresh', () => {
-    const ops = read('explorer/explorer-ops.js');
-    assert.match(ops, /function afterHistoryChange\(paths\)[\s\S]*?notifyFileChange\(path\)/);
+    const ops = read('explorer/explorer-ops.ts');
+    assert.match(ops, /function afterHistoryChange\(paths: any\)[\s\S]*?notifyFileChange\(path\)/);
     assert.doesNotMatch(ops, /afterHistoryChange[\s\S]{0,200}?refresh\(\)/, '历史刷新不能触发整树重建');
 });
 
@@ -61,13 +61,13 @@ test('Ctrl+Z/Y 在文件树焦点时改走 explorerOps，不让编辑器撤销',
 });
 
 test('右键菜单不放撤销/重做入口（2026-11-18 定：菜单只留操作，撤销走 Ctrl+Z/Y）', () => {
-    const ops = read('explorer/explorer-ops.js');
+    const ops = read('explorer/explorer-ops.ts');
     assert.doesNotMatch(ops, /label: '撤销' \+ \(history\.canUndo\(\) \? '：' \+ history\.peekUndo\(\) : ''\)/);
     assert.doesNotMatch(ops, /label: '重做' \+ \(history\.canRedo\(\) \? '：' \+ history\.peekRedo\(\) : ''\)/);
     // 快捷键路径仍走 explorerOps 的历史栈
     assert.match(ops, /async function undoExplorer\(\)/);
     // 2026-11-29：同原则推广到编辑区与输入框右键菜单（原先只清了文件树）
-    for (const rel of ['editor/editor-menus.js', 'shell/edit-menu.ts']) {
+    for (const rel of ['editor/editor-menus.ts', 'shell/edit-menu.ts']) {
         const srcRead = read(rel);
         assert.doesNotMatch(srcRead, /label: '撤销'/, rel + ' 右键菜单不应有撤销（撤销走 Ctrl+Z）');
         assert.doesNotMatch(srcRead, /label: '重做'/, rel + ' 右键菜单不应有重做（重做走 Ctrl+Y）');

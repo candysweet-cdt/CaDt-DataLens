@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {liveToolSummary, liveToolParts, liveToolStateText, planLiveRowOrder, toolIsLive, toolShowsFileLink, toolFileOpenTarget} from '../../../src/ai/tools/ai-tool-cards.js';
+import {liveToolSummary, liveToolParts, liveToolStateText, planLiveRowOrder, toolIsLive, toolShowsFileLink, toolFileOpenTarget} from '../../../src/ai/tools/ai-tool-cards.ts';
 
 test('liveToolSummary：能从未闭合的参数 JSON 里捞出 path 与已接收体积', () => {
     // write_file 流式中途：content 字符串尚未闭合，path 已完整
@@ -105,7 +105,7 @@ test('spinner 相位接线：CSS 周期与 JS 常量一致，且接受 --ai-spin
 
 test('可视化 loading 相位接线：三条动画周期与 JS 常量一致，接受负 delay 变量', () => {
     const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
-    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     // 三条动画各自的周期（扫光 1.9s / 转环 0.9s / 呼吸 1.7s）与负 delay 变量必须接线
     const before = css.match(/\.ai-widget:not\(\[data-widget-ready\]\):not\(\.ai-widget-oversize\)::before\s*\{[^}]*\}/);
     const after = css.match(/\.ai-widget:not\(\[data-widget-ready\]\):not\(\.ai-widget-oversize\)::after\s*\{[^}]*\}/);
@@ -163,7 +163,7 @@ test('toolIsLive：interrupted 是终止态最高优先级（「已停止」的�
 });
 
 test('工具卡渲染统一走 toolIsLive：不再用裸 status === \'running\' 判定运行态', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const body = src.slice(src.indexOf('export function createAIToolCards'));
     assert.ok(body.length > 1000, 'createAIToolCards 源码切片失效');
     assert.match(body, /const live = toolIsLive\(message\)/, 'renderToolMessage 必须先算一次 live');
@@ -206,7 +206,7 @@ test('liveToolParts：edit_file 的 oldString（闭合才算完整）与 newStri
 });
 
 test('审批正文：读类审批（无 added/removed）不渲染 ± 统计，避免出现 +undefined', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const body = src.slice(src.indexOf('function renderApprovalBody'));
     assert.ok(body.length > 100, 'renderApprovalBody 源码切片失效');
     // ± 统计必须有 added/removed 门卫（与工具卡头部统计同一判定）：read 审批
@@ -221,7 +221,7 @@ test('审批正文：读类审批（无 added/removed）不渲染 ± 统计，�
 });
 
 test('生成卡正文渲染完整提示词：头部只有 60 字摘要，全文放展开正文并按命令卡模式折叠', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const body = src.slice(src.indexOf('} else if (message.gen) {'));
     assert.ok(body.length > 100, 'message.gen 源码切片失效');
     // 完整提示词必须渲染在展开正文里（generate_image / generate_video 共用 gen 分支）
@@ -238,7 +238,7 @@ test('生成卡正文渲染完整提示词：头部只有 60 字摘要，全文�
 
 test('代码块工具条：思考链走 noBar 不建「语言 + 复制」栏，主回答区仍建', () => {
 
-    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const fn = cards.slice(cards.indexOf('function enhanceAICodeBlocks'));
     // noBar 开关必须真的门住 bar 的创建，而不只是加个空类
     assert.match(fn, /const noBar = !!\(\opts && opts\.noBar\)/);
@@ -293,7 +293,7 @@ test('toolFileOpenTarget：审批落盘绝对路径优先，历史卡用工作�
 });
 
 test('文件名链接只加在 primary，卡头其余区域照旧展开/折叠（stopPropagation 兜底）', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function renderToolMessage'), src.indexOf('function enhanceAnswerBody'));
     assert.ok(fn.length > 100, 'renderToolMessage 源码切片失效');
     assert.match(fn, /if \(toolShowsFileLink\(message\) && !info\.remote && openTargets\)/,
@@ -313,7 +313,7 @@ test('文件名链接只加在 primary，卡头其余区域照旧展开/折叠�
 // 没有可展开正文的卡（wait_agent 执行中只有一行「执行中…」）不该有折叠箭头：
 // 箭头展开只有一行字，属于纯噪音（头部状态徽标已经说明结果）。
 test('无正文的工具卡不摆折叠箭头与空 body', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function renderToolMessage'), src.indexOf('function enhanceAnswerBody'));
     assert.ok(fn.length > 100, 'renderToolMessage 源码切片失效');
     assert.match(fn, /statusOnlyBody = !inlineText\.trim\(\)/,
@@ -328,7 +328,7 @@ test('无正文的工具卡不摆折叠箭头与空 body', () => {
 // 按行读取（startLine/endLine）的读取卡支持展开折叠：正文显示带行号的内容片段，
 // 卡头带行范围徽标。字符模式读取卡仍不做展开。
 test('按行读取卡支持展开折叠，字符模式读取卡不展开', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function renderToolMessage'), src.indexOf('function enhanceAnswerBody'));
     assert.ok(fn.length > 100, 'renderToolMessage 源码切片失效');
     // 按行读取判定：解析 startLine
@@ -346,7 +346,7 @@ test('按行读取卡支持展开折叠，字符模式读取卡不展开', () =>
 // read_file 展开区与 edit_file diff 视觉语义统一：同款「背景框 + 行号列 + 代码列」结构，
 // 行号独立成列（不是内嵌在文本里），四位数行号不折行。
 test('读取展开区用 diff 同款背景框结构，行号独立成列', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function renderReadLinesInto'), src.indexOf('function renderToolMessage'));
     assert.ok(fn.length > 100, 'renderReadLinesInto 源码切片失效');
     assert.match(fn, /box\.className = 'ai-read-body'/, '外层必须是背景框 ai-read-body');
@@ -365,7 +365,7 @@ test('读取展开区用 diff 同款背景框结构，行号独立成列', () =>
 
 // （截图里就是「等待新输入 {"timeoutSec":300}」），各自给一句人话。
 test('等待 / 协作 / 会话类工具卡头给人话，不摆原始参数 JSON', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     assert.match(src, /case 'wait_agent': \{[\s\S]{0,200}?最多 ' \+ Math\.max\(1, Math\.round\(sec \/ 60\)\) \+ ' 分钟'/,
         'wait_agent 卡头应显示等多久，而不是 {"timeoutSec":300}');
     for (const name of ['agent_send', 'agent_stop', 'agent_compact', 'notify_send', 'session_send', 'start_timer']) {

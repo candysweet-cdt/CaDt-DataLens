@@ -18,7 +18,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {subSandboxPolicy} from '../../src/ai/agent/ai-subagents.js';
+import {subSandboxPolicy} from '../../src/ai/agent/ai-subagents.ts';
 import {describeSandboxGrant, sandboxHasResidue, sandboxModeLabel} from '../../src/ai/security/ai-sandbox-grant.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
@@ -69,7 +69,7 @@ test('P2 写根优先取快照 fs.workspaceRoot，缺失回退 worktree → 工�
 });
 
 test('P4 host.default 子代理工具表挂命令四件套（run / background / check / stop）', () => {
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
     for (const name of ['run_command', 'background_command', 'check_command', 'stop_command']) {
         assert.ok(tools.includes('AI_TOOL_DEFS.' + name), '子代理必须能用 ' + name + '（沙箱档执行）');
@@ -80,7 +80,7 @@ test('P4 host.default 子代理工具表挂命令四件套（run / background / 
 });
 
 test('P4b 工具面投影消费能力快照：写工具只由 allow 决定，不再有 hasWorktree 特判', () => {
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
     assert.ok(tools.includes('has(\'write_file\')'), '写工具按快照 allow 投影');
     assert.ok(tools.includes('caps.tools.allow'), '投影必须读快照 allow 列表');
@@ -88,7 +88,7 @@ test('P4b 工具面投影消费能力快照：写工具只由 allow 决定，不
 });
 
 test('P4c 编排会话派生的子代理强制收窄为只读 preset（阶段零硬前置，§10.5）', () => {
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const resolve = sliceBetween(text, 'function resolveSpawnPreset(', 'async function confirmPresetWriteGrant(');
     assert.ok(resolve.includes("orcRole === 'work' || orcRole === 'review' || orcRole === 'arbiter'"),
         '编排三角色派生都要识别');
@@ -100,7 +100,7 @@ test('P4c 编排会话派生的子代理强制收窄为只读 preset（阶段零
 });
 
 test('P4d spawn_agent 派单读取 preset 且旧 sandbox 参数直接报错（§11.3 破坏性明示）', () => {
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const guard = sliceBetween(text, 'function rejectLegacySandboxArg(', 'async function startSubAgent(');
     // 旧 sandbox 参数：inspectToolArguments 不校验键名（旧键原样透传），拦截只能在执行分支——
     // rejectLegacySandboxArg 在派单入口直接抛错给新用法指引，不做静默兼容。
@@ -119,7 +119,7 @@ test('P4d spawn_agent 派单读取 preset 且旧 sandbox 参数直接报错（§
 });
 
 test('read_video 下发按会话视频能力裁剪，执行守卫用同一判定', () => {
-    const src = sourceOf('ai/agent/ai-subagents.js');
+    const src = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(src, 'function subToolsForCapabilities(', 'function activeSubCount(');
     assert.ok(tools.includes('videoCapableOf(session)'), '子代理 read_video 必须按会话视频能力注册');
     assert.ok(!/\[[^\]]*AI_TOOL_DEFS\.read_video[^\]]*\]/.test(tools),
@@ -131,7 +131,7 @@ test('read_video 下发按会话视频能力裁剪，执行守卫用同一判定
 });
 
 test('P7 子代理挂 wait_agent，且等的是自己的收件箱（不指向具体代理）', () => {
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
     // 2026-11-17 实测：子代理工具表没有 wait_agent，用 background 派单后结果只能靠结算通知回流，
     // 那条路对子代理会话不可靠（B 支一条支线的第 5 层汇报丢失）。能派单就必须能收。
@@ -167,7 +167,7 @@ test('P7 子代理挂 wait_agent，且等的是自己的收件箱（不指向具
 test('P10 嵌套投递：结算与提问都经 deliverToParent，不只看 sessions 表', () => {
     // 2026-11-17 五层嵌套实测：层5 的结论没回到层4。根因是 sessionById(parentSessionId)
     // 对子代理会话恒为 null（子会话不进 sessions 表），于是第 2 层起的通知全部静默丢失。
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     assert.ok(text.includes('function deliverToParent('), '必须有统一的父级投递入口');
     const fn = sliceBetween(text, 'function deliverToParent(', 'function finalizeSubAgent(');
     assert.ok(fn.includes('subAgents.get(sub.parentSessionId)'), '先看父是不是运行中的子代理');
@@ -181,7 +181,7 @@ test('P10 嵌套投递：结算与提问都经 deliverToParent，不只看 sessi
 });
 
 test('P11 收件箱来源前缀三方可辨：用户插话 / 主代理消息 / 下级代理回报', () => {
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const fn = sliceBetween(text, 'export function inboxMessageText(', '// 冷唤醒准入');
     assert.ok(fn.includes('［用户插话］') && fn.includes('［上级代理消息］') && fn.includes('［下级代理回报］'),
         '三种来源都必须有独立前缀，否则嵌套时父代理分不清谁说的');
@@ -190,7 +190,7 @@ test('P11 收件箱来源前缀三方可辨：用户插话 / 主代理消息 / �
 test('P12 嵌套提问可作答：能派单的层同时挂 agent_send，且方向限死自己的下级', () => {
     // 2026-11-17 审查发现：buildAskNotice 教父代理用 agent_send(askId=…) 作答，但子代理工具表
     // 里没有它 —— 嵌套时父是子代理，收得到提问却答不了，只能等 120s 放行。
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
     // 用「同一条件块里挂载」而不是字符距离——距离断言会被无关的文案改动撞红（刚发生过）
     const spawnBlock = sliceBetween(tools, 'if (canSpawn) {', '\n        }');
@@ -209,7 +209,7 @@ test('P12 嵌套提问可作答：能派单的层同时挂 agent_send，且方�
 test('P13 收尾轮真的不下发工具，幻觉调用直接收尾（不死循环）', () => {
     // 旧实现：注释写「收尾轮不带工具」，实际每次请求都发完整工具表；模型在收尾轮
     // 仍能调 read_file / spawn_agent，调 ask_user 还会空等父代理 120s。
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const round = sliceBetween(text, 'const apiMessages = buildApiMessages(', 'async function runSubToolRound(');
     assert.ok(/const tools = s\.wrapUp \? \[\] : subToolsForCapabilities\(/.test(round),
         'wrapUp 时必须传空工具表');
@@ -225,7 +225,7 @@ test('P14 孤儿接管与投递兜底：父终态不级联，但下级必须有�
     // 下级结论可能还有价值，agent_stop 才显式级联），它派出的三个层4 对账子代理还在跑；
     // 结算时 deliverToParent 两头落空——父不在 subAgents、sessionById(子代理会话 id) 恒 null，
     // 四条「结论未能投递」flash，结论就地蒸发。
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     // ① finalizeSubAgent 终态必须尝试接管运行中的下级
     const fin = sliceBetween(text, 'function finalizeSubAgent(', '// 停止时未消费的收件箱条数');
     assert.ok(fin.includes('adoptOrphanChildren(sub)'), '终态必须调用孤儿接管');
@@ -246,7 +246,7 @@ test('P14 孤儿接管与投递兜底：父终态不级联，但下级必须有�
 test('P15 嵌套预算继承：子代理再派单未点名 maxRounds 时继承派出方的上限', () => {
     // 2026-11-18 bug-hunt 实测诱因：主代理派层2给了 maxRounds 80，层2 派层3没传 → 落回
     // 设置默认 50 → 中间层先饿死自动收尾，下级成孤儿。显式点名永远优先，主代理派单不继承。
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const fn = sliceBetween(text, 'async function startSubAgent(', 'async function runSubAgent(');
     assert.ok(fn.includes('spawnCallerSession.parentSessionId'), '只有子代理派单才继承（主会话不是子代理）');
     assert.ok(fn.includes('parentLiveSub.maxRounds'), '未点名时继承派出方自己的轮次上限');
@@ -300,10 +300,10 @@ test('P7 留痕：沙箱拒绝 / 不可用各自成 status，主循环与子代�
         '主循环留痕必须让沙箱状态优先于 done/error');
     assert.ok(panel.includes('sandbox: toolMessage.sandbox'), '留痕要带沙箱档位');
 
-    const sub = sourceOf('ai/agent/ai-subagents.js');
-    assert.ok(sub.includes('status: toolMessage.activityStatus ||'),
+    const sub = sourceOf('ai/agent/ai-subagents.ts');
+    assert.ok(/status: \(toolMessage as any\)\.activityStatus \|\|/.test(sub),
         '子代理工具循环也必须按沙箱状态留痕（子代理命令无人可问，留痕是唯一审计面）');
-    assert.ok(sub.includes('sandbox: toolMessage.sandbox'), '子代理留痕同样带档位');
+    assert.ok(/sandbox: \(toolMessage as any\)\.sandbox/.test(sub), '子代理留痕同样带档位');
 
     // 字段名收口：activityStatus 是「留痕状态覆盖」，也承载作业归属拒绝（denied）——
     // 别退回沙箱专属命名，否则非沙箱的拒绝语义会无处安放。
@@ -328,7 +328,7 @@ test('P8 授权残留：文案如实列出三样痕迹，设置页有检查/清�
     // 只有其中一样也算残留（部分清理失败不能假装干净）
     assert.equal(sandboxHasResidue({root: 'C:/ws', labeled: true}), true);
 
-    const settings = sourceOf('ai/security/ai-permission-settings.js');
+    const settings = sourceOf('ai/security/ai-permission-settings.ts');
     assert.ok(settings.includes('backend.SandboxScan('), '设置页要能检查残留');
     assert.ok(settings.includes('backend.SandboxRevoke('), '设置页要能清除授权');
 });
@@ -339,7 +339,7 @@ test('P9 HUD 档位标签、后台拒绝分类与作业归属校验', () => {
     assert.equal(sandboxModeLabel('danger-full-access'), '完全');
     assert.equal(sandboxModeLabel('weird'), 'weird'); // 未知值原样回显，不猜
 
-    const hud = sourceOf('ai/agent/ai-head-hud.js');
+    const hud = sourceOf('ai/agent/ai-head-hud.ts');
     assert.ok(hud.includes('sandboxMode: sub.sandboxMode'), 'HUD 要读派出时定死的档位');
     assert.ok(hud.includes('ai-agent-badge ai-sandbox-badge'), '档位要渲染成胶囊标识');
     assert.ok(hud.includes('appendBit(agentSandboxBadge(agent.sandboxMode))'), '档位胶囊要嵌在副标题原「沙箱 …」文本的位置');
@@ -359,7 +359,7 @@ test('P17 复活重建沙箱档与隔离区登记（2026-11-28 审查补的存�
     // 终态留痕丢 sandbox 标记、systemPrompt 丢 worktree 段、worktreeNamesForSession
     // 收集不到该隔离区（export/discard 看不见它）。能力快照随 v2 记录恢复后，这三样
     // 必须从记录里重建。
-    const text = sourceOf('ai/agent/ai-subagents.js');
+    const text = sourceOf('ai/agent/ai-subagents.ts');
     const revive = sliceBetween(text, 'function reviveSubAgent(', '// agent_send 执行体');
     assert.ok(revive.includes('sub.capabilities = (sub.session && sub.session.capabilities) || READ_ONLY_CAPABILITIES'),
         '能力快照必须随记录恢复（缺快照按最窄只读兜底）');
@@ -394,11 +394,11 @@ test('P5 run_command 分支：沙箱时跳过审批并调 AIRunShellCommandConfi
 test('P18 续跑接线补全 + 终态记录带隔离区登记（2026-11-28 实机验证 P1/P6）', () => {
     // P6：resumeAgentRun 曾全仓零 UI 消费者——「重启后可续跑」只有落盘半截，入口不存在；
     // restoreAgentRuns 只在启动 hydrate 窗口跑，懒加载会话永不重建可续记录。
-    const sub = sourceOf('ai/agent/ai-subagents.js');
-    const view = sourceOf('ai/agent/ai-agent-view.js');
+    const sub = sourceOf('ai/agent/ai-subagents.ts');
+    const view = sourceOf('ai/agent/ai-agent-view.ts');
     const panel = sourceOf('ai/ai-panel.js');
     // ① 视图 extras 注入 + 详情视图按钮
-    assert.ok(sub.includes('resumeAgentRun: (...args) => resumeAgentRun(...args)'),
+    assert.ok(sub.includes('resumeAgentRun: (...args: any[]) => (resumeAgentRun as any)(...args)'),
         'resumeAgentRun 必须注入详情视图 extras');
     assert.ok(view.includes('extras.resumeAgentRun'), '视图必须消费 resumeAgentRun');
     assert.ok(view.includes("resume.className = 'ai-agv-resume hidden'"), '详情视图必须有续跑按钮（默认隐藏）');

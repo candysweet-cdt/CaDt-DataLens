@@ -3,7 +3,7 @@
 // 背景（2026-11-22 用户需求）：设置 → AI → 外部工具 迁为「应用页面」内容区标签页
 // （与使用统计 / 定时任务同族）。迁移形态：
 //   · DOM 常驻 index.html 的 #extcap-park 停靠区（隐藏），mount/unmount 搬进搬出标签页；
-//   · 搬运保持节点身份——ai-mcp-settings.js 启动时按 id 捕获的引用与事件绑定始终有效；
+//   · 搬运保持节点身份——ai-mcp-settings.ts 启动时按 id 捕获的引用与事件绑定始终有效；
 //   · 设置弹层不再有 external-tools 子页；设置目录页「应用页面」一行可直达。
 //
 // 漏接线的代价是**静默降级**——标签页开着却渲染到隐藏停靠区、关标签后 DOM 丢失、
@@ -21,7 +21,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
-const paneSrc = read('src/settings/settings-pane-external-tools.js');
+const paneSrc = read('src/settings/settings-pane-external-tools.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
 const mainSrc = read('src/main.js');
 const uiSrc = read('src/settings/settings-ui.ts');
@@ -43,7 +43,7 @@ test('index.html：设置导航不再有 external-tools 子页，停靠区在设
     assert.ok(parkAt >= 0, 'index.html 必须有 #extcap-park 停靠区（DOM 的常驻位置）');
     assert.ok(dlgAt >= 0 && parkAt > dlgAt,
         '停靠区必须在设置弹层之外（buildSettingsTree 只扫 .settings-pane，停进去会被误索引）');
-    // 停靠区必须带着 MCP 服务器组：那些 id 被 ai-mcp-settings.js 启动时按 id 捕获
+    // 停靠区必须带着 MCP 服务器组：那些 id 被 ai-mcp-settings.ts 启动时按 id 捕获
     for (const id of ['extcap-list', 'extcap-provider', 'extcap-desktop', 'ai-opt-mcp-enabled', 'ai-opt-mcp-add', 'ai-opt-mcp-list', 'ai-opt-mcp-samples', 'ai-opt-mcp-samples-list']) {
         const at = htmlSrc.indexOf('id="' + id + '"');
         assert.ok(at > parkAt, '停靠区必须包含 #' + id + '（ai-mcp-settings / 本模块按 id 捕获）');
@@ -58,8 +58,8 @@ test('index.html：设置导航「应用页面」用 apps 图标（与侧栏活�
 });
 
 test('settings-pane-external-tools.js：mount 搬运停靠区、卸载搬回', () => {
-    assert.ok(/function mount\(root\)/.test(paneSrc), '必须导出 mount(root) 供 appPageMounters 调用');
-    const mountBody = paneSrc.slice(paneSrc.indexOf('function mount(root)'), paneSrc.indexOf('return {mount, renderExternalToolsPane}'));
+    assert.ok(/function mount\(root(?:: any)?\)/.test(paneSrc), '必须导出 mount(root) 供 appPageMounters 调用');
+    const mountBody = paneSrc.slice(paneSrc.indexOf('function mount(root: any)'), paneSrc.indexOf('return {mount, renderExternalToolsPane}'));
     assert.ok(mountBody.includes("getElementById('extcap-park')"),
         'mount/unmount 必须以 #extcap-park 为搬运源（节点身份不变，id 引用与绑定才有效）');
     assert.ok(/return \(\) =>/.test(mountBody), 'mount 必须返回卸载函数（关标签把 DOM 搬回停靠区）');
@@ -71,7 +71,7 @@ test('外部工具页打开时按 mcp.json 渲染 MCP 服务器组（开关 / �
     // 症状（2026-11-22 用户实测）：页面里的总开关显示为关、服务器行与「工具」按钮全无，
     // 点开关像是打开了，重开页面又弹回。根因是该组已迁出设置弹层，refreshSettings()
     // （含 mcpSettingsMod.render()）只在设置页触发，本页 mount 谁都没按配置渲染一次。
-    const mountBody = paneSrc.slice(paneSrc.indexOf('function mount(root)'), paneSrc.indexOf('return {mount, renderExternalToolsPane}'));
+    const mountBody = paneSrc.slice(paneSrc.indexOf('function mount(root: any)'), paneSrc.indexOf('return {mount, renderExternalToolsPane}'));
     assert.ok(/renderMcpSettings\(\)/.test(mountBody),
         'mount 必须触发 ai-panel 的 renderMcpSettings（漏了 = 开关停在 index.html 未勾态、服务器列表空白）');
     assert.ok(/ensureAiPanel/.test(paneSrc),
@@ -104,7 +104,7 @@ test('外部工具页现代化：页头保存反馈 + 能力有效性徽标 + �
     assert.ok(/function capabilityState\(/.test(paneSrc), '能力提示应升级为 capabilityState（徽标 tone + 文案）');
     assert.ok(/statusBadge\(state\.text, state\.tone\)/.test(paneSrc), '能力卡必须渲染有效性徽标');
     // MCP 工具面板：每次重建 panel 节点，消除监听器累积
-    const mcpSrc = read('src/ai/tools/ai-mcp-settings.js');
+    const mcpSrc = read('src/ai/tools/ai-mcp-settings.ts');
     assert.ok(/if \(panel\) panel\.remove\(\);/.test(mcpSrc),
         'renderToolsPanel 必须先移除旧 panel 节点再新建，否则每次叠加一组监听器');
 });
@@ -159,7 +159,7 @@ test('桌面控制：开关即安装 + 进度条 + 工具逐项开关，MCP 列�
     assert.ok(!/writeDesktopServerRow/.test(paneSrc), '旧的两段式写入已删除（安装一步到位）');
     assert.ok(!/runDesktopDoctor/.test(paneSrc), 'doctor 检测按钮已从卡片移除');
     assert.ok(/setDesktopEnabled/.test(paneSrc), '已安装时开关走 setDesktopEnabled（只切 enabled）');
-    const mcpSrc = read('src/ai/tools/ai-mcp-settings.js');
+    const mcpSrc = read('src/ai/tools/ai-mcp-settings.ts');
     assert.ok(/name !== DESKTOP_MCP_SERVER/.test(mcpSrc),
         'MCP 服务器列表必须过滤 windows 行（桌面控制只在自己的卡片里出现）');
 });
@@ -205,10 +205,10 @@ test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式�
     assert.ok(htmlSrc.includes('id="ai-chip-desktop"') && htmlSrc.includes('id="ai-desktop-marquee"'),
         '标题红胶囊与面板顶部跑马灯节点必须在 index.html');
     assert.ok(/ai-marquee/.test(cssSrc) && /ai-chip-desktop/.test(cssSrc), '两套样式必须存在');
-    const defsSrc = read('src/ai/tools/ai-tool-defs.js');
+    const defsSrc = read('src/ai/tools/ai-tool-defs.ts');
     assert.ok(/windows_control_mode: \{/.test(defsSrc), '工具定义必须改名为 windows_control_mode');
     assert.ok(!/windows_desktop: \{/.test(defsSrc), '旧揭示工具定义必须删除');
-    assert.ok(/defaultDesktopControl/.test(read('src/ai/settings/ai-settings-dialog.js')),
+    assert.ok(/defaultDesktopControl/.test(read('src/ai/settings/ai-settings-dialog.ts')),
         '设置页「新会话默认桌面控制」必须接线');
 });
 

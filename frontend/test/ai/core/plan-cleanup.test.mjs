@@ -12,7 +12,7 @@ import {
     planSlugIndex,
     shouldBlockPlanOpen,
 } from '../../../src/ai/core/plan-cleanup.ts';
-import {planFileRelPath} from '../../../src/ai/core/ai-plan-file.js';
+import {planFileRelPath} from '../../../src/ai/core/ai-plan-file.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date(2026, 10, 29, 12, 0, 0).getTime();

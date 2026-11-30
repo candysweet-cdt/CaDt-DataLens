@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
     TEAM_MAIN_KEY, makeMainAgentNode, buildTeamTree, teamAgentStats,
     formatDuration, formatTokens, agentLevelText, agentNodeMeta, taskSnippet, agentTreeText,
-} from '../../../src/ai/group/ai-team-model.js';
+} from '../../../src/ai/group/ai-team-model.ts';
 
 const agent = (key, extra = {}) => ({
     key, toolCallId: key, subId: 'sub-' + key, name: key, state: 'running', startedAt: 0, depth: 1, ...extra,

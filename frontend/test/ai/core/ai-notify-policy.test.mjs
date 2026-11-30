@@ -52,7 +52,7 @@ test('消息中心口径：只有任务完成不记，其余事件一律记', ()
 // 旧流水清理与「不再写完成」必须指向同一个标题：ai-panel 改了完成通知标题，
 // message-center 里的过滤就会静默失效（旧条目留着，看起来像修复没生效）。
 test('消息中心读取时剔除旧的「AI 任务完成」流水，标题与 ai-panel 一致', () => {
-    const center = read('src/shell/message-center.js');
+    const center = read('src/shell/message-center.ts');
     assert.ok(/const LEGACY_DONE_TITLE = 'AI 任务完成';/.test(center), 'message-center 必须保留旧完成条目标题常量');
     assert.ok(/m\.kind === 'success' && m\.title === LEGACY_DONE_TITLE/.test(center),
         '只剔「success + 标题完全相同」的条目，自定义标题的 notify_send 消息不能误删');
@@ -141,7 +141,7 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
         /NotifySystemToast\(title, body, payload, silent\)/.test(read('src/dev/mock-backend.js')),
         'mock-backend 的 NotifySystemToast 必须收 payload 参数');
     assert.ok(
-        /NotifySystemToast\('CaDt-DataLens · 测试通知', '能看到这条，说明系统通知已通。', '', false\)/.test(read('src/ai/settings/ai-settings-dialog.js')),
+        /NotifySystemToast\('CaDt-DataLens · 测试通知', '能看到这条，说明系统通知已通。', '', false\)/.test(read('src/ai/settings/ai-settings-dialog.ts')),
         '设置页测试按钮调用必须带空 payload');
 });
 

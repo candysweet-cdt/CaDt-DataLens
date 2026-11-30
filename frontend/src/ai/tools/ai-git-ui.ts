@@ -3,8 +3,8 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // gitEntryState 为本域私有 let，随域迁入模块；其余依赖引用稳定，经 ctx 注入。
 import {GIT_ACTIONS, OTHER_ACTIONS, buildGitActionPrompt} from './ai-git.ts';
-import {aiTextOf} from '../core/ai-constants.js';
-import {createSessionBusyProbe} from '../session/ai-session-scope.js';
+import {aiTextOf} from '../core/ai-constants.ts';
+import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 
 // 会话对象的最小面（ai-session-store 的会话数据）。
 type GitUiSession = {

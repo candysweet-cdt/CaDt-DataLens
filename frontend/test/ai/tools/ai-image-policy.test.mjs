@@ -10,11 +10,11 @@ import {
     IMAGE_POLICY_CODE,
     normalizeImageLimits,
 } from '../../../src/ai/tools/ai-image-policy.ts';
-import {AI_IMAGE_LIMIT, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_DIM, AI_IMAGE_MAX_INPUT_BYTES} from '../../../src/ai/core/ai-constants.js';
+import {AI_IMAGE_LIMIT, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_DIM, AI_IMAGE_MAX_INPUT_BYTES} from '../../../src/ai/core/ai-constants.ts';
 
 const MB = 1024 * 1024;
 
-// 漂移守卫：ai-constants.js 里仍在实际消费的镜像常量必须与投影默认值一致。
+// 漂移守卫：ai-constants.ts 里仍在实际消费的镜像常量必须与投影默认值一致。
 // 改 Go 的 aiimagepolicy 而忘了同步这里时，这条会红——而不是静默让前端用旧值。
 test('ai-constants 的镜像常量与 DEFAULT_IMAGE_LIMITS 一致（防漂移）', () => {
     assert.equal(AI_IMAGE_LIMIT, DEFAULT_IMAGE_LIMITS.maxImagesPerMessage);

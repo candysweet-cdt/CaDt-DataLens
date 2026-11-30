@@ -11,7 +11,7 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
-const list = read('../../src/ai/session/ai-session-list.js');
+const list = read('../../src/ai/session/ai-session-list.ts');
 const html = read('../../index.html');
 
 function sliceFunction(source, marker, nextMarker = '\n    function ') {

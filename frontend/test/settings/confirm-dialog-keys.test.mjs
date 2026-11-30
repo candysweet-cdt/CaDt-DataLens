@@ -20,11 +20,11 @@ function sliceFunction(source, marker) {
     return next < 0 ? source.slice(start) : source.slice(start, start + marker.length + next);
 }
 
-const writing = read('writing/writing-mode.js');
+const writing = read('writing/writing-mode.ts');
 
 test('openConfirmDialog 接受第 6 参 options，解析 keys 为数组', () => {
     const open = sliceFunction(writing, 'function openConfirmDialog(');
-    assert.match(open, /function openConfirmDialog\(message, action, okLabel, title, variant, options\)/);
+    assert.match(open, /function openConfirmDialog\(message: any, action: any, okLabel: any, title: any, variant: any, options: any\)/);
     assert.match(open, /const rawKeys = options && options\.keys;/);
     assert.match(open, /Array\.isArray\(rawKeys\) \? rawKeys\.slice\(\) : \[rawKeys\]/,
         '字符串和数组都支持，且对数组做拷贝避免外部改动影响');
@@ -33,8 +33,8 @@ test('openConfirmDialog 接受第 6 参 options，解析 keys 为数组', () => 
 
 test('触发键监听在 window 捕获阶段，守卫齐全', () => {
     // 必须 window + capture：弹框时焦点仍在触发它的输入框，冒泡会被它自己的 handler 截断
-    assert.match(writing, /window\.addEventListener\('keydown', \(e\) => \{[\s\S]*?\}, \{capture: true\}\);/);
-    const listener = sliceFunction(writing, "window.addEventListener('keydown', (e) => {");
+    assert.match(writing, /window\.addEventListener\('keydown', \(e: any\) => \{[\s\S]*?\}, \{capture: true\}\);/);
+    const listener = sliceFunction(writing, "window.addEventListener('keydown', (e: any) => {");
     assert.match(listener, /confirmKeys\.length/);
     assert.match(listener, /e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229/, '输入法组词态放行');
     assert.match(listener, /e\.shiftKey \|\| e\.altKey \|\| e\.ctrlKey \|\| e\.metaKey/, '带修饰键不触发');
@@ -59,6 +59,6 @@ test('透传链完整：main.js 包装与补丁视图都转发第 6 参', () => 
     const main = read('main.js');
     const forwards = [...main.matchAll(/(?:confirm:|return) \([^)]*variant, options\) => openConfirmDialog\(message, action, okLabel, title, variant, options\)/g)];
     assert.ok(forwards.length >= 4, `main.js 的透传包装应全部带 options（实际 ${forwards.length} 处）`);
-    const groups = read('editor/editor-groups.js');
-    assert.match(groups, /openConfirmDialog: \(message, action, okLabel, title, variant, options\) => deps\.openConfirmDialog\(message, action, okLabel, title, variant, options\)/);
+    const groups = read('editor/editor-groups.ts');
+    assert.match(groups, /openConfirmDialog: \(message: any, action: any, okLabel: any, title: any, variant: any, options: any\) => deps\.openConfirmDialog\(message, action, okLabel, title, variant, options\)/);
 });

@@ -3,7 +3,7 @@
 // 全局搜索与文件树（createFileIcon 走主题链）显示不一致；现要求两条链同源。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fileIconSpec, setFileIconTheme} from '../../src/core/fileicons.js';
+import {fileIconSpec, setFileIconTheme} from '../../src/core/fileicons.ts';
 
 test('扩展名映射：新建菜单常用类型都有专属图标 id', () => {
     for (const ext of ['md', 'py', 'js', 'json', 'go', 'java', 'csv', 'cpp', 'vue',

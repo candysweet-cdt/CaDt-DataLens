@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
     mcpMergeEnvRows, mcpToolFlags, mcpValidateServerForm, mcpStatusMeta, mcpApplyServerEnabled,
     createAIMcpSettings,
-} from '../../../src/ai/tools/ai-mcp-settings.js';
+} from '../../../src/ai/tools/ai-mcp-settings.ts';
 
 test('mcpMergeEnvRows：留空 = 保持原值（密码框不回显语义）', () => {
     const existing = {GITHUB_TOKEN: 'secret1', HOME: '/home/x'};

@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
-const paneSrc = read('src/settings/activity-pane.js');
+const paneSrc = read('src/settings/activity-pane.ts');
 const mainSrc = read('src/main.js');
 const cssSrc = read('src/style.css');
 const goSrc = readFileSync(fileURLToPath(new URL('../../../internal/activity/activity.go', import.meta.url)), 'utf8');
@@ -31,7 +31,7 @@ test('操作记录应用页：命令栏（防抖搜索）+ 清除筛选 + 刷新
 });
 
 test('操作记录应用页：复合游标 ts+seq 真分页（页码 + 上一页/下一页 + 每页条数）', () => {
-    assert.ok(/function fetchActivityPage\(page\)/.test(paneSrc), '必须按页取数（fetchActivityPage）');
+    assert.ok(/async function fetchActivityPage\(page\?: any\)/.test(paneSrc), '必须按页取数（fetchActivityPage）');
     assert.ok(/query\.beforeTs = cursor\.ts/.test(paneSrc), '第 N>1 页必须带 beforeTs 游标');
     assert.ok(/query\.beforeSeq = cursor\.seq/.test(paneSrc),
         '翻页必须带 beforeSeq（配合 beforeTs 消除同毫秒重复/漏）');

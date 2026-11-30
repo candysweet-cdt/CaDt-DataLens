@@ -12,11 +12,11 @@
 
 import './devtools.css';
 import {el} from '../core/dom.ts';
-import {createSelect, createTextarea, createInput, createCheckbox} from '../core/form-controls.js';
+import {createSelect, createTextarea, createInput, createCheckbox} from '../core/form-controls.ts';
 import {createBadge} from '../core/badge.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
 import {formatFullTime} from '../core/humanize.ts';
-import {formats} from '../core/formats.js';
+import {formats} from '../core/formats.ts';
 import {parseJson} from '../core/json-safe.ts';
 import {parseCronSpec, cronNextTimes} from '../core/cron-next.ts';
 import {REGEX_FLAGS, DEFAULT_MATCH_LIMIT} from '../core/regex-test.ts';

@@ -1,7 +1,7 @@
 // ai-slash.ts：斜杠命令（/context /compact /clear /help /model /export /memory /schedule /skill /plan /init /patch /diff /worktree）
 // 与技能补全：指令固定在前、技能在后分区显示；/技能名 立即发送（只发 skill），/技能名 参数 连原文一起发（生成中由 sendComposerMessage 排队）。
 // slashState 由面板与输入区共享（引用稳定、仅属性级读写），经 ctx 注入。
-import {AI_COMMANDS, aiClamp} from '../core/ai-constants.js';
+import {AI_COMMANDS, aiClamp} from '../core/ai-constants.ts';
 
 // 面板注入的宽 ctx 与命令/技能动态对象，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;

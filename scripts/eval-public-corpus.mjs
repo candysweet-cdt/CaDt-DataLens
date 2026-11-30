@@ -11,7 +11,7 @@
 import {readdirSync, readFileSync, existsSync, statSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {lcDequantize, lcExtractDims, lcScore, LC_FEATURES} from '../frontend/src/ai/security/ai-local-classifier.js';
+import {lcDequantize, lcExtractDims, lcScore, LC_FEATURES} from '../frontend/src/ai/security/ai-local-classifier.ts';
 import {LOCAL_CLASSIFIER_THRESHOLDS} from '../frontend/src/ai/security/ai-permissions.ts';
 import {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS} from '../frontend/src/ai/security/local-classifier-weights.mjs';
 

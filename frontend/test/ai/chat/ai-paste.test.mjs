@@ -11,7 +11,7 @@ import {
 } from '../../../src/ai/chat/ai-paste.ts';
 
 // 粘贴附件带预览标记：输入区 chip / 已发送卡片据此点开只读预览（源码接线护栏）。
-const composerSrc = readFileSync(new URL('../../../src/ai/chat/ai-composer.js', import.meta.url), 'utf8');
+const composerSrc = readFileSync(new URL('../../../src/ai/chat/ai-composer.ts', import.meta.url), 'utf8');
 
 test('两档模式白名单与归一化（存量 collapse 回落 off）', () => {
     assert.deepEqual(AI_PASTE_MODES, ['off', 'attachment']);
@@ -90,7 +90,7 @@ test('粘贴转附件带 source=previewKind 标记，供 chip / 卡片点开只�
     assert.match(composerSrc, /content: pasteFileAttachmentText\(path, value\.length, countPasteLines\(value\)\)/);
     assert.match(composerSrc, /source: 'paste',\s*previewKind: 'text',/);
     // 输入区 file chip 绑定点击预览
-    assert.match(composerSrc, /onFileClick: \(item\) => openAttachmentDoc && openAttachmentDoc\(item\)/);
+    assert.match(composerSrc, /onFileClick: \(item: any\) => openAttachmentDoc && openAttachmentDoc\(item\)/);
 });
 
 test('落盘附件说明与超长占位：都写明字符数与路径', () => {

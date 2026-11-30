@@ -8,7 +8,7 @@
 // 刻意**不**合并的「同形不同义」（数值相同也各留各的）：
 //   - `settings/activity-pane.js` 的 ACTIVITY_PAGE_SIZES 上限 500：那是**操作记录**分页的
 //     limit，不是 DB 结果行数；
-//   - `ai-wipeguard.js` 的 WIPEGUARD_FINGERPRINT_INTERVAL_MS（10 分钟）：指纹周期校准，
+//   - `ai-wipeguard.ts` 的 WIPEGUARD_FINGERPRINT_INTERVAL_MS（10 分钟）：指纹周期校准，
 //     与快照节拍数值相同但语义不同；
 //   - `plugin-ai-providers.js` 的 AI_PROVIDER_MAX_MODELS（50）：单个插件的模型条数上限，
 //     与 Go 侧 aiMaxModels（500，全局模型条目上限）不是一件事。
@@ -19,12 +19,12 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {AI_SHELL_TIMEOUT_DEFAULT_MS, AI_SHELL_TIMEOUT_MAX_MS, AI_SESSION_READ_LIMIT, AI_WRITE_LIMIT, AI_PATCH_LIMIT,
-    AI_IMAGE_MAX_BASE64, AI_VIDEO_LIMIT, AI_VIDEO_MAX_INPUT_BYTES, AI_VIDEO_MAX_BASE64} from '../../src/ai/core/ai-constants.js';
-import {MCP_TIMEOUT_MAX_MS} from '../../src/ai/tools/ai-mcp-settings.js';
-import {AI_PROVIDER_MAX_HEADERS, AI_PROVIDER_MAX_BODY_KEYS, AI_PROVIDER_MAX_BODY_BYTES} from '../../src/shell/plugin-ai-providers.js';
-import {WORKTREE_PATCH_LIMIT} from '../../src/ai/tools/ai-worktree.js';
-import {SEARCH_DEFAULT_LIMIT, SEARCH_HARD_LIMIT} from '../../src/ai/tools/ai-search-advanced.js';
-import {WIPEGUARD_SNAPSHOT_INTERVAL_MS} from '../../src/ai/security/ai-wipeguard.js';
+    AI_IMAGE_MAX_BASE64, AI_VIDEO_LIMIT, AI_VIDEO_MAX_INPUT_BYTES, AI_VIDEO_MAX_BASE64} from '../../src/ai/core/ai-constants.ts';
+import {MCP_TIMEOUT_MAX_MS} from '../../src/ai/tools/ai-mcp-settings.ts';
+import {AI_PROVIDER_MAX_HEADERS, AI_PROVIDER_MAX_BODY_KEYS, AI_PROVIDER_MAX_BODY_BYTES} from '../../src/shell/plugin-ai-providers.ts';
+import {WORKTREE_PATCH_LIMIT} from '../../src/ai/tools/ai-worktree.ts';
+import {SEARCH_DEFAULT_LIMIT, SEARCH_HARD_LIMIT} from '../../src/ai/tools/ai-search-advanced.ts';
+import {WIPEGUARD_SNAPSHOT_INTERVAL_MS} from '../../src/ai/security/ai-wipeguard.ts';
 import {DB_ROW_DEFAULT, DB_ROW_MAX} from '../../src/db/db-model.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); // 仓库根

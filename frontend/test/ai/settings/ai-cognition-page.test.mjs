@@ -19,7 +19,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const mainSrc = read('src/main.js');
 const navSrc = read('src/app-pages/app-pages-nav.ts');
-const pageSrc = read('src/ai/settings/ai-cognition-page.js');
+const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
 const cssSrc = read('src/style.css');
 const mockSrc = read('src/dev/mock-backend.js');
@@ -55,7 +55,7 @@ test('main.js：挂载器登记 cognition，工厂 deps 完整', () => {
         'appPageMounters 必须登记 cognition，且每标签新建实例并传绑定根（漏了 = 标签页只显示「界面尚未就绪」）');
     assert.ok(/function makeCognitionPage\(workspaceRoot\)/.test(mainSrc),
         '认知索引要用工厂（每标签一实例），不能共用单例——模块内部有 hostEl / snapshot 等模块级状态');
-    assert.ok(/import \{createAICognitionPage\} from '\.\/ai\/settings\/ai-cognition-page\.js';/.test(mainSrc),
+    assert.ok(/import \{createAICognitionPage\} from '\.\/ai\/settings\/ai-cognition-page\.ts';/.test(mainSrc),
         'main.js 必须导入 createAICognitionPage');
     assert.ok(/get openCognitionSettings\(\)/.test(mainSrc) && /getElementById\('ai-opt-cognition'\)/.test(mainSrc),
         '「去设置开启」CTA 必须定位到 AI 页的认知开关行（openSettingsAtRow 先例）');
@@ -100,7 +100,7 @@ test('main.js：settings-changed 用 payload 权威值 + lastCog 基线判翻转
 });
 
 test('页面模块：mount/unmount 对称、数据走 CognitionRead/CognitionStatus', () => {
-    assert.ok(/export function createAICognitionPage\(deps\)/.test(pageSrc), '必须是 factory + deps 注入形态');
+    assert.ok(/export function createAICognitionPage\(deps\?: any\)/.test(pageSrc), '必须是 factory + deps 注入形态');
     const mountBody = pageSrc.slice(pageSrc.indexOf('function mount(host'), pageSrc.indexOf('function refresh()'));
     assert.ok(/host\.classList\.add\('cog-root'\)/.test(mountBody), 'mount 必须给宿主加 .cog-root（纵向节奏）');
     assert.ok(/hostEl\.classList\.remove\('cog-root'\)/.test(pageSrc), '卸载必须移除 .cog-root（对称契约）');
@@ -140,7 +140,7 @@ test('页面模块：205 条列表要前端分页，不能一次铺开', () => {
     assert.ok(/function pageFoot\(/.test(pageSrc) && /第 ' \+ page \+ '\/'/.test(pageSrc), '必须有分页页脚（共 N 条 · 第 x/y 页）');
     assert.ok(/function repaintCurrent\(/.test(pageSrc), '翻页要能按当前视图（概览/搜索）重绘');
     // 切换搜索 / chips / 刷新都要把页码归 1，否则翻到第 5 页后搜索显示空页
-    assert.ok(/function onSearch\(v, resetPage = true\)/.test(pageSrc) && /if \(resetPage\) page = 1/.test(pageSrc),
+    assert.ok(/function onSearch\(v\?: any, resetPage: any = true\)/.test(pageSrc) && /if \(resetPage\) page = 1/.test(pageSrc),
         '新搜索必须归位页码，翻页重绘传 false 保留');
     assert.ok(/chipsValue = v; page = 1/.test(pageSrc), 'chips 切换必须归位页码');
     assert.ok(/const seq = \+\+loadSeq;\s*page = 1/.test(pageSrc), 'reload 必须归位页码');

@@ -4,7 +4,7 @@
 // 超过 10 万字符必被内核以 too_long 拒发，只能落盘转附件。
 // 配套测试：test/ai/chat/ai-paste.test.mjs。
 
-import {AI_CHAT_INPUT_LIMIT} from '../core/ai-constants.js';
+import {AI_CHAT_INPUT_LIMIT} from '../core/ai-constants.ts';
 
 // 超过该字符数才进入特殊分派（严格大于）。与调研 codex 口径一致。
 export const LARGE_PASTE_CHAR_THRESHOLD = 1000;

@@ -6,7 +6,7 @@ import {flattenAgentTree} from '../agent/ai-agent-tree.ts';
 import {
     TEAM_MAIN_KEY, makeMainAgentNode, buildTeamTree, teamAgentStats,
     agentNodeMeta, taskSnippet,
-} from './ai-team-model.js';
+} from './ai-team-model.ts';
 
 // 宿主注入的动态对象（面板闭包里的主代理信息 / agent 节点 / deps），逐字段收窄。
 type Dict = Record<string, any>;

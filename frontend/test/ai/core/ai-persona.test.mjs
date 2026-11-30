@@ -4,7 +4,7 @@ import {
     AI_PERSONA_NAME_DEFAULTS, AI_PERSONA_TANGERINE, PERSONA_GUARD_DATA, PERSONA_GUARD_INSTRUCTION,
     PERSONA_INSTRUCTION_MAX, PERSONA_NAME_MAX, PERSONA_TEXT_MAX, REPLY_STYLES,
     escapeXmlText, normalizePersona, personaSegments, resolveAssistantName, styleOf,
-} from '../../../src/ai/core/ai-persona.js';
+} from '../../../src/ai/core/ai-persona.ts';
 
 test('normalizePersona：缺字段 / 非法入参回落到默认态', () => {
     for (const raw of [undefined, null, 0, 'x', []]) {

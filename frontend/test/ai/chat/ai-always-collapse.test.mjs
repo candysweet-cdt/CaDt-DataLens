@@ -94,7 +94,7 @@ test('接线：main.js 默认关 + 存量归一', () => {
 test('接线：设置页开关四处齐全', () => {
     const html = read('index.html');
     const panel = read('src/ai/ai-panel.js');
-    const dialog = read('src/ai/settings/ai-settings-dialog.js');
+    const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(html, /id="ai-opt-always-collapse"/, '设置页缺少开关 DOM');
     assert.match(panel, /alwaysCollapse:\s*document\.getElementById\('ai-opt-always-collapse'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.alwaysCollapse\.checked = settings\.aiAlwaysCollapse === true/, '缺回填');
@@ -123,6 +123,6 @@ test('边界值：undefined/null 输入安全回落，不抛错', () => {
 });
 
 test('接线：ai-tool-cards 思考块判定走纯函数', () => {
-    const code = read('src/ai/tools/ai-tool-cards.js');
+    const code = read('src/ai/tools/ai-tool-cards.ts');
     assert.match(code, /answerThinkingDefaultCollapsed\(/, '回答气泡内思考块未走纯函数判定');
 });

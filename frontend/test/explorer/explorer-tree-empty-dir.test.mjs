@@ -19,7 +19,7 @@ import {fileURLToPath} from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const readSrc = (rel) => readFileSync(join(here, '..', '..', rel), 'utf8');
-const src = readSrc('src/explorer/explorer.js');
+const src = readSrc('src/explorer/explorer.ts');
 
 function fnBody(srcText, signature, indent = '    ') {
     const start = srcText.indexOf(signature);
@@ -30,28 +30,28 @@ function fnBody(srcText, signature, indent = '    ') {
 }
 
 test('treeRow：空目录渲染 spacer 占位，不显示展开箭头（设计口径）', () => {
-    const body = fnBody(src, 'function treeRow(node)');
+    const body = fnBody(src, 'function treeRow(node: any)');
     assert.match(body, /const emptyDir = isEmptyDirNode\(node\);/);
     assert.match(body, /emptyDir\s*\n\s*\? el\('span', 'sb-chev-spacer'\)/, '空目录用 spacer 替代箭头');
     assert.ok(body.includes('node.isDir && !emptyDir'), '只有非空目录才画箭头');
 });
 
 test('loadNode / mergeChildren：读到空目录强制折叠回收起态（设计口径）', () => {
-    const body = fnBody(src, 'async function loadNode(node, seq)');
+    const body = fnBody(src, 'async function loadNode(node: any, seq: any)');
     assert.ok(body.includes('if (!node.children.length) node.expanded = false;'),
         '空目录读完必须折叠，配合 spacer 收掉箭头');
     assert.ok(src.includes('if (!next.length && node.expanded)'), 'mergeChildren 差量刷新同样强制折叠');
 });
 
 test('appendTreeRows：首次加载不渲染「加载中…」占位行，重载保留', () => {
-    const body = fnBody(src, 'function appendTreeRows(node, parent)');
+    const body = fnBody(src, 'function appendTreeRows(node: any, parent: any)');
     assert.ok(body.includes("if (node.children.length) box.appendChild(statusRow('加载中…'));"),
         'loading 分支以 children.length 为开关：无子行（首次加载）不渲染，杜绝占位行出现又消失');
     assert.ok(!body.includes("'空文件夹'"), '不引入空目录占位行（设计口径：空目录收起、无箭头）');
 });
 
 test('primeCreatedDir：新建目录立即真实读一次，按已加载空目录落树', () => {
-    const body = fnBody(src, 'async function primeCreatedDir(path)');
+    const body = fnBody(src, 'async function primeCreatedDir(path: any)');
     assert.ok(body.includes('node.expanded = false;'), '先按收起态落树');
     assert.match(body, /if \(!node \|\| !node\.isDir \|\| node\.loaded\) return false;/, '只 prime 未加载的目录节点');
     assert.ok(body.includes('await loadNode(node, treeSeq);'), '走 loadNode 真读磁盘，不合成假空节点');
@@ -59,7 +59,7 @@ test('primeCreatedDir：新建目录立即真实读一次，按已加载空目�
 });
 
 test('接线：explorer-ops 新建目录（含撤销重做）后调用 primeCreatedDir', () => {
-    const ops = readSrc('src/explorer/explorer-ops.js');
+    const ops = readSrc('src/explorer/explorer-ops.ts');
     assert.match(ops, /if \(isDir\) await deps\.explorer\.primeCreatedDir\(target\);/,
         'onSubmit 创建目录后要 prime');
     assert.match(ops, /if \(isDir\) await deps\.explorer\.primeCreatedDir\(created\);/,

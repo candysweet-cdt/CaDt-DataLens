@@ -3,7 +3,7 @@
 // 真 AI 传输（SSE / 看门狗 / 重试）不在单测面内，靠 G2/G3 手工验收。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIGroupRuntime} from '../../../src/ai/group/ai-group-runtime.js';
+import {createAIGroupRuntime} from '../../../src/ai/group/ai-group-runtime.ts';
 
 function makeBackend() {
     const groups = new Map();

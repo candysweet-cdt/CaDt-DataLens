@@ -115,7 +115,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 test('只读审阅：只有文件卡 / hunk，没有预检状态与应用入口', async () => {
     installDom();
-    const {showPatchView, patchViewSnapshot, setPatchTargetRoot, repreviewPatchView} = await import('../../src/editor/patch-view.js');
+    const {showPatchView, patchViewSnapshot, setPatchTargetRoot, repreviewPatchView} = await import('../../src/editor/patch-view.ts');
     const doc = {
         name: '本轮改动审阅 — 1 个文件.diff',
         format: {patch: true},
@@ -153,7 +153,7 @@ test('只读审阅：只有文件卡 / hunk，没有预检状态与应用入口'
 
 test('普通 .patch 视图仍保留应用 / 撤销 / 重新预检', async () => {
     installDom();
-    const {showPatchView, patchViewSnapshot} = await import('../../src/editor/patch-view.js');
+    const {showPatchView, patchViewSnapshot} = await import('../../src/editor/patch-view.ts');
     const doc = {
         name: 'fix.patch',
         path: 'D:/fix.patch',
@@ -178,7 +178,7 @@ test('普通 .patch 视图仍保留应用 / 撤销 / 重新预检', async () => 
 
 test('审阅文档内容为空时不调用后端解析，只显示说明', async () => {
     installDom();
-    const {showPatchView} = await import('../../src/editor/patch-view.js');
+    const {showPatchView} = await import('../../src/editor/patch-view.ts');
     let calls = 0;
     const doc = {
         name: '本轮改动审阅 — 1 个文件.diff',
@@ -198,7 +198,7 @@ test('审阅文档内容为空时不调用后端解析，只显示说明', async
 
 test('撤销走统一确认弹窗，不再「点两次按钮」就地确认', async () => {
     installDom();
-    const {showPatchView} = await import('../../src/editor/patch-view.js');
+    const {showPatchView} = await import('../../src/editor/patch-view.ts');
     const doc = {
         name: 'fix.patch',
         path: 'D:/fix.patch',

@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
 const mainSrc = read('main.js');
-const wmSrc = read('writing/writing-mode.js');
+const wmSrc = read('writing/writing-mode.ts');
 const dialogsSrc = read('settings/settings-dialogs.ts');
 const scopeSrc = read('core/event-scope.ts');
 
@@ -47,9 +47,9 @@ test('三按钮回调：退出走 ForceQuitAll，托盘走 MinimizeToTray，不�
 });
 
 test('openCloseConfirmDialog 与家族栈：独立函数、三回调、入栈', () => {
-    const body = sliceTo(wmSrc, 'function openCloseConfirmDialog(', 'function submitCloseConfirm(');
+    const body = sliceTo(wmSrc, 'function openCloseConfirmDialog(detailText: any, handlers: any)', 'function submitCloseConfirm(');
     assert.match(body, /openDialogEl\(/, '对话框必须经 openDialogEl 进 overlay-stack 家族');
-    assert.match(wmSrc, /function submitCloseConfirm\(choice\)/, '缺统一收口函数');
+    assert.match(wmSrc, /function submitCloseConfirm\(choice: any\)/, '缺统一收口函数');
     // 家族清单三处都要含 closeConfirm（familyDlgList / openDialogEl 隐藏兄弟 / closeTopDialog）
     assert.equal((dialogsSrc.match(/elsDialogs\.closeConfirm/g) || []).length >= 4, true,
         'closeConfirm 必须进对话框家族的清单/隐藏/收口');

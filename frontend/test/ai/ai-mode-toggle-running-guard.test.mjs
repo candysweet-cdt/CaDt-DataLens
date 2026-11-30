@@ -10,7 +10,7 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
-const worktree = read('../../src/ai/tools/ai-worktree.js');
+const worktree = read('../../src/ai/tools/ai-worktree.ts');
 const css = read('../../src/style.css');
 
 function sliceFunction(source, marker) {

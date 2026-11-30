@@ -6,21 +6,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildActionApprovalSpec} from '../../src/ai/security/ai-action-specs.js';
+import {buildActionApprovalSpec} from '../../src/ai/security/ai-action-specs.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const main = read('../../src/main.js');
-// appAction* 已拆到 shell/app-action-context.js（超线治理第 3 批）
-const appAction = read('../../src/shell/app-action-context.js');
+// appAction* 已拆到 shell/app-action-context.ts（超线治理第 3 批）
+const appAction = read('../../src/shell/app-action-context.ts');
 const panel = read('../../src/ai/ai-panel.js');
-const constants = read('../../src/ai/core/ai-constants.js');
-const store = read('../../src/ai/session/ai-session-store.js');
+// 技能表文案已迁 app-action-catalog.ts（tool-action-registry P2），清单断言跟过去。
+const constants = read('../../src/ai/core/app-action-catalog.ts');
+const store = read('../../src/ai/session/ai-session-store.ts');
 
 test('三处清单都登记了 adopt_browser_tab', () => {
-    assert.ok(constants.includes("'- adopt_browser_tab {"), '技能表要下发动作，模型才知道能用');
-    // APP_ACTIONS 已迁 shell/app-action-context.js（tool-action-registry P2），登记断言跟过去
+    assert.ok(constants.includes("name: 'adopt_browser_tab'"), '技能表要下发动作，模型才知道能用');
+    // APP_ACTIONS 已迁 shell/app-action-context.ts（tool-action-registry P2），登记断言跟过去
     assert.ok(/'open_browser_tab', 'close_browser_tab', 'adopt_browser_tab'/.test(appAction),
-        'APP_ACTIONS 要登记（shell/app-action-context.js）');
+        'APP_ACTIONS 要登记（shell/app-action-context.ts）');
     assert.ok(main.includes("case 'adopt_browser_tab':"), 'runAppAction 要有执行分支');
 });
 
@@ -79,15 +80,15 @@ test('ensureBrowserTab 惰性重建时清除接管态', () => {
 });
 
 test('get_state 的浏览器标签暴露精确定位字段', () => {
-    const start = appAction.indexOf('function appActionDocInfo(doc)');
+    const start = appAction.indexOf('function appActionDocInfo(doc: any)');
     assert.ok(start > 0, '找不到 appActionDocInfo');
     const body = appAction.slice(start, start + 700);
-    assert.ok(body.includes('info.browserUrl'), '暴露 URL 供定位');
-    assert.ok(body.includes('info.browserTabId'), '暴露 id 供精确定位');
+    assert.ok(/info(?:\s+as\s+any)?\)?\.browserUrl/.test(body), '暴露 URL 供定位');
+    assert.ok(/info(?:\s+as\s+any)?\)?\.browserTabId/.test(body), '暴露 id 供精确定位');
 });
 
 test('浏览器标签定位辅助存在且四选一', () => {
-    const start = appAction.indexOf('function appActionFindBrowserDoc(ref)');
+    const start = appAction.indexOf('function appActionFindBrowserDoc(ref: any)');
     assert.ok(start > 0, '找不到定位辅助函数');
     const body = appAction.slice(start, start + 900);
     for (const key of ['r.id', 'r.name', 'r.url', 'r.index']) {

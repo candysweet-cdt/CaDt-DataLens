@@ -5,9 +5,9 @@
 // **能与主对话并排的旁路**——历史用同一套深拷贝快照（forkMessages），但落在内容区标签页，
 // 面板继续显示主对话；结论靠「带回主对话」送回母会话的信箱（复用 ai-agent-notices 的注入通道）。
 // `sideOf` 不嵌套（§4.9.3）：从支线再开支线时归到同一个母会话，永远只有一层。
-import {aiTextOf} from '../core/ai-constants.js';
+import {aiTextOf} from '../core/ai-constants.ts';
 import {forkMessages, forkSettings} from '../session/ai-session-fork.ts';
-import {isUnboundSession} from '../session/ai-session-scope.js';
+import {isUnboundSession} from '../session/ai-session-scope.ts';
 
 // 会话对象的最小面（ai-session-store 的会话数据；sideOf 是支线元数据）。
 type SideChatSession = {

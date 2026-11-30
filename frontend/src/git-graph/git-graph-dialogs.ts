@@ -6,7 +6,7 @@
 // 写操作是用户主动 UI 动作：走只读锁（调用方把关），不涉 AI 审批链。
 import {iconSvg} from '../core/icons.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
-import {createInput, createSwitch} from '../core/form-controls.js';
+import {createInput, createSwitch} from '../core/form-controls.ts';
 
 // git-graph 主模块下发的上下文（真实构造见 git-graph.js createGitGraph，getter 转发）。
 type GitGraphDialogsCtx = {

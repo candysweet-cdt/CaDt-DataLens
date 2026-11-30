@@ -5,8 +5,8 @@
 // deps：sessions（活引用 getter）/ currentSession / sessionWorkspacePath / logActivity /
 // persistSessions / renderSessionList / flash / showNameDialog（可空，回落 window.prompt）/
 // askConfirm。
-import {normalizeSessionGroup, resolveSessionGroupName} from './ai-session-store.js';
-import {workspaceKey as aiWorkspaceKey} from './ai-session-scope.js';
+import {normalizeSessionGroup, resolveSessionGroupName} from './ai-session-store.ts';
+import {workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
 
 type AISessionGroupSession = {
     id: string;

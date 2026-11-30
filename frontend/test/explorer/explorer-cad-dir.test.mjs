@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {isCadDirEntry, visibleTreeEntries} from '../../src/explorer/explorer.js';
+import {isCadDirEntry, visibleTreeEntries} from '../../src/explorer/explorer.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const readSrc = (rel) => readFileSync(join(here, '..', '..', rel), 'utf8');
@@ -40,11 +40,11 @@ test('visibleTreeEntries：showCadDir=false 且根节点才在根层隐藏 .cadt
 });
 
 test('explorer.js：列表跳过表不含 .cadt，setShowCadDir 同步增删并对外导出', () => {
-    const src = readSrc('src/explorer/explorer.js');
+    const src = readSrc('src/explorer/explorer.ts');
     assert.match(src, /const LIST_SKIP_DIRS = new Set\(\[[^\]]*\]\)/);
     const listLine = src.match(/const LIST_SKIP_DIRS = new Set\((.*?)\);/)[1];
     assert.ok(!listLine.includes("'.cadt'"), '列表跳过表不应写死 .cadt（默认显示）');
-    assert.match(src, /function setShowCadDir\(next\)[\s\S]*?LIST_SKIP_DIRS\.(delete|add)\('\.cadt'\)/);
+    assert.match(src, /function setShowCadDir\(next: any\)[\s\S]*?LIST_SKIP_DIRS\.(delete|add)\('\.cadt'\)/);
     assert.match(src, /setShowCadDir,\s*\n\s*};/, 'setShowCadDir 必须在返回对象里导出');
 });
 
