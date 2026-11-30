@@ -9,7 +9,7 @@ import {
     findSkillBySlashToken,
     slashScrollDelta,
     slashSkillInvocation,
-} from '../../../src/ai/chat/ai-slash.js';
+} from '../../../src/ai/chat/ai-slash.ts';
 
 const SKILLS = [
     {name: 'app-error-log', source: 'workspace-agents', description: '查询生产库错误记录'},

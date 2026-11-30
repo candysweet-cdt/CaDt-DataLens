@@ -1,23 +1,26 @@
-// ai-slash.js：斜杠命令（/context /compact /clear /help /model /export /memory /schedule /skill /plan /init /patch /diff /worktree）
+// ai-slash.ts：斜杠命令（/context /compact /clear /help /model /export /memory /schedule /skill /plan /init /patch /diff /worktree）
 // 与技能补全：指令固定在前、技能在后分区显示；/技能名 立即发送（只发 skill），/技能名 参数 连原文一起发（生成中由 sendComposerMessage 排队）。
 // slashState 由面板与输入区共享（引用稳定、仅属性级读写），经 ctx 注入。
 import {AI_COMMANDS, aiClamp} from '../core/ai-constants.js';
 
+// 面板注入的宽 ctx 与命令/技能动态对象，统一用 Dict 承载，逐字段收窄。
+type Dict = Record<string, any>;
+
 // ---------- 纯函数（测试见 frontend/test/ai/ai-slash.test.mjs） ----------
 
 // 指令按前缀过滤（历史口径）；技能名用 includes（/err 也能命中 app-error-log）；均大小写不敏感
-export function filterSlashCommands(commands, query) {
+export function filterSlashCommands(commands: Dict[], query: unknown): Dict[] {
     const q = String(query || '').toLowerCase();
-    return commands.filter((cmd) => cmd.name.slice(1).toLowerCase().startsWith(q));
+    return commands.filter((cmd: Dict) => cmd.name.slice(1).toLowerCase().startsWith(q));
 }
 
-export function filterSlashSkills(skills, query) {
+export function filterSlashSkills(skills: Dict[], query: unknown): Dict[] {
     const q = String(query || '').toLowerCase();
-    return skills.filter((skill) => String(skill.name || '').toLowerCase().includes(q));
+    return skills.filter((skill: Dict) => String(skill.name || '').toLowerCase().includes(q));
 }
 
 // 提取「/技能名」之后的参数文本；首 token 与技能名大小写不敏感比对，不匹配返回空串
-export function extractSlashArgs(text, skillName) {
+export function extractSlashArgs(text: unknown, skillName: unknown): string {
     const trimmed = String(text || '').trim();
     const firstToken = trimmed.split(/\s+/)[0] || '';
     if (firstToken.toLowerCase() !== '/' + String(skillName || '').toLowerCase()) return '';
@@ -29,7 +32,7 @@ export function extractSlashArgs(text, skillName) {
 // 带参数 → textToSend 为原文（/技能名 参数），连同 skill 附件一起发。
 // 对齐主流 harness（dsh / opencode / cline / codex / pi / ZCode）「选中即作为本轮请求」的语义，
 // 不再让用户「继续输入需求 / 等下一轮」。
-export function slashSkillInvocation(text, skillName) {
+export function slashSkillInvocation(text: unknown, skillName: unknown): {args: string, textToSend: string} {
     const args = extractSlashArgs(text, skillName);
     return {args, textToSend: args ? String(text || '').trim() : ''};
 }
@@ -37,7 +40,7 @@ export function slashSkillInvocation(text, skillName) {
 // 选中项滚动跟随的增量（纯函数，可单测）：row 完全在 box 内返回 0；
 // 露在可视区上方返回负增量（贴顶对齐）、露在下方返回正增量（贴底对齐）。
 // 口径同 explorer.js 的「nearest」——不用 scrollIntoView，避免连带滚动祖先容器。
-export function slashScrollDelta(box, row) {
+export function slashScrollDelta(box: DOMRect | null | undefined, row: DOMRect | null | undefined): number {
     if (!box || !row) return 0;
     if (row.top < box.top) return row.top - box.top;
     if (row.bottom > box.bottom) return row.bottom - box.bottom;
@@ -45,7 +48,7 @@ export function slashScrollDelta(box, row) {
 }
 
 // 「/技能名」按首 token 精确命中（去掉前导 /，大小写不敏感）；不命中返回 null
-export function findSkillBySlashToken(skills, token) {
+export function findSkillBySlashToken(skills: Dict[] | null | undefined, token: unknown): Dict | null {
     const name = String(token || '').trim().replace(/^\/+/, '').toLowerCase();
     if (!name) return null;
     for (const skill of skills || []) {
@@ -54,7 +57,7 @@ export function findSkillBySlashToken(skills, token) {
     return null;
 }
 
-export function createAISlash(ctx) {
+export function createAISlash(ctx: Dict) {
     const el = ctx.el;
     const slashState = ctx.slashState;
     const positionOverlays = ctx.positionOverlays;
@@ -87,19 +90,19 @@ export function createAISlash(ctx) {
     // 就被永久漏掉——补全与 /技能名 判未知命令，而 skill_use / /skill / 技能菜单走
     // listSkills(true) 强扫又能加载。TTL 与面板缓存同口径，另给显式 invalidateSkills。
     const SKILLS_TTL_MS = 5000;
-    let skillsCache = null;
+    let skillsCache: Dict[] | null = null;
     let skillsAt = 0;
-    let skillsPromise = null;
+    let skillsPromise: Promise<Dict[]> | null = null;
     let renderSeq = 0;
 
     // 尽力而为：技能列表读不到就不显示技能区，指令补全不受影响
-    function refreshSkills(force) {
+    function refreshSkills(force?: boolean): Promise<Dict[]> {
         if (skillsPromise) return skillsPromise;
         skillsPromise = Promise.resolve()
             .then(() => listSkills(force === true))
-            .then((skills) => { skillsCache = skills; skillsAt = Date.now(); return skills; })
+            .then((skills: Dict[]) => { skillsCache = skills; skillsAt = Date.now(); return skills; })
             .catch(() => { skillsCache = skillsCache || []; skillsAt = Date.now(); return skillsCache; })
-            .then((skills) => { skillsPromise = null; return skills; });
+            .then((skills: Dict[]) => { skillsPromise = null; return skills; });
         return skillsPromise;
     }
 
@@ -107,13 +110,13 @@ export function createAISlash(ctx) {
         return !!skillsCache && Date.now() - skillsAt < SKILLS_TTL_MS;
     }
 
-    function ensureSkills() {
+    function ensureSkills(): Promise<Dict[] | null> {
         if (skillsFresh()) return Promise.resolve(skillsCache);
         return refreshSkills(false);
     }
 
     // 技能管理里新建 / 启停 / 改名后由面板调用：清空缓存立即重扫
-    function invalidateSkills() {
+    function invalidateSkills(): Promise<Dict[] | null> {
         skillsCache = null;
         skillsAt = 0;
         return ensureSkills();
@@ -131,11 +134,11 @@ export function createAISlash(ctx) {
         }
     }
 
-    function commandEntry(cmd) {
+    function commandEntry(cmd: Dict): Dict {
         return {type: 'command', name: cmd.name, desc: cmd.desc};
     }
 
-    function skillEntry(skill) {
+    function skillEntry(skill: Dict): Dict {
         return {
             type: 'skill',
             name: '/' + skill.name,
@@ -145,15 +148,15 @@ export function createAISlash(ctx) {
     }
 
     // 只换 selected 高亮，不动 DOM 结构（方向键 / 鼠标悬停共用）
-    function syncSelectedClass() {
+    function syncSelectedClass(): void {
         if (!el.slash) return;
-        el.slash.querySelectorAll('.ai-slash-item').forEach((row) => {
-            row.classList.toggle('selected', Number(row.dataset.aiSlashIndex) === slashState.index);
+        el.slash.querySelectorAll('.ai-slash-item').forEach((row: Element) => {
+            row.classList.toggle('selected', Number((row as HTMLElement).dataset.aiSlashIndex) === slashState.index);
         });
     }
 
     // 让选中项留在可视区：容器自己滚（.ai-slash 是 max-height + overflow:auto 的滚动容器）
-    function scrollSelectedIntoView() {
+    function scrollSelectedIntoView(): void {
         const list = el.slash;
         if (!list) return;
         const selected = list.querySelector('.ai-slash-item.selected');
@@ -166,7 +169,7 @@ export function createAISlash(ctx) {
     // 重建（updateSlash → renderSlash 的 innerHTML=''）会把 scrollTop 归零，
     // 选中项一离开首屏就跑到可视区外——这正是「方向键选中了但滚轮不跟」的根因。
     // 列表内容只由输入框文本决定，value 没变时切高亮与重建等价。
-    function moveSlashSelection(delta) {
+    function moveSlashSelection(delta: number): boolean {
         if (!slashState.open || !slashState.items.length) return false;
         slashState.index = aiClamp(slashState.index + delta, 0, slashState.items.length - 1);
         syncSelectedClass();
@@ -174,7 +177,7 @@ export function createAISlash(ctx) {
         return true;
     }
 
-    function renderSlash(items) {
+    function renderSlash(items: Dict[]): void {
         if (!items.length) {
             hideSlash();
             return;
@@ -184,7 +187,7 @@ export function createAISlash(ctx) {
         slashState.open = true;
         el.slash.innerHTML = '';
         let headerPlaced = false;
-        items.forEach((entry, index) => {
+        items.forEach((entry: Dict, index: number) => {
             // 分区标题放在第一个技能条目前：指令固定在前、技能在后
             if (entry.type === 'skill' && !headerPlaced) {
                 headerPlaced = true;
@@ -221,7 +224,7 @@ export function createAISlash(ctx) {
         positionOverlays();
     }
 
-    function updateSlash() {
+    function updateSlash(): void {
         if (!el.slash || !el.input) return;
         const value = el.input.value;
         if (!value.startsWith('/') || value.includes(' ') || value.includes('\n')) {
@@ -242,7 +245,7 @@ export function createAISlash(ctx) {
         const seq = ++renderSeq;
         ensureSkills().then((skills) => {
             if (seq !== renderSeq || !el.input || el.input.value !== value) return;
-            const all = commands.concat(filterSlashSkills(skills, query).map(skillEntry));
+            const all = commands.concat(filterSlashSkills(skills || [], query).map(skillEntry));
             if (all.length) renderSlash(all);
             else if (!rendered) hideSlash();
         });
@@ -251,7 +254,7 @@ export function createAISlash(ctx) {
     // 技能调用核心：附加技能附件后立即发起一轮（生成中由 sendComposerMessage 排队）——
     // 有参数发原文（/技能名 参数），无参数只发 skill（空文案由 startSessionTurn 补占位、正文随附件注入）。
     // 对齐主流 harness「选中即作为本轮请求」的语义，不再让用户「继续输入需求 / 等下一轮」。
-    async function invokeSkillItem(skill, typedText) {
+    async function invokeSkillItem(skill: Dict | null, typedText: unknown): Promise<void> {
         if (!skill) return;
         hideSlash();
         const {args, textToSend} = slashSkillInvocation(typedText, skill.name);
@@ -260,7 +263,7 @@ export function createAISlash(ctx) {
         showNote(args ? ('已附加技能：' + skill.name) : ('已发送技能：' + skill.name));
     }
 
-    async function runSlashCommand(entry) {
+    async function runSlashCommand(entry: Dict | null | undefined): Promise<void> {
         if (!entry) return;
         if (entry.type === 'skill') {
             await invokeSkillItem(entry.skill, el.input ? String(el.input.value || '') : '');
@@ -280,7 +283,7 @@ export function createAISlash(ctx) {
                 try {
                     showNote(await contextSummaryText());
                 } catch (e) {
-                    showNote('上下文统计失败：' + ((e && e.message) || e), true);
+                    showNote('上下文统计失败：' + String((e as Error | null)?.message || e), true);
                 }
                 break;
             case '/compact':
@@ -290,7 +293,7 @@ export function createAISlash(ctx) {
                 clearCurrentSession();
                 break;
             case '/help':
-                showNote('可用命令：\n' + AI_COMMANDS.map((cmd) => cmd.name + '  —  ' + cmd.desc).join('\n')
+                showNote('可用命令：\n' + AI_COMMANDS.map((cmd: Dict) => cmd.name + '  —  ' + cmd.desc).join('\n')
                     + '\n\n技能输入 /技能名 立即发送（只发 skill），也可带参数如 /技能名 参数；输入 / 从补全列表选择。');
                 break;
             case '/model':
@@ -363,9 +366,9 @@ export function createAISlash(ctx) {
         }
     }
 
-    async function handleSlashText(text) {
+    async function handleSlashText(text: unknown): Promise<void> {
         const name = String(text || '').trim().split(/\s+/)[0];
-        const command = AI_COMMANDS.find((cmd) => cmd.name === name);
+        const command = AI_COMMANDS.find((cmd: Dict) => cmd.name === name);
         if (command) {
             runSlashCommand(command);
             return;

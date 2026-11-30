@@ -323,7 +323,7 @@ import {commandCwdHint, missingFileHint} from './tools/ai-path-hints.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from './chat/ai-stream-retry.ts';
 import {resolveTruncation, truncatedNotice} from './chat/ai-truncation.ts';
 import {createAIGitUi} from './tools/ai-git-ui.ts';
-import {createAISlash} from './chat/ai-slash.js';
+import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.js';
 import {createAISchedule} from './settings/ai-schedule.js';
 import {createAITimer} from './settings/ai-timer.js';
@@ -19596,7 +19596,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (isOpen() && currentSession() === session) renderMessages(true);
     }
 
-    // 斜杠命令（阶段 3 拆出：ai-slash.js；slashState 与输入区共享同一对象）
+    // 斜杠命令（阶段 3 拆出：ai-slash.ts；slashState 与输入区共享同一对象）
     const slashMod = createAISlash({
         el,
         slashState,
