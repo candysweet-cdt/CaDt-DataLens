@@ -85,5 +85,5 @@ export function pluginPageMountOf(id) {
     return p ? p.mount : null;
 }
 export * as pluginSkillsMod from './plugin-skills.ts';
-export * as pluginContextMod from './plugin-context.js';
+export * as pluginContextMod from './plugin-context.ts';
 export * as pluginContextProviderMod from './plugin-context-provider.ts';

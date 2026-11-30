@@ -35,7 +35,7 @@ const RULES = [
         exempt: {
             'ai/core/ai-persona.js': 'escapeXmlText 是给模型看的 XML 转义（&<>，无引号），非 HTML innerHTML',
             'bridge/memo-docx.ts': 'escapeXml 是 docx XML 转义（&<>），非 HTML',
-            'shell/plugin-context.js': 'escapeAttr/escapeClosingTag 是插件上下文防注入转义，非 HTML',
+            'shell/plugin-context.ts': 'escapeAttr/escapeClosingTag 是插件上下文防注入转义，非 HTML',
             'core/layout-render.js': 'graph 关系图 SVG 文本转义，图表产物',
             'core/wordcloud-render.js': '词云 SVG 文本转义，图表产物',
         },

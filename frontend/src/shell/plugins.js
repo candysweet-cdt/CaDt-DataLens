@@ -19,7 +19,7 @@ import {
     clearPluginSettingsPanels, getPluginSettingsPanels, registerPluginSettingsPanel,
 } from './plugin-settings-panels.ts';
 import {clearPluginTools, registerPluginTool} from './plugin-tools.js';
-import {clearPluginAIContexts, registerPluginAIContext} from './plugin-context.js';
+import {clearPluginAIContexts, registerPluginAIContext} from './plugin-context.ts';
 import {clearPluginImporters, registerPluginImporter} from './plugin-importers.ts';
 import {clearPluginViewers, registerPluginViewer} from './plugin-viewers.js';
 import {registerPluginSkill, getPluginSkillList, clearPluginSkills} from './plugin-skills.ts';
