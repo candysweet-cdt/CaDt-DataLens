@@ -6,18 +6,18 @@
 import DOMPurify from 'dompurify';
 import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.js';
 import {isDocReadOnly} from '../core/readonly.ts';
-import {suppressesViewOptions} from '../core/tab-kinds.js';
+import {suppressesViewOptions} from '../core/tab-kinds.ts';
 import {RECIPES, SELF_TEST} from '../terminal/run.js';
 import {initPluginRuntime, loadPlugins} from '../shell/plugins.js';
 import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../shell/plugin-viewers.js';
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {aceModeFor, formats} from '../core/formats.js';
 import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.js';
 
 import {createWritingMode} from './writing-mode.js';
-import {createMarkdownMermaid} from '../editor/markdown-mermaid.js';
+import {createMarkdownMermaid} from '../editor/markdown-mermaid.ts';
 import {createFootMenus} from '../editor/foot-menus.js';
-import {createSettingsPaneRun} from '../settings/settings-pane-run.js';
+import {createSettingsPaneRun} from '../settings/settings-pane-run.ts';
 import {createSettingsPanePlugins} from '../settings/settings-pane-plugins.js';
 import {createSettingsPaneEnvvars} from '../settings/settings-pane-envvars.js';
 import {createSettingsPaneLang} from '../settings/settings-pane-lang.js';

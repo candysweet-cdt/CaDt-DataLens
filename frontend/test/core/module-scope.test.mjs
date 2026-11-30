@@ -100,7 +100,7 @@ const HOSTS = [
             'writing/writing-mode.js',
             'editor/foot-menus.js',
             'editor/markdown-mermaid.ts',
-            'settings/settings-pane-run.js',
+            'settings/settings-pane-run.ts',
             'settings/settings-pane-plugins.js',
             'settings/settings-pane-envvars.js',
             'settings/settings-pane-lang.js',
@@ -193,7 +193,9 @@ test('拆出的模块不得裸用宿主定义/宿主 import 的符号', () => {
                 const re = new RegExp('(?<![\\w$.\\\\])' + name + '\\b', 'g');
                 for (const m of body.matchAll(re)) {
                     const after = body.slice(m.index + name.length).trimStart();
-                    if (after.startsWith(':')) continue; // 对象字面量的键
+                    // 对象字面量的键 / TS 类型注解的属性名（含可选 `?:`）。迁移到 .ts 后
+                    // `group?: string` / `opts?: unknown` 这类类型注解会被当成裸用，实为类型字段。
+                    if (after.startsWith(':') || after.startsWith('?:')) continue;
                     problems.push(`${mod} 裸用了 ${name}（定义/导入在 ${host}）→ 应 import，或改 deps.${name} 并在宿主注入`);
                     break;
                 }

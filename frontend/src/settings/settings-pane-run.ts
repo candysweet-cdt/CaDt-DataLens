@@ -5,17 +5,28 @@ import {RECIPES, SELF_TEST, configRowSubtitle, extOf} from '../terminal/run.js';
 import {createInput} from '../core/form-controls.js';
 import {newId} from '../core/id.ts';
 
-export function createSettingsPaneRun(deps) {
+// 宿主注入面极宽，按 Dict 收窄逐字段访问。
+type Dict = Record<string, any>;
+interface RunProfile {
+    id: string; name: string; file?: string; lang?: string;
+    args?: string; template?: string;
+    [key: string]: unknown;
+}
+interface ProfileForm {
+    id: string; name: string; file: string; args: string; template: string;
+}
+
+export function createSettingsPaneRun(deps: Dict) {
 
 // 配置编辑器状态：null = 关闭；{id} = 编辑现有；{id: ''} = 新建
-let profileEditor = null;
+let profileEditor: {id: string} | null = null;
 
-function profilesOf() {
+function profilesOf(): RunProfile[] {
     return Array.isArray(deps.settings.runProfiles) ? deps.settings.runProfiles : [];
 }
 
-function renderRunProfiles() {
-    const select = document.getElementById('run-profile-select');
+function renderRunProfiles(): void {
+    const select = document.getElementById('run-profile-select') as HTMLSelectElement | null;
     const list = document.getElementById('run-profile-list');
     const profiles = profilesOf();
     if (select) {
@@ -52,7 +63,7 @@ function renderRunProfiles() {
         detail.className = 'run-profile-detail';
         detail.textContent = [configRowSubtitle(p), p.args || '', p.template || '']
             .filter(Boolean).join('  ');
-        detail.dataset.tip = detail.textContent;
+        detail.dataset.tip = detail.textContent || '';
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.className = 'run-profile-edit';
@@ -68,7 +79,7 @@ function renderRunProfiles() {
     }
 }
 
-function applyRunProfile(id) {
+function applyRunProfile(id: string): void {
     deps.settings.runActiveProfile = id || '';
     const profile = profilesOf().find((p) => p && p.id === id) || null;
     if (profile && !profile.file) {
@@ -77,9 +88,9 @@ function applyRunProfile(id) {
         if (lang) {
             if (typeof profile.args === 'string') deps.settings.runArgs[lang] = profile.args;
             if (profile.template) deps.settings.runConfigs[lang] = profile.template;
-            const tplLang = document.getElementById('run-template-lang');
+            const tplLang = document.getElementById('run-template-lang') as HTMLSelectElement | null;
             if (tplLang && [...tplLang.options].some((o) => o.value === lang)) tplLang.value = lang;
-            const input = document.getElementById('run-args-input');
+            const input = document.getElementById('run-args-input') as HTMLInputElement | null;
             if (input && typeof profile.args === 'string') input.value = profile.args;
         }
     }
@@ -91,7 +102,7 @@ function applyRunProfile(id) {
     if (deps.syncRunConfigWidget) deps.syncRunConfigWidget();
 }
 
-function deleteRunProfile(id) {
+function deleteRunProfile(id: string): void {
     deps.settings.runProfiles = profilesOf().filter((p) => p.id !== id);
     if (deps.settings.runActiveProfile === id) deps.settings.runActiveProfile = '';
     if (profileEditor && profileEditor.id === id) closeProfileEditor();
@@ -102,7 +113,7 @@ function deleteRunProfile(id) {
 
 // ---- 配置编辑器（行内表单，动态控件走 core/form-controls 工厂） ----
 
-function editorRow(label, controlEl, hint) {
+function editorRow(label: string, controlEl: HTMLElement | null, hint?: string): {row: HTMLElement, ctl: HTMLElement} {
     const row = document.createElement('div');
     row.className = 'set-row';
     const main = document.createElement('div');
@@ -124,7 +135,7 @@ function editorRow(label, controlEl, hint) {
     return {row, ctl};
 }
 
-function editorActions(saveLabel) {
+function editorActions(saveLabel: string): {row: HTMLElement, save: HTMLButtonElement} {
     const row = document.createElement('div');
     row.className = 'set-row';
     const ctl = document.createElement('div');
@@ -143,7 +154,7 @@ function editorActions(saveLabel) {
     return {row, save};
 }
 
-function closeProfileEditor() {
+function closeProfileEditor(): void {
     profileEditor = null;
     const box = document.getElementById('run-profile-editor');
     if (box) {
@@ -152,7 +163,7 @@ function closeProfileEditor() {
     }
 }
 
-function openProfileEditor(profile) {
+function openProfileEditor(profile: RunProfile | null): void {
     profileEditor = {id: profile ? profile.id : ''};
     const box = document.getElementById('run-profile-editor');
     if (!box) return;
@@ -184,7 +195,7 @@ function openProfileEditor(profile) {
             const picked = await deps.backend.ShowOpenFileDialog('选择配置目标文件', '');
             if (picked) fileIn.control.value = picked;
         } catch (e) {
-            deps.flash('选择文件失败：' + ((e && e.message) || e), true);
+            deps.flash('选择文件失败：' + String((e as Error | null)?.message || e), true);
         }
     });
     fileRow.ctl.append(fileIn.element, browse);
@@ -208,7 +219,7 @@ function openProfileEditor(profile) {
     nameIn.control.focus();
 }
 
-function saveProfileEditor(form) {
+function saveProfileEditor(form: ProfileForm): void {
     const name = String(form.name || '').trim();
     if (!name) {
         deps.flash('请填配置名称', true);
@@ -217,7 +228,7 @@ function saveProfileEditor(form) {
     const file = String(form.file || '').trim();
     let lang = '';
     if (file) {
-        lang = (RECIPES[extOf(file)] || {}).lang || '';
+        lang = ((RECIPES as Record<string, any>)[extOf(file)] || {}).lang || '';
         if (!lang) {
             deps.flash('该文件类型不支持运行：' + file, true);
             return;
@@ -259,15 +270,15 @@ let runTemplateSaveTimer = 0;
 setupRunSettings();
 
 // 设置 → 运行：工作目录、未保存修改策略、首次确认与临时目录
-function setupRunSettings() {
-    const cwd = document.getElementById('run-cwd');
-    const dirtyMode = document.getElementById('run-dirty-mode');
-    const timeout = document.getElementById('run-timeout');
+function setupRunSettings(): void {
+    const cwd = document.getElementById('run-cwd') as HTMLSelectElement | null;
+    const dirtyMode = document.getElementById('run-dirty-mode') as HTMLSelectElement | null;
+    const timeout = document.getElementById('run-timeout') as HTMLSelectElement | null;
     const reset = document.getElementById('run-confirm-reset');
     const openTemp = document.getElementById('run-open-temp');
-    const templateLang = document.getElementById('run-template-lang');
-    const templateInput = document.getElementById('run-template-input');
-    const selfTestLang = document.getElementById('run-selftest-lang');
+    const templateLang = document.getElementById('run-template-lang') as HTMLSelectElement | null;
+    const templateInput = document.getElementById('run-template-input') as HTMLInputElement | null;
+    const selfTestLang = document.getElementById('run-selftest-lang') as HTMLSelectElement | null;
     const selfTestBtn = document.getElementById('run-selftest');
     if (cwd) {
         cwd.addEventListener('change', () => {
@@ -311,9 +322,11 @@ function setupRunSettings() {
 
     // 命令模板按语言覆盖（同一语言的多个扩展名共用一份）
     if (templateLang) {
-        const seen = new Map();
+        const seen = new Map<string, string>();
         for (const recipe of Object.values(RECIPES)) {
-            if (!seen.has(recipe.lang)) seen.set(recipe.lang, recipe.label);
+            const r = recipe as {lang?: string, label?: string};
+            if (!r.lang) continue;
+            if (!seen.has(r.lang)) seen.set(r.lang, r.label || '');
         }
         for (const [id, label] of seen) {
             const opt = document.createElement('option');
@@ -335,11 +348,11 @@ function setupRunSettings() {
     }
     if (selfTestLang) {
         for (const ext of Object.keys(SELF_TEST)) {
-            const recipe = RECIPES[ext];
+            const recipe = (RECIPES as Record<string, any>)[ext];
             if (!recipe) continue;
             const opt = document.createElement('option');
             opt.value = ext;
-            opt.textContent = recipe.label + ' (.' + ext + ')';
+            opt.textContent = (recipe as {label?: string}).label + ' (.' + ext + ')';
             selfTestLang.appendChild(opt);
         }
     }
@@ -348,22 +361,22 @@ function setupRunSettings() {
             if (selfTestLang && selfTestLang.value) deps.runController.selfTest(selfTestLang.value);
         });
     }
-    const profileSelect = document.getElementById('run-profile-select');
+    const profileSelect = document.getElementById('run-profile-select') as HTMLSelectElement | null;
     const profileNew = document.getElementById('run-profile-new');
     if (profileSelect) profileSelect.addEventListener('change', () => applyRunProfile(profileSelect.value));
     if (profileNew) profileNew.addEventListener('click', () => openProfileEditor(null));
     renderRunProfiles();
 }
 
-function renderRunPane() {
-    const cwd = document.getElementById('run-cwd');
-    const dirtyMode = document.getElementById('run-dirty-mode');
-    const timeout = document.getElementById('run-timeout');
+function renderRunPane(): void {
+    const cwd = document.getElementById('run-cwd') as HTMLSelectElement | null;
+    const dirtyMode = document.getElementById('run-dirty-mode') as HTMLSelectElement | null;
+    const timeout = document.getElementById('run-timeout') as HTMLSelectElement | null;
     const timeoutHint = document.getElementById('run-timeout-hint');
     const hint = document.getElementById('run-confirm-hint');
     const tempHint = document.getElementById('run-temp-hint');
-    const templateLang = document.getElementById('run-template-lang');
-    const templateInput = document.getElementById('run-template-input');
+    const templateLang = document.getElementById('run-template-lang') as HTMLSelectElement | null;
+    const templateInput = document.getElementById('run-template-input') as HTMLInputElement | null;
     if (cwd) cwd.value = deps.settings.runCwd;
     if (dirtyMode) dirtyMode.value = deps.settings.runDirtyMode;
     if (timeout) {
@@ -387,10 +400,10 @@ function renderRunPane() {
             : '尚未确认任何语言，首次运行会出现提示。';
     }
     if (tempHint && deps.backend.GetRunTempDir) {
-        deps.backend.GetRunTempDir().then((dir) => {
+        deps.backend.GetRunTempDir().then((dir: string) => {
             tempHint.textContent = dir;
-        }).catch((e) => {
-            tempHint.textContent = '读取失败：' + ((e && e.message) || e);
+        }).catch((e: unknown) => {
+            tempHint.textContent = '读取失败：' + String((e as Error | null)?.message || e);
         });
     }
     renderRunProfiles();
