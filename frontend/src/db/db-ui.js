@@ -16,7 +16,7 @@ import {overlayStack} from '../core/overlay-stack.ts';
 import {getPluginDbDrivers} from '../shell/plugin-db-drivers.ts';
 import {openConnectionsManager, confirmDeleteConnection} from './db-connections.js';
 import {createDbDropHandler} from './db-drop.ts';
-import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './db-plugin.js';
+import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './db-plugin.ts';
 import {createDbSessionTree} from './db-session-tree.js';
 import {disconnectSession, getSessionState} from './db-sessions.ts';
 // 清单键的唯一来源在 db-registry.js（该模块还提供增删改语义）。

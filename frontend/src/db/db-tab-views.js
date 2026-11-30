@@ -8,7 +8,7 @@ import {createDbQueryEditor} from './db-query-editor.ts';
 import {createDbTablePane} from './db-table-grid.js';
 import {createDbRedisKeyPane} from './db-redis-view.js';
 import {kindLabel} from './db-model.ts';
-import {isPluginDbKind, pluginDbDriverOf} from './db-plugin.js';
+import {isPluginDbKind, pluginDbDriverOf} from './db-plugin.ts';
 import {ensureSession, getSessionState, disconnectSession, reconnectSession, subscribeSession} from './db-sessions.ts';
 
 // 会话门面通道在 build 回调内按 getSessionState 动态解析（api || deps.backend）

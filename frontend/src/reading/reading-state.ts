@@ -14,36 +14,56 @@ const RECENT_MAX = 10;
 const DAILY_KEEP_DAYS = 365;
 const WRITE_DEBOUNCE_MS = 500;
 
-function emptyState() {
+type Dict = Record<string, any>;
+interface Bookmark {
+    id: string; unitId: string; rel: string; title: string;
+    ratio: number; excerpt: string; createdAt: number;
+}
+interface BookStats {
+    totalSec: number; sessions: number; daily: Record<string, number>;
+    streak: number; lastReadDate: string;
+}
+interface Book {
+    root: string; title: string; profile: string; chapterLevel: number | null;
+    lastUnitId: string; lastUnitTitle: string; lastUnitOrdinal: number; lastRel: string;
+    scrollRatio: number; progress: number; updatedAt: number;
+    bookmarks: Bookmark[]; stats: BookStats;
+}
+interface ReadingState {version: number; books: Record<string, Book>; recent: string[]}
+interface ReadingStorage {getItem(key: string): string | null; setItem(key: string, value: string): void}
+interface BookmarkResult {ok: boolean; existing?: Bookmark; bookmark?: Bookmark}
+
+function emptyState(): ReadingState {
     return {version: STATE_VERSION, books: {}, recent: []};
 }
 
-function todayKey(now) {
+function todayKey(now: unknown): string {
     const d = now instanceof Date ? now : new Date();
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return d.getFullYear() + '-' + m + '-' + day;
 }
 
-function yesterdayKey(now) {
+function yesterdayKey(now: unknown): string {
     const d = now instanceof Date ? new Date(now.getTime()) : new Date();
     d.setDate(d.getDate() - 1);
     return todayKey(d);
 }
 
 // createReadingState 创建状态存储实例。
-export function createReadingState(storage) {
-    const ls = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
-    if (!ls) throw new Error('reading-state 需要 storage');
+export function createReadingState(storage?: ReadingStorage | null) {
+    const maybeLs = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    if (!maybeLs) throw new Error('reading-state 需要 storage');
+    const ls: ReadingStorage = maybeLs;
 
     let state = loadState(ls);
     let saveTimer = 0;
 
-    function loadState(store) {
+    function loadState(store: ReadingStorage): ReadingState {
         try {
             const raw = store.getItem(READING_STATE_KEY);
             if (!raw) return emptyState();
-            const parsed = parseJson(raw, null);
+            const parsed = parseJson(raw, null) as ReadingState | null;
             if (!parsed || typeof parsed !== 'object') return emptyState();
             if (parsed.version !== STATE_VERSION) return migrate(parsed);
             if (!parsed.books || typeof parsed.books !== 'object') parsed.books = {};
@@ -55,14 +75,15 @@ export function createReadingState(storage) {
     }
 
     // migrate 旧版本 schema：v1 之前没有历史版本，损坏数据直接重建。
-    function migrate(old) {
+    function migrate(old: unknown): ReadingState {
         const next = emptyState();
-        if (old && old.books && typeof old.books === 'object') next.books = old.books;
-        if (old && Array.isArray(old.recent)) next.recent = old.recent;
+        const src = old && typeof old === 'object' ? old as Dict : null;
+        if (src && src.books && typeof src.books === 'object') next.books = src.books;
+        if (src && Array.isArray(src.recent)) next.recent = src.recent;
         return next;
     }
 
-    function persist(immediate) {
+    function persist(immediate: boolean): void {
         clearTimeout(saveTimer);
         const write = () => {
             saveTimer = 0;
@@ -74,7 +95,7 @@ export function createReadingState(storage) {
         else saveTimer = setTimeout(write, WRITE_DEBOUNCE_MS);
     }
 
-    function book(key, create) {
+    function book(key: unknown, create: boolean): Book | null {
         const k = normalizeBookKey(key);
         if (!k) return null;
         if (!state.books[k]) {
@@ -104,58 +125,59 @@ export function createReadingState(storage) {
 
     return {
         // ---- 书进度 ----
-        getBook(key) {
+        getBook(key: unknown): Book | null {
             const b = book(key, false);
             return b ? JSON.parse(JSON.stringify(b)) : null;
         },
-        updateBook(key, fields) {
-            const b = book(key, true);
+        updateBook(key: unknown, fields: unknown): void {
+            const b = book(key, true)!;
             Object.assign(b, fields);
             b.updatedAt = Date.now();
             persist(false);
         },
-        setProgress(key, patch) {
+        setProgress(key: unknown, patch: unknown): void {
             // patch: {lastUnitId, lastUnitTitle, lastUnitOrdinal, lastRel, scrollRatio, progress}
             this.updateBook(key, patch);
         },
 
         // ---- 最近阅读 ----
-        recent() {
+        recent(): string[] {
             return state.recent.slice();
         },
-        touchRecent(key) {
+        touchRecent(key: unknown): void {
             const k = normalizeBookKey(key);
             if (!k) return;
-            state.recent = [k].concat(state.recent.filter((x) => x !== k)).slice(0, RECENT_MAX);
+            state.recent = [k].concat(state.recent.filter((x: string) => x !== k)).slice(0, RECENT_MAX);
             persist(false);
         },
-        forgetBook(key) {
+        forgetBook(key: unknown): void {
             const k = normalizeBookKey(key);
             delete state.books[k];
-            state.recent = state.recent.filter((x) => x !== k);
+            state.recent = state.recent.filter((x: string) => x !== k);
             persist(true);
         },
 
         // ---- 书签（§8.4） ----
-        addBookmark(key, entry) {
-            const b = book(key, true);
-            const dup = b.bookmarks.find((x) => x.unitId === entry.unitId &&
-                Math.abs((x.ratio || 0) - (entry.ratio || 0)) < 0.02);
+        addBookmark(key: unknown, entry: unknown): BookmarkResult {
+            const b = book(key, true)!;
+            const e = entry as Dict;
+            const dup = b.bookmarks.find((x) => x.unitId === e.unitId &&
+                Math.abs((x.ratio || 0) - (e.ratio || 0)) < 0.02);
             if (dup) return {ok: false, existing: dup};
-            const bm = {
+            const bm: Bookmark = {
                 id: newId('bm-', {sep: '-', suffixLength: 4}),
-                unitId: entry.unitId,
-                rel: entry.rel || '',
-                title: entry.title || '',
-                ratio: entry.ratio || 0,
-                excerpt: String(entry.excerpt || '').slice(0, 40),
+                unitId: e.unitId,
+                rel: e.rel || '',
+                title: e.title || '',
+                ratio: e.ratio || 0,
+                excerpt: String(e.excerpt || '').slice(0, 40),
                 createdAt: Date.now(),
             };
             b.bookmarks.push(bm);
             persist(false);
             return {ok: true, bookmark: bm};
         },
-        removeBookmark(key, id) {
+        removeBookmark(key: unknown, id: unknown): boolean {
             const b = book(key, false);
             if (!b) return false;
             const before = b.bookmarks.length;
@@ -166,37 +188,38 @@ export function createReadingState(storage) {
         },
 
         // ---- 阅读统计（§8.5） ----
-        recordReading(key, seconds, now) {
-            if (!(seconds > 0)) return;
-            const b = book(key, true);
+        recordReading(key: unknown, seconds: unknown, now: unknown): void {
+            if (!(Number(seconds) > 0)) return;
+            const b = book(key, true)!;
             const today = todayKey(now);
-            b.stats.totalSec += Math.round(seconds);
-            b.stats.daily[today] = (b.stats.daily[today] || 0) + Math.round(seconds);
+            const sec = Math.round(Number(seconds));
+            b.stats.totalSec += sec;
+            b.stats.daily[today] = (b.stats.daily[today] || 0) + sec;
             pruneDaily(b.stats.daily, now);
             updateStreak(b.stats, now);
             persist(false);
         },
-        startSession(key) {
-            const b = book(key, true);
+        startSession(key: unknown): void {
+            const b = book(key, true)!;
             b.stats.sessions += 1;
             persist(false);
         },
-        stats(key) {
+        stats(key: unknown): BookStats | null {
             const b = book(key, false);
             if (!b) return null;
             return JSON.parse(JSON.stringify(b.stats));
         },
 
-        flush() {
+        flush(): void {
             persist(true);
         },
-        _raw() {
+        _raw(): ReadingState {
             return state;
         },
     };
 }
 
-function pruneDaily(daily, now) {
+function pruneDaily(daily: Record<string, number>, now: unknown): void {
     const keys = Object.keys(daily).sort();
     if (keys.length <= DAILY_KEEP_DAYS) return;
     const cutoff = new Date(now instanceof Date ? now.getTime() : Date.now());
@@ -207,7 +230,7 @@ function pruneDaily(daily, now) {
     }
 }
 
-function updateStreak(stats, now) {
+function updateStreak(stats: BookStats, now: unknown): void {
     const today = todayKey(now);
     if (stats.lastReadDate === today) return;
     stats.streak = stats.lastReadDate === yesterdayKey(now) ? (stats.streak || 0) + 1 : 1;

@@ -12,7 +12,7 @@ import {
     kindLabel, rowEstimateLabel, buildDDL,
     redisPrefixTree, redisGroupPrefix, redisKeyDisplayName, redisTTLLabel, REDIS_KEY_SEP,
 } from './db-model.ts';
-import {pluginDbLabel} from './db-plugin.js';
+import {pluginDbLabel} from './db-plugin.ts';
 import {ensureSession, getSessionState, disconnectSession, subscribeSession} from './db-sessions.ts';
 import {openCreateTableForm} from './db-create-table.js';
 

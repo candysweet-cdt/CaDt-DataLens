@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createReadingState, READING_STATE_KEY} from '../../src/reading/reading-state.js';
+import {createReadingState, READING_STATE_KEY} from '../../src/reading/reading-state.ts';
 
 function memoryStorage() {
     const map = new Map();

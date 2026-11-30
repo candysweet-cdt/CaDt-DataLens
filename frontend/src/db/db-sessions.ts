@@ -7,10 +7,10 @@
 // 竞态防线沿用原 db-tab.js 的 connectEpoch 思路：disconnect/reconnect 使仍在飞行的连接
 // 在 resolve 后发现世代不符，立即自释放刚拿到的会话。
 //
-// 插件 kind 的会话经 openPluginSession 拿 {info, api} 门面（db-plugin.js），
+// 插件 kind 的会话经 openPluginSession 拿 {info, api} 门面（db-plugin.ts），
 // 内置 kind api 为 null、直接走宿主绑定——消费方一律用 state.api || 全局 backend。
 
-import {isPluginDbKind, openPluginSession, pluginDbDriverOf} from './db-plugin.js';
+import {isPluginDbKind, openPluginSession, pluginDbDriverOf} from './db-plugin.ts';
 
 // 数据库条目（侧栏连接条目快照；编辑连接保存后重连时传最新值）。
 type DbSessionEntry = {

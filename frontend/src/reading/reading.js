@@ -8,7 +8,7 @@ import {
 } from './reading-model.js';
 import {createContextMenu} from '../shell/contextmenu.js';
 import {fsPathContains} from '../core/path-key.ts';
-import {createReadingState} from './reading-state.js';
+import {createReadingState} from './reading-state.ts';
 import {createReadingRender} from './reading-render.ts';
 import {createReadingSearch} from './reading-search.ts';
 import {createReadingTts} from './reading-tts.ts';

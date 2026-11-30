@@ -21,7 +21,7 @@ interface DirtyState {
     [key: string]: unknown;
 }
 
-/** 会话类型的展示名（插件 kind 由 db-plugin.js 按注册表解析，不走这里）。 */
+/** 会话类型的展示名（插件 kind 由 db-plugin.ts 按注册表解析，不走这里）。 */
 export function kindLabel(kind: string | undefined): string {
     switch (kind) {
         case 'sqlite': return 'SQLite';
