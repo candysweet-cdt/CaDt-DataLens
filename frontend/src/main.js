@@ -1,4 +1,5 @@
 import 'katex/dist/katex.min.css';
+import {createStructureTreeActions} from './editor/structure-tree-actions.ts';
 import {installWindowCloseHandlers} from './shell/window-close.ts';
 import {createQuickSwitchEntries} from './shell/quick-switch-entries.ts';
 import {els} from './shell/dom-refs.ts';
@@ -3997,38 +3998,12 @@ function initExplorer() {
 }
 
 
-async function copyStructureTree(format) {
-    const text = structureTreeText(format);
-    if (!text) {
-        flash('当前文件没有可复制的结构', true);
-        return;
-    }
-    await copyText(text, '结构');
-}
-
-async function exportStructureTree(format) {
-    if (!backend.ExportStructureText) {
-        flash('当前版本不支持导出结构', true);
-        return;
-    }
-    const text = structureTreeText(format);
-    if (!text) {
-        flash('当前文件没有可导出的结构', true);
-        return;
-    }
-    try {
-        const ext = format === 'mermaid' ? '.mmd' : '.txt';
-        const defaultName = (file && file.name ? file.name : '结构') + '-结构' + ext;
-        const path = await backend.ExportStructureText(defaultName, text);
-        if (!path) {
-            flash('已取消导出');
-            return;
-        }
-        flash('已导出结构：' + (baseNameOf(path) || path));
-    } catch (e) {
-        flash('导出结构失败：' + e, true);
-    }
-}
+// 结构树复制/导出 + 文件剪贴板动作（MB11）：editor/structure-tree-actions.ts。
+const structureTreeActions = createStructureTreeActions({
+  backend, flash, structureTreeText, copyTextToClipboard, baseNameOf,
+  get file() { return file; },
+});
+const {copyText, copyStructureTree, exportStructureTree, showInFolder, copyStructuredDir, exportStructuredDir} = structureTreeActions;
 
 let untitledSeq = 0;
 
@@ -4262,57 +4237,6 @@ function restoreActiveSessionAfterModeSwitch(keepId) {
     revealActiveSessionInList();
 }
 
-async function showInFolder() {
-    if (!file || !file.path) return;
-    try {
-        await backend.ShowInFolder(file.path);
-    } catch (e) {
-        flash('打开文件位置失败：' + e, true);
-    }
-}
-
-async function copyText(text, label) {
-    if (!text) return false;
-    // 先试 Go 绑定（WebView2 失焦时 Web API 会被拒），失败再退 Web API——见 core/clipboard.js
-    const ok = await copyTextToClipboard(text, {goCopy: (value) => backend.CopyText(value)});
-    if (ok) {
-        flash('已复制' + label);
-        return true;
-    }
-    flash('复制失败', true);
-    return false;
-}
-
-async function copyStructuredDir(dir) {
-    if (!backend.StructureDir) {
-        flash('当前版本不支持结构化目录', true);
-        return;
-    }
-    flash('正在生成结构化目录…');
-    try {
-        const text = await backend.StructureDir(dir);
-        await copyText(text, '结构化目录');
-    } catch (e) {
-        flash('复制结构化目录失败：' + e, true);
-    }
-}
-
-async function exportStructuredDir(dir) {
-    if (!backend.ExportStructureDir) {
-        flash('当前版本不支持导出结构化目录', true);
-        return;
-    }
-    try {
-        const path = await backend.ExportStructureDir(dir);
-        if (!path) {
-            flash('已取消导出');
-            return;
-        }
-        flash('已导出结构化目录：' + (baseNameOf(path) || path));
-    } catch (e) {
-        flash('导出结构化目录失败：' + e, true);
-    }
-}
 
 // 保存族（MB1）：域逻辑在 editor/doc-save.ts，宿主状态经 getter/setter 延迟求值。
 const docSave = createDocSave({

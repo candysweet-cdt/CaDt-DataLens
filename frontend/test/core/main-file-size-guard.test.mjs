@@ -92,7 +92,10 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       6496 → 6452（2026-12 MB10）：关窗/退出确认（closeReasonsText + 三个
 //       onWindow 订阅：close-choice/confirm-close/app-quit-request）拆到 shell/window-close.ts，
 //       main 只留 installWindowCloseHandlers 接线。
-const MAIN_BASELINE_LINES = 6452;
+//       6452 → 6376（2026-12 MB11 另一半）：结构树复制/导出 + 文件剪贴板动作
+//       （copyText/copyStructureTree/exportStructureTree/showInFolder/copyStructuredDir/
+//       exportStructuredDir 共 6 函数）拆到 editor/structure-tree-actions.ts，main 只留工厂接线。
+const MAIN_BASELINE_LINES = 6376;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -204,6 +207,13 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['scratchSwitchEntries', 'shell/quick-switch-entries.ts'],
         // MB10（2026-12）：关窗/退出确认拆出
         ['closeReasonsText', 'shell/window-close.ts'],
+        // MB11 另一半（2026-12）：结构树复制/导出 + 文件剪贴板动作拆出
+        ['copyText', 'editor/structure-tree-actions.ts'],
+        ['copyStructureTree', 'editor/structure-tree-actions.ts'],
+        ['exportStructureTree', 'editor/structure-tree-actions.ts'],
+        ['showInFolder', 'editor/structure-tree-actions.ts'],
+        ['copyStructuredDir', 'editor/structure-tree-actions.ts'],
+        ['exportStructuredDir', 'editor/structure-tree-actions.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))
