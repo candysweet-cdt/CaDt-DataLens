@@ -17,14 +17,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
 
 test('tooltip 必须写进 data-tip（tooltip.js 只读这个属性）', () => {
-    const main = read('src/main.js');
+    // MB3 后 renderWorkspaceCrumbs 拆到 shell/workspace-crumbs.ts，断言改读新模块源码。
+    const crumbs = read('src/shell/workspace-crumbs.ts');
     const html = read('index.html');
     // 提示写到 dataset.tip2 时没有消费者 —— 这个功能等于没做（实测踩过）。
     // 只看代码行：注释里解释「为什么不用 tip2」是正常的。
-    const codeLines = main.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
+    const codeLines = crumbs.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
     assert.ok(!/dataset\.tip2/.test(codeLines),
         'dataset.tip2 没有消费者（core/tooltip.js 只读 data-tip），提示不会显示');
-    assert.match(main, /els\.wsProject\.dataset\.tip\s*=\s*orphan/,
+    assert.match(crumbs, /deps\.els\.wsProject\.dataset\.tip\s*=\s*orphan/,
         '「借来的根」提示必须写进 data-tip');
     // 原有 tooltip 不能被顺手删掉
     assert.match(html, /id="ws-project"[^>]*data-tip="工作区"/,

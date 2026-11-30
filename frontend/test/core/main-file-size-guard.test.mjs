@@ -72,7 +72,12 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       defaultFormatSettings/defaultSettings，约 200 行）拆到 core/format-settings.ts；
 //       补全应用（4 行）拆到 editor/format-completion.ts；新建菜单合成与草稿扩展名记忆
 //       （约 30 行）拆到 explorer/new-file-menu.ts；main 只留工厂接线，净降 209 行。
-const MAIN_BASELINE_LINES = 7214;
+//       7214 → 6966（2026-12 MB3）：文档打开族 9 函数（openPathsHere/openInNewWindows/
+//       openPaths/openPath/setDocReadOnly/waitUntil/selectLineInDoc/openTargets/baseNameOf，
+//       264 行）拆到 shell/doc-open.ts；标题栏工作区面包屑 3 函数（displayRoot/
+//       focusedSessionWorkspace/renderWorkspaceCrumbs，48 行）拆到 shell/workspace-crumbs.ts；
+//       main 只留两处工厂接线，净降 248 行。
+const MAIN_BASELINE_LINES = 6966;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -149,6 +154,20 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['defaultFormatSettings', 'core/format-settings.ts'],
         ['newFileTypeMenuItems', 'explorer/new-file-menu.ts'],
         ['rememberScratchExt', 'explorer/new-file-menu.ts'],
+        // MB3（2026-12）：文档打开族拆到 shell/doc-open.ts
+        ['openPathsHere', 'shell/doc-open.ts'],
+        ['openInNewWindows', 'shell/doc-open.ts'],
+        ['openPaths', 'shell/doc-open.ts'],
+        ['openPath', 'shell/doc-open.ts'],
+        ['setDocReadOnly', 'shell/doc-open.ts'],
+        ['waitUntil', 'shell/doc-open.ts'],
+        ['selectLineInDoc', 'shell/doc-open.ts'],
+        ['openTargets', 'shell/doc-open.ts'],
+        ['baseNameOf', 'shell/doc-open.ts'],
+        // MB3（2026-12）：标题栏工作区面包屑拆到 shell/workspace-crumbs.ts
+        ['displayRoot', 'shell/workspace-crumbs.ts'],
+        ['focusedSessionWorkspace', 'shell/workspace-crumbs.ts'],
+        ['renderWorkspaceCrumbs', 'shell/workspace-crumbs.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

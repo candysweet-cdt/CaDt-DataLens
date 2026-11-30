@@ -196,16 +196,22 @@ test('applyViewRoot 同根短路必须重置 orphan', () => {
 });
 
 test('「借来的根」判定以面板当前会话为准，不只依赖状态位', () => {
-    assert.ok(/function focusedSessionWorkspace\(\)/.test(src),
+    // MB3 后这些函数已拆到 shell/workspace-crumbs.ts（main.js 只留接线），断言改读新模块源码。
+    const crumbsSrc = readFileSync(join(here, '../../src/shell/workspace-crumbs.ts'), 'utf8');
+    assert.ok(/const focusedSessionWorkspace = \(\) =>/.test(crumbsSrc),
         '必须有 focusedSessionWorkspace()：直接问面板「当前会话有没有 workspace」');
-    const start = src.indexOf('function renderWorkspaceCrumbs() {');
-    const body = src.slice(start, start + 2400);
+    const start = crumbsSrc.indexOf('const renderWorkspaceCrumbs = () => {');
+    assert.ok(start > 0, 'renderWorkspaceCrumbs 必须在 shell/workspace-crumbs.ts');
+    const body = crumbsSrc.slice(start, start + 2400);
     assert.match(body, /focusedSessionWorkspace\(\)/,
         'renderWorkspaceCrumbs 要按当前会话的真实 workspace 判定，而不是只看 viewRootOrphan——'
         + '那个位要在每条 applyViewRoot 路径上维护，漏一处就长期挂错提示');
     // viewRootOrphan 现在从 view-root 模块的访问器读（状态位已私有化，只能经 getter 拿）
-    assert.match(body, /focused === null \? viewRootMod\.viewRootOrphan : !focused/,
+    assert.match(body, /focused === null \? deps\.viewRootMod\.viewRootOrphan : !focused/,
         '面板问不到时才回落到状态位（面板未初始化 / 旧宿主）');
+    // main.js 里这些函数不应再以 function 声明存在（已拆走）
+    assert.ok(!/^function displayRoot\(\)/m.test(src), 'main.js 不该再有 displayRoot 实现');
+    assert.ok(!/^function renderWorkspaceCrumbs\(\)/m.test(src), 'main.js 不该再有 renderWorkspaceCrumbs 实现');
 });
 
 

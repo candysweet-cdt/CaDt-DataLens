@@ -175,9 +175,10 @@ test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => 
     const main = read('src/main.js');
     assert.match(main, /import \{createNavHistory\} from '\.\/editor\/nav-history\.ts';/);
     assert.match(main, /const navHistory = createNavHistory\(/);
-    // 漏斗埋点：selectLineInDoc 开头 captureOrigin，两个落点 recordJump
-    assert.match(main, /const navFrom = navHistory\.captureOrigin\(\);/);
-    assert.match(main, /navHistory\.recordJump\(navFrom, \{docId: doc\.id, path: doc\.path \|\| ''/);
+    // 漏斗埋点（MB3 后 selectLineInDoc 拆到 shell/doc-open.ts）：开头 captureOrigin，两个落点 recordJump
+    const docOpen = read('src/shell/doc-open.ts');
+    assert.match(docOpen, /const navFrom = deps\.navHistory\.captureOrigin\(\);/);
+    assert.match(docOpen, /deps\.navHistory\.recordJump\(navFrom, \{docId: doc\.id, path: doc\.path \|\| ''/);
     // 键分发：三个 case 都在主键链上
     assert.match(main, /keymap\.is\(kb, 'edit\.copyJsonPath'\)/);
     assert.match(main, /keymap\.is\(kb, 'edit\.navBack'\)/);

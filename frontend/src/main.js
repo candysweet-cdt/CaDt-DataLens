@@ -10,6 +10,8 @@ import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure.ts';
 import {createDocSave} from './editor/doc-save.ts';
+import {createDocOpen} from './shell/doc-open.ts';
+import {createWorkspaceCrumbs} from './shell/workspace-crumbs.ts';
 import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './shell/contextmenu.ts';
 import {bindEditableContextMenuFallback} from './shell/edit-menu.ts';
 import {copyImageBlobToClipboard} from './core/image-clipboard.ts';
@@ -2553,8 +2555,9 @@ const bookmarkActions = createBookmarkActions({
     getDocs: () => docs,
     getFile: () => file,
     findDocByPath,
-    openPaths,
-    selectLineInDoc,
+    // openPaths / selectLineInDoc 在下方 docOpen 工厂才接线（TDZ 规避）：薄箭头延迟求值。
+    openPaths: (...a) => openPaths(...a),
+    selectLineInDoc: (...a) => selectLineInDoc(...a),
     addBookmarkAt,
     removeBookmarkAt,
     clearDocBookmarks,
@@ -2864,231 +2867,28 @@ const pluginImporter = createPluginImporter({
 });
 const {openWithPluginImporter} = pluginImporter;
 
-async function openPathsHere(paths, opts = {}) {
-    const list = (paths || []).filter(Boolean);
-    if (!list.length) return;
-    // 打开文件时就带只读锁：只作用于新建/命中的这个标签，不影响全局锁与其它标签。
-    const readOnly = !!(opts && opts.readOnly);
-    let target = null;
-    let lastNew = null;
-    let lastError = null;
-    for (const path of list) {
-        const existing = findDocByPath(path);
-        if (existing) {
-            if (readOnly && !existing.readOnlyLocked) {
-                setDocReadOnly(existing, true, {silent: true});
-                if (existing.dirty) flash(existing.name + ' 有未保存修改，已设为只读；解锁后可保存');
-            }
-            target = existing;
-            continue;
-        }
-        try {
-            const base = String(path).split(/[\\/]/).pop();
-            const preview = detectFormat(base, '');
-            const enc = getFormatSettings(preview.id).encoding;
-            const data = await backend.OpenFile(path, enc);
-            if (data && data.isDir) {
-                await openFolderSmart(data.path);
-                continue;
-            }
-            // 内置解析不了（二进制视图）而插件声明能处理这个扩展名：问一句再用只读虚拟文档打开。
-            // 拒绝 / 转换失败都返回 null，继续走下面的常规打开（不能因为导入失败就打不开文件）。
-            const imported = await openWithPluginImporter(base, path, data);
-            if (imported) {
-                target = imported;
-                lastNew = imported;
-                continue;
-            }
-            const doc = createDoc(readOnly ? {...data, readOnly: true} : data);
-            // 草稿目录里的文件天然是草稿：不管从「新建 → 临时文件」、草稿架还是最近打开进来，
-            // 都拿到 doc.draft（静默落盘 / 关闭空草稿自动删只认这个标记）。
-            if (isScratchPath(currentRoot(), doc.path)) doc.draft = true;
-            docs.push(doc);
-            addDocToFocusedGroup(doc);
-            rememberRecentOpen(doc.path, doc.name, false);
-            activityLog.log('file.open', doc.path, {
-                format: (doc.format && doc.format.id) || '',
-                size: data.size || 0,
-                batch: list.length > 1 ? list.length : undefined,
-            });
-            target = doc;
-            lastNew = doc;
-        } catch (e) {
-            lastError = e;
-        }
-    }
-    if (target) await activateDoc(lastNew || target);
-    if (lastError) flash('打开失败：' + lastError, true);
-}
-
-async function openInNewWindows(paths) {
-    try {
-        await backend.OpenInNewWindows(paths);
-        flash('已在新窗口打开 ' + paths.length + ' 个文件');
-    } catch (e) {
-        flash('打开新窗口失败：' + e, true);
-    }
-}
-
-async function openPaths(paths, opts) {
-    const list = (paths || []).filter(Boolean);
-    if (!list.length) return;
-    // 「以只读打开」是显式的标签级动作：即使设置了「新窗口打开」，也落在当前窗口，
-    // 否则新窗口里的标签拿不到这把锁，功能就静默失效了。
-    if (opts && opts.readOnly) {
-        await openPathsHere(list, opts);
-        return;
-    }
-    if (settings.openMode === 'window') {
-        if (docs.length === 0) {
-            await openPathsHere([list[0]], opts);
-            if (list.length > 1) await openInNewWindows(list.slice(1));
-        } else {
-            await openInNewWindows(list);
-        }
-        return;
-    }
-    await openPathsHere(list, opts);
-}
-
-async function openPath(path, opts) {
-    await openPaths([path], opts);
-}
-
-// 标签页只读锁：只改 doc 自己，不动全局 settings.readOnlyMode。
-// 全局锁开着时解除标签锁仍然只读，提示里说清楚，免得用户以为坏了。
-// 固定只读（审阅快照）不允许解锁：这是硬防线，菜单不给入口，这里再挡一次，
-// 免得别的代码路径 / app_control 把 doc.readOnlyLocked 改掉后快照变成可编辑。
-function setDocReadOnly(doc, locked, opts = {}) {
-    if (!doc) return;
-    if (doc.readOnlyFixed) {
-        if (!locked) flash('只读快照不可解锁', true);
-        return;
-    }
-    doc.readOnlyLocked = !!locked;
-    applyReadOnlyToDoc(doc);
-    syncTabReadOnly(doc);
-    // 补丁视图对只读锁是呈现敏感的（可应用 ↔ 纯 diff 两种形态），锁一变必须重渲染：
-    // 从锁→解锁要把应用入口带回来（需要重新预检），从解锁→锁要退化成纯 diff。
-    if (doc.format && doc.format.patch && doc.patchState) {
-        refreshPatchView(doc, patchViewContext()).catch(() => {});
-    }
-    if (doc === file) {
-        updateStatus();
-        syncRunButtonState();
-    }
-    if (!opts.silent) {
-        flash(doc.readOnlyLocked
-            ? (settings.readOnlyMode ? '本标签已只读锁定（全局只读锁也处于开启状态）' : '本标签已只读锁定，其它标签不受影响')
-            : '已解除本标签只读锁定');
-    }
-}
-
-function waitUntil(check, timeout = 1200) {
-    return new Promise((resolve) => {
-        const start = Date.now();
-        const tick = () => {
-            try {
-                if (check()) return resolve(true);
-            } catch (e) {}
-            if (Date.now() - start >= timeout) return resolve(false);
-            setTimeout(tick, 30);
-        };
-        tick();
-    });
-}
-
-async function selectLineInDoc(doc, line, column = 0, opts = null) {
-    if (!doc || doc.binary || !doc.editor) return null;
-    // 导航历史埋点（docs/unfinished-plans/cursor-nav-history.md）：所有「跳转」都经此漏斗，
-    // 这里取跳转前光标，落点处 recordJump——JSONPath 命中 / 报错跳行 / 书签 / 大纲 / CLI 定位自动进栈
-    const navFrom = navHistory.captureOrigin();
-    // opts.selectLength > 0：定位后高亮区间（全局搜索命中语义），否则只定位不选
-    const selectLength = opts && Number(opts.selectLength) > 0 ? Math.round(Number(opts.selectLength)) : 0;
-    if (doc !== file) await activateDoc(doc);
-    const mode = doc.format && doc.format.table ? 'text' : 'code';
-    if (currentMode !== mode) switchMode(mode);
-    if (mode === 'code') {
-        const ready = await waitUntil(() => doc.editor && doc.editor.aceEditor);
-        if (!ready) return null;
-        const ace = doc.editor.aceEditor;
-        const lineCount = ace.session.getLength();
-        const requestedLine = Math.max(1, Math.round(Number(line) || 1));
-        const lineNo = Math.min(requestedLine, lineCount);
-        const lineText = ace.session.getLine(lineNo - 1) || '';
-        const requestedColumn = Math.max(1, Math.round(Number(column) || 1));
-        const columnNo = Math.min(requestedColumn, lineText.length + 1);
-        ace.gotoLine(lineNo, columnNo - 1, false);
-        if (selectLength > 0) {
-            // 高亮命中区间（end 钳在行尾内）
-            const endCol = Math.min(columnNo - 1 + selectLength, lineText.length);
-            ace.selection.setSelectionRange({
-                start: {row: lineNo - 1, column: columnNo - 1},
-                end: {row: lineNo - 1, column: endCol},
-            }, false);
-        } else {
-            // 只定位、不选中：跳过来就整行高亮，看起来像误触了选中（用户报的就是这个）。
-            // 需要高亮区间时由调用方自己加 marker，不靠选区顶替。
-            ace.clearSelection();
-        }
-        ace.scrollToLine(lineNo, true, true, () => {});
-        ace.focus();
-        if (navFrom) navHistory.recordJump(navFrom, {docId: doc.id, path: doc.path || '', line: lineNo, col: columnNo});
-        return {
-            mode: 'code',
-            line: lineNo,
-            column: columnNo,
-            lineCount,
-            requestedLine,
-            requestedColumn,
-            clamped: lineNo !== requestedLine || columnNo !== requestedColumn,
-        };
-    }
-    const ready = await waitUntil(() => doc.pane && doc.pane.querySelector('textarea.jsoneditor-text'));
-    if (!ready) return null;
-    const textarea = doc.pane.querySelector('textarea.jsoneditor-text');
-    const lines = textarea.value.split('\n');
-    const requestedLine = Math.max(1, Math.round(Number(line) || 1));
-    const index = Math.min(requestedLine - 1, lines.length - 1);
-    let start = 0;
-    for (let i = 0; i < index; i++) start += lines[i].length + 1;
-    textarea.focus();
-    if (selectLength > 0) {
-        // 高亮命中区间：列 1 基，end 钳在本行行尾（与 global-search 原实现同口径）
-        const selStart = start + Math.max(0, (Math.round(Number(column)) || 1) - 1);
-        const selEnd = Math.min(selStart + selectLength, start + lines[index].length);
-        textarea.setSelectionRange(selStart, Math.max(selStart, selEnd));
-    } else {
-        // 同上：光标落在行首即可，不把整行选成选区
-        textarea.setSelectionRange(start, start);
-    }
-    const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 18;
-    textarea.scrollTop = Math.max(0, index * lineHeight - textarea.clientHeight / 2);
-    if (navFrom) navHistory.recordJump(navFrom, {docId: doc.id, path: doc.path || '', line: index + 1, col: 1});
-    return {
-        mode: 'text',
-        line: index + 1,
-        column: 0,
-        lineCount: lines.length,
-        requestedLine,
-        requestedColumn: 0,
-        clamped: index + 1 !== requestedLine,
-    };
-}
-
-// 结构视图读取的源文本：树视图用打开时的原文（行号与源文件一致），
-// 代码/文本/预览用编辑器当前内容，SVG 渲染视图用进入渲染前保存的原文。
-
-async function openTargets(targets) {
-    const list = Array.isArray(targets) ? targets : [];
-    for (const target of list) {
-        if (!target || !target.path) continue;
-        await openPaths([target.path]);
-        if (!target.line) continue;
-        const doc = findDocByPath(target.path);
-        if (doc) await selectLineInDoc(doc, target.line, target.column);
-    }
-}
+// 文档打开族（MB3）：域逻辑在 shell/doc-open.ts，宿主状态经 getter 延迟求值。
+const docOpen = createDocOpen({
+  get file() { return file; },
+  get docs() { return docs; },
+  get backend() { return backend; },
+  get settings() { return settings; },
+  get currentMode() { return currentMode; },
+  findDocByPath, flash, detectFormat, getFormatSettings,
+  get openFolderSmart() { return openFolderSmart; },
+  openWithPluginImporter, createDoc, isScratchPath, currentRoot,
+  addDocToFocusedGroup,
+  get rememberRecentOpen() { return rememberRecentOpen; },
+  activityLog, activateDoc, applyReadOnlyToDoc, syncTabReadOnly,
+  refreshPatchView, patchViewContext, updateStatus,
+  get syncRunButtonState() { return syncRunButtonState; },
+  get switchMode() { return switchMode; },
+  navHistory,
+});
+const {
+  openPathsHere, openInNewWindows, openPaths, openPath, setDocReadOnly,
+  waitUntil, selectLineInDoc, openTargets, baseNameOf,
+} = docOpen;
 
 // —— 书签总览与 app_control 书签动作（数据纯函数在 editor/bookmark-list.js）——
 // 口径：书签随会话快照只持久化打开中的标签页，聚合/增删只针对打开中的文档；
@@ -3141,12 +2941,6 @@ async function openDialog() {
     }
 }
 
-function baseNameOf(path) {
-    const s = String(path || '').replace(/\\/g, '/').replace(/\/+$/, '');
-    const i = s.lastIndexOf('/');
-    return i >= 0 ? s.slice(i + 1) : s;
-}
-
 // 项目徽标：取目录名前两个词的首字母（CaDt-DataLens → CD）
 function projectBadgeText(name) {
     const words = String(name || '')
@@ -3158,62 +2952,15 @@ function projectBadgeText(name) {
     return (words[0][0] + words[1][0]).toUpperCase();
 }
 
-// 标题栏：有工作区时显示「项目 + 当前分支」替代文件名；分支仅 git 仓库内显示
-// 标题栏「显示根」：直接复用 currentRoot（单工作区=窗口工作区，多工作区=聚焦会话的工作区）。
-// 多工作区下 workspaceFolder 恒为空，若面包屑只认它就会整块隐藏 → 用户看到「未打开文件」。
-function displayRoot() {
-    return currentRoot();
-}
-
-// 面板里当前聚焦会话的 workspace。
-// 返回 null 表示「问不到」（面板未初始化 / 旧宿主）——调用方据此回落到状态位。
-// 返回 '' 表示「确实没有工作区」（沙盒 / 临时 / 未关联）。
-function focusedSessionWorkspace() {
-    try {
-        if (!aiPanel || typeof aiPanel.bridgeListSessions !== 'function') return null;
-        const list = aiPanel.bridgeListSessions() || [];
-        const active = list.find((s) => s && s.active);
-        if (!active) return null;
-        return String(active.workspace || '');
-    } catch (e) {
-        return null;
-    }
-}
-
-function renderWorkspaceCrumbs() {
-    const root = displayRoot();
-    const hasWorkspace = !!root;
-    if (els.filename) els.filename.classList.toggle('hidden', hasWorkspace);
-    if (!els.wsCrumbs) return;
-    els.wsCrumbs.classList.toggle('hidden', !hasWorkspace);
-    if (!hasWorkspace) return;
-    const name = baseNameOf(root) || root;
-    els.wsProjectName.textContent = name;
-    els.wsProjectBadge.textContent = projectBadgeText(name);
-    // 「借来的根」：多工作区下聚焦会话本身没有工作区（沙盒 / 临时会话），文件树保留了上一次
-    // 的目录（清空更糟，实测像「什么都没了」）。但名字照旧显示会让人以为会话绑在这个仓库上，
-    // 所以标一句提示——树能用，但它不是当前会话的根。
-    //
-    // 判定以**面板当前会话的 workspace** 为准，而不是只看 viewRootOrphan 状态位：
-    // 那个位要在每条 applyViewRoot 路径上维护，漏一处就长期挂错提示（实测：从无工作区会话
-    // 切回同根的普通会话时，同根短路提前返回，标记停在旧值，标题一直显示「会话无工作区」）。
-    // 状态位保留作「面板未就绪时」的兜底。
-    const focused = focusedSessionWorkspace();
-    const orphan = !!isMultiWorkspace()
-        && (focused === null ? viewRootMod.viewRootOrphan : !focused);
-    els.wsProject.classList.toggle('is-orphan', orphan);
-    // 提示必须写进 **data-tip**：core/tooltip.js 只读这个属性（它没有 tip2 消费者）。
-    // 我一度写成 dataset.tip2 —— 提示从来没显示过，等于这个功能没做（且当时还顺手删掉了
-    // index.html 里原有的 data-tip，把原来的「工作区」提示也弄丢了）。
-    // 非 orphan 时恢复默认文案，否则切回普通会话后仍挂着旧说明。
-    els.wsProject.dataset.tip = orphan
-        ? '当前会话没有工作区（会话沙盒 / 临时会话）；文件树保留上次浏览的目录，AI 的工作范围按会话自身解析'
-        : '工作区';
-    let branch = '';
-    try { branch = (gitStateCache.available && gitStateCache.branch) || ''; } catch (e) {}
-    els.wsBranch.classList.toggle('hidden', !branch);
-    els.wsBranchName.textContent = branch;
-}
+// 标题栏工作区面包屑（MB3）：域逻辑在 shell/workspace-crumbs.ts，宿主状态经 getter 延迟求值。
+const workspaceCrumbs = createWorkspaceCrumbs({
+  get aiPanel() { return aiPanel; },
+  get els() { return els; },
+  get gitStateCache() { return gitStateCache; },
+  currentRoot, baseNameOf, projectBadgeText, isMultiWorkspace,
+  get viewRootMod() { return viewRootMod; },
+});
+const {displayRoot, focusedSessionWorkspace, renderWorkspaceCrumbs} = workspaceCrumbs;
 
 const titlebarPopovers = createTitlebarPopovers({
     get applyRunProfile() { return applyRunProfile; },
