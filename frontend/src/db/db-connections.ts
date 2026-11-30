@@ -16,7 +16,7 @@ import {overlayStack} from '../core/overlay-stack.ts';
 type Dict = Record<string, any>;
 interface ConnectionDeps {
     backend: Dict; flash(msg: unknown, isError?: boolean): void;
-    syncWorkspaceRef(id: string, inWorkspace: boolean, name: string, kind?: string): Promise<unknown>;
+    syncWorkspaceRef(id: string, inWorkspace: boolean, name: string, kind?: string): unknown;
     listWorkspaceRefs(): Dict[]; workspaceFolder?(): string;
     enhanceSelect?(el: HTMLElement): void;
     openConfirmDialog(msg: string, onOk: () => void, okLabel: string, title: string, tone: string): void;
@@ -449,7 +449,7 @@ export function openConnectionsManager(deps: ConnectionDeps, opts: {initialSelec
 }
 
 // 删除连接确认（全局删除：配置 + 加密凭据一并清）；回调式，取消即什么都不发生。
-export function confirmDeleteConnection(deps: ConnectionDeps, cfg: Dict, onDone?: () => void): void {
+export function confirmDeleteConnection(deps: Pick<ConnectionDeps, 'backend' | 'flash' | 'openConfirmDialog'>, cfg: Dict, onDone?: () => void): void {
     // 统一确认弹窗（writing-mode 的 openConfirmDialog）：与全应用的删除确认同一观感。
     // callback 式——取消即什么都不发生（不再自建 Promise，避免 Esc/取消路径悬挂）。
     deps.openConfirmDialog(

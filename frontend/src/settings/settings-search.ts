@@ -1,4 +1,3 @@
-// @ts-check
 // 设置搜索：左栏顶部搜索框，跨面板检索设置项并跳转。
 // 从 settings-ui.js 拆出；设置项跳转经 selectSettingsPane，应用页面跳转经 openAppPageTab。
 

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-app-approval.js：app_control 高危动作的审批规格与插件来源判定（纯函数，可单测）。
 // 动作审批卡（composer 接管区 kind='action'）的字段归一也在这里；
 // 插件安装/卸载权限矩阵只依赖权限档与「是否官方市场」，不碰 DOM / 网络。

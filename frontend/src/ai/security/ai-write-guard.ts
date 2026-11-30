@@ -1,4 +1,3 @@
-// @ts-check
 // ai-write-guard.js：write_file 陈旧缓冲防护（并发会话覆盖丢码防线）。
 // 背景：write_file 是「整文件覆盖」语义——会话拿着旧缓冲调用时会把其他会话/外部程序
 // 在此期间写入的内容静默清掉。edit_file（执行时重读盘 + oldString 严格唯一匹配）与
@@ -28,7 +27,6 @@ type WriteFreshVerdict = {
     message?: string;
 };
 
-/** @param {WriteGuardSession | null | undefined} session @returns {Map<string, WriteGuardReadStat> | null} */
 function readStatsOf(session: WriteGuardSession | null | undefined): Map<string, WriteGuardReadStat> | null {
     if (!session || typeof session !== 'object') return null;
     const existing = session[READ_STATS_FIELD];
@@ -38,13 +36,11 @@ function readStatsOf(session: WriteGuardSession | null | undefined): Map<string,
     return created;
 }
 
-/** @param {unknown} value @returns {string} */
 function normalizeMtime(value: unknown): string {
     return value == null ? '' : String(value);
 }
 
 // 读取成功后记录指纹（read_file 执行成功时调用；offset 只影响展示，不影响指纹）
-/** @param {WriteGuardSession | null | undefined} session @param {string} path @param {unknown} mtime @param {unknown} size */
 export function recordRead(session: WriteGuardSession | null | undefined, path: string, mtime: unknown, size: unknown) {
     const stats = readStatsOf(session);
     if (!stats || !path) return;
@@ -56,7 +52,6 @@ export function recordRead(session: WriteGuardSession | null | undefined, path: 
 }
 
 // 写入成功后回写指纹（SaveFileChecked 返回新 mtime）：同会话对该文件的后续写入不需重读
-/** @param {WriteGuardSession | null | undefined} session @param {string} path @param {unknown} mtime */
 export function recordWrite(session: WriteGuardSession | null | undefined, path: string, mtime: unknown) {
     const stats = readStatsOf(session);
     if (!stats || !path) return;
@@ -71,7 +66,6 @@ export function recordWrite(session: WriteGuardSession | null | undefined, path:
 // - 新文件（exists=false）：无覆盖风险，直接放行
 // - 本会话从未读过该文件：硬拒绝——凭旧记忆整体覆盖正是并发丢码的形态
 // - 读过但磁盘 mtime 与记录不一致：拒绝并提示重读
-/** @param {WriteGuardSession | null | undefined} session @param {string} path @param {{exists?: unknown, mtime?: unknown, size?: unknown} | null | undefined} disk @param {string | null | undefined} [label] @returns {WriteFreshVerdict} */
 export function checkWriteFresh(session: WriteGuardSession | null | undefined, path: string, disk: { exists?: unknown; mtime?: unknown; size?: unknown; } | null | undefined, label?: string | null | undefined): WriteFreshVerdict {
     const info = disk || {};
     if (!info.exists) return {ok: true};

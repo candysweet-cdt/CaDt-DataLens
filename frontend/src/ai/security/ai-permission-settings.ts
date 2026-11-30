@@ -1,4 +1,3 @@
-// @ts-check
 // AI 设置 → 权限：审批授权路径、会话/项目级规则、端侧分类器（模型位/状态/自测/个性化）与审批记录。
 // 从 ai-settings-dialog.ts 拆出（同域兄弟模块）；ctx 与原模块同源，宿主函数经 extras 注入。
 import {
@@ -17,6 +16,11 @@ import {createSwitch} from '../../core/form-controls.ts';
 import {parseJson} from '../../core/json-safe.ts';
 // 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权
 import * as pluginToolsMod from '../../shell/plugin-tools.ts';
+
+// 规则表的键类型：PermissionRules 未导出，从归一化函数反推其形状。
+type RuleKind = 'command' | 'write' | 'delete' | 'web' | 'read';
+type RuleBehavior = 'allow' | 'ask' | 'deny';
+type RulesTable = ReturnType<typeof normalizePermissionRules>;
 
 // 沙箱授权残留的可读描述来自 ai-sandbox-grant.js（纯模块：本文件顶层挂了 window 监听，
 // 测试不能直接 import 这里的纯函数）。
@@ -312,11 +316,11 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         return true;
     }
 
-    async function removeProjectRule(kind: any, behavior: any, rule: any) {
+    async function removeProjectRule(kind: RuleKind, behavior: RuleBehavior, rule: string) {
         return enqueueProjectRulesMutation(async () => {
             const current = await ensureProjectRules(true);
-            const next = normalizePermissionRules(current);
-            const list = (next as any)[kind] && (next as any)[kind][behavior];
+            const next: RulesTable = normalizePermissionRules(current);
+            const list = next[kind] && next[kind][behavior];
             if (!list) return false;
             const index = list.findIndex((item: any) => item.toLowerCase() === String(rule || '').toLowerCase());
             if (index < 0) return false;
@@ -358,9 +362,9 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         const rules = currentProjectRules();
         opt.permissionTable.innerHTML = '';
         let total = 0;
-        for (const behavior of ['deny', 'ask', 'allow']) {
-            for (const kind of ['command', 'write', 'delete', 'web', 'read']) {
-                for (const rule of (rules as any)[kind][behavior]) {
+        for (const behavior of ['deny', 'ask', 'allow'] as RuleBehavior[]) {
+            for (const kind of ['command', 'write', 'delete', 'web', 'read'] as RuleKind[]) {
+                for (const rule of rules[kind][behavior]) {
                     total += 1;
                     opt.permissionTable.appendChild(projectRuleRow(kind, behavior, rule));
                 }
@@ -481,7 +485,8 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                 bits.push('delta ' + st.deltaDims + ' 维');
                 if (st.trainedAt) bits.push('最近学习 ' + new Date(st.trainedAt).toLocaleString());
             }
-            if ((st as any).disabled.length) bits.push('已熔断：' + (st as any).disabled.join('、'));
+            const disabled = (st as typeof st & {disabled?: string[]}).disabled || [];
+            if (disabled.length) bits.push('已熔断：' + disabled.join('、'));
             if (pluginPart) bits.push(pluginPart);
             opt.localClassifierStatus.textContent = bits.join(' · ');
         }).catch(() => {
@@ -660,7 +665,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                     actions.className = 'ai-perm-row-actions';
                     const pattern = auditRulePattern(entry);
                     if (pattern) {
-                        for (const behavior of ['allow', 'ask', 'deny']) {
+                        for (const behavior of ['allow', 'ask', 'deny'] as RuleBehavior[]) {
                             const button = document.createElement('button');
                             button.type = 'button';
                             button.className = 'ai-perm-mini';
@@ -819,18 +824,18 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         }
         // 缓存 key 必须与落盘 root 同源（都经 session）：无参会退化成「当前会话」，
         // 后台会话写规则时会把结果缓存到当前会话的 key 下，3s TTL 内读到别人的规则。
-        projectRulesCache = {key: projectRulesKey(session), rules: normalizePermissionRules(payload as any), at: Date.now()};
+        projectRulesCache = {key: projectRulesKey(session), rules: normalizePermissionRules({command: rules.command, write: rules.write, web: rules.web}), at: Date.now()};
         return path;
     }
 
-    async function addProjectRule(kind: any, behavior: any, rule: any) {
+    async function addProjectRule(kind: RuleKind, behavior: RuleBehavior, rule: string) {
         return enqueueProjectRulesMutation(async () => {
             const current = await ensureProjectRules(true);
-            const next = normalizePermissionRules(current);
-            const list = (next as any)[kind] && (next as any)[kind][behavior];
+            const next: RulesTable = normalizePermissionRules(current);
+            const list = next[kind] && next[kind][behavior];
             const text = String(rule || '').trim();
             if (!list || !text) return false;
-            if (list.some((item: any) => item.toLowerCase() === text.toLowerCase())) return false;
+            if (list.some((item) => item.toLowerCase() === text.toLowerCase())) return false;
             list.push(text);
             await saveProjectRules(next);
             renderPermissionSettings();

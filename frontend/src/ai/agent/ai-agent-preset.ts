@@ -1,4 +1,3 @@
-// @ts-check
 // ai-agent-preset.js：声明式 Agent Preset + 每 agent 的作用域注册层（平台原语 S6，对齐 Cordis）。
 //
 // DSH 的 Agent Preset 是「一个目录（agent.cordis.yml + preset.yml）决定工具集 + persona +
@@ -32,12 +31,10 @@ export const PRESET_ROOTS_MAX = 32;
 export const PRESET_FS_MODES = ['read-only', 'workspace-write', 'danger-full-access'];
 export const PRESET_COMMAND_EXECUTIONS = ['sandboxed', 'denied'];
 
-/** @param {unknown} value @returns {string} */
 function textOf(value: unknown): string {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
-/** @param {unknown} value @param {number} max @returns {string} */
 function clampText(value: unknown, max: number): string {
     return textOf(value).slice(0, max);
 }
@@ -55,7 +52,7 @@ const REALM_RULE = /^[a-z0-9][a-z0-9._:/-]*$/i;
  *    interaction: {askParent},                          // 能否 ask_user 向父代理提问
  *    pluginTools: boolean}                              // 是否可用插件注册的工具（默认 false）
  * 输出字段全部有值，数组/对象为新建副本（不引用入参），便于冻结与比较。
- * @param {any} raw
+ * raw
  */
 export function normalizeAgentPreset(raw: any) {
     const source = raw && typeof raw === 'object' ? raw : {};
@@ -137,7 +134,7 @@ export function normalizeAgentPreset(raw: any) {
 /**
  * 把 preset 的提示片段按 id 拼成一段文本（稳定顺序：按声明顺序）。
  * persona 单独返回，便于宿主放进 persona 专用槽而不是混进系统提示词。
- * @param {ReturnType<typeof normalizeAgentPreset>} preset
+ * preset
  */
 export function presetPromptSections(preset: ReturnType<typeof normalizeAgentPreset>) {
     const sections = preset && Array.isArray(preset.promptSections) ? preset.promptSections : [];
@@ -150,7 +147,7 @@ export function presetPromptSections(preset: ReturnType<typeof normalizeAgentPre
  * 三层内容：tools（工具白名单）/ prompts（提示片段）/ vars（变量），全部按 key 隔离；
  * 同 key 后写覆盖前写；set 返回撤销函数（幂等，只撤自己那一份）。
  * dispose() 一次性清空该 agent 的全部注册——agent 结束时不残留、不串到别的 agent。
- * @param {{owner?: string, realm?: string}} [meta]
+ * [meta]
  */
 export function createAgentScope(meta: { owner?: string; realm?: string; } = {}) {
     const owner = textOf(meta.owner).trim();
@@ -163,14 +160,12 @@ export function createAgentScope(meta: { owner?: string; realm?: string; } = {})
     const vars: Map<string, any> = new Map();
     let disposed = false;
 
-    /** @param {unknown} key @returns {string} */
     function assertKey(key: unknown): string {
         const k = textOf(key).trim();
         if (!k) throw new Error('[agent-scope] key 不能为空');
         return k;
     }
 
-    /** @template V @param {Map<string, V>} store @returns {(key: unknown, value: V) => () => void} */
     function setter<V>(store: Map<string, V>): (key: unknown, value: V) => () => void {
         return (key, value) => {
             if (disposed) throw new Error('[agent-scope] 作用域已释放');
@@ -185,7 +180,6 @@ export function createAgentScope(meta: { owner?: string; realm?: string; } = {})
     const setVar = setter(vars);
 
     /** 用一份 preset 初始化作用域（工具集 / 提示片段 / 变量）。 */
-    /** @param {unknown} preset @returns {ReturnType<typeof normalizeAgentPreset>} */
     function applyPreset(preset: unknown): ReturnType<typeof normalizeAgentPreset> {
         const p = normalizeAgentPreset(preset);
         for (const name of p.tools) setTool(name, true);

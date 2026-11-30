@@ -1,4 +1,3 @@
-// @ts-check
 // ai-config-model.js：AI 配置「账号 + 多模型」数据层（纯函数，无 DOM 依赖，可单测）。
 // 账号（profile）保存连接信息（provider / baseURL / apiKey / 代理 / 请求头）；
 // models[] 下每个模型条目有独立的上下文窗口 / 输出窗口 / 输入能力 / 推理等级配置。

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-group-bridge.js：面板内容视图（会话 ↔ 群聊）的挂载/卸载与切换。
 // 从 ai-panel.js 拆出（phase4 P3），5 个视图状态与 4 个函数整包搬移；
 // onViewChange/mountGroupChatView 经 getter 活引用，panel/el/open/flash 经 deps 直接注入（稳定引用）。
@@ -17,7 +16,6 @@ type AIGroupBridgeDeps = {
     flash: (message: string, isError?: boolean) => void;
 };
 
-/** @param {AIGroupBridgeDeps} deps */
 export function createAIGroupBridge(deps: AIGroupBridgeDeps) {
     // 面板的内容视图只有两种：session（现有对话）/ group（群聊接管）。
     // 显示形态（dock/fullscreen）归 applyMode 管，这里只管「显示哪套内容」。
@@ -60,7 +58,6 @@ export function createAIGroupBridge(deps: AIGroupBridgeDeps) {
 
     // 入口：bridgeShowGroupView（侧栏群行 / 更多菜单 / 群切换弹层 / AI 代建群）与
     // bridgeShowSessionView（switchSession / newSession）。返回是否切换成功。
-    /** @param {'session'|'group'} next @param {{groupId?: unknown, title?: unknown} | null | undefined} [spec] @returns {boolean} */
     function setPanelView(next: 'session' | 'group', spec?: { groupId?: unknown; title?: unknown; } | null | undefined): boolean {
         if (next === 'group') {
             if (!deps.mountGroupChatView || !deps.el.groupHost) {

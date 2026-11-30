@@ -1,4 +1,3 @@
-// @ts-check
 // ai-tool-registry.js：工具执行注册表（tool-action-registry P1）——
 // 「新增工具不再往 executeToolInner 的 switch 热区加 case」的机制件。
 // 聚合各域 bundle（{工具名: handler}），跨 bundle 重复键 throw（双注册会让
@@ -8,9 +7,8 @@ type ToolHandler = (input: Record<string, unknown>, ctx: unknown) => unknown | P
 
 /**
  * 多标签 → 单委托的 bundle 构造器：switch 尾部薄分发模式的收编形态。
- * @param {string[]} labels
- * @param {(name: string, input: Record<string, unknown>, ctx: unknown) => unknown | Promise<unknown>} run
- * @returns {Record<string, ToolHandler>}
+ * labels
+ * run
  */
 export function forwardEntries(labels: string[], run: (name: string, input: Record<string, unknown>, ctx: unknown) => unknown | Promise<unknown>): Record<string, ToolHandler> {
     
@@ -22,8 +20,7 @@ export function forwardEntries(labels: string[], run: (name: string, input: Reco
 }
 
 /**
- * @param {Array<Record<string, ToolHandler>>} bundles
- * @returns {{get: (name: string) => ToolHandler | undefined, has: (name: string) => boolean}}
+ * bundles
  */
 export function createAIToolRegistry(bundles: Array<Record<string, ToolHandler>>): { get: (name: string) => ToolHandler | undefined; has: (name: string) => boolean; } {
     

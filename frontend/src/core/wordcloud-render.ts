@@ -1,4 +1,3 @@
-// @ts-check
 // wordcloud-render.js：```wordcloud 词云 → 静态 SVG（方案阶段 6）。
 // 首选 echarts-wordcloud（16 KiB）SSR——它的排布是 setTimeout 异步过程，必须轮询到产物含
 // <text> 再取值（同步取只会得到空场景）；超时或环境缺 canvas 时退 d3-cloud（34 KiB）只算

@@ -1,4 +1,3 @@
-// @ts-check
 // file-outline.js：从源码文本提取「分节注释 / 顶层函数 / case 分支」的纯函数解析器。
 // 供两处共用（单一真源，避免两套解析漂移）：
 //   ① scripts/gen-file-maps.mjs —— 为超大文件生成静态符号地图 md；

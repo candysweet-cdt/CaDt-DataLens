@@ -1,4 +1,3 @@
-// @ts-check
 // named-sessions.js：命名标签会话的恢复编排（方案 tab-session-save.md 阶段 1）。
 // factory + 显式依赖注入，所有 deps 惰性求值。负责：
 //   · saveNamedSession(name)：把当前现场编码成快照写进 store（不碰自动槽）
@@ -200,7 +199,7 @@ export function createNamedSessions(depsInput: any) {
                     warn('命名会话未实现的虚拟标签类型：' + spec.kind);
             }
         } catch (e) {
-            warn('命名会话重建虚拟标签失败：' + spec.kind + ' ' + ((e as any)?.message || e));
+            warn('命名会话重建虚拟标签失败：' + spec.kind + ' ' + ((e as Error)?.message || e));
         }
     }
 
@@ -276,8 +275,8 @@ export function createNamedSessions(depsInput: any) {
             info('命名会话恢复：' + snap.name + '（' + (snap.groups || []).length + ' 组）');
             return true;
         } catch (e) {
-            warn('命名会话恢复失败：' + (((e as any)?.stack) || e));
-            flash('命名会话恢复失败：' + (((e as any)?.message) || e), true);
+            warn('命名会话恢复失败：' + (((e as Error)?.stack) || e));
+            flash('命名会话恢复失败：' + (((e as Error)?.message) || e), true);
             return false;
         }
     }

@@ -1,4 +1,3 @@
-// @ts-check
 import {load as yamlLoad, dump as yamlDump} from 'js-yaml';
 import {parse as tomlParse, stringify as tomlStringify} from 'smol-toml';
 import {XMLParser, XMLBuilder, XMLValidator} from 'fast-xml-parser';
@@ -21,6 +20,23 @@ const xmlBuilderOptions = {
     indentBy: '  ',
     suppressEmptyNode: false,
 };
+
+// 格式驱动的宽松结构：插件与内置驱动字段不全，用可选字段描述实际读取的形状，
+// 替代逐处 `driver.x`（迁移期 any 逃逸收敛）。
+interface FormatDriverShape {
+    id?: string;
+    name?: string;
+    extensions?: string[];
+    aceMode?: string;
+    parse?: (...args: any[]) => any;
+    stringify?: (...args: any[]) => any;
+    [key: string]: any;
+}
+interface MediaSourceShape {
+    video?: unknown;
+    audio?: unknown;
+    image?: unknown;
+}
 
 // ===== 格式辅助与 TOML/INI 解析 =====
 function isPlainObject(value: any) {
@@ -343,17 +359,17 @@ export const audioExtensions = ['wav', 'mp3', 'ogg', 'oga', 'opus', 'flac', 'm4a
  * @param {object|null} source 格式驱动对象，可含 image / video / audio 布尔字段
  * @returns {string} 'image' | 'video' | 'audio' | ''（非媒体返回空串）
  */
-export function defaultMediaMode(source: object | null): string {
+export function defaultMediaMode(source: MediaSourceShape | null): string {
     if (!source) return '';
-    if ((source as any).video) return 'video';
-    if ((source as any).audio) return 'audio';
-    if ((source as any).image) return 'image';
+    if (source.video) return 'video';
+    if (source.audio) return 'audio';
+    if (source.image) return 'image';
     return '';
 }
 
 // 插件注册的自定义格式；内置格式优先，插件格式不能覆盖内置格式
 
-export const pluginFormats: Array<object> = [];
+export const pluginFormats: FormatDriverShape[] = [];
 
 /**
  * 注册插件自定义格式驱动。
@@ -361,13 +377,13 @@ export const pluginFormats: Array<object> = [];
  * @returns {object} 归一化后的格式驱动（extensions 已转小写、去前导点）
  * @throws {Error} id 无效、与内置冲突、缺 extensions / parse / stringify 时抛错
  */
-export function registerPluginFormat(driver: object): object {
+export function registerPluginFormat(driver: FormatDriverShape): object {
     if (!driver || typeof driver !== 'object') {
         throw new Error('registerFormat 需要一个格式对象');
     }
-    const id = String((driver as any).id || '').trim();
+    const id = String(driver.id || '').trim();
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) {
-        throw new Error(`格式 id 无效（只允许小写字母、数字和连字符）：${JSON.stringify((driver as any).id)}`);
+        throw new Error(`格式 id 无效（只允许小写字母、数字和连字符）：${JSON.stringify(driver.id)}`);
     }
     if ((formats as Record<string, any>)[id]) {
         throw new Error(`格式 id ${id} 与内置格式冲突`);
@@ -375,17 +391,17 @@ export function registerPluginFormat(driver: object): object {
     if (pluginFormats.some((f: any) => f.id === id)) {
         throw new Error(`格式 id ${id} 已被注册`);
     }
-    if (!Array.isArray((driver as any).extensions) || !(driver as any).extensions.length) {
+    if (!Array.isArray(driver.extensions) || !driver.extensions.length) {
         throw new Error(`格式 ${id} 缺少 extensions`);
     }
-    if (typeof (driver as any).parse !== 'function' || typeof (driver as any).stringify !== 'function') {
+    if (typeof driver.parse !== 'function' || typeof driver.stringify !== 'function') {
         throw new Error(`格式 ${id} 缺少 parse 或 stringify`);
     }
     const normalized = {
         ...driver,
         id,
-        name: String((driver as any).name || id),
-        extensions: (driver as any).extensions.map((e: any) => String(e).toLowerCase().replace(/^\./, '')),
+        name: String(driver.name || id),
+        extensions: driver.extensions.map((e: any) => String(e).toLowerCase().replace(/^\./, '')),
     };
     pluginFormats.push(normalized);
     return normalized;
@@ -414,8 +430,8 @@ export function isSupportedFile(name: string): boolean {
     if (imageExtensions.includes(ext)) return true;
     if (videoExtensions.includes(ext)) return true;
     if (audioExtensions.includes(ext)) return true;
-    if (pluginFormats.some((f: any) => (f as any).extensions.includes(ext))) return true;
-    return Object.values(formats).some((f: any) => (f as any).extensions.includes(ext));
+    if (pluginFormats.some((f: any) => f.extensions.includes(ext))) return true;
+    return Object.values(formats).some((f: any) => f.extensions.includes(ext));
 }
 
 export const openFileFilters = [
@@ -432,21 +448,21 @@ export const openFileFilters = [
 export function detectFormat(fileName: string, content: string): object {
     const ext = (String(fileName || '').split('.').pop() || '').toLowerCase();
     let driver: any = formats.text;
-    for (const f of Object.values(formats)) {
-        if ((f as any).extensions.includes(ext)) {
+    for (const f of Object.values(formats) as FormatDriverShape[]) {
+        if (f.extensions?.includes(ext)) {
             driver = f;
             break;
         }
     }
     if (driver === formats.text) {
         for (const f of pluginFormats) {
-            if ((f as any).extensions.includes(ext)) {
+            if (f.extensions?.includes(ext)) {
                 driver = f;
                 break;
             }
         }
     }
-    if ((driver as any).id === 'xml') {
+    if (driver.id === 'xml') {
         const hasDecl = /^\s*<\?xml[^>]*\?>/.test(content || '');
         return {
             ...driver,
@@ -464,8 +480,8 @@ export function detectFormat(fileName: string, content: string): object {
  * @param {object|null} driver 格式驱动对象
  * @returns {string} 格式名（如 'JSON' / 'YAML'）
  */
-export function formatName(driver: object | null): string {
-    return driver ? (driver as any).name : '未知';
+export function formatName(driver: FormatDriverShape | null): string {
+    return driver?.name || '未知';
 }
 
 const extensionAceModes = {
@@ -511,12 +527,12 @@ const fileNameAceModes = {
  * @param {object|null} driver detectFormat 返回的格式驱动，可含 aceMode 字段
  * @returns {string} 完整 Ace 模式串，如 'ace/mode/json'
  */
-export function aceModeFor(fileName: string, driver: object | null): string {
+export function aceModeFor(fileName: string, driver: FormatDriverShape | null): string {
     const base = (String(fileName || '').split(/[\\/]/).pop() || '').toLowerCase();
     const nameMode = (fileNameAceModes as Record<string, string>)[base] || (fileNameAceModes as Record<string, string>)[base.replace(/\.[^.]*$/, '')];
     const dot = base.lastIndexOf('.');
     const ext = dot < 0 ? '' : base.slice(dot + 1);
-    return 'ace/mode/' + (nameMode || (extensionAceModes as Record<string, string>)[ext] || (driver as any)?.aceMode || 'text');
+    return 'ace/mode/' + (nameMode || (extensionAceModes as Record<string, string>)[ext] || driver?.aceMode || 'text');
 }
 
 /**
@@ -553,7 +569,7 @@ export function convertTargetDriver(to: string) {
     const driver = (formats as Record<string, any>)[targetID] ||
         pluginFormats.find((f: any) => f.id === targetID) ||
         Object.values(formats).find((f: any) => f.extensions.includes(targetID));
-    if (!driver || typeof (driver as any).parse !== 'function' || typeof (driver as any).stringify !== 'function') {
+    if (!driver || typeof driver.parse !== 'function' || typeof driver.stringify !== 'function') {
         throw new Error('不支持的目标格式：' + to);
     }
     return driver;

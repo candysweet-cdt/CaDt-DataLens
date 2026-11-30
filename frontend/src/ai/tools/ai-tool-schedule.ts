@@ -1,4 +1,3 @@
-// @ts-check
 // ai-tool-schedule.js：一轮内多个工具调用的执行批次划分（纯函数）。
 //
 // 背景：四家参考 harness 都给只读工具留了并发路径——codex 的 `can_run_in_parallel`、
@@ -21,7 +20,6 @@ export const PARALLEL_READ_TOOLS = ['read_file', 'list_dir', 'search_text', 'glo
 // 4 个足够把往返时间压下来，也留出余量给用户点停止。
 export const PARALLEL_MAX_BATCH = 4;
 
-/** @param {unknown} name @returns {boolean} */
 export function isParallelToolCall(name: unknown): boolean {
     return PARALLEL_READ_TOOLS.indexOf(String(name == null ? '' : name)) >= 0;
 }
@@ -31,7 +29,6 @@ export function isParallelToolCall(name: unknown): boolean {
 // - 插件 preset 首次派单会弹能力确认卡（agent-preset-grant），并发弹卡会互相遮挡，退回串行。
 // 只认 host. 前缀而不 import 预设注册表：本模块是纯函数，注册表 import 了 AI_TOOL_DEFS，
 // 反向依赖会成环；宿主内置 preset id 一律以 host. 开头（host.default / host.read-only / host.full-write）。
-/** @param {{name?: string, arguments?: unknown}} [call] @returns {boolean} */
 export function isParallelSpawnCall(call?: { name?: string; arguments?: unknown; }): boolean {
     if (!call || call.name !== 'spawn_agent') return false;
     
@@ -50,7 +47,6 @@ export function isParallelSpawnCall(call?: { name?: string; arguments?: unknown;
 // eligible(call) 由调用方给：除了工具名，还可能要判断「路径是否在工作区内」——
 // 工作区外的读会弹审批卡，两张卡同时弹会互相挡住，那种情况必须退回串行。
 // 相邻且都 eligible 的调用合成一批（不超过 maxBatch），其余每个调用自成一批。
-/** @param {ReadonlyArray<{name?: string, arguments?: unknown}>} [calls] @param {(call: {name?: string, arguments?: unknown}) => boolean} [eligible] @param {number} [maxBatch] @returns {Array<Array<{name?: string, arguments?: unknown}>>} */
 export function groupToolCalls(calls?: ReadonlyArray<{ name?: string; arguments?: unknown; }>, eligible?: (call: { name?: string; arguments?: unknown; }) => boolean, maxBatch: number = PARALLEL_MAX_BATCH): Array<Array<{ name?: string; arguments?: unknown; }>> {
     const list = Array.isArray(calls) ? calls.slice() : [];
     const allow = typeof eligible === 'function' ? eligible : (call: {name?: string}) => isParallelToolCall(call && call.name);

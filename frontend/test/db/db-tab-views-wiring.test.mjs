@@ -92,7 +92,7 @@ test('查询框：插件不返回 elapsedMs 时用本地计时兜底', () => {
 });
 
 test('查询框：宿主销毁时作废在途请求', () => {
-    assert.ok(/\(wrap as any\)\.__destroy = \(\) => \{/.test(src), '要暴露 __destroy');
+    assert.ok(/\(wrap as HTMLElement & \{ __destroy\?: \(\) => void \}\)\.__destroy = \(\) => \{/.test(src), '要暴露 __destroy');
     assert.ok(/if \(queryBar && typeof queryBar\.__destroy === 'function'\)/.test(src),
         '宿主 destroy 要调到它');
 });

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-usage-ui.js：用量 UI 域——本轮用量浮层、统计行弹层（会话 / tokens）与用量合计 /
 // 格式化纯函数。方案 V3 从 ai-panel.js 逐字搬移（docs/finished-plans/side-chat-tab.md §7.3）；
 // 上下文弹层（renderCtxPopover）依赖面板闭包过深（系统上下文组装 / 记忆缓存 / 附件），

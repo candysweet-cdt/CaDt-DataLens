@@ -250,7 +250,7 @@ export function createAIMonitorView(deps: MonitorViewDeps) {
         titleEl!.dataset.done = '1';
         titleEl!.textContent = text;
         try {
-            const rt = (window as unknown as {runtime?: {WindowSetTitle?: (t: string) => void}}).runtime;
+            const rt = (window as Window & {runtime?: {WindowSetTitle?: (t: string) => void}}).runtime;
             if (rt && rt.WindowSetTitle) rt.WindowSetTitle(text + ' · 会话监控 · CaDt-DataLens');
         } catch {}
     }

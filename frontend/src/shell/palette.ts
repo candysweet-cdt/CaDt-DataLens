@@ -1,4 +1,3 @@
-// @ts-check
 // palette.js：命令面板（Ctrl+Shift+P）。分组动作注册表 + 模糊过滤 + 键盘导航。
 // 纯逻辑（分组/评分/标签拆分）在 palette-model.js，这里只管 DOM 渲染与交互。
 import {overlayStack} from '../core/overlay-stack.ts';
@@ -13,7 +12,7 @@ export function createPalette(options: any) {
     let rows: any[] = [];
     let index = 0;
     // 弹层栈条目：Esc 归栈分发（input 上的键仍由 handleKey 自理）
-    let stackHandle: { dispose: Function } | null = null;
+    let stackHandle: ReturnType<typeof overlayStack.open> | null = null;
 
     // 项的图标槽：文件类型项带 iconHtml/iconClass（fileIconSpec 域），
     // 普通菜单项带命名 icon（经 resolveIconName 校验后走 iconSvg）。

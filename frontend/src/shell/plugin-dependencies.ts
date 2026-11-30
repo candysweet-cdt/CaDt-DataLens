@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-dependencies.js：插件依赖排序（纯函数，S7）。
 //
 // 为什么需要：插件 A 提供 `plugin.a.llm`，插件 B `inject(['plugin.a.llm'])`。若 B 先执行，

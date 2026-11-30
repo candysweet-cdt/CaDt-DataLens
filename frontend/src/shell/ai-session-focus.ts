@@ -1,4 +1,3 @@
-// @ts-check
 // ai-session-focus.js：AI 会话聚焦与系统通知激活（从 main.js 拆出的域模块，factory + 显式依赖注入）。
 //
 // focusAISession：跳到指定会话并前置窗口。跳转逻辑被它收口——消息中心的消息行/toast 点击

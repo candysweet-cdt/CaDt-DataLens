@@ -1,4 +1,3 @@
-// @ts-check
 // db-session-tree.js：侧栏「数据库」面板的会话树（JetBrains 对齐，方案 §11.8 入口重构 v2）。
 //
 // 层级全部懒加载：连接条目（展开 = 建立会话）→ 库 → 分组「表 N」「视图 N」（N=0 隐藏）
@@ -19,7 +18,21 @@ import {openCreateTableForm} from './db-create-table.ts';
 
 const SERVER_OBJ_ID = 'server-objects';
 
-export function createDbSessionTree(deps: any) {
+type DbSessionTreeDeps = {
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    copyText: (text: string) => void;
+    ctxMenu: { open: (items: unknown[], x: number, y: number, opts?: unknown) => void };
+    deleteByPrefixConfirm: (entry: unknown, db: unknown, prefix: unknown) => void;
+    deleteKeyConfirm: (entry: unknown, db: unknown, key: unknown) => void;
+    flash: (msg: string, error?: boolean) => void;
+    getEntries: () => any[];
+    logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
+    onEntryMenu: (entry: unknown, rect: unknown, rowEl?: unknown) => void;
+    openConsole: (entry: unknown) => void;
+    openRedisKey: (entry: unknown, db: unknown, key: unknown) => void;
+    openTable: (entry: unknown, db: unknown, obj: unknown) => void;
+};
+export function createDbSessionTree(deps: DbSessionTreeDeps) {
     const el = document.createElement('div');
     el.className = 'db-session-list';
 
@@ -43,9 +56,9 @@ export function createDbSessionTree(deps: any) {
     // 树的会话级调用必须经过这里——插件会话 id 是 'p:<entryId>'，只存在于前端；把这种 id
     // 直接发给 deps.backend 时 Go 侧 sessions 里没有它，会回 ErrSessionNotFound
     // （「连接会话不存在，可能已断开或空闲超时，请重新连接」，dbclient.go）。
-    function sessionApi(entry: any) {
+    function sessionApi(entry: any): DbSessionTreeDeps['backend'] {
         const snap = getSessionState(entry.id);
-        return (snap && snap.api) || deps.backend;
+        return ((snap && snap.api) || deps.backend) as DbSessionTreeDeps['backend'];
     }
 
     function treeState(id: any) {
@@ -174,7 +187,7 @@ export function createDbSessionTree(deps: any) {
     }
 
     function isRedis(snap: any) {
-        return !!(snap && snap.info && (snap.info as any).kind === 'redis');
+        return !!(snap && snap.info && snap.info.kind === 'redis');
     }
 
     // redisTypeIcon 键类型 → 注册表图标（string/hash/list/set/zset/stream 语义对位）
@@ -293,7 +306,7 @@ export function createDbSessionTree(deps: any) {
                     render();
                 }},
             ];
-            if ((snap.info as any).editable && deps.deleteByPrefixConfirm) {
+            if (snap.info.editable && deps.deleteByPrefixConfirm) {
                 items.push({sep: true});
                 items.push({label: '删除此前缀下所有键…', icon: 'trash', action: () => deps.deleteByPrefixConfirm(entry, db, fullPrefix)});
             }
@@ -332,7 +345,7 @@ export function createDbSessionTree(deps: any) {
                     else if (deps.flash) deps.flash(k.name);
                 }},
             ];
-            if ((snap.info as any).editable && deps.deleteKeyConfirm) {
+            if (snap.info.editable && deps.deleteKeyConfirm) {
                 items.push({sep: true});
                 items.push({label: '删除键…', icon: 'trash', action: () => deps.deleteKeyConfirm(entry, db, k.name)});
             }
@@ -396,7 +409,7 @@ export function createDbSessionTree(deps: any) {
                 if (st.serverOpen && isMySQL(snap)) loadServerObjects(entry, snap.info);
             }},
         ];
-        if ((snap.info as any).kind === 'sqlite' && (snap.info as any).editable) {
+        if (snap.info.kind === 'sqlite' && snap.info.editable) {
             items.push({label: '新建表…', icon: 'plus', action: () => openCreateTableDialog(entry, snap, db)});
         }
         items.push({sep: true});
@@ -414,7 +427,7 @@ export function createDbSessionTree(deps: any) {
             st.objects.delete(db);
             loadObjects(entry, snap.info, db, true);
         }}];
-        if ((snap.info as any).kind === 'sqlite' && (snap.info as any).editable) {
+        if (snap.info.kind === 'sqlite' && snap.info.editable) {
             items.push({label: '新建表…', icon: 'plus', action: () => openCreateTableDialog(entry, snap, db)});
         }
         return items;
@@ -423,7 +436,7 @@ export function createDbSessionTree(deps: any) {
     function openCreateTableDialog(entry: any, snap: any, db: any) {
         const st2 = getSessionState(entry.id);
         openCreateTableForm({
-            backend: (st2 && st2.api) || deps.backend,
+            backend: ((st2 && st2.api) || deps.backend) as unknown as Parameters<typeof openCreateTableForm>[0]['backend'],
             info: snap.info,
             logActivity: deps.logActivity,
             onCreated: () => {
@@ -456,7 +469,7 @@ export function createDbSessionTree(deps: any) {
             b.textContent = '连接失败';
             row.appendChild(b);
         } else if (snap && snap.info) {
-            if ((snap.info as any).immutable) {
+            if (snap.info.immutable) {
                 const b = document.createElement('span');
                 b.className = 'db-tree-badge warn';
                 b.dataset.tip = '以 immutable 模式打开：数据可能不反映其他进程的写入';
@@ -464,8 +477,8 @@ export function createDbSessionTree(deps: any) {
                 row.appendChild(b);
             }
             const b = document.createElement('span');
-            b.className = 'db-tree-badge' + ((snap.info as any).editable ? '' : ' muted');
-            b.textContent = (snap.info as any).editable ? '可编辑' : '只读';
+            b.className = 'db-tree-badge' + (snap.info.editable ? '' : ' muted');
+            b.textContent = snap.info.editable ? '可编辑' : '只读';
             row.appendChild(b);
         }
         const menuBtn = document.createElement('button');
@@ -617,7 +630,7 @@ export function createDbSessionTree(deps: any) {
         const tables = list.filter((o: any) => o.kind === 'table');
         const views = list.filter((o: any) => o.kind === 'view');
         // 「表」分组带结构化建表入口（方案 §11.9）：仅 SQLite editable 会话显示（DDL 能力位在 Go 侧把关）
-        const canCreateTable = (snap.info as any).kind === 'sqlite' && (snap.info as any).editable;
+        const canCreateTable = snap.info.kind === 'sqlite' && snap.info.editable;
         if (tables.length) wrap.appendChild(renderGroupRow(entry, snap, db, 'tables', '表', 'view-table', tables.length,
             () => tables.map((o: any) => renderObjectRow(entry, db, o)),
             canCreateTable ? {
@@ -746,7 +759,7 @@ export function createDbSessionTree(deps: any) {
         if (!snap || !snap.info) return '';
         try {
             const meta = await sessionApi(entry).DBDescribe(snap.info.id, db, table, false);
-            return buildDDL((snap.info as any).kind, meta);
+            return buildDDL(snap.info.kind, meta);
         } catch (e) {
             if (deps.flash) deps.flash('读取表结构失败：' + ((e as Error)?.message || e), true);
             return '';
@@ -846,7 +859,7 @@ export function createDbSessionTree(deps: any) {
     }
 
     function isMySQL(snap: any) {
-        return !!(snap && snap.info && (snap.info as any).kind === 'mysql');
+        return !!(snap && snap.info && snap.info.kind === 'mysql');
     }
 
     function labelForKind(kind: any) {

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-action-approval-card.js：通用动作审批卡（composer 接管区的 kind='action'）。
 // 高危 app_control 动作（修改危险设置 / 安装卸载插件）共用：动作、目标、原值→新值、
 // 发起会话、来源与危险度（低/中/高）一眼可核对；一次性授权，不提供「记住」。

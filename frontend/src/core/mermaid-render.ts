@@ -1,4 +1,3 @@
-// @ts-check
 // mermaid-render.js：AI 可视化卡片的 mermaid 渲染（方案 L1，零新增字节）。
 // 懒加载与 editor/markdown-mermaid.js 共用同一份 /vendor/mermaid 脚本，但各自独立实现、
 // 不跨域引用（core→editor 反向依赖）。strict 模式 + DOMPurify SVG 档兜底与主界面预览一致。

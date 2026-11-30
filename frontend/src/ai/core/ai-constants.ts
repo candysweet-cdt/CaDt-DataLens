@@ -1,4 +1,3 @@
-// @ts-check
 // ai-constants.ts：从 ai-panel.js 拆出的常量与纯辅助函数（无状态、无副作用）。
 // 消息/存储键、容量上限、工具白名单、时间与字数估算、图片元数据等。
 import {VISUAL_RULES} from '../../core/visual-spec.ts';
@@ -707,7 +706,7 @@ export function bufferToBase64(buffer: any) {
     const bytes = new Uint8Array(buffer);
     let binary = '';
     for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as any);
+        binary += String.fromCharCode(...Array.from(bytes.subarray(i, i + 0x8000)));
     }
     return btoa(binary);
 }

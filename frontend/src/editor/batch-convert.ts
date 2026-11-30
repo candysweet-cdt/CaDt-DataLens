@@ -1,4 +1,3 @@
-// @ts-check
 // batch-convert.js：批量转换队列（docs/unfinished-plans/batch-convert-queue.md）。
 //
 // 结构：上半部是**队列纯函数**（planBatchItems 预检 / createBatchJob / advanceJob / retryItems /
@@ -19,6 +18,9 @@ import {overlayStack} from '../core/overlay-stack.ts';
 import {createSelect, createSwitch} from '../core/form-controls.ts';
 import {iconSvg} from '../core/icons.ts';
 
+// detectFormat 返回的格式驱动：只列本模块读取的字段。
+interface DetectedFormat { id?: string; parse?: (...args: any[]) => any; }
+
 /** 大文件预检阈值（>此值默认跳过，可勾选强制）——对齐 Go largeFileBytes。 */
 export const LARGE_FILE_BYTES = 10 * 1024 * 1024;
 /** 硬上限（>此值直接排除）——对齐 Go maxFileBytes，也是 OpenFile 的红线。 */
@@ -34,17 +36,17 @@ const TARGET_EXT: Record<string, string> = {json: '.json', yaml: '.yaml', toml: 
 type BatchItem = { path: string; dest: string; status: 'pending' | 'ok' | 'error' | 'skipped'; reason?: string; error?: string | null; output?: string | null; };
 type BatchJob = { items: BatchItem[]; running: boolean; };
 
-/** @param {unknown} e */
+/**   e */
 function errorMessage(e: unknown) {
     return e instanceof Error ? e.message : String(e);
 }
 
 /**
  * 输出路径：同目录同名换扩展名；outDir 给定时落到 outDir（--out 语义，方案 §3.1）。
- * @param {string} path
- * @param {string} targetExt 目标扩展名（含点）
- * @param {string} [outDir] 可选输出目录
- * @returns {string}
+ *   path
+ *   targetExt 目标扩展名（含点）
+ *   [outDir] 可选输出目录
+ *  
  */
 export function outputNameFor(path: string, targetExt: string, outDir?: string): string {
     const norm = String(path || '').replace(/\\/g, '/');
@@ -58,22 +60,21 @@ export function outputNameFor(path: string, targetExt: string, outDir?: string):
 
 /**
  * 单文件源格式判定：扩展名 → 格式 id（未知扩展返回 null）。
- * @param {string} path
- * @returns {string|null}
+ *   path
+ *  
  */
 export function sourceFormatIdOf(path: string): string | null {
     const name = String(path || '').split(/[\\/]/).pop() || '';
-    const detected = detectFormat(name, '') as any;
-    return detected && typeof detected.parse === 'function' ? detected.id : null;
+    const detected = detectFormat(name, '') as DetectedFormat;
+    return detected && typeof detected.parse === 'function' ? (detected.id || null) : null;
 }
 
 /**
  * 队列预检：目标格式支持性 + 大小护栏 + 冲突标记（方案 §3.1 / §3.3）。
- * @param {Array<{path: string, size?: number}>} entries 文件清单（不含目录）
- * @param {string} targetId 目标格式 id
- * @param {{forceLarge?: boolean, overwrite?: boolean, outDir?: string,
- *          exists?: (path: string) => boolean}} [opts]
- * @returns {{items: BatchItem[], excluded: number}}
+ *   entries 文件清单（不含目录）
+ *   targetId 目标格式 id
+ *   [opts]
+ *  
  *          excluded = 因超过 MAX_FILE_BYTES 直接排除的数量（不进清单）
  */
 export function planBatchItems(entries: Array<{ path: string; size?: number; }>, targetId: string, opts: { forceLarge?: boolean; overwrite?: boolean; outDir?: string; exists?: (path: string) => boolean; } = {}): { items: BatchItem[]; excluded: number; } {
@@ -124,8 +125,8 @@ export function planBatchItems(entries: Array<{ path: string; size?: number; }>,
 
 /**
  * 建队列（不可变拷贝入列）。
- * @param {BatchItem[]} items
- * @returns {BatchJob}
+ *   items
+ *  
  */
 export function createBatchJob(items: BatchItem[]): BatchJob {
     return {
@@ -136,10 +137,10 @@ export function createBatchJob(items: BatchItem[]): BatchJob {
 
 /**
  * 单条结果落账（不可变更新）。result: {ok: true, output} | {ok: false, error}。
- * @param {BatchJob} job
- * @param {string} path
- * @param {{ok: boolean, output?: string, error?: string}} result
- * @returns {BatchJob}
+ *   job
+ *   path
+ *   result
+ *  
  */
 export function advanceJob(job: BatchJob, path: string, result: { ok: boolean; output?: string; error?: string; }): BatchJob {
     return {
@@ -154,8 +155,8 @@ export function advanceJob(job: BatchJob, path: string, result: { ok: boolean; o
 
 /**
  * 失败重试：仅把 error 项重置回 pending（skipped 不动）。
- * @param {BatchJob} job
- * @returns {BatchJob}
+ *   job
+ *  
  */
 export function retryItems(job: BatchJob): BatchJob {
     return {
@@ -168,10 +169,10 @@ export function retryItems(job: BatchJob): BatchJob {
 
 /**
  * 运行期跳过落账（写盘前的存在检查发现输出已存在且未勾覆盖，审查 P1）。
- * @param {BatchJob} job
- * @param {string} path
- * @param {string} reason
- * @returns {BatchJob}
+ *   job
+ *   path
+ *   reason
+ *  
  */
 export function skipJob(job: BatchJob, path: string, reason: string): BatchJob {
     return {
@@ -184,8 +185,8 @@ export function skipJob(job: BatchJob, path: string, reason: string): BatchJob {
 
 /**
  * 计数汇总（进度条与「成功 / 失败 / 跳过」角标共用）。
- * @param {BatchJob} job
- * @returns {{ok: number, error: number, skipped: number, pending: number}}
+ *   job
+ *  
  */
 export function jobStats(job: BatchJob): { ok: number; error: number; skipped: number; pending: number; } {
     const stats = {ok: 0, error: 0, skipped: 0, pending: 0};
@@ -198,11 +199,7 @@ export function jobStats(job: BatchJob): { ok: number; error: number; skipped: n
 
 /**
  * 批量转换对话框工厂。
- * @param {{
- *   get backend(): any,
- *   get flash(): function,
- *   get baseNameOf(): function,
- * }} deps
+ *   deps
  */
 export function createBatchConvert(deps: { get backend(): any; get flash(): Function; get baseNameOf(): Function; }) {
 
@@ -362,7 +359,7 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
         }
 
         const backend = () => deps.backend;
-        /** @param {string} name */
+        /**   name */
         const has = (name: string) => !!(deps.backend && deps.backend[name]);
 
         // ---- 文件收集 ----
@@ -421,9 +418,9 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
 
         // ReadDirTree 节点不带 path：按父链拼出相对路径（root 本身不进清单）
         /**
-         * @param {any} node
-         * @param {string} parentPath
-         * @param {Array<{path: string, size: number}>} out
+         *   node
+         *   parentPath
+         *   out
          */
         function walkTree(node: any, parentPath: string, out: Array<{ path: string; size: number; }>) {
             for (const child of ((node && node.children) || [])) {
@@ -434,7 +431,7 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
         }
 
         /**
-         * @param {Array<{path: string, size: number}>} files
+         *   files
          */
         function setFiles(files: Array<{ path: string; size: number; }>) {
             state.files = files;
@@ -543,9 +540,9 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
         }
 
         /**
-         * @param {BatchItem} item
-         * @param {any} target convertTargetDriver 产物（parse / stringify 双全）
-         * @returns {Promise<{ok: boolean, output?: string, error?: string, skip?: boolean, reason?: string}>}
+         *   item
+         *   target convertTargetDriver 产物（parse / stringify 双全）
+         *  
          */
         async function convertOne(item: BatchItem, target: any): Promise<{ ok: boolean; output?: string; error?: string; skip?: boolean; reason?: string; }> {
             if (!has('OpenFile') || !has('SaveFile')) throw new Error('当前后端不支持批量转换');
@@ -563,7 +560,7 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
             }
             const file = await backend().OpenFile(item.path, 'auto');
             if (!file || file.isDir || file.binary) throw new Error('无法读取文件'); // binary 对齐 CLI 同链路检查
-            const source = detectFormat(String(file.name || item.path), '') as any;
+            const source = detectFormat(String(file.name || item.path), '') as DetectedFormat;
             if (!source || typeof source.parse !== 'function') throw new Error('不支持的源格式');
             const value = source.parse(String(file.content ?? ''));
             const out = target.stringify(value);

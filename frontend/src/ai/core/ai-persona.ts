@@ -1,4 +1,3 @@
-// @ts-check
 // ai-persona.js：AI 助手个性化的纯逻辑层——身份命名 / 回复风格 / 人设 / 长期指令。
 // 无 DOM、无副作用：只做归一化、双语名字解析、注入段生成与 XML 转义，便于单测直接断言。
 // 方案与取舍见 docs/unfinished-plans/ai-personalization.md（实施后移至 finished-plans）。

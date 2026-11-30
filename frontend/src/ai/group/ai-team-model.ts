@@ -1,4 +1,3 @@
-// @ts-check
 // ai-team-model.js：智能体团队详情页的纯数据模型（主代理根 + 子树、统计、卡片副行文案）。
 // 树的父子归属与排序复用 ai-agent-tree.js；这里只做「主代理置顶」与展示文案。
 import {buildAgentTree} from '../agent/ai-agent-tree.ts';
@@ -123,18 +122,16 @@ export function agentTreeText(viewer: any, agents: any) {
     const isMain = !viewer || !!viewer.isMain;
     const viewerId = String((viewer && viewer.id) || '');
     const roots = buildAgentTree(list);
-    let selfNode: HTMLElement | null = null;
-    const find = (nodes: any) => {
+    type AgentTreeNode = ReturnType<typeof buildAgentTree>[number];
+    const find = (nodes: AgentTreeNode[]): AgentTreeNode | null => {
         for (const node of nodes) {
-            if (viewerId && String(node?.agent.subId || '') === viewerId) {
-                selfNode = node;
-                return true;
-            }
-            if (find(node.children)) return true;
+            if (viewerId && String(node.agent.subId || '') === viewerId) return node;
+            const hit = find(node.children);
+            if (hit) return hit;
         }
-        return false;
+        return null;
     };
-    if (!isMain) find(roots);
+    const selfNode = isMain ? null : find(roots);
     const scoped = !isMain && selfNode ? [selfNode] : roots;
     const scopedAgents = !isMain && selfNode
         ? subtreeAgents(selfNode)
@@ -147,7 +144,7 @@ export function agentTreeText(viewer: any, agents: any) {
         lines.push('团队：运行中 ' + stats.running + ' · 共 ' + stats.total);
         lines.push('- [主代理] ' + ((viewer && viewer.title) || '当前会话') + '（根）');
     } else {
-        const name = (viewer && viewer.name) || (selfNode && (selfNode as any)?.agent?.name) || '子代理';
+        const name = (viewer && viewer.name) || (selfNode && selfNode.agent && String(selfNode.agent.name || '')) || '子代理';
         lines.push('你是：「' + name + '」' + (viewerId ? ' id=' + viewerId : '') +
             (viewer && Number(viewer.depth) >= 1 ? '（' + agentLevelText(viewer.depth) + '）' : ''));
         lines.push('本支：运行中 ' + stats.running + ' · 共 ' + stats.total);

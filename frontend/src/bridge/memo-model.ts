@@ -1,4 +1,3 @@
-// @ts-check
 // memo-model.js：快捷便签的纯数据层——结构常量、归一化与增删改移纯函数。
 // 用户编辑（bridge-todo-view.js）与 AI 工具（ai-panel.js 经 store 转发）共用同一套
 // 变更函数，保证两条路径走同一条上限校验与 id 生成。变更函数一律返回

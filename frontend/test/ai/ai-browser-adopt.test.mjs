@@ -82,7 +82,7 @@ test('ensureBrowserTab 惰性重建时清除接管态', () => {
 test('get_state 的浏览器标签暴露精确定位字段', () => {
     const start = appAction.indexOf('function appActionDocInfo(doc: any)');
     assert.ok(start > 0, '找不到 appActionDocInfo');
-    const body = appAction.slice(start, start + 700);
+    const body = appAction.slice(start, start + 1200);
     assert.ok(/info(?:\s+as\s+any)?\)?\.browserUrl/.test(body), '暴露 URL 供定位');
     assert.ok(/info(?:\s+as\s+any)?\)?\.browserTabId/.test(body), '暴露 id 供精确定位');
 });

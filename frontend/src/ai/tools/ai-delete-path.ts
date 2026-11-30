@@ -1,4 +1,3 @@
-// @ts-check
 // ai-delete-path.js：delete_path 的清单解析与审批卡组装（phase5 C2 自 ai-panel.js 拆出）。
 // 只搬「解析一条删除项」与「组装删除审批卡」两个纯前置步骤；统一闸门与执行
 // （applyDelete）读写审批留痕与权限判定机，留在宿主闭包（注入面 >15 不搬红线）。
@@ -30,7 +29,7 @@ type AIDeletePathDeps = {
     registerPendingApproval: (session: AIDeleteSession, toolMessage: Record<string, unknown>, approval: Record<string, unknown>, notifyBody: string) => Promise<{ approved: boolean; cancelled?: boolean; permanent?: boolean; }>;
 };
 /**
- * @param {AIDeletePathDeps} deps
+ * deps
  */
 export function createAIDeletePath(deps: AIDeletePathDeps) {
     // 删除清单的单条解析（case delete_path 用，异常由调用方整单捕获）：路径解析 →
@@ -38,9 +37,8 @@ export function createAIDeletePath(deps: AIDeletePathDeps) {
     // （仅文件：Go 侧 Backup 自读 absPath，content 传空即可拿到真实内容——删错的文件
     // 除了回收站还有 wipeguard 一层；目录靠回收站与 L3 兜底）。
     /**
-     * @param {string} raw
-     * @param {AIDeleteSession} session
-     * @returns {Promise<AIDeleteEntry>}
+     * raw
+     * session
      */
     async function resolveDeleteEntry(raw: string, session: AIDeleteSession): Promise<AIDeleteEntry> {
         const resolved = await deps.resolveWritePath(raw, session);
@@ -87,10 +85,9 @@ export function createAIDeletePath(deps: AIDeletePathDeps) {
     // 回收站说明；模型传 permanent 或清单含超大文件时由卡片提示 / 红块（人工拍板不可逆）。
     // relPath 多条时取「共 N 个条目」（卡头 / 收起条 / 审计 subject 消费）。
     /**
-     * @param {AIDeleteSession} session
-     * @param {Record<string, unknown>} toolMessage
-     * @param {{tool?: string, permanent?: boolean, entries?: AIDeleteEntry[], totalEntries?: number, anyTruncated?: boolean, totalSize?: number}} info
-     * @returns {Promise<{approved: boolean, cancelled?: boolean, permanent?: boolean}>}
+     * session
+     * toolMessage
+     * info
      */
     async function requestDeleteApproval(session: AIDeleteSession, toolMessage: Record<string, unknown>, info: { tool?: string; permanent?: boolean; entries?: AIDeleteEntry[]; totalEntries?: number; anyTruncated?: boolean; totalSize?: number; }): Promise<{ approved: boolean; cancelled?: boolean; permanent?: boolean; }> {
         const entries = info.entries || [];

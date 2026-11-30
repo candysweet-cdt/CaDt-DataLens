@@ -1,12 +1,41 @@
-// @ts-check
 // 写作模式：生效判定、编辑器 chrome（typewriter/焦点段落/范围类）、字数统计与目标、
 // 中文排版整理、起名器、场景分隔符、光标位置与 goto 对话框、关闭确认对话框。
 // 从 writing-ui.js 拆出；四个模块级 let（基线/光标 rAF）随本域迁入，deps.flash 由宿主注入。
-import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.js';
+import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.ts';
 import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
 import {WRITING_DAILY_KEY as WRITING_DAILY_STORAGE_KEY} from '../core/storage-keys.ts';
 
-export function createWritingMode(deps: any) {
+type WritingModeDeps = {
+    applySettings: () => void;
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    cjkFonts: any[];
+    closeDialogs: (...args: any[]) => void;
+    closeTopDialog: (...args: any[]) => void;
+    copyText: (...args: any[]) => void;
+    countWords: (...args: any[]) => number;
+    currentMode: string;
+    cursorPathForDoc: (...args: any[]) => string;
+    cursorPositionForDoc: (...args: any[]) => any;
+    docs: any[];
+    editorFonts: any[];
+    els: Record<string, any>;
+    elsDialogs: Record<string, any>;
+    file: Record<string, any>;
+    flash: (msg: string, error?: boolean) => void;
+    getConfirmAction: (...args: any[]) => any;
+    markDocDirty: (...args: any[]) => void;
+    navCaptureOrigin: (...args: any[]) => void;
+    navRecordJump: (...args: any[]) => void;
+    openDialogEl: (...args: any[]) => void;
+    renderMarkdownPreview: (...args: any[]) => void;
+    scheduleWordCount: (...args: any[]) => void;
+    selectSettingsPane: (...args: any[]) => void;
+    setConfirmAction: (...args: any[]) => void;
+    settings: Record<string, any>;
+    structurePanel: Record<string, any>;
+    syncIntegrationStatus: (...args: any[]) => void;
+};
+export function createWritingMode(deps: WritingModeDeps) {
 
 let writingLastSig = '';
 let writingPrevFamily = '';
@@ -355,7 +384,7 @@ function applyWritingFormat(indent: any) {
         doc.editor.setText(res.text);
         doc.text = res.text;
     } catch (e) {
-        deps.flash('排版失败：' + (e as any).message, true);
+        deps.flash('排版失败：' + (e as Error).message, true);
         return;
     } finally {
         doc.loading = loading;

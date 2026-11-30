@@ -1,4 +1,3 @@
-// @ts-check
 // ai-session-list.js：会话列表域（侧栏列表/工作区分组/未读标记 + 会话搜索 + 列表与会话右键菜单）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移；
 // sessions 为重赋值 let 且模块内只读（经 getSessions()），stickBottom 经 setStickBottom 写。
@@ -504,7 +503,7 @@ export function createAISessionList(ctx: any) {
     function revealSession(sessionId: any, session: any) {
         const id = String(sessionId || '');
         if (!id || !sessionListEl) return;
-        const target = session || ([] as any[]).find((item: any) => item.id === id);
+        const target = session || ([] as Array<{id: string}>).find((item) => item.id === id);
         if (!target) return;
         // 分组 key 与 buildWorkspaceGroups 同源：会话的 workspace（无 → '' = 未关联工作区）
         workspaceGroupOverrides.set(aiWorkspaceKey(sessionWorkspacePath(target)) || '', true);

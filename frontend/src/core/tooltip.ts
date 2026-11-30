@@ -1,4 +1,3 @@
-// @ts-check
 // core/tooltip.js：全局 tooltip 运行时（data-tip 属性驱动），替代原生 title。
 // 单例气泡挂在 body 上：mouseover/focusin 显示（带停留判定），mouseout/focusout/滚动（仅用户手势）/点击/Esc 隐藏；
 // 位置优先在锚点下方，越界翻转到上方并做视口钳制。

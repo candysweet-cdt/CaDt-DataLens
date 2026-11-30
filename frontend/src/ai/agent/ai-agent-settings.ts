@@ -1,4 +1,3 @@
-// @ts-check
 // ai-agent-settings.js：智能体（群聊成员）管理页——原 设置 → AI → 智能体 pane，
 // 已迁为应用页面标签页（core/app-pages.js 的 agents）。DOM 常驻 index.html 尾部
 // #agents-park 停靠区，mountAgentsPane 搬进 / 搬出标签页容器保持节点身份（本模块

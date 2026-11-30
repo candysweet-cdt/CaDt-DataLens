@@ -1,4 +1,3 @@
-// @ts-check
 // 零依赖 JSON Schema 常用关键字校验（type/properties/items/enum/数值与长度约束/组合关键字/本地 $ref）。
 
 // 路径记法与 core/jsonpath.js 同源：schema 错误的 path 靠精确字符串匹配 buildJsonLineMap

@@ -1,4 +1,3 @@
-// @ts-check
 // mounters.js：开发域两个应用页面（接口调试 / 工具箱）的挂载器集合。
 // main.js 组合根以 spread 接线（照 shell/plugin-host-wiring 的 pluginPageMounters 先例）——
 // 组合根只传 deps getter，页面实现与页面清单不进 main.js（main-file-size-guard 只减不增）。

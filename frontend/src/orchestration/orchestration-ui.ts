@@ -1,4 +1,3 @@
-// @ts-check
 // orchestration-ui.js：编排域的宿主接线与界面（审批卡 / 看板 / 工具适配）。
 //
 // 依赖全部经 deps 注入（AI 面板、事件、确认框、表单控件都由 main 接线），
@@ -48,7 +47,18 @@ function formatWhen(ts: any) {
     try { return new Date(n).toLocaleString(); } catch (e) { return '—'; }
 }
 
-export function createOrchestrationDomain(deps: any) {
+type OrchestrationDomainDeps = {
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    confirmAction?: (msg: string, action: () => void, okLabel?: string, title?: string) => void;
+    ensureAI: (...args: any[]) => any;
+    flash?: (msg: string, error?: boolean) => void;
+    getAI: () => any;
+    getSettings: () => Record<string, any>;
+    getWorkspace: () => string;
+    openAppPageTab?: (...args: any[]) => void;
+    openOrchestrationTab: (...args: any[]) => void;
+};
+export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
     const backend = deps.backend;
     const getAI = deps.getAI;
     const getWorkspace = deps.getWorkspace;
@@ -1670,7 +1680,7 @@ ${affected}`,
 }
 // createOrchestrationHost：组合根唯一需要的编排入口。把域懒创建、AI 适配器、
 // 常驻事件订阅、看板挂载与启动投影都收在本模块，main.js 只保留接线一行。
-export function createOrchestrationHost(deps: any) {
+export function createOrchestrationHost(deps: Parameters<typeof createOrchestrationDomain>[0]) {
     let domain: any = null;
     const ensure = () => {
         if (!domain) domain = createOrchestrationDomain(deps);

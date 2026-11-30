@@ -320,7 +320,7 @@ test('shouldFollowOnReveal：pinned 且有输出节点才跟随', () => {
 
 test('面板重开补置底：applyDockView 在 runOpen 时调用 followActiveOnReveal', () => {
     const src = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-ui.ts', import.meta.url)), 'utf8');
-    assert.match(src, /if \(runOpen && runMod && \(runMod as any\)\.runController\) \(runMod as any\)\.runController\.followActiveOnReveal\(\);/,
+    assert.match(src, /if \(runOpen && runWithCtl\.runController\) runWithCtl\.runController\.followActiveOnReveal\(\);/,
         'applyDockView 应在切到运行面板时补一次置底');
     const runSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/run.ts', import.meta.url)), 'utf8');
     assert.match(runSrc, /function followActiveOnReveal\(\)[\s\S]*?shouldFollowOnReveal\(session\)[\s\S]*?scrollTop = session\.outEl\.scrollHeight/,

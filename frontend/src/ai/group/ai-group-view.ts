@@ -1,4 +1,3 @@
-// @ts-check
 // ai-group-view.js：群聊视图（G6 面板化）——挂进 AI 面板的 #ai-group-host，
 // QQ/微信群式气泡 + 贴底滚动 + @ 补全 + 看板覆盖层 + 讨论控制收敛。
 // 状态来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot）；DOM 只做渲染。
@@ -39,7 +38,25 @@ function icon(name: any, size: any) {
     return span;
 }
 
-export function createAIGroupView(deps: any) {
+// 工厂依赖：只列实际读取的键；runtime 是同域运行时实例（方法多，保持宽松），其余按使用点收窄。
+interface GroupHub {
+    list?: () => Array<{id: string; title: string}> | null;
+    open?: (groupId: string, title: string) => void;
+    create?: () => void;
+}
+interface GroupViewDeps {
+    runtime: any;
+    getAIConfig?: (() => any) | null;
+    renderMarkdown?: ((text: string) => string) | null;
+    enhanceAnswerBody?: ((root: HTMLElement) => void) | null;
+    flash?: ((message: string, error?: boolean) => void) | null;
+    openMemberTab?: ((spec: {groupId: string; agentId: string; name?: string; groupTitle?: string}) => void) | null;
+    showSessions?: (() => void) | null;
+    groupHub?: GroupHub | null;
+    openGroupSettings?: ((groupId: string) => void) | null;
+}
+
+export function createAIGroupView(deps: GroupViewDeps) {
     const runtime = deps.runtime;
     const getAIConfig = deps.getAIConfig || (() => null);
     const renderMarkdown = typeof deps.renderMarkdown === 'function' ? deps.renderMarkdown : null;
@@ -372,7 +389,7 @@ export function createAIGroupView(deps: any) {
         state.menuEl = null;
     }
 
-    function openPopover(state: any, anchor: any, items: any) {
+    function openPopover(state: any, anchor: any, items: Array<{sep?: boolean; danger?: boolean; title?: string; label?: string; disabled?: boolean; action?: () => void}>) {
         closeMenu(state);
         const menu = el('div', 'gc-menu');
         for (const item of items) {
@@ -382,8 +399,8 @@ export function createAIGroupView(deps: any) {
             }
             const row = el('button', 'gc-menu-item' + (item.danger ? ' danger' : '') + (item.title ? ' title' : ''));
             (row as HTMLButtonElement).type = 'button';
-            row.textContent = item.label;
-            if ((item as any).disabled) (row as HTMLButtonElement).disabled = true;
+            row.textContent = item.label || '';
+            if (item.disabled) (row as HTMLButtonElement).disabled = true;
             row.addEventListener('click', () => {
                 closeMenu(state);
                 if (typeof item.action === 'function') item.action();
@@ -464,7 +481,8 @@ export function createAIGroupView(deps: any) {
                     },
                 });
             }
-            if (typeof groupHub.create === 'function') items.push({label: '新建群聊…', action: () => groupHub.create()});
+            const hubCreate = groupHub.create;
+            if (typeof hubCreate === 'function') items.push({label: '新建群聊…', action: () => hubCreate()});
         }
         openPopover(state, anchor, items);
     }

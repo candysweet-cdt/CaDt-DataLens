@@ -1,4 +1,3 @@
-// @ts-check
 // 阅读模式控制器（docs/finished-plans/reading-mode.md）：
 // 打开/关闭、扫描→模型→章流、渲染管线、导航、进度记忆、书签、统计、
 // 章内/全书查找、朗读、专注模式、快捷键。只读：不调用任何写接口。
@@ -10,7 +9,7 @@ import {
 import {createContextMenu} from '../shell/contextmenu.ts';
 import {fsPathContains} from '../core/path-key.ts';
 import {createReadingState} from './reading-state.ts';
-import {createReadingRender} from './reading-render.ts';
+import {createReadingRender, type RenderPayload} from './reading-render.ts';
 import {createReadingSearch} from './reading-search.ts';
 import {createReadingTts} from './reading-tts.ts';
 import {whenAppEvents} from '../core/app-events.ts';
@@ -20,6 +19,29 @@ import {
     renderBookmarks, renderSearchResults, renderSettingsPopover, renderStats,
     fontFamilyFor,
 } from './reading-view.ts';
+
+// 书进度记录的运行态形状：Book 声明字段 + 由 updateBook(Object.assign) 动态写入的展示选项。
+type SavedBook = {
+    chapterLevel?: number | null; treeMode?: boolean; ignoreDirs?: string[];
+    scrollRatio?: number; matchedHint?: string; progress?: number; lastUnitId?: string;
+    [key: string]: unknown;
+};
+type ReadingModeBackend = { [key: string]: ((...args: any[]) => Promise<any>) | undefined };
+type ReadingModeDeps = {
+    container: HTMLElement;
+    getBackend?: () => ReadingModeBackend | null;
+    getSetting: (key: string, dflt: unknown) => any;
+    setSetting: (key: string, value: unknown) => void;
+    getWorkspace: () => string;
+    isDarkTheme: () => boolean;
+    isDialogOpen: () => boolean;
+    onActiveChanged?: (active: boolean) => void;
+    backend?: { RegisterEventOwner?: (kind: string, id: unknown) => Promise<unknown>; UnregisterEventOwner?: (kind: string, id: unknown) => Promise<unknown> };
+    openInEditor: (path: string, line?: number) => void;
+    showFlash: (msg: string) => void;
+    chooseDirectory: () => Promise<string>;
+    showInFolder: (path: string) => Promise<unknown>;
+};
 
 const READING_SETTINGS_DEFAULTS = {
     readingFont: 'songti',
@@ -41,7 +63,7 @@ function app() {
     return (typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App) || null;
 }
 
-export function createReadingMode(deps: any) {
+export function createReadingMode(deps: ReadingModeDeps) {
     // deps: {
     //   container: HTMLElement,
     //   getSetting(key, dflt), setSetting(key, value),
@@ -66,6 +88,10 @@ export function createReadingMode(deps: any) {
         els.unitTitle.textContent = unitName || '';
     }
     const stateStore = createReadingState(typeof localStorage !== 'undefined' ? localStorage : undefined);
+    // getBook 的静态类型不含 updateBook 动态写入的展示选项（treeMode / ignoreDirs），在此一处收窄。
+    function getSaved(key: unknown): SavedBook | null {
+        return stateStore.getBook(key) as SavedBook | null;
+    }
     const render = createReadingRender({
         getSetting: (k: any, d: any) => deps.getSetting(k, d),
         resolveImage: (rel: any, src: any) => resolveReadingImage(rel, src),
@@ -175,7 +201,7 @@ export function createReadingMode(deps: any) {
         startStatsTimer();
         const last = stateStore.recent()[0];
         if (last && deps.getSetting('readingRestoreSession', true)) {
-            const rec = stateStore.getBook(last);
+            const rec = getSaved(last);
             if (rec && rec.root) {
                 try {
                     await openBook(rec.root, {skipRecent: true});
@@ -214,7 +240,7 @@ export function createReadingMode(deps: any) {
         try {
             suggestions = await app().SuggestReadingBooks(deps.getWorkspace(), 12) || [];
         } catch (e) { /* 后端不可用时显示空书架 */ }
-        const recent = stateStore.recent().map((key: any) => stateStore.getBook(key)).filter(Boolean).map((b: any) => ({
+        const recent = stateStore.recent().map((key: any) => getSaved(key)).filter(Boolean).map((b: any) => ({
             key: normalizeBookKey(b.root),
             root: b.root,
             title: b.title,
@@ -236,7 +262,7 @@ export function createReadingMode(deps: any) {
     function showDetailPage() {
         detailVisible = true;
         const m = book.model;
-        const saved = stateStore.getBook(book.key);
+        const saved = getSaved(book.key);
         setTitles(book.model.title, '书籍详情');
         els.reader.textContent = '';
         els.reader.className = 'rd-reader rd-shelf-host';
@@ -247,9 +273,9 @@ export function createReadingMode(deps: any) {
             totalWords: m.totalWords,
             chapterCount: m.chapters.length,
             progress: saved ? saved.progress : 0,
-            chapterLevel: saved && (saved as any).chapterLevel,
+            chapterLevel: saved && saved.chapterLevel,
             treeMode: treeMode,
-            ignoreDirs: (saved && (saved as any).ignoreDirs) || [],
+            ignoreDirs: (saved && saved.ignoreDirs) || [],
             onContinue: () => continueReading(saved),
             onRestart: () => {
                 stateStore.updateBook(book.key, {progress: 0, lastUnitId: '', lastRel: '', lastUnitTitle: ''});
@@ -286,8 +312,8 @@ export function createReadingMode(deps: any) {
     }
 
     function rebuildModel(chapterLevel: any) {
-        const saved = stateStore.getBook(book.key) || {};
-        book.model = buildBookModel(book.scan, {chapterLevel: chapterLevel !== undefined ? chapterLevel : (saved as any).chapterLevel});
+        const saved = getSaved(book.key) || {};
+        book.model = buildBookModel(book.scan, {chapterLevel: chapterLevel !== undefined ? chapterLevel : saved.chapterLevel});
         book.chapters = flattenChapters(book.model);
         book.treeNodes = flattenTreePreorder(book.model.top);
         showDetailPage();
@@ -298,7 +324,7 @@ export function createReadingMode(deps: any) {
         els.bottombar.style.display = '';
         els.reader.className = 'rd-reader';
         const located = locateUnit(book.chapters, saved, book.model);
-        if (saved && (saved as any).treeMode) treeMode = true;
+        if (saved && saved.treeMode) treeMode = true;
         if (saved && saved.matchedHint) { /* reserved */ }
         if (saved && located.matched !== 'id' && located.matched !== 'first' && deps.showFlash) {
             deps.showFlash('原位置已变化，已跳到最近章节');
@@ -334,16 +360,16 @@ export function createReadingMode(deps: any) {
             };
             book = {key: normalizeBookKey(epubBook.path), root: epubBook.path, scan, isEpub: true, epubBook};
         } else {
-            const savedOpts = stateStore.getBook(normalizeBookKey(root)) || {};
-            scan = await backend.ScanReadingRoot(root, {IgnoreDirs: (savedOpts as any).ignoreDirs || []});
+            const savedOpts = getSaved(normalizeBookKey(root)) || {};
+            scan = await backend.ScanReadingRoot(root, {IgnoreDirs: savedOpts.ignoreDirs || []});
             book = {key: normalizeBookKey(scan.root), root: scan.root, scan, isEpub: false};
         }
         lastScanAt = Date.now();
-        const saved = stateStore.getBook(book.key) || {};
-        book.model = buildBookModel(scan, {chapterLevel: (saved as any).chapterLevel});
+        const saved = getSaved(book.key) || {};
+        book.model = buildBookModel(scan, {chapterLevel: saved.chapterLevel});
         book.chapters = flattenChapters(book.model);
         book.treeNodes = flattenTreePreorder(book.model.top);
-        treeMode = !!(saved as any).treeMode;
+        treeMode = !!saved.treeMode;
         fileCache = new Map();
         render.cacheClear();
         if (!opts.skipRecent) {
@@ -351,7 +377,7 @@ export function createReadingMode(deps: any) {
                 root: book.root,
                 title: book.model.title,
                 profile: book.model.profile,
-                chapterLevel: (saved as any).chapterLevel === undefined ? null : (saved as any).chapterLevel,
+                chapterLevel: saved.chapterLevel === undefined ? null : saved.chapterLevel,
             });
             stateStore.touchRecent(book.key);
             stateStore.startSession(book.key);
@@ -419,7 +445,7 @@ export function createReadingMode(deps: any) {
         return f ? f.headings || [] : [];
     }
 
-    async function ensureUnitPayload(unit: any) {
+    async function ensureUnitPayload(unit: any): Promise<RenderPayload> {
         const entry = await ensureFile(unit.rel);
         if (entry.kind === 'epub' && book.isEpub) {
             const ch = await app().ReadReadingEpubChapter(book.epubBook.id, unit.offset - 1);
@@ -430,7 +456,7 @@ export function createReadingMode(deps: any) {
             return {kind: 'epub', content: ch.html, headings: [], mtime: 0};
         }
         if (entry.kind === 'docx') {
-            return {kind: 'docx', blocks: entry.blocks, mtime: entry.mtime};
+            return {kind: 'docx', content: '', blocks: entry.blocks, mtime: entry.mtime};
         }
         return {kind: entry.kind, content: entry.content, headings: entry.headings, mtime: entry.mtime};
     }
@@ -544,11 +570,11 @@ export function createReadingMode(deps: any) {
             chunkTotal = chunks.length;
             pendingChunks = chunks;
             payload.content = chunks[0];
-            (payload as any).rawSlice = sliced;
+            payload.rawSlice = sliced;
         } else if (payload.kind === 'docx') {
             unit.endOffset = Number.isFinite(unit.endOffset) ? unit.endOffset : Infinity;
         }
-        const rendered = await render.renderUnit(unit, payload as any);
+        const rendered = await render.renderUnit(unit, payload);
         let html = volumeHeaderFor(index, entry) + rendered.html + chapterEndFor(index);
         // 下面整块换掉 DOM：旧查找高亮/计数指向已脱离文档的节点。
         // 清一次，避免"高亮全没了、计数还停在旧章的 N/M"。
@@ -630,11 +656,11 @@ export function createReadingMode(deps: any) {
                     text = lines.slice(start, end).join('\n');
                 }
                 payload.content = chunkText(text).join('\n');
-                (payload as any).rawSlice = sliced;
+                payload.rawSlice = sliced;
             } else if (payload.kind === 'docx') {
                 unit.endOffset = Number.isFinite(unit.endOffset) ? unit.endOffset : Infinity;
             }
-            const rendered = await render.renderUnit(unit, payload as any);
+            const rendered = await render.renderUnit(unit, payload);
             const section = document.createElement('section');
             section.dataset.unitId = chapter.id;
             section.innerHTML = volumeHeaderFor(idx, entry) + rendered.html;
@@ -925,7 +951,7 @@ export function createReadingMode(deps: any) {
         const payload = await ensureUnitPayload({rel: node.rel, offset: node.offset});
         const unit = Object.assign({}, node);
         unit.endOffset = unitEndFor(unit, payload.kind === 'docx' ? payload : await ensureFile(node.rel));
-        const rendered = await render.renderUnit(unit, payload as any);
+        const rendered = await render.renderUnit(unit, payload);
         els.reader.innerHTML = rendered.html;
         els.reader.scrollTop = 0;
         currentUnit = node;
@@ -972,7 +998,7 @@ export function createReadingMode(deps: any) {
 
     function renderBmPane() {
         if (!book) return;
-        const saved = stateStore.getBook(book.key);
+        const saved = getSaved(book.key);
         renderBookmarks(els.bmPane, {
             bookmarks: saved ? saved.bookmarks : [],
             onGo: async (bm: any) => {
@@ -1211,7 +1237,7 @@ export function createReadingMode(deps: any) {
             if (Date.now() - lastInteraction > 60000) return; // 空闲 60s 暂停
             statsAccum += 15;
             if (statsAccum >= 30) {
-                (stateStore.recordReading as any)(book.key, statsAccum);
+                stateStore.recordReading(book.key, statsAccum, undefined);
                 statsAccum = 0;
             }
         }, 15000);
@@ -1231,10 +1257,10 @@ export function createReadingMode(deps: any) {
         if (rescanBusy || !book || book.isEpub) return;
         rescanBusy = true;
         try {
-            const saved = stateStore.getBook(book.key) || {};
-            const scan = await app().ScanReadingRoot(book.root, {IgnoreDirs: (saved as any).ignoreDirs || []});
+            const saved = getSaved(book.key) || {};
+            const scan = await app().ScanReadingRoot(book.root, {IgnoreDirs: saved.ignoreDirs || []});
             lastScanAt = Date.now();
-            const model = buildBookModel(scan, {chapterLevel: (saved as any).chapterLevel});
+            const model = buildBookModel(scan, {chapterLevel: saved.chapterLevel});
             const chapters = flattenChapters(model);
             const sameUnit = currentUnit && chapters.some((c: any) => c.id === currentUnit.id);
             book.scan = scan;
@@ -1490,7 +1516,7 @@ export function createReadingMode(deps: any) {
         const chapter = book.chapters[currentIndex];
         const editable = chapter && /\.(md|markdown|mdx|txt)$/i.test(chapter.rel || '');
         const sel = String(window.getSelection ? window.getSelection()?.toString() || '' : '');
-        (rdCtx.open as any)([
+        rdCtx.open([
             {label: '复制', disabled: !sel, action: () => app().CopyText(sel).catch(() => {})},
             {label: '全选', action: () => {
                 const r = document.createRange();
@@ -1504,7 +1530,7 @@ export function createReadingMode(deps: any) {
             {label: '在编辑器中打开', disabled: !editable, action: () => {
                 deps.openInEditor(els.reader && currentUnit ? currentUnit.rel : '', currentUnit ? currentUnit.offset : 0);
             }},
-        ], e.clientX, e.clientY);
+        ], e.clientX, e.clientY, undefined);
     });
 
     // 全书搜索面板：输入框 + 结果容器（结果渲染不清掉输入框）

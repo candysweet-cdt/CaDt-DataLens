@@ -1,4 +1,3 @@
-// @ts-check
 // ai-head-hud.js：AI 面板头部 HUD（会话标题自适应 + 智能体团队 / 后台终端 chips 角标与弹层）。
 // 从 ai-subagents.js 拆出（frontend-split-phase3 A4b，同域兄弟模块）；ctx 与宿主同源，
 // 运行态注册表（const Map 活引用）与运行时动作 / 详情视图入口经 extras 注入。函数体逐字搬移。

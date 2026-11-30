@@ -1,4 +1,3 @@
-// @ts-check
 // shift-double-tap.js：「双击轻按」判定（单一来源，纯逻辑，无 DOM 依赖）。
 // 键位经 opts.key 参数化：默认 'Shift'（main.js 的全局搜索触发），
 // AI 输入区「双击 Esc 停止生成」用 key: 'Escape'（ai-composer.js 接线）共用同一状态机。

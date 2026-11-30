@@ -1,4 +1,3 @@
-// @ts-check
 // ai-file-tools.js：AI 文件类工具的纯函数（read_file 窗口切片 / edit_file 定位 /
 // search_text 通配过滤 / list_dir 人类可读大小 / browser_navigate 的 file:// 解析）。
 // ai-panel.js 超线只减不增，这些逻辑从 executeTool 各 case 抽到这里，

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-desktop-control.js：桌面控制（Computer Use）——会话级启用 + 控制模式声明。
 //
 // 2026-11-22 用户重设计（取代 desktop-mcp.md §5.2 的「应用级单飞 + 懒加载揭示」）：

@@ -1,4 +1,3 @@
-// @ts-check
 // git-graph.js：底部面板「Git 图谱」视图的域模块（factory + 显式依赖注入）。
 // 图形布局交给 git 自己（`git log --graph`，graph.c 权威实现）：Go 侧解析字形流并
 // 压缩成 flow 折线（paths[{f, p:[charPos, yFrac, ...]}]），这里只负责渲染 SVG、

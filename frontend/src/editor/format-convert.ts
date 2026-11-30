@@ -32,7 +32,7 @@ type FormatConvertDeps = {
     openPath: (path: string) => Promise<void>;
 };
 
-/** @param {FormatConvertDeps} deps */
+/** @param  deps */
 export function createFormatConvert(deps: FormatConvertDeps) {
 
 
@@ -41,7 +41,7 @@ const CONVERT_TARGET_LABELS: Record<string, string> = {json: 'JSON', yaml: 'YAML
 
 const CONVERT_EXT: Record<string, string> = {json: '.json', yaml: '.yaml', toml: '.toml', jsonl: '.jsonl', csv: '.csv', xml: '.xml'};
 
-/** @param {string} sourceId @returns {string[]} */
+/** @param  sourceId @returns  */
 function convertTargetsFor(sourceId: string): string[] {
     
     const table: Record<string, string[]> = {
@@ -57,7 +57,7 @@ function convertTargetsFor(sourceId: string): string[] {
     return (table[sourceId] || []).filter((tid) => allFormats[tid] && allFormats[tid].stringify);
 }
 
-/** @param {string} targetId */
+/** @param  targetId */
 async function convertCurrentTo(targetId: string) {
     if (!deps.file || !deps.file.editor || !deps.file.format) return;
     const target = ( ( (formats) as (unknown)) as (Record<string, FormatConvertDriver>))[targetId];

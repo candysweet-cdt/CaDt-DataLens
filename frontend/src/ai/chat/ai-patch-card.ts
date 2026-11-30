@@ -1,4 +1,3 @@
-// @ts-check
 // ai-patch-card.js：补丁审批卡（composer 接管区的待审批卡 + 已裁决后的结果态正文）。
 // 从 ai-takeover.js 拆出（frontend-split-phase3 A2，同域兄弟模块）；ctx 与宿主同源，
 // 宿主分发器 updateComposerTakeover 经 extras 注入（构造期分发器未定义，惰性箭头延迟解析）。

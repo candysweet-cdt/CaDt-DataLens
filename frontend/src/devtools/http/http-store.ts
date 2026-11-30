@@ -1,4 +1,3 @@
-// @ts-check
 // http-store.js：接口调试页对 Go 侧收藏集 / 环境存储（internal/httpclient/store.go）的访问包装。
 // 值在传输与内存里都是明文（密封只发生在 Go 落盘边界——DPAPI，见 store.go）；本模块不做脱敏。
 // 无模块级缓存：页面层持状态，这里只做信封解析与错误归一（坏数据不打死页面）。

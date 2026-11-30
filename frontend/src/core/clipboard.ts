@@ -1,4 +1,3 @@
-// @ts-check
 // core/clipboard.js：文本剪贴板统一入口（图片走 core/image-clipboard.js）。
 // 原先三处各写一套：main.js 只走 Go 绑定（backend.CopyText），外部工具页与 app-pages/ui-kit
 // 只走 Web API（navigator.clipboard），失败文案也各不相同。

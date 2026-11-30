@@ -1,4 +1,3 @@
-// @ts-check
 // ai-changes-ui.js：变更记录 UI（按钮徽标 / 弹层 / 轮尾文件改动汇总卡 / 审阅虚拟 diff）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 依赖（opts 常量、const Map、面板函数）均引用稳定，经 ctx 注入。
@@ -327,7 +326,7 @@ export function createAIChangesUI(ctx: any) {
                     : null;
                 if (result && result.diff && String(result.diff).trim()) body = normalizeGitDiffBlock(result.diff);
             } catch (e) {
-                notes.push(label + '：获取 Git 差异失败（' + ((e as any)?.message || e) + '）');
+                notes.push(label + '：获取 Git 差异失败（' + ((e as Error)?.message || e) + '）');
                 continue;
             }
             if (!body) {

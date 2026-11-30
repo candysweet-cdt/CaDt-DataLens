@@ -1,4 +1,3 @@
-// @ts-check
 // ai-audio-transcode.js：ASR 前置转码——WebAudio 解码 + 16 kHz 单声道 + 纯 JS WAV 编码。
 // 只依赖 WebView2 内置的 WebAudio（零新依赖）；整段音频进内存，校验 20 MB / 15 分钟上限。
 export const AUDIO_TRANSCODE_MAX_BYTES = 20 * 1024 * 1024;
@@ -7,7 +6,6 @@ export const AUDIO_TRANSCODE_SAMPLE_RATE = 16000;
 export const AUDIO_DIRECT_EXTENSIONS = ['wav', 'ogg', 'opus'];
 
 // isDirectAsrPath：DeepSeek ASR 直接接受 WAV / Ogg Opus，其余扩展名先转码。
-/** @param {string | null | undefined} path @returns {boolean} */
 export function isDirectAsrPath(path: string | null | undefined): boolean {
     const name = String(path || '').toLowerCase();
     const dot = name.lastIndexOf('.');
@@ -17,7 +15,7 @@ export function isDirectAsrPath(path: string | null | undefined): boolean {
 
 // encodeWav16：Float32 声道数据 → 16 位 PCM WAV（RIFF）。channels 可为单条 Float32Array
 // 或数组（多声道按帧交错）；音量裁剪在 [-1, 1]。
-/** @param {Float32Array | Float32Array[]} channelData 单声道数据或多声道数组 @param {number} sampleRate @returns {ArrayBuffer} */
+/** channelData 单声道数据或多声道数组 sampleRate sampleRate */
 export function encodeWav16(channelData: Float32Array | Float32Array[], sampleRate: number): ArrayBuffer {
     const channels =  (Array.isArray(channelData) ? channelData : [channelData]) as (Float32Array[]);
     if (!channels.length || !channels[0] || !channels[0].length) {
@@ -31,7 +29,6 @@ export function encodeWav16(channelData: Float32Array | Float32Array[], sampleRa
     const dataSize = frames * numChannels * 2;
     const buffer = new ArrayBuffer(44 + dataSize);
     const view = new DataView(buffer);
-    /** @param {number} offset @param {string} text */
     const writeString = (offset: number, text: string) => {
         for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
     };
@@ -61,7 +58,6 @@ export function encodeWav16(channelData: Float32Array | Float32Array[], sampleRa
 
 // transcodeAudioToWav16k：data URL → 16 kHz 单声道 WAV 的 ArrayBuffer。
 // 抛错文案面向用户（格式不支持 / 超时长）。
-/** @param {string | null | undefined} dataURL @returns {Promise<ArrayBuffer>} */
 export async function transcodeAudioToWav16k(dataURL: string | null | undefined): Promise<ArrayBuffer> {
     const text = String(dataURL || '');
     const comma = text.indexOf(',');
@@ -102,7 +98,6 @@ export async function transcodeAudioToWav16k(dataURL: string | null | undefined)
 }
 
 // arrayBufferToBase64：分块拼接，避免超长音频触发 String.fromCharCode 参数上限。
-/** @param {ArrayBuffer | Uint8Array} buffer @returns {string} */
 export function arrayBufferToBase64(buffer: ArrayBuffer | Uint8Array): string {
     const bytes = new Uint8Array(buffer);
     const chunk = 0x8000;

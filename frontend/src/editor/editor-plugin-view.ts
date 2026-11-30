@@ -74,7 +74,7 @@ function setDocSelection(doc: Dict | null | undefined, sel: {start?: unknown, en
     const ace = doc && doc.editor && doc.editor.aceEditor;
     if (!ace || !sel) return false;
     try {
-        const w = window as unknown as Dict;
+        const w = window as Dict;
         const Range = ace.Range || (w.ace && w.ace.require && w.ace.require('ace/range').Range);
         if (!Range) return false;
         const model = ace.session.doc;

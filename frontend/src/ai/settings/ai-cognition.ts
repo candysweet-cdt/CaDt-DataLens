@@ -1,4 +1,3 @@
-// @ts-check
 // ai-cognition.js：认知索引的前端域——工具执行支撑（会话指纹登记 / CAS base 自动附加）、
 // overview 预取与轮上下文注入（<cognition_index> 只注一次、压缩后重注是预期恢复行为 +
 // <cognition_nudge> 维护提醒）、守则两态文案；三组纯函数导出供单测。
@@ -184,7 +183,14 @@ export function cognitionRulesText(enabled: any) {
 
 // ---------- 运行时（factory + 显式依赖注入） ----------
 
-export function createAICognition(deps: any) {
+type CognitionDeps = {
+    settings: {aiCognition?: boolean} | null | undefined;
+    backend: {CognitionRead?: (ws: string, fallback: string) => Promise<string>} | null | undefined;
+    getScopeRoot: () => string;
+    scopeRootOf?: (session: unknown) => string;
+};
+
+export function createAICognition(deps: CognitionDeps) {
     // deps: {settings(对象，活引用), backend, getScopeRoot, scopeRootOf?(可选：按会话取根)}
     const isEnabled = () => !!(deps.settings && deps.settings.aiCognition === true);
     // 会话指纹登记表（内存，不持久化）：应用重启 / 恢复会话后为空 → 首次 status 必报

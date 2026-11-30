@@ -1,4 +1,3 @@
-// @ts-check
 // nav-history.js：光标导航历史（docs/unfinished-plans/cursor-nav-history.md）。
 //
 // 双栈语义（对齐 JetBrains Ctrl+Alt+←/→）：
@@ -19,11 +18,7 @@ const CAPACITY = 100;
 const DWELL_MS = 2000;
 
 /**
- * @param {{
- *   get getCurrent(): function,
- *   get jumpTo(): function,
- *   dwellMs?: number,
- * }} deps
+ *   deps
  */
 export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(): Function; dwellMs?: number; }) {
     
@@ -34,15 +29,15 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
     let navigating = false;
     let dwellTimer = 0;
 
-    /** @param {{docId: number, path: string, line: number, col: number}|null} a @param {any} b */
+    /**   a   b */
     function sameSpot(a: { docId: number; path: string; line: number; col: number; } | null, b: any) {
         return !!a && !!b && a.docId === b.docId && a.line === b.line && a.col === b.col;
     }
 
     /**
      * 入 back 栈（去重连续同位 + 容量裁剪）；clearForward 时连 forward 一起清（真跳转语义）。
-     * @param {{docId: number, path: string, line: number, col: number}|null} entry
-     * @param {boolean} clearForward
+     *   entry
+     *   clearForward
      */
     function pushAnchor(entry: { docId: number; path: string; line: number; col: number; } | null, clearForward: boolean) {
         if (!entry) return;
@@ -57,7 +52,7 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
 
     /**
      * 漏斗开头调：快照当前光标（跳转来源）。
-     * @returns {{docId: number, path: string, line: number, col: number}|null}
+     *  
      */
     function captureOrigin() {
         try {
@@ -69,8 +64,8 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
 
     /**
      * 漏斗落点调：来源入栈。历史导航（navigating）期间短路；from 缺失 / 与目标同位不记。
-     * @param {{docId: number, path: string, line: number, col: number}|null} from
-     * @param {{docId: number, path: string, line: number, col: number}|null} to
+     *   from
+     *   to
      */
     function recordJump(from: { docId: number; path: string; line: number; col: number; } | null, to: { docId: number; path: string; line: number; col: number; } | null) {
         if (navigating || !from) return;
@@ -101,9 +96,9 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
     /**
      * 弹栈跳转的公共体：跳过与当前位置相同的条目；jumpTo 失败（doc 重开失败等）跳过该条
      * 继续翻更早的；成功时把跳转前位置记入另一侧栈。
-     * @param {Array<{docId: number, path: string, line: number, col: number}>} stack 源栈
-     * @param {'back'|'forward'} dir 方向：back 成功后位置进 forward，反之进 back
-     * @returns {Promise<boolean>}
+     *   stack 源栈
+     *   dir 方向：back 成功后位置进 forward，反之进 back
+     *  
      */
     async function popAndJump(stack: Array<{ docId: number; path: string; line: number; col: number; }>, dir: 'back' | 'forward'): Promise<boolean> {
         if (navigating) return false;
@@ -134,12 +129,12 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
         return false;
     }
 
-    /** @returns {Promise<boolean>} 是否发起了返回（栈空 / 导航中返回 false） */
+    /**   是否发起了返回（栈空 / 导航中返回 false） */
     async function back() {
         return popAndJump(backStack, 'back');
     }
 
-    /** @returns {Promise<boolean>} 是否发起了前进 */
+    /**   是否发起了前进 */
     async function forward() {
         return popAndJump(forwardStack, 'forward');
     }
@@ -154,7 +149,7 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
 
     /**
      * 最近到最早排列的 back 栈条目（命令面板 / 未来面板用）。
-     * @param {number} [limit]
+     *   [limit]
      */
     function list(limit: number = 20) {
         return backStack.slice(-Math.max(1, limit)).reverse().slice();

@@ -21,12 +21,12 @@ type MarkdownMermaidDeps = {
 };
 // mermaid 全局 API 的最小面（脚本按需注入，注入前不存在；形状同 core/mermaid-render.js）。
 type MermaidNS = { initialize: (config: Record<string, unknown>) => void; render: (id: string, code: string) => Promise<{ svg: string; }>; };
-/** @returns {MermaidNS | undefined} */
+/** @returns  */
 function mermaidGlobal() {
     return ( ( (window) as (unknown)) as ({ mermaid?: MermaidNS; })).mermaid;
 }
 
-/** @param {MarkdownMermaidDeps} deps */
+/** @param  deps */
 export function createMarkdownMermaid(deps: MarkdownMermaidDeps) {
 
 const sharedMarkdown = createMarkdownRenderer({
@@ -38,7 +38,7 @@ const renderMarkdownHtml = sharedMarkdown.renderMarkdownHtml;
 
 // renderMermaidPlaceholder mermaid 图表占位：渲染后异步替换为 SVG。
 // 源码存 base64（见 markdown.js 编解码注释），明文换行会被 DOMPurify 3.4.x 剥属性。
-/** @param {string} text */
+/** @param  text */
 function renderMermaidPlaceholder(text: string) {
     return '<div class="md-mermaid" data-src="' + encodeMermaidSource(text) + '"></div>';
 }
@@ -73,7 +73,7 @@ function mermaidThemeForCurrent() {
     return /dark|darcula|night/.test(id) ? 'dark' : 'neutral';
 }
 
-/** @param {HTMLElement | null | undefined} root @returns {Promise<void>} */
+/** @param  root @returns  */
 async function renderMermaidBlocks(root: HTMLElement | null | undefined): Promise<void> {
     const blocks =  ((root || document).querySelectorAll('.md-mermaid:not([data-rendered])')) as (NodeListOf<HTMLElement>);
     if (!blocks.length) return;
@@ -114,7 +114,7 @@ async function renderMermaidBlocks(root: HTMLElement | null | undefined): Promis
 // renderMarkdownCodeBlock / fence / link_open 规则已随渲染器抽到 markdown.js。
 
 // resolveMarkdownImages 把 Markdown 预览里相对路径/本地绝对路径的图片换成后端读取的 data URL。
-/** @param {MarkdownMermaidDocLike | null | undefined} doc */
+/** @param  doc */
 function resolveMarkdownImages(doc: MarkdownMermaidDocLike | null | undefined) {
     if (!doc || !doc.previewBody) return;
     const BS = String.fromCharCode(92); // 反斜杠（避免注入层转义问题）

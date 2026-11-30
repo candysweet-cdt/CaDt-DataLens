@@ -1,4 +1,3 @@
-// @ts-check
 // ai-group-model.js：群聊域纯函数层（方案 docs/finished-plans/ai-group-chat.md）。
 // G1：meta 归一化（§6.2）、调用估算（§3.4）、创建前兼容性预检（§3.16）、内置主持人模板。
 // G2/G3 在本文件继续：点名解析、group 块、主持人契约、看板合并、上下文组装、超时档。
@@ -422,7 +421,7 @@ export function buildMemberMessages({member, group, sharedMessages, ownSteps, pa
         outputLanguage,
         roleText: meta.roles ? meta.roles[member.id] : '',
     });
-    const messages = [{role: 'system', content: systemPrompt}];
+    const messages: Array<{role: string; content: string; thinking?: string; thinkingSignature?: string}> = [{role: 'system', content: systemPrompt}];
     let summaryEmitted = !summary;
     const allSummarized = !!(summary && !summary.cutoffGid); // cutoff 为空 = 全部对话已进摘要
     let pastCutoff = !summary || !summary.cutoffGid;
@@ -442,7 +441,7 @@ export function buildMemberMessages({member, group, sharedMessages, ownSteps, pa
         } else if (memberName && msg.agentName === memberName) {
             // 自己的历史消息：水合私有步骤（thinking + 签名随消息；工具步骤以
             // gid=tools:<turnId> 记录，折成一条 user 备注放在发言前，成员记得自己读过什么）
-            const hydrated = {};
+            const hydrated: {thinking?: string; thinkingSignature?: string} = {};
             const steps = Array.isArray(ownSteps) ? ownSteps.filter((s: any) => s && s.gid === msg.gid) : [];
             const thinking = steps.flatMap((s: any) => (Array.isArray(s.steps) ? s.steps : []))
                 .filter((step: any) => step && step.kind === 'thinking' && step.text)
@@ -450,8 +449,8 @@ export function buildMemberMessages({member, group, sharedMessages, ownSteps, pa
             const signature = steps.flatMap((s: any) => (Array.isArray(s.steps) ? s.steps : []))
                 .map((step: any) => step && step.signature || '').find(Boolean) || '';
             if (thinking) {
-                (hydrated as any).thinking = thinking;
-                if (signature) (hydrated as any).thinkingSignature = signature;
+                hydrated.thinking = thinking;
+                if (signature) hydrated.thinkingSignature = signature;
             }
             const toolLines = (Array.isArray(ownSteps) ? ownSteps : [])
                 .filter((s: any) => s && s.gid === MEMBER_TOOL_GID_PREFIX + msg.turnId)
@@ -481,10 +480,10 @@ export function buildMemberMessages({member, group, sharedMessages, ownSteps, pa
     messages.push({role: 'user', content: tail});
 
     // 连续同角色合并（部分提供商拒绝连续同角色）
-    const merged: any[] = [];
+    const merged: typeof messages = [];
     for (const msg of messages) {
         const prev = merged[merged.length - 1];
-        if (prev && prev.role === msg.role && !(msg as any).thinking) {
+        if (prev && prev.role === msg.role && !msg.thinking) {
             prev.content = prev.content + '\n\n' + msg.content;
         } else {
             merged.push({...msg});
@@ -493,7 +492,7 @@ export function buildMemberMessages({member, group, sharedMessages, ownSteps, pa
     // 预算估算：系统段 + 全部共享对话（永不压缩的基数）+ 私有（折叠后）
     let estimate = aiEstimateTokens(systemPrompt) + aiEstimateTokens(tail);
     for (const msg of merged) {
-        estimate += aiEstimateTokens(msg.content) + ((msg as any).thinking ? aiEstimateTokens((msg as any).thinking) : 0);
+        estimate += aiEstimateTokens(msg.content) + (msg.thinking ? aiEstimateTokens(msg.thinking) : 0);
     }
     // 窗口优先取成员自己的模型窗口（异构模型是常态，§3.10）；群建议窗口兜底
     const window = memberWindow || (meta.context && meta.context.preferredWindow) || 262144;
@@ -939,7 +938,7 @@ export function buildChairMessages({chairAgent, meta, sharedMessages, chairSteps
         systemParts.push(`<chair_persona>\n${PERSONA_GUARD_DATA}\n${chairAgent.personaText}\n</chair_persona>`);
     }
 
-    const messages = [{role: 'system', content: systemParts.join('\n')}];
+    const messages: Array<{role: string; content: string; thinking?: string; thinkingSignature?: string}> = [{role: 'system', content: systemParts.join('\n')}];
     const summary = group.sharedSummary || null;
     let summaryEmitted = !summary;
     const allSummarized = !!(summary && !summary.cutoffGid);
@@ -963,7 +962,7 @@ export function buildChairMessages({chairAgent, meta, sharedMessages, chairSteps
             const thinking = steps.flatMap((s: any) => (Array.isArray(s.steps) ? s.steps : []))
                 .filter((step: any) => step && step.kind === 'thinking' && step.text)
                 .map((step: any) => step.text).join('\n');
-            const hydrated = thinking ? {thinking} : {};
+            const hydrated: {thinking?: string} = thinking ? {thinking} : {};
             messages.push({role: 'assistant', content: String(msg.content || ''), ...hydrated});
         } else if (msg.role === 'assistant') {
             messages.push({role: 'user', content: `[${msg.agentName || '成员'}] ${String(msg.content || '')}`});
@@ -987,10 +986,10 @@ export function buildChairMessages({chairAgent, meta, sharedMessages, chairSteps
     messages.push({role: 'user', content: (instructions as Record<string, string>)[kind] || instructions.review});
 
     // 连续同角色合并 + 预算估算（与成员组装同规则）
-    const merged: any[] = [];
+    const merged: typeof messages = [];
     for (const msg of messages) {
         const prev = merged[merged.length - 1];
-        if (prev && prev.role === msg.role && !(msg as any).thinking) {
+        if (prev && prev.role === msg.role && !msg.thinking) {
             prev.content = prev.content + '\n\n' + msg.content;
         } else {
             merged.push({...msg});
@@ -998,7 +997,7 @@ export function buildChairMessages({chairAgent, meta, sharedMessages, chairSteps
     }
     let estimate = 0;
     for (const msg of merged) {
-        estimate += aiEstimateTokens(msg.content) + ((msg as any).thinking ? aiEstimateTokens((msg as any).thinking) : 0);
+        estimate += aiEstimateTokens(msg.content) + (msg.thinking ? aiEstimateTokens(msg.thinking) : 0);
     }
     const window = memberWindow || 262144;
     const budget = Math.max(1, window - GROUP_OUTPUT_RESERVE_TOKENS);

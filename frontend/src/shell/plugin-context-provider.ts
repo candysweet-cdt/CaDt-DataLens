@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-context-provider.js：按轮惰性求值的插件上下文提供者（cadt.registerContextProvider）。
 //
 // 与 registerAIContext 的区别：后者是「稳定知识」（进系统提示词稳定区，单条 4 KiB / 合计 12 KiB）；

@@ -1,4 +1,3 @@
-// @ts-check
 // palette-model.js：命令面板的纯逻辑（标签拆分 / 分组 / 模糊评分 / 组图标）。
 // 从 palette.js 抽出，使这部分可脱离 DOM 单测；渲染仍留在 palette.js。
 
@@ -53,8 +52,7 @@ export function fuzzyScore(label: unknown, query: unknown): number {
 
 // 按前缀分组 + 查询过滤。组按首次出现顺序（actions 已按菜单分类排好），
 // 组内保持原顺序；无 action 函数的项（分隔符等）直接跳过。
-/** @param {ReadonlyArray<{sep?: boolean, disabled?: boolean, action?: Function, label?: unknown}>} [actions] @param {unknown} [query] @returns {Array<{group: string, icon: string, items: Array<{action: object, text: string}>}>} */
-export function groupActions(actions?: ReadonlyArray<{ sep?: boolean; disabled?: boolean; action?: Function; label?: unknown; }>, query: unknown = ''): Array<{ group: string; icon: string; items: Array<{ action: object; text: string; }>; }> {
+export function groupActions(actions?: ReadonlyArray<{ sep?: boolean; disabled?: boolean; action?: () => void; label?: unknown; }>, query: unknown = ''): Array<{ group: string; icon: string; items: Array<{ action: object; text: string; }>; }> {
     const map = new Map();
     for (const action of actions || []) {
         if (!action || action.sep || action.disabled || typeof action.action !== 'function') continue;

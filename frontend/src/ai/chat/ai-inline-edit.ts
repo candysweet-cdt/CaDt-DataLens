@@ -1,4 +1,3 @@
-// @ts-check
 // ai-inline-edit.js：用户消息原地编辑的纯数据层（快照归一 / 保存载荷组装）。
 // DOM 与控制器在 ai-panel.js；这里不碰 DOM，便于单测（test/ai/ai-inline-edit.test.mjs）。
 // 方案见 docs/finished-plans/inline-message-edit.md。
@@ -29,13 +28,11 @@ type InlineEditItem = {
     end?: unknown;
 };
 
-/** @param {unknown} value @returns {string} */
 function textOf(value: unknown): string {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
 // 一条快照项：kind 白名单 + 字段规范化；非法项返回 null（由调用方丢弃）。
-/** @param {unknown} raw @returns {InlineEditItem | null} */
 function normalizeItem(raw: unknown): InlineEditItem | null {
     if (!raw || typeof raw !== 'object') return null;
     const rec =  (raw) as (Record<string, unknown>);
@@ -74,7 +71,6 @@ function normalizeItem(raw: unknown): InlineEditItem | null {
 
 // 落盘快照的读取归一：非数组 / null 安全；逐项校验 kind、截断长度、封顶数量。
 // 空数组返回 []（调用方据「有没有可编辑附件」决定是否显示附件条）。
-/** @param {unknown} raw @returns {InlineEditItem[]} */
 export function normalizeMessageAttachments(raw: unknown): InlineEditItem[] {
     if (!Array.isArray(raw)) return [];
     
@@ -91,7 +87,7 @@ export function normalizeMessageAttachments(raw: unknown): InlineEditItem[] {
 // 保存载荷：与输入区 submitText 的口径逐条对齐——
 // 引用 chip 拼回正文前缀（不进 <attachments>），媒体/文本分组走 ai-quote.js 的
 // groupAttachmentsForTurn（三条发送路径共用，2026-11-27 收口）。
-/** @param {ReadonlyArray<unknown> | null | undefined} items @param {unknown} text @returns {{value: string}} 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） */
+/** items text 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） text 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） */
 export function inlineEditPayload(items: ReadonlyArray<unknown> | null | undefined, text: unknown): { value: string; } {
     const list = (Array.isArray(items) ? items : []).filter((item) => item && typeof item === 'object');
     const quoteMarkup = quoteMarkupFromAttachments(list);
@@ -104,7 +100,6 @@ export function inlineEditPayload(items: ReadonlyArray<unknown> | null | undefin
 
 // 发消息时把输入区的文本类附件固化成快照（随用户消息落 JSONL）。
 // 只收快照白名单里的种类；媒体 / 引用由既有字段与前缀承载，不重复存。
-/** @param {ReadonlyArray<unknown> | null | undefined} attachments @returns {InlineEditItem[]} */
 export function snapshotFromAttachments(attachments: ReadonlyArray<unknown> | null | undefined): InlineEditItem[] {
     const list = Array.isArray(attachments) ? attachments : [];
     

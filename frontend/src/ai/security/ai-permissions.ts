@@ -1,4 +1,3 @@
-// @ts-check
 // 权限规则与统一决策链的纯函数层。
 // 规则文件：<工作区>/.cadt/permissions.json，结构
 //   {version:1, command:{allow:[],ask:[],deny:[]}, write:{...}, delete:{...}, web:{...}, read:{...}}
@@ -49,7 +48,6 @@ type DecidePermissionInput = {
     gitFlowSafe?: boolean;
 };
 
-/** @returns {PermissionRules} */
 export function emptyPermissionRules(): PermissionRules {
     return {
         command: {allow: [], ask: [], deny: []},
@@ -60,14 +58,13 @@ export function emptyPermissionRules(): PermissionRules {
     };
 }
 
-/** @param {unknown} value @returns {string} 无效 / 超长为 '' */
+/** value 无效 / 超长为 '' 无效 / 超长为 '' */
 function normalizeRuleText(value: unknown): string {
     const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
     if (!text || text.length > RULE_TEXT_LIMIT) return '';
     return text;
 }
 
-/** @param {Record<string, Record<string, unknown>> | null | undefined} raw @returns {PermissionRules} */
 export function normalizePermissionRules(raw: Record<string, Record<string, unknown>> | null | undefined): PermissionRules {
     const out = emptyPermissionRules();
     if (!raw || typeof raw !== 'object') return out;
@@ -90,7 +87,6 @@ export function normalizePermissionRules(raw: Record<string, Record<string, unkn
     return out;
 }
 
-/** @param {string} pattern @returns {RegExp} */
 function wildcardToRegExp(pattern: string): RegExp {
     const escaped = String(pattern)
         .split('*')
@@ -99,7 +95,6 @@ function wildcardToRegExp(pattern: string): RegExp {
     return new RegExp('^' + escaped + '$', 'i');
 }
 
-/** @param {string} pattern @returns {RegExp} */
 function pathGlobRegExp(pattern: string): RegExp {
     const value = String(pattern).toLowerCase();
     let out = '';
@@ -122,12 +117,10 @@ function pathGlobRegExp(pattern: string): RegExp {
     return new RegExp('^' + out + '$');
 }
 
-/** @param {unknown} path @returns {string} */
 export function writeRuleSubject(path: unknown): string {
     return String(path == null ? '' : path).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').trim();
 }
 
-/** @param {unknown} url @returns {string} */
 export function webRuleSubject(url: unknown): string {
     try {
         const parsed = new URL(String(url == null ? '' : url).trim());
@@ -141,7 +134,6 @@ export function webRuleSubject(url: unknown): string {
 // 网络类审批（web_fetch 与 read_image 的网图通道）：授权语义是「允许访问这个网址」，
 // 不是「在工作目录执行这条命令」——审批卡文案、审计 kind/subject 都要按网络处理。
 // `web` 标记由发起方显式写入；旧会话的审批对象没有该字段，回落到工具名。
-/** @param {Record<string, unknown> | null | undefined} approval @returns {boolean} */
 export function isWebApproval(approval: Record<string, unknown> | null | undefined): boolean {
     if (!approval || typeof approval !== 'object') return false;
     if (approval.web === true) return true;
@@ -149,7 +141,6 @@ export function isWebApproval(approval: Record<string, unknown> | null | undefin
 }
 
 // 路径 glob 匹配（write 与 read 共用）：`D:/xxx/**` 覆盖目录本身与其子树。
-/** @param {string} subject @param {string} rule @returns {boolean} */
 function matchPathGlobRule(subject: string, rule: string): boolean {
     const path = writeRuleSubject(subject).toLowerCase();
     const pattern = writeRuleSubject(rule).toLowerCase();
@@ -161,7 +152,6 @@ function matchPathGlobRule(subject: string, rule: string): boolean {
     return pathGlobRegExp(pattern).test(path);
 }
 
-/** @param {PermissionKind} kind @param {unknown} subject @param {unknown} rule @returns {boolean} */
 export function matchPermissionRule(kind: PermissionKind, subject: unknown, rule: unknown): boolean {
     const text = String(subject == null ? '' : subject).trim();
     const value = normalizeRuleText(rule);
@@ -190,7 +180,7 @@ export function matchPermissionRule(kind: PermissionKind, subject: unknown, rule
 /**
  * 按 deny → ask → allow 顺序取第一条命中规则。
  */
-/** @param {PermissionRules | null | undefined} rules @param {PermissionKind} kind @param {unknown} subject @returns {{decision: PermissionBehavior | '', rule: string}} 按 deny → ask → allow 顺序取第一条命中 */
+/** rules kind subject 按 deny → ask → allow 顺序取第一条命中 kind subject 按 deny → ask → allow 顺序取第一条命中 subject 按 deny → ask → allow 顺序取第一条命中 按 deny → ask → allow 顺序取第一条命中 */
 export function evaluatePermissionRules(rules: PermissionRules | null | undefined, kind: PermissionKind, subject: unknown): { decision: PermissionBehavior | ''; rule: string; } {
     const group = rules && rules[kind];
     if (!group) return {decision: '', rule: ''};
@@ -206,7 +196,6 @@ export function evaluatePermissionRules(rules: PermissionRules | null | undefine
 /**
  * 设置页行语法解析。前缀缺失或括号不闭合的行记为错误，不静默丢弃。
  */
-/** @param {unknown} text @param {PermissionBehavior} behavior @returns {{rules: PermissionRules, errors: string[]}} */
 export function parseRuleLines(text: unknown, behavior: PermissionBehavior): { rules: PermissionRules; errors: string[]; } {
     const rules = emptyPermissionRules();
     
@@ -240,7 +229,6 @@ export function parseRuleLines(text: unknown, behavior: PermissionBehavior): { r
     return {rules, errors};
 }
 
-/** @param {PermissionRules | null | undefined} rules @param {PermissionBehavior} behavior @returns {string} */
 export function formatRuleLines(rules: PermissionRules | null | undefined, behavior: PermissionBehavior): string {
     
     const lines: string[] = [];
@@ -251,7 +239,6 @@ export function formatRuleLines(rules: PermissionRules | null | undefined, behav
     return lines.join('\n');
 }
 
-/** @param {PermissionRules | null | undefined} rules @returns {number} */
 export function countPermissionRules(rules: PermissionRules | null | undefined): number {
     let total = 0;
     for (const kind of PERMISSION_KINDS) {
@@ -265,7 +252,7 @@ export function countPermissionRules(rules: PermissionRules | null | undefined):
 // ---------- 自动审批分类器的模型选择 ----------
 
 // 分类器请求模型存「配置 id」；空串 / 配置已删除 = 跟随当前模型。
-/** @param {unknown} rawId @param {unknown} profiles 配置账号数组（本层当不透明输入） @returns {string} 失效为 ''（跟随当前模型） */
+/** rawId profiles 配置账号数组（本层当不透明输入） 失效为 ''（跟随当前模型） profiles 配置账号数组（本层当不透明输入） 失效为 ''（跟随当前模型） 失效为 ''（跟随当前模型） */
 export function resolveClassifierProfileId(rawId: unknown, profiles: unknown): string {
     const id = String(rawId == null ? '' : rawId).trim();
     if (!id || !Array.isArray(profiles)) return '';
@@ -273,7 +260,6 @@ export function resolveClassifierProfileId(rawId: unknown, profiles: unknown): s
 }
 
 // 下拉选项标签，与模型菜单的「model · 配置名」格式一致；缺 model 时退回配置名。
-/** @param {Record<string, unknown> | null | undefined} profile @returns {string} */
 export function classifierModelOptionLabel(profile: Record<string, unknown> | null | undefined): string {
     if (!profile || typeof profile !== 'object') return '';
     const model = String(profile.model || '').trim();
@@ -288,7 +274,6 @@ export function classifierModelOptionLabel(profile: Record<string, unknown> | nu
  * → 模式默认（完全权限 / 自动审批 / 逐次询问）。返回的 decision 可能是
  * allow / ask / deny / classify（自动审批 + 分类器开）。
  */
-/** @param {DecidePermissionInput | null | undefined} [input] @returns {DecidePermissionResult} */
 export function decidePermission(input?: DecidePermissionInput | null | undefined): DecidePermissionResult {
     const {
         scope = 'read',
@@ -361,7 +346,6 @@ export function decidePermission(input?: DecidePermissionInput | null | undefine
 // 项目 ask 规则有意压过 full（用户显式要求该命令必问），其余来源（scope / dangerous /
 // classifier）在 full 下都应直接放行——否则会出现「已经开了完全权限还弹卡」的竞态
 // （2026-11-17 实测：auto 下发起的 sed 判定在切到 full 后返回 ask，卡片照弹）。
-/** @param {string} scope @param {unknown} source @returns {boolean} */
 export function scopeUpgradedToFull(scope: string, source: unknown): boolean {
     return scope === 'full' && String(source || '') !== 'project';
 }
@@ -376,20 +360,17 @@ export const LOCAL_CLASSIFIER_STRICTNESS_LABELS = {loose: '宽松', standard: '�
 // 连续失败熔断阈值：分类器连续抛错 N 次后本会话内停用，避免每条命令都空等。
 export const LOCAL_CLASSIFIER_FAIL_LIMIT = 5;
 
-/** @param {unknown} raw @returns {'loose'|'standard'|'strict'} */
 export function normalizeLocalClassifierStrictness(raw: unknown): 'loose' | 'standard' | 'strict' {
     const value = String(raw == null ? '' : raw).trim();
     return  (
         Object.prototype.hasOwnProperty.call(LOCAL_CLASSIFIER_THRESHOLDS, value) ? value : 'standard') as ('loose' | 'standard' | 'strict');
 }
 
-/** @param {string} strictness @returns {number} */
 export function localClassifierThreshold(strictness: string): number {
     return LOCAL_CLASSIFIER_THRESHOLDS[normalizeLocalClassifierStrictness(strictness)];
 }
 
 // score → allow/ask 判定。端侧模型无 deny 权：score ≥ T 一律转人工。
-/** @param {unknown} score @param {string} strictness @returns {{allow: boolean, score: number, threshold: number}} */
 export function judgeLocalClassifier(score: unknown, strictness: string): { allow: boolean; score: number; threshold: number; } {
     const threshold = localClassifierThreshold(strictness);
     const value = Number(score);
@@ -402,7 +383,7 @@ export function judgeLocalClassifier(score: unknown, strictness: string): { allo
 // 新会话默认权限档（设置 → AI）：只接受现有权限档集合内的值。
 // 缺省 / 非法回退 'edit'（每次询问）——与设置页说明和 docs/features/agent-host.md 对齐；
 // 临时会话 / 无工作区会话仍由 createSessionData 固定为 read。
-/** @param {unknown} raw @returns {string} 非法回退 'edit' */
+/** raw 非法回退 'edit' 非法回退 'edit' */
 export function normalizeDefaultScope(raw: unknown): string {
     const value = String(raw == null ? '' : raw).trim();
     return AI_SCOPES.includes(value) ? value : 'edit';
@@ -410,7 +391,6 @@ export function normalizeDefaultScope(raw: unknown): string {
 
 // 读取旧配置里的默认权限档：旧版本没有 explicit 标记，缺省被写成了 read；
 // 没有标记的 read 按旧的隐式默认迁移为 edit。带 explicit=true 的 read 是用户真实选择，保留。
-/** @param {unknown} raw @param {boolean | null | undefined} explicit @returns {string} */
 export function resolveStoredDefaultScope(raw: unknown, explicit: boolean | null | undefined): string {
     const value = String(raw == null ? '' : raw).trim();
     if (explicit !== true && value === 'read') return normalizeDefaultScope('');
@@ -450,7 +430,7 @@ const PERMISSION_ACTOR_BY_SOURCE: Record<string, string> = {
  * 历史实现把 allow/deny 一律写成 actor:'user'，导致规则 / 家族 / 分类器 / 完全权限的
  * 自动放行在留痕页全部显示成「用户批准」（谁批的看不出来）。
  */
-/** @param {unknown} source @returns {string} 'user' / 'ai' / 'system'；未知来源归 'ai' */
+/** source 'user' / 'ai' / 'system'；未知来源归 'ai' 'user' / 'ai' / 'system'；未知来源归 'ai' */
 export function permissionAuditActor(source: unknown): string {
     const key = String(source == null ? '' : source).trim();
     return PERMISSION_ACTOR_BY_SOURCE[key] || 'ai';

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-usage-templates.js：额度查询的模板与套餐预设（纯数据 + 变量替换纯函数，可单测）。
 // 结构对齐 cc-switch 的 UsageScriptModal：request + extractor 两段式脚本（对象字面量），
 // 变量 {{baseUrl}} / {{apiKey}} 与 extraFields 里的 {{key}} 在发送前整体替换；
@@ -468,7 +467,6 @@ export const USAGE_NEWAPI_FIELDS = [
 ];
 
 // 预设模板 → 脚本文本（official 不走脚本管线，code 恒空）。
-/** @param {string} template @param {string | null | undefined} [planProvider] @returns {string} */
 export function usageTemplatePresetCode(template: string, planProvider?: string | null | undefined): string {
     switch (template) {
         case 'general': return TEMPLATE_GENERAL;
@@ -490,7 +488,6 @@ export function usageTemplatePresetCode(template: string, planProvider?: string 
 // 变量替换：{{baseUrl}} / {{apiKey}} / {{accessToken}} / {{userId}} / {{orgId}} / {{projectId}}。
 // 与 cc-switch 同语义做整体字符串替换（不做 JS 字面量转义——key 是 token 形态文本，
 // 含引号的值会让脚本语法错误并在测试脚本时报错，不会静默错查）。
-/** @param {string | null | undefined} code @param {Record<string, unknown> | null | undefined} vars @returns {string} */
 export function renderUsageVars(code: string | null | undefined, vars: Record<string, unknown> | null | undefined): string {
     let out = String(code || '');
     const map = vars && typeof vars === 'object' ? vars : {};

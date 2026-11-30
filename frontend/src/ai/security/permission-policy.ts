@@ -1,4 +1,3 @@
-// @ts-check
 // permission-policy.js：权限档位的能力表（单一真源）。
 //
 // 只回答一个问题：**某个「能力」在某个权限档下是 allow / ask / deny**。

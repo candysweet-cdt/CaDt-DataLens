@@ -1,4 +1,3 @@
-// @ts-check
 // regex-test.js：正则测试器的纯函数层（docs/unfinished-plans/new-features-roadmap.md §4.2）。
 //
 // 职责：flags 校验、正则编译、命中收集（含捕获组）、替换预览——全部是原生 RegExp 一层皮，

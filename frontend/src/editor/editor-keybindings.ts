@@ -53,7 +53,7 @@ function ownCommandName(id: unknown): string {
 
 function rangeClass(editor: AceEditorLike): RangeCtor | null {
     try {
-        const ace = (window as unknown as {ace?: {require?: (m: string) => {Range: RangeCtor}}}).ace;
+        const ace = (window as Window & {ace?: {require?: (m: string) => {Range: RangeCtor}}}).ace;
         if (ace && typeof ace.require === 'function') return ace.require('ace/range').Range;
     } catch {}
     try {
@@ -118,7 +118,10 @@ function selectNextMatch(editor: AceEditorLike): void {
     if (!matches.length) return;
     matches.sort(cmpRange);
     const from = got.range.end;
-    const ahead = matches.find((r) => cmpRange(r, from as unknown as AceRange) > 0);
+    const ahead = matches.find((r) => {
+        const dr = r.start.row - from.row;
+        return dr > 0 || (dr === 0 && r.start.column - from.column > 0);
+    });
     const target = ahead || matches[0];
     try {
         sel.addRange(target, true);

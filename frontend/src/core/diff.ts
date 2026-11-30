@@ -1,4 +1,3 @@
-// @ts-check
 // 行级 diff（Myers）与结构化语义 diff，零依赖。
 
 type DiffOp = { type: 'equal' | 'add' | 'del'; text: string; };

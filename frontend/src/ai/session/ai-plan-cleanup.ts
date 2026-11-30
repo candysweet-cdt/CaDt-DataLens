@@ -1,4 +1,3 @@
-// @ts-check
 // ai-plan-cleanup.js：计划文件被清除后的会话侧收尾（附录 B3 的跨窗口口径）。
 //
 // 两条路径，按「会话在不在本窗口内存里」分流：
@@ -22,14 +21,13 @@ type AIPlanCleanupDeps = {
 };
 
 /**
- * @param {AIPlanCleanupDeps} deps
+ * deps
  */
 export function createAIPlanCleanup(deps: AIPlanCleanupDeps) {
     /**
      * 读墓碑时间戳（毫秒；0 = 没有标记）。读失败按「没有标记」处理：
      * 守卫失效最多是多一次原本就有的补写，不能因为一次读失败让用户打不开计划。
-     * @param {string} sessionId
-     * @returns {Promise<number>}
+     * sessionId
      */
     async function planClearedAt(sessionId: string): Promise<number> {
         const id = String(sessionId == null ? '' : sessionId).trim();
@@ -45,9 +43,8 @@ export function createAIPlanCleanup(deps: AIPlanCleanupDeps) {
 
     /**
      * 墓碑守卫：命中时 openPlan 直接拒绝（不补写、不预览，§3.4）。
-     * @param {number} clearedAt
-     * @param {AIPlanCleanupSession['activePlan'] | null | undefined} plan
-     * @returns {boolean}
+     * clearedAt
+     * plan
      */
     function blocksOpen(clearedAt: number, plan: AIPlanCleanupSession['activePlan'] | null | undefined): boolean {
         return shouldBlockPlanOpen(clearedAt, plan ? Number(plan.ts) || 0 : 0);
@@ -55,8 +52,7 @@ export function createAIPlanCleanup(deps: AIPlanCleanupDeps) {
 
     /**
      * 写墓碑（批量）。没有绑定（旧宿主 / dev 缺 mock）时静默跳过：主路径清 activePlan 仍然生效。
-     * @param {string[]} sessionIds
-     * @returns {Promise<number>}
+     * sessionIds
      */
     async function markCleared(sessionIds: string[]): Promise<number> {
         const ids = Array.from(new Set((Array.isArray(sessionIds) ? sessionIds : [])
@@ -76,8 +72,8 @@ export function createAIPlanCleanup(deps: AIPlanCleanupDeps) {
 
     /**
      * 计划文件已删除后的收尾：本窗口会话清 activePlan（主路径）+ 全员写墓碑（跨窗口兜底）。
-     * @param {string[]} sessionIds 被删计划文件命中的会话 id
-     * @returns {Promise<{cleared: string[], marked: number}>} cleared = 实际清了 activePlan 的会话
+     * sessionIds 被删计划文件命中的会话 id
+     * cleared = 实际清了 activePlan 的会话
      */
     async function applyDeleted(sessionIds: string[]): Promise<{ cleared: string[]; marked: number; }> {
         const ids = new Set((Array.isArray(sessionIds) ? sessionIds : [])

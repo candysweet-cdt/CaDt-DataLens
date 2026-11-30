@@ -1,4 +1,3 @@
-// @ts-check
 // ai-action-specs.js：动作审批规格注册表（title / risk / warnings / 记住策略的单一真源）。
 //
 // 目的：同一个「动作审批卡」的文案与风险等级此前散在 12 个构造点（main.js / db / panel / 子代理 /
@@ -14,7 +13,25 @@
 const RISK_IDS = ['low', 'medium', 'high'];
 const WARNINGS_MAX = 6;
 
-function resolveValue(value: any, vars: any) {
+// 规格字段可以是静态值或 (vars) => 值；vars 是调用方传入的动态上下文。
+type SpecValue = string | ((vars: Record<string, unknown>) => unknown) | unknown;
+type ActionSpec = {
+    action?: SpecValue;
+    risk?: SpecValue;
+    source?: SpecValue;
+    title?: SpecValue;
+    target?: SpecValue;
+    oldValue?: SpecValue;
+    newValue?: SpecValue;
+    locate?: SpecValue;
+    warnings?: SpecValue;
+    rememberLabel?: SpecValue;
+    rememberPayload?: SpecValue;
+    remember?: string;
+    passThrough?: string[];
+};
+
+function resolveValue(value: SpecValue | undefined, vars: Record<string, unknown>): unknown {
     return typeof value === 'function' ? value(vars) : value;
 }
 
@@ -265,36 +282,37 @@ export function isRegisteredActionSpec(name: any) {
 }
 
 // 生成可直接交给 requestActionApproval 的规格；未登记即抛错（fail-closed）。
-export function buildActionApprovalSpec(name: any, vars: any) {
+export function buildActionApprovalSpec(name: unknown, vars: Record<string, unknown> | null | undefined) {
     const key = String(name == null ? '' : name);
     if (!isRegisteredActionSpec(key)) {
         throw new Error('未登记的动作审批：' + key + '（新增高危动作必须在 ai-action-specs.js 的 ACTION_APPROVAL_SPECS 里登记）');
     }
-    const spec = (ACTION_APPROVAL_SPECS as Record<string, any>)[key];
+    const spec: ActionSpec = (ACTION_APPROVAL_SPECS as Record<string, ActionSpec>)[key];
     const v = vars && typeof vars === 'object' ? vars : {};
-    const risk = resolveValue((spec as any).risk, v);
-    if (!RISK_IDS.includes(risk)) {
+    const risk = resolveValue(spec.risk, v);
+    if (!RISK_IDS.includes(risk as string)) {
         throw new Error('动作审批风险等级非法：' + key + ' → ' + risk + '（只能是 low / medium / high）');
     }
-    const out: any = {action: (spec as any).action || key, risk};
-    if ((spec as any).source) out.source = String(resolveValue((spec as any).source, v) || '');
-    const title = String(resolveValue((spec as any).title, v) == null ? '' : resolveValue((spec as any).title, v)).trim();
+    const out: Record<string, unknown> = {action: resolveValue(spec.action, v) || key, risk};
+    if (spec.source) out.source = String(resolveValue(spec.source, v) || '');
+    const resolvedTitle = resolveValue(spec.title, v);
+    const title = String(resolvedTitle == null ? '' : resolvedTitle).trim();
     if (!title) throw new Error('动作审批缺少 title：' + key);
     out.title = title;
-    for (const field of ['target', 'oldValue', 'newValue']) {
+    for (const field of ['target', 'oldValue', 'newValue'] as const) {
         if (!spec[field]) continue;
         const value = resolveValue(spec[field], v);
         out[field] = value == null ? '' : String(value);
     }
     // locate 是「设置 → 某页某行」的定位（审批卡上给一个跳转入口），对象形态、可选
-    if ((spec as any).locate) {
-        const locate = resolveValue((spec as any).locate, v);
+    if (spec.locate) {
+        const locate = resolveValue(spec.locate, v) as {pane?: unknown; row?: unknown} | null | undefined;
         if (locate && locate.pane) out.locate = {pane: String(locate.pane), row: String(locate.row == null ? '' : locate.row)};
     }
     // 键顺序保持与迁移前一致（action → risk → source → title → target → oldValue → newValue
     // → warnings → remember）：方便用 JSON 字符串做「逐字一致」快照，也便于人眼 diff。
-    out.warnings = (resolveValue((spec as any).warnings, v) || [])
-        .map((item: any) => String(item == null ? '' : item).trim())
+    out.warnings = ((resolveValue(spec.warnings, v) as unknown[] | undefined) || [])
+        .map((item) => String(item == null ? '' : item).trim())
         .filter(Boolean)
         .slice(0, WARNINGS_MAX);
     if (spec.rememberLabel) {

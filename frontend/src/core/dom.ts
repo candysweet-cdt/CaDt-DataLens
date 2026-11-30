@@ -1,4 +1,3 @@
-// @ts-check
 // core/dom.ts：最小 DOM 工厂。
 // `el(tag, cls, text)` 原本在十几个模块里各写一遍、实现逐字一致
 // （cls 为空串/falsy 时跳过、text 为 null 或 undefined 时不设置），这里只留一份。

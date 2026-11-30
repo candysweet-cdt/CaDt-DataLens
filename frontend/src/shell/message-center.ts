@@ -1,4 +1,3 @@
-// @ts-check
 // message-center.js：状态栏消息中心（【消息】入口 + 浮层面板 + 持久化消息队列）。
 // 消息来源：AI 的 notify_send 工具、失败 / 提问 / 审批等需要用户回来处理的事件、版本更新等系统事件。
 // **例行「任务完成」不进这里**（一轮一条会把列表刷成流水账，会话列表的「已完成未查看」角标已表达同一件事），
@@ -239,7 +238,7 @@ export function createMessageCenter(ctx: any) {
             host.appendChild(empty);
             return;
         }
-        const ordered = (messages as any[]).slice().sort((a: any, b: any) => ((a.read === true ? 1 : 0) - (b.read === true ? 1 : 0)) || (b.ts - a.ts));
+        const ordered = messages.slice().sort((a: any, b: any) => ((a.read === true ? 1 : 0) - (b.read === true ? 1 : 0)) || (b.ts - a.ts));
         for (const item of ordered) {
             const row = document.createElement('button');
             row.type = 'button';

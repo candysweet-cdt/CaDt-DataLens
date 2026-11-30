@@ -1,4 +1,3 @@
-// @ts-check
 // ai-timer.js：AI 计时工具的单胶囊 UI 与前端注册表（类一-11）。
 // 计时本体在 Go 侧（timer.go，窗口最小化不漂移）；到点广播 ai-timer-fired，
 // 经 ai-panel 的 wakeSessionByTimer 注入系统消息唤醒对应会话（与定时任务同一投递通道）。

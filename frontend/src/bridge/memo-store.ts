@@ -1,4 +1,3 @@
-// @ts-check
 // memo-store.js：快捷便签的状态层——按作用域缓存文档，统一读写与防抖保存。
 // 视图（bridge-todo-view.js）与 AI 工具（ai-panel.js）都经这里改数据：
 // mutate(fn) 改内存 doc → 1s 防抖 MemoSave（带 mtime CAS）。多窗口是多进程，

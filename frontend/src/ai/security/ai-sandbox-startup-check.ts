@@ -1,4 +1,3 @@
-// @ts-check
 // ai-sandbox-startup-check.js：启动后的异步沙箱残留自检。
 //
 // 2026-11-27 事故修复：workspace-write 的 Low 完整性标签若残留在真实工作区，
@@ -16,11 +15,9 @@ type SandboxStartupCheckDeps = {
     logFrontend?: (level: string, message: string) => void;
 };
 
-/** @param {SandboxStartupCheckDeps} deps */
 export function createSandboxStartupCheck(deps: SandboxStartupCheckDeps) {
     let checkedRoot = '';
 
-    /** @returns {Promise<void>} */
     async function check() {
         const root = typeof deps.currentRoot === 'function' ? String(deps.currentRoot() || '').trim() : '';
         if (!root) return;

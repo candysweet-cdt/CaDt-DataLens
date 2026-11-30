@@ -1,4 +1,3 @@
-// @ts-check
 // editor-completion.js：文件编辑器侧补全（editor 域，editor-ace-hooks.js 调用本模块挂载）。
 // 候选分层见 docs/unfinished-plans/editor-completion.md §6：
 //   结构感知（JSON/JSONL key、YAML 键、XML 标签/属性、INI/TOML 段/键）→ 关键词层（mode 的

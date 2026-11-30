@@ -1,4 +1,3 @@
-// @ts-check
 // failure-notifier.js：失败 / 后台事件的统一通知出口（factory + 依赖注入）。
 //
 // 为什么单独一层：状态栏 flash() 5 秒就清（writing-ui.js），后台静默失败用户根本看不见。

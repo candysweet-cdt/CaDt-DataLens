@@ -1,4 +1,3 @@
-// @ts-check
 // 操作留痕前端服务：把状态改变类操作格式化成结构化记录，脱敏后攒批交给 Go 落盘。
 // 设计约束（docs/unfinished-plans/operation-audit-log.md）：
 // - 只记操作摘要，永不记文件正文、剪贴板、API Key / Token；

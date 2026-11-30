@@ -1,4 +1,3 @@
-// @ts-check
 // layout-render.js：```graph 关系图自动布局（ELK）→ 静态 SVG（方案阶段 6）。
 // 模型只给「节点 + 边」纯 JSON，坐标交给引擎；产物是静态 SVG，仍走 sanitize → Shadow DOM 管线。
 // ELK 1.57 MiB 懒加载；实例复用仅限成功路径——Promise.race 超时后 worker 任务无法取消，
@@ -15,7 +14,7 @@ const cache = createLruCache(30);
 // validateGraphSpec 校验 ```graph 的 JSON（纯函数，供测试）。
 // 节点必须有唯一非空 id；edges 的 from/to 指向不存在的 id 时丢弃该边（记入 dropped）而非整体失败。
 export function validateGraphSpec(text: any) {
-    let spec;
+    let spec: any;
     try {
         spec = JSON.parse(String(text || ''));
     } catch (e) {
@@ -24,15 +23,15 @@ export function validateGraphSpec(text: any) {
     if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
         return {ok: false, error: 'graph 必须是 JSON 对象'};
     }
-    if (!Array.isArray(spec!.nodes) || !spec!.nodes.length) {
+    if (!Array.isArray(spec.nodes) || !spec.nodes.length) {
         return {ok: false, error: 'nodes 必须是非空数组'};
     }
-    if (spec!.nodes.length > GRAPH_LIMITS.maxNodes) {
+    if (spec.nodes.length > GRAPH_LIMITS.maxNodes) {
         return {ok: false, error: '节点超过上限（' + GRAPH_LIMITS.maxNodes + '）'};
     }
     const ids = new Set();
     const nodes: any[] = [];
-    for (const raw of spec!.nodes) {
+    for (const raw of spec.nodes) {
         if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) {
             return {ok: false, error: '每个节点都要有非空字符串 id'};
         }
@@ -42,7 +41,7 @@ export function validateGraphSpec(text: any) {
     }
     const edges: any[] = [];
     let dropped = 0;
-    const rawEdges = Array.isArray(spec!.edges) ? spec!.edges : [];
+    const rawEdges = Array.isArray(spec.edges) ? spec.edges : [];
     if (rawEdges.length > GRAPH_LIMITS.maxEdges) {
         return {ok: false, error: '边超过上限（' + GRAPH_LIMITS.maxEdges + '）'};
     }
@@ -53,7 +52,7 @@ export function validateGraphSpec(text: any) {
         if (!ids.has(from) || !ids.has(to) || from === to) { dropped++; continue; }
         edges.push({from, to, label: typeof raw.label === 'string' ? raw.label : ''});
     }
-    const algorithm = ALGORITHMS.has(spec!.algorithm) ? spec!.algorithm : 'layered';
+    const algorithm = ALGORITHMS.has(spec.algorithm) ? spec.algorithm : 'layered';
     return {ok: true, spec: {nodes, edges, algorithm, dropped}};
 }
 
@@ -68,18 +67,18 @@ function measureNode(label: any) {
 // simpleLayeredLayout 简单分层兜底（纯函数）：无入边的节点放第一层，其后按邻接逐层下推；
 // 有环时（全部有入边）从首个节点 BFS。列内纵向排列。
 export function simpleLayeredLayout(spec: any) {
-    const incoming = new Map(spec!.nodes.map((n: any) => [n.id, 0]));
-    const adj = new Map(spec!.nodes.map((n: any) => [n.id, []]));
-    for (const e of spec!.edges) {
+    const incoming = new Map(spec.nodes.map((n: any) => [n.id, 0]));
+    const adj = new Map(spec.nodes.map((n: any) => [n.id, []]));
+    for (const e of spec.edges) {
         incoming.set(e.to, ((incoming.get(e.to) as number) || 0) + 1);
         (adj.get(e.from) as any[]).push(e.to);
     }
     const level = new Map();
     const queue: any[] = [];
-    for (const n of spec!.nodes) {
+    for (const n of spec.nodes) {
         if ((incoming.get(n.id) || 0) === 0) { level.set(n.id, 0); queue.push(n.id); }
     }
-    if (!queue.length) { level.set(spec!.nodes[0].id, 0); queue.push(spec!.nodes[0].id); }
+    if (!queue.length) { level.set(spec.nodes[0].id, 0); queue.push(spec.nodes[0].id); }
     for (let i = 0; i < queue.length; i++) {
         const id = queue[i];
         for (const next of (adj.get(id) as any[])) {
@@ -87,20 +86,20 @@ export function simpleLayeredLayout(spec: any) {
         }
     }
     // 无环但不在队列的孤立点：逐个补层
-    for (const n of spec!.nodes) if (!level.has(n.id)) level.set(n.id, 0);
+    for (const n of spec.nodes) if (!level.has(n.id)) level.set(n.id, 0);
     const columns = new Map();
-    for (const n of spec!.nodes) {
+    for (const n of spec.nodes) {
         const lv = level.get(n.id);
         if (!columns.has(lv)) columns.set(lv, []);
         columns.get(lv).push(n);
     }
     const positions = new Map();
     const edgePaths: any[] = [];
-    for (const n of spec!.nodes) {
+    for (const n of spec.nodes) {
         const size = measureNode(n.label);
         positions.set(n.id, {size, level: level.get(n.id)});
     }
-    return {columns, positions, edgePaths, edges: spec!.edges};
+    return {columns, positions, edgePaths, edges: spec.edges};
 }
 
 // assembleGraphSvg 把布局结果拼成静态 SVG（纯函数，供测试）。
@@ -122,8 +121,8 @@ export function assembleGraphSvg(spec: any, positions: any, edgePaths: any, colo
     const parts: any[] = [];
     parts.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + minX + ' ' + minY + ' ' +
         (maxX - minX) + ' ' + (maxY - minY) + '" role="img" aria-label="关系图：' +
-        spec!.nodes.length + ' 节点 ' + spec!.edges.length + ' 边">');
-    parts.push('<title>关系图（' + spec!.algorithm + ' 布局）</title>');
+        spec.nodes.length + ' 节点 ' + spec.edges.length + ' 边">');
+    parts.push('<title>关系图（' + spec.algorithm + ' 布局）</title>');
     parts.push('<defs><marker id="gw-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
         '<path d="M0 0 10 5 0 10z" fill="' + colors.muted + '"/></marker></defs>');
     for (const e of edgePaths) {
@@ -136,7 +135,7 @@ export function assembleGraphSvg(spec: any, positions: any, edgePaths: any, colo
                 escapeText(e.label) + '</text>');
         }
     }
-    for (const n of spec!.nodes) {
+    for (const n of spec.nodes) {
         const p = positions.get(n.id);
         if (!p) continue;
         parts.push('<rect x="' + Math.round(p.x) + '" y="' + Math.round(p.y) +
@@ -186,18 +185,18 @@ function ensureElk() {
 async function runElkLayout(spec: any, sizes: any) {
     const elk = await ensureElk();
     const options = {'elk.spacing.nodeNode': '28'};
-    if (spec!.algorithm === 'layered') {
+    if (spec.algorithm === 'layered') {
         (options as Record<string, any>)['elk.algorithm'] = 'layered';
         (options as Record<string, any>)['elk.layered.spacing.nodeNodeBetweenLayers'] = '44';
         (options as Record<string, any>)['elk.edgeRouting'] = 'ORTHOGONAL';
     } else {
-        (options as Record<string, any>)['elk.algorithm'] = spec!.algorithm;
+        (options as Record<string, any>)['elk.algorithm'] = spec.algorithm;
     }
     const graph = {
         id: 'root',
         layoutOptions: options,
-        children: spec!.nodes.map((n: any) => ({id: n.id, width: sizes.get(n.id).width, height: sizes.get(n.id).height})),
-        edges: spec!.edges.map((e: any, i: any) => ({id: 'e' + i, sources: [e.from], targets: [e.to]})),
+        children: spec.nodes.map((n: any) => ({id: n.id, width: sizes.get(n.id).width, height: sizes.get(n.id).height})),
+        edges: spec.edges.map((e: any, i: any) => ({id: 'e' + i, sources: [e.from], targets: [e.to]})),
     };
     const result = await Promise.race([
         elk.layout(graph),
@@ -214,7 +213,7 @@ async function runElkLayout(spec: any, sizes: any) {
         if (!section) continue;
         const points = [section.startPoint].concat(section.bendPoints || [], [section.endPoint])
             .filter(Boolean).map((pt: any) => ({x: pt.x, y: pt.y}));
-        const specEdge = spec!.edges[Number(String(edge.id).slice(1))] || {};
+        const specEdge = spec.edges[Number(String(edge.id).slice(1))] || {};
         edgePaths.push({from: specEdge.from, to: specEdge.to, label: specEdge.label, points});
     }
     return {positions, edgePaths};
@@ -223,12 +222,12 @@ async function runElkLayout(spec: any, sizes: any) {
 // renderGraphToSvg：校验 → 布局（ELK，失败/超时退简单分层）→ 拼静态 SVG。
 export async function renderGraphToSvg(code: any, themeId: any) {
     const {ok, spec, error} = validateGraphSpec(code);
-    if (!ok) throw new Error(error);
+    if (!ok || !spec) throw new Error(error);
     const cacheKey = (themeId || '') + ':' + code;
     const hit = cache.get(cacheKey);
     if (hit !== undefined) return hit;
     const sizes = new Map();
-    for (const n of spec!.nodes) sizes.set(n.id, measureNode(n.label));
+    for (const n of spec.nodes) sizes.set(n.id, measureNode(n.label));
     let positions;
     let edgePaths;
     try {
@@ -236,7 +235,7 @@ export async function renderGraphToSvg(code: any, themeId: any) {
         positions = layout.positions;
         edgePaths = layout.edgePaths;
         // ELK 结果缺节点（理论不该发生）时退兜底
-        if (positions.size !== spec!.nodes.length) throw new Error('ELK 结果不完整');
+        if (positions.size !== spec.nodes.length) throw new Error('ELK 结果不完整');
     } catch (e) {
         if (e && /超时/.test((e as Error).message)) elkInstance = null; // 超时弃实例，复用只限成功路径
         const fallback = simpleLayeredLayout(spec);
@@ -257,7 +256,7 @@ export async function renderGraphToSvg(code: any, themeId: any) {
             }
             colX += colWidth + COL_GAP;
         }
-        for (const e of spec!.edges) {
+        for (const e of spec.edges) {
             const a = positions.get(e.from);
             const b = positions.get(e.to);
             if (!a || !b) continue;

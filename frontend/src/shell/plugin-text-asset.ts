@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-text-asset.js：插件文本资产读取的解码层（纯函数，无 DOM，可单测）。
 //
 // Go 侧 ReadPluginAsset 返回 data URL（图片 + 数据文件共用一条通道，白名单见
@@ -47,7 +46,7 @@ export function dataUrlToText(dataUrl: string, maxBytes?: number): string {
     try {
         bin = atob(base64);
     } catch (e) {
-        throw new Error('资产 base64 解码失败：' + String((e && (e as any).message) || e));
+        throw new Error('资产 base64 解码失败：' + String((e && (e as Error).message) || e));
     }
     const limit = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
         ? Math.floor(Number(maxBytes)) : MAX_TEXT_ASSET_BYTES;

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-loop-guard.js：思考重复检测（纯逻辑，无 DOM）。
 // 尾部行窗口上同时看「最高同文重复次数」与「不同行占比」：只认完全相同的整行，
 // 正常清单 / 代码引用不会命中；达到阈值返回 warn / prompt，供流式接线决定提示或接管。
@@ -19,7 +18,6 @@ export const LOOP_GUARD_DEFAULTS = Object.freeze({
     promptRatio: 0.2,
 });
 
-/** @param {Record<string, unknown> | null} [options] @returns {Record<string, number>} */
 function normalizeConfig(options?: Record<string, unknown> | null): Record<string, number> {
     const source =  (options && typeof options === 'object' ? options : {}) as (Record<string, unknown>);
     const config =  ({...LOOP_GUARD_DEFAULTS}) as (Record<string, number>);
@@ -34,7 +32,6 @@ function normalizeConfig(options?: Record<string, unknown> | null): Record<strin
 }
 
 // 增量喂入流式增量；内部维护环形行窗口与行频表，push 的开销与窗口大小同级。
-/** @param {Record<string, unknown> | null} [options] @returns {{config: Record<string, number>, push: (delta: unknown) => void, flush: () => void, stats: () => {chars: number, lines: number, uniq: number, ratio: number, maxRepeat: number}, verdict: () => string, reset: () => void}} */
 export function createLoopGuard(options?: Record<string, unknown> | null): { config: Record<string, number>; push: (delta: unknown) => void; flush: () => void; stats: () => { chars: number; lines: number; uniq: number; ratio: number; maxRepeat: number; }; verdict: () => string; reset: () => void; } {
     const config = normalizeConfig(options);
     
@@ -52,7 +49,6 @@ export function createLoopGuard(options?: Record<string, unknown> | null): { con
         else counts.delete(text);
     }
 
-    /** @param {unknown} raw */
     function addLine(raw: unknown) {
         const text = String(raw == null ? '' : raw).trim();
         if (text.length < config.minLineChars) return;
@@ -61,7 +57,6 @@ export function createLoopGuard(options?: Record<string, unknown> | null): { con
         while (ring.length > config.windowLines) evictOldest();
     }
 
-    /** @param {unknown} delta */
     function push(delta: unknown) {
         const text = String(delta == null ? '' : delta);
         if (!text) return;
@@ -114,7 +109,6 @@ export function createLoopGuard(options?: Record<string, unknown> | null): { con
 }
 
 // 离线分析入口：整段 reasoning 一次性判定（诊断历史会话 / 测试共用）。
-/** @param {unknown} reasoning @param {Record<string, unknown> | null} [options] @returns {{stats: {chars: number, lines: number, uniq: number, ratio: number, maxRepeat: number}, level: string}} */
 export function analyzeReasoningLoop(reasoning: unknown, options?: Record<string, unknown> | null): { stats: { chars: number; lines: number; uniq: number; ratio: number; maxRepeat: number; }; level: string; } {
     const guard = createLoopGuard(options);
     guard.push(reasoning);

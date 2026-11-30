@@ -1,4 +1,3 @@
-// @ts-check
 // app-action-context.js：app_control 动作执行的「前置解析」域——从 main.js 拆出（超线治理第 3 批）。
 //
 // 职责：把 app_control 工具收到的参数（文档 ref / DOM 选择器 / 群聊 query / 插件名…）
@@ -47,19 +46,31 @@ export const APP_ACTIONS = [
     'request_desktop_control',
 ];
 
+// deps 一律传函数（延迟求值，见文件头踩坑记录）。
+type AppActionContextDeps = {
+    docs: () => any[];
+    file: () => any;
+    aiPanel: () => any;
+    aiGroupRuntime: () => any;
+    backend: () => any;
+    currentRoot: () => string;
+    findDocByPath: (path: string) => any;
+};
 // ===== 上下文入口与文档信息 =====
-export function createAppActionContext(deps: any) {
+export function createAppActionContext(deps: AppActionContextDeps) {
     function appActionDocInfo(doc: any) {
         if (!doc) return null;
         // id 是标签的稳定唯一标识：文件 doc 由 ++docSeq 生成（数字），虚拟 doc 由创建点传入
         // （如 browser-xxx），DOM 上是 tab.dataset.docId。get_state 的 tabs 与 activate_tab {id}
         // 用它精确定位——多分屏 / 同名文件 / 无 path 的虚拟标签靠 index/path 都可能选错。
-        const info = {id: doc.id, name: doc.name, path: doc.path || '', mode: doc.mode || '', dirty: !!doc.dirty, format: (doc.format && doc.format.id) || ''};
+        const info: { id: any; name: any; path: string; mode: string; dirty: boolean; format: string; browserUrl?: string; browserTabId?: any } = {
+            id: doc.id, name: doc.name, path: doc.path || '', mode: doc.mode || '', dirty: !!doc.dirty, format: (doc.format && doc.format.id) || '',
+        };
         // 浏览器标签给 AI 一个精确定位线索：name 可能是「新标签页」（无 URL），光靠 name/index
         // 不足以让模型选对要接管的标签。只读增强，文件标签不带这两个字段。
         if (doc.browser) {
-            (info as any).browserUrl = (doc as any).browserUrl || '';
-            (info as any).browserTabId = doc.id;
+            info.browserUrl = doc.browserUrl || '';
+            info.browserTabId = doc.id;
         }
         return info;
     }
@@ -98,7 +109,7 @@ export function createAppActionContext(deps: any) {
 
     function appTabViewOf(doc: any) {
         if (!doc || doc.path) return null;
-        const name = String(doc.name || (doc as any).browserUrl || '').trim();
+        const name = String(doc.name || doc.browserUrl || '').trim();
         // 视图型虚拟标签页：类型名与标签来自 core/tab-kinds.js（单一来源）
         const tabKind = tabKindOf(doc);
         if (tabKind) {
@@ -130,8 +141,14 @@ export function createAppActionContext(deps: any) {
         return {kind, label: (APP_TAB_KIND_LABELS as Record<string, string>)[kind] || '标签页', name};
     }
 
+    type CaretLineCol = { line: number; column: number };
+    type CaretOut = {
+        cursor: CaretLineCol | null;
+        selection?: { start: CaretLineCol; end: CaretLineCol; chars: number; preview: string };
+        viewport?: { fromLine: number; toLine: number };
+    };
     function appActionDocCaret(doc: any) {
-        const out = {cursor: null as any, selection: null};
+        const out: CaretOut = {cursor: null};
         if (!doc || doc.binary) return out;
         const lineColAt = (text: any, offset: any) => {
             const before = String(text).slice(0, Math.max(0, Math.min(Number(offset) || 0, String(text).length)));
@@ -149,7 +166,7 @@ export function createAppActionContext(deps: any) {
                     const empty = sel.start.row === sel.end.row && sel.start.column === sel.end.column;
                     if (!empty) {
                         const selected = ace.getSelectedText() || '';
-                        (out as any).selection = {
+                        out.selection = {
                             start: {line: sel.start.row + 1, column: sel.start.column + 1},
                             end: {line: sel.end.row + 1, column: sel.end.column + 1},
                             chars: selected.length,
@@ -161,7 +178,7 @@ export function createAppActionContext(deps: any) {
                     try {
                         const first = ace.renderer.getFirstVisibleRow();
                         const last = ace.renderer.getLastVisibleRow ? ace.renderer.getLastVisibleRow() : first;
-                        (out as any).viewport = {
+                        out.viewport = {
                             fromLine: (Number(ace.session.screenToDocumentRow(first, 0)) || 0) + 1,
                             toLine: (Number(ace.session.screenToDocumentRow(last, 0)) || 0) + 1,
                         };
@@ -174,7 +191,7 @@ export function createAppActionContext(deps: any) {
                 out.cursor = lineColAt(textarea.value, textarea.selectionEnd);
                 if (textarea.selectionEnd > textarea.selectionStart) {
                     const selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd);
-                    (out as any).selection = {
+                    out.selection = {
                         start: lineColAt(textarea.value, textarea.selectionStart),
                         end: lineColAt(textarea.value, textarea.selectionEnd),
                         chars: selected.length,
@@ -419,10 +436,10 @@ export function createAppActionContext(deps: any) {
         return p.id != null ? 'id=' + p.id : (p.index != null ? p.index : p.path);
     }
     function memoListFilterOf(p: any) {
-        const f = {};
-        if (p.block_id != null) (f as any).blockId = String(p.block_id);
-        if (p.tag != null && String(p.tag).trim() !== '') (f as any).tag = String(p.tag).trim();
-        if (p.q != null && String(p.q).trim() !== '') (f as any).q = String(p.q);
+        const f: { blockId?: string; tag?: string; q?: string } = {};
+        if (p.block_id != null) f.blockId = String(p.block_id);
+        if (p.tag != null && String(p.tag).trim() !== '') f.tag = String(p.tag).trim();
+        if (p.q != null && String(p.q).trim() !== '') f.q = String(p.q);
         return f;
     }
     function memoListResultOf(scope: any, listed: any) {
@@ -467,7 +484,17 @@ export function createAppActionContext(deps: any) {
 // main.js 的 switch 迁入本域模块（本模块职责即「读 + 整形」），查表直达、case 热区停止生长。
 // deps 一律 getter 活引用（main.js 的 let 与跨模块引用延迟求值，不拍快照）；签名 (p, actx)，
 // actx.callerSessionId 由 get_ai 透传给 bridgeGetState。守卫文案与原 case 逐字一致。
-export function createAppStateActions(deps: any) {
+type AppStateActionsDeps = {
+    aiPanel: () => any;
+    backend: () => any;
+    currentSidebarView: () => string;
+    explorer: () => any;
+    file: () => any;
+    gitStateCache: () => any;
+    settings: () => Record<string, any>;
+    terminalUI: () => any;
+};
+export function createAppStateActions(deps: AppStateActionsDeps) {
     // 终端尾部文本：与 createAppActionContext 内的同名辅助同口径（两个 factory 互不共享私有函数）。
     function appActionTermTail(term: any, maxLines: any): string {
         const buf = term && term.buffer && term.buffer.active;

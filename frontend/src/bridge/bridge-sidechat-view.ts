@@ -1,4 +1,3 @@
-// @ts-check
 // bridge-sidechat-view.js：支线对话在内容区的标签页（对齐子代理详情 / 后台终端的先例）。
 // 本模块负责「建标签页 + 外壳 + 输入行 + 胶囊 + 三态」；正文渲染归 AI 面板
 // （ai-panel 的 bridgeRenderSideChat，复用面板渲染函数，面板单例 UI 在外渲染时跳过）。

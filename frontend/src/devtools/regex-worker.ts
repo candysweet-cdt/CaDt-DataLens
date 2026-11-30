@@ -1,4 +1,3 @@
-// @ts-check
 // regex-worker.js：用户正则的 Worker 执行体（docs/unfinished-plans/new-features-roadmap.md §4.2）。
 //
 // 灾难性回溯会把主线程卡死，所以用户输入的正则一律在这颗 Worker 里跑；toolbox-pane.ts

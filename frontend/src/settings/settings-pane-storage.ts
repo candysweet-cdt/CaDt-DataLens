@@ -1,4 +1,3 @@
-// @ts-check
 // 设置 → 存储与清理：占用统计、一键清除缓存、按勾选清除数据。
 // 条目表、体积统计与删除都在 Go 侧 internal/storage，这里只渲染与传 id；
 // 缓存直删，数据进回收站，WebView2 相关的两项排到下次启动前执行。
@@ -154,7 +153,16 @@ export function barSegments(report: any) {
 
 // ---- 渲染 ----
 
-export function createSettingsPaneStorage(deps: any) {
+type StoragePaneDeps = {
+    applySettings: () => void;
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    enhanceSetSelects?: () => void;
+    flash: (msg: string, error?: boolean) => void;
+    openConfirmDialog: (msg: string, action: () => void | Promise<void>, okLabel?: string, title?: string, variant?: string) => void;
+    root: () => string;
+    settings: Record<string, any>;
+};
+export function createSettingsPaneStorage(deps: StoragePaneDeps) {
     // 动态面板的行式下拉增强器（与其它动态 pane 一致）：paintAuto 重建的 select
     // 晚于 selectSettingsPane 的同步增强扫描，必须在这里自己补一次。
     const enhanceSetSelects = (deps && deps.enhanceSetSelects) || null;
@@ -220,7 +228,7 @@ export function createSettingsPaneStorage(deps: any) {
             picked.clear();
             for (const id of prunePicked(report.items, previous)) picked.add(id);
         } catch (e) {
-            errorText = '统计失败：' + ((e as any)?.message || e);
+            errorText = '统计失败：' + ((e as Error)?.message || e);
         } finally {
             busy = false;
             paint();
@@ -379,7 +387,7 @@ export function createSettingsPaneStorage(deps: any) {
         try {
             await deps.backend.ShowInFolder(path);
         } catch (e) {
-            deps.flash('打开位置失败：' + ((e as any)?.message || e), true);
+            deps.flash('打开位置失败：' + ((e as Error)?.message || e), true);
         }
     }
 
@@ -426,7 +434,7 @@ export function createSettingsPaneStorage(deps: any) {
                 for (const id of ids) picked.delete(id);
                 report = await deps.backend.StorageScan(workspaceRoot());
             } catch (e) {
-                deps.flash('清除失败：' + ((e as any)?.message || e), true);
+                deps.flash('清除失败：' + ((e as Error)?.message || e), true);
             } finally {
                 busy = false;
                 paint();

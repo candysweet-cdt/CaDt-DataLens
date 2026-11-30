@@ -1,4 +1,3 @@
-// @ts-check
 // internal-drop.js：应用内文件拖拽（文件树行 → 编辑区 / AI 面板 / 数据库面板）的落点处理。
 //
 // 与 OS 外部拖放（Wails 的 Files 链路 + window_drop.go）并行的第二条链路：

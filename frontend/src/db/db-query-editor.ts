@@ -5,7 +5,7 @@
 import {iconSvg} from '../core/icons.ts';
 import {createTextarea, createSelect} from '../core/form-controls.ts';
 import {createDbGrid} from './db-grid-core.ts';
-import {formatElapsed, confirmReasonLabel, DB_ROW_DEFAULT, DB_ROW_MAX} from './db-model.js';
+import {formatElapsed, confirmReasonLabel, DB_ROW_DEFAULT, DB_ROW_MAX} from './db-model.ts';
 import {isSessionMissing} from './db-sessions.ts';
 import {normalizeCompletionSettings, isAceCompletionCapable, enableAceCompletion} from '../core/completion.ts';
 import {createSqlCompletion} from './db-completion.ts';
@@ -19,7 +19,7 @@ interface QueryOutcome {
     writes?: number; statements?: number;
 }
 interface ResultEntry {sql: string; result: SqlResult; wrote?: boolean}
-interface SessionLike {id: string; kind?: string; name?: string; server?: string}
+interface SessionLike {id: string; kind?: string; name?: string; server?: string; [key: string]: unknown}
 
 // Ace 编辑器实例（外部库动态对象，按本模块用到的成员收窄）。
 interface AceEditor {
@@ -160,8 +160,8 @@ try {
         // （Ctrl+Space 被 Windows 中文输入法占成中英切换）
         const comp = normalizeCompletionSettings(deps.settings);
         if (comp.sql && isAceCompletionCapable(ace)) {
-            sqlCompletion = createSqlCompletion({backend: deps.backend as any, getSession: () => (session as any)});
-            enableAceCompletion(ed as any, [sqlCompletion.completer], comp.live);
+            sqlCompletion = createSqlCompletion({backend: deps.backend as unknown as Parameters<typeof createSqlCompletion>[0]['backend'], getSession: () => session});
+            enableAceCompletion(ed, [sqlCompletion.completer], comp.live);
             try {
                 ed.commands.addCommand({
                     name: 'cadtSqlAltSlash',
@@ -361,7 +361,7 @@ async function run(forceConfirm: boolean): Promise<void> {
             deps.logActivity('db.exec', sessionLabel(session), {kind: session.kind, writes: outcome.writes, statements: outcome.statements});
         }
         // 补全缓存失效：写语句 / DDL 后让对象与列清单下次重拉（DDL 让下次 DBDescribe 带 noCache）
-        if (sqlCompletion) sqlCompletion.noteQueryOutcome(outcome as any, sql);
+        if (sqlCompletion) sqlCompletion.noteQueryOutcome(outcome as unknown as Parameters<typeof sqlCompletion.noteQueryOutcome>[0], sql);
     } catch (e) {
         if (myRun !== runningQueryID) return;
         // 会话被空闲回收：自动重连，成功后重建控制台（session 换新，用户重跑即可）

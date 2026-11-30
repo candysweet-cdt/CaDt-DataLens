@@ -1,4 +1,3 @@
-// @ts-check
 // bridge-memo-view.js：快捷便签面板的虚拟标签页（每窗口一个，ipynb 式分块）。
 // 本模块管「开标签 + 渲染 + 交互 + 粘贴图 + 作用域切换」；所有数据变更统一经
 // run() → memo-store.mutate（缓存 + 防抖 CAS 保存 + 广播），AI 工具

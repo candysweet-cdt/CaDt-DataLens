@@ -1,4 +1,3 @@
-// @ts-check
 // ai-mcp-config.js：AI 代配 MCP 服务器的纯逻辑（app_control 的 get_mcp_servers /
 // set_mcp_server / delete_mcp_server）。安全边界与生图条目同构但更严：
 // - 可代填 command / args / cwd / 超时 / 启停；

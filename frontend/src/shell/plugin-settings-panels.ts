@@ -1,4 +1,3 @@
-// @ts-check
 // 插件专属设置面板注册表（纯逻辑，无 DOM 依赖）：插件经 cadt.registerSettingsPanel
 // 声明一个设置子页，设置 → 插件 页为每个声明的插件加「详情/设置」入口，点击后进入
 // data-pane="plugin-<插件id>:<面板id>" 的动态面板，由 spec.render(container, ctx) 填充内容。

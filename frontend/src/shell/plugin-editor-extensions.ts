@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-editor-extensions.js：编辑器装饰与行内建议提供者注册表。纯逻辑，无 DOM，可单测。
 // 装饰：插件声明 marker 范围与样式，宿主复用 Ace marker 生命周期；
 // 行内建议：插件提供异步建议，宿主管理 widget 幽灵文本，采纳/拒绝由宿主统一。

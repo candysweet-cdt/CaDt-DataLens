@@ -1,4 +1,3 @@
-// @ts-check
 // bookmark-actions.js：app_control 书签动作（list/add/remove/clear/goto）的执行体。
 // 从 main.js 的 runAppAction switch 拆出（phase4 M2），函数体逐字搬移；
 // 编辑器域：状态经 getter 活引用（getDocs/getFile），函数经 deps 直接注入（稳定引用）；bookmark-list 纯函数直接 import。
@@ -27,10 +26,10 @@ type BookmarkActionsDeps = {
     rememberDocView: (doc: BookmarkActionDoc) => void;
 };
 
-/** @param {BookmarkActionsDeps} deps */
+/**   deps */
 export function createBookmarkActions(deps: BookmarkActionsDeps) {
     // 按 path 定位文档：有 path 就找/开，没 path 用当前文件；拒绝二进制与大文件。
-    /** @param {Record<string, unknown>} p @returns {Promise<BookmarkActionDoc>} */
+    /**   p   */
     async function appActionBookmarkDoc(p: Record<string, unknown>): Promise<BookmarkActionDoc> {
         const path = String(p.path || '').trim();
         
@@ -54,7 +53,7 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return formatBookmarkListText(bookmarkOverview(deps.getDocs()));
     }
 
-    /** @param {Record<string, unknown>} p @returns {Promise<{file: string, line: number, added?: boolean, note?: string}>} */
+    /**   p   */
     async function addBookmark(p: Record<string, unknown>): Promise<{ file: string; line: number; added?: boolean; note?: string; }> {
         const doc = await appActionBookmarkDoc(p);
         const line = Math.round(Number(p.line));
@@ -79,7 +78,7 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return out;
     }
 
-    /** @param {Record<string, unknown>} p @returns {Promise<{file: string, line: number, removed: boolean}>} */
+    /**   p   */
     async function removeBookmark(p: Record<string, unknown>): Promise<{ file: string; line: number; removed: boolean; }> {
         const doc = await appActionBookmarkDoc(p);
         const line = Math.round(Number(p.line));
@@ -94,7 +93,7 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return {file: doc.name || doc.path || '', line, removed: true};
     }
 
-    /** @param {Record<string, unknown>} p @returns {Promise<{file: string, removed: number}>} */
+    /**   p   */
     async function clearBookmarks(p: Record<string, unknown>): Promise<{ file: string; removed: number; }> {
         const doc = await appActionBookmarkDoc(p);
         const removed = deps.clearDocBookmarks(doc);
@@ -102,7 +101,7 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return {file: doc.name || doc.path || '', removed};
     }
 
-    /** @param {Record<string, unknown>} p @returns {Promise<{file: string, line: number, note?: string}>} */
+    /**   p   */
     async function gotoBookmark(p: Record<string, unknown>): Promise<{ file: string; line: number; note?: string; }> {
         const path = String(p.path || '').trim();
         if (!path) throw new Error('goto_bookmark 需要 path');

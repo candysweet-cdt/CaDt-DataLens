@@ -1,4 +1,3 @@
-// @ts-check
 // explorer-ops.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 资源管理器域操作：路径改码（重命名/移动/删除联动）、文件剪贴板、
 // 新建/重命名/删除对话框、explorer 右键菜单。
@@ -14,7 +13,50 @@ import {el} from '../core/dom.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {formatBytes} from '../core/humanize.ts';
 
-export function createExplorerOps(deps: any) {
+type ExplorerOpsDeps = {
+    actRel: (...args: any[]) => string;
+    activityLog: { log: (...args: any[]) => void };
+    aiReferenceFileMenuItems: (...args: any[]) => any[];
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    baseNameOf: (path: string) => string;
+    closeDocNow: (...args: any[]) => void;
+    closedTabs: any[];
+    copyStructuredDir: (...args: any[]) => void;
+    copyText: (...args: any[]) => void;
+    ctxMenu: { open: (...args: any[]) => void };
+    currentRootOf: (...args: any[]) => string;
+    docs: any[];
+    explorer: Record<string, any>;
+    exportStructuredDir: (...args: any[]) => void;
+    file: Record<string, any>;
+    fileClipboard: Record<string, any> | null;
+    flash: (msg: string, error?: boolean) => void;
+    gitStateCache: Record<string, any>;
+    openConfirmDialog: (...args: any[]) => void;
+    openDiffDialog: (...args: any[]) => void;
+    openFolderWorkspace: (...args: any[]) => void;
+    openInNewWindows: (...args: any[]) => void;
+    openNameDialog: (...args: any[]) => void;
+    openPath: (...args: any[]) => void;
+    openSettings: (...args: any[]) => void;
+    openWithDefaultApp: (...args: any[]) => void;
+    pluginFileActionsFor: (...args: any[]) => any[];
+    readingMode: Record<string, any>;
+    rememberScratchExt: (...args: any[]) => void;
+    renderBreadcrumb: (...args: any[]) => void;
+    renderTabs: (...args: any[]) => void;
+    renderWorkspaceCrumbs: (...args: any[]) => void;
+    setCurrentRoot: (...args: any[]) => void;
+    setFilename: (...args: any[]) => void;
+    settings: Record<string, any>;
+    showFileProperties: (...args: any[]) => void;
+    showGitDiff: (...args: any[]) => void;
+    showPathInFolder: (...args: any[]) => void;
+    switchMode: (...args: any[]) => void;
+    updateWindowTitle: (...args: any[]) => void;
+    workspaceFolder: string;
+};
+export function createExplorerOps(deps: ExplorerOpsDeps) {
 
 // 「当前根」：单工作区 = 窗口工作区；多工作区 = 聚焦会话的工作区（main.js 注入 currentRootOf）。
 // 与 deps.workspaceFolder 的区别：那个是**窗口绑定**（多工作区恒空，且本模块会写回它），
@@ -93,9 +135,10 @@ function setFileClipboard(targets: any, cut: any) {
     if (!items.length) return;
     // 同步发起写系统剪贴板（CF_HDROP），但记下 Promise 供粘贴前等待；失败只提示、不打断内存态。
     pendingSystemWrite = syncFilesToSystemClipboard(items, !!cut);
-    const same = deps.fileClipboard && deps.fileClipboard.cut === !!cut &&
-        deps.fileClipboard.items.length === items.length &&
-        items.every((item: any) => deps.fileClipboard.items.some((old: any) => samePathValue(old.path, item.path)));
+    const clip = deps.fileClipboard;
+    const same = clip && clip.cut === !!cut &&
+        clip.items.length === items.length &&
+        items.every((item: any) => clip.items.some((old: any) => samePathValue(old.path, item.path)));
     if (same) {
         if (deps.explorer) deps.explorer.setCutPaths(cut ? items.map((item: any) => item.path) : []);
         return;
@@ -850,7 +893,7 @@ function deleteExplorerEntries(targets: any) {
     const message = dirty
         ? what + '已打开且有未保存的修改，删除后这些修改会一并丢失。\n确定移到回收站吗？'
         : what + '将被移到回收站，确定继续吗？';
-    (deps.openConfirmDialog as any)(message, async () => {
+    deps.openConfirmDialog(message, async () => {
         const items = deletable.map((item: any) => ({...item}));
         const ok = await performDelete(items);
         if (ok) {
@@ -891,8 +934,8 @@ function openRenameEntryDialog(info: any) {
             const label = '重命名“' + oldName + '”';
             history.push({
                 label,
-                undo: (() => performRename(newPath, oldName, {quiet: true})) as any,
-                redo: (() => performRename(oldPath, name, {quiet: true})) as any,
+                undo: () => performRename(newPath, oldName, {quiet: true}).then((r) => !!r),
+                redo: () => performRename(oldPath, name, {quiet: true}).then((r) => !!r),
             });
         },
     });
@@ -1062,7 +1105,7 @@ function showExplorerMenu(info: any, x: any, y: any) {
     items.push({label: '复制路径', icon: 'copy', submenu: copyPathMenuItems(targets)});
     items.push({label: '在文件管理器中显示', icon: 'folder', action: () => deps.showPathInFolder(info.path)});
     // 计算哈希（候选功能路线图 §4.5）：单文件动作，一次读盘四算法（下载校验 / 文件比对）
-    if (!isDir && targets.length === 1 && deps.backend && deps.backend.ComputeFileHash) {
+    if (!isDir && targets.length === 1 && deps.backend && typeof deps.backend.ComputeFileHash === 'function') {
         items.push({label: '计算哈希…', icon: 'shield', action: () => showFileHashDialog(info.path)});
     }
     items.push({sep: true});

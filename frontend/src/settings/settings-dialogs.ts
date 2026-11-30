@@ -1,4 +1,3 @@
-// @ts-check
 // 设置页对话框族：遮罩/栈式关闭、关于、保存冲突、命名对话框，以及 confirmAction 访问器。
 // 从 settings-ui.js 拆出；elsDialogs 与 openSettings 由宿主经 deps 注入。
 import {overlayStack} from '../core/overlay-stack.ts';

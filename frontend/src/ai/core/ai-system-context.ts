@@ -1,4 +1,3 @@
-// @ts-check
 // ai-system-context.js：AI 系统提示词组装域——<workspace_rules> 守则、<plan_mode>、<output_language>、
 // 以及 assembleSystemContext（把「稳定」块与个性化、AGENTS.md、记忆、偏好、技能、提醒、环境变量、
 // 工具目录、守则、输出语言拼成系统提示词，返回 {text, meta, turnBlock}）。每轮变化的动态块
@@ -485,7 +484,7 @@ export function createAISystemContext(ctx: any) {
                     meta.worktree = {name: session && session.worktree ? session.worktree.name : ''};
                 }
             } catch (e) {
-                meta.errors.push('worktree 块：' + ((e as any)?.message || e));
+                meta.errors.push('worktree 块：' + ((e as Error)?.message || e));
             }
         }
 
@@ -561,7 +560,7 @@ export function createAISystemContext(ctx: any) {
                     };
                 }
             } catch (e) {
-                meta.memory.error = ((e as any)?.message) || String(e);
+                meta.memory.error = ((e as Error)?.message) || String(e);
             }
         }
 
@@ -599,7 +598,7 @@ export function createAISystemContext(ctx: any) {
                     };
                 }
             } catch (e) {
-                meta.errors.push('技能索引：' + ((e as any)?.message || e));
+                meta.errors.push('技能索引：' + ((e as Error)?.message || e));
             }
         }
 
@@ -616,7 +615,7 @@ export function createAISystemContext(ctx: any) {
                     meta.env = {count: vars.length};
                 }
             } catch (e) {
-                meta.errors.push('环境变量：' + ((e as any)?.message || e));
+                meta.errors.push('环境变量：' + ((e as Error)?.message || e));
             }
         }
 
@@ -629,7 +628,7 @@ export function createAISystemContext(ctx: any) {
                     meta.pluginContext = {count: injected.count, truncated: !!injected.truncated};
                 }
             } catch (e) {
-                meta.errors.push('插件上下文：' + ((e as any)?.message || e));
+                meta.errors.push('插件上下文：' + ((e as Error)?.message || e));
             }
         }
 
@@ -643,7 +642,7 @@ export function createAISystemContext(ctx: any) {
                     meta.mcpNotes = {chars: block.length};
                 }
             } catch (e) {
-                meta.errors.push('MCP 使用约定：' + ((e as any)?.message || e));
+                meta.errors.push('MCP 使用约定：' + ((e as Error)?.message || e));
             }
         }
 

@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-host-wiring.js：插件平台扩展在宿主侧的统一接线（供 main.js 一次调用）。
 // 目的：把 8 个新接口的「import + deps 注入 + 事件转发」集中到 shell 域，
 // 让组合根 main.js 只留一行 init，守住「只减不增」的行数基线。

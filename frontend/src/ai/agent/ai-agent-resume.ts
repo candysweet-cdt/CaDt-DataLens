@@ -1,4 +1,3 @@
-// @ts-check
 // ai-agent-resume.js：子代理运行态快照与跨进程续跑（纯函数，S6）。
 //
 // 要解决的问题：子代理的四个运行态容器（subAgents / transcripts / records / compacts）全在内存，
@@ -26,12 +25,10 @@ export const AI_AGENT_RUN_VERSION = 2;
 
 const STATE_OK = new Set(['running', 'interrupted', 'done', 'error', 'stopped']);
 
-/** @param {unknown} value @returns {string} */
 function textOf(value: unknown): string {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
-/** @param {unknown} value @param {number} min @param {number} max @param {number} fallback @returns {number} */
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return fallback;
@@ -39,7 +36,6 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 }
 
 // 转录裁剪：首条（派单 task）必留，其余从尾部取，保证「任务是什么」永远可读。
-/** @param {unknown} messages @returns {Array<Record<string, unknown>>} */
 function trimMessages(messages: unknown): Array<Record<string, unknown>> {
     const list = Array.isArray(messages) ? messages.filter((m) => m && typeof m === 'object') : [];
     if (list.length <= AI_AGENT_RUN_MSG_MAX) return list;
@@ -50,8 +46,8 @@ function trimMessages(messages: unknown): Array<Record<string, unknown>> {
 
 /**
  * 把运行中的子代理编成可落盘快照。
- * @param {any} sub 运行态（subAgents 里的对象）
- * @param {string} [state] 覆盖状态（终态时为 done/error/stopped）
+ * sub 运行态（subAgents 里的对象）
+ * [state] 覆盖状态（终态时为 done/error/stopped）
  */
 export function encodeAgentRun(sub: any, state?: string) {
     if (!sub || !sub.id) return null;
@@ -112,8 +108,8 @@ export function encodeAgentRun(sub: any, state?: string) {
 
 /**
  * 归一化一个会话的运行态快照数组：逐条校验、按 id 去重（后者覆盖前者）、按 updatedAt 倒序截断。
- * @param {any} raw
- * @returns {any[]}
+ * raw
+ * 
  */
 export function normalizeAgentRuns(raw: any): any[] {
     if (!Array.isArray(raw)) return [];
@@ -180,8 +176,8 @@ export function normalizeAgentRuns(raw: any): any[] {
 
 /**
  * 把快照合并进会话现有数组（同一 id 覆盖），返回新数组（不改入参）。
- * @param {any} existing
- * @param {any} snapshot encodeAgentRun 的产物
+ * existing
+ * snapshot encodeAgentRun 的产物
  */
 export function mergeAgentRun(existing: any, snapshot: any) {
     const list = normalizeAgentRuns(existing).filter((run) => run.id !== (snapshot && snapshot.id));
@@ -191,8 +187,8 @@ export function mergeAgentRun(existing: any, snapshot: any) {
 
 /**
  * 判断一条快照能否续跑，不能则给出人话原因（用于 UI 禁用态与诊断）。
- * @param {any} run
- * @returns {{ok: boolean, reason: string}}
+ * run
+ * 
  */
 export function resumePlanOf(run: any): { ok: boolean; reason: string; } {
     if (!run || typeof run !== 'object') return {ok: false, reason: '快照缺失'};
@@ -217,7 +213,7 @@ export function resumePlanOf(run: any): { ok: boolean; reason: string; } {
 
 /**
  * 判断快照是否属于「进程退出时还在跑」——这类才需要标成 interrupted 让用户决定续不续。
- * @param {any} run
+ * run
  */
 export function wasInterrupted(run: any) {
     return !!run && run.state === 'running';

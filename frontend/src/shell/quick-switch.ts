@@ -1,4 +1,3 @@
-// @ts-check
 // quick-switch.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
@@ -6,7 +5,47 @@
 import {iconSvg} from '../core/icons.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 
-export function createQuickSwitch(deps: any) {
+type QuickSwitchDeps = {
+    CODE_STYLES: any[];
+    CODE_STYLE_AUTO: string;
+    INDENTS: Record<string, any>;
+    applyAceMode: (...args: any[]) => void;
+    applySettings: () => void;
+    bookmarkOverview: () => any[];
+    closeAllMenus: () => void;
+    currentMode: string;
+    currentSidebarView: () => string;
+    currentTheme: () => { name: string };
+    editorFonts: any[];
+    els: Record<string, any>;
+    file: Record<string, any>;
+    focusFindEditor: () => void;
+    getFormatSettings: (...args: any[]) => any;
+    isDialogOpen: () => boolean;
+    jumpBookmarkEntry: (...args: any[]) => void;
+    refreshScratchEntries: () => void;
+    refreshWindowSwitchEntries: () => void;
+    removeBookmarkEntry: (...args: any[]) => void;
+    scratchEntries: () => any[];
+    setCodeStyle: (...args: any[]) => void;
+    setSidebarMode: (...args: any[]) => void;
+    setTheme: (...args: any[]) => void;
+    settings: Record<string, any>;
+    switchMode: (...args: any[]) => void;
+    terminalUI: Record<string, any>;
+    themes: any[];
+    toggleAlwaysOnTop: () => void;
+    toggleCodeWrap: () => void;
+    toggleSidebar: () => void;
+    toggleSidebarView: (...args: any[]) => void;
+    toggleTerminalPanel: () => void;
+    viewDisabled: (...args: any[]) => boolean;
+    viewLabel: (...args: any[]) => string;
+    viewOptionsFor: (...args: any[]) => any;
+    windowSwitchEntries: () => any[];
+    workspaceFolder: string;
+};
+export function createQuickSwitch(deps: QuickSwitchDeps) {
 
 const quickSwitch: Record<string, any> = {
     open: false,

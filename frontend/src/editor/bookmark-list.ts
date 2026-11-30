@@ -13,7 +13,7 @@ type BookmarkDocLike = { path?: string; name?: string; content?: unknown; editor
 
 const PREVIEW_MAX = 72;
 
-/** @param {BookmarkDocLike | null} doc @returns {string[] | null} */
+/**   doc   */
 function docLines(doc: BookmarkDocLike | null): string[] | null {
     try {
         if (doc && doc.editor && typeof doc.editor.getText === 'function') {
@@ -25,7 +25,7 @@ function docLines(doc: BookmarkDocLike | null): string[] | null {
 }
 
 // linePreview：行内容去缩进截断，供总览与 AI 判断书签落点；越界行返回空串。
-/** @param {unknown} lines @param {number} line @param {number} [max] @returns {string} */
+/**   lines   line   [max]   */
 export function linePreview(lines: unknown, line: number, max: number = PREVIEW_MAX): string {
     if (!Array.isArray(lines) || !(line >= 1) || line > lines.length) return '';
     const text = String(lines[line - 1] || '').trim();
@@ -33,7 +33,7 @@ export function linePreview(lines: unknown, line: number, max: number = PREVIEW_
 }
 
 // bookmarkOverview：按路径排序的书签分组，行号对外一律 1-based（line），内部 0-based（row）。
-/** @param {unknown} docs @returns {Array<{path: string, name: string, rows: Array<{row: number, line: number, preview: string}>}>} */
+/**   docs   */
 export function bookmarkOverview(docs: unknown): Array<{ path: string; name: string; rows: Array<{ row: number; line: number; preview: string; }>; }> {
     const list = Array.isArray(docs) ? docs : [];
     
@@ -55,7 +55,7 @@ export function bookmarkOverview(docs: unknown): Array<{ path: string; name: str
 }
 
 // formatBookmarkListText：给 AI 的紧凑文本（动作返回字符串直通模型）。
-/** @param {unknown} groups @returns {string} */
+/**   groups   */
 export function formatBookmarkListText(groups: unknown): string {
     const list = Array.isArray(groups) ? groups : [];
     if (!list.length) return '当前没有书签。在代码/文本视图把光标放到目标行按 F11 添加；或用 add_bookmark 指定文件与行。';

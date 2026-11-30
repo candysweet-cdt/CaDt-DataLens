@@ -1,4 +1,3 @@
-// @ts-check
 // 设置 → 菜单管理：资源管理器右键「新建」子菜单的显隐 / 排序 / 自定义模板。
 // 配置本体只有 settings.newFileMenu 一份（localStorage 随 applySettings 落盘）；
 // 本模块只渲染与调用 new-file-menu.js 的纯函数，不另存状态。
@@ -14,7 +13,12 @@ import {
     removeCustomTemplate, reorderMenuItem, setMenuItemHidden, upsertCustomTemplate,
 } from '../explorer/new-file-menu.ts';
 
-export function createSettingsPaneNewFileMenu(deps: any) {
+type NewFileMenuDeps = {
+    settings: Record<string, any>;
+    applySettings: () => void;
+    flash: (msg: string, error?: boolean) => void;
+};
+export function createSettingsPaneNewFileMenu(deps: NewFileMenuDeps) {
 
 let formOpen = false;
 let editingId: any = null;

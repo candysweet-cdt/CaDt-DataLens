@@ -1,4 +1,3 @@
-// @ts-check
 // overlay-stack.js：全局弹层栈——所有浮层（对话框/模态/popover/菜单/灯箱）的唯一注册口。
 // 职责两件：① Esc 栈序分发（唯一 window 捕获监听，装得最早，一次 Esc 只退栈顶层）；
 // ② z-index 档位分配（open 写内联、dispose 清除，style.css 不再手写弹层 z-index）。

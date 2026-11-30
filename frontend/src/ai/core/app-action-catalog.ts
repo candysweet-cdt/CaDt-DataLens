@@ -1,4 +1,3 @@
-// @ts-check
 // app-action-catalog.ts：app_control 动作的结构化单一来源。
 // 94 条动作的分组 / 摘要 / 完整描述 / 关键词都在这里；app-operations 技能索引、query_app_action
 // 查询工具、动作三方对账守卫都从本模块派生，避免「改一处忘多处」。detail 逐字取自原技能表，

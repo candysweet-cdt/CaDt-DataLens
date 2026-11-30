@@ -1,4 +1,3 @@
-// @ts-check
 // theme-registry.js：内置与插件主题的统一注册表和样式生命周期。
 
 import {

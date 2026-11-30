@@ -1,4 +1,3 @@
-// @ts-check
 // menu-bar.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // IDEA 新 UI 式主菜单：平时隐藏，点三横把工具栏左侧换成横排菜单条；Alt+字母直接唤出对应菜单
 //

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-usage-quota.js：账号额度查询管线——模板/脚本拼装请求规格 → Go 哑通道
 //（AIUsageHTTPRequest 转发 aigen.HTTPRequest）发同步 HTTP → Worker 沙箱执行
 // extractor → 归一化 → 内存 + localStorage 缓存。「官方」模板不走脚本，直接用
@@ -68,19 +67,21 @@ export function normalizeUsageResult(raw: any) {
             unit: str(entry.unit),
             extra: str(entry.extra),
         };
+        const fields = entry as Record<string, unknown>;
+        const out = item as Record<string, unknown>;
         // resetAt：epoc 秒 / 毫秒 / ISO 字符串统一成毫秒时间戳，显示层按倒计时渲染
-        if ((entry as any).resetAt != null && (entry as any).resetAt !== '') {
-            const resetMs = normalizeResetAt((entry as any).resetAt);
-            if (resetMs > 0) (item as any).resetAt = resetMs;
+        if (fields.resetAt != null && fields.resetAt !== '') {
+            const resetMs = normalizeResetAt(fields.resetAt);
+            if (resetMs > 0) out.resetAt = resetMs;
         }
         // 返赠余额（SenseNova 这类）：外显时并入总额，详情层仍看 extra 文案
-        const grant = Number((entry as any).grantBalance);
-        if (Number.isFinite(grant) && grant > 0) (item as any).grantBalance = grant;
+        const grant = Number(fields.grantBalance);
+        if (Number.isFinite(grant) && grant > 0) out.grantBalance = grant;
         let hasNumber = false;
         for (const key of ['remaining', 'total', 'used']) {
-            const value = Number((entry as any)[key]);
+            const value = Number(fields[key]);
             if (Number.isFinite(value)) {
-                (item as any)[key] = value;
+                out[key] = value;
                 hasNumber = true;
             }
         }
@@ -572,13 +573,20 @@ function saveSnapshotStore(storage: any, store: any) {
 // ── 查询管线 ─────────────────────────────────────────────────
 
 // ===== 用量查询服务 =====
-export function createAIUsageQuota(deps: any) {
+type UsageQuotaBackend = import('../../types/backend').Backend;
+type UsageQuotaDeps = {
+    // getter（组合根约定）或直接对象（测试）两种形态
+    backend: UsageQuotaBackend | (() => UsageQuotaBackend | null) | null;
+    workerFactory?: (url: string) => Worker;
+};
+
+export function createAIUsageQuota(deps: UsageQuotaDeps) {
     // deps.backend 是 getter（组合根约定）：求值兼容直接传对象（测试）与传 getter 两种形态
     const backend = () => (typeof deps.backend === 'function' ? deps.backend() : (deps.backend || null));
     // workerFactory：沙箱 Worker 的构造缝（默认真 Worker；node 测试环境没有 Worker，注入假件走同一消息协议）
     const makeWorker = typeof deps.workerFactory === 'function'
         ? deps.workerFactory
-        : (url: any) => new Worker(url);
+        : (url: string) => new Worker(url);
     const cache = new Map(); // profileId → snapshot（模块级活状态，getter 语义）
     const inflight = new Map(); // profileId → Promise（并发去重）
     let store: any = null; // localStorage 快照，首次用到时懒加载
@@ -664,8 +672,8 @@ export function createAIUsageQuota(deps: any) {
     }
 
     // 沙箱单阶段通信：发消息 → 等对应回包，超时 terminate。
-    function workerPhase(worker: any, message: any, wantType: any, phaseLabel: any) {
-        return new Promise((resolve: any, reject: any) => {
+    function workerPhase(worker: any, message: any, wantType: any, phaseLabel: any): Promise<{raw?: unknown; request?: {url?: string} & Record<string, unknown>}> {
+        return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 cleanup();
                 reject(new Error(phaseLabel + '超时（沙箱已终止）'));
@@ -710,23 +718,25 @@ export function createAIUsageQuota(deps: any) {
         try {
             // Worker 构造也可能同步抛（极端环境无 Worker 构造器），放进 try 才能保证 blob 释放
             worker = makeWorker(blobURL);
-            const {request} = await (workerPhase(worker, {type: 'run', code: rendered}, 'request', '脚本解析') as Promise<any>);
+            const {request} = await workerPhase(worker, {type: 'run', code: rendered}, 'request', '脚本解析');
+            if (!request) throw new Error('沙箱没有解析出请求');
             const result = isOAuth
                 ? await backendRef.AIOAuthQuotaFetch(usage.planProvider, String(request.url || ''))
                 : await backendRef.AIUsageHTTPRequest(JSON.stringify(buildUsageSpec(request, profile, usage)));
             if (!result || typeof result !== 'object') throw new Error('查询通道无返回');
-            if (result.error && !result.status) throw new Error(result.error);
-            if (Number(result.status) >= 400) {
-                const snippet = usageErrorSnippet(result.body);
-                throw new Error('HTTP ' + result.status + (snippet ? '：' + snippet : ''));
+            const resp = result as {error?: string; status?: number; body?: string};
+            if (resp.error && !resp.status) throw new Error(resp.error);
+            if (Number(resp.status) >= 400) {
+                const snippet = usageErrorSnippet(resp.body);
+                throw new Error('HTTP ' + resp.status + (snippet ? '：' + snippet : ''));
             }
             const extracted = await workerPhase(
                 worker,
-                {type: 'response', response: {status: result.status, body: String(result.body || '')}},
+                {type: 'response', response: {status: resp.status, body: String(resp.body || '')}},
                 'result',
                 '响应提取',
             );
-            return normalizeUsageResult((extracted as any).raw);
+            return normalizeUsageResult(extracted.raw);
         } finally {
             if (worker) worker.terminate();
             URL.revokeObjectURL(blobURL);

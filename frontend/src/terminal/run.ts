@@ -1,4 +1,3 @@
-// @ts-check
 // 运行代码：把当前文件交给本机已检测到的解释器 / 编译器执行，输出落到底部「运行」面板。
 //
 // 分层：本文件负责「配方 + 面板 + 输出渲染」，后端（run.go）只负责「准备临时文件、起进程、回传输出」。
@@ -381,7 +380,37 @@ export function shouldFollowOnReveal(session: any) {
 
 // ---- 控制器 ----
 
-export function createRunController(deps: any) {
+type RunControllerDeps = {
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    activeRunConfig: (...args: any[]) => any;
+    argsFor: (...args: any[]) => any;
+    argsText: (...args: any[]) => string;
+    askAI: (...args: any[]) => void;
+    askDirtyChoice: (...args: any[]) => any;
+    confirmRun: (...args: any[]) => any;
+    copyText: (...args: any[]) => void;
+    ensureToolchain: (...args: any[]) => any;
+    flash: (msg: string, error?: boolean) => void;
+    getActiveDoc: (...args: any[]) => any;
+    getDocText: (...args: any[]) => string;
+    hasConfirmed: (...args: any[]) => boolean;
+    hidePanel: (...args: any[]) => void;
+    isReadOnly: (...args: any[]) => boolean;
+    logActivity: (...args: any[]) => void;
+    onEvent: (...args: any[]) => void;
+    onRunStart: (...args: any[]) => void;
+    openDocDirtyByPath: (...args: any[]) => any;
+    openLocation: (...args: any[]) => void;
+    readRunFile: (...args: any[]) => any;
+    resolveWorkDir: (...args: any[]) => string;
+    runTimeoutMs: (...args: any[]) => number;
+    samePathValue: (...args: any[]) => boolean;
+    saveDoc: (...args: any[]) => any;
+    setArgs: (...args: any[]) => void;
+    showRunPanel: (...args: any[]) => void;
+    templateFor: (...args: any[]) => any;
+};
+export function createRunController(deps: RunControllerDeps) {
     const sessions = new Map();
     const order: any[] = [];
     const exitWaiters = new Map();
@@ -659,7 +688,7 @@ export function createRunController(deps: any) {
             return;
         }
         const session = createSession({name: '自检 ' + recipe.label}, recipe);
-        (session as any).selfTest = true;
+        session.selfTest = true;
         activate(session.id);
         deps.showRunPanel();
         appendLine(session, '▸ 自检 ' + recipe.label + '：临时脚本只打印一行标记，不改动任何文件', 'info');
@@ -775,23 +804,22 @@ export function createRunController(deps: any) {
                 Promise.resolve(deps.backend.RegisterEventOwner('run', id)).catch(() => {});
             }
             const exit = await startStep(session, id, step, timeoutMs > 0 ? Math.max(1, remainMs) : 0);
-            const ex: any = exit as any;
             if (!exit) {
                 finishSession(session, 'failed', null, total);
                 return;
             }
-            total += ex.durationMs || 0;
-            if (ex.reason === 'timeout') {
+            total += exit.durationMs || 0;
+            if (exit.reason === 'timeout') {
                 appendLine(session, '▸ 运行超时（上限 ' + timeoutLabel(timeoutMs) + '），已强制停止', 'err');
-                finishSession(session, 'timeout', ex.code, total);
+                finishSession(session, 'timeout', exit.code, total);
                 return;
             }
-            if (step.kind === 'build' && ex.code !== 0) {
+            if (step.kind === 'build' && exit.code !== 0) {
                 appendLine(session, '▸ 编译失败，未执行', 'err');
-                finishSession(session, 'failed', ex.code, total);
+                finishSession(session, 'failed', exit.code, total);
                 return;
             }
-            session.code = ex.code;
+            session.code = exit.code;
         }
         if (session.closed) return; // 面板已关：不再收尾，临时目录由 closeSession 清理
         if (session.cancelled) {
@@ -807,7 +835,7 @@ export function createRunController(deps: any) {
         }
     }
 
-    function startStep(session: any, id: any, step: any, remainMs: any) {
+    function startStep(session: any, id: any, step: any, remainMs: any): Promise<{ code: number; durationMs?: number; reason?: string } | null> {
         return new Promise((resolve: any) => {
             exitWaiters.set(id, (data: any) => resolve({
                 code: data.code | 0,
@@ -1050,7 +1078,7 @@ export function createRunController(deps: any) {
             session.doneResolve();
             session.doneResolve = null;
         }
-        if ((session as any).selfTest) {
+        if (session.selfTest) {
             const text = session.outEl.innerText || '';
             const ok = state === 'exited' && text.includes(SELF_TEST_MARK);
             appendLine(session, ok

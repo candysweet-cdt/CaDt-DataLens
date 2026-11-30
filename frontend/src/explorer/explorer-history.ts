@@ -1,4 +1,3 @@
-// @ts-check
 // explorer-history.js：文件树操作的会话内撤销栈（纯逻辑，不碰 DOM / 后端）。
 //
 // 每条记录是一对可逆动作：{label, undo, redo}，undo/redo 都是 () => Promise<boolean|void>，

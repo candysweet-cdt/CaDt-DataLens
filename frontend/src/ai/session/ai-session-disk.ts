@@ -1,4 +1,3 @@
-// @ts-check
 // AI 会话磁盘存储适配：把事件日志与 meta.json 落到 backend 提供的会话接口上。
 // 追加式 JSONL 为唯一真源；编码/重放/指纹等纯逻辑在 ai-session-store.js，本模块只做
 // 排队、写入、图片落盘、meta 同步与错误上报（依赖注入 backend，不碰 DOM）。
@@ -36,6 +35,17 @@ import {newId} from '../../core/id.ts';
 // 超限错误的稳定前缀契约（internal/sessionstore.Read）——前端据此分流「打开即自动
 // 整理」（方案 §5.2 S2 上限语义反转），不做字符串模糊匹配。
 export const SESSION_TOO_LARGE_PREFIX = 'session-too-large:';
+
+// 超限/整理失败的错误携带的现场标志（宿主按这些字段分流提示，见 readBodyAutoTidy）。
+type SessionTidyError = Error & {
+    tooLarge?: boolean;
+    tidyFailed?: boolean;
+    liveDominant?: boolean;
+    tidyResult?: unknown;
+};
+function tidyError(message: string, flags: Partial<Omit<SessionTidyError, 'message' | 'name'>>): SessionTidyError {
+    return Object.assign(new Error(message), flags);
+}
 
 // createSessionDiskStore 的 options 约定：
 //   onTidy(id, result)    超限自动整理成功后的宿主回调（toast / 列表刷新），可缺省。
@@ -398,10 +408,10 @@ export function createSessionDiskStore(options: any) {
             session._logCreated = true;
             session._logMeta = {title: textOf(session.title), workspace: textOf(session.workspace)};
         }
-        const logMeta = session._logMeta && typeof session._logMeta === 'object' ? session._logMeta : {};
+        const logMeta: {title?: unknown; workspace?: unknown} = session._logMeta && typeof session._logMeta === 'object' ? session._logMeta : {};
         const patch: Record<string, any> = {};
-        if (textOf(session.title) !== textOf((logMeta as any).title)) patch.title = textOf(session.title);
-        if (textOf(session.workspace) !== textOf((logMeta as any).workspace)) patch.workspace = textOf(session.workspace);
+        if (textOf(session.title) !== textOf(logMeta.title)) patch.title = textOf(session.title);
+        if (textOf(session.workspace) !== textOf(logMeta.workspace)) patch.workspace = textOf(session.workspace);
         if (Object.keys(patch).length) {
             events.push(encodeMetaEvent(patch));
             session._logMeta = Object.assign({}, logMeta, patch);
@@ -635,32 +645,30 @@ export function createSessionDiskStore(options: any) {
             return {text, tidy: null};
         } catch (e) {
             const msg = String(((e as Error)?.message) || e);
-            const tooLarge = new Error(msg);
-            (tooLarge as any).tooLarge = msg.startsWith(SESSION_TOO_LARGE_PREFIX);
-            if (!(tooLarge as any).tooLarge || !backend.AISessionVacuum) throw tooLarge;
+            const tooLarge = tidyError(msg, {tooLarge: msg.startsWith(SESSION_TOO_LARGE_PREFIX)});
+            if (!tooLarge.tooLarge || !backend.AISessionVacuum) throw tooLarge;
             let tidy: any = null;
             try {
                 tidy = await backend.AISessionVacuum(id, false);
             } catch (vacuumErr) {
-                const err = new Error('自动整理失败：' + String(((vacuumErr as Error)?.message) || vacuumErr));
-                (err as any).tooLarge = true;
-                (err as any).tidyFailed = true;
-                throw err;
+                throw tidyError('自动整理失败：' + String(((vacuumErr as Error)?.message) || vacuumErr),
+                    {tooLarge: true, tidyFailed: true});
             }
             if (tidy && tidy.liveDominant) {
-                (tooLarge as any).liveDominant = true;
-                (tooLarge as any).tidyResult = tidy;
+                tooLarge.liveDominant = true;
+                tooLarge.tidyResult = tidy;
                 throw tooLarge;
             }
             try {
                 text = await backend.AISessionRead(id);
             } catch (retryErr) {
                 const retryMsg = String(((retryErr as Error)?.message) || retryErr);
-                const err = new Error(retryMsg);
-                (err as any).tooLarge = retryMsg.startsWith(SESSION_TOO_LARGE_PREFIX);
-                (err as any).liveDominant = (err as any).tooLarge; // 已整理过仍超限 = live 主导
-                (err as any).tidyResult = tidy;
-                throw err;
+                const isTooLarge = retryMsg.startsWith(SESSION_TOO_LARGE_PREFIX);
+                throw tidyError(retryMsg, {
+                    tooLarge: isTooLarge,
+                    liveDominant: isTooLarge, // 已整理过仍超限 = live 主导
+                    tidyResult: tidy,
+                });
             }
             return {text, tidy};
         }
@@ -891,8 +899,8 @@ export function createSessionDiskStore(options: any) {
             delete session._msgCount;
             delete session._archivedCount;
             session._loadError = ((e as Error)?.message) || String(e);
-            session._tidyFailed = !!(e && (e as any).tidyFailed);
-            session._liveDominant = !!(e && (e as any).liveDominant);
+            session._tidyFailed = !!(e && (e as SessionTidyError).tidyFailed);
+            session._liveDominant = !!(e && (e as SessionTidyError).liveDominant);
             return false;
         }
         const normalize = typeof options.normalizeMessage === 'function' ? options.normalizeMessage : null;
@@ -1012,16 +1020,14 @@ export function createSessionDiskStore(options: any) {
             // 重读撞上超限（另一窗口写入把正文推过了上限）：标记后交给拒载卡片，
             // 不把错误吞成「重读成功」。
             session._loadError = ((e as Error)?.message) || String(e);
-            session._tidyFailed = !!(e && (e as any).tidyFailed);
-            session._liveDominant = !!(e && (e as any).liveDominant);
+            session._tidyFailed = !!(e && (e as SessionTidyError).tidyFailed);
+            session._liveDominant = !!(e && (e as SessionTidyError).liveDominant);
             throw e;
         }
         // 已有会话读到空日志 = 已被另一窗口删除；不能当成“新会话”重放，
         // 否则 _logCreated 被清掉，下一次 Append 会把目录重建出来。
         if (!bodyText && session._logCreated) {
-            const err = new Error('session-gone: 会话已被删除');
-            (err as any).code = 'session-gone';
-            throw err;
+            throw Object.assign(new Error('session-gone: 会话已被删除'), {code: 'session-gone'});
         }
         await applySessionReplay(session, replaySessionLog(bodyText));
         session._loadError = '';
@@ -1054,9 +1060,7 @@ export function createSessionDiskStore(options: any) {
         const statBefore = await statOf(session.id);
         const bodyText = await backend.AISessionReadForce(session.id);
         if (!bodyText && session._logCreated) {
-            const err = new Error('session-gone: 会话已被删除');
-            (err as any).code = 'session-gone';
-            throw err;
+            throw Object.assign(new Error('session-gone: 会话已被删除'), {code: 'session-gone'});
         }
         await applySessionReplay(session, replaySessionLog(bodyText));
         session._loadError = '';
@@ -1429,7 +1433,7 @@ export function createAIConversationLog(ctx: any) {
             const imagesDir = joinPath(dir, 'images');
             let imagesSaved = false;
             let imagesDirReady = false;
-            for (const message of messages as any[]) {
+            for (const message of messages as Array<{role?: string; images?: unknown[]}>) {
                 if (!message || message.role !== 'user' || !Array.isArray(message.images)) continue;
                 for (let i = 0; i < message.images.length; i++) {
                     const image = aiNormalizeImage(message.images[i]);

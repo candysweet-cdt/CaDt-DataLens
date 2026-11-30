@@ -1,4 +1,3 @@
-// @ts-check
 // ai-todos.js：AI 面板 Todolist UI（折叠头 + 任务行 + 全部完成 3 秒自动收起）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // todoStates（const Map，引用稳定）与 DOM 表/回调经 ctx 注入。

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-git-ui.js：Git 快捷操作 UI（标题栏入口按钮 + 动作菜单 + 派发发送）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // gitEntryState 为本域私有 let，随域迁入模块；其余依赖引用稳定，经 ctx 注入。
@@ -55,7 +54,6 @@ type AIGitUiCtx = {
     getSettings?: () => Record<string, unknown> | null;
 };
 
-/** @param {AIGitUiCtx} ctx */
 export function createAIGitUi(ctx: AIGitUiCtx) {
     const el = ctx.el;
     const getGitRepo = ctx.getGitRepo;
@@ -104,7 +102,6 @@ export function createAIGitUi(ctx: AIGitUiCtx) {
         el.gitBtn.classList.toggle('hidden', !available);
     }
 
-    /** @param {GitUiSession | null | undefined} session @returns {string} */
     function gitActionBlockedReason(session: GitUiSession | null | undefined): string {
         if (!session) return '没有可用的会话';
         if (session.archivedAt) return '当前会话已归档，请先取消归档再执行 Git 操作';
@@ -114,7 +111,6 @@ export function createAIGitUi(ctx: AIGitUiCtx) {
     }
 
     // 所有快捷操作共用的门禁 + 发送：git 动作与「其他操作」只差 meta（图标 / 令牌 / 标签前缀）。
-    /** @param {string} action @param {GitUiActionMeta | null | undefined} meta */
     function runAction(action: string, meta: GitUiActionMeta | null | undefined) {
         if (!meta) return;
         const active = currentSession();
@@ -160,12 +156,10 @@ export function createAIGitUi(ctx: AIGitUiCtx) {
         }).catch((e) => flash('快捷操作发送失败：' + ((e && e.message) || e), true));
     }
 
-    /** @param {string} action */
     function runGitAction(action: string) {
         runAction(action, GIT_ACTIONS.find((item) => item.id === action));
     }
 
-    /** @param {string} action */
     function runOtherAction(action: string) {
         runAction(action, OTHER_ACTIONS.find((item) => item.id === action));
     }

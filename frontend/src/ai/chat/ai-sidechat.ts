@@ -1,4 +1,3 @@
-// @ts-check
 // ai-sidechat.js：支线对话（用户向旁路会话）。
 // 形态：普通持久化会话 + `sideOf` 元数据（指向母会话），列表里紧跟母会话并带「支线」徽标。
 // 与「分支会话」（branchSessionAt）的区别：分支是在面板内换条路（切走当前会话）；支线是
@@ -35,7 +34,6 @@ type AISidechatCtx = {
 
 // 引用块：把源消息压成 markdown 引用。历史已经整段拷贝过来了，引用块只作为「从这句话
 // 接着问」的定位锚点，所以仍做截断——不重复搬一遍长文。
-/** @param {string | null | undefined} title @param {unknown} text @returns {string} */
 export function sideChatQuote(title: string | null | undefined, text: unknown): string {
     const body = String(text == null ? '' : text).trim();
     if (!body) return '';
@@ -45,12 +43,10 @@ export function sideChatQuote(title: string | null | undefined, text: unknown): 
         (all.length > 8 ? '\n> …' : '') + '\n\n';
 }
 
-/** @param {SideChatSession | null | undefined} session @returns {boolean} */
 export function isSideChat(session: SideChatSession | null | undefined): boolean {
     return !!(session && aiTextOf(session.sideOf).trim());
 }
 
-/** @param {AISidechatCtx} ctx */
 export function createAISidechat(ctx: AISidechatCtx) {
     const getSessions = ctx.getSessions;
     const sessionById = ctx.sessionById;
@@ -65,7 +61,6 @@ export function createAISidechat(ctx: AISidechatCtx) {
     const logActivity = ctx.logActivity;
 
     // 支线归属的母会话（扁平到一层）：从支线再开支线时仍归到同一个母会话。
-    /** @param {SideChatSession | null | undefined} session @returns {SideChatSession | null} */
     function rootOf(session: SideChatSession | null | undefined): SideChatSession | null {
         if (!session) return null;
         const sideOf = aiTextOf(session.sideOf).trim();
@@ -74,7 +69,6 @@ export function createAISidechat(ctx: AISidechatCtx) {
     }
 
     // 新建支线并切过去。quote 非空时预填到新会话的输入草稿（切换后 loadComposerDraft 恢复）。
-    /** @param {{session?: SideChatSession | null, index?: unknown, quote?: unknown} | null | undefined} [options] @returns {SideChatSession | null} */
     function openSideChat(options?: { session?: SideChatSession | null; index?: unknown; quote?: unknown; } | null | undefined): SideChatSession | null {
         const opts = options || {};
         const owner = rootOf(opts.session || currentSession());
@@ -126,7 +120,6 @@ export function createAISidechat(ctx: AISidechatCtx) {
     }
 
     // 带回主对话：走会话信箱投递（母会话忙→下轮边界，闲→唤醒新轮，删除→兜底提示）。
-    /** @param {SideChatSession | null | undefined} session @param {unknown} textOverride @returns {{ok: boolean, reason?: string, woke?: boolean}} */
     function bringBackToParent(session: SideChatSession | null | undefined, textOverride: unknown): { ok: boolean; reason?: string; woke?: boolean; } {
         const side = session || currentSession();
         if (!side) return {ok: false, reason: 'no_session'};
@@ -182,7 +175,6 @@ export function createAISidechat(ctx: AISidechatCtx) {
     }
 
     // 提升为独立会话：清掉 sideOf，列表里不再缩进/带徽标，母会话删除也不影响它。
-    /** @param {SideChatSession | null | undefined} session @returns {boolean} */
     function promoteSideChat(session: SideChatSession | null | undefined): boolean {
         const side = session || currentSession();
         if (!isSideChat(side)) return false;

@@ -1,4 +1,3 @@
-// @ts-check
 // event-scope.js：多窗口事件范围表（唯一分类来源）。
 // 与 docs/finished-plans/wails-v3-event-filtering.md §3 对齐；新增订阅必须先登记这里。
 //

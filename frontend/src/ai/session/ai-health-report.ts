@@ -1,4 +1,3 @@
-// @ts-check
 // ai-health-report.js：`get_health` 的文本装配（deps 注入，无 DOM）。
 //
 // 目的：把「环境现在什么状态」一次性讲清楚，替代模型逐个试（MCP 连没连、密钥有没有、
@@ -9,11 +8,11 @@
 //   ② 不泄密：密钥只说「已配置 / 缺失」，不出现任何前缀或长度；
 //   ③ 缺失即说缺失：某项拿不到就写「不可用」，不猜、不编默认值。
 
-function textOf(value: any) {
+function textOf(value: unknown) {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
-async function safe(call: any, fallback: any) {
+async function safe<T>(call: (() => T | Promise<T>) | undefined, fallback: T): Promise<T> {
     if (typeof call !== 'function') return fallback;
     try {
         const value = await call();
@@ -23,8 +22,35 @@ async function safe(call: any, fallback: any) {
     }
 }
 
-export function createAIHealthReport(deps: any) {
-    async function healthText(session: any) {
+// 健康报告只读快照：所有回调都可能缺失/抛错（safe 兜底），按实际消费面声明。
+type HealthSession = unknown;
+type HealthConfig = {
+    profiles?: unknown[];
+    defaultScope?: string;
+    autoClassifier?: boolean;
+    mcpServers?: Record<string, unknown>;
+};
+type HealthProfile = {name?: string; apiKey?: string};
+type HealthMcpState = {enabled?: boolean; servers?: Array<{toolCount?: number}>};
+type HealthRuntime = {busy?: boolean; queued?: number; compacting?: boolean; approvals?: number};
+type HealthSnapshot = {error?: string};
+type AIHealthReportDeps = {
+    getConfig?: () => Promise<HealthConfig> | HealthConfig;
+    getVersion?: () => Promise<string> | string;
+    sessionRoot: (session: HealthSession) => Promise<string> | string;
+    profileOf: (session: HealthSession) => Promise<HealthProfile | null> | HealthProfile | null;
+    currentScopeOf: (session: HealthSession) => Promise<string> | string;
+    panelOpen: () => Promise<boolean> | boolean;
+    appControlOn: () => Promise<boolean> | boolean;
+    getMcpState: () => Promise<HealthMcpState | null> | HealthMcpState | null;
+    getPluginLoadErrors: () => Promise<unknown[]> | unknown[];
+    desktopState: (session: HealthSession) => Promise<Record<string, boolean>> | Record<string, boolean>;
+    sessionState: (session: HealthSession) => Promise<HealthRuntime | null> | HealthRuntime | null;
+    getUsageSnapshot: (range: string) => Promise<HealthSnapshot | null> | HealthSnapshot | null;
+};
+
+export function createAIHealthReport(deps: AIHealthReportDeps) {
+    async function healthText(session: HealthSession) {
         const config = (await safe(deps.getConfig, {})) || {};
         const version = textOf(await safe(deps.getVersion, ''));
         const root = textOf(await safe(() => deps.sessionRoot(session), ''));

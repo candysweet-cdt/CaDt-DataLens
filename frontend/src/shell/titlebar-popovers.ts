@@ -1,4 +1,3 @@
-// @ts-check
 // titlebar-popovers.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 标题栏弹层壳：定位工具与共享图标；项目弹层与 Git 分支弹层已拆到同目录兄弟模块。
 //

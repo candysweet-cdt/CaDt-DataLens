@@ -1,4 +1,3 @@
-// @ts-check
 // ai-local-classifier.js：端侧命令分类器（内置线性模型 + 插件分类器聚合）。
 // 纯函数部分（哈希特征化 / 推理 / 阈值判定 / SGD）无 DOM 依赖——
 // scripts/train-local-classifier.mjs 直接 import 本文件，保证训练与推理是同一套特征算法；
@@ -85,7 +84,8 @@ function lcBase64Decode(b64: any) {
         for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
         return bytes;
     }
-    return Uint8Array.from((globalThis as any).Buffer.from(String(b64 || ''), 'base64'));
+    const nodeGlobal = globalThis as typeof globalThis & {Buffer: {from: (text: string, enc: string) => Uint8Array}};
+    return Uint8Array.from(nodeGlobal.Buffer.from(String(b64 || ''), 'base64'));
 }
 
 // int8 量化权重（base64 密集存储，scale 缩放）→ 活动权重 Float32Array。

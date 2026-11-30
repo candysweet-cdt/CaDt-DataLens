@@ -1,4 +1,3 @@
-// @ts-check
 // ai-plan-file.js：计划文档的拼装、命名与回注规则（纯函数，可单测）。
 //
 // 状态不在这里：当前计划是 session.activePlan（{title, goal, files, steps, verification,
@@ -178,12 +177,12 @@ function normalizeDeclaredCommand(raw: any) {
 
 // session.activePlan 归一（读盘 / 组装请求时用）：字段白名单 + 长度兜底，脏数据不炸。
 // markdown 为空视为没有计划（返回 null）——状态只有 pending / approved 两种。
-export function normalizeActivePlan(raw: any) {
+export function normalizeActivePlan(raw: Record<string, unknown> | null | undefined) {
     if (!raw || typeof raw !== 'object') return null;
     const markdown = String(raw.markdown == null ? '' : raw.markdown).trim();
     if (!markdown) return null;
-    const declared = Array.isArray((raw as any).declaredCommands)
-        ? (raw as any).declaredCommands.map(normalizeDeclaredCommand).filter(Boolean).slice(0, 8)
+    const declared = Array.isArray(raw.declaredCommands)
+        ? raw.declaredCommands.map(normalizeDeclaredCommand).filter(Boolean).slice(0, 8)
         : null;
     const plan: Record<string, any> = {
         title: String(raw.title == null ? '' : raw.title).trim().replace(/\s+/g, ' ').slice(0, 120),

@@ -1,4 +1,3 @@
-// @ts-check
 // core/scratch.js：临时文件（explorer「新建 → 临时文件」）的目录约定与纯函数。
 //
 // 方案：docs/finished-plans/scratch-file.md。三条硬约定，动之前先读方案：

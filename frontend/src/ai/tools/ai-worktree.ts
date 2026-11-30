@@ -1,4 +1,3 @@
-// @ts-check
 // ai-worktree.js：AI 隔离工作区（git worktree）域模块——worktree_manage 工具执行、
 // 会话态（session.worktree）、<worktree> 注入块文本、头部状态胶囊。
 // 设计见 docs/finished-plans/git-worktree.md：worktree 固定建在 <主根>/.cadt/worktree/<slug>，
@@ -13,6 +12,9 @@ export const WORKTREE_REL_DIR = '.cadt/worktree';
 export const WORKTREE_PATCH_LIMIT = 256 * 1024;
 // create / discard 的必填原因：会原样显示在审批卡上给用户看，太长反而没人读
 export const WORKTREE_REASON_MAX = 200;
+
+// 归一后的会话 worktree 形状（单一来源 normalizeWorktreeState）。
+type NormalizedWorktree = NonNullable<ReturnType<typeof normalizeWorktreeState>>;
 
 // 会话态归一（单一来源；ai-session-store 的 meta 序列化与 ai-panel 的 normalizeSession 共用）
 export function normalizeWorktreeState(raw: any) {
@@ -186,12 +188,12 @@ export function worktreeReasonCheck(rawReason: any) {
 }
 
 // <worktree> 注入块（给模型看的稳定区提示词；仅 session.worktree 存在时注入）
-export function worktreeBlockText(wt: any) {
+export function worktreeBlockText(wt: {name: string; branch?: string} | null | undefined) {
     if (!wt || !wt.name) return '';
     return [
         '<worktree>',
         '本会话正在隔离工作区中改代码：所有文件改动写到 ' + worktreeRelPath(wt.name) + '/…（相对范围根=主根），不要改主根同名文件。隔离期间主根只读——write_file / edit_file 写主根其他路径会被拒绝（.cadt/tmp/ 临时产物除外），回灌只能经补丁审批卡。',
-        '- run_command / background_command 未显式传 cwd 时默认在 ' + worktreeRelPath(wt.name) + ' 里执行；git 命令会自动作用于该 worktree 的分支 ' + ((wt as any).branch || '隔离分支') + '。要在主根执行只读命令请显式传 cwd=.。',
+        '- run_command / background_command 未显式传 cwd 时默认在 ' + worktreeRelPath(wt.name) + ' 里执行；git 命令会自动作用于该 worktree 的分支 ' + (wt.branch || '隔离分支') + '。要在主根执行只读命令请显式传 cwd=.。',
         '- 依赖共享只覆盖主根顶层的 node_modules / .venv / venv（junction，写入即主根目录）；子目录依赖（如 frontend/node_modules）不会共享——缺依赖时在隔离区里装（npm install），绝不要手动 mklink 借主根目录（删除隔离区时 git 会跟进 junction 把主根依赖删空）。Go 无需共享（模块与构建缓存在用户级）。',
         '- 隔离区里没有主根的 .cadt/，工具的路径一律相对范围根（主根），与命令 cwd 无关：临时日志/中间产物用 write_file 写到主根 .cadt/tmp/（auto 档免审批）；不要在命令里用 ../ 猜路径，也不要用 / 开头或 UNC 路径（隔离期间会被拒绝，Win32 会把它解析到当前盘根）。',
         '- 跑测试直接用 run_command，输出会自动返回；不要用输出重定向把日志写文件再 sed 读（会变成无法静态分析的复合命令而转人工审批）。长日志用 background_command + check_command。',
@@ -266,28 +268,75 @@ export function formatWorktreeList(result: any, sessions: any, stats: any) {
     return lines.join('\n');
 }
 
-export function createAIWorktree(deps: any) {
+// 工厂依赖：只列工厂体实际读取的键，签名按调用点实参形状声明（注入点在 ai-panel.js，不参与 checkJs）。
+type WTApprovalDecision = {approved: boolean; cancelled?: boolean};
+// backend.d.ts 里 GitWorktree*/Patch* 的结果仍是 unknown 档；按本模块实际消费字段覆盖签名。
+type WTAddResult = {name: string; branch: string; path: string; baseSha: string; carried?: number; includeCopied?: number};
+type WTListResult = {items: Array<{name: string; relPath?: string; branch?: string; underCadt?: boolean}>};
+type WTMergePreview = {supported: boolean; applicable?: string[]; conflicted?: string[]; alreadyApplied?: string[]; reportPath?: string};
+type WTPatchPreview = {files: Array<{relPath: string; status?: string; reason?: string; added?: number; removed?: number}>; patchPath?: string};
+type WTPatchApplyResult = {files: Array<{relPath: string; status?: string; added?: number; removed?: number}>};
+type WorktreeBackend = Omit<import('../../types/backend').Backend,
+    'GitWorktreeAdd' | 'GitWorktreeList' | 'GitWorktreeMergePreview' | 'GitWorktreeMergeApply' | 'PatchSave' | 'PatchApply'> & {
+    GitWorktreeAdd: (dir: string, label: string, sessionKey: string, carry: boolean) => Promise<WTAddResult>;
+    GitWorktreeList: (dir: string) => Promise<WTListResult>;
+    GitWorktreeMergePreview: (dir: string, name: string, baseSha: string) => Promise<WTMergePreview>;
+    GitWorktreeMergeApply: (dir: string, name: string, baseSha: string, paths: string[]) => Promise<WTPatchApplyResult>;
+    PatchSave: (root: string, summary: string, text: string) => Promise<WTPatchPreview>;
+    PatchApply: (planID: string, files: string[], hunks: Record<string, number[]> | null, mode: string) => Promise<WTPatchApplyResult>;
+};
+type WorktreeDeps = {
+    backend: WorktreeBackend;
+    getScopeRoot: (session: unknown) => string;
+    currentSession: () => {id?: string; worktree?: unknown} | null;
+    currentScopeOf: (session: unknown) => string;
+    persistSessions: () => void;
+    flash?: (message: string, error?: boolean) => void;
+    requestPatchApproval: (session: unknown, toolMessage: unknown, preview: unknown, auto: boolean) => Promise<WTApprovalDecision>;
+    requestWorktreeApproval: (session: unknown, toolMessage: unknown, info: unknown) => Promise<WTApprovalDecision>;
+    patchResultText: (result: unknown, meta: unknown) => string;
+    recordChange: (session: unknown, change: unknown) => void;
+    notifyFileChanged: (path: string) => void;
+    refreshToolWrap: (session: unknown, toolMessage: unknown) => void;
+    toolHalted: (toolMessage: unknown) => boolean;
+    logPermission: (tool: string, path: string, decision: string, source: string, reason: string) => void;
+    getSessions: () => unknown[];
+    getSubWorktrees?: (sessionId: string) => Array<{name: string; baseSha?: string; lastExportReport?: string; lastExportPreviewAt?: number}>;
+    joinPath: (root: string, rel: string) => string;
+    openDialog: (title: string, nodes: Node[], buttons: Node[]) => void;
+    closeDialog?: () => void;
+    dialogNode: (tag: string, cls: string, text: string) => Node;
+    dialogButton: (label: string, cls: string, onClick: () => void) => Node;
+    dialogEl?: {classList: {contains: (cls: string) => boolean}} | null;
+    chip?: HTMLElement | null;
+    toggle?: HTMLElement | null;
+    isRunning?: (sessionId: string) => boolean;
+    recordToolEvent?: (session: unknown, meta: unknown, summary: string) => void;
+    persistApprovalMutation?: (session: unknown, toolMessage: unknown) => void;
+};
+
+export function createAIWorktree(deps: WorktreeDeps) {
     const backend = deps.backend;
     // 根的语义已改为**会话根**（ai-panel 注入 sessionScopeRoot）：可选 session 参数，
     // 缺省取面板当前会话。工具路径一律显式传 ctx.session，后台会话才不会串到用户正看的会话上。
-    const getScopeRoot = (session: any) => deps.getScopeRoot(session);
+    const getScopeRoot = (session: unknown) => deps.getScopeRoot(session);
     const currentSession = () => deps.currentSession();
     const currentScopeOf = deps.currentScopeOf;
     const persistSessions = () => deps.persistSessions();
     const flash = deps.flash || (() => {});
-    const requestPatchApproval = (...args: any) => deps.requestPatchApproval(...args);
+    const requestPatchApproval = (...a: Parameters<WorktreeDeps['requestPatchApproval']>) => deps.requestPatchApproval(...a);
     // AI 主动 create / discard 的审批卡（接管 composer；用户手点的开关仍走居中确认弹窗）
-    const requestWorktreeApproval = (...args: any) => deps.requestWorktreeApproval(...args);
-    const patchResultText = (...args: any) => deps.patchResultText(...args);
-    const recordChange = (...args: any) => deps.recordChange(...args);
-    const notifyFileChanged = (...args: any) => deps.notifyFileChanged(...args);
-    const refreshToolWrap = (...args: any) => deps.refreshToolWrap(...args);
-    const toolHalted = (...args: any) => deps.toolHalted(...args);
-    const logPermission = (...args: any) => deps.logPermission(...args);
+    const requestWorktreeApproval = (...a: Parameters<WorktreeDeps['requestWorktreeApproval']>) => deps.requestWorktreeApproval(...a);
+    const patchResultText = (...a: Parameters<WorktreeDeps['patchResultText']>) => deps.patchResultText(...a);
+    const recordChange = (...a: Parameters<WorktreeDeps['recordChange']>) => deps.recordChange(...a);
+    const notifyFileChanged = (...a: Parameters<WorktreeDeps['notifyFileChanged']>) => deps.notifyFileChanged(...a);
+    const refreshToolWrap = (...a: Parameters<WorktreeDeps['refreshToolWrap']>) => deps.refreshToolWrap(...a);
+    const toolHalted = (...a: Parameters<WorktreeDeps['toolHalted']>) => deps.toolHalted(...a);
+    const logPermission = (...a: Parameters<WorktreeDeps['logPermission']>) => deps.logPermission(...a);
     const getSessions = () => deps.getSessions();
     // 本会话派生的子代理隔离区 [{name, baseSha}]：export/discard by name 的归属判定
-    const getSubWorktrees = (...args: any) => deps.getSubWorktrees ? deps.getSubWorktrees(...args) : [];
-    const joinPath = (...args: any) => deps.joinPath(...args);
+    const getSubWorktrees = (sessionId: string) => deps.getSubWorktrees ? deps.getSubWorktrees(sessionId) : [];
+    const joinPath = (root: string, rel: string) => deps.joinPath(root, rel);
     const openDialog = deps.openDialog;
     const closeDialog = deps.closeDialog;
     const dialogNode = deps.dialogNode;
@@ -295,9 +344,9 @@ export function createAIWorktree(deps: any) {
     const chip = deps.chip || null;
     // 输入区常驻开关（对齐 ZCode 的 worktree 勾选）：勾上=本会话用隔离区，取消=确认丢弃
     const toggle = deps.toggle || null;
-    const isRunning = (...args: any) => deps.isRunning ? deps.isRunning(...args) : false;
+    const isRunning = (sessionId: string) => deps.isRunning ? deps.isRunning(sessionId) : false;
     // 用户手点的创建/丢弃合成 worktree_manage 消息对写进会话历史（AI 路径天然有工具卡）
-    const recordToolEvent = (...args: any) => deps.recordToolEvent ? deps.recordToolEvent(...args) : undefined;
+    const recordToolEvent = (...a: Parameters<NonNullable<WorktreeDeps['recordToolEvent']>>) => deps.recordToolEvent?.(...a);
     // 同一会话的隔离区增删互斥：审批等待期间用户可能从 /worktree 或权限菜单再建一个，
     // 两次 GitWorktreeAdd 都成功 → 后者覆盖登记、前者成孤儿；双击/并发删除同理。
     const worktreeBusy = new Set();
@@ -372,12 +421,13 @@ export function createAIWorktree(deps: any) {
                 resolve(value);
             };
             // 居中弹窗可能被 Esc / 右上角 × 关闭（ai-panel 直接加 hidden）：监听后按放弃收敛
-            let observer: any = null;
-            if (deps.dialogEl) {
+            let observer: MutationObserver | null = null;
+            const dialogEl = deps.dialogEl;
+            if (dialogEl) {
                 observer = new MutationObserver(() => {
-                    if (deps.dialogEl.classList.contains('hidden')) done(false);
+                    if (dialogEl.classList.contains('hidden')) done(false);
                 });
-                observer.observe(deps.dialogEl, {attributes: true, attributeFilter: ['class']});
+                observer.observe(dialogEl as unknown as Node, {attributes: true, attributeFilter: ['class']});
             }
             Promise.resolve(messagePromise || message).then((content: any) => {
                 if (settled) return;
@@ -394,16 +444,16 @@ export function createAIWorktree(deps: any) {
     }
 
     // 结构化弹窗体（与接管审批卡同一套明细行 + 提示条样式）：胶囊信息卡 / 丢弃确认共用
-    function worktreeDialogBody(wt: any, totals: any, noteText: any) {
+    function worktreeDialogBody(wt: NormalizedWorktree, totals: any, noteText: any) {
         const detail = document.createElement('div');
         detail.className = 'ai-worktree-detail';
-        const rows = [
+        const rows: Array<[string, string | Node]> = [
             ['路径', worktreeRelPath(wt.name) + '/'],
-            ['分支', (wt as any).branch || '隔离分支'],
+            ['分支', wt.branch || '隔离分支'],
         ];
         if (totals.label) rows.push(['改动', worktreeStatNode(totals.label)]);
         // 导出状态标记（L3）：区分「已导出 / 有未导出改动」，避免全量统计被误读成全没回灌
-        if ((wt as any).lastExportReport) rows.push(['已导出', '最近预检报告 ' + (wt as any).lastExportReport]);
+        if (wt.lastExportReport) rows.push(['已导出', '最近预检报告 ' + wt.lastExportReport]);
         for (const [key, value] of rows) {
             const row = document.createElement('div');
             row.className = 'ai-worktree-row';
@@ -443,14 +493,14 @@ export function createAIWorktree(deps: any) {
             } else {
                 chip.classList.remove('hidden');
                 // 图标只注入一次：compact 档（标题行 <420px）会隐藏 label，没有图标就只剩空白圆
-                const iconEl = chip.querySelector('.ai-chip-icon');
+                const iconEl = chip.querySelector<HTMLElement>('.ai-chip-icon');
                 if (iconEl && !iconEl.dataset.ready) {
                     iconEl.dataset.ready = '1';
                     iconEl.innerHTML = iconSvg('folder', 12);
                 }
-                const label = chip.querySelector('.ai-chip-label');
-                if (label) label.textContent = '隔离区 ' + wt.name + ((wt as any).lastExportReport ? ' · 已导出' : '');
-                chip.dataset.tip = '隔离区 ' + wt.name + ((wt as any).lastExportReport ? '（已导出过：改动统计是全量语义，已回灌部分见预检报告）' : '（点击查看信息与丢弃）');
+                const label = chip.querySelector<HTMLElement>('.ai-chip-label');
+                if (label) label.textContent = '隔离区 ' + wt.name + (wt.lastExportReport ? ' · 已导出' : '');
+                chip.dataset.tip = '隔离区 ' + wt.name + (wt.lastExportReport ? '（已导出过：改动统计是全量语义，已回灌部分见预检报告）' : '（点击查看信息与丢弃）');
             }
         }
         if (toggle) {
@@ -487,7 +537,7 @@ export function createAIWorktree(deps: any) {
 
     // 实际删除（无二次确认）：清登记、持久化、刷新胶囊/开关。调用方负责弹窗确认。
     // 运行中/并发保护放在这里（胶囊信息卡的【丢弃】也走本函数，不能只靠 pill 的 toggle 守卫）。
-    async function removeWorktreeNow(session: any, wt: any) {
+    async function removeWorktreeNow(session: any, wt: NormalizedWorktree) {
         if (isRunning(session.id)) {
             flash('当前轮次运行中：结束或停止后再丢弃隔离区', true);
             return false;
@@ -529,7 +579,7 @@ export function createAIWorktree(deps: any) {
             flash(note);
             // 写进会话历史：丢弃也是隔离区生命周期的一部分，重启后对话里可查
             recordToolEvent(session, {action: 'discard', name: wt.name},
-                '已丢弃隔离工作区 ' + worktreeRelPath(wt.name) + '（含分支 ' + ((wt as any).branch || '隔离分支') + '）。'
+                '已丢弃隔离工作区 ' + worktreeRelPath(wt.name) + '（含分支 ' + (wt.branch || '隔离分支') + '）。'
                 + (snapPath ? '丢弃前已存档未导出改动：' + snapPath + '（可恢复）。' : '')
                 + (snapPath === null ? '保底快照失败，未导出改动已丢失。' : ''));
             return true;
@@ -858,8 +908,8 @@ export function createAIWorktree(deps: any) {
             '已创建隔离工作区：' + worktreeRelPath(added.name) + '/（分支 ' + added.branch + '，基准 ' + String(added.baseSha || '').slice(0, 10) + '）。',
             '改动只落在隔离区，主根零改动；完成后 AI 经 worktree_manage(action=export) 生成补丁审阅回灌。',
         ];
-        if (carry && added.carried > 0) summaryLines.push('已带入主根未提交改动 ' + added.carried + ' 个文件（快照 commit 作为基准）。');
-        if (added.includeCopied > 0) summaryLines.push('已按 .worktreeinclude 拷贝 ' + added.includeCopied + ' 个被忽略文件。');
+        if (carry && (added.carried || 0) > 0) summaryLines.push('已带入主根未提交改动 ' + added.carried + ' 个文件（快照 commit 作为基准）。');
+        if ((added.includeCopied || 0) > 0) summaryLines.push('已按 .worktreeinclude 拷贝 ' + added.includeCopied + ' 个被忽略文件。');
         summaryLines.push('提示：隔离区只有 git 跟踪内容——依赖目录与构建产物（node_modules / dist）不在其中，测试前需先自举（npm install → npm run build）。');
         recordToolEvent(session, {action: 'create', label: aiTextOf(label).trim().slice(0, 80), carry}, summaryLines.join('\n'));
         return added;
@@ -870,7 +920,7 @@ export function createAIWorktree(deps: any) {
         if (!backend.GitWorktreeStat) return '';
         const slug = String(relPath || '').split('/').pop();
         try {
-            const stat = await backend.GitWorktreeStat(getScopeRoot(session), slug, '');
+            const stat = await backend.GitWorktreeStat(getScopeRoot(session), slug || '', '');
             return worktreeStatTotals(stat).label;
         } catch (e) {
             return '';
@@ -912,8 +962,9 @@ export function createAIWorktree(deps: any) {
             }
             let text = '隔离区 ' + worktreeRelPath(wt.name) + ' 相对创建基准的改动统计（全量语义）：\n' + String(stat).trim();
             // 导出状态标记（L3）：已回灌部分看最近一次预检报告，别被全量统计误导成「全没回灌」
-            if ((wt as any).lastExportReport) {
-                text += '\n已导出标记：最近一次 export 预检报告 ' + (wt as any).lastExportReport
+            const report = (wt as {lastExportReport?: string}).lastExportReport;
+            if (report) {
+                text += '\n已导出标记：最近一次 export 预检报告 ' + report
                     + '（报告里的「已应用」栏是主根已有的改动，无需重做）。';
             }
             return text;
@@ -1025,7 +1076,7 @@ export function createAIWorktree(deps: any) {
         }
         const okFiles = (preview.files || []).filter((f: any) => f.status === 'ok');
         if (!okFiles.length && !(mp && (mp.applicable || []).length)) {
-            const first = (preview.files || []).find((f: any) => f.reason) || {};
+            const first: {relPath?: string; reason?: string} = (preview.files || []).find((f) => f.reason) || {};
             return deny('PATCH_HUNK_CONFLICT', '补丁已保存但没有任何文件可直接应用：' + (first.relPath || '')
                     + (first.reason ? '（' + first.reason + '）' : ''),
                 '主根在隔离期间被改过时会如实报错（严格匹配）；可重新导出或人工比对。补丁文件：' + (preview.patchPath || ''));
@@ -1126,7 +1177,7 @@ export function createAIWorktree(deps: any) {
             action: 'discard',
             name: wt.name,
             relPath: worktreeRelPath(wt.name),
-            branch: (wt as any).branch || '',
+            branch: (wt as {branch?: string}).branch || '',
             stat,
             reason,
         });

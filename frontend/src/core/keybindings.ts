@@ -1,4 +1,3 @@
-// @ts-check
 // keybindings.ts：快捷键动作的单一来源（显示 + 分发共用同一张表）。
 //
 // 背景：设置页快捷键表原先是 index.html 里手抄的一份静态 HTML，与 main.js 的真实绑定

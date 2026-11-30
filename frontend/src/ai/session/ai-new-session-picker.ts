@@ -1,4 +1,3 @@
-// @ts-check
 // ai-new-session-picker.js：harness 窗口的「新建会话」三选一选择器。
 //
 // 背景（docs/finished-plans/agent-host-platform.md §4.8）：harness 窗口启动时不恢复任何
@@ -10,9 +9,9 @@
 // 行的外观与「账号卡更多菜单」同一套。全程没有输入类控件——将来若要加输入框 / 下拉，
 // 必须走 core/form-controls.js 的 createInput / createSelect（仓库硬规范）。
 
-import {overlayStack} from '../../core/overlay-stack.js';
+import {overlayStack} from '../../core/overlay-stack.ts';
 import {el} from '../../core/dom.ts';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 
 const PICKER_ID = 'ai-new-session-picker';
 // 最近工作区最多列 5 个：这不是工作区管理器，多了要滚，也不该盖掉下面两个固定入口。
@@ -57,9 +56,6 @@ function addSep(menu: any) {
 
 /**
  * 弹出「新建会话」选择器。已开着时先收起（连点不叠层）。
- * @param {{anchor?: HTMLElement|null, recents?: string[], currentWorkspace?: string,
- *          onPickWorkspace?: (dir: string) => void, onOpenFolder?: () => void,
- *          onSandbox?: () => void}} opts
  */
 export function showNewSessionPicker(opts: { anchor?: HTMLElement | null; recents?: string[]; currentWorkspace?: string; onPickWorkspace?: (dir: string) => void; onOpenFolder?: () => void; onSandbox?: () => void; }) {
     const o = opts || {};

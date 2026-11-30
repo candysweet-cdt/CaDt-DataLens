@@ -1,11 +1,21 @@
-// @ts-check
-// find-bar.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
+// find-bar.ts：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {overlayStack} from '../core/overlay-stack.ts';
 
-export function createFindBar(deps: any) {
+type Dict = Record<string, any>;
+interface FindBarDeps {
+    currentMode: string;
+    els: Dict;
+    file: any;
+    flash(msg: unknown, isError?: boolean): void;
+    groupOfDoc(docId: any): Dict | null;
+}
+// 查找选项按钮 toggles 的键：限定为 findState 上真实存在的布尔字段。
+type FindToggleKey = 'caseSensitive' | 'wholeWord' | 'regex';
+
+export function createFindBar(deps: FindBarDeps) {
 
 // 查找条的弹层栈条目（bar 档，低于一切遮罩）：Esc 由栈按层序退
 let findStackHandle: { dispose: Function } | null = null;
@@ -160,7 +170,7 @@ function buildTextFindLayer(target: any) {
     const copied = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing',
         'wordSpacing', 'textAlign', 'textIndent', 'textTransform', 'whiteSpace', 'wordBreak',
         'overflowWrap', 'tabSize', 'direction'];
-    for (const prop of copied) (inner.style as any)[prop] = (style as any)[prop];
+    for (const prop of copied) inner.style.setProperty(prop, style.getPropertyValue(prop));
     inner.style.padding = style.padding;
     inner.style.minHeight = textarea.clientHeight + 'px';
     const text = textarea.value;
@@ -452,17 +462,16 @@ function bindFindBar() {
     deps.els.findPrev.addEventListener('click', () => stepFind(-1));
     deps.els.findNext.addEventListener('click', () => stepFind(1));
     deps.els.findClose.addEventListener('click', () => closeFindBar());
-    const options = [
+    const options: Array<[HTMLElement, FindToggleKey]> = [
         [deps.els.findCase, 'caseSensitive'],
         [deps.els.findWord, 'wholeWord'],
         [deps.els.findRegex, 'regex'],
     ];
     for (const [button, key] of options) {
         button.addEventListener('click', () => {
-            const state = findState as unknown as Record<string, any>;
-            state[key] = !state[key];
-            button.classList.toggle('active', state[key]);
-            button.setAttribute('aria-pressed', String(state[key]));
+            findState[key] = !findState[key];
+            button.classList.toggle('active', findState[key]);
+            button.setAttribute('aria-pressed', String(findState[key]));
             deps.els.findInput.focus();
             runFind({keepIndex: true});
         });

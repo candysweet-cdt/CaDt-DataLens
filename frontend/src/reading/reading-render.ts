@@ -32,7 +32,7 @@ interface DocxBlock {
     text?: string;
     [key: string]: unknown;
 }
-interface RenderPayload {
+export interface RenderPayload {
     kind: 'md' | 'txt' | 'docx' | 'epub' | string;
     content: string;
     headings?: Heading[];
@@ -48,8 +48,8 @@ export function createReadingRender(deps: ReadingRenderDeps) {
     const getSetting = (k: string, dflt: unknown) => (deps && deps.getSetting ? deps.getSetting(k, dflt) : dflt);
     const resolveImage = (rel: string, src: string) => (deps && deps.resolveImage ? deps.resolveImage(rel, src) : '');
 
-    // mermaidPlaceholder 运行时靠 typeof 守卫，传 null 是既有用法（依赖 JSDoc 只标了 Function）。
-    const shared = createMarkdownRenderer({mdLineNumbers: () => false, mermaidPlaceholder: null as any});
+    // 不传 mermaidPlaceholder：createMarkdownRenderer 内部 typeof 守卫会退回 null（阅读模式不渲染 mermaid 占位）。
+    const shared = createMarkdownRenderer({mdLineNumbers: () => false});
     const {renderMarkdownHtml} = shared;
 
     // ---- LRU 缓存 ----

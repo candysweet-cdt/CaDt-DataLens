@@ -1,4 +1,3 @@
-// @ts-check
 // http-request.js：接口调试页的请求配置纯函数层（docs/unfinished-plans/http-debug-client.md §3.4）。
 //
 // 职责：把页面 DOM 收集出的原始配置归一化成 Go 侧 `SendHttpRequest` 的 request JSON 形状。

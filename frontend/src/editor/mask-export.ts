@@ -1,4 +1,3 @@
-// @ts-check
 // mask-export.js：数据脱敏导出的纯函数层（docs/unfinished-plans/data-mask-export.md）。
 //
 // 职责：规则集定义、单元格脱敏、整表应用、抽样预览、规则记忆（localStorage 经 kv-store，
@@ -36,7 +35,7 @@ const NAME_CELL_RE = /^[\u4e00-\u9fa5]{1,4}$/;
 /**
  * FNV-1a 32bit → 8 位十六进制（唯一用途：脱敏 hash 规则与记忆槽摘要；勿挪作他用）。
  * 注意 32bit 约在 ~7.7 万不同值时碰撞过半——hash 规则的「可连接性」承诺在超大基数下退化（P2 注记）。
- * @param {string} text
+ *   text
  */
 export function fnv1aHex8(text: string) {
     const raw = String(text ?? '');
@@ -50,7 +49,7 @@ export function fnv1aHex8(text: string) {
 
 /**
  * 中文姓名口径：保留姓，其余固定 `**`（方案 §3.1 原文）；单字姓名整体替换。
- * @param {string} value
+ *   value
  */
 function maskChineseName(value: string) {
     if (!value) return value;
@@ -60,10 +59,10 @@ function maskChineseName(value: string) {
 
 /**
  * 单元格按规则脱敏。非字符串值先转字符串（数值列脱敏后导出为 CSV 文本，语义无损）。
- * @param {string} ruleId 规则 id（MASK_RULES 之一）
- * @param {*} value 单元格值
- * @param {{pattern?: string, replacement?: string}} [custom] regex 规则的用户输入
- * @returns {string}
+ *   ruleId 规则 id（MASK_RULES 之一）
+ *   value 单元格值
+ *   [custom] regex 规则的用户输入
+ *  
  */
 export function applyMaskRule(ruleId: string, value: unknown, custom?: { pattern?: string; replacement?: string; }): string {
     const text = value == null ? '' : String(value);
@@ -104,10 +103,10 @@ export function applyMaskRule(ruleId: string, value: unknown, custom?: { pattern
 
 /**
  * 整表按列规则脱敏。headers 缺列的规则按 none 处理。
- * @param {Array<string>} headers
- * @param {Array<Array<*>>} rows
- * @param {Array<{id: string, pattern?: string, replacement?: string}>} rules 按列索引对齐
- * @returns {{headers: Array<string>, rows: Array<Array<string>>}}
+ *   headers
+ *   rows
+ *   rules 按列索引对齐
+ *  
  */
 export function maskTable(headers: Array<string>, rows: unknown, rules: Array<{ id: string; pattern?: string; replacement?: string; }>): { headers: Array<string>; rows: Array<Array<string>>; } {
     const safeHeaders = (headers || []).map((h) => (h == null ? '' : String(h)));
@@ -117,7 +116,8 @@ export function maskTable(headers: Array<string>, rows: unknown, rules: Array<{ 
         replacement: r && r.replacement,
         col: i,
     })).filter((r) => r.id && r.id !== 'none');
-    const masked = ((rows || []) as any[]).map((row: any[]) => row.map((value, col) => {
+    const rowList: unknown[] = Array.isArray(rows) ? rows : [];
+    const masked = rowList.map((row) => (Array.isArray(row) ? row : []).map((value: unknown, col: number) => {
         const rule = list.find((r) => r.col === col);
         if (!rule) return value == null ? '' : String(value);
         return applyMaskRule(rule.id, value, rule);
@@ -127,24 +127,24 @@ export function maskTable(headers: Array<string>, rows: unknown, rules: Array<{ 
 
 /**
  * 抽样预览：前 n 行的前后对照（未脱敏 / 已脱敏 两列并排，方案 §3.2）。
- * @param {Array<string>} headers
- * @param {Array<Array<*>>} rows
- * @param {Array<{id: string, pattern?: string, replacement?: string}>} rules
- * @param {number} [n] 抽样行数，默认 5
- * @returns {{columns: Array<{name: string, ruleId: string, active: boolean}>, samples: Array<Array<{raw: string, masked: string}>>}}
+ *   headers
+ *   rows
+ *   rules
+ *   [n] 抽样行数，默认 5
+ *  
  */
 export function maskPreview(headers: Array<string>, rows: unknown, rules: Array<{ id: string; pattern?: string; replacement?: string; }>, n: number = 5): { columns: Array<{ name: string; ruleId: string; active: boolean; }>; samples: Array<Array<{ raw: string; masked: string; }>>; } {
     // 只脱敏抽样的前 n 行（审查 P1：全表 maskTable 每键 27ms+ 且放大 regex 执行面；
     // 方案 §3.3 本就承诺「预览只取 5 行」）
-    const sampleRows = ((rows || []) as any[]).slice(0, Math.max(0, n));
+    const sampleRows: unknown[] = (Array.isArray(rows) ? rows : []).slice(0, Math.max(0, n));
     const masked = maskTable(headers, sampleRows, rules);
     const columns = (headers || []).map((h, i) => ({
         name: h == null ? '' : String(h),
         ruleId: (rules && rules[i] && rules[i].id) || 'none',
         active: ((rules && rules[i] && rules[i].id) || 'none') !== 'none',
     }));
-    const samples = sampleRows.map((row: any[], rowIdx) =>
-        row.map((value: unknown, col: number) => ({
+    const samples = sampleRows.map((row: unknown, rowIdx) =>
+        (Array.isArray(row) ? row : []).map((value: unknown, col: number) => ({
             raw: value == null ? '' : String(value),
             masked: masked.rows[rowIdx][col],
         })));
@@ -154,9 +154,9 @@ export function maskPreview(headers: Array<string>, rows: unknown, rules: Array<
 /**
  * 规则记忆键：扩展名 + 列名序列摘要分档（方案 §6：不同文件结构不互相污染）。
  * 摘要复用 fnv1aHex8（审查 P2：与 hash 规则两份 FNV 实现收敛为一份）。
- * @param {string} fileName
- * @param {Array<string>} headers
- * @returns {string}
+ *   fileName
+ *   headers
+ *  
  */
 export function ruleSlotFor(fileName: string, headers: Array<string>): string {
     const ext = (String(fileName || '').match(/\.([^.]+)$/) || [, ''])[1].toLowerCase() || 'bin';
@@ -166,8 +166,8 @@ export function ruleSlotFor(fileName: string, headers: Array<string>): string {
 
 /**
  * 读上次规则选择（无记录 / 结构变化返回 null）。
- * @param {string} slot ruleSlotFor 的键
- * @returns {Array<{id: string, pattern?: string, replacement?: string}>|null}
+ *   slot ruleSlotFor 的键
+ *  
  */
 export function loadSavedRules(slot: string): Array<{ id: string; pattern?: string; replacement?: string; }> | null {
     const all = kvGetJson(MASK_RULES_KEY, null);
@@ -179,8 +179,8 @@ export function loadSavedRules(slot: string): Array<{ id: string; pattern?: stri
 
 /**
  * 保存规则选择（同键多档共存；写失败静默——记忆是尽力而为路径）。
- * @param {string} slot
- * @param {Array<{id: string, pattern?: string, replacement?: string}>} rules
+ *   slot
+ *   rules
  */
 export function saveRules(slot: string, rules: Array<{ id: string; pattern?: string; replacement?: string; }>) {
     const all = kvGetJson(MASK_RULES_KEY, {}) || {};

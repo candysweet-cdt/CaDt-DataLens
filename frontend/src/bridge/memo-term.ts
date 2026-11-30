@@ -1,4 +1,3 @@
-// @ts-check
 // memo-term.js：快捷便签「终端条目」的运行时——条目正文是命令字符串，点运行按钮交给
 // run.Runner.RunExec 通道执行（流式 run-out / run-exit、GBK 解码、120s 超时杀树、
 // RunStop 手动停止）。输出是会话内存态：只存本模块的 Map，不写 memo.json——

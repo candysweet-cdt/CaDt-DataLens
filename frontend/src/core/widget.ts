@@ -1,4 +1,3 @@
-// @ts-check
 // AI 回答里的可视化卡片（svg / html / mermaid / echarts / graph / wordcloud 围栏代码块）。
 // mermaid / echarts 走异步引擎：动态 import 渲染模块、vendor 按需加载，产物仍是静态 SVG，
 // 之后与 svg 卡片走同一条 sanitize → Shadow DOM 管线；主题切换（data-theme）触发重渲染。
@@ -294,8 +293,8 @@ function mountShadow(host: any, code: any, lang: any, opts: any) {
 }
 
 function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
-    (node as any).dataset.widgetReady = '1';
-    const srcPanel = (node as any).querySelector('.ai-widget-src');
+    node.dataset.widgetReady = '1';
+    const srcPanel = node.querySelector('.ai-widget-src');
 
     const bar = document.createElement('div');
     bar.className = 'ai-widget-bar';
@@ -312,7 +311,7 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
         const show = !!srcPanel && srcPanel.hidden;
         if (srcPanel) srcPanel.hidden = !show;
         srcButton.textContent = show ? '收起' : '源码';
-        (node as any).classList.toggle('show-src', show);
+        node.classList.toggle('show-src', show);
     });
     const copyButton = widgetButton('复制', '复制源码', () => {
         if (typeof opts.copyText === 'function') opts.copyText(code, LANG_LABELS[lang] || String(lang).toUpperCase());
@@ -352,8 +351,8 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
 
     const body = document.createElement('div');
     body.className = 'ai-widget-body';
-    (node as any).insertBefore(bar, (node as any).firstChild);
-    (node as any).insertBefore(body, srcPanel || null);
+    node.insertBefore(bar, node.firstChild);
+    node.insertBefore(body, srcPanel || null);
     if (ASYNC_RENDERERS[lang]) {
         mountAsyncCard(node, body, lang, code, opts);
         return;
@@ -371,15 +370,15 @@ const ASYNC_RENDERERS: Record<string, any> = {
     graph: () => import('./layout-render.ts').then((m: any) => m.renderGraphToSvg),
     wordcloud: () => import('./wordcloud-render.ts').then((m: any) => m.renderWordCloudToSvg),
 };
-const asyncCards = new Set(); // 已挂载的异步卡片节点，主题切换时逐个重渲染
-const asyncOpts = new Map();  // node → enhanceWidgets opts（重渲染时复用 openExternal 等）
-const asyncSvg = new Map();   // node → 最近一次渲染的 SVG（另存为导出用）
+const asyncCards = new Set<HTMLElement>(); // 已挂载的异步卡片节点，主题切换时逐个重渲染
+const asyncOpts = new Map<HTMLElement, any>();  // node → enhanceWidgets opts（重渲染时复用 openExternal 等）
+const asyncSvg = new Map<HTMLElement, string>();   // node → 最近一次渲染的 SVG（另存为导出用）
 
 // 消息整段重渲染会销毁旧节点：三张登记表以 node 为键，断连节点在下次 enhanceWidgets 清掉，
 // 避免长会话里持有已销毁 DOM。
 function sweepAsyncMaps() {
     for (const node of Array.from(asyncCards)) {
-        if (!(node as any).isConnected) {
+        if (!node.isConnected) {
             asyncCards.delete(node);
             asyncOpts.delete(node);
             asyncSvg.delete(node);
@@ -413,7 +412,7 @@ async function mountAsyncCard(node: any, body: any, lang: any, code: any, opts: 
     try {
         const svg = await renderAsyncCard(lang, code);
         // 消息整段重渲染会销毁重建卡片节点：任务完成时节点已不在文档里就丢弃（不挂孤儿）。
-        if (!(node as any).isConnected) {
+        if (!node.isConnected) {
             asyncCards.delete(node);
             asyncOpts.delete(node);
             return;
@@ -425,15 +424,15 @@ async function mountAsyncCard(node: any, body: any, lang: any, code: any, opts: 
             asyncOpts.get(node).resolveImages(body.shadowRoot);
         }
     } catch (e) {
-        if (!(node as any).isConnected) {
+        if (!node.isConnected) {
             asyncCards.delete(node);
             asyncOpts.delete(node);
             return;
         }
         // 失败降级：放出源码，与超限卡片的处理一致。
         body.innerHTML = '';
-        (node as any).classList.add('ai-widget-error');
-        const srcPanel = (node as any).querySelector('.ai-widget-src');
+        node.classList.add('ai-widget-error');
+        const srcPanel = node.querySelector('.ai-widget-src');
         if (srcPanel) srcPanel.hidden = false;
         const msg = document.createElement('div');
         msg.className = 'ai-widget-error-text';
@@ -444,18 +443,18 @@ async function mountAsyncCard(node: any, body: any, lang: any, code: any, opts: 
 
 async function rerenderAsyncCards() {
     for (const node of Array.from(asyncCards)) {
-        if (!(node as any).isConnected) {
+        if (!node.isConnected) {
             asyncCards.delete(node);
             asyncOpts.delete(node);
             continue;
         }
-        const lang = (node as any).getAttribute('data-widget-lang');
-        const body = (node as any).querySelector('.ai-widget-body');
-        if (!ASYNC_RENDERERS[lang] || !body) continue;
-        const code = (node as any).querySelector('.ai-widget-src code');
+        const lang = node.getAttribute('data-widget-lang');
+        const body = node.querySelector('.ai-widget-body');
+        if (!lang || !ASYNC_RENDERERS[lang] || !body) continue;
+        const code = node.querySelector('.ai-widget-src code');
         try {
             const svg = await renderAsyncCard(lang, code ? (code.textContent || '') : '');
-            if (!(node as any).isConnected) {
+            if (!node.isConnected) {
                 asyncCards.delete(node);
                 asyncOpts.delete(node);
                 continue;
@@ -477,25 +476,25 @@ export function enhanceWidgets(root: any, opts: any = {}) {
     const nodes = root.querySelectorAll('.ai-widget[data-widget-lang]');
     let mounted = 0;
     nodes.forEach((node: any, index: any) => {
-        if ((node as any).dataset.widgetReady === '1') return;
-        const lang = (node as any).getAttribute('data-widget-lang') || 'html';
-        const kind = (node as any).getAttribute('data-widget-kind') || LANG_DEFAULT_KIND[lang] || 'card';
-        const src = (node as any).querySelector('.ai-widget-src code');
+        if (node.dataset.widgetReady === '1') return;
+        const lang = node.getAttribute('data-widget-lang') || 'html';
+        const kind = node.getAttribute('data-widget-kind') || LANG_DEFAULT_KIND[lang] || 'card';
+        const src = node.querySelector('.ai-widget-src code');
         const code = src ? (src.textContent || '') : '';
         if (!code.trim()) return;
         if (index >= MAX_WIDGETS_PER_MESSAGE || code.length > MAX_WIDGET_CHARS) {
-            (node as any).classList.add('ai-widget-oversize');
+            node.classList.add('ai-widget-oversize');
             // 不渲染卡片，但必须把源码放出来，否则用户只看到一句提示
-            const srcPanel = (node as any).querySelector('.ai-widget-src');
+            const srcPanel = node.querySelector('.ai-widget-src');
             if (srcPanel) srcPanel.hidden = false;
             return;
         }
-        (node as any).classList.remove('ai-widget-oversize');
+        node.classList.remove('ai-widget-oversize');
         if (opts.streaming) {
-            (node as any).classList.add('ai-widget-pending');
+            node.classList.add('ai-widget-pending');
             return;
         }
-        (node as any).classList.remove('ai-widget-pending');
+        node.classList.remove('ai-widget-pending');
         mountCard(node, lang, kind, code, opts);
         mounted++;
     });
@@ -523,9 +522,9 @@ export function parkPendingWidgets(root: any) {
     const parked: any[] = [];
     if (!root || typeof root.querySelectorAll !== 'function') return parked;
     for (const node of root.querySelectorAll('.ai-widget[data-widget-lang]')) {
-        if (!node || (node as any).dataset.widgetReady === '1') continue;
+        if (!node || node.dataset.widgetReady === '1') continue;
         parked.push(node);
-        if (typeof (node as any).remove === 'function') (node as any).remove();
+        if (typeof node.remove === 'function') node.remove();
     }
     return parked;
 }
@@ -537,11 +536,11 @@ export function restoreParkedWidgets(parked: any, newRoot: any) {
     let moved = 0;
     let i = 0;
     for (const node of newRoot.querySelectorAll('.ai-widget[data-widget-lang]')) {
-        if (!node || (node as any).dataset.widgetReady === '1') continue;
+        if (!node || node.dataset.widgetReady === '1') continue;
         const kept = parked[i++];
         if (!kept) break;
-        if (typeof (node as any).replaceWith === 'function') {
-            (node as any).replaceWith(kept);
+        if (typeof node.replaceWith === 'function') {
+            node.replaceWith(kept);
             moved += 1;
         }
     }

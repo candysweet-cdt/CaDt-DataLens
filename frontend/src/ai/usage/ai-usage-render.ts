@@ -1,4 +1,3 @@
-// @ts-check
 // ai-usage-render.js：用量渲染——composer 额度胶囊 + 用量弹层 body 的绘制（phase5 C1 自 ai-panel.js 拆出）。
 // 纯绘制层：会话 / 账号 / 开关状态经 deps 注入（getter 活引用）；条目可视化与弹层 body 只吃参数，
 // 直接 import 使用，不依赖面板生命周期。
@@ -35,8 +34,7 @@ type AIUsageRenderDeps = {
 
 // 剩余额度紧凑显示：token 数按 K/M 缩写（弹层第二行里用）
 /**
- * @param {number | string} value
- * @returns {string}
+ * value
  */
 export function formatCountCompact(value: number | string): string {
     const n = Number(value);
@@ -50,8 +48,7 @@ export function formatCountCompact(value: number | string): string {
 // 余额型（无 remaining/total 比例、无 unit=% 的 used）不画圆环，只显示金额。
 // 百分比一律按「已用」画进度（与用户例子「5h 8%」一致）；tone 仍按剩余比例着色。
 /**
- * @param {UsageQuotaItem | null} item
- * @returns {{tone: string, invalid: boolean, pct: number | null, text: string}}
+ * item
  */
 export function usageItemVisual(item: UsageQuotaItem | null): { tone: string; invalid: boolean; pct: number | null; text: string; } {
     const tone = usageTone(item);
@@ -73,8 +70,8 @@ export function usageItemVisual(item: UsageQuotaItem | null): { tone: string; in
 // 把 snapshot 画进弹层 body（可重复调用：重新查询时原地刷新，不关弹层）。
 // 官方引擎条目 label/value 已在 officialSnapshotFromResult 折成同形状。
 /**
- * @param {HTMLElement} body
- * @param {UsageQuotaSnapshot | null} snapshot
+ * body
+ * snapshot
  */
 export function paintUsageBody(body: HTMLElement, snapshot: UsageQuotaSnapshot | null) {
     body.innerHTML = '';
@@ -156,13 +153,7 @@ export function paintUsageBody(body: HTMLElement, snapshot: UsageQuotaSnapshot |
 // 无缓存 / 失败显示「待查询」（点击触发一次查询）；有缓存取「最紧」单值——
 // 百分比型（label 非空）画圆环，余额型（label 空）画中性小点、不画进度。
 // deps：pillEl/pillTextEl（胶囊 DOM，可空）、currentSession、sessionModelRef、getSettings、usageQuota。
-/**
- * @param {AIUsageRenderDeps} deps
- */
 export function createAIUsageRender(deps: AIUsageRenderDeps) {
-    /**
-     * @returns {void}
-     */
     function renderQuotaPill() {
         const pill = deps.pillEl();
         const pillText = deps.pillTextEl();

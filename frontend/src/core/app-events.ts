@@ -1,4 +1,3 @@
-// @ts-check
 // app-events.js：多窗口事件桥接层（所有 EventsOn 的唯一入口）。
 //
 // v3 的 window.EmitEvent 会广播到所有窗口（wails#6608），多窗口下控制命令会被

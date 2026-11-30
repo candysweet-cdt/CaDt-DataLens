@@ -1,4 +1,3 @@
-// @ts-check
 // ai-group-runtime.js：群聊运行时——群状态、磁盘适配、加载/创建/删除、发言路径与流事件。
 // G2 单发言路径：按成员模型窗口组装请求（§3.11/§7.1）→ AISendChat → 流事件 → 超时/停止 → 落盘。
 // G3 在此接主持人循环；G1 的群状态 / 创建 / 删除 / 订阅保持不变。
@@ -54,7 +53,23 @@ import {
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {createGroupStoreAdapter, encodeGroupEvent, encodeGroupMessage, groupHeaderLine, parsePrivateSteps, replayGroupLog} from './ai-group-store.ts';
 
-export function createAIGroupRuntime(deps: any) {
+// 工厂依赖：只列本工厂实际读取的键，签名按使用点收窄；可选键保留缺省回退。
+// backend 是 Wails 绑定代理（方法面由 backend.d.ts 生成，运行时可缺省），此处保持宽松避免
+// 把整个绑定面搬进本接口；其余键逐项类型化，注入点缺键会被 tsc 当场发现。
+interface RuntimeDeps {
+    backend: any;
+    getAIConfig?: (() => any) | null;
+    resolveModel?: ((ref: string) => any) | null;
+    flash?: ((message: string, error?: boolean) => void) | null;
+    notifyFailure?: ((title: string, detail: unknown, opts?: Record<string, unknown>) => void) | null;
+    openGroupView?: ((spec: {groupId: string; title: string}) => void) | null;
+    execMemberTool?: ((name: string, argsJson: string, workspace: string) => Promise<string> | string) | null;
+    getWorkspace?: (() => string) | null;
+    deliverToSessions?: ((sessionIds: string[], text: string, opts?: Record<string, unknown>) => Promise<any>) | null;
+    getCurrentSessionId?: (() => string) | null;
+}
+
+export function createAIGroupRuntime(deps: RuntimeDeps) {
     const backend = deps.backend;
     const store = createGroupStoreAdapter(backend);
     const getAIConfig = typeof deps.getAIConfig === 'function' ? deps.getAIConfig : (() => null);
@@ -81,9 +96,9 @@ export function createAIGroupRuntime(deps: any) {
     const chatCursors = new Map();
     let listMode = 'sessions';
     let initPromise: any = null;
-    const listeners = new Set();
+    const listeners = new Set<(snap: ReturnType<typeof snapshot>) => void>();
 
-    function subscribe(fn: any) {
+    function subscribe(fn: (snap: ReturnType<typeof snapshot>) => void) {
         listeners.add(fn);
         return () => listeners.delete(fn);
     }
@@ -92,7 +107,7 @@ export function createAIGroupRuntime(deps: any) {
         const snap = snapshot();
         for (const fn of listeners) {
             try {
-                (fn as any)(snap);
+                fn(snap);
             } catch (e) {
                 console.error('群聊订阅回调失败', e);
             }
@@ -110,7 +125,7 @@ export function createAIGroupRuntime(deps: any) {
     async function refreshList() {
         const metas = await store.list();
         const seen = new Set();
-        for (const raw of (metas || []) as any[]) {
+        for (const raw of (Array.isArray(metas) ? metas : []) as string[]) {
             let meta: any = null;
             try {
                 meta = normalizeGroupMeta(JSON.parse(raw));
@@ -506,6 +521,8 @@ export function createAIGroupRuntime(deps: any) {
                 result = invalidArgs;
             } else if (!stream.tools.length) {
                 result = '工具轮次已用尽（单次发言最多 ' + MEMBER_TOOL_ROUNDS_MAX + ' 轮）：请基于已获取的信息直接完成这次发言，不要再调用工具。';
+            } else if (!execMemberTool) {
+                result = '工具执行体不可用（宿主未注入 execMemberTool）。';
             } else {
                 try {
                     result = await execMemberTool(call.name, call.arguments, workspace);
@@ -1252,7 +1269,7 @@ export function createAIGroupRuntime(deps: any) {
             if (meta.memberIds.includes(item.agentId) && !d.spokenThisRound.has(item.agentId)) return item;
         }
         // 回退：本轮未发言成员按名单顺序（§3.6）
-        const fallback = fallbackPlan({memberIds: meta.memberIds, mutedAgentIds: meta.mutedAgentIds, spokenThisRound: [...d.spokenThisRound]} as any);
+        const fallback = fallbackPlan({memberIds: meta.memberIds, mutedAgentIds: meta.mutedAgentIds, spokenThisRound: [...d.spokenThisRound]});
         return fallback.length ? fallback[0] : null;
     }
 
@@ -1667,8 +1684,8 @@ export function createAIGroupRuntime(deps: any) {
         const asks = () => r.askCounts.get(r.stage) || 0;
         // 暂停/中断后续跑：已讲过 → 用续写焦点（不再重发完整开工契约）
         let focus = speaks() > 0
-            ? relayStageFocus({kind: 'reawake'} as any)
-            : relayStageFocus({kind: 'start', index: r.stage, count, nextName: next ? next.name : ''} as any);
+            ? relayStageFocus({kind: 'reawake'})
+            : relayStageFocus({kind: 'start', index: r.stage, count, nextName: next ? next.name : ''});
         if (r.pendingUser.length) {
             focus += `\n用户刚补充了 ${r.pendingUser.length} 条消息（见共享对话），请纳入考虑。`;
             r.pendingUser = [];
@@ -1690,17 +1707,17 @@ export function createAIGroupRuntime(deps: any) {
                 let answered = false;
                 for (const targetId of targets) {
                     const answerer = relayAgentOf(groupId, targetId);
-                    const answer = await relaySpeak(groupId, r, targetId, relayStageFocus({kind: 'answer', askerName: agent.name} as any));
+                    const answer = await relaySpeak(groupId, r, targetId, relayStageFocus({kind: 'answer', askerName: agent.name}));
                     if (!answer.ok) {
                         // 被回问者静音/停用/调用失败：写灰条说明原因，别让用户以为是引擎漏调度
-                        await appendSystemEvent(groupId, {type: 'relay', text: `「${answerer ? answerer.name : '被回问成员'}」无法回答「${agent.name}」的回问：${(answer as any)?.error || '成员不可用'}`});
+                        await appendSystemEvent(groupId, {type: 'relay', text: `「${answerer ? answerer.name : '被回问成员'}」无法回答「${agent.name}」的回问：${r.error || '成员不可用'}`});
                         continue;
                     }
                     if (answer.status !== 'done') return 'stop';
                     answered = true;
                 }
                 if (answered) {
-                    focus = relayStageFocus({kind: 'resume', index: r.stage, count, nextName: next ? next.name : ''} as any);
+                    focus = relayStageFocus({kind: 'resume', index: r.stage, count, nextName: next ? next.name : ''});
                     continue;
                 }
                 await appendSystemEvent(groupId, {type: 'relay', text: `前棒未能回答「${agent.name}」的回问，请基于现有信息继续`});
@@ -1710,7 +1727,7 @@ export function createAIGroupRuntime(deps: any) {
             }
             if (hasHandoffMarker(last.content)) return 'advance';
             if (speaks() < RELAY_CAPS.stageSpeaksMax) {
-                focus = relayStageFocus({kind: 'reawake'} as any);
+                focus = relayStageFocus({kind: 'reawake'});
                 continue;
             }
             await appendSystemEvent(groupId, {type: 'relay', text: `「${agent.name}」未声明交棒，系统代为推进`});

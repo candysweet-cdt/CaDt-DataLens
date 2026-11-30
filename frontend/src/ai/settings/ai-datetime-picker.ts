@@ -1,4 +1,3 @@
-// @ts-check
 // ai-datetime-picker.js：自绘通用日期时间选择器（无原生 datetime-local、无第三方日期库）。
 // 一个组件，参数不同结果不同：
 //   fields: ('year'|'month'|'day'|'hour'|'minute'|'second')[] —— 决定渲染哪些粒度列/日历
@@ -11,7 +10,6 @@ import {placePopover} from '../../core/popover-position.ts';
 import {createInput} from '../../core/form-controls.ts';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
-/** @param {number} n */
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 默认值：完整日期时间（年月日 + 时分），无秒。 */
@@ -26,7 +24,7 @@ const FIELD_LABEL: Record<string, string> = {year: '年', month: '月', day: '�
 
 /**
  * 解析 'YYYY-MM-DD HH:mm[:ss]' 为 {y,m,d,h,mi,s}；无效返回 null。
- * @param {string} text
+ * text
  */
 export function parseValue(text: string) {
     const m = String(text || '').trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
@@ -36,11 +34,10 @@ export function parseValue(text: string) {
 
 /**
  * 按 fields 格式化值：只输出启用的粒度。
- * @param {{y:number,mo:number,d:number,h:number,mi:number,s:number}} v
- * @param {string[]} fields
+ * v
+ * fields
  */
 export function formatValue(v: { y: number; mo: number; d: number; h: number; mi: number; s: number; }, fields: string[]) {
-    /** @param {string} f */
     const has = (f: string) => fields.includes(f);
     const date = has('year') || has('month') || has('day')
         ? [has('year') ? String(v.y).padStart(4, '0') : '', has('month') ? pad(v.mo) : '', has('day') ? pad(v.d) : '']
@@ -55,8 +52,8 @@ export function formatValue(v: { y: number; mo: number; d: number; h: number; mi
 
 /**
  * 某月天数
- * @param {number} y
- * @param {number} mo
+ * y
+ * mo
  */
 function daysInMonth(y: number, mo: number) {
     return new Date(y, mo, 0).getDate();
@@ -64,15 +61,13 @@ function daysInMonth(y: number, mo: number) {
 
 /**
  * 创建选择器工厂。
- * @param {{fields?:string[], range?:boolean, placeholder?:string}} [options]
+ * [options]
  */
 export function createDateTimePicker(options: { fields?: string[]; range?: boolean; placeholder?: string; } = {}) {
     const fields = Array.isArray(options.fields) && options.fields.length ? options.fields : FIELDS_DATETIME;
     const range = !!options.range;
     const placeholder = options.placeholder || '选择日期时间…';
-    /** @param {string} f */
     const hasDate = fields.some((f) => ['year', 'month', 'day'].includes(f));
-    /** @param {string} f */
     const hasTime = fields.some((f) => ['hour', 'minute', 'second'].includes(f));
     
     let openHandle: { dispose: Function; } | null = null;
@@ -90,8 +85,7 @@ export function createDateTimePicker(options: { fields?: string[]; range?: boole
     /**
      * 创建一个「可手输 + 日历按钮」控件。形状与 createInput 一致：{element, control}。
      * 点输入框 / 点日历按钮都弹自绘选择器；输入框保持可键入（手输直接生效，change 回调）。
-     * @param {{value?:string, onChange?:(v:string)=>void, ariaLabel?:string}} [cfg]
-     * @returns {{element:HTMLElement, control:HTMLInputElement}}
+     * [cfg]
      */
     function createTrigger(cfg: { value?: string; onChange?: (v: string) => void; ariaLabel?: string; } = {}): { element: HTMLElement; control: HTMLInputElement; } {
         const wrap = document.createElement('div');
@@ -131,10 +125,10 @@ export function createDateTimePicker(options: { fields?: string[]; range?: boole
      * 打开浮层。
      * 面板结构：日期用日历（标题可点，日 → 月 → 年逐级放大，年/月也可直接点选），
      * 时间用可滚动的整列，不再把年月日同时渲染成列（旧实现日历 + 年月日列重复，宽度直接溢出弹层）。
-     * @param {HTMLElement} anchor 定位锚点
-     * @param {(v:string)=>void} onPick
-     * @param {string} initial
-     * @param {HTMLElement[]} [anchors] 外点关闭时算作「面板内」的额外节点
+     * anchor 定位锚点
+     * onPick
+     * initial
+     * [anchors] 外点关闭时算作「面板内」的额外节点
      */
     function openPanel(anchor: HTMLElement, onPick: (v: string) => void, initial: string, anchors?: HTMLElement[]) {
         const now = new Date();
@@ -384,9 +378,8 @@ type DTValue = { y: number; mo: number; d: number; h: number; mi: number; s: num
 
 /**
  * 列的取值序列
- * @param {string} f
- * @param {DTValue} picked
- * @returns {number[]}
+ * f
+ * picked
  */
 function columnRange(f: string, picked: DTValue): number[] {
     if (f === 'year') {
@@ -400,8 +393,8 @@ function columnRange(f: string, picked: DTValue): number[] {
     return [];
 }
 /**
- * @param {string} f
- * @param {DTValue} v
+ * f
+ * v
  */
 function columnValue(f: string, v: DTValue) {
     
@@ -409,9 +402,9 @@ function columnValue(f: string, v: DTValue) {
     return map[f] || 0;
 }
 /**
- * @param {string} f
- * @param {DTValue} v
- * @param {number} val
+ * f
+ * v
+ * val
  */
 function setColumnValue(f: string, v: DTValue, val: number) {
     if (f === 'year') v.y = val;
@@ -423,8 +416,8 @@ function setColumnValue(f: string, v: DTValue, val: number) {
 }
 /**
  * 钳制日期合法性（如 2 月 30 日 → 月末）
- * @param {DTValue} v
- * @param {string[]} fields
+ * v
+ * fields
  */
 function clampValue(v: DTValue, fields: string[]) {
     const out = {...v};

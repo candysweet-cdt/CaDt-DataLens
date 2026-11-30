@@ -1,4 +1,3 @@
-// @ts-check
 // ai-gen-model.js：生图/视频模型（config.genModels[]）数据层与通用输入输出模板（纯函数，无 DOM 依赖，可单测）。
 // 各家生图/视频接口不一：请求体模板 + 响应提取路径把差异吸收进配置（docs/unfinished-plans/ai-gen-models.md §3.1）。
 // 约定：占位符一律渲染为 JSON 字面量（bodyTemplate 里不手写引号，prompt 内容无法破坏 JSON 结构）；

@@ -1,4 +1,3 @@
-// @ts-check
 // 应用消息的通用元数据与图标：AI 面板里的「应用消息」卡片由任何功能复用，
 // 调用方只需给 {kind, label, icon?, content}，不必自己拼消息结构或图标。
 import {ICONS} from '../../core/icons.ts';
@@ -38,7 +37,6 @@ export const APP_MESSAGE_ICONS: Record<string, string> = {
     'scope-warning': 'warn',
 };
 
-/** @param {unknown} raw @returns {{kind: string, label: string, icon: string}} */
 export function normalizeAppMessage(raw: unknown): { kind: string; label: string; icon: string; } {
     const app =  (raw && typeof raw === 'object' ? raw : {}) as (Record<string, unknown>);
     const kind = String(app.kind == null ? '' : app.kind).trim().slice(0, 32);
@@ -47,7 +45,6 @@ export function normalizeAppMessage(raw: unknown): { kind: string; label: string
     return {kind, label: label || '应用消息', icon};
 }
 
-/** @param {{icon?: unknown, kind?: unknown} | null | undefined} app @returns {string} */
 export function appMessageIcon(app: { icon?: unknown; kind?: unknown; } | null | undefined): string {
     const custom = String((app && app.icon) || '').trim();
     if (custom && ICONS[custom]) return custom;
@@ -57,7 +54,6 @@ export function appMessageIcon(app: { icon?: unknown; kind?: unknown; } | null |
 // 旧会话没有 app 元数据时，按注入指令的固定前缀识别应用消息。
 // 子代理通知 / 提问的卡片由「会话消息化」注入（docs/finished-plans/session-messaging.md §4.6），
 // 前缀是它们唯一的归属依据：重放旧会话时也要能正确归类，所以 prefix 与 buildSettlementNotice 同源约定。
-/** @param {unknown} content @returns {{kind: string, label: string, icon: string} | null} */
 export function detectAppMessage(content: unknown): { kind: string; label: string; icon: string; } | null {
     const text = String(content || '').trim();
     // 计划批准（「执行计划」按钮）：应用代发的固定指令。旧会话没有 app 元数据，
@@ -119,7 +115,6 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
 const MARKDOWN_APP_KINDS = new Set(['subagent', 'subagent-ask', 'sidechat']);
 // 子代理结论按设计不截断，超长时退回原文，避免展开一次跑超长 markdown 拖慢面板。
 export const APP_MSG_MD_MAX_CHARS = 12000;
-/** @param {string | null | undefined} kind @param {unknown} content @returns {boolean} */
 export function appMessageMarkdownEligible(kind: string | null | undefined, content: unknown): boolean {
     if (!MARKDOWN_APP_KINDS.has(String(kind || ''))) return false;
     return String(content == null ? '' : content).length <= APP_MSG_MD_MAX_CHARS;

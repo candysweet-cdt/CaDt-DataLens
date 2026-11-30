@@ -1,4 +1,3 @@
-// @ts-check
 // db-registry.js：工作区数据库清单（settings.dbWorkspaceDatabases）的纯函数操作。
 // 侧栏面板（db-ui.js）与 AI 的 app_control 动作（db-app-actions.js）共用同一套增删改语义，
 // 避免两处口径漂移；settings 是主窗口的活对象（persistSettingsLight 由调用方负责）。

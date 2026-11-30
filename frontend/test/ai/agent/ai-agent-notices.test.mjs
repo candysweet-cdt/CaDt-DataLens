@@ -24,7 +24,7 @@ function makeHarness(overrides) {
     const opts = overrides || {};
     const sessions = new Map();
     const calls = {turns: [], unread: [], notices: [], flashes: [], desktop: [], notified: [], overBudget: []};
-    const session = {id: 's1', title: '会话一', messages: [], archivedAt: 0};
+    const session = {id: 's1', title: '会话一', messages: [], archivedAt: 0, ...(opts.sessionWorkspace ? {workspace: opts.sessionWorkspace} : {})};
     sessions.set('s1', session);
     let busy = !!opts.busy;
     const notices = createAIAgentNotices({
@@ -940,4 +940,40 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(src, /releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     assert.match(src, /const leaseReleaseStates = new Map\(\)/);
     assert.match(src, /if \(state\.running \|\| state\.timer\) return;/);
+});
+
+test('listSessionsForSend：workspace 参数按归一化 key 精确筛，优先于 allWorkspaces', () => {
+    // 三个会话分属两个工作区；workspaceKeyOf 兼容 session 对象与字符串（面板注入口径）。
+    const mk = (id, ws, updatedAt) => ({id, title: id, workspace: ws, updatedAt, archivedAt: 0});
+    const sessions = [
+        mk('sa', 'D:/WorkA/', 3),
+        mk('sb', 'D:/workb', 2),
+        mk('sc', 'd:/WORKB/', 1),
+    ];
+    const keyOf = (v) => String(typeof v === 'string' ? v : (v && v.workspace) || '')
+        .replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const h = makeHarness({
+        sessions: () => sessions,
+        workspaceKey: keyOf,
+        sessionWorkspace: 'D:/WorkA/',
+    });
+    // 当前会话 s1 属于 WorkA，默认只列同工作区。
+    assert.deepEqual(h.notices.listSessionsForSend({excludeSessionId: null}).map((s) => s.id),
+        ['sa'], '默认只列同工作区（当前 s1=WorkA）');
+    assert.deepEqual(h.notices.listSessionsForSend({excludeSessionId: null, allWorkspaces: true}).map((s) => s.id),
+        ['sa', 'sb', 'sc'], 'allWorkspaces=true 列全部');
+    assert.deepEqual(h.notices.listSessionsForSend({excludeSessionId: null, workspace: 'current'}).map((s) => s.id),
+        ['sa'], 'current 指向当前会话工作区 WorkA');
+    assert.deepEqual(h.notices.listSessionsForSend({excludeSessionId: null, workspace: 'D:\\workb\\'}).map((s) => s.id),
+        ['sb', 'sc'], '具体路径归一化后匹配（大小写 / 反斜杠 / 尾斜杠不敏感）');
+    // workspace 优先于 allWorkspaces：给了 workspace 就忽略 allWorkspaces=true。
+    assert.deepEqual(h.notices.listSessionsForSend({excludeSessionId: null, allWorkspaces: true, workspace: 'D:/WorkA/'}).map((s) => s.id),
+        ['sa'], 'workspace 优先于 allWorkspaces');
+});
+
+test('接线：session_search 传 workspace 给后端；session_list 的 workspaceKeyOf 兼容字符串', () => {
+    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    assert.match(src, /const workspaceKey = workspaceRaw\s*\?\s*aiWorkspaceKey\(workspaceRaw === 'current' \? \(sessionScopeRoot\(ctx && ctx\.session\) \|\| ''\) : workspaceRaw\)\s*:\s*'';/);
+    assert.match(src, /backend\.AISessionSearchScoped\(query, limit, brief, workspaceKey\)/);
+    assert.match(src, /workspaceKeyOf: \(value\) => aiWorkspaceKey\(typeof value === 'string' \? value : sessionWorkspacePath\(value\)\)/);
 });

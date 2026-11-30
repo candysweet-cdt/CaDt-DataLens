@@ -1,4 +1,3 @@
-// @ts-check
 // editor-csv-view.js：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
 // CSV/TSV 表格视图：表格渲染与虚拟滚动、列统计面板、冻结列宽、
 // 单元格编辑与回写、缩放、撤销/重做（tableHistory）。
@@ -19,7 +18,26 @@ import {
 } from './mask-export.ts';
 
 // ===== CSV 视图服务入口 =====
-export function createEditorCsvView(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface CsvViewDeps {
+    CSV_COL_MIN_WIDTH: any;
+    CSV_ROW_NUM_WIDTH: any;
+    backend: any;
+    baseNameOf: any;
+    ctxMenu: any;
+    currentMode: any;
+    file: any;
+    flash: any;
+    markDocDirty: any;
+    setDirty: any;
+    settings: any;
+    updateBackendDirty: any;
+    updateSearchState: any;
+    updateStatus: any;
+    updateTabDirty: any;
+}
+
+export function createEditorCsvView(deps: CsvViewDeps) {
 
 // ===== 表格创建与排序 =====
 function createCsvTableView(doc: any) {

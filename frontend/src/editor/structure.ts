@@ -1,4 +1,3 @@
-// @ts-check
 import {createFileIcon} from '../core/fileicons.ts';
 import {iconSvg} from '../core/icons.ts';
 import {detectLanguage as detectOutlineLanguage, outlineForLanguage} from '../core/code-outline.ts';
@@ -134,7 +133,9 @@ function linePosition(starts: any, offset: any) {
     return {line: lo + 1, column: offset - starts[lo] + 1};
 }
 
-function makeNode(kind: any, label: any, line: any, column: any) {
+function makeNode(kind: any, label: any, line: any, column: any): {
+    kind: any; label: string; detail: string; line: number; column: number; endLine: number; children: any[];
+} {
     return {
         kind,
         label: String(label == null ? '' : label),
@@ -142,7 +143,7 @@ function makeNode(kind: any, label: any, line: any, column: any) {
         line: Math.max(1, Number(line) || 1),
         column: Math.max(1, Number(column) || 1),
         endLine: 0,
-        children: [] as any[],
+        children: [],
     };
 }
 
@@ -1324,7 +1325,7 @@ function parseJsonl(source: any) {
         if (parsed.error) return parsed;
         const node = makeNode('index', '第 ' + (i + 1) + ' 行', i + 1, 1);
         node.children = parsed.children || [];
-        shiftLines(node.children as any[], i);
+        shiftLines(node.children, i);
         node.detail = (parsed.children || []).length ? '' : '标量';
         children.push(node);
         if (children.length >= 300) { truncated = true; break; }

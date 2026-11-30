@@ -1,4 +1,3 @@
-// @ts-check
 // ai-permissions-report.js：`get_permissions` 的文本装配（纯函数 + deps 注入，无 DOM）。
 //
 // 目的：把「当前这档权限下，哪些动作直通 / 哪些会弹卡 / 哪些会被拒」讲给模型——它现在
@@ -29,17 +28,45 @@ export const PERMISSION_PROBES = [
     {label: '调用第三方 MCP 工具', capability: 'mcp_tool', noKernel: true},
 ];
 
-const VERDICT_TEXT = {allow: '直通', ask: '弹卡', deny: '拒绝', classify: '分类器判定'};
+const VERDICT_TEXT: Record<string, string> = {allow: '直通', ask: '弹卡', deny: '拒绝', classify: '分类器判定'};
 
-function countOf(list: any) {
+// 探针/规则/会话/配置的最小形状：本模块只读这些字段，按实际消费面声明。
+type PermissionProbe = {
+    label: string;
+    capability: string;
+    input?: Record<string, unknown>;
+    noKernel?: boolean;
+    insideRead?: boolean;
+};
+type PermissionRules = Record<string, Record<string, unknown[]>>;
+type PermissionConfig = {
+    approvedPaths?: unknown[];
+    approvedReadRoots?: unknown[];
+};
+type ReportSession = {
+    readRoots?: unknown[];
+    approvedPaths?: unknown[];
+    browserScriptAllow?: unknown[];
+    browserActAllowOrigins?: unknown[];
+    planMode?: boolean;
+    desktopEnabled?: boolean;
+};
+type PermissionsReportDeps = {
+    decidePermission: (input: Record<string, unknown>) => {decision?: string} | null | undefined;
+    resolveScopePolicy: (capability: string, scope: string) => string | null | undefined;
+    currentScopeOf: (session: unknown) => string;
+    getConfig: () => PermissionConfig;
+};
+
+function countOf(list: unknown) {
     return Array.isArray(list) ? list.filter(Boolean).length : 0;
 }
 
-function ruleSummary(rules: any) {
+function ruleSummary(rules: PermissionRules | null | undefined) {
     const kinds = ['command', 'write', 'delete', 'read', 'web'];
     let total = 0;
     const byBehavior: Record<string, number> = {allow: 0, ask: 0, deny: 0};
-    const samples = [];
+    const samples: string[] = [];
     for (const kind of kinds) {
         const group = rules && rules[kind];
         if (!group) continue;
@@ -55,12 +82,12 @@ function ruleSummary(rules: any) {
     return {total, byBehavior, samples};
 }
 
-export function createAIPermissionsReport(deps: any) {
+export function createAIPermissionsReport(deps: PermissionsReportDeps) {
     const {decidePermission, resolveScopePolicy, currentScopeOf} = deps;
 
     // 一个探针在本档的实际结论：能力表 deny 就是拒绝（执行侧兜底）；否则问内核；
     // 内核不判的类别只看能力表。工作区内读是特例：路径闸先放行，根本不进内核。
-    function verdictOf(probe: any, scope: any, rules: any, insideReadAllowed: any) {
+    function verdictOf(probe: PermissionProbe, scope: string, rules: PermissionRules, insideReadAllowed: boolean) {
         const policy = resolveScopePolicy(probe.capability, scope);
         if (policy === 'deny') return 'deny';
         if (probe.noKernel) return policy === 'allow' ? 'allow' : (policy || 'ask');
@@ -69,7 +96,7 @@ export function createAIPermissionsReport(deps: any) {
         return decision && decision.decision ? decision.decision : (policy || 'ask');
     }
 
-    function permissionsText(session: any, params: any, rules: any) {
+    function permissionsText(session: ReportSession | null | undefined, params: {verbose?: boolean} | null | undefined, rules: PermissionRules) {
         const scope = currentScopeOf(session);
         const config = deps.getConfig() || {};
         const verbose = params && params.verbose === true;
@@ -101,7 +128,7 @@ export function createAIPermissionsReport(deps: any) {
         lines.push('本档下的判定（运行时探针）：');
         for (const probe of PERMISSION_PROBES) {
             const verdict = verdictOf(probe, scope, rules, insideReadAllowed);
-            lines.push('- ' + probe.label + ' → ' + ((VERDICT_TEXT as Record<string, string>)[String(verdict)] || verdict));
+            lines.push('- ' + probe.label + ' → ' + (VERDICT_TEXT[String(verdict)] || verdict));
         }
         if (verbose) {
             lines.push('项目规则（前 5 条）：' + (ruleInfo.samples.length ? '' : '无'));

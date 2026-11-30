@@ -1,4 +1,3 @@
-// @ts-check
 // db-sessions.js：数据库会话管理器——侧栏会话树与表/控制台标签页共享的会话生命周期。
 //
 // 一个工作区条目（连接）至多一个会话：幂等连接（并发调用共享同一 pending）；
@@ -21,15 +20,23 @@ type DbSessionEntry = {
     allowEdit?: boolean;
 };
 // 连接成功的产物（插件 kind 经 openPluginSession 门面；内置 kind 直接走宿主绑定）。
+// info 是 Go 侧 DBConnect 返回的会话信息：除 id 外还带 kind / editable / immutable 等展示字段。
+type DbSessionInfo = {
+    id: string;
+    kind?: string;
+    editable?: boolean;
+    immutable?: boolean;
+    [key: string]: unknown;
+};
 type DbSessionOpened = {
-    info: { id: string; };
+    info: DbSessionInfo;
     api: { DBClose: () => unknown; } | null;
 };
 // 一个连接的会话状态（entryId → state；api 是活引用，门面对象本身不可变）。
 type DbSessionState = {
     entry: DbSessionEntry;
     status: 'connecting' | 'connected' | 'error' | 'closed';
-    info: { id: string; } | null;
+    info: DbSessionInfo | null;
     api: { DBClose: () => unknown; } | null;
     error: string;
     pending: Promise<DbSessionOpened> | null;
@@ -39,7 +46,7 @@ type DbSessionState = {
 type DbSessionSnapshot = {
     entry: DbSessionEntry;
     status: 'connecting' | 'connected' | 'error' | 'closed';
-    info: { id: string; } | null;
+    info: DbSessionInfo | null;
     api: { DBClose: () => unknown; } | null;
     error: string;
 };
@@ -112,7 +119,7 @@ function startConnect(st: DbSessionState): Promise<DbSessionOpened> {
             const driver = pluginDbDriverOf(st.entry.kind);
             if (!driver) throw new Error('驱动未注册（插件已禁用或卸载）');
             // openPluginSession 的推断形状是宽 object（db-plugin 未开检查），收口到本模块契约
-            return  (await openPluginSession(db(), st.entry, driver)) as (DbSessionOpened);
+            return  (await openPluginSession(db(), st.entry, driver)) as unknown as (DbSessionOpened);
         }
         // sqlite 分支必有 path、连接分支必有 connectionId（条目形状由 db-ui 保证）
         const info = st.entry.kind === 'sqlite'

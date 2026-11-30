@@ -1,4 +1,3 @@
-// @ts-check
 // settings-pane-orchestration.js：设置 → AI → 编排（默认策略）。
 //
 // 这些是「跨编排的默认值」；单次的模型白名单 / 自主执行 / 快照仍只在审批卡上授权，

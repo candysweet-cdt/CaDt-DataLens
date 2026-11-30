@@ -1,4 +1,3 @@
-// @ts-check
 // structure-panel.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 结构面板：语言结构解析（Worker + 缓存）、面板初始化与大纲渲染、
 // 结构化复制 / 导出菜单。
@@ -7,7 +6,32 @@
 // 对象简写位展开为 key: deps.X。
 import {iconSvg} from '../core/icons.ts';
 
-export function createStructurePanelController(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface StructurePanelDeps {
+    STRUCTURE_CACHE_LIMIT: any;
+    applySidebarUI: any;
+    copyStructureTree: any;
+    createStructurePanel: any;
+    ctxMenu: any;
+    currentMode: any;
+    currentSidebarView: any;
+    els: any;
+    exportStructureTree: any;
+    file: any;
+    parseStructure: any;
+    persistSettingsLight: any;
+    selectLineInDoc: any;
+    settings: any;
+    structureCache: any;
+    structurePanel: any;
+    structureRefreshTimer: any;
+    structureWorker: any;
+    structureWorkerBroken: any;
+    structureWorkerPending: any;
+    structureWorkerSeq: any;
+}
+
+export function createStructurePanelController(deps: StructurePanelDeps) {
 
 function structureTextForDoc(doc: any) {
     if (!doc || doc.binary) return '';

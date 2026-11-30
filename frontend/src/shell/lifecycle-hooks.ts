@@ -1,4 +1,3 @@
-// @ts-check
 // lifecycle-hooks.js：工作区生命周期钩子控制器——9 个事件自动执行 + AI 四动作（审批 / 写入）。
 // 工作区级：workspace-open / workspace-close；AI 级：session-start（原 ai-session-start）
 // / user-prompt-submit / pre-tool-use / post-tool-use / post-tool-use-failure / permission-request / stop。
@@ -32,13 +31,35 @@ import {
     wsDisplayName,
 } from '../core/lifecycle-hooks.ts';
 
-export function createLifecycleHooks(deps: any) {
+// 条目运行态形状：core 的 normalizeLifecycleHook 构造字段 + 执行回写的 lastRunAt/lastCode。
+type HookEntry = {
+    id: string; ws: string; event: string; command: string; timeoutMs: number;
+    enabled: boolean; matchTools: string[]; origin: string; createdAt: number;
+    lastRunAt?: number; lastCode?: number | null;
+};
+type HookResult = { code: number; stdout?: string; stderr?: string; timedOut?: boolean } | null;
+type LifecycleHooksDeps = {
+    settings: { lifecycleHooks?: HookEntry[]; lifecycleHooksEnabled?: boolean; [key: string]: unknown };
+    applySettings: () => void;
+    backend: { AIRunShellCommand: (command: string, ws: string, timeoutMs: number, id: string, extra: string) => Promise<HookResult> };
+    sessionPathKey: (ws: string) => string;
+    getWorkspace: () => string;
+    addMessage: (msg: { kind: string; title: string; body: string }, opts?: { toast?: boolean }) => void;
+    activityLog: { log: (kind: string, key: string, detail: Record<string, unknown>, opts?: { noRel?: boolean }) => void };
+};
+
+export function createLifecycleHooks(deps: LifecycleHooksDeps) {
     // deps：settings / applySettings / backend / sessionPathKey / getWorkspace /
     //       addMessage / activityLog（getter 延迟求值，组合根接线）
-    const runningByWs = new Set(); // 重入护栏：同工作区执行中时跳过新触发
+    const runningByWs = new Set<string>(); // 重入护栏：同工作区执行中时跳过新触发
 
-    function entriesOf() {
+    function entriesOf(): HookEntry[] {
         return Array.isArray(deps.settings.lifecycleHooks) ? deps.settings.lifecycleHooks : [];
+    }
+
+    // core 的归一化返回推断类型（entry 的执行回写字段靠断言附加），这里一次性收窄为 HookEntry。
+    function normalized(raw: unknown, prev?: HookEntry): { ok: true; entry: HookEntry } | { ok: false; error: string } {
+        return normalizeLifecycleHook(raw, prev) as { ok: true; entry: HookEntry } | { ok: false; error: string };
     }
 
     function requireWorkspace() {
@@ -47,11 +68,11 @@ export function createLifecycleHooks(deps: any) {
         return {ws, key: deps.sessionPathKey(ws), name: wsDisplayName(ws)};
     }
 
-    async function requireApproval(requestActionApproval: any, spec: any) {
+    async function requireApproval(requestActionApproval: unknown, spec: unknown): Promise<{ approved: boolean } | undefined> {
         if (typeof requestActionApproval !== 'function') {
             throw new Error('写入需要用户在界面审批；当前调用没有审批通道，拒绝执行');
         }
-        return await requestActionApproval(spec);
+        return await (requestActionApproval as (s: unknown) => Promise<{ approved: boolean } | undefined>)(spec);
     }
 
     // ---- AI 动作（app_control）----
@@ -95,24 +116,24 @@ export function createLifecycleHooks(deps: any) {
             throw new Error('工作区「' + name + '」已达上限 ' + LIFECYCLE_HOOK_MAX_PER_WS + ' 条');
         }
         // id 一律新生成：AI 传 id 可与既有条目撞车（update/remove 只动第一个命中，审查 P2）
-        const norm = normalizeLifecycleHook({...params, id: '', ws: key, origin: 'ai'}, null);
+        const norm = normalized({...params, id: '', ws: key, origin: 'ai'}, undefined);
         if (!norm.ok) throw new Error(norm.error);
         const answer = await requireApproval(requestActionApproval,
-            (buildLifecycleHookApprovalSpec as any)('add', (norm as any).entry, name));
+            buildLifecycleHookApprovalSpec('add', norm.entry, name, undefined));
         if (!answer || !answer.approved) {
             return {added: false, denied: true, note: '用户拒绝了本次新增'};
         }
-        deps.settings.lifecycleHooks = all.concat([(norm as any).entry]);
+        deps.settings.lifecycleHooks = all.concat([norm.entry]);
         deps.applySettings();
-        deps.activityLog.log('lifecycle.config', (norm as any).entry.id, {op: 'add', origin: 'ai', ws: name}, {noRel: true});
+        deps.activityLog.log('lifecycle.config', norm.entry.id, {op: 'add', origin: 'ai', ws: name}, {noRel: true});
         return {
             added: true,
-            id: (norm as any).entry.id,
-            command: (norm as any).entry.command,
-            timeoutMs: (norm as any).entry.timeoutMs,
-            event: (norm as any).entry.event,
+            id: norm.entry.id,
+            command: norm.entry.command,
+            timeoutMs: norm.entry.timeoutMs,
+            event: norm.entry.event,
             origin: 'ai',
-            note: '将在「' + eventLabel((norm as any).entry.event) + '」时自动执行。',
+            note: '将在「' + eventLabel(norm.entry.event) + '」时自动执行。',
         };
     }
 
@@ -128,21 +149,21 @@ export function createLifecycleHooks(deps: any) {
         if (String(prev.ws || '') !== key) {
             throw new Error('该条目属于其他工作区：AI 只能修改当前工作区的条目');
         }
-        const norm = normalizeLifecycleHook(params, prev);
+        const norm = normalized(params, prev);
         if (!norm.ok) throw new Error(norm.error);
         // AI 不能改绑工作区：params.ws 一律忽略，沿用原绑定（= 当前工作区，防跨工作区投毒，审查 P1-1）
-        (norm as any).entry.ws = key;
+        norm.entry.ws = key;
         // AI 写入 = 最后写入方，origin 归 'ai'（用户在设置页保存会改回 'user'）
-        (norm as any).entry.origin = 'ai';
+        norm.entry.origin = 'ai';
         const answer = await requireApproval(requestActionApproval,
-            buildLifecycleHookApprovalSpec('update', (norm as any).entry, name, prev));
+            buildLifecycleHookApprovalSpec('update', norm.entry, name, prev));
         if (!answer || !answer.approved) {
             return {updated: false, denied: true, note: '用户拒绝了本次修改'};
         }
-        deps.settings.lifecycleHooks = all.map((e: any, i: any) => (i === idx ? (norm as any).entry : e));
+        deps.settings.lifecycleHooks = all.map((e: any, i: any) => (i === idx ? norm.entry : e));
         deps.applySettings();
-        deps.activityLog.log('lifecycle.config', (norm as any).entry.id, {op: 'update', origin: 'ai', ws: name}, {noRel: true});
-        return {updated: true, id: (norm as any).entry.id, command: (norm as any).entry.command, enabled: (norm as any).entry.enabled !== false};
+        deps.activityLog.log('lifecycle.config', norm.entry.id, {op: 'update', origin: 'ai', ws: name}, {noRel: true});
+        return {updated: true, id: norm.entry.id, command: norm.entry.command, enabled: norm.entry.enabled !== false};
     }
 
     async function removeLifecycleHook(params: any, requestActionApproval: any) {
@@ -157,7 +178,7 @@ export function createLifecycleHooks(deps: any) {
             throw new Error('该条目属于其他工作区：AI 只能删除当前工作区的条目');
         }
         const answer = await requireApproval(requestActionApproval,
-            (buildLifecycleHookApprovalSpec as any)('remove', prev, name));
+            buildLifecycleHookApprovalSpec('remove', prev, name, undefined));
         if (!answer || !answer.approved) {
             return {removed: false, denied: true, note: '用户拒绝了本次删除'};
         }

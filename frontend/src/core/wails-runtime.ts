@@ -1,4 +1,3 @@
-// @ts-check
 // wails-runtime.js：Wails v3 运行时适配层。
 //
 // v2 用全局 window.runtime + window.go.main.App；v3 提供 ES module /wails/runtime.js，

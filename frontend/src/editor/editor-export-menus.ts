@@ -389,7 +389,7 @@ async function copySelectionRich(): Promise<boolean> {
     if (!plain) return false;
     const html = getSelectionHtml(sel);
     try {
-        if (navigator.clipboard && (window as unknown as Dict).ClipboardItem) {
+        if (navigator.clipboard && (window as Dict).ClipboardItem) {
             await navigator.clipboard.write([new ClipboardItem({
                 'text/html': new Blob([html], {type: 'text/html'}),
                 'text/plain': new Blob([plain], {type: 'text/plain'}),

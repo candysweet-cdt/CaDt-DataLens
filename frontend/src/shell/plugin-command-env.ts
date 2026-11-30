@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-command-env.js：插件命令上下文环境（run(env) / when(env)）的构造。
 //
 // 从 main.js 拆出（组合根「只减不增」）：这段要做的是「读一遍当前编辑器状态 + 拼 ctx 基座」，

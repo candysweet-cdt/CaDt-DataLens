@@ -1,4 +1,3 @@
-// @ts-check
 // jsonrepair.js：把常见"坏 JSON"修成可被 JSON.parse 的文本。
 // 保守策略：只做确定性损伤的修复（注释、尾逗号、单引号、智能引号、
 // 未加引号的键、NaN/Infinity、Python 风格字面量），不做启发式猜测。

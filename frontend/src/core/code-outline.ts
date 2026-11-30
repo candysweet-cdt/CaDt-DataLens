@@ -1,4 +1,3 @@
-// @ts-check
 // code-outline.js：跨语言源码大纲解析器（读）+ 分节注释编辑计划（写前纯计算）。
 // 按扩展名选语言规则表，逐行正则提取分节/函数/类；JS/TS 委托 file-outline.js 的 parseOutline
 // 作为单一解析真源（依赖单向、避免循环），保证 gen-file-maps.mjs 与 .map.md 行号口径不变。

@@ -1,22 +1,12 @@
-// @ts-check
 // ai-stop-options.js：停止按钮的「仅停止主会话」悬浮选项（popover + 实体按钮）。
 // 仅在「当前会话有在飞回合」且「有归属它的 running background 子代理」时，悬浮停止按钮弹出；
 // 点按钮只停主会话、保留后台子代理（stopGeneration 传 keepBackground:true）。
 // 弹层注册进 overlay-stack（Esc / 外点统一收口），定位走 placePopover；状态经 deps getter 注入。
-import {overlayStack} from '../../core/overlay-stack.js';
+import {overlayStack} from '../../core/overlay-stack.ts';
 import {placePopover} from '../../core/popover-position.ts';
 
 const CLOSE_DELAY_MS = 150;
 
-/**
- * @param {{
- *   stopBtn: HTMLElement,
- *   stopGeneration: (target: any, byUser: boolean, options?: {keepBackground?: boolean}) => void,
- *   runningBackgroundCountOf: (sessionId: string) => number,
- *   currentSessionId: () => string,
- *   hasLiveStream: () => boolean,
- * }} deps
- */
 export function createStopOptions(deps: { stopBtn: HTMLElement; stopGeneration: (target: any, byUser: boolean, options?: { keepBackground?: boolean; }) => void; runningBackgroundCountOf: (sessionId: string) => number; currentSessionId: () => string; hasLiveStream: () => boolean; }) {
     const stopBtn = deps.stopBtn;
     const stopGeneration = deps.stopGeneration;

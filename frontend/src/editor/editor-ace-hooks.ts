@@ -1,4 +1,3 @@
-// @ts-check
 // editor-ace-hooks.js：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
 // Ace 会话钩子：模式切换（applyAceMode）、折叠范围调整（import 圆括号块折进括号，
 // 占位符保持 Ace 默认 "..."，块内容预览走悬停面板）、多光标、光标位置联动、python token 染色。

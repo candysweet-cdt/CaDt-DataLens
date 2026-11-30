@@ -1,4 +1,3 @@
-// @ts-check
 // schema-panel.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // ---- JSON Schema 校验 ----
 //
@@ -9,7 +8,19 @@ import {buildJsonLineMap} from '../core/jsonpath.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {iconSvg} from '../core/icons.ts';
 
-export function createSchemaPanel(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface SchemaPanelDeps {
+    backend: any;
+    baseNameOf: any;
+    copyText: any;
+    docs: any;
+    file: any;
+    flash: any;
+    selectLineInDoc: any;
+    structureTextForDoc: any;
+}
+
+export function createSchemaPanel(deps: SchemaPanelDeps) {
 
 type SchemaError = { path: string; keyword: string; message: string; };
 const schemaState: {

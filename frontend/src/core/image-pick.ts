@@ -1,4 +1,3 @@
-// @ts-check
 // image-pick.js：取色器的纯函数层（docs/unfinished-plans/image-tools.md §4）。
 //
 // 坐标逆变换与色值格式化收在这里（core 是纯函数层既定归属，测试不依赖 DOM）：

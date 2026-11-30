@@ -1,4 +1,3 @@
-// @ts-check
 // ai-mascot-phrases.js：流式状态条看板娘文案池与轮换索引的纯逻辑层。
 // 无 DOM、无副作用，便于单测直接断言；ai-panel.js 是唯一调用方。
 //
@@ -23,14 +22,12 @@ export const AI_MASCOT_PHRASES = {
 
 export const MASCOT_PHRASE_PHASES = Object.keys(AI_MASCOT_PHRASES);
 
-/** @param {string} phase @returns {string[]} */
 export function phrasesForPhase(phase: string): string[] {
     const pool =  (AI_MASCOT_PHRASES) as (Record<string, string[]>);
     return pool[phase] || pool.wait;
 }
 
 // 开场随机偏移：0..len-1；random 可注入，便于确定性测试。
-/** @param {number} len @param {() => number} [random=Math.random] @returns {number} */
 export function randomMascotSalt(len: number, random: () => number = Math.random): number {
     if (!(len > 0)) return 0;
     const r = Number(random());
@@ -40,7 +37,6 @@ export function randomMascotSalt(len: number, random: () => number = Math.random
 
 // 轮换索引：elapsedMs 为距该轮流式全局基准的毫秒数（阶段切换不清零），
 // salt 为开场偏移。tick 单调递增，故阶段切换后索引继续往前走而不是回到 0。
-/** @param {number} elapsedMs @param {number} salt @param {number} len @returns {number} */
 export function mascotPhraseIndex(elapsedMs: number, salt: number, len: number): number {
     if (!(len > 0)) return 0;
     const safeLen = Math.floor(len);

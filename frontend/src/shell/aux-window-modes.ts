@@ -1,4 +1,3 @@
-// @ts-check
 // aux-window-modes.js：辅助独立窗（便签 / 会话监控 / 文件对比 / 查看 / 实时预览）的启动编排。
 // 从 main.js 拆出（phase4 M1），函数体逐字搬移；backend/rt/appEvents/applySettings/baseNameOf 经 deps 注入（getter 活引用）。
 
@@ -11,7 +10,14 @@ import {createDiffWindowView} from '../editor/diff-window-view.ts';
 import {createLightView} from '../editor/light-view.ts';
 import {createPreviewWindowView, pickPreviewKind} from '../editor/preview-window-view.ts';
 
-export function createAuxWindowModes(deps: any) {
+type AuxWindowModesDeps = {
+    appEvents: { onApp: (name: string, fn: (payload: any) => void) => () => void };
+    applySettings: () => void;
+    backend: any;
+    baseNameOf: (path: string) => string;
+    rt: Record<string, any>;
+};
+export function createAuxWindowModes(deps: AuxWindowModesDeps) {
     // 辅助窗的轻提示：没有状态栏，走底部浮动条（自管超时，不进弹层栈）。
     let auxToastTimer = 0;
     function auxToast(msg: any, isErr: any) {
@@ -127,7 +133,6 @@ export function createAuxWindowModes(deps: any) {
         const monitor = createAIMonitorView({
             get backend() { return deps.backend; },
             get appEvents() { return deps.appEvents; },
-            toast: auxToast,
             sessionId: String(info.sessionId),
             kind: info.kind === 'group' ? 'group' : 'session',
             workspace: String(info.workspace || ''),
@@ -136,7 +141,7 @@ export function createAuxWindowModes(deps: any) {
                 if (info.origin && deps.backend.WindowFocusByName) deps.backend.WindowFocusByName(info.origin);
             },
             onClose: () => closeAuxWindowSelf(),
-        } as any);
+        });
         monitor.mount(document.body);
     }
 
@@ -170,15 +175,13 @@ export function createAuxWindowModes(deps: any) {
         document.body.append(head, host);
         const view = createDiffWindowView({
             get backend() { return deps.backend; },
-            toast: auxToast,
             left,
             right,
-            baseNameOf: deps.baseNameOf,
             container: host,
             onTitle: (text: any) => {
                 try { if (window.runtime && window.runtime.WindowSetTitle) window.runtime.WindowSetTitle(text + ' · 文件对比 · CaDt-DataLens'); } catch (e) {}
             },
-        } as any);
+        });
         view.mount();
         rerun = () => view.run();
     }

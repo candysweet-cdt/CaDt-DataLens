@@ -1,4 +1,3 @@
-// @ts-check
 // json-query.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // ---- JSONPath 查询栏 ----
 //
@@ -8,7 +7,17 @@ import {buildJsonLineMap, queryJsonPath} from '../core/jsonpath.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {renderEmptyState} from '../core/empty-state.ts';
 
-export function createJsonQuery(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface JsonQueryDeps {
+    copyText: any;
+    docs: any;
+    file: any;
+    flash: any;
+    selectLineInDoc: any;
+    structureTextForDoc: any;
+}
+
+export function createJsonQuery(deps: JsonQueryDeps) {
 
 const JSON_QUERY_FORMATS = new Set(['json', 'jsonl', 'yaml', 'toml', 'ini']);
 const JSON_QUERY_LIMIT = 500;
@@ -74,9 +83,9 @@ function jsonValueTypeOf(value: any) {
 
 /**
  * JSONPath 空态：走 core/empty-state 统一观感（图标圈 + 标题 + 提示）。
- * @param {string} text 主文案
- * @param {string} [icon] 图标名（icons.js 注册名）
- * @param {string} [hint] 次级提示
+ * @param  text 主文案
+ * @param  [icon] 图标名（icons.js 注册名）
+ * @param  [hint] 次级提示
  */
 function showJsonQueryEmpty(text: string, icon: string = 'search', hint: string = '') {
     const {list} = jpEls();

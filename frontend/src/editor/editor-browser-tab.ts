@@ -1,4 +1,3 @@
-// @ts-check
 // editor-browser-tab.js：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
 // 浏览器使用标签页：内容区内嵌 WebView2、地址与外部打开、视口预设菜单、
 // 弹层显隐同步、标题回写。

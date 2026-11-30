@@ -1,4 +1,3 @@
-// @ts-check
 // code-shot.js：把当前代码视图的展示效果画成 PNG（Canvas 2D，零新增依赖）。
 // 不走 DOM → foreignObject → SVG：那种产物是独立文档，页面 @font-face 的 JetBrains Mono
 // 不会加载，字形字宽全变；也不走窗口截图 API，Ace 虚拟滚动只能截到可见区。

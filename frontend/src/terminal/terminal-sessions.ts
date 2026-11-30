@@ -1,4 +1,3 @@
-// @ts-check
 // 终端会话管理与菜单：新建/激活/关闭/移除标签页、主题同步、shell 与标签右键菜单、重命名。
 // 从 terminal-ui.js 拆出；terminalUI 状态、shell 标签、cwd/theme、runGitCommit 由宿主经 deps 注入。
 import {iconSvg} from '../core/icons.ts';
@@ -6,7 +5,26 @@ import {termKeyAction} from './term-keys.ts';
 import {matchLinks, linkRangeInRows, linkHitAt} from './term-links.ts';
 
 // ===== 终端会话服务与输出缓冲 =====
-export function createTerminalSessions(deps: any) {
+type TerminalSessionsDeps = {
+    TERM_SHELL_LABELS: Record<string, string>;
+    applySettings: () => void;
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    copyText: (text: string, label?: string) => void;
+    ctxMenu: { open: (items: unknown[], x: number, y: number, opts?: unknown) => void };
+    els: Record<string, any>;
+    flash: (msg: string, error?: boolean) => void;
+    openBrowserTab: (...args: any[]) => void;
+    openNameDialog: (...args: any[]) => void;
+    refreshGitStatus: () => void;
+    rt: Record<string, any>;
+    setDragCursor: (...args: any[]) => void;
+    settings: Record<string, any>;
+    termCwd: () => string;
+    termTheme: () => any;
+    terminalUI: Record<string, any>;
+    toggleTerminalPanel: (...args: any[]) => void;
+};
+export function createTerminalSessions(deps: TerminalSessionsDeps) {
 
 // —— term-out 先于 UI 注册到达的兜底 ——
 // Go 在 TermCreate 返回前后就开始读 ConPTY 并推 term-out（banner 很快），前端要等
@@ -298,12 +316,12 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
     });
     document.getElementById('term-tabs')!.appendChild(tab);
     const session = {id, term, fit, host, tab, shell: usedShell, baseName,
-        defaultLabel: label.textContent, defaultTitle: label.title, customName: '',
+        defaultLabel: label.textContent, defaultTitle: label.title, customName: '', aiSessionId: '',
         syncedCols: 0, syncedRows: 0, resizeTimer: null};
     // AI 来源标记（terminal 工具 open 传入发起会话 id）：term-exit 时 main.js 据此把
     // 「shell 已退出」投给 AI 会话信箱；用户自己开的终端没有该标记，退出不打扰会话。
-    if (opts.aiSessionId) (session as any).aiSessionId = opts.aiSessionId;
-    if (opts.customName) (session as any).customName = opts.customName;
+    if (opts.aiSessionId) session.aiSessionId = opts.aiSessionId;
+    if (opts.customName) session.customName = opts.customName;
     deps.terminalUI.sessions.set(id, session);
     if (!opts.skipPendingFlush) flushPendingTermOut(id);
     deps.terminalUI.order.push(id);
@@ -586,7 +604,7 @@ async function showTermTabMenu(id: any, x: any, y: any) {
             submenu: shells.map((sh: any) => ({label: sh.name, action: () => createTermSession(sh.id)})),
         });
     }
-    if (deps.backend.PopOutTerminal) {
+    if (typeof deps.backend.PopOutTerminal === 'function') {
         items.push({label: '在独立窗口打开', icon: 'new-window', action: () => popOutTermSession(id)});
     }
     items.push(

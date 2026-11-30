@@ -1,4 +1,3 @@
-// @ts-check
 // ai-reminders.js：当前会话「任务提醒」清单（防止上下文过长遗漏事情）。
 // 独立域模块（factory + deps 注入）：自带触发按钮、弹层 DOM 与 .ai-rem- 样式，
 // 不依赖 style.css 新增规则；纯函数（normalizeReminders / remindersForPrompt）可单测。
@@ -427,7 +426,13 @@ export function createAIReminders(ctx: any) {
 // 这里，查表直达、case 热区停止生长。deps 注入面板侧函数引用（aiNowId / persistSessions /
 // syncRemindersUI）；aiTextOf 与上限常量文件头已 import。签名 (input, ctx) 与 switch case
 // 同参同返回值，异常文案逐字一致。
-export function createReminderToolHandlers(deps: any) {
+type ReminderToolDeps = {
+    aiNowId: (prefix: string) => string;
+    persistSessions: () => void;
+    syncRemindersUI: (session: unknown) => void;
+};
+
+export function createReminderToolHandlers(deps: ReminderToolDeps) {
     return {
         reminder_add: (input: any, ctx: any) => {
             if (!ctx || !ctx.session) throw new Error('缺少会话上下文');

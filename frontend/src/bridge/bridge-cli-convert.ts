@@ -1,4 +1,3 @@
-// @ts-check
 // CLI 转换模式：隐藏窗口加载前端格式层，转换完立即退出（--convert）。
 // 从 bridge-ui.js 拆出。
 import {detectFormat, convertTargetDriver} from '../core/formats.ts';

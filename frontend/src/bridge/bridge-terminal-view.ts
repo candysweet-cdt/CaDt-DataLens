@@ -1,4 +1,3 @@
-// @ts-check
 // bridge-terminal-view.js：后台终端标签页视图：AI background_command 作业在内容区的只读视图。
 // 从 bridge-ui.js 拆出；依赖仍经 deps 延迟求值，不持有宿主状态。
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';

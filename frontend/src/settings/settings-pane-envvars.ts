@@ -1,16 +1,25 @@
-// @ts-check
 // 设置 → 环境变量：列表渲染、行编辑、批量保存（含加密状态）。
 // 从 writing-ui.js 拆出；deps.flash 由宿主注入。
 import {overlayStack} from '../core/overlay-stack.ts';
 
-export function createSettingsPaneEnvvars(deps: any) {
+type EnvVar = { name: string; value: string; description?: string; enabled?: boolean; };
+type EnvvarSnapshot = { encrypted: boolean; supported: boolean; vars: EnvVar[] };
+type EnvvarPaneDeps = {
+    backend: {
+        GetEnvVars: () => Promise<EnvvarSnapshot>;
+        SetEnvVars: (vars: EnvVar[]) => Promise<unknown>;
+        SetEnvVarEncrypted: (encrypted: boolean) => Promise<unknown>;
+    };
+    flash: (msg: string, error?: boolean) => void;
+    openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string, options?: unknown) => void;
+};
+export function createSettingsPaneEnvvars(deps: EnvvarPaneDeps) {
 
 const ENVVAR_NAME_RULE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-type EnvVar = { name: string; value: string; description?: string; enabled?: boolean; };
 const envVarState: { vars: EnvVar[]; encrypted: boolean; supported: boolean } = {vars: [], encrypted: false, supported: false};
 let envEditorEditing = '';
 // 编辑器的弹层栈条目：盖在设置窗之上，Esc 由栈先退编辑器再退设置窗
-let envEditorStackHandle: { dispose: Function } | null = null;
+let envEditorStackHandle: ReturnType<typeof overlayStack.open> | null = null;
 
 async function renderEnvVarsPane() {
     const listEl = document.getElementById('envvar-list');

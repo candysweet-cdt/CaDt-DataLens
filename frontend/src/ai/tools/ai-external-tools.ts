@@ -1,4 +1,3 @@
-// @ts-check
 // ai-external-tools.js：外部工具来源矩阵与结果格式化（纯函数）。
 // 配置真源是 Go 侧 external-tools.json（apiKey 只下发掩码）；这里负责前端归一化、
 // 「实际可用来源」的判定（provider 缺 key / mcp 绑定失效都按 off）与工具结果整形。

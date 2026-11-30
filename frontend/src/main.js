@@ -9,7 +9,7 @@ import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure.ts';
 import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './shell/contextmenu.ts';
-import {bindEditableContextMenuFallback} from './shell/edit-menu.js';
+import {bindEditableContextMenuFallback} from './shell/edit-menu.ts';
 import {copyImageBlobToClipboard} from './core/image-clipboard.ts';
 import {copyTextToClipboard} from './core/clipboard.ts';
 import {kvGetJson} from './core/kv-store.ts';
@@ -56,7 +56,7 @@ import {
     showPatchView, hidePatchView, disposePatchView, refreshPatchView,
     patchViewSnapshot, setPatchTargetRoot, repreviewPatchView,
 } from './editor/patch-view.ts';
-import {WRITING_FONTS, WRITING_PAPERS, SCENE_SEPARATOR} from './core/writing.js';
+import {WRITING_FONTS, WRITING_PAPERS, SCENE_SEPARATOR} from './core/writing.ts';
 import termsText from '../../docs/legal/terms.md?raw';
 import privacyText from '../../docs/legal/privacy.md?raw';
 import {createBridgeUI} from './bridge/bridge-ui.ts';
@@ -121,7 +121,7 @@ import {analyzeDangerousCommand} from './ai/security/ai-command-rules.ts';
 import * as planCleanupCore from './ai/core/plan-cleanup.ts';
 import {createStorageAutoClean} from './settings/storage-autoclean.ts';
 import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.ts';
-import {createMenuBar} from './shell/menu-bar.js';
+import {createMenuBar} from './shell/menu-bar.ts';
 import {createModeSwitch} from './shell/mode-switch.ts';
 import {createTitlebarPopovers} from './shell/titlebar-popovers.ts';
 import {createSettingsUI} from './settings/settings-ui.ts';

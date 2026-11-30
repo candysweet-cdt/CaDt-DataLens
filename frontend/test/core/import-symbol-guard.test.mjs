@@ -101,7 +101,7 @@ function scanFile(file) {
             const re = new RegExp('(?<![\\w$.\\\\])' + name + '\\b', 'g');
             for (const hit of body.matchAll(re)) {
                 const after = body.slice(hit.index + name.length).trimStart();
-                if (after.startsWith(':')) continue; // 对象字面量键
+                if (after.startsWith(':') || after.startsWith('?:')) continue; // 对象字面量键 / 可选类型字段声明
                 if (/^\([^()]*\)\s*\{/.test(after)) continue; // getter / 方法简写键
                 const lineNo = body.slice(0, hit.index).split('\n').length;
                 if (EXEMPT.has(`${rel}:${name}`)) continue;

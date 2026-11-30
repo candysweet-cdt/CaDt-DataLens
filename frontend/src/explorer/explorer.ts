@@ -1,4 +1,3 @@
-// @ts-check
 import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.ts';
 import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.ts';
@@ -352,9 +351,9 @@ export function createExplorer(options: any) {
         getAnchorPath: () => anchorPath,
         setAnchorPath: (next: any) => { anchorPath = next; },
     });
-    const loadList = (...args: any[]) => (listMod.loadList as any)(...args);
-    const renderList = (...args: any[]) => (listMod.renderList as any)(...args);
-    const refreshListSilently = (...args: any[]) => (listMod.refreshListSilently as any)(...args);
+    const loadList: typeof listMod.loadList = (...args) => listMod.loadList(...args);
+    const renderList: typeof listMod.renderList = (...args) => listMod.renderList(...args);
+    const refreshListSilently: typeof listMod.refreshListSilently = (...args) => listMod.refreshListSilently(...args);
     const requestListReveal = () => listMod.requestListReveal();
     const getListState = () => listMod.getListState();
     const invalidateList = () => listMod.invalidateList();

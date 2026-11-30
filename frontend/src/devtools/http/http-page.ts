@@ -1,4 +1,3 @@
-// @ts-check
 // http-page.js：应用页面「接口调试」——发请求、看响应、响应当数据打开（docs/unfinished-plans/http-debug-client.md）。
 //
 // 形态：工具条（方法 + URL + 发送）｜上半区两栏（历史 | 请求区 Query/Headers/Body/Auth/设置，限高可整体折叠）｜下半区响应整宽。
@@ -832,7 +831,7 @@ export function createHttpPage(deps: Record<string, any>) {
         let rawConfig: any = collectConfig();
         const env = state.environments.find((e: any) => e.id === state.activeEnvId);
         if (env) {
-            const sub = applyEnvironmentToConfig(rawConfig as any, env.vars);
+            const sub = applyEnvironmentToConfig(rawConfig, env.vars);
             rawConfig = sub.config;
             if (sub.missing.length) deps.flash(`未解析的环境变量：${sub.missing.join('、')}（按字面量发送）`);
         }
@@ -1261,10 +1260,12 @@ export function createHttpPage(deps: Record<string, any>) {
         wrap.append(addBtn);
 
         function addBlock(env: any) {
-            const block = {id: env?.id || '', nameCtl: null, rows: [], root: el('div', 'devtools-env-block')};
+            const block: { id: string; nameCtl: HTMLInputElement | null; rows: any[]; root: HTMLElement } = {
+                id: env?.id || '', nameCtl: null, rows: [], root: el('div', 'devtools-env-block'),
+            };
             const head = el('div', 'devtools-http-auth-row');
-            (block as any).nameCtl = createInput({attrs: {placeholder: '环境名称', spellcheck: 'false'}}).control;
-            (block as any).nameCtl.value = env?.name || '';
+            block.nameCtl = createInput({attrs: {placeholder: '环境名称', spellcheck: 'false'}}).control;
+            block.nameCtl.value = env?.name || '';
             const delEnv = el('button', 'devtools-http-mini-btn', '删除环境');
             (delEnv as HTMLButtonElement).type = 'button';
             delEnv.addEventListener('click', async () => {
@@ -1276,7 +1277,7 @@ export function createHttpPage(deps: Record<string, any>) {
                 blocks.splice(blocks.indexOf(block), 1);
                 refreshCollections();
             });
-            head.append((block as any).nameCtl!, delEnv);
+            head.append(block.nameCtl!, delEnv);
             const rowsWrap = el('div', 'devtools-http-section-body');
             function addVarRow(init: any) {
                 const row = {root: el('div', 'devtools-http-kv-row'), ...init};
@@ -1293,7 +1294,7 @@ export function createHttpPage(deps: Record<string, any>) {
                 });
                 row.root.append(row.key, row.value, del);
                 rowsWrap.append(row.root);
-                (block as any).rows.push(row);
+                block.rows.push(row);
             }
             (env?.vars || []).forEach((v: any) => addVarRow({key: v.key, value: v.value}));
             addBtn.style.display = '';
@@ -1314,7 +1315,7 @@ export function createHttpPage(deps: Record<string, any>) {
             okLabel: '完成',
             onOk: async () => {
                 for (const block of blocks) {
-                    const name = (block as any).nameCtl.value.trim();
+                    const name = block.nameCtl.value.trim();
                     if (!name) {
                         deps.flash('环境名称不能为空');
                         return false;

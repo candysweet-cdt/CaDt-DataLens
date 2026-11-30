@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-importer.js：插件文档导入器编排（内置解析不了的文件问一句是否交给插件转文本）。
 // 从 main.js 拆出（phase4 M3），函数体逐字搬移；纯函数直接 import，UI/后端能力经 deps 注入。
 
@@ -6,7 +5,16 @@ import {extOf} from '../terminal/run.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
 import {findImporterFor, hexDumpToBase64} from './plugin-importers.ts';
 
-export function createPluginImporter(deps: any) {
+type PluginImporterDeps = {
+    activityLog: { log: (kind: string, key: string, detail?: Record<string, unknown>) => void };
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    elsDialogs: Record<string, HTMLElement>;
+    flash: (msg: string, error?: boolean) => void;
+    openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
+    openVirtualDoc: (name: string, text: string, opts?: unknown) => any;
+    workspaceFolder: string;
+};
+export function createPluginImporter(deps: PluginImporterDeps) {
     // openConfirmDialog 的签名是 (message, action, okLabel, title, variant)：只有确认回调，
     // **没有取消回调**。需要「是/否」往下走时用这个 Promise 包装：确认走 action；取消（取消按钮 /
     // 遮罩 / Esc / 关闭）一律表现为 confirm 对话框被重新加上 hidden，用 MutationObserver 兜底
@@ -105,15 +113,16 @@ export function createPluginImporter(deps: any) {
             deps.flash('导入失败，已按二进制视图打开：' + (((e as Error)?.message) || e), true);
             return null;
         }
+        const resultObj = result as { text?: string; name?: string } | null;
         const text = typeof result === 'string'
             ? result
-            : (result && typeof (result as any).text === 'string' ? (result as any).text : '');
+            : (resultObj && typeof resultObj.text === 'string' ? resultObj.text : '');
         if (!text) {
             deps.flash('导入器「' + importer.label + '」没有返回文本，已按二进制视图打开', true);
             return null;
         }
         // 允许导入器建议一个新文件名（PDF → report.md 才有 Markdown 渲染）：没给就沿用原文件名。
-        const suggested = result && typeof result === 'object' ? String((result as any).name || '').trim() : '';
+        const suggested = resultObj && typeof result === 'object' ? String(resultObj.name || '').trim() : '';
         const name = suggested ? suggested.slice(0, 120) : base;
         const doc = deps.openVirtualDoc(name, text, {readOnly: true});
         deps.activityLog.log('file.import', path, {

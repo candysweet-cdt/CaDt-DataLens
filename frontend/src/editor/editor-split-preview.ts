@@ -1,4 +1,3 @@
-// @ts-check
 // editor-split-preview.js：从 editor-groups.js 拆出的域模块（factory + 显式依赖注入）。
 // 分屏与预览视图族：Markdown 预览 + 分屏双向滚动同步、HTML 预览、SVG 渲染、
 // 图片/二进制/纯文本视图，及各 enter/show/hide/leave 分发器。
@@ -10,7 +9,35 @@ import {iconSvg} from '../core/icons.ts';
 import {imagePickPoint, formatColorHex, formatColorRgb} from '../core/image-pick.ts';
 import {formatBytes} from '../core/humanize.ts';
 
-export function createEditorSplitPreview(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface SplitPreviewDeps {
+    applyAceMode: any;
+    applyReadOnlyToDoc: any;
+    backend: any;
+    copyText: any;
+    currentMode: any;
+    file: any;
+    flash: any;
+    parentFolderOf: any;
+    patchMarkdownPreview: any;
+    pathWithinValue: any;
+    persistSettingsLight: any;
+    renderMarkdownBlocksHtml: any;
+    renderMermaidBlocks: any;
+    resolveMarkdownImages: any;
+    rt: any;
+    setDragCursor: any;
+    settings: any;
+    showBanner: any;
+    splitKindFor: any;
+    switchMode: any;
+    syncTabViewTools: any;
+    updateSearchState: any;
+    updateStatus: any;
+    workspaceFolder: any;
+}
+
+export function createEditorSplitPreview(deps: SplitPreviewDeps) {
 
 function createMarkdownPreview(doc: any) {
     if (doc.previewEl || !doc.pane) return;

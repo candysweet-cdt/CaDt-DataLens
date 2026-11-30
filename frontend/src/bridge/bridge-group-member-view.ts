@@ -1,4 +1,3 @@
-// @ts-check
 // bridge-group-member-view.js：群聊成员详情在内容区的标签页（对齐子代理详情先例）。
 // doc.groupMember = `${groupId}:${agentId}`；本模块只负责「建标签页 + 提供容器 + 关标签卸载」，
 // 正文渲染归 AI 侧的 ai-group-member-view.js（runtime 订阅、私有过程与动作都在那里）。

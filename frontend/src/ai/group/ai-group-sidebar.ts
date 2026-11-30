@@ -1,4 +1,3 @@
-// @ts-check
 // ai-group-sidebar.js：AI 侧栏「会话 | 群聊」分段、群聊列表与新建群聊弹窗（含兼容性预检）。
 // 列表只读 meta（快照来自 runtime.subscribe）；创建弹窗用面板对话框三件套，
 // 表单控件一律走 core/form-controls.js（表单控件硬规范）。
@@ -22,7 +21,27 @@ import {
     preflightGroup,
 } from './ai-group-model.ts';
 
-export function createAIGroupSidebar(deps: any) {
+// 工厂依赖：只列实际读取的键；dialog 为面板注入的对话框三件套（缺省时各字段回退）。
+// node/button 返回的节点在调用点会继续写 .type/.value/.innerHTML，故用 any 贴合动态 DOM 工厂。
+interface SidebarDialog {
+    open?: (title: string, body: any[], actions: any[], opts?: Record<string, unknown>) => void;
+    close?: () => void;
+    node?: (tag: string, className?: any, text?: any) => any;
+    button?: (label: string, className: string, onClick: () => void) => any;
+    enhanceSelect?: (control: HTMLElement) => void;
+}
+interface SidebarDeps {
+    runtime: any;
+    backend?: any;
+    getAIConfig?: (() => any) | null;
+    saveConfig?: (() => void) | null;
+    flash?: ((message: string, error?: boolean) => void) | null;
+    dialog?: SidebarDialog | null;
+    confirm?: ((message: string, action: () => void | Promise<void>, okLabel?: string, title?: string, variant?: string, options?: unknown) => void) | null;
+    openAppPageTab?: ((page: string) => void) | null;
+}
+
+export function createAIGroupSidebar(deps: SidebarDeps) {
     // 新建群聊弹窗的成员分组折叠记忆（跨弹窗保留用户偏好）
     const gcCollapsedGroups = new Set();
     const runtime = deps.runtime;
@@ -32,13 +51,19 @@ export function createAIGroupSidebar(deps: any) {
     const dialog = deps.dialog || {};
     const openDialog = dialog.open || (() => {});
     const closeDialog = dialog.close || (() => {});
-    const node = dialog.node || ((tag: any, className: any, text: any) => {
+    const node: (tag: string, className?: any, text?: any) => any = dialog.node || ((tag, className, text) => {
         const el = document.createElement(tag);
         if (className) el.className = className;
         if (text != null) el.textContent = text;
         return el;
     });
-    const dialogButton = dialog.button || null;
+    // 缺省回退到 node 建的 <button>：注入点总传 button，但类型上保持非空，避免逐处判空噪声。
+    const dialogButton: (label: string, className: string, onClick: () => void) => any = dialog.button || ((label, className, onClick) => {
+        const btn = node('button', className, label);
+        btn.type = 'button';
+        btn.addEventListener('click', onClick);
+        return btn;
+    });
     const enhanceSelect = dialog.enhanceSelect || null;
     // 弹窗左下角齿轮：直达 应用页面 → 智能体（宿主注入 openAppPageTab）
     const openAppPageTab = typeof deps.openAppPageTab === 'function' ? deps.openAppPageTab : null;
@@ -373,7 +398,7 @@ export function createAIGroupSidebar(deps: any) {
         chairCreateBtn.addEventListener('click', () => {
             const created = createDefaultChairAgent();
             if (!created.ok) {
-                flash(created.error, true);
+                flash(created.error || '创建默认主持人失败', true);
                 return;
             }
             chairAgentCtl.control.innerHTML = '';
@@ -575,8 +600,8 @@ export function createAIGroupSidebar(deps: any) {
         if (chairKind === 'member' && !memberIds.includes(chairAgentId)) chairAgentId = memberIds[0] || '';
         const items = preflightGroup({agents, profiles, memberIds, sharedTokens: 0, boardTokens: BRIEF_BOARD_TOKEN_BUDGET});
         const summary = node('div', 'gc-preflight-summary');
-        const counts = {green: 0, yellow: 0, red: 0};
-        for (const item of items) (counts as Record<string, number>)[(item as any).level]++;
+        const counts: Record<string, number> = {green: 0, yellow: 0, red: 0};
+        for (const item of items) counts[item.level]++;
         summary.appendChild(node('span', 'gc-badge gc-level-green', `绿 ${counts.green}`));
         summary.appendChild(node('span', 'gc-badge gc-level-yellow', `黄 ${counts.yellow}`));
         summary.appendChild(node('span', 'gc-badge gc-level-red', `红 ${counts.red}`));

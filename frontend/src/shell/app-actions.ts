@@ -1,4 +1,3 @@
-// @ts-check
 // app-actions.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：

@@ -1,4 +1,3 @@
-// @ts-check
 // explorer-list.js：资源管理器扁平列表视图引擎（BFS 扫描 + 渲染 + 静默刷新）。
 // 从 explorer.js 拆出（frontend-split-phase3 X1，同域兄弟模块）：树/列表共享的选择状态、
 // 渲染辅助与 options 经 deps 注入，let 状态一律 getter/setter 活引用。函数体逐字搬移

@@ -1,4 +1,3 @@
-// @ts-check
 // settings-pane-lifecycle.js：设置 → 生命周期（工作区/会话生命周期事件上的自动命令钩子）。
 // 条目存 settings.lifecycleHooks（AI 没有任何写通道，方案见
 // docs/finished-plans/workspace-lifecycle-hooks.md）；纯函数在 core/lifecycle-hooks.js，
@@ -24,7 +23,19 @@ import {
     commandDigest,
 } from '../core/lifecycle-hooks.ts';
 
-export function createSettingsPaneLifecycle(deps: any) {
+type LifecyclePaneDeps = {
+    settings: Record<string, any>;
+    applySettings: () => void;
+    flash: (msg: string, error?: boolean) => void;
+    confirmAction: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
+    enhanceSelect?: (el: HTMLElement) => void;
+    analyzeDangerousCommand?: (cmd: string) => { dangerous?: boolean; label?: string; segment?: string } | null;
+    getWorkspace: () => string;
+    sessionPathKey: (ws: string) => string;
+    runOnce: () => Promise<unknown>;
+    runOnceEntry: (entry: unknown) => Promise<unknown>;
+};
+export function createSettingsPaneLifecycle(deps: LifecyclePaneDeps) {
 
 // 编辑器状态：null = 关闭；{id} = 编辑现有；{id: ''} = 新建（弹窗生命周期内有效）
 let editor: any = null;
@@ -360,7 +371,7 @@ function saveHookEditor(form: any) {
         // 用户亲手保存 = 最后写入方，origin 归 'user'（AI 配置徽标随之消失）
         const norm = normalizeLifecycleHook({command, timeoutMs: form.timeoutMs, event, matchTools, origin: 'user'}, entries[idx]);
         if (!norm.ok) {
-            deps.flash(norm.error, true);
+            deps.flash(norm.error || '', true);
             return;
         }
         deps.settings.lifecycleHooks = entries.map((e: any, i: any) => (i === idx ? norm.entry : e));
@@ -381,7 +392,7 @@ function saveHookEditor(form: any) {
         }
         const norm = normalizeLifecycleHook({command, timeoutMs: form.timeoutMs, event, matchTools, ws: wsKey, origin: 'user'});
         if (!norm.ok) {
-            deps.flash(norm.error, true);
+            deps.flash(norm.error || '', true);
             return;
         }
         deps.settings.lifecycleHooks = entries.concat([norm.entry]);

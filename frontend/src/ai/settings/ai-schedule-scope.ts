@@ -1,4 +1,3 @@
-// @ts-check
 // ai-schedule-scope.js：定时任务的权限档与时间解析纯函数（无 DOM、无后端）。
 // 从 ai-schedule.js 抽出，便于表驱动单测与 typecheck。权限档口径与主体系对齐：
 //   strictness（越大越严）：full 0 < auto 1 < edit 2 < read 3；inherit 是「继承」哨兵，不参与排序。
@@ -12,8 +11,7 @@ const STRICTNESS: Record<string, number> = Object.freeze({full: 0, auto: 1, edit
 
 /**
  * 归一权限档：非法 / 空值回退 inherit；旧 chat 映射为 inherit。
- * @param {unknown} raw
- * @returns {string}
+ * raw
  */
 export function normalizeScheduleScope(raw: unknown): string {
     const v = String(raw == null ? '' : raw).trim();
@@ -23,8 +21,7 @@ export function normalizeScheduleScope(raw: unknown): string {
 
 /**
  * 严格度数值：越宽越小；未知档按最严 read 处理（保守）。
- * @param {string} scope
- * @returns {number}
+ * scope
  */
 function strictnessOf(scope: string): number {
     const v = String(scope || '');
@@ -34,9 +31,8 @@ function strictnessOf(scope: string): number {
 /**
  * 取两个权限档中「更宽」的一档作为上限（数值越小越宽）。
  * inherit 视作最宽（full），因为它尚未解析——保证上限不会被 inherit 意外收紧。
- * @param {string} a
- * @param {string} b
- * @returns {string}
+ * a
+ * b
  */
 export function widerScope(a: string, b: string): string {
     const na = normalizeScheduleScope(a);
@@ -47,10 +43,10 @@ export function widerScope(a: string, b: string): string {
 
 /**
  * 计算编辑器里可选的权限档列表： inherit + 不比上限更宽的所有档。
- * @param {string} targetScope 目标会话权限（绑定会话时）；新建会话传空
- * @param {string} currentScope 创建任务时所在会话权限
- * @param {boolean} bound 是否绑定已有会话
- * @returns {string[]} 形如 ['inherit','read',...]
+ * targetScope 目标会话权限（绑定会话时）；新建会话传空
+ * currentScope 创建任务时所在会话权限
+ * bound 是否绑定已有会话
+ * 形如 ['inherit','read',...]
  */
 export function scheduleScopeOptions(targetScope: string, currentScope: string, bound: boolean): string[] {
     const cap = widerScope(bound ? targetScope : currentScope, currentScope);
@@ -67,11 +63,11 @@ export function scheduleScopeOptions(targetScope: string, currentScope: string, 
  * - inherit + 绑定会话 → 目标会话自身权限
  * - inherit + 新建会话 → 设置默认档（settingsDefaultScope）
  * - 显式档 → 直接用（编辑器已保证不越上限）
- * @param {string} taskScope 任务存的 scope
- * @param {string} targetSessionScope 目标会话权限（绑定时）
- * @param {string} settingsDefaultScope 设置里的新会话默认权限
- * @param {boolean} bound 是否绑定已有会话
- * @returns {string} 解析后的具体档（不含 inherit）
+ * taskScope 任务存的 scope
+ * targetSessionScope 目标会话权限（绑定时）
+ * settingsDefaultScope 设置里的新会话默认权限
+ * bound 是否绑定已有会话
+ * 解析后的具体档（不含 inherit）
  */
 export function resolveScheduleScope(taskScope: string, targetSessionScope: string, settingsDefaultScope: string, bound: boolean): string {
     const s = normalizeScheduleScope(taskScope);
@@ -86,8 +82,7 @@ export function resolveScheduleScope(taskScope: string, targetSessionScope: stri
 
 /**
  * 把 once 的「倒计时分钟」或「日期时间」输入解析为后端 at 字符串（本地时间）。
- * @param {{mode:'countdown'|'datetime', minutes?:number, datetime?:string, now?:Date}} input
- * @returns {{ok:true, at:string}|{ok:false, error:string}}
+ * input
  */
 export function resolveOnceAt(input: { mode: 'countdown' | 'datetime'; minutes?: number; datetime?: string; now?: Date; }): { ok: true; at: string; } | { ok: false; error: string; } {
     const now = input.now instanceof Date ? input.now : new Date();
@@ -111,9 +106,8 @@ export function resolveOnceAt(input: { mode: 'countdown' | 'datetime'; minutes?:
 /**
  * 判断 once 的现有 at 字符串应回填到「倒计时」还是「日期时间」输入。
  * 距现在 ≤ 24h 视为倒计时（取整分钟），否则日期时间。
- * @param {string} at
- * @param {Date} [now]
- * @returns {{mode:'countdown'|'datetime', minutes:number, datetime:string}}
+ * at
+ * [now]
  */
 export function splitOnceAt(at: string, now?: Date): { mode: 'countdown' | 'datetime'; minutes: number; datetime: string; } {
     const base = now instanceof Date ? now : new Date();
@@ -122,7 +116,6 @@ export function splitOnceAt(at: string, now?: Date): { mode: 'countdown' | 'date
     const diffMin = Math.round((ms - base.getTime()) / 60000);
     if (diffMin > 0 && diffMin <= 1440) {
         const d = new Date(ms);
-        /** @param {number} n */
         const pad = (n: number) => String(n).padStart(2, '0');
         return {
             mode: 'countdown',
@@ -132,7 +125,6 @@ export function splitOnceAt(at: string, now?: Date): { mode: 'countdown' | 'date
         };
     }
     const d = new Date(ms);
-    /** @param {number} n */
     const pad = (n: number) => String(n).padStart(2, '0');
     return {
         mode: 'datetime',

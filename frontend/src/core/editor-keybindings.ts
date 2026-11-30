@@ -1,4 +1,3 @@
-// @ts-check
 // editor-keybindings.js：编辑器「内部文本编辑键」的键位单一来源（显示 + 运行时共用）。
 //
 // 与 core/keybindings.ts 的分工：

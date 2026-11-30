@@ -1,4 +1,3 @@
-// @ts-check
 // session-rail.js：AI 会话消息导航滑轨。
 // 面板左缘一条可滚动的短横线列表，每项对应一轮用户消息（数据来自 session-outline 的 snapshot）。
 // hover 立即出两段式气泡（标题=用户消息，描述=助手回复预览），点击/键盘定位到该消息。

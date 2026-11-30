@@ -1,4 +1,3 @@
-// @ts-check
 // 写作模式纯函数：中文排版整理、起名器、场景分隔符。
 // 无 DOM 依赖，可独立 node 测试（参照 ai-command-rules.test.mjs 的模式）。
 

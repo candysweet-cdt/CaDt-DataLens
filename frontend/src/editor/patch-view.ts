@@ -1,4 +1,3 @@
-// @ts-check
 // .patch / .diff 的结构化补丁视图：
 // 文件卡 + hunk 高亮 + 预检状态 + 应用（整体成功 / 允许部分成功）+ 撤销。
 // 另有「只读审阅」模式（doc.patchReview）：复用同一套文件卡 / hunk 渲染，
@@ -43,7 +42,31 @@ function suggestFor(file: any) {
 }
 
 // 视图状态挂在 doc 上，切换标签页后仍能复用（不重复请求后端）
-export function patchViewState(doc: any) {
+// result 是最近一次应用/回退的结果，loadPreview 会清空，故必须是状态上的显式字段。
+interface PatchApplyResult {
+    ok?: boolean; mode?: string; applied?: number; skipped?: number; message?: string;
+    files?: any[]; unrestored?: string[]; backupDir?: string; revertId?: string;
+    [key: string]: any;
+}
+interface PatchViewState {
+    el: HTMLElement | null;
+    plan: any;
+    mode: string;
+    selected: Set<string>;
+    collapsed: Set<any>;
+    result: PatchApplyResult | null;
+    loading: boolean;
+    error: string;
+    expanded: Set<any>;
+    root: string;
+    ignoreWhitespace: boolean;
+    allowOffset: boolean;
+    review: boolean;
+    reviewNotes: any[];
+    [key: string]: any;
+}
+
+export function patchViewState(doc: any): PatchViewState {
     if (!doc.patchState) {
         doc.patchState = {
             el: null,
@@ -165,7 +188,7 @@ async function loadPreview(doc: any, ctx: any, options?: any) {
             }
             st.plan = sanitizeReviewPlan(plan);
             st.selected = new Set();
-            (st as any).result = null;
+            st.result = null;
         } catch (e) {
             st.plan = null;
             st.error = String(((e as Error)?.message) || e);
@@ -204,7 +227,7 @@ async function loadPreview(doc: any, ctx: any, options?: any) {
         st.plan = plan;
         st.root = plan.root || st.root;
         st.selected = new Set((plan.files || []).filter((f: any) => f.status === 'ok').map((f: any) => f.relPath));
-        (st as any).result = null;
+        st.result = null;
     } catch (e) {
         st.plan = null;
         st.error = String(((e as Error)?.message) || e);
@@ -383,7 +406,7 @@ function render(doc: any, ctx: any) {
         host.appendChild(el('div', 'patch-note warn', '没有可直接应用的文件：请按下方原因处理后重新预检。'));
     }
 
-    if (!plain && (st as any).result) host.appendChild(renderResult((st as any).result));
+    if (!plain && st.result) host.appendChild(renderResult(st.result));
 
     const list = el('div', 'patch-files');
     for (const file of plan.files || []) {
@@ -449,7 +472,9 @@ export function patchViewSnapshot(doc: any) {
             patchPath: (doc && doc.path) || '',
         };
     }
-    const out = {
+    const out: Record<string, any> & {
+        suggestedRoot?: string; suggestedHits?: number; suggestedNeeded?: number; result?: any;
+    } = {
         loaded: true,
         name: doc.name || '',
         patchPath: plan.patchPath || doc.path || '',
@@ -478,17 +503,17 @@ export function patchViewSnapshot(doc: any) {
         })),
     };
     if (plan.suggestedRoot) {
-        (out as any).suggestedRoot = plan.suggestedRoot;
-        (out as any).suggestedHits = plan.suggestedHits || 0;
-        (out as any).suggestedNeeded = plan.suggestedNeeded || 0;
+        out.suggestedRoot = plan.suggestedRoot;
+        out.suggestedHits = plan.suggestedHits || 0;
+        out.suggestedNeeded = plan.suggestedNeeded || 0;
     }
-    if ((st as any).result) {
-        (out as any).result = {
-            ok: !!(st as any).result.ok,
-            mode: (st as any).result.mode || '',
-            applied: (st as any).result.applied || 0,
-            skipped: (st as any).result.skipped || 0,
-            message: (st as any).result.message || '',
+    if (st.result) {
+        out.result = {
+            ok: !!st.result.ok,
+            mode: st.result.mode || '',
+            applied: st.result.applied || 0,
+            skipped: st.result.skipped || 0,
+            message: st.result.message || '',
         };
     }
     return out;
@@ -683,11 +708,11 @@ async function apply(doc: any, ctx: any) {
     const files = Array.from(st.selected);
     try {
         const result = await ctx.backend.PatchApply(st.plan.planId, files, null, st.mode);
-        (st as any).result = result;
+        st.result = result;
         if (result && result.applied > 0) ctx.notifyChanged(files);
         // 完整重检一次：应用后索引里已有记录，能找回补丁 ID 让「撤销」可用
         await loadPreview(doc, ctx, {root});
-        (st as any).result = result;
+        st.result = result;
         st.plan = st.plan;
         render(doc, ctx);
     } catch (e) {

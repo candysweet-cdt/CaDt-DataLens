@@ -87,8 +87,8 @@ test('接线链完整：split-preview → editor-groups → main → 右键菜�
     assert.match(sp, /toggleImageInfo,\n\s*applyImageZoom,/);
     // editor-groups 转发（函数 + return 清单 + menusDeps）
     const groups = read('src/editor/editor-groups.ts');
-    assert.match(groups, /const toggleImageInfo = \(\.\.\.a: any\[\]\) => \(splitPreview\.toggleImageInfo as any\)\(\.\.\.a\);/);
-    assert.match(groups, /menusDeps\.toggleImageInfo = \(\.\.\.a: any\[\]\) => \(splitPreview\.toggleImageInfo as any\)\(\.\.\.a\);/);
+    assert.match(groups, /const toggleImageInfo = \(\.\.\.a: Parameters<typeof splitPreview\.toggleImageInfo>\) => splitPreview\.toggleImageInfo\(\.\.\.a\);/);
+    assert.match(groups, /menusDeps\.toggleImageInfo = \(\.\.\.a: Parameters<typeof splitPreview\.toggleImageInfo>\) => splitPreview\.toggleImageInfo\(\.\.\.a\);/);
     assert.match(groups, /showImageMenu, toggleImageInfo,/);
     // main.js 解构 + editorMenus deps
     const main = read('src/main.js');

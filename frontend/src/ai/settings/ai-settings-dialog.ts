@@ -1,4 +1,3 @@
-// @ts-check
 // ai-settings-dialog.ts：AI 设置页的壳——ctx 解包装、状态条与表单禁用、整页/聊天设置刷新、
 // 以及 640 行的 bindSettingsPane 事件绑定器。权限 / 偏好 / 模型 / 导入导出四个子域已拆到同目录兄弟模块，
 // 它们与宿主共享同一个 ctx，宿主函数经 extras 注入（不反向 import 本文件）。
@@ -1182,10 +1181,10 @@ export function createAISettingsDialog(ctx: any) {
                 return;
             }
             const rules = emptyPermissionRules();
-            for (const kind of Object.keys(rules)) {
-                (rules as any)[kind].allow = (allow.rules as any)[kind].allow;
-                (rules as any)[kind].ask = (ask.rules as any)[kind].ask;
-                (rules as any)[kind].deny = (deny.rules as any)[kind].deny;
+            for (const kind of Object.keys(rules) as Array<keyof typeof rules>) {
+                rules[kind].allow = allow.rules[kind].allow;
+                rules[kind].ask = ask.rules[kind].ask;
+                rules[kind].deny = deny.rules[kind].deny;
             }
             permMod.enqueueProjectRulesMutation(() => permMod.saveProjectRules(rules)).then(() => {
                 setSettingsStatus('项目权限规则已保存（' + countPermissionRules(rules) + ' 条）', 'ok');
@@ -1423,19 +1422,17 @@ export function createAISettingsDialog(ctx: any) {
     // 额度查询配置弹窗在 model 之前建：卡片入口按钮要它的 openUsageConfigDialog；
     // 查询管线（testUsageConfig / sweep）在 ai-panel 构造，经 ctx.usageQuota 惰性触达。
     const usageMod = createAIUsageConfigDialog(ctx, {
-        setSettingsStatus,
         refreshSettingsPane,
         renderModelList: () => modelMod.renderModelList(),
         onUsageQuotaUpdated: ctx.onUsageQuotaUpdated,
         testUsageConfig: (profile: any, draft: any) => ctx.usageQuota().testConfig(profile, draft),
         // OAuth 额度模板的登录/状态/登出绑定（通用引擎，provider 参数化）
-        oauth: ({
-            providers: (() => backend.AIOAuthQuotaProviders ? backend.AIOAuthQuotaProviders() : []) as any,
-            login: (id: any, user: any, pass: any) => backend.AIOAuthQuotaLogin(id, user, pass),
-            status: (id: any) => backend.AIOAuthQuotaStatus(id),
-            logout: (id: any) => backend.AIOAuthQuotaLogout(id),
-        }) as any,
-    } as any);
+        oauth: {
+            login: (id: unknown, user: string, pass: string) => backend.AIOAuthQuotaLogin(String(id), user, pass) as Promise<{ok?: boolean; username?: string; error?: string}>,
+            status: (id: unknown) => backend.AIOAuthQuotaStatus(String(id)) as Promise<{error?: string; loggedIn?: boolean; username?: string; canRenew?: boolean; expiresAt?: number}>,
+            logout: (id: unknown) => backend.AIOAuthQuotaLogout(String(id)),
+        },
+    });
     const modelMod = createAIModelSettings(ctx, {
         setSettingsStatus,
         refreshSettingsPane,

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-mcp.js：MCP 客户端前端逻辑层——工具注册表（整代快照替换）、MCP 工具 → 工具定义转换、
 // tools/call 转发。设置页 UI 在 ai-mcp-settings.js；Go 侧世代/重连在 mcp_manager.go。
 // 硬约束（§5.4）：registry 只被整代快照替换，绝不增量合并——「要么全有要么全无」。

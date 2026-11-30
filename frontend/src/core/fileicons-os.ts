@@ -1,4 +1,3 @@
-// @ts-check
 // 文件图标集：来自 vscode-icons（MIT License）https://github.com/vscode-icons/vscode-icons
 // 本文件由脚本生成，请勿手工编辑；未命中的扩展自动回退到文字缩写+底板主题。
 export const OS_ICONS = {

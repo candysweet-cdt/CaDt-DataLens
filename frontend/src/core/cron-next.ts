@@ -1,4 +1,3 @@
-// @ts-check
 // cron-next.js：5 字段 cron（分 时 日 月 周）的解析与下次执行时间——与 internal/aischedule 的
 // aiParseCronSpec / aiCronMatchDate / aiCronNextAfter **同一语义**（工具箱「Cron 下次执行」
 // 与 AI 定时任务的表达式口径必须一致，两边测试互为镜像）：

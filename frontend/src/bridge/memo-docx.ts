@@ -1,4 +1,3 @@
-// @ts-check
 // memo-docx.js：快捷便签的 Word 原生 .docx 生成——纯模块（DOMParser 遍历 + OOXML 直排 +
 // store-mode ZIP），零第三方依赖。图片按 PNG IHDR 实际尺寸等比内嵌为 w:drawing（EMU 换算，
 // 超页宽自动缩）；PNG 本身已压缩，ZIP 用 store 模式（手写 CRC32）不损体积。

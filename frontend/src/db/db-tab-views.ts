@@ -1,4 +1,3 @@
-// @ts-check
 // db-tab-views.js：数据库的独立虚拟标签页——数据表网格（每表一个）与 SQL 控制台（每会话一个）。
 // 由原 db-tab.js 三栏布局演进（方案 §11.8）：侧栏会话树承接对象浏览后，双击表直接全宽开标签页。
 // 会话经 db-sessions.js 共享：关标签页只关视图不断会话；会话失效/断开时面板给出重连入口。
@@ -6,7 +5,7 @@
 import {iconSvg} from '../core/icons.ts';
 import {createTextarea} from '../core/form-controls.ts';
 import {createDbQueryEditor} from './db-query-editor.ts';
-import {createDbTablePane} from './db-table-grid.js';
+import {createDbTablePane} from './db-table-grid.ts';
 import {createDbRedisKeyPane} from './db-redis-view.ts';
 import {kindLabel} from './db-model.ts';
 import {isPluginDbKind, pluginDbDriverOf} from './db-plugin.ts';
@@ -399,7 +398,7 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
         clearBtn.addEventListener('click', hideOut);
 
         // 宿主切视图 / 关标签时调用：置位后迟到的响应一律丢弃，不再写已脱离 DOM 的容器
-        (wrap as any).__destroy = () => {
+        (wrap as HTMLElement & { __destroy?: () => void }).__destroy = () => {
             destroyed = true;
             pending = null;
             querySeq++;

@@ -1,16 +1,34 @@
-// @ts-check
 // plugin-command-runner.js：插件命令统一执行器（写回契约）。
 // 从 main.js 拆出（组合根「只减不增」）：run(env) 返回写回意图时，经宿主注入的 editor 能力
 // 走编辑器既有通道替换——脏标记 / undo / 只读判定都在宿主手里，插件碰不到 doc 本体。
 import {parseCommandWriteback, writebackNeedsEditor} from './plugin-command-writeback.ts';
 
+type PluginCommandLike = { run: (env: unknown) => unknown | Promise<unknown>; pluginId?: string; pluginName?: string; };
+type RunnerEditorLike = {
+    aceEditor?: {
+        session: { replace: (range: unknown, text: string) => void };
+        getSelectionRange: () => unknown;
+        insert: (text: string) => void;
+    } | null;
+};
+type PluginCommandRunnerDeps = {
+    buildEnv: (cmd: PluginCommandLike) => unknown;
+    flash: (msg: string, error?: boolean) => void;
+    openVirtualDoc?: (name: string, text: string) => void;
+    editor: () => RunnerEditorLike | null | undefined;
+    mode: () => string;
+    file: () => unknown;
+    settings: () => unknown;
+    isDocReadOnly?: (doc: unknown, settings: unknown) => boolean;
+    markDocDirty?: (doc: unknown) => void;
+    updateStatus?: () => void;
+};
+
 /**
  * deps 全部传函数/值：buildEnv(cmd)（构造命令 ctx）/ flash / openVirtualDoc / editor() /
  * mode() / file() / settings() / isDocReadOnly / markDocDirty / updateStatus。
- * @param {any} deps
- * @returns {(cmd: any) => Promise<void>}
  */
-export function createPluginCommandRunner(deps: any): (cmd: any) => Promise<void> {
+export function createPluginCommandRunner(deps: PluginCommandRunnerDeps): (cmd: PluginCommandLike) => Promise<void> {
     return async function runPluginCommand(cmd) {
         let result;
         try {
@@ -22,7 +40,7 @@ export function createPluginCommandRunner(deps: any): (cmd: any) => Promise<void
         const intent = parseCommandWriteback(result);
         if (intent.kind === 'none') return;
         if (intent.kind === 'openVirtualDoc') {
-            if (typeof deps.openVirtualDoc === 'function') deps.openVirtualDoc(intent.name, intent.text);
+            if (typeof deps.openVirtualDoc === 'function') deps.openVirtualDoc(intent.name || '', intent.text || '');
             return;
         }
         if (!writebackNeedsEditor(intent)) return;
@@ -40,9 +58,9 @@ export function createPluginCommandRunner(deps: any): (cmd: any) => Promise<void
         }
         try {
             if (intent.kind === 'replaceSelection') {
-                ace.session.replace(ace.getSelectionRange(), intent.text);
+                ace.session.replace(ace.getSelectionRange(), intent.text || '');
             } else {
-                ace.insert(intent.text);
+                ace.insert(intent.text || '');
             }
             if (file && deps.markDocDirty) deps.markDocDirty(file);
             if (deps.updateStatus) deps.updateStatus();

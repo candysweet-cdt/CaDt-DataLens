@@ -1,4 +1,3 @@
-// @ts-check
 // ai-agent-preset-registry.js：Agent Preset 运行时注册表 + 宿主内置 preset（§4 / §10.4）。
 //
 // 注册表是唯一的运行时入口：插件经 cadt.registerAgentPreset 声明业务角色（写作插件的
@@ -69,7 +68,7 @@ const HOST_PRESETS = [
 const PRESET_ID_RULE = /^[a-z0-9][a-z0-9._:-]*$/i;
 
 
-const registry: Map<string, { owner: string; preset: object; }> = new Map();
+const registry: Map<string, { owner: string; preset: ReturnType<typeof normalizeAgentPreset>; }> = new Map();
 
 function initHostPresets() {
     for (const raw of HOST_PRESETS) {
@@ -97,8 +96,8 @@ export function subagentProjectableToolNames() {
  * 注册一份 preset。结构性非法直接抛错（id / owner）；能力面的非法声明
  * （danger-full-access、未知工具名）在派单合成时拒绝（§4.2 的「派单时失败」口径），
  * 这里不拦——插件可以先注册、派单时才暴露问题，错误信息会带 preset id。
- * @param {object} raw 声明（normalizeAgentPreset 的输入形状 + fs/delegation/execution/interaction）
- * @param {string} owner 注册者（插件 id；宿主内置不走这里）
+ * raw 声明（normalizeAgentPreset 的输入形状 + fs/delegation/execution/interaction）
+ * owner 注册者（插件 id；宿主内置不走这里）
  */
 export function registerAgentPreset(raw: object, owner: string) {
     const ownerText = String(owner == null ? '' : owner).trim();
@@ -111,7 +110,7 @@ export function registerAgentPreset(raw: object, owner: string) {
     const preset = normalizeAgentPreset(raw);
     const id = String(preset.id || '').trim();
     if (!id || id.length > PRESET_NAME_MAX || !PRESET_ID_RULE.test(id)) {
-        throw new Error('agent preset id 无效：' + JSON.stringify(raw && (raw as any).id) + '（点分命名空间，如 webnovel.drafting）');
+        throw new Error('agent preset id 无效：' + JSON.stringify(id) + '（点分命名空间，如 webnovel.drafting）');
     }
     // host.* 是宿主可信命名空间（模型与文档按前缀判定归属）：插件不得占用，
     // 否则「host. 前缀 = 宿主内置」的语义被稀释（能力判定仍按 owner，这里是身份语义）。

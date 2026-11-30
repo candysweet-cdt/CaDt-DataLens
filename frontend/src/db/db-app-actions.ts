@@ -1,4 +1,3 @@
-// @ts-check
 // db-app-actions.js：app_control 的数据库动作——AI 代配数据库连接的入口。
 //
 // 四个动作（动作目录见 core/app-action-catalog.ts；三处对账守卫 ai-app-actions.test.mjs）：
@@ -13,7 +12,19 @@
 import {removeAllWorkspaceDbRefs, syncWorkspaceDbRef} from './db-registry.ts';
 import {buildActionApprovalSpec} from '../ai/security/ai-action-specs.ts';
 
-export function createDbAppActions(deps: any) {
+type DbAppActionsDeps = {
+    backend: {
+        DBSaveConnection: (cfg: unknown, password: unknown) => Promise<Record<string, any>>;
+        DBListConnections: () => Promise<Array<Record<string, any>>>;
+        DBDeleteConnection: (id: string) => Promise<unknown>;
+        DBTestConnection: (cfg: unknown, password: unknown) => Promise<unknown>;
+        [key: string]: (...args: any[]) => Promise<any>;
+    };
+    settings: Record<string, unknown>;
+    persistSettingsLight: () => void;
+    workspaceFolder: string;
+};
+export function createDbAppActions(deps: DbAppActionsDeps) {
     // deps：{backend, settings（活对象）, persistSettingsLight, workspaceFolder（字符串 getter）}
 
     async function saveAndSync(cfg: any, password: any, addToWorkspace: any) {

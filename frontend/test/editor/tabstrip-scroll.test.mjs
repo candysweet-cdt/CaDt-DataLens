@@ -225,7 +225,7 @@ test('activate_tab 支持 id 优先定位，并按 id 精确 reveal', () => {
 test('appActionDocInfo 暴露 id，appActionResolveDoc 支持 {id} 精确定位', () => {
     // 这两个函数缩进在 createAppActionContext 内部，sliceTopFunction 按顶层 0 缩进切分
     // 会切到文件末尾，故直接对全文做唯一性断言。
-    assert.ok(/const info = \{id: doc\.id,/.test(ctxSrc),
+    assert.ok(/const info: \{ id: any;/.test(ctxSrc),
         'appActionDocInfo 必须在返回对象里带 id（get_state.tabs 据此定位）');
     assert.ok(/typeof ref === 'object' && ref\.id != null/.test(ctxSrc),
         '必须识别对象形式的 {id} 引用');

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-image-policy.js：AI 图片三层限制的前端消费端——投影拉取 + 两层准入纯函数。
 //
 // 数值的单一真源在 Go 的 internal/aiimagepolicy（经 Wails 绑定 AIImageLimits 投影过来），
@@ -56,12 +55,10 @@ const SOURCE_EXTRA_MEDIA_TYPES = ['image/bmp', 'image/svg+xml', 'image/jpg', 'im
 
 // 把后端投影归一化成前端可用的形状：缺字段回落到默认值，mediaTypes 保证是数组。
 // 远端/绑定返回 null 或字段残缺都不能让前端拿到 undefined 阈值（会导致比较恒 false）。
-/** @param {unknown} raw @returns {ImageLimits} */
 export function normalizeImageLimits(raw: unknown): ImageLimits {
     const base = DEFAULT_IMAGE_LIMITS;
     if (!raw || typeof raw !== 'object') return  (base) as (ImageLimits);
     const rec =  (raw) as (Record<string, unknown>);
-    /** @param {string} key @returns {number} */
     const pick = (key: string): number => {
         const value = Number(rec[key]);
         return Number.isFinite(value) && value > 0 ? value :  (base[key]) as (number);
@@ -84,7 +81,6 @@ export function normalizeImageLimits(raw: unknown): ImageLimits {
 
 // 投影仓库：load() 拉一次，get() 供各处读取。绑定缺失不是错误——静默用默认值。
 // 与 dsh「投影键缺席 = 不预检」的差别：这里改用内置快照兜底，因为 CaDt 的阈值恒有值。
-/** @param {{backend?: import('../../types/backend').Backend}} [deps] */
 export function createImagePolicyStore(deps?: { backend?: import('../../types/backend').Backend; }) {
     // 绑定缺失不是错误：收窄成 Partial，缺方法时静默用默认值
     const backend =  (deps && deps.backend ? deps.backend : {}) as (Partial<import('../../types/backend').Backend>);
@@ -120,7 +116,6 @@ export function createImagePolicyStore(deps?: { backend?: import('../../types/ba
     };
 }
 
-/** @param {unknown} saved @returns {number} */
 function bytesOf(saved: unknown): number {
     const src =  (saved) as ({ data?: unknown; } | null | undefined);
     const data = src && src.data;
@@ -131,7 +126,6 @@ function bytesOf(saved: unknown): number {
 // existing 为当前已附加的图片（已归一化的载荷，用它取源字节不现实——这里只数张数），
 // incoming 为待加入的原始文件（{size, type}），按文件名/大小/类型判断。
 // 返回 {ok:true} 或 {ok:false, code, reason}。
-/** @param {ImageLimits | null | undefined} limits @param {unknown} existingImages @param {unknown} incoming @returns {{ok: boolean, code?: string, reason?: string}} */
 export function checkSourceBatch(limits: ImageLimits | null | undefined, existingImages: unknown, incoming: unknown): { ok: boolean; code?: string; reason?: string; } {
     const list =  (limits || DEFAULT_IMAGE_LIMITS) as (ImageLimits);
     const current = Array.isArray(existingImages) ? existingImages.length : 0;
@@ -180,7 +174,6 @@ export function checkSourceBatch(limits: ImageLimits | null | undefined, existin
 
 // 请求预算层校验：图片已归一化成 {mime, data(base64), bytes...}，在组装请求前调用。
 // 单张超归一化上限、合计超请求预算是两条独立红线（与 Go ValidateBatch 同序）。
-/** @param {ImageLimits | null | undefined} limits @param {unknown} images @returns {{ok: boolean, code?: string, reason?: string}} */
 export function checkRequestBudget(limits: ImageLimits | null | undefined, images: unknown): { ok: boolean; code?: string; reason?: string; } {
     const list =  (limits || DEFAULT_IMAGE_LIMITS) as (ImageLimits);
     const items = Array.isArray(images) ? images : [];

@@ -1,4 +1,3 @@
-// @ts-check
 // model-catalog.js：模型配置表——「模型 ID → 窗口 / 能力 / 推理支持」的单一来源。
 // 内置一份快照随 exe 走；远端（cadt-datalens-data/model-catalog 的 catalog.json）可在设置页手动同步，
 // 或超过 CATALOG_STALE_MS 后启动静默同步。合并规则：远端同 ID 覆盖内置、远端多出的追加；
@@ -495,9 +494,20 @@ export function catalogSupport(catalog: any, modelId: any, field: any) {
 // 后端契约（见 ai_catalog.go）：
 //   AIModelCatalogCached() → {text, fetchedAt}（无缓存时 text 为空）
 //   AIModelCatalogSync(url) → {text, fetchedAt}（失败抛错）
-export function createModelCatalogStore(deps: any) {
+type ModelCatalogDeps = {
+    backend?: {
+        GetDataSource?: () => Promise<unknown>;
+        AIModelCatalogCached?: () => Promise<{text?: string; fetchedAt?: number} | null | undefined>;
+        AIModelCatalogSync?: (url: string) => Promise<{text?: string; fetchedAt?: number} | null | undefined>;
+    } | null;
+    getSettings?: () => {aiCatalogURL?: string; aiCatalogAutoSync?: boolean};
+    now?: () => number;
+};
+
+export function createModelCatalogStore(deps: ModelCatalogDeps) {
     const backend = deps.backend || {};
-    const getSettings = typeof deps.getSettings === 'function' ? deps.getSettings : () => ({});
+    const getSettings: () => {aiCatalogURL?: string; aiCatalogAutoSync?: boolean} =
+        typeof deps.getSettings === 'function' ? deps.getSettings : () => ({});
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
 
     let remote: any = null;      // 归一化后的远端表
@@ -565,20 +575,21 @@ export function createModelCatalogStore(deps: any) {
     async function sync(options: any) {
         const silent = !!(options && options.silent);
         if (syncing) return syncing;
-        if (typeof backend.AIModelCatalogSync !== 'function') {
+        const doSync = backend.AIModelCatalogSync;
+        if (typeof doSync !== 'function') {
             return {ok: false, error: '当前版本不支持同步'};
         }
         syncing = (async () => {
             try {
                 await refreshSource();
-                const result = await backend.AIModelCatalogSync(url());
+                const result = await doSync.call(backend, url());
                 if (!result || !result.text) throw new Error('返回内容为空');
                 if (!adopt(result.text, result.fetchedAt)) throw new Error('返回内容不是合法的模型配置表');
                 loaded = true;
                 return {ok: true, version: remote.version, count: merged().models.length};
             } catch (e) {
                 if (!silent) throw e;
-                return {ok: false, error: ((e as any)?.message) || String(e)};
+                return {ok: false, error: ((e as Error)?.message) || String(e)};
             } finally {
                 syncing = null;
             }

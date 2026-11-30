@@ -1,4 +1,3 @@
-// @ts-check
 // 会话大纲数据层：把当前 AI 会话的用户消息压成定位项（buildSessionOutlineItems），
 // 供 AI 面板的会话滑轨（session-rail.js）渲染刻度与气泡。渲染/跳转已随「会话结构」来源
 // 下线，本模块只保留纯数据函数与定位条控制器（snapshot / 视口判定 / jumpTo）。
@@ -33,7 +32,6 @@ type SessionOutlineItem = {
 };
 
 // 单行预览：把换行、连续空白压成空格，避免行高被撑开
-/** @param {unknown} text @returns {string} */
 function oneLine(text: unknown): string {
     const s = String(text || '').replace(/\s+/g, ' ').trim();
     if (s.length <= MAX_TEXT) return s;
@@ -44,7 +42,6 @@ function oneLine(text: unknown): string {
 // 是用户主动发起的一轮，与亲手键入的消息一样计入滑轨。所有快捷操作发送时 app.kind='git'
 // （见 ai-git-ui.js），旧会话的「维护文件大纲」是 kind='outline'；label 前缀作兜底兼容。
 // 定时任务（schedule）、截图（browser/read-image）、信箱通知等其余应用消息不算一轮。
-/** @param {SessionOutlineMsg | null | undefined} message @returns {boolean} */
 export function isShortcutMessage(message: SessionOutlineMsg | null | undefined): boolean {
     if (!message || message.role !== 'user') return false;
     const app = message.app;
@@ -59,12 +56,10 @@ export function isShortcutMessage(message: SessionOutlineMsg | null | undefined)
 // 遇到下一条真正的用户轮次（含插话 steer）即停——避免把下一轮的回复错配到本轮；
 // 找到第一条有效 assistant 就取 content 正文，压成一行并截断（与用户预览同款口径）。
 // 末尾待回复（无后续助手）返回空串。纯函数，配 session-outline.test.mjs 表驱动测试。
-/** @param {ReadonlyArray<SessionOutlineMsg | null | undefined>} messages @param {unknown} userIndex @returns {string} */
 export function assistantPreviewAfter(messages: ReadonlyArray<SessionOutlineMsg | null | undefined>, userIndex: unknown): string {
     const list = Array.isArray(messages) ? messages : [];
     const from = Number(userIndex);
     if (!Number.isFinite(from) || from < 0) return '';
-    /** @param {SessionOutlineMsg | null | undefined} m */
     const isInjected = (m: SessionOutlineMsg | null | undefined) => !!(m && (m.systemNote || m.silent || m.app || m.kind === 'model-switch'));
     for (let i = Math.floor(from) + 1; i < list.length; i += 1) {
         const m = list[i];
@@ -83,7 +78,6 @@ export function assistantPreviewAfter(messages: ReadonlyArray<SessionOutlineMsg 
 // 同样要剥掉只留用户真正说的话（与气泡渲染/编辑重发口径一致），否则整行变成标记原文。
 // 只有环境块和引用、没有正文也没有图片/视频的纯注入消息没有可定位的内容，不占行。
 // options.max 限制最多返回多少条（保留最近的），返回里带 total / truncated。
-/** @param {ReadonlyArray<SessionOutlineMsg | null | undefined>} messages @param {{max?: unknown} | null | undefined} [options] @returns {{total: number, truncated: boolean, items: SessionOutlineItem[]}} */
 export function buildSessionOutlineItems(messages: ReadonlyArray<SessionOutlineMsg | null | undefined>, options?: { max?: unknown; } | null | undefined): { total: number; truncated: boolean; items: SessionOutlineItem[]; } {
     const opts = options || {};
     const max = Number(opts.max) > 0 ? Math.round(Number(opts.max)) : MAX_ITEMS;
@@ -139,7 +133,6 @@ type SessionOutlineCtx = {
     onActiveChange?: (index: number) => void;
 };
 
-/** @param {SessionOutlineCtx} ctx */
 export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     const el = ctx.el;
     const currentSession = ctx.currentSession;
@@ -158,7 +151,6 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     let frame = 0;
     let timer = 0;
 
-    /** @returns {{sessionId: string, total?: number, truncated?: boolean, items: SessionOutlineItem[], activeIndex: number}} */
     function snapshot() {
         const session = currentSession();
         if (!session) return {sessionId: '', items: [], activeIndex: -1};
@@ -186,7 +178,6 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
             .filter((node) => valid.has(Number(node.dataset.aiIdx)));
         if (!nodes.length) return -1;
         const top = el.messages.getBoundingClientRect().top;
-        /** @param {HTMLElement} node */
         const pick = (node: HTMLElement) => {
             const idx = Number(node.dataset.aiIdx);
             return Number.isFinite(idx) ? idx : -1;
@@ -221,7 +212,6 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     }
 
     // 跳到某一轮用户消息：目标在窗口之外时先把更早的消息放进来
-    /** @param {unknown} index @returns {boolean} */
     function jumpTo(index: unknown): boolean {
         const session = currentSession();
         const idx = Math.round(Number(index));

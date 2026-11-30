@@ -1,4 +1,3 @@
-// @ts-check
 // git 浅集成：状态缓存、徽标、最近提交/文件历史/diff、回滚。
 // 从 bridge-ui.js 拆出；gitStateCache、gitGroupCollapsed 与 gitUncheckedFiles 是跨模块共享的活引用（原地变更，非快照）。
 

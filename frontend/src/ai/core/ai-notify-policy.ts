@@ -1,4 +1,3 @@
-// @ts-check
 // ai-notify-policy.js：通知各通道的投放策略（纯函数，测试直接导入）。
 //
 // 通道各有各的前提，别混成一个「开不开」开关（2026-11-16 作者定稿，2026-11-17 改消息中心口径）：
@@ -16,7 +15,6 @@
 //   foreground   本进程有窗口在前台
 //   viewingOther 这条通知的会话不是当前正在看的（面板关着也算 true）
 //   completion   这是「任务完成」类通知（不记消息中心、不弹应用内 toast，只可能落系统卡片 / 任务栏闪烁）
-/** @param {{inApp?: boolean, system?: boolean, foreground?: boolean, viewingOther?: boolean, completion?: boolean} | null} [input] @returns {{centerRecord: boolean, systemToast: boolean, inAppToast: boolean, taskbarFlash: boolean}} */
 export function desktopNotifyTargets(input?: { inApp?: boolean; system?: boolean; foreground?: boolean; viewingOther?: boolean; completion?: boolean; } | null): { centerRecord: boolean; systemToast: boolean; inAppToast: boolean; taskbarFlash: boolean; } {
     const cfg = input || {};
     const background = cfg.foreground !== true;
@@ -35,14 +33,12 @@ export function desktopNotifyTargets(input?: { inApp?: boolean; system?: boolean
 }
 
 // 系统通知的激活参数（payload）：随通知下发、点击后原样回到前端，格式 "k=v&k2=v2"。
-/** @param {string | null | undefined} [sessionId] @returns {string} */
 export function buildNotifyActivationPayload(sessionId?: string | null | undefined): string {
     const id = String(sessionId || '').trim();
     return id ? 'ai-session=' + encodeURIComponent(id) : '';
 }
 
 // 解析激活参数：目前只认 ai-session=<id>；空参数 / 未知键返回 null（点击只拉窗口，不跳转）。
-/** @param {unknown} payload @returns {{sessionId: string} | null} */
 export function parseNotifyActivationPayload(payload: unknown): { sessionId: string; } | null {
     const raw = String(payload || '').trim();
     if (!raw) return null;

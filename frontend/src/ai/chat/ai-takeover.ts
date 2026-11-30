@@ -1,4 +1,3 @@
-// @ts-check
 // ai-takeover.js：输入区接管卡宿主（工具审批 / 系统接管 / 计划批准 + 分发器与计数徽标折叠）。
 // 从 ai-panel.js 拆出（structure-cleanup 阶段 3）；phase3 A2 再拆同域兄弟模块 ai-patch-card.js /
 // ai-ask-cards.js（ctx 同源直传、宿主符号经 extras 注入），函数体逐字搬移。
@@ -159,7 +158,7 @@ export function createAITakeover(ctx: any) {
     const actionApprovalCard = createAIActionApprovalCard(ctx, {
         updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args),
     });
-    const renderActionTakeover = (...args: any[]) => (actionApprovalCard.renderActionTakeover as any)(...args);
+    const renderActionTakeover: typeof actionApprovalCard.renderActionTakeover = (...args) => actionApprovalCard.renderActionTakeover(...args);
     // 编排计划审批：卡片主体由 orchestration 域注入（record.mount），这里只提供
     // 与 submit_plan 同款的接管外壳、折叠细条与结算通道。
     const getOrchestrationApproval = typeof ctx.getOrchestrationApproval === 'function'
@@ -170,9 +169,9 @@ export function createAITakeover(ctx: any) {
     const requestPatchApproval = (...args: any[]) => patchCards.requestPatchApproval(...args);
     const renderPatchTakeover = (...args: any[]) => patchCards.renderPatchTakeover(...args);
     const renderPatchApprovalBody = (...args: any[]) => patchCards.renderPatchApprovalBody(...args);
-    const askTakeoverKey = (...args: any[]) => (askCards.askTakeoverKey as any)(...args);
-    const renderEnvAskTakeover = (...args: any[]) => (askCards.renderEnvAskTakeover as any)(...args);
-    const renderAskTakeover = (...args: any[]) => (askCards.renderAskTakeover as any)(...args);
+    const askTakeoverKey: typeof askCards.askTakeoverKey = (...args) => askCards.askTakeoverKey(...args);
+    const renderEnvAskTakeover: typeof askCards.renderEnvAskTakeover = (...args) => askCards.renderEnvAskTakeover(...args);
+    const renderAskTakeover: typeof askCards.renderAskTakeover = (...args) => askCards.renderAskTakeover(...args);
 
     function renderApprovalTakeover(entry: any) {
         if (entry && entry.approval && entry.approval.kind === 'orchestration') {

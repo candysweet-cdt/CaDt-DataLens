@@ -1,4 +1,3 @@
-// @ts-check
 // editor-menus.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 编辑器右键菜单：选区采集、全选/查找/折叠项、编辑器菜单与空白处菜单、
 // 右键菜单初始化（含选中文本时的 AI 联动入口与阅读模式控制器创建）。
@@ -10,7 +9,59 @@ import {scratchExtFromName} from '../core/scratch.ts';
 import {renderCodeShot, planCodeShot} from '../core/code-shot.ts';
 import {copyImageBlobToClipboard} from '../core/image-clipboard.ts';
 
-export function createEditorMenus(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface EditorMenusDeps {
+    aiEditorReferenceMenuItems: any;
+    applySettings: any;
+    backend: any;
+    boundWorkspaceFolder: any;
+    canCopyJsonPath: any;
+    clearCurrentDocBookmarks: any;
+    closeFolder: any;
+    closeReadingForEditor: any;
+    copyJsonPath: any;
+    copyText: any;
+    createContextMenu: any;
+    createPalette: any;
+    createReadingMode: any;
+    createScratchFile: any;
+    ctxMenu: any;
+    currentMode: any;
+    defaultFolderDir: any;
+    docs: any;
+    editor: any;
+    els: any;
+    file: any;
+    flash: any;
+    formatDocument: any;
+    isDialogOpen: any;
+    jumpToPosition: any;
+    newDocument: any;
+    openBookmarkList: any;
+    openDialog: any;
+    openFindBar: any;
+    openFolderDialog: any;
+    openLivePreview: any;
+    openPath: any;
+    openSettings: any;
+    palette: any;
+    paletteActions: any;
+    pickPreviewKind: any;
+    pluginEditorMenuItems: any;
+    readingMode: any;
+    requestReload: any;
+    runController: any;
+    settings: any;
+    showImageMenu: any;
+    showInFolder: any;
+    showMdPreviewMenu: any;
+    showSvgMenu: any;
+    textArea: any;
+    toggleBookmark: any;
+    workspaceFolder: any;
+}
+
+export function createEditorMenus(deps: EditorMenusDeps) {
 
 function selectedText() {
     if (!deps.editor) return '';
@@ -106,7 +157,7 @@ function codeShotInfo() {
         range: ace.getSelectionRange ? ace.getSelectionRange() : null,
         hasSelection: !!selected,
         lineCount: session.getLength(),
-    } as any);
+    });
     return {ace, selected, plan};
 }
 

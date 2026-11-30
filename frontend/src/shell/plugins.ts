@@ -1,4 +1,3 @@
-// @ts-check
 // 插件运行时：加载插件 JS、提供 cadt.* API、管理格式/命令/主题的注册生命周期。
 // 与 main.js 通过 initPluginRuntime(hooks) 单向注入，避免循环依赖。
 import {registerPluginFormat, unregisterAllPluginFormats} from '../core/formats.ts';
@@ -504,17 +503,17 @@ async function reloadPlugins(backend?: any) {
     // 依赖声明（S7）：manifest 的 dependencies 决定执行顺序——被依赖者先执行，否则它
     // 提供的服务在对方 apply 时还不存在，inject 只能等超时。排序失败（循环 / 缺依赖）
     // 记一条错误并把该插件跳过，不阻断其余插件。
-    const ordered = orderByDependencies(sources, errors);
+    const ordered = orderByDependencies(sources, errors) as Array<{ id: string; name?: string; dir?: string; code?: string }>;
     for (const source of ordered) {
         try {
-            const api = apiFor({id: source.id, name: source.name, dir: (source as any).dir || ''});
+            const api = apiFor({id: source.id, name: source.name, dir: source.dir || ''});
             // Cordis 风格：插件可以 `return {apply(ctx)}`、`module.exports = {apply(ctx)}`，
             // 也可以继续用纯脚本式的 cadt.xxx() 直接注册（老插件零改动）。三种写法可共存。
             // module / exports 是给 CommonJS 写法准备的薄壳：没有它，插件里写 module.exports
             // 会直接 ReferenceError（真踩过）。
             const moduleShim = {exports: {}};
             const returned = new Function('cadt', 'module', 'exports',
-                `"use strict";\n${(source as any).code || ''}`)(api, moduleShim, moduleShim.exports);
+                `"use strict";\n${source.code || ''}`)(api, moduleShim, moduleShim.exports);
             const exported = returned || moduleShim.exports;
             if (exported && typeof exported.apply === 'function') {
                 const applied = exported.apply(api);

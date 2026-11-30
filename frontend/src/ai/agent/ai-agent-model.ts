@@ -1,4 +1,3 @@
-// @ts-check
 // ai-agent-model.js：智能体（群聊成员）数据层——归一化、名字校验/去重、modelRef 解析
 // 与能力快照。纯函数无 DOM，可单测；方案见 docs/finished-plans/ai-group-chat.md §6.1。
 // 智能体存 ai-config.json 的 agents[]；删除不级联（群内显示「已删除成员」）。
@@ -87,18 +86,16 @@ type AgentRawLike = {
     updatedAt?: unknown;
 };
 
-/** @param {unknown} value @param {number} max @returns {string} */
 function clampText(value: unknown, max: number): string {
     return String(value == null ? '' : value).slice(0, max);
 }
 
-/** @param {unknown} raw @returns {string} */
 export function normalizeAgentName(raw: unknown): string {
     return String(raw == null ? '' : raw).normalize('NFC').trim();
 }
 
 // 名字合法性：'' = 合法，否则返回错误文案。唯一性按 NFC + 小写比较（§6.1）。
-/** @param {unknown} name @param {AgentModelLike[] | null | undefined} agents @param {string} excludeId @returns {string} '' = 合法 */
+/** name agents excludeId '' = 合法 */
 export function agentNameError(name: unknown, agents: AgentModelLike[] | null | undefined, excludeId: string): string {
     const trimmed = normalizeAgentName(name);
     if (!trimmed) return '名字不能为空';
@@ -115,20 +112,18 @@ export function agentNameError(name: unknown, agents: AgentModelLike[] | null | 
     return '';
 }
 
-/** @param {unknown} id @returns {boolean} */
 function validReplyStyle(id: unknown): boolean {
     return REPLY_STYLES.some((style) => style && style.id === id);
 }
 
 // 组名归一化：NFC + 去两端空白 + 限长；空 = 未选 → 调用方落「默认」。
-/** @param {unknown} raw @returns {string} */
 export function normalizeGroupName(raw: unknown): string {
     return String(raw == null ? '' : raw).normalize('NFC').trim().slice(0, AGENT_GROUP_NAME_MAX).trim();
 }
 
 // 新组名校验（设置页「新建分组」/ AI 代建）：'' = 合法，否则错误文案。
 // 组名与成员名是两个命名空间：保留词 / @ 规则不适用；只禁空白两端与超长（去重另查）。
-/** @param {unknown} name @param {AgentModelLike[] | null | undefined} agents @param {string} excludeId @returns {string} '' = 合法 */
+/** name agents excludeId '' = 合法 */
 export function groupNameError(name: unknown, agents: AgentModelLike[] | null | undefined, excludeId: string): string {
     const trimmed = String(name == null ? '' : name).normalize('NFC').trim();
     if (!trimmed) return '分组名不能为空';
@@ -143,7 +138,6 @@ export function groupNameError(name: unknown, agents: AgentModelLike[] | null | 
 
 // 分组建议过滤（编辑器弹窗的分组输入框）：包含匹配、大小写不敏感；空 query 给全量。
 // 输入的名字不在列表里 = 新建分组（agentsUpsert 落组，groupNameError 管校验）。
-/** @param {string[] | null | undefined} names @param {unknown} query @returns {string[]} */
 export function filterGroupSuggestions(names: string[] | null | undefined, query: unknown): string[] {
     const q = String(query == null ? '' : query).trim().toLowerCase();
     const list = Array.isArray(names) ? names : [];
@@ -152,7 +146,7 @@ export function filterGroupSuggestions(names: string[] | null | undefined, query
 }
 
 // 单条归一化：name/id 全空的原始数据丢弃（返回 null），其余字段 clamp 到边界。
-/** @param {AgentRawLike | null | undefined} raw @param {number | null | undefined} index @param {(() => string) | null | undefined} idGen @returns {AgentModelLike | null} name/id 全空时为 null */
+/** raw index idGen name/id 全空时为 null */
 export function normalizeAgent(raw: AgentRawLike | null | undefined, index: number | null | undefined, idGen: (() => string) | null | undefined): AgentModelLike | null {
     const source = raw && typeof raw === 'object' ? raw :  ({}) as (AgentRawLike);
     const name = normalizeAgentName(source.name);
@@ -186,7 +180,6 @@ export function normalizeAgent(raw: AgentRawLike | null | undefined, index: numb
 }
 
 // 数组归一化：去重 id / 名字（冲突加后缀保留数据）、数量截到上限。
-/** @param {unknown} raw @param {(() => string) | null | undefined} idGen @returns {AgentModelLike[]} */
 export function normalizeAgents(raw: unknown, idGen: (() => string) | null | undefined): AgentModelLike[] {
     
     const list: AgentModelLike[] = [];
@@ -212,7 +205,6 @@ export function normalizeAgents(raw: unknown, idGen: (() => string) | null | und
 }
 
 // 新建 / 编辑：就地写入传入数组（配置里的 agents[] 即真源），返回 {ok, agent, error}。
-/** @param {AgentModelLike[]} agents @param {AgentRawLike | null | undefined} raw @param {(() => string) | null | undefined} idGen @returns {AgentUpsertResult} */
 export function agentsUpsert(agents: AgentModelLike[], raw: AgentRawLike | null | undefined, idGen: (() => string) | null | undefined): AgentUpsertResult {
     const list = Array.isArray(agents) ? agents : [];
     const source = raw && typeof raw === 'object' ? raw :  ({}) as (AgentRawLike);
@@ -243,7 +235,7 @@ export function agentsUpsert(agents: AgentModelLike[], raw: AgentRawLike | null 
     return {ok: true, agent: draft};
 }
 
-/** @param {AgentModelLike[]} agents @param {string} id @returns {AgentModelLike | null} 未找到时为 null */
+/** agents id 未找到时为 null */
 export function agentsRemove(agents: AgentModelLike[], id: string): AgentModelLike | null {
     const list = Array.isArray(agents) ? agents : [];
     const index = list.findIndex((agent) => agent && agent.id === id);
@@ -251,14 +243,13 @@ export function agentsRemove(agents: AgentModelLike[], id: string): AgentModelLi
     return list.splice(index, 1)[0];
 }
 
-/** @param {AgentModelLike[] | null | undefined} agents @param {string | null | undefined} id @returns {AgentModelLike | null} 未找到时为 null */
+/** agents id 未找到时为 null */
 export function agentById(agents: AgentModelLike[] | null | undefined, id: string | null | undefined): AgentModelLike | null {
     const key = String(id || '');
     return (Array.isArray(agents) ? agents : []).find((agent) => agent && agent.id === key) || null;
 }
 
 // 组名清单：「默认」恒在且居首，其余按首次出现保序去重。
-/** @param {AgentModelLike[] | null | undefined} agents @returns {string[]} */
 export function agentGroups(agents: AgentModelLike[] | null | undefined): string[] {
     const list = Array.isArray(agents) ? agents : [];
     
@@ -271,7 +262,6 @@ export function agentGroups(agents: AgentModelLike[] | null | undefined): string
 }
 
 // 按组分区聚合（默认组居首；只返回有成员的组），供设置页列表与新建群聊成员区共用。
-/** @param {AgentModelLike[] | null | undefined} agents @returns {Array<{group: string, agents: AgentModelLike[]}>} */
 export function agentsByGroup(agents: AgentModelLike[] | null | undefined): Array<{ group: string; agents: AgentModelLike[]; }> {
     
     const out: Array<{ group: string; agents: AgentModelLike[]; }> = [];
@@ -285,7 +275,7 @@ export function agentsByGroup(agents: AgentModelLike[] | null | undefined): Arra
 }
 
 // 解析 modelRef：失效（账号/模型被删）返回 null，调用方显示「模型不可用」。
-/** @param {Partial<AgentModelLike> | null | undefined} agent @param {unknown} profiles 配置账号数组（形状归 ai-config-model 域，本层当不透明输入） */
+/** agent profiles 配置账号数组（形状归 ai-config-model 域，本层当不透明输入） */
 export function resolveAgentModel(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown) {
     const ref = resolveModelRef(agent && agent.modelRef, profiles);
     if (!ref) return null;
@@ -297,7 +287,6 @@ export function resolveAgentModel(agent: Partial<AgentModelLike> | null | undefi
 
 // 超时档：模型本身会思考（Anthropic thinking / 兼容端点 reasoningEffort）或智能体手动
 // 标注 slowTier（§16.12）→ 'thinking'（更长等待窗）；否则 'standard'。
-/** @param {Partial<AgentModelLike> | null | undefined} agent @param {unknown} profiles @returns {'thinking'|'standard'} */
 export function agentThinkingTier(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown): 'thinking' | 'standard' {
     const resolved = resolveAgentModel(agent, profiles);
     if (!resolved) return agent && agent.slowTier ? 'thinking' : 'standard';
@@ -307,7 +296,6 @@ export function agentThinkingTier(agent: Partial<AgentModelLike> | null | undefi
 }
 
 // 能力快照（群创建预检 / 成员徽标用；不落盘，随模型配置推导，§3.10）。
-/** @param {Partial<AgentModelLike> | null | undefined} agent @param {unknown} profiles @returns {AgentCapability} */
 export function agentCapability(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown): AgentCapability {
     const resolved = resolveAgentModel(agent, profiles);
     if (!resolved) {
@@ -334,7 +322,6 @@ export function agentCapability(agent: Partial<AgentModelLike> | null | undefine
 }
 
 // 可被群设为主持人的智能体（标记 chair 且启用；§3.1）
-/** @param {AgentModelLike[] | null | undefined} agents @returns {AgentModelLike[]} */
 export function chairAgents(agents: AgentModelLike[] | null | undefined): AgentModelLike[] {
     return (Array.isArray(agents) ? agents : []).filter((agent) => agent && agent.chair && agent.enabled);
 }
@@ -342,7 +329,7 @@ export function chairAgents(agents: AgentModelLike[] | null | undefined): AgentM
 // ==================== AI 代建智能体（app_control get_agents / create_agent） ====================
 
 // 可用模型清单（ref = '账号id|模型id'）：get_agents 下发给模型选型，create_agent 解析后写回。
-/** @param {unknown} profiles 配置账号数组（本层当不透明输入） @returns {ModelOption[]} */
+/** profiles 配置账号数组（本层当不透明输入） */
 export function listModelOptions(profiles: unknown): ModelOption[] {
     
     const out: ModelOption[] = [];
@@ -363,7 +350,6 @@ export function listModelOptions(profiles: unknown): ModelOption[] {
 
 // 按 id / 名字解析智能体（app_control create_group 的成员与主持人定位）：
 // 精确 id → 名字精确（NFC 小写）→ 唯一子串。多命中返回候选让调用方报错，绝不静默取第一个。
-/** @param {AgentModelLike[] | null | undefined} agents @param {unknown} keyword @returns {{ok: true, agent: AgentModelLike} | {ok: false, reason: 'empty'|'ambiguous'|'not_found', candidates: AgentModelLike[]}} */
 export function resolveAgentByKeyword(agents: AgentModelLike[] | null | undefined, keyword: unknown): { ok: true; agent: AgentModelLike; } | { ok: false; reason: 'empty' | 'ambiguous' | 'not_found'; candidates: AgentModelLike[]; } {
     const raw = String(keyword == null ? '' : keyword).trim();
     const options = (Array.isArray(agents) ? agents : []).filter((agent) => agent && typeof agent === 'object');
@@ -382,7 +368,7 @@ export function resolveAgentByKeyword(agents: AgentModelLike[] | null | undefine
 
 // 按关键词解析唯一模型，优先级：精确 ref → 「账号名/模型名」（/ ／ : ：皆可）→
 // 模型名/展示名精确 → 唯一子串。多命中/未命中一律返回候选让调用方报错，绝不静默取第一个。
-/** @param {unknown} profiles 配置账号数组（本层当不透明输入） @param {unknown} keyword @returns {{ok: true, option: ModelOption} | {ok: false, reason: 'empty'|'ambiguous'|'not_found', candidates: ModelOption[]}} */
+/** profiles 配置账号数组（本层当不透明输入） keyword */
 export function resolveModelByKeyword(profiles: unknown, keyword: unknown): { ok: true; option: ModelOption; } | { ok: false; reason: 'empty' | 'ambiguous' | 'not_found'; candidates: ModelOption[]; } {
     const raw = String(keyword == null ? '' : keyword).trim();
     const options = listModelOptions(profiles);

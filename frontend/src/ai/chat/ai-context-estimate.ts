@@ -1,4 +1,3 @@
-// @ts-check
 // ai-context-estimate.js：把会话消息组装成发给模型的 apiMessages（上下文估算/实时瘦身）。
 // 从 ai-panel.js 的 buildApiMessages 拆出（phase4 P2），函数体逐字搬移。
 // 纯函数直接 import；settings/contextWindowOf 与 4 个输出状态经 deps 注入（getter/setter 活引用）。
@@ -13,7 +12,17 @@ import {
     SHRINK_KEEP_TOOL_RESULTS, foldSupersededToolCalls, foldedToolArguments,
 } from './ai-context-slim.ts';
 
-export function createAIContextEstimate(deps: any) {
+type SavedTokens = {reasoning: number; transient: number; notes: number; toolPrune: number; argsPrune: number};
+type ContextEstimateDeps = {
+    setAnchor: (anchor: {index: number; usage: unknown} | null) => void;
+    getSettings: () => {aiContextSlim?: boolean};
+    contextWindowOf: (session: unknown) => number;
+    setSavedTokens: (value: SavedTokens) => void;
+    setShrinkPressure: (value: boolean) => void;
+    setShrinkRatio: (value: number) => void;
+};
+
+export function createAIContextEstimate(deps: ContextEstimateDeps) {
     function buildApiMessages(session: any, endIndex: any, systemText: any) {
         const messages: Array<Record<string, any>> = [{role: 'system', content: systemText || AI_DEFAULT_SYSTEM_PROMPT}];
         deps.setAnchor(null);

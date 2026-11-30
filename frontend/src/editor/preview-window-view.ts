@@ -1,4 +1,3 @@
-// @ts-check
 // preview-window-view.js：实时预览外置窗的视图（辅助独立窗第二批）。
 // 只读镜像：源文件在主窗口编辑（保存落盘后），这里轮询磁盘 mtime 跟随重渲染。
 // 支持 markdown（共享渲染链）/ HTML（DOMPurify 清洗）/ SVG（img 隔离，脚本不执行）。
@@ -40,7 +39,15 @@ export function sanitizePreviewHtml(html: any, sanitize?: any) {
 }
 
 // createPreviewWindowView 预览窗视图工厂：mount() 渲染并启动 mtime 轮询。
-export function createPreviewWindowView(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface PreviewWindowViewDeps {
+    backend: any;
+    container: any;
+    kind: any;
+    path: any;
+}
+
+export function createPreviewWindowView(deps: PreviewWindowViewDeps) {
     let bodyEl: HTMLElement | null = null;
     let metaEl: HTMLElement | null = null;
     let disposed = false;

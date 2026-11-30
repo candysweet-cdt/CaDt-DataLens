@@ -1,4 +1,3 @@
-// @ts-check
 // ai-context-slim.js：实时瘦身的纯判定函数（组装视角剔除，会话历史原样保留）。
 // 轮次口径比列表边界（ai-session-store.js isTurnBoundaryMessage）更严：只有用户亲手
 // 键入的消息才算一轮；systemNote / steer / notice / app 都是连续过程中的注入，不推窗。
@@ -34,7 +33,6 @@ export const SLIM_SKIP_TOOLS = [
 const TAIL_CHARS_DEFAULT = 1024;
 const TAIL_CHARS_COMMAND = 2048;
 
-/** @param {string} name @returns {number} */
 function tailBudgetOf(name: string): number {
     return (name === 'run_command' || name === 'background_command')
         ? TAIL_CHARS_COMMAND : TAIL_CHARS_DEFAULT;
@@ -69,7 +67,6 @@ type SlimSavedKey = 'reasoning' | 'transient' | 'notes' | 'toolPrune' | 'argsPru
 // - app：应用发起消息与工具中途自动附加的图片/视频（read_image / 截图 / generate_image
 //   review）；后台唤醒轮（wakeWith）也带 app 标记。对模型而言这些都是同一任务的延续，
 //   计轮会把保留窗口往前挤、裁掉仍在用的上下文。宁可少裁，不可误裁。
-/** @param {SlimMessageLike | null | undefined} message @returns {boolean} */
 export function isRealUserTurn(message: SlimMessageLike | null | undefined): boolean {
     return !!message && message.role === 'user' &&
         !message.systemNote && !message.steer && !message.notice && !message.app;
@@ -77,7 +74,6 @@ export function isRealUserTurn(message: SlimMessageLike | null | undefined): boo
 
 // 保留窗口起点：倒数第 keepTurns+1 条真实用户轮之后的下标；不足则返回 0（全保留）。
 // limit 之后的消息不参与判定（压缩预览 / 截断重发按 endIndex 组装）。
-/** @param {SlimMessageLike[]} messages @param {number | null | undefined} limit @param {number} [keepTurns=SLIM_KEEP_TURNS] @returns {number} */
 export function recentTurnStart(messages: SlimMessageLike[], limit: number | null | undefined, keepTurns: number = SLIM_KEEP_TURNS): number {
     const end = limit == null ? messages.length : limit;
     let seen = 0;
@@ -99,7 +95,6 @@ export const SLIM_SAVED_LABELS = {
     argsPrune: '过期工具参数',
 };
 
-/** @param {Record<string, unknown> | null | undefined} saved @returns {Array<{key: SlimSavedKey, label: string, tokens: number}>} */
 export function slimBreakdownParts(saved: Record<string, unknown> | null | undefined): Array<{ key: SlimSavedKey; label: string; tokens: number; }> {
     const src = saved || {};
     return  (['reasoning', 'transient', 'notes', 'toolPrune', 'argsPrune'] as (SlimSavedKey[]))
@@ -111,7 +106,6 @@ export function slimBreakdownParts(saved: Record<string, unknown> | null | undef
 // 不在跳过表里、且超过该工具的阈值。不看读或写——写入类的结果通常只是 ack，
 // 天然到不了阈值；真到了（如 MCP 回吐全量），按「模型后面还需不需要原文」处理即可，
 // 由调用方决定给不给落盘路径。
-/** @param {string} name @param {unknown} content @returns {boolean} */
 export function spillWanted(name: string, content: unknown): boolean {
     const text = String(content == null ? '' : content);
     if (SLIM_SKIP_TOOLS.indexOf(name) >= 0) return false;
@@ -120,7 +114,6 @@ export function spillWanted(name: string, content: unknown): boolean {
 
 // 阈值按来源分档：外部工具（mcp__<server>__<tool> / plugin__<id>）50 K，内置 16 K。
 // 两者同档的理由是「返回体量不受我们控制」，与是不是走 MCP 协议无关。
-/** @param {string} name @returns {number} */
 export function pruneThresholdOf(name: string): number {
     const value = String(name == null ? '' : name);
     const external = value.startsWith('mcp__') || value.startsWith('plugin__');
@@ -131,7 +124,6 @@ export function pruneThresholdOf(name: string): number {
 // 注意：指针里的绝对路径**有意**绕过了工作区路径脱敏（ai-scope-redact）——模型必须拿到
 // 真实路径才能 read_file 读回，这是「省上下文」换「暴露 appdata 路径给服务商」的取舍，
 // 例外范围只有 ai-artifacts 子树。文案还要预留死链出路：一键清缓存会删掉这些文件。
-/** @param {string} name @param {unknown} content @param {string} path @returns {string} */
 export function spillPointerText(name: string, content: unknown, path: string): string {
     const text = String(content == null ? '' : content);
     return text.slice(0, SLIM_HEAD_CHARS) +
@@ -143,7 +135,6 @@ export function spillPointerText(name: string, content: unknown, path: string): 
 
 // 没有落盘路径时的老路：丢掉中段，提示重新调用（不可重得的结果就别调用，按头部作答）。
 // 头部上下文重要（结构信息在头部），命令/搜索的结论常在尾部。
-/** @param {string} name @param {string} text @returns {string} */
 function pruneBody(name: string, text: string): string {
     return text.slice(0, SLIM_HEAD_CHARS) +
         '\n\n[... 中间内容已修剪：原文 ' + text.length + ' 字符，读取于较早轮次、大概率已过时。' +
@@ -159,7 +150,6 @@ function pruneBody(name: string, text: string): string {
 export const SLIM_PERSIST_HARD_LIMIT = 4 * 1024 * 1024;
 
 // 落盘预算文本（纯函数）：有 artifactPath 才预算，否则保持全文（组装侧仍有修剪兜底）。
-/** @param {string} name @param {unknown} content @param {string | null | undefined} artifactPath @returns {string} */
 export function persistBudgetText(name: string, content: unknown, artifactPath: string | null | undefined): string {
     const text = String(content == null ? '' : content);
     if (!artifactPath) return text;
@@ -170,7 +160,6 @@ export function persistBudgetText(name: string, content: unknown, artifactPath: 
     return spillPointerText(name, text, artifactPath);
 }
 
-/** @param {string} name @param {unknown} content @returns {string | null} */
 export function pruneToolResult(name: string, content: unknown): string | null {
     const text = String(content == null ? '' : content);
     if (!spillWanted(name, text)) return null;
@@ -184,7 +173,6 @@ export const SLIM_PRESSURE_PRUNE_CHARS = 2000;
 // 组装请求时的统一入口：有落盘路径走指针，没有就走修剪，都不需要返回 null（不改动）。
 // pressure=true 是应急收缩档：门槛降到 SLIM_PRESSURE_PRUNE_CHARS，跳过表仍然生效
 // （read_file 自带窗口、操作回执不可重得，这两类永远不动）。
-/** @param {string} name @param {unknown} content @param {string | null | undefined} artifactPath @param {boolean | null | undefined} pressure @returns {string | null} */
 export function slimToolResult(name: string, content: unknown, artifactPath: string | null | undefined, pressure: boolean | null | undefined): string | null {
     if (artifactPath) return spillPointerText(name, content, artifactPath);
     const text = String(content == null ? '' : content);
@@ -212,7 +200,6 @@ export const SHRINK_NOTE_COOLDOWN_MS = 30 * 60 * 1000;
 
 // 是否该插一条「应急收缩已介入」的会话留痕：从未记过（lastAt=0）即记；
 // 记过则按冷却去重。判定是纯函数，接线（WeakMap + 发送点）在 ai-panel.js。
-/** @param {number | null | undefined} lastAt @param {number} now @param {number | null | undefined} cooldownMs @returns {boolean} */
 export function shouldInsertShrinkNote(lastAt: number | null | undefined, now: number, cooldownMs: number | null | undefined): boolean {
     const last = Number(lastAt) || 0;
     if (!(last > 0)) return true;
@@ -220,7 +207,6 @@ export function shouldInsertShrinkNote(lastAt: number | null | undefined, now: n
 }
 
 // 占用是否已经到「该应急降载」的程度。windowSize 未知（未配模型）时恒 false。
-/** @param {number | null | undefined} usedTokens @param {number | null | undefined} windowSize @returns {boolean} */
 export function underContextPressure(usedTokens: number | null | undefined, windowSize: number | null | undefined): boolean {
     const window = Number(windowSize) || 0;
     if (!(window > 0)) return false;
@@ -228,7 +214,7 @@ export function underContextPressure(usedTokens: number | null | undefined, wind
 }
 
 // 最近 N 个「已落定」工具结果的下标：压力模式下这些不修剪。
-/** @param {SlimMessageLike[]} messages @param {number | null | undefined} limit @param {number | null | undefined} keep @returns {Set<number>} 最近 N 个已落定工具结果的消息下标 */
+/** messages limit keep 最近 N 个已落定工具结果的消息下标 limit keep 最近 N 个已落定工具结果的消息下标 keep 最近 N 个已落定工具结果的消息下标 最近 N 个已落定工具结果的消息下标 */
 export function recentToolIndexes(messages: SlimMessageLike[], limit: number | null | undefined, keep: number | null | undefined): Set<number> {
     
     const out: Set<number> = new Set();
@@ -265,7 +251,6 @@ export const SLIM_ROLLBACK_MARKERS = [
     '"status": "stopped"',
 ];
 
-/** @param {unknown} content @returns {boolean} */
 function isRollbackReceipt(content: unknown): boolean {
     const text = String(content == null ? '' : content);
     if (!text) return false;
@@ -273,7 +258,6 @@ function isRollbackReceipt(content: unknown): boolean {
 }
 
 // 返回「参数应被折叠」的 toolCallId 集合。
-/** @param {SlimMessageLike[] | null | undefined} messages @param {number | null | undefined} limit @returns {Set<string>} */
 export function foldSupersededToolCalls(messages: SlimMessageLike[] | null | undefined, limit: number | null | undefined): Set<string> {
     
     const out: Set<string> = new Set();
@@ -326,7 +310,6 @@ export function foldSupersededToolCalls(messages: SlimMessageLike[] | null | und
 }
 
 // 折叠后的参数：保留「这里发生过什么」的线索，明确禁止复用。
-/** @param {number} originalLength @returns {string} */
 export function foldedToolArguments(originalLength: number): string {
     return JSON.stringify({
         note: '此调用的参数已省略：服务端整批未接收（需整批重发），该工具其后已调用成功，' +

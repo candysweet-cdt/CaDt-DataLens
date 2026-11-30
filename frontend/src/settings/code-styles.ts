@@ -1,4 +1,3 @@
-// @ts-check
 // code-styles.js：代码主题设置的兼容出口；声明真源在 core/themes.json。
 // 运行时的菜单、校验与插件扩展统一读取 core/theme-registry.js。
 import {

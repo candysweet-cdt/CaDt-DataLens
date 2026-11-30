@@ -1,4 +1,3 @@
-// @ts-check
 // plan-cleanup.js：工作区 `.cadt/plan/` 计划文件的解析与「过期」分类（纯函数，可单测）。
 //
 // 只处理 `plan-<会话 slug>.md`（ai-plan-file.js 的固定命名），不碰仓库 `docs/*-plans/`
@@ -24,7 +23,6 @@ const PLAN_NAME_RE = /^plan-(.+)\.md$/;
 // slug 只可能是 planSessionSlug 的输出（非 [A-Za-z0-9._-] 已压成 '-'）
 const PLAN_SLUG_RE = /^[A-Za-z0-9._-]+$/;
 
-/** 分类展示文案（徽标 / 说明用）。@type {Record<string, string>} */
 export const PLAN_KIND_LABELS = {
     orphan: '孤儿',
     temp: '临时会话',
@@ -34,13 +32,11 @@ export const PLAN_KIND_LABELS = {
     invalid: '未识别',
 };
 
-/** 分类排序权重（清单顺序：默认勾选 → 越可能该删的越靠前）。@type {Record<string, number>} */
 export const PLAN_KIND_ORDER = {orphan: 0, temp: 1, pending: 2, stale: 3, active: 4, invalid: 5};
 
 /**
  * 分类排序权重（未知分类排最后）。
- * @param {string} kind
- * @returns {number}
+ * kind
  */
 function kindRank(kind: string): number {
     const table =  (PLAN_KIND_ORDER) as (Record<string, number>);
@@ -50,8 +46,8 @@ function kindRank(kind: string): number {
 /**
  * 解析计划文件名：只认 `plan-<slug>.md`，且 slug 已是文件名安全形态。
  * 含分隔符或 `..` 一律拒绝（与 Go 侧 ClearPlanFiles 的校验同口径）。
- * @param {unknown} name
- * @returns {{name: string, slug: string}|null} 不是计划文件名时 null
+ * name
+ * 不是计划文件名时 null
  */
 export function parsePlanFileName(name: unknown): { name: string; slug: string; } | null {
     const raw = String(name == null ? '' : name);
@@ -66,9 +62,8 @@ export function parsePlanFileName(name: unknown): { name: string; slug: string; 
 
 /**
  * 计划文件绝对路径（预览 / 打开用）。文件名校验不过或根为空时返回空串。
- * @param {string} root 工作区根
- * @param {unknown} name 计划文件名
- * @returns {string}
+ * root 工作区根
+ * name 计划文件名
  */
 export function planCleanupPath(root: string, name: unknown): string {
     const base = String(root == null ? '' : root).replace(/[\\/]+$/, '');
@@ -107,8 +102,7 @@ type PlanCleanupEntry = {
 /**
  * 全局会话表 → slug 索引。**必须**逐会话算 slug（清洗不可逆，不能反查）。
  * 入参可以是 AISessionList 的 meta 原文解析结果，也可以是面板内存会话（字段同名）。
- * @param {unknown[]} sessions
- * @returns {Map<string, PlanSessionRef[]>}
+ * sessions
  */
 export function planSlugIndex(sessions: unknown[]): Map<string, PlanSessionRef[]> {
     
@@ -140,9 +134,8 @@ export function planSlugIndex(sessions: unknown[]): Map<string, PlanSessionRef[]
 
 /**
  * 单个计划文件的分类。
- * @param {PlanFileRef} file
- * @param {{slugIndex?: Map<string, PlanSessionRef[]>, now?: number, ttlDays?: number}} [context]
- * @returns {PlanCleanupEntry}
+ * file
+ * [context]
  */
 export function classifyPlanEntry(file: PlanFileRef, context?: { slugIndex?: Map<string, PlanSessionRef[]>; now?: number; ttlDays?: number; }): PlanCleanupEntry {
     const ctx = context || {};
@@ -195,8 +188,7 @@ export function classifyPlanEntry(file: PlanFileRef, context?: { slugIndex?: Map
 
 /**
  * 扫描结果 + 全局会话表 → 清单（默认勾选在前，同类按 mtime 从旧到新）。
- * @param {{files?: PlanFileRef[], sessions?: unknown[], now?: number, ttlDays?: number}} input
- * @returns {PlanCleanupEntry[]}
+ * input
  */
 export function buildPlanCleanupList(input: { files?: PlanFileRef[]; sessions?: unknown[]; now?: number; ttlDays?: number; }): PlanCleanupEntry[] {
     const src = input || {};
@@ -217,9 +209,8 @@ export function buildPlanCleanupList(input: { files?: PlanFileRef[]; sessions?: 
 
 /**
  * 清单汇总（界面说明与确认框文案用）。
- * @param {PlanCleanupEntry[]} entries
- * @param {Iterable<string>} [selectedNames]
- * @returns {{count: number, bytes: number, orphanCount: number, selectedCount: number, selectedBytes: number}}
+ * entries
+ * [selectedNames]
  */
 export function planCleanupTotals(entries: PlanCleanupEntry[], selectedNames?: Iterable<string>): { count: number; bytes: number; orphanCount: number; selectedCount: number; selectedBytes: number; } {
     const list = Array.isArray(entries) ? entries : [];
@@ -243,9 +234,8 @@ export function planCleanupTotals(entries: PlanCleanupEntry[], selectedNames?: I
 /**
  * 墓碑守卫（附录 B3 方案 1）：标记时间不早于计划 ts 时拒绝补写与预览。
  * `planTs` 未知（0）时同样拦住——无法证明这份计划比「已清除」标记更新。
- * @param {number} clearedAt 标记文件里的毫秒时间戳（0 / 负数 = 没有标记）
- * @param {number} planTs session.activePlan.ts
- * @returns {boolean}
+ * clearedAt 标记文件里的毫秒时间戳（0 / 负数 = 没有标记）
+ * planTs session.activePlan.ts
  */
 export function shouldBlockPlanOpen(clearedAt: number, planTs: number): boolean {
     const at = Number(clearedAt) || 0;

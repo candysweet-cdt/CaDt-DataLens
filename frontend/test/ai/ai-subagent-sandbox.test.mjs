@@ -215,7 +215,7 @@ test('P13 收尾轮真的不下发工具，幻觉调用直接收尾（不死循�
         'wrapUp 时必须传空工具表');
     assert.ok(round.includes('AISendChat(s.roundId, s.profileCfg, apiMessages, tools,'),
         '请求要用上面算好的 tools，而不是再调一次投影');
-    const toolRound = sliceBetween(text, 'async function runSubToolRound(', 'const toolMessage = {');
+    const toolRound = sliceBetween(text, 'async function runSubToolRound(', 'const toolMessage: {');
     assert.ok(toolRound.includes('if (s.wrapUp)'), '收尾轮收到工具调用要单独处理');
     assert.ok(toolRound.includes("finalizeSubAgent(sub, 'done')"), '拒绝后必须立即收尾，不能进下一轮');
 });
@@ -301,9 +301,9 @@ test('P7 留痕：沙箱拒绝 / 不可用各自成 status，主循环与子代�
     assert.ok(panel.includes('sandbox: toolMessage.sandbox'), '留痕要带沙箱档位');
 
     const sub = sourceOf('ai/agent/ai-subagents.ts');
-    assert.ok(/status: \(toolMessage as any\)\.activityStatus \|\|/.test(sub),
+    assert.ok(/status: toolMessage\.activityStatus \|\|/.test(sub),
         '子代理工具循环也必须按沙箱状态留痕（子代理命令无人可问，留痕是唯一审计面）');
-    assert.ok(/sandbox: \(toolMessage as any\)\.sandbox/.test(sub), '子代理留痕同样带档位');
+    assert.ok(/sandbox: toolMessage\.sandbox/.test(sub), '子代理留痕同样带档位');
 
     // 字段名收口：activityStatus 是「留痕状态覆盖」，也承载作业归属拒绝（denied）——
     // 别退回沙箱专属命名，否则非沙箱的拒绝语义会无处安放。
@@ -398,7 +398,7 @@ test('P18 续跑接线补全 + 终态记录带隔离区登记（2026-11-28 实�
     const view = sourceOf('ai/agent/ai-agent-view.ts');
     const panel = sourceOf('ai/ai-panel.js');
     // ① 视图 extras 注入 + 详情视图按钮
-    assert.ok(sub.includes('resumeAgentRun: (...args: any[]) => (resumeAgentRun as any)(...args)'),
+    assert.ok(/\n\s*resumeAgentRun,\n/.test(sub),
         'resumeAgentRun 必须注入详情视图 extras');
     assert.ok(view.includes('extras.resumeAgentRun'), '视图必须消费 resumeAgentRun');
     assert.ok(view.includes("resume.className = 'ai-agv-resume hidden'"), '详情视图必须有续跑按钮（默认隐藏）');

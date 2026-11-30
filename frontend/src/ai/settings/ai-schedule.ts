@@ -1,4 +1,3 @@
-// @ts-check
 // ai-schedule.js：定时任务域（设置页任务列表/编辑器 + sched-fire 触发执行与多窗口认领）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移；
 // sessions 为重赋值 let 且模块内只读，经 getSessions() 访问。
@@ -700,7 +699,7 @@ export function createAISchedule(ctx: any) {
             const v = valueCtl.control.value.trim();
             if (input.kind === 'once') {
                 const parsed = resolveOnceAt({
-                    mode: onceModeCtl.control.value as any,
+                    mode: onceModeCtl.control.value as 'countdown' | 'datetime',
                     minutes: Number(countdownCtl.control.value),
                     datetime: datetimeCtl.control.value,
                 });

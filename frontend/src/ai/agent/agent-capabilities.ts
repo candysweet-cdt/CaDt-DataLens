@@ -1,4 +1,3 @@
-// @ts-check
 // agent-capabilities.js：子代理能力快照（DelegatedCapabilities）的合成、收窄、校验与序列化。
 // 方案 docs/finished-plans/subagent-capabilities-redesign.md §3 / §4.2 / §10.3。
 //
@@ -93,9 +92,9 @@ function isAbsolutePath(p: any) {
  * 解析 preset 声明的可写根：相对声明相对 workspaceRoot 解析为绝对路径，解析后定死（§3）。
  * 解析结果逃出 workspaceRoot（`..` 穿越、绝对路径指向工作区外）→ 抛错（§4.2 非法情形）。
  * 没有工作区时相对声明无法解析 → 同样抛错，绝不悄悄放宽。
- * @param {string[]} roots preset 里的 writableRoots（可相对可绝对）
- * @param {string} workspaceRoot 会话工作区绝对路径（可为空串）
- * @returns {string[]} 绝对路径数组（正斜杠形态）
+ * roots preset 里的 writableRoots（可相对可绝对）
+ * workspaceRoot 会话工作区绝对路径（可为空串）
+ * 绝对路径数组（正斜杠形态）
  */
 export function resolveWritableRoots(roots: string[], workspaceRoot: string): string[] {
     const base = textOf(workspaceRoot).replace(/\\/g, '/').replace(/\/+$/, '');
@@ -130,21 +129,21 @@ export function resolveWritableRoots(roots: string[], workspaceRoot: string): st
 /**
  * 合成一份子代理能力快照（§3）。所有非法情形直接抛错（§4.2：派单时失败，错误信息带说明）。
  *
- * @param {object} options
- * @param {object} options.preset 归一化后的 preset（normalizeAgentPreset / 宿主内置同形状）
- * @param {string} options.owner preset 注册者（'host' = 宿主内置；插件 id = 插件 preset）
- * @param {string} options.parentScope 派出方会话权限档（read/edit/auto/full）
- * @param {string} options.parentSessionId 派出方会话 id（审计 granted.grantedBy 用）
- * @param {string} options.workspaceRoot 会话工作区绝对路径（可为空）
- * @param {string} [options.worktreePath] 隔离 worktree 绝对路径（isolation=worktree 时由调用方创建后传入）
- * @param {string[]|null} [options.parentToolFace] 父级可让渡工具面；null = 主代理（不设限），
+ * options
+ * options.preset 归一化后的 preset（normalizeAgentPreset / 宿主内置同形状）
+ * options.owner preset 注册者（'host' = 宿主内置；插件 id = 插件 preset）
+ * options.parentScope 派出方会话权限档（read/edit/auto/full）
+ * options.parentSessionId 派出方会话 id（审计 granted.grantedBy 用）
+ * options.workspaceRoot 会话工作区绝对路径（可为空）
+ * [options.worktreePath] 隔离 worktree 绝对路径（isolation=worktree 时由调用方创建后传入）
+ * [options.parentToolFace] 父级可让渡工具面；null = 主代理（不设限），
  *        数组 = 嵌套派单时父快照的 allow（父代理自己没有的工具不能给下级，§10.3）
- * @param {Set<string>|string[]} options.knownTools 宿主已知工具全集（未知名 → 派单失败，§4.2）
- * @param {number} options.globalMaxDepth 全局层级上限（subAgentMaxDepth()，0 = 不设限）
- * @param {boolean} [options.grantPresetWrite] preset 自身的写能力是否已获用户确认（§6.3 能力确认）。
+ * options.knownTools 宿主已知工具全集（未知名 → 派单失败，§4.2）
+ * options.globalMaxDepth 全局层级上限（subAgentMaxDepth()，0 = 不设限）
+ * [options.grantPresetWrite] preset 自身的写能力是否已获用户确认（§6.3 能力确认）。
  *        false 时 preset 声明的写边界与写工具一律剥掉（降级只读）；worktree 隔离不受它影响——
  *        worktree 写是隔离车道，改动经 export 人工审批回灌，不构成越权写入。
- * @returns {object} DelegatedCapabilities（全部绝对路径，运行期不可变约定由调用方保证）
+ * DelegatedCapabilities（全部绝对路径，运行期不可变约定由调用方保证）
  */
 export function composeAgentCapabilities(options: { preset: Record<string, any>; owner: string; parentScope: string; parentSessionId: string; workspaceRoot: string; worktreePath?: string; parentToolFace?: string[] | null; knownTools: Set<string> | string[]; globalMaxDepth: number; grantPresetWrite?: boolean; projectableTools?: string[] | null; parentCapsMaxDepth?: number }): object {
     const opt: typeof options = options && typeof options === 'object' ? options : ({} as typeof options);
@@ -299,8 +298,8 @@ function deepFreezeCapabilities(value: any) {
 // ===== 子代理权限降级与裁定 =====
 /**
  * 结构化拒绝文案（§5.2 执行前 guard / §6.1：拒绝信息必须包含「缺什么权限/路径」）。
- * @param {string} toolName 被拒工具名
- * @param {object|null} caps 能力快照
+ * toolName 被拒工具名
+ * caps 能力快照
  */
 export function subToolDenyText(toolName: string, caps: Record<string, any> | null) {
     const fs = caps && caps.fs ? caps.fs : READ_ONLY_CAPABILITIES.fs;
@@ -316,7 +315,7 @@ export function subToolDenyText(toolName: string, caps: Record<string, any> | nu
 /**
  * 子代理文件写入判定（§5.3）：按 fs.mode + writableRoots 快筛。
  * 前端只做快筛；workspace-write 的落盘前权威判定在 Go 侧（WriteBoundaryCheck，§5.5）。
- * @returns {{verdict:'allow'|'deny', source:string, reason:string}}
+ * 
  */
 export function subWriteVerdict(caps: any, absPath: any): { verdict: 'allow' | 'deny'; source: string; reason: string; } {
     const fs = caps && caps.fs ? caps.fs : READ_ONLY_CAPABILITIES.fs;

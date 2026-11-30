@@ -1,4 +1,3 @@
-// @ts-check
 // ai-path-hints.js：read_file 读不到文件时的「同名文件在哪」提示（纯组装，IO 经 deps 注入）。
 // 背景：模型最常把 test/ 镜像位的测试猜成 src/（或被过期文档带偏），原来只能拿到
 // Go 的原始英文报错，得再花一轮 glob 找回真路径。现在一轮就能拿到可行动的替代路径。
@@ -12,7 +11,7 @@ export const NOT_FOUND_RE = /cannot find|no such file|找不到|不存在|does n
 // 模型常把工作目录写进命令（cd X && … / git -C X），但那对 cwd 参数解析不可见——
 // 原报错只说「请提供绝对路径」，模型下一轮往往还是把 cd 写进命令，反复踩同一个坑。
 // 只对这条特定报错包装，其余错误原样抛出。
-/** @param {unknown} err @returns {string | null} 命中返回新文案，否则 null（调用方抛原错误） */
+/** err 命中返回新文案，否则 null（调用方抛原错误） 命中返回新文案，否则 null（调用方抛原错误） */
 export function commandCwdHint(err: unknown): string | null {
     const message = String((err instanceof Error ? err.message : err) || '');
     if (!message.includes('完全权限下没有工作区')) return null;
@@ -20,17 +19,16 @@ export function commandCwdHint(err: unknown): string | null {
         '注意命令里的 cd / git -C 不会被当作 cwd。';
 }
 
-/** @param {string | null | undefined} [p] @returns {string} */
 export function splitBasename(p?: string | null | undefined): string {
     return String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
 }
 
 /**
- * @param {Error|string|null} err readTextFile 抛出的错误
- * @param {string} inputPath 模型给的原始路径（展示用，走脱敏）
- * @param {string} absPath 已解析的绝对路径（取 basename 用）
- * @param {{findFiles: Function, resolveRoot: Function, redact?: Function, session?: unknown}} deps IO 注入：findFiles(root, pattern, max) / resolveRoot() / redact(text, session) / session
- * @returns {Promise<string|null>} 提示文本；拿不到可靠信息时返回 null（调用方回退原始错误）
+ * err readTextFile 抛出的错误
+ * inputPath 模型给的原始路径（展示用，走脱敏）
+ * absPath 已解析的绝对路径（取 basename 用）
+ * deps IO 注入：findFiles(root, pattern, max) / resolveRoot() / redact(text, session) / session
+ * 提示文本；拿不到可靠信息时返回 null（调用方回退原始错误）
  */
 export async function missingFileHint(err: Error | string | null, inputPath: string, absPath: string, deps: { findFiles: Function; resolveRoot: Function; redact?: Function; session?: unknown; }): Promise<string | null> {
     // err 可能是 Error / 字符串 / 其他对象，instanceof 分流与原 &&-短路同值

@@ -1,4 +1,3 @@
-// @ts-check
 // terminal-ui.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 内置终端 / 侧栏与底部面板 / git 面板；运行接线与会话管理已拆到同目录兄弟模块。
 //
@@ -11,7 +10,34 @@ import {createTerminalSessions} from './terminal-sessions.ts';
 import {createGitGraph} from '../git-graph/git-graph.ts';
 
 // ===== 终端 UI 入口 =====
-export function createTerminalUI(deps: any) {
+type TerminalUIDeps = {
+    applySettings: () => void;
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    copyText: (text: string, label?: string) => void;
+    ctxMenu: { open: (items: unknown[], x: number, y: number, opts?: unknown) => void };
+    els: Record<string, any>;
+    file: Record<string, any>;
+    flash: (msg: string, error?: boolean) => void;
+    gitGroupCollapsed: Record<string, any>;
+    gitRollbackPaths: (...args: any[]) => void;
+    gitStateCache: Record<string, any>;
+    gitUncheckedFiles: Record<string, any>;
+    initAIPanel: () => void;
+    openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
+    openPathsHere: (...args: any[]) => void;
+    refreshGitStatus: () => Promise<unknown>;
+    renderAppPagesNav: () => void;
+    renderDatabaseNav: () => void;
+    renderMavenTree: () => void;
+    setDragCursor: (...args: any[]) => void;
+    settings: Record<string, any>;
+    showGitDiff: (...args: any[]) => void;
+    showGitFileHistory: (...args: any[]) => void;
+    showGitRecentLog: (...args: any[]) => void;
+    structurePanel: Record<string, any>;
+    workspaceFolder: string;
+};
+export function createTerminalUI(deps: TerminalUIDeps) {
 
 const terminalUI = {open: false, sessions: new Map(), order: [], activeId: null};
 const TERM_SHELL_LABELS = {pwsh: 'PowerShell 7', powershell: 'Windows PowerShell', cmd: 'Command Prompt', gitbash: 'Git Bash'};
@@ -382,7 +408,8 @@ function applyDockView() {
     if (runView) runView.classList.toggle('hidden', !runOpen);
     // 面板隐藏时布局盒为 0，输出流的 scrollTop 会被钳成 0；重开「运行」面板补一次置底。
     // pinned 守卫保证用户主动上滚过就不打扰（见 run.js shouldFollowOnReveal）。
-    if (runOpen && runMod && (runMod as any).runController) (runMod as any).runController.followActiveOnReveal();
+    const runWithCtl = runMod as typeof runMod & { runController?: { followActiveOnReveal: () => void } };
+    if (runOpen && runWithCtl.runController) runWithCtl.runController.followActiveOnReveal();
     const graphView = document.getElementById('git-graph-view');
     if (graphView) graphView.classList.toggle('hidden', !graphOpen);
     if (deps.els.abTerminal) {

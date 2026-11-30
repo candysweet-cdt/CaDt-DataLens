@@ -1,4 +1,3 @@
-// @ts-check
 // tab-session-codec.js：命名标签会话的纯数据层（方案 tab-session-save.md 阶段 0）。
 // 只依赖 core/tab-kinds.js（虚拟标签类型单一来源）与 core/storage-keys.js，不碰 DOM。
 // 职责：把「当前标签现场」编码成可 JSON 化的快照、校验/归一化磁盘上的快照、把虚拟标签

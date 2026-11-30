@@ -41,7 +41,7 @@ function allSourceFiles(dir) {
     for (const entry of readdirSync(dir, {withFileTypes: true})) {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) out.push(...allSourceFiles(full));
-        else if (entry.name.endsWith('.js')) out.push(full);
+        else if (entry.name.endsWith('.js') || entry.name.endsWith('.ts')) out.push(full);
     }
     return out;
 }

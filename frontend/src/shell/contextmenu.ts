@@ -1,4 +1,3 @@
-// @ts-check
 import {el} from '../core/dom.ts';
 import {iconSvg, renderMenuIcon} from '../core/icons.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
@@ -50,12 +49,19 @@ export function inSubmenuCone(px: any, py: any, anchorRect: any, subRect: any) {
         {x: farX, y: anchorRect.bottom});
 }
 
+type CtxOpenOptions = {
+    onClose?: () => void;
+    anchor?: Element | null;
+    anchorAbove?: boolean;
+    ignoreScrollWithin?: string;
+    _origin?: Element | null;
+};
 export function createContextMenu() {
     const root = el('div', 'ctx-menu hidden');
     document.body.appendChild(root);
     let panels = [root];
     let isOpen = false;
-    let openOptions = {};
+    let openOptions: CtxOpenOptions = {};
     // 实例的弹层栈条目与本次打开的菜单基准 z（子菜单在其上逐层 +1）
     let stackHandle: any = null;
     let menuBaseZ = 0;
@@ -92,7 +98,7 @@ export function createContextMenu() {
     }
 
     function close() {
-        const onClose = (openOptions as any).onClose;
+        const onClose = openOptions.onClose;
         closeDeeper(0);
         if (stackHandle) {
             stackHandle.dispose();
@@ -282,12 +288,12 @@ export function createContextMenu() {
         }
     }
 
-    function open(items: any, x: any, y: any, options: any) {
+    function open(items: any, x: any, y: any, options?: CtxOpenOptions) {
         close();
         isOpen = true;
         openOptions = options || {};
         // 锚点：显式传了 anchor 就用它，否则退回「刚刚按下的元素」。
-        (openOptions as any)._origin = (openOptions as any).anchor || lastPointerTarget;
+        openOptions._origin = openOptions.anchor || lastPointerTarget;
         lastPointerTarget = null;
         render(root, items, 0);
         place(root, x == null ? 24 : x, y == null ? 24 : y, openOptions);
@@ -316,10 +322,10 @@ export function createContextMenu() {
         const target = e.target;
         if (target && target.closest && target.closest('.ctx-menu')) return;
         // AI 流式输出会自动滚动消息区；面板内菜单不应因此被关闭
-        if ((openOptions as any).ignoreScrollWithin && target && target.closest && target.closest((openOptions as any).ignoreScrollWithin)) return;
+        if (openOptions.ignoreScrollWithin && target && target.closest && target.closest(openOptions.ignoreScrollWithin)) return;
         // 只有「滚动到菜单锚点所在的那个容器」才关菜单：别处的滚动（AI 面板输出、
         // 侧边栏、另一个编辑器分组……）跟这个菜单没关系，不该把它关掉。
-        const origin = (openOptions as any)._origin;
+        const origin = openOptions._origin;
         if (origin && origin.nodeType === 1 && target && target.nodeType === 1) {
             if (target === origin || (target.contains && target.contains(origin))) close();
             return;

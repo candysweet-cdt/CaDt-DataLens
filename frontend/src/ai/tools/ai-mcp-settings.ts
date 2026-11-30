@@ -1,4 +1,3 @@
-// @ts-check
 // ai-mcp-settings.js：MCP 服务器设置页——总开关、服务器列表/状态灯、行内编辑器、
 // 工具勾选面板（token 估算 / 只读批量勾选 / stale 对账标黄）、探测与重启。
 // 绑定 index.html 的 ai-opt-mcp-* 元素；配置读写走 Go（MCPGetConfig / MCPWriteConfig），
@@ -119,21 +118,27 @@ export function createAIMcpSettings(ctx: any) {
     let toolsPanel: any = null;  // {name, tools, checked:Set}
     let openDiagName: any = null;
 
-    const el: Record<string, any> = {
-        enabled: document.getElementById('ai-opt-mcp-enabled'),
+    const el: {
+        enabled: HTMLInputElement | null;
+        add: HTMLElement | null;
+        list: HTMLElement | null;
+        editor?: HTMLElement | null;
+    } = {
+        enabled: document.getElementById('ai-opt-mcp-enabled') as HTMLInputElement | null,
         add: document.getElementById('ai-opt-mcp-add'),
         list: document.getElementById('ai-opt-mcp-list'),
     };
 
     function bind() {
-        if ((el as any).enabled) {
-            (el as any).enabled.addEventListener('change', async () => {
-                const checked = (el as any).enabled.checked;
+        const enabledEl = el.enabled;
+        if (enabledEl) {
+            enabledEl.addEventListener('change', async () => {
+                const checked = enabledEl.checked;
                 // 首次渲染前 config 可能还没读（旧路径下这里静默 return，点了像没反应）：
                 // 先补读一次，仍拿不到就把勾选回弹，不留下「看着开了其实没写」的假象。
                 if (!config) await loadConfig().catch(() => {});
                 if (!config) {
-                    (el as any).enabled.checked = !checked;
+                    enabledEl.checked = !checked;
                     flash('MCP 配置读取失败，开关未保存', true);
                     return;
                 }
@@ -194,18 +199,18 @@ export function createAIMcpSettings(ctx: any) {
     }
 
     function renderSwitch() {
-        if ((el as any).enabled && config) (el as any).enabled.checked = config.enabled !== false;
+        if (el.enabled && config) el.enabled.checked = config.enabled !== false;
     }
 
     function renderList() {
-        if (!(el as any).list) return;
+        if (!el.list) return;
         if (!config) {
-            (el as any).list.innerHTML = '';
+            el.list.innerHTML = '';
             return;
         }
         const names = Object.keys(config.mcpServers).filter((name: any) => name !== DESKTOP_MCP_SERVER);
         if (!names.length) {
-            (el as any).list.innerHTML = '<div class="fmt-hint hint-indent">尚未配置服务器。npx / uvx 型命令首次启动可能需要下载依赖，稍慢属正常。</div>';
+            el.list.innerHTML = '<div class="fmt-hint hint-indent">尚未配置服务器。npx / uvx 型命令首次启动可能需要下载依赖，稍慢属正常。</div>';
             return;
         }
         const st = getMcpState();
@@ -245,8 +250,8 @@ export function createAIMcpSettings(ctx: any) {
                 frag.appendChild(diag);
             }
         }
-        (el as any).list.innerHTML = '';
-        (el as any).list.appendChild(frag);
+        el.list.innerHTML = '';
+        el.list.appendChild(frag);
     }
 
     // ---- 服务器编辑器：独立弹层（仿「添加生图模型」的居中弹窗） ----
@@ -327,15 +332,16 @@ export function createAIMcpSettings(ctx: any) {
         const envBox = document.createElement('div');
         envBox.className = 'ai-mcp-env-list';
 
-        function collectEnvRows() {
-            return [...envBox.querySelectorAll('.ai-mcp-env-row')].map((line: any) => ({
-                key: line.querySelector('.ai-mcp-env-key').value,
-                initialKey: line.querySelector('.ai-mcp-env-key').dataset.initialKey || '',
-                value: line.querySelector('.ai-mcp-env-val').value,
+        type EnvRow = {key: string; initialKey?: string; value: string};
+        function collectEnvRows(): EnvRow[] {
+            return [...envBox.querySelectorAll<HTMLElement>('.ai-mcp-env-row')].map((line) => ({
+                key: (line.querySelector<HTMLInputElement>('.ai-mcp-env-key'))?.value || '',
+                initialKey: (line.querySelector<HTMLInputElement>('.ai-mcp-env-key'))?.dataset.initialKey || '',
+                value: (line.querySelector<HTMLInputElement>('.ai-mcp-env-val'))?.value || '',
             }));
         }
 
-        function renderEnvRows(rows: any) {
+        function renderEnvRows(rows: Array<{key: string; value: string}>) {
             envBox.innerHTML = '';
             for (const row of rows) {
                 const line = document.createElement('div');
@@ -355,7 +361,7 @@ export function createAIMcpSettings(ctx: any) {
         envAddBtn.className = 'dlg-btn';
         envAddBtn.textContent = '加一条环境变量';
         envAddBtn.addEventListener('click', () => {
-            (renderEnvRows as any)((collectEnvRows() as any[]).concat([{key: '', value: ''}]));
+            renderEnvRows(collectEnvRows().concat([{key: '', value: ''}]));
         });
         const envWrap = document.createElement('div');
         envWrap.append(envBox, envAddBtn);
@@ -455,15 +461,15 @@ export function createAIMcpSettings(ctx: any) {
     }
 
     function renderToolsPanel() {
-        if (!(el as any).list) return;
-        let panel = (el as any).list.querySelector('#ai-opt-mcp-tools');
+        if (!el.list) return;
+        let panel = el.list.querySelector('#ai-opt-mcp-tools');
         if (!toolsPanel) {
             if (panel) panel.remove();
             return;
         }
         // 面板跟随所属服务器行展开（插在行后，同诊断行）。整块列表重绘会把面板一起清掉，
         // renderAll 的顺序是 renderList → renderToolsPanel，这里每次重新挂回去。
-        const rowBtn = (el as any).list.querySelector('button[data-mcp-tools="' + CSS.escape(toolsPanel.name) + '"]');
+        const rowBtn = el.list.querySelector('button[data-mcp-tools="' + CSS.escape(toolsPanel.name) + '"]');
         const row = rowBtn && rowBtn.closest('.ai-mcp-server-row');
         if (!row) {
             // 服务器被删除 / 改名：面板一并收起
@@ -504,21 +510,22 @@ export function createAIMcpSettings(ctx: any) {
             '<button type="button" class="dlg-btn" id="ai-mcp-tools-close">关闭</button></div>' +
             '<div class="fmt-hint hint-indent">「只读」等角标是服务器自行填写的声明，不可作为安全保证；勾选 = 授权 AI 调用该工具。</div>' +
             '<div class="ai-mcp-tools-list">' + rows + '</div>';
-        panel.querySelector('#ai-mcp-tools-ro').addEventListener('click', () => {
+        const q = (sel: string) => panel.querySelector<HTMLElement>(sel)!; // 元素由上方 innerHTML 写入，确定存在
+        q('#ai-mcp-tools-ro').addEventListener('click', () => {
             for (const tool of toolsPanel.tools) {
                 if (tool.annotations && tool.annotations.readOnlyHint === true) toolsPanel.checked.add(tool.name);
             }
             syncCheckboxes();
         });
-        panel.querySelector('#ai-mcp-tools-all').addEventListener('click', () => {
+        q('#ai-mcp-tools-all').addEventListener('click', () => {
             toolsPanel.checked = new Set(toolsPanel.tools.map((tool: any) => tool.name));
             syncCheckboxes();
         });
-        panel.querySelector('#ai-mcp-tools-close').addEventListener('click', () => {
+        q('#ai-mcp-tools-close').addEventListener('click', () => {
             toolsPanel = null;
             renderToolsPanel();
         });
-        panel.querySelector('#ai-mcp-tools-save').addEventListener('click', () => {
+        q('#ai-mcp-tools-save').addEventListener('click', () => {
             // stale 的工具不再保存：server 已不存在该工具，勾了也拿不到
             const live = new Set(toolsPanel.tools.map((tool: any) => tool.name));
             const checked = [...toolsPanel.checked].filter((toolName: any) => live.has(toolName));
@@ -538,9 +545,9 @@ export function createAIMcpSettings(ctx: any) {
     }
 
     function syncCheckboxes() {
-        const panel = (el as any).list && (el as any).list.querySelector('#ai-opt-mcp-tools');
+        const panel = el.list && el.list.querySelector('#ai-opt-mcp-tools');
         if (!panel) return;
-        for (const box of panel.querySelectorAll('input[data-mcp-tool]')) {
+        for (const box of panel.querySelectorAll<HTMLInputElement>('input[data-mcp-tool]')) {
             box.checked = toolsPanel.checked.has(box.dataset.mcpTool);
         }
     }
@@ -548,8 +555,8 @@ export function createAIMcpSettings(ctx: any) {
     // ---- 列表交互（事件委托） ----
 
     function bindList() {
-        if (!(el as any).list) return;
-        (el as any).list.addEventListener('change', async (e: any) => {
+        if (!el.list) return;
+        el.list.addEventListener('change', async (e: any) => {
             const toggle = e.target.closest('input[data-mcp-toggle]');
             if (!toggle) return;
             if (typeof backend.MCPSetServerEnabled !== 'function') return;
@@ -568,7 +575,7 @@ export function createAIMcpSettings(ctx: any) {
                 toggle.checked = !toggle.checked;
             }
         });
-        (el as any).list.addEventListener('click', (e: any) => {
+        el.list.addEventListener('click', (e: any) => {
             const lamp = e.target.closest('.ai-mcp-lamp');
             if (lamp) {
                 const row = lamp.closest('.ai-mcp-server-row');
@@ -608,7 +615,7 @@ export function createAIMcpSettings(ctx: any) {
     }
 
     async function runProbe(name: any, button: any) {
-        const resultHost = (el as any).list.querySelector('[data-mcp-probe-result="' + CSS.escape(name) + '"]');
+        const resultHost = el.list?.querySelector('[data-mcp-probe-result="' + CSS.escape(name) + '"]');
         if (!resultHost || typeof backend.MCPProbeServer !== 'function') return;
         button.disabled = true;
         resultHost.textContent = '探测中…';

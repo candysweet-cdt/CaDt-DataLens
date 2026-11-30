@@ -1,4 +1,3 @@
-// @ts-check
 // ai-image-encode.js：图片载荷编码的单一来源——任意来源（File/Blob 或 data URL）→
 // 「能进对话」的 {mime, data, width, height, bytes, name}。
 // 输入框附加图片（ai-composer.prepareImageAttachment）与 read_image 工具共用同一条

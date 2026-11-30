@@ -1,4 +1,3 @@
-// @ts-check
 // ai-compact.js：上下文压缩的应用内核（会话无关，主会话与子代理共用）。
 // 从 ai-panel.js 的 `finishCompact` 逐字搬出「cutoff 计算 + summary 形状 + messages 裁剪」，
 // 参数化后可被两处调用：

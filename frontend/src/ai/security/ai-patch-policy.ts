@@ -1,4 +1,3 @@
-// @ts-check
 // 补丁的呈现策略（纯函数）：决定 propose_patch 是否弹审批卡，还是只产出 .patch 文件。
 //
 // 背景：完全权限档的语义是「别打断我」，但补丁本身是可分享/可转交的交付物，
@@ -17,7 +16,6 @@ const PATCH_APPLY_REQUEST_RE = /(应用|apply|落地|打上|合入|改上去|用
 const PATCH_CONSENT_RE = /^(可以(的|呀|啊)?|好的?|同意|确认|没问题|就这么办|就这么干|行[吧!！。]?|嗯+|当然(可以)?|批准|通过|ok(ay)?|yes|sure)[!！。～~\s]*$/i;
 
 // lastUserTextOf 取最后一条用户消息的纯文本（兼容字符串与多段内容数组）。
-/** @param {unknown} messages @returns {string} */
 export function lastUserTextOf(messages: unknown): string {
     if (!Array.isArray(messages)) return '';
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -44,7 +42,6 @@ export function lastUserTextOf(messages: unknown): string {
 //   用户说可以、模型带 apply:true 重试，旧实现只认 false，卡怎么都不弹）
 // - 非完全权限档：保持原行为（默认弹卡，用户当场决定）
 // - 完全权限档缺省：只有用户最近一句明确要求「应用」或给出短肯定答复才弹，否则只产出文件
-/** @param {{apply?: boolean} | null} input @param {string} scope @param {string | null | undefined} [lastUserText] @param {boolean} [worktreeActive] @returns {boolean} */
 export function patchAllowApply(input: { apply?: boolean; } | null, scope: string, lastUserText?: string | null | undefined, worktreeActive?: boolean): boolean {
     if (input && input.apply === false) return false;
     if (worktreeActive) return true;

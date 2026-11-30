@@ -1,4 +1,3 @@
-// @ts-check
 // ai-search-advanced.js —— search_text 高级参数的归一化与结果格式化（纯函数，无 DOM / 无后端依赖）。
 // 与 Go internal/search 的选项口径一一对应：regex / wholeWord / pattern / excludePattern /
 // outputMode / context / offset / limit / includeIgnored。两处改动必须同步（advanced_test.go + 本文件测试）。

@@ -1,4 +1,3 @@
-// @ts-check
 // term-keys.ts：终端按键语义分流纯函数——Ctrl+C / Ctrl+Shift+C / Ctrl+Shift+V
 // 在 xterm 里是「复制/粘贴」还是「放行给 PTY」。attachCustomKeyEventHandler 用。
 

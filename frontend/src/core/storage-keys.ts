@@ -1,4 +1,3 @@
-// @ts-check
 // core/storage-keys.js：持久化键名的唯一登记处（localStorage 键 + 动态键构造器）。
 //
 // 为什么集中：改造前同一件事有四种命名风格并存——`datalens-xxx`、`cadt.xxx.v1`、

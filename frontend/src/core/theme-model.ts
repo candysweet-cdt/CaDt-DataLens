@@ -1,4 +1,3 @@
-// @ts-check
 // theme-model.js：主题声明校验、继承展开与 CSS 生成的纯函数。
 
 import themeDefinitions from './themes.json' with {type: 'json'};

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-session-app-actions.js：app_control 的 AI 会话管理动作 bundle（tool-action-registry P3 批2）。
 //
 // 四个动作（ai_new_session / ai_set_session_group / ai_switch_session / ai_rename_session）的
@@ -17,8 +16,7 @@ type SessionAppActionsPanel = {
 };
 
 /**
- * @param {{aiPanel: () => SessionAppActionsPanel | null}} deps
- * @returns {Record<string, (p: Record<string, unknown>, actx: {callerSessionId?: string}) => unknown>}
+ * deps
  */
 export function createSessionAppActions(deps: { aiPanel: () => SessionAppActionsPanel | null; }): Record<string, (p: Record<string, unknown>, actx: { callerSessionId?: string; }) => unknown> {
     return {

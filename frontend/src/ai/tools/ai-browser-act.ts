@@ -1,4 +1,3 @@
-// @ts-check
 // ai-browser-act.js：页面交互审批的文案与站点标识（纯函数，可单测）。
 //
 // 两条硬约束（docs/unfinished-plans/permission-policy-table.md §2.3b）：

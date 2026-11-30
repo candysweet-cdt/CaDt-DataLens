@@ -1,4 +1,3 @@
-// @ts-check
 // editor-groups.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 编辑器分栏（编辑器组 + 二叉分割树，VS Code 式）
 //
@@ -21,11 +20,112 @@ import {createEditorPluginView} from './editor-plugin-view.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
+
 import {tabKindOf, tabIconName} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.ts';
 import {legacyPathKey} from '../core/path-key.ts';
+// 宿主注入的宽 deps：只列工厂体实际读取的键；函数键统一签名，值键按实际形态标注。
+type Dict = Record<string, any>;
+interface EditorGroupsDeps {
+    TREE_MAX_CHILDREN: number;
+    activityLog: {log(event: string, name: string, detail: any): void};
+    aiPanel: Dict | null;
+    backend: Dict;
+    browserTabRestore: Dict | null;
+    closedTabs: any[];
+    ctxMenu: Dict | null;
+    currentMode: string;
+    dirty: boolean;
+    docSeq: number;
+    docs: any[];
+    editor: any;
+    editorLocale: any;
+    els: Dict;
+    explorer: Dict | null;
+    file: any;
+    plainTextExtensions: Set<string>;
+    settings: Dict;
+    structurePanel: Dict | null;
+    workspaceFolder: string;
+    applyEditorKeybindings: (...args: any[]) => any;
+    applyReadOnlyToDoc: (...args: any[]) => any;
+    applyWritingMode: (...args: any[]) => any;
+    cancelAutoSave: (...args: any[]) => any;
+    closeDialogs: (...args: any[]) => any;
+    closeFootPopover: (...args: any[]) => any;
+    createAgentTeamView: (...args: any[]) => any;
+    createAgentView: (...args: any[]) => any;
+    createAppPageView: (...args: any[]) => any;
+    createBgTermView: (...args: any[]) => any;
+    createDbTabView: (...args: any[]) => any;
+    createGroupMemberView: (...args: any[]) => any;
+    createMemoView: (...args: any[]) => any;
+    createOrchestrationView: (...args: any[]) => any;
+    createSideChatView: (...args: any[]) => any;
+    enhanceSelect: (...args: any[]) => any;
+    findDocByPath: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    fmtSize: (...args: any[]) => any;
+    formatDisplayName: (...args: any[]) => any;
+    getFormatSettings: (...args: any[]) => any;
+    installReadOnlyGuards: (...args: any[]) => any;
+    isHtmlDoc: (...args: any[]) => any;
+    isSvgDoc: (...args: any[]) => any;
+    mdPreviewWidthLabel: (...args: any[]) => any;
+    normalizeLegacySqlMode: (...args: any[]) => any;
+    noteNavCursorActivity: (...args: any[]) => any;
+    notifyFailure: (...args: any[]) => any;
+    onDocVisible: (...args: any[]) => any;
+    openBrowserTab: (...args: any[]) => any;
+    openConfirmDialog: (...args: any[]) => any;
+    openPath: (...args: any[]) => any;
+    openSettings: (...args: any[]) => any;
+    reloadActive: (...args: any[]) => any;
+    save: (...args: any[]) => any;
+    saveSessionNow: (...args: any[]) => any;
+    scheduleCursorPosition: (...args: any[]) => any;
+    scheduleSessionSave: (...args: any[]) => any;
+    scheduleStructureRefresh: (...args: any[]) => any;
+    scheduleWordCount: (...args: any[]) => any;
+    scheduleWritingCaret: (...args: any[]) => any;
+    setDirty: (...args: any[]) => any;
+    setDocReadOnly: (...args: any[]) => any;
+    setDragCursor: (...args: any[]) => any;
+    splitKindFor: (...args: any[]) => any;
+    switchMode: (...args: any[]) => any;
+    syncExplorerActive: (...args: any[]) => any;
+    syncRunButtonState: (...args: any[]) => any;
+    updateBackendDirty: (...args: any[]) => any;
+    updateSearchState: (...args: any[]) => any;
+    updateTabDirty: (...args: any[]) => any;
+    updateWindowTitle: (...args: any[]) => any;
+    updateWordCount: (...args: any[]) => any;
+    updateWritingStats: (...args: any[]) => any;
+    viewLabel: (...args: any[]) => any;
+    viewOptionsFor: (...args: any[]) => any;
+}
 
-export function createEditorGroups(deps: any) {
+// 全局 JSONEditor 构造器：只列本模块创建实例时传入/读回的形状。
+interface JSONEditorCtor {
+    new (container: HTMLElement, options: Record<string, any>): {
+        aceEditor?: any;
+        setText(text: string): void;
+        set(value: unknown): void;
+        getText(): string;
+        get(): unknown;
+        collapseAll?: () => void;
+        [key: string]: any;
+    };
+}
+
+// detectFormat 返回的格式驱动：只列本模块实际读取的字段。
+interface DetectedFormat {
+    id?: string; rawOnly?: boolean; preview?: boolean; table?: boolean;
+    parse?: (...args: any[]) => any; stringify?: (...args: any[]) => any;
+    [key: string]: any;
+}
+
+export function createEditorGroups(deps: EditorGroupsDeps) {
 
 // 失败 / 后台事件通知（消息中心 + toast + 节流）：文件被外部改动未重载等
 const notifyFailure = (...args: any[]) => (typeof deps.notifyFailure === 'function' ? deps.notifyFailure(...args) : undefined);
@@ -69,110 +169,110 @@ const smoothDeps = Object.create(deps);
 smoothDeps.getSettings = () => deps.settings;
 smoothDeps.getDocs = () => deps.docs;
 const smoothScroll = createEditorSmoothScroll(smoothDeps);
-const hookAceSmoothScroll = (...a: any[]) => (smoothScroll.hookAce as any)(...a);
-const unhookAceSmoothScroll = (...a: any[]) => (smoothScroll.unhookAce as any)(...a);
+const hookAceSmoothScroll = (...a: Parameters<typeof smoothScroll.hookAce>) => smoothScroll.hookAce(...a);
+const unhookAceSmoothScroll = (...a: Parameters<typeof smoothScroll.unhookAce>) => smoothScroll.unhookAce(...a);
 
 // ---- Ace 会话钩子域：applyAceMode / 折叠范围 / 多光标 / python token（editor-ace-hooks.js） ----
 // 派生 deps 注入平滑滚动转发箭头（延迟求值）：applyAceMode 在 setMode 换 session 后要重挂滚轮。
 const aceDeps = Object.create(deps);
-aceDeps.hookAceSmoothScroll = (...a: any[]) => (hookAceSmoothScroll as any)(...a);
+aceDeps.hookAceSmoothScroll = (...a: Parameters<typeof hookAceSmoothScroll>) => hookAceSmoothScroll(...a);
 const aceHooks = createEditorAceHooks(aceDeps);
-const applyAceMode = (...a: any[]) => (aceHooks.applyAceMode as any)(...a);
-const hookCodeFoldRanges = (...a: any[]) => (aceHooks.hookCodeFoldRanges as any)(...a);
-const hookMultiCursor = (...a: any[]) => (aceHooks.hookMultiCursor as any)(...a);
-const initCodeFoldHover = (...a: any[]) => (aceHooks.initCodeFoldHover as any)(...a);
+const applyAceMode = (...a: Parameters<typeof aceHooks.applyAceMode>) => aceHooks.applyAceMode(...a);
+const hookCodeFoldRanges = (...a: Parameters<typeof aceHooks.hookCodeFoldRanges>) => aceHooks.hookCodeFoldRanges(...a);
+const hookMultiCursor = (...a: Parameters<typeof aceHooks.hookMultiCursor>) => aceHooks.hookMultiCursor(...a);
+const initCodeFoldHover = (...a: Parameters<typeof aceHooks.initCodeFoldHover>) => aceHooks.initCodeFoldHover(...a);
 
 // ---- CSV/TSV 表格视图域（editor-csv-view.js） ----
 const csvDeps = Object.create(deps);
-csvDeps.markDocDirty = (...a: any[]) => (markDocDirty as any)(...a);
-csvDeps.updateStatus = (...a: any[]) => (updateStatus as any)(...a);
+csvDeps.markDocDirty = (...a: Parameters<typeof markDocDirty>) => markDocDirty(...a);
+csvDeps.updateStatus = (...a: Parameters<typeof updateStatus>) => updateStatus(...a);
 const csvView = createEditorCsvView(csvDeps);
-const createCsvTableView = (...a: any[]) => (csvView.createCsvTableView as any)(...a);
-const renderCsvTableView = (...a: any[]) => (csvView.renderCsvTableView as any)(...a);
-const tableHistory = (...a: any[]) => (csvView.tableHistory as any)(...a);
-const showCsvTableView = (...a: any[]) => (csvView.showCsvTableView as any)(...a);
-const flushCsvCellEditor = (...a: any[]) => (csvView.flushCsvCellEditor as any)(...a);
+const createCsvTableView = (...a: Parameters<typeof csvView.createCsvTableView>) => csvView.createCsvTableView(...a);
+const renderCsvTableView = (...a: Parameters<typeof csvView.renderCsvTableView>) => csvView.renderCsvTableView(...a);
+const tableHistory = (...a: Parameters<typeof csvView.tableHistory>) => csvView.tableHistory(...a);
+const showCsvTableView = (...a: Parameters<typeof csvView.showCsvTableView>) => csvView.showCsvTableView(...a);
+const flushCsvCellEditor = (...a: Parameters<typeof csvView.flushCsvCellEditor>) => csvView.flushCsvCellEditor(...a);
 // 关标签要顺手关掉列统计面板：它挂的是 document 捕获阶段的 keydown 监听，
 // 不清会永久残留（闭包持有整个 doc），之后按 Esc 还会被它 stopPropagation 吞掉。
-const closeCsvColumnStats = (...a: any[]) => (csvView.closeCsvColumnStats as any)(...a);
-const applyCsvTableZoom = (...a: any[]) => (csvView.applyCsvTableZoom as any)(...a);
-const zoomCsvTable = (...a: any[]) => (csvView.zoomCsvTable as any)(...a);
-const enterCsvTable = (...a: any[]) => (csvView.enterCsvTable as any)(...a);
-const leaveCsvTable = (...a: any[]) => (csvView.leaveCsvTable as any)(...a);
+const closeCsvColumnStats = (...a: Parameters<typeof csvView.closeCsvColumnStats>) => csvView.closeCsvColumnStats(...a);
+const applyCsvTableZoom = (...a: Parameters<typeof csvView.applyCsvTableZoom>) => csvView.applyCsvTableZoom(...a);
+const zoomCsvTable = (...a: Parameters<typeof csvView.zoomCsvTable>) => csvView.zoomCsvTable(...a);
+const enterCsvTable = (...a: Parameters<typeof csvView.enterCsvTable>) => csvView.enterCsvTable(...a);
+const leaveCsvTable = (...a: Parameters<typeof csvView.leaveCsvTable>) => csvView.leaveCsvTable(...a);
 
 // ---- 分屏与预览视图域（editor-split-preview.js） ----
 const spDeps = Object.create(deps);
-spDeps.applyAceMode = (...a: any[]) => (applyAceMode as any)(...a);
-spDeps.updateStatus = (...a: any[]) => (updateStatus as any)(...a);
-spDeps.showBanner = (...a: any[]) => (showBanner as any)(...a);
-spDeps.syncTabViewTools = (...a: any[]) => (syncTabViewTools as any)(...a);
-spDeps.patchMarkdownPreview = (...a: any[]) => (exportMenus.patchMarkdownPreview as any)(...a);
-spDeps.renderMarkdownBlocksHtml = (...a: any[]) => (exportMenus.renderMarkdownBlocksHtml as any)(...a);
+spDeps.applyAceMode = (...a: Parameters<typeof applyAceMode>) => applyAceMode(...a);
+spDeps.updateStatus = (...a: Parameters<typeof updateStatus>) => updateStatus(...a);
+spDeps.showBanner = (...a: Parameters<typeof showBanner>) => showBanner(...a);
+spDeps.syncTabViewTools = (...a: Parameters<typeof syncTabViewTools>) => syncTabViewTools(...a);
+spDeps.patchMarkdownPreview = (...a: Parameters<typeof exportMenus.patchMarkdownPreview>) => exportMenus.patchMarkdownPreview(...a);
+spDeps.renderMarkdownBlocksHtml = (...a: Parameters<typeof exportMenus.renderMarkdownBlocksHtml>) => exportMenus.renderMarkdownBlocksHtml(...a);
 const splitPreview = createEditorSplitPreview(spDeps);
-const createMarkdownPreview = (...a: any[]) => (splitPreview.createMarkdownPreview as any)(...a);
-const renderMarkdownPreview = (...a: any[]) => (splitPreview.renderMarkdownPreview as any)(...a);
-const restorePreviewScroll = (...a: any[]) => (splitPreview.restorePreviewScroll as any)(...a);
-const capturePreviewScroll = (...a: any[]) => (splitPreview.capturePreviewScroll as any)(...a);
-const showMarkdownPreview = (...a: any[]) => (splitPreview.showMarkdownPreview as any)(...a);
-const enterMarkdownPreview = (...a: any[]) => (splitPreview.enterMarkdownPreview as any)(...a);
-const leaveMarkdownPreview = (...a: any[]) => (splitPreview.leaveMarkdownPreview as any)(...a);
-const showHtmlPreview = (...a: any[]) => (splitPreview.showHtmlPreview as any)(...a);
-const hideHtmlPreview = (...a: any[]) => (splitPreview.hideHtmlPreview as any)(...a);
-const enterHtmlPreview = (...a: any[]) => (splitPreview.enterHtmlPreview as any)(...a);
-const leaveHtmlPreview = (...a: any[]) => (splitPreview.leaveHtmlPreview as any)(...a);
-const releaseHtmlPreview = (...a: any[]) => (splitPreview.releaseHtmlPreview as any)(...a);
-const mdSyncScrollFromAce = (...a: any[]) => (splitPreview.mdSyncScrollFromAce as any)(...a);
-const scheduleSplitPreview = (...a: any[]) => (splitPreview.scheduleSplitPreview as any)(...a);
-const enterSplitView = (...a: any[]) => (splitPreview.enterSplitView as any)(...a);
-const exitSplitView = (...a: any[]) => (splitPreview.exitSplitView as any)(...a);
-const createImageView = (...a: any[]) => (splitPreview.createImageView as any)(...a);
-const showImageView = (...a: any[]) => (splitPreview.showImageView as any)(...a);
-const enterImageView = (...a: any[]) => (splitPreview.enterImageView as any)(...a);
-const createVideoView = (...a: any[]) => (splitPreview.createVideoView as any)(...a);
-const showVideoView = (...a: any[]) => (splitPreview.showVideoView as any)(...a);
-const hideVideoView = (...a: any[]) => (splitPreview.hideVideoView as any)(...a);
-const enterVideoView = (...a: any[]) => (splitPreview.enterVideoView as any)(...a);
-const pauseVideoInDoc = (...a: any[]) => (splitPreview.pauseVideoInDoc as any)(...a);
-const releaseVideo = (...a: any[]) => (splitPreview.releaseVideo as any)(...a);
-const releaseImage = (...a: any[]) => (splitPreview.releaseImage as any)(...a);
-const createAudioView = (...a: any[]) => (splitPreview.createAudioView as any)(...a);
-const showAudioView = (...a: any[]) => (splitPreview.showAudioView as any)(...a);
-const hideAudioView = (...a: any[]) => (splitPreview.hideAudioView as any)(...a);
-const enterAudioView = (...a: any[]) => (splitPreview.enterAudioView as any)(...a);
-const pauseAudioInDoc = (...a: any[]) => (splitPreview.pauseAudioInDoc as any)(...a);
-const releaseAudio = (...a: any[]) => (splitPreview.releaseAudio as any)(...a);
-const applyImageZoom = (...a: any[]) => (splitPreview.applyImageZoom as any)(...a);
-const zoomImageBy = (...a: any[]) => (splitPreview.zoomImageBy as any)(...a);
-const enterSvgRender = (...a: any[]) => (splitPreview.enterSvgRender as any)(...a);
-const hideSvgRender = (...a: any[]) => (splitPreview.hideSvgRender as any)(...a);
-const zoomSvgRenderBy = (...a: any[]) => (splitPreview.zoomSvgRenderBy as any)(...a);
-const enterBinaryView = (...a: any[]) => (splitPreview.enterBinaryView as any)(...a);
-const enterTextView = (...a: any[]) => (splitPreview.enterTextView as any)(...a);
+const createMarkdownPreview = (...a: Parameters<typeof splitPreview.createMarkdownPreview>) => splitPreview.createMarkdownPreview(...a);
+const renderMarkdownPreview = (...a: Parameters<typeof splitPreview.renderMarkdownPreview>) => splitPreview.renderMarkdownPreview(...a);
+const restorePreviewScroll = (...a: Parameters<typeof splitPreview.restorePreviewScroll>) => splitPreview.restorePreviewScroll(...a);
+const capturePreviewScroll = (...a: Parameters<typeof splitPreview.capturePreviewScroll>) => splitPreview.capturePreviewScroll(...a);
+const showMarkdownPreview = (...a: Parameters<typeof splitPreview.showMarkdownPreview>) => splitPreview.showMarkdownPreview(...a);
+const enterMarkdownPreview = (...a: Parameters<typeof splitPreview.enterMarkdownPreview>) => splitPreview.enterMarkdownPreview(...a);
+const leaveMarkdownPreview = (...a: Parameters<typeof splitPreview.leaveMarkdownPreview>) => splitPreview.leaveMarkdownPreview(...a);
+const showHtmlPreview = (...a: Parameters<typeof splitPreview.showHtmlPreview>) => splitPreview.showHtmlPreview(...a);
+const hideHtmlPreview = (...a: Parameters<typeof splitPreview.hideHtmlPreview>) => splitPreview.hideHtmlPreview(...a);
+const enterHtmlPreview = (...a: Parameters<typeof splitPreview.enterHtmlPreview>) => splitPreview.enterHtmlPreview(...a);
+const leaveHtmlPreview = (...a: Parameters<typeof splitPreview.leaveHtmlPreview>) => splitPreview.leaveHtmlPreview(...a);
+const releaseHtmlPreview = (...a: Parameters<typeof splitPreview.releaseHtmlPreview>) => splitPreview.releaseHtmlPreview(...a);
+const mdSyncScrollFromAce = (...a: Parameters<typeof splitPreview.mdSyncScrollFromAce>) => splitPreview.mdSyncScrollFromAce(...a);
+const scheduleSplitPreview = (...a: Parameters<typeof splitPreview.scheduleSplitPreview>) => splitPreview.scheduleSplitPreview(...a);
+const enterSplitView = (...a: Parameters<typeof splitPreview.enterSplitView>) => splitPreview.enterSplitView(...a);
+const exitSplitView = (...a: Parameters<typeof splitPreview.exitSplitView>) => splitPreview.exitSplitView(...a);
+const createImageView = (...a: Parameters<typeof splitPreview.createImageView>) => splitPreview.createImageView(...a);
+const showImageView = (...a: Parameters<typeof splitPreview.showImageView>) => splitPreview.showImageView(...a);
+const enterImageView = (...a: Parameters<typeof splitPreview.enterImageView>) => splitPreview.enterImageView(...a);
+const createVideoView = (...a: Parameters<typeof splitPreview.createVideoView>) => splitPreview.createVideoView(...a);
+const showVideoView = (...a: Parameters<typeof splitPreview.showVideoView>) => splitPreview.showVideoView(...a);
+const hideVideoView = (...a: Parameters<typeof splitPreview.hideVideoView>) => splitPreview.hideVideoView(...a);
+const enterVideoView = (...a: Parameters<typeof splitPreview.enterVideoView>) => splitPreview.enterVideoView(...a);
+const pauseVideoInDoc = (...a: Parameters<typeof splitPreview.pauseVideoInDoc>) => splitPreview.pauseVideoInDoc(...a);
+const releaseVideo = (...a: Parameters<typeof splitPreview.releaseVideo>) => splitPreview.releaseVideo(...a);
+const releaseImage = (...a: Parameters<typeof splitPreview.releaseImage>) => splitPreview.releaseImage(...a);
+const createAudioView = (...a: Parameters<typeof splitPreview.createAudioView>) => splitPreview.createAudioView(...a);
+const showAudioView = (...a: Parameters<typeof splitPreview.showAudioView>) => splitPreview.showAudioView(...a);
+const hideAudioView = (...a: Parameters<typeof splitPreview.hideAudioView>) => splitPreview.hideAudioView(...a);
+const enterAudioView = (...a: Parameters<typeof splitPreview.enterAudioView>) => splitPreview.enterAudioView(...a);
+const pauseAudioInDoc = (...a: Parameters<typeof splitPreview.pauseAudioInDoc>) => splitPreview.pauseAudioInDoc(...a);
+const releaseAudio = (...a: Parameters<typeof splitPreview.releaseAudio>) => splitPreview.releaseAudio(...a);
+const applyImageZoom = (...a: Parameters<typeof splitPreview.applyImageZoom>) => splitPreview.applyImageZoom(...a);
+const zoomImageBy = (...a: Parameters<typeof splitPreview.zoomImageBy>) => splitPreview.zoomImageBy(...a);
+const enterSvgRender = (...a: Parameters<typeof splitPreview.enterSvgRender>) => splitPreview.enterSvgRender(...a);
+const hideSvgRender = (...a: Parameters<typeof splitPreview.hideSvgRender>) => splitPreview.hideSvgRender(...a);
+const zoomSvgRenderBy = (...a: Parameters<typeof splitPreview.zoomSvgRenderBy>) => splitPreview.zoomSvgRenderBy(...a);
+const enterBinaryView = (...a: Parameters<typeof splitPreview.enterBinaryView>) => splitPreview.enterBinaryView(...a);
+const enterTextView = (...a: Parameters<typeof splitPreview.enterTextView>) => splitPreview.enterTextView(...a);
 
 // ---- 插件自定义视图域（editor-plugin-view.ts） ----
 // 覆盖层形态：底层编辑器照常持有内容，切走 destroy、切回重新 mount。
 const pvDeps = Object.create(deps);
-pvDeps.hideImageView = (...a: any[]) => (splitPreview.hideImageView as any)(...a);
-pvDeps.hideVideoView = (...a: any[]) => (splitPreview.hideVideoView as any)(...a);
-pvDeps.hideAudioView = (...a: any[]) => (splitPreview.hideAudioView as any)(...a);
-pvDeps.applyAceMode = (...a: any[]) => (applyAceMode as any)(...a);
-pvDeps.showBanner = (...a: any[]) => (showBanner as any)(...a);
-pvDeps.updateStatus = (...a: any[]) => (updateStatus as any)(...a);
-pvDeps.markDocDirty = (...a: any[]) => (markDocDirty as any)(...a);
+pvDeps.hideImageView = (...a: Parameters<typeof splitPreview.hideImageView>) => splitPreview.hideImageView(...a);
+pvDeps.hideVideoView = (...a: Parameters<typeof splitPreview.hideVideoView>) => splitPreview.hideVideoView(...a);
+pvDeps.hideAudioView = (...a: Parameters<typeof splitPreview.hideAudioView>) => splitPreview.hideAudioView(...a);
+pvDeps.applyAceMode = (...a: Parameters<typeof applyAceMode>) => applyAceMode(...a);
+pvDeps.showBanner = (...a: Parameters<typeof showBanner>) => showBanner(...a);
+pvDeps.updateStatus = (...a: Parameters<typeof updateStatus>) => updateStatus(...a);
+pvDeps.markDocDirty = (...a: Parameters<typeof markDocDirty>) => markDocDirty(...a);
 const pluginView = createEditorPluginView(pvDeps);
-const enterPluginView = (...a: any[]) => (pluginView.enterPluginView as any)(...a);
-const showPluginView = (...a: any[]) => (pluginView.showPluginView as any)(...a);
-const hidePluginView = (...a: any[]) => (pluginView.hidePluginView as any)(...a);
-const disposePluginView = (...a: any[]) => (pluginView.disposePluginView as any)(...a);
+const enterPluginView = (...a: Parameters<typeof pluginView.enterPluginView>) => pluginView.enterPluginView(...a);
+const showPluginView = (...a: Parameters<typeof pluginView.showPluginView>) => pluginView.showPluginView(...a);
+const hidePluginView = (...a: Parameters<typeof pluginView.hidePluginView>) => pluginView.hidePluginView(...a);
+const disposePluginView = (...a: Parameters<typeof pluginView.disposePluginView>) => pluginView.disposePluginView(...a);
 
 // ---- 浏览器标签域（editor-browser-tab.js） ----
 const browserTabDeps = Object.create(deps);
-browserTabDeps.renderTabs = (...a: any[]) => (renderTabs as any)(...a);
-browserTabDeps.setFilename = (...a: any[]) => (setFilename as any)(...a);
+browserTabDeps.renderTabs = (...a: Parameters<typeof renderTabs>) => renderTabs(...a);
+browserTabDeps.setFilename = (...a: Parameters<typeof setFilename>) => setFilename(...a);
 const browserTab = createEditorBrowserTab(browserTabDeps);
-const createBrowserView = (...a: any[]) => (browserTab.createBrowserView as any)(...a);
-const syncBrowserTab = (...a: any[]) => (browserTab.syncBrowserTab as any)(...a);
-const syncAllBrowserTabs = (...a: any[]) => (browserTab.syncAllBrowserTabs as any)(...a);
+const createBrowserView = (...a: Parameters<typeof browserTab.createBrowserView>) => browserTab.createBrowserView(...a);
+const syncBrowserTab = (...a: Parameters<typeof browserTab.syncBrowserTab>) => browserTab.syncBrowserTab(...a);
+const syncAllBrowserTabs = (...a: Parameters<typeof browserTab.syncAllBrowserTabs>) => browserTab.syncAllBrowserTabs(...a);
 
 // 虚拟标签页类型 → 视图工厂（键是 core/tab-kinds.js 的 kind）。
 // 工厂本体留在各域（binary 在 bridge、浏览器在 editor-browser-tab），本表只做分派；
@@ -195,70 +295,70 @@ const VIRTUAL_TAB_VIEWS = {
     dbConsole: (doc: any) => deps.createDbTabView(doc),
     dbRedisKey: (doc: any) => deps.createDbTabView(doc),
 };
-const updateBrowserTitle = (...a: any[]) => (browserTab.updateBrowserTitle as any)(...a);
-const setBrowserViewport = (...a: any[]) => (browserTab.setBrowserViewport as any)(...a);
-const browserViewportLabel = (...a: any[]) => (browserTab.browserViewportLabel as any)(...a);
+const updateBrowserTitle = (...a: Parameters<typeof browserTab.updateBrowserTitle>) => browserTab.updateBrowserTitle(...a);
+const setBrowserViewport = (...a: Parameters<typeof browserTab.setBrowserViewport>) => browserTab.setBrowserViewport(...a);
+const browserViewportLabel = (...a: Parameters<typeof browserTab.browserViewportLabel>) => browserTab.browserViewportLabel(...a);
 
 // ---- SQL 查询视图域（editor-sql-view.js） ----
 const sqlDeps = Object.create(deps);
-sqlDeps.updateStatus = (...a: any[]) => (updateStatus as any)(...a);
-sqlDeps.exitSplitView = (...a: any[]) => (exitSplitView as any)(...a);
+sqlDeps.updateStatus = (...a: Parameters<typeof updateStatus>) => updateStatus(...a);
+sqlDeps.exitSplitView = (...a: Parameters<typeof exitSplitView>) => exitSplitView(...a);
 const sqlView = createEditorSqlView(sqlDeps);
-const disposeSqlDoc = (...a: any[]) => (sqlView.disposeSqlDoc as any)(...a);
-const closeSqlView = (...a: any[]) => (sqlView.closeSqlView as any)(...a);
-const enterSqlView = (...a: any[]) => (sqlView.enterSqlView as any)(...a);
+const disposeSqlDoc = (...a: Parameters<typeof sqlView.disposeSqlDoc>) => sqlView.disposeSqlDoc(...a);
+const closeSqlView = (...a: Parameters<typeof sqlView.closeSqlView>) => sqlView.closeSqlView(...a);
+const enterSqlView = (...a: Parameters<typeof sqlView.enterSqlView>) => sqlView.enterSqlView(...a);
 
 // ---- 文档周边杂项域（editor-doc-extras.js） ----
 const extrasDeps = Object.create(deps);
-extrasDeps.groupDocs = (...a: any[]) => (groupDocs as any)(...a);
-extrasDeps.groupOfDoc = (...a: any[]) => (groupOfDoc as any)(...a);
-extrasDeps.updateStatus = (...a: any[]) => (updateStatus as any)(...a);
-extrasDeps.closeDocsWithConfirm = (...a: any[]) => (closeDocsWithConfirm as any)(...a);
-extrasDeps.requestCloseDoc = (...a: any[]) => (requestCloseDoc as any)(...a);
-extrasDeps.showPathInFolder = (...a: any[]) => (showPathInFolder as any)(...a);
-extrasDeps.reopenClosedTab = (...a: any[]) => (reopenClosedTab as any)(...a);
-extrasDeps.renderMarkdownPreview = (...a: any[]) => (renderMarkdownPreview as any)(...a);
-extrasDeps.syncTabViewTools = (...a: any[]) => (syncTabViewTools as any)(...a);
+extrasDeps.groupDocs = (...a: Parameters<typeof groupDocs>) => groupDocs(...a);
+extrasDeps.groupOfDoc = (...a: Parameters<typeof groupOfDoc>) => groupOfDoc(...a);
+extrasDeps.updateStatus = (...a: Parameters<typeof updateStatus>) => updateStatus(...a);
+extrasDeps.closeDocsWithConfirm = (...a: Parameters<typeof closeDocsWithConfirm>) => closeDocsWithConfirm(...a);
+extrasDeps.requestCloseDoc = (...a: Parameters<typeof requestCloseDoc>) => requestCloseDoc(...a);
+extrasDeps.showPathInFolder = (...a: Parameters<typeof showPathInFolder>) => showPathInFolder(...a);
+extrasDeps.reopenClosedTab = (...a: Parameters<typeof reopenClosedTab>) => reopenClosedTab(...a);
+extrasDeps.renderMarkdownPreview = (...a: Parameters<typeof renderMarkdownPreview>) => renderMarkdownPreview(...a);
+extrasDeps.syncTabViewTools = (...a: Parameters<typeof syncTabViewTools>) => syncTabViewTools(...a);
 const docExtras = createEditorDocExtras(extrasDeps);
-const hideBanner = (...a: any[]) => (docExtras.hideBanner as any)(...a);
-const dismissBanner = (...a: any[]) => (docExtras.dismissBanner as any)(...a);
-const showBanner = (...a: any[]) => (docExtras.showBanner as any)(...a);
-const humanizeCounts = (...a: any[]) => (docExtras.humanizeCounts as any)(...a);
-const renderBookmarks = (...a: any[]) => (docExtras.renderBookmarks as any)(...a);
-const toggleBookmark = (...a: any[]) => (docExtras.toggleBookmark as any)(...a);
-const jumpBookmark = (...a: any[]) => (docExtras.jumpBookmark as any)(...a);
-const addBookmarkAt = (...a: any[]) => (docExtras.addBookmarkAt as any)(...a);
-const removeBookmarkAt = (...a: any[]) => (docExtras.removeBookmarkAt as any)(...a);
-const clearDocBookmarks = (...a: any[]) => (docExtras.clearDocBookmarks as any)(...a);
-const applyPendingDocView = (...a: any[]) => (docExtras.applyPendingDocView as any)(...a);
-const rememberDocView = (...a: any[]) => (docExtras.rememberDocView as any)(...a);
-const scheduleGitGutter = (...a: any[]) => (docExtras.scheduleGitGutter as any)(...a);
-const expandAllWithGuard = (...a: any[]) => (docExtras.expandAllWithGuard as any)(...a);
-const setupTreeContextMenu = (...a: any[]) => (docExtras.setupTreeContextMenu as any)(...a);
+const hideBanner = (...a: Parameters<typeof docExtras.hideBanner>) => docExtras.hideBanner(...a);
+const dismissBanner = (...a: Parameters<typeof docExtras.dismissBanner>) => docExtras.dismissBanner(...a);
+const showBanner = (...a: Parameters<typeof docExtras.showBanner>) => docExtras.showBanner(...a);
+const humanizeCounts = (...a: Parameters<typeof docExtras.humanizeCounts>) => docExtras.humanizeCounts(...a);
+const renderBookmarks = (...a: Parameters<typeof docExtras.renderBookmarks>) => docExtras.renderBookmarks(...a);
+const toggleBookmark = (...a: Parameters<typeof docExtras.toggleBookmark>) => docExtras.toggleBookmark(...a);
+const jumpBookmark = (...a: Parameters<typeof docExtras.jumpBookmark>) => docExtras.jumpBookmark(...a);
+const addBookmarkAt = (...a: Parameters<typeof docExtras.addBookmarkAt>) => docExtras.addBookmarkAt(...a);
+const removeBookmarkAt = (...a: Parameters<typeof docExtras.removeBookmarkAt>) => docExtras.removeBookmarkAt(...a);
+const clearDocBookmarks = (...a: Parameters<typeof docExtras.clearDocBookmarks>) => docExtras.clearDocBookmarks(...a);
+const applyPendingDocView = (...a: Parameters<typeof docExtras.applyPendingDocView>) => docExtras.applyPendingDocView(...a);
+const rememberDocView = (...a: Parameters<typeof docExtras.rememberDocView>) => docExtras.rememberDocView(...a);
+const scheduleGitGutter = (...a: Parameters<typeof docExtras.scheduleGitGutter>) => docExtras.scheduleGitGutter(...a);
+const expandAllWithGuard = (...a: Parameters<typeof docExtras.expandAllWithGuard>) => docExtras.expandAllWithGuard(...a);
+const setupTreeContextMenu = (...a: Parameters<typeof docExtras.setupTreeContextMenu>) => docExtras.setupTreeContextMenu(...a);
 
 // ---- Markdown 块渲染与导出菜单域（editor-export-menus.ts） ----
 const menusDeps = Object.create(deps);
-menusDeps.renderMarkdownPreview = (...a: any[]) => (renderMarkdownPreview as any)(...a);
-menusDeps.updateStatus = (...a: any[]) => (updateStatus as any)(...a);
-menusDeps.closeDocsWithConfirm = (...a: any[]) => (closeDocsWithConfirm as any)(...a);
-menusDeps.requestCloseDoc = (...a: any[]) => (requestCloseDoc as any)(...a);
-menusDeps.showPathInFolder = (...a: any[]) => (showPathInFolder as any)(...a);
-menusDeps.openWithDefaultApp = (...a: any[]) => (openWithDefaultApp as any)(...a);
-menusDeps.reopenClosedTab = (...a: any[]) => (reopenClosedTab as any)(...a);
-menusDeps.groupDocs = (...a: any[]) => (groupDocs as any)(...a);
-menusDeps.groupOfDoc = (...a: any[]) => (groupOfDoc as any)(...a);
+menusDeps.renderMarkdownPreview = (...a: Parameters<typeof renderMarkdownPreview>) => renderMarkdownPreview(...a);
+menusDeps.updateStatus = (...a: Parameters<typeof updateStatus>) => updateStatus(...a);
+menusDeps.closeDocsWithConfirm = (...a: Parameters<typeof closeDocsWithConfirm>) => closeDocsWithConfirm(...a);
+menusDeps.requestCloseDoc = (...a: Parameters<typeof requestCloseDoc>) => requestCloseDoc(...a);
+menusDeps.showPathInFolder = (...a: Parameters<typeof showPathInFolder>) => showPathInFolder(...a);
+menusDeps.openWithDefaultApp = (...a: Parameters<typeof openWithDefaultApp>) => openWithDefaultApp(...a);
+menusDeps.reopenClosedTab = (...a: Parameters<typeof reopenClosedTab>) => reopenClosedTab(...a);
+menusDeps.groupDocs = (...a: Parameters<typeof groupDocs>) => groupDocs(...a);
+menusDeps.groupOfDoc = (...a: Parameters<typeof groupOfDoc>) => groupOfDoc(...a);
 // 分栏合回入口：把分组状态与移动/合并函数转给菜单域（getter 活引用，不拍快照）
 menusDeps.editorGroups = () => editorGroups;
-menusDeps.moveDocToGroup = (...a: any[]) => (moveDocToGroup as any)(...a);
-menusDeps.mergeEditorGroup = (...a: any[]) => (mergeEditorGroup as any)(...a);
+menusDeps.moveDocToGroup = (...a: Parameters<typeof moveDocToGroup>) => moveDocToGroup(...a);
+menusDeps.mergeEditorGroup = (...a: Parameters<typeof mergeEditorGroup>) => mergeEditorGroup(...a);
 // 图片信息开关（editor-split-preview.js）：图片右键菜单「图片信息」与工具条开关同一入口
-menusDeps.toggleImageInfo = (...a: any[]) => (splitPreview.toggleImageInfo as any)(...a);
+menusDeps.toggleImageInfo = (...a: Parameters<typeof splitPreview.toggleImageInfo>) => splitPreview.toggleImageInfo(...a);
 const exportMenus = createEditorExportMenus(menusDeps);
-const showSvgMenu = (...a: any[]) => (exportMenus.showSvgMenu as any)(...a);
-const showImageMenu = (...a: any[]) => (exportMenus.showImageMenu as any)(...a);
-const toggleImageInfo = (...a: any[]) => (splitPreview.toggleImageInfo as any)(...a);
-const showMdPreviewMenu = (...a: any[]) => (exportMenus.showMdPreviewMenu as any)(...a);
-const showTabMenu = (...a: any[]) => (exportMenus.showTabMenu as any)(...a);
+const showSvgMenu = (...a: Parameters<typeof exportMenus.showSvgMenu>) => exportMenus.showSvgMenu(...a);
+const showImageMenu = (...a: Parameters<typeof exportMenus.showImageMenu>) => exportMenus.showImageMenu(...a);
+const toggleImageInfo = (...a: Parameters<typeof splitPreview.toggleImageInfo>) => splitPreview.toggleImageInfo(...a);
+const showMdPreviewMenu = (...a: Parameters<typeof exportMenus.showMdPreviewMenu>) => exportMenus.showMdPreviewMenu(...a);
+const showTabMenu = (...a: Parameters<typeof exportMenus.showTabMenu>) => exportMenus.showTabMenu(...a);
 
 function nextGroupId() { return 'g' + (++groupSeq); }
 function groupById(gid: any) { return editorGroups.find((g: any) => g.id === gid) || null; }
@@ -1400,7 +1500,7 @@ function markDocDirty(doc: any) {
         deps.scheduleStructureRefresh(doc);
     }
     if (doc.splitActive) scheduleSplitPreview(doc);
-    scheduleGitGutter(doc);
+    scheduleGitGutter(doc, 0);
 }
 
 // 补丁视图的宿主上下文：把主界面的能力（打开文件、重载、提示）注入进去，
@@ -1570,7 +1670,8 @@ function createDocEditor(doc: any) {
         }
     }, true);
     doc.loading = true;
-    const ed = new (globalThis as any).JSONEditor(pane, {
+    // JSONEditor 由 vendored 脚本挂到全局，globalThis 上无静态声明，故此处一次性收窄到构造器签名。
+    const ed = new (globalThis as unknown as {JSONEditor: JSONEditorCtor}).JSONEditor(pane, {
         mode: startMode,
         modes: fmt.table ? ['tree', 'text'] : (doc.treeAvailable ? ['tree', 'code', 'text'] : ['code', 'text']),
         mainMenuBar: true,
@@ -1707,9 +1808,9 @@ function createDoc(data: any) {
             readOnlyFixed: !!data.readOnlyFixed,
         };
     }
-    const preview = detectFormat((data as any).name, '') as any;
+    const preview = detectFormat(String(data.name || ''), '') as DetectedFormat;
     const fsPreview = deps.getFormatSettings(preview.id);
-    const format = (detectFormat as any)((data as any).name, data.content, {indent: fsPreview.indent}) as any;
+    const format = detectFormat(String(data.name || ''), data.content) as DetectedFormat;
     const fs = deps.getFormatSettings(format.id);
     let treeAvailable = !(data.large || format.rawOnly);
     let parseError: any = null;
@@ -1717,7 +1818,7 @@ function createDoc(data: any) {
         treeAvailable = false;
     } else if (treeAvailable) {
         try {
-            format.parse(data.content);
+            format.parse?.(data.content);
         } catch (e) {
             treeAvailable = false;
             parseError = e;
@@ -1943,7 +2044,7 @@ function handleExternalDocChanges(payload: any) {
     if (!payload || !deps.backend.GetFileStat) return;
     const root = legacyPathKey(payload.root || '')
     if (!root) return;
-    const changed = new Set();
+    const changed = new Set<any>();
     if (payload.overflow) {
         for (const doc of deps.docs) if (doc.path && !doc.browser) changed.add(doc);
     } else {
@@ -1955,8 +2056,8 @@ function handleExternalDocChanges(payload: any) {
             }
         }
     }
-    for (const doc of Array.from(changed) as any[]) {
-        const prev = externalDocTimers.get((doc as any).id);
+    for (const doc of Array.from(changed)) {
+        const prev = externalDocTimers.get(doc.id);
         if (prev) clearTimeout(prev);
         externalDocTimers.set(doc.id, setTimeout(() => {
             externalDocTimers.delete(doc.id);

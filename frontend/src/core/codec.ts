@@ -1,4 +1,3 @@
-// @ts-check
 // codec.js：编解码 / 时间戳转换的纯函数层（应用页面「工具箱」的引擎，docs/unfinished-plans/codec-toolbox.md）。
 //
 // 边界（避免与既有唯一实现重复，utility-duplication-guard 口径）：

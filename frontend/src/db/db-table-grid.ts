@@ -1,4 +1,3 @@
-// @ts-check
 // db-table-grid.js：表数据网格面板——排序/筛选/分页下推 + 受控编辑。
 //
 // 编辑链路（方案 §5.3）：dirty model（客户端暂存，不发 SQL）→ 预览（内联展示值 SQL，只读弹层）
@@ -22,7 +21,18 @@ const PAGE_SIZES = [10, 100, 250, DB_ROW_DEFAULT, 1000, DB_ROW_MAX]; // 档位�
 const DEFAULT_PAGE_SIZE = DB_ROW_DEFAULT;
 let browseRequestSeq = 0; // 模块级请求号：同一会话的多个表标签页也不得撞取消句柄
 
-export function createDbTablePane(deps: any, session: any, db: any, table: any) {
+type DbTablePaneDeps = {
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    copyText: (text: string) => void;
+    ctxMenu: { open: (items: unknown[], x: number, y: number, opts?: unknown) => void };
+    enhanceSelect?: (el: HTMLElement) => void;
+    flash: (msg: string, error?: boolean) => void;
+    logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
+    sessionLost?: () => Promise<any>;
+    sessionRecovered?: () => void;
+    settings: Record<string, any>;
+};
+export function createDbTablePane(deps: DbTablePaneDeps, session: any, db: any, table: any) {
 
 const el = document.createElement('div');
 el.className = 'db-table-pane';
@@ -342,12 +352,13 @@ pageSizeSel.element.addEventListener('change', () => {
             return;
         }
         // 自定义值回填进列表首位显示
-        if (!(pageSizeSel as any).__customOpt) {
-            (pageSizeSel as any).__customOpt = new Option(v + ' 行', v);
-            pageSizeSel.control.add((pageSizeSel as any).__customOpt, 0);
+        const sizeSel = pageSizeSel as typeof pageSizeSel & { __customOpt?: HTMLOptionElement };
+        if (!sizeSel.__customOpt) {
+            sizeSel.__customOpt = new Option(v + ' 行', v);
+            pageSizeSel.control.add(sizeSel.__customOpt, 0);
         }
-        (pageSizeSel as any).__customOpt.textContent = v + ' 行';
-        (pageSizeSel as any).__customOpt.value = v;
+        sizeSel.__customOpt.textContent = v + ' 行';
+        sizeSel.__customOpt.value = v;
         pageSizeSel.control.value = v;
     }
     pageSize = Number(v) || DEFAULT_PAGE_SIZE;
@@ -479,7 +490,7 @@ function setAutoRefresh(ms?: any, silent?: any) {
         }, ms);
     }
     autoBtn.classList.toggle('active', ms > 0);
-    autoBtn.innerHTML = iconSvg('clock', 12) + '<span>' + (ms > 0 ? '自动 ' + ((AUTO_REFRESH_STEPS.find((s: any) => s.ms === ms) || {}) as any).label.replace(' ', '') : '自动') + '</span>';
+    autoBtn.innerHTML = iconSvg('clock', 12) + '<span>' + (ms > 0 ? '自动 ' + String((AUTO_REFRESH_STEPS.find((s: any) => s.ms === ms) || {label: ''}).label).replace(' ', '') : '自动') + '</span>';
     if (!silent) deps.flash(ms > 0 ? '自动刷新已开启' : '自动刷新已关闭');
 }
 
@@ -894,18 +905,18 @@ function startCellEdit(rowIdx: any, colIdx: any, cellEl: any) {
 // ---------- 预览与提交 ----------
 
 function buildChanges() {
-    const ch = {database: db, table, updates: [], deletes: [], inserts: []};
+    const ch: { database: unknown; table: unknown; updates: any[]; deletes: any[]; inserts: any[] } = {database: db, table, updates: [], deletes: [], inserts: []};
     for (const [key, u] of updates) {
         if (deletes.has(key)) continue;
         for (const [col, c] of u.cells) {
-            (ch as any).updates.push({keys: u.keys, column: col, oldValue: c.old, newValue: c.new});
+            ch.updates.push({keys: u.keys, column: col, oldValue: c.old, newValue: c.new});
         }
     }
     for (const keys of deletes.values()) {
-        (ch as any).deletes.push({keys});
+        ch.deletes.push({keys});
     }
     for (const ins of inserts) {
-        (ch as any).inserts.push({values: Object.assign({}, ins.values)});
+        ch.inserts.push({values: Object.assign({}, ins.values)});
     }
     if (!ch.updates.length && !ch.deletes.length && !ch.inserts.length) return null;
     return ch;

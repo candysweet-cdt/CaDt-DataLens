@@ -1,4 +1,3 @@
-// @ts-check
 // 设置页的行式下拉：把原生 select 增强为触发器 + 浮层面板，原生 select 仍是值真源。
 // 从 settings-ui.js 拆出；options 动态增删由 MutationObserver 自动重建。
 //

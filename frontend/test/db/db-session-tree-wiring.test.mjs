@@ -16,9 +16,9 @@ import {fileURLToPath} from 'node:url';
 const src = readFileSync(fileURLToPath(new URL('../../src/db/db-session-tree.ts', import.meta.url)), 'utf8');
 
 test('侧栏树：必须提供 sessionApi 分派（插件 api 优先，内置回落 deps.backend）', () => {
-    assert.ok(/function sessionApi\(entry: any\)\s*\{/.test(src), '必须有 sessionApi(entry) 解析函数');
+    assert.ok(/function sessionApi\(entry: any\): DbSessionTreeDeps\[.backend.\]\s*\{/.test(src), '必须有 sessionApi(entry) 解析函数');
     assert.ok(/const snap = getSessionState\(entry\.id\);/.test(src), 'sessionApi 必须按 entry.id 取会话快照');
-    assert.ok(/return \(snap && snap\.api\) \|\| deps\.backend;/.test(src), 'sessionApi 的回落顺序必须是 api → deps.backend');
+    assert.ok(/return \(\(snap && snap\.api\) \|\| deps\.backend\) as DbSessionTreeDeps\[.backend.\];/.test(src), 'sessionApi 的回落顺序必须是 api → deps.backend');
 });
 
 test('侧栏树：库清单/对象清单/表结构三处会话调用必须走 sessionApi', () => {

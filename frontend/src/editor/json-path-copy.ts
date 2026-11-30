@@ -1,4 +1,3 @@
-// @ts-check
 // json-path-copy.js：光标 → JSONPath 的复制编排（docs/unfinished-plans/json-cursor-path-copy.md）。
 //
 // 职责：取当前光标（Ace 双视图 / 纯文本 textarea）、判 JSON / JSONL、调 core/jsonpath.js 的
@@ -15,25 +14,17 @@ const ACTION_MAX_CHARS = 16 * 1024 * 1024;
 const STATUS_MAX_CHARS = 5 * 1024 * 1024;
 
 /**
- * @param {{
- *   get file(): any,
- *   get currentMode(): string,
- *   get editor(): any,
- *   get textArea(): function,
- *   get structureTextForDoc(): function,
- *   get copyText(): function,
- *   get flash(): function,
- * }} deps
+ *   deps
  */
 export function createJsonPathCopy(deps: { get file(): any; get currentMode(): string; get editor(): any; get textArea(): Function; get structureTextForDoc(): Function; get copyText(): Function; get flash(): Function; }) {
 
-    /** @param doc 文档对象 */
+    /**  doc 文档对象 */
     function docJsonKind(doc: any): 'json' | 'jsonl' | null {
         const id = doc && doc.format && doc.format.id;
         return id === 'json' || id === 'jsonl' ? id : null;
     }
 
-    /** @returns {{line: number, col: number}|null} 1 基行列；当前视图取不到光标时 null */
+    /**   1 基行列；当前视图取不到光标时 null */
     function cursorLineCol() {
         const mode = deps.currentMode;
         if ((mode === 'code' || mode === 'split') && deps.editor && deps.editor.aceEditor) {
@@ -50,7 +41,7 @@ export function createJsonPathCopy(deps: { get file(): any; get currentMode(): s
         return null;
     }
 
-    /** @returns {boolean} 右键菜单项 / 快捷键的可用判定 */
+    /**   右键菜单项 / 快捷键的可用判定 */
     function canCopyJsonPath() {
         const doc = deps.file;
         if (!doc || doc.binary || !docJsonKind(doc)) return false;
@@ -61,7 +52,7 @@ export function createJsonPathCopy(deps: { get file(): any; get currentMode(): s
 
     /**
      * 复制光标处 JSONPath。成功 / 失败都有 flash 反馈（复制本身走 deps.copyText 的统一链）。
-     * @returns {Promise<boolean>}
+     *  
      */
     async function copyJsonPath() {
         const doc = deps.file;
@@ -87,7 +78,7 @@ export function createJsonPathCopy(deps: { get file(): any; get currentMode(): s
     let memoKey = '';
     let memoValue = '';
 
-    /** @returns {string} 非当前光标的 JSON 路径串；不适用（非 JSON / 超限 / 取不到）返回空串 */
+    /**   非当前光标的 JSON 路径串；不适用（非 JSON / 超限 / 取不到）返回空串 */
     function statusPathForDoc() {
         const doc = deps.file;
         if (!doc || doc.binary || doc.large) return '';

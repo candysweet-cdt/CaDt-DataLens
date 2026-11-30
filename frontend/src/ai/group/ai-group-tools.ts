@@ -1,4 +1,3 @@
-// @ts-check
 // ai-group-tools.js：群成员只读文件工具（G5 遗留项落地，2026-11-19）。
 // 成员发言请求带上 read_file / list_dir / search_text / glob 四个只读工具，
 // 执行回路在 ai-group-runtime（ai-done finishReason='tool' → 执行 → 同 roundId 续发）；
@@ -28,7 +27,6 @@ export function memberToolDefs() {
 
 // 工具轮的 assistant 消息（API 形状，与面板 buildApiMessages 输出同契约：
 // camelCase toolCalls，Go 传输层负责转 OpenAI/Anthropic 线格式）
-/** @param {string | null | undefined} content @param {ReadonlyArray<{id?: unknown, name?: unknown, arguments?: unknown}> | null | undefined} calls @returns {{role: string, content: string, toolCalls: Array<{id: string, name: string, arguments: string}>}} */
 export function assistantToolCallsApiMessage(content: string | null | undefined, calls: ReadonlyArray<{ id?: unknown; name?: unknown; arguments?: unknown; }> | null | undefined): { role: string; content: string; toolCalls: Array<{ id: string; name: string; arguments: string; }>; } {
     return {
         role: 'assistant',
@@ -43,7 +41,6 @@ export function assistantToolCallsApiMessage(content: string | null | undefined,
 
 // 工具结果消息（API 形状）；必须与上一条 assistant 的 toolCalls 一一配对，
 // 否则 OpenAI/Anthropic 会以「insufficient tool messages」拒收整轮请求
-/** @param {{id?: unknown, name?: unknown} | null | undefined} call @param {unknown} content @returns {{role: string, toolCallId: string, name: string, content: string}} */
 export function toolResultApiMessage(call: { id?: unknown; name?: unknown; } | null | undefined, content: unknown): { role: string; toolCallId: string; name: string; content: string; } {
     return {
         role: 'tool',
@@ -54,7 +51,6 @@ export function toolResultApiMessage(call: { id?: unknown; name?: unknown; } | n
 }
 
 // 参数摘要（私有日志 / 成员详情用）：一眼看出调了什么、读了哪个文件
-/** @param {string} name @param {string | Record<string, unknown> | null | undefined} argsJson @returns {string} */
 export function toolArgsSummary(name: string, argsJson: string | Record<string, unknown> | null | undefined): string {
     
     let args: Record<string, unknown> = {};
@@ -63,7 +59,6 @@ export function toolArgsSummary(name: string, argsJson: string | Record<string, 
     } catch (e) {
         args = {};
     }
-    /** @param {...string} keys */
     const pick = (...keys: string[]) => {
         for (const key of keys) {
             const value = args[key];

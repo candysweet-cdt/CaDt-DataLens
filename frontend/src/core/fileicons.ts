@@ -1,4 +1,3 @@
-// @ts-check
 import {OS_ICONS} from './fileicons-os.ts';
 
 const BADGE_OPEN = '<svg viewBox="0 0 16 16" aria-hidden="true">' +

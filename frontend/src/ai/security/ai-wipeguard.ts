@@ -1,4 +1,3 @@
-// @ts-check
 // ai-wipeguard.ts：工作区破坏防护的检测控制器（docs/finished-plans/workspace-wipe-guard.md §5）。
 //
 // 两信号（canary 诱饵已砍——2026-11-19 作者裁定工作区零足迹，方案 §5.2）：
@@ -290,7 +289,29 @@ export function buildGuardNotice(info: any, hint: any) {
 
 // ---- 控制器 ----
 
-export function createAIWipeguard(deps: any) {
+// 工厂依赖（只列工厂体实际读取的键；后端方法复用 Backend 绑定签名）。
+type WipeGuardBackend = Pick<import('../../types/backend').Backend,
+    'WipeGuardConfigure' | 'WipeGuardFingerprint' | 'WipeGuardCompare' | 'WipeGuardAlarm'
+    | 'WipeGuardSnapshot' | 'WipeGuardSnapshotList' | 'WipeGuardBackup'>;
+type WipeGuardAlarmInfo = {reason: string; source: string; aiActive: boolean; root: string; paths?: string[]};
+type WipeGuardWarnInfo = {reason: string; source: string; root: string};
+type WipeGuardNotify = (notice: {kind: string; title: string; body: string; actionId: string}, options: {toast: boolean}) => void;
+// Go 侧 Verdict / SnapshotResult 在 backend.d.ts 仍是 unknown 档，按本模块实际消费字段局部收窄。
+type WipeGuardVerdict = {level?: string; reason?: string; paths?: string[]};
+type WipeGuardSnapshotResult = {excluded?: string};
+type AIWipeguardDeps = {
+    getBackend: () => WipeGuardBackend;
+    getWsRoot?: () => string;
+    getSettings?: () => {wipeGuard?: {enabled?: boolean; snapshots?: boolean; backupRoot?: string}};
+    isAIActive?: (root: string) => boolean;
+    onCritical?: (info: WipeGuardAlarmInfo) => void;
+    onWarn?: (info: WipeGuardWarnInfo) => void;
+    onRootEvicted?: (root: string) => void;
+    notify?: WipeGuardNotify;
+    settleMs?: number;
+};
+
+export function createAIWipeguard(deps: AIWipeguardDeps) {
     // deps: {
     //   getBackend   () => 绑定集（WipeGuardFingerprint / WipeGuardCompare / WipeGuardAlarm / ...）
     //   getWsRoot    () => 当前工作区根
@@ -449,7 +470,7 @@ export function createAIWipeguard(deps: any) {
             if (perRoot.get(key) !== entry) return; // 取指纹期间该根被 LRU 淘汰：结果作废
             entry.lastFingerprintAt = Date.now();
             if (after && entry.lastFingerprint) {
-                const verdict = await backend().WipeGuardCompare(entry.lastFingerprint, after).catch(() => null);
+                const verdict = await backend().WipeGuardCompare(entry.lastFingerprint, after).catch(() => null) as WipeGuardVerdict | null;
                 if (verdict && verdict.level) {
                     fireAlarm({level: verdict.level, reason: verdict.reason, paths: []}, '指纹校准', root);
                 }
@@ -602,7 +623,7 @@ export function createAIWipeguard(deps: any) {
             entry.lastFingerprintAt = Date.now();
         }
         try {
-            const verdict = await backend().WipeGuardCompare(before, after);
+            const verdict = await backend().WipeGuardCompare(before, after) as WipeGuardVerdict | null;
             if (verdict && verdict.level) {
                 fireAlarm({level: verdict.level, reason: verdict.reason, paths: []}, '命令前后指纹', root);
             }
@@ -624,7 +645,7 @@ export function createAIWipeguard(deps: any) {
         if (!root) return null;
         const entry = ensureRoot(root, Date.now());
         try {
-            const res = await backend().WipeGuardSnapshot(root);
+            const res = await backend().WipeGuardSnapshot(root) as WipeGuardSnapshotResult | null;
             if (entry && res && res.excluded) {
                 entry.snapshotAlarm = applySnapshotAlarm(entry, 'excluded', res.excluded);
             } else if (entry) {

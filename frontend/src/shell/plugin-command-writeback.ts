@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-command-writeback.js：插件命令 run(env) 返回值的写回意图解析（纯逻辑，无 DOM，可单测）。
 //
 // addCommand 的 run 现在可以返回 {replaceSelection, insertText, openVirtualDoc} 表达写回意图；

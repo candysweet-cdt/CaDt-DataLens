@@ -1,4 +1,3 @@
-// @ts-check
 // settings-pane-external-tools.js：「外部工具」应用页面（原 设置 → AI → 外部工具，已迁为
 // 内容区标签页，见 core/app-pages.js）。上半部分是能力来源矩阵（搜索/抓取/OCR/TTS/ASR 各选
 // 关闭 / 本地 MCP / 服务提供商，搜索与抓取另有内置），下半部分是服务提供商配置；
@@ -23,7 +22,23 @@ import {
 import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, isDesktopToolDef} from '../ai/tools/ai-desktop-control.ts';
 import {onAppEvent} from '../core/app-events.ts';
 
-export function createSettingsPaneExternalTools(deps: any) {
+type ExternalToolsBackend = { [key: string]: (...args: any[]) => Promise<any> };
+type ExternalToolsPanel = {
+    refreshExternalTools?: () => unknown;
+    refreshMcpConfig?: () => unknown;
+    renderMcpSettings?: () => void;
+};
+type ExternalToolsDeps = {
+    backend?: ExternalToolsBackend;
+    flash?: (msg: string, error?: boolean) => void;
+    getMcpToolDefs?: () => unknown[];
+    getAiPanel?: () => ExternalToolsPanel | null;
+    ensureAiPanel?: () => ExternalToolsPanel | null;
+    openExternalUrl?: (url: string) => void;
+    enhanceSetSelects?: () => void;
+    confirmAction?: (message: string, action: () => void, okLabel?: string, title?: string) => void;
+};
+export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     const backend = (deps && deps.backend) || {};
     const flash = (deps && deps.flash) || (() => {});
     const getMcpToolDefs = (deps && deps.getMcpToolDefs) || (() => []);
@@ -32,7 +47,7 @@ export function createSettingsPaneExternalTools(deps: any) {
     const ensureAiPanel = (deps && deps.ensureAiPanel) || getAiPanel;
     const openExternalUrl = (deps && deps.openExternalUrl) || (() => {});
     const enhanceSetSelects = (deps && deps.enhanceSetSelects) || null;
-    const confirmAction = (deps && deps.confirmAction) || ((message: any, action: any) => {
+    const confirmAction = (deps && deps.confirmAction) || ((message: string, action: () => void) => {
         if (window.confirm(message)) action();
     });
 
@@ -115,7 +130,7 @@ export function createSettingsPaneExternalTools(deps: any) {
             config = normalizeExternalToolsConfig(await backend.WebToolsConfigGet());
             errorText = '';
         } catch (e) {
-            errorText = '配置读取失败：' + ((e as any)?.message || e);
+            errorText = '配置读取失败：' + ((e as Error)?.message || e);
         } finally {
             loading = false;
         }
@@ -162,7 +177,7 @@ export function createSettingsPaneExternalTools(deps: any) {
             paint();
         } catch (e) {
             if (seq === saveSeq) setSaveState('保存失败', 'danger');
-            flash('外部工具配置保存失败：' + ((e as any)?.message || e), true);
+            flash('外部工具配置保存失败：' + ((e as Error)?.message || e), true);
         }
     }
 
@@ -269,7 +284,7 @@ export function createSettingsPaneExternalTools(deps: any) {
                         Promise.resolve(panel.refreshExternalTools()).catch(() => {});
                     }
                 } catch (e) {
-                    flash('清除 API Key 失败：' + ((e as any)?.message || e), true);
+                    flash('清除 API Key 失败：' + ((e as Error)?.message || e), true);
                 }
             }));
         }
@@ -318,7 +333,7 @@ export function createSettingsPaneExternalTools(deps: any) {
             samples = Array.isArray(list) ? list : [];
         } catch (e) {
             samples = [];
-            samplesError = '内置示例读取失败：' + ((e as any)?.message || e);
+            samplesError = '内置示例读取失败：' + ((e as Error)?.message || e);
         }
     }
 
@@ -393,7 +408,7 @@ export function createSettingsPaneExternalTools(deps: any) {
                 Promise.resolve(panel.refreshMcpConfig()).catch(() => {});
             }
         } catch (e) {
-            flash('安装示例失败：' + ((e as any)?.message || e), true);
+            flash('安装示例失败：' + ((e as Error)?.message || e), true);
         } finally {
             sampleInstalling = '';
             paintSamples();
@@ -492,7 +507,7 @@ export function createSettingsPaneExternalTools(deps: any) {
 
     function copyText(text: any) {
         // 先 Go 绑定再 Web API（core/clipboard.js）；两者都失败才提示
-        copyTextToClipboard(text, {goCopy: typeof backend.CopyText === 'function' ? ((value: any) => backend.CopyText(value)) as any : null})
+        copyTextToClipboard(String(text), {goCopy: typeof backend.CopyText === 'function' ? (async (value: string) => { await backend.CopyText!(value); }) : undefined})
             .then((ok: any) => flash(ok ? '已复制到剪贴板' : '复制失败：剪贴板不可用', !ok));
     }
 
@@ -578,7 +593,7 @@ export function createSettingsPaneExternalTools(deps: any) {
             refreshPanelSnapshot();
             flash(on ? '桌面控制已启用' : '桌面控制已停用（各会话的授权保留，重新启用后恢复）');
         } catch (e) {
-            flash('保存失败：' + ((e as any)?.message || e), true);
+            flash('保存失败：' + ((e as Error)?.message || e), true);
         } finally {
             desktopBusy = '';
             paintDesktop();
@@ -627,7 +642,7 @@ export function createSettingsPaneExternalTools(deps: any) {
         } catch (e) {
             installStarting = false;
             desktopInstall.running = false;
-            flash('安装失败：' + ((e as any)?.message || e), true);
+            flash('安装失败：' + ((e as Error)?.message || e), true);
         } finally {
             desktopBusy = '';
             paintDesktop();
@@ -653,7 +668,7 @@ export function createSettingsPaneExternalTools(deps: any) {
             await writeDesktopRow(Object.assign({}, row, {enabledTools: next}));
             refreshPanelSnapshot();
         } catch (e) {
-            flash('保存失败：' + ((e as any)?.message || e), true);
+            flash('保存失败：' + ((e as Error)?.message || e), true);
         }
         paintDesktop();
     }

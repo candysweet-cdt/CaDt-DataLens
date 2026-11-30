@@ -1,4 +1,3 @@
-// @ts-check
 // ai-cognition-page.js：应用页面「认知索引」——工作区 .cadt/cognition/ 卷的只读浏览。
 // 路径地图（overview lines）+ FRAS 条目详情 + 关键词命中 + 治理状态条；页面只读不写卷
 // （卷只能经 cognition_edit 的 CAS 写）。入口条件可见：APP_PAGES 的 visibleWhen=aiCognition，

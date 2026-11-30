@@ -1,4 +1,3 @@
-// @ts-check
 // ai-sandbox-grant.js：子代理沙箱授权残留的可读描述（纯函数）。
 //
 // 为什么单独一个文件：`ai-permission-settings.ts` 在模块顶层挂了 window 事件监听，
@@ -16,13 +15,11 @@ type SandboxGrantState = {
     workspaceSid?: string;
 };
 
-/** @param {SandboxGrantState | null} [state] @returns {boolean} */
 export function sandboxHasResidue(state?: SandboxGrantState | null): boolean {
     return !!(state && (state.granted || state.denyPresent || state.labeled));
 }
 
 // 沙箱档位的中文短标签（HUD 副标题一行里放得下）。未知值原样回显，不猜。
-/** @param {unknown} mode @returns {string} */
 export function sandboxModeLabel(mode: unknown): string {
     
     const table: Record<string, string> = {'read-only': '只读', 'workspace-write': '可写', 'danger-full-access': '完全'};
@@ -30,7 +27,6 @@ export function sandboxModeLabel(mode: unknown): string {
     return table[key] || key;
 }
 
-/** @param {SandboxGrantState | null} [state] @returns {string} */
 export function describeSandboxGrant(state?: SandboxGrantState | null): string {
     if (!state || !state.root) return '（未打开工作区）';
     if (!sandboxHasResidue(state)) return '本工作区没有沙箱痕迹（未授权，或已清除）';

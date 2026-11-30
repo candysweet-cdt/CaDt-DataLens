@@ -1,4 +1,3 @@
-// @ts-check
 // settings-pane-usage-stats.js：设置 → AI → 使用统计面板。
 // 数据来自 Go 派生库快照（打开面板只查库，不扫会话文件）；ECharts 懒加载画趋势/环形图，
 // 热力图用 CSS Grid 手写（53 周 × 7 天，每日/每周/累计三种模式）。

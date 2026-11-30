@@ -1,4 +1,3 @@
-// @ts-check
 // file-drop-highlight.js：外部拖放高亮（file-drop-target-active 类）的兜底清理。
 //
 // 背景：这个类由 Wails v3 runtime 内部加/减（runtime/src/window.ts 的 setupDropTargetListeners），

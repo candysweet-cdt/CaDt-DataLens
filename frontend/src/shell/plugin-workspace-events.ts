@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-workspace-events.ts：把宿主工作区事件转发进插件钩子总线（onWorkspaceEvent 的宿主侧）。
 // 纯逻辑，无 DOM，可单测。main.js 在两个 workspace 事件点各调一次 emitWorkspaceEvent。
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase} from './plugin-ctx.ts';

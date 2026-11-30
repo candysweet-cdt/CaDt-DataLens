@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-commands-model.js：插件命令（cadt.addCommand）的纯逻辑——声明归一化、入口上下文、
 // when 条件求值、快捷键校验。无 DOM 依赖，可单测。
 //

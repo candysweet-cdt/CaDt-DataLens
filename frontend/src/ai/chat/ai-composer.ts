@@ -1,4 +1,3 @@
-// @ts-check
 // ai-composer.js：AI 面板输入区与附件域（附件条 / 图片准备 / 引用与技能附加 / 输入框交互 / 排队草稿捕获）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // attachments 为本域私有 let（经 getAttachments/setAttachments 供面板与消息队列访问）；
@@ -17,7 +16,7 @@ import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
 import {iconSvg} from '../../core/icons.ts';
 import {dataUrlToFile} from '../../core/image-clipboard.ts';
 import {createShiftDoubleTap} from '../../core/shift-double-tap.ts';
-import {openEditMenu} from '../../shell/edit-menu.js';
+import {openEditMenu} from '../../shell/edit-menu.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 
 function attachmentChipPrefix(item: any) {

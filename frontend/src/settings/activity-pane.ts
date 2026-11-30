@@ -1,4 +1,3 @@
-// @ts-check
 // activity-pane.js：操作记录页（docs/unfinished-plans/operation-audit-log.md §6.4）。
 //
 // 宿主：2026-11-22 起本页是「应用页面」标签页（core/app-pages.js 的 activity），

@@ -23,7 +23,7 @@ test('绑定税三处一致：基线 + 类型生成器产物 + mock 同名', () 
 test('explorer 右键入口：单文件 + backend 能力守卫 + shield 图标（已注册）', () => {
     const ops = read('src/explorer/explorer-ops.ts');
     assert.match(ops, /label: '计算哈希…', icon: 'shield'/);
-    assert.match(ops, /!isDir && targets\.length === 1 && deps\.backend && deps\.backend\.ComputeFileHash/);
+    assert.match(ops, /!isDir && targets\.length === 1 && deps\.backend && typeof deps\.backend\.ComputeFileHash === .function./);
     // 图标必须已在注册表（icon-guard 口径）
     const icons = read('src/core/icons.ts');
     assert.match(icons, /'shield':/, 'shield 图标未在 icons.js 注册');

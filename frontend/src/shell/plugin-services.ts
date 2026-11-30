@@ -1,4 +1,3 @@
-// @ts-check
 // 插件后台服务注册表（纯逻辑，无 DOM 依赖）：插件经 cadt.registerService 声明一个
 // 后台进程，本模块规范化声明、维护「插件内短 id → Go 侧全局 id」映射，并在所有插件
 // 加载完成后由 loadPlugins 统一 AppServiceSync 推送给 Go。启停/状态/日志操作转发 backend。
@@ -220,7 +219,12 @@ export function runningServicesFor(path: any, statuses: any) {
  * 做启发式归因（runningServicesFor）——把「文件已在外部修改」补成「插件 X 的服务改的」，
  * 让用户知道该信任谁；不改任何重载 / 冲突判定逻辑。防抖计时器归属本工厂实例。
  */
-export function createServiceWriteAttribution(deps: any) {
+type ServiceAttributionDeps = {
+    backend?: { AppServiceList?: () => Promise<unknown> | unknown } | null;
+    flash: (msg: string) => void;
+};
+
+export function createServiceWriteAttribution(deps: ServiceAttributionDeps) {
     let timer = 0;
     return function attributeServiceWrites(payload: any) {
         if (!payload || payload.overflow) return;

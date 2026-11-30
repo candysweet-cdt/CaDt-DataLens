@@ -1,4 +1,3 @@
-// @ts-check
 // form-controls.js：表单控件的统一封装（规范见 docs/frontend-form-controls.md）。
 //
 // 此前项目只有 CSS class 约定（.set-switch / .opt-select / .dlg-input / .ai-settings-textarea）

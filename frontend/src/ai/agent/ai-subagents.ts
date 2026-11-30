@@ -1,4 +1,3 @@
-// @ts-check
 // ai-subagents.js：子代理域宿主（spawn_agent 运行时 / 收件箱 / 压缩 / 提问 / 后台命令桥 + 块模型纯函数）。
 // 详情视图与头部 HUD 已拆至 ai-agent-view.js / ai-head-hud.js（phase3 A4 同域兄弟模块：
 // ctx 同源、extras 注入，函数体逐字搬移）；本文件是三域共享状态的持有者与运行时核心。
@@ -515,34 +514,36 @@ export function createAISubagents(ctx: any) {
     // 详情视图（phase3 A4a 拆出的同域兄弟模块）：ctx 同源直传；块模型纯函数与运行态注册表
     // （const Map 活引用）、运行时动作经 extras 注入（运行时函数在后文定义，惰性箭头延迟解析）。
     // 留守侧调用点（subThrottleRender / subTranscriptPush / 运行时刷新）与返回面经同名别名零改动。
+    // agentStateBadge 来自 hudMod（在 viewMod 之后创建），只能惰性转发；用显式签名保留类型。
+    const agentStateBadgeLazy = (state?: any): HTMLElement => agentStateBadge(state);
     const viewMod = createAIAgentView(ctx, {
         agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, canReviveRecord,
         agvToolDefaultCollapsed,
         subAgents, subAgentRecords, subAgentTranscripts,
-        steerSubAgent: (...args: any[]) => (steerSubAgent as any)(...args),
-        queueSubAgentMessage: (...args: any[]) => (queueSubAgentMessage as any)(...args),
-        reviveSubAgent: (...args: any[]) => (reviveSubAgent as any)(...args),
-        resumeAgentRun: (...args: any[]) => (resumeAgentRun as any)(...args),
-        stopSubAgent: (...args: any[]) => (stopSubAgent as any)(...args),
+        steerSubAgent,
+        queueSubAgentMessage,
+        reviveSubAgent,
+        resumeAgentRun,
+        stopSubAgent,
         // 详情视图的手动停止：级联停掉该代理派出的全部下级（自停 / 自动停止仍走 stopSubAgent）
-        stopSubAgentDeep: (...args: any[]) => (stopSubTree as any)(...args),
-        startSubCompact: (...args: any[]) => (startSubCompact as any)(...args),
-        agentStateBadge: (...args: any[]) => (agentStateBadge as any)(...args),
+        stopSubAgentDeep: stopSubTree,
+        startSubCompact,
+        agentStateBadge: agentStateBadgeLazy,
         // 重启后从磁盘补读转录（正文在 ai-artifacts，见 finalizeSubAgent 的落盘）
-        loadAgentTranscript: (...args: any[]) => (loadAgentTranscriptFromDisk as any)(...args),
+        loadAgentTranscript: loadAgentTranscriptFromDisk,
         toolMeta,
     });
     const agentViews = viewMod.agentViews;
-    const scheduleAgentViewRender = (...args: any[]) => (viewMod.scheduleAgentViewRender as any)(...args);
+    const scheduleAgentViewRender = viewMod.scheduleAgentViewRender;
     const refreshAgentViewIfOpen = (key: any) => {
         // 详情正文刷新 + 内容区标签页状态订阅同步（一处接线覆盖 running/done/stop/收件箱等全部变化）
         notifyAgentViewListeners(key);
         return viewMod.refreshAgentViewIfOpen(key);
     };
-    const renderAgentView = (...args: any[]) => (viewMod.renderAgentView as any)(...args);
-    const openAgentView = (...args: any[]) => (viewMod.openAgentView as any)(...args);
-    const mountAgentView = (...args: any[]) => (viewMod.mountAgentView as any)(...args);
-    const unmountAgentView = (...args: any[]) => (viewMod.unmountAgentView as any)(...args);
+    const renderAgentView = viewMod.renderAgentView;
+    const openAgentView = viewMod.openAgentView;
+    const mountAgentView = viewMod.mountAgentView;
+    const unmountAgentView = viewMod.unmountAgentView;
 
     // 团队详情视图（内容区标签页）：数据取自 HUD 的同源条目（listAgentsForHud 支持指定会话）。
     // 与 HUD 互引：teamMod 先声明、后赋值，HUD 的 onAgentsChanged 经闭包延迟读取。
@@ -553,45 +554,46 @@ export function createAISubagents(ctx: any) {
     // 返回面经同名惰性别名零改动。
     const hudMod = createAIHeadHud(ctx, {
         subAgents, subAgentRecords,
-        unseenInboxCount: (...args: any[]) => (unseenInboxCount as any)(...args),
-        openAgentView: (...args: any[]) => (openAgentView as any)(...args),
+        unseenInboxCount,
+        openAgentView,
         onAgentsChanged: () => {
             if (teamMod) teamMod.refreshTeamViewsIfOpen();
         },
     });
-    const sessionTitleOf = (...args: any[]) => (hudMod.sessionTitleOf as any)(...args);
-    const sessionTitleById = (...args: any[]) => (hudMod.sessionTitleById as any)(...args);
-    const updateHeadIdentity = (...args: any[]) => (hudMod.updateHeadIdentity as any)(...args);
-    const bgJobStateOf = (...args: any[]) => (hudMod.bgJobStateOf as any)(...args);
-    const rootSessionIdOf = (...args: any[]) => (hudMod.rootSessionIdOf as any)(...args);
-    const hudSessionId = (...args: any[]) => (hudMod.hudSessionId as any)(...args);
-    const bgEntryOwnerId = (...args: any[]) => (hudMod.bgEntryOwnerId as any)(...args);
-    const isBgEntryOfHud = (...args: any[]) => (hudMod.isBgEntryOfHud as any)(...args);
-    const hudBgEntries = (...args: any[]) => (hudMod.hudBgEntries as any)(...args);
-    const sessionHasLiveBgJob = (...args: any[]) => (hudMod.sessionHasLiveBgJob as any)(...args);
-    const runningBgCount = (...args: any[]) => (hudMod.runningBgCount as any)(...args);
-    const listAgentsForHud = (...args: any[]) => (hudMod.listAgentsForHud as any)(...args);
-    const setChipCount = (...args: any[]) => (hudMod.setChipCount as any)(...args);
-    const notifyBackgroundActivity = (...args: any[]) => (hudMod.notifyBackgroundActivity as any)(...args);
-    const refreshHeadChips = (...args: any[]) => (hudMod.refreshHeadChips as any)(...args);
-    const updateHeadHud = (...args: any[]) => (hudMod.updateHeadHud as any)(...args);
-    const hideChipsPop = (...args: any[]) => (hudMod.hideChipsPop as any)(...args);
-    const positionChipsPop = (...args: any[]) => (hudMod.positionChipsPop as any)(...args);
-    const agentStateBadge = (...args: any[]) => (hudMod.agentStateBadge as any)(...args);
-    const agentStatusIcon = (...args: any[]) => (hudMod.agentStatusIcon as any)(...args);
-    const bgJobFirstLine = (...args: any[]) => (hudMod.bgJobFirstLine as any)(...args);
-    const taskSnippet = (...args: any[]) => (hudMod.taskSnippet as any)(...args);
-    const openBgTermInContent = (...args: any[]) => (hudMod.openBgTermInContent as any)(...args);
-    const renderChipsPop = (...args: any[]) => (hudMod.renderChipsPop as any)(...args);
-    const toggleChipsPop = (...args: any[]) => (hudMod.toggleChipsPop as any)(...args);
-    const initHud = (...args: any[]) => (hudMod.initHud as any)(...args);
+    const sessionTitleOf = hudMod.sessionTitleOf;
+    const sessionTitleById = hudMod.sessionTitleById;
+    const updateHeadIdentity = hudMod.updateHeadIdentity;
+    const bgJobStateOf = hudMod.bgJobStateOf;
+    const rootSessionIdOf = hudMod.rootSessionIdOf;
+    const hudSessionId = hudMod.hudSessionId;
+    const bgEntryOwnerId = hudMod.bgEntryOwnerId;
+    const isBgEntryOfHud = hudMod.isBgEntryOfHud;
+    const hudBgEntries = hudMod.hudBgEntries;
+    const sessionHasLiveBgJob = hudMod.sessionHasLiveBgJob;
+    const runningBgCount = hudMod.runningBgCount;
+    const listAgentsForHud = hudMod.listAgentsForHud;
+    const setChipCount = hudMod.setChipCount;
+    const notifyBackgroundActivity = hudMod.notifyBackgroundActivity;
+    const refreshHeadChips = hudMod.refreshHeadChips;
+    const updateHeadHud = hudMod.updateHeadHud;
+    const hideChipsPop = hudMod.hideChipsPop;
+    const positionChipsPop = hudMod.positionChipsPop;
+    // 惰性转发 hudMod 的徽标工厂：viewMod 创建时 hudMod 尚未就绪（见 agentStateBadgeLazy）。
+    const agentStateBadge = (state?: any): HTMLElement => hudMod.agentStateBadge(state);
+    const agentStatusIcon = hudMod.agentStatusIcon;
+    const bgJobFirstLine = hudMod.bgJobFirstLine;
+    const taskSnippet = hudMod.taskSnippet;
+    const openBgTermInContent = hudMod.openBgTermInContent;
+    const renderChipsPop = hudMod.renderChipsPop;
+    const toggleChipsPop = hudMod.toggleChipsPop;
+    const initHud = hudMod.initHud;
     // HUD 就绪后建团队视图（依赖 listAgentsForHud，故排在 hudMod 之后）
     teamMod = createAITeamView(ctx, {
-        listAgentsForHud: (...args: any[]) => (listAgentsForHud as any)(...args),
-        openAgentView: (...args: any[]) => (openAgentView as any)(...args),
+        listAgentsForHud,
+        openAgentView,
     });
-    const mountTeamView = (...args: any[]) => teamMod.mountTeamView(...args);
-    const unmountTeamView = (...args: any[]) => teamMod.unmountTeamView(...args);
+    const mountTeamView = teamMod.mountTeamView;
+    const unmountTeamView = teamMod.unmountTeamView;
     // 收件箱（阶段 C 起启用）：排队 / 插队 / 提问挂起。这里先建结构，B 阶段不消费。
     function newSubInbox() {
         return {step: [], turn: [], ask: null};
@@ -673,7 +675,7 @@ export function createAISubagents(ctx: any) {
         // preset 已卸载时按快照能力降级运行（§8.2），片段自然消失即可，不报错。
         if (caps && caps.preset) {
             const entry = getAgentPreset(caps.preset);
-            const sections = entry ? presetPromptSections(entry.preset as any) : '';
+            const sections = entry ? presetPromptSections(entry.preset) : '';
             if (sections) text += '\n\n' + sections;
         }
         return text;
@@ -819,7 +821,7 @@ export function createAISubagents(ctx: any) {
     // ---- 子代理详情标签页桥接（供内容区标签页读取运行态、订阅状态变化） ----
     // key 兼容两种：bridge 标签存的是 subId（sub.id），运行态通知带的是 sub.key（toolCallId）。
     // 快照只返回纯数据，运行态注册表不外泄（bridge 域单向依赖，只经 ai-panel 桥方法访问）。
-    const agentViewListeners = new Set();
+    const agentViewListeners = new Set<(key: string) => void>();
 
     function agentViewSnapshot(key: any) {
         const id = String(key || '');
@@ -847,7 +849,7 @@ export function createAISubagents(ctx: any) {
 
     function notifyAgentViewListeners(key: any) {
         for (const fn of agentViewListeners) {
-            try { (fn as any)(String(key || '')); } catch (e) {}
+            try { fn(String(key || '')); } catch (e) {}
         }
     }
 
@@ -1221,7 +1223,7 @@ export function createAISubagents(ctx: any) {
         // 先挂 resolve 再启动子代理轮：runSubRound 的同步失败路径（请求抛错/轮次上限/
         // 消息越限/索引丢失）会立刻 finalizeSubAgent，若此时 resolve 尚未挂上，主代理的
         // await 会永远悬挂（实测：子代理失败后主代理卡死无反馈）。见 2026-11-14 修复。
-        const outcomePromise = new Promise((resolve: any) => { sub.resolve = resolve; });
+        const outcomePromise = new Promise<{ok: boolean; text: string; state?: string}>((resolve) => { sub.resolve = resolve; });
         sub.settled = outcomePromise;
         runSubRound(sub);
         return {sub, outcome: outcomePromise};
@@ -1232,7 +1234,7 @@ export function createAISubagents(ctx: any) {
     async function runSubAgent(ctx: any, input: any) {
         const started = await startSubAgent(ctx, input);
         const outcome = await started.outcome;
-        return (outcome as any).text;
+        return outcome.text;
     }
 
     function runSubRound(sub: any) {
@@ -1362,7 +1364,13 @@ export function createAISubagents(ctx: any) {
         }
         for (const call of calls) {
             if (sub.state !== 'running' || s.stopped) break;
-            const toolMessage = {
+            // activityStatus / sandbox 由 executeTool 在执行后挂上（留痕覆盖 + 沙箱档可见性），
+            // 预先声明为可选字段，避免下游读取时靠 as any。
+            const toolMessage: {
+                role: string; toolCallId: string; name: string; arguments: string;
+                content: string; status: string; ts: number;
+                activityStatus?: string; sandbox?: string;
+            } = {
                 role: 'tool',
                 toolCallId: call.id,
                 name: call.name,
@@ -1412,10 +1420,10 @@ export function createAISubagents(ctx: any) {
             // full 档标 sandbox:'danger-full-access' 让「未沙箱裸跑」在留痕里可见。
             const audit = commandAuditSummary(call.name, parsed);
             logActivity('ai.tool', call.name, {
-                status: (toolMessage as any).activityStatus || (toolMessage.status === 'error' ? 'error' : 'done'),
+                status: toolMessage.activityStatus || (toolMessage.status === 'error' ? 'error' : 'done'),
                 ms: Math.max(0, Date.now() - toolExecStart),
                 depth: sub.depth,
-                ...((toolMessage as any).sandbox ? {sandbox: (toolMessage as any).sandbox} : {}),
+                ...(toolMessage.sandbox ? {sandbox: toolMessage.sandbox} : {}),
                 ...(sub.sandboxMode === 'danger-full-access' ? {sandbox: 'danger-full-access'} : {}),
                 ...(audit || {}),
             });

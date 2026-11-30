@@ -1,4 +1,3 @@
-// @ts-check
 // ai-context-dedup.js：系统提示词的稳定前缀去重与 warm cache（平台原语 S6，对齐 Cordis）。
 //
 // 背景：assembleSystemContext 已把「稳定块」与 turnBlock（每轮动态块）拆开，系统提示词
@@ -12,7 +11,7 @@
 /**
  * 稳定字符串 digest（FNV-1a 32 位，输出 8 位十六进制）。
  * 只用于「内容是否变化」的判定，不用于安全场景——碰撞概率对提示词去重足够低。
- * @param {string} text
+ * text
  */
 export function contextDigest(text: string) {
     const s = typeof text === 'string' ? text : (text == null ? '' : String(text));
@@ -27,11 +26,10 @@ export function contextDigest(text: string) {
 /**
  * headerEquals：两段稳定前缀是否逐段相等。
  * 段落以空行（\n\n）分隔；忽略首尾空段与段内首尾空白，避免无关空行导致误判。
- * @param {string} a
- * @param {string} b
+ * a
+ * b
  */
 export function headerEquals(a: string, b: string) {
-    /** @param {unknown} v */
     const parts = (v: unknown) => String(v == null ? '' : v)
         .split(/\n{2,}/)
         .map((p) => p.trim())
@@ -49,7 +47,7 @@ export function headerEquals(a: string, b: string) {
  * 创建稳定区 warm cache。
  * 每个会话槽保存 {digest, text, at}；digest 命中直接返回缓存文本，未命中则调用 build() 重算并回填。
  * 容量按 LRU 淘汰（默认 32 槽），避免 harness 多会话无界增长。
- * @param {{limit?: number, now?: () => number}} [options]
+ * [options]
  */
 export function createContextWarmCache(options: { limit?: number; now?: () => number; } = {}) {
     const limit = Math.max(1, Math.round(Number(options.limit) || 32));
@@ -61,11 +59,10 @@ export function createContextWarmCache(options: { limit?: number; now?: () => nu
 
     /**
      * 取稳定区文本：digest 命中复用，否则重算回填。
-     * @param {string} key 会话 id（或能唯一标识一份稳定区的 key）
-     * @param {string} digest 内容摘要（由调用方对「会影响稳定区的输入」算 contextDigest）
-     * @param {() => string} build 未命中时的重算函数
+     * key 会话 id（或能唯一标识一份稳定区的 key）
+     * digest 内容摘要（由调用方对「会影响稳定区的输入」算 contextDigest）
+     * build 未命中时的重算函数
      */
-    /** @param {string} key @param {string} digest @param {() => string} build */
     function get(key: string, digest: string, build: () => string) {
         const k = String(key == null ? '' : key);
         const d = String(digest == null ? '' : digest);
@@ -90,7 +87,6 @@ export function createContextWarmCache(options: { limit?: number; now?: () => nu
     }
 
     /** 主动失效某会话（工作区切换 / 设置变更时调用）。 */
-    /** @param {string} key */
     function invalidate(key: string) {
         return slots.delete(String(key == null ? '' : key));
     }

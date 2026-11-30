@@ -361,8 +361,9 @@ function applyDocView(doc: Dict, view: Dict | null | undefined): boolean {
     if (!ace) return false;
     renderBookmarks(doc);
     try {
+        const winAce = (window as Dict).ace;
         const Range = ace.Range || (ace.require && ace.require('ace/range').Range) ||
-            ((window as any).ace && (window as any).ace.require ? (window as any).ace.require('ace/range').Range : null);
+            (winAce && winAce.require ? winAce.require('ace/range').Range : null);
         if (Range && Array.isArray(view.folds)) {
             const lineCount = ace.session.getLength();
             for (const pair of view.folds) {

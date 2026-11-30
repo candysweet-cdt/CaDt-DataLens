@@ -1,11 +1,19 @@
-// @ts-check
 // diff-dialog.js：两个文件 Diff 的选择对话框（factory + 显式依赖注入）。
 // 比较内核与结果渲染已迁到独立对比窗（diff-window-view.js，辅助窗第一批）；
 // 本模块退化为选择器——选两个文件后开对比窗，结果与语义差异都在窗口里看。
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构。
 import {overlayStack} from '../core/overlay-stack.ts';
 
-export function createDiffDialog(deps: any) {
+// 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
+interface DiffDialogDeps {
+    backend: any;
+    baseNameOf: any;
+    docs: any;
+    flash: any;
+    samePathValue: any;
+}
+
+export function createDiffDialog(deps: DiffDialogDeps) {
 
 const diffState: { open: boolean; previousFocus: Element | null } = {open: false, previousFocus: null};
 

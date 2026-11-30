@@ -1,4 +1,3 @@
-// @ts-check
 // dialog-drag.js：对话框头部拖动——把原先埋在 writing-mode.js 的 startDialogDrag 抽成独立纯模块。
 // 用 document 级事件委托，动态创建的弹窗（含 AI 弹窗）也自动获得拖动能力，不再依赖初始化时的
 // querySelectorAll 静态快照。定位策略：首次按下时把目标归一到 fixed + 像素 left/top，其后用增量位移；

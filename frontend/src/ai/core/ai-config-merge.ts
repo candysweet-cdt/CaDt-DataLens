@@ -1,4 +1,3 @@
-// @ts-check
 // ai-config-merge.js：ai-config.json 的三方合并（base / mine / theirs），纯函数。
 //
 // 背景：主窗 / 浮窗 / 多个工作区窗口共享同一份 ai-config.json，而 saveAIConfig 是整份
@@ -97,11 +96,11 @@ function mergeByIdArray(base: any, mine: any, theirs: any) {
 
 /**
  * 三方合并 AI 配置。
- * @param {object} base 上一次成功读/写后的配置（本窗口的合并基线）
- * @param {object} mine 本窗口当前内存里的配置
- * @param {object} theirs 磁盘上的最新配置（由后端 WriteIfUnchanged 回传）
- * @param {{ownWorkspaceKey?: string}} [opts] 本窗口的工作区 key（activeSessionByWorkspace 专用）
- * @returns {{config: object, conflicts: string[]}} conflicts 只用于给用户一条提示，不阻断合并
+ * base 上一次成功读/写后的配置（本窗口的合并基线）
+ * mine 本窗口当前内存里的配置
+ * theirs 磁盘上的最新配置（由后端 WriteIfUnchanged 回传）
+ * [opts] 本窗口的工作区 key（activeSessionByWorkspace 专用）
+ * conflicts 只用于给用户一条提示，不阻断合并
  */
 export function mergeAIConfig(base: object, mine: object, theirs: object, opts: { ownWorkspaceKey?: string; } = {}): { config: object; conflicts: string[]; } {
     const baseObj = (isPlainObject(base) ? base : {}) as Record<string, any>;

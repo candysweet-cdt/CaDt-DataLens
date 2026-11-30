@@ -1,4 +1,3 @@
-// @ts-check
 // ai-diff-view.js：行级 diff 纯函数域——LCS 行 diff、± 统计、审批卡预览裁剪。
 // 方案 V4 从 ai-panel.js 逐字搬移（docs/finished-plans/side-chat-tab.md §7.3）；
 // 写审批卡的「放弃 / 应用」外壳在 ai-takeover.js，消费这里产出的 ops / stats / preview。
@@ -18,7 +17,6 @@ type DiffOpWithNo = {
     newLine?: number;
 };
 
-/** @param {string | null | undefined} text @returns {string[]} */
 export function diffLinesOf(text: string | null | undefined): string[] {
     const normalized = aiTextOf(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     if (!normalized) return [];
@@ -27,7 +25,6 @@ export function diffLinesOf(text: string | null | undefined): string[] {
     return lines;
 }
 
-/** @param {string | null | undefined} oldText @param {string | null | undefined} newText @returns {DiffOp[]} */
 export function computeLineDiff(oldText: string | null | undefined, newText: string | null | undefined): DiffOp[] {
     const a = diffLinesOf(oldText);
     const b = diffLinesOf(newText);
@@ -79,7 +76,6 @@ export function computeLineDiff(oldText: string | null | undefined, newText: str
     return ops;
 }
 
-/** @param {ReadonlyArray<DiffOp>} ops @returns {{added: number, removed: number}} */
 export function diffStats(ops: ReadonlyArray<DiffOp>): { added: number; removed: number; } {
     let added = 0;
     let removed = 0;
@@ -90,7 +86,6 @@ export function diffStats(ops: ReadonlyArray<DiffOp>): { added: number; removed:
     return {added, removed};
 }
 
-/** @param {ReadonlyArray<DiffOp>} ops @returns {{lines: DiffOpWithNo[], truncated: boolean}} */
 export function buildDiffPreview(ops: ReadonlyArray<DiffOp>): { lines: DiffOpWithNo[]; truncated: boolean; } {
     const keep = new Array(ops.length).fill(false);
     let changed = false;
@@ -135,7 +130,6 @@ export function buildDiffPreview(ops: ReadonlyArray<DiffOp>): { lines: DiffOpWit
 // 行号列的位数预算：取整份 diff 里最大的真实行号。渲染端据此设行号列宽——
 // 固定 22px 只装得下 3 位数，四位数行号（如 main.js 3091）会被继承的
 // overflow-wrap: anywhere 从数字中间截断换行（309/1 两行）。
-/** @param {ReadonlyArray<{oldLine?: unknown, newLine?: unknown}> | null | undefined} lines @returns {number} */
 export function diffNoDigits(lines: ReadonlyArray<{ oldLine?: unknown; newLine?: unknown; }> | null | undefined): number {
     const list = Array.isArray(lines) ? lines : [];
     let maxNo = 0;

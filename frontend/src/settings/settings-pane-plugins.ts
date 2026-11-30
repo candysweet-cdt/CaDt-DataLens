@@ -1,4 +1,3 @@
-// @ts-check
 // 设置 → 插件：插件列表与错误、加载/卸载、插件市场（TTL 缓存与列表）。
 // 从 writing-ui.js 拆出；deps.flash / openConfirmDialog / setupFormatSettings / setupLanguageSettings 由宿主注入。
 import {iconSvg} from '../core/icons.ts';
@@ -115,7 +114,7 @@ function renderPluginSettingsPane(key?: any) {
         },
     });
     try {
-        spec.render(pane as HTMLElement, ctx as any);
+        spec.render(pane as HTMLElement, ctx as Parameters<typeof spec.render>[1]);
     } catch (e: any) {
         const err = document.createElement('div');
         err.className = 'plugin-warn';

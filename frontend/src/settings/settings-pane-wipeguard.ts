@@ -1,4 +1,3 @@
-// @ts-check
 // settings-pane-wipeguard.js：设置 → 存储与清理 → 「工作区防护」区（docs/finished-plans/workspace-wipe-guard.md §4.5 / §3.4）。
 //
 // 渲染三块：开关组（总开关 / 诱饵 / 定期快照 + 备份根）· 备份时间线（按文件分组 + 还原）·
@@ -91,7 +90,16 @@ export function resolveDep(raw: any, fallback: any) {
 
 // ---- 工厂 ----
 
-export function createSettingsPaneWipeguard(deps: any) {
+type WipeguardPaneDeps = {
+    backend: unknown;
+    root: unknown;
+    settings: unknown;
+    applySettings: () => void;
+    confirmAction: (msg: string, action: () => void | Promise<void>, okLabel?: string, title?: string, variant?: string) => void;
+    flash: (msg: string, tone?: boolean | string) => void;
+    syncConfig: () => void;
+};
+export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
     // deps: { get backend, get root, get settings, get applySettings,
     //         get confirmAction(message, action, okLabel?, title?, variant?), get flash, get syncConfig }
 

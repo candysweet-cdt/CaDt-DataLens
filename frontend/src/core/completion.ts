@@ -1,4 +1,3 @@
-// @ts-check
 // completion.js：补全候选的纯函数层——打分排序、词表/结构提取、设置归一化、Ace 挂载助手。
 // 不 import Ace 模块、不在模块顶层碰 window；Ace 侧两个消费方：
 //   文件编辑器 editor/editor-completion.js、SQL 控制台 db/db-completion.js（域模块互不 import，

@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-file-actions.js：文件树装饰与右键动作注册表（cadt.registerFileDecorator / registerFileAction）。
 // 纯逻辑，无 DOM，可单测。装饰给文件树附加徽标/图标（不改文件本体）；动作按路径/扩展名出现在右键菜单。
 

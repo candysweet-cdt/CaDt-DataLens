@@ -1,4 +1,3 @@
-// @ts-check
 // lifecycle-hooks.js：工作区生命周期钩子的纯函数——条目归一化 / 上限校验 / 工作区过滤 /
 // 动作审批规格 / 执行汇总。存储在 settings.lifecycleHooks（localStorage，AI 没有任何
 // 写通道——这是「AI 写入必审批不可绕过」的前提，方案见

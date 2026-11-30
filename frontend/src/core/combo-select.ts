@@ -1,4 +1,3 @@
-// @ts-check
 // combo-select.js：可过滤下拉（combobox）——createInput 文本框 + body 挂载候选面板。
 // 过滤排序复用 completion.js 的 scoreMatch（前缀 > 驼峰 > 子串 > fuzzy；副标题参与但降权，
 // 主标题命中的候选永远排在只靠副标题命中的前面）。面板 body 挂载 + placePopover 视口钳制

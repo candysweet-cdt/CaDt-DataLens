@@ -47,7 +47,7 @@ test('函数类 deps（flash / confirmAction / openVirtualDoc）不得走 resolv
         const misuse = new RegExp('resolveDep\\(deps\\.' + key + '\\b');
         assert.ok(!misuse.test(pane), 'deps.' + key + ' 是函数，不能交给 resolveDep（会把它无参调一次）');
     }
-    assert.match(pane, /function depFn\(name: any\)/, '函数类 deps 走 depFn 取值');
+    assert.match(pane, /function depFn\(name: keyof PlanCleanupDeps\)/, '函数类 deps 走 depFn 取值');
     assert.match(pane, /const confirm = depFn\('confirmAction'\)/);
     assert.match(pane, /const opener = depFn\('openVirtualDoc'\)/);
 });

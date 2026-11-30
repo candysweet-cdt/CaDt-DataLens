@@ -43,8 +43,8 @@ test('文档层：音频标记落到 createDoc 与首屏视图', () => {
 
 test('默认视图：持久化的 binary 不得盖掉媒体视图（恢复与保存两侧都守）', () => {
     const f = src('core/formats.ts');
-    assert.match(f, /export function defaultMediaMode\(source: object \| null\)/);
-    assert.match(f, /if \(\(source as any\)\.audio\) return 'audio';/);
+    assert.match(f, /export function defaultMediaMode\(source: MediaSourceShape \| null\)/);
+    assert.match(f, /if \(source\.audio\) return 'audio';/);
     const r = src('shell/session-restore.ts');
     assert.match(r, /import \{defaultMediaMode\} from '\.\.\/core\/formats\.ts';/);
     // 恢复：媒体文档优先用自己的视图，旧会话里的 binary / text 不参与

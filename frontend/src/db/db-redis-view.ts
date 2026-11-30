@@ -1,4 +1,3 @@
-// @ts-check
 // db-redis-view.js：Redis 键查看器标签页（方案 §11.13，每键一个标签）。
 //
 // 头部信息条（key/类型/TTL/长度/刷新/删除）+ 按类型分派的内容区：
@@ -41,7 +40,20 @@ function redisOpCommandPreview(op: any) {
     }
 }
 
-export function createDbRedisKeyPane(deps: any, session: any, db: any, key: any) {
+type RedisKeyPaneDeps = {
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    copyText?: (text: string) => void;
+    ctxMenu?: { open: (...args: any[]) => void };
+    enhanceSelect?: (el: HTMLElement) => void;
+    flash: (msg: string, error?: boolean) => void;
+    logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
+    onKeyDeleted?: () => void;
+    openConfirmDialog: (msg: string, action: () => void | Promise<void>, okLabel?: string, title?: string, variant?: string) => void;
+    overlayStack: Record<string, any>;
+    sessionLost?: () => Promise<any>;
+    sessionRecovered?: () => void;
+};
+export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: any, key: any) {
     const el = document.createElement('div');
     el.className = 'db-redis-view';
     const editable = !!session.editable;
@@ -312,7 +324,7 @@ export function createDbRedisKeyPane(deps: any, session: any, db: any, key: any)
             scoreLine.append(scoreLabel, scoreInput.element);
             bodyEl.appendChild(scoreLine);
             valInput.element.style.display = 'none'; // zset 只编辑 score（member 是行标识）
-            (panel as any)._scoreInput = scoreInput;
+            (panel as HTMLDivElement & { _scoreInput?: typeof scoreInput })._scoreInput = scoreInput;
         }
         const foot = document.createElement('div');
         foot.className = 'db-preview-foot';
@@ -367,8 +379,8 @@ export function createDbRedisKeyPane(deps: any, session: any, db: any, key: any)
             confirmAndApply(rowToOps(v, rowIdx, {del: true}));
         });
         saveBtn.addEventListener('click', () => {
-            const patch = {value: valInput.control.value};
-            if (isZset) (patch as any).score = (panel as any)._scoreInput.control.value;
+            const patch: { value: string; score?: string } = {value: valInput.control.value};
+            if (isZset) patch.score = (panel as HTMLDivElement & { _scoreInput?: { control: { value: string } } })._scoreInput!.control.value;
             let ops;
             try {
                 ops = rowToOps(v, rowIdx, patch);

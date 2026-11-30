@@ -1,4 +1,3 @@
-// @ts-check
 // new-file-menu.js：资源管理器「新建」子菜单的条目注册表、配置归一化与合成（纯函数）。
 //
 // 背景（docs/finished-plans/feature-evaluations-2026-11-18.md §1）：

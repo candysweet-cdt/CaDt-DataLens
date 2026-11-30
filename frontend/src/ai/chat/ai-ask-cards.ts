@@ -1,4 +1,3 @@
-// @ts-check
 // ai-ask-cards.js：提问卡（可折叠收起成细条）与环境变量询问卡（composer 接管区的 AI 提问交互）。
 // 从 ai-takeover.js 拆出（frontend-split-phase3 A2，同域兄弟模块）；ctx 与宿主同源，
 // askNavAction 纯函数（宿主留守，ai-takeover.test.mjs 覆盖）与宿主分发器经 extras 注入。

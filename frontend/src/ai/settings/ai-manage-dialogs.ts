@@ -1,4 +1,3 @@
-// @ts-check
 // ai-manage-dialogs.js：提示词 / 记忆 / 技能三个管理对话框与 createAppSkill。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // config 为重赋值 let（经 getConfig() 读）；memoryFallbackNotified 经访问器写；
@@ -187,7 +186,7 @@ export function createAIManageDialogs(ctx: any) {
             const bundle = await assembleSystemContext(session, getAttachments());
             status.textContent = injectionStatusText(bundle.meta);
         } catch (e) {
-            status.textContent = '注入状态统计失败：' + ((e as any)?.message || e);
+            status.textContent = '注入状态统计失败：' + ((e as Error)?.message || e);
         }
     }
 
@@ -247,7 +246,7 @@ export function createAIManageDialogs(ctx: any) {
                         }
                     } catch (e) {
                         moreBtn.disabled = false;
-                        flash('侧车读取失败：' + String((e as any)?.message || e), true);
+                        flash('侧车读取失败：' + String((e as Error)?.message || e), true);
                     }
                 })
                 : null;
@@ -270,7 +269,7 @@ export function createAIManageDialogs(ctx: any) {
             }
             if (backend.AIEnsureDir) await backend.AIEnsureDir(mem.dir);
         } catch (e) {
-            showNote('读取记忆目录失败：' + ((e as any)?.message || e), true);
+            showNote('读取记忆目录失败：' + ((e as Error)?.message || e), true);
             return;
         }
         const pathBox = dialogNode('div', 'ai-mgr-path', '模式：' + mem.mode + '\n目录：' + mem.dir);
@@ -294,7 +293,7 @@ export function createAIManageDialogs(ctx: any) {
                     nameInput.value = '';
                     await reload();
                 } catch (e) {
-                    flash('创建失败：' + ((e as any)?.message || e), true);
+                    flash('创建失败：' + ((e as Error)?.message || e), true);
                 }
             }));
 
@@ -337,7 +336,7 @@ export function createAIManageDialogs(ctx: any) {
                             await backend.DeleteEntry(entry.path);
                             await reload();
                         } catch (e) {
-                            flash('删除失败：' + ((e as any)?.message || e), true);
+                            flash('删除失败：' + ((e as Error)?.message || e), true);
                         }
                     }, '删除', '删除记忆文件');
                 }));
@@ -419,7 +418,7 @@ export function createAIManageDialogs(ctx: any) {
                     flash('已创建技能：' + file);
                     await reload();
                 } catch (e) {
-                    flash('创建技能失败：' + ((e as any)?.message || e), true);
+                    flash('创建技能失败：' + ((e as Error)?.message || e), true);
                 }
             }));
 
@@ -451,7 +450,7 @@ export function createAIManageDialogs(ctx: any) {
             try {
                 skills = await listSkillsRaw(true);
             } catch (e) {
-                list.appendChild(dialogNode('div', 'ai-mgr-empty', '读取技能失败：' + ((e as any)?.message || e)));
+                list.appendChild(dialogNode('div', 'ai-mgr-empty', '读取技能失败：' + ((e as Error)?.message || e)));
                 return;
             }
             if (!skills.length) {

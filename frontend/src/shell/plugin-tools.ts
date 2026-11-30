@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-tools.js：插件 AI 工具注册表 + 授权过滤（纯逻辑，无 DOM，可单测）。
 //
 // 设计依据 docs/unfinished-plans/plugin-tool-security.md（M2 定稿）：

@@ -1,4 +1,3 @@
-// @ts-check
 // settings-pane-plan-cleanup.js：设置 → 存储与清理 → 「计划文件（.cadt/plan）」区。
 //
 // 只处理本工作区 `.cadt/plan/plan-<会话 slug>.md`（计划模式正文），不碰仓库 `docs/*-plans/`
@@ -19,10 +18,16 @@ import {formatBackupTime, resolveDep} from './settings-pane-wipeguard.ts';
 /** 分类 → 徽标色调。 */
 const KIND_TONES: Record<string, 'accent' | 'success' | 'warn' | 'danger' | 'muted'> = {orphan: 'danger', temp: 'muted', pending: 'warn', stale: 'muted', active: 'success', invalid: 'muted'};
 
-/**
- * @param {any} deps get backend / root / aiPanel / flash / confirmAction / openVirtualDoc / planCleanup
- */
-export function createSettingsPanePlanCleanup(deps: any) {
+type PlanCleanupDeps = {
+    planCleanup: unknown;
+    backend: unknown;
+    root: unknown;
+    aiPanel: unknown;
+    flash?: (msg: string, error?: boolean) => void;
+    confirmAction?: (msg: string, action: () => void | Promise<void>, okLabel?: string, title?: string) => void;
+    openVirtualDoc?: (name: string, text: string) => void;
+};
+export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
     // 四个纯函数经 deps 注入（main.js 组合根 import ai/core/plan-cleanup.js）
     const state = {
         entries:  ([]) as (any[]),
@@ -41,7 +46,7 @@ export function createSettingsPanePlanCleanup(deps: any) {
     function coreMod() { return resolveDep(deps.planCleanup, null); }
     function backendObj() { return resolveDep(deps.backend, null); }
     function rootVal() { return String(resolveDep(deps.root, '') || ''); }
-    function depFn(name: any) {
+    function depFn(name: keyof PlanCleanupDeps) {
         const value = deps[name];
         return typeof value === 'function' ? value : null;
     }
@@ -208,7 +213,7 @@ export function createSettingsPanePlanCleanup(deps: any) {
             state.selected = new Set(state.entries.filter((entry: any) => entry.defaultChecked).map((entry: any) => entry.name));
             state.scanned = true;
         } catch (e) {
-            state.error = '扫描失败：' + ((e as any)?.message || e);
+            state.error = '扫描失败：' + ((e as Error)?.message || e);
         } finally {
             state.busy = false;
             paint();
@@ -230,7 +235,7 @@ export function createSettingsPanePlanCleanup(deps: any) {
             const text = read.content != null ? String(read.content) : '';
             opener(entry.name, text, {readOnlyFixed: true, viewKind: 'plan'});
         } catch (e) {
-            flashMsg('读取计划文件失败：' + ((e as any)?.message || e), true);
+            flashMsg('读取计划文件失败：' + ((e as Error)?.message || e), true);
         }
     }
 
@@ -268,7 +273,7 @@ export function createSettingsPanePlanCleanup(deps: any) {
             results = await backend.StorageClearPlanFiles(root, items) || [];
             await applySessionCleanup(results, selected);
         } catch (e) {
-            state.error = '删除失败：' + ((e as any)?.message || e);
+            state.error = '删除失败：' + ((e as Error)?.message || e);
         } finally {
             state.busy = false;
         }

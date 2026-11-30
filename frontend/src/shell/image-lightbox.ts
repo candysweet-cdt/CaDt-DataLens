@@ -1,4 +1,3 @@
-// @ts-check
 import {iconSvg} from '../core/icons.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 
@@ -20,7 +19,7 @@ export function createImageLightbox(host: any, options: any = {}) {
     let opened = false;
     let openSeq = 0;
     // 本实例的弹层栈条目（open/close 收口；同宿主重复 open 先拆旧的）
-    let stackHandle: { dispose: Function } | null = null;
+    let stackHandle: ReturnType<typeof overlayStack.open> | null = null;
     let naturalW = 0;
     let naturalH = 0;
     let fitScale = 1;

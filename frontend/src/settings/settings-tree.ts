@@ -1,4 +1,3 @@
-// @ts-check
 // settings-tree.js：设置页 DOM → 可定位的设置树（app_control 的 get_settings_tree /
 // set_setting_row / open_settings row 共用）。
 // 行 id：控件自带 id 优先（如 ai-opt-subagent-depth），否则用「页 / 组 / 标题」的稳定哈希。

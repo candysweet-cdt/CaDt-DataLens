@@ -1,4 +1,3 @@
-// @ts-check
 // browser-tab-restore.js：个人浏览器标签页的关闭保存与启动恢复（P0）。
 //
 // 方案：docs/finished-plans/browser-tab-restore.md。三类浏览器标签里只有个人浏览器
@@ -74,7 +73,12 @@ export function leaseAlive(owner: any, now: any) {
 // ---- 控制器 ----
 // factory + deps 延迟求值（调用方传 getter），与 session-restore.js 同款约定：
 // 不依赖 main.js 的声明顺序，不把 let 状态拍成快照。
-export function createBrowserTabRestore(deps: any) {
+type BrowserTabRestoreDeps = {
+    logFrontend?: (level: string, message: string) => void;
+    backend?: { BrowserState?: (id: string) => Promise<unknown> | unknown } | null;
+    openBrowserTab?: (url: string, profile: string, opts?: Record<string, unknown>) => unknown;
+};
+export function createBrowserTabRestore(deps: BrowserTabRestoreDeps) {
 
 const windowId = 'w-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 0xffffff).toString(36);
 // 本窗口是否确认打开成功过个人浏览器实例：一切写盘路径的前提（见文件头不变量）。

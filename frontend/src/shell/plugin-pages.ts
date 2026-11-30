@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-pages.js：插件注册的应用页面（cadt.registerPage）注册表——纯逻辑，无 DOM，可单测。
 //
 // 应用页面清单的单一来源仍是 core/app-pages.js 的 APP_PAGES（静态表）。插件页不直接改那张表

@@ -1,4 +1,3 @@
-// @ts-check
 // db-ui.js：侧栏「数据库」面板——添加入口（按钮/对话框/插件表单）+ 行菜单 + 启用门；
 // 清单与会话树（连接 → 库 → 表/视图/服务器对象）的展示归 db-session-tree.js（方案 §11.8）。
 //
@@ -42,7 +41,25 @@ function basenameOf(p: any) {
     return String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 }
 
-export function createDbUi(deps: any) {
+type DbUiBackend = { [key: string]: (...args: any[]) => Promise<any> };
+type DbUiCtxMenu = { open: (items: unknown[], x: number, y: number, opts?: unknown) => void };
+type DbUiDeps = {
+    backend: DbUiBackend;
+    settings: Record<string, unknown>;
+    workspaceFolder: string;
+    persistSettingsLight: () => void;
+    flash: (msg: string, error?: boolean) => void;
+    logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
+    copyText: (text: string) => void;
+    ctxMenu: DbUiCtxMenu;
+    enhanceSelect?: (el: HTMLElement) => void;
+    openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
+    openDbConsoleTab: (entry: unknown) => void;
+    openDbRedisKeyTab: (entry: unknown, db: unknown, key: unknown) => void;
+    openDbTableTab: (entry: unknown, db: unknown, table: unknown) => void;
+    openSettings: (pane?: string, keyword?: string) => void;
+};
+export function createDbUi(deps: DbUiDeps) {
 
 // 折叠状态（内存即可：重启回默认全展开）
 function getSettings() {
@@ -168,7 +185,7 @@ async function addSqliteNew() {
     try {
         await deps.backend.DBCreateSQLite(path);
     } catch (e) {
-        deps.flash((e as any)?.message || String(e), true);
+        deps.flash((e as Error)?.message || String(e), true);
         return;
     }
     addEntry({
@@ -216,7 +233,7 @@ function dsDeps() {
 }
 
 async function addMysql() {
-    await openConnectionsManager(dsDeps() as any);
+    await openConnectionsManager(dsDeps());
     renderSidebar();
 }
 
@@ -228,7 +245,7 @@ async function addRedis() {
 // ---------- Redis 危险操作确认（方案 §5.4：批量删 Type-to-Confirm） ----------
 
 // redisDeleteKeyConfirm 单键删除：普通确认（键名在弹层里可见，破坏面只有一键）
-function redisDeleteKeyConfirm(deps: any, entry: any, db: any, key: any) {
+function redisDeleteKeyConfirm(deps: DbUiDeps, entry: any, db: any, key: any) {
     deps.openConfirmDialog(
         '键「' + key + '」将被 DEL 删除，此操作不可撤销。',
         async () => {
@@ -240,7 +257,7 @@ function redisDeleteKeyConfirm(deps: any, entry: any, db: any, key: any) {
                 tree.resetEntry(entry.id);
                 renderSidebar();
             } catch (e) {
-                deps.flash('删除失败：' + ((e as any)?.message || e), true);
+                deps.flash('删除失败：' + ((e as Error)?.message || e), true);
             }
         },
         '删除',
@@ -250,7 +267,7 @@ function redisDeleteKeyConfirm(deps: any, entry: any, db: any, key: any) {
 }
 
 // redisDeleteByPrefixConfirm 前缀批量删除：Type-to-Confirm（输入完整前缀才可确认，§5.4）
-function redisDeleteByPrefixConfirm(deps: any, entry: any, db: any, prefix: any) {
+function redisDeleteByPrefixConfirm(deps: DbUiDeps, entry: any, db: any, prefix: any) {
     const panel = document.createElement('div');
     panel.className = 'db-preview db-redis-confirm';
     const head = document.createElement('div');
@@ -324,7 +341,7 @@ function redisDeleteByPrefixConfirm(deps: any, entry: any, db: any, prefix: any)
             tree.resetEntry(entry.id);
             renderSidebar();
         } catch (e) {
-            deps.flash('批量删除失败：' + ((e as any)?.message || e), true);
+            deps.flash('批量删除失败：' + ((e as Error)?.message || e), true);
         }
     });
 }
@@ -471,7 +488,7 @@ function openPluginEntryDialog(driver: any, existing: any) {
                 await savePluginSecrets(deps.backend, entryId, driver, secretValues);
             } catch (e) {
                 saveBtn.disabled = false;
-                setMsg('密文保存失败：' + ((e as any)?.message || e), 'error');
+                setMsg('密文保存失败：' + ((e as Error)?.message || e), 'error');
                 return;
             }
             const name = nameInput.control.value.trim() || driver.label;
@@ -581,7 +598,7 @@ function rowMenu(entry: any, anchorRect: any) {
                     const version = await deps.backend.DBTestConnection(cfg, '');
                     deps.flash('连接正常：' + version);
                 } catch (e) {
-                    deps.flash('测试失败：' + ((e as any)?.message || e), true);
+                    deps.flash('测试失败：' + ((e as Error)?.message || e), true);
                 }
             },
         });
@@ -589,7 +606,7 @@ function rowMenu(entry: any, anchorRect: any) {
             label: '属性…（连接管理）',
             icon: 'gear',
             action: async () => {
-                await openConnectionsManager(dsDeps() as any, {initialSelectId: entry.connectionId});
+                await openConnectionsManager(dsDeps(), {initialSelectId: entry.connectionId});
                 renderSidebar();
             },
         });
@@ -628,7 +645,7 @@ function rowMenu(entry: any, anchorRect: any) {
                     await opened.api.DBClose();
                     deps.flash('连接正常：' + driver.label);
                 } catch (e) {
-                    deps.flash('测试失败：' + ((e as any)?.message || e), true);
+                    deps.flash('测试失败：' + ((e as Error)?.message || e), true);
                 }
             },
         });
@@ -671,6 +688,7 @@ const tree = createDbSessionTree({
     openRedisKey: (entry: any, db: any, key: any) => deps.openDbRedisKeyTab(entry, db, key),
     onEntryMenu: (entry: any, rect: any) => rowMenu(entry, rect),
     get logActivity() { return deps.logActivity; },
+    get flash() { return deps.flash; },
     get ctxMenu() { return deps.ctxMenu; },
     openConsole: (entry: any) => deps.openDbConsoleTab(entry),
     get copyText() { return deps.copyText; },
@@ -684,7 +702,7 @@ const dropHandler = createDbDropHandler({
     isEnabled: () => !!getSettings().dbToolsEnabled,
     baseNameOf: basenameOf,
     findSqliteEntry,
-    addSqliteEntry: ((path: any) => addSqliteEntry(path, {allowEdit: false})) as any,
+    addSqliteEntry: (path: string) => addSqliteEntry(path, {allowEdit: false})!,
     removeEntry: (id: any) => {
         removeEntry(id);
         renderSidebar();

@@ -1,4 +1,3 @@
-// @ts-check
 // ai-provider-icons.js：AI 供应商品牌图标（彩色内联 SVG 注册表 + 匹配纯函数，可单测）。
 // 与 core/icons.js 的单色 16px 线性体系分开：品牌标记是 24px viewBox 的原样矢量。
 // 图标取自 cc-switch（MIT）收录的官方/社区 SVG（本地提取，见方案文档 ai-quota-display.md），
@@ -183,7 +182,6 @@ const NAME_ICONS = [
     ['sub2-api', 'sub2api'],
 ];
 
-/** @param {unknown} baseURL @returns {string} */
 function iconHostOf(baseURL: unknown): string {
     const text = String(baseURL || '').trim();
     if (!text) return '';
@@ -197,7 +195,6 @@ function iconHostOf(baseURL: unknown): string {
     return host.toLowerCase();
 }
 
-/** @param {unknown} baseURL @returns {string} */
 export function providerIconKeyForHost(baseURL: unknown): string {
     const host = iconHostOf(baseURL);
     if (!host) return '';
@@ -207,7 +204,6 @@ export function providerIconKeyForHost(baseURL: unknown): string {
     return '';
 }
 
-/** @param {unknown} name @returns {string} */
 export function providerIconKeyForName(name: unknown): string {
     const text = String(name || '').toLowerCase();
     if (!text) return '';
@@ -218,7 +214,6 @@ export function providerIconKeyForName(name: unknown): string {
 }
 
 // 解析账号的图标键：host 精确优先，名称关键词兜底；都未命中返回 ''（调用方画首字母瓦片）。
-/** @param {ProviderProfileLike | null | undefined} profile @returns {string} */
 export function resolveProviderIcon(profile: ProviderProfileLike | null | undefined): string {
     if (!profile) return '';
     const byHost = providerIconKeyForHost(profile.baseURL);
@@ -233,7 +228,6 @@ let iconRenderSeq = 0;
 
 // 图标的完整 <svg> 字符串；fill 默认 currentColor（随主题文字色），Kimi 等自带品牌色
 // path 保留其 fill 属性原样输出。未注册返回 ''。
-/** @param {string} key @param {unknown} size @returns {string} */
 export function providerIconSvg(key: string, size: unknown): string {
     const icon = PROVIDER_ICONS[key];
     if (!icon) return '';
@@ -251,7 +245,6 @@ export function providerIconSvg(key: string, size: unknown): string {
 
 // cc-switch 同款：按 Unicode 码位安全取首字母（≤2 字符，大写）——emoji / UTF-16
 // 代理对不会被截半。全空返回 'AI'。
-/** @param {unknown} name @returns {string} */
 export function getProviderInitials(name: unknown): string {
     const words = String(name || '').trim().split(/\s+/).filter(Boolean);
     const initials = Array.from(
@@ -268,7 +261,6 @@ export function getProviderInitials(name: unknown): string {
 
 // 图标瓦片 HTML：命中注册表 → 主题色品牌矢量；未命中 → 首字母瓦片（accent 底色）。
 // 调用方用 innerHTML 挂进容器；darkTheme 参数保留占位（品牌矢量走 currentColor 自适应主题）。
-/** @param {ProviderProfileLike | null | undefined} profile @param {unknown} size @returns {string} */
 export function providerIconTileHtml(profile: ProviderProfileLike | null | undefined, size: unknown): string {
     const px = Number(size) > 0 ? Math.round(Number(size)) : 20;
     const key = resolveProviderIcon(profile);

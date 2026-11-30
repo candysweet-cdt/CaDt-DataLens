@@ -1,4 +1,3 @@
-// @ts-check
 // curl-import.js：粘贴 cURL 命令 → 请求配置（docs/unfinished-plans/http-debug-client.md v2 ③）。
 // 纯函数、无 DOM；目标是「常见 cURL 八成场景一次解析成功」，覆盖面与取舍都写进注释与测试。
 //

@@ -1,4 +1,3 @@
-// @ts-check
 // named-session-ui.js：命名标签会话的用户入口（方案 tab-session-save.md 阶段 2）。
 // factory + deps 注入；三个动作：
 //   · promptSave()：复用现成 openNameDialog 输入名称 → saveNamedSession(name)
@@ -13,7 +12,7 @@ export function createNamedSessionUI(depsInput: any) {
     const deps = typeof depsInput === 'function'
         ? new Proxy({}, {get(_t: any, key: any) { return depsInput()[key]; }})
         : depsInput;
-    let handle: { dispose: Function } | null = null;
+    let handle: ReturnType<typeof overlayStack.open> | null = null;
     let panel: HTMLElement | null = null;
 
     function close() {

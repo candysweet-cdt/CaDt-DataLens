@@ -1,4 +1,3 @@
-// @ts-check
 // settings-pane-patches.js：补丁库（.cadt/patches 的最近补丁 + 删除）。
 // 删除走 Go 的 PatchDelete：它把 .patch / backup / manifest / meta 送回收站，并从索引里
 // 摘掉该 id 的全部历史行；已应用的补丁删掉后无法再撤销，所以删除前二次确认。
@@ -72,7 +71,15 @@ export function patchStoreSkeleton() {
 </div>`;
 }
 
-export function createSettingsPanePatches(deps: any) {
+type PatchPaneBackend = { [key: string]: (...args: any[]) => Promise<any> };
+type PatchPaneDeps = {
+    backend: PatchPaneBackend;
+    flash: (msg: string, error?: boolean) => void;
+    openConfirmDialog: (msg: string, action: () => void | Promise<void>, okLabel?: string, title?: string, variant?: string) => void;
+    openPatchFile?: (path: string, root: string) => void;
+    root: (() => string) | string;
+};
+export function createSettingsPanePatches(deps: PatchPaneDeps) {
     // 当前宿主里的元素（mount 时按 id 在宿主内查询，兼容多宿主的将来）
     let els: any = {listEl: null, pathEl: null, refreshBtn: null};
     let loading = false;
@@ -204,8 +211,8 @@ export function createSettingsPanePatches(deps: any) {
         summary.textContent = patchRowTitle(meta);
         summary.dataset.tip = summary.textContent;
 
-        const openBtn = iconButton({icon: 'doc', tip: '打开补丁视图', onClick: ((e: any) => { e.stopPropagation(); openPatch(meta); }) as any});
-        const del = iconButton({icon: 'trash', tip: '删除补丁', danger: true, onClick: ((e: any) => { e.stopPropagation(); deletePatchRecord(meta); }) as any});
+        const openBtn = iconButton({icon: 'doc', tip: '打开补丁视图', onClick: ((e: MouseEvent) => { e.stopPropagation(); openPatch(meta); }) as () => void});
+        const del = iconButton({icon: 'trash', tip: '删除补丁', danger: true, onClick: ((e: MouseEvent) => { e.stopPropagation(); deletePatchRecord(meta); }) as () => void});
         const actions = document.createElement('span');
         actions.className = 'ps-actions';
         actions.append(openBtn, del);

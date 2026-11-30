@@ -1,11 +1,10 @@
-// @ts-check
 // writing-ui.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 写作模式
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import DOMPurify from 'dompurify';
-import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.js';
+import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.ts';
 import {isDocReadOnly} from '../core/readonly.ts';
 import {suppressesViewOptions} from '../core/tab-kinds.ts';
 import {RECIPES, SELF_TEST} from '../terminal/run.ts';
@@ -22,7 +21,29 @@ import {createSettingsPaneRun} from '../settings/settings-pane-run.ts';
 import {createSettingsPanePlugins} from '../settings/settings-pane-plugins.ts';
 import {createSettingsPaneEnvvars} from '../settings/settings-pane-envvars.ts';
 import {createSettingsPaneLang} from '../settings/settings-pane-lang.ts';
-export function createWritingUI(deps: any) {
+type WritingUIDeps = {
+    // 透传给 createWritingMode / createMarkdownMermaid（Object.create 原型链注入）
+    currentMode: string;
+    currentTheme: () => { id: string };
+    renderMarkdownPreview: (doc: unknown) => void;
+    autoSaveTimer: number;
+    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    baseNameOf: (path: string) => string;
+    dirty: Record<string, any>;
+    docs: any[];
+    editor: Record<string, any>;
+    els: Record<string, any>;
+    file: Record<string, any>;
+    flashTimer: number;
+    logFrontend: (...args: any[]) => void;
+    memoHasPending: (...args: any[]) => boolean;
+    openSettings: (...args: any[]) => void;
+    rt: Record<string, any>;
+    save: (...args: any[]) => any;
+    settings: Record<string, any>;
+    workspaceFolder: string;
+};
+export function createWritingUI(deps: WritingUIDeps) {
 
 
 
@@ -215,7 +236,7 @@ readonlyTipObserver.observe(document.body, {childList: true, subtree: true});
 // jsoneditor 的语言包不进 Ace nls，二进制 / 文本等只读编辑器此前一直是英文；
 // 这里注册后所有 Ace 实例生效，观察器仅作兜底。
 try {
-    const aceGlobal: any = (window as any).ace;
+    const aceGlobal = (window as unknown as { ace?: any }).ace;
     if (aceGlobal && aceGlobal.config && typeof aceGlobal.config.setMessages === 'function') {
         let base: any = null;
         try {
@@ -314,7 +335,7 @@ const wmDeps = Object.create(deps);
 wmDeps.flash = flash;
 const wmMod = createWritingMode(wmDeps);
 
-const mmMod = createMarkdownMermaid(deps);
+const mmMod = createMarkdownMermaid(deps as unknown as Parameters<typeof createMarkdownMermaid>[0]);
 
 const fmDeps = Object.create(deps);
 fmDeps.viewOptionsFor = viewOptionsFor;

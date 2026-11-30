@@ -1,4 +1,3 @@
-// @ts-check
 // md-preview-width.js：Markdown 预览宽度档位表与取值换算。
 // 与 AI 内容宽度（settings.aiFullscreenWidth）同一套口径：'auto' 是默认档，
 // 语义为 min(容器宽度, MD_PREVIEW_AUTO_MAX)；'0' 为完全跟随容器（不限宽）。

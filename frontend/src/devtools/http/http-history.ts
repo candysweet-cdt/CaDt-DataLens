@@ -1,4 +1,3 @@
-// @ts-check
 // http-history.js：接口调试页的请求历史与收藏（docs/unfinished-plans/http-debug-client.md §3.6）。
 //
 // 存储通道只有 core/kv-store.js + storage-keys.js 登记的单一键（cadt.http.history.v1）；

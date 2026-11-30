@@ -1,4 +1,3 @@
-// @ts-check
 // ai-message-queue.js：AI 面板消息排队 / 插话 / 抢占（流式生成中 Enter 排队、Ctrl+Enter 插话、
 // Ctrl+Shift+Enter 抢占，结束后冲刷）。队列状态机是纯模型（createQueueModel），DOM 壳只做渲染与接线；
 // 方案见 docs/finished-plans/ai-turn-steering.md。

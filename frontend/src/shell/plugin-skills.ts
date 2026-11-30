@@ -1,4 +1,3 @@
-// @ts-check
 // plugin-skills.js：插件注册的斜杠技能（cadt.registerSkill）注册表——纯逻辑、无 DOM，可单测。
 //
 // 与文件技能（ai-panel.js 的 listSkillsRaw 扫 SKILL.md）并列：插件用声明式 API 注册

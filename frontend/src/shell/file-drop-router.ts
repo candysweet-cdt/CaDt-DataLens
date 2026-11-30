@@ -1,4 +1,3 @@
-// @ts-check
 // file-drop-router.js：外部文件拖放的落点路由（纯逻辑，无 DOM 依赖，node 可直测）。
 //
 // Wails v3 的 drop 事件经 Go 往返后带回落点属性（见仓库根 window_drop.go）：
