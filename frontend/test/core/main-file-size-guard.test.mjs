@@ -124,7 +124,11 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       5171 → 5173（2026-12 合规改造）：按 AGENTS.md 新 deps 判据「模块内零写宿主状态」，
 //       set_setting / set_sidebar_view 两处对 settings 的直接写改成宿主 setter 注入
 //       （setSetting / setShowSidebar），组合根各 +1 行接线。无域逻辑回流。
-const MAIN_BASELINE_LINES = 5173;
+//       5173 → 5178（2026-12 容器接入）：DocService 改由 core/container.ts 装配
+//       （register + get 各 1 行、import 1 行、说明注释 2 行）。这是接线不是域逻辑，
+//       后续每完成一个域的服务化会在同一处 +1 行注册；到那时把注册表抽到
+//       shell/services-registry.ts，组合根回落。
+const MAIN_BASELINE_LINES = 5178;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))

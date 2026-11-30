@@ -1,5 +1,6 @@
 import 'katex/dist/katex.min.css';
 import {DocService} from './shell/doc-service.ts';
+import {Container} from './core/container.ts';
 import {createMenuItems} from './shell/menu-items.ts';
 import {createAppMiscActions} from './shell/app-action-misc.ts';
 import {createAppPluginAgentActions} from './shell/app-action-plugin-agent.ts';
@@ -494,7 +495,11 @@ async function refreshLogPath() {
 
 // DOM 元素引用表（MB12）：shell/dom-refs.ts
 
-const docSvc = new DocService();
+// 服务容器（core/container.ts）：状态的所有者按依赖顺序装配、反向销毁。
+// 每完成一个域的服务化，就在这里注册一行；服务间依赖写在 deps 上。
+const services = new Container();
+services.register({id: 'doc', create: () => new DocService()});
+const docSvc = services.get('doc');
 let docSeq = 0;
 let autoSaveTimer = 0;
 let explorer = null;
