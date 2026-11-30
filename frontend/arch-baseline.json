@@ -1,0 +1,384 @@
+{
+  "edges": [
+    {
+      "key": "ai/ai-panel.js|../shell/contextmenu.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/ai-panel.js|../shell/image-lightbox.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/ai-panel.js|../shell/plugin-ai-providers.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/ai-panel.js|../shell/plugin-ctx.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/ai-plugin-context-merge.ts|../shell/plugin-ctx.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/chat/ai-composer.ts|../../shell/edit-menu.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/chat/ai-image-preview.ts|../../shell/contextmenu.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/chat/ai-image-preview.ts|../../shell/image-lightbox.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "ai/security/ai-permission-settings.ts|../../shell/plugin-tools.ts",
+      "rule": "R2",
+      "from": "ai",
+      "to": "shell",
+      "reason": "同层跨区：多为通用 UI 原语（contextmenu/lightbox/edit-menu/plugin-ctx）放错层，待下沉 core"
+    },
+    {
+      "key": "bridge/bridge-memo-view.ts|../shell/image-lightbox.ts",
+      "rule": "R2",
+      "from": "bridge",
+      "to": "shell",
+      "reason": "同层跨区：虚拟标签页创建点复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "bridge/bridge-memo-view.ts|../shell/plugin-ctx.ts",
+      "rule": "R2",
+      "from": "bridge",
+      "to": "shell",
+      "reason": "同层跨区：虚拟标签页创建点复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "bridge/bridge-memo-view.ts|../shell/plugins.ts",
+      "rule": "R2",
+      "from": "bridge",
+      "to": "shell",
+      "reason": "同层跨区：虚拟标签页创建点复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "bridge/bridge-ui.ts|../ai/security/ai-sandbox-startup-check.ts",
+      "rule": "R2",
+      "from": "bridge",
+      "to": "ai",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "bridge/bridge-ui.ts|../shell/plugins.ts",
+      "rule": "R2",
+      "from": "bridge",
+      "to": "shell",
+      "reason": "同层跨区：虚拟标签页创建点复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "core/lifecycle-hooks.ts|../ai/security/ai-action-specs.ts",
+      "rule": "R1",
+      "from": "core",
+      "to": "ai",
+      "reason": "反向分层：core/lifecycle-hooks 用了 ai 的审批规格，待把 buildActionApprovalSpec 下沉 core"
+    },
+    {
+      "key": "db/db-app-actions.ts|../ai/security/ai-action-specs.ts",
+      "rule": "R1",
+      "from": "db",
+      "to": "ai",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "db/db-plugin.ts|../shell/plugin-db-drivers.ts",
+      "rule": "R1",
+      "from": "db",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "db/db-ui.ts|../shell/plugin-db-drivers.ts",
+      "rule": "R1",
+      "from": "db",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "dev/mock-backend.ts|../ai/agent/agent-capabilities.ts",
+      "rule": "R1",
+      "from": "dev",
+      "to": "ai",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "editor/editor-groups.ts|../shell/plugin-viewers.ts",
+      "rule": "R1",
+      "from": "editor",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "editor/editor-plugin-view.ts|../shell/plugin-ctx.ts",
+      "rule": "R1",
+      "from": "editor",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "editor/editor-plugin-view.ts|../shell/plugin-viewers.ts",
+      "rule": "R1",
+      "from": "editor",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "reading/reading.ts|../shell/contextmenu.ts",
+      "rule": "R1",
+      "from": "reading",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "settings/activity-pane.ts|../app-pages/ui-kit.ts",
+      "rule": "R2",
+      "from": "settings",
+      "to": "app-pages",
+      "reason": "同层跨区：设置页跳应用页面，待改经 deps 注入"
+    },
+    {
+      "key": "settings/settings-pane-external-tools.ts|../ai/tools/ai-desktop-control.ts",
+      "rule": "R1",
+      "from": "settings",
+      "to": "ai",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "settings/settings-pane-external-tools.ts|../ai/tools/ai-external-tools.ts",
+      "rule": "R1",
+      "from": "settings",
+      "to": "ai",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "settings/settings-pane-external-tools.ts|../app-pages/ui-kit.ts",
+      "rule": "R2",
+      "from": "settings",
+      "to": "app-pages",
+      "reason": "同层跨区：设置页跳应用页面，待改经 deps 注入"
+    },
+    {
+      "key": "settings/settings-pane-new-file-menu.ts|../explorer/new-file-menu.ts",
+      "rule": "R2",
+      "from": "settings",
+      "to": "explorer",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "settings/settings-pane-patches.ts|../app-pages/ui-kit.ts",
+      "rule": "R2",
+      "from": "settings",
+      "to": "app-pages",
+      "reason": "同层跨区：设置页跳应用页面，待改经 deps 注入"
+    },
+    {
+      "key": "settings/settings-pane-plugins.ts|../shell/plugin-ctx.ts",
+      "rule": "R1",
+      "from": "settings",
+      "to": "shell",
+      "reason": "同层跨区：设置页复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "settings/settings-pane-plugins.ts|../shell/plugin-services.ts",
+      "rule": "R1",
+      "from": "settings",
+      "to": "shell",
+      "reason": "同层跨区：设置页复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "settings/settings-pane-plugins.ts|../shell/plugin-settings-panels.ts",
+      "rule": "R1",
+      "from": "settings",
+      "to": "shell",
+      "reason": "同层跨区：设置页复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "settings/settings-pane-plugins.ts|../shell/plugins.ts",
+      "rule": "R1",
+      "from": "settings",
+      "to": "shell",
+      "reason": "同层跨区：设置页复用宿主 UI 原语，待下沉 core"
+    },
+    {
+      "key": "settings/settings-pane-run.ts|../terminal/run.ts",
+      "rule": "R2",
+      "from": "settings",
+      "to": "terminal",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "settings/settings-ui.ts|../editor/editor-smooth-scroll.ts",
+      "rule": "R2",
+      "from": "settings",
+      "to": "editor",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "shell/app-action-context.ts|../ai/agent/ai-agent-model.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/app-action-settings.ts|../ai/security/ai-action-specs.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/aux-window-modes.ts|../ai/agent/ai-monitor-view.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/aux-window-modes.ts|../ai/tools/ai-terminal-tools.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/aux-window-modes.ts|../bridge/bridge-memo-view.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "bridge",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "shell/message-center.ts|../ai/chat/ai-layout-motion.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/workspace-hidden-ctl.ts|../ai/session/ai-session-scope.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/workspace-hidden-ctl.ts|../ai/session/hidden-workspaces.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "terminal/terminal-ui.ts|../git-graph/git-graph.ts",
+      "rule": "R2",
+      "from": "terminal",
+      "to": "git-graph",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "writing/writing-ui.ts|../editor/foot-menus.ts",
+      "rule": "R2",
+      "from": "writing",
+      "to": "editor",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "writing/writing-ui.ts|../editor/markdown-mermaid.ts",
+      "rule": "R2",
+      "from": "writing",
+      "to": "editor",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "writing/writing-ui.ts|../settings/settings-pane-envvars.ts",
+      "rule": "R2",
+      "from": "writing",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "writing/writing-ui.ts|../settings/settings-pane-lang.ts",
+      "rule": "R2",
+      "from": "writing",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "writing/writing-ui.ts|../settings/settings-pane-plugins.ts",
+      "rule": "R2",
+      "from": "writing",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "writing/writing-ui.ts|../settings/settings-pane-run.ts",
+      "rule": "R2",
+      "from": "writing",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "writing/writing-ui.ts|../shell/plugin-viewers.ts",
+      "rule": "R1",
+      "from": "writing",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "writing/writing-ui.ts|../shell/plugins.ts",
+      "rule": "R1",
+      "from": "writing",
+      "to": "shell",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "writing/writing-ui.ts|../terminal/run.ts",
+      "rule": "R2",
+      "from": "writing",
+      "to": "terminal",
+      "reason": "存量：待收窄"
+    }
+  ],
+  "cycles": [
+    "ai → core → ai",
+    "ai → shell → ai",
+    "ai → shell → bridge → ai",
+    "ai → shell → settings → ai",
+    "shell → bridge → shell",
+    "shell → settings → editor → shell",
+    "shell → settings → shell"
+  ]
+}
