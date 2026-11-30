@@ -6,6 +6,9 @@ package clipboard
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,5 +192,26 @@ func TestDescribeEntriesAllMissing(t *testing.T) {
 	files := describeEntries([]string{filepath.Join(dir, "x"), filepath.Join(dir, "y")})
 	if len(files.Entries) != 0 || files.Missing != 2 {
 		t.Errorf("全部失效时应 Entries 空、Missing=2，得到 %#v", files)
+	}
+}
+
+// isMissingError 判定：只有「确实不存在」才计入 Missing；权限 / I/O 错误不算，
+// 否则会把权限问题误报成「文件已不存在」。用纯错误值表驱动，跨平台稳定。
+func TestIsMissingError(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"不存在", fs.ErrNotExist, true},
+		{"包装的不存在", fmt.Errorf("stat: %w", fs.ErrNotExist), true},
+		{"权限不足", fs.ErrPermission, false},
+		{"其它 I/O 错误", errors.New("disk error"), false},
+		{"无错误", nil, false},
+	}
+	for _, c := range cases {
+		if got := isMissingError(c.err); got != c.want {
+			t.Errorf("isMissingError(%s) = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

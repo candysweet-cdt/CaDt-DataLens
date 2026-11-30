@@ -12,11 +12,18 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf16"
 )
+
+// isMissingError 判断 Stat 错误是否表示「路径确实不存在」——只有这类才计入 Missing。
+// 权限不足 / I/O 错误等不算 Missing，避免把问题误报成「文件已不存在」。
+func isMissingError(err error) bool {
+	return err != nil && errors.Is(err, fs.ErrNotExist)
+}
 
 const (
 	// dropFilesHeaderSize 是 DROPFILES 结构体大小：
@@ -26,7 +33,9 @@ const (
 	dropFilesWideField = 16
 )
 
-// ErrUnsupported 表示当前平台不支持系统剪贴板的文件列表（非 Windows 的桩实现返回它）。
+// ErrUnsupported 表示当前平台不支持系统剪贴板的文件列表。
+// 非 Windows 桩的 SetFiles 现在静默 no-op（避免前端误报失败）、Files 返回空列表，
+// 故当前无代码返回它；保留供将来需要显式区分「平台不支持」的调用方使用。
 var ErrUnsupported = errors.New("系统剪贴板文件列表只在 Windows 上支持")
 
 // ClipboardEntry 是剪贴板里的一条文件 / 目录（json tag 与前端消费的字段一致）。
@@ -118,7 +127,11 @@ func describeEntries(paths []string) ClipboardFiles {
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
-			files.Missing++
+			// 只有「确实不存在」才计入 Missing（前端据此提示「文件已不存在」）。
+			// 权限不足 / I/O 错误等静默排除出 Entries，让前端回退内存态，不误报文件丢失。
+			if isMissingError(err) {
+				files.Missing++
+			}
 			continue
 		}
 		files.Entries = append(files.Entries, ClipboardEntry{
