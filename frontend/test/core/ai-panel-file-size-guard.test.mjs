@@ -87,7 +87,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // APPROVAL_SOURCE_LABELS，净 −96）。**零 deps**——全是纯函数 + 一个无状态占位条渲染器，
 // 只有 APPROVAL_SOURCE_LABELS 与 approvalTraceNote 内部互调，不再引用宿主闭包。
 // ai/tools/ai-tool-cards.ts 的 ctx 形状不变（仍按这四个名字取用，只是绑到模块）。
-const PANEL_BASELINE_LINES = 22370;
+// 22370 → 22306（2026-12-01 AP-17c）：用户消息的三类附件渲染拆到 chat/ai-message-attachments.ts
+// （appendUserImages / appendUserVideos / appendUserAttachmentCards，净 −64）。图片条走宿主
+// buildImageStrip、文本附件卡走 openAttachmentDoc，deps 仅 2 键；AI_ATTACH_PLACEHOLDER 留守
+// （renderMessage 的「纯附件占位不显示」判定还在主文件）。
+const PANEL_BASELINE_LINES = 22306;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -160,6 +164,10 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['toolStateText', 'ai/tools/ai-tool-card-text.ts'],
         ['renderPendingApprovalPlaceholder', 'ai/tools/ai-tool-card-text.ts'],
         ['approvalTraceNote', 'ai/tools/ai-tool-card-text.ts'],
+        // AP-17c：用户消息的三类附件渲染（图片条 / 视频 chip / 文本附件卡）
+        ['appendUserImages', 'ai/chat/ai-message-attachments.ts'],
+        ['appendUserVideos', 'ai/chat/ai-message-attachments.ts'],
+        ['appendUserAttachmentCards', 'ai/chat/ai-message-attachments.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut
@@ -192,6 +200,9 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['toolStateText', 'toolCardText.toolStateText('],
         ['renderPendingApprovalPlaceholder', 'toolCardText.renderPendingApprovalPlaceholder('],
         ['approvalTraceNote', 'toolCardText.approvalTraceNote('],
+        ['appendUserImages', 'messageAttachMod.appendUserImages('],
+        ['appendUserVideos', 'messageAttachMod.appendUserVideos('],
+        ['appendUserAttachmentCards', 'messageAttachMod.appendUserAttachmentCards('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

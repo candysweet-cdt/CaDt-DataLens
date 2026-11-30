@@ -340,6 +340,7 @@ import {createAITakeover} from './chat/ai-takeover.ts';
 import {createAIInterruptBanner, AI_INTERRUPT_RESUME_PROMPT} from './chat/ai-interrupt-banner.ts';
 import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
+import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
 import {
     PLAN_DIR_REL,
     planDigest,
@@ -6117,84 +6118,19 @@ export function createAIPanel(options) {
         return strip.childNodes.length ? strip : null;
     }
 
-    function appendUserImages(wrap, images) {
-        const strip = buildImageStrip(images, 'ai-user-images', 'ai-user-image');
-        if (strip) wrap.appendChild(strip);
-    }
-
-    // 视频附件只渲染文件名 chip：不做 <video> 预览（16 MB 级 blob 进 DOM 得不偿失，
-    // 且气泡里自动播放没有任何安全边界）。
-    function appendUserVideos(wrap, videos) {
-        for (const video of videos || []) {
-            if (!video) continue;
-            const chip = document.createElement('div');
-            chip.className = 'ai-user-video';
-            const label = document.createElement('span');
-            label.className = 'ai-user-video-name';
-            label.textContent = (video.name || '视频') + ' · ' + video.mime;
-            chip.appendChild(label);
-            wrap.appendChild(chip);
-        }
-    }
+    // 用户消息的三类附件渲染（AP-17c 拆到 chat/ai-message-attachments.ts）：
+    // 图片条 / 视频 chip / 文本附件卡，宿主只注入缩略图条与只读预览两个入口。
+    const messageAttachMod = createAIMessageAttachments({
+        buildImageStrip: (images, stripClass, imgClass) => buildImageStrip(images, stripClass, imgClass),
+        openAttachmentDoc: (item) => openAttachmentDoc(item),
+    });
+    const appendUserImages = (...args) => messageAttachMod.appendUserImages(...args);
+    const appendUserVideos = (...args) => messageAttachMod.appendUserVideos(...args);
+    const appendUserAttachmentCards = (...args) => messageAttachMod.appendUserAttachmentCards(...args);
 
     // 纯文本附件占位：startSessionTurn 在「只有附件、没有输入」时用它保证 API 收到非空 content，
     // 但它是发给模型的提示，不该在用户气泡里显示（用户 2026-11-27 反馈：消息显示成这句占位）。
     const AI_ATTACH_PLACEHOLDER = '（已附加引用/文件，见 <attachments>）';
-
-    // 用户消息里的文本类附件（文件 / 引用 / 技能 / 选区）渲染成文件卡片：
-    // 📄 图标 + 文件名 + 类型·说明。图片/视频走各自的 strip/chip，引用块走 quote，这里只处理
-    // message.attachments（快照结构见 ai-inline-edit.js，只有 label/path/content，没有 bytes/mime）。
-    function appendUserAttachmentCards(bubble, message) {
-        const items = normalizeMessageAttachments(message && message.attachments);
-        if (!items.length) return;
-        const list = document.createElement('div');
-        list.className = 'ai-user-attach-list';
-        for (const item of items) {
-            const card = document.createElement('div');
-            card.className = 'ai-user-attach-card';
-            const name = item.label || (String(item.path || '').split(/[\\/]/).pop() || '附件');
-            const ext = (String(item.path || name).split('.').pop() || '').toUpperCase();
-            const type = ext && ext.length <= 6 ? ext : '文件';
-            // 快照的 content 是「发给模型的文本」（上限 64KB），不是文件真实大小；UTF-16 字符数
-            // 也不等于 UTF-8 字节数。按 kind 显示准确说明：引用/选区无 content，只显示类型；
-            // 有 content 的显示「文本 N 字符」，不冒充文件大小（审查 Bug6 中等项）。
-            const chars = (item.content || '').length;
-            const detail = item.kind === 'reference' || item.kind === 'selection_reference'
-                ? '引用'
-                : (item.kind === 'skill' ? '技能'
-                    : (chars > 0 ? '文本 ' + chars + ' 字符' : '文件'));
-            const icon = createFileIcon(name, 'ai-user-attach-icon');
-            const meta = document.createElement('div');
-            meta.className = 'ai-user-attach-meta';
-            const nameEl = document.createElement('div');
-            nameEl.className = 'ai-user-attach-name';
-            nameEl.textContent = name;
-            const subEl = document.createElement('div');
-            subEl.className = 'ai-user-attach-sub';
-            subEl.textContent = type + ' · ' + detail;
-            meta.append(nameEl, subEl);
-            card.append(icon, meta);
-            card.dataset.tip = item.path || name;
-            // 文本类附件可点开只读预览：粘贴文本直接看 content，落盘附件按 path 读全文。
-            // 引用 / 技能附件的 content 只是说明片段，不给预览（避免误导）。
-            const previewable = item.kind === 'file' || item.previewKind === 'text';
-            if (previewable && (item.content || item.path)) {
-                card.classList.add('clickable');
-                card.setAttribute('role', 'button');
-                card.tabIndex = 0;
-                const open = () => openAttachmentDoc(item);
-                card.addEventListener('click', open);
-                card.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        open();
-                    }
-                });
-            }
-            list.appendChild(card);
-        }
-        bubble.appendChild(list);
-    }
 
     // 对话内模型切换记录：分隔线 + 文案。原先末尾挂了个 info 图标想显示账号/推理等级/
     // 切换时间，但悬停 tooltip 实际不弹出、图标成了摆设，按用户反馈去掉，只留文案。
