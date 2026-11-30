@@ -65,6 +65,13 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 **依赖与状态**
 - 依赖单向：main.js → 域模块 → 纯函数模块（formats/structure/markdown 等）；域模块之间不互相 import，跨域一律经 deps/ctx 注入或组合根接线；禁止反向 import main.js；不引入循环依赖。
 - 导出可变 let 状态一律 getter 活引用，禁止值快照（splitRoot 教训）；跨模块回写走宿主 setter。
+- **deps 面判据（2026-12-01 修订，取代「注入面 >15 不搬」的单一数字门槛）**：拆分不再按注入键数一刀切。键数只是两个风险（键抄错静默失效、搬走协调者只是转移耦合）的**弱代理**：本仓库 `createAISubagents` 61 键、`createAISessionList` 52 键、`createAITakeover` 44 键，高 deps 是 factory 模式的常态；而「支线桥 26 键纯转发」与「几何段 21 键写共享状态」风险方向相反，同一条数字线判不出区别。改为三条：
+  1. **形状**：deps 必须是函数/对象直传（活引用 getter 可以），模块内**零写宿主状态**——不改宿主 `let`、不 `add`/`delete` 宿主容器；状态要么整体随迁进模块，要么全走 getter/setter。
+  2. **副作用边界**：只允许 DOM 构造与 `deps.*` 调用；不得直接读写 `config` / `sessions` / `streams` / `localStorage`。
+  3. **可验证性**：工厂调用点必须被 `frontend/test/core/ai-panel-deps-contract.test.mjs` 覆盖（它按 `type XxxDeps` 对账调用点的必填键，缺键/拼错即红）。**没有被这条守卫覆盖的批次不许开工**——键数再低也一样。
+  仍要停手的情形（与键数无关）：deps 里出现共享可变状态的**写**入口（如直接拿 `sessionReloading` 去 `add`/`delete` 而不走宿主方法），或同一符号被宿主多处读写、搬运方无法确定唯一所有者。
+  **调用点多传的键不判失败**：宿主常透传更大的 ctx（实测 `createModelCatalogStore` 多传 `getSettings`/`now`，`createAIPlanCleanup` 多传 `persistSessions`/`backend`/`flash`），多传在 JS 里无害，判死只会逼着模块类型去容纳宿主整包 ctx。
+  现状与沿革：守卫当前覆盖 `ai-panel.js` 的 18 个契约工厂调用点（按同一口径全仓试扫 50 个 `*Deps` 工厂，实测 0 例缺键）。要把 `main.js` 纳入，先解决「`deps: Dict` / `ctx: any` 这类共享 ctx 工厂无法对账」的口径——它们不是 deps 契约，硬算只会制造误报（`createEditorKeybindings`、`createCursorThemes` 就是 `deps: Dict`，先前按名字硬解出的「缺 start / 缺 7 键」全是误报）。旧口径出处 `docs/unfinished-plans/main-aipanel-split.md` §4（源自 `side-chat-tab.md:275-286`）按本条理解，实测回填由主线同步。
 
 **错误处理**
 - 禁止空 catch 吞错；`.catch(() => {})` 仅限尽力而为路径（事后清理/状态同步）并注明忽略原因。
