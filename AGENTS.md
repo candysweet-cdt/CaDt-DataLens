@@ -56,7 +56,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - 新建源码文件目标 ≤ 1500 行，**硬上限 3000 行**（Go 与前端同规）；豁免类不计上限：测试文件（`*_test.go` / `*.test.mjs`）、样式、HTML、表驱动常量（`structure.js`、`run.js`、`ai/tools/ai-tool-defs.js`、`ai/core/ai-constants.js`、`dev/mock-backend.js`）。
 - 拆分信号看职责不看行数：文件里出现第二个互不相关域（靠分节注释隔开的两类功能）就必须拆，几百行也不留——「现在无痛拆」的成本远低于「将来被迫拆」。
 - 存量超线文件「只减不增」：不往里加新域，改动到哪顺手收敛到哪。当前超线（2026-11-29 实测，按 3000 行口径）：前端 `ai/ai-panel.js`（约 2.3 万行，兄弟工厂组合根）、`main.js`（8.1k 组合根）；Go 侧无超线。两者行数基线分别由 `test/core/ai-panel-file-size-guard.test.mjs` 与 `test/core/main-file-size-guard.test.mjs` 锁「只减不增」，确需上调基线必须在基线常量上方写明原因（2026-11-24 phase4 收口后 ai-panel.js 五天 +3402 行的教训：停止拆存量不等于放开增量）。
-- **超线文件增量纪律（2026-11-29 定，上一条的执行面）**：往超线文件加新逻辑前，默认先落对应域模块/兄弟工厂，主文件只留接线与薄转发——AI 新特性（渲染簇、会话管理、工具执行体、审批域等）落 `ai/<域>/` 兄弟模块（factory + 显式 deps 注入、getter 活引用），组合根新逻辑落 `shell/` `editor/` 等既有域模块。新工具/新动作一律按注册表规则落域模块 bundle（tool-action-registry P1，见「AI 工具增删改」节）；例外收紧为：executeToolInner 的**存量** `case` 与流式事件处理留在 ai-panel.js、不许整表搬走，执行体可拆到兄弟模块、`case` 留薄调用。触碰这两个文件时顺手跑对应护栏测试；基线红了优先拆出增长块，而不是上调基线。
+- **超线文件增量纪律（2026-11-29 定，上一条的执行面；2026-11-30 修订 case 口径）**：往超线文件加新逻辑前，默认先落对应域模块/兄弟工厂，主文件只留接线与薄转发——AI 新特性（渲染簇、会话管理、工具执行体、审批域等）落 `ai/<域>/` 兄弟模块（factory + 显式 deps 注入、getter 活引用），组合根新逻辑落 `shell/` `editor/` 等既有域模块。新工具/新动作一律按注册表规则落域模块 bundle（tool-action-registry P1，见「AI 工具增删改」节）；例外收紧为：executeToolInner 的**存量** `case` 与流式事件处理留在 ai-panel.js、不许把 switch 整块搬到别的文件——执行体拆到兄弟模块后，`case` 可进一步薄化成查表调用（`case` 只留 `default`，参照 `docs/unfinished-plans/main-aipanel-split.md` 的 AP-15），但**插桩顺序（计划模式闸 → mcp__/plugin__ 旁路 → deny-only 兜底 → 查表 → 预载 → switch）与流式事件分发必须留在主文件**；薄化前还须先把 `ai-tool-wiring.test.mjs` 的独立 bundle 文件参数对账（`BUNDLE_SOURCES`）补上，否则参数校验会静默失效。触碰这两个文件时顺手跑对应护栏测试；基线红了优先拆出增长块，而不是上调基线。
 
 **函数与命名**
 - 函数 < 200 行，参数 ≤ 5 个，嵌套 ≤ 4 层；超限拆辅助函数。
