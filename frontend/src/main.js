@@ -1,6 +1,7 @@
 import 'katex/dist/katex.min.css';
 import {DocService} from './shell/doc-service.ts';
 import {Container} from './core/container.ts';
+import {WorkspaceService} from './shell/workspace-service.ts';
 import {createMenuItems} from './shell/menu-items.ts';
 import {createAppMiscActions} from './shell/app-action-misc.ts';
 import {createAppPluginAgentActions} from './shell/app-action-plugin-agent.ts';
@@ -250,7 +251,7 @@ const workspaceHiddenCtl = createWorkspaceHiddenCtl(() => ({
     get appEvents() { return appEvents; },
     get aiPanel() { return aiPanel; },
     get isMultiWorkspace() { return isMultiWorkspace; },
-    get workspaceFolder() { return workspaceFolder; },
+    get workspaceFolder() { return wsSvc.folder; },
     get closeFolder() { return closeFolder; },
     get flash() { return flash; },
     get baseNameOf() { return baseNameOf; },
@@ -511,7 +512,8 @@ let structureWorkerBroken = false;
 const structureWorkerPending = new Map();
 const structureCache = new Map();
 const STRUCTURE_CACHE_LIMIT = 12;
-let workspaceFolder = null;
+services.register({id: 'workspace', create: () => new WorkspaceService()});
+const wsSvc = services.get('workspace');
 
 // ── 当前根 / 视图跟随（shell/view-root.js）──────────────────────────────────
 // 这域原先整个堆在 main.js（超线治理第 1 批拆分）。核心是两个根的区别：
@@ -526,7 +528,7 @@ let workspaceFolder = null;
 // 传函数的另一个好处：这些依赖（explorer / aiPanel / mavenUi / refreshGitStatus…）在本文件
 // 之后才创建，延迟求值才不会踩 TDZ，也不会被拍成 null 快照。
 const viewRootMod = createViewRoot({
-    windowWorkspace: () => workspaceFolder,
+    windowWorkspace: () => wsSvc.folder,
     explorer: () => explorer,
     aiPanel: () => aiPanel,
     mavenUi: () => mavenUi,
@@ -1544,7 +1546,7 @@ const editorMenus = createEditorMenus({
     get copyJsonPath() { return jsonPathCopy.copyJsonPath; },
     // 窗口**绑定**的工作区（多工作区恒空）：「关闭文件夹」这类「关掉窗口绑定的目录」的动作
     // 必须看它，不能看 currentRoot——后者在多工作区下是聚焦会话的仓库，关不掉。
-    get boundWorkspaceFolder() { return () => workspaceFolder || ''; },
+    get boundWorkspaceFolder() { return () => wsSvc.folder || ''; },
 });
 const selectedText = (...a) => editorMenus.selectedText(...a);
 const ctxCopy = (...a) => editorMenus.ctxCopy(...a);
@@ -1603,8 +1605,8 @@ const explorerOps = createExplorerOps({
     // 空草稿建好后切到可写的视图（预览型格式首屏是预览，见 createScratchFile）
     get switchMode() { return switchMode; },
     get updateWindowTitle() { return updateWindowTitle; },
-    get workspaceFolder() { return workspaceFolder; },
-    set workspaceFolder(v) { workspaceFolder = v; },
+    get workspaceFolder() { return wsSvc.folder; },
+    set workspaceFolder(v) { wsSvc.folder = v; },
     // 「当前根」：单工作区=窗口工作区，多工作区=聚焦会话的工作区。
     // 本模块只有 workspaceFolder 用于**写回窗口绑定**（重命名/移动后改根），
     // 那必须是真值；「临时文件落哪 / 是否可用 / 复制相对路径」读这个。
@@ -1818,8 +1820,8 @@ const {
 
 // 工作区打开族（MB4）：域逻辑在 shell/workspace-open.ts，宿主状态经 getter/setter 延迟求值。
 const workspaceOpen = createWorkspaceOpen({
-  get workspaceFolder() { return workspaceFolder; },
-  set workspaceFolder(v) { workspaceFolder = v; },
+  get workspaceFolder() { return wsSvc.folder; },
+  set workspaceFolder(v) { wsSvc.folder = v; },
   get file() { return docSvc.file; },
   get backend() { return backend; },
   get settings() { return settings; },
@@ -1867,11 +1869,11 @@ function switchRootLight(dir) {
     // 这里改走视图跟随，行为上等价于「树切到该目录」，但不碰窗口状态。
     // 当前唯一的调用方是 openWorkspaceFolder 的 switchInPlace 分支（跨工作区会话换手）。
     if (isMultiWorkspace()) return applyViewRoot(dir);
-    if (workspaceFolder && sessionPathKey(dir) === sessionPathKey(workspaceFolder)) return false;
+    if (wsSvc.folder && sessionPathKey(dir) === sessionPathKey(wsSvc.folder)) return false;
     // 旧工作区的会话快照先落盘：per-workspace 恢复靠它，延后到切换之后就会把旧根的
     // 打开文件记到新根名下。
-    if (workspaceFolder) saveSessionNow();
-    workspaceFolder = dir;
+    if (wsSvc.folder) saveSessionNow();
+    wsSvc.folder = dir;
     // 窗口注册表 / Maven 图标 / 便签作用域都是「跟着根走」的轻活（同步、无 IO 扫描）
     syncWindowRegRegistration(dir);
     if (mavenUi) mavenUi.syncTrigger();
@@ -2409,7 +2411,7 @@ function initAIPanel() {
         // 9 事件通用钩子（工具级按 matchTools 过滤、阻塞型 await）：workspace 由调用方
         // 传会话归属，缺省用当前窗口工作区；main.js 只透传，执行与审批全在控制器
         lifecycleEvent: (event, toolName, ws) => lifecycleHooksCtl.runForEvent(
-            ws || workspaceFolder || '', event, toolName || ''),
+            ws || wsSvc.folder || '', event, toolName || ''),
         browserHost: {
             ensureTab: async (id, url, profileKey) => {
                 const existed = docSvc.docs.find((d) => d.id === id);
@@ -2498,7 +2500,7 @@ function initAIPanel() {
         getWorkspaceContext: () => {
             const caret = docSvc.file ? appActionDocCaret(docSvc.file) : {cursor: null, selection: null};
             return {
-                workspaceFolder: workspaceFolder || '',
+                workspaceFolder: wsSvc.folder || '',
                 activeFile: docSvc.file ? {
                     path: docSvc.file.path || '',
                     name: docSvc.file.name || '',
@@ -2549,7 +2551,7 @@ function initAIPanel() {
             // 若只看它，currentKey 永远为空 ⇒ decideSessionOpen 在 `!currentKey` 处先返回 'current'，
             // 原地换手分支（switchInPlace）永远命中不了，每次都退化成全量 openFolderWorkspace
             // （独立审查 🟡）。普通窗口下会话根 == 窗口根，行为逐字不变。
-            const currentRoot = currentSessionScopeRoot() || workspaceFolder;
+            const currentRoot = currentSessionScopeRoot() || wsSvc.folder;
             const currentKey = currentRoot ? sessionPathKey(currentRoot) : '';
             let reuseHit = false;
             if (currentKey && currentKey !== targetKey && backend.WindowReuseForSession) {
@@ -3049,8 +3051,8 @@ function renderWindowMode() {
     // activeSessionByWorkspace 的 key / 会话快照槽 / scopeRootOf 兜底的判据）。
     // 万一被某条旧路径写脏（例如「打开…」误走 openFolderWorkspace），这里清掉，
     // 否则脏值会一直污染上面那三处，表现为「徽标与文件树显示两个不同仓库」。
-    if (multi && workspaceFolder) {
-        workspaceFolder = null;
+    if (multi && wsSvc.folder) {
+        wsSvc.folder = null;
         syncWindowRegRegistration('');
     }
     const nameEl = WINDOW_MODE_NAME();
@@ -3094,7 +3096,7 @@ async function switchWindowMode(multi) {
     if (multi) {
         // 顺序不能反：closeFolder 内部的 saveSessionNow 要把布局存进**当前（普通）槽**，
         // 先切标记的话这份布局会被写进 harness 槽。
-        if (workspaceFolder) closeFolder();
+        if (wsSvc.folder) closeFolder();
         window.__harnessWindow = true;
         viewRootMod.viewRootOrphan = false;
         // 记住形态：下次启动恢复成多工作区（命令行 --harness 仍优先）
@@ -3981,7 +3983,7 @@ const sessionRestore = createSessionRestore({
     get renderEditorLayout() { return renderEditorLayout; },
     get splitRoot() { return editorGroupsMod.splitRoot; },
     get switchMode() { return switchMode; },
-    get workspaceFolder() { return workspaceFolder; },
+    get workspaceFolder() { return wsSvc.folder; },
 });
 const {
     handleReuseSessionRequest,
@@ -4006,7 +4008,7 @@ const namedSessions = createNamedSessions(() => ({
     editorGroups: editorGroupsMod.editorGroups,
     groupDocs,
     splitRoot: editorGroupsMod.splitRoot,
-    workspaceFolder,
+    folder: wsSvc.folder,
     currentMode: docSvc.currentMode,
     isWorkspaceHidden: workspaceHiddenCtl.isWorkspaceHidden,
     knownDocViews,
@@ -4231,7 +4233,7 @@ function paletteActions() {
 // 菜单条各下拉的菜单项清单（MB8）：shell/menu-items.ts。
 // 全部 deps 延迟求值：本文件的创建点早于多数被调用符号的定义，裸引用会在模块求值期 TDZ 崩溃。
 const menuItems = createMenuItems({
-    currentMode: () => docSvc.currentMode, file: () => docSvc.file, docs: () => docSvc.docs, workspaceFolder: () => workspaceFolder,
+    currentMode: () => docSvc.currentMode, file: () => docSvc.file, docs: () => docSvc.docs, workspaceFolder: () => wsSvc.folder,
     closedTabs: () => docSvc.closedTabs, settings: () => settings, terminalUI: () => terminalUI, developerMode: () => developerMode,
     rtFullscreen: () => rtFullscreen, aiPanel: () => aiPanel, editor: () => docSvc.editor, palette: () => palette,
     keymap: () => keymap, themeRegistry: () => themeRegistry, runController: () => runController, batchConvert: () => batchConvert,
@@ -5239,7 +5241,7 @@ const bridgeUI = createBridgeUI({
         };
     },
     // 窗口**绑定**的工作区（多工作区恒空）：会话归属判据一类「本窗口绑了哪个目录」要用它。
-    get boundWorkspaceFolder() { return () => workspaceFolder || ''; },
+    get boundWorkspaceFolder() { return () => wsSvc.folder || ''; },
     // 应用页面标签页：pageId → mount(root)，各页内容渲染仍归原域
     get appPageMounters() { return appPageMounters; },
     get pluginPageMountOf() { return pluginHostWiring.pluginPageMountOf; },
@@ -5478,7 +5480,7 @@ const appActionRegistry = createAIToolRegistry([
     // 只读快照五动作（MB7a）：bundle 落 shell/app-action-read.ts
     createAppReadActions({
         aiPanel: () => aiPanel, backend: () => backend, docs: () => docSvc.docs, file: () => docSvc.file,
-        settings: () => settings, workspaceFolder: () => workspaceFolder, closedTabs: () => docSvc.closedTabs,
+        settings: () => settings, workspaceFolder: () => wsSvc.folder, closedTabs: () => docSvc.closedTabs,
         editorGroupsMod: () => editorGroupsMod, terminalUI: () => terminalUI,
         currentSidebarView: () => currentSidebarView(), getDockView: () => getDockView(),
         rtFullscreen: () => rtFullscreen, CODE_STYLE_AUTO, APP_SETTING_RULES,
@@ -5490,7 +5492,7 @@ const appActionRegistry = createAIToolRegistry([
         openPathsHere, findDocByPath, appActionDocInfo, openFolderWorkspace, appActionResolveDoc,
         activateTabRefOf, activateTabMissingText, activateDoc, closeDocsWithConfirm, requestCloseDoc,
         reopenClosedTab, groupOfDoc, moveTabInGroup, groupDocs, appActionWorkspacePath,
-        workspaceFolder: () => workspaceFolder, docs: () => docSvc.docs, file: () => docSvc.file,
+        workspaceFolder: () => wsSvc.folder, docs: () => docSvc.docs, file: () => docSvc.file,
         currentRoot: () => currentRoot(), editorGroupsMod: () => editorGroupsMod,
     }),
     // 视图/导航/书签十一动作（MB7c）：bundle 落 shell/app-action-view.ts

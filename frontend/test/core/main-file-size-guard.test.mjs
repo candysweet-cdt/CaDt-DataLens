@@ -128,7 +128,9 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       （register + get 各 1 行、import 1 行、说明注释 2 行）。这是接线不是域逻辑，
 //       后续每完成一个域的服务化会在同一处 +1 行注册；到那时把注册表抽到
 //       shell/services-registry.ts，组合根回落。
-const MAIN_BASELINE_LINES = 5178;
+//       5178 → 5181（2026-12 workspace 服务化）：WorkspaceService 注册 + get 各 1 行、
+//       import 1 行。至此组合根已有 doc / workspace 两个服务的注册。
+const MAIN_BASELINE_LINES = 5181;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
