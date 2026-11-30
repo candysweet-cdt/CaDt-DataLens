@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
     SCROLL_STYLES, DEFAULT_SCROLL_STYLE, resolveScrollStyle, styleOf,
     expStep, easeOutStep, clampScrollTarget, scrollLimit, createEditorSmoothScroll,
-} from '../../src/editor/editor-smooth-scroll.js';
+} from '../../src/editor/editor-smooth-scroll.ts';
 
 // Node 无 rAF：挂一个不真正执行的桩，hook 逻辑只依赖 id 与 cancel 存在。
 globalThis.requestAnimationFrame = () => 1;

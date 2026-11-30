@@ -21,7 +21,7 @@ import {
 import {clearPluginTools, registerPluginTool} from './plugin-tools.js';
 import {clearPluginAIContexts, registerPluginAIContext} from './plugin-context.ts';
 import {clearPluginImporters, registerPluginImporter} from './plugin-importers.ts';
-import {clearPluginViewers, registerPluginViewer} from './plugin-viewers.js';
+import {clearPluginViewers, registerPluginViewer} from './plugin-viewers.ts';
 import {registerPluginSkill, getPluginSkillList, clearPluginSkills} from './plugin-skills.ts';
 import {dataUrlToText} from './plugin-text-asset.ts';
 import {platformApiFor, clearAllPlatformExtensions, revokePlatformOwner} from './plugin-host-wiring.js';

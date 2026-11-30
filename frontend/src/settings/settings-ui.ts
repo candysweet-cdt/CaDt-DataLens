@@ -18,7 +18,7 @@ import {createSettingsSearch} from './settings-search.ts';
 import {createSettingsSelect} from './settings-select.ts';
 import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
-import {SCROLL_STYLES} from '../editor/editor-smooth-scroll.js';
+import {SCROLL_STYLES} from '../editor/editor-smooth-scroll.ts';
 import {keymap} from '../core/keymap.ts';
 import {mergeSettingsInto, stripPerWindowLayout} from './settings-sync.ts';
 
@@ -513,7 +513,7 @@ if (keyStyleSelect) {
     }
     keyStyleSelect.addEventListener('change', () => setKeyStyle(keyStyleSelect.value));
 }
-// 滚动手感下拉：选项来自 editor-smooth-scroll.js 的 SCROLL_STYLES 单一来源（同代码主题下拉写法）。
+// 滚动手感下拉：选项来自 editor-smooth-scroll.ts 的 SCROLL_STYLES 单一来源（同代码主题下拉写法）。
 if (elsSettings.scrollStyle) {
     elsSettings.scrollStyle.textContent = '';
     for (const style of SCROLL_STYLES) {

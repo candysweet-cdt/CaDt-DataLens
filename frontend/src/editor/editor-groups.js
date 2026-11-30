@@ -9,7 +9,7 @@ import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/re
 import {isBlankDraftText} from '../core/scratch.ts';
 import {createEditorAceHooks} from './editor-ace-hooks.js';
 import {beforeEditorRebuild, reopenCompletionAfterRebuild} from './editor-completion.js';
-import {createEditorSmoothScroll} from './editor-smooth-scroll.js';
+import {createEditorSmoothScroll} from './editor-smooth-scroll.ts';
 import {createEditorCsvView} from './editor-csv-view.js';
 import {createEditorSplitPreview} from './editor-split-preview.js';
 import {createEditorBrowserTab} from './editor-browser-tab.js';
@@ -17,7 +17,7 @@ import {createEditorSqlView} from './editor-sql-view.ts';
 import {createEditorDocExtras} from './editor-doc-extras.ts';
 import {createEditorExportMenus} from './editor-export-menus.js';
 import {createEditorPluginView} from './editor-plugin-view.js';
-import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.js';
+import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../shell/plugin-viewers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.js';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.js';
 import {tabKindOf, tabIconName} from '../core/tab-kinds.ts';
@@ -63,7 +63,7 @@ const SPLIT_MAX_DEPTH = 3;
 const SPLIT_MIN_W = 240;
 const SPLIT_MIN_H = 180;
 
-// ---- 滚轮平滑滚动域（editor-smooth-scroll.js）：覆盖 Ace 离散跳行的 mousewheel 处理器 ----
+// ---- 滚轮平滑滚动域（editor-smooth-scroll.ts）：覆盖 Ace 离散跳行的 mousewheel 处理器 ----
 const smoothDeps = Object.create(deps);
 smoothDeps.getSettings = () => deps.settings;
 smoothDeps.getDocs = () => deps.docs;
@@ -689,7 +689,7 @@ function viewIconFor(mode) {
 
 function viewDisabledFor(doc, mode) {
     if (!doc) return true;
-    // 插件视图：注册表缺失 / 二进制 / 大文件 / 归属不符，判定单一来源在 shell/plugin-viewers.js
+    // 插件视图：注册表缺失 / 二进制 / 大文件 / 归属不符，判定单一来源在 shell/plugin-viewers.ts
     if (isPluginViewMode(mode)) return !!pluginViewUnavailable(doc, mode);
     if (mode === 'image') return !doc.image;
     if (mode === 'video') return !doc.video;

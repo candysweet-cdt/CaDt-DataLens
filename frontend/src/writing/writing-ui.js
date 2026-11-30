@@ -9,7 +9,7 @@ import {isDocReadOnly} from '../core/readonly.ts';
 import {suppressesViewOptions} from '../core/tab-kinds.ts';
 import {RECIPES, SELF_TEST} from '../terminal/run.js';
 import {initPluginRuntime, loadPlugins} from '../shell/plugins.js';
-import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../shell/plugin-viewers.js';
+import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../shell/plugin-viewers.ts';
 import {iconSvg} from '../core/icons.ts';
 import {aceModeFor, formats} from '../core/formats.js';
 import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.js';

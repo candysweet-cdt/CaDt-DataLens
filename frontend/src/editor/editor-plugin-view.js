@@ -7,13 +7,13 @@
 // 四条硬约束（docs/unfinished-plans/plugin-extension-roadmap.md 2.2）：
 //   1. 视图只渲染不改数据——ctx 没有写接口，写回一律经 requestSave 上抛编辑器；
 //   2. 必须能 destroy：切视图 / 关标签一律调用（closeDocNow → disposePluginView）；
-//   3. >10 MB 与二进制档不挂插件视图（判定单一来源在 shell/plugin-viewers.js）；
+//   3. >10 MB 与二进制档不挂插件视图（判定单一来源在 shell/plugin-viewers.ts）；
 //   4. 主题切换调 setTheme，不重挂。
 import {isDocReadOnly} from '../core/readonly.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
 import {
     getPluginViewerByMode, isPluginViewMode, pluginViewerBlockedReason, viewerIdFromMode,
-} from '../shell/plugin-viewers.js';
+} from '../shell/plugin-viewers.ts';
 
 export function createEditorPluginView(deps) {
 
