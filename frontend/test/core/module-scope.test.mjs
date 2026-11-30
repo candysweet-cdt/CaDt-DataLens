@@ -121,7 +121,7 @@ const HOSTS = [
     },
     {
         host: 'shell/titlebar-popovers.ts',
-        modules: ['shell/titlebar-project.js', 'shell/titlebar-git-branch.ts'],
+        modules: ['shell/titlebar-project.ts', 'shell/titlebar-git-branch.ts'],
     },
     {
         host: 'ai/session/ai-session-store.js',

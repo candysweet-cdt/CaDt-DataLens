@@ -5,7 +5,7 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {createTitlebarGitBranch} from './titlebar-git-branch.ts';
-import {createTitlebarProject} from './titlebar-project.js';
+import {createTitlebarProject} from './titlebar-project.ts';
 import {createTitlebarRunConfig} from './titlebar-run-config.js';
 import {iconSvg} from '../core/icons.ts';
 import {placePopover} from '../core/popover-position.ts';

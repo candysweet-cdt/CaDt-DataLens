@@ -3,11 +3,16 @@
 import {overlayStack} from '../core/overlay-stack.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 
-export function createTitlebarProject(deps) {
+// 宿主注入面（getter 活引用），按 Dict 收窄逐字段访问。
+type Dict = Record<string, any>;
+interface RecentEntry {isDir?: boolean; path?: string; name?: string; [key: string]: unknown}
+interface StackHandle {dispose: () => void}
 
-let projStackHandle = null;
+export function createTitlebarProject(deps: Dict) {
 
-function closeProjectPopover() {
+let projStackHandle: StackHandle | null = null;
+
+function closeProjectPopover(): void {
     if (!deps.els.projectPop) return;
     if (projStackHandle) {
         projStackHandle.dispose();
@@ -16,14 +21,14 @@ function closeProjectPopover() {
     deps.els.projectPop.classList.add('hidden');
 }
 
-function projectBadgeColor(name) {
+function projectBadgeColor(name: unknown): string {
     const badgeColors = ['#4f8cff', '#3fb950', '#a371f7', '#d18616', '#1fa5a0', '#d4577d'];
     let hash = 0;
-    for (const ch of String(name || '')) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+    for (const ch of String(name || '')) hash = (hash * 31 + (ch.codePointAt(0) || 0)) >>> 0;
     return badgeColors[hash % badgeColors.length];
 }
 
-function appendProjectAction(body, icon, label, action) {
+function appendProjectAction(body: HTMLElement, icon: string, label: string, action: () => void): void {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pp-item';
@@ -38,20 +43,20 @@ function appendProjectAction(body, icon, label, action) {
     body.appendChild(btn);
 }
 
-function appendProjectLabel(body, text) {
+function appendProjectLabel(body: HTMLElement, text: string): void {
     const label = document.createElement('div');
     label.className = 'pp-label';
     label.textContent = text;
     body.appendChild(label);
 }
 
-function appendProjectSep(body) {
+function appendProjectSep(body: HTMLElement): void {
     const sep = document.createElement('div');
     sep.className = 'pp-sep';
     body.appendChild(sep);
 }
 
-function appendProjectMain(parent, name, path) {
+function appendProjectMain(parent: HTMLElement, name: unknown, path: string): void {
     const main = document.createElement('div');
     main.className = 'pp-main';
     const nameEl = document.createElement('div');
@@ -65,7 +70,7 @@ function appendProjectMain(parent, name, path) {
     parent.appendChild(main);
 }
 
-async function revealWorkspaceFolder() {
+async function revealWorkspaceFolder(): Promise<void> {
     if (!deps.workspaceFolder) return;
     try {
         await deps.backend.ShowInFolder(deps.workspaceFolder);
@@ -74,8 +79,8 @@ async function revealWorkspaceFolder() {
     }
 }
 
-function renderProjectPopover() {
-    const body = deps.els.projectPopBody;
+function renderProjectPopover(): void {
+    const body: HTMLElement = deps.els.projectPopBody;
     if (!body) return;
     body.textContent = '';
     appendProjectAction(body, deps.POP_ICONS.folder, '打开…', () => {
@@ -107,9 +112,9 @@ function renderProjectPopover() {
         });
         body.appendChild(reveal);
     }
-    const norm = (s) => legacyPathKey(s || '')
+    const norm = (s: unknown) => legacyPathKey(String(s || ''));
     const currentKey = deps.workspaceFolder ? norm(deps.workspaceFolder) : '';
-    const recent = deps.readRecentOpen()
+    const recent = (deps.readRecentOpen() as RecentEntry[])
         .filter((entry) => entry && entry.isDir && entry.path && norm(entry.path) !== currentKey)
         .slice(0, 8);
     if (recent.length) {
@@ -122,9 +127,9 @@ function renderProjectPopover() {
             const badge = document.createElement('span');
             badge.className = 'pp-badge';
             badge.style.background = projectBadgeColor(entry.name || entry.path);
-            badge.textContent = deps.projectBadgeText(entry.name || deps.baseNameOf(entry.path));
+            badge.textContent = deps.projectBadgeText(entry.name || deps.baseNameOf(entry.path || ''));
             btn.appendChild(badge);
-            appendProjectMain(btn, entry.name || deps.baseNameOf(entry.path), entry.path);
+            appendProjectMain(btn, entry.name || deps.baseNameOf(entry.path || ''), entry.path || '');
             btn.addEventListener('click', () => {
                 closeProjectPopover();
                 deps.openFolderSmart(entry.path);
@@ -134,7 +139,7 @@ function renderProjectPopover() {
     }
 }
 
-function showProjectMenu(anchor) {
+function showProjectMenu(anchor: unknown): void {
     if (!deps.els.projectPop) return;
     if (deps.isToolbarPopOpen(deps.els.projectPop)) {
         closeProjectPopover();
@@ -149,22 +154,22 @@ function showProjectMenu(anchor) {
     projStackHandle = overlayStack.open({
         id: 'project-pop', kind: 'popover', el: deps.els.projectPop,
         onClose: () => { closeProjectPopover(); return true; },
-    });
+    }) as unknown as StackHandle;
 }
 
-function joinFsPath(parent, name) {
+function joinFsPath(parent: unknown, name: string): string {
     const sep = String(parent || '').includes('\\') ? '\\' : '/';
     return String(parent || '').replace(/[\\/]+$/, '') + sep + name;
 }
 
-function cloneRepoName(url) {
+function cloneRepoName(url: unknown): string {
     let s = String(url || '').trim().replace(/[\\/]+$/, '');
     s = s.replace(/\.git$/i, '');
     const cut = Math.max(s.lastIndexOf('/'), s.lastIndexOf(':'));
     return s.slice(cut + 1).replace(/[^A-Za-z0-9._-]+/g, '-');
 }
 
-function cloneRepositoryFlow() {
+function cloneRepositoryFlow(): void {
     if (!deps.backend.GitCloneRepository) {
         deps.flash('当前版本不支持克隆仓库', true);
         return;
@@ -174,7 +179,7 @@ function cloneRepositoryFlow() {
         label: '仓库 URL',
         placeholder: 'https://github.com/owner/repo.git 或 git@host:owner/repo.git',
         okLabel: '选择目录并克隆',
-        onSubmit: async (value) => {
+        onSubmit: async (value: unknown) => {
             const url = String(value || '').trim();
             if (!url) throw new Error('请输入仓库 URL');
             const repoName = cloneRepoName(url);
