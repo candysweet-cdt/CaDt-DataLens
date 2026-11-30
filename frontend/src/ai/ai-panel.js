@@ -89,7 +89,7 @@ import {createLoopGuard} from './chat/ai-loop-guard.ts';
 import {
     createToolFailureGuard, resolveToolFailureMax,
     toolFailureNotice, toolFailureToastText, toolFailureToolResultText,
-} from './chat/ai-tool-failure-guard.js';
+} from './chat/ai-tool-failure-guard.ts';
 import {createImagePolicyStore, checkRequestBudget} from './tools/ai-image-policy.ts';
 import {
     turnProcessDefaultExpanded,
@@ -327,7 +327,7 @@ import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.js';
 import {createAISchedule} from './settings/ai-schedule.js';
 import {createAITimer} from './settings/ai-timer.js';
-import {createAISessionList} from './session/ai-session-list.js';
+import {createAISessionList} from './session/ai-session-list.ts';
 import {createAISessionInsight} from './session/ai-session-insight.js';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.js';

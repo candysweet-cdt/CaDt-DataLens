@@ -13,7 +13,7 @@ import {
     toolFailureScope,
     toolFailureToastText,
     toolFailureToolResultText,
-} from '../../../src/ai/chat/ai-tool-failure-guard.js';
+} from '../../../src/ai/chat/ai-tool-failure-guard.ts';
 
 const EDIT_ERR = '未找到 oldString，请先 read_file 并逐字复制（注意缩进与换行）';
 
