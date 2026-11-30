@@ -1,7 +1,7 @@
 // ai-scope-redact.test.mjs：非完全权限档下工具报错/路径回显的收敛口径（只读档不能暴露真实根）。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {redactScopePaths, SCOPE_ROOT_MARK, OUT_OF_SCOPE_MARK} from '../../../src/ai/security/ai-scope-redact.js';
+import {redactScopePaths, SCOPE_ROOT_MARK, OUT_OF_SCOPE_MARK} from '../../../src/ai/security/ai-scope-redact.ts';
 
 const ROOT = 'D:/OraSkyC/Project/CandySweet/CaDt-DataLens';
 

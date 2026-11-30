@@ -2,11 +2,11 @@
 // 方案 M1 从 ai-panel.js 逐字搬入（docs/finished-plans/side-chat-tab.md §7.4）。
 // 状态自持（弹层节点与文档监听器）；配置 / 会话 / 动作经 ctx 注入，档位与窗口计算
 // 直接复用 ai-config-model.js 的纯函数（单一来源）。
-import {iconSvg} from '../../core/icons.js';
-import {overlayStack} from '../../core/overlay-stack.js';
+import {iconSvg} from '../../core/icons.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
 import {createInput} from '../../core/form-controls.js';
 import {ctxLimitTiersFor, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo} from '../core/ai-config-model.js';
-import {providerIconTileHtml} from '../core/ai-provider-icons.js';
+import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota.js';
 
 export function createAIModelPicker(ctx) {

@@ -2,9 +2,9 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // todoStates（const Map，引用稳定）与 DOM 表/回调经 ctx 注入。
 import {aiTextOf} from '../core/ai-constants.js';
-import {iconSvg} from '../../core/icons.js';
-import {kvGet, kvSet} from '../../core/kv-store.js';
-import {AI_TODOS_BADGE_KEY} from '../../core/storage-keys.js';
+import {iconSvg} from '../../core/icons.ts';
+import {kvGet, kvSet} from '../../core/kv-store.ts';
+import {AI_TODOS_BADGE_KEY} from '../../core/storage-keys.ts';
 
 // 新建会话状态时的默认收起态：默认收起（只看一行进度摘要），
 // 设置页「任务清单默认展开」打开后为展开。纯函数便于单测。

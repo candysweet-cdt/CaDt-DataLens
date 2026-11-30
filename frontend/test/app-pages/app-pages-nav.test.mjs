@@ -2,7 +2,7 @@
 // 轻量 DOM 桩（套路同 core/empty-state.test.mjs）：验证过滤纯函数 + 渲染/点击接线。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normQuery, matchesQuery, filterGroups, createAppPagesNav} from '../../src/app-pages/app-pages-nav.js';
+import {normQuery, matchesQuery, filterGroups, createAppPagesNav} from '../../src/app-pages/app-pages-nav.ts';
 
 function fakeEl(tag) {
     const node = {

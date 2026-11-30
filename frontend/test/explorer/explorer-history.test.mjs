@@ -2,7 +2,7 @@
 // 撤销栈是会话内的可逆动作记录，失败时不改栈、回放时不自记录是核心不变量。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createExplorerHistory} from '../../src/explorer/explorer-history.js';
+import {createExplorerHistory} from '../../src/explorer/explorer-history.ts';
 
 function echoHistory() {
     const log = [];

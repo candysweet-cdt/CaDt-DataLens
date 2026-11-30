@@ -9,7 +9,7 @@
 // control 是值真源（原生控件）——沿用 settings-select「原生控件仍是值真源」的惯例。
 // 本模块刻意不依赖任何 deps/ctx，属于 core 层的纯 DOM 构造函数（icons.js 除外，同为 core 纯函数层）。
 
-import {iconSvg} from './icons.js';
+import {iconSvg} from './icons.ts';
 
 const CONTROL_CLASS = {
     select: 'opt-select',

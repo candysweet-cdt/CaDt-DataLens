@@ -6,7 +6,7 @@
 // readOnlyMode 由 explorer-ops 合成菜单时兜底，配置改了也绕不过去。
 
 import {createInput, createSwitch, createTextarea} from '../core/form-controls.js';
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {
     BUILTIN_FILE_TYPES, MAX_CUSTOM, SPECIAL_IDS, SPECIAL_LABELS,
     defaultNewFileMenu, moveMenuItem, normalizeNewFileMenu, promoteMenuItem,

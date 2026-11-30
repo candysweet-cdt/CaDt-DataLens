@@ -4,8 +4,8 @@
 
 import {createSelect, createSwitch} from '../core/form-controls.js';
 import {formatBytes} from '../core/humanize.ts';
-import {kvGet} from '../core/kv-store.js';
-import {AUTO_CLEAN_LAST_KEY} from '../core/storage-keys.js';
+import {kvGet} from '../core/kv-store.ts';
+import {AUTO_CLEAN_LAST_KEY} from '../core/storage-keys.ts';
 
 // ---- 纯函数（测试见 settings-pane-storage.test.mjs）----
 

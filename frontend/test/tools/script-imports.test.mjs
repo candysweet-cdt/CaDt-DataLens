@@ -25,7 +25,7 @@ const SCRIPTS = [
 // 迁移前的旧路径：再出现就是回归。
 const STALE_PATHS = [
     'frontend/src/ai/ai-local-classifier.js',
-    'frontend/src/ai/ai-permissions.js',
+    'frontend/src/ai/ai-permissions.ts',
     'frontend/src/ai/local-classifier-weights.mjs',
     'frontend/src/ai/model-catalog.js',
 ];

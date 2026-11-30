@@ -121,7 +121,7 @@ test('文件树行标注 data-drop-dir；旧 5 秒 pending 目录 hack 已彻底
     assert.match(tree, /row\.dataset\.dropDir = node\.isDir \? node\.path : parentPath\(node\.path\);/, '目录行=自身、文件行=父目录');
     assert.doesNotMatch(tree, /onExternalDrop/, '树模块不再有 onExternalDrop 接缝');
 
-    const list = readSrc('explorer/explorer-list.js');
+    const list = readSrc('explorer/explorer-list.ts');
     assert.match(list, /row\.dataset\.dropDir = parentDirOf\(entry\.path\);/, '列表行落点=父目录');
 
     const appActions = readSrc('shell/app-actions.js');

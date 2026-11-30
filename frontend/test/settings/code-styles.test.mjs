@@ -7,8 +7,8 @@ import {fileURLToPath} from 'node:url';
 import {
     CODE_STYLE_AUTO, CODE_STYLES, CODE_TOKEN_VARS, EDITOR_CHROME_VARS, LEGACY_THEMES,
     currentCodeStyleName, effectiveCodeStyleId, isValidCodeStyleId, migrateLegacyTheme,
-} from '../../src/settings/code-styles.js';
-import {compileBuiltInThemeCss} from '../../src/core/theme-model.js';
+} from '../../src/settings/code-styles.ts';
+import {compileBuiltInThemeCss} from '../../src/core/theme-model.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const frontend = join(here, '..', '..');
@@ -16,7 +16,7 @@ const css = readFileSync(join(frontend, 'src', 'style.css'), 'utf8');
 const generated = compileBuiltInThemeCss();
 const html = readFileSync(join(frontend, 'index.html'), 'utf8');
 const main = readFileSync(join(frontend, 'src', 'main.js'), 'utf8');
-const settingsUi = readFileSync(join(frontend, 'src', 'settings', 'settings-ui.js'), 'utf8');
+const settingsUi = readFileSync(join(frontend, 'src', 'settings', 'settings-ui.ts'), 'utf8');
 
 test('代码主题列表：id 唯一、明暗分组与来源齐全', () => {
     assert.equal(CODE_STYLES.length, 9, '代码主题套数与方案约定不一致');

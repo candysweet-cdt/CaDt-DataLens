@@ -12,7 +12,7 @@ import {createSqlCompletion} from './db-completion.ts';
 
 // 边界动态数据（会话 / 查询结果 / 后端 outcome / Ace 实例）按读写字段收窄。
 type Dict = Record<string, any>;
-interface SqlResult {columns?: unknown[]; rows?: unknown[]; nulls?: unknown[]; message?: string; elapsedMs?: unknown; truncated?: boolean}
+interface SqlResult {columns?: string[]; rows?: unknown[][]; nulls?: boolean[][]; message?: string; elapsedMs?: unknown; truncated?: boolean}
 interface QueryOutcome {
     status?: string; confirm?: string; message?: string; result?: SqlResult;
     results?: Array<{sql: string, result: SqlResult, wrote?: boolean}>;
@@ -301,7 +301,7 @@ function setRunning(running: boolean): void {
     cancelBtn.hidden = !running;
 }
 
-function showConfirm(reason: unknown, message: unknown): void {
+function showConfirm(reason: string | undefined, message: unknown): void {
     confirmMsg.textContent = '【' + confirmReasonLabel(reason) + '】' + (message || '');
     confirmBar.classList.remove('hidden');
 }

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
     registerPluginSkill, clearPluginSkills, getPluginSkillRecords, getPluginSkillList,
     MAX_SKILLS_PER_PLUGIN, MAX_SKILL_CONTENT,
-} from '../../src/shell/plugin-skills.js';
+} from '../../src/shell/plugin-skills.ts';
 
 function reset() {
     clearPluginSkills();

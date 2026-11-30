@@ -8,7 +8,7 @@ import {
 } from '../core/ai-constants.js';
 import {
     resolveStoredDefaultScope,
-} from '../security/ai-permissions.js';
+} from '../security/ai-permissions.ts';
 import {
     normalizeGenModel,
 } from '../gen/ai-gen-model.js';

@@ -2,10 +2,10 @@
 // 模拟 Wails 桥（window.go.main.App）、窗口运行时（mockRt）与全部后端接口；
 // mock 场景由 URL 参数驱动（?jsonl ?csv ?text ?image ?large ?invalid ?multi ?empty ?gbk ?ai* …）。
 // 由 main.js 在 !hasWails 时动态加载；生产环境永不触碰本模块。
-import {MOCK_DB_CONNECTIONS_KEY, MOCK_SAVE_KEY} from '../core/storage-keys.js';
+import {MOCK_DB_CONNECTIONS_KEY, MOCK_SAVE_KEY} from '../core/storage-keys.ts';
 // 三点 wipeguard 绑定（WatchWipeguardRoot / UnwatchWipeguardRoot / WorkspaceMarkOpened）
 // 要用它；此前这行 import 被误嵌进上面的 Go 示例模板字符串，运行时恒抛 ReferenceError。
-import {legacyPathKey} from '../core/path-key.js';
+import {legacyPathKey} from '../core/path-key.ts';
 import {pathWithin} from '../ai/agent/agent-capabilities.js';
 
 const mockScenario = new URLSearchParams(location.search);
@@ -3081,7 +3081,7 @@ const mockBackend = {
     },
     async GitGraphCommitFiles(dir, sha) {
         return [
-            {path: 'frontend/src/git-graph/git-graph.js', status: 'M'},
+            {path: 'frontend/src/git-graph/git-graph.ts', status: 'M'},
             {path: 'internal/gitinfo/graph.go', status: 'M'},
             {path: 'docs/finished-plans/graph-lanes.md', status: 'A'},
             {path: 'frontend/src/dev/mock-backend.js', status: 'M'},
@@ -3522,7 +3522,7 @@ const mockBackend = {
     async CognitionRead(workspace, reqJSON) {
         const req = JSON.parse(reqJSON || '{}');
         const sample = [
-            {path: 'frontend/src/core/app-pages.js', labels: ['registry'], f: '应用页面注册表：可开成内容区标签页的功能页单一来源', r: 'frontend/src/bridge/bridge-app-page-view.js', a: 'APP_PAGES / appPageOf / appPageGroups', s: '视图工厂不进表（core/ 不反向依赖域）'},
+            {path: 'frontend/src/core/app-pages.ts', labels: ['registry'], f: '应用页面注册表：可开成内容区标签页的功能页单一来源', r: 'frontend/src/bridge/bridge-app-page-view.ts', a: 'APP_PAGES / appPageOf / appPageGroups', s: '视图工厂不进表（core/ 不反向依赖域）'},
             {path: 'frontend/src/ai/', labels: ['domain', 'dir'], dir: true, f: 'AI 域模块目录：面板、群聊、调度、认知索引等'},
             {path: 'internal/cognition/service.go', f: '认知索引引擎：Read / Edit（CAS）/ Status / 清理门闩', a: 'CognitionRead 收发 JSON 字符串', s: '写路径全部在同一把独占租约内（src=service.go 头注释）'},
         ];

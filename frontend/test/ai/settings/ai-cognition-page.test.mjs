@@ -11,16 +11,16 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {APP_PAGES, appPageOf, appPageGroups} from '../../../src/core/app-pages.js';
-import {ICONS} from '../../../src/core/icons.js';
+import {APP_PAGES, appPageOf, appPageGroups} from '../../../src/core/app-pages.ts';
+import {ICONS} from '../../../src/core/icons.ts';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const mainSrc = read('src/main.js');
-const navSrc = read('src/app-pages/app-pages-nav.js');
+const navSrc = read('src/app-pages/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.js');
-const dirPaneSrc = read('src/settings/settings-pane-app-pages.js');
+const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
 const cssSrc = read('src/style.css');
 const mockSrc = read('src/dev/mock-backend.js');
 
@@ -30,7 +30,7 @@ test('APP_PAGES 注册 cognition：图标在册、条件键是 aiCognition', () 
     assert.equal(page.label, '认知索引');
     assert.equal(page.group, 'AI 工具');
     assert.equal(page.visibleWhen, 'aiCognition', '条件可见键必须是 settings.aiCognition');
-    assert.ok(ICONS[page.icon], '页面图标 ' + page.icon + ' 必须先登记 core/icons.js');
+    assert.ok(ICONS[page.icon], '页面图标 ' + page.icon + ' 必须先登记 core/icons.ts');
 });
 
 test('appPageGroups：按 settings.aiCognition 过滤，其余页面不受影响', () => {

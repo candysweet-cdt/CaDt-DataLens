@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createInboxWaiters} from '../../../src/ai/chat/ai-inbox-wait.js';
+import {createInboxWaiters} from '../../../src/ai/chat/ai-inbox-wait.ts';
 
 // 假时钟：让超时与心跳都变成确定性推进，测试毫秒级完成。
 function fakeClock() {

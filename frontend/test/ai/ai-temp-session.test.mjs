@@ -96,7 +96,7 @@ test('临时会话的派生（分支 / 支线）继承 temp 且不绑工作区',
     assert.match(branchFn, /isUnboundSession\(branch\)/,
         '分支兜底绑定会把临时/无工作区会话变成工作区会话');
 
-    const sidechat = read('../../src/ai/chat/ai-sidechat.js');
+    const sidechat = read('../../src/ai/chat/ai-sidechat.ts');
     assert.match(sidechat, /Object\.assign\(child, inherited\)/);
     assert.match(sidechat, /isUnboundSession\(child\)/);
     assert.match(sidechat, /forkSettings\(owner\)/);

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {comboFromEvent, comboSpecFromText, createKeymap} from '../../src/core/keymap.js';
+import {comboFromEvent, comboSpecFromText, createKeymap} from '../../src/core/keymap.ts';
 import {KEY_BINDINGS, KEY_STYLES, DEFAULT_KEY_STYLE, DOUBLE_SHIFT, keyListFor} from '../../src/core/keybindings.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -82,7 +82,7 @@ test('VS Code 风格：全局搜索走 Ctrl+P / Ctrl+Shift+F，双击 Shift 失�
 
 test('main.js 按键链确实查表分发，且双击 Shift 按风格开关', () => {
     const main = read('src/main.js');
-    assert.match(main, /import \{[^}]*\bkeymap\b[^}]*\} from '\.\/core\/keymap\.js';/);
+    assert.match(main, /import \{[^}]*\bkeymap\b[^}]*\} from '\.\/core\/keymap\.ts';/);
     assert.match(main, /const kb = keymap\.combo\(e\);/, '每次按键先归一化成组合串');
     assert.match(main, /keymap\.is\(kb, 'edit\.format'\)/);
     assert.match(main, /keymap\.is\(kb, 'edit\.globalSearch'\)/);

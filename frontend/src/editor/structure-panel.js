@@ -4,7 +4,7 @@
 //
 // deps 由 main.js 显式传入（getter 延迟求值）；原裸标识符引用已重写为 deps.X，
 // 对象简写位展开为 key: deps.X。
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 
 export function createStructurePanelController(deps) {
 
@@ -38,7 +38,7 @@ function getStructureWorker() {
     if (deps.structureWorkerBroken) return null;
     if (deps.structureWorker) return deps.structureWorker;
     try {
-        deps.structureWorker = new Worker(new URL('./structure-worker.js', import.meta.url), {type: 'module'});
+        deps.structureWorker = new Worker(new URL('./structure-worker.ts', import.meta.url), {type: 'module'});
         deps.structureWorker.onmessage = (event) => {
             const data = event.data || {};
             const pending = deps.structureWorkerPending.get(data.id);

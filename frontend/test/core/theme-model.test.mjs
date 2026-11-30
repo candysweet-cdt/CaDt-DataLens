@@ -7,7 +7,7 @@ import {
     CODE_TOKEN_VARS, EDITOR_CHROME_VARS, UI_THEME_VARS,
     compileBuiltInThemeCss, compileThemeCss, legacyThemeMap,
     normalizeCodeTheme, normalizeIconTheme, normalizeUiTheme, resolveThemeCatalog,
-} from '../../src/core/theme-model.js';
+} from '../../src/core/theme-model.ts';
 
 test('内置主题数量与 ID 稳定', () => {
     assert.equal(BUILTIN_UI_THEMES.length, 2);

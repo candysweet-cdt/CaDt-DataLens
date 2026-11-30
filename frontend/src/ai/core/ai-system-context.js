@@ -9,13 +9,13 @@ import {escapeXmlText, normalizePersona, personaSegments} from './ai-persona.js'
 import {remindersForPrompt} from '../chat/ai-reminders.js';
 import {isReadableImagePath} from '../tools/ai-image-encode.js';
 import {isReadableVideoPath} from './ai-constants.js';
-import {wrapTurnReminder} from '../chat/ai-turn-reminder.js';
+import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
 import {cognitionRulesText} from '../settings/ai-cognition.js';
 import {isTransientSession, isNoWorkspaceSession, isUnboundSession} from '../session/ai-session-scope.js';
 // 路径归属判定与 aiPathInside 同口径（大小写不敏感、只认完整目录段）——<workspace_context>
 // 按工作区分层渲染时用它把「本会话根下」与「其它工作区」分开，不另写一份比较。
-import {readRootCovers} from '../security/ai-read-roots.js';
-import {contextDigest, headerEquals, createContextWarmCache} from './ai-context-dedup.js';
+import {readRootCovers} from '../security/ai-read-roots.ts';
+import {contextDigest, headerEquals, createContextWarmCache} from './ai-context-dedup.ts';
 
 
 // 空记忆占位引导：MEMORY.md 不存在或为空时注入，替代「整块消失」——模型由此得知记忆区的存在与写入时机

@@ -3,9 +3,9 @@
 // 幂等（无变化不刷新/不切会话）、远端变化把当前会话切到可见会话。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWorkspaceHiddenCtl} from '../../src/shell/workspace-hidden-ctl.js';
+import {createWorkspaceHiddenCtl} from '../../src/shell/workspace-hidden-ctl.ts';
 import {setHiddenKeys, isWorkspaceHidden} from '../../src/ai/session/hidden-workspaces.js';
-import {HIDDEN_WORKSPACES_KEY} from '../../src/core/storage-keys.js';
+import {HIDDEN_WORKSPACES_KEY} from '../../src/core/storage-keys.ts';
 
 // Node 下无浏览器 localStorage：注入内存实现，让 reloadFromDisk 能读到 setHiddenKeys 落盘的值。
 if (!globalThis.localStorage) {

@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, existsSync} from 'node:fs';
 import {join, dirname, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {ICONS, iconSvg, resolveIconName} from '../../src/core/icons.js';
+import {ICONS, iconSvg, resolveIconName} from '../../src/core/icons.ts';
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SRC = join(FRONTEND, 'src');
@@ -26,14 +26,14 @@ const SRC = join(FRONTEND, 'src');
 // 合理例外域（docs/icon-guidelines.md + 方案第二节第 2 条）：专用图标语义或非图标产物，
 // 禁止并入通用注册表，也不参与护栏计数。
 const EXEMPT_FILES = new Set([
-    'core/icons.js',           // 注册表本体（iconSvg 包壳所在；LEGACY_ICONS 的码位键形态也在豁免内）
+    'core/icons.ts',           // 注册表本体（iconSvg 包壳所在；LEGACY_ICONS 的码位键形态也在豁免内）
     'core/fileicons.js',       // 文件类型图标域
-    'core/fileicons-os.js',    // 文件类型图标域（OS 主题）
-    'core/visual-spec.js',     // 可视化规范内嵌示例 SVG
+    'core/fileicons-os.ts',    // 文件类型图标域（OS 主题）
+    'core/visual-spec.ts',     // 可视化规范内嵌示例 SVG
     'core/widget.js',          // AI 可视化引擎（检测/补壳用户 SVG 产物）
     'core/layout-render.js',   // graph 关系图渲染（图表产物，非图标）
     'core/wordcloud-render.js',// 词云渲染（图表产物，非图标）
-    'ai/core/ai-provider-icons.js', // 供应商品牌图标域
+    'ai/core/ai-provider-icons.ts', // 供应商品牌图标域
     // 非图标命中（文件级豁免，写明原因）：
     'dev/mock-backend.js',     // mock 的文件内容/插件图标数据，非 UI 图标
     'shell/plugins.js',        // 插件运行时只检查插件提供的字符串是否含 SVG，不自产图标
@@ -82,7 +82,7 @@ function countMatches(lines, re) {
 // 内联 <svg> 字面量。git-graph 剩的 1 处是泳道画布 <svg class="gg-lane-svg">（图表产物，
 // 同 layout-render 性质），不是图标。
 const INLINE_SVG_BASELINE = {
-    'git-graph/git-graph.js': 1,
+    'git-graph/git-graph.ts': 1,
 };
 
 // 遗留码位基线：2026-11-22 已全仓清零（162 处迁移 + 4 处三元式补迁），空表 = 任何文件出现即红。

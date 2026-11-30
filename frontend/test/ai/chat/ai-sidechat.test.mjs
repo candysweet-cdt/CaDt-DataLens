@@ -2,7 +2,7 @@
 // 动作层（创建 / 带回 / 提升）依赖面板闭包，端到端行为靠手工回归清单（§6 第 11–13 条）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sideChatQuote, isSideChat} from '../../../src/ai/chat/ai-sidechat.js';
+import {sideChatQuote, isSideChat} from '../../../src/ai/chat/ai-sidechat.ts';
 import {orderSessionsWithSides} from '../../../src/ai/session/ai-session-list.js';
 
 test('sideChatQuote：带来源标注，超长按行截断', () => {

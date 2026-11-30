@@ -2,7 +2,7 @@
 // 覆盖：聚合查表 / 跨 bundle 重复键 throw / forwardEntries 标签转发核参。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIToolRegistry, forwardEntries} from '../../../src/ai/tools/ai-tool-registry.js';
+import {createAIToolRegistry, forwardEntries} from '../../../src/ai/tools/ai-tool-registry.ts';
 
 test('聚合：各 bundle 的键都能查到，查不到返回 undefined，has 对应成立', () => {
     const registry = createAIToolRegistry([

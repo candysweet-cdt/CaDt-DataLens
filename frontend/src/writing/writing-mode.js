@@ -2,8 +2,8 @@
 // 中文排版整理、起名器、场景分隔符、光标位置与 goto 对话框、关闭确认对话框。
 // 从 writing-ui.js 拆出；四个模块级 let（基线/光标 rAF）随本域迁入，deps.flash 由宿主注入。
 import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.js';
-import {kvGetJson, kvSetJson} from '../core/kv-store.js';
-import {WRITING_DAILY_KEY as WRITING_DAILY_STORAGE_KEY} from '../core/storage-keys.js';
+import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
+import {WRITING_DAILY_KEY as WRITING_DAILY_STORAGE_KEY} from '../core/storage-keys.ts';
 
 export function createWritingMode(deps) {
 

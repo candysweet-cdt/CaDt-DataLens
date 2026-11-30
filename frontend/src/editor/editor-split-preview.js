@@ -5,8 +5,8 @@
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接
 // applyAceMode / updateStatus / showBanner / syncTabViewTools /
 // patchMarkdownPreview / renderMarkdownBlocksHtml 的转发箭头。
-import {iconSvg} from '../core/icons.js';
-import {imagePickPoint, formatColorHex, formatColorRgb} from '../core/image-pick.js';
+import {iconSvg} from '../core/icons.ts';
+import {imagePickPoint, formatColorHex, formatColorRgb} from '../core/image-pick.ts';
 import {formatBytes} from '../core/humanize.ts';
 
 export function createEditorSplitPreview(deps) {

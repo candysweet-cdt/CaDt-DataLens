@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {memoDocxBuild, memoDocxBase64} from '../../src/bridge/memo-docx.js';
+import {memoDocxBuild, memoDocxBase64} from '../../src/bridge/memo-docx.ts';
 
 // DOMParser shim：只实现测试 fixture 用到的扁平结构（h2/ul/li/div/img/p + class/src）。
 // bodyWalk 的容器选择器在 shim 里恒为 null；WebView 运行时用原生 DOMParser。

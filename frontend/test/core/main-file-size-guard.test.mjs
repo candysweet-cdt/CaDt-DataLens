@@ -15,8 +15,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {createViewRoot} from '../../src/shell/view-root.js';
-import {createWipeguardRoots} from '../../src/shell/wipeguard-roots.js';
+import {createViewRoot} from '../../src/shell/view-root.ts';
+import {createWipeguardRoots} from '../../src/shell/wipeguard-roots.ts';
 import {createAppActionContext} from '../../src/shell/app-action-context.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -97,16 +97,16 @@ function viewDeps(overrides = {}) {
 
 test('已迁出的域不得回流到 main.js（按 function 声明锚定，排除注释）', () => {
     const movedOut = [
-        ['currentRoot', 'shell/view-root.js'],
-        ['applyViewRoot', 'shell/view-root.js'],
-        ['followSessionWorkspace', 'shell/view-root.js'],
-        ['followActiveSession', 'shell/view-root.js'],
-        ['installSessionFollow', 'shell/view-root.js'],
-        ['syncWorkspaceWatcher', 'shell/wipeguard-roots.js'],
-        ['currentWatchRoot', 'shell/wipeguard-roots.js'],
-        ['watchWipeguardRoot', 'shell/wipeguard-roots.js'],
-        ['releaseWipeguardWatch', 'shell/wipeguard-roots.js'],
-        ['unwatchWipeguardRoot', 'shell/wipeguard-roots.js'],
+        ['currentRoot', 'shell/view-root.ts'],
+        ['applyViewRoot', 'shell/view-root.ts'],
+        ['followSessionWorkspace', 'shell/view-root.ts'],
+        ['followActiveSession', 'shell/view-root.ts'],
+        ['installSessionFollow', 'shell/view-root.ts'],
+        ['syncWorkspaceWatcher', 'shell/wipeguard-roots.ts'],
+        ['currentWatchRoot', 'shell/wipeguard-roots.ts'],
+        ['watchWipeguardRoot', 'shell/wipeguard-roots.ts'],
+        ['releaseWipeguardWatch', 'shell/wipeguard-roots.ts'],
+        ['unwatchWipeguardRoot', 'shell/wipeguard-roots.ts'],
         // app_control 动作前置（第 3 批）
         ['appActionDocInfo', 'shell/app-action-context.js'],
         ['appActionFindBrowserDoc', 'shell/app-action-context.js'],
@@ -127,8 +127,8 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['appActionInstallUrlFromName', 'shell/app-action-context.js'],
         // 第 4 批（2026-11-29）：跨窗口会话复用 / AI 会话聚焦 / 插件写盘归因
         ['handleReuseSessionRequest', 'shell/session-restore.js'],
-        ['focusAISession', 'shell/ai-session-focus.js'],
-        ['handleNotifyActivation', 'shell/ai-session-focus.js'],
+        ['focusAISession', 'shell/ai-session-focus.ts'],
+        ['handleNotifyActivation', 'shell/ai-session-focus.ts'],
         ['attributePluginServiceWrites', 'shell/plugin-services.js'],
     ];
     const offenders = movedOut

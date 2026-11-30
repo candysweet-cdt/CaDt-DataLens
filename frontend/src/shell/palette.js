@@ -1,8 +1,8 @@
 // palette.js：命令面板（Ctrl+Shift+P）。分组动作注册表 + 模糊过滤 + 键盘导航。
 // 纯逻辑（分组/评分/标签拆分）在 palette-model.js，这里只管 DOM 渲染与交互。
-import {overlayStack} from '../core/overlay-stack.js';
-import {iconSvg, resolveIconName} from '../core/icons.js';
-import {groupActions} from './palette-model.js';
+import {overlayStack} from '../core/overlay-stack.ts';
+import {iconSvg, resolveIconName} from '../core/icons.ts';
+import {groupActions} from './palette-model.ts';
 
 export function createPalette(options) {
     const mask = options.mask;

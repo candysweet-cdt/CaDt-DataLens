@@ -16,9 +16,9 @@
 // - flash(msg, isErr): 用户可见提示（创建成功 / 校验失败）
 // - onFire(payload): 到点回调（payload 含 sessionId），由 ai-panel 注入并触发新一轮
 // - openDialog/closeDialog/dialogNode/dialogButton: 居中弹窗三件套（ai-panel openAIDialog）
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect} from '../../core/form-controls.js';
-import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.js';
+import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
 
 const AI_TIMER_SESSION_MAX = 5; // 单会话同时运行上限（应用总上限 30 在 Go 侧 aiTimerMaxActive）
 

@@ -10,7 +10,7 @@ import {
     memberToolsNote,
     toolArgsSummary,
     toolResultApiMessage,
-} from '../../../src/ai/group/ai-group-tools.js';
+} from '../../../src/ai/group/ai-group-tools.ts';
 import {resolveWithinRoot} from '../../../src/ai/tools/ai-file-tools.js';
 
 test('memberToolDefs：过滤出四个只读工具且形状可下发（name/schema）', () => {

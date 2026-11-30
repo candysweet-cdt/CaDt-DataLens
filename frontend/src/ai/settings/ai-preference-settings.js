@@ -3,7 +3,7 @@
 import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, AI_PRESETS, aiNowId,
 } from '../core/ai-constants.js';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 
 export function createAIPreferenceSettings(ctx, extras) {
 

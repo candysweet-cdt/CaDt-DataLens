@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classifierVerdictSnippet, jsonCandidates, parseClassifierVerdict} from '../../../src/ai/security/ai-classifier-verdict.js';
+import {classifierVerdictSnippet, jsonCandidates, parseClassifierVerdict} from '../../../src/ai/security/ai-classifier-verdict.ts';
 
 // ---------- 括号扫描 ----------
 

@@ -105,6 +105,6 @@ test('派单与续跑都写入派生标记；票据逐层继承、不落盘快�
     assert.match(restore, /_orchestrationDerived:/, '续跑重建必须恢复派生标记');
     assert.match(restore, /_orchestrationWriteToken:\s*''/, '续跑票据必须为空（fail-closed）');
 
-    const resume = sourceOf('ai/agent/ai-agent-resume.js');
+    const resume = sourceOf('ai/agent/ai-agent-resume.ts');
     assert.doesNotMatch(resume, /_orchestrationWriteToken/, '私有票据绝不进落盘快照');
 });

@@ -69,7 +69,7 @@ test('裸 workspaceFolder 注入只允许白名单模块', () => {
 test('currentRoot 的单一来源存在且语义正确', () => {
     // currentRoot 已拆到 shell/view-root.js（main.js 超线治理）。
     // 这里检查实现处；下面另有「注入层指向 currentRoot()」的检查仍看 main.js。
-    const vsrc = readFileSync(join(here, '../../src/shell/view-root.js'), 'utf8');
+    const vsrc = readFileSync(join(here, '../../src/shell/view-root.ts'), 'utf8');
     assert.match(vsrc, /function currentRoot\(\) \{[\s\S]{0,400}?lastFocusedRoot/,
         'currentRoot() 必须同时考虑 lastFocusedRoot（多工作区的聚焦会话仓库）');
     assert.match(vsrc, /isMultiWorkspace\(\)/, 'currentRoot() 必须走 isMultiWorkspace()');
@@ -112,7 +112,7 @@ test('openFolderWorkspace 在多工作区下不写 workspaceFolder', () => {
 });
 
 test('currentRoot 在多工作区下优先于 workspaceFolder（防脏值凌驾）', () => {
-    const vsrc = readFileSync(join(here, '../../src/shell/view-root.js'), 'utf8');
+    const vsrc = readFileSync(join(here, '../../src/shell/view-root.ts'), 'utf8');
     const start = vsrc.indexOf('function currentRoot() {');
     assert.ok(start > 0, '找不到 currentRoot');
     const head = vsrc.slice(start, start + 600);
@@ -183,8 +183,8 @@ test('分组内新建会话用 viewRoot 判跨区，不用 windowWorkspacePath',
 // 实测 bug：从无工作区会话切回**同根**的普通会话时，applyViewRoot 的同根短路提前 return，
 // orphan 停在 true 没被重置 → 标题栏一直挂着提示（树 / git / 分组都正确，只有它错）。
 test('applyViewRoot 同根短路必须重置 orphan', () => {
-    const vsrc = readFileSync(join(here, '../../src/shell/view-root.js'), 'utf8');
-    const start = vsrc.indexOf('function applyViewRoot(root, opts) {');
+    const vsrc = readFileSync(join(here, '../../src/shell/view-root.ts'), 'utf8');
+    const start = vsrc.indexOf('function applyViewRoot(root: string, opts?: { logEmpty?: boolean; } | null | undefined): boolean {');
     assert.ok(start > 0, '找不到 applyViewRoot');
     const head = vsrc.slice(start, start + 1000);
     const shortCircuit = head.indexOf('deps.sessionPathKey(next) === deps.sessionPathKey(lastFocusedRoot)');

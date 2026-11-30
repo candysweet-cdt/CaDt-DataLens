@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {formatWritingText, genName, WRITING_FONTS, WRITING_PAPERS, SCENE_SEPARATOR} from '../../src/core/writing.js';
+import {formatWritingText, genName, WRITING_FONTS, WRITING_PAPERS, SCENE_SEPARATOR} from '../../src/core/writing.ts';
 
 test('排版：删行尾空白、统一换行', () => {
     const r = formatWritingText('第一行\u3000  \r\n第二行\t\r\n', {});

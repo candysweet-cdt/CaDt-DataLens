@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     parsePaletteLabel, fuzzyScore, groupActions, groupIcon, DEFAULT_GROUP_ICON,
-} from '../../src/shell/palette-model.js';
+} from '../../src/shell/palette-model.ts';
 
 test('parsePaletteLabel：中文冒号前缀拆成组 + 文本，去空白', () => {
     assert.deepEqual(parsePaletteLabel('文件： Markdown'), {group: '文件', text: 'Markdown'});

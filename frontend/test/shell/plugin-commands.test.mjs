@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
     COMMAND_CATEGORY_LABELS, commandAppliesTo, commandCategoryLabel,
     evalCommandWhen, matchCommandShortcut, normalizeCommandShortcut, normalizePluginCommand,
-} from '../../src/shell/plugin-commands-model.js';
+} from '../../src/shell/plugin-commands-model.ts';
 import {initPluginRuntime, loadPlugins, getPluginCommands} from '../../src/shell/plugins.js';
 
 const source = (code) => ({GetPluginSources: async () => [{id: 'p1', name: 'P1', code}]});

@@ -7,15 +7,15 @@ import {aiTextOf, aiImageSrc, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_INPUT_BYTES,
     AI_VIDEO_LIMIT, AI_VIDEO_MAX_INPUT_BYTES, AI_VIDEO_MAX_BASE64, AI_VIDEO_MIMES, aiVideoFromSrc, bufferToBase64, isReadableVideoPath} from '../core/ai-constants.js';
 import {prepareImagePayload, isReadableImagePath} from '../tools/ai-image-encode.js';
 import {attachmentPathHint} from '../tools/ai-file-tools.js';
-import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS} from '../tools/ai-image-policy.js';
-import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './ai-quote.js';
-import {dedupeAttachPaths, attachSummary} from './ai-attach-batch.js';
+import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS} from '../tools/ai-image-policy.ts';
+import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './ai-quote.ts';
+import {dedupeAttachPaths, attachSummary} from './ai-attach-batch.ts';
 import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
     pasteOverflowPlaceholder, countPasteLines,
     PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.js';
-import {iconSvg} from '../../core/icons.js';
-import {dataUrlToFile} from '../../core/image-clipboard.js';
-import {createShiftDoubleTap} from '../../core/shift-double-tap.js';
+import {iconSvg} from '../../core/icons.ts';
+import {dataUrlToFile} from '../../core/image-clipboard.ts';
+import {createShiftDoubleTap} from '../../core/shift-double-tap.ts';
 import {openEditMenu} from '../../shell/edit-menu.js';
 import {createSessionBusyProbe} from '../session/ai-session-scope.js';
 

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {parseOutline, formatOutlineText} from '../../src/core/file-outline.js';
+import {parseOutline, formatOutlineText} from '../../src/core/file-outline.ts';
 
 test('parseOutline：分节注释识别 = 与 - 两种分隔，标题去掉尾部装饰', () => {
     const text = [

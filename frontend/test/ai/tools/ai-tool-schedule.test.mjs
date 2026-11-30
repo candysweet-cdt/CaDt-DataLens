@@ -8,7 +8,7 @@ import {
     isParallelSpawnCall,
     PARALLEL_MAX_BATCH,
     PARALLEL_READ_TOOLS,
-} from '../../../src/ai/tools/ai-tool-schedule.js';
+} from '../../../src/ai/tools/ai-tool-schedule.ts';
 
 const call = (name, path) => ({id: name + '-' + (path || ''), name, arguments: JSON.stringify(path ? {path} : {})});
 

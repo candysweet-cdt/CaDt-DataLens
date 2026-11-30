@@ -50,7 +50,7 @@ test('ai-panel.js：AI 弹窗经 openAIDialog 进栈，旧让路查询已移除'
 });
 
 test('settings-dialogs.js：对话框族逐个进栈，遮罩作 underEl', () => {
-    const dialogs = read('settings/settings-dialogs.js');
+    const dialogs = read('settings/settings-dialogs.ts');
     assert.match(dialogs, /overlayStack\.open\(\{[\s\S]*?id: 'settings-dialog'/,
         'openDialogEl 要把对话框注册进全局弹层栈');
     assert.match(dialogs, /underEl: deps\.elsDialogs\.mask/, '共享遮罩必须作 underEl 钉档位地板');
@@ -63,13 +63,13 @@ test('旧跨层特判已退役：抢跑监听与 DOM 反查', () => {
         '环境变量编辑器的 window capture 抢跑监听应已删除（归栈）');
     const lightbox = read('shell/image-lightbox.js');
     assert.ok(!lightbox.includes("querySelector('.ctx-menu"), '灯箱的右键菜单 DOM 反查应已删除（归栈）');
-    const gitBranch = read('shell/titlebar-git-branch.js');
+    const gitBranch = read('shell/titlebar-git-branch.ts');
     assert.ok(!/isToolbarPopOpen\(deps\.els\.runConfigPop\) && e\.key === 'Escape'/.test(gitBranch),
         '标题栏三弹层的逐个点名 Esc 应已删除（归栈）');
 });
 
 test('栈模块契约：档位表与分发器存在', () => {
-    const stack = read('core/overlay-stack.js');
+    const stack = read('core/overlay-stack.ts');
     for (const tier of ['bar: 100', 'lightbox: 1100', 'dialog: 2100', 'modal: 3100', 'popover: 4100', 'menu: 5100']) {
         assert.ok(stack.includes(tier), `档位表缺 ${tier}`);
     }

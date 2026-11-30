@@ -10,21 +10,21 @@
 import '../devtools.css';
 import hljs from 'highlight.js/lib/common';
 import {el} from '../../core/dom.ts';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {createInput, createTextarea, createNumber, createSwitch, createPathInput} from '../../core/form-controls.js';
-import {createComboSelect} from '../../core/combo-select.js';
+import {createComboSelect} from '../../core/combo-select.ts';
 import {createBadge} from '../../core/badge.ts';
 import {renderEmptyState} from '../../core/empty-state.ts';
-import {copyTextToClipboard} from '../../core/clipboard.js';
+import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {formatBytes, relativeTime} from '../../core/humanize.ts';
 import {parseJson} from '../../core/json-safe.ts';
 import {base64DecodeUtf8} from '../../core/codec.ts';
-import {overlayStack} from '../../core/overlay-stack.js';
-import {unifiedDiff, semanticDiff, semanticEntryText} from '../../core/diff.js';
-import {HTTP_METHODS, normalizeRequestConfig, splitUrlQuery, joinUrlQuery, responseMediaType, applyEnvironmentToConfig, isSensitiveHeader} from './http-request.js';
-import {loadHistory, saveHistory, appendHistory, togglePinned, removeEntry, clearHistory, isMaskedValue} from './http-history.js';
-import {parseCurl} from './curl-import.js';
-import {loadCollections, saveStoreItem, deleteStoreItem} from './http-store.js';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {unifiedDiff, semanticDiff, semanticEntryText} from '../../core/diff.ts';
+import {HTTP_METHODS, normalizeRequestConfig, splitUrlQuery, joinUrlQuery, responseMediaType, applyEnvironmentToConfig, isSensitiveHeader} from './http-request.ts';
+import {loadHistory, saveHistory, appendHistory, togglePinned, removeEntry, clearHistory, isMaskedValue} from './http-history.ts';
+import {parseCurl} from './curl-import.ts';
+import {loadCollections, saveStoreItem, deleteStoreItem} from './http-store.ts';
 
 const BODY_KINDS = [
     {value: 'none', label: '无'},

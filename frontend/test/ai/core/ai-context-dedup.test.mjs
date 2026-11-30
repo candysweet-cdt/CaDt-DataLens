@@ -1,7 +1,7 @@
 // ai-context-dedup 单测（S6）：digest 稳定、headerEquals 段落比较、warm cache 命中/LRU/失效。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {contextDigest, headerEquals, createContextWarmCache} from '../../../src/ai/core/ai-context-dedup.js';
+import {contextDigest, headerEquals, createContextWarmCache} from '../../../src/ai/core/ai-context-dedup.ts';
 
 test('contextDigest：同文同摘要、异文异摘要、容忍非字符串', () => {
     assert.equal(contextDigest('abc'), contextDigest('abc'));

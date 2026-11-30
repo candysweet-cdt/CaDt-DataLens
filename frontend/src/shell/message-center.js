@@ -12,12 +12,12 @@
 // 历史迁移：审批 / 待填写曾被标成 error（红叉图标），语义上不是错误，统一改成 info。
 // 只按标题匹配（含 60 秒催办的「（仍在等待）」后缀），不动真正的「AI 任务失败」。
 // 就地修改并返回是否发生变化，供 load 决定是否写回 localStorage；抽成纯函数便于单测。
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 import {placePopover} from '../core/popover-position.ts';
-import {iconSvg} from '../core/icons.js';
-import {kvGetJson, kvSetJson} from '../core/kv-store.js';
-import {MESSAGE_CENTER_KEY} from '../core/storage-keys.js';
-import {LAYOUT_MOTION_OPTIONS, heightKeyframes, shouldAnimateLayout} from '../ai/chat/ai-layout-motion.js';
+import {iconSvg} from '../core/icons.ts';
+import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
+import {MESSAGE_CENTER_KEY} from '../core/storage-keys.ts';
+import {LAYOUT_MOTION_OPTIONS, heightKeyframes, shouldAnimateLayout} from '../ai/chat/ai-layout-motion.ts';
 
 export function migrateApprovalKind(m) {
     if (m && m.kind === 'error' && /AI 待(审批|填写)/.test(String(m.title || ''))) {

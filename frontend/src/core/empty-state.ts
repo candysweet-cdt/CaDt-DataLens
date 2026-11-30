@@ -5,7 +5,7 @@
 // 仅以 .empty-state-action 修饰成弱化强调色。
 
 import {el} from './dom.ts';
-import {iconSvg} from './icons.js';
+import {iconSvg} from './icons.ts';
 
 /**
  * 空状态占位。icon 是 icons.js 的注册名；action 可选 {label, onClick}。

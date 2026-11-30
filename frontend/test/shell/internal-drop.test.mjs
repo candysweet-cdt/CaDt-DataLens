@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {INTERNAL_PATHS_MIME, encodeDropPaths, decodeDropPaths} from '../../src/core/drop-mime.js';
+import {INTERNAL_PATHS_MIME, encodeDropPaths, decodeDropPaths} from '../../src/core/drop-mime.ts';
 import {installInternalDrop} from '../../src/shell/internal-drop.js';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
@@ -137,10 +137,10 @@ test('dragleave(relatedTarget=null) / dragend / blur 清高亮', () => {
 
 test('接线：explorer 写 MIME、main 安装内部落点并喂给 dropRouter', () => {
     const tree = read('explorer/explorer.js');
-    assert.match(tree, /import \{INTERNAL_PATHS_MIME, encodeDropPaths\} from '\.\.\/core\/drop-mime\.js';/, '树行引入 MIME');
+    assert.match(tree, /import \{INTERNAL_PATHS_MIME, encodeDropPaths\} from '\.\.\/core\/drop-mime\.ts';/, '树行引入 MIME');
     assert.match(tree, /e\.dataTransfer\.setData\(INTERNAL_PATHS_MIME, encodeDropPaths\(/, '树行 dragstart 写 MIME');
 
-    const list = read('explorer/explorer-list.js');
+    const list = read('explorer/explorer-list.ts');
     assert.match(list, /row\.draggable = /, '列表行可拖动');
     // @ts-check 类型化后 dataTransfer 可空，dragstart 里收窄成 dt 别名再写 MIME（运行时同一对象）
     assert.match(list, /(e\.dataTransfer|dt)\.setData\(INTERNAL_PATHS_MIME, encodeDropPaths\(/, '列表行 dragstart 写 MIME');

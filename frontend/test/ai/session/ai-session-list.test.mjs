@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip} from '../../../src/ai/session/ai-session-list.js';
-import {ICONS} from '../../../src/core/icons.js';
+import {ICONS} from '../../../src/core/icons.ts';
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};
 const labelsOf = (items) => items.filter((item) => item.label).map((item) => item.label);

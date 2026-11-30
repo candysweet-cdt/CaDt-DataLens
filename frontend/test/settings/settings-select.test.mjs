@@ -1,7 +1,7 @@
 // settings-select 纯函数测试：浮层定位（向下 / 向上翻转、触底限高、视口边界）+ 截断 tooltip 文本组装。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SS_POP_LIMITS, computePopWidth, computePopGeometry, optionLabelParts, tipTextFromSpans} from '../../src/settings/settings-select.js';
+import {SS_POP_LIMITS, computePopWidth, computePopGeometry, optionLabelParts, tipTextFromSpans} from '../../src/settings/settings-select.ts';
 
 test('optionLabelParts：data-subtitle 决定两行，普通选项仍是单行', () => {
     assert.deepEqual(optionLabelParts({text: '专业严谨', dataset: {subtitle: '清晰、准确、值得信赖'}}),

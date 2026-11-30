@@ -4,7 +4,7 @@
 
 import {minutesFor} from './reading-model.js';
 import {el} from '../core/dom.ts';
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 
 const FONT_FAMILIES = {
     songti: '"SimSun", "宋体", "Noto Serif CJK SC", serif',

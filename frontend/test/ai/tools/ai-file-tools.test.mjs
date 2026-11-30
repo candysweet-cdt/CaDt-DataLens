@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     AI_READ_MAX_CHARS,
+    AI_SUSPECT_LINE_LIMIT,
     attachmentPathHint,
     collectDeleteTargets,
     globMatchPath,
@@ -33,6 +34,69 @@ test('normalizeReadWindow: 行号模式与互斥校验', () => {
     assert.throws(() => normalizeReadWindow({limit: 0}), /limit 至少为 1/);
 });
 
+test('normalizeReadWindow: 完整 startLine+endLine 多带单个 limit/offset 不报错、忽略并带警告', () => {
+    // 实测：模型给了完整行范围又多带一个 limit=30000 兜底，旧逻辑一刀切报错误伤。
+    const p = normalizeReadWindow({startLine: 1, endLine: 240, limit: 30000});
+    assert.equal(p.mode, 'lines');
+    assert.equal(p.startLine, 1);
+    assert.equal(p.endLine, 240);
+    assert.match(p.warning, /忽略同时传入的 offset\/limit/);
+    // 只多带单个 offset 同理
+    const p2 = normalizeReadWindow({startLine: 1, endLine: 240, offset: 0});
+    assert.equal(p2.mode, 'lines');
+    assert.match(p2.warning, /忽略同时传入的 offset\/limit/);
+});
+
+test('normalizeReadWindow: 四参数全填报错，让模型只保留一种窗口', () => {
+    // 实测全库 9 次四参数全填（startLine+endLine+offset+limit），两套窗口都给全，语义冲突。
+    assert.throws(
+        () => normalizeReadWindow({startLine: 1, endLine: 240, offset: 0, limit: 30000}),
+        /不能同时全填/,
+    );
+    assert.throws(
+        () => normalizeReadWindow({startLine: 103, endLine: 110, offset: 8100, limit: 3000}),
+        /不能同时全填/,
+    );
+});
+
+test('normalizeReadWindow: startLine+limit（无 endLine/offset）静默转 endLine，不回 warning', () => {
+    // 实测全库 32 次 startLine+limit，31 次 limit<256 是行数意图。startLine 已锁定行模式，
+    // 静默兜底转 endLine；不回 warning、不写进工具描述，防止模型故意混参数滥用。
+    const p = normalizeReadWindow({startLine: 4565, limit: 40});
+    assert.equal(p.mode, 'lines');
+    assert.equal(p.startLine, 4565);
+    assert.equal(p.endLine, 4604);
+    assert.equal(p.warning, undefined, '兜底必须静默，不能给模型可见提示');
+    // startLine=1 的常见形态
+    assert.deepEqual(normalizeReadWindow({startLine: 1, limit: 200}),
+        {mode: 'lines', startLine: 1, endLine: 200});
+    // 带 offset 就不算这一档：仍按互斥报错（避免误读 offset 语义）
+    assert.throws(() => normalizeReadWindow({startLine: 1, limit: 40, offset: 5}), /不能混用/);
+    // limit 非法（0）不当行数，仍报错
+    assert.throws(() => normalizeReadWindow({startLine: 1, limit: 0}), /不能混用/);
+});
+
+test('readWindowOf: startLine+limit 静默转换后按行读取、hint 无兜底痕迹', () => {
+    const text = Array.from({length: 50}, (_, i) => 'line' + (i + 1)).join('\n');
+    const p = normalizeReadWindow({startLine: 5, limit: 3});
+    const view = readWindowOf(text, p);
+    // 行号按总行数(50)右对齐，宽度 2 → 前面补空格
+    assert.equal(view.text, ' 5\tline5\n 6\tline6\n 7\tline7\n');
+    assert.equal(view.hint, '', '静默兜底不能给模型留提示痕迹');
+});
+
+test('readWindowOf: 忽略冗余字符参数时把警告并入 hint 回给模型', () => {
+    const text = 'a\nb\nc\nd\ne';
+    const p = normalizeReadWindow({startLine: 1, endLine: 3, limit: 30000});
+    const view = readWindowOf(text, p);
+    assert.equal(view.text, '1\ta\n2\tb\n3\tc\n');
+    assert.match(view.hint, /忽略同时传入的 offset\/limit/);
+    // 超界分支也要带上警告
+    const out = readWindowOf(text, normalizeReadWindow({startLine: 99, endLine: 100, limit: 30000}));
+    assert.match(out.hint, /忽略同时传入的 offset\/limit/);
+    assert.match(out.hint, /行号超出范围/);
+});
+
 // —— readWindowOf ——
 
 test('readWindowOf: 字符模式切片、截断与续读提示', () => {
@@ -49,6 +113,28 @@ test('readWindowOf: 字符模式切片、截断与续读提示', () => {
     const view3 = readWindowOf(text, {mode: 'chars', offset: 9999, limit: 10});
     assert.equal(view3.text, '');
     assert.match(view3.hint, /文件末尾/);
+});
+
+test('readWindowOf: 极小 limit 截断时提示「按字符计、按行读用 startLine」', () => {
+    // 模型常把 limit 当行数传（如 limit=20 想读前 20 行），结果只回 20 字符以为文件残缺。
+    const text = 'x'.repeat(1000);
+    const small = readWindowOf(text, {mode: 'chars', offset: 0, limit: 20});
+    assert.equal(small.truncated, true);
+    assert.match(small.hint, /offset=20/);
+    assert.match(small.hint, /limit 按字符计/);
+    assert.match(small.hint, /startLine\/endLine/);
+    assert.match(small.hint, /8000/);
+    // 边界：恰为阈值不算「极小」，不附加纠偏提示（避免正常小窗口被打扰）
+    const boundary = readWindowOf(text, {mode: 'chars', offset: 0, limit: AI_SUSPECT_LINE_LIMIT});
+    assert.match(boundary.hint, /^…（已截断，继续读请 offset=/);
+    assert.doesNotMatch(boundary.hint, /按字符计/);
+    // 大 limit 截断只给普通续读提示
+    const big = readWindowOf(text, {mode: 'chars', offset: 0, limit: 8000});
+    assert.doesNotMatch(big.hint, /按字符计/);
+    // 未截断（读到文件末尾）时不附加纠偏提示
+    const whole = readWindowOf('abc', {mode: 'chars', offset: 0, limit: 20});
+    assert.equal(whole.truncated, false);
+    assert.doesNotMatch(whole.hint, /按字符计/);
 });
 
 test('readWindowOf: 行号模式带行号前缀、与编辑器行号一致', () => {

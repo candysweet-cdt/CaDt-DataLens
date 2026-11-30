@@ -10,7 +10,7 @@ const read = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, imp
 const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
 const mainSrc = read('main.js');
 const wmSrc = read('writing/writing-mode.js');
-const dialogsSrc = read('settings/settings-dialogs.js');
+const dialogsSrc = read('settings/settings-dialogs.ts');
 const scopeSrc = read('core/event-scope.ts');
 
 // 截到下一个函数标记（而非靠缩进匹配闭合 `}`——CRLF 下内层 4 空格 `}` 会提前命中）。

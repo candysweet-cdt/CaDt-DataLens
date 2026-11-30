@@ -6,7 +6,7 @@
 // 创建对话框用居中弹窗（ctx 注入 openDialog/closeDialog/dialogNode/dialogButton 三件套），
 // 输入控件走 form-controls 工厂（表单控件硬规范：禁新增裸 input）。
 import {aiTextOf, AI_REMINDER_LIMIT, AI_REMINDER_TITLE_MAX, AI_REMINDER_DETAIL_MAX} from '../core/ai-constants.js';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {createInput} from '../../core/form-controls.js';
 
 // ---------- 纯函数（可单测） ----------

@@ -12,35 +12,35 @@ let permissionLifecycleHook = () => Promise.resolve();
 export function setPermissionLifecycleHook(fn) {
     permissionLifecycleHook = typeof fn === 'function' ? fn : () => Promise.resolve();
 }
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
-import {formatOutlineText} from '../core/file-outline.js';
-import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../core/code-outline.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {formatOutlineText} from '../core/file-outline.ts';
+import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../core/code-outline.ts';
+import {overlayStack} from '../core/overlay-stack.ts';
 import {createContextMenu} from '../shell/contextmenu.js';
 import {mergePluginAIRequest, pluginAIAccounts} from '../shell/plugin-ai-providers.js';
-import {mergePluginContextText} from './ai-plugin-context-merge.js';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.js';
-import {copyImageUrlToClipboard} from '../core/image-clipboard.js';
-import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.js';
+import {mergePluginContextText} from './ai-plugin-context-merge.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
+import {copyImageUrlToClipboard} from '../core/image-clipboard.ts';
+import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.ts';
 import {createImageLightbox} from '../shell/image-lightbox.js';
 import {svgToDataUrl} from '../core/widget.js';
 import {createFileIcon} from '../core/fileicons.js';
-import {createSessionOutlineController} from './session/session-outline.js';
+import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.js';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.js';
 import {mergeAIConfig} from './core/ai-config-merge.js';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
-} from './core/ai-mascot-phrases.js';
+} from './core/ai-mascot-phrases.ts';
 import {createModelCatalogStore} from './core/model-catalog.js';
 import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.js';
-import {createAIBackingWorkspace} from './session/ai-backing-workspace.js';
-import {createAISessionGroups} from './session/ai-session-groups.js';
-import {mergeLoadedSessions} from './session/ai-session-merge.js';
+import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
+import {createAISessionGroups} from './session/ai-session-groups.ts';
+import {mergeLoadedSessions} from './session/ai-session-merge.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.js';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.js';
-import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.js';
+import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
 import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.js';
 import {showNewSessionPicker} from './session/ai-new-session-picker.js';
 import {
@@ -50,10 +50,10 @@ import {
     SHRINK_NOTE_COOLDOWN_MS,
     shouldInsertShrinkNote,
     slimBreakdownParts,
-} from './chat/ai-context-slim.js';
+} from './chat/ai-context-slim.ts';
 import {createAIContextEstimate} from './chat/ai-context-estimate.js';
-import {groupToolCalls, isParallelToolCall, isParallelSpawnCall} from './tools/ai-tool-schedule.js';
-import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './chat/ai-layout-motion.js';
+import {groupToolCalls, isParallelToolCall, isParallelSpawnCall} from './tools/ai-tool-schedule.ts';
+import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './chat/ai-layout-motion.ts';
 import {isBlockingEvent} from '../core/lifecycle-hooks.js';
 import {
     buildHoverScript,
@@ -69,7 +69,7 @@ import {
     resolveSessionBrowserTabId,
     WAIT_POLL_MS,
 } from './tools/ai-browser-tools.js';
-import {formatTerminalList, formatTerminalRead, formatWaitDuration, friendlyRetryReason, terminalSendLabel} from './tools/ai-terminal-tools.js';
+import {formatTerminalList, formatTerminalRead, formatWaitDuration, friendlyRetryReason, terminalSendLabel} from './tools/ai-terminal-tools.ts';
 import {
     collectDeleteTargets,
     globMatchPath,
@@ -84,20 +84,20 @@ import {
 import {
     filterSearchResult, filterSearchResultToFile, formatSearchAnswer, normalizeSearchOptions,
 } from './tools/ai-search-advanced.js';
-import {redactScopePaths} from './security/ai-scope-redact.js';
-import {createLoopGuard} from './chat/ai-loop-guard.js';
+import {redactScopePaths} from './security/ai-scope-redact.ts';
+import {createLoopGuard} from './chat/ai-loop-guard.ts';
 import {
     createToolFailureGuard, resolveToolFailureMax,
     toolFailureNotice, toolFailureToastText, toolFailureToolResultText,
 } from './chat/ai-tool-failure-guard.js';
-import {createImagePolicyStore, checkRequestBudget} from './tools/ai-image-policy.js';
+import {createImagePolicyStore, checkRequestBudget} from './tools/ai-image-policy.ts';
 import {
     turnProcessDefaultExpanded,
     processThinkingDefaultCollapsed,
     shouldEnsureBody,
-} from './chat/ai-always-collapse.js';
+} from './chat/ai-always-collapse.ts';
 import {createSystemTakeoverHost} from './core/ai-system-takeover.js';
-import {buildNotifyActivationPayload, desktopNotifyTargets} from './core/ai-notify-policy.js';
+import {buildNotifyActivationPayload, desktopNotifyTargets} from './core/ai-notify-policy.ts';
 import {prepareImagePayload} from './tools/ai-image-encode.js';
 import {
     DEFAULT_PROVIDER_BASE_URL,
@@ -111,7 +111,7 @@ import {
     formatTtsOutput,
     normalizeExternalToolsConfig,
 } from './tools/ai-external-tools.js';
-import {arrayBufferToBase64, isDirectAsrPath, transcodeAudioToWav16k} from './tools/ai-audio-transcode.js';
+import {arrayBufferToBase64, isDirectAsrPath, transcodeAudioToWav16k} from './tools/ai-audio-transcode.ts';
 import {
     addReadRoot,
     appDataAccessVerdict,
@@ -120,7 +120,7 @@ import {
     normalizeReadRoots,
     readRootCoversAny,
     userNamedPath,
-} from './security/ai-read-roots.js';
+} from './security/ai-read-roots.ts';
 import {
     analyzeDangerousCommand,
     analyzeEnvValueExposure,
@@ -150,23 +150,23 @@ import {
     scopeUpgradedToFull,
     webRuleSubject,
     writeRuleSubject,
-} from './security/ai-permissions.js';
+} from './security/ai-permissions.ts';
 import {createAILocalClassifier, hasVerdictDisagreement} from './security/ai-local-classifier.js';
 import {capabilityOfTool, policyDenyText, resolveScopePolicy} from './security/permission-policy.js';
 import {createAIPermissionsReport} from './security/ai-permissions-report.js';
 import {createAIHealthReport} from './session/ai-health-report.js';
 import {browserActSummary, browserOriginOf} from './tools/ai-browser-act.js';
 import {buildActionApprovalSpec} from './security/ai-action-specs.js';
-import {parseClassifierVerdict} from './security/ai-classifier-verdict.js';
-import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.js';
+import {parseClassifierVerdict} from './security/ai-classifier-verdict.ts';
+import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
 import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.js';
-import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.js';
+import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.ts';
 import {normalizeActionApprovalSpec, browserScriptFingerprint, browserScriptRoute, browserScriptApprovalGuard} from './security/ai-app-approval.js';
-import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from './tools/ai-tool-args.js';
-import {createAIDeletePath} from './tools/ai-delete-path.js';
-import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.js';
-import {patchErrorParts} from './security/ai-patch-error.js';
-import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.js';
+import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from './tools/ai-tool-args.ts';
+import {createAIDeletePath} from './tools/ai-delete-path.ts';
+import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.ts';
+import {patchErrorParts} from './security/ai-patch-error.ts';
+import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.ts';
 import {
     CONTEXT_WINDOW_MAX,
     CONTEXT_WINDOW_MIN,
@@ -218,11 +218,11 @@ import {
 } from './gen/ai-gen-model.js';
 import {createAIGenJobs} from './gen/ai-gen-jobs.js';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
-import {createInboxWaiters} from './chat/ai-inbox-wait.js';
+import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
 import {agentLevelText} from './group/ai-team-model.js';
-import {createAIGroupBridge} from './group/ai-group-bridge.js';
-import {normalizeAgents} from './agent/ai-agent-model.js';
-import {mergeAgentRun, normalizeAgentRuns} from './agent/ai-agent-resume.js';
+import {createAIGroupBridge} from './group/ai-group-bridge.ts';
+import {normalizeAgents} from './agent/ai-agent-model.ts';
+import {mergeAgentRun, normalizeAgentRuns} from './agent/ai-agent-resume.ts';
 import {
     AI_CONFIG_KEY,
     AI_SESSIONS_KEY,
@@ -305,24 +305,24 @@ import {
     AI_CTX_SEND_BLOCK_RATIO,
     aiIsContextOverflowError,
 } from './core/ai-constants.js';
-import {recordRead, recordWrite, checkWriteFresh} from './security/ai-write-guard.js';
+import {recordRead, recordWrite, checkWriteFresh} from './security/ai-write-guard.ts';
 import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.js';
 import {createAISystemContext, truncateSkillDescription} from './core/ai-system-context.js';
 import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.js';
 import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.js';
 import {subWriteVerdict} from './agent/agent-capabilities.js';
 import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from './chat/ai-todos.js';
-import {anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.js';
+import {anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
 import {createAIChangesUI} from './chat/ai-changes-ui.js';
 import {createAIModelPicker} from './settings/ai-model-picker.js';
 import {createAIUsageUI, aiFormatCompactTokens, aiFormatExactCount, aiFormatCompactDuration, turnUsageTotal} from './usage/ai-usage-ui.js';
 import {createAIUsageQuota, formatUsageAge} from './usage/ai-usage-quota.js';
-import {createAIUsageRender, paintUsageBody} from './usage/ai-usage-render.js';
-import {computeLineDiff, diffStats, buildDiffPreview} from './chat/ai-diff-view.js';
-import {missingFileHint} from './tools/ai-path-hints.js';
-import {aiStreamRetryBudget, shouldAutoRetryStream} from './chat/ai-stream-retry.js';
-import {resolveTruncation, truncatedNotice} from './chat/ai-truncation.js';
-import {createAIGitUi} from './tools/ai-git-ui.js';
+import {createAIUsageRender, paintUsageBody} from './usage/ai-usage-render.ts';
+import {computeLineDiff, diffStats, buildDiffPreview} from './chat/ai-diff-view.ts';
+import {commandCwdHint, missingFileHint} from './tools/ai-path-hints.ts';
+import {aiStreamRetryBudget, shouldAutoRetryStream} from './chat/ai-stream-retry.ts';
+import {resolveTruncation, truncatedNotice} from './chat/ai-truncation.ts';
+import {createAIGitUi} from './tools/ai-git-ui.ts';
 import {createAISlash} from './chat/ai-slash.js';
 import {createAIMessageQueue} from './chat/ai-message-queue.js';
 import {createAISchedule} from './settings/ai-schedule.js';
@@ -332,10 +332,10 @@ import {createAISessionInsight} from './session/ai-session-insight.js';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.js';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.js';
 import {createStopOptions} from './chat/ai-stop-options.js';
-import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.js';
-import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.js';
-import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.js';
-import {parseFileRef, pickOpenFileMatch, applyFileRefChip} from './tools/ai-file-refs.js';
+import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.ts';
+import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.ts';
+import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.ts';
+import {parseFileRef, pickOpenFileMatch, applyFileRefChip} from './tools/ai-file-refs.ts';
 import {createAIToolCards} from './tools/ai-tool-cards.js';
 import {createAITakeover} from './chat/ai-takeover.js';
 import {
@@ -353,10 +353,10 @@ import {createAIManageDialogs} from './settings/ai-manage-dialogs.js';
 import {createAISettingsDialog} from './settings/ai-settings-dialog.js';
 import {createAISubagents, subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.js';
 import {createAIAgentNotices, buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.js';
-import {createAISidechat} from './chat/ai-sidechat.js';
-import {forkMessages, forkSettings} from './session/ai-session-fork.js';
+import {createAISidechat} from './chat/ai-sidechat.ts';
+import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
 import {createAISessionSend} from './session/ai-session-send.js';
-import {createAIPlanCleanup} from './session/ai-plan-cleanup.js';
+import {createAIPlanCleanup} from './session/ai-plan-cleanup.ts';
 import {compactTranscriptOf, computeCompactCutoff, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from './chat/ai-compact.js';
 import {createAIMcp, mcpNotesBlock} from './tools/ai-mcp.js';
 import {createAIDesktopControl, isDesktopToolName, controlModeActionOf, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage, desktopAvailabilitySummary} from './tools/ai-desktop-control.js';
@@ -5962,7 +5962,7 @@ export function createAIPanel(options) {
     }
 
 
-    // 看板娘文案池与轮换索引见 ai-mascot-phrases.js（纯逻辑 + 单测护栏），此处只做接线。
+    // 看板娘文案池与轮换索引见 ai-mascot-phrases.ts（纯逻辑 + 单测护栏），此处只做接线。
 
     // 当前流的工作阶段：等待审批/回答 > 工具执行 > 思考 > 作答 > 往返等待
     function streamPhaseOf(sessionId, live) {
@@ -7672,8 +7672,14 @@ export function createAIPanel(options) {
     function commandCwdOf(session, value) {
         const raw = aiTextOf(value).trim();
         const wt = normalizeWorktreeState(session && session.worktree);
-        if (!raw && wt) return aiResolveScopePath(worktreeRelPath(wt.name), session);
-        return aiResolveScopePath(raw || '.', session);
+        try {
+            if (!raw && wt) return aiResolveScopePath(worktreeRelPath(wt.name), session);
+            return aiResolveScopePath(raw || '.', session);
+        } catch (e) {
+            const hint = commandCwdHint(e);
+            if (hint) throw new Error(hint);
+            throw e;
+        }
     }
 
     function readRootsOf(session) {

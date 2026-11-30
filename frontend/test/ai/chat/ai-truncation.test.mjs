@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {resolveTruncation, truncatedNotice, CONTINUATION_PROMPT} from '../../../src/ai/chat/ai-truncation.js';
+import {resolveTruncation, truncatedNotice, CONTINUATION_PROMPT} from '../../../src/ai/chat/ai-truncation.ts';
 
 test('length 一律判截断，不看正文', () => {
     assert.equal(resolveTruncation('length', ''), 'length');

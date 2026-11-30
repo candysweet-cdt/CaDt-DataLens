@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const {copyTextToClipboard} = await import('../../src/core/clipboard.js');
+const {copyTextToClipboard} = await import('../../src/core/clipboard.ts');
 
 function installClipboard(impl) {
     Object.defineProperty(globalThis, 'navigator', {

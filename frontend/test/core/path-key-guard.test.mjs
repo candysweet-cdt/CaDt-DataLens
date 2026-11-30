@@ -40,10 +40,10 @@ const TRIPLE = [
 
 // 允许出现完整三段式的位置：只有唯一实现本身，以及 dev mock（克隆真实后端行为）。
 const TRIPLE_ALLOWED = {
-    'core/path-key.js': '唯一实现（legacyPathKey 的函数体）',
+    'core/path-key.ts': '唯一实现（legacyPathKey 的函数体）',
 };
 
-test('完整三段式只允许出现在 core/path-key.js', () => {
+test('完整三段式只允许出现在 core/path-key.ts', () => {
     const offenders = [];
     for (const file of walkJs(srcRoot)) {
         const name = rel(file);
@@ -60,7 +60,7 @@ test('完整三段式只允许出现在 core/path-key.js', () => {
 });
 
 test('core/path-key.js 导出约定的 API', () => {
-    const core = readFileSync(join(srcRoot, 'core/path-key.js'), 'utf8');
+    const core = readFileSync(join(srcRoot, 'core/path-key.ts'), 'utf8');
     for (const name of ['toPosixPath', 'stripTrailingSlashes', 'legacyPathKey',
         'fsPathEquals', 'fsPathContains', 'relativeToFsRoot']) {
         assert.match(core, new RegExp('export function ' + name + '\\('), '缺导出 ' + name);
@@ -71,7 +71,7 @@ test('core/path-key.js 导出约定的 API', () => {
 });
 
 test('fsPathContains / relativeToFsRoot 行为正确（含边界）', async () => {
-    const mod = await import('../../src/core/path-key.js');
+    const mod = await import('../../src/core/path-key.ts');
     const {fsPathContains, relativeToFsRoot, fsPathEquals, legacyPathKey} = mod;
 
     // 大小写、斜杠方向、尾斜杠都不敏感
@@ -94,7 +94,7 @@ test('fsPathContains / relativeToFsRoot 行为正确（含边界）', async () =
 test('legacyPathKey 与历史三段式逐字等价（含边界值）', async () => {
     // 收编 17 处的前提就是「零行为变化」。这里用历史实现直接对拍：
     // 一旦有人给 toPosixPath 加 trim / 加解析点段，这个测试立刻红。
-    const {legacyPathKey} = await import('../../src/core/path-key.js');
+    const {legacyPathKey} = await import('../../src/core/path-key.ts');
     const historical = (v) => String(v == null ? '' : v)
         .replace(/\\/g, '/')
         .replace(/\/+$/, '')

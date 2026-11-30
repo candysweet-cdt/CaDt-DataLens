@@ -10,8 +10,8 @@ import {
     compileRegex,
     collectMatches,
     runRegexJob,
-} from '../../src/core/regex-test.js';
-import {handleRegexJob} from '../../src/devtools/regex-worker.js';
+} from '../../src/core/regex-test.ts';
+import {handleRegexJob} from '../../src/devtools/regex-worker.ts';
 
 // ── flags ────────────────────────────────────────────────────────────────
 

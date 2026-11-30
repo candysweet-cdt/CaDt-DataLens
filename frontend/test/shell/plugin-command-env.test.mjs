@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPluginCommandEnv} from '../../src/shell/plugin-command-env.js';
+import {createPluginCommandEnv} from '../../src/shell/plugin-command-env.ts';
 
 function makeDeps(overrides = {}) {
     const state = {

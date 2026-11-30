@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
-import {APP_PAGES, appPageOf, appPageTabTitle} from '../../src/core/app-pages.js';
+import {APP_PAGES, appPageOf, appPageTabTitle} from '../../src/core/app-pages.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -46,7 +46,7 @@ test('appPageTabTitle：多工作区带仓库名，单工作区不带', () => {
 });
 
 test('标签页去重按 (页面, 工作区)：不同根必须各开一份', () => {
-    const src = read('src/bridge/bridge-app-page-view.js');
+    const src = read('src/bridge/bridge-app-page-view.ts');
     // 单例判定必须带上根比较，否则第二个仓库的同一页会被当成重复直接激活
     assert.match(src, /d\.appPage === page\.id[\s\S]{0,120}?sameRoot\(d\.appPageWorkspace, wantRoot\)/,
         'perWorkspace 页的去重要求 appPage 相同**且**根相同');
@@ -98,7 +98,7 @@ test('页面内显示所属工作区（否则多份标签分不清是哪个仓�
 });
 
 test('全局页不受影响：仍然是单例', () => {
-    const src = read('src/bridge/bridge-app-page-view.js');
+    const src = read('src/bridge/bridge-app-page-view.ts');
     // 全局页 wantRoot 恒为空 → sameRoot('' , '') 命中 → 复用同一个标签页
     assert.match(src, /const wantRoot = page\.perWorkspace[\s\S]{0,120}?: '';/,
         '全局页的 wantRoot 必须恒为空串，才能保持单例语义');

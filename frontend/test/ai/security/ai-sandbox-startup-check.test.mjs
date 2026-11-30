@@ -2,7 +2,7 @@
 // 覆盖：无残留静默 / 有残留提示且确认后 Revoke / Scan 失败静默 / 同根只检查一次。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSandboxStartupCheck} from '../../../src/ai/security/ai-sandbox-startup-check.js';
+import {createSandboxStartupCheck} from '../../../src/ai/security/ai-sandbox-startup-check.ts';
 
 function makeMod(state, options = {}) {
     const calls = {scan: [], revoke: [], confirm: [], flash: [], log: []};

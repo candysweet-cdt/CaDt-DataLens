@@ -14,9 +14,9 @@ import {
     OFFICIAL_USAGE_HOSTS,
     renderUsageVars,
     usageTemplatePresetCode,
-} from './ai-usage-templates.js';
+} from './ai-usage-templates.ts';
 import {parseJson} from '../../core/json-safe.ts';
-import {AI_USAGE_CACHE_KEY} from '../../core/storage-keys.js';
+import {AI_USAGE_CACHE_KEY} from '../../core/storage-keys.ts';
 
 // 沙箱单阶段（解析脚本 / 跑 extractor）的硬超时；查询整体另有 HTTP 超时兜底。
 const USAGE_WORKER_TIMEOUT_MS = 5000;

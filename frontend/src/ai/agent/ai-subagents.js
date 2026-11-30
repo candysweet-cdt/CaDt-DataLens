@@ -10,10 +10,10 @@ import {agentTreeText} from '../group/ai-team-model.js';
 import {normalizeWorktreeState} from '../tools/ai-worktree.js';
 import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES} from '../core/ai-constants.js';
 import {parseJson} from '../../core/json-safe.ts';
-import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.js';
+import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {encodeAgentEvent} from '../session/ai-session-store.js';
-import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resume.js';
-import {presetPromptSections} from './ai-agent-preset.js';
+import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resume.ts';
+import {presetPromptSections} from './ai-agent-preset.ts';
 import {
     composeAgentCapabilities, subWriteVerdict, subToolDenyText, READ_ONLY_CAPABILITIES,
 } from './agent-capabilities.js';
@@ -24,10 +24,10 @@ import {
 } from './ai-agent-preset-registry.js';
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.js';
 import {buildActionApprovalSpec} from '../security/ai-action-specs.js';
-import {inspectToolArguments} from '../tools/ai-tool-args.js';
+import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning} from './ai-agent-notices.js';
 import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.js';
-import {createLoopGuard} from '../chat/ai-loop-guard.js';
+import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 
 // parseTranscriptLines：磁盘转录（JSONL，一行一条 {role,name,text}）→ 转录条目数组。
 // 格式契约的另一半在 finalizeSubAgent 的落盘处；坏行跳过而不是整份丢弃——重启后

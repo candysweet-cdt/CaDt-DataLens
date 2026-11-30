@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {
     encodeAgentRun, normalizeAgentRuns, mergeAgentRun, resumePlanOf, wasInterrupted,
     AI_AGENT_RUN_MAX, AI_AGENT_RUN_MSG_MAX, AI_AGENT_RUN_VERSION,
-} from '../../../src/ai/agent/ai-agent-resume.js';
+} from '../../../src/ai/agent/ai-agent-resume.ts';
 import {serializeCapabilities} from '../../../src/ai/agent/agent-capabilities.js';
 
 // v2 快照必带的能力快照（§8.1）：缺它 resumePlanOf 拒绝续跑（§8.2）

@@ -17,7 +17,7 @@ import {
     retryItems,
     skipJob,
     jobStats,
-} from '../../src/editor/batch-convert.js';
+} from '../../src/editor/batch-convert.ts';
 import {convertTargetDriver} from '../../src/core/formats.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -136,7 +136,7 @@ test('convertTargetDriver：别名 + 扩展名匹配 + 双全校验（两处共�
     assert.equal(convertTargetDriver('csv').extensions.includes('csv'), true);
     assert.throws(() => convertTargetDriver('rar7z'), /不支持的目标格式/);
     // bridge-cli-convert 不再有本地副本（收敛为 formats.js 共享导出）
-    assert.doesNotMatch(read('src/bridge/bridge-cli-convert.js'), /function convertTargetDriver/);
+    assert.doesNotMatch(read('src/bridge/bridge-cli-convert.ts'), /function convertTargetDriver/);
     assert.match(read('src/core/formats.js'), /export function convertTargetDriver/);
 });
 
@@ -144,11 +144,11 @@ test('convertTargetDriver：别名 + 扩展名匹配 + 双全校验（两处共�
 
 test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
     const main = read('src/main.js');
-    assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/batch-convert\.js';/);
+    assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/batch-convert\.ts';/);
     assert.match(main, /const batchConvert = createBatchConvert\(/);
     assert.match(main, /label: '批量转换…',/);
     assert.match(main, /batchConvert\.openBatchConvertDialog\(\)/);
-    const bc = read('src/editor/batch-convert.js');
+    const bc = read('src/editor/batch-convert.ts');
     assert.match(bc, /overlayStack\.open\(\{\s*id: 'batch-convert-dialog',\s*kind: 'modal',/);
     // 冲突默认跳过（比 CLI --force 保守）、运行期让出渲染、写副本固定 utf-8
     assert.match(bc, /overwrite: state\.overwrite/);

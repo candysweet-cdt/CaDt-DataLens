@@ -9,7 +9,7 @@ import {
     syncWorkspaceDbRef,
     removeAllWorkspaceDbRefs,
     workspaceDbEntries,
-} from '../../src/db/db-registry.js';
+} from '../../src/db/db-registry.ts';
 
 function freshSettings() {
     return {[DB_REGISTRY_KEY]: []};

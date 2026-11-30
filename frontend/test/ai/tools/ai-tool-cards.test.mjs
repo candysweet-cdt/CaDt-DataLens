@@ -31,11 +31,11 @@ test('liveToolSummary：path 含转义字符且未闭合时退回原文显示', 
 });
 
 test('liveToolParts：拆出文件名 / 目录 / 已接收体积与 content-so-far', () => {
-    const partial = '{"path":"frontend/src/ai/ai-classifier-verdict.js","content":"// 注释\nexport function foo() {\n  return 1;';
+    const partial = '{"path":"frontend/src/ai/ai-classifier-verdict.ts","content":"// 注释\nexport function foo() {\n  return 1;';
     const parts = liveToolParts(partial);
-    assert.equal(parts.name, 'ai-classifier-verdict.js');
+    assert.equal(parts.name, 'ai-classifier-verdict.ts');
     assert.equal(parts.dir, 'frontend/src/ai');
-    assert.equal(parts.path, 'frontend/src/ai/ai-classifier-verdict.js');
+    assert.equal(parts.path, 'frontend/src/ai/ai-classifier-verdict.ts');
     assert.match(parts.size, /^(\d+(\.\d+)? (B|KB))$/);
     // 未闭合的 content 字面量解码：\n 换行可用，截断处原文保留
     assert.equal(parts.content, '// 注释\nexport function foo() {\n  return 1;');

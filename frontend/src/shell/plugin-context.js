@@ -6,7 +6,7 @@
 //
 // 上限依据设计：单条 ≤ 4 KiB、合计 ≤ 12 KiB（超出截断并在 meta 里标记）。
 
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.js';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
 
 export const MAX_BLOCK_CHARS = 4096;
 export const MAX_TOTAL_CHARS = 12 * 1024;

@@ -6,8 +6,8 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
 import {buildOutlineMaintainPrompt} from '../../../src/ai/tools/ai-outline.ts';
-import {OTHER_ACTIONS, buildGitActionPrompt} from '../../../src/ai/tools/ai-git.js';
-import {ICONS} from '../../../src/core/icons.js';
+import {OTHER_ACTIONS, buildGitActionPrompt} from '../../../src/ai/tools/ai-git.ts';
+import {ICONS} from '../../../src/core/icons.ts';
 
 const ROOT = resolve(import.meta.dirname, '../../../..');
 const read = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
@@ -46,7 +46,7 @@ test('buildGitActionPrompt 分派 outline-maintain 到大纲提示词', () => {
 });
 
 test('git-ui：非 git 动作不强制仓库检查，非 Git 工作区也可用维护大纲', () => {
-    const src = read('frontend/src/ai/tools/ai-git-ui.js');
+    const src = read('frontend/src/ai/tools/ai-git-ui.ts');
     assert.match(src, /if \(meta\.isGit && !gitEntryState\.available\)/, '仓库检查须只对 isGit 动作生效');
 });
 

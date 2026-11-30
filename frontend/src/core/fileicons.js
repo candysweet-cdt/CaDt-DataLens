@@ -1,4 +1,4 @@
-import {OS_ICONS} from './fileicons-os.js';
+import {OS_ICONS} from './fileicons-os.ts';
 
 const BADGE_OPEN = '<svg viewBox="0 0 16 16" aria-hidden="true">' +
     '<rect x="1.6" y="1.6" width="12.8" height="12.8" rx="3.2" fill="currentColor" opacity="0.13"></rect>' +

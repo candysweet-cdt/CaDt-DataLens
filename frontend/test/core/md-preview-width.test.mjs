@@ -2,7 +2,7 @@
 // 口径与 AI 内容宽度一致：auto 是默认档（min(容器宽度, 1320px)），'0' 为不限宽跟随。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MD_PREVIEW_AUTO_MAX, MD_PREVIEW_WIDTH_OPTIONS, mdPreviewWidthCss, mdPreviewWidthLabel, normalizeMdPreviewWidth} from '../../src/core/md-preview-width.js';
+import {MD_PREVIEW_AUTO_MAX, MD_PREVIEW_WIDTH_OPTIONS, mdPreviewWidthCss, mdPreviewWidthLabel, normalizeMdPreviewWidth} from '../../src/core/md-preview-width.ts';
 
 test('档位表：auto 排第一（默认档），档位值不重复', () => {
     assert.equal(MD_PREVIEW_WIDTH_OPTIONS[0][0], 'auto');

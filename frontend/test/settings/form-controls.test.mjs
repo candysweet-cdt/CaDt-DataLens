@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {compileBuiltInThemeCss} from '../../src/core/theme-model.js';
+import {compileBuiltInThemeCss} from '../../src/core/theme-model.ts';
 
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'style.css'), 'utf8');
 const themeCss = compileBuiltInThemeCss();

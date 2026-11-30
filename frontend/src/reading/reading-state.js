@@ -5,7 +5,7 @@
 import {normalizeBookKey} from './reading-model.js';
 import {newId} from '../core/id.ts';
 import {parseJson} from '../core/json-safe.ts';
-import {READING_STATE_KEY} from '../core/storage-keys.js';
+import {READING_STATE_KEY} from '../core/storage-keys.ts';
 
 // 键名定义在 core/storage-keys.js（这里转出，保持既有 import 面不变）。
 export {READING_STATE_KEY};

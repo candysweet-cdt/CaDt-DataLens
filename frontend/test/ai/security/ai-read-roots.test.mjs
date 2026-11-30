@@ -14,7 +14,7 @@ import {
     appDataAccessVerdict,
     ARTIFACT_DIR_NAME,
     BACKING_DIR_NAME,
-} from '../../../src/ai/security/ai-read-roots.js';
+} from '../../../src/ai/security/ai-read-roots.ts';
 
 // ---------- normalizeReadRoot / normalizeReadRoots ----------
 

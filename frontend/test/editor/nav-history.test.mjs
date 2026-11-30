@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
-import {createNavHistory} from '../../src/editor/nav-history.js';
+import {createNavHistory} from '../../src/editor/nav-history.ts';
 import {KEY_BINDINGS, findStyleConflicts, keyBindingsForStyle} from '../../src/core/keybindings.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -173,7 +173,7 @@ test('键表登记：三风格键位 + 风格内无冲突', () => {
 
 test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => {
     const main = read('src/main.js');
-    assert.match(main, /import \{createNavHistory\} from '\.\/editor\/nav-history\.js';/);
+    assert.match(main, /import \{createNavHistory\} from '\.\/editor\/nav-history\.ts';/);
     assert.match(main, /const navHistory = createNavHistory\(/);
     // 漏斗埋点：selectLineInDoc 开头 captureOrigin，两个落点 recordJump
     assert.match(main, /const navFrom = navHistory\.captureOrigin\(\);/);
@@ -195,7 +195,7 @@ test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => 
 
 test('JSON 路径复制接线：菜单项 + 状态栏 + 主线程不建 RegExp', () => {
     const main = read('src/main.js');
-    assert.match(main, /import \{createJsonPathCopy\} from '\.\/editor\/json-path-copy\.js';/);
+    assert.match(main, /import \{createJsonPathCopy\} from '\.\/editor\/json-path-copy\.ts';/);
     assert.match(main, /get cursorPathForDoc\(\) \{ return jsonPathCopy\.statusPathForDoc; \}/);
     const menus = read('src/editor/editor-menus.js');
     assert.match(menus, /label: '复制 JSON 路径'/);

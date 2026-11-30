@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {createAIPermissionsReport, PERMISSION_PROBES} from '../../../src/ai/security/ai-permissions-report.js';
-import {decidePermission, emptyPermissionRules} from '../../../src/ai/security/ai-permissions.js';
+import {decidePermission, emptyPermissionRules} from '../../../src/ai/security/ai-permissions.ts';
 import {resolveScopePolicy} from '../../../src/ai/security/permission-policy.js';
 
 function makeReport(session) {

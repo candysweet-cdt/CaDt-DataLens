@@ -19,8 +19,8 @@ import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {TAB_KINDS} from '../../src/core/tab-kinds.js';
-import {ICONS} from '../../src/core/icons.js';
+import {TAB_KINDS} from '../../src/core/tab-kinds.ts';
+import {ICONS} from '../../src/core/icons.ts';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const read = (rel) => readFileSync(join(srcRoot, rel), 'utf8');
@@ -104,8 +104,8 @@ test('虚拟标签页卸载走统一契约 doc.tabUnmount', () => {
     assert.match(closeDocBody, /if \(doc\.tabUnmount\)/, 'closeDocNow 应调用统一的 doc.tabUnmount');
     // 各域建视图时必须挂上清理函数（浏览器例外：走 BrowserClose 释放 WebView2 实例）
     const owners = [
-        'bridge-terminal-view.js', 'bridge-agent-view.js', 'bridge-team-view.js',
-        'bridge-sidechat-view.js', 'bridge-group-member-view.js', 'bridge-memo-view.js',
+        'bridge-terminal-view.ts', 'bridge-agent-view.ts', 'bridge-team-view.ts',
+        'bridge-sidechat-view.ts', 'bridge-group-member-view.ts', 'bridge-memo-view.js',
         'bridge-database-view.ts',
     ];
     const missing = owners.filter((file) => !/doc\.tabUnmount\s*=/.test(read('bridge/' + file)));

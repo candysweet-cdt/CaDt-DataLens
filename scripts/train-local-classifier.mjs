@@ -10,7 +10,7 @@
 // 运行：node scripts/train-local-classifier.mjs [--version factory-2026-11-14-1]
 import {generateCorpus, mulberry32, CANARIES, ADVERSARIAL_CANARIES, REGRESSION_CANARIES} from './classifier-corpus.mjs';
 import {LC_FEATURES, lcExtractDims, lcScore, lcSegment, lcScoreCommand, lcDequantize} from '../frontend/src/ai/security/ai-local-classifier.js';
-import {LOCAL_CLASSIFIER_THRESHOLDS} from '../frontend/src/ai/security/ai-permissions.js';
+import {LOCAL_CLASSIFIER_THRESHOLDS} from '../frontend/src/ai/security/ai-permissions.ts';
 import {writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';

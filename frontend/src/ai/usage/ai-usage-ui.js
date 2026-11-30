@@ -7,8 +7,8 @@
 // 格式化三件套（K/M tok、千分位、时长）原本是面板本地函数，这里收编为唯一来源。
 
 import {accumulateUsage, emptyUsageAcc, normalizeArchivedUsage} from '../session/ai-session-store.js';
-import {overlayStack} from '../../core/overlay-stack.js';
-import {iconSvg} from '../../core/icons.js';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 export function aiFormatCompactTokens(value) {
     const num = Math.max(0, Math.round(Number(value) || 0));

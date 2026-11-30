@@ -5,12 +5,12 @@
 import {aiTextOf, aiEstimateTokens, AI_DEFAULT_SYSTEM_PROMPT} from '../core/ai-constants.js';
 import {planReferenceBlock} from '../core/ai-plan-file.js';
 import {formatSteerMessage} from './ai-message-queue.js';
-import {safeToolArguments} from '../tools/ai-tool-args.js';
+import {safeToolArguments} from '../tools/ai-tool-args.ts';
 import {isAnchorUsage} from './ai-compact.js';
 import {
     slimToolResult, recentTurnStart, underContextPressure, recentToolIndexes,
     SHRINK_KEEP_TOOL_RESULTS, foldSupersededToolCalls, foldedToolArguments,
-} from './ai-context-slim.js';
+} from './ai-context-slim.ts';
 
 export function createAIContextEstimate(deps) {
     function buildApiMessages(session, endIndex, systemText) {

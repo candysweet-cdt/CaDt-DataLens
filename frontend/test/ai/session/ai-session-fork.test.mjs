@@ -2,7 +2,7 @@
 // 面板侧的动作（正在流式时拒绝分叉、index 必须落在 assistant 消息上）仍靠手工回归。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {forkMessages, forkSettings} from '../../../src/ai/session/ai-session-fork.js';
+import {forkMessages, forkSettings} from '../../../src/ai/session/ai-session-fork.ts';
 
 const source = {
     workspace: 'D:/proj',

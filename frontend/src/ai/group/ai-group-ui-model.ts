@@ -1,7 +1,7 @@
 // ai-group-ui-model.ts：群聊视图的纯函数层（G6 面板化重写）。
 // 时间线合并（消息 + 关键系统事件）、日期/轮次分隔、连续消息合并、@ 补全解析、
 // 头像与状态文案、预览截断。无 DOM、无副作用，可单测。
-import {AGENT_COLOR_HEX} from '../agent/ai-agent-model.js';
+import {AGENT_COLOR_HEX} from '../agent/ai-agent-model.ts';
 import {GROUP_LAST_PREVIEW_MAX} from './ai-group-model.js';
 
 // 连续消息合并窗口：同一作者 5 分钟内的发言收成一块（QQ/微信群式）

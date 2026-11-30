@@ -9,7 +9,7 @@
 //      内建命令时顺带清掉它的其他默认键（如 duplicateSelection 的 Ctrl-Shift-D）。
 //   3. 所有操作幂等：每次 apply 先清自己的专属命令再重注册；不碰 vendored 文件。
 
-import {EDITOR_KEY_BINDINGS, editorKeyListFor, CUSTOM_EXEC} from '../core/editor-keybindings.js';
+import {EDITOR_KEY_BINDINGS, editorKeyListFor, CUSTOM_EXEC} from '../core/editor-keybindings.ts';
 import {DEFAULT_KEY_STYLE} from '../core/keybindings.ts';
 
 const OWNED_PREFIX = 'cadtKey_';

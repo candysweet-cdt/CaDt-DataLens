@@ -4,7 +4,7 @@
 // module-scope 裸用扫描守着，这里不重复。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {usageItemVisual, formatCountCompact} from '../../../src/ai/usage/ai-usage-render.js';
+import {usageItemVisual, formatCountCompact} from '../../../src/ai/usage/ai-usage-render.ts';
 
 test('usageItemVisual：百分比型按「已用」画进度，百分比钳到 0-100', () => {
     const v = usageItemVisual({unit: '%', used: 8, remaining: 92, total: 100, label: '5h', value: '8%'});

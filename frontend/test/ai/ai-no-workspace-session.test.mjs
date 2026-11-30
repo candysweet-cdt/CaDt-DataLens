@@ -12,8 +12,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const scope = read('../../src/ai/session/ai-session-scope.js');
 const panel = read('../../src/ai/ai-panel.js');
 const store = read('../../src/ai/session/ai-session-store.js');
-const fork = read('../../src/ai/session/ai-session-fork.js');
-const sidechat = read('../../src/ai/chat/ai-sidechat.js');
+const fork = read('../../src/ai/session/ai-session-fork.ts');
+const sidechat = read('../../src/ai/chat/ai-sidechat.ts');
 const systemCtx = read('../../src/ai/core/ai-system-context.js');
 
 function sliceFunction(source, marker, nextMarker = '\n    function ') {

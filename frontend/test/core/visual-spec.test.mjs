@@ -11,7 +11,7 @@ import {
     mermaidThemeIdFor,
     resolveThemeColors,
     svgSanitizeConfig,
-} from '../../src/core/visual-spec.js';
+} from '../../src/core/visual-spec.ts';
 
 test('SHADOW_STYLE 与历史字符串逐字节一致（阶段 1 纯重构红线）', () => {
     assert.equal(SHADOW_STYLE, [

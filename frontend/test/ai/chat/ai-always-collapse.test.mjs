@@ -14,7 +14,7 @@ import {
     answerThinkingDefaultCollapsed,
     processThinkingDefaultCollapsed,
     shouldEnsureBody,
-} from '../../../src/ai/chat/ai-always-collapse.js';
+} from '../../../src/ai/chat/ai-always-collapse.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');

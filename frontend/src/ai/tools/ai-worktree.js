@@ -4,8 +4,8 @@
 // 一会话一个（独占）；回灌 = Go 导出 diff → PatchSave(主根) → patch 审批卡（全档必弹）→ 应用；
 // 丢弃 = worktree remove --force + 删隔离分支。路径一律显式长路径，不做前缀注入。
 import {aiTextOf} from '../core/ai-constants.js';
-import {iconSvg} from '../../core/icons.js';
-import {legacyPathKey} from '../../core/path-key.js';
+import {iconSvg} from '../../core/icons.ts';
+import {legacyPathKey} from '../../core/path-key.ts';
 
 export const WORKTREE_REL_DIR = '.cadt/worktree';
 // 补丁超过此长度拒绝导出（与 propose_patch 的传输上限一致，防一次导出撑爆上下文）

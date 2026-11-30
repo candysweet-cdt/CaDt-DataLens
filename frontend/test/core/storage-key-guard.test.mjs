@@ -17,11 +17,11 @@ import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {dirname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import * as registry from '../../src/core/storage-keys.js';
+import * as registry from '../../src/core/storage-keys.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, '..', '..', 'src');
-const REGISTRY_FILE = join(SRC, 'core', 'storage-keys.js');
+const REGISTRY_FILE = join(SRC, 'core', 'storage-keys.ts');
 
 // 键名形态：两种历史风格都在用；新键写 `cadt.<域>.<名称>.v<版本>`。
 const KEY_PREFIX_RE = /^(cadt[.-]|datalens-)/;

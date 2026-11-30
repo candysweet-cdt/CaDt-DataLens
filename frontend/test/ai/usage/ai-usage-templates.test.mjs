@@ -14,7 +14,7 @@ import {
     USAGE_TEMPLATE_KEYS,
     renderUsageVars,
     usageTemplatePresetCode,
-} from '../../../src/ai/usage/ai-usage-templates.js';
+} from '../../../src/ai/usage/ai-usage-templates.ts';
 
 test('模板键与标签一一对应（标签非空且互异）', () => {
     const labels = USAGE_TEMPLATE_KEYS.map((key) => USAGE_TEMPLATE_LABELS[key]);

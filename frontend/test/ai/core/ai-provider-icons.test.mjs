@@ -10,7 +10,7 @@ import {
     providerIconSvg,
     providerIconTileHtml,
     resolveProviderIcon,
-} from '../../../src/ai/core/ai-provider-icons.js';
+} from '../../../src/ai/core/ai-provider-icons.ts';
 
 test('注册表：键唯一、viewBox 是 24 栅格、body 无危险内容', () => {
     const keys = Object.keys(PROVIDER_ICONS);

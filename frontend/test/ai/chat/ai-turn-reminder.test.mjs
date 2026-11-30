@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {wrapTurnReminder, splitTurnReminderPrefix, neutralizeTurnReminderText} from '../../../src/ai/chat/ai-turn-reminder.js';
+import {wrapTurnReminder, splitTurnReminderPrefix, neutralizeTurnReminderText} from '../../../src/ai/chat/ai-turn-reminder.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src');
 

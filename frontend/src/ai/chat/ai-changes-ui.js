@@ -3,7 +3,7 @@
 // 依赖（opts 常量、const Map、面板函数）均引用稳定，经 ctx 注入。
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.js';
 import {createFileIcon} from '../../core/fileicons.js';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 
 // 审阅 diff 块归一：GitDiffFor 的输出**不能整串 trim**——git 的空上下文行是「单个空格」
 // 的行，hunk 恰好以空上下文行结尾时（markdown 等文档极常见），整串 trim 会把它连同

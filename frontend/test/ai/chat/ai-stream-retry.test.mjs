@@ -6,8 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {AI_STREAM_RETRY_LIMIT, aiStreamRetryBudget, shouldAutoRetryStream} from '../../../src/ai/chat/ai-stream-retry.js';
-import {formatWaitDuration, friendlyRetryReason} from '../../../src/ai/tools/ai-terminal-tools.js';
+import {AI_STREAM_RETRY_LIMIT, aiStreamRetryBudget, shouldAutoRetryStream} from '../../../src/ai/chat/ai-stream-retry.ts';
+import {formatWaitDuration, friendlyRetryReason} from '../../../src/ai/tools/ai-terminal-tools.ts';
 
 const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
 

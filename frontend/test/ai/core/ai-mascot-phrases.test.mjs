@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {
     AI_MASCOT_PHRASES, AI_MASCOT_PHRASE_ROTATE_MS, MASCOT_PHRASE_PHASES,
     mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
-} from '../../../src/ai/core/ai-mascot-phrases.js';
+} from '../../../src/ai/core/ai-mascot-phrases.ts';
 
 test('文案池：七组各 6 条，首句跨组不重复，漫游中只在 wait 出现', () => {
     assert.deepEqual([...MASCOT_PHRASE_PHASES].sort(), ['approval', 'ask', 'env', 'talk', 'think', 'tool', 'wait']);
@@ -63,7 +63,7 @@ test('phrasesForPhase：未知阶段回落 wait', () => {
 
 test('接线：ai-panel.js 只从新模块取文案逻辑，不在本地重复定义且不写回 phaseAt', () => {
     const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    assert.match(src, /from '\.\/core\/ai-mascot-phrases\.js'/);
+    assert.match(src, /from '\.\/core\/ai-mascot-phrases\.ts'/);
     assert.doesNotMatch(src, /const AI_MASCOT_PHRASES\s*=/);
     assert.doesNotMatch(src, /AI_MASCOT_PHRASE_ROTATE_MS\s*=\s*30000/);
     assert.doesNotMatch(src, /dataset\.phaseAt/);

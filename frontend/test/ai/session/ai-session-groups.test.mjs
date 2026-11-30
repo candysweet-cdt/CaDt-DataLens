@@ -3,7 +3,7 @@
 // 重命名（近义名拒绝）、解散。创建/切换会话的状态机流程留守宿主，不在本文件。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAISessionGroups} from '../../../src/ai/session/ai-session-groups.js';
+import {createAISessionGroups} from '../../../src/ai/session/ai-session-groups.ts';
 
 function harness(sessions) {
     const log = [];

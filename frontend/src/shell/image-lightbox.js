@@ -1,5 +1,5 @@
-import {iconSvg} from '../core/icons.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {iconSvg} from '../core/icons.ts';
+import {overlayStack} from '../core/overlay-stack.ts';
 
 // 容器内图片查看层：铺满宿主容器（不越出该面板），把图片放大到整个内容区。
 // 关闭：Esc（全局弹层栈按层序退）/ 点击空白 / 右上角按钮；滚轮缩放、拖拽平移、双击在「适应区域」与 100% 间切换。

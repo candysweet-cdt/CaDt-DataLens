@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.js';
-import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.js';
+import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.ts';
 import {createAppStateActions} from '../../src/shell/app-action-context.js';
 
 const srcRoot = new URL('../../src/', import.meta.url);

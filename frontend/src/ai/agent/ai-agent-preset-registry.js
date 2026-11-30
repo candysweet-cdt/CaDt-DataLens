@@ -9,11 +9,11 @@
 // 注意（§10.4）：未传 preset 参数时用 host.default——这不是兼容层，默认 preset 是新模型的
 // 第一等公民，只是其能力面恰好等于现状默认派单。
 
-import {normalizeAgentPreset, PRESET_NAME_MAX} from './ai-agent-preset.js';
+import {normalizeAgentPreset, PRESET_NAME_MAX} from './ai-agent-preset.ts';
 import {AI_TOOL_DEFS} from '../tools/ai-tool-defs.js';
-import {legacyPathKey} from '../../core/path-key.js';
-import {kvGet, kvSet, kvRemove, kvKeysWithPrefix} from '../../core/kv-store.js';
-import {AI_AGENT_PRESET_GRANT_KEY_PREFIX} from '../../core/storage-keys.js';
+import {legacyPathKey} from '../../core/path-key.ts';
+import {kvGet, kvSet, kvRemove, kvKeysWithPrefix} from '../../core/kv-store.ts';
+import {AI_AGENT_PRESET_GRANT_KEY_PREFIX} from '../../core/storage-keys.ts';
 
 // 宿主内置 preset 的工具面三件套（§10.4）。只读面与现状 subToolsForScope 的静态白名单一致
 // （动态条件——视频能力 / 认知开关 / 后台 ask_user / 层级 spawn——由投影层按会话状态收窄，

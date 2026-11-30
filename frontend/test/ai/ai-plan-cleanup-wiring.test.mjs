@@ -71,7 +71,7 @@ test('openPlan：墓碑守卫在 status 分支之前（补写与预览都要拦�
 });
 
 test('面板 API 暴露 planCleanup（设置页经 deps 调进来）', () => {
-    assert.match(panel, /import \{createAIPlanCleanup\} from '\.\/session\/ai-plan-cleanup\.js';/);
+    assert.match(panel, /import \{createAIPlanCleanup\} from '\.\/session\/ai-plan-cleanup\.ts';/);
     assert.match(panel, /const planCleanupMod = createAIPlanCleanup\(\{/);
     assert.match(panel, /planCleanup: planCleanupMod,/);
 });

@@ -10,8 +10,8 @@ import {
     PERMISSION_VERSION, emptyPermissionRules, formatRuleLines,
     normalizeLocalClassifierStrictness, normalizePermissionRules, webRuleSubject,
     writeRuleSubject,
-} from './ai-permissions.js';
-import {describeSandboxGrant, sandboxHasResidue} from './ai-sandbox-grant.js';
+} from './ai-permissions.ts';
+import {describeSandboxGrant, sandboxHasResidue} from './ai-sandbox-grant.ts';
 import {createSwitch} from '../../core/form-controls.js';
 import {parseJson} from '../../core/json-safe.ts';
 // 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权

@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../src/shell/plugin-ctx.js';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../src/shell/plugin-ctx.ts';
 
 test('基座恒有 plugin / workspace / sessionId / origin 四个键', () => {
     const ctx = pluginCtxBase();

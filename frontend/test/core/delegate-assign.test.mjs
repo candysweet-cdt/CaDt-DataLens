@@ -22,9 +22,9 @@ const DELEGATE_FILES = [
     {file: 'writing/writing-ui.js', factoryVar: 'writingUI'},
     {file: 'editor/editor-groups.js', factoryVar: 'editorGroupsMod'},
     {file: 'bridge/bridge-ui.js', factoryVar: 'bridgeUI'},
-    {file: 'settings/settings-ui.js', factoryVar: 'settingsUI'},
+    {file: 'settings/settings-ui.ts', factoryVar: 'settingsUI'},
     {file: 'terminal/terminal-ui.js', factoryVar: 'terminalMod'},
-    {file: 'shell/titlebar-popovers.js', factoryVar: 'titlebarPopovers'},
+    {file: 'shell/titlebar-popovers.ts', factoryVar: 'titlebarPopovers'},
 ];
 
 function parseFactoryDeps(mainSrc) {

@@ -11,9 +11,9 @@ import {
 import {
     aiNowId,
 } from '../core/ai-constants.js';
-import {iconSvg} from '../../core/icons.js';
-import {overlayStack} from '../../core/overlay-stack.js';
-import {providerIconTileHtml} from '../core/ai-provider-icons.js';
+import {iconSvg} from '../../core/icons.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {usageCompactLine} from '../usage/ai-usage-quota.js';
 
 // ===== 模型设置入口 =====

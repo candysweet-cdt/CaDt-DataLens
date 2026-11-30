@@ -1,7 +1,7 @@
 // 主题注册表与插件重载生命周期护栏。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createThemeRegistry, themeRegistry} from '../../src/core/theme-registry.js';
+import {createThemeRegistry, themeRegistry} from '../../src/core/theme-registry.ts';
 import {initPluginRuntime, loadPlugins} from '../../src/shell/plugins.js';
 
 function fakeDocument() {

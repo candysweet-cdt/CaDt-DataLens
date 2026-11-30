@@ -20,7 +20,7 @@ import {
     policyDenyText,
 } from '../../../src/ai/security/permission-policy.js';
 import {AI_TOOL_CATALOG} from '../../../src/ai/tools/ai-tool-defs.js';
-import {decidePermission} from '../../../src/ai/security/ai-permissions.js';
+import {decidePermission} from '../../../src/ai/security/ai-permissions.ts';
 import {pluginInstallRoute, pluginUninstallRoute} from '../../../src/ai/security/ai-app-approval.js';
 
 const VERDICTS = new Set(['allow', 'ask', 'deny']);

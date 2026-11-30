@@ -2,7 +2,7 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移；
 // sessions 为重赋值 let 且模块内只读（经 getSessions()），stickBottom 经 setStickBottom 写。
 // 列表分组状态与搜索状态为域私有，随域迁入本模块。
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {renderEmptyState} from '../../core/empty-state.ts';
 import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.js';
 import {sessionActivityTs} from './ai-session-store.js';

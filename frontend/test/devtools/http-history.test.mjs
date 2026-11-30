@@ -15,7 +15,7 @@ import {
     togglePinned,
     removeEntry,
     clearHistory,
-} from '../../src/devtools/http/http-history.js';
+} from '../../src/devtools/http/http-history.ts';
 
 function config(overrides = {}) {
     return {

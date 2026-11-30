@@ -6,8 +6,8 @@
 // 引用与事件绑定（本模块 els、ai-mcp-settings 的 el）跨开关标签页始终有效。
 // 配置读写走 Go（WebToolsConfigGet / Save / ClearKey）。
 import {createInput, createSelect, createSwitch} from '../core/form-controls.js';
-import {copyTextToClipboard} from '../core/clipboard.js';
-import {pageHeader, statusBadge, stateBlock} from '../app-pages/ui-kit.js';
+import {copyTextToClipboard} from '../core/clipboard.ts';
+import {pageHeader, statusBadge, stateBlock} from '../app-pages/ui-kit.ts';
 import {
     DEFAULT_PROVIDER_BASE_URL,
     EXTERNAL_CAPABILITIES,

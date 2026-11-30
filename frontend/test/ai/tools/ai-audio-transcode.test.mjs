@@ -1,7 +1,7 @@
 // ai-audio-transcode 测试：WAV 头字段、声道交错、采样裁剪与直传扩展名判定。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {encodeWav16, isDirectAsrPath} from '../../../src/ai/tools/ai-audio-transcode.js';
+import {encodeWav16, isDirectAsrPath} from '../../../src/ai/tools/ai-audio-transcode.ts';
 
 const readString = (view, offset, length) => {
     let out = '';

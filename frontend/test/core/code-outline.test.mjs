@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../../src/core/code-outline.js';
+import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../../src/core/code-outline.ts';
 
 test('detectLanguage：按扩展名识别，未知回退 plaintext', () => {
     assert.equal(detectLanguage('a.go').id, 'go');

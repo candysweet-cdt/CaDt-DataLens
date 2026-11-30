@@ -19,7 +19,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {subSandboxPolicy} from '../../src/ai/agent/ai-subagents.js';
-import {describeSandboxGrant, sandboxHasResidue, sandboxModeLabel} from '../../src/ai/security/ai-sandbox-grant.js';
+import {describeSandboxGrant, sandboxHasResidue, sandboxModeLabel} from '../../src/ai/security/ai-sandbox-grant.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 

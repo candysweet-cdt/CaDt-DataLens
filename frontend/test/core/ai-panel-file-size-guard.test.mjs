@@ -108,23 +108,23 @@ test('ai-panel.js 行数只减不增', () => {
 test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 声明锚定，排除注释）', () => {
     const movedOut = [
         // phase4 P3：内容视图切换（会话 | 群聊）的 5 状态 + 4 函数
-        ['applyPanelViewDom', 'ai/group/ai-group-bridge.js'],
-        ['notifyPanelView', 'ai/group/ai-group-bridge.js'],
-        ['releaseGroupView', 'ai/group/ai-group-bridge.js'],
-        ['setPanelView', 'ai/group/ai-group-bridge.js'],
+        ['applyPanelViewDom', 'ai/group/ai-group-bridge.ts'],
+        ['notifyPanelView', 'ai/group/ai-group-bridge.ts'],
+        ['releaseGroupView', 'ai/group/ai-group-bridge.ts'],
+        ['setPanelView', 'ai/group/ai-group-bridge.ts'],
         // phase5 C1：用量渲染（额度胶囊 / 弹层 body 绘制）
-        ['paintUsageBody', 'ai/usage/ai-usage-render.js'],
-        ['usageItemVisual', 'ai/usage/ai-usage-render.js'],
-        ['formatCountCompact', 'ai/usage/ai-usage-render.js'],
+        ['paintUsageBody', 'ai/usage/ai-usage-render.ts'],
+        ['usageItemVisual', 'ai/usage/ai-usage-render.ts'],
+        ['formatCountCompact', 'ai/usage/ai-usage-render.ts'],
         // phase5 C2：delete_path 清单解析 + 审批卡组装（闸门执行体 applyDelete 留守）
-        ['resolveDeleteEntry', 'ai/tools/ai-delete-path.js'],
-        ['requestDeleteApproval', 'ai/tools/ai-delete-path.js'],
+        ['resolveDeleteEntry', 'ai/tools/ai-delete-path.ts'],
+        ['requestDeleteApproval', 'ai/tools/ai-delete-path.ts'],
         // phase5 C3：会话沙盒根缓存 + 分组簿记（创建/切换会话状态机流程留守）
-        ['sessionBackingWorkspace', 'ai/session/ai-backing-workspace.js'],
-        ['setSessionGroup', 'ai/session/ai-session-groups.js'],
-        ['sessionsOfGroup', 'ai/session/ai-session-groups.js'],
-        ['renameSessionGroup', 'ai/session/ai-session-groups.js'],
-        ['dissolveSessionGroup', 'ai/session/ai-session-groups.js'],
+        ['sessionBackingWorkspace', 'ai/session/ai-backing-workspace.ts'],
+        ['setSessionGroup', 'ai/session/ai-session-groups.ts'],
+        ['sessionsOfGroup', 'ai/session/ai-session-groups.ts'],
+        ['renameSessionGroup', 'ai/session/ai-session-groups.ts'],
+        ['dissolveSessionGroup', 'ai/session/ai-session-groups.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     const offenders = movedOut

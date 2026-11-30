@@ -2,7 +2,7 @@
 // 搜索结果分组渲染与会话 JSONL 摘要。工具执行在 ai-panel.js，这里只做无副作用整形，
 // 配套测试见 ai-session-tools.test.mjs。
 import {replaySessionLog, textOf} from './ai-session-store.js';
-import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.js';
+import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 
 // 单次 session_read 的输出预算：总字符上限与单条消息截断长度（跨会话上下文，宁可少给不要灌满）
 export const AI_SESSION_DIGEST_MAX_CHARS = 8000;

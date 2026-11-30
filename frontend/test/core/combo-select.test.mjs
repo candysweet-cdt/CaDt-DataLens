@@ -3,7 +3,7 @@
 // style / classList / remove 后整条链路可走通：聚焦开面板 → 输入过滤 → 点候选选中关面板。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterComboItems, createComboSelect} from '../../src/core/combo-select.js';
+import {filterComboItems, createComboSelect} from '../../src/core/combo-select.ts';
 
 function fakeEl(tag) {
     const el = {

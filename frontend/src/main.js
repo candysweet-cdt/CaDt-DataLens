@@ -4,53 +4,53 @@ import './reading.css';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/formats.js';
-import {MD_PREVIEW_WIDTH_OPTIONS, normalizeMdPreviewWidth} from './core/md-preview-width.js';
+import {MD_PREVIEW_WIDTH_OPTIONS, normalizeMdPreviewWidth} from './core/md-preview-width.ts';
 import {installTooltip, setTooltipActionHandler} from './core/tooltip.js';
 import {createExplorer} from './explorer/explorer.js';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure.js';
 import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './shell/contextmenu.js';
 import {bindEditableContextMenuFallback} from './shell/edit-menu.js';
-import {copyImageBlobToClipboard} from './core/image-clipboard.js';
-import {copyTextToClipboard} from './core/clipboard.js';
-import {kvGetJson} from './core/kv-store.js';
-import {pathKey} from './core/event-scope.js';
-import {SETTINGS_KEY} from './core/storage-keys.js';
+import {copyImageBlobToClipboard} from './core/image-clipboard.ts';
+import {copyTextToClipboard} from './core/clipboard.ts';
+import {kvGetJson} from './core/kv-store.ts';
+import {pathKey} from './core/event-scope.ts';
+import {SETTINGS_KEY} from './core/storage-keys.ts';
 import {prepareImagePayload} from './ai/tools/ai-image-encode.js';
-import {normalizeTermText} from './ai/tools/ai-terminal-tools.js';
+import {normalizeTermText} from './ai/tools/ai-terminal-tools.ts';
 import {createAICognitionPage} from './ai/settings/ai-cognition-page.js';
-import {createAppPagesNav} from './app-pages/app-pages-nav.js';
+import {createAppPagesNav} from './app-pages/app-pages-nav.ts';
 import {pickPreviewKind} from './editor/preview-window-view.js';
 import {createAuxWindowModes} from './shell/aux-window-modes.js';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from './core/code-shot.js';
 import {createDebugConsole} from './terminal/debugconsole.js';
-import {createActivityLog} from './core/activity-log.js';
+import {createActivityLog} from './core/activity-log.ts';
 import {createDbUi} from './db/db-ui.js';
 import {createMavenPanel} from './maven/maven-panel.js';
 import {createDbTableTabView, createDbConsoleTabView, createDbRedisKeyTabView} from './db/db-tab-views.js';
-import {devtoolsPageMounters} from './devtools/mounters.js';
-import {configureDbSessions} from './db/db-sessions.js';
+import {devtoolsPageMounters} from './devtools/mounters.ts';
+import {configureDbSessions} from './db/db-sessions.ts';
 import {createDbAppActions} from './db/db-app-actions.js';
-import {iconSvg, renderMenuIcon} from './core/icons.js';
+import {iconSvg, renderMenuIcon} from './core/icons.ts';
 import {createPalette} from './shell/palette.js';
 import {createAIPanel} from './ai/ai-panel.js';
 import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.js';
-import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.js';
+import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.ts';
 import {createReadingMode} from './reading/reading.js';
-import {repairJson} from './core/jsonrepair.js';
+import {repairJson} from './core/jsonrepair.ts';
 import {fileIconSpec} from './core/fileicons.js';
-import {themeRegistry} from './core/theme-registry.js';
+import {themeRegistry} from './core/theme-registry.ts';
 import {BUILTIN_FILE_TYPES, defaultNewFileMenu, fileTypeMenuItem, normalizeNewFileMenu} from './explorer/new-file-menu.js';
 import {RECIPES, activeRunConfig, extOf, SELF_TEST} from './terminal/run.js';
 import {queryJsonPath} from './core/jsonpath.js';
-import {unifiedDiff} from './core/diff.js';
-import {validateJsonSchema} from './core/jsonschema.js';
+import {unifiedDiff} from './core/diff.ts';
+import {validateJsonSchema} from './core/jsonschema.ts';
 import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './shell/plugins.js';
-import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './shell/plugin-commands-model.js';
+import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './shell/plugin-commands-model.ts';
 import * as pluginToolsMod from './shell/plugin-tools.js';
 import {createServiceWriteAttribution} from './shell/plugin-services.js';
 import * as pluginHostWiring from './shell/plugin-host-wiring.js';
 import {createPluginImporter} from './shell/plugin-importer.js';
-import {createPluginCommandHost} from './shell/plugin-command-host.js';
+import {createPluginCommandHost} from './shell/plugin-command-host.ts';
 import {createMarkdownRenderer} from './core/markdown.js';
 import {
     showPatchView, hidePatchView, disposePatchView, refreshPatchView,
@@ -67,23 +67,23 @@ import {createAIGroupSidebar} from './ai/group/ai-group-sidebar.js';
 import {createAIGroupView} from './ai/group/ai-group-view.js';
 import {createAIGroupMemberView} from './ai/group/ai-group-member-view.js';
 // app_control 代建智能体 / 群聊：数据层纯函数（模型清单/关键词解析/校验/群草稿）+ 唯一 id 生成
-import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.js';
+import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.ts';
 import {buildGroupDraft} from './ai/group/ai-group-model.js';
 import {isOfficialPluginSource, pluginInstallRoute, pluginUninstallRoute} from './ai/security/ai-app-approval.js';
 import {buildActionApprovalSpec} from './ai/security/ai-action-specs.js';
 import {
     applySettingsValue, buildSettingsTree, coerceSettingsValue,
     describeSettingsInput, describeSettingsValue, findSettingsRow, settingsRowSnapshot,
-} from './settings/settings-tree.js';
+} from './settings/settings-tree.ts';
 import {aiNowId} from './ai/core/ai-constants.js';
 import {createCursorThemes} from './shell/cursor-themes.js';
 import {createTerminalUI} from './terminal/terminal-ui.js';
-import {createFormatConvert} from './editor/format-convert.js';
-import {createUpdateCheck} from './shell/update-check.js';
+import {createFormatConvert} from './editor/format-convert.ts';
+import {createUpdateCheck} from './shell/update-check.ts';
 import {createAppLinks} from './shell/app-links.js';
-import {createPropertiesUI} from './shell/properties-ui.js';
+import {createPropertiesUI} from './shell/properties-ui.ts';
 import {createSessionRestore} from './shell/session-restore.js';
-import {createNamedSessionStore} from './shell/named-session-store.js';
+import {createNamedSessionStore} from './shell/named-session-store.ts';
 import {createNamedSessions} from './shell/named-sessions.js';
 import {createNamedSessionUI} from './shell/named-session-ui.js';
 import {createBrowserTabRestore} from './shell/browser-tab-restore.js';
@@ -96,21 +96,21 @@ import {createQuickSwitch} from './shell/quick-switch.js';
 import {createSchemaPanel} from './editor/schema-panel.js';
 import {createDiffDialog} from './editor/diff-dialog.js';
 import {createJsonQuery} from './editor/json-query.js';
-import {createGlobalSearch} from './explorer/global-search.js';
-import {createShiftDoubleTap} from './core/shift-double-tap.js';
-import {keymap, comboSpecFromText} from './core/keymap.js';
-import {DOUBLE_SHIFT, DEFAULT_KEY_STYLE, isValidKeyStyleId, getShortcut} from './core/keybindings.js';
-import {createEditorKeybindings} from './editor/editor-keybindings.js';
+import {createGlobalSearch} from './explorer/global-search.ts';
+import {createShiftDoubleTap} from './core/shift-double-tap.ts';
+import {keymap, comboSpecFromText} from './core/keymap.ts';
+import {DOUBLE_SHIFT, DEFAULT_KEY_STYLE, isValidKeyStyleId, getShortcut} from './core/keybindings.ts';
+import {createEditorKeybindings} from './editor/editor-keybindings.ts';
 import {refreshCompletionSettings} from './editor/editor-completion.js';
 import {createMessageCenter} from './shell/message-center.js';
-import {createFailureNotifier} from './shell/failure-notifier.js';
+import {createFailureNotifier} from './shell/failure-notifier.ts';
 import {createFindBar} from './editor/find-bar.js';
 import {createActivityPane} from './settings/activity-pane.js';
 import {createSettingsPanePatches} from './settings/settings-pane-patches.js';
 import {createSettingsPaneStorage} from './settings/settings-pane-storage.js';
 import {createSettingsPaneUsageStats} from './settings/settings-pane-usage-stats.js';
-import {mountOrchestrationSettings} from './settings/settings-pane-orchestration.js';
-import {createSettingsPaneAppPages} from './settings/settings-pane-app-pages.js';
+import {mountOrchestrationSettings} from './settings/settings-pane-orchestration.ts';
+import {createSettingsPaneAppPages} from './settings/settings-pane-app-pages.ts';
 import {createSettingsPaneWipeguard} from './settings/settings-pane-wipeguard.js';
 import {createSettingsPanePlanCleanup} from './settings/settings-pane-plan-cleanup.js';
 import {createSettingsPaneNewFileMenu} from './settings/settings-pane-new-file-menu.js';
@@ -118,42 +118,42 @@ import {createSettingsPaneLifecycle} from './settings/settings-pane-lifecycle.js
 import {createLifecycleHooks} from './shell/lifecycle-hooks.js';
 import {analyzeDangerousCommand} from './ai/security/ai-command-rules.js';
 // 「计划文件」区块的纯函数（解析 / 分类 / 总量）从这里注入 settings 域：settings 不 import ai 域
-import * as planCleanupCore from './ai/core/plan-cleanup.js';
-import {createStorageAutoClean} from './settings/storage-autoclean.js';
+import * as planCleanupCore from './ai/core/plan-cleanup.ts';
+import {createStorageAutoClean} from './settings/storage-autoclean.ts';
 import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.js';
 import {createMenuBar} from './shell/menu-bar.js';
-import {createModeSwitch} from './shell/mode-switch.js';
-import {createTitlebarPopovers} from './shell/titlebar-popovers.js';
-import {createSettingsUI} from './settings/settings-ui.js';
-import {CODE_STYLE_AUTO, migrateLegacyTheme} from './settings/code-styles.js';
+import {createModeSwitch} from './shell/mode-switch.ts';
+import {createTitlebarPopovers} from './shell/titlebar-popovers.ts';
+import {createSettingsUI} from './settings/settings-ui.ts';
+import {CODE_STYLE_AUTO, migrateLegacyTheme} from './settings/code-styles.ts';
 import {createWritingUI} from './writing/writing-ui.js';
 import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgentPresets, countPresetGrantsByOwner, revokePresetGrantsByOwner} from './ai/agent/ai-agent-preset-registry.js';
 import {createStructurePanelController} from './editor/structure-panel.js';
 import {createEditorMenus} from './editor/editor-menus.js';
-import {createJsonPathCopy} from './editor/json-path-copy.js';
-import {createNavHistory} from './editor/nav-history.js';
-import {createBatchConvert} from './editor/batch-convert.js';
+import {createJsonPathCopy} from './editor/json-path-copy.ts';
+import {createNavHistory} from './editor/nav-history.ts';
+import {createBatchConvert} from './editor/batch-convert.ts';
 import {createExplorerOps} from './explorer/explorer-ops.js';
 import {createEditorGroups} from './editor/editor-groups.js';
-import {bookmarkOverview, formatBookmarkListText} from './editor/bookmark-list.js';
-import {createBookmarkActions} from './editor/bookmark-actions.js';
-import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/readonly.js';
-import {listScratchDrafts, isScratchPath, normalizeScratchExt, scratchDir} from './core/scratch.js';
-import {tabKindOf} from './core/tab-kinds.js';
-import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.js';
-import {overlayStack} from './core/overlay-stack.js';
-import {createDialogDrag} from './core/dialog-drag.js';
-import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core/wails-runtime.js';
+import {bookmarkOverview, formatBookmarkListText} from './editor/bookmark-list.ts';
+import {createBookmarkActions} from './editor/bookmark-actions.ts';
+import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/readonly.ts';
+import {listScratchDrafts, isScratchPath, normalizeScratchExt, scratchDir} from './core/scratch.ts';
+import {tabKindOf} from './core/tab-kinds.ts';
+import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.ts';
+import {overlayStack} from './core/overlay-stack.ts';
+import {createDialogDrag} from './core/dialog-drag.ts';
+import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core/wails-runtime.ts';
 import {createAppEventBridge, setAppEventBridge} from './core/app-events.js';
-import {isMultiWorkspace, configureMultiProbe} from './core/root-scope.js';
-import {createWorkspaceHiddenCtl} from './shell/workspace-hidden-ctl.js';
-import {createAiSessionFocus} from './shell/ai-session-focus.js';
-import {createViewRoot} from './shell/view-root.js';
-import {createWipeguardRoots} from './shell/wipeguard-roots.js';
+import {isMultiWorkspace, configureMultiProbe} from './core/root-scope.ts';
+import {createWorkspaceHiddenCtl} from './shell/workspace-hidden-ctl.ts';
+import {createAiSessionFocus} from './shell/ai-session-focus.ts';
+import {createViewRoot} from './shell/view-root.ts';
+import {createWipeguardRoots} from './shell/wipeguard-roots.ts';
 import {createAppActionContext, APP_ACTIONS, createAppStateActions} from './shell/app-action-context.js';
-import {createAIToolRegistry, forwardEntries} from './ai/tools/ai-tool-registry.js';
+import {createAIToolRegistry, forwardEntries} from './ai/tools/ai-tool-registry.ts';
 import {createGenModelAppActions} from './ai/gen/ai-gen-model.js';
-import {createSessionAppActions} from './ai/session/ai-session-app-actions.js';
+import {createSessionAppActions} from './ai/session/ai-session-app-actions.ts';
 
 // 「当前是否多工作区窗口」的唯一判定注入点（core/root-scope.js 消费）。
 // 全应用只有这里读 window.__harnessWindow 的**值**（其余地方一律 isMultiWorkspace()）。
@@ -1965,7 +1965,7 @@ const defaultSettings = {
     theme: 'dark',
     codeStyle: CODE_STYLE_AUTO,
     iconTheme: 'opensource',
-    // 快捷键风格（candysweet / jetbrains / vscode）：键位单一来源在 core/keybindings.js，
+    // 快捷键风格（candysweet / jetbrains / vscode）：键位单一来源在 core/keybindings.ts，
     // 运行时索引在 core/keymap.js；切换立即生效。
     keyStyle: DEFAULT_KEY_STYLE,
     uiFont: 'inter',
@@ -7067,7 +7067,7 @@ window.addEventListener('keydown', (e) => {
     }
     // 快捷键风格查表：事件归一化成 'Ctrl+Shift+P' 这样的组合串，再按当前风格命中动作。
     // 风格（settings.keyStyle）切换后索引重建，这里立即按新风格生效；
-    // 键位单一来源在 core/keybindings.js，与设置页文案同源。
+    // 键位单一来源在 core/keybindings.ts，与设置页文案同源。
     const kb = keymap.combo(e);
     if (keymap.is(kb, 'view.quickSwitch')) {
         if (isDialogOpen()) return;

@@ -1,6 +1,6 @@
 import {el} from '../core/dom.ts';
-import {iconSvg} from '../core/icons.js';
-import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.js';
+import {iconSvg} from '../core/icons.ts';
+import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.ts';
 import {renderEmptyState} from '../core/empty-state.ts';
 
 // 局部键 → 注册表键（原散落 SVG 已收编 core/icons.js）；svg 尺寸由 .sb-chev/.sb-icon/.sb-tool 的 CSS 规则统一
@@ -66,8 +66,8 @@ export function isMissingDirError(message) {
 }
 
 import {createFileIcon} from '../core/fileicons.js';
-import {createExplorerList} from './explorer-list.js';
-import {legacyPathKey} from '../core/path-key.js';
+import {createExplorerList} from './explorer-list.ts';
+import {legacyPathKey} from '../core/path-key.ts';
 
 function compareEntries(a, b) {
     if (!!a.isDir !== !!b.isDir) return a.isDir ? -1 : 1;

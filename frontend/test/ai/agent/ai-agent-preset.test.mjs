@@ -6,7 +6,7 @@ import {
     presetPromptSections,
     createAgentScope,
     PRESET_TOOLS_MAX,
-} from '../../../src/ai/agent/ai-agent-preset.js';
+} from '../../../src/ai/agent/ai-agent-preset.ts';
 
 test('normalizeAgentPreset：声明决定 persona / 工具集 / 提示片段 / realm / 变量', () => {
     const p = normalizeAgentPreset({

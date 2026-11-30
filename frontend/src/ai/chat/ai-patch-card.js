@@ -2,7 +2,7 @@
 // 从 ai-takeover.js 拆出（frontend-split-phase3 A2，同域兄弟模块）；ctx 与宿主同源，
 // 宿主分发器 updateComposerTakeover 经 extras 注入（构造期分发器未定义，惰性箭头延迟解析）。
 // 函数体逐字搬移；el0 随唯一消费域迁入本模块。
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {aiNowId} from '../core/ai-constants.js';
 
 export function createAIPatchCard(ctx, extras) {

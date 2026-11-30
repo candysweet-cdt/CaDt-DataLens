@@ -13,7 +13,7 @@ import {
     USAGE_TEMPLATE_KEYS,
     USAGE_TEMPLATE_LABELS,
     usageTemplatePresetCode,
-} from './ai-usage-templates.js';
+} from './ai-usage-templates.ts';
 
 // 用量配置草稿（normalizeUsageConfig 产物，边界数据，字段按本模块读写收窄）。
 interface UsageDraft {

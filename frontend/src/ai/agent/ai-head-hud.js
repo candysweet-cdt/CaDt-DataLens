@@ -2,8 +2,8 @@
 // 从 ai-subagents.js 拆出（frontend-split-phase3 A4b，同域兄弟模块）；ctx 与宿主同源，
 // 运行态注册表（const Map 活引用）与运行时动作 / 详情视图入口经 extras 注入。函数体逐字搬移。
 // 构造期即绑定 chip 点击 / 面板点击关弹层 / 标题行 ResizeObserver（时机与拆分前一致）。
-import {iconSvg} from '../../core/icons.js';
-import {sandboxModeLabel} from '../security/ai-sandbox-grant.js';
+import {iconSvg} from '../../core/icons.ts';
+import {sandboxModeLabel} from '../security/ai-sandbox-grant.ts';
 import {buildAgentTree, flattenAgentTree} from './ai-agent-tree.ts';
 import {agentLevelText} from '../group/ai-team-model.js';
 

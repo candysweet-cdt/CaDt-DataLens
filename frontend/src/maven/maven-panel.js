@@ -2,9 +2,9 @@
 // + 一键执行 + 任意 goal 弹窗 + 执行开关。纯函数在 maven-model.js；pom 结构来自 Go 的
 // MavenProjectInfo，数据命令经 MavenData（原始文本，前端解析）；执行走运行通道 runCommand。
 
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {createSwitch, createInput} from '../core/form-controls.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 import {
     MAVEN_LIFECYCLE,
     MAVEN_FLAG_DEFS,

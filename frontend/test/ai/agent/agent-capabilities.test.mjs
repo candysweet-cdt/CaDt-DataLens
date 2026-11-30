@@ -32,7 +32,7 @@ import {
     HOST_PRESET_READ_ONLY,
     HOST_PRESET_FULL_WRITE,
 } from '../../../src/ai/agent/ai-agent-preset-registry.js';
-import {normalizeAgentPreset} from '../../../src/ai/agent/ai-agent-preset.js';
+import {normalizeAgentPreset} from '../../../src/ai/agent/ai-agent-preset.ts';
 
 // 已知工具全集（真实工具表）：未知名拒绝的判定来源
 const KNOWN = knownAgentToolNames();

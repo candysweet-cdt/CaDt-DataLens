@@ -9,7 +9,7 @@
 // 密码只在动作参数里出现一次：DPAPI 加密落库后不再回传（返回值不含任何凭据）；
 // 工作区清单走 db-registry.js 的纯函数（与侧栏同一套语义）。
 
-import {removeAllWorkspaceDbRefs, syncWorkspaceDbRef} from './db-registry.js';
+import {removeAllWorkspaceDbRefs, syncWorkspaceDbRef} from './db-registry.ts';
 import {buildActionApprovalSpec} from '../ai/security/ai-action-specs.js';
 
 export function createDbAppActions(deps) {

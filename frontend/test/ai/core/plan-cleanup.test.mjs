@@ -11,7 +11,7 @@ import {
     planCleanupTotals,
     planSlugIndex,
     shouldBlockPlanOpen,
-} from '../../../src/ai/core/plan-cleanup.js';
+} from '../../../src/ai/core/plan-cleanup.ts';
 import {planFileRelPath} from '../../../src/ai/core/ai-plan-file.js';
 
 const DAY = 24 * 60 * 60 * 1000;

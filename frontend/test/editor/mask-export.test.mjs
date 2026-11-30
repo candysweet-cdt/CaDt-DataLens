@@ -13,7 +13,7 @@ import {
     ruleSlotFor,
     loadSavedRules,
     saveRules,
-} from '../../src/editor/mask-export.js';
+} from '../../src/editor/mask-export.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -167,7 +167,7 @@ test('接线：菜单项 + 对话框进 overlay-stack + 工厂控件 + 副本红
     assert.match(csv, /loadSavedRules\(slot\)/);
     assert.match(csv, /saveRules\(slot, applied\)/);
     // storage-keys 已登记
-    assert.match(read('src/core/storage-keys.js'), /export const MASK_RULES_KEY = 'cadt\.mask\.rules\.v1';/);
+    assert.match(read('src/core/storage-keys.ts'), /export const MASK_RULES_KEY = 'cadt\.mask\.rules\.v1';/);
 });
 
 test('样式已落 style.css', () => {

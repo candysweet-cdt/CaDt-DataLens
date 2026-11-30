@@ -5,9 +5,9 @@
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，
 // 另接内部函数 markDocDirty / updateStatus 的转发箭头。
 import {isDocReadOnly} from '../core/readonly.ts';
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 import {createSelect, createInput} from '../core/form-controls.js';
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {
     MASK_RULES,
     maskTable,
@@ -15,7 +15,7 @@ import {
     ruleSlotFor,
     loadSavedRules,
     saveRules,
-} from './mask-export.js';
+} from './mask-export.ts';
 
 // ===== CSV 视图服务入口 =====
 export function createEditorCsvView(deps) {

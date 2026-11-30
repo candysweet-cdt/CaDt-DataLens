@@ -3,9 +3,9 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {defaultMediaMode} from '../core/formats.js';
-import {kvGetJson, kvRemove, kvSetJson} from '../core/kv-store.js';
+import {kvGetJson, kvRemove, kvSetJson} from '../core/kv-store.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
-import {WORKSPACE_SESSIONS_KEY, windowSessionKeyOf} from '../core/storage-keys.js';
+import {WORKSPACE_SESSIONS_KEY, windowSessionKeyOf} from '../core/storage-keys.ts';
 
 
 export function createSessionRestore(deps) {

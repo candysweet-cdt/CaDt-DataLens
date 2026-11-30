@@ -1,6 +1,6 @@
 // ai-constants.js：从 ai-panel.js 拆出的常量与纯辅助函数（无状态、无副作用）。
 // 消息/存储键、容量上限、工具白名单、时间与字数估算、图片元数据等。
-import {VISUAL_RULES} from '../../core/visual-spec.js';
+import {VISUAL_RULES} from '../../core/visual-spec.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {newId} from '../../core/id.ts';
 import {
@@ -10,7 +10,7 @@ import {
     AI_CONFIG_MODE_KEY,
     AI_SESSION_MIGRATED_AT_KEY,
     AI_SESSION_MIGRATED_IDS_KEY,
-} from '../../core/storage-keys.js';
+} from '../../core/storage-keys.ts';
 
 // 存储键名统一定义在 core/storage-keys.js（这里转出，保持既有 import 面不变）。
 export {

@@ -1,10 +1,10 @@
 // ai-agent-view.js：子代理详情视图（内容区标签页 / 悬浮窗覆盖层的正文渲染与输入行）。
 // 从 ai-subagents.js 拆出（frontend-split-phase3 A4a，同域兄弟模块）；ctx 与宿主同源，
 // 块模型纯函数与运行态注册表（const Map 活引用）、运行时动作经 extras 注入。函数体逐字搬移。
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {createTextarea} from '../../core/form-controls.js';
 import {agentLevelText} from '../group/ai-team-model.js';
-import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.js';
+import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 
 export function createAIAgentView(ctx, extras) {
     const el = ctx.el;

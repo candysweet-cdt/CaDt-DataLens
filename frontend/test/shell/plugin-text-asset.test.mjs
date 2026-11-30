@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeDataUrl, dataUrlToText, MAX_TEXT_ASSET_BYTES} from '../../src/shell/plugin-text-asset.js';
+import {decodeDataUrl, dataUrlToText, MAX_TEXT_ASSET_BYTES} from '../../src/shell/plugin-text-asset.ts';
 
 // 用 TextEncoder + btoa 造 Go 侧同款 data URL（UTF-8 安全 base64）
 function dataUrl(text, mime = 'text/markdown') {

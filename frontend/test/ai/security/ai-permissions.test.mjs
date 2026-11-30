@@ -19,7 +19,7 @@ import {
     scopeUpgradedToFull,
     webRuleSubject,
     writeRuleSubject,
-} from '../../../src/ai/security/ai-permissions.js';
+} from '../../../src/ai/security/ai-permissions.ts';
 
 test('规则文件归一：忽略非法条目并按 kind/behavior 收敛', () => {
     const rules = normalizePermissionRules({

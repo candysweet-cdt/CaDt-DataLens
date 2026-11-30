@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve} from 'node:path';
-import {registerPluginSkill, clearPluginSkills, getPluginSkillList} from '../../src/shell/plugin-skills.js';
+import {registerPluginSkill, clearPluginSkills, getPluginSkillList} from '../../src/shell/plugin-skills.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const panelSrc = readFileSync(resolve(here, '../../src/ai/ai-panel.js'), 'utf8');

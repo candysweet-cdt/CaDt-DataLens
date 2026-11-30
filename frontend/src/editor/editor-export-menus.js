@@ -6,9 +6,9 @@
 // renderMarkdownPreview（分屏预览域）与核心函数 updateStatus / closeDocsWithConfirm /
 // requestCloseDoc / showPathInFolder / openWithDefaultApp / reopenClosedTab / groupDocs / groupOfDoc 的转发箭头。
 import DOMPurify from 'dompurify';
-import {copyImageBlobToClipboard} from '../core/image-clipboard.js';
-import {iconSvg} from '../core/icons.js';
-import {MD_PREVIEW_WIDTH_OPTIONS} from '../core/md-preview-width.js';
+import {copyImageBlobToClipboard} from '../core/image-clipboard.ts';
+import {iconSvg} from '../core/icons.ts';
+import {MD_PREVIEW_WIDTH_OPTIONS} from '../core/md-preview-width.ts';
 import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 
 export function createEditorExportMenus(deps) {

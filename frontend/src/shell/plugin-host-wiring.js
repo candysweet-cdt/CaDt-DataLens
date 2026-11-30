@@ -1,14 +1,14 @@
 // plugin-host-wiring.js：插件平台扩展在宿主侧的统一接线（供 main.js 一次调用）。
 // 目的：把 8 个新接口的「import + deps 注入 + 事件转发」集中到 shell 域，
 // 让组合根 main.js 只留一行 init，守住「只减不增」的行数基线。
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.js';
-import {registerContextProvider as regCtxProvider, clearContextProviders, removeContextProvidersByOwner} from './plugin-context-provider.js';
-import {registerPluginSkill, clearPluginSkills, removePluginSkillsByOwner} from './plugin-skills.js';
-import {registerPluginPage, clearPluginPages, pluginPagesAsAppPages, pluginPageMounters, getPluginPages, removePluginPagesByOwner} from './plugin-pages.js';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
+import {registerContextProvider as regCtxProvider, clearContextProviders, removeContextProvidersByOwner} from './plugin-context-provider.ts';
+import {registerPluginSkill, clearPluginSkills, removePluginSkillsByOwner} from './plugin-skills.ts';
+import {registerPluginPage, clearPluginPages, pluginPagesAsAppPages, pluginPageMounters, getPluginPages, removePluginPagesByOwner} from './plugin-pages.ts';
 import {registerFileDecorator as regFileDecorator, registerFileAction as regFileAction,
-    clearFileDecorators, clearFileActions, actionsFor, removeFileExtensionsByOwner} from './plugin-file-actions.js';
+    clearFileDecorators, clearFileActions, actionsFor, removeFileExtensionsByOwner} from './plugin-file-actions.ts';
 import {registerEditorDecoration as regEditorDecoration, registerInlineSuggestProvider as regInlineSuggest,
-    clearEditorDecorations, clearInlineSuggestProviders, removeEditorExtensionsByOwner} from './plugin-editor-extensions.js';
+    clearEditorDecorations, clearInlineSuggestProviders, removeEditorExtensionsByOwner} from './plugin-editor-extensions.ts';
 import {registerTaskProvider as regTaskProvider, registerProgressReporter as regProgressReporter,
     registerBackgroundJob as regBackgroundJob, registerWorkspaceInitializer as regWorkspaceInitializer,
     clearTaskProviders, clearProgressReporters, clearBackgroundJobs, clearWorkspaceInitializers,
@@ -78,12 +78,12 @@ export function revokePlatformOwner(pluginId) {
 }
 
 export {pluginPageMounters, actionsFor, emitEvent};
-export {initPluginPages} from './plugin-pages.js';
+export {initPluginPages} from './plugin-pages.ts';
 /** 插件页 id → mount 函数（loadPlugins 之后才注册，动态查）。 */
 export function pluginPageMountOf(id) {
     const p = getPluginPages().find((item) => item.id === id);
     return p ? p.mount : null;
 }
-export * as pluginSkillsMod from './plugin-skills.js';
+export * as pluginSkillsMod from './plugin-skills.ts';
 export * as pluginContextMod from './plugin-context.js';
-export * as pluginContextProviderMod from './plugin-context-provider.js';
+export * as pluginContextProviderMod from './plugin-context-provider.ts';

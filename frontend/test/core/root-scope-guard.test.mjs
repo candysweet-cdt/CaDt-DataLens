@@ -105,7 +105,7 @@ test('windowWorkspacePath 只用于窗口级语义', () => {
 });
 
 test('ai-git-ui 的根来自会话作用域，不是窗口绑定', () => {
-    const ui = readFileSync(join(srcRoot, 'ai/tools/ai-git-ui.js'), 'utf8');
+    const ui = readFileSync(join(srcRoot, 'ai/tools/ai-git-ui.ts'), 'utf8');
     assert.match(ui, /const scopeRoot = ctx\.scopeRoot;/, '参数名必须是 scopeRoot（自带语义，防误传窗口根）');
     assert.doesNotMatch(ui, /windowWorkspacePath/,
         'ai-git-ui 不能用窗口绑定根：多工作区下恒空 → 头部 Git 按钮永久隐藏（实测）');

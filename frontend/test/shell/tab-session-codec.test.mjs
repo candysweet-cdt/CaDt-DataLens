@@ -14,7 +14,7 @@ import {
     sessionPathKey,
     validateSnapshot,
 } from '../../src/shell/tab-session-codec.js';
-import {TAB_KINDS} from '../../src/core/tab-kinds.js';
+import {TAB_KINDS} from '../../src/core/tab-kinds.ts';
 
 function baseVirtualDoc(kind, marker, extra) {
     return {id: 'x-' + kind, path: null, name: kind, [marker]: 'key-' + kind, ...(extra || {})};

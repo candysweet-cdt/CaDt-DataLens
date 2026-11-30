@@ -1,12 +1,12 @@
 // ai-message-queue.js：AI 面板消息排队 / 插话 / 抢占（流式生成中 Enter 排队、Ctrl+Enter 插话、
 // Ctrl+Shift+Enter 抢占，结束后冲刷）。队列状态机是纯模型（createQueueModel），DOM 壳只做渲染与接线；
 // 方案见 docs/finished-plans/ai-turn-steering.md。
-import {iconSvg} from '../../core/icons.js';
-import {kvGetJson, kvRemove, kvSet} from '../../core/kv-store.js';
-import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.js';
+import {iconSvg} from '../../core/icons.ts';
+import {kvGetJson, kvRemove, kvSet} from '../../core/kv-store.ts';
+import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.ts';
 import {createSessionBusyProbe, canStartTurn} from '../session/ai-session-scope.js';
-import {AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.js';
-import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-layout-motion.js';
+import {AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts';
+import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-layout-motion.ts';
 
 // 队列条目 → startSessionTurn 的附件载荷：分组本体在 ai-quote.js 的 groupAttachmentsForTurn
 // （手动发送 / 排队冲刷 / 原地编辑三条路共用）。保留这个导出名给测试桩与旧调用方。

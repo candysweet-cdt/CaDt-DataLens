@@ -7,8 +7,8 @@
 // 纯函数无副作用：所有路径判定基于字符串规范化，Go 侧（WriteBoundaryCheck）才是权威判定，
 // 这里的 writableRoots 前缀比对只是「前端快筛」（§5.5 / §7）。
 
-import {PRESET_FS_MODES, PRESET_COMMAND_EXECUTIONS} from './ai-agent-preset.js';
-import {toPosixPath, fsPathContains} from '../../core/path-key.js';
+import {PRESET_FS_MODES, PRESET_COMMAND_EXECUTIONS} from './ai-agent-preset.ts';
+import {toPosixPath, fsPathContains} from '../../core/path-key.ts';
 
 // fs.mode 的宽严序（数值越大越宽）——父档上限取交用。
 export const FS_MODE_RANK = Object.freeze({'read-only': 0, 'workspace-write': 1, 'danger-full-access': 2});

@@ -4,13 +4,13 @@
 //
 // deps 由 main.js 显式传入（getter 延迟求值 + 需要回写的状态带 setter）；
 // 原 main.js 裸标识符引用已按 deps 名重写为 deps.X。
-import {createExplorerHistory} from './explorer-history.js';
+import {createExplorerHistory} from './explorer-history.ts';
 import {BUILTIN_FILE_TYPES, fileTypeMenuItem, resolveNewFileMenu} from './new-file-menu.js';
-import {normalizeScratchExt, scratchDraftName, scratchDir} from '../core/scratch.js';
-import {iconSvg} from '../core/icons.js';
-import {legacyPathKey} from '../core/path-key.js';
+import {normalizeScratchExt, scratchDraftName, scratchDir} from '../core/scratch.ts';
+import {iconSvg} from '../core/icons.ts';
+import {legacyPathKey} from '../core/path-key.ts';
 import {el} from '../core/dom.ts';
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 import {formatBytes} from '../core/humanize.ts';
 
 export function createExplorerOps(deps) {

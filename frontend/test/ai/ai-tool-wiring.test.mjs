@@ -19,7 +19,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, createAIToolDefs} from '../../src/ai/tools/ai-tool-defs.js';
-import {ICONS} from '../../src/core/icons.js';
+import {ICONS} from '../../src/core/icons.ts';
 import {createReminderToolHandlers} from '../../src/ai/chat/ai-reminders.js';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
@@ -348,7 +348,7 @@ test('描述里反引号标注的参数名必须已声明', () => {
 // get_memo 的图片自动注入是「app_control 动作 → 宿主 → AI 面板」三段接线，
 // 漏一段模型就看不到便签贴图：这里静态钉住三段（任何一段改名/删除都会红）。
 test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队', () => {
-    const memoModel = read('bridge/memo-model.js');
+    const memoModel = read('bridge/memo-model.ts');
     const memoView = read('bridge/bridge-memo-view.js');
     const main = read('main.js');
     const ctxSrc = read('shell/app-action-context.js');

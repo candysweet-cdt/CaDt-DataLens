@@ -1,8 +1,8 @@
 // 状态栏底部弹出层：编码/BOM/换行符/视图切换/图片与表格缩放/md 与 AI 宽度。
 // 从 writing-ui.js 拆出（放 editor/）。视图模型（deps.viewOptionsFor/deps.viewLabel/deps.viewDisabled/deps.EOLS 等）由宿主经 deps 注入。
-import {iconSvg} from '../core/icons.js';
-import {MD_PREVIEW_AUTO_MAX, MD_PREVIEW_WIDTH_OPTIONS, mdPreviewWidthLabel} from '../core/md-preview-width.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {iconSvg} from '../core/icons.ts';
+import {MD_PREVIEW_AUTO_MAX, MD_PREVIEW_WIDTH_OPTIONS, mdPreviewWidthLabel} from '../core/md-preview-width.ts';
+import {overlayStack} from '../core/overlay-stack.ts';
 
 export function createFootMenus(deps) {
 

@@ -66,7 +66,7 @@ test('草稿按工作区暂存：槽键统一为归一化工作区路径', () =>
     assert.match(panel, /const workspaceDrafts = new Map\(\);/);
     // 键名与构造器都在 core/storage-keys.js（持久化键名的唯一登记处）：面板只转调，
     // 不再自己写字面量——两处各写一份时改名必然漏一边，读回来就成了「草稿没保存」。
-    assert.match(panel, /import \{draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey\} from '\.\.\/core\/storage-keys\.js';/);
+    assert.match(panel, /import \{draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey\} from '\.\.\/core\/storage-keys\.ts';/);
     assert.match(panel, /function wsDraftLSKey\(wsKey\) \{\s*return aiWsDraftLSKey\(wsKey\);/);
     assert.match(panel, /function draftLSKey\(sessionId\) \{\s*return aiDraftLSKey\(sessionId\);/);
 

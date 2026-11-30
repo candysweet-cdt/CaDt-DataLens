@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
-import {APP_PAGES} from '../../src/core/app-pages.js';
-import {ICONS} from '../../src/core/icons.js';
-import {HTTP_HISTORY_KEY} from '../../src/core/storage-keys.js';
+import {APP_PAGES} from '../../src/core/app-pages.ts';
+import {ICONS} from '../../src/core/icons.ts';
+import {HTTP_HISTORY_KEY} from '../../src/core/storage-keys.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -34,7 +34,7 @@ test('devtools 页面不是 perWorkspace（全局单例语义）', () => {
 
 test('main.js 以 spread 接线 devtoolsPageMounters，依赖以 getter 注入（不拍快照）', () => {
     const main = read('src/main.js');
-    assert.match(main, /import \{devtoolsPageMounters\} from '\.\/devtools\/mounters\.js';/);
+    assert.match(main, /import \{devtoolsPageMounters\} from '\.\/devtools\/mounters\.ts';/);
     assert.match(main, /\.\.\.devtoolsPageMounters\(\{/);
     assert.match(main, /get backend\(\) \{ return backend; \}/);
     assert.match(main, /get openVirtualDoc\(\) \{ return openVirtualDoc; \}/);
@@ -44,7 +44,7 @@ test('main.js 以 spread 接线 devtoolsPageMounters，依赖以 getter 注入�
 });
 
 test('mounters.js 两个页面键名与 APP_PAGES 对齐', () => {
-    const mounters = read('src/devtools/mounters.js');
+    const mounters = read('src/devtools/mounters.ts');
     for (const id of DEVTOOLS_PAGES) {
         assert.match(mounters, new RegExp(`'${id}': \\(root\\) => `), `mounters.js 缺 ${id} 挂载器`);
     }
@@ -72,7 +72,7 @@ test('Go 绑定基线已登记全部五个方法', () => {
 
 test('storage-keys 已登记 HTTP_HISTORY_KEY，键名符合命名约定', () => {
     assert.equal(HTTP_HISTORY_KEY, 'cadt.http.history.v1');
-    assert.match(read('src/core/storage-keys.js'), /export const HTTP_HISTORY_KEY/);
+    assert.match(read('src/core/storage-keys.ts'), /export const HTTP_HISTORY_KEY/);
 });
 
 test('http-page 不自挂 document 级监听、不写裸表单控件（弹层 / 控件硬规范）', () => {
@@ -125,19 +125,19 @@ test('测试清单已登记：package.json test:devtools 三个文件 + codec �
 
 test('正则测试器接线：转换器注册 + Worker 隔离 + 主线程禁跑用户正则（路线图 §4.2）', () => {
     const pane = read('src/devtools/toolbox-pane.js');
-    const worker = read('src/devtools/regex-worker.js');
-    const core = read('src/core/regex-test.js');
+    const worker = read('src/devtools/regex-worker.ts');
+    const core = read('src/core/regex-test.ts');
     // 转换器注册与引擎导入
     assert.match(pane, /id: 'regex', label: '正则测试', custom: 'regex'/);
-    assert.match(pane, /import \{REGEX_FLAGS, DEFAULT_MATCH_LIMIT\} from '\.\.\/core\/regex-test\.js';/);
+    assert.match(pane, /import \{REGEX_FLAGS, DEFAULT_MATCH_LIMIT\} from '\.\.\/core\/regex-test\.ts';/);
     // Worker 隔离：经 new Worker(URL) 执行 regex-worker.js，200ms 超时常量存在
-    assert.match(pane, /new Worker\(new URL\('\.\/regex-worker\.js', import\.meta\.url\), \{type: 'module'\}\)/);
+    assert.match(pane, /new Worker\(new URL\('\.\/regex-worker\.ts', import\.meta\.url\), \{type: 'module'\}\)/);
     assert.match(pane, /REGEX_TIMEOUT_MS = 200/);
     assert.match(pane, /disposeRegexWorker\(\); \/\/ Worker 随页面卸载释放/);
     // 主线程不 new RegExp（用户正则只在 Worker 里编译执行）
     assert.doesNotMatch(pane, /new RegExp\(/);
     // Worker 壳：实现收口在 core/regex-test.js，Node 测试走 handleRegexJob
-    assert.match(worker, /import \{runRegexJob\} from '\.\.\/core\/regex-test\.js';/);
+    assert.match(worker, /import \{runRegexJob\} from '\.\.\/core\/regex-test\.ts';/);
     assert.match(worker, /export function handleRegexJob\(/);
     assert.match(core, /export function runRegexJob\(/);
     // 专属样式已落 devtools.css

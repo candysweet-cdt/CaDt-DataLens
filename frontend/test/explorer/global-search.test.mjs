@@ -6,7 +6,7 @@
 // 这里用最小 DOM 桩锁住「打开时重新解析根目录」和实际发起后端搜索。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createGlobalSearch} from '../../src/explorer/global-search.js';
+import {createGlobalSearch} from '../../src/explorer/global-search.ts';
 
 function makeEl(tag = 'div') {
     const children = [];
@@ -238,10 +238,10 @@ test('勾选「模糊」后改走 SearchWorkspaceFuzzy；取消工作区文件�
 // 文件名兜底命中（nameOnly）：行号槽显示「文件名」，点击只打开文件、不进行号跳转
 test('nameOnly 命中渲染「文件名」标签，点击只打开文件不跳行', async () => {
     const hit = {
-        path: 'D:\\ws\\demo\\src\\core\\icons.js',
-        name: 'icons.js',
+        path: 'D:\\ws\\demo\\src\\core\\icons.ts',
+        name: 'icons.ts',
         dir: 'core',
-        preview: 'icons.js',
+        preview: 'icons.ts',
         matchStart: 0,
         matchEnd: 8,
         nameOnly: true,
@@ -251,7 +251,7 @@ test('nameOnly 命中渲染「文件名」标签，点击只打开文件不跳�
     const {els, deps} = setup({workspaceFolder: 'D:\\ws\\demo', hits: [hit], openCalls, findDocCalls});
     const {openGlobalSearch} = createGlobalSearch(deps);
     openGlobalSearch();
-    els.gsInput.value = 'icons.js';
+    els.gsInput.value = 'icons.ts';
     els.gsInput.fire('input');
     await waitFor(() => els.gsCount.textContent === '1 个文件结果');
     const rows = els.gsList.querySelectorAll('.gs-row');
@@ -263,7 +263,7 @@ test('nameOnly 命中渲染「文件名」标签，点击只打开文件不跳�
     // 点击：打开文件本身；nameOnly 不应触碰 findDocByPath（无可跳的行）
     rows[0].fire('click');
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(openCalls, [['D:\\ws\\demo\\src\\core\\icons.js']]);
+    assert.deepEqual(openCalls, [['D:\\ws\\demo\\src\\core\\icons.ts']]);
     assert.deepEqual(findDocCalls, [], 'nameOnly 命中不应进入跳转定位逻辑');
 });
 

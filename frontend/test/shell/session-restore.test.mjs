@@ -302,7 +302,7 @@ test('跨窗口复用会话：面板缺失 / 切换落空 / 会话抛错都判 m
 test('命名会话与自动槽互不串台：命名模块只写新键，恢复后只 scheduleSessionSave 一次', () => {
     // 命名快照是「用户资产」，自动槽是「过程状态」：两套并存。守卫钉住命名模块不引用
     // WINDOW_SESSION_KEY / WORKSPACE_SESSINGS_KEY，也不直接调 saveSessionNow（只 schedule）。
-    const namedStore = src('shell/named-session-store.js');
+    const namedStore = src('shell/named-session-store.ts');
     const namedSessions = src('shell/named-sessions.js');
     assert.ok(!/WINDOW_SESSION_KEY|WORKSPACE_SESSIONS_KEY|windowSessionKeyOf/.test(namedStore + namedSessions),
         '命名会话不应碰自动槽键');

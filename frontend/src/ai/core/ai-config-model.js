@@ -3,7 +3,7 @@
 // models[] 下每个模型条目有独立的上下文窗口 / 输出窗口 / 输入能力 / 推理等级配置。
 // 旧版单模型字段（model / maxTokens / contextWindow / …）保留为激活条目的镜像，
 // 旧版本 exe 回滚后仍能读到一份可用配置；新逻辑一律以 models[] 为准。
-import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../usage/ai-usage-templates.js';
+import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../usage/ai-usage-templates.ts';
 import {newId} from '../../core/id.ts';
 
 export const CONTEXT_WINDOW_MIN = 2048;

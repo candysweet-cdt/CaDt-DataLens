@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const {kvGet, kvSet, kvRemove, kvGetJson, kvSetJson} = await import('../../src/core/kv-store.js');
+const {kvGet, kvSet, kvRemove, kvGetJson, kvSetJson} = await import('../../src/core/kv-store.ts');
 
 function installFakeStorage(overrides = {}) {
     const map = new Map();

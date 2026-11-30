@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIPermissionSettings} from '../../../src/ai/security/ai-permission-settings.js';
-import {emptyPermissionRules, PERMISSION_VERSION} from '../../../src/ai/security/ai-permissions.js';
+import {emptyPermissionRules, PERMISSION_VERSION} from '../../../src/ai/security/ai-permissions.ts';
 
 // 工厂构造时会给 window 挂 cadt-plugins-loaded 监听（插件注册表变化时原位刷新下拉）
 globalThis.window = globalThis.window || {addEventListener() {}};

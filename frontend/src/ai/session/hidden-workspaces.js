@@ -3,8 +3,8 @@
 // 全局生效（所有窗口）、跨重启持久化（localStorage）、跨窗口实时同步（workspace-hidden-changed 广播）。
 // 存储键与内存活引用都收口在本模块；业务侧只调 hide/unhide/isHidden/visibleSessions。
 
-import {kvGetJson, kvSetJson} from '../../core/kv-store.js';
-import {HIDDEN_WORKSPACES_KEY} from '../../core/storage-keys.js';
+import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
+import {HIDDEN_WORKSPACES_KEY} from '../../core/storage-keys.ts';
 import {workspaceKey} from './ai-session-scope.js';
 
 // 内存活引用：模块内唯一一份 Set，业务侧经 getHiddenKeys() 取活引用。

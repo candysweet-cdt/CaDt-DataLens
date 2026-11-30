@@ -2,7 +2,7 @@
 // 从 ai-takeover.js 拆出（frontend-split-phase3 A2，同域兄弟模块）；ctx 与宿主同源，
 // askNavAction 纯函数（宿主留守，ai-takeover.test.mjs 覆盖）与宿主分发器经 extras 注入。
 import {aiClampInt, aiNowId} from '../core/ai-constants.js';
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 
 // 问号圆圈图标：展开态头部与收起态细条共用（.ai-ask-icon 无 svg 尺寸规则，显式 16 保持撑满）
 const ASK_ICON_SVG = iconSvg('question', 16);

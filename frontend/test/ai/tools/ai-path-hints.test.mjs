@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {NOT_FOUND_RE, splitBasename, missingFileHint} from '../../../src/ai/tools/ai-path-hints.js';
+import {NOT_FOUND_RE, splitBasename, missingFileHint, commandCwdHint} from '../../../src/ai/tools/ai-path-hints.ts';
 
 test('NOT_FOUND_RE：认得 Windows / Go 的不存在报错，不认目录过大二进制', () => {
     assert.ok(NOT_FOUND_RE.test('打开失败：The system cannot find the file specified.'));
@@ -19,6 +19,19 @@ test('splitBasename：正反斜杠与尾部分隔符', () => {
     assert.equal(splitBasename('D:\\a\\b\\x.test.mjs'), 'x.test.mjs');
     assert.equal(splitBasename('a/b/x.test.mjs/'), 'x.test.mjs');
     assert.equal(splitBasename(''), '');
+});
+
+test('commandCwdHint：只包装「完全权限下没有工作区」，点明 cwd 参数与 cd 无效', () => {
+    const hint = commandCwdHint(new Error('完全权限下没有工作区，请提供绝对路径'));
+    assert.ok(hint, '应给出命令场景专属提示');
+    assert.match(hint, /cwd 参数/);
+    assert.match(hint, /cd \/ git -C 不会被当作 cwd/);
+    // 字符串形态也能识别
+    assert.ok(commandCwdHint('完全权限下没有工作区，请提供绝对路径'));
+    // 其它错误不包装，返回 null 让调用方抛原错误
+    assert.equal(commandCwdHint(new Error('当前没有工作区范围，请先打开文件或文件夹')), null);
+    assert.equal(commandCwdHint(new Error('命令不能为空')), null);
+    assert.equal(commandCwdHint(null), null);
 });
 
 function deps(overrides = {}) {

@@ -1,11 +1,11 @@
 // 设置 → 插件：插件列表与错误、加载/卸载、插件市场（TTL 缓存与列表）。
 // 从 writing-ui.js 拆出；deps.flash / openConfirmDialog / setupFormatSettings / setupLanguageSettings 由宿主注入。
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 
 import {formats} from '../core/formats.js';
 import {initPluginRuntime, loadPlugins} from '../shell/plugins.js';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.js';
-import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../shell/plugin-settings-panels.js';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
+import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../shell/plugin-settings-panels.ts';
 import {serviceLogs, serviceStatus, startService, stopService} from '../shell/plugin-services.js';
 
 export function createSettingsPanePlugins(deps) {

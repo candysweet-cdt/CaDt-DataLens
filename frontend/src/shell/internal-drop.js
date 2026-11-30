@@ -14,7 +14,7 @@
 //
 // 依赖注入（win/doc/now/...）使 node 可直测。
 
-import {INTERNAL_PATHS_MIME, decodeDropPaths} from '../core/drop-mime.js';
+import {INTERNAL_PATHS_MIME, decodeDropPaths} from '../core/drop-mime.ts';
 
 const ACTIVE_CLASS = 'file-drop-target-active';
 const DEFAULT_IDLE_MS = 300;

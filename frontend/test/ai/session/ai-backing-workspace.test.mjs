@@ -2,7 +2,7 @@
 // 成功值缓存、inflight 防重、失败 5 秒重试、失败不永久缓存。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIBackingWorkspace} from '../../../src/ai/session/ai-backing-workspace.js';
+import {createAIBackingWorkspace} from '../../../src/ai/session/ai-backing-workspace.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 

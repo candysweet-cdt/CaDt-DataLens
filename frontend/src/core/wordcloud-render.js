@@ -4,8 +4,8 @@
 // 布局、应用自拼 SVG，最后还有不依赖 canvas 的纯函数螺旋布局兜底。
 // 三条路都不产生可执行代码、不放宽边界。
 
-import {resolveThemeColors} from './visual-spec.js';
-import {createLruCache} from './render-cache.js';
+import {resolveThemeColors} from './visual-spec.ts';
+import {createLruCache} from './render-cache.ts';
 
 export const WORDCLOUD_LIMITS = {maxWords: 120, minFont: 11, maxFont: 34};
 

@@ -1,7 +1,7 @@
 // tab-kinds.test.mjs —— 虚拟标签页注册表的纯逻辑测试。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {TAB_KINDS, tabKindOf, suppressesViewOptions, tabIconName, tabKindByName} from '../../src/core/tab-kinds.js';
+import {TAB_KINDS, tabKindOf, suppressesViewOptions, tabIconName, tabKindByName} from '../../src/core/tab-kinds.ts';
 
 test('注册表结构完整：每项都有 marker / kind / icon / label，且无重复', () => {
     for (const spec of TAB_KINDS) {

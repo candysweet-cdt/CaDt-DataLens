@@ -5,16 +5,53 @@
 import {formatBytes} from '../../core/humanize.ts';
 
 export const AI_READ_MAX_CHARS = 64 << 10;
+// 低于此值的字符模式 limit 几乎都是把 limit 误当行数（实测全库 read_file 调用里
+// 59% 的小 limit 落在 5~90，正是「读前 N 行」的量级）。截断时据此给模型一条纠偏提示。
+export const AI_SUSPECT_LINE_LIMIT = 256;
 
 // —— read_file ——
 
 // 归一化读取窗口参数：字符模式（offset/limit）与行号模式（startLine/endLine）互斥。
 // 不变量不满足时 throw，错误消息会作为工具结果回给模型。
+// 例外（2026-11-30，均为静默/半静默兜底，不写进工具描述以防模型滥用）：
+// ① 完整 startLine+endLine 又多带「单个」offset 或 limit（多为 30000 兜底）——行范围已
+//    完整，那一个字符参数纯属冗余，忽略它，仅带一条 warning 提示下次别带。
+//    但若 offset 和 limit 两个都带（四参数全填），两套窗口都给全了，直接报错让模型纠正。
+// ② startLine+limit 无 endLine/offset——startLine 已表明行模式，limit 是行数意图，
+//    静默转 endLine=startLine+limit-1（不回 warning，避免模型学会依赖此兜底）。
 export function normalizeReadWindow(input) {
     const raw = input || {};
     const hasChars = raw.offset != null || raw.limit != null;
     const hasLines = raw.startLine != null || raw.endLine != null;
+    const fullLineRange = raw.startLine != null && raw.endLine != null;
     if (hasChars && hasLines) {
+        // 四参数全填：行窗口与字符窗口都给全了，语义冲突，报错让模型只保留一种模式。
+        if (fullLineRange && raw.offset != null && raw.limit != null) {
+            throw new Error('startLine/endLine 与 offset/limit 不能同时全填：请只用一种窗口（按行读用 startLine+endLine；按字符分页用 offset+limit）');
+        }
+        if (fullLineRange) {
+            // 行范围已给全，只多带了单个 offset 或 limit：视为冗余参数忽略，附一条纠偏警告。
+            // warning 由 readWindowOf 并入 hint 回给模型。
+            const startLine = Math.max(1, Math.round(Number(raw.startLine) || 1));
+            let endLine = Math.round(Number(raw.endLine));
+            if (!Number.isFinite(endLine) || endLine < 1) endLine = 1;
+            if (endLine < startLine) {
+                throw new Error('endLine（' + endLine + '）不能小于 startLine（' + startLine + '）');
+            }
+            return {mode: 'lines', startLine, endLine,
+                warning: '已按 startLine/endLine 读取，忽略同时传入的 offset/limit（两者互斥；下次只传行号即可）'};
+        }
+        // startLine + limit（无 endLine、无 offset）：startLine 已锁定行模式，此时 limit
+        // 必是行数意图（实测 32 次里 31 次 limit<256）。静默转 endLine，不回 warning——
+        // 这是兜底而非公开能力，写进提示会让模型故意混参数来「省事」。
+        const onlyStartAndLimit = raw.startLine != null && raw.limit != null && raw.endLine == null && raw.offset == null;
+        if (onlyStartAndLimit) {
+            const startLine = Math.max(1, Math.round(Number(raw.startLine) || 1));
+            const rows = Math.round(Number(raw.limit));
+            if (Number.isFinite(rows) && rows >= 1) {
+                return {mode: 'lines', startLine, endLine: startLine + rows - 1};
+            }
+        }
         throw new Error('offset/limit 与 startLine/endLine 不能混用：字符分页用 offset+limit，按行读取用 startLine+endLine');
     }
     if (hasLines) {
@@ -50,8 +87,9 @@ export function readWindowOf(text, params) {
         const totalLines = lines.length;
         const startLine = Math.min(p.startLine, Math.max(1, totalLines));
         const endLine = Math.min(p.endLine == null ? totalLines : p.endLine, totalLines);
+        const warn = p.warning ? p.warning + '\n' : '';
         if (p.startLine > totalLines) {
-            return {text: '', hint: '行号超出范围：文件共 ' + totalLines + ' 行', targetLine: totalLines,
+            return {text: '', hint: warn + '行号超出范围：文件共 ' + totalLines + ' 行', targetLine: totalLines,
                 startLine: null, endLine: null, truncated: false, nextStartLine: null, totalLines};
         }
         const width = String(totalLines).length;
@@ -69,7 +107,7 @@ export function readWindowOf(text, params) {
             out += piece;
         }
         if (!out) out = '（空行区间）\n';
-        const hint = truncated ? '…（已截断，继续读请 startLine=' + nextStartLine + '）' : '';
+        const hint = warn + (truncated ? '…（已截断，继续读请 startLine=' + nextStartLine + '）' : '');
         return {text: out, hint, targetLine: startLine, startLine, endLine,
             truncated, nextStartLine, totalLines};
     }
@@ -79,8 +117,15 @@ export function readWindowOf(text, params) {
     const truncated = offset + slice.length < raw.length;
     const targetLine = offset > 0 ? (raw.slice(0, offset).match(/\n/g) || []).length + 1 : 1;
     let hint = '';
-    if (truncated) hint = '…（已截断，继续读请 offset=' + (offset + slice.length) + '）';
-    else if (offset > 0 && !raw.length) hint = '（空文件）';
+    if (truncated) {
+        hint = '…（已截断，继续读请 offset=' + (offset + slice.length) + '）';
+        // 纠偏：limit 是字符数不是行数。极小的 limit 几乎都是模型想读「前 N 行」——
+        // 只回了 N 个字符会让它以为文件残缺，转而反复换参数（实测多会话踩坑）。
+        if (p.limit < AI_SUSPECT_LINE_LIMIT) {
+            hint += '\n提示：limit 按字符计（本次 ' + p.limit + ' 字符，不是 ' + p.limit +
+                ' 行）。要按行读请改用 startLine/endLine；要读一大段就用 limit=8000 以上。';
+        }
+    } else if (offset > 0 && !raw.length) hint = '（空文件）';
     else if (offset >= raw.length && raw.length) hint = '（offset 已到文件末尾，共 ' + raw.length + ' 字符）';
     return {text: slice, hint, targetLine, startLine: null, endLine: null,
         truncated, nextOffset: offset + slice.length, totalLines: null};

@@ -1,7 +1,7 @@
 // settings-sync 纯逻辑测试：跨窗口设置同步的原地合并语义。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mergeSettingsInto, stripPerWindowLayout, PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/settings-sync.js';
+import {mergeSettingsInto, stripPerWindowLayout, PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/settings-sync.ts';
 
 test('mergeSettingsInto：原地合并，保持持有者引用有效', () => {
     const settings = {aiCognition: false, theme: 'dark', nested: {a: 1}};

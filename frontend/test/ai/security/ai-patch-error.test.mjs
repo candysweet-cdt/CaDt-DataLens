@@ -1,7 +1,7 @@
 // ai-patch-error 纯函数测试：后端 patchError 文本 → {code, text, retryable}。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {patchErrorParts} from '../../../src/ai/security/ai-patch-error.js';
+import {patchErrorParts} from '../../../src/ai/security/ai-patch-error.ts';
 
 test('patchErrorParts：确定性失败还原错误码且不可重试', () => {
     const parts = patchErrorParts('PATCH_EMPTY: 补丁没有任何改动（+0/−0）：未保存，请确认 hunk 是否写对');

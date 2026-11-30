@@ -14,25 +14,25 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {APP_PAGES, appPageOf} from '../../src/core/app-pages.js';
-import {ICONS} from '../../src/core/icons.js';
+import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
+import {ICONS} from '../../src/core/icons.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
 const paneSrc = read('src/settings/settings-pane-external-tools.js');
-const dirPaneSrc = read('src/settings/settings-pane-app-pages.js');
+const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
 const mainSrc = read('src/main.js');
-const uiSrc = read('src/settings/settings-ui.js');
-const selectSrc = read('src/settings/settings-select.js');
+const uiSrc = read('src/settings/settings-ui.ts');
+const selectSrc = read('src/settings/settings-select.ts');
 const cssSrc = read('src/style.css');
 
 test('APP_PAGES 注册 external-tools，图标已在注册表', () => {
     const page = appPageOf('external-tools');
     assert.ok(page, 'core/app-pages.js 必须注册 external-tools 应用页面');
     assert.equal(page.label, '外部工具');
-    assert.ok(ICONS[page.icon], '页面图标 ' + page.icon + ' 必须先登记 core/icons.js');
+    assert.ok(ICONS[page.icon], '页面图标 ' + page.icon + ' 必须先登记 core/icons.ts');
 });
 
 test('index.html：设置导航不再有 external-tools 子页，停靠区在设置弹层之外', () => {
@@ -54,7 +54,7 @@ test('index.html：设置导航「应用页面」用 apps 图标（与侧栏活�
     const nav = /data-pane="app-pages"><span class="snav-ic" data-icon="([^"]+)"/.exec(htmlSrc);
     assert.ok(nav, '设置导航必须有 data-pane="app-pages" 项');
     assert.equal(nav[1], 'apps', '应用页面导航图标必须是 apps（用户要求与侧栏对齐，旧值 list 是难看的清单图标）');
-    assert.ok(ICONS.apps, 'apps 图标必须登记在 core/icons.js');
+    assert.ok(ICONS.apps, 'apps 图标必须登记在 core/icons.ts');
 });
 
 test('settings-pane-external-tools.js：mount 搬运停靠区、卸载搬回', () => {
@@ -115,7 +115,7 @@ test('settings-ui.js：不再渲染 external-tools 子页', () => {
 });
 
 test('settings-pane-app-pages.js：目录行打开页面后关设置弹层', () => {
-    const openBody = dirPaneSrc.slice(dirPaneSrc.indexOf('function openPage(page)'), dirPaneSrc.indexOf('function renderAppPagesPane'));
+    const openBody = dirPaneSrc.slice(dirPaneSrc.indexOf('function openPage(page:'), dirPaneSrc.indexOf('function renderAppPagesPane'));
     assert.ok(openBody.includes('deps.closeSettings()'),
         'openPage 必须调 deps.closeSettings——设置弹层挡着刚打开的标签页（用户要求 3）');
     const renderBody = dirPaneSrc.slice(dirPaneSrc.indexOf('function renderAppPagesPane'));

@@ -144,7 +144,7 @@ test('表与行为不漂移：风格间有差异的动作必须真的被 keymap 
 
 test('设置页表格由注册表渲染，index.html 不再手抄快捷键条目', () => {
     const html = read('index.html');
-    const ui = read('src/settings/settings-ui.js');
+    const ui = read('src/settings/settings-ui.ts');
     assert.match(html, /<div class="popover-shortcuts" id="shortcuts-table"><\/div>/);
     assert.ok(!/F2 \/ Shift\+F6/.test(html), 'index.html 不得残留旧的重命名文案');
     assert.ok(!/全屏 \/ 退出全屏<\/span><span class="kbd">F11/.test(html), 'index.html 不得残留旧的全屏文案');
@@ -152,7 +152,7 @@ test('设置页表格由注册表渲染，index.html 不再手抄快捷键条目
     assert.match(ui, /renderShortcutsTable\(keymap\.style\)/, '表格必须按当前风格渲染');
     // 风格切换控件与落盘
     assert.match(html, /id="opt-key-style"/, '设置页要有快捷键风格下拉');
-    assert.match(ui, /function setKeyStyle\(id\)/);
+    assert.match(ui, /function setKeyStyle\(id: string\)/);
     assert.match(ui, /keymap\.setStyle\(value\)/, '切换必须换运行时索引');
     assert.match(ui, /deps\.settings\.keyStyle = value;/, '选择必须落盘');
 });

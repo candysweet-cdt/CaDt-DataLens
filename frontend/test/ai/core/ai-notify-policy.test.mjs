@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {buildNotifyActivationPayload, desktopNotifyTargets, parseNotifyActivationPayload} from '../../../src/ai/core/ai-notify-policy.js';
+import {buildNotifyActivationPayload, desktopNotifyTargets, parseNotifyActivationPayload} from '../../../src/ai/core/ai-notify-policy.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const REPO = join(ROOT, '..'); // 仓库根（Go 侧文件在 frontend 外）
@@ -121,7 +121,7 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
     // ③ main.js 监听 Go 转发的激活事件并按参数跳会话（实现下沉 shell/ai-session-focus.js，
     // 2026-11-29 第 4 批：组合根只留工厂接线，面板未初始化时经 hook 创建再返回）
     const mainSrc = read('src/main.js');
-    const focusSrc = read('src/shell/ai-session-focus.js');
+    const focusSrc = read('src/shell/ai-session-focus.ts');
     assert.ok(/(?:EventsOn|onWindow)\('ai-notify-activate'/.test(mainSrc), "main.js 必须监听 'ai-notify-activate'（控制命令走事件桥 onWindow）");
     assert.ok(/createAiSessionFocus\(\{/.test(mainSrc), 'main.js 必须经 createAiSessionFocus 接线 focusAISession');
     assert.match(mainSrc, /aiPanel: \(\) => \{ if \(!aiPanel\) initAIPanel\(\); return aiPanel; \}/,

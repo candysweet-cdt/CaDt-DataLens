@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {
     glyphX, laneSvgWidth, buildLaneSvg, parseCommitRefs, fileTreeFromChanges,
     buildSkeletonHtml, clampPaneWidth, buildCommitMatcher, graphPageFailed,
-} from '../../src/git-graph/git-graph.js';
+} from '../../src/git-graph/git-graph.ts';
 
 test('glyphX：字形竖线画在格子右边界，相邻位差半泳道', () => {
     assert.equal(glyphX(1) - glyphX(0), 8, '相邻字形位差 = 半泳道宽');
@@ -210,7 +210,7 @@ test('clampPaneWidth 非法值与退化区间回落到 min', () => {
 // fillFiles / fillBody，而两个 const 声明在函数后半段——TDZ 直接炸出
 // 「Cannot access 'fillFiles' before initialization」的未处理 Promise 拒绝。
 test('loadCommitDetail：fillFiles / fillBody 声明先于缓存命中调用（TDZ 回归护栏）', () => {
-    const src = readFileSync(new URL('../../src/git-graph/git-graph.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/git-graph/git-graph.ts', import.meta.url), 'utf8');
     const body = /async function loadCommitDetail\([\s\S]*?\n    \}/.exec(src);
     assert.ok(body, 'loadCommitDetail 应存在');
     const b = body[0];

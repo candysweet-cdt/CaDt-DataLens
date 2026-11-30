@@ -5,7 +5,7 @@ import {
     EDITOR_KEY_BINDINGS, editorKeyListFor, editorBindingsForStyle, formatAceKey,
     getEditorShortcut, findEditorStyleConflicts, editorStyleVariants,
     renderEditorShortcutsTable, CUSTOM_EXEC,
-} from '../../src/core/editor-keybindings.js';
+} from '../../src/core/editor-keybindings.ts';
 import {KEY_STYLES} from '../../src/core/keybindings.ts';
 
 test('表结构：id 唯一、三套风格字段齐全', () => {

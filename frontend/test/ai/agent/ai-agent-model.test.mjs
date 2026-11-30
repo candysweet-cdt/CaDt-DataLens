@@ -26,7 +26,7 @@ import {
     resolveAgentByKeyword,
     resolveAgentModel,
     resolveModelByKeyword,
-} from '../../../src/ai/agent/ai-agent-model.js';
+} from '../../../src/ai/agent/ai-agent-model.ts';
 
 const profiles = [
     {

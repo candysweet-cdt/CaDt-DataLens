@@ -10,7 +10,7 @@
 //   3. >10 MB 与二进制档不挂插件视图（判定单一来源在 shell/plugin-viewers.js）；
 //   4. 主题切换调 setTheme，不重挂。
 import {isDocReadOnly} from '../core/readonly.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.js';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../shell/plugin-ctx.ts';
 import {
     getPluginViewerByMode, isPluginViewMode, pluginViewerBlockedReason, viewerIdFromMode,
 } from '../shell/plugin-viewers.js';

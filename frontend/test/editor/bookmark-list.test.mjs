@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {bookmarkOverview, formatBookmarkListText, linePreview} from '../../src/editor/bookmark-list.js';
+import {bookmarkOverview, formatBookmarkListText, linePreview} from '../../src/editor/bookmark-list.ts';
 
 const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');

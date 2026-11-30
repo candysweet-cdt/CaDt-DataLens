@@ -14,12 +14,12 @@ import './devtools.css';
 import {el} from '../core/dom.ts';
 import {createSelect, createTextarea, createInput, createCheckbox} from '../core/form-controls.js';
 import {createBadge} from '../core/badge.ts';
-import {copyTextToClipboard} from '../core/clipboard.js';
+import {copyTextToClipboard} from '../core/clipboard.ts';
 import {formatFullTime} from '../core/humanize.ts';
 import {formats} from '../core/formats.js';
 import {parseJson} from '../core/json-safe.ts';
 import {parseCronSpec, cronNextTimes} from '../core/cron-next.ts';
-import {REGEX_FLAGS, DEFAULT_MATCH_LIMIT} from '../core/regex-test.js';
+import {REGEX_FLAGS, DEFAULT_MATCH_LIMIT} from '../core/regex-test.ts';
 import {
     timestampLinesToFormats,
     dateTimeLinesToEpoch,
@@ -199,7 +199,7 @@ export function createToolboxPane(deps) {
 
     function ensureRegexWorker() {
         if (state.regexWorker) return state.regexWorker;
-        state.regexWorker = new Worker(new URL('./regex-worker.js', import.meta.url), {type: 'module'});
+        state.regexWorker = new Worker(new URL('./regex-worker.ts', import.meta.url), {type: 'module'});
         return state.regexWorker;
     }
 

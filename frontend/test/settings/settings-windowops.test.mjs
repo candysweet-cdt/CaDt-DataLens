@@ -9,13 +9,13 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/settings-sync.js';
+import {PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/settings-sync.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('settings-ui.js：applyAlwaysOnTop 必须带「值未变不调用」守卫', () => {
-    const src = read('settings/settings-ui.js');
+    const src = read('settings/settings-ui.ts');
     const at = src.indexOf('function applyAlwaysOnTop');
     assert.ok(at >= 0, 'applyAlwaysOnTop 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));
@@ -29,7 +29,7 @@ test('settings-ui.js：applyAlwaysOnTop 必须带「值未变不调用」守卫'
 });
 
 test('settings-sync.js：对象键必须按值比较，Object.is 直通会被禁止', () => {
-    const src = read('settings/settings-sync.js');
+    const src = read('settings/settings-sync.ts');
     const at = src.indexOf('export function mergeSettingsInto');
     assert.ok(at >= 0, 'mergeSettingsInto 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));
@@ -40,7 +40,7 @@ test('settings-sync.js：对象键必须按值比较，Object.is 直通会被禁
 });
 
 test('settings-ui.js：跨窗合并入口必须先剥布局键（侧栏状态不镜像到别的窗口）', () => {
-    const src = read('settings/settings-ui.js');
+    const src = read('settings/settings-ui.ts');
     const at = src.indexOf('function applyRemoteSettings');
     assert.ok(at >= 0, 'applyRemoteSettings 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));
@@ -60,7 +60,7 @@ function walkJs(dir, out = []) {
     for (const entry of readdirSync(dir, {withFileTypes: true})) {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) walkJs(full, out);
-        else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) out.push(full);
+        else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs') || entry.name.endsWith('.ts')) out.push(full);
     }
     return out;
 }
@@ -74,16 +74,16 @@ test('统一出口：settings-changed 广播全仓只有 settings-ui.js 一处�
         while ((m = re.exec(text))) hits.push(file);
     }
     assert.equal(hits.length, 1, '广播点必须唯一，散落第二处会导致同步行为分裂：' + hits.join(', '));
-    assert.ok(hits[0].endsWith(join('settings', 'settings-ui.js')), '广播点只允许在 settings-ui.js');
-    const src = read('settings/settings-ui.js');
+    assert.ok(hits[0].endsWith(join('settings', 'settings-ui.ts')), '广播点只允许在 settings-ui.ts');
+    const src = read('settings/settings-ui.ts');
     assert.ok(src.includes('function broadcastSettings()'), '广播应收口在 broadcastSettings 内');
 });
 
-test('统一出口：settings 落盘（localStorage.setItem）只允许发生在 settings-ui.js', () => {
+test('统一出口：settings 落盘（localStorage.setItem）只允许发生在 settings-ui.ts', () => {
     const offenders = [];
     for (const file of walkJs(SRC_ROOT)) {
         const text = readFileSync(file, 'utf8');
-        const isSettingsUi = file.endsWith(join('settings', 'settings-ui.js'));
+        const isSettingsUi = file.endsWith(join('settings', 'settings-ui.ts'));
         const re = /localStorage\.setItem\((?:deps\.)?settingsKey/g;
         const count = (text.match(re) || []).length;
         if (isSettingsUi) {
@@ -99,8 +99,8 @@ test('统一入口：mergeSettingsInto 调用全仓只有 applyRemoteSettings �
     const offenders = [];
     for (const file of walkJs(SRC_ROOT)) {
         const text = readFileSync(file, 'utf8');
-        const isSync = file.endsWith(join('settings', 'settings-sync.js'));
-        const isSettingsUi = file.endsWith(join('settings', 'settings-ui.js'));
+        const isSync = file.endsWith(join('settings', 'settings-sync.ts'));
+        const isSettingsUi = file.endsWith(join('settings', 'settings-ui.ts'));
         const calls = (text.match(/mergeSettingsInto\(/g) || []).length;
         if (isSync) continue; // 定义处
         if (isSettingsUi) {

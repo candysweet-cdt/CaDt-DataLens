@@ -13,7 +13,7 @@ const panel = read('../../src/ai/ai-panel.js');
 const estimate = read('../../src/ai/chat/ai-context-estimate.js');
 const store = read('../../src/ai/session/ai-session-store.js');
 const usage = read('../../src/ai/usage/ai-usage-ui.js');
-const outline = read('../../src/ai/session/session-outline.js');
+const outline = read('../../src/ai/session/session-outline.ts');
 const rail = read('../../src/ai/session/session-rail.js');
 
 function sliceBetween(source, startMarker, endMarker) {
@@ -243,7 +243,7 @@ test('插话可见性：会话滑轨列出插话（同轮号 + 标记），回�
     // 呈现层：结构面板「会话结构」来源已下线，插话标记由会话滑轨承担
     assert.match(rail, /ai-rail-tick-steer/);
     // 回合折叠：插话切成独立段，整条渲染在折叠区外
-    const turn = sliceBetween(panel, 'function renderTurn(group, session, isLastGroup, parent, extraOptions) {', '// 看板娘文案池与轮换索引见 ai-mascot-phrases.js');
+    const turn = sliceBetween(panel, 'function renderTurn(group, session, isLastGroup, parent, extraOptions) {', '// 看板娘文案池与轮换索引见 ai-mascot-phrases.ts');
     assert.match(turn, /if \(item\.message\.steer\) \{/);
     assert.match(turn, /segments\.push\(\{steer: item\}\)/);
     assert.match(turn, /if \(seg\.steer\) \{/);
@@ -340,5 +340,5 @@ test('接线：composer 拿到 preempt，队列壳导出 steer 车道与手势 A
     // 纯模型现在接受可选的 {onChange}（steer 入队即唤醒 wait_agent 的调用方），签名不再是无参
     assert.match(queue, /export function createQueueModel\(options\)/);
     // 引用 kind 与附件分组的单一来源（对话引用前缀、起轮载荷分组都从同一模块取）
-    assert.match(queue, /import \{AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn\} from '\.\/ai-quote\.js';/);
+    assert.match(queue, /import \{AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn\} from '\.\/ai-quote\.ts';/);
 });

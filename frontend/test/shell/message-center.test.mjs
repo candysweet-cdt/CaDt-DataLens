@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {migrateApprovalKind, createMessageCenter} from '../../src/shell/message-center.js';
-import {LAYOUT_MOTION_OPTIONS} from '../../src/ai/chat/ai-layout-motion.js';
+import {LAYOUT_MOTION_OPTIONS} from '../../src/ai/chat/ai-layout-motion.ts';
 
 test('审批 / 待填写的 error 消息改判为 info', () => {
     for (const title of ['AI 待审批', 'AI 待填写']) {

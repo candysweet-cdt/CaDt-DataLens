@@ -24,7 +24,7 @@ import {
     SLIM_HEAD_CHARS,
     SLIM_SKIP_TOOLS,
     SHRINK_NOTE_COOLDOWN_MS,
-} from '../../../src/ai/chat/ai-context-slim.js';
+} from '../../../src/ai/chat/ai-context-slim.ts';
 
 const msg = (role, extra) => Object.assign({role, content: role}, extra || {});
 const user = (extra) => msg('user', extra);

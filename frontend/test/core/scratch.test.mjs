@@ -6,7 +6,7 @@ import {
     DEFAULT_SCRATCH_EXT, SCRATCH_SUBDIR,
     isBlankDraftText, isScratchPath, listScratchDrafts, normalizeScratchExt,
     scratchDir, scratchDraftName, scratchExtFromName, scratchStamp,
-} from '../../src/core/scratch.js';
+} from '../../src/core/scratch.ts';
 
 test('normalizeScratchExt：统一成小写带点的扩展名，非法值回落默认', () => {
     assert.equal(normalizeScratchExt('md'), '.md');

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createShiftDoubleTap, DOUBLE_TAP_WINDOW_MS} from '../../src/core/shift-double-tap.js';
+import {createShiftDoubleTap, DOUBLE_TAP_WINDOW_MS} from '../../src/core/shift-double-tap.ts';
 import {getShortcut, renderShortcutsTable} from '../../src/core/keybindings.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
@@ -155,7 +155,7 @@ test('默认键位仍是 Shift，Escape 在默认实例里只是打断键（全�
 
 test('main.js：import + 每个 keydown 登记 + keyup 结算接线', () => {
     const main = read('main.js');
-    assert.match(main, /import \{createShiftDoubleTap\} from '\.\/core\/shift-double-tap\.js';/);
+    assert.match(main, /import \{createShiftDoubleTap\} from '\.\/core\/shift-double-tap\.ts';/);
     assert.match(main, /const shiftDoubleTap = createShiftDoubleTap\(\);/);
     // keydown 捕获层：无条件把事件喂给状态机，且注释点明"中间任意键清零"
     const kd = main.match(/window\.addEventListener\('keydown', \(e\) => \{[\s\S]*?\}, \{capture: true\}\);/);

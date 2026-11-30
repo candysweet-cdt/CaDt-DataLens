@@ -9,8 +9,8 @@ import {
     snapshotFromAttachments,
     INLINE_EDIT_MAX_ITEMS,
     INLINE_EDIT_LABEL_MAX,
-} from '../../../src/ai/chat/ai-inline-edit.js';
-import {AI_QUOTE_KIND} from '../../../src/ai/chat/ai-quote.js';
+} from '../../../src/ai/chat/ai-inline-edit.ts';
+import {AI_QUOTE_KIND} from '../../../src/ai/chat/ai-quote.ts';
 
 test('normalizeMessageAttachments：非数组 / null / 脏项安全', () => {
     assert.deepEqual(normalizeMessageAttachments(null), []);

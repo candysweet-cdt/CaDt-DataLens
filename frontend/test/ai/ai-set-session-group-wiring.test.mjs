@@ -10,7 +10,7 @@ const main = read('../../src/main.js');
 const constants = read('../../src/ai/core/ai-constants.js');
 const notices = read('../../src/ai/agent/ai-agent-notices.js');
 // ai_set_session_group 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
-const sessionActions = read('../../src/ai/session/ai-session-app-actions.js');
+const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');
 // APP_ACTIONS 已迁 shell/app-action-context.js（tool-action-registry P2）
 const appActionCtx = read('../../src/shell/app-action-context.js');
 
@@ -34,8 +34,8 @@ test('bridgeSetSessionGroup：目标解析优先级与归一', () => {
 
 test("setSessionGroup 支持 actor=ai（AI 调用不闪 user 提示、留痕记 ai）", () => {
     // phase5 C3：执行体拆到 session/ai-session-groups.js，面板留薄别名——切片改读新模块
-    const groups = read('../../src/ai/session/ai-session-groups.js');
-    const fn = sliceFunction(groups, 'function setSessionGroup(target, presetValue, actor) {', '\n    function ');
+    const groups = read('../../src/ai/session/ai-session-groups.ts');
+    const fn = sliceFunction(groups, 'function setSessionGroup(target: AISessionGroupSession | null, presetValue?: string | null, actor?: string): void {', '\n    function ');
     assert.match(fn, /const who = actor === 'ai' \? 'ai' : 'user';/);
     assert.match(fn, /\{actor: who, source: who\}/);
     assert.match(fn, /if \(who === 'user'\) deps\.flash\(/);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildSessionOutlineItems, assistantPreviewAfter, isShortcutMessage, createSessionOutlineController} from '../../../src/ai/session/session-outline.js';
+import {buildSessionOutlineItems, assistantPreviewAfter, isShortcutMessage, createSessionOutlineController} from '../../../src/ai/session/session-outline.ts';
 
 // 会话结构（用户消息定位条）的数据整理规则：
 // 只留用户说过的消息，轮次序号连续，超长文本压成一行，条数超上限只保留最近的。

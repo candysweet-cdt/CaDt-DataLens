@@ -3,7 +3,7 @@
 // ② 所有命中会话都写墓碑（跨窗口兜底）；③ 守卫按「墓碑 ≥ 计划 ts」拒绝。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIPlanCleanup} from '../../../src/ai/session/ai-plan-cleanup.js';
+import {createAIPlanCleanup} from '../../../src/ai/session/ai-plan-cleanup.ts';
 
 function makeDeps(overrides = {}) {
     const sessions = overrides.sessions || [

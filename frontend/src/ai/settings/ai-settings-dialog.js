@@ -27,7 +27,7 @@ import {
     PERMISSION_VERSION, countPermissionRules, emptyPermissionRules, formatRuleLines,
     normalizeDefaultScope, normalizeLocalClassifierStrictness, normalizePermissionRules,
     parseRuleLines, webRuleSubject, writeRuleSubject,
-} from '../security/ai-permissions.js';
+} from '../security/ai-permissions.ts';
 import {matchCommandRule, commandFamilySignature, commandText} from '../security/ai-command-rules.js';
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.js';
 import {canAutoFill} from '../core/model-catalog.js';

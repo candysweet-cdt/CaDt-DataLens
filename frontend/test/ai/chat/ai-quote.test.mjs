@@ -6,7 +6,7 @@ import {
     AI_QUOTE_KIND, AI_QUOTE_EXCERPT_LIMIT,
     buildQuoteMarkup, quoteMarkupFromAttachments, groupAttachmentsForTurn, splitQuotePrefix,
     neutralizeQuoteText, quoteExcerpt, quoteChipLabel, quoteLabel, quoteCardExcerpt, quoteFullDoc,
-} from '../../../src/ai/chat/ai-quote.js';
+} from '../../../src/ai/chat/ai-quote.ts';
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
 
@@ -132,7 +132,7 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     assert.ok(panel.includes("label: '复制所选', shortcut: 'Ctrl+C', icon: 'copy'"));
     assert.ok(panel.includes("label: '引用所选到输入框', icon: 'quote'"));
     assert.ok(panel.includes("label: '全选对话', icon: 'select-all'"));
-    const icons = read('../../../src/core/icons.js');
+    const icons = read('../../../src/core/icons.ts');
     assert.ok(icons.includes("'quote':"));
     // 引用走专用卡片分支（ai-chip-quote），不再套 attachmentChipPrefix 的单行前缀
     assert.ok(composer.includes('addMessageQuote') && composer.includes("item.kind === AI_QUOTE_KIND"));
@@ -177,7 +177,7 @@ test('groupAttachmentsForTurn：媒体分组、引用与 null 不进文本附件
 
 test('接线护栏：三条发送路径都复用 groupAttachmentsForTurn，不再各写一份分组', () => {
     const queue = read('../../../src/ai/chat/ai-message-queue.js');
-    const inline = read('../../../src/ai/chat/ai-inline-edit.js');
+    const inline = read('../../../src/ai/chat/ai-inline-edit.ts');
     const panel = read('../../../src/ai/ai-panel.js');
     for (const [name, src] of [['queue', queue], ['inline', inline], ['panel', panel]]) {
         assert.match(src, /groupAttachmentsForTurn\(/, name + ' 必须复用单一分组函数');
@@ -191,7 +191,7 @@ test('接线护栏：三条发送路径都复用 groupAttachmentsForTurn，不�
 test('接线护栏：编辑器右键代码截图复用剪贴板与保存链路', () => {
     const menus = read('../../../src/editor/editor-menus.js');
     assert.ok(menus.includes("from '../core/code-shot.js'"));
-    assert.ok(menus.includes("from '../core/image-clipboard.js'"));
+    assert.ok(menus.includes("from '../core/image-clipboard.ts'"));
     assert.ok(menus.includes("label: '代码截图'"));
     assert.ok(menus.includes('copyCodeShot') && menus.includes('exportCodeShot'));
     assert.ok(menus.includes('SaveFileDialog') && menus.includes('SaveDataURL'));

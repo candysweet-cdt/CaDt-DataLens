@@ -1,15 +1,15 @@
 // ai-schedule.js：定时任务域（设置页任务列表/编辑器 + sched-fire 触发执行与多窗口认领）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移；
 // sessions 为重赋值 let 且模块内只读，经 getSessions() 访问。
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect, createTextarea} from '../../core/form-controls.js';
-import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, copyButton} from '../../app-pages/ui-kit.js';
+import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, copyButton} from '../../app-pages/ui-kit.ts';
 import {describeAISchedule, aiFormatLocalMs, aiClampInt, aiTextOf} from '../core/ai-constants.js';
-import {kvGet, kvSet} from '../../core/kv-store.js';
-import {schedFireKey} from '../../core/storage-keys.js';
-import {normalizeScheduleScope, scheduleScopeOptions, resolveScheduleScope, resolveOnceAt, splitOnceAt} from './ai-schedule-scope.js';
+import {kvGet, kvSet} from '../../core/kv-store.ts';
+import {schedFireKey} from '../../core/storage-keys.ts';
+import {normalizeScheduleScope, scheduleScopeOptions, resolveScheduleScope, resolveOnceAt, splitOnceAt} from './ai-schedule-scope.ts';
 import {sessionFilterHit} from '../session/ai-session-list.js';
-import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.js';
+import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
 
 export function createAISchedule(ctx) {
     const opt = ctx.opt;

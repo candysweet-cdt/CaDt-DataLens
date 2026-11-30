@@ -103,7 +103,7 @@ test('轮次折叠：点头开合后以折叠头为锚补偿 scrollTop，视图�
     assert.match(click, /scrollLastTop = host\.scrollTop/);
     assert.match(click, /scrollGesture\.reset\(\)/);
     // 只从单一来源导入锚定函数，不许就地重写
-    assert.match(panel, /anchorScrollDelta[^\n]*from '\.\/chat\/ai-scroll-follow\.js'/);
+    assert.match(panel, /anchorScrollDelta[^\n]*from '\.\/chat\/ai-scroll-follow\.ts'/);
 });
 
 test('消息操作栏：纯图标按钮必须挂 data-tip，否则悬停无气泡', () => {

@@ -28,13 +28,13 @@ export const AI_TOOL_DEFS = {
     },
     read_file: {
         name: 'read_file',
-        description: 'Read a text file, at most 64KB per call. offset/limit page by characters; startLine/endLine read by line (1-based, inclusive, output prefixed with line numbers — the numbers are for reference only, never include them in edit_file oldString); the two groups are mutually exclusive. Paths outside the workspace: a named path is read directly, otherwise the read-only and ask-every-time tiers ask (already-approved directories are not asked again) and auto/full reads directly. The app data directory (API keys / session data) is refused in the read-only tier and asks for approval in the edit/auto tiers; the full tier reads it directly.',
+        description: 'Read a text file, at most 64KB per call. TWO mutually exclusive ways to select a window: (1) offset/limit count CHARACTERS (NOT lines!) — offset defaults 0, limit defaults/limits at 65536; use a large limit like 8000-65536 to read a substantial chunk, tiny limits (e.g. 20/30/60) return only that many characters and are almost never what you want. (2) startLine/endLine read by LINE (1-based, inclusive, output prefixed with line numbers — the numbers are for reference only, never include them in edit_file oldString); if you want N lines, use this, NOT limit. If both startLine and endLine are given, any offset/limit you also pass is ignored. To read a whole small file just pass path with no offsets. Paths outside the workspace: a named path is read directly, otherwise the read-only and ask-every-time tiers ask (already-approved directories are not asked again) and auto/full reads directly. The app data directory (API keys / session data) is refused in the read-only tier and asks for approval in the edit/auto tiers; the full tier reads it directly.',
         parameters: {
             type: 'object',
             properties: {
                 path: {type: 'string', description: 'File path relative to the scope root, or an authorized absolute path outside the workspace'},
-                offset: {type: 'integer', description: 'Starting character offset, default 0; mutually exclusive with startLine/endLine'},
-                limit: {type: 'integer', description: 'Maximum characters to return, default/limit 65536; mutually exclusive with startLine/endLine'},
+                offset: {type: 'integer', description: 'Starting CHARACTER offset (NOT a line number), default 0; mutually exclusive with startLine/endLine'},
+                limit: {type: 'integer', description: 'Maximum CHARACTERS to return (NOT number of lines), default/limit 65536; use 8000-65536 for a substantial chunk. To read N lines use startLine/endLine instead'},
                 startLine: {type: 'integer', description: 'Start line (1-based, inclusive), default 1; endLine omitted reads to the end of the file; mutually exclusive with offset/limit'},
                 endLine: {type: 'integer', description: 'End line (1-based, inclusive)'},
             },
@@ -1340,7 +1340,7 @@ export const AI_TOOL_CATALOG = {
     browser_evaluate: {group: 'browser', blurb: 'Run a script in the page (asks for approval in write tiers, direct under full access)'},
     browser_resize: {group: 'browser', blurb: 'Resize the viewport (check responsive layouts at phone/tablet sizes)'},
     browser_close: {group: 'browser', blurb: 'Close the tab'},
-    app_control: {group: 'app', blurb: 'Operate / read the app itself: tabs, views, settings, AI sessions, plugin install, MCP setup, screenshots, memos, bookmarks (load cadt-ui for the action table)'},
+    app_control: {group: 'app', blurb: 'Operate / read the app itself: tabs, views, settings, AI sessions, plugin install, MCP setup, screenshots, memos, bookmarks; session stats/compact & env health (get_session_stats, compact_session, get_health). Load cadt-ui for the full action table'},
     memory_list: {group: 'memory', blurb: 'Cross-session facts and conclusions; update the MEMORY.md index after writing'},
     memory_read: {group: 'memory', blurb: 'Cross-session facts and conclusions; update the MEMORY.md index after writing'},
     memory_write: {group: 'memory', blurb: 'Cross-session facts and conclusions; update the MEMORY.md index after writing'},

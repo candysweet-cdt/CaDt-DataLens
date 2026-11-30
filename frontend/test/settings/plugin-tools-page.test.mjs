@@ -12,13 +12,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {ICONS} from '../../src/core/icons.js';
+import {ICONS} from '../../src/core/icons.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
-const uiSrc = read('src/settings/settings-ui.js');
+const uiSrc = read('src/settings/settings-ui.ts');
 const pluginsPaneSrc = read('src/settings/settings-pane-plugins.js');
 const panelSrc = read('src/ai/ai-panel.js');
 const pluginsSrc = read('src/shell/plugins.js');

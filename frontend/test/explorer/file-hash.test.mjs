@@ -25,7 +25,7 @@ test('explorer 右键入口：单文件 + backend 能力守卫 + shield 图标�
     assert.match(ops, /label: '计算哈希…', icon: 'shield'/);
     assert.match(ops, /!isDir && targets\.length === 1 && deps\.backend && deps\.backend\.ComputeFileHash/);
     // 图标必须已在注册表（icon-guard 口径）
-    const icons = read('src/core/icons.js');
+    const icons = read('src/core/icons.ts');
     assert.match(icons, /'shield':/, 'shield 图标未在 icons.js 注册');
 });
 

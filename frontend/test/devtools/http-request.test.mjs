@@ -14,7 +14,7 @@ import {
     TIMEOUT_DEFAULT_MS,
     TIMEOUT_MIN_MS,
     TIMEOUT_MAX_MS,
-} from '../../src/devtools/http/http-request.js';
+} from '../../src/devtools/http/http-request.ts';
 
 test('normalizeMethod：大写归一、空值回 GET、自定义 token 放行', () => {
     assert.equal(normalizeMethod('get'), 'GET');
@@ -126,7 +126,7 @@ test('HTTP_METHODS 清单与实现一致（下拉顺序锁定）', () => {
 });
 
 // ── 环境变量占位（v2 ②）──────────────────────────────────────────────────
-import {applyEnvironmentVars, applyEnvironmentToConfig} from '../../src/devtools/http/http-request.js';
+import {applyEnvironmentVars, applyEnvironmentToConfig} from '../../src/devtools/http/http-request.ts';
 
 test('applyEnvironmentVars：{{key}} 替换、缺失保留字面量并去重回报、非字符串安全', () => {
     const vars = [{key: 'baseUrl', value: 'https://api.example.com'}, {key: 'empty', value: ''}];

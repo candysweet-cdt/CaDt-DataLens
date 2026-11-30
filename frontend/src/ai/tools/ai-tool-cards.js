@@ -1,16 +1,16 @@
 // ai-tool-cards.js：工具卡 / 审批卡渲染（命令审批、写审批、Env、Ask 卡、diff 预览、工具消息壳、助手消息更新）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 折叠状态 Map 与转录 Map 经 ctx 注入（引用稳定）；dismissedPlanApproval 经 setDismissedPlanApproval 写。
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.js';
 import {enhanceWidgets, parkPendingWidgets, restoreParkedWidgets} from '../../core/widget.js';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.js';
 import {parseJson} from '../../core/json-safe.ts';
-import {diffNoDigits} from '../chat/ai-diff-view.js';
+import {diffNoDigits} from '../chat/ai-diff-view.ts';
 import {agentLevelText} from '../group/ai-team-model.js';
-import {formatCommandDuration} from './ai-terminal-tools.js';
-import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.js';
-import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.js';
+import {formatCommandDuration} from './ai-terminal-tools.ts';
+import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
+import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.js';
 
 // ===== 工具状态与实时摘要 =====

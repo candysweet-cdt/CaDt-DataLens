@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {GIT_ACTIONS, OTHER_ACTIONS, GIT_COMMIT_STYLE_PATH, buildGitActionPrompt} from '../../../src/ai/tools/ai-git.js';
-import {ICONS} from '../../../src/core/icons.js';
+import {GIT_ACTIONS, OTHER_ACTIONS, GIT_COMMIT_STYLE_PATH, buildGitActionPrompt} from '../../../src/ai/tools/ai-git.ts';
+import {ICONS} from '../../../src/core/icons.ts';
 
 test('Git 动作顺序与标签符合菜单约定', () => {
     assert.deepEqual(GIT_ACTIONS.map((item) => item.id), ['commit-push', 'commit', 'push', 'pull']);

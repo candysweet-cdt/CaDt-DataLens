@@ -3,12 +3,12 @@
 // ai-ask-cards.js（ctx 同源直传、宿主符号经 extras 注入），函数体逐字搬移。
 // classifyVerdictRows/askNavAction 纯函数留守（ai-takeover.test.mjs）；
 // approvalTakeoverKey/Collapsed、dismissedPlanApproval、stickBottom 经访问器读写（核心域他处亦写）。
-import {iconSvg} from '../../core/icons.js';
+import {iconSvg} from '../../core/icons.ts';
 import {createSwitch, createCheckbox} from '../../core/form-controls.js';
 import {humanSizeBytes} from '../tools/ai-file-tools.js';
 import {AI_WRITE_SCOPES, AI_DELETE_BULK_WARN, AI_DELETE_SIZE_ASK} from '../core/ai-constants.js';
 import {createSessionBusyProbe} from '../session/ai-session-scope.js';
-import {isWebApproval} from '../security/ai-permissions.js';
+import {isWebApproval} from '../security/ai-permissions.ts';
 import {collectCommandFamilies, commandFamilySignature, mergePlanGrantItems, deletionHintFor} from '../security/ai-command-rules.js';
 import {planDigest, planPreviewSlice, PLAN_PREVIEW_CHARS} from '../core/ai-plan-file.js';
 import {worktreeRelPath, worktreeStatNode} from '../tools/ai-worktree.js';

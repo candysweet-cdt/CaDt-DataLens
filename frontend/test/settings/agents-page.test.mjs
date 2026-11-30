@@ -16,8 +16,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {APP_PAGES, appPageOf} from '../../src/core/app-pages.js';
-import {ICONS} from '../../src/core/icons.js';
+import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
+import {ICONS} from '../../src/core/icons.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -27,7 +27,7 @@ const agentSrc = read('src/ai/agent/ai-agent-settings.js');
 const dlgSrc = read('src/ai/settings/ai-settings-dialog.js');
 const panelSrc = read('src/ai/ai-panel.js');
 const mainSrc = read('src/main.js');
-const uiSrc = read('src/settings/settings-ui.js');
+const uiSrc = read('src/settings/settings-ui.ts');
 const sidebarSrc = read('src/ai/group/ai-group-sidebar.js');
 const runtimeSrc = read('src/ai/group/ai-group-runtime.js');
 const constSrc = read('src/ai/core/ai-constants.js');
@@ -38,7 +38,7 @@ test('APP_PAGES 注册 agents，图标已在注册表', () => {
     assert.ok(page, 'core/app-pages.js 必须注册 agents 应用页面');
     assert.equal(page.label, '智能体');
     assert.equal(page.group, 'AI 工具', '智能体归 AI 工具组（与外部工具同组）');
-    assert.ok(ICONS[page.icon], '页面图标 ' + page.icon + ' 必须先登记 core/icons.js');
+    assert.ok(ICONS[page.icon], '页面图标 ' + page.icon + ' 必须先登记 core/icons.ts');
 });
 
 test('index.html：设置导航不再有 agents 子页，停靠区在设置弹层之外', () => {

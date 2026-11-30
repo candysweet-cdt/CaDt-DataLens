@@ -1,7 +1,7 @@
 // ai-loop-guard 单测：双指标阈值、短行过滤、滑窗淘汰与离线分析入口。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLoopGuard, analyzeReasoningLoop, LOOP_GUARD_DEFAULTS} from '../../../src/ai/chat/ai-loop-guard.js';
+import {createLoopGuard, analyzeReasoningLoop, LOOP_GUARD_DEFAULTS} from '../../../src/ai/chat/ai-loop-guard.ts';
 
 function loopText(repeats, linesPerCycle = 24) {
     const block = [];

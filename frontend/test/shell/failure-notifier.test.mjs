@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFailureNotifier} from '../../src/shell/failure-notifier.js';
+import {createFailureNotifier} from '../../src/shell/failure-notifier.ts';
 
 function harness(opts) {
     const sent = [];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recordRead, recordWrite, checkWriteFresh} from '../../../src/ai/security/ai-write-guard.js';
+import {recordRead, recordWrite, checkWriteFresh} from '../../../src/ai/security/ai-write-guard.ts';
 
 test('新文件写入不设闸门，直接放行', () => {
     const result = checkWriteFresh({id: 's1'}, 'D:/w/new.md', {exists: false});

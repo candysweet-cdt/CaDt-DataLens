@@ -9,7 +9,7 @@ import {
     judgeLocalClassifier,
     localClassifierThreshold,
     normalizeLocalClassifierStrictness,
-} from './ai-permissions.js';
+} from './ai-permissions.ts';
 
 // 特征配置：必须与 local-classifier-weights.mjs 的记录一致，改动任何一处都要重跑训练脚本。
 export const LC_FEATURES = {

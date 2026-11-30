@@ -4,8 +4,8 @@
 // 无 DOM、无副作用，可单测。
 
 import {aiEstimateTokens} from '../core/ai-constants.js';
-import {agentCapability, agentThinkingTier, resolveAgentByKeyword} from '../agent/ai-agent-model.js';
-import {MEMBER_TOOL_GID_PREFIX} from './ai-group-tools.js';
+import {agentCapability, agentThinkingTier, resolveAgentByKeyword} from '../agent/ai-agent-model.ts';
+import {MEMBER_TOOL_GID_PREFIX} from './ai-group-tools.ts';
 import {PERSONA_GUARD_DATA} from '../core/ai-persona.js';
 import {REPLY_STYLES} from '../core/ai-persona.js';
 

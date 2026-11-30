@@ -9,7 +9,7 @@ import {
     DEFAULT_IMAGE_LIMITS,
     IMAGE_POLICY_CODE,
     normalizeImageLimits,
-} from '../../../src/ai/tools/ai-image-policy.js';
+} from '../../../src/ai/tools/ai-image-policy.ts';
 import {AI_IMAGE_LIMIT, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_DIM, AI_IMAGE_MAX_INPUT_BYTES} from '../../../src/ai/core/ai-constants.js';
 
 const MB = 1024 * 1024;

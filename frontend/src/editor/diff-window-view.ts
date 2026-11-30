@@ -3,7 +3,7 @@
 // （unifiedDiff）+ 可选语义差异（格式感知），只读展示。纯函数拆出可单测。
 
 import {detectFormat} from '../core/formats.js';
-import {unifiedDiff, semanticDiff, semanticEntryText} from '../core/diff.js';
+import {unifiedDiff, semanticDiff, semanticEntryText} from '../core/diff.ts';
 import type {Backend} from '../types/backend';
 
 // 行级 diff 结果的最小面（core/diff.js unifiedDiff 的返回）。

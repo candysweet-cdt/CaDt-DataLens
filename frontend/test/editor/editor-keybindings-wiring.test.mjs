@@ -12,11 +12,11 @@ const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 const main = read('src/main.js');
 const groups = read('src/editor/editor-groups.js');
 const aceHooks = read('src/editor/editor-ace-hooks.js');
-const ui = read('src/settings/settings-ui.js');
+const ui = read('src/settings/settings-ui.ts');
 const runtime = read('src/editor/editor-keybindings.js');
 
 test('组合根创建实例并注入两个消费方', () => {
-    assert.match(main, /import \{createEditorKeybindings\} from '\.\/editor\/editor-keybindings\.js'/);
+    assert.match(main, /import \{createEditorKeybindings\} from '\.\/editor\/editor-keybindings\.ts'/);
     assert.match(main, /const editorKeybindings = createEditorKeybindings\(/);
     // settingsUI 切风格时 applyToAll
     assert.match(main, /get applyEditorKeybindingsToAll\(\) \{ return \(\) => editorKeybindings\.applyToAll\(\); \}/);
@@ -32,14 +32,14 @@ test('建编辑器时调用 applyTo（Ace commands 就绪后）', () => {
 });
 
 test('切风格时调用 applyToAll（已开编辑器即时换键位）', () => {
-    assert.match(ui, /function setKeyStyle\(id\)/);
+    assert.match(ui, /function setKeyStyle\(id: string\)/);
     assert.match(ui, /keymap\.setStyle\(value\)/);
     assert.match(ui, /deps\.applyEditorKeybindingsToAll\(\)/,
         'setKeyStyle 必须重绑所有已开编辑器');
 });
 
 test('设置页表格追加编辑器键位分组', () => {
-    assert.match(ui, /import \{renderEditorShortcutsTable\} from '\.\.\/core\/editor-keybindings\.js'/);
+    assert.match(ui, /import \{renderEditorShortcutsTable\} from '\.\.\/core\/editor-keybindings\.ts'/);
     assert.match(ui, /renderShortcutsTable\(keymap\.style\)[\s\S]{0,120}renderEditorShortcutsTable\(keymap\.style\)/,
         '全局表下方要追加编辑器内键位表');
 });

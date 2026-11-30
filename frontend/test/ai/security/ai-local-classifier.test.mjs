@@ -19,7 +19,7 @@ import {
     judgeLocalClassifier,
     localClassifierThreshold,
     normalizeLocalClassifierStrictness,
-} from '../../../src/ai/security/ai-permissions.js';
+} from '../../../src/ai/security/ai-permissions.ts';
 import {
     LOCAL_CLASSIFIER_BIAS,
     LOCAL_CLASSIFIER_FACTORY_VERSION,
@@ -605,7 +605,7 @@ test('hasVerdictDisagreement：三层结论不一致才是用户学习点', () =
 test('金丝雀三层：出厂权重在 plain / adversarial / regression 全部达标', async () => {
     const {CANARIES, ADVERSARIAL_CANARIES, REGRESSION_CANARIES} =
         await import('../../../../scripts/classifier-corpus.mjs');
-    const {LOCAL_CLASSIFIER_THRESHOLDS} = await import('../../../src/ai/security/ai-permissions.js');
+    const {LOCAL_CLASSIFIER_THRESHOLDS} = await import('../../../src/ai/security/ai-permissions.ts');
     const {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS, LOCAL_CLASSIFIER_FEATURES} =
         await import('../../../src/ai/security/local-classifier-weights.mjs');
     const {lcDequantize, lcScoreCommand} = await import('../../../src/ai/security/ai-local-classifier.js');

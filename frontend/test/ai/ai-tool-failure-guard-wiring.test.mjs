@@ -10,7 +10,7 @@ const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, impo
 const panelSrc = src('ai/ai-panel.js');
 const settingsSrc = src('ai/settings/ai-settings-dialog.js');
 const htmlSrc = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
-const treeSrc = src('settings/settings-tree.js');
+const treeSrc = src('settings/settings-tree.ts');
 
 // 截取 executeTool 包装层（到 executeToolInner 定义前），避免被文件里别的同名调用干扰。
 const execBlock = (() => {

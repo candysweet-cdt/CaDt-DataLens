@@ -3,8 +3,8 @@
 // ELK 1.57 MiB 懒加载；实例复用仅限成功路径——Promise.race 超时后 worker 任务无法取消，
 // 必须弃用该实例下次重建。ELK 不可用或超时退化为简单分层兜底布局。
 
-import {resolveThemeColors} from './visual-spec.js';
-import {createLruCache} from './render-cache.js';
+import {resolveThemeColors} from './visual-spec.ts';
+import {createLruCache} from './render-cache.ts';
 
 export const GRAPH_LIMITS = {maxNodes: 150, maxEdges: 300, timeoutMs: 3000};
 const ALGORITHMS = new Set(['layered', 'force', 'stress']);

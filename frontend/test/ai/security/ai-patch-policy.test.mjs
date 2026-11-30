@@ -1,7 +1,7 @@
 // ai-patch-policy 纯函数测试：完全权限下是否弹补丁审批卡、最后一条用户消息取文本。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {patchAllowApply, lastUserTextOf} from '../../../src/ai/security/ai-patch-policy.js';
+import {patchAllowApply, lastUserTextOf} from '../../../src/ai/security/ai-patch-policy.ts';
 
 const user = (text) => ({role: 'user', content: text});
 const assistant = (text) => ({role: 'assistant', content: text});

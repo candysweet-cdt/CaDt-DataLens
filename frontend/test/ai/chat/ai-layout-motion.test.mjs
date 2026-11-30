@@ -2,7 +2,7 @@
 // 三处（工具卡折叠 / 队列增减 / padding 让位）共用这套判定，避免各处魔法数字漂移。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LAYOUT_MOTION_MS, MIN_MOTION_DELTA_PX, shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../../../src/ai/chat/ai-layout-motion.js';
+import {LAYOUT_MOTION_MS, MIN_MOTION_DELTA_PX, shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../../../src/ai/chat/ai-layout-motion.ts';
 
 test('shouldAnimateLayout：高度明显变化才播', () => {
     assert.equal(shouldAnimateLayout(120, 40, false, true), true, '收缩 80px 该播');

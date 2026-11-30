@@ -90,8 +90,8 @@ test('用户显式操作的失败不许静默', () => {
 
 test('视图跟随必须刷新 Maven 触发判定', () => {
     // applyViewRoot 已拆到 shell/view-root.js（main.js 超线治理）
-    const src = read('src/shell/view-root.js');
-    const start = src.indexOf('function applyViewRoot(root, opts) {');
+    const src = read('src/shell/view-root.ts');
+    const start = src.indexOf('function applyViewRoot(root: string, opts?: { logEmpty?: boolean; } | null | undefined): boolean {');
     assert.ok(start > 0, '找不到 applyViewRoot');
     const body = src.slice(start, start + 4000);
     assert.match(body, /mavenUi\.syncTrigger\(\)/,
@@ -100,7 +100,7 @@ test('视图跟随必须刷新 Maven 触发判定', () => {
 });
 
 test('Git 图谱加载必须校验目录未变（切工作区竞态）', () => {
-    const src = read('src/git-graph/git-graph.js');
+    const src = read('src/git-graph/git-graph.ts');
     for (const fn of ['async function loadRefs(', 'async function loadCommits(']) {
         const start = src.indexOf(fn);
         assert.ok(start > 0, '找不到 ' + fn);

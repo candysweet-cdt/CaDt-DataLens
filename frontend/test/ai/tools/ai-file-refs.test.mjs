@@ -1,7 +1,7 @@
 // ai-file-refs.test.mjs：文件引用识别纯函数的表驱动测试（与源码同目录）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyFileRefChip, parseFileRef, pickOpenFileMatch} from '../../../src/ai/tools/ai-file-refs.js';
+import {applyFileRefChip, parseFileRef, pickOpenFileMatch} from '../../../src/ai/tools/ai-file-refs.ts';
 
 // 最简 inline code 桩：够 applyFileRefChip 用的 dataset / classList 两面
 function stubCode(connected) {

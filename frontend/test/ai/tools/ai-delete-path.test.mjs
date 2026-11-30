@@ -3,7 +3,7 @@
 // 闸门与执行（applyDelete）留守宿主，其行为由权限域测试覆盖。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIDeletePath} from '../../../src/ai/tools/ai-delete-path.js';
+import {createAIDeletePath} from '../../../src/ai/tools/ai-delete-path.ts';
 
 function deps(overrides = {}) {
     let backendCalls = [];

@@ -18,8 +18,8 @@
 // 就跳过（WebView2 不允许两个 environment 共用同一 user data 目录，第二个必失败）。
 
 import {parseJson} from '../core/json-safe.ts';
-import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.js';
-import {BROWSER_TABS_KEY, BROWSER_TABS_OWNER_KEY} from '../core/storage-keys.js';
+import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.ts';
+import {BROWSER_TABS_KEY, BROWSER_TABS_OWNER_KEY} from '../core/storage-keys.ts';
 
 // ---- 纯函数与常量（导出供单测）----
 // 键名定义在 core/storage-keys.js（这里转出，保持既有 import 面不变）。

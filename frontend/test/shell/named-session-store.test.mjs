@@ -2,8 +2,8 @@
 // 且不破坏旧快照、损坏 JSON 回退空列表、总字节超限拒绝写入。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNamedSessionStore} from '../../src/shell/named-session-store.js';
-import {NAMED_TAB_SESSIONS_KEY} from '../../src/core/storage-keys.js';
+import {createNamedSessionStore} from '../../src/shell/named-session-store.ts';
+import {NAMED_TAB_SESSIONS_KEY} from '../../src/core/storage-keys.ts';
 import {NAMED_SESSION_BYTES_MAX, NAMED_SESSION_LIMIT, NAMED_SESSION_VERSION} from '../../src/shell/tab-session-codec.js';
 
 function installFakeStorage(overrides = {}) {

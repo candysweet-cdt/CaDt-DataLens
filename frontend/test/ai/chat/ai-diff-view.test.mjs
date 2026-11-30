@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {diffLinesOf, computeLineDiff, diffStats, buildDiffPreview, diffNoDigits} from '../../../src/ai/chat/ai-diff-view.js';
+import {diffLinesOf, computeLineDiff, diffStats, buildDiffPreview, diffNoDigits} from '../../../src/ai/chat/ai-diff-view.ts';
 
 test('diffLinesOf：CRLF / CR 归一、去尾部空行、空输入', () => {
     assert.deepEqual(diffLinesOf('a\r\nb\r\n'), ['a', 'b']);

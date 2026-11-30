@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
     SCHEDULE_SCOPES, normalizeScheduleScope, widerScope,
     scheduleScopeOptions, resolveScheduleScope, resolveOnceAt, splitOnceAt,
-} from '../../src/ai/settings/ai-schedule-scope.js';
+} from '../../src/ai/settings/ai-schedule-scope.ts';
 
 test('normalizeScheduleScope：空/旧 chat/非法回退 inherit，合法档原样', () => {
     assert.equal(normalizeScheduleScope(''), 'inherit');

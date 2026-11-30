@@ -13,7 +13,7 @@ const panel = read('../../src/ai/ai-panel.js');
 const main = read('../../src/main.js');
 const constants = read('../../src/ai/core/ai-constants.js');
 // ai_new_session 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
-const sessionActions = read('../../src/ai/session/ai-session-app-actions.js');
+const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');
 
 function sliceFunction(source, marker, nextMarker = '\n        bridge') {
     const start = source.indexOf(marker);

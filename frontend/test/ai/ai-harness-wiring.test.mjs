@@ -30,7 +30,7 @@ test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫
     assert.ok(mainSrc.includes("typeof aiPanel.currentSessionScopeRoot !== 'function'"),
         'main.js 的 currentSessionScopeRoot 必须保留 typeof 守卫（面板未初始化 / 旧宿主）');
     // currentWatchRoot 已拆到 shell/wipeguard-roots.js（main.js 超线治理）
-    const rootsSrc = src('shell/wipeguard-roots.js');
+    const rootsSrc = src('shell/wipeguard-roots.ts');
     assert.match(rootsSrc, /deps\.currentSessionScopeRoot\(\)[\s\S]{0,120}?deps\.currentRoot\(\)/,
         'currentWatchRoot 必须会话根优先、视图根兜底（用裸窗口绑定根会让多工作区下退化成无根，监听失明）');
 });

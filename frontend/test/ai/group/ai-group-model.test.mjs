@@ -18,7 +18,7 @@ import {
     relayWakes,
     resolveChairModel,
 } from '../../../src/ai/group/ai-group-model.js';
-import {agentsUpsert, normalizeAgents} from '../../../src/ai/agent/ai-agent-model.js';
+import {agentsUpsert, normalizeAgents} from '../../../src/ai/agent/ai-agent-model.ts';
 
 const profiles = [
     {

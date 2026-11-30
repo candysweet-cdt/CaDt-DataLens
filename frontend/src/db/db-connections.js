@@ -9,9 +9,9 @@
 // JetBrains 对照：名称自动建议（@localhost / user@localhost）↔ nameTouched 前自动跟随主机端口；
 // 「项目数据源」↔「加入当前工作区」开关；URL 自动生成 ↔ 只读预览（不支持 URL 驱动表单，够用）。
 
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {createInput, createNumber, createSelect, createSwitch} from '../core/form-controls.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 
 // openMaskDialog：通用模态骨架——遮罩 + overlayStack 注册。
 // 关键：overlay-stack 的 dispose() **不触发 onClose**（onClose 只在 Esc 路径走），所以 DOM

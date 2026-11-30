@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {APP_MESSAGE_ICONS, appMessageIcon, detectAppMessage, normalizeAppMessage, appMessageMarkdownEligible, APP_MSG_MD_MAX_CHARS} from '../../../src/ai/security/ai-app-message.js';
+import {APP_MESSAGE_ICONS, appMessageIcon, detectAppMessage, normalizeAppMessage, appMessageMarkdownEligible, APP_MSG_MD_MAX_CHARS} from '../../../src/ai/security/ai-app-message.ts';
 
 test('normalizeAppMessage 补齐默认值并截断超长字段', () => {
     assert.deepEqual(normalizeAppMessage({kind: 'git', label: 'Git 快捷操作 · 提交'}), {

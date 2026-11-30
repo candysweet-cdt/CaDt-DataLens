@@ -8,7 +8,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 
 import {createSelect} from '../core/form-controls.js';
-import {pageHeader, commandBar, stateBlock, copyButton, relativeTime, formatFullTime} from '../app-pages/ui-kit.js';
+import {pageHeader, commandBar, stateBlock, copyButton, relativeTime, formatFullTime} from '../app-pages/ui-kit.ts';
 
 // ===== 活动页面入口与筛选 =====
 // 页面骨架：筛选栏 + 列表 + 状态 + 分页 + 记录管理动作。

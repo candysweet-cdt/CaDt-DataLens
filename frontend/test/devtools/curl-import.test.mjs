@@ -3,7 +3,7 @@
 // -G 挪查询串、@file → binary、-k → TLS 关、未知开关不吞参数。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseCurl} from '../../src/devtools/http/curl-import.js';
+import {parseCurl} from '../../src/devtools/http/curl-import.ts';
 
 test('GET 基线：URL + 默认方法；引号壳剥除', () => {
     const r = parseCurl(`curl 'https://api.example.com/users?page=2'`);

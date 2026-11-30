@@ -7,8 +7,8 @@
 // agents[] 存 ai-config.json（panel 归一化后即真源，本模块就地改 + saveAIConfig）。
 
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.js';
-import {iconSvg} from '../../core/icons.js';
-import {overlayStack} from '../../core/overlay-stack.js';
+import {iconSvg} from '../../core/icons.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
 import {placePopover} from '../../core/popover-position.ts';
 import {aiNowId} from '../core/ai-constants.js';
 import {modelRefLabel} from '../core/ai-config-model.js';
@@ -16,7 +16,7 @@ import {REPLY_STYLES} from '../core/ai-persona.js';
 import {
     AGENT_COLOR_HEX, AGENT_COLORS, AGENT_DEFAULT_GROUP, agentsRemove, agentsUpsert, agentCapability,
     agentGroups, agentsByGroup, filterGroupSuggestions, groupNameError,
-} from './ai-agent-model.js';
+} from './ai-agent-model.ts';
 
 export function createAIAgentSettings(ctx) {
     // 分组折叠记忆（本窗口会话内）：Set 只存组名，渲染时跳过成员行

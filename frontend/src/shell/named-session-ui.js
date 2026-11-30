@@ -5,8 +5,8 @@
 // 对话框不常驻 index.html；所有关闭路径收口 handle.dispose()，不自挂 Esc / 外点监听。
 // 表单控件走 core/form-controls.js（禁裸 input），图标走 core/icons.js。
 
-import {iconSvg} from '../core/icons.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {iconSvg} from '../core/icons.ts';
+import {overlayStack} from '../core/overlay-stack.ts';
 
 export function createNamedSessionUI(depsInput) {
     const deps = typeof depsInput === 'function'

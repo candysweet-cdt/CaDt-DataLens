@@ -1,7 +1,7 @@
 // ai-team-model.js：智能体团队详情页的纯数据模型（主代理根 + 子树、统计、卡片副行文案）。
 // 树的父子归属与排序复用 ai-agent-tree.js；这里只做「主代理置顶」与展示文案。
 import {buildAgentTree} from '../agent/ai-agent-tree.ts';
-import {sandboxModeLabel} from '../security/ai-sandbox-grant.js';
+import {sandboxModeLabel} from '../security/ai-sandbox-grant.ts';
 
 export const TEAM_MAIN_KEY = '__main__';
 

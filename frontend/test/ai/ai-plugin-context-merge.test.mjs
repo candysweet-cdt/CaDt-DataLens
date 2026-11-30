@@ -1,7 +1,7 @@
 // ai-plugin-context-merge.test.mjs —— 插件上下文合并（稳定块 + 按轮 provider）的纯逻辑。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mergePluginContextText} from '../../src/ai/ai-plugin-context-merge.js';
+import {mergePluginContextText} from '../../src/ai/ai-plugin-context-merge.ts';
 
 test('两个模块都缺席时返回空', () => {
     assert.deepEqual(mergePluginContextText(null, null, {}), {text: '', count: 0, truncated: false});

@@ -7,7 +7,7 @@
 // 2026-11-21 由 settings-pane-precommands.js 改名，DOM id / CSS 类同步 precmd-* → lifecycle-*。
 
 import {createInput, createNumber, createSelect, createSwitch} from '../core/form-controls.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 import {
     LIFECYCLE_HOOK_TIMEOUT_DEFAULT,
     LIFECYCLE_HOOK_TIMEOUT_MIN,

@@ -11,7 +11,7 @@ import {
     stripAnsi,
     tailText,
     terminalSendLabel,
-} from '../../../src/ai/tools/ai-terminal-tools.js';
+} from '../../../src/ai/tools/ai-terminal-tools.ts';
 
 test('stripAnsi：颜色、光标移动、OSC 标题都去掉', () => {
     assert.equal(stripAnsi('\u001b[31mred\u001b[0m plain'), 'red plain');

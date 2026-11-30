@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {dedupeAttachPaths, attachSummary} from '../../src/ai/chat/ai-attach-batch.js';
+import {dedupeAttachPaths, attachSummary} from '../../src/ai/chat/ai-attach-batch.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
@@ -38,7 +38,7 @@ test('attachSummary：单条成功不打扰，多条或确有跳过才提示', (
 
 test('接线：composer 提供 attachPaths（顺序附加 / 触上限后同类静默跳过 / 汇总一次）', () => {
     const src = read('ai/chat/ai-composer.js');
-    assert.match(src, /import \{dedupeAttachPaths, attachSummary\} from '\.\/ai-attach-batch\.js';/,
+    assert.match(src, /import \{dedupeAttachPaths, attachSummary\} from '\.\/ai-attach-batch\.ts';/,
         '去重与汇总走单一实现，不在 composer 里重写');
     const fn = src.match(/async function attachPaths\(paths, opts\) \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'attachPaths 应存在');

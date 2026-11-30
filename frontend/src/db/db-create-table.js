@@ -3,9 +3,9 @@
 // 不做旁路；表名/列名先做保守校验（字母数字下划线、不以数字开头），双引号包裹只是兜底。
 // 弹层收口与 db-ui 的插件表单同款：close() 与 onClose 双路径自清理（dispose() 不触发 onClose）。
 
-import {iconSvg} from '../core/icons.js';
+import {iconSvg} from '../core/icons.ts';
 import {createInput, createSelect, createSwitch} from '../core/form-controls.js';
-import {overlayStack} from '../core/overlay-stack.js';
+import {overlayStack} from '../core/overlay-stack.ts';
 
 export const COLUMN_TYPES = ['INTEGER', 'TEXT', 'REAL', 'BLOB', 'NUMERIC'];
 

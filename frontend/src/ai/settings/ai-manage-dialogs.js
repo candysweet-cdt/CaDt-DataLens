@@ -4,7 +4,7 @@
 // 对话框基建（openAIDialog/closeAIDialog/dialogNode/dialogButton）也归本模块（方案 M4 搬入）；浮动窗折叠状态经 ctx 访问器读写。
 import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiImageStats, aiTextOf} from '../core/ai-constants.js';
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.js';
-import {overlayStack} from '../../core/overlay-stack.js';
+import {overlayStack} from '../../core/overlay-stack.ts';
 
 export function createAIManageDialogs(ctx) {
     const el = ctx.el;
