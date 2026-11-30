@@ -1,3 +1,4 @@
+// @ts-check
 // 零依赖 JSONPath 子集：$ . [] * .. 过滤/切片/联合，以及 JSON 源码路径→行列映射。
 
 /**
@@ -7,7 +8,7 @@
  * @param {string} key 对象键名
  * @returns {string} JSONPath 路径片段
  */
-export function jsonPathKey(key) {
+export function jsonPathKey(key: string): string {
     return "['" + String(key)
         .replace(/\\/g, '\\\\')
         .replace(/'/g, "\\'")
@@ -15,15 +16,15 @@ export function jsonPathKey(key) {
         .replace(/\n/g, '\\n') + "']";
 }
 
-function isObject(value) {
+function isObject(value: unknown) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function hasOwn(value, key) {
+function hasOwn(value: object, key: PropertyKey) {
     return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function unquote(text) {
+function unquote(text: string) {
     const body = text.slice(1, -1);
     let out = '';
     for (let i = 0; i < body.length; i++) {
@@ -53,8 +54,8 @@ function unquote(text) {
     return out;
 }
 
-function splitTopLevel(text) {
-    const parts = [];
+function splitTopLevel(text: string): string[] {
+    const parts: string[] = [];
     let start = 0;
     let depth = 0;
     let quote = null;
@@ -80,10 +81,10 @@ function splitTopLevel(text) {
     return parts;
 }
 
-function parseSlice(text) {
+function parseSlice(text: string) {
     const segs = text.split(':');
     if (segs.length < 2 || segs.length > 3) throw new Error('切片格式无效：' + text);
-    const nums = segs.map((seg) => {
+    const nums = segs.map((seg: string) => {
         const trimmed = seg.trim();
         if (!trimmed) return null;
         if (!/^-?\d+$/.test(trimmed)) throw new Error('切片必须是整数：' + text);
@@ -92,7 +93,7 @@ function parseSlice(text) {
     return {start: nums[0], end: nums[1], step: nums[2] == null ? 1 : nums[2]};
 }
 
-function parseBracketStep(content) {
+function parseBracketStep(content: string): any {
     const text = content.trim();
     if (text === '*') return {type: 'wildcard'};
     if (text.startsWith('?(') && text.endsWith(')')) {
@@ -102,7 +103,7 @@ function parseBracketStep(content) {
     if (parts.length > 1) {
         return {
             type: 'union',
-            items: parts.map((part) => parseBracketStep(part)),
+            items: parts.map((part: string) => parseBracketStep(part)),
         };
     }
     if ((text.startsWith("'") && text.endsWith("'")) || (text.startsWith('"') && text.endsWith('"'))) {
@@ -113,7 +114,7 @@ function parseBracketStep(content) {
     throw new Error('无法解析方括号内容：[' + text + ']');
 }
 
-function readBracketContent(text, start) {
+function readBracketContent(text: string, start: number) {
     let depth = 0;
     let quote = null;
     for (let i = start; i < text.length; i++) {
@@ -136,7 +137,7 @@ function readBracketContent(text, start) {
     throw new Error('方括号未闭合');
 }
 
-function readPathName(text, start) {
+function readPathName(text: string, start: number) {
     let i = start;
     while (i < text.length && !'.[] \t\r\n'.includes(text[i])) i++;
     return {name: text.slice(start, i), end: i};
@@ -148,7 +149,7 @@ function readPathName(text, start) {
  * @returns {Array<object>} 步骤数组，每项含 type（key/wildcard/index/slice/filter/union/recursive/recursiveKey）
  * @throws {Error} 表达式为空、路径段缺失或语法非法时抛错
  */
-export function parseJsonPath(expr) {
+export function parseJsonPath(expr: string): PathStep[] {
     const text = String(expr || '').trim();
     if (!text) throw new Error('请输入 JSONPath');
     const steps = [];
@@ -201,13 +202,17 @@ export function parseJsonPath(expr) {
     return steps;
 }
 
-function pushUnique(out, seen, node) {
+type JsonNode = { path: string; value: any; };
+type PathStep = { type: string; [key: string]: any; };
+type ScanState = { text: string; i: number; };
+
+function pushUnique(out: JsonNode[], seen: Set<string>, node: JsonNode) {
     if (seen.has(node.path)) return;
     seen.add(node.path);
     out.push(node);
 }
 
-function applyStep(node, step, out, seen) {
+function applyStep(node: JsonNode, step: PathStep, out: JsonNode[], seen: Set<string>) {
     const value = node.value;
     switch (step.type) {
     case 'key':
@@ -280,7 +285,7 @@ function applyStep(node, step, out, seen) {
         for (const item of step.items) applyStep(node, item, out, seen);
         break;
     case 'recursiveKey':
-        (function walk(currentPath, currentValue) {
+        (function walk(currentPath: any, currentValue: any) {
             if (isObject(currentValue) && hasOwn(currentValue, step.key)) {
                 pushUnique(out, seen, {path: currentPath + jsonPathKey(step.key), value: currentValue[step.key]});
             }
@@ -292,7 +297,7 @@ function applyStep(node, step, out, seen) {
         })(node.path, value);
         break;
     case 'recursive':
-        (function walk(currentPath, currentValue) {
+        (function walk(currentPath: any, currentValue: any) {
             if (Array.isArray(currentValue)) {
                 for (let i = 0; i < currentValue.length; i++) {
                     const childPath = currentPath + '[' + i + ']';
@@ -319,13 +324,13 @@ function applyStep(node, step, out, seen) {
  * @param {string} expr JSONPath 表达式
  * @returns {Array<{path: string, value: *}>} 命中节点数组，path 为完整 JSONPath，value 为节点值；无命中返回空数组
  */
-export function queryJsonPath(root, expr) {
+export function queryJsonPath(root: any, expr: string): JsonNode[] {
     const text = String(expr || '').trim();
     if (text === '$') return [{path: '$', value: root}];
     let nodes = [{path: '$', value: root}];
     for (const step of parseJsonPath(text)) {
-        const next = [];
-        const seen = new Set();
+        const next: JsonNode[] = [];
+        const seen = new Set<string>();
         for (const node of nodes) applyStep(node, step, next, seen);
         nodes = next;
         if (!nodes.length) break;
@@ -336,7 +341,9 @@ export function queryJsonPath(root, expr) {
 // ---- 过滤表达式 ----
 
 class FilterParser {
-    constructor(text) {
+    text: string;
+    i: number;
+    constructor(text: any) {
         this.text = String(text || '');
         this.i = 0;
     }
@@ -349,7 +356,7 @@ class FilterParser {
         return this.text[this.i];
     }
 
-    match(token) {
+    match(token: any) {
         if (this.text.startsWith(token, this.i)) {
             this.i += token.length;
             return true;
@@ -357,7 +364,7 @@ class FilterParser {
         return false;
     }
 
-    expect(token) {
+    expect(token: any) {
         if (!this.match(token)) throw new Error('过滤表达式缺少 ' + token);
     }
 
@@ -368,38 +375,38 @@ class FilterParser {
         return fn;
     }
 
-    parseOr() {
-        let left = this.parseAnd();
+    parseOr(): any {
+        let left: any = this.parseAnd();
         for (;;) {
             this.skip();
             if (!this.match('||')) break;
             const right = this.parseAnd();
             const prev = left;
-            left = (value) => prev(value) || right(value);
+            left = (value: any) => prev(value) || right(value);
         }
         return left;
     }
 
-    parseAnd() {
-        let left = this.parseNot();
+    parseAnd(): any {
+        let left: any = this.parseNot();
         for (;;) {
             this.skip();
             if (!this.match('&&')) break;
             const right = this.parseNot();
             const prev = left;
-            left = (value) => prev(value) && right(value);
+            left = (value: any) => prev(value) && right(value);
         }
         return left;
     }
 
-    parseNot() {
+    parseNot(): any {
         this.skip();
         if (this.match('!')) {
             const inner = this.parseNot();
-            return (value) => !inner(value);
+            return (value: any) => !inner(value);
         }
         if (this.match('(')) {
-            const inner = this.parseOr();
+            const inner: any = this.parseOr();
             this.skip();
             this.expect(')');
             return inner;
@@ -407,8 +414,8 @@ class FilterParser {
         return this.parseComparison();
     }
 
-    parseComparison() {
-        const left = this.parseOperand();
+    parseComparison(): any {
+        const left: any = this.parseOperand();
         this.skip();
         let op = null;
         for (const candidate of ['==', '!=', '>=', '<=', '=~', '>', '<']) {
@@ -417,16 +424,16 @@ class FilterParser {
                 break;
             }
         }
-        if (!op) return (value) => left(value).exists;
+        if (!op) return (value: any) => left(value).exists;
         const right = this.parseOperand();
         if (op === '=~') {
-            return (value) => {
+            return (value: any) => {
                 const a = left(value);
                 const b = right(value);
                 return a.exists && b.value instanceof RegExp && b.value.test(String(a.value));
             };
         }
-        return (value) => {
+        return (value: any) => {
             const a = left(value);
             const b = right(value);
             if (!a.exists || !b.exists) return false;
@@ -442,11 +449,11 @@ class FilterParser {
         };
     }
 
-    parseOperand() {
+    parseOperand(): any {
         this.skip();
         if (this.match('@')) {
             const segments = this.readSegments();
-            return (value) => {
+            return (value: any) => {
                 let current = value;
                 let exists = true;
                 for (const segment of segments) {
@@ -455,7 +462,8 @@ class FilterParser {
                         break;
                     }
                     if (segment.type === 'key') {
-                        if (isObject(current) && hasOwn(current, segment.key)) current = current[segment.key];
+                        const key = segment.key as string;
+                        if (isObject(current) && hasOwn(current, key)) current = current[key];
                         else {
                             exists = false;
                             break;
@@ -465,7 +473,8 @@ class FilterParser {
                             exists = false;
                             break;
                         }
-                        const index = segment.index < 0 ? current.length + segment.index : segment.index;
+                        const idx = segment.index as number;
+                        const index = idx < 0 ? current.length + idx : idx;
                         if (index < 0 || index >= current.length) {
                             exists = false;
                             break;
@@ -477,10 +486,10 @@ class FilterParser {
             };
         }
         if (this.match('(')) {
-            const inner = this.parseOr();
+            const inner: any = this.parseOr();
             this.skip();
             this.expect(')');
-            return (value) => ({value: inner(value), exists: true});
+            return (value: any) => ({value: inner(value), exists: true});
         }
         const ch = this.peek();
         if (ch === "'" || ch === '"') {
@@ -577,7 +586,7 @@ class FilterParser {
 
 // ---- JSON 源码路径→行列映射（1 基） ----
 
-function lineColAt(starts, index) {
+function lineColAt(starts: number[], index: number) {
     let low = 0;
     let high = starts.length - 1;
     while (low < high) {
@@ -588,7 +597,7 @@ function lineColAt(starts, index) {
     return {line: low + 1, column: index - starts[low] + 1};
 }
 
-function jsonStringAt(sc) {
+function jsonStringAt(sc: ScanState) {
     const quote = sc.text[sc.i];
     let i = sc.i + 1;
     for (; i < sc.text.length; i++) {
@@ -601,11 +610,11 @@ function jsonStringAt(sc) {
     return unquote(raw);
 }
 
-function skipJsonSpace(sc) {
+function skipJsonSpace(sc: ScanState) {
     while (sc.i < sc.text.length && /\s/.test(sc.text[sc.i])) sc.i++;
 }
 
-function parseJsonValue(sc, path, starts, map) {
+function parseJsonValue(sc: ScanState, path: string, starts: number[], map: Map<string, { line: number; column: number; }>) {
     skipJsonSpace(sc);
     map.set(path, lineColAt(starts, sc.i));
     const ch = sc.text[sc.i];
@@ -673,7 +682,7 @@ function parseJsonValue(sc, path, starts, map) {
  * @param {string} text JSON 源码文本
  * @returns {Map<string, {line: number, column: number}>} 键为 JSONPath（如 $['a'][0]），值为该节点在源码中的行列；解析失败返回空 Map
  */
-export function buildJsonLineMap(text) {
+export function buildJsonLineMap(text: string): Map<string, { line: number; column: number; }> {
     const source = String(text == null ? '' : text);
     const map = new Map();
     try {
@@ -704,9 +713,9 @@ export function buildJsonLineMap(text) {
  * @param {number} target 目标绝对字符 index
  * @returns {{path: string, truncated: boolean}}
  */
-function scanJsonPath(text, target) {
-    /** @type {Array<{kind: string, key: string|null, index: number, started: boolean}>} */
-    const frames = [];
+function scanJsonPath(text: string, target: number): { path: string; truncated: boolean; } {
+    
+    const frames: Array<{ kind: string; key: string | null; index: number; started: boolean; }> = [];
     let pos = 0;
     let crossed = false;
     let best = '$';
@@ -882,7 +891,7 @@ function scanJsonPath(text, target) {
  *        queryJsonPath 对 JSONL 的逐行口径一致）
  * @returns {{path: string, truncated: boolean}|null} 空文本 / 行列越界返回 null（调用方菜单项置灰）
  */
-export function jsonPathAt(text, line, column, opts = {}) {
+export function jsonPathAt(text: string, line: number, column: number, opts: { jsonl?: boolean; } = {}): { path: string; truncated: boolean; } | null {
     const source = String(text == null ? '' : text);
     const ln = Math.max(1, Math.round(Number(line) || 1));
     const col = Math.max(1, Math.round(Number(column) || 1));

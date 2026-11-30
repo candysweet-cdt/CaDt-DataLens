@@ -1,17 +1,29 @@
+// @ts-check
 // json-query.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // ---- JSONPath 查询栏 ----
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
-import {buildJsonLineMap, queryJsonPath} from '../core/jsonpath.js';
+import {buildJsonLineMap, queryJsonPath} from '../core/jsonpath.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {renderEmptyState} from '../core/empty-state.ts';
 
-export function createJsonQuery(deps) {
+export function createJsonQuery(deps: any) {
 
 const JSON_QUERY_FORMATS = new Set(['json', 'jsonl', 'yaml', 'toml', 'ini']);
 const JSON_QUERY_LIMIT = 500;
-const jsonQuery = {
+type QueryResult = { path: string; value: any; };
+const jsonQuery: {
+    open: boolean;
+    doc: any;
+    rootValue: any;
+    lineMap: Map<string, { line: number; column: number; }>;
+    results: QueryResult[];
+    index: number;
+    seq: number;
+    timer: number;
+    previousFocus: Element | null;
+} = {
     open: false,
     doc: null,
     rootValue: null,
@@ -24,23 +36,23 @@ const jsonQuery = {
 };
 
 // 查询栏的弹层栈条目（modal 档，遮罩即容器）；Esc 由栈按层序退
-let jpStackHandle = null;
+let jpStackHandle: { dispose: Function } | null = null;
 
 function jpEls() {
     return {
         mask: document.getElementById('jp-mask'),
-        input: document.getElementById('jp-input'),
+        input: document.getElementById('jp-input') as HTMLInputElement | null,
         list: document.getElementById('jp-list'),
         count: document.getElementById('jp-count'),
         root: document.getElementById('jp-root'),
     };
 }
 
-function jsonQuerySupported(doc) {
+function jsonQuerySupported(doc: any) {
     return !!doc && !doc.binary && !doc.large && !!doc.format && JSON_QUERY_FORMATS.has(doc.format.id);
 }
 
-function jsonQueryValuePreview(value) {
+function jsonQueryValuePreview(value: any) {
     if (typeof value === 'string') {
         const quoted = JSON.stringify(value);
         return quoted.length > 220 ? quoted.slice(0, 220) + '…"' : quoted;
@@ -54,7 +66,7 @@ function jsonQueryValuePreview(value) {
 }
 
 /** 结果行的值类型短标（string / number / …），用于类型徽标。 */
-function jsonValueTypeOf(value) {
+function jsonValueTypeOf(value: any) {
     if (value === null) return 'null';
     if (Array.isArray(value)) return 'array';
     return typeof value;
@@ -66,7 +78,7 @@ function jsonValueTypeOf(value) {
  * @param {string} [icon] 图标名（icons.js 注册名）
  * @param {string} [hint] 次级提示
  */
-function showJsonQueryEmpty(text, icon = 'search', hint = '') {
+function showJsonQueryEmpty(text: string, icon: string = 'search', hint: string = '') {
     const {list} = jpEls();
     if (!list) return;
     list.textContent = '';
@@ -86,7 +98,7 @@ function openJsonQuery() {
     try {
         rootValue = doc.format.parse(text);
     } catch (e) {
-        deps.flash('解析失败：' + ((e && e.message) || e), true);
+        deps.flash('解析失败：' + ((e as Error)?.message || e), true);
         return;
     }
     jsonQuery.open = true;
@@ -104,9 +116,9 @@ function openJsonQuery() {
         onClose: () => { closeJsonQuery(); return true; },
     });
     elsJp.input.value = '';
-    elsJp.count.textContent = '';
+    elsJp.count!.textContent = '';
     const kind = Array.isArray(rootValue) ? '数组' : (rootValue && typeof rootValue === 'object' ? '对象' : typeof rootValue);
-    elsJp.root.textContent = (doc.name || '') + ' · $ · ' + kind;
+    elsJp.root!.textContent = (doc.name || '') + ' · $ · ' + kind;
     showJsonQueryEmpty('输入 JSONPath 开始查询', 'search', '支持 $.items[0].name 这类路径，输入后按 Enter');
     elsJp.input.focus();
 }
@@ -124,8 +136,9 @@ function closeJsonQuery() {
     if (mask) mask.classList.add('hidden');
     const prev = jsonQuery.previousFocus;
     jsonQuery.previousFocus = null;
-    if (prev && prev.isConnected && typeof prev.focus === 'function') {
-        try { prev.focus(); } catch (e) {}
+    const prevEl = prev as HTMLElement | null;
+    if (prevEl && prevEl.isConnected && typeof prevEl.focus === 'function') {
+        try { prevEl.focus(); } catch (e) {}
     }
 }
 
@@ -134,18 +147,18 @@ function scheduleJsonQuery() {
     jsonQuery.timer = setTimeout(runJsonQuery, 160);
 }
 
-function renderJsonQueryResults(matches, truncated) {
+function renderJsonQueryResults(matches: any, truncated: any) {
     const {list, count} = jpEls();
     if (!list) return;
     jsonQuery.results = matches;
     jsonQuery.index = matches.length ? 0 : -1;
     list.textContent = '';
-    count.textContent = matches.length + ' 项' + (truncated ? '（仅显示前 ' + JSON_QUERY_LIMIT + '）' : '');
+    count!.textContent = matches.length + ' 项' + (truncated ? '（仅显示前 ' + JSON_QUERY_LIMIT + '）' : '');
     if (!matches.length) {
         showJsonQueryEmpty('没有匹配结果', 'tray', '换个 JSONPath 表达式试试');
         return;
     }
-    matches.forEach((match, index) => {
+    matches.forEach((match: any, index: any) => {
         const row = document.createElement('div');
         row.className = 'gs-row jp-row' + (index === 0 ? ' selected' : '');
         row.dataset.i = String(index);
@@ -174,12 +187,12 @@ function renderJsonQueryResults(matches, truncated) {
     });
 }
 
-function setJsonQuerySelection(index) {
+function setJsonQuerySelection(index: any) {
     const {list} = jpEls();
     if (!list) return;
     const rows = list.querySelectorAll('.jp-row');
     jsonQuery.index = Math.max(0, Math.min(rows.length - 1, index));
-    rows.forEach((row, i) => row.classList.toggle('selected', i === jsonQuery.index));
+    rows.forEach((row: any, i: any) => row.classList.toggle('selected', i === jsonQuery.index));
     const current = rows[jsonQuery.index];
     if (current && current.scrollIntoView) current.scrollIntoView({block: 'nearest'});
 }
@@ -190,7 +203,7 @@ function runJsonQuery() {
     const expr = input ? input.value : '';
     const seq = ++jsonQuery.seq;
     if (!expr.trim()) {
-        count.textContent = '';
+        count!.textContent = '';
         showJsonQueryEmpty('输入 JSONPath 开始查询', 'search', '支持 $.items[0].name 这类路径，输入后按 Enter');
         return;
     }
@@ -198,8 +211,8 @@ function runJsonQuery() {
     try {
         matches = queryJsonPath(jsonQuery.rootValue, expr);
     } catch (e) {
-        count.textContent = '语法错误';
-        showJsonQueryEmpty('JSONPath 语法无效', 'warn', (e && e.message) || String(e));
+        count!.textContent = '语法错误';
+        showJsonQueryEmpty('JSONPath 语法无效', 'warn', (e as Error)?.message || String(e));
         return;
     }
     if (!jsonQuery.open || seq !== jsonQuery.seq) return;
@@ -207,7 +220,7 @@ function runJsonQuery() {
     renderJsonQueryResults(matches.slice(0, JSON_QUERY_LIMIT), truncated);
 }
 
-async function openJsonQueryHit(index) {
+async function openJsonQueryHit(index: any) {
     const match = jsonQuery.results[index];
     if (!match) return;
     const doc = jsonQuery.doc;
@@ -220,7 +233,7 @@ async function openJsonQueryHit(index) {
     await deps.copyText(match.path, 'JSONPath 路径');
 }
 
-function handleJsonQueryKey(e) {
+function handleJsonQueryKey(e: any) {
     // Esc 不在这里处理：查询栏已进全局弹层栈，栈按层序关；方向键 / Enter 仍归输入框
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -240,7 +253,7 @@ function bindJsonQuery() {
     if (!input || !mask) return;
     input.addEventListener('input', scheduleJsonQuery);
     input.addEventListener('keydown', handleJsonQueryKey);
-    mask.addEventListener('mousedown', (e) => {
+    mask.addEventListener('mousedown', (e: any) => {
         if (e.target === mask) closeJsonQuery();
     });
 }

@@ -1,19 +1,27 @@
+// @ts-check
 // schema-panel.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // ---- JSON Schema 校验 ----
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
-import {validateJsonSchema} from '../core/jsonschema.js';
-import {buildJsonLineMap} from '../core/jsonpath.js';
-import {overlayStack} from '../core/overlay-stack.js';
-import {iconSvg} from '../core/icons.js';
+import {validateJsonSchema} from '../core/jsonschema.ts';
+import {buildJsonLineMap} from '../core/jsonpath.ts';
+import {overlayStack} from '../core/overlay-stack.ts';
+import {iconSvg} from '../core/icons.ts';
 
-export function createSchemaPanel(deps) {
+export function createSchemaPanel(deps: any) {
 
-const schemaState = {open: false, doc: null, lineMap: new Map(), errors: [], previousFocus: null};
+type SchemaError = { path: string; keyword: string; message: string; };
+const schemaState: {
+    open: boolean;
+    doc: any;
+    lineMap: Map<string, { line: number; column: number; }>;
+    errors: SchemaError[];
+    previousFocus: Element | null;
+} = {open: false, doc: null, lineMap: new Map(), errors: [], previousFocus: null};
 
 // 校验面板的弹层栈条目（modal 档，遮罩即容器）；Esc 由栈按层序退
-let schemaStackHandle = null;
+let schemaStackHandle: { dispose: Function } | null = null;
 
 function schemaEls() {
     return {
@@ -37,12 +45,13 @@ function closeSchemaPanel() {
     if (mask) mask.classList.add('hidden');
     const prev = schemaState.previousFocus;
     schemaState.previousFocus = null;
-    if (prev && prev.isConnected && typeof prev.focus === 'function') {
-        try { prev.focus(); } catch (e) {}
+    const prevEl = prev as HTMLElement | null;
+    if (prevEl && prevEl.isConnected && typeof prevEl.focus === 'function') {
+        try { prevEl.focus(); } catch (e) {}
     }
 }
 
-function renderSchemaErrors(errors) {
+function renderSchemaErrors(errors: any) {
     const {list} = schemaEls();
     if (!list) return;
     list.textContent = '';
@@ -111,7 +120,7 @@ async function openSchemaValidation() {
         if (!data || data.binary) throw new Error('Schema 是二进制文件');
         schema = JSON.parse(String(data.content == null ? '' : data.content));
     } catch (e) {
-        deps.flash('读取 Schema 失败：' + ((e && e.message) || e), true);
+        deps.flash('读取 Schema 失败：' + ((e as Error)?.message || e), true);
         return;
     }
     const text = deps.structureTextForDoc(doc);
@@ -119,7 +128,7 @@ async function openSchemaValidation() {
     try {
         value = doc.format.parse(text);
     } catch (e) {
-        deps.flash('当前文件解析失败：' + ((e && e.message) || e), true);
+        deps.flash('当前文件解析失败：' + ((e as Error)?.message || e), true);
         return;
     }
     const errors = validateJsonSchema(value, schema);
@@ -129,16 +138,16 @@ async function openSchemaValidation() {
     schemaState.errors = errors;
     schemaState.lineMap = doc.format.id === 'json' ? buildJsonLineMap(text) : new Map();
     const elsS = schemaEls();
-    elsS.mask.classList.remove('hidden');
+    elsS.mask!.classList.remove('hidden');
     if (schemaStackHandle) schemaStackHandle.dispose();
     schemaStackHandle = overlayStack.open({
-        id: 'js-mask', kind: 'modal', el: elsS.mask,
+        id: 'js-mask', kind: 'modal', el: elsS.mask!,
         onClose: () => { closeSchemaPanel(); return true; },
     });
-    elsS.summary.textContent = errors.length
+    elsS.summary!.textContent = errors.length
         ? (doc.name + ' · ' + errors.length + ' 个错误')
         : (doc.name + ' · 校验通过');
-    elsS.schema.textContent = 'Schema：' + (deps.baseNameOf(schemaPath) || schemaPath);
+    elsS.schema!.textContent = 'Schema：' + (deps.baseNameOf(schemaPath) || schemaPath);
     renderSchemaErrors(errors);
     if (elsS.list) elsS.list.scrollTop = 0;
 }
@@ -148,7 +157,7 @@ function bindSchemaPanel() {
     if (!elsS.mask) return;
     if (elsS.close) elsS.close.addEventListener('click', closeSchemaPanel);
     if (elsS.reselect) elsS.reselect.addEventListener('click', () => openSchemaValidation());
-    elsS.mask.addEventListener('mousedown', (e) => {
+    elsS.mask.addEventListener('mousedown', (e: any) => {
         if (e.target === elsS.mask) closeSchemaPanel();
     });
     // Esc 已归全局弹层栈（openSchemaValidation 注册），不再需要 document capture 监听

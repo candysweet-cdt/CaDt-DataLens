@@ -3,7 +3,7 @@
 // 复制出的路径必须能被 parseJsonPath 原样吃下（闭环用 queryJsonPath 往返校验）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {jsonPathAt, parseJsonPath, queryJsonPath, buildJsonLineMap} from '../../src/core/jsonpath.js';
+import {jsonPathAt, parseJsonPath, queryJsonPath, buildJsonLineMap} from '../../src/core/jsonpath.ts';
 
 // index 对照：0:{ 1..7:"users" 8:: 9:[ 10:{ 11..16:"name" 17:: 18..24:"alice"
 //   25:, 26..31:"tags" 32:: 33:[ 34..36:"a" 37:, 38..40:"b" 41:] 42:} 43:,

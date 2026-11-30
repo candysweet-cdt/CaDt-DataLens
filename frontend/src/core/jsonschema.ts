@@ -3,7 +3,7 @@
 
 // 路径记法与 core/jsonpath.js 同源：schema 错误的 path 靠精确字符串匹配 buildJsonLineMap
 // 的键做跳转，必须复用同一份 jsonPathKey（jsonPathKey 补 \r \n 转义后，本文件旧本地副本会漏配，审查 P1）
-import {jsonPathKey as pathKey} from './jsonpath.js';
+import {jsonPathKey as pathKey} from './jsonpath.ts';
 
 /** @param {*} value */
 function isPlainObject(value: unknown) {
