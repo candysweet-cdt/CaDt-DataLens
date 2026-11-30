@@ -86,7 +86,10 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       （30 行）拆到 core/setting-rules.ts。两者均为纯静态数据，main 只留 import。
 //       6557 → 6551（2026-12 MB6）：Ctrl+Z 捕获拦截（15 行）拆到 editor/undo-guard.ts，
 //       main 只留 installUndoGuard 接线（8 行）。
-const MAIN_BASELINE_LINES = 6551;
+//       6551 → 6496（2026-12 MB11 部分）：quick-switch 窗口/草稿层数据源（缓存状态 +
+//       refreshWindowSwitchEntries/windowSwitchEntries/refreshScratchEntries/scratchMtimeText/
+//       scratchSwitchEntries 共 5 函数）拆到 shell/quick-switch-entries.ts，main 只留工厂接线。
+const MAIN_BASELINE_LINES = 6496;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -190,6 +193,12 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['syncExplorerActive', 'shell/workspace-open.ts'],
         ['currentSessionScopeRoot', 'shell/workspace-open.ts'],
         ['workspaceMarkOpened', 'shell/workspace-open.ts'],
+        // MB11 部分（2026-12）：quick-switch 窗口/草稿层数据源拆出
+        ['refreshWindowSwitchEntries', 'shell/quick-switch-entries.ts'],
+        ['windowSwitchEntries', 'shell/quick-switch-entries.ts'],
+        ['refreshScratchEntries', 'shell/quick-switch-entries.ts'],
+        ['scratchMtimeText', 'shell/quick-switch-entries.ts'],
+        ['scratchSwitchEntries', 'shell/quick-switch-entries.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

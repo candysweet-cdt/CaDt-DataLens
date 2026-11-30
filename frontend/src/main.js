@@ -1,4 +1,5 @@
 import 'katex/dist/katex.min.css';
+import {createQuickSwitchEntries} from './shell/quick-switch-entries.ts';
 import {els} from './shell/dom-refs.ts';
 import {APP_SETTING_RULES} from './core/setting-rules.ts';
 import './style.css';
@@ -5002,67 +5003,11 @@ const schemaPanel = createSchemaPanel({
     get structureTextForDoc() { return structureTextForDoc; },
 });
 const {openSchemaValidation} = schemaPanel;
-// 窗口切换器缓存：quick-switch「窗口」层用（打开该层时刷新一轮）。
-// 列表来自 Go 的窗口注册表（v3 一进程多窗口才有这张表）。
-let windowSwitchRows = [];
-const WINDOW_MODE_LABELS = {main: '主窗口', float: 'AI 浮窗', debug: '调试控制台', terminal: '终端', memo: '便签', monitor: '会话监控', diff: '文件对比', light: '轻量查看', preview: '实时预览'};
-async function refreshWindowSwitchEntries() {
-    if (!backend.WindowList) {
-        windowSwitchRows = [];
-        return;
-    }
-    try {
-        const rows = await backend.WindowList();
-        windowSwitchRows = (rows || []).filter((w) => w && w.name);
-    } catch (e) {
-        windowSwitchRows = []; // 尽力而为路径：失败沿用空列表
-    }
-}
-function windowSwitchEntries() {
-    if (!windowSwitchRows.length) return [{label: '（没有其他窗口）', disabled: true}];
-    return windowSwitchRows.map((w) => ({
-        label: (WINDOW_MODE_LABELS[w.mode] || '窗口') +
-            (w.workspace ? ' · ' + baseNameOf(w.workspace) : '') +
-            (w.self ? '（当前）' : ''),
-        checked: !!w.self,
-        action: () => {
-            if (w.self) return;
-            if (backend.WindowFocusByName) backend.WindowFocusByName(w.name);
-        },
-    }));
-}
-
-// 临时草稿架缓存：quick-switch「临时草稿」层用（打开该层时刷新一轮）。
-// 文件树的「临时草稿」节点是主入口（JetBrains Scratches 同款），这一层是键盘可达的快速切换
-// （对齐 JetBrains Show Scratch Files）：进层时重读一遍，按 mtime 倒序。
-let scratchSwitchRows = [];
-async function refreshScratchEntries() {
-    scratchSwitchRows = await listScratchDrafts(
-        {readDir: (path, limit) => backend.ReadDir(path, limit)}, currentRoot());
-    return scratchSwitchRows;
-}
-function scratchMtimeText(ms) {
-    const n = Number(ms) || 0;
-    if (!n) return '';
-    try {
-        return new Date(n).toLocaleString('zh-CN', {
-            month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-        });
-    } catch (e) {
-        return '';
-    }
-}
-function scratchSwitchEntries() {
-    if (!currentRoot()) return [{label: '（未打开工作区）', disabled: true}];
-    // 缓存是上一次刷新时的列表：换过工作区后只认当前草稿目录里的条目
-    const rows = scratchSwitchRows.filter((row) => isScratchPath(currentRoot(), row.path));
-    if (!rows.length) return [{label: '（还没有临时文件）', disabled: true}];
-    return rows.map((row) => ({
-        label: row.name,
-        value: scratchMtimeText(row.mtime),
-        action: () => openPath(row.path),
-    }));
-}
+// quick-switch 窗口/草稿层数据源（MB11）：shell/quick-switch-entries.ts。
+const quickSwitchEntries = createQuickSwitchEntries({
+  backend, currentRoot, baseNameOf, isScratchPath, openPath,
+});
+const {refreshWindowSwitchEntries, windowSwitchEntries, refreshScratchEntries, scratchMtimeText, scratchSwitchEntries} = quickSwitchEntries;
 
 const quickSwitchMod = createQuickSwitch({
     get applyAceMode() { return applyAceMode; },

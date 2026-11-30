@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 
 const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const quickSrc = read('../../src/shell/quick-switch.ts');
+const quickEntriesSrc = read('../../src/shell/quick-switch-entries.ts');
 const mainSrc = read('../../src/main.js');
 const scopeSrc = read('../../src/core/event-scope.ts');
 
@@ -18,11 +19,11 @@ test('quick-switch 有「窗口」层：入口、子项来源与动态刷新', (
 });
 
 test('main.js 维护窗口列表缓存并按 target 跳转', () => {
-    assert.match(mainSrc, /async function refreshWindowSwitchEntries/);
-    assert.match(mainSrc, /backend\.WindowList/);
-    assert.match(mainSrc, /backend\.WindowFocusByName/);
+    assert.match(quickEntriesSrc, /async function refreshWindowSwitchEntries/);
+    assert.match(quickEntriesSrc, /deps\.backend\.WindowList/);
+    assert.match(quickEntriesSrc, /deps\.backend\.WindowFocusByName/);
     // 2026-11-21 用户裁定：当前窗口也列出（勾选标记 + 「（当前）」），点击自身 no-op
-    assert.match(mainSrc, /checked: !!w\.self/);
+    assert.match(quickEntriesSrc, /checked: !!w\.self/);
 });
 
 test('全局热键的目标事件已登记（app-open-terminal）', () => {
