@@ -125,8 +125,9 @@ test('read_video 下发按会话视频能力裁剪，执行守卫用同一判定
     assert.ok(!/\[[^\]]*AI_TOOL_DEFS\.read_video[^\]]*\]/.test(tools),
         'read_video 不该在数组字面量里无条件注册，应按能力插位');
 
-    const panel = sourceOf('ai/ai-panel.js');
-    const branch = sliceBetween(panel, "case 'read_video': {", "case 'search_text': {");
+    // AP-15a：read_video 执行体已下沉 tools/bundles/read-bundle.ts，断言不变、只换读取文件
+    const bundle = sourceOf('ai/tools/bundles/read-bundle.ts');
+    const branch = sliceBetween(bundle, 'read_video: async (input: any, ctx: any) => {', 'search_text: async (input: any, ctx: any) => {');
     assert.ok(branch.includes('videoCapableOf(session)'), 'read_video 执行守卫必须与下发同判定');
 });
 

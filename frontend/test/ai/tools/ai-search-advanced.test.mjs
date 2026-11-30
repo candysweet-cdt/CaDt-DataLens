@@ -126,8 +126,10 @@ test('工具定义 / Go 绑定 / mock 三处接线齐全', () => {
     // v3 不再生成 wailsjs：绑定由 runtime Call.ByName 动态解析，接线核对直接对 Go 方法签名。
     assert.match(read('../internal/search/search.go'), /func \(s \*Searcher\) SearchWorkspaceAdvanced\(root, query string, opts SearchOptions\)/);
     assert.match(read('src/dev/mock-backend.ts'), /async SearchWorkspaceAdvanced\(/);
+    // AP-15a：search_text 执行体已下沉 tools/bundles/read-bundle.ts
     const panel = read('src/ai/ai-panel.js');
-    assert.match(panel, /backend\.SearchWorkspaceAdvanced\(searchRoot, query,/);
+    const bundle = read('src/ai/tools/bundles/read-bundle.ts');
+    assert.match(bundle, /backend\.SearchWorkspaceAdvanced\(searchRoot, query,/);
     // 群成员执行分支 execMemberTool 是第二处 search_text 执行体，必须同样下传 offset/limit。
     // 群成员复用同一份工具定义，漏接会导致模型按回报续取时永远拿到第一页（死循环）。
     const execMember = panel.slice(panel.indexOf('function execMemberTool'));

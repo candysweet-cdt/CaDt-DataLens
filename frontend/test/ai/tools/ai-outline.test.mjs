@@ -51,10 +51,12 @@ test('git-ui：非 git 动作不强制仓库检查，非 Git 工作区也可用�
 });
 
 test('code_outline maintain 分支有独立写闸（计划模式/只读档/子代理/路径越界）', () => {
-    const src = read('frontend/src/ai/ai-panel.js');
-    const caseStart = src.indexOf("case 'code_outline':");
-    const caseEnd = src.indexOf("case 'read_image':", caseStart);
+    // AP-15a：code_outline 执行体已下沉 tools/bundles/read-bundle.ts（maintain 写闸随之搬走）
+    const src = read('frontend/src/ai/tools/bundles/read-bundle.ts');
+    const caseStart = src.indexOf('code_outline: async (input: any, ctx: any) => {');
+    const caseEnd = src.indexOf('read_image: async (input: any, ctx: any) => {', caseStart);
     const block = src.slice(caseStart, caseEnd);
+    assert.ok(caseStart > 0 && caseEnd > caseStart, '找不到 code_outline 执行体');
     assert.match(block, /session\.planMode === true/, '计划模式闸');
     assert.match(block, /AI_WRITE_SCOPES\.includes\(currentScopeOf\(ctx\.session\)\)/, '只读档闸');
     assert.match(block, /parentSessionId.*normalizeWorktreeState/, '无隔离区子代理闸');
