@@ -4,7 +4,7 @@
 //   B. body.cursor-ew / csv-col-resizing / userSelect 残留 → 全局光标与点击被吞。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCursorThemes} from '../../src/shell/cursor-themes.js';
+import {createCursorThemes} from '../../src/shell/cursor-themes.ts';
 
 class FakeClassList {
     constructor() { this.items = new Set(); }
