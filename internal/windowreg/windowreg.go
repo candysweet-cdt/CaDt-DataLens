@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"datalens/internal/launchargs"
+	"datalens/internal/pathkey"
 	"datalens/internal/windowgeom"
 )
 
@@ -486,19 +487,8 @@ func NormalizeSessionKind(kind string) string {
 }
 
 // PathKey 路径归一（分隔符/大小写/尾斜杠），与前端 sessionPathKey 同口径。
+// 字符级折叠统一走 internal/pathkey（与 cognition 共用一份实现），
+// 这里只保留自己的口径：去尾斜杠。
 func PathKey(p string) string {
-	out := make([]rune, 0, len(p))
-	for _, r := range p {
-		if r == '\\' {
-			r = '/'
-		}
-		if r >= 'A' && r <= 'Z' {
-			r += 'a' - 'A'
-		}
-		out = append(out, r)
-	}
-	for len(out) > 0 && out[len(out)-1] == '/' {
-		out = out[:len(out)-1]
-	}
-	return string(out)
+	return strings.TrimRight(pathkey.Fold(p), "/")
 }

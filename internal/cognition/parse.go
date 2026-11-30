@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"datalens/internal/pathkey"
 )
 
 // NormalizeRelPath 卷内 rel-path 的展示形：正斜杠、去前导空格与 ./（含内嵌 "." 段）、
@@ -39,10 +41,12 @@ func NormalizeRelPath(p string) string {
 	return strings.TrimRight(joined, " \t")
 }
 
-// PathKey 比对用键：归一 + 小写。`Internal/` 与 `internal/`、`a\b.js` 与 `a/b.js` 视为同一路径——
-// 否则一次扫描就会同时报出成对的 Missing + Orphan 噪音，把真正的 drift 淹没（§3.2）。
+// PathKey 比对用键：归一 + 大小写/分隔符折平。`Internal/` 与 `internal/`、`a\b.js` 与 `a/b.js`
+// 视为同一路径——否则一次扫描就会同时报出成对的 Missing + Orphan 噪音，把真正的 drift 淹没（§3.2）。
+// 字符级折叠走 internal/pathkey（与 windowreg.PathKey 共用），归一化口径仍由本包的
+// NormalizeRelPath 决定。
 func PathKey(p string) string {
-	return strings.ToLower(NormalizeRelPath(p))
+	return pathkey.Fold(NormalizeRelPath(p))
 }
 
 var absPathRe = regexp.MustCompile(`^[A-Za-z]:`)

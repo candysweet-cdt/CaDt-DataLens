@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"datalens/internal/appdata"
 	"datalens/internal/atomfile"
-	"datalens/internal/plugins"
 )
 
 // Config 是 config.json 的磁盘结构。
@@ -44,11 +44,29 @@ func NormalizeCloseAction(action string) string {
 	return CloseActionExit
 }
 
+// 插件市场的数据源取值。词表归 plugins 域所有，但 config.json 的 schema 由本包负责——
+// 「读配置」不该反过来 import「插件市场」。这里独立声明取值与归一规则，
+// 两侧一致性由 internal/plugins 的 parity 测试守住（market_test.go）。
+const (
+	// MarketSourceGitee 默认数据源。
+	MarketSourceGitee = "gitee"
+	// MarketSourceGithub 镜像数据源。
+	MarketSourceGithub = "github"
+)
+
+// NormalizeMarketSource 只认 gitee/github 两个值（大小写与空格不敏感），其余一律归一为默认的 gitee。
+func NormalizeMarketSource(source string) string {
+	if strings.EqualFold(strings.TrimSpace(source), MarketSourceGithub) {
+		return MarketSourceGithub
+	}
+	return MarketSourceGitee
+}
+
 // Default 返回无配置时的默认值。
 // 插件目录默认走全局应用数据目录（appdata），不落在 exe 旁——避免便携目录下
 // 插件随程序复制/升级而丢失，也避免写入 Program Files 等只读位置。
 func Default() Config {
-	return Config{OpenMode: "tab", CloseAction: CloseActionAsk, PluginsPathMode: "appdata", DataSource: plugins.MarketSourceGitee}
+	return Config{OpenMode: "tab", CloseAction: CloseActionAsk, PluginsPathMode: "appdata", DataSource: MarketSourceGitee}
 }
 
 // Path 返回 config.json 的绝对路径（应用数据根目录不可用时返回空串）。
@@ -87,7 +105,7 @@ func Read() Config {
 		cfg.DisabledPlugins = stored.DisabledPlugins
 	}
 	cfg.DeveloperMode = stored.DeveloperMode
-	cfg.DataSource = plugins.NormalizeMarketSource(stored.DataSource)
+	cfg.DataSource = NormalizeMarketSource(stored.DataSource)
 	return cfg
 }
 
