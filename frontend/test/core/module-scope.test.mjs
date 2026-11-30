@@ -149,6 +149,14 @@ const HOSTS = [
         modules: ['ai/tools/ai-tool-registry.ts'],
     },
     {
+        // AP-4a / AP-8a：中断横幅渲染 + session_history 执行体。
+        // 两者宿主符号一律走 deps（persistSessions / resumeInterruptedTurn / backend /
+        // sessionUseDisk），纯函数（iconSvg、aiTextOf、aiClampInt、replaySessionLog、
+        // AI_SESSION_HISTORY_*）都是模块自己 import——登记进来是防「以后有人图省事改成裸用」。
+        host: 'ai/ai-panel.js',
+        modules: ['ai/chat/ai-interrupt-banner.ts', 'ai/session/ai-session-history.ts'],
+    },
+    {
         // 四个子域与宿主共享同一个 ctx（模块内自取 const x = ctx.x），
         // 宿主函数一律经 extras 注入，故宿主侧只剩 ctx 解包与 binder 两种符号
         host: 'ai/settings/ai-settings-dialog.ts',
