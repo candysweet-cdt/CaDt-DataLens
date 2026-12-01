@@ -123,7 +123,33 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       + normalizeActiveSessionMap（13 行）整体搬到 ai/config/ai-config-normalize.ts。
 //       它们都是纯函数（输入脏数据 → 输出结构完整的配置），此前无法单测；
 //       唯一的宿主耦合 isMock/mockEmpty（dev mock 演示配置）改成显式参数。
-const PANEL_BASELINE_LINES = 21236;
+//       21236 → 21072（2026-12，第 0 刀第一批）：每会话系统提示词缓存（promptCache /
+//       promptJobs 两个 Map + promptCachedAt / rememberPrompt / forgetPrompt 三个访问函数）
+//       迁到 state/ai-prompt-cache-service.ts，由 main.ts 装配、ai-panel-deps 注入。
+//       主文件净 −17 行：删 27 行（2 个 Map 声明 + §8 四个访问函数），加 10 行（服务注入、
+//       缺注入 fail-fast、对外取值口）。这是面板第一个真正服务化的状态簇：
+//       arch-policy R5 登记随之下调 142 → 140，R6 三条守卫同时生效（服务类只在 state/、
+//       只由 main.ts new、域模块不反查容器）。
+//       promptTextOf 未删：返回面与 ai-session-insight / ai-manage-dialogs 的 deps 键名都是它，
+//       现在是一行 `(id) => promptSvc.textOf(id)` 的对外契约取值口，不是内部转发壳。
+//       21072 → 20908（2026-12，AP-15b）：记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索
+//       六族 14 个工具的执行体迁到 tools/bundles/memory-bundle.ts（−164 行：删 194 行 case，
+//       加 30 行 import 与注册）。这一族是按「case 的闭包依赖面」选出来的——实测 14 个工具
+//       只依赖 1~5 个宿主符号，而 app_control（18）/ background_command（17）/ propose_patch
+//       （13）属密集共享执行体，继续留主文件。偏好写入改走 mutatePreferences 回调：
+//       模块拿不到 config 对象，无法绕过 saveAIConfig + 重绘链路（arch-policy R7）。
+//       20908 → 20680（2026-12，AP-15c）：内置浏览器族 16 个工具（navigate / back / forward /
+//       reload / snapshot / screenshot / click / type / press_key / wait / scroll / hover /
+//       select / evaluate / resize / close）的执行体迁到 tools/bundles/browser-bundle.ts
+//       （−228 行：删 245 行 case，加 17 行 import 与注册）。页面动作闸（站点授权 / 接管态）
+//       与 browser_evaluate 的审批链（只读档拒绝 → 写档弹卡带全文与指纹 → 完全权限直通）原样
+//       保留，模块只编排；ctx.session 的标签页身份与截图追加是工具语义（改传入的 ctx，不是宿主闭包）。
+//       20680 → 20562（2026-12，AP-15d）：计时器与定时任务 7 个工具（timer_list / start_timer /
+//       stop_timer / schedule_list / schedule_create / schedule_delete / schedule_toggle）的执行体
+//       迁到 tools/bundles/timer-bundle.ts（−118 行：删 133 行 case，加 15 行 import 与注册）。
+//       正计时停止的抑制表原先是对闭包里的裸 Set（工具侧写、事件侧读），现在连主人一起
+//       交给 createCountupStopSuppressor()——工具 bundle 与 handleTimerEvent 共享同一实例。
+const PANEL_BASELINE_LINES = 20562;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -236,6 +262,11 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         // AP-17g：文件引用升级（stat 缓存随迁）
         ['enhanceAIFileRefs', 'ai/tools/ai-file-ref-enhance.ts'],
         ['markFileRefChip', 'ai/tools/ai-file-ref-enhance.ts'],
+        // 第 0 刀第一批：每会话提示词缓存服务化（state/ai-prompt-cache-service.ts）。
+        // 三个访问函数整体迁出成服务方法；promptTextOf 只留一行对外契约取值口，故不登记。
+        ['promptCachedAt', 'state/ai-prompt-cache-service.ts'],
+        ['rememberPrompt', 'state/ai-prompt-cache-service.ts'],
+        ['forgetPrompt', 'state/ai-prompt-cache-service.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
     ];
     // 两种「搬回来」的形态都要抓：function 声明，以及块体箭头 const（`const x = (a) => {…}`）。

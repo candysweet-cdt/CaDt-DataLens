@@ -169,6 +169,9 @@ import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToo
 import {createAIDeletePath} from './tools/ai-delete-path.ts';
 import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.ts';
 import {createReadToolHandlers} from './tools/bundles/read-bundle.ts';
+import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';
+import {createBrowserToolHandlers} from './tools/bundles/browser-bundle.ts';
+import {createTimerToolHandlers, createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
 import {patchErrorParts} from './security/ai-patch-error.ts';
 import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.ts';
 import {
@@ -1036,9 +1039,13 @@ export function createAIPanel(options) {
     let memoryFallbackNotified = false;
     // 上下文占用估算依赖「真正会发给模型的系统提示词」：面板重开 / 切换会话 / 注入开关变化后
     // 需要异步重建，否则会沿用默认或旧值，显示偏小或带着旧工作区上下文。
-    // 按会话缓存：并发生成 / 来回切会话时，A 的提示词不能拿去估 B 的占用。
-    const promptCache = new Map();      // sessionId -> {text, meta, at}
-    const promptJobs = new Map();       // sessionId -> in-flight Promise
+    // 缓存本体在 state/ai-prompt-cache-service.ts（第 0 刀服务化）：原先两个 Map 与清理口径
+    // 都散在本闭包里、被 5 个分节各自读写，漏清一个就会串会话。必需项，缺注入直接报错。
+    const promptSvc = opts.promptCacheService;
+    if (!promptSvc) throw new Error('AI 提示词缓存服务未注入：main.ts 的 aiPromptCacheSvc 经 ai-panel-deps 的 promptCacheService 传入');
+    // 对外契约：面板返回面、ai-session-insight、ai-manage-dialogs 的 deps 键名都是 promptTextOf。
+    // 状态所有者已换成 promptSvc，这里留同名取值口——为改键名去动两个域模块不划算。
+    const promptTextOf = (sessionId) => promptSvc.textOf(sessionId);
     let drag = null;
     let fontSaveTimer = 0;
     let lastApplied = {font: 0, thinking: null, usage: null, widgets: null};
@@ -2462,7 +2469,7 @@ export function createAIPanel(options) {
         sessions = sessions.filter((item) => item !== session);
         commandApprovalRules.delete(session.id);
         pendingModelSwitches.delete(session.id);
-        forgetPrompt(session.id);
+        promptSvc.forget(session.id);
         clearQueueForSession(session.id);
         noticesMod.dropSession(session.id);
         dropSubAgentRecordsOf(session.id);
@@ -3248,31 +3255,9 @@ export function createAIPanel(options) {
     }
 
     // ---------- 每会话系统提示词缓存 ----------
-    // 占用估算用的是「这一轮真会发给模型的系统提示词」；A 会话的注入上下文（工作区 / 附件 / 记忆）
-    // 不能拿去估 B 会话，所以缓存与 in-flight 任务都按 sessionId 分开。
-
-    function promptTextOf(sessionId) {
-        const hit = sessionId ? promptCache.get(sessionId) : null;
-        return (hit && hit.text) || AI_DEFAULT_SYSTEM_PROMPT;
-    }
-
-    function promptCachedAt(sessionId) {
-        const hit = sessionId ? promptCache.get(sessionId) : null;
-        return hit ? Number(hit.at) || 0 : 0;
-    }
-
-    function rememberPrompt(sessionId, bundle) {
-        if (!sessionId || !bundle) return;
-        promptCache.set(sessionId, {
-            text: bundle.text || AI_DEFAULT_SYSTEM_PROMPT,
-            meta: bundle.meta || null,
-            at: Date.now(),
-        });
-    }
-
-    function forgetPrompt(sessionId) {
-        if (sessionId) promptCache.delete(sessionId);
-    }
+    // 缓存本体在 state/ai-prompt-cache-service.ts（promptSvc）：占用估算用的是「这一轮真会
+    // 发给模型的系统提示词」，A 会话的注入上下文（工作区 / 附件 / 记忆）不能拿去估 B 会话，
+    // 所以缓存与 in-flight 任务都按 sessionId 分区。这两条语义现在由服务保证。
 
     function activeProfile() {
         const found = config.profiles.find((p) => p.id === config.activeProfileId);
@@ -4094,7 +4079,9 @@ export function createAIPanel(options) {
     // 计时器到点：向启动它的会话注入系统消息并唤醒一轮（与定时任务同一投递通道）
     // 正计时停止通知的抑制表：AI 用 stop_timer 工具停止时，工具结果已带时长文本，
     // 广播回来的 ai-timer-stopped 不再重复投系统消息（用户手动停止才投）。
-    const suppressCountupStopIds = new Set();
+    // 2026-12 AP-15d：Set 连主人一起交给 timer-bundle 的 createCountupStopSuppressor()——
+    // 工具侧（stop_timer）与事件侧（handleTimerEvent）共享**同一个实例**，不再是闭包里的裸 Set。
+    const countupStopSuppressor = createCountupStopSuppressor();
 
     // wakeSessionByCountupStop 正计时被停止（用户手动 / 到点自动）时给绑定会话投系统消息：
     // AI 启动「盯耗时」的正计时后，停止发生时 AI 就能拿到实际时长（与标记时间线）并接话分析——
@@ -5901,7 +5888,7 @@ export function createAIPanel(options) {
         const session = sessionOverride || currentSession();
         const profile = profileOf(session);
         const bundle = await assembleSystemContext(session, sessionOverride ? [] : getAttachments());
-        rememberPrompt(session && session.id, bundle);
+        promptSvc.remember(session && session.id, bundle);
         const apiMessages = buildApiMessages(session, null, bundle.text);
         let chars = 0;
         let cjk = 0;
@@ -5968,7 +5955,7 @@ export function createAIPanel(options) {
     function updateContextCount() {
         if (el.contextCount) {
             const session = currentSession();
-            const messages = buildApiMessages(session, null, promptTextOf(session && session.id));
+            const messages = buildApiMessages(session, null, promptSvc.textOf(session && session.id));
             const chars = messages.reduce((sum, message) => sum + aiTextOf(message.content).length, 0);
             const extra = getAttachments().reduce((sum, item) => sum + aiTextOf(item.content).length, 0);
             const imageCount = aiImageStats(messages).count + getAttachments().filter((item) => item.kind === 'image').length;
@@ -5989,24 +5976,24 @@ export function createAIPanel(options) {
         const sessionId = session.id;
         // 本会话正在生成/压缩时跳过：本轮用的是它自己的快照，不会被这次估算覆盖
         if (isSessionBusy(sessionId) || !isOpen()) return Promise.resolve();
-        if (!force && Date.now() - promptCachedAt(sessionId) < 2000) return Promise.resolve();
+        if (!force && Date.now() - promptSvc.cachedAt(sessionId) < 2000) return Promise.resolve();
         // in-flight 也按会话去重：A 的估算在飞不该让 B 直接复用它
-        const running = promptJobs.get(sessionId);
+        const running = promptSvc.jobOf(sessionId);
         if (running) return running;
         const job = Promise.resolve()
             .then(() => assembleSystemContext(session, getAttachments()))
             .then((bundle) => {
                 if (isSessionBusy(sessionId)) return;
-                rememberPrompt(sessionId, bundle);
+                promptSvc.remember(sessionId, bundle);
                 const viewing = currentSession();
                 if (!viewing || viewing.id !== sessionId) return;
                 updateContextCount();
             })
             .catch(() => {})
             .then(() => {
-                if (promptJobs.get(sessionId) === job) promptJobs.delete(sessionId);
+                promptSvc.dropJob(sessionId, job);
             });
-        promptJobs.set(sessionId, job);
+        promptSvc.setJob(sessionId, job);
         return job;
     }
 
@@ -6137,11 +6124,11 @@ export function createAIPanel(options) {
         if (!session || !el.ctxPop || el.ctxPop.classList.contains('hidden')) return;
         const sessionId = session.id;
         // 第一帧：同步、当前会话、缓存提示词——弹层一可见就是对的会话，无空窗
-        paintCtxPop(session, promptTextOf(sessionId));
+        paintCtxPop(session, promptSvc.textOf(sessionId));
         if (!refreshSystem) return;
         try {
             const bundle = await assembleSystemContext(session, getAttachments());
-            rememberPrompt(sessionId, bundle);
+            promptSvc.remember(sessionId, bundle);
             if (seq !== ctxPopSeq || !hasHost(sessionId) || el.ctxPop.classList.contains('hidden')) return;
             const viewing = currentSession();
             if (!viewing || viewing.id !== sessionId) return;
@@ -10333,273 +10320,11 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 if (s.status === 'running') text += '\n可稍后再次 check_gen 查询；完成后会自动通知本会话。';
                 return text;
             }
-            case 'memory_list': {
-                const mem = await resolveMemoryDir(ctx && ctx.session);
-                if (!mem.dir) throw new Error(MEMORY_NO_ROOT_TEXT);
-                if (backend.AIEnsureDir) await backend.AIEnsureDir(mem.dir);
-                let listing;
-                try {
-                    listing = await backend.ReadDir(mem.dir, 200);
-                } catch (e) {
-                    return '记忆目录为空：' + mem.dir;
-                }
-                const files = (listing.entries || []).filter((entry) => !entry.isDir && /\.md$/i.test(entry.name));
-                if (!files.length) return '记忆目录为空：' + mem.dir;
-                return '记忆目录（' + mem.mode + '）：' + mem.dir + '\n' + files.map((file) => '- ' + file.name).join('\n');
-            }
-            case 'memory_read': {
-                const name = memoryFileName(input.name);
-                const mem = await resolveMemoryDir(ctx && ctx.session);
-                if (!mem.dir) throw new Error(MEMORY_NO_ROOT_TEXT);
-                const read = await readTextFile(aiJoinPath(mem.dir, name), 64 << 10);
-                return '记忆文件：' + name + '\n\n' + read.text;
-            }
-            case 'memory_write': {
-                const name = memoryFileName(input.name);
-                let content = aiTextOf(input.content);
-                if (!content.trim()) throw new Error('记忆内容为空');
-                if (content.length > 60 << 10) {
-                    // 留出提示语的余量：Go 侧按 rune 复核同一上限并拒绝超限内容（不静默截断）
-                    content = content.slice(0, (60 << 10) - 32) + '\n…（内容过长，已截断到 60KB）';
-                }
-                const mem = await resolveMemoryDir(ctx && ctx.session);
-                if (!mem.dir) throw new Error(MEMORY_NO_ROOT_TEXT);
-                if (backend.AIEnsureDir) await backend.AIEnsureDir(mem.dir);
-                // 走锁 + 原子写通道（批次 E3）：两会话并发写同一份 MEMORY.md 时，
-                // 裸 SaveFile 整份替换会丢更新。首参是**记忆目录**（mem.dir），不是工作区根。
-                if (!backend.AIMemoryWrite) {
-                    await backend.SaveFile(aiJoinPath(mem.dir, name), content, 'lf', false, 'utf-8');
-                } else {
-                    await backend.AIMemoryWrite(mem.dir, name, content);
-                }
-                return '已写入记忆 ' + name + '（' + content.length + ' 字符，' + mem.mode + '）';
-            }
-            case 'write_worklog': {
-                // AI 工作日志：只写标题 + 一句话摘要，正文与敏感信息一律不落盘（Go 侧再做一次清洗）。
-                if (config.worklogEnabled === false) {
-                    throw new Error('工作日志已被用户关闭（设置 → AI → 权限 → AI 工具权限）');
-                }
-                if (!backend.AIWorklogAppend) throw new Error('当前版本不支持工作日志');
-                // 会话根（批次 E：aiProjectRoot 已会话化，内部就是会话根 + 兼容回落）
-                const worklogRoot = sessionScopeRoot(ctx && ctx.session) || aiProjectRoot(ctx && ctx.session);
-                if (!worklogRoot) throw new Error('当前没有工作区，无法写工作日志');
-                const worklogTitle = aiTextOf(input.title).trim();
-                if (!worklogTitle) throw new Error('日志标题为空');
-                const worklogDay = await backend.AIWorklogAppend(worklogRoot, worklogTitle, aiTextOf(input.summary).trim());
-                return '已记录工作日志：' + worklogDay + '（索引见 .cadt/logs/INDEX.md）';
-            }
             // ---------- 任务提醒（reminder_*）：只改会话自身状态，不碰工作区文件 ----------
-            case 'notify_send': {
-                const title = aiTextOf(input.title).trim().slice(0, 80);
-                if (!title) throw new Error('消息标题为空');
-                const body = aiTextOf(input.body).trim().slice(0, 500);
-                const toast = input.toast === true;
-                if (typeof opts.addMessage !== 'function') throw new Error('当前版本不支持消息中心');
-                opts.addMessage({kind: 'ai', title, body, sessionId: ctx.session ? ctx.session.id : ''}, {toast});
-                return toast
-                    ? '消息已弹出并送入状态栏【消息】中心：' + title
-                    : '消息已送入状态栏【消息】中心：' + title;
-            }
             // reminder_* 四工具执行体已迁 chat/ai-reminders.js 的 createReminderToolHandlers
             // （tool-action-registry P3 首批），经构造区 toolRegistry 查表直达。
             // ---------- 计时器（timer_list / start_timer / stop_timer）：Go 侧计时，到点系统消息唤醒 ----------
             // timer_list：主代理与子/孙代理共享的只读时钟（按会话树过滤，只有读权）
-            case 'timer_list': {
-                const list = timerMod.snapshot(timerTreeIdsOf(ctx && ctx.session));
-                if (!list.length) return '本会话树没有运行中的计时器（计时器不跨应用重启，重启后全部消失）。';
-                const clock = (ms) => {
-                    const total = Math.max(0, Math.round(Number(ms) / 1000));
-                    const m = Math.floor(total / 60);
-                    return m ? m + ' 分 ' + (total % 60) + ' 秒' : total + ' 秒';
-                };
-                const lines = ['运行中的计时器（只读快照 · ' + new Date().toLocaleTimeString() + '）：'];
-                for (const t of list) {
-                    const read = t.mode === 'countup'
-                        ? '已计 ' + clock(t.elapsedMs) + (t.autoStopMs ? '，' + new Date(t.autoStopMs).toLocaleTimeString() + ' 自动停止' : '')
-                        : '剩余 ' + clock(t.remainingMs);
-                    lines.push('- [' + t.id + '] ' + (t.mode === 'countup' ? '正计时' : '倒计时') + '「' + t.label + '」：' + read +
-                        (t.marks ? '，' + t.marks + ' 条时刻标记' : ''));
-                }
-                lines.push('（这是调用瞬间的读数，不会阻塞等待；子代理仅可读取，启动 / 停止 / 打标记由主代理操作。）');
-                return lines.join('\n');
-            }
-            case 'start_timer': {
-                const mode = input.mode === 'countup' ? 'countup' : 'countdown';
-                const seconds = Math.max(0, Math.round(Number(input.seconds) || 0));
-                const label = aiTextOf(input.label).trim().slice(0, 60);
-                if (!label) throw new Error('计时目的（label）不能为空');
-                if (mode === 'countdown' && seconds < 1) throw new Error('倒计时必须提供大于 0 的秒数（seconds）');
-                // 归属记「发起这次调用的会话」而不是当前查看的会话：后台会话建的计时器
-                // 到点要唤醒自己（同 schedule_create 的口径）
-                const timerCaller = (ctx && ctx.session) || currentSession();
-                const created = await timerMod.start(mode, seconds, label, timerCaller ? timerCaller.id : '');
-                // 返回值必须带 id：stop_timer 在多计时器并存时按 id 停止（功能验证报告 §2.3.2）
-                if (mode === 'countdown') {
-                    const total = Math.round((created.endMs - created.startMs) / 1000);
-                    const desc = total >= 60 && total % 60 === 0 ? (total / 60) + ' 分钟' : total + ' 秒';
-                    return '已启动倒计时「' + created.label + '」（' + desc + '）。到点会自动以系统消息唤醒你继续本会话，期间无需轮询等待，可以先做其他事或结束本轮。[id: ' + created.id + ']';
-                }
-                return '已启动正计时「' + created.label + '」' + (created.autoStopMs ? '（' + new Date(created.autoStopMs).toLocaleTimeString() + ' 自动停止）' : '') + '。需要结果时用 stop_timer 停止并读取已计时长与标记时间线；用户手动停止或到点自动停止时会以系统消息告知，无需轮询等待。[id: ' + created.id + ']';
-            }
-            case 'stop_timer': {
-                // 只能停「本会话树」启动的计时器（与 timer_list 的可见口径一致）：别的会话的 id
-                // 一律拒绝——否则一个会话能顺手掐掉另一个会话的计时器，还会把对方应得的
-                // 正计时停止通知一起抑制掉。
-                const running = timerMod.snapshot(timerTreeIdsOf(ctx && ctx.session));
-                let stopId = aiTextOf(input.id).trim();
-                if (!stopId) {
-                    if (!running.length) throw new Error('本会话没有运行中的计时器');
-                    if (running.length > 1) throw new Error('本会话有多个计时器在运行，请指定 id（start_timer 返回值里有）');
-                    stopId = running[0].id;
-                } else if (!running.some((t) => t.id === stopId)) {
-                    return '计时器 ' + stopId + ' 不属于当前会话（或已停止），未停止。先用 timer_list 查看本会话运行中的 id。';
-                }
-                // 抑制广播回来的重复投递：工具结果已带时长文本（事件晚于 await 到达，成功才留在集合里由事件消费）
-                suppressCountupStopIds.add(stopId);
-                let stopped;
-                try {
-                    stopped = await timerMod.stop(stopId);
-                } catch (e) {
-                    suppressCountupStopIds.delete(stopId); // 没停成：事件不会来，回收抑制标记
-                    throw e;
-                }
-                if (stopped.mode === 'countup') {
-                    const elapsed = Math.max(0, Math.round((Date.now() - stopped.startMs) / 1000));
-                    const marksText = timerMarksText(stopped);
-                    return '已停止正计时「' + stopped.label + '」，已计时长 ' + Math.floor(elapsed / 60) + ' 分 ' + (elapsed % 60) + ' 秒。' +
-                        (marksText ? '\n期间标记时间线：' + marksText + '。' : '');
-                }
-                const firedMarks = timerMarksText(stopped);
-                return '已停止倒计时「' + stopped.label + '」。' + (firedMarks ? '\n期间标记时间线：' + firedMarks + '。' : '');
-            }
-            case 'preference_list': {
-                const prefs = config.preferences || [];
-                if (!prefs.length) return '用户偏好为空（可用 preference_write 新增）。';
-                return '用户偏好（共 ' + prefs.length + ' 条）：\n' + prefs.map((pref) =>
-                    '- [' + pref.id + '] ' + pref.text + (pref.source === 'ai' ? '（AI 记录）' : '')
-                ).join('\n');
-            }
-            case 'preference_write': {
-                const text = aiTextOf(input.text).trim().slice(0, AI_PREF_TEXT_LIMIT);
-                if (!text) throw new Error('偏好内容为空');
-                const id = aiTextOf(input.id).trim();
-                let entry = id ? config.preferences.find((pref) => pref.id === id) : null;
-                if (id && !entry) throw new Error('偏好不存在：' + id + '（先用 preference_list 查看 id）');
-                const updating = !!entry;
-                if (!entry) {
-                    const dup = config.preferences.find((pref) => pref.text === text);
-                    if (dup) return '已存在相同偏好 [' + dup.id + ']，无需重复添加。';
-                    if (config.preferences.length >= AI_PREF_LIMIT) {
-                        throw new Error('偏好数量已达上限（' + AI_PREF_LIMIT + ' 条），请先删除不用的条目');
-                    }
-                    entry = {id: aiNowId('pref-'), text, source: 'ai', createdAt: Date.now(), updatedAt: Date.now()};
-                    config.preferences.push(entry);
-                } else {
-                    entry.text = text;
-                    entry.source = 'ai';
-                    entry.updatedAt = Date.now();
-                }
-                saveAIConfig();
-                renderPreferenceSettings();
-                return (updating ? '已更新用户偏好 [' : '已记录用户偏好 [') + entry.id + ']：' + entry.text;
-            }
-            case 'preference_remove': {
-                const id = aiTextOf(input.id).trim();
-                const text = aiTextOf(input.text).trim();
-                if (!id && !text) throw new Error('请提供偏好 id 或 text');
-                const index = id
-                    ? config.preferences.findIndex((pref) => pref.id === id)
-                    : config.preferences.findIndex((pref) => pref.text === text);
-                if (index < 0) throw new Error('偏好不存在（先用 preference_list 查看）');
-                const removed = config.preferences.splice(index, 1)[0];
-                saveAIConfig();
-                renderPreferenceSettings();
-                return '已删除用户偏好：' + removed.text;
-            }
-            case 'skill_use': {
-                const name = aiTextOf(input.name).trim();
-                if (!name) throw new Error('技能名称为空');
-                const skills = await listSkills(true, ctx && ctx.session);
-                const skill = skills.find((item) => item.name.toLowerCase() === name.toLowerCase());
-                if (!skill) throw new Error('技能不存在：' + name);
-                const baseDir = skill.path ? aiPathDir(skill.path) : '';
-                return '技能：' + skill.name + '（' + skillSourceLabel(skill.source) + '）' +
-                    (baseDir ? '\n技能目录：' + baseDir : '') +
-                    '\n\n' + skill.content + '\n\n请遵循该技能指令。';
-            }
-            case 'skill_list': {
-                const skills = await listSkillsRaw(true, ctx && ctx.session);
-                if (!skills.length) return '当前没有可用技能。把 SKILL.md 放进技能目录即可（工作区 .cadt/skills、.agents/skills 或应用数据 ai-skills）。';
-                const groups = new Map();
-                for (const skill of skills) {
-                    const label = skillSourceLabel(skill.source);
-                    if (!groups.has(label)) groups.set(label, []);
-                    groups.get(label).push(skill);
-                }
-                const lines = [];
-                for (const [label, items] of groups) {
-                    lines.push('【' + label + '】');
-                    for (const skill of items) {
-                        lines.push('- ' + skill.name + '：' + truncateSkillDescription(skill.description) +
-                            (skill.disabled ? '（已禁用）' : (skill.hidden ? '（不在 AI 索引）' : '')));
-                    }
-                }
-                return '全部技能（' + skills.length + ' 个）：\n' + lines.join('\n');
-            }
-            case 'query_app_action': {
-                // app_control 动作详情查询：只读、不触发任何宿主动作，所有档位与计划模式可用。
-                // 传 group 时整域返回（用 appActionDomainText 给全量 detail），否则模糊查询最多 8 条。
-                const group = aiTextOf(input.group).trim();
-                const validGroups = ['window', 'settings', 'ai-session', 'group', 'external', 'inspect'];
-                if (group && validGroups.indexOf(group) < 0) {
-                    throw new Error('未知域：' + group + '；可选 ' + validGroups.join(' / '));
-                }
-                const query = aiTextOf(input.query).trim();
-                if (group && !query) return appActionDomainText(group);
-                const hits = queryAppActions(query, group || undefined, aiClampInt(input.limit, 1, 20, 8));
-                if (!hits.length) return '没有匹配的动作。换关键词试试，或传 group 浏览整域（' + validGroups.join(' / ') + '）。';
-                return hits.map((s) => '【' + s.name + '｜' + s.group + '】' + s.detail).join('\n\n');
-            }
-            case 'session_history': {
-                if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
-                return await runSessionHistoryQuery(ctx.session, input);
-            }
-            case 'session_search': {
-                // 跨会话检索：Go 侧 AISessionSearchScoped 只搜未归档会话，硬预算 100 条 / 3 秒。
-                // 结果可能来自别的工作区，渲染时由 formatSessionSearchResult 统一标注。
-                const query = aiTextOf(input.query).trim();
-                if (!query) throw new Error('搜索内容为空');
-                if (!backend.AISessionSearchScoped) throw new Error('当前版本不支持会话检索（请重新构建或更新应用）');
-                const limit = aiClampInt(input.limit, 1, 100, 20);
-                const brief = input.full !== true;
-                // workspace 下推到 Go 检索阶段（别的工作区命中不占 limit）。
-                // "current" → 发起会话的根；具体路径 → 归一化 key；省略 → 空串（搜全部）。
-                const workspaceRaw = aiTextOf(input.workspace).trim();
-                const workspaceKey = workspaceRaw
-                    ? aiWorkspaceKey(workspaceRaw === 'current' ? (sessionScopeRoot(ctx && ctx.session) || '') : workspaceRaw)
-                    : '';
-                const result = await backend.AISessionSearchScoped(query, limit, brief, workspaceKey);
-                return formatSessionSearchResult(query, result);
-            }
-            case 'session_read': {
-                const id = aiTextOf(input.id).trim();
-                if (!id) throw new Error('id 不能为空（先用 session_search 或 session_list 取会话 id）');
-                if (!backend.AISessionRead) throw new Error('当前版本不支持读取会话日志（请重新构建或更新应用）');
-                const raw = await backend.AISessionRead(id);
-                if (!raw) {
-                    return '会话没有可读的日志：' + id + '（可能已被删除，或还没落盘）。先用 session_search 重新找 id。';
-                }
-                const digestSession = sessionById(id);
-                return sessionLogDigest(raw, {
-                    limit: aiClampInt(input.limit, 1, 50, 20),
-                    query: aiTextOf(input.query).trim(),
-                    // 比对基准 = **调用方所在会话**的根（与日志头里的 workspace 比对，跨工作区时
-                    // 摘要里追加「这是别的工作区的会话」提示）。批次 E：从窗口根改为会话根。
-                    workspace: sessionScopeRoot(ctx && ctx.session),
-                    group: digestSession ? (digestSession.group || '') : '',
-                    id,
-                });
-            }
             case 'ask_user': {
                 // 子代理提问（原语 6）：子代理没有用户 UI，问题转交父代理作答。
                 // 判据：子会话不进 sessions 表且带 agentDepth——不能用「有 parentSessionId」，
@@ -10989,251 +10714,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 }
                 return '已创建环境变量 ' + name + (description ? '（' + description + '）' : '') +
                     '；值由用户填写，未包含在对话中。变量已注入终端与命令桥，命令里可直接引用。';
-            }
-            case 'browser_navigate': {
-                let url = aiTextOf(input.url).trim();
-                if (/^file:/i.test(url)) {
-                    // 本地文件走读权限链（与 read_file 同口径）：工作区内直开；工作区外
-                    // 点名/已批准读根/auto·full 直开，read/edit 弹审批，应用数据目录硬拒。
-                    // 否则 browser_snapshot/evaluate 能读页面内容，等于绕开工作区外读取审批。
-                    const local = normalizeFileUrlTarget(url);
-                    if (!local.ok) throw new Error(local.reason);
-                    const resolved = await resolveReadPathWithApproval(ctx, 'browser_navigate', local.path);
-                    if (!resolved.ok) throw new Error(resolved.message);
-                    url = local.url;
-                } else if (!/^(https?|about|data):/i.test(url)) {
-                    throw new Error('URL 无效（需以 http/https/about/data 开头；本地文件用 file://）');
-                }
-                const tab = await ensureBrowserTab(ctx.session);
-                await backend.BrowserNavigate(tab.id, url);
-                await new Promise((resolve) => setTimeout(resolve, 400));
-                let st = null;
-                try { st = await backend.BrowserState(tab.id); } catch (e) {}
-                return '已导航：' + url + (st ? (String.fromCharCode(10) + '当前页面：' + (st.title || '（加载中）') + ' — ' + (st.url || url)) : '');
-            }
-            case 'browser_back': {
-                const tab = await ensureBrowserTab(ctx.session);
-                await backend.BrowserGoBack(tab.id);
-                return '已后退一页。';
-            }
-            case 'browser_forward': {
-                const tab = await ensureBrowserTab(ctx.session);
-                await backend.BrowserGoForward(tab.id);
-                return '已前进一页。';
-            }
-            case 'browser_reload': {
-                const tab = await ensureBrowserTab(ctx.session);
-                await backend.BrowserReload(tab.id);
-                return '已重新加载页面。';
-            }
-            case 'browser_snapshot': {
-                const tab = await ensureBrowserTab(ctx.session);
-                const script = [
-                    'JSON.stringify({',
-                    'title: document.title,',
-                    'url: location.href,',
-                    'text: document.body ? document.body.innerText.slice(0, 4000) : "",',
-                    'inputs: [...document.querySelectorAll("input,textarea,select,button,[role=button]")].slice(0, 30).map((el, i) => ({',
-                    'tag: el.tagName,',
-                    'type: el.type || "",',
-                    'name: el.name || "",',
-                    'id: el.id || "",',
-                    'value: el.tagName === "INPUT" && el.type === "password" ? "(password)" : String(el.value || "").slice(0, 40),',
-                    'selector: el.id ? ("#" + el.id) : (el.name ? ("[name=" + el.name + "]") : (el.tagName.toLowerCase() + ":nth-of-type(" + (i + 1) + ")"))',
-                    '})),',
-                    'links: [...document.querySelectorAll("a")].slice(0, 30).map((a) => ({text: a.innerText.trim().slice(0, 60), href: a.href}))',
-                    '})',
-                ].join(' ');
-                const raw = await backend.BrowserEval(tab.id, script);
-                return browserSnapshotText(browserEvalObject(raw));
-            }
-            case 'browser_screenshot': {
-                const tab = await ensureBrowserTab(ctx.session);
-                if (!backend.BrowserCaptureScreenshot) throw new Error('截图通道不可用');
-                const base64 = await backend.BrowserCaptureScreenshot(tab.id);
-                if (!base64 || base64.length < 50) throw new Error('截图数据为空');
-                const normalized = aiNormalizeImage({mime: 'image/png', data: base64, name: '浏览器截图'});
-                if (!normalized) throw new Error('截图数据无法解析');
-                const imageMessage = {
-                    role: 'user',
-                    content: '[浏览器截图（browser_screenshot 工具自动附加）]',
-                    images: [normalized],
-                    app: normalizeAppMessage({kind: 'browser', label: '浏览器截图', icon: 'camera'}),
-                    ts: Date.now(),
-                };
-                ctx.session.messages.push(imageMessage);
-                persistSessions();
-                return '截图已捕获并作为图片附加到对话（下一轮请求模型可见）。';
-            }
-            case 'browser_click': {
-                const selector = aiTextOf(input.selector).trim();
-                const clickText = aiTextOf(input.text).trim();
-                if (!selector && !clickText) throw new Error('selector 与 text 至少给一个');
-                if (selector && clickText) throw new Error('selector 与 text 只能给一个');
-                const tab = await ensureBrowserTab(ctx.session);
-                const actGate = await browserActGate(ctx, 'browser_click', input, tab);
-                if (actGate) return actGate;
-                // 文本模式走「最小可点击元素」查找（选择器难写时更稳），选择器模式保持原行为
-                const script = clickText
-                    ? buildTextClickScript(clickText)
-                    : '(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return JSON.stringify({ok: false, message: "未找到元素"}); el.scrollIntoView({block: "center"}); el.click(); return JSON.stringify({ok: true, tag: el.tagName, text: String(el.innerText || "").slice(0, 60)}); })()';
-                const raw = await backend.BrowserEval(tab.id, script);
-                const result = browserEvalObject(raw);
-                if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '点击失败');
-                return '已点击：' + (result.tag || '元素') + (result.text ? '（' + result.text + '）' : '');
-            }
-            case 'browser_type': {
-                const selector = aiTextOf(input.selector).trim();
-                const text = aiTextOf(input.text);
-                if (!selector) throw new Error('selector 为空');
-                const tab = await ensureBrowserTab(ctx.session);
-                const actGate = await browserActGate(ctx, 'browser_type', input, tab);
-                if (actGate) return actGate;
-                const script = '(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return JSON.stringify({ok: false, message: "未找到元素"}); el.focus(); el.value = ' + JSON.stringify(text) + '; el.dispatchEvent(new Event("input", {bubbles: true})); el.dispatchEvent(new Event("change", {bubbles: true})); return JSON.stringify({ok: true, tag: el.tagName}); })()';
-                const raw = await backend.BrowserEval(tab.id, script);
-                const result = browserEvalObject(raw);
-                if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '填入失败');
-                return '已填入：' + (result.tag || '输入框');
-            }
-            case 'browser_press_key': {
-                const key = aiTextOf(input.key).trim() || 'Enter';
-                const tab = await ensureBrowserTab(ctx.session);
-                const actGate = await browserActGate(ctx, 'browser_press_key', input, tab);
-                if (actGate) return actGate;
-                const raw = await backend.BrowserEval(tab.id, buildPressKeyScript(key, input.modifiers));
-                browserEvalObject(raw);
-                return '已派发按键：' + describeKeyCombo(key, input.modifiers);
-            }
-            case 'browser_wait': {
-                const selector = aiTextOf(input.selector).trim();
-                const waitText = aiTextOf(input.text).trim();
-                const urlPart = aiTextOf(input.url).trim();
-                const cond = {selector, text: waitText, url: urlPart};
-                const what = describeWait(cond);
-                if (!what) throw new Error('至少给出 selector / text / url 之一');
-                const timeoutMs = clampWaitTimeout(input.timeoutMs);
-                const probe = buildWaitProbe(cond);
-                const tab = await ensureBrowserTab(ctx.session);
-                const startedAt = Date.now();
-                let lastError = '';
-                while (true) {
-                    let ok = false;
-                    try {
-                        const result = browserEvalObject(await backend.BrowserEval(tab.id, probe));
-                        ok = !!(result && result.ok);
-                    } catch (e) {
-                        // 页面正在导航时脚本上下文会短暂失效，记下原因继续等（到点再报）
-                        lastError = String((e && e.message) || e);
-                    }
-                    if (ok) {
-                        return '已满足等待条件（' + (Date.now() - startedAt) + 'ms）：' + what + '。';
-                    }
-                    if (Date.now() - startedAt >= timeoutMs) {
-                        throw new Error('等待超时（' + timeoutMs + 'ms）未满足：' + what +
-                            (lastError ? '；期间脚本报错：' + lastError : '') +
-                            '。可先用 browser_snapshot 看当前页面状态，或加大 timeoutMs。');
-                    }
-                    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
-                }
-            }
-            case 'browser_scroll': {
-                const script = buildScrollScript({selector: input.selector, byPx: input.byPx, position: input.position});
-                const tab = await ensureBrowserTab(ctx.session);
-                const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
-                if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '滚动失败');
-                return '已滚动：纵向位置 ' + (result.scrollY || 0) + ' / 页面高 ' + (result.scrollHeight || 0) + '。';
-            }
-            case 'browser_hover': {
-                const selector = aiTextOf(input.selector).trim();
-                const script = buildHoverScript(selector);
-                const tab = await ensureBrowserTab(ctx.session);
-                const actGate = await browserActGate(ctx, 'browser_hover', input, tab);
-                if (actGate) return actGate;
-                const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
-                if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '悬停失败');
-                return '已悬停：' + (result.tag || '元素') + (result.text ? '（' + result.text + '）' : '') +
-                    '。注意这是脚本派发事件，CSS :hover 样式不会因此生效；若浮层没出现请改用 browser_click 展开。';
-            }
-            case 'browser_select': {
-                const selector = aiTextOf(input.selector).trim();
-                const script = buildSelectScript(selector, {value: input.value, label: input.label});
-                const tab = await ensureBrowserTab(ctx.session);
-                const actGate = await browserActGate(ctx, 'browser_select', input, tab);
-                if (actGate) return actGate;
-                const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
-                if (!result || result.ok === false) {
-                    const options = Array.isArray(result && result.options)
-                        ? '可选值：' + result.options.map((o) => (o.value === o.label ? o.value : o.value + '（' + o.label + '）')).join(' / ')
-                        : '';
-                    throw new Error(((result && result.message) || '选择失败') + (options ? '；' + options : ''));
-                }
-                return '已选择：' + (result.label || result.value || '') + '（value=' + result.value + '）' +
-                    (result.count ? '；该下拉共 ' + result.count + ' 项' : '') + '。';
-            }
-            case 'browser_evaluate': {
-                const script = aiTextOf(input.script);
-                if (!script.trim()) throw new Error('script 为空');
-                // 页面脚本审批闸：完全权限直通；写权限档（edit / auto）弹动作审批卡展示脚本全文，
-                // 用户勾「本会话允许相同脚本」后同指纹脚本在本会话免重复确认。
-                const scope = currentScopeOf(ctx.session);
-                // 先过一致性守卫：超长脚本无法逐字核对，直接拒绝（杜绝「看到前 2000 字符、
-                // 执行全文」的越权面）；指纹对完整脚本计算，与展示的 scriptText 是同一段。
-                const guard = browserScriptApprovalGuard(script);
-                const fingerprint = guard.ok ? guard.fingerprint : browserScriptFingerprint(script);
-                const alreadyAllowed = !!(ctx.session && Array.isArray(ctx.session.browserScriptAllow)
-                    && ctx.session.browserScriptAllow.includes(fingerprint));
-                const route = browserScriptRoute(scope, alreadyAllowed);
-                if (route === 'deny') throw new Error('只读档不允许执行页面脚本');
-                if (route === 'approve') {
-                    if (!guard.ok) throw new Error('页面脚本未执行：' + guard.reason);
-                    const answer = await requestActionApproval(ctx.session, ctx.toolMessage, buildActionApprovalSpec('browser_evaluate', {
-                        scriptLength: script.length,
-                        // 全文与指纹经 passThrough 原样透传（不经 target 截断）
-                        scriptHash: fingerprint,
-                        scriptText: guard.text,
-                    }));
-                    if (answer.error) throw new Error('页面脚本审批失败：' + answer.error);
-                    if (!answer.approved) {
-                        return answer.cancelled ? '用户已停止生成，页面脚本未执行。' : '用户拒绝了页面脚本：未执行。';
-                    }
-                }
-                const tab = await ensureBrowserTab(ctx.session);
-                const raw = await backend.BrowserEval(tab.id, script);
-                const result = browserEvalObject(raw);
-                return '脚本结果：' + (typeof result === 'string' ? result : JSON.stringify(result)).slice(0, 4000);
-            }
-            case 'browser_resize': {
-                const width = Math.round(Number(input.width));
-                const height = Math.round(Number(input.height));
-                if (!Number.isFinite(width) || !Number.isFinite(height)) throw new Error('width / height 必须是数字');
-                if (width < 200 || width > 8000 || height < 200 || height > 8000) {
-                    throw new Error('宽高需在 200–8000 像素之间');
-                }
-                const tab = await ensureBrowserTab(ctx.session);
-                const actGate = await browserActGate(ctx, 'browser_resize', input, tab);
-                if (actGate) return actGate;
-                const applied = browserHost && typeof browserHost.applyViewport === 'function'
-                    ? await browserHost.applyViewport(tab.id, {mode: 'fixed', width, height})
-                    : null;
-                if (!applied || !applied.applied) throw new Error('浏览器标签页不在当前窗口，无法调整视口');
-                return '浏览器视口已调整为 ' + width + '×' + height +
-                    '（页面按该分辨率等比缩放到标签页内，媒体查询与 innerWidth 都是该尺寸；可通过工具条按钮恢复自适应）。';
-            }
-            case 'browser_close': {
-                const tabId = ctx.session.browserTabId;
-                if (!tabId) return '本会话没有绑定的浏览器标签页。';
-                // 用户交给 AI 的标签禁止 AI 关闭（宿主侧 close_browser_tab 也有 protectedId 守卫，
-                // 双保险）；只由用户手动关闭。
-                if (ctx.session.browserTabAdopted) {
-                    return '这是你手动打开并交给我的浏览器标签页，我不能关闭它，请手动关闭。';
-                }
-                if (runHostAppAction) {
-                    await runHostAppAction('close_browser_tab', {id: tabId});
-                }
-                ctx.session.browserTabId = '';
-                ctx.session.browserTabAdopted = false;
-                persistSessions();
-                return '已关闭浏览器标签页。';
             }
             case 'propose_patch': {
                 if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('补丁工具缺少会话上下文');
@@ -11964,71 +11444,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 if (out) lines.push('已捕获输出：\n' + out);
                 else lines.push('（无已捕获输出）');
                 return lines.join('\n');
-            }
-            case 'schedule_create': {
-                if (!backend.AIScheduleCreate) throw new Error('当前版本不支持定时任务');
-                // 目标会话：显式 sessionId 优先；否则默认绑定当前会话（到点唤醒本对话）；newSession=true 才每次新建
-                const explicitTarget = aiTextOf(input.sessionId).trim();
-                // 默认绑定「发起这次调用的会话」而不是当前查看的会话：后台会话建的定时任务
-                // 不该被塞到用户正看着的另一个对话里。
-                const callerSession = (ctx && ctx.session) || currentSession();
-                const resolvedTarget = input.newSession === true
-                    ? ''
-                    : (explicitTarget || (callerSession ? callerSession.id : ''));
-                const created = await backend.AIScheduleCreate({
-                    name: aiTextOf(input.name).trim(),
-                    kind: aiTextOf(input.kind).trim() || 'once',
-                    at: aiTextOf(input.at).trim(),
-                    delayMinutes: aiClampInt(input.delayMinutes, 0, 525600, 0),
-                    intervalMinutes: aiClampInt(input.intervalMinutes, 0, 525600, 0),
-                    cron: aiTextOf(input.cron).trim(),
-                    prompt: aiTextOf(input.prompt),
-                    sessionId: resolvedTarget,
-                    scope: ['inherit', 'read', 'edit', 'auto', 'full'].includes(input.scope) ? input.scope : 'inherit',
-                    profileId: aiTextOf(input.profileId).trim(),
-                    modelId: aiTextOf(input.modelId).trim(),
-                    maxRuns: aiClampInt(input.maxRuns, 0, 1000000, 0),
-                });
-                // 工具卡在过程折叠体里，创建成功后再给一个过程外的可见提示，并刷新设置列表。
-                flash('已创建定时任务：' + created.name + '（' + describeAISchedule(created) + '）');
-                renderScheduleSettings();
-                return '已创建定时任务：' + created.name + '（id=' + created.id + '）\n' +
-                    describeAISchedule(created) + ' · 权限档：' + (created.scope || 'inherit') +
-                    (created.sessionId ? ' · 唤醒会话 ' + (sessionTitleById(created.sessionId) || created.sessionId) : ' · 每次新建会话') +
-                    (created.scope === 'edit' ? '\n注意：edit 档任务触发时若无人在场处理写审批会一直挂起。' : '') +
-                    (created.scope === 'full' ? '\n注意：full 档任务触发时 AI 以完全权限运行，无沙箱、命令不进审批。' : '');
-            }
-            case 'schedule_list': {
-                if (!backend.AIScheduleList) throw new Error('当前版本不支持定时任务');
-                const list = await backend.AIScheduleList();
-                if (!list.length) return '当前没有定时任务。需要「每 N 分钟 / 每天某时刻 / 单次提醒」时可用 schedule_create 创建。';
-                return list.map((s, i) =>
-                    (i + 1) + '. ' + s.name + '（id=' + s.id + '）\n' +
-                    '   ' + describeAISchedule(s) + ' · ' + (s.enabled ? '启用' : '停用') +
-                    ' · ' + (s.sessionId ? '唤醒会话「' + (sessionTitleById(s.sessionId) || s.sessionId) + '」' : '每次新建会话') +
-                    ' · 已触发 ' + (s.runCount || 0) + ' 次' +
-                    (s.lastResult ? '\n   最近：' + s.lastResult : '')
-                ).join('\n');
-            }
-            case 'schedule_delete': {
-                if (!backend.AIScheduleDelete) throw new Error('当前版本不支持定时任务');
-                const id = aiTextOf(input.id).trim();
-                if (!id) throw new Error('id 不能为空');
-                await backend.AIScheduleDelete(id);
-                flash('已删除定时任务：' + id);
-                renderScheduleSettings();
-                return '已删除定时任务 ' + id;
-            }
-            case 'schedule_toggle': {
-                if (!backend.AIScheduleToggle) throw new Error('当前版本不支持定时任务');
-                const id = aiTextOf(input.id).trim();
-                if (!id) throw new Error('id 不能为空');
-                const enabled = input.enabled !== false;
-                const s = await backend.AIScheduleToggle(id, enabled);
-                flash('已' + (enabled ? '启用' : '停用') + '定时任务：' + s.name);
-                renderScheduleSettings();
-                return '已' + (enabled ? '启用' : '停用') + '定时任务「' + s.name + '」（id=' + s.id + '）' +
-                    (enabled ? '\n' + describeAISchedule(s) : '');
             }
             case 'spawn_agent': {
                 if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('子代理缺少会话上下文 v2');
@@ -12814,7 +12229,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         } catch (e) {
             noteForSession(session.id, '上下文注入失败：' + ((e && e.message) || e), true);
         }
-        rememberPrompt(session.id, bundle);
+        promptSvc.remember(session.id, bundle);
         if (viewed) updateContextCount();
         if (streams.get(session.id) !== run || run.stopped) {
             // 兜底不变量：被顶替 / 已停止的轮，占位 assistant 不能留在 'streaming'——
@@ -16918,7 +16333,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             commandApprovalRules.delete(session.id);
             pendingModelSwitches.delete(session.id);
             dropComposerDraft(session.id);
-            forgetPrompt(session.id);
+            promptSvc.forget(session.id);
             stopSubAgentsOf(session.id);
             // 删会话必须释放桌面控制：否则控制模式状态残留在内存表，上游键盘钩子也没人解
             releaseDesktopControl(session);
@@ -17684,7 +17099,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const windowSize = contextWindowOf(target);
         if (windowSize <= 0) return false;
         const threshold = compactThresholdOf(config);
-        const bundle = promptTextOf(target.id);
+        const bundle = promptSvc.textOf(target.id);
         const apiMessages = buildApiMessages(target, null, bundle);
         let tokens = estimateApiMessagesContext(apiMessages, lastBuildAnchor).tokens;
         tokens += toolsTokenEstimate(target);
@@ -19583,6 +18998,63 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             videoCapableOf: (...args) => videoCapableOf(...args),
             wipeguardRef: (...args) => wipeguardRef(...args),
         }),
+        // 记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族（AP-15b）：执行体在
+        // tools/bundles/memory-bundle.ts。这一族按「case 的闭包依赖面」选出来的——14 个工具
+        // 只依赖 1~5 个宿主符号，而 app_control（18）/ background_command（17）那类属密集
+        // 共享执行体，仍留主文件。deps 一律惰性箭头（多数是闭包里靠后的函数）。
+        // 偏好写入走 mutatePreferences：模块拿不到 config 对象，无法绕过落盘与重绘链路。
+        createMemoryToolHandlers({
+            backend: backend,
+            resolveMemoryDir: (...args) => resolveMemoryDir(...args),
+            memoryFileName: (...args) => memoryFileName(...args),
+            readTextFile: (...args) => readTextFile(...args),
+            aiJoinPath: (...args) => aiJoinPath(...args),
+            aiPathDir: (...args) => aiPathDir(...args),
+            listSkillsRaw: (...args) => listSkillsRaw(...args),
+            skillSourceLabel: (...args) => skillSourceLabel(...args),
+            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
+            aiProjectRoot: (...args) => aiProjectRoot(...args),
+            sessionById: (...args) => sessionById(...args),
+            runSessionHistoryQuery: (...args) => runSessionHistoryQuery(...args),
+            preferences: () => config.preferences || [],
+            isWorklogEnabled: () => config.worklogEnabled !== false,
+            mutatePreferences: (mutator) => {
+                const result = mutator(config.preferences || []);
+                saveAIConfig();
+                renderPreferenceSettings();
+                return result;
+            },
+            addMessage: (...args) => (typeof opts.addMessage === 'function' ? opts.addMessage(...args) : undefined),
+            memoryNoRootText: MEMORY_NO_ROOT_TEXT,
+        }),
+        // 内置浏览器族 16 个工具（AP-15c）：执行体在 tools/bundles/browser-bundle.ts。
+        // 页面动作闸（站点授权 / 接管态）与 browser_evaluate 的审批链原样保留，模块只编排；
+        // ctx.session 的标签页身份与截图追加是工具语义（改传入的 ctx，不是宿主闭包）。
+        createBrowserToolHandlers({
+            backend: backend,
+            ensureBrowserTab: (...args) => ensureBrowserTab(...args),
+            browserActGate: (...args) => browserActGate(...args),
+            browserHost: browserHost,
+            persistSessions: () => persistSessions(),
+            resolveReadPathWithApproval: (...args) => resolveReadPathWithApproval(...args),
+            currentScopeOf: (...args) => currentScopeOf(...args),
+            requestActionApproval: (...args) => requestActionApproval(...args),
+            runHostAppAction: runHostAppAction,
+            browserEvalObject: (...args) => browserEvalObject(...args),
+            browserSnapshotText: (...args) => browserSnapshotText(...args),
+        }),
+        // 计时器与定时任务 7 个工具（AP-15d）：执行体在 tools/bundles/timer-bundle.ts。
+        // 正计时停止的抑制表由 createCountupStopSuppressor() 持有，与 handleTimerEvent 共享同一实例
+        // （原先它是闭包里的裸 Set，工具侧写、事件侧读，属跨节状态）。
+        createTimerToolHandlers({
+            backend: backend,
+            timerMod: timerMod,
+            currentSession: () => currentSession(),
+            flash: (...args) => flash(...args),
+            renderScheduleSettings: () => renderScheduleSettings(),
+            sessionTitleById: (...args) => sessionTitleById(...args),
+            stopSuppressor: countupStopSuppressor,
+        }),
     ]);
 
     // 子代理域（阶段 3 拆出：ai-subagents.js；hudReady/chipsPopKind 经访问器，注册表经 ctx 注入）
@@ -20207,7 +19679,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 // 正计时停止：归属会话在此窗口才投递（其他窗口无归属，天然去重）；
                 // AI 工具停止已在工具结果里带时长，抑制不重复投
                 const owner = timerMod.onStopped(info);
-                if (owner && info && info.mode === 'countup' && !suppressCountupStopIds.delete(info.id)) {
+                if (owner && info && info.mode === 'countup' && countupStopSuppressor.consume(info.id)) {
                     Promise.resolve(wakeSessionByCountupStop(owner, info)).catch((e) => {
                         flash('正计时停止通知失败：' + ((e && e.message) || e), true);
                     });

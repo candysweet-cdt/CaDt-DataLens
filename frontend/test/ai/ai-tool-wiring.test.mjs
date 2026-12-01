@@ -22,6 +22,9 @@ import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS, createAIToolDefs} from '.
 import {ICONS} from '../../src/core/icons.ts';
 import {createReminderToolHandlers} from '../../src/ai/chat/ai-reminders.ts';
 import {createReadToolHandlers} from '../../src/ai/tools/bundles/read-bundle.ts';
+import {createMemoryToolHandlers} from '../../src/ai/tools/bundles/memory-bundle.ts';
+import {createBrowserToolHandlers} from '../../src/ai/tools/bundles/browser-bundle.ts';
+import {createTimerToolHandlers} from '../../src/ai/tools/bundles/timer-bundle.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -93,6 +96,18 @@ const registryKeys = new Set(
         // 只读工具七件（AP-15a）：bundle 工厂的键同样是裸标识符对象键，靠接线事实取键
         .concat(toolRegistryBlock.includes('createReadToolHandlers(')
             ? Object.keys(createReadToolHandlers({}))
+            : [])
+        // 记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族（AP-15b）：同上，接线事实取键
+        .concat(toolRegistryBlock.includes('createMemoryToolHandlers(')
+            ? Object.keys(createMemoryToolHandlers({}))
+            : [])
+        // 内置浏览器族（AP-15c）：同上
+        .concat(toolRegistryBlock.includes('createBrowserToolHandlers(')
+            ? Object.keys(createBrowserToolHandlers({}))
+            : [])
+        // 计时器与定时任务（AP-15d）：同上
+        .concat(toolRegistryBlock.includes('createTimerToolHandlers(')
+            ? Object.keys(createTimerToolHandlers({}))
             : []),
 );
 
@@ -396,6 +411,28 @@ test('执行分支不得读取未声明的参数', () => {
     // （AGENTS.md 的 AP-15 前置③：BUNDLE_SOURCES 补齐，否则独立 bundle 不参与参数校验）
     const BUNDLE_SOURCES = [
         {file: 'ai/tools/bundles/read-bundle.ts', keys: ['list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob']},
+        // AP-15b：记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族。handler 签名同 read-bundle
+        // （`name: async (input: any, ctx: any) => {`），故同一套 input 字段对账可直接复用。
+        {
+            file: 'ai/tools/bundles/memory-bundle.ts',
+            keys: ['memory_list', 'memory_read', 'memory_write', 'write_worklog', 'notify_send',
+                'preference_list', 'preference_write', 'preference_remove', 'skill_use', 'skill_list',
+                'query_app_action', 'session_history', 'session_search', 'session_read'],
+        },
+        // AP-15c：内置浏览器族 16 个工具。
+        {
+            file: 'ai/tools/bundles/browser-bundle.ts',
+            keys: ['browser_navigate', 'browser_back', 'browser_forward', 'browser_reload',
+                'browser_snapshot', 'browser_screenshot', 'browser_click', 'browser_type',
+                'browser_press_key', 'browser_wait', 'browser_scroll', 'browser_hover',
+                'browser_select', 'browser_evaluate', 'browser_resize', 'browser_close'],
+        },
+        // AP-15d：计时器与定时任务 7 个工具。
+        {
+            file: 'ai/tools/bundles/timer-bundle.ts',
+            keys: ['timer_list', 'start_timer', 'stop_timer', 'schedule_create',
+                'schedule_list', 'schedule_delete', 'schedule_toggle'],
+        },
     ];
     for (const bundle of BUNDLE_SOURCES) {
         const text = read(bundle.file);

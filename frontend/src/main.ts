@@ -9,6 +9,7 @@ import {WorkspaceService} from './state/workspace-service.ts';
 import {SettingsService} from './state/settings-service.ts';
 import {NotifyService} from './state/notify-service.ts';
 import {UiShellService} from './state/ui-shell-service.ts';
+import {AIPromptCacheService} from './state/ai-prompt-cache-service.ts';
 import {createMenuItems} from './shell/menu-items.ts';
 import {createAppMiscActions} from './shell/app-action-misc.ts';
 import {createAppPluginAgentActions} from './shell/app-action-plugin-agent.ts';
@@ -116,7 +117,7 @@ import {
     applySettingsValue, buildSettingsTree, coerceSettingsValue,
     describeSettingsInput, describeSettingsValue, findSettingsRow, settingsRowSnapshot,
 } from './settings/settings-tree.ts';
-import {aiNowId} from './ai/core/ai-constants.ts';
+import {aiNowId, AI_DEFAULT_SYSTEM_PROMPT} from './ai/core/ai-constants.ts';
 import {createCursorThemes} from './shell/cursor-themes.ts';
 import {createTerminalUI} from './terminal/terminal-ui.ts';
 import {createFormatConvert} from './editor/format-convert.ts';
@@ -1100,6 +1101,11 @@ const uiSvc = new UiShellService({
     get lockIcon() { return LOCK_ICON; },
     get unlockIcon() { return UNLOCK_ICON; },
 });
+
+// AI 提示词缓存（state/ai-prompt-cache-service.ts）：每会话的系统提示词与在飞估算任务。
+// 组合根独占创建权（arch-policy R6-2）；AI 面板只收实例，不再在闭包里自建两个 Map。
+// 兜底提示词由这里注入——服务是 state/ 层的纯状态所有者，不认识 AI 文案。
+const aiPromptCacheSvc = new AIPromptCacheService({defaultPrompt: AI_DEFAULT_SYSTEM_PROMPT});
 
 const settingsUI = createSettingsUI({
     doc: docSvc,
@@ -2228,6 +2234,7 @@ function initAIPanel() {
         get terminalUI() { return terminalUI; },
         get updateAiWidthWidget() { return updateAiWidthWidget; },
         get openTargets() { return openTargets; },
+        get aiPromptCacheService() { return aiPromptCacheSvc; },
         get getPluginCommandClassifiers() { return getPluginCommandClassifiers; },
         get getPluginLoadErrors() { return getPluginLoadErrors; },
         get renderMermaidBlocks() { return renderMermaidBlocks; },

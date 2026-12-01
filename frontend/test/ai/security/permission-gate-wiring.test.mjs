@@ -34,9 +34,12 @@ test('工具表末端过滤：两个返回点都过 filterByScopePolicy', () => 
 });
 
 test('六个页面交互分支都过 browserActGate（漏一个就是 read 档可直接执行）', () => {
+    // 六个分支的执行体已随 AP-15c 迁到 tools/bundles/browser-bundle.ts（2026-12）；
+    // 闸本身（browserActGate）仍在主文件，所以下面两条关于闸内部实现的断言仍读 panel。
+    const browserBundle = src('ai/tools/bundles/browser-bundle.ts');
     for (const tool of ['browser_click', 'browser_type', 'browser_press_key', 'browser_hover', 'browser_select', 'browser_resize']) {
         const marker = "const actGate = await browserActGate(ctx, '" + tool + "', input, tab);";
-        assert.ok(panel.includes(marker), tool + ' 分支缺少审批闸');
+        assert.ok(browserBundle.includes(marker), tool + ' 分支缺少审批闸');
     }
     assert.ok(panel.includes('if (resolveScopePolicy(\'web_act\', scope) !== \'ask\') return \'\';'),
         '闸内必须查表决定是否弹卡');

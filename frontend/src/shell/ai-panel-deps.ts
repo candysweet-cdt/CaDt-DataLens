@@ -46,6 +46,9 @@ export function buildAIPanelDeps(host: any): any {
         dockParent: document.getElementById('top-row'),
         overlayParent: document.getElementById('main-pane'),
         backend: host.backend,
+        // 每会话系统提示词缓存（state/ai-prompt-cache-service.ts）：状态有唯一所有者，
+        // 面板只调方法。必需项——面板构造时缺它会直接抛错，不退回闭包内自建（两套状态更糟）。
+        promptCacheService: host.aiPromptCacheService,
         orchestration: host.ensureOrchestrationHost().adapter,
         settings: host.settings,
         // 工作区破坏防护（ai-wipeguard.ts）：写路径备份 / run_command 指纹保底 / 熔断判定

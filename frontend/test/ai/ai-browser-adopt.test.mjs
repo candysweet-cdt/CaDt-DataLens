@@ -13,6 +13,8 @@ const main = read('../../src/main.ts');
 // appAction* 已拆到 shell/app-action-context.ts（超线治理第 3 批）
 const appAction = read('../../src/shell/app-action-context.ts');
 const panel = read('../../src/ai/ai-panel.js');
+// 浏览器工具族执行体（AP-15c）：browser_close 等分支的接线断言读这里
+const browserBundle = read('../../src/ai/tools/bundles/browser-bundle.ts');
 // 技能表文案已迁 app-action-catalog.ts（tool-action-registry P2），清单断言跟过去。
 const constants = read('../../src/ai/core/app-action-catalog.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
@@ -52,8 +54,11 @@ test('close_browser_tab 有 protectedId 守卫，且在关闭之前', () => {
 });
 
 test('browser_close 工具拦截接管态标签，且在关闭调用之前', () => {
-    const start = panel.indexOf("case 'browser_close':");
-    const body = panel.slice(start, start + 800);
+    // 执行体已随 AP-15c 迁到 tools/bundles/browser-bundle.ts（2026-12）：断言关心的是
+    // 「拦截在不在、顺序对不对」，不关心它写在哪个文件，所以按新位置读。
+    const start = browserBundle.indexOf('browser_close: async (');
+    assert.ok(start >= 0, '找不到 browser_close 的 handler');
+    const body = browserBundle.slice(start, start + 800);
     assert.ok(body.includes('ctx.session.browserTabAdopted'), '检查接管态');
     assert.ok(body.includes('请手动关闭'), '拒绝文案');
     assert.ok(body.indexOf('ctx.session.browserTabAdopted') < body.indexOf("runHostAppAction('close_browser_tab'"), '拦截在关闭调用之前');

@@ -351,7 +351,9 @@ test('P9 HUD 档位标签、后台拒绝分类与作业归属校验', () => {
     assert.ok(check.includes('st.sandboxDenied'), '后台作业的拒绝只能在轮询时分类');
     assert.ok(check.includes("ctx.toolMessage.activityStatus = 'sandbox-denied'"), '轮询到拒绝要留痕');
 
-    const stop = sliceBetween(panel, "case 'stop_command': {", "case 'schedule_create': {");
+    // stop_command 的结束标记已换成紧随其后的 spawn_agent（原 schedule_create 已随 AP-15d
+    // 迁到 tools/bundles/timer-bundle.ts，不能再当边界）。
+    const stop = sliceBetween(panel, "case 'stop_command': {", "case 'spawn_agent': {");
     assert.ok(stop.includes('rootSessionIdOf(ctx.session)'), 'stop_command 必须校验作业归属，不能按 jobId 乱停');
 });
 

@@ -973,7 +973,10 @@ test('listSessionsForSend：workspace 参数按归一化 key 精确筛，优先�
 
 test('接线：session_search 传 workspace 给后端；session_list 的 workspaceKeyOf 兼容字符串', () => {
     const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    assert.match(src, /const workspaceKey = workspaceRaw\s*\?\s*aiWorkspaceKey\(workspaceRaw === 'current' \? \(sessionScopeRoot\(ctx && ctx\.session\) \|\| ''\) : workspaceRaw\)\s*:\s*'';/);
-    assert.match(src, /backend\.AISessionSearchScoped\(query, limit, brief, workspaceKey\)/);
+    // session_search 的执行体已随 AP-15b 迁到 memory-bundle（2026-12）：断言该关心
+    // 「接线在不在」，所以按新位置读，且不绑形参注解写法（签名以后还会变）。
+    const bundle = readFileSync(new URL('../../../src/ai/tools/bundles/memory-bundle.ts', import.meta.url), 'utf8');
+    assert.match(bundle, /const workspaceKey = workspaceRaw\s*\?\s*aiWorkspaceKey\(workspaceRaw === 'current' \? \(sessionScopeRoot\(ctx && ctx\.session\) \|\| ''\) : workspaceRaw\)\s*:\s*'';/);
+    assert.match(bundle, /backend\.AISessionSearchScoped\(query, limit, brief, workspaceKey\)/);
     assert.match(src, /workspaceKeyOf: \(value\) => aiWorkspaceKey\(typeof value === 'string' \? value : sessionWorkspacePath\(value\)\)/);
 });

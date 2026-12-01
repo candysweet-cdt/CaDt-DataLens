@@ -110,10 +110,14 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 142,
+        mutable: 139,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
-            + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。',
+            + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
+            + '2026-12 已落两处状态：① 每会话提示词缓存 → state/ai-prompt-cache-service.ts'
+            + '（promptCache / promptJobs 两个 Map 迁出，142 → 140）；'
+            + '② 正计时停止抑制表 → tools/bundles/timer-bundle.ts 的 createCountupStopSuppressor()'
+            + '（裸 Set 连主人一起交出，工具侧与事件侧共享同一实例，140 → 139）。',
     },
     {
         file: 'main.ts',
