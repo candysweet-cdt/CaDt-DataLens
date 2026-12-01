@@ -19,7 +19,6 @@ import (
 
 	"datalens/internal/appconfig"
 	"datalens/internal/cmdbridge"
-	"datalens/internal/orchestration"
 	"datalens/internal/tray"
 	"datalens/internal/winutil"
 )
@@ -248,10 +247,10 @@ func (a *App) teardownAppServices() {
 		return
 	}
 	a.stopTray()
-	orchestration.StopDefault()
-	a.mcpCloseAll()         // MCP 子进程全量关闭（总预算 8s，超时靠 taskkill 兜底）
-	a.AppServices.StopAll() // 插件后台服务全量停止（取消即杀整棵进程树）
-	a.Watcher.UnwatchAll()  // 全部工作区监听槽（按窗口键控，退出时统一收口）
+	// 应用级服务按启动的逆序收口（表在 app_lifecycle.go：MCP 子进程先关，
+	// 编排引擎最后停）。此前这里是手写的五行，与启动侧各写各的。
+	a.stopAppServices()
+	a.Watcher.UnwatchAll() // 全部工作区监听槽（按窗口键控，退出时统一收口）
 }
 
 // hideToTray 隐藏指定窗口并把图标挂到通知区。

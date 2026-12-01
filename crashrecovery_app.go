@@ -74,7 +74,7 @@ func preserveCrashedLog(src string) {
 // runCrashRecoveryAtStartup 执行崩溃自愈的 app 段。必须在 application.New 之后调用：
 // 转发场景会在 New 里 os.Exit，绝不能让转发进程抢走遗留标记去清理——运行中的主实例
 // 还占着这些缓存（session-index 的派生库、ai-logs 等）。
-func runCrashRecoveryAtStartup() {
+func (a *App) runCrashRecoveryAtStartup() {
 	marker, crashed := crashrecovery.TakeAbandoned()
 	if !crashed {
 		return
@@ -83,7 +83,7 @@ func runCrashRecoveryAtStartup() {
 		marker.Mode, marker.PID, marker.StartedAt, marker.Log)
 	// 先归档现场再清理：panic 堆栈、退出前的最后几行都在这份日志里。
 	preserveCrashedLog(marker.Log)
-	report := storageService.Clear(crashCleanIDs(storageService.CacheIDs()), "")
+	report := a.storage.Clear(crashCleanIDs(a.storage.CacheIDs()), "")
 	for _, r := range report.Results {
 		// 工作区段（根为空）与转 pending 的 webview 段在这里是 no-op / 排期，不算失败
 		if r.Reason != "" {
@@ -100,7 +100,7 @@ func runCrashRecoveryAtStartup() {
 
 // runCrashWorkspaceRecovery 崩溃自愈的工作区段：工作区登记时清 ws-worklog / ws-tmp。
 // 只清一次（按根去重），同一会话里后来打开的其他工作区各自清各自的。
-func runCrashWorkspaceRecovery(workspace string) {
+func (a *App) runCrashWorkspaceRecovery(workspace string) {
 	if !crashCleanPending.Load() || workspace == "" {
 		return
 	}
@@ -108,6 +108,6 @@ func runCrashWorkspaceRecovery(workspace string) {
 	if _, loaded := crashCleanedRoots.LoadOrStore(key, true); loaded {
 		return
 	}
-	report := storageService.Clear(storageService.WorkspaceCacheIDs(), workspace)
+	report := a.storage.Clear(a.storage.WorkspaceCacheIDs(), workspace)
 	writeAppLog("info", "崩溃自愈：工作区缓存清理完成（%s），释放 %d 字节", filepath.Base(workspace), report.Freed)
 }

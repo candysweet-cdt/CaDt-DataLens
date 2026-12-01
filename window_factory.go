@@ -52,7 +52,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 		if currentWindow() == nil {
 			setMainWindow(win)
 		}
-		a.ensureAIServices()
+		a.startAppServices()
 	}
 
 	// 关窗钩子必须挂在 Common.WindowClosing：两条关窗路径在这里汇合——

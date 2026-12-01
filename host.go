@@ -40,7 +40,6 @@ import (
 	"datalens/internal/debugconsole"
 	"datalens/internal/envvars"
 	"datalens/internal/fileio"
-	"datalens/internal/fsops"
 	"datalens/internal/gitinfo"
 	"datalens/internal/httpclient"
 	"datalens/internal/mcp"
@@ -57,7 +56,6 @@ import (
 	"datalens/internal/structuredir"
 	"datalens/internal/usagestats"
 	"datalens/internal/watch"
-	"datalens/internal/wipeguard"
 )
 
 // ---- Wails 运行时兼容层（原 host_wails.go）----
@@ -143,63 +141,6 @@ func clipboardGetText() (string, error) {
 // ---- 各引擎宿主注入（原 host_wiring.go）----
 
 func init() {
-	// ---- 多会话编排（internal/orchestration）----
-	// 状态真源落 <appdata>/orchestrations；事件经应用广播、前端按 payload.root 过滤。
-	// supervisor 的 session_gone 只查会话目录是否存在，不向 UI 询问“还在跑吗”。
-	notifier := &notify.Notifier{}
-	orchestration.Configure(appDataRoot(), orchestration.Deps{
-		Emit: func(event string, payload any) { emitAppEvent(event, payload) },
-		Notify: func(title, body, payload string) {
-			_ = notifier.NotifySystemToast(title, body, payload, false)
-		},
-		SessionExists: sessionstore.SessionExists,
-		WorkspaceAvailable: func(workspace string) bool {
-			key := pathKeyForCompare(workspace)
-			if key == "" {
-				return false
-			}
-			for _, st := range winReg.List() {
-				if st.Startup().Mode != windowModeMain || st.Window() == nil {
-					continue
-				}
-				// 多工作区 harness 主窗口按设计不绑定单一目录（Workspace 恒空），
-				// 但会话可以在任一已打开仓库里发起编排；派发事件按当前聚焦根投递。
-				if st.Workspace() == "" || pathKeyForCompare(st.Workspace()) == key {
-					return true
-				}
-			}
-			return false
-		},
-		Snapshot: func(workspace string) (orchestration.SnapshotResult, error) {
-			res, err := wipeGuardService.Snapshot(workspace)
-			if err != nil {
-				return orchestration.SnapshotResult{}, err
-			}
-			return orchestration.SnapshotResult{
-				Mode: string(res.Mode), Name: res.Name, Path: res.Path, Files: res.Files,
-				Bytes: res.Bytes, Skipped: res.Skipped, Excluded: res.Excluded,
-			}, nil
-		},
-		SessionTokens: func(sessionID string) int64 {
-			tokens, _ := usagestats.SessionTokens(sessionID)
-			return tokens
-		},
-		Logf: writeAppLog,
-	}, orchestration.CallDeps{
-		WorkspaceForCall: func(ctx context.Context) string {
-			st := stateForCaller(ctx)
-			if st == nil {
-				return ""
-			}
-			return st.Workspace()
-		},
-		WindowForCall: callerWindowName,
-		MainWindowForCall: func(ctx context.Context) bool {
-			st := stateForCaller(ctx)
-			return st != nil && st.Startup().Mode == windowModeMain
-		},
-	})
-
 	// ---- AI 传输与对话（internal/aitransport + internal/aichat）----
 	// 注入诊断日志、应用版本、日志目录、流看门狗挂载点。
 	aitransport.Logf = writeAppLog
@@ -350,30 +291,8 @@ func newPluginsBindings() *plugins.Bindings {
 //
 // 原 storage_app.go：引擎在 internal/storage（条目表、体积统计、清除与待清理标记），
 // 四个 Storage* 绑定在 internal/storage/bindings.go（随 Service 嵌入 App）。
-// 这里只剩宿主侧接线：把宿主知道的位置与删除动作注进去，并在 WebView2 起来之前
-// 执行上次排下的待清理项（main.go 调用 applyPendingStorageCleanup）。
-
-var storageService = storage.New(storage.Deps{
-	Location:              storageLocation,
-	RemoveToRecycleBin:    fsops.RemoveToRecycleBin,
-	ActiveBrowserProfiles: browser.ActiveProfileDirs,
-	// AI 隔离 worktree 的孤儿判定：从会话 meta 里收「有会话登记」的隔离区路径
-	KeepWorktreeNames: registeredWorktreePaths,
-	BeforeClear: map[string]func(string) (func(), error){
-		// 派生 SQLite 打开状态下删不掉，清除前先释放本进程句柄
-		"session-index": func(string) (func(), error) { sessionindex.ResetFiles(); return nil, nil },
-		"ai-schedule":   func(string) (func(), error) { aischedule.Close(); return nil, nil },
-		"ai-usage":      func(string) (func(), error) { usagestats.Close(); return nil, nil },
-		// 多实例：持有写权/回合的资源正在被另一窗口使用时，拒绝清理（见 multi-instance-sync.md）
-		"ai-sessions": func(string) (func(), error) { return sessionstore.LockRootForClear() },
-		"memo":        func(string) (func(), error) { return memo.LockForClear("global", "") },
-		"ws-memo":     func(ws string) (func(), error) { return memo.LockForClear("workspace", ws) },
-		// 认知索引卷正被另一窗口 edit 时拒绝清理——卷删在写路径中间，CAS 与租约都救不回来
-		"ws-cognition": func(ws string) (func(), error) { return cognition.LockForClear(ws) },
-		// wipe-guard 备份根套着 deny-delete ACL：删除前摘掉，删完复位（见下方 wipe-guard 节）
-		"wipe-guard": func(string) (func(), error) { return wipeGuardService.PrepareClear() },
-	},
-})
+// 宿主侧接线（位置表与删除动作）在 NewApp 的装配段；这里只剩「WebView2 起来之前
+// 执行上次排下待清理项」的入口（main.go 调 app.applyPendingStorageCleanup）。
 
 // registeredWorktreePaths 读全部会话 meta 的 worktree.path（唯一归属凭证；
 // _stub 占位会话的 meta 同样参与判定）。读失败按空处理——孤儿判定宁缺勿滥。
@@ -402,7 +321,7 @@ func registeredWorktreePaths() []string {
 
 // storageLocation 报告应用真正写数据的位置。已有构造函数的全部复用，
 // 免得目录名在写入端与清理端各写一遍、改一处就清错地方。
-func storageLocation(name string) string {
+func (a *App) storageLocation(name string) string {
 	switch name {
 	case storage.LocAppRoot:
 		return appDataRoot()
@@ -456,8 +375,8 @@ func appDataChild(name string) string {
 
 // applyPendingStorageCleanup 在 wails.Run 创建 WebView2 之前执行上次排下的清理。
 // 多窗口时另一个进程可能还占着配置目录，那种情况保留标记，下次启动再试。
-func applyPendingStorageCleanup() {
-	for _, result := range storageService.ApplyPending() {
+func (a *App) applyPendingStorageCleanup() {
+	for _, result := range a.storage.ApplyPending() {
 		if result.Reason != "" {
 			writeAppLog("warn", "启动前清理未完成：%s（剩余 %d 项，%v）", result.Label, result.Remaining, result.Reason)
 			continue
@@ -470,19 +389,9 @@ func applyPendingStorageCleanup() {
 //
 // 原 wipeguard_app.go：引擎在 internal/wipeguard，十二条 WipeGuard* 绑定在
 // internal/wipeguard/bindings.go（随 Service 嵌入 App）。这里只剩宿主注入与两处
-// 跨域钩子（存储清理门闩在 storageService 的 BeforeClear 里）。
-
-// wipeGuardService 包级服务（对齐 memo.SetDeps / storageService 先例）。
-// 备份根由引擎内部解析：设置里的 backupRoot 优先（校验见方案 §4.1），
-// 默认 <应用数据>/wipe-guard。
-var wipeGuardService = wipeguard.New(wipeguard.Deps{Root: appDataRoot, Logf: writeAppLog})
+// 跨域钩子（存储清理门闩在 storage 的 BeforeClear 里）。
 
 func init() {
-	// 补丁两阶段写入的备份点（patch_write.go）已把原字节读进内存，顺手持久化成
-	// 可跨会话恢复的备份；patch 引擎不 import main，走包级钩子（对齐 patch.AppDataDir 惯例）。
-	patch.OnWriteBackup = func(root, rel, abs string, content []byte) {
-		_ = wipeGuardService.Store(root, rel, abs, content)
-	}
 	// 插件安装 / 更新 / 卸载的整目录增删期间关掉 watcher 的破坏计数：这是应用自己
 	// 发起的合法批量替换（删旧目录 → 复制新目录），不该被当成大范围文件消失。
 	// 启发式（净消失抵消 + .git 排除）能挡住常见形态，但版本结构大改（文件数骤减）
@@ -490,5 +399,76 @@ func init() {
 	plugins.OnBulkMutate = func() func() {
 		watch.BeginQuiet()
 		return watch.EndQuiet
+	}
+}
+
+// ---- 组合根：需要 App 实例才能接的钩子 ----
+//
+// 为什么这些不在 init() 里：init 运行时不存在的 App，闭包只能抓包级变量，
+// 于是 storage / wipe-guard 被迫做成包级单例，跨域钩子也只能指向全局。
+// 2026-12-01 起改为在 NewApp 里显式装配（composition root），闭包直接抓 a.<服务>。
+
+// wireServiceHooks 接需要 App 实例的跨域钩子：编排引擎的宿主能力、补丁写前备份。
+func (a *App) wireServiceHooks() {
+	// ---- 多会话编排（internal/orchestration）----
+	// 状态真源落 <appdata>/orchestrations；事件经应用广播、前端按 payload.root 过滤。
+	// supervisor 的 session_gone 只查会话目录是否存在，不向 UI 询问“还在跑吗”。
+	notifier := &notify.Notifier{}
+	orchestration.Configure(appDataRoot(), orchestration.Deps{
+		Emit: func(event string, payload any) { emitAppEvent(event, payload) },
+		Notify: func(title, body, payload string) {
+			_ = notifier.NotifySystemToast(title, body, payload, false)
+		},
+		SessionExists: sessionstore.SessionExists,
+		WorkspaceAvailable: func(workspace string) bool {
+			key := pathKeyForCompare(workspace)
+			if key == "" {
+				return false
+			}
+			for _, st := range winReg.List() {
+				if st.Startup().Mode != windowModeMain || st.Window() == nil {
+					continue
+				}
+				// 多工作区 harness 主窗口按设计不绑定单一目录（Workspace 恒空），
+				// 但会话可以在任一已打开仓库里发起编排；派发事件按当前聚焦根投递。
+				if st.Workspace() == "" || pathKeyForCompare(st.Workspace()) == key {
+					return true
+				}
+			}
+			return false
+		},
+		Snapshot: func(workspace string) (orchestration.SnapshotResult, error) {
+			res, err := a.wipeGuard.Snapshot(workspace)
+			if err != nil {
+				return orchestration.SnapshotResult{}, err
+			}
+			return orchestration.SnapshotResult{
+				Mode: string(res.Mode), Name: res.Name, Path: res.Path, Files: res.Files,
+				Bytes: res.Bytes, Skipped: res.Skipped, Excluded: res.Excluded,
+			}, nil
+		},
+		SessionTokens: func(sessionID string) int64 {
+			tokens, _ := usagestats.SessionTokens(sessionID)
+			return tokens
+		},
+		Logf: writeAppLog,
+	}, orchestration.CallDeps{
+		WorkspaceForCall: func(ctx context.Context) string {
+			st := stateForCaller(ctx)
+			if st == nil {
+				return ""
+			}
+			return st.Workspace()
+		},
+		WindowForCall: callerWindowName,
+		MainWindowForCall: func(ctx context.Context) bool {
+			st := stateForCaller(ctx)
+			return st != nil && st.Startup().Mode == windowModeMain
+		},
+	})
+	// 补丁两阶段写入的备份点（patch_write.go）已把原字节读进内存，顺手持久化成
+	// 可跨会话恢复的备份；patch 引擎不 import main，走包级钩子（对齐 patch.AppDataDir 惯例）。
+	patch.OnWriteBackup = func(root, rel, abs string, content []byte) {
+		_ = a.wipeGuard.Store(root, rel, abs, content)
 	}
 }

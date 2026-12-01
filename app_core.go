@@ -190,6 +190,8 @@ type App struct {
 	*oauthQuotaService                           // 通用 OAuth 额度查询（internal/oauthquota）
 	*storageBindings                             // 存储与清理（internal/storage）
 	*wipeguardBindings                           // 工作区破坏防护（internal/wipeguard）
+	storage                *storage.Service      // 存储与清理引擎（组合根装配，Bindings 只做转发）
+	wipeGuard              *wipeguard.Service    // 工作区破坏防护引擎（同上）
 	*aiTimerService                              // AI 计时器（internal/aitimer）
 	ctx                    context.Context
 	convert                *convertcli.Options
@@ -197,9 +199,10 @@ type App struct {
 	convertDone            atomic.Bool
 
 	// 关闭行为：点窗口 X 是直接退出（exit）还是隐藏到托盘（tray）。见 window_close.go。
-	closeAction   string
-	quitRequested atomic.Bool // 显式「退出」（菜单 / 托盘右键 / ForceClose）时置位，绕开「最小化到托盘」
-	teardownDone  atomic.Bool // 应用级服务（托盘/MCP/插件/工作区监听）只收口一次
+	closeAction     string
+	quitRequested   atomic.Bool // 显式「退出」（菜单 / 托盘右键 / ForceClose）时置位，绕开「最小化到托盘」
+	teardownDone    atomic.Bool // 应用级服务（托盘/MCP/插件/工作区监听）只收口一次
+	servicesStarted atomic.Bool // 应用级服务是否已启动（替代原包级 sync.Once）
 	// --quit 优雅退出（外部重建脚本 / 工具）：各窗口结算 AI 回合后 ack，收齐或超时才退出。
 	// 状态见 window_close.go 的 beginGracefulQuit。
 	gracefulQuitStarted atomic.Bool
@@ -213,9 +216,34 @@ type App struct {
 type FileData = fileio.FileData
 
 func NewApp() *App {
-	return &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: &plugins.Manager{}, AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
+	a := &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: &plugins.Manager{}, AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
 		applog.Write("info", "cognition: "+format, args...)
-	}), pluginsBindings: newPluginsBindings(), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, storageBindings: storage.NewBindings(storageService), wipeguardBindings: wipeguard.NewBindings(wipeGuardService), aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+	}), pluginsBindings: newPluginsBindings(), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+
+	// 组合根：先建 wipe-guard（供 storage 的门闩与 patch 的写前备份用），
+	// 再建 storage（它的 BeforeClear 里挂着指向 wipe-guard 的闭包），最后把
+	// 两个绑定承载类型接上——顺序是真实的依赖顺序，写在这里而不是靠 init 字典序。
+	a.wipeGuard = wipeguard.New(wipeguard.Deps{Root: appDataRoot, Logf: writeAppLog})
+	a.storage = storage.New(storage.Deps{
+		Location:              a.storageLocation,
+		RemoveToRecycleBin:    fsops.RemoveToRecycleBin,
+		ActiveBrowserProfiles: browser.ActiveProfileDirs,
+		KeepWorktreeNames:     registeredWorktreePaths,
+		BeforeClear: map[string]func(string) (func(), error){
+			"session-index": func(string) (func(), error) { sessionindex.ResetFiles(); return nil, nil },
+			"ai-schedule":   func(string) (func(), error) { aischedule.Close(); return nil, nil },
+			"ai-usage":      func(string) (func(), error) { usagestats.Close(); return nil, nil },
+			"ai-sessions":   func(string) (func(), error) { return sessionstore.LockRootForClear() },
+			"memo":          func(string) (func(), error) { return memo.LockForClear("global", "") },
+			"ws-memo":       func(ws string) (func(), error) { return memo.LockForClear("workspace", ws) },
+			"ws-cognition":  func(ws string) (func(), error) { return cognition.LockForClear(ws) },
+			"wipe-guard":    func(string) (func(), error) { return a.wipeGuard.PrepareClear() },
+		},
+	})
+	a.storageBindings = storage.NewBindings(a.storage)
+	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)
+	a.wireServiceHooks()
+	return a
 }
 
 // ===== 启动流程 =====
@@ -281,42 +309,16 @@ func (a *App) startup(ctx context.Context) {
 	// AI 定时任务、插件后台服务、MCP 客户端、使用统计都是主窗口域的服务，
 	// 不在这里拉起（ctx 之外拿不到窗口形态，直接按主窗口数判定）。
 	// AI 侧服务只在有主窗口的进程里拉起；浮窗/调试台/终端窗首启时先跳过，
-	// 之后开出的第一个主窗口经 ensureAIServices 惰性补齐（审查 P2-1：v3 单进程
+	// 之后开出的第一个主窗口经 startAppServices 惰性补齐（审查 P2-1：v3 单进程
 	// 多窗口后窗口形态可动态变化，一次性门控会漏掉后续主窗口）。
 	if winReg.CountMain() > 0 {
-		a.ensureAIServices()
+		a.startAppServices()
 	}
 	// 外部文件拖放由前端 runtime.OnFileDrop 注册窗口监听并直接打开；
 	// 这里不再订阅 wails:file-drop，否则同一次拖放会被两侧各处理一遍。
 }
 
-// aiServicesOnce：AI 定时任务 / 插件后台服务 / MCP 客户端 / 使用统计只在
-// 首个主窗口出现时初始化一次（startup 时有主窗口直接拉起；没有则由后续
-// createWindow(main) 补齐）。
-var aiServicesOnce sync.Once
-
 // ===== AI 服务与二实例 =====
-func (a *App) ensureAIServices() {
-	aiServicesOnce.Do(func() {
-		// 多会话编排：加载磁盘真源并做冷启动恢复，随后 supervisor/auditor 各自起循环。
-		if err := orchestration.StartDefault(); err != nil {
-			writeAppLog("warn", "编排引擎启动失败：%v", err)
-		}
-		// AI 定时任务调度器：主窗口与 AI 悬浮窗各自扫描，执行去重由前端裁决
-		aischedule.Start()
-		// 插件后台服务：启动已声明且 autoStart 的服务（声明由前端加载插件后 Sync 推送；
-		// 此处对空注册表无害，保留以覆盖未来持久化声明的场景）。
-		a.AppServices.StartAll()
-		// MCP 客户端 + 使用统计回填（浮窗/调试控制台/终端窗口不拉子进程/不扫会话）
-		usagestats.Start()
-		if err := mcp.InitClient(a.Client, func(event string, payload any) {
-			emitAppEvent(event, payload)
-		}); err != nil {
-			// 损坏的 mcp.json 不阻塞启动：设置页会读到同样的错误并展示路径
-			writeAppLog("warn", "MCP 配置加载失败：%v", err)
-		}
-	})
-}
 
 func (a *App) secondInstance(args []string) {
 	plan := secondinstance.Decide(args, secondinstance.Deps{

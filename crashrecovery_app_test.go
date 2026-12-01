@@ -39,7 +39,9 @@ func TestCrashCleanIDsSkipsAppLogs(t *testing.T) {
 
 // 回归：app-logs 必须真在缓存全集里。条目哪天改名或移出 inCache，crashCleanSkip 就悄悄失效了。
 func TestCrashCleanSetStillContainsAppLogs(t *testing.T) {
-	ids := storageService.CacheIDs()
+	// 只建一张条目表：CacheIDs 是纯表逻辑，不碰磁盘（storage 现在随 App 装配，不再是包级单例）。
+	a := &App{storage: storage.New(storage.Deps{Location: func(string) string { return "" }})}
+	ids := a.storage.CacheIDs()
 	cleaned := crashCleanIDs(ids)
 	for _, id := range cleaned {
 		if id == storage.LocAppLogs {

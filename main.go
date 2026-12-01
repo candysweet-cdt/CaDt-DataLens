@@ -176,8 +176,8 @@ func main() {
 	// os.Exit，绝不能让转发进程抢走遗留标记去清理（运行中的主实例还占着这些缓存）。
 	// 自愈可能把 webview-cache 转成 pending，随即在 WebView2 起来前执行掉。
 	if !isConvert {
-		runCrashRecoveryAtStartup()
-		applyPendingStorageCleanup()
+		app.runCrashRecoveryAtStartup()
+		app.applyPendingStorageCleanup()
 		if err := crashrecovery.MarkAlive(string(primary.Mode), applog.FilePath()); err == nil {
 			defer crashrecovery.MarkExited()
 		} else {
