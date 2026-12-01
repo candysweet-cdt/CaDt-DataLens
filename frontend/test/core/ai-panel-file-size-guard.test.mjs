@@ -170,7 +170,21 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       （只有 8 行真是 session_history），改 MCP 审批的人根本找不到。
 //       三条不变量逐字保留：桌面闸在审批链之前（2026-11-21 审查 P1-1）、
 //       插件工具执行前重判、longRunning 不套超时（2026-11-29）。宿主状态不变（137）。
-const PANEL_BASELINE_LINES = 20172;
+//
+//       **20172 → 20180（2026-12，会话注册表 P1）——本次是上调，理由必须写清楚。**
+//       六批搬迁已经搬完「能搬的函数簇」，剩下的 20k 行卡在三个全局可变状态上
+//       （sessions 152 处 / config 267 处 / streams）。要真正减下去只有一条路：
+//       把这些状态服务化，让依赖它们的业务逻辑能被搬走。
+//       本批（P1）在 ai-panel 里构造 createSessionRegistry（get/set 闭包保活引用），
+//       **不替换任何调用点**，所以只增不减（+8：import 一行 + 构造七行）。
+//
+//       **服务化期间的上调纪律**：P2–P4 接管 21 个写点时，`sessions.push(x)` 会变成
+//       `sessionRegistry.add(x)`（每处多几个字符），行数预计继续小幅增长。这种情况下
+//       每批按**实际需要**上调并在此处追加一行记录，**不预先放水**（不一次抬到某个
+//       宽裕的上限——那等于这几批的守卫失效）。
+//       **P6 完成后必须重新评估并把基线压回去**：那时依赖 sessions 的业务逻辑已搬走，
+//       行数才该降。方案与分批见 docs/unfinished-plans/ai-panel-session-registry.md。
+const PANEL_BASELINE_LINES = 20180;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

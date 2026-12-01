@@ -172,6 +172,7 @@ import {createReadToolHandlers} from './tools/bundles/read-bundle.ts';
 import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';import {createBrowserToolHandlers} from './tools/bundles/browser-bundle.ts';
 import {createTimerToolHandlers, createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
 import {createSessionLease} from './session/ai-session-lease.ts';
+import {createSessionRegistry} from './session/ai-session-registry.ts';
 import {createBrowserHost} from './tools/ai-browser-host.ts';
 import {createExternalToolExec} from './tools/ai-external-tool-exec.ts';
 import {patchErrorParts} from './security/ai-patch-error.ts';
@@ -917,6 +918,14 @@ export function createAIPanel(options) {
 
     let config = loadAIConfig();
     let sessions = loadAISessions();
+
+    // 2026-12：会话列表的唯一写入口（方案 docs/unfinished-plans/ai-panel-session-registry.md）。
+    // P1 只构造、不替换任何调用点——注册表要先把行为测试铺够，再逐批接管那 21 个写点。
+    // get 传箭头函数而不是 sessions 本身：注册表要与宿主共享同一个 let，不能拍快照。
+    const sessionRegistry = createSessionRegistry({
+        get: () => sessions,
+        set: (next) => { sessions = next; },
+    });
 
     // 个性化展示名：GUI 与注入共用同一解析（自定义名 > en > zh/auto）。
     // 历史消息气泡保留渲染时的名字，不随改名重绘；空态 / 状态条 / 会话列表等即时更新。
