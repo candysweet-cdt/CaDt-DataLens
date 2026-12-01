@@ -15,7 +15,8 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('settings-ui.js：applyAlwaysOnTop 必须带「值未变不调用」守卫', () => {
-    const src = read('settings/settings-ui.ts');
+    // 已搬 settings/settings-window.ts（2026-12 P2 分节拆分），守卫语义不变
+    const src = read('settings/settings-window.ts');
     const at = src.indexOf('function applyAlwaysOnTop');
     assert.ok(at >= 0, 'applyAlwaysOnTop 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));

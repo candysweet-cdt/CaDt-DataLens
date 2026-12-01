@@ -15,6 +15,7 @@ import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './code-
 import {createSettingsDialogs} from './settings-dialogs.ts';
 import {createSettingsSearch} from './settings-search.ts';
 import {createWordCount} from './settings-wordcount.ts';
+import {createSettingsWindow} from './settings-window.ts';
 import {createSettingsSelect} from './settings-select.ts';
 import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
@@ -790,178 +791,6 @@ function setTheme(id: string) {
     deps.notify.flash('主题：' + currentTheme().name);
 }
 
-// ===== 窗口与只读模式 =====
-function applyCodeWrap() {
-    for (const doc of deps.doc.docs) {
-        const ace = doc && doc.editor && doc.editor.aceEditor;
-        if (!ace) continue;
-        try {
-            ace.getSession().setUseWrapMode(!!deps.settings.value.codeWrap);
-        } catch (e) {}
-    }
-    if (deps.doc.editor && deps.doc.editor.aceEditor) {
-        try {
-            deps.doc.editor.aceEditor.resize();
-        } catch (e) {}
-    }
-}
-
-function applyCodeGuides() {
-    for (const doc of deps.doc.docs) {
-        const ace = doc && doc.editor && doc.editor.aceEditor;
-        if (!ace) continue;
-        try {
-            ace.setDisplayIndentGuides(!!deps.settings.value.codeGuides);
-            ace.setHighlightIndentGuides(!!deps.settings.value.codeGuides);
-            ace.renderer.updateFull(true);
-        } catch (e) {}
-    }
-}
-
-// 置顶值未变就不调用运行时（2026-11-22）：applySettings 是高频出口（侧边栏切换、跨窗口
-// settings-changed 同步与发送方回声都会触发），而 Wails 的 SetAlwaysOnTop 落到
-// SetWindowPos(HWND_TOPMOST/NOTOPMOST, 无 SWP_NOACTIVATE/NOZORDER) 时会把窗口无条件提到
-// 本档 Z 序最顶——值没变也一样（win32 实测，非 MSDN 文档语义）。不设防的话，任何窗口点
-// 侧边栏图标都会让另一个窗口跳到前台、再被发送方回声顶回来，表现为两窗来回闪一下。
-
-let lastAppliedAlwaysOnTop: boolean | null = null;
-
-function applyAlwaysOnTop() {
-    const next = !!deps.settings.value.alwaysOnTop;
-    if (lastAppliedAlwaysOnTop === next) return;
-    if (!deps.ui.rt || !deps.ui.rt.WindowSetAlwaysOnTop) return;
-    try {
-        deps.ui.rt.WindowSetAlwaysOnTop(next);
-        lastAppliedAlwaysOnTop = next;
-    } catch (e) {}
-}
-
-let rtFullscreen = false;
-
-async function syncFullscreenState() {
-    if (!deps.ui.rt || !deps.ui.rt.WindowIsFullscreen) return;
-    try {
-        rtFullscreen = !!(await deps.ui.rt.WindowIsFullscreen());
-    } catch (e) {}
-}
-
-async function toggleFullscreen() {
-    if (!deps.ui.rt || !deps.ui.rt.WindowFullscreen) return;
-    await syncFullscreenState();
-    try {
-        if (rtFullscreen) {
-            deps.ui.rt.WindowUnfullscreen();
-            rtFullscreen = false;
-        } else {
-            deps.ui.rt.WindowFullscreen();
-            rtFullscreen = true;
-        }
-        deps.notify.flash('全屏：' + (rtFullscreen ? '开' : '关'));
-    } catch (e) {
-        deps.notify.flash('全屏切换失败：' + e, true);
-    }
-}
-
-function toggleAlwaysOnTop() {
-    deps.settings.value.alwaysOnTop = !deps.settings.value.alwaysOnTop;
-    applySettings();
-    deps.notify.flash('窗口置顶：' + (deps.settings.value.alwaysOnTop ? '开' : '关'));
-}
-
-function toggleCodeWrap() {
-    deps.settings.value.codeWrap = !deps.settings.value.codeWrap;
-    applySettings();
-    deps.notify.flash('代码视图自动换行：' + (deps.settings.value.codeWrap ? '开' : '关'));
-}
-
-
-let appliedReadOnly: boolean | null = null;
-
-function updateLockButton() {
-    const locked = !!deps.settings.value.readOnlyMode;
-    if (deps.ui.els.lock) {
-        deps.ui.els.lock.classList.toggle('locked', locked);
-        deps.ui.els.lock.setAttribute('aria-pressed', String(locked));
-        deps.ui.els.lock.dataset.tip = locked ? '解除只读锁定' : '只读锁定';
-        deps.ui.els.lock.innerHTML = locked ? deps.ui.lockIcon : deps.ui.unlockIcon;
-    }
-}
-
-/** @param {HTMLElement | null} pane @param {SettingsUiDoc | null} doc */
-function installReadOnlyGuards(pane: HTMLElement | null, doc: SettingsUiDoc | null) {
-    if (!pane) return;
-    // 每次事件都重新求值：标签页只读锁可以在不刷新编辑器的情况下切换。
-    const locked = () => isDocReadOnly(doc, deps.settings.value);
-    // e.target 按事件目标可能是非 Element 节点（文本节点等）先收窄，再沿用原有 closest 探测
-    /** @param {EventTarget | null} target */
-    const inTreeField = (target: EventTarget | null) => {
-        const el =  (target) as (Element | null);
-        return !!(el && el.closest && el.closest('.jsoneditor-field, .jsoneditor-value'));
-    };
-    pane.addEventListener('beforeinput', (e) => {
-        if (!locked() || !inTreeField(e.target)) return;
-        e.preventDefault();
-        e.stopPropagation();
-    }, true);
-    pane.addEventListener('keydown', (e) => {
-        if (!locked() || !inTreeField(e.target)) return;
-        const key = e.key;
-        if ((e.ctrlKey || e.metaKey) && ['c', 'C', 'a', 'A'].includes(key)) return;
-        if (['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) return;
-        e.preventDefault();
-        e.stopPropagation();
-    }, true);
-    for (const type of ['paste', 'cut', 'drop']) {
-        pane.addEventListener(type, (e) => {
-            if (!locked() || !inTreeField(e.target)) return;
-            e.preventDefault();
-            e.stopPropagation();
-        }, true);
-    }
-    pane.addEventListener('contextmenu', (e) => {
-        if (!locked()) return;
-        const target =  (e.target) as (Element | null);
-        if (target && target.closest && target.closest('.jsoneditor-tree')) {
-            e.preventDefault();
-            e.stopPropagation();
-        }
-    }, true);
-}
-
-/** @param {SettingsUiDoc | null} doc */
-function applyReadOnlyToDoc(doc: SettingsUiDoc | null) {
-    if (!doc || !doc.editor) return;
-    const locked = isDocReadOnly(doc, deps.settings.value);
-    if (doc.editor.aceEditor) {
-        try {
-            doc.editor.aceEditor.setReadOnly(!!(doc.large || doc.binary || locked));
-        } catch (e) {}
-    }
-    if (doc.pane) {
-        doc.pane.classList.toggle('app-readonly', locked);
-        const textarea =  (doc.pane.querySelector('textarea.jsoneditor-text')) as (HTMLTextAreaElement | null);
-        if (textarea) textarea.readOnly = locked || !!doc.binary;
-        ( (doc.pane.querySelectorAll('.jsoneditor-tree input, .jsoneditor-tree select')) as (NodeListOf<HTMLInputElement | HTMLSelectElement>)).forEach((control) => {
-            control.disabled = locked;
-        });
-        if (doc.format && doc.format.table && doc.tableEl && doc.pane.classList.contains('table-active')) {
-            deps.host.renderCsvTableView(doc);
-        }
-    }
-}
-
-function applyReadOnlyMode() {
-    deps.host.syncRunButtonState();
-    updateLockButton();
-    const locked = !!deps.settings.value.readOnlyMode;
-    if (appliedReadOnly === locked) return;
-    appliedReadOnly = locked;
-    document.documentElement.classList.toggle('app-locked', locked);
-    for (const doc of deps.doc.docs) applyReadOnlyToDoc(doc);
-    if (deps.doc.file) deps.host.updateStatus();
-    if (locked) deps.doc.cancelAutoSave();
-    else if (deps.settings.value.autoSave && deps.doc.dirty) deps.doc.scheduleAutoSave();
-}
 
 // ===== 设置应用 =====
 // 关于页横幅随系统时间切换：白天（6–18 点）用 light 版配图，夜间（其余时段）用 dark 版。
@@ -1452,6 +1281,31 @@ if (elsDialogs.settings) {
         }
     });
 }
+
+    // 窗口与只读模式（settings-window.ts）：三个「已应用值」缓存随实现一起搬走。
+    // applySettings 仍在本文件（它是跨节的总出口），本节经 deps.applySettings 回指。
+    const settingsWindow = createSettingsWindow({
+        settings: () => deps.settings.value,
+        getDocs: () => deps.doc.docs,
+        getFile: () => deps.doc.file,
+        getMode: () => deps.doc.currentMode,
+        rt: () => deps.ui.rt,
+        els: () => ({lock: (deps.ui.els as any).lock}),
+        lockIcon: deps.ui.lockIcon,
+        unlockIcon: deps.ui.unlockIcon,
+        flash: (msg, isErr) => deps.notify.flash(msg, isErr),
+        applySettings: () => applySettings(),
+        cancelAutoSave: () => deps.doc.cancelAutoSave(),
+        scheduleAutoSave: () => deps.doc.scheduleAutoSave(),
+        getDirty: () => deps.doc.dirty,
+        syncRunButtonState: () => deps.host.syncRunButtonState(),
+        updateStatus: () => deps.host.updateStatus(),
+        renderCsvTableView: (doc) => deps.host.renderCsvTableView(doc),
+    });
+    const {
+        applyAlwaysOnTop, applyCodeGuides, applyCodeWrap, applyReadOnlyMode, applyReadOnlyToDoc,
+        installReadOnlyGuards, rtFullscreen, toggleAlwaysOnTop, toggleCodeWrap, toggleFullscreen, updateLockButton,
+    } = settingsWindow;
 
     // 字数统计（settings-wordcount.ts）：本分节的缓存与计时器随实现一起搬走
     const wordCount = createWordCount({
