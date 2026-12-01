@@ -12,7 +12,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 
 - **根目录是扁平 Go 包 `main`**，没有顶层 `src/`。**`package main` 只能在仓库根**：`//go:embed all:frontend/dist` 以根目录为前提，`type App` 与全部 Wails 绑定方法必须留在根；根目录靠**文件名前缀 + 同包拆文件**分类。纯引擎下沉 `internal/<域>`（不 import main、不碰 App，外部动作经 `Deps` 钩子注入，根壳留 `*_app.go` 挂名绑定）；**平台 glue（`*_windows/_other` 成对文件）留在根**，不摊进 internal。
 - `internal/`：可下沉的纯引擎包（AI、存储、检索、终端、补丁、沙箱等各域），逐包职责见 `docs/repo-layout/go.md`。
-- `frontend/`：原生 JS 前端（Vite 构建，Ace / jsoneditor / markdown-it / highlight.js）。`src/` 顶层只留 `main.js`（组合根），其余按域进 `core/` `editor/` `ai/` `shell/` `settings/` `bridge/` `terminal/` `explorer/` `reading/` `writing/` 等目录——新增模块放进对应域目录，不要往顶层加；Go 的目录即包，前端的目录只是分组。`dist/` 是 `go:embed` 产物，**不要手改**。
+- `frontend/`：原生 JS 前端（Vite 构建，Ace / jsoneditor / markdown-it / highlight.js）。`src/` 顶层只留 `main.ts`（组合根），其余按域进 `core/` `editor/` `ai/` `shell/` `settings/` `bridge/` `terminal/` `explorer/` `reading/` `writing/` 等目录——新增模块放进对应域目录，不要往顶层加；Go 的目录即包，前端的目录只是分组。`dist/` 是 `go:embed` 产物，**不要手改**。
 - `docs/`：方案存档（`finished-plans/` 已实施、`unfinished-plans/` 未开工、`reports/` 评估与复盘）、插件/技能/示例/打包文档；本目录地图见 `docs/repo-layout/docs.md`，已实施方案另有 `docs/finished-plans/INDEX.md` 索引。
 - `plugins/`：**本机开发/试验目录，不入版本库**（`.gitignore` 的 `/plugins/` 整目录排除）；随仓库分发的插件样例在 `docs/plugins/`。`.cadt/`：本应用 AI 助手的本地状态（memory / plan / patches / logs / gen / answers）。
 - `build/` + `tools/` + `scripts/`：Wails 构建资源、一键重建脚本、安装包与签名脚本、跨 harness 命令守卫。
@@ -34,7 +34,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   - 不打包 Chromium / Node / ripgrep / SQLite / LSP。
   - **SQLite 例外（作者批准的派生索引，均不存真源数据）**：AI 会话搜索的 `ai-index.db`（2026-11-11 批准，实测整包 +3.9 MB）、AI 定时任务的 `ai-schedule.db`（2026-11-12）与 AI 使用统计的 `ai-usage.db`（2026-11-19）。三者都是纯 Go `modernc.org/sqlite`；前两者可随时删除重建（JSONL / 触发指令原文仍是真源），`ai-usage.db` 的主会话/群聊事实可从 JSONL 回填、但**子代理用量只存在这里（不可重建）**，因此它不进「一键清缓存」、只出现在数据条目里单独删除。**不要**把设置、偏好、模型配置或会话正文搬进 SQLite。
   - **可视化引擎例外（作者批准的 AI 能力扩展，预算 ≤5 MB，2026-11-13 定）**：ECharts 6（1.07 MiB）+ ELK.js 0.12（1.57 MiB）+ 词云两件（~52 KiB）放 `public/vendor/` 懒加载，合计 +2.69 MiB（逐字节实测），全部只产出静态 SVG、不持有活动实例，禁脚本边界不变；能力优先于体积仅限本次，方案见 `docs/finished-plans/visualizer.md`。**不要**拿这个例外给别的依赖开绿灯。
-  - 重型前端库（mermaid 2.57 MB 是当前天花板）必须**懒加载**，参考 `main.js` 的 `ensureMermaidScript()`。
+  - 重型前端库（mermaid 2.57 MB 是当前天花板）必须**懒加载**，参考 `main.ts` 的 `ensureMermaidScript()`。
   - 明确否决过的方向见 `docs/reports/optimization-proposals.md` 第四节（换 Monaco、内置 SQLite、全项目索引、内置 LSP、打包 rg）。
 
 ### 禁止操作（硬规则）
@@ -55,7 +55,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 **文件规模**
 - 新建源码文件目标 ≤ 1500 行，**硬上限 3000 行**（Go 与前端同规）；豁免类不计上限：测试文件（`*_test.go` / `*.test.mjs`）、样式、HTML、表驱动常量（`structure.js`、`run.js`、`ai/tools/ai-tool-defs.js`、`ai/core/ai-constants.js`、`dev/mock-backend.js`）。
 - 拆分信号看职责不看行数：文件里出现第二个互不相关域（靠分节注释隔开的两类功能）就必须拆，几百行也不留——「现在无痛拆」的成本远低于「将来被迫拆」。
-- 存量超线文件「只减不增」：不往里加新域，改动到哪顺手收敛到哪。当前超线（2026-11-29 实测，按 3000 行口径）：前端 `ai/ai-panel.js`（约 2.3 万行，兄弟工厂组合根）、`main.js`（8.1k 组合根）；Go 侧无超线。两者行数基线分别由 `test/core/ai-panel-file-size-guard.test.mjs` 与 `test/core/main-file-size-guard.test.mjs` 锁「只减不增」，确需上调基线必须在基线常量上方写明原因（2026-11-24 phase4 收口后 ai-panel.js 五天 +3402 行的教训：停止拆存量不等于放开增量）。
+- 存量超线文件「只减不增」：不往里加新域，改动到哪顺手收敛到哪。当前超线（按 3000 行口径）：前端 `ai/ai-panel.js`（约 2.3 万行，兄弟工厂组合根）。`main.ts`（4.7k）2026-12 已完成 TS 化，**经实测确认可拆空间已耗尽**（5 个高频全局 settings 481 / aiPanel 206 / docSvc 194 / backend 164 / explorer 53 次引用，使全文没有任何可整块切走的段），故其定位从「待拆的超线文件」正式变为「组合根装配文件」，基线定为 5000 并在守卫处写明了理由——**它仍是护栏（超过 5000 会红），但不再按 3000 硬线逼拆分**；真要瘦身只有一条路：服务化那 5 个全局，不是搬代码。Go 侧无超线。两者行数基线分别由 `test/core/ai-panel-file-size-guard.test.mjs` 与 `test/core/main-file-size-guard.test.mjs` 锁，确需上调基线必须在基线常量上方写明原因（2026-11-24 phase4 收口后 ai-panel.js 五天 +3402 行的教训：停止拆存量不等于放开增量）。
 - **超线文件增量纪律（2026-11-29 定，上一条的执行面；2026-11-30 修订 case 口径）**：往超线文件加新逻辑前，默认先落对应域模块/兄弟工厂，主文件只留接线与薄转发——AI 新特性（渲染簇、会话管理、工具执行体、审批域等）落 `ai/<域>/` 兄弟模块（factory + 显式 deps 注入、getter 活引用），组合根新逻辑落 `shell/` `editor/` 等既有域模块。新工具/新动作一律按注册表规则落域模块 bundle（tool-action-registry P1，见「AI 工具增删改」节）；例外收紧为：executeToolInner 的**存量** `case` 与流式事件处理留在 ai-panel.js、不许把 switch 整块搬到别的文件——执行体拆到兄弟模块后，`case` 可进一步薄化成查表调用（`case` 只留 `default`，参照 `docs/unfinished-plans/main-aipanel-split.md` 的 AP-15），但**插桩顺序（计划模式闸 → mcp__/plugin__ 旁路 → deny-only 兜底 → 查表 → 预载 → switch）与流式事件分发必须留在主文件**；薄化前还须先把 `ai-tool-wiring.test.mjs` 的独立 bundle 文件参数对账（`BUNDLE_SOURCES`）补上，否则参数校验会静默失效。触碰这两个文件时顺手跑对应护栏测试；基线红了优先拆出增长块，而不是上调基线。
 
 **函数与命名**
@@ -63,7 +63,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - 新导出名先 grep 全仓防撞（`createStructurePanel` 重名教训）；文件头保留 2–3 行职责注释（现有模块惯例：`// xxx.js：...`）。
 
 **依赖与状态**
-- 依赖单向：main.js → 域模块 → 纯函数模块（formats/structure/markdown 等）；域模块之间不互相 import，跨域一律经 deps/ctx 注入或组合根接线；禁止反向 import main.js；不引入循环依赖。
+- 依赖单向：main.ts → 域模块 → 纯函数模块（formats/structure/markdown 等）；域模块之间不互相 import，跨域一律经 deps/ctx 注入或组合根接线；禁止反向 import main.ts；不引入循环依赖。
 - 导出可变 let 状态一律 getter 活引用，禁止值快照（splitRoot 教训）；跨模块回写走宿主 setter。
 - **deps 面判据（2026-12-01 修订，取代「注入面 >15 不搬」的单一数字门槛）**：拆分不再按注入键数一刀切。键数只是两个风险（键抄错静默失效、搬走协调者只是转移耦合）的**弱代理**：本仓库 `createAISubagents` 61 键、`createAISessionList` 52 键、`createAITakeover` 44 键，高 deps 是 factory 模式的常态；而「支线桥 26 键纯转发」与「几何段 21 键写共享状态」风险方向相反，同一条数字线判不出区别。改为三条：
   1. **形状**：deps 必须是函数/对象直传（活引用 getter 可以），模块内**零写宿主状态**——不改宿主 `let`、不 `add`/`delete` 宿主容器；状态要么整体随迁进模块，要么全走 getter/setter。
@@ -71,7 +71,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   3. **可验证性**：工厂调用点必须被 `frontend/test/core/ai-panel-deps-contract.test.mjs` 覆盖（它按 `type XxxDeps` 对账调用点的必填键，缺键/拼错即红）。**没有被这条守卫覆盖的批次不许开工**——键数再低也一样。
   仍要停手的情形（与键数无关）：deps 里出现共享可变状态的**写**入口（如直接拿 `sessionReloading` 去 `add`/`delete` 而不走宿主方法），或同一符号被宿主多处读写、搬运方无法确定唯一所有者。
   **调用点多传的键不判失败**：宿主常透传更大的 ctx（实测 `createModelCatalogStore` 多传 `getSettings`/`now`，`createAIPlanCleanup` 多传 `persistSessions`/`backend`/`flash`），多传在 JS 里无害，判死只会逼着模块类型去容纳宿主整包 ctx。
-  现状与沿革：守卫当前覆盖 `ai-panel.js` 的 18 个契约工厂调用点（按同一口径全仓试扫 50 个 `*Deps` 工厂，实测 0 例缺键）。要把 `main.js` 纳入，先解决「`deps: Dict` / `ctx: any` 这类共享 ctx 工厂无法对账」的口径——它们不是 deps 契约，硬算只会制造误报（`createEditorKeybindings`、`createCursorThemes` 就是 `deps: Dict`，先前按名字硬解出的「缺 start / 缺 7 键」全是误报）。旧口径出处 `docs/unfinished-plans/main-aipanel-split.md` §4（源自 `side-chat-tab.md:275-286`）按本条理解，实测回填由主线同步。
+  现状与沿革：守卫当前覆盖 `ai-panel.js` 的 18 个契约工厂调用点（按同一口径全仓试扫 50 个 `*Deps` 工厂，实测 0 例缺键）。要把 `main.ts` 纳入，先解决「`deps: Dict` / `ctx: any` 这类共享 ctx 工厂无法对账」的口径——它们不是 deps 契约，硬算只会制造误报（`createEditorKeybindings`、`createCursorThemes` 就是 `deps: Dict`，先前按名字硬解出的「缺 start / 缺 7 键」全是误报）。旧口径出处 `docs/unfinished-plans/main-aipanel-split.md` §4（源自 `side-chat-tab.md:275-286`）按本条理解，实测回填由主线同步。
 
 **错误处理**
 - 禁止空 catch 吞错；`.catch(() => {})` 仅限尽力而为路径（事后清理/状态同步）并注明忽略原因。
@@ -105,9 +105,9 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - 文件大小硬限制（`app_core.go` 的 `largeFileBytes` / `maxFileBytes` / `imagePreviewLimit`，图片 hex 上限 `app_file.go` 的 `imageHexLimit`）：>10 MB 只读、>100 MB 拒绝打开、图片预览 32 MB、二进制 hex 1 MB。放宽限制前先确认性能。
 
 ### 前端侧
-- `main.js` 是组合根：改动前先按域找到对应模块（editor-groups / writing-ui / settings-ui / terminal-ui / bridge-ui / explorer-ops / structure-panel 等），不要把域逻辑回填进 main.js；新域一律新建模块（从 main.js 拆出的模块需要 deps 重写裸标识符，参考 explorer-ops 先例）。
-- 域模块的约定是「factory + 显式依赖注入」：`export function createXxx(deps)`，依赖一律 `deps.X` 延迟求值，main.js 侧传 getter（`get X() { return X; }`）——不依赖声明顺序、不拍 let 快照。新增域照此办理，不要在模块顶层 import main.js 的绑定。
-- 格式相关逻辑放 `formats.js`，结构解析放 `structure.js`，不要往 `main.js` 里塞新的格式分支。
+- `main.ts` 是组合根：改动前先按域找到对应模块（editor-groups / writing-ui / settings-ui / terminal-ui / bridge-ui / explorer-ops / structure-panel 等），不要把域逻辑回填进 main.ts；新域一律新建模块（从 main.ts 拆出的模块需要 deps 重写裸标识符，参考 explorer-ops 先例）。
+- 域模块的约定是「factory + 显式依赖注入」：`export function createXxx(deps)`，依赖一律 `deps.X` 延迟求值，main.ts 侧传 getter（`get X() { return X; }`）——不依赖声明顺序、不拍 let 快照。新增域照此办理，不要在模块顶层 import main.ts 的绑定。
+- 格式相关逻辑放 `formats.js`，结构解析放 `structure.js`，不要往 `main.ts` 里塞新的格式分支。
 - 界面设计原则：避免不必要的辅助标签与说明，让布局本身发挥解释作用（Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.）。
 - **表单控件硬规范（2026-11-15 定）**：禁止新增裸 `<input>` / `<select>` / `<textarea>`（含 checkbox / radio），一律用 `core/form-controls.js` 的 `createSwitch / createCheckbox / createSelect / createInput / createTextarea / createNumber / createSlider / createPathInput`（动态）或 `docs/frontend-form-controls.md` 里的静态 class 结构；设置页行式下拉用 `createSettingsSelect`，可过滤下拉用 `core/combo-select.js` 的 `createComboSelect`（外点/Esc 归 overlay-stack），胶囊徽标用 `core/badge.js` 的 `createBadge`，空状态占位用 `core/empty-state.js` 的 `renderEmptyState`。`style.css` 的 `:where()` 全局兜底只兜存量，不是继续写原生控件的许可；`test/core/form-controls-factory.test.mjs` 按文件基线卡新增，**基线只允许调小，不许调大**。
 - **弹层硬规范（2026-11-20 定）**：新增页面级浮层（对话框/模态/popover/菜单/灯箱）必须经 `core/overlay-stack.js` 的 `overlayStack.open({id, kind, el, onClose})` 注册、所有关闭路径收口 `handle.dispose()`，Esc 由栈按层序退——**不要再写自己的 window/document 级 Esc 监听，也不要在 style.css 手写弹层 z-index**（档位由栈分配）；**外点关闭走同一栈的 `open({closeOnOutsideClick: true, anchors})`，不要再自挂 document `pointerdown`/`mousedown` 外点监听**（护栏 `test/core/outside-click-guard.test.mjs`，白名单只许减不许增）；锚点定位走 `core/popover-position.js` 的 `placePopover`。面板/视图内部的小浮层不进栈、可自挂 Esc；元素级 Esc 语义 ≠「关所在层」的输入框打 `data-esc-local`。护栏 `test/core/overlay-esc-guard.test.mjs` 扫描全局 Esc 监听，非豁免文件直接红——**新弹层让测试变绿的正确做法是注册进栈，不是加豁免**。方案见 `docs/finished-plans/overlay-stack.md`。
@@ -152,7 +152,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - def、`AI_TOOL_CATALOG` 条目、`toolsForScope` / 计划模式 / 子代理白名单、`dev/mock-backend.js` 同名 mock、Go 绑定与调用分支一并清；测试里的精确断言同步删。
 
 **app_control 动作（第二套「工具」，同样三处对齐）**
-- 动作清单有三份：`ai-constants.js` 的 cadt-ui 技能「动作表」（模型唯一看得到的清单）、`shell/app-action-context.js` 导出的 `APP_ACTIONS`（错误提示列它；tool-action-registry P2 迁家，main.js 经 import 引用）、`runAppAction` 的 `switch` + main.js 构造区 `appActionRegistry`（tool-action-registry P2，薄分发动作查表直达）+ `MCP_CONFIG_ACTIONS`（真正分发）。新增/删除动作三处必须同时改；**新动作默认落所属域模块 bundle 并入 main.js 构造区 `appActionRegistry`**（bundle 签名 `(p, actx)`，actx 含 scope / callerSessionId / requestActionApproval），`switch` case 仅用于存量动作；守卫 ai-app-actions.test.mjs 自动对账 switch ∪ registry ∪ MCP 并钉死插桩位置。
+- 动作清单有三份：`ai-constants.js` 的 cadt-ui 技能「动作表」（模型唯一看得到的清单）、`shell/app-action-context.js` 导出的 `APP_ACTIONS`（错误提示列它；tool-action-registry P2 迁家，main.ts 经 import 引用）、`runAppAction` 的 `switch` + main.ts 构造区 `appActionRegistry`（tool-action-registry P2，薄分发动作查表直达）+ `MCP_CONFIG_ACTIONS`（真正分发）。新增/删除动作三处必须同时改；**新动作默认落所属域模块 bundle 并入 main.ts 构造区 `appActionRegistry`**（bundle 签名 `(p, actx)`，actx 含 scope / callerSessionId / requestActionApproval），`switch` case 仅用于存量动作；守卫 ai-app-actions.test.mjs 自动对账 switch ∪ registry ∪ MCP 并钉死插桩位置。
 - 守卫 `frontend/test/ai/ai-app-actions.test.mjs` 三方对账，并要求技能表**一条一个动作**（`- action_name {params}：说明`）——历史上用 `；` / `/` 塞多个动作的行没法机械核对，格式现在由测试强制。
 - 已实现但刻意不给模型的动作，登记该文件的 `UNDOCUMENTED`（写原因）；参数写进技能表，别只写在 `description` 里。
 
@@ -178,7 +178,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 
 其余接线点自动生效，**不需要动**：`createDocEditor` 分派、`viewOptionsFor` 屏蔽、标签图标、`appTabViewOf` 的 AI 上下文描述。
 
-文本型（`openVirtualDoc`）走另一条路：必须保持 `path: null` + `viewKind`，新增 `viewKind` 要把标签加进 `main.js` 的 `APP_TAB_KIND_LABELS`，否则 AI 上下文退化成「标签页」。**文本型不屏蔽文件视图下拉**（`.md` 计划文档需要预览）。
+文本型（`openVirtualDoc`）走另一条路：必须保持 `path: null` + `viewKind`，新增 `viewKind` 要把标签加进 `main.ts` 的 `APP_TAB_KIND_LABELS`，否则 AI 上下文退化成「标签页」。**文本型不屏蔽文件视图下拉**（`.md` 计划文档需要预览）。
 
 守卫 `frontend/test/editor/virtual-doc-wiring.test.mjs` 以 `TAB_KINDS` 为准逐点对账（分派表 / 图标链 / 图标注册 / 统一卸载 / 创建点 / `appTabViewOf`），另覆盖文本族的 `viewKind` 接线。设计依据见 `docs/finished-plans/tab-registry.md`。
 
@@ -187,7 +187,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 **第二族：应用页面**（2026-11-22）——「一个功能页面」而不是「一个业务对象」。使用统计 / 定时任务 / 操作记录 / 补丁库原本嵌在设置对话框里，本质是浏览与管理数据的重面板（要长时间停留、要看大量内容、要能并列对照），现在各自是一个内容区标签页；同日「外部工具」（原 设置 → AI → 外部工具）整体迁入同一族；2026-11-23「智能体」（原 设置 → AI → 智能体，群聊成员管理）以同款停靠区形态迁入（`#agents-park` + `ai-agent-settings.js` 的 `mountAgentsPane`，pane 不带 `.settings-pane` 类，AI 指引口径「应用页面 → 智能体」，方案见 `docs/finished-plans/agents-app-page.md`）：
 
 - 清单单一来源 `core/app-pages.js` 的 `APP_PAGES`（id / label / icon / group / desc）；`TAB_KINDS` 里 `appPage` 一项用 `resolve(doc)` 按 `doc.appPage` 细分图标与标签。
-- 各页内容渲染**仍在原域**，经 `mount(root)` 返回卸载函数（`settings-pane-usage-stats.js` / `settings-pane-patches.js` / `activity-pane.js` / `ai-schedule.js` 的 `mountSchedules`）。视图工厂 `bridge/bridge-app-page-view.js` 只负责建标签页与调 mount；挂载器由 `main.js` 的 `appPageMounters` 注入（`bridge/` 不 import `settings/` 或 `ai/`）。**外部工具是特例**：整段 DOM 常驻 index.html 尾部的 `#extcap-park` 停靠区，`settings-pane-external-tools.js` 的 mount/unmount 把它搬进/搬出标签页容器——保持节点身份，`ai-mcp-settings.js` 启动时按 id 捕获的引用与事件绑定跨开关标签页始终有效；容器加 `.extcap-root`（flex+gap 沿用设置 pane 纵向节奏）；MCP 世代事件到达时标签开着才刷新（`refreshExternalToolsPaneIfVisible` 判 `doc.appPage`）。
+- 各页内容渲染**仍在原域**，经 `mount(root)` 返回卸载函数（`settings-pane-usage-stats.js` / `settings-pane-patches.js` / `activity-pane.js` / `ai-schedule.js` 的 `mountSchedules`）。视图工厂 `bridge/bridge-app-page-view.js` 只负责建标签页与调 mount；挂载器由 `main.ts` 的 `appPageMounters` 注入（`bridge/` 不 import `settings/` 或 `ai/`）。**外部工具是特例**：整段 DOM 常驻 index.html 尾部的 `#extcap-park` 停靠区，`settings-pane-external-tools.js` 的 mount/unmount 把它搬进/搬出标签页容器——保持节点身份，`ai-mcp-settings.js` 启动时按 id 捕获的引用与事件绑定跨开关标签页始终有效；容器加 `.extcap-root`（flex+gap 沿用设置 pane 纵向节奏）；MCP 世代事件到达时标签开着才刷新（`refreshExternalToolsPaneIfVisible` 判 `doc.appPage`）。
 - 入口四层：活动栏 `ab-app-pages`（侧栏「应用页面」面板，按分组列出页面，点行直接开标签页——最常用入口）、菜单「工具 → 应用页面」子菜单、活动栏 `ab-more` 弹层、命令面板（`paletteActions()` 递归展开菜单 submenu，**进菜单即自动可搜**）。设置页另有「页面 → 应用页面」目录 pane 作发现入口。侧栏面板走 `settings.sidebarView = 'app-pages'`（与 files / git / structure / chats 同一套切换器），内容由 `renderAppPagesNav` 渲染。
 - **真·设置项不随页搬走**：这些页里的开关仍留在设置页（`settings-tree` 靠扫设置页 DOM 反射，搬走 AI 的 `set_setting_row` 就照不到，`plugin-path-mode` 还是高风险可写项）。当前只有「操作记录」涉及：`opt-activity-log` / `opt-activity-retention` 留在设置页，页内只放浏览与记录管理动作。「外部工具」是整体迁移的例外：MCP/能力来源各行随页离开了设置树（AI 对 MCP 服务器仍有 get/set/delete_mcp_server 专用动作），AI 指引路径统一为「应用页面 → 外部工具」。设置目录页（`settings-pane-app-pages.js`）点行开标签页后**顺带关闭设置弹层**（`closeSettings` 依赖注入）。
 
