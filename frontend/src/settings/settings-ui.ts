@@ -793,7 +793,7 @@ if (elsDialogs.settings) {
             exePath: elsSettings.exePath,
             skillDirs: elsSettings.skillDirs,
         }),
-        flash: (msg, isErr) => deps.notify.flash(msg, isErr),
+        flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
     });
     const {applyIntegration, fillAboutVersion, syncIntegrationStatus} = settingsIntegration;
 
@@ -802,7 +802,7 @@ if (elsDialogs.settings) {
     const settingsTheme = createSettingsTheme({
         settings: () => deps.settings.value,
         backend: () => deps.backend,
-        flash: (msg, isErr) => deps.notify.flash(msg, isErr),
+        flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
         getFile: () => deps.doc.file,
         els: () => ({codeStyle: elsSettings.codeStyle, iconTheme: elsSettings.iconTheme}),
         applySettings: () => applySettings(),
@@ -831,7 +831,7 @@ if (elsDialogs.settings) {
         els: () => ({lock: (deps.ui.els as any).lock}),
         lockIcon: deps.ui.lockIcon,
         unlockIcon: deps.ui.unlockIcon,
-        flash: (msg, isErr) => deps.notify.flash(msg, isErr),
+        flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
         applySettings: () => applySettings(),
         cancelAutoSave: () => deps.doc.cancelAutoSave(),
         scheduleAutoSave: () => deps.doc.scheduleAutoSave(),

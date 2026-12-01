@@ -42,9 +42,12 @@ type WailsV2Runtime = {
 // 返回值一律 unknown（真实签名以 v3 runtime 为准，包装层不猜）。
 type WailsRuntimeNS = {
     Events: { On: (name: string, cb: (ev: WailsEventLike) => void) => unknown; Off: (name: string) => void; Emit: (name: string, data?: unknown) => unknown; };
-    Window: { SetSize: (width: number, height: number) => unknown; SetMinSize: (width: number, height: number) => unknown; Size: () => unknown; IsFullscreen: () => unknown; Fullscreen: () => unknown; Unfullscreen: () => unknown; Close: () => unknown; Minimise: () => unknown; ToggleMaximise: () => unknown; IsMaximised: () => unknown; SetTitle: (title: string) => unknown; SetAlwaysOnTop: (onTop: boolean) => unknown; };
+    // Name()：主窗口在 main.js 启动时读一次，用于事件归属过滤（多窗口语义）。
+    Window: { SetSize: (width: number, height: number) => unknown; SetMinSize: (width: number, height: number) => unknown; Size: () => unknown; IsFullscreen: () => unknown; Fullscreen: () => unknown; Unfullscreen: () => unknown; Close: () => unknown; Minimise: () => unknown; ToggleMaximise: () => unknown; IsMaximised: () => unknown; SetTitle: (title: string) => unknown; SetAlwaysOnTop: (onTop: boolean) => unknown; Name: () => Promise<string>; };
     Application: { Quit: () => void; };
     Browser: { OpenURL: (url: string) => unknown; };
+    // Call：按全限定名动态调用后端绑定（v3 无生成绑定目录，见 backend.d.ts）。
+    Call: WailsCallNS;
 };
 
 // v3 runtime 的 Call 命名空间最小形状：按全限定名动态调用绑定。
