@@ -11,6 +11,27 @@ import {createGitGraph} from '../git-graph/git-graph.ts';
 
 // ===== 终端 UI 入口 =====
 type TerminalUIDeps = {
+    // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
+    selectLineInDoc?: any;
+    textArea?: any;
+    toolEnvFor?: any;
+    saveDoc?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    rt?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    openVirtualDoc?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    openNameDialog?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    openDialogEl?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    openBrowserTab?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    openAIPanelWithDraft?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    findDocByPath?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    elsDialogs?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    effectiveToolEnv?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    editor?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    dirty?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    currentMode?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    closeTopDialog?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    activityLog?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    nextCmdSeq?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    samePathValue?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
     applySettings: () => void;
     backend: { [key: string]: (...args: any[]) => Promise<any> };
     copyText: (text: string, label?: string) => void;

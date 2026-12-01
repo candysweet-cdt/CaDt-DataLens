@@ -232,6 +232,38 @@ export type SettingsAiApi = {
  *   · ai —— AI 域
  */
 type SettingsUiDeps = {
+    // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
+    activity?: any;
+    appPages?: any;
+    envVars?: any;
+    fmtTable?: any;
+    formatPane?: any;
+    langPane?: any;
+    plugins?: any;
+    pluginSettingsPane?: any;
+    run?: any;
+    lifecycle?: any;
+    usageStats?: any;
+    storage?: any;
+    readingMode?: any;
+    newFileMenuPane?: any;
+    allFormatDefs?: any;
+    langDefs?: any;
+    applyWritingMode?: any;
+    applyEditorKeybindingsToAll?: any;
+    applyCompletionSettingsToAll?: any;
+    repaintMemoFont?: any;
+    renderCsvTableView?: any;
+    renderMarkdownPreview?: any;
+    syncAllBrowserTabs?: any;
+    syncRunButtonState?: any;
+    syncTerminalTheme?: any;
+    updateAiWidthWidget?: any;
+    updateStatus?: any;
+    updateWritingStats?: any;
+    openAppPageTab?: any;
+    panel?: any;
+    init?: any;
     doc: import('../state/doc-service.ts').DocService;
     workspace: import('../state/workspace-service.ts').WorkspaceService;
     settings: import('../state/settings-service.ts').SettingsService;
@@ -731,7 +763,7 @@ const searchMod = createSettingsSearch(searchDeps);
 // desc 文字指路。委托到设置对话框根容器，动态渲染的按钮也生效。
 // openAppPageTab 由组合根在后面定义（getter 延迟求值），typeof 判断必须放在回调里避开 TDZ。
 if (elsDialogs.settings) {
-    elsDialogs.settings.addEventListener('click', (e) => {
+    elsDialogs.settings.addEventListener('click', (e: any) => {
         // e.target 可能是非 Element 节点，先收窄再沿用原有 closest 探测
         const target =  (e.target) as (Element | null);
         const appBtn = target && target.closest ? target.closest('[data-open-app-page]') : null;

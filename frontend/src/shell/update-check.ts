@@ -8,6 +8,8 @@
 type UpdateCheckInfo = { status?: string; hasUpdate?: boolean; currentVersion?: string; latestVersion?: string; publishedAt?: string; notes?: string; downloadUrl?: string; pageUrl?: string; };
 // createUpdateCheck 依赖（main.js 组合根传 getter）。
 type UpdateCheckDeps = {
+    updateStatus?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    flash?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
     backend: import('../types/backend').Backend;
     elsDialogs: { update: HTMLElement; updateStatus: HTMLElement; updateNotes: HTMLElement; updateDownload: HTMLButtonElement; updatePage: HTMLButtonElement; };
     openDialogEl: (dlg: HTMLElement) => void;

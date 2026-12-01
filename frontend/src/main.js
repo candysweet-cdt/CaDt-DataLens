@@ -4519,7 +4519,6 @@ const {
     openMemoTab,
     createMemoView,
     memoApi,
-    memoHasPending,
     memoOnWorkspaceEvent,
     memoOnWindowFocus,
     memoOnResourceEvent,

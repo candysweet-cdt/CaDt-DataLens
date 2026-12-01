@@ -28,7 +28,7 @@ interface SidebarDialog {
     close?: () => void;
     node?: (tag: string, className?: any, text?: any) => any;
     button?: (label: string, className: string, onClick: () => void) => any;
-    enhanceSelect?: (control: HTMLElement) => void;
+    enhanceSelect?: (control: HTMLSelectElement) => void;
 }
 interface SidebarDeps {
     runtime: any;

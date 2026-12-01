@@ -22,6 +22,57 @@ import {createSettingsPanePlugins} from '../settings/settings-pane-plugins.ts';
 import {createSettingsPaneEnvvars} from '../settings/settings-pane-envvars.ts';
 import {createSettingsPaneLang} from '../settings/settings-pane-lang.ts';
 type WritingUIDeps = {
+    // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
+    agentPresetGrantCount?: any;
+    agentPresetRevokeGrants?: any;
+    applySettings?: any;
+    reconcileThemes?: any;
+    refreshThemes?: any;
+    cjkFonts?: any;
+    closeDialogs?: any;
+    closeTopDialog?: any;
+    cmdExitHandlers?: any;
+    cmdOutHandlers?: any;
+    copyText?: any;
+    countWords?: any;
+    cursorPositionForDoc?: any;
+    cursorPathForDoc?: any;
+    navCaptureOrigin?: any;
+    navRecordJump?: any;
+    editorFonts?: any;
+    elsDialogs?: any;
+    elsSettings?: any;
+    getConfirmAction?: any;
+    getFormatSettings?: any;
+    markDocDirty?: any;
+    openDialogEl?: any;
+    openNameDialog?: any;
+    openPath?: any;
+    openPaths?: any;
+    openVirtualDoc?: any;
+    propsTimeText?: any;
+    runArgsText?: any;
+    runController?: any;
+    scheduleWordCount?: any;
+    selectSettingsPane?: any;
+    setConfirmAction?: any;
+    structurePanel?: any;
+    switchMode?: any;
+    syncIntegrationStatus?: any;
+    termCwd?: any;
+    textArea?: any;
+    themes?: any;
+    updateStatus?: any;
+    updateWindowTitle?: any;
+    agentPresetRevokeAll?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    agentPresetRevokeOwner?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    agentPresetRegister?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    applyIntegration?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    applyImageZoom?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    applyCsvTableZoom?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    allFormatDefs?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    addMessage?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    syncRunConfigWidget?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
     // 透传给 createWritingMode / createMarkdownMermaid（Object.create 原型链注入）
     currentMode: string;
     currentTheme: () => { id: string };

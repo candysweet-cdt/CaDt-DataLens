@@ -161,7 +161,10 @@ export const elsSettings: SettingsUiEls = {
 };
 
 // 对话框族的 DOM 引用表（settings-dialogs / 设置页共用）。
-export const elsDialogs: Record<string, HTMLElement | null> = {
+// 值类型用 any：与 shell/dom-refs.ts 的 els 同理——表里混着 input / button / div，
+// 各有的属性不同，没有单一 HTMLElement 类型能覆盖。元素存在性由 index.html 保证
+// （这些 id 都静态存在），原先标 | null 让每个消费方都要兜底，反而淹没了真问题。
+export const elsDialogs: Record<string, any> = {
     mask: document.getElementById('dialog-mask'),
     settings: document.getElementById('dlg-settings'),
     confirm: document.getElementById('dlg-confirm'),

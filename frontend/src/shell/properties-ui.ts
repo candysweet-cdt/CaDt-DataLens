@@ -31,6 +31,7 @@ type PropertiesUIDeps = {
     workspaceFolder?: string | null;
     docs: PropsDocLike[];
     file?: PropsDocLike | null;
+    dirty?: any; // 宿主传 docSvc.dirty；接口原先漏声明（2026-12 补）
     backend: import('../types/backend').Backend;
     elsDialogs: { props: HTMLElement; propsGrid: HTMLElement; };
     openDialogEl: (el: HTMLElement) => void;
