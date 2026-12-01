@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 125,
+        mutable: 122,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -130,7 +130,11 @@ export const SERVICE_TARGETS = [
             + '落 ai/session/ai-lifecycle-started.ts（133 → 131）。'
             + '⑥ S0-3：6 个「单调序号 / 世代令牌」收进 ai/core/ai-seq.ts'
             + '（titleJobSeq / compactSeq / classifierSeq / aiShellRunSeq / noteSeq / ctxPopSeq），'
-            + '宿主只留调用；id 字符串形态由 ai-seq 测试钉住（131 → 125）。',
+            + '宿主只留调用；id 字符串形态由 ai-seq 测试钉住（131 → 125）。'
+            + '⑦ S0-4：三个节流时间戳随提示/闸门走——archiveOverflowAt 连 notifyArchiveOverflow'
+            + '整函数搬进 ai/session/ai-archive-notice.ts（fidelity 已登记）；'
+            + 'autoCompactWarnedAt / bgReconcileAt 的读者是 17 / 7 依赖的宿主大函数，'
+            + '只把闸门搬进 ai/core/ai-throttle.ts，宿主留一行调用（125 → 122）。',
     },
     {
         file: 'main.ts',
