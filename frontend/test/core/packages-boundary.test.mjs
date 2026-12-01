@@ -41,6 +41,15 @@ const PACKAGES = [
     {name: 'memory-bundle', files: ['ai/tools/bundles/memory-bundle.ts']},
     {name: 'browser-bundle', files: ['ai/tools/bundles/browser-bundle.ts']},
     {name: 'timer-bundle', files: ['ai/tools/bundles/timer-bundle.ts']},
+    // 2026-12 普查发现：下面这些**本来就是纯函数库**（零 DOM / 零注入 / 零反向依赖），
+    // 只是从来没被守卫登记过——也就是说，任何一次改动都能悄悄把它们变回宿主碎片。
+    // 登记进来后它们的边界才算真正固定住。全部由本次普查实测确认（见提交说明）。
+    {name: 'group-model', files: ['ai/group/ai-group-model.ts']},
+    {name: 'command-rules', files: ['ai/security/ai-command-rules.ts']},
+    {name: 'session-store', files: ['ai/session/ai-session-store.ts']},
+    {name: 'config-model', files: ['ai/core/ai-config-model.ts']},
+    {name: 'usage-templates', files: ['ai/usage/ai-usage-templates.ts']},
+    {name: 'ai-constants', files: ['ai/core/ai-constants.ts']},
 ];
 
 function collect(rel) {
@@ -101,16 +110,17 @@ test('① 包不得反向依赖宿主（import ai-panel）', () => {
 
 test('② 包不得操作真实 DOM（注入页面的脚本字符串不算）', () => {
     const offenders = [];
+    // 判据要求 `.` 后紧跟标识符：`document.getElementById` 命中，而正则字面量里的
+    // `/context window.*(exceed)/` 不命中（`. 后面是 *`）——后者是 2026-12 普查时
+    // 误报出来的：ai-constants 的上下文超窗正则被当成了 DOM 访问。
     for (const pkg of PACKAGES) {
         for (const f of filesOf(pkg)) {
             const code = strip(readFileSync(f, 'utf8'));
-            for (const token of ['document.', 'window.', 'navigator.']) {
-                const idx = code.indexOf(token);
-                if (idx < 0) continue;
-                const ctx = code.slice(Math.max(0, idx - 40), idx + 40).replace(/\s+/g, ' ');
-                offenders.push(`${pkg.name}: ${label(f)} 含 ${token}（…${ctx}…）`);
-                break;
-            }
+            const m = code.match(/\b(document|window|navigator)\.(?=[A-Za-z_$])/);
+            if (!m) continue;
+            const idx = code.indexOf(m[0], m.index);
+            const ctx = code.slice(Math.max(0, idx - 40), idx + 40).replace(/\s+/g, ' ');
+            offenders.push(`${pkg.name}: ${label(f)} 含 ${m[0]}（…${ctx}…）`);
         }
     }
     assert.deepEqual(offenders, [],
