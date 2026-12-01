@@ -81,9 +81,6 @@ type activityReadResult struct {
 	Files     []string        `json:"files"`
 }
 
-// Logf 宿主注入：诊断日志（main/logging.go 的 writeAppLog）。
-var Logf func(level, format string, args ...any)
-
 // Dir 返回操作记录目录；应用数据目录不可用时为空串。
 //
 // 2026-12-01 起直接取 appdata.Root()，不再由宿主注入：它是「OS 配置目录 + 固定产品名」
@@ -366,13 +363,14 @@ func parseActivityInt(s string) (int, error) {
 
 // Append 追加一批已校验记录：entriesJSON 是前端攒批的请求体
 // （entries + retentionMonths）；非法条目丢弃，整批无效时报错。
-func Append(entriesJSON string) error {
+// Append 追加一批已校验记录（App 壳与测试共用）。非法条目丢弃、整批无效时报错；
+// 丢弃计数不在这里记日志——引擎没有日志出口，统计信息由调用方决定怎么呈现。
+func Append(entriesJSON string) (dropped int, err error) {
 	var payload activityAppendPayload
 	if err := json.Unmarshal([]byte(entriesJSON), &payload); err != nil {
-		return fmt.Errorf("操作记录格式无效：%w", err)
+		return 0, fmt.Errorf("操作记录格式无效：%w", err)
 	}
 	valid := make([]activityEntry, 0, len(payload.Entries))
-	dropped := 0
 	for _, entry := range payload.Entries {
 		if normalized, ok := normalizeActivityEntry(entry); ok {
 			valid = append(valid, normalized)
@@ -382,22 +380,16 @@ func Append(entriesJSON string) error {
 	}
 	if len(valid) == 0 {
 		if dropped > 0 {
-			return fmt.Errorf("操作记录全部无效（丢弃 %d 条）", dropped)
+			return dropped, fmt.Errorf("操作记录全部无效（丢弃 %d 条）", dropped)
 		}
-		return nil
+		return 0, nil
 	}
 	dir := Dir()
-	err := appendActivityEntries(dir, valid)
-	if err != nil {
-		return err
+	if err := appendActivityEntries(dir, valid); err != nil {
+		return dropped, err
 	}
 	pruneActivityFiles(dir, payload.RetentionMonths)
-	if dropped > 0 {
-		if Logf != nil {
-			Logf("WARN", "操作记录有 %d 条字段非法被丢弃", dropped)
-		}
-	}
-	return nil
+	return dropped, nil
 }
 
 // Read 按 queryJSON 过滤读取：从新到旧命中 limit 即停，结果整体 JSON 返回。

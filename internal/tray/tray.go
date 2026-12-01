@@ -8,11 +8,15 @@
 // 宿主据此决定要不要把「最小化到托盘」这条路走通。
 package tray
 
-// Logf 是宿主注入的日志钩子（可为空）。
-var Logf func(level string, format string, args ...any)
+// Deps 是托盘引擎的日志依赖（由 New(Options) 折算）。
+type Deps struct {
+	Logf func(level string, format string, args ...any)
+}
 
 // Options 是托盘的构造参数。
 type Options struct {
+	// Logf 诊断日志（根壳注入 writeAppLog；未注入时托盘诊断静默）。
+	Logf func(level string, format string, args ...any)
 	// IconID 是 exe 内嵌图标组编号（见根目录 platform_windows.go 的 appIconID）。
 	IconID uintptr
 	// Tooltip 是悬停提示（超长自动截断）。
@@ -23,8 +27,8 @@ type Options struct {
 	OnQuit func()
 }
 
-func logf(level string, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (d Deps) logf(level string, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
 	}
 }

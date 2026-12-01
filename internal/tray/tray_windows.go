@@ -95,6 +95,7 @@ var (
 // Tray 是一个托盘图标（每进程至多一个）。
 type Tray struct {
 	opts Options
+	deps Deps
 
 	startOnce sync.Once
 	hwnd      atomic.Uintptr // 消息窗口句柄：托盘线程创建后写入，其它 goroutine 只读
@@ -105,9 +106,11 @@ type Tray struct {
 	iconOwned bool // LoadImage 拿到的句柄要 DestroyIcon；系统共享图标不能
 }
 
+func (t *Tray) logf(level string, format string, args ...any) { t.deps.logf(level, format, args...) }
+
 // New 只做参数打包：消息窗口等到第一次 Show 才建（没必要给每个窗口都摊一份）。
 func New(opts Options) *Tray {
-	return &Tray{opts: opts}
+	return &Tray{opts: opts, deps: Deps{Logf: opts.Logf}}
 }
 
 // Supported 报告当前平台是否能真的挂托盘图标。
@@ -141,10 +144,10 @@ func (t *Tray) start() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		activeTray = t
-		hwnd := createMessageWindow()
+		hwnd := createMessageWindow(t.logf)
 		ready <- hwnd
 		if hwnd == 0 {
-			logf("warn", "托盘：消息窗口创建失败，最小化到托盘不可用")
+			t.logf("warn", "托盘：消息窗口创建失败，最小化到托盘不可用")
 			return
 		}
 		var msg msgStruct
@@ -225,7 +228,7 @@ type notifyIconData struct {
 	hBalloonIcon     uintptr
 }
 
-func createMessageWindow() uintptr {
+func createMessageWindow(logf func(level string, format string, args ...any)) uintptr {
 	hinst, _, _ := procGetModuleHandleW.Call(0)
 	cls, err := syscall.UTF16PtrFromString(trayClassName)
 	if err != nil {
@@ -335,7 +338,7 @@ func (t *Tray) addIcon() {
 	}
 	utf16Into(nid.szTip[:], t.opts.Tooltip)
 	if r, _, errno := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid))); r == 0 {
-		logf("warn", "托盘：图标挂载失败（%v）", errno)
+		t.logf("warn", "托盘：图标挂载失败（%v）", errno)
 		if owned && icon != 0 {
 			procDestroyIcon.Call(icon)
 		}

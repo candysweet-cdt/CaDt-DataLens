@@ -109,7 +109,7 @@ func TestActivityAppendReadRoundtrip(t *testing.T) {
 		RetentionMonths: 12,
 	}
 	raw, _ := json.Marshal(payload)
-	if err := Append(string(raw)); err != nil {
+	if _, err := Append(string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	out, err := Read(`{"limit":10}`)
@@ -159,14 +159,14 @@ func TestActivityAppendReadRoundtrip(t *testing.T) {
 func TestActivityAppendRejectsAllInvalid(t *testing.T) {
 	withTempDataDir(t)
 	raw, _ := json.Marshal(activityAppendPayload{Entries: []activityEntry{{TS: 1, Actor: "x", Action: "bad action"}}})
-	if err := Append(string(raw)); err == nil {
+	if _, err := Append(string(raw)); err == nil {
 		t.Error("全部无效应报错")
 	}
 	raw, _ = json.Marshal(activityAppendPayload{Entries: []activityEntry{}})
-	if err := Append(string(raw)); err != nil {
+	if _, err := Append(string(raw)); err != nil {
 		t.Errorf("空批不应报错：%v", err)
 	}
-	if err := Append("{not-json"); err == nil {
+	if _, err := Append("{not-json"); err == nil {
 		t.Error("非法 JSON 应报错")
 	}
 }
@@ -179,7 +179,7 @@ func TestActivityReadFilters(t *testing.T) {
 		activityTestEntry(3000, "user", "file.save", "a.json"),
 		activityTestEntry(4000, "system", "app.start", ""),
 	}})
-	if err := Append(string(raw)); err != nil {
+	if _, err := Append(string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -224,7 +224,7 @@ func TestActivitySegmentRolling(t *testing.T) {
 		raw, _ := json.Marshal(activityAppendPayload{Entries: []activityEntry{
 			activityTestEntry(int64(1000+i), "user", "file.save", strings.Repeat("x", 80)),
 		}})
-		if err := Append(string(raw)); err != nil {
+		if _, err := Append(string(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -304,7 +304,7 @@ func TestActivityClear(t *testing.T) {
 		activityTestEntry(1, "user", "file.open", "a.json"),
 		activityTestEntry(2, "user", "file.save", "a.json"),
 	}})
-	if err := Append(string(raw)); err != nil {
+	if _, err := Append(string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	if err := Clear(); err != nil {
@@ -351,7 +351,7 @@ func TestActivityConcurrentAppendNoTear(t *testing.T) {
 				entries = append(entries, activityTestEntry(int64(w*1000+i), "user", "file.save", fmt.Sprintf("w%d-i%d", w, i)))
 			}
 			raw, _ := json.Marshal(activityAppendPayload{Entries: entries})
-			if err := Append(string(raw)); err != nil {
+			if _, err := Append(string(raw)); err != nil {
 				errs <- err
 			}
 		}(w)
@@ -383,7 +383,7 @@ func TestActivityReadCompositeCursorSameMillisecond(t *testing.T) {
 		{TS: 2000, Actor: "user", Action: "file.save", Target: "seq3", Seq: 3},
 		{TS: 2000, Actor: "user", Action: "file.save", Target: "seq4", Seq: 4},
 	}})
-	if err := Append(string(raw)); err != nil {
+	if _, err := Append(string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	// 第一页取最新 2 条（倒序：seq4、seq3）。

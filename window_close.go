@@ -276,6 +276,7 @@ func (a *App) hideToTray(w *application.WebviewWindow) {
 func (a *App) showTray() {
 	if a.tray == nil {
 		a.tray = tray.New(tray.Options{
+			Logf:    writeAppLog,
 			IconID:  appTrayIconID(),
 			Tooltip: "CaDt-DataLens",
 			OnShow:  func() { a.restoreFromTray() },

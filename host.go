@@ -171,7 +171,6 @@ func init() {
 	// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），
 	// 这里只注入它们需要的应用数据目录、日志与窗口归属。
 	memo.SetDeps(memo.Deps{AppDataDir: appDataRoot, OwnerForCall: callerWindowName})
-	activity.Logf = writeAppLog
 
 	// ---- 接口调试（HTTP 请求发送）----
 	// 绑定方法随 Service 嵌入 App（app_core.go 别名）；这里只注入大响应落盘

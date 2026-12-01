@@ -64,8 +64,7 @@ var (
 func init() {
 	// 系统通知用的 exe 内嵌图标组编号与任务栏图标同一个。
 	notify.IconID = appIconID
-	// 托盘日志钩子（原 trayhost_windows.go）。
-	tray.Logf = writeAppLog
+	// 托盘日志随 tray.Options.Logf 注入（window_close.go 的 showTray）。
 	// 浏览器控件归属发起调用的窗口（原 browser_app_windows.go）。
 	// FindParent 是兜底（测试 / 拿不到调用方窗口时）；绑定路径用 ParentForCall——
 	// v3 一进程多窗口，不再按 Z 序找「第一个 WailsWebviewWindow」导致后台窗口的

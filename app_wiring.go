@@ -17,14 +17,12 @@ package main
 //     测试显式调一次再断言。
 
 import (
-	"datalens/internal/activity"
 	"datalens/internal/browser"
 	"datalens/internal/dbclient"
 	"datalens/internal/gitinfo"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
 	"datalens/internal/screenshot"
-	"datalens/internal/tray"
 )
 
 type wiringProbe struct {
@@ -34,7 +32,6 @@ type wiringProbe struct {
 
 // initProbes 是 init 阶段必须接上的宿主注入。
 var initProbes = []wiringProbe{
-	{"activity.Logf", func() bool { return activity.Logf != nil }},
 	{"browser.FindParent", func() bool { return browser.FindParent != nil }},
 	{"browser.Logf", func() bool { return browser.Logf != nil }},
 	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
@@ -43,7 +40,6 @@ var initProbes = []wiringProbe{
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
 	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
 	{"screenshot.ParentForCall", func() bool { return screenshot.ParentForCall != nil }},
-	{"tray.Logf", func() bool { return tray.Logf != nil }},
 }
 
 // compositionProbes 是 NewApp 装配阶段接上的钩子（wireServiceHooks）：
