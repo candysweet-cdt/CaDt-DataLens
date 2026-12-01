@@ -432,3 +432,13 @@ test('shouldStopSubOnSessionStop：归属 / 运行态 / keepBackground 过滤', 
     // 空值安全
     assert.equal(shouldStopSubOnSessionStop(null, 'main', false), false);
 });
+
+// S5a：后台作业四张表归 createAISubagents 自持（原由宿主闭包声明、经 ctx 传入）。
+test('后台作业表本模块自持：不读 ctx.bgJob*，且活引用稳定', () => {
+    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    for (const key of ['bgJobIndex', 'bgJobLive', 'bgJobCursors', 'bgUpdateListeners']) {
+        assert.equal(new RegExp('ctx\\.' + key + '\\b').test(src), false, key + ' 不应再从 ctx 注入');
+    }
+    assert.match(src, /const bgJobIndex = new Map<string, any>\(\);/);
+    assert.match(src, /bgJobIndexRef: \(\) => bgJobIndex,/);
+});

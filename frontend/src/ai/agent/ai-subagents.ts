@@ -427,10 +427,12 @@ export function createAISubagents(ctx: any) {
     // toolCallId -> 子代理元数据（本运行期，含已结束）。**本模块是唯一所有者**（S0-1 从宿主闭包迁入）：
     // 写入在本文件的派单路径，读取在归属迁移 / 视图快照，宿主原先只把 Map 传进来。
     const agentRegistry = new Map();
-    const bgJobIndex = ctx.bgJobIndex;
-    const bgJobLive = ctx.bgJobLive;
-    const bgJobCursors = ctx.bgJobCursors;
-    const bgUpdateListeners = ctx.bgUpdateListeners;
+    // 后台作业的四张表由本模块自持（S5a 从宿主闭包迁入）：它们只服务后台作业卡片与对账，
+    // 宿主原先只是把容器传进来。宿主若还要读写，取下面的 *Ref() 活引用。
+    const bgJobIndex = new Map<string, any>();      // jobId -> {session, message, command, cwd, startedAt}
+    const bgJobLive = new Map<string, any>();       // jobId -> {session, message, lines, text, timer}
+    const bgJobCursors = new Map<string, any>();    // jobId -> check_command 的增量读取游标
+    const bgUpdateListeners = new Set<(payload: any) => void>();
     const getChipsPopKind = ctx.getChipsPopKind;
     const setChipsPopKind = ctx.setChipsPopKind;
     const getConfig = ctx.getConfig;
@@ -2833,5 +2835,10 @@ export function createAISubagents(ctx: any) {
         loadAgentTranscriptFromDisk,
         bgJobSnapshot, notifyBgListeners, bridgeStopBgJob,
         agentViewSnapshot, agentViewListeners, notifyAgentViewListeners,
+        // 后台作业表（活引用）：宿主的事件处理与对账直接读写同一份容器
+        bgJobIndexRef: () => bgJobIndex,
+        bgJobLiveRef: () => bgJobLive,
+        bgJobCursorsRef: () => bgJobCursors,
+        bgUpdateListenersRef: () => bgUpdateListeners,
     };
 }

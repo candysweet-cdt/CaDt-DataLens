@@ -713,8 +713,7 @@ export function createAIPanel(options) {
 
     // 头部 HUD 状态（声明在闭包顶部：renderSessionList 等早期调用点经 updateHeadHud 触达，避免 TDZ）
     // 子代理注册表（agentRegistry）已随 createAISubagents 迁走，见 ai/agent/ai-subagents.ts。
-    const bgJobIndex = new Map();     // jobId -> {session, message, command, cwd, startedAt}（运行期）
-    const bgUpdateListeners = new Set();
+    // 后台作业四张表在 ai/agent/ai-subagents.ts（S5a），宿主经 subagentsMod.*Ref() 取活引用。
     let chipsPopKind = '';
 
     const sessionListEl = document.getElementById('ai-session-list');
@@ -1083,9 +1082,7 @@ export function createAIPanel(options) {
     // Todolist 收起态（todoStates）已随 createAITodos 迁走，见 ai/chat/ai-todos.ts。
     // 后台命令作业的实时输出状态：jobId -> {session, message, lines, text, timer}
     // cmd-out 广播驱动追加；面板不可见时只更新 message.bgLog，切回后由重渲恢复。
-    const bgJobLive = new Map();
     // check_command 的增量读取游标：jobId -> 上次读到的逻辑字节偏移
-    const bgJobCursors = new Map();
     const AI_BG_LIVE_MAX_LINES = 200;
     const AI_BG_LIVE_MAX_CHARS = 8192;
     let dismissedPlanApproval = '';
@@ -2575,7 +2572,7 @@ export function createAIPanel(options) {
         for (const entry of pendingAsks.values()) add(entry && entry.session && entry.session.id);
         for (const entry of pendingEnvCreations.values()) add(entry && entry.session && entry.session.id);
         // 后台终端作业归属会话（输出还要追加回它的工具消息）
-        for (const entry of bgJobIndex.values()) add(entry && entry.session && entry.session.id);
+        for (const entry of subagentsMod.bgJobIndexRef().values()) add(entry && entry.session && entry.session.id);
         // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
         for (const session of sessionList()) {
             if (!session || session._stub) continue;
@@ -4529,7 +4526,7 @@ export function createAIPanel(options) {
         compactOf: (id) => compactOf(id),
         startSessionTurn: (session, text, options) => startSessionTurn(session, text, options),
         stopGeneration: (live) => stopGeneration(live),
-        bgJobIndex: () => bgJobIndex,
+        bgJobIndex: () => subagentsMod.bgJobIndexRef(),
         activeSubCount: () => activeSubCount(),
         timerMod: () => timerMod,
         ensureOpen: () => ensureOpen(),
@@ -7250,10 +7247,10 @@ async function requestApproval(session, toolMessage, info) {
 
     function bgLiveAppend(session, message, stream, data) {
         if (!message || !message.bg) return;
-        let live = bgJobLive.get(message.bg.jobId);
+        let live = subagentsMod.bgJobLiveRef().get(message.bg.jobId);
         if (!live) {
             live = {session, message, lines: [], text: '', timer: 0};
-            bgJobLive.set(message.bg.jobId, live);
+            subagentsMod.bgJobLiveRef().set(message.bg.jobId, live);
         }
         live.session = session;
         live.message = message;
@@ -7273,8 +7270,8 @@ async function requestApproval(session, toolMessage, info) {
 
     function bgLiveFinish(jobId, code, opts) {
         const key = String(jobId || '');
-        const live = bgJobLive.get(key);
-        const entry = bgJobIndex.get(key);
+        const live = subagentsMod.bgJobLiveRef().get(key);
+        const entry = subagentsMod.bgJobIndexRef().get(key);
         // bgJobLive 只在首次收到 cmd-out 时由 bgLiveAppend 创建；完全没有输出的作业
         //（如 sleep 2; exit 0）从出生到结束都没有该条目，旧实现直接 return 导致卡片
         // 永远停在 running。这里退回 bgJobIndex（作业启动时已登记）取消息对象。
@@ -7331,13 +7328,13 @@ async function requestApproval(session, toolMessage, info) {
         if (!takeBgReconcileSlot(now)) return;
         const pending = [];
         let changed = false;
-        for (const [jobId, entry] of bgJobIndex) {
+        for (const [jobId, entry] of subagentsMod.bgJobIndexRef()) {
             if (bgJobStateOf(entry) === 'running') pending.push(jobId);
         }
         for (const jobId of pending) {
             let st = null;
             try {
-                st = await backend.AICommandStatus(jobId, bgJobCursors.get(jobId) || 0);
+                st = await backend.AICommandStatus(jobId, subagentsMod.bgJobCursorsRef().get(jobId) || 0);
             } catch (e) {
                 continue; // 查询失败保持原状，下次打开弹层再试
             }
@@ -7346,7 +7343,7 @@ async function requestApproval(session, toolMessage, info) {
                 syncBgCardState(jobId, st);
             } else if (st.state === 'notfound') {
                 // 应用重启后作业表已清空：收敛为已停止，避免永久转圈
-                const entry = bgJobIndex.get(jobId);
+                const entry = subagentsMod.bgJobIndexRef().get(jobId);
                 const bg = entry && entry.message && entry.message.bg;
                 if (bg && bg.state === 'running') {
                     bg.state = 'stopped';
@@ -10770,9 +10767,9 @@ async function requestApproval(session, toolMessage, info) {
                 if (job.sandboxMode) ctx.toolMessage.sandbox = job.sandboxMode;
                 ctx.toolMessage.bg = {jobId: job.jobId, state: 'running', code: null};
                 ctx.toolMessage.bgLog = '';
-                bgJobCursors.set(job.jobId, 0);
+                subagentsMod.bgJobCursorsRef().set(job.jobId, 0);
                 // 头部「终端」chip 与内容区标签页的数据源（运行期）
-                bgJobIndex.set(job.jobId, {
+                subagentsMod.bgJobIndexRef().set(job.jobId, {
                     session: ctx.session, rootSessionId: rootSessionIdOf(ctx.session),
                     message: ctx.toolMessage, command, cwd, startedAt: Date.now(),
                 });
@@ -10798,14 +10795,14 @@ async function requestApproval(session, toolMessage, info) {
                 if (!backend.AICommandStatus) throw new Error('当前版本不支持查询后台命令');
                 // 归属校验同 stop_command：输出可能含敏感信息，别的任务树的作业不能按 id 读
                 // （bg-<序号> 的编号可猜，不拦就等于没有会话隔离）。
-                const bgOwner = bgJobIndex.get(jobId);
+                const bgOwner = subagentsMod.bgJobIndexRef().get(jobId);
                 if (bgOwner && ctx && ctx.session && bgOwner.rootSessionId !== rootSessionIdOf(ctx.session)) {
                     if (ctx.toolMessage) ctx.toolMessage.activityStatus = 'denied';
                     return '作业 ' + jobId + ' 不属于当前任务（它属于另一个会话），不可读取。';
                 }
-                const since = bgJobCursors.get(jobId) || 0;
+                const since = subagentsMod.bgJobCursorsRef().get(jobId) || 0;
                 const st = await backend.AICommandStatus(jobId, since);
-                bgJobCursors.set(jobId, Number(st.cursor) || since);
+                subagentsMod.bgJobCursorsRef().set(jobId, Number(st.cursor) || since);
                 syncBgCardState(jobId, st);
                 const stateText = st.state === 'running' ? '运行中' : (st.state === 'exited' ? '已退出' : '不存在');
                 const lines = [
@@ -10841,13 +10838,13 @@ async function requestApproval(session, toolMessage, info) {
                 if (!backend.AICommandStop) throw new Error('当前版本不支持停止后台命令');
                 // 归属校验：只能停「本任务树」起的作业。子代理跑命令后没人看着，
                 // 若允许按 jobId 乱停，一个会话能顺手掐掉另一个会话的后台作业。
-                const owner = bgJobIndex.get(jobId);
+                const owner = subagentsMod.bgJobIndexRef().get(jobId);
                 if (owner && ctx && ctx.session && owner.rootSessionId !== rootSessionIdOf(ctx.session)) {
                     if (ctx.toolMessage) ctx.toolMessage.activityStatus = 'denied';
                     return '作业 ' + jobId + ' 不属于当前任务（它属于另一个会话），未停止。只停自己起的作业。';
                 }
                 const st = await backend.AICommandStop(jobId);
-                bgJobCursors.set(jobId, Number(st.cursor) || 0);
+                subagentsMod.bgJobCursorsRef().set(jobId, Number(st.cursor) || 0);
                 syncBgCardState(jobId, st);
                 const lines = ['作业：' + jobId + (st.command ? '（' + st.command + '）' : '')];
                 if (st.state === 'notfound') {
@@ -18567,10 +18564,6 @@ async function requestApproval(session, toolMessage, info) {
         newAssistantMessage,
         getSessions: () => sessionList(),
         logActivity,
-        bgJobIndex,
-        bgJobLive,
-        bgJobCursors,
-        bgUpdateListeners,
         getChipsPopKind: () => chipsPopKind,
         setChipsPopKind: (value) => { chipsPopKind = value; },
         // 计时器 / 定时任务 / 会话信箱弹层（kind=timers / schedules / mailbox）由各自域提供内容，这里只做转发
@@ -19726,8 +19719,8 @@ async function requestApproval(session, toolMessage, info) {
         },
         bridgeOnBgUpdate: (cb) => {
             if (typeof cb !== 'function') return () => {};
-            bgUpdateListeners.add(cb);
-            return () => bgUpdateListeners.delete(cb);
+            subagentsMod.bgUpdateListenersRef().add(cb);
+            return () => subagentsMod.bgUpdateListenersRef().delete(cb);
         },
         bridgeStopBgJob: async (jobId) => bridgeStopBgJob(String(jobId || '')),
         // 「切换到此工作区」后把面板会话也对齐：不切的话主区显示的是**别的仓库**的会话，
