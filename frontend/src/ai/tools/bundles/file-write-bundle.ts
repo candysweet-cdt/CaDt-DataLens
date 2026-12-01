@@ -1,0 +1,193 @@
+// file-write-bundle.ts：文件写路径三工具的执行体（T2 自 ai-panel.js 的 executeToolInner switch 抽出）
+// ——write_file / edit_file / delete_path。
+//
+// 为什么这一族是一支：三者共用同一条「解析路径 → 校验前置 → 算 diff → 走 applyWorkspaceWrite /
+// applyDelete」的链路，拆成三支会让那条链路的每个环节各出现三次。依赖面 14 个宿主符号，
+// 全部是「已存在的函数/绑定」，没有一件是「闭包里临时算出来的」。
+//
+// 语义原样保留（这几处都是踩过坑的，改动前先看注释）：
+//   · write_file 的陈旧缓冲防护：本会话没读过、或读取后文件被外部改过 → 拒绝整体覆盖；
+//     但内容与磁盘完全相同时先返回「未变化」，不弹审批。
+//   · wipe-guard 写前快照必须在**落盘之前**完成，且是尽力而为（失败不阻断写入）——
+//     否则备份下来的是写后的内容。
+//   · edit_file 的「已替换 N 处」只在真正落盘后补：被权限闸拦下时 msg 是拒绝说明，
+//     拼上去会变成「已拒绝（已替换 3 处）」这种自相矛盾的话。
+//   · delete_path 的整单失败语义：任一条解析失败就整单拒绝、不发卡——用户批准的是完整清单，
+//     部分有效会造成「批的卡和删的东西不一致」。
+//
+// 插桩顺序不在这里（计划模式闸 / mcp__ 旁路 / deny 兜底 / 查表 / 预载 留在 executeToolInner）。
+
+import {aiTextOf} from '../../core/ai-constants.ts';
+
+export type FileWriteBundleDeps = {
+    /** 解析写入路径（越界判定 + 应用数据目录敏感性）。 */
+    resolveWritePath: (...args: any[]) => Promise<any>;
+    /** 会话作用域根（相对路径与 wipe-guard 快照都用它）。 */
+    sessionScopeRoot: (session: any) => string;
+    /** 绝对路径 → 相对路径。 */
+    aiRelPath: (...args: any[]) => string;
+    /** 认知索引卷路径禁止直接写。 */
+    assertNotCognitionPath: (relPath: string) => void;
+    /** 可写上限（256KB）。 */
+    writeLimit: number;
+    /** 读现有文件（不存在返回 exists:false，不抛）。 */
+    readOptionalText: (path: string) => Promise<any>;
+    /** 陈旧缓冲校验（本会话读过且未被外部改才放行）。 */
+    checkWriteFresh: (...args: any[]) => {ok: boolean; message?: string};
+    /** wipe-guard 实例（可能为空）。 */
+    wipeguardRef: () => any;
+    computeLineDiff: (...args: any[]) => any;
+    diffStats: (...args: any[]) => any;
+    buildDiffPreview: (...args: any[]) => any;
+    /** 统一写盘（审批 / 隔离闸 / 落盘都在里面）。 */
+    applyWorkspaceWrite: (...args: any[]) => Promise<string>;
+    /** oldString → 新内容定位（含 replaceAll 语义与错误文案）。 */
+    locateEditTarget: (...args: any[]) => any;
+    /** 删除清单收集（条数上限）。 */
+    collectDeleteTargets: (...args: any[]) => any;
+    deletePathsLimit: number;
+    /** 单条删除目标解析（路径校验 / 敏感性 / 是否存在）。 */
+    resolveDeleteEntry: (...args: any[]) => Promise<any>;
+    /** 统一删除（审批卡 + 回收站 / 永久删除）。 */
+    applyDelete: (...args: any[]) => Promise<string>;
+};
+
+export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
+    return {
+        write_file: async (input: any, ctx: any) => {
+            if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('写操作缺少会话上下文');
+            const resolved = await deps.resolveWritePath(input.path, ctx.session);
+            const path = resolved.path;
+            const outOfWorkspace = resolved.outOfWorkspace;
+            const appDataSensitive = resolved.appDataSensitive;
+            const relPath = deps.aiRelPath(deps.sessionScopeRoot(ctx.session), path);
+            deps.assertNotCognitionPath(relPath);
+            const content = aiTextOf(input.content);
+            if (!content.trim()) throw new Error('文件内容为空');
+            if (content.length > deps.writeLimit) throw new Error('内容过长（上限 256KB）');
+            const existing = await deps.readOptionalText(path);
+            const oldText = existing.exists ? existing.text : '';
+            if (existing.exists && oldText === content) return '文件内容未变化：' + relPath;
+            if (existing.exists) {
+                // 陈旧缓冲防护：本会话没读过、或读取后文件已被外部修改 → 拒绝整体覆盖
+                const fresh = deps.checkWriteFresh(ctx.session, path, {
+                    exists: true,
+                    mtime: existing.data && existing.data.mtime,
+                    size: existing.data && existing.data.size,
+                }, relPath);
+                if (!fresh.ok) throw new Error(fresh.message);
+            }
+            // wipe-guard 写前快照（方案 §4.6）：原文本已在内存，只多一次落盘。
+            // 备份尽力而为（失败不阻断写入），落盘前必须完成——否则快到的可能是写入后内容。
+            if (deps.wipeguardRef() && existing.exists) {
+                await deps.wipeguardRef().backupWrite({
+                    sessionId: ctx.session.id,
+                    tool: 'write_file',
+                    ws: deps.sessionScopeRoot(ctx.session),
+                    relPath,
+                    absPath: path,
+                    content: oldText,
+                    existed: true,
+                });
+            }
+            const ops = deps.computeLineDiff(oldText, content);
+            const stats = deps.diffStats(ops);
+            const preview = deps.buildDiffPreview(ops);
+            return deps.applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
+                tool: 'write_file',
+                path,
+                relPath,
+                outOfWorkspace,
+                appDataSensitive,
+                content,
+                eol: existing.exists ? existing.data.eol : '',
+                hasBom: existing.exists ? !!existing.data.hasBom : false,
+                enc: existing.exists ? existing.data.enc : 'utf-8',
+                expectMtime: existing.exists ? (existing.data && existing.data.mtime) || '' : '',
+                newFile: !existing.exists,
+                added: stats.added,
+                removed: stats.removed,
+                truncated: preview.truncated,
+                diff: preview.lines,
+            });
+        },
+        edit_file: async (input: any, ctx: any) => {
+            if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('写操作缺少会话上下文');
+            const resolved = await deps.resolveWritePath(input.path, ctx.session);
+            const path = resolved.path;
+            const outOfWorkspace = resolved.outOfWorkspace;
+            const appDataSensitive = resolved.appDataSensitive;
+            const relPath = deps.aiRelPath(deps.sessionScopeRoot(ctx.session), path);
+            deps.assertNotCognitionPath(relPath);
+            const oldString = aiTextOf(input.oldString);
+            const newString = aiTextOf(input.newString);
+            if (!oldString) throw new Error('oldString 不能为空');
+            if (oldString === newString) throw new Error('oldString 与 newString 相同，无需修改');
+            if (newString.length > deps.writeLimit) throw new Error('newString 过长（上限 256KB）');
+            const existing = await deps.readOptionalText(path);
+            if (!existing.exists) throw new Error('文件不存在：' + relPath + '（新建文件请用 write_file）');
+            const text = existing.text;
+            // wipe-guard 写前快照（原文本已在内存；备份尽力而为，失败不阻断修改）
+            if (deps.wipeguardRef()) {
+                await deps.wipeguardRef().backupWrite({
+                    sessionId: ctx.session.id,
+                    tool: 'edit_file',
+                    ws: deps.sessionScopeRoot(ctx.session),
+                    relPath,
+                    absPath: path,
+                    content: text,
+                    existed: true,
+                });
+            }
+            const located = deps.locateEditTarget(text, oldString, newString, !!input.replaceAll);
+            if (located.error) throw new Error(located.error);
+            const next = located.next;
+            if (next === text) return '文件内容未变化：' + relPath;
+            const ops = deps.computeLineDiff(text, next);
+            const stats = deps.diffStats(ops);
+            const preview = deps.buildDiffPreview(ops);
+            const msg = await deps.applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
+                tool: 'edit_file',
+                path,
+                relPath,
+                outOfWorkspace,
+                appDataSensitive,
+                content: next,
+                eol: existing.data.eol,
+                hasBom: !!existing.data.hasBom,
+                enc: existing.data.enc,
+                // 不设会话级闸门（执行时已重读盘）；expectMtime 仅做落盘竞态兜底
+                expectMtime: (existing.data && existing.data.mtime) || '',
+                newFile: false,
+                added: stats.added,
+                removed: stats.removed,
+                truncated: preview.truncated,
+                diff: preview.lines,
+            });
+            // 只在真正落盘后补「替换 N 处」——被权限/隔离闸拦下时 msg 是拒绝说明
+            return (located.count > 1 && msg.startsWith('已应用更改')) ? msg + '（已替换 ' + located.count + ' 处）' : msg;
+        },
+        delete_path: async (input: any, ctx: any) => {
+            if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('删除操作缺少会话上下文');
+            const collected = deps.collectDeleteTargets(input, deps.deletePathsLimit);
+            if (!collected.ok) return collected.error;
+            // 逐条解析与校验：任一条失败整单拒绝、不发卡——用户批准的是完整清单，
+            // 部分有效会造成「批的卡和删的东西不一致」；错误点名问题条目供模型修正。
+            const entries: any[] = [];
+            for (const raw of collected.rawList) {
+                let entry;
+                try {
+                    entry = await deps.resolveDeleteEntry(raw, ctx.session);
+                } catch (e: any) {
+                    return '删除清单未发起（整单拒绝）：' + raw + ' —— ' + ((e && e.message) || e);
+                }
+                entries.push(entry);
+            }
+            return deps.applyDelete(ctx.session, ctx.toolMessage, {
+                tool: 'delete_path',
+                entries,
+                permanent: input.permanent === true,
+            });
+        },
+    };
+}

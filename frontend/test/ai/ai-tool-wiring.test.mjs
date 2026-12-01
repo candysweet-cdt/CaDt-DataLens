@@ -28,6 +28,7 @@ import {createTimerToolHandlers} from '../../src/ai/tools/bundles/timer-bundle.t
 import {createCognitionToolHandlers} from '../../src/ai/tools/bundles/cognition-bundle.ts';
 import {createEnvToolHandlers} from '../../src/ai/tools/bundles/env-bundle.ts';
 import {createTodoToolHandlers} from '../../src/ai/tools/bundles/todo-bundle.ts';
+import {createFileWriteToolHandlers} from '../../src/ai/tools/bundles/file-write-bundle.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -94,6 +95,9 @@ const registryKeys = new Set(
             : [])
         .concat(toolRegistryBlock.includes('createEnvToolHandlers(')
             ? Object.keys(createEnvToolHandlers({}))
+            : [])
+        .concat(toolRegistryBlock.includes('createFileWriteToolHandlers(')
+            ? Object.keys(createFileWriteToolHandlers({}))
             : [])
         .concat(toolRegistryBlock.includes('createTodoToolHandlers(')
             ? Object.keys(createTodoToolHandlers({}))
@@ -427,6 +431,7 @@ test('执行分支不得读取未声明的参数', () => {
         {file: 'ai/tools/bundles/cognition-bundle.ts', keys: ['cognition_read', 'cognition_edit', 'cognition_status']},
         {file: 'ai/tools/bundles/env-bundle.ts', keys: ['env_list', 'env_create']},
         {file: 'ai/tools/bundles/todo-bundle.ts', keys: ['todo_write']},
+        {file: 'ai/tools/bundles/file-write-bundle.ts', keys: ['write_file', 'edit_file', 'delete_path']},
         // AP-15b：记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族。handler 签名同 read-bundle
         // （`name: async (input: any, ctx: any) => {`），故同一套 input 字段对账可直接复用。
         {
