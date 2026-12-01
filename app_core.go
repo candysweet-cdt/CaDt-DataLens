@@ -23,6 +23,7 @@ import (
 	"datalens/internal/aiusage"
 	"datalens/internal/aiworklog"
 	"datalens/internal/appconfig"
+	"datalens/internal/appdata"
 	"datalens/internal/applog"
 	"datalens/internal/appservices"
 	"datalens/internal/browser"
@@ -192,6 +193,7 @@ type App struct {
 	*wipeguardBindings                           // 工作区破坏防护（internal/wipeguard）
 	storage                *storage.Service      // 存储与清理引擎（组合根装配，Bindings 只做转发）
 	wipeGuard              *wipeguard.Service    // 工作区破坏防护引擎（同上）
+	sessionStore           *sessionstore.Store   // 会话存储实例（Service 与 sessionindex 共用）
 	*aiTimerService                              // AI 计时器（internal/aitimer）
 	ctx                    context.Context
 	convert                *convertcli.Options
@@ -225,7 +227,7 @@ func NewApp() *App {
 			watch.BeginQuiet()
 			return watch.EndQuiet
 		},
-	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, Service: &sessionstore.Service{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, sessionindexService: &sessionindex.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
+	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, GroupStore: &aigroups.GroupStore{}, Client: &mcp.Client{}, memoService: &memo.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: &httpclient.Service{}, filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: &aicatalog.Service{}, aiGenService: &aigen.Service{}, aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: &aiusage.Service{}, aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(func(format string, args ...any) {
 		applog.Write("info", "cognition: "+format, args...)
 	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
 
@@ -237,16 +239,37 @@ func NewApp() *App {
 		Location:              a.storageLocation,
 		RemoveToRecycleBin:    fsops.RemoveToRecycleBin,
 		ActiveBrowserProfiles: browser.ActiveProfileDirs,
-		KeepWorktreeNames:     registeredWorktreePaths,
+		KeepWorktreeNames:     a.registeredWorktreePaths,
 		BeforeClear: map[string]func(string) (func(), error){
 			"session-index": func(string) (func(), error) { sessionindex.ResetFiles(); return nil, nil },
 			"ai-schedule":   func(string) (func(), error) { aischedule.Close(); return nil, nil },
 			"ai-usage":      func(string) (func(), error) { usagestats.Close(); return nil, nil },
-			"ai-sessions":   func(string) (func(), error) { return sessionstore.LockRootForClear() },
+			"ai-sessions":   func(string) (func(), error) { return a.lockSessionsForClear() },
 			"memo":          func(string) (func(), error) { return memo.LockForClear("global", "") },
 			"ws-memo":       func(ws string) (func(), error) { return memo.LockForClear("workspace", ws) },
 			"ws-cognition":  func(ws string) (func(), error) { return cognition.LockForClear(ws) },
 			"wipe-guard":    func(string) (func(), error) { return a.wipeGuard.PrepareClear() },
+		},
+	})
+	// 会话存储：应用数据目录不可用时 Store 为 nil，各绑定返回 appdata.ErrNoRoot，
+	// 派生索引（sessionindex）也拿同一个实例读会话——两处不再各自推一遍路径。
+	a.sessionStore = newSessionStore()
+	a.Service = sessionstore.NewService(sessionstore.Deps{
+		Store: a.sessionStore,
+		Owner: callerWindowName,
+		Hooks: sessionstore.Hooks{
+			BodyChanged: sessionindex.MarkDirty,
+			MetaChanged: sessionindex.UpdateMeta,
+			Removed:     sessionindex.Delete,
+			Cleared:     sessionindex.Clear,
+		},
+	})
+	a.sessionindexService = sessionindex.New(sessionindex.Deps{
+		Sessions: func() (sessionindex.Store, error) {
+			if a.sessionStore == nil {
+				return nil, appdata.ErrNoRoot
+			}
+			return a.sessionStore, nil
 		},
 	})
 	a.pluginsBindings = newPluginsBindings(a.Manager)

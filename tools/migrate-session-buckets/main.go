@@ -106,13 +106,8 @@ func mode(apply bool) string {
 // verifyLayout 走真实引擎路径核对：NewBucketed().List() 应数出全部会话，
 // 且每个 meta 的 workspace 反算桶名与所在桶一致。
 func verifyLayout(root string) {
-	os.Chdir(filepath.Dir(root)) // Default() 以 AppDataDir 推根，这里直接注入
-	sessionstore.AppDataDir = func() string { return filepath.Dir(root) }
-	store, err := sessionstore.Default()
-	if err != nil {
-		fmt.Printf("引擎初始化失败：%v\n", err)
-		os.Exit(1)
-	}
+	// 直接构造引擎实例（2026-12-01 起不再有 AppDataDir 全局与 Default()）。
+	store := sessionstore.NewBucketed(root)
 	metas, err := store.List()
 	if err != nil {
 		fmt.Printf("List 失败：%v\n", err)

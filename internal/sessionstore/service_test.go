@@ -8,28 +8,21 @@ import (
 	"testing"
 )
 
-func withServiceAppData(t *testing.T) {
+// withServiceAppData 构造一个指向临时应用数据目录的 Service（无钩子）。
+func withServiceAppData(t *testing.T) *Service {
 	t.Helper()
-	old := AppDataDir
-	dir := t.TempDir()
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { AppDataDir = old })
+	return newTestService(t, Hooks{}, nil)
 }
 
 func TestServiceSessionLifecycle(t *testing.T) {
-	withServiceAppData(t)
-	oldBody, oldMeta, oldRemove, oldClear := OnBodyChange, OnMetaChange, OnRemove, OnClear
-	t.Cleanup(func() {
-		OnBodyChange, OnMetaChange, OnRemove, OnClear = oldBody, oldMeta, oldRemove, oldClear
-	})
 	var bodies, metas []string
 	removed, cleared := "", false
-	OnBodyChange = func(id string) { bodies = append(bodies, id) }
-	OnMetaChange = func(id, data string) { metas = append(metas, id+"|"+data) }
-	OnRemove = func(id string) { removed = id }
-	OnClear = func() { cleared = true }
-
-	svc := &Service{}
+	svc := newTestService(t, Hooks{
+		BodyChanged: func(id string) { bodies = append(bodies, id) },
+		MetaChanged: func(id, data string) { metas = append(metas, id+"|"+data) },
+		Removed:     func(id string) { removed = id },
+		Cleared:     func() { cleared = true },
+	}, nil)
 	root, err := svc.AISessionStoreRoot()
 	if err != nil {
 		t.Fatal(err)
@@ -77,8 +70,7 @@ func TestServiceSessionLifecycle(t *testing.T) {
 // 桶化布局下的新会话带附件流：图片落盘（目录尚不存在，workspace 由调用方传入）
 // 先建桶目录，随后的正文 header 追加必须收敛到同一个目录。
 func TestServiceBucketedImageFirstPersist(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
+	svc := withServiceAppData(t)
 	ws := `D:\Work\Demo`
 	id := "session-att"
 	rel, err := svc.AISessionSaveImage(id, "shot.png", "data:image/png;base64,iVBORw0KGgo=", ws)
@@ -106,8 +98,7 @@ func TestServiceBucketedImageFirstPersist(t *testing.T) {
 }
 
 func TestServiceImageRoundTrip(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
+	svc := withServiceAppData(t)
 	raw := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3}
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw)
 	rel, err := svc.AISessionSaveImage("s1", "shot.png", dataURL, "")
@@ -134,8 +125,7 @@ func TestServiceImageRoundTrip(t *testing.T) {
 
 // 视频落盘往返：与图片同构，落 videos/ 子目录；超限与路径穿越拒绝。
 func TestServiceVideoRoundTrip(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
+	svc := withServiceAppData(t)
 	mp4 := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 1, 2, 3}
 	dataURL := "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(mp4)
 	rel, err := svc.AISessionSaveVideo("s1", "clip.mp4", dataURL, "")
@@ -168,8 +158,7 @@ func TestServiceVideoRoundTrip(t *testing.T) {
 }
 
 func TestServiceSessionPath(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
+	svc := withServiceAppData(t)
 	// 非法 id 直接拒绝，不进路径解析
 	if _, err := svc.AISessionPath("../evil"); err == nil {
 		t.Fatal("路径穿越 id 应报错")

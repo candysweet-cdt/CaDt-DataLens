@@ -42,7 +42,6 @@ import (
 	"datalens/internal/run"
 	"datalens/internal/screenshot"
 	"datalens/internal/sessionindex"
-	"datalens/internal/sessionstore"
 	"datalens/internal/skills"
 	"datalens/internal/terminal"
 	"datalens/internal/tray"
@@ -95,12 +94,6 @@ var initProbes = []wiringProbe{
 	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
 	{"screenshot.ParentForCall", func() bool { return screenshot.ParentForCall != nil }},
 	{"sessionindex.AppDataDir", func() bool { return sessionindex.AppDataDir != nil }},
-	{"sessionstore.AppDataDir", func() bool { return sessionstore.AppDataDir != nil }},
-	{"sessionstore.OnBodyChange", func() bool { return sessionstore.OnBodyChange != nil }},
-	{"sessionstore.OnClear", func() bool { return sessionstore.OnClear != nil }},
-	{"sessionstore.OnMetaChange", func() bool { return sessionstore.OnMetaChange != nil }},
-	{"sessionstore.OnRemove", func() bool { return sessionstore.OnRemove != nil }},
-	{"sessionstore.OwnerForCall", func() bool { return sessionstore.OwnerForCall != nil }},
 	{"skills.Logf", func() bool { return skills.Logf != nil }},
 	{"skills.Version", func() bool { return skills.Version != "" }},
 	{"tray.Logf", func() bool { return tray.Logf != nil }},

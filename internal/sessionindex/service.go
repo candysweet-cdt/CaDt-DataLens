@@ -3,17 +3,36 @@ package sessionindex
 // service.go：Wails 绑定承载类型（App 匿名嵌入后方法自动进 *App 方法集）。
 // 方法名与迁移前根壳（原 sessionindex_app.go）逐字一致，前端零改动。
 //
-// 这五个绑定都只是「取默认会话存储 + 转发」；存储实例的构造依赖
-// internal/sessionstore 的宿主注入（AppDataDir），本包不感知窗口与 App。
+// 2026-12-01：会话存储实例改由宿主注入（Deps.Sessions），不再内部调
+// sessionstore.Default()——那等于绕一圈去读全局的应用数据目录，也让本包
+// 无谓依赖 internal/sessionstore（本包只需要它的 List / Read 两个方法）。
 
-import "datalens/internal/sessionstore"
+import "errors"
+
+// Deps 是宿主注入的引擎依赖。
+type Deps struct {
+	// Sessions 返回会话读取能力（internal/sessionstore 的 Store 满足 Store 接口）。
+	Sessions func() (Store, error)
+}
 
 // Service 是会话搜索索引的绑定承载类型。
-type Service struct{}
+type Service struct {
+	deps Deps
+}
+
+// New 构造绑定承载类型。
+func New(deps Deps) *Service { return &Service{deps: deps} }
+
+func (s *Service) sessions() (Store, error) {
+	if s.deps.Sessions == nil {
+		return nil, errors.New("会话存储未注入")
+	}
+	return s.deps.Sessions()
+}
 
 // AISessionSearch 跨会话检索（简要模式：只含用户消息与每轮最后一条助手回复）。
 func (s *Service) AISessionSearch(query string, limit int) ([]SearchHit, error) {
-	store, err := sessionstore.Default()
+	store, err := s.sessions()
 	if err != nil {
 		return nil, err
 	}
@@ -23,7 +42,7 @@ func (s *Service) AISessionSearch(query string, limit int) ([]SearchHit, error) 
 // AISessionSearchScoped 跨会话检索（brief=true 时走简要模式）。
 // workspace 非空时按工作区收窄（归一化 key），空串 = 搜全部工作区。
 func (s *Service) AISessionSearchScoped(query string, limit int, brief bool, workspace string) (ScopedSearchResult, error) {
-	store, err := sessionstore.Default()
+	store, err := s.sessions()
 	if err != nil {
 		return ScopedSearchResult{}, err
 	}
@@ -32,7 +51,7 @@ func (s *Service) AISessionSearchScoped(query string, limit int, brief bool, wor
 
 // AISessionReindex 重建索引（JSONL 仍是唯一真源）。
 func (s *Service) AISessionReindex() (int, error) {
-	store, err := sessionstore.Default()
+	store, err := s.sessions()
 	if err != nil {
 		return 0, err
 	}
@@ -41,7 +60,7 @@ func (s *Service) AISessionReindex() (int, error) {
 
 // AISessionIndexStats 索引统计（前端设置页展示）。
 func (s *Service) AISessionIndexStats() (IndexStats, error) {
-	store, err := sessionstore.Default()
+	store, err := s.sessions()
 	if err != nil {
 		return IndexStats{}, err
 	}

@@ -33,6 +33,7 @@ import (
 	"datalens/internal/aitransport"
 	"datalens/internal/aiusage"
 	"datalens/internal/appconfig"
+	"datalens/internal/appdata"
 	"datalens/internal/applog"
 	"datalens/internal/browser"
 	"datalens/internal/cognition"
@@ -180,14 +181,7 @@ func init() {
 	cognition.OwnerForCall = callerWindowName
 
 	// ---- AI 会话磁盘存储（internal/sessionstore）----
-	// 绑定方法随 Service 移入包内，这里只登记应用数据目录与派生索引的标脏钩子。
-	sessionstore.AppDataDir = appDataRoot
-	sessionstore.OnBodyChange = sessionindex.MarkDirty
-	sessionstore.OnMetaChange = sessionindex.UpdateMeta
-	sessionstore.OnRemove = sessionindex.Delete
-	sessionstore.OnClear = sessionindex.Clear
-	// 回合租约的归属窗口名（同进程多窗口跨窗口互斥，2026-11-21 审查遗留）
-	sessionstore.OwnerForCall = callerWindowName
+	// 装配在 NewApp：存储实例、归属窗口与派生索引标脏钩子都随 Deps 走。
 
 	// ---- MCP 客户端（internal/mcp）----
 	// 日志、appdata 目录与版本都来自 main 包；图片落地不需要注入——internal/mcp
@@ -277,10 +271,9 @@ func newPluginsBindings(manager *plugins.Manager) *plugins.Bindings {
 
 // registeredWorktreePaths 读全部会话 meta 的 worktree.path（唯一归属凭证；
 // _stub 占位会话的 meta 同样参与判定）。读失败按空处理——孤儿判定宁缺勿滥。
-func registeredWorktreePaths() []string {
+func (a *App) registeredWorktreePaths() []string {
 	paths := []string{}
-	svc := sessionstore.Service{}
-	metas, err := svc.AISessionList()
+	metas, err := a.Service.AISessionList()
 	if err != nil {
 		return paths
 	}
@@ -389,7 +382,9 @@ func (a *App) wireServiceHooks() {
 		Notify: func(title, body, payload string) {
 			_ = notifier.NotifySystemToast(title, body, payload, false)
 		},
-		SessionExists: sessionstore.SessionExists,
+		SessionExists: func(id string) bool {
+			return a.sessionStore != nil && a.sessionStore.SessionExists(id)
+		},
 		WorkspaceAvailable: func(workspace string) bool {
 			key := pathKeyForCompare(workspace)
 			if key == "" {
@@ -462,4 +457,23 @@ func (pluginsConfigStore) Save(p plugins.Config) error {
 	cfg.DisabledPlugins = p.DisabledPlugins
 	cfg.DataSource = appconfig.NormalizeMarketSource(p.DataSource)
 	return appconfig.Save(cfg)
+}
+
+// newSessionStore 按应用数据目录构造会话存储实例；目录不可用时返回 nil，
+// 由 Service 统一返回 appdata.ErrNoRoot（与迁移前的 Default() 同语义）。
+func newSessionStore() *sessionstore.Store {
+	root := appDataRoot()
+	if root == "" {
+		return nil
+	}
+	return sessionstore.NewBucketed(filepath.Join(root, sessionstore.SessionsDirName))
+}
+
+// lockSessionsForClear 存储清理的会话根门闩；没有可用存储时按「无事可清」放过，
+// 但绝不静默当成成功——返回 nil release 表示本轮跳过该项。
+func (a *App) lockSessionsForClear() (func(), error) {
+	if a.sessionStore == nil {
+		return nil, appdata.ErrNoRoot
+	}
+	return a.sessionStore.LockRootForClear()
 }

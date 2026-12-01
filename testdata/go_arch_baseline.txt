@@ -44,7 +44,6 @@ resourcelease -> sessionlock
 run -> envvars
 sandbox -> envvars
 secondinstance -> launchargs
-sessionindex -> sessionstore
 sessionstore -> fileio
 sessionstore -> fsops
 sessionstore -> resourcelease

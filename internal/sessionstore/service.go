@@ -13,21 +13,8 @@ import (
 	"datalens/internal/fsops"
 )
 
-// 派生搜索索引的标脏钩子：宿主（main）注入，引擎不依赖 sessionindex。
-var (
-	OnBodyChange func(id string)
-	OnMetaChange func(id, metaJSON string)
-	OnRemove     func(id string)
-	OnClear      func()
-)
-
-// Service 是 AI 会话存储的绑定入口；每个方法都在成功后通知派生索引标脏钩子
-// （OnBodyChange / OnMetaChange / OnRemove / OnClear），引擎本身不依赖 sessionindex。
-type Service struct{}
-
-func (s *Service) store() (*Store, error) {
-	return Default()
-}
+// Service 的构造与依赖见 deps.go；这里只放绑定方法。
+// 每个方法成功后通知 s.deps.Hooks 里的派生索引标脏回调。
 
 func (s *Service) AISessionStoreRoot() (string, error) {
 	store, err := s.store()
@@ -93,7 +80,7 @@ func (s *Service) AISessionVacuum(ctx context.Context, id string, force bool) (V
 	}
 	sessionLeaseMu.Lock()
 	if entry := sessionLeases[id]; entry != nil {
-		if _, held := entry.holders[leaseOwnerKey(ctx)]; !held {
+		if _, held := entry.holders[s.leaseOwnerKey(ctx)]; !held {
 			sessionLeaseMu.Unlock()
 			return VacuumResult{}, fmt.Errorf("%w（另一窗口正在运行该会话，稍后再整理）", ErrSessionBusy)
 		}
@@ -103,8 +90,8 @@ func (s *Service) AISessionVacuum(ctx context.Context, id string, force bool) (V
 	if err != nil {
 		return result, err
 	}
-	if result.Changed && OnBodyChange != nil {
-		OnBodyChange(id)
+	if result.Changed && s.deps.Hooks.BodyChanged != nil {
+		s.deps.Hooks.BodyChanged(id)
 	}
 	return result, nil
 }
@@ -129,8 +116,8 @@ func (s *Service) AISessionArchiveClear(id string) error {
 	if err := store.ClearArchive(id); err != nil {
 		return err
 	}
-	if OnBodyChange != nil {
-		OnBodyChange(id)
+	if s.deps.Hooks.BodyChanged != nil {
+		s.deps.Hooks.BodyChanged(id)
 	}
 	return nil
 }
@@ -153,8 +140,8 @@ func (s *Service) AISessionAppend(id string, lines string, allowCreate bool) err
 	if err := store.AppendWithCreate(id, lines, allowCreate); err != nil {
 		return err
 	}
-	if OnBodyChange != nil {
-		OnBodyChange(id)
+	if s.deps.Hooks.BodyChanged != nil {
+		s.deps.Hooks.BodyChanged(id)
 	}
 	return nil
 }
@@ -167,8 +154,8 @@ func (s *Service) AISessionRewrite(id string, content string) error {
 	if err := store.Rewrite(id, content); err != nil {
 		return err
 	}
-	if OnBodyChange != nil {
-		OnBodyChange(id)
+	if s.deps.Hooks.BodyChanged != nil {
+		s.deps.Hooks.BodyChanged(id)
 	}
 	return nil
 }
@@ -181,8 +168,8 @@ func (s *Service) AISessionWriteMeta(id string, data string) error {
 	if err := store.WriteMeta(id, data); err != nil {
 		return err
 	}
-	if OnMetaChange != nil {
-		OnMetaChange(id, data)
+	if s.deps.Hooks.MetaChanged != nil {
+		s.deps.Hooks.MetaChanged(id, data)
 	}
 	return nil
 }
@@ -287,8 +274,8 @@ func (s *Service) AISessionDelete(id string) error {
 	if err := store.Remove(id); err != nil {
 		return err
 	}
-	if OnRemove != nil {
-		OnRemove(id)
+	if s.deps.Hooks.Removed != nil {
+		s.deps.Hooks.Removed(id)
 	}
 	return nil
 }
@@ -301,8 +288,8 @@ func (s *Service) AISessionDeleteAll() error {
 	if err := store.RemoveAll(); err != nil {
 		return err
 	}
-	if OnClear != nil {
-		OnClear()
+	if s.deps.Hooks.Cleared != nil {
+		s.deps.Hooks.Cleared()
 	}
 	return nil
 }

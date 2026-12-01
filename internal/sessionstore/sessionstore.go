@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"datalens/internal/appdata"
 	"datalens/internal/atomfile"
 	"datalens/internal/recycle"
 	"datalens/internal/resourcelease"
@@ -164,20 +163,6 @@ func isBucketDirName(name string) bool {
 		}
 	}
 	return true
-}
-
-// AppDataDir 宿主注入：应用数据根目录（main/appdata.go 的 appDataRoot）。
-var AppDataDir func() string
-
-func Default() (*Store, error) {
-	if AppDataDir == nil {
-		return nil, errors.New("会话存储未注入应用数据目录")
-	}
-	base := AppDataDir()
-	if base == "" {
-		return nil, appdata.ErrNoRoot
-	}
-	return NewBucketed(filepath.Join(base, SessionsDirName)), nil
 }
 
 // ===== 路径与 ID 校验 =====
@@ -774,12 +759,8 @@ func (s *Store) SessionDir(id string) (string, error) {
 
 // LockRootForClear 供存储清理取会话根门闩独占；有回合/写路径持共享时直接报忙。
 // 返回的 release 必须 defer 执行。
-func LockRootForClear() (func(), error) {
-	store, err := Default()
-	if err != nil {
-		return nil, err
-	}
-	gate, err := resourcelease.AcquireNoShare(store.RootGatePath(), resourcelease.Owner{
+func (s *Store) LockRootForClear() (func(), error) {
+	gate, err := resourcelease.AcquireNoShare(s.RootGatePath(), resourcelease.Owner{
 		PID:   os.Getpid(),
 		Label: "storage-clear",
 	})

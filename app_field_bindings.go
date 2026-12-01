@@ -12,6 +12,8 @@ package main
 // 「包装 App 字段」这一类壳有明确归属，职责仍是两节分开的。
 
 import (
+	"datalens/internal/appdata"
+
 	"context"
 	"fmt"
 	"strings"
@@ -20,7 +22,6 @@ import (
 	"datalens/internal/appservices"
 	"datalens/internal/memo"
 	"datalens/internal/sessionindex"
-	"datalens/internal/sessionstore"
 	"datalens/internal/watch"
 )
 
@@ -123,11 +124,10 @@ func (a *App) MemoUnwatch(ctx context.Context, scope, workspace string) error {
 
 // AISessionWatch 监听当前打开的会话目录（按调用方窗口键控）；目录不存在（新会话）时返回错误，前端忽略。
 func (a *App) AISessionWatch(ctx context.Context, id string) error {
-	store, err := sessionstore.Default()
-	if err != nil {
-		return err
+	if a.sessionStore == nil {
+		return appdata.ErrNoRoot
 	}
-	dir, err := store.SessionDir(id)
+	dir, err := a.sessionStore.SessionDir(id)
 	if err != nil {
 		return err
 	}

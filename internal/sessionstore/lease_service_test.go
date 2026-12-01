@@ -2,10 +2,10 @@ package sessionstore
 
 import (
 	"context"
-	"strings"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"datalens/internal/resourcelease"
@@ -13,8 +13,7 @@ import (
 
 // 同进程 refcount：两次 Acquire 后 release 一次仍持有，第二次才真正释放。
 func TestServiceSessionLeaseRefcount(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
+	svc := withServiceAppData(t)
 	first, err := svc.AISessionLeaseAcquire(nil, "s1", "turn", "test", 0)
 	if err != nil || !first.Acquired {
 		t.Fatalf("首次租约失败：%+v %v", first, err)
@@ -42,8 +41,7 @@ func TestServiceSessionLeaseRefcount(t *testing.T) {
 // statLog 必须带亚毫秒时刻：毫秒精度下「同一毫秒内、同尺寸」的两次写入会被交接协议
 // 判成「没变」，于是跳过重读，后续 truncate 就按旧前缀裁掉另一个窗口刚写的内容。
 func TestStatLogCarriesNanosecondMtime(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
+	svc := withServiceAppData(t)
 	if err := svc.AISessionAppend("s1", `{"t":"header"}`, true); err != nil {
 		t.Fatal(err)
 	}
@@ -64,8 +62,7 @@ func TestStatLogCarriesNanosecondMtime(t *testing.T) {
 
 // 回合租约与写路径同进程共享：Append/WriteMeta 不应被自己的回合锁挡住。
 func TestSessionWriteSharesTurnLease(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
+	svc := withServiceAppData(t)
 	if _, err := svc.AISessionLeaseAcquire(nil, "s1", "turn", "test", 0); err != nil {
 		t.Fatal(err)
 	}
@@ -153,19 +150,15 @@ func TestSessionWriteBlockedByRootGate(t *testing.T) {
 // TestTurnLeaseOwners：回合租约按归属窗口分桶——同窗口重入计数，跨窗口 Busy
 // （v3 同进程双窗口不再被 refcount 放行成双回合），按归属释放只摘自己的。
 func TestTurnLeaseOwners(t *testing.T) {
-	withServiceAppData(t)
-	svc := &Service{}
-	id := "lease-owner-test"
-
-	// 归属窗口名经 ctx 注入（生产由 main 注入 callerWindowName）。
+	// 归属窗口名经 ctx 注入（生产由根壳注入 callerWindowName）。
 	type ownerCtxKey struct{}
-	OwnerForCall = func(ctx context.Context) string {
+	svc := newTestService(t, Hooks{}, func(ctx context.Context) string {
 		if v, ok := ctx.Value(ownerCtxKey{}).(string); ok {
 			return v
 		}
 		return ""
-	}
-	defer func() { OwnerForCall = nil }()
+	})
+	id := "lease-owner-test"
 	winCtx := func(owner string) context.Context {
 		return context.WithValue(context.Background(), ownerCtxKey{}, owner)
 	}

@@ -23,16 +23,9 @@ import (
 	"datalens/internal/resourcelease"
 )
 
-// OwnerForCall 返回绑定调用方窗口名（main 注入 callerWindowName）。
+// leaseOwnerKey 取绑定调用方窗口名（Deps.Owner 注入）。
 // 空串 = 兼容测试与非绑定路径（单桶语义，行为与旧 refcount 一致）。
-var OwnerForCall func(ctx context.Context) string
-
-func leaseOwnerKey(ctx context.Context) string {
-	if OwnerForCall != nil {
-		return strings.TrimSpace(OwnerForCall(ctx))
-	}
-	return ""
-}
+func (s *Service) leaseOwnerKey(ctx context.Context) string { return s.owner(ctx) }
 
 // LogStat 是会话正文的磁盘状态，交接协议用它判断“另一个窗口是否写过”。
 // Archive* 字段描述归档 sidecar（archive.v1.jsonl）：前端凭 archiveExists 决定
@@ -86,7 +79,7 @@ func (s *Service) AISessionLeaseAcquire(ctx context.Context, id, purpose, label 
 	if err := store.EnsureRoot(); err != nil {
 		return LeaseStatus{}, err
 	}
-	ownerKey := leaseOwnerKey(ctx)
+	ownerKey := s.leaseOwnerKey(ctx)
 
 	sessionLeaseMu.Lock()
 	if entry := sessionLeases[id]; entry != nil {
@@ -177,7 +170,7 @@ func leaseOwnerLabel(label, ownerKey string) string {
 // AISessionLeaseRelease 释放调用方窗口对这个会话的回合租约；最后一个持有者
 // 退出才真正解锁。
 func (s *Service) AISessionLeaseRelease(ctx context.Context, id string) error {
-	ownerKey := leaseOwnerKey(ctx)
+	ownerKey := s.leaseOwnerKey(ctx)
 	sessionLeaseMu.Lock()
 	entry := sessionLeases[id]
 	if entry == nil {

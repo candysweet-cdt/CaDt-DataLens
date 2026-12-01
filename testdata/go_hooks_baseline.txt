@@ -50,12 +50,6 @@ run.Emit
 screenshot.FindParent
 screenshot.ParentForCall
 sessionindex.AppDataDir
-sessionstore.AppDataDir
-sessionstore.OnBodyChange
-sessionstore.OnClear
-sessionstore.OnMetaChange
-sessionstore.OnRemove
-sessionstore.OwnerForCall
 skills.Logf
 skills.Version
 terminal.Emit
