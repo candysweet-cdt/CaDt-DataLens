@@ -24,13 +24,11 @@ import (
 	"datalens/internal/dbclient"
 	"datalens/internal/desktopmcp"
 	"datalens/internal/gitinfo"
-	"datalens/internal/mcpsamples"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
 	"datalens/internal/reading"
 	"datalens/internal/run"
 	"datalens/internal/screenshot"
-	"datalens/internal/skills"
 	"datalens/internal/terminal"
 	"datalens/internal/tray"
 	"datalens/internal/usagestats"
@@ -53,14 +51,11 @@ var initProbes = []wiringProbe{
 	{"desktopmcp.Emit", func() bool { return desktopmcp.Emit != nil }},
 	{"desktopmcp.Logf", func() bool { return desktopmcp.Logf != nil }},
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
-	{"mcpsamples.Version", func() bool { return mcpsamples.Version != "" }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
 	{"reading.DebugEnabled", func() bool { return reading.DebugEnabled != nil }},
 	{"reading.Logf", func() bool { return reading.Logf != nil }},
 	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
 	{"screenshot.ParentForCall", func() bool { return screenshot.ParentForCall != nil }},
-	{"skills.Logf", func() bool { return skills.Logf != nil }},
-	{"skills.Version", func() bool { return skills.Version != "" }},
 	{"tray.Logf", func() bool { return tray.Logf != nil }},
 	{"usagestats.Logf", func() bool { return usagestats.Logf != nil }},
 }

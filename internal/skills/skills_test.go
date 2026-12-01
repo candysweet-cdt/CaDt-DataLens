@@ -8,11 +8,10 @@ import (
 	"testing"
 )
 
-func init() {
-	Embedded = os.DirFS("../..")
-	Version = "test"
-	Logf = func(string, string, ...any) {}
-}
+func init() { Embedded = os.DirFS("../..") }
+
+// testDeps 测试用依赖：版本固定为 "test"（物化标记按版本比对）。
+func testDeps() Deps { return Deps{Version: "test"} }
 
 func TestAgentSkillRegisterUnregister(t *testing.T) {
 	home := t.TempDir()
@@ -109,7 +108,7 @@ func TestMaterializeBuiltinSkills(t *testing.T) {
 		builtinSkillsOnce = sync.Once{}
 		builtinSkillsDir = ""
 	})
-	dir := materializeBuiltinSkills()
+	dir := materializeBuiltinSkills(testDeps())
 	if dir == "" {
 		t.Fatal("内置技能物化失败")
 	}
@@ -140,7 +139,7 @@ func TestMaterializeBuiltinSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	builtinSkillsOnce = sync.Once{}
-	if got := materializeBuiltinSkills(); got != dir {
+	if got := materializeBuiltinSkills(testDeps()); got != dir {
 		t.Fatalf("重复物化目录变化：%q != %q", got, dir)
 	}
 	if data, err := os.ReadFile(probe); err != nil || string(data) != "probe" {

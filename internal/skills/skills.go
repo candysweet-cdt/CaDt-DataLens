@@ -12,21 +12,28 @@ import (
 )
 
 // Skills 内置技能物化与 agent 技能注册。嵌入资源与版本由根壳注入。
-type Skills struct{}
-
-// 宿主注入（main/skills.go 在 init 中接线）。
-var (
-	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)
-	// Version 应用版本，用于内置技能物化标记。
-	Version = ""
-	// Embedded 随 exe 分发的 docs/skills 资源。
-	Embedded fs.FS
-)
+	// Version 应用版本：内置技能按版本释放，版本不变就跳过物化。
+	Version string
+}
 
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+type Skills struct {
+	deps Deps
+}
+
+// NewSkills 构造绑定承载类型。
+func NewSkills(deps Deps) *Skills { return &Skills{deps: deps} }
+
+// Embedded 随 exe 分发的 docs/skills 资源（根 embed_assets 在 init 里赋值：
+// embed.FS 是编译期常量，必须在任何使用前就绪）。
+var Embedded fs.FS
+
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
 	}
 }
 
@@ -161,14 +168,14 @@ var (
 // AIBuiltinSkillsDir 返回随应用分发的内置技能目录（首次调用时物化；失败返回空串）。
 func (m *Skills) AIBuiltinSkillsDir() string {
 	builtinSkillsOnce.Do(func() {
-		builtinSkillsDir = materializeBuiltinSkills()
+		builtinSkillsDir = materializeBuiltinSkills(m.deps)
 	})
 	return builtinSkillsDir
 }
 
 // materializeBuiltinSkills 把内置技能按应用版本释放到应用数据目录，版本变化时覆盖刷新。
 // 失败只记日志并返回空串：内置技能不出现，但不影响应用其余功能。
-func materializeBuiltinSkills() string {
+func materializeBuiltinSkills(deps Deps) string {
 	root := appdata.Root()
 	if root == "" {
 		return ""
@@ -177,25 +184,25 @@ func materializeBuiltinSkills() string {
 	stamp := filepath.Join(target, builtinSkillsStamp)
 	exe, err := os.Executable()
 	if err != nil {
-		logf("warn", "取当前 exe 路径失败，内置技能按原样释放：%v", err)
+		deps.logf("warn", "取当前 exe 路径失败，内置技能按原样释放：%v", err)
 		exe = ""
 	}
-	want := Version + "|" + strings.Join(appBuiltinSkillDirs, ",") + "|" + exe
+	want := deps.Version + "|" + strings.Join(appBuiltinSkillDirs, ",") + "|" + exe
 	if data, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(data)) == want {
 		return target
 	}
 	for _, dir := range appBuiltinSkillDirs {
 		if err := os.RemoveAll(filepath.Join(target, dir)); err != nil {
-			logf("warn", "内置技能 %s 清理失败：%v", dir, err)
+			deps.logf("warn", "内置技能 %s 清理失败：%v", dir, err)
 			return ""
 		}
 		if err := writeSkillDirAt(target, "docs/skills/"+dir, dir, exe); err != nil {
-			logf("warn", "内置技能 %s 写入失败：%v", dir, err)
+			deps.logf("warn", "内置技能 %s 写入失败：%v", dir, err)
 			return ""
 		}
 	}
 	if err := os.WriteFile(stamp, []byte(want), 0o644); err != nil {
-		logf("warn", "内置技能版本标记写入失败：%v", err)
+		deps.logf("warn", "内置技能版本标记写入失败：%v", err)
 		return ""
 	}
 	return target

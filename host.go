@@ -38,7 +38,6 @@ import (
 	"datalens/internal/fileio"
 	"datalens/internal/gitinfo"
 	"datalens/internal/mcp"
-	"datalens/internal/mcpsamples"
 	"datalens/internal/memo"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
@@ -171,7 +170,6 @@ func init() {
 	// ---- MCP 客户端（internal/mcp）----
 	// 装配在 NewApp：配置目录 / 日志 / 版本 / 自愈钩子都随 mcp.Deps 注入。
 	// 图片落地不注入——internal/mcp 自带 DefaultImageSaver（%TEMP%/CaDt-DataLens/mcp-images）。
-	mcpsamples.Logf = writeAppLog
 
 	// ---- 快捷便签 / 会话搜索索引 / 操作留痕 / 使用统计 ----
 	// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），

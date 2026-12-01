@@ -17,13 +17,24 @@ import (
 )
 
 // Samples 内置 MCP 示例的列出与安装。
-type Samples struct{}
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Logf 诊断日志（根壳注入 writeAppLog）。
+	Logf func(level, format string, args ...any)
+	// Version 应用版本，用于释放目录隔离（升级后落新目录，旧目录随存储清理回收）。
+	Version string
+}
+
+type Samples struct {
+	deps Deps
+}
+
+// NewSamples 构造绑定承载类型。
+func NewSamples(deps Deps) *Samples { return &Samples{deps: deps} }
 
 var (
 	// Embedded 随 exe 分发的 docs/mcp-samples 资源（main/mcp_samples.go 注入）。
 	Embedded fs.FS
-	// Version 应用版本，用于释放目录隔离。
-	Version = ""
 )
 
 type mcpSampleDef struct {
@@ -100,16 +111,16 @@ func mcpSampleByID(id string) (mcpSampleDef, bool) {
 // 2026-12-01 起不再问 mcp 要路径——那要求 mcp 持有一个应用数据目录的全局钩子。
 func mcpSamplesRoot() string { return appdata.Root() }
 
-func mcpSamplesDir() string {
+func mcpSamplesDir(version string) string {
 	root := mcpSamplesRoot()
 	if root == "" {
 		return ""
 	}
-	return filepath.Join(root, "builtin-mcp-samples", Version)
+	return filepath.Join(root, "builtin-mcp-samples", version)
 }
 
-func mcpSampleScriptPath(def mcpSampleDef) string {
-	dir := mcpSamplesDir()
+func mcpSampleScriptPath(def mcpSampleDef, version string) string {
+	dir := mcpSamplesDir(version)
 	if dir == "" {
 		return ""
 	}
@@ -152,8 +163,8 @@ func mcpSampleServerConfig(def mcpSampleDef, scriptPath string) mcp.MCPServerCon
 	return server
 }
 
-func materializeMCPSample(def mcpSampleDef) (string, error) {
-	path := mcpSampleScriptPath(def)
+func materializeMCPSample(def mcpSampleDef, version string) (string, error) {
+	path := mcpSampleScriptPath(def, version)
 	if path == "" {
 		return "", appdata.ErrNoRoot
 	}
@@ -208,7 +219,7 @@ func sampleScriptInConfig(def mcpSampleDef, cfg mcp.MCPServerConfig) string {
 // 触发场景都是真实的：设置 → 存储清理把 builtin-mcp-samples 当缓存删掉（脚本没了、
 // mcp.json 里的绝对路径还在），或版本升级后释放目录变成新版本号而配置仍指旧路径。
 // 两种情况下没有这条路径，已注册的服务器会初始化失败十次后放弃，日志被启动横幅刷屏。
-func EnsureServerScript(cfg mcp.MCPServerConfig) {
+func EnsureServerScript(cfg mcp.MCPServerConfig, deps Deps) {
 	for _, def := range mcpSampleDefs {
 		path := sampleScriptInConfig(def, cfg)
 		if path == "" {
@@ -218,20 +229,16 @@ func EnsureServerScript(cfg mcp.MCPServerConfig) {
 			continue
 		}
 		if _, err := writeSampleScript(def, path); err != nil {
-			logSamplef("warn", "内置 MCP 示例脚本补回失败（%s）：%v", path, err)
+			deps.logf("warn", "内置 MCP 示例脚本补回失败（%s）：%v", path, err)
 			return
 		}
-		logSamplef("info", "内置 MCP 示例脚本已补回：%s", path)
+		deps.logf("info", "内置 MCP 示例脚本已补回：%s", path)
 	}
 }
 
-// Logf 诊断日志（根 host.go 注入 writeAppLog）。
-// 2026-12-01 前这里读的是 mcp.Logf——跨包偷看别人的全局钩子，mcp 一改注入方式就断。
-var Logf func(level, format string, args ...any)
-
-func logSamplef(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
 	}
 }
 
@@ -243,7 +250,7 @@ func (s *Samples) MCPSamplesList() ([]MCPSampleInfo, error) {
 	}
 	out := make([]MCPSampleInfo, 0, len(mcpSampleDefs))
 	for _, def := range mcpSampleDefs {
-		path := mcpSampleScriptPath(def)
+		path := mcpSampleScriptPath(def, s.deps.Version)
 		_, statErr := os.Stat(path)
 		_, installed := cfg.MCPServers[def.ServerName()]
 		out = append(out, MCPSampleInfo{
@@ -302,7 +309,7 @@ func (s *Samples) MCPInstallSample(id string) (map[string]interface{}, error) {
 		}
 		return nil, fmt.Errorf("已存在同名 MCP 服务器 %q；请先在设置里删除或改名后再安装示例", def.ServerName())
 	}
-	path, err := materializeMCPSample(def)
+	path, err := materializeMCPSample(def, s.deps.Version)
 	if err != nil {
 		return nil, err
 	}

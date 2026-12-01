@@ -32,11 +32,8 @@ var desktopMcpFS embed.FS
 
 func init() {
 	skills.Embedded = skillAssets
-	skills.Version = appVersion
-	skills.Logf = writeAppLog
 
 	mcpsamples.Embedded = mcpSampleFS
-	mcpsamples.Version = appVersion
 	// 启动前自愈在 prepareMCPServers 里组合注入（与内置桌面 wheel 共用一个
 	// mcp.PrepareServer 钩子）：脚本被存储清理删掉 / 版本升级换了目录时，按 mcp.json
 	// 里的原路径补回，否则已注册的示例服务器会初始化失败十次后放弃
@@ -70,7 +67,7 @@ func (a *App) MCPInstallSample(id string) (map[string]interface{}, error) {
 }
 
 // prepareMCPServers 是所有内嵌 MCP 资源家族共用的 spawn 前自愈入口。
-func prepareMCPServers(cfg mcp.MCPServerConfig) {
-	mcpsamples.EnsureServerScript(cfg)
+func prepareMCPServers(cfg mcp.MCPServerConfig, deps mcpsamples.Deps) {
+	mcpsamples.EnsureServerScript(cfg, deps)
 	desktopmcp.EnsureServerWheel(cfg)
 }

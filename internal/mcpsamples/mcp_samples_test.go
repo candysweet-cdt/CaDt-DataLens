@@ -12,15 +12,18 @@ import (
 	"datalens/internal/mcp"
 )
 
-func init() {
-	Embedded = os.DirFS("../..")
-	Version = "test"
-}
+func init() { Embedded = os.DirFS("../..") }
+
+// testDeps 测试用依赖：版本固定为 "test"（释放目录按版本隔离）。
+func testDeps() Deps { return Deps{Version: "test"} }
+
+// newTestSamples 构造绑定承载类型（2026-12-01 起 Samples 需要 Deps）。
+func newTestSamples() *Samples { return NewSamples(testDeps()) }
 
 func TestBuiltinMCPSamples(t *testing.T) {
 	overrideAppData(t)
 
-	app := &Samples{}
+	app := newTestSamples()
 	list, err := app.MCPSamplesList()
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +150,7 @@ func TestEnsureServerScriptRepairsMissingScript(t *testing.T) {
 		Args:    []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script},
 	}
 
-	EnsureServerScript(cfg)
+	EnsureServerScript(cfg, testDeps())
 
 	got, err := os.ReadFile(script)
 	if err != nil {
@@ -174,7 +177,7 @@ func TestEnsureServerScriptLeavesForeignCopyAlone(t *testing.T) {
 	EnsureServerScript(mcp.MCPServerConfig{
 		Command: "pwsh",
 		Args:    []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", foreign},
-	})
+	}, testDeps())
 
 	if _, err := os.Stat(foreign); err == nil {
 		t.Fatal("不应往用户自备目录写脚本")
@@ -184,7 +187,7 @@ func TestEnsureServerScriptLeavesForeignCopyAlone(t *testing.T) {
 // 脚本缺失时「安装示例」要能修复，而不是一律报「已存在同名服务器」把用户堵死。
 func TestMCPInstallSampleRepairsWhenScriptMissing(t *testing.T) {
 	overrideAppData(t)
-	app := &Samples{}
+	app := newTestSamples()
 	if _, err := app.MCPInstallSample("tts_sapi"); err != nil {
 		t.Fatal(err)
 	}

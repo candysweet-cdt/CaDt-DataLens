@@ -220,6 +220,8 @@ type App struct {
 type FileData = fileio.FileData
 
 func NewApp() *App {
+	// 内置 MCP 示例的依赖：字面量里就要用（Samples 与 mcp.Deps.PrepareServer 共用一份）。
+	sampleDeps := mcpsamples.Deps{Logf: writeAppLog, Version: appVersion}
 	a := &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
@@ -229,11 +231,13 @@ func NewApp() *App {
 			watch.BeginQuiet()
 			return watch.EndQuiet
 		},
-	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
-		ConfigDir:     appDataRoot,
-		Logf:          writeAppLog,
-		Version:       appVersion,
-		PrepareServer: prepareMCPServers,
+	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: skills.NewSkills(skills.Deps{Logf: writeAppLog, Version: appVersion}), Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: mcpsamples.NewSamples(sampleDeps), Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
+		ConfigDir: appDataRoot,
+		Logf:      writeAppLog,
+		Version:   appVersion,
+		PrepareServer: func(cfg mcp.MCPServerConfig) {
+			prepareMCPServers(cfg, sampleDeps)
+		},
 	}), memoService: &memo.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,

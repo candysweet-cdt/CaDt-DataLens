@@ -14,8 +14,6 @@ dbclient.Logf
 desktopmcp.Emit
 desktopmcp.Logf
 gitinfo.OnMutateWorktree
-mcpsamples.Logf
-mcpsamples.Version
 notify.Logf
 notify.OnToastActivation
 orchestration.Logf
@@ -25,8 +23,6 @@ reading.Logf
 run.Emit
 screenshot.FindParent
 screenshot.ParentForCall
-skills.Logf
-skills.Version
 terminal.Emit
 tray.Logf
 usagestats.Logf
