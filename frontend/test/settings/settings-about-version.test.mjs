@@ -14,7 +14,8 @@ test('关于页版本：index.html 只留占位符，不再硬编码', () => {
 });
 
 test('关于页版本：设置页从后端 GetAppVersion 读取', () => {
-    const ui = read('../../src/settings/settings-ui.ts');
+    // fillAboutVersion 已搬 settings/settings-integration.ts（2026-12 P2 分节拆分）
+    const ui = read('../../src/settings/settings-integration.ts');
     assert.match(ui, /about-version/, '必须写入 about-version 元素');
     assert.match(ui, /GetAppVersion/, '必须调用 GetAppVersion 绑定');
     const go = read('../../../app_window.go');

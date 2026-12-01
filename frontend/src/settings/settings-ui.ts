@@ -17,6 +17,7 @@ import {createSettingsSearch} from './settings-search.ts';
 import {createWordCount} from './settings-wordcount.ts';
 import {createSettingsWindow} from './settings-window.ts';
 import {createSettingsTheme} from './settings-theme.ts';
+import {createSettingsIntegration} from './settings-integration.ts';
 import {createSettingsSelect} from './settings-select.ts';
 import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
@@ -914,28 +915,7 @@ function reloadSettingsFromDisk() {
 }
 
 
-// 关于页版本号唯一来源是 Go 的 appVersion（GetAppVersion 绑定），index.html 只留占位符。
-let aboutVersionText = '';
 // ===== 设置页打开与导航 =====
-async function fillAboutVersion() {
-    const el = document.getElementById('about-version');
-    if (!el) return;
-    if (aboutVersionText) {
-        el.textContent = aboutVersionText;
-        return;
-    }
-    try {
-        if (deps.backend && deps.backend.GetAppVersion) {
-            const version = await deps.backend.GetAppVersion();
-            if (version) {
-                aboutVersionText = version;
-                el.textContent = version;
-            }
-        }
-    } catch (e) {
-        // 尽力而为：版本取不到就保留占位符，不打扰用户
-    }
-}
 
 /** @param {string} pane */
 function selectSettingsPane(pane: string) {
@@ -1051,71 +1031,6 @@ function openSettingsAtRow(pane: string, controlEl: HTMLElement | null) {
 }
 
 
-// ===== 集成状态 =====
-async function syncIntegrationStatus() {
-    if (!elsSettings.fileAssoc) return;
-    if (!deps.backend.GetIntegrationStatus) {
-        elsSettings.exePath.textContent = '当前版本不支持系统集成';
-        return;
-    }
-    try {
-        // 绑定面该返回值还是 unknown（d.ts「待补」），按 Go 侧 IntegrationStatus 字段收窄
-        const status =  (await deps.backend.GetIntegrationStatus()) as ({ fileAssoc?: boolean; contextMenu?: boolean; executable?: string; });
-        elsSettings.fileAssoc.checked = !!status.fileAssoc;
-        elsSettings.contextMenu.checked = !!status.contextMenu;
-        elsSettings.exePath.textContent = status.executable || '—';
-        elsSettings.exePath.dataset.tip = status.executable || '';
-    } catch (e) {
-        deps.notify.flash('读取系统集成状态失败：' + e, true);
-    }
-    if (deps.backend.GetAgentSkillStatus && elsSettings.agentSkill) {
-        try {
-            // 同上：AgentSkillStatus 也是 unknown，按 Go 侧字段收窄
-            const skill =  (await deps.backend.GetAgentSkillStatus()) as ({ home?: string; targets: Array<{ dir: string; registered: boolean; }>; });
-            elsSettings.agentSkill.checked = skill.targets.some((t) => t.registered);
-            if (elsSettings.skillDirs) {
-                const home = skill.home || '';
-                elsSettings.skillDirs.innerHTML = skill.targets.map((t) => {
-                    const raw = home && t.dir.startsWith(home) ? '~' + t.dir.slice(home.length) : t.dir;
-                    const dir = raw.replace(/\\/g, '/');
-                    const mark = iconSvg(t.registered ? 'check' : 'circle', 11);
-                    return '<span class="skill-dir-state">' + mark + dir + '</span>';
-                }).join('');
-            }
-        } catch (e) {
-            if (elsSettings.skillDirs) elsSettings.skillDirs.textContent = '读取技能状态失败';
-        }
-    }
-}
-
-/** @param {'SetFileAssociation'|'SetContextMenu'|'SetAgentSkill'} kind @param {HTMLInputElement} checkbox @param {string} label */
-async function applyIntegration(kind: 'SetFileAssociation' | 'SetContextMenu' | 'SetAgentSkill', checkbox: HTMLInputElement, label: string) {
-    const enabled = checkbox.checked;
-    if (!deps.backend[kind]) {
-        checkbox.checked = !enabled;
-        deps.notify.flash('当前版本不支持系统集成', true);
-        return;
-    }
-    for (const el of [elsSettings.fileAssoc, elsSettings.contextMenu, elsSettings.agentSkill]) {
-        if (el) el.disabled = true;
-    }
-    try {
-        await deps.backend[kind](enabled);
-        deps.notify.flash(label + (enabled ? '已注册' : '已取消'));
-    } catch (e) {
-        deps.notify.flash(label + (enabled ? '注册失败：' : '取消注册失败：') + e, true);
-    } finally {
-        for (const el of [elsSettings.fileAssoc, elsSettings.contextMenu, elsSettings.agentSkill]) {
-            if (el) el.disabled = false;
-        }
-        await syncIntegrationStatus();
-    }
-}
-
-
-
-
-
 // 三个兄弟模块：对话框族 / 行式下拉 / 设置搜索。经 Object.create 委托原 deps（getter 惰性），只补宿主能力
 const dlgDeps = Object.create(deps);
 dlgDeps.elsDialogs = elsDialogs;
@@ -1174,6 +1089,20 @@ if (elsDialogs.settings) {
         }
     });
 }
+
+    // 系统集成与关于版本（settings-integration.ts）：版本号缓存随实现一起搬走
+    const settingsIntegration = createSettingsIntegration({
+        backend: () => deps.backend,
+        els: () => ({
+            fileAssoc: elsSettings.fileAssoc,
+            contextMenu: elsSettings.contextMenu,
+            agentSkill: elsSettings.agentSkill,
+            exePath: elsSettings.exePath,
+            skillDirs: elsSettings.skillDirs,
+        }),
+        flash: (msg, isErr) => deps.notify.flash(msg, isErr),
+    });
+    const {applyIntegration, fillAboutVersion, syncIntegrationStatus} = settingsIntegration;
 
     // 主题与代码样式（settings-theme.ts）：三个「已应用值」缓存随实现一起搬走。
     // refreshThemes 要重填下拉，所以 refreshThemeSelects / enhanceSelect 经 deps 回指本文件。
