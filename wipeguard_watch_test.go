@@ -53,13 +53,13 @@ func TestWatchWipeguardRootValidation(t *testing.T) {
 // 无窗口上下文（测试 / 非绑定路径）不写记账表：否则这些槽永远等不到关窗清理。
 func TestReleaseWipeguardSlotsWithoutWindow(t *testing.T) {
 	app := newWatchTestApp()
-	if n := releaseWipeguardSlots(nil, "main"); n != 0 {
+	if n := app.releaseWipeguardSlots("main"); n != 0 {
 		t.Fatalf("nil watcher 应返回 0，got %d", n)
 	}
-	if n := releaseWipeguardSlots(app.Watcher, ""); n != 0 {
+	if n := app.releaseWipeguardSlots(""); n != 0 {
 		t.Fatalf("空窗口名不该摘任何槽，got %d", n)
 	}
-	if n := releaseWipeguardSlots(app.Watcher, "从未登记的窗口"); n != 0 {
+	if n := app.releaseWipeguardSlots("从未登记的窗口"); n != 0 {
 		t.Fatalf("未登记的窗口应返回 0，got %d", n)
 	}
 	app.Watcher.UnwatchAll()

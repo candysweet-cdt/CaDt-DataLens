@@ -21,7 +21,6 @@ import (
 
 	"datalens/internal/appservices"
 	"datalens/internal/memo"
-	"datalens/internal/watch"
 )
 
 // wireResourceWatch 接资源目录监听：ai-session 变更异步标脏派生索引
@@ -184,14 +183,14 @@ func (a *App) WatchWipeguardRoot(ctx context.Context, root string) error {
 		// 无窗口上下文（测试 / 非绑定路径）：不登记，由调用方显式 Unwatch 收口。
 		return nil
 	}
-	wipeguardMu.Lock()
-	set := wipeguardSlots[window]
+	a.wipeguardMu.Lock()
+	set := a.wipeguardSlots[window]
 	if set == nil {
 		set = map[string]bool{}
-		wipeguardSlots[window] = set
+		a.wipeguardSlots[window] = set
 	}
 	set[slot] = true
-	wipeguardMu.Unlock()
+	a.wipeguardMu.Unlock()
 	return nil
 }
 
@@ -203,28 +202,28 @@ func (a *App) UnwatchWipeguardRoot(ctx context.Context, root string) error {
 	}
 	a.Watcher.UnwatchWorkspaceFor(slot)
 	window := watchOwnerName(ctx)
-	wipeguardMu.Lock()
-	if set := wipeguardSlots[window]; set != nil {
+	a.wipeguardMu.Lock()
+	if set := a.wipeguardSlots[window]; set != nil {
 		delete(set, slot)
 		if len(set) == 0 {
-			delete(wipeguardSlots, window)
+			delete(a.wipeguardSlots, window)
 		}
 	}
-	wipeguardMu.Unlock()
+	a.wipeguardMu.Unlock()
 	return nil
 }
 
 // releaseWipeguardSlots 摘掉某窗口订过的全部 wipe-guard 槽（窗口关闭时调用），返回条数。
-func releaseWipeguardSlots(w *watch.Watcher, owner string) int {
-	if owner == "" || w == nil {
+func (a *App) releaseWipeguardSlots(owner string) int {
+	if owner == "" || a.Watcher == nil {
 		return 0
 	}
-	wipeguardMu.Lock()
-	set := wipeguardSlots[owner]
-	delete(wipeguardSlots, owner)
-	wipeguardMu.Unlock()
+	a.wipeguardMu.Lock()
+	set := a.wipeguardSlots[owner]
+	delete(a.wipeguardSlots, owner)
+	a.wipeguardMu.Unlock()
 	for slot := range set {
-		w.UnwatchWorkspaceFor(slot)
+		a.Watcher.UnwatchWorkspaceFor(slot)
 	}
 	return len(set)
 }
@@ -241,7 +240,7 @@ func (a *App) releaseWindowOwnedState(owner string) {
 	if err := a.AppServices.DropOwner(owner); err != nil {
 		writeAppLog("warn", "窗口关闭撤销后台服务声明失败：%s（%v）", owner, err)
 	}
-	if n := releaseWipeguardSlots(a.Watcher, owner); n > 0 {
+	if n := a.releaseWipeguardSlots(owner); n > 0 {
 		writeAppLog("info", "窗口关闭摘除 wipe-guard 多根监听：%s ×%d", owner, n)
 	}
 	if n := a.resources.UnwatchByOwner(owner); n > 0 {
