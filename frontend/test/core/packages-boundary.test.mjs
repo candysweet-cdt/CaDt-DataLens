@@ -1,0 +1,135 @@
+// packages-boundary.test.mjs —— 已切出模块的**包边界守卫**（泛化版）。
+//
+// 参考 opencode `packages/session-ui/src/import-boundaries.test.ts` 的做法：
+// 边界靠测试强制，不靠文档约定。它那份只有 90 行，却能保证整个包的边界不被破坏。
+//
+// 本文件覆盖 2026-12 切出的 8 个模块。先说明一个容易被误解的事实：
+// **它们已经符合「端口适配器」范式**——依赖通过 factory 注入（lease 0 键、registry 3 键、
+// browser-host 3 键、timer-bundle 1 键、memory-bundle 2 键、browser-bundle 4 键、
+// external-tool-exec 7 键），没有一个直接 import ai-panel 或摸真实 DOM。
+// 缺的不是重写，而是**让边界可执行**：没有守卫，下一个改动随时能把它们变回宿主的碎片。
+//
+// 三条断言（都对所有包生效）：
+//   ① 不得反向依赖宿主：不许 import ai-panel（那等于绕回整张闭包图）；
+//   ② 不得操作真实 DOM：浏览器内执行的脚本字符串不算（先剥字符串再判）；
+//   ③ 不得直接读写宿主全局存储：localStorage / sessionStorage。
+//
+// 新增一个包时把它加进 PACKAGES 即可。这样「按能力切」这件事就不再是一次性动作，
+// 而是有守卫维持的状态。
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync, readdirSync, statSync} from 'node:fs';
+import {join, relative} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const FRONTEND = fileURLToPath(new URL('../../', import.meta.url));
+const SRC = join(FRONTEND, 'src');
+
+/**
+ * 已切出的包。files 为目录时递归收集 .ts/.js。
+ * 新增包在这里登记一行——漏登记 = 没被保护。
+ */
+const PACKAGES = [
+    {name: 'approval', files: ['ai/approval']},
+    {name: 'session-lease', files: ['ai/session/ai-session-lease.ts']},
+    {name: 'session-registry', files: ['ai/session/ai-session-registry.ts']},
+    {name: 'browser-host', files: ['ai/tools/ai-browser-host.ts']},
+    {name: 'external-tool-exec', files: ['ai/tools/ai-external-tool-exec.ts']},
+    {name: 'memory-bundle', files: ['ai/tools/bundles/memory-bundle.ts']},
+    {name: 'browser-bundle', files: ['ai/tools/bundles/browser-bundle.ts']},
+    {name: 'timer-bundle', files: ['ai/tools/bundles/timer-bundle.ts']},
+];
+
+function collect(rel) {
+    const abs = join(SRC, rel);
+    if (statSync(abs).isFile()) return [abs];
+    const out = [];
+    for (const name of readdirSync(abs)) {
+        const full = join(abs, name);
+        if (statSync(full).isDirectory()) out.push(...collect(relative(SRC, full).replace(/\\/g, '/')));
+        else if (/\.(ts|js)$/.test(name)) out.push(full);
+    }
+    return out;
+}
+
+/** 只剥注释（保留字符串）：判断 import 路径时不能把路径本身剥掉。 */
+function stripComments(text) {
+    return text
+        .replace(/\r\n/g, '\n')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .split('\n')
+        .map((line) => line.replace(/(^|[^:\\])\/\/.*$/, '$1'))
+        .join('\n');
+}
+
+/** 剥注释与字符串字面量：注释里提到、或作为「注入页面执行的脚本」出现在字符串里，都不算违规。 */
+function strip(text) {
+    return stripComments(text)
+        .replace(/'(?:[^'\\]|\\.)*'/g, "''")
+        .replace(/"(?:[^"\\]|\\.)*"/g, '""')
+        .replace(/`(?:[^`\\]|\\.)*`/g, '``');
+}
+
+const filesOf = (pkg) => pkg.files.flatMap(collect);
+const label = (f) => relative(SRC, f).replace(/\\/g, '/');
+
+test('① 包不得反向依赖宿主（import ai-panel）', () => {
+    const offenders = [];
+    // 用「只剥注释」的文本判：import 路径本身就是字符串，剥掉字符串就无从判断了。
+    // 三种写法都要认：具名/默认导入、副作用导入、动态 import / require。
+    const PATTERNS = [
+        /\bfrom\s*['"][^'"]*ai-panel[^'"]*['"]/,
+        /^\s*import\s+['"][^'"]*ai-panel[^'"]*['"]/m,
+        /\bimport\(\s*['"][^'"]*ai-panel[^'"]*['"]\s*\)/,
+        /\brequire\(\s*['"][^'"]*ai-panel[^'"]*['"]\s*\)/,
+    ];
+    for (const pkg of PACKAGES) {
+        for (const f of filesOf(pkg)) {
+            const code = stripComments(readFileSync(f, 'utf8'));
+            if (PATTERNS.some((re) => re.test(code))) {
+                offenders.push(`${pkg.name}: ${label(f)}`);
+            }
+        }
+    }
+    assert.deepEqual(offenders, [],
+        '切出来的包不许爬回宿主——一旦 import ai-panel，它就重新成为整张闭包图的一部分：\n'
+        + offenders.join('\n'));
+});
+
+test('② 包不得操作真实 DOM（注入页面的脚本字符串不算）', () => {
+    const offenders = [];
+    for (const pkg of PACKAGES) {
+        for (const f of filesOf(pkg)) {
+            const code = strip(readFileSync(f, 'utf8'));
+            for (const token of ['document.', 'window.', 'navigator.']) {
+                const idx = code.indexOf(token);
+                if (idx < 0) continue;
+                const ctx = code.slice(Math.max(0, idx - 40), idx + 40).replace(/\s+/g, ' ');
+                offenders.push(`${pkg.name}: ${label(f)} 含 ${token}（…${ctx}…）`);
+                break;
+            }
+        }
+    }
+    assert.deepEqual(offenders, [],
+        '包是纯逻辑，不该依赖浏览器环境（要在 worker / node 里也能跑）：\n' + offenders.join('\n'));
+});
+
+test('③ 包不得直接用宿主存储（localStorage / sessionStorage）', () => {
+    const offenders = [];
+    for (const pkg of PACKAGES) {
+        for (const f of filesOf(pkg)) {
+            const code = strip(readFileSync(f, 'utf8'));
+            if (/\b(localStorage|sessionStorage)\b/.test(code)) offenders.push(`${pkg.name}: ${label(f)}`);
+        }
+    }
+    assert.deepEqual(offenders, [],
+        '存储要走注入的 deps（宿主决定用 localStorage 还是别的）：\n' + offenders.join('\n'));
+});
+
+test('登记表自身有效：每个包都能解析到至少一个文件', () => {
+    const empty = PACKAGES.filter((pkg) => filesOf(pkg).length === 0).map((pkg) => pkg.name);
+    assert.deepEqual(empty, [],
+        '这些包登记了但找不到文件（改名 / 移动后必须同步本表，否则它的边界检查静默失效）：'
+        + empty.join(', '));
+});
