@@ -1,6 +1,8 @@
 // 运行时挂到 window 上的宿主标记 / Wails runtime 门面（aux-window-modes / browser-tab-restore 等读）。
 interface Window {
     runtime?: Record<string, any>;
+    // Wails v3 runtime 的全局门面（窗口控制 flags 等）。真实运行时注入，只读不改。
+    wails?: Record<string, any>;
     __auxWindowMode?: string;
     __aiFloatWindow?: boolean;
     __consoleWindowMode?: boolean;
