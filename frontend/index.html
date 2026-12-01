@@ -1,3 +1,4 @@
+<!-- ===== 文档头：meta / 预加载脚本 / 字体 / vendor 样式 ===== -->
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -96,11 +97,14 @@
     <script src="/vendor/xterm/xterm.js"></script>
     <script src="/vendor/xterm/addon-fit.js"></script>
 </head>
+<!-- ===== 应用主体 ===== -->
 <body>
 <!-- 外部文件拖放：落点由 data-file-drop-target 标注（Wails runtime 用 closest() 找最近祖先），
      未标注的区域不接受拖放（光标显示禁止、不产生事件）。四个落点见 frontend/src/shell/file-drop-router.js。 -->
+<!-- 启动闪屏：首帧前显示，window.show() 之后由 main.js 移除 -->
 <div id="app-splash" aria-hidden="true"><img src="/brand/splash-lockup.png" alt=""></div>
 <div id="app">
+    <!-- ===== 工具栏：菜单条 / 文件名 / 面包屑 / 运行控件 / 窗口按钮 ===== -->
     <header id="toolbar">
         <img id="app-logo" src="/icon.png" alt="CaDt-DataLens">
         <button type="button" id="tb-menu" data-tip="主菜单" aria-label="主菜单">
@@ -179,6 +183,7 @@
             <button id="wc-close" class="wc-btn wc-close" aria-label="关闭"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg></button>
         </div>
     </header>
+    <!-- ===== 标题栏弹层：项目 / Git 分支 / 运行配置（点标题栏 chip 打开）===== -->
     <div id="project-pop" class="tb-pop project-pop hidden" role="dialog" aria-label="项目">
         <div id="project-pop-body"></div>
     </div>
@@ -200,6 +205,7 @@
     <div id="run-config-pop" class="tb-pop run-config-pop hidden" role="dialog" aria-label="运行配置">
         <div id="run-config-pop-body"></div>
     </div>
+    <!-- ===== 查找栏 ===== -->
     <div id="find-bar" class="find-bar hidden" role="search" aria-label="查找">
         <span class="find-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/></svg></span>
         <input id="find-input" class="find-input" type="text" placeholder="查找" aria-label="查找" data-tip="↑ / ↓ 切换匹配项，Enter 下一个，Shift+Enter 上一个" spellcheck="false" autocomplete="off">
@@ -213,6 +219,8 @@
         <button type="button" id="find-next" class="find-nav" data-tip="下一个 (Enter)" aria-label="下一个"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 6L8 10.4l4.4-4.4"/></svg></button>
         <button type="button" id="find-close" class="find-nav" data-tip="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </div>
+
+    <!-- ===== 命令面板与查询浮层：quick-switch / palette / 全局搜索 / JSONPath / diff / JSON Schema ===== -->
     <div id="quick-switch-mask" class="quick-switch-mask hidden">
         <div id="quick-switch" class="quick-switch" tabindex="-1" role="dialog" aria-label="切换">
             <div class="quick-switch-title">
@@ -291,7 +299,10 @@
             </div>
         </div>
     </div>
+
+    <!-- ===== 对话框群 ===== -->
     <div id="dialog-mask" class="hidden">
+        <!-- 设置对话框：左栏导航 + 搜索 + 23 个 settings-pane（data-pane 即路由键） -->
         <div id="dlg-settings" class="dialog dialog-settings hidden" role="dialog" aria-label="设置">
             <div class="dialog-head">
                 <span class="dialog-title">设置</span>
@@ -831,6 +842,7 @@
                             </div>
                         </div>
                     </div>
+            <!-- AI 相关 pane：模型 / 生成模型 / 对话 / 编排 / 人设 / 上下文 / 偏好 / 应用页面 … -->
                     <div class="settings-pane hidden" data-pane="ai">
                         <div class="set-group-title">界面</div>
                         <div class="set-card">
@@ -2067,6 +2079,7 @@
                 </div>
             </div>
         </div>
+        <!-- 独立编辑器对话框：模型条目 / 环境变量（带各自的遮罩，可叠在设置之上） -->
         <div id="dlg-model-editor-mask" class="ai-model-editor-mask hidden"></div>
         <div id="dlg-model-editor" class="dialog ai-model-editor hidden" role="dialog" aria-modal="true" aria-labelledby="dlg-model-title" aria-label="模型账号配置">
             <div class="dialog-head">
@@ -2311,6 +2324,7 @@
                 <button type="button" id="dlg-env-save" class="dlg-btn primary">保存</button>
             </div>
         </div>
+        <!-- 通用小对话框：确认 / 关闭确认 / 运行脏文件 / 保存冲突 / 命名 / 转到行 / 属性 / 更新 / 写作 -->
         <div id="dlg-confirm" class="dialog hidden" role="dialog" aria-label="关闭">
             <div class="dialog-head">
                 <span class="dialog-title">关闭</span>
@@ -2510,6 +2524,8 @@
             </div>
         </div>
     </div>
+
+    <!-- ===== 内容区：侧栏 / 编辑器组 / AI 面板 / 底部面板 ===== -->
     <div id="editor-wrap">
         <nav id="activity-bar" aria-label="工具窗口">
             <div class="ab-group ab-top">
@@ -3066,6 +3082,7 @@
         </div>
         </div>
     </div>
+    <!-- 编码弹层 + 状态栏（字数 / 光标 / 缩进 / 编码 …） -->
     <div id="enc-popover" class="enc-popover hidden"></div>
     <footer id="statusbar">
         <button type="button" id="btn-sidebar" class="sb-toggle" data-tip="文件侧边栏 (Ctrl+B)" aria-label="文件侧边栏 (Ctrl+B)" aria-pressed="false">
