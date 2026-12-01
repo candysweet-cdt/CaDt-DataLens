@@ -1,6 +1,6 @@
 // ai-todos.js：AI 面板 Todolist UI（折叠头 + 任务行 + 全部完成 3 秒自动收起）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
-// todoStates（const Map，引用稳定）与 DOM 表/回调经 ctx 注入。
+// 收起态 Map 本模块自持（S0-1 从宿主闭包迁入）；DOM 表/回调经 ctx 注入。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
@@ -58,7 +58,10 @@ export function shouldSendTodosCheck({text, lastText, toolNames, minToolCalls = 
 }
 
 export function createAITodos(ctx: any) {
-    const todoStates = ctx.todoStates;
+    // 会话 id -> {collapsed, doneCollapsed, timer}。**本模块是唯一所有者**（S0-1 迁入）：
+    // 原来它声明在 ai-panel 闭包里、以 ctx 传进来，宿主只有一处「重置自动折叠计时」的外部
+    // 写入者——那条路径已收成下面的 resetDoneTimer，模块外不再有任何直接读写。
+    const todoStates = new Map();
     const el = ctx.el;
     const currentSession = ctx.currentSession;
     const positionOverlays = ctx.positionOverlays;
@@ -84,6 +87,17 @@ export function createAITodos(ctx: any) {
             todoStates.set(session.id, state);
         }
         return state;
+    }
+
+    // 模型写入清单后重置「全部完成 3 秒折叠」的计时：只清计时与自动收起标记，
+    // 保留用户手动收起的 collapsed 偏好，否则每次 todo_write 更新进度都会把面板重新展开（扰民）。
+    // 状态尚未建过时什么都不做——原实现同样只在 state 已存在时才动它。
+    function resetDoneTimer(sessionId: any) {
+        const state = todoStates.get(sessionId);
+        if (!state) return;
+        clearTimeout(state.timer);
+        state.timer = 0;
+        state.doneCollapsed = false;
     }
 
     // 设置页切换「任务清单默认展开」后立即生效：既有会话的收起态一起按新默认重置，
@@ -207,5 +221,5 @@ export function createAITodos(ctx: any) {
         // 渲染完成后刷新悬浮层位置：回到底部按钮等以 todos 当前高度为基准。
         positionOverlays();
     }
-    return {todoStateOf, renderTodos, applyDefaultCollapse};
+    return {todoStateOf, renderTodos, applyDefaultCollapse, resetDoneTimer};
 }

@@ -5,9 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage, todosDefaultCollapsed} from '../../../src/ai/chat/ai-todos.ts';
 
-function makeMod(settings, todoStates) {
+function makeMod(settings) {
     return createAITodos({
-        todoStates,
         // el 不提供 todos：renderTodos 直接返回，状态层测试不需要 DOM
         el: {},
         currentSession: () => null,
@@ -19,21 +18,19 @@ function makeMod(settings, todoStates) {
 test('默认收起：未设置时新建会话状态 collapsed 为 true', () => {
     assert.equal(todosDefaultCollapsed({}), true);
     assert.equal(todosDefaultCollapsed(undefined), true);
-    const states = new Map();
-    const mod = makeMod({}, states);
+    const mod = makeMod({});
     assert.equal(mod.todoStateOf({id: 's1'}).collapsed, true);
 });
 
 test('设置为默认展开时新建状态 collapsed 为 false', () => {
     assert.equal(todosDefaultCollapsed({aiTodosDefaultExpanded: true}), false);
-    const mod = makeMod({aiTodosDefaultExpanded: true}, new Map());
+    const mod = makeMod({aiTodosDefaultExpanded: true});
     assert.equal(mod.todoStateOf({id: 's1'}).collapsed, false);
 });
 
 test('切换默认展开后既有会话状态立即跟随并清掉自动收起计时', () => {
     const settings = {};
-    const states = new Map();
-    const mod = makeMod(settings, states);
+    const mod = makeMod(settings);
     const state = mod.todoStateOf({id: 's1'});
     assert.equal(state.collapsed, true);
     // 模拟「全部完成 3 秒后自动收起」挂着的计时器
@@ -49,6 +46,24 @@ test('切换默认展开后既有会话状态立即跟随并清掉自动收起�
     settings.aiTodosDefaultExpanded = false;
     mod.applyDefaultCollapse();
     assert.equal(state.collapsed, true);
+});
+
+test('todo_write 后只重置自动折叠计时，保留用户手动收起的偏好', () => {
+    // S0-1：收起态 Map 归 createAITodos 自持，宿主改走 resetDoneTimer。
+    // 这条钉住「只清 timer 与 doneCollapsed、不动 collapsed」——若连 collapsed 一起重置，
+    // 模型每次更新进度都会把用户手动收起的面板重新展开（旧实现刻意避免的扰民行为）。
+    const mod = makeMod({});
+    const state = mod.todoStateOf({id: 's1'});
+    state.collapsed = true; // 用户手动收起
+    state.timer = setTimeout(() => {}, 60_000);
+    state.doneCollapsed = true;
+
+    mod.resetDoneTimer('s1');
+    assert.equal(state.timer, 0);
+    assert.equal(state.doneCollapsed, false);
+    assert.equal(state.collapsed, true, '不能把用户手动收起的面板重新展开');
+    // 没有状态的会话不报错、也不凭空建状态（旧实现同样只在 state 已存在时才动它）
+    assert.equal(mod.resetDoneTimer('missing'), undefined);
 });
 
 test('轮末提醒文案报全三分计数，不断言清单没对齐', () => {

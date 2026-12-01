@@ -707,7 +707,7 @@ export function createAIPanel(options) {
     if (el.gitBtn) el.gitBtn.innerHTML = iconSvg('git', 14);
 
     // 头部 HUD 状态（声明在闭包顶部：renderSessionList 等早期调用点经 updateHeadHud 触达，避免 TDZ）
-    const agentRegistry = new Map();  // toolCallId -> 子代理元数据（本运行期，含已结束）
+    // 子代理注册表（agentRegistry）已随 createAISubagents 迁走，见 ai/agent/ai-subagents.ts。
     const bgJobIndex = new Map();     // jobId -> {session, message, command, cwd, startedAt}（运行期）
     const bgUpdateListeners = new Set();
     let chipsPopKind = '';
@@ -1067,11 +1067,8 @@ export function createAIPanel(options) {
     // 编排计划审批的富编辑器（toolCallId -> record）：卡片主体由 orchestration 域提供，
     // ai/ 只负责把 pendingApprovals 通道与 composer 接管区借给它，不反向 import 编排域。
     const orchestrationApprovals = new Map();
-    // 工具卡折叠偏好（toolCallId -> collapsed）：手动展开/收起后跨重渲保留，
-    // 否则一轮内每次新输出触发 renderMessages 全量重建都会把手动展开的卡片折叠回去。
-    const toolFoldState = new Map();
-    // 文件改动汇总卡的「再显示 N 个文件」展开记忆（key = message 标识）
-    const changesSummaryFold = new Map();
+    // 工具卡折叠偏好与文件改动汇总卡的展开记忆已随各自渲染模块迁走
+    // （ai/tool-cards 的 toolFoldState、ai-changes-ui 的 changesSummaryFold）。
     const pendingAsks = new Map();
     const pendingEnvCreations = new Map();
     const askDrafts = new Map();
@@ -1085,7 +1082,7 @@ export function createAIPanel(options) {
     });
     const LOOP_GUARD_TIMEOUT_SEC = 30;
     const LOOP_GUARD_RECHECK_MS = 2 * 60 * 1000;
-    const todoStates = new Map();
+    // Todolist 收起态（todoStates）已随 createAITodos 迁走，见 ai/chat/ai-todos.ts。
     // 后台命令作业的实时输出状态：jobId -> {session, message, lines, text, timer}
     // cmd-out 广播驱动追加；面板不可见时只更新 message.bgLog，切回后由重渲恢复。
     const bgJobLive = new Map();
@@ -3556,7 +3553,6 @@ export function createAIPanel(options) {
 
     // Todolist UI（阶段 3 拆出：ai-todos.js）
     const todosMod = createAITodos({
-        todoStates,
         el,
         currentSession,
         positionOverlays,
@@ -3566,7 +3562,6 @@ export function createAIPanel(options) {
 
     // 变更记录 UI（阶段 3 拆出：ai-changes-ui.js）
     const changesMod = createAIChangesUI({
-        changesSummaryFold,
         el,
         panel,
         currentSession,
@@ -10711,14 +10706,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 }
                 const session = ctx.session;
                 session.todos = list;
-                const state = todoStates.get(session.id);
-                if (state) {
-                    // 只重置「全部完成 3 秒折叠」的计时，保留用户手动收起的 collapsed 偏好，
-                    // 否则每次 todo_write 更新进度都会把面板重新展开（扰民）。
-                    clearTimeout(state.timer);
-                    state.timer = 0;
-                    state.doneCollapsed = false;
-                }
+                // 只重置「全部完成 3 秒折叠」的计时，保留用户手动收起的 collapsed 偏好
+                // （口径在模块内，见 ai-todos.ts 的 resetDoneTimer）。
+                todosMod.resetDoneTimer(session.id);
                 persistSessions();
                 if (isOpen() && currentSession() === session) renderTodos();
                 // 写入反馈带三分计数（dsh 同款）：模型每次写完都知道清单全貌，及时纠偏；
@@ -18771,7 +18761,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         toolArgsErrorText,
         newAssistantMessage,
         getSessions: () => sessions,
-        agentRegistry,
         logActivity,
         bgJobIndex,
         bgJobLive,
@@ -18909,7 +18898,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         readOptionalText,
         computeLineDiff,
         thinkFoldState,
-        toolFoldState,
         subAgentTranscripts: subagentsMod.subAgentTranscripts,
         setDismissedPlanApproval: (value) => { dismissedPlanApproval = value; },
         // 助手气泡头的角色标签：跟随个性化命名（默认名即「甜澄」），文本产物仍写 'AI'

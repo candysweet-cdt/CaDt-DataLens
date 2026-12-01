@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {normalizeGitDiffBlock} from '../../../src/ai/chat/ai-changes-ui.ts';
 
 // 回归背景：审阅虚拟文档此前对 GitDiffFor 输出整串 .trim()——hunk 以空上下文行
@@ -47,4 +48,14 @@ test('空值返回空串；纯换行输入裁空（空格上下文行按语义�
     assert.equal(normalizeGitDiffBlock('\n\n'), '');
     // 只有空上下文行的极端输入也按「只裁换行」保留——调用方先用 trim() 判空，垃圾输入不会进来
     assert.equal(normalizeGitDiffBlock('\n \n'), ' ');
+});
+
+// S0-1：折叠记忆归本模块自持。宿主原来只把 Map 传进来，等于「状态没有主人」——
+// 一旦有人同时建两个实例（或忘了传），两个卡片会各记一份、展开态互相覆盖。
+test('变更汇总卡展开记忆本模块自持：不读 ctx.changesSummaryFold', () => {
+    const src = readFileSync(new URL('../../../src/ai/chat/ai-changes-ui.ts', import.meta.url), 'utf8');
+    assert.equal(/ctx\.changesSummaryFold/.test(src), false,
+        '折叠记忆已迁进本模块，不能再从 ctx 注入');
+    assert.match(src, /const changesSummaryFold = new Map\(\);/,
+        '折叠记忆必须是实例内的 Map');
 });

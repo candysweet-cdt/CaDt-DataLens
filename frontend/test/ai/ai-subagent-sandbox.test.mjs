@@ -415,3 +415,13 @@ test('P18 续跑接线补全 + 终态记录带隔离区登记（2026-11-28 实�
     assert.ok(sub.includes('worktree: sub.worktree || null'), 'pushSubAgentRecord 必须登记 worktree');
     assert.ok(sub.includes('worktree: detail.worktree || null'), 'restoreAgentRuns 必须登记 worktree');
 });
+
+// S0-1：子代理注册表归 createAISubagents 自持（原来由宿主闭包声明、经 ctx 传入）。
+test('子代理注册表本模块自持：不读 ctx.agentRegistry', () => {
+    const src = readFileSync(new URL('../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    assert.equal(/ctx\.agentRegistry/.test(src), false,
+        '注册表已迁进本模块，不能再从 ctx 注入');
+    assert.match(src, /const agentRegistry = new Map\(\);/,
+        '注册表必须是实例内的 Map');
+    assert.ok(src.includes('agentRegistry.get(kid.key)'), '归属迁移仍要读注册表');
+});

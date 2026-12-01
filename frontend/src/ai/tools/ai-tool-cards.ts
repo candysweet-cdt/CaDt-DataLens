@@ -237,7 +237,10 @@ export function createAIToolCards(ctx: any) {
     const renderMessageQueue = ctx.renderMessageQueue;
     const updateComposerTakeover = ctx.updateComposerTakeover;
     const thinkFoldState = ctx.thinkFoldState;
-    const toolFoldState = ctx.toolFoldState;
+    // 工具卡折叠偏好（toolCallId -> collapsed）。**本模块是唯一所有者**（S0-1 从宿主闭包迁入）：
+    // 手动展开/收起后要跨重渲保留，否则一轮内每次新输出触发全量重建都会把卡片折叠回去。
+    // 读写都只在下面的工具卡渲染里，宿主原先只是把它传进来。
+    const toolFoldState = new Map();
     const subAgentTranscripts = ctx.subAgentTranscripts;
     const setDismissedPlanApproval = ctx.setDismissedPlanApproval;
 
