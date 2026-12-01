@@ -177,6 +177,9 @@ import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.ts'
 import {createReadToolHandlers} from './tools/bundles/read-bundle.ts';
 import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';import {createBrowserToolHandlers} from './tools/bundles/browser-bundle.ts';
 import {createTimerToolHandlers, createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
+import {createCognitionToolHandlers} from './tools/bundles/cognition-bundle.ts';
+import {createEnvToolHandlers} from './tools/bundles/env-bundle.ts';
+import {createTodoToolHandlers} from './tools/bundles/todo-bundle.ts';
 import {createSessionLease} from './session/ai-session-lease.ts';
 import {createSessionRegistry} from './session/ai-session-registry.ts';
 import {planRemember} from './approval/index.ts';
@@ -10094,50 +10097,6 @@ async function requestApproval(session, toolMessage, info) {
                 }
                 return result === undefined ? 'OK' : (typeof result === 'string' ? result : JSON.stringify(result));
             }
-            case 'env_list': {
-                const vars = await listEnvVarsForAI();
-                if (!vars.length) {
-                    return '尚未配置任何环境变量。可以让用户在 设置 → 环境变量 中添加，或用 env_create（你提供名称与描述，值由用户填写）。';
-                }
-                return '已配置的环境变量（值不可见）：\n' + vars.map((v) =>
-                    '- ' + v.name + (v.description ? ' — ' + v.description : '') + (v.enabled ? '' : '（未启用，不注入）')
-                ).join('\n');
-            }
-            case 'env_create': {
-                if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('缺少会话上下文');
-                const name = aiTextOf(input.name).trim();
-                if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
-                    throw new Error('变量名无效（字母/数字/下划线，字母或下划线开头，最长 128）');
-                }
-                const description = aiTextOf(input.description).trim().slice(0, 500);
-                const existing = await listEnvVarsForAI();
-                const found = existing.find((v) => v.name.toLowerCase() === name.toLowerCase());
-                if (found) {
-                    return '环境变量 ' + found.name + ' 已存在' + (found.enabled ? '' : '（当前未启用）') +
-                        '；如需修改值或描述，请让用户在 设置 → 环境变量 中编辑。';
-                }
-                const decision = await requestEnvCreation(ctx.session, ctx.toolMessage, {name, description});
-                if (!decision.approved) {
-                    return decision.cancelled ? '用户已停止生成，变量创建已取消。' : '用户放弃了变量创建，未做修改。';
-                }
-                const value = decision.value;
-                if (!value) {
-                    return '用户没有填写变量值，未创建。';
-                }
-                // 值只在这里使用一次，不写入 toolMessage / 会话
-                const snap = backend.GetEnvVars ? await backend.GetEnvVars() : null;
-                const current = (snap && Array.isArray(snap.vars)) ? snap.vars.filter((v) => v && v.name) : [];
-                try {
-                    await backend.SetEnvVars(current
-                        .map((v) => ({name: v.name, value: v.value, description: v.description || '', enabled: v.enabled !== false}))
-                        .concat([{name, value, description, enabled: true}]));
-                } catch (e) {
-                    if (ctx.toolMessage.envAsk) ctx.toolMessage.envAsk.state = 'failed';
-                    throw new Error('保存环境变量失败：' + ((e && e.message) || e));
-                }
-                return '已创建环境变量 ' + name + (description ? '（' + description + '）' : '') +
-                    '；值由用户填写，未包含在对话中。变量已注入终端与命令桥，命令里可直接引用。';
-            }
             case 'propose_patch': {
                 if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('补丁工具缺少会话上下文');
                 const patchText = aiTextOf(input.patch);
@@ -10297,73 +10256,6 @@ async function requestApproval(session, toolMessage, info) {
             }
             case 'worktree_manage':
                 return worktreeMod.manageTool(ctx, input);
-            case 'cognition_read': {
-                cognitionToolGate();
-                const ws = cognitionWorkspace();
-                const req = {paths: stringList(input.paths), labels: stringList(input.labels), query: aiTextOf(input.query).trim()};
-                const res = await cognitionCall('CognitionRead', ws, req);
-                cognitionMod.noteRead(ctx && ctx.session ? ctx.session.id : '', res.fingerprint);
-                if (!res.exists) return res.hint || '认知索引未建立';
-                return res.text;
-            }
-            case 'cognition_edit': {
-                cognitionToolGate();
-                const ws = cognitionWorkspace();
-                const sessionId = ctx && ctx.session ? ctx.session.id : '';
-                const entries = (Array.isArray(input.entries) ? input.entries : []).map((e) => ({
-                    path: aiTextOf(e && e.path).trim(),
-                    labels: stringList(e && e.labels),
-                    f: aiTextOf(e && e.f).trim(),
-                    r: aiTextOf(e && e.r).trim(),
-                    a: aiTextOf(e && e.a).trim(),
-                    s: aiTextOf(e && e.s).trim(),
-                })).filter((e) => e.path);
-                const req = {
-                    op: aiTextOf(input.op).trim() || 'add',
-                    entries,
-                    meta: typeof input.meta === 'string' ? input.meta : '',
-                    ignore: typeof input.ignore === 'string' ? input.ignore : '',
-                    reason: aiTextOf(input.reason).trim(),
-                    base: cognitionMod.baseFor(sessionId), // CAS 基准：前端自动附加，模型不可见（§4.3）
-                };
-                const res = await cognitionCall('CognitionEdit', ws, req);
-                cognitionMod.noteEditSuccess(sessionId, res.fingerprint);
-                const lines = ['已写入：' + res.entries + ' 条 / ' + res.bytes + ' 字节' +
-                    (res.bookkept ? '，baseline 簿记刷新 ' + res.bookkept + ' 条' : '') + '。',
-                '卷指纹已登记为本会话 CAS base（下轮 edit 直接带它即可）。'];
-                for (const w of (res.warnings || [])) lines.push('警告：' + w);
-                return lines.join('\n');
-            }
-            case 'cognition_status': {
-                cognitionToolGate();
-                const ws = cognitionWorkspace();
-                const sessionId = ctx && ctx.session ? ctx.session.id : '';
-                const res = await cognitionCall('CognitionStatus', ws, input.verbose === true);
-                const needs = resolveNeedsReread(cognitionMod.baseFor(sessionId), res.fingerprint);
-                cognitionMod.noteRead(sessionId, res.fingerprint);
-                if (!res.exists) return res.hint || '认知索引未建立';
-                const driftLine = (label, list) => {
-                    let text = label + '：' + list.total;
-                    if (Array.isArray(list.samples) && list.samples.length) {
-                        text += '（样例：' + list.samples.slice(0, 8).join('、') + (list.samples.length > 8 ? ' 等' : '') + '）';
-                    }
-                    return text;
-                };
-                const lines = [
-                    '认知索引：' + res.entries + ' 条 / ' + res.bytes + ' 字节（预算 ' + res.budgetEntries + ' / ' + res.budgetBytes + '）' +
-                        (res.scene ? '，scene=' + res.scene : '') +
-                        (res.badLines ? '，' + res.badLines + ' 条坏行被跳过' : '') +
-                        (res.baselineGenerated ? '（本次顺手生成 baseline）' : ''),
-                    '卷指纹 ' + (res.fingerprint || '').slice(0, 12) + '…；needsReread=' +
-                        (needs ? 'true（先 cognition_read 再 edit，否则 CAS 拒绝）' : 'false'),
-                    driftLine('Missing（工作区有文件、索引没条目）', res.missing),
-                    driftLine('Orphan（条目对应文件已不存在）', res.orphan),
-                    driftLine('Stale（文件变了、条目没跟）', res.stale),
-                    driftLine('Unbaselined（条目没跑校验）', res.unbaselined),
-                ];
-                if (res.scanTruncated) lines.push('工作区文件数超扫描预算，清单被截断（数据目录不建议建索引）。');
-                return lines.join('\n');
-            }
             case 'write_file': {
                 if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('写操作缺少会话上下文');
                 const resolved = await resolveWritePath(input.path, ctx.session);
@@ -10498,40 +10390,6 @@ async function requestApproval(session, toolMessage, info) {
                     entries,
                     permanent: input.permanent === true,
                 });
-            }
-            case 'todo_write': {
-                if (!ctx || !ctx.session) throw new Error('todo_write 缺少会话上下文');
-                if (!Array.isArray(input.todos)) throw new Error('todos 必须是数组');
-                if (input.todos.length > AI_TODO_LIMIT) throw new Error('任务过多（上限 ' + AI_TODO_LIMIT + ' 项）');
-                const list = [];
-                for (const item of input.todos) {
-                    const content = aiTextOf(item && item.content).replace(/\s+/g, ' ').trim();
-                    if (!content) throw new Error('任务内容不能为空');
-                    const status = item && item.status;
-                    if (!['pending', 'in_progress', 'completed'].includes(status)) {
-                        throw new Error('任务状态无效：' + aiTextOf(status));
-                    }
-                    list.push({content: content.slice(0, 200), status});
-                }
-                const session = ctx.session;
-                session.todos = list;
-                // 只重置「全部完成 3 秒折叠」的计时，保留用户手动收起的 collapsed 偏好
-                // （口径在模块内，见 ai-todos.ts 的 resetDoneTimer）。
-                todosMod.resetDoneTimer(session.id);
-                persistSessions();
-                if (isOpen() && currentSession() === session) renderTodos();
-                // 写入反馈带三分计数（dsh 同款）：模型每次写完都知道清单全貌，及时纠偏；
-                // 多个 in_progress 时温和提醒（并行子代理场景合法，不做硬拒）
-                const doing = list.filter((todo) => todo.status === 'in_progress').length;
-                // done 必须在这里算出来：8f4bbd7 引入三分计数时漏了这行，
-                // 直接引用未定义的 done → 每次 todo_write 都抛 ReferenceError，
-                // 表现就是模型那边「工具总是失败」，清单永远不更新。
-                const done = list.filter((todo) => todo.status === 'completed').length;
-                const pending = list.length - done - doing;
-                let note = '任务清单已更新：' + pending + ' 项待处理、' + doing + ' 项进行中、' + done + ' 项已完成。';
-                if (doing > 1) note += '注意：多个任务同时 in_progress——串行工作应只保留一个，其余先标 pending 或 completed。';
-                if (done === list.length) note += '清单已全部完成。';
-                return note;
             }
             case 'terminal': {
                 // 内置终端（ConPTY 持久会话）：与用户看到的底部终端共用同一份 UI 状态与输出流。
@@ -18468,6 +18326,30 @@ async function requestApproval(session, toolMessage, info) {
             renderScheduleSettings: () => renderScheduleSettings(),
             sessionTitleById: (...args) => sessionTitleById(...args),
             stopSuppressor: countupStopSuppressor,
+        }),
+        // T1：认知索引三工具（只读/只写索引，无预载依赖）。deps 一律 (...args) 透传，
+        // 理由同 read-bundle：固定参数箭头会静默丢实参。
+        createCognitionToolHandlers({
+            cognitionToolGate: () => cognitionToolGate(),
+            cognitionWorkspace: () => cognitionWorkspace(),
+            cognitionCall: (...args) => cognitionCall(...args),
+            cognitionMod: cognitionMod,
+            stringList: (...args) => stringList(...args),
+            resolveNeedsReread: (...args) => resolveNeedsReread(...args),
+        }),
+        // T1：环境变量两工具（取快照 → 走审批 → 写回，值不入对话）。
+        createEnvToolHandlers({
+            listEnvVarsForAI: () => listEnvVarsForAI(),
+            requestEnvCreation: (...args) => requestEnvCreation(...args),
+            backend: backend,
+        }),
+        // T1：todo_write（只改本会话 todos + 重画）。
+        createTodoToolHandlers({
+            todosMod: todosMod,
+            persistSessions: () => persistSessions(),
+            isOpen: () => isOpen(),
+            currentSession: () => currentSession(),
+            renderTodos: () => renderTodos(),
         }),
     ]);
 

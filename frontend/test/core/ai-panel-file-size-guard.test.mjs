@@ -190,7 +190,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 20182 → 19971（2026-12-02 状态服务化 S0–S6 收口）：行数不是这批的主指标——六批主要搬
 // 状态（137 → 83），行数只减 199。但基线仍按「只减不增」棘轮：不调下来的话，这 199 行
 // 可以在下一次改动里悄无声息地涨回去，收口就等于没收。
-const PANEL_BASELINE_LINES = 19971;
+// 19971 → 19853：T1 把 cognition_read/edit/status、todo_write、env_list/env_create 六个 case
+// 搬进 tools/bundles/{cognition,env,todo}-bundle.ts（−118，含三处接线与注释净额）。
+const PANEL_BASELINE_LINES = 19853;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

@@ -25,6 +25,9 @@ import {createReadToolHandlers} from '../../src/ai/tools/bundles/read-bundle.ts'
 import {createMemoryToolHandlers} from '../../src/ai/tools/bundles/memory-bundle.ts';
 import {createBrowserToolHandlers} from '../../src/ai/tools/bundles/browser-bundle.ts';
 import {createTimerToolHandlers} from '../../src/ai/tools/bundles/timer-bundle.ts';
+import {createCognitionToolHandlers} from '../../src/ai/tools/bundles/cognition-bundle.ts';
+import {createEnvToolHandlers} from '../../src/ai/tools/bundles/env-bundle.ts';
+import {createTodoToolHandlers} from '../../src/ai/tools/bundles/todo-bundle.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -86,6 +89,15 @@ const toolRegistryBlock = registryBlock(panelSrc)
 // 绑定），mock deps 真构造。删接线行 → 键消失 → 分支覆盖测试点名工具，不会假绿。
 const registryKeys = new Set(
     [...toolRegistryBlock.matchAll(/'([a-z_][a-z0-9_]*)'/g)].map((m) => m[1])
+        .concat(toolRegistryBlock.includes('createCognitionToolHandlers(')
+            ? Object.keys(createCognitionToolHandlers({}))
+            : [])
+        .concat(toolRegistryBlock.includes('createEnvToolHandlers(')
+            ? Object.keys(createEnvToolHandlers({}))
+            : [])
+        .concat(toolRegistryBlock.includes('createTodoToolHandlers(')
+            ? Object.keys(createTodoToolHandlers({}))
+            : [])
         .concat(toolRegistryBlock.includes('createReminderToolHandlers(')
             ? Object.keys(createReminderToolHandlers({
                 aiNowId: () => '',
@@ -411,6 +423,10 @@ test('执行分支不得读取未声明的参数', () => {
     // （AGENTS.md 的 AP-15 前置③：BUNDLE_SOURCES 补齐，否则独立 bundle 不参与参数校验）
     const BUNDLE_SOURCES = [
         {file: 'ai/tools/bundles/read-bundle.ts', keys: ['list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob']},
+        // T1：认知索引 / 环境变量 / 待办。handler 签名同 read-bundle，input 字段对账直接复用。
+        {file: 'ai/tools/bundles/cognition-bundle.ts', keys: ['cognition_read', 'cognition_edit', 'cognition_status']},
+        {file: 'ai/tools/bundles/env-bundle.ts', keys: ['env_list', 'env_create']},
+        {file: 'ai/tools/bundles/todo-bundle.ts', keys: ['todo_write']},
         // AP-15b：记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族。handler 签名同 read-bundle
         // （`name: async (input: any, ctx: any) => {`），故同一套 input 字段对账可直接复用。
         {
