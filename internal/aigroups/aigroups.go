@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"datalens/internal/appdata"
 	"datalens/internal/atomfile"
 	"datalens/internal/sessionlock"
 	"datalens/internal/sessionstore"
@@ -33,9 +34,6 @@ const (
 	privateReadLimit = 64 << 20
 )
 
-// AppDataDir 宿主注入应用数据目录（根壳 groupstore_app.go 的 init 接线）。
-var AppDataDir func() string
-
 // Store 群聊存储：共享对话委托 sessionstore.Store，私有日志由本包实现。
 type Store struct {
 	sessions *sessionstore.Store
@@ -47,12 +45,13 @@ func New(root string) *Store {
 	return &Store{sessions: sessionstore.New(root), root: root}
 }
 
-// Default 按宿主注入的应用数据目录建 Store；未注入时返回错误。
+// Default 按应用数据目录建 Store。2026-12-01 起直接取 appdata.Root()，不再由宿主注入。
 func Default() (*Store, error) {
-	if AppDataDir == nil || AppDataDir() == "" {
+	root := appdata.Root()
+	if root == "" {
 		return nil, fmt.Errorf("应用数据目录不可用")
 	}
-	return New(filepath.Join(AppDataDir(), RootDirName)), nil
+	return New(filepath.Join(root, RootDirName)), nil
 }
 
 // ValidGroupID / ValidAgentID 沿用会话 ID 规则（非空、≤128、仅 [A-Za-z0-9._-]、

@@ -153,7 +153,6 @@ func init() {
 	// 群聊不进会话搜索索引（§16.8）、无派生索引钩子——共享对话 JSONL 是唯一真源；
 	// 绑定方法由 App 匿名嵌入 *aigroups.GroupStore 提升（app_core.go）。
 	aigroups.OwnerForCall = callerWindowName
-	aigroups.AppDataDir = appDataRoot
 
 	// ---- 系统通知（internal/notify）----
 	// 2026-12-01 补：此前只注入了 OnToastActivation（startup），Logf 漏了，
@@ -182,7 +181,6 @@ func init() {
 	// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），
 	// 这里只注入它们需要的应用数据目录、日志与窗口归属。
 	memo.SetDeps(memo.Deps{AppDataDir: appDataRoot, OwnerForCall: callerWindowName})
-	activity.AppDataDir = appDataRoot
 	activity.Logf = writeAppLog
 	usagestats.Logf = writeAppLog
 
@@ -205,7 +203,6 @@ func init() {
 	// ---- 补丁库（internal/patch）----
 	// 绑定方法随 Service 嵌入 App（见 app_core.go 别名），这里只注入补丁库的
 	// appdata 兜底目录与诊断日志（引擎不 import main）。
-	patch.AppDataDir = appDataRoot
 	patch.Logf = writeAppLog
 
 	// ---- 插件（internal/plugins）----
@@ -213,8 +210,6 @@ func init() {
 	// 窄接口（pluginsConfigStore），引擎不 import 本包的 appconfig。
 
 	// ---- 开发者工具的宿主注入 ----
-	envvars.AppDataDir = appDataRoot
-	dbclient.AppDataDir = appDataRoot
 	dbclient.Logf = writeAppLog
 	// 目录结构导出的保存对话框与写盘是宿主动作（引擎不碰 Wails 与 App）：
 	// 对话框走 wailsApp（App 零值也能用，只要 wailsApp 已创建）；写盘走 fileio。

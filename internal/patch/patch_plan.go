@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"datalens/internal/appdata"
 	"datalens/internal/chardec"
 )
 
@@ -517,8 +518,7 @@ type PatchPlanOptions struct {
 // 宿主注入：应用数据目录与诊断日志由 main 包 init 注入（patch_app.go），
 // 包内默认 nil 安全——CLI/测试环境不注入时走各自的安全分支。
 var (
-	AppDataDir func() string
-	Logf       func(level, format string, args ...any)
+	Logf func(level, format string, args ...any)
 	// OnWriteBackup 两阶段写入备份点的持久化钩子（wipe-guard 写前快照，方案 §4.2）：
 	// 撤销用的字节快照已经读进内存，宿主顺手把它存进可跨会话恢复的备份库。
 	// 参数（工作区根 / 相对路径 / 绝对路径 / 原字节）；nil 安全（CLI/测试环境）。
@@ -536,10 +536,8 @@ func PatchStoreRoot(root string) string {
 	if root != "" {
 		return filepath.Join(root, ".cadt", "patches")
 	}
-	if AppDataDir != nil {
-		if base := AppDataDir(); base != "" {
-			return filepath.Join(base, "patches")
-		}
+	if base := appdata.Root(); base != "" {
+		return filepath.Join(base, "patches")
 	}
 	return ""
 }

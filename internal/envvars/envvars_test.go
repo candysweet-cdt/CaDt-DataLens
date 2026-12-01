@@ -1,6 +1,7 @@
 package envvars
 
 import (
+	"datalens/internal/appdata"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,12 +9,11 @@ import (
 	"testing"
 )
 
+// envTestApp 把应用数据根指到临时目录（改 %AppData%）。
+// 2026-12-01 起不再有 AppDataDir 钩子可改。
 func envTestApp(t *testing.T) {
 	t.Helper()
-	dir := t.TempDir()
-	old := AppDataDir
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { AppDataDir = old })
+	t.Setenv("AppData", t.TempDir())
 }
 
 func TestEnvVarsCRUDRoundtrip(t *testing.T) {
@@ -132,7 +132,7 @@ func TestMergeEnvAppendsEnabledOnly(t *testing.T) {
 
 func TestEnvVarsCorruptFileFallback(t *testing.T) {
 	envTestApp(t)
-	if err := os.MkdirAll(AppDataDir(), 0o755); err != nil {
+	if err := os.MkdirAll(appdata.Root(), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(Path(), []byte("{ not json"), 0o600); err != nil {

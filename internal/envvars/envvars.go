@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"datalens/internal/appdata"
 )
 
 const (
@@ -56,15 +58,9 @@ type EnvVarInput struct {
 	Enabled     bool   `json:"enabled"`
 }
 
-// AppDataDir 宿主注入：应用数据根目录（main/appdata.go 的 appDataRoot）。
-var AppDataDir func() string
-
 // Path 返回环境变量配置文件路径。
 func Path() string {
-	if AppDataDir == nil {
-		return ""
-	}
-	root := AppDataDir()
+	root := appdata.Root()
 	if root == "" {
 		return ""
 	}

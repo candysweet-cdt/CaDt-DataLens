@@ -40,8 +40,6 @@ const (
 
 // 宿主注入钩子（根壳 dbclient_app.go 的 init 里赋值；测试里换成临时目录）。
 var (
-	// AppDataDir 应用数据根目录（internal/appdata.Root()）；为空时连接配置不可用。
-	AppDataDir func() string
 	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
 	Logf func(level, format string, args ...any)
 )

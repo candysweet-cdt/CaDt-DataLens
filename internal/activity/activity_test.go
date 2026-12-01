@@ -9,16 +9,16 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"datalens/internal/appdata"
 )
 
-// withTempDataDir 把包的 AppDataDir 钩子指向临时目录，测试结束恢复。
+// withTempDataDir 把应用数据根指到临时目录（改 %AppData%，appdata.Root() 自然落进去）。
+// 2026-12-01 起不再有 AppDataDir 钩子可改。
 func withTempDataDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	old := AppDataDir
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { AppDataDir = old })
-	return dir
+	t.Setenv("AppData", t.TempDir())
+	return appdata.Root()
 }
 
 func activityTestEntry(ts int64, actor, action, target string) activityEntry {
@@ -72,7 +72,7 @@ func TestNormalizeActivityEntryDetailMustBeObject(t *testing.T) {
 }
 
 func TestNormalizeActivityEntrySizeCap(t *testing.T) {
-	big := strings.Repeat("字", 20 << 10) // 20KB 中文，UTF-8 下远超 8KB
+	big := strings.Repeat("字", 20<<10) // 20KB 中文，UTF-8 下远超 8KB
 	entry, ok := normalizeActivityEntry(activityEntry{
 		TS: 1, Actor: "user", Action: "file.save",
 		Target: "a.json", Detail: json.RawMessage(fmt.Sprintf(`{"text":%q}`, big)),

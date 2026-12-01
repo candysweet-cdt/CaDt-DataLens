@@ -25,7 +25,6 @@ import (
 	"datalens/internal/cognition"
 	"datalens/internal/dbclient"
 	"datalens/internal/desktopmcp"
-	"datalens/internal/envvars"
 	"datalens/internal/gitinfo"
 	"datalens/internal/mcpsamples"
 	"datalens/internal/notify"
@@ -48,24 +47,19 @@ type wiringProbe struct {
 
 // initProbes 是 init 阶段必须接上的宿主注入。
 var initProbes = []wiringProbe{
-	{"activity.AppDataDir", func() bool { return activity.AppDataDir != nil }},
 	{"activity.Logf", func() bool { return activity.Logf != nil }},
-	{"aigroups.AppDataDir", func() bool { return aigroups.AppDataDir != nil }},
 	{"aigroups.OwnerForCall", func() bool { return aigroups.OwnerForCall != nil }},
 	{"aischedule.Logf", func() bool { return aischedule.Logf != nil }},
 	{"browser.FindParent", func() bool { return browser.FindParent != nil }},
 	{"browser.Logf", func() bool { return browser.Logf != nil }},
 	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
 	{"cognition.OwnerForCall", func() bool { return cognition.OwnerForCall != nil }},
-	{"dbclient.AppDataDir", func() bool { return dbclient.AppDataDir != nil }},
 	{"dbclient.Logf", func() bool { return dbclient.Logf != nil }},
 	{"desktopmcp.Emit", func() bool { return desktopmcp.Emit != nil }},
 	{"desktopmcp.Logf", func() bool { return desktopmcp.Logf != nil }},
-	{"envvars.AppDataDir", func() bool { return envvars.AppDataDir != nil }},
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
 	{"mcpsamples.Version", func() bool { return mcpsamples.Version != "" }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
-	{"patch.AppDataDir", func() bool { return patch.AppDataDir != nil }},
 	{"patch.Logf", func() bool { return patch.Logf != nil }},
 	{"reading.DebugEnabled", func() bool { return reading.DebugEnabled != nil }},
 	{"reading.Logf", func() bool { return reading.Logf != nil }},

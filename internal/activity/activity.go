@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"datalens/internal/appdata"
 	"datalens/internal/atomfile"
 	"datalens/internal/sessionlock"
 )
@@ -80,18 +81,19 @@ type activityReadResult struct {
 	Files     []string        `json:"files"`
 }
 
-// AppDataDir 宿主注入：应用数据根目录（main/appdata.go 的 appDataRoot）。
-var AppDataDir func() string
-
 // Logf 宿主注入：诊断日志（main/logging.go 的 writeAppLog）。
 var Logf func(level, format string, args ...any)
 
-// Dir 返回操作记录目录；未注入应用数据目录时为空串。
+// Dir 返回操作记录目录；应用数据目录不可用时为空串。
+//
+// 2026-12-01 起直接取 appdata.Root()，不再由宿主注入：它是「OS 配置目录 + 固定产品名」
+// 的纯函数，一个进程只有一个正确答案；测试用 t.Setenv("AppData", …) 照样隔离。
 func Dir() string {
-	if AppDataDir == nil {
+	root := appdata.Root()
+	if root == "" {
 		return ""
 	}
-	return filepath.Join(AppDataDir(), activityDirName)
+	return filepath.Join(root, activityDirName)
 }
 
 func validActivityActor(actor string) bool {

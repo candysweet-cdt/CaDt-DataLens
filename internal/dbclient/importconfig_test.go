@@ -6,6 +6,7 @@ package dbclient
 // ③ 新增条目一律只读（文件里的 allowEdit 不采信）；④ 不写凭据文件、不污染已有连接。
 
 import (
+	"datalens/internal/appdata"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -110,7 +111,7 @@ func TestImportConnectionsFile(t *testing.T) {
 	if err != nil || len(list) != 4 {
 		t.Fatalf("连接表应有 4 条：%+v, %v", list, err)
 	}
-	credPath := filepath.Join(AppDataDir(), credentialsFileName)
+	credPath := filepath.Join(appdata.Root(), credentialsFileName)
 	before, err := os.ReadFile(credPath)
 	if err != nil {
 		t.Fatalf("预置连接应已生成凭据文件：%v", err)

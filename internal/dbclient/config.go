@@ -12,6 +12,7 @@ package dbclient
 
 import (
 	"context"
+	"datalens/internal/appdata"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,10 +149,7 @@ func compositeKey(cfg ConnectionConfig) string {
 }
 
 func configPaths() (string, string, error) {
-	if AppDataDir == nil {
-		return "", "", errors.New("应用数据目录不可用")
-	}
-	root := AppDataDir()
+	root := appdata.Root()
 	if root == "" {
 		return "", "", errors.New("应用数据目录不可用")
 	}

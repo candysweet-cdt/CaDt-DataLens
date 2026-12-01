@@ -3,16 +3,22 @@ package dbclient
 // config_test.go：连接配置与凭据的读写、校验与删除（AppDataDir 换成临时目录）。
 
 import (
+	"os"
 	"testing"
+
+	"datalens/internal/appdata"
 )
 
+// withTempAppData 把应用数据根指到临时目录（改 %AppData%）。
+// 2026-12-01 起不再有 AppDataDir 钩子可改。
 func withTempAppData(t *testing.T) {
 	t.Helper()
-	// t.TempDir() 每次调用都会新建子目录（001/002…），必须先取一次再闭包返回
-	dir := t.TempDir()
-	old := AppDataDir
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { AppDataDir = old })
+	t.Setenv("AppData", t.TempDir())
+	// appdata.Root() 是 <AppData>/CandySweet/CaDt-DataLens，叶子目录要自己建
+	// （真实启动由 main 的 ensureAppDataDir 负责）。
+	if err := os.MkdirAll(appdata.Root(), 0o755); err != nil {
+		t.Fatalf("建临时应用数据目录失败：%v", err)
+	}
 }
 
 func validMySQLConfig(name string) ConnectionConfig {

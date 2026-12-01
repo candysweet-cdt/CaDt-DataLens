@@ -10,10 +10,7 @@ import (
 )
 
 func TestGroupLeaseOwners(t *testing.T) {
-	base := t.TempDir()
-	oldDir := AppDataDir
-	AppDataDir = func() string { return base }
-	defer func() { AppDataDir = oldDir }()
+	t.Setenv("AppData", t.TempDir())
 	st := New(t.TempDir())
 	g := &GroupStore{}
 
