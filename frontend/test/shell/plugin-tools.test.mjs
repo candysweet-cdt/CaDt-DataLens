@@ -274,10 +274,12 @@ test('longRunning：默认 false 且走默认超时；声明后 timeoutMs 归零
 });
 
 test('长任务接线（源码守卫）：执行端不套超时 + 注入 taskDone 投递通道', () => {
-    const panel = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    assert.match(panel, /if \(tool\.longRunning\) \{/, '长任务走单独分支，不套 Promise.race');
-    assert.match(panel, /taskDone: tool\.longRunning \?/, 'taskDone 只给长任务工具');
-    assert.match(panel, /function notifyPluginTaskDone/, '完成通知应走会话信箱投递');
-    assert.match(panel, /deliverAgentNotice\(session, \{[\s\S]{0,200}kind: 'plugin-task'/,
+    // 执行端已随 AP-16c 迁到 tools/ai-external-tool-exec.ts：断言关心「长任务不套超时、
+    // taskDone 只给长任务、完成通知走信箱」这三点在不在，不关心写在哪个文件。
+    const exec = readFileSync(new URL('../../src/ai/tools/ai-external-tool-exec.ts', import.meta.url), 'utf8');
+    assert.match(exec, /if \(tool\.longRunning\) \{/, '长任务走单独分支，不套 Promise.race');
+    assert.match(exec, /taskDone: tool\.longRunning \?/, 'taskDone 只给长任务工具');
+    assert.match(exec, /function notifyPluginTaskDone/, '完成通知应走会话信箱投递');
+    assert.match(exec, /deliverAgentNotice\(session, \{[\s\S]{0,200}kind: 'plugin-task'/,
         '长任务完成复用计时器/生成任务同一份投递');
 });

@@ -21,6 +21,9 @@ const htmlSrc = read('index.html');
 const uiSrc = read('src/settings/settings-ui.ts');
 const pluginsPaneSrc = read('src/settings/settings-pane-plugins.ts');
 const panelSrc = read('src/ai/ai-panel.js');
+// 插件工具的执行端已随 AP-16c 迁到 tools/ai-external-tool-exec.ts（2026-12）：
+// 「未授权或当前档位不可用」这条用户可见文案跟过去了。
+const pluginExecSrc = read('src/ai/tools/ai-external-tool-exec.ts');
 const pluginsSrc = read('src/plugin/plugins.ts');
 
 // 抽出 settings-pane[data-pane=...] 的内容片段（到下一个 settings-pane 为止）。
@@ -92,5 +95,6 @@ test('插件工具页：全选启用 / 全部取消 批量按钮与接线齐备'
 test('用户可见文案统一指向「安全与权限 → 插件工具」', () => {
     assert.ok(!/设置 → AI → 权限 → 插件工具/.test(panelSrc), 'ai-panel.js 错误提示不应再指旧路径');
     assert.ok(!/设置 → AI → 权限 → 插件工具/.test(pluginsSrc), 'plugins.js 注释不应再指旧路径');
-    assert.ok(/安全与权限 → 插件工具/.test(panelSrc), 'ai-panel.js 错误提示须指向新路径');
+    assert.ok(!/设置 → AI → 权限 → 插件工具/.test(pluginExecSrc), '执行端错误提示不应再指旧路径');
+    assert.ok(/安全与权限 → 插件工具/.test(pluginExecSrc), '执行端错误提示须指向新路径');
 });

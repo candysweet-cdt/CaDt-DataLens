@@ -1,0 +1,342 @@
+// ai-external-tool-exec.ts：MCP / 插件工具 / 外部能力来源的**审批与执行链**
+// （AP-16c 自 ai-panel.js 抽出，258 行）。
+//
+// 为什么整段搬：这八个函数互相咬合，完整描述同一件事——「外部工具怎么被审批、怎么被执行」。
+// 它们原先藏在 `session_history` 这个分节名下（只有 8 行真是 session_history），
+// 任何人想改 MCP 审批都找不到。搬完之后「改审批语义要动哪几处」打开一个文件就能看全。
+//
+// 三条**改动时必须逐字保留**的不变量（都有事故/审查背景）：
+//   ① 桌面闸在审批链**之前**：未启用时连审批卡都不该弹（2026-11-21 审查 P1-1——
+//      能力路由曾绕过派发闸直达审批链）。收口放在 invokeMcpToolWithApproval 开头，
+//      executeMcpTool 与 invokeExternalMcp 两个调用方共用这一处。
+//   ② 插件工具「下发时过滤 + 执行前重判」双闸：档位可能回合中途变、插件可能被卸载、
+//      授权也可能被用户改动，执行前重判是最后一道闸。
+//   ③ longRunning 插件工具**不套超时**：超时只丢结果、不中断插件（插件可能在做
+//      不可中断的外部调用），跑满上限时副作用已经发生而结果被静默扔掉，比超时本身更危险。
+//
+// 状态边界（arch-policy R7）：模块零写宿主闭包状态。唯一看起来像"写"的是
+// ctx/session 上的字段（工具语义，参数对象），以及经 deps.mcpLogActivity / deps.logPermission
+// 落留痕——那两条都在宿主侧实现，模块不碰留痕容器本身。
+
+import {matchCommandRule} from '../security/ai-command-rules.ts';
+import {decidePermission} from '../security/ai-permissions.ts';
+import {isDesktopToolName} from './ai-desktop-control.ts';
+import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/plugin-ctx.ts';
+
+export type ExternalToolExecDeps = {
+    /** 当前会话权限档。 */
+    currentScopeOf: (session: any) => any;
+    /** 项目权限规则（带缓存，false = 不强制重读）。 */
+    ensureProjectRules: (force: boolean) => Promise<any>;
+    /** 会话级命令规则表（命令族 / 精确匹配的来源）。 */
+    commandRulesFor: (session: any) => any;
+    /** 审批判定落留痕（allow/deny 才写活动日志，ask 只是弹窗）。rule 可能为空（无规则命中）。 */
+    logPermission: (kind: string, subject: string, decision: string, source: string, rule: string | undefined, extra?: any) => void;
+    /** 桌面控制模块（会话级启用 / 控制模式状态）。 */
+    desktopMod: any;
+    /** 命令审批卡（MCP / 插件 / 外部上传共用）。 */
+    requestCommandApproval: (session: any, toolMessage: any, info: any) => Promise<any>;
+    /** MCP 模块（routeInfo / callTool）。 */
+    mcpMod: any;
+    /** MCP 调用留痕（只记结构不记值）。 */
+    mcpLogActivity: (route: any, name: string, input: any, status: string, ms: number) => void;
+    /** 插件工具模块；未装插件时为空。 */
+    pluginToolsMod: any;
+    /** 插件工具授权表（按插件 id 读配置）。 */
+    pluginToolAuth: () => any;
+    /** 会话信箱投递（插件长任务完成）。 */
+    deliverAgentNotice: (session: any, notice: any) => any;
+    /** 会话根（插件工具读 workspace 必须拿到派活时那个仓库）。 */
+    sessionScopeRoot: (session: any) => string;
+    /** 外部工具配置（能力来源绑定表；活引用，用户改了立刻生效）。 */
+    externalToolsConfig: () => any;
+    /** 当前可用的 MCP 工具名（绑定校验）。 */
+    externalMcpToolNames: () => string[];
+    /** 服务提供商主机名（上传审批的对象）。 */
+    externalProviderHost: () => string;
+    /** 路径归一成「命令规则用的 key」。 */
+    aiPathKey: (path: string) => string;
+};
+
+/**
+ * deps：权限判定、审批卡、MCP / 插件模块与留痕。模块内零写宿主状态。
+ */
+export function createExternalToolExec(deps: ExternalToolExecDeps) {
+    const {
+        currentScopeOf, ensureProjectRules, commandRulesFor, logPermission, desktopMod,
+        requestCommandApproval, mcpMod, mcpLogActivity, pluginToolsMod, pluginToolAuth,
+        deliverAgentNotice, sessionScopeRoot, externalToolsConfig, externalMcpToolNames,
+        externalProviderHost, aiPathKey,
+    } = deps;
+
+    // 桌面工具派发闸：未启用 → 硬拒绝（提示可申请）；已启用但未进入控制模式 → 提示先进入。
+    // 闸在审批链之前：未授权时连审批卡都不该弹。收口在 invokeMcpToolWithApproval 开头
+    // （executeMcpTool 与能力来源绑定两个调用方共用），这里只是函数定义。
+    function desktopDispatchGate(name: string, session: any) {
+        if (!isDesktopToolName(name)) return null;
+        if (!desktopMod.enabledOn(session)) {
+            return '桌面控制未开启：请用户在权限面板打开「桌面控制」，'
+                + '或用 app_control 的 request_desktop_control 向用户申请（需要用户在审批卡上批准）。';
+        }
+        if (!desktopMod.activeOn(session)) {
+            return '桌面工具 ' + name + ' 需要先进入控制模式：调用 windows_control_mode（action=enter），'
+                + '下一轮请求即可调用；任务结束记得 action=exit 交还控制权。';
+        }
+        return null;
+    }
+
+    async function invokeMcpToolWithApproval(name: string, input: any, ctx: any, approvalText?: string) {
+        const session = ctx && ctx.session;
+        // 桌面闸先行（收口在此：executeMcpTool 主路径与 invokeExternalMcp 能力来源绑定两个
+        // 调用方共用，2026-11-21 审查 P1-1——能力路由曾绕过派发闸直达审批链）；denied 形状
+        // 让能力来源路由「不回退、直接作答」，与用户拒绝同车道
+        const gate = desktopDispatchGate(name, session);
+        if (gate) return {ok: false, denied: true, message: gate};
+        const scope = currentScopeOf(session);
+        const rules = await ensureProjectRules(false);
+        const decision = decidePermission({
+            scope,
+            kind: 'write',
+            rules,
+            subject: name,
+            // 桌面控制：会话级启用 + 已进入控制模式时免逐次审批（授权那一步已经过危险审批卡 /
+            // 二次确认），项目规则 deny 优先不变（decidePermission 里 deny 先于 sessionAllow 判定）
+            sessionAllow: !!(session && (matchCommandRule(commandRulesFor(session), name, 'MCP 工具')
+                || (isDesktopToolName(name) && desktopMod.enabledOn(session) && desktopMod.activeOn(session)))),
+        });
+        logPermission('write', name, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            return {ok: false, denied: true, message: '项目权限规则禁止调用：' + name + '（规则 ' + decision.rule + '）'};
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx.toolMessage) throw new Error('MCP 工具缺少会话上下文，无法请求审批');
+            const argsPreview = JSON.stringify(input || {}).slice(0, 2048);
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: approvalText || (name + (argsPreview === '{}' ? '' : ' ' + argsPreview)),
+                cwd: 'MCP 工具',
+                tool: 'run_command',
+            });
+            if (!answer.approved) {
+                return {
+                    ok: false,
+                    denied: true,
+                    message: answer.cancelled
+                        ? '用户已停止生成，未调用 MCP 工具。'
+                        : '用户未允许调用：' + name,
+                };
+            }
+        }
+        const startedAt = Date.now();
+        const route = mcpMod.routeInfo(name);
+        try {
+            const text = await mcpMod.callTool(name, input);
+            mcpLogActivity(route, name, input, 'ok', Date.now() - startedAt);
+            return {ok: true, text};
+        } catch (e) {
+            mcpLogActivity(route, name, input, 'error', Date.now() - startedAt);
+            throw e;
+        }
+    }
+
+    async function executeMcpTool(name: string, input: any, ctx: any) {
+        const result = await invokeMcpToolWithApproval(name, input, ctx);
+        return result.ok ? result.text : result.message;
+    }
+
+    // 插件 AI 工具：审批口径与 MCP 完全对齐（kind:'write' + 同一张审批卡），
+    // 区别只有「执行体在插件侧」与「超时保护」。安全模型见 plugin-tool-security.md。
+    async function executePluginTool(name: string, input: any, ctx: any) {
+        const tool = pluginToolsMod ? pluginToolsMod.getPluginTool(name) : null;
+        if (!tool) throw new Error('插件工具不存在或插件已卸载：' + name);
+        const session = ctx && ctx.session;
+        const scope = currentScopeOf(session);
+        // 下发时已按授权过滤，这里再判一次：档位可能在回合中途变化、插件可能被卸载、
+        // 授权也可能被用户改动——执行前重判是最后一道闸。
+        if (!pluginToolsMod.toolIsAvailable(tool, pluginToolAuth(), scope, !!(session && session.planMode))) {
+            throw new Error('插件工具未授权或当前档位不可用：' + name + '（设置 → 安全与权限 → 插件工具）');
+        }
+        const rules = await ensureProjectRules(false);
+        const decision = decidePermission({
+            scope,
+            kind: 'write',
+            rules,
+            subject: name,
+            sessionAllow: !!(session && matchCommandRule(commandRulesFor(session), name, '插件工具')),
+        });
+        logPermission('write', name, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            throw new Error('项目权限规则禁止调用：' + name + '（规则 ' + decision.rule + '）');
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx.toolMessage) throw new Error('插件工具缺少会话上下文，无法请求审批');
+            const argsPreview = JSON.stringify(input || {}).slice(0, 2048);
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '插件「' + tool.pluginName + '」· ' + tool.name
+                    + (argsPreview === '{}' ? '' : ' ' + argsPreview),
+                cwd: '插件工具 · ' + tool.pluginId,
+                tool: 'plugin_tool',
+            });
+            if (!answer.approved) {
+                throw new Error(answer.cancelled
+                    ? '用户已停止生成，未调用插件工具。'
+                    : '用户未允许调用插件工具：' + name);
+            }
+        }
+        // 超时保护：插件可能卡在外部请求上。超时只丢弃结果、不强制中断插件侧逻辑
+        //（插件可能在做不可中断的外部调用），与设计稿 D7 一致。
+        //
+        // 长任务（2026-11-29）：声明 longRunning 的工具**不套超时**——正因为「超时只丢结果、
+        // 不中断插件」，跑满上限时副作用已经发生而结果被静默扔掉，比超时本身更危险。
+        // 这类工具立刻返回任务句柄文本，完成后经 ctx.taskDone 投回会话（见 notifyPluginTaskDone）。
+        const pluginCtx = withCtx(pluginCtxBase({
+            pluginId: tool.pluginId,
+            pluginName: tool.pluginName,
+            // 与会话同源（同 AIContext 的 workspace）：插件工具读 workspace 拿到的
+            // 必须是它被派活时所在的那个仓库，而不是窗口根。
+            workspace: sessionScopeRoot(session) || '',
+            sessionId: session && session.id ? session.id : '',
+            origin: PLUGIN_CTX_ORIGINS.tool,
+        }), {
+            scope,
+            signal: ctx && ctx.signal,
+            // 只有长任务工具拿得到：普通工具给 undefined，避免「以为提示发出去了」。
+            taskDone: tool.longRunning ? (text: any) => notifyPluginTaskDone(tool, session, text) : undefined,
+        });
+        if (tool.longRunning) {
+            return formatPluginToolResult(await tool.execute(input, pluginCtx));
+        }
+        let timer: any = 0;
+        try {
+            const timeout = new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(
+                    '插件工具超时（' + Math.round(tool.timeoutMs / 1000) + ' 秒）：' + name)), tool.timeoutMs);
+            });
+            const result = await Promise.race([
+                Promise.resolve(tool.execute(input, pluginCtx)),
+                timeout,
+            ]);
+            return formatPluginToolResult(result);
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
+    // 插件长任务完成：走与计时器到点 / 生成任务完成同一份会话信箱投递（忙则排到下一轮
+    // 边界、闲则唤醒一轮），这样模型能在后续回合看到结果而不是干等或轮询。
+    function notifyPluginTaskDone(tool: any, session: any, text: any) {
+        if (!session) return false;
+        const body = String(text == null ? '' : text).trim() || '（无输出）';
+        const receipt = deliverAgentNotice(session, {
+            kind: 'plugin-task',
+            label: '插件任务 · ' + tool.name,
+            content: '[' + tool.pluginName + ' · ' + tool.name + ' 已完成]\n' + body,
+        });
+        return !!(receipt && receipt.ok);
+    }
+
+    // 插件工具返回值归一：string 直通；{text} 取正文；其余尽力序列化。
+    // images 暂不注入对话（需走 read_image 的附件通道），仅在正文里如实说明。
+    function formatPluginToolResult(result: any) {
+        if (result == null) return '（插件工具无输出）';
+        if (typeof result === 'string') return result;
+        if (typeof result === 'object' && typeof result.text === 'string') {
+            const hasImages = Array.isArray(result.images) && result.images.length > 0;
+            return hasImages
+                ? result.text + '\n\n（该工具还返回了 ' + result.images.length + ' 张图片，当前版本未注入对话）'
+                : result.text;
+        }
+        try {
+            return JSON.stringify(result);
+        } catch (e) {
+            return String(result);
+        }
+    }
+
+    // 能力来源=MCP：调用户绑定的 MCP 公开工具；调用前校验绑定仍在快照里。
+    async function invokeExternalMcp(capability: string, input: any, ctx: any) {
+        const binding = String((externalToolsConfig().mcpBindings || {})[capability] || '');
+        if (!binding) throw new Error('未绑定 MCP 工具（应用页面 → 外部工具）');
+        if (!externalMcpToolNames().includes(binding)) {
+            throw new Error('绑定的 MCP 工具不可用：' + binding + '（服务器被禁用 / 删除，或工具未勾选）');
+        }
+        return await invokeMcpToolWithApproval(binding, input, ctx,
+            'MCP 能力来源 · ' + capability + ' → ' + binding);
+    }
+
+    // 服务提供商上传审批（OCR / ASR）：kind:'web' 沿用域名规则；默认放行，项目规则可 ask / deny。
+    async function approveExternalProviderUpload(toolName: string, ctx: any, command: string) {
+        const session = ctx && ctx.session;
+        const host = externalProviderHost();
+        const rules = await ensureProjectRules(false);
+        const sessionRule = session
+            ? matchCommandRule(commandRulesFor(session), host, aiPathKey('网络请求'))
+            : null;
+        const decision = decidePermission({
+            scope: currentScopeOf(session),
+            kind: 'web',
+            rules,
+            subject: host,
+            sessionAllow: !!sessionRule,
+        });
+        logPermission('web', host, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            throw new Error('项目权限规则禁止上传到外部服务：' + host + '（规则 ' + decision.rule + '）');
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx || !ctx.toolMessage) throw new Error('外部工具缺少会话上下文，无法请求审批');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: command,
+                cwd: '外部服务上传 · ' + host,
+                tool: toolName,
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，未上传。' : '用户未允许上传到外部服务：' + host;
+            }
+        }
+        return '';
+    }
+
+    // TTS 产物写工作区：审批按写工具档（read/edit 弹卡、auto/full 直发），与生图同口径。
+    async function approveExternalWrite(toolName: string, ctx: any, command: string) {
+        const session = ctx && ctx.session;
+        const rules = await ensureProjectRules(false);
+        const sessionRule = session
+            ? matchCommandRule(commandRulesFor(session), toolName, aiPathKey('生成请求'))
+            : null;
+        const decision = decidePermission({
+            scope: currentScopeOf(session),
+            kind: 'write',
+            rules,
+            subject: toolName,
+            sessionAllow: !!sessionRule,
+        });
+        logPermission('write', toolName, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            throw new Error('项目权限规则禁止语音合成（规则 ' + decision.rule + '）');
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx || !ctx.toolMessage) throw new Error('语音合成缺少会话上下文');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: command,
+                cwd: '生成请求',
+                tool: toolName,
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，未执行。' : '用户未允许语音合成。';
+            }
+        }
+        return '';
+    }
+
+    return {
+        desktopDispatchGate,
+        invokeMcpToolWithApproval,
+        executeMcpTool,
+        executePluginTool,
+        notifyPluginTaskDone,
+        formatPluginToolResult,
+        invokeExternalMcp,
+        approveExternalProviderUpload,
+        approveExternalWrite,
+    };
+}

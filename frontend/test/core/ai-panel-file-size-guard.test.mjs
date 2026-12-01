@@ -162,7 +162,15 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       tools/bundles/browser-bundle.ts 的 deps 来源，搬走后那条依赖链从「闭包」
 //       变成「模块导出 + 薄转发」。审批语义（read=deny / edit+auto=ask / full=allow、
 //       同 origin 记住、输入不回显）逐字保留。
-const PANEL_BASELINE_LINES = 20404;
+//       20404 → 20172（2026-12，AP-16c）：MCP / 插件工具 / 外部能力来源的审批与执行链
+//       （desktopDispatchGate / invokeMcpToolWithApproval / executeMcpTool / executePluginTool /
+//       notifyPluginTaskDone / formatPluginToolResult / invokeExternalMcp /
+//       approveExternalProviderUpload / approveExternalWrite，263 行）迁到
+//       tools/ai-external-tool-exec.ts。三段原先藏在「session_history」这个分节名下
+//       （只有 8 行真是 session_history），改 MCP 审批的人根本找不到。
+//       三条不变量逐字保留：桌面闸在审批链之前（2026-11-21 审查 P1-1）、
+//       插件工具执行前重判、longRunning 不套超时（2026-11-29）。宿主状态不变（137）。
+const PANEL_BASELINE_LINES = 20172;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
