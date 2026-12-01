@@ -33,6 +33,8 @@ import {mergeAIConfig} from './core/ai-config-merge.ts';
 import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
+import {gutterIfChanged, noteSmoothScroll, smoothScrollActive} from './chat/ai-scroll-runtime.ts';
+import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
@@ -54,7 +56,6 @@ import {
     persistBudgetText,
     SHRINK_KEEP_TOOL_RESULTS,
     SHRINK_NOTE_COOLDOWN_MS,
-    shouldInsertShrinkNote,
     slimBreakdownParts,
 } from './chat/ai-context-slim.ts';
 import {createAIContextEstimate} from './chat/ai-context-estimate.ts';
@@ -5650,18 +5651,12 @@ export function createAIPanel(options) {
     // 堆叠区 z-index 高于消息区，若铺底整块铺满就会把滚动条下半截一起盖住——看不见也拖不动。
     // 滚动条有两种形态：经典（占布局宽度，实测 >0）与 Edge Fluent 式浮层（不占宽度，实测 0），
     // 两种都得让位，所以取实测值与浮层宽度（12px）的较大者——多让出的几像素只是同色 --bg，看不出来。
-    // 值没变就不写，避免流式帧里反复触发样式重算。声明放在所有调用点之前（含顶部 syncMessagesUnderflow）
-    let lastScrollbarGutter = -1;
-    // 平滑滚动宽限期（时间戳）：动画中间帧距底很远，不能被误判成「贴底态被布局挤离底部」。
-    // 只有 scrollToBottom(true) 开启，瞬时贴底清零。
-    let smoothScrollUntil = 0;
-
+    // 值没变就不写、平滑滚动宽限期两块运行时缓存在 ai/chat/ai-scroll-runtime.ts。
     function syncScrollbarGutter() {
         if (!el.messages) return;
         const measured = Math.round(el.messages.offsetWidth - el.messages.clientWidth);
         const sbw = Math.max(12, measured);
-        if (sbw === lastScrollbarGutter) return;
-        lastScrollbarGutter = sbw;
+        if (!gutterIfChanged(sbw)) return;
         panel.style.setProperty('--ai-sbw', sbw + 'px');
     }
 
@@ -5670,7 +5665,7 @@ export function createAIPanel(options) {
         const top = Math.max(0, el.messages.scrollHeight - el.messages.clientHeight);
         // 平滑滚动的宽限期：动画中间的帧距底还很远，不能被当成「贴底态被布局挤离底部」
         // 再补一次瞬时跳底（那动画就没了）
-        smoothScrollUntil = smooth ? performance.now() + 800 : 0;
+        noteSmoothScroll(smooth ? performance.now() + 800 : 0);
         if (smooth && el.messages.scrollTo) el.messages.scrollTo({top, behavior: 'smooth'});
         else el.messages.scrollTop = top;
         stickBottom = true;
@@ -5769,15 +5764,8 @@ export function createAIPanel(options) {
 
     // ---------- 上下文估算 ----------
 
-    // 最近一次 buildApiMessages 的实时瘦身省略量（token 估算，分类记账，统计浮层展示用）。
-    // 每次组装重置——浮层打开时自己会组装一遍，读到的就是当前会话的新鲜值。
-    let lastBuildSavedTokens = null;
-    // 最近一次组装是否触发了应急收缩（≥窗口 90% 的放宽修剪）：发送点读它决定要不要
-    // 落「应急瘦身已介入」的会话留痕（只改发出内容、磁盘原样，不留痕用户无从知晓）。
-    let lastBuildShrinkPressure = false;
-    let lastBuildShrinkRatio = 0; // 触发时的估算占用（整数百分比，注记展示用）
-    // 会话 → 上次落留痕的时间（WeakMap 随会话回收；震荡去重用 shouldInsertShrinkNote）
-    const slimShrinkNoteAt = new WeakMap();
+    // 最近一次组装的省量 / 应急收缩标记 / 占用百分比与「留痕冷却」都在
+    // ai/chat/ai-build-metrics.ts（S0-5：它们描述的是同一件事——这次组装发生了什么）。
     // 最近一次 buildApiMessages 产出的「实测 usage 锚点」：最后一条带 usage 的 assistant
     // 在发送数组里的下标 + 它的用量。上下文占用 = 实测值 + 其后的增量估算（六份参照
     // harness 同口径），纯字符估算独自用会系统性偏低。
@@ -5788,9 +5776,9 @@ export function createAIPanel(options) {
         getSettings: () => settings,
         contextWindowOf,
         setAnchor: (v) => { lastBuildAnchor = v; },
-        setSavedTokens: (v) => { lastBuildSavedTokens = v; },
-        setShrinkPressure: (v) => { lastBuildShrinkPressure = v; },
-        setShrinkRatio: (v) => { lastBuildShrinkRatio = v; },
+        setSavedTokens: setBuildSavedTokens,
+        setShrinkPressure: setBuildShrinkPressure,
+        setShrinkRatio: setBuildShrinkRatio,
     });
 
     // 组装发给模型的 apiMessages：执行体拆到 chat/ai-context-estimate.js（phase4 P2），
@@ -6015,7 +6003,7 @@ export function createAIPanel(options) {
         if (el.ctxTokTools) el.ctxTokTools.textContent = '~' + aiFormatCompactTokens(toolsShown);
         if (el.ctxTokMessages) el.ctxTokMessages.textContent = '~' + aiFormatCompactTokens(messagesShown);
         if (el.ctxTokSaved) {
-            const parts = slimBreakdownParts(lastBuildSavedTokens);
+            const parts = slimBreakdownParts(lastBuildSavedTokens());
             el.ctxTokSaved.textContent = '~' + aiFormatCompactTokens(parts.reduce((sum, part) => sum + part.tokens, 0));
             if (el.ctxSavedTip) {
                 // 明细收进 ⓘ tooltip（第一行分类数字，第二行语义说明）：
@@ -12063,19 +12051,18 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         }
         // 应急收缩首次介入时落一条会话留痕：它只改「发出去的内容」、磁盘历史原样，
         // 面板占用会突然掉一大截（如 85%→64%），不留痕用户无从知晓发生了什么。
-        // 触发/解除随估算在 90% 线两侧抖动，冷却由 shouldInsertShrinkNote 去重。
+        // 触发/解除随估算在 90% 线两侧抖动，冷却由 ai-build-metrics 的 shouldMarkShrinkNote 去重。
         // 注记插在 assistant 占位之前（渲染上出现在本轮回复之前），且不进本轮请求
         // （组装对 kind=slim-note 直接跳过）。
-        if (lastBuildShrinkPressure && session && !session._loadError) {
+        if (lastBuildShrinkPressure() && session && !session._loadError) {
             const now = Date.now();
-            if (shouldInsertShrinkNote(slimShrinkNoteAt.get(session) || 0, now, SHRINK_NOTE_COOLDOWN_MS)) {
-                slimShrinkNoteAt.set(session, now);
+            if (shouldMarkShrinkNote(session, now, SHRINK_NOTE_COOLDOWN_MS)) {
                 const noteMsg = {
                     role: 'user',
                     kind: 'slim-note',
                     systemNote: true,
                     content: '上下文应急瘦身已介入：本轮请求已把历史工具结果修剪/指针化（会话历史不受影响）',
-                    slimNote: {percent: lastBuildShrinkRatio, keptToolResults: SHRINK_KEEP_TOOL_RESULTS},
+                    slimNote: {percent: lastBuildShrinkRatio(), keptToolResults: SHRINK_KEEP_TOOL_RESULTS},
                     ts: now,
                     turnStartedAt: 0,
                 };
@@ -17691,7 +17678,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 );
                 stickBottom = next.stickBottom;
                 // 平滑滚动动画期间的中间帧、以及正在观望的减小都不算「被挤离底部」
-                if (next.refollow && !observing && performance.now() > smoothScrollUntil) scrollToBottom(false);
+                if (next.refollow && !observing && !smoothScrollActive(performance.now())) scrollToBottom(false);
                 scrollLastTop = el.messages.scrollTop;
                 updateScrollButton();
                 if (el.messages.scrollTop <= 24) loadEarlierMessages();

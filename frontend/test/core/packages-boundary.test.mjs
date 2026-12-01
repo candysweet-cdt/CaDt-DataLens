@@ -63,6 +63,9 @@ const PACKAGES = [
     // S0-4：时间闸门与归档溢出提示（状态随实现迁出，提示动作仍由宿主注入）。
     {name: 'ai-throttle', files: ['ai/core/ai-throttle.ts']},
     {name: 'archive-notice', files: ['ai/session/ai-archive-notice.ts']},
+    // S0-5：面板运行时缓存（滚动槽宽/平滑期、组装产出指标与留痕冷却）。
+    {name: 'scroll-runtime', files: ['ai/chat/ai-scroll-runtime.ts']},
+    {name: 'build-metrics', files: ['ai/chat/ai-build-metrics.ts']},
     // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
     // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
     // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。
