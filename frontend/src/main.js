@@ -1,5 +1,6 @@
 import {createEditorCollapse} from './editor/editor-collapse.ts';
 import {createAiPanelHost} from './shell/ai-panel-host.ts';
+import {createAppPagesHost} from './shell/app-pages-host.ts';
 import 'katex/dist/katex.min.css';
 import {DocService} from './state/doc-service.ts';
 import {Container} from './core/container.ts';
@@ -2698,6 +2699,9 @@ function initAIPanel() {
         // 跨窗口设置同步：别的窗口改了设置（含 AI 的 cognition_toggle 审批卡）后广播全量快照，
         // 本窗口原地合并内存并重绘——否则窗口1的设置页/认知开关一直显示启动时的旧值。
         // 发出的窗口自己也收（v3 广播无定向），applyRemoteSettings 会写回同源值，幂等。
+        // 上次 settings-changed 处理时的权威开关值（null=尚未收到过事件）。
+        // 本地开关先改 settings 再广播，处理器里 settings 已是新值，故必须以独立基线比对 payload。
+        let lastCog = null;
         appEvents.onApp('settings-changed', (payload) => {
             const values = payload && payload.values;
             if (!values) return;
@@ -3078,63 +3082,13 @@ const activityPane = createActivityPane({
     },
 });
 const {renderActivityPane} = activityPane;
-// 补丁库（应用页面，perWorkspace）：最近补丁列表 + 删除（Go 侧 PatchDelete 负责回收文件与摘索引）。
-//
-// 工厂函数而不是实例：应用页面按工作区**可以开多份**（一个标签一个仓库），而页面模块内部
-// 有一批模块级状态（els / allPatches / patchFilter / mountedRoot）。共用一个实例的话，
-// 第二个标签 mount 会把第一个的 els 覆盖掉——两个标签互相踩，A 标签显示 B 的仓库内容。
-// 所以每个标签 mount 时新建一个实例，mounter 里调用。
-function makePatchesPane(workspaceRoot) {
-    return createSettingsPanePatches({
-        get backend() { return backend; },
-        get flash() { return flash; },
-        get openConfirmDialog() { return openConfirmDialog; },
-        // 绑定的根优先：该标签页看哪个仓库由它决定，不随「当前根」漂移
-        get root() { return String(workspaceRoot || '') || currentRoot() || ''; },
-        // 点补丁行「打开视图」：.patch 文件走 openPath 会由 patch-view 接管（含预检/应用/撤销）
-        get openPatchFile() { return (path) => openPath(path); },
-    });
-}
-// 设置 → 存储与清理：条目与删除都在 Go 侧，这里给的是位置（工作区根）与确认/回执通道。
-const settingsPaneStorage = createSettingsPaneStorage({
-    get backend() { return backend; },
-    get flash() { return flash; },
-    get openConfirmDialog() { return openConfirmDialog; },
-    get root() { return currentRoot() || ''; },
-    get settings() { return settings; },
-    get applySettings() { return applySettings; },
-    get enhanceSetSelects() { return settingsUI.enhanceSetSelects; },
-});
-
 // 设置 → AI → 使用统计：只查 Go 派生库；刷新按钮触发增量回填
-mountOrchestrationSettings(document.getElementById('settings-orchestration-root'), {
-    getSettings: () => settings, applySettings: (...args) => applySettings(...args)});
-
 const settingsPaneUsageStats = createSettingsPaneUsageStats({
     get backend() { return backend; },
     get flash() { return flash; },
     // 请求日志「每页条数」下拉走设置页同款浮层增强，去掉浏览器原生外观（应用页面不走 settings-ui 扫描）
     get enhanceSelect() { return settingsUI.enhanceSelect; },
 });
-
-// 应用页面「认知索引」：.cadt/cognition/ 卷的只读浏览（APP_PAGES 里条件可见 + perWorkspace 页，
-// visibleWhen=aiCognition）。和补丁库同理——工厂而不是实例，每个标签页一个独立实例
-// （模块内部有 hostEl / snapshot / els 等模块级状态，共用实例会让两个标签互相覆盖）。
-// 「去设置开启」定位到 AI 页的开关行。
-function makeCognitionPage(workspaceRoot) {
-    return createAICognitionPage({
-        get settings() { return settings; },
-        get backend() { return backend; },
-        get flash() { return flash; },
-        // 绑定的根优先：该标签页看哪个仓库由它决定
-        get getWorkspace() { return () => String(workspaceRoot || '') || currentRoot() || ''; },
-        get openCognitionSettings() {
-            return () => openSettingsAtRow('ai', document.getElementById('ai-opt-cognition'));
-        },
-    });
-}
-// 已挂载的认知索引实例（root 元素 → 实例）：refreshCognitionPageIfVisible 要按标签逐个刷。
-const cognitionPageInstances = new WeakMap();
 
 // 应用页面标签页的挂载器（键 = core/app-pages.js 的 id，值 = mount(root) → 卸载函数）。
 // 经 deps 注入 bridge 域：bridge/ 不 import settings/ 与 ai/（同级域互相不 import）。
@@ -3150,7 +3104,7 @@ const appPageMounters = {
     'orchestration': (root, workspace) => ensureOrchestrationHost().mountBoard(root, workspace || currentRoot() || ''),
     // perWorkspace 页：第二个参数是标签页绑定的固定根（认知索引 / 补丁库）。
     // 每个标签页新建独立实例——页面模块有模块级状态，共用会让两个标签互相覆盖。
-    'patches': (root, ws) => makePatchesPane(ws).mount(root, ws),
+    'patches': (root, ws) => appPagesHost.makePatchesPane(ws).mount(root, ws),
     'activity': (root) => activityPane.mount(root),
     'schedules': (root) => {
         if (!aiPanel) initAIPanel();
@@ -3166,8 +3120,8 @@ const appPageMounters = {
     // 认知索引：纯组件重建型（不依赖 aiPanel 闭包，无需兜底初始化）；入口条件可见（visibleWhen=aiCognition）
     // 每个标签页一个独立实例，交给 WeakMap 记录以便按标签刷新。
     'cognition': (root, ws) => {
-        const inst = makeCognitionPage(ws);
-        if (root && typeof root === 'object') cognitionPageInstances.set(root, inst);
+        const inst = appPagesHost.makeCognitionPage(ws);
+        appPagesHost.registerCognitionInstance(root, inst);
         return inst.mount(root, ws);
     },
     // 接口调试 / 工具箱（devtools 域）：挂载器与页面实现都在 devtools/，组合根只传 deps getter
@@ -3199,18 +3153,34 @@ const APP_PAGE_ACTIONS = [
 
 // 渲染 + 关键词搜索拆到 app-pages/app-pages-nav.js（组合根只留接线）；
 // deps 全走函数/闭包惰性求值，避开 openAppPageTab / openBrowserTab 的定义顺序。
+// 应用页面宿主（shell/app-pages-host.ts）：perWorkspace 页工厂 + 侧栏面板 + 条件可见页刷新
+const appPagesHost = createAppPagesHost({
+    nav: () => appPagesNav, // 延迟取：实例在本行之后创建
+    getDocs: () => docSvc.docs,
+    elSidebar: () => els.sidebar,
+    toggleSidebarView: (view) => toggleSidebarView(view),
+    currentRoot: () => currentRoot(),
+    backend: () => backend,
+    settings: () => settings,
+    flash: (msg, isErr) => flash(msg, isErr),
+    openConfirmDialog: (...a) => openConfirmDialog(...a),
+    openPath: (p) => openPath(p),
+    openSettingsAtRow: (pane, row) => openSettingsAtRow(pane, row),
+    createPatchesPane: (d) => createSettingsPanePatches(d),
+    createCognitionPage: (d) => createAICognitionPage(d),
+    externalToolsPane: () => settingsPaneExternalTools,
+});
+// 解构出各入口（调用点按原名使用；registry 方法由 main.js 的 getter 转发）
+const {
+    refreshAppPagesNavIfVisible, refreshCognitionPageIfVisible, refreshExternalToolsPaneIfVisible,
+    renderAppPagesNav, toggleAppPagesPanel,
+} = appPagesHost;
+
 const appPagesNav = createAppPagesNav({
     settings: () => settings,
     actions: () => APP_PAGE_ACTIONS,
     openPage: (id) => openAppPageTab(id),
 });
-function renderAppPagesNav() {
-    appPagesNav.render();
-}
-
-function toggleAppPagesPanel() {
-    toggleSidebarView('app-pages');
-}
 // 设置 → 存储与清理 → 「工作区防护」区：开关组 / 备份时间线 / 快照清单
 //（ai-wipeguard.ts 的恢复出口；storage pane 渲染完后由 renderStoragePane 包装追加渲染）
 const settingsPaneWipeguard = createSettingsPaneWipeguard({
@@ -3295,33 +3265,6 @@ const settingsPaneExternalTools = createSettingsPaneExternalTools({
     // 该工厂创建时会立即读取 deps.openExternalUrl；用包装函数把真正的 openExternalUrl 读取推迟到点击时
     get openExternalUrl() { return (url) => openExternalUrl(url); },
 });
-function refreshExternalToolsPaneIfVisible() {
-    // 外部工具已是应用页面标签页：标签开着才刷新（关着时 DOM 在停靠区，不重绘）
-    const doc = docSvc.docs.find((d) => d.appPage === 'external-tools');
-    if (doc && doc.appPageRoot && doc.appPageRoot.isConnected) {
-        settingsPaneExternalTools.renderExternalToolsPane();
-    }
-}
-// 认知索引开关翻转后的两个刷新点：侧栏「应用页面」面板按 aiCognition 重建入口；
-// 已开的认知页标签重读卷（关着的标签页不刷新，下次挂载自然拿到新状态）
-// lastCog：上次 settings-changed 处理时的权威开关值（null=尚未收到过事件）。本地开关先改 settings
-// 再广播，处理器里 settings 已是新值，故必须以这个独立基线比对 payload.values。
-let lastCog = null;
-function refreshAppPagesNavIfVisible() {
-    if (els.sidebar && els.sidebar.dataset.sidebarView === 'app-pages') renderAppPagesNav();
-}
-// 认知索引页刷新：多工作区下同一个页面可能开着好几份（各绑一个仓库），要逐份刷。
-// 以前是 `docs.find(...)` 只找第一个 + 调模块单例的 refresh()——开两份时第二份永远不刷。
-function refreshCognitionPageIfVisible() {
-    for (const doc of docSvc.docs) {
-        if (!doc || doc.appPage !== 'cognition') continue;
-        if (!doc.appPageRoot || !doc.appPageRoot.isConnected) continue;
-        const inst = cognitionPageInstances.get(doc.appPageRoot);
-        if (inst && typeof inst.refresh === 'function') {
-            try { inst.refresh(); } catch (e) { /* 单份刷新失败不影响其它标签 */ }
-        }
-    }
-}
 const debugConsoleBtn = document.getElementById('opt-debug-console');
 if (debugConsoleBtn) debugConsoleBtn.addEventListener('click', () => toggleDockView('debug'));
 elsSettings.openMode.addEventListener('change', () => {

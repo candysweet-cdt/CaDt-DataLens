@@ -23,7 +23,8 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const htmlSrc = read('index.html');
 const paneSrc = read('src/settings/settings-pane-external-tools.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
-const mainSrc = read('src/main.js');
+// 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
+const mainSrc = read('src/main.js') + read('src/shell/app-pages-host.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
 const selectSrc = read('src/settings/settings-select.ts');
 const cssSrc = read('src/style.css');

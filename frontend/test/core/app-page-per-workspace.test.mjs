@@ -75,15 +75,16 @@ test('perWorkspace 页在 mount 时锁根，不随当前根漂移', () => {
 });
 
 test('每个标签页独立实例：共用单例会让两个标签互相覆盖', () => {
-    const main = read('src/main.js');
+    // perWorkspace 页工厂与实例表已搬 shell/app-pages-host.ts（2026-12 P2）
+    const main = read('src/main.js') + read('src/shell/app-pages-host.ts');
     // 补丁库 / 认知索引都有模块级状态（els / allPatches / hostEl / snapshot），
     // 共用实例时第二个标签 mount 会把第一个的状态覆盖掉。
-    assert.match(main, /function makePatchesPane\(workspaceRoot\)/, '补丁库要工厂化（每标签一实例）');
-    assert.match(main, /'patches': \(root, ws\) => makePatchesPane\(ws\)\.mount\(root, ws\)/,
+    assert.match(main, /function makePatchesPane\(workspaceRoot: string\)/, '补丁库要工厂化（每标签一实例）');
+    assert.match(main, /'patches': \(root, ws\) => appPagesHost\.makePatchesPane\(ws\)\.mount\(root, ws\)/,
         '补丁库 mounter 必须每标签新建实例');
-    assert.match(main, /cognitionPageInstances = new WeakMap\(\)/, '认知索引实例要按 root 记录（供逐标签刷新）');
+    assert.match(main, /cognitionPageInstances = new WeakMap/, '认知索引实例要按 root 记录（供逐标签刷新）');
     // 刷新要遍历所有开着的认知页标签，不能只刷第一个
-    assert.match(main, /function refreshCognitionPageIfVisible\(\) \{[\s\S]{0,400}?for \(const doc of docSvc\.docs\)/,
+    assert.match(main, /function refreshCognitionPageIfVisible\(\) \{[\s\S]{0,400}?for \(const doc of deps\.getDocs\(\)\)/,
         '认知页刷新必须遍历所有标签（多工作区下同一页可能开着多份）');
 });
 

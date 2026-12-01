@@ -17,7 +17,8 @@ import {ICONS} from '../../../src/core/icons.ts';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
-const mainSrc = read('src/main.js');
+// 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
+const mainSrc = read('src/main.js') + read('src/shell/app-pages-host.ts');
 const navSrc = read('src/app-pages/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
@@ -53,7 +54,7 @@ test('main.js：挂载器登记 cognition，工厂 deps 完整', () => {
     // 并把绑定的工作区根传给 mount。
     assert.ok(/'cognition': \(root, ws\) => \{[\s\S]{0,220}?makeCognitionPage\(ws\)[\s\S]{0,220}?\.mount\(root, ws\)/.test(mainSrc),
         'appPageMounters 必须登记 cognition，且每标签新建实例并传绑定根（漏了 = 标签页只显示「界面尚未就绪」）');
-    assert.ok(/function makeCognitionPage\(workspaceRoot\)/.test(mainSrc),
+    assert.ok(/function makeCognitionPage\(workspaceRoot: string\)/.test(mainSrc),
         '认知索引要用工厂（每标签一实例），不能共用单例——模块内部有 hostEl / snapshot 等模块级状态');
     assert.ok(/import \{createAICognitionPage\} from '\.\/ai\/settings\/ai-cognition-page\.ts';/.test(mainSrc),
         'main.js 必须导入 createAICognitionPage');
@@ -99,7 +100,7 @@ test('main.js：settings-changed 用 payload 权威值 + lastCog 基线判翻转
     // 多工作区下同一个页面可能开着多份（各绑一个仓库），所以要遍历全部标签而不是 find 第一个
     assert.ok(/doc\.appPage !== 'cognition'/.test(helper) && /appPageRoot\.isConnected/.test(helper),
         '认知页刷新必须逐标签判「开着」（同 refreshExternalToolsPaneIfVisible 先例）');
-    assert.ok(/for \(const doc of docSvc\.docs\)/.test(helper),
+    assert.ok(/for \(const doc of (?:docSvc\.docs|deps\.getDocs\(\))\)/.test(helper),
         '必须遍历所有认知页标签：perWorkspace 页可以同时开多个工作区各一份');
 });
 

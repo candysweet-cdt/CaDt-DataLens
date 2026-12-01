@@ -146,7 +146,10 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       AI 面板宿主桥（shell/ai-panel-host.ts，7 个转发函数）。
 //       判据：编辑区收起是「状态簇」（3 状态只被 5 函数读写，外部无引用）→ 整体搬；
 //       AI 面板桥是「转发层」（面板所有权留组合根，模块只经 getter 取）。
-const MAIN_BASELINE_LINES = 4676;
+//       4676 → 4617（2026-12 P2）：应用页面宿主（shell/app-pages-host.ts）——
+//       perWorkspace 页工厂（补丁库 / 认知索引）+ 侧栏面板 + 条件可见页刷新。
+//       判据：「转发层 + 一个 WeakMap 状态」，实例表跟着使用它的人走。
+const MAIN_BASELINE_LINES = 4617;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
