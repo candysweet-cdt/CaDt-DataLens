@@ -172,6 +172,7 @@ import {createReadToolHandlers} from './tools/bundles/read-bundle.ts';
 import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';import {createBrowserToolHandlers} from './tools/bundles/browser-bundle.ts';
 import {createTimerToolHandlers, createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
 import {createSessionLease} from './session/ai-session-lease.ts';
+import {createBrowserHost} from './tools/ai-browser-host.ts';
 import {patchErrorParts} from './security/ai-patch-error.ts';
 import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.ts';
 import {
@@ -7093,101 +7094,21 @@ export function createAIPanel(options) {
     const MEMORY_NO_ROOT_TEXT = '本会话未绑定工作区，记忆不可用（先为本会话绑定工作区，或在设置 → AI → 记忆 里切到应用数据模式）';
 
     // ---- 浏览器使用（每会话独立标签页 + 独立 profile）----
-
-    // 页面交互闸（docs/unfinished-plans/permission-policy-table.md §2.3b）：
-    // ① 档位判定走能力表（read=deny / edit+auto=ask / full=allow），与执行侧兜底同源；
-    // ② ask 档弹动作审批卡，勾「本会话允许操作该站点」后同 origin 免重复询问；
-    // ③ 输入内容绝不回显（只给字数）——审批卡会随 toolMessage 落进会话 JSONL，密码一旦回显就永久留档。
-    async function browserActGate(ctx, toolName, input, tab) {
-        const session = ctx && ctx.session;
-        if (!session || !tab) return '';
-        const scope = currentScopeOf(session);
-        const denied = policyDenyText(toolName, 'web_act', scope);
-        if (denied) return denied;
-        if (resolveScopePolicy('web_act', scope) !== 'ask') return '';
-        const origin = await browserOriginOf(tab, backend.BrowserState ? (id) => backend.BrowserState(id) : null);
-        const allowed = Array.isArray(session.browserActAllowOrigins) ? session.browserActAllowOrigins : [];
-        if (origin && allowed.includes(origin)) return '';
-        const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('browser_act', {
-            origin,
-            toolName,
-            summary: browserActSummary(toolName, input),
-        }));
-        if (answer.error) return '页面操作审批失败：' + answer.error;
-        if (answer.approved) return '';
-        return answer.cancelled ? '用户已停止生成，页面操作未执行。' : '用户拒绝了本次页面操作，未执行。';
-    }
-
-    async function ensureBrowserTab(session) {
-        if (!browserHost) throw new Error('浏览器宿主不可用');
-        if (session.browserTabId) {
-            try {
-                const st = await backend.BrowserState(session.browserTabId);
-                if (st && st.id) return {id: session.browserTabId, state: st};
-            } catch (e) {}
-            session.browserTabId = '';
-        }
-        const opened = await runHostAppAction('open_browser_tab', {
-            url: 'about:blank',
-            profileKey: 'sess-' + session.id,
-        });
-        session.browserTabId = opened && opened.browserTab ? opened.browserTab.id : '';
-        if (!session.browserTabId) throw new Error('浏览器标签页创建失败');
-        // 惰性重建的标签是会话自建的，不再是用户接管的标签（用户可能已手动关掉旧标签）
-        session.browserTabAdopted = false;
-        persistSessions();
-        return {id: session.browserTabId, state: null};
-    }
-
-    // ExecuteScript 返回 {result:{value:"<json>"}}；把脚本结果对象解出来
-    function browserEvalObject(raw) {
-        // WebView2 ExecuteScript 的返回就是「脚本结果值的 JSON 序列化」——不是 CDP
-        // Runtime.evaluate 的 {result:{value}} 包装（CallCDP 通道已禁用，见
-        // browser_windows.go BrowserEval 上方注释）。此前按 CDP 形态解包导致
-        // 恒为 undefined：browser_evaluate 的 .slice、browser_click 的「点击失败」
-        // browser_snapshot 的 reading 'title' 都是这一个根因（2026-11-14）。
-        // 脚本若 return JSON.stringify(...) 会得到二次编码的字符串，这里再解一层。
-        let outer;
-        try {
-            outer = JSON.parse(raw);
-        } catch (e) {
-            throw new Error('脚本结果解析失败（外层）');
-        }
-        if (typeof outer === 'string') {
-            try {
-                return JSON.parse(outer);
-            } catch (e) {
-                return outer;
-            }
-        }
-        return outer;
-    }
-
-    function browserSnapshotText(page) {
-        const lines = [
-            '页面：' + (page.title || '（无标题）') + ' — ' + (page.url || ''),
-        ];
-        const text = String(page.text || '').replace(/\s+/g, ' ').trim();
-        if (text) {
-            lines.push('文本摘要：' + (text.length > 1500 ? text.slice(0, 1500) + '…（已截断）' : text));
-        }
-        if (Array.isArray(page.inputs) && page.inputs.length) {
-            lines.push('可交互元素：');
-            for (const el of page.inputs.slice(0, 30)) {
-                lines.push('- ' + el.tag + (el.type ? '[' + el.type + ']' : '') +
-                    (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '') +
-                    (el.value ? ' 值=' + el.value : '') + (el.selector ? ' 选择器=' + el.selector : ''));
-            }
-        }
-        if (Array.isArray(page.links) && page.links.length) {
-            lines.push('链接（前 ' + Math.min(page.links.length, 30) + ' 个）：');
-            for (const link of page.links.slice(0, 30)) {
-                if (link.text || link.href) lines.push('- ' + (link.text || '(无文本)') + ' → ' + link.href);
-            }
-        }
-        if (lines.length === 1) lines.push('（页面为空）');
-        return lines.join(String.fromCharCode(10));
-    }
+    // 2026-12 AP-16b：闸与标签页生命周期搬进 tools/ai-browser-host.ts——它们正是
+    // browser-bundle 的 deps 来源，搬走后那条依赖链从「闭包」变成「模块导出 + 薄转发」。
+    // 审批语义（read=deny / edit+auto=ask / full=allow、同 origin 记住、输入不回显）逐字保留。
+    const browserHostMod = createBrowserHost({
+        backend: backend,
+        browserHost: browserHost,
+        runHostAppAction: (...args) => runHostAppAction(...args),
+        persistSessions: () => persistSessions(),
+        currentScopeOf: (...args) => currentScopeOf(...args),
+        requestActionApproval: (...args) => requestActionApproval(...args),
+    });
+    const browserActGate = (...args) => browserHostMod.browserActGate(...args);
+    const ensureBrowserTab = (...args) => browserHostMod.ensureBrowserTab(...args);
+    const browserEvalObject = (...args) => browserHostMod.browserEvalObject(...args);
+    const browserSnapshotText = (...args) => browserHostMod.browserSnapshotText(...args);
 
     // 环境变量（AI 视角）：只取名称/描述/启用状态，值永远不出现在 AI 可见文本里
     async function listEnvVarsForAI() {

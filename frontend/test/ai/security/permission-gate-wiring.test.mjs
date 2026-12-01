@@ -37,14 +37,16 @@ test('六个页面交互分支都过 browserActGate（漏一个就是 read 档�
     // 六个分支的执行体已随 AP-15c 迁到 tools/bundles/browser-bundle.ts（2026-12）；
     // 闸本身（browserActGate）仍在主文件，所以下面两条关于闸内部实现的断言仍读 panel。
     const browserBundle = src('ai/tools/bundles/browser-bundle.ts');
+    // 闸本身已随 AP-16b 迁到 tools/ai-browser-host.ts（2026-12）：闸内实现断言读那边。
+    const browserHost = src('ai/tools/ai-browser-host.ts');
     for (const tool of ['browser_click', 'browser_type', 'browser_press_key', 'browser_hover', 'browser_select', 'browser_resize']) {
         const marker = "const actGate = await browserActGate(ctx, '" + tool + "', input, tab);";
         assert.ok(browserBundle.includes(marker), tool + ' 分支缺少审批闸');
     }
-    assert.ok(panel.includes('if (resolveScopePolicy(\'web_act\', scope) !== \'ask\') return \'\';'),
+    assert.ok(browserHost.includes('if (resolveScopePolicy(\'web_act\', scope) !== \'ask\') return \'\';'),
         '闸内必须查表决定是否弹卡');
     // 文案搬进注册表（P4 第 4 步）：case 只传 vars，记住键与文案在 ai-action-specs.js
-    assert.ok(panel.includes("buildActionApprovalSpec('browser_act'"), '闸内审批必须经注册表构造');
+    assert.ok(browserHost.includes("buildActionApprovalSpec('browser_act'"), '闸内审批必须经注册表构造');
     assert.ok(src('core/action-approval-spec.ts').includes("rememberLabel: '本会话允许操作该站点'"),
         '注册表必须带「记住」文案');
 });

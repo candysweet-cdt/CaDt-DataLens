@@ -156,7 +156,13 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       为搬家去扩 root-scope 守卫的合法用途白名单不值得。
 //       同时把 ai-agent-notices 里租约相关断言改读新模块（断言关心重试与分区守卫在不在，
 //       不关心写在哪个文件）。
-const PANEL_BASELINE_LINES = 20484;
+//       20484 → 20404（2026-12，AP-16b）：内置浏览器的宿主侧能力（页面交互闸
+//       browserActGate / 标签页惰性创建 ensureBrowserTab / 脚本结果解包 browserEvalObject /
+//       页面快照文本 browserSnapshotText）迁到 tools/ai-browser-host.ts。这四项正是
+//       tools/bundles/browser-bundle.ts 的 deps 来源，搬走后那条依赖链从「闭包」
+//       变成「模块导出 + 薄转发」。审批语义（read=deny / edit+auto=ask / full=allow、
+//       同 origin 记住、输入不回显）逐字保留。
+const PANEL_BASELINE_LINES = 20404;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

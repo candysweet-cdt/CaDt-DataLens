@@ -15,6 +15,8 @@ const appAction = read('../../src/shell/app-action-context.ts');
 const panel = read('../../src/ai/ai-panel.js');
 // 浏览器工具族执行体（AP-15c）：browser_close 等分支的接线断言读这里
 const browserBundle = read('../../src/ai/tools/bundles/browser-bundle.ts');
+// 浏览器宿主能力（AP-16b）：闸、标签页生命周期、快照文本
+const browserHost = read('../../src/ai/tools/ai-browser-host.ts');
 // 技能表文案已迁 app-action-catalog.ts（tool-action-registry P2），清单断言跟过去。
 const constants = read('../../src/ai/core/app-action-catalog.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
@@ -81,9 +83,10 @@ test('接管态随会话持久化：加载归一 + 落盘归一', () => {
 });
 
 test('ensureBrowserTab 惰性重建时清除接管态', () => {
-    const start = panel.indexOf('async function ensureBrowserTab(session)');
+    // 实现已随 AP-16b 迁到 tools/ai-browser-host.ts：断言关心「重建后清接管态在不在」。
+    const start = browserHost.indexOf('async function ensureBrowserTab(session: any)');
     assert.ok(start > 0, '找不到 ensureBrowserTab');
-    assert.ok(panel.slice(start, start + 1000).includes('session.browserTabAdopted = false'));
+    assert.ok(browserHost.slice(start, start + 1000).includes('session.browserTabAdopted = false'));
 });
 
 test('get_state 的浏览器标签暴露精确定位字段', () => {
