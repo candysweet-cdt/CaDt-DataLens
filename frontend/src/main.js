@@ -861,15 +861,6 @@ const cjkFonts = [
     {id: 'fangsong', name: '仿宋', family: '"FangSong", "仿宋"'},
     {id: 'jhenghei', name: '微软正黑体', family: '"Microsoft JhengHei UI", "Microsoft JhengHei", "微软正黑体"'},
 ];
-const treeFonts = [
-    {id: 'follow', name: '跟随界面字体', family: null},
-    ...uiFonts.map((f) => ({id: 'ui-' + f.id, name: f.name, family: f.family})),
-    ...editorFonts.map((f) => ({id: 'editor-' + f.id, name: f.name + '（等宽）', family: f.family})),
-];
-const treeCjkFonts = [
-    {id: 'follow', name: '跟随界面中文字体', family: null},
-    ...cjkFonts.filter((f) => f.id !== 'auto'),
-];
 // 格式默认值（MB2）：formatDefs / allFormatDefs / defaultFormatSettings 已移入 core/format-settings.ts。
 // 默认设置数据（MB2）：core/format-settings.ts；newFileMenu 经 deps 注入避免反向依赖。
 const defaultSettings = createDefaultSettings({defaultNewFileMenu});
@@ -1604,15 +1595,9 @@ const structurePanelCtrl = createStructurePanelController({
             set structureWorkerSeq(v) { structureWorkerSeq = v; },
 });
 const structureTextForDoc = (...a) => structurePanelCtrl.structureTextForDoc(...a);
-const jumpToStructureNode = (...a) => structurePanelCtrl.jumpToStructureNode(...a);
-const getStructureWorker = (...a) => structurePanelCtrl.getStructureWorker(...a);
-const rememberStructureResult = (...a) => structurePanelCtrl.rememberStructureResult(...a);
-const parseStructureCached = (...a) => structurePanelCtrl.parseStructureCached(...a);
 const scheduleStructureRefresh = (...a) => structurePanelCtrl.scheduleStructureRefresh(...a);
 const initStructurePanel = (...a) => structurePanelCtrl.initStructurePanel(...a);
 const structureTreeText = (...a) => structurePanelCtrl.structureTreeText(...a);
-const showStructureExportMenu = (...a) => structurePanelCtrl.showStructureExportMenu(...a);
-const toggleStructureExportLineNums = (...a) => structurePanelCtrl.toggleStructureExportLineNums(...a);
 
 // —— 光标路径复制 + 导航历史（docs/unfinished-plans/json-cursor-path-copy.md / cursor-nav-history.md）——
 // 域逻辑全在 editor/ 兄弟模块（超线增量纪律），这里只接 deps 与两个宿主能力：取当前光标、执行跳转。
@@ -1705,14 +1690,6 @@ const editorMenus = createEditorMenus({
     get boundWorkspaceFolder() { return () => wsSvc.folder || ''; },
 });
 const selectedText = (...a) => editorMenus.selectedText(...a);
-const ctxCopy = (...a) => editorMenus.ctxCopy(...a);
-const ctxCut = (...a) => editorMenus.ctxCut(...a);
-const ctxPaste = (...a) => editorMenus.ctxPaste(...a);
-const ctxSelectAll = (...a) => editorMenus.ctxSelectAll(...a);
-const ctxFind = (...a) => editorMenus.ctxFind(...a);
-const ctxFold = (...a) => editorMenus.ctxFold(...a);
-const showEditorMenu = (...a) => editorMenus.showEditorMenu(...a);
-const showBlankMenu = (...a) => editorMenus.showBlankMenu(...a);
 const initContextMenus = (...a) => editorMenus.initContextMenus(...a);
 
 const explorerOps = createExplorerOps({
@@ -1777,26 +1754,17 @@ const explorerOps = createExplorerOps({
         };
     },
 });
-const remapPathValue = (...a) => explorerOps.remapPathValue(...a);
 const parentFolderOf = (...a) => explorerOps.parentFolderOf(...a);
 const samePathValue = (...a) => explorerOps.samePathValue(...a);
 const pathWithinValue = (...a) => explorerOps.pathWithinValue(...a);
-const clipboardItems = (...a) => explorerOps.clipboardItems(...a);
 const setFileClipboard = (...a) => explorerOps.setFileClipboard(...a);
-const applyMovedPath = (...a) => explorerOps.applyMovedPath(...a);
-const runPasteItems = (...a) => explorerOps.runPasteItems(...a);
 const moveEntriesByDrag = (...a) => explorerOps.moveEntriesByDrag(...a);
 const pasteFileClipboard = (...a) => explorerOps.pasteFileClipboard(...a);
 const openCreateEntryDialog = (...a) => explorerOps.openCreateEntryDialog(...a);
-const newFileMenuItems = (...a) => explorerOps.newFileMenuItems(...a);
 // 临时草稿：编排在 explorer-ops（唯一实现），文件菜单 / 编辑器右键只经这两个别名复用
 const createScratchFile = (...a) => explorerOps.createScratchFile(...a);
 const scratchMenuItems = (...a) => explorerOps.scratchMenuItems(...a);
-const applyRenamedPath = (...a) => explorerOps.applyRenamedPath(...a);
 const deleteExplorerEntries = (...a) => explorerOps.deleteExplorerEntries(...a);
-const openRenameEntryDialog = (...a) => explorerOps.openRenameEntryDialog(...a);
-const relativePathFrom = (...a) => explorerOps.relativePathFrom(...a);
-const copyPathMenuItems = (...a) => explorerOps.copyPathMenuItems(...a);
 const showExplorerMenu = (...a) => explorerOps.showExplorerMenu(...a);
 
 // closeReadingForEditor 退出阅读模式再打开编辑器（阅读模式不进标签页）
@@ -1816,14 +1784,6 @@ function openDocDirtyByPath(path) {
 }
 
 // 配置编辑器选目标文件：只选路径不打开
-async function pickRunFile() {
-    try {
-        return await backend.ShowOpenFileDialog('选择配置目标文件', '') || '';
-    } catch (e) {
-        flash('选择文件失败：' + e, true);
-        return '';
-    }
-}
 
 // 插件文档导入器编排拆到 plugin/plugin-importer.js（phase4 M3）；UI/后端能力经 deps 注入。
 const pluginImporter = createPluginImporter({
