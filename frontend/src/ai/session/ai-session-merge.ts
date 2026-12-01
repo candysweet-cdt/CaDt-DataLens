@@ -13,8 +13,15 @@
 // messages / archived / _mids / _fps / _logStat 等）一律以磁盘版本为准，避免把落后的
 // 内存正文当成新版写回去。
 
-// 由正文派生、不能拿内存值覆盖磁盘的 meta 键。
-const BODY_DERIVED_KEYS = new Set(['v', 'messageCount', 'archivedCount', 'turnTs', 'endTs']);
+import {BODY_DERIVED_KEYS} from './ai-session-hydration.ts';
+
+// 回退成占位（stub）后不该被磁盘 meta 覆盖的会话内部键：它们描述「已经水合的正文」，
+// 而 overlayHydrated 的语义正是「保留内存正文、只同步 meta」。
+const STUB_INTERNAL_KEYS = new Set([
+    '_stub', '_metaDisk', '_metaSig', '_msgCount', '_archivedCount', '_turnTs', '_endTs',
+    // 正文本身：stub 上是空数组，覆盖过来等于把已水合会话的正文抹平（测试抓到的真实回归）。
+    'messages', 'archived',
+]);
 
 /**
  * 用「本轮读盘开始之后被本窗口写过的会话」的内存 meta 覆盖磁盘结果。
@@ -46,4 +53,47 @@ export function mergeLoadedSessions(memory: Array<Record<string, any>> | null, n
         }
     }
     return next;
+}
+
+/**
+ * 把磁盘 stub 列表与内存会话对齐：**已水合的会话保留内存对象（正文不动）**，
+ * 只把磁盘 meta 同步进来；内存里是占位或没有的，直接用磁盘 stub。
+ *
+ * 为什么需要它：`reloadStoredAIState` 原本 `loadAll` 把 550 个会话正文全读进内存
+ * （638 MB 磁盘 → 约 3 GB JS 对象，WebView2 renderer 吃满）。改成「只读 meta + 本函数
+ * 对齐」后，打开面板不会再把所有正文水合；正文同步仍由 handleResourceChange →
+ * reloadSession 单会话负责，语义不变。
+ *
+ * memory 当前内存里的 sessions
+ * stubs 磁盘 meta 合成出的占位会话（sessionStore.toStubs 的产物）
+ * [opts]
+ *   readStartedAt：本轮读盘起点（这段时间内本窗口写过的 meta 保留内存版本）
+ * 对齐后的新列表（顺序以 stubs 为准）
+ */
+export function overlayHydrated(memory: Array<Record<string, any>> | null, stubs: Array<Record<string, any>>, opts: { readStartedAt?: number } = {}): Array<Record<string, any>> {
+    const next = Array.isArray(stubs) ? stubs : [];
+    const memoryById = new Map<string, Record<string, any>>();
+    for (const session of Array.isArray(memory) ? memory : []) {
+        if (session && session.id) memoryById.set(session.id, session);
+    }
+    const readStartedAt = Number(opts.readStartedAt) || 0;
+    return next.map((disk) => {
+        if (!disk || !disk.id) return disk;
+        const live = memoryById.get(disk.id);
+        // 内存里没有 / 内存里也是占位：直接用磁盘版本（首次加载的常见路径）。
+        if (!live || live._stub) return disk;
+        // 已水合：保留内存对象（正文与索引都在），只把磁盘 meta 字段搬进来。
+        // 正文派生键跳过——它们的真值取自内存正文，不能被磁盘 meta 的旧值覆盖。
+        const keepMemoryMeta = Number(live._metaWrittenAt) > readStartedAt;
+        for (const key of Object.keys(disk)) {
+            if (STUB_INTERNAL_KEYS.has(key) || BODY_DERIVED_KEYS.has(key)) continue;
+            if (keepMemoryMeta) continue;
+            live[key] = disk[key];
+        }
+        // 磁盘基线永远跟磁盘走：下一次 writeMetaIfChanged / preserveSuspiciousMeta 用它做旧值。
+        live._metaDisk = disk._metaDisk;
+        // meta 签名同理：它描述「磁盘上那份 meta」，与内存正文领先无关。
+        live._metaSig = disk._metaSig;
+        return live;
+    });
 }

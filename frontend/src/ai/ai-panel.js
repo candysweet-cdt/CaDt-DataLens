@@ -39,7 +39,8 @@ import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
 import {resolveSessionModelRef} from './session/ai-session-model-ref.ts';
 import {createAISessionHistory} from './session/ai-session-history.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
-import {mergeLoadedSessions} from './session/ai-session-merge.ts';
+import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
+import {pickEvictable} from './session/ai-session-hydration.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
@@ -2611,6 +2612,9 @@ export function createAIPanel(options) {
             // A 级：会话正文读取失败可能丢历史，需用户回来处理。
             notifyFailure('部分会话读取失败', detail + namesSuffix, {key: 'session-load', kind: 'error'});
         }
+        // 启动补水的 12 个会话里超过上限的部分立刻回落（其余等首次切换 / 重读时再收）
+        touchHydrated(activeSessionId());
+        scheduleEvict();
     }
 
     // 按需补正文（用户点开 / 要发消息 / 桥切会话时）：同一个会话并发只读一次。
@@ -2648,6 +2652,9 @@ export function createAIPanel(options) {
                         renderMessages(true);
                         updateComposerState();
                     }
+                    // 刚水合的会话记为「最近使用」，并在下一拍把超额的冷会话回退成占位
+                    touchHydrated(session.id);
+                    scheduleEvict();
                 }
                 return ok;
             });
@@ -2663,6 +2670,80 @@ export function createAIPanel(options) {
             listRefreshTimer = 0;
             renderSessionList();
         }, 150);
+    }
+
+    // ---------- 已水合会话的 LRU 淘汰 ----------
+    // 正文（messages / archived + 图片 base64 + _mids / _fps 索引）水合后原本永久驻留：
+    // 点开过 / 被后台唤醒过 / 子代理或编排会话跑过的会话全留在内存里，磁盘 638 MB 的数据
+    // 能驻留成 3 GB JS 对象（WebView2 renderer 实测 3.13 GB）。这里保留最近看过的若干个，
+    // 其余回退成占位（store.stubSession），下次点开走既有懒加载重读——与当前行为一致。
+    // 淘汰是尽力而为的内存优化：抛错只吞掉，绝不影响切换 / 渲染主流程。
+    const AI_HYDRATED_MAX = 8;
+    // sessionId -> 最近一次「正在看 / 正在渲染」的时间戳
+    const hydratedAccess = new Map();
+    let evictTimer = 0;
+
+    function touchHydrated(id) {
+        if (id) hydratedAccess.set(String(id), Date.now());
+    }
+
+    // 不可淘汰的会话：只要有任何一处还拿着它的正文，回退就等于把这些视图的内容抽空。
+    function evictProtectedIds() {
+        const ids = new Set();
+        const add = (value) => { if (value) ids.add(String(value)); };
+        const viewing = currentSession();
+        if (viewing) add(viewing.id);
+        for (const id of streams.keys()) add(id);
+        for (const id of startingTurns) add(id);
+        if (compactStartingSessionId) add(compactStartingSessionId);
+        for (const id of compactPreparationAbort.keys()) add(id);
+        for (const id of sessionReloading) add(id);
+        // 支线对话标签页正在显示的会话（面板外的另一份视图，正文被抽空会白屏）
+        for (const id of sideChatHosts.keys()) add(id);
+        // 待审批 / 待提问 / 待建环境变量：审批卡引用着会话里的工具消息
+        for (const entry of pendingApprovals.values()) add(entry && entry.session && entry.session.id);
+        for (const entry of pendingAsks.values()) add(entry && entry.session && entry.session.id);
+        for (const entry of pendingEnvCreations.values()) add(entry && entry.session && entry.session.id);
+        // 后台终端作业归属会话（输出还要追加回它的工具消息）
+        for (const entry of bgJobIndex.values()) add(entry && entry.session && entry.session.id);
+        // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
+        for (const session of sessions) {
+            if (!session || session._stub) continue;
+            try {
+                if (subagentsMod.runningBackgroundCountOf(session.id) > 0) add(session.id);
+            } catch (e) {
+                // 子代理模块尚未就绪（初始化早期）：判不出就按「不能淘汰」处理，宁可不省内存
+                add(session.id);
+            }
+        }
+        return ids;
+    }
+
+    function evictColdSessions() {
+        // legacy 模式的「列表」就是 localStorage 全量快照，没有懒加载这一层，不参与淘汰。
+        if (!sessionUseDisk()) return;
+        const victims = pickEvictable({
+            sessions,
+            max: AI_HYDRATED_MAX,
+            protectedIds: evictProtectedIds(),
+            accessOf: (id) => Number(hydratedAccess.get(String(id))) || 0,
+            canEvict: (session) => sessionStore.canStub(session),
+        });
+        for (const session of victims) {
+            if (sessionStore.stubSession(session)) hydratedAccess.delete(String(session.id));
+        }
+    }
+
+    // 攒到下一拍执行：switchSession 里 await 期间 renderTarget / 临时态已恢复，
+    // 不会把「正在切的会话」误判成冷会话。
+    function scheduleEvict() {
+        if (evictTimer) return;
+        evictTimer = setTimeout(() => {
+            evictTimer = 0;
+            try {
+                evictColdSessions();
+            } catch (e) { /* 内存优化尽力而为，失败不影响主流程 */ }
+        }, 0);
     }
 
     // 归档入栈：超过 AI_ARCHIVE_LIMIT 会丢弃最旧的归档，这里主动提示，避免静默。
@@ -4666,6 +4747,8 @@ export function createAIPanel(options) {
             root.classList.add('empty');
             return false;
         }
+        // 支线标签页正在渲染的会话记为「最近使用」（它同时在 evictProtectedIds 的保护名单里）
+        touchHydrated(session.id);
         withRenderTarget({container: root, session}, () => renderMessagesInner(!!keepScroll));
         return true;
     }
@@ -16364,6 +16447,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 会话沙盒预取（批次 F4）：切到 noWorkspace 会话时先把 backing workspace 目录拿回来，
         // 否则第一条消息里的工具路径会撞上「沙盒还没解析完」的空根。命中缓存时是纯 Map 查表。
         sessionBackingWorkspace(target);
+        // 切到的会话记为「最近使用」，并把超额的冷会话回退成占位（当前会话在保护名单里）
+        touchHydrated(id);
+        scheduleEvict();
     }
 
     function newSession() {
@@ -18164,6 +18250,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         syncActiveSessionUI(true);
         // 上一步保留了内存里更全的会话时，立刻补写磁盘，避免下次读盘又回到旧内容。
         if (diskActive && diskActive._needsRewrite) persistSessions();
+        // 重读不再全量水合正文（走 toStubs + overlayHydrated），但内存里残留的已水合
+        // 会话仍可能超额：顺带收一次。
+        scheduleEvict();
     }
 
     // 磁盘 meta 与内存是否一致：只比「列表看得见」的那些字段 + 增删。
@@ -18231,9 +18320,16 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                     return null;
                 }
                 return sessionStore.flush()
-                    .then(() => sessionStore.loadAll((raw) => normalizeSession(raw, 0)))
-                    .then((loaded) => {
-                        if (loaded.length) applyLoadedSessions(loaded, readStartedAt);
+                    // flush 之后重读一次 meta：本窗口排队的 meta 写盘此刻已落盘，避免
+                    // 用「自己还没写完」的旧快照判差（原先 loadAll 内部也是重列一次）。
+                    .then(() => sessionStore.loadMetas())
+                    .then((fresh) => {
+                        // 只读 meta（toStubs）+ 保留已水合会话的正文（overlayHydrated）。
+                        // 原先这里 loadAll 会把所有会话正文全量重放——638 MB 磁盘数据驻留成
+                        // 约 3 GB JS 对象（WebView2 renderer 吃满）。正文同步仍由
+                        // handleResourceChange → reloadSession 单会话负责，语义不变。
+                        const stubs = sessionStore.toStubs(fresh, normalizeSession);
+                        if (stubs.length) applyLoadedSessions(overlayHydrated(sessions, stubs, {readStartedAt}), readStartedAt);
                         return null;
                     });
             })

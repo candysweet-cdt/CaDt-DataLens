@@ -18,6 +18,8 @@ import {
     replaySessionLog,
     safeImageName,
     safeVideoName,
+    sessionEndTs,
+    sessionTurnStartTs,
     textOf,
 } from './ai-session-store.ts';
 import {
@@ -82,8 +84,22 @@ export function createSessionDiskStore(options: any) {
         });
         queues.set(key, next);
         pending.add(next);
-        next.finally(() => pending.delete(next));
+        writeInflight.set(key, (writeInflight.get(key) || 0) + 1);
+        next.finally(() => {
+            pending.delete(next);
+            const left = (writeInflight.get(key) || 1) - 1;
+            if (left > 0) writeInflight.set(key, left);
+            else writeInflight.delete(key);
+        });
         return next;
+    }
+
+    // 每个会话「排队中 / 执行中」的写盘任务数：LRU 淘汰（stubSession）前必须为 0。
+    // 清空正文时若还有写盘任务在队里，任务执行时会读到空 messages，把历史抹平。
+    const writeInflight = new Map();
+
+    function hasPendingWrite(id: any) {
+        return (writeInflight.get(textOf(id)) || 0) > 0;
     }
 
     async function flush() {
@@ -863,6 +879,60 @@ export function createSessionDiskStore(options: any) {
         return out;
     }
 
+    // toStubs 的逆操作：把已水合会话退回占位形态，只留 meta，正文回落到「点开再读」。
+    // 用于 LRU 淘汰（见 ai-panel.js 的 evictColdSessions）——内存里已水合的会话数超过上限时，
+    // 最久没看的几个退回 stub，避免「点开过就永久驻留」（638 MB 磁盘数据驻留成 3 GB JS 对象）。
+    // 与 toStubs 同口径：条数与排序键先算好写进缓存字段，列表渲染（sessionMessageCount /
+    // sessionActivityTs）才不会跳位；正文相关索引全部丢弃，图片 base64 随 messages 一起释放。
+    // 幂等：已是占位 / 安全闸不过一律返回 false，调用方据此决定是否真的淘汰掉。
+    function stubSession(session: any) {
+        if (!canStub(session)) return false;
+        // 排序键必须在清空 messages **之前**现算：sessionTurnStartTs / sessionEndTs 都要遍历正文。
+        const msgCount = Math.max(0, Array.isArray(session.messages) ? session.messages.length : 0);
+        const archivedCount = Math.max(0, Array.isArray(session.archived) ? session.archived.length : 0);
+        const turnTs = Math.max(0, sessionTurnStartTs(session) || 0);
+        const endTs = Math.max(0, sessionEndTs(session) || 0);
+        session.messages = [];
+        session.archived = [];
+        // 正文派生索引：重放时按当前消息重建，回退后没有意义，一并释放（_fps 是每会话一个 Map）。
+        delete session._mids;
+        delete session._archivedMids;
+        delete session._fps;
+        delete session._audit;
+        delete session._recovered;
+        delete session._logMeta;
+        delete session._logCreated;
+        delete session._logStat;
+        delete session._needsRewrite;
+        delete session._loadError;
+        delete session._tidyFailed;
+        delete session._liveDominant;
+        // 占位形态的列表缓存（与 toStubs 同名同义）
+        session._msgCount = msgCount;
+        session._archivedCount = archivedCount;
+        session._turnTs = turnTs;
+        session._endTs = endTs;
+        session._stub = true;
+        // meta 基线保持不动（_metaDisk / _metaSig 是磁盘现状，回退不改 meta）
+        return true;
+    }
+
+    // 回退成占位的安全闸：任一条命中即拒绝。宁可内存停在当前水位，也不冒丢数据的风险。
+    function canStub(session: any) {
+        if (!session || !session.id) return false;
+        if (session._stub) return false;              // 已经是占位
+        if (session._loadError) return false;         // 正文残缺：重读仍会失败，且回退等于把「读取失败」伪装成「没读过」
+        if (session._needsRewrite) return false;      // 内存与磁盘不一致，回退会丢还没落盘的改动
+        if (session._unsaved) return false;           // 新会话从未落盘，回退等于丢数据
+        if (hasPendingWrite(session.id)) return false;    // 有排队/执行中的写盘任务
+        // 空正文没什么可省的，但回退会让 isVirginSession 判不出「没动过」（它见 _stub 直接 false），
+        // 空会话「切走即删」的清理因此失效——空会话一律不碰。
+        const live = Array.isArray(session.messages) ? session.messages.length : 0;
+        const archived = Array.isArray(session.archived) ? session.archived.length : 0;
+        if (!live && !archived) return false;
+        return true;
+    }
+
     // 单会话整份重放 in-flight 去重（补水与整份重读共用）：启动批量补水
     // （hydrateSessions）、面板按需补水（ensureSessionLoaded）、另一窗口写入触发的
     // reloadSession / reloadSessionForce 都可能同时盯上同一个会话。两份整份 JSONL
@@ -1248,6 +1318,8 @@ export function createSessionDiskStore(options: any) {
         loadAll,
         loadMetas,
         toStubs,
+        stubSession,
+        canStub,
         hydrateSession,
         hydrateSessions,
         persistSession,
