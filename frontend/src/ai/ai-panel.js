@@ -890,6 +890,25 @@ export function createAIPanel(options) {
         prefCount: document.getElementById('ai-opt-pref-count'),
     };
 
+    // ── 以下两个模块提前创建（2026-12 TDZ 修复）──────────────────────────
+    // 它们原本在文件后段，但 createSessionData() 会读 desktopMod.installedCount()，
+    // 而 createSessionData 经「启动时无可恢复会话」的兜底路径在下面几行就会执行。
+    // 两者只依赖 backend / flash / mcpMod 与两个提升函数，提前无副作用。
+    // 工具定义表与权限档工具清单（阶段 3 拆出：ai-tool-defs.js）
+    // MCP 客户端前端逻辑层（ai-mcp.js）：registry 只被 Go 的整代快照替换（§5.4）
+    const mcpMod = createAIMcp({backend, flash});
+    // 桌面控制（Computer Use）闸门（ai-desktop-control.js，2026-11-22 重设计）：
+    // 会话级启用（session.desktopEnabled）+ 控制模式（windows_control_mode 声明）。
+    // 取消旧的应用级单飞与懒加载揭示：授权按会话独立，控制模式只存内存（重启即清空）。
+    const desktopMod = createAIDesktopControl({
+        mcpToolDefs: () => mcpMod.mcpToolDefs(),
+        // 进入 / 退出控制模式后重绘跑马灯与标题胶囊（两个都是「本会话正在控制电脑」的提示）
+        onControlChange: () => {
+            syncDesktopControlUI();
+            updateScopeUI();
+        },
+    });
+
     let config = loadAIConfig();
     let sessions = loadAISessions();
 
@@ -6908,20 +6927,6 @@ export function createAIPanel(options) {
         }
     }
 
-    // 工具定义表与权限档工具清单（阶段 3 拆出：ai-tool-defs.js）
-    // MCP 客户端前端逻辑层（ai-mcp.js）：registry 只被 Go 的整代快照替换（§5.4）
-    const mcpMod = createAIMcp({backend, flash});
-    // 桌面控制（Computer Use）闸门（ai-desktop-control.js，2026-11-22 重设计）：
-    // 会话级启用（session.desktopEnabled）+ 控制模式（windows_control_mode 声明）。
-    // 取消旧的应用级单飞与懒加载揭示：授权按会话独立，控制模式只存内存（重启即清空）。
-    const desktopMod = createAIDesktopControl({
-        mcpToolDefs: () => mcpMod.mcpToolDefs(),
-        // 进入 / 退出控制模式后重绘跑马灯与标题胶囊（两个都是「本会话正在控制电脑」的提示）
-        onControlChange: () => {
-            syncDesktopControlUI();
-            updateScopeUI();
-        },
-    });
     // 桌面控制可用性的真身判定（2026-11-23 修正，来源 PR #1 jasonsac-hzau）：只看工具数会把
     // 「已安装但 server 启动失败」误报成「尚未安装」，用户照着提示去找安装按钮必然找不到（卡片自
     // 2026-11-22 起是「开关即安装」，没有安装按钮）。这里把 mcp.json 的 windows 行与 MCP 快照的

@@ -172,3 +172,37 @@ test('另一格式：整页重载 ?csv 后渲染数据表', async () => {
     // 重载后仍然没有未捕获异常
     assert.deepEqual(JSON.parse(await page.evaluate('JSON.stringify(window.__early || [])')), []);
 });
+
+// 回归：启动期 TDZ（2026-12 客户报障）
+//
+// createSessionData 会读 desktopMod.installedCount()，而 desktopMod 在同一份
+// ai-panel.js 的后段才 const 创建；调用链是
+//   let sessions = loadAISessions()（文件前段）
+//     → 无可恢复会话时兜底 makeSessionWithRoot() → createSessionData()
+// 那行前面是 && 短路，所以只有「defaultDesktopControl 开启」才会真的执行到，
+// 于是长期藏着：默认配置下永远不会走到。
+//
+// 一旦触发，异常会在模块求值早期抛出，整个模块剩下的顶层语句全部不执行——
+// 界面外壳还在，但事件没接上，表现为「有形、点着全死」，且下次启动仍无会话
+// → 再次进入同一分支 → 永久打不开。
+test('启动：新会话默认开启桌面控制时，无会话兜底不炸（TDZ 回归）', async () => {
+    const page = state.page;
+    // 关键：桌面控制开关**不在后端配置里**，而是 localStorage 的 datalens-ai
+    // （AI_CONFIG_KEY）。ai-panel 用 loadAIConfig() 同步读 localStorage 得到 config，
+    // 紧接着 loadAISessions() 走无会话兜底 → createSessionData 会执行到
+    // `desktopMod.installedCount()`，而 desktopMod 在同一文件后段才声明。
+    await page.navigate(state.server.url + '?jsonl');
+    await page.evaluate(`localStorage.setItem('datalens-ai',
+        JSON.stringify({defaultDesktopControl: true}))`);
+    // 用不同 URL 强制真导航：Page.navigate 到同一 URL 不重新求值模块，
+    // 而 location.reload() 是异步的、waitFor 会被旧 DOM 骗过。
+    await page.navigate(state.server.url + '?jsonl&tdz=1');
+    await page.waitFor(`document.getElementById('st-mode').textContent === 'JSONL · 树视图'`, {timeoutMs: 20000});
+
+    const early = JSON.parse(await page.evaluate('JSON.stringify(window.__early || [])'));
+    assert.deepEqual(early, [], '启动期有未捕获异常（多为 TDZ）：\n' + early.join('\n'));
+    assert.equal(await page.evaluate('document.title'), 'sample.jsonl - CaDt-DataLens');
+
+    // 收尾：清掉注入的配置，避免影响后续用例（同 profile 复用）
+    await page.evaluate(`localStorage.removeItem('datalens-ai')`);
+});
