@@ -17,7 +17,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 
 	"datalens/internal/appservices"
 	"datalens/internal/memo"
@@ -154,13 +153,6 @@ func (a *App) AISessionUnwatch(ctx context.Context, id string) error {
 // 用的 `wipeguard|<wsKey>` 完全同形，两条路径不会各订一份。
 
 const wipeguardOwnerPrefix = "wipeguard|"
-
-var (
-	wipeguardMu sync.Mutex
-	// wipeguardSlots 窗口名 → 它订过的合成槽名。合成槽不归窗口 owner 直系，
-	// UnwatchWorkspaceFor(窗口名) 摘不到，必须自己记账。
-	wipeguardSlots = map[string]map[string]bool{}
-)
 
 // wipeguardSlot 合成槽名：按归一化路径 key 分，同一目录不同拼写只订一份。
 func wipeguardSlot(root string) string {
