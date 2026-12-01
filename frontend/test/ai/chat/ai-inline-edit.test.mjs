@@ -159,13 +159,13 @@ function panelFn(signature) {
 
 test('renderMessages：重绘前快照编辑态、重绘后恢复，而非直接丢弃', () => {
     const body = panelFn('function renderMessages(keepScroll)');
-    assert.ok(body.includes('snapshotInlineEdit(inlineEdit)'),
+    assert.ok(body.includes('snapshotInlineEdit(inlineEditOf())'),
         '重绘前必须快照编辑态');
     assert.ok(body.includes('restoreInlineEdit(editSnapshot)'),
         '重绘后必须恢复编辑态');
     // 快照必须早于清空（否则读到的是被丢掉的 DOM）
-    const snapAt = body.indexOf('snapshotInlineEdit(inlineEdit)');
-    const clearAt = body.indexOf('inlineEdit = null');
+    const snapAt = body.indexOf('snapshotInlineEdit(inlineEditOf())');
+    const clearAt = body.indexOf('setInlineEdit(null)');
     assert.ok(snapAt >= 0 && clearAt >= 0 && snapAt < clearAt,
         '编辑态快照必须先于 inlineEdit 清空');
     // 恢复必须早于函数结束（在 renderMessagesInner 之后）

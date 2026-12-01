@@ -32,7 +32,7 @@ import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNo
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
-import {gutterIfChanged, noteSmoothScroll, smoothScrollActive} from './chat/ai-scroll-runtime.ts';
+import {gutterIfChanged, noteSmoothScroll, smoothScrollActive, stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
 import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
@@ -375,6 +375,7 @@ import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.ts';
 import {createStopOptions} from './chat/ai-stop-options.ts';
 import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.ts';
+import {inlineEditOf, setInlineEdit} from './chat/ai-inline-edit-state.ts';
 import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.ts';
 import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.ts';
 import {parseFileRef, pickOpenFileMatch, applyFileRefChip} from './tools/ai-file-refs.ts';
@@ -981,7 +982,7 @@ export function createAIPanel(options) {
     let mode = floatWindow ? 'dock' : normalizeFloatMode(settings.aiFloatMode);
     let floatCollapsed = false;
     let floatSizeBeforeCollapse = null;
-    let stickBottom = true;
+    // 贴底意图在 ai/chat/ai-scroll-runtime.ts（S4a）。
     // 消息区上一次滚动位置：滚动监听靠它区分「向上滚」（解除贴底）与「向下滚 / 内容增长」
     let scrollLastTop = 0;
     // 用户手势窗口：只有滚轮 / 触摸 / 滚动条拖拽 / 键盘翻页期间的变化才算「用户接管滚动」。
@@ -1274,7 +1275,7 @@ export function createAIPanel(options) {
             if (isSessionListLoaded() && isOpen()) {
                 const viewing = currentSession();
                 if (viewing && viewing.id !== lastRenderedSessionId) {
-                    stickBottom = true;
+                    setStickBottom(true);
                     renderMessages(true);
                     updateComposerState();
                 }
@@ -2447,7 +2448,7 @@ export function createAIPanel(options) {
         }
         renderSessionList();
         if (isOpen()) {
-            stickBottom = true;
+            setStickBottom(true);
             renderMessages(true);
             updateComposerState();
             refreshSystemPromptEstimate(true);
@@ -3524,7 +3525,7 @@ export function createAIPanel(options) {
         showContextMenu,
         workspaceMenu,
         getSessions: () => getVisibleSessions(),
-        setStickBottom: (value) => { stickBottom = value; },
+        setStickBottom: (value) => { setStickBottom(value); },
         onBadgeChange: (...args) => onSessionBadgeChange(...args), getScheduleMod: () => scheduleMod,
     });
     const renderProfileSelect = () => sessionListMod.renderProfileSelect();
@@ -4046,7 +4047,7 @@ export function createAIPanel(options) {
         text.textContent = '历史对话较多时会稍等一下';
         box.append(title, text);
         host.appendChild(box);
-        stickBottom = true;
+        setStickBottom(true);
         lastRenderedSessionId = '';
     }
 
@@ -4480,8 +4481,8 @@ export function createAIPanel(options) {
         // 异步的会话重读 / 资源变更（handleResourceChange，重试最多 ~6s）会在用户打字时
         // 触发重绘，导致「第一次编辑几秒后莫名退出，第二次又不会（没有新的写盘事件了）」。
         // 现在保存编辑数据，重绘后在新的消息节点上原样恢复，不丢未保存内容。
-        const editSnapshot = inlineEdit && !renderTarget ? snapshotInlineEdit(inlineEdit) : null;
-        if (inlineEdit) inlineEdit = null;
+        const editSnapshot = inlineEditOf() && !renderTarget ? snapshotInlineEdit(inlineEditOf()) : null;
+        if (inlineEditOf()) setInlineEdit(null);
         // 首次读盘未完成：此时 sessions 只是占位（老快照 / 一个空会话），任何来源的重绘
         // 都只会画出一个错误会话再被替换。统一压成加载态，读盘结束后 refreshSessionUI 画真内容。
         if (sessionsPending()) {
@@ -4690,8 +4691,8 @@ export function createAIPanel(options) {
             host.scrollTop = keepScroll ? prevTop : host.scrollHeight;
             return;
         }
-        if (!keepScroll || stickBottom || sessionChanged) {
-            if (sessionChanged) stickBottom = true;
+        if (!keepScroll || stickBottomOn() || sessionChanged) {
+            if (sessionChanged) setStickBottom(true);
             scrollToBottom(false);
         } else {
             host.scrollTop = prevTop;
@@ -5517,7 +5518,7 @@ export function createAIPanel(options) {
         noteSmoothScroll(smooth ? performance.now() + 800 : 0);
         if (smooth && el.messages.scrollTo) el.messages.scrollTo({top, behavior: 'smooth'});
         else el.messages.scrollTop = top;
-        stickBottom = true;
+        setStickBottom(true);
         // 同步基准位置：scroll 事件是异步派发的，等它派发前若来了下一次判定（流式帧、
         // 补底），旧的基准会把这次程序贴底当成「scrollTop 变大」，反过来把用户紧跟着的
         // 一次上滚吞掉
@@ -5593,8 +5594,8 @@ export function createAIPanel(options) {
             // 才跟到底，流已结束（正在等审批）时就永远停在被顶上去的位置。
             // 严格贴底（gap ≈ 0）也算贴底并顺手把 stickBottom 修回来：旧版本被布局误判掉
             // 的贴底态不必等用户手动再滚一次才恢复
-            if (stickBottom || gap <= STRICT_BOTTOM_PX) {
-                stickBottom = true;
+            if (stickBottomOn() || gap <= STRICT_BOTTOM_PX) {
+                setStickBottom(true);
                 scrollToBottom(false);
             }
             // 展开任务清单 / 审批卡首帧这类一次性长高，量到的可能还是展开前的盒高
@@ -11075,7 +11076,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             updateAssistantElement(wrap, s.assistant, true, liveTools.length ? {liveTools, session} : {session});
             positionOverlays();
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
         }, 80);
     }
@@ -11127,7 +11128,7 @@ async function requestApproval(session, toolMessage, info) {
         if (forPanel) {
             notifyStructure();
             scheduleOutlineSync();
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
         } else {
             stickHostScroll(host);
@@ -11166,14 +11167,14 @@ async function requestApproval(session, toolMessage, info) {
         }
         // 卡片原位更新后高度可能变化（如 diff 展开）：跟随底部，避免把文档末尾的流式状态条顶出视口
         if (forPanel) {
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
             // 折叠动画期间卡片布局高度持续变小：贴底态逐帧跟，否则动画结束停在离底部一截的位置。
             // 用户上滚会解除 stickBottom，跟随自然停止，不夺滚动权。
             if (foldAnim) {
                 const follow = () => {
                     if (foldAnim.playState === 'finished') return;
-                    if (stickBottom) scrollToBottom(false);
+                    if (stickBottomOn()) scrollToBottom(false);
                     requestAnimationFrame(follow);
                 };
                 requestAnimationFrame(follow);
@@ -11616,7 +11617,7 @@ async function requestApproval(session, toolMessage, info) {
                 // 底下靠滚动按钮提示有新内容。
                 renderMessages(true);
             } else {
-                stickBottom = true;
+                setStickBottom(true);
                 renderMessages();
             }
             setStreamingUI();
@@ -14457,7 +14458,7 @@ async function requestApproval(session, toolMessage, info) {
                 persistSessions();
                 queueLogSave(target);
                 if (currentSession() === target) {
-                    stickBottom = true;
+                    setStickBottom(true);
                     renderMessages(true);
                     updateContextCount();
                     updateComposerState();
@@ -14561,7 +14562,7 @@ async function requestApproval(session, toolMessage, info) {
     // ---------- 用户消息原地编辑（正文 + 图片/视频/文件/引用附件就地增删） ----------
     // 保存语义与 editLast 完全一致：截断这条及其之后、以新内容重新起轮；差别只在编辑发生在
     // 气泡里，不碰底部输入区。纯数据层在 ai-inline-edit.js。
-    let inlineEdit = null; // {sessionId, index, wrap, items, text, attachEl, noteEl, saveBtn, busy, legacyPacked}
+    // 原地编辑会话在 ai/chat/ai-inline-edit-state.ts（S4a）。
 
     // 可编辑：用户亲手键入的一轮。注入类消息（系统注记 / 信箱通知 / 插话 / 应用消息 / 静默块）
     // 截断重发会把它们承载的语义一起砍掉，按黑名单排除。
@@ -14608,9 +14609,9 @@ async function requestApproval(session, toolMessage, info) {
 
     // 退出编辑态并整面重画（编辑是低频操作，keepScroll 让滚动位置不跳）。
     function endInlineEdit() {
-        if (!inlineEdit) return;
-        const state = inlineEdit;
-        inlineEdit = null;
+        if (!inlineEditOf()) return;
+        const state = inlineEditOf();
+        setInlineEdit(null);
         state.wrap.classList.remove('editing');
         renderMessages(true);
     }
@@ -14683,7 +14684,7 @@ async function requestApproval(session, toolMessage, info) {
             const currentImages = state.items.filter((item) => item.kind === 'image');
             void (async () => {
                 const added = await attachmentsFromDataTransfer(data, {currentImages});
-                if (inlineEdit !== state) return;
+                if (inlineEditOf() !== state) return;
                 if (!added.length) return;
                 for (const item of added) state.items.push(item);
                 renderInlineAttachments(state);
@@ -14750,9 +14751,9 @@ async function requestApproval(session, toolMessage, info) {
             return;
         }
         // 同一时间只允许一条消息处于编辑态：先静默收掉旧的
-        if (inlineEdit && (inlineEdit.sessionId !== session.id || inlineEdit.index !== index)) {
-            inlineEdit.wrap.classList.remove('editing');
-            inlineEdit = null;
+        if (inlineEditOf() && (inlineEditOf().sessionId !== session.id || inlineEditOf().index !== index)) {
+            inlineEditOf().wrap.classList.remove('editing');
+            setInlineEdit(null);
         }
         const loaded = inlineAttachmentsOf(message);
         const state = {
@@ -14770,7 +14771,7 @@ async function requestApproval(session, toolMessage, info) {
             saveBtn: null,
             busy: false,
         };
-        inlineEdit = state;
+        setInlineEdit(state);
         wrap.classList.add('editing');
         renderInlineEditor(state);
     }
@@ -14823,7 +14824,7 @@ async function requestApproval(session, toolMessage, info) {
             saveBtn: null,
             busy: false,
         };
-        inlineEdit = state;
+        setInlineEdit(state);
         wrap.classList.add('editing');
         renderInlineEditor(state);
         // renderInlineEditor 默认把光标放末尾；恢复时放回保存的位置
@@ -14845,14 +14846,14 @@ async function requestApproval(session, toolMessage, info) {
         const currentImages = state.items.filter((item) => item.kind === 'image');
         const added = await pickAttachmentFiles({currentImages});
         if (!added.length) return;
-        if (inlineEdit !== state) return; // 期间已退出编辑态
+        if (inlineEditOf() !== state) return; // 期间已退出编辑态
         for (const item of added) state.items.push(item);
         renderInlineAttachments(state);
     }
 
     // skipConfirm：Ctrl/Cmd+Enter 或 Ctrl/Cmd+点击发送时跳过「丢弃后续对话」的二次确认。
     function saveInlineEdit(skipConfirm) {
-        const state = inlineEdit;
+        const state = inlineEditOf();
         if (!state || state.busy) return;
         const session = sessionById(state.sessionId);
         if (!session) {
@@ -14895,7 +14896,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     async function doSaveInlineEdit(state, session, payload) {
-        if (inlineEdit !== state) return;
+        if (inlineEditOf() !== state) return;
         state.busy = true;
         if (state.saveBtn) {
             state.saveBtn.disabled = true;
@@ -14914,12 +14915,12 @@ async function requestApproval(session, toolMessage, info) {
             // 比对恒失配，编辑框就会挂在流式回复上不退。恢复出的态与原态同会话
             // 同位置（截断重发后新消息恰好落回原 index），命中即走 endInlineEdit
             // 统一收口：摘 .editing 类 + 整面重画还原正文（.ai-edit 不靠类显隐）。
-            if (inlineEdit && inlineEdit.sessionId === state.sessionId && inlineEdit.index === state.index) {
+            if (inlineEditOf() && inlineEditOf().sessionId === state.sessionId && inlineEditOf().index === state.index) {
                 endInlineEdit();
-            } else if (inlineEdit === state) {
+            } else if (inlineEditOf() === state) {
                 // 起轮没触发重画（面板没在看这个会话）：没有恢复副本，直接清即可，
                 // 编辑器 DOM 会随下次重画自然消失
-                inlineEdit = null;
+                setInlineEdit(null);
             }
             return;
         }
@@ -15176,8 +15177,8 @@ async function requestApproval(session, toolMessage, info) {
         let target = sessionList().find((s) => s.id === id);
         if (!target) return;
         // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
-        if (inlineEdit && inlineEdit.sessionId !== id) {
-            inlineEdit = null;
+        if (inlineEditOf() && inlineEditOf().sessionId !== id) {
+            setInlineEdit(null);
             flash('已退出消息编辑（会话已切换）');
         }
         // 点会话即退出群聊视图（G6 面板化）：群讨论继续在 runtime 里跑，只是不显示
@@ -15254,7 +15255,7 @@ async function requestApproval(session, toolMessage, info) {
         cfgWriter.save();
         clearSessionUnread(target);
         logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
-        stickBottom = true;
+        setStickBottom(true);
         pendingEdit = null;
         // 输入框 / 附件换成目标会话自己的草稿（各会话互不夹带）；目标若是新建的空会话，
         // loadComposerDraft 会把它所属工作区暂存的草稿接过来。同 id 重复切换不动输入区。
@@ -16841,7 +16842,7 @@ async function requestApproval(session, toolMessage, info) {
         if (!el.messages) return;
         // 用户已上滚阅读时不强制拉底（判定胶囊/系统提示出现不该劫持滚动位置）：贴底态才跟随。
         // 判贴底只看 stickBottom——它已按用户手势维护，布局变化（任务清单/审批卡出现）不算上翻
-        const stick = stickBottom;
+        const stick = stickBottomOn();
         const empty = el.messages.querySelector('.ai-empty');
         if (empty) empty.remove();
         const note = document.createElement('div');
@@ -16923,7 +16924,7 @@ async function requestApproval(session, toolMessage, info) {
         notifyStructure();
         setTimeout(() => {
             onLayout();
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
             // 形态切换后宽度已定型：按新宽度刷新导航滑轨显隐
             refreshSessionRail();
@@ -17186,7 +17187,7 @@ async function requestApproval(session, toolMessage, info) {
                 clearSessionUnread(currentSession());
                 renderSessionList();
                 renderProfileSelect();
-                stickBottom = true;
+                setStickBottom(true);
                 // 启动后几秒内点开面板时可能还在读盘：renderMessages 会自己退成加载态
                 renderMessages(false);
                 updateComposerState();
@@ -17196,7 +17197,7 @@ async function requestApproval(session, toolMessage, info) {
                 refreshGitEntry();
                 setTimeout(() => {
                     if (el.input) el.input.focus();
-                    if (stickBottom) scrollToBottom(false);
+                    if (stickBottomOn()) scrollToBottom(false);
                 }, 0);
             }
         } else {
@@ -17505,10 +17506,10 @@ async function requestApproval(session, toolMessage, info) {
                     shrinkBurst.reset();
                 }
                 const next = nextStickState(
-                    {stickBottom, lastTop: scrollLastTop, byUser},
+                    {stickBottom: stickBottomOn(), lastTop: scrollLastTop, byUser},
                     {top, distance},
                 );
-                stickBottom = next.stickBottom;
+                setStickBottom(next.stickBottom);
                 // 平滑滚动动画期间的中间帧、以及正在观望的减小都不算「被挤离底部」
                 if (next.refollow && !observing && !smoothScrollActive(performance.now())) scrollToBottom(false);
                 scrollLastTop = el.messages.scrollTop;
@@ -17539,7 +17540,7 @@ async function requestApproval(session, toolMessage, info) {
             // 盯每个消息节点的高度，长高时若仍贴底就补一次；改 scrollTop 不改节点尺寸，
             // 不会自激。图片 load 再兜一路（少数宿主不派发 RO 回调）。
             const refollowAfterGrowth = () => {
-                if (!shouldRefollowGrowth(stickBottom, messagesBottomGap(), scrollGesture.active())) return;
+                if (!shouldRefollowGrowth(stickBottomOn(), messagesBottomGap(), scrollGesture.active())) return;
                 scrollToBottom(false);
             };
             if (typeof ResizeObserver === 'function') {
@@ -17856,7 +17857,7 @@ async function requestApproval(session, toolMessage, info) {
         setApprovalTakeoverCollapsed: (value) => { approvalTakeoverCollapsed = value; },
         getDismissedPlanApproval: () => dismissedPlanApproval,
         setDismissedPlanApproval: (value) => { dismissedPlanApproval = value; },
-        getStickBottom: () => stickBottom,
+        getStickBottom: () => stickBottomOn(),
         // 惰性转发：toolMeta / acceptPlan 别名随工具卡模块构造于其后
         toolMeta: (...args) => toolMeta(...args),
         acceptPlan: (...args) => acceptPlan(...args),
@@ -17980,7 +17981,7 @@ async function requestApproval(session, toolMessage, info) {
         el.input.addEventListener('input', () => {
             setTimeout(() => {
                 positionOverlays();
-                if (stickBottom) scrollToBottom(false);
+                if (stickBottomOn()) scrollToBottom(false);
             }, 0);
         });
     }
@@ -18224,7 +18225,7 @@ async function requestApproval(session, toolMessage, info) {
         // 外部工具来源：工具可见性依赖它，尽早拉一次；失败保留默认值
         void loadExternalToolsConfig();
         if (floatWindow || settings.aiPanelOpen) {
-            stickBottom = true;
+            setStickBottom(true);
             refreshSystemPromptEstimate(true);
             setTimeout(() => {
                 if (el.input) el.input.focus();

@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 87,
+        mutable: 85,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -158,7 +158,10 @@ export const SERVICE_TARGETS = [
             + '进 ai/session/ai-session-inflight.ts；容器给活引用、标量只给发号与比对函数'
             + '（97 → 91）。'
             + '⑬ S5a：后台作业四张表（bgJobIndex / bgJobLive / bgJobCursors / bgUpdateListeners）'
-            + '归 createAISubagents 自持，宿主经 *Ref() 取活引用（91 → 87）。',
+            + '归 createAISubagents 自持，宿主经 *Ref() 取活引用（91 → 87）。'
+            + '⑭ S4a：stickBottom 归 ai/chat/ai-scroll-runtime.ts（滚动意图本就属滚动域）、'
+            + 'inlineEdit 归 ai/chat/ai-inline-edit-state.ts（编辑会话；不塞进零状态的'
+            + 'ai-inline-edit 纯函数库）（87 → 85）。',
     },
     {
         file: 'main.ts',

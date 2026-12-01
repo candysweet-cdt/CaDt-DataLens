@@ -3,7 +3,7 @@
 // 平滑期「恰好到点」算解除（原实现是 now > until 才认为动画结束）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gutterIfChanged, noteSmoothScroll, smoothScrollActive} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+import {gutterIfChanged, noteSmoothScroll, smoothScrollActive, stickBottomOn, setStickBottom} from '../../../src/ai/chat/ai-scroll-runtime.ts';
 
 test('槽宽相同返回 false：值没变不写 CSS 变量', () => {
     assert.equal(gutterIfChanged(14), true, '首次写');
@@ -25,4 +25,13 @@ test('瞬时贴底清零：noteSmoothScroll(0) 后不再处于平滑期', () => 
     assert.equal(smoothScrollActive(100), true);
     noteSmoothScroll(0);
     assert.equal(smoothScrollActive(100), false);
+});
+
+// S4a：贴底意图随滚动运行时一起住这里（原为宿主闭包 let）。
+test('贴底意图：默认开、可关、原样保存', () => {
+    assert.equal(stickBottomOn(), true, '默认贴底');
+    setStickBottom(false);
+    assert.equal(stickBottomOn(), false, '用户上滑后停跟随');
+    setStickBottom(true);
+    assert.equal(stickBottomOn(), true, '回到底部后恢复');
 });

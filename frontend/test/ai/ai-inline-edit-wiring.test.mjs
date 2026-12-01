@@ -85,7 +85,7 @@ test('保存成功：编辑态作废不能只按对象身份清（重画快照�
     // （2026-11-22 用户实测）。成功路径必须按会话+位置匹配并走 endInlineEdit
     // 统一收口（摘 .editing 类 + 整面重画还原正文）。
     const ok = sliceBetween(panel, 'if (result && result.ok) {', '// 失败：编辑态与内容原样保留');
-    assert.match(ok, /inlineEdit\.sessionId === state\.sessionId && inlineEdit\.index === state\.index/);
+    assert.match(ok, /inlineEditOf\(\)\.sessionId === state\.sessionId \&\& inlineEditOf\(\)\.index === state\.index/);
     assert.match(ok, /endInlineEdit\(\)/);
     assert.doesNotMatch(ok, /if \(inlineEdit === state\) inlineEdit = null;/, '不允许退回只按对象身份清');
 });
@@ -114,9 +114,9 @@ test('跳过确认：Ctrl/Cmd+Enter 与 Ctrl/Cmd+点击直接保存，普通发�
 
 test('退出：整面重画与切会话都会释放编辑态', () => {
     const render = sliceFunction(panel, 'function renderMessages(keepScroll) {');
-    assert.match(render, /if \(inlineEdit\) inlineEdit = null;/);
+    assert.match(render, /if \(inlineEditOf\(\)\) setInlineEdit\(null\);/);
     const pick = sliceFunction(panel, 'function switchSession(id, origin) {');
-    assert.match(pick, /inlineEdit\.sessionId !== id/);
+    assert.match(pick, /inlineEditOf\(\)\.sessionId !== id/);
 });
 
 test('数据：发送时写快照、重放时回填、序列化自动透传', () => {
@@ -153,7 +153,7 @@ test('附件：chip 渲染单一来源，编辑区复用输入区的附件链', 
     assert.match(chips, /onFileClick: \(item\) => openAttachmentDoc\(item\)/, '编辑区文本 chip 也走统一只读预览');
     const add = sliceFunction(panel, 'async function addInlineAttachments(state) {');
     assert.match(add, /pickAttachmentFiles\(\{currentImages\}\)/);
-    assert.match(add, /if \(inlineEdit !== state\) return;/);
+    assert.match(add, /if \(inlineEditOf\(\) !== state\) return;/);
 });
 
 test('编辑区：占满整行并随内容自动增高', () => {
