@@ -17,7 +17,6 @@ package main
 //     测试显式调一次再断言。
 
 import (
-	"datalens/internal/dbclient"
 	"datalens/internal/gitinfo"
 	"datalens/internal/notify"
 )
@@ -29,7 +28,6 @@ type wiringProbe struct {
 
 // initProbes 是 init 阶段必须接上的宿主注入。
 var initProbes = []wiringProbe{
-	{"dbclient.Logf", func() bool { return dbclient.Logf != nil }},
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
 }

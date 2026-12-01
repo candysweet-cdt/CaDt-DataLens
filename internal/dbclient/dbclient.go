@@ -38,16 +38,10 @@ const (
 	kindRedis           = "redis"
 )
 
-// 宿主注入钩子（根壳 dbclient_app.go 的 init 里赋值；测试里换成临时目录）。
-var (
-	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。沿 openSpec 传到建连与
+// 会话登记路径——连接池是进程级单例，但日志出口不必跟着变成包级变量。
+type Deps struct {
 	Logf func(level, format string, args ...any)
-)
-
-func logWarn(format string, args ...any) {
-	if Logf != nil {
-		Logf("WARN", "dbclient: "+format, args...)
-	}
 }
 
 // Capabilities 驱动能力位（前端据此渲染可用的操作）。
@@ -227,8 +221,8 @@ var (
 // ---------- 对外入口（根壳 dbclient_app.go 转发到这里） ----------
 
 // OpenSQLite 打开本地 SQLite 库文件（只读会话除非显式 allowEdit）。
-func OpenSQLite(path string, allowEdit bool) (SessionInfo, error) {
-	return openSession(openSpec{Kind: kindSQLite, Path: path, AllowEdit: allowEdit})
+func OpenSQLite(path string, allowEdit bool, deps Deps) (SessionInfo, error) {
+	return openSession(openSpec{Kind: kindSQLite, Path: path, AllowEdit: allowEdit, Deps: deps})
 }
 
 // ListDatabases 库清单（SQLite 返回 main 占位）。

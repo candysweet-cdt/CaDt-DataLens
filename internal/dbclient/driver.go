@@ -22,11 +22,18 @@ type Driver interface {
 
 // openSpec 打开参数：SQLite 走 Path，MySQL 走 Config+Password。
 type openSpec struct {
+	Deps      Deps
 	Kind      string
 	Path      string           // sqlite：库文件路径
 	Config    ConnectionConfig // mysql：连接配置
 	Password  string           // mysql：已解密的明文密码（只在本函数内使用，不落日志）
 	AllowEdit bool             // false = 只读会话（guard 之外再加驱动级兜底）
+}
+
+func (o openSpec) logWarn(format string, args ...any) {
+	if o.Deps.Logf != nil {
+		o.Deps.Logf("WARN", "dbclient: "+format, args...)
+	}
 }
 
 // driverRegistry 编译期静态注册表。

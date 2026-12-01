@@ -14,10 +14,15 @@ import (
 )
 
 // Service 是数据库连接与浏览的绑定承载类型。
-type Service struct{}
+type Service struct {
+	deps Deps
+}
+
+// New 构造绑定承载类型。
+func New(deps Deps) *Service { return &Service{deps: deps} }
 
 func (s *Service) DBOpen(path string, allowEdit bool) (SessionInfo, error) {
-	return OpenSQLite(path, allowEdit)
+	return OpenSQLite(path, allowEdit, s.deps)
 }
 
 // DBCreateSQLite 新建空 SQLite 库文件（已存在即报错，不覆盖；前端「新建 SQLite 数据库…」入口）。
@@ -51,7 +56,7 @@ func (s *Service) DBReadImportFile(path string) (string, error) {
 }
 
 func (s *Service) DBConnect(connectionID string) (SessionInfo, error) {
-	return Connect(connectionID)
+	return Connect(connectionID, s.deps)
 }
 
 // ---------- Redis 键空间（redis_session.go；方案 §5.4） ----------
@@ -123,7 +128,7 @@ func (s *Service) DBDeleteConnection(id string) error {
 }
 
 func (s *Service) DBTestConnection(cfg ConnectionConfig, password string) (string, error) {
-	return TestConnection(cfg, password)
+	return TestConnection(cfg, password, s.deps)
 }
 
 // DBImportConnections 从连接配置文件（db-connections.json 同构）导入 MySQL/MariaDB/Redis 连接。

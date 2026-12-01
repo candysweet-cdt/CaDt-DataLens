@@ -407,7 +407,7 @@ func findConnection(id string) (ConnectionConfig, error) {
 }
 
 // Connect 用已保存连接建立会话。
-func Connect(id string) (SessionInfo, error) {
+func Connect(id string, deps Deps) (SessionInfo, error) {
 	cfg, err := findConnection(id)
 	if err != nil {
 		return SessionInfo{}, err
@@ -419,13 +419,13 @@ func Connect(id string) (SessionInfo, error) {
 	if !found {
 		return SessionInfo{}, errors.New("该连接尚未保存密码（可能是旧版本保存的连接）：打开侧栏菜单「编辑连接」，重新输入密码并保存后再连接")
 	}
-	return openSession(openSpec{Kind: cfg.Kind, Config: cfg, Password: password, AllowEdit: cfg.AllowEdit})
+	return openSession(openSpec{Kind: cfg.Kind, Config: cfg, Password: password, AllowEdit: cfg.AllowEdit, Deps: deps})
 }
 
 // TestConnection 测试连接：先连再查版本（两级验证）；password 为空时用已存凭据。
 // 临时会话不进注册表。Redis 是独立子系统，不能走 SQL Driver 注册表，改为共用
 // openRedisConnection 的正常建连路径（目标校验 / AUTH / SELECT / PING 均一致）。
-func TestConnection(cfg ConnectionConfig, password string) (string, error) {
+func TestConnection(cfg ConnectionConfig, password string, deps Deps) (string, error) {
 	if err := validateConfig(cfg); err != nil {
 		return "", err
 	}
@@ -456,7 +456,7 @@ func TestConnection(cfg ConnectionConfig, password string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s, err := drv.Open(ctx, openSpec{Kind: cfg.Kind, Config: cfg, Password: password, AllowEdit: false})
+	s, err := drv.Open(ctx, openSpec{Kind: cfg.Kind, Config: cfg, Password: password, AllowEdit: false, Deps: deps})
 	if err != nil {
 		return "", err
 	}

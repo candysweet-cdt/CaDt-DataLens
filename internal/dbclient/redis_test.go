@@ -401,7 +401,7 @@ func TestRedisTestConnection(t *testing.T) {
 	}
 	port, _ := strconv.Atoi(portStr)
 	cfg := ConnectionConfig{ID: "test-redis", Name: "test", Kind: kindRedis, Host: host, Port: port, User: "default"}
-	version, err := TestConnection(cfg, "secret")
+	version, err := TestConnection(cfg, "secret", Deps{})
 	if err != nil {
 		t.Fatalf("Redis TestConnection：%v", err)
 	}

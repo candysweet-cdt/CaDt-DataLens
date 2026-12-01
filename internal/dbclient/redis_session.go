@@ -131,6 +131,7 @@ func openRedisSession(spec openSpec) (SessionInfo, error) {
 		name = conn.addr
 	}
 	return registerSession(&dbSession{
+		deps:     spec.Deps,
 		kind:     kindRedis,
 		name:     name,
 		server:   conn.addr,
@@ -138,7 +139,7 @@ func openRedisSession(spec openSpec) (SessionInfo, error) {
 		editable: spec.AllowEdit,
 		caps:     Capabilities{Editable: true},
 		redis:    conn.client,
-	})
+	}, spec.Deps)
 }
 
 // closeSessionConn 按 kind 关闭底层连接（SQL 会话 *sql.DB / Redis 会话 redisClient）。

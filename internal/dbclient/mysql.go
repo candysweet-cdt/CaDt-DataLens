@@ -109,7 +109,7 @@ func openMySQLAddr(ctx context.Context, spec openSpec, addr string) (*dbSession,
 	if !spec.AllowEdit {
 		roCtx, roCancel := context.WithTimeout(ctx, 5*time.Second)
 		if _, roErr := db.ExecContext(roCtx, "SET SESSION TRANSACTION READ ONLY"); roErr != nil {
-			logWarn("MySQL 只读会话设置失败（guard 分类仍是主防线）：%v", roErr)
+			spec.logWarn("MySQL 只读会话设置失败（guard 分类仍是主防线）：%v", roErr)
 		}
 		roCancel()
 	}

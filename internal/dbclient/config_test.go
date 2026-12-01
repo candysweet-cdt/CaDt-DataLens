@@ -173,7 +173,7 @@ func TestFindConnectionAndConnect(t *testing.T) {
 		t.Fatal("不存在的连接应报错")
 	}
 	// Connect 走真实拨号：对不可达地址应报连接失败（快速失败，不产生会话）
-	if _, err := Connect(cfg.ID); err == nil {
+	if _, err := Connect(cfg.ID, Deps{}); err == nil {
 		t.Fatal("不可达地址不应连接成功")
 	}
 }

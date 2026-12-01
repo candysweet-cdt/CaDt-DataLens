@@ -32,7 +32,6 @@ import (
 	"datalens/internal/appdata"
 	"datalens/internal/applog"
 	"datalens/internal/browser"
-	"datalens/internal/dbclient"
 	"datalens/internal/debugconsole"
 	"datalens/internal/envvars"
 	"datalens/internal/fileio"
@@ -193,7 +192,6 @@ func init() {
 	// 窄接口（pluginsConfigStore），引擎不 import 本包的 appconfig。
 
 	// ---- 开发者工具的宿主注入 ----
-	dbclient.Logf = writeAppLog
 	// 目录结构导出的保存对话框与写盘是宿主动作（引擎不碰 Wails 与 App）：
 	// 对话框走 wailsApp（App 零值也能用，只要 wailsApp 已创建）；写盘走 fileio。
 	structuredir.SetDeps(structuredir.Deps{

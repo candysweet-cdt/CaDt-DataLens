@@ -15,6 +15,7 @@ import (
 // dbSession 单个连接的会话；SQL 会话持有 *sql.DB（SQLite 限 1 连接、MySQL 限 1–2），
 // Redis 会话持有 redisClient（redis != nil，db == nil）——两族共用登记/回收/取消机制。
 type dbSession struct {
+	deps      Deps
 	id        string
 	kind      string
 	name      string
@@ -30,6 +31,12 @@ type dbSession struct {
 	meta     map[string]*DBTableMeta
 	active   map[string]context.CancelFunc
 	lastUsed time.Time
+}
+
+func (s *dbSession) logWarn(format string, args ...any) {
+	if s.deps.Logf != nil {
+		s.deps.Logf("WARN", "dbclient: "+format, args...)
+	}
 }
 
 var (
@@ -66,12 +73,13 @@ func openSession(spec openSpec) (SessionInfo, error) {
 	if err != nil {
 		return SessionInfo{}, err
 	}
-	return registerSession(s)
+	return registerSession(s, spec.Deps)
 }
 
 // registerSession 会话登记通用流程：填 id/缓存/取消表 → 上限回收 → 进注册表。
 // （SQL 会话由 openSession 在驱动 Open 后调用；Redis 会话由 openRedisSession 建连后调用。）
-func registerSession(s *dbSession) (SessionInfo, error) {
+func registerSession(s *dbSession, deps Deps) (SessionInfo, error) {
+	s.deps = deps
 	s.id = nextSessionID()
 	s.meta = map[string]*DBTableMeta{}
 	s.active = map[string]context.CancelFunc{}
@@ -92,9 +100,9 @@ func registerSession(s *dbSession) (SessionInfo, error) {
 	// Close 可能阻塞（MySQL COM_QUIT 受 WriteTimeout 约束）：拿到锁外执行，不拖累其他会话操作
 	if evicted != nil {
 		closeSessionConn(evicted)
-		logWarn("连接数超限，回收空闲会话：%s（%s）", evicted.name, evicted.id)
+		s.logWarn("连接数超限，回收空闲会话：%s（%s）", evicted.name, evicted.id)
 	}
-	startSweeper()
+	startSweeper(deps)
 	return s.info(), nil
 }
 
@@ -152,7 +160,7 @@ func CloseSession(id string) error {
 }
 
 // startSweeper 空闲回收扫描（进程生命周期内一个 goroutine，幂等启动）。
-func startSweeper() {
+func startSweeper(deps Deps) {
 	sweeperMu.Lock()
 	defer sweeperMu.Unlock()
 	if sweeperOn {
@@ -183,7 +191,7 @@ func sweepIdleSessions() {
 	sessionsMu.Unlock()
 	for _, s := range victims {
 		closeSessionConn(s)
-		logWarn("空闲超时断开连接：%s（%s）", s.name, s.id)
+		s.logWarn("空闲超时断开连接：%s（%s）", s.name, s.id)
 	}
 }
 

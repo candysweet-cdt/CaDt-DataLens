@@ -126,7 +126,7 @@ func (sqliteDriver) Open(ctx context.Context, spec openSpec) (*dbSession, error)
 			db = db2
 			immutable = true
 			err = nil
-			logWarn("SQLite 以 immutable 兜底打开（数据可能不反映其他进程的写入）：%s", spec.Path)
+			spec.logWarn("SQLite 以 immutable 兜底打开（数据可能不反映其他进程的写入）：%s", spec.Path)
 		}
 	}
 	if err != nil {
