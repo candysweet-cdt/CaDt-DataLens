@@ -3,6 +3,10 @@
 // 从组合根拆出的 12 个函数，宿主状态经 deps getter/setter 延迟求值，函数类直接注入。
 // 模块内函数互调直接调；switchRootLight（MB14）留在 main.js，不迁入本模块。
 
+import {createLogger} from '../core/logger.ts';
+
+const log = createLogger('workspace');
+
 type AnyFn = (...args: any[]) => any;
 
 type WorkspaceOpenDeps = {
@@ -312,7 +316,7 @@ function currentSessionScopeRoot() {
         const root = deps.aiPanel.currentSessionScopeRoot();
         return root ? String(root) : '';
     } catch (e) {
-        console.debug('[workspace] 会话根读取失败，按窗口根处理', e);
+        log.debug('会话根读取失败，按窗口根处理', e);
         return '';
     }
 }
@@ -333,7 +337,7 @@ async function workspaceMarkOpened(dir: string) {
         }
     } else if (!workspaceMarkWarned) {
         workspaceMarkWarned = true;
-        console.info('[workspace] 后端暂无 WorkspaceMarkOpened：重活去重回退为本窗口集合（多窗口下可能重复跑钩子）');
+        log.info('后端暂无 WorkspaceMarkOpened：重活去重回退为本窗口集合（多窗口下可能重复跑钩子）');
     }
     if (openedWorkspaces.has(key)) return false;
     openedWorkspaces.add(key);

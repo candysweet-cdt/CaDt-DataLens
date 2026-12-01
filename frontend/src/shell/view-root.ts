@@ -26,6 +26,9 @@
 // 所以消费方（面包屑）改成「优先按面板当前会话现算，状态位只作面板未就绪时的兜底」。
 
 import {isMultiWorkspace} from '../core/root-scope.ts';
+import {createLogger} from '../core/logger.ts';
+
+const log = createLogger('view-root');
 
 // 文件树最小形状（真实面板在 explorer.js 构造，本层只认这两个方法）。
 type ViewRootExplorerLike = {
@@ -174,7 +177,7 @@ export function createViewRoot(deps: { windowWorkspace: () => string | null; exp
             return !!lastFocusedRoot;
         } catch (e) {
             // catch 变量按 unknown 收窄为 {}，取 message 需要一次形状 cast（运行时恒等）
-            console.debug('[视图跟随] 读取当前会话失败：' + ((e &&  (e as ({ message?: string; })).message) || e));
+            log.debug('读取当前会话失败：' + ((e &&  (e as ({ message?: string; })).message) || e));
             return false;
         }
     }

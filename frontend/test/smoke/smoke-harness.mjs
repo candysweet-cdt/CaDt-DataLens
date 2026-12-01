@@ -1,0 +1,332 @@
+// test/smoke/smoke-harness.mjs：真实浏览器 smoke 的运行底座。
+//
+// 做什么：起一个真的 Vite dev server（mock 后端由 vite 的 DEV 分支加载，见 src/main.js 的
+// `import.meta.env.DEV` 分支），再起一个真的 Chromium（本机 Edge / Chrome），经 DevTools
+// 协议（CDP）驱动页面并读 DOM——这是本仓库唯一的「真跑一遍」测试，其余都是静态对账。
+//
+// 为什么不引 Playwright / Puppeteer：体积是第一约束（AGENTS.md），而这两样都要额外
+// 下载几百 MB 的浏览器二进制。本机（Windows）已有 Edge，Node 22+ 自带 WebSocket，
+// CDP 本身只是一组 JSON 消息——底座因此是**零新增依赖**的。
+//
+// 约束：本文件被 node --test 覆盖，诊断输出一律走 console.warn（stderr），
+// 不许写 console.log（会污染测试子进程的 stdout 帧，见 AGENTS.md「错误处理」）。
+
+import {spawn} from 'node:child_process';
+import {existsSync, rmSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const HERE = resolve(fileURLToPath(import.meta.url), '..');
+/** frontend/ 根（本文件在 frontend/test/smoke/ 下）。 */
+export const FRONTEND_ROOT = resolve(HERE, '..', '..');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ===== 端口 =====
+/** 拿一个空闲端口（先 bind 0 再关掉；与真正监听之间有极小的竞争窗口，够用）。 */
+export function freePort() {
+    return new Promise((res, rej) => {
+        const srv = createServer();
+        srv.unref();
+        srv.on('error', rej);
+        srv.listen(0, '127.0.0.1', () => {
+            const {port} = srv.address();
+            srv.close(() => res(port));
+        });
+    });
+}
+
+// ===== Vite dev server =====
+async function waitForHttp(url, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    let lastError = '';
+    while (Date.now() < deadline) {
+        try {
+            const res = await fetch(url, {signal: AbortSignal.timeout(3000)});
+            if (res.ok) return;
+            lastError = 'HTTP ' + res.status;
+        } catch (e) {
+            lastError = String(e && e.message || e);
+        }
+        await sleep(300);
+    }
+    throw new Error(`${timeoutMs}ms 内没等到 ${url} 起来（最后一次：${lastError}）`);
+}
+
+/**
+ * 起 Vite dev server（它就是 `npm run dev` 的主体；dist 与 go:embed 都不参与）。
+ * @param {{cwd?: string, timeoutMs?: number}} [opts]
+ */
+export async function startDevServer(opts = {}) {
+    const cwd = opts.cwd || FRONTEND_ROOT;
+    const timeoutMs = opts.timeoutMs || 180000;
+    const viteBin = join(cwd, 'node_modules', 'vite', 'bin', 'vite.js');
+    if (!existsSync(viteBin)) {
+        throw new Error(`没找到 vite（${viteBin}）：先在 frontend/ 跑过 npm install`);
+    }
+    const port = await freePort();
+    const child = spawn(process.execPath, [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+        cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+    });
+    let output = '';
+    child.stdout.on('data', (d) => { output += d; });
+    child.stderr.on('data', (d) => { output += d; });
+    const url = `http://127.0.0.1:${port}/`;
+    const stop = () => new Promise((res) => {
+        if (child.exitCode !== null) return res();
+        child.once('exit', () => res());
+        child.kill();
+        setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) {} res(); }, 5000).unref();
+    });
+    try {
+        await waitForHttp(url, timeoutMs);
+    } catch (e) {
+        await stop();
+        throw new Error(`${e.message}\n--- vite 输出 ---\n${output.slice(-4000)}`);
+    }
+    return {url, port, stop, output: () => output};
+}
+
+// ===== Chromium 可执行文件 =====
+const BROWSER_CANDIDATES = [
+    {name: 'Edge', path: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'},
+    {name: 'Edge', path: 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'},
+    {name: 'Chrome', path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'},
+    {name: 'Chrome', path: 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'},
+    {name: 'Chromium', path: 'C:\\Program Files\\Chromium\\Application\\chrome.exe'},
+    {name: 'Chromium', path: '/usr/bin/chromium'},
+    {name: 'Chromium', path: '/usr/bin/google-chrome'},
+    {name: 'Chromium', path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'},
+];
+
+/**
+ * 找一个本机的 Chromium 系浏览器。可用 CADT_SMOKE_BROWSER 指定绝对路径。
+ * @returns {{name: string, path: string} | null}
+ */
+export function findBrowserExecutable() {
+    const custom = process.env.CADT_SMOKE_BROWSER;
+    if (custom) return existsSync(custom) ? {name: 'CADT_SMOKE_BROWSER', path: custom} : null;
+    for (const candidate of BROWSER_CANDIDATES) {
+        if (existsSync(candidate.path)) return candidate;
+    }
+    return null;
+}
+
+// ===== 浏览器进程 =====
+async function listTargets(debugPort) {
+    const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`, {signal: AbortSignal.timeout(3000)});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+}
+
+async function waitForPageTarget(debugPort, urlPrefix, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    let lastError = '';
+    while (Date.now() < deadline) {
+        try {
+            const targets = await listTargets(debugPort);
+            const page = targets.find((t) => t.type === 'page' && String(t.url).startsWith(urlPrefix));
+            if (page) return page;
+            const blank = targets.find((t) => t.type === 'page');
+            if (blank) return blank; // 首屏可能还在 about:blank，交给调用方 navigate
+        } catch (e) {
+            lastError = String(e && e.message || e);
+        }
+        await sleep(200);
+    }
+    throw new Error(`${timeoutMs}ms 内没拿到浏览器页面目标（最后一次：${lastError}）`);
+}
+
+/**
+ * 启动无头 Chromium 并等到页面目标出现。
+ * @param {{exe: string, url: string, profileDir: string, timeoutMs?: number}} opts
+ */
+export async function launchBrowser(opts) {
+    const {exe, url, profileDir} = opts;
+    const timeoutMs = opts.timeoutMs || 60000;
+    const debugPort = await freePort();
+    const child = spawn(exe, [
+        '--headless=new',
+        `--remote-debugging-port=${debugPort}`,
+        `--user-data-dir=${profileDir}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        '--disable-sync',
+        '--disable-background-networking',
+        '--mute-audio',
+        '--window-size=1280,900',
+        url,
+    ], {stdio: 'ignore', windowsHide: true});
+    const stop = () => new Promise((res) => {
+        if (child.exitCode !== null) return res();
+        child.once('exit', () => res());
+        child.kill();
+        setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) {} res(); }, 5000).unref();
+    });
+    try {
+        const target = await waitForPageTarget(debugPort, url, timeoutMs);
+        return {debugPort, target, stop, process: child};
+    } catch (e) {
+        await stop();
+        throw e;
+    }
+}
+
+// ===== CDP =====
+class CdpSession {
+    constructor(socket) {
+        this.socket = socket;
+        this.seq = 0;
+        this.pending = new Map();
+        socket.addEventListener('message', (ev) => {
+            let msg;
+            try {
+                msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8'));
+            } catch (e) {
+                return; // 非 JSON 帧（CDP 里不该出现），忽略
+            }
+            const slot = msg.id ? this.pending.get(msg.id) : null;
+            if (!slot) return; // 事件帧（Runtime.consoleAPICalled 等）本底座不订阅
+            this.pending.delete(msg.id);
+            if (msg.error) slot.reject(new Error(`${slot.method} 失败：${msg.error.message || JSON.stringify(msg.error)}`));
+            else slot.resolve(msg.result);
+        });
+        socket.addEventListener('close', () => {
+            for (const slot of this.pending.values()) slot.reject(new Error(`${slot.method} 失败：CDP 连接已关闭`));
+            this.pending.clear();
+        });
+    }
+
+    static async connect(wsUrl) {
+        const socket = new WebSocket(wsUrl);
+        await new Promise((res, rej) => {
+            socket.addEventListener('open', res, {once: true});
+            socket.addEventListener('error', () => rej(new Error('连不上 DevTools：' + wsUrl)), {once: true});
+        });
+        return new CdpSession(socket);
+    }
+
+    send(method, params = {}, timeoutMs = 30000) {
+        const id = ++this.seq;
+        return new Promise((resolve0, reject0) => {
+            const timer = setTimeout(() => {
+                this.pending.delete(id);
+                reject0(new Error(`${method} 超时（${timeoutMs}ms）`));
+            }, timeoutMs);
+            this.pending.set(id, {
+                method,
+                resolve: (v) => { clearTimeout(timer); resolve0(v); },
+                reject: (e) => { clearTimeout(timer); reject0(e); },
+            });
+            this.socket.send(JSON.stringify({id, method, params}));
+        });
+    }
+
+    close() {
+        try { this.socket.close(); } catch (e) {}
+    }
+}
+
+/** CDP 的报错里挑出页面侧异常描述（比 "Runtime.evaluate 失败" 有用得多）。 */
+function describeException(details) {
+    const ex = details && details.exception;
+    return String((ex && (ex.description || ex.value)) || (details && details.text) || '页面内脚本异常');
+}
+
+/**
+ * 连上一个页面并包出「像用户一样操作」的方法。
+ * @param {{webSocketDebuggerUrl: string}} target
+ */
+export async function attachPage(target) {
+    const cdp = await CdpSession.connect(target.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+
+    /** 在页面里求值（支持 await Promise）。 */
+    async function evaluate(expression) {
+        const res = await cdp.send('Runtime.evaluate', {
+            expression,
+            returnByValue: true,
+            awaitPromise: true,
+            userGesture: true,
+        });
+        if (res.exceptionDetails) throw new Error(describeException(res.exceptionDetails) + '\n表达式：' + expression);
+        return res.result ? res.result.value : undefined;
+    }
+
+    /** 轮询求值直到为真；超时抛错并带上最后一次的值。 */
+    async function waitFor(expression, opts2 = {}) {
+        const timeoutMs = opts2.timeoutMs || 20000;
+        const intervalMs = opts2.intervalMs || 100;
+        const deadline = Date.now() + timeoutMs;
+        let last;
+        while (Date.now() < deadline) {
+            try {
+                last = await evaluate(expression);
+                if (last) return last;
+            } catch (e) {
+                last = String(e && e.message || e);
+            }
+            await sleep(intervalMs);
+        }
+        throw new Error(`${timeoutMs}ms 内条件没成立：${expression}\n最后一次结果：${JSON.stringify(last)}`);
+    }
+
+    /** 读元素文本（不存在返回 null）。 */
+    const textOf = (selector) =>
+        evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? el.textContent.trim() : null; })()`);
+
+    /** 点击（真实 click 事件，走应用自己的监听）。 */
+    async function click(selector) {
+        const ok = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)});
+            if (!el) return false; el.click(); return true; })()`);
+        if (!ok) throw new Error('点不到元素：' + selector);
+    }
+
+    /** 按 data-tip 点工具栏按钮（视图切换器等只有 tip 没有 id）。 */
+    async function clickByTip(tip) {
+        const ok = await evaluate(`(() => {
+            const el = [...document.querySelectorAll('[data-tip]')].find((n) => n.dataset.tip === ${JSON.stringify(tip)});
+            if (!el) return false; el.click(); return true; })()`);
+        if (!ok) throw new Error('点不到 data-tip="' + tip + '" 的元素');
+    }
+
+    /** 发一次受信任的按键（走浏览器输入管线，不是页面内合成事件）。 */
+    async function pressKey(key, opts2 = {}) {
+        const modifiers = opts2.modifiers || 0; // 2 = Ctrl, 8 = Shift
+        const code = opts2.code || key;
+        const vk = opts2.virtualKeyCode || key.toUpperCase().charCodeAt(0);
+        const base = {modifiers, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk};
+        await cdp.send('Input.dispatchKeyEvent', {...base, type: 'rawKeyDown'});
+        await cdp.send('Input.dispatchKeyEvent', {...base, type: 'keyUp'});
+    }
+
+    /** 在当前焦点里插入文本（触发 input 事件）。 */
+    async function insertText(text) {
+        await cdp.send('Input.insertText', {text});
+    }
+
+    /** 整页导航并等 load 完成。 */
+    async function navigate(url) {
+        await cdp.send('Page.navigate', {url});
+        await waitFor('document.readyState === "complete"', {timeoutMs: 30000});
+    }
+
+    return {cdp, evaluate, waitFor, textOf, click, clickByTip, pressKey, insertText, navigate, close: () => cdp.close()};
+}
+
+/** 临时 profile 目录（放系统 tmp，避免污染仓库）。 */
+export function tempProfileDir(prefix) {
+    const base = process.env.TEMP || process.env.TMPDIR || '/tmp';
+    const dir = join(base, `${prefix}-${process.pid}-${Date.now()}`);
+    return {
+        path: dir,
+        cleanup() {
+            try { rmSync(dir, {recursive: true, force: true, maxRetries: 3, retryDelay: 200}); } catch (e) { /* 浏览器进程可能还没完全退出，下次系统会清 */ }
+        },
+    };
+}

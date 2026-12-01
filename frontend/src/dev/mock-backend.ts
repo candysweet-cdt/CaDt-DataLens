@@ -2367,7 +2367,6 @@ const mockBackend: any = {
             }
         } catch (e) {}
         localStorage.setItem(MOCK_SAVE_KEY, content);
-        console.info('[mock] SaveFile', path, content.length, 'chars', enc);
     },
     // .cadt/** 内务文件的原子落盘（真实后端走临时文件 + fsync + 替换）；
     // mock 复用 SaveFile 的记录语义，另记一条原子写清单供测试断言。
@@ -2375,7 +2374,7 @@ const mockBackend: any = {
         await this.SaveFile(path, content, eol, hasBom, enc);
         window.__mockAtomicSaves = (window.__mockAtomicSaves || []).concat([{path, content, eol, hasBom, enc}]);
     },
-    async SetDirty(flag: any) { console.info('[mock] SetDirty', flag); },
+    async SetDirty(flag: any) {},
     async SetWindowBg(r: any, g: any, b: any) { window.__mockWindowBg = [r, g, b]; },
     async GetOpenMode() {
         if (!window.__mockOpenMode) window.__mockOpenMode = 'tab';

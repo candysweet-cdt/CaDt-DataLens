@@ -408,9 +408,14 @@ test('handleWorkspaceEvent：只计 removed 事件——added/modified（回灌/
 
 test('handleWorkspaceEvent：没有新增有效删除时不打「窗口 N/seq」日志（调试台防刷屏）', async () => {
     const {ctrl} = makeController();
+    // logger 的 debug 档唯一去处就是调试控制台（不落 stdout、不写 jsonl），所以这里装一个
+    // 假面板接管 window.__debugConsole：既验「打了几条」，也验它没有窜到 console 去。
     const logs = [];
-    const orig = console.debug;
-    console.debug = (...a) => logs.push(a);
+    const sink = {push: (level, args) => logs.push({level, args})};
+    globalThis.__debugConsole = sink;
+    const origWarn = console.warn;
+    const warns = [];
+    console.warn = (...a) => warns.push(a);
     try {
         // 被排除表滤掉的删除、修改 / 重建、窗口内同路径重复删除都不该刷调试台。
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['.git/index.lock'], present: ['.git/index.lock'], overflow: false});
@@ -425,13 +430,16 @@ test('handleWorkspaceEvent：没有新增有效删除时不打「窗口 N/seq」
         const batch = Array.from({length: WIPEGUARD_WINDOW_LOG_MIN_DELETES}, (_, i) => `src/batch${i}.js`);
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: batch, overflow: false});
         assert.equal(logs.length, 1, '批量删除记一条');
-        assert.match(String(logs[0][0]), /窗口 N\/seq/);
-        assert.equal(logs[0][5], `delta=${WIPEGUARD_WINDOW_LOG_MIN_DELETES}`, '日志 delta 只统计新增删除');
+        assert.equal(logs[0].level, 'debug', '「窗口 N/seq」是诊断细节，走 debug 档');
+        assert.match(String(logs[0].args[0]), /窗口 N\/seq/);
+        assert.equal(logs[0].args[5], `delta=${WIPEGUARD_WINDOW_LOG_MIN_DELETES}`, '日志 delta 只统计新增删除');
         // 门槛内的后续删除仍静默；同根 2s 节流也保留。
         ctrl.handleWorkspaceEvent({root: 'D:/demo', removed: ['src/gone2.js'], overflow: false});
         assert.equal(logs.length, 1, '零散删除与同根 2s 节流都不追加日志');
+        assert.deepEqual(warns, [], '有面板时 debug 档不得回落 console（否则调试台与 stderr 各一份）');
     } finally {
-        console.debug = orig;
+        delete globalThis.__debugConsole;
+        console.warn = origWarn;
     }
 });
 

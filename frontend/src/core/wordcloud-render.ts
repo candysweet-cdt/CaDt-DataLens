@@ -6,6 +6,9 @@
 
 import {resolveThemeColors} from './visual-spec.ts';
 import {createLruCache} from './render-cache.ts';
+import {createLogger} from './logger.ts';
+
+const log = createLogger('wordcloud');
 
 export const WORDCLOUD_LIMITS = {maxWords: 120, minFont: 11, maxFont: 34};
 
@@ -261,7 +264,7 @@ export async function renderWordCloudToSvg(code: any, themeId: any) {
     } catch (e) {
         // 尽力而为路径：SSR 出图失败/超时（或在缺少 canvas 的环境）才走这里，
         // d3-cloud 只算布局、应用自拼 SVG
-        console.debug('[wordcloud] echarts SSR 不可用，改用布局兜底：', (e as any)?.message || e);
+        log.debug('echarts SSR 不可用，改用布局兜底：', (e as any)?.message || e);
     }
     const layout = await layoutWithD3Cloud(sorted);
     const svg = assembleWordCloudSvg(layout, colors);

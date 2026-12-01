@@ -8,6 +8,9 @@
 // window.__appEvents 或依赖注入的桥实例（守卫测试强制）。
 
 import {acceptWorkspace, EVENT_SCOPES} from './event-scope.ts';
+import {createLogger} from './logger.ts';
+
+const log = createLogger('app-events');
 
 // createAppEventBridge 创建桥。
 //   rt          v2 兼容 runtime（真实适配器或 mockRt），只需 EventsOn
@@ -126,14 +129,14 @@ export function setAppEventBridge(bridge: any) {
     const queued = pendingBindings;
     pendingBindings = [];
     for (const fn of queued) {
-        try { fn(bridge); } catch (err) { console.debug('[app-events] 排队订阅失败', err); }
+        try { fn(bridge); } catch (err) { log.debug('排队订阅失败', err); }
     }
 }
 
 // whenAppEvents 桥就绪即执行，否则排队。
 export function whenAppEvents(fn: any) {
     if (activeBridge) {
-        try { fn(activeBridge); } catch (err) { console.debug('[app-events] 订阅失败', err); }
+        try { fn(activeBridge); } catch (err) { log.debug('订阅失败', err); }
         return;
     }
     pendingBindings.push(fn);

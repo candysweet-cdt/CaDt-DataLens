@@ -7,6 +7,9 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 
+import {createLogger} from '../core/logger.ts';
+
+const log = createLogger('cursor');
 
 // 宿主注入的 deps / Wails 标志与解析出的光标帧，逐字段在消费处收窄。
 type Dict = Record<string, any>;
@@ -58,10 +61,11 @@ function clearDragState(): void {
 }
 
 function setDragCursor(kind: string | null): void {
-    // 诊断探针：间歇性「全局左右箭头」问题定位——记录谁设置 / 谁清除（进调试控制台与 jsonl）
+    // 诊断探针：间歇性「全局左右箭头」问题定位——记录谁设置 / 谁清除。走 debug 档只进
+    // 调试控制台、不写 jsonl：拖拽会高频触发，落文件会把排障现场淹掉。
     if (kind || document.body.classList.contains('cursor-ew') || document.body.classList.contains('cursor-ns')) {
         const stack = String(new Error().stack || '').split('\n').slice(2, 4).join(' ← ').trim();
-        console.info('[cursor] setDragCursor(' + (kind || 'null') + ') ' + stack);
+        log.debug('setDragCursor(' + (kind || 'null') + ') ' + stack);
     }
     if (!kind) {
         clearDragVisualState();

@@ -14,6 +14,10 @@
 // 决定权交回用户（状态栏红条 + 消息中心）。
 // 备份 / L3 快照的触发不在本模块（ai-panel 写路径 + 设置页定时器）。
 
+import {createLogger} from '../../core/logger.ts';
+
+const log = createLogger('wipeguard');
+
 // ---- 常量（工程参数，方案 §3.4：不进设置 UI）----
 
 export const WIPEGUARD_WINDOW_MS = 10 * 1000;       // 滚动窗口
@@ -490,7 +494,7 @@ export function createAIWipeguard(deps: AIWipeguardDeps) {
         if (hasRoot) {
             if (idleRootWarned) {
                 idleRootWarned = false;
-                console.info('[wipeguard] 已恢复工作区根，' + kind + '恢复运行');
+                log.info('已恢复工作区根，' + kind + '恢复运行');
             }
             return false;
         }
@@ -569,7 +573,7 @@ export function createAIWipeguard(deps: AIWipeguardDeps) {
         if (deletedDelta >= WIPEGUARD_WINDOW_LOG_MIN_DELETES &&
             now - (entry.lastWindowLogAt || 0) >= WIPEGUARD_WINDOW_LOG_MIN_MS) {
             entry.lastWindowLogAt = now;
-            console.debug('[wipeguard] 窗口 N/seq', root, 'seq=' + entry.watchWindow.seq,
+            log.debug('窗口 N/seq', root, 'seq=' + entry.watchWindow.seq,
                 'events=' + entry.watchWindow.events.length, 'removed=' + removedPaths.length,
                 'delta=' + deletedDelta);
         }

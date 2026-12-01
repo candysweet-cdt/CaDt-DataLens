@@ -25,6 +25,11 @@ import {clearPluginViewers, registerPluginViewer} from './plugin-viewers.ts';
 import {registerPluginSkill, getPluginSkillList, clearPluginSkills} from './plugin-skills.ts';
 import {dataUrlToText} from './plugin-text-asset.ts';
 import {platformApiFor, clearAllPlatformExtensions, revokePlatformOwner} from './plugin-host-wiring.ts';
+import {createLogger} from '../core/logger.ts';
+
+const log = createLogger('plugins');
+// 容器 / 钩子总线的消息自带 `[plugin-container]` / `[hook-bus]` 前缀，这里不再叠 scope（免双重方括号）
+const busLog = createLogger();
 
 const host: any = {
     flash: () => {},
@@ -64,8 +69,8 @@ let pluginContainer: any = null;
 let pluginHookBus: any = null;
 
 function ensurePlatformPrimitives() {
-    pluginContainer = createPluginContainer({logf: (msg?: any) => console.info(msg)});
-    pluginHookBus = createHookBus({logf: (msg?: any) => console.info(msg)});
+    pluginContainer = createPluginContainer({logf: (msg?: any) => busLog.info(msg)});
+    pluginHookBus = createHookBus({logf: (msg?: any) => busLog.info(msg)});
     // 核心服务：插件可以 require 它们，也可以对它们挂钩子（如 core/pre-turn）
     pluginContainer.provide('core.host', {
         flash: (message?: any) => host.flash(String(message ?? '')),
@@ -484,7 +489,7 @@ async function reloadPlugins(backend?: any) {
     ensurePlatformPrimitives();
     host.onPluginsChanged();
     if (!backend || typeof backend.GetPluginSources !== 'function') {
-        console.info('[plugins] 跳过加载：宿主无 GetPluginSources 绑定');
+        log.info('跳过加载：宿主无 GetPluginSources 绑定');
         host.onThemesChanged();
         notifyPluginsLoaded();
         return [];
@@ -494,7 +499,7 @@ async function reloadPlugins(backend?: any) {
         sources = (await backend.GetPluginSources()) || [];
     } catch (e: any) {
         lastLoadErrors = [`读取插件失败：${e}`];
-        console.info('[plugins] 读取插件源失败：' + lastLoadErrors[0]);
+        log.info('读取插件源失败：' + lastLoadErrors[0]);
         host.onThemesChanged();
         notifyPluginsLoaded();
         return [...lastLoadErrors];
@@ -556,7 +561,7 @@ async function reloadPlugins(backend?: any) {
     lastLoadErrors = [...errors];
     // 诊断行：插件加载是静默失败高发区（源被 Go 侧跳过 / 入口早期 return 都不报错），
     // 进 F12 调试控制台与 jsonl，排查「分类器未注册」类问题从这里看起
-    console.info('[plugins] 加载完成：源 ' + sources.length + ' 个（' +
+    log.info('加载完成：源 ' + sources.length + ' 个（' +
         sources.map((s?: any) => s.id).join('、') + '）· 命令分类器 ' + commandClassifiers.size +
         ' 个 · AI provider ' + getPluginAIProviders().length +
         ' 个 · 服务 ' + buildServiceSpecs().length +

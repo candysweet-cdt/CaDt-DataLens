@@ -10,6 +10,9 @@ import {
     localClassifierThreshold,
     normalizeLocalClassifierStrictness,
 } from './ai-permissions.ts';
+import {createLogger} from '../../core/logger.ts';
+
+const log = createLogger('classifier:local');
 
 // 特征配置：必须与 local-classifier-weights.mjs 的记录一致，改动任何一处都要重跑训练脚本。
 export const LC_FEATURES = {
@@ -745,7 +748,7 @@ export function createAILocalClassifier(ctx: any) {
             if (count >= LOCAL_CLASSIFIER_FAIL_LIMIT) state.disabled.add(id);
             // 失败必须可见（2026-11-16：ONNX 模型被资产 mime 白名单拦掉后静默熔断，
             // 调试控制台只有 degraded=yes 没有原因，排查无门）。落到 debug-console。
-            console.info('[classifier:local] ' + id + ' 失败 ' + count + '/' + LOCAL_CLASSIFIER_FAIL_LIMIT
+            log.info(id + ' 失败 ' + count + '/' + LOCAL_CLASSIFIER_FAIL_LIMIT
                 + (count >= LOCAL_CLASSIFIER_FAIL_LIMIT ? '，本会话已熔断' : '')
                 + '：' + String(((e as Error)?.message) || e).slice(0, 200));
             return null;

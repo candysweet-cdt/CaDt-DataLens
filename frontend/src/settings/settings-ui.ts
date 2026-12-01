@@ -780,7 +780,8 @@ if (elsDialogs.settings) {
         setKeyStyle: (id) => setKeyStyle(id),
     });
     const {refreshThemeSelects, keyStyleSelect} = {refreshThemeSelects: settingsDropdowns.refreshThemeSelects, keyStyleSelect: settingsDropdowns.keyStyleSelect()};
-    settingsDropdowns.init();
+    // init() 不能在这里调：它会经 refreshThemeSelects → currentCodeStyle 读到下方 settingsTheme
+    // 的解构结果，放在这里就是 TDZ（2026-12-01 实测启动即崩）。移到 settingsTheme 之后。
 
     // 系统集成与关于版本（settings-integration.ts）：版本号缓存随实现一起搬走
     const settingsIntegration = createSettingsIntegration({
@@ -815,6 +816,9 @@ if (elsDialogs.settings) {
         applyCodeStyle, applyFileIconTheme, applyTheme, currentCodeStyle, currentTheme,
         reconcileThemes, refreshThemes, setCodeStyle, setIconTheme, setKeyStyle, setTheme,
     } = settingsTheme;
+    // 下拉初始化（渲染快捷键表 / 填选项 / 绑事件）：必须晚于 settingsTheme ——
+    // 它内部 refreshThemeSelects() 要读 currentCodeStyle。
+    settingsDropdowns.init();
 
     // 窗口与只读模式（settings-window.ts）：三个「已应用值」缓存随实现一起搬走。
     // applySettings 仍在本文件（它是跨节的总出口），本节经 deps.applySettings 回指。
