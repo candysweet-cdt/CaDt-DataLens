@@ -51,7 +51,8 @@ test('explorer.js：列表跳过表不含 .cadt，setShowCadDir 同步增删并�
 test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步', () => {
     const html = readSrc('index.html');
     const main = readSrc('src/main.js') + readSrc('src/core/format-settings.ts') + readSrc('src/core/setting-rules.ts');
-    const ui = readSrc('src/settings/settings-ui.ts');
+    // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）
+    const ui = readSrc('src/settings/settings-ui.ts') + readSrc('src/settings/settings-els.ts');
 
     assert.match(html, /id="opt-show-cad-dir"/, '设置页要有开关控件');
     // @ts-check 类型化后键值可带 JSDoc cast 前缀与包裹括号，断言仍盯「登记控件」

@@ -151,7 +151,9 @@ test('设置页表格由注册表渲染，index.html 不再手抄快捷键条目
     assert.ok(!/F2 \/ Shift\+F6/.test(html), 'index.html 不得残留旧的重命名文案');
     assert.ok(!/全屏 \/ 退出全屏<\/span><span class="kbd">F11/.test(html), 'index.html 不得残留旧的全屏文案');
     assert.match(ui, /from '\.\.\/core\/keybindings\.ts';/);
-    assert.match(ui, /renderShortcutsTable\(keymap\.style\)/, '表格必须按当前风格渲染');
+    // renderShortcuts 已搬 settings/settings-dropdowns.ts（2026-12 P2）
+    const dropSrc = read('src/settings/settings-dropdowns.ts');
+    assert.match(dropSrc, /renderShortcutsTable\(keymap\.style\)/, '表格必须按当前风格渲染');
     // 风格切换控件与落盘
     assert.match(html, /id="opt-key-style"/, '设置页要有快捷键风格下拉');
     assert.match(themeSrc, /function setKeyStyle\(id: string\)/);

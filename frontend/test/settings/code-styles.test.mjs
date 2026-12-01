@@ -120,5 +120,6 @@ test('双通道接线：设置页、默认值、AI 白名单、主题菜单、ap
     assert.ok(/delete [\s\S]{0,40}dataset[^;]*codeStyle/.test(themeSrc), 'auto 必须移除属性');
     assert.ok(themeSrc.includes('dataset.codeStyle = id'), '显式风格必须写属性');
     assert.ok(settingsUi.includes('applyCodeStyle();'), 'applySettings 未接独立通道');
-    assert.ok(settingsUi.includes('themeRegistry.listCodeThemes()'), '设置页未读动态代码主题注册表');
+    const dropSrc = readFileSync(join(frontend, 'src', 'settings', 'settings-dropdowns.ts'), 'utf8');
+    assert.ok((settingsUi + themeSrc + dropSrc).includes('themeRegistry.listCodeThemes()'), '设置页未读动态代码主题注册表');
 });

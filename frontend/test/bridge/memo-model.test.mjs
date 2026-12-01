@@ -639,7 +639,9 @@ test('style.css / settings-ui / ai-constants：字体档位与 AI 标题文案�
     const css = readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8');
     assert.ok(/--memo-font-size,\s*12\.5px/.test(css), '.memo-item-text 应回退到 12.5px（默认档不变）');
     assert.ok(/\.memo-item-title\s*\{/.test(css) && /\.memo-item-no\s*\{/.test(css), '标题与序号应有样式');
-    const settings = readFileSync(new URL('../../src/settings/settings-ui.ts', import.meta.url), 'utf8');
+    const settings = readFileSync(new URL('../../src/settings/settings-ui.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../src/settings/settings-els.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../src/settings/settings-dropdowns.ts', import.meta.url), 'utf8');
     assert.ok(/opt-memo-font/.test(settings), '设置页应有 memoFont 控件引用');
     assert.ok(/--memo-font-size/.test(settings), 'applySettings 应写字号变量');
     assert.ok(/repaintMemoFont\(\)/.test(settings), 'applySettings 应重绘已开便签面板（字号即时生效）');
@@ -660,7 +662,9 @@ test('index.html / main.js：便签字体设置项与 title 参数透传接线',
     assert.ok(/memoApi\(\)\.add\([\s\S]{0,200}p\.title\)/.test(main), 'add_memo 应把 title 透传给 memoApi.add');
     assert.ok(/patch\.title\s*=\s*String\(p\.title\)/.test(main), 'update_memo 应把 title 透传进 patch');
     assert.ok(/repaintMemoFont: \(\) =>/.test(main), 'main.js 应把 repaintMemoFont 注入 settingsUI（字体档位即时生效）');
-    const settings = readFileSync(new URL('../../src/settings/settings-ui.ts', import.meta.url), 'utf8');
+    const settings = readFileSync(new URL('../../src/settings/settings-ui.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../src/settings/settings-els.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../src/settings/settings-dropdowns.ts', import.meta.url), 'utf8');
     assert.ok(/settings\.value\.memoFont/.test(settings), 'memoFont 归一化与事件绑定应在 settings-ui.js（组合根只留默认值）');
 });
 

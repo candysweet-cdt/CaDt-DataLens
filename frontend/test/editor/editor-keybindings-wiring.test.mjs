@@ -42,7 +42,8 @@ test('切风格时调用 applyToAll（已开编辑器即时换键位）', () => 
 
 test('设置页表格追加编辑器键位分组', () => {
     assert.match(ui, /import \{renderEditorShortcutsTable\} from '\.\.\/core\/editor-keybindings\.ts'/);
-    assert.match(ui, /renderShortcutsTable\(keymap\.style\)[\s\S]{0,120}renderEditorShortcutsTable\(keymap\.style\)/,
+    // renderShortcuts 已搬 settings/settings-dropdowns.ts（2026-12 P2）
+    assert.match(themeSrc.length ? read('src/settings/settings-dropdowns.ts') : '', /renderShortcutsTable\(keymap\.style\)[\s\S]{0,120}renderEditorShortcutsTable\(keymap\.style\)/,
         '全局表下方要追加编辑器内键位表');
 });
 
