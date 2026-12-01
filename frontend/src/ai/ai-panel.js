@@ -232,6 +232,29 @@ import {mergeAgentRun, normalizeAgentRuns} from './agent/ai-agent-resume.ts';
 import {
     normalizeChange, normalizeChangesSummary, normalizeEnvAsk, normalizeGuard, normalizeTodos,
 } from './panel/pure-normalizers.ts';
+// 指标 / 计时 / 计数（2026-12 P2 从本文件搬出，纯函数）
+import {
+    sessionImageBytes,
+    timerMarksText,
+    timerTreeIdsOf,
+    messageWindowTokens,
+    alignWindowToTurn,
+    archivedTotalOf,
+    groupTurns,
+    turnStartMs,
+    loopGuardLabel,
+    turnUsageChip,
+    lastAssistantIndex,
+    commitThinkTime,
+    markFirstToken,
+    commitRoundTiming,
+    noteRoundId,
+    paintRetryNote,
+    tickRetryNote,
+    loopGuardStatsText,
+    loopGuardRecord,
+    toolHalted,
+} from './panel/pure-metrics.ts';
 import {
     AI_CONFIG_KEY,
     AI_SESSIONS_KEY,
@@ -2084,12 +2107,6 @@ export function createAIPanel(options) {
         const ws = sessionWorkspacePath(baseSession) || viewRoot();
         if (ws) session.workspace = ws;
         return session;
-    }
-
-    function sessionImageBytes(images) {
-        let bytes = 0;
-        for (const image of images || []) bytes += image && image.data ? image.data.length : 0;
-        return bytes;
     }
 
     // ---------- 存储模式与会话加载 ----------
@@ -3979,26 +3996,6 @@ export function createAIPanel(options) {
     // 广播回来的 ai-timer-stopped 不再重复投系统消息（用户手动停止才投）。
     const suppressCountupStopIds = new Set();
 
-    // timerMarksText 计时器标记时间线（停止/到点投递用）：T+偏移 + 可选备注，分号连接。
-    function timerMarksText(info) {
-        const marks = Array.isArray(info && info.marks) ? info.marks : [];
-        if (!marks.length) return '';
-        const startMs = Number(info.startMs) || 0;
-        const pad = (n) => String(n).padStart(2, '0');
-        const offset = (mark) => {
-            const s = Math.max(0, Math.round(((Number(mark.atMs) || 0) - startMs) / 1000));
-            const hh = Math.floor(s / 3600);
-            return (hh > 0 ? hh + ':' : '') + pad(Math.floor((s % 3600) / 60)) + ':' + pad(s % 60);
-        };
-        return marks.map((mark) => 'T+' + offset(mark) + (mark.note ? ' ' + String(mark.note) : '')).join('；');
-    }
-
-    // 计时器会话树：自身 + 父/根/最初发起会话（timer_list 可见性与 stop_timer 可停范围共用）。
-    function timerTreeIdsOf(session) {
-        if (!session) return [];
-        return [session.id, session.parentSessionId, session.rootSessionId, session.originSessionId].filter(Boolean);
-    }
-
     // wakeSessionByCountupStop 正计时被停止（用户手动 / 到点自动）时给绑定会话投系统消息：
     // AI 启动「盯耗时」的正计时后，停止发生时 AI 就能拿到实际时长（与标记时间线）并接话分析——
     // countup 与 countdown 一样的感知闭环。
@@ -4191,23 +4188,6 @@ export function createAIPanel(options) {
         lastRenderedSessionId = '';
     }
 
-    function messageWindowTokens(message) {
-        if (!message) return 0;
-        let text = aiTextOf(message.content);
-        if (message.reasoning) text += message.reasoning;
-        if (message.arguments) text += message.arguments;
-        return aiEstimateTokens(text);
-    }
-
-    function alignWindowToTurn(session, start) {
-        if (start <= 0) return 0;
-        for (let i = start; i >= 0; i--) {
-            // 与 groupTurns 同一套边界判定：窗口起点不落在截图附加这类中途注入消息上。
-            if (isTurnBoundaryMessage(session.messages[i])) return i;
-        }
-        return 0;
-    }
-
     function windowStartFrom(session, fromIndex, needTokens) {
         let tokens = 0;
         let start = 0;
@@ -4232,14 +4212,6 @@ export function createAIPanel(options) {
         state.len = len;
         if (state.start > len) state.start = 0;
         return state;
-    }
-
-    // 归档总数单一来源：内存归档（vacuum 后新增的压缩）+ 侧车（vacuum 移入的历史）。
-    // vacuum 后内存归档清空，只看内存会把「还有历史」这件事显示成 0。
-    function archivedTotalOf(session) {
-        const memory = Array.isArray(session && session.archived) ? session.archived.length : 0;
-        const sidecar = Math.max(0, Number(session && session._archiveSidecarTotal) || 0);
-        return memory + sidecar;
     }
 
     // 侧车归档分页加载：归档卡展开时按页读回（cache 缺失时先载首页再重绘）。
@@ -4916,27 +4888,6 @@ export function createAIPanel(options) {
         }
     }
 
-    // 回合分组按 isTurnBoundaryMessage 切轮（判定与列表排序键同源，见 ai-session-store.js）。
-    function groupTurns(session, startIndex = 0, endIndex = session.messages.length) {
-        const groups = [];
-        let current = null;
-        for (let i = Math.max(0, startIndex); i < endIndex; i++) {
-            const message = session.messages[i];
-            if (!current || isTurnBoundaryMessage(message)) {
-                const boundary = isTurnBoundaryMessage(message);
-                current = {
-                    user: boundary ? message : null,
-                    startIndex: i,
-                    items: [],
-                };
-                groups.push(current);
-                if (boundary) continue;
-            }
-            current.items.push({message, index: i});
-        }
-        return groups;
-    }
-
     // 工具消息是否仍在等用户 / 外部事件（审批、回答、后台作业）：
     // 只有这类「组尾是 tool」才真是未完成。工具已执行完的轮次（典型：start_timer
     // 设好后等计时器到点）不该被 processFoldLabel 误标成「未完成」。
@@ -4968,11 +4919,6 @@ export function createAIPanel(options) {
         return null;
     }
 
-    function turnStartMs(group) {
-        if (!group.user) return 0;
-        return Number(group.user.turnStartedAt) || Number(group.user.ts) || 0;
-    }
-
     function turnDurationMs(group, finalItem, live) {
         if (live && finalItem) return Math.max(0, Date.now() - (Number(live.startedAt) || turnStartMs(group)));
         if (!finalItem) return 0;
@@ -5000,17 +4946,6 @@ export function createAIPanel(options) {
         const session = currentSession();
         const ts = Number(message && message.ts) || 0;
         return (session ? session.id : '') + ':' + (ts || (index != null ? 'i' + index : '0'));
-    }
-
-    // 思考循环守卫的头部短标签：低阈值只是提示，停止后才占用「思考循环」说法。
-    function loopGuardLabel(message) {
-        const guard = message && message.guard;
-        if (!guard) return '';
-        if (guard.state === 'warned') return '重复思考';
-        if (guard.state === 'pending') return '重复思考 · 待确认';
-        if (guard.state === 'continued') return '重复思考 · 已继续';
-        if (guard.state === 'stopped') return '思考循环 · 已停止';
-        return '';
     }
 
     function aiThinkLabel(message, streaming) {
@@ -5611,21 +5546,6 @@ export function createAIPanel(options) {
         return hours > 0 ? (hours + ':' + pad(minutes) + ':' + pad(seconds)) : (pad(minutes) + ':' + pad(seconds));
     }
 
-    function turnUsageChip(message, icons) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'ai-msg-usage';
-        button.dataset.aiAct = 'usage';
-        button.setAttribute('aria-label', '本轮用量');
-        const glyph = document.createElement('span');
-        glyph.className = 'ai-msg-usage-icon';
-        glyph.innerHTML = (icons && icons.database) || '';
-        const text = document.createElement('span');
-        text.textContent = '用量 ' + aiFormatCompactTokens(turnUsageTotal(message)) + ' tok';
-        button.append(glyph, text);
-        return button;
-    }
-
     // ---------- 用量 UI 域（阶段 3 拆出：ai-usage-ui.js） ----------
     // 本轮用量浮层 + 统计行弹层（会话 / tokens）搬进模块；ctx 弹层正文（renderCtxPopover）
     // 依赖面板闭包（系统上下文组装 / 记忆缓存 / 附件），留守并经 ctx 注入。下方别名让
@@ -5649,13 +5569,6 @@ export function createAIPanel(options) {
     function isStreamingMessage(session, index) {
         const live = session ? streamOf(session.id) : null;
         return !!(live && index === session.messages.length - 1);
-    }
-
-    function lastAssistantIndex(session) {
-        for (let i = session.messages.length - 1; i >= 0; i--) {
-            if (session.messages[i].role === 'assistant') return i;
-        }
-        return -1;
     }
 
     function lastUserIndex(session) {
@@ -13325,24 +13238,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         });
     }
 
-    function commitThinkTime(s) {
-        if (!s || !s.assistant || !s.thinkStartedAt || s.assistant.thinkMs) return;
-        s.assistant.thinkMs = Math.max(0, Date.now() - s.thinkStartedAt);
-    }
-
-    function markFirstToken(s) {
-        if (s && !s.firstTokenAt) s.firstTokenAt = Date.now();
-    }
-
-    function commitRoundTiming(s) {
-        if (!s || !s.assistant) return;
-        const started = Number(s.roundStartedAt) || 0;
-        if (!started) return;
-        s.assistant.modelMs = Math.max(0, Date.now() - started);
-        s.assistant.firstTokenMs = s.firstTokenAt ? Math.max(0, s.firstTokenAt - started) : 0;
-        s.roundStartedAt = 0;
-    }
-
     // 使用统计的静默上报：流结束拿到 usage 时写一条事实（幂等键 = 会话 + 消息时间戳）。
     // 后台兜底扫描会话 JSONL 会补上崩溃/旧版本漏掉的部分，两条路径不会重复计数。
     function reportUsageFact(sessionId, assistant) {
@@ -13792,10 +13687,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     // 多会话并发：事件先按 payload.id（roundId）路由到具体流，再按「当前查看会话」决定是否落 DOM，
     // 后台会话的提示不会画到别人会话的 bar 上（切回去时由 renderMessagesInner 从状态恢复）。
 
-    function noteRoundId(payload, current) {
-        return String((payload && payload.id) || (current && current.roundId) || '');
-    }
-
     function viewedStream(target) {
         const session = currentSession();
         return !!(target && session && session.id === target.sessionId);
@@ -13803,38 +13694,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
 
     function panelBar() {
         return el.messages && el.messages.querySelector('.ai-streaming-bar');
-    }
-
-    // 在指定 bar 上按状态重画重试提示（bar 属于哪个会话由调用方保证）
-    function paintRetryNote(bar, note) {
-        if (!bar || !note) return;
-        let item = bar.querySelector('.ai-retry-note');
-        if (!item) {
-            item = document.createElement('span');
-            item.className = 'ai-retry-note';
-            const icon = document.createElement('span');
-            icon.className = 'ai-retry-icon';
-            icon.innerHTML = iconSvg('refresh', 11);
-            item.append(icon);
-            const timer = bar.querySelector('.ai-process-timer');
-            bar.insertBefore(item, timer || null);
-        }
-        const reason = note.reason || '请求失败';
-        const attempt = Math.max(1, Math.round(Number(note.attempt) || 1));
-        const max = Math.max(1, Math.round(Number(note.max) || 1));
-        const retryAt = Number(note.retryAt) || 0;
-        item.dataset.reason = reason;
-        item.dataset.attempt = String(attempt);
-        item.dataset.max = String(max);
-        item.dataset.retryAt = String(retryAt);
-        if (note.roundId) item.dataset.roundId = String(note.roundId);
-        else delete item.dataset.roundId;
-        const label = item.querySelector('.ai-retry-text') || document.createElement('span');
-        label.className = 'ai-retry-text';
-        // 首帧按剩余时间画；之后 tickRetryNote 每 100ms 用同一个 retryAt 覆盖
-        const remain = Math.max(0, retryAt - Date.now());
-        label.textContent = reason + ' · ' + (formatWaitDuration(remain) || '片刻') + '后重试 ' + attempt + '/' + max;
-        if (!label.parentNode) item.append(label);
     }
 
     // 在指定 bar 上按状态重画排队提示
@@ -13926,21 +13785,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (note) note.remove();
     }
 
-    // 重试倒计时原位刷新：note.dataset.retryAt 记录到点时刻，表针每 100ms 重算剩余时长。
-    // 剩余时长走 formatWaitDuration（秒档取整）：显示 4.9 小时 / 42 秒，小数秒没有信息量。
-    function tickRetryNote(bar) {
-        const note = bar.querySelector('.ai-retry-note');
-        if (!note) return;
-        const retryAt = Number(note.dataset.retryAt) || 0;
-        if (!retryAt) return;
-        const remain = Math.max(0, retryAt - Date.now());
-        const label = note.querySelector('.ai-retry-text');
-        if (!label) return;
-        const text = (note.dataset.reason || '请求失败') + ' · ' + (formatWaitDuration(remain) || '片刻') + '后重试 ' +
-            (note.dataset.attempt || 1) + '/' + (note.dataset.max || 1);
-        if (label.textContent !== text) label.textContent = text;
-    }
-
     // 服务端参数校验给出上限时（如 max_tokens 超模型上限），Go 侧已自动收敛并重试一次；
     // 这里给出可见提示，并把本轮实际使用的模型条目的输出窗口回写，避免下次继续触雷。
     function handleParamAdjust(current, payload, onScreen) {
@@ -13966,22 +13810,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     }
 
     // ---------- 思考循环守卫 ----------
-
-    function loopGuardStatsText(stats) {
-        return '同一句已重复 ' + stats.maxRepeat + ' 次，最近 ' + stats.lines +
-            ' 行里只有 ' + stats.uniq + ' 个不同行。';
-    }
-
-    function loopGuardRecord(stats, state) {
-        return {
-            state,
-            repeats: stats.maxRepeat,
-            ratio: stats.ratio,
-            chars: stats.chars,
-            lines: stats.lines,
-            detectedAt: Date.now(),
-        };
-    }
 
     function requestLoopGuardTakeover(s, assistant, stats, onScreen) {
         let request = null;
@@ -14393,14 +14221,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             default:
                 break;
         }
-    }
-
-    // 用户按下停止后，卡片可能仍被「迟到」的审批 / 分类器回调点亮回 running：
-    // markCommandAutoApproved / decideApproval 都在 await 之后才执行，无条件写 status='running'
-    // 会把终止态盖掉——头部「已停止」+ spinner 继续转 + 正文「正在执行命令…」同框的自相矛盾卡片。
-    // 一旦 interrupted 落地，任何回调都只许收口，不许复活；渲染侧同口径见 ai-tool-cards.toolIsLive。
-    function toolHalted(toolMessage) {
-        return !!(toolMessage && toolMessage.interrupted);
     }
 
     // 停止后仍然落地的工具消息收口：stopRunningToolMessages 只扫「停止那一刻在跑」的消息，

@@ -131,7 +131,9 @@ test('工具卡折叠动画：refreshToolWrap 在整卡重建时补收缩，且�
     // 工具卡 run_command / search_text 等 running 展开、done 折叠；状态更新走整卡重建
     // （wrap.innerHTML=''），新节点一出生就折叠，纯 CSS transition 不会触发。试点用 Web Animations
     // 从旧高度补一段收缩，避免跑完瞬间矮一截的闪。这里断言接线没被后续重构碰掉。
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    // toolHalted 已搬 ai/panel/pure-metrics.ts（2026-12 P2）
+    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8');
     const fn = panel.slice(panel.indexOf('function refreshToolWrap'), panel.indexOf('function sendAppMessage'));
     assert.ok(fn.length > 100, 'refreshToolWrap 源码切片失效');
     // 只在「旧卡展开 → 新卡折叠」的状态翻转时触发（避免每次刷新都播）
@@ -178,8 +180,10 @@ test('工具卡渲染统一走 toolIsLive：不再用裸 status === \'running\' 
 });
 
 test('停止闸门接线：审批 / 分类器回调不许把已停止的卡片点回 running', () => {
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    assert.match(panel, /function toolHalted\(toolMessage\)/, '缺少 toolHalted 单一判定');
+    // toolHalted 已搬 ai/panel/pure-metrics.ts（2026-12 P2）
+    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8');
+    assert.match(panel, /function toolHalted\(toolMessage: any\)/, '缺少 toolHalted 单一判定');
     // 自动放行、人工裁定、审批弹窗、run_command、background_command、写入、补丁：每处 await 之后都要查
     const guards = panel.match(/toolHalted\(/g) || [];
     assert.ok(guards.length >= 6, '停止闸门覆盖不足（只有 ' + guards.length + ' 处）');

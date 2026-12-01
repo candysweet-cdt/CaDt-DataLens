@@ -9,7 +9,9 @@ import {readFileSync} from 'node:fs';
 import {AI_STREAM_RETRY_LIMIT, aiStreamRetryBudget, shouldAutoRetryStream} from '../../../src/ai/chat/ai-stream-retry.ts';
 import {formatWaitDuration, friendlyRetryReason} from '../../../src/ai/tools/ai-terminal-tools.ts';
 
-const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+// 指标 / 计时类已搬 ai/panel/pure-metrics.ts（2026-12 P2）
+const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+    + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8');
 
 // ---------- 纯函数：断流重试预算 ----------
 
@@ -61,7 +63,7 @@ test('建 streaming bar 时按流状态重绘重试 / 排队提示', () => {
 });
 
 test('事件按 roundId 路由后，提示的显示 / 清除针对命中的流', () => {
-    const body = slice('    function handleEvent(name, payload) {', '    // 用户按下停止后');
+    const body = slice('    function handleEvent(name, payload) {', 'function settleInterruptedTool');
     assert.match(body, /candidate\.roundId === payload\.id/, '事件必须按 roundId 精确路由');
     assert.match(body, /noteRouteTarget = current/, '路由命中的流必须交给提示函数，不能按当前会话兜底');
     assert.match(body, /case 'ai-retry':[\s\S]*?showRetryNote\(payload\)/, 'ai-retry 未写流状态');
@@ -114,7 +116,18 @@ function makeNode(className) {
 }
 
 function createHarness(viewed) {
-    const noteBlock = slice('    function noteRoundId(', '    // 服务端参数校验给出上限时');
+    // 提示族在 2026-12 P2 被拆到两处：纯渲染/路由（noteRoundId / paintRetryNote /
+    // tickRetryNote）已搬 ai/panel/pure-metrics.ts，碰闭包状态的 show*/clear*/paintQueueNote
+    // 仍留在 ai/panel.js。两者拼起来才是完整的一套（new Function 里函数声明有提升，顺序无关）。
+    // pure-metrics.ts 是 TS，签名带类型注解；new Function 执行前要剥掉
+    const pureBlock = slice('export function noteRoundId(', 'export function loopGuardStatsText')
+        .replace(/^export /gm, '')
+        .replace(/([A-Za-z_$][\w$]*)\s*:\s*any\[\]/g, '$1')
+        .replace(/([A-Za-z_$][\w$]*)\s*:\s*(any|string|number|boolean)\b/g, '$1')
+        .replace(/\)\s*:\s*(?:any|string|number|boolean|void)\s*\{/g, ') {');
+    const stateBlock = slice('    function viewedStream(target)', '    function handleParamAdjust')
+        .replace(/^export /gm, '');
+    const noteBlock = pureBlock + ';' + stateBlock;
     const el = {messages: makeNode('ai-messages')};
     const documentStub = {createElement: () => makeNode('')};
     const iconSvgStub = () => '<svg></svg>';

@@ -130,7 +130,10 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
         'focusAISession 必须调 panel.switchSession（带 notify-activate 来源）');
     // ④ Go 侧接激活钩子 + 原样转发事件名；前端解析键与 Go 注释里的契约一致
     const goCore = readRepo('app_core.go');
-    assert.ok(goCore.includes('notify.OnToastActivation = a.onToastActivation'), 'app_core 必须接 OnToastActivation 钩子');
+    // 两种接线形式都接受：早期是赋值（notify.OnToastActivation = ...），
+    // 2026-12 Go 侧把回调收进 Deps 后改成结构体字段（OnToastActivation: func(...)）。
+    // 这里只要求「钩子被接上」这个事实，不绑具体写法。
+    assert.ok(/OnToastActivation\s*[:=]/.test(goCore), 'app_core 必须接 OnToastActivation 钩子');
     assert.ok(goCore.includes('"ai-notify-activate"'), 'Go 侧必须发 ai-notify-activate 事件');
     const goNotify = readRepo('internal/notify/notify_windows.go');
     assert.ok(goNotify.includes('ActivationArguments:'), 'NotifySystemToast 必须设置 ActivationArguments（launch 属性）');
