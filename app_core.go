@@ -237,7 +237,7 @@ func NewApp() *App {
 	}), memoService: &memo.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,
-	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, patchService: &patch.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
 
 	// 组合根：先建 wipe-guard（供 storage 的门闩与 patch 的写前备份用），
 	// 再建 storage（它的 BeforeClear 里挂着指向 wipe-guard 的闭包），最后把
@@ -294,6 +294,14 @@ func NewApp() *App {
 		Transport: transport,
 		Emit:      func(event string, payload any) { emitAppEvent(event, payload) },
 		Logf:      writeAppLog,
+	})
+	// 补丁引擎：写前备份指向 wipe-guard（两阶段写入已把原字节读进内存，
+	// 宿主顺手持久化成可跨会话恢复的备份，方案 §4.2）。
+	a.patchService = patch.New(patch.Deps{
+		Logf: writeAppLog,
+		OnWriteBackup: func(root, rel, abs string, content []byte) {
+			_ = a.wipeGuard.Store(root, rel, abs, content)
+		},
 	})
 	a.pluginsBindings = newPluginsBindings(a.Manager)
 	a.storageBindings = storage.NewBindings(a.storage)

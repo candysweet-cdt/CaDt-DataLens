@@ -47,7 +47,7 @@ func TestReconcilePatchStoreHealsApplying(t *testing.T) {
 	_ = AppendPatchIndex(store, PatchIndexEntry{V: 1, ID: done, Summary: "完成的", Status: "applying"})
 	_ = AppendPatchIndex(store, PatchIndexEntry{V: 1, ID: done, Summary: "完成的", Status: "applied", AppliedAt: 1})
 
-	if healed := ReconcilePatchStore(root); healed != 1 {
+	if healed := ReconcilePatchStore(root, Deps{}); healed != 1 {
 		t.Fatalf("应自愈 1 个补丁，实际 %d", healed)
 	}
 	latest := PatchIndexLatest(ReadPatchIndex(store))
@@ -59,7 +59,7 @@ func TestReconcilePatchStoreHealsApplying(t *testing.T) {
 	}
 	// 幂等：再跑一次不再追加
 	before := len(ReadPatchIndex(store))
-	if healed := ReconcilePatchStore(root); healed != 0 {
+	if healed := ReconcilePatchStore(root, Deps{}); healed != 0 {
 		t.Fatalf("二次自愈应为 0，实际 %d", healed)
 	}
 	if after := len(ReadPatchIndex(store)); after != before {

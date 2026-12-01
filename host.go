@@ -42,7 +42,6 @@ import (
 	"datalens/internal/memo"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
-	"datalens/internal/patch"
 	"datalens/internal/plugins"
 	"datalens/internal/reading"
 	"datalens/internal/run"
@@ -200,7 +199,6 @@ func init() {
 	// ---- 补丁库（internal/patch）----
 	// 绑定方法随 Service 嵌入 App（见 app_core.go 别名），这里只注入补丁库的
 	// appdata 兜底目录与诊断日志（引擎不 import main）。
-	patch.Logf = writeAppLog
 
 	// ---- 插件（internal/plugins）----
 	// 绑定方法随 Bindings 嵌入 App（见 app_core.go 别名）；配置读写走 ConfigStore
@@ -404,11 +402,6 @@ func (a *App) wireServiceHooks() {
 			return st != nil && st.Startup().Mode == windowModeMain
 		},
 	})
-	// 补丁两阶段写入的备份点（patch_write.go）已把原字节读进内存，顺手持久化成
-	// 可跨会话恢复的备份；patch 引擎不 import main，走包级钩子（对齐 patch.AppDataDir 惯例）。
-	patch.OnWriteBackup = func(root, rel, abs string, content []byte) {
-		_ = a.wipeGuard.Store(root, rel, abs, content)
-	}
 }
 
 // pluginsConfigStore 把 config.json 适配成 plugins.ConfigStore：只投影插件关心的三项，

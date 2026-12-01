@@ -14,7 +14,12 @@ import (
 )
 
 // Service 是补丁能力的绑定承载类型（审阅解析 + 保存/应用/撤销/列表）。
-type Service struct{}
+type Service struct {
+	deps Deps
+}
+
+// New 构造绑定承载类型。
+func New(deps Deps) *Service { return &Service{deps: deps} }
 
 // PatchParseText 解析补丁文本供只读审阅展示，不生成任何可应用的计划。
 func (s *Service) PatchParseText(text string) (*PatchPreview, error) {
@@ -143,7 +148,7 @@ func (s *Service) PatchApply(planID string, files []string, hunks map[string][]i
 	if plan == nil {
 		return &PatchApplyResult{Code: PatchErrBackend, Message: "预览已过期，请重新预览后再应用"}, nil
 	}
-	res, err := ApplyPatchPlan(plan, files, hunks, mode)
+	res, err := ApplyPatchPlan(plan, files, hunks, mode, s.deps)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +167,7 @@ func (s *Service) PatchRevert(patchID, root, onConflict string) (*PatchRevertRes
 // PatchList 最近补丁列表（按时间倒序）。顺带做一次自愈：上次应用中途被打断、
 // 只留下 applying 没有终态的补丁会被收敛成 failed，列表不再永远显示「应用中」。
 func (s *Service) PatchList(root string, limit int) ([]PatchMeta, error) {
-	ReconcilePatchStore(root)
+	ReconcilePatchStore(root, s.deps)
 	store := PatchStoreRoot(root)
 	list := CollectPatchMetas(store)
 	if limit > 0 && len(list) > limit {
@@ -173,7 +178,7 @@ func (s *Service) PatchList(root string, limit int) ([]PatchMeta, error) {
 
 // PatchDelete 删除补丁记录（文件、备份、manifest、meta 一并送回收站）。
 func (s *Service) PatchDelete(id, root string) error {
-	return DeletePatch(root, id)
+	return DeletePatch(root, id, s.deps)
 }
 
 // PatchReadText 给补丁视图取正文（大文件时避免一次性塞进 Wails 调用参数）。

@@ -20,6 +20,9 @@ import (
 )
 
 type Options struct {
+	// Deps 是补丁引擎的宿主依赖（日志 + 写前备份）。由根 main 在 CLI 分支构造并注入：
+	// CLI 不建 App，但补丁写入仍应留可恢复备份（与图形界面同一条路径）。
+	Deps        patch.Deps
 	Action      string // check | apply | revert
 	PatchPath   string
 	Dir         string
@@ -239,7 +242,7 @@ func patchCLIApply(opts *Options) int {
 		return 1
 	}
 
-	res, err := patch.ApplyPatchPlan(plan, opts.Only, nil, mode)
+	res, err := patch.ApplyPatchPlan(plan, opts.Only, nil, mode, opts.Deps)
 	if err != nil {
 		if opts.JSON {
 			report.Code = patch.PatchErrBackend

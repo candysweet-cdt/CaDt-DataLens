@@ -83,11 +83,15 @@ func simplePatch(rel string) string {
 	return "--- a/" + rel + "\n+++ b/" + rel + "\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
 }
 
+// patchTestApp 造一个只带补丁服务的 App：2026-12-01 起 patch.Service 需要 Deps
+// （日志 + 写前备份），零值 App 不再自带实例。
+func patchTestApp() *App { return &App{patchService: patch.New(patch.Deps{})} }
+
 func TestPatchSaveRejectsEmptyPatch(t *testing.T) {
 	useTempRecycle(t)
 	root := newPatchTestRoot(t)
 	store := patch.PatchStoreRoot(root)
-	a := &App{}
+	a := patchTestApp()
 	// 只有上下文行 → +0/−0，没有实际改动
 	empty := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n two\n"
 	_, err := a.PatchSave(root, "空补丁", empty)
@@ -109,7 +113,7 @@ func TestPatchSavePrecheckFailureLeavesNoFile(t *testing.T) {
 	useTempRecycle(t)
 	root := newPatchTestRoot(t)
 	store := patch.PatchStoreRoot(root)
-	a := &App{}
+	a := patchTestApp()
 	// 目标路径逃出工作区根 → 文件被拦，一个 hunk 都不可应用
 	escape := "--- a/../evil.txt\n+++ b/../evil.txt\n@@ -1,1 +1,1 @@\n-x\n+y\n"
 	_, err := a.PatchSave(root, "越界补丁", escape)
@@ -132,7 +136,7 @@ func TestPatchSaveNoApplicableHunksLeavesNoFile(t *testing.T) {
 	useTempRecycle(t)
 	root := newPatchTestRoot(t)
 	store := patch.PatchStoreRoot(root)
-	a := &App{}
+	a := patchTestApp()
 	// 上下文对不上（文件里是 one/two，补丁期望 x/y）→ 冲突，不可应用
 	conflict := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n x\n-y\n+Y\n"
 	if _, err := a.PatchSave(root, "hunk 冲突", conflict); err == nil {
@@ -156,7 +160,7 @@ func TestPatchSaveDedupReusesExisting(t *testing.T) {
 	useTempRecycle(t)
 	root := newPatchTestRoot(t)
 	store := patch.PatchStoreRoot(root)
-	a := &App{}
+	a := patchTestApp()
 	text := patchForFile("a.txt")
 	first, err := a.PatchSave(root, "改 TWO", text)
 	if err != nil {
@@ -189,7 +193,7 @@ func TestPatchDeleteRemovesEverything(t *testing.T) {
 	useTempRecycle(t)
 	root := newPatchTestRoot(t)
 	store := patch.PatchStoreRoot(root)
-	a := &App{}
+	a := patchTestApp()
 	preview, err := a.PatchSave(root, "改 TWO", patchForFile("a.txt"))
 	if err != nil {
 		t.Fatalf("保存: %v", err)
@@ -242,7 +246,7 @@ func TestPatchDeleteKeepsSharedMeta(t *testing.T) {
 	useTempRecycle(t)
 	root := newPatchTestRoot(t)
 	store := patch.PatchStoreRoot(root)
-	a := &App{}
+	a := patchTestApp()
 	keep, err := a.PatchSave(root, "保留的补丁", patchForFile("a.txt"))
 	if err != nil {
 		t.Fatalf("保存: %v", err)
@@ -293,7 +297,7 @@ func TestPatchPreviewTextWritesNothing(t *testing.T) {
 	// 不写索引、不生成 .patch），否则「计划模式零副作用」就不成立。
 	root := newPatchTestRoot(t)
 	store := patch.PatchStoreRoot(root)
-	a := &App{}
+	a := patchTestApp()
 	preview, err := a.PatchPreviewText(patchForFile("a.txt"), root)
 	if err != nil {
 		t.Fatalf("预检: %v", err)
@@ -330,7 +334,7 @@ func TestPatchPreviewTextVirtual(t *testing.T) {
 		"\ndiff — dir/b.txt  (+1 −1)（无 Git 差异的文件会注明）\n" +
 		"--- a/dir/b.txt\n+++ b/dir/b.txt\n@@ -1,3 +1,3 @@\n 1\n-2\n+2（改）\n 3\n" +
 		"\n"
-	app := &App{}
+	app := patchTestApp()
 	preview, err := app.PatchPreviewText(text, root)
 	if err != nil {
 		t.Fatalf("PatchPreviewText: %v", err)
@@ -364,7 +368,7 @@ func TestPatchPreviewTextVirtual(t *testing.T) {
 }
 
 func TestPatchPreviewTextEmpty(t *testing.T) {
-	app := &App{}
+	app := patchTestApp()
 	if _, err := app.PatchPreviewText("   \n", t.TempDir()); err == nil {
 		t.Fatalf("空文本应报错")
 	}
@@ -375,7 +379,7 @@ func TestPatchPreviewTextEmpty(t *testing.T) {
 // 只读审阅解析：不生成计划、不读目标文件、不带任何预检状态。
 // 「不注册计划」的白盒断言在 internal/patch/patch_review_test.go。
 func TestPatchParseTextReviewSnapshot(t *testing.T) {
-	app := &App{}
+	app := patchTestApp()
 	// 目标文件在磁盘上根本不存在：纯解析不应该关心它
 	text := "diff --git a/src/a.txt b/src/a.txt\n" +
 		"--- a/src/a.txt\n+++ b/src/a.txt\n" +
@@ -425,7 +429,7 @@ func TestPatchParseTextReviewSnapshot(t *testing.T) {
 func TestPatchParseTextHunksMatchPlanPreview(t *testing.T) {
 	root := t.TempDir()
 	writePatchTestFile(t, root, "a.txt", "a\nb\nc\n")
-	app := &App{}
+	app := patchTestApp()
 	text := simplePatch("a.txt")
 	planned, err := app.PatchPreviewText(text, root)
 	if err != nil {
@@ -451,7 +455,7 @@ func TestPatchParseTextHunksMatchPlanPreview(t *testing.T) {
 }
 
 func TestPatchParseTextEmpty(t *testing.T) {
-	app := &App{}
+	app := patchTestApp()
 	if _, err := app.PatchParseText("   \n"); err == nil {
 		t.Fatalf("空文本应报错")
 	}

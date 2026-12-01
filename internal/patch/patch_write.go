@@ -69,7 +69,7 @@ func writePatchFileAtomic(abs string, data []byte) error {
 }
 
 // applyPatchPlan 按模式提交计划：atomic 要么全成要么零变更；partial 跳过失败项。
-func ApplyPatchPlan(plan *patchPlan, files []string, hunksByFile map[string][]int, mode string) (*PatchApplyResult, error) {
+func ApplyPatchPlan(plan *patchPlan, files []string, hunksByFile map[string][]int, mode string, deps Deps) (*PatchApplyResult, error) {
 	if mode != "partial" {
 		mode = "atomic"
 	}
@@ -203,9 +203,7 @@ func ApplyPatchPlan(plan *patchPlan, files []string, hunksByFile map[string][]in
 		}
 		// wipe-guard 写前快照：撤销快照已读进内存，顺手持久化成可跨会话恢复的备份
 		//（尽力而为，失败不影响补丁应用；见 docs/unfinished-plans/workspace-wipe-guard.md §4.2）
-		if OnWriteBackup != nil {
-			OnWriteBackup(plan.Root, pf.RelPath, pf.Abs, raw)
-		}
+		deps.backupPoint(plan.Root, pf.RelPath, pf.Abs, raw)
 		// 原子写：写到一半掉电会留下截断的备份，撤销时被当成"备份损坏"。
 		if werr := atomfile.WriteFileAtomicMode(dest, raw, 0o644); werr != nil {
 			res.Code = PatchErrNoBackup

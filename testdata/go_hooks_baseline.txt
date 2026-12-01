@@ -19,8 +19,6 @@ mcpsamples.Version
 notify.Logf
 notify.OnToastActivation
 orchestration.Logf
-patch.Logf
-patch.OnWriteBackup
 reading.DebugEnabled
 reading.Emit
 reading.Logf

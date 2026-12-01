@@ -376,7 +376,7 @@ func TestApplyAtomicSuccess(t *testing.T) {
 	root := t.TempDir()
 	writePatchTestFile(t, root, "x.txt", "a\nb\nc\n")
 	plan := mustPlan(t, mustParse(t, simplePatch("x.txt")), root, PatchPlanOptions{})
-	res, err := ApplyPatchPlan(plan, nil, nil, "atomic")
+	res, err := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestApplyAtomicNoPartialWrite(t *testing.T) {
 	writePatchTestFile(t, root, "bad.txt", "a\nCHANGED\nc\n")
 	text := simplePatch("ok.txt") + "diff --git a/bad.txt b/bad.txt\n" + simplePatch("bad.txt")
 	plan := mustPlan(t, mustParse(t, text), root, PatchPlanOptions{})
-	res, err := ApplyPatchPlan(plan, nil, nil, "atomic")
+	res, err := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestApplyPartialSkipsConflict(t *testing.T) {
 	writePatchTestFile(t, root, "bad.txt", "a\nCHANGED\nc\n")
 	text := simplePatch("ok.txt") + "diff --git a/bad.txt b/bad.txt\n" + simplePatch("bad.txt")
 	plan := mustPlan(t, mustParse(t, text), root, PatchPlanOptions{})
-	res, err := ApplyPatchPlan(plan, nil, nil, "partial")
+	res, err := ApplyPatchPlan(plan, nil, nil, "partial", Deps{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestApplyNoTrailingNewline(t *testing.T) {
 	if f := fileStatusOf(plan, "x.txt"); f.Status != "ok" {
 		t.Fatalf("状态 = %s（%s）", f.Status, f.Reason)
 	}
-	if _, err := ApplyPatchPlan(plan, nil, nil, "atomic"); err != nil {
+	if _, err := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readPatchTestFile(t, root, "x.txt"); got != "a\nB" {
@@ -450,7 +450,7 @@ func TestApplyAddCreatesFile(t *testing.T) {
 	root := t.TempDir()
 	add := "--- /dev/null\n+++ b/sub/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\n"
 	plan := mustPlan(t, mustParse(t, add), root, PatchPlanOptions{})
-	res, _ := ApplyPatchPlan(plan, nil, nil, "atomic")
+	res, _ := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{})
 	if !res.OK {
 		t.Fatalf("新增失败：%+v", res)
 	}
@@ -464,7 +464,7 @@ func TestApplyDeleteMovesToRecycle(t *testing.T) {
 	writePatchTestFile(t, root, "gone.txt", "bye\n")
 	del := "--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
 	plan := mustPlan(t, mustParse(t, del), root, PatchPlanOptions{})
-	res, _ := ApplyPatchPlan(plan, nil, nil, "atomic")
+	res, _ := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{})
 	if !res.OK {
 		t.Fatalf("删除失败：%+v", res)
 	}
@@ -480,7 +480,7 @@ func TestRevertRestoresBytes(t *testing.T) {
 	original := "a\r\nb\r\nc\r\n"
 	writePatchTestFile(t, root, "x.txt", original)
 	plan := mustPlan(t, mustParse(t, simplePatch("x.txt")), root, PatchPlanOptions{})
-	if res, _ := ApplyPatchPlan(plan, nil, nil, "atomic"); !res.OK {
+	if res, _ := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{}); !res.OK {
 		t.Fatalf("应用失败：%+v", res)
 	}
 	if got := readPatchTestFile(t, root, "x.txt"); got != "a\r\nB\r\nc\r\n" {
@@ -502,7 +502,7 @@ func TestRevertConflictWhenModifiedAfterApply(t *testing.T) {
 	root := t.TempDir()
 	writePatchTestFile(t, root, "x.txt", "a\nb\nc\n")
 	plan := mustPlan(t, mustParse(t, simplePatch("x.txt")), root, PatchPlanOptions{})
-	if res, _ := ApplyPatchPlan(plan, nil, nil, "atomic"); !res.OK {
+	if res, _ := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{}); !res.OK {
 		t.Fatalf("应用失败：%+v", res)
 	}
 	writePatchTestFile(t, root, "x.txt", "a\nB\nc\n手工又改了\n")
@@ -525,7 +525,7 @@ func TestPatchIndexRecordsApplied(t *testing.T) {
 	root := t.TempDir()
 	writePatchTestFile(t, root, "x.txt", "a\nb\nc\n")
 	plan := mustPlan(t, mustParse(t, simplePatch("x.txt")), root, PatchPlanOptions{})
-	if res, _ := ApplyPatchPlan(plan, nil, nil, "atomic"); !res.OK {
+	if res, _ := ApplyPatchPlan(plan, nil, nil, "atomic", Deps{}); !res.OK {
 		t.Fatalf("应用失败：%+v", res)
 	}
 	list := CollectPatchMetas(PatchStoreRoot(root))

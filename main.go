@@ -14,9 +14,11 @@ import (
 	"datalens/internal/crashrecovery"
 	"datalens/internal/installercli"
 	"datalens/internal/launchargs"
+	"datalens/internal/patch"
 	"datalens/internal/patchcli"
 	"datalens/internal/previewassets"
 	"datalens/internal/winutil"
+	"datalens/internal/wipeguard"
 )
 
 //go:embed all:frontend/dist
@@ -91,6 +93,14 @@ func main() {
 		if patchErr != nil {
 			fmt.Fprintln(os.Stderr, patchErr)
 			os.Exit(2)
+		}
+		// CLI 不建 App，但补丁写入仍要留可恢复备份：显式构造同一套依赖。
+		patchOpts.Deps = patch.Deps{
+			Logf: writeAppLog,
+			OnWriteBackup: func(root, rel, abs string, content []byte) {
+				_ = wipeguard.New(wipeguard.Deps{Root: appDataRoot, Logf: writeAppLog}).
+					Store(root, rel, abs, content)
+			},
 		}
 		os.Exit(patchcli.Run(patchOpts))
 	}

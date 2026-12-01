@@ -157,7 +157,7 @@ func samePatchRoot(a, b string) bool {
 
 // removePatchMetaIfUnused 回收 meta/<sha>.json：仍有其它补丁用同一内容时保留（那份基线
 // 是它们预检/撤销的依据），例如内容相同的两个补丁共享同一个 sidecar。
-func RemovePatchMetaIfUnused(store, sha string) {
+func RemovePatchMetaIfUnused(store, sha string, deps Deps) {
 	if store == "" || sha == "" {
 		return
 	}
@@ -176,7 +176,7 @@ func RemovePatchMetaIfUnused(store, sha string) {
 	meta := filepath.Join(store, "meta", sha+".json")
 	if _, err := os.Stat(meta); err == nil {
 		if err := PatchRecycle(meta); err != nil {
-			logf("WARN", "补丁元数据回收失败：%v", err)
+			deps.logf("WARN", "补丁元数据回收失败：%v", err)
 		}
 	}
 }
@@ -184,7 +184,7 @@ func RemovePatchMetaIfUnused(store, sha string) {
 // reconcilePatchStore 自愈：最后一条状态是 applying（写入前 WAL，正常收尾会再追加
 // applied/partial/failed）却没有任何终态的补丁，说明上次应用中途被打断。追加一条
 // failed 终态，让列表不再永远显示「应用中」。幂等：自愈后再调用不会重复追加。
-func ReconcilePatchStore(root string) int {
+func ReconcilePatchStore(root string, deps Deps) int {
 	store := PatchStoreRoot(root)
 	if store == "" {
 		return 0
@@ -206,7 +206,7 @@ func ReconcilePatchStore(root string) int {
 		healed++
 	}
 	if healed > 0 {
-		logf("WARN", "补丁库自愈：%d 个补丁上次应用未收尾，已标记为失败", healed)
+		deps.logf("WARN", "补丁库自愈：%d 个补丁上次应用未收尾，已标记为失败", healed)
 	}
 	return healed
 }

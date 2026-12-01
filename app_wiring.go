@@ -27,7 +27,6 @@ import (
 	"datalens/internal/mcpsamples"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
-	"datalens/internal/patch"
 	"datalens/internal/reading"
 	"datalens/internal/run"
 	"datalens/internal/screenshot"
@@ -56,7 +55,6 @@ var initProbes = []wiringProbe{
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
 	{"mcpsamples.Version", func() bool { return mcpsamples.Version != "" }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
-	{"patch.Logf", func() bool { return patch.Logf != nil }},
 	{"reading.DebugEnabled", func() bool { return reading.DebugEnabled != nil }},
 	{"reading.Logf", func() bool { return reading.Logf != nil }},
 	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
@@ -71,7 +69,6 @@ var initProbes = []wiringProbe{
 // 它们需要 App 实例才能接线，init 时还不存在 App。
 var compositionProbes = []wiringProbe{
 	{"orchestration.Logf", func() bool { return orchestration.Logf != nil }},
-	{"patch.OnWriteBackup", func() bool { return patch.OnWriteBackup != nil }},
 }
 
 // optionalProbes 是**故意允许为空**的钩子：为空时是可见的降级，不是静默失效，

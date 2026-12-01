@@ -515,20 +515,27 @@ type PatchPlanOptions struct {
 
 // ===== 存储与索引 =====
 
-// 宿主注入：应用数据目录与诊断日志由 main 包 init 注入（patch_app.go），
-// 包内默认 nil 安全——CLI/测试环境不注入时走各自的安全分支。
-var (
-	Logf func(level, format string, args ...any)
-	// OnWriteBackup 两阶段写入备份点的持久化钩子（wipe-guard 写前快照，方案 §4.2）：
-	// 撤销用的字节快照已经读进内存，宿主顺手把它存进可跨会话恢复的备份库。
-	// 参数（工作区根 / 相对路径 / 绝对路径 / 原字节）；nil 安全（CLI/测试环境）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。两项都可为空：
+//   - Logf 空：诊断日志静默；
+//   - OnWriteBackup 空：不写写前备份（CLI / 测试环境）。
+//
+// OnWriteBackup 是两阶段写入的备份点持久化钩子（wipe-guard 写前快照，方案 §4.2）：
+// 撤销用的字节快照已经读进内存，宿主顺手把它存进可跨会话恢复的备份库。
+// 参数（工作区根 / 相对路径 / 绝对路径 / 原字节）。
+type Deps struct {
+	Logf          func(level, format string, args ...any)
 	OnWriteBackup func(root, rel, abs string, content []byte)
-)
+}
 
-// logf 宿主日志钩子的 nil 安全包装；未注入时静默（CLI/测试环境）。
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
+	}
+}
+
+func (d Deps) backupPoint(root, rel, abs string, content []byte) {
+	if d.OnWriteBackup != nil {
+		d.OnWriteBackup(root, rel, abs, content)
 	}
 }
 

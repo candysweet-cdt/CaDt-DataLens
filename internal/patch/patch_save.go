@@ -96,7 +96,7 @@ func previewExistingPatch(old *PatchIndexEntry, root string, doc *PatchDoc) (*Pa
 // DeletePatch 删除补丁记录：补丁文件、备份、manifest、meta 一并送回收站，
 // 并从 index.jsonl 摘掉该 id 的全部历史行（proposed/applying/applied…）。
 // 已应用的补丁删除后无法再撤销，由界面二次确认。
-func DeletePatch(root, id string) error {
+func DeletePatch(root, id string, deps Deps) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return NewPatchError(PatchErrBackend, "缺少补丁 id")
@@ -142,9 +142,9 @@ func DeletePatch(root, id string) error {
 		}
 		if err := PatchRecycle(path); err != nil {
 			// 文件回收失败不影响索引已清理的结果，记日志便于手工处理
-			logf("WARN", "补丁文件回收失败（%s）：%v", path, err)
+			deps.logf("WARN", "补丁文件回收失败（%s）：%v", path, err)
 		}
 	}
-	RemovePatchMetaIfUnused(store, sha)
+	RemovePatchMetaIfUnused(store, sha, deps)
 	return nil
 }
