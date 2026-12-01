@@ -72,7 +72,7 @@
 | **服务化嵌入** | 根 `App` 用**未导出类型别名**匿名嵌入 `*XxxService`，靠方法提升把域方法变成绑定，前端 FQN 仍是 `main.App.<Method>` | ✅ 「服务化」（Go 语境） | `app_core.go:90`（`memoService = memo.Service` 等别名块）、`:158` 起（匿名嵌入字段） |
 | **绑定 / 绑定面** | Wails v3 的绑定就是 `*App` 的方法集；「绑定面」= 这些方法的集合，逐行基线锁定，多一个少一个都红 | ✅ 「绑定方法」 | `testdata/app_bindings_baseline.txt`（方法名逐行，当前 466 行 = 3 行表头 + 463 个方法）；守卫 `app_bindings_guard_test.go` 的 `TestAppBindingBaseline` |
 | **探针**（probe）<br>~~已退场~~ | **2026-12-01 起不再是本仓库的机制**：`app_wiring.go` 与它四张表（`initProbes` / `startupProbes` / `compositionProbes` / `optionalProbes`）、`app_wiring_test.go`、`App.wireEventHooks()` 已整套删除。文档里提到「探针」= 历史名词 | ❌ 不要再用它描述现状；说「钩子基线为 0」或「依赖只走 `New(Deps)`」 | 退场说明 `AGENTS.md:99`；现行三道防线各自守卫 `arch_policy_test.go:258`（`TestGoArchPolicy`）、`:306`（`TestGoHookBudget`）、`:397`（`TestRootGlobalBudget`）、`app_lifecycle_test.go:13`（`TestAppServiceTableContract`） |
-| **分层 L0–L3** | Go 侧的四个允许方向：L0 叶子（纯函数）→ L1 引擎（`internal/<域>`）→ L2 绑定（`Service`）→ L3 组合根（根 `main`） | ✅ 「L1 引擎」「L3 组合根」 | `AGENTS.md`「分层与注入范式」；守卫 `TestGoArchPolicy` / `TestGoHookBudget` / `TestRootGlobalBudget` / `TestAppWiring` |
+| **分层 L0–L3** | Go 侧的四个允许方向：L0 叶子（纯函数）→ L1 引擎（`internal/<域>`）→ L2 绑定（`Service`）→ L3 组合根（根 `main`） | ✅ 「L1 引擎」「L3 组合根」 | `AGENTS.md:95`「分层与注入范式」；守卫 `TestGoArchPolicy` / `TestGoHookBudget` / `TestRootGlobalBudget` / `TestAppServiceTableContract`（`arch_policy_test.go:258` / `:306` / `:397`、`app_lifecycle_test.go:13`） |
 
 ## 4. 待确认（已知不一致，尚未裁决）
 
