@@ -184,7 +184,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       宽裕的上限——那等于这几批的守卫失效）。
 //       **P6 完成后必须重新评估并把基线压回去**：那时依赖 sessions 的业务逻辑已搬走，
 //       行数才该降。方案与分批见 docs/unfinished-plans/ai-panel-session-registry.md。
-const PANEL_BASELINE_LINES = 20180;
+//       **P3 上调 +2（2026-12，会话注册表 P3）**：bridgeDiscardOrchestrationSession 处加了
+//       两行注释，说明「查找保持 findIndex、只把删除收口到注册表」的理由（byId 对空 id 短路，
+//       换掉会改变空 id 的语义）。这是最小改动原则的记账，不是新逻辑。
+const PANEL_BASELINE_LINES = 20182;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

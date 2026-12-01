@@ -2453,7 +2453,7 @@ export function createAIPanel(options) {
         }
         const dropped = spare.filter((session) => !survivors.has(session));
         if (!dropped.length) return;
-        sessions = sessions.filter((session) => !dropped.includes(session));
+        sessionRegistry.removeWhere((session) => dropped.includes(session));
         if (activeSessionId() && !sessions.some((session) => session.id === activeSessionId())) {
             setActiveSessionId(sessions[0] ? sessions[0].id : '');
         }
@@ -2477,7 +2477,7 @@ export function createAIPanel(options) {
         if (aiTextOf(session.sideOf)) return false;
         if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactStartingSessionId === session.id) return false;
         stashWorkspaceDraft(session);
-        sessions = sessions.filter((item) => item !== session);
+        sessionRegistry.remove(session);
         commandApprovalRules.delete(session.id);
         pendingModelSwitches.delete(session.id);
         promptSvc.forget(session.id);
@@ -2531,10 +2531,10 @@ export function createAIPanel(options) {
                 }
             }
             if (metas.length) {
-                sessions = sessionStore.toStubs(metas, normalizeSession);
+                sessionRegistry.replaceAll(sessionStore.toStubs(metas, normalizeSession));
             } else {
                 // 磁盘为空就是真的空（包括用户删光）：不能把启动时用于占位的 legacy 会话再写回去。
-                sessions = [makeSessionWithRoot()];
+                sessionRegistry.replaceAll([makeSessionWithRoot()]);
             }
             if (!sessions.some((session) => session.id === activeSessionId())) {
                 setActiveSessionId(sessions[0] ? sessions[0].id : '');
@@ -15948,7 +15948,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 flash('会话正在运行或准备发送，已取消删除', true);
                 return;
             }
-            sessions = sessions.filter((s) => s.id !== session.id);
+            sessionRegistry.removeById(session.id);
             commandApprovalRules.delete(session.id);
             pendingModelSwitches.delete(session.id);
             dropComposerDraft(session.id);
@@ -17266,7 +17266,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 否则「打开面板 / 别的窗口写过东西」触发一次重读就把用户正在用的临时会话弄丢了。
         const keptTransient = sessions.filter((session) => isTransientSession(session)
             && !next.some((item) => item.id === session.id));
-        sessions = keptTransient.length ? next.concat(keptTransient) : next;
+        sessionRegistry.replaceAll(keptTransient.length ? next.concat(keptTransient) : next);
         if (!sessions.some((session) => session.id === activeSessionId())) {
             // 兜底改指（原会话已不在磁盘列表）：作废在飞切换，别让它把视图带回不存在的会话
             invalidatePendingSwitch();
@@ -19425,11 +19425,13 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 起轮前基础设施失败：刚建、尚未起轮的占位会话直接摘掉，避免列表里留垃圾。
         bridgeDiscardOrchestrationSession: (sessionId) => {
             const id = String(sessionId || '');
+            // 查找保持原样（findIndex 不短路空 id，改成 byId 会改变空 id 的语义）；
+            // 只把删除收口到注册表（2026-12 P3）。
             const at = sessions.findIndex((s) => s.id === id);
             if (at < 0) return false;
             const session = sessions[at];
             if (!session._orchestrationDiscardable) return false;
-            sessions.splice(at, 1);
+            sessionRegistry.remove(session);
             persistSessions();
             renderSessionList();
             return true;

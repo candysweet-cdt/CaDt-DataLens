@@ -133,7 +133,8 @@ test('临时会话不被吸附到工作区：adopt / sync / 空会话复用三�
 test('磁盘重读不把临时会话弄丢、也不把它当「别处删了」', () => {
     const apply = sliceFunction(panel, 'function applyLoadedSessions(next, readStartedAt)');
     assert.match(apply, /const keptTransient = sessions\.filter\(\(session\) => isTransientSession\(session\)/);
-    assert.match(apply, /sessions = keptTransient\.length \? next\.concat\(keptTransient\) : next;/);
+    // 整份替换走会话注册表（2026-12 P3：sessions = … 收口到 createSessionRegistry.replaceAll）
+    assert.match(apply, /sessionRegistry\.replaceAll\(keptTransient\.length \? next\.concat\(keptTransient\) : next\)/);
 
     const differ = sliceFunction(panel, 'function metasDiffer(metas)');
     assert.match(differ, /if \(isTransientSession\(session\)\) continue;/);
