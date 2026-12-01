@@ -31,6 +31,8 @@ import {createSessionRail} from './session/session-rail.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 import {mergeAIConfig} from './core/ai-config-merge.ts';
 import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
+import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
+import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
@@ -1091,9 +1093,9 @@ export function createAIPanel(options) {
     let dismissedPlanApproval = '';
     // 消息排队 / 插话状态已迁入 ai-message-queue.js（队列模块持有，panel 经 queueMod 的
     // hasInterject / clearInterject / items 等 API 访问，见阶段 A 的所有权迁移）。
-    let archiveOverflowAt = 0;
+    // 归档溢出提示的时刻与「自动压缩连触发」的提醒窗口都已随实现在
+    // ai/session/ai-archive-notice.ts 与 ai/core/ai-throttle.ts，本文件不再持有这两个 let。
     let autoCompactCount = new Map();
-    let autoCompactWarnedAt = 0;
     // 上下文溢出恢复计数（sessionId → {count, at}）：60s 窗口内最多自动恢复 2 次，
     // 防止「压缩后仍然超窗」时反复压缩-重试把请求预算烧光。
     let overflowRecoveryCount = new Map();
@@ -2771,21 +2773,17 @@ export function createAIPanel(options) {
         if (Array.isArray(session._archivedMids)) {
             session._archivedMids = session.archived.map((message) => aiTextOf(message && message._mid));
         }
-        if (overflow) notifyArchiveOverflow(overflow);
+        if (overflow) archiveNotice.notifyArchiveOverflow(overflow);
         return overflow;
     }
 
-    function notifyArchiveOverflow(dropped) {
-        const now = Date.now();
-        if (now - archiveOverflowAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return; // 30 秒内不重复打扰
-        archiveOverflowAt = now;
-        try {
-            const detail = '最旧的 ' + dropped + ' 条已被丢弃；建议先「导出 Markdown」留存历史';
-            if (typeof flash === 'function') flash('已归档消息超过 ' + AI_ARCHIVE_LIMIT + ' 条上限，' + detail, true);
-            // A 级：历史消息被丢弃是不可逆的，必须醒目提示（已有 30s 局部节流）。
-            notifyFailure('已归档消息超过上限被丢弃', detail, {key: 'archive-overflow', kind: 'error'});
-        } catch (e) {}
-    }
+    // 归档溢出提示（含 30 秒节流）在 ai/session/ai-archive-notice.ts：时间戳随实现走。
+    const archiveNotice = createArchiveNotice({
+        flash,
+        notifyFailure,
+        cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
+        archiveLimit: AI_ARCHIVE_LIMIT,
+    });
 
     // 仅 legacy 回退路径使用：旧 localStorage 整包容量有限，需要淘汰。
     // 优先已归档里最久没动的，其次最久没动的非归档会话。
@@ -7486,12 +7484,11 @@ async function requestApproval(session, toolMessage, info) {
     // 事件一旦错过（修复前结束的作业、或事件早于登记到达），卡片会永久停在「后台运行中…」，
     // 而事件不会重放。打开弹层时按需向后端确认一次真实状态。
     // 注意：不写 bgJobCursors —— 那是 check_command 的增量游标，读走会吞掉模型端未读输出。
-    let bgReconcileAt = 0;
+    // 1 秒重入闸门在 ai/core/ai-throttle.ts（takeBgReconcileSlot）。
     async function reconcileBgJobs() {
         if (!backend.AICommandStatus) return;
         const now = Date.now();
-        if (now - bgReconcileAt < 1000) return;
-        bgReconcileAt = now;
+        if (!takeBgReconcileSlot(now)) return;
         const pending = [];
         let changed = false;
         for (const [jobId, entry] of bgJobIndex) {
@@ -16703,8 +16700,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const c = autoCompactCount.get(target.id) || 0;
         if (c >= 2) {
             const now = Date.now();
-            if (now - autoCompactWarnedAt > 60000) {
-                autoCompactWarnedAt = now;
+            if (takeCompactLoopWarnSlot(now)) {
                 try {
                     if (typeof flash === 'function') {
                         flash('上下文已连续自动压缩 ' + c + ' 次仍接近上限，建议开启新会话或减少附件', true);

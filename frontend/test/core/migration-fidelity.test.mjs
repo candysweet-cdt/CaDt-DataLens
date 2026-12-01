@@ -143,6 +143,13 @@ const MANIFEST = [
         afterFile: 'src/ai/chat/ai-think-scroll.ts',
         after: 'function aiThinkScrollState(body: any): ThinkScrollState',
     },
+    // S0-4：归档溢出提示随节流时间戳整体迁出 → session/ai-archive-notice.ts
+    {
+        name: 'notifyArchiveOverflow', rev: 'cf93d5f6', from: 'frontend/src/ai/ai-panel.js',
+        before: 'function notifyArchiveOverflow(dropped)',
+        afterFile: 'src/ai/session/ai-archive-notice.ts',
+        after: 'function notifyArchiveOverflow(dropped: number)',
+    },
 ];
 
 /** 按花括号配对截出函数体（从签名处开始）。 */
