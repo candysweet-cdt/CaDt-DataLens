@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"datalens/internal/windowreg"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -651,9 +653,10 @@ func TestVersionFilesInSync(t *testing.T) {
 
 // ===== 启动设置与默认应用测试 =====
 func TestConsumeStartupSettings(t *testing.T) {
+	winReg := windowreg.New[*application.WebviewWindow]()
 	state := winReg.Add(windowSpec{Name: "test-startup-settings", Mode: windowModeMain, SettingsPane: "models"})
 	defer winReg.Remove(state.Name())
-	app := &App{}
+	app := &App{winReg: winReg}
 	if got := app.ConsumeStartupSettings(context.Background()); got != "models" {
 		t.Fatalf("first = %q", got)
 	}

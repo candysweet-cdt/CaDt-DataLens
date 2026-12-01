@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"datalens/internal/windowreg"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
 	"strings"
 	"sync"
@@ -131,68 +133,72 @@ type (
 
 // ===== App 结构与构造 =====
 type App struct {
-	*reading.Reader                              // 阅读模式引擎（internal/reading），提升方法即 Wails 绑定
-	*run.Runner                                  // 运行代码引擎（internal/run）
-	*browser.Host                                // 内嵌浏览器引擎（internal/browser）
-	*search.Searcher                             // 工作区检索 / glob（internal/search）
-	*aischedule.Scheduler                        // AI 定时任务调度器（internal/aischedule）
-	*cmdbridge.Bridge                            // 进程桥：插件 / AI 终端命令（internal/cmdbridge）
-	*terminal.Terminal                           // 内置终端后端（internal/terminal）
-	*toolchain.Toolchain                         // 语言环境检测（internal/toolchain）
-	*aiconfig.Store                              // AI 配置文件读写（internal/aiconfig）
-	*plugins.Manager                             // 插件与市场（internal/plugins）
-	AppServices            *appservices.Registry // 插件后台服务托管（internal/appservices）
-	*skills.Skills                               // 内置技能与 agent 技能注册（internal/skills）
-	*screenshot.Capturer                         // 应用窗口截图（internal/screenshot）
-	*notify.Notifier                             // 系统通知（internal/notify）
-	*watch.Watcher                               // 工作区文件监听（internal/watch）
-	*fileio.Files                                // 文件读写与编码（internal/fileio）
-	*fsops.FS                                    // 目录与条目操作（internal/fsops）
-	*debugconsole.Console                        // 调试控制台日志（internal/debugconsole）
-	*aichat.Chat                                 // AI 对话与流注册表（internal/aichat）
-	*integration.Registrar                       // Windows 文件关联 / 右键菜单 / PATH（internal/integration）
-	*mcpsamples.Samples                          // 内置 MCP 示例（internal/mcpsamples）
-	*sessionstore.Service                        // AI 会话磁盘存储（internal/sessionstore）
-	*aigroups.GroupStore                         // AI 群聊磁盘存储（internal/aigroups），提升方法即 AIGroup* 绑定
-	*mcp.Client                                  // MCP 客户端与子进程管理（internal/mcp）
-	*memoService                                 // 快捷便签存储（internal/memo），提升方法即 Memo* 绑定
-	*sessionindexService                         // AI 会话搜索索引（internal/sessionindex）
-	*activityService                             // 操作留痕（internal/activity）
-	*usagestatsService                           // AI 使用统计（internal/usagestats）
-	*previewassetsService                        // 预览资源注册表（internal/previewassets）
-	*httpclientService                           // 接口调试 HTTP 请求发送（internal/httpclient）
-	*filehashService                             // 文件哈希（MD5/SHA-1/SHA-256/SHA-512，internal/filehash）
-	*imageinfoService                            // 图片元信息与有限 EXIF（internal/imageinfo）
-	*aiArtifactService                           // AI 工具结果大对象落盘区（internal/aiartifact）
-	*aiBackingService                            // 会话沙盒工作区（internal/aibacking）
-	*aiCatalogService                            // 模型配置表（internal/aicatalog）
-	*aiGenService                                // 生图/视频执行通道（internal/aigen）
-	*aiImagePolicyService                        // AI 图片三层限制（internal/aiimagepolicy）
-	*aiUsageService                              // 余额/用量查询（internal/aiusage）
-	*aiWorklogService                            // AI 工作日志（internal/aiworklog）
-	*aiMemoryService                             // AI 记忆文件写通道（internal/aimemory）
-	*aiPermissionsService                        // 工作区权限规则写通道（internal/aipermissions）
-	*workspaceMarkService                        // 工作区「已打开过」账本（internal/workspacemark）
-	*cognitionBindings                           // 工作区认知索引（internal/cognition）
-	*pluginsBindings                             // 插件安装对话框与目录入口（internal/plugins）
-	*mavenService                                // Maven 项目结构（internal/mavenproject）
-	*sandboxService                              // 子代理沙箱授权痕迹（internal/sandbox）
-	*runProjectService                           // 项目感知运行探测（internal/runproject）
-	*sqlviewService                              // 只读 SQL 查询（internal/sqlview）
-	*updateService                               // 检查更新（internal/update）
-	*envvarsService                              // 环境变量配置（internal/envvars）
-	*patchService                                // 补丁只读审阅解析（internal/patch）
-	*webtoolsService                             // 联网工具与外部工具配置（internal/webtools）
-	*structuredirService                         // 目录结构导出（internal/structuredir）
-	*dbclientService                             // 数据库连接与浏览（internal/dbclient）
-	*gitinfoService                              // Git 浅集成与图谱（internal/gitinfo）
-	*desktopmcpService                           // 桌面控制（windows-mcp）安装与诊断（internal/desktopmcp）
-	*winutilService                              // 系统光标等纯平台能力（internal/winutil）
-	*orchestrationService                        // 多会话编排控制面（internal/orchestration）
-	*oauthQuotaService                           // 通用 OAuth 额度查询（internal/oauthquota）
-	*storageBindings                             // 存储与清理（internal/storage）
-	*wipeguardBindings                           // 工作区破坏防护（internal/wipeguard）
-	wipeguardMu            sync.Mutex            // 保护 wipeguardSlots
+	*reading.Reader                                                        // 阅读模式引擎（internal/reading），提升方法即 Wails 绑定
+	*run.Runner                                                            // 运行代码引擎（internal/run）
+	*browser.Host                                                          // 内嵌浏览器引擎（internal/browser）
+	*search.Searcher                                                       // 工作区检索 / glob（internal/search）
+	*aischedule.Scheduler                                                  // AI 定时任务调度器（internal/aischedule）
+	*cmdbridge.Bridge                                                      // 进程桥：插件 / AI 终端命令（internal/cmdbridge）
+	*terminal.Terminal                                                     // 内置终端后端（internal/terminal）
+	*toolchain.Toolchain                                                   // 语言环境检测（internal/toolchain）
+	*aiconfig.Store                                                        // AI 配置文件读写（internal/aiconfig）
+	*plugins.Manager                                                       // 插件与市场（internal/plugins）
+	AppServices            *appservices.Registry                           // 插件后台服务托管（internal/appservices）
+	*skills.Skills                                                         // 内置技能与 agent 技能注册（internal/skills）
+	*screenshot.Capturer                                                   // 应用窗口截图（internal/screenshot）
+	*notify.Notifier                                                       // 系统通知（internal/notify）
+	*watch.Watcher                                                         // 工作区文件监听（internal/watch）
+	*fileio.Files                                                          // 文件读写与编码（internal/fileio）
+	*fsops.FS                                                              // 目录与条目操作（internal/fsops）
+	*debugconsole.Console                                                  // 调试控制台日志（internal/debugconsole）
+	*aichat.Chat                                                           // AI 对话与流注册表（internal/aichat）
+	*integration.Registrar                                                 // Windows 文件关联 / 右键菜单 / PATH（internal/integration）
+	*mcpsamples.Samples                                                    // 内置 MCP 示例（internal/mcpsamples）
+	*sessionstore.Service                                                  // AI 会话磁盘存储（internal/sessionstore）
+	*aigroups.GroupStore                                                   // AI 群聊磁盘存储（internal/aigroups），提升方法即 AIGroup* 绑定
+	*mcp.Client                                                            // MCP 客户端与子进程管理（internal/mcp）
+	*memoService                                                           // 快捷便签存储（internal/memo），提升方法即 Memo* 绑定
+	*sessionindexService                                                   // AI 会话搜索索引（internal/sessionindex）
+	*activityService                                                       // 操作留痕（internal/activity）
+	*usagestatsService                                                     // AI 使用统计（internal/usagestats）
+	*previewassetsService                                                  // 预览资源注册表（internal/previewassets）
+	*httpclientService                                                     // 接口调试 HTTP 请求发送（internal/httpclient）
+	*filehashService                                                       // 文件哈希（MD5/SHA-1/SHA-256/SHA-512，internal/filehash）
+	*imageinfoService                                                      // 图片元信息与有限 EXIF（internal/imageinfo）
+	*aiArtifactService                                                     // AI 工具结果大对象落盘区（internal/aiartifact）
+	*aiBackingService                                                      // 会话沙盒工作区（internal/aibacking）
+	*aiCatalogService                                                      // 模型配置表（internal/aicatalog）
+	*aiGenService                                                          // 生图/视频执行通道（internal/aigen）
+	*aiImagePolicyService                                                  // AI 图片三层限制（internal/aiimagepolicy）
+	*aiUsageService                                                        // 余额/用量查询（internal/aiusage）
+	*aiWorklogService                                                      // AI 工作日志（internal/aiworklog）
+	*aiMemoryService                                                       // AI 记忆文件写通道（internal/aimemory）
+	*aiPermissionsService                                                  // 工作区权限规则写通道（internal/aipermissions）
+	*workspaceMarkService                                                  // 工作区「已打开过」账本（internal/workspacemark）
+	*cognitionBindings                                                     // 工作区认知索引（internal/cognition）
+	*pluginsBindings                                                       // 插件安装对话框与目录入口（internal/plugins）
+	*mavenService                                                          // Maven 项目结构（internal/mavenproject）
+	*sandboxService                                                        // 子代理沙箱授权痕迹（internal/sandbox）
+	*runProjectService                                                     // 项目感知运行探测（internal/runproject）
+	*sqlviewService                                                        // 只读 SQL 查询（internal/sqlview）
+	*updateService                                                         // 检查更新（internal/update）
+	*envvarsService                                                        // 环境变量配置（internal/envvars）
+	*patchService                                                          // 补丁只读审阅解析（internal/patch）
+	*webtoolsService                                                       // 联网工具与外部工具配置（internal/webtools）
+	*structuredirService                                                   // 目录结构导出（internal/structuredir）
+	*dbclientService                                                       // 数据库连接与浏览（internal/dbclient）
+	*gitinfoService                                                        // Git 浅集成与图谱（internal/gitinfo）
+	*desktopmcpService                                                     // 桌面控制（windows-mcp）安装与诊断（internal/desktopmcp）
+	*winutilService                                                        // 系统光标等纯平台能力（internal/winutil）
+	*orchestrationService                                                  // 多会话编排控制面（internal/orchestration）
+	*oauthQuotaService                                                     // 通用 OAuth 额度查询（internal/oauthquota）
+	*storageBindings                                                       // 存储与清理（internal/storage）
+	*wipeguardBindings                                                     // 工作区破坏防护（internal/wipeguard）
+	reuseSeq               atomic.Uint64                                   // 会话复用请求序号
+	reuseWaiters           sync.Map                                        // reqId -> chan string
+	winReg                 *windowreg.Registry[*application.WebviewWindow] // 进程内窗口集合
+	geom                   *windowGeometryManager                          // 窗口几何采集/落盘（随 App 走）
+	wipeguardMu            sync.Mutex                                      // 保护 wipeguardSlots
 	// wipeguardSlots 窗口名 → 它订过的合成槽名。合成槽不归窗口 owner 直系，
 	// UnwatchWorkspaceFor(窗口名) 摘不到，必须自己记账。
 	wipeguardSlots  map[string]map[string]bool
@@ -226,6 +232,8 @@ type App struct {
 type FileData = fileio.FileData
 
 func NewApp() *App {
+	// 窗口集合与几何管理器：构造期的事件闭包要捕获它，先建好再传下去。
+	winReg := windowreg.New[*application.WebviewWindow]()
 	// 系统通知：COM 激活回调要调 App 方法，但构造 App 时还没有实例——
 	// 用局部闭包先占好位，a 构造完再接上（不是包级钩子）。
 	var toastActivation func(string)
@@ -240,7 +248,7 @@ func NewApp() *App {
 	}
 	// 内嵌浏览器：事件 / 日志 / 窗口解析全部随 Deps 注入（不再是 init 钩子）。
 	browserDeps := browser.Deps{
-		Emit:          func(event string, data any) { routeOwnedEvent("browser", event, data) },
+		Emit:          func(event string, data any) { routeOwnedEvent(winReg, "browser", event, data) },
 		Logf:          writeAppLog,
 		ParentForCall: parentForCall,
 		FindParent:    findWailsWindow,
@@ -261,10 +269,10 @@ func NewApp() *App {
 		Logf: writeAppLog,
 	}
 	a := &App{Reader: reading.NewReader(reading.Deps{
-		Emit:         func(event string, data any) { routeOwnedEvent("reading", event, data) },
+		Emit:         func(event string, data any) { routeOwnedEvent(winReg, "reading", event, data) },
 		Logf:         writeAppLog,
 		DebugEnabled: applog.DevMode,
-	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent("run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent("cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent("term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher
@@ -359,6 +367,8 @@ func NewApp() *App {
 			_ = a.wipeGuard.Store(root, rel, abs, content)
 		},
 	})
+	a.winReg = winReg
+	a.geom = &windowGeometryManager{reg: winReg}
 	a.wipeguardSlots = map[string]map[string]bool{}
 	a.notifyDeps = notifyDeps
 	toastActivation = a.onToastActivation
@@ -398,7 +408,7 @@ func (a *App) startup(ctx context.Context) {
 	// AI 侧服务只在有主窗口的进程里拉起；浮窗/调试台/终端窗首启时先跳过，
 	// 之后开出的第一个主窗口经 startAppServices 惰性补齐（审查 P2-1：v3 单进程
 	// 多窗口后窗口形态可动态变化，一次性门控会漏掉后续主窗口）。
-	if winReg.CountMain() > 0 {
+	if a.winReg.CountMain() > 0 {
 		a.startAppServices()
 	}
 	// 外部文件拖放由前端 runtime.OnFileDrop 注册窗口监听并直接打开；
@@ -410,7 +420,7 @@ func (a *App) startup(ctx context.Context) {
 func (a *App) secondInstance(args []string) {
 	plan := secondinstance.Decide(args, secondinstance.Deps{
 		ResolveSessionWorkspace: a.ResolveSessionWorkspace,
-		RouteWindowForPath:      routeWindowForPath,
+		RouteWindowForPath:      func(path string) string { return routeWindowForPath(a.winReg, path) },
 		Warnf: func(format string, args ...any) {
 			writeAppLog("warn", format, args...)
 		},
@@ -434,9 +444,9 @@ func (a *App) secondInstance(args []string) {
 	switch plan.Kind {
 	case "settings":
 		// 无主窗口形态回退浮窗（与 OpenSettingsInMainWindow 同构，审查 P2-1）。
-		st := winReg.Primary()
+		st := a.winReg.Primary()
 		if st == nil {
-			st = winReg.Get("float")
+			st = a.winReg.Get("float")
 		}
 		if st != nil {
 			emitWindowEventTo(st.Window(), "app-open-settings", plan.Pane)
@@ -446,9 +456,9 @@ func (a *App) secondInstance(args []string) {
 			activateWindow(st.Window())
 		}
 	case "memo":
-		st := winReg.Primary()
+		st := a.winReg.Primary()
 		if st == nil {
-			st = winReg.Get("float")
+			st = a.winReg.Get("float")
 		}
 		if st != nil {
 			emitWindowEventTo(st.Window(), "app-open-memo", plan.Locator)
@@ -501,15 +511,15 @@ func (a *App) secondInstance(args []string) {
 func (a *App) deliverGroup(g secondinstance.Group) *windowState {
 	var st *windowState
 	if g.WindowName == "" {
-		st = winReg.Primary()
+		st = a.winReg.Primary()
 		if st == nil {
 			a.openMainWindow(windowSpec{Targets: g.Targets})
 			return nil
 		}
 	} else {
-		st = winReg.Get(g.WindowName)
+		st = a.winReg.Get(g.WindowName)
 		if st == nil {
-			st = winReg.Primary()
+			st = a.winReg.Primary()
 		}
 	}
 	if st == nil {
@@ -534,10 +544,10 @@ func (a *App) onToastActivation(payload string) {
 	if a.ctx == nil {
 		return
 	}
-	st := winReg.Primary()
+	st := a.winReg.Primary()
 	if st == nil {
 		// 无主窗口形态（浮窗单独运行）：通知点击回退唤起浮窗（审查 P2-9）。
-		st = winReg.Get("float")
+		st = a.winReg.Get("float")
 	}
 	if st != nil {
 		activateWindow(st.Window())
@@ -550,7 +560,7 @@ func (a *App) onToastActivation(payload string) {
 // ===== 启动项消费 =====
 // ConsumeStartupSettings 返回该窗口启动时携带的设置页并清空（供前端启动后打开）。
 func (a *App) ConsumeStartupSettings(ctx context.Context) string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil {
 		return ""
 	}
@@ -559,7 +569,7 @@ func (a *App) ConsumeStartupSettings(ctx context.Context) string {
 
 // GetStartupAISession 返回该窗口启动时要打开的 AI 会话 id（软切换新窗口使用）。
 func (a *App) GetStartupAISession(ctx context.Context) string {
-	if st := stateForCaller(ctx); st != nil {
+	if st := stateForCaller(a.winReg, ctx); st != nil {
 		return st.Startup().SessionID
 	}
 	return ""
@@ -567,7 +577,7 @@ func (a *App) GetStartupAISession(ctx context.Context) string {
 
 // GetStartupMemoLocator 返回该窗口启动时要跳转的便签定位点（cadt-memo://scope/kind/id）。
 func (a *App) GetStartupMemoLocator(ctx context.Context) string {
-	if st := stateForCaller(ctx); st != nil {
+	if st := stateForCaller(a.winReg, ctx); st != nil {
 		return st.Startup().MemoLocator
 	}
 	return ""
@@ -576,14 +586,14 @@ func (a *App) GetStartupMemoLocator(ctx context.Context) string {
 // GetWindowHarness 报告调用方窗口是否由 --harness 启动（不恢复上次工作区、根由会话自己绑定）。
 // 前端据此置 window.__harnessWindow（scopeRootOf 的第 3 步），无窗口上下文回 false。
 func (a *App) GetWindowHarness(ctx context.Context) bool {
-	if st := stateForCaller(ctx); st != nil {
+	if st := stateForCaller(a.winReg, ctx); st != nil {
 		return st.Startup().Harness
 	}
 	return false
 }
 
 func (a *App) GetStartupTargets(ctx context.Context) []launchargs.OpenTarget {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil {
 		return []launchargs.OpenTarget{}
 	}
@@ -596,7 +606,7 @@ func (a *App) GetStartupTargets(ctx context.Context) []launchargs.OpenTarget {
 
 // ===== 命令行参数读取 =====
 func (a *App) GetStartupFiles(ctx context.Context) []string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil {
 		return []string{}
 	}

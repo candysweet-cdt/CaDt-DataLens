@@ -5,6 +5,9 @@ package main
 // 真实注册表路由语义。
 
 import (
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"datalens/internal/windowreg"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +21,7 @@ func TestRouteWindowForPath(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	winReg := windowreg.New[*application.WebviewWindow]()
 	winReg.Add(windowSpec{Name: "main", Mode: windowModeMain, Workspace: root})
 	winReg.Add(windowSpec{Name: "main-2", Mode: windowModeMain, Workspace: sub})
 	winReg.Add(windowSpec{Name: "float", Mode: windowModeFloat, Workspace: root})
@@ -48,7 +52,7 @@ func TestRouteWindowForPath(t *testing.T) {
 		{`C:\a.json`, ""}, // 盘根终止：c: → c:. 链路收敛（审查 P3-6）
 	}
 	for _, tc := range cases {
-		if got := routeWindowForPath(tc.path); got != tc.want {
+		if got := routeWindowForPath(winReg, tc.path); got != tc.want {
 			t.Errorf("routeWindowForPath(%q) = %q, want %q", tc.path, got, tc.want)
 		}
 	}

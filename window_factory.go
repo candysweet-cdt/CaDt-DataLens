@@ -6,6 +6,7 @@ package main
 // 所有窗口共用同一个 App 服务实例；窗口级状态经 windowState 归属（见 window_host.go）。
 
 import (
+	"datalens/internal/windowreg"
 	"strings"
 	"time"
 
@@ -20,11 +21,11 @@ import (
 // createWindow 创建并登记窗口，随后 app.Run 会跑它。
 func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	if spec.Name == "" {
-		spec.Name = winReg.NextName(spec.Mode)
+		spec.Name = a.winReg.NextName(spec.Mode)
 	}
-	st := winReg.Add(spec)
+	st := a.winReg.Add(spec)
 	width, height, minWidth, minHeight := windowSizesFor(spec.Mode)
-	initialRect, hasInitialRect := winGeom.initialGeometry(spec, width, height, minWidth, minHeight)
+	initialRect, hasInitialRect := a.geom.initialGeometry(a.winReg, spec, width, height, minWidth, minHeight)
 	st.SetInitialGeometry(initialRect, hasInitialRect)
 	win := wailsApp.Window.NewWithOptions(windowOptionsFor(spec, initialRect, hasInitialRect))
 	st.SetWindow(win)
@@ -34,7 +35,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	if spec.Mode == windowModeMain || spec.Mode == windowModeFloat {
 		attachIMEFocusRepair(win)
 	}
-	installGeometryHooks(win, st)
+	installGeometryHooks(a.winReg, a.geom, win, st)
 	// v3 的文件拖放只回调 Go 侧监听（不会发回 JS 事件），这里收下后转成本窗口事件；
 	// 前端经事件桥按 sender 过滤消费（修复迁移期 OnFileDrop 收不到事件的回归）。
 	// 连同落点信息一起送出（见本文件末的 fileDropEventPayload）：前端按
@@ -64,8 +65,8 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		writeAppLog("info", "WindowClosing 钩子触发：%s", st.Name())
 		// 关窗前采集一次并同步落盘：拖拽刚结束就关窗时防抖计时器可能还没到点。
-		winGeom.capture(st)
-		winGeom.flush()
+		a.geom.capture(st)
+		a.geom.flush()
 		if a.beforeCloseWindow(st) {
 			e.Cancel()
 			return
@@ -74,7 +75,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 		if !a.quitRequested.Load() && !systemShuttingDown() {
 			a.emitTerminalPopoutClosed(st)
 		}
-		winReg.Remove(st.Name())
+		a.winReg.Remove(st.Name())
 		// 窗口名下的一切按归属收口：工作区/资源监听槽、memo 写权租约、浏览器标签页
 		// （该窗口的前端已死，不回收会顶掉别的窗口的监听、泄漏 WebView2 进程）。
 		a.releaseWindowOwnedState(st.Name())
@@ -82,7 +83,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 			a.BrowserCloseByOwner(uintptr(p))
 		}
 		if currentWindow() == win {
-			if primary := winReg.Primary(); primary != nil {
+			if primary := a.winReg.Primary(); primary != nil {
 				setMainWindow(primary.Window())
 			} else {
 				setMainWindow(nil)
@@ -102,7 +103,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 		}
 		// 窗口已经被普通关闭（非最后窗口时 teardownDone / ForceClosed 都不会置位）：
 		// 注册表里查不到就说明实例已销毁，别再对一个已销毁窗口 Show。
-		if winReg.Get(spec.Name) == nil {
+		if a.winReg.Get(spec.Name) == nil {
 			return
 		}
 		if !win.IsVisible() {
@@ -240,7 +241,7 @@ func (a *App) windowReady(st *windowState) {
 // ensureFloatWindow 打开（或聚焦）AI 浮窗；targets 非空时作为该窗口的启动目标
 // （新建窗口走启动上下文，已存在的窗口直接投 open-targets 事件）。
 func (a *App) ensureFloatWindow(targets ...launchargs.OpenTarget) *application.WebviewWindow {
-	if st := winReg.Get("float"); st != nil {
+	if st := a.winReg.Get("float"); st != nil {
 		if w := st.Window(); w != nil {
 			if len(targets) > 0 {
 				w.EmitEvent("open-targets", targets)
@@ -254,7 +255,7 @@ func (a *App) ensureFloatWindow(targets ...launchargs.OpenTarget) *application.W
 
 // ensureDebugWindow 打开（或聚焦）独立调试控制台窗口。
 func (a *App) ensureDebugWindow() *application.WebviewWindow {
-	if st := winReg.Get("debug"); st != nil {
+	if st := a.winReg.Get("debug"); st != nil {
 		if w := st.Window(); w != nil {
 			activateWindow(w)
 			return w
@@ -266,7 +267,7 @@ func (a *App) ensureDebugWindow() *application.WebviewWindow {
 // ensureTerminalWindow 打开（或聚焦）承载指定终端会话的独立窗口。
 // ConPTY 会话留在进程里不动，事件归属由新窗口装载后自行接管。
 func (a *App) ensureTerminalWindow(termID, origin string) *application.WebviewWindow {
-	if st := findTerminalWindow(termID); st != nil {
+	if st := findTerminalWindow(a.winReg, termID); st != nil {
 		if w := st.Window(); w != nil {
 			activateWindow(w)
 			return w
@@ -275,8 +276,8 @@ func (a *App) ensureTerminalWindow(termID, origin string) *application.WebviewWi
 	return a.createWindow(windowSpec{Mode: windowModeTerminal, TermID: termID, Origin: origin})
 }
 
-func findTerminalWindow(termID string) *windowState {
-	for _, st := range winReg.List() {
+func findTerminalWindow(reg *windowreg.Registry[*application.WebviewWindow], termID string) *windowState {
+	for _, st := range reg.List() {
 		spec := st.Startup()
 		if spec.Mode == windowModeTerminal && spec.TermID == termID {
 			return st
@@ -310,8 +311,8 @@ func (a *App) emitTerminalPopoutClosed(st *windowState) {
 		return
 	}
 	target := spec.Origin
-	if target == "" || winReg.Get(target) == nil {
-		if p := winReg.Primary(); p != nil {
+	if target == "" || a.winReg.Get(target) == nil {
+		if p := a.winReg.Primary(); p != nil {
 			target = p.Name()
 		} else {
 			target = ""
@@ -371,7 +372,7 @@ func deliverOpenSession(st *windowState, reqID, workspace, sessionID string) {
 func (a *App) openMainWindow(spec windowSpec) *application.WebviewWindow {
 	spec.Mode = windowModeMain
 	if spec.Workspace != "" {
-		if st := winReg.FindByWorkspace(spec.Workspace, ""); st != nil {
+		if st := a.winReg.FindByWorkspace(spec.Workspace, ""); st != nil {
 			activateWindow(st.Window())
 			if spec.SessionID != "" {
 				emitWindowEventTo(st.Window(), "app-open-ai-session", map[string]string{
@@ -394,8 +395,8 @@ func closeWindow(w *application.WebviewWindow) {
 
 // closeOtherWindows 关闭除 except 外的全部窗口（最后一个主窗口退出时带走浮窗/调试台）。
 // 先置 forceClose：这些窗口的 AI 回合/未保存状态已经算进主窗口的退出确认，不再逐个弹框。
-func closeOtherWindows(except *windowState) {
-	for _, st := range winReg.List() {
+func closeOtherWindows(reg *windowreg.Registry[*application.WebviewWindow], except *windowState) {
+	for _, st := range reg.List() {
 		if st == except {
 			continue
 		}

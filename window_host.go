@@ -22,8 +22,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -47,9 +45,6 @@ const (
 	windowModeLight    = windowreg.ModeLight
 	windowModePreview  = windowreg.ModePreview
 )
-
-// winReg 是进程内窗口集合。主窗口/浮窗/调试控制台/辅助窗都在这里按名字登记。
-var winReg = windowreg.New[*application.WebviewWindow]()
 
 // pathKeyForCompare 保留根内别名：窗口路由/工作区匹配的调用点覆盖面广，
 // 为它改名只是噪音。实现与前端 sessionPathKey 同口径（internal/windowreg.PathKey）。
@@ -80,13 +75,13 @@ func callerWindowName(ctx context.Context) string {
 }
 
 // stateForCaller 返回调用方窗口状态；无窗口上下文（测试/非绑定路径）回退到主窗口。
-func stateForCaller(ctx context.Context) *windowState {
+func stateForCaller(reg *windowreg.Registry[*application.WebviewWindow], ctx context.Context) *windowState {
 	if name := callerWindowName(ctx); name != "" {
-		if st := winReg.Get(name); st != nil {
+		if st := reg.Get(name); st != nil {
 			return st
 		}
 	}
-	return winReg.Primary()
+	return reg.Primary()
 }
 
 // ---- 跨窗口会话复用 ----
@@ -94,17 +89,12 @@ func stateForCaller(ctx context.Context) *windowState {
 // reuseResultBudget 是等待目标窗口回执的总预算（与 v2 信箱投递预算一致）。
 const reuseResultBudget = 2500 * time.Millisecond
 
-var (
-	reuseSeq     atomic.Uint64
-	reuseWaiters sync.Map // reqId -> chan string
-)
-
 // WindowRegister 登记调用方窗口当前工作区（关闭工作区传空串，退出可匹配集合）。
 // 浮窗/调试控制台不参与工作区复用，静默忽略。
 // seq 是前端自增序号（缺省 0 时不做新旧校验）：换手瞬间在途的旧登记（seq 小于等于
 // 已记录值）会被丢弃，避免旧工作区覆盖新值。
 func (a *App) WindowRegister(ctx context.Context, workspace string, seq int) error {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModeMain {
 		return nil
 	}
@@ -123,14 +113,14 @@ func (a *App) WindowRegister(ctx context.Context, workspace string, seq int) err
 func (a *App) WindowReuseForSession(ctx context.Context, workspace, sessionID string) (string, error) {
 	writeAppLog("info", "会话复用探测：workspace=%q session=%q caller=%s", workspace, sessionID, callerWindowName(ctx))
 	from := callerWindowName(ctx)
-	target := winReg.FindByWorkspace(workspace, from)
+	target := a.winReg.FindByWorkspace(workspace, from)
 	if target == nil {
 		return "", nil
 	}
-	reqID := fmt.Sprintf("reuse-%d-%d", os.Getpid(), reuseSeq.Add(1))
+	reqID := fmt.Sprintf("reuse-%d-%d", os.Getpid(), a.reuseSeq.Add(1))
 	result := make(chan string, 1)
-	reuseWaiters.Store(reqID, result)
-	defer reuseWaiters.Delete(reqID)
+	a.reuseWaiters.Store(reqID, result)
+	defer a.reuseWaiters.Delete(reqID)
 
 	deliverOpenSession(target, reqID, workspace, sessionID)
 	select {
@@ -149,7 +139,7 @@ func (a *App) WindowReuseResult(reqID, status string) error {
 	if reqID == "" {
 		return nil
 	}
-	if v, ok := reuseWaiters.Load(reqID); ok {
+	if v, ok := a.reuseWaiters.Load(reqID); ok {
 		select {
 		case v.(chan string) <- status:
 		default: // 已超时/已回执：丢弃，避免阻塞

@@ -56,13 +56,13 @@ func (a *App) PopOutTerminal(ctx context.Context, termID string) error {
 
 // IsTerminalWindow 当前调用窗口是否是终端独立窗口。
 func (a *App) IsTerminalWindow(ctx context.Context) bool {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	return st != nil && st.Startup().Mode == windowModeTerminal
 }
 
 // GetStartupTermID 终端独立窗口的启动会话 id；其他窗口返回空串。
 func (a *App) GetStartupTermID(ctx context.Context) string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModeTerminal {
 		return ""
 	}
@@ -73,7 +73,7 @@ func (a *App) GetStartupTermID(ctx context.Context) string {
 
 // IsAIFloatWindow 当前调用窗口是不是 AI 悬浮窗；无窗口上下文时看首个窗口形态。
 func (a *App) IsAIFloatWindow(ctx context.Context) bool {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	return st != nil && st.Startup().Mode == windowModeFloat
 }
 
@@ -96,9 +96,9 @@ func (a *App) OpenSettingsInMainWindow(pane string) error {
 	if strings.TrimSpace(pane) == "" {
 		pane = "models"
 	}
-	st := winReg.Primary()
+	st := a.winReg.Primary()
 	if st == nil {
-		st = winReg.Get("float")
+		st = a.winReg.Get("float")
 	}
 	if st == nil {
 		return nil
@@ -140,7 +140,7 @@ func (a *App) registerGlobalHotkeys() {
 // focusPrimaryTerminal 把主窗口带到前台并打开终端面板；没有主窗口（浮窗/终端独立
 // 窗口单独运行）时退化为开一个主窗口——热键语义是「给我一个能干活的终端」。
 func (a *App) focusPrimaryTerminal() {
-	st := winReg.Primary()
+	st := a.winReg.Primary()
 	if st == nil {
 		a.openMainWindow(windowSpec{})
 		return
@@ -163,14 +163,14 @@ func (a *App) PopOutMemo(ctx context.Context, scope, workspace string) error {
 	scope = windowreg.NormalizeMemoScope(scope)
 	workspace = strings.TrimSpace(workspace)
 	if scope == "workspace" && workspace == "" {
-		if st := stateForCaller(ctx); st != nil {
+		if st := stateForCaller(a.winReg, ctx); st != nil {
 			workspace = strings.TrimSpace(st.Workspace())
 		}
 		if workspace == "" {
 			return fmt.Errorf("工作区便签需要先打开一个工作区")
 		}
 	}
-	if st := winReg.FindMemo(scope, workspace); st != nil {
+	if st := a.winReg.FindMemo(scope, workspace); st != nil {
 		activateWindow(st.Window())
 		return nil
 	}
@@ -186,7 +186,7 @@ func (a *App) PopOutSession(ctx context.Context, sessionID, kind, workspace stri
 		return fmt.Errorf("缺少会话 id")
 	}
 	kind = windowreg.NormalizeSessionKind(kind)
-	if st := winReg.FindMonitor(sessionID); st != nil {
+	if st := a.winReg.FindMonitor(sessionID); st != nil {
 		activateWindow(st.Window())
 		return nil
 	}
@@ -213,7 +213,7 @@ func (a *App) OpenDiffWindow(ctx context.Context, pathA, pathB string) error {
 	if strings.EqualFold(pathA, pathB) {
 		return fmt.Errorf("两个路径相同，无需比较")
 	}
-	if st := winReg.FindDiff(pathA, pathB); st != nil {
+	if st := a.winReg.FindDiff(pathA, pathB); st != nil {
 		activateWindow(st.Window())
 		return nil
 	}
@@ -228,7 +228,7 @@ func (a *App) OpenLightView(ctx context.Context, path string) error {
 	if path == "" {
 		return fmt.Errorf("缺少文件路径")
 	}
-	if st := winReg.FindLight(path); st != nil {
+	if st := a.winReg.FindLight(path); st != nil {
 		activateWindow(st.Window())
 		return nil
 	}
@@ -243,7 +243,7 @@ func (a *App) OpenLivePreview(ctx context.Context, path string) error {
 	if path == "" {
 		return fmt.Errorf("缺少文件路径")
 	}
-	if st := winReg.FindPreview(path); st != nil {
+	if st := a.winReg.FindPreview(path); st != nil {
 		activateWindow(st.Window())
 		return nil
 	}
@@ -258,7 +258,7 @@ func (a *App) OpenLivePreview(ctx context.Context, path string) error {
 // GetAuxWindowKind 当前调用窗口的辅助窗类型（memo|monitor|diff|light|preview）；其他窗口空串。
 // 终端窗不在这里（沿用 IsTerminalWindow，避免碰已验证的启动分支）。
 func (a *App) GetAuxWindowKind(ctx context.Context) string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil {
 		return ""
 	}
@@ -279,7 +279,7 @@ func (a *App) GetAuxWindowKind(ctx context.Context) string {
 
 // GetStartupLight 轻量查看窗的启动上下文：文件路径。
 func (a *App) GetStartupLight(ctx context.Context) map[string]string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModeLight {
 		return nil
 	}
@@ -288,7 +288,7 @@ func (a *App) GetStartupLight(ctx context.Context) map[string]string {
 
 // GetStartupPreview 实时预览窗的启动上下文：源文件路径与发起窗口名。
 func (a *App) GetStartupPreview(ctx context.Context) map[string]string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModePreview {
 		return nil
 	}
@@ -301,7 +301,7 @@ func (a *App) GetStartupPreview(ctx context.Context) map[string]string {
 
 // GetStartupMemo 便签独立窗口的启动上下文：scope + workspace（global 时 workspace 空）。
 func (a *App) GetStartupMemo(ctx context.Context) map[string]string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModeMemo {
 		return nil
 	}
@@ -314,7 +314,7 @@ func (a *App) GetStartupMemo(ctx context.Context) map[string]string {
 
 // GetStartupMonitorSession 监控窗的启动上下文：会话 id、类型、工作区与发起窗口名。
 func (a *App) GetStartupMonitorSession(ctx context.Context) map[string]string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModeMonitor {
 		return nil
 	}
@@ -329,7 +329,7 @@ func (a *App) GetStartupMonitorSession(ctx context.Context) map[string]string {
 
 // GetStartupDiff 对比窗的启动上下文：两个文件路径。
 func (a *App) GetStartupDiff(ctx context.Context) map[string]string {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModeDiff {
 		return nil
 	}
@@ -367,7 +367,7 @@ func (a *App) ExportDebugConsoleLog(defaultName, content string) (string, error)
 
 // IsDebugConsoleWindow 当前调用窗口是否是独立调试控制台窗口。
 func (a *App) IsDebugConsoleWindow(ctx context.Context) bool {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	return st != nil && st.Startup().Mode == windowModeDebug
 }
 

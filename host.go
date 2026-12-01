@@ -334,7 +334,7 @@ func (a *App) wireServiceHooks() {
 			if key == "" {
 				return false
 			}
-			for _, st := range winReg.List() {
+			for _, st := range a.winReg.List() {
 				if st.Startup().Mode != windowModeMain || st.Window() == nil {
 					continue
 				}
@@ -363,7 +363,7 @@ func (a *App) wireServiceHooks() {
 		Logf: writeAppLog,
 	}, orchestration.CallDeps{
 		WorkspaceForCall: func(ctx context.Context) string {
-			st := stateForCaller(ctx)
+			st := stateForCaller(a.winReg, ctx)
 			if st == nil {
 				return ""
 			}
@@ -371,7 +371,7 @@ func (a *App) wireServiceHooks() {
 		},
 		WindowForCall: callerWindowName,
 		MainWindowForCall: func(ctx context.Context) bool {
-			st := stateForCaller(ctx)
+			st := stateForCaller(a.winReg, ctx)
 			return st != nil && st.Startup().Mode == windowModeMain
 		},
 	})

@@ -19,14 +19,14 @@ import (
 )
 
 func (a *App) SetDirty(ctx context.Context, dirty bool) {
-	if st := stateForCaller(ctx); st != nil {
+	if st := stateForCaller(a.winReg, ctx); st != nil {
 		st.SetDirty(dirty)
 	}
 }
 
 // SetAIRunning：前端在 AI 回合开始/结束时同步（关窗二次确认依据，见 beforeCloseWindow）。
 func (a *App) SetAIRunning(ctx context.Context, running bool) {
-	if st := stateForCaller(ctx); st != nil {
+	if st := stateForCaller(a.winReg, ctx); st != nil {
 		st.SetAIRunning(running)
 	}
 }
@@ -34,7 +34,7 @@ func (a *App) SetAIRunning(ctx context.Context, running bool) {
 // SetWindowCollapsed：浮窗前端在「收起/展开」时同步。收起态的窗口高度只是
 // 标题栏高度，不能当成用户偏好的窗口尺寸写进几何记忆。
 func (a *App) SetWindowCollapsed(ctx context.Context, collapsed bool) {
-	if st := stateForCaller(ctx); st != nil {
+	if st := stateForCaller(a.winReg, ctx); st != nil {
 		st.SetCollapsed(collapsed)
 	}
 }
@@ -43,13 +43,13 @@ func (a *App) SetWindowCollapsed(ctx context.Context, collapsed bool) {
 // title/位置在 Go 侧拿不到读取口，标识用窗口名 + 形态 + 工作区。
 // IsWorkspaceOpen 查询某工作区是否已被其他窗口打开（恢复路径防双开用）。
 func (a *App) IsWorkspaceOpen(ctx context.Context, dir string) bool {
-	return winReg.FindByWorkspace(strings.TrimSpace(dir), callerWindowName(ctx)) != nil
+	return a.winReg.FindByWorkspace(strings.TrimSpace(dir), callerWindowName(ctx)) != nil
 }
 
 func (a *App) WindowList(ctx context.Context) []map[string]string {
 	self := callerWindowName(ctx)
 	out := make([]map[string]string, 0, 4)
-	for _, st := range winReg.List() {
+	for _, st := range a.winReg.List() {
 		item := map[string]string{
 			"name": st.Name(),
 			"mode": string(st.Startup().Mode),
@@ -68,7 +68,7 @@ func (a *App) WindowList(ctx context.Context) []map[string]string {
 
 // WindowFocusByName 前置并聚焦指定窗口（切换器跳转用）；窗口不存在返回 false。
 func (a *App) WindowFocusByName(ctx context.Context, name string) (bool, error) {
-	st := winReg.Get(strings.TrimSpace(name))
+	st := a.winReg.Get(strings.TrimSpace(name))
 	if st == nil || st.Window() == nil {
 		return false, nil
 	}
@@ -229,7 +229,7 @@ func (a *App) OpenInNewWindows(paths []string) error {
 	if len(targets) == 0 {
 		return nil
 	}
-	if st := winReg.Primary(); st != nil {
+	if st := a.winReg.Primary(); st != nil {
 		deliverOpenTargets(st, openTargetsAny(targets))
 		return nil
 	}
@@ -289,8 +289,8 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 	//（审查 P2-3：v2 一窗一进程时文案准确，v3 同进程后口径要跟着收）。
 	// lastMain：关闭的是最后一个主窗口，即「退出应用」——会连带关掉浮窗/调试台；
 	// lastWindow：关闭后进程里没有窗口了（--ai-float / --debug-console 单独运行）。
-	lastMain := isMain && winReg.CountMain() <= 1
-	lastWindow := winReg.Count() <= 1
+	lastMain := isMain && a.winReg.CountMain() <= 1
+	lastWindow := a.winReg.Count() <= 1
 	terms, bgJobs := 0, 0
 	if (isMain && lastMain) || lastWindow {
 		terms = a.Terminal.RunningSessionCount()
@@ -299,19 +299,19 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 	dirty, aiRunning := st.IsDirty(), st.IsAIRunning()
 	if lastMain {
 		// 退出应用会带走附属窗口：它们的未保存/AI 状态也要算进这次确认。
-		dirty = dirty || winReg.AnyDirty()
-		aiRunning = aiRunning || winReg.AnyAIRunning()
+		dirty = dirty || a.winReg.AnyDirty()
+		aiRunning = aiRunning || a.winReg.AnyAIRunning()
 	}
 	if st.ForceClosed() || (!dirty && !aiRunning && terms == 0 && bgJobs == 0) {
 		if lastMain || lastWindow {
 			// 先摘窗口再收口：teardown 可能要等 MCP 子进程 / 插件服务退出，
 			// 让用户盯着一个已经点了 X 的窗口等这档时间没有意义。
-			hideWindowsBeforeTeardown()
+			hideWindowsBeforeTeardown(a.winReg)
 			a.teardownAppServices()
 		}
 		if lastMain {
 			// 最后一个主窗口关闭 = 退出程序：应用级服务已收口，再带走附属窗口。
-			closeOtherWindows(st)
+			closeOtherWindows(a.winReg, st)
 		}
 		return false
 	}
@@ -324,7 +324,7 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 }
 
 func (a *App) ForceClose(ctx context.Context) {
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil {
 		return
 	}
@@ -332,15 +332,15 @@ func (a *App) ForceClose(ctx context.Context) {
 	st.SetDirty(false)
 	st.SetAIRunning(false)
 	isMain := st.Startup().Mode == windowModeMain
-	lastMain := isMain && winReg.CountMain() <= 1
-	lastWindow := winReg.Count() <= 1
+	lastMain := isMain && a.winReg.CountMain() <= 1
+	lastWindow := a.winReg.Count() <= 1
 	if lastMain || lastWindow {
 		// 同 beforeCloseWindow：窗口先消失，收口（可能等子进程）在后面做。
-		hideWindowsBeforeTeardown()
+		hideWindowsBeforeTeardown(a.winReg)
 		a.teardownAppServices()
 	}
 	if lastMain {
-		closeOtherWindows(st)
+		closeOtherWindows(a.winReg, st)
 	}
 	closeWindow(st.Window())
 }

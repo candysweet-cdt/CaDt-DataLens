@@ -12,6 +12,8 @@ package main
 
 import (
 	"context"
+	"datalens/internal/windowreg"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"strings"
 
 	"datalens/internal/eventowner"
@@ -30,7 +32,7 @@ func (a *App) UnregisterEventOwner(ctx context.Context, kind, id string) error {
 }
 
 // routeOwnedEvent 按 id 找归属窗口定向发射；未命中回退应用广播。
-func routeOwnedEvent(kind, event string, data any) {
+func routeOwnedEvent(reg *windowreg.Registry[*application.WebviewWindow], kind, event string, data any) {
 	field := "id"
 	if kind == "reading" {
 		field = "requestID"
@@ -38,7 +40,7 @@ func routeOwnedEvent(kind, event string, data any) {
 	id := eventowner.PayloadString(data, field)
 	if id != "" {
 		if name, ok := eventowner.Lookup(kind, id); ok && name != "" {
-			if st := winReg.Get(name); st != nil {
+			if st := reg.Get(name); st != nil {
 				if w := st.Window(); w != nil {
 					w.EmitEvent(event, data)
 					if strings.HasSuffix(event, "-exit") {

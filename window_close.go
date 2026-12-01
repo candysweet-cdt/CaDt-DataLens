@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"datalens/internal/windowreg"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -68,7 +69,7 @@ func (a *App) MinimizeToTray(ctx context.Context) bool {
 	if a.convert != nil || !traySupported() {
 		return false
 	}
-	st := stateForCaller(ctx)
+	st := stateForCaller(a.winReg, ctx)
 	if st == nil || st.Startup().Mode != windowModeMain {
 		return false
 	}
@@ -96,9 +97,9 @@ func (a *App) QuitApp() {
 		a.ForceQuitAll()
 		return
 	}
-	st := winReg.Primary()
+	st := a.winReg.Primary()
 	if st == nil {
-		for _, cand := range winReg.List() {
+		for _, cand := range a.winReg.List() {
 			st = cand
 			break
 		}
@@ -115,12 +116,12 @@ func (a *App) QuitApp() {
 // （幂等），不依赖最后一个窗口的钩子跑在前面。
 func (a *App) ForceQuitAll() {
 	a.quitRequested.Store(true)
-	states := winReg.List()
+	states := a.winReg.List()
 	if len(states) == 0 {
 		quitApp()
 		return
 	}
-	hideWindowsBeforeTeardown()
+	hideWindowsBeforeTeardown(a.winReg)
 	a.teardownAppServices()
 	for _, st := range states {
 		st.MarkForceClose()
@@ -144,7 +145,7 @@ func (r appQuitReasons) empty() bool {
 
 func (a *App) appQuitReasonSnapshot() appQuitReasons {
 	var r appQuitReasons
-	for _, st := range winReg.List() {
+	for _, st := range a.winReg.List() {
 		if st.IsDirty() {
 			r.Dirty = true
 		}
@@ -168,7 +169,7 @@ func (a *App) beginGracefulQuit() {
 	if !a.gracefulQuitStarted.CompareAndSwap(false, true) {
 		return // 重复 --quit：退出已在路上
 	}
-	targets := winReg.List()
+	targets := a.winReg.List()
 	if len(targets) == 0 {
 		a.ForceQuitAll()
 		return
@@ -232,8 +233,8 @@ func (a *App) gracefulAllAcked() bool {
 // 钩子跑在 v3 的事件 goroutine 上，Hide() 的 InvokeSync 会去等主线程（互锁风险见
 // internal/winutil/windowhide_windows.go）。异步隐藏只投递消息，视觉上同样等于立刻关闭；钩子返回后
 // v3 照常销毁窗口，进程与子进程的收口顺序完全不变——只改看得见的时序。
-func hideWindowsBeforeTeardown() {
-	for _, st := range winReg.List() {
+func hideWindowsBeforeTeardown(reg *windowreg.Registry[*application.WebviewWindow]) {
+	for _, st := range reg.List() {
 		if w := st.Window(); w != nil {
 			winutil.HideWindowAsync(w.NativeWindow())
 		}
@@ -308,7 +309,7 @@ func (a *App) restoreFromTray() {
 	if a.tray != nil {
 		a.tray.Hide()
 	}
-	for _, st := range winReg.List() {
+	for _, st := range a.winReg.List() {
 		if st.Startup().Mode != windowModeMain {
 			continue
 		}

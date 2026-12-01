@@ -11,17 +11,19 @@ package main
 // 关闭登记空串退出匹配），这里只读。
 
 import (
+	"datalens/internal/windowreg"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
 	"path/filepath"
 )
 
-func routeWindowForPath(path string) string {
+func routeWindowForPath(reg *windowreg.Registry[*application.WebviewWindow], path string) string {
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		return ""
 	}
 	dir := pathKeyForCompare(filepath.Dir(path))
 	for dir != "" {
-		if st := winReg.FindByWorkspace(dir, ""); st != nil {
+		if st := reg.FindByWorkspace(dir, ""); st != nil {
 			return st.Name()
 		}
 		parent := pathKeyForCompare(filepath.Dir(dir))

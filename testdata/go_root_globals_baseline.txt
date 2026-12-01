@@ -31,12 +31,8 @@ procSendMessageTimeoutW
 procSendMessageW
 procSetClassLongPtrW
 procShutdownProbe
-reuseSeq
-reuseWaiters
 skillAssets
 user32
 wailsApp
-winGeom
 winMu
-winReg
 writeAppLog

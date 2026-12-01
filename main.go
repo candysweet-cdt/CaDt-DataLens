@@ -217,7 +217,7 @@ func main() {
 	writeAppLog("info", "wails.Run 已返回（正常）")
 	// 兜底落盘：正常路径在最后一个窗口的 WindowClosing 钩子里已经 flush，
 	// 这里覆盖非关窗退出（托盘退出/外部结束）时防抖计时器还没到点的情况。
-	winGeom.flush()
+	app.geom.flush()
 	if isConvert {
 		os.Exit(app.convertExitCode)
 	}

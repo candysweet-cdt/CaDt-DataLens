@@ -11,6 +11,7 @@ package main
 // 可能是另一个工作区），按名字存会让位置在重启后错位。
 
 import (
+	"datalens/internal/windowreg"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,7 @@ const (
 )
 
 type windowGeometryManager struct {
+	reg   *windowreg.Registry[*application.WebviewWindow]
 	once  sync.Once
 	store *windowgeom.Store
 
@@ -38,8 +40,6 @@ type windowGeometryManager struct {
 	timer *time.Timer
 	dirty bool
 }
-
-var winGeom = &windowGeometryManager{}
 
 // stateStore 懒加载 window-state.json（应用数据目录不可用时退化为纯内存）。
 func (g *windowGeometryManager) stateStore() *windowgeom.Store {
@@ -96,8 +96,8 @@ func geometryPersistKey(spec windowSpec, isPrimary bool) string {
 }
 
 // initialGeometry 计算窗口创建时应使用的矩形。ok=false 时保持 v3 默认居中。
-func (g *windowGeometryManager) initialGeometry(spec windowSpec, defaultW, defaultH, minW, minH int) (windowgeom.Rect, bool) {
-	key, cascade := geometryRestoreKey(spec, winReg.CountMode(spec.Mode))
+func (g *windowGeometryManager) initialGeometry(reg *windowreg.Registry[*application.WebviewWindow], spec windowSpec, defaultW, defaultH, minW, minH int) (windowgeom.Rect, bool) {
+	key, cascade := geometryRestoreKey(spec, reg.CountMode(spec.Mode))
 	if key == "" {
 		return windowgeom.Rect{}, false
 	}
@@ -130,7 +130,7 @@ func (g *windowGeometryManager) capture(st *windowState) {
 		return
 	}
 	spec := st.Startup()
-	key := geometryPersistKey(spec, winReg.Primary() == st)
+	key := geometryPersistKey(spec, g.reg.Primary() == st)
 	if key == "" {
 		return
 	}
@@ -223,11 +223,11 @@ func (g *windowGeometryManager) save() {
 // installGeometryHooks 给窗口挂几何采集钩子。v3 在 Windows 上发的是
 // events.Windows.*（WindowDidMove 自带 50ms 防抖），最大化/还原也采集一次，
 // 保证「最大化后关窗」能记住还原矩形。
-func installGeometryHooks(win *application.WebviewWindow, st *windowState) {
+func installGeometryHooks(reg *windowreg.Registry[*application.WebviewWindow], g *windowGeometryManager, win *application.WebviewWindow, st *windowState) {
 	if win == nil || st == nil {
 		return
 	}
-	capture := func(_ *application.WindowEvent) { winGeom.capture(st) }
+	capture := func(_ *application.WindowEvent) { g.capture(st) }
 	win.RegisterHook(events.Windows.WindowDidMove, capture)
 	win.RegisterHook(events.Windows.WindowDidResize, capture)
 	win.RegisterHook(events.Windows.WindowMaximise, capture)
@@ -284,7 +284,7 @@ func (a *App) reclampVisibleWindows() {
 	if len(areas) == 0 {
 		return
 	}
-	for _, st := range winReg.List() {
+	for _, st := range a.winReg.List() {
 		w := st.Window()
 		if w == nil || !w.IsVisible() || w.IsMinimised() || w.IsMaximised() || w.IsFullscreen() {
 			continue
