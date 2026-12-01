@@ -96,12 +96,9 @@ func mcpSampleByID(id string) (mcpSampleDef, bool) {
 	return mcpSampleDef{}, false
 }
 
-func mcpSamplesRoot() string {
-	if path := mcp.ConfigFilePath(); path != "" {
-		return filepath.Dir(path)
-	}
-	return appdata.Root()
-}
+// mcpSamplesRoot 示例释放根：与应用数据目录一致（mcp.json 就放在那里）。
+// 2026-12-01 起不再问 mcp 要路径——那要求 mcp 持有一个应用数据目录的全局钩子。
+func mcpSamplesRoot() string { return appdata.Root() }
 
 func mcpSamplesDir() string {
 	root := mcpSamplesRoot()
@@ -228,15 +225,19 @@ func EnsureServerScript(cfg mcp.MCPServerConfig) {
 	}
 }
 
+// Logf 诊断日志（根 host.go 注入 writeAppLog）。
+// 2026-12-01 前这里读的是 mcp.Logf——跨包偷看别人的全局钩子，mcp 一改注入方式就断。
+var Logf func(level, format string, args ...any)
+
 func logSamplef(level, format string, args ...any) {
-	if mcp.Logf != nil {
-		mcp.Logf(level, format, args...)
+	if Logf != nil {
+		Logf(level, format, args...)
 	}
 }
 
 // MCPSamplesList 列出内置示例；只读，不释放脚本。
 func (s *Samples) MCPSamplesList() ([]MCPSampleInfo, error) {
-	cfg, err := mcp.ReadConfig()
+	cfg, err := mcp.ReadConfigAt(appdata.Root())
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +265,7 @@ func (s *Samples) MCPInstallSample(id string) (map[string]interface{}, error) {
 	if !ok {
 		return nil, errors.New("未知内置示例：" + id)
 	}
-	cfg, err := mcp.ReadConfig()
+	cfg, err := mcp.ReadConfigAt(appdata.Root())
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +310,7 @@ func (s *Samples) MCPInstallSample(id string) (map[string]interface{}, error) {
 	if cfg.Version == 0 {
 		cfg.Version = 1
 	}
-	if err := mcp.WriteConfig(cfg); err != nil {
+	if err := mcp.WriteConfigAt(appdata.Root(), cfg); err != nil {
 		return nil, err
 	}
 	note := "示例已释放并写入 MCP 配置。"

@@ -28,7 +28,7 @@ func newTestManager(t *testing.T) (*Manager, *[]string, *sync.Mutex) {
 		mu.Lock()
 		events = append(events, event)
 		mu.Unlock()
-	})
+	}, Deps{})
 	mgr.policy = mcpReconnectPolicy{Enabled: true, InitialDelayMs: 10, MaxDelayMs: 20, MaxAttempts: 3}
 	debugMgr = mgr
 	return mgr, &events, &mu

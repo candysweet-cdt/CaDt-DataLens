@@ -43,18 +43,13 @@ func init() {
 	// （见 storage specs 的 builtin-mcp-samples）。
 
 	desktopmcp.Embedded = desktopMcpFS
-	// 转发闭包而不是直接取函数值（2026-11-23 审查 M3）：同包 init 按文件名字典序执行，
-	// 本文件早于 host_wiring.go（后者才把 mcp.Logf 赋成 writeAppLog），直接 `= mcp.Logf`
-	// 会永久捕获 nil，自愈日志全部静默——恰是最需要诊断的场景。
-	desktopmcp.Logf = func(level, format string, args ...any) {
-		if mcp.Logf != nil {
-			mcp.Logf(level, format, args...)
-		}
-	}
+	// 内置示例自愈（prepareMCPServers）在 app_core.go 的 NewApp 里随 mcp.Client 注入。
+	// 直接指向 writeAppLog：它是函数而非可注入变量，不存在「赋值晚于取值」的问题
+	// （2026-11-23 那次是因为转发了 mcp.Logf 这个后赋值的包级变量才需要闭包）。
+	desktopmcp.Logf = writeAppLog
 	// 安装进度事件出口：与其它引擎一样走应用级广播（emitAppEvent 是变参签名，
 	// 这里收窄成单载荷）。
 	desktopmcp.Emit = func(event string, data any) { emitAppEvent(event, data) }
-	mcp.PrepareServer = prepareMCPServers
 }
 
 // MCPInstallSample 覆盖内嵌 *mcpsamples.Samples 的提升方法：释放脚本 + 写盘之后，把 mcp.json

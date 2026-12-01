@@ -26,14 +26,16 @@ func TestClientNotInitialized(t *testing.T) {
 	}
 }
 
-func TestClientInitAndInvalidArgs(t *testing.T) {
-	old := AppDataDir
+// newTestClient 构造指向临时配置目录的 Client（替代原先改包级 AppDataDir）。
+func newTestClient(t *testing.T) *Client {
+	t.Helper()
 	dir := t.TempDir()
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { AppDataDir = old })
+	return NewClient(Deps{ConfigDir: func() string { return dir }})
+}
 
-	var c Client
-	if err := InitClient(&c, func(string, any) {}); err != nil {
+func TestClientInitAndInvalidArgs(t *testing.T) {
+	c := newTestClient(t)
+	if err := InitClient(c, func(string, any) {}); err != nil {
 		t.Fatalf("空配置应正常初始化: %v", err)
 	}
 	if c.manager() == nil {
@@ -45,40 +47,35 @@ func TestClientInitAndInvalidArgs(t *testing.T) {
 	if err := c.MCPSetServerEnabled("missing", true); err == nil {
 		t.Fatal("不存在的服务器应报错")
 	}
-	CloseClient(&c)
+	CloseClient(c)
 }
 
 // 内置示例安装绕过 Client 直接写 mcp.json：ApplyConfigFromDisk 必须把盘上的新 server 挂进
 // 运行态并发 mcp-tools-changed，否则列表不刷新、要退出重进（用户实测）。
 func TestApplyConfigFromDiskPicksUpNewServer(t *testing.T) {
-	old := AppDataDir
-	dir := t.TempDir()
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { AppDataDir = old })
-
 	var mu sync.Mutex
 	var events []string
-	var c Client
-	if err := InitClient(&c, func(event string, _ any) {
+	c := newTestClient(t)
+	if err := InitClient(c, func(event string, _ any) {
 		mu.Lock()
 		events = append(events, event)
 		mu.Unlock()
 	}); err != nil {
 		t.Fatalf("初始化失败: %v", err)
 	}
-	defer CloseClient(&c)
+	defer CloseClient(c)
 
 	// 模拟 mcpsamples 直接写盘（不经过 MCPWriteConfig）。
 	cfg := MCPConfig{Version: mcpConfigVersion, MCPServers: map[string]MCPServerConfig{
 		"new_server": {Command: "cmd", EnabledTools: []string{"tool_a"}},
 	}}
-	if err := WriteConfig(cfg); err != nil {
+	if err := c.deps.writeConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
 	if len(c.MCPSnapshot().Servers) != 0 {
 		t.Fatal("应用前不应有 server")
 	}
-	if err := ApplyConfigFromDisk(&c); err != nil {
+	if err := ApplyConfigFromDisk(c); err != nil {
 		t.Fatalf("应用失败: %v", err)
 	}
 	snap := c.MCPSnapshot()

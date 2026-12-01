@@ -82,11 +82,13 @@ type rpcConn struct {
 	closeOnce sync.Once
 
 	onNotify func(*rpcMessage) // 通知分发（不进 pending 表）
+	deps     Deps              // 宿主依赖（当前只用到日志）
 }
 
-func newRPCConn(stdin io.Writer, onNotify func(*rpcMessage)) *rpcConn {
+func newRPCConn(stdin io.Writer, onNotify func(*rpcMessage), deps Deps) *rpcConn {
 	return &rpcConn{
 		stdin:    stdin,
+		deps:     deps,
 		pending:  map[int64]chan *rpcMessage{},
 		closed:   make(chan struct{}),
 		onNotify: onNotify,
@@ -103,7 +105,7 @@ func (c *rpcConn) serve(r io.Reader) error {
 	// 逐行记 WARN 会把真正的失败原因挤出日志（2026-11-17 实际事故：10 次重连刷了上百行）。
 	flushGarbage := func() {
 		if garbage > 1 {
-			logf("warn", "MCP stdout 连续丢弃 %d 行非 JSON（同类内容，首行见上一条）", garbage)
+			c.deps.logf("warn", "MCP stdout 连续丢弃 %d 行非 JSON（同类内容，首行见上一条）", garbage)
 		}
 		garbage = 0
 	}
@@ -119,7 +121,7 @@ func (c *rpcConn) serve(r io.Reader) error {
 			// stdout 是协议通道，污染它的是 server，我们防的是被拖死。
 			garbage++
 			if garbage == 1 {
-				logf("warn", "MCP stdout 丢弃非 JSON 行：%s", mcpLogPreview(line, 160))
+				c.deps.logf("warn", "MCP stdout 丢弃非 JSON 行：%s", mcpLogPreview(line, 160))
 			}
 			if garbage >= mcpMaxGarbageLines {
 				// 错误文本已带行数，交给上层记失败原因：清掉计数免得 defer 再写一条重复的。
@@ -185,7 +187,7 @@ func (c *rpcConn) respondError(id json.RawMessage, code int, message string) err
 	resp := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "error": map[string]any{"code": code, "message": message}}
 	if err := c.writeMsg(resp); err != nil {
 		// 尽力而为的礼节性响应：写失败（进程已死）不值得中断读循环。
-		logf("warn", "MCP 回写 -32601 失败：%v", err)
+		c.deps.logf("warn", "MCP 回写 -32601 失败：%v", err)
 	}
 	return nil
 }

@@ -32,10 +32,7 @@ envvars.AppDataDir
 gitinfo.OnMutateWorktree
 httpclient.AppDataDir
 httpclient.Logf
-mcp.AppDataDir
-mcp.ImageSaver
-mcp.Logf
-mcp.PrepareServer
+mcpsamples.Logf
 mcpsamples.Version
 notify.Logf
 notify.OnToastActivation

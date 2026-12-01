@@ -33,7 +33,6 @@ import (
 	"datalens/internal/envvars"
 	"datalens/internal/gitinfo"
 	"datalens/internal/httpclient"
-	"datalens/internal/mcp"
 	"datalens/internal/mcpsamples"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
@@ -81,9 +80,6 @@ var initProbes = []wiringProbe{
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
 	{"httpclient.AppDataDir", func() bool { return httpclient.AppDataDir != nil }},
 	{"httpclient.Logf", func() bool { return httpclient.Logf != nil }},
-	{"mcp.AppDataDir", func() bool { return mcp.AppDataDir != nil }},
-	{"mcp.Logf", func() bool { return mcp.Logf != nil }},
-	{"mcp.PrepareServer", func() bool { return mcp.PrepareServer != nil }},
 	{"mcpsamples.Version", func() bool { return mcpsamples.Version != "" }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
 	{"patch.AppDataDir", func() bool { return patch.AppDataDir != nil }},
@@ -110,7 +106,6 @@ var compositionProbes = []wiringProbe{
 var optionalProbes = []wiringProbe{
 	// mcp.ImageSaver：为空时 internal/mcp 用自带的 DefaultImageSaver
 	// （%TEMP%/CaDt-DataLens/mcp-images），图片照样落盘，只是位置不同。
-	{"mcp.ImageSaver", func() bool { return mcp.ImageSaver != nil }},
 }
 
 // startupProbes 是 wireEventHooks 阶段必须接上的事件出口。

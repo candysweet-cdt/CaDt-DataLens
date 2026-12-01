@@ -1,6 +1,8 @@
 package mcpsamples
 
 import (
+	"datalens/internal/appdata"
+
 	"bytes"
 	"os"
 	"path/filepath"
@@ -16,10 +18,7 @@ func init() {
 }
 
 func TestBuiltinMCPSamples(t *testing.T) {
-	appDir := t.TempDir()
-	oldAppDataDir := mcp.AppDataDir
-	mcp.AppDataDir = func() string { return appDir }
-	defer func() { mcp.AppDataDir = oldAppDataDir }()
+	overrideAppData(t)
 
 	app := &Samples{}
 	list, err := app.MCPSamplesList()
@@ -49,7 +48,7 @@ func TestBuiltinMCPSamples(t *testing.T) {
 	if _, err := os.Stat(scriptPath); err != nil {
 		t.Fatalf("脚本未释放：%v", err)
 	}
-	cfg, err := mcp.ReadConfig()
+	cfg, err := mcp.ReadConfigAt(appdata.Root())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +73,7 @@ func TestBuiltinMCPSamples(t *testing.T) {
 	if keys, _ := asr["envKeys"].([]string); len(keys) != 2 {
 		t.Fatalf("ASR 示例应登记两个环境变量键：%+v", asr["envKeys"])
 	}
-	cfg, err = mcp.ReadConfig()
+	cfg, err = mcp.ReadConfigAt(appdata.Root())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,14 +129,12 @@ func TestBuiltinSampleCommandsResolveOnCleanSystem(t *testing.T) {
 	}
 }
 
-// overrideAppData 把应用数据目录临时指到 temp（与 TestBuiltinMCPSamples 同款手法）。
+// overrideAppData 把应用数据目录临时指到 temp：改 %AppData% 环境变量，
+// appdata.Root() 自然落进临时目录（2026-12-01 起不再有 mcp.AppDataDir 可改）。
 func overrideAppData(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	old := mcp.AppDataDir
-	mcp.AppDataDir = func() string { return dir }
-	t.Cleanup(func() { mcp.AppDataDir = old })
-	return dir
+	t.Setenv("AppData", t.TempDir())
+	return appdata.Root()
 }
 
 // 设置 → 存储清理会把 builtin-mcp-samples 当缓存删掉，而 mcp.json 里留着绝对路径。
@@ -191,7 +188,7 @@ func TestMCPInstallSampleRepairsWhenScriptMissing(t *testing.T) {
 	if _, err := app.MCPInstallSample("tts_sapi"); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := mcp.ReadConfig()
+	cfg, err := mcp.ReadConfigAt(appdata.Root())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +209,7 @@ func TestMCPInstallSampleRepairsWhenScriptMissing(t *testing.T) {
 		t.Fatalf("脚本未补回：%v", err)
 	}
 	// 用户改过的授权不能被覆盖
-	after, err := mcp.ReadConfig()
+	after, err := mcp.ReadConfigAt(appdata.Root())
 	if err != nil {
 		t.Fatal(err)
 	}

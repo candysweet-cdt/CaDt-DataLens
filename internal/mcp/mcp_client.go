@@ -60,6 +60,7 @@ type mcpStatus struct {
 }
 
 type mcpClient struct {
+	deps Deps
 	name string // 本地配置键，namespace 的唯一来源
 	cfg  MCPServerConfig
 
@@ -85,13 +86,11 @@ type mcpClient struct {
 	instructions string                // server 说明书：只展示给用户看，不注入系统提示
 }
 
-func newMCPClient(name string, cfg MCPServerConfig) *mcpClient {
+func newMCPClient(name string, cfg MCPServerConfig, deps Deps) *mcpClient {
 	// 三个 spawn 点（连接、设置页测试连接、面板列工具）都经这里，自愈钩子放这一处，
 	// 免得漏掉某条路径后「测试连接成功、实际启动失败」。
-	if PrepareServer != nil {
-		PrepareServer(cfg)
-	}
-	return &mcpClient{name: name, cfg: cfg, waitDone: make(chan struct{})}
+	deps.prepareServer(cfg)
+	return &mcpClient{name: name, cfg: cfg, deps: deps, waitDone: make(chan struct{})}
 }
 
 // connect 启动子进程并完成握手与工具清单拉取（启动预算内一并完成）。
@@ -128,15 +127,15 @@ func (c *mcpClient) connect(ctx context.Context) error {
 	c.stdin = stdin
 	c.stderrLog = &mcpRingBuffer{limit: mcpStderrRingMax}
 	if closeJob, jobErr := mcpAttachJob(cmd); jobErr != nil {
-		logf("warn", "MCP %s Job Object 附加失败（taskkill 兜底仍在）：%v", c.name, jobErr)
+		c.deps.logf("warn", "MCP %s Job Object 附加失败（taskkill 兜底仍在）：%v", c.name, jobErr)
 	} else {
 		c.jobClose = closeJob
 	}
 
-	c.conn = newRPCConn(stdin, c.onNotification)
+	c.conn = newRPCConn(stdin, c.onNotification, c.deps)
 	go func() {
 		if err := c.conn.serve(stdout); err != nil {
-			logf("warn", "MCP %s 连接读取结束：%v", c.name, err)
+			c.deps.logf("warn", "MCP %s 连接读取结束：%v", c.name, err)
 		}
 		if !c.closing.Load() && c.onLost != nil {
 			c.onLost("stdout 读取结束（server 可能已退出）")
@@ -163,7 +162,7 @@ func (c *mcpClient) connect(ctx context.Context) error {
 		"capabilities":    map[string]any{}, // 不声明 sampling/roots/elicitation，server 就不会发反向请求
 		"clientInfo": map[string]any{
 			"name":    mcpClientName,
-			"version": strings.TrimPrefix(Version, "v"),
+			"version": strings.TrimPrefix(c.deps.Version, "v"),
 		},
 	}
 	raw, err := c.conn.call(hsCtx, "initialize", initParams)
@@ -207,7 +206,7 @@ func (c *mcpClient) listTools(ctx context.Context) (map[string]RemoteTool, error
 	cursor := ""
 	for page := 0; ; page++ {
 		if page >= mcpMaxListPages {
-			logf("warn", "MCP %s tools/list 超过 %d 页，按截断处理", c.name, mcpMaxListPages)
+			c.deps.logf("warn", "MCP %s tools/list 超过 %d 页，按截断处理", c.name, mcpMaxListPages)
 			break
 		}
 		params := map[string]any{}
@@ -253,19 +252,15 @@ type CallResult struct {
 	IsError bool   `json:"isError"`
 }
 
-// ImageSaver 由宿主覆盖（可选）：把 MCP 工具返回的图片字节写到磁盘并返回绝对路径。
-// 为 nil 时用 DefaultImageSaver（mcp_image.go）。测试与特殊部署可替换。
-var ImageSaver func(mime string, data []byte) (string, error)
-
 // formatImageContent 把一条 image content 转成给模型看的文本。
 // 抽成函数是为了能测三态：落地成功 / saver 报错 / 无内容。
-func formatImageContent(mime, dataBase64 string) string {
+func (c *mcpClient) formatImageContent(mime, dataBase64 string) string {
 	if dataBase64 == "" {
 		return fmt.Sprintf("[image: %s，内容为空]", mime)
 	}
 	raw, err := base64.StdEncoding.DecodeString(dataBase64)
 	if err == nil {
-		if path, saveErr := imageSaver()(mime, raw); saveErr == nil && path != "" {
+		if path, saveErr := c.deps.imageSaver()(mime, raw); saveErr == nil && path != "" {
 			return fmt.Sprintf("[image 已保存：%s（用 read_image 查看这张图；%s，%d KB）]", path, mime, len(raw)/1024)
 		}
 	}
@@ -306,7 +301,7 @@ func (c *mcpClient) CallTool(ctx context.Context, rawName string, args json.RawM
 		case "", "text":
 			b.WriteString(item.Text)
 		case "image":
-			b.WriteString(formatImageContent(item.MimeType, item.Data))
+			b.WriteString(c.formatImageContent(item.MimeType, item.Data))
 		case "audio":
 			b.WriteString(fmt.Sprintf("[audio: %s，base64 %d 字符]", item.MimeType, len(item.Data)))
 		default:
@@ -428,13 +423,13 @@ type ProbeResult struct {
 // mcpProbeServer 探测（设置页「测试连接」用）：总预算 10s，独立临时进程，只读——
 // 不注册工具、不预留 namespace、绝不触碰活动实例。失败分阶段，用户能区分
 // 「连不上」和「连上了但列不出工具」。
-func ProbeServer(ctx context.Context, name string, cfg MCPServerConfig) ProbeResult {
+func ProbeServer(ctx context.Context, name string, cfg MCPServerConfig, deps Deps) ProbeResult {
 	const budget = 10 * time.Second
 	startedAt := time.Now()
 	probeCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	client := newMCPClient(name, cfg)
+	client := newMCPClient(name, cfg, deps)
 	res := ProbeResult{}
 	finish := func(stage, errText string) ProbeResult {
 		cr := client.close()

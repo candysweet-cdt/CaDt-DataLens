@@ -8,13 +8,17 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"datalens/internal/mcp"
 )
 
+// 2026-12-01 起自愈钩子不再是包级变量，而是 mcp.Deps.PrepareServer（NewApp 构造时注入）。
+// 守卫改成源码接线检查：漏了本文件就红，而不是等脚本被清理后服务器永久起不来。
 func TestMCPSampleHealHookWired(t *testing.T) {
-	if mcp.PrepareServer == nil {
-		t.Fatal("mcp.PrepareServer 未接线：内置示例脚本被存储清理删掉后无法自愈")
+	src, err := os.ReadFile("app_core.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "PrepareServer: prepareMCPServers") {
+		t.Fatal("mcp.Deps.PrepareServer 未接线：内置示例脚本被存储清理删掉后无法自愈")
 	}
 }
 

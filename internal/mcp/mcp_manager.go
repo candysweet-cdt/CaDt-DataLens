@@ -12,27 +12,7 @@ import (
 	"time"
 )
 
-// 宿主注入：诊断日志与 appdata 目录由 main 包 init 注入（mcp_app.go）；
-// 未注入（测试 / 独立使用）时日志静默、配置路径为空。
-var (
-	Logf       func(level, format string, args ...any)
-	AppDataDir func() string
-	Version    string
-	// PrepareServer 在每代连接真正 spawn 前调用（main 包注入 mcpsamples 的自愈实现）：
-	// 内置示例脚本被「设置 → 存储清理」当缓存删掉、或版本升级换了释放目录时，
-	// 已注册的服务器会永久初始化失败（还带十次重连与刷屏日志），这里按配置里的原路径补回。
-	// 只读 cfg，不改配置；实现失败必须静默放过，让服务器自己报真实错误。
-	PrepareServer func(cfg MCPServerConfig)
-)
-
 // ===== 重连策略与条目状态 =====
-// logf 宿主日志钩子的 nil 安全包装。
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
-	}
-}
-
 const (
 	mcpReconnectInitialDelayMs = 500
 	mcpReconnectMaxDelayMs     = 30000
@@ -104,6 +84,7 @@ type mcpRoute struct {
 // mcpManager 多 server 编排。mu 保护 servers 表 / registry / routes；connect 等慢操作不持锁，
 // 完成后回到锁内做 eligible 检查（entry 未被丢弃且客户端代仍是自己）再发布。
 type Manager struct {
+	deps    Deps
 	mu      sync.Mutex
 	enabled bool
 	servers map[string]*mcpServerEntry
@@ -115,8 +96,9 @@ type Manager struct {
 	now    func() time.Time
 }
 
-func NewManager(emit func(event string, payload any)) *Manager {
+func NewManager(emit func(event string, payload any), deps Deps) *Manager {
 	return &Manager{
+		deps:    deps,
 		enabled: true,
 		servers: map[string]*mcpServerEntry{},
 		routes:  map[string]mcpRoute{},
@@ -186,7 +168,7 @@ func (m *Manager) ApplyConfig(cfg MCPConfig) {
 		}
 		if err := ValidateServer(name, newCfg); err != nil {
 			// 读盘是宽松的（写盘才强校验）：手改出的坏条目不建运行态，记日志供诊断
-			logf("warn", "MCP 配置条目 %q 不合法，跳过：%v", name, err)
+			m.deps.logf("warn", "MCP 配置条目 %q 不合法，跳过：%v", name, err)
 			continue
 		}
 		m.newEntryLocked(name, newCfg)
@@ -296,7 +278,7 @@ func (m *Manager) connectGeneration(name string) {
 	m.emitStatusLocked()
 	m.mu.Unlock()
 
-	client := newMCPClient(name, cfg)
+	client := newMCPClient(name, cfg, m.deps)
 	client.onToolsChanged = func() { m.queueResync(name) }
 	client.onLost = func(reason string) { m.onLost(name, client, reason) }
 	err := client.connect(context.Background())
@@ -334,14 +316,14 @@ func (m *Manager) rebuildGenerationLocked(entry *mcpServerEntry, tools map[strin
 	defs, stale, err := mcpBuildToolSet(entry.name, tools, entry.cfg.EnabledTools)
 	if err != nil {
 		// hash 碰撞等构建失败：整代回滚，该 server 零工具
-		logf("error", "MCP %s 工具世代构建失败：%v", entry.name, err)
+		m.deps.logf("error", "MCP %s 工具世代构建失败：%v", entry.name, err)
 		entry.registry = nil
 		entry.staleTools = nil
 	} else {
 		entry.registry = defs
 		entry.staleTools = stale
 		if len(stale) > 0 {
-			logf("warn", "MCP %s 勾选的工具已不存在（对账提示）：%v", entry.name, stale)
+			m.deps.logf("warn", "MCP %s 勾选的工具已不存在（对账提示）：%v", entry.name, stale)
 		}
 	}
 	entry.setStatusLocked(func(s *mcpStatus) {
@@ -419,7 +401,7 @@ func (m *Manager) resyncEntry(name string) {
 		return // 世代已换代：这批结果无权发布（eligible 检查）
 	}
 	if err != nil {
-		logf("warn", "MCP %s tools/list_changed 重同步失败，保留上一代：%v", name, err)
+		m.deps.logf("warn", "MCP %s tools/list_changed 重同步失败，保留上一代：%v", name, err)
 		m.mu.Unlock()
 		return
 	}
@@ -460,7 +442,7 @@ func (m *Manager) onLost(name string, client *mcpClient, reason string) {
 		})
 		m.emitStatusLocked()
 		m.mu.Unlock()
-		logf("error", "MCP %s 关闭未确认，阻止重连与替换（需重启应用）：%s", name, cr.CleanupError)
+		m.deps.logf("error", "MCP %s 关闭未确认，阻止重连与替换（需重启应用）：%s", name, cr.CleanupError)
 		return
 	}
 	m.scheduleReconnectLocked(entry, reason)
@@ -496,7 +478,7 @@ func (m *Manager) scheduleReconnectLocked(entry *mcpServerEntry, errText string)
 			s.Attempt = entry.failedAttempts - 1
 			s.LastError = errText
 		})
-		logf("error", "MCP %s 连续 %d 次失败，放弃重连：%s", entry.name, m.policy.MaxAttempts, errText)
+		m.deps.logf("error", "MCP %s 连续 %d 次失败，放弃重连：%s", entry.name, m.policy.MaxAttempts, errText)
 		return
 	}
 	delay := m.policy.delayFor(entry.failedAttempts)
@@ -537,7 +519,7 @@ func (m *Manager) stopEntry(entry *mcpServerEntry) {
 		return
 	}
 	if cr := client.close(); !cr.CloseConfirmed {
-		logf("error", "MCP %s 停止时关闭未确认：%s", entry.name, cr.CleanupError)
+		m.deps.logf("error", "MCP %s 停止时关闭未确认：%s", entry.name, cr.CleanupError)
 	}
 }
 
@@ -673,7 +655,7 @@ func (m *Manager) RawToolsForPanel(name string) ([]RemoteTool, error) {
 	if err := ValidateServer(name, cfg); err != nil {
 		return nil, err
 	}
-	tmp := newMCPClient(name, cfg)
+	tmp := newMCPClient(name, cfg, m.deps)
 	if err := tmp.connect(context.Background()); err != nil {
 		tmp.close()
 		return nil, err
@@ -772,7 +754,7 @@ func (m *Manager) emitStatusLocked() {
 
 // loadInitialConfig 启动时读盘建表（不自动启动进程——惰性，首次需要工具清单才起）。
 func (m *Manager) LoadInitialConfig() error {
-	cfg, err := ReadConfig()
+	cfg, err := m.deps.readConfig()
 	if err != nil {
 		return err
 	}

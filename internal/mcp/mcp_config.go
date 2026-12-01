@@ -67,13 +67,6 @@ func mcpConfigEnabled(cfg MCPConfig) bool {
 	return cfg.Enabled == nil || *cfg.Enabled
 }
 
-func ConfigFilePath() string {
-	if AppDataDir == nil {
-		return ""
-	}
-	return ConfigFilePathAt(AppDataDir())
-}
-
 func ConfigFilePathAt(configDir string) string {
 	if configDir == "" {
 		return ""
@@ -107,10 +100,10 @@ func (s MCPServerConfig) closeTimeout() time.Duration {
 	return mcpDefaultCloseTimeoutMs * time.Millisecond
 }
 
-// readMCPConfig 读取 mcp.json。不存在返回空配置不报错；损坏/超限返回错误让设置页展示，
+// ReadConfigAt 读取指定应用数据根下的 mcp.json（不持有 Client 的引擎用它）。不存在返回空配置不报错；损坏/超限返回错误让设置页展示，
 // 绝不自动重写成空配置。
-func ReadConfig() (MCPConfig, error) {
-	return readMCPConfigAt(ConfigFilePath())
+func ReadConfigAt(root string) (MCPConfig, error) {
+	return readMCPConfigAt(ConfigFilePathAt(root))
 }
 
 func readMCPConfigAt(path string) (MCPConfig, error) {
@@ -144,10 +137,10 @@ func readMCPConfigAt(path string) (MCPConfig, error) {
 	return cfg, nil
 }
 
-// writeMCPConfig 写入 mcp.json。写入期校验：坏条目当场拒绝落盘，用户改配置的当下就知道错在哪，
+// WriteConfigAt 写入指定应用数据根下的 mcp.json。写入期校验：坏条目当场拒绝落盘，用户改配置的当下就知道错在哪，
 // 而不是下次开 AI 面板看到一句「启动失败」。
-func WriteConfig(cfg MCPConfig) error {
-	return writeMCPConfigAt(ConfigFilePath(), cfg)
+func WriteConfigAt(root string, cfg MCPConfig) error {
+	return writeMCPConfigAt(ConfigFilePathAt(root), cfg)
 }
 
 func writeMCPConfigAt(path string, cfg MCPConfig) error {

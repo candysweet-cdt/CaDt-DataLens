@@ -28,7 +28,7 @@ type rpcTestPeer struct {
 func newRPCConnForTest(onNotify func(*rpcMessage)) (*rpcTestPeer, func()) {
 	fromServerR, fromServerW := io.Pipe()
 	requestsR, requestsW := io.Pipe()
-	conn := newRPCConn(requestsW, onNotify)
+	conn := newRPCConn(requestsW, onNotify, Deps{})
 	serveErr := make(chan error, 1)
 	go func() {
 		err := conn.serve(fromServerR)
@@ -307,14 +307,13 @@ func TestRPCConnGarbageFlood(t *testing.T) {
 // 逐行 WARN 会把真正的失败原因挤出日志（2026-11-17 实际事故）。
 func TestRPCConnGarbageLoggedOncePerRun(t *testing.T) {
 	var mu sync.Mutex
+	// 日志走 Deps 注入，不再改包级变量，也不需要 defer 恢复。
 	var logs []string
-	old := Logf
-	Logf = func(level, format string, args ...any) {
+	deps := Deps{Logf: func(level, format string, args ...any) {
 		mu.Lock()
 		defer mu.Unlock()
 		logs = append(logs, level+" "+fmt.Sprintf(format, args...))
-	}
-	defer func() { Logf = old }()
+	}}
 
 	payload := strings.Join([]string{
 		"Windows PowerShell 5.1",
@@ -325,7 +324,7 @@ func TestRPCConnGarbageLoggedOncePerRun(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/b"}`,
 	}, "\n") + "\n"
 
-	if err := newRPCConn(io.Discard, nil).serve(strings.NewReader(payload)); err != nil {
+	if err := newRPCConn(io.Discard, nil, deps).serve(strings.NewReader(payload)); err != nil {
 		t.Fatalf("垃圾行应被容忍：%v", err)
 	}
 

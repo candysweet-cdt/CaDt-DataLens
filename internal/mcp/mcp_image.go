@@ -18,6 +18,7 @@ import (
 // 落点 %TEMP%/CaDt-DataLens/mcp-images：
 //   - 不写应用数据目录（那里 AI 一律不可读，写了也看不见）；
 //   - 不写工作区（MCP 是应用级，多窗口工作区不同；临时截图不该污染仓库）。
+//
 // 文件名带时间戳 + 随机串，同一次会话多次截图不会互相覆盖。
 func DefaultImageSaver(mime string, data []byte) (string, error) {
 	if len(data) == 0 {
@@ -46,14 +47,6 @@ func DefaultImageSaver(mime string, data []byte) (string, error) {
 		return "", err
 	}
 	return path, nil
-}
-
-// imageSaver 取当前生效的 saver：宿主注入优先（测试 / 特殊部署），否则用默认实现。
-func imageSaver() func(string, []byte) (string, error) {
-	if ImageSaver != nil {
-		return ImageSaver
-	}
-	return DefaultImageSaver
 }
 
 var _ = fmt.Sprintf // 保持与 mcp_client.go 同包导入风格（fmt 在那边已用）

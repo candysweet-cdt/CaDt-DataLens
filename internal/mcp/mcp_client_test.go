@@ -35,7 +35,7 @@ func mcpTestServerConfig(t *testing.T, mode string, mutate func(*MCPServerConfig
 
 func mcpConnectForTest(t *testing.T, mode string, mutate func(*MCPServerConfig)) *mcpClient {
 	t.Helper()
-	client := newMCPClient("test-server", mcpTestServerConfig(t, mode, mutate))
+	client := newMCPClient("test-server", mcpTestServerConfig(t, mode, mutate), Deps{})
 	if err := client.connect(context.Background()); err != nil {
 		t.Fatalf("connect 失败：%v", err)
 	}
@@ -93,7 +93,7 @@ func TestMCPClientPagedTools(t *testing.T) {
 }
 
 func TestMCPClientDuplicateToolsRejected(t *testing.T) {
-	client := newMCPClient("test-server", mcpTestServerConfig(t, "duplicate", nil))
+	client := newMCPClient("test-server", mcpTestServerConfig(t, "duplicate", nil), Deps{})
 	err := client.connect(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "重复列出工具") {
 		t.Fatalf("重复工具名应判整个列表无效，实际：%v", err)
@@ -136,7 +136,7 @@ func TestMCPClientBannerTolerated(t *testing.T) {
 }
 
 func TestMCPClientGarbageFloodFails(t *testing.T) {
-	client := newMCPClient("test-server", mcpTestServerConfig(t, "garbage", nil))
+	client := newMCPClient("test-server", mcpTestServerConfig(t, "garbage", nil), Deps{})
 	err := client.connect(context.Background())
 	if err == nil {
 		client.close()
@@ -146,7 +146,7 @@ func TestMCPClientGarbageFloodFails(t *testing.T) {
 }
 
 func TestMCPClientCrashOnInitialize(t *testing.T) {
-	client := newMCPClient("test-server", mcpTestServerConfig(t, "crash", nil))
+	client := newMCPClient("test-server", mcpTestServerConfig(t, "crash", nil), Deps{})
 	err := client.connect(context.Background())
 	if err == nil {
 		client.close()
@@ -161,7 +161,7 @@ func TestMCPClientCrashOnInitialize(t *testing.T) {
 func TestMCPClientSlowStartupTimesOut(t *testing.T) {
 	client := newMCPClient("test-server", mcpTestServerConfig(t, "slow", func(c *MCPServerConfig) {
 		c.StartupTimeoutMs = 100 // fake server 延迟 300ms
-	}))
+	}), Deps{})
 	err := client.connect(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "initialize") {
 		t.Fatalf("启动超时应报 initialize 失败，实际：%v", err)
@@ -199,7 +199,7 @@ func TestMCPClientCloseTwice(t *testing.T) {
 }
 
 func TestMCPProbeServer(t *testing.T) {
-	res := ProbeServer(context.Background(), "probe-server", mcpTestServerConfig(t, "ok", nil))
+	res := ProbeServer(context.Background(), "probe-server", mcpTestServerConfig(t, "ok", nil), Deps{})
 	if res.Error != "" {
 		t.Fatalf("探测不应失败：%s", res.Error)
 	}
@@ -220,7 +220,7 @@ func TestMCPProbeServer(t *testing.T) {
 func TestMCPProbeServerConnectFailure(t *testing.T) {
 	res := ProbeServer(context.Background(), "probe-server", MCPServerConfig{
 		Command: "definitely-not-exists-xyz.exe",
-	})
+	}, Deps{})
 	if res.Stage != "connect" {
 		t.Fatalf("失败应标注 connect 阶段，实际：%s", res.Stage)
 	}

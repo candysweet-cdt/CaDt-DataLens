@@ -44,6 +44,7 @@ import (
 	"datalens/internal/gitinfo"
 	"datalens/internal/httpclient"
 	"datalens/internal/mcp"
+	"datalens/internal/mcpsamples"
 	"datalens/internal/memo"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
@@ -183,11 +184,9 @@ func init() {
 	// 装配在 NewApp：存储实例、归属窗口与派生索引标脏钩子都随 Deps 走。
 
 	// ---- MCP 客户端（internal/mcp）----
-	// 日志、appdata 目录与版本都来自 main 包；图片落地不需要注入——internal/mcp
-	// 自带 DefaultImageSaver（%TEMP%/CaDt-DataLens/mcp-images）。
-	mcp.Logf = writeAppLog
-	mcp.AppDataDir = appDataRoot
-	mcp.Version = appVersion
+	// 装配在 NewApp：配置目录 / 日志 / 版本 / 自愈钩子都随 mcp.Deps 注入。
+	// 图片落地不注入——internal/mcp 自带 DefaultImageSaver（%TEMP%/CaDt-DataLens/mcp-images）。
+	mcpsamples.Logf = writeAppLog
 
 	// ---- 快捷便签 / 会话搜索索引 / 操作留痕 / 使用统计 ----
 	// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），
@@ -328,7 +327,7 @@ func (a *App) storageLocation(name string) string {
 	case storage.LocAIConfig:
 		return aiconfig.Path()
 	case storage.LocMCPConfig:
-		return mcp.ConfigFilePath()
+		return mcp.ConfigFilePathAt(appDataRoot())
 	case storage.LocEnvVars:
 		return envvars.Path()
 	}

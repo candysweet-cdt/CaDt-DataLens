@@ -108,9 +108,6 @@ func rootDir() string {
 	if testRootOverride != "" {
 		return testRootOverride
 	}
-	if path := mcp.ConfigFilePath(); path != "" {
-		return filepath.Dir(path)
-	}
 	return appdata.Root()
 }
 

@@ -53,8 +53,8 @@ func TestMCPNameIdentitiesDoNotCollapse(t *testing.T) {
 }
 
 func TestMCPNameTruncationKeepsHash(t *testing.T) {
-	server := strings.Repeat("s", 32)   // server 段上限
-	raw := strings.Repeat("r", 120)     // 超长原始名
+	server := strings.Repeat("s", 32) // server 段上限
+	raw := strings.Repeat("r", 120)   // 超长原始名
 	got := mcpPublicToolName(server, raw)
 	if len(got) != mcpPublicNameMax {
 		t.Fatalf("截断后应恰为 64 字符：%d", len(got))

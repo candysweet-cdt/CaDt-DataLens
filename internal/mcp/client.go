@@ -12,9 +12,14 @@ import (
 )
 
 type Client struct {
-	mu  sync.Mutex
-	mgr *Manager
+	mu   sync.Mutex
+	mgr  *Manager
+	deps Deps
 }
+
+// NewClient 构造 MCP 宿主服务。依赖随实例走（2026-12-01 deps 契约）：
+// 同一个进程里想开两个独立的管理器（测试、诊断）不再共用一份全局配置路径与日志。
+func NewClient(deps Deps) *Client { return &Client{deps: deps} }
 
 func (c *Client) manager() *Manager {
 	c.mu.Lock()
@@ -26,7 +31,7 @@ func (c *Client) manager() *Manager {
 func InitClient(c *Client, emit func(event string, payload any)) error {
 	c.mu.Lock()
 	if c.mgr == nil {
-		c.mgr = NewManager(emit)
+		c.mgr = NewManager(emit, c.deps)
 	}
 	mgr := c.mgr
 	c.mu.Unlock()
@@ -41,7 +46,7 @@ func CloseClient(c *Client) {
 }
 
 func (c *Client) MCPGetConfig() (MCPConfig, error) {
-	return ReadConfig()
+	return c.deps.readConfig()
 }
 
 // ApplyConfigFromDisk 让运行态按 mcp.json 现状重建。给「绕过本 Client 直接写盘」的路径补应用：
@@ -49,7 +54,7 @@ func (c *Client) MCPGetConfig() (MCPConfig, error) {
 // 不进 m.servers，MCPSnapshot 的惰性启动看不到它、也不会发 mcp-tools-changed——表现就是
 // 「装好了列表没刷新，退出重进才出现」。包级函数而非 Client 方法：不新增 Wails 绑定面。
 func ApplyConfigFromDisk(c *Client) error {
-	cfg, err := ReadConfig()
+	cfg, err := c.deps.readConfig()
 	if err != nil {
 		return err
 	}
@@ -67,7 +72,7 @@ func (c *Client) MCPWriteConfig(cfg MCPConfig) error {
 			return err
 		}
 	}
-	if err := WriteConfig(cfg); err != nil {
+	if err := c.deps.writeConfig(cfg); err != nil {
 		return err
 	}
 	if mgr := c.manager(); mgr != nil {
@@ -113,7 +118,7 @@ func (c *Client) MCPListServerTools(name string) ([]RemoteTool, error) {
 
 // MCPProbeServer 探测：设置页「测试连接」。独立临时进程，只读，总预算 10s。
 func (c *Client) MCPProbeServer(name string, cfg MCPServerConfig) (ProbeResult, error) {
-	return ProbeServer(context.Background(), name, cfg), nil
+	return ProbeServer(context.Background(), name, cfg, c.deps), nil
 }
 
 func (c *Client) MCPRestartServer(name string) error {
@@ -126,7 +131,7 @@ func (c *Client) MCPRestartServer(name string) error {
 
 // MCPSetServerEnabled 列表行快捷启停开关：读盘 → 翻转 → 校验落盘 → 应用。
 func (c *Client) MCPSetServerEnabled(name string, enabled bool) error {
-	cfg, err := ReadConfig()
+	cfg, err := c.deps.readConfig()
 	if err != nil {
 		return err
 	}
@@ -136,7 +141,7 @@ func (c *Client) MCPSetServerEnabled(name string, enabled bool) error {
 	}
 	s.Enabled = &enabled
 	cfg.MCPServers[name] = s
-	if err := WriteConfig(cfg); err != nil {
+	if err := c.deps.writeConfig(cfg); err != nil {
 		return err
 	}
 	if mgr := c.manager(); mgr != nil {
