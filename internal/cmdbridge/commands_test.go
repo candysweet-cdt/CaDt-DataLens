@@ -87,7 +87,21 @@ func TestCommandJobBufferDropHead(t *testing.T) {
 }
 
 func TestFinishCommandJobEviction(t *testing.T) {
-	base := time.Now()
+	// commandJobs 是包级全局表：其它用例留下的真实作业（endedAt=现在）会参与
+	// finishCommandJob 的「淘汰最旧」排序，把本用例的夹具挤掉；反过来夹具若用
+	// 未来时间，又会挤掉后续真实作业、让它们查状态拿到 notfound（`-count>1` 必现）。
+	// 所以这里先保存并清空全局表，结束时原样恢复——不依赖其它用例的残留状态。
+	commandJobsMu.Lock()
+	saved := commandJobs
+	commandJobs = map[string]*commandJob{}
+	commandJobsMu.Unlock()
+	t.Cleanup(func() {
+		commandJobsMu.Lock()
+		commandJobs = saved
+		commandJobsMu.Unlock()
+	})
+
+	base := time.Now().Add(-time.Duration(aiJobMaxFinished+2) * time.Minute)
 	ids := make([]string, 0, aiJobMaxFinished+2)
 	for i := 0; i < aiJobMaxFinished+2; i++ {
 		id := "bg-evict-" + string(rune('a'+i))
