@@ -173,6 +173,7 @@ import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';import
 import {createTimerToolHandlers, createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
 import {createSessionLease} from './session/ai-session-lease.ts';
 import {createSessionRegistry} from './session/ai-session-registry.ts';
+import {planRemember} from './approval/index.ts';
 import {createBrowserHost} from './tools/ai-browser-host.ts';
 import {createExternalToolExec} from './tools/ai-external-tool-exec.ts';
 import {patchErrorParts} from './security/ai-patch-error.ts';
@@ -8083,6 +8084,24 @@ async function requestApproval(session, toolMessage, info) {
         });
     }
 
+    // 审批「记住」的执行端：**策略在 ai/approval（纯函数，可穷举测试）**，这里只落地。
+    // 当前只接命令类审批，因此只处理 command 目标；其余 target 随各自 kind 接入时再补——
+    // 先写永远不会走到的分支，等于给将来埋一份没人验证过的死代码。
+    function applyRememberActions(session, actions) {
+        for (const action of actions) {
+            if (action.target !== 'command') continue;
+            if (action.scope === 'session') {
+                addCommandApprovalRule(session, action.mode === 'family'
+                    ? {mode: 'family', signature: action.signature, cwd: action.cwd}
+                    : {mode: 'exact', command: action.command, cwd: action.cwd});
+            } else {
+                addProjectRule('command', 'allow', action.signature).then((added) => {
+                    if (added) flash('已加入项目权限规则：' + action.signature);
+                }).catch((e) => flash('项目权限规则保存失败：' + ((e && e.message) || e), true));
+            }
+        }
+    }
+
     function decideApproval(toolMessage, approved, remember, extra) {
         if (!toolMessage) return;
         const key = toolMessage.toolCallId;
@@ -8098,39 +8117,20 @@ async function requestApproval(session, toolMessage, info) {
         approval.actor = 'user';
         approval.remember = typeof remember === 'string' ? remember : '';
         if (approval.kind === 'command') {
-            approval.remember = '';
-            const wants = remember && typeof remember === 'object' ? remember : null;
-            // 危险命令只执行这一次：不落任何长期放行规则，项目规则也压不过它。
-            if (approved && !approval.singleUse && !approval.danger && wants) {
-                const family = commandFamilySignature(approval.command);
-                if (family && wants.family) {
-                    addCommandApprovalRule(entry.session, {
-                        mode: 'family',
-                        signature: family.signature,
-                        cwd: approval.cwd,
-                    });
-                    approval.remember = 'family';
-                } else if (wants.exact) {
-                    addCommandApprovalRule(entry.session, {
-                        mode: 'exact',
-                        command: approval.command,
-                        cwd: approval.cwd,
-                    });
-                    approval.remember = 'session';
-                }
-                if (family && wants.projectFamily && entry.session) {
-                    addProjectRule('command', 'allow', family.signature + ':*').then((added) => {
-                        if (added) flash('已加入项目权限规则：' + family.signature + ':*');
-                    }).catch((e) => flash('项目权限规则保存失败：' + ((e && e.message) || e), true));
-                }
-            } else if (approved && !approval.singleUse && !approval.danger && remember === 'session') {
-                addCommandApprovalRule(entry.session, {
-                    mode: 'exact',
-                    command: approval.command,
-                    cwd: approval.cwd,
-                });
-                approval.remember = 'session';
-            }
+            // 记住策略交给 ai/approval（纯函数，可穷举）：危险命令不落长期授权、
+            // family/exact 互斥、项目级独立判断，这些规则现在有 26 条测试守着。
+            const commandPlan = planRemember({
+                kind: 'command',
+                approved: !!approved,
+                remember,
+                singleUse: !!approval.singleUse,
+                dangerous: !!approval.danger,
+                command: approval.command || '',
+                cwd: approval.cwd || '',
+                hasSession: !!entry.session,
+            });
+            approval.remember = commandPlan.remember;
+            applyRememberActions(entry.session, commandPlan.actions);
         } else if (approval.kind === 'read') {
             // 读授权的「记住」：目录粒度（rootDir），进已批准读根而不是 approvedPaths（写路径）。
             if (approved && approval.rootDir) {

@@ -56,8 +56,13 @@ test('「记住」链路：卡片画勾选框、规格透传字段、decideAppro
     assert.ok(card.includes("'data-ai-action-remember': 'session'"));
     assert.ok(panel.includes('rememberLabel: spec.rememberLabel,'), 'requestActionApproval 必须把 rememberLabel 带进 approval');
     assert.ok(panel.includes('rememberPayload: spec.rememberPayload,'));
-    assert.ok(panel.includes("approval.actionName === 'browser_act'"), 'decideApproval 必须有 browser_act 记住分支');
-    assert.ok(panel.includes('entry.session.browserActAllowOrigins'), '记住结果写进会话站点集合');
+    // 记住策略已迁到 ai/approval（2026-12）：断言「面板把决定权交给它」，
+    // 分支细节由 test/ai/approval/remember-plan.test.mjs 逐条覆盖（含 browser_act）。
+    assert.ok(panel.includes('planRemember({'), 'decideApproval 必须经 ai/approval 计算记住策略');
+    assert.ok(src('ai/approval/remember-plan.ts').includes("actionName === 'browser_act'"),
+        'browser_act 的记住必须在策略层处理');
+    assert.ok(panel.includes("action.target === 'browserOrigin'") || panel.includes('session.browserActAllowOrigins'),
+        '记住结果写回宿主的会话站点集合');
 });
 
 test('会话字段两处登记：normalizeSession 与 buildSessionMeta', () => {
