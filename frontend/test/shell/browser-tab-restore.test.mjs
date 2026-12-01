@@ -289,7 +289,7 @@ test('PERSONAL_BROWSER_ID 两处定义同值（防改一处漏一处）', () => 
 // ---- 接线护栏（源码断言，参照 session-restore.test.mjs）----
 
 test('接线：main.js 注入 getter、browser-nav 通知、bridge-ui 恢复调用、editor-groups 关闭通知', () => {
-    const main = src('main.js');
+    const main = src('main.ts');
     const getters = main.match(/get browserTabRestore\(\) \{ return browserTabRestore; \}/g) || [];
     assert.ok(getters.length >= 2, 'main.js 必须把 browserTabRestore 以 getter 注入 editor-groups 与 bridge-ui 两处 deps');
     assert.match(main, /import \{createBrowserTabRestore\} from '\.\/shell\/browser-tab-restore\.ts';/,

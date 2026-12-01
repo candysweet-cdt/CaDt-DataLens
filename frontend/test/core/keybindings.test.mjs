@@ -106,7 +106,7 @@ test('关闭底部面板：三套风格同为 Shift+Esc，且 main.js 按面板�
         assert.equal(getShortcut('view.closeDockPanel', style.id), 'Shift+Escape',
             `${style.id} 风格下关闭底部面板应为 Shift+Escape`);
     }
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     assert.match(main, /keymap\.is\(kb, 'view\.closeDockPanel'\)[\s\S]{0,800}?toggleTerminalPanel\(false\)/,
         'Shift+Esc 必须真正收起底部面板');
     // 终端独立窗口只有一个面板：收起等于空白无边框窗口，改为关窗（会话交还主窗口）
@@ -115,7 +115,7 @@ test('关闭底部面板：三套风格同为 Shift+Esc，且 main.js 按面板�
 });
 
 test('main.js 真实绑定与注册表对账（源码断言）', () => {
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     // 书签三个键确实服务于书签（已改为查表分发）
     assert.match(main, /keymap\.is\(kb, 'edit\.nextBookmark'\)[\s\S]{0,120}?jumpBookmark\(1\)/);
     assert.match(main, /keymap\.is\(kb, 'edit\.prevBookmark'\)[\s\S]{0,120}?jumpBookmark\(-1\)/);
@@ -127,7 +127,7 @@ test('main.js 真实绑定与注册表对账（源码断言）', () => {
 });
 
 test('表与行为不漂移：风格间有差异的动作必须真的被 keymap 分发', () => {
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     const dispatched = new Set([...main.matchAll(/keymap\.is\(kb, '([^']+)'\)/g)].map((m) => m[1]));
     assert.ok(dispatched.size > 20, `main.js 里应有大把查表分发，实际 ${dispatched.size}`);
     // ① 被分发的动作必须在注册表里

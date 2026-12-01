@@ -6,7 +6,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const frontend = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const main = readFileSync(join(frontend, 'src', 'main.js'), 'utf8');
+const main = readFileSync(join(frontend, 'src', 'main.ts'), 'utf8');
 const settingsUi = readFileSync(join(frontend, 'src', 'settings', 'settings-ui.ts'), 'utf8');
 const bridgeUi = readFileSync(join(frontend, 'src', 'bridge', 'bridge-ui.ts'), 'utf8');
 const vite = readFileSync(join(frontend, 'vite.config.js'), 'utf8');
@@ -27,7 +27,7 @@ test('打开方式同步走显式 setter，不赋值给 const 快照', () => {
 
 test('插件导入器惰性调用 openVirtualDoc，避免 bridgeUI 解构前 TDZ', () => {
     const block = main.slice(main.indexOf('const pluginImporter = createPluginImporter({'), main.indexOf('const {openWithPluginImporter}'));
-    assert.ok(block.includes('openVirtualDoc: (...args) => openVirtualDoc(...args)'));
+    assert.ok(block.includes('openVirtualDoc: (...args: any[]) => (openVirtualDoc as any)(...args)'));
     assert.ok(!/^\s*openVirtualDoc,\s*$/m.test(block));
 });
 

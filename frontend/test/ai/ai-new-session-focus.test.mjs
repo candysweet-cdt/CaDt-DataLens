@@ -10,7 +10,7 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
-const main = read('../../src/main.js');
+const main = read('../../src/main.ts');
 const constants = read('../../src/ai/core/app-action-catalog.ts');
 // ai_new_session 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
 const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');

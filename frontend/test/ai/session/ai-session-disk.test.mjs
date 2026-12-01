@@ -363,3 +363,74 @@ test('临时会话不进食盘列表：loadMetas / loadAll 默认滤掉，显式
     assert.equal(reads.includes('tmp'), false, '被滤掉的会话不读正文');
 });
 
+// ---------- LRU 淘汰：stubSession / canStub ----------
+// 背景：正文水合后原本永久驻留（点开过 / 被后台唤醒过 / 子代理会话跑过），磁盘 638 MB
+// 的数据能驻留成 3 GB JS 对象。stubSession 把已水合会话退回占位（toStubs 的逆操作），
+// 下次点开走既有懒加载重读；canStub 是回退前的安全闸。
+
+test('stubSession：回退成占位，条数与排序键来自回退前的正文', async () => {
+    const {store, normalizeSession} = makeStore({a: 3});
+    const stubs = store.toStubs(await store.loadMetas(), normalizeSession);
+    const session = stubs[0];
+    await store.hydrateSession(session);
+    assert.equal(session.messages.length, 3);
+    assert.equal(store.canStub(session), true, '健康会话可以回退');
+
+    assert.equal(store.stubSession(session), true);
+    assert.equal(session._stub, true, '必须打回占位');
+    assert.deepEqual(session.messages, [], '正文要释放');
+    assert.deepEqual(session.archived, []);
+    // 条数与排序键必须在清空正文前现算：列表 sessionMessageCount / sessionActivityTs 读它们
+    assert.equal(session._msgCount, 3);
+    assert.equal(session._archivedCount, 0);
+    assert.equal(session._turnTs, 2002, '与 toStubs 同一口径（最后一条边界消息的 ts）');
+    // 正文派生索引一并释放（_fps 是每会话一个 Map）
+    assert.equal(session._mids, undefined);
+    assert.equal(session._fps, undefined);
+    assert.equal(session._logStat, undefined);
+    // 回退是幂等的
+    assert.equal(store.stubSession(session), false);
+});
+
+test('stubSession：回退后重新 hydrate 能读回同样内容（不丢数据）', async () => {
+    const {store, calls, normalizeSession} = makeStore({a: 3});
+    const stubs = store.toStubs(await store.loadMetas(), normalizeSession);
+    const session = stubs[0];
+    await store.hydrateSession(session);
+    const before = session.messages.map((message) => message.content);
+    store.stubSession(session);
+    assert.equal(await store.hydrateSession(session), true);
+    assert.equal(calls.read, 2, '回退后点开要重读一次正文');
+    assert.deepEqual(session.messages.map((message) => message.content), before);
+    assert.equal(session._stub, undefined);
+});
+
+test('canStub：读取失败 / 待重写 / 未落盘 / 空正文一律拒绝', async () => {
+    const {store, normalizeSession} = makeStore({a: 3});
+    const stubs = store.toStubs(await store.loadMetas(), normalizeSession);
+    const base = async () => {
+        const session = stubs[0];
+        await store.hydrateSession(session);
+        return session;
+    };
+    const cases = [
+        [{_loadError: 'session-too-large: …'}, '正文残缺'],
+        [{_needsRewrite: true}, '内存与磁盘不一致'],
+        [{_unsaved: true}, '从未落盘'],
+        [{messages: [], archived: []}, '空正文没有可省的内存'],
+    ];
+    for (const [over, why] of cases) {
+        const session = await base();
+        Object.assign(session, over);
+        assert.equal(store.canStub(session), false, why + ' 时不能回退');
+        assert.equal(store.stubSession(session), false, why + ' 时 stubSession 必须是 no-op');
+        assert.notEqual(session._stub, true, why + ' 时不能被打回占位');
+    }
+    // 已是占位：同样拒绝
+    const fresh = makeStore({a: 3});
+    const freshStub = fresh.store.toStubs(await fresh.store.loadMetas(), fresh.normalizeSession)[0];
+    assert.equal(freshStub._stub, true);
+    assert.equal(fresh.store.canStub(freshStub), false);
+});
+
+

@@ -25,7 +25,7 @@ const htmlSrc = read('index.html');
 const paneSrc = read('src/settings/settings-pane-external-tools.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
-const mainSrc = read('src/main.js') + read('src/shell/app-pages-host.ts');
+const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
 const selectSrc = read('src/settings/settings-select.ts');
 const cssSrc = readAllStyles();
@@ -86,7 +86,7 @@ test('外部工具页打开时按 mcp.json 渲染 MCP 服务器组（开关 / �
 });
 
 test('main.js：挂载器登记 external-tools，事件刷新不再找设置 pane', () => {
-    assert.ok(/'external-tools': \(root\) => settingsPaneExternalTools\.mount\(root\)/.test(mainSrc),
+    assert.ok(/'external-tools': \(root[^)]*\) => settingsPaneExternalTools\.mount\(root\)/.test(mainSrc),
         'appPageMounters 必须登记 external-tools（漏了 = 标签页只显示「界面尚未就绪」）');
     assert.ok(!mainSrc.includes('.settings-pane[data-pane="external-tools"]'),
         'refreshExternalToolsPaneIfVisible 不得再查设置 pane（子页已删，永远查不到）');

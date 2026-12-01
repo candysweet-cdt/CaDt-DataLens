@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.js', import.meta.url)), 'utf8');
+const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.ts', import.meta.url)), 'utf8');
 const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/dev-window-modes.ts', import.meta.url)), 'utf8');
 const aiPanelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
 const closeSrc = readFileSync(fileURLToPath(new URL('../../src/shell/window-close.ts', import.meta.url)), 'utf8');

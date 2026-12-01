@@ -106,7 +106,7 @@ function goEmittedEvents() {
 
 // main.js 里 ai-* 的动态注册列表（8 条流式事件走 for 循环注册，不是字面量调用点）。
 function dynamicSubscribedNames() {
-    const main = readFileSync(join(FRONTEND_SRC, 'main.js'), 'utf8');
+    const main = readFileSync(join(FRONTEND_SRC, 'main.ts'), 'utf8');
     const m = main.match(/for \(const eventName of \[([^\]]+)\]\)/);
     if (!m) return [];
     return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);

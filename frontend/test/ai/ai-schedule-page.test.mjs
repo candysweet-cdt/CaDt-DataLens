@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
 const scheduleSrc = read('src/ai/settings/ai-schedule.ts');
-const mainSrc = read('src/main.js');
+const mainSrc = read('src/main.ts');
 
 test('定时任务应用页：表格式排程列表 + 列头', () => {
     assert.ok(/function renderScheduleTableRow\(s: any\)/.test(scheduleSrc),
@@ -90,7 +90,7 @@ test('跨窗口刷新：main.js 的 schedules-changed 订阅必须刷新应用�
 test('挂载器兜底：AI 面板惰性初始化，未碰过面板就开定时任务页要先建面板', () => {
     // 用户没开过 AI 面板时 aiPanel 是 null（initAIPanel 只在面板交互路径触发）：
     // 挂载器直接读 aiPanel 会返回 null → 标签页空白，且再激活被 doc.pane 守卫挡住不自愈。
-    const mounter = mainSrc.slice(mainSrc.indexOf("'schedules': (root) => {"), mainSrc.indexOf("'agents': (root) => {"));
+    const mounter = mainSrc.slice(mainSrc.indexOf("'schedules': (root"), mainSrc.indexOf("'agents': (root) => {"));
     assert.ok(mounter.length > 0, 'appPageMounters 必须登记 schedules');
     assert.ok(/if \(!aiPanel\) initAIPanel\(\);/.test(mounter),
         'schedules 挂载器必须先兜底 initAIPanel（幂等，与设置页 AI 子页 / 外部工具页同款）');

@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
-const mainSrc = read('main.js');
+const mainSrc = read('main.ts');
 const closeSrc = read('shell/window-close.ts');
 const wmSrc = read('writing/writing-mode.ts');
 const dialogsSrc = read('settings/settings-dialogs.ts');

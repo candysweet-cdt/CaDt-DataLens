@@ -33,7 +33,7 @@ const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
 
 const panelSrc = read('ai/ai-panel.js');
-const mainSrc = read('main.js');
+const mainSrc = read('main.ts');
 // activate_tab 的参数整形已下沉到域模块（组合根超线治理），断言改在域模块里核对。
 const appActionCtxSrc = read('shell/app-action-context.ts');
 // 文件/标签动作执行体已迁 shell/app-action-tabs.ts（MB7b）
@@ -63,7 +63,7 @@ function listedActions(text) {
 // 3a) runAppAction 的 switch 分发
 // 只按前缀定位（签名后续可能追加参数，如 callerSessionId）；switch 体仍取到下一个函数定义为止。
 function dispatchedActions(text) {
-    const signature = 'async function runAppAction(action, params, scope';
+    const signature = 'async function runAppAction(action: any, params: any, scope';
     const start = text.indexOf(signature);
     assert.ok(start >= 0, '找不到 runAppAction');
     const rest = text.slice(start + signature.length);
@@ -247,7 +247,7 @@ test('switch 与注册表互斥（双注册会让注册表条目变死代码）'
 // 插桩位置钉死：查表必须落在参数归一（const p / actionScope）之后、switch 之前——
 // 挪到 switch 后变死代码；归一前查表会拿到未 trim 的原始键。逐对断言顺序。
 test('插桩位置钉死：参数归一 → 注册表查表 → switch', () => {
-    const signature = 'async function runAppAction(action, params, scope';
+    const signature = 'async function runAppAction(action: any, params: any, scope';
     const start = mainSrc.indexOf(signature);
     assert.ok(start >= 0, '找不到 runAppAction');
     const rest = mainSrc.slice(start + signature.length);

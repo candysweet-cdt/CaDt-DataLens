@@ -80,7 +80,7 @@ test('① 凡有 Object.create(deps) 委托的文件必须登记进 DELEGATE_FIL
 });
 
 test('② 委托赋值的键不得撞对应工厂 deps 的 getter-only 键（撞了 = 启动链 TypeError）', () => {
-    const mainSrc = readFileSync(join(SRC, 'main.js'), 'utf8');
+    const mainSrc = readFileSync(join(SRC, 'main.ts'), 'utf8');
     const factories = parseFactoryDeps(mainSrc);
     const conflicts = [];
     for (const {file, factoryVar} of DELEGATE_FILES) {

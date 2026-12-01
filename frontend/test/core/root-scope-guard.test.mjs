@@ -35,7 +35,7 @@ const rel = (p) => relative(srcRoot, p).replace(/\\/g, '/');
 // 允许出现 `window.__harnessWindow` 的位置，按用途分类，只减不增。
 const MULTI_MARK_ALLOWED = {
     'core/root-scope.ts': '唯一判定实现所在（注释里解释为什么不直接读）',
-    'main.js': 'configureMultiProbe 的定义处（全应用唯一读值点）+ switchWindowMode 的写入点',
+    'main.ts': 'configureMultiProbe 的定义处（全应用唯一读值点）+ switchWindowMode 的写入点',
     'bridge/bridge-ui.ts': '启动恢复时置位（--harness / 上次模式记忆）',
     'types/window-globals.d.ts': 'Window 类型声明（__harnessWindow 字段类型，非运行时读写）',
 };
@@ -46,7 +46,7 @@ const MULTI_MARK_ALLOWED = {
 const WINDOW_PATH_ALLOWED = {
     'ai/ai-panel.js': 'activeSession key / 单工作区分支（已在每条路径上加 isMultiWorkspace 早退）',
     'ai/session/ai-session-list.ts': '会话列表的「当前工作区分组」判定（窗口级语义，单工作区才用）',
-    'main.js': '注释引用（说明面板内部语义）',
+    'main.ts': '注释引用（说明面板内部语义）',
 };
 
 test('多工作区判定只允许在 root-scope 与其注入/置位点出现', () => {
@@ -74,7 +74,7 @@ test('root-scope 是唯一实现，且 main.js 注入了 probe', () => {
     const core = readFileSync(join(srcRoot, 'core/root-scope.ts'), 'utf8');
     assert.match(core, /export function isMultiWorkspace\(\)/, 'core 必须导出唯一实现');
     assert.match(core, /export function configureMultiProbe\(/, '必须允许宿主注入 probe（core 不持有应用状态）');
-    const main = readFileSync(join(srcRoot, 'main.js'), 'utf8');
+    const main = readFileSync(join(srcRoot, 'main.ts'), 'utf8');
     assert.match(main, /configureMultiProbe\(\(\) => !!window\.__harnessWindow\)/,
         'main.js 必须注入 probe——这是全应用唯一的「读值点」');
     // 探针在模块加载时注入，必须早于任何可能读取它的调用。

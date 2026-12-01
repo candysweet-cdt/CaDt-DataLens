@@ -52,7 +52,7 @@ test('Ctrl+Z/Y 在文件树焦点时改走 explorerOps，不让编辑器撤销',
     assert.match(router, /function isExplorerUndoTarget\(\)[\s\S]*?explorer\.hasFocus\(\)/);
     const handler = `function handleExplorerUndoKey(e: KeyboardEvent) {`;
     assert.ok(norm(router).includes(norm(handler)), '应有文件树快捷键统一入口');
-    const main = read('main.js') + read('editor/undo-guard.ts');
+    const main = read('main.ts') + read('editor/undo-guard.ts');
     // 撤销 / 重做走快捷键风格查表（core/keymap.js），命中条件在表里
     assert.match(main, /keymap\.is\(kb, 'edit\.undo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;\s*if \(handleExplorerUndoKey\(e\)\) return;/);
     assert.match(main, /keymap\.is\(kb, 'edit\.redo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;\s*if \(handleExplorerUndoKey\(e\)\) return;/);

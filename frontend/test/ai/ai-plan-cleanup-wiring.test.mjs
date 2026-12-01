@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', '..', 'src');
 const read = (rel) => readFileSync(join(src, rel), 'utf8');
 
-const main = read('main.js');
+const main = read('main.ts');
 const panel = read('ai/ai-panel.js');
 const mock = read('dev/mock-backend.ts');
 const pane = read('settings/settings-pane-plan-cleanup.ts');

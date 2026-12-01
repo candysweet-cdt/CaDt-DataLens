@@ -105,7 +105,7 @@ test('allowEmpty 粘滞：后续无参调度不覆盖，空快照能落地', asy
 test('接线：editorGroups 必须是活引用导出，session-restore 才拿得到分组', () => {
     assert.match(src('editor/editor-groups.ts'), /get editorGroups\(\) \{ return editorGroups; \}/,
         'createEditorGroups 的导出对象必须带 editorGroups getter');
-    assert.match(src('main.js'), /get editorGroups\(\) \{ return editorGroupsMod\.editorGroups; \}/,
+    assert.match(src('main.ts'), /get editorGroups\(\) \{ return editorGroupsMod\.editorGroups; \}/,
         'main.js 必须把 editorGroups 以 getter 注入 session-restore');
 });
 
@@ -135,8 +135,8 @@ test('保存失败不静默：序列化抛错时写 warn 日志并返回 false',
 // logFrontend('warn'/'error') 的失败在调试台里完全看不到。现在必须双写；console
 // 补丁与全局错误钩子带 fromConsole，避免同一条日志在调试台出现两次。
 test('诊断可见性：logFrontend 同时写调试台，console 补丁不重复入面板', () => {
-    const main = src('main.js');
-    assert.match(main, /function logFrontend\(level, message, opts = undefined\)/);
+    const main = src('main.ts');
+    assert.match(main, /function logFrontend\(level: any, message: any, opts: any = undefined\)/);
     assert.match(main, /if \(!\(opts && opts\.fromConsole\)\) debugConsole\.push\(level, \[text\]\);/);
     assert.match(main, /logFrontend\(level, args\.map\(formatLogArg\)\.join\(' '\), \{fromConsole: true\}\);/);
     assert.match(main, /logFrontend\('error', '未捕获异常：' \+ detail, \{fromConsole: true\}\);/);

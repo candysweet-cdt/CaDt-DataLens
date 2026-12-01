@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {mergeLoadedSessions} from '../../../src/ai/session/ai-session-merge.ts';
+import {mergeLoadedSessions, overlayHydrated} from '../../../src/ai/session/ai-session-merge.ts';
 import {buildSessionMeta} from '../../../src/ai/session/ai-session-store.ts';
 
 const metaOf = (session) => buildSessionMeta(session);
@@ -101,3 +101,81 @@ test('空输入安全', () => {
     assert.deepEqual(mergeLoadedSessions([], [], {readStartedAt: 1, metaOf}), []);
     assert.deepEqual(mergeLoadedSessions(null, [diskSession()], {readStartedAt: 1, metaOf}).length, 1);
 });
+
+// ---------- overlayHydrated：磁盘 meta 与内存已水合会话对齐 ----------
+// 场景：reloadStoredAIState 以前 loadAll 把 550 个会话正文全读进内存（638 MB 磁盘 →
+// 约 3 GB JS 对象）。改成「只读 meta（toStubs）+ 保留已水合会话正文」后，打开面板不再
+// 全量水合；正文同步仍由 handleResourceChange → reloadSession 单会话负责。
+
+function stubOf(over) {
+    return Object.assign({
+        id: 's1',
+        title: '磁盘标题',
+        pinned: false,
+        group: '',
+        unread: 'done',
+        scope: 'read',
+        _stub: true,
+        _metaDisk: {id: 's1', title: '磁盘标题'},
+        _metaSig: 'disk-sig',
+        _msgCount: 40,
+        _archivedCount: 0,
+        _turnTs: 11,
+        _endTs: 22,
+        messages: [],
+        archived: [],
+    }, over || {});
+}
+
+test('overlayHydrated：已水合会话保留内存对象（正文不动），只同步磁盘 meta', () => {
+    const live = memorySession({title: '内存标题', pinned: true, group: '内存分组', _metaWrittenAt: 500});
+    const stub = stubOf();
+    const out = overlayHydrated([live], [stub], {readStartedAt: 1000});
+    assert.equal(out[0], live, '同一对象：正文与索引原地保留，不新建');
+    assert.equal(out[0].messages.length, 1, '正文不能被空 stub 顶掉');
+    // 本轮读盘开始「之前」写过的 meta：以磁盘为准（别处可能改过）
+    assert.equal(out[0].title, '磁盘标题');
+    assert.equal(out[0].pinned, false);
+    assert.equal(out[0].scope, 'read');
+    assert.equal(out[0]._metaDisk, stub._metaDisk, '磁盘基线跟磁盘走');
+    assert.equal(out[0]._metaSig, 'disk-sig');
+    assert.equal(out[0]._stub, undefined, '不能把已水合会话打回占位');
+});
+
+test('overlayHydrated：本轮读盘开始之后写过的 meta 保留内存版本', () => {
+    const live = memorySession({title: '刚改的标题', pinned: true, _metaWrittenAt: 2000});
+    const out = overlayHydrated([live], [stubOf()], {readStartedAt: 1000});
+    assert.equal(out[0].title, '刚改的标题');
+    assert.equal(out[0].pinned, true);
+    // 但磁盘基线仍然跟磁盘（下一次 writeMetaIfChanged 用它判「改过没有」）
+    assert.equal(out[0]._metaSig, 'disk-sig');
+});
+
+test('overlayHydrated：正文派生键不被磁盘 meta 覆盖', () => {
+    const live = memorySession();
+    const out = overlayHydrated([live], [stubOf()], {readStartedAt: 1000});
+    // stub 上的 _msgCount / _turnTs / _endTs 是占位缓存，绝不能盖到已水合会话上
+    assert.equal(out[0]._msgCount, undefined);
+    assert.equal(out[0]._turnTs, undefined);
+    assert.equal(out[0]._endTs, undefined);
+});
+
+test('overlayHydrated：内存没有 / 内存也是占位时直接用磁盘 stub（不读正文）', () => {
+    const stub = stubOf();
+    assert.equal(overlayHydrated([], [stub], {readStartedAt: 1})[0], stub);
+    const memoryStub = stubOf({_stub: true});
+    assert.equal(overlayHydrated([memoryStub], [stub], {readStartedAt: 1})[0], stub);
+});
+
+test('overlayHydrated：顺序以磁盘 stub 列表为准（磁盘删掉的会话不复活）', () => {
+    const a = memorySession({id: 'a'});
+    const b = memorySession({id: 'b'});
+    const out = overlayHydrated([a, b], [stubOf({id: 'a'})], {readStartedAt: 1});
+    assert.deepEqual(out.map((s) => s.id), ['a']);
+});
+
+test('overlayHydrated：空输入安全', () => {
+    assert.deepEqual(overlayHydrated([], [], {}), []);
+    assert.deepEqual(overlayHydrated(null, [stubOf()], {}).length, 1);
+});
+

@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import {buildActionApprovalSpec} from '../../src/core/action-approval-spec.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const main = read('../../src/main.js');
+const main = read('../../src/main.ts');
 // appAction* 已拆到 shell/app-action-context.ts（超线治理第 3 批）
 const appAction = read('../../src/shell/app-action-context.ts');
 const panel = read('../../src/ai/ai-panel.js');

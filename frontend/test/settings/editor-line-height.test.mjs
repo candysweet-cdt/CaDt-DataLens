@@ -14,7 +14,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 test('main.js：editorLineHeight 有 schema / 默认值 1.5 / 归一化夹在 1.2–2', () => {
-    const src = read('src/main.js') + read('src/core/format-settings.ts') + read('src/core/setting-rules.ts');
+    const src = read('src/main.ts') + read('src/core/format-settings.ts') + read('src/core/setting-rules.ts');
     assert.match(src, /editorLineHeight:\s*\{type:\s*'number',\s*min:\s*1\.2,\s*max:\s*2\}/,
         '设置树 schema 必须登记 editorLineHeight 范围，供 app_control 反射与取值整形');
     assert.match(src, /editorLineHeight:\s*1\.5/, '默认行高必须是 1.5（对齐 JetBrains 观感）');
@@ -45,7 +45,7 @@ test('index.html + settings-ui.js：行高滑块存在且双向绑定', () => {
 });
 
 test('main.js：行高滑块的 input 事件走 applySettings 统一出口', () => {
-    const src = read('src/main.js') + read('src/core/format-settings.ts') + read('src/core/setting-rules.ts');
+    const src = read('src/main.ts') + read('src/core/format-settings.ts') + read('src/core/setting-rules.ts');
     const at = src.indexOf("elsSettings.editorLineHeight.addEventListener('input'");
     assert.ok(at >= 0, '必须绑定行高滑块的 input 事件');
     const body = src.slice(at, at + 260);

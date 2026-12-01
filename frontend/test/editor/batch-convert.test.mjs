@@ -144,7 +144,7 @@ test('convertTargetDriver：别名 + 扩展名匹配 + 双全校验（两处共�
 // ── 接线对账 ─────────────────────────────────────────────────────────────
 
 test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/batch-convert\.ts';/);
     assert.match(main, /const batchConvert = createBatchConvert\(/);
     // 工具菜单项已迁 shell/menu-items.ts（MB8）

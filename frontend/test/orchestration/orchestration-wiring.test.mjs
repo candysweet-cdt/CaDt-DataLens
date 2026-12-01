@@ -39,9 +39,10 @@ test('六个编排事件都登记为 workspace 范围', () => {
 
 test('main.js：常驻订阅、应用页面挂载器、桥视图工厂与 AI 适配器都接上', () => {
     // 装配参数已搬 shell/ai-panel-deps.ts（2026-12）
-    const main = read('main.js') + read('shell/ai-panel-deps.ts');
+    const main = read('main.ts') + read('shell/ai-panel-deps.ts');
     assert.match(main, /ensureOrchestrationHost\(\)\.subscribe\(appEvents/, '主组合根没有登记编排常驻订阅');
-    assert.match(main, /'orchestration':\s*\(root,\s*workspace\)/, '应用页面挂载器缺 orchestration 或其工作区参数');
+    // 挂载器签名现带类型注解 (root: any, workspace: any)
+    assert.match(main, /'orchestration':\s*\(root[^)]*,\s*workspace[^)]*\)/, '应用页面挂载器缺 orchestration 或其工作区参数');
     assert.match(main, /openOrchestrationTab:\s*\(\.\.\.args[^)]*\)/, 'AI 面板缺打开编排标签页的宿主出口');
     assert.match(main, /ensureOrchestrationHost\(\)/, '缺编排域懒创建入口');
     assert.match(main, /createOrchestrationView/, 'editor-groups 依赖没有接编排视图工厂');

@@ -58,8 +58,8 @@ test('重新发送确认框显式绑定 Enter', () => {
 });
 
 test('透传链完整：main.js 包装与补丁视图都转发第 6 参', () => {
-    const main = read('main.js');
-    const forwards = [...main.matchAll(/(?:confirm:|return) \([^)]*variant, options\) => openConfirmDialog\(message, action, okLabel, title, variant, options\)/g)];
+    const main = read('main.ts');
+    const forwards = [...main.matchAll(/(?:confirm:|return) \([^)]*variant[^)]*options[^)]*\) => openConfirmDialog\([^)]*variant[^)]*options\)/g)];
     assert.ok(forwards.length >= 4, `main.js 的透传包装应全部带 options（实际 ${forwards.length} 处）`);
     const groups = read('editor/editor-groups.ts');
     assert.match(groups, /openConfirmDialog: \(message: any, action: any, okLabel: any, title: any, variant: any, options: any\) => deps\.openConfirmDialog\(message, action, okLabel, title, variant, options\)/);

@@ -17,7 +17,7 @@ import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const mainPath = join(here, '../../src/main.js');
+const mainPath = join(here, '../../src/main.ts');
 const src = readFileSync(mainPath, 'utf8');
 
 // 允许「注入裸 workspaceFolder」的模块：必须是**窗口绑定**语义，不能是「我在哪」。

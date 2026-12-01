@@ -126,10 +126,10 @@ test('文件树行标注 data-drop-dir；旧 5 秒 pending 目录 hack 已彻底
     assert.match(list, /row\.dataset\.dropDir = parentDirOf\(entry\.path\);/, '列表行落点=父目录');
 
     const appActions = readSrc('shell/app-actions.ts');
-    const main = readSrc('main.js');
+    const main = readSrc('main.ts');
     assert.doesNotMatch(appActions, /pendingExternalDrop/, 'app-actions 不该再有 pending 目录状态');
     assert.doesNotMatch(main, /pendingExternalDrop|setPendingExternalDrop|getPendingExternalDrop/,
         'main.js 不该再消费 pending 目录');
-    assert.match(main, /appEvents\.onWindow\('app-file-drop', \(data\) => \{[\s\S]*?dropRouter\.handle\(data\)[\s\S]*?\}\);/,
+    assert.match(main, /appEvents\.onWindow\('app-file-drop', \(data[^)]*\) => \{[\s\S]*?dropRouter\.handle\(data\)[\s\S]*?\}\);/,
         '事件应交给路由（函数体里还同步清高亮）');
 });

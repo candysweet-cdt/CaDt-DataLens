@@ -11,7 +11,7 @@ import {readAllStyles} from '../_helpers/css.mjs';
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
 const paneSrc = read('src/settings/settings-pane-patches.ts');
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
-const mainSrc = read('src/main.js') + read('src/shell/app-pages-host.ts');
+const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 
 test('补丁库应用页：卡片列表 + 整行可点 + 状态徽标', () => {
     assert.ok(/function buildRow\(meta: any\)/.test(paneSrc), '必须有卡片行渲染');

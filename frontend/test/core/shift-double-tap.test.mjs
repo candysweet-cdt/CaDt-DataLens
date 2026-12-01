@@ -154,16 +154,17 @@ test('默认键位仍是 Shift，Escape 在默认实例里只是打断键（全�
 // —— 接线护栏 ——
 
 test('main.js：import + 每个 keydown 登记 + keyup 结算接线', () => {
-    const main = read('main.js');
+    const main = read('main.ts');
     assert.match(main, /import \{createShiftDoubleTap\} from '\.\/core\/shift-double-tap\.ts';/);
     assert.match(main, /const shiftDoubleTap = createShiftDoubleTap\(\);/);
     // keydown 捕获层：无条件把事件喂给状态机，且注释点明"中间任意键清零"
-    const kd = main.match(/window\.addEventListener\('keydown', \(e\) => \{[\s\S]*?\}, \{capture: true\}\);/);
+    // 事件参数现带类型注解 (e: any)，正则不绑写法
+    const kd = main.match(/window\.addEventListener\('keydown', \(e[^)]*\) => \{[\s\S]*?\}, \{capture: true\}\);/);
     assert.ok(kd, 'keydown 捕获监听应存在');
     assert.match(kd[0], /shiftDoubleTap\.onKeyDown\(e\);/);
     assert.ok(!/gsShiftCount|gsShiftAt/.test(kd[0]), '不得残留旧的三击计数变量');
     // keyup 捕获层：结算触发
-    const ku = main.match(/window\.addEventListener\('keyup', \(e\) => \{[\s\S]*?\}, \{capture: true\}\);/);
+    const ku = main.match(/window\.addEventListener\('keyup', \(e[^)]*\) => \{[\s\S]*?\}, \{capture: true\}\);/);
     assert.ok(ku, 'keyup 捕获监听应存在');
     assert.match(ku[0], /shiftDoubleTap\.onKeyUp\(e\)/);
     assert.match(ku[0], /openGlobalSearch\(\)/);
@@ -171,7 +172,7 @@ test('main.js：import + 每个 keydown 登记 + keyup 结算接线', () => {
 });
 
 test('文案统一为「双击 Shift」，不再出现「连按 3 次」', () => {
-    const main = read('main.js');
+    const main = read('main.ts');
     const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'index.html'), 'utf8');
     // 菜单里的快捷键文案跟随当前风格（单一来源，不再写死）
     // 菜单项已迁 shell/menu-items.ts（MB8）

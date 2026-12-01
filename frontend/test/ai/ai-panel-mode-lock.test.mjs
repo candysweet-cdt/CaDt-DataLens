@@ -33,7 +33,7 @@ test('标签页出口不按面板形态改行为（全屏 / 停靠都照常打�
 });
 
 test('AI 侧不可写：动作与设置白名单都没有面板形态键', () => {
-    const main = read('main.js');
+    const main = read('main.ts');
     const start = main.indexOf('const APP_SETTING_RULES = {');
     const rules = main.slice(start, main.indexOf('\n};', start));
     assert.doesNotMatch(rules, /^\s*aiFloatMode\s*:/m, '显示方式不许进 AI 可写白名单');

@@ -420,7 +420,7 @@ test('worktreeExportPreviewText：三栏分类与回执结构', () => {
     const mp = {
         supported: true,
         clean: false,
-        applicable: ['new.txt', 'src/main.js'],
+        applicable: ['new.txt', 'src/main.ts'],
         alreadyApplied: ['docs/README.md'],
         conflicted: [
             {path: 'a.txt', reasons: ['CONFLICT (content): Merge conflict in a.txt']},

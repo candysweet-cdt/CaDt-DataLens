@@ -359,7 +359,7 @@ test('applyOutputWindowLimit：只降不升，超限时同步压低思考预算'
 test('接线护栏：max_tokens 自动降档事件跨 Go / main.js / ai-panel.js 一致', () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
     assert.match(read('../../../../internal/aitransport/types.go'), /EventParamAdjust\s*=\s*"ai-param-adjust"/);
-    assert.match(read('../../../src/main.js'), /'ai-param-adjust'/,
+    assert.match(read('../../../src/main.ts'), /'ai-param-adjust'/,
         'main.js 必须订阅降档事件，否则 Go 侧 emit 无人接收');
     assert.match(read('../../../src/ai/ai-panel.js'), /case 'ai-param-adjust':/);
     assert.match(read('../../../src/ai/ai-panel.js'), /applyOutputWindowLimit\(/,
@@ -371,7 +371,7 @@ test('接线护栏：Go 侧每个 AI 流式事件都有 main.js 订阅与面板�
     const names = [...read('../../../../internal/aitransport/types.go').matchAll(/\bEvent\w+\s*=\s*"([^"]+)"/g)]
         .map((m) => m[1]);
     assert.ok(names.length >= 7, '至少应解析出 chunk/think/toolcall/done/error/retry/param-adjust');
-    const main = read('../../../src/main.js');
+    const main = read('../../../src/main.ts');
     const list = /for \(const eventName of \[([^\]]+)\]\)\s*\{\s*(?:rt\.EventsOn|appEvents\.onApp)\(eventName/.exec(main);
     assert.ok(list, 'main.js 的 AI 事件订阅数组应存在');
     const panel = read('../../../src/ai/ai-panel.js');

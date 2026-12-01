@@ -86,7 +86,7 @@ test('body 预建：展开时必建；始终折叠 + 流式也要建（点开才
 // ---- 接线护栏 ----
 
 test('接线：main.js 默认关 + 存量归一', () => {
-    const code = read('src/main.js') + read('src/core/format-settings.ts');
+    const code = read('src/main.ts') + read('src/core/format-settings.ts');
     assert.match(code, /aiAlwaysCollapse:\s*false/, '默认值必须是关（会改变默认体验，须主动开启）');
     assert.match(code, /settings\.aiAlwaysCollapse = settings\.aiAlwaysCollapse === true/, '缺少存量配置归一（缺键即关）');
 });

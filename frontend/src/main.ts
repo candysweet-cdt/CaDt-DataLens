@@ -218,7 +218,7 @@ createDialogDrag([
     {handle: '.ai-dialog-head', exclude: 'button'},
 ]).install(window);
 
-window.addEventListener('error', (e) => {
+window.addEventListener('error', (e: any) => {
     window.__modErr = (e.message || '') + ' @ ' + (e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno;
 });
 
@@ -234,13 +234,13 @@ const hasWails = !!wailsRuntime;
 
 const mockScenario = new URLSearchParams(location.search);
 
-let backend;
-let rt = null;
-let orchestrationHost = null; // 早于事件订阅：host 必须可被懒创建引用
+let backend: any;
+let rt: any = null;
+let orchestrationHost: any = null; // 早于事件订阅：host 必须可被懒创建引用
 if (hasWails) {
     rt = createRuntimeAdapter(wailsRuntime);
     backend = createBackendProxy(wailsRuntime.Call);
-} else if (import.meta.env.DEV) {
+} else if ((import.meta as any).env?.DEV) {
     // vite dev 浏览器调试：动态加载 mock 后端（生产构建里这个分支被静态求值为 false，
     // chunk 不会产出，也就不会被 go:embed 打进 exe——dist 曾是 66 KB 的 mock-backend-*.js）
     const mock = await import('./dev/mock-backend.ts');
@@ -252,14 +252,14 @@ if (rt) window.runtime = rt;
 if (backend && hasWails) window.go = {main: {App: backend}};
 // 事件桥：所有 EventsOn 统一经这里，按 sender / 工作区 / ID 归属过滤
 // （多窗口语义见 docs/finished-plans/wails-v3-event-filtering.md）。
-let wailsWindowName = null;
+let wailsWindowName: any = null;
 if (hasWails && wailsRuntime) {
     try { wailsWindowName = await wailsRuntime.Window.Name(); } catch (e) {}
 }
 const appEvents = createAppEventBridge({
     rt,
     windowName: wailsWindowName,
-    logf: (msg) => console.debug('[app-events]', msg),
+    logf: (msg: any) => console.debug('[app-events]', msg),
 });
 window.__appEvents = appEvents;
 // 回放早于桥创建就排队的域模块订阅（run-ui 等在模块顶层 mount）。
@@ -291,18 +291,18 @@ const workspaceHiddenCtl = createWorkspaceHiddenCtl(() => ({
 // ===== 快捷便签：启动期事件（focus / workspace-changed / pagehide / initAIPanel）
 // 可能早于 bridgeUI 的解构（约 5100 行）执行，一律先经这些早期 let 间接层，
 // 解构完成后再绑真钩子——直接引用解构出的 const 会 TDZ（2026-11-18 实测未捕获异常）。
-let memoFocusHook = null;          // 窗口聚焦 → 全局便签静默对账
-let memoWorkspaceEventHook = null; // workspace-changed → 工作区便签重读
-let memoResourceEventHook = null;  // resource-changed → 全局便签目录监听重读
-let memoFlushHook = null;          // 关窗 / 页面隐藏 → 冲掉防抖保存
-let dbSidebarRenderHook = null;    // 侧栏切到「数据库」面板 → 重绘工作区清单（dbUi 建得晚，先挂 null）
-let mavenUi = null, mavenSidebarRenderHook = null; // Maven 工具窗口（下方创建）与侧栏渲染钩子（间接层，建得晚）
-let memoJumpHook = null;           // --memo CLI / app-open-memo 事件 → 定位跳转
+let memoFocusHook: any = null;          // 窗口聚焦 → 全局便签静默对账
+let memoWorkspaceEventHook: any = null; // workspace-changed → 工作区便签重读
+let memoResourceEventHook: any = null;  // resource-changed → 全局便签目录监听重读
+let memoFlushHook: any = null;          // 关窗 / 页面隐藏 → 冲掉防抖保存
+let dbSidebarRenderHook: any = null;    // 侧栏切到「数据库」面板 → 重绘工作区清单（dbUi 建得晚，先挂 null）
+let mavenUi: any = null, mavenSidebarRenderHook: any = null; // Maven 工具窗口（下方创建）与侧栏渲染钩子（间接层，建得晚）
+let memoJumpHook: any = null;           // --memo CLI / app-open-memo 事件 → 定位跳转
 let memoPendingFlag = false;       // 有未落盘修改（writing-ui 的 anyDirty 经 getter 读它）
 
 let developerMode = false;
 
-function formatLogArg(value) {
+function formatLogArg(value: any) {
     if (typeof value === 'string') return value;
     if (value instanceof Error) return value.stack || value.message || String(value);
     try {
@@ -322,7 +322,7 @@ const consoleWindowMode = (async () => {
         return false;
     }
 })();
-let consoleWindowResolved = null; // true=独立窗口 false=普通窗口 null=未定
+let consoleWindowResolved: any = null; // true=独立窗口 false=普通窗口 null=未定
 
 // 终端独立窗口探测（异步尽早开始；普通窗口为 false）
 const terminalWindowMode = (async () => {
@@ -345,7 +345,7 @@ const debugConsole = createDebugConsole({
         try { toggleTerminalPanel(false); } catch (e) {}
     },
     // 主窗口把日志批量转给独立窗口（共享中继文件）；独立窗口自身不转发
-    relay: (entries) => {
+    relay: (entries: any) => {
         if (consoleWindowResolved !== false) return;
         try { backend.DebugConsoleAppend?.(entries)?.catch?.(() => {}); } catch (e) {}
     },
@@ -356,14 +356,14 @@ const debugConsole = createDebugConsole({
                 return;
             }
             Promise.resolve(backend.OpenDebugConsoleWindow())
-                .catch((e) => flash('打开调试控制台窗口失败：' + e, true));
+                .catch((e: any) => flash('打开调试控制台窗口失败：' + e, true));
         } catch (e) {}
     },
-    onExport: (name, text) => exportDebugConsoleLog(name, text),
+    onExport: (name: any, text: any) => exportDebugConsoleLog(name, text),
 });
 
 // 导出调试控制台日志：弹出保存对话框并写文件；取消时静默
-async function exportDebugConsoleLog(name, text) {
+async function exportDebugConsoleLog(name: any, text: any) {
     try {
         if (!backend.ExportDebugConsoleLog) {
             flash('当前版本不支持导出日志', true);
@@ -389,13 +389,13 @@ const devWindowModes = createDevWindowModes({
   get toggleTerminalPanel() { return toggleTerminalPanel; },
 });
 const {startConsoleWindowMode, startTerminalWindowMode} = devWindowModes;
-consoleWindowMode.then((v) => { consoleWindowResolved = v; });
+consoleWindowMode.then((v: any) => { consoleWindowResolved = v; });
 window.__debugConsole = debugConsole;
 
 // 诊断日志单一入口：应用日志文件 + 调试台。此前它只写文件，模块里直接调
 // logFrontend('warn'/'error') 的失败（如「会话保存失败」）在调试台里是黑箱，
 // 排障时什么都看不到。fromConsole 由 console 补丁传 true（原文已 push 过，防重复）。
-function logFrontend(level, message, opts = undefined) {
+function logFrontend(level: any, message: any, opts: any = undefined) {
     try {
         const text = String(message == null ? '' : message);
         if (!text) return;
@@ -407,8 +407,8 @@ function logFrontend(level, message, opts = undefined) {
 }
 
 for (const level of ['log', 'info', 'debug', 'warn', 'error']) {
-    const original = console[level].bind(console);
-    console[level] = (...args) => {
+    const original = (console as any)[level].bind(console);
+    (console as any)[level] = (...args: any[]) => {
         original(...args);
         // 调试控制台不按开发者模式过滤：打开面板即回放缓冲（含历史）
         debugConsole.push(level, args);
@@ -418,13 +418,13 @@ for (const level of ['log', 'info', 'debug', 'warn', 'error']) {
 }
 
 // ResizeObserver 循环通知是 Chromium 帧内良性提示（无 error 对象、无栈，下一帧自动重排），只认无 error + 消息命中的形态，静默丢弃防 E 级刷屏。
-window.addEventListener('error', (event) => {
+window.addEventListener('error', (event: any) => {
     if (!event.error && /ResizeObserver loop (completed with undelivered notifications|limit exceeded)/.test(event.message)) return;
     const detail = (event.error && (event.error.stack || event.error.message)) || event.message || '未知错误';
     debugConsole.push('error', ['未捕获异常：' + detail]);
     logFrontend('error', '未捕获异常：' + detail, {fromConsole: true});
 });
-window.addEventListener('unhandledrejection', (event) => {
+window.addEventListener('unhandledrejection', (event: any) => {
     const detail = (event.reason && (event.reason.stack || event.reason.message)) || String(event.reason);
     debugConsole.push('error', ['未处理的 Promise 拒绝：' + detail]);
     logFrontend('error', '未处理的 Promise 拒绝：' + detail, {fromConsole: true});
@@ -443,7 +443,7 @@ async function refreshDeveloperMode() {
 function syncDevConsoleVisibility() {
     if (els.abDebug) els.abDebug.classList.toggle('hidden', !developerMode);
     const btn = document.getElementById('opt-debug-console');
-    if (btn) btn.disabled = !developerMode;
+    if (btn) (btn as any).disabled = !developerMode;
     // 关闭开发者模式时若正在看调试控制台，切回终端（没有终端会话则收起面板）
     if (!developerMode && terminalUI.open && getDockView() === 'debug') {
         if (terminalUI.sessions.size) {
@@ -529,10 +529,10 @@ services.register({id: 'doc', create: () => new DocService()});
 const docSvc = services.get('doc');
 let docSeq = 0;
 let autoSaveTimer = 0;
-let explorer = null;
-let structurePanel = null;
+let explorer: any = null;
+let structurePanel: any = null;
 let structureRefreshTimer = 0;
-let structureWorker = null;
+let structureWorker: any = null;
 let structureWorkerSeq = 0;
 let structureWorkerBroken = false;
 const structureWorkerPending = new Map();
@@ -566,10 +566,10 @@ const viewRootMod = createViewRoot({
     // 一个恒真的函数工厂，导致真正的刷新从未执行——静默失效）。
     refreshGitStatus: () => refreshGitStatus,
     memoWorkspaceChanged: () => memoWorkspaceChanged,
-    logFrontend: (...args) => logFrontend(...args),
-    sessionPathKey: (path) => sessionPathKey(path),
+    logFrontend: (...args: any[]) => (logFrontend as any)(...args),
+    sessionPathKey: (path: any) => sessionPathKey(path),
     // 视图根真正变化时发插件 opened 事件（覆盖所有 applyViewRoot 路径，含多工作区分支）
-    onRootChanged: (root) => pluginHostWiring.emitEvent(getPluginHookBus(), 'opened', root, null),
+    onRootChanged: (root: any) => pluginHostWiring.emitEvent(getPluginHookBus(), 'opened', root, null),
 });
 const {
     currentRoot, applyViewRoot, followSessionWorkspace, followActiveSession, installSessionFollow,
@@ -577,7 +577,7 @@ const {
 
 // 工作区破坏防护控制器（在 4k 行处构造）。这里先声明成 let：syncWorkspaceWatcher 会在
 // init 早期被调用（恢复会话 / 打开文件夹），const 的 TDZ 会让它炸 ReferenceError。
-let wipeguardCtrl = null;
+let wipeguardCtrl: any = null;
 // 多根监听 / 告警冷却域已拆到 shell/wipeguard-roots.js（超线治理第 2 批）：
 // 那域要管「切走后旧根继续盯」「冷却按根计」「退订只走两个出口」三件事，
 // 全是「坏了不报错、只是该报警时没报警」的类型，单独成模块才好写清纪律。
@@ -587,33 +587,33 @@ const wipeguardRootsMod = createWipeguardRoots({
     currentSessionScopeRoot: () => currentSessionScopeRoot(),
     explorer: () => explorer,
     currentRoot: () => currentRoot(),
-    normalizeWsKey: (ws) => normalizeWsKey(ws),
+    normalizeWsKey: (ws: any) => normalizeWsKey(ws),
 });
 const {
     syncWorkspaceWatcher, currentWatchRoot, watchWipeguardRoot, releaseWipeguardWatch,
     unwatchWipeguardRoot, tryMarkNotify,
 } = wipeguardRootsMod;
 wipeguardRootsMod.installPagehideCleanup();
-let fileClipboard = null;
-let ctxMenu = null;
+let fileClipboard: any = null;
+let ctxMenu: any = null;
 // 主窗口全局菜单的惰性入口：ctxMenu 由 editor-menus 稍后创建（set ctxMenu 回填），
 // 创建前的调用方（调试台 / 输入菜单兜底）先注册、右键时才真正 open。
-function openCtxMenu(items, x, y, options) {
+function openCtxMenu(items: any, x: any, y: any, options: any) {
     if (ctxMenu) ctxMenu.open(items, x, y, options);
 }
 // 输入面的右键编辑菜单兜底（shell/edit-menu.js，注册一次）：右键落在没人接管的
 // 输入框 / 文本域（文件树与 AI 会话的过滤框、设置页与弹窗里的输入面……）时给
 // 应用编辑菜单，不再露出 WebView2 原生菜单。
-bindEditableContextMenuFallback(openCtxMenu, {get backend() { return backend; }});
-let palette = null;
-let aiPanel = null;
+bindEditableContextMenuFallback(openCtxMenu as any, {get backend() { return backend; }});
+let palette: any = null;
+let aiPanel: any = null;
 // AI 群聊域（ai-group-*）：运行时 + 侧栏 + 面板群聊视图 + 成员详情视图；在 initAIPanel 内创建
 // （依赖面板薄 API）。openGroupMemberTabHook 在 bridge 工厂解构后回填（TDZ 规避，memo 钩子同款）。
-let aiGroupRuntime = null;
-let aiGroupSidebar = null;
-let aiGroupView = null;
-let aiGroupMemberView = null;
-let openGroupMemberTabHook = null;
+let aiGroupRuntime: any = null;
+let aiGroupSidebar: any = null;
+let aiGroupView: any = null;
+let aiGroupMemberView: any = null;
+let openGroupMemberTabHook: any = null;
 
 // 应用操作桥：AI 面板 app_control 工具的执行端（仅当前窗口，语义化动作，不模拟 DOM 事件）。
 // 设置项 schema 白名单（MB12）：core/setting-rules.ts
@@ -639,7 +639,7 @@ const APP_SCREENSHOT_AREAS = {
 const appActionMod = createAppActionContext({
     docs: () => docSvc.docs,
     file: () => docSvc.file,
-    findDocByPath: (path) => findDocByPath(path),
+    findDocByPath: (path: any) => findDocByPath(path),
     currentRoot: () => currentRoot(),
     aiPanel: () => aiPanel,
     aiGroupRuntime: () => aiGroupRuntime,
@@ -652,7 +652,7 @@ const {
     appActionAIConfig, appActionAgentSnapshot, appActionWorkspacePath, appActionGroupBrief,
     appActionResolveGroup, appActionInstallUrlFromName, activateTabRefOf, activateTabMissingText, memoListFilterOf, memoListResultOf, assertAppPageId,
 } = appActionMod;
-async function runAppAction(action, params, scope, callerSessionId, requestActionApproval) {
+async function runAppAction(action: any, params: any, scope: any, callerSessionId: any, requestActionApproval: any) {
     const actionScope = scope || 'full';
     const p = params || {};
     // 动作注册表查表（tool-action-registry P2）：注册表动作查表直达，查不到走原
@@ -711,7 +711,7 @@ window.__lens = {
     runAppAction,
 };
 let flashTimer = 0;
-let readingMode = null;
+let readingMode: any = null;
 
 const settingsKey = SETTINGS_KEY;
 // 快捷键分发的目标判定层（shell/shortcut-router.ts）：8 个判定函数从组合根搬出。
@@ -719,10 +719,10 @@ const settingsKey = SETTINGS_KEY;
 const shortcutRouter = createShortcutRouter({
     findState: () => findState,
     findTarget: () => findTarget(),
-    closeFindBar: (opts) => closeFindBar(opts),
+    closeFindBar: (opts: any) => closeFindBar(opts),
     ensureFindBarHost: () => ensureFindBarHost(),
-    runFind: (opts) => runFind(opts),
-    elsDialogs: () => elsDialogs,
+    runFind: (opts: any) => runFind(opts),
+    elsDialogs: () => elsDialogs as any,
     explorer: () => explorer,
     explorerOps: () => explorerOps,
 });
@@ -735,14 +735,14 @@ const {
 const bookmarkUi = createBookmarkUi({
     getFile: () => docSvc.file,
     getDocs: () => docSvc.docs,
-    findDocByPath: (path) => findDocByPath(path),
-    openPaths: (paths) => openPaths(paths),
-    selectLineInDoc: (doc, line) => selectLineInDoc(doc, line),
-    openQuickSwitchAt: (pane) => openQuickSwitchAt(pane),
-    clearDocBookmarks: (doc) => clearDocBookmarks(doc),
-    removeBookmarkAt: (doc, row) => removeBookmarkAt(doc, row),
-    rememberDocView: (doc) => rememberDocView(doc),
-    flash: (msg, isErr) => flash(msg, isErr),
+    findDocByPath: (path: any) => findDocByPath(path),
+    openPaths: (paths: any) => openPaths(paths),
+    selectLineInDoc: (doc: any, line: any) => selectLineInDoc(doc, line),
+    openQuickSwitchAt: (pane: any) => openQuickSwitchAt(pane),
+    clearDocBookmarks: (doc: any) => clearDocBookmarks(doc),
+    removeBookmarkAt: (doc: any, row: any) => removeBookmarkAt(doc, row),
+    rememberDocView: (doc: any) => rememberDocView(doc),
+    flash: (msg: any, isErr: any) => flash(msg, isErr),
 });
 const {bookmarkOverviewForUI, clearDocBookmarksCurrent, jumpBookmarkEntry, openBookmarkList, removeBookmarkEntry} = bookmarkUi;
 
@@ -753,10 +753,10 @@ const windowModes = createWindowModes({
     iconEl: () => els.wsModeIcon,
     isMultiWorkspace: () => isMultiWorkspace(),
     // 多工作区标记的唯一写入点（root-scope 白名单要求）：window-modes 只经此置位
-    setHarnessWindow: (multi) => { window.__harnessWindow = multi; },
+    setHarnessWindow: (multi: any) => { window.__harnessWindow = multi; },
     ws: wsSvc,
-    syncWindowRegRegistration: (root) => syncWindowRegRegistration(root),
-    iconSvg: (icon, size) => iconSvg(icon, size),
+    syncWindowRegRegistration: (root: any) => syncWindowRegRegistration(root),
+    iconSvg: (icon: any, size: any) => iconSvg(icon, size),
     ctxMenu: () => ctxMenu,
     activeSessionIdNow: () => activeSessionIdNow(),
     closeFolder: () => closeFolder(),
@@ -764,32 +764,32 @@ const windowModes = createWindowModes({
     settings: () => settings,
     persistSettingsLight: () => persistSettingsLight(),
     aiPanel: () => aiPanel,
-    followSessionWorkspace: (id) => followSessionWorkspace(id),
+    followSessionWorkspace: (id: any) => followSessionWorkspace(id),
     renderWorkspaceCrumbs: () => renderWorkspaceCrumbs(),
     updateWindowTitle: () => updateWindowTitle(),
     syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
-    restoreActiveSessionAfterModeSwitch: (id) => restoreActiveSessionAfterModeSwitch(id),
-    flash: (msg, isErr) => flash(msg, isErr),
-    openFolderWorkspace: (dir) => openFolderWorkspace(dir),
-    baseNameOf: (p) => baseNameOf(p),
+    restoreActiveSessionAfterModeSwitch: (id: any) => restoreActiveSessionAfterModeSwitch(id),
+    flash: (msg: any, isErr: any) => flash(msg, isErr),
+    openFolderWorkspace: (dir: any) => openFolderWorkspace(dir),
+    baseNameOf: (p: any) => baseNameOf(p),
     backend: () => backend,
     defaultFolderDir: () => defaultFolderDir(),
-    saveSessionNow: (opts) => saveSessionNow(opts),
+    saveSessionNow: (opts: any) => saveSessionNow(opts),
 });
 const {renderWindowMode, showWindowModeMenu, switchWindowMode} = windowModes;
 
 // 轻量换根（shell/root-switch.ts）：会话切换引起的根变更只做「切根 + 轻刷」
 const rootSwitch = createRootSwitch({
     isMultiWorkspace: () => isMultiWorkspace(),
-    applyViewRoot: (dir) => applyViewRoot(dir),
+    applyViewRoot: (dir: any) => applyViewRoot(dir),
     ws: () => wsSvc,
-    sessionPathKey: (p) => sessionPathKey(p),
-    saveSessionNow: (opts) => saveSessionNow(opts),
-    syncWindowRegRegistration: (dir) => syncWindowRegRegistration(dir),
+    sessionPathKey: (p: any) => sessionPathKey(p),
+    saveSessionNow: (opts: any) => saveSessionNow(opts),
+    syncWindowRegRegistration: (dir: any) => syncWindowRegRegistration(dir),
     mavenUi: () => mavenUi,
     memoWorkspaceChanged: () => memoWorkspaceChanged,
-    rememberRecentOpen: (dir, name, flag) => rememberRecentOpen(dir, name, flag),
-    baseNameOf: (p) => baseNameOf(p),
+    rememberRecentOpen: (dir: any, name: any, flag: any) => rememberRecentOpen(dir, name, flag),
+    baseNameOf: (p: any) => baseNameOf(p),
     scheduleSessionSave: () => scheduleSessionSave(),
     explorer: () => explorer,
     syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
@@ -815,10 +815,10 @@ const {switchRootLight} = rootSwitch;
 const aiPanelHost = createAiPanelHost({
     ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
     getPanel: () => aiPanel,
-    flash: (msg, isErr) => flash(msg, isErr),
+    flash: (msg: any, isErr: any) => flash(msg, isErr),
     getFile: () => docSvc.file,
     getSelectedText: () => selectedText(),
-    docCaret: (doc) => appActionDocCaret(doc),
+    docCaret: (doc: any) => appActionDocCaret(doc),
 });
 const {
     aiEditorReferenceMenuItems, aiReferenceFileMenuItems, aiReferencePath,
@@ -828,7 +828,7 @@ const {
 const editorCollapse = createEditorCollapse({
     ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
     getPanel: () => aiPanel,
-    flash: (msg, isErr) => flash(msg, isErr),
+    flash: (msg: any, isErr: any) => flash(msg, isErr),
     strip: () => els.editorCollapseStrip,
     refreshTabStripSpacers: () => editorGroupsMod.refreshTabStripSpacers(),
     updateAiWidthWidget: () => updateAiWidthWidget(),
@@ -838,8 +838,8 @@ const editorCollapse = createEditorCollapse({
     fitActiveTerm: () => fitActiveTerm(),
     settings: () => settings,
     // 判定纯函数（ai/chat/ai-auto-collapse.ts）经组合根注入：编辑器域不能反向依赖 AI 域
-    decideAutoCollapse: (input) => decideAutoCollapse(input),
-    shouldExpandEditorOnTab: (input) => shouldExpandEditorOnTab(input),
+    decideAutoCollapse: (input: any) => decideAutoCollapse(input),
+    shouldExpandEditorOnTab: (input: any) => shouldExpandEditorOnTab(input),
 });
 const {
     applyAutoCollapse, isEditorCollapsed, revealEditorForContent,
@@ -880,7 +880,7 @@ try {
     }
     const fineInjectKeys = ['aiInjectRoot', 'aiInjectActiveFile', 'aiInjectCaret', 'aiInjectViewport', 'aiInjectOpenFiles',
         'aiInjectMemory', 'aiInjectSkills', 'aiInjectPreferences'];
-    if (stored.aiInjectContext === false && !fineInjectKeys.some((key) => Object.prototype.hasOwnProperty.call(stored, key))) {
+    if (stored.aiInjectContext === false && !fineInjectKeys.some((key: any) => Object.prototype.hasOwnProperty.call(stored, key))) {
         for (const key of fineInjectKeys) settings[key] = false;
     }
 } catch (e) {}
@@ -909,15 +909,15 @@ if (legacyThemeMigration) {
     settings.theme = legacyThemeMigration.theme;
     settings.codeStyle = legacyThemeMigration.codeStyle;
 }
-if (!uiFonts.some((f) => f.id === settings.uiFont)) settings.uiFont = 'inter';
+if (!uiFonts.some((f: any) => f.id === settings.uiFont)) settings.uiFont = 'inter';
 // 快捷键风格：非法值回落默认，并把运行时索引切到生效风格（按键链查表用）。
 if (!isValidKeyStyleId(settings.keyStyle)) settings.keyStyle = DEFAULT_KEY_STYLE;
 keymap.setStyle(settings.keyStyle);
-if (!editorFonts.some((f) => f.id === settings.editorFontFamily)) settings.editorFontFamily = 'jetbrains';
+if (!editorFonts.some((f: any) => f.id === settings.editorFontFamily)) settings.editorFontFamily = 'jetbrains';
 // 编辑器行高倍数：非法值回落 1.5，夹在 1.2–2（与设置滑块范围一致）
 settings.editorLineHeight = Math.min(2, Math.max(1.2, Number(settings.editorLineHeight) || 1.5));
-if (!cjkFonts.some((f) => f.id === settings.uiCjkFont)) settings.uiCjkFont = 'auto';
-if (!cjkFonts.some((f) => f.id === settings.editorCjkFont)) settings.editorCjkFont = 'auto';
+if (!cjkFonts.some((f: any) => f.id === settings.uiCjkFont)) settings.uiCjkFont = 'auto';
+if (!cjkFonts.some((f: any) => f.id === settings.editorCjkFont)) settings.editorCjkFont = 'auto';
 settings.autoSave = !!settings.autoSave;
 // openMode 仅支持 tab：「一个文件一个窗口」在 v3 一进程多窗口下会造成同工作区
 // 双开，轻量查看窗评估前禁用（2026-11-21 用户裁定）；旧配置里的 window 值回落。
@@ -952,9 +952,9 @@ if (!CODE_SHOT_SCALES.includes(settings.codeShotScale)) settings.codeShotScale =
 settings.mdLineNumbers = !!settings.mdLineNumbers;
 settings.mdScrollSync = settings.mdScrollSync !== false;
 settings.writingMode = !!settings.writingMode;
-if (!WRITING_FONTS.some((f) => f.id === settings.writingFont)) settings.writingFont = 'kaiti';
+if (!WRITING_FONTS.some((f: any) => f.id === settings.writingFont)) settings.writingFont = 'kaiti';
 settings.writingFontSize = Math.min(22, Math.max(12, Number(settings.writingFontSize) || 16));
-if (!WRITING_PAPERS.some((p) => p.id === settings.writingPaper)) settings.writingPaper = 'off';
+if (!WRITING_PAPERS.some((p: any) => p.id === settings.writingPaper)) settings.writingPaper = 'off';
 settings.writingLineNumbers = !!settings.writingLineNumbers;
 settings.writingTypewriter = settings.writingTypewriter !== false;
 settings.writingFocus = settings.writingFocus !== false;
@@ -1089,14 +1089,14 @@ const settingsSvc = new SettingsService({
     refreshLogPath: () => refreshLogPath(),
     applySidebarUI: () => applySidebarUI(),
 });
-const notifySvc = new NotifyService({flash: (msg, isErr) => flash(msg, isErr)});
+const notifySvc = new NotifyService({flash: (msg: any, isErr: any) => flash(msg, isErr)});
 const uiSvc = new UiShellService({
     get els() { return els; },
     get rt() { return rt; },
     get uiFonts() { return uiFonts; },
     get cjkFonts() { return cjkFonts; },
     get editorFonts() { return editorFonts; },
-    iconSvg: (icon, size) => iconSvg(icon, size),
+    iconSvg: (icon: any, size: any) => iconSvg(icon, size),
     get lockIcon() { return LOCK_ICON; },
     get unlockIcon() { return UNLOCK_ICON; },
 });
@@ -1114,10 +1114,10 @@ const settingsUI = createSettingsUI({
         appPages: () => settingsPaneAppPages.renderAppPagesPane(),
         envVars: () => renderEnvVarsPane(),
         fmtTable: () => renderFmtTable(),
-        formatPane: (id) => renderFormatPane(id),
-        langPane: (id) => renderLangPane(id),
+        formatPane: (id: any) => renderFormatPane(id),
+        langPane: (id: any) => renderLangPane(id),
         plugins: () => renderPluginsPane(),
-        pluginSettingsPane: (pane) => (writingUI && writingUI.renderPluginSettingsPane
+        pluginSettingsPane: (pane: any) => (writingUI && writingUI.renderPluginSettingsPane
             ? writingUI.renderPluginSettingsPane(pane) : undefined),
         run: () => renderRunPane(),
         lifecycle: () => settingsPaneLifecycle.renderLifecyclePane(),
@@ -1137,22 +1137,22 @@ const settingsUI = createSettingsUI({
     host: {
         get readingMode() { return readingMode; },
         get newFileMenuPane() { return settingsPaneNewFileMenu; },
-        get allFormatDefs() { return allFormatDefs; },
-        get appPages() { return APP_PAGES; },
+        get allFormatDefs(): any { return allFormatDefs; },
+        get appPages(): any { return APP_PAGES; },
         get langDefs() { return LANG_DEFS; },
         applyWritingMode: () => applyWritingMode(),
         applyEditorKeybindingsToAll: () => editorKeybindings.applyToAll(),
         applyCompletionSettingsToAll: () => applyCompletionSettingsToAllDocs(),
         repaintMemoFont: () => { if (bridgeUI && bridgeUI.repaintMemoFont) bridgeUI.repaintMemoFont(); },
-        renderCsvTableView: (doc) => renderCsvTableView(doc),
-        renderMarkdownPreview: (doc) => renderMarkdownPreview(doc),
+        renderCsvTableView: (doc: any) => renderCsvTableView(doc),
+        renderMarkdownPreview: (doc: any) => renderMarkdownPreview(doc),
         syncAllBrowserTabs: () => syncAllBrowserTabs(),
         syncRunButtonState: () => syncRunButtonState(),
         syncTerminalTheme: () => syncTerminalTheme(),
         updateAiWidthWidget: () => updateAiWidthWidget(),
         updateStatus: () => updateStatus(),
         updateWritingStats: () => updateWritingStats(),
-        openAppPageTab: (pageId) => openAppPageTab(pageId),
+        openAppPageTab: (pageId: any) => openAppPageTab(pageId),
     },
     ai: {
         get panel() { return aiPanel; },
@@ -1206,14 +1206,14 @@ const writingUI = createWritingUI({
     get nextCmdSeq() { return nextCmdSeq; },
     get activityLog() { return activityLog; },
     get syncRunConfigWidget() { return syncRunConfigWidget; },
-    get addMessage() { return (...args) => messageCenter.add(...args); },
+    get addMessage() { return (...args: any[]) => (messageCenter.add as any)(...args); },
     get allFormatDefs() { return allFormatDefs; },
     get applyCsvTableZoom() { return applyCsvTableZoom; },
     get applyImageZoom() { return applyImageZoom; },
     get applyIntegration() { return applyIntegration; },
     // Agent preset 注册表（能力快照方案 §4/§10.4）：shell/plugins.js 经 initPluginRuntime 钩子拿注册函数（shell 不直接 import ai/ 域）；
     // agentPresetGrantCount / agentPresetRevokeGrants 是插件行「撤销写入确认」入口（§6.3）
-    get agentPresetRegister() { return (owner, spec) => registerAgentPreset(spec, owner); },
+    get agentPresetRegister() { return (owner: any, spec: any) => registerAgentPreset(spec, owner); },
     get agentPresetRevokeOwner() { return unregisterAgentPresetsByOwner; },
     get agentPresetRevokeAll() { return revokeAllPluginAgentPresets; },
     get agentPresetGrantCount() { return countPresetGrantsByOwner; },
@@ -1345,12 +1345,12 @@ const editorGroupsMod = createEditorGroups({
     get activityLog() { return activityLog; },
     get aiPanel() { return aiPanel; },
     // 失败 / 后台事件通知（消息中心 + toast + 节流）：文件被外部改动未重载等
-    get notifyFailure() { return (...args) => failureNotifier.notifyFailure(...args); },
+    get notifyFailure() { return (...args: any[]) => (failureNotifier.notifyFailure as any)(...args); },
     // 内容区有文档被打开/切到前台：解开编辑区收起态（见 revealEditorForContent）
     get onDocVisible() { return revealEditorForContent; },
     get aiReferenceFileMenuItems() { return aiReferenceFileMenuItems; },
     get applyReadOnlyToDoc() { return applyReadOnlyToDoc; },
-    get applyEditorKeybindings() { return (aceEditor) => editorKeybindings.applyTo(aceEditor); },
+    get applyEditorKeybindings() { return (aceEditor: any) => editorKeybindings.applyTo(aceEditor); },
     get applySettings() { return applySettings; },
     get applyWritingMode() { return applyWritingMode; },
     // 导航历史 dwell 锚点（editor/nav-history.js）：光标停留 ≥2s 记一个可返回锚点
@@ -1551,8 +1551,8 @@ const bookmarkActions = createBookmarkActions({
     getFile: () => docSvc.file,
     findDocByPath,
     // openPaths / selectLineInDoc 在下方 docOpen 工厂才接线（TDZ 规避）：薄箭头延迟求值。
-    openPaths: (...a) => openPaths(...a),
-    selectLineInDoc: (...a) => selectLineInDoc(...a),
+    openPaths: (...a: any[]) => (openPaths as any)(...a),
+    selectLineInDoc: (...a: any[]) => (selectLineInDoc as any)(...a),
     addBookmarkAt,
     removeBookmarkAt,
     clearDocBookmarks,
@@ -1600,10 +1600,10 @@ const structurePanelCtrl = createStructurePanelController({
     get structureWorkerSeq() { return structureWorkerSeq; },
             set structureWorkerSeq(v) { structureWorkerSeq = v; },
 });
-const structureTextForDoc = (...a) => structurePanelCtrl.structureTextForDoc(...a);
-const scheduleStructureRefresh = (...a) => structurePanelCtrl.scheduleStructureRefresh(...a);
-const initStructurePanel = (...a) => structurePanelCtrl.initStructurePanel(...a);
-const structureTreeText = (...a) => structurePanelCtrl.structureTreeText(...a);
+const structureTextForDoc = (...a: any[]) => (structurePanelCtrl.structureTextForDoc as any)(...a);
+const scheduleStructureRefresh = (...a: any[]) => (structurePanelCtrl.scheduleStructureRefresh as any)(...a);
+const initStructurePanel = (...a: any[]) => (structurePanelCtrl.initStructurePanel as any)(...a);
+const structureTreeText = (...a: any[]) => (structurePanelCtrl.structureTreeText as any)(...a);
 
 // —— 光标路径复制 + 导航历史（docs/unfinished-plans/json-cursor-path-copy.md / cursor-nav-history.md）——
 // 域逻辑全在 editor/ 兄弟模块（超线增量纪律），这里只接 deps 与两个宿主能力：取当前光标、执行跳转。
@@ -1621,7 +1621,7 @@ const jsonPathCopy = createJsonPathCopy({
 const navCapture = createNavCapture({
   getFile: () => docSvc.file, getDocs: () => docSvc.docs, findDocByPath,
   // openPaths/selectLineInDoc 来自 createDocOpen（在其后才解构），薄箭头延迟到调用时解析，避免 TDZ
-  openPaths: (...a) => openPaths(...a), selectLineInDoc: (...a) => selectLineInDoc(...a),
+  openPaths: (...a: any[]) => (openPaths as any)(...a), selectLineInDoc: (...a: any[]) => (selectLineInDoc as any)(...a),
 });
 const {navCaptureCursor, navJumpToEntry} = navCapture;
 
@@ -1678,7 +1678,7 @@ const editorMenus = createEditorMenus({
     get openLivePreview() {
         return () => {
             if (!docSvc.file || !docSvc.file.path) return;
-            backend.OpenLivePreview(docSvc.file.path).catch((e) => flash('打开实时预览窗失败：' + ((e && e.message) || e), true));
+            backend.OpenLivePreview(docSvc.file.path).catch((e: any) => flash('打开实时预览窗失败：' + ((e && e.message) || e), true));
         };
     },
     get showMdPreviewMenu() { return showMdPreviewMenu; },
@@ -1695,8 +1695,8 @@ const editorMenus = createEditorMenus({
     // 必须看它，不能看 currentRoot——后者在多工作区下是聚焦会话的仓库，关不掉。
     get boundWorkspaceFolder() { return () => wsSvc.folder || ''; },
 });
-const selectedText = (...a) => editorMenus.selectedText(...a);
-const initContextMenus = (...a) => editorMenus.initContextMenus(...a);
+const selectedText = (...a: any[]) => (editorMenus.selectedText as any)(...a);
+const initContextMenus = (...a: any[]) => (editorMenus.initContextMenus as any)(...a);
 
 const explorerOps = createExplorerOps({
     get actRel() { return actRel; },
@@ -1704,7 +1704,7 @@ const explorerOps = createExplorerOps({
     get aiReferenceFileMenuItems() { return aiReferenceFileMenuItems; },
     // 插件文件树右键动作（按路径/扩展名命中）
     get pluginFileActionsFor() {
-        return (path) => pluginHostWiring.actionsWithCtx(path, currentRoot() || '');
+        return (path: any) => pluginHostWiring.actionsWithCtx(path, currentRoot() || '');
     },
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
@@ -1752,7 +1752,7 @@ const explorerOps = createExplorerOps({
     get currentRootOf() { return () => currentRoot(); },
     // 重命名/移动把当前根自己也搬走时，视图根要同步（否则 currentRoot 仍指向旧路径）。
     get setCurrentRoot() {
-        return (next) => {
+        return (next: any) => {
             if (!isMultiWorkspace()) return;
             viewRootMod.lastFocusedRoot = next || '';
             renderWorkspaceCrumbs();
@@ -1760,31 +1760,31 @@ const explorerOps = createExplorerOps({
         };
     },
 });
-const parentFolderOf = (...a) => explorerOps.parentFolderOf(...a);
-const samePathValue = (...a) => explorerOps.samePathValue(...a);
-const pathWithinValue = (...a) => explorerOps.pathWithinValue(...a);
-const setFileClipboard = (...a) => explorerOps.setFileClipboard(...a);
-const moveEntriesByDrag = (...a) => explorerOps.moveEntriesByDrag(...a);
-const pasteFileClipboard = (...a) => explorerOps.pasteFileClipboard(...a);
-const openCreateEntryDialog = (...a) => explorerOps.openCreateEntryDialog(...a);
+const parentFolderOf = (...a: any[]) => (explorerOps.parentFolderOf as any)(...a);
+const samePathValue = (...a: any[]) => (explorerOps.samePathValue as any)(...a);
+const pathWithinValue = (...a: any[]) => (explorerOps.pathWithinValue as any)(...a);
+const setFileClipboard = (...a: any[]) => (explorerOps.setFileClipboard as any)(...a);
+const moveEntriesByDrag = (...a: any[]) => (explorerOps.moveEntriesByDrag as any)(...a);
+const pasteFileClipboard = (...a: any[]) => (explorerOps.pasteFileClipboard as any)(...a);
+const openCreateEntryDialog = (...a: any[]) => (explorerOps.openCreateEntryDialog as any)(...a);
 // 临时草稿：编排在 explorer-ops（唯一实现），文件菜单 / 编辑器右键只经这两个别名复用
-const createScratchFile = (...a) => explorerOps.createScratchFile(...a);
-const scratchMenuItems = (...a) => explorerOps.scratchMenuItems(...a);
-const deleteExplorerEntries = (...a) => explorerOps.deleteExplorerEntries(...a);
-const showExplorerMenu = (...a) => explorerOps.showExplorerMenu(...a);
+const createScratchFile = (...a: any[]) => (explorerOps.createScratchFile as any)(...a);
+const scratchMenuItems = (...a: any[]) => (explorerOps.scratchMenuItems as any)(...a);
+const deleteExplorerEntries = (...a: any[]) => (explorerOps.deleteExplorerEntries as any)(...a);
+const showExplorerMenu = (...a: any[]) => (explorerOps.showExplorerMenu as any)(...a);
 
 // closeReadingForEditor 退出阅读模式再打开编辑器（阅读模式不进标签页）
 function closeReadingForEditor() {
     if (readingMode && readingMode.isActive()) readingMode.close();
 }
 
-function findDocByPath(path) {
+function findDocByPath(path: any) {
     const key = String(path || '').replace(/\\/g, '/').toLowerCase();
-    return docSvc.docs.find((d) => String(d.path || '').replace(/\\/g, '/').toLowerCase() === key) || null;
+    return docSvc.docs.find((d: any) => String(d.path || '').replace(/\\/g, '/').toLowerCase() === key) || null;
 }
 
 // 运行配置的目标文件在某个标签里有未保存修改（磁盘目标运行前提示用）
-function openDocDirtyByPath(path) {
+function openDocDirtyByPath(path: any) {
     const doc = findDocByPath(path);
     return !!doc && !!doc.dirty;
 }
@@ -1795,11 +1795,11 @@ function openDocDirtyByPath(path) {
 const pluginImporter = createPluginImporter({
     elsDialogs,
     openConfirmDialog,
-    flash: (...args) => flash(...args),
+    flash: (...args: any[]) => (flash as any)(...args),
     get backend() { return backend; },
     // 导入器 ctx 的 workspace：与命令 / 视图同口径取「当前根」（多工作区下是聚焦会话的仓库）
     get workspaceFolder() { return currentRoot(); },
-    openVirtualDoc: (...args) => openVirtualDoc(...args),
+    openVirtualDoc: (...args: any[]) => (openVirtualDoc as any)(...args),
     activityLog,
 });
 const {openWithPluginImporter} = pluginImporter;
@@ -1838,7 +1838,7 @@ async function openDialog() {
 }
 
 // 项目徽标：取目录名前两个词的首字母（CaDt-DataLens → CD）
-function projectBadgeText(name) {
+function projectBadgeText(name: any) {
     const words = String(name || '')
         .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
         .split(/[^A-Za-z0-9\u4e00-\u9fa5]+/)
@@ -1963,7 +1963,7 @@ function initActivityBar() {
     if (els.abStructure) els.abStructure.addEventListener('click', () => toggleSidebarView('structure'));
     // 搜索入口已从活动栏移除（Ctrl+F / Ctrl+Shift+F 与菜单「编辑」两项兜底）：
     // 活动栏只留面板开关。
-    if (els.tbRun) els.tbRun.addEventListener('click', () => runController.run());
+    if (els.tbRun) els.tbRun.addEventListener('click', () => (runController as any).run());
     if (els.tbRunConfig) els.tbRunConfig.addEventListener('click', () => showRunConfigMenu(els.tbRunConfig));
     // 浏览器入口已从活动栏移到「应用页面」侧栏面板与文件菜单：
     // 活动栏只留面板开关，一次性动作不该和开关抢位置。
@@ -1989,9 +1989,9 @@ function initActivityBar() {
             {
                 label: '应用页面',
                 icon: 'list',
-                submenu: appPageGroups(settings).flatMap((group, index) => [
+                submenu: appPageGroups(settings).flatMap((group: any, index: any) => [
                     ...(index ? [{sep: true}] : []),
-                    ...group.pages.map((page) => ({
+                    ...group.pages.map((page: any) => ({
                         label: page.label,
                         icon: page.icon,
                         action: () => openAppPageTab(page.id),
@@ -2017,7 +2017,7 @@ const {focusAISession, handleNotifyActivation} = createAiSessionFocus({
 
 const messageCenter = createMessageCenter({
     focusSession: focusAISession,
-    runAction: (actionId) => {
+    runAction: (actionId: any) => {
         if (actionId === 'open-update-dialog') {
             // 重新检查并打开更新对话框（结果比消息里的快照新鲜）
             if (updateCheck) updateCheck.checkForUpdates();
@@ -2042,7 +2042,7 @@ window.__lens.messageCenter = messageCenter;
 // 只给 A/B 级清单用（落盘失败、多实例冲突、定时任务、子代理等）；即时反馈仍走 flash。
 // 创建晚于 editorGroups / explorerOps（它们在 2356 / 2589 行），故那些域经 getter 延迟取用。
 const failureNotifier = createFailureNotifier({
-    addMessage: (msg, opts) => messageCenter.add(msg, opts),
+    addMessage: (msg: any, opts: any) => messageCenter.add(msg, opts),
 });
 window.__lens.failureNotifier = failureNotifier;
 
@@ -2051,7 +2051,7 @@ window.__lens.failureNotifier = failureNotifier;
 const storageAutoClean = createStorageAutoClean({
     get backend() { return backend; },
     get settings() { return settings; },
-    get notify() { return (...args) => messageCenter.add(...args); },
+    get notify() { return (...args: any[]) => (messageCenter.add as any)(...args); },
     get activity() { return activityLog; },
     get logFrontend() { return logFrontend; },
 });
@@ -2068,12 +2068,12 @@ wipeguardCtrl = createAIWipeguard({
     getWsRoot: () => currentWatchRoot(),
     getSettings: () => settings,
     // L3 快照失败 / 跳过文件升级进消息中心（snapshotTick 内部 30 分钟节流，见 ai-wipeguard.ts）
-    notify: (msg, opts) => messageCenter.add(msg, opts),
-    isAIActive: (root) => !!(aiPanel && typeof aiPanel.wipeguardIsAIActive === 'function' && aiPanel.wipeguardIsAIActive(root || currentWatchRoot())),
+    notify: (msg: any, opts: any) => messageCenter.add(msg, opts),
+    isAIActive: (root: any) => !!(aiPanel && typeof aiPanel.wipeguardIsAIActive === 'function' && aiPanel.wipeguardIsAIActive(root || currentWatchRoot())),
     // LRU 淘汰 / 显式退订一个根：后端 watcher 跟着一起收（条目没了还开着监听，事件会立刻把
     // 条目建回来，淘汰永远压不下去）
-    onRootEvicted: (root) => releaseWipeguardWatch(root),
-    onCritical: (info) => {
+    onRootEvicted: (root: any) => releaseWipeguardWatch(root),
+    onCritical: (info: any) => {
         // 不停会话、不熔断写命令（2026-11-19 作者裁定）：合法批量删除（插件更新、切分支、
         // 装依赖）与真破坏在 watcher 眼里同形，误判一次就把正在干活的会话打断。改为把
         // 告警**插队投递**给挂在本工作区、正在运行的会话，由模型自己判断「跟我有没有关系」；
@@ -2100,7 +2100,7 @@ wipeguardCtrl = createAIWipeguard({
             actionId: 'open-wipeguard-settings',
         }, {toast: true});
     },
-    onWarn: (info) => {
+    onWarn: (info: any) => {
         messageCenter.add({kind: 'info', title: '工作区防护提示', body: info.reason}, {toast: true});
     },
 });
@@ -2117,7 +2117,7 @@ void wipeguardSnapshotTimer;
 
 // 活动栏「AI 会话」图标状态点：由会话列表域算好后推送（error>pending>done），
 // 这里只负责把 kind 映射成按钮上的颜色 class，与 Git 图标的 .ab-dot 同一视觉语言。
-function applySessionBadge(kind) {
+function applySessionBadge(kind: any) {
     const btn = els.abChats;
     if (!btn) return;
     btn.classList.remove('dot-error', 'dot-pending', 'dot-done');
@@ -2129,9 +2129,9 @@ function ensureOrchestrationHost() {
     if (!orchestrationHost) orchestrationHost = createOrchestrationHost({
         get backend() { return backend; }, getAI: () => aiPanel, getSettings: () => settings,
         ensureAI: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
-        getWorkspace: () => currentRoot() || '', flash: (...args) => flash(...args),
-        openAppPageTab: (...args) => openAppPageTab(...args), openOrchestrationTab: (...args) => openOrchestrationTab(...args),
-        confirmAction: (m, a, ok, t, v, o) => openConfirmDialog(m, a, ok, t, v, o),
+        getWorkspace: () => currentRoot() || '', flash: (...args: any[]) => (flash as any)(...args),
+        openAppPageTab: (...args: any[]) => (openAppPageTab as any)(...args), openOrchestrationTab: (...args: any[]) => (openOrchestrationTab as any)(...args),
+        confirmAction: ((m: any, a: any, ok: any, t: any, v: any, o: any) => openConfirmDialog(m, a, ok, t, v, o)) as any,
     });
     return orchestrationHost;
 }
@@ -2246,23 +2246,23 @@ function initAIPanel() {
         backend,
         getAIConfig: () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null),
         // modelRef → 请求配置（漏传则每次发言都报「模型不可用」——群聊 G2 接线事故修复）
-        resolveModel: (ref) => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.resolveModel(ref) : null),
+        resolveModel: (ref: any) => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.resolveModel(ref) : null),
         // G5 落地：群成员只读文件工具执行体（读取/搜索/格式化助手在面板闭包里，
         // 路径边界在面板侧钳到群工作区）。漏传则成员请求不下发工具，退回纯对话。
-        execMemberTool: (name, argsJson, workspace) => (
+        execMemberTool: (name: any, argsJson: any, workspace: any) => (
             aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.execMemberTool(name, argsJson, workspace) : null
         ),
-        flash: (...args) => flash(...args),
+        flash: (...args: any[]) => (flash as any)(...args),
         // 落盘 / 调度等后台失败：走消息中心 + toast + 节流（状态栏 flash 5s 就清，看不见）
-        notifyFailure: (...args) => failureNotifier.notifyFailure(...args),
+        notifyFailure: (...args: any[]) => (failureNotifier.notifyFailure as any)(...args),
         // G6 面板化：点群聊行 / 创建群聊 → AI 面板切到群聊视图（不再开内容区标签页）
-        openGroupView: (spec) => {
+        openGroupView: (spec: any) => {
             if (aiPanel && aiPanel.bridgeShowGroupView) aiPanel.bridgeShowGroupView(spec);
         },
         getWorkspace: () => (currentRoot() || ''),
         // G4 纪要带回会话：走面板信箱（deliverToSessions）；会话 id 取面板当前会话
         deliverToSessions: aiPanel.aiGroupApi
-            ? (...args) => aiPanel.aiGroupApi.deliverToSessions(...args)
+            ? (...args: any[]) => (aiPanel.aiGroupApi.deliverToSessions as any)(...args)
             : null,
         getCurrentSessionId: () => {
             try {
@@ -2281,17 +2281,17 @@ function initAIPanel() {
         saveConfig: () => {
             if (aiPanel && aiPanel.aiGroupApi) aiPanel.aiGroupApi.saveConfig();
         },
-        flash: (...args) => flash(...args),
-        confirm: (message, action, okLabel, title, variant, options) => openConfirmDialog(message, action, okLabel, title, variant, options),
+        flash: (...args: any[]) => (flash as any)(...args),
+        confirm: (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options),
         // 新建群聊弹窗左下角的齿轮：直达 应用页面 → 智能体（成员管理）；箭头包一层防
         // 组合根声明顺序（openAppPageTab 在 bridgeUI 解构之后才有值），调用时才求值
-        openAppPageTab: (...args) => openAppPageTab(...args),
+        openAppPageTab: (...args: any[]) => (openAppPageTab as any)(...args),
         dialog: aiPanel.aiGroupApi
             ? {
-                open: (...args) => aiPanel.aiGroupApi.openDialog(...args),
+                open: (...args: any[]) => (aiPanel.aiGroupApi.openDialog as any)(...args),
                 close: () => aiPanel.aiGroupApi.closeDialog(),
-                node: (...args) => aiPanel.aiGroupApi.node(...args),
-                button: (...args) => aiPanel.aiGroupApi.button(...args),
+                node: (...args: any[]) => (aiPanel.aiGroupApi.node as any)(...args),
+                button: (...args: any[]) => (aiPanel.aiGroupApi.button as any)(...args),
                 enhanceSelect: aiPanel.aiGroupApi.enhanceSelect,
             }
             : {},
@@ -2301,13 +2301,13 @@ function initAIPanel() {
     aiGroupView = createAIGroupView({
         runtime: aiGroupRuntime,
         getAIConfig: () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null),
-        renderMarkdown: aiPanel.aiGroupApi ? (text) => aiPanel.aiGroupApi.renderMarkdown(text) : null,
+        renderMarkdown: aiPanel.aiGroupApi ? (text: any) => aiPanel.aiGroupApi.renderMarkdown(text) : null,
         enhanceAnswerBody: aiPanel.aiGroupApi && aiPanel.aiGroupApi.enhanceAnswerBody
-            ? (root) => aiPanel.aiGroupApi.enhanceAnswerBody(root)
+            ? (root: any) => aiPanel.aiGroupApi.enhanceAnswerBody(root)
             : null,
-        flash: (...args) => flash(...args),
+        flash: (...args: any[]) => (flash as any)(...args),
         // 成员详情：头像 / 名字点击 → 内容区标签页（像子代理）；hook 在 bridge 工厂后回填
-        openMemberTab: (spec) => {
+        openMemberTab: (spec: any) => {
             if (openGroupMemberTabHook) openGroupMemberTabHook(spec);
             else flash('成员详情视图不可用：界面尚未就绪');
         },
@@ -2317,7 +2317,7 @@ function initAIPanel() {
         },
         groupHub: {
             list: () => aiGroupRuntime.groupList(),
-            open: (groupId, title) => {
+            open: (groupId: any, title: any) => {
                 if (aiPanel && aiPanel.bridgeShowGroupView) aiPanel.bridgeShowGroupView({groupId, title});
             },
             create: () => {
@@ -2325,7 +2325,7 @@ function initAIPanel() {
             },
         },
         // ⋯ 菜单里的「群设置…」：复用侧栏的面板对话框实现
-        openGroupSettings: (groupId) => {
+        openGroupSettings: (groupId: any) => {
             if (aiGroupSidebar && aiGroupSidebar.openGroupSettingsDialog) aiGroupSidebar.openGroupSettingsDialog(groupId);
         },
     });
@@ -2333,18 +2333,18 @@ function initAIPanel() {
     aiGroupMemberView = createAIGroupMemberView({
         runtime: aiGroupRuntime,
         getAIConfig: () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null),
-        renderMarkdown: aiPanel.aiGroupApi ? (text) => aiPanel.aiGroupApi.renderMarkdown(text) : null,
+        renderMarkdown: aiPanel.aiGroupApi ? (text: any) => aiPanel.aiGroupApi.renderMarkdown(text) : null,
         enhanceAnswerBody: aiPanel.aiGroupApi && aiPanel.aiGroupApi.enhanceAnswerBody
-            ? (root) => aiPanel.aiGroupApi.enhanceAnswerBody(root)
+            ? (root: any) => aiPanel.aiGroupApi.enhanceAnswerBody(root)
             : null,
-        flash: (...args) => flash(...args),
+        flash: (...args: any[]) => (flash as any)(...args),
         // 成员详情页「打开群聊」：面板切回该群视图
-        openGroupView: (spec) => {
+        openGroupView: (spec: any) => {
             if (aiPanel && aiPanel.bridgeShowGroupView) aiPanel.bridgeShowGroupView(spec);
         },
     });
     window.__lens.aiGroupRuntime = aiGroupRuntime;
-    window.__mockAiEmit = (name, payload) => {
+    window.__mockAiEmit = (name: any, payload: any) => {
         // dev mock 的 ai-* 事件与真实 Wails EventsOn 同语义：面板与群聊运行时都要认领
         if (aiPanel) aiPanel.handleEvent(name, payload);
         if (aiGroupRuntime) aiGroupRuntime.handleEvent(name, payload);
@@ -2353,24 +2353,24 @@ function initAIPanel() {
         // 新增 Go 侧 aiEvent* 常量时必须同步加进这里，否则事件发出后前端无人接收
         // （ai-retry 曾长期漏订阅，导致流式状态条的重试提示是死代码）。
         for (const eventName of ['ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry', 'ai-param-adjust', 'ai-queue']) {
-            appEvents.onApp(eventName, (payload) => {
+            appEvents.onApp(eventName, (payload: any) => {
                 if (aiPanel) aiPanel.handleEvent(eventName, payload);
                 if (aiGroupRuntime) aiGroupRuntime.handleEvent(eventName, payload);
             });
         }
         // 定时任务：sched-fire 由 Go 调度器广播（多窗口都会收到，执行去重在面板内裁决）
-        appEvents.onApp('sched-fire', (payload) => {
+        appEvents.onApp('sched-fire', (payload: any) => {
             if (aiPanel && typeof aiPanel.handleScheduleFire === 'function') {
                 try { aiPanel.handleScheduleFire(payload); } catch (e) {}
             }
         });
         // AI 计时器：到点/停止事件（多窗口都会收到，胶囊只在启动窗口注册过）
-        appEvents.onApp('ai-timer-fired', (info) => {
+        appEvents.onApp('ai-timer-fired', (info: any) => {
             if (aiPanel && typeof aiPanel.handleTimerEvent === 'function') {
                 try { aiPanel.handleTimerEvent('ai-timer-fired', info); } catch (e) {}
             }
         });
-        appEvents.onApp('ai-timer-stopped', (info) => {
+        appEvents.onApp('ai-timer-stopped', (info: any) => {
             if (aiPanel && typeof aiPanel.handleTimerEvent === 'function') {
                 try { aiPanel.handleTimerEvent('ai-timer-stopped', info); } catch (e) {}
             }
@@ -2382,7 +2382,7 @@ function initAIPanel() {
                 try { aiPanel.refreshScheduleSettings(); } catch (e) {}
             }
             // 应用页面标签页开着时也要刷新（修复跨窗口/工具 CRUD 后标签页陈旧）
-            const schedDoc = docSvc.docs.find((d) => d.appPage === 'schedules');
+            const schedDoc = docSvc.docs.find((d: any) => d.appPage === 'schedules');
             if (schedDoc && schedDoc.appPageRoot && schedDoc.appPageRoot.isConnected
                 && aiPanel && typeof aiPanel.refreshScheduleSettings === 'function') {
                 try { aiPanel.refreshScheduleSettings(); } catch (e) {}
@@ -2393,8 +2393,8 @@ function initAIPanel() {
         // 发出的窗口自己也收（v3 广播无定向），applyRemoteSettings 会写回同源值，幂等。
         // 上次 settings-changed 处理时的权威开关值（null=尚未收到过事件）。
         // 本地开关先改 settings 再广播，处理器里 settings 已是新值，故必须以独立基线比对 payload。
-        let lastCog = null;
-        appEvents.onApp('settings-changed', (payload) => {
+        let lastCog: any = null;
+        appEvents.onApp('settings-changed', (payload: any) => {
             const values = payload && payload.values;
             if (!values) return;
             // 认知索引开关翻转：应用页面的入口可见性（visibleWhen=aiCognition）与已开的认知页
@@ -2411,20 +2411,20 @@ function initAIPanel() {
             if (mavenUi) mavenUi.revalidate(); // Maven 图标随设置重算（补扫后即出现；revalidate 内部含已就绪跳过）
         });
         // MCP 客户端：Go 侧世代/状态事件都推全量快照，面板整表替换（ai-mcp.js §5.4）
-        appEvents.onApp('mcp-tools-changed', (snapshot) => {
+        appEvents.onApp('mcp-tools-changed', (snapshot: any) => {
             if (aiPanel && typeof aiPanel.handleMcpEvent === 'function') {
                 try { aiPanel.handleMcpEvent(snapshot); } catch (e) {}
             }
             refreshExternalToolsPaneIfVisible();
         });
-        appEvents.onApp('mcp-status-changed', (snapshot) => {
+        appEvents.onApp('mcp-status-changed', (snapshot: any) => {
             if (aiPanel && typeof aiPanel.handleMcpEvent === 'function') {
                 try { aiPanel.handleMcpEvent(snapshot); } catch (e) {}
             }
             refreshExternalToolsPaneIfVisible();
         });
         // 桌面控制状态广播（desktop-grant-changed）：别的窗口改了同一会话的启用状态时刷新本窗口 UI
-        appEvents.onApp('desktop-grant-changed', (payload) => {
+        appEvents.onApp('desktop-grant-changed', (payload: any) => {
             if (aiPanel && typeof aiPanel.handleDesktopGrantEvent === 'function') {
                 try { aiPanel.handleDesktopGrantEvent(payload); } catch (e) {}
             }
@@ -2433,7 +2433,7 @@ function initAIPanel() {
 }
 
 // toggleSidebarFilter 侧边栏文件名过滤框的开关与清理
-function toggleSidebarFilter(force) {
+function toggleSidebarFilter(force: any) {
     if (!els.sbFilterRow || !els.sbFilter) return;
     const show = typeof force === 'boolean' ? force : els.sbFilterRow.classList.contains('hidden');
     els.sbFilterRow.classList.toggle('hidden', !show);
@@ -2458,20 +2458,20 @@ function initExplorer() {
         filterBtn: els.sbFilterBtn,
         listBtn: els.sbModeList,
         treeBtn: els.sbModeTree,
-        readDir: (path, limit) => backend.ReadDir(path, limit),
-        dirMtime: (path) => (typeof backend.DirMtime === 'function' ? backend.DirMtime(path) : Promise.resolve(0)),
+        readDir: (path: any, limit: any) => backend.ReadDir(path, limit),
+        dirMtime: (path: any) => (typeof backend.DirMtime === 'function' ? backend.DirMtime(path) : Promise.resolve(0)),
         // 文件树的「临时草稿」固定节点（JetBrains Scratches 同款）：.cadt 从树里隐藏，
         // 草稿单独挂一个根级节点，路径就是 <ws>/.cadt/scratch
         scratchRoot: () => scratchDir(currentRoot()),
-        openPath: (path) => openPath(path),
+        openPath: (path: any) => openPath(path, {}),
         openFolder: () => openFolderDialog(),
         openFileDialog: () => openDialog(),
         isSupported: isSupportedFile,
-        onContextMenu: (info, x, y) => showExplorerMenu(info, x, y),
-        onMove: (items, destDir) => moveEntriesByDrag(items, destDir),
+        onContextMenu: (info: any, x: any, y: any) => showExplorerMenu(info, x, y),
+        onMove: (items: any, destDir: any) => moveEntriesByDrag(items, destDir),
         onToggleFilter: toggleSidebarFilter,
         canDrag: () => !settings.readOnlyMode,
-        onModeChange: (mode) => {
+        onModeChange: (mode: any) => {
             settings.sidebarMode = mode;
             applySettings();
             // 列表/树根不同，文件监听根要跟着切（列表模式根=工作区或单文件目录）
@@ -2488,7 +2488,7 @@ function initExplorer() {
                 if (explorer && explorer.setFilter) explorer.setFilter(els.sbFilter.value);
             }, 150);
         });
-        els.sbFilter.addEventListener('keydown', (e) => {
+        els.sbFilter.addEventListener('keydown', (e: any) => {
             if (e.key === 'Escape') {
                 e.stopPropagation();
                 toggleSidebarFilter(false);
@@ -2498,20 +2498,20 @@ function initExplorer() {
     applySidebarUI();
     if (els.btnSidebar) els.btnSidebar.addEventListener('click', () => toggleSidebar());
     // 各左侧面板标题栏的「−」收起按钮：统一收起侧边栏（含文件树 / 结构 / git / AI 会话）
-    document.querySelectorAll('.sb-collapse').forEach((btn) => {
+    document.querySelectorAll('.sb-collapse').forEach((btn: any) => {
         btn.addEventListener('click', () => toggleSidebar(false));
     });
     if (els.lock) els.lock.addEventListener('click', () => {
         settings.readOnlyMode = !settings.readOnlyMode;
         applySettings();
         if (settings.readOnlyMode) {
-            const hasDirty = docSvc.docs.some((doc) => doc.dirty);
+            const hasDirty = docSvc.docs.some((doc: any) => doc.dirty);
             flash(hasDirty ? '已切换为只读；有未保存修改，解锁后可保存' : '已切换为只读');
         } else {
             flash('已解除只读锁定');
         }
     });
-    if (els.bannerClose) els.bannerClose.addEventListener('click', (e) => {
+    if (els.bannerClose) els.bannerClose.addEventListener('click', (e: any) => {
         e.stopPropagation();
         dismissBanner();
     });
@@ -2526,7 +2526,7 @@ const {copyText, copyStructureTree, exportStructureTree, showInFolder, copyStruc
 
 let untitledSeq = 0;
 
-function newDocumentWith(baseName, content) {
+function newDocumentWith(baseName: any, content: any) {
     untitledSeq += 1;
     const dot = baseName.lastIndexOf('.');
     const stem = dot > 0 ? baseName.slice(0, dot) : baseName;
@@ -2604,13 +2604,13 @@ function revealActiveSessionInList() {
 function activeSessionIdNow() {
     try {
         if (!aiPanel || typeof aiPanel.bridgeListSessions !== 'function') return '';
-        const hit = aiPanel.bridgeListSessions().find((s) => s.active);
+        const hit = aiPanel.bridgeListSessions().find((s: any) => s.active);
         return hit ? hit.id : '';
     } catch (e) { return ''; }
 }
 
 // 把切换前的当前会话恢复到切换后的槽位，并定位到它在列表里的位置。
-function restoreActiveSessionAfterModeSwitch(keepId) {
+function restoreActiveSessionAfterModeSwitch(keepId: any) {
     try {
         if (keepId && aiPanel && typeof aiPanel.bridgeRestoreActiveSession === 'function') {
             aiPanel.bridgeRestoreActiveSession(keepId);
@@ -2651,9 +2651,9 @@ const welcomeEntries = {
     search: () => openGlobalSearch(),
     settings: () => openSettings('general'),
 };
-els.welcome.querySelectorAll('.wb-item[data-wentry]').forEach((btn) => {
+els.welcome.querySelectorAll('.wb-item[data-wentry]').forEach((btn: any) => {
     btn.addEventListener('click', () => {
-        const run = welcomeEntries[btn.dataset.wentry];
+        const run = (welcomeEntries as any)[btn.dataset.wentry];
         if (run) run();
     });
 });
@@ -2786,30 +2786,30 @@ const settingsPaneUsageStats = createSettingsPaneUsageStats({
 // AI 面板是惰性初始化的（initAIPanel 只在面板交互路径触发）：用户没开过面板就点开这两页
 // 时必须先兜底建面板（initAIPanel 自带 if (aiPanel) return 幂等），否则挂载器返回 null、
 // 标签页空白且再激活不自愈（doc.pane 守卫挡住重挂）——兜底与设置页 AI 子页、外部工具页同款。
-pluginHostWiring.initPluginPages(setPluginPageResolver);
+pluginHostWiring.initPluginPages(setPluginPageResolver as any);
 const appPageMounters = {
     ...pluginHostWiring.pluginPageMounters(),
-    'usage-stats': (root) => settingsPaneUsageStats.mount(root),
+    'usage-stats': (root: any) => settingsPaneUsageStats.mount(root),
     // 编排看板：应用页面与独立标签页共用挂载器；域实例惰性创建。
-    'orchestration': (root, workspace) => ensureOrchestrationHost().mountBoard(root, workspace || currentRoot() || ''),
+    'orchestration': (root: any, workspace: any) => ensureOrchestrationHost().mountBoard(root, workspace || currentRoot() || ''),
     // perWorkspace 页：第二个参数是标签页绑定的固定根（认知索引 / 补丁库）。
     // 每个标签页新建独立实例——页面模块有模块级状态，共用会让两个标签互相覆盖。
-    'patches': (root, ws) => appPagesHost.makePatchesPane(ws).mount(root, ws),
-    'activity': (root) => activityPane.mount(root),
-    'schedules': (root) => {
+    'patches': (root: any, ws: any) => appPagesHost.makePatchesPane(ws).mount(root, ws),
+    'activity': (root: any) => activityPane.mount(root),
+    'schedules': (root: any) => {
         if (!aiPanel) initAIPanel();
         return aiPanel && aiPanel.bridgeMountSchedules ? aiPanel.bridgeMountSchedules(root) : null;
     },
     // 智能体的 DOM 停靠在 #agents-park，mount 搬进 / 卸载搬出（ai/agent/ai-agent-settings.js）
-    'agents': (root) => {
+    'agents': (root: any) => {
         if (!aiPanel) initAIPanel();
         return aiPanel && aiPanel.bridgeMountAgents ? aiPanel.bridgeMountAgents(root) : null;
     },
     // 外部工具的 DOM 停靠在 #extcap-park，mount 搬进 / 卸载搬出（settings-pane-external-tools.js）
-    'external-tools': (root) => settingsPaneExternalTools.mount(root),
+    'external-tools': (root: any) => settingsPaneExternalTools.mount(root),
     // 认知索引：纯组件重建型（不依赖 aiPanel 闭包，无需兜底初始化）；入口条件可见（visibleWhen=aiCognition）
     // 每个标签页一个独立实例，交给 WeakMap 记录以便按标签刷新。
-    'cognition': (root, ws) => {
+    'cognition': (root: any, ws: any) => {
         const inst = appPagesHost.makeCognitionPage(ws);
         appPagesHost.registerCognitionInstance(root, inst);
         return inst.mount(root, ws);
@@ -2848,16 +2848,16 @@ const appPagesHost = createAppPagesHost({
     nav: () => appPagesNav, // 延迟取：实例在本行之后创建
     getDocs: () => docSvc.docs,
     elSidebar: () => els.sidebar,
-    toggleSidebarView: (view) => toggleSidebarView(view),
+    toggleSidebarView: (view: any) => toggleSidebarView(view),
     currentRoot: () => currentRoot(),
     backend: () => backend,
     settings: () => settings,
-    flash: (msg, isErr) => flash(msg, isErr),
-    openConfirmDialog: (...a) => openConfirmDialog(...a),
-    openPath: (p) => openPath(p),
-    openSettingsAtRow: (pane, row) => openSettingsAtRow(pane, row),
-    createPatchesPane: (d) => createSettingsPanePatches(d),
-    createCognitionPage: (d) => createAICognitionPage(d),
+    flash: (msg: any, isErr: any) => flash(msg, isErr),
+    openConfirmDialog: (...a: any[]) => (openConfirmDialog as any)(...a),
+    openPath: (p: any) => openPath(p, {}),
+    openSettingsAtRow: (pane: any, row: any) => openSettingsAtRow(pane, row),
+    createPatchesPane: (d: any) => createSettingsPanePatches(d),
+    createCognitionPage: (d: any) => createAICognitionPage(d),
     externalToolsPane: () => settingsPaneExternalTools,
 });
 // 解构出各入口（调用点按原名使用；registry 方法由 main.js 的 getter 转发）
@@ -2869,7 +2869,7 @@ const {
 const appPagesNav = createAppPagesNav({
     settings: () => settings,
     actions: () => APP_PAGE_ACTIONS,
-    openPage: (id) => openAppPageTab(id),
+    openPage: (id: any) => openAppPageTab(id),
 });
 // 设置 → 存储与清理 → 「工作区防护」区：开关组 / 备份时间线 / 快照清单
 //（ai-wipeguard.ts 的恢复出口；storage pane 渲染完后由 renderStoragePane 包装追加渲染）
@@ -2881,7 +2881,7 @@ const settingsPaneWipeguard = createSettingsPaneWipeguard({
     get flash() { return flash; },
     get syncConfig() { return () => wipeguardCtrl.syncConfig(); },
     get confirmAction() {
-        return (message, action, okLabel, title, variant, options) => openConfirmDialog(message, action, okLabel, title, variant, options);
+        return (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options);
     },
 });
 // 设置 → 存储与清理 → 「计划文件（.cadt/plan）」区：扫描 / 预览 / 逐项删除（过期计划清除方案）
@@ -2893,7 +2893,7 @@ const settingsPanePlanCleanup = createSettingsPanePlanCleanup({
     get openVirtualDoc() { return openVirtualDoc; },
     get planCleanup() { return planCleanupCore; },
     get confirmAction() {
-        return (message, action, okLabel, title, variant) => openConfirmDialog(message, action, okLabel, title, variant);
+        return (message: any, action: any, okLabel: any, title: any, variant: any) => openConfirmDialog(message, action, okLabel, title, variant);
     },
 });
 // 工作区预指令：打开工作区自动执行（shell/lifecycle-hooks.js 控制器）；写动作无条件动作审批
@@ -2903,7 +2903,7 @@ const lifecycleHooksCtl = createLifecycleHooks({
     get backend() { return backend; },
     get sessionPathKey() { return sessionPathKey; },
     get getWorkspace() { return () => currentRoot() || ''; },
-    get addMessage() { return (...args) => messageCenter.add(...args); },
+    get addMessage() { return (...args: any[]) => (messageCenter.add as any)(...args); },
     get activityLog() { return activityLog; },
 });
 // 设置 → 生命周期：条目列表 + 编辑器（总开关行在 index.html 静态结构，id lifecycle-enabled）
@@ -2912,13 +2912,13 @@ const settingsPaneLifecycle = createSettingsPaneLifecycle({
     get applySettings() { return applySettings; },
     get flash() { return flash; },
     get confirmAction() {
-        return (message, action, okLabel, title, variant, options) => openConfirmDialog(message, action, okLabel, title, variant, options);
+        return (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options);
     },
     get analyzeDangerousCommand() { return analyzeDangerousCommand; },
     get sessionPathKey() { return sessionPathKey; },
     get getWorkspace() { return () => currentRoot() || ''; },
     get runOnce() { return () => lifecycleHooksCtl.runForWorkspace(currentRoot() || ''); },
-    get runOnceEntry() { return (entryId) => lifecycleHooksCtl.runOnceForEntry(entryId, currentRoot() || ''); },
+    get runOnceEntry() { return (entryId: any) => lifecycleHooksCtl.runOnceForEntry(entryId, currentRoot() || ''); },
     // 弹窗挂在 body（不在 .settings-pane 里），enhanceSetSelects 扫不到——打开后手动增强
     get enhanceSelect() { return settingsUI.enhanceSelect; },
 });
@@ -2934,7 +2934,7 @@ const settingsPaneStorage = createSettingsPaneStorage({
     get root() { return () => currentRoot() || ''; },
     get enhanceSetSelects() { return () => settingsUI.enhanceSetSelects(); },
     get openConfirmDialog() {
-        return (message, action, okLabel, title, variant) => openConfirmDialog(message, action, okLabel, title, variant);
+        return (message: any, action: any, okLabel: any, title: any, variant: any) => openConfirmDialog(message, action, okLabel, title, variant);
     },
 });
 // 设置 → 菜单管理：显隐 / 排序 / 模板，配置只在 settings.newFileMenu 一份
@@ -2965,10 +2965,10 @@ const settingsPaneExternalTools = createSettingsPaneExternalTools({
         };
     },
     get confirmAction() {
-        return (message, action, okLabel, title, variant, options) => openConfirmDialog(message, action, okLabel, title, variant, options);
+        return (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options);
     },
     // 该工厂创建时会立即读取 deps.openExternalUrl；用包装函数把真正的 openExternalUrl 读取推迟到点击时
-    get openExternalUrl() { return (url) => openExternalUrl(url); },
+    get openExternalUrl() { return (url: any) => openExternalUrl(url); },
 });
 const debugConsoleBtn = document.getElementById('opt-debug-console');
 if (debugConsoleBtn) debugConsoleBtn.addEventListener('click', () => toggleDockView('debug'));
@@ -3071,7 +3071,7 @@ elsSettings.writingDailyGoal.addEventListener('change', () => {
     applySettings();
 });
 
-window.addEventListener('wheel', (e) => {
+window.addEventListener('wheel', (e: any) => {
     if (!e.ctrlKey) return;
     e.preventDefault();
     if (!els.editor.contains(e.target)) return;
@@ -3097,7 +3097,7 @@ window.addEventListener('wheel', (e) => {
 
 const winControls = document.getElementById('win-controls');
 if (rt) {
-    const maxBtn = document.getElementById('wc-max');
+    const maxBtn = document.getElementById('wc-max')!;
     const syncMaxIcon = async () => {
         const maximised = await rt.WindowIsMaximised();
         maxBtn.innerHTML = iconSvg(maximised ? 'restore' : 'maximize', 12);
@@ -3109,15 +3109,15 @@ if (rt) {
             if (window.wails && window.wails.flags) window.wails.flags.enableResize = !maximised;
         } catch (e) {}
     };
-    document.getElementById('wc-min').addEventListener('click', () => rt.WindowMinimise());
+    document.getElementById('wc-min')!.addEventListener('click', () => rt.WindowMinimise());
     maxBtn.addEventListener('click', async () => {
         rt.WindowToggleMaximise();
         setTimeout(syncMaxIcon, 100);
     });
     // 标题栏 X 走窗口级关闭（触发 Go 的 WindowClosing：托盘隐藏/关窗确认/
     // 最后一个窗口收口）；runtime.Quit 是应用级退出，留给菜单里的「退出」。
-    document.getElementById('wc-close').addEventListener('click', () => { if (rt.WindowClose) rt.WindowClose(); else if (rt.Quit) rt.Quit(); });
-    document.getElementById('toolbar').addEventListener('dblclick', (e) => {
+    document.getElementById('wc-close')!.addEventListener('click', () => { if (rt.WindowClose) rt.WindowClose(); else if (rt.Quit) rt.Quit(); });
+    document.getElementById('toolbar')!.addEventListener('dblclick', (e: any) => {
         if (e.target.closest('button, input, select, textarea')) return;
         rt.WindowToggleMaximise();
         setTimeout(syncMaxIcon, 120);
@@ -3125,24 +3125,24 @@ if (rt) {
     window.addEventListener('resize', syncMaxIcon);
     syncMaxIcon();
 } else {
-    winControls.style.display = 'none';
+    winControls!.style.display = 'none';
 }
 
 const menuBarMod = createMenuBar({
     get activityLog() { return activityLog; },
     // 下拉渲染需要的四项：菜单项清单 + 子菜单用的右键菜单实例 + 预测锥判定
-    menuItems: (kind) => menuItems(kind),
+    menuItems: (kind: any) => menuItems(kind),
     ctxMenu: () => ctxMenu,
-    inSubmenuCone: (x, y, anchor, menu) => inSubmenuCone(x, y, anchor, menu),
-    pointInRect: (x, y, rect) => pointInRect(x, y, rect),
+    inSubmenuCone: (x: any, y: any, anchor: any, menu: any) => inSubmenuCone(x, y, anchor, menu),
+    pointInRect: (x: any, y: any, rect: any) => pointInRect(x, y, rect),
     submenuConeDelay: SUBMENU_CONE_CLOSE_DELAY_MS,
     get currentMode() { return docSvc.currentMode; },
     get editor() { return docSvc.editor; },
-    get els() { return els; },
+    get els(): any { return els; },
     get file() { return docSvc.file; },
     get flash() { return flash; },
     get flushCsvCellEditor() { return flushCsvCellEditor; },
-    get getFormatSettings() { return getFormatSettings; },
+    get getFormatSettings(): any { return getFormatSettings; },
     get markDocDirty() { return markDocDirty; },
     get renderCsvTableView() { return renderCsvTableView; },
     get settings() { return settings; },
@@ -3206,7 +3206,7 @@ const findBar = createFindBar({
 const {closeFindBar, ensureFindBarHost, findState, findTarget, focusFindEditor, openFindBar, runFind} = findBar;
 const globalSearch = createGlobalSearch({
     get backend() { return backend; },
-    get els() { return els; },
+    get els(): any { return els; },
     // 命中定位转调主漏斗（nav-history 埋点随之生效），不再自带近重复实现；
     // activateDoc/currentMode/editor/switchMode/waitUntil 随收敛移除（审查 P2 死接线）
     get selectLineInDoc() { return selectLineInDoc; },
@@ -3228,7 +3228,7 @@ const shiftDoubleTap = createShiftDoubleTap();
 
 // 全局搜索「搜索 AI 会话」命中跳转：打开 AI 面板 → 切到该会话 → 按 mid 定位消息并高亮。
 // mid 在面板里找不到时（索引滞后）退回按 liveIndex 兜底，找不到就只切会话。
-async function openAISessionHit(hit) {
+async function openAISessionHit(hit: any) {
     if (!aiPanel || !aiPanel.bridgeSwitchSession) throw new Error('AI 面板未初始化');
     aiPanel.open(true);
     await aiPanel.bridgeSwitchSession(hit.sessionId);
@@ -3307,7 +3307,7 @@ const quickSwitchMod = createQuickSwitch({
     get refreshScratchEntries() { return refreshScratchEntries; },
     get toggleSidebar() { return toggleSidebar; },
     get toggleSidebarView() { return toggleSidebarView; },
-    get toggleTerminalPanel() { return toggleTerminalPanel; },
+    get toggleTerminalPanel(): any { return toggleTerminalPanel; },
     get viewDisabled() { return viewDisabled; },
     get viewLabel() { return viewLabel; },
     get viewOptionsFor() { return viewOptionsFor; },
@@ -3368,7 +3368,7 @@ const {
 
 // 命名标签会话（多快照，与单槽自动恢复并存、互不覆盖）。传上下文工厂函数延迟求值：
 // bridgeUI 的 openXxxTab 在文件更下方才解构，工厂在首次调用时才读，避开 TDZ 且不拍快照。
-const namedSessionStore = createNamedSessionStore((level, msg) => logFrontend(level, msg));
+const namedSessionStore = createNamedSessionStore((level: any, msg: any) => logFrontend(level, msg));
 const namedSessions = createNamedSessions(() => ({
     store: namedSessionStore,
     backend,
@@ -3437,7 +3437,7 @@ const propertiesUI = createPropertiesUI({
     get baseNameOf() { return baseNameOf; },
     get dirty() { return docSvc.dirty; },
     get docs() { return docSvc.docs; },
-    get elsDialogs() { return elsDialogs; },
+    get elsDialogs(): any { return elsDialogs; },
     get file() { return docSvc.file; },
     get flash() { return flash; },
     get fmtSize() { return fmtSize; },
@@ -3469,16 +3469,16 @@ const updateCheck = createUpdateCheck({
     get appReleasesUrl() { return appReleasesUrl; },
     get backend() { return backend; },
     get closeDialogs() { return closeDialogs; },
-    get elsDialogs() { return elsDialogs; },
+    get elsDialogs(): any { return elsDialogs; },
     get flash() { return flash; },
     get logFrontend() { return logFrontend; },
     get openDialogEl() { return openDialogEl; },
     get openExternalUrl() { return openExternalUrl; },
-    get renderMarkdownHtml() { return renderMarkdownHtml; },
+    get renderMarkdownHtml(): any { return renderMarkdownHtml; },
     get settings() { return settings; },
     get updateStatus() { return updateStatus; },
     // 发现新版本进消息中心（message-center.js）
-    get addMessage() { return (...args) => messageCenter.add(...args); },
+    get addMessage() { return (...args: any[]) => (messageCenter.add as any)(...args); },
 });
 const {autoCheckUpdateOnStart, checkForUpdates} = updateCheck;
 const formatConvert = createFormatConvert({
@@ -3487,7 +3487,7 @@ const formatConvert = createFormatConvert({
     get editor() { return docSvc.editor; },
     get file() { return docSvc.file; },
     get flash() { return flash; },
-    get openPath() { return openPath; },
+    get openPath(): any { return openPath; },
 });
 const {convertMenuItems, repairJsonAction} = formatConvert;
 // 批量转换队列（docs/unfinished-plans/batch-convert-queue.md）：队列状态机与对话框全在
@@ -3506,18 +3506,18 @@ const cmdHostDeps = {
     settings: () => settings,
     workspace: () => currentRoot() || '',
     isDocReadOnly,
-    flash: (...a) => flash(...a),
-    openVirtualDoc: (...a) => openVirtualDoc(...a),
-    markDocDirty: (d) => markDocDirty(d),
+    flash: (...a: any[]) => (flash as any)(...a),
+    openVirtualDoc: (...a: any[]) => (openVirtualDoc as any)(...a),
+    markDocDirty: (d: any) => markDocDirty(d),
     updateStatus: () => updateStatus(),
 };
-const {pluginCommandEnv, runPluginCommand} = createPluginCommandHost(cmdHostDeps);
+const {pluginCommandEnv, runPluginCommand} = createPluginCommandHost(cmdHostDeps as any);
 // 编辑器右键菜单里的插件命令：本函数组装好菜单项交给 editor-menus.js 展开，
 // 保持 editor 域不依赖插件域。分隔线只在确有命令时插入。
 function pluginEditorMenuItems() {
-    const list = getPluginCommands().filter((cmd) => commandAppliesTo(cmd, 'editorContext'));
+    const list = getPluginCommands().filter((cmd: any) => commandAppliesTo(cmd, 'editorContext'));
     if (!list.length) return [];
-    const items = [];
+    const items: any[] = [];
     for (const cmd of list) {
         // env 按命令现算：when() 要能读到 env.plugin（身份），共用一份快照就拿不到。
         if (!evalCommandWhen(cmd, pluginCommandEnv(cmd))) continue;
@@ -3533,7 +3533,7 @@ function pluginEditorMenuItems() {
 }
 
 // ---- 命令面板动作注册表 ----
-function flattenPaletteItems(prefix, item, out) {
+function flattenPaletteItems(prefix: any, item: any, out: any) {
     if (!item || item.sep || item.disabled) return;
     // 插件命令由 paletteActions 按 category 单独分组，这里跳过避免与工具菜单重复
     if (item.pluginCommand) return;
@@ -3546,7 +3546,7 @@ function flattenPaletteItems(prefix, item, out) {
 }
 
 function paletteActions() {
-    const actions = [];
+    const actions: any[] = [];
     const kinds = [['file', '文件'], ['edit', '编辑'], ['format', '格式'], ['view', '视图'], ['tools', '工具'], ['theme', '主题'], ['help', '帮助']];
     for (const [kind, prefix] of kinds) {
         let items = [];
@@ -3573,7 +3573,7 @@ function paletteActions() {
     actions.push({label: '书签： 跳到上一个书签', shortcut: 'Shift+F2', action: () => jumpBookmark(-1)});
     actions.push({label: '书签： 清除当前文档书签', action: clearDocBookmarksCurrent});
     actions.push({label: '数据： JSONPath 查询…', shortcut: 'Ctrl+Shift+J', action: openJsonQuery});
-    actions.push({label: '数据： 比较两个已打开的文件…', action: () => openDiffDialog()});
+    actions.push({label: '数据： 比较两个已打开的文件…', action: () => (openDiffDialog as any)()});
     actions.push({label: '数据： JSON Schema 校验…', action: openSchemaValidation});
     for (const [value, label] of MD_PREVIEW_WIDTH_OPTIONS) {
         actions.push({label: '设置： Markdown 预览宽度 ' + label, action: () => {
@@ -3607,31 +3607,31 @@ const menuItems = createMenuItems({
     rtFullscreen: () => rtFullscreen, aiPanel: () => aiPanel, editor: () => docSvc.editor, palette: () => palette,
     keymap: () => keymap, themeRegistry: () => themeRegistry, runController: () => runController, batchConvert: () => batchConvert,
     readingMode: () => readingMode, namedSessionUI: () => namedSessionUI, CODE_STYLE_AUTO: () => CODE_STYLE_AUTO, appFeedbackUrl: () => appFeedbackUrl,
-    parentDirOf: (...a) => parentDirOf(...a), newDocumentMenuItems: (...a) => newDocumentMenuItems(...a), openNewWindow: (...a) => openNewWindow(...a), openHarnessWindow: (...a) => openHarnessWindow(...a),
-    openBrowserTab: (...a) => openBrowserTab(...a), openMemoTab: (...a) => openMemoTab(...a), openDialog: (...a) => openDialog(...a), openFolderDialog: (...a) => openFolderDialog(...a),
-    recentOpenMenuItems: (...a) => recentOpenMenuItems(...a), save: (...a) => save(...a), closeFolder: (...a) => closeFolder(...a), saveAs: (...a) => saveAs(...a),
-    saveAll: (...a) => saveAll(...a), requestReload: (...a) => requestReload(...a), reloadAllFromDisk: (...a) => reloadAllFromDisk(...a), showInFolder: (...a) => showInFolder(...a),
-    copyText: (...a) => copyText(...a), showFileProperties: (...a) => showFileProperties(...a), copyStructuredDir: (...a) => copyStructuredDir(...a), exportStructuredDir: (...a) => exportStructuredDir(...a),
-    requestCloseDoc: (...a) => requestCloseDoc(...a), closeDocsWithConfirm: (...a) => closeDocsWithConfirm(...a), reopenClosedTab: (...a) => reopenClosedTab(...a), openSettings: (...a) => openSettings(...a),
-    exitApp: (...a) => exitApp(...a), doUndo: (...a) => doUndo(...a), doRedo: (...a) => doRedo(...a), findTarget: (...a) => findTarget(...a),
-    openFindBar: (...a) => openFindBar(...a), getShortcut: (...a) => getShortcut(...a), openGlobalSearch: (...a) => openGlobalSearch(...a), formatDocument: (...a) => formatDocument(...a),
-    clickEditorButton: (...a) => clickEditorButton(...a), repairJsonAction: (...a) => repairJsonAction(...a), convertMenuItems: (...a) => convertMenuItems(...a), writingFormatable: (...a) => writingFormatable(...a),
-    applyWritingFormat: (...a) => applyWritingFormat(...a), openQuickSwitch: (...a) => openQuickSwitch(...a), openBookmarkList: (...a) => openBookmarkList(...a), viewOptionsFor: (...a) => viewOptionsFor(...a),
-    viewDisabled: (...a) => viewDisabled(...a), switchMode: (...a) => switchMode(...a), getDockView: (...a) => getDockView(...a), toggleDockView: (...a) => toggleDockView(...a),
-    toggleSidebar: (...a) => toggleSidebar(...a), setSidebarMode: (...a) => setSidebarMode(...a), currentSidebarView: (...a) => currentSidebarView(...a), toggleSidebarView: (...a) => toggleSidebarView(...a),
-    toggleCodeWrap: (...a) => toggleCodeWrap(...a), toggleWritingMode: (...a) => toggleWritingMode(...a), expandAllWithGuard: (...a) => expandAllWithGuard(...a), toggleFullscreen: (...a) => toggleFullscreen(...a),
-    toggleAlwaysOnTop: (...a) => toggleAlwaysOnTop(...a), toggleAIPanel: (...a) => toggleAIPanel(...a), setAIPanelMode: (...a) => setAIPanelMode(...a), isEditorCollapsed: (...a) => isEditorCollapsed(...a),
-    toggleEditorCollapsed: (...a) => toggleEditorCollapsed(...a), setTheme: (...a) => setTheme(...a), setCodeStyle: (...a) => setCodeStyle(...a), isDocReadOnly: (...a) => isDocReadOnly(...a),
-    startRunProject: (...a) => startRunProject(...a), jsonQuerySupported: (...a) => jsonQuerySupported(...a), openJsonQuery: (...a) => openJsonQuery(...a), openDiffDialog: (...a) => openDiffDialog(...a),
-    openSchemaValidation: (...a) => openSchemaValidation(...a), openWritingNameDialog: (...a) => openWritingNameDialog(...a), insertSceneSeparator: (...a) => insertSceneSeparator(...a), appPageGroups: (...a) => appPageGroups(...a),
-    openAppPageTab: (...a) => openAppPageTab(...a), getPluginCommands: (...a) => getPluginCommands(...a), commandAppliesTo: (...a) => commandAppliesTo(...a), pluginCommandEnv: (...a) => pluginCommandEnv(...a),
-    evalCommandWhen: (...a) => evalCommandWhen(...a), runPluginCommand: (...a) => runPluginCommand(...a), checkForUpdates: (...a) => checkForUpdates(...a), showChangelog: (...a) => showChangelog(...a),
-    showTutorial: (...a) => showTutorial(...a), openExternalUrl: (...a) => openExternalUrl(...a), showTerms: (...a) => showTerms(...a), showPrivacy: (...a) => showPrivacy(...a),
-    openDevTools: (...a) => openDevTools(...a),
+    parentDirOf: (...a: any[]) => (parentDirOf as any)(...a), newDocumentMenuItems: (...a: any[]) => (newDocumentMenuItems as any)(...a), openNewWindow: (...a: any[]) => (openNewWindow as any)(...a), openHarnessWindow: (...a: any[]) => (openHarnessWindow as any)(...a),
+    openBrowserTab: (...a: any[]) => (openBrowserTab as any)(...a), openMemoTab: (...a: any[]) => (openMemoTab as any)(...a), openDialog: (...a: any[]) => (openDialog as any)(...a), openFolderDialog: (...a: any[]) => (openFolderDialog as any)(...a),
+    recentOpenMenuItems: (...a: any[]) => (recentOpenMenuItems as any)(...a), save: (...a: any[]) => (save as any)(...a), closeFolder: (...a: any[]) => (closeFolder as any)(...a), saveAs: (...a: any[]) => (saveAs as any)(...a),
+    saveAll: (...a: any[]) => (saveAll as any)(...a), requestReload: (...a: any[]) => (requestReload as any)(...a), reloadAllFromDisk: (...a: any[]) => (reloadAllFromDisk as any)(...a), showInFolder: (...a: any[]) => (showInFolder as any)(...a),
+    copyText: (...a: any[]) => (copyText as any)(...a), showFileProperties: (...a: any[]) => (showFileProperties as any)(...a), copyStructuredDir: (...a: any[]) => (copyStructuredDir as any)(...a), exportStructuredDir: (...a: any[]) => (exportStructuredDir as any)(...a),
+    requestCloseDoc: (...a: any[]) => (requestCloseDoc as any)(...a), closeDocsWithConfirm: (...a: any[]) => (closeDocsWithConfirm as any)(...a), reopenClosedTab: (...a: any[]) => (reopenClosedTab as any)(...a), openSettings: (...a: any[]) => (openSettings as any)(...a),
+    exitApp: (...a: any[]) => (exitApp as any)(...a), doUndo: (...a: any[]) => (doUndo as any)(...a), doRedo: (...a: any[]) => (doRedo as any)(...a), findTarget: (...a: any[]) => (findTarget as any)(...a),
+    openFindBar: (...a: any[]) => (openFindBar as any)(...a), getShortcut: (...a: any[]) => (getShortcut as any)(...a), openGlobalSearch: (...a: any[]) => (openGlobalSearch as any)(...a), formatDocument: (...a: any[]) => (formatDocument as any)(...a),
+    clickEditorButton: (...a: any[]) => (clickEditorButton as any)(...a), repairJsonAction: (...a: any[]) => (repairJsonAction as any)(...a), convertMenuItems: (...a: any[]) => (convertMenuItems as any)(...a), writingFormatable: (...a: any[]) => (writingFormatable as any)(...a),
+    applyWritingFormat: (...a: any[]) => (applyWritingFormat as any)(...a), openQuickSwitch: (...a: any[]) => (openQuickSwitch as any)(...a), openBookmarkList: (...a: any[]) => (openBookmarkList as any)(...a), viewOptionsFor: (...a: any[]) => (viewOptionsFor as any)(...a),
+    viewDisabled: (...a: any[]) => (viewDisabled as any)(...a), switchMode: (...a: any[]) => (switchMode as any)(...a), getDockView: (...a: any[]) => (getDockView as any)(...a), toggleDockView: (...a: any[]) => (toggleDockView as any)(...a),
+    toggleSidebar: (...a: any[]) => (toggleSidebar as any)(...a), setSidebarMode: (...a: any[]) => (setSidebarMode as any)(...a), currentSidebarView: (...a: any[]) => (currentSidebarView as any)(...a), toggleSidebarView: (...a: any[]) => (toggleSidebarView as any)(...a),
+    toggleCodeWrap: (...a: any[]) => (toggleCodeWrap as any)(...a), toggleWritingMode: (...a: any[]) => (toggleWritingMode as any)(...a), expandAllWithGuard: (...a: any[]) => (expandAllWithGuard as any)(...a), toggleFullscreen: (...a: any[]) => (toggleFullscreen as any)(...a),
+    toggleAlwaysOnTop: (...a: any[]) => (toggleAlwaysOnTop as any)(...a), toggleAIPanel: (...a: any[]) => (toggleAIPanel as any)(...a), setAIPanelMode: (...a: any[]) => (setAIPanelMode as any)(...a), isEditorCollapsed: (...a: any[]) => (isEditorCollapsed as any)(...a),
+    toggleEditorCollapsed: (...a: any[]) => (toggleEditorCollapsed as any)(...a), setTheme: (...a: any[]) => (setTheme as any)(...a), setCodeStyle: (...a: any[]) => (setCodeStyle as any)(...a), isDocReadOnly: (...a: any[]) => (isDocReadOnly as any)(...a),
+    startRunProject: (...a: any[]) => (startRunProject as any)(...a), jsonQuerySupported: (...a: any[]) => (jsonQuerySupported as any)(...a), openJsonQuery: (...a: any[]) => (openJsonQuery as any)(...a), openDiffDialog: (...a: any[]) => (openDiffDialog as any)(...a),
+    openSchemaValidation: (...a: any[]) => (openSchemaValidation as any)(...a), openWritingNameDialog: (...a: any[]) => (openWritingNameDialog as any)(...a), insertSceneSeparator: (...a: any[]) => (insertSceneSeparator as any)(...a), appPageGroups: (...a: any[]) => (appPageGroups as any)(...a),
+    openAppPageTab: (...a: any[]) => (openAppPageTab as any)(...a), getPluginCommands: (...a: any[]) => (getPluginCommands as any)(...a), commandAppliesTo: (...a: any[]) => (commandAppliesTo as any)(...a), pluginCommandEnv: (...a: any[]) => (pluginCommandEnv as any)(...a),
+    evalCommandWhen: (...a: any[]) => (evalCommandWhen as any)(...a), runPluginCommand: (...a: any[]) => (runPluginCommand as any)(...a), checkForUpdates: (...a: any[]) => (checkForUpdates as any)(...a), showChangelog: (...a: any[]) => (showChangelog as any)(...a),
+    showTutorial: (...a: any[]) => (showTutorial as any)(...a), openExternalUrl: (...a: any[]) => (openExternalUrl as any)(...a), showTerms: (...a: any[]) => (showTerms as any)(...a), showPrivacy: (...a: any[]) => (showPrivacy as any)(...a),
+    openDevTools: (...a: any[]) => (openDevTools as any)(...a),
 });
 
 // ===== 资源管理器快捷键（复制 / 剪切 / 粘贴 / 撤销 / 全局 keydown）=====
-document.addEventListener('copy', (e) => {
+document.addEventListener('copy', (e: any) => {
     const selected = treeShortcutSelection();
     if (!selected) return;
     e.preventDefault();
@@ -3639,7 +3639,7 @@ document.addEventListener('copy', (e) => {
     setFileClipboard(selected, false);
 }, true);
 
-document.addEventListener('cut', (e) => {
+document.addEventListener('cut', (e: any) => {
     const selected = treeShortcutSelection();
     if (!selected) return;
     e.preventDefault();
@@ -3648,7 +3648,7 @@ document.addEventListener('cut', (e) => {
     else setFileClipboard(selected, true);
 }, true);
 
-window.addEventListener('keydown', (e) => {
+window.addEventListener('keydown', (e: any) => {
     if (isGlobalSearchOpen()) return;
     // 双击 Shift 判定：每个 keydown 都喂给状态机（中间按任意键要能清零配对）。
     // 这里只更新状态，真正触发在 keyup 结算——保证是两次完整的「按下 + 抬起」。
@@ -3676,11 +3676,11 @@ window.addEventListener('keydown', (e) => {
         // 输入框内的键由 palette 自行处理，全局键屏蔽
         return;
     }
-    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && menuKeyMap[e.code]) {
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (menuKeyMap as any)[e.code]) {
         e.preventDefault();
         e.stopPropagation();
         showMenuBar();
-        openMenuByKind(menuKeyMap[e.code]);
+        openMenuByKind((menuKeyMap as any)[e.code]);
         return;
     }
     if (keymap.is(kb, 'view.palette')) {
@@ -3736,8 +3736,8 @@ window.addEventListener('keydown', (e) => {
     if (!isDialogOpen() && (keymap.is(kb, 'run.current') || keymap.is(kb, 'run.stop'))) {
         e.preventDefault();
         e.stopPropagation();
-        if (keymap.is(kb, 'run.stop')) runController.stop();
-        else runController.run();
+        if (keymap.is(kb, 'run.stop')) (runController as any).stop();
+        else (runController as any).run();
         return;
     }
     if (!isDialogOpen() && keymap.is(kb, 'run.project')) {
@@ -3984,7 +3984,7 @@ window.addEventListener('keydown', (e) => {
 
 // 全局搜索：双击 Shift 的第二次「抬起」在此结算。keydown 只登记，keyup 才触发，
 // 以保证两次都是完整轻按、且中间没有被别的按键打断（防线见 core/shift-double-tap.js）。
-window.addEventListener('keyup', (e) => {
+window.addEventListener('keyup', (e: any) => {
     if (isGlobalSearchOpen()) return;
     const tapped = shiftDoubleTap.onKeyUp(e);
     if (!tapped || quickSwitch.open) return;
@@ -3996,7 +3996,7 @@ window.addEventListener('keyup', (e) => {
 }, {capture: true});
 
 for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
-    window.addEventListener(type, (e) => {
+    window.addEventListener(type, (e: any) => {
         // dragover 高频：indexOf 避免 Array.from 每次分配临时数组
         if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.indexOf('Files') >= 0) {
             e.preventDefault();
@@ -4006,15 +4006,15 @@ for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
 
 // ===== 跨窗口事件接线（appEvents.onWindow：设置 / 打开目标 / 通知 / 便签 / 会话 / 文件投递 / 关窗 / 退出）=====
 if (rt) {
-    appEvents.onWindow('app-open-settings', (pane) => {
+    appEvents.onWindow('app-open-settings', (pane: any) => {
         openSettings(String(pane || 'models'));
     });
-    appEvents.onWindow('open-targets', (targets) => openTargets(targets));
+    appEvents.onWindow('open-targets', (targets: any) => openTargets(targets));
     // 系统通知被点击：Go 侧已把窗口拉回前台，这里按激活参数跳到对应 AI 会话
-    appEvents.onWindow('ai-notify-activate', (payload) => handleNotifyActivation(payload));
+    appEvents.onWindow('ai-notify-activate', (payload: any) => handleNotifyActivation(payload));
     // 事件按「当前根」过滤：多工作区下窗口没有绑定，用裸 workspaceFolder 会永远不匹配，
     // 文件被外部修改后文件树 / 文档 / 便签完全无感知。
-    appEvents.onWorkspace('workspace-changed', () => currentRoot(), (payload) => {
+    appEvents.onWorkspace('workspace-changed', () => currentRoot(), (payload: any) => {
         if (explorer && typeof explorer.handleExternalChanges === 'function') explorer.handleExternalChanges(payload);
         handleExternalDocChanges(payload);
         // 写盘归因（2026-11-29）：补一句「插件 X 的后台服务改的」，不改变任何刷新行为
@@ -4034,7 +4034,7 @@ if (rt) {
     // 工作区」过滤，多根 watcher 里旧根（切走后仍在防护）的事件会被桥直接丢掉，正好是
     // §4.9.7 F6 的失明场景。改走 app 级订阅 + 自己的「已防护根」白名单：本窗口挂过的根
     // （当前根 + 切走后还在跑的旧根）全收，别的窗口的根不收。
-    appEvents.onApp('workspace-changed', (payload) => {
+    appEvents.onApp('workspace-changed', (payload: any) => {
         if (!wipeguardCtrl || !payload || !payload.root) return;
         const key = normalizeWsKey(payload.root);
         if (!key) return;
@@ -4044,7 +4044,7 @@ if (rt) {
         wipeguardCtrl.handleWorkspaceEvent(payload);
     });
     // 多实例资源目录监听（全局便签 / 当前 AI 会话）：只做重读，不做合并。
-    appEvents.onApp('resource-changed', (payload) => {
+    appEvents.onApp('resource-changed', (payload: any) => {
         if (memoResourceEventHook) memoResourceEventHook(payload);
         if (aiPanel && typeof aiPanel.handleResourceChange === 'function') aiPanel.handleResourceChange(payload);
         // 破坏防护多根监听若由 Go 侧实现成 ResourceWatcher（kind='wipeguard'），事件走这条。
@@ -4061,19 +4061,19 @@ if (rt) {
         }
     });
     // 快捷便签定位点跳转：CLI --memo（已在运行时 secondInstance 转发到这里）
-    appEvents.onWindow('app-open-memo', (locator) => {
+    appEvents.onWindow('app-open-memo', (locator: any) => {
         if (memoJumpHook) memoJumpHook(locator);
     });
     // P2 进程内复用：别的窗口把「打开这个工作区的会话」直接投给本窗口；
     // 处理完必须回执 reqId，投递方才好区分「已切过去」与「会话已删 → 退化开新窗口」。
-    appEvents.onWindow('app-open-ai-session', (req) => {
+    appEvents.onWindow('app-open-ai-session', (req: any) => {
         Promise.resolve(handleReuseSessionRequest(req))
-            .then((status) => {
+            .then((status: any) => {
                 if (req && req.reqId && backend.WindowReuseResult) {
                     Promise.resolve(backend.WindowReuseResult(req.reqId, status)).catch(() => {});
                 }
             })
-            .catch((e) => {
+            .catch((e: any) => {
                 console.error('app-open-ai-session: 切换会话失败', e);
                 if (req && req.reqId && backend.WindowReuseResult) {
                     Promise.resolve(backend.WindowReuseResult(req.reqId, 'mismatch')).catch(() => {});
@@ -4088,7 +4088,7 @@ if (rt) {
         get openPaths() { return openPaths; },
         get copyIntoDir() { return copyExternalIntoDir; },
         get workspaceFolder() { return currentRoot(); },
-        get dbDrop() { return (dbPaths) => (dbUi && typeof dbUi.handleDropPaths === 'function' ? dbUi.handleDropPaths(dbPaths) : Promise.resolve()); },
+        get dbDrop() { return (dbPaths: any) => (dbUi && typeof dbUi.handleDropPaths === 'function' ? dbUi.handleDropPaths(dbPaths) : Promise.resolve()); },
         get aiAttach() { return attachPathsToAI; },
     });
     // 兜底清理高亮：Wails runtime 的 dragleave 在「离开窗口」时故意不处理、也没有 dragend，
@@ -4097,16 +4097,16 @@ if (rt) {
     // 应用内拖拽（文件树行 → 编辑区 / AI 面板 / 数据库面板）：走与 OS 外部拖放相同的落点遮罩与路由。
     // 落点 route 直接喂给 dropRouter（它按 editor/files/db/ai 分派），复用同一套处理器。
     installInternalDrop(window, document, {
-        onDrop: (paths, route) => {
+        onDrop: (paths: any, route: any) => {
             if (!route) return;
             dropRouter.handle({filenames: paths, target: route});
         },
     });
-    appEvents.onWindow('app-file-drop', (data) => {
+    appEvents.onWindow('app-file-drop', (data: any) => {
         // 真正的 drop 已到，遮罩该立即消失（不等兜底心跳），与路由并行清一次。
         const routerResult = dropRouter.handle(data);
         try {
-            document.querySelectorAll('.file-drop-target-active').forEach((el) => el.classList.remove('file-drop-target-active'));
+            document.querySelectorAll('.file-drop-target-active').forEach((el: any) => el.classList.remove('file-drop-target-active'));
         } catch (e) {}
         return routerResult;
     });
@@ -4142,8 +4142,8 @@ installWindowCloseHandlers({
             if (backend.SetAIRunning) backend.SetAIRunning(running);
         } catch (e) {}
     }, 800);
-    appEvents.onWindowOrBroadcast('browser-nav', (data) => {
-        const doc = docSvc.docs.find((d) => d.id === (data && data.id));
+    appEvents.onWindowOrBroadcast('browser-nav', (data: any) => {
+        const doc = docSvc.docs.find((d: any) => d.id === (data && data.id));
         if (!doc) return;
         if (data.loading !== undefined) doc.loading = !!data.loading;
         if (doc.browserEmpty) {
@@ -4166,12 +4166,12 @@ installWindowCloseHandlers({
     // `if (data.title) updateBrowserTitle(...)`）。保留这个订阅是为了将来接
     // DocumentTitleChanged（SPA 内改 document.title 不触发导航事件，只能走独立通道）。
     // 不要因为「看着像死代码」就删——删了将来要重新找。也别把它当成标题的常规来源。
-    appEvents.onWindowOrBroadcast('browser-title', (data) => {
-        const doc = docSvc.docs.find((d) => d.id === (data && data.id));
+    appEvents.onWindowOrBroadcast('browser-title', (data: any) => {
+        const doc = docSvc.docs.find((d: any) => d.id === (data && data.id));
         if (doc && data && data.title) updateBrowserTitle(doc, data.title);
     });
-    appEvents.onWindowOrBroadcast('browser-error', (data) => {
-        const doc = docSvc.docs.find((d) => d.id === (data && data.id));
+    appEvents.onWindowOrBroadcast('browser-error', (data: any) => {
+        const doc = docSvc.docs.find((d: any) => d.id === (data && data.id));
         if (doc) flash('浏览器进程异常，标签页可能需要重新打开', true);
     });
     // ===== 浏览器标签显隐同步（resize + 定时兜底，防 WebView2 HWND 永久盖住其他视图）=====
@@ -4183,12 +4183,12 @@ installWindowCloseHandlers({
     setInterval(() => {
         syncAllBrowserTabs();
     }, 250);
-    appEvents.onWindowOrBroadcast('term-out', (data) => {
+    appEvents.onWindowOrBroadcast('term-out', (data: any) => {
         // 走 terminal 域的统一入口：session 未注册时先缓冲（Go 在 TermCreate 返回前就开始推输出），
         // attachTermSession 注册后按序回放，首屏 banner 不再被丢
         terminalMod.writeTermOut(data);
     });
-    appEvents.onWindowOrBroadcast('term-exit', (data) => {
+    appEvents.onWindowOrBroadcast('term-exit', (data: any) => {
         const s = terminalUI.sessions.get(data.id);
         if (s) s.term.write('\r\n\x1b[90m[进程已退出，代码 ' + data.code + ']\x1b[0m');
         // AI 创建的终端 shell 退出：经会话信箱唤醒发起会话（用户自己开的终端不投递）。
@@ -4200,7 +4200,7 @@ installWindowCloseHandlers({
     });
     // 终端独立窗口关闭：Go 指定了交还目标窗口，只有目标窗口接（避免多个主窗口抢）。
     // 会话已退出/已关闭时 Go 不发这个事件。
-    appEvents.onApp('term-popout-closed', async (data) => {
+    appEvents.onApp('term-popout-closed', async (data: any) => {
         const d = data || {};
         logFrontend('info', '[term-popout] 收到交还事件 id=' + (d.id || '') + ' target=' + (d.target || '') + ' self=' + wailsWindowName);
         if (!d.id || d.target !== wailsWindowName) return;
@@ -4210,14 +4210,14 @@ installWindowCloseHandlers({
             toggleTerminalPanel(true);
             logFrontend('info', '[term-popout] 会话已接回：' + d.id);
         } catch (e) {
-            logFrontend('error', '[term-popout] 接回失败：' + ((e && (e.stack || e.message)) || e));
+            logFrontend('error', '[term-popout] 接回失败：' + ((((e as any) && ((e as any).stack || (e as any).message))) || e));
         }
     });
-    appEvents.onWindowOrBroadcast('cmd-out', (payload) => {
+    appEvents.onWindowOrBroadcast('cmd-out', (payload: any) => {
         const h = cmdOutHandlers.get(payload.id);
         if (h) h(payload.stream, payload.data);
     });
-    appEvents.onWindowOrBroadcast('cmd-exit', (payload) => {
+    appEvents.onWindowOrBroadcast('cmd-exit', (payload: any) => {
         const h = cmdExitHandlers.get(payload.id);
         if (h) {
             cmdExitHandlers.delete(payload.id);
@@ -4226,8 +4226,8 @@ installWindowCloseHandlers({
     });
 }
 
-document.querySelectorAll('.about-link').forEach((a) => {
-    a.addEventListener('click', (e) => {
+document.querySelectorAll('.about-link').forEach((a: any) => {
+    a.addEventListener('click', (e: any) => {
         e.preventDefault();
         const url = a.dataset.url;
         if (!url) return;
@@ -4236,7 +4236,7 @@ document.querySelectorAll('.about-link').forEach((a) => {
     });
 });
 
-els.editor.addEventListener('wheel', (e) => {
+els.editor.addEventListener('wheel', (e: any) => {
     const strip = e.target && e.target.closest ? e.target.closest('.etabs') : null;
     if (!strip || strip.scrollWidth <= strip.clientWidth) return;
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -4255,16 +4255,16 @@ installUndoGuard({
     get settings() { return settings; },
 });
 
-els.wsProject.addEventListener('click', (e) => {
+els.wsProject.addEventListener('click', (e: any) => {
     e.stopPropagation();
     showProjectMenu(els.wsProject);
 });
-els.wsBranch.addEventListener('click', (e) => {
+els.wsBranch.addEventListener('click', (e: any) => {
     e.stopPropagation();
     showBranchMenu(els.wsBranch);
 });
 if (els.wsMode) {
-    els.wsMode.addEventListener('click', (e) => {
+    els.wsMode.addEventListener('click', (e: any) => {
         e.stopPropagation();
         showWindowModeMenu(els.wsMode);
     });
@@ -4294,7 +4294,7 @@ const terminalMod = createTerminalUI({
     get applySettings() { return applySettings; },
     get backend() { return backend; },
     get closeTopDialog() { return closeTopDialog; },
-    get copyText() { return copyText; },
+    get copyText(): any { return copyText; },
     get ctxMenu() { return ctxMenu; },
     get currentMode() { return docSvc.currentMode; },
     get dirty() { return docSvc.dirty; },
@@ -4356,7 +4356,7 @@ applySettings();
 installTooltip();
 // 气泡动作链接分发（data-tip-actions，见 core/tooltip.js）：未知动作忽略。
 // ai:context-slim → 设置 → AI 助手，定位「上下文实时瘦身」开关
-setTooltipActionHandler((action) => {
+setTooltipActionHandler((action: any) => {
     if (action === 'ai:context-slim') openSettingsAtRow('ai', document.getElementById('ai-opt-context-slim'));
 });
 initContextMenus();
@@ -4370,7 +4370,7 @@ const bridgeUI = createBridgeUI({
     get currentRoot() { return currentRoot; },
     // 编排看板：独立标签页与应用页面共用同一个挂载器（域实例惰性创建）
     get orchestrationMount() {
-        return (root, workspace, options) => ensureOrchestrationHost().mountBoard(root, workspace, options && options.selected);
+        return (root: any, workspace: any, options: any) => ensureOrchestrationHost().mountBoard(root, workspace, options && options.selected);
     },
     // 标题栏窗口模式 chip：bridge-ui 置位 __harnessWindow 之后回调一次（顶层那次早于置位）
     get renderWindowMode() { return renderWindowMode; },
@@ -4392,7 +4392,7 @@ const bridgeUI = createBridgeUI({
     get pluginPageMountOf() { return pluginHostWiring.pluginPageMountOf; },
     // 数据库虚拟标签页（数据表 / 查询控制台 / Redis 键查看器）：doc → db 域视图根元素（bridge 挂载 pane 与卸载契约）
     get dbTabMounter() {
-        return (doc) => {
+        return (doc: any) => {
             const depsObj = {
                 get backend() { return backend; },
                 get flash() { return flash; },
@@ -4449,11 +4449,11 @@ const bridgeUI = createBridgeUI({
     get startPreviewWindowMode() { return auxWindowModes.startPreviewWindowMode; },
     // 便签面板顶栏「弹出」：把当前作用域弹成置顶便签窗（便签窗自身不传这个键，不显示按钮）
     get popOutMemo() {
-        return (scope, workspace) => {
-            backend.PopOutMemo(scope, workspace).catch((e) => flash('弹出便签窗失败：' + ((e && e.message) || e), true));
+        return (scope: any, workspace: any) => {
+            backend.PopOutMemo(scope, workspace).catch((e: any) => flash('弹出便签窗失败：' + ((e && e.message) || e), true));
         };
     },
-    get notifyFailure() { return (...args) => failureNotifier.notifyFailure(...args); },
+    get notifyFailure() { return (...args: any[]) => (failureNotifier.notifyFailure as any)(...args); },
     get copyText() { return copyText; },
     get createDoc() { return createDoc; },
     get currentSidebarView() { return currentSidebarView; },
@@ -4550,10 +4550,10 @@ const dbUi = createDbUi({
     get ctxMenu() { return ctxMenu; },
     get openConfirmDialog() { return openConfirmDialog; },
     get enhanceSelect() { return settingsUI.enhanceSelect; },
-    get openDbTableTab() { return openDbTableTab; },
-    get openDbConsoleTab() { return openDbConsoleTab; },
-    get openDbRedisKeyTab() { return openDbRedisKeyTab; },
-    get copyText() { return copyText; },
+    get openDbTableTab(): any { return openDbTableTab; },
+    get openDbConsoleTab(): any { return openDbConsoleTab; },
+    get openDbRedisKeyTab(): any { return openDbRedisKeyTab; },
+    get copyText(): any { return copyText; },
     get openSettings() { return openSettings; },
 });
 dbSidebarRenderHook = () => dbUi.renderSidebar();
@@ -4598,11 +4598,11 @@ const appActionRegistry = createAIToolRegistry([
     forwardEntries(
         ['get_lifecycle_hooks', 'add_lifecycle_hook', 'update_lifecycle_hook', 'remove_lifecycle_hook',
             'get_pre_commands', 'add_pre_command', 'update_pre_command', 'remove_pre_command'],
-        (action, p, actx) => lifecycleHooksCtl.handleAppAction(action, p, actx.requestActionApproval),
+        (action: any, p: any, actx: any) => lifecycleHooksCtl.handleAppAction(action, p, actx.requestActionApproval),
     ),
     forwardEntries(
         ['db_list_connections', 'db_save_connection', 'db_delete_connection', 'db_test_connection'],
-        (action, p, actx) => dbAppActions(action, p, actx.requestActionApproval),
+        (action: any, p: any, actx: any) => dbAppActions(action, p, actx.requestActionApproval),
     ),
     // deps 一律传**函数**（不是 getter 属性）：bundle 内部写 `deps.aiPanel()`，传 getter
     // 会让 deps.aiPanel 直接是面板对象，「对象当函数调」→ TypeError（见 app-action-context.js 文件头踩坑）。
@@ -4646,7 +4646,7 @@ const appActionRegistry = createAIToolRegistry([
         toggleTerminalPanel, bookmarkActions,
         file: () => docSvc.file, editor: () => docSvc.editor, settings: () => settings,
         terminalUI: () => terminalUI, currentMode: () => docSvc.currentMode,
-        setShowSidebar: (v) => { settings.showSidebar = v; },
+        setShowSidebar: (v: any) => { settings.showSidebar = v; },
     }),
     // 浏览器标签 + 快捷便签八动作（MB7d）：bundle 落 shell/app-action-browser-memo.ts
     createAppBrowserMemoActions({
@@ -4662,7 +4662,7 @@ const appActionRegistry = createAIToolRegistry([
         applySettings,
         aiPanel: () => aiPanel, settings: () => settings, rtFullscreen: () => rtFullscreen,
         // 宿主写入口：模块不得直接改 settings（deps 面判据「零写宿主状态」），只经 setter。
-        setSetting: (key, value) => { settings[key] = value; },
+        setSetting: (key: any, value: any) => { settings[key] = value; },
     }),
     // 会话统计 + 活动/补丁九动作（MB7f）：bundle 落 shell/app-action-session-activity.ts
     createAppSessionActivityActions({
@@ -4689,10 +4689,10 @@ const appActionRegistry = createAIToolRegistry([
 
 // 绑定便签真钩子（顶部早期 let 间接层的落点）：启动期事件先到也只摸到 null，不摸未初始化的 const
 memoFocusHook = () => { if (memoOnWindowFocus) memoOnWindowFocus(); };
-memoJumpHook = (locator) => { if (memoApi && memoApi.jumpToLocator) memoApi.jumpToLocator(locator); };
-memoWorkspaceEventHook = (payload) => { if (memoOnWorkspaceEvent) memoOnWorkspaceEvent(payload); };
-memoResourceEventHook = (payload) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
-memoResourceEventHook = (payload) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
+memoJumpHook = (locator: any) => { if (memoApi && memoApi.jumpToLocator) memoApi.jumpToLocator(locator); };
+memoWorkspaceEventHook = (payload: any) => { if (memoOnWorkspaceEvent) memoOnWorkspaceEvent(payload); };
+memoResourceEventHook = (payload: any) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
+memoResourceEventHook = (payload: any) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
 memoFlushHook = () => { if (memoApi && memoApi.flushAll) memoApi.flushAll().catch(() => {}); };
 
 // 便签 pending 翻转回调（bridge-memo-view 经 deps 注入取用）：记下标志位并刷新应用关窗脏标记，

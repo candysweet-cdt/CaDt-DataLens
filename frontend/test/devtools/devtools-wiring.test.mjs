@@ -33,7 +33,7 @@ test('devtools 页面不是 perWorkspace（全局单例语义）', () => {
 });
 
 test('main.js 以 spread 接线 devtoolsPageMounters，依赖以 getter 注入（不拍快照）', () => {
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     assert.match(main, /import \{devtoolsPageMounters\} from '\.\/devtools\/mounters\.ts';/);
     assert.match(main, /\.\.\.devtoolsPageMounters\(\{/);
     assert.match(main, /get backend\(\) \{ return backend; \}/);

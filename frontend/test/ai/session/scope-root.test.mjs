@@ -31,7 +31,7 @@ test('windowWorkspace：只认显式工作区，反斜杠/尾斜杠归一，空�
 test('activeFileDir：取父目录；只有文件名或空值返回空', () => {
     assert.equal(activeFileDir(ACTIVE_FILE), 'D:/code/ThirdRepo/src');
     assert.equal(activeFileDir('D:\\a\\b.js'), 'D:/a');
-    assert.equal(activeFileDir('main.js'), '', '裸文件名没有可解析的父目录');
+    assert.equal(activeFileDir('main.ts'), '', '裸文件名没有可解析的父目录');
     assert.equal(activeFileDir(''), '');
     assert.equal(activeFileDir(null), '');
 });

@@ -27,7 +27,7 @@ const htmlSrc = read('index.html');
 const agentSrc = read('src/ai/agent/ai-agent-settings.ts');
 const dlgSrc = read('src/ai/settings/ai-settings-dialog.ts');
 const panelSrc = read('src/ai/ai-panel.js');
-const mainSrc = read('src/main.js');
+const mainSrc = read('src/main.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
 const sidebarSrc = read('src/ai/group/ai-group-sidebar.ts');
 const runtimeSrc = read('src/ai/group/ai-group-runtime.ts');
@@ -95,7 +95,7 @@ test('三级桥：ai-settings-dialog 转发 → ai-panel 桥 → main.js 挂载�
         'ai-panel 必须暴露 bridgeMountAgents（同 bridgeMountSchedules 形态）');
     assert.ok(/bridgeRefreshAgents:\s*\(\)\s*=>\s*settingsMod\.refreshAgentsPane\(\)/.test(panelSrc),
         'ai-panel 必须暴露 bridgeRefreshAgents（create_agent 落盘后刷新开着标签页）');
-    assert.ok(/'agents': \(root\) => \{\s*if \(!aiPanel\) initAIPanel\(\);/.test(mainSrc),
+    assert.ok(/'agents': \(root[^)]*\) => \{\s*if \(!aiPanel\) initAIPanel\(\);/.test(mainSrc),
         'appPageMounters 必须登记 agents 且先兜底初始化 AI 面板（面板惰性初始化，漏了 = 没碰过 AI 面板就开标签页得到空白且不自愈）');
 });
 

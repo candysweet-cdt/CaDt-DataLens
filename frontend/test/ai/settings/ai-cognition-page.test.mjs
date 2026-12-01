@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
-const mainSrc = read('src/main.js') + read('src/shell/app-pages-host.ts');
+const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 const navSrc = read('src/app-pages/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
@@ -53,7 +53,8 @@ test('appPageGroups：按 settings.aiCognition 过滤，其余页面不受影响
 test('main.js：挂载器登记 cognition，工厂 deps 完整', () => {
     // perWorkspace 页：每个标签页新建独立实例（模块有模块级状态，共用会互相覆盖），
     // 并把绑定的工作区根传给 mount。
-    assert.ok(/'cognition': \(root, ws\) => \{[\s\S]{0,220}?makeCognitionPage\(ws\)[\s\S]{0,220}?\.mount\(root, ws\)/.test(mainSrc),
+    // 实际签名带类型注解：(root: any, ws: any) => {，断言不绑注解写法
+    assert.ok(/'cognition': \(root[^)]*\) => \{[\s\S]{0,220}?makeCognitionPage\(ws\)[\s\S]{0,220}?\.mount\(root, ws\)/.test(mainSrc),
         'appPageMounters 必须登记 cognition，且每标签新建实例并传绑定根（漏了 = 标签页只显示「界面尚未就绪」）');
     assert.ok(/function makeCognitionPage\(workspaceRoot: string\)/.test(mainSrc),
         '认知索引要用工厂（每标签一实例），不能共用单例——模块内部有 hostEl / snapshot 等模块级状态');
@@ -93,7 +94,7 @@ test('main.js：settings-changed 用 payload 权威值 + lastCog 基线判翻转
         '不得再用 settings.aiCognition 当翻转前基线（本地开关路径恒 false）');
     assert.ok(/const nowCog = values\.aiCognition === true;/.test(mainSrc),
         '翻转判定必须用 payload.values 的权威快照');
-    assert.ok(/let lastCog = null;/.test(mainSrc) && /nowCog !== lastCog/.test(mainSrc),
+    assert.ok(/let lastCog[^;]*;/.test(mainSrc) && /nowCog !== lastCog/.test(mainSrc),
         '必须用模块级 lastCog 独立基线比对（跨窗口/本窗口两条路径统一）');
     assert.ok(/refreshAppPagesNavIfVisible\(\)/.test(mainSrc) && /refreshCognitionPageIfVisible\(\)/.test(mainSrc),
         '翻转后必须同时刷新侧栏入口与已开的认知页');

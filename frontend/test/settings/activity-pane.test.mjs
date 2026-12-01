@@ -11,7 +11,7 @@ import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
 const paneSrc = read('src/settings/activity-pane.ts');
-const mainSrc = read('src/main.js');
+const mainSrc = read('src/main.ts');
 const cssSrc = readAllStyles();
 const goSrc = readFileSync(fileURLToPath(new URL('../../../internal/activity/activity.go', import.meta.url)), 'utf8');
 

@@ -172,7 +172,7 @@ test('键表登记：三风格键位 + 风格内无冲突', () => {
 });
 
 test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => {
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     assert.match(main, /import \{createNavHistory, createNavCapture\} from '\.\/editor\/nav-history\.ts';/);
     assert.match(main, /const navHistory = createNavHistory\(/);
     // 漏斗埋点（MB3 后 selectLineInDoc 拆到 shell/doc-open.ts）：开头 captureOrigin，两个落点 recordJump
@@ -195,7 +195,7 @@ test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => 
 });
 
 test('JSON 路径复制接线：菜单项 + 状态栏 + 主线程不建 RegExp', () => {
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     assert.match(main, /import \{createJsonPathCopy\} from '\.\/editor\/json-path-copy\.ts';/);
     assert.match(main, /get cursorPathForDoc\(\) \{ return jsonPathCopy\.statusPathForDoc; \}/);
     const menus = read('src/editor/editor-menus.ts');

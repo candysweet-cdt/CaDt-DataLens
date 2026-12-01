@@ -50,7 +50,7 @@ test('explorer.js：列表跳过表不含 .cadt，setShowCadDir 同步增删并�
 
 test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步', () => {
     const html = readSrc('index.html');
-    const main = readSrc('src/main.js') + readSrc('src/core/format-settings.ts') + readSrc('src/core/setting-rules.ts');
+    const main = readSrc('src/main.ts') + readSrc('src/core/format-settings.ts') + readSrc('src/core/setting-rules.ts');
     // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）
     const ui = readSrc('src/settings/settings-ui.ts') + readSrc('src/settings/settings-els.ts');
 

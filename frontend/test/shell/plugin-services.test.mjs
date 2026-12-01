@@ -173,7 +173,7 @@ test('写盘归因：runningServicesFor 按 cwd 前缀命中运行中的服务',
 });
 
 test('写盘归因接线（源码守卫）：main.js 在 workspace-changed 分支调用归因', () => {
-    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
     assert.match(main, /attributePluginServiceWrites\(payload\)/);
     // 归因实现下沉 plugin-services.ts（2026-11-29 第 4 批）：组合根只留工厂接线
     assert.match(main, /createServiceWriteAttribution\(\{/);

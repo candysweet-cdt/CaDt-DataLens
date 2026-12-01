@@ -356,7 +356,7 @@ test('描述里反引号标注的参数名必须已声明', () => {
 test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队', () => {
     const memoModel = read('bridge/memo-model.ts');
     const memoView = read('bridge/bridge-memo-view.ts');
-    const main = read('main.js');
+    const main = read('main.ts');
     const ctxSrc = read('shell/app-action-context.ts');
     // get_memo 执行体已迁 shell/app-action-browser-memo.ts（MB7d）
     const appBrowserMemo = read('shell/app-action-browser-memo.ts');

@@ -114,7 +114,7 @@ test('统一入口：mergeSettingsInto 调用全仓只有 applyRemoteSettings �
 });
 
 test('PER_WINDOW_LAYOUT_KEYS：每个键都必须真实存在于源码（防列表拼写漂移）', () => {
-    const mainJs = read('main.js');
+    const mainJs = read('main.ts');
     let allSrc = '';
     for (const file of walkJs(SRC_ROOT)) allSrc += readFileSync(file, 'utf8');
     for (const key of PER_WINDOW_LAYOUT_KEYS) {

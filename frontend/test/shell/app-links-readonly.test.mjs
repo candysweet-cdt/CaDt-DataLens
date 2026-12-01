@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const src = readFileSync(new URL('../../src/shell/app-links.ts', import.meta.url), 'utf8');
-const mainSrc = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+const mainSrc = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
 
 test('openBundledDoc 把 readOnlyFixed 标记透传给 openVirtualDoc', () => {
     assert.match(src,

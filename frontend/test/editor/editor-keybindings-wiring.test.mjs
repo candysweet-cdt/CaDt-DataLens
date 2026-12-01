@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
-const main = read('src/main.js');
+const main = read('src/main.ts');
 const groups = read('src/editor/editor-groups.ts');
 const aceHooks = read('src/editor/editor-ace-hooks.ts');
 const ui = read('src/settings/settings-ui.ts');
@@ -23,7 +23,8 @@ test('组合根创建实例并注入两个消费方', () => {
     // settingsUI 切风格时 applyToAll
     assert.match(main, /applyEditorKeybindingsToAll: \(\) => editorKeybindings\.applyToAll\(\)/);
     // editorGroups 建编辑器时 applyTo
-    assert.match(main, /get applyEditorKeybindings\(\) \{ return \(aceEditor\) => editorKeybindings\.applyTo\(aceEditor\); \}/);
+    // 箭头参数现带类型注解 (aceEditor: any)
+    assert.match(main, /get applyEditorKeybindings\(\) \{ return \(aceEditor[^)]*\) => editorKeybindings\.applyTo\(aceEditor\); \}/);
 });
 
 test('建编辑器时调用 applyTo（Ace commands 就绪后）', () => {

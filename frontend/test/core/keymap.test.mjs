@@ -81,7 +81,7 @@ test('VS Code 风格：全局搜索走 Ctrl+P / Ctrl+Shift+F，双击 Shift 失�
 });
 
 test('main.js 按键链确实查表分发，且双击 Shift 按风格开关', () => {
-    const main = read('src/main.js');
+    const main = read('src/main.ts');
     assert.match(main, /import \{[^}]*\bkeymap\b[^}]*\} from '\.\/core\/keymap\.ts';/);
     assert.match(main, /const kb = keymap\.combo\(e\);/, '每次按键先归一化成组合串');
     assert.match(main, /keymap\.is\(kb, 'edit\.format'\)/);

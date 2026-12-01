@@ -20,7 +20,7 @@ import {createWipeguardRoots} from '../../src/shell/wipeguard-roots.ts';
 import {createAppActionContext} from '../../src/shell/app-action-context.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const main = readFileSync(here + '../../src/main.js', 'utf8');
+const main = readFileSync(here + '../../src/main.ts', 'utf8');
 
 // 内容行口径（2026-11-29 起）：守卫的目的是「不让域逻辑回流组合根、强制拆子模块」，
 // 不是管排版——同一份解构名单横排/竖排，原始行数能差 286 行，钉原始行数只会逼人拿

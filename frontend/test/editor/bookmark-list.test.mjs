@@ -55,7 +55,7 @@ test('formatBookmarkListText：分组文本、计数与空态指引', () => {
 
 test('接线护栏：五动作三处清单 + 计划模式拦截 + quick-switch 层级 + 键位', () => {
     const catalog = read('ai/core/app-action-catalog.ts');
-    const main = read('main.js');
+    const main = read('main.ts');
     // 书签五动作分发已迁 shell/app-action-view.ts（MB7c）
     const appView = read('shell/app-action-view.ts');
     const panel = read('ai/ai-panel.js');

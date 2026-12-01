@@ -13,7 +13,7 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('main.js：Esc 分支先走弹层栈分发，兜底只在栈真空时执行', () => {
-    const main = read('main.js');
+    const main = read('main.ts');
     const esc = main.indexOf("} else if (e.key === 'Escape') {");
     assert.ok(esc >= 0, '应有全局 ESC 分支');
     const block = main.slice(esc, esc + 700);
@@ -28,7 +28,7 @@ test('main.js：Esc 分支先走弹层栈分发，兜底只在栈真空时执行
 });
 
 test('main.js：弹层栈监听先于一切弹层工厂安装', () => {
-    const main = read('main.js');
+    const main = read('main.ts');
     const installAt = main.indexOf('overlayStack.install(window)');
     assert.ok(installAt >= 0, 'main.js 要安装弹层栈监听');
     // 关键约束：install 必须出现在第一个弹层工厂（createSettingsUI）之前，

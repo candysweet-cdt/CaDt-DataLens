@@ -13,7 +13,7 @@ import {readFileSync} from 'node:fs';
 
 const panelSrc = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
-const mainSrc = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8')
+const mainSrc = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8')
     + readFileSync(new URL('../../src/shell/ai-panel-deps.ts', import.meta.url), 'utf8');
 
 // 截取 createAIPanel 工厂开头一段（读 opts 注入能力的地方）。
