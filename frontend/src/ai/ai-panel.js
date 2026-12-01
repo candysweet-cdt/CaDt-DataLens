@@ -2365,7 +2365,7 @@ export function createAIPanel(options) {
         }
         if (decision.action !== 'switch' && decision.action !== 'create') return false;
         const next = decision.session || makeSessionWithRoot();
-        if (!decision.session) sessions.push(next);
+        if (!decision.session) sessionRegistry.add(next);
         // 工作区对齐也会改指当前会话：作废在飞的切换意图（它按旧工作区算，已经无意义）
         invalidatePendingSwitch();
         setActiveSessionId(next.id);
@@ -14721,7 +14721,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         branch.updatedAt = Date.now();
         saveComposerDraft(currentSession() && currentSession().id);
         pendingEdit = null;
-        sessions.push(branch);
+        sessionRegistry.add(branch);
         setActiveSessionId(branch.id, 'fork');
         persistSessions();
         logActivity('ai.session', branch.id, {op: 'branch', title: branch.title, from: source.id}, {actor: 'user', source: 'user'});
@@ -15554,7 +15554,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 用户显式新建：让在飞的会话切换 / 补水回调作废（否则几秒后会被切回旧会话，
         // 这个新建的空会话还会被当成「离开的空会话」删掉）。
         invalidatePendingSwitch();
-        sessions.push(session);
+        sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
         // 立刻落盘：不写的话磁盘上的 activeSessionId 还是别的工作区那条老会话，
         // 下一次配置重读（打开面板 / 窗口聚焦 / 2s 节流）就会把面板带回去。
@@ -15592,7 +15592,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         pendingEdit = null;
         // 同 newSession：新建即作废在飞的切换意图
         invalidatePendingSwitch();
-        sessions.push(session);
+        sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
         // 立刻落盘，理由同 newSession：别的工作区那条老会话不能把面板带回去
         saveAIConfig();
@@ -15629,7 +15629,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const session = createSessionData('', {noWorkspace: true});
         pendingEdit = null;
         invalidatePendingSwitch();
-        sessions.push(session);
+        sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
         saveAIConfig();
         // 不接工作区草稿（会话沙盒不该吃工作区草稿）
@@ -15685,7 +15685,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const session = createSessionData();
         session.workspace = path;
         pendingEdit = null;
-        sessions.push(session);
+        sessionRegistry.add(session);
         persistSessions();
         logActivity('ai.session', session.id, {op: 'create', title: session.title || ''}, {actor: 'user', source: 'user'});
         // 建在**别的工作区**名下：展开那个分组并滚到可见，否则用户点完组头「+」
@@ -15847,7 +15847,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         if (path) session.workspace = path;
         pendingEdit = null;
         invalidatePendingSwitch();
-        sessions.push(session);
+        sessionRegistry.add(session);
         // 同工作区 / 未关联：立即切过去并接回草稿（含工作区槽里的暂存）。
         // 跨工作区：不写 active，靠 switchSession 在目标工作区落地（对齐 newSessionInWorkspace）。
         if (!crossWorkspace) {
@@ -15900,7 +15900,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 // 不补的话这条兜底会话会落到「未关联工作区」，用户在一个会话都没剩下的
                 // 当前仓库分组里看不到它（同 bridgeNewSession 的回归）。
                 const fresh = makeSessionWithRoot();
-                sessions.push(fresh);
+                sessionRegistry.add(fresh);
                 persistSessions();
                 switchSession(fresh.id, 'archive-fallback');
             } else {
@@ -15969,7 +15969,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 // 一个刚被删掉的会话
                 invalidatePendingSwitch();
                 const fresh = makeSessionWithRoot();
-                sessions.push(fresh);
+                sessionRegistry.add(fresh);
                 setActiveSessionId(fresh.id);
             }
             if (sessionUseDisk()) {
@@ -19406,7 +19406,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             if (o.orchestration) session.orchestration = normalizeSessionOrchestration(o.orchestration);
             session._orchestrationToken = String(o.executionToken || '');
             session._orchestrationDiscardable = true;
-            sessions.push(session);
+            sessionRegistry.add(session);
             persistSessions();
             renderSessionList();
             return {
@@ -19711,7 +19711,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 ...(resolvedModel ? {model: resolvedModel} : {}),
                 group: resolvedGroup,
             }, baseSession);
-            sessions.push(session);
+            sessionRegistry.add(session);
             persistSessions();
             renderSessionList();
             let turn = null;

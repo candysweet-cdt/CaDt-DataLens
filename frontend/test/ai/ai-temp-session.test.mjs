@@ -60,7 +60,8 @@ test('newTempSession 用 transient 造会话，且不接工作区草稿', () => 
     const fn = sliceFunction(panel, 'function newTempSession()');
     assert.match(fn, /createSessionData\(AI_TEMP_SESSION_TITLE, \{transient: true\}\)/);
     assert.match(fn, /loadComposerDraft\(session\.id, null\)/, '临时会话不接管工作区草稿');
-    assert.match(fn, /sessions\.push\(session\)/);
+    // 加进列表走会话注册表（2026-12 P2：sessions.push 收口到 createSessionRegistry.add）
+    assert.match(fn, /sessionRegistry\.add\(session\)/);
     assert.match(fn, /persistSessions\(\)/, '仍要落盘（磁盘只作留档）');
     assert.match(fn, /setActiveSessionId\(session\.id, 'new-session'\)/);
     // 它归「未关联工作区」分组，该分组默认收起：revealSession 展开分组并滚到新会话

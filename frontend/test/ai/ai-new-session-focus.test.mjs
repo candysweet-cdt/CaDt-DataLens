@@ -49,7 +49,8 @@ test('后台路径：不打开面板、不切会话、不碰输入区，走 star
     // 建会话走统一入口 makeSessionWithRoot(title, opts)——多工作区下补视图根，
     // 见 ai-session-root-binding.test.mjs（漏补会让会话落到「未关联工作区」分组）。
     assert.match(bg, /makeSessionWithRoot\(title \|\| undefined, \{/);
-    assert.match(bg, /sessions\.push\(session\)/);
+    // 加进列表走会话注册表（2026-12 P2：sessions.push 收口到 createSessionRegistry.add）
+    assert.match(bg, /sessionRegistry\.add\(session\)/);
     assert.match(bg, /persistSessions\(\)/);
     assert.match(bg, /startSessionTurn\(session, message\)/);
 });

@@ -178,7 +178,7 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       本批（P1）在 ai-panel 里构造 createSessionRegistry（get/set 闭包保活引用），
 //       **不替换任何调用点**，所以只增不减（+8：import 一行 + 构造七行）。
 //
-//       **服务化期间的上调纪律**：P2–P4 接管 21 个写点时，`sessions.push(x)` 会变成
+//       **服务化期间的上调纪律**：P2–P3 接管 18 个业务写点时，`sessions.push(x)` 会变成
 //       `sessionRegistry.add(x)`（每处多几个字符），行数预计继续小幅增长。这种情况下
 //       每批按**实际需要**上调并在此处追加一行记录，**不预先放水**（不一次抬到某个
 //       宽裕的上限——那等于这几批的守卫失效）。
