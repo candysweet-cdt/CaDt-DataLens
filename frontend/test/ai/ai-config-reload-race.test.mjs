@@ -85,21 +85,28 @@ function createHarness(options) {
     const names = Object.keys(deps);
     const api = new Function(...names, `
         let config = initialConfig;
-        let lastConfigText = '';
-        let lastConfigLoadAt = 0;
-        let lastConfigDiskText = '';
-        let lastConfigSnapshot = null;
-        let configSealedBroken = false;
-        let configWriteChain = initialState.writeChain;
-        let configReadSeq = 0;
-        let configMutationSeq = 0;
+        // S1：世代号 / 基线 / 写链已迁进 ai/config/ai-config-writer.ts。这里保留它们的
+        // 最小实现，测试对象仍是 reload 函数体本身——它必须在正确的时点去问这些值。
+        initialState.readSeq = 0;
+        initialState.mutationSeq = 0;
+        const cfgWriter = {
+            beginRead: () => ++initialState.readSeq,
+            isReadCurrent: (seq) => seq === initialState.readSeq,
+            mutationVersion: () => initialState.mutationSeq,
+            waitForWrites: () => initialState.writeChain,
+            useDisk: () => true,
+            isFresh: () => false,
+            // noteReloaded 只记基线；UI 刷新是 applyLoadedAIConfig 的事，别在这里重复计数
+            noteReloaded: () => {},
+            setSealedBroken: () => {},
+        };
         initialState.getLocalConfig = () => config;
         ${reloadFunctionSource()}
         return {
             reload: reloadAIConfigFromDisk,
             setConfig: (next) => { config = next; initialState.config = next; },
-            markMutation: () => { configMutationSeq += 1; },
-            setWriteChain: (next) => { configWriteChain = next; },
+            markMutation: () => { initialState.mutationSeq += 1; },
+            setWriteChain: (next) => { initialState.writeChain = next; },
             current: () => config,
         };
     `)(...names.map((name) => deps[name]));
@@ -249,13 +256,17 @@ test('等待写盘期间又发生保存：放弃本次重读，不拿旧磁盘�
     assert.equal(state.applied, 0);
 });
 
-test('saveAIConfig 在排队写盘前使在飞读取失效', () => {
-    const start = panel.indexOf('    function saveAIConfig() {');
-    const end = panel.indexOf('\n    // 插件启用/禁用后', start);
-    assert.ok(start >= 0 && end > start, '找不到 saveAIConfig');
-    const body = panel.slice(start, end);
-    const invalidateAt = body.indexOf('configMutationSeq += 1;');
-    const writeAt = body.indexOf('configWriteChain = configWriteChain');
+test('save 在排队写盘前使在飞读取失效（S1 后核对 writer 模块）', () => {
+    // 保存入口已迁 ai/config/ai-config-writer.ts：不变量不变——先推进写世代，再排队。
+    const writer = readFileSync(new URL('../../src/ai/config/ai-config-writer.ts', import.meta.url), 'utf8');
+    const start = writer.indexOf('    function save() {');
+    const end = writer.indexOf('\n    /** 磁盘内容损坏', start);
+    assert.ok(start >= 0 && end > start, '找不到 save()');
+    const body = writer.slice(start, end);
+    const invalidateAt = body.indexOf('mutationSeq += 1;');
+    const sealedAt = body.indexOf('if (sealedBroken) {');
+    const enqueueAt = body.indexOf('writeChain = writeChain');
     assert.ok(invalidateAt > 0, '保存必须增加配置写入世代');
-    assert.ok(writeAt > invalidateAt, '必须先让在飞读取失效，再排队写盘');
+    assert.ok(sealedAt > invalidateAt, '世代推进必须在 sealed 分支之前（分支里还会再推进一次）');
+    assert.ok(enqueueAt > invalidateAt, '必须先让在飞读取失效，再排队写盘');
 });

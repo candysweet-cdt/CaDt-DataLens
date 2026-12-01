@@ -27,6 +27,7 @@ import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 import {mergeAIConfig} from './core/ai-config-merge.ts';
+import {createAIConfigWriter} from './config/ai-config-writer.ts';
 import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
@@ -1129,44 +1130,8 @@ export function createAIPanel(options) {
     }
 
 
-    let configFallback = false;
-    let configLoaded = false;
-    // 磁盘配置是密文但当前环境解不开（换了 Windows 用户 / 换了机器 / 文件损坏）。
-    // 加载失败时置位：此时内存里只有 localStorage 镜像（可能还是空的），任何写回都必须
-    // 先把旧文件改名留档，绝不能让新配置直接把它覆盖掉。
-    let configSealedBroken = false;
-    let lastConfigText = '';
-    // 磁盘上的**原始明文**（IPC 读到的 / 上一次成功写入的 / 冲突时后端回传的）。
-    // 比较-交换的 base 必须是它，而不是 lastConfigText——后者是 normalizeAIConfig 之后的
-    // 序列化结果（键序、默认值、插件账号过滤都不同），拿去当 base 会永远对不上。
-    let lastConfigDiskText = '';
-    // 上一次成功读/写后的配置对象快照（三方合并的 base）。saveAIConfig 只按 lastConfigText
-    // 做本进程内容去重，那对另一个窗口的写入完全不可见；写盘冲突时要靠它算出「本窗口
-    // 改了哪些键」，因此每次读盘成功、每次写盘成功都要刷新。
-    let lastConfigSnapshot = null;
-    let lastConfigLoadAt = 0;
-    let configWriteChain = Promise.resolve();
-    let configStoreErrorAt = 0;
-    // 配置热重读与本地保存可能并发。读取世代保证旧请求不覆盖新请求；写入世代保证
-    // AIConfigRead 在飞的期间一旦发生本地保存、冲突合并或写盘失败，迟到快照整份丢弃。
-    let configReadSeq = 0;
-    let configMutationSeq = 0;
-
-    function configUseDisk() {
-        if (configFallback) return false;
-        if (!backend.AIConfigRead || !backend.AIConfigWrite) return false;
-        // 未存过（null）或存储不可用时按磁盘模式（原 catch 分支同样返回 true）
-        return kvGet(AI_CONFIG_MODE_KEY) !== 'legacy';
-    }
-
-    function notifyConfigStoreError(error) {
-        const now = Date.now();
-        if (now - configStoreErrorAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return;
-        configStoreErrorAt = now;
-        try {
-            if (typeof flash === 'function') flash('AI 配置保存失败：' + ((error && error.message) || error), true);
-        } catch (e) {}
-    }
+    // 配置持久化的 11 个元数据（fallback / loaded / sealed / 三条基线 / 写链 / 世代）
+    // 全部随 cfgWriter 迁到 ai/config/ai-config-writer.ts；宿主只保留 config 值本身。
 
     function loadAIConfig() {
         const stored = kvGetJson(AI_CONFIG_KEY, {}) || {};
@@ -1194,127 +1159,27 @@ export function createAIPanel(options) {
         }
     }
 
-    // 写盘冲突收尾（后端回传磁盘最新明文时调用）：三方合并 + 内存就地更新 + 基线对齐磁盘。
-    // 返回 true 表示合并成功（调用方可以按磁盘最新值重试一次写入）。
-    function applyConfigConflict(diskText) {
-        let theirsRaw = null;
-        try {
-            theirsRaw = JSON.parse(diskText);
-        } catch (e) {
-            theirsRaw = null;
-        }
-        if (!theirsRaw || typeof theirsRaw !== 'object') {
-            // 磁盘内容不是合法配置（被手工编辑 / 截断）：不猜内容，只把基线对齐磁盘，
-            // 下一次保存按整份覆盖处理（与升级前的行为一致）。
-            lastConfigDiskText = diskText;
-            return false;
-        }
-        const theirs = normalizeAIConfig(theirsRaw, {isMock, mockEmpty});
-        const merged = mergeAIConfig(lastConfigSnapshot, config, theirs, {
-            ownWorkspaceKey: activeSessionKey(getWorkspaceContext()),
-        });
-        config = normalizeAIConfig(merged.config, {isMock, mockEmpty});
-        configMutationSeq += 1;
-        syncPluginAIAccounts();
-        // 内存配置变了：设置页 / 模型下拉 / 输入区状态一起刷新（与读盘成功后同一出口）。
-        applyLoadedAIConfig();
-        lastConfigSnapshot = cloneConfig(configForSave());
-        lastConfigDiskText = diskText;
-        if (merged.conflicts.length) {
-            notifyFailure('AI 配置已在另一窗口修改',
-                '已合并两边的改动（本窗口优先）：' + merged.conflicts.slice(0, 5).join('、'),
-                {key: 'config-merge', kind: 'info'});
-        }
-        return true;
-    }
-
-    // 写盘（带比较-交换）。base = 磁盘原始明文（lastConfigDiskText）：磁盘已变时先合并，
-    // 再用磁盘最新值作基线重试一次；仍冲突就只留在内存，等下一次动作再写（不无限重试，避免活锁）。
-    function writeConfigWithCas(text, forSaveSnapshot) {
-        const finish = (currentText, snapshot) => {
-            lastConfigText = currentText;
-            lastConfigDiskText = currentText;
-            lastConfigSnapshot = snapshot;
-        };
-        if (!backend.AIConfigWriteIfUnchanged) {
-            // 旧后端 / 未更新的 dev mock 没有比较-交换：退回整份覆盖（与升级前完全一致）。
-            return backend.AIConfigWrite(text).then(() => finish(text, forSaveSnapshot));
-        }
-        return backend.AIConfigWriteIfUnchanged(lastConfigDiskText, text).then((result) => {
-            if (result && result.written) {
-                finish(text, forSaveSnapshot);
-                return undefined;
-            }
-            const diskText = String((result && result.current) || '');
-            if (!applyConfigConflict(diskText)) return undefined;
-            const retrySnapshot = cloneConfig(configForSave());
-            let retryText = '';
-            try {
-                retryText = JSON.stringify(retrySnapshot);
-            } catch (e) {
-                return undefined;
-            }
-            return backend.AIConfigWriteIfUnchanged(diskText, retryText).then((again) => {
-                if (again && again.written) finish(retryText, retrySnapshot);
-            });
-        });
-    }
-
-    function saveAIConfig() {
-        // 磁盘配置还没加载完时先别写，避免用启动瞬间的 localStorage 旧值覆盖文件/镜像。
-        if (configUseDisk() && !configLoaded) return;
-        syncActiveMirror();
-        const forSave = configForSave();
-        let text = '';
-        try {
-            text = JSON.stringify(forSave);
-        } catch (e) {
-            return;
-        }
-        // localStorage 永远保留一份镜像：旧版本回退、WebView2 重置、降级路径都靠它。
-        // 但**不写密钥**：磁盘那份是 DPAPI 密文，镜像再存明文等于把加密绕过去
-        // （备份 / 云同步会连 LevelDB 一起带走）。回退路径缺密钥要重填，这个代价接受。
-        kvSet(AI_CONFIG_KEY, mirrorWithoutKeys(text)); // 写不进（配额满）只影响回退路径
-        if (!configUseDisk()) return;
-        // sealed 时同样按内容去重：基线在 bootstrap 的 sealed 分支里设好，配置没变就不写。
-        // 去掉这条的话，发第一条消息触发的 persistSessions 就会把镜像覆写上去。
-        if (!text || text === lastConfigText) return;
-        // 先使在飞的配置读取失效，再排队写盘。否则读取可能先拿到旧快照，却等本地写盘
-        // 完成后才返回，把用户刚切到的新会话覆盖回老会话（2026-11-27 实测竞态）。
-        configMutationSeq += 1;
-        if (configSealedBroken) {
-            // 旧文件是当前环境解不开的密文：先把原文件改名留档（ai-config.json.sealed-<时间>.bak），
-            // 再写新配置。只尝试一次——先清标记，失败再把标记恢复，等用户下一次动作。
-            // 旧后端没有留档接口时**宁可一直不写**：没有备份就直接覆盖，等于把「解不开的
-            // 原文件」毁掉，违反「绝不静默覆盖」的不变量。
-            if (!backend.AIConfigBackupSealed) {
-                notifyConfigStoreError(new Error('当前版本不支持密文配置留档，本次修改未写入磁盘；请升级应用后重试。'));
-                return;
-            }
-            configSealedBroken = false;
-            lastConfigText = text;
-            lastConfigSnapshot = cloneConfig(forSave);
-            configWriteChain = configWriteChain
-                .then(() => (backend.AIConfigBackupSealed ? backend.AIConfigBackupSealed() : ''))
-                .then(() => backend.AIConfigWrite(text))
-                .catch((e) => {
-                    configSealedBroken = true;
-                    configMutationSeq += 1;
-                    lastConfigText = '';
-                    notifyConfigStoreError(e);
-                });
-            return;
-        }
-        configWriteChain = configWriteChain
-            .then(() => writeConfigWithCas(text, cloneConfig(forSave)))
-            .catch((e) => {
-                // 写盘失败：清掉基线，下一次 saveAIConfig 会按当前内存内容重试。
-                // 同时使正在等待写盘的热重读失效，避免随后读到旧快照把本地改动回滚。
-                configMutationSeq += 1;
-                lastConfigText = '';
-                notifyConfigStoreError(e);
-            });
-    }
+    // 配置落盘路径（比较-交换 / sealed 留档 / 镜像去密钥 / 世代号）在
+    // ai/config/ai-config-writer.ts；这里只注入宿主能力，config 值本身与启动编排仍在本闭包。
+    const cfgWriter = createAIConfigWriter({
+        backend,
+        readModeKey: (key) => kvGet(key),
+        writeMirror: (text) => kvSet(AI_CONFIG_KEY, text),
+        redactMirror: mirrorWithoutKeys,
+        normalize: (raw) => normalizeAIConfig(raw, {isMock, mockEmpty}),
+        merge: mergeAIConfig,
+        clone: cloneConfig,
+        notifyFailure,
+        flash,
+        getConfig: () => config,
+        replaceConfig: (next) => { config = next; },
+        snapshotForSave: () => configForSave(),
+        syncPluginAccounts: () => syncPluginAIAccounts(),
+        onReplaced: () => applyLoadedAIConfig(),
+        workspaceKey: () => activeSessionKey(getWorkspaceContext()),
+        cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
+        legacyModeKey: AI_CONFIG_MODE_KEY,
+    });
 
     // 插件启用/禁用后原位增删虚拟账号，不动用户已保存的配置。
     function syncPluginAIAccounts() {
@@ -1353,7 +1218,7 @@ export function createAIPanel(options) {
     // 插件加载常晚于首次配置读取；注册表重建后按当前启用列表刷新虚拟账号。
     // 磁盘配置尚未就绪时不动，bootstrapAIConfig 走到 applyLoadedAIConfig 会合并一次。
     window.addEventListener('cadt-plugins-loaded', () => {
-        if (configUseDisk() && !configLoaded) return;
+        if (cfgWriter.useDisk() && !cfgWriter.isLoaded()) return;
         if (!syncPluginAIAccounts()) return;
         renderProfileSelect();
         updateComposerState();
@@ -1367,8 +1232,8 @@ export function createAIPanel(options) {
     });
 
     async function bootstrapAIConfig() {
-        if (!configUseDisk()) {
-            configLoaded = true;
+        if (!cfgWriter.useDisk()) {
+            cfgWriter.markLoaded();
             return config;
         }
         try {
@@ -1382,26 +1247,24 @@ export function createAIPanel(options) {
                 }
                 if (stored && typeof stored === 'object') {
                     config = normalizeAIConfig(stored, {isMock, mockEmpty});
-                    lastConfigText = JSON.stringify(config);
-                    // 磁盘原文基线（比较-交换的 base）：必须是读到的原文，不能是归一化后的序列化。
-                    lastConfigDiskText = text;
-                    // 三方合并的基线：读盘成功才算「本窗口已知的磁盘状态」。
-                    lastConfigSnapshot = cloneConfig(configForSave());
+                    // noteLoaded 同时对齐三条基线：归一化序列化（去重）、磁盘原文（比较-交换的 base）、
+                    // 合并快照（本窗口已知的磁盘状态）。base 必须是原文，不能是归一化后的序列化。
+                    cfgWriter.noteLoaded(config, text);
                 } else {
-                    configLoaded = true;
-                    notifyConfigStoreError(new Error('ai-config.json 内容损坏，已使用本地缓存'));
+                    cfgWriter.markLoaded();
+                    cfgWriter.notifyStoreError(new Error('ai-config.json 内容损坏，已使用本地缓存'));
                     // 基线对齐损坏原文：比较-交换只认「磁盘内容是否变过」，内容本身合法与否
                     // 由这里判定——不先把 base 对齐，修复写回会永远被判成冲突而写不进去。
-                    lastConfigDiskText = text;
-                    saveAIConfig();
+                    cfgWriter.noteDamagedBaseline(text);
+                    cfgWriter.save();
                 }
             } else {
                 // 首次升级：把 localStorage 的配置写成文件。
-                configLoaded = true;
-                saveAIConfig();
+                cfgWriter.markLoaded();
+                cfgWriter.save();
             }
-            configLoaded = true;
-            lastConfigLoadAt = Date.now();
+            cfgWriter.markLoaded();
+            cfgWriter.markLoadAt();
             applyLoadedAIConfig();
             // 配置与会话是两条独立的启动链：会话先读完时，面板已经按 localStorage 镜像里的
             // activeSessionId 画过一次；磁盘配置才是真值，不一致就把视图切回真正的当前会话
@@ -1422,20 +1285,18 @@ export function createAIPanel(options) {
             if (sealed) {
                 // 解不开的密文配置：内存退回镜像（可查看可导出），但写回前必须先留档
                 // （saveAIConfig 的 configSealedBroken 分支负责改名备份）。
-                configSealedBroken = true;
+                cfgWriter.setSealedBroken(true);
                 // 基线必须与 saveAIConfig 的 text 同一口径（含插件账号过滤），否则第一条
                 // 消息触发的自动保存就会「内容没变也备份覆写」——这正是 sealed 要防的事。
                 const forSaveBaseline = config.profiles.some((p) => p.pluginAI)
                     ? {...config, profiles: config.profiles.filter((p) => !p.pluginAI)}
                     : config;
-                lastConfigText = JSON.stringify(forSaveBaseline);
-                // sealed 时磁盘内容读不出来，合并基线只能是内存镜像（冲突时按本窗口优先）。
-                lastConfigSnapshot = cloneConfig(forSaveBaseline);
+                cfgWriter.noteSealedBaseline(JSON.stringify(forSaveBaseline), forSaveBaseline);
             } else {
-                configFallback = true;
-                notifyConfigStoreError(e);
+                cfgWriter.markFallback();
+                cfgWriter.notifyStoreError(e);
             }
-            configLoaded = true;
+            cfgWriter.markLoaded();
             try {
                 if (typeof flash === 'function') {
                     flash(sealed
@@ -1454,23 +1315,23 @@ export function createAIPanel(options) {
     }
 
     async function reloadAIConfigFromDisk() {
-        const myReadSeq = ++configReadSeq;
+        const myReadSeq = cfgWriter.beginRead();
         await whenConfigReady();
-        if (myReadSeq !== configReadSeq) return;
-        if (!configUseDisk()) return;
-        if (Date.now() - lastConfigLoadAt < 2000) return;
+        if (!cfgWriter.isReadCurrent(myReadSeq)) return;
+        if (!cfgWriter.useDisk()) return;
+        if (cfgWriter.isFresh(2000)) return;
         // 已有本地写盘时先等它排空，避免读到尚未落盘的新会话。等待期间又产生保存则
         // 整次重读放弃：下一次打开 / 聚焦会按最新内存再读，不能拿旧磁盘快照回滚。
-        const mutationBeforeDrain = configMutationSeq;
-        await configWriteChain;
-        if (myReadSeq !== configReadSeq || mutationBeforeDrain !== configMutationSeq) return;
-        const mutationAtRead = configMutationSeq;
+        const mutationBeforeDrain = cfgWriter.mutationVersion();
+        await cfgWriter.waitForWrites();
+        if (!cfgWriter.isReadCurrent(myReadSeq) || mutationBeforeDrain !== cfgWriter.mutationVersion()) return;
+        const mutationAtRead = cfgWriter.mutationVersion();
         try {
             const text = await backend.AIConfigRead();
             if (!text || !text.trim()) return;
             // 读取期间用户切了会话或改了设置：这次快照已经过期，绝不能整体替换 config。
             // 两个世代检查同时覆盖「旧读取后返回」与「并发读取乱序返回」。
-            if (myReadSeq !== configReadSeq || mutationAtRead !== configMutationSeq) return;
+            if (!cfgWriter.isReadCurrent(myReadSeq) || mutationAtRead !== cfgWriter.mutationVersion()) return;
             const stored = JSON.parse(text);
             // 热重读只换模型 / 设置，不换视图：config 整体替换会让 activeSessionId() 瞬间
             // 翻到磁盘值——那是「别的窗口最后一次写入」的指向（往往是正在运行的会话），
@@ -1485,13 +1346,10 @@ export function createAIPanel(options) {
             if (viewedId && activeSessionId() !== viewedId) {
                 rememberActiveSession(config, activeSessionKey(getWorkspaceContext()), viewedId);
             }
-            lastConfigText = JSON.stringify(config);
             // 磁盘原文基线 + 合并快照：本窗口下次写盘拿它们做比较-交换与三方合并。
-            lastConfigDiskText = text;
-            lastConfigSnapshot = cloneConfig(configForSave());
-            lastConfigLoadAt = Date.now();
+            cfgWriter.noteReloaded(config, text);
             // 读成功说明这份文件当前环境能解（用户可能手工换回了可用的配置）：解除留档待办。
-            configSealedBroken = false;
+            cfgWriter.setSealedBroken(false);
             applyLoadedAIConfig();
             // 热重读不换视图（见上方 viewedId 保留逻辑）：adopt 只在「当前会话与窗口工作区
             // 失配」这类结构性错位时兜底（如磁盘值指向的会话已被删），换过才重绘。
@@ -1500,7 +1358,7 @@ export function createAIPanel(options) {
             // 热重读失败不能静默吞掉 sealed：不置标记的话，下一次自动保存会绕过
             // 「先留档再写」直接覆盖那份解不开的密文（审查发现的漏网路径）。
             if (String((e && e.message) || e).indexOf('AI_CONFIG_SEALED') >= 0) {
-                configSealedBroken = true;
+                cfgWriter.setSealedBroken(true);
             }
         }
     }
@@ -2353,7 +2211,7 @@ export function createAIPanel(options) {
             // 把这条会话记到本工作区名下：老配置只有一个全局 activeSessionId，
             // 谁先打开谁「收养」它，之后各工作区各记各的，不再互相改写。
             setActiveSessionId(current.id);
-            saveAIConfig();
+            cfgWriter.save();
             return false;
         }
         if (decision.action !== 'switch' && decision.action !== 'create') return false;
@@ -2362,7 +2220,7 @@ export function createAIPanel(options) {
         // 工作区对齐也会改指当前会话：作废在飞的切换意图（它按旧工作区算，已经无意义）
         invalidatePendingSwitch();
         setActiveSessionId(next.id);
-        saveAIConfig();
+        cfgWriter.save();
         return true;
     }
 
@@ -2819,11 +2677,11 @@ export function createAIPanel(options) {
             ));
         } catch (e) {
             notifyStorageFailed(); // 序列化失败：退化为只留内存态，并提示用户
-            saveAIConfig();
+            cfgWriter.save();
             return;
         }
         if (!kvSet(AI_SESSIONS_KEY, payload)) notifyStorageFailed(); // 配额满 / 隐私模式
-        saveAIConfig();
+        cfgWriter.save();
     }
 
     function sessionUseDisk() {
@@ -2843,7 +2701,7 @@ export function createAIPanel(options) {
             if (!session || !session.id) continue;
             sessionStore.persistSession(session).catch(notifySessionStoreError);
         }
-        saveAIConfig();
+        cfgWriter.save();
     }
 
     // 会话日志是追加式的：工具消息首次落盘后再就地改审批对象（自动放行 / 用户裁定 /
@@ -3251,7 +3109,7 @@ export function createAIPanel(options) {
         config.activeModelId = ref.entry.id;
     }
 
-    // 激活账号的旧字段镜像 = 激活条目；saveAIConfig 每次保存前同步，
+    // 激活账号的旧字段镜像 = 激活条目；写盘前同步（cfgWriter.save），
     // 旧版本 exe 回滚后仍能读到与保存时一致的一份可用配置。
     function syncActiveMirror() {
         const profile = activeProfile();
@@ -3699,7 +3557,7 @@ export function createAIPanel(options) {
     const settingsMod = createAISettingsDialog({
         el, panel, opt, settings, saveSettings, flash, askConfirm, backend, readTextFile,
         modelCatalog,
-        isOpen, currentSession, persistSessions, saveAIConfig,
+        isOpen, currentSession, persistSessions, saveAIConfig: () => cfgWriter.save(),
         renderMessages, updateContextCount, updateSendState, updateComposerState, queueLogSave,
         renderModelChip, renderProfileSelect, renderSessionList, sessionActivity, sessionTitleById: (...args) => sessionTitleById(...args),
         newSession, open, switchSession, compactOf, streamOf, sendAppMessage,
@@ -8099,7 +7957,7 @@ async function requestApproval(session, toolMessage, info) {
                     entry.session.readRoots = addReadRoot(entry.session.readRoots, approval.rootDir);
                 } else if (remember === 'always') {
                     config.approvedReadRoots = addReadRoot(config.approvedReadRoots, approval.rootDir);
-                    saveAIConfig();
+                    cfgWriter.save();
                 } else if (remember === 'project') {
                     addProjectRule('read', 'allow', writeRuleSubject(approval.rootDir) + '/**').then((added) => {
                         if (added) flash('已加入项目权限规则：Read(' + writeRuleSubject(approval.rootDir) + '/**)');
@@ -8134,7 +7992,7 @@ async function requestApproval(session, toolMessage, info) {
             approval.permanent = !!approval.permanent || !!(extra && extra.permanent);
         } else if (approved && remember === 'always') {
             aiAddUnique(config.approvedPaths, approval.path);
-            saveAIConfig();
+            cfgWriter.save();
             renderApprovedSettings();
         } else if (approved && remember === 'session' && entry.session) {
             aiAddUnique(entry.session.approvedPaths, approval.path);
@@ -12859,7 +12717,7 @@ async function requestApproval(session, toolMessage, info) {
             config.profiles.some((p) => Array.isArray(p.models) && p.models.includes(entry));
         const saved = !editorOpen && !!linked && applyOutputWindowLimit(entry, payload && payload.value);
         if (saved) {
-            saveAIConfig();
+            cfgWriter.save();
             refreshSettingsPane();
             refreshChatSettings();
         }
@@ -13950,7 +13808,7 @@ async function requestApproval(session, toolMessage, info) {
         config.activeProfileId = id;
         config.activeModelId = entry ? entry.id : '';
         pinSessionModel(session, profile, entry);
-        saveAIConfig();
+        cfgWriter.save();
         if (session) persistSessions();
         renderProfileSelect();
         refreshSettingsPane();
@@ -13976,7 +13834,7 @@ async function requestApproval(session, toolMessage, info) {
         config.activeModelId = entry.id;
         profile.lastModelId = entry.id;
         pinSessionModel(session, profile, entry);
-        saveAIConfig();
+        cfgWriter.save();
         if (session) persistSessions();
         renderProfileSelect();
         refreshSettingsPane();
@@ -14003,7 +13861,7 @@ async function requestApproval(session, toolMessage, info) {
             entry.thinkingBudget = level === 'low' ? 1024 : (level === 'high' ? 16000 : 8000);
             clampThinkingBudget(profile, entry, 'thinking');
         }
-        saveAIConfig();
+        cfgWriter.save();
         refreshSettingsPane();
         renderModelChip();
     }
@@ -14141,7 +13999,7 @@ async function requestApproval(session, toolMessage, info) {
                 profile.models.push(entry);
             }
             closeModelListPicker();
-            saveAIConfig();
+            cfgWriter.save();
             refreshSettingsPane();
             renderModelList();
             if (picked.length) setSettingsStatus('已添加 ' + picked.length + ' 个模型条目', 'ok');
@@ -15396,7 +15254,7 @@ async function requestApproval(session, toolMessage, info) {
         syncSessionWatch(id);
         // 切会话即「我改用这个模型了」：窗口默认同步成该会话的账号+条目，新会话才继承得对
         syncActiveFromSession(target);
-        saveAIConfig();
+        cfgWriter.save();
         clearSessionUnread(target);
         logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
         stickBottom = true;
@@ -15497,7 +15355,7 @@ async function requestApproval(session, toolMessage, info) {
         setActiveSessionId(session.id, 'new-session');
         // 立刻落盘：不写的话磁盘上的 activeSessionId 还是别的工作区那条老会话，
         // 下一次配置重读（打开面板 / 窗口聚焦 / 2s 节流）就会把面板带回去。
-        saveAIConfig();
+        cfgWriter.save();
         loadComposerDraft(session.id, session);
         persistSessions();
         logActivity('ai.session', session.id, {op: 'create', title: session.title || ''}, {actor: 'user', source: 'user'});
@@ -15534,7 +15392,7 @@ async function requestApproval(session, toolMessage, info) {
         sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
         // 立刻落盘，理由同 newSession：别的工作区那条老会话不能把面板带回去
-        saveAIConfig();
+        cfgWriter.save();
         // 不接工作区草稿（第二个参数传 null 跳过「空会话接工作区草稿」分支）
         loadComposerDraft(session.id, null);
         persistSessions();
@@ -15570,7 +15428,7 @@ async function requestApproval(session, toolMessage, info) {
         invalidatePendingSwitch();
         sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
-        saveAIConfig();
+        cfgWriter.save();
         // 不接工作区草稿（会话沙盒不该吃工作区草稿）
         loadComposerDraft(session.id, null);
         persistSessions();
@@ -15791,7 +15649,7 @@ async function requestApproval(session, toolMessage, info) {
         // 跨工作区：不写 active，靠 switchSession 在目标工作区落地（对齐 newSessionInWorkspace）。
         if (!crossWorkspace) {
             setActiveSessionId(session.id, 'new-session');
-            saveAIConfig();
+            cfgWriter.save();
         }
         loadComposerDraft(session.id, session);
         persistSessions();
@@ -16220,7 +16078,7 @@ async function requestApproval(session, toolMessage, info) {
         archivedTotalOf: (...args) => archivedTotalOf(...args),
         loadArchivedSidecarPage: (...args) => ensureArchivedSidecar(...args),
         persistSessions,
-        saveAIConfig,
+        saveAIConfig: () => cfgWriter.save(),
         positionOverlays,
         updateContextCount,
         buildApiMessages,
@@ -17262,9 +17120,9 @@ async function requestApproval(session, toolMessage, info) {
 
     function reloadStoredAIState() {
         if (floatWindow) return;
-        if (!configUseDisk()) {
+        if (!cfgWriter.useDisk()) {
             config = loadAIConfig();
-        } else if (configLoaded) {
+        } else if (cfgWriter.isLoaded()) {
             reloadAIConfigFromDisk();
         }
         if (effectiveStorageMode() === 'legacy') {
@@ -18340,7 +18198,7 @@ async function requestApproval(session, toolMessage, info) {
         // 会话，写进 activeSessionId 会造成启动瞬间串台（真正的会话要等读盘完成才出现）。
         if (!sessionsPending() && (!activeSessionId() || !sessions.some((s) => s.id === activeSessionId()))) {
             setActiveSessionId(sessions[0].id);
-            saveAIConfig();
+            cfgWriter.save();
         }
         // 上面只保证「会话还在」，不保证它属于本窗口的工作区（多窗口共享 activeSessionId）
         adoptWorkspaceSession();
@@ -18576,7 +18434,7 @@ async function requestApproval(session, toolMessage, info) {
             isWorklogEnabled: () => config.worklogEnabled !== false,
             mutatePreferences: (mutator) => {
                 const result = mutator(config.preferences || []);
-                saveAIConfig();
+                cfgWriter.save();
                 renderPreferenceSettings();
                 return result;
             },
@@ -19195,7 +19053,7 @@ async function requestApproval(session, toolMessage, info) {
         // 方案 docs/finished-plans/ai-group-chat.md §9.3——群聊逻辑全在新模块，面板只给这些面。
         aiGroupApi: {
             getConfig: () => config,
-            saveConfig: saveAIConfig,
+            saveConfig: () => cfgWriter.save(),
             renderMarkdown,
             enhanceAnswerBody: (...args) => toolCardsMod.enhanceAnswerBody(...args),
             deliverToSessions: (...args) => noticesMod.deliverToSessions(...args),
@@ -19751,7 +19609,7 @@ async function requestApproval(session, toolMessage, info) {
             } else {
                 list.push(merged);
             }
-            saveAIConfig();
+            cfgWriter.save();
             if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList();
             flash('AI 已' + (existing ? '更新' : '新建') + '生成条目「' + name + '」，请核对 baseURL' +
                 (merged.apiKey ? '' : ' 并在设置里填写 API Key'));
@@ -19775,7 +19633,7 @@ async function requestApproval(session, toolMessage, info) {
                 throw new Error('「' + list[index].name + '」已填写 API Key，不可由 AI 删除；请让用户在设置里手动删除');
             }
             const removed = list.splice(index, 1)[0];
-            saveAIConfig();
+            cfgWriter.save();
             if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList();
             flash('AI 已删除生成条目「' + removed.name + '」');
             return {deleted: true, name: removed.name};
@@ -19936,7 +19794,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             invalidatePendingSwitch();
             setActiveSessionId(sess.id);
-            saveAIConfig();
+            cfgWriter.save();
             renderSessionList();
             syncActiveSessionUI();
             return true;

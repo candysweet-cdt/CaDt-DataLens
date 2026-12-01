@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 113,
+        mutable: 102,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -144,7 +144,11 @@ export const SERVICE_TARGETS = [
             + '（注入槽与调用口退回审批域，ai-panel 只 import）；PLAN_MODE_DENIED_TOOLS → '
             + 'ai/tools/ai-plan-mode-guard.ts，把散在 executeToolInner 里的 mcp__ / plugin__ 前缀'
             + '规则与名单收成一个判定；memoryFallbackNotified 是只写不读的死态（代码注释亦自认'
-            + '「面板内已无消费者」），连两处 setter 与消费端一并删除（116 → 113）。',
+            + '「面板内已无消费者」），连两处 setter 与消费端一并删除（116 → 113）。'
+            + '⑩ S1：配置落盘路径（比较-交换 / sealed 留档 / 镜像去密钥 / 读-写世代 / 三条基线）'
+            + '整体迁进 ai/config/ai-config-writer.ts，11 个持久化元数据随之走；'
+            + 'config 值本身与 bootstrap/reload 的启动编排仍留宿主（读路径与会话接管交织，见 S1b）'
+            + '（113 → 102）。',
     },
     {
         file: 'main.ts',

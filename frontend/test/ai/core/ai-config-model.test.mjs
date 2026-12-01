@@ -439,7 +439,7 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     assert.match(syncBlock[0], /pluginAI/, '插件虚拟账号不能写进窗口默认（落盘就是悬空 id）');
     // 工作区分桶后 activeSessionId 经 setActiveSessionId 写（rememberActiveSession），不再直改 config；
     // 'switch-session' 来源标记让 switchSession 的改指不重复记 adopt（观测点收口在 setActiveSessionId）
-    assert.match(src, /setActiveSessionId\(id, 'switch-session'\);[\s\S]{0,400}?syncActiveFromSession\(target\);\s*\n\s*saveAIConfig\(\);/,
+    assert.match(src, /setActiveSessionId\(id, 'switch-session'\);[\s\S]{0,400}?syncActiveFromSession\(target\);\s*\n\s*cfgWriter\.save\(\);/,
         'switchSession 里必须在保存配置前同步窗口默认');
     // config 归一化已迁 ai/config/ai-config-normalize.ts（2026-12 拆分）
     const cfgNorm = readFileSync(new URL('../../../src/ai/config/ai-config-normalize.ts', import.meta.url), 'utf8');
