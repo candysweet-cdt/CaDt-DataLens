@@ -13,20 +13,20 @@ export type SettingsUiEls = {
     widthVal: HTMLElement;
     font: HTMLInputElement;
     fontVal: HTMLElement;
-    editorLineHeight: HTMLInputElement | null;
+    editorLineHeight: HTMLInputElement;
     editorLineHeightVal: HTMLElement | null;
     sidebarFont: HTMLInputElement;
     sidebarFontVal: HTMLElement;
     treeGuides: HTMLInputElement;
     treeCounts: HTMLInputElement;
     treeRefresh: HTMLSelectElement;
-    showCadDir: HTMLInputElement | null;
+    showCadDir: HTMLInputElement;
     codeGuides: HTMLInputElement;
     alwaysOnTop: HTMLInputElement;
     codeWrap: HTMLInputElement;
-    completionFiles: HTMLInputElement | null;
-    completionSql: HTMLInputElement | null;
-    completionLive: HTMLInputElement | null;
+    completionFiles: HTMLInputElement;
+    completionSql: HTMLInputElement;
+    completionLive: HTMLInputElement;
     scrollStyle: HTMLSelectElement;
     codeShotTitle: HTMLInputElement;
     codeShotLineNumbers: HTMLInputElement;
@@ -38,16 +38,16 @@ export type SettingsUiEls = {
     settingsSearchResults: HTMLElement;
     mdPreviewWidth: HTMLSelectElement;
     autoCheckUpdate: HTMLInputElement;
-    treeExpand: HTMLSelectElement | null;
+    treeExpand: HTMLSelectElement;
     showBanners: HTMLInputElement;
     autoSave: HTMLInputElement;
     openMode: HTMLSelectElement;
-    closeAction: HTMLSelectElement | null;
+    closeAction: HTMLSelectElement;
     codeStyle: HTMLSelectElement;
     iconTheme: HTMLSelectElement;
-    tabClose: HTMLSelectElement | null;
-    dblClickClose: HTMLInputElement | null;
-    shiftClickClose: HTMLInputElement | null;
+    tabClose: HTMLSelectElement;
+    dblClickClose: HTMLInputElement;
+    shiftClickClose: HTMLInputElement;
     uiFont: HTMLSelectElement;
     uiCjkFont: HTMLSelectElement;
     editorFontFamily: HTMLSelectElement;
@@ -71,7 +71,7 @@ export type SettingsUiEls = {
     skillDirs: HTMLElement | null;
     exePath: HTMLElement;
     refreshIntegration: HTMLElement | null;
-    developerMode: HTMLInputElement | null;
+    developerMode: HTMLInputElement;
     openLogs: HTMLElement | null;
     logPath: HTMLElement | null;
     activityLog: HTMLInputElement | null;
@@ -89,20 +89,20 @@ export const elsSettings: SettingsUiEls = {
     widthVal:  (document.getElementById('opt-key-width-val')) as (HTMLElement),
     font:  (document.getElementById('opt-font-size')) as (HTMLInputElement),
     fontVal:  (document.getElementById('opt-font-size-val')) as (HTMLElement),
-    editorLineHeight:  (document.getElementById('opt-editor-line-height')) as (HTMLInputElement | null),
+    editorLineHeight:  (document.getElementById('opt-editor-line-height')) as (HTMLInputElement),
     editorLineHeightVal: document.getElementById('opt-editor-line-height-val'),
     sidebarFont:  (document.getElementById('opt-sidebar-font')) as (HTMLInputElement),
     sidebarFontVal:  (document.getElementById('opt-sidebar-font-val')) as (HTMLElement),
     treeGuides:  (document.getElementById('opt-tree-guides')) as (HTMLInputElement),
     treeCounts:  (document.getElementById('opt-tree-counts')) as (HTMLInputElement),
     treeRefresh:  (document.getElementById('opt-tree-refresh')) as (HTMLSelectElement),
-    showCadDir:  (document.getElementById('opt-show-cad-dir')) as (HTMLInputElement | null),
+    showCadDir:  (document.getElementById('opt-show-cad-dir')) as (HTMLInputElement),
     codeGuides:  (document.getElementById('opt-code-guides')) as (HTMLInputElement),
     alwaysOnTop:  (document.getElementById('opt-always-on-top')) as (HTMLInputElement),
     codeWrap:  (document.getElementById('opt-code-wrap')) as (HTMLInputElement),
-    completionFiles:  (document.getElementById('opt-completion-files')) as (HTMLInputElement | null),
-    completionSql:  (document.getElementById('opt-completion-sql')) as (HTMLInputElement | null),
-    completionLive:  (document.getElementById('opt-completion-live')) as (HTMLInputElement | null),
+    completionFiles:  (document.getElementById('opt-completion-files')) as (HTMLInputElement),
+    completionSql:  (document.getElementById('opt-completion-sql')) as (HTMLInputElement),
+    completionLive:  (document.getElementById('opt-completion-live')) as (HTMLInputElement),
     scrollStyle:  (document.getElementById('opt-scroll-style')) as (HTMLSelectElement),
     codeShotTitle:  (document.getElementById('opt-code-shot-title')) as (HTMLInputElement),
     codeShotLineNumbers:  (document.getElementById('opt-code-shot-line-numbers')) as (HTMLInputElement),
@@ -114,17 +114,17 @@ export const elsSettings: SettingsUiEls = {
     settingsSearchResults:  (document.getElementById('settings-search-results')) as (HTMLElement),
     mdPreviewWidth:  (document.getElementById('opt-md-preview-width')) as (HTMLSelectElement),
     autoCheckUpdate:  (document.getElementById('opt-auto-update')) as (HTMLInputElement),
-    treeExpand:  (document.getElementById('opt-tree-expand')) as (HTMLSelectElement | null),
+    treeExpand:  (document.getElementById('opt-tree-expand')) as (HTMLSelectElement),
     showBanners:  (document.getElementById('opt-show-banners')) as (HTMLInputElement),
     autoSave:  (document.getElementById('opt-auto-save')) as (HTMLInputElement),
     openMode:  (document.getElementById('opt-open-mode')) as (HTMLSelectElement),
-    closeAction:  (document.getElementById('opt-close-action')) as (HTMLSelectElement | null),
+    closeAction:  (document.getElementById('opt-close-action')) as (HTMLSelectElement),
     // 字体类下拉在 change 回调闭包里二次解引用，非空注解免去闭包重窄化
     codeStyle:  (document.getElementById('opt-code-style')) as (HTMLSelectElement),
     iconTheme:  (document.getElementById('opt-icon-theme')) as (HTMLSelectElement),
-    tabClose:  (document.getElementById('opt-tab-close')) as (HTMLSelectElement | null),
-    dblClickClose:  (document.getElementById('opt-dblclick-close')) as (HTMLInputElement | null),
-    shiftClickClose:  (document.getElementById('opt-shiftclick-close')) as (HTMLInputElement | null),
+    tabClose:  (document.getElementById('opt-tab-close')) as (HTMLSelectElement),
+    dblClickClose:  (document.getElementById('opt-dblclick-close')) as (HTMLInputElement),
+    shiftClickClose:  (document.getElementById('opt-shiftclick-close')) as (HTMLInputElement),
     uiFont:  (document.getElementById('opt-ui-font')) as (HTMLSelectElement),
     uiCjkFont:  (document.getElementById('opt-ui-cjk-font')) as (HTMLSelectElement),
     editorFontFamily:  (document.getElementById('opt-editor-font')) as (HTMLSelectElement),
@@ -148,7 +148,7 @@ export const elsSettings: SettingsUiEls = {
     skillDirs: document.getElementById('opt-skill-dirs'),
     exePath:  (document.getElementById('opt-exe-path')) as (HTMLElement),
     refreshIntegration: document.getElementById('opt-refresh-integration'),
-    developerMode:  (document.getElementById('opt-developer-mode')) as (HTMLInputElement | null),
+    developerMode:  (document.getElementById('opt-developer-mode')) as (HTMLInputElement),
     openLogs: document.getElementById('opt-open-logs'),
     logPath: document.getElementById('opt-log-path'),
     activityLog:  (document.getElementById('opt-activity-log')) as (HTMLInputElement | null),
