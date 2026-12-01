@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 116,
+        mutable: 113,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -139,7 +139,12 @@ export const SERVICE_TARGETS = [
             + 'ai/chat/ai-scroll-runtime.ts（窄接口，不污染零状态的 ai-scroll-follow）；'
             + 'lastBuildSavedTokens / ShrinkPressure / ShrinkRatio + slimShrinkNoteAt → '
             + 'ai/chat/ai-build-metrics.ts（同一件事的四个面，留痕冷却收成 shouldMarkShrinkNote），'
-            + 'contextEstimate 的四个 setter 直接指向模块（122 → 116）。',
+            + 'contextEstimate 的四个 setter 直接指向模块（122 → 116）。'
+            + '⑨ S0-6：permissionLifecycleHook → ai/approval/permission-lifecycle.ts'
+            + '（注入槽与调用口退回审批域，ai-panel 只 import）；PLAN_MODE_DENIED_TOOLS → '
+            + 'ai/tools/ai-plan-mode-guard.ts，把散在 executeToolInner 里的 mcp__ / plugin__ 前缀'
+            + '规则与名单收成一个判定；memoryFallbackNotified 是只写不读的死态（代码注释亦自认'
+            + '「面板内已无消费者」），连两处 setter 与消费端一并删除（116 → 113）。',
     },
     {
         file: 'main.ts',

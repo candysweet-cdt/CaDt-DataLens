@@ -66,6 +66,8 @@ const PACKAGES = [
     // S0-5：面板运行时缓存（滚动槽宽/平滑期、组装产出指标与留痕冷却）。
     {name: 'scroll-runtime', files: ['ai/chat/ai-scroll-runtime.ts']},
     {name: 'build-metrics', files: ['ai/chat/ai-build-metrics.ts']},
+    // S0-6：计划模式的工具策略（名单 + 前缀规则同一入口）。
+    {name: 'plan-mode-guard', files: ['ai/tools/ai-plan-mode-guard.ts']},
     // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
     // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
     // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。

@@ -6,12 +6,9 @@
 //   定位顺序：先读地图找目标行段 → read_file 精准读；executeToolInner 的工具分支 case 名即工具名。
 //   域逻辑（会话/工具/安全/群聊等）优先在 ai/<域>/ 找对应模块，本文件主要是 createAIPanel 闭包内的编排。
 // 模块级生命周期钩子回填点：所有审批最终汇入 registerPendingApproval（在 createAIPanel 闭包内），
-// 面板创建时把 runLifecycle 装进本变量，PermissionRequest 事件在审批卡出现前阻塞执行。
-// 未注入（mock / 旧宿主）时为 no-op，零影响。
-let permissionLifecycleHook = () => Promise.resolve();
-export function setPermissionLifecycleHook(fn) {
-    permissionLifecycleHook = typeof fn === 'function' ? fn : () => Promise.resolve();
-}
+// 面板创建时把 runLifecycle 装进它，PermissionRequest 事件在审批卡出现前阻塞执行。
+// 注入槽与调用口都在 ai/approval（permission-lifecycle.ts），未注入即 no-op。
+import {setPermissionLifecycleHook, notifyPermissionLifecycle} from './approval/index.ts';
 import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
@@ -33,6 +30,7 @@ import {mergeAIConfig} from './core/ai-config-merge.ts';
 import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
+import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
 import {gutterIfChanged, noteSmoothScroll, smoothScrollActive} from './chat/ai-scroll-runtime.ts';
 import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
 import {
@@ -1046,10 +1044,6 @@ export function createAIPanel(options) {
     let pendingEdit = null;
     let attachSeq = 0;
     let appDirPromise = null;
-    // 记忆「回落」提示标记：批次 E2 起记忆不再回落到应用数据目录（无会话根时直接返回不可用），
-    // 面板内已无消费者；保留声明与 setMemoryFallbackNotified 注入（设置页切模式时会复位它），
-    // 避免破坏既有注入契约。
-    let memoryFallbackNotified = false;
     // 上下文占用估算依赖「真正会发给模型的系统提示词」：面板重开 / 切换会话 / 注入开关变化后
     // 需要异步重建，否则会沿用默认或旧值，显示偏小或带着旧工作区上下文。
     // 缓存本体在 state/ai-prompt-cache-service.ts（第 0 刀服务化）：原先两个 Map 与清理口径
@@ -3746,7 +3740,6 @@ export function createAIPanel(options) {
         setSessions: (value) => { sessions = value; },
         getSkillsCache: () => skillsCacheSlot(skillsCacheKeyOf()),
         getPermissionAudit: () => permissionAudit,
-        setMemoryFallbackNotified: (value) => { memoryFallbackNotified = value; },
         // 惰性转发：三别名构造于本模块之后（对话框 / 定时任务互引）
         showMemoryDialog: (...args) => showMemoryDialog(...args),
         // 操作留痕：个性化改动只记字段名，不记正文（activity 为空时各子域自行降级）
@@ -7247,7 +7240,7 @@ export function createAIPanel(options) {
         // PermissionRequest 统一挂点：所有审批（读 / 写 / 命令 / 动作 / worktree）都经此登记，
         // 在审批卡出现前阻塞执行匹配的工具钩子。之前散落在三个 request* 里的钩子已移除，
         // 避免覆盖遗漏（命令/读取审批直走这里）或重复触发。
-        await permissionLifecycleHook(
+        await notifyPermissionLifecycle(
             (approval && (approval.tool || approval.actionName || (approval.action ? 'worktree:' + approval.action : ''))) || '',
             session);
         toolMessage.approval = approval;
@@ -9603,23 +9596,8 @@ async function requestApproval(session, toolMessage, info) {
         return null;
     }
 
-    // 计划模式纵深防御：工具没下发只是第一层——同一轮里模型仍持有整轮开始时的 tools 列表，
-    // 「先 plan_mode(true) 再写」或幻觉调用都会走到 executeTool。工作区写 / 命令执行 / 有副作用
-    // 的界面或浏览器动作在这里直接拒绝（propose_patch 例外：计划模式已自动降级为 dry_run 预检；
-    // memory_* / preference_* 等会话态工具不受限）。
-const PLAN_MODE_DENIED_TOOLS = new Set([
-    'write_file', 'edit_file', 'delete_path', 'run_command', 'background_command',
-        'generate_image', 'generate_video', 'worktree_manage', 'terminal',
-        'browser_click', 'browser_type', 'browser_press_key', 'browser_evaluate',
-        // 任务清单属于执行阶段：计划未批准就建 todo 会让模型误以为已进入执行（实测
-        // submit_plan 成功后紧接着建了 8 项任务，还宣称「用户已批准计划」）。
-        'todo_write',
-        // 快捷便签的写动作是 app_control 的 per-action 拦截（见 executeTool 的 app_control 分支）：
-        // 工具本身只有一个 app_control，没法整只进这份清单。
-        // 认知索引维护是 .cadt/ 写效应：计划模式「零副作用」契约同样拦（§5.2，评审修正）。
-        'cognition_edit',
-    ]);
-
+    // 计划模式纵深防御：名单 + mcp__ / plugin__ 前缀规则统一在 ai/tools/ai-plan-mode-guard.ts，
+    // 这里只做「当前会话是否处于计划模式」的判断（避免名单与宿主判断两处漂移）。
     // 认知索引工具的公共前置（§5.2 可选启用默认关）：开关 + 后端绑定；工作区按调用现取。
     function cognitionToolGate() {
         if (!cognitionMod.isEnabled()) {
@@ -9720,7 +9698,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     async function executeToolInner(name, args, ctx) {
         const input = args && typeof args === 'object' ? args : {};
         if (ctx && ctx.session && ctx.session.planMode === true &&
-            (PLAN_MODE_DENIED_TOOLS.has(name) || name.startsWith('mcp__') || name.startsWith('plugin__'))) {
+            isPlanModeDeniedTool(name)) {
             // 文案只说「现在是计划模式、这一步不许做」：计划模式下往往一张计划都还没提交，
             // 写「计划还没批准」会让人以为在等一张并不存在的批准卡（实测误读率很高）。
             if (name === 'todo_write') {
@@ -16263,7 +16241,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         aiPathDir,
         MEMORY_NAME_RULE,
         getConfig: () => config,
-        setMemoryFallbackNotified: (value) => { memoryFallbackNotified = value; },
         getAttachments: (...args) => getAttachments(...args),
         // 实测 usage 锚点（buildApiMessages 侧信道）：上下文估算与发送门禁同口径
         getBuildAnchor: () => lastBuildAnchor,
