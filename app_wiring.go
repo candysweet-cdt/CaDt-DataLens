@@ -18,11 +18,9 @@ package main
 
 import (
 	"datalens/internal/activity"
-	"datalens/internal/aigroups"
 	"datalens/internal/aischedule"
 	"datalens/internal/browser"
 	"datalens/internal/cmdbridge"
-	"datalens/internal/cognition"
 	"datalens/internal/dbclient"
 	"datalens/internal/desktopmcp"
 	"datalens/internal/gitinfo"
@@ -48,12 +46,10 @@ type wiringProbe struct {
 // initProbes 是 init 阶段必须接上的宿主注入。
 var initProbes = []wiringProbe{
 	{"activity.Logf", func() bool { return activity.Logf != nil }},
-	{"aigroups.OwnerForCall", func() bool { return aigroups.OwnerForCall != nil }},
 	{"aischedule.Logf", func() bool { return aischedule.Logf != nil }},
 	{"browser.FindParent", func() bool { return browser.FindParent != nil }},
 	{"browser.Logf", func() bool { return browser.Logf != nil }},
 	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
-	{"cognition.OwnerForCall", func() bool { return cognition.OwnerForCall != nil }},
 	{"dbclient.Logf", func() bool { return dbclient.Logf != nil }},
 	{"desktopmcp.Emit", func() bool { return desktopmcp.Emit != nil }},
 	{"desktopmcp.Logf", func() bool { return desktopmcp.Logf != nil }},

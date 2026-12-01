@@ -32,7 +32,6 @@ import (
 	"datalens/internal/appdata"
 	"datalens/internal/applog"
 	"datalens/internal/browser"
-	"datalens/internal/cognition"
 	"datalens/internal/dbclient"
 	"datalens/internal/debugconsole"
 	"datalens/internal/envvars"
@@ -152,7 +151,6 @@ func init() {
 	// 根目录 <appdata>/ai-groups/，方案 docs/finished-plans/ai-group-chat.md §6.5。
 	// 群聊不进会话搜索索引（§16.8）、无派生索引钩子——共享对话 JSONL 是唯一真源；
 	// 绑定方法由 App 匿名嵌入 *aigroups.GroupStore 提升（app_core.go）。
-	aigroups.OwnerForCall = callerWindowName
 
 	// ---- 系统通知（internal/notify）----
 	// 2026-12-01 补：此前只注入了 OnToastActivation（startup），Logf 漏了，
@@ -167,7 +165,6 @@ func init() {
 	// ---- 工作区认知索引（internal/cognition）----
 	// 写租约的归属窗口名：同进程多窗口下 refcount 会互相放行，按窗口分桶才拦得住
 	// 两个窗口同时写同一条卷（sessionstore / memo 同款，见 internal/cognition/lease.go）。
-	cognition.OwnerForCall = callerWindowName
 
 	// ---- AI 会话磁盘存储（internal/sessionstore）----
 	// 装配在 NewApp：存储实例、归属窗口与派生索引标脏钩子都随 Deps 走。

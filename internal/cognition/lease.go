@@ -20,17 +20,6 @@ import (
 	"datalens/internal/resourcelease"
 )
 
-// OwnerForCall 返回绑定调用方窗口名（main 注入 callerWindowName）。
-// 空串 = 兼容测试与非绑定路径（单桶语义，行为与旧 refcount 一致）。
-var OwnerForCall func(ctx context.Context) string
-
-func leaseOwnerKey(ctx context.Context) string {
-	if OwnerForCall != nil {
-		return strings.TrimSpace(OwnerForCall(ctx))
-	}
-	return ""
-}
-
 // leaseEntry 是一把锁（一条认知卷）的进程内状态。
 type leaseEntry struct {
 	lease *resourcelease.Lease
@@ -72,7 +61,7 @@ func leaseKey(lockPath string) string {
 // 同窗口重入走计数；别的窗口已持有 → BusyError（带持有者信息），不等待。
 func (s *Service) acquireLease(ctx context.Context, p paths, label string) (*leaseHandle, error) {
 	key := leaseKey(p.lock)
-	ownerKey := leaseOwnerKey(ctx)
+	ownerKey := s.ownerKey(ctx)
 
 	leaseMu.Lock()
 	if entry := leases[key]; entry != nil {

@@ -18,15 +18,12 @@ import (
 	"datalens/internal/resourcelease"
 )
 
-// OwnerForCall 返回绑定调用方窗口名（main 注入 callerWindowName）。
-// 空串 = 兼容测试与非绑定路径（单桶语义）。
-var OwnerForCall func(ctx context.Context) string
-
-func groupOwnerKey(ctx context.Context) string {
-	if OwnerForCall != nil {
-		return strings.TrimSpace(OwnerForCall(ctx))
+// ownerKey 取调用方窗口名；未注入或为空时返回空串（单桶语义）。
+func (g *GroupStore) ownerKey(ctx context.Context) string {
+	if g.deps.OwnerForCall == nil {
+		return ""
 	}
-	return ""
+	return strings.TrimSpace(g.deps.OwnerForCall(ctx))
 }
 
 // GroupLeaseStatus 群聊讨论租约的获取/探测结果。
@@ -77,7 +74,7 @@ func (g *GroupStore) GroupLeaseAcquire(ctx context.Context, id, label string) (G
 	if err := st.EnsureRoot(); err != nil {
 		return GroupLeaseStatus{}, err
 	}
-	ownerKey := groupOwnerKey(ctx)
+	ownerKey := g.ownerKey(ctx)
 
 	groupLeaseMu.Lock()
 	if entry := groupLeases[id]; entry != nil {
@@ -157,7 +154,7 @@ func groupLeaseLabel(label, ownerKey string) string {
 
 // GroupLeaseRelease 释放调用方窗口的群讨论租约；最后一个持有者退出才解锁。
 func (g *GroupStore) GroupLeaseRelease(ctx context.Context, id string) error {
-	ownerKey := groupOwnerKey(ctx)
+	ownerKey := g.ownerKey(ctx)
 	groupLeaseMu.Lock()
 	entry := groupLeases[id]
 	if entry == nil {

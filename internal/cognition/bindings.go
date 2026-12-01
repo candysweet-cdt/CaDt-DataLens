@@ -22,9 +22,9 @@ type Bindings struct {
 	engine *Service
 }
 
-// NewBindings 构造绑定承载类型；logf 为空时引擎静默。
-func NewBindings(logf func(format string, args ...any)) *Bindings {
-	return &Bindings{engine: New(Deps{Logf: logf})}
+// NewBindings 构造绑定承载类型；deps 里的 logf / owner 为空时对应能力静默。
+func NewBindings(deps Deps) *Bindings {
+	return &Bindings{engine: New(deps)}
 }
 
 // validateRoot 校验工作区根存在且是目录（路径由前端传根目录，不拼相对片段）。

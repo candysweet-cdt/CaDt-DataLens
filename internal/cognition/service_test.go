@@ -16,7 +16,11 @@ import (
 
 // ===== 测试工具 =====
 func newTestService() *Service {
-	return New(Deps{Now: func() time.Time { return time.Unix(1700000000, 0) }})
+	// OwnerForCall 固定接成「从 ctx 取」：租约分桶用例靠它区分窗口。
+	return New(Deps{
+		Now:          func() time.Time { return time.Unix(1700000000, 0) },
+		OwnerForCall: leaseOwnerFromCtx,
+	})
 }
 
 func mustJSON(t *testing.T, v any) string {

@@ -12,16 +12,14 @@ import (
 func TestGroupLeaseOwners(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
 	st := New(t.TempDir())
-	g := &GroupStore{}
 
 	type ownerCtxKey struct{}
-	OwnerForCall = func(ctx context.Context) string {
+	g := NewGroupStore(Deps{OwnerForCall: func(ctx context.Context) string {
 		if v, ok := ctx.Value(ownerCtxKey{}).(string); ok {
 			return v
 		}
 		return ""
-	}
-	defer func() { OwnerForCall = nil }()
+	}})
 	winCtx := func(owner string) context.Context {
 		return context.WithValue(context.Background(), ownerCtxKey{}, owner)
 	}

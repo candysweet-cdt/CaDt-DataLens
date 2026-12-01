@@ -21,10 +21,21 @@ import (
 type Deps struct {
 	Logf func(format string, args ...any)
 	Now  func() time.Time
+	// OwnerForCall 返回绑定调用方窗口名，用于租约按窗口分桶（同一进程多窗口时
+	// refcount 会互相放行，只有按窗口分桶才拦得住两个窗口同时写同一条卷）。
+	OwnerForCall func(ctx context.Context) string
 }
 
 type Service struct {
 	deps Deps
+}
+
+// ownerKey 取调用方窗口名；未注入或为空时返回空串（单桶语义，与旧 refcount 一致）。
+func (s *Service) ownerKey(ctx context.Context) string {
+	if s.deps.OwnerForCall == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.deps.OwnerForCall(ctx))
 }
 
 func New(deps Deps) *Service {

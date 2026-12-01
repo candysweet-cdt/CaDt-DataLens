@@ -15,20 +15,21 @@ import (
 
 type leaseOwnerCtxKey struct{}
 
-// withLeaseOwner 造一个带归属窗口名的 ctx，并把 OwnerForCall 临时接成「从 ctx 取」。
-// 生产里 main 注入的是 callerWindowName（从 Wails 的 WindowKey 取），测试没有窗口对象，
-// 所以用同形状的钩子代替。
+// leaseOwnerFromCtx 是测试用的归属解析：从 ctx 取窗口名。
+// 生产里根壳注入的是 callerWindowName（从 Wails 的 WindowKey 取），测试没有窗口对象，
+// 所以用同形状的函数代替——2026-12-01 起它是构造期依赖（Deps.OwnerForCall），
+// 不再通过改包级变量切换。
+func leaseOwnerFromCtx(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	name, _ := ctx.Value(leaseOwnerCtxKey{}).(string)
+	return name
+}
+
+// withLeaseOwner 造一个带归属窗口名的 ctx。
 func withLeaseOwner(t *testing.T, owner string) context.Context {
 	t.Helper()
-	prev := OwnerForCall
-	OwnerForCall = func(ctx context.Context) string {
-		if ctx == nil {
-			return ""
-		}
-		name, _ := ctx.Value(leaseOwnerCtxKey{}).(string)
-		return name
-	}
-	t.Cleanup(func() { OwnerForCall = prev })
 	return context.WithValue(context.Background(), leaseOwnerCtxKey{}, owner)
 }
 
@@ -97,10 +98,7 @@ func TestAcquireLeaseEmptyOwnerKeepsSingleBucket(t *testing.T) {
 	ws := t.TempDir()
 	p := resolvePaths(ws)
 
-	prev := OwnerForCall
-	OwnerForCall = nil
-	t.Cleanup(func() { OwnerForCall = prev })
-
+	// 不带归属值的 ctx：ownerKey 为空串，走单桶语义。
 	ctx := context.Background()
 	a, err := s.acquireLease(ctx, p, "test-edit")
 	if err != nil {
