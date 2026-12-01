@@ -16,6 +16,7 @@ import {createSettingsDialogs} from './settings-dialogs.ts';
 import {createSettingsSearch} from './settings-search.ts';
 import {createWordCount} from './settings-wordcount.ts';
 import {createSettingsWindow} from './settings-window.ts';
+import {createSettingsTheme} from './settings-theme.ts';
 import {createSettingsSelect} from './settings-select.ts';
 import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
@@ -682,114 +683,6 @@ function syncCloseAction() {
     }
 }
 
-let appliedTheme = '';
-function currentTheme() {
-    return themeRegistry.getUiTheme(deps.settings.value.theme) || themeRegistry.listUiThemes()[0];
-}
-
-function applyTheme(force = false) {
-    const theme = currentTheme();
-    if (!force && appliedTheme === theme.id) return;
-    document.documentElement.dataset.theme = theme.id;
-    appliedTheme = theme.id;
-    if (deps.backend && deps.backend.SetWindowBg) {
-        const n = parseInt(theme.bg.slice(1), 16);
-        try {
-            deps.backend.SetWindowBg((n >> 16) & 255, (n >> 8) & 255, n & 255);
-        } catch (e) {}
-    }
-}
-
-// 代码主题独立于界面主题；auto 不写属性，让 token 自然回落到界面变量。
-
-let appliedCodeStyle: string | null = null;
-function currentCodeStyle() {
-    return String(deps.settings.value.codeStyle || CODE_STYLE_AUTO);
-}
-
-function applyCodeStyle(force = false) {
-    const requested = currentCodeStyle();
-    const id = isValidCodeStyleId(requested, themeRegistry.listCodeThemes()) ? requested : CODE_STYLE_AUTO;
-    if (!force && appliedCodeStyle === id) return;
-    if (id === CODE_STYLE_AUTO) delete document.documentElement.dataset.codeStyle;
-    else document.documentElement.dataset.codeStyle = id;
-    appliedCodeStyle = id;
-    if (elsSettings.codeStyle && [...elsSettings.codeStyle.options].some((option) => option.value === requested)) {
-        elsSettings.codeStyle.value = requested;
-    }
-}
-
-/** @param {string} id */
-function setCodeStyle(id: string) {
-    const value = String(id || CODE_STYLE_AUTO);
-    if (!isValidCodeStyleId(value, themeRegistry.listCodeThemes())) return;
-    deps.settings.value.codeStyle = value;
-    applySettings();
-    deps.notify.flash('代码主题：' + currentCodeStyleName(deps.settings.value.theme, value, themeRegistry.listCodeThemes(), themeRegistry.listUiThemes()));
-}
-
-let appliedIconTheme = '';
-function applyFileIconTheme(force = false) {
-    const id = themeRegistry.hasIconTheme(deps.settings.value.iconTheme) ? deps.settings.value.iconTheme : 'opensource';
-    if (!force && appliedIconTheme === id) return;
-    setFileIconTheme(id, themeRegistry.iconThemeMap());
-    refreshFileIconElements();
-    appliedIconTheme = id;
-    if (elsSettings.iconTheme && [...elsSettings.iconTheme.options].some((option) => option.value === id)) {
-        elsSettings.iconTheme.value = id;
-    }
-}
-
-/** @param {string} id */
-function setIconTheme(id: string) {
-    if (!themeRegistry.hasIconTheme(id)) return;
-    deps.settings.value.iconTheme = id;
-    applySettings();
-    deps.notify.flash('文件图标主题：' + (themeRegistry.getIconTheme(id)?.name || id));
-}
-
-function reconcileThemes() {
-    return themeRegistry.reconcileSettings(deps.settings.value);
-}
-
-function refreshThemes() {
-    refreshThemeSelects();
-    applyTheme(true);
-    applyCodeStyle(true);
-    applyFileIconTheme(true);
-    if (typeof selMod.enhanceSelect === 'function') {
-        selMod.enhanceSelect(elsSettings.codeStyle);
-        selMod.enhanceSelect(elsSettings.iconTheme);
-    }
-}
-
-// 快捷键风格：切换整套键位方案（settings.keyStyle）。
-// 运行时索引在 core/keymap.js（全局单例，main.js 的按键链查同一份），
-// 这里切完立即生效；文案表同步重绘，两者同源（core/keybindings.ts 一张表）。
-/** @param {string} id */
-function setKeyStyle(id: string) {
-    const value = String(id || '');
-    if (!isValidKeyStyleId(value)) return;
-    deps.settings.value.keyStyle = value;
-    keymap.setStyle(value);   // 运行时索引立即切换，行为随之生效；文案表由订阅回调重绘
-    // 编辑器内键位（Ace CommandManager）不走全局 keymap，需单独重绑所有已开编辑器
-    if (typeof deps.host.applyEditorKeybindingsToAll === 'function') deps.host.applyEditorKeybindingsToAll();
-    if (keyStyleSelect) keyStyleSelect.value = value;
-    applySettings();
-    deps.notify.flash('快捷键风格：' + keyStyleName(value));
-}
-
-/** @param {string} id */
-function setTheme(id: string) {
-    if (!themeRegistry.hasUiTheme(id)) return;
-    deps.settings.value.theme = id;
-    applySettings();
-    // 主题切换后必须重绘预览：mermaid 出的 SVG 颜色是渲染时写死的，不重绘会把深色图表贴在浅色界面上。
-    // （原先这里有一行 `&& doc && false` 的残留判断，preview 下会先抛 ReferenceError 把重绘掐掉。）
-    // 分屏视图 currentMode 是 'code' 但右侧预览同样挂着 mermaid 图，一并重绘（报告 §1.3.2）。
-    if (deps.doc.file && (deps.doc.currentMode === 'preview' || deps.doc.file.splitActive)) deps.host.renderMarkdownPreview(deps.doc.file);
-    deps.notify.flash('主题：' + currentTheme().name);
-}
 
 
 // ===== 设置应用 =====
@@ -1238,7 +1131,7 @@ searchDeps.elsSettings = elsSettings;
 // 应用页面命中后收掉设置弹层，避免标签页被模态挡住（同 settings-pane-app-pages 的行为）
 searchDeps.closeSettings = () => dlgMod.closeDialogs();
 const searchMod = createSettingsSearch(searchDeps);
-themeRegistry.subscribe(refreshThemes);
+// 主题注册表的订阅在 settings-theme.ts 内部（refreshThemes 是它的 api）
 
 // 通用「跳到应用页面」按钮委托：某些设置项的前置配置在应用页面标签页（如默认桌面控制
 // 要先在外部工具页安装），用 data-open-app-page="<pageId>" 给一条按钮通路，避免只靠
@@ -1281,6 +1174,26 @@ if (elsDialogs.settings) {
         }
     });
 }
+
+    // 主题与代码样式（settings-theme.ts）：三个「已应用值」缓存随实现一起搬走。
+    // refreshThemes 要重填下拉，所以 refreshThemeSelects / enhanceSelect 经 deps 回指本文件。
+    const settingsTheme = createSettingsTheme({
+        settings: () => deps.settings.value,
+        backend: () => deps.backend,
+        flash: (msg, isErr) => deps.notify.flash(msg, isErr),
+        getFile: () => deps.doc.file,
+        els: () => ({codeStyle: elsSettings.codeStyle, iconTheme: elsSettings.iconTheme}),
+        applySettings: () => applySettings(),
+        renderMarkdownPreview: (doc) => deps.host.renderMarkdownPreview(doc),
+        refreshThemeSelects: () => refreshThemeSelects(),
+        enhanceSelect: (el) => { if (typeof selMod.enhanceSelect === 'function') selMod.enhanceSelect(el); },
+        keyStyleSelect: () => keyStyleSelect,
+        applyEditorKeybindingsToAll: () => deps.host.applyEditorKeybindingsToAll && deps.host.applyEditorKeybindingsToAll(),
+    });
+    const {
+        applyCodeStyle, applyFileIconTheme, applyTheme, currentCodeStyle, currentTheme,
+        reconcileThemes, refreshThemes, setCodeStyle, setIconTheme, setKeyStyle, setTheme,
+    } = settingsTheme;
 
     // 窗口与只读模式（settings-window.ts）：三个「已应用值」缓存随实现一起搬走。
     // applySettings 仍在本文件（它是跨节的总出口），本节经 deps.applySettings 回指。

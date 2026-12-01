@@ -115,8 +115,10 @@ test('双通道接线：设置页、默认值、AI 白名单、主题菜单、ap
     // 主题菜单项已迁 shell/menu-items.ts（MB8）
     const menuSrc = readFileSync(join(frontend, 'src', 'shell', 'menu-items.ts'), 'utf8');
     assert.ok(menuSrc.includes("{label: '代码主题', submenu: codeItems}"), '主题菜单缺少代码主题入口');
-    assert.ok(settingsUi.includes('delete document.documentElement.dataset.codeStyle'), 'auto 必须移除属性');
-    assert.ok(settingsUi.includes('document.documentElement.dataset.codeStyle = id'), '显式风格必须写属性');
+    // applyCodeStyle 已搬 settings/settings-theme.ts（2026-12 P2 分节拆分）
+    const themeSrc = readFileSync(join(frontend, 'src', 'settings', 'settings-theme.ts'), 'utf8');
+    assert.ok(/delete [\s\S]{0,40}dataset[^;]*codeStyle/.test(themeSrc), 'auto 必须移除属性');
+    assert.ok(themeSrc.includes('dataset.codeStyle = id'), '显式风格必须写属性');
     assert.ok(settingsUi.includes('applyCodeStyle();'), 'applySettings 未接独立通道');
     assert.ok(settingsUi.includes('themeRegistry.listCodeThemes()'), '设置页未读动态代码主题注册表');
 });

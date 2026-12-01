@@ -13,6 +13,8 @@ const main = read('src/main.js');
 const groups = read('src/editor/editor-groups.ts');
 const aceHooks = read('src/editor/editor-ace-hooks.ts');
 const ui = read('src/settings/settings-ui.ts');
+// setKeyStyle 已搬 settings/settings-theme.ts（2026-12 P2 分节拆分）
+const themeSrc = read('src/settings/settings-theme.ts');
 const runtime = read('src/editor/editor-keybindings.ts');
 
 test('组合根创建实例并注入两个消费方', () => {
@@ -32,9 +34,9 @@ test('建编辑器时调用 applyTo（Ace commands 就绪后）', () => {
 });
 
 test('切风格时调用 applyToAll（已开编辑器即时换键位）', () => {
-    assert.match(ui, /function setKeyStyle\(id: string\)/);
-    assert.match(ui, /keymap\.setStyle\(value\)/);
-    assert.match(ui, /deps\.host\.applyEditorKeybindingsToAll\(\)/,
+    assert.match(themeSrc, /function setKeyStyle\(id: string\)/);
+    assert.match(themeSrc, /keymap\.setStyle\(value\)/);
+    assert.match(themeSrc, /deps\.applyEditorKeybindingsToAll\?\.?\(\)|deps\.applyEditorKeybindingsToAll\(\)/,
         'setKeyStyle 必须重绑所有已开编辑器');
 });
 
