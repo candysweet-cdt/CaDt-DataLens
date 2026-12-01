@@ -19,8 +19,8 @@ func TestEnsureToastAppIDRegisters(t *testing.T) {
 	if preExisting {
 		existing.Close()
 	}
-	if err := ensureToastAppID(); err != nil {
-		t.Fatalf("ensureToastAppID() 失败：%v", err)
+	if err := ensureToastAppID(Deps{}); err != nil {
+		t.Fatalf("ensureToastAppID(Deps{}) 失败：%v", err)
 	}
 	key, err := registry.OpenKey(registry.CURRENT_USER, toastAppKeyPathForTest, registry.QUERY_VALUE)
 	if err != nil {

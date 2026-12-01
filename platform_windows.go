@@ -28,7 +28,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"datalens/internal/applog"
-	"datalens/internal/notify"
 	"datalens/internal/tray"
 )
 
@@ -40,7 +39,7 @@ const (
 	iconBig   = 1
 	imageIcon = 1 // IMAGE_ICON
 	// appIconID 与 wails 的 pkg/options/windows.AppIconID 一致，即 rsrc 里的图标组编号。
-	// 托盘图标（appTrayIconID）与系统通知（notify.IconID）都复用它。
+	// 托盘图标与系统通知图标都复用它（notify.IconID 已随 Deps 在 NewApp 注入）。
 	appIconID = 3
 )
 
@@ -61,7 +60,6 @@ var (
 
 func init() {
 	// 系统通知用的 exe 内嵌图标组编号与任务栏图标同一个。
-	notify.IconID = appIconID
 	// 托盘日志随 tray.Options.Logf 注入（window_close.go 的 showTray）。
 	// 浏览器控件归属发起调用的窗口（原 browser_app_windows.go）。
 	// 浏览器的窗口解析（FindParent / ParentForCall）已随 browser.Deps 在 NewApp 注入。

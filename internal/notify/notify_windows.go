@@ -117,14 +117,14 @@ var (
 // 已注册应用：通知能正常弹出、出现在「设置 → 系统 → 通知」的应用列表里，IconUri 即是
 // 通知头部「应用名左边」那个小图标（实测确认；指向 exe 不认，必须是 ico/png 图片文件）。
 // 每次启动都覆盖写一遍，应用被挪到别的目录时 IconUri 不会留在旧路径上。
-func ensureToastAppID() error {
+func ensureToastAppID(deps Deps) error {
 	toastRegMu.Lock()
 	defer toastRegMu.Unlock()
 	if toastRegOK {
 		return nil
 	}
 	// 图标先渲染好：IconUri 指向的必须是真实存在的图片文件。
-	icon := toastIconPath()
+	icon := toastIconPath(deps.IconID)
 	key, _, err := registry.CreateKey(registry.CURRENT_USER,
 		`SOFTWARE\Classes\AppUserModelId\`+toastAppID, registry.SET_VALUE)
 	if err != nil {
@@ -175,10 +175,10 @@ func (nt *Notifier) AppWindowActive() bool {
 // Prepare 启动时把本应用登记进 Windows 通知系统（见 ensureToastAppID），
 // 并预先渲染通知卡片要用的图标（见 toastIconPath）、注册点击激活回调（见 registerToastActivation）。
 // 失败不阻塞启动：真正要发通知时还会再试一次，并把错误返回给调用方。
-func Prepare() {
-	_ = ensureToastAppID()
-	_ = toastIconPath()
-	registerToastActivation()
+func Prepare(deps Deps) {
+	_ = ensureToastAppID(deps)
+	_ = toastIconPath(deps.IconID)
+	registerToastActivation(deps)
 }
 
 // ---- 通知点击激活 ----
@@ -193,26 +193,26 @@ func Prepare() {
 // 应用完全没在跑时点旧卡片：Windows 会按 LocalServer32 拉起 exe（带 -Embedding 参数），
 // 应用正常启动即可；旧通知的会话参数在冷启动场景拿不到（激活超时早过），可接受——
 // 旧卡片本来就多半过期了。
-func registerToastActivation() {
+func registerToastActivation(deps Deps) {
 	toastActivationOnce.Do(func() {
 		// 库的回调签名是 (args, userData)：args 即 toast XML launch 属性（invokedArgs）原文。
 		toast.SetActivationCallback(func(args string, userData []toast.UserData) {
 			payload := strings.TrimSpace(args)
-			logf("info", "系统通知被点击，激活参数：%q", payload)
-			if OnToastActivation != nil {
-				OnToastActivation(payload)
+			deps.logf("info", "系统通知被点击，激活参数：%q", payload)
+			if deps.OnToastActivation != nil {
+				deps.OnToastActivation(payload)
 			}
 		})
 		exe, err := os.Executable()
 		if err != nil {
-			logf("warn", "登记通知激活器失败（通知点击无效）：%v", err)
+			deps.logf("warn", "登记通知激活器失败（通知点击无效）：%v", err)
 			return
 		}
 		// SetAppData 会补写 CustomActivator 与 LocalServer32；DisplayName/IconUri 我们已写过，
 		// 库对已存在的值跳过写入，不会覆盖友好名。exe 被挪动后 LocalServer32 里是旧路径
 		//（库对已存在值不覆盖），只影响「应用没跑时点旧卡片」的冷启动，运行期激活不走它。
 		if err := toast.SetAppData(toast.AppData{AppID: toastAppID, ActivationExe: exe}); err != nil {
-			logf("warn", "登记通知激活器失败（通知点击无效）：%v", err)
+			deps.logf("warn", "登记通知激活器失败（通知点击无效）：%v", err)
 		}
 	})
 }
@@ -260,9 +260,9 @@ type notifyIconBitmapInfo struct {
 
 // renderAppIconPNG 把 exe 里的图标资源画到 32 位位图再编码成 PNG。
 // 位图用负高度（top-down）省一次翻转；DrawIconEx 会把图标的 alpha 一并写进来。
-func renderAppIconPNG(dest string) error {
+func renderAppIconPNG(dest string, iconID uintptr) error {
 	hinst, _, _ := procNotifyGetModuleHandle.Call(0)
-	hicon, _, _ := procNotifyLoadImage.Call(hinst, IconID, notifyImageIcon, toastIconSize, toastIconSize, 0)
+	hicon, _, _ := procNotifyLoadImage.Call(hinst, iconID, notifyImageIcon, toastIconSize, toastIconSize, 0)
 	if hicon == 0 {
 		return fmt.Errorf("读不到 exe 内的图标资源")
 	}
@@ -318,7 +318,7 @@ func renderAppIconPNG(dest string) error {
 
 // toastIconPath 返回通知卡片图标的 PNG 绝对路径；渲染失败返回空串（此时只是没图标，通知照发）。
 // 每次启动重渲染一次，程序换了图标不会停留在旧图上。
-func toastIconPath() string {
+func toastIconPath(iconID uintptr) string {
 	toastIconMu.Lock()
 	defer toastIconMu.Unlock()
 	if toastIconDone {
@@ -330,7 +330,7 @@ func toastIconPath() string {
 		return ""
 	}
 	dest := filepath.Join(root, "notify-icon.png")
-	if err := renderAppIconPNG(dest); err != nil {
+	if err := renderAppIconPNG(dest, iconID); err != nil {
 		return ""
 	}
 	toastIconFile = dest
@@ -358,7 +358,7 @@ func (nt *Notifier) NotifySystemToast(title string, body string, payload string,
 	if title == "" {
 		title = toastDisplayName
 	}
-	if err := ensureToastAppID(); err != nil {
+	if err := ensureToastAppID(nt.deps); err != nil {
 		return err
 	}
 	if toastDisabledByUser() {

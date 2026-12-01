@@ -6,7 +6,7 @@ package notify
 func (nt *Notifier) AppWindowActive() bool { return true }
 
 // Prepare 在非 Windows 平台无操作。
-func Prepare() {}
+func Prepare(deps Deps) {}
 
 // NotifyAttention 在非 Windows 平台无操作。
 func (nt *Notifier) NotifyAttention(beep bool) {}

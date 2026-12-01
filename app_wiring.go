@@ -18,7 +18,6 @@ package main
 
 import (
 	"datalens/internal/gitinfo"
-	"datalens/internal/notify"
 )
 
 type wiringProbe struct {
@@ -29,7 +28,6 @@ type wiringProbe struct {
 // initProbes 是 init 阶段必须接上的宿主注入。
 var initProbes = []wiringProbe{
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
-	{"notify.Logf", func() bool { return notify.Logf != nil }},
 }
 
 // compositionProbes 是 NewApp 装配阶段接上的钩子（wireServiceHooks）：
@@ -44,6 +42,4 @@ var optionalProbes = []wiringProbe{
 }
 
 // startupProbes 是 wireEventHooks 阶段必须接上的事件出口。
-var startupProbes = []wiringProbe{
-	{"notify.OnToastActivation", func() bool { return notify.OnToastActivation != nil }},
-}
+var startupProbes = []wiringProbe{}

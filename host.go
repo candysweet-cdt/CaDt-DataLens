@@ -38,7 +38,6 @@ import (
 	"datalens/internal/gitinfo"
 	"datalens/internal/mcp"
 	"datalens/internal/memo"
-	"datalens/internal/notify"
 	"datalens/internal/orchestration"
 	"datalens/internal/plugins"
 	"datalens/internal/run"
@@ -146,7 +145,6 @@ func init() {
 	// ---- 系统通知（internal/notify）----
 	// 2026-12-01 补：此前只注入了 OnToastActivation（startup），Logf 漏了，
 	// 通知注册/激活失败的诊断日志一直静默丢弃。创建通知前的任何日志都走这里。
-	notify.Logf = writeAppLog
 
 	// ---- 阅读模式（internal/reading）----
 	// 装配在 NewApp：事件出口 / 日志 / 调试开关随 Deps 注入。
@@ -333,7 +331,7 @@ func (a *App) wireServiceHooks() {
 	// ---- 多会话编排（internal/orchestration）----
 	// 状态真源落 <appdata>/orchestrations；事件经应用广播、前端按 payload.root 过滤。
 	// supervisor 的 session_gone 只查会话目录是否存在，不向 UI 询问“还在跑吗”。
-	notifier := &notify.Notifier{}
+	notifier := a.Notifier
 	orchestration.Configure(appDataRoot(), orchestration.Deps{
 		Emit: func(event string, payload any) { emitAppEvent(event, payload) },
 		Notify: func(title, body, payload string) {

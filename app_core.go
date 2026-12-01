@@ -192,6 +192,7 @@ type App struct {
 	*oauthQuotaService                            // 通用 OAuth 额度查询（internal/oauthquota）
 	*storageBindings                              // 存储与清理（internal/storage）
 	*wipeguardBindings                            // 工作区破坏防护（internal/wipeguard）
+	notifyDeps             notify.Deps            // 系统通知依赖（启动登记在 startup 用）
 	resources              *watch.ResourceWatcher // 资源目录监听（memo / ai-session 共用）
 	storage                *storage.Service       // 存储与清理引擎（组合根装配，Bindings 只做转发）
 	wipeGuard              *wipeguard.Service     // 工作区破坏防护引擎（同上）
@@ -221,6 +222,18 @@ type App struct {
 type FileData = fileio.FileData
 
 func NewApp() *App {
+	// 系统通知：COM 激活回调要调 App 方法，但构造 App 时还没有实例——
+	// 用局部闭包先占好位，a 构造完再接上（不是包级钩子）。
+	var toastActivation func(string)
+	notifyDeps := notify.Deps{
+		Logf:   writeAppLog,
+		IconID: appIconID,
+		OnToastActivation: func(payload string) {
+			if toastActivation != nil {
+				toastActivation(payload)
+			}
+		},
+	}
 	// 内嵌浏览器：事件 / 日志 / 窗口解析全部随 Deps 注入（不再是 init 钩子）。
 	browserDeps := browser.Deps{
 		Emit:          func(event string, data any) { routeOwnedEvent("browser", event, data) },
@@ -259,7 +272,7 @@ func NewApp() *App {
 	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: skills.NewSkills(skills.Deps{Logf: writeAppLog, Version: appVersion}), Capturer: screenshot.NewCapturer(screenshot.Deps{
 		ParentForCall: parentForCall,
 		FindParent:    findWailsWindow,
-	}), Notifier: &notify.Notifier{}, Watcher: watch.NewWatcher(watchDeps), Samples: mcpsamples.NewSamples(sampleDeps), Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
+	}), Notifier: notify.NewNotifier(notifyDeps), Watcher: watch.NewWatcher(watchDeps), Samples: mcpsamples.NewSamples(sampleDeps), Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
 		ConfigDir: appDataRoot,
 		Logf:      writeAppLog,
 		Version:   appVersion,
@@ -339,6 +352,8 @@ func NewApp() *App {
 			_ = a.wipeGuard.Store(root, rel, abs, content)
 		},
 	})
+	a.notifyDeps = notifyDeps
+	toastActivation = a.onToastActivation
 	a.pluginsBindings = newPluginsBindings(a.Manager)
 	a.storageBindings = storage.NewBindings(a.storage)
 	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)
@@ -356,8 +371,8 @@ func NewApp() *App {
 // 现在它是纯赋值、无副作用（emitAppEvent 在 wailsApp 为 nil 时直接返回），
 // app_wiring_test.go 可以直接调用它再断言探针。
 func (a *App) wireEventHooks() {
-	// 点通知的激活回调：把窗口拉回前台 + 把激活参数转给前端。
-	notify.OnToastActivation = a.onToastActivation
+	// 通知激活回调已随 notify.Deps 在 NewApp 装配；其余事件出口也都在构造期注入，
+	// 这里不再需要赋值（保留方法供 app_wiring_test.go 断言）。
 }
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
@@ -372,7 +387,7 @@ func (a *App) startup(ctx context.Context) {
 	// 系统通知的应用标识必须在发出第一条 Toast 之前登记好，
 	// 否则 Windows 只返回成功、不显示（见 internal/notify 的 ensureToastAppID）。
 	// 点击通知的激活回调在 wireEventHooks 里接（同一批事件出口，便于守卫统一断言）。
-	notify.Prepare()
+	notify.Prepare(a.notifyDeps)
 	sqlview.CleanupTempFiles()
 	reading.CleanupCacheOnStartup()
 	// 运行代码的临时副本 / 编译产物：启动时清一次过期的（7 天），失败不影响启动；
