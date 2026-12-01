@@ -102,7 +102,7 @@ const openInNewWindows = async (paths: any) => {
     }
 }
 
-const openPaths = async (paths: any, opts: any) => {
+const openPaths = async (paths: any, opts: any = {}) => {
     const list = (paths || []).filter(Boolean);
     if (!list.length) return;
     // 「以只读打开」是显式的标签级动作：即使设置了「新窗口打开」，也落在当前窗口，

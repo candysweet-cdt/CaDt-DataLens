@@ -84,7 +84,7 @@ let browserSeq = 0;
 // 同时使用，而每个实例各自建一个 environment——多开必然第二个初始化失败。
 const PERSONAL_BROWSER_ID = 'browser-user';
 
-function openBrowserTab(url: any, profileKey: any, opts: any) {
+function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
     const target = (url || '').trim() || 'about:blank';
     const personal = !!(opts && opts.personal);
     if (personal) {

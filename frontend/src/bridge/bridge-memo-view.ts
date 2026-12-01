@@ -1864,7 +1864,8 @@ const memoApi = {
         if (!res?.ok) throw new Error(res!.error);
         return '已删除 ' + id + (res!.removedItems > 1 ? '（连带 ' + res!.removedItems + ' 条条目）' : '') + '。' + countsText(res!.doc);
     },
-    open(scope: any) {
+    // scope 可省：不传表示「保持当前分组」（下面的判断只在 global/workspace 时才切换）
+    open(scope: any = undefined) {
         openMemoTab();
         if (scope === 'global' || scope === 'workspace') {
             const view = findOpenView();
