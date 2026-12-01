@@ -936,7 +936,7 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(lease, /Promise\.resolve\(\)\.then\(\(\) => backend\.AISessionLeaseRelease\(id\)\)/);
     assert.match(lease, /function releaseTurnLease\(sessionId: string, onReleased\?: \(\) => void\)/);
     assert.match(src, /releaseTurnLease\(current\.sessionId, resumeTarget\)/);
-    assert.match(src, /if \(anyStreaming\(\) \|\| oneShot \|\| compactStartingSessionId\) return;/);
+    assert.match(src, /if \(anyStreaming\(\) \|\| compactRun\(\) \|\| compactStartingSessionId\) return;/);
     assert.match(src, /if \(sessionById\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
     // S3：Map 迁进 ai/session/ai-session-inflight.ts，宿主改取活引用
     assert.match(src, /compactPreparationAborts\(\)/);

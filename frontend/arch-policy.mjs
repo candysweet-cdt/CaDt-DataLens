@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 84,
+        mutable: 83,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -163,7 +163,10 @@ export const SERVICE_TARGETS = [
             + 'inlineEdit 归 ai/chat/ai-inline-edit-state.ts（编辑会话；不塞进零状态的'
             + 'ai-inline-edit 纯函数库）（87 → 85）。'
             + '⑮ 顺手纠一处误分类：composerMod 是 createAIComposer 的句柄、从不重新赋值，'
-            + 'let 改 const（它不是状态，之前被计入 85）（85 → 84）。',
+            + 'let 改 const（它不是状态，之前被计入 85）（85 → 84）。'
+            + '⑯ S4b：压缩任务（oneShot）的独占槽进 ai/session/ai-compact-run.ts。'
+            + '它和 streams 的关键区别是「全局单例」，原来只靠注释说明；搬进模块后单例写在'
+            + '一个槽上，谁想按会话复制都绕不过去（84 → 83）。',
     },
     {
         file: 'main.ts',

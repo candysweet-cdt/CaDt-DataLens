@@ -75,6 +75,8 @@ const PACKAGES = [
     {name: 'session-inflight', files: ['ai/session/ai-session-inflight.ts']},
     // S4a：原地编辑会话（交互态，无 DOM）。
     {name: 'inline-edit-state', files: ['ai/chat/ai-inline-edit-state.ts']},
+    // S4b：压缩任务独占槽（全局单例，无 DOM）。
+    {name: 'compact-run', files: ['ai/session/ai-compact-run.ts']},
     // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
     // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
     // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。
