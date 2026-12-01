@@ -8,11 +8,11 @@ import (
 )
 
 func TestMarketRepoIdentity(t *testing.T) {
-	t.Setenv("AppData", t.TempDir()) // 隔离真实配置，默认数据源 gitee
-	if got := marketRepoURL("cadt-datalens-plugins/bak-json"); got != "https://gitee.com/cadt-datalens-plugins/bak-json" {
+	pm := newTestManager() // 内存配置，默认数据源 gitee
+	if got := pm.marketRepoURL("cadt-datalens-plugins/bak-json"); got != "https://gitee.com/cadt-datalens-plugins/bak-json" {
 		t.Fatalf("marketRepoURL = %q", got)
 	}
-	if got := marketRepoURL("cadt-datalens-plugins/bak-json.git"); got != "https://gitee.com/cadt-datalens-plugins/bak-json" {
+	if got := pm.marketRepoURL("cadt-datalens-plugins/bak-json.git"); got != "https://gitee.com/cadt-datalens-plugins/bak-json" {
 		t.Fatalf("marketRepoURL(.git) = %q", got)
 	}
 	if got := marketRepoName("cadt-datalens-plugins/git-flow"); got != "git-flow" {
@@ -66,7 +66,7 @@ func TestMarketSourceURLs(t *testing.T) {
 
 func TestDataSourceRoundTrip(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
-	app := &Manager{}
+	app := newTestManager()
 	if got := app.GetDataSource(); got != marketSourceGitee {
 		t.Fatalf("默认数据源 = %q, want gitee", got)
 	}

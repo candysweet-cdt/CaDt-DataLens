@@ -43,11 +43,21 @@ func TestAppWiringStartupPhase(t *testing.T) {
 	}
 }
 
+// TestAppWiringCompositionPhase 断言 NewApp 的装配段（wireServiceHooks）真的接上了
+// 需要 App 实例的钩子。NewApp 只构造对象、不启服，可以在测试里直接调。
+func TestAppWiringCompositionPhase(t *testing.T) {
+	NewApp()
+	if missing := missingProbes(t, compositionProbes); len(missing) > 0 {
+		t.Fatalf("NewApp 装配段漏接 %d 个钩子（闭包抓不到服务实例）：\n  %s",
+			len(missing), strings.Join(missing, "\n  "))
+	}
+}
+
 // TestAppWiringProbesUnique 防止清单里出现重复条目（复制粘贴时最容易犯），
 // 也防止同一个钩子同时出现在 init 与 startup 两段里（说明接线时机没想清楚）。
 func TestAppWiringProbesUnique(t *testing.T) {
 	seen := map[string]string{}
-	for phase, probes := range map[string][]wiringProbe{"init": initProbes, "startup": startupProbes} {
+	for phase, probes := range map[string][]wiringProbe{"init": initProbes, "composition": compositionProbes, "startup": startupProbes} {
 		for _, p := range probes {
 			if prev, ok := seen[p.name]; ok {
 				t.Fatalf("%s 在 %s 与 %s 两段里重复登记", p.name, prev, phase)

@@ -37,26 +37,6 @@ const (
 	pluginDataAssetMaxSize = int64(512 << 20)
 )
 
-// OnBulkMutate 应用自身对插件目录的整目录增删（更新替换 / 卸载）前后回调，
-// 返回的 done 在操作结束时调用。根壳注入 watch 的静默门（BeginQuiet/EndQuiet）：
-// 「删旧目录 → 复制新目录」在 watcher 看来是几十上百条删除事件，不声明就会被
-// 工作区破坏防护误判成大范围消失（2026-11-19 插件更新误报实录）。
-// 用包级钩子而不是 import watch：本包保持纯引擎、可单独测试。
-var OnBulkMutate func() (done func())
-
-// ===== 批量变更通知 =====
-// beginBulkMutate 打开静默门，返回收尾函数（钩子未注入时是空操作）。
-func beginBulkMutate() func() {
-	if OnBulkMutate == nil {
-		return func() {}
-	}
-	done := OnBulkMutate()
-	if done == nil {
-		return func() {}
-	}
-	return done
-}
-
 var pluginAssetMimeTypes = map[string]string{
 	".png":  "image/png",
 	".jpg":  "image/jpeg",
@@ -157,14 +137,14 @@ func pluginsRootFor(mode string) (string, error) {
 }
 
 func (pm *Manager) GetPluginsDir() (string, error) {
-	return pluginsRootFor(currentPathMode())
+	return pluginsRootFor(pm.currentPathMode())
 }
 
-// EnsureDir 创建插件目录（不存在时），返回目录路径。
-// 包级函数而非 Manager 方法：Manager 以服务嵌入 App，导出方法会被提升成
+// ensureDir 创建插件目录（不存在时），返回目录路径。
+// 刻意小写：Manager 以服务嵌入 App，导出方法会被提升成
 // Wails 绑定——内部助手一律不得写成导出方法（EnsureDir 曾因此误增绑定）。
-func EnsureDir() (string, error) {
-	dir, err := pluginsRootFor(currentPathMode())
+func (pm *Manager) ensureDir() (string, error) {
+	dir, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return "", err
 	}
@@ -176,7 +156,7 @@ func EnsureDir() (string, error) {
 
 // GetPluginsPathMode 返回当前插件目录模式（portable / appdata），供设置面板回显。
 func (pm *Manager) GetPluginsPathMode() string {
-	mode := currentPathMode()
+	mode := pm.currentPathMode()
 	if mode != "appdata" {
 		return "portable"
 	}
@@ -187,7 +167,7 @@ func (pm *Manager) SetPluginsPathMode(mode string) error {
 	if mode != "appdata" {
 		mode = "portable"
 	}
-	return savePathMode(mode)
+	return pm.savePathMode(mode)
 }
 
 // ===== 清单与静态资源读取 =====
@@ -305,7 +285,7 @@ func (pm *Manager) ReadPluginAsset(id, relPath string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("资产仅支持图片或数据文件格式：%s", relPath)
 	}
-	root, err := pluginsRootFor(currentPathMode())
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return "", err
 	}
@@ -555,7 +535,7 @@ func (pm *Manager) InstallPluginFromUrl(rawUrl string) (*PluginInfo, error) {
 		return nil, err
 	}
 	defer cleanup()
-	root, err := pluginsRootFor(currentPathMode())
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return nil, err
 	}
@@ -580,12 +560,12 @@ func (pm *Manager) UpdatePluginFromUrl(id, rawUrl string) (*PluginInfo, error) {
 	if m.Id != id {
 		return nil, fmt.Errorf("仓库插件 id 为 %s，与要更新的插件 %s 不一致", m.Id, id)
 	}
-	root, err := pluginsRootFor(currentPathMode())
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return nil, err
 	}
 	disabled := map[string]bool{}
-	for _, item := range disabledPluginList() {
+	for _, item := range pm.disabledPluginList() {
 		disabled[item] = true
 	}
 	plugins, err := listPluginsAt(root, disabled)
@@ -605,10 +585,10 @@ func (pm *Manager) UpdatePluginFromUrl(id, rawUrl string) (*PluginInfo, error) {
 	if m.Version != "" && current.Version != "" && comparePluginVersion(m.Version, current.Version) <= 0 {
 		return nil, fmt.Errorf("已是最新版本（当前 v%s）", current.Version)
 	}
-	if err := replacePluginDir(current.Dir, srcDir); err != nil {
+	if err := pm.replacePluginDir(current.Dir, srcDir); err != nil {
 		return nil, err
 	}
-	logf("info", "插件已更新：%s %s → %s", m.Name, current.Version, m.Version)
+	pm.logf("info", "插件已更新：%s %s → %s", m.Name, current.Version, m.Version)
 	if refreshed, err := listPluginsAt(root, disabled); err == nil {
 		for _, p := range refreshed {
 			if p.Id == id {
@@ -690,8 +670,8 @@ func clonePluginRepo(rawUrl string) (string, func(), error) {
 
 // replacePluginDir 用新目录内容替换已安装插件目录；失败时恢复旧内容。
 // 整目录删除再复制期间打开静默门：这不是工作区破坏，别让 wipe-guard 当成文件消失。
-func replacePluginDir(destDir, srcDir string) error {
-	defer beginBulkMutate()()
+func (pm *Manager) replacePluginDir(destDir, srcDir string) error {
+	defer pm.beginBulkMutate()()
 	backupRoot, err := os.MkdirTemp("", "cadt-plugin-backup-")
 	if err != nil {
 		return err
@@ -752,20 +732,20 @@ func pluginSourceAt(dir string, m *pluginManifest) (*PluginSource, error) {
 
 // ===== 对外绑定 API =====
 func (pm *Manager) GetPlugins() ([]*PluginInfo, error) {
-	root, err := pluginsRootFor(currentPathMode())
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return nil, err
 	}
 	disabled := map[string]bool{}
-	for _, id := range disabledPluginList() {
+	for _, id := range pm.disabledPluginList() {
 		disabled[id] = true
 	}
 	return listPluginsAt(root, disabled)
 }
 
 // InstallFromFolder 把本地插件文件夹安装到当前插件目录。
-func InstallFromFolder(dir string) (*PluginInfo, error) {
-	root, err := pluginsRootFor(currentPathMode())
+func (pm *Manager) installFromFolder(dir string) (*PluginInfo, error) {
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return nil, err
 	}
@@ -773,8 +753,8 @@ func InstallFromFolder(dir string) (*PluginInfo, error) {
 }
 
 // ImportZipPaths 逐个导入插件 zip；最后一个成功安装的结果作为返回值。
-func ImportZipPaths(paths []string) (*PluginInfo, error) {
-	root, err := pluginsRootFor(currentPathMode())
+func (pm *Manager) importZipPaths(paths []string) (*PluginInfo, error) {
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return nil, err
 	}
@@ -793,32 +773,32 @@ func (pm *Manager) DeletePlugin(id string) error {
 	if !pluginIdPattern.MatchString(strings.TrimSpace(id)) {
 		return fmt.Errorf("插件 id 无效：%q", id)
 	}
-	root, err := pluginsRootFor(currentPathMode())
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return err
 	}
 	// 用户主动卸载：整目录删除同样打开静默门（卸载不是工作区破坏）。
-	done := beginBulkMutate()
+	done := pm.beginBulkMutate()
 	if err := os.RemoveAll(filepath.Join(root, id)); err != nil {
 		done()
 		return err
 	}
 	done()
-	disabled := disabledPluginList()
+	disabled := pm.disabledPluginList()
 	kept := make([]string, 0, len(disabled))
 	for _, item := range disabled {
 		if item != id {
 			kept = append(kept, item)
 		}
 	}
-	return saveDisabledPlugins(kept)
+	return pm.saveDisabledPlugins(kept)
 }
 
 func (pm *Manager) SetPluginEnabled(id string, enabled bool) error {
 	if !pluginIdPattern.MatchString(strings.TrimSpace(id)) {
 		return fmt.Errorf("插件 id 无效：%q", id)
 	}
-	disabled := disabledPluginList()
+	disabled := pm.disabledPluginList()
 	set := map[string]bool{}
 	for _, item := range disabled {
 		set[item] = true
@@ -839,16 +819,16 @@ func (pm *Manager) SetPluginEnabled(id string, enabled bool) error {
 		kept = append(kept, item)
 	}
 	sort.Strings(kept)
-	return saveDisabledPlugins(kept)
+	return pm.saveDisabledPlugins(kept)
 }
 
 func (pm *Manager) GetPluginSources() ([]PluginSource, error) {
-	root, err := pluginsRootFor(currentPathMode())
+	root, err := pluginsRootFor(pm.currentPathMode())
 	if err != nil {
 		return nil, err
 	}
 	disabled := map[string]bool{}
-	for _, id := range disabledPluginList() {
+	for _, id := range pm.disabledPluginList() {
 		disabled[id] = true
 	}
 	plugins, err := listPluginsAt(root, disabled)

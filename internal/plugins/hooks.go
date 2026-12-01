@@ -1,70 +1,105 @@
 package plugins
 
-// 宿主注入（main 包的根壳在 init 中接线）。
+// hooks.go：宿主注入的能力，以及它们在本包内的唯一出口。
+//
+// 2026-12-01 起插件配置收敛成一个窄接口 ConfigStore：此前是六个各自独立的
+// 读/存钩子（目录模式、禁用列表、市场数据源各一对），根壳要写六行注入，
+// 新增一项配置还得再加两个钩子。现在本包只声明它真正关心的三个字段，
+// 由根壳用一个 appconfig 适配器实现——引擎依然不 import 根配置包。
 
-// Logf 诊断日志（main/logging.go 的 writeAppLog）。
-var Logf func(level, format string, args ...any)
+// Config 是插件域关心的配置切片（config.json 的投影，不是它的全量）。
+type Config struct {
+	// PluginsPathMode 插件目录模式："portable"（exe 同级）或 "appdata"。
+	PluginsPathMode string
+	// DisabledPlugins 被禁用的插件 id。
+	DisabledPlugins []string
+	// DataSource 市场数据源："gitee" 或 "github"。
+	DataSource string
+}
 
-// 配置文件访问：只暴露插件/市场相关的窄字段，避免引擎依赖根 AppConfig。
-var (
-	// PluginsPathMode 返回插件目录模式（portable / appdata）。
-	PluginsPathMode func() string
-	// SavePluginsPathMode 持久化插件目录模式。
-	SavePluginsPathMode func(mode string) error
-	// DisabledPlugins 返回被禁用的插件 id 列表。
-	DisabledPlugins func() []string
-	// SaveDisabledPlugins 持久化禁用列表。
-	SaveDisabledPlugins func(ids []string) error
-	// MarketSource 返回市场数据源（gitee / github）。
-	MarketSource func() string
-	// SaveMarketSource 持久化市场数据源。
-	SaveMarketSource func(source string) error
-)
+// ConfigStore 是配置读写口。Load 返回当前配置，Save 整份写回。
+type ConfigStore interface {
+	Load() Config
+	Save(Config) error
+}
 
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+// Deps 是宿主注入的引擎依赖。三个都可以为空：
+//   - Logf 为空表示不记诊断日志；
+//   - Config 为空表示「没有可读写的配置」，按默认值（portable + gitee）工作且不落盘；
+//   - OnBulkMutate 为空表示不通知批量变更（工作区 watcher 会照常记账）。
+type Deps struct {
+	Logf func(level, format string, args ...any)
+	// OnBulkMutate 应用自身对插件目录的整目录增删（更新替换 / 卸载）前后回调，
+	// 返回的 done 在操作结束时调用。根壳注入 watch 的静默门（BeginQuiet/EndQuiet）：
+	// 「删旧目录 → 复制新目录」在 watcher 看来是几十上百条删除事件，不声明就会被
+	// 工作区破坏防护误判成大范围消失（2026-11-19 插件更新误报实录）。
+	OnBulkMutate func() (done func())
+	Config       ConfigStore
+}
+
+func (pm *Manager) logf(level, format string, args ...any) {
+	if pm.deps.Logf != nil {
+		pm.deps.Logf(level, format, args...)
 	}
 }
 
-func currentPathMode() string {
-	if PluginsPathMode == nil {
+// config 取当前配置；未注入 ConfigStore 时给默认值（与 appconfig.Default 同口径）。
+func (pm *Manager) config() Config {
+	if pm.deps.Config == nil {
+		return Config{PluginsPathMode: "portable", DataSource: marketSourceGitee}
+	}
+	return pm.deps.Config.Load()
+}
+
+func (pm *Manager) saveConfig(c Config) error {
+	if pm.deps.Config == nil {
+		return nil
+	}
+	return pm.deps.Config.Save(c)
+}
+
+func (pm *Manager) currentPathMode() string {
+	mode := pm.config().PluginsPathMode
+	if mode != "appdata" {
 		return "portable"
 	}
-	return PluginsPathMode()
+	return mode
 }
 
-func disabledPluginList() []string {
-	if DisabledPlugins == nil {
-		return nil
-	}
-	return DisabledPlugins()
+func (pm *Manager) disabledPluginList() []string {
+	return pm.config().DisabledPlugins
 }
 
-func savePathMode(mode string) error {
-	if SavePluginsPathMode == nil {
-		return nil
-	}
-	return SavePluginsPathMode(mode)
+// savePathMode 只改目录模式，其余字段按读到的现值回写（整份存盘不丢其他配置）。
+func (pm *Manager) savePathMode(mode string) error {
+	c := pm.config()
+	c.PluginsPathMode = mode
+	return pm.saveConfig(c)
 }
 
-func saveDisabledPlugins(ids []string) error {
-	if SaveDisabledPlugins == nil {
-		return nil
-	}
-	return SaveDisabledPlugins(ids)
+func (pm *Manager) saveDisabledPlugins(ids []string) error {
+	c := pm.config()
+	c.DisabledPlugins = ids
+	return pm.saveConfig(c)
 }
 
-func currentMarketSource() string {
-	if MarketSource == nil {
-		return marketSourceGitee
-	}
-	return normalizeMarketSource(MarketSource())
+func (pm *Manager) currentMarketSource() string {
+	return normalizeMarketSource(pm.config().DataSource)
 }
 
-func saveMarketSource(source string) error {
-	if SaveMarketSource == nil {
-		return nil
+func (pm *Manager) saveMarketSource(source string) error {
+	c := pm.config()
+	c.DataSource = normalizeMarketSource(source)
+	return pm.saveConfig(c)
+}
+
+// beginBulkMutate 打开静默门，返回收尾函数（钩子未注入时是空操作）。
+func (pm *Manager) beginBulkMutate() func() {
+	if pm.deps.OnBulkMutate == nil {
+		return func() {}
 	}
-	return SaveMarketSource(normalizeMarketSource(source))
+	if done := pm.deps.OnBulkMutate(); done != nil {
+		return done
+	}
+	return func() {}
 }

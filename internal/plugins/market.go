@@ -158,7 +158,7 @@ type marketManifest struct {
 func (pm *Manager) GetPluginMarket() ([]*MarketPlugin, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	source := currentMarketSource()
+	source := pm.currentMarketSource()
 	repos, usedSource, err := fetchMarketReposWithFallback(ctx, source, fetchMarketRepos)
 	if err != nil {
 		return nil, err
@@ -327,8 +327,8 @@ func markMarketInstalled(item *MarketPlugin, installed map[string]string) {
 }
 
 // marketRepoURL 当前数据源下的仓库主页地址。
-func marketRepoURL(fullName string) string {
-	return marketRepoURLFor(currentMarketSource(), fullName)
+func (pm *Manager) marketRepoURL(fullName string) string {
+	return marketRepoURLFor(pm.currentMarketSource(), fullName)
 }
 
 func marketRepoURLFor(source, fullName string) string {
@@ -367,7 +367,7 @@ func validMarketBranch(branch string) bool {
 }
 
 // GetDataSource 返回当前市场数据源。
-func (pm *Manager) GetDataSource() string { return currentMarketSource() }
+func (pm *Manager) GetDataSource() string { return pm.currentMarketSource() }
 
 // SetDataSource 切换远端数据源；除 github 外一律记为默认的 gitee。
-func (pm *Manager) SetDataSource(source string) error { return saveMarketSource(source) }
+func (pm *Manager) SetDataSource(source string) error { return pm.saveMarketSource(source) }

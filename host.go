@@ -234,27 +234,8 @@ func init() {
 	patch.Logf = writeAppLog
 
 	// ---- 插件（internal/plugins）----
-	// 绑定方法随 Bindings 嵌入 App（见 app_core.go 别名）；这里注入配置读写、日志与
-	// 插件目录模式——配置真源是 appconfig，引擎不 import main。
-	plugins.Logf = writeAppLog
-	plugins.PluginsPathMode = func() string { return appconfig.Read().PluginsPathMode }
-	plugins.SavePluginsPathMode = func(mode string) error {
-		cfg := appconfig.Read()
-		cfg.PluginsPathMode = mode
-		return appconfig.Save(cfg)
-	}
-	plugins.DisabledPlugins = func() []string { return appconfig.Read().DisabledPlugins }
-	plugins.SaveDisabledPlugins = func(ids []string) error {
-		cfg := appconfig.Read()
-		cfg.DisabledPlugins = ids
-		return appconfig.Save(cfg)
-	}
-	plugins.MarketSource = func() string { return appconfig.Read().DataSource }
-	plugins.SaveMarketSource = func(source string) error {
-		cfg := appconfig.Read()
-		cfg.DataSource = source
-		return appconfig.Save(cfg)
-	}
+	// 绑定方法随 Bindings 嵌入 App（见 app_core.go 别名）；配置读写走 ConfigStore
+	// 窄接口（pluginsConfigStore），引擎不 import 本包的 appconfig。
 
 	// ---- 开发者工具的宿主注入 ----
 	envvars.AppDataDir = appDataRoot
@@ -279,8 +260,8 @@ func (a *App) mcpCloseAll() {
 
 // newPluginsBindings 组装插件绑定承载类型：两个安装对话框与本机定位都是宿主动作
 // （引擎不碰 Wails），对话框属主经 ctx 取调用窗口（浮窗置顶时不被压住）。
-func newPluginsBindings() *plugins.Bindings {
-	return plugins.NewBindings(plugins.BindingsDeps{
+func newPluginsBindings(manager *plugins.Manager) *plugins.Bindings {
+	return plugins.NewBindings(manager, plugins.BindingsDeps{
 		OpenFolderDialog: promptPluginFolderDialog,
 		OpenZipDialog:    promptPluginZipDialog,
 		ShowInFolder:     func(path string) error { return (&App{}).ShowInFolder(path) },
@@ -391,17 +372,6 @@ func (a *App) applyPendingStorageCleanup() {
 // internal/wipeguard/bindings.go（随 Service 嵌入 App）。这里只剩宿主注入与两处
 // 跨域钩子（存储清理门闩在 storage 的 BeforeClear 里）。
 
-func init() {
-	// 插件安装 / 更新 / 卸载的整目录增删期间关掉 watcher 的破坏计数：这是应用自己
-	// 发起的合法批量替换（删旧目录 → 复制新目录），不该被当成大范围文件消失。
-	// 启发式（净消失抵消 + .git 排除）能挡住常见形态，但版本结构大改（文件数骤减）
-	// 仍会漏网，所以由发起方显式声明。
-	plugins.OnBulkMutate = func() func() {
-		watch.BeginQuiet()
-		return watch.EndQuiet
-	}
-}
-
 // ---- 组合根：需要 App 实例才能接的钩子 ----
 //
 // 为什么这些不在 init() 里：init 运行时不存在的 App，闭包只能抓包级变量，
@@ -471,4 +441,25 @@ func (a *App) wireServiceHooks() {
 	patch.OnWriteBackup = func(root, rel, abs string, content []byte) {
 		_ = a.wipeGuard.Store(root, rel, abs, content)
 	}
+}
+
+// pluginsConfigStore 把 config.json 适配成 plugins.ConfigStore：只投影插件关心的三项，
+// 写回时整份读取再覆盖（不动其他配置字段）。
+type pluginsConfigStore struct{}
+
+func (pluginsConfigStore) Load() plugins.Config {
+	cfg := appconfig.Read()
+	return plugins.Config{
+		PluginsPathMode: cfg.PluginsPathMode,
+		DisabledPlugins: cfg.DisabledPlugins,
+		DataSource:      cfg.DataSource,
+	}
+}
+
+func (pluginsConfigStore) Save(p plugins.Config) error {
+	cfg := appconfig.Read()
+	cfg.PluginsPathMode = p.PluginsPathMode
+	cfg.DisabledPlugins = p.DisabledPlugins
+	cfg.DataSource = appconfig.NormalizeMarketSource(p.DataSource)
+	return appconfig.Save(cfg)
 }

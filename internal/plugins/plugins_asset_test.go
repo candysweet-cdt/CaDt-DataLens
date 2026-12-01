@@ -10,7 +10,7 @@ import (
 
 func TestReadPluginAsset(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
-	app := &Manager{}
+	app := newTestManager()
 	if err := app.SetPluginsPathMode("appdata"); err != nil {
 		t.Fatalf("SetPluginsPathMode: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestReadPluginAsset(t *testing.T) {
 
 func TestReadPluginAssetRejectsOversize(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
-	app := &Manager{}
+	app := newTestManager()
 	if err := app.SetPluginsPathMode("appdata"); err != nil {
 		t.Fatal(err)
 	}

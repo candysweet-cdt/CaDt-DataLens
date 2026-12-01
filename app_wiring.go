@@ -38,7 +38,6 @@ import (
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
 	"datalens/internal/patch"
-	"datalens/internal/plugins"
 	"datalens/internal/reading"
 	"datalens/internal/run"
 	"datalens/internal/screenshot"
@@ -89,18 +88,8 @@ var initProbes = []wiringProbe{
 	{"mcp.PrepareServer", func() bool { return mcp.PrepareServer != nil }},
 	{"mcpsamples.Version", func() bool { return mcpsamples.Version != "" }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
-	{"orchestration.Logf", func() bool { return orchestration.Logf != nil }},
 	{"patch.AppDataDir", func() bool { return patch.AppDataDir != nil }},
 	{"patch.Logf", func() bool { return patch.Logf != nil }},
-	{"patch.OnWriteBackup", func() bool { return patch.OnWriteBackup != nil }},
-	{"plugins.DisabledPlugins", func() bool { return plugins.DisabledPlugins != nil }},
-	{"plugins.Logf", func() bool { return plugins.Logf != nil }},
-	{"plugins.MarketSource", func() bool { return plugins.MarketSource != nil }},
-	{"plugins.OnBulkMutate", func() bool { return plugins.OnBulkMutate != nil }},
-	{"plugins.PluginsPathMode", func() bool { return plugins.PluginsPathMode != nil }},
-	{"plugins.SaveDisabledPlugins", func() bool { return plugins.SaveDisabledPlugins != nil }},
-	{"plugins.SaveMarketSource", func() bool { return plugins.SaveMarketSource != nil }},
-	{"plugins.SavePluginsPathMode", func() bool { return plugins.SavePluginsPathMode != nil }},
 	{"reading.DebugEnabled", func() bool { return reading.DebugEnabled != nil }},
 	{"reading.Logf", func() bool { return reading.Logf != nil }},
 	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
@@ -116,6 +105,13 @@ var initProbes = []wiringProbe{
 	{"skills.Version", func() bool { return skills.Version != "" }},
 	{"tray.Logf", func() bool { return tray.Logf != nil }},
 	{"usagestats.Logf", func() bool { return usagestats.Logf != nil }},
+}
+
+// compositionProbes 是 NewApp 装配阶段接上的钩子（wireServiceHooks）：
+// 它们需要 App 实例才能接线，init 时还不存在 App。
+var compositionProbes = []wiringProbe{
+	{"orchestration.Logf", func() bool { return orchestration.Logf != nil }},
+	{"patch.OnWriteBackup", func() bool { return patch.OnWriteBackup != nil }},
 }
 
 // optionalProbes 是**故意允许为空**的钩子：为空时是可见的降级，不是静默失效，

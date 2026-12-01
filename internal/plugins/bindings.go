@@ -21,12 +21,16 @@ type BindingsDeps struct {
 	ShowInFolder func(path string) error
 }
 
-// Bindings 是插件的绑定承载类型。
-type Bindings struct{ deps BindingsDeps }
+// Bindings 是插件的绑定承载类型。manager 是引擎实例（三个入口都要它来干活），
+// deps 只放对话框与定位这些宿主动作。
+type Bindings struct {
+	manager *Manager
+	deps    BindingsDeps
+}
 
 // NewBindings 构造绑定承载类型。三个对话框/定位能力都是必需项（缺一个就是
 // 一条前端可见的功能静默不工作），缺了直接 fail-fast。
-func NewBindings(deps BindingsDeps) *Bindings {
+func NewBindings(manager *Manager, deps BindingsDeps) *Bindings {
 	switch {
 	case deps.OpenFolderDialog == nil:
 		panic("plugins: BindingsDeps.OpenFolderDialog 未注入")
@@ -35,12 +39,12 @@ func NewBindings(deps BindingsDeps) *Bindings {
 	case deps.ShowInFolder == nil:
 		panic("plugins: BindingsDeps.ShowInFolder 未注入")
 	}
-	return &Bindings{deps: deps}
+	return &Bindings{manager: manager, deps: deps}
 }
 
 // OpenPluginsDir 确保插件目录存在后在资源管理器中打开它。
 func (b *Bindings) OpenPluginsDir() error {
-	dir, err := EnsureDir()
+	dir, err := b.manager.ensureDir()
 	if err != nil {
 		return err
 	}
@@ -53,7 +57,7 @@ func (b *Bindings) AddPluginFromFolder(ctx context.Context) (*PluginInfo, error)
 	if err != nil || dir == "" {
 		return nil, err // 取消：空结果 + nil 错误，与合并前一致
 	}
-	return InstallFromFolder(dir)
+	return b.manager.installFromFolder(dir)
 }
 
 // ImportPluginFromZip 选择插件包并逐个导入。
@@ -62,5 +66,5 @@ func (b *Bindings) ImportPluginFromZip(ctx context.Context) (*PluginInfo, error)
 	if err != nil || len(paths) == 0 {
 		return nil, err
 	}
-	return ImportZipPaths(paths)
+	return b.manager.importZipPaths(paths)
 }

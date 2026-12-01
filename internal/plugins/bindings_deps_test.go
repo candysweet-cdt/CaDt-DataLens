@@ -14,7 +14,7 @@ func TestNewBindingsRequiresAllDeps(t *testing.T) {
 		OpenZipDialog:    func(context.Context) ([]string, error) { return nil, nil },
 		ShowInFolder:     func(string) error { return nil },
 	}
-	if NewBindings(full) == nil {
+	if NewBindings(NewManager(Deps{}), full) == nil {
 		t.Fatal("三个能力齐备时构造应成功")
 	}
 	cases := map[string]BindingsDeps{
@@ -29,7 +29,7 @@ func TestNewBindingsRequiresAllDeps(t *testing.T) {
 					t.Fatalf("%s 时应 panic，实际正常返回", name)
 				}
 			}()
-			NewBindings(deps)
+			NewBindings(NewManager(Deps{}), deps)
 		})
 	}
 }

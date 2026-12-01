@@ -1,6 +1,10 @@
 package plugins
 
-// 测试环境用内存配置替换根 AppConfig 钩子。
+// testconfig_test.go：测试用的内存配置。
+//
+// 2026-12-01 迁移后不再有包级钩子可改：依赖随 Manager 走，所以这里提供一个
+// 内存 ConfigStore + newTestManager()。收益是测试之间不再共享全局状态——
+// 以前改 Logf/OnBulkMutate 要手动存旧值再恢复，现在各测各的实例。
 
 var testCfg struct {
 	pathMode string
@@ -8,36 +12,41 @@ var testCfg struct {
 	source   string
 }
 
-func init() {
-	Logf = func(string, string, ...any) {}
-	PluginsPathMode = func() string {
-		if testCfg.pathMode == "" {
-			return "portable"
-		}
-		return testCfg.pathMode
+type testConfigStore struct{}
+
+func (testConfigStore) Load() Config {
+	mode := testCfg.pathMode
+	if mode == "" {
+		mode = "portable"
 	}
-	SavePluginsPathMode = func(mode string) error {
-		testCfg.pathMode = mode
-		return nil
+	source := testCfg.source
+	if source == "" {
+		source = MarketSourceGitee
 	}
-	DisabledPlugins = func() []string {
-		return append([]string(nil), testCfg.disabled...)
-	}
-	SaveDisabledPlugins = func(ids []string) error {
-		testCfg.disabled = append([]string(nil), ids...)
-		return nil
-	}
-	MarketSource = func() string {
-		if testCfg.source == "" {
-			return MarketSourceGitee
-		}
-		return testCfg.source
-	}
-	SaveMarketSource = func(source string) error {
-		testCfg.source = NormalizeMarketSource(source)
-		return nil
+	return Config{
+		PluginsPathMode: mode,
+		DisabledPlugins: append([]string(nil), testCfg.disabled...),
+		DataSource:      source,
 	}
 }
+
+func (testConfigStore) Save(c Config) error {
+	testCfg.pathMode = c.PluginsPathMode
+	testCfg.disabled = append([]string(nil), c.DisabledPlugins...)
+	testCfg.source = NormalizeMarketSource(c.DataSource)
+	return nil
+}
+
+// testDeps 是测试默认依赖：静默日志 + 内存配置。
+func testDeps() Deps {
+	return Deps{
+		Logf:   func(string, string, ...any) {},
+		Config: testConfigStore{},
+	}
+}
+
+// newTestManager 返回带测试依赖的引擎。
+func newTestManager() *Manager { return NewManager(testDeps()) }
 
 func resetTestConfig() {
 	testCfg.pathMode = "portable"

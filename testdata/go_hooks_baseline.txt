@@ -43,14 +43,6 @@ orchestration.Logf
 patch.AppDataDir
 patch.Logf
 patch.OnWriteBackup
-plugins.DisabledPlugins
-plugins.Logf
-plugins.MarketSource
-plugins.OnBulkMutate
-plugins.PluginsPathMode
-plugins.SaveDisabledPlugins
-plugins.SaveMarketSource
-plugins.SavePluginsPathMode
 reading.DebugEnabled
 reading.Emit
 reading.Logf

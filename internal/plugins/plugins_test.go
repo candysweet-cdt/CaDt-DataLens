@@ -138,7 +138,8 @@ func TestReadPluginManifestNormalizesDependencies(t *testing.T) {
 	}
 }
 
-func createTestZip(t *testing.T, path string, files map[string]string) {	t.Helper()
+func createTestZip(t *testing.T, path string, files map[string]string) {
+	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +201,7 @@ func TestExtractPluginZip(t *testing.T) {
 func TestDeletePluginAndDisabledConfig(t *testing.T) {
 	resetTestConfig()
 	t.Setenv("AppData", t.TempDir())
-	m := &Manager{}
+	m := newTestManager()
 	if err := m.SetPluginEnabled("demo-plugin", false); err != nil {
 		t.Fatalf("SetPluginEnabled: %v", err)
 	}
@@ -226,7 +227,7 @@ func TestDeletePluginAndDisabledConfig(t *testing.T) {
 
 func TestPluginsPathModeRoundTrip(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
-	app := &Manager{}
+	app := newTestManager()
 	if err := app.SetPluginsPathMode("appdata"); err != nil {
 		t.Fatalf("SetPluginsPathMode: %v", err)
 	}
@@ -317,10 +318,10 @@ func TestInstallPluginFromUrlInvalid(t *testing.T) {
 
 func TestEnsurePluginsDirCreatesDirectory(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
-	if err := (&Manager{}).SetPluginsPathMode("appdata"); err != nil {
+	if err := newTestManager().SetPluginsPathMode("appdata"); err != nil {
 		t.Fatalf("SetPluginsPathMode: %v", err)
 	}
-	dir, err := EnsureDir()
+	dir, err := newTestManager().ensureDir()
 	if err != nil {
 		t.Fatalf("EnsureDir: %v", err)
 	}
@@ -355,7 +356,9 @@ func TestReplacePluginDirSwapsContent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "sub", "asset.txt"), []byte("asset"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := replacePluginDir(dest, src); err != nil {
+	// 这个用例只验证「替换后目录内容」，静默门由下一个用例单独测，这里给空依赖。
+	pm := NewManager(Deps{})
+	if err := pm.replacePluginDir(dest, src); err != nil {
 		t.Fatalf("replacePluginDir: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "old.txt")); !os.IsNotExist(err) {
@@ -387,15 +390,14 @@ func TestReplacePluginDirOpensBulkMutateGate(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 静默门改成实例依赖：不再改包级钩子、也不需要 t.Cleanup 恢复全局。
 	var begins, ends int
-	old := OnBulkMutate
-	OnBulkMutate = func() func() {
+	pm := NewManager(Deps{OnBulkMutate: func() func() {
 		begins++
 		return func() { ends++ }
-	}
-	t.Cleanup(func() { OnBulkMutate = old })
+	}})
 
-	if err := replacePluginDir(dest, src); err != nil {
+	if err := pm.replacePluginDir(dest, src); err != nil {
 		t.Fatalf("replacePluginDir: %v", err)
 	}
 	if begins != 1 || ends != 1 {
@@ -403,7 +405,7 @@ func TestReplacePluginDirOpensBulkMutateGate(t *testing.T) {
 	}
 
 	// 失败路径（源目录不存在）也必须收尾，否则静默门会一直关着
-	if err := replacePluginDir(dest, filepath.Join(root, "missing")); err == nil {
+	if err := pm.replacePluginDir(dest, filepath.Join(root, "missing")); err == nil {
 		t.Fatal("源目录不存在应报错")
 	}
 	if begins != 2 || ends != 2 {
