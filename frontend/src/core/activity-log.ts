@@ -95,7 +95,13 @@ export function createActivityLog({backend, settings, relativize}: {
     backend?: {ActivityAppend?: Function};
     settings?: Record<string, any> | (() => Record<string, any>);
     relativize?: Function;
-} = {}): { log: Function; flush: Function; isEnabled: Function; } {
+} = {}): {
+    // 精确签名而不是 Function：后者不能赋给任何具体签名的接口，
+    // 会让每个消费方（deps 里传 activityLog 的地方）都报类型不匹配。
+    log: (action: unknown, target?: unknown, detail?: unknown, opts?: {actor?: string; source?: string; noRel?: boolean}) => void;
+    flush: () => void;
+    isEnabled: () => boolean;
+} {
     const conf = typeof settings === 'function' ? settings : () => settings || {};
     
     let pending: Record<string, any>[] = [];
@@ -137,7 +143,7 @@ export function createActivityLog({backend, settings, relativize}: {
     }
 
     /** @param {*} action @param {*} target @param {*} detail @param {{actor?: string, source?: string, noRel?: boolean}} [opts] */
-    function log(action: unknown, target: unknown, detail: unknown, opts: { actor?: string; source?: string; noRel?: boolean; } = {}) {
+    function log(action: unknown, target?: unknown, detail?: unknown, opts: { actor?: string; source?: string; noRel?: boolean; } = {}) {
         if (!isEnabled()) return;
         const actor = opts.actor || 'user';
         const source = opts.source || actor;
