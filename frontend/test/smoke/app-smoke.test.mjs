@@ -188,21 +188,34 @@ test('另一格式：整页重载 ?csv 后渲染数据表', async () => {
 test('启动：新会话默认开启桌面控制时，无会话兜底不炸（TDZ 回归）', async () => {
     const page = state.page;
     // 关键：桌面控制开关**不在后端配置里**，而是 localStorage 的 datalens-ai
-    // （AI_CONFIG_KEY）。ai-panel 用 loadAIConfig() 同步读 localStorage 得到 config，
-    // 紧接着 loadAISessions() 走无会话兜底 → createSessionData 会执行到
-    // `desktopMod.installedCount()`，而 desktopMod 在同一文件后段才声明。
-    await page.navigate(state.server.url + '?jsonl');
-    await page.evaluate(`localStorage.setItem('datalens-ai',
-        JSON.stringify({defaultDesktopControl: true}))`);
-    // 用不同 URL 强制真导航：Page.navigate 到同一 URL 不重新求值模块，
-    // 而 location.reload() 是异步的、waitFor 会被旧 DOM 骗过。
-    await page.navigate(state.server.url + '?jsonl&tdz=1');
-    await page.waitFor(`document.getElementById('st-mode').textContent === 'JSONL · 树视图'`, {timeoutMs: 20000});
+    // （AI_CONFIG_KEY）。ai-panel 用 loadAIConfig() 同步读它，紧接着 loadAISessions()
+    // 走无会话兜底 → createSessionData 会执行到 `desktopMod.installedCount()`。
+    //
+    // 必须在**页面脚本执行前**注入：事后 evaluate 设值会被启动流程里的
+    // 后端配置加载覆盖回 false（mock 的 AIConfigRead 返回空），实测读回来永远是 false。
+    const init = await page.addInitScript(`
+        try {
+            localStorage.setItem('datalens-ai',
+                JSON.stringify({defaultDesktopControl: true}));
+        } catch (e) { /* 隐私模式等：忽略，让用例自然失败而不是抛在这里 */ }
+    `);
+    try {
+        await page.navigate(state.server.url + '?jsonl&tdz=1');
+        await page.waitFor(`document.getElementById('st-mode').textContent === 'JSONL · 树视图'`, {timeoutMs: 20000});
 
-    const early = JSON.parse(await page.evaluate('JSON.stringify(window.__early || [])'));
-    assert.deepEqual(early, [], '启动期有未捕获异常（多为 TDZ）：\n' + early.join('\n'));
-    assert.equal(await page.evaluate('document.title'), 'sample.jsonl - CaDt-DataLens');
+        // 先确认注入真的生效——否则下面「没有异常」可能只是没走到那条分支的假绿
+        const injected = await page.evaluate(`(() => {
+            try {
+                return JSON.parse(localStorage.getItem('datalens-ai') || '{}').defaultDesktopControl === true;
+            } catch (e) { return false; }
+        })()`);
+        assert.equal(injected, true,
+            '注入的 defaultDesktopControl 没生效：本用例会变成假绿，先修注入方式');
 
-    // 收尾：清掉注入的配置，避免影响后续用例（同 profile 复用）
-    await page.evaluate(`localStorage.removeItem('datalens-ai')`);
+        const early = JSON.parse(await page.evaluate('JSON.stringify(window.__early || [])'));
+        assert.deepEqual(early, [], '启动期有未捕获异常（多为 TDZ）：\n' + early.join('\n'));
+        assert.equal(await page.evaluate('document.title'), 'sample.jsonl - CaDt-DataLens');
+    } finally {
+        await init.dispose();
+    }
 });

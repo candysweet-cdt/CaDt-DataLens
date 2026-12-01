@@ -258,6 +258,30 @@ export async function attachPage(target) {
         return res.result ? res.result.value : undefined;
     }
 
+    /**
+     * 注册一段**页面脚本执行前**运行的初始化脚本（CDP addScriptToEvaluateOnNewDocument）。
+     *
+     * 为什么需要它：有些状态必须在应用模块求值之前就位，事后用 evaluate 设置来不及——
+     * 应用的启动流程会在那之前把它覆盖掉。典型是 localStorage 里的 AI 配置：
+     * ai-panel 用 loadAIConfig() 同步读 localStorage，随后后端配置加载会把它改回去，
+     * 所以「先 evaluate 设值再导航」永远读不到注入值。
+     *
+     * 注意：只对**之后**的导航生效；已经加载的页面需要再导航一次。
+     * @returns {{dispose: () => Promise<void>}} 用于撤销注入
+     */
+    async function addInitScript(source) {
+        const {identifier} = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source});
+        return {
+            dispose: async () => {
+                try {
+                    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
+                } catch {
+                    // 页面已关或 CDP 已断开：尽力而为的清理，忽略
+                }
+            },
+        };
+    }
+
     /** 轮询求值直到为真；超时抛错并带上最后一次的值。 */
     async function waitFor(expression, opts2 = {}) {
         const timeoutMs = opts2.timeoutMs || 20000;
@@ -316,7 +340,7 @@ export async function attachPage(target) {
         await waitFor('document.readyState === "complete"', {timeoutMs: 30000});
     }
 
-    return {cdp, evaluate, waitFor, textOf, click, clickByTip, pressKey, insertText, navigate, close: () => cdp.close()};
+    return {cdp, evaluate, addInitScript, waitFor, textOf, click, clickByTip, pressKey, insertText, navigate, close: () => cdp.close()};
 }
 
 /** 临时 profile 目录（放系统 tmp，避免污染仓库）。 */
