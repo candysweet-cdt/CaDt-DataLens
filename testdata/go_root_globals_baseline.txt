@@ -1,0 +1,47 @@
+# 根壳（package main）包级可变状态基线（一行一个，排序）。
+# 由 arch_policy_test.go 校验，不要手改：
+#   UPDATE_GO_ARCH_BASELINE=1 go test -run TestRootGlobalBudget .
+# 只减不增：新服务一律在 NewApp 里装配并在 App 上持字段，不要退化成包级单例。
+assets
+crashCleanPending
+crashCleanSkip
+crashCleanedRoots
+desktopMcpFS
+dialogFilters
+findWailsWindowCallback
+findWindowMu
+findWindowPID
+findWindowResult
+imeUser32
+initProbes
+kernel32
+mainWin
+mcpSampleFS
+optionalProbes
+procEnumWindows
+procGetClassNameW
+procGetModuleHandleW
+procGetSystemMetrics
+procGetWindowThreadProcessID
+procImeGetAncestor
+procImeGetFgWnd
+procImeGetFocus
+procImeGetThreadPID
+procIsWindowVisible
+procLoadImageW
+procSendMessageTimeoutW
+procSendMessageW
+procSetClassLongPtrW
+procShutdownProbe
+reuseSeq
+reuseWaiters
+skillAssets
+startupProbes
+user32
+wailsApp
+winGeom
+winMu
+winReg
+wipeguardMu
+wipeguardSlots
+writeAppLog

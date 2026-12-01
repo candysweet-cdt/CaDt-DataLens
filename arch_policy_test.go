@@ -350,6 +350,71 @@ func assertNoNewEntries(t *testing.T, kind string, actual, baseline []string, pa
 	}
 }
 
+// scanRootGlobals 收集根壳（package main）的包级可变状态名。
+//
+// 为什么单独管：组合根的价值在于「只有一个地方装配」，根上升出一个新的
+// `var storageService` 之类，装配就会悄悄分裂成两处（2026-12-01 之前的状态）。
+// 根壳允许的全局只剩宿主持有的运行时句柄（wailsApp / mainWin / winReg 等），
+// 其余一律登记在这里，只减不增。
+func scanRootGlobals(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("读根目录失败：%v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(fset, e.Name(), nil, 0)
+		if err != nil {
+			t.Fatalf("解析 %s 失败：%v", e.Name(), err)
+		}
+		for _, decl := range af.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for _, n := range vs.Names {
+					if n.Name != "_" {
+						out = append(out, n.Name)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestRootGlobalBudget(t *testing.T) {
+	globals := scanRootGlobals(t)
+	baseline, exists := loadBaselineLines(t, goRootGlobalsBaselinePath)
+	if os.Getenv("UPDATE_GO_ARCH_BASELINE") == "1" || !exists {
+		writeBaseline(t, goRootGlobalsBaselinePath, goRootGlobalsHeader, globals)
+		if !exists {
+			t.Fatalf("基线 %s 不存在，已按当前状态生成；请人工核对后重跑", goRootGlobalsBaselinePath)
+		}
+		t.Logf("已更新 %s（%d 个包级状态）", goRootGlobalsBaselinePath, len(globals))
+		return
+	}
+	assertNoNewEntries(t, "根壳包级可变状态", globals, baseline, goRootGlobalsBaselinePath)
+}
+
+const goRootGlobalsBaselinePath = "testdata/go_root_globals_baseline.txt"
+
+const goRootGlobalsHeader = `# 根壳（package main）包级可变状态基线（一行一个，排序）。
+# 由 arch_policy_test.go 校验，不要手改：
+#   UPDATE_GO_ARCH_BASELINE=1 go test -run TestRootGlobalBudget .
+# 只减不增：新服务一律在 NewApp 里装配并在 App 上持字段，不要退化成包级单例。`
+
 const goArchBaselineHeader = `# internal 引擎之间的跨域依赖边基线（from -> to，排序，一行一条）。
 # 由 arch_policy_test.go 校验，不要手改：
 #   UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
