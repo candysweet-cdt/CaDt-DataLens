@@ -1,3 +1,4 @@
+import {createEditorCollapse} from './editor/editor-collapse.ts';
 import 'katex/dist/katex.min.css';
 import {DocService} from './state/doc-service.ts';
 import {Container} from './core/container.ts';
@@ -782,6 +783,30 @@ const rootSwitch = createRootSwitch({
     activityLog: () => activityLog,
 });
 const {switchRootLight} = rootSwitch;
+
+// 编辑区收起 / 展开（editor/editor-collapse.ts）：三个状态随实现一起搬走。
+// 依赖全用 getter / 箭头：本处靠前，而 docSvc.editor / terminalUI 等在后面才就绪。
+const editorCollapse = createEditorCollapse({
+    ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
+    getPanel: () => aiPanel,
+    flash: (msg, isErr) => flash(msg, isErr),
+    strip: () => els.editorCollapseStrip,
+    refreshTabStripSpacers: () => editorGroupsMod.refreshTabStripSpacers(),
+    updateAiWidthWidget: () => updateAiWidthWidget(),
+    getEditor: () => docSvc.editor,
+    getDocs: () => docSvc.docs,
+    isTerminalOpen: () => !!(terminalUI && terminalUI.open),
+    fitActiveTerm: () => fitActiveTerm(),
+    settings: () => settings,
+    // 判定纯函数（ai/chat/ai-auto-collapse.ts）经组合根注入：编辑器域不能反向依赖 AI 域
+    decideAutoCollapse: (input) => decideAutoCollapse(input),
+    shouldExpandEditorOnTab: (input) => shouldExpandEditorOnTab(input),
+});
+const {
+    applyAutoCollapse, isEditorCollapsed, revealEditorForContent,
+    setEditorCollapsed, toggleEditorCollapsed,
+} = editorCollapse;
+editorCollapse.start();
 
 const uiFonts = [
     {id: 'inter', name: 'Inter', family: '"Inter"'},
@@ -1994,108 +2019,7 @@ function toggleAIPanel(force) {
     if (aiPanel) aiPanel.toggle(force);
 }
 
-// 编辑区收起：把内容区位置让给 AI 助手（标签页保留），收起条可随时恢复。
-// 收起有**两个原因**（手动点收起条 / AI 工作时自动让位），必须分开记账——AI 回合结束时
-// 只还原「自己收起的」，绝不把用户刻意收起的编辑区顶开（反之亦然）。
-// 会话态不持久化——AI 面板是惰性初始化，重启后未打开则自然回到展开态。
-let editorCollapseReason = ''; // '' 展开 | 'manual' 用户收起 | 'auto' AI 让位
-// 自动让位的粘性位：用户手动展开过之后，**当前这次让位过程**内不再自动收起（不跟用户抢）。
-// 回合开始与切会话都会清零——它不是固定锁，只保护「用户刚表达过要看的这一刻」。
-// 「始终不要自动收起」是开关 settings.aiAutoCollapseEditor 的事。
-let autoCollapseSuppressed = false;
-let autoCollapseSessionId = '';
 
-function isEditorCollapsed() { return !!editorCollapseReason; }
-
-function setEditorCollapsed(next, reason) {
-    const target = !!next;
-    const was = !!editorCollapseReason;
-    if (target) {
-        if (!aiPanel) initAIPanel();
-        if (!aiPanel) { flash('AI 面板不可用', true); return; }
-        if (aiPanel.isOpen && !aiPanel.isOpen()) aiPanel.open(true);
-        editorCollapseReason = reason === 'auto' ? 'auto' : 'manual';
-    } else {
-        editorCollapseReason = '';
-    }
-    const topRow = document.getElementById('top-row');
-    if (topRow) topRow.classList.toggle('ai-editor-collapsed', target);
-    // 展开瞬间（收起→展开的真实过渡）重量标签条 spacer 并按需补发激活标签定位：
-    // 收起期间 #main-pane display:none，期间打开文件 / 重建标签条（AI 面板点文件链接）
-    // 量不到右侧工具区宽度，spacer 被记成 0，展开后末尾标签被工具区盖住滚不出来。
-    // 收起方向不用管——hidden 态里量了也是 0，保持展开前的旧值即可。
-    if (!target && was) editorGroupsMod.refreshTabStripSpacers();
-    if (els.editorCollapseStrip) {
-        els.editorCollapseStrip.setAttribute('aria-pressed', String(target));
-        els.editorCollapseStrip.classList.toggle('active', target);
-        els.editorCollapseStrip.dataset.tip = target ? '展开编辑区' : '收起编辑区（标签页保留，位置让给 AI 助手）';
-    }
-    updateAiWidthWidget();
-    if (docSvc.editor && docSvc.editor.resize) {
-        try { docSvc.editor.resize(); } catch (e) {}
-    }
-    try { if (terminalUI.open) fitActiveTerm(); } catch (e) {}
-}
-
-// 收起条 / 视图菜单共用的手动开合：手动展开一律记「别再自动收我」。
-function toggleEditorCollapsed() {
-    if (isEditorCollapsed()) {
-        autoCollapseSuppressed = true;
-        setEditorCollapsed(false, 'manual');
-    } else {
-        setEditorCollapsed(true, 'manual');
-    }
-}
-
-// 内容区出现内容就解开收起态：文件、浏览器、子代理详情、后台终端……全部经
-// activateDoc → updateDocChrome 收敛到这一条路。
-// 只在「停靠分屏 + 开关打开」时展开（settings.editorExpandOnNewTab，默认开）：
-// 全屏盖住内容区、悬浮是另一个窗口，展开都看不见，没必要动布局。
-// 这里不置粘性位：下一个回合 AI 仍然可以再次让位。
-function revealEditorForContent() {
-    const expand = shouldExpandEditorOnTab({
-        enabled: settings.editorExpandOnNewTab !== false,
-        collapsed: !!editorCollapseReason,
-        mode: (aiPanel && aiPanel.getMode) ? aiPanel.getMode() : 'dock',
-    });
-    if (expand) setEditorCollapsed(false);
-}
-
-// AI 回合驱动自动让位：回合开始收一次、结束还原一次。attachStream / detachStream 是
-// 按会话整轮触发（含中间多步工具调用），所以不会随流式每帧闪。
-// 判定本身在 ai-auto-collapse.js（纯函数、可测），这里只做 DOM 动作。
-function applyAutoCollapse(running, sessionId, isCurrent) {
-    // 会话归属变了 = 换了会话看：清粘性位（用户的展开意图只对本会话有效）
-    if (sessionId && sessionId !== autoCollapseSessionId) {
-        autoCollapseSessionId = sessionId;
-        autoCollapseSuppressed = false;
-    }
-    // 新回合 = 重新给「自动让位」一次机会。粘性位只保护本次让位过程，
-    // 不是永久锁——想长期不收请关掉 settings.aiAutoCollapseEditor。
-    if (running) autoCollapseSuppressed = false;
-    const action = decideAutoCollapse({
-        enabled: settings.aiAutoCollapseEditor === true,
-        isCurrent,
-        running,
-        collapseReason: editorCollapseReason,
-        suppressed: autoCollapseSuppressed,
-        mode: (aiPanel && aiPanel.getMode) ? aiPanel.getMode() : 'dock',
-        panelOpen: !!(aiPanel && aiPanel.isOpen && aiPanel.isOpen()),
-        hasDirtyDoc: docSvc.docs.some((doc) => doc && doc.dirty),
-    });
-    if (action === 'collapse') setEditorCollapsed(true, 'auto');
-    else if (action === 'expand') setEditorCollapsed(false);
-}
-
-// AI 面板关闭时自动还原编辑区，避免内容区只剩侧边栏
-if (els.editorCollapseStrip) {
-    const aiPanelEl = document.getElementById('ai-panel');
-    if (aiPanelEl) {
-        new MutationObserver(() => {
-            if (editorCollapseReason && aiPanelEl.classList.contains('hidden')) setEditorCollapsed(false);
-        }).observe(aiPanelEl, {attributes: true, attributeFilter: ['class']});
-    }
-}
 
 // AI 引用统一入口：打开面板（若关着）→ 只挂路径引用（<file_reference>，内容由模型自己 read_file）
 // → 聚焦输入框。资源管理器 / 标签页 / 编辑器右键的「引用该文件」都走这里；不读内容，大文件与二进制也能引用。

@@ -32,7 +32,9 @@ const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 // syncTabSpacer 等已搬 editor/editor-util.ts（2026-12 P2）
 const src = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8')
     + readFileSync(join(srcRoot, 'editor/editor-util.ts'), 'utf8');
-const mainSrc = readFileSync(join(srcRoot, 'main.js'), 'utf8');
+// setEditorCollapsed 已搬 editor/editor-collapse.ts（2026-12 P2）
+const mainSrc = readFileSync(join(srcRoot, 'main.js'), 'utf8')
+    + readFileSync(join(srcRoot, 'editor/editor-collapse.ts'), 'utf8');
 const ctxSrc = readFileSync(join(srcRoot, 'shell/app-action-context.ts'), 'utf8');
 // 文件/标签动作执行体已迁 shell/app-action-tabs.ts（MB7b）
 const tabsSrc = readFileSync(join(srcRoot, 'shell/app-action-tabs.ts'), 'utf8');
@@ -166,10 +168,11 @@ test('工厂 API 导出 refreshTabStripSpacers（main.js 展开分支要调）',
 });
 
 test('main.js setEditorCollapsed 只在收起→展开的真实过渡时重量 spacer', () => {
-    const body = sliceTopFunction(mainSrc, 'function setEditorCollapsed(next, reason)');
+    // 实现在 editor-collapse.ts，签名带 TS 注解——按函数名切，不绑参数写法
+    const body = sliceTopFunction(mainSrc, 'function setEditorCollapsed(');
     assert.ok(body.includes('const was = !!editorCollapseReason'),
         '必须先记录过渡前的收起态');
-    assert.ok(body.includes('if (!target && was) editorGroupsMod.refreshTabStripSpacers();'),
+    assert.ok(/if \(!target && was\) (?:editorGroupsMod\.refreshTabStripSpacers|deps\.refreshTabStripSpacers)\(\);/.test(body),
         '只在「收起→展开」真实过渡时调 refreshTabStripSpacers：' +
         '收起方向（hidden 态）量了也是 0；未变的重复调用不该拽滚动位置');
 });
