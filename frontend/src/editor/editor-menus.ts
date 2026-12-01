@@ -59,6 +59,12 @@ interface EditorMenusDeps {
     textArea: any;
     toggleBookmark: any;
     workspaceFolder: any;
+
+    // 调用点透传、本文件体不读取：doRedo / doUndo 读在 shell/menu-items.ts，
+    // toggleImageInfo 读在 editor/editor-export-menus.ts，两者都不由本工厂创建。
+    doRedo?: any;
+    doUndo?: any;
+    toggleImageInfo?: any;
 }
 
 export function createEditorMenus(deps: EditorMenusDeps) {

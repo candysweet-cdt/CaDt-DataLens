@@ -16,6 +16,8 @@ type QuickSwitchDeps = {
     currentMode: string;
     currentSidebarView: () => string;
     currentTheme: () => { name: string };
+    // 调用点传入、本模块当前未读取（只用 editorFonts）：漏声明会让调用方转 .ts 后报 TS2353
+    editor?: any;
     editorFonts: any[];
     els: Record<string, any>;
     file: Record<string, any>;

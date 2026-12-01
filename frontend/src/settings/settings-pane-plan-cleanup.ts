@@ -14,6 +14,7 @@ import {createCheckbox} from '../core/form-controls.ts';
 import {el} from '../core/dom.ts';
 import {formatBytes} from '../core/humanize.ts';
 import {formatBackupTime, resolveDep} from './settings-pane-wipeguard.ts';
+import type {ConfirmDialogFn} from '../types/dialogs';
 
 /** 分类 → 徽标色调。 */
 const KIND_TONES: Record<string, 'accent' | 'success' | 'warn' | 'danger' | 'muted'> = {orphan: 'danger', temp: 'muted', pending: 'warn', stale: 'muted', active: 'success', invalid: 'muted'};
@@ -24,7 +25,7 @@ type PlanCleanupDeps = {
     root: unknown;
     aiPanel: unknown;
     flash?: (msg: string, error?: boolean) => void;
-    confirmAction?: (msg: string, action: () => void | Promise<void>, okLabel?: string, title?: string) => void;
+    confirmAction?: ConfirmDialogFn;
     openVirtualDoc?: (name: string, text: string) => void;
 };
 export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {

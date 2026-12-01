@@ -24,6 +24,8 @@ type TerminalUIDeps = {
     gitUncheckedFiles: Record<string, any>;
     initAIPanel: () => void;
     openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
+    // 调用点传入、本模块当前未读取（透传键）：漏声明会让调用方转 .ts 后报 TS2353
+    openDocDirtyByPath?: any;
     openPathsHere: (...args: any[]) => void;
     refreshGitStatus: () => Promise<unknown>;
     renderAppPagesNav: () => void;
@@ -35,6 +37,8 @@ type TerminalUIDeps = {
     showGitFileHistory: (...args: any[]) => void;
     showGitRecentLog: (...args: any[]) => void;
     structurePanel: Record<string, any>;
+    // 调用点传入、本模块当前未读取（透传键）：漏声明会让调用方转 .ts 后报 TS2353
+    touchRunProfileRecency?: any;
     workspaceFolder: string;
 };
 export function createTerminalUI(deps: TerminalUIDeps) {

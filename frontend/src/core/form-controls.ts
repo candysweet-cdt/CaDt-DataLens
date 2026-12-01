@@ -101,10 +101,12 @@ export function createCheckbox(o: any = {}) {
 /**
  * 下拉选择框（.opt-select）。options 每项 {value, label, selected}。
  * 值真源是返回的 control（原生 select）；需要行式设置项下拉时用 createSettingsSelect。
+ * element 与 control 是同一个节点（select 自身即容器），故两者都标 HTMLSelectElement——
+ * 声明成 HTMLElement 会让 enhanceSelect（要求 HTMLSelectElement）在调用点判不兼容。
  * @param {object} [o] 选项：options / id / value / className / onChange / attrs…
- * @returns {{element: HTMLElement, control: HTMLSelectElement}} 元素与原生控件
+ * @returns {{element: HTMLSelectElement, control: HTMLSelectElement}} 元素与原生控件
  */
-export function createSelect(o: Record<string, any> = {}): { element: HTMLElement; control: HTMLSelectElement; } {
+export function createSelect(o: Record<string, any> = {}): { element: HTMLSelectElement; control: HTMLSelectElement; } {
     const control = document.createElement('select');
     control.className = CONTROL_CLASS.select;
     for (const option of o.options || []) {

@@ -104,6 +104,38 @@ interface EditorGroupsDeps {
     updateWritingStats: (...args: any[]) => any;
     viewLabel: (...args: any[]) => any;
     viewOptionsFor: (...args: any[]) => any;
+
+    // —— 以下键由调用点透传、本文件体不直接读：本模块用 Object.create(deps) 把整包
+    // 继承给下面创建的兄弟工厂（editor-export-menus / editor-split-preview / editor-csv-view /
+    // editor-doc-extras / editor-browser-tab / editor-ace-hooks），键在那些模块里以 deps.X 读取。
+    // 漏声明不影响运行时，但调用点（main.js 转 .ts 后）的对象字面量会报 excess property。
+    aiReferenceFileMenuItems?: any;
+    applySettings?: any;
+    baseNameOf?: any;
+    canSplitDoc?: any;
+    copyText?: any;
+    CSV_COL_MIN_WIDTH?: any;
+    CSV_ROW_NUM_WIDTH?: any;
+    gitStateCache?: any;
+    isSqlSupportedDoc?: any;
+    jumpToPosition?: any;
+    knownDocViews?: any;
+    markdownRenderer?: any;
+    openDiffDialog?: any;
+    openInNewWindows?: any;
+    openNameDialog?: any;
+    parentFolderOf?: any;
+    pathWithinValue?: any;
+    pendingDocViews?: any;
+    renderMarkdownHtml?: any;
+    renderMermaidBlocks?: any;
+    resolveMarkdownImages?: any;
+    rt?: any;
+    sessionPathKey?: any;
+    persistSettingsLight?: any;
+    updateCursorPosition?: any;
+    // 调用点透传、当前全仓无人读取（历史遗留）：保留声明以容忍调用点，删键需改调用点。
+    settingsKey?: any;
 }
 
 // 全局 JSONEditor 构造器：只列本模块创建实例时传入/读回的形状。

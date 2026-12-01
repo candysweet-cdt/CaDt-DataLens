@@ -3,7 +3,10 @@
 // 走编辑器既有通道替换——脏标记 / undo / 只读判定都在宿主手里，插件碰不到 doc 本体。
 import {parseCommandWriteback, writebackNeedsEditor} from './plugin-command-writeback.ts';
 
-type PluginCommandLike = { run: (env: unknown) => unknown | Promise<unknown>; pluginId?: string; pluginName?: string; };
+// env 的形状由插件命令 env 构造器决定（plugin-command-env 的 pluginCommandEnv 返回
+// Record<string, unknown>），不是「任意值」——写成 unknown 会要求每条插件命令的 run(env)
+// 都接受 unknown，而 PluginCommand.run 声明的是 Record<string, unknown>，两边就判不兼容。
+type PluginCommandLike = { run: (env: Record<string, unknown>) => unknown | Promise<unknown>; pluginId?: string; pluginName?: string; };
 type RunnerEditorLike = {
     aceEditor?: {
         session: { replace: (range: unknown, text: string) => void };
@@ -12,7 +15,7 @@ type RunnerEditorLike = {
     } | null;
 };
 type PluginCommandRunnerDeps = {
-    buildEnv: (cmd: PluginCommandLike) => unknown;
+    buildEnv: (cmd: PluginCommandLike) => Record<string, unknown>;
     flash: (msg: string, error?: boolean) => void;
     openVirtualDoc?: (name: string, text: string) => void;
     editor: () => RunnerEditorLike | null | undefined;

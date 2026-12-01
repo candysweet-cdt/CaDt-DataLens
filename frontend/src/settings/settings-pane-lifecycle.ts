@@ -22,13 +22,14 @@ import {
     wsDisplayName,
     commandDigest,
 } from '../core/lifecycle-hooks.ts';
+import type {ConfirmDialogFn} from '../types/dialogs';
 
 type LifecyclePaneDeps = {
     settings: Record<string, any>;
     applySettings: () => void;
     flash: (msg: string, error?: boolean) => void;
-    confirmAction: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
-    enhanceSelect?: (el: HTMLElement) => void;
+    confirmAction: ConfirmDialogFn;
+    enhanceSelect?: (el: HTMLSelectElement) => void;
     analyzeDangerousCommand?: (cmd: string) => { dangerous?: boolean; label?: string; segment?: string } | null;
     getWorkspace: () => string;
     sessionPathKey: (ws: string) => string;

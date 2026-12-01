@@ -27,8 +27,17 @@ interface SqlDoc {
     mode?: string;
     sqlSourceMode?: string;
     format?: {id?: string; stringify?: (v: unknown) => string};
-    editor?: {get: () => unknown; getText: () => string};
-    pane: HTMLElement;
+    // doc.editor 是同一个 JSONEditor 实例：本模块只用 get / getText，但 mode-switch 那边按
+    // setMode / setText 说同一个对象，故成员一律可选（各视图取自己用的那几个）。
+    editor?: {
+        get?: () => unknown;
+        getText?: () => string;
+        setMode?: (mode: string) => void;
+        setText?: (text: string) => void;
+    };
+    // pane 是「已完成挂载」才有值的节点：doc-save 卸载时会置回 null（doc.pane = null），
+    // 本文件各处也一律先判空——声明成必选等于把一个会变 null 的字段说成恒定存在。
+    pane?: HTMLElement | null;
     sqlEl?: SqlEl | null;
     sqlInfo?: SqlInfo | null;
     sqlImporting?: boolean;
@@ -66,10 +75,11 @@ function currentSqlSourceText(doc: SqlDoc | null | undefined): string {
     try {
         if (doc && doc.editor) {
             const sourceMode = doc.sqlSourceMode || doc.mode;
-            if (sourceMode === 'tree' && doc.format && typeof doc.format.stringify === 'function') {
+            if (sourceMode === 'tree' && doc.format && typeof doc.format.stringify === 'function' && doc.editor.get) {
                 return doc.format.stringify(doc.editor.get());
             }
-            return doc.editor.getText();
+            // editor 缺 getText 时落到下面的 text / savedText / content 兜底（与 catch 分支同一条退路）
+            if (doc.editor.getText) return doc.editor.getText();
         }
     } catch {}
     return (doc && (doc.text || doc.savedText || doc.content)) || '';
@@ -262,8 +272,11 @@ function disposeSqlDoc(doc: SqlDoc): void {
 
 // SQL 查询是可开关的覆盖层（类似搜索栏）：打开时盖在当前视图上，视图选中态不变；
 // 关闭时直接移除覆盖层，底层视图原样恢复，无需重新解析。
-function enterSqlView(doc: SqlDoc): void {
-    if (!doc || !deps.isSqlSupportedDoc(doc) || !doc.editor) return;
+// 参数收 null / undefined：mode-switch 在「当前无文档」时也会调进来（deps.file 可为空），
+// 本函数第一行就 return——声明成收不到空值会逼调用方在别处塞假 doc。
+function enterSqlView(doc: SqlDoc | null | undefined): void {
+    // pane 可能缺（未挂载 / 已卸载的 doc）——没有容器就没什么可覆盖的，直接不进入。
+    if (!doc || !deps.isSqlSupportedDoc(doc) || !doc.editor || !doc.pane) return;
     if (doc.splitActive) deps.exitSplitView(doc);
     doc.sqlSourceMode = deps.currentMode;
     doc.pane.classList.add('sql-active');

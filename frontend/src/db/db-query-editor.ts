@@ -45,7 +45,7 @@ interface QueryEditorDeps {
         DBCancel: (sid: string, qid: string) => Promise<unknown>;
     };
     flash: (msg: string, isError?: boolean) => void;
-    enhanceSelect?: (el: HTMLElement) => void;
+    enhanceSelect?: (el: HTMLSelectElement) => void;
     logActivity?: (action: string, target: string, meta: Dict) => void;
     sessionLost?: () => Promise<boolean>;
     sessionRecovered?: () => void;

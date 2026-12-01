@@ -11,6 +11,9 @@ interface FindBarDeps {
     file: any;
     flash(msg: unknown, isError?: boolean): void;
     groupOfDoc(docId: any): Dict | null;
+    // 调用点透传、本文件体不读取：查找目标一律取 deps.file.editor（见 currentTarget），
+    // 不使用宿主级 editor；保留声明以容忍调用点的对象字面量。
+    editor?: any;
 }
 // 查找选项按钮 toggles 的键：限定为 findState 上真实存在的布尔字段。
 type FindToggleKey = 'caseSensitive' | 'wholeWord' | 'regex';

@@ -10,6 +10,7 @@ import {createSwitch, createInput} from '../core/form-controls.ts';
 import {formatBytes} from '../core/humanize.ts';
 import {el} from '../core/dom.ts';
 import {legacyPathKey} from '../core/path-key.ts';
+import type {ConfirmDialogFn} from '../types/dialogs';
 
 // ---- 纯函数（测试见 test/settings/settings-pane-wipeguard.test.mjs）----
 
@@ -95,7 +96,7 @@ type WipeguardPaneDeps = {
     root: unknown;
     settings: unknown;
     applySettings: () => void;
-    confirmAction: (msg: string, action: () => void | Promise<void>, okLabel?: string, title?: string, variant?: string) => void;
+    confirmAction: ConfirmDialogFn;
     flash: (msg: string, tone?: boolean | string) => void;
     syncConfig: () => void;
 };

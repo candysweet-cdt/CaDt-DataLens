@@ -23,8 +23,10 @@ function sliceFunction(source, marker) {
 const writing = read('writing/writing-mode.ts');
 
 test('openConfirmDialog 接受第 6 参 options，解析 keys 为数组', () => {
-    const open = sliceFunction(writing, 'function openConfirmDialog(');
-    assert.match(open, /function openConfirmDialog\(message: any, action: any, okLabel: any = undefined, title: any = undefined, variant: any = undefined, options: any = undefined\)/);
+    const open = sliceFunction(writing, 'const openConfirmDialog: ConfirmDialogFn = (');
+    // 6 个位置参数 + 整体标注跨域契约类型（types/dialogs.d.ts 的 ConfirmDialogFn）：
+    // 标注而不是写 `message: any`，改实现忘了改契约时这里/各域 deps 会直接报红。
+    assert.match(open, /const openConfirmDialog: ConfirmDialogFn = \(message, action, okLabel, title, variant, options\) =>/);
     assert.match(open, /const rawKeys = options && options\.keys;/);
     assert.match(open, /Array\.isArray\(rawKeys\) \? rawKeys\.slice\(\) : \[rawKeys\]/,
         '字符串和数组都支持，且对数组做拷贝避免外部改动影响');

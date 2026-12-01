@@ -798,7 +798,13 @@ const rootSwitch = createRootSwitch({
     renderWorkspaceCrumbs: () => renderWorkspaceCrumbs(),
     updateWindowTitle: () => updateWindowTitle(),
     aiPanel: () => aiPanel,
-    activityLog: () => activityLog,
+    // 用 getter 不是箭头：root-switch.ts:81 直接调 deps.activityLog.log(...)
+    // （它声明的是 {log: (...) => void}）。原先写成 () => activityLog 会让单工作区
+    // 窗口切工作区时抛 "deps.activityLog.log is not a function"——多工作区分支在
+    // :44 就 return 了，所以一直没被踩到。
+    // 也不能直接写 activityLog（值）：它在 1162 行才从 settingsUI 解构出来，
+    // 此处直接读会 TDZ；getter 到真正调用时才取，那时早已就绪。
+    get activityLog() { return activityLog; },
 });
 const {switchRootLight} = rootSwitch;
 

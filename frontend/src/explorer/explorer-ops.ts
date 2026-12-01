@@ -32,6 +32,8 @@ type ExplorerOpsDeps = {
     fileClipboard: Record<string, any> | null;
     flash: (msg: string, error?: boolean) => void;
     gitStateCache: Record<string, any>;
+    // 调用点传入、本模块当前未读取（透传键）：漏声明会让调用方转 .ts 后报 TS2353
+    newFileTypeMenuItems?: any;
     openConfirmDialog: (...args: any[]) => void;
     openDiffDialog: (...args: any[]) => void;
     openFolderWorkspace: (...args: any[]) => void;

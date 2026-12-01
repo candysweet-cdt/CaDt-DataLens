@@ -4,6 +4,9 @@
 import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.ts';
 import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
 import {WRITING_DAILY_KEY as WRITING_DAILY_STORAGE_KEY} from '../core/storage-keys.ts';
+// 确认框的跨域契约（唯一真源）：各域 deps 里注入的 confirmAction / openConfirmDialog 用它，
+// 不要在各 pane 里再写一份 4 / 5 参签名——宿主按 6 参转发时那会报「too few arguments」。
+import type {ConfirmDialogFn} from '../types/dialogs';
 
 type WritingModeDeps = {
     applySettings: () => void;
@@ -592,7 +595,9 @@ document.addEventListener('selectionchange', () => {
     if (textarea && document.activeElement === textarea) updateCursorPosition();
 });
 
-function openConfirmDialog(message: any, action: any, okLabel: any = undefined, title: any = undefined, variant: any = undefined, options: any = undefined) {
+// 签名与 types/dialogs.d.ts 的 ConfirmDialogFn 一致（注解在函数类型上，改实现忘了改契约会在这里报红）。
+// 用 const + 箭头而非 function：函数声明无法整体标注类型，也就丢掉了这条编译期校验。
+const openConfirmDialog: ConfirmDialogFn = (message, action, okLabel, title, variant, options) => {
     deps.elsDialogs.confirmText.textContent = message || '有未保存的修改，关闭后将丢弃。';
     deps.elsDialogs.confirmOk.textContent = okLabel || '丢弃并关闭';
     // variant：'danger' = 破坏性操作（删除/清空/回滚等），确认按钮标红；默认普通确认。
@@ -610,7 +615,7 @@ function openConfirmDialog(message: any, action: any, okLabel: any = undefined, 
     const rawKeys = options && options.keys;
     confirmKeys = rawKeys ? (Array.isArray(rawKeys) ? rawKeys.slice() : [rawKeys]) : [];
     deps.openDialogEl(deps.elsDialogs.confirm, {keepSettings: true});
-}
+};
 
 // openCloseConfirmDialog：关窗三选一（取消 / 退出应用 / 最小化到托盘）+「不再询问」复选框。
 // 与 openConfirmDialog 分开，避免动它 6 参契约（confirm-dialog-keys.test.mjs 依赖）。

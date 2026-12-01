@@ -29,6 +29,13 @@ interface StructurePanelDeps {
     structureWorkerBroken: any;
     structureWorkerPending: any;
     structureWorkerSeq: any;
+
+    // 调用点透传、本文件体不读取的三键：aiPanel / iconSvg / settingsKey。
+    // iconSvg 本模块直接从 ../core/icons.ts import，settingsKey 全仓无人读；
+    // 保留声明是为了容忍调用点的对象字面量（main 转 .ts 后多传键会报 excess property）。
+    aiPanel?: any;
+    iconSvg?: any;
+    settingsKey?: any;
 }
 
 export function createStructurePanelController(deps: StructurePanelDeps) {

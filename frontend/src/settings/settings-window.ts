@@ -30,6 +30,11 @@ export type SettingsWindowDoc = {
             renderer?: {updateFull: (force: boolean) => void};
             [k: string]: any;
         };
+        // doc.editor 是同一个 JSONEditor 实例（editor-groups 的 createDocEditor：doc.editor = ed）：
+        // 别的视图模块按自己的用法声明它的其它方法（mode-switch 的 setMode/setText）。这里补成
+        // 可选成员，三种「doc 视图」才对同一个对象保持一致的说法，而不是互不相交的三个类型。
+        setMode?: (mode: string) => void;
+        setText?: (text: string) => void;
     } | null;
 };
 

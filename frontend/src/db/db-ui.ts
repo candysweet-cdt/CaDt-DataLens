@@ -52,7 +52,7 @@ type DbUiDeps = {
     logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
     copyText: (text: string) => void;
     ctxMenu: DbUiCtxMenu;
-    enhanceSelect?: (el: HTMLElement) => void;
+    enhanceSelect?: (el: HTMLSelectElement) => void;
     openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
     openDbConsoleTab: (entry: unknown) => void;
     openDbRedisKeyTab: (entry: unknown, db: unknown, key: unknown) => void;

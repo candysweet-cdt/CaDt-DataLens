@@ -11,6 +11,13 @@ interface DiffDialogDeps {
     docs: any;
     flash: any;
     samePathValue: any;
+
+    // 调用点透传、本文件体不读取：本模块只做「选两个文件 → 开对比窗」，
+    // 复制 / 编辑器门面 / 路径查找都在对比窗（diff-window-view）里做。
+    // 保留声明以容忍调用点的对象字面量（main 转 .ts 后多传键会报 excess property）。
+    copyText?: any;
+    editor?: any;
+    findDocByPath?: any;
 }
 
 export function createDiffDialog(deps: DiffDialogDeps) {

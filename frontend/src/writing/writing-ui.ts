@@ -29,6 +29,8 @@ type WritingUIDeps = {
     autoSaveTimer: number;
     backend: { [key: string]: (...args: any[]) => Promise<any> };
     baseNameOf: (path: string) => string;
+    // 调用点传入、本模块当前未读取（透传键）：漏声明会让调用方转 .ts 后报 TS2353
+    activityLog?: any;
     dirty: Record<string, any>;
     docs: any[];
     editor: Record<string, any>;
@@ -37,6 +39,8 @@ type WritingUIDeps = {
     flashTimer: number;
     logFrontend: (...args: any[]) => void;
     memoHasPending: (...args: any[]) => boolean;
+    // 调用点传入、本模块当前未读取（透传键）：漏声明会让调用方转 .ts 后报 TS2353
+    nextCmdSeq?: any;
     openSettings: (...args: any[]) => void;
     rt: Record<string, any>;
     save: (...args: any[]) => any;

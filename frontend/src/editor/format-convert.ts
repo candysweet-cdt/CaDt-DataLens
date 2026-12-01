@@ -30,6 +30,9 @@ type FormatConvertDeps = {
     baseNameOf: (path: string) => string;
     backend: import('../types/backend').Backend;
     openPath: (path: string) => Promise<void>;
+    // 调用点透传、本文件体不读取：读写文本一律走 deps.file.editor（见 deps.file.editor.getText），
+    // 不使用宿主级 editor；保留声明以容忍调用点的对象字面量。
+    editor?: any;
 };
 
 /** @param  deps */

@@ -18,7 +18,7 @@ interface ConnectionDeps {
     backend: Dict; flash(msg: unknown, isError?: boolean): void;
     syncWorkspaceRef(id: string, inWorkspace: boolean, name: string, kind?: string): unknown;
     listWorkspaceRefs(): Dict[]; workspaceFolder?(): string;
-    enhanceSelect?(el: HTMLElement): void;
+    enhanceSelect?(el: HTMLSelectElement): void;
     openConfirmDialog(msg: string, onOk: () => void, okLabel: string, title: string, tone: string): void;
 }
 

@@ -21,6 +21,8 @@ import {
 // 复制安装命令 + 一键写入 mcp.json 行 + doctor 只读诊断；不做自动安装依赖）
 import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, isDesktopToolDef} from '../ai/tools/ai-desktop-control.ts';
 import {onAppEvent} from '../core/app-events.ts';
+// 确认框契约（跨域真源）：implementation 是 writing-mode 的 openConfirmDialog（6 参）
+import type {ConfirmDialogFn} from '../types/dialogs';
 
 type ExternalToolsBackend = { [key: string]: (...args: any[]) => Promise<any> };
 type ExternalToolsPanel = {
@@ -36,7 +38,7 @@ type ExternalToolsDeps = {
     ensureAiPanel?: () => ExternalToolsPanel | null;
     openExternalUrl?: (url: string) => void;
     enhanceSetSelects?: () => void;
-    confirmAction?: (message: string, action: () => void, okLabel?: string, title?: string) => void;
+    confirmAction?: ConfirmDialogFn;
 };
 export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     const backend = (deps && deps.backend) || {};
@@ -47,8 +49,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     const ensureAiPanel = (deps && deps.ensureAiPanel) || getAiPanel;
     const openExternalUrl = (deps && deps.openExternalUrl) || (() => {});
     const enhanceSetSelects = (deps && deps.enhanceSetSelects) || null;
-    const confirmAction = (deps && deps.confirmAction) || ((message: string, action: () => void) => {
-        if (window.confirm(message)) action();
+    // 兜底实现也按 ConfirmDialogFn 标注：否则 `deps.confirmAction || 兜底` 的联合类型只剩兜底那 2 参签名，
+    // 下面带 okLabel / title 的调用就判「Expected 2 arguments, but got 4」。
+    const confirmAction: ConfirmDialogFn = (deps && deps.confirmAction) || ((message, action) => {
+        if (window.confirm(message || '')) action?.();
     });
 
     const els = {
