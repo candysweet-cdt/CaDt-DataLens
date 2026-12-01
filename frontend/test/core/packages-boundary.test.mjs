@@ -34,6 +34,8 @@ const PACKAGES = [
     {name: 'approval', files: ['ai/approval']},
     {name: 'session-lease', files: ['ai/session/ai-session-lease.ts']},
     {name: 'session-registry', files: ['ai/session/ai-session-registry.ts']},
+    // 2026-12：从 ai-session-list.ts 拆出的决策层（18 个纯函数 / 零 DOM / 零注入）
+    {name: 'session-list-model', files: ['ai/session/session-list-model.ts']},
     {name: 'browser-host', files: ['ai/tools/ai-browser-host.ts']},
     {name: 'external-tool-exec', files: ['ai/tools/ai-external-tool-exec.ts']},
     {name: 'memory-bundle', files: ['ai/tools/bundles/memory-bundle.ts']},
