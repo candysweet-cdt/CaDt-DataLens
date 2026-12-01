@@ -9,5 +9,4 @@ dbclient.Logf
 gitinfo.OnMutateWorktree
 notify.Logf
 notify.OnToastActivation
-orchestration.Logf
 screenshot.ParentForCall

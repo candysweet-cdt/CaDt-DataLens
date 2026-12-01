@@ -56,6 +56,12 @@ type Deps struct {
 	Logf               func(level, format string, args ...any)
 }
 
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
+	}
+}
+
 type ticket struct {
 	Token           string
 	OrchestrationID string
@@ -110,18 +116,19 @@ type Engine struct {
 // NewEngine 创建引擎。root 由宿主传入（<应用数据>/orchestrations 的父目录）；
 // 为空时不回落到任何全局目录——Store.Ensure 会直接报「目录未配置」，
 // 比悄悄写到一个猜出来的位置安全。
+func (e *Engine) logf(level, format string, args ...any) {
+	if e.deps.Logf != nil {
+		e.deps.Logf(level, format, args...)
+	}
+}
+
 func NewEngine(root string, deps Deps) *Engine {
 	if deps.RunVerify == nil {
 		deps.RunVerify = RunVerifySpec
 	}
-	if deps.Logf == nil {
-		deps.Logf = logf
-	} else {
-		// Store / recoverTickPanic 等包级路径走 Logf；只设置 deps 会让 panic 日志静默丢失。
-		Logf = deps.Logf
-	}
+	// 2026-12-01：不再镜像回包级 Logf——Store 持 deps，方法路径走 e.logf / s.logf。
 	return &Engine{
-		store: NewStore(root), deps: deps,
+		store: NewStore(root, deps), deps: deps,
 		items: make(map[string]*Orchestration), tickets: make(map[string]*ticket),
 		claims: make(map[string]*claim), verifyJobs: make(map[string]bool),
 		nextCheck: make(map[string]int64), doneNotified: make(map[string]bool),
@@ -158,7 +165,7 @@ func (e *Engine) Start() error {
 	e.auditorDone = make(chan struct{})
 	go e.auditorLoop(aCtx, e.auditorDone)
 	e.lastTickAt.Store(nowMs())
-	logf("info", "orchestration: supervisor 已启动（%d 个编排）", len(items))
+	e.logf("info", "orchestration: supervisor 已启动（%d 个编排）", len(items))
 	return nil
 }
 
@@ -180,21 +187,21 @@ func (e *Engine) Stop() {
 		select {
 		case <-e.supervisorDone:
 		case <-time.After(5 * time.Second):
-			logf("warn", "orchestration: supervisor 未在 5s 内退出")
+			e.logf("warn", "orchestration: supervisor 未在 5s 内退出")
 		}
 	}
 	if e.watchdogDone != nil {
 		select {
 		case <-e.watchdogDone:
 		case <-time.After(5 * time.Second):
-			logf("warn", "orchestration: watchdog 未在 5s 内退出")
+			e.logf("warn", "orchestration: watchdog 未在 5s 内退出")
 		}
 	}
 	if e.auditorDone != nil {
 		select {
 		case <-e.auditorDone:
 		case <-time.After(5 * time.Second):
-			logf("warn", "orchestration: auditor 未在 5s 内退出")
+			e.logf("warn", "orchestration: auditor 未在 5s 内退出")
 		}
 	}
 	e.mu.Lock()
@@ -253,7 +260,7 @@ func (e *Engine) recoverOnLoadLocked(o *Orchestration) {
 	if changed {
 		o.UpdatedAt = nowMs()
 		if err := e.store.Save(o); err != nil {
-			logf("warn", "orchestration: 冷启动恢复保存 %s 失败：%v", o.ID, err)
+			e.logf("warn", "orchestration: 冷启动恢复保存 %s 失败：%v", o.ID, err)
 		}
 		e.store.AppendLog(o.ID, LogEntry{Kind: "recover", Why: "应用重启：旧回合按 stalled 处理，verifying 结果作废复跑"})
 	}
@@ -316,7 +323,7 @@ func (e *Engine) restartSupervisor(reason string) {
 	select {
 	case <-oldDone:
 	case <-time.After(30 * time.Second):
-		logf("error", "orchestration: supervisor 卡死且未退出（%s）；不再启动第二个调度器，请重启应用", reason)
+		e.logf("error", "orchestration: supervisor 卡死且未退出（%s）；不再启动第二个调度器，请重启应用", reason)
 		e.notify("编排调度器需要重启", "调度器内部卡死且旧实例未退出。请重启 CaDt-DataLens；已完成的改动不受影响。", "")
 		return
 	}
@@ -328,7 +335,7 @@ func (e *Engine) restartSupervisor(reason string) {
 	e.supervisorDone = make(chan struct{})
 	e.lastTickAt.Store(nowMs())
 	go e.supervisorLoop(ctx, e.supervisorDone)
-	logf("warn", "orchestration: supervisor 已重启：%s", reason)
+	e.logf("warn", "orchestration: supervisor 已重启：%s", reason)
 	e.emit(auditEventName, map[string]any{"kind": "supervisor_restart", "reason": reason})
 }
 
@@ -349,7 +356,7 @@ func (e *Engine) auditorLoop(ctx context.Context, done chan struct{}) {
 func (e *Engine) auditOnceSafe() {
 	defer func() {
 		if r := recover(); r != nil {
-			logf("error", "orchestration: auditor panic：%v", r)
+			e.logf("error", "orchestration: auditor panic：%v", r)
 		}
 	}()
 	e.auditOnce()
@@ -430,7 +437,7 @@ func (e *Engine) waitTicks() { e.tickWG.Wait() }
 func (e *Engine) recoverTickPanic() {
 	if r := recover(); r != nil {
 		reason := fmt.Sprintf("supervisor 巡检 panic：%v", r)
-		logf("error", "orchestration: %s\n%s", reason, debug.Stack())
+		e.logf("error", "orchestration: %s\n%s", reason, debug.Stack())
 		e.failClosedAll(reason)
 	}
 }
@@ -480,7 +487,7 @@ func (e *Engine) tickAllInner() {
 				freezeDeadlinesLocked(o)
 				o.UpdatedAt = now
 				if err := e.store.Save(o); err != nil {
-					logf("warn", "orchestration: 保存暂停状态失败：%v", err)
+					e.logf("warn", "orchestration: 保存暂停状态失败：%v", err)
 				}
 				emits = append(emits, e.changedEventOf(o))
 			}
@@ -491,7 +498,7 @@ func (e *Engine) tickAllInner() {
 			resumeDeadlinesLocked(o)
 			o.UpdatedAt = now
 			if err := e.store.Save(o); err != nil {
-				logf("warn", "orchestration: 保存恢复状态失败：%v", err)
+				e.logf("warn", "orchestration: 保存恢复状态失败：%v", err)
 			}
 			emits = append(emits, e.changedEventOf(o))
 		}
@@ -709,7 +716,7 @@ func (e *Engine) tickAllInner() {
 		if mutated || before != o.Status {
 			o.UpdatedAt = now
 			if err := e.store.Save(o); err != nil {
-				logf("warn", "orchestration: 保存 %s 失败：%v", o.ID, err)
+				e.logf("warn", "orchestration: 保存 %s 失败：%v", o.ID, err)
 			}
 			emits = append(emits, e.changedEventOf(o))
 		}
@@ -771,7 +778,7 @@ func (e *Engine) failClosedAll(reason string) {
 		freezeDeadlinesLocked(o)
 		o.UpdatedAt = nowMs()
 		if err := e.store.Save(o); err != nil {
-			logf("error", "orchestration: panic 后保存 fault 失败（%s）：%v", o.ID, err)
+			e.logf("error", "orchestration: panic 后保存 fault 失败（%s）：%v", o.ID, err)
 		}
 		e.store.AppendLog(o.ID, LogEntry{Kind: "fault", Why: reason})
 		emits = append(emits, e.changedEventOf(o))
@@ -895,7 +902,7 @@ func (e *Engine) makeVerifyJob(orchID, batchID string) func() {
 				applyDeferredStatusLocked(o)
 				o.UpdatedAt = nowMs()
 				if err := e.store.Save(o); err != nil {
-					logf("warn", "orchestration: 保存验收结果失败：%v", err)
+					e.logf("warn", "orchestration: 保存验收结果失败：%v", err)
 				}
 				emits = append(emits, e.changedEventOf(o))
 			}

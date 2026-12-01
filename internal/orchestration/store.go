@@ -15,22 +15,21 @@ import (
 	"datalens/internal/atomfile"
 )
 
-// Logf 宿主注入诊断日志；nil 静默。
-var Logf func(level, format string, args ...any)
-
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
-	}
-}
-
 // Store 编排持久化。进程内单写者由 Engine 的锁保证；多窗口共享同一 Engine。
+// 日志出口随 Deps 注入（2026-12-01 起不再有包级 Logf 可镜像）。
 type Store struct {
+	deps Deps
 	root string
 	mu   sync.Mutex
 }
 
-func NewStore(root string) *Store { return &Store{root: root} }
+func (s *Store) logf(level, format string, args ...any) {
+	if s.deps.Logf != nil {
+		s.deps.Logf(level, format, args...)
+	}
+}
+
+func NewStore(root string, deps Deps) *Store { return &Store{deps: deps, root: root} }
 
 func (s *Store) Ensure() error {
 	s.mu.Lock()
@@ -103,7 +102,7 @@ func (s *Store) LoadAll() ([]*Orchestration, error) {
 		id := strings.TrimSuffix(entry.Name(), ".json")
 		o, err := s.Load(id)
 		if err != nil {
-			logf("warn", "orchestration: 跳过损坏状态 %s：%v", entry.Name(), err)
+			s.logf("warn", "orchestration: 跳过损坏状态 %s：%v", entry.Name(), err)
 			continue
 		}
 		out = append(out, o)
@@ -123,7 +122,7 @@ func (s *Store) Delete(id string) error {
 	}
 	logPath, _ := s.path(id, ".log.jsonl")
 	if err := os.Remove(logPath); err != nil && !os.IsNotExist(err) {
-		logf("warn", "orchestration: 删除日志 %s 失败：%v", logPath, err)
+		s.logf("warn", "orchestration: 删除日志 %s 失败：%v", logPath, err)
 	}
 	return nil
 }
@@ -145,7 +144,7 @@ func (s *Store) AppendLog(id string, entry LogEntry) {
 	defer s.mu.Unlock()
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
-		logf("warn", "orchestration: 写日志失败：%v", err)
+		s.logf("warn", "orchestration: 写日志失败：%v", err)
 		return
 	}
 	defer f.Close()

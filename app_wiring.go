@@ -21,7 +21,6 @@ import (
 	"datalens/internal/dbclient"
 	"datalens/internal/gitinfo"
 	"datalens/internal/notify"
-	"datalens/internal/orchestration"
 )
 
 type wiringProbe struct {
@@ -41,9 +40,7 @@ var initProbes = []wiringProbe{
 
 // compositionProbes 是 NewApp 装配阶段接上的钩子（wireServiceHooks）：
 // 它们需要 App 实例才能接线，init 时还不存在 App。
-var compositionProbes = []wiringProbe{
-	{"orchestration.Logf", func() bool { return orchestration.Logf != nil }},
-}
+var compositionProbes = []wiringProbe{}
 
 // optionalProbes 是**故意允许为空**的钩子：为空时是可见的降级，不是静默失效，
 // 所以不进断言。每条都要写清「为空时发生什么」。
