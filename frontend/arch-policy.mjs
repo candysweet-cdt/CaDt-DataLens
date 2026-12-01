@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 131,
+        mutable: 125,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -127,7 +127,10 @@ export const SERVICE_TARGETS = [
             + '⑤ S0-2：单读者容器随唯一读者整体迁出——thinkScrollFollow（WeakMap）连'
             + 'aiThinkScrollState 搬进 ai/chat/ai-think-scroll.ts（fidelity 已登记）；'
             + 'lifecycleStartedSessions（Set）的「has + add」收成 markLifecycleStarted，'
-            + '落 ai/session/ai-lifecycle-started.ts（133 → 131）。',
+            + '落 ai/session/ai-lifecycle-started.ts（133 → 131）。'
+            + '⑥ S0-3：6 个「单调序号 / 世代令牌」收进 ai/core/ai-seq.ts'
+            + '（titleJobSeq / compactSeq / classifierSeq / aiShellRunSeq / noteSeq / ctxPopSeq），'
+            + '宿主只留调用；id 字符串形态由 ai-seq 测试钉住（131 → 125）。',
     },
     {
         file: 'main.ts',

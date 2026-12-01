@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {nextTitleJobId} from '../../src/ai/core/ai-seq.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
@@ -18,7 +19,14 @@ test('自动标题：请求 id 用独立前缀，不带会话 id（避开 AIStop
     // 旧写法 id = session.id + '#title-' + Date.now() 会被 AIStop(session.id) 匹配并取消
     assert.ok(!/session\.id \+ '#title-'/.test(panel),
         '标题请求 id 不许拼「会话id#」前缀——会被 AIStop 的前缀匹配误杀');
-    assert.match(panel, /const id = 'ai-title-' \+ \(\+\+titleJobSeq\)/);
+    // S0-3：发号器挪到 ai/core/ai-seq.ts，宿主只调 nextTitleJobId()。
+    // 断言对象从「闭包里的拼接表达式」改成「模块实际产出的字符串」——护的是 id 形态，不是文件位置。
+    assert.match(panel, /const id = nextTitleJobId\(\)/, '宿主必须走统一发号器');
+    const first = nextTitleJobId();
+    const second = nextTitleJobId();
+    assert.match(first, /^ai-title-\d+$/, 'id 形态必须是 ai-title-<序号>');
+    assert.equal(first.includes('#'), false, 'id 里不能有 #：那是 AIStop 的前缀分隔符');
+    assert.equal(Number(second.slice('ai-title-'.length)), Number(first.slice('ai-title-'.length)) + 1, '每次请求序号递增');
     // 后端 pair：AIStop 的前缀匹配规则是这条护栏的依据，改动时要一起确认
     const chatGo = readFileSync(join(SRC, '..', '..', 'internal', 'aichat', 'chat.go'), 'utf8');
     assert.match(chatGo, /strings\.HasPrefix\(id, sessionId\+"#"\)/,

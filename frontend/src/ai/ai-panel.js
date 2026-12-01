@@ -30,6 +30,7 @@ import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 import {mergeAIConfig} from './core/ai-config-merge.ts';
+import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
@@ -973,8 +974,7 @@ export function createAIPanel(options) {
     // 正文 0 字符、finish_reason=length，标题永远停在首条消息截断。标题本身仍由提示词限长。
     const AI_TITLE_MAX_TOKENS = 4096;
     const titleAttempts = new Map(); // sessionId -> 已发起的标题请求次数
-    let titleJobSeq = 0;
-    let compactSeq = 0;
+    // 标题 / 压缩流的发号器已随 id 铸造挪到 ai/core/ai-seq.ts（本文件不再持有计数器）。
     let mode = floatWindow ? 'dock' : normalizeFloatMode(settings.aiFloatMode);
     let floatCollapsed = false;
     let floatSizeBeforeCollapse = null;
@@ -1060,7 +1060,7 @@ export function createAIPanel(options) {
     let fontSaveTimer = 0;
     let lastApplied = {font: 0, thinking: null, usage: null, widgets: null};
     let slashState = {open: false, index: 0, items: []};
-    let noteSeq = 0;
+    // 提示条序号见 ai/core/ai-seq.ts 的 nextNoteSeq。
     const pendingApprovals = new Map();
     // 编排计划审批的富编辑器（toolCallId -> record）：卡片主体由 orchestration 域提供，
     // ai/ 只负责把 pendingApprovals 通道与 composer 接管区借给它，不反向 import 编排域。
@@ -3440,7 +3440,7 @@ export function createAIPanel(options) {
         titleAttempts.set(session.id, (titleAttempts.get(session.id) || 0) + 1);
         // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
         // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
-        const id = 'ai-title-' + (++titleJobSeq);
+        const id = nextTitleJobId();
         const job = {id, sessionId: session.id, buffer: '', titleBase: session.title};
         titleJobs.set(session.id, job);
         // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，
@@ -5966,7 +5966,7 @@ export function createAIPanel(options) {
 
     const statsPopEl = (...args) => usageMod.statsPopEl(...args);
 
-    let ctxPopSeq = 0;
+    // ctx 弹层的渲染世代在 ai/core/ai-seq.ts（nextCtxPopGeneration / isCurrentCtxPopGeneration）。
     // 同步绘制 ctx 弹层正文（纯计算，无异步）。抽出来让「打开瞬间画当前会话缓存版」
     // 与「异步精修后画精确版」共用同一段，避免两处逻辑漂移。
     function paintCtxPop(session, systemText) {
@@ -6037,7 +6037,7 @@ export function createAIPanel(options) {
     // 再一闪刷成当前会话」的根因。随后异步精修系统提示词，再画一帧精确值；两帧之间用
     // seq + 会话 id 双重校验，防止异步返回时弹层已关 / 已切到别的会话导致串台。
     async function renderCtxPopover(refreshSystem) {
-        const seq = ++ctxPopSeq;
+        const seq = nextCtxPopGeneration();
         const session = currentSession();
         if (!session || !el.ctxPop || el.ctxPop.classList.contains('hidden')) return;
         const sessionId = session.id;
@@ -6047,7 +6047,7 @@ export function createAIPanel(options) {
         try {
             const bundle = await assembleSystemContext(session, getAttachments());
             promptSvc.remember(sessionId, bundle);
-            if (seq !== ctxPopSeq || !hasHost(sessionId) || el.ctxPop.classList.contains('hidden')) return;
+            if (!isCurrentCtxPopGeneration(seq) || !hasHost(sessionId) || el.ctxPop.classList.contains('hidden')) return;
             const viewing = currentSession();
             if (!viewing || viewing.id !== sessionId) return;
             // 第二帧：异步精修后的精确值
@@ -7806,8 +7806,7 @@ async function requestApproval(session, toolMessage, info) {
     // 而不是像以前那样直接返回「分类器正忙」把决定权甩回人工。
     // 每个请求带发起会话：用户手动停止生成时，只撤销该会话的分类请求（排队中 / 在飞）。
     let classifierJob = null;
-    let classifierSeq = 0;
-    let aiShellRunSeq = 0; // run_command 的 runId 兜底序号（toolCallId 缺失时用）
+    // 分类器 / shell run 的发号器在 ai/core/ai-seq.ts（nextClassifierId / nextShellRunSeq）。
     const classifierQueue = [];
     const classifierCache = new Map();
     const classifierInflight = new Map(); // key -> job：同一命令重复请求合并成一次模型调用
@@ -7929,7 +7928,7 @@ async function requestApproval(session, toolMessage, info) {
         const inflight = classifierInflight.get(key);
         if (inflight) return new Promise((resolve) => { inflight.waiters.push(resolve); });
         const sessionId = (session && session.id) || '';
-        const id = (sessionId || 'session') + '#classifier-' + (++classifierSeq);
+        const id = nextClassifierId(sessionId);
         // 走 configForProfile：插件 provider 的虚拟账号同样要拿到每轮动态补丁
         // 判定用的展示基准 = 发起命令的那个会话的根（后台会话不会串到当前显示的会话）
         const classifyRoot = sessionScopeRoot(session) || '';
@@ -10825,7 +10824,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 ctx.toolMessage.status = 'running';
                 ctx.toolMessage.content = '执行中…';
                 // runId 注册到 Go 取消注册表：用户停止会话时按 id 杀进程树（AIStopShellRun）
-                ctx.toolMessage.runId = (ctx.session.id || 'session') + '#shell-' + (ctx.toolMessage.toolCallId || (++aiShellRunSeq));
+                ctx.toolMessage.runId = (ctx.session.id || 'session') + '#shell-' + (ctx.toolMessage.toolCallId || nextShellRunSeq());
                 refreshToolWrap(ctx.session, ctx.toolMessage);
                 let result;
                 try {
@@ -16479,7 +16478,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             notify('当前版本不支持压缩。', true);
             return false;
         }
-        const id = session.id + '#compact-' + Date.now() + '-' + (++compactSeq);
+        const id = nextCompactId(session);
         // Codex 风格压缩焦点指令：/compact 保住补丁库方案 —— 摘要器按指令决定取舍
         const instruction = aiTextOf(options && options.instruction).slice(0, 500);
         // 记下触发快照：压缩会砍掉几十上百条消息，事后必须能回答「凭什么压的」。
@@ -17033,7 +17032,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const note = document.createElement('div');
         note.className = 'ai-note' + (isError ? ' error' : '');
         note.textContent = text;
-        note.dataset.aiNote = String(++noteSeq);
+        note.dataset.aiNote = String(nextNoteSeq());
         // 流式状态条（看板娘条）钉在消息区最底：提示插到它之前，别让胶囊掉到看板娘下面
         const bar = el.messages.querySelector('.ai-streaming-bar');
         if (bar) el.messages.insertBefore(note, bar);
