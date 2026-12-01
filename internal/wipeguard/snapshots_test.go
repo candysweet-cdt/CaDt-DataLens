@@ -102,10 +102,11 @@ func TestSnapshotCasRoundtrip(t *testing.T) {
 	if r1.Mode != ModeCasSnapshots || r1.Files != 3 {
 		t.Fatalf("首轮快照异常：%+v", r1)
 	}
+	m1 := latestCasManifest(t, s, ws)
 	blobsAfterFirst := countBlobs(t, s)
 
 	// 只改 b.txt；a.txt / sub/c.txt 原样
-	time.Sleep(5 * time.Millisecond) // mtime 粒度
+	time.Sleep(5 * time.Millisecond) // 增量快速路径按 size+mtime 判断，确保 mtime 变化
 	write("b.txt", "B2")
 	r2, err := s.Snapshot(ws)
 	if err != nil {
@@ -114,8 +115,28 @@ func TestSnapshotCasRoundtrip(t *testing.T) {
 	if r2.Files != 3 {
 		t.Fatalf("二轮文件数不符：%+v", r2)
 	}
-	if got := countBlobs(t, s); got != blobsAfterFirst+1 {
-		t.Fatalf("增量应只新增 1 个 blob：%d → %d", blobsAfterFirst, got)
+	// 增量 CAS 的真正不变量：未变文件沿用旧 blob 指针，只有变更文件换新指针。
+	// blob 总数可能持平或 +1：pruneSnapshots 按 5 分钟桶只保最新，两轮同桶时
+	// 首轮 manifest 被删、它独占的旧 blob 随之 GC；跨桶时旧 manifest 还在，才会 +1。
+	m2 := latestCasManifest(t, s, ws)
+	oldBlobs := map[string]string{}
+	for _, e := range m1.Entries {
+		oldBlobs[e.Rel] = e.Blob
+	}
+	for _, e := range m2.Entries {
+		switch e.Rel {
+		case "a.txt", "sub/c.txt":
+			if e.Blob != oldBlobs[e.Rel] {
+				t.Errorf("%s 未变却换了 blob：%s → %s", e.Rel, oldBlobs[e.Rel], e.Blob)
+			}
+		case "b.txt":
+			if e.Blob == oldBlobs[e.Rel] {
+				t.Error("b.txt 已改却沿用旧 blob")
+			}
+		}
+	}
+	if got := countBlobs(t, s); got != blobsAfterFirst && got != blobsAfterFirst+1 {
+		t.Fatalf("增量 blob 数异常：%d → %d", blobsAfterFirst, got)
 	}
 
 	// 模拟破坏：清空工作区文件再还原
@@ -419,4 +440,22 @@ func TestEnforceKeepsSnapshotBlobs(t *testing.T) {
 	if string(data) != "A" {
 		t.Fatalf("还原内容不符：%q", data)
 	}
+}
+
+// latestCasManifest 读工作区最新的 CAS manifest（不存在即测试失败）。
+func latestCasManifest(t *testing.T, s *Service, ws string) *casManifest {
+	t.Helper()
+	root, err := s.ensureRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := s.snapshotDir(root, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := readLatestManifest(dir)
+	if m == nil {
+		t.Fatal("CAS manifest 丢失")
+	}
+	return m
 }
