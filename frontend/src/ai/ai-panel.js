@@ -228,6 +228,10 @@ import {createAIGroupBridge} from './group/ai-group-bridge.ts';
 import {normalizeAIConfig, normalizeProfile} from './config/ai-config-normalize.ts';
 import {normalizeAgents} from './agent/ai-agent-model.ts';
 import {mergeAgentRun, normalizeAgentRuns} from './agent/ai-agent-resume.ts';
+// 会话落盘 / 审批 / 清单的归一层（2026-12 P2 从本文件搬出，纯函数）
+import {
+    normalizeChange, normalizeChangesSummary, normalizeEnvAsk, normalizeGuard, normalizeTodos,
+} from './panel/pure-normalizers.ts';
 import {
     AI_CONFIG_KEY,
     AI_SESSIONS_KEY,
@@ -1650,78 +1654,6 @@ export function createAIPanel(options) {
             paused: !!raw.paused,
             remainingMs: Math.max(0, Number(raw.remainingMs) || 0),
         };
-    }
-
-    // 思考循环守卫记录：pending 只在流存活时有意义，页面重开后一律收敛为 ended，
-    // 避免历史消息上出现一个永远等不到回答的「待确认」。
-    function normalizeGuard(raw) {
-        if (!raw || typeof raw !== 'object') return null;
-        const states = ['warned', 'pending', 'continued', 'stopped', 'ended', 'cancelled'];
-        if (!states.includes(raw.state)) return null;
-        return {
-            state: raw.state === 'pending' ? 'ended' : raw.state,
-            key: aiTextOf(raw.key).slice(0, 160),
-            action: aiTextOf(raw.action).slice(0, 32),
-            source: aiTextOf(raw.source).slice(0, 32),
-            repeats: Math.max(0, Number(raw.repeats) || 0),
-            ratio: Math.max(0, Math.min(1, Number(raw.ratio) || 0)),
-            chars: Math.max(0, Number(raw.chars) || 0),
-            lines: Math.max(0, Number(raw.lines) || 0),
-            detectedAt: Number(raw.detectedAt) || 0,
-            answeredAt: Number(raw.answeredAt) || 0,
-        };
-    }
-
-    function normalizeEnvAsk(raw) {
-        if (!raw || typeof raw !== 'object') return null;
-        const name = aiTextOf(raw.name).trim().slice(0, 128);
-        if (!name) return null;
-        const state = ['pending', 'approved', 'cancelled', 'failed'].includes(raw.state) ? raw.state : 'cancelled';
-        return {
-            state,
-            name,
-            description: aiTextOf(raw.description).slice(0, 500),
-        };
-    }
-
-    function normalizeTodos(raw) {
-        if (!Array.isArray(raw)) return [];
-        const list = [];
-        for (const item of raw.slice(0, AI_TODO_LIMIT)) {
-            if (!item || typeof item !== 'object') continue;
-            const content = aiTextOf(item.content).replace(/\s+/g, ' ').trim().slice(0, 200);
-            if (!content) continue;
-            const status = ['pending', 'in_progress', 'completed'].includes(item.status) ? item.status : 'pending';
-            list.push({content, status});
-        }
-        return list;
-    }
-
-    function normalizeChange(raw) {
-        if (!raw || typeof raw !== 'object' || !raw.path) return null;
-        return {
-            path: aiTextOf(raw.path),
-            relPath: aiTextOf(raw.relPath) || aiTextOf(raw.path),
-            tool: raw.tool === 'edit_file' ? 'edit_file' : 'write_file',
-            added: Math.max(0, Number(raw.added) || 0),
-            removed: Math.max(0, Number(raw.removed) || 0),
-            time: Number(raw.time) || Date.now(),
-        };
-    }
-
-    // 每轮结束的「已编辑文件」汇总卡数据（Qoder 风格）
-    function normalizeChangesSummary(raw) {
-        const source = raw && typeof raw === 'object' ? raw : {};
-        const files = (Array.isArray(source.files) ? source.files : [])
-            .map((file) => ({
-                relPath: aiTextOf(file && file.relPath),
-                path: aiTextOf(file && file.path),
-                added: Math.max(0, Math.round(Number(file && file.added) || 0)),
-                removed: Math.max(0, Math.round(Number(file && file.removed) || 0)),
-            }))
-            .filter((file) => file.relPath)
-            .slice(0, 50);
-        return {files};
     }
 
     function normalizeMessage(raw) {

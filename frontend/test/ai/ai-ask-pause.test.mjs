@@ -52,7 +52,9 @@ test('不限时不显示倒计时文案：无 deadline 直接返回空，不再�
 });
 
 test('ask 数据：初始化与历史恢复都带 paused / remainingMs 字段', () => {
-    const normalize = fnBody(panel, 'function normalizeAsk', '// 思考循环守卫记录');
+    // 结束标记原为「思考循环守卫记录」注释，该注释随 normalizeGuard 搬到
+    // ai/panel/pure-normalizers.ts（2026-12 P2）。改用稳定的函数边界。
+    const normalize = fnBody(panel, 'function normalizeAsk', 'function normalizeMessage');
     assert.match(normalize, /paused: !!raw\.paused/, '历史恢复 paused');
     assert.match(normalize, /remainingMs: Math\.max\(0, Number\(raw\.remainingMs\)/, '历史恢复 remainingMs');
     const create = fnBody(panel, 'const ask = {', 'const toolMessage = ctx.toolMessage;');
