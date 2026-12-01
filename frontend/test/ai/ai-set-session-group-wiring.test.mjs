@@ -26,8 +26,8 @@ function sliceFunction(source, marker, nextMarker) {
 test('bridgeSetSessionGroup：目标解析优先级与归一', () => {
     const fn = sliceFunction(panel, 'bridgeSetSessionGroup: (id, group, callerSessionId) => {', '\n        // ---------- 生成条目桥');
     // 显式 id > 调用者自己的会话 > 面板当前会话（与 ai_rename_session 同口径）
-    assert.match(fn, /wanted\s*\n?\s*\? sessions\.find\(\(s\) => s\.id === wanted\)/);
-    assert.match(fn, /\(caller \? sessions\.find\(\(s\) => s\.id === caller\) : null\) \|\| currentSession\(\)/);
+    assert.match(fn, /wanted\s*\n?\s*\? sessionList\(\)\.find\(\(s\) => s\.id === wanted\)/);
+    assert.match(fn, /\(caller \? sessionList\(\)\.find\(\(s\) => s\.id === caller\) : null\) \|\| currentSession\(\)/);
     // 归一同新建：resolveSessionGroupName + 工作区既有分组
     assert.match(fn, /resolveSessionGroupName\(group, existingGroups\)/);
     assert.match(fn, /setSessionGroup\(target, next, 'ai'\)/);

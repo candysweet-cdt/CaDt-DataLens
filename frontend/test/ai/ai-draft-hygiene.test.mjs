@@ -58,7 +58,8 @@ test('switchSession：同 id 重复切换保持输入区现场（不保存也不
 });
 
 test('面板接线：dropComposerDraft 注入 composer 消费方', () => {
-    const composerCtx = sliceFunction(panel, 'let composerMod = createAIComposer({');
+    // composerMod 从 let 改 const（它是句柄不是状态，S4 顺手纠的）
+    const composerCtx = sliceFunction(panel, 'const composerMod = createAIComposer({');
     assert.match(composerCtx, /dropComposerDraft: \(sessionId\) => dropComposerDraft\(sessionId\)/);
     // 队列冲刷自 2026-11-27（方案 B）不再经过输入区，队列模块也就不再需要草稿作废依赖：
     // 少一个消费方是有意的，不是漏注入

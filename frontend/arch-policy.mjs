@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 113,
+        mutable: 83,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -144,7 +144,40 @@ export const SERVICE_TARGETS = [
             + '（注入槽与调用口退回审批域，ai-panel 只 import）；PLAN_MODE_DENIED_TOOLS → '
             + 'ai/tools/ai-plan-mode-guard.ts，把散在 executeToolInner 里的 mcp__ / plugin__ 前缀'
             + '规则与名单收成一个判定；memoryFallbackNotified 是只写不读的死态（代码注释亦自认'
-            + '「面板内已无消费者」），连两处 setter 与消费端一并删除（116 → 113）。',
+            + '「面板内已无消费者」），连两处 setter 与消费端一并删除（116 → 113）。'
+            + '⑩ S1：配置落盘路径（比较-交换 / sealed 留档 / 镜像去密钥 / 读-写世代 / 三条基线）'
+            + '整体迁进 ai/config/ai-config-writer.ts，11 个持久化元数据随之走；'
+            + 'config 值本身与 bootstrap/reload 的启动编排仍留宿主（读路径与会话接管交织，见 S1b）'
+            + '（113 → 102）。'
+            + '⑪ S2：会话列表本体会话列表本体与加载态迁进 ai/session/ai-session-list-state.ts'
+            + '（sessions / sessionsLoaded / sessionsReady / drafts / workspaceDrafts）。'
+            + 'registry 仍管「怎么改」（get/set 指向新模块），宿主 105 处读取改走 sessionList()；'
+            + '写口从 3 行 let 赋值收到 replaceSessionList（registry-guard 白名单同步）（102 → 97）。'
+            + '⑫ S3：会话「进行中登记 + 世代号」六件套（sessionReloading / startingTurns / '
+            + 'startingTurnSeq / compactPreparationSeq / compactPreparationAbort / switchSeq）'
+            + '进 ai/session/ai-session-inflight.ts；容器给活引用、标量只给发号与比对函数'
+            + '（97 → 91）。'
+            + '⑬ S5a：后台作业四张表（bgJobIndex / bgJobLive / bgJobCursors / bgUpdateListeners）'
+            + '归 createAISubagents 自持，宿主经 *Ref() 取活引用（91 → 87）。'
+            + '⑭ S4a：stickBottom 归 ai/chat/ai-scroll-runtime.ts（滚动意图本就属滚动域）、'
+            + 'inlineEdit 归 ai/chat/ai-inline-edit-state.ts（编辑会话；不塞进零状态的'
+            + 'ai-inline-edit 纯函数库）（87 → 85）。'
+            + '⑮ 顺手纠一处误分类：composerMod 是 createAIComposer 的句柄、从不重新赋值，'
+            + 'let 改 const（它不是状态，之前被计入 85）（85 → 84）。'
+            + '⑯ S4b：压缩任务（oneShot）的独占槽进 ai/session/ai-compact-run.ts。'
+            + '它和 streams 的关键区别是「全局单例」，原来只靠注释说明；搬进模块后单例写在'
+            + '一个槽上，谁想按会话复制都绕不过去（84 → 83）。'
+            + '⑰ S6 收口（137 → 83）：剩下这些**有意保留**，不是没做完——'
+            + '(a) config 值本身与 bootstrap/reload 读路径（bootstrap 读盘后要 adoptWorkspaceSession、'
+            + '按 viewedId 决定是否重绘，与会话接管交织；硬切会变成一层空壳转发）；'
+            + '(b) streams / stream（每会话流表，70 处引用，随流式状态机整体评估）；'
+            + '(c) mode（7 处局部同名遮蔽 const mode = externalModeOf(...)，全局替换会误伤那 7 段，'
+            + '而 float/fullscreen 布局无测试覆盖，不值得为 1 个状态冒这个险）；'
+            + '(d) 面板本地 UI 槽位（floatCollapsed / scrollLastTop / usagePopoverEl / '
+            + 'modelListPickerEl 等）：单宿主单写点、无跨模块消费者，按 R7 判据「只多一层间接、'
+            + '零收益」，搬出去就是刷指标；'
+            + '(e) 定时器句柄与一次性 promise（fontSaveTimer / listRefreshTimer / evictTimer / '
+            + 'configReady 等）：与各自 DOM/IO 循环同生共死，离开宿主没有意义。',
     },
     {
         file: 'main.ts',

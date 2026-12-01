@@ -24,17 +24,20 @@ import {createSessionRegistry} from '../../../src/ai/session/ai-session-registry
 const src = readFileSync(fileURLToPath(new URL('../../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
 const lines = src.split('\n');
 
-/** 允许直接写 sessions 的三行：声明、注册表内部 setter、对外注入通道。 */
+/** 允许改会话列表的三行：初始化、注册表内部 setter、对外注入通道。
+ *  S2 起数组本体迁到 ai/session/ai-session-list-state.ts，宿主只剩这三处写口。 */
 const ALLOWED_WRITES = [
-    'let sessions = loadAISessions();',
-    'set: (next) => { sessions = next; },',
-    'setSessions: (value) => { sessions = value; },',
+    'initSessionList(loadAISessions());',
+    'set: (next) => { replaceSessionList(next); },',
+    'setSessions: (value) => { replaceSessionList(value); },',
 ];
 
 /** 一行是否在写 sessions（赋值 / 原地变更），排除读与同名变量。 */
 function writesSessions(code) {
     const bare = code.replace(/\/\/.*$/, '');
     if (/(^|[^\w$])sessions\s*=(?!=)/.test(bare)) return true;
+    // S2：整体替换改为调 replaceSessionList，同样只允许白名单那几行
+    if (/(^|[^\w$])replaceSessionList\s*\(/.test(bare)) return true;
     if (/(^|[^\w$])sessions\.(push|pop|shift|unshift|splice|sort|reverse|fill)\(/.test(bare)) return true;
     if (/(^|[^\w$])sessions\[[^\]]+\]\s*=(?!=)/.test(bare)) return true;
     return false;

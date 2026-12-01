@@ -11,10 +11,22 @@
 // 状态边界（arch-policy R7）：模块不碰 DOM，只回答「要不要写」「现在算不算平滑期」；
 // 真正的样式写入与滚动由宿主做。
 
+/** 贴底意图：用户没有主动上滑时保持贴底（流式输出/重绘后自动回到底部）。 */
+let stickBottom = true;
 /** 上次写下的滚动条槽宽（px）。-1 = 还没写过。 */
 let lastScrollbarGutter = -1;
 /** 平滑滚动宽限期的截止时刻（performance.now() 口径）。0 = 不在平滑期。 */
 let smoothScrollUntil = 0;
+
+/** 当前是否应保持贴底。 */
+export function stickBottomOn(): boolean {
+    return stickBottom;
+}
+
+/** 设定贴底意图（原样保存：调用方可能传 true/false，也可能传表达式结果）。 */
+export function setStickBottom(value: any): void {
+    stickBottom = value;
+}
 
 /**
  * 槽宽变了才返回 true（调用方据此决定是否写 CSS 变量）。

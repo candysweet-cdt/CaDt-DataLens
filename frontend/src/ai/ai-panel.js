@@ -27,11 +27,12 @@ import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 import {mergeAIConfig} from './core/ai-config-merge.ts';
+import {createAIConfigWriter} from './config/ai-config-writer.ts';
 import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
-import {gutterIfChanged, noteSmoothScroll, smoothScrollActive} from './chat/ai-scroll-runtime.ts';
+import {gutterIfChanged, noteSmoothScroll, smoothScrollActive, stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
 import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
@@ -44,6 +45,9 @@ import {createAISessionHistory} from './session/ai-session-history.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
 import {pickEvictable} from './session/ai-session-hydration.ts';
+import {compactRun, setCompactRun, compactRunOf} from './session/ai-compact-run.ts';
+import {reloadingSessions, startingTurnSessions, nextStartingTurnSeq, nextCompactPreparationSeq, isCompactPreparationCurrent, compactPreparationAborts, nextSwitchSeq, isSwitchCurrent} from './session/ai-session-inflight.ts';
+import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
@@ -372,6 +376,7 @@ import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.ts';
 import {createStopOptions} from './chat/ai-stop-options.ts';
 import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.ts';
+import {inlineEditOf, setInlineEdit} from './chat/ai-inline-edit-state.ts';
 import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, groupAttachmentsForTurn, AI_QUOTE_KIND} from './chat/ai-quote.ts';
 import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.ts';
 import {parseFileRef, pickOpenFileMatch, applyFileRefChip} from './tools/ai-file-refs.ts';
@@ -710,8 +715,7 @@ export function createAIPanel(options) {
 
     // 头部 HUD 状态（声明在闭包顶部：renderSessionList 等早期调用点经 updateHeadHud 触达，避免 TDZ）
     // 子代理注册表（agentRegistry）已随 createAISubagents 迁走，见 ai/agent/ai-subagents.ts。
-    const bgJobIndex = new Map();     // jobId -> {session, message, command, cwd, startedAt}（运行期）
-    const bgUpdateListeners = new Set();
+    // 后台作业四张表在 ai/agent/ai-subagents.ts（S5a），宿主经 subagentsMod.*Ref() 取活引用。
     let chipsPopKind = '';
 
     const sessionListEl = document.getElementById('ai-session-list');
@@ -860,7 +864,7 @@ export function createAIPanel(options) {
         importBtn: document.getElementById('ai-opt-import'),
         modelExportBtn: document.getElementById('ai-model-export'),
         modelImportBtn: document.getElementById('ai-model-import'),
-        clearSessions: document.getElementById('ai-opt-clear-sessions'),
+        clearSessions: document.getElementById('ai-opt-clear-sessionList()'),
         approved: document.getElementById('ai-opt-approved'),
         approvedClear: document.getElementById('ai-opt-approved-clear'),
         permissionClassifier: document.getElementById('ai-opt-auto-classifier'),
@@ -920,14 +924,15 @@ export function createAIPanel(options) {
     });
 
     let config = loadAIConfig();
-    let sessions = loadAISessions();
+    // 会话列表本体与加载态在 ai/session/ai-session-list-state.ts（S2）。
+    initSessionList(loadAISessions());
 
     // 2026-12：会话列表的唯一写入口（方案 docs/unfinished-plans/ai-panel-session-registry.md）。
     // P1 只构造、不替换任何调用点——注册表要先把行为测试铺够，再逐批接管那 21 个写点。
     // get 传箭头函数而不是 sessions 本身：注册表要与宿主共享同一个 let，不能拍快照。
     const sessionRegistry = createSessionRegistry({
-        get: () => sessions,
-        set: (next) => { sessions = next; },
+        get: () => sessionList(),
+        set: (next) => { replaceSessionList(next); },
     });
 
     // 个性化展示名：GUI 与注入共用同一解析（自定义名 > en > zh/auto）。
@@ -946,14 +951,13 @@ export function createAIPanel(options) {
     // 渲染与 composer 相关的读取点直接用它；跨会话判断一律走 streams。
     const streams = new Map();
     let stream = null;
-    let oneShot = null;
+    // 压缩任务（oneShot）的独占槽在 ai/session/ai-compact-run.ts（S4b）。
     // 压缩的租约获取是异步的：oneShot 还没挂上时用这个标志挡住同一会话重复发起。
     // 按 sessionId 隔离，避免多工作区下 A 压缩准备时误阻塞 B 的后台通知。
     let compactStartingSessionId = '';
-    let compactPreparationSeq = 0;
-    const compactPreparationAbort = new Map(); // sessionId -> 释放已取租约并收尾准备态
+    // 压缩准备态的世代与取消收尾在 ai/session/ai-session-inflight.ts（S3）。
     // 资源 watch 正在整份重读的会话：重读期间禁止起新轮/压缩，避免覆盖刚 push 的消息。
-    const sessionReloading = new Set();
+    const sessionReloading = reloadingSessions(); // 容器由 inflight 模块创建（S3）
     // 会话「忙不忙」（生成中 / 压缩中）的唯一口径：原先 20+ 处逐字重复
     // `streamOf(id) || compactOf(id)`（有的写 streams.has）。判定本体在 ai-session-scope.js，
     // 这里只把三个闭包状态注入进去（建在状态声明之后，任何调用点都能安全引用）。
@@ -979,7 +983,7 @@ export function createAIPanel(options) {
     let mode = floatWindow ? 'dock' : normalizeFloatMode(settings.aiFloatMode);
     let floatCollapsed = false;
     let floatSizeBeforeCollapse = null;
-    let stickBottom = true;
+    // 贴底意图在 ai/chat/ai-scroll-runtime.ts（S4a）。
     // 消息区上一次滚动位置：滚动监听靠它区分「向上滚」（解除贴底）与「向下滚 / 内容增长」
     let scrollLastTop = 0;
     // 用户手势窗口：只有滚轮 / 触摸 / 滚动条拖拽 / 键盘翻页期间的变化才算「用户接管滚动」。
@@ -1080,9 +1084,7 @@ export function createAIPanel(options) {
     // Todolist 收起态（todoStates）已随 createAITodos 迁走，见 ai/chat/ai-todos.ts。
     // 后台命令作业的实时输出状态：jobId -> {session, message, lines, text, timer}
     // cmd-out 广播驱动追加；面板不可见时只更新 message.bgLog，切回后由重渲恢复。
-    const bgJobLive = new Map();
     // check_command 的增量读取游标：jobId -> 上次读到的逻辑字节偏移
-    const bgJobCursors = new Map();
     const AI_BG_LIVE_MAX_LINES = 200;
     const AI_BG_LIVE_MAX_CHARS = 8192;
     let dismissedPlanApproval = '';
@@ -1129,44 +1131,8 @@ export function createAIPanel(options) {
     }
 
 
-    let configFallback = false;
-    let configLoaded = false;
-    // 磁盘配置是密文但当前环境解不开（换了 Windows 用户 / 换了机器 / 文件损坏）。
-    // 加载失败时置位：此时内存里只有 localStorage 镜像（可能还是空的），任何写回都必须
-    // 先把旧文件改名留档，绝不能让新配置直接把它覆盖掉。
-    let configSealedBroken = false;
-    let lastConfigText = '';
-    // 磁盘上的**原始明文**（IPC 读到的 / 上一次成功写入的 / 冲突时后端回传的）。
-    // 比较-交换的 base 必须是它，而不是 lastConfigText——后者是 normalizeAIConfig 之后的
-    // 序列化结果（键序、默认值、插件账号过滤都不同），拿去当 base 会永远对不上。
-    let lastConfigDiskText = '';
-    // 上一次成功读/写后的配置对象快照（三方合并的 base）。saveAIConfig 只按 lastConfigText
-    // 做本进程内容去重，那对另一个窗口的写入完全不可见；写盘冲突时要靠它算出「本窗口
-    // 改了哪些键」，因此每次读盘成功、每次写盘成功都要刷新。
-    let lastConfigSnapshot = null;
-    let lastConfigLoadAt = 0;
-    let configWriteChain = Promise.resolve();
-    let configStoreErrorAt = 0;
-    // 配置热重读与本地保存可能并发。读取世代保证旧请求不覆盖新请求；写入世代保证
-    // AIConfigRead 在飞的期间一旦发生本地保存、冲突合并或写盘失败，迟到快照整份丢弃。
-    let configReadSeq = 0;
-    let configMutationSeq = 0;
-
-    function configUseDisk() {
-        if (configFallback) return false;
-        if (!backend.AIConfigRead || !backend.AIConfigWrite) return false;
-        // 未存过（null）或存储不可用时按磁盘模式（原 catch 分支同样返回 true）
-        return kvGet(AI_CONFIG_MODE_KEY) !== 'legacy';
-    }
-
-    function notifyConfigStoreError(error) {
-        const now = Date.now();
-        if (now - configStoreErrorAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return;
-        configStoreErrorAt = now;
-        try {
-            if (typeof flash === 'function') flash('AI 配置保存失败：' + ((error && error.message) || error), true);
-        } catch (e) {}
-    }
+    // 配置持久化的 11 个元数据（fallback / loaded / sealed / 三条基线 / 写链 / 世代）
+    // 全部随 cfgWriter 迁到 ai/config/ai-config-writer.ts；宿主只保留 config 值本身。
 
     function loadAIConfig() {
         const stored = kvGetJson(AI_CONFIG_KEY, {}) || {};
@@ -1194,127 +1160,27 @@ export function createAIPanel(options) {
         }
     }
 
-    // 写盘冲突收尾（后端回传磁盘最新明文时调用）：三方合并 + 内存就地更新 + 基线对齐磁盘。
-    // 返回 true 表示合并成功（调用方可以按磁盘最新值重试一次写入）。
-    function applyConfigConflict(diskText) {
-        let theirsRaw = null;
-        try {
-            theirsRaw = JSON.parse(diskText);
-        } catch (e) {
-            theirsRaw = null;
-        }
-        if (!theirsRaw || typeof theirsRaw !== 'object') {
-            // 磁盘内容不是合法配置（被手工编辑 / 截断）：不猜内容，只把基线对齐磁盘，
-            // 下一次保存按整份覆盖处理（与升级前的行为一致）。
-            lastConfigDiskText = diskText;
-            return false;
-        }
-        const theirs = normalizeAIConfig(theirsRaw, {isMock, mockEmpty});
-        const merged = mergeAIConfig(lastConfigSnapshot, config, theirs, {
-            ownWorkspaceKey: activeSessionKey(getWorkspaceContext()),
-        });
-        config = normalizeAIConfig(merged.config, {isMock, mockEmpty});
-        configMutationSeq += 1;
-        syncPluginAIAccounts();
-        // 内存配置变了：设置页 / 模型下拉 / 输入区状态一起刷新（与读盘成功后同一出口）。
-        applyLoadedAIConfig();
-        lastConfigSnapshot = cloneConfig(configForSave());
-        lastConfigDiskText = diskText;
-        if (merged.conflicts.length) {
-            notifyFailure('AI 配置已在另一窗口修改',
-                '已合并两边的改动（本窗口优先）：' + merged.conflicts.slice(0, 5).join('、'),
-                {key: 'config-merge', kind: 'info'});
-        }
-        return true;
-    }
-
-    // 写盘（带比较-交换）。base = 磁盘原始明文（lastConfigDiskText）：磁盘已变时先合并，
-    // 再用磁盘最新值作基线重试一次；仍冲突就只留在内存，等下一次动作再写（不无限重试，避免活锁）。
-    function writeConfigWithCas(text, forSaveSnapshot) {
-        const finish = (currentText, snapshot) => {
-            lastConfigText = currentText;
-            lastConfigDiskText = currentText;
-            lastConfigSnapshot = snapshot;
-        };
-        if (!backend.AIConfigWriteIfUnchanged) {
-            // 旧后端 / 未更新的 dev mock 没有比较-交换：退回整份覆盖（与升级前完全一致）。
-            return backend.AIConfigWrite(text).then(() => finish(text, forSaveSnapshot));
-        }
-        return backend.AIConfigWriteIfUnchanged(lastConfigDiskText, text).then((result) => {
-            if (result && result.written) {
-                finish(text, forSaveSnapshot);
-                return undefined;
-            }
-            const diskText = String((result && result.current) || '');
-            if (!applyConfigConflict(diskText)) return undefined;
-            const retrySnapshot = cloneConfig(configForSave());
-            let retryText = '';
-            try {
-                retryText = JSON.stringify(retrySnapshot);
-            } catch (e) {
-                return undefined;
-            }
-            return backend.AIConfigWriteIfUnchanged(diskText, retryText).then((again) => {
-                if (again && again.written) finish(retryText, retrySnapshot);
-            });
-        });
-    }
-
-    function saveAIConfig() {
-        // 磁盘配置还没加载完时先别写，避免用启动瞬间的 localStorage 旧值覆盖文件/镜像。
-        if (configUseDisk() && !configLoaded) return;
-        syncActiveMirror();
-        const forSave = configForSave();
-        let text = '';
-        try {
-            text = JSON.stringify(forSave);
-        } catch (e) {
-            return;
-        }
-        // localStorage 永远保留一份镜像：旧版本回退、WebView2 重置、降级路径都靠它。
-        // 但**不写密钥**：磁盘那份是 DPAPI 密文，镜像再存明文等于把加密绕过去
-        // （备份 / 云同步会连 LevelDB 一起带走）。回退路径缺密钥要重填，这个代价接受。
-        kvSet(AI_CONFIG_KEY, mirrorWithoutKeys(text)); // 写不进（配额满）只影响回退路径
-        if (!configUseDisk()) return;
-        // sealed 时同样按内容去重：基线在 bootstrap 的 sealed 分支里设好，配置没变就不写。
-        // 去掉这条的话，发第一条消息触发的 persistSessions 就会把镜像覆写上去。
-        if (!text || text === lastConfigText) return;
-        // 先使在飞的配置读取失效，再排队写盘。否则读取可能先拿到旧快照，却等本地写盘
-        // 完成后才返回，把用户刚切到的新会话覆盖回老会话（2026-11-27 实测竞态）。
-        configMutationSeq += 1;
-        if (configSealedBroken) {
-            // 旧文件是当前环境解不开的密文：先把原文件改名留档（ai-config.json.sealed-<时间>.bak），
-            // 再写新配置。只尝试一次——先清标记，失败再把标记恢复，等用户下一次动作。
-            // 旧后端没有留档接口时**宁可一直不写**：没有备份就直接覆盖，等于把「解不开的
-            // 原文件」毁掉，违反「绝不静默覆盖」的不变量。
-            if (!backend.AIConfigBackupSealed) {
-                notifyConfigStoreError(new Error('当前版本不支持密文配置留档，本次修改未写入磁盘；请升级应用后重试。'));
-                return;
-            }
-            configSealedBroken = false;
-            lastConfigText = text;
-            lastConfigSnapshot = cloneConfig(forSave);
-            configWriteChain = configWriteChain
-                .then(() => (backend.AIConfigBackupSealed ? backend.AIConfigBackupSealed() : ''))
-                .then(() => backend.AIConfigWrite(text))
-                .catch((e) => {
-                    configSealedBroken = true;
-                    configMutationSeq += 1;
-                    lastConfigText = '';
-                    notifyConfigStoreError(e);
-                });
-            return;
-        }
-        configWriteChain = configWriteChain
-            .then(() => writeConfigWithCas(text, cloneConfig(forSave)))
-            .catch((e) => {
-                // 写盘失败：清掉基线，下一次 saveAIConfig 会按当前内存内容重试。
-                // 同时使正在等待写盘的热重读失效，避免随后读到旧快照把本地改动回滚。
-                configMutationSeq += 1;
-                lastConfigText = '';
-                notifyConfigStoreError(e);
-            });
-    }
+    // 配置落盘路径（比较-交换 / sealed 留档 / 镜像去密钥 / 世代号）在
+    // ai/config/ai-config-writer.ts；这里只注入宿主能力，config 值本身与启动编排仍在本闭包。
+    const cfgWriter = createAIConfigWriter({
+        backend,
+        readModeKey: (key) => kvGet(key),
+        writeMirror: (text) => kvSet(AI_CONFIG_KEY, text),
+        redactMirror: mirrorWithoutKeys,
+        normalize: (raw) => normalizeAIConfig(raw, {isMock, mockEmpty}),
+        merge: mergeAIConfig,
+        clone: cloneConfig,
+        notifyFailure,
+        flash,
+        getConfig: () => config,
+        replaceConfig: (next) => { config = next; },
+        snapshotForSave: () => configForSave(),
+        syncPluginAccounts: () => syncPluginAIAccounts(),
+        onReplaced: () => applyLoadedAIConfig(),
+        workspaceKey: () => activeSessionKey(getWorkspaceContext()),
+        cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
+        legacyModeKey: AI_CONFIG_MODE_KEY,
+    });
 
     // 插件启用/禁用后原位增删虚拟账号，不动用户已保存的配置。
     function syncPluginAIAccounts() {
@@ -1353,7 +1219,7 @@ export function createAIPanel(options) {
     // 插件加载常晚于首次配置读取；注册表重建后按当前启用列表刷新虚拟账号。
     // 磁盘配置尚未就绪时不动，bootstrapAIConfig 走到 applyLoadedAIConfig 会合并一次。
     window.addEventListener('cadt-plugins-loaded', () => {
-        if (configUseDisk() && !configLoaded) return;
+        if (cfgWriter.useDisk() && !cfgWriter.isLoaded()) return;
         if (!syncPluginAIAccounts()) return;
         renderProfileSelect();
         updateComposerState();
@@ -1367,8 +1233,8 @@ export function createAIPanel(options) {
     });
 
     async function bootstrapAIConfig() {
-        if (!configUseDisk()) {
-            configLoaded = true;
+        if (!cfgWriter.useDisk()) {
+            cfgWriter.markLoaded();
             return config;
         }
         try {
@@ -1382,26 +1248,24 @@ export function createAIPanel(options) {
                 }
                 if (stored && typeof stored === 'object') {
                     config = normalizeAIConfig(stored, {isMock, mockEmpty});
-                    lastConfigText = JSON.stringify(config);
-                    // 磁盘原文基线（比较-交换的 base）：必须是读到的原文，不能是归一化后的序列化。
-                    lastConfigDiskText = text;
-                    // 三方合并的基线：读盘成功才算「本窗口已知的磁盘状态」。
-                    lastConfigSnapshot = cloneConfig(configForSave());
+                    // noteLoaded 同时对齐三条基线：归一化序列化（去重）、磁盘原文（比较-交换的 base）、
+                    // 合并快照（本窗口已知的磁盘状态）。base 必须是原文，不能是归一化后的序列化。
+                    cfgWriter.noteLoaded(config, text);
                 } else {
-                    configLoaded = true;
-                    notifyConfigStoreError(new Error('ai-config.json 内容损坏，已使用本地缓存'));
+                    cfgWriter.markLoaded();
+                    cfgWriter.notifyStoreError(new Error('ai-config.json 内容损坏，已使用本地缓存'));
                     // 基线对齐损坏原文：比较-交换只认「磁盘内容是否变过」，内容本身合法与否
                     // 由这里判定——不先把 base 对齐，修复写回会永远被判成冲突而写不进去。
-                    lastConfigDiskText = text;
-                    saveAIConfig();
+                    cfgWriter.noteDamagedBaseline(text);
+                    cfgWriter.save();
                 }
             } else {
                 // 首次升级：把 localStorage 的配置写成文件。
-                configLoaded = true;
-                saveAIConfig();
+                cfgWriter.markLoaded();
+                cfgWriter.save();
             }
-            configLoaded = true;
-            lastConfigLoadAt = Date.now();
+            cfgWriter.markLoaded();
+            cfgWriter.markLoadAt();
             applyLoadedAIConfig();
             // 配置与会话是两条独立的启动链：会话先读完时，面板已经按 localStorage 镜像里的
             // activeSessionId 画过一次；磁盘配置才是真值，不一致就把视图切回真正的当前会话
@@ -1409,10 +1273,10 @@ export function createAIPanel(options) {
             // activeSessionId 是全局的（多窗口共享）：读完盘后必须按本窗口工作区再对齐一次，
             // 否则「会话先就绪、配置后读完」这条链上 adoptWorkspaceSession 的结果会被这里覆盖。
             adoptWorkspaceSession();
-            if (sessionsLoaded && isOpen()) {
+            if (isSessionListLoaded() && isOpen()) {
                 const viewing = currentSession();
                 if (viewing && viewing.id !== lastRenderedSessionId) {
-                    stickBottom = true;
+                    setStickBottom(true);
                     renderMessages(true);
                     updateComposerState();
                 }
@@ -1422,20 +1286,18 @@ export function createAIPanel(options) {
             if (sealed) {
                 // 解不开的密文配置：内存退回镜像（可查看可导出），但写回前必须先留档
                 // （saveAIConfig 的 configSealedBroken 分支负责改名备份）。
-                configSealedBroken = true;
+                cfgWriter.setSealedBroken(true);
                 // 基线必须与 saveAIConfig 的 text 同一口径（含插件账号过滤），否则第一条
                 // 消息触发的自动保存就会「内容没变也备份覆写」——这正是 sealed 要防的事。
                 const forSaveBaseline = config.profiles.some((p) => p.pluginAI)
                     ? {...config, profiles: config.profiles.filter((p) => !p.pluginAI)}
                     : config;
-                lastConfigText = JSON.stringify(forSaveBaseline);
-                // sealed 时磁盘内容读不出来，合并基线只能是内存镜像（冲突时按本窗口优先）。
-                lastConfigSnapshot = cloneConfig(forSaveBaseline);
+                cfgWriter.noteSealedBaseline(JSON.stringify(forSaveBaseline), forSaveBaseline);
             } else {
-                configFallback = true;
-                notifyConfigStoreError(e);
+                cfgWriter.markFallback();
+                cfgWriter.notifyStoreError(e);
             }
-            configLoaded = true;
+            cfgWriter.markLoaded();
             try {
                 if (typeof flash === 'function') {
                     flash(sealed
@@ -1454,23 +1316,23 @@ export function createAIPanel(options) {
     }
 
     async function reloadAIConfigFromDisk() {
-        const myReadSeq = ++configReadSeq;
+        const myReadSeq = cfgWriter.beginRead();
         await whenConfigReady();
-        if (myReadSeq !== configReadSeq) return;
-        if (!configUseDisk()) return;
-        if (Date.now() - lastConfigLoadAt < 2000) return;
+        if (!cfgWriter.isReadCurrent(myReadSeq)) return;
+        if (!cfgWriter.useDisk()) return;
+        if (cfgWriter.isFresh(2000)) return;
         // 已有本地写盘时先等它排空，避免读到尚未落盘的新会话。等待期间又产生保存则
         // 整次重读放弃：下一次打开 / 聚焦会按最新内存再读，不能拿旧磁盘快照回滚。
-        const mutationBeforeDrain = configMutationSeq;
-        await configWriteChain;
-        if (myReadSeq !== configReadSeq || mutationBeforeDrain !== configMutationSeq) return;
-        const mutationAtRead = configMutationSeq;
+        const mutationBeforeDrain = cfgWriter.mutationVersion();
+        await cfgWriter.waitForWrites();
+        if (!cfgWriter.isReadCurrent(myReadSeq) || mutationBeforeDrain !== cfgWriter.mutationVersion()) return;
+        const mutationAtRead = cfgWriter.mutationVersion();
         try {
             const text = await backend.AIConfigRead();
             if (!text || !text.trim()) return;
             // 读取期间用户切了会话或改了设置：这次快照已经过期，绝不能整体替换 config。
             // 两个世代检查同时覆盖「旧读取后返回」与「并发读取乱序返回」。
-            if (myReadSeq !== configReadSeq || mutationAtRead !== configMutationSeq) return;
+            if (!cfgWriter.isReadCurrent(myReadSeq) || mutationAtRead !== cfgWriter.mutationVersion()) return;
             const stored = JSON.parse(text);
             // 热重读只换模型 / 设置，不换视图：config 整体替换会让 activeSessionId() 瞬间
             // 翻到磁盘值——那是「别的窗口最后一次写入」的指向（往往是正在运行的会话），
@@ -1479,19 +1341,16 @@ export function createAIPanel(options) {
             // 「只有本窗口有权写」保护对齐）；它已不存在才交给磁盘值走既有兜底。
             const viewedId = activeIdAfterConfigReload(
                 lastRenderedSessionId || activeSessionId(),
-                (id) => sessions.some((session) => session.id === id),
+                (id) => sessionList().some((session) => session.id === id),
             );
             config = normalizeAIConfig(stored, {isMock, mockEmpty});
             if (viewedId && activeSessionId() !== viewedId) {
                 rememberActiveSession(config, activeSessionKey(getWorkspaceContext()), viewedId);
             }
-            lastConfigText = JSON.stringify(config);
             // 磁盘原文基线 + 合并快照：本窗口下次写盘拿它们做比较-交换与三方合并。
-            lastConfigDiskText = text;
-            lastConfigSnapshot = cloneConfig(configForSave());
-            lastConfigLoadAt = Date.now();
+            cfgWriter.noteReloaded(config, text);
             // 读成功说明这份文件当前环境能解（用户可能手工换回了可用的配置）：解除留档待办。
-            configSealedBroken = false;
+            cfgWriter.setSealedBroken(false);
             applyLoadedAIConfig();
             // 热重读不换视图（见上方 viewedId 保留逻辑）：adopt 只在「当前会话与窗口工作区
             // 失配」这类结构性错位时兜底（如磁盘值指向的会话已被删），换过才重绘。
@@ -1500,7 +1359,7 @@ export function createAIPanel(options) {
             // 热重读失败不能静默吞掉 sealed：不置标记的话，下一次自动保存会绕过
             // 「先留档再写」直接覆盖那份解不开的密文（审查发现的漏网路径）。
             if (String((e && e.message) || e).indexOf('AI_CONFIG_SEALED') >= 0) {
-                configSealedBroken = true;
+                cfgWriter.setSealedBroken(true);
             }
         }
     }
@@ -2257,8 +2116,7 @@ export function createAIPanel(options) {
     // 磁盘读成功 / 读盘失败回退）显式置位。原实现让 legacy 模式初值就是 true，于是
     // init() 会在「占位会话」上写 activeSessionId、adoptWorkspaceSession 也会按占位表
     // 绑定工作区——模式翻转（另一窗口改了存储开关）时这会写进配置。
-    let sessionsLoaded = false;
-    let sessionsReady = null;
+    // 加载完成标记与首次加载 promise 在 ai/session/ai-session-list-state.ts（S2）。
     let pendingPersist = false;
     let lastDiskLoadAt = 0;
     // 上一次真正画进面板的会话 id：配置从磁盘读回后用它判断「视图是不是还留在旧会话上」。
@@ -2268,10 +2126,10 @@ export function createAIPanel(options) {
     // 这时按它渲染就会先闪一个错误的会话、几秒后再跳到真正上次打开的会话——
     // 所以这段时间只给加载态，等 bootstrapSessionStorage 结束时的 refreshSessionUI 一次性画真内容。
     function sessionsPending() {
-        // 三条 bootstrap 路径都会置 sessionsLoaded=true（legacy 直通 / 磁盘读成功 / 失败回退），
+        // 三条 bootstrap 路径都会置 isSessionListLoaded()=true（legacy 直通 / 磁盘读成功 / 失败回退），
         // 所以「未就绪」就等于「还没走到那一步」——不再看存储模式：模式在运行中被另一窗口
         // 翻转时，旧写法会瞬间变成「已就绪」并用占位会话写配置。
-        return !sessionsLoaded;
+        return !isSessionListLoaded();
     }
 
     // 本窗口的当前会话 id：按**窗口绑定**工作区各记一条（config.activeSessionByWorkspace），
@@ -2287,7 +2145,7 @@ export function createAIPanel(options) {
             lastActiveId = keyed;
             return keyed;
         }
-        if (!sessionsLoaded) {
+        if (!isSessionListLoaded()) {
             // 启动恢复窗口：老配置只有全局值，按既有恢复语义回退，并把它当作粘滞初值。
             const fallback = activeSessionIdFor(config, ownKey);
             lastActiveId = fallback;
@@ -2353,7 +2211,7 @@ export function createAIPanel(options) {
             // 把这条会话记到本工作区名下：老配置只有一个全局 activeSessionId，
             // 谁先打开谁「收养」它，之后各工作区各记各的，不再互相改写。
             setActiveSessionId(current.id);
-            saveAIConfig();
+            cfgWriter.save();
             return false;
         }
         if (decision.action !== 'switch' && decision.action !== 'create') return false;
@@ -2362,7 +2220,7 @@ export function createAIPanel(options) {
         // 工作区对齐也会改指当前会话：作废在飞的切换意图（它按旧工作区算，已经无意义）
         invalidatePendingSwitch();
         setActiveSessionId(next.id);
-        saveAIConfig();
+        cfgWriter.save();
         return true;
     }
 
@@ -2400,8 +2258,8 @@ export function createAIPanel(options) {
     }
 
     function whenSessionsReady() {
-        if (!sessionsReady) sessionsReady = bootstrapSessionStorage();
-        return sessionsReady;
+        if (!sessionListReady()) armSessionListReady(bootstrapSessionStorage());
+        return sessionListReady();
     }
 
     // 「完全没动过的空会话」：无消息、无任务/变更/提醒/摘要，标题还是默认。
@@ -2424,7 +2282,7 @@ export function createAIPanel(options) {
     // 可能攒下多个「新会话 · 0 条消息」。按工作区分组，每组只留最新的一个空会话
     //（当前正在看的会话优先保留），其余静默剔除——空会话没有任何用户数据。
     function dedupeVirginSessions() {
-        const spare = sessions.filter(isVirginSession);
+        const spare = sessionList().filter(isVirginSession);
         if (spare.length < 2) return;
         const current = currentSession();
         const groups = new Map();
@@ -2447,8 +2305,8 @@ export function createAIPanel(options) {
         const dropped = spare.filter((session) => !survivors.has(session));
         if (!dropped.length) return;
         sessionRegistry.removeWhere((session) => dropped.includes(session));
-        if (activeSessionId() && !sessions.some((session) => session.id === activeSessionId())) {
-            setActiveSessionId(sessions[0] ? sessions[0].id : '');
+        if (activeSessionId() && !sessionList().some((session) => session.id === activeSessionId())) {
+            setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
         }
         persistSessions();
         renderSessionList();
@@ -2462,7 +2320,7 @@ export function createAIPanel(options) {
         // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组，手头这个
         // 空会话可能已被换成同 id 的新对象（另一窗口刚往它写过内容 / 本窗口刚发出消息）。
         // 按旧对象判「没动过」再去删磁盘，会把刚写下的历史删掉——不在内存表里的对象一律不碰。
-        if (!session || !sessions.includes(session)) return false;
+        if (!session || !sessionList().includes(session)) return false;
         if (!isVirginSession(session)) return false;
         // 只处理「正在看的那个会话被切走」：activeSessionId 还没改，对不上就不是离开
         if (session.id !== activeSessionId()) return false;
@@ -2489,12 +2347,12 @@ export function createAIPanel(options) {
 
     async function bootstrapSessionStorage() {
         if (storageMode() === 'legacy') {
-            sessionsLoaded = true;
-            // 初值改成 false 之后（见 sessionsLoaded 声明处），init() 画的是加载态：
+            markSessionListLoaded();
+            // 初值改成 false 之后（见 isSessionListLoaded() 声明处），init() 画的是加载态：
             // legacy 直通这条也要把真内容画出来，否则面板永远停在「正在读取会话…」。
             adoptWorkspaceSession();
             refreshSessionUI();
-            return sessions;
+            return sessionList();
         }
         try {
             // 列表只要 meta：meta.json 里有标题/时间/条数/未读/置顶/待办/摘要，一次 IPC 全拿到。
@@ -2529,10 +2387,10 @@ export function createAIPanel(options) {
                 // 磁盘为空就是真的空（包括用户删光）：不能把启动时用于占位的 legacy 会话再写回去。
                 sessionRegistry.replaceAll([makeSessionWithRoot()]);
             }
-            if (!sessions.some((session) => session.id === activeSessionId())) {
-                setActiveSessionId(sessions[0] ? sessions[0].id : '');
+            if (!sessionList().some((session) => session.id === activeSessionId())) {
+                setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
             }
-            sessionsLoaded = true;
+            markSessionListLoaded();
             lastDiskLoadAt = Date.now();
             if (pendingPersist) {
                 pendingPersist = false;
@@ -2551,7 +2409,7 @@ export function createAIPanel(options) {
             }
         } catch (e) {
             storageFallback = true;
-            sessionsLoaded = true;
+            markSessionListLoaded();
             notifySessionStoreError(e);
             try {
                 if (typeof flash === 'function') flash('会话磁盘存储不可用，已回退到本地缓存', true);
@@ -2561,7 +2419,7 @@ export function createAIPanel(options) {
             // 启动时渲染被「读盘中」的加载态挡掉了：失败回退也要把面板画出来，不能一直停在加载态
             refreshSessionUI();
         }
-        return sessions;
+        return sessionList();
     }
 
     // 启动补正文的范围：当前会话 + 最近若干条（正好覆盖列表首页，再多也没有意义）。
@@ -2570,9 +2428,9 @@ export function createAIPanel(options) {
 
     function startupHydrateTargets() {
         const out = [];
-        const active = sessions.find((session) => session.id === activeSessionId());
+        const active = sessionList().find((session) => session.id === activeSessionId());
         if (active && active._stub) out.push(active);
-        const recent = sessions.slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
+        const recent = sessionList().slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
         for (const session of recent) {
             if (out.length >= AI_STARTUP_HYDRATE) break;
             if (session._stub && !out.includes(session)) out.push(session);
@@ -2591,7 +2449,7 @@ export function createAIPanel(options) {
         }
         renderSessionList();
         if (isOpen()) {
-            stickBottom = true;
+            setStickBottom(true);
             renderMessages(true);
             updateComposerState();
             refreshSystemPromptEstimate(true);
@@ -2608,7 +2466,7 @@ export function createAIPanel(options) {
         for (const session of targets) {
             // 对象身份守卫：dedupeVirginSessions 可能刚把它从内存表剔除（空会话去重只剔内存、
             // 不删磁盘）。对已淘汰对象整份重写会让它下次读盘又复活。
-            if (session && session._needsRewrite && sessions.includes(session)) sessionStore.persistSession(session);
+            if (session && session._needsRewrite && sessionList().includes(session)) sessionStore.persistSession(session);
         }
         const failed = targets.filter((session) => session._loadError);
         if (failed.length) {
@@ -2641,7 +2499,7 @@ export function createAIPanel(options) {
                 // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组，
                 // 手头这个对象可能已被淘汰。它代表的是**更早**的磁盘快照，_needsRewrite
                 // 补写会把别人其后写入的内容回滚——对象不在内存表时只补内存、绝不写盘。
-                if (ok && session._needsRewrite && sessions.includes(session)) {
+                if (ok && session._needsRewrite && sessionList().includes(session)) {
                     sessionStore.persistSession(session);
                 }
                 return ok;
@@ -2707,7 +2565,7 @@ export function createAIPanel(options) {
         for (const id of streams.keys()) add(id);
         for (const id of startingTurns) add(id);
         if (compactStartingSessionId) add(compactStartingSessionId);
-        for (const id of compactPreparationAbort.keys()) add(id);
+        for (const id of compactPreparationAborts().keys()) add(id);
         for (const id of sessionReloading) add(id);
         // 支线对话标签页正在显示的会话（面板外的另一份视图，正文被抽空会白屏）
         for (const id of sideChatHosts.keys()) add(id);
@@ -2716,9 +2574,9 @@ export function createAIPanel(options) {
         for (const entry of pendingAsks.values()) add(entry && entry.session && entry.session.id);
         for (const entry of pendingEnvCreations.values()) add(entry && entry.session && entry.session.id);
         // 后台终端作业归属会话（输出还要追加回它的工具消息）
-        for (const entry of bgJobIndex.values()) add(entry && entry.session && entry.session.id);
+        for (const entry of subagentsMod.bgJobIndexRef().values()) add(entry && entry.session && entry.session.id);
         // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (!session || session._stub) continue;
             try {
                 if (subagentsMod.runningBackgroundCountOf(session.id) > 0) add(session.id);
@@ -2734,7 +2592,7 @@ export function createAIPanel(options) {
         // legacy 模式的「列表」就是 localStorage 全量快照，没有懒加载这一层，不参与淘汰。
         if (!sessionUseDisk()) return;
         const victims = pickEvictable({
-            sessions,
+            sessions: sessionList(),
             max: AI_HYDRATED_MAX,
             protectedIds: evictProtectedIds(),
             accessOf: (id) => Number(hydratedAccess.get(String(id))) || 0,
@@ -2814,24 +2672,24 @@ export function createAIPanel(options) {
         let payload;
         try {
             // 下划线开头的字段是内存态的临时字段，不进整包快照（replacer 不能丢，kvSetJson 不支持）
-            payload = JSON.stringify(sessions, (key, value) => (
+            payload = JSON.stringify(sessionList(), (key, value) => (
                 key && key.startsWith('_') ? undefined : value
             ));
         } catch (e) {
             notifyStorageFailed(); // 序列化失败：退化为只留内存态，并提示用户
-            saveAIConfig();
+            cfgWriter.save();
             return;
         }
         if (!kvSet(AI_SESSIONS_KEY, payload)) notifyStorageFailed(); // 配额满 / 隐私模式
-        saveAIConfig();
+        cfgWriter.save();
     }
 
     function sessionUseDisk() {
-        return sessionsLoaded && effectiveStorageMode() === 'disk';
+        return isSessionListLoaded() && effectiveStorageMode() === 'disk';
     }
 
     function persistSessions() {
-        if (!sessionsLoaded) {
+        if (!isSessionListLoaded()) {
             pendingPersist = true;
             return;
         }
@@ -2839,11 +2697,11 @@ export function createAIPanel(options) {
             persistLegacySessions();
             return;
         }
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (!session || !session.id) continue;
             sessionStore.persistSession(session).catch(notifySessionStoreError);
         }
-        saveAIConfig();
+        cfgWriter.save();
     }
 
     // 会话日志是追加式的：工具消息首次落盘后再就地改审批对象（自动放行 / 用户裁定 /
@@ -2923,7 +2781,7 @@ export function createAIPanel(options) {
     }
 
     function currentSession() {
-        return sessions.find((s) => s.id === activeSessionId()) || sessions[0] || null;
+        return sessionList().find((s) => s.id === activeSessionId()) || sessionList()[0] || null;
     }
 
     // ---------- 会话级流注册表 ----------
@@ -2941,7 +2799,7 @@ export function createAIPanel(options) {
     // 上下文压缩（oneShot）同一时间只允许一个，但 UI 与发送判定必须按会话：
     // 后台会话在压缩，不该让当前会话的输入框变成「停止 / 排队」。
     function compactOf(sessionId) {
-        return oneShot && sessionId && oneShot.sessionId === sessionId ? oneShot : null;
+        return compactRunOf(sessionId);
     }
 
     // 把镜像 stream 对齐到「当前查看会话」的流；所有依赖 stream 的 UI 读取点先调它。
@@ -3251,7 +3109,7 @@ export function createAIPanel(options) {
         config.activeModelId = ref.entry.id;
     }
 
-    // 激活账号的旧字段镜像 = 激活条目；saveAIConfig 每次保存前同步，
+    // 激活账号的旧字段镜像 = 激活条目；写盘前同步（cfgWriter.save），
     // 旧版本 exe 回滚后仍能读到与保存时一致的一份可用配置。
     function syncActiveMirror() {
         const profile = activeProfile();
@@ -3635,7 +3493,7 @@ export function createAIPanel(options) {
             // 不用 currentSession()：它末尾有 `|| sessions[0]` 兜底，active 还没恢复时会
             // 返回列表第一条会话（可能是别的工作区），照样跳一次。这里只认 active 精确命中的那条。
             const id = activeSessionId();
-            const sess = id ? sessions.find((s) => s.id === id) : null;
+            const sess = id ? sessionList().find((s) => s.id === id) : null;
             const own = sessionWorkspacePath(sess);
             if (own) return own;
             // 当前会话没有工作区（沙盒 / 临时 / 尚未就绪）→ 退回视图根，再不行交给调用方兜底
@@ -3668,7 +3526,7 @@ export function createAIPanel(options) {
         showContextMenu,
         workspaceMenu,
         getSessions: () => getVisibleSessions(),
-        setStickBottom: (value) => { stickBottom = value; },
+        setStickBottom: (value) => { setStickBottom(value); },
         onBadgeChange: (...args) => onSessionBadgeChange(...args), getScheduleMod: () => scheduleMod,
     });
     const renderProfileSelect = () => sessionListMod.renderProfileSelect();
@@ -3699,7 +3557,7 @@ export function createAIPanel(options) {
     const settingsMod = createAISettingsDialog({
         el, panel, opt, settings, saveSettings, flash, askConfirm, backend, readTextFile,
         modelCatalog,
-        isOpen, currentSession, persistSessions, saveAIConfig,
+        isOpen, currentSession, persistSessions, saveAIConfig: () => cfgWriter.save(),
         renderMessages, updateContextCount, updateSendState, updateComposerState, queueLogSave,
         renderModelChip, renderProfileSelect, renderSessionList, sessionActivity, sessionTitleById: (...args) => sessionTitleById(...args),
         newSession, open, switchSession, compactOf, streamOf, sendAppMessage,
@@ -3725,7 +3583,7 @@ export function createAIPanel(options) {
         // 队列所有权在 ai-message-queue.js：这里只给「清空」这一个动作（惰性转发，
         // 队列模块构造于本模块之后，取数组本体会在构造期触发 TDZ）
         clearMessageQueue: () => queueMod.clearAll(),
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         updateCtxBanner: (...args) => updateCtxBanner(...args),
         // 设置页切「任务清单默认展开」后，让既有会话的收起态立即跟随
         applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
@@ -3737,7 +3595,7 @@ export function createAIPanel(options) {
         getPluginCommandClassifiers,
         getPluginLoadErrors,
         refreshPlugins,
-        setSessions: (value) => { sessions = value; },
+        setSessions: (value) => { replaceSessionList(value); },
         getSkillsCache: () => skillsCacheSlot(skillsCacheKeyOf()),
         getPermissionAudit: () => permissionAudit,
         // 惰性转发：三别名构造于本模块之后（对话框 / 定时任务互引）
@@ -3829,7 +3687,7 @@ export function createAIPanel(options) {
         refreshToolWrap: (...args) => refreshToolWrap(...args),
         toolHalted: (...args) => toolHalted(...args),
         logPermission,
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         // 本会话派生的子代理隔离区（含终态记录）：export/discard by name 的归属判定
         getSubWorktrees: (...args) => subagentsMod.worktreeNamesForSession(...args),
         joinPath: (...args) => aiJoinPath(...args),
@@ -3868,7 +3726,7 @@ export function createAIPanel(options) {
         sessionTitleById: (...args) => sessionTitleById(...args),
         sessionActivity,
         currentSession,
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         open,
         newSession,
         persistSessions,
@@ -4007,7 +3865,7 @@ export function createAIPanel(options) {
     // countup 与 countdown 一样的感知闭环。
     async function wakeSessionByCountupStop(sessionId, info) {
         const label = String((info && info.label) || '正计时');
-        const session = sessions.find((s) => s.id === sessionId);
+        const session = sessionList().find((s) => s.id === sessionId);
         if (!session) return; // 会话已删除或不在本窗口：静默丢弃
         try {
             if (session.archivedAt) {
@@ -4050,7 +3908,7 @@ export function createAIPanel(options) {
         const sessionId = String((payload && payload.sessionId) || '');
         // 本文件里会话列表就是 sessions（getSessions 只是给域模块的 ctx 访问器，此处不可用；
         // 早期写成 getSessions() 会抛 ReferenceError，被 onFire 的 catch 吞掉 → 到点静默无反应）
-        const session = sessions.find((s) => s.id === sessionId);
+        const session = sessionList().find((s) => s.id === sessionId);
         if (!session) return; // 会话已删除或不在本窗口：静默丢弃
         try {
             if (session.archivedAt) {
@@ -4097,7 +3955,7 @@ export function createAIPanel(options) {
     // 生成任务完成/失败唤醒（异步 generate_image / generate_video）：对齐计时器到点的信箱投递。
     function wakeSessionByGenDone(job) {
         const sessionId = String((job && job.sessionId) || '');
-        const session = sessions.find((s) => s.id === sessionId);
+        const session = sessionList().find((s) => s.id === sessionId);
         if (!session) return; // 会话已删除或不在本窗口：静默丢弃
         try {
             if (session.archivedAt) {
@@ -4190,7 +4048,7 @@ export function createAIPanel(options) {
         text.textContent = '历史对话较多时会稍等一下';
         box.append(title, text);
         host.appendChild(box);
-        stickBottom = true;
+        setStickBottom(true);
         lastRenderedSessionId = '';
     }
 
@@ -4624,8 +4482,8 @@ export function createAIPanel(options) {
         // 异步的会话重读 / 资源变更（handleResourceChange，重试最多 ~6s）会在用户打字时
         // 触发重绘，导致「第一次编辑几秒后莫名退出，第二次又不会（没有新的写盘事件了）」。
         // 现在保存编辑数据，重绘后在新的消息节点上原样恢复，不丢未保存内容。
-        const editSnapshot = inlineEdit && !renderTarget ? snapshotInlineEdit(inlineEdit) : null;
-        if (inlineEdit) inlineEdit = null;
+        const editSnapshot = inlineEditOf() && !renderTarget ? snapshotInlineEdit(inlineEditOf()) : null;
+        if (inlineEditOf()) setInlineEdit(null);
         // 首次读盘未完成：此时 sessions 只是占位（老快照 / 一个空会话），任何来源的重绘
         // 都只会画出一个错误会话再被替换。统一压成加载态，读盘结束后 refreshSessionUI 画真内容。
         if (sessionsPending()) {
@@ -4670,7 +4528,7 @@ export function createAIPanel(options) {
         compactOf: (id) => compactOf(id),
         startSessionTurn: (session, text, options) => startSessionTurn(session, text, options),
         stopGeneration: (live) => stopGeneration(live),
-        bgJobIndex: () => bgJobIndex,
+        bgJobIndex: () => subagentsMod.bgJobIndexRef(),
         activeSubCount: () => activeSubCount(),
         timerMod: () => timerMod,
         ensureOpen: () => ensureOpen(),
@@ -4834,8 +4692,8 @@ export function createAIPanel(options) {
             host.scrollTop = keepScroll ? prevTop : host.scrollHeight;
             return;
         }
-        if (!keepScroll || stickBottom || sessionChanged) {
-            if (sessionChanged) stickBottom = true;
+        if (!keepScroll || stickBottomOn() || sessionChanged) {
+            if (sessionChanged) setStickBottom(true);
             scrollToBottom(false);
         } else {
             host.scrollTop = prevTop;
@@ -5661,7 +5519,7 @@ export function createAIPanel(options) {
         noteSmoothScroll(smooth ? performance.now() + 800 : 0);
         if (smooth && el.messages.scrollTo) el.messages.scrollTo({top, behavior: 'smooth'});
         else el.messages.scrollTop = top;
-        stickBottom = true;
+        setStickBottom(true);
         // 同步基准位置：scroll 事件是异步派发的，等它派发前若来了下一次判定（流式帧、
         // 补底），旧的基准会把这次程序贴底当成「scrollTop 变大」，反过来把用户紧跟着的
         // 一次上滚吞掉
@@ -5737,8 +5595,8 @@ export function createAIPanel(options) {
             // 才跟到底，流已结束（正在等审批）时就永远停在被顶上去的位置。
             // 严格贴底（gap ≈ 0）也算贴底并顺手把 stickBottom 修回来：旧版本被布局误判掉
             // 的贴底态不必等用户手动再滚一次才恢复
-            if (stickBottom || gap <= STRICT_BOTTOM_PX) {
-                stickBottom = true;
+            if (stickBottomOn() || gap <= STRICT_BOTTOM_PX) {
+                setStickBottom(true);
                 scrollToBottom(false);
             }
             // 展开任务清单 / 审批卡首帧这类一次性长高，量到的可能还是展开前的盒高
@@ -6086,7 +5944,7 @@ export function createAIPanel(options) {
     // 计划文件被「设置 → 存储与清理 → 计划文件」删掉后的收尾（ai/session/ai-plan-cleanup.js）：
     // 本窗口会话清 activePlan（主路径），全员写墓碑（跨窗口兜底，防 openPlan 补写复活）。
     const planCleanupMod = createAIPlanCleanup({
-        sessions: () => sessions,
+        sessions: () => sessionList(),
         persistSessions: () => persistSessions(),
         backend: () => backend,
         flash: (message, isError) => flash(message, isError),
@@ -6210,7 +6068,7 @@ export function createAIPanel(options) {
     // 避免「列表里没有、却从别处被切进去」的不一致。getHiddenKeys 是活引用，广播更新后
     // 下次调用即生效；未关联工作区会话（key 为空）恒保留。
     function getVisibleSessions() {
-        return visibleSessions(sessions, getHiddenKeys(), (session) => aiWorkspaceKey(sessionWorkspacePath(session)));
+        return visibleSessions(sessionList(), getHiddenKeys(), (session) => aiWorkspaceKey(sessionWorkspacePath(session)));
     }
 
     // 「视图根」：新建会话 / 复用空会话时用来决定「这条新会话属于谁」的根。
@@ -7391,10 +7249,10 @@ async function requestApproval(session, toolMessage, info) {
 
     function bgLiveAppend(session, message, stream, data) {
         if (!message || !message.bg) return;
-        let live = bgJobLive.get(message.bg.jobId);
+        let live = subagentsMod.bgJobLiveRef().get(message.bg.jobId);
         if (!live) {
             live = {session, message, lines: [], text: '', timer: 0};
-            bgJobLive.set(message.bg.jobId, live);
+            subagentsMod.bgJobLiveRef().set(message.bg.jobId, live);
         }
         live.session = session;
         live.message = message;
@@ -7414,8 +7272,8 @@ async function requestApproval(session, toolMessage, info) {
 
     function bgLiveFinish(jobId, code, opts) {
         const key = String(jobId || '');
-        const live = bgJobLive.get(key);
-        const entry = bgJobIndex.get(key);
+        const live = subagentsMod.bgJobLiveRef().get(key);
+        const entry = subagentsMod.bgJobIndexRef().get(key);
         // bgJobLive 只在首次收到 cmd-out 时由 bgLiveAppend 创建；完全没有输出的作业
         //（如 sleep 2; exit 0）从出生到结束都没有该条目，旧实现直接 return 导致卡片
         // 永远停在 running。这里退回 bgJobIndex（作业启动时已登记）取消息对象。
@@ -7472,13 +7330,13 @@ async function requestApproval(session, toolMessage, info) {
         if (!takeBgReconcileSlot(now)) return;
         const pending = [];
         let changed = false;
-        for (const [jobId, entry] of bgJobIndex) {
+        for (const [jobId, entry] of subagentsMod.bgJobIndexRef()) {
             if (bgJobStateOf(entry) === 'running') pending.push(jobId);
         }
         for (const jobId of pending) {
             let st = null;
             try {
-                st = await backend.AICommandStatus(jobId, bgJobCursors.get(jobId) || 0);
+                st = await backend.AICommandStatus(jobId, subagentsMod.bgJobCursorsRef().get(jobId) || 0);
             } catch (e) {
                 continue; // 查询失败保持原状，下次打开弹层再试
             }
@@ -7487,7 +7345,7 @@ async function requestApproval(session, toolMessage, info) {
                 syncBgCardState(jobId, st);
             } else if (st.state === 'notfound') {
                 // 应用重启后作业表已清空：收敛为已停止，避免永久转圈
-                const entry = bgJobIndex.get(jobId);
+                const entry = subagentsMod.bgJobIndexRef().get(jobId);
                 const bg = entry && entry.message && entry.message.bg;
                 if (bg && bg.state === 'running') {
                     bg.state = 'stopped';
@@ -8099,7 +7957,7 @@ async function requestApproval(session, toolMessage, info) {
                     entry.session.readRoots = addReadRoot(entry.session.readRoots, approval.rootDir);
                 } else if (remember === 'always') {
                     config.approvedReadRoots = addReadRoot(config.approvedReadRoots, approval.rootDir);
-                    saveAIConfig();
+                    cfgWriter.save();
                 } else if (remember === 'project') {
                     addProjectRule('read', 'allow', writeRuleSubject(approval.rootDir) + '/**').then((added) => {
                         if (added) flash('已加入项目权限规则：Read(' + writeRuleSubject(approval.rootDir) + '/**)');
@@ -8134,7 +7992,7 @@ async function requestApproval(session, toolMessage, info) {
             approval.permanent = !!approval.permanent || !!(extra && extra.permanent);
         } else if (approved && remember === 'always') {
             aiAddUnique(config.approvedPaths, approval.path);
-            saveAIConfig();
+            cfgWriter.save();
             renderApprovedSettings();
         } else if (approved && remember === 'session' && entry.session) {
             aiAddUnique(entry.session.approvedPaths, approval.path);
@@ -10911,9 +10769,9 @@ async function requestApproval(session, toolMessage, info) {
                 if (job.sandboxMode) ctx.toolMessage.sandbox = job.sandboxMode;
                 ctx.toolMessage.bg = {jobId: job.jobId, state: 'running', code: null};
                 ctx.toolMessage.bgLog = '';
-                bgJobCursors.set(job.jobId, 0);
+                subagentsMod.bgJobCursorsRef().set(job.jobId, 0);
                 // 头部「终端」chip 与内容区标签页的数据源（运行期）
-                bgJobIndex.set(job.jobId, {
+                subagentsMod.bgJobIndexRef().set(job.jobId, {
                     session: ctx.session, rootSessionId: rootSessionIdOf(ctx.session),
                     message: ctx.toolMessage, command, cwd, startedAt: Date.now(),
                 });
@@ -10939,14 +10797,14 @@ async function requestApproval(session, toolMessage, info) {
                 if (!backend.AICommandStatus) throw new Error('当前版本不支持查询后台命令');
                 // 归属校验同 stop_command：输出可能含敏感信息，别的任务树的作业不能按 id 读
                 // （bg-<序号> 的编号可猜，不拦就等于没有会话隔离）。
-                const bgOwner = bgJobIndex.get(jobId);
+                const bgOwner = subagentsMod.bgJobIndexRef().get(jobId);
                 if (bgOwner && ctx && ctx.session && bgOwner.rootSessionId !== rootSessionIdOf(ctx.session)) {
                     if (ctx.toolMessage) ctx.toolMessage.activityStatus = 'denied';
                     return '作业 ' + jobId + ' 不属于当前任务（它属于另一个会话），不可读取。';
                 }
-                const since = bgJobCursors.get(jobId) || 0;
+                const since = subagentsMod.bgJobCursorsRef().get(jobId) || 0;
                 const st = await backend.AICommandStatus(jobId, since);
-                bgJobCursors.set(jobId, Number(st.cursor) || since);
+                subagentsMod.bgJobCursorsRef().set(jobId, Number(st.cursor) || since);
                 syncBgCardState(jobId, st);
                 const stateText = st.state === 'running' ? '运行中' : (st.state === 'exited' ? '已退出' : '不存在');
                 const lines = [
@@ -10982,13 +10840,13 @@ async function requestApproval(session, toolMessage, info) {
                 if (!backend.AICommandStop) throw new Error('当前版本不支持停止后台命令');
                 // 归属校验：只能停「本任务树」起的作业。子代理跑命令后没人看着，
                 // 若允许按 jobId 乱停，一个会话能顺手掐掉另一个会话的后台作业。
-                const owner = bgJobIndex.get(jobId);
+                const owner = subagentsMod.bgJobIndexRef().get(jobId);
                 if (owner && ctx && ctx.session && owner.rootSessionId !== rootSessionIdOf(ctx.session)) {
                     if (ctx.toolMessage) ctx.toolMessage.activityStatus = 'denied';
                     return '作业 ' + jobId + ' 不属于当前任务（它属于另一个会话），未停止。只停自己起的作业。';
                 }
                 const st = await backend.AICommandStop(jobId);
-                bgJobCursors.set(jobId, Number(st.cursor) || 0);
+                subagentsMod.bgJobCursorsRef().set(jobId, Number(st.cursor) || 0);
                 syncBgCardState(jobId, st);
                 const lines = ['作业：' + jobId + (st.command ? '（' + st.command + '）' : '')];
                 if (st.state === 'notfound') {
@@ -11063,9 +10921,9 @@ async function requestApproval(session, toolMessage, info) {
     function syncCtxCompactButton() {
         if (!el.ctxPopCompact) return;
         const viewing = currentSession();
-        const busy = !!(viewing && streamOf(viewing.id)) || !!oneShot;
+        const busy = !!(viewing && streamOf(viewing.id)) || !!compactRun();
         el.ctxPopCompact.disabled = busy;
-        if (busy) el.ctxPopCompact.dataset.tip = oneShot
+        if (busy) el.ctxPopCompact.dataset.tip = compactRun()
             ? '已有压缩任务在进行中'
             : '请先停止当前生成，再压缩上下文';
         else delete el.ctxPopCompact.dataset.tip;
@@ -11219,7 +11077,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             updateAssistantElement(wrap, s.assistant, true, liveTools.length ? {liveTools, session} : {session});
             positionOverlays();
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
         }, 80);
     }
@@ -11246,7 +11104,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     function sessionById(id) {
-        return sessions.find((session) => session.id === id) || null;
+        return sessionList().find((session) => session.id === id) || null;
     }
 
     // 工具循环增量挂卡：新工具消息只 append 自己的卡，不全量重建消息区——
@@ -11271,7 +11129,7 @@ async function requestApproval(session, toolMessage, info) {
         if (forPanel) {
             notifyStructure();
             scheduleOutlineSync();
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
         } else {
             stickHostScroll(host);
@@ -11310,14 +11168,14 @@ async function requestApproval(session, toolMessage, info) {
         }
         // 卡片原位更新后高度可能变化（如 diff 展开）：跟随底部，避免把文档末尾的流式状态条顶出视口
         if (forPanel) {
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
             // 折叠动画期间卡片布局高度持续变小：贴底态逐帧跟，否则动画结束停在离底部一截的位置。
             // 用户上滚会解除 stickBottom，跟随自然停止，不夺滚动权。
             if (foldAnim) {
                 const follow = () => {
                     if (foldAnim.playState === 'finished') return;
-                    if (stickBottom) scrollToBottom(false);
+                    if (stickBottomOn()) scrollToBottom(false);
                     requestAnimationFrame(follow);
                 };
                 requestAnimationFrame(follow);
@@ -11345,13 +11203,12 @@ async function requestApproval(session, toolMessage, info) {
     // 注册，applyLoadedSessions 的 anyStreaming 守卫看不见它——若此时磁盘重读整体替换
     // sessions 数组，起轮流程会继续往被淘汰的对象上写用户消息与 assistant 占位（界面看不
     // 见、persistSessions 也遍历不到）。登记后由 applyLoadedSessions 保留内存版本。
-    const startingTurns = new Set();
-    const startingTurnTokens = new Map();
-    let startingTurnSeq = 0;
+    const startingTurns = startingTurnSessions();
+    const startingTurnTokens = new Map(); // 令牌表仍随起轮流程（见 S3 说明）
 
     function beginStartingTurn(sessionId) {
         if (startingTurns.has(sessionId)) return 0;
-        const token = ++startingTurnSeq;
+        const token = nextStartingTurnSeq();
         startingTurns.add(sessionId);
         startingTurnTokens.set(sessionId, token);
         return token;
@@ -11761,7 +11618,7 @@ async function requestApproval(session, toolMessage, info) {
                 // 底下靠滚动按钮提示有新内容。
                 renderMessages(true);
             } else {
-                stickBottom = true;
+                setStickBottom(true);
                 renderMessages();
             }
             setStreamingUI();
@@ -12464,7 +12321,7 @@ async function requestApproval(session, toolMessage, info) {
                 overflowRecoveryCount.delete(session.id);
             }
             setTimeout(() => {
-                if (!anyStreaming() && !oneShot && !compactStartingSessionId && !currentQueueItems().length) {
+                if (!anyStreaming() && !compactRun() && !compactStartingSessionId && !currentQueueItems().length) {
                     // AI 登记的压缩优先于自动压缩：同一时刻只跑一个压缩任务（oneShot 是全局单例）
                     if (!insightMod.runPendingCompact(session)) maybeAutoCompact(session);
                 }
@@ -12859,7 +12716,7 @@ async function requestApproval(session, toolMessage, info) {
             config.profiles.some((p) => Array.isArray(p.models) && p.models.includes(entry));
         const saved = !editorOpen && !!linked && applyOutputWindowLimit(entry, payload && payload.value);
         if (saved) {
-            saveAIConfig();
+            cfgWriter.save();
             refreshSettingsPane();
             refreshChatSettings();
         }
@@ -13062,18 +12919,18 @@ async function requestApproval(session, toolMessage, info) {
             }
             return;
         }
-        if (oneShot && payload && payload.id === oneShot.id) {
+        if (compactRun() && payload && payload.id === compactRun().id) {
             if (name === 'ai-chunk' && payload.delta) {
-                oneShot.buffer += payload.delta;
+                compactRun().buffer += payload.delta;
                 const viewing = currentSession();
-                if (el.hint && viewing && viewing.id === oneShot.sessionId) {
-                    el.hint.textContent = '正在压缩上下文… 已生成 ' + oneShot.buffer.length + ' 字符';
+                if (el.hint && viewing && viewing.id === compactRun().sessionId) {
+                    el.hint.textContent = '正在压缩上下文… 已生成 ' + compactRun().buffer.length + ' 字符';
                 }
             } else if (name === 'ai-done') {
                 finishCompact(payload);
             } else if (name === 'ai-error') {
                 const message = String(payload.message || '请求失败');
-                const failed = oneShot;
+                const failed = compactRun();
                 const compactedId = failed.sessionId;
                 const viewed = !!(currentSession() && currentSession().id === compactedId);
                 // 事件路径也必须统一释放租约并恢复信箱，否则其他窗口永久 session-busy。
@@ -13950,7 +13807,7 @@ async function requestApproval(session, toolMessage, info) {
         config.activeProfileId = id;
         config.activeModelId = entry ? entry.id : '';
         pinSessionModel(session, profile, entry);
-        saveAIConfig();
+        cfgWriter.save();
         if (session) persistSessions();
         renderProfileSelect();
         refreshSettingsPane();
@@ -13976,7 +13833,7 @@ async function requestApproval(session, toolMessage, info) {
         config.activeModelId = entry.id;
         profile.lastModelId = entry.id;
         pinSessionModel(session, profile, entry);
-        saveAIConfig();
+        cfgWriter.save();
         if (session) persistSessions();
         renderProfileSelect();
         refreshSettingsPane();
@@ -14003,7 +13860,7 @@ async function requestApproval(session, toolMessage, info) {
             entry.thinkingBudget = level === 'low' ? 1024 : (level === 'high' ? 16000 : 8000);
             clampThinkingBudget(profile, entry, 'thinking');
         }
-        saveAIConfig();
+        cfgWriter.save();
         refreshSettingsPane();
         renderModelChip();
     }
@@ -14141,7 +13998,7 @@ async function requestApproval(session, toolMessage, info) {
                 profile.models.push(entry);
             }
             closeModelListPicker();
-            saveAIConfig();
+            cfgWriter.save();
             refreshSettingsPane();
             renderModelList();
             if (picked.length) setSettingsStatus('已添加 ' + picked.length + ' 个模型条目', 'ok');
@@ -14602,7 +14459,7 @@ async function requestApproval(session, toolMessage, info) {
                 persistSessions();
                 queueLogSave(target);
                 if (currentSession() === target) {
-                    stickBottom = true;
+                    setStickBottom(true);
                     renderMessages(true);
                     updateContextCount();
                     updateComposerState();
@@ -14706,7 +14563,7 @@ async function requestApproval(session, toolMessage, info) {
     // ---------- 用户消息原地编辑（正文 + 图片/视频/文件/引用附件就地增删） ----------
     // 保存语义与 editLast 完全一致：截断这条及其之后、以新内容重新起轮；差别只在编辑发生在
     // 气泡里，不碰底部输入区。纯数据层在 ai-inline-edit.js。
-    let inlineEdit = null; // {sessionId, index, wrap, items, text, attachEl, noteEl, saveBtn, busy, legacyPacked}
+    // 原地编辑会话在 ai/chat/ai-inline-edit-state.ts（S4a）。
 
     // 可编辑：用户亲手键入的一轮。注入类消息（系统注记 / 信箱通知 / 插话 / 应用消息 / 静默块）
     // 截断重发会把它们承载的语义一起砍掉，按黑名单排除。
@@ -14753,9 +14610,9 @@ async function requestApproval(session, toolMessage, info) {
 
     // 退出编辑态并整面重画（编辑是低频操作，keepScroll 让滚动位置不跳）。
     function endInlineEdit() {
-        if (!inlineEdit) return;
-        const state = inlineEdit;
-        inlineEdit = null;
+        if (!inlineEditOf()) return;
+        const state = inlineEditOf();
+        setInlineEdit(null);
         state.wrap.classList.remove('editing');
         renderMessages(true);
     }
@@ -14828,7 +14685,7 @@ async function requestApproval(session, toolMessage, info) {
             const currentImages = state.items.filter((item) => item.kind === 'image');
             void (async () => {
                 const added = await attachmentsFromDataTransfer(data, {currentImages});
-                if (inlineEdit !== state) return;
+                if (inlineEditOf() !== state) return;
                 if (!added.length) return;
                 for (const item of added) state.items.push(item);
                 renderInlineAttachments(state);
@@ -14895,9 +14752,9 @@ async function requestApproval(session, toolMessage, info) {
             return;
         }
         // 同一时间只允许一条消息处于编辑态：先静默收掉旧的
-        if (inlineEdit && (inlineEdit.sessionId !== session.id || inlineEdit.index !== index)) {
-            inlineEdit.wrap.classList.remove('editing');
-            inlineEdit = null;
+        if (inlineEditOf() && (inlineEditOf().sessionId !== session.id || inlineEditOf().index !== index)) {
+            inlineEditOf().wrap.classList.remove('editing');
+            setInlineEdit(null);
         }
         const loaded = inlineAttachmentsOf(message);
         const state = {
@@ -14915,7 +14772,7 @@ async function requestApproval(session, toolMessage, info) {
             saveBtn: null,
             busy: false,
         };
-        inlineEdit = state;
+        setInlineEdit(state);
         wrap.classList.add('editing');
         renderInlineEditor(state);
     }
@@ -14968,7 +14825,7 @@ async function requestApproval(session, toolMessage, info) {
             saveBtn: null,
             busy: false,
         };
-        inlineEdit = state;
+        setInlineEdit(state);
         wrap.classList.add('editing');
         renderInlineEditor(state);
         // renderInlineEditor 默认把光标放末尾；恢复时放回保存的位置
@@ -14990,14 +14847,14 @@ async function requestApproval(session, toolMessage, info) {
         const currentImages = state.items.filter((item) => item.kind === 'image');
         const added = await pickAttachmentFiles({currentImages});
         if (!added.length) return;
-        if (inlineEdit !== state) return; // 期间已退出编辑态
+        if (inlineEditOf() !== state) return; // 期间已退出编辑态
         for (const item of added) state.items.push(item);
         renderInlineAttachments(state);
     }
 
     // skipConfirm：Ctrl/Cmd+Enter 或 Ctrl/Cmd+点击发送时跳过「丢弃后续对话」的二次确认。
     function saveInlineEdit(skipConfirm) {
-        const state = inlineEdit;
+        const state = inlineEditOf();
         if (!state || state.busy) return;
         const session = sessionById(state.sessionId);
         if (!session) {
@@ -15040,7 +14897,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     async function doSaveInlineEdit(state, session, payload) {
-        if (inlineEdit !== state) return;
+        if (inlineEditOf() !== state) return;
         state.busy = true;
         if (state.saveBtn) {
             state.saveBtn.disabled = true;
@@ -15059,12 +14916,12 @@ async function requestApproval(session, toolMessage, info) {
             // 比对恒失配，编辑框就会挂在流式回复上不退。恢复出的态与原态同会话
             // 同位置（截断重发后新消息恰好落回原 index），命中即走 endInlineEdit
             // 统一收口：摘 .editing 类 + 整面重画还原正文（.ai-edit 不靠类显隐）。
-            if (inlineEdit && inlineEdit.sessionId === state.sessionId && inlineEdit.index === state.index) {
+            if (inlineEditOf() && inlineEditOf().sessionId === state.sessionId && inlineEditOf().index === state.index) {
                 endInlineEdit();
-            } else if (inlineEdit === state) {
+            } else if (inlineEditOf() === state) {
                 // 起轮没触发重画（面板没在看这个会话）：没有恢复副本，直接清即可，
                 // 编辑器 DOM 会随下次重画自然消失
-                inlineEdit = null;
+                setInlineEdit(null);
             }
             return;
         }
@@ -15197,12 +15054,12 @@ async function requestApproval(session, toolMessage, info) {
     // 文本草稿额外持久化到 localStorage（键名带会话 id）：重开面板 / 重启后切换回来仍能恢复；
     // 附件可能含大体积 dataURL，不落盘，只留在内存。
     // 两种草稿键（按会话 / 按工作区）的键名与构造器在 core/storage-keys.js，这里只是转调。
-    const drafts = new Map(); // sessionId -> {text, attachments}
+    const drafts = sessionDrafts(); // sessionId -> {text, attachments}（容器由模块创建）
 
     // 工作区级草稿槽：空会话「没发出去就切走」时会被直接删掉，输入框里的内容不能跟着
     // 会话一起消失。按工作区（归一化路径）暂存，下次在该工作区新建会话时回填——不同
     // 工作区的草稿互不串门。文字照旧落 localStorage，附件（可能是大体积 dataURL）只随内存走。
-    const workspaceDrafts = new Map(); // wsKey -> {text, attachments}
+    const workspaceDrafts = workspaceDraftMap(); // wsKey -> {text, attachments}（容器由模块创建）
 
     function draftLSKey(sessionId) {
         return aiDraftLSKey(sessionId);
@@ -15302,14 +15159,14 @@ async function requestApproval(session, toolMessage, info) {
 
     // 切换序号令牌：switchSession 在工作区对齐（syncWorkspaceToSession）处 await——
     // 复用探测最长等 2.5s，期间用户又点别的会话时以最后那次为准（并发交错守卫）。
-    let switchSeq = 0;
+    // 切换世代在 ai/session/ai-session-inflight.ts（S3）。
 
     // 「当前会话不是由 switchSession 改的」入口（新建 / 新建临时会话 / 删除兜底 / 工作区
     // 对齐 / 磁盘重读兜底）必须调用它：否则在飞的切换与补水回调会按**旧意图**继续落地，
     // 把用户刚新建的会话切走并顺手当成空会话删掉（实测：点开未加载的大会话后立刻点
     // 「新建会话」，几秒后界面又跳回旧会话，新建的空会话也不见了）。
     function invalidatePendingSwitch() {
-        switchSeq += 1;
+        nextSwitchSeq();
         pendingSwitchId = '';
     }
 
@@ -15317,12 +15174,12 @@ async function requestApproval(session, toolMessage, info) {
     // 列表点击 / 桥（AI 工具 · 深链 · 跨窗复用事件）/ 补水重试 / 归档兜底等在日志里同形
     // （actor 硬编码 user），不带来源就无法区分「用户点的」和「程序切的」。未传按 'user'。
     async function switchSession(id, origin) {
-        const mySeq = ++switchSeq;
-        let target = sessions.find((s) => s.id === id);
+        const mySeq = nextSwitchSeq();
+        let target = sessionList().find((s) => s.id === id);
         if (!target) return;
         // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
-        if (inlineEdit && inlineEdit.sessionId !== id) {
-            inlineEdit = null;
+        if (inlineEditOf() && inlineEditOf().sessionId !== id) {
+            setInlineEdit(null);
             flash('已退出消息编辑（会话已切换）');
         }
         // 点会话即退出群聊视图（G6 面板化）：群讨论继续在 runtime 里跑，只是不显示
@@ -15347,14 +15204,14 @@ async function requestApproval(session, toolMessage, info) {
         // await 期间又触发了别的切换（连点/软切换/新建会话）：以最后那次为准，本半段作废。
         // 工作区切换是 sync 的既成副作用（openFolderWorkspace 已落地），这里按新工作区
         // 再对齐一次，避免「面板会话属于 A 仓、工具却按 B 仓解析」的错配。
-        if (mySeq !== switchSeq) {
+        if (!isSwitchCurrent(mySeq)) {
             if (adoptWorkspaceSession()) refreshSessionUI();
             return;
         }
         // await 期间目标会话可能被删除、或被磁盘重读换成了同 id 的新对象：
         // 按 id 重新解析（stale 对象会让后续 syncActiveFromSession / clearSessionUnread
         // 作用在已淘汰的副本上，并把已删 id 写进 activeSessionId）。
-        const fresh = sessions.find((s) => s.id === id);
+        const fresh = sessionList().find((s) => s.id === id);
         if (!fresh) return;
         target = fresh;
         // 软切换：目标会话属于另一个工作区，新窗口会带着该会话启动，本窗口保持原状态；
@@ -15396,10 +15253,10 @@ async function requestApproval(session, toolMessage, info) {
         syncSessionWatch(id);
         // 切会话即「我改用这个模型了」：窗口默认同步成该会话的账号+条目，新会话才继承得对
         syncActiveFromSession(target);
-        saveAIConfig();
+        cfgWriter.save();
         clearSessionUnread(target);
         logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
-        stickBottom = true;
+        setStickBottom(true);
         pendingEdit = null;
         // 输入框 / 附件换成目标会话自己的草稿（各会话互不夹带）；目标若是新建的空会话，
         // loadComposerDraft 会把它所属工作区暂存的草稿接过来。同 id 重复切换不动输入区。
@@ -15458,7 +15315,7 @@ async function requestApproval(session, toolMessage, info) {
         // 不再新建。主窗口与悬浮窗进程各建过占位空会话、或空会话不是当前会话时，
         // 旧逻辑会再攒一个「新会话 · 0 条消息」。
         const nowKey = aiWorkspaceKey(viewRoot());
-        const spare = sessions
+        const spare = sessionList()
             .filter((item) => item !== current && isVirginSession(item))
             // 临时 / 无工作区会话不参与复用：它们没有工作区归属，复用会把会话变成工作区会话
             .filter((item) => !isUnboundSession(item))
@@ -15497,7 +15354,7 @@ async function requestApproval(session, toolMessage, info) {
         setActiveSessionId(session.id, 'new-session');
         // 立刻落盘：不写的话磁盘上的 activeSessionId 还是别的工作区那条老会话，
         // 下一次配置重读（打开面板 / 窗口聚焦 / 2s 节流）就会把面板带回去。
-        saveAIConfig();
+        cfgWriter.save();
         loadComposerDraft(session.id, session);
         persistSessions();
         logActivity('ai.session', session.id, {op: 'create', title: session.title || ''}, {actor: 'user', source: 'user'});
@@ -15534,7 +15391,7 @@ async function requestApproval(session, toolMessage, info) {
         sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
         // 立刻落盘，理由同 newSession：别的工作区那条老会话不能把面板带回去
-        saveAIConfig();
+        cfgWriter.save();
         // 不接工作区草稿（第二个参数传 null 跳过「空会话接工作区草稿」分支）
         loadComposerDraft(session.id, null);
         persistSessions();
@@ -15570,7 +15427,7 @@ async function requestApproval(session, toolMessage, info) {
         invalidatePendingSwitch();
         sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
-        saveAIConfig();
+        cfgWriter.save();
         // 不接工作区草稿（会话沙盒不该吃工作区草稿）
         loadComposerDraft(session.id, null);
         persistSessions();
@@ -15644,7 +15501,7 @@ async function requestApproval(session, toolMessage, info) {
     // 最近工作区：会话表里出现过的 workspace，按最近更新排序（去重后取前 N 个）。
     function recentSessionWorkspaces(limit) {
         const best = new Map();
-        for (const item of sessions) {
+        for (const item of sessionList()) {
             const dir = sessionWorkspacePath(item);
             if (!dir) continue;
             const key = aiWorkspaceKey(dir);
@@ -15752,7 +15609,7 @@ async function requestApproval(session, toolMessage, info) {
     // 分组簿记（phase5 C3 拆到 session/ai-session-groups.js）：设置/筛选/重命名/解散，
     // 会话数组与持久化经 deps getter 注入；创建/切换会话的状态机流程留在宿主。
     const groupsMod = createAISessionGroups({
-        sessions: () => sessions,
+        sessions: () => sessionList(),
         currentSession: () => currentSession(),
         sessionWorkspacePath: (session) => sessionWorkspacePath(session),
         logActivity: (...args) => logActivity(...args),
@@ -15791,7 +15648,7 @@ async function requestApproval(session, toolMessage, info) {
         // 跨工作区：不写 active，靠 switchSession 在目标工作区落地（对齐 newSessionInWorkspace）。
         if (!crossWorkspace) {
             setActiveSessionId(session.id, 'new-session');
-            saveAIConfig();
+            cfgWriter.save();
         }
         loadComposerDraft(session.id, session);
         persistSessions();
@@ -15831,7 +15688,7 @@ async function requestApproval(session, toolMessage, info) {
         logActivity('ai.session', session.id, {op: archived ? 'archive' : 'unarchive', title: session.title || ''}, {actor: 'user', source: 'user'});
         const isCurrent = currentSession() && currentSession().id === session.id;
         if (archived && isCurrent) {
-            const next = sessions
+            const next = sessionList()
                 .filter((item) => item.id !== session.id && !item.archivedAt)
                 .sort((a, b) => sessionActivity(b) - sessionActivity(a))[0];
             if (!next) {
@@ -15903,7 +15760,7 @@ async function requestApproval(session, toolMessage, info) {
             // 删除的是当前会话：跳到**新建的空白会话**——此前 fallback 到 sessions[0]
             // （数组头 = 最旧的会话，列表里看着像「跳到了最后一个对话」）；删对话的意图
             // 通常是「从这里开新的」。删别的会话时当前选中不变。
-            if (!sessions.some((s) => s.id === activeSessionId())) {
+            if (!sessionList().some((s) => s.id === activeSessionId())) {
                 // 删会话也会改指当前会话：作废在飞的切换/补水回调，避免它把视图切回
                 // 一个刚被删掉的会话
                 invalidatePendingSwitch();
@@ -16220,7 +16077,7 @@ async function requestApproval(session, toolMessage, info) {
         archivedTotalOf: (...args) => archivedTotalOf(...args),
         loadArchivedSidecarPage: (...args) => ensureArchivedSidecar(...args),
         persistSessions,
-        saveAIConfig,
+        saveAIConfig: () => cfgWriter.save(),
         positionOverlays,
         updateContextCount,
         buildApiMessages,
@@ -16286,7 +16143,7 @@ async function requestApproval(session, toolMessage, info) {
         requestActionApproval: (...args) => requestActionApproval(...args),
         persistSessions: () => persistSessions(),
         streamOf: (id) => streamOf(id),
-        isSessionIdle: (target) => !streamOf(target && target.id) && !oneShot && !compactStartingSessionId,
+        isSessionIdle: (target) => !streamOf(target && target.id) && !compactRun() && !compactStartingSessionId,
         startCompact: (options) => startCompact(options),
         flash: (text, isError) => flash(text, isError),
     });
@@ -16316,7 +16173,7 @@ async function requestApproval(session, toolMessage, info) {
         sessionState: (target) => ({
             busy: !!(target && streamOf(target.id)),
             queued: currentQueueItems().length,
-            compacting: !!(oneShot || compactStartingSessionId),
+            compacting: !!(compactRun() || compactStartingSessionId),
             approvals: pendingApprovals.size,
         }),
         getUsageSnapshot: (range) => (backend && typeof backend.AIUsageStatsSnapshot === 'function'
@@ -16331,23 +16188,23 @@ async function requestApproval(session, toolMessage, info) {
     function cancelCompactPreparation(sessionId) {
         if (compactStartingSessionId !== sessionId) return false;
         compactStartingSessionId = '';
-        compactPreparationSeq += 1;
-        const abort = compactPreparationAbort.get(sessionId);
-        compactPreparationAbort.delete(sessionId);
+        nextCompactPreparationSeq();
+        const abort = compactPreparationAborts().get(sessionId);
+        compactPreparationAborts().delete(sessionId);
         if (abort) abort();
         else settleCompactPreparation(sessionId);
         return true;
     }
 
     function isCurrentCompactPreparation(sessionId, token) {
-        return compactStartingSessionId === sessionId && compactPreparationSeq === token;
+        return compactStartingSessionId === sessionId && isCompactPreparationCurrent(token);
     }
 
     // 压缩生命周期收口：成功 / 空摘要 / ai-error / reject / 同步异常 / 取消都必须走到这里。
     // clearCompactRuntime 只清运行态；租约释放与信箱恢复由 settleCompact 统一完成。
     function clearCompactRuntime(current) {
         if (!current) return;
-        if (oneShot && oneShot.id === current.id) oneShot = null;
+        if (compactRun() && compactRun().id === current.id) setCompactRun(null);
         if (compactStartingSessionId === current.sessionId) compactStartingSessionId = '';
         setStreamingUI(false);
         updateSendState();
@@ -16384,9 +16241,9 @@ async function requestApproval(session, toolMessage, info) {
         if (token != null && compactStartingSessionId === sessionId && !isCurrentCompactPreparation(sessionId, token)) return;
         if (compactStartingSessionId === sessionId) {
             compactStartingSessionId = '';
-            compactPreparationSeq += 1;
+            nextCompactPreparationSeq();
         }
-        compactPreparationAbort.delete(sessionId);
+        compactPreparationAborts().delete(sessionId);
         flushMessageQueue(sessionId);
         resumeAgentNoticesAfterCompact(sessionId);
     }
@@ -16414,7 +16271,7 @@ async function requestApproval(session, toolMessage, info) {
             if (!auto) notify('请先停止当前生成，再压缩上下文。', true);
             return false;
         }
-        if (oneShot) {
+        if (compactRun()) {
             if (!auto) notify('已有压缩任务在进行中。', true);
             return false;
         }
@@ -16465,7 +16322,7 @@ async function requestApproval(session, toolMessage, info) {
             if (!auto) notify('正在准备压缩…', true);
             return false;
         }
-        const preparationToken = ++compactPreparationSeq;
+        const preparationToken = nextCompactPreparationSeq();
         compactStartingSessionId = session.id;
         let preparationLeaseHeld = false;
         const releasePreparationLease = () => {
@@ -16476,7 +16333,7 @@ async function requestApproval(session, toolMessage, info) {
         const abortPreparation = () => releasePreparationLease().then(() => {
             settleCompactPreparation(session.id, preparationToken);
         });
-        compactPreparationAbort.set(session.id, abortPreparation);
+        compactPreparationAborts().set(session.id, abortPreparation);
         const begin = () => {
             if (!isCurrentCompactPreparation(session.id, preparationToken)) {
                 abortPreparation();
@@ -16488,9 +16345,9 @@ async function requestApproval(session, toolMessage, info) {
             }
             // 租约所有权转交 oneShot；后续失败由 settleCompact 统一释放。
             preparationLeaseHeld = false;
-            compactPreparationAbort.delete(session.id);
+            compactPreparationAborts().delete(session.id);
             compactStartingSessionId = '';
-            oneShot = {
+            compactRun() = {
                 id, kind: 'compact', sessionId: session.id, buffer: '', startedAt: Date.now(), auto,
                 leaseHeld: true,
                 // 溢出恢复：压缩成功后只重发原来溢出的那一轮，不能重发期间新增的用户消息。
@@ -16515,9 +16372,9 @@ async function requestApproval(session, toolMessage, info) {
             updateSendState();
             const messages = buildCompactMessages(session, AI_COMPACT_SYSTEM_PROMPT, instruction, transcriptCap);
             Promise.resolve(backend.AISendChat(id, configForProfile(profile, entryOf(session)), messages, [], config.retryMax)).catch((e) => {
-                if (!oneShot || oneShot.id !== id) return;
+                if (!compactRun() || compactRun().id !== id) return;
                 const message = (e && e.message) || String(e);
-                const failed = oneShot;
+                const failed = compactRun();
                 const wasAuto = failed.auto;
                 settleCompact(failed);
                 if (wasAuto) {
@@ -16530,7 +16387,7 @@ async function requestApproval(session, toolMessage, info) {
             });
             } catch (e) {
                 // 起压缩前半段抛错：oneShot 已挂上但请求没发出去，统一释放租约并恢复信箱。
-                const failed = oneShot;
+                const failed = compactRun();
                 settleCompact(failed);
                 try { notify('压缩未开始：' + ((e && e.message) || e), true); } catch (err) {}
             }
@@ -16591,7 +16448,7 @@ async function requestApproval(session, toolMessage, info) {
                     if (preparationLeaseHeld) abortPreparation();
                     return;
                 }
-                if (preparationLeaseHeld && (!oneShot || oneShot.id !== id)) {
+                if (preparationLeaseHeld && (!compactRun() || compactRun().id !== id)) {
                     leaseAcquired = false;
                     abortPreparation();
                 } else {
@@ -16646,7 +16503,7 @@ async function requestApproval(session, toolMessage, info) {
         const target = session || currentSession();
         if (!target) return false;
         if (!config.autoCompact) return false;
-        if (anyStreaming() || oneShot) return false;
+        if (anyStreaming() || compactRun()) return false;
         if (target.archivedAt) return false;
         // 用户正在被提问 / 计划待批准时不要抢走 composer
         if (currentPendingAskEntry() || planApprovalMessage(target)) return false;
@@ -16678,7 +16535,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     function finishCompact(payload) {
-        const current = oneShot;
+        const current = compactRun();
         if (!current || current.kind !== 'compact') return;
         const session = sessionById(current.sessionId);
         clearCompactRuntime(current);
@@ -16738,7 +16595,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     function cancelOneShot() {
-        const current = oneShot;
+        const current = compactRun();
         if (!current) {
             const viewing = currentSession();
             if (viewing) cancelCompactPreparation(viewing.id);
@@ -16986,7 +16843,7 @@ async function requestApproval(session, toolMessage, info) {
         if (!el.messages) return;
         // 用户已上滚阅读时不强制拉底（判定胶囊/系统提示出现不该劫持滚动位置）：贴底态才跟随。
         // 判贴底只看 stickBottom——它已按用户手势维护，布局变化（任务清单/审批卡出现）不算上翻
-        const stick = stickBottom;
+        const stick = stickBottomOn();
         const empty = el.messages.querySelector('.ai-empty');
         if (empty) empty.remove();
         const note = document.createElement('div');
@@ -17068,7 +16925,7 @@ async function requestApproval(session, toolMessage, info) {
         notifyStructure();
         setTimeout(() => {
             onLayout();
-            if (stickBottom) scrollToBottom(false);
+            if (stickBottomOn()) scrollToBottom(false);
             else updateScrollButton();
             // 形态切换后宽度已定型：按新宽度刷新导航滑轨显隐
             refreshSessionRail();
@@ -17168,16 +17025,16 @@ async function requestApproval(session, toolMessage, info) {
         // 生成中绝不替换 sessions 数组：新会话的 user/占位 assistant 只存在内存里（磁盘可能还是空会话），
         // 替换后 stream 指向被丢弃的对象，后续 ai-chunk/ai-done 全部落空，消息丢失。
         // 典型触发：定时任务 open() 触发的磁盘重读恰好在 submitText 之后完成。
-        if (anyStreaming() || oneShot || compactStartingSessionId) return;
+        if (anyStreaming() || compactRun() || compactStartingSessionId) return;
         // 读盘期间用户改过的元数据（改名 / 置顶 / 归档 / 分组 / 未读 / 待办）不能被更早的
         // 磁盘快照回滚：只把「本轮读盘开始之后被本窗口写过 meta」的会话按 meta 字段保留
         // 内存版本，正文基线仍用磁盘的（见 ai-session-merge.js）。
-        mergeLoadedSessions(sessions, next, {readStartedAt, metaOf: buildSessionMeta});
+        mergeLoadedSessions(sessionList(), next, {readStartedAt, metaOf: buildSessionMeta});
         // 起轮中（已进 startSessionTurn，流还没注册）的会话：任何Streaming 守卫看不见它，
         // 但它内存里的 user 消息 + assistant 占位只存在这个对象上（磁盘还是旧的）。整体替换
         // 会让这一轮写进被淘汰的对象——界面看不见、persistSessions 也遍历不到，等于丢一轮。
         // 处理：next 里同 id 的项换成内存对象；next 里没有（磁盘已无此会话）也补回来。
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (!startingTurns.has(session.id)) continue;
             const index = next.findIndex((item) => item.id === session.id);
             if (index >= 0) next[index] = session;
@@ -17201,18 +17058,18 @@ async function requestApproval(session, toolMessage, info) {
         }
         // 临时会话只在本次运行的内存里：读盘按 meta.temp 把它们滤掉了，整份替换时必须补回来，
         // 否则「打开面板 / 别的窗口写过东西」触发一次重读就把用户正在用的临时会话弄丢了。
-        const keptTransient = sessions.filter((session) => isTransientSession(session)
+        const keptTransient = sessionList().filter((session) => isTransientSession(session)
             && !next.some((item) => item.id === session.id));
         sessionRegistry.replaceAll(keptTransient.length ? next.concat(keptTransient) : next);
-        if (!sessions.some((session) => session.id === activeSessionId())) {
+        if (!sessionList().some((session) => session.id === activeSessionId())) {
             // 兜底改指（原会话已不在磁盘列表）：作废在飞切换，别让它把视图带回不存在的会话
             invalidatePendingSwitch();
-            setActiveSessionId(sessions[0] ? sessions[0].id : '');
+            setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
         }
         // 磁盘重读会把别处写下的「已完成未查看」带回来，而用户此刻正看着这个会话：
         // 不清掉就会出现「明明在看却一直挂绿点，点一下才恢复」的现象。
         if (isOpen()) {
-            const viewing = sessions.find((session) => session.id === activeSessionId());
+            const viewing = sessionList().find((session) => session.id === activeSessionId());
             if (viewing && viewing.unread) viewing.unread = '';
         }
         renderSessionList();
@@ -17246,11 +17103,11 @@ async function requestApproval(session, toolMessage, info) {
         const diskIds = new Set();
         for (const meta of metas || []) {
             diskIds.add(meta.id);
-            const session = sessions.find((item) => item.id === meta.id);
+            const session = sessionList().find((item) => item.id === meta.id);
             // 两边都有：只看列表看得见的字段（内存里正文可能领先磁盘，那不是「变了」）
             if (session && !sessionMetaMatches(meta, session)) return true;
         }
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (diskIds.has(session.id)) continue;
             // 临时会话本来就不在磁盘列表里（读盘按 meta.temp 滤掉），不是「别处删了它」
             if (isTransientSession(session)) continue;
@@ -17262,22 +17119,22 @@ async function requestApproval(session, toolMessage, info) {
 
     function reloadStoredAIState() {
         if (floatWindow) return;
-        if (!configUseDisk()) {
+        if (!cfgWriter.useDisk()) {
             config = loadAIConfig();
-        } else if (configLoaded) {
+        } else if (cfgWriter.isLoaded()) {
             reloadAIConfigFromDisk();
         }
         if (effectiveStorageMode() === 'legacy') {
             applyLoadedSessions(loadAISessions());
             return;
         }
-        if (!sessionsLoaded) return; // 首次磁盘加载还没完成，bootstrap 结束后会自行刷新
+        if (!isSessionListLoaded()) return; // 首次磁盘加载还没完成，bootstrap 结束后会自行刷新
         // 磁盘是唯一真源：打开面板时按节流重读，顺便合并其他窗口的写入。
         if (Date.now() - lastDiskLoadAt < 2000) {
             renderSessionList();
             return;
         }
-        if (anyStreaming() || oneShot || pendingEdit) return;
+        if (anyStreaming() || compactRun() || pendingEdit) return;
         // 先只读 meta（一次 IPC）：没有变化就到此为止；只有真变了（别的窗口写了东西 /
         // 会话被增删）才走全量读+合并那条重路。
         // 记下读盘起点：这段时间里用户对任何会话做的 meta 改动，合并时按「本窗口写得更晚」
@@ -17300,7 +17157,7 @@ async function requestApproval(session, toolMessage, info) {
                         // 约 3 GB JS 对象（WebView2 renderer 吃满）。正文同步仍由
                         // handleResourceChange → reloadSession 单会话负责，语义不变。
                         const stubs = sessionStore.toStubs(fresh, normalizeSession);
-                        if (stubs.length) applyLoadedSessions(overlayHydrated(sessions, stubs, {readStartedAt}), readStartedAt);
+                        if (stubs.length) applyLoadedSessions(overlayHydrated(sessionList(), stubs, {readStartedAt}), readStartedAt);
                         return null;
                     });
             })
@@ -17311,7 +17168,7 @@ async function requestApproval(session, toolMessage, info) {
         const show = floatWindow ? true : (typeof force === 'boolean' ? force : !isOpen());
         if (show) {
             if (!floatWindow) {
-                if (anyStreaming() || oneShot) renderSessionList();
+                if (anyStreaming() || compactRun()) renderSessionList();
                 else reloadStoredAIState();
             } else if (!anyStreaming()) {
                 // 浮窗：只重读配置（不动会话），主窗口改完设定后切回来就能拿到新名字 / 新风格
@@ -17331,7 +17188,7 @@ async function requestApproval(session, toolMessage, info) {
                 clearSessionUnread(currentSession());
                 renderSessionList();
                 renderProfileSelect();
-                stickBottom = true;
+                setStickBottom(true);
                 // 启动后几秒内点开面板时可能还在读盘：renderMessages 会自己退成加载态
                 renderMessages(false);
                 updateComposerState();
@@ -17341,7 +17198,7 @@ async function requestApproval(session, toolMessage, info) {
                 refreshGitEntry();
                 setTimeout(() => {
                     if (el.input) el.input.focus();
-                    if (stickBottom) scrollToBottom(false);
+                    if (stickBottomOn()) scrollToBottom(false);
                 }, 0);
             }
         } else {
@@ -17475,7 +17332,7 @@ async function requestApproval(session, toolMessage, info) {
                 // 静默拦下（只 emit confirm-close 再弹主对话框，收起态下还看不见），窗口
                 // 就像空壳一样点不动。这里自行判定：空闲直接 ForceClose；有进行中的回合
                 // 先弹面板内确认框，用户裁定后再 ForceClose。
-                if (!(streams.size > 0 || !!oneShot) || !el.dialog) {
+                if (!(streams.size > 0 || !!compactRun()) || !el.dialog) {
                     forceQuitFloatWindow();
                     return;
                 }
@@ -17650,10 +17507,10 @@ async function requestApproval(session, toolMessage, info) {
                     shrinkBurst.reset();
                 }
                 const next = nextStickState(
-                    {stickBottom, lastTop: scrollLastTop, byUser},
+                    {stickBottom: stickBottomOn(), lastTop: scrollLastTop, byUser},
                     {top, distance},
                 );
-                stickBottom = next.stickBottom;
+                setStickBottom(next.stickBottom);
                 // 平滑滚动动画期间的中间帧、以及正在观望的减小都不算「被挤离底部」
                 if (next.refollow && !observing && !smoothScrollActive(performance.now())) scrollToBottom(false);
                 scrollLastTop = el.messages.scrollTop;
@@ -17684,7 +17541,7 @@ async function requestApproval(session, toolMessage, info) {
             // 盯每个消息节点的高度，长高时若仍贴底就补一次；改 scrollTop 不改节点尺寸，
             // 不会自激。图片 load 再兜一路（少数宿主不派发 RO 回调）。
             const refollowAfterGrowth = () => {
-                if (!shouldRefollowGrowth(stickBottom, messagesBottomGap(), scrollGesture.active())) return;
+                if (!shouldRefollowGrowth(stickBottomOn(), messagesBottomGap(), scrollGesture.active())) return;
                 scrollToBottom(false);
             };
             if (typeof ResizeObserver === 'function') {
@@ -17721,7 +17578,7 @@ async function requestApproval(session, toolMessage, info) {
         // 关窗 / 重载前把还没落盘的会话再冲一次：工具结果、轮次收尾这些消息都是异步追加的，
         // 用户刚看到结果就退出时不能只留在内存里（磁盘模式才有意义，legacy 走 localStorage）。
         window.addEventListener('pagehide', () => {
-            if (!sessionsLoaded || effectiveStorageMode() !== 'disk') return;
+            if (!isSessionListLoaded() || effectiveStorageMode() !== 'disk') return;
             try {
                 persistSessions();
                 if (sessionStore && sessionStore.flush) sessionStore.flush();
@@ -18001,7 +17858,7 @@ async function requestApproval(session, toolMessage, info) {
         setApprovalTakeoverCollapsed: (value) => { approvalTakeoverCollapsed = value; },
         getDismissedPlanApproval: () => dismissedPlanApproval,
         setDismissedPlanApproval: (value) => { dismissedPlanApproval = value; },
-        getStickBottom: () => stickBottom,
+        getStickBottom: () => stickBottomOn(),
         // 惰性转发：toolMeta / acceptPlan 别名随工具卡模块构造于其后
         toolMeta: (...args) => toolMeta(...args),
         acceptPlan: (...args) => acceptPlan(...args),
@@ -18064,7 +17921,8 @@ async function requestApproval(session, toolMessage, info) {
         openVirtualDoc(name, aiTextOf(read && read.text), {readOnlyFixed: true, viewKind: 'document'});
     };
 
-    let composerMod = createAIComposer({
+    // 只构造一次、从不重新赋值：这是模块句柄不是可变状态（原写成 let 属误分类）。
+    const composerMod = createAIComposer({
         el,
         backend,
         compactOf,
@@ -18125,7 +17983,7 @@ async function requestApproval(session, toolMessage, info) {
         el.input.addEventListener('input', () => {
             setTimeout(() => {
                 positionOverlays();
-                if (stickBottom) scrollToBottom(false);
+                if (stickBottomOn()) scrollToBottom(false);
             }, 0);
         });
     }
@@ -18338,9 +18196,9 @@ async function requestApproval(session, toolMessage, info) {
     function init() {
         // 会话还没从磁盘读出来时不要替用户决定「当前会话」：占位列表的第一项不是上次打开的
         // 会话，写进 activeSessionId 会造成启动瞬间串台（真正的会话要等读盘完成才出现）。
-        if (!sessionsPending() && (!activeSessionId() || !sessions.some((s) => s.id === activeSessionId()))) {
-            setActiveSessionId(sessions[0].id);
-            saveAIConfig();
+        if (!sessionsPending() && (!activeSessionId() || !sessionList().some((s) => s.id === activeSessionId()))) {
+            setActiveSessionId(sessionList()[0].id);
+            cfgWriter.save();
         }
         // 上面只保证「会话还在」，不保证它属于本窗口的工作区（多窗口共享 activeSessionId）
         adoptWorkspaceSession();
@@ -18369,7 +18227,7 @@ async function requestApproval(session, toolMessage, info) {
         // 外部工具来源：工具可见性依赖它，尽早拉一次；失败保留默认值
         void loadExternalToolsConfig();
         if (floatWindow || settings.aiPanelOpen) {
-            stickBottom = true;
+            setStickBottom(true);
             refreshSystemPromptEstimate(true);
             setTimeout(() => {
                 if (el.input) el.input.focus();
@@ -18476,7 +18334,7 @@ async function requestApproval(session, toolMessage, info) {
     sideChatTabOutlet = !openSideChatTab || window.__aiFloatWindow ? null : (spec) => openSideChatTab(spec);
 
     const sidechatMod = createAISidechat({
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         sessionById,
         currentSession,
         createSessionData,
@@ -18576,7 +18434,7 @@ async function requestApproval(session, toolMessage, info) {
             isWorklogEnabled: () => config.worklogEnabled !== false,
             mutatePreferences: (mutator) => {
                 const result = mutator(config.preferences || []);
-                saveAIConfig();
+                cfgWriter.save();
                 renderPreferenceSettings();
                 return result;
             },
@@ -18707,12 +18565,8 @@ async function requestApproval(session, toolMessage, info) {
         reconcileBgJobs,
         toolArgsErrorText,
         newAssistantMessage,
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         logActivity,
-        bgJobIndex,
-        bgJobLive,
-        bgJobCursors,
-        bgUpdateListeners,
         getChipsPopKind: () => chipsPopKind,
         setChipsPopKind: (value) => { chipsPopKind = value; },
         // 计时器 / 定时任务 / 会话信箱弹层（kind=timers / schedules / mailbox）由各自域提供内容，这里只做转发
@@ -19100,7 +18954,7 @@ async function requestApproval(session, toolMessage, info) {
             const want = aiWorkspaceKey(root || '') || aiWorkspaceKey(sessionScopeRoot(currentSession()));
             if (!want) return false;
             // ① 该根上有会话在飞 / 正在压缩：活跃的常态（用户切走不影响判定）
-            for (const sess of sessions) {
+            for (const sess of sessionList()) {
                 if (!isSessionBusy(sess.id)) continue;
                 if (aiWorkspaceKey(sessionScopeRoot(sess)) === want) return true;
             }
@@ -19195,7 +19049,7 @@ async function requestApproval(session, toolMessage, info) {
         // 方案 docs/finished-plans/ai-group-chat.md §9.3——群聊逻辑全在新模块，面板只给这些面。
         aiGroupApi: {
             getConfig: () => config,
-            saveConfig: saveAIConfig,
+            saveConfig: () => cfgWriter.save(),
             renderMarkdown,
             enhanceAnswerBody: (...args) => toolCardsMod.enhanceAnswerBody(...args),
             deliverToSessions: (...args) => noticesMod.deliverToSessions(...args),
@@ -19276,7 +19130,7 @@ async function requestApproval(session, toolMessage, info) {
         paletteActions,
         getMode: () => mode,
         // 是否有会话正在生成/压缩（关窗二次确认依据，main.js 轮询后经 SetAIRunning 同步给 Go）
-        hasActiveTurn: () => streams.size > 0 || !!oneShot,
+        hasActiveTurn: () => streams.size > 0 || !!compactRun(),
         // 优雅退出（--quit）的窗口侧结算：停掉在飞回合、落盘、释放租约；main.js 在
         // app-graceful-quit 事件里调用，完成后 ack（AppGracefulQuitAck）
         settleForShutdown,
@@ -19325,7 +19179,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseSession));
             const existingGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
                     existingGroups.push(s.group);
                 }
@@ -19362,9 +19216,9 @@ async function requestApproval(session, toolMessage, info) {
             const id = String(sessionId || '');
             // 查找保持原样（findIndex 不短路空 id，改成 byId 会改变空 id 的语义）；
             // 只把删除收口到注册表（2026-12 P3）。
-            const at = sessions.findIndex((s) => s.id === id);
+            const at = sessionList().findIndex((s) => s.id === id);
             if (at < 0) return false;
-            const session = sessions[at];
+            const session = sessionList()[at];
             if (!session._orchestrationDiscardable) return false;
             sessionRegistry.remove(session);
             persistSessions();
@@ -19413,7 +19267,7 @@ async function requestApproval(session, toolMessage, info) {
                 return Math.max(0, Number(workIndex.get(b.reviewOf)) || 0) + 0.5;
             };
             let touched = false;
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (!s) continue;
                 if (s.id === parentId || (s.orchestration && s.orchestration.id === id && s.orchestration.role === 'arbiter')) {
                     // 完成事件的 summary 可能先/后于 changed 事件到达：缺省时保留旧值，
@@ -19462,7 +19316,7 @@ async function requestApproval(session, toolMessage, info) {
             const currentByBatch = new Map(batchList
                 .filter((b) => b && b.sessionId)
                 .map((b) => [b.id, b.sessionId]));
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 const orc = s && s.orchestration;
                 if (!orc || orc.id !== id || !orc.batchId) continue;
                 const keep = currentByBatch.get(orc.batchId);
@@ -19597,7 +19451,7 @@ async function requestApproval(session, toolMessage, info) {
             // 分组：自由填，但大小写/空白近似时归一到调用方工作区已有的分组名。
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseSession));
             const existingGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
                     existingGroups.push(s.group);
                 }
@@ -19664,7 +19518,7 @@ async function requestApproval(session, toolMessage, info) {
         },
         bridgeSwitchSession: async (id) => {
             if (typeof switchSession !== 'function') throw new Error('会话桥不可用');
-            const target = sessions.find((s) => s.id === String(id || ''));
+            const target = sessionList().find((s) => s.id === String(id || ''));
             // 懒加载会话要先补正文：切完再返回，调用方（全局搜索命中 / app_control）拿到的
             // 一定是「已打开」的会话，紧接着的按 mid 定位消息才不会落空。
             if (target && target._stub && !(await ensureSessionLoaded(target))) {
@@ -19681,8 +19535,8 @@ async function requestApproval(session, toolMessage, info) {
             // 不传 id 时优先改「调用者自己」——用户已切到别的会话时，后台会话改自己的标题
             // 不会误改前台会话（currentSession() 只是最后的兜底）。
             const target = wanted
-                ? sessions.find((s) => s.id === wanted)
-                : (caller ? sessions.find((s) => s.id === caller) : null) || currentSession();
+                ? sessionList().find((s) => s.id === wanted)
+                : (caller ? sessionList().find((s) => s.id === caller) : null) || currentSession();
             if (!target) throw new Error(wanted ? '找不到会话：' + wanted : '当前没有可重命名的会话');
             // 懒加载会话要先补正文：改名后的 queueLogSave 会把 md 日志写盘，不能把
             // 没读完的历史当成空内容写出去（同 bridgeSwitchSession / exportSession 的护栏）。
@@ -19704,13 +19558,13 @@ async function requestApproval(session, toolMessage, info) {
             const wanted = String(id || '').trim();
             const caller = String(callerSessionId || '').trim();
             const target = wanted
-                ? sessions.find((s) => s.id === wanted)
-                : (caller ? sessions.find((s) => s.id === caller) : null) || currentSession();
+                ? sessionList().find((s) => s.id === wanted)
+                : (caller ? sessionList().find((s) => s.id === caller) : null) || currentSession();
             if (!target) throw new Error(wanted ? '找不到会话：' + wanted : '当前没有可改分组的会话');
             // 归一口径与新建共用：大小写/空白近似时复用工作区已有分组名。
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(target));
             const existingGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s !== target && s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
                     existingGroups.push(s.group);
                 }
@@ -19751,7 +19605,7 @@ async function requestApproval(session, toolMessage, info) {
             } else {
                 list.push(merged);
             }
-            saveAIConfig();
+            cfgWriter.save();
             if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList();
             flash('AI 已' + (existing ? '更新' : '新建') + '生成条目「' + name + '」，请核对 baseURL' +
                 (merged.apiKey ? '' : ' 并在设置里填写 API Key'));
@@ -19775,7 +19629,7 @@ async function requestApproval(session, toolMessage, info) {
                 throw new Error('「' + list[index].name + '」已填写 API Key，不可由 AI 删除；请让用户在设置里手动删除');
             }
             const removed = list.splice(index, 1)[0];
-            saveAIConfig();
+            cfgWriter.save();
             if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList();
             flash('AI 已删除生成条目「' + removed.name + '」');
             return {deleted: true, name: removed.name};
@@ -19868,8 +19722,8 @@ async function requestApproval(session, toolMessage, info) {
         },
         bridgeOnBgUpdate: (cb) => {
             if (typeof cb !== 'function') return () => {};
-            bgUpdateListeners.add(cb);
-            return () => bgUpdateListeners.delete(cb);
+            subagentsMod.bgUpdateListenersRef().add(cb);
+            return () => subagentsMod.bgUpdateListenersRef().delete(cb);
         },
         bridgeStopBgJob: async (jobId) => bridgeStopBgJob(String(jobId || '')),
         // 「切换到此工作区」后把面板会话也对齐：不切的话主区显示的是**别的仓库**的会话，
@@ -19882,7 +19736,7 @@ async function requestApproval(session, toolMessage, info) {
             // 早先这里只排了 transient/noWorkspace（且因为 workspace 恒空，那两句本来就是
             // 冗余的），漏了归档与支线——「切换到此工作区」可能切到一条已归档的会话，
             // 或切到支线（支线有独立标签页承载，不该当主会话）。
-            const pool = (sessions || []).filter((s) =>
+            const pool = (sessionList() || []).filter((s) =>
                 isWorkspaceEligibleSession(s) &&
                 aiWorkspaceKey(sessionWorkspacePath(s)) === key);
             if (!pool.length) return false;
@@ -19919,7 +19773,7 @@ async function requestApproval(session, toolMessage, info) {
         bridgeRestoreActiveSession: (id) => {
             const sid = String(id || '');
             if (!sid) return false;
-            const sess = (sessions || []).find((s) => s.id === sid);
+            const sess = (sessionList() || []).find((s) => s.id === sid);
             // 与「切换到此工作区」共用同一个候选池谓词：排归档、排支线、排临时/沙盒。
             // 早先这里排了归档与支线、漏了临时/沙盒，两处条件各缺一截（同一语义两套条件
             // 正是「判定散落」的典型——漏的那一侧就是静默错误）。
@@ -19936,7 +19790,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             invalidatePendingSwitch();
             setActiveSessionId(sess.id);
-            saveAIConfig();
+            cfgWriter.save();
             renderSessionList();
             syncActiveSessionUI();
             return true;
@@ -19946,14 +19800,14 @@ async function requestApproval(session, toolMessage, info) {
         bridgeRevealActiveSession: () => {
             const id = activeSessionId();
             if (!id) return false;
-            const sess = (sessions || []).find((s) => s.id === id);
+            const sess = (sessionList() || []).find((s) => s.id === id);
             if (!sess) return false;
             sessionListMod.revealSession(sess.id, sess);
             return true;
         },
         bridgeListSessions: (callerSessionId) => {
             const caller = String(callerSessionId || '').trim();
-            return (sessions || []).map((s) => {
+            return (sessionList() || []).map((s) => {
                 const state = streamOf(s.id) ? 'streaming'
                     : (compactOf(s.id) ? 'compacting'
                         : (canAutoStartTurn(s.id).ok ? 'idle' : 'streaming'));
@@ -19988,13 +19842,13 @@ async function requestApproval(session, toolMessage, info) {
             // 身份会话必含（即便 idle），保证后台唤醒时消歧信息不丢
             for (const id of [caller, activeId]) {
                 if (!id || seen.has(id)) continue;
-                const s = (sessions || []).find((item) => item && item.id === id);
+                const s = (sessionList() || []).find((item) => item && item.id === id);
                 if (!s) continue;
                 seen.add(id);
                 identity.push({s, state: stateOf(s)});
             }
             // 运行中会话补齐（排除已入列的身份会话），上限 20
-            for (const s of sessions || []) {
+            for (const s of sessionList() || []) {
                 if (seen.has(s.id)) continue;
                 const state = stateOf(s);
                 if (state === 'idle') continue;
@@ -20017,7 +19871,7 @@ async function requestApproval(session, toolMessage, info) {
             const current = aiWorkspaceKey(windowWorkspacePath());
             const activeWs = aiWorkspaceKey(sessionWorkspacePath(currentSession()));
             const best = new Map();
-            for (const s of sessions || []) {
+            for (const s of sessionList() || []) {
                 const dir = sessionWorkspacePath(s);
                 if (!dir) continue;
                 const key = aiWorkspaceKey(dir);
@@ -20053,12 +19907,12 @@ async function requestApproval(session, toolMessage, info) {
             // 此时 callerIsBackground=true，提示模型「你不在前台」——别把 session 块当成自己的会话。
             const callerIsBackground = !!(caller && session && caller !== session.id);
             // 「我自己所在的会话」：后台会话被用户切走时 session 块是别人，callerSession 才是自己。
-            const callerSession = caller ? (sessions.find((s) => s.id === caller) || null) : session;
+            const callerSession = caller ? (sessionList().find((s) => s.id === caller) || null) : session;
             // 调用方工作区的既有分组名（供模型复用，避免拼出近义分组）。
             const baseForGroups = callerSession || session;
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseForGroups));
             const sessionGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !sessionGroups.includes(s.group)) {
                     sessionGroups.push(s.group);
                 }

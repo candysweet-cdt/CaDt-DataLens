@@ -310,7 +310,7 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     const sync = sliceFunction(panel, 'function syncCtxCompactButton() {');
     // 生成判断按「当前查看会话」自己的流，不再用全局 anyStreaming()；oneShot 是全局单例仍全局拦
     assert.match(sync, /const viewing = currentSession\(\);/);
-    assert.match(sync, /!!\(viewing && streamOf\(viewing\.id\)\) \|\| !!oneShot/);
+    assert.match(sync, /!!\(viewing && streamOf\(viewing\.id\)\) \|\| !!compactRun\(\)/);
     assert.doesNotMatch(sync, /anyStreaming\(\)/);
     assert.match(sync, /el\.ctxPopCompact\.disabled = busy/);
     assert.match(sync, /'已有压缩任务在进行中'/);
@@ -325,7 +325,7 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     assert.match(compact, /const session = \(options && options\.session\) \|\| currentSession\(\);/);
     assert.match(compact, /if \(session && streamOf\(session\.id\)\)/);
     assert.doesNotMatch(compact, /if \(anyStreaming\(\)\)/);
-    assert.match(compact, /if \(oneShot\)/);
+    assert.match(compact, /if \(compactRun\(\)\)/);
     // 视觉：禁用态压暗（.dlg-btn:disabled 只改 cursor，看不出来）
     const css = readAllStyles();
     assert.match(css, /\.ai-ctx-compact:disabled \{ opacity: \.45; \}/);

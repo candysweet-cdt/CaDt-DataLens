@@ -68,6 +68,15 @@ const PACKAGES = [
     {name: 'build-metrics', files: ['ai/chat/ai-build-metrics.ts']},
     // S0-6：计划模式的工具策略（名单 + 前缀规则同一入口）。
     {name: 'plan-mode-guard', files: ['ai/tools/ai-plan-mode-guard.ts']},
+    // S1：配置落盘路径（无 DOM、无会话，读写经 deps 注入）。
+    {name: 'config-writer', files: ['ai/config/ai-config-writer.ts']},
+    // S2/S3：会话列表本体与进行中登记（容器/世代号，无 DOM）。
+    {name: 'session-list-state', files: ['ai/session/ai-session-list-state.ts']},
+    {name: 'session-inflight', files: ['ai/session/ai-session-inflight.ts']},
+    // S4a：原地编辑会话（交互态，无 DOM）。
+    {name: 'inline-edit-state', files: ['ai/chat/ai-inline-edit-state.ts']},
+    // S4b：压缩任务独占槽（全局单例，无 DOM）。
+    {name: 'compact-run', files: ['ai/session/ai-compact-run.ts']},
     // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
     // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
     // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。
