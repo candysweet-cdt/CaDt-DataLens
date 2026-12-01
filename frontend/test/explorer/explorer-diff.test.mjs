@@ -110,7 +110,9 @@ test('接线护栏：AI 写盘 / 补丁应用都走 notifyFileChange，不再整
     const editorGroups = readFileSync(join(here, '..', '..', 'src', 'editor', 'editor-groups.ts'), 'utf8')
         + readFileSync(join(here, '..', '..', 'src', 'editor', 'editor-util.ts'), 'utf8');
     const explorer = readFileSync(join(here, '..', '..', 'src', 'explorer', 'explorer.ts'), 'utf8');
-    const main = readFileSync(join(here, '..', '..', 'src', 'main.js'), 'utf8');
+    // 装配参数已搬 shell/ai-panel-deps.ts（2026-12），onFileChanged 的注入在那边
+    const main = readFileSync(join(here, '..', '..', 'src', 'main.js'), 'utf8')
+        + readFileSync(join(here, '..', '..', 'src', 'shell', 'ai-panel-deps.ts'), 'utf8');
 
     // 全量刷新调用（refresh(...)）不能出现在这些函数里；
     // scheduleExternalRefresh 的大写 R 不会命中，防抖本身是允许的。
@@ -125,7 +127,7 @@ test('接线护栏：AI 写盘 / 补丁应用都走 notifyFileChange，不再整
     assert.ok(patchFn.includes('notifyFileChange(patchAbsPath(rel))'), '补丁应用未接 notifyFileChange');
     noFullRefresh(patchFn, '补丁应用');
 
-    assert.ok(main.includes('onFileChanged: (path) => handleAIWorkspaceFileChanged(path)'),
+    assert.ok(/onFileChanged: \(path[^)]*\) => handleAIWorkspaceFileChanged\(path\)/.test(main),
         'main.js 的 onFileChanged 接线断了');
 
     const notifyFn = fnBody(explorer, 'function notifyFileChange(path: any) {');

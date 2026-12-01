@@ -12,7 +12,8 @@ import {fileURLToPath} from 'node:url';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const panelSrc = src('ai/ai-panel.js');
-const mainSrc = src('main.js');
+// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+const mainSrc = src('main.js') + src('shell/ai-panel-deps.ts');
 const bridgeUiSrc = src('bridge/bridge-ui.ts');
 const restoreSrc = src('shell/session-restore.ts');
 const pickerSrc = src('ai/session/ai-new-session-picker.ts');

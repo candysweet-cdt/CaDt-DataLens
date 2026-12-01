@@ -78,12 +78,13 @@ test('有未保存修改时不收（收起会把脏标记藏起来）', () => {
 
 test('接线：main.js 用双原因位，AI 自动收起不得覆盖用户意图', () => {
     // 编辑区收起的状态与副作用已搬 editor/editor-collapse.ts（2026-12 P2）
-    const code = read('src/main.js') + read('src/core/format-settings.ts')
-        + read('src/editor/editor-collapse.ts');
+    // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+const code = read('src/main.js') + read('src/core/format-settings.ts')
+        + read('src/editor/editor-collapse.ts') + read('src/shell/ai-panel-deps.ts');
     assert.match(code, /let editorCollapseReason = ''/, '缺少收起原因位');
     assert.match(code, /reason === 'auto' \? 'auto' : 'manual'/, 'setEditorCollapsed 未区分收起原因');
     assert.match(code, /let autoCollapseSuppressed = false/, '缺少自动收起的粘性位');
-    assert.match(code, /onTurnStateChange:\s*\(running, sessionId, isCurrent\)/, '未注入回合状态回调');
+    assert.match(code, /onTurnStateChange:\s*\(running[^,)]*, sessionId[^,)]*, isCurrent[^)]*\)/, '未注入回合状态回调');
     assert.match(code, /decideAutoCollapse\(\{/, 'applyAutoCollapse 未走纯函数判定');
     assert.match(code, /aiAutoCollapseEditor:\s*false/, '默认值必须是关（会改变布局，须用户主动开启）');
     assert.match(code, /settings\.aiAutoCollapseEditor = settings\.aiAutoCollapseEditor === true/, '缺少存量配置归一（缺键即关）');

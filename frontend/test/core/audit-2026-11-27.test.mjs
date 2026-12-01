@@ -121,9 +121,9 @@ test('AI 面板传给通知模块的 ctx 必须自备符号（裸简写会构造
         'ai-panel 必须自己持有 logFrontend（宿主注入 or console 兜底），不能裸引用');
     // 宿主侧接线：缺了它，通知模块的 busy 退队诊断就退化成 console.debug
     const main = read('src/main.js');
-    const callStart = main.indexOf('createAIPanel({');
-    assert.ok(callStart > 0, '找不到 createAIPanel 调用');
-    const callBody = main.slice(callStart, callStart + 12000);
-    assert.match(callBody, /logFrontend: \(\.\.\.args\) => logFrontend\(\.\.\.args\)/,
-        'main.js 必须给 createAIPanel 注入 logFrontend');
+    // 装配参数已搬 shell/ai-panel-deps.ts（2026-12）：createAIPanel({...}) 现在在那边。
+    const deps = read('src/shell/ai-panel-deps.ts');
+    const callBody = deps;
+    assert.match(callBody, /logFrontend: \(\.\.\.args(?:\s*:\s*[\w\[\]]+)?\)\s*=>\s*logFrontend\(\.\.\.args\)/,
+        'main.js 必须给 createAIPanel 注入 logFrontend（现由 ai-panel-deps.ts 提供）');
 });

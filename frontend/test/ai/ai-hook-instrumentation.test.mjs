@@ -6,7 +6,8 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
-const main = read('../../src/main.js');
+// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+const main = read('../../src/main.js') + read('../../src/shell/ai-panel-deps.ts');
 
 test('面板注入 hookBus getter，延迟求值（总线 loadPlugins 后才初始化）', () => {
     assert.match(panel, /const hookBusOf = \(\) => \{/);

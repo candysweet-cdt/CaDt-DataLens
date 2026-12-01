@@ -14,7 +14,9 @@ import {registerPluginSkill, clearPluginSkills, getPluginSkillList} from '../../
 const here = dirname(fileURLToPath(import.meta.url));
 const panelSrc = readFileSync(resolve(here, '../../src/ai/ai-panel.js'), 'utf8');
 const pluginsSrc = readFileSync(resolve(here, '../../src/plugin/plugins.ts'), 'utf8');
-const mainSrc = readFileSync(resolve(here, '../../src/main.js'), 'utf8');
+// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+const mainSrc = readFileSync(resolve(here, '../../src/main.js'), 'utf8')
+    + readFileSync(resolve(here, '../../src/shell/ai-panel-deps.ts'), 'utf8');
 
 // 模拟 ai-panel.js 的合并排序（同一口径：rank → rootOrder → localOrder，先到先得）
 function mergeSkills(candidates) {
