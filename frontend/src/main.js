@@ -1,4 +1,5 @@
 import {createEditorCollapse} from './editor/editor-collapse.ts';
+import {createAiPanelHost} from './shell/ai-panel-host.ts';
 import 'katex/dist/katex.min.css';
 import {DocService} from './state/doc-service.ts';
 import {Container} from './core/container.ts';
@@ -371,7 +372,6 @@ const devWindowModes = createDevWindowModes({
 const {startConsoleWindowMode, startTerminalWindowMode} = devWindowModes;
 consoleWindowMode.then((v) => { consoleWindowResolved = v; });
 window.__debugConsole = debugConsole;
-
 
 
 // 诊断日志单一入口：应用日志文件 + 调试台。此前它只写文件，模块里直接调
@@ -786,6 +786,21 @@ const {switchRootLight} = rootSwitch;
 
 // 编辑区收起 / 展开（editor/editor-collapse.ts）：三个状态随实现一起搬走。
 // 依赖全用 getter / 箭头：本处靠前，而 docSvc.editor / terminalUI 等在后面才就绪。
+// AI 面板宿主桥（shell/ai-panel-host.ts）：引用 / 附加 / 草稿 / 形态切换的转发层。
+// 面板所有权仍在组合根（aiPanel 被 240+ 处引用），本模块只经 ensurePanel/getPanel 取。
+const aiPanelHost = createAiPanelHost({
+    ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
+    getPanel: () => aiPanel,
+    flash: (msg, isErr) => flash(msg, isErr),
+    getFile: () => docSvc.file,
+    getSelectedText: () => selectedText(),
+    docCaret: (doc) => appActionDocCaret(doc),
+});
+const {
+    aiEditorReferenceMenuItems, aiReferenceFileMenuItems, aiReferencePath,
+    attachPathsToAI, openAIPanelWithDraft, setAIPanelMode, toggleAIPanel,
+} = aiPanelHost;
+
 const editorCollapse = createEditorCollapse({
     ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
     getPanel: () => aiPanel,
@@ -1941,8 +1956,6 @@ const {
 } = workspaceOpen;
 
 
-
-
 function syncRunButtonState() {
     if (!els.tbRun) return;
     const cfg = activeRunConfig(settings);
@@ -2014,102 +2027,6 @@ function initActivityBar() {
     updateLockButton();
 }
 
-function toggleAIPanel(force) {
-    if (!aiPanel) initAIPanel();
-    if (aiPanel) aiPanel.toggle(force);
-}
-
-
-
-// AI 引用统一入口：打开面板（若关着）→ 只挂路径引用（<file_reference>，内容由模型自己 read_file）
-// → 聚焦输入框。资源管理器 / 标签页 / 编辑器右键的「引用该文件」都走这里；不读内容，大文件与二进制也能引用。
-function aiReferencePath(path, name) {
-    if (!path) return;
-    if (!aiPanel) initAIPanel();
-    if (!aiPanel || !aiPanel.referencePath) {
-        flash('AI 面板不可用', true);
-        return;
-    }
-    aiPanel.open(true);
-    aiPanel.referencePath(path, name || '');
-}
-
-// 外部拖放（整块 AI 面板是落点，见 shell/file-drop-router.js）：把一批文件附加进输入区。
-// 图片走降采样图片通道、视频走 base64 视频通道、其余按文本读（读不了正文自动降级为路径引用）。
-// 群聊视图没有附件能力——明确说一句，而不是静默把附件塞进看不见的会话输入区。
-function attachPathsToAI(paths) {
-    const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
-    if (!list.length) return Promise.resolve();
-    if (!aiPanel) initAIPanel();
-    if (!aiPanel || typeof aiPanel.attachPaths !== 'function') {
-        flash('AI 面板不可用', true);
-        return Promise.resolve();
-    }
-    const panelEl = document.getElementById('ai-panel');
-    if (panelEl && panelEl.classList.contains('ai-group-mode')) {
-        flash('群聊视图暂不支持附件：切回普通会话后再把文件拖进来', true);
-        return Promise.resolve();
-    }
-    aiPanel.open(true);
-    return Promise.resolve(aiPanel.attachPaths(list)).catch((e) => {
-        flash('附加失败：' + ((e && e.message) || e), true);
-    });
-}
-
-// 运行面板「发给 AI 分析」：只预填输入框，发送与否由用户决定（不自动触发模型调用）
-function openAIPanelWithDraft(text) {
-    if (!aiPanel) initAIPanel();
-    if (!aiPanel || !aiPanel.bridgeSetDraft) {
-        flash('AI 面板不可用', true);
-        return;
-    }
-    aiPanel.bridgeSetDraft(text);
-}
-
-// 右键菜单的 AI 引用入口（引用该文件 / 引用选取）：不再要求面板已打开——
-// 点击时自动开面板；同一文件（标签页 / 资源管理器 / 编辑器右键）只有一个入口，不再并排两个 AI 项。
-// 图标统一走注册表的 sparkles（原 20 网格手写星花已删除）。
-function aiReferenceFileMenuItems(doc) {
-    if (!doc || !doc.path) return [];
-    return [{
-        label: '引用该文件',
-        icon: 'sparkles',
-        action: () => aiReferencePath(doc.path, doc.name || ''),
-    }];
-}
-
-function aiEditorReferenceMenuItems() {
-    if (!docSvc.file || !docSvc.file.path) return [];
-    const selected = selectedText();
-    if (selected && selected.trim()) {
-        const caret = appActionDocCaret(docSvc.file);
-        if (caret.selection) {
-            return [{
-                label: '引用选取',
-                icon: 'sparkles',
-                action: () => {
-                    if (!aiPanel) initAIPanel();
-                    if (!aiPanel || !aiPanel.referenceSelection) {
-                        flash('AI 面板不可用', true);
-                        return;
-                    }
-                    aiPanel.open(true);
-                    aiPanel.referenceSelection();
-                },
-            }];
-        }
-    }
-    return [{
-        label: '引用该文件',
-        icon: 'sparkles',
-        action: () => aiReferencePath(docSvc.file.path, docSvc.file.name || ''),
-    }];
-}
-
-function setAIPanelMode(mode) {
-    if (!aiPanel) initAIPanel();
-    if (aiPanel) aiPanel.setMode(mode);
-}
 
 // 消息中心：状态栏【消息】入口 + 浮层面板 + 持久化队列（AI notify_send / 失败·提问·审批 / 版本更新进这里；
 // 例行「任务完成」不进——会刷屏，见 ai/core/ai-notify-policy.js）。
@@ -4064,7 +3981,6 @@ const menuItems = createMenuItems({
     showTutorial: (...a) => showTutorial(...a), openExternalUrl: (...a) => openExternalUrl(...a), showTerms: (...a) => showTerms(...a), showPrivacy: (...a) => showPrivacy(...a),
     openDevTools: (...a) => openDevTools(...a),
 });
-
 
 
 // ===== 资源管理器快捷键（复制 / 剪切 / 粘贴 / 撤销 / 全局 keydown）=====

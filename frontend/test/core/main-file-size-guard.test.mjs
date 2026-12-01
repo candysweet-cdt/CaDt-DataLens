@@ -141,7 +141,12 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       shortcut-router（8 个快捷键判定）、bookmark-ui（5 个书签 UI 动作）、
 //       window-modes（渲染/菜单/切换 + 两条顺序约束）、root-switch（轻量换根）。
 //       搬的都是域逻辑而非装配代码：main.js 的问题一直是「域的实现在组合根里」。
-const MAIN_BASELINE_LINES = 4838;
+//       4838 → 4676（2026-12 P2 回补）：两批域逻辑搬出组合根——
+//       编辑区收起状态簇（editor/editor-collapse.ts，含 3 个状态与 MutationObserver）、
+//       AI 面板宿主桥（shell/ai-panel-host.ts，7 个转发函数）。
+//       判据：编辑区收起是「状态簇」（3 状态只被 5 函数读写，外部无引用）→ 整体搬；
+//       AI 面板桥是「转发层」（面板所有权留组合根，模块只经 getter 取）。
+const MAIN_BASELINE_LINES = 4676;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))

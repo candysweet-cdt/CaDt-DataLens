@@ -1,0 +1,140 @@
+// shell/ai-panel-host.ts：组合根对 AI 面板的宿主桥。
+//
+// 从 main.js 搬出（2026-12 P2）。这 7 个函数是「宿主 UI 事件 → AI 面板」的转发层：
+// 资源管理器/标签页/编辑器右键的「引用该文件」、外部拖放附加、运行面板「发给 AI 分析」、
+// 面板开关与形态切换。
+//
+// 它们**不持有面板引用**——aiPanel 的所有权留在组合根（242 处引用），本模块只经
+// ensurePanel / getPanel 取。这样两边都能用同一份实例，不会出现两个 aiPanel。
+//
+// 一条贯穿规则：任何入口都要先确保面板存在（惰性初始化，幂等），再判断能力是否具备；
+// 缺能力时给一句人话而不是静默失败。
+
+export type AiPanelHostDeps = {
+    /** 确保面板已创建并返回（内部调 initAIPanel，幂等）。 */
+    ensurePanel: () => any;
+    /** 只读当前面板，不初始化。 */
+    getPanel: () => any;
+    flash: (message: string, isError?: boolean) => void;
+    /** 当前活动文档（编辑器右键的引用目标）。 */
+    getFile: () => any;
+    /** 当前选区文本（判断是「引用选取」还是「引用该文件」）。 */
+    getSelectedText: () => string;
+    /** 文档光标位置（判断选区是否真的有范围）。 */
+    docCaret: (doc: any) => any;
+};
+
+export function createAiPanelHost(deps: AiPanelHostDeps) {
+    function ensure() {
+        let panel = deps.getPanel();
+        if (!panel) panel = deps.ensurePanel();
+        return panel;
+    }
+
+    function toggleAIPanel(force?: boolean) {
+        const panel = ensure();
+        if (panel) panel.toggle(force);
+    }
+
+    // AI 引用统一入口：打开面板（若关着）→ 只挂路径引用（<file_reference>，内容由模型自己 read_file）
+    // → 聚焦输入框。资源管理器 / 标签页 / 编辑器右键的「引用该文件」都走这里；
+    // 不读内容，大文件与二进制也能引用。
+    function aiReferencePath(path: string, name?: string) {
+        if (!path) return;
+        const panel = ensure();
+        if (!panel || !panel.referencePath) {
+            deps.flash('AI 面板不可用', true);
+            return;
+        }
+        panel.open(true);
+        panel.referencePath(path, name || '');
+    }
+
+    // 外部拖放（整块 AI 面板是落点，见 shell/file-drop-router.ts）：把一批文件附加进输入区。
+    // 图片走降采样图片通道、视频走 base64 视频通道、其余按文本读（读不了正文自动降级为路径引用）。
+    // 群聊视图没有附件能力——明确说一句，而不是静默把附件塞进看不见的会话输入区。
+    function attachPathsToAI(paths: any) {
+        const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
+        if (!list.length) return Promise.resolve();
+        const panel = ensure();
+        if (!panel || typeof panel.attachPaths !== 'function') {
+            deps.flash('AI 面板不可用', true);
+            return Promise.resolve();
+        }
+        const panelEl = document.getElementById('ai-panel');
+        if (panelEl && panelEl.classList.contains('ai-group-mode')) {
+            deps.flash('群聊视图暂不支持附件：切回普通会话后再把文件拖进来', true);
+            return Promise.resolve();
+        }
+        panel.open(true);
+        return Promise.resolve(panel.attachPaths(list)).catch((e: any) => {
+            deps.flash('附加失败：' + ((e && e.message) || e), true);
+        });
+    }
+
+    // 运行面板「发给 AI 分析」：只预填输入框，发送与否由用户决定（不自动触发模型调用）
+    function openAIPanelWithDraft(text: string) {
+        const panel = ensure();
+        if (!panel || !panel.bridgeSetDraft) {
+            deps.flash('AI 面板不可用', true);
+            return;
+        }
+        panel.bridgeSetDraft(text);
+    }
+
+    // 右键菜单的 AI 引用入口（引用该文件 / 引用选取）：不再要求面板已打开——
+    // 点击时自动开面板；同一文件（标签页 / 资源管理器 / 编辑器右键）只有一个入口，
+    // 不再并排两个 AI 项。图标统一走注册表的 sparkles。
+    function aiReferenceFileMenuItems(doc: any) {
+        if (!doc || !doc.path) return [];
+        return [{
+            label: '引用该文件',
+            icon: 'sparkles',
+            action: () => aiReferencePath(doc.path, doc.name || ''),
+        }];
+    }
+
+    function aiEditorReferenceMenuItems() {
+        const file = deps.getFile();
+        if (!file || !file.path) return [];
+        const selected = deps.getSelectedText();
+        if (selected && selected.trim()) {
+            const caret = deps.docCaret(file);
+            if (caret.selection) {
+                return [{
+                    label: '引用选取',
+                    icon: 'sparkles',
+                    action: () => {
+                        const panel = ensure();
+                        if (!panel || !panel.referenceSelection) {
+                            deps.flash('AI 面板不可用', true);
+                            return;
+                        }
+                        panel.open(true);
+                        panel.referenceSelection();
+                    },
+                }];
+            }
+        }
+        return [{
+            label: '引用该文件',
+            icon: 'sparkles',
+            action: () => aiReferencePath(file.path, file.name || ''),
+        }];
+    }
+
+    function setAIPanelMode(mode: string) {
+        const panel = ensure();
+        if (panel) panel.setMode(mode);
+    }
+
+    return {
+        aiEditorReferenceMenuItems,
+        aiReferenceFileMenuItems,
+        aiReferencePath,
+        attachPathsToAI,
+        openAIPanelWithDraft,
+        setAIPanelMode,
+        toggleAIPanel,
+    };
+}
