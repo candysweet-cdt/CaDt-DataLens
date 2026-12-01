@@ -150,6 +150,10 @@ import * as planCleanupCore from './ai/core/plan-cleanup.ts';
 import {createStorageAutoClean} from './settings/storage-autoclean.ts';
 import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/menu-bar.ts';
+import {createShortcutRouter} from './shell/shortcut-router.ts';
+import {createBookmarkUi} from './editor/bookmark-ui.ts';
+import {createWindowModes} from './shell/window-modes.ts';
+import {createRootSwitch} from './shell/root-switch.ts';
 import {createModeSwitch} from './shell/mode-switch.ts';
 import {createTitlebarPopovers} from './shell/titlebar-popovers.ts';
 import {createSettingsUI} from './settings/settings-ui.ts';
@@ -691,6 +695,94 @@ let flashTimer = 0;
 let readingMode = null;
 
 const settingsKey = SETTINGS_KEY;
+// 快捷键分发的目标判定层（shell/shortcut-router.ts）：8 个判定函数从组合根搬出。
+// 依赖全部传 getter：本文件后面才声明的 findState / explorer / explorerOps 也能懒取。
+const shortcutRouter = createShortcutRouter({
+    findState: () => findState,
+    findTarget: () => findTarget(),
+    closeFindBar: (opts) => closeFindBar(opts),
+    ensureFindBarHost: () => ensureFindBarHost(),
+    runFind: (opts) => runFind(opts),
+    elsDialogs: () => elsDialogs,
+    explorer: () => explorer,
+    explorerOps: () => explorerOps,
+});
+const {
+    handleExplorerUndoKey, isDialogOpen, isExplorerUndoTarget, isPlainTextEntryTarget,
+    isPlainTextUndoTarget, isTypingTarget, treeShortcutSelection, updateSearchState,
+} = shortcutRouter;
+
+// 书签 UI 入口（editor/bookmark-ui.ts）：总览 / 列表 / 清除 / 删除 / 跳转
+const bookmarkUi = createBookmarkUi({
+    getFile: () => docSvc.file,
+    getDocs: () => docSvc.docs,
+    findDocByPath: (path) => findDocByPath(path),
+    openPaths: (paths) => openPaths(paths),
+    selectLineInDoc: (doc, line) => selectLineInDoc(doc, line),
+    openQuickSwitchAt: (pane) => openQuickSwitchAt(pane),
+    clearDocBookmarks: (doc) => clearDocBookmarks(doc),
+    removeBookmarkAt: (doc, row) => removeBookmarkAt(doc, row),
+    rememberDocView: (doc) => rememberDocView(doc),
+    flash: (msg, isErr) => flash(msg, isErr),
+});
+const {bookmarkOverviewForUI, clearDocBookmarksCurrent, jumpBookmarkEntry, openBookmarkList, removeBookmarkEntry} = bookmarkUi;
+
+// 窗口模式（shell/window-modes.ts）：渲染 + 菜单 + 切换（含两条顺序约束）
+const windowModes = createWindowModes({
+    node: () => els.wsMode,
+    nameEl: () => els.wsModeName,
+    iconEl: () => els.wsModeIcon,
+    isMultiWorkspace: () => isMultiWorkspace(),
+    // 多工作区标记的唯一写入点（root-scope 白名单要求）：window-modes 只经此置位
+    setHarnessWindow: (multi) => { window.__harnessWindow = multi; },
+    ws: wsSvc,
+    syncWindowRegRegistration: (root) => syncWindowRegRegistration(root),
+    iconSvg: (icon, size) => iconSvg(icon, size),
+    ctxMenu: () => ctxMenu,
+    activeSessionIdNow: () => activeSessionIdNow(),
+    closeFolder: () => closeFolder(),
+    viewRootMod: () => viewRootMod,
+    settings: () => settings,
+    persistSettingsLight: () => persistSettingsLight(),
+    aiPanel: () => aiPanel,
+    followSessionWorkspace: (id) => followSessionWorkspace(id),
+    renderWorkspaceCrumbs: () => renderWorkspaceCrumbs(),
+    updateWindowTitle: () => updateWindowTitle(),
+    syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
+    restoreActiveSessionAfterModeSwitch: (id) => restoreActiveSessionAfterModeSwitch(id),
+    flash: (msg, isErr) => flash(msg, isErr),
+    openFolderWorkspace: (dir) => openFolderWorkspace(dir),
+    baseNameOf: (p) => baseNameOf(p),
+    backend: () => backend,
+    defaultFolderDir: () => defaultFolderDir(),
+    saveSessionNow: (opts) => saveSessionNow(opts),
+});
+const {renderWindowMode, showWindowModeMenu, switchWindowMode} = windowModes;
+
+// 轻量换根（shell/root-switch.ts）：会话切换引起的根变更只做「切根 + 轻刷」
+const rootSwitch = createRootSwitch({
+    isMultiWorkspace: () => isMultiWorkspace(),
+    applyViewRoot: (dir) => applyViewRoot(dir),
+    ws: () => wsSvc,
+    sessionPathKey: (p) => sessionPathKey(p),
+    saveSessionNow: (opts) => saveSessionNow(opts),
+    syncWindowRegRegistration: (dir) => syncWindowRegRegistration(dir),
+    mavenUi: () => mavenUi,
+    memoWorkspaceChanged: () => memoWorkspaceChanged,
+    rememberRecentOpen: (dir, name, flag) => rememberRecentOpen(dir, name, flag),
+    baseNameOf: (p) => baseNameOf(p),
+    scheduleSessionSave: () => scheduleSessionSave(),
+    explorer: () => explorer,
+    syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
+    applySidebarUI: () => applySidebarUI(),
+    gitStateCache: () => gitStateCache,
+    renderWorkspaceCrumbs: () => renderWorkspaceCrumbs(),
+    updateWindowTitle: () => updateWindowTitle(),
+    aiPanel: () => aiPanel,
+    activityLog: () => activityLog,
+});
+const {switchRootLight} = rootSwitch;
+
 const uiFonts = [
     {id: 'inter', name: 'Inter', family: '"Inter"'},
     {id: 'system', name: 'Segoe UI', family: '"Segoe UI"'},
@@ -1713,46 +1805,6 @@ const {
   waitUntil, selectLineInDoc, openTargets, baseNameOf,
 } = docOpen;
 
-// —— 书签总览与 app_control 书签动作（数据纯函数在 editor/bookmark-list.js）——
-// 口径：书签随会话快照只持久化打开中的标签页，聚合/增删只针对打开中的文档；
-// 动作里 path 指到未打开文件时先打开（add/goto），未打开文件的删除直接报错。
-function bookmarkOverviewForUI() {
-    return bookmarkOverview(docSvc.docs);
-}
-
-function openBookmarkList() {
-    openQuickSwitchAt('bookmarks');
-}
-
-function clearDocBookmarksCurrent() {
-    if (!docSvc.file) {
-        flash('当前没有打开的文件');
-        return;
-    }
-    const count = clearDocBookmarks(docSvc.file);
-    if (!count) {
-        flash('当前文件没有书签');
-        return;
-    }
-    rememberDocView(docSvc.file);
-    flash('已清除 ' + count + ' 个书签');
-}
-
-function removeBookmarkEntry(entry) {
-    const doc = findDocByPath(entry && entry.path);
-    if (!doc) return false;
-    const result = removeBookmarkAt(doc, Number(entry && entry.row) || 0);
-    if (result.existed) rememberDocView(doc);
-    return result.existed;
-}
-
-async function jumpBookmarkEntry(entry) {
-    const path = entry && entry.path;
-    if (!path) return;
-    await openPaths([path]);
-    const doc = findDocByPath(path);
-    if (doc) await selectLineInDoc(doc, (Number(entry && entry.row) || 0) + 1);
-}
 
 async function openDialog() {
     try {
@@ -1863,52 +1915,6 @@ const {
   syncExplorerActive, currentSessionScopeRoot, workspaceMarkOpened,
 } = workspaceOpen;
 
-// ===== 轻量换根（方案 §4.6 / §4.9.7 F6）=====
-// 会话切换引起的根变更只做「切根 + 轻刷」：树、面包屑、标题、监听换根、AI 面板当前根。
-// **不做**重活——不跑 lifecycle 钩子、不强制刷 git / 指纹、不做全量 applySettings 重绘
-// （§4.6 的「重」档正是这些）。真正「打开工作区」仍走 openFolderWorkspace。
-// 返回 true = 确实换了根，false = 同根 / 空根（调用方可据此决定要不要刷面板）。
-function switchRootLight(dir) {
-    if (!dir) return false;
-    // 多工作区窗口**不能**换「窗口绑定」：workspaceFolder 必须恒为空（它是
-    // activeSessionByWorkspace 的 key / 快照槽 / scopeRootOf 兜底的判据，写进去会连环出错）。
-    // 这里改走视图跟随，行为上等价于「树切到该目录」，但不碰窗口状态。
-    // 当前唯一的调用方是 openWorkspaceFolder 的 switchInPlace 分支（跨工作区会话换手）。
-    if (isMultiWorkspace()) return applyViewRoot(dir);
-    if (wsSvc.folder && sessionPathKey(dir) === sessionPathKey(wsSvc.folder)) return false;
-    // 旧工作区的会话快照先落盘：per-workspace 恢复靠它，延后到切换之后就会把旧根的
-    // 打开文件记到新根名下。
-    if (wsSvc.folder) saveSessionNow();
-    wsSvc.folder = dir;
-    // 窗口注册表 / Maven 图标 / 便签作用域都是「跟着根走」的轻活（同步、无 IO 扫描）
-    syncWindowRegRegistration(dir);
-    if (mavenUi) mavenUi.syncTrigger();
-    if (memoWorkspaceChanged) memoWorkspaceChanged();
-    rememberRecentOpen(dir, baseNameOf(dir) || dir, true);
-    scheduleSessionSave();
-    if (explorer) {
-        explorer.setMode('tree', false);
-        explorer.setRoot(dir);
-    }
-    syncWorkspaceWatcher();
-    applySidebarUI();
-    // git 是「中档」项（大仓库 status 能到秒级）：轻量换根**不主动跑** git status，只把
-    // 缓存标脏。否则面包屑会把上一个仓库的分支名挂在新根上，回滚还会拿旧仓库的
-    // untracked 清单；下一次真实刷新（git 面板轮询 / 用户手动刷新）会重新取数。
-    gitStateCache.available = false;
-    gitStateCache.branch = '';
-    gitStateCache.map.clear();
-    gitStateCache.untrackedSet.clear();
-    gitStateCache.ignoredSet.clear();
-    renderWorkspaceCrumbs();
-    updateWindowTitle();
-    // 通知 AI 面板：当前根变了（refreshSessionList 内部会按新工作区对齐当前会话，
-    // 只刷列表会把旧对话留在主区）
-    if (aiPanel && aiPanel.refreshSessionList) aiPanel.refreshSessionList();
-    if (aiPanel && aiPanel.refreshSessionBadge) aiPanel.refreshSessionBadge();
-    activityLog.log('workspace.switch-root', dir, {}, {noRel: true});
-    return true;
-}
 
 
 
@@ -3045,143 +3051,6 @@ async function openHarnessWindow() {
 //
 // 取舍：切换不迁移标签页、不重建窗口（编辑器按路径寻址，跨目录标签本来就能留）。
 // 只切「标记 + 工作区绑定 + 快照槽」。重启后回到命令行参数决定的形态（不在设置里持久化）。
-const WINDOW_MODE_NODE = () => els.wsMode;
-const WINDOW_MODE_NAME = () => els.wsModeName;
-const WINDOW_MODE_ICON = () => els.wsModeIcon;
-
-function renderWindowMode() {
-    const chip = WINDOW_MODE_NODE();
-    if (!chip) return;
-    const multi = isMultiWorkspace();
-    // 自愈：多工作区下 workspaceFolder 必须为空（见 currentRoot 的注释——它是
-    // activeSessionByWorkspace 的 key / 会话快照槽 / scopeRootOf 兜底的判据）。
-    // 万一被某条旧路径写脏（例如「打开…」误走 openFolderWorkspace），这里清掉，
-    // 否则脏值会一直污染上面那三处，表现为「徽标与文件树显示两个不同仓库」。
-    if (multi && wsSvc.folder) {
-        wsSvc.folder = null;
-        syncWindowRegRegistration('');
-    }
-    const nameEl = WINDOW_MODE_NAME();
-    const iconEl = WINDOW_MODE_ICON();
-    if (nameEl) nameEl.textContent = multi ? '多工作区' : '单工作区';
-    if (iconEl) iconEl.innerHTML = iconSvg(multi ? 'layers' : 'folder', 14);
-    chip.classList.toggle('is-multi', multi);
-    // 不挂 tooltip：模式名与图标本身就说明了状态，鼠标划过再弹一层说明是噪音
-    // （标题栏这三枚 chip 统一不给 tip）。差异在点开的菜单里有逐项 description。
-    chip.setAttribute('aria-label', '窗口模式：' + (multi ? '多工作区' : '单工作区'));
-}
-
-function showWindowModeMenu(anchor) {
-    if (!ctxMenu) return;
-    const multi = isMultiWorkspace();
-    ctxMenu.open([
-        {
-            label: '单工作区',
-            icon: 'folder',
-            description: '绑定一个目录：树、搜索、Git 与 AI 工具都用它',
-            checked: !multi,
-            action: () => switchWindowMode(false),
-        },
-        {
-            label: '多工作区',
-            icon: 'layers',
-            description: '不绑目录：每个 AI 会话带着自己的工作区，未绑定的用会话沙盒',
-            checked: multi,
-            action: () => switchWindowMode(true),
-        },
-    ], anchor.getBoundingClientRect().left, anchor.getBoundingClientRect().bottom + 4);
-}
-
-// 切到多工作区：先关掉当前工作区（closeFolder 内部 saveSessionNow 会把布局存进**当前**槽，
-// 顺序必须是「存旧槽 → 切标记」，反过来会把普通布局写进 harness 槽）。
-// 切回工作区：先切标记再打开目录，openFolderWorkspace 的防抖保存自然写进普通槽。
-async function switchWindowMode(multi) {
-    if (multi === isMultiWorkspace()) return;
-    // 切换会换 activeSession 的 key，先把当前会话记下来，切完再搬过去
-    const keepId = activeSessionIdNow();
-    if (multi) {
-        // 顺序不能反：closeFolder 内部的 saveSessionNow 要把布局存进**当前（普通）槽**，
-        // 先切标记的话这份布局会被写进 harness 槽。
-        if (wsSvc.folder) closeFolder();
-        window.__harnessWindow = true;
-        viewRootMod.viewRootOrphan = false;
-        // 记住形态：下次启动恢复成多工作区（命令行 --harness 仍优先）
-        settings.windowMode = 'multi';
-        persistSettingsLight();
-        renderWindowMode();
-        try {
-            const list = aiPanel && aiPanel.bridgeListSessions ? aiPanel.bridgeListSessions() : [];
-            const active = list.find((s) => s.active);
-            if (active) followSessionWorkspace(active.id);
-            else { viewRootMod.lastFocusedRoot = ''; renderWorkspaceCrumbs(); updateWindowTitle(); }
-        } catch (e) { /* 跟随失败不影响切换本身 */ }
-        syncWorkspaceWatcher();
-        if (aiPanel && aiPanel.refreshSessionList) aiPanel.refreshSessionList();
-        // 排序规则变了（单：当前工作区置顶；多：按名称固定序），当前会话可能被挤出滚动区。
-        // 主动定位一次，保证「我一直在看的那个会话」还在眼前。
-        // 同时把切换前的会话搬到多工作区的槽（全局回退值），否则会读回多工作区那条历史值。
-        restoreActiveSessionAfterModeSwitch(keepId);
-        updateWindowTitle();
-        flash('已切换到多工作区：AI 会话各自带着自己的工作区');
-        return;
-    }
-    // 切回单工作区：优先**复用当前聚焦会话的工作区**（lastFocusedRoot），别再弹框让用户
-    // 重选一遍——用户刚在多工作区里看的就是这个仓库，让他再点一次是多余动作。
-    // 只有「当前会话没有工作区」（会话沙盒 / 未绑定 / 面板还没聚焦任何会话）时才弹框。
-    const reuse = viewRootMod.lastFocusedRoot || '';
-    if (reuse) {
-        // 先把多工作区布局存进 harness 槽：openFolderWorkspace 内部只在
-        // `workspaceFolder` 非空时 saveSessionNow()，而这里恒空 → 不存就丢。
-        // 槽的选择取决于 __harnessWindow，所以必须在切标记**之前**存。
-        try { saveSessionNow(); } catch (e) { /* 快照失败不拦切换 */ }
-        window.__harnessWindow = false;
-        viewRootMod.lastFocusedRoot = '';
-        viewRootMod.viewRootOrphan = false;
-        // 记住形态：下次启动恢复成单工作区
-        settings.windowMode = 'single';
-        persistSettingsLight();
-        renderWindowMode();
-        // openFolderWorkspace 会跑完整打开流程（树 / 监听 / Git / 便签 / lifecycle 钩子）——
-        // 从多工作区切回单工作区就是「真的打开这个目录」，用它是对的。
-        // 它内部会 refreshSessionList（可能还顺带对齐会话），所以定位要等它跑完：
-        // 否则会话列表还没按新排序重画，reveal 定位到的是旧 DOM 位置。
-        Promise.resolve(openFolderWorkspace(reuse))
-            .catch(() => {})
-            .then(() => restoreActiveSessionAfterModeSwitch(keepId));
-        syncWorkspaceWatcher();
-        updateWindowTitle();
-        flash('已切换到单工作区：' + (baseNameOf(reuse) || reuse));
-        return;
-    }
-    let dir = '';
-    try {
-        dir = await backend.OpenFolderDialog(defaultFolderDir());
-    } catch (e) {
-        flash('打开文件夹失败：' + e, true);
-        return;
-    }
-    if (!dir) {
-        // 取消：留在多工作区（不留一个「既非此也非彼」的窗口）
-        flash('未选择目录，保持多工作区模式');
-        return;
-    }
-    // 同上：弹框期间仍是多工作区，布局先存进 harness 槽再切。
-    try { saveSessionNow(); } catch (e) { /* 快照失败不拦切换 */ }
-    window.__harnessWindow = false;
-    viewRootMod.lastFocusedRoot = '';
-    viewRootMod.viewRootOrphan = false;
-    // 记住形态：下次启动恢复成单工作区
-    settings.windowMode = 'single';
-    persistSettingsLight();
-    renderWindowMode();
-    // 同上一分支：等 openFolderWorkspace 跑完再定位（它会重画会话列表）
-    Promise.resolve(openFolderWorkspace(dir))
-        .catch(() => {})
-        .then(() => restoreActiveSessionAfterModeSwitch(keepId));
-    syncWorkspaceWatcher();
-    updateWindowTitle();
-    flash('已切换到单工作区：' + (baseNameOf(dir) || dir));
-}
 
 // 让当前会话在会话列表里可见。切模式后排序规则变了（单工作区当前组置顶 / 多工作区名称序），
 // 当前会话可能被挤出滚动区——用户会觉得「我一直在看的那个会话不见了」。
@@ -4273,73 +4142,6 @@ const menuItems = createMenuItems({
 });
 
 
-// ===== 查找状态 / 输入目标判定 / 关闭浮层（快捷键分发的前置判定）=====
-function updateSearchState() {
-    if (!findState.open) return;
-    if (!findTarget()) {
-        closeFindBar({keepFocus: true});
-        return;
-    }
-    ensureFindBarHost();
-    runFind({keepIndex: true});
-}
-
-function isDialogOpen() {
-    return !elsDialogs.mask.classList.contains('hidden');
-}
-
-function isTypingTarget() {
-    const el = document.activeElement;
-    if (!el) return false;
-    const tag = (el.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
-    if (el.isContentEditable) return true;
-    return !!(el.closest && el.closest('.ace_editor'));
-}
-
-// Ctrl+Z / Ctrl+Y：普通文本输入控件（AI 输入框、设置项、查找框等）的撤销交给控件自己的撤销栈，
-// 别被全局快捷键抢去做编辑器 undo/redo；Ace / jsoneditor 仍走 doUndo/doRedo（含空栈回退已保存态）。
-function isPlainTextUndoTarget() {
-    if (!isTypingTarget()) return false;
-    const active = document.activeElement;
-    if (!active) return false;
-    if (active.closest && active.closest('.ace_editor')) return false;
-    if (active.matches && active.matches('textarea.jsoneditor-text')) return false;
-    return true;
-}
-
-// 文件树聚焦时 Ctrl+Z/Y 走 explorerOps 的操作历史（删除可从回收站还原），而不是编辑器撤销。
-// 必须在捕获层拦截器和冒泡层全局快捷键之前判定。
-function isExplorerUndoTarget() {
-    return !!(explorer && explorer.hasFocus && explorer.hasFocus());
-}
-
-function handleExplorerUndoKey(e) {
-    if (!isExplorerUndoTarget()) return false;
-    const key = (e.key || '').toLowerCase();
-    const redo = key === 'y' || (key === 'z' && e.shiftKey);
-    if (!redo && key !== 'z') return false;
-    e.preventDefault();
-    e.stopPropagation();
-    if (redo) explorerOps.redoExplorer();
-    else explorerOps.undoExplorer();
-    return true;
-}
-
-// 编辑器（Ace 隐藏输入框）不算纯文本输入，允许编辑器内使用 Git 快捷键
-function isPlainTextEntryTarget() {
-    const el = document.activeElement;
-    if (!el) return false;
-    if (el.closest && el.closest('.ace_editor')) return false;
-    const tag = (el.tagName || '').toLowerCase();
-    return tag === 'input' || tag === 'textarea' || tag === 'select' || !!el.isContentEditable;
-}
-
-function treeShortcutSelection() {
-    const selected = explorer && explorer.getSelection();
-    if (!selected || !selected.length || !explorer.hasFocus() || isTypingTarget() || isDialogOpen()) return null;
-    return selected;
-}
 
 // ===== 资源管理器快捷键（复制 / 剪切 / 粘贴 / 撤销 / 全局 keydown）=====
 document.addEventListener('copy', (e) => {

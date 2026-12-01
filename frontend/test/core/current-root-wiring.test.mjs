@@ -80,14 +80,16 @@ test('currentRoot 的单一来源存在且语义正确', () => {
 });
 
 test('switchRootLight 在多工作区下不写 workspaceFolder', () => {
-    const start = src.indexOf('function switchRootLight(dir) {');
+    // switchRootLight 已搬 shell/root-switch.ts（2026-12 P1）
+    const rsSrc = readFileSync(join(here, '../../src/shell/root-switch.ts'), 'utf8');
+    const start = rsSrc.indexOf('function switchRootLight(dir');
     assert.ok(start > 0, '找不到 switchRootLight');
     // 只看函数开头一段：harness 守卫必须在写入 workspaceFolder 之前
-    const head = src.slice(start, start + 1200);
-    assert.match(head, /isMultiWorkspace\(\)\)\s*return applyViewRoot/,
+    const head = rsSrc.slice(start, start + 1200);
+    assert.match(head, /isMultiWorkspace\(\)\)\s*return\s+[\w.]*applyViewRoot/,
         'switchRootLight 必须在 harness 下改走 applyViewRoot（否则会写脏窗口绑定根）');
     const guardIdx = head.indexOf('applyViewRoot');
-    const writeIdx = head.indexOf('workspaceFolder = dir');
+    const writeIdx = head.indexOf('ws.folder = dir');
     // writeIdx < 0 表示这段窗口内没出现写回（函数更靠下），同样说明守卫在前。
     assert.ok(writeIdx < 0 || guardIdx < writeIdx,
         'harness 守卫必须在 `workspaceFolder = dir` 之前');

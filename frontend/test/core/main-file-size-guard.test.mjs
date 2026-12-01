@@ -137,7 +137,11 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       closeAllMenus / wrapMenuActions / openDropdownSubmenu + 5 个模块级状态 + 三处
 //       事件绑定，共 154 行）搬进 shell/menu-bar.ts，顺带消除了该模块对 main.js 的
 //       反向依赖（原先经 deps 拿 openMenu / closeAllMenus）。
-const MAIN_BASELINE_LINES = 5038;
+//       5038 → 4838（2026-12 P1 第二批）：4 个域逻辑块搬出组合根——
+//       shortcut-router（8 个快捷键判定）、bookmark-ui（5 个书签 UI 动作）、
+//       window-modes（渲染/菜单/切换 + 两条顺序约束）、root-switch（轻量换根）。
+//       搬的都是域逻辑而非装配代码：main.js 的问题一直是「域的实现在组合根里」。
+const MAIN_BASELINE_LINES = 4838;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
