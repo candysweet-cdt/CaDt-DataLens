@@ -50,6 +50,13 @@ const PACKAGES = [
     {name: 'config-model', files: ['ai/core/ai-config-model.ts']},
     {name: 'usage-templates', files: ['ai/usage/ai-usage-templates.ts']},
     {name: 'ai-constants', files: ['ai/core/ai-constants.ts']},
+    // 2026-12 二次普查（判据改为「工厂之外的独立顶层函数」）补登记的纯函数库
+    {name: 'model-catalog', files: ['ai/core/model-catalog.ts']},
+    {name: 'gen-model', files: ['ai/gen/ai-gen-model.ts']},
+    {name: 'permissions', files: ['ai/security/ai-permissions.ts']},
+    // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
+    // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
+    // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。
 ];
 
 function collect(rel) {
