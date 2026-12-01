@@ -372,29 +372,17 @@ func NewApp() *App {
 
 // ===== 启动流程 =====
 
-// wireEventHooks 接线各引擎的事件出口与应用级日志。
-//
-// 为什么单拎出来（2026-12-01）：这些钩子原本散在 startup() 里，只能靠「启动一次应用看看」
-// 验证；漏一个的表现是某个功能永远不响应、且不报错（Emit 为 nil 时引擎静默丢事件）。
-// 现在它是纯赋值、无副作用（emitAppEvent 在 wailsApp 为 nil 时直接返回），
-// app_wiring_test.go 可以直接调用它再断言探针。
-func (a *App) wireEventHooks() {
-	// 通知激活回调已随 notify.Deps 在 NewApp 装配；其余事件出口也都在构造期注入，
-	// 这里不再需要赋值（保留方法供 app_wiring_test.go 断言）。
-}
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	// 关闭行为（点 X 退出还是最小化到托盘）：配置在 config.json，前端设置页只负责推过来。
 	a.closeAction = appconfig.CloseAction()
-	// 事件出口与应用级日志：抽成独立方法，测试可以在不起 Wails 的情况下断言「都接上了」。
-	a.wireEventHooks()
 	if a.convert != nil {
 		a.waitConvertTimeout()
 		return
 	}
 	// 系统通知的应用标识必须在发出第一条 Toast 之前登记好，
 	// 否则 Windows 只返回成功、不显示（见 internal/notify 的 ensureToastAppID）。
-	// 点击通知的激活回调在 wireEventHooks 里接（同一批事件出口，便于守卫统一断言）。
+	// 点击通知的激活回调随 notify.Deps 在 NewApp 装配（见 app_core.go）。
 	notify.Prepare(a.notifyDeps)
 	sqlview.CleanupTempFiles()
 	reading.CleanupCacheOnStartup()

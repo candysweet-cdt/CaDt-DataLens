@@ -3,7 +3,6 @@
 #   UPDATE_GO_ARCH_BASELINE=1 go test -run TestRootGlobalBudget .
 # 只减不增：新服务一律在 NewApp 里装配并在 App 上持字段，不要退化成包级单例。
 assets
-compositionProbes
 crashCleanPending
 crashCleanSkip
 crashCleanedRoots
@@ -14,11 +13,9 @@ findWindowMu
 findWindowPID
 findWindowResult
 imeUser32
-initProbes
 kernel32
 mainWin
 mcpSampleFS
-optionalProbes
 procEnumWindows
 procGetClassNameW
 procGetModuleHandleW
@@ -37,7 +34,6 @@ procShutdownProbe
 reuseSeq
 reuseWaiters
 skillAssets
-startupProbes
 user32
 wailsApp
 winGeom
