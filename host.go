@@ -25,11 +25,9 @@ import (
 
 	"datalens/internal/activity"
 	"datalens/internal/aicatalog"
-	"datalens/internal/aichat"
 	"datalens/internal/aiconfig"
 	"datalens/internal/aigroups"
 	"datalens/internal/aischedule"
-	"datalens/internal/aitransport"
 	"datalens/internal/appconfig"
 	"datalens/internal/appdata"
 	"datalens/internal/applog"
@@ -140,12 +138,7 @@ func clipboardGetText() (string, error) {
 
 func init() {
 	// ---- AI 传输与对话（internal/aitransport + internal/aichat）----
-	// 注入诊断日志、应用版本、日志目录、流看门狗挂载点。
-	aitransport.Logf = writeAppLog
-	aitransport.Version = appVersion
-	aitransport.LogsDir = applog.Dir
-	aitransport.AttachWatchdog = aichat.AttachWatchdog
-	aichat.Logf = writeAppLog
+	// 装配在 NewApp：Transport 与 Chat 随 Deps 注入（日志 / 版本 / 日志目录 / 看门狗）。
 
 	// ---- AI 定时任务（internal/aischedule）----
 	// 事件推送在 startup 拿到 ctx 后接线（见 app_core.go）。

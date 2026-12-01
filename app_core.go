@@ -20,6 +20,7 @@ import (
 	"datalens/internal/aipermissions"
 	"datalens/internal/aischedule"
 	"datalens/internal/aitimer"
+	"datalens/internal/aitransport"
 	"datalens/internal/aiusage"
 	"datalens/internal/aiworklog"
 	"datalens/internal/appconfig"
@@ -228,7 +229,7 @@ func NewApp() *App {
 			watch.BeginQuiet()
 			return watch.EndQuiet
 		},
-	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, Chat: &aichat.Chat{}, GroupStore: &aigroups.GroupStore{}, Client: mcp.NewClient(mcp.Deps{
+	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: &skills.Skills{}, Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: &mcpsamples.Samples{}, Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: &aigroups.GroupStore{}, Client: mcp.NewClient(mcp.Deps{
 		ConfigDir:     appDataRoot,
 		Logf:          writeAppLog,
 		Version:       appVersion,
@@ -280,6 +281,19 @@ func NewApp() *App {
 			return a.sessionStore, nil
 		},
 	})
+	// AI 传输链：transport 先建（chat 要用它），chat 再把 AttachWatchdog 交给它。
+	// AttachWatchdog 是 aichat 的包级函数，不依赖 chat 实例，所以这里没有循环。
+	transport := aitransport.New(aitransport.Deps{
+		Logf:           writeAppLog,
+		Version:        appVersion,
+		LogsDir:        applog.Dir,
+		AttachWatchdog: aichat.AttachWatchdog,
+	})
+	a.Chat = aichat.New(aichat.Deps{
+		Transport: transport,
+		Emit:      func(event string, payload any) { emitAppEvent(event, payload) },
+		Logf:      writeAppLog,
+	})
 	a.pluginsBindings = newPluginsBindings(a.Manager)
 	a.storageBindings = storage.NewBindings(a.storage)
 	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)
@@ -317,9 +331,6 @@ func (a *App) wireEventHooks() {
 	}
 	watch.Emit = func(event string, data any) {
 		emitAppEvent(event, data)
-	}
-	aichat.Emit = func(event string, payload any) {
-		emitAppEvent(event, payload)
 	}
 	watch.Logf = writeAppLog
 	// 点通知的激活回调：把窗口拉回前台 + 把激活参数转给前端。

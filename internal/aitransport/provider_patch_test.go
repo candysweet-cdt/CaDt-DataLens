@@ -71,7 +71,7 @@ func TestAIChatRequestAppliesPluginBodyPatch(t *testing.T) {
 		MaxTokens: 8,
 		ExtraBody: map[string]any{"stream": false, "tool_choice": "none", "custom_flag": 7},
 	}
-	req, err := aiBuildChatRequest(context.Background(), cfg, []Message{{Role: "user", Content: "hi"}}, nil)
+	req, err := testTransport().buildChatRequest(context.Background(), cfg, []Message{{Role: "user", Content: "hi"}}, nil)
 	if err != nil {
 		t.Fatalf("构造请求失败：%v", err)
 	}

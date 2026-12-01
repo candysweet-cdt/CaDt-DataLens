@@ -46,7 +46,7 @@ func runAIStreamForTestRetry(cfg Config, messages []Message, tools []ToolDef, re
 	emit := func(name string, payload any) {
 		events = append(events, aiEventRecord{Name: name, Payload: payload})
 	}
-	err := StreamResponse(ctx, cancel, "sess#0", cfg, messages, tools, emit, retryMax)
+	err := testTransport().StreamResponse(ctx, cancel, "sess#0", cfg, messages, tools, emit, retryMax)
 	return events, err
 }
 
@@ -90,6 +90,8 @@ func writeAnthropicSSE(w http.ResponseWriter, event string, value any) {
 }
 
 // ===== OpenAI 流测试 =====
+func testTransport() *Transport { return New(Deps{}) }
+
 func TestAIStreamOpenAI(t *testing.T) {
 	requestCh := make(chan aiCapturedRequest, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -19,26 +19,33 @@ import (
 	"datalens/internal/appdata"
 )
 
-// Chat AI 对话引擎：流注册表、取消与看门狗在本包，协议在 internal/aitransport。
-type Chat struct{}
-
-// 宿主注入（main 的 init/startup 接线）。
-var (
-	// Emit 前端事件推送（main 在 startup 注入 Wails EventsEmit）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Transport 是协议与 SSE 引擎（根壳构造一次，本包只调用）。
+	Transport *aitransport.Transport
+	// Emit 前端事件推送（根壳注入应用级广播）。
 	Emit func(event string, payload any)
-	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
+	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)
-)
+}
 
-func emit(event string, payload any) {
-	if Emit != nil {
-		Emit(event, payload)
+// Chat AI 对话引擎：流注册表、取消与看门狗在本包，协议在 internal/aitransport。
+type Chat struct {
+	deps Deps
+}
+
+// New 构造对话引擎。
+func New(deps Deps) *Chat { return &Chat{deps: deps} }
+
+func (c *Chat) emit(event string, payload any) {
+	if c.deps.Emit != nil {
+		c.deps.Emit(event, payload)
 	}
 }
 
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (c *Chat) logf(level, format string, args ...any) {
+	if c.deps.Logf != nil {
+		c.deps.Logf(level, format, args...)
 	}
 }
 
@@ -61,7 +68,7 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 	}
 	if fixed := aitransport.SanitizeMessages(messages); fixed > 0 {
 		// 兜底：前端已在工具轮把错误作为工具结果回给模型；这里防止旧会话/其他路径的坏参数整轮拒收。
-		logf("warn", "AI 请求包含 %d 个非法工具参数，已按 {} 兜底发送", fixed)
+		c.logf("warn", "AI 请求包含 %d 个非法工具参数，已按 {} 兜底发送", fixed)
 	}
 	if err := aitransport.ValidateMessages(messages); err != nil {
 		return err
@@ -91,30 +98,30 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 		}()
 
 		started := time.Now()
-		logf("info", "AI 请求：provider=%s host=%s model=%s messages=%d tools=%d",
+		c.logf("info", "AI 请求：provider=%s host=%s model=%s messages=%d tools=%d",
 			aitransport.ProviderName(cfg), aitransport.BaseHost(cfg.BaseURL), cfg.Model, len(messages), len(tools))
-		err := aitransport.StreamResponse(ctx, cancel, sessionId, cfg, messages, tools, emit, retryMax)
+		err := c.deps.Transport.StreamResponse(ctx, cancel, sessionId, cfg, messages, tools, c.emit, retryMax)
 		cause := context.Cause(ctx)
 
 		switch {
 		case errors.Is(cause, aitransport.ErrIdleTimeout):
 			// cause 是带实际秒数的 idleTimeoutError；用户看到的文案要说清具体阈值。
-			emit(aitransport.EventError, aitransport.ErrorPayload{Id: sessionId, Message: cause.Error()})
-			logf("error", "AI 流中断：%v", cause)
+			c.emit(aitransport.EventError, aitransport.ErrorPayload{Id: sessionId, Message: cause.Error()})
+			c.logf("error", "AI 流中断：%v", cause)
 		case errors.Is(cause, context.Canceled):
-			emit(aitransport.EventDone, aitransport.DonePayload{Id: sessionId, FinishReason: "stopped"})
-			logf("info", "AI 请求已停止（%s）", time.Since(started).Round(time.Millisecond))
+			c.emit(aitransport.EventDone, aitransport.DonePayload{Id: sessionId, FinishReason: "stopped"})
+			c.logf("info", "AI 请求已停止（%s）", time.Since(started).Round(time.Millisecond))
 		case err != nil:
 			// 流中途被掐断（EOF）与流内收到网关 5xx 错误（如 502）都是「整轮重发
 			// 即可恢复」的传输故障：标记 retryable 让前端自动重发；其余错误如实上抛。
-			emit(aitransport.EventError, aitransport.ErrorPayload{
+			c.emit(aitransport.EventError, aitransport.ErrorPayload{
 				Id:        sessionId,
 				Message:   err.Error(),
 				Retryable: errors.Is(err, aitransport.ErrStreamTruncated) || errors.Is(err, aitransport.ErrStreamUpstreamError),
 			})
-			logf("error", "AI 请求失败（%s）：%v", time.Since(started).Round(time.Millisecond), err)
+			c.logf("error", "AI 请求失败（%s）：%v", time.Since(started).Round(time.Millisecond), err)
 		default:
-			logf("info", "AI 请求结束（%s）", time.Since(started).Round(time.Millisecond))
+			c.logf("info", "AI 请求结束（%s）", time.Since(started).Round(time.Millisecond))
 		}
 	}()
 	return nil
@@ -196,7 +203,7 @@ func (c *Chat) AITestConnection(cfg aitransport.Config) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := aitransport.ApplyHeaders(req, cfg, aitransport.ProviderAnthropic, false); err != nil {
+		if err := c.deps.Transport.ApplyHeaders(req, cfg, aitransport.ProviderAnthropic, false); err != nil {
 			return "", err
 		}
 		resp, err := client.Do(req)
@@ -210,7 +217,7 @@ func (c *Chat) AITestConnection(cfg aitransport.Config) (string, error) {
 		return fmt.Sprintf("连接成功（Anthropic，HTTP %d）", resp.StatusCode), nil
 	}
 
-	models, err := aitransport.ListModels(client, cfg)
+	models, err := c.deps.Transport.ListModels(client, cfg)
 	if err != nil {
 		return "", err
 	}
@@ -230,7 +237,7 @@ func (c *Chat) AIListModels(cfg aitransport.Config) ([]string, error) {
 		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	return aitransport.ListModels(client, cfg)
+	return c.deps.Transport.ListModels(client, cfg)
 }
 
 // AIAppDir 返回应用数据根目录（记忆 app 模式、技能 app 级目录都挂在其下）。

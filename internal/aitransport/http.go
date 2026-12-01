@@ -21,15 +21,15 @@ import (
 )
 
 // ===== 流式响应处理 =====
-func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id string, cfg Config, messages []Message, tools []ToolDef, emit Emitter, retryMax int) error {
+func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id string, cfg Config, messages []Message, tools []ToolDef, emit Emitter, retryMax int) error {
 	idleTimeout := resolveIdleTimeout(cfg.IdleTimeoutSec)
 	timeoutErr := &idleTimeoutError{seconds: int(idleTimeout / time.Second)}
 	watchdog := time.AfterFunc(idleTimeout, func() { cancel(timeoutErr) })
 	defer watchdog.Stop()
 	touch := func() { watchdog.Reset(idleTimeout) }
 	// 登记到流条目：工具执行/用户输入等长时间无网络数据时，前端经 AITouchStream 重置看门狗。
-	if AttachWatchdog != nil {
-		AttachWatchdog(id, watchdog, idleTimeout)
+	if t.deps.AttachWatchdog != nil {
+		t.deps.AttachWatchdog(id, watchdog, idleTimeout)
 	}
 
 	// 参数型 400（如 max_tokens 超过模型上限）是确定性故障：按服务端给的上界
@@ -42,7 +42,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 	// 提示词缓存断点的兼容性降级：个别 Anthropic 兼容网关不认 cache_control，同样只摘一次。
 	cacheControlDropped := false
 	for attempt := 0; ; attempt++ {
-		req, err := aiBuildChatRequest(ctx, cfg, messages, tools)
+		req, err := t.buildChatRequest(ctx, cfg, messages, tools)
 		if err != nil {
 			return err
 		}
@@ -72,7 +72,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 			}
 			delay := aiRetryDelay(attempt, "", 0)
 			emit(EventRetry, RetryPayload{Id: id, Attempt: attempt + 1, Max: max, DelayMs: int(delay.Milliseconds()), Reason: "网络错误"})
-			logf("warn", "AI 请求失败，%s 后第 %d/%d 次重试：%v", delay.Round(time.Millisecond), attempt+1, max, err)
+			t.logf("warn", "AI 请求失败，%s 后第 %d/%d 次重试：%v", delay.Round(time.Millisecond), attempt+1, max, err)
 			if !aiRetryWait(ctx, delay, touch) {
 				return fmt.Errorf("请求 AI 接口失败：%w", err)
 			}
@@ -98,7 +98,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 				aiRateLimiter.freezeUntil(rateKey(cfg), time.Now().Add(delay))
 			}
 			emit(EventRetry, RetryPayload{Id: id, Attempt: attempt + 1, Max: max, DelayMs: int(delay.Milliseconds()), Reason: reason})
-			logf("warn", "AI 接口返回 %d，%s 后第 %d/%d 次重试", resp.StatusCode, delay.Round(time.Millisecond), attempt+1, max)
+			t.logf("warn", "AI 接口返回 %d，%s 后第 %d/%d 次重试", resp.StatusCode, delay.Round(time.Millisecond), attempt+1, max)
 			if !aiRetryWait(ctx, delay, touch) {
 				return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
 			}
@@ -112,7 +112,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
 			_ = resp.Body.Close()
 			client.CloseIdleConnections()
-			aiDumpRequestDiagnostics(cfg, messages, tools, resp.StatusCode, errBody)
+			t.dumpRequestDiagnostics(cfg, messages, tools, resp.StatusCode, errBody)
 			// 参数型 400/422：服务端把允许范围写回错误体时，按上界收敛 max_tokens 再试一次。
 			// 只在「实际发送值确实超过上界」时降档，鉴权/内容类 4xx 与其它字段不会误命中；
 			// 一次请求最多降一次，降完仍失败就把原始错误如实抛给前端。
@@ -131,7 +131,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 							Id: id, Model: cfg.Model, Field: "maxTokens",
 							Previous: previous, Value: limit, Message: message,
 						})
-						logf("warn", "AI 参数自动降档：%s", message)
+						t.logf("warn", "AI 参数自动降档：%s", message)
 						touch()
 						continue
 					}
@@ -142,7 +142,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 			if !streamUsageDropped && aiRejectsStreamOptions(resp.StatusCode, errBody) {
 				cfg.noStreamUsage = true
 				streamUsageDropped = true
-				logf("warn", "网关不接受 stream_options（流式 usage），已去掉该字段重试：%s",
+				t.logf("warn", "网关不接受 stream_options（流式 usage），已去掉该字段重试：%s",
 					aiStatusErrorBodyText(resp.StatusCode, errBody))
 				touch()
 				continue
@@ -153,7 +153,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 				if key, _ := aiThinkingDisableParam(cfg.Model); key != "" && aiRejectsThinkingParam(resp.StatusCode, errBody) {
 					cfg.noThinkingParam = true
 					thinkingParamDropped = true
-					logf("warn", "网关不接受关思考参数 %s，已去掉该字段重试：%s", key,
+					t.logf("warn", "网关不接受关思考参数 %s，已去掉该字段重试：%s", key,
 						aiStatusErrorBodyText(resp.StatusCode, errBody))
 					touch()
 					continue
@@ -166,7 +166,7 @@ func StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id stri
 				cfg.noPromptCache = true
 				cacheControlDropped = true
 				attempt--
-				logf("warn", "网关不接受 cache_control（提示词缓存断点），已去掉该字段重试：%s",
+				t.logf("warn", "网关不接受 cache_control（提示词缓存断点），已去掉该字段重试：%s",
 					aiStatusErrorBodyText(resp.StatusCode, errBody))
 				touch()
 				continue
@@ -353,7 +353,7 @@ func aiMaxTokensLimitFromError(body []byte) int {
 }
 
 // ===== URL 与请求构造 =====
-func aiBuildChatRequest(ctx context.Context, cfg Config, messages []Message, tools []ToolDef) (*http.Request, error) {
+func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages []Message, tools []ToolDef) (*http.Request, error) {
 	provider := ProviderOf(cfg)
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 
@@ -387,7 +387,7 @@ func aiBuildChatRequest(ctx context.Context, cfg Config, messages []Message, too
 	if err != nil {
 		return nil, fmt.Errorf("请求地址无效：%w", err)
 	}
-	if err := ApplyHeaders(req, cfg, provider, true); err != nil {
+	if err := t.ApplyHeaders(req, cfg, provider, true); err != nil {
 		return nil, err
 	}
 	return req, nil
@@ -430,14 +430,14 @@ func aiResponsesURL(base string) string {
 }
 
 // ===== 请求头处理 =====
-func ApplyHeaders(req *http.Request, cfg Config, provider ProviderKind, stream bool) error {
+func (t *Transport) ApplyHeaders(req *http.Request, cfg Config, provider ProviderKind, stream bool) error {
 	req.Header.Set("Content-Type", "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	} else {
 		req.Header.Set("Accept", "application/json")
 	}
-	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(Version, "v")+" AI")
+	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(t.deps.Version, "v")+" AI")
 	if provider == ProviderAnthropic {
 		if key := strings.TrimSpace(cfg.APIKey); key != "" {
 			req.Header.Set("x-api-key", key)
@@ -567,7 +567,7 @@ func aiRejectsCacheControl(code int, body []byte) bool {
 // aiDumpRequestDiagnostics 落一份最小定位结构：只记「哪个模型、发多大、服务端
 // 怎么回的」，绝不包含会话正文与图片 base64。同时做环形清理（只保留最近几份），
 // 避免每次失败都新建文件、无限增长。
-func aiDumpRequestDiagnostics(cfg Config, messages []Message, tools []ToolDef, status int, errBody []byte) {
+func (t *Transport) dumpRequestDiagnostics(cfg Config, messages []Message, tools []ToolDef, status int, errBody []byte) {
 	// 只在载荷校验类失败时落盘：鉴权失败（401/403）与限流错误没有载荷线索，
 	// 却最容易带出完整会话，直接跳过。
 	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
@@ -595,12 +595,12 @@ func aiDumpRequestDiagnostics(cfg Config, messages []Message, tools []ToolDef, s
 	if err != nil {
 		return
 	}
-	dir := logsDir()
+	dir := t.logsDir()
 	dumpPath := filepath.Join(dir, fmt.Sprintf("ai-last-4xx-request-%d.json", time.Now().UnixMilli()))
 	if err := os.WriteFile(dumpPath, raw, 0o600); err != nil {
 		return
 	}
-	logf("info", "AI 4xx 诊断已记录：%s（messages=%d tools=%d）", dumpPath, len(messages), len(tools))
+	t.logf("info", "AI 4xx 诊断已记录：%s（messages=%d tools=%d）", dumpPath, len(messages), len(tools))
 	aiPruneDiagnostics(dir, 5)
 }
 

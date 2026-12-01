@@ -4,16 +4,10 @@
 # 只减不增：新域一律走「构造函数 Deps」；这些是待收编的存量。
 activity.AppDataDir
 activity.Logf
-aichat.Emit
-aichat.Logf
 aigroups.AppDataDir
 aigroups.OwnerForCall
 aischedule.Emit
 aischedule.Logf
-aitransport.AttachWatchdog
-aitransport.Logf
-aitransport.LogsDir
-aitransport.Version
 browser.Emit
 browser.FindParent
 browser.Logf

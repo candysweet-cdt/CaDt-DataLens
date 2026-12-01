@@ -677,7 +677,7 @@ func aiProxyBypassed(host, override string) bool {
 const aiModelsTimeout = 20 * time.Second
 
 // ===== 模型列表 =====
-func ListModels(client *http.Client, cfg Config) ([]string, error) {
+func (t *Transport) ListModels(client *http.Client, cfg Config) ([]string, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	// 必须带 ctx + 超时：client 本身没有 Timeout，端点挂起时绑定调用会永久卡死
 	//（前端界面一直停在「测试中…」）。
@@ -687,7 +687,7 @@ func ListModels(client *http.Client, cfg Config) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := ApplyHeaders(req, cfg, ProviderOpenAI, false); err != nil {
+	if err := t.ApplyHeaders(req, cfg, ProviderOpenAI, false); err != nil {
 		return nil, err
 	}
 	resp, err := client.Do(req)

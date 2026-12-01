@@ -93,7 +93,7 @@ func TestAIChatRequestResponses(t *testing.T) {
 		Model: "gpt-5", MaxTokens: 8,
 		ExtraBody: map[string]any{"tool_choice": "auto", "stream": false},
 	}
-	req, err := aiBuildChatRequest(context.Background(), cfg, []Message{{Role: "user", Content: "hi"}}, nil)
+	req, err := testTransport().buildChatRequest(context.Background(), cfg, []Message{{Role: "user", Content: "hi"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

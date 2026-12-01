@@ -13,6 +13,15 @@ import (
 	"datalens/internal/aitransport"
 )
 
+// newTestChat 构造测试用 Chat：Transport 用空依赖（真协议实现，只有宿主能力为空）。
+// 2026-12-01 起 Chat 自带 Deps，不再有包级 Emit/Logf 可改。
+func newTestChat(deps Deps) *Chat {
+	if deps.Transport == nil {
+		deps.Transport = aitransport.New(aitransport.Deps{})
+	}
+	return New(deps)
+}
+
 func TestAIListModelsOpenAI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {
@@ -27,7 +36,7 @@ func TestAIListModelsOpenAI(t *testing.T) {
 	defer server.Close()
 
 	cfg := aitransport.Config{BaseURL: server.URL + "/v1", APIKey: "test-key", Proxy: "direct"}
-	models, err := (&Chat{}).AIListModels(cfg)
+	models, err := newTestChat(Deps{}).AIListModels(cfg)
 	if err != nil {
 		t.Fatalf("AIListModels: %v", err)
 	}
@@ -44,7 +53,7 @@ func TestAIListModelsOpenAI(t *testing.T) {
 
 func TestAIListModelsAnthropicRefused(t *testing.T) {
 	cfg := aitransport.Config{Provider: "anthropic", BaseURL: "https://api.anthropic.com", Proxy: "direct"}
-	if _, err := (&Chat{}).AIListModels(cfg); err == nil || !strings.Contains(err.Error(), "手动填写") {
+	if _, err := newTestChat(Deps{}).AIListModels(cfg); err == nil || !strings.Contains(err.Error(), "手动填写") {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -57,7 +66,7 @@ func TestAITestConnectionOpenAI(t *testing.T) {
 	defer server.Close()
 
 	cfg := aitransport.Config{BaseURL: server.URL + "/v1", Proxy: "direct"}
-	message, err := (&Chat{}).AITestConnection(cfg)
+	message, err := newTestChat(Deps{}).AITestConnection(cfg)
 	if err != nil {
 		t.Fatalf("AITestConnection: %v", err)
 	}
@@ -80,7 +89,7 @@ func TestAITestConnectionAnthropic(t *testing.T) {
 	defer server.Close()
 
 	cfg := aitransport.Config{Provider: "anthropic", BaseURL: server.URL, APIKey: "test-key", Model: "claude-test", Proxy: "direct"}
-	message, err := (&Chat{}).AITestConnection(cfg)
+	message, err := newTestChat(Deps{}).AITestConnection(cfg)
 	if err != nil {
 		t.Fatalf("AITestConnection: %v", err)
 	}
@@ -91,14 +100,14 @@ func TestAITestConnectionAnthropic(t *testing.T) {
 
 func TestAIEnsureDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ai-memory", "nested")
-	if err := (&Chat{}).AIEnsureDir(dir); err != nil {
+	if err := newTestChat(Deps{}).AIEnsureDir(dir); err != nil {
 		t.Fatalf("AIEnsureDir: %v", err)
 	}
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		t.Fatalf("dir stat: %v %#v", err, info)
 	}
-	if err := (&Chat{}).AIEnsureDir("  "); err == nil {
+	if err := newTestChat(Deps{}).AIEnsureDir("  "); err == nil {
 		t.Fatalf("empty dir should fail")
 	}
 }
@@ -116,7 +125,7 @@ func TestAISendChatStopCancels(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := &Chat{}
+	app := newTestChat(Deps{})
 	cfg := aitransport.Config{BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
 	if err := app.AISendChat("stop-session#0", cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
 		t.Fatalf("AISendChat: %v", err)
@@ -145,16 +154,14 @@ func TestAISendChatStopCancels(t *testing.T) {
 // 普通接口错误（401/400 等）不得带，避免把确定性失败重试成死循环。
 func TestAISendChatMarksTruncatedStreamRetryable(t *testing.T) {
 	events := make(chan aitransport.ErrorPayload, 1)
-	oldEmit := Emit
-	Emit = func(event string, payload any) {
+	chat := newTestChat(Deps{Emit: func(event string, payload any) {
 		if event != aitransport.EventError {
 			return
 		}
 		if p, ok := payload.(aitransport.ErrorPayload); ok {
 			events <- p
 		}
-	}
-	t.Cleanup(func() { Emit = oldEmit })
+	}})
 
 	// chunked 流只发一个数据块就不写终止块直接断开：客户端读到 unexpected EOF
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +178,7 @@ func TestAISendChatMarksTruncatedStreamRetryable(t *testing.T) {
 	defer server.Close()
 
 	cfg := aitransport.Config{BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
-	if err := (&Chat{}).AISendChat("truncate-session#0", cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
+	if err := chat.AISendChat("truncate-session#0", cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
 		t.Fatalf("AISendChat: %v", err)
 	}
 	select {
@@ -192,16 +199,14 @@ func TestAISendChatMarksTruncatedStreamRetryable(t *testing.T) {
 // 整轮自动重发，而不是把「Streaming response failed: [502]」摆给用户手动点继续。
 func TestAISendChatMarksInStreamGatewayErrorRetryable(t *testing.T) {
 	events := make(chan aitransport.ErrorPayload, 1)
-	oldEmit := Emit
-	Emit = func(event string, payload any) {
+	chat := newTestChat(Deps{Emit: func(event string, payload any) {
 		if event != aitransport.EventError {
 			return
 		}
 		if p, ok := payload.(aitransport.ErrorPayload); ok {
 			events <- p
 		}
-	}
-	t.Cleanup(func() { Emit = oldEmit })
+	}})
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -215,7 +220,7 @@ func TestAISendChatMarksInStreamGatewayErrorRetryable(t *testing.T) {
 	defer server.Close()
 
 	cfg := aitransport.Config{BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
-	if err := (&Chat{}).AISendChat("instream-gateway#0", cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
+	if err := chat.AISendChat("instream-gateway#0", cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
 		t.Fatalf("AISendChat: %v", err)
 	}
 	select {
@@ -236,7 +241,7 @@ func TestAIHomeDir(t *testing.T) {
 	if err != nil {
 		t.Skipf("当前环境无法获取用户主目录: %v", err)
 	}
-	if got := (&Chat{}).AIHomeDir(); got != filepath.Clean(want) {
+	if got := newTestChat(Deps{}).AIHomeDir(); got != filepath.Clean(want) {
 		t.Fatalf("AIHomeDir = %q，期望 %q", got, filepath.Clean(want))
 	}
 }
@@ -244,11 +249,11 @@ func TestAIHomeDir(t *testing.T) {
 // Emit 接线后失败请求必须发出 ai-error。这是 aichat.Emit 漏注入事故的回归守卫：
 // 曾因 startup 忘记注入导致 AI 流式事件（chunk/think/toolcall/done/error）全量静默丢失，
 // 且 emit 的 nil 守卫把接线缺失变成无声吞事件，go test 与构建都发现不了。
+// 2026-12-01 起 Emit 随 Deps 注入：接线是否齐全由 app_wiring / NewApp 断言，
+// 这里只守「失败请求确实发出 ai-error」这条行为。
 func TestAISendChatEmitsErrorToWiredHook(t *testing.T) {
 	events := make(chan string, 8)
-	oldEmit := Emit
-	Emit = func(event string, payload any) { events <- event }
-	t.Cleanup(func() { Emit = oldEmit })
+	chat := newTestChat(Deps{Emit: func(event string, payload any) { events <- event }})
 
 	// 500 直接走「重试耗尽→失败」路径（retryMax=0 只试一次），不依赖网络拒绝时序。
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +262,7 @@ func TestAISendChatEmitsErrorToWiredHook(t *testing.T) {
 	defer server.Close()
 
 	cfg := aitransport.Config{BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
-	if err := (&Chat{}).AISendChat("emit-session#0", cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
+	if err := chat.AISendChat("emit-session#0", cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
 		t.Fatalf("AISendChat: %v", err)
 	}
 	select {

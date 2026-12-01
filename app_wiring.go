@@ -18,10 +18,8 @@ package main
 
 import (
 	"datalens/internal/activity"
-	"datalens/internal/aichat"
 	"datalens/internal/aigroups"
 	"datalens/internal/aischedule"
-	"datalens/internal/aitransport"
 	"datalens/internal/browser"
 	"datalens/internal/cmdbridge"
 	"datalens/internal/cognition"
@@ -52,14 +50,9 @@ type wiringProbe struct {
 var initProbes = []wiringProbe{
 	{"activity.AppDataDir", func() bool { return activity.AppDataDir != nil }},
 	{"activity.Logf", func() bool { return activity.Logf != nil }},
-	{"aichat.Logf", func() bool { return aichat.Logf != nil }},
 	{"aigroups.AppDataDir", func() bool { return aigroups.AppDataDir != nil }},
 	{"aigroups.OwnerForCall", func() bool { return aigroups.OwnerForCall != nil }},
 	{"aischedule.Logf", func() bool { return aischedule.Logf != nil }},
-	{"aitransport.AttachWatchdog", func() bool { return aitransport.AttachWatchdog != nil }},
-	{"aitransport.Logf", func() bool { return aitransport.Logf != nil }},
-	{"aitransport.LogsDir", func() bool { return aitransport.LogsDir != nil }},
-	{"aitransport.Version", func() bool { return aitransport.Version != "" }},
 	{"browser.FindParent", func() bool { return browser.FindParent != nil }},
 	{"browser.Logf", func() bool { return browser.Logf != nil }},
 	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
@@ -100,7 +93,6 @@ var optionalProbes = []wiringProbe{
 
 // startupProbes 是 wireEventHooks 阶段必须接上的事件出口。
 var startupProbes = []wiringProbe{
-	{"aichat.Emit", func() bool { return aichat.Emit != nil }},
 	{"aischedule.Emit", func() bool { return aischedule.Emit != nil }},
 	{"browser.Emit", func() bool { return browser.Emit != nil }},
 	{"cmdbridge.Emit", func() bool { return cmdbridge.Emit != nil }},
