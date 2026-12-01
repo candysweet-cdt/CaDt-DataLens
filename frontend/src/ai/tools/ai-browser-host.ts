@@ -108,9 +108,14 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     function browserSnapshotText(page: any) {
         const lines = [
             '页面：' + (page.title || '（无标题）') + ' — ' + (page.url || ''),
-            '正文（前 4000 字）：',
-            String(page.text || '（空）').slice(0, 4000),
         ];
+        // 正文压平空白后再截断：innerText 里大量换行会把上下文吃满，而模型需要的是内容
+        // 不是排版。1500 字是实测的收支平衡点，超了要显式标注「已截断」——否则模型会
+        // 以为读到的是全文，据此下错结论。
+        const text = String(page.text || '').replace(/\s+/g, ' ').trim();
+        if (text) {
+            lines.push('文本摘要：' + (text.length > 1500 ? text.slice(0, 1500) + '…（已截断）' : text));
+        }
         if (Array.isArray(page.inputs) && page.inputs.length) {
             lines.push('可交互元素：');
             for (const el of page.inputs.slice(0, 30)) {
