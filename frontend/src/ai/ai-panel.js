@@ -169,9 +169,9 @@ import {inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToo
 import {createAIDeletePath} from './tools/ai-delete-path.ts';
 import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.ts';
 import {createReadToolHandlers} from './tools/bundles/read-bundle.ts';
-import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';
-import {createBrowserToolHandlers} from './tools/bundles/browser-bundle.ts';
+import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';import {createBrowserToolHandlers} from './tools/bundles/browser-bundle.ts';
 import {createTimerToolHandlers, createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
+import {createSessionLease} from './session/ai-session-lease.ts';
 import {patchErrorParts} from './security/ai-patch-error.ts';
 import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.ts';
 import {
@@ -2979,10 +2979,22 @@ export function createAIPanel(options) {
     }
 
     // ---------- 多实例回合租约 ----------
-    // 拿到 lease 才能改会话/落盘；终态写盘完成后才释放。写盘失败时保持租约并
-    // 定时重试释放，宁可让资源暂时不可写，也不交接半成品（详见 multi-instance-sync.md）。
-    const leaseWarned = new Set();
-    const leaseReleaseStates = new Map(); // sessionId -> {timer, running, callbacks}
+    // 拿到 lease 才能改会话/落盘；终态写盘完成后才释放。写盘失败时保持租约并定时重试释放，
+    // 宁可让资源暂时不可写，也不交接半成品（详见 multi-instance-sync.md）。
+    // 2026-12 AP-16a：实现搬进 session/ai-session-lease.ts，连同它自持的两块状态
+    // （leaseWarned / leaseReleaseStates）一起交出——这两个容器没有第二个读者，
+    // 留在闭包里只会让「谁拥有租约重试状态」说不清。这里只留薄转发，调用点零改动。
+    // leaseOwnerLabel 例外留在宿主：它用的是 windowWorkspacePath（窗口级语义），
+    // 为搬家而扩大 root-scope 守卫的白名单不值得。
+    const leaseMod = createSessionLease({
+        backend: backend,
+        sessionStore: sessionStore,
+        sessionById: (...args) => sessionById(...args),
+        flushAgentNotices: (...args) => flushAgentNotices(...args),
+        showNote: (...args) => showNote(...args),
+    });
+    const releaseLeaseNow = (...args) => leaseMod.releaseLeaseNow(...args);
+    const releaseTurnLease = (...args) => leaseMod.releaseTurnLease(...args);
 
     function leaseOwnerLabel() {
         try {
@@ -2991,96 +3003,6 @@ export function createAIPanel(options) {
         } catch (e) {
             return 'AI';
         }
-    }
-
-    function releaseLeaseNow(sessionId) {
-        const id = String(sessionId || '').trim();
-        if (!id || !backend.AISessionLeaseRelease) return Promise.resolve(true);
-        // 早期取消/失败路径也要可靠释放；瞬时错误先快速重试，仍失败则交给统一租约重试器。
-        return new Promise((resolve) => {
-            let attempts = 0;
-            const attempt = () => {
-                Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(() => resolve(true)).catch((e) => {
-                    attempts += 1;
-                    if (attempts < 4) {
-                        setTimeout(attempt, 200);
-                        return;
-                    }
-                    try { console.warn('AISessionLeaseRelease 提前释放失败，转统一重试', id, e); } catch (err) {}
-                    // 不提前 resolve(false)：调用方必须等租约真正释放后才能继续冲队列或重试。
-                    releaseTurnLease(id, () => resolve(true));
-                });
-            };
-            attempt();
-        });
-    }
-
-    function releaseTurnLease(sessionId, onReleased) {
-        const id = String(sessionId || '').trim();
-        if (!id || !backend.AISessionLeaseRelease) {
-            if (typeof onReleased === 'function') onReleased();
-            return;
-        }
-        let state = leaseReleaseStates.get(id);
-        if (!state) {
-            state = {timer: 0, running: false, callbacks: new Set()};
-            leaseReleaseStates.set(id, state);
-        }
-        if (typeof onReleased === 'function') state.callbacks.add(onReleased);
-        // 已有释放循环或待执行重试时只登记回调，绝不取消旧调用仍需执行的释放。
-        if (state.running || state.timer) return;
-        state.running = true;
-
-        const finish = () => {
-            if (leaseReleaseStates.get(id) !== state) return;
-            leaseReleaseStates.delete(id);
-            state.running = false;
-            if (state.timer) clearTimeout(state.timer);
-            state.timer = 0;
-            const callbacks = Array.from(state.callbacks);
-            state.callbacks.clear();
-            for (const callback of callbacks) {
-                try { callback(); } catch (e) { /* 单个恢复回调失败不影响其他回调 */ }
-            }
-            try { flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦租约收尾 */ }
-        };
-        const schedule = () => {
-            if (leaseReleaseStates.get(id) !== state || state.timer) return;
-            state.timer = setTimeout(() => {
-                state.timer = 0;
-                if (leaseReleaseStates.get(id) === state) attempt();
-            }, 3000);
-        };
-        const attempt = () => {
-            if (leaseReleaseStates.get(id) !== state) return;
-            const wait = (sessionStore && typeof sessionStore.whenIdle === 'function')
-                ? sessionStore.whenIdle(id)
-                : Promise.resolve({ok: true});
-            Promise.resolve(wait).then((res) => {
-                if (res && res.ok === false) {
-                    if (String(res.error || '').includes('session-gone')) {
-                        leaseWarned.delete(id);
-                        return Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(finish).catch(schedule);
-                    }
-                    const session = sessionById(id);
-                    if (session && sessionStore && typeof sessionStore.persistSession === 'function') {
-                        Promise.resolve(sessionStore.persistSession(session)).catch(() => {});
-                    }
-                    if (!leaseWarned.has(id)) {
-                        leaseWarned.add(id);
-                        try { showNote('会话保存失败，已阻止其他窗口写入：' + (res.error || '未知错误'), true); } catch (e) {}
-                    }
-                    schedule();
-                    return;
-                }
-                leaseWarned.delete(id);
-                return Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(finish).catch((e) => {
-                    try { console.warn('AISessionLeaseRelease 失败', id, e); } catch (err) {}
-                    schedule();
-                });
-            }).catch(schedule);
-        };
-        attempt();
     }
 
     // ---------- 多实例：当前会话的目录 watch ----------

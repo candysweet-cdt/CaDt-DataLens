@@ -923,23 +923,27 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
 
 test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身份', () => {
     const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    // 租约的实现已随 AP-16a 迁到 session/ai-session-lease.ts（2026-12）：这几条断言
+    // 关心的是「重试与分区守卫在不在」，不关心写在哪个文件，所以按新位置读。
+    const lease = readFileSync(new URL('../../../src/ai/session/ai-session-lease.ts', import.meta.url), 'utf8');
     assert.match(src, /function finishCompact\(payload\)[\s\S]{0,5200}finally \{[\s\S]{0,260}settleCompact\(current, \{alreadyCleared: true\}\);/);
     assert.match(src, /function settleCompact\(current, options\)[\s\S]{0,900}flushMessageQueue\(current\.sessionId\)/);
     assert.match(src, /function settleCompactPreparation\(sessionId, token\)[\s\S]{0,700}flushMessageQueue\(sessionId\)/);
-    assert.match(src, /function releaseLeaseNow\(sessionId\)[\s\S]{0,900}releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
+    assert.match(lease, /function releaseLeaseNow\(sessionId: string\)[\s\S]{0,900}releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     assert.match(src, /const retryAnchor = userMessage \? \{[\s\S]{0,500}retryAfter: retryAnchor/);
     assert.match(src, /const sameTurn = anchor\.mid[\s\S]{0,500}if \(!sameTurn\) return;/);
     assert.match(src, /handleToolRound\(current, calls, argErrors\)[\s\S]{0,500}finishStreamError\(message, current\)/);
-    assert.match(src, /Promise\.resolve\(\)\.then\(\(\) => backend\.AISessionLeaseRelease\(id\)\)/);
-    assert.match(src, /function releaseTurnLease\(sessionId, onReleased\)/);
+    assert.match(lease, /Promise\.resolve\(\)\.then\(\(\) => backend\.AISessionLeaseRelease\(id\)\)/);
+    assert.match(lease, /function releaseTurnLease\(sessionId: string, onReleased\?: \(\) => void\)/);
     assert.match(src, /releaseTurnLease\(current\.sessionId, resumeTarget\)/);
     assert.match(src, /if \(anyStreaming\(\) \|\| oneShot \|\| compactStartingSessionId\) return;/);
     assert.match(src, /if \(sessionById\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
     assert.match(src, /const compactPreparationAbort = new Map\(\)/);
     assert.match(src, /const abortPreparation = \(\) => releasePreparationLease\(\)\.then/);
-    assert.match(src, /releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
-    assert.match(src, /const leaseReleaseStates = new Map\(\)/);
-    assert.match(src, /if \(state\.running \|\| state\.timer\) return;/);
+    assert.match(lease, /releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
+    // 分区状态与「已有循环只登记回调」的守卫：Map 现在带泛型注解，断言不绑具体写法
+    assert.match(lease, /const leaseReleaseStates = new Map/);
+    assert.match(lease, /if \(state\.running \|\| state\.timer\) return;/);
 });
 
 test('listSessionsForSend：workspace 参数按归一化 key 精确筛，优先于 allWorkspaces', () => {

@@ -149,7 +149,14 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       迁到 tools/bundles/timer-bundle.ts（−118 行：删 133 行 case，加 15 行 import 与注册）。
 //       正计时停止的抑制表原先是对闭包里的裸 Set（工具侧写、事件侧读），现在连主人一起
 //       交给 createCountupStopSuppressor()——工具 bundle 与 handleTimerEvent 共享同一实例。
-const PANEL_BASELINE_LINES = 20562;
+//       20562 → 20484（2026-12，AP-16a）：多实例回合租约（105 行）整体迁到
+//       session/ai-session-lease.ts，连同它自持的 leaseWarned / leaseReleaseStates
+//       两个容器（宿主顶层可变状态 139 → 137）。调用点零改动：panel 只留薄转发。
+//       leaseOwnerLabel 刻意留在宿主——它读的是窗口绑定的工作区路径（窗口级语义），
+//       为搬家去扩 root-scope 守卫的合法用途白名单不值得。
+//       同时把 ai-agent-notices 里租约相关断言改读新模块（断言关心重试与分区守卫在不在，
+//       不关心写在哪个文件）。
+const PANEL_BASELINE_LINES = 20484;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
