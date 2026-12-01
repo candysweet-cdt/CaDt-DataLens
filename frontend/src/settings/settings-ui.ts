@@ -14,6 +14,7 @@ import {themeRegistry} from '../core/theme-registry.ts';
 import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './code-styles.ts';
 import {createSettingsDialogs} from './settings-dialogs.ts';
 import {createSettingsSearch} from './settings-search.ts';
+import {createWordCount} from './settings-wordcount.ts';
 import {createSettingsSelect} from './settings-select.ts';
 import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
@@ -1390,69 +1391,6 @@ async function applyIntegration(kind: 'SetFileAssociation' | 'SetContextMenu' | 
 }
 
 
-// ===== 字数统计 =====
-function cursorPositionForDoc() {
-    if (!deps.doc.file) return null;
-    if (deps.doc.currentMode === 'code' && deps.doc.file.editor && deps.doc.file.editor.aceEditor) {
-        const pos = deps.doc.file.editor.aceEditor.getCursorPosition();
-        return {line: pos.row + 1, column: pos.column + 1};
-    }
-    if (deps.doc.currentMode === 'text' && deps.doc.file.pane) {
-        const textarea =  (deps.doc.file.pane.querySelector('textarea.jsoneditor-text')) as (HTMLTextAreaElement | null);
-        if (textarea) {
-            const lines = textarea.value.slice(0, textarea.selectionEnd).split('\n');
-            return {line: lines.length, column: lines[lines.length - 1].length + 1};
-        }
-    }
-    return null;
-}
-
-// countWords 字数统计：CJK 字符逐个计 + 拉丁单词计 1（IDEA 风格)
-// 对最近一次输入做备忘：updateWordCount 与写作统计同 tick 各调一次，大文本免二次正则
-
-let countWordsCacheText: string | null = null;
-let countWordsCacheTotal = 0;
-/** @param {string} text */
-function countWords(text: string) {
-    const s = String(text || '');
-    if (!s) return 0;
-    if (s === countWordsCacheText) return countWordsCacheTotal;
-    const cjk = (s.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
-    const latin = (s.match(/[A-Za-z0-9]+(?:[''-][A-Za-z0-9]+)*/g) || []).length;
-    countWordsCacheText = s;
-    countWordsCacheTotal = cjk + latin;
-    return countWordsCacheTotal;
-}
-
-let wordCountTimer = 0;
-
-function updateWordCount() {
-    if (!deps.ui.els.stCount) return;
-    const show = !!(deps.doc.file && deps.doc.file.editor && !deps.doc.file.binary && !deps.doc.file.large);
-    deps.ui.els.stCount.style.display = show ? '' : 'none';
-    if (!show) return;
-    // show 判定已确认 file.editor 存在，收窄成活动文档形状再取编辑器
-    const file =  (deps.doc.file) as (SettingsUiActiveDoc);
-    let sel = 0;
-    const ace = file.editor.aceEditor;
-    if (ace && !ace.selection.isEmpty()) {
-        sel = countWords(ace.getSelectedText());
-    } else if (deps.doc.currentMode === 'preview') {
-        // getSelection 在部分上下文返回 null（原代码会 TypeError），补空值回退
-        sel = countWords(String(window.getSelection ? (window.getSelection()?.toString() || '') : ''));
-    }
-    const total = countWords(file.editor.getText());
-    deps.ui.els.stCount.textContent = sel > 0 ? ('选中 ' + sel + ' · 全文 ' + total + ' 字') : ('全文 ' + total + ' 字');
-    deps.ui.els.stCount.dataset.tip = '字数统计（CJK 字符数 + 英文单词数）';
-}
-
-function scheduleWordCount() {
-    clearTimeout(wordCountTimer);
-    wordCountTimer = setTimeout(() => {
-        updateWordCount();
-        deps.host.updateWritingStats();
-    }, 150);
-}
 
 
 
@@ -1514,6 +1452,15 @@ if (elsDialogs.settings) {
         }
     });
 }
+
+    // 字数统计（settings-wordcount.ts）：本分节的缓存与计时器随实现一起搬走
+    const wordCount = createWordCount({
+        getFile: () => deps.doc.file,
+        getMode: () => deps.doc.currentMode,
+        els: {stCount: deps.ui.els.stCount},
+        updateWritingStats: () => deps.host.updateWritingStats(),
+    });
+    const {countWords, cursorPositionForDoc, scheduleWordCount, updateWordCount} = wordCount;
 
     return {
         ...dlgMod, ...selMod, ...searchMod,
