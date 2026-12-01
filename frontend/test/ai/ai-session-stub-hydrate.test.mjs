@@ -60,10 +60,13 @@ test('S3：newSession 的「空会话复用」不把 _stub 当空会话', () => 
 });
 
 test('会话就绪判定：初值 false，legacy 直通也要画真内容', () => {
-    assert.match(panel, /let sessionsLoaded = false;/,
+    // S2：标记迁到 ai/session/ai-session-list-state.ts，初值必须仍是 false
+    const stateMod = readFileSync(new URL('../../src/ai/session/ai-session-list-state.ts', import.meta.url), 'utf8');
+    assert.match(stateMod, /let loaded = false;/,
         '初值必须保守：legacy 模式下乐观 true 会用占位会话写 activeSessionId');
+    assert.equal(/let sessionsLoaded = false;/.test(panel), false, '宿主不该再有这个 let');
     const pending = sliceFunction(panel, 'function sessionsPending()');
-    assert.match(pending, /return !sessionsLoaded;/);
+    assert.match(pending, /return !isSessionListLoaded\(\);/);
     // 三条 bootstrap 路径都要置位；legacy 直通分支还必须刷新 UI，否则初值改 false 后永远停在加载态
     assert.match(panel, /if \(storageMode\(\) === 'legacy'\) \{[\s\S]{0,260}?refreshSessionUI\(\);/);
 });
@@ -78,5 +81,5 @@ test('ensureSessionLoaded 仍是唯一的按需补水入口，且有并发去重
     // 面板自己只在这个会话仍是当前查看对象时重绘
     assert.match(fn, /if \(isOpen\(\) && currentSession\(\) === session\) \{/);
     // 对象被磁盘重读淘汰后不再补写（旧快照重写会回滚别人刚写入的内容）
-    assert.match(fn, /sessions\.includes\(session\)/);
+    assert.match(fn, /sessionList\(\)\.includes\(session\)/);
 });

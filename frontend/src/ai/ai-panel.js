@@ -45,6 +45,7 @@ import {createAISessionHistory} from './session/ai-session-history.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
 import {pickEvictable} from './session/ai-session-hydration.ts';
+import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
@@ -861,7 +862,7 @@ export function createAIPanel(options) {
         importBtn: document.getElementById('ai-opt-import'),
         modelExportBtn: document.getElementById('ai-model-export'),
         modelImportBtn: document.getElementById('ai-model-import'),
-        clearSessions: document.getElementById('ai-opt-clear-sessions'),
+        clearSessions: document.getElementById('ai-opt-clear-sessionList()'),
         approved: document.getElementById('ai-opt-approved'),
         approvedClear: document.getElementById('ai-opt-approved-clear'),
         permissionClassifier: document.getElementById('ai-opt-auto-classifier'),
@@ -921,14 +922,15 @@ export function createAIPanel(options) {
     });
 
     let config = loadAIConfig();
-    let sessions = loadAISessions();
+    // 会话列表本体与加载态在 ai/session/ai-session-list-state.ts（S2）。
+    initSessionList(loadAISessions());
 
     // 2026-12：会话列表的唯一写入口（方案 docs/unfinished-plans/ai-panel-session-registry.md）。
     // P1 只构造、不替换任何调用点——注册表要先把行为测试铺够，再逐批接管那 21 个写点。
     // get 传箭头函数而不是 sessions 本身：注册表要与宿主共享同一个 let，不能拍快照。
     const sessionRegistry = createSessionRegistry({
-        get: () => sessions,
-        set: (next) => { sessions = next; },
+        get: () => sessionList(),
+        set: (next) => { replaceSessionList(next); },
     });
 
     // 个性化展示名：GUI 与注入共用同一解析（自定义名 > en > zh/auto）。
@@ -1272,7 +1274,7 @@ export function createAIPanel(options) {
             // activeSessionId 是全局的（多窗口共享）：读完盘后必须按本窗口工作区再对齐一次，
             // 否则「会话先就绪、配置后读完」这条链上 adoptWorkspaceSession 的结果会被这里覆盖。
             adoptWorkspaceSession();
-            if (sessionsLoaded && isOpen()) {
+            if (isSessionListLoaded() && isOpen()) {
                 const viewing = currentSession();
                 if (viewing && viewing.id !== lastRenderedSessionId) {
                     stickBottom = true;
@@ -1340,7 +1342,7 @@ export function createAIPanel(options) {
             // 「只有本窗口有权写」保护对齐）；它已不存在才交给磁盘值走既有兜底。
             const viewedId = activeIdAfterConfigReload(
                 lastRenderedSessionId || activeSessionId(),
-                (id) => sessions.some((session) => session.id === id),
+                (id) => sessionList().some((session) => session.id === id),
             );
             config = normalizeAIConfig(stored, {isMock, mockEmpty});
             if (viewedId && activeSessionId() !== viewedId) {
@@ -2115,8 +2117,7 @@ export function createAIPanel(options) {
     // 磁盘读成功 / 读盘失败回退）显式置位。原实现让 legacy 模式初值就是 true，于是
     // init() 会在「占位会话」上写 activeSessionId、adoptWorkspaceSession 也会按占位表
     // 绑定工作区——模式翻转（另一窗口改了存储开关）时这会写进配置。
-    let sessionsLoaded = false;
-    let sessionsReady = null;
+    // 加载完成标记与首次加载 promise 在 ai/session/ai-session-list-state.ts（S2）。
     let pendingPersist = false;
     let lastDiskLoadAt = 0;
     // 上一次真正画进面板的会话 id：配置从磁盘读回后用它判断「视图是不是还留在旧会话上」。
@@ -2126,10 +2127,10 @@ export function createAIPanel(options) {
     // 这时按它渲染就会先闪一个错误的会话、几秒后再跳到真正上次打开的会话——
     // 所以这段时间只给加载态，等 bootstrapSessionStorage 结束时的 refreshSessionUI 一次性画真内容。
     function sessionsPending() {
-        // 三条 bootstrap 路径都会置 sessionsLoaded=true（legacy 直通 / 磁盘读成功 / 失败回退），
+        // 三条 bootstrap 路径都会置 isSessionListLoaded()=true（legacy 直通 / 磁盘读成功 / 失败回退），
         // 所以「未就绪」就等于「还没走到那一步」——不再看存储模式：模式在运行中被另一窗口
         // 翻转时，旧写法会瞬间变成「已就绪」并用占位会话写配置。
-        return !sessionsLoaded;
+        return !isSessionListLoaded();
     }
 
     // 本窗口的当前会话 id：按**窗口绑定**工作区各记一条（config.activeSessionByWorkspace），
@@ -2145,7 +2146,7 @@ export function createAIPanel(options) {
             lastActiveId = keyed;
             return keyed;
         }
-        if (!sessionsLoaded) {
+        if (!isSessionListLoaded()) {
             // 启动恢复窗口：老配置只有全局值，按既有恢复语义回退，并把它当作粘滞初值。
             const fallback = activeSessionIdFor(config, ownKey);
             lastActiveId = fallback;
@@ -2258,8 +2259,8 @@ export function createAIPanel(options) {
     }
 
     function whenSessionsReady() {
-        if (!sessionsReady) sessionsReady = bootstrapSessionStorage();
-        return sessionsReady;
+        if (!sessionListReady()) armSessionListReady(bootstrapSessionStorage());
+        return sessionListReady();
     }
 
     // 「完全没动过的空会话」：无消息、无任务/变更/提醒/摘要，标题还是默认。
@@ -2282,7 +2283,7 @@ export function createAIPanel(options) {
     // 可能攒下多个「新会话 · 0 条消息」。按工作区分组，每组只留最新的一个空会话
     //（当前正在看的会话优先保留），其余静默剔除——空会话没有任何用户数据。
     function dedupeVirginSessions() {
-        const spare = sessions.filter(isVirginSession);
+        const spare = sessionList().filter(isVirginSession);
         if (spare.length < 2) return;
         const current = currentSession();
         const groups = new Map();
@@ -2305,8 +2306,8 @@ export function createAIPanel(options) {
         const dropped = spare.filter((session) => !survivors.has(session));
         if (!dropped.length) return;
         sessionRegistry.removeWhere((session) => dropped.includes(session));
-        if (activeSessionId() && !sessions.some((session) => session.id === activeSessionId())) {
-            setActiveSessionId(sessions[0] ? sessions[0].id : '');
+        if (activeSessionId() && !sessionList().some((session) => session.id === activeSessionId())) {
+            setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
         }
         persistSessions();
         renderSessionList();
@@ -2320,7 +2321,7 @@ export function createAIPanel(options) {
         // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组，手头这个
         // 空会话可能已被换成同 id 的新对象（另一窗口刚往它写过内容 / 本窗口刚发出消息）。
         // 按旧对象判「没动过」再去删磁盘，会把刚写下的历史删掉——不在内存表里的对象一律不碰。
-        if (!session || !sessions.includes(session)) return false;
+        if (!session || !sessionList().includes(session)) return false;
         if (!isVirginSession(session)) return false;
         // 只处理「正在看的那个会话被切走」：activeSessionId 还没改，对不上就不是离开
         if (session.id !== activeSessionId()) return false;
@@ -2347,12 +2348,12 @@ export function createAIPanel(options) {
 
     async function bootstrapSessionStorage() {
         if (storageMode() === 'legacy') {
-            sessionsLoaded = true;
-            // 初值改成 false 之后（见 sessionsLoaded 声明处），init() 画的是加载态：
+            markSessionListLoaded();
+            // 初值改成 false 之后（见 isSessionListLoaded() 声明处），init() 画的是加载态：
             // legacy 直通这条也要把真内容画出来，否则面板永远停在「正在读取会话…」。
             adoptWorkspaceSession();
             refreshSessionUI();
-            return sessions;
+            return sessionList();
         }
         try {
             // 列表只要 meta：meta.json 里有标题/时间/条数/未读/置顶/待办/摘要，一次 IPC 全拿到。
@@ -2387,10 +2388,10 @@ export function createAIPanel(options) {
                 // 磁盘为空就是真的空（包括用户删光）：不能把启动时用于占位的 legacy 会话再写回去。
                 sessionRegistry.replaceAll([makeSessionWithRoot()]);
             }
-            if (!sessions.some((session) => session.id === activeSessionId())) {
-                setActiveSessionId(sessions[0] ? sessions[0].id : '');
+            if (!sessionList().some((session) => session.id === activeSessionId())) {
+                setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
             }
-            sessionsLoaded = true;
+            markSessionListLoaded();
             lastDiskLoadAt = Date.now();
             if (pendingPersist) {
                 pendingPersist = false;
@@ -2409,7 +2410,7 @@ export function createAIPanel(options) {
             }
         } catch (e) {
             storageFallback = true;
-            sessionsLoaded = true;
+            markSessionListLoaded();
             notifySessionStoreError(e);
             try {
                 if (typeof flash === 'function') flash('会话磁盘存储不可用，已回退到本地缓存', true);
@@ -2419,7 +2420,7 @@ export function createAIPanel(options) {
             // 启动时渲染被「读盘中」的加载态挡掉了：失败回退也要把面板画出来，不能一直停在加载态
             refreshSessionUI();
         }
-        return sessions;
+        return sessionList();
     }
 
     // 启动补正文的范围：当前会话 + 最近若干条（正好覆盖列表首页，再多也没有意义）。
@@ -2428,9 +2429,9 @@ export function createAIPanel(options) {
 
     function startupHydrateTargets() {
         const out = [];
-        const active = sessions.find((session) => session.id === activeSessionId());
+        const active = sessionList().find((session) => session.id === activeSessionId());
         if (active && active._stub) out.push(active);
-        const recent = sessions.slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
+        const recent = sessionList().slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
         for (const session of recent) {
             if (out.length >= AI_STARTUP_HYDRATE) break;
             if (session._stub && !out.includes(session)) out.push(session);
@@ -2466,7 +2467,7 @@ export function createAIPanel(options) {
         for (const session of targets) {
             // 对象身份守卫：dedupeVirginSessions 可能刚把它从内存表剔除（空会话去重只剔内存、
             // 不删磁盘）。对已淘汰对象整份重写会让它下次读盘又复活。
-            if (session && session._needsRewrite && sessions.includes(session)) sessionStore.persistSession(session);
+            if (session && session._needsRewrite && sessionList().includes(session)) sessionStore.persistSession(session);
         }
         const failed = targets.filter((session) => session._loadError);
         if (failed.length) {
@@ -2499,7 +2500,7 @@ export function createAIPanel(options) {
                 // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组，
                 // 手头这个对象可能已被淘汰。它代表的是**更早**的磁盘快照，_needsRewrite
                 // 补写会把别人其后写入的内容回滚——对象不在内存表时只补内存、绝不写盘。
-                if (ok && session._needsRewrite && sessions.includes(session)) {
+                if (ok && session._needsRewrite && sessionList().includes(session)) {
                     sessionStore.persistSession(session);
                 }
                 return ok;
@@ -2576,7 +2577,7 @@ export function createAIPanel(options) {
         // 后台终端作业归属会话（输出还要追加回它的工具消息）
         for (const entry of bgJobIndex.values()) add(entry && entry.session && entry.session.id);
         // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (!session || session._stub) continue;
             try {
                 if (subagentsMod.runningBackgroundCountOf(session.id) > 0) add(session.id);
@@ -2592,7 +2593,7 @@ export function createAIPanel(options) {
         // legacy 模式的「列表」就是 localStorage 全量快照，没有懒加载这一层，不参与淘汰。
         if (!sessionUseDisk()) return;
         const victims = pickEvictable({
-            sessions,
+            sessions: sessionList(),
             max: AI_HYDRATED_MAX,
             protectedIds: evictProtectedIds(),
             accessOf: (id) => Number(hydratedAccess.get(String(id))) || 0,
@@ -2672,7 +2673,7 @@ export function createAIPanel(options) {
         let payload;
         try {
             // 下划线开头的字段是内存态的临时字段，不进整包快照（replacer 不能丢，kvSetJson 不支持）
-            payload = JSON.stringify(sessions, (key, value) => (
+            payload = JSON.stringify(sessionList(), (key, value) => (
                 key && key.startsWith('_') ? undefined : value
             ));
         } catch (e) {
@@ -2685,11 +2686,11 @@ export function createAIPanel(options) {
     }
 
     function sessionUseDisk() {
-        return sessionsLoaded && effectiveStorageMode() === 'disk';
+        return isSessionListLoaded() && effectiveStorageMode() === 'disk';
     }
 
     function persistSessions() {
-        if (!sessionsLoaded) {
+        if (!isSessionListLoaded()) {
             pendingPersist = true;
             return;
         }
@@ -2697,7 +2698,7 @@ export function createAIPanel(options) {
             persistLegacySessions();
             return;
         }
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (!session || !session.id) continue;
             sessionStore.persistSession(session).catch(notifySessionStoreError);
         }
@@ -2781,7 +2782,7 @@ export function createAIPanel(options) {
     }
 
     function currentSession() {
-        return sessions.find((s) => s.id === activeSessionId()) || sessions[0] || null;
+        return sessionList().find((s) => s.id === activeSessionId()) || sessionList()[0] || null;
     }
 
     // ---------- 会话级流注册表 ----------
@@ -3493,7 +3494,7 @@ export function createAIPanel(options) {
             // 不用 currentSession()：它末尾有 `|| sessions[0]` 兜底，active 还没恢复时会
             // 返回列表第一条会话（可能是别的工作区），照样跳一次。这里只认 active 精确命中的那条。
             const id = activeSessionId();
-            const sess = id ? sessions.find((s) => s.id === id) : null;
+            const sess = id ? sessionList().find((s) => s.id === id) : null;
             const own = sessionWorkspacePath(sess);
             if (own) return own;
             // 当前会话没有工作区（沙盒 / 临时 / 尚未就绪）→ 退回视图根，再不行交给调用方兜底
@@ -3583,7 +3584,7 @@ export function createAIPanel(options) {
         // 队列所有权在 ai-message-queue.js：这里只给「清空」这一个动作（惰性转发，
         // 队列模块构造于本模块之后，取数组本体会在构造期触发 TDZ）
         clearMessageQueue: () => queueMod.clearAll(),
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         updateCtxBanner: (...args) => updateCtxBanner(...args),
         // 设置页切「任务清单默认展开」后，让既有会话的收起态立即跟随
         applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
@@ -3595,7 +3596,7 @@ export function createAIPanel(options) {
         getPluginCommandClassifiers,
         getPluginLoadErrors,
         refreshPlugins,
-        setSessions: (value) => { sessions = value; },
+        setSessions: (value) => { replaceSessionList(value); },
         getSkillsCache: () => skillsCacheSlot(skillsCacheKeyOf()),
         getPermissionAudit: () => permissionAudit,
         // 惰性转发：三别名构造于本模块之后（对话框 / 定时任务互引）
@@ -3687,7 +3688,7 @@ export function createAIPanel(options) {
         refreshToolWrap: (...args) => refreshToolWrap(...args),
         toolHalted: (...args) => toolHalted(...args),
         logPermission,
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         // 本会话派生的子代理隔离区（含终态记录）：export/discard by name 的归属判定
         getSubWorktrees: (...args) => subagentsMod.worktreeNamesForSession(...args),
         joinPath: (...args) => aiJoinPath(...args),
@@ -3726,7 +3727,7 @@ export function createAIPanel(options) {
         sessionTitleById: (...args) => sessionTitleById(...args),
         sessionActivity,
         currentSession,
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         open,
         newSession,
         persistSessions,
@@ -3865,7 +3866,7 @@ export function createAIPanel(options) {
     // countup 与 countdown 一样的感知闭环。
     async function wakeSessionByCountupStop(sessionId, info) {
         const label = String((info && info.label) || '正计时');
-        const session = sessions.find((s) => s.id === sessionId);
+        const session = sessionList().find((s) => s.id === sessionId);
         if (!session) return; // 会话已删除或不在本窗口：静默丢弃
         try {
             if (session.archivedAt) {
@@ -3908,7 +3909,7 @@ export function createAIPanel(options) {
         const sessionId = String((payload && payload.sessionId) || '');
         // 本文件里会话列表就是 sessions（getSessions 只是给域模块的 ctx 访问器，此处不可用；
         // 早期写成 getSessions() 会抛 ReferenceError，被 onFire 的 catch 吞掉 → 到点静默无反应）
-        const session = sessions.find((s) => s.id === sessionId);
+        const session = sessionList().find((s) => s.id === sessionId);
         if (!session) return; // 会话已删除或不在本窗口：静默丢弃
         try {
             if (session.archivedAt) {
@@ -3955,7 +3956,7 @@ export function createAIPanel(options) {
     // 生成任务完成/失败唤醒（异步 generate_image / generate_video）：对齐计时器到点的信箱投递。
     function wakeSessionByGenDone(job) {
         const sessionId = String((job && job.sessionId) || '');
-        const session = sessions.find((s) => s.id === sessionId);
+        const session = sessionList().find((s) => s.id === sessionId);
         if (!session) return; // 会话已删除或不在本窗口：静默丢弃
         try {
             if (session.archivedAt) {
@@ -5944,7 +5945,7 @@ export function createAIPanel(options) {
     // 计划文件被「设置 → 存储与清理 → 计划文件」删掉后的收尾（ai/session/ai-plan-cleanup.js）：
     // 本窗口会话清 activePlan（主路径），全员写墓碑（跨窗口兜底，防 openPlan 补写复活）。
     const planCleanupMod = createAIPlanCleanup({
-        sessions: () => sessions,
+        sessions: () => sessionList(),
         persistSessions: () => persistSessions(),
         backend: () => backend,
         flash: (message, isError) => flash(message, isError),
@@ -6068,7 +6069,7 @@ export function createAIPanel(options) {
     // 避免「列表里没有、却从别处被切进去」的不一致。getHiddenKeys 是活引用，广播更新后
     // 下次调用即生效；未关联工作区会话（key 为空）恒保留。
     function getVisibleSessions() {
-        return visibleSessions(sessions, getHiddenKeys(), (session) => aiWorkspaceKey(sessionWorkspacePath(session)));
+        return visibleSessions(sessionList(), getHiddenKeys(), (session) => aiWorkspaceKey(sessionWorkspacePath(session)));
     }
 
     // 「视图根」：新建会话 / 复用空会话时用来决定「这条新会话属于谁」的根。
@@ -11104,7 +11105,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     function sessionById(id) {
-        return sessions.find((session) => session.id === id) || null;
+        return sessionList().find((session) => session.id === id) || null;
     }
 
     // 工具循环增量挂卡：新工具消息只 append 自己的卡，不全量重建消息区——
@@ -15055,12 +15056,12 @@ async function requestApproval(session, toolMessage, info) {
     // 文本草稿额外持久化到 localStorage（键名带会话 id）：重开面板 / 重启后切换回来仍能恢复；
     // 附件可能含大体积 dataURL，不落盘，只留在内存。
     // 两种草稿键（按会话 / 按工作区）的键名与构造器在 core/storage-keys.js，这里只是转调。
-    const drafts = new Map(); // sessionId -> {text, attachments}
+    const drafts = sessionDrafts(); // sessionId -> {text, attachments}（容器由模块创建）
 
     // 工作区级草稿槽：空会话「没发出去就切走」时会被直接删掉，输入框里的内容不能跟着
     // 会话一起消失。按工作区（归一化路径）暂存，下次在该工作区新建会话时回填——不同
     // 工作区的草稿互不串门。文字照旧落 localStorage，附件（可能是大体积 dataURL）只随内存走。
-    const workspaceDrafts = new Map(); // wsKey -> {text, attachments}
+    const workspaceDrafts = workspaceDraftMap(); // wsKey -> {text, attachments}（容器由模块创建）
 
     function draftLSKey(sessionId) {
         return aiDraftLSKey(sessionId);
@@ -15176,7 +15177,7 @@ async function requestApproval(session, toolMessage, info) {
     // （actor 硬编码 user），不带来源就无法区分「用户点的」和「程序切的」。未传按 'user'。
     async function switchSession(id, origin) {
         const mySeq = ++switchSeq;
-        let target = sessions.find((s) => s.id === id);
+        let target = sessionList().find((s) => s.id === id);
         if (!target) return;
         // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
         if (inlineEdit && inlineEdit.sessionId !== id) {
@@ -15212,7 +15213,7 @@ async function requestApproval(session, toolMessage, info) {
         // await 期间目标会话可能被删除、或被磁盘重读换成了同 id 的新对象：
         // 按 id 重新解析（stale 对象会让后续 syncActiveFromSession / clearSessionUnread
         // 作用在已淘汰的副本上，并把已删 id 写进 activeSessionId）。
-        const fresh = sessions.find((s) => s.id === id);
+        const fresh = sessionList().find((s) => s.id === id);
         if (!fresh) return;
         target = fresh;
         // 软切换：目标会话属于另一个工作区，新窗口会带着该会话启动，本窗口保持原状态；
@@ -15316,7 +15317,7 @@ async function requestApproval(session, toolMessage, info) {
         // 不再新建。主窗口与悬浮窗进程各建过占位空会话、或空会话不是当前会话时，
         // 旧逻辑会再攒一个「新会话 · 0 条消息」。
         const nowKey = aiWorkspaceKey(viewRoot());
-        const spare = sessions
+        const spare = sessionList()
             .filter((item) => item !== current && isVirginSession(item))
             // 临时 / 无工作区会话不参与复用：它们没有工作区归属，复用会把会话变成工作区会话
             .filter((item) => !isUnboundSession(item))
@@ -15502,7 +15503,7 @@ async function requestApproval(session, toolMessage, info) {
     // 最近工作区：会话表里出现过的 workspace，按最近更新排序（去重后取前 N 个）。
     function recentSessionWorkspaces(limit) {
         const best = new Map();
-        for (const item of sessions) {
+        for (const item of sessionList()) {
             const dir = sessionWorkspacePath(item);
             if (!dir) continue;
             const key = aiWorkspaceKey(dir);
@@ -15610,7 +15611,7 @@ async function requestApproval(session, toolMessage, info) {
     // 分组簿记（phase5 C3 拆到 session/ai-session-groups.js）：设置/筛选/重命名/解散，
     // 会话数组与持久化经 deps getter 注入；创建/切换会话的状态机流程留在宿主。
     const groupsMod = createAISessionGroups({
-        sessions: () => sessions,
+        sessions: () => sessionList(),
         currentSession: () => currentSession(),
         sessionWorkspacePath: (session) => sessionWorkspacePath(session),
         logActivity: (...args) => logActivity(...args),
@@ -15689,7 +15690,7 @@ async function requestApproval(session, toolMessage, info) {
         logActivity('ai.session', session.id, {op: archived ? 'archive' : 'unarchive', title: session.title || ''}, {actor: 'user', source: 'user'});
         const isCurrent = currentSession() && currentSession().id === session.id;
         if (archived && isCurrent) {
-            const next = sessions
+            const next = sessionList()
                 .filter((item) => item.id !== session.id && !item.archivedAt)
                 .sort((a, b) => sessionActivity(b) - sessionActivity(a))[0];
             if (!next) {
@@ -15761,7 +15762,7 @@ async function requestApproval(session, toolMessage, info) {
             // 删除的是当前会话：跳到**新建的空白会话**——此前 fallback 到 sessions[0]
             // （数组头 = 最旧的会话，列表里看着像「跳到了最后一个对话」）；删对话的意图
             // 通常是「从这里开新的」。删别的会话时当前选中不变。
-            if (!sessions.some((s) => s.id === activeSessionId())) {
+            if (!sessionList().some((s) => s.id === activeSessionId())) {
                 // 删会话也会改指当前会话：作废在飞的切换/补水回调，避免它把视图切回
                 // 一个刚被删掉的会话
                 invalidatePendingSwitch();
@@ -17030,12 +17031,12 @@ async function requestApproval(session, toolMessage, info) {
         // 读盘期间用户改过的元数据（改名 / 置顶 / 归档 / 分组 / 未读 / 待办）不能被更早的
         // 磁盘快照回滚：只把「本轮读盘开始之后被本窗口写过 meta」的会话按 meta 字段保留
         // 内存版本，正文基线仍用磁盘的（见 ai-session-merge.js）。
-        mergeLoadedSessions(sessions, next, {readStartedAt, metaOf: buildSessionMeta});
+        mergeLoadedSessions(sessionList(), next, {readStartedAt, metaOf: buildSessionMeta});
         // 起轮中（已进 startSessionTurn，流还没注册）的会话：任何Streaming 守卫看不见它，
         // 但它内存里的 user 消息 + assistant 占位只存在这个对象上（磁盘还是旧的）。整体替换
         // 会让这一轮写进被淘汰的对象——界面看不见、persistSessions 也遍历不到，等于丢一轮。
         // 处理：next 里同 id 的项换成内存对象；next 里没有（磁盘已无此会话）也补回来。
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (!startingTurns.has(session.id)) continue;
             const index = next.findIndex((item) => item.id === session.id);
             if (index >= 0) next[index] = session;
@@ -17059,18 +17060,18 @@ async function requestApproval(session, toolMessage, info) {
         }
         // 临时会话只在本次运行的内存里：读盘按 meta.temp 把它们滤掉了，整份替换时必须补回来，
         // 否则「打开面板 / 别的窗口写过东西」触发一次重读就把用户正在用的临时会话弄丢了。
-        const keptTransient = sessions.filter((session) => isTransientSession(session)
+        const keptTransient = sessionList().filter((session) => isTransientSession(session)
             && !next.some((item) => item.id === session.id));
         sessionRegistry.replaceAll(keptTransient.length ? next.concat(keptTransient) : next);
-        if (!sessions.some((session) => session.id === activeSessionId())) {
+        if (!sessionList().some((session) => session.id === activeSessionId())) {
             // 兜底改指（原会话已不在磁盘列表）：作废在飞切换，别让它把视图带回不存在的会话
             invalidatePendingSwitch();
-            setActiveSessionId(sessions[0] ? sessions[0].id : '');
+            setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
         }
         // 磁盘重读会把别处写下的「已完成未查看」带回来，而用户此刻正看着这个会话：
         // 不清掉就会出现「明明在看却一直挂绿点，点一下才恢复」的现象。
         if (isOpen()) {
-            const viewing = sessions.find((session) => session.id === activeSessionId());
+            const viewing = sessionList().find((session) => session.id === activeSessionId());
             if (viewing && viewing.unread) viewing.unread = '';
         }
         renderSessionList();
@@ -17104,11 +17105,11 @@ async function requestApproval(session, toolMessage, info) {
         const diskIds = new Set();
         for (const meta of metas || []) {
             diskIds.add(meta.id);
-            const session = sessions.find((item) => item.id === meta.id);
+            const session = sessionList().find((item) => item.id === meta.id);
             // 两边都有：只看列表看得见的字段（内存里正文可能领先磁盘，那不是「变了」）
             if (session && !sessionMetaMatches(meta, session)) return true;
         }
-        for (const session of sessions) {
+        for (const session of sessionList()) {
             if (diskIds.has(session.id)) continue;
             // 临时会话本来就不在磁盘列表里（读盘按 meta.temp 滤掉），不是「别处删了它」
             if (isTransientSession(session)) continue;
@@ -17129,7 +17130,7 @@ async function requestApproval(session, toolMessage, info) {
             applyLoadedSessions(loadAISessions());
             return;
         }
-        if (!sessionsLoaded) return; // 首次磁盘加载还没完成，bootstrap 结束后会自行刷新
+        if (!isSessionListLoaded()) return; // 首次磁盘加载还没完成，bootstrap 结束后会自行刷新
         // 磁盘是唯一真源：打开面板时按节流重读，顺便合并其他窗口的写入。
         if (Date.now() - lastDiskLoadAt < 2000) {
             renderSessionList();
@@ -17158,7 +17159,7 @@ async function requestApproval(session, toolMessage, info) {
                         // 约 3 GB JS 对象（WebView2 renderer 吃满）。正文同步仍由
                         // handleResourceChange → reloadSession 单会话负责，语义不变。
                         const stubs = sessionStore.toStubs(fresh, normalizeSession);
-                        if (stubs.length) applyLoadedSessions(overlayHydrated(sessions, stubs, {readStartedAt}), readStartedAt);
+                        if (stubs.length) applyLoadedSessions(overlayHydrated(sessionList(), stubs, {readStartedAt}), readStartedAt);
                         return null;
                     });
             })
@@ -17579,7 +17580,7 @@ async function requestApproval(session, toolMessage, info) {
         // 关窗 / 重载前把还没落盘的会话再冲一次：工具结果、轮次收尾这些消息都是异步追加的，
         // 用户刚看到结果就退出时不能只留在内存里（磁盘模式才有意义，legacy 走 localStorage）。
         window.addEventListener('pagehide', () => {
-            if (!sessionsLoaded || effectiveStorageMode() !== 'disk') return;
+            if (!isSessionListLoaded() || effectiveStorageMode() !== 'disk') return;
             try {
                 persistSessions();
                 if (sessionStore && sessionStore.flush) sessionStore.flush();
@@ -18196,8 +18197,8 @@ async function requestApproval(session, toolMessage, info) {
     function init() {
         // 会话还没从磁盘读出来时不要替用户决定「当前会话」：占位列表的第一项不是上次打开的
         // 会话，写进 activeSessionId 会造成启动瞬间串台（真正的会话要等读盘完成才出现）。
-        if (!sessionsPending() && (!activeSessionId() || !sessions.some((s) => s.id === activeSessionId()))) {
-            setActiveSessionId(sessions[0].id);
+        if (!sessionsPending() && (!activeSessionId() || !sessionList().some((s) => s.id === activeSessionId()))) {
+            setActiveSessionId(sessionList()[0].id);
             cfgWriter.save();
         }
         // 上面只保证「会话还在」，不保证它属于本窗口的工作区（多窗口共享 activeSessionId）
@@ -18334,7 +18335,7 @@ async function requestApproval(session, toolMessage, info) {
     sideChatTabOutlet = !openSideChatTab || window.__aiFloatWindow ? null : (spec) => openSideChatTab(spec);
 
     const sidechatMod = createAISidechat({
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         sessionById,
         currentSession,
         createSessionData,
@@ -18565,7 +18566,7 @@ async function requestApproval(session, toolMessage, info) {
         reconcileBgJobs,
         toolArgsErrorText,
         newAssistantMessage,
-        getSessions: () => sessions,
+        getSessions: () => sessionList(),
         logActivity,
         bgJobIndex,
         bgJobLive,
@@ -18958,7 +18959,7 @@ async function requestApproval(session, toolMessage, info) {
             const want = aiWorkspaceKey(root || '') || aiWorkspaceKey(sessionScopeRoot(currentSession()));
             if (!want) return false;
             // ① 该根上有会话在飞 / 正在压缩：活跃的常态（用户切走不影响判定）
-            for (const sess of sessions) {
+            for (const sess of sessionList()) {
                 if (!isSessionBusy(sess.id)) continue;
                 if (aiWorkspaceKey(sessionScopeRoot(sess)) === want) return true;
             }
@@ -19183,7 +19184,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseSession));
             const existingGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
                     existingGroups.push(s.group);
                 }
@@ -19220,9 +19221,9 @@ async function requestApproval(session, toolMessage, info) {
             const id = String(sessionId || '');
             // 查找保持原样（findIndex 不短路空 id，改成 byId 会改变空 id 的语义）；
             // 只把删除收口到注册表（2026-12 P3）。
-            const at = sessions.findIndex((s) => s.id === id);
+            const at = sessionList().findIndex((s) => s.id === id);
             if (at < 0) return false;
-            const session = sessions[at];
+            const session = sessionList()[at];
             if (!session._orchestrationDiscardable) return false;
             sessionRegistry.remove(session);
             persistSessions();
@@ -19271,7 +19272,7 @@ async function requestApproval(session, toolMessage, info) {
                 return Math.max(0, Number(workIndex.get(b.reviewOf)) || 0) + 0.5;
             };
             let touched = false;
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (!s) continue;
                 if (s.id === parentId || (s.orchestration && s.orchestration.id === id && s.orchestration.role === 'arbiter')) {
                     // 完成事件的 summary 可能先/后于 changed 事件到达：缺省时保留旧值，
@@ -19320,7 +19321,7 @@ async function requestApproval(session, toolMessage, info) {
             const currentByBatch = new Map(batchList
                 .filter((b) => b && b.sessionId)
                 .map((b) => [b.id, b.sessionId]));
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 const orc = s && s.orchestration;
                 if (!orc || orc.id !== id || !orc.batchId) continue;
                 const keep = currentByBatch.get(orc.batchId);
@@ -19455,7 +19456,7 @@ async function requestApproval(session, toolMessage, info) {
             // 分组：自由填，但大小写/空白近似时归一到调用方工作区已有的分组名。
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseSession));
             const existingGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
                     existingGroups.push(s.group);
                 }
@@ -19522,7 +19523,7 @@ async function requestApproval(session, toolMessage, info) {
         },
         bridgeSwitchSession: async (id) => {
             if (typeof switchSession !== 'function') throw new Error('会话桥不可用');
-            const target = sessions.find((s) => s.id === String(id || ''));
+            const target = sessionList().find((s) => s.id === String(id || ''));
             // 懒加载会话要先补正文：切完再返回，调用方（全局搜索命中 / app_control）拿到的
             // 一定是「已打开」的会话，紧接着的按 mid 定位消息才不会落空。
             if (target && target._stub && !(await ensureSessionLoaded(target))) {
@@ -19539,8 +19540,8 @@ async function requestApproval(session, toolMessage, info) {
             // 不传 id 时优先改「调用者自己」——用户已切到别的会话时，后台会话改自己的标题
             // 不会误改前台会话（currentSession() 只是最后的兜底）。
             const target = wanted
-                ? sessions.find((s) => s.id === wanted)
-                : (caller ? sessions.find((s) => s.id === caller) : null) || currentSession();
+                ? sessionList().find((s) => s.id === wanted)
+                : (caller ? sessionList().find((s) => s.id === caller) : null) || currentSession();
             if (!target) throw new Error(wanted ? '找不到会话：' + wanted : '当前没有可重命名的会话');
             // 懒加载会话要先补正文：改名后的 queueLogSave 会把 md 日志写盘，不能把
             // 没读完的历史当成空内容写出去（同 bridgeSwitchSession / exportSession 的护栏）。
@@ -19562,13 +19563,13 @@ async function requestApproval(session, toolMessage, info) {
             const wanted = String(id || '').trim();
             const caller = String(callerSessionId || '').trim();
             const target = wanted
-                ? sessions.find((s) => s.id === wanted)
-                : (caller ? sessions.find((s) => s.id === caller) : null) || currentSession();
+                ? sessionList().find((s) => s.id === wanted)
+                : (caller ? sessionList().find((s) => s.id === caller) : null) || currentSession();
             if (!target) throw new Error(wanted ? '找不到会话：' + wanted : '当前没有可改分组的会话');
             // 归一口径与新建共用：大小写/空白近似时复用工作区已有分组名。
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(target));
             const existingGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s !== target && s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
                     existingGroups.push(s.group);
                 }
@@ -19740,7 +19741,7 @@ async function requestApproval(session, toolMessage, info) {
             // 早先这里只排了 transient/noWorkspace（且因为 workspace 恒空，那两句本来就是
             // 冗余的），漏了归档与支线——「切换到此工作区」可能切到一条已归档的会话，
             // 或切到支线（支线有独立标签页承载，不该当主会话）。
-            const pool = (sessions || []).filter((s) =>
+            const pool = (sessionList() || []).filter((s) =>
                 isWorkspaceEligibleSession(s) &&
                 aiWorkspaceKey(sessionWorkspacePath(s)) === key);
             if (!pool.length) return false;
@@ -19777,7 +19778,7 @@ async function requestApproval(session, toolMessage, info) {
         bridgeRestoreActiveSession: (id) => {
             const sid = String(id || '');
             if (!sid) return false;
-            const sess = (sessions || []).find((s) => s.id === sid);
+            const sess = (sessionList() || []).find((s) => s.id === sid);
             // 与「切换到此工作区」共用同一个候选池谓词：排归档、排支线、排临时/沙盒。
             // 早先这里排了归档与支线、漏了临时/沙盒，两处条件各缺一截（同一语义两套条件
             // 正是「判定散落」的典型——漏的那一侧就是静默错误）。
@@ -19804,14 +19805,14 @@ async function requestApproval(session, toolMessage, info) {
         bridgeRevealActiveSession: () => {
             const id = activeSessionId();
             if (!id) return false;
-            const sess = (sessions || []).find((s) => s.id === id);
+            const sess = (sessionList() || []).find((s) => s.id === id);
             if (!sess) return false;
             sessionListMod.revealSession(sess.id, sess);
             return true;
         },
         bridgeListSessions: (callerSessionId) => {
             const caller = String(callerSessionId || '').trim();
-            return (sessions || []).map((s) => {
+            return (sessionList() || []).map((s) => {
                 const state = streamOf(s.id) ? 'streaming'
                     : (compactOf(s.id) ? 'compacting'
                         : (canAutoStartTurn(s.id).ok ? 'idle' : 'streaming'));
@@ -19846,13 +19847,13 @@ async function requestApproval(session, toolMessage, info) {
             // 身份会话必含（即便 idle），保证后台唤醒时消歧信息不丢
             for (const id of [caller, activeId]) {
                 if (!id || seen.has(id)) continue;
-                const s = (sessions || []).find((item) => item && item.id === id);
+                const s = (sessionList() || []).find((item) => item && item.id === id);
                 if (!s) continue;
                 seen.add(id);
                 identity.push({s, state: stateOf(s)});
             }
             // 运行中会话补齐（排除已入列的身份会话），上限 20
-            for (const s of sessions || []) {
+            for (const s of sessionList() || []) {
                 if (seen.has(s.id)) continue;
                 const state = stateOf(s);
                 if (state === 'idle') continue;
@@ -19875,7 +19876,7 @@ async function requestApproval(session, toolMessage, info) {
             const current = aiWorkspaceKey(windowWorkspacePath());
             const activeWs = aiWorkspaceKey(sessionWorkspacePath(currentSession()));
             const best = new Map();
-            for (const s of sessions || []) {
+            for (const s of sessionList() || []) {
                 const dir = sessionWorkspacePath(s);
                 if (!dir) continue;
                 const key = aiWorkspaceKey(dir);
@@ -19911,12 +19912,12 @@ async function requestApproval(session, toolMessage, info) {
             // 此时 callerIsBackground=true，提示模型「你不在前台」——别把 session 块当成自己的会话。
             const callerIsBackground = !!(caller && session && caller !== session.id);
             // 「我自己所在的会话」：后台会话被用户切走时 session 块是别人，callerSession 才是自己。
-            const callerSession = caller ? (sessions.find((s) => s.id === caller) || null) : session;
+            const callerSession = caller ? (sessionList().find((s) => s.id === caller) || null) : session;
             // 调用方工作区的既有分组名（供模型复用，避免拼出近义分组）。
             const baseForGroups = callerSession || session;
             const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseForGroups));
             const sessionGroups = [];
-            for (const s of sessions) {
+            for (const s of sessionList()) {
                 if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !sessionGroups.includes(s.group)) {
                     sessionGroups.push(s.group);
                 }

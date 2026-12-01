@@ -93,7 +93,9 @@ test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     const panel = SERVICE_TARGETS.find((t) => t.file === 'ai/ai-panel.js');
     assert.ok(panel, 'SERVICE_TARGETS 里少了 ai/ai-panel.js');
     const actual = countHostState(readFileSync(join(SRC, panel.file), 'utf8'));
-    assert.ok(actual >= 100,
-        'ai-panel.js 只数出 ' + actual + ' 个宿主顶层声明（期望 ≥100）：R5 的统计口径失效了'
+    // 下限随服务化下调：S0 前 137，S0 后 113，S1/S2 后又少了 16 个。
+    // 这条只防「扫描口径失效数出 0」，所以门槛取一个明显低于当前值、又不可能由真实重构达到的线。
+    assert.ok(actual >= 80,
+        'ai-panel.js 只数出 ' + actual + ' 个宿主顶层声明（期望 ≥80）：R5 的统计口径失效了'
         + '（顶层工厂函数的缩进约定变了？），修扫描，不要下调期望值。');
 });

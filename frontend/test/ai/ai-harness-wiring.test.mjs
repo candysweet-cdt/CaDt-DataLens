@@ -40,7 +40,7 @@ test('② wipeguardIsAIActive 按根扫描在跑的会话，不拿当前会话�
     const at = panelSrc.indexOf('wipeguardIsAIActive: (root) =>');
     assert.ok(at > 0, 'wipeguardIsAIActive 必须存在');
     const body = panelSrc.slice(at, at + 1200);
-    assert.ok(body.includes('for (const sess of sessions)'),
+    assert.ok(body.includes('for (const sess of sessionList())'),
         '必须逐个会话按根判定：A 会话在跑、用户切到 B 会话时，A 根的告警仍要算活跃');
     assert.ok(/isSessionBusy\(sess\.id\)/.test(body),
         '在飞与压缩中的会话都算活跃（口径同 ai-session-scope.js 的 isSessionBusy）');

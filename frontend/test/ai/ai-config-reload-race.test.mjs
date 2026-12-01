@@ -71,6 +71,7 @@ function createHarness(options) {
         // 只把「本地 config」经 getLocalConfig 暴露给读数桩。
         lastRenderedSessionId: opts.viewedId || '',
         sessions: opts.sessions || [],
+        sessionList: () => opts.sessions || [],
         activeSessionId: () => {
             const cfg = state.getLocalConfig ? state.getLocalConfig() : state.config;
             if (!cfg) return '';
