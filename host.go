@@ -27,11 +27,9 @@ import (
 	"datalens/internal/aicatalog"
 	"datalens/internal/aichat"
 	"datalens/internal/aiconfig"
-	"datalens/internal/aigen"
 	"datalens/internal/aigroups"
 	"datalens/internal/aischedule"
 	"datalens/internal/aitransport"
-	"datalens/internal/aiusage"
 	"datalens/internal/appconfig"
 	"datalens/internal/appdata"
 	"datalens/internal/applog"
@@ -42,7 +40,6 @@ import (
 	"datalens/internal/envvars"
 	"datalens/internal/fileio"
 	"datalens/internal/gitinfo"
-	"datalens/internal/httpclient"
 	"datalens/internal/mcp"
 	"datalens/internal/mcpsamples"
 	"datalens/internal/memo"
@@ -200,14 +197,8 @@ func init() {
 	// 绑定方法随 Service 嵌入 App（app_core.go 别名）；这里只注入大响应落盘
 	// 根目录与诊断日志。注意：调试页要能打 localhost / 内网，刻意不带
 	// internal/webtools 的 SSRF 防护（语义相反，见 internal/httpclient 包注释）。
-	httpclient.AppDataDir = appDataRoot
-	httpclient.Logf = writeAppLog
 
 	// ---- AI 侧的配置与日志注入（绑定方法已随 Service 嵌入 App）----
-	aicatalog.AppDataDir = appDataRoot
-	aicatalog.Version = appVersion
-	aigen.Version = appVersion
-	aiusage.Version = appVersion
 
 	// ---- Git 浅集成 ----
 	// 切换/检出分支、丢弃改动、清理这类 git 操作会成批删除工作树文件（切走的那个分支
@@ -315,7 +306,7 @@ func (a *App) storageLocation(name string) string {
 	case storage.LocUsageStats:
 		return usagestats.Path()
 	case storage.LocModelCatalog:
-		return aicatalog.Path()
+		return aicatalog.PathAt(appDataRoot())
 	case storage.LocActivity:
 		return activity.Dir()
 	case storage.LocAISessions:

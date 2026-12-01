@@ -4,11 +4,8 @@
 # 只减不增：新域一律走「构造函数 Deps」；这些是待收编的存量。
 activity.AppDataDir
 activity.Logf
-aicatalog.AppDataDir
-aicatalog.Version
 aichat.Emit
 aichat.Logf
-aigen.Version
 aigroups.AppDataDir
 aigroups.OwnerForCall
 aischedule.Emit
@@ -17,7 +14,6 @@ aitransport.AttachWatchdog
 aitransport.Logf
 aitransport.LogsDir
 aitransport.Version
-aiusage.Version
 browser.Emit
 browser.FindParent
 browser.Logf
@@ -30,8 +26,6 @@ desktopmcp.Emit
 desktopmcp.Logf
 envvars.AppDataDir
 gitinfo.OnMutateWorktree
-httpclient.AppDataDir
-httpclient.Logf
 mcpsamples.Logf
 mcpsamples.Version
 notify.Logf

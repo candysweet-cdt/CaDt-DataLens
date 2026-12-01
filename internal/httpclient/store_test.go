@@ -13,13 +13,21 @@ import (
 // dpapiSupported：Windows 真 DPAPI；非 Windows 透传退路（密封标记 true 但值原样）。
 func dpapiSupported() bool { return dpapi.Supported() }
 
-// withTempStore：把 AppDataDir 指到临时目录，测试各自隔离（不污染真实应用数据）。
+// testAppRoot 是当前测试的应用数据根（由 withTempStore 设置）。
+// 2026-12-01 起 Service 自带 Deps，不再有包级 AppDataDir 可改；测试通过 newSvc() 组装。
+var testAppRoot string
+
+// newSvc 返回指向当前测试根的 Service。
+func newSvc() *Service {
+	return New(Deps{AppDataDir: func() string { return testAppRoot }})
+}
+
+// withTempStore：把应用数据根指到临时目录，测试各自隔离（不污染真实应用数据）。
 func withTempStore(t *testing.T) string {
 	t.Helper()
-	old := AppDataDir
 	dir := t.TempDir()
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { AppDataDir = old })
+	testAppRoot = dir
+	t.Cleanup(func() { testAppRoot = "" })
 	return dir
 }
 
@@ -49,7 +57,7 @@ func mustSaveCollection(t *testing.T, svc *Service, id string) *response {
 // TestCollectionSaveListRoundtrip：保存 → 文件里值是密文 → List 回读是明文。
 func TestCollectionSaveListRoundtrip(t *testing.T) {
 	dir := withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	if out := mustSaveCollection(t, svc, ""); !out.OK {
 		t.Fatalf("保存失败: %+v", out)
 	}
@@ -115,7 +123,7 @@ func TestCollectionSaveListRoundtrip(t *testing.T) {
 // TestCollectionUpsertById：同 id 原位覆盖，不新增。
 func TestCollectionUpsertById(t *testing.T) {
 	withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	mustSaveCollection(t, svc, "col-x")
 	if out := mustSaveCollection(t, svc, "col-x"); !out.OK {
 		t.Fatalf("覆盖保存失败: %+v", out)
@@ -132,7 +140,7 @@ func TestCollectionUpsertById(t *testing.T) {
 // TestCollectionAutoID：空 id 自动生成 col- 前缀。
 func TestCollectionAutoID(t *testing.T) {
 	withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	mustSaveCollection(t, svc, "")
 	var listed struct {
 		Collections []struct {
@@ -148,7 +156,7 @@ func TestCollectionAutoID(t *testing.T) {
 // TestEnvironmentSaveAndDecrypt：环境变量值密封落盘、回读明文。
 func TestEnvironmentSaveAndDecrypt(t *testing.T) {
 	dir := withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	if out := saveJSON(t, svc, "environment", map[string]any{
 		"id": "", "name": "测试环境",
 		"vars": []map[string]any{
@@ -187,7 +195,7 @@ func TestEnvironmentSaveAndDecrypt(t *testing.T) {
 // TestDecryptFailurePlaceholder：密文损坏 → 占位值 + 原密文保留（不覆盖，原用户还能修）。
 func TestDecryptFailurePlaceholder(t *testing.T) {
 	dir := withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	mustSaveCollection(t, svc, "col-bad")
 	// 手工破坏第一条密封值（模拟换用户 / 换机器：密文解不开——密文是 base64，文件里无明文可替换）
 	path := filepath.Join(dir, storeFileName)
@@ -230,7 +238,7 @@ func TestDecryptFailurePlaceholder(t *testing.T) {
 // TestSaveValidation：名称 / URL 必填、未知 kind 拒绝。
 func TestSaveValidation(t *testing.T) {
 	withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	out := saveJSON(t, svc, "collection", map[string]any{
 		"name": "  ", "method": "GET", "url": "https://x/",
 	})
@@ -256,7 +264,7 @@ func TestSaveValidation(t *testing.T) {
 // TestDeleteCollectionAndEnvironment：按 id 删除两类条目；未知 id 返回 false。
 func TestDeleteCollectionAndEnvironment(t *testing.T) {
 	withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	mustSaveCollection(t, svc, "col-del")
 	saveJSON(t, svc, "environment", map[string]any{
 		"id": "env-del", "name": "e", "vars": []any{},
@@ -290,7 +298,7 @@ func TestDeleteCollectionAndEnvironment(t *testing.T) {
 // TestStoreEnvVarEmptyKeySkipped：空 key 的环境变量被丢弃。
 func TestStoreEnvVarEmptyKeySkipped(t *testing.T) {
 	withTempStore(t)
-	svc := &Service{}
+	svc := newSvc()
 	saveJSON(t, svc, "environment", map[string]any{
 		"id": "env-1", "name": "e",
 		"vars": []map[string]any{

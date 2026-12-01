@@ -70,15 +70,12 @@ var aiUsageEndpoints = []aiUsageEndpoint{
 	},
 }
 
-// Version 宿主注入：应用版本，用于 User-Agent（main/app_core.go 的 appVersion）。
-var Version = ""
-
 // Query 是 AIUsageQuery 的引擎入口（Wails 绑定在 main 壳文件）。
-func Query(cfg aitransport.Config) AIUsageResult {
-	return aiUsageQuery(cfg)
+func Query(cfg aitransport.Config, version string) AIUsageResult {
+	return aiUsageQuery(cfg, version)
 }
 
-func aiUsageQuery(cfg aitransport.Config) AIUsageResult {
+func aiUsageQuery(cfg aitransport.Config, version string) AIUsageResult {
 	endpoint := aiUsageEndpointFor(cfg.BaseURL)
 	if endpoint == nil {
 		return AIUsageResult{Supported: false}
@@ -97,7 +94,7 @@ func aiUsageQuery(cfg aitransport.Config) AIUsageResult {
 	if err != nil {
 		return AIUsageResult{Supported: true, Provider: endpoint.name, Error: "请求构造失败：" + err.Error()}
 	}
-	if err := aiApplyUsageHeaders(req, cfg); err != nil {
+	if err := aiApplyUsageHeaders(req, cfg, version); err != nil {
 		return AIUsageResult{Supported: true, Provider: endpoint.name, Error: err.Error()}
 	}
 	resp, err := client.Do(req)
@@ -152,9 +149,9 @@ func aiUsageOrigin(baseURL string) string {
 }
 
 // aiApplyUsageHeaders 与 aitransport.ApplyHeaders 的鉴权/自定义头逻辑一致，但无流式语义。
-func aiApplyUsageHeaders(req *http.Request, cfg aitransport.Config) error {
+func aiApplyUsageHeaders(req *http.Request, cfg aitransport.Config, version string) error {
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(Version, "v")+" AI")
+	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(version, "v")+" AI")
 	if key := strings.TrimSpace(cfg.APIKey); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}

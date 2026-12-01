@@ -135,7 +135,7 @@ func TestAiGenDownloadErrorIncludesResponseHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = aiGenDownloadURL(client, ProductItem{Type: "url", URL: server.URL + "/x"}, server.URL+"/gen", 30, 1<<20, nil)
+	_, _, err = aiGenDownloadURL(client, ProductItem{Type: "url", URL: server.URL + "/x"}, server.URL+"/gen", 30, 1<<20, nil, "v1.2.3")
 	if err == nil {
 		t.Fatal("非 200 应报错")
 	}
@@ -224,7 +224,7 @@ func TestAiGenHTTPRequestRoundtrip(t *testing.T) {
 		TimeoutSec: 10,
 	}
 	raw, _ := json.Marshal(spec)
-	result := HTTPRequest(string(raw))
+	result := HTTPRequest(string(raw), "v1.2.3")
 	if result.Error != "" {
 		t.Fatalf("回环请求报错：%s", result.Error)
 	}
@@ -242,19 +242,19 @@ func TestAiGenHTTPRequestRoundtrip(t *testing.T) {
 	badSpec := spec
 	badSpec.Headers = map[string]string{"Authorization": "Bearer wrong"}
 	rawBad, _ := json.Marshal(badSpec)
-	resultBad := HTTPRequest(string(rawBad))
+	resultBad := HTTPRequest(string(rawBad), "v1.2.3")
 	if resultBad.Status != http.StatusUnauthorized || !strings.Contains(resultBad.Body, "bad key") {
 		t.Fatalf("非 2xx 应回状态与体：%+v", resultBad)
 	}
 
 	// 非法 scheme / 禁止头
-	evil := HTTPRequest(`{"url":"file:///C:/Windows"}`)
+	evil := HTTPRequest(`{"url":"file:///C:/Windows"}`, "v1.2.3")
 	if evil.Error == "" {
 		t.Fatal("file:// scheme 应被拒绝")
 	}
 	forbidden := HTTPSpec{URL: server.URL, Method: "GET", Headers: map[string]string{"Host": "evil"}}
 	rawForbidden, _ := json.Marshal(forbidden)
-	if got := HTTPRequest(string(rawForbidden)); !strings.Contains(got.Error, "不允许自定义请求头") {
+	if got := HTTPRequest(string(rawForbidden), "v1.2.3"); !strings.Contains(got.Error, "不允许自定义请求头") {
 		t.Fatalf("禁止头应被拒绝：%+v", got)
 	}
 }
@@ -281,7 +281,7 @@ func TestAiGenHTTPRequestBinaryBody(t *testing.T) {
 		TimeoutSec: 10,
 	}
 	raw, _ := json.Marshal(spec)
-	result := HTTPRequest(string(raw))
+	result := HTTPRequest(string(raw), "v1.2.3")
 	if result.Error != "" {
 		t.Fatalf("二进制 body 请求报错：%s", result.Error)
 	}
@@ -297,7 +297,7 @@ func TestAiGenHTTPRequestBinaryBody(t *testing.T) {
 
 	// 非法 base64 应报错而不是发空体
 	bad, _ := json.Marshal(HTTPSpec{URL: server.URL, Method: "POST", BodyBase64: "!!not-b64!!", TimeoutSec: 10})
-	if got := HTTPRequest(string(bad)); !strings.Contains(got.Error, "base64") {
+	if got := HTTPRequest(string(bad), "v1.2.3"); !strings.Contains(got.Error, "base64") {
 		t.Fatalf("非法 base64 应报错：%+v", got)
 	}
 }
@@ -320,7 +320,7 @@ func TestAiGenSaveProductsFlow(t *testing.T) {
 		},
 	}
 	raw, _ := json.Marshal(spec)
-	result := SaveProducts(string(raw))
+	result := SaveProducts(string(raw), "v1.2.3")
 	if result.Error != "" {
 		t.Fatalf("落盘失败：%s", result.Error)
 	}
@@ -342,7 +342,7 @@ func TestAiGenSaveProductsFlow(t *testing.T) {
 	spec2 := spec
 	spec2.OutputPath = filepath.Join("assets", "renders")
 	raw2, _ := json.Marshal(spec2)
-	result2 := SaveProducts(string(raw2))
+	result2 := SaveProducts(string(raw2), "v1.2.3")
 	if result2.Error != "" || !strings.Contains(result2.Files[0].Path, "assets") {
 		t.Fatalf("output_path 覆盖失败：%+v", result2)
 	}
@@ -350,11 +350,11 @@ func TestAiGenSaveProductsFlow(t *testing.T) {
 	spec3 := spec
 	spec3.OutputPath = "..\\escape"
 	raw3, _ := json.Marshal(spec3)
-	if got := SaveProducts(string(raw3)); got.Error == "" {
+	if got := SaveProducts(string(raw3), "v1.2.3"); got.Error == "" {
 		t.Fatal(".. 逃逸 output_path 应被拒绝")
 	}
 	// 空产物 / 超量
-	if got := SaveProducts(`{"workspace":"x","kind":"image","items":[]}`); got.Error == "" {
+	if got := SaveProducts(`{"workspace":"x","kind":"image","items":[]}`, "v1.2.3"); got.Error == "" {
 		t.Fatal("空产物清单应报错")
 	}
 	many := `{"workspace":"x","kind":"image","items":[`
@@ -365,7 +365,7 @@ func TestAiGenSaveProductsFlow(t *testing.T) {
 		many += `{"type":"b64","data":"QQ=="}`
 	}
 	many += `]}`
-	if got := SaveProducts(many); got.Error == "" {
+	if got := SaveProducts(many, "v1.2.3"); got.Error == "" {
 		t.Fatal("产物超量应报错")
 	}
 }
@@ -400,7 +400,7 @@ func TestAiGenSaveProductsHeaders(t *testing.T) {
 		Items: []ProductItem{{Type: "url", URL: server.URL + "/v1/videos/abc/content"}},
 	}
 	raw, _ := json.Marshal(spec)
-	result := SaveProducts(string(raw))
+	result := SaveProducts(string(raw), "v1.2.3")
 	if result.Error != "" {
 		t.Fatalf("带鉴权头的下载失败：%s", result.Error)
 	}
@@ -424,7 +424,7 @@ func TestAiGenSaveProductsHeaders(t *testing.T) {
 	spec2 := spec
 	spec2.Headers = nil
 	raw2, _ := json.Marshal(spec2)
-	if got := SaveProducts(string(raw2)); got.Error == "" {
+	if got := SaveProducts(string(raw2), "v1.2.3"); got.Error == "" {
 		t.Fatal("服务端要求鉴权时无头下载应失败（401）")
 	}
 }

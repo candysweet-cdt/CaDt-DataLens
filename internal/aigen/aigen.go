@@ -1,5 +1,5 @@
 // Package aigen：生图/视频的哑执行通道——按前端渲染好的规格发同步 HTTP、
-// 把产物解码/下载并落盘到工作区。Version 由宿主（main）注入用于 User-Agent。
+// 把产物解码/下载并落盘到工作区。版本号由调用方传入用于 User-Agent。
 package aigen
 
 // 模板渲染与响应提取在前端纯函数层（ai-gen-model.js，可单测）；Go 侧保持「哑通道」：
@@ -30,9 +30,6 @@ import (
 	"datalens/internal/netguard"
 	"datalens/internal/redact"
 )
-
-// Version 宿主注入：应用版本，用于 User-Agent（main/app_core.go 的 appVersion）。
-var Version = ""
 
 const (
 	aiGenDefaultTimeout = 120
@@ -105,7 +102,7 @@ type SaveResult struct {
 }
 
 // (a *App) AIGenHTTPRequest 是 Wails 绑定入口：按规格发一次同步 HTTP。
-func HTTPRequest(specJSON string) HTTPResult {
+func HTTPRequest(specJSON, version string) HTTPResult {
 	var spec HTTPSpec
 	if err := json.Unmarshal([]byte(specJSON), &spec); err != nil {
 		return HTTPResult{Error: "请求规格解析失败：" + err.Error()}
@@ -147,7 +144,7 @@ func HTTPRequest(specJSON string) HTTPResult {
 		return HTTPResult{Error: "请求构造失败：" + err.Error()}
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(Version, "v")+" AI-Gen")
+	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(version, "v")+" AI-Gen")
 	for name, value := range spec.Headers {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -186,7 +183,7 @@ func HTTPRequest(specJSON string) HTTPResult {
 }
 
 // (a *App) AIGenSaveProducts 是 Wails 绑定入口：产物解码/下载并落盘到工作区。
-func SaveProducts(specJSON string) SaveResult {
+func SaveProducts(specJSON, version string) SaveResult {
 	var spec SaveSpec
 	if err := json.Unmarshal([]byte(specJSON), &spec); err != nil {
 		return SaveResult{Error: "落盘规格解析失败：" + err.Error()}
@@ -224,7 +221,7 @@ func SaveProducts(specJSON string) SaveResult {
 		case "b64":
 			raw, productMIME, err = aiGenDecodeB64(item)
 		case "url":
-			raw, productMIME, err = aiGenDownloadURL(client, item, spec.Endpoint, timeout, limit, spec.Headers)
+			raw, productMIME, err = aiGenDownloadURL(client, item, spec.Endpoint, timeout, limit, spec.Headers, version)
 		default:
 			err = fmt.Errorf("未知产物类型 %q（支持 b64 / url）", item.Type)
 		}
@@ -349,7 +346,7 @@ func aiGenHardenedClient(client *http.Client, req *http.Request, sameHost bool) 
 //     发给生成端点本身，避免 API Key 随恶意/抢注 URL 外泄），且目标必须是公网地址
 //     （预检 + 直连时拨号守卫，封 SSRF 与 DNS 重绑定）；
 //   - 同 host 时保持原有行为（含鉴权头），支持 /v1/videos/{id}/content 这类端点。
-func aiGenDownloadURL(client *http.Client, item ProductItem, endpoint string, timeoutSec int, limit int64, headers map[string]string) ([]byte, string, error) {
+func aiGenDownloadURL(client *http.Client, item ProductItem, endpoint string, timeoutSec int, limit int64, headers map[string]string, version string) ([]byte, string, error) {
 	target, sameHost, err := aiGenCheckProductURL(item.URL, endpoint)
 	if err != nil {
 		return nil, "", err
@@ -360,7 +357,7 @@ func aiGenDownloadURL(client *http.Client, item ProductItem, endpoint string, ti
 	if err != nil {
 		return nil, "", fmt.Errorf("下载请求构造失败：%s", err.Error())
 	}
-	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(Version, "v")+" AI-Gen")
+	req.Header.Set("User-Agent", "CaDt-DataLens/"+strings.TrimPrefix(version, "v")+" AI-Gen")
 	if sameHost {
 		for name, value := range headers {
 			name = strings.TrimSpace(name)

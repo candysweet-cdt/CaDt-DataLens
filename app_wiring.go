@@ -18,13 +18,10 @@ package main
 
 import (
 	"datalens/internal/activity"
-	"datalens/internal/aicatalog"
 	"datalens/internal/aichat"
-	"datalens/internal/aigen"
 	"datalens/internal/aigroups"
 	"datalens/internal/aischedule"
 	"datalens/internal/aitransport"
-	"datalens/internal/aiusage"
 	"datalens/internal/browser"
 	"datalens/internal/cmdbridge"
 	"datalens/internal/cognition"
@@ -32,7 +29,6 @@ import (
 	"datalens/internal/desktopmcp"
 	"datalens/internal/envvars"
 	"datalens/internal/gitinfo"
-	"datalens/internal/httpclient"
 	"datalens/internal/mcpsamples"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
@@ -56,10 +52,7 @@ type wiringProbe struct {
 var initProbes = []wiringProbe{
 	{"activity.AppDataDir", func() bool { return activity.AppDataDir != nil }},
 	{"activity.Logf", func() bool { return activity.Logf != nil }},
-	{"aicatalog.AppDataDir", func() bool { return aicatalog.AppDataDir != nil }},
-	{"aicatalog.Version", func() bool { return aicatalog.Version != "" }},
 	{"aichat.Logf", func() bool { return aichat.Logf != nil }},
-	{"aigen.Version", func() bool { return aigen.Version != "" }},
 	{"aigroups.AppDataDir", func() bool { return aigroups.AppDataDir != nil }},
 	{"aigroups.OwnerForCall", func() bool { return aigroups.OwnerForCall != nil }},
 	{"aischedule.Logf", func() bool { return aischedule.Logf != nil }},
@@ -67,7 +60,6 @@ var initProbes = []wiringProbe{
 	{"aitransport.Logf", func() bool { return aitransport.Logf != nil }},
 	{"aitransport.LogsDir", func() bool { return aitransport.LogsDir != nil }},
 	{"aitransport.Version", func() bool { return aitransport.Version != "" }},
-	{"aiusage.Version", func() bool { return aiusage.Version != "" }},
 	{"browser.FindParent", func() bool { return browser.FindParent != nil }},
 	{"browser.Logf", func() bool { return browser.Logf != nil }},
 	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
@@ -78,8 +70,6 @@ var initProbes = []wiringProbe{
 	{"desktopmcp.Logf", func() bool { return desktopmcp.Logf != nil }},
 	{"envvars.AppDataDir", func() bool { return envvars.AppDataDir != nil }},
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
-	{"httpclient.AppDataDir", func() bool { return httpclient.AppDataDir != nil }},
-	{"httpclient.Logf", func() bool { return httpclient.Logf != nil }},
 	{"mcpsamples.Version", func() bool { return mcpsamples.Version != "" }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
 	{"patch.AppDataDir", func() bool { return patch.AppDataDir != nil }},

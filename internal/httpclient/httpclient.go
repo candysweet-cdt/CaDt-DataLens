@@ -42,13 +42,12 @@ import (
 	"golang.org/x/text/encoding/unicode"
 )
 
-// 宿主注入（host_wiring.go）：大响应落盘根目录与诊断日志。
-// AppDataDir 是惰性求值的应用数据目录（照 internal/sessionindex.AppDataDir 口径），
-// 返回空串时退回系统临时目录；Logf 带 level 前参（照 activity.Logf / mcp.Logf 口径）。
-var (
+// Deps 是宿主注入的引擎依赖（大响应落盘根目录 + 诊断日志）。
+// AppDataDir 惰性求值，返回空串时退回系统临时目录；Logf 带 level 前参。
+type Deps struct {
 	AppDataDir func() string
 	Logf       func(level string, format string, args ...any)
-)
+}
 
 // 响应体上限（对齐根包 largeFileBytes / maxFileBytes 口径，不发明新数字）。
 // 包级变量而非常量：测试按场景收缩，真实代码路径不变。
@@ -125,9 +124,13 @@ type response struct {
 // **只放确实要暴露给前端的方法**——每个导出方法都会变成前端可调绑定。
 // 在途请求的取消表；零值可用（map 惰性初始化）。
 type Service struct {
+	deps    Deps
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
 }
+
+// New 构造绑定承载类型。
+func New(deps Deps) *Service { return &Service{deps: deps} }
 
 // 请求方法名按 RFC 7230 token 校验：标准方法全收，自定义方法给一字符集口子。
 var tokenRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9!#$%&'*+.^_` + "`" + `|~-]*$`)
@@ -148,16 +151,16 @@ func (s *Service) SendHttpRequest(req string) string {
 	started := time.Now()
 	resp := s.doSend(r)
 	resp.TimeMs = time.Since(started).Milliseconds()
-	if Logf != nil {
+	if s.deps.Logf != nil {
 		// query 里常带 api_key / token，日志只留 host + path
 		logURL := r.URL
 		if i := strings.Index(logURL, "?"); i >= 0 {
 			logURL = logURL[:i]
 		}
 		if resp.OK {
-			Logf("info", "httpclient: %s %s -> %d (%dms, %s %dB)", r.Method, logURL, resp.Status, resp.TimeMs, resp.Body.Kind, resp.Body.Size)
+			s.deps.Logf("info", "httpclient: %s %s -> %d (%dms, %s %dB)", r.Method, logURL, resp.Status, resp.TimeMs, resp.Body.Kind, resp.Body.Size)
 		} else {
-			Logf("info", "httpclient: %s %s -> 失败: %s (%dms)", r.Method, logURL, resp.Err, resp.TimeMs)
+			s.deps.Logf("info", "httpclient: %s %s -> 失败: %s (%dms)", r.Method, logURL, resp.Err, resp.TimeMs)
 		}
 	}
 	return marshalResponse(resp)
@@ -461,7 +464,7 @@ func (s *Service) doSend(r *request) *response {
 		resp.StatusText = httpResp.Status[idx+1:]
 	}
 	resp.Headers = headersToNameValue(httpResp.Header)
-	body, err := readResponseBody(httpResp)
+	body, err := readResponseBody(httpResp, s.deps)
 	if err != nil {
 		resp.OK = false
 		resp.Err = err.Error()
@@ -506,7 +509,7 @@ func sortStrings(s []string) {
 }
 
 // readResponseBody 限流读取并按大小 / 内容形态决定 text / base64 / file 三态。
-func readResponseBody(httpResp *http.Response) (bodyOut, error) {
+func readResponseBody(httpResp *http.Response, deps Deps) (bodyOut, error) {
 	raw, err := io.ReadAll(io.LimitReader(httpResp.Body, hardBodyLimit+1))
 	if err != nil {
 		return bodyOut{}, fmt.Errorf("读取响应体失败: %w", err)
@@ -516,7 +519,7 @@ func readResponseBody(httpResp *http.Response) (bodyOut, error) {
 		return bodyOut{}, fmt.Errorf("响应体超过 100 MB 上限，已放弃读取")
 	}
 	if size > inlineBodyLimit {
-		path, err := saveLargeBody(raw)
+		path, err := saveLargeBody(raw, deps)
 		if err != nil {
 			return bodyOut{}, err
 		}
@@ -612,10 +615,10 @@ func decodeCharset(ct string, raw []byte) (string, bool) {
 
 // saveLargeBody 把超过内嵌预览上限的响应落盘。目录：AppDataDir()/http-responses，
 // 未注入或为空时退回系统临时目录。文件保留完整内容（≤ hardBodyLimit 已在读入阶段保证）。
-func saveLargeBody(raw []byte) (string, error) {
+func saveLargeBody(raw []byte, deps Deps) (string, error) {
 	root := ""
-	if AppDataDir != nil {
-		root = AppDataDir()
+	if deps.AppDataDir != nil {
+		root = deps.AppDataDir()
 	}
 	if strings.TrimSpace(root) == "" {
 		root = os.TempDir()

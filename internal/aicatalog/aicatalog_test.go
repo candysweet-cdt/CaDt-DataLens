@@ -51,10 +51,10 @@ func TestModelCatalogFileRoundTrip(t *testing.T) {
 
 func TestFetchModelCatalogRejectsBadInput(t *testing.T) {
 	// 非 http(s) 一律拒绝：本地文件不该被当成「配置表」
-	if _, err := fetch(context.Background(), "file:///C:/windows/win.ini"); err == nil {
+	if _, err := fetch(context.Background(), "file:///C:/windows/win.ini", "v1.2.3"); err == nil {
 		t.Fatal("file:// 应被拒绝")
 	}
-	if _, err := fetch(context.Background(), "  "); err == nil {
+	if _, err := fetch(context.Background(), "  ", "v1.2.3"); err == nil {
 		t.Fatal("空地址应被拒绝")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +73,7 @@ func TestFetchModelCatalogRejectsBadInput(t *testing.T) {
 	}))
 	defer server.Close()
 
-	text, err := fetch(context.Background(), server.URL+"/ok")
+	text, err := fetch(context.Background(), server.URL+"/ok", "v1.2.3")
 	if err != nil {
 		t.Fatalf("合法响应应通过：%v", err)
 	}
@@ -81,7 +81,7 @@ func TestFetchModelCatalogRejectsBadInput(t *testing.T) {
 		t.Fatalf("原文应原样返回，得到 %q", text)
 	}
 	for _, path := range []string{"/html", "/empty", "/noid", "/missing"} {
-		if _, err := fetch(context.Background(), server.URL+path); err == nil {
+		if _, err := fetch(context.Background(), server.URL+path, "v1.2.3"); err == nil {
 			t.Fatalf("%s 应被拒绝", path)
 		}
 	}

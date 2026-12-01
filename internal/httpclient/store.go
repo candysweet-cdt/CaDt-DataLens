@@ -349,11 +349,11 @@ func decryptEnvironment(rec *environmentRecord) *decryptedEnvironment {
 // ── 文件读写（调用方需已持锁）───────────────────────────────────────────
 
 // ===== 存储读写与加锁 =====
-func storePath() (string, error) {
-	if AppDataDir == nil {
+func (s *Service) storePath() (string, error) {
+	if s.deps.AppDataDir == nil {
 		return "", errors.New("应用数据目录不可用")
 	}
-	root := AppDataDir()
+	root := s.deps.AppDataDir()
 	if root == "" {
 		return "", errors.New("应用数据目录不可用")
 	}
@@ -398,7 +398,7 @@ func writeStore(path string, data *storeData) error {
 
 // withStoreLock 在文件锁内做读改写。fn 返回非 nil error 时整体放弃（不写盘）。
 func (s *Service) withStoreLock(fn func(data *storeData) error) error {
-	path, err := storePath()
+	path, err := s.storePath()
 	if err != nil {
 		return err
 	}
@@ -422,7 +422,7 @@ func (s *Service) withStoreLock(fn func(data *storeData) error) error {
 // ===== 集合增删改绑定 API =====
 // ListHttpCollections 回读收藏集与环境（值已解密；解不开的给占位，原密文保留在文件里）。
 func (s *Service) ListHttpCollections() string {
-	path, err := storePath()
+	path, err := s.storePath()
 	if err != nil {
 		return marshalResponse(&response{Err: err.Error()})
 	}

@@ -35,23 +35,27 @@ type Blob struct {
 	FetchedAt int64  `json:"fetchedAt"`
 }
 
-// 宿主注入（main 包的根壳在 init 中接线）。
-var (
-	// AppDataDir 应用数据根目录（main/appdata.go 的 appDataRoot）。
+// Deps 是宿主注入的引擎依赖（应用数据根 + 版本号）。
+type Deps struct {
+	// AppDataDir 应用数据根目录（根壳的 appDataRoot）。
 	AppDataDir func() string
-	// Version 应用版本，用于 User-Agent（main/app_core.go 的 appVersion）。
-	Version = ""
-)
+	// Version 应用版本，用于 User-Agent。
+	Version string
+}
 
-func Path() string {
-	if AppDataDir == nil {
-		return ""
-	}
-	root := AppDataDir()
+// PathAt 返回指定应用数据根下的模型表缓存路径。
+func PathAt(root string) string {
 	if root == "" {
 		return ""
 	}
 	return filepath.Join(root, "model-catalog.json")
+}
+
+func (s *Service) path() string {
+	if s.deps.AppDataDir == nil {
+		return ""
+	}
+	return PathAt(s.deps.AppDataDir())
 }
 
 // 缓存读写单独抽出来（路径入参），测试用 t.TempDir() 隔离，不碰真实 appdata。
@@ -91,7 +95,7 @@ func writeFile(path, text string) (*Blob, error) {
 }
 
 // fetch 只接受 http/https（挡掉 file:// 之类把本地文件读成「配置表」的玩法）。
-func fetch(ctx context.Context, rawURL string) (string, error) {
+func fetch(ctx context.Context, rawURL, version string) (string, error) {
 	addr := strings.TrimSpace(rawURL)
 	if addr == "" {
 		return "", errors.New("同步地址为空")
@@ -111,7 +115,7 @@ func fetch(ctx context.Context, rawURL string) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "CaDt-DataLens/"+Version)
+	req.Header.Set("User-Agent", "CaDt-DataLens/"+version)
 	res, err := modelCatalogHTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("拉取失败：%v", err)
@@ -161,16 +165,16 @@ func validate(text string) error {
 	return errors.New("配置表里没有带 id 的模型条目")
 }
 
-// Cached 读缓存；没有缓存返回空 blob（不是错误——内置表兜底）。
-func Cached() (*Blob, error) {
-	return readFile(Path())
+// cached 读缓存；没有缓存返回空 blob（不是错误——内置表兜底）。
+func (s *Service) cached() (*Blob, error) {
+	return readFile(s.path())
 }
 
-// Sync 拉取远端表：校验通过才落盘，失败时旧缓存原样保留。
-func Sync(ctx context.Context, rawURL string) (*Blob, error) {
-	text, err := fetch(ctx, rawURL)
+// syncFrom 拉取远端表：校验通过才落盘，失败时旧缓存原样保留。
+func (s *Service) syncFrom(ctx context.Context, rawURL string) (*Blob, error) {
+	text, err := fetch(ctx, rawURL, s.deps.Version)
 	if err != nil {
 		return nil, err
 	}
-	return writeFile(Path(), text)
+	return writeFile(s.path(), text)
 }

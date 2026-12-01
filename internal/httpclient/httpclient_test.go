@@ -28,7 +28,7 @@ func parseOut(t *testing.T, raw string) *response {
 
 func sendRaw(t *testing.T, raw string) *response {
 	t.Helper()
-	return parseOut(t, (&Service{}).SendHttpRequest(raw))
+	return parseOut(t, newSvc().SendHttpRequest(raw))
 }
 
 func mustReq(t *testing.T, mutate func(*request)) string {
@@ -263,7 +263,7 @@ func TestAbort(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
-	svc := &Service{}
+	svc := newSvc()
 	done := make(chan string, 1)
 	go func() {
 		done <- svc.SendHttpRequest(mustReq(t, func(r *request) {
@@ -288,7 +288,7 @@ func TestAbort(t *testing.T) {
 func TestAbortAfterFinish(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
-	svc := &Service{}
+	svc := newSvc()
 	out := parseOut(t, svc.SendHttpRequest(mustReq(t, func(r *request) { r.URL = srv.URL + "/" })))
 	if !out.OK {
 		t.Fatalf("基线请求失败: %+v", out)
@@ -349,11 +349,11 @@ func TestBinaryContentType(t *testing.T) {
 
 // TestLargeResponseToFile：收缩 inlineBodyLimit，大响应落盘回传路径。
 func TestLargeResponseToFile(t *testing.T) {
-	oldInline, oldRoot := inlineBodyLimit, AppDataDir
+	oldInline, oldRoot := inlineBodyLimit, testAppRoot
 	inlineBodyLimit = 4 << 10
 	dir := t.TempDir()
-	AppDataDir = func() string { return dir }
-	defer func() { inlineBodyLimit, AppDataDir = oldInline, oldRoot }()
+	testAppRoot = dir
+	defer func() { inlineBodyLimit, testAppRoot = oldInline, oldRoot }()
 
 	payload := strings.Repeat("a", 100<<10)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -483,7 +483,7 @@ func TestParseErrors(t *testing.T) {
 	if out.OK || !strings.Contains(out.Err, "为空") {
 		t.Fatalf("空内容应报错: %+v", out)
 	}
-	svc := &Service{}
+	svc := newSvc()
 	resp := parseOut(t, svc.SendHttpRequest(mustReq(t, func(req *request) { req.ID = "" })))
 	if resp.ID == "" {
 		t.Fatalf("空 id 应自动补齐: %+v", resp)
@@ -498,7 +498,7 @@ func TestCancelTableCleanup(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	svc := &Service{}
+	svc := newSvc()
 	done1 := make(chan string, 1)
 	done2 := make(chan string, 1)
 	go func() {
@@ -549,7 +549,7 @@ func TestTimeoutClamp(t *testing.T) {
 
 // TestServiceConcurrentAbortMap：map 惰性初始化并发安全（-race 下由 go test 验证）。
 func TestServiceConcurrentAbortMap(t *testing.T) {
-	svc := &Service{}
+	svc := newSvc()
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
