@@ -29,7 +29,8 @@ test('视图选项：音频文档给音频/二进制/文本三档，文案与禁
 });
 
 test('文档层：音频标记落到 createDoc 与首屏视图', () => {
-    const g = src('editor/editor-groups.ts');
+    // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
+    const g = src('editor/editor-groups.ts') + src('editor/editor-util.ts');
     assert.match(g, /data\.audio \? formats\.audio : formats\.bytes/);
     assert.match(g, /audio: !!data\.audio/);
     assert.match(g, /mode: defaultMediaMode\(data\) \|\| 'binary'/, '首屏视图走媒体默认单一来源');
@@ -54,7 +55,8 @@ test('默认视图：持久化的 binary 不得盖掉媒体视图（恢复与保
 });
 
 test('生命周期：切标签先暂停，关标签先断源再摘节点', () => {
-    const g = src('editor/editor-groups.ts');
+    // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
+    const g = src('editor/editor-groups.ts') + src('editor/editor-util.ts');
     assert.match(g, /pauseAudioInDoc\(deps\.file\);/);
     assert.match(g, /releaseAudio\(doc\);/);
     const sp = src('editor/editor-split-preview.ts');

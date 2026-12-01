@@ -22,7 +22,9 @@ import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const splitSrc = readFileSync(join(srcRoot, 'editor/editor-split-preview.ts'), 'utf8');
-const groupsSrc = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8');
+// snapshotActiveDoc 等已搬 editor/editor-util.ts（2026-12 P2）
+const groupsSrc = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8')
+    + readFileSync(join(srcRoot, 'editor/editor-util.ts'), 'utf8');
 
 function sliceTopFunction(text, signature) {
     const start = text.indexOf(signature);
@@ -77,7 +79,8 @@ test('mdSyncScrollFromAce 同步时回写持久值', () => {
 
 test('snapshotActiveDoc 切走时 capture 预览滚动', () => {
     const body = sliceTopFunction(groupsSrc, 'function snapshotActiveDoc()');
-    assert.ok(body.includes('capturePreviewScroll(deps.file)'),
+    // capturePreviewScroll 现经 deps 注入（util 已与原宿主分离，2026-12 P2）
+    assert.ok(/capturePreviewScroll\??\.?\(deps\.file\)/.test(body),
         '切标签前必须 capture 当前 doc 的预览滚动');
 });
 

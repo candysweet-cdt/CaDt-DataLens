@@ -29,7 +29,9 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const src = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8');
+// syncTabSpacer 等已搬 editor/editor-util.ts（2026-12 P2）
+const src = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8')
+    + readFileSync(join(srcRoot, 'editor/editor-util.ts'), 'utf8');
 const mainSrc = readFileSync(join(srcRoot, 'main.js'), 'utf8');
 const ctxSrc = readFileSync(join(srcRoot, 'shell/app-action-context.ts'), 'utf8');
 // 文件/标签动作执行体已迁 shell/app-action-tabs.ts（MB7b）

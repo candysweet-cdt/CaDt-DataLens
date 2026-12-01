@@ -13,7 +13,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.ts', import.meta.url)), 'utf8');
+// 独立工具函数已搬 editor/editor-util.ts（2026-12 P2）
+const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.ts', import.meta.url)), 'utf8')
+    + readFileSync(fileURLToPath(new URL('../../src/editor/editor-util.ts', import.meta.url)), 'utf8');
 const menusSrc = readFileSync(fileURLToPath(new URL('../../src/editor/editor-export-menus.ts', import.meta.url)), 'utf8');
 
 function between(startMark, endMark) {
