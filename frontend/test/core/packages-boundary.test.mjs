@@ -54,6 +54,10 @@ const PACKAGES = [
     {name: 'model-catalog', files: ['ai/core/model-catalog.ts']},
     {name: 'gen-model', files: ['ai/gen/ai-gen-model.ts']},
     {name: 'permissions', files: ['ai/security/ai-permissions.ts']},
+    // S0-2：状态随实现迁出后的小模块。都不 import 宿主、不摸 DOM，
+    // 登记进来是为了把边界钉死（下一个改动不能顺手让它们爬回 ai-panel）。
+    {name: 'think-scroll', files: ['ai/chat/ai-think-scroll.ts']},
+    {name: 'lifecycle-started', files: ['ai/session/ai-lifecycle-started.ts']},
     // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
     // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
     // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。

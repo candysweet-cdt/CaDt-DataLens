@@ -381,6 +381,8 @@ import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
 import {createAIMessageRender} from './chat/ai-message-render.ts';
 import {createAIImagePreview} from './chat/ai-image-preview.ts';
 import {createAIStreamTicker} from './chat/ai-stream-ticker.ts';
+import {aiThinkScrollState} from './chat/ai-think-scroll.ts';
+import {markLifecycleStarted} from './session/ai-lifecycle-started.ts';
 import {createAIFileRefEnhance} from './tools/ai-file-ref-enhance.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
@@ -504,9 +506,7 @@ export function createAIPanel(options) {
     // AI 会话开始预指令（main.js 注入 shell/lifecycle-hooks.js 控制器）：空会话首轮流起轮前
     // await 执行工作区的 ai-session-start 条目；宿主未注入时跳过（mock / 旧宿主安全）
     const lifecycleAIStart = typeof opts.lifecycleAIStart === 'function' ? opts.lifecycleAIStart : null;
-    // 已触发过 session-start 的会话 id（窗口生命周期内每会话一次；内存态不持久化——
-    // 重启后历史会话因 messages 非空本来就不会再触发）
-    const lifecycleStartedSessions = new Set();
+    // 已触发过 session-start 的会话 id：登记随实现迁到 ai/session/ai-lifecycle-started.ts。
     // 9 事件通用钩子（main.js 透传 shell/lifecycle-hooks.js 控制器）：
     //   blocking=true 的事件 await 跑完才继续；false 的 fire-and-forget（不阻塞工具/停止流程）。
     // 任何失败都不阻断宿主流程——控制器内部已兜错，这里双保险；ws 用会话归属而非当前窗口，
@@ -1031,9 +1031,7 @@ export function createAIPanel(options) {
     // 否则「处理中点过折叠条」会把状态带进完成态，压掉“完成后默认展开/收起”的判断。
     const processFoldTouched = new Set();
     const thinkFoldState = new Map();
-    // 思考链滚动跟随：默认贴底，流式时实时停在最新一行；用户手动上滑即暂停跟随，
-    // 滚回底部（或流式期间重新展开）时恢复。key 是 .ai-think-body 元素。
-    const thinkScrollFollow = new WeakMap();
+    // 思考链滚动跟随的每元素状态已随 aiThinkScrollState 迁走，见 ai/chat/ai-think-scroll.ts。
     // 消息懒加载：每会话记录当前渲染窗口起点；首屏至少覆盖约 1M tokens 上下文，上滑触顶再往前补。
     const renderWindows = new Map();
     const AI_RENDER_INITIAL_TOKENS = 1000000;
@@ -4983,15 +4981,6 @@ export function createAIPanel(options) {
     // 思考体比 .ai-think-body 的 max-height 高时出现内滚动条。默认跟随底部，
     // 这样流式输出时新内容始终在视野里，不用手动往下翻。
     const AI_THINK_BOTTOM_SLACK = 24;
-
-    function aiThinkScrollState(body) {
-        let st = thinkScrollFollow.get(body);
-        if (!st) {
-            st = {pinned: true, expectedTop: 0, bound: false};
-            thinkScrollFollow.set(body, st);
-        }
-        return st;
-    }
 
     function aiThinkAtBottom(body) {
         return body.scrollHeight - body.scrollTop - body.clientHeight <= AI_THINK_BOTTOM_SLACK;
@@ -11676,8 +11665,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 命令完成（每条自带超时上限，默认 30s 上限 600s）；失败不阻塞起轮，结果进消息中心。
         // 窗口生命周期内每会话只触发一次；恢复的历史会话（messages 非空）不触发；
         // 子代理回合不走 startSessionTurn，不受影响。
-        if (lifecycleAIStart && session.messages.length === 0 && !lifecycleStartedSessions.has(session.id)) {
-            lifecycleStartedSessions.add(session.id);
+        if (lifecycleAIStart && session.messages.length === 0 && markLifecycleStarted(session.id)) {
             try {
                 // 阻塞期状态栏反馈：控制器只在确有启用的 session-start 条目要跑时才回调——
                 // 默认 30s / 多条叠加时用户极易以为卡住而重复发送（审查 P2-2）；

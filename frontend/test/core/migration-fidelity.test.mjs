@@ -136,6 +136,13 @@ const MANIFEST = [
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function approveExternalWrite(toolName: string, ctx: any, command: string)',
     },
+    // S0-2：思考链滚动跟随状态随唯一读者整体迁出 → chat/ai-think-scroll.ts
+    {
+        name: 'aiThinkScrollState', rev: 'd3cf84d1', from: 'frontend/src/ai/ai-panel.js',
+        before: 'function aiThinkScrollState(body)',
+        afterFile: 'src/ai/chat/ai-think-scroll.ts',
+        after: 'function aiThinkScrollState(body: any): ThinkScrollState',
+    },
 ];
 
 /** 按花括号配对截出函数体（从签名处开始）。 */

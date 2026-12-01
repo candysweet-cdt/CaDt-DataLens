@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 133,
+        mutable: 131,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -123,7 +123,11 @@ export const SERVICE_TARGETS = [
             + '④ S0-1：四个「宿主只做一次传参、读写全在被传模块内」的容器随消费方自持——'
             + 'changesSummaryFold → ai/chat/ai-changes-ui.ts，todoStates → ai/chat/ai-todos.ts'
             + '（宿主唯一的外部写点收成 resetDoneTimer），toolFoldState → ai/tools/ai-tool-cards.ts，'
-            + 'agentRegistry → ai/agent/ai-subagents.ts（137 → 133）。',
+            + 'agentRegistry → ai/agent/ai-subagents.ts（137 → 133）。'
+            + '⑤ S0-2：单读者容器随唯一读者整体迁出——thinkScrollFollow（WeakMap）连'
+            + 'aiThinkScrollState 搬进 ai/chat/ai-think-scroll.ts（fidelity 已登记）；'
+            + 'lifecycleStartedSessions（Set）的「has + add」收成 markLifecycleStarted，'
+            + '落 ai/session/ai-lifecycle-started.ts（133 → 131）。',
     },
     {
         file: 'main.ts',
