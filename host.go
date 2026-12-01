@@ -42,7 +42,6 @@ import (
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
 	"datalens/internal/plugins"
-	"datalens/internal/reading"
 	"datalens/internal/run"
 	"datalens/internal/sessionstore"
 	"datalens/internal/storage"
@@ -155,9 +154,7 @@ func init() {
 	notify.Logf = writeAppLog
 
 	// ---- 阅读模式（internal/reading）----
-	// 事件推送在 startup 拿到 ctx 后接线（见 app_core.go）。
-	reading.Logf = writeAppLog
-	reading.DebugEnabled = func() bool { return applog.DevMode() }
+	// 装配在 NewApp：事件出口 / 日志 / 调试开关随 Deps 注入。
 
 	// ---- 工作区认知索引（internal/cognition）----
 	// 写租约的归属窗口名：同进程多窗口下 refcount 会互相放行，按窗口分桶才拦得住

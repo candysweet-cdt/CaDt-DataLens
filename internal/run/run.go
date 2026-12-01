@@ -24,17 +24,22 @@ import (
 
 // ===== Runner 与 Shell 探测 =====
 // Runner 运行通道引擎。进程注册/取消与命令桥共用 internal/procctl。
-type Runner struct{}
-
-// 宿主注入（main 包的根壳在 init/startup 接线）。
-var (
-	// Emit 前端事件推送（main 在 startup 注入 Wails EventsEmit）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Emit 前端事件推送（根壳注入按窗口路由的 run-* 事件出口）。
 	Emit func(event string, data any)
-)
+}
 
-func emit(event string, data any) {
-	if Emit != nil {
-		Emit(event, data)
+type Runner struct {
+	deps Deps
+}
+
+// NewRunner 构造运行引擎。
+func NewRunner(deps Deps) *Runner { return &Runner{deps: deps} }
+
+func (d Deps) emit(event string, data any) {
+	if d.Emit != nil {
+		d.Emit(event, data)
 	}
 }
 
@@ -241,6 +246,7 @@ func envWithPathPrepend(prepend string) []string {
 // ===== 输出流刷新 =====
 // runStream 输出合并器：按行切分后攒批发送，避免高产命令每行一次跨进程事件。
 type runStream struct {
+	deps      Deps
 	id        string
 	startedAt time.Time
 
@@ -327,7 +333,7 @@ func (s *runStream) emitLocked(stream, data string) {
 	if runEmitHook != nil {
 		runEmitHook("run-out", payload)
 	}
-	emit("run-out", payload)
+	s.deps.emit("run-out", payload)
 }
 
 func (s *runStream) finish() {
@@ -605,7 +611,7 @@ func (r *Runner) RunExec(id, exe string, args []string, cwd, pathPrepend string,
 	_ = stdinR.Close() // 读端已交给子进程，父进程只留写端
 	registerRunStdin(id, stdinW)
 
-	stream := &runStream{id: id, startedAt: started}
+	stream := &runStream{id: id, startedAt: started, deps: r.deps}
 	stopFlusher := stream.startFlusher()
 	go func() {
 		var wg sync.WaitGroup
@@ -640,7 +646,7 @@ func (r *Runner) RunExec(id, exe string, args []string, cwd, pathPrepend string,
 		if runEmitHook != nil {
 			runEmitHook("run-exit", exit)
 		}
-		emit("run-exit", exit)
+		r.deps.emit("run-exit", exit)
 		procctl.Stop(id)
 	}()
 	return nil

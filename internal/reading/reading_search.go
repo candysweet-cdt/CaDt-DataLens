@@ -159,7 +159,7 @@ func (s *Reader) SearchReadingBook(requestID, root, query string, opts ReadingSe
 		}
 		if requestID != "" && time.Since(lastEmit) > 100*time.Millisecond {
 			lastEmit = time.Now()
-			emit("reading-search-progress", map[string]interface{}{
+			s.deps.emit("reading-search-progress", map[string]interface{}{
 				"requestID": requestID,
 				"scanned":   result.FilesScanned,
 				"total":     result.FilesTotal,

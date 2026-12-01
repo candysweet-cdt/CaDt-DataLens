@@ -7,7 +7,6 @@ browser.Emit
 browser.FindParent
 browser.Logf
 browser.ParentForCall
-cmdbridge.Emit
 dbclient.Logf
 desktopmcp.Emit
 desktopmcp.Logf
@@ -15,10 +14,6 @@ gitinfo.OnMutateWorktree
 notify.Logf
 notify.OnToastActivation
 orchestration.Logf
-reading.DebugEnabled
-reading.Emit
-reading.Logf
-run.Emit
 screenshot.FindParent
 screenshot.ParentForCall
 terminal.Emit

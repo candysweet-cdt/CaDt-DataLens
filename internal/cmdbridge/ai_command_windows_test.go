@@ -240,8 +240,8 @@ func TestAICommandStartValidation(t *testing.T) {
 // cmd-out 事件载荷形状护栏（2026-11-17）：map 复合字面量的键是表达式，裸写 id:/stream:/data:
 // 会把「变量值」当键名（实际发出 {"bg-1":"bg-1",...}），前端 EventsOn 按 payload.id 分发
 // 永远落空——后台终端标签页与插件命令的实时输出自 11-14 起从未工作过。这里锁死载荷形状。
+
 func TestAICommandStartEmitsEventPayload(t *testing.T) {
-	app := &Bridge{}
 	type bridgeEvent struct {
 		name string
 		data map[string]string
@@ -250,8 +250,8 @@ func TestAICommandStartEmitsEventPayload(t *testing.T) {
 		mu     sync.Mutex
 		events []bridgeEvent
 	)
-	prev := Emit
-	Emit = func(name string, data any) {
+	// 事件出口随 Deps 注入（2026-12-01 起没有包级 Emit 可改）。
+	app := NewBridge(Deps{Emit: func(name string, data any) {
 		m, ok := data.(map[string]string)
 		if !ok {
 			t.Errorf("事件 %s 载荷应为 map[string]string，实际 %T", name, data)
@@ -260,9 +260,7 @@ func TestAICommandStartEmitsEventPayload(t *testing.T) {
 		mu.Lock()
 		events = append(events, bridgeEvent{name, m})
 		mu.Unlock()
-	}
-	defer func() { Emit = prev }()
-
+	}})
 	started, err := app.AICommandStart("echo CADT_BG_EVT_7701", "", "")
 	if err != nil {
 		t.Fatalf("启动失败: %v", err)

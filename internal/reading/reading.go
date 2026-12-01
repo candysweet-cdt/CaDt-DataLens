@@ -21,29 +21,26 @@ import (
 )
 
 // Reader 阅读模式引擎。零状态：扫描/解析均按入参进行，事件与日志经包级钩子注入。
-type Reader struct{}
-
-// 宿主注入（main 包的根壳在 init/startup 接线）。
-var (
-	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
-	Logf func(level, format string, args ...any)
-	// Emit 前端事件推送（main 在 startup 注入 Wails EventsEmit）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Emit 前端事件推送（根壳注入按窗口路由的 reading-* 事件出口）。
 	Emit func(event string, data any)
-	// DebugEnabled 是否开启开发者模式（调试级日志门控，internal/applog.DevMode）。
+	// Logf 诊断日志（根壳注入 writeAppLog）。
+	Logf func(level, format string, args ...any)
+	// DebugEnabled 阅读模式调试开关（根壳从配置读）。
 	DebugEnabled func() bool
-)
-
-func debugEnabled() bool { return DebugEnabled != nil && DebugEnabled() }
-
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
-	}
 }
 
-func emit(event string, data any) {
-	if Emit != nil {
-		Emit(event, data)
+type Reader struct {
+	deps Deps
+}
+
+// NewReader 构造阅读引擎。
+func NewReader(deps Deps) *Reader { return &Reader{deps: deps} }
+
+func (d Deps) emit(event string, data any) {
+	if d.Emit != nil {
+		d.Emit(event, data)
 	}
 }
 
@@ -304,8 +301,8 @@ func (s *Reader) ScanReadingRoot(root string, opts ReadingScanOptions) (*Reading
 	}
 	fillReadingProfile(scan)
 	scan.ScanMs = time.Since(start).Milliseconds()
-	if debugEnabled() {
-		logf("debug", "阅读扫描 %s：%d 文件 / %d 字 / profile=%s / %d ms",
+	if s.deps.DebugEnabled != nil && s.deps.DebugEnabled() {
+		s.deps.Logf("debug", "阅读扫描 %s：%d 文件 / %d 字 / profile=%s / %d ms",
 			abs, len(scan.Files), readingTotalWords(scan), scan.Profile, scan.ScanMs)
 	}
 	return scan, nil

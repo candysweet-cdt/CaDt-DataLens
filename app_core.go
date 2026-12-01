@@ -226,7 +226,11 @@ func NewApp() *App {
 		Emit: func(event string, data any) { emitAppEvent(event, data) },
 		Logf: writeAppLog,
 	}
-	a := &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	a := &App{Reader: reading.NewReader(reading.Deps{
+		Emit:         func(event string, data any) { routeOwnedEvent("reading", event, data) },
+		Logf:         writeAppLog,
+		DebugEnabled: applog.DevMode,
+	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent("run", event, data) }}), Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent("cmd", event, data) }}), Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher
@@ -328,17 +332,8 @@ func NewApp() *App {
 // 现在它是纯赋值、无副作用（emitAppEvent 在 wailsApp 为 nil 时直接返回），
 // app_wiring_test.go 可以直接调用它再断言探针。
 func (a *App) wireEventHooks() {
-	reading.Emit = func(event string, data any) {
-		routeOwnedEvent("reading", event, data)
-	}
-	run.Emit = func(event string, data any) {
-		routeOwnedEvent("run", event, data)
-	}
 	browser.Emit = func(event string, data any) {
 		routeOwnedEvent("browser", event, data)
-	}
-	cmdbridge.Emit = func(event string, data any) {
-		routeOwnedEvent("cmd", event, data)
 	}
 	terminal.Emit = func(event string, data any) {
 		routeOwnedEvent("term", event, data)
