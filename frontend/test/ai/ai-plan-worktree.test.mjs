@@ -7,7 +7,8 @@ import {planApprovalInstruction} from '../../src/ai/tools/ai-tool-cards.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const takeover = read('../../src/ai/chat/ai-takeover.ts');
-const toolCards = read('../../src/ai/tools/ai-tool-cards.ts');
+// 审批体渲染已搬 ai-tool-card-parts.ts（2026-12 P2）
+const toolCards = read('../../src/ai/tools/ai-tool-cards.ts') + read('../../src/ai/tools/ai-tool-card-parts.ts');
 const panel = read('../../src/ai/ai-panel.js');
 const worktree = read('../../src/ai/tools/ai-worktree.ts');
 

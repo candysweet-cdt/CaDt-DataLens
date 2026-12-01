@@ -105,7 +105,9 @@ test('spinner 相位接线：CSS 周期与 JS 常量一致，且接受 --ai-spin
 
 test('可视化 loading 相位接线：三条动画周期与 JS 常量一致，接受负 delay 变量', () => {
     const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
-    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
+    // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     // 三条动画各自的周期（扫光 1.9s / 转环 0.9s / 呼吸 1.7s）与负 delay 变量必须接线
     const before = css.match(/\.ai-widget:not\(\[data-widget-ready\]\):not\(\.ai-widget-oversize\)::before\s*\{[^}]*\}/);
     const after = css.match(/\.ai-widget:not\(\[data-widget-ready\]\):not\(\.ai-widget-oversize\)::after\s*\{[^}]*\}/);
@@ -238,7 +240,9 @@ test('生成卡正文渲染完整提示词：头部只有 60 字摘要，全文�
 
 test('代码块工具条：思考链走 noBar 不建「语言 + 复制」栏，主回答区仍建', () => {
 
-    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
+    // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     const fn = cards.slice(cards.indexOf('function enhanceAICodeBlocks'));
     // noBar 开关必须真的门住 bar 的创建，而不只是加个空类
     assert.match(fn, /const noBar = !!\(\opts && opts\.noBar\)/);
@@ -346,7 +350,8 @@ test('按行读取卡支持展开折叠，字符模式读取卡不展开', () =>
 // read_file 展开区与 edit_file diff 视觉语义统一：同款「背景框 + 行号列 + 代码列」结构，
 // 行号独立成列（不是内嵌在文本里），四位数行号不折行。
 test('读取展开区用 diff 同款背景框结构，行号独立成列', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
+    // renderReadLinesInto 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function renderReadLinesInto'), src.indexOf('function renderToolMessage'));
     assert.ok(fn.length > 100, 'renderReadLinesInto 源码切片失效');
     assert.match(fn, /box\.className = 'ai-read-body'/, '外层必须是背景框 ai-read-body');
@@ -365,7 +370,9 @@ test('读取展开区用 diff 同款背景框结构，行号独立成列', () =>
 
 // （截图里就是「等待新输入 {"timeoutSec":300}」），各自给一句人话。
 test('等待 / 协作 / 会话类工具卡头给人话，不摆原始参数 JSON', () => {
-    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
+    // toolPrimary 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     assert.match(src, /case 'wait_agent': \{[\s\S]{0,200}?最多 ' \+ Math\.max\(1, Math\.round\(sec \/ 60\)\) \+ ' 分钟'/,
         'wait_agent 卡头应显示等多久，而不是 {"timeoutSec":300}');
     for (const name of ['agent_send', 'agent_stop', 'agent_compact', 'notify_send', 'session_send', 'start_timer']) {

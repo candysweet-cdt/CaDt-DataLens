@@ -69,7 +69,8 @@ test('四个编排工具定义、目录、分组与执行分支齐全', () => {
             name + ' 缺执行分支（switch case 或 toolRegistry labels）',
         );
     }
-    const cards = read('ai/tools/ai-tool-cards.ts');
+    // toolMeta 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    const cards = read('ai/tools/ai-tool-cards.ts') + read('ai/tools/ai-tool-card-parts.ts');
     for (const name of names) {
         assert.match(cards, new RegExp("case '" + name + "'"), name + ' 缺工具卡元数据');
     }

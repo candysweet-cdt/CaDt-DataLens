@@ -42,7 +42,8 @@ function sliceTopFunction(text, signature) {
 }
 
 const panelSrc = read('ai/ai-panel.js');
-const cardSrc = read('ai/tools/ai-tool-cards.ts');
+// toolMeta / toolPrimary 已搬 ai-tool-card-parts.ts（2026-12 P2）
+const cardSrc = read('ai/tools/ai-tool-cards.ts') + read('ai/tools/ai-tool-card-parts.ts');
 const subSrc = read('ai/agent/ai-subagents.ts');
 
 // executeTool 是生命周期钩子包装层（pre/post-tool-use 挂钩），真正的 case 分支在 executeToolInner
