@@ -22,7 +22,6 @@ import (
 	"datalens/internal/gitinfo"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
-	"datalens/internal/screenshot"
 )
 
 type wiringProbe struct {
@@ -38,8 +37,6 @@ var initProbes = []wiringProbe{
 	{"dbclient.Logf", func() bool { return dbclient.Logf != nil }},
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
-	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
-	{"screenshot.ParentForCall", func() bool { return screenshot.ParentForCall != nil }},
 }
 
 // compositionProbes 是 NewApp 装配阶段接上的钩子（wireServiceHooks）：

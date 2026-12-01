@@ -30,7 +30,6 @@ import (
 	"datalens/internal/applog"
 	"datalens/internal/browser"
 	"datalens/internal/notify"
-	"datalens/internal/screenshot"
 	"datalens/internal/tray"
 )
 
@@ -73,8 +72,6 @@ func init() {
 	browser.ParentForCall = parentForCall
 	// 截图目标归属发起调用的窗口（原 screenshot_app_windows.go，与浏览器同批，
 	// 2026-11-21 审查第 3 项）。
-	screenshot.FindParent = findWailsWindow
-	screenshot.ParentForCall = parentForCall
 }
 
 // parentForCall 从绑定 ctx 取调用方窗口的原生句柄（browser / screenshot 共用）。

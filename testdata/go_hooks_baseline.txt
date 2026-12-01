@@ -10,6 +10,4 @@ gitinfo.OnMutateWorktree
 notify.Logf
 notify.OnToastActivation
 orchestration.Logf
-screenshot.FindParent
 screenshot.ParentForCall
-tray.Logf

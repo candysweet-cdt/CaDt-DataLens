@@ -249,7 +249,10 @@ func NewApp() *App {
 			watch.BeginQuiet()
 			return watch.EndQuiet
 		},
-	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: skills.NewSkills(skills.Deps{Logf: writeAppLog, Version: appVersion}), Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: watch.NewWatcher(watchDeps), Samples: mcpsamples.NewSamples(sampleDeps), Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
+	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: skills.NewSkills(skills.Deps{Logf: writeAppLog, Version: appVersion}), Capturer: screenshot.NewCapturer(screenshot.Deps{
+		ParentForCall: parentForCall,
+		FindParent:    findWailsWindow,
+	}), Notifier: &notify.Notifier{}, Watcher: watch.NewWatcher(watchDeps), Samples: mcpsamples.NewSamples(sampleDeps), Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
 		ConfigDir: appDataRoot,
 		Logf:      writeAppLog,
 		Version:   appVersion,

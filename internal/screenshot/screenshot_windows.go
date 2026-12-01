@@ -7,8 +7,8 @@ package screenshot
 // 超过前端图片上限时按 0.7 逐级缩小重编码。
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -280,7 +280,7 @@ func shotCaptureWindowRegionPNG(hwnd uintptr, rx, ry, rw, rh int) (string, error
 // 供 app_control 的 screenshot 动作把界面视觉信息交给模型。
 func (c *Capturer) CaptureAppScreenshot(ctx context.Context) (string, error) {
 	return shotGuard(func() (string, error) {
-		hwnd := parentForCall(ctx)
+		hwnd := c.parentForCall(ctx)
 		if hwnd == 0 {
 			return "", fmt.Errorf("找不到主窗口")
 		}
@@ -292,7 +292,7 @@ func (c *Capturer) CaptureAppScreenshot(ctx context.Context) (string, error) {
 // 供 app_control screenshot {area} 做板块截图；越界会自动裁剪。
 func (c *Capturer) CaptureAppScreenshotRegion(ctx context.Context, x, y, width, height int) (string, error) {
 	return shotGuard(func() (string, error) {
-		hwnd := parentForCall(ctx)
+		hwnd := c.parentForCall(ctx)
 		if hwnd == 0 {
 			return "", fmt.Errorf("找不到主窗口")
 		}
