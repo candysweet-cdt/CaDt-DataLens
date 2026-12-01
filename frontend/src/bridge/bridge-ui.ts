@@ -46,7 +46,7 @@ const sandboxStartupCheck = createSandboxStartupCheck(deps);
 // opts：readOnly（标签页只读锁）、readOnlyFixed（固定只读、不可解锁）、
 // patchReview（只读审阅快照）、reviewNotes（无差异文件说明）、
 // onChange（可选：文档内容变更时把最新文本推回宿主，见 editor-groups.js 的 markDocDirty）
-function openVirtualDoc(name: any, content: any, opts: any) {
+function openVirtualDoc(name: any, content: any, opts: any = undefined) {
     const options = opts || {};
     const fixed = !!options.readOnlyFixed;
     const doc = deps.createDoc({

@@ -24,7 +24,7 @@ const writing = read('writing/writing-mode.ts');
 
 test('openConfirmDialog 接受第 6 参 options，解析 keys 为数组', () => {
     const open = sliceFunction(writing, 'function openConfirmDialog(');
-    assert.match(open, /function openConfirmDialog\(message: any, action: any, okLabel: any, title: any, variant: any, options: any\)/);
+    assert.match(open, /function openConfirmDialog\(message: any, action: any, okLabel: any = undefined, title: any = undefined, variant: any = undefined, options: any = undefined\)/);
     assert.match(open, /const rawKeys = options && options\.keys;/);
     assert.match(open, /Array\.isArray\(rawKeys\) \? rawKeys\.slice\(\) : \[rawKeys\]/,
         '字符串和数组都支持，且对数组做拷贝避免外部改动影响');

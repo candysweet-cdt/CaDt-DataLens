@@ -15,7 +15,7 @@ import tutorialText from '../../../docs/tutorial.md?raw';
  */
 // 宿主注入的极宽依赖面：rt / backend / docs / activateDoc / openVirtualDoc / openBrowserTab / flash / logFrontend
 type AppLinksDeps = Record<string, any>;
-export function createAppLinks(deps: AppLinksDeps): object {
+export function createAppLinks(deps: AppLinksDeps): Record<string, any> {
 
 const appFeedbackUrl = 'https://gitee.com/candysweet-cdt/CaDt-DataLens/issues';
 const appReleasesUrl = 'https://gitee.com/candysweet-cdt/CaDt-DataLens/releases';

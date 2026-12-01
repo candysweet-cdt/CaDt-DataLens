@@ -136,7 +136,7 @@ test('保存失败不静默：序列化抛错时写 warn 日志并返回 false',
 // 补丁与全局错误钩子带 fromConsole，避免同一条日志在调试台出现两次。
 test('诊断可见性：logFrontend 同时写调试台，console 补丁不重复入面板', () => {
     const main = src('main.js');
-    assert.match(main, /function logFrontend\(level, message, opts\)/);
+    assert.match(main, /function logFrontend\(level, message, opts = undefined\)/);
     assert.match(main, /if \(!\(opts && opts\.fromConsole\)\) debugConsole\.push\(level, \[text\]\);/);
     assert.match(main, /logFrontend\(level, args\.map\(formatLogArg\)\.join\(' '\), \{fromConsole: true\}\);/);
     assert.match(main, /logFrontend\('error', '未捕获异常：' \+ detail, \{fromConsole: true\}\);/);

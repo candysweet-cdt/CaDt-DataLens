@@ -74,7 +74,8 @@ const buildTabBody = sliceTopFunction(groupsSrc, 'function buildGroupTab(g: any,
 const viewDispatchBody = sliceObjectLiteral(groupsSrc, 'const VIRTUAL_TAB_VIEWS = {');
 const viewOptionsBody = sliceTopFunction(writingSrc, 'function viewOptionsFor(fmt: any, doc: any) {');
 const appTabViewBody = sliceTopFunction(appActionSrc, 'function appTabViewOf(doc: any) {');
-const viewDocBody = sliceTopFunction(bridgeSrc, 'function openVirtualDoc(name: any, content: any, opts: any) {');
+// opts 可省：调用方常见的是只给 name/content（类型上第二个参数已是可选）
+const viewDocBody = sliceTopFunction(bridgeSrc, 'function openVirtualDoc(name: any, content: any, opts: any = undefined) {');
 
 const markers = TAB_KINDS.map((s) => s.marker).sort();
 const kinds = TAB_KINDS.map((s) => s.kind).sort();

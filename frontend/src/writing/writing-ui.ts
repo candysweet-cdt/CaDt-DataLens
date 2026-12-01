@@ -253,7 +253,7 @@ try {
 // sanitize 规则单一来源（docs/finished-plans/reading-mode.md §10.2）。mermaid 脚本加载仍在 main.js。
 
 
-function flash(msg: any, isError: any) {
+function flash(msg: any, isError: any = false) {
     deps.els.stMessage.textContent = msg;
     deps.els.stMessage.classList.toggle('error', !!isError);
     clearTimeout(deps.flashTimer);

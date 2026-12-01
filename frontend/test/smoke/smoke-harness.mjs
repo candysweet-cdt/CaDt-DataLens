@@ -116,6 +116,53 @@ export function findBrowserExecutable() {
 }
 
 // ===== 浏览器进程 =====
+/**
+ * 经 browser 级 CDP 让整个浏览器退出（`Browser.close`）。
+ *
+ * 为什么不 `child.kill()`：Windows 上 Edge/Chrome 的 `msedge.exe` 会 relaunch 出真正的
+ * browser 主进程，spawn 拿到的 child 只是启动器——它比测试活得短，`child.exitCode` 早已非 null，
+ * kill 打不到真正的主进程树。实测每跑一次 smoke 就残留一组 ~8 个 headless 进程
+ * （见 .cadt/memory/smoke-test-headless-edge-leak.md）。
+ *
+ * @returns {Promise<boolean>} 是否成功把关闭指令发出去（浏览器是否真退出由调用方轮询端口确认）
+ */
+async function closeBrowserViaCdp(debugPort) {
+    try {
+        const res = await fetch(`http://127.0.0.1:${debugPort}/json/version`, {signal: AbortSignal.timeout(2000)});
+        if (!res.ok) return false;
+        const info = await res.json();
+        const wsUrl = info && info.webSocketDebuggerUrl;
+        if (!wsUrl) return false;
+        const socket = new WebSocket(wsUrl);
+        await new Promise((res2, rej2) => {
+            socket.addEventListener('open', res2, {once: true});
+            socket.addEventListener('error', () => rej2(new Error('连不上 browser 级 DevTools：' + wsUrl)), {once: true});
+        });
+        // Browser.close 会连带退出整棵进程树，连接随之断开：不等回包，也不主动 close（避免帧没发出去）
+        socket.send(JSON.stringify({id: 1, method: 'Browser.close', params: {}}));
+        const timer = setTimeout(() => { try { socket.close(); } catch (e) { /* 已断开，忽略 */ } }, 3000);
+        timer.unref();
+        return true;
+    } catch (e) {
+        // 尽力而为的收尾：浏览器可能已经退出、端口没起来或 CDP 不可用，由调用方兜底
+        return false;
+    }
+}
+
+/** 轮询等待调试端口不再应答（= 浏览器进程真的没了）。 */
+async function waitDebugPortGone(debugPort, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        try {
+            await fetch(`http://127.0.0.1:${debugPort}/json/version`, {signal: AbortSignal.timeout(500)});
+        } catch (e) {
+            return true;
+        }
+        await sleep(100);
+    }
+    return false;
+}
+
 async function listTargets(debugPort) {
     const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`, {signal: AbortSignal.timeout(3000)});
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -161,16 +208,32 @@ export async function launchBrowser(opts) {
         '--window-size=1280,900',
         url,
     ], {stdio: 'ignore', windowsHide: true});
-    const stop = () => new Promise((res) => {
-        if (child.exitCode !== null) return res();
-        child.once('exit', () => res());
-        child.kill();
-        setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) {} res(); }, 5000).unref();
-    });
+    const stop = async () => {
+        // 先走 CDP 关整棵浏览器进程树（child.kill 打不到真正的 browser 主进程，见 closeBrowserViaCdp 注释）
+        await closeBrowserViaCdp(debugPort);
+        if (await waitDebugPortGone(debugPort, 6000)) return;
+        // 兜底：CDP 不可用（浏览器没起来 / 已经崩）时退回杀 spawn 到的句柄，再确认一次
+        if (child.exitCode === null) {
+            try { child.kill(); } catch (e) { /* 进程已退出，忽略 */ }
+        }
+        if (!(await waitDebugPortGone(debugPort, 3000))) {
+            console.warn(`[smoke] 浏览器未在超时内退出（debugPort=${debugPort}）：可能有 headless 进程残留，`
+                + '用 --user-data-dir 反查清理');
+        }
+    };
+    // after() 钩子在 Ctrl+C / 强杀时不执行：信号路径上也尽力关掉浏览器，别把进程留给用户
+    const onSignal = () => { closeBrowserViaCdp(debugPort).catch(() => {}); };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+    const offSignal = () => {
+        process.removeListener('SIGINT', onSignal);
+        process.removeListener('SIGTERM', onSignal);
+    };
     try {
         const target = await waitForPageTarget(debugPort, url, timeoutMs);
-        return {debugPort, target, stop, process: child};
+        return {debugPort, target, stop, offSignal, process: child};
     } catch (e) {
+        offSignal();
         await stop();
         throw e;
     }

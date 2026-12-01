@@ -395,7 +395,7 @@ window.__debugConsole = debugConsole;
 // 诊断日志单一入口：应用日志文件 + 调试台。此前它只写文件，模块里直接调
 // logFrontend('warn'/'error') 的失败（如「会话保存失败」）在调试台里是黑箱，
 // 排障时什么都看不到。fromConsole 由 console 补丁传 true（原文已 push 过，防重复）。
-function logFrontend(level, message, opts) {
+function logFrontend(level, message, opts = undefined) {
     try {
         const text = String(message == null ? '' : message);
         if (!text) return;

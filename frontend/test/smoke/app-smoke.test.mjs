@@ -78,7 +78,10 @@ before(async () => {
 
 after(async () => {
     if (state.page) state.page.close();
-    if (state.browser) await state.browser.stop();
+    if (state.browser) {
+        await state.browser.stop();
+        state.browser.offSignal();
+    }
     if (state.profile) state.profile.cleanup();
     if (state.server) await state.server.stop();
 });

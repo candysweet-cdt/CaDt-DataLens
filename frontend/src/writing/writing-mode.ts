@@ -592,7 +592,7 @@ document.addEventListener('selectionchange', () => {
     if (textarea && document.activeElement === textarea) updateCursorPosition();
 });
 
-function openConfirmDialog(message: any, action: any, okLabel: any, title: any, variant: any, options: any) {
+function openConfirmDialog(message: any, action: any, okLabel: any = undefined, title: any = undefined, variant: any = undefined, options: any = undefined) {
     deps.elsDialogs.confirmText.textContent = message || '有未保存的修改，关闭后将丢弃。';
     deps.elsDialogs.confirmOk.textContent = okLabel || '丢弃并关闭';
     // variant：'danger' = 破坏性操作（删除/清空/回滚等），确认按钮标红；默认普通确认。

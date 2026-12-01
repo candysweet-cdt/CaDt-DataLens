@@ -12,7 +12,7 @@ import {RECENT_FILES_KEY} from '../core/storage-keys.ts';
  * @param {object} deps 依赖（rt / backend / explorer / flash / baseNameOf / openPath / openFolderSmart）
  * @returns {object} 动作面（copyExternalIntoDir / parentDirOf 等）
  */
-export function createAppActions(deps: Record<string, any>): object {
+export function createAppActions(deps: Record<string, any>): Record<string, any> {
 
 function exitApp() {
     // 「退出」是显式退出（菜单）：走 QuitApp 绕开「最小化到托盘」——只有点 X 才是隐藏。
