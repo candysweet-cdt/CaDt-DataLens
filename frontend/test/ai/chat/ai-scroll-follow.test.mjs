@@ -6,8 +6,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {BOTTOM_SLACK, SHRINK_BURST, STRICT_BOTTOM_PX, USER_SCROLL_GRACE_MS, anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth} from '../../../src/ai/chat/ai-scroll-follow.ts';
+import {readAllStyles} from '../../_helpers/css.mjs';
 
-const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+const css = readAllStyles();
 
 test('贴底态：底部留白变高 / scrollTop 被钳小仍保持贴底，并要求补底', () => {
     const next = nextStickState({stickBottom: true, lastTop: 900, byUser: false}, {top: 700, distance: 400});

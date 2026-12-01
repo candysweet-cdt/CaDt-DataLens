@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
@@ -156,7 +157,7 @@ test('附件：chip 渲染单一来源，编辑区复用输入区的附件链', 
 });
 
 test('编辑区：占满整行并随内容自动增高', () => {
-    const style = read('../../src/style.css');
+    const style = readAllStyles();
     assert.match(style, /\.ai-msg\.user\.editing \{[^}]*max-width: none/, '编辑态要解除气泡的收缩宽度');
     assert.match(style, /\.ai-msg\.user\.editing \{[^}]*align-self: stretch/);
     assert.match(style, /\.ai-edit-input \{[^}]*min-height: 88px/);
@@ -185,7 +186,7 @@ test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位�
     assert.match(render, /AI_ATTACH_PLACEHOLDER/);
     assert.match(messageRender, /export const AI_ATTACH_PLACEHOLDER = '（已附加引用\/文件，见 <attachments>）'/, '常量与发送端一致');
     // CSS 有卡片样式
-    const style = read('../../src/style.css');
+    const style = readAllStyles();
     assert.match(style, /\.ai-user-attach-card \{/);
 });
 

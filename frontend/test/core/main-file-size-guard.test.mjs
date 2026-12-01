@@ -149,7 +149,10 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       4676 → 4617（2026-12 P2）：应用页面宿主（shell/app-pages-host.ts）——
 //       perWorkspace 页工厂（补丁库 / 认知索引）+ 侧栏面板 + 条件可见页刷新。
 //       判据：「转发层 + 一个 WeakMap 状态」，实例表跟着使用它的人走。
-const MAIN_BASELINE_LINES = 4617;
+//       4617 → 4627（2026-12 P4）：全局样式拆成 8 个文件后，main.js 的 import 从 1 行
+//       变成 8 行 + 3 行顺序说明（+10）。这是接线成本不是域逻辑——拆分本身让
+//       style.css 从 16558 行的单文件变成 8 个可定位的文件。
+const MAIN_BASELINE_LINES = 4627;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))

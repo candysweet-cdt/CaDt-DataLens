@@ -16,6 +16,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
 import {ICONS} from '../../src/core/icons.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -27,7 +28,7 @@ const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
 const mainSrc = read('src/main.js') + read('src/shell/app-pages-host.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
 const selectSrc = read('src/settings/settings-select.ts');
-const cssSrc = read('src/style.css');
+const cssSrc = readAllStyles();
 
 test('APP_PAGES 注册 external-tools，图标已在注册表', () => {
     const page = appPageOf('external-tools');

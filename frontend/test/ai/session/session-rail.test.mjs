@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../../_helpers/css.mjs';
 import {shouldShowRail, railTicks, nextRailScroll, RAIL_MIN_WIDTH, RAIL_TEXT_WIDTH, RAIL_RESERVED_WIDTH}
     from '../../../src/ai/session/session-rail.ts';
 
@@ -113,7 +114,7 @@ test('railTicks：centerY 可把刻度块的居中基准推下面板级中心', 
 
 test('视觉契约：短横线、即时 tooltip、隐藏滑轨滚动条且固定在面板左缘', () => {
     const rail = readFileSync(new URL('../../../src/ai/session/session-rail.ts', import.meta.url), 'utf8');
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     assert.match(rail, /node\.setAttribute\('data-tip-delay', '0'\)/, '悬停必须立即显示 tooltip');
     assert.match(rail, /node\.setAttribute\('data-tip-placement', 'right'\)/, '左缘滑轨的气泡必须向右展开');
     assert.match(css, /\.ai-session-rail \{[^}]*left:\s*2px;[^}]*width:\s*18px/s, '滑轨必须固定在面板左缘');

@@ -7,11 +7,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
 const worktree = read('../../src/ai/tools/ai-worktree.ts');
-const css = read('../../src/style.css');
+const css = readAllStyles();
 
 function sliceFunction(source, marker) {
     const start = source.indexOf(marker);

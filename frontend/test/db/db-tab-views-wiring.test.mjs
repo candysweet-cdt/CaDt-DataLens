@@ -10,9 +10,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const src = readFileSync(fileURLToPath(new URL('../../src/db/db-tab-views.ts', import.meta.url)), 'utf8');
-const css = readFileSync(fileURLToPath(new URL('../../src/style.css', import.meta.url)), 'utf8');
+const css = readAllStyles();
 
 test('视图切换：表格面板显隐必须走内联 display，不得用 .hidden 类', () => {
     assert.ok(/tablePane\.style\.display = 'none'/.test(src), '切到插件视图时用内联 display:none 藏表格');

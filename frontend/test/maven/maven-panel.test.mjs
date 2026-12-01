@@ -8,10 +8,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const panelSrc = readFileSync(join(root, 'src/maven/maven-panel.ts'), 'utf8');
-const styleSrc = readFileSync(join(root, 'src/style.css'), 'utf8');
+const styleSrc = readAllStyles();
 
 // 回归：树节点 depth 必须随层级递增。曾把生存期/依赖项/模块全写死 depth:0，
 // 导致它们与父项目齐平、整体缩进错乱。这里钉住 depth 作为参数据级传递。

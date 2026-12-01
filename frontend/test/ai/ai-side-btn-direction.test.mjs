@@ -4,8 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../_helpers/css.mjs';
 
-const css = readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8');
+const css = readAllStyles();
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
 test('换侧按钮默认（面板在右）箭头镜像为 <', () => {

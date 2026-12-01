@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -52,7 +53,7 @@ test('展示口径：SHA-256 标推荐、MD5/SHA-1 标仅校验用、含大小�
 });
 
 test('样式已落 style.css（不写死颜色，走主题变量）', () => {
-    const css = read('src/style.css');
+    const css = readAllStyles();
     assert.match(css, /\.explorer-hash-dlg \{/);
     assert.match(css, /\.explorer-hash-value \{[\s\S]*?font-family: Consolas, monospace/);
 });

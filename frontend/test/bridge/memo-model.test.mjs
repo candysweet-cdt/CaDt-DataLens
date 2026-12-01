@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../_helpers/css.mjs';
 import {
     MEMO_LIMITS,
     addBlock,
@@ -636,7 +637,7 @@ test('bridge-memo-view：标题行 / 序号 / 字体档位接线齐全', () => {
 });
 
 test('style.css / settings-ui / ai-constants：字体档位与 AI 标题文案接线', () => {
-    const css = readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     assert.ok(/--memo-font-size,\s*12\.5px/.test(css), '.memo-item-text 应回退到 12.5px（默认档不变）');
     assert.ok(/\.memo-item-title\s*\{/.test(css) && /\.memo-item-no\s*\{/.test(css), '标题与序号应有样式');
     const settings = readFileSync(new URL('../../src/settings/settings-ui.ts', import.meta.url), 'utf8')

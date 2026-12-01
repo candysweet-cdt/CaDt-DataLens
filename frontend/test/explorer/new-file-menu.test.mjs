@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 import {
     BUILTIN_FILE_TYPES, DEFAULT_ORDER, MAX_CUSTOM, SPECIAL_IDS,
     defaultNewFileMenu, moveMenuItem, normalizeNewFileMenu, promoteMenuItem,
@@ -160,7 +161,7 @@ test('接线：拖拽排序用排队消息同款手柄 + 让位插槽，上下�
     assert.match(pane, /reorderMenuItem\(config, id, line\.dataset\.nfmId, !before\)/);
     assert.match(pane, /moveMenuItem\(config, row\.id, -1\)/);
     assert.match(pane, /moveMenuItem\(config, row\.id, 1\)/);
-    const css = src('style.css');
+    const css = readAllStyles();
     assert.match(css, /\.set-row\.nfm-row\.drop-gap-before \{ margin-top/);
     assert.match(css, /\.set-row\.nfm-row\.drop-gap-after \{ margin-bottom/);
 });

@@ -7,11 +7,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
 const paneSrc = read('src/settings/activity-pane.ts');
 const mainSrc = read('src/main.js');
-const cssSrc = read('src/style.css');
+const cssSrc = readAllStyles();
 const goSrc = readFileSync(fileURLToPath(new URL('../../../internal/activity/activity.go', import.meta.url)), 'utf8');
 
 test('操作记录应用页：日志表格 + 中文动作名 + 日期分组 + 格式化详情', () => {

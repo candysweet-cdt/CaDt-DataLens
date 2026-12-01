@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createAIMessageQueue} from '../../src/ai/chat/ai-message-queue.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const composer = read('../../src/ai/chat/ai-composer.ts');
@@ -190,7 +191,7 @@ test('队列行拖动排序：3×3 点阵手柄 + 标签页式让位插槽', () 
     // 手柄必须在行首（最左边）
     assert.match(queue, /row\.append\(handle, badge, text, edit, interject, preempt, remove\)/);
     // 视觉契约：插槽是 margin，不是 border / box-shadow 线
-    const css = read('../../src/style.css');
+    const css = readAllStyles();
     assert.match(css, /\.ai-queue-row\.drop-gap-before \{ margin-top: 26px; \}/);
     assert.match(css, /\.ai-queue-row\.drop-gap-after \{ margin-bottom: 26px; \}/);
     assert.equal(/\.ai-queue-row\.drop-before\b/.test(css), false);
@@ -326,7 +327,7 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     assert.doesNotMatch(compact, /if \(anyStreaming\(\)\)/);
     assert.match(compact, /if \(oneShot\)/);
     // 视觉：禁用态压暗（.dlg-btn:disabled 只改 cursor，看不出来）
-    const css = read('../../src/style.css');
+    const css = readAllStyles();
     assert.match(css, /\.ai-ctx-compact:disabled \{ opacity: \.45; \}/);
 });
 

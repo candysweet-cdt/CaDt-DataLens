@@ -13,6 +13,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {APP_PAGES, appPageOf, appPageGroups} from '../../../src/core/app-pages.ts';
 import {ICONS} from '../../../src/core/icons.ts';
+import {readAllStyles} from '../../_helpers/css.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -22,7 +23,7 @@ const mainSrc = read('src/main.js') + read('src/shell/app-pages-host.ts');
 const navSrc = read('src/app-pages/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
-const cssSrc = read('src/style.css');
+const cssSrc = readAllStyles();
 const mockSrc = read('src/dev/mock-backend.ts');
 
 test('APP_PAGES 注册 cognition：图标在册、条件键是 aiCognition', () => {

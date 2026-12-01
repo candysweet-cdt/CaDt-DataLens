@@ -23,7 +23,17 @@ import {installWindowCloseHandlers} from './shell/window-close.ts';
 import {createQuickSwitchEntries} from './shell/quick-switch-entries.ts';
 import {els} from './shell/dom-refs.ts';
 import {APP_SETTING_RULES} from './core/setting-rules.ts';
-import './style.css';
+// 全局样式按原 style.css 的行序拆成 8 个文件（2026-12 P4）。
+// **顺序不能改**：CSS 靠后出现的同名规则优先级更高，顺序一变层叠就会变。
+// 生产环境仍是单个 bundle（Vite 打包），拆分只影响源码定位，不影响运行时。
+import './styles/base.css';         // @font-face + :root 变量（必须最先）
+import './styles/app.css';          // 主应用布局
+import './styles/ai.css';           // AI 助手面板全族
+import './styles/terminal.css';     // 终端独立窗口
+import './styles/writing.css';      // 写作模式
+import './styles/settings.css';     // 设置页 + 表单控件 + 应用页面
+import './styles/overlay.css';      // 浮层动画 + AI 群聊 + 辅助独立窗
+import './styles/theme-light.css';  // 浅色主题覆盖（必须最后）
 import './reading.css';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';

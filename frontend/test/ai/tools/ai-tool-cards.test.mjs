@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {liveToolSummary, liveToolParts, liveToolStateText, planLiveRowOrder, toolIsLive, toolShowsFileLink, toolFileOpenTarget} from '../../../src/ai/tools/ai-tool-cards.ts';
+import {readAllStyles} from '../../_helpers/css.mjs';
 
 test('liveToolSummary：能从未闭合的参数 JSON 里捞出 path 与已接收体积', () => {
     // write_file 流式中途：content 字符串尚未闭合，path 已完整
@@ -96,7 +97,7 @@ test('planLiveRowOrder：顺序不变时零 DOM 操作（spinner 不会每帧回
 });
 
 test('spinner 相位接线：CSS 周期与 JS 常量一致，且接受 --ai-spin-phase', () => {
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     const rule = css.match(/\.ai-tool-spinner::before\s*\{[^}]*\}/);
     assert.ok(rule, '找不到 .ai-tool-spinner::before 规则');
     assert.match(rule[0], /animation:\s*ai-todo-spin\s+0\.9s/, '周期须与 AI_SPIN_MS = 900 同步');
@@ -104,7 +105,7 @@ test('spinner 相位接线：CSS 周期与 JS 常量一致，且接受 --ai-spin
 });
 
 test('可视化 loading 相位接线：三条动画周期与 JS 常量一致，接受负 delay 变量', () => {
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（2026-12 P2）
     const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
@@ -145,7 +146,7 @@ test('审批正文：低优先级项被 flex 压缩时不能压成「一行都�
     // .ai-tool-body.ai-tool-approval-body 是 max-height + overflow:hidden 的纵向 flex，
     // 命令块与结果输出是 flex: 0 1 auto（可缩）。不设 min-height 时，长 diff 会把它们
     // 压到几 px —— 表现为卡片底部「已应用更改…」只剩半行（2026-11-19 用户报告）。
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     for (const sel of ['.ai-tool-approval-body .ai-command-line', '.ai-tool-approval-body .ai-approval-output']) {
         const rule = css.match(new RegExp(sel.replace(/\./g, '\\.') + '\\s*\\{[^}]*\\}'));
         assert.ok(rule, '找不到规则 ' + sel);
@@ -309,7 +310,7 @@ test('文件名链接只加在 primary，卡头其余区域照旧展开/折叠�
     assert.match(fn, /head\.addEventListener\('click', \(\) => \{[\s\S]*card\.classList\.toggle\('collapsed'\)/,
         '卡头其余区域必须照旧展开/折叠');
     // CSS 的 hover 下划线不能丢
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     assert.match(css, /\.ai-tool-link:hover \{[^}]*text-decoration: underline/,
         '.ai-tool-link 必须有 hover 下划线');
 });
@@ -359,7 +360,7 @@ test('读取展开区用 diff 同款背景框结构，行号独立成列', () =>
     assert.match(fn, /code\.className = 'ai-read-text'/, '代码独立成列 ai-read-text');
     assert.match(fn, /--ai-read-no-w/, '行号列宽随位数走，四位数行号不折行');
     // CSS：背景框与 diff 同款（border + radius + background: var(--bg)），行号列 nowrap
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     const box = css.slice(css.indexOf('.ai-read-body {'), css.indexOf('.ai-read-line'));
     assert.match(box, /border: 1px solid var\(--border\)/, '读取框必须有边框');
     assert.match(box, /border-radius: 4px/, '读取框必须有圆角');

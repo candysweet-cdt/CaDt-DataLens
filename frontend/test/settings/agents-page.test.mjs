@@ -18,6 +18,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
 import {ICONS} from '../../src/core/icons.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -31,7 +32,7 @@ const uiSrc = read('src/settings/settings-ui.ts');
 const sidebarSrc = read('src/ai/group/ai-group-sidebar.ts');
 const runtimeSrc = read('src/ai/group/ai-group-runtime.ts');
 const constSrc = read('src/ai/core/app-action-catalog.ts');
-const cssSrc = read('src/style.css');
+const cssSrc = readAllStyles();
 
 test('APP_PAGES 注册 agents，图标已在注册表', () => {
     const page = appPageOf('agents');

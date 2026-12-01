@@ -11,6 +11,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {DROP_ROUTES, normalizeDropPaths, routeExternalDrop, createFileDropRouter} from '../../src/shell/file-drop-router.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const readSrc = (rel) => readFileSync(join(ROOT, 'src', rel), 'utf8');
@@ -109,7 +110,7 @@ test('index.html：四个落点标注齐备，body 不再是落点（未标注�
 });
 
 test('落点遮罩：面板级提示遮罩走 CSS 伪元素，不进弹层栈、不拦 hit-test', () => {
-    const css = readFileSync(join(ROOT, 'src', 'style.css'), 'utf8');
+    const css = readAllStyles();
     assert.match(css, /\[data-drop-hint\]\.file-drop-target-active::after \{/, '遮罩由伪元素实现');
     assert.match(css, /content: attr\(data-drop-hint\)/, '文案取自 data-drop-hint');
     assert.match(css, /pointer-events: none/, '遮罩不参与 hit-test，Wails 的 closest 判定不受影响');

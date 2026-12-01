@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildSessionOutlineItems, assistantPreviewAfter, isShortcutMessage, createSessionOutlineController} from '../../../src/ai/session/session-outline.ts';
+import {readAllStyles} from '../../_helpers/css.mjs';
 
 // 会话结构（用户消息定位条）的数据整理规则：
 // 只留用户说过的消息，轮次序号连续，超长文本压成一行，条数超上限只保留最近的。
@@ -71,7 +72,7 @@ test('气泡标题截断到 160 字符，超长提示词不会撑满 tooltip', (
 });
 
 test('视觉契约：定位跳转时快捷操作卡片也会闪烁高亮', () => {
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     assert.match(css, /\.ai-msg\.ai-msg-flash\.ai-app-msg \.ai-app-msg-card \{ animation: ai-msg-flash/);
 });
 

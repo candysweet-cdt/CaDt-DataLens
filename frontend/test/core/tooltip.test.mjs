@@ -13,8 +13,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveTipDelay, parseTipActions, resolveScrollAction, tipPosition, SHOW_DELAY_MS, RESHOW_DELAY_MS } from '../../src/core/tooltip.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
-const css = readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8');
+const css = readAllStyles();
 
 test('普通 tooltip 走「停留」窗口，且窗口不能被悄悄调回悬停即弹', () => {
     assert.equal(resolveTipDelay(), SHOW_DELAY_MS);

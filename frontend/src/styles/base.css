@@ -1,0 +1,75 @@
+/* base.css
+ * @font-face 字体声明 + :root 主题变量（全文件依赖，必须排在最前）
+ *
+ * 从 style.css 拆出（2026-12 P4）。**层叠顺序由 main.js 的 import 顺序决定**：
+ * 这里的文件按原文件的行序依次导入，改动顺序会改变同名规则的优先级。
+ */
+
+@font-face {
+    font-family: "Inter";
+    src: url("/fonts/Inter-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Inter";
+    src: url("/fonts/Inter-SemiBold.woff2") format("woff2");
+    font-weight: 600;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "JetBrains Mono";
+    src: url("/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "JetBrains Mono";
+    src: url("/fonts/JetBrainsMono-Bold.woff2") format("woff2");
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Fira Code";
+    src: url("/fonts/FiraCode-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
+/* 主题色板由 core/themes.json 生成；本文件只保留组件样式与主题专属规则。 */* { box-sizing: border-box; }
+
+/* 滚动条尺寸令牌（规范见 docs/scrollbar-guidelines.md）。
+   两级结构：基础尺度 --sb-unit 是唯一可调的数值旋钮；语义别名表达用途，业务代码只用语义名，
+   禁止裸写 px（护栏 scrollbar-guard 强制）。尺寸与主题无关，故放 :root 而非 themes.json。 */
+:root {
+    --sb-unit: 2px;                                   /* 基础尺度：唯一数值旋钮 */
+    --scrollbar-size: calc(var(--sb-unit) * 4);       /* 语义：常规滚动区（8px） */
+    --scrollbar-size-sm: calc(var(--sb-unit) * 3);    /* 语义：小控件/浮层（6px） */
+    --scrollbar-thumb-radius: calc(var(--sb-unit) * 2);/* 语义：滑块圆角（4px，胶囊） */
+}
+::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); cursor: default; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: var(--scrollbar-thumb-radius); cursor: default; }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+::-webkit-scrollbar-corner { background: transparent; }
+
+html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--ui-font);
+    font-size: 13px;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    /* 外部拖放：落点区域由各自的 data-file-drop-target 标注（shell/file-drop-router.js）。
+       这里只给全局的「可放置」光标语义，落点高亮见 .file-drop-target-active 段。 */
+    --wails-drop-target: drop;
+}
+

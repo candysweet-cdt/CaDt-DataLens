@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
@@ -72,7 +73,7 @@ test('轮次折叠：点头同步同一轮所有段', () => {
 });
 
 test('轮次折叠：续段收起不占位，展开与首段同缩进', () => {
-    const css = read('style.css');
+    const css = readAllStyles();
     assert.match(css, /\.ai-process\.cont\.collapsed \{ display: none; \}/);
     assert.match(css, /\.ai-process\.cont > \.ai-process-body \{ margin-top: 0; \}/);
 });

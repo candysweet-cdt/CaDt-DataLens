@@ -4,9 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const hud = readFileSync(new URL('../../src/ai/agent/ai-head-hud.ts', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8');
+const css = readAllStyles();
 
 test('已停止用 stop 字形，不再与暂停共用图标', () => {
     assert.match(hud, /state === 'stopped'\) return iconSvg\('stop', 12\)/);

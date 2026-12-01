@@ -16,6 +16,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 import {APP_PAGES, appPageOf, appPageTabTitle} from '../../src/core/app-pages.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -94,7 +95,7 @@ test('页面内显示所属工作区（否则多份标签分不清是哪个仓�
     const cognition = read('src/ai/settings/ai-cognition-page.ts');
     assert.match(cognition, /'工作区：' \+ mountedRoot/, '认知索引页头要显示工作区路径');
     // 样式：与既有 .ap-patch-path 同款（小字、muted、负上边距贴住页头）
-    const css = read('src/style.css');
+    const css = readAllStyles();
     assert.match(css, /\.cog-workspace \{/, '认知索引的工作区行缺样式');
 });
 

@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
-const css = readFileSync(join(SRC, 'style.css'), 'utf8');
+const css = readAllStyles();
 
 test('权限图标映射单一来源，四档齐全', () => {
     const fn = panel.match(/function scopeIcon\(scope\) \{[\s\S]*?\n    \}/);

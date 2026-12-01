@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {APP_MESSAGE_ICONS, appMessageIcon, detectAppMessage, normalizeAppMessage, appMessageMarkdownEligible, APP_MSG_MD_MAX_CHARS} from '../../../src/ai/security/ai-app-message.ts';
+import {readAllStyles} from '../../_helpers/css.mjs';
 
 test('normalizeAppMessage 补齐默认值并截断超长字段', () => {
     assert.deepEqual(normalizeAppMessage({kind: 'git', label: 'Git 快捷操作 · 提交'}), {
@@ -97,7 +98,7 @@ test('appMessageMarkdownEligible：仅结论型卡片渲染，指令型保持原
 });
 
 test('全局 .hidden 兜底规则存在且不带 !important（隐藏失效/误伤内联显示的护栏）', () => {
-    const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     // 卡片渲染/原文视图靠 classList.toggle('hidden') 切换，依赖末尾的全局兜底。
     // 必须不带 !important，否则会压过内联 style.display 与既有 !important 显示逻辑。
     const globalRule = css.match(/^\.hidden\s*\{\s*display:\s*none\s*;?\s*\}/m);

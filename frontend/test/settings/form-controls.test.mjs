@@ -10,8 +10,9 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {compileBuiltInThemeCss} from '../../src/core/theme-model.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
-const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'style.css'), 'utf8');
+const css = readAllStyles();
 const themeCss = compileBuiltInThemeCss();
 
 test('所有主题的聚焦底色都走统一中性变量，不再有硬编码蓝色', () => {

@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {formats, isSupportedFile, audioExtensions} from '../../src/core/formats.ts';
 import {fileIconSpec} from '../../src/core/fileicons.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 
@@ -86,7 +87,7 @@ test('横幅与右键菜单：音频视图不弹「二进制文件」提示，�
 });
 
 test('样式：audio-active 能盖住 Ace，覆盖层本身默认不显示', () => {
-    const css = src('style.css');
+    const css = readAllStyles();
     const sp = src('editor/editor-split-preview.ts');
     assert.match(sp, /doc\.pane\.classList\.add\('audio-active'\)/);
     assert.match(sp, /doc\.pane\.classList\.remove\('audio-active'\)/);
@@ -98,5 +99,5 @@ test('文件图标：常见音频扩展名都有专用图标', () => {
     for (const ext of ['wav', 'mp3', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'weba', 'wma']) {
         assert.equal(fileIconSpec('clip.' + ext).id, 'audio', ext + ' 应有 audio 图标');
     }
-    assert.match(src('style.css'), /\.fi-audio \{ color: var\(--accent\); \}/);
+    assert.match(readAllStyles(), /\.fi-audio \{ color: var\(--accent\); \}/);
 });

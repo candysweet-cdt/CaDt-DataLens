@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
 const paneSrc = read('src/settings/settings-pane-patches.ts');
@@ -38,14 +39,14 @@ test('补丁库应用页：详情抽屉 + 打开视图 + 撤销入口', () => {
 
 test('补丁库应用页：时间含相对时间 + 去掉嵌套滚动', () => {
     assert.ok(/relativeTime\(Number\(meta\.createdAt\)/.test(paneSrc), '时间必须显示相对时间');
-    const css = read('src/style.css');
+    const css = readAllStyles();
     const patchListRule = /\.patch-store-list\s*\{[^}]*\}/.exec(css);
     assert.ok(patchListRule, '必须有 .patch-store-list 样式');
     assert.ok(!/max-height/.test(patchListRule[0]), '去掉列表固定 max-height（避免嵌套滚动）');
 });
 
 test('应用页面抽屉定位：pane 不滚动当定位锚，抽屉挂 pane 不随列表滚走', () => {
-    const css = read('src/style.css');
+    const css = readAllStyles();
     const bridgeSrc = read('src/bridge/bridge-app-page-view.ts');
     const paneRule = /\.apppage-pane\s*\{[^}]*\}/.exec(css);
     assert.ok(paneRule, '必须有 .apppage-pane 样式');

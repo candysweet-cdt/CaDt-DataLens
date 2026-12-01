@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const view = readFileSync(new URL('../../src/bridge/bridge-memo-view.ts', import.meta.url), 'utf8');
 
@@ -43,7 +44,7 @@ test('bridge-memo-view：cadt-memo:// 协议与 jumpToLocator 内核保留', () 
 });
 
 test('style.css：搜索框与结果浮层样式存在，不手写 z-index', () => {
-    const css = readFileSync(new URL('../../src/style.css', import.meta.url), 'utf8');
+    const css = readAllStyles();
     assert.ok(/\.memo-jump-input\s*\{/.test(css));
     assert.ok(/\.memo-jump-panel\s*\{/.test(css));
     assert.ok(/\.memo-jump-row\s*\{/.test(css));

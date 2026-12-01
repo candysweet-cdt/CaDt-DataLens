@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {formats, isSupportedFile, videoExtensions} from '../../src/core/formats.ts';
 import {fileIconSpec} from '../../src/core/fileicons.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 
@@ -75,7 +76,7 @@ test('横幅与右键菜单：视频视图不弹「二进制文件」提示，�
 });
 
 test('样式：video-active 能盖住 Ace，覆盖层本身默认不显示', () => {
-    const css = src('style.css');
+    const css = readAllStyles();
     const sp = src('editor/editor-split-preview.ts');
     assert.match(sp, /doc\.pane\.classList\.add\('video-active'\)/);
     assert.match(sp, /doc\.pane\.classList\.remove\('video-active'\)/);
@@ -88,5 +89,5 @@ test('文件图标：常见视频扩展名都有专用图标，且不抢 TypeScr
         assert.equal(fileIconSpec('clip.' + ext).id, 'video', ext + ' 应有 video 图标');
     }
     assert.equal(fileIconSpec('types.ts').id, 'ts');
-    assert.match(src('style.css'), /\.fi-video \{ color: var\(--val-number\); \}/);
+    assert.match(readAllStyles(), /\.fi-video \{ color: var\(--val-number\); \}/);
 });

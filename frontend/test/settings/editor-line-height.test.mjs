@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -66,7 +67,7 @@ test('settings-ui.js：applySettings 先写 CSS 变量，再显式触发 Ace 度
 });
 
 test('style.css：主编辑器与 SQL 控制台的 Ace 都读行高变量', () => {
-    const css = read('src/style.css');
+    const css = readAllStyles();
     const mainAt = css.indexOf('.jsoneditor .ace_editor,');
     const mainBlock = css.slice(mainAt, css.indexOf('}', mainAt));
     assert.match(mainBlock, /line-height:\s*var\(--editor-line-height,\s*1\.5\)/,

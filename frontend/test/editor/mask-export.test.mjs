@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
+import {readAllStyles} from '../_helpers/css.mjs';
 import {
     MASK_RULES,
     applyMaskRule,
@@ -171,5 +172,5 @@ test('接线：菜单项 + 对话框进 overlay-stack + 工厂控件 + 副本红
 });
 
 test('样式已落 style.css', () => {
-    assert.match(read('src/style.css'), /\.csv-mask-dlg \{/);
+    assert.match(readAllStyles(), /\.csv-mask-dlg \{/);
 });

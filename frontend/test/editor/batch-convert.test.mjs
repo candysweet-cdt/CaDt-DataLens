@@ -19,6 +19,7 @@ import {
     jobStats,
 } from '../../src/editor/batch-convert.ts';
 import {convertTargetDriver} from '../../src/core/formats.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -161,7 +162,7 @@ test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
     assert.equal(MAX_FILE_BYTES, 100 * 1024 * 1024);
     assert.deepEqual(BATCH_TARGETS, ['json', 'yaml', 'toml', 'jsonl', 'csv', 'xml']);
     // 样式已落 style.css
-    assert.match(read('src/style.css'), /\.batch-convert-dlg \{/);
+    assert.match(readAllStyles(), /\.batch-convert-dlg \{/);
 });
 
 test('审查回归：源即目标格式且同路径 → 跳过（转换会覆盖源文件）；跨目录输出放行', () => {

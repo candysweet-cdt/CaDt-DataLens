@@ -9,10 +9,11 @@ import {
     currentCodeStyleName, effectiveCodeStyleId, isValidCodeStyleId, migrateLegacyTheme,
 } from '../../src/settings/code-styles.ts';
 import {compileBuiltInThemeCss} from '../../src/core/theme-model.ts';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const frontend = join(here, '..', '..');
-const css = readFileSync(join(frontend, 'src', 'style.css'), 'utf8');
+const css = readAllStyles();
 const generated = compileBuiltInThemeCss();
 const html = readFileSync(join(frontend, 'index.html'), 'utf8');
 const main = readFileSync(join(frontend, 'src', 'main.js'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'format-settings.ts'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'setting-rules.ts'), 'utf8');

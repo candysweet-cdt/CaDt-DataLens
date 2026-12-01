@@ -10,9 +10,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readAllStyles} from '../_helpers/css.mjs';
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const css = readFileSync(join(FRONTEND, 'src', 'style.css'), 'utf8');
+const css = readAllStyles();
 
 test('滚动条尺寸令牌齐全且语义令牌基于 --sb-unit', () => {
     for (const token of ['--sb-unit', '--scrollbar-size', '--scrollbar-size-sm', '--scrollbar-thumb-radius']) {

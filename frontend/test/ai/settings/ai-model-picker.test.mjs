@@ -3,9 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {readAllStyles} from '../../_helpers/css.mjs';
 
 const js = readFileSync(new URL('../../../src/ai/settings/ai-model-picker.ts', import.meta.url), 'utf8');
-const css = readFileSync(new URL('../../../src/style.css', import.meta.url), 'utf8');
+const css = readAllStyles();
 
 test('设置齿轮挂在 topRow 上，与 searchWrap 平级而非塞在搜索框内', () => {
     assert.match(js, /topRow\.append\(searchWrap, settingsBtn\)/, '齿轮应与搜索框并排在 topRow');
