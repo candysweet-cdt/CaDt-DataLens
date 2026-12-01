@@ -131,72 +131,73 @@ type (
 
 // ===== App 结构与构造 =====
 type App struct {
-	*reading.Reader                              // 阅读模式引擎（internal/reading），提升方法即 Wails 绑定
-	*run.Runner                                  // 运行代码引擎（internal/run）
-	*browser.Host                                // 内嵌浏览器引擎（internal/browser）
-	*search.Searcher                             // 工作区检索 / glob（internal/search）
-	*aischedule.Scheduler                        // AI 定时任务调度器（internal/aischedule）
-	*cmdbridge.Bridge                            // 进程桥：插件 / AI 终端命令（internal/cmdbridge）
-	*terminal.Terminal                           // 内置终端后端（internal/terminal）
-	*toolchain.Toolchain                         // 语言环境检测（internal/toolchain）
-	*aiconfig.Store                              // AI 配置文件读写（internal/aiconfig）
-	*plugins.Manager                             // 插件与市场（internal/plugins）
-	AppServices            *appservices.Registry // 插件后台服务托管（internal/appservices）
-	*skills.Skills                               // 内置技能与 agent 技能注册（internal/skills）
-	*screenshot.Capturer                         // 应用窗口截图（internal/screenshot）
-	*notify.Notifier                             // 系统通知（internal/notify）
-	*watch.Watcher                               // 工作区文件监听（internal/watch）
-	*fileio.Files                                // 文件读写与编码（internal/fileio）
-	*fsops.FS                                    // 目录与条目操作（internal/fsops）
-	*debugconsole.Console                        // 调试控制台日志（internal/debugconsole）
-	*aichat.Chat                                 // AI 对话与流注册表（internal/aichat）
-	*integration.Registrar                       // Windows 文件关联 / 右键菜单 / PATH（internal/integration）
-	*mcpsamples.Samples                          // 内置 MCP 示例（internal/mcpsamples）
-	*sessionstore.Service                        // AI 会话磁盘存储（internal/sessionstore）
-	*aigroups.GroupStore                         // AI 群聊磁盘存储（internal/aigroups），提升方法即 AIGroup* 绑定
-	*mcp.Client                                  // MCP 客户端与子进程管理（internal/mcp）
-	*memoService                                 // 快捷便签存储（internal/memo），提升方法即 Memo* 绑定
-	*sessionindexService                         // AI 会话搜索索引（internal/sessionindex）
-	*activityService                             // 操作留痕（internal/activity）
-	*usagestatsService                           // AI 使用统计（internal/usagestats）
-	*previewassetsService                        // 预览资源注册表（internal/previewassets）
-	*httpclientService                           // 接口调试 HTTP 请求发送（internal/httpclient）
-	*filehashService                             // 文件哈希（MD5/SHA-1/SHA-256/SHA-512，internal/filehash）
-	*imageinfoService                            // 图片元信息与有限 EXIF（internal/imageinfo）
-	*aiArtifactService                           // AI 工具结果大对象落盘区（internal/aiartifact）
-	*aiBackingService                            // 会话沙盒工作区（internal/aibacking）
-	*aiCatalogService                            // 模型配置表（internal/aicatalog）
-	*aiGenService                                // 生图/视频执行通道（internal/aigen）
-	*aiImagePolicyService                        // AI 图片三层限制（internal/aiimagepolicy）
-	*aiUsageService                              // 余额/用量查询（internal/aiusage）
-	*aiWorklogService                            // AI 工作日志（internal/aiworklog）
-	*aiMemoryService                             // AI 记忆文件写通道（internal/aimemory）
-	*aiPermissionsService                        // 工作区权限规则写通道（internal/aipermissions）
-	*workspaceMarkService                        // 工作区「已打开过」账本（internal/workspacemark）
-	*cognitionBindings                           // 工作区认知索引（internal/cognition）
-	*pluginsBindings                             // 插件安装对话框与目录入口（internal/plugins）
-	*mavenService                                // Maven 项目结构（internal/mavenproject）
-	*sandboxService                              // 子代理沙箱授权痕迹（internal/sandbox）
-	*runProjectService                           // 项目感知运行探测（internal/runproject）
-	*sqlviewService                              // 只读 SQL 查询（internal/sqlview）
-	*updateService                               // 检查更新（internal/update）
-	*envvarsService                              // 环境变量配置（internal/envvars）
-	*patchService                                // 补丁只读审阅解析（internal/patch）
-	*webtoolsService                             // 联网工具与外部工具配置（internal/webtools）
-	*structuredirService                         // 目录结构导出（internal/structuredir）
-	*dbclientService                             // 数据库连接与浏览（internal/dbclient）
-	*gitinfoService                              // Git 浅集成与图谱（internal/gitinfo）
-	*desktopmcpService                           // 桌面控制（windows-mcp）安装与诊断（internal/desktopmcp）
-	*winutilService                              // 系统光标等纯平台能力（internal/winutil）
-	*orchestrationService                        // 多会话编排控制面（internal/orchestration）
-	*oauthQuotaService                           // 通用 OAuth 额度查询（internal/oauthquota）
-	*storageBindings                             // 存储与清理（internal/storage）
-	*wipeguardBindings                           // 工作区破坏防护（internal/wipeguard）
-	storage                *storage.Service      // 存储与清理引擎（组合根装配，Bindings 只做转发）
-	wipeGuard              *wipeguard.Service    // 工作区破坏防护引擎（同上）
-	sessionStore           *sessionstore.Store   // 会话存储实例（Service 与 sessionindex 共用）
-	sessionIndex           *sessionindex.Index   // 派生搜索索引（SQLite 句柄随实例走）
-	*aiTimerService                              // AI 计时器（internal/aitimer）
+	*reading.Reader                               // 阅读模式引擎（internal/reading），提升方法即 Wails 绑定
+	*run.Runner                                   // 运行代码引擎（internal/run）
+	*browser.Host                                 // 内嵌浏览器引擎（internal/browser）
+	*search.Searcher                              // 工作区检索 / glob（internal/search）
+	*aischedule.Scheduler                         // AI 定时任务调度器（internal/aischedule）
+	*cmdbridge.Bridge                             // 进程桥：插件 / AI 终端命令（internal/cmdbridge）
+	*terminal.Terminal                            // 内置终端后端（internal/terminal）
+	*toolchain.Toolchain                          // 语言环境检测（internal/toolchain）
+	*aiconfig.Store                               // AI 配置文件读写（internal/aiconfig）
+	*plugins.Manager                              // 插件与市场（internal/plugins）
+	AppServices            *appservices.Registry  // 插件后台服务托管（internal/appservices）
+	*skills.Skills                                // 内置技能与 agent 技能注册（internal/skills）
+	*screenshot.Capturer                          // 应用窗口截图（internal/screenshot）
+	*notify.Notifier                              // 系统通知（internal/notify）
+	*watch.Watcher                                // 工作区文件监听（internal/watch）
+	*fileio.Files                                 // 文件读写与编码（internal/fileio）
+	*fsops.FS                                     // 目录与条目操作（internal/fsops）
+	*debugconsole.Console                         // 调试控制台日志（internal/debugconsole）
+	*aichat.Chat                                  // AI 对话与流注册表（internal/aichat）
+	*integration.Registrar                        // Windows 文件关联 / 右键菜单 / PATH（internal/integration）
+	*mcpsamples.Samples                           // 内置 MCP 示例（internal/mcpsamples）
+	*sessionstore.Service                         // AI 会话磁盘存储（internal/sessionstore）
+	*aigroups.GroupStore                          // AI 群聊磁盘存储（internal/aigroups），提升方法即 AIGroup* 绑定
+	*mcp.Client                                   // MCP 客户端与子进程管理（internal/mcp）
+	*memoService                                  // 快捷便签存储（internal/memo），提升方法即 Memo* 绑定
+	*sessionindexService                          // AI 会话搜索索引（internal/sessionindex）
+	*activityService                              // 操作留痕（internal/activity）
+	*usagestatsService                            // AI 使用统计（internal/usagestats）
+	*previewassetsService                         // 预览资源注册表（internal/previewassets）
+	*httpclientService                            // 接口调试 HTTP 请求发送（internal/httpclient）
+	*filehashService                              // 文件哈希（MD5/SHA-1/SHA-256/SHA-512，internal/filehash）
+	*imageinfoService                             // 图片元信息与有限 EXIF（internal/imageinfo）
+	*aiArtifactService                            // AI 工具结果大对象落盘区（internal/aiartifact）
+	*aiBackingService                             // 会话沙盒工作区（internal/aibacking）
+	*aiCatalogService                             // 模型配置表（internal/aicatalog）
+	*aiGenService                                 // 生图/视频执行通道（internal/aigen）
+	*aiImagePolicyService                         // AI 图片三层限制（internal/aiimagepolicy）
+	*aiUsageService                               // 余额/用量查询（internal/aiusage）
+	*aiWorklogService                             // AI 工作日志（internal/aiworklog）
+	*aiMemoryService                              // AI 记忆文件写通道（internal/aimemory）
+	*aiPermissionsService                         // 工作区权限规则写通道（internal/aipermissions）
+	*workspaceMarkService                         // 工作区「已打开过」账本（internal/workspacemark）
+	*cognitionBindings                            // 工作区认知索引（internal/cognition）
+	*pluginsBindings                              // 插件安装对话框与目录入口（internal/plugins）
+	*mavenService                                 // Maven 项目结构（internal/mavenproject）
+	*sandboxService                               // 子代理沙箱授权痕迹（internal/sandbox）
+	*runProjectService                            // 项目感知运行探测（internal/runproject）
+	*sqlviewService                               // 只读 SQL 查询（internal/sqlview）
+	*updateService                                // 检查更新（internal/update）
+	*envvarsService                               // 环境变量配置（internal/envvars）
+	*patchService                                 // 补丁只读审阅解析（internal/patch）
+	*webtoolsService                              // 联网工具与外部工具配置（internal/webtools）
+	*structuredirService                          // 目录结构导出（internal/structuredir）
+	*dbclientService                              // 数据库连接与浏览（internal/dbclient）
+	*gitinfoService                               // Git 浅集成与图谱（internal/gitinfo）
+	*desktopmcpService                            // 桌面控制（windows-mcp）安装与诊断（internal/desktopmcp）
+	*winutilService                               // 系统光标等纯平台能力（internal/winutil）
+	*orchestrationService                         // 多会话编排控制面（internal/orchestration）
+	*oauthQuotaService                            // 通用 OAuth 额度查询（internal/oauthquota）
+	*storageBindings                              // 存储与清理（internal/storage）
+	*wipeguardBindings                            // 工作区破坏防护（internal/wipeguard）
+	resources              *watch.ResourceWatcher // 资源目录监听（memo / ai-session 共用）
+	storage                *storage.Service       // 存储与清理引擎（组合根装配，Bindings 只做转发）
+	wipeGuard              *wipeguard.Service     // 工作区破坏防护引擎（同上）
+	sessionStore           *sessionstore.Store    // 会话存储实例（Service 与 sessionindex 共用）
+	sessionIndex           *sessionindex.Index    // 派生搜索索引（SQLite 句柄随实例走）
+	*aiTimerService                               // AI 计时器（internal/aitimer）
 	ctx                    context.Context
 	convert                *convertcli.Options
 	convertExitCode        int
@@ -222,6 +223,15 @@ type FileData = fileio.FileData
 func NewApp() *App {
 	// 内置 MCP 示例的依赖：字面量里就要用（Samples 与 mcp.Deps.PrepareServer 共用一份）。
 	sampleDeps := mcpsamples.Deps{Logf: writeAppLog, Version: appVersion}
+	watchDeps := watch.Deps{
+		Emit: func(event string, data any) { emitAppEvent(event, data) },
+		Logf: writeAppLog,
+	}
+	// 桌面控制：安装进度事件 + 自愈日志（prepareMCPServers 共用一份）。
+	mcpDesktopDeps := desktopmcp.Deps{
+		Emit: func(event string, data any) { emitAppEvent(event, data) },
+		Logf: writeAppLog,
+	}
 	scheduleDeps := aischedule.Deps{
 		Emit: func(event string, data any) { emitAppEvent(event, data) },
 		Logf: writeAppLog,
@@ -230,7 +240,7 @@ func NewApp() *App {
 		Emit:         func(event string, data any) { routeOwnedEvent("reading", event, data) },
 		Logf:         writeAppLog,
 		DebugEnabled: applog.DevMode,
-	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent("run", event, data) }}), Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent("cmd", event, data) }}), Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent("run", event, data) }}), Host: browser.NewHost(browser.Deps{Emit: func(event string, data any) { routeOwnedEvent("browser", event, data) }}), Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent("cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent("term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher
@@ -239,17 +249,17 @@ func NewApp() *App {
 			watch.BeginQuiet()
 			return watch.EndQuiet
 		},
-	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: skills.NewSkills(skills.Deps{Logf: writeAppLog, Version: appVersion}), Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: &watch.Watcher{}, Samples: mcpsamples.NewSamples(sampleDeps), Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
+	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: skills.NewSkills(skills.Deps{Logf: writeAppLog, Version: appVersion}), Capturer: &screenshot.Capturer{}, Notifier: &notify.Notifier{}, Watcher: watch.NewWatcher(watchDeps), Samples: mcpsamples.NewSamples(sampleDeps), Files: &fileio.Files{}, FS: &fsops.FS{}, Registrar: &integration.Registrar{}, Console: &debugconsole.Console{}, GroupStore: aigroups.NewGroupStore(aigroups.Deps{OwnerForCall: callerWindowName}), Client: mcp.NewClient(mcp.Deps{
 		ConfigDir: appDataRoot,
 		Logf:      writeAppLog,
 		Version:   appVersion,
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
-			prepareMCPServers(cfg, sampleDeps)
+			prepareMCPServers(cfg, sampleDeps, mcpDesktopDeps)
 		},
 	}), memoService: &memo.Service{}, activityService: &activity.Service{}, usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,
-	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: desktopmcp.NewService(mcpDesktopDeps), winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
 
 	// 组合根：先建 wipe-guard（供 storage 的门闩与 patch 的写前备份用），
 	// 再建 storage（它的 BeforeClear 里挂着指向 wipe-guard 的闭包），最后把
@@ -296,6 +306,10 @@ func NewApp() *App {
 	})
 	// AI 传输链：transport 先建（chat 要用它），chat 再把 AttachWatchdog 交给它。
 	// AttachWatchdog 是 aichat 的包级函数，不依赖 chat 实例，所以这里没有循环。
+	a.resources = watch.NewResourceWatcher(watch.Deps{
+		Emit: func(event string, data any) { emitAppEvent(event, data) },
+		Logf: writeAppLog,
+	})
 	transport := aitransport.New(aitransport.Deps{
 		Logf:           writeAppLog,
 		Version:        appVersion,
@@ -332,16 +346,6 @@ func NewApp() *App {
 // 现在它是纯赋值、无副作用（emitAppEvent 在 wailsApp 为 nil 时直接返回），
 // app_wiring_test.go 可以直接调用它再断言探针。
 func (a *App) wireEventHooks() {
-	browser.Emit = func(event string, data any) {
-		routeOwnedEvent("browser", event, data)
-	}
-	terminal.Emit = func(event string, data any) {
-		routeOwnedEvent("term", event, data)
-	}
-	watch.Emit = func(event string, data any) {
-		emitAppEvent(event, data)
-	}
-	watch.Logf = writeAppLog
 	// 点通知的激活回调：把窗口拉回前台 + 把激活参数转给前端。
 	notify.OnToastActivation = a.onToastActivation
 }

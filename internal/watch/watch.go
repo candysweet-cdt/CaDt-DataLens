@@ -97,7 +97,7 @@ func (w *Watcher) WatchWorkspaceFor(owner, root string) error {
 	done := make(chan struct{})
 	w.setSlotLocked(owner, &watchSlot{root: root, stop: stop, done: done})
 	w.mu.Unlock()
-	logf("info", "文件监听：%s（owner=%s）", root, owner)
+	w.logf("info", "文件监听：%s（owner=%s）", root, owner)
 	go func() {
 		defer close(done)
 		err := watchDirectory(root, stop, func(events []watchEvent, overflow bool) {
@@ -134,7 +134,7 @@ func (w *Watcher) WatchWorkspaceFor(owner, root string) error {
 					removed = removed[:0]
 					present = present[:0]
 				}
-				emit("workspace-changed", map[string]interface{}{
+				w.emit("workspace-changed", map[string]interface{}{
 					"root":     root,
 					"paths":    filtered,
 					"removed":  removed,
@@ -144,7 +144,7 @@ func (w *Watcher) WatchWorkspaceFor(owner, root string) error {
 			}
 		})
 		if err != nil {
-			logf("warn", "文件监听已停止（%s）：%v", root, err)
+			w.logf("warn", "文件监听已停止（%s）：%v", root, err)
 		}
 	}()
 	return nil

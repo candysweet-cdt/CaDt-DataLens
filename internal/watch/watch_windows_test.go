@@ -203,8 +203,7 @@ func TestWatchWorkspaceQuietGateDropsRemovedGroup(t *testing.T) {
 
 	var mu sync.Mutex
 	var paths, removed int
-	oldEmit := Emit
-	Emit = func(event string, data any) {
+	w := NewWatcher(Deps{Emit: func(event string, data any) {
 		if event != "workspace-changed" {
 			return
 		}
@@ -220,10 +219,8 @@ func TestWatchWorkspaceQuietGateDropsRemovedGroup(t *testing.T) {
 		if list, ok := m["removed"].([]string); ok {
 			removed += len(list)
 		}
-	}
-	t.Cleanup(func() { Emit = oldEmit })
+	}})
 
-	w := &Watcher{}
 	if err := w.WatchWorkspaceFor("main", root); err != nil {
 		t.Fatalf("WatchWorkspaceFor: %v", err)
 	}

@@ -40,13 +40,8 @@ func init() {
 	// （见 storage specs 的 builtin-mcp-samples）。
 
 	desktopmcp.Embedded = desktopMcpFS
-	// 内置示例自愈（prepareMCPServers）在 app_core.go 的 NewApp 里随 mcp.Client 注入。
-	// 直接指向 writeAppLog：它是函数而非可注入变量，不存在「赋值晚于取值」的问题
-	// （2026-11-23 那次是因为转发了 mcp.Logf 这个后赋值的包级变量才需要闭包）。
-	desktopmcp.Logf = writeAppLog
-	// 安装进度事件出口：与其它引擎一样走应用级广播（emitAppEvent 是变参签名，
-	// 这里收窄成单载荷）。
-	desktopmcp.Emit = func(event string, data any) { emitAppEvent(event, data) }
+	// 内置示例自愈（prepareMCPServers）在 app_core.go 的 NewApp 里随 mcp.Client 注入；
+	// 桌面组件的日志与安装进度事件也随 desktopmcp.Deps 注入（mcpDesktopDeps）。
 }
 
 // MCPInstallSample 覆盖内嵌 *mcpsamples.Samples 的提升方法：释放脚本 + 写盘之后，把 mcp.json
@@ -67,7 +62,7 @@ func (a *App) MCPInstallSample(id string) (map[string]interface{}, error) {
 }
 
 // prepareMCPServers 是所有内嵌 MCP 资源家族共用的 spawn 前自愈入口。
-func prepareMCPServers(cfg mcp.MCPServerConfig, deps mcpsamples.Deps) {
+func prepareMCPServers(cfg mcp.MCPServerConfig, deps mcpsamples.Deps, desktopDeps desktopmcp.Deps) {
 	mcpsamples.EnsureServerScript(cfg, deps)
-	desktopmcp.EnsureServerWheel(cfg)
+	desktopmcp.EnsureServerWheel(cfg, desktopDeps)
 }

@@ -17,7 +17,7 @@ func TestMCPSampleHealHookWired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), "prepareMCPServers(cfg, sampleDeps)") {
+	if !strings.Contains(string(src), "prepareMCPServers(cfg, sampleDeps, mcpDesktopDeps)") {
 		t.Fatal("mcp.Deps.PrepareServer 未接线：内置示例脚本被存储清理删掉后无法自愈")
 	}
 }

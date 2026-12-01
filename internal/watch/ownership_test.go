@@ -10,7 +10,7 @@ import (
 )
 
 func TestWorkspaceSlotsByOwner(t *testing.T) {
-	w := &Watcher{}
+	w := NewWatcher(Deps{})
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 
@@ -55,7 +55,7 @@ func TestWorkspaceSlotsByOwner(t *testing.T) {
 }
 
 func TestResourceWatchesByOwner(t *testing.T) {
-	w := NewResourceWatcher()
+	w := NewResourceWatcher(Deps{})
 	dir := t.TempDir()
 
 	// 两个窗口监听同一资源：各自持有一条（owner 前缀区分）

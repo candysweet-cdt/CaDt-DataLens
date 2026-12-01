@@ -21,9 +21,12 @@ import (
 	"time"
 )
 
-// Emit 是宿主注入的事件出口（应用级广播）。未注入时静默——安装仍会完成，
-// 只是前端收不到进度（测试/无窗口场景）。
-var Emit func(event string, data any)
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Emit 未注入时静默——安装仍会完成，只是前端收不到进度（测试/无窗口场景）。
+type Deps struct {
+	Emit func(event string, data any)
+	Logf func(level, format string, args ...any)
+}
 
 // 安装预算与事件名。
 const (
@@ -79,7 +82,12 @@ type DoctorResult struct {
 }
 
 // Service 是桌面控制（windows-mcp）的绑定承载类型。
-type Service struct{}
+type Service struct {
+	deps Deps
+}
+
+// NewService 构造绑定承载类型。
+func NewService(deps Deps) *Service { return &Service{deps: deps} }
 
 // MCPDesktopPlan 只读快照：不释放 wheel、不起进程。
 func (s *Service) MCPDesktopPlan() Plan {
@@ -136,14 +144,14 @@ func (s *Service) MCPDesktopInstallStart() InstallStartResult {
 			desktopInstall.running = false
 			desktopInstall.mu.Unlock()
 		}()
-		emitEvent(installEventPayload{
+		s.emitEvent(installEventPayload{
 			Phase: "running", Stage: StageWheel, Detail: "准备安装", Percent: 1,
 		})
 		steps, err := Install(ctx, func(p Progress) {
 			desktopInstall.mu.Lock()
 			desktopInstall.progress = p
 			desktopInstall.mu.Unlock()
-			emitEvent(installEventPayload{
+			s.emitEvent(installEventPayload{
 				Phase: "running", Stage: p.Stage, Detail: p.Detail, Percent: p.Percent, Line: p.Line,
 			})
 		})
@@ -152,7 +160,7 @@ func (s *Service) MCPDesktopInstallStart() InstallStartResult {
 			desktopInstall.failed = true
 			desktopInstall.errText = err.Error()
 			desktopInstall.mu.Unlock()
-			emitEvent(installEventPayload{
+			s.emitEvent(installEventPayload{
 				Phase: "error", Stage: StageDone, Percent: 100,
 				Error: err.Error(), Steps: steps,
 			})
@@ -162,7 +170,7 @@ func (s *Service) MCPDesktopInstallStart() InstallStartResult {
 		desktopInstall.done = true
 		desktopInstall.progress = Progress{Stage: StageDone, Detail: "安装完成", Percent: 100}
 		desktopInstall.mu.Unlock()
-		emitEvent(installEventPayload{
+		s.emitEvent(installEventPayload{
 			Phase: "done", Stage: StageDone, Detail: "安装完成", Percent: 100, Steps: steps,
 		})
 	}()
@@ -213,9 +221,9 @@ func resolveUvCandidates(home string) []string {
 }
 
 // emitEvent 经宿主注入的出口广播；未注入时静默。
-func emitEvent(payload installEventPayload) {
-	if Emit == nil {
+func (s *Service) emitEvent(payload installEventPayload) {
+	if s.deps.Emit == nil {
 		return
 	}
-	Emit(installEventName, payload)
+	s.deps.Emit(installEventName, payload)
 }

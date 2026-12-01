@@ -15,9 +15,9 @@ func TestSkipWorktreeEvent(t *testing.T) {
 		{".cadt\\worktree", true},
 		{".cadt\\worktree\\x\\src\\a.js", true},
 		{".cadt/worktree/x/node_modules/p.json", true},
-		{".CADT\\WORKTREE\\x\\A.TXT", true},     // 大小写不敏感
-		{".cadt/worktree-x/a.js", false},        // 不误伤同名前缀目录
-		{".cadtworktree\\x", false},             // 不误伤无分隔前缀
+		{".CADT\\WORKTREE\\x\\A.TXT", true}, // 大小写不敏感
+		{".cadt/worktree-x/a.js", false},    // 不误伤同名前缀目录
+		{".cadtworktree\\x", false},         // 不误伤无分隔前缀
 		{".cadt\\logs\\2026\\11\\INDEX.md", false},
 		{".cadt\\patches\\p.patch", false},
 		{".cadt\\gen\\img.png", false},

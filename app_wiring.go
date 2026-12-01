@@ -20,14 +20,11 @@ import (
 	"datalens/internal/activity"
 	"datalens/internal/browser"
 	"datalens/internal/dbclient"
-	"datalens/internal/desktopmcp"
 	"datalens/internal/gitinfo"
 	"datalens/internal/notify"
 	"datalens/internal/orchestration"
 	"datalens/internal/screenshot"
-	"datalens/internal/terminal"
 	"datalens/internal/tray"
-	"datalens/internal/watch"
 )
 
 type wiringProbe struct {
@@ -42,8 +39,6 @@ var initProbes = []wiringProbe{
 	{"browser.Logf", func() bool { return browser.Logf != nil }},
 	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
 	{"dbclient.Logf", func() bool { return dbclient.Logf != nil }},
-	{"desktopmcp.Emit", func() bool { return desktopmcp.Emit != nil }},
-	{"desktopmcp.Logf", func() bool { return desktopmcp.Logf != nil }},
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},
 	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
@@ -66,9 +61,5 @@ var optionalProbes = []wiringProbe{
 
 // startupProbes 是 wireEventHooks 阶段必须接上的事件出口。
 var startupProbes = []wiringProbe{
-	{"browser.Emit", func() bool { return browser.Emit != nil }},
 	{"notify.OnToastActivation", func() bool { return notify.OnToastActivation != nil }},
-	{"terminal.Emit", func() bool { return terminal.Emit != nil }},
-	{"watch.Emit", func() bool { return watch.Emit != nil }},
-	{"watch.Logf", func() bool { return watch.Logf != nil }},
 }

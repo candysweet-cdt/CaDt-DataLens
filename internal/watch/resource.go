@@ -14,6 +14,7 @@ import (
 
 // ResourceWatcher 按 kind+key 维护多个目录监听。
 type ResourceWatcher struct {
+	deps    Deps
 	mu      sync.Mutex
 	watches map[string]*resourceWatch
 	// OnEvent 是可选的进程内钩子（如 ai-session 变更时给派生索引标脏）。
@@ -40,11 +41,9 @@ func resourceID(owner, kind, key string) string {
 	return kind + "|" + owner + "|" + key
 }
 
-// Resources 是进程级的资源监听器；根壳在 startup 注入的事件通道上广播。
-var Resources = NewResourceWatcher()
-
-func NewResourceWatcher() *ResourceWatcher {
-	return &ResourceWatcher{watches: map[string]*resourceWatch{}}
+// NewResourceWatcher 构造资源监听器（根壳持有一个实例；2026-12-01 起不再是包级单例）。
+func NewResourceWatcher(deps Deps) *ResourceWatcher {
+	return &ResourceWatcher{deps: deps, watches: map[string]*resourceWatch{}}
 }
 
 // Watch 开始监听 dir（递归），替换同 owner+kind+key 的旧监听；owner 空 = 旧格式
@@ -69,7 +68,7 @@ func (w *ResourceWatcher) Watch(owner, kind, key, dir string) error {
 	done := make(chan struct{})
 	w.watches[id] = &resourceWatch{owner: owner, kind: kind, key: key, stop: stop, done: done}
 	w.mu.Unlock()
-	logf("info", "资源监听：%s %s -> %s（owner=%s）", kind, key, dir, owner)
+	w.deps.logf("info", "资源监听：%s %s -> %s（owner=%s）", kind, key, dir, owner)
 	go func() {
 		defer close(done)
 		err := watchDirectory(dir, stop, func(events []watchEvent, overflow bool) {
@@ -80,7 +79,7 @@ func (w *ResourceWatcher) Watch(owner, kind, key, dir string) error {
 			if w.OnEvent != nil {
 				w.OnEvent(kind, key, paths, overflow)
 			}
-			emit("resource-changed", map[string]interface{}{
+			w.deps.emit("resource-changed", map[string]interface{}{
 				"kind":     kind,
 				"key":      key,
 				"paths":    paths,
@@ -88,7 +87,7 @@ func (w *ResourceWatcher) Watch(owner, kind, key, dir string) error {
 			})
 		})
 		if err != nil {
-			logf("warn", "资源监听已停止（%s %s）：%v", kind, key, err)
+			w.deps.logf("warn", "资源监听已停止（%s %s）：%v", kind, key, err)
 		}
 	}()
 	return nil

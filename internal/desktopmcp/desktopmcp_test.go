@@ -134,7 +134,7 @@ func TestEnsureServerWheelUsesConfiguredPath(t *testing.T) {
 		Embedded = prevFS
 	}()
 
-	EnsureServerWheel(cfg)
+	EnsureServerWheel(cfg, Deps{})
 
 	got, err := os.ReadFile(oldWheel)
 	if err != nil {

@@ -30,7 +30,7 @@ import (
 // 2026-12-01 从包级 init 移到这里：标脏现在打到 App 持有的索引实例上，
 // init 里拿不到 a.sessionIndex。
 func (a *App) wireResourceWatch() {
-	watch.Resources.OnEvent = func(kind, key string, paths []string, overflow bool) {
+	a.resources.OnEvent = func(kind, key string, paths []string, overflow bool) {
 		if kind != "ai-session" {
 			return
 		}
@@ -116,12 +116,12 @@ func (a *App) MemoWatch(ctx context.Context, scope, workspace string) error {
 	if err != nil {
 		return err
 	}
-	return watch.Resources.Watch(watchOwnerName(ctx), "memo", scope, root)
+	return a.resources.Watch(watchOwnerName(ctx), "memo", scope, root)
 }
 
 // MemoUnwatch 停止调用方窗口的便签目录监听。
 func (a *App) MemoUnwatch(ctx context.Context, scope, workspace string) error {
-	watch.Resources.Unwatch(watchOwnerName(ctx), "memo", scope)
+	a.resources.Unwatch(watchOwnerName(ctx), "memo", scope)
 	return nil
 }
 
@@ -134,12 +134,12 @@ func (a *App) AISessionWatch(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return watch.Resources.Watch(watchOwnerName(ctx), "ai-session", id, dir)
+	return a.resources.Watch(watchOwnerName(ctx), "ai-session", id, dir)
 }
 
 // AISessionUnwatch 停止调用方窗口的会话目录监听。
 func (a *App) AISessionUnwatch(ctx context.Context, id string) error {
-	watch.Resources.Unwatch(watchOwnerName(ctx), "ai-session", id)
+	a.resources.Unwatch(watchOwnerName(ctx), "ai-session", id)
 	return nil
 }
 
@@ -244,7 +244,7 @@ func (a *App) releaseWindowOwnedState(owner string) {
 	if n := releaseWipeguardSlots(a.Watcher, owner); n > 0 {
 		writeAppLog("info", "窗口关闭摘除 wipe-guard 多根监听：%s ×%d", owner, n)
 	}
-	if n := watch.Resources.UnwatchByOwner(owner); n > 0 {
+	if n := a.resources.UnwatchByOwner(owner); n > 0 {
 		writeAppLog("info", "窗口关闭摘除资源监听：%s ×%d", owner, n)
 	}
 	memo.ReleaseLeaseByOwner(owner)

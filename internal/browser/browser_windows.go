@@ -548,7 +548,7 @@ func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map
 		browserMu.Unlock()
 		return nil, fmt.Errorf("浏览器标签页 %s 已存在", id)
 	}
-	inst := &browserInstance{id: id, profileKey: profileKey, url: url, emit: emit}
+	inst := &browserInstance{id: id, profileKey: profileKey, url: url, emit: h.emit}
 	browserInstances[id] = inst
 	browserMu.Unlock()
 

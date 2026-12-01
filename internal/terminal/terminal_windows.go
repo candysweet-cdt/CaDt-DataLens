@@ -395,7 +395,7 @@ func (t *Terminal) TermCreate(cols, rows int, shell string, cwd string) (map[str
 	terminals.order = append(terminals.order, id)
 	terminals.mu.Unlock()
 
-	session, err := startTermSession(id, resolvedShell, cols, rows, cwd, emit)
+	session, err := startTermSession(id, resolvedShell, cols, rows, cwd, t.emit)
 	if err != nil {
 		terminals.mu.Lock()
 		delete(terminals.sessions, id)

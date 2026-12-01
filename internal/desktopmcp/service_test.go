@@ -63,8 +63,7 @@ func TestDesktopInstallStatusInitial(t *testing.T) {
 
 // TestEmitWithoutHost 守「未注入事件出口时不 panic」——测试/无窗口场景会走到。
 func TestEmitWithoutHost(t *testing.T) {
-	old := Emit
-	Emit = nil
-	defer func() { Emit = old }()
-	emitEvent(installEventPayload{Phase: "running"})
+	// 2026-12-01 起 Emit 随 Deps 注入；不注入即本用例的形态（无窗口/测试）。
+	svc := NewService(Deps{})
+	svc.emitEvent(installEventPayload{Phase: "running"})
 }

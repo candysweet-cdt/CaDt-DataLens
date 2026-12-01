@@ -18,9 +18,14 @@ type watchSlot struct {
 // 后开窗口不得顶掉先开窗口的槽位（否则先开窗口的自动刷新失效、wipe-guard L2
 // 对它的工作区静默失明——2026-11-21 审查第 1 项）。
 type Watcher struct {
+	deps  Deps
 	mu    sync.Mutex
 	slots map[string]*watchSlot
 }
+
+func (w *Watcher) logf(level, format string, args ...any) { w.deps.logf(level, format, args...) }
+
+func (w *Watcher) emit(event string, data any) { w.deps.emit(event, data) }
 
 func (w *Watcher) slotLocked(owner string) *watchSlot {
 	if w.slots == nil {
@@ -55,22 +60,25 @@ func stopSlotLocked(slot *watchSlot) {
 	}
 }
 
-// 宿主注入（main 的 startup 接线）。
-var (
-	// Emit 前端事件推送（main 在 startup 注入 Wails EventsEmit）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Emit 前端事件推送（根壳注入应用级广播）。
 	Emit func(event string, data any)
-	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
+	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)
-)
+}
 
-func emit(event string, data any) {
-	if Emit != nil {
-		Emit(event, data)
+func (d Deps) emit(event string, data any) {
+	if d.Emit != nil {
+		d.Emit(event, data)
 	}
 }
 
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
 	}
 }
+
+// NewWatcher 构造工作区监听器。
+func NewWatcher(deps Deps) *Watcher { return &Watcher{deps: deps} }

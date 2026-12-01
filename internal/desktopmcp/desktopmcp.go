@@ -40,8 +40,7 @@ const (
 // Embedded 随 exe 分发的 docs/mcp-desktop 资源（根壳 desktop_mcp.go 注入）。
 var Embedded fs.FS
 
-// Logf 诊断日志出口（mcp.Logf 注入；未注入时静默）。
-var Logf func(level, format string, args ...any)
+// 日志出口随 Deps 注入（根壳构造 desktopmcp.Deps）；未注入时静默。
 
 // ToolInfo 一个上游工具的名字与风险标注。
 // Risk 只用于设置页给用户提示，不参与授权判定——真正能不能用仍由
@@ -268,7 +267,7 @@ func Install(ctx context.Context, report func(Progress)) ([]string, error) {
 // 的默认路径。spawn 时执行的是 cfg.Args（internal/mcp/mcp_client.go 的 exec.Command），
 // 而 PrepareServer 契约只读 cfg、不改配置；所以版本升级后 mcp.json 仍指旧目录时，
 // 只补「当前版本路径」是无用的——server 照旧按旧路径启动并失败。
-func EnsureServerWheel(cfg mcp.MCPServerConfig) {
+func EnsureServerWheel(cfg mcp.MCPServerConfig, deps Deps) {
 	path := ourWheelPath(cfg)
 	if path == "" {
 		return
@@ -277,10 +276,10 @@ func EnsureServerWheel(cfg mcp.MCPServerConfig) {
 		return
 	}
 	if err := writeEmbeddedWheel(path); err != nil {
-		logf("warn", "内置桌面组件补回失败（%s）：%v", path, err)
+		deps.logf("warn", "内置桌面组件补回失败（%s）：%v", path, err)
 		return
 	}
-	logf("info", "内置桌面组件已补回：%s", path)
+	deps.logf("info", "内置桌面组件已补回：%s", path)
 }
 
 // ourWheelPath 从 args 里取 --from 指向的 wheel 路径，且必须落在我们自己的释放根下。
@@ -335,8 +334,8 @@ func writeEmbeddedWheel(path string) error {
 	return atomfile.WriteFileAtomicMode(path, raw, 0o644)
 }
 
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
 	}
 }

@@ -1,15 +1,23 @@
 // Package terminal 内置终端会话（Windows 下基于 ConPTY）。
 package terminal
 
-// Terminal 终端后端。会话状态在 Windows 实现内维护；事件经 Emit 钩子注入。
-type Terminal struct{}
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Emit 前端事件推送（根壳注入按窗口路由的 term-* 事件出口）。
+	Emit func(event string, data any)
+}
 
-// Emit 前端事件推送（main 在 startup 注入 Wails EventsEmit）。
-var Emit func(event string, data any)
+// Terminal 终端后端。会话状态在 Windows 实现内维护；事件经 Deps.Emit 注入。
+type Terminal struct {
+	deps Deps
+}
 
-func emit(event string, data any) {
-	if Emit != nil {
-		Emit(event, data)
+// NewTerminal 构造终端后端。
+func NewTerminal(deps Deps) *Terminal { return &Terminal{deps: deps} }
+
+func (t *Terminal) emit(event string, data any) {
+	if t.deps.Emit != nil {
+		t.deps.Emit(event, data)
 	}
 }
 
