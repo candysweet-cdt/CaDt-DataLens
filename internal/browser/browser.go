@@ -10,11 +10,17 @@ import (
 )
 
 // Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
-// 本批只迁 Emit（单点：BrowserOpen 把它赋给每个实例）；Logf / FindParent /
-// ParentForCall 的读点散在 WebView2 平台自由函数与 COM 回调里，单独一批迁。
 type Deps struct {
 	// Emit 前端事件推送（根壳注入按窗口路由的 browser-* 事件出口）。
 	Emit func(event string, data any)
+	// Logf 诊断日志（根壳注入 writeAppLog）。
+	Logf func(level, format string, args ...any)
+	// ParentForCall 返回绑定调用方窗口的原生句柄（根壳用 callerWindow+NativeWindow）。
+	// 浏览器控件归属发起它的窗口——不再按 Z 序猜「当前主窗口」。
+	ParentForCall func(ctx context.Context) uintptr
+	// FindParent 兜底宿主父窗口（根 platform_windows.go 的 findWailsWindow）：
+	// 拿不到调用方窗口时使用（测试 / 非绑定路径）。
+	FindParent func() uintptr
 }
 
 // Host 内嵌浏览器引擎。Windows 下持有 WebView2 宿主线程；其余平台为 stub。
@@ -25,23 +31,13 @@ type Host struct {
 // NewHost 构造浏览器宿主。
 func NewHost(deps Deps) *Host { return &Host{deps: deps} }
 
-// 宿主注入（main 包的根壳在 init/startup 接线）。
-var (
-	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
-	Logf func(level, format string, args ...any)
-	// FindParent 返回 WebView2 控件的兜底宿主父窗口（根 platform_windows.go 的
-	// findWailsWindow）。v3 一进程多窗口后只在拿不到调用方窗口时兜底（测试/非绑定路径）。
-	FindParent func() uintptr
-	// ParentForCall 返回绑定调用方窗口的原生句柄（main 用 callerWindow+NativeWindow）。
-	// 浏览器控件归属发起它的窗口——不再按 Z 序猜「当前主窗口」。
-	ParentForCall func(ctx context.Context) uintptr
-)
-
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
 	}
 }
+
+func (h *Host) logf(level, format string, args ...any) { h.deps.logf(level, format, args...) }
 
 func (h *Host) emit(event string, data any) {
 	if h.deps.Emit != nil {

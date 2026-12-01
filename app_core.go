@@ -221,6 +221,13 @@ type App struct {
 type FileData = fileio.FileData
 
 func NewApp() *App {
+	// 内嵌浏览器：事件 / 日志 / 窗口解析全部随 Deps 注入（不再是 init 钩子）。
+	browserDeps := browser.Deps{
+		Emit:          func(event string, data any) { routeOwnedEvent("browser", event, data) },
+		Logf:          writeAppLog,
+		ParentForCall: parentForCall,
+		FindParent:    findWailsWindow,
+	}
 	// 内置 MCP 示例的依赖：字面量里就要用（Samples 与 mcp.Deps.PrepareServer 共用一份）。
 	sampleDeps := mcpsamples.Deps{Logf: writeAppLog, Version: appVersion}
 	watchDeps := watch.Deps{
@@ -240,7 +247,7 @@ func NewApp() *App {
 		Emit:         func(event string, data any) { routeOwnedEvent("reading", event, data) },
 		Logf:         writeAppLog,
 		DebugEnabled: applog.DevMode,
-	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent("run", event, data) }}), Host: browser.NewHost(browser.Deps{Emit: func(event string, data any) { routeOwnedEvent("browser", event, data) }}), Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent("cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent("term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent("run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent("cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent("term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher

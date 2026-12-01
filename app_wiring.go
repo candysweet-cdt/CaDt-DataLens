@@ -17,7 +17,6 @@ package main
 //     测试显式调一次再断言。
 
 import (
-	"datalens/internal/browser"
 	"datalens/internal/dbclient"
 	"datalens/internal/gitinfo"
 	"datalens/internal/notify"
@@ -30,9 +29,6 @@ type wiringProbe struct {
 
 // initProbes 是 init 阶段必须接上的宿主注入。
 var initProbes = []wiringProbe{
-	{"browser.FindParent", func() bool { return browser.FindParent != nil }},
-	{"browser.Logf", func() bool { return browser.Logf != nil }},
-	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
 	{"dbclient.Logf", func() bool { return dbclient.Logf != nil }},
 	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
 	{"notify.Logf", func() bool { return notify.Logf != nil }},

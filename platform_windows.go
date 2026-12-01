@@ -28,7 +28,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"datalens/internal/applog"
-	"datalens/internal/browser"
 	"datalens/internal/notify"
 	"datalens/internal/tray"
 )
@@ -65,11 +64,7 @@ func init() {
 	notify.IconID = appIconID
 	// 托盘日志随 tray.Options.Logf 注入（window_close.go 的 showTray）。
 	// 浏览器控件归属发起调用的窗口（原 browser_app_windows.go）。
-	// FindParent 是兜底（测试 / 拿不到调用方窗口时）；绑定路径用 ParentForCall——
-	// v3 一进程多窗口，不再按 Z 序找「第一个 WailsWebviewWindow」导致后台窗口的
-	// 浏览器渲染到前台。
-	browser.FindParent = findWailsWindow
-	browser.ParentForCall = parentForCall
+	// 浏览器的窗口解析（FindParent / ParentForCall）已随 browser.Deps 在 NewApp 注入。
 	// 截图目标归属发起调用的窗口（原 screenshot_app_windows.go，与浏览器同批，
 	// 2026-11-21 审查第 3 项）。
 }

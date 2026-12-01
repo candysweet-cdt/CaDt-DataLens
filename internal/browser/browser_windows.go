@@ -103,7 +103,7 @@ func browserHostWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		for {
 			select {
 			case task := <-browserHostTasks:
-				runBrowserTask(task)
+				task()
 			default:
 				return 0
 			}
@@ -113,18 +113,10 @@ func browserHostWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	return r
 }
 
-func runBrowserTask(task func()) {
-	defer func() {
-		if r := recover(); r != nil {
-			logf("ERROR", "浏览器宿主任务崩溃：%v", r)
-		}
-	}()
-	task()
-}
-
 func browserHostFail(format string, args ...interface{}) {
+	// 错误存进 browserHostErr，由 browserHostRun 回传给调用方记录；
+	// 这里不再记日志（引擎没有日志出口）。
 	browserHostErr = fmt.Errorf(format, args...)
-	logf("ERROR", "browser-host 初始化失败：%v", browserHostErr)
 	close(browserHostReady)
 }
 
@@ -171,7 +163,7 @@ func browserHostLoop() {
 		for {
 			select {
 			case task := <-browserHostTasks:
-				runBrowserTask(task)
+				task()
 			default:
 				goto pump
 			}
@@ -236,6 +228,7 @@ func browserHostRun(task func()) error {
 // ---- 实例管理 ----
 
 type browserInstance struct {
+	deps       Deps
 	id         string
 	profileKey string
 	chromium   *edge.Chromium
@@ -260,6 +253,10 @@ type browserInstance struct {
 	zoom       float64
 	dead       atomic.Bool // 内核错误后隔离：该实例不再接受操作，只等关闭
 	emit       func(event string, data interface{})
+}
+
+func (i *browserInstance) logf(level, format string, args ...any) {
+	i.deps.logf(level, format, args...)
 }
 
 var (
@@ -339,25 +336,27 @@ func (h *Host) BrowserEnsureZ(id string) error {
 	return jobErr
 }
 
-// browserParentHWND 返回 WebView2 控件的兜底宿主父窗口（生产 = Wails 主窗口；测试可替换）。
-var browserParentHWND = func() uintptr {
-	if FindParent != nil {
-		return FindParent()
-	}
-	return 0
-}
+// browserParentHWND 是测试替换点：非 nil 时优先返回它；生产路径保持 nil，
+// 兜底解析走 Deps.FindParent（2026-12-01 起不再读包级钩子）。
+var browserParentHWND func() uintptr
 
 // browserParentFor 解析浏览器控件的宿主父窗口：优先绑定调用方窗口（v3 一进程
 // 多窗口，控件归属发起它的窗口——此前按 Z 序找「第一个 WailsWebviewWindow」，
 // 永远挂上当前最前台的窗口，后台窗口的浏览器就渲染到前台去了）；拿不到
 // （测试 / 非绑定路径）回退 FindParent。
-func browserParentFor(ctx context.Context) uintptr {
-	if ParentForCall != nil {
-		if h := ParentForCall(ctx); h != 0 {
-			return h
+func (h *Host) parentFor(ctx context.Context) uintptr {
+	if h.deps.ParentForCall != nil {
+		if hwnd := h.deps.ParentForCall(ctx); hwnd != 0 {
+			return hwnd
 		}
 	}
-	return browserParentHWND()
+	if browserParentHWND != nil {
+		return browserParentHWND()
+	}
+	if h.deps.FindParent != nil {
+		return h.deps.FindParent()
+	}
+	return 0
 }
 
 func browserGet(id string) *browserInstance {
@@ -397,7 +396,7 @@ func ActiveProfileDirs() map[string]bool {
 // 只在宿主线程（含 COM 回调上下文）调用。
 func browserKillInstance(inst *browserInstance, source string, err error) {
 	first := !inst.dead.Swap(true)
-	logf("ERROR", "browser-%s 内核错误（%s，实例已隔离，请关闭标签页后重开）：%v\n%s",
+	inst.logf("ERROR", "browser-%s 内核错误（%s，实例已隔离，请关闭标签页后重开）：%v\n%s",
 		inst.id, source, err, debug.Stack())
 	if first && inst.emit != nil {
 		inst.emit("browser-error", map[string]interface{}{"id": inst.id})
@@ -464,7 +463,7 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 		browserCallbackGuard(inst, "NavigationCompleted", func() {
 			inst.loading = false
 			if ok, status := wvNavCompletedStatus(args); !ok {
-				logf("WARN", "browser-%s：页面加载失败（WebErrorStatus=%d，url=%s）", inst.id, status, inst.url)
+				inst.logf("WARN", "browser-%s：页面加载失败（WebErrorStatus=%d，url=%s）", inst.id, status, inst.url)
 			}
 			browserRefreshState(inst)
 			// 导航会重置页面缩放，固定视口必须重放一次，否则新页面回到 100% 后被可视框裁掉
@@ -485,7 +484,7 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	if !c.Embed(hwnd) {
 		return fmt.Errorf("创建浏览器控件失败")
 	}
-	logf("INFO", "browser-%s：实例已创建（profile=%s）", inst.id, inst.profileKey)
+	inst.logf("INFO", "browser-%s：实例已创建（profile=%s）", inst.id, inst.profileKey)
 	// Embed 会新建一个 Chrome_WidgetWin_0 子窗口；找出来记住，后面调 z 序用
 	for h := range browserWebviewChildren(hwnd) {
 		if !before[h] {
@@ -494,7 +493,7 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 		}
 	}
 	if inst.hwndCtl == 0 {
-		logf("WARN", "browser-%s：未找到 WebView2 控件窗口，页面可能被主界面遮挡", inst.id)
+		inst.logf("WARN", "browser-%s：未找到 WebView2 控件窗口，页面可能被主界面遮挡", inst.id)
 	}
 	ctrl := c.GetController()
 	wv, err := ctrl.GetCoreWebView2()
@@ -548,11 +547,11 @@ func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map
 		browserMu.Unlock()
 		return nil, fmt.Errorf("浏览器标签页 %s 已存在", id)
 	}
-	inst := &browserInstance{id: id, profileKey: profileKey, url: url, emit: h.emit}
+	inst := &browserInstance{deps: h.deps, id: id, profileKey: profileKey, url: url, emit: h.emit}
 	browserInstances[id] = inst
 	browserMu.Unlock()
 
-	hwnd := browserParentFor(ctx)
+	hwnd := h.parentFor(ctx)
 	if hwnd == 0 {
 		browserMu.Lock()
 		delete(browserInstances, id)
@@ -605,7 +604,7 @@ func (h *Host) BrowserNavigate(id string, url string) error {
 		if taskErr = wvNavigate(inst.webview, url); taskErr != nil {
 			return
 		}
-		logf("INFO", "browser-%s：导航 %s", id, url)
+		inst.logf("INFO", "browser-%s：导航 %s", id, url)
 		// 让前端立刻拿到 loading=true（「停止加载」可用），完成回调会再发一次 loading=false
 		browserNotifyLoading(inst)
 		// 任务内泵等导航完成（回调依赖宿主线程泵）；超时不视为错误，状态事件照发
@@ -892,7 +891,7 @@ func browserApplyViewportZoom(inst *browserInstance, physicalWidth int, physical
 		return
 	}
 	if err := inst.controller.PutZoomFactor(scale); err != nil {
-		logf("WARN", "browser-%s：设置页面缩放 %.4f 失败：%v", inst.id, scale, err)
+		inst.logf("WARN", "browser-%s：设置页面缩放 %.4f 失败：%v", inst.id, scale, err)
 		return
 	}
 	inst.zoom = scale
@@ -975,7 +974,7 @@ func browserDestroyOnHost(inst *browserInstance) {
 	}
 	if inst.controller != nil {
 		if err := wvControllerClose(inst.controller); err != nil {
-			logf("WARN", "浏览器控制器关闭失败：%v", err)
+			inst.logf("WARN", "浏览器控制器关闭失败：%v", err)
 		}
 		inst.controller = nil
 		inst.webview = nil
@@ -992,7 +991,7 @@ func (h *Host) BrowserClose(id string) error {
 		browserMu.Lock()
 		delete(browserInstances, inst.id)
 		browserMu.Unlock()
-		logf("INFO", "browser-%s：已关闭", inst.id)
+		inst.logf("INFO", "browser-%s：已关闭", inst.id)
 	})
 	return jobErr
 }
@@ -1020,6 +1019,6 @@ func (h *Host) BrowserCloseByOwner(hwnd uintptr) int {
 			closed++
 		}
 	}
-	logf("INFO", "窗口关闭回收浏览器标签页：owner=%#x closed=%d", hwnd, closed)
+	h.logf("INFO", "窗口关闭回收浏览器标签页：owner=%#x closed=%d", hwnd, closed)
 	return closed
 }

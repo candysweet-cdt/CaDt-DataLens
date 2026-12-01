@@ -139,10 +139,6 @@ func init() {
 	// ---- AI 定时任务（internal/aischedule）----
 	// 事件推送在 startup 拿到 ctx 后接线（见 app_core.go）。
 
-	// ---- 内嵌浏览器（internal/browser）----
-	// 只注入日志；窗口解析钩子在平台 glue browser_app_windows.go 里接。
-	browser.Logf = writeAppLog
-
 	// ---- AI 群聊存储（internal/aigroups）----
 	// 根目录 <appdata>/ai-groups/，方案 docs/finished-plans/ai-group-chat.md §6.5。
 	// 群聊不进会话搜索索引（§16.8）、无派生索引钩子——共享对话 JSONL 是唯一真源；
