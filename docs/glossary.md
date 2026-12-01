@@ -71,7 +71,7 @@
 | **Service** | **Go 侧专指「Wails 绑定承载类型」**：`internal/<域>` 里只放「确实要暴露给前端」的方法的类型 | ⚠️ 与前端「服务」同词不同义（那边是状态所有者）<br>❌ 把域内其它导出方法也塞进来（会静默变成前端可调绑定） | `internal/memo/service.go` 的 `type Service struct{}`；纪律注释见该文件头 |
 | **服务化嵌入** | 根 `App` 用**未导出类型别名**匿名嵌入 `*XxxService`，靠方法提升把域方法变成绑定，前端 FQN 仍是 `main.App.<Method>` | ✅ 「服务化」（Go 语境） | `app_core.go:90`（`memoService = memo.Service` 等别名块）、`:158` 起（匿名嵌入字段） |
 | **绑定 / 绑定面** | Wails v3 的绑定就是 `*App` 的方法集；「绑定面」= 这些方法的集合，逐行基线锁定，多一个少一个都红 | ✅ 「绑定方法」 | `testdata/app_bindings_baseline.txt`（方法名逐行，当前 466 行 = 3 行表头 + 463 个方法）；守卫 `app_bindings_guard_test.go` 的 `TestAppBindingBaseline` |
-| **探针**（probe）<br>~~已退场~~ | **2026-12-01 起不再是本仓库的机制**：`app_wiring.go` 与它四张表（`initProbes` / `startupProbes` / `compositionProbes` / `optionalProbes`）、`app_wiring_test.go`、`App.wireEventHooks()` 已整套删除。文档里提到「探针」= 历史名词 | ❌ 不要再用它描述现状；说「钩子基线为 0」或「依赖只走 `New(Deps)`」 | 退场说明 `AGENTS.md:99`；现行三道防线各自守卫 `arch_policy_test.go:258`（`TestGoArchPolicy`）、`:306`（`TestGoHookBudget`）、`:397`（`TestRootGlobalBudget`）、`app_lifecycle_test.go:13`（`TestAppServiceTableContract`） |
+| **探针**（probe）<br>~~已退场~~ | **2026-12-01 起不再是本仓库的机制**：`app_wiring.go` 与它四张表（`initProbes` / `startupProbes` / `compositionProbes` / `optionalProbes`）、`app_wiring_test.go`、`App.wireEventHooks()` 已整套删除。文档里提到「探针」= 历史名词 | ❌ 不要再用它描述现状；说「钩子基线为 0」或「依赖只走 `New(Deps)`」 | 退场说明 `AGENTS.md:99`；现行守卫 `arch_policy_test.go:258`（`TestGoArchPolicy`）、`:306`（`TestGoHookBudget`）、`:397`（`TestRootGlobalBudget`）、`app_lifecycle_test.go:13`（`TestAppServiceTableContract`） |
 | **分层 L0–L3** | Go 侧的四个允许方向：L0 叶子（纯函数）→ L1 引擎（`internal/<域>`）→ L2 绑定（`Service`）→ L3 组合根（根 `main`） | ✅ 「L1 引擎」「L3 组合根」 | `AGENTS.md:95`「分层与注入范式」；守卫 `TestGoArchPolicy` / `TestGoHookBudget` / `TestRootGlobalBudget` / `TestAppServiceTableContract`（`arch_policy_test.go:258` / `:306` / `:397`、`app_lifecycle_test.go:13`） |
 
 ## 4. 待确认（已知不一致，尚未裁决）
@@ -82,6 +82,7 @@
 | `frontend/src/core/service.ts` 指向的 `shell/services.ts` | 该文件第 26 行注释说「具体有哪些服务由 `shell/services.ts` 的 `Services` 类型声明」，但 `frontend/src/shell/services.ts` **不存在**；同文件导出的 `pickService`（`:34`）与 `ServiceRegistry`（`:28`）全仓无引用 | 可能是「计划中未建」的文件，也可能是试点后遗留的死代码。没有 commit 说明可查，不猜 |
 | 「标签」是否收敛 | AI 动作文案固定用「标签」（`close_tab` / 「关闭标签」，`frontend/src/ai/core/app-action-catalog.ts:49`），文档与 UI 长文案用「标签页」 | 动作名属于对外契约（模型已按此训练出习惯），改名有成本；本表暂按「两处合法」处理，是否统一需维护者定 |
 | `Feature` 的两处注释 | `core/service.ts:32`（「仅供 Feature / 组合根使用」）与 `settings/settings-wordcount.ts:5`（「分节即 Feature 边界」） | 都是从 dsh/Cordis 借来的词，但两处所指不同（前者≈消费方，后者≈模块边界），且仓库没有这一层。改写方向需确认（本表已把它列为禁用词） |
+| `AGENTS.md:97` 仍要求「删 `app_wiring.go` 对应探针」 | 该文件与整套探针机制已于 2026-12-01 删除（`AGENTS.md:99` 自己写明了退场），但同一节的迁移配方（`:97`）还留着这条动作 | 属同文件内前后文不一致：可能是退场时只改了一处。是否改写 `AGENTS.md:97` 需维护者定（本表不擅自改规范文件） |
 | doc 是否需要显式类型 | 全仓没有 `Doc` 类型；`doc` 一律是 `any` / `Record<string, any>`，字段靠 `createDoc` / `createVirtualTabDoc` 两个工厂的返回形状约定（`DocxBlock` 是 Word 渲染的无关类型） | 是否引入 `DocLike`（像 `bridge-app-page-view.ts:23` 的 `AppPageViewDocLike` 那样按模块窄化）属于设计选择，不在术语裁决范围内 |
 
 ## 5. 误用对照（写文档 / 提 issue 时照这列改）
