@@ -17,7 +17,10 @@ export function normalizeGitDiffBlock(diff: any) {
 }
 
 export function createAIChangesUI(ctx: any) {
-    const changesSummaryFold = ctx.changesSummaryFold;
+    // 文件改动汇总卡的「再显示 N 个文件」展开记忆（key = message 标识）。
+    // **本模块是唯一所有者**（S0-1 从宿主闭包迁入）：全部读写都在下面的卡片渲染里，
+    // 宿主原先只是把这个 Map 传进来，没有第二读者。
+    const changesSummaryFold = new Map();
     const el = ctx.el;
     const panel = ctx.panel;
     const currentSession = ctx.currentSession;

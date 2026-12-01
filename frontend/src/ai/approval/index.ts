@@ -17,3 +17,7 @@ export type {
 
 export {planRemember} from './remember-plan.ts';
 export type {RememberInput} from './remember-plan.ts';
+
+// S0-6：审批生命周期钩子的回填点（宿主在面板创建时装 runLifecycle，未注入即 no-op）。
+export {setPermissionLifecycleHook, notifyPermissionLifecycle} from './permission-lifecycle.ts';
+export type {PermissionLifecycleHook} from './permission-lifecycle.ts';

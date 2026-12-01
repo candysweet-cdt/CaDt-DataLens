@@ -424,7 +424,9 @@ export function createAISubagents(ctx: any) {
     const syncBgCardState = ctx.syncBgCardState;
     const reconcileBgJobs = ctx.reconcileBgJobs;
     const toolArgsErrorText = ctx.toolArgsErrorText;
-    const agentRegistry = ctx.agentRegistry;
+    // toolCallId -> 子代理元数据（本运行期，含已结束）。**本模块是唯一所有者**（S0-1 从宿主闭包迁入）：
+    // 写入在本文件的派单路径，读取在归属迁移 / 视图快照，宿主原先只把 Map 传进来。
+    const agentRegistry = new Map();
     const bgJobIndex = ctx.bgJobIndex;
     const bgJobLive = ctx.bgJobLive;
     const bgJobCursors = ctx.bgJobCursors;

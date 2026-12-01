@@ -54,6 +54,20 @@ const PACKAGES = [
     {name: 'model-catalog', files: ['ai/core/model-catalog.ts']},
     {name: 'gen-model', files: ['ai/gen/ai-gen-model.ts']},
     {name: 'permissions', files: ['ai/security/ai-permissions.ts']},
+    // S0-2：状态随实现迁出后的小模块。都不 import 宿主、不摸 DOM，
+    // 登记进来是为了把边界钉死（下一个改动不能顺手让它们爬回 ai-panel）。
+    {name: 'think-scroll', files: ['ai/chat/ai-think-scroll.ts']},
+    {name: 'lifecycle-started', files: ['ai/session/ai-lifecycle-started.ts']},
+    // S0-3：面板级序号 / 世代令牌。无宿主依赖，id 形态由 ai/core/ai-seq 的测试钉住。
+    {name: 'ai-seq', files: ['ai/core/ai-seq.ts']},
+    // S0-4：时间闸门与归档溢出提示（状态随实现迁出，提示动作仍由宿主注入）。
+    {name: 'ai-throttle', files: ['ai/core/ai-throttle.ts']},
+    {name: 'archive-notice', files: ['ai/session/ai-archive-notice.ts']},
+    // S0-5：面板运行时缓存（滚动槽宽/平滑期、组装产出指标与留痕冷却）。
+    {name: 'scroll-runtime', files: ['ai/chat/ai-scroll-runtime.ts']},
+    {name: 'build-metrics', files: ['ai/chat/ai-build-metrics.ts']},
+    // S0-6：计划模式的工具策略（名单 + 前缀规则同一入口）。
+    {name: 'plan-mode-guard', files: ['ai/tools/ai-plan-mode-guard.ts']},
     // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
     // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
     // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。

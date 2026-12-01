@@ -384,3 +384,12 @@ test('等待 / 协作 / 会话类工具卡头给人话，不摆原始参数 JSON
         assert.match(src, new RegExp("case '" + name + "':"), name + ' 需要自己的 primary 分支');
     }
 });
+
+// S0-1：工具卡折叠偏好归本模块自持（原来由宿主闭包声明、经 ctx 传入）。
+test('工具卡折叠态本模块自持：不读 ctx.toolFoldState', () => {
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
+    assert.equal(/ctx\.toolFoldState/.test(src), false,
+        '折叠态已迁进本模块，不能再从 ctx 注入');
+    assert.match(src, /const toolFoldState = new Map\(\);/,
+        '折叠态必须是实例内的 Map（跨重渲保留手动展开/收起）');
+});

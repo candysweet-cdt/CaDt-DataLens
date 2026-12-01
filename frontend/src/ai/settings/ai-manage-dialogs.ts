@@ -1,6 +1,6 @@
 // ai-manage-dialogs.js：提示词 / 记忆 / 技能三个管理对话框与 createAppSkill。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
-// config 为重赋值 let（经 getConfig() 读）；memoryFallbackNotified 经访问器写；
+// config 为重赋值 let（经 getConfig() 读）；
 // 对话框基建（openAIDialog/closeAIDialog/dialogNode/dialogButton）也归本模块（方案 M4 搬入）；浮动窗折叠状态经 ctx 访问器读写。
 import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiImageStats, aiTextOf} from '../core/ai-constants.ts';
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
@@ -37,7 +37,6 @@ export function createAIManageDialogs(ctx: any) {
     const aiPathDir = ctx.aiPathDir;
     const MEMORY_NAME_RULE = ctx.MEMORY_NAME_RULE;
     const getConfig = ctx.getConfig;
-    const setMemoryFallbackNotified = ctx.setMemoryFallbackNotified;
     const getAttachments = ctx.getAttachments;
     // 实测 usage 锚点由面板的 buildApiMessages 侧信道提供（拿不到就退回纯估算）
     const getBuildAnchor = ctx.getBuildAnchor;
@@ -347,7 +346,6 @@ export function createAIManageDialogs(ctx: any) {
 
         const modeButton = dialogButton(getConfig().memoryMode === 'app' ? '切换到工作区模式' : '切换到应用数据模式', 'dlg-btn', () => {
             getConfig().memoryMode = getConfig().memoryMode === 'app' ? 'workspace' : 'app';
-            setMemoryFallbackNotified(false);
             saveAIConfig();
             closeAIDialog();
             showMemoryDialog({top});

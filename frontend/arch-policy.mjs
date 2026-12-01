@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 137,
+        mutable: 113,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -119,7 +119,32 @@ export const SERVICE_TARGETS = [
             + '② 正计时停止抑制表 → tools/bundles/timer-bundle.ts 的 createCountupStopSuppressor()'
             + '（裸 Set 连主人一起交出，工具侧与事件侧共享同一实例，140 → 139）；'
             + '③ 多实例回合租约的重试状态 → session/ai-session-lease.ts'
-            + '（leaseWarned / leaseReleaseStates 无第二读者，随实现整体迁出，139 → 137）。',
+            + '（leaseWarned / leaseReleaseStates 无第二读者，随实现整体迁出，139 → 137）。'
+            + '④ S0-1：四个「宿主只做一次传参、读写全在被传模块内」的容器随消费方自持——'
+            + 'changesSummaryFold → ai/chat/ai-changes-ui.ts，todoStates → ai/chat/ai-todos.ts'
+            + '（宿主唯一的外部写点收成 resetDoneTimer），toolFoldState → ai/tools/ai-tool-cards.ts，'
+            + 'agentRegistry → ai/agent/ai-subagents.ts（137 → 133）。'
+            + '⑤ S0-2：单读者容器随唯一读者整体迁出——thinkScrollFollow（WeakMap）连'
+            + 'aiThinkScrollState 搬进 ai/chat/ai-think-scroll.ts（fidelity 已登记）；'
+            + 'lifecycleStartedSessions（Set）的「has + add」收成 markLifecycleStarted，'
+            + '落 ai/session/ai-lifecycle-started.ts（133 → 131）。'
+            + '⑥ S0-3：6 个「单调序号 / 世代令牌」收进 ai/core/ai-seq.ts'
+            + '（titleJobSeq / compactSeq / classifierSeq / aiShellRunSeq / noteSeq / ctxPopSeq），'
+            + '宿主只留调用；id 字符串形态由 ai-seq 测试钉住（131 → 125）。'
+            + '⑦ S0-4：三个节流时间戳随提示/闸门走——archiveOverflowAt 连 notifyArchiveOverflow'
+            + '整函数搬进 ai/session/ai-archive-notice.ts（fidelity 已登记）；'
+            + 'autoCompactWarnedAt / bgReconcileAt 的读者是 17 / 7 依赖的宿主大函数，'
+            + '只把闸门搬进 ai/core/ai-throttle.ts，宿主留一行调用（125 → 122）。'
+            + '⑧ S0-5：面板运行时缓存两组——lastScrollbarGutter / smoothScrollUntil → '
+            + 'ai/chat/ai-scroll-runtime.ts（窄接口，不污染零状态的 ai-scroll-follow）；'
+            + 'lastBuildSavedTokens / ShrinkPressure / ShrinkRatio + slimShrinkNoteAt → '
+            + 'ai/chat/ai-build-metrics.ts（同一件事的四个面，留痕冷却收成 shouldMarkShrinkNote），'
+            + 'contextEstimate 的四个 setter 直接指向模块（122 → 116）。'
+            + '⑨ S0-6：permissionLifecycleHook → ai/approval/permission-lifecycle.ts'
+            + '（注入槽与调用口退回审批域，ai-panel 只 import）；PLAN_MODE_DENIED_TOOLS → '
+            + 'ai/tools/ai-plan-mode-guard.ts，把散在 executeToolInner 里的 mcp__ / plugin__ 前缀'
+            + '规则与名单收成一个判定；memoryFallbackNotified 是只写不读的死态（代码注释亦自认'
+            + '「面板内已无消费者」），连两处 setter 与消费端一并删除（116 → 113）。',
     },
     {
         file: 'main.ts',

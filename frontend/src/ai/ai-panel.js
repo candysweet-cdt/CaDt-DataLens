@@ -6,12 +6,9 @@
 //   定位顺序：先读地图找目标行段 → read_file 精准读；executeToolInner 的工具分支 case 名即工具名。
 //   域逻辑（会话/工具/安全/群聊等）优先在 ai/<域>/ 找对应模块，本文件主要是 createAIPanel 闭包内的编排。
 // 模块级生命周期钩子回填点：所有审批最终汇入 registerPendingApproval（在 createAIPanel 闭包内），
-// 面板创建时把 runLifecycle 装进本变量，PermissionRequest 事件在审批卡出现前阻塞执行。
-// 未注入（mock / 旧宿主）时为 no-op，零影响。
-let permissionLifecycleHook = () => Promise.resolve();
-export function setPermissionLifecycleHook(fn) {
-    permissionLifecycleHook = typeof fn === 'function' ? fn : () => Promise.resolve();
-}
+// 面板创建时把 runLifecycle 装进它，PermissionRequest 事件在审批卡出现前阻塞执行。
+// 注入槽与调用口都在 ai/approval（permission-lifecycle.ts），未注入即 no-op。
+import {setPermissionLifecycleHook, notifyPermissionLifecycle} from './approval/index.ts';
 import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
@@ -30,6 +27,12 @@ import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 import {mergeAIConfig} from './core/ai-config-merge.ts';
+import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
+import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
+import {createArchiveNotice} from './session/ai-archive-notice.ts';
+import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
+import {gutterIfChanged, noteSmoothScroll, smoothScrollActive} from './chat/ai-scroll-runtime.ts';
+import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
@@ -51,7 +54,6 @@ import {
     persistBudgetText,
     SHRINK_KEEP_TOOL_RESULTS,
     SHRINK_NOTE_COOLDOWN_MS,
-    shouldInsertShrinkNote,
     slimBreakdownParts,
 } from './chat/ai-context-slim.ts';
 import {createAIContextEstimate} from './chat/ai-context-estimate.ts';
@@ -381,6 +383,8 @@ import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
 import {createAIMessageRender} from './chat/ai-message-render.ts';
 import {createAIImagePreview} from './chat/ai-image-preview.ts';
 import {createAIStreamTicker} from './chat/ai-stream-ticker.ts';
+import {aiThinkScrollState} from './chat/ai-think-scroll.ts';
+import {markLifecycleStarted} from './session/ai-lifecycle-started.ts';
 import {createAIFileRefEnhance} from './tools/ai-file-ref-enhance.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
@@ -504,9 +508,7 @@ export function createAIPanel(options) {
     // AI 会话开始预指令（main.js 注入 shell/lifecycle-hooks.js 控制器）：空会话首轮流起轮前
     // await 执行工作区的 ai-session-start 条目；宿主未注入时跳过（mock / 旧宿主安全）
     const lifecycleAIStart = typeof opts.lifecycleAIStart === 'function' ? opts.lifecycleAIStart : null;
-    // 已触发过 session-start 的会话 id（窗口生命周期内每会话一次；内存态不持久化——
-    // 重启后历史会话因 messages 非空本来就不会再触发）
-    const lifecycleStartedSessions = new Set();
+    // 已触发过 session-start 的会话 id：登记随实现迁到 ai/session/ai-lifecycle-started.ts。
     // 9 事件通用钩子（main.js 透传 shell/lifecycle-hooks.js 控制器）：
     //   blocking=true 的事件 await 跑完才继续；false 的 fire-and-forget（不阻塞工具/停止流程）。
     // 任何失败都不阻断宿主流程——控制器内部已兜错，这里双保险；ws 用会话归属而非当前窗口，
@@ -707,7 +709,7 @@ export function createAIPanel(options) {
     if (el.gitBtn) el.gitBtn.innerHTML = iconSvg('git', 14);
 
     // 头部 HUD 状态（声明在闭包顶部：renderSessionList 等早期调用点经 updateHeadHud 触达，避免 TDZ）
-    const agentRegistry = new Map();  // toolCallId -> 子代理元数据（本运行期，含已结束）
+    // 子代理注册表（agentRegistry）已随 createAISubagents 迁走，见 ai/agent/ai-subagents.ts。
     const bgJobIndex = new Map();     // jobId -> {session, message, command, cwd, startedAt}（运行期）
     const bgUpdateListeners = new Set();
     let chipsPopKind = '';
@@ -973,8 +975,7 @@ export function createAIPanel(options) {
     // 正文 0 字符、finish_reason=length，标题永远停在首条消息截断。标题本身仍由提示词限长。
     const AI_TITLE_MAX_TOKENS = 4096;
     const titleAttempts = new Map(); // sessionId -> 已发起的标题请求次数
-    let titleJobSeq = 0;
-    let compactSeq = 0;
+    // 标题 / 压缩流的发号器已随 id 铸造挪到 ai/core/ai-seq.ts（本文件不再持有计数器）。
     let mode = floatWindow ? 'dock' : normalizeFloatMode(settings.aiFloatMode);
     let floatCollapsed = false;
     let floatSizeBeforeCollapse = null;
@@ -1031,9 +1032,7 @@ export function createAIPanel(options) {
     // 否则「处理中点过折叠条」会把状态带进完成态，压掉“完成后默认展开/收起”的判断。
     const processFoldTouched = new Set();
     const thinkFoldState = new Map();
-    // 思考链滚动跟随：默认贴底，流式时实时停在最新一行；用户手动上滑即暂停跟随，
-    // 滚回底部（或流式期间重新展开）时恢复。key 是 .ai-think-body 元素。
-    const thinkScrollFollow = new WeakMap();
+    // 思考链滚动跟随的每元素状态已随 aiThinkScrollState 迁走，见 ai/chat/ai-think-scroll.ts。
     // 消息懒加载：每会话记录当前渲染窗口起点；首屏至少覆盖约 1M tokens 上下文，上滑触顶再往前补。
     const renderWindows = new Map();
     const AI_RENDER_INITIAL_TOKENS = 1000000;
@@ -1045,10 +1044,6 @@ export function createAIPanel(options) {
     let pendingEdit = null;
     let attachSeq = 0;
     let appDirPromise = null;
-    // 记忆「回落」提示标记：批次 E2 起记忆不再回落到应用数据目录（无会话根时直接返回不可用），
-    // 面板内已无消费者；保留声明与 setMemoryFallbackNotified 注入（设置页切模式时会复位它），
-    // 避免破坏既有注入契约。
-    let memoryFallbackNotified = false;
     // 上下文占用估算依赖「真正会发给模型的系统提示词」：面板重开 / 切换会话 / 注入开关变化后
     // 需要异步重建，否则会沿用默认或旧值，显示偏小或带着旧工作区上下文。
     // 缓存本体在 state/ai-prompt-cache-service.ts（第 0 刀服务化）：原先两个 Map 与清理口径
@@ -1062,16 +1057,13 @@ export function createAIPanel(options) {
     let fontSaveTimer = 0;
     let lastApplied = {font: 0, thinking: null, usage: null, widgets: null};
     let slashState = {open: false, index: 0, items: []};
-    let noteSeq = 0;
+    // 提示条序号见 ai/core/ai-seq.ts 的 nextNoteSeq。
     const pendingApprovals = new Map();
     // 编排计划审批的富编辑器（toolCallId -> record）：卡片主体由 orchestration 域提供，
     // ai/ 只负责把 pendingApprovals 通道与 composer 接管区借给它，不反向 import 编排域。
     const orchestrationApprovals = new Map();
-    // 工具卡折叠偏好（toolCallId -> collapsed）：手动展开/收起后跨重渲保留，
-    // 否则一轮内每次新输出触发 renderMessages 全量重建都会把手动展开的卡片折叠回去。
-    const toolFoldState = new Map();
-    // 文件改动汇总卡的「再显示 N 个文件」展开记忆（key = message 标识）
-    const changesSummaryFold = new Map();
+    // 工具卡折叠偏好与文件改动汇总卡的展开记忆已随各自渲染模块迁走
+    // （ai/tool-cards 的 toolFoldState、ai-changes-ui 的 changesSummaryFold）。
     const pendingAsks = new Map();
     const pendingEnvCreations = new Map();
     const askDrafts = new Map();
@@ -1085,7 +1077,7 @@ export function createAIPanel(options) {
     });
     const LOOP_GUARD_TIMEOUT_SEC = 30;
     const LOOP_GUARD_RECHECK_MS = 2 * 60 * 1000;
-    const todoStates = new Map();
+    // Todolist 收起态（todoStates）已随 createAITodos 迁走，见 ai/chat/ai-todos.ts。
     // 后台命令作业的实时输出状态：jobId -> {session, message, lines, text, timer}
     // cmd-out 广播驱动追加；面板不可见时只更新 message.bgLog，切回后由重渲恢复。
     const bgJobLive = new Map();
@@ -1096,9 +1088,9 @@ export function createAIPanel(options) {
     let dismissedPlanApproval = '';
     // 消息排队 / 插话状态已迁入 ai-message-queue.js（队列模块持有，panel 经 queueMod 的
     // hasInterject / clearInterject / items 等 API 访问，见阶段 A 的所有权迁移）。
-    let archiveOverflowAt = 0;
+    // 归档溢出提示的时刻与「自动压缩连触发」的提醒窗口都已随实现在
+    // ai/session/ai-archive-notice.ts 与 ai/core/ai-throttle.ts，本文件不再持有这两个 let。
     let autoCompactCount = new Map();
-    let autoCompactWarnedAt = 0;
     // 上下文溢出恢复计数（sessionId → {count, at}）：60s 窗口内最多自动恢复 2 次，
     // 防止「压缩后仍然超窗」时反复压缩-重试把请求预算烧光。
     let overflowRecoveryCount = new Map();
@@ -2776,21 +2768,17 @@ export function createAIPanel(options) {
         if (Array.isArray(session._archivedMids)) {
             session._archivedMids = session.archived.map((message) => aiTextOf(message && message._mid));
         }
-        if (overflow) notifyArchiveOverflow(overflow);
+        if (overflow) archiveNotice.notifyArchiveOverflow(overflow);
         return overflow;
     }
 
-    function notifyArchiveOverflow(dropped) {
-        const now = Date.now();
-        if (now - archiveOverflowAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return; // 30 秒内不重复打扰
-        archiveOverflowAt = now;
-        try {
-            const detail = '最旧的 ' + dropped + ' 条已被丢弃；建议先「导出 Markdown」留存历史';
-            if (typeof flash === 'function') flash('已归档消息超过 ' + AI_ARCHIVE_LIMIT + ' 条上限，' + detail, true);
-            // A 级：历史消息被丢弃是不可逆的，必须醒目提示（已有 30s 局部节流）。
-            notifyFailure('已归档消息超过上限被丢弃', detail, {key: 'archive-overflow', kind: 'error'});
-        } catch (e) {}
-    }
+    // 归档溢出提示（含 30 秒节流）在 ai/session/ai-archive-notice.ts：时间戳随实现走。
+    const archiveNotice = createArchiveNotice({
+        flash,
+        notifyFailure,
+        cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
+        archiveLimit: AI_ARCHIVE_LIMIT,
+    });
 
     // 仅 legacy 回退路径使用：旧 localStorage 整包容量有限，需要淘汰。
     // 优先已归档里最久没动的，其次最久没动的非归档会话。
@@ -3445,7 +3433,7 @@ export function createAIPanel(options) {
         titleAttempts.set(session.id, (titleAttempts.get(session.id) || 0) + 1);
         // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
         // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
-        const id = 'ai-title-' + (++titleJobSeq);
+        const id = nextTitleJobId();
         const job = {id, sessionId: session.id, buffer: '', titleBase: session.title};
         titleJobs.set(session.id, job);
         // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，
@@ -3556,7 +3544,6 @@ export function createAIPanel(options) {
 
     // Todolist UI（阶段 3 拆出：ai-todos.js）
     const todosMod = createAITodos({
-        todoStates,
         el,
         currentSession,
         positionOverlays,
@@ -3566,7 +3553,6 @@ export function createAIPanel(options) {
 
     // 变更记录 UI（阶段 3 拆出：ai-changes-ui.js）
     const changesMod = createAIChangesUI({
-        changesSummaryFold,
         el,
         panel,
         currentSession,
@@ -3754,7 +3740,6 @@ export function createAIPanel(options) {
         setSessions: (value) => { sessions = value; },
         getSkillsCache: () => skillsCacheSlot(skillsCacheKeyOf()),
         getPermissionAudit: () => permissionAudit,
-        setMemoryFallbackNotified: (value) => { memoryFallbackNotified = value; },
         // 惰性转发：三别名构造于本模块之后（对话框 / 定时任务互引）
         showMemoryDialog: (...args) => showMemoryDialog(...args),
         // 操作留痕：个性化改动只记字段名，不记正文（activity 为空时各子域自行降级）
@@ -4989,15 +4974,6 @@ export function createAIPanel(options) {
     // 这样流式输出时新内容始终在视野里，不用手动往下翻。
     const AI_THINK_BOTTOM_SLACK = 24;
 
-    function aiThinkScrollState(body) {
-        let st = thinkScrollFollow.get(body);
-        if (!st) {
-            st = {pinned: true, expectedTop: 0, bound: false};
-            thinkScrollFollow.set(body, st);
-        }
-        return st;
-    }
-
     function aiThinkAtBottom(body) {
         return body.scrollHeight - body.scrollTop - body.clientHeight <= AI_THINK_BOTTOM_SLACK;
     }
@@ -5668,18 +5644,12 @@ export function createAIPanel(options) {
     // 堆叠区 z-index 高于消息区，若铺底整块铺满就会把滚动条下半截一起盖住——看不见也拖不动。
     // 滚动条有两种形态：经典（占布局宽度，实测 >0）与 Edge Fluent 式浮层（不占宽度，实测 0），
     // 两种都得让位，所以取实测值与浮层宽度（12px）的较大者——多让出的几像素只是同色 --bg，看不出来。
-    // 值没变就不写，避免流式帧里反复触发样式重算。声明放在所有调用点之前（含顶部 syncMessagesUnderflow）
-    let lastScrollbarGutter = -1;
-    // 平滑滚动宽限期（时间戳）：动画中间帧距底很远，不能被误判成「贴底态被布局挤离底部」。
-    // 只有 scrollToBottom(true) 开启，瞬时贴底清零。
-    let smoothScrollUntil = 0;
-
+    // 值没变就不写、平滑滚动宽限期两块运行时缓存在 ai/chat/ai-scroll-runtime.ts。
     function syncScrollbarGutter() {
         if (!el.messages) return;
         const measured = Math.round(el.messages.offsetWidth - el.messages.clientWidth);
         const sbw = Math.max(12, measured);
-        if (sbw === lastScrollbarGutter) return;
-        lastScrollbarGutter = sbw;
+        if (!gutterIfChanged(sbw)) return;
         panel.style.setProperty('--ai-sbw', sbw + 'px');
     }
 
@@ -5688,7 +5658,7 @@ export function createAIPanel(options) {
         const top = Math.max(0, el.messages.scrollHeight - el.messages.clientHeight);
         // 平滑滚动的宽限期：动画中间的帧距底还很远，不能被当成「贴底态被布局挤离底部」
         // 再补一次瞬时跳底（那动画就没了）
-        smoothScrollUntil = smooth ? performance.now() + 800 : 0;
+        noteSmoothScroll(smooth ? performance.now() + 800 : 0);
         if (smooth && el.messages.scrollTo) el.messages.scrollTo({top, behavior: 'smooth'});
         else el.messages.scrollTop = top;
         stickBottom = true;
@@ -5787,15 +5757,8 @@ export function createAIPanel(options) {
 
     // ---------- 上下文估算 ----------
 
-    // 最近一次 buildApiMessages 的实时瘦身省略量（token 估算，分类记账，统计浮层展示用）。
-    // 每次组装重置——浮层打开时自己会组装一遍，读到的就是当前会话的新鲜值。
-    let lastBuildSavedTokens = null;
-    // 最近一次组装是否触发了应急收缩（≥窗口 90% 的放宽修剪）：发送点读它决定要不要
-    // 落「应急瘦身已介入」的会话留痕（只改发出内容、磁盘原样，不留痕用户无从知晓）。
-    let lastBuildShrinkPressure = false;
-    let lastBuildShrinkRatio = 0; // 触发时的估算占用（整数百分比，注记展示用）
-    // 会话 → 上次落留痕的时间（WeakMap 随会话回收；震荡去重用 shouldInsertShrinkNote）
-    const slimShrinkNoteAt = new WeakMap();
+    // 最近一次组装的省量 / 应急收缩标记 / 占用百分比与「留痕冷却」都在
+    // ai/chat/ai-build-metrics.ts（S0-5：它们描述的是同一件事——这次组装发生了什么）。
     // 最近一次 buildApiMessages 产出的「实测 usage 锚点」：最后一条带 usage 的 assistant
     // 在发送数组里的下标 + 它的用量。上下文占用 = 实测值 + 其后的增量估算（六份参照
     // harness 同口径），纯字符估算独自用会系统性偏低。
@@ -5806,9 +5769,9 @@ export function createAIPanel(options) {
         getSettings: () => settings,
         contextWindowOf,
         setAnchor: (v) => { lastBuildAnchor = v; },
-        setSavedTokens: (v) => { lastBuildSavedTokens = v; },
-        setShrinkPressure: (v) => { lastBuildShrinkPressure = v; },
-        setShrinkRatio: (v) => { lastBuildShrinkRatio = v; },
+        setSavedTokens: setBuildSavedTokens,
+        setShrinkPressure: setBuildShrinkPressure,
+        setShrinkRatio: setBuildShrinkRatio,
     });
 
     // 组装发给模型的 apiMessages：执行体拆到 chat/ai-context-estimate.js（phase4 P2），
@@ -5982,7 +5945,7 @@ export function createAIPanel(options) {
 
     const statsPopEl = (...args) => usageMod.statsPopEl(...args);
 
-    let ctxPopSeq = 0;
+    // ctx 弹层的渲染世代在 ai/core/ai-seq.ts（nextCtxPopGeneration / isCurrentCtxPopGeneration）。
     // 同步绘制 ctx 弹层正文（纯计算，无异步）。抽出来让「打开瞬间画当前会话缓存版」
     // 与「异步精修后画精确版」共用同一段，避免两处逻辑漂移。
     function paintCtxPop(session, systemText) {
@@ -6033,7 +5996,7 @@ export function createAIPanel(options) {
         if (el.ctxTokTools) el.ctxTokTools.textContent = '~' + aiFormatCompactTokens(toolsShown);
         if (el.ctxTokMessages) el.ctxTokMessages.textContent = '~' + aiFormatCompactTokens(messagesShown);
         if (el.ctxTokSaved) {
-            const parts = slimBreakdownParts(lastBuildSavedTokens);
+            const parts = slimBreakdownParts(lastBuildSavedTokens());
             el.ctxTokSaved.textContent = '~' + aiFormatCompactTokens(parts.reduce((sum, part) => sum + part.tokens, 0));
             if (el.ctxSavedTip) {
                 // 明细收进 ⓘ tooltip（第一行分类数字，第二行语义说明）：
@@ -6053,7 +6016,7 @@ export function createAIPanel(options) {
     // 再一闪刷成当前会话」的根因。随后异步精修系统提示词，再画一帧精确值；两帧之间用
     // seq + 会话 id 双重校验，防止异步返回时弹层已关 / 已切到别的会话导致串台。
     async function renderCtxPopover(refreshSystem) {
-        const seq = ++ctxPopSeq;
+        const seq = nextCtxPopGeneration();
         const session = currentSession();
         if (!session || !el.ctxPop || el.ctxPop.classList.contains('hidden')) return;
         const sessionId = session.id;
@@ -6063,7 +6026,7 @@ export function createAIPanel(options) {
         try {
             const bundle = await assembleSystemContext(session, getAttachments());
             promptSvc.remember(sessionId, bundle);
-            if (seq !== ctxPopSeq || !hasHost(sessionId) || el.ctxPop.classList.contains('hidden')) return;
+            if (!isCurrentCtxPopGeneration(seq) || !hasHost(sessionId) || el.ctxPop.classList.contains('hidden')) return;
             const viewing = currentSession();
             if (!viewing || viewing.id !== sessionId) return;
             // 第二帧：异步精修后的精确值
@@ -7277,7 +7240,7 @@ export function createAIPanel(options) {
         // PermissionRequest 统一挂点：所有审批（读 / 写 / 命令 / 动作 / worktree）都经此登记，
         // 在审批卡出现前阻塞执行匹配的工具钩子。之前散落在三个 request* 里的钩子已移除，
         // 避免覆盖遗漏（命令/读取审批直走这里）或重复触发。
-        await permissionLifecycleHook(
+        await notifyPermissionLifecycle(
             (approval && (approval.tool || approval.actionName || (approval.action ? 'worktree:' + approval.action : ''))) || '',
             session);
         toolMessage.approval = approval;
@@ -7502,12 +7465,11 @@ async function requestApproval(session, toolMessage, info) {
     // 事件一旦错过（修复前结束的作业、或事件早于登记到达），卡片会永久停在「后台运行中…」，
     // 而事件不会重放。打开弹层时按需向后端确认一次真实状态。
     // 注意：不写 bgJobCursors —— 那是 check_command 的增量游标，读走会吞掉模型端未读输出。
-    let bgReconcileAt = 0;
+    // 1 秒重入闸门在 ai/core/ai-throttle.ts（takeBgReconcileSlot）。
     async function reconcileBgJobs() {
         if (!backend.AICommandStatus) return;
         const now = Date.now();
-        if (now - bgReconcileAt < 1000) return;
-        bgReconcileAt = now;
+        if (!takeBgReconcileSlot(now)) return;
         const pending = [];
         let changed = false;
         for (const [jobId, entry] of bgJobIndex) {
@@ -7822,8 +7784,7 @@ async function requestApproval(session, toolMessage, info) {
     // 而不是像以前那样直接返回「分类器正忙」把决定权甩回人工。
     // 每个请求带发起会话：用户手动停止生成时，只撤销该会话的分类请求（排队中 / 在飞）。
     let classifierJob = null;
-    let classifierSeq = 0;
-    let aiShellRunSeq = 0; // run_command 的 runId 兜底序号（toolCallId 缺失时用）
+    // 分类器 / shell run 的发号器在 ai/core/ai-seq.ts（nextClassifierId / nextShellRunSeq）。
     const classifierQueue = [];
     const classifierCache = new Map();
     const classifierInflight = new Map(); // key -> job：同一命令重复请求合并成一次模型调用
@@ -7945,7 +7906,7 @@ async function requestApproval(session, toolMessage, info) {
         const inflight = classifierInflight.get(key);
         if (inflight) return new Promise((resolve) => { inflight.waiters.push(resolve); });
         const sessionId = (session && session.id) || '';
-        const id = (sessionId || 'session') + '#classifier-' + (++classifierSeq);
+        const id = nextClassifierId(sessionId);
         // 走 configForProfile：插件 provider 的虚拟账号同样要拿到每轮动态补丁
         // 判定用的展示基准 = 发起命令的那个会话的根（后台会话不会串到当前显示的会话）
         const classifyRoot = sessionScopeRoot(session) || '';
@@ -9635,23 +9596,8 @@ async function requestApproval(session, toolMessage, info) {
         return null;
     }
 
-    // 计划模式纵深防御：工具没下发只是第一层——同一轮里模型仍持有整轮开始时的 tools 列表，
-    // 「先 plan_mode(true) 再写」或幻觉调用都会走到 executeTool。工作区写 / 命令执行 / 有副作用
-    // 的界面或浏览器动作在这里直接拒绝（propose_patch 例外：计划模式已自动降级为 dry_run 预检；
-    // memory_* / preference_* 等会话态工具不受限）。
-const PLAN_MODE_DENIED_TOOLS = new Set([
-    'write_file', 'edit_file', 'delete_path', 'run_command', 'background_command',
-        'generate_image', 'generate_video', 'worktree_manage', 'terminal',
-        'browser_click', 'browser_type', 'browser_press_key', 'browser_evaluate',
-        // 任务清单属于执行阶段：计划未批准就建 todo 会让模型误以为已进入执行（实测
-        // submit_plan 成功后紧接着建了 8 项任务，还宣称「用户已批准计划」）。
-        'todo_write',
-        // 快捷便签的写动作是 app_control 的 per-action 拦截（见 executeTool 的 app_control 分支）：
-        // 工具本身只有一个 app_control，没法整只进这份清单。
-        // 认知索引维护是 .cadt/ 写效应：计划模式「零副作用」契约同样拦（§5.2，评审修正）。
-        'cognition_edit',
-    ]);
-
+    // 计划模式纵深防御：名单 + mcp__ / plugin__ 前缀规则统一在 ai/tools/ai-plan-mode-guard.ts，
+    // 这里只做「当前会话是否处于计划模式」的判断（避免名单与宿主判断两处漂移）。
     // 认知索引工具的公共前置（§5.2 可选启用默认关）：开关 + 后端绑定；工作区按调用现取。
     function cognitionToolGate() {
         if (!cognitionMod.isEnabled()) {
@@ -9752,7 +9698,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     async function executeToolInner(name, args, ctx) {
         const input = args && typeof args === 'object' ? args : {};
         if (ctx && ctx.session && ctx.session.planMode === true &&
-            (PLAN_MODE_DENIED_TOOLS.has(name) || name.startsWith('mcp__') || name.startsWith('plugin__'))) {
+            isPlanModeDeniedTool(name)) {
             // 文案只说「现在是计划模式、这一步不许做」：计划模式下往往一张计划都还没提交，
             // 写「计划还没批准」会让人以为在等一张并不存在的批准卡（实测误读率很高）。
             if (name === 'todo_write') {
@@ -10711,14 +10657,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 }
                 const session = ctx.session;
                 session.todos = list;
-                const state = todoStates.get(session.id);
-                if (state) {
-                    // 只重置「全部完成 3 秒折叠」的计时，保留用户手动收起的 collapsed 偏好，
-                    // 否则每次 todo_write 更新进度都会把面板重新展开（扰民）。
-                    clearTimeout(state.timer);
-                    state.timer = 0;
-                    state.doneCollapsed = false;
-                }
+                // 只重置「全部完成 3 秒折叠」的计时，保留用户手动收起的 collapsed 偏好
+                // （口径在模块内，见 ai-todos.ts 的 resetDoneTimer）。
+                todosMod.resetDoneTimer(session.id);
                 persistSessions();
                 if (isOpen() && currentSession() === session) renderTodos();
                 // 写入反馈带三分计数（dsh 同款）：模型每次写完都知道清单全貌，及时纠偏；
@@ -10846,7 +10787,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 ctx.toolMessage.status = 'running';
                 ctx.toolMessage.content = '执行中…';
                 // runId 注册到 Go 取消注册表：用户停止会话时按 id 杀进程树（AIStopShellRun）
-                ctx.toolMessage.runId = (ctx.session.id || 'session') + '#shell-' + (ctx.toolMessage.toolCallId || (++aiShellRunSeq));
+                ctx.toolMessage.runId = (ctx.session.id || 'session') + '#shell-' + (ctx.toolMessage.toolCallId || nextShellRunSeq());
                 refreshToolWrap(ctx.session, ctx.toolMessage);
                 let result;
                 try {
@@ -11686,8 +11627,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         // 命令完成（每条自带超时上限，默认 30s 上限 600s）；失败不阻塞起轮，结果进消息中心。
         // 窗口生命周期内每会话只触发一次；恢复的历史会话（messages 非空）不触发；
         // 子代理回合不走 startSessionTurn，不受影响。
-        if (lifecycleAIStart && session.messages.length === 0 && !lifecycleStartedSessions.has(session.id)) {
-            lifecycleStartedSessions.add(session.id);
+        if (lifecycleAIStart && session.messages.length === 0 && markLifecycleStarted(session.id)) {
             try {
                 // 阻塞期状态栏反馈：控制器只在确有启用的 session-start 条目要跑时才回调——
                 // 默认 30s / 多条叠加时用户极易以为卡住而重复发送（审查 P2-2）；
@@ -12089,19 +12029,18 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         }
         // 应急收缩首次介入时落一条会话留痕：它只改「发出去的内容」、磁盘历史原样，
         // 面板占用会突然掉一大截（如 85%→64%），不留痕用户无从知晓发生了什么。
-        // 触发/解除随估算在 90% 线两侧抖动，冷却由 shouldInsertShrinkNote 去重。
+        // 触发/解除随估算在 90% 线两侧抖动，冷却由 ai-build-metrics 的 shouldMarkShrinkNote 去重。
         // 注记插在 assistant 占位之前（渲染上出现在本轮回复之前），且不进本轮请求
         // （组装对 kind=slim-note 直接跳过）。
-        if (lastBuildShrinkPressure && session && !session._loadError) {
+        if (lastBuildShrinkPressure() && session && !session._loadError) {
             const now = Date.now();
-            if (shouldInsertShrinkNote(slimShrinkNoteAt.get(session) || 0, now, SHRINK_NOTE_COOLDOWN_MS)) {
-                slimShrinkNoteAt.set(session, now);
+            if (shouldMarkShrinkNote(session, now, SHRINK_NOTE_COOLDOWN_MS)) {
                 const noteMsg = {
                     role: 'user',
                     kind: 'slim-note',
                     systemNote: true,
                     content: '上下文应急瘦身已介入：本轮请求已把历史工具结果修剪/指针化（会话历史不受影响）',
-                    slimNote: {percent: lastBuildShrinkRatio, keptToolResults: SHRINK_KEEP_TOOL_RESULTS},
+                    slimNote: {percent: lastBuildShrinkRatio(), keptToolResults: SHRINK_KEEP_TOOL_RESULTS},
                     ts: now,
                     turnStartedAt: 0,
                 };
@@ -16302,7 +16241,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         aiPathDir,
         MEMORY_NAME_RULE,
         getConfig: () => config,
-        setMemoryFallbackNotified: (value) => { memoryFallbackNotified = value; },
         getAttachments: (...args) => getAttachments(...args),
         // 实测 usage 锚点（buildApiMessages 侧信道）：上下文估算与发送门禁同口径
         getBuildAnchor: () => lastBuildAnchor,
@@ -16501,7 +16439,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
             notify('当前版本不支持压缩。', true);
             return false;
         }
-        const id = session.id + '#compact-' + Date.now() + '-' + (++compactSeq);
+        const id = nextCompactId(session);
         // Codex 风格压缩焦点指令：/compact 保住补丁库方案 —— 摘要器按指令决定取舍
         const instruction = aiTextOf(options && options.instruction).slice(0, 500);
         // 记下触发快照：压缩会砍掉几十上百条消息，事后必须能回答「凭什么压的」。
@@ -16726,8 +16664,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const c = autoCompactCount.get(target.id) || 0;
         if (c >= 2) {
             const now = Date.now();
-            if (now - autoCompactWarnedAt > 60000) {
-                autoCompactWarnedAt = now;
+            if (takeCompactLoopWarnSlot(now)) {
                 try {
                     if (typeof flash === 'function') {
                         flash('上下文已连续自动压缩 ' + c + ' 次仍接近上限，建议开启新会话或减少附件', true);
@@ -17055,7 +16992,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         const note = document.createElement('div');
         note.className = 'ai-note' + (isError ? ' error' : '');
         note.textContent = text;
-        note.dataset.aiNote = String(++noteSeq);
+        note.dataset.aiNote = String(nextNoteSeq());
         // 流式状态条（看板娘条）钉在消息区最底：提示插到它之前，别让胶囊掉到看板娘下面
         const bar = el.messages.querySelector('.ai-streaming-bar');
         if (bar) el.messages.insertBefore(note, bar);
@@ -17718,7 +17655,7 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
                 );
                 stickBottom = next.stickBottom;
                 // 平滑滚动动画期间的中间帧、以及正在观望的减小都不算「被挤离底部」
-                if (next.refollow && !observing && performance.now() > smoothScrollUntil) scrollToBottom(false);
+                if (next.refollow && !observing && !smoothScrollActive(performance.now())) scrollToBottom(false);
                 scrollLastTop = el.messages.scrollTop;
                 updateScrollButton();
                 if (el.messages.scrollTop <= 24) loadEarlierMessages();
@@ -18771,7 +18708,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         toolArgsErrorText,
         newAssistantMessage,
         getSessions: () => sessions,
-        agentRegistry,
         logActivity,
         bgJobIndex,
         bgJobLive,
@@ -18909,7 +18845,6 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
         readOptionalText,
         computeLineDiff,
         thinkFoldState,
-        toolFoldState,
         subAgentTranscripts: subagentsMod.subAgentTranscripts,
         setDismissedPlanApproval: (value) => { dismissedPlanApproval = value; },
         // 助手气泡头的角色标签：跟随个性化命名（默认名即「甜澄」），文本产物仍写 'AI'

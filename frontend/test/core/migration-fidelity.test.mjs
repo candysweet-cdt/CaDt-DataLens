@@ -136,6 +136,20 @@ const MANIFEST = [
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function approveExternalWrite(toolName: string, ctx: any, command: string)',
     },
+    // S0-2：思考链滚动跟随状态随唯一读者整体迁出 → chat/ai-think-scroll.ts
+    {
+        name: 'aiThinkScrollState', rev: 'd3cf84d1', from: 'frontend/src/ai/ai-panel.js',
+        before: 'function aiThinkScrollState(body)',
+        afterFile: 'src/ai/chat/ai-think-scroll.ts',
+        after: 'function aiThinkScrollState(body: any): ThinkScrollState',
+    },
+    // S0-4：归档溢出提示随节流时间戳整体迁出 → session/ai-archive-notice.ts
+    {
+        name: 'notifyArchiveOverflow', rev: 'cf93d5f6', from: 'frontend/src/ai/ai-panel.js',
+        before: 'function notifyArchiveOverflow(dropped)',
+        afterFile: 'src/ai/session/ai-archive-notice.ts',
+        after: 'function notifyArchiveOverflow(dropped: number)',
+    },
 ];
 
 /** 按花括号配对截出函数体（从签名处开始）。 */
