@@ -35,7 +35,6 @@ import (
 	"datalens/internal/debugconsole"
 	"datalens/internal/envvars"
 	"datalens/internal/fileio"
-	"datalens/internal/gitinfo"
 	"datalens/internal/mcp"
 	"datalens/internal/memo"
 	"datalens/internal/orchestration"
@@ -45,7 +44,6 @@ import (
 	"datalens/internal/storage"
 	"datalens/internal/structuredir"
 	"datalens/internal/usagestats"
-	"datalens/internal/watch"
 )
 
 // ---- Wails 运行时兼容层（原 host_wails.go）----
@@ -171,15 +169,6 @@ func init() {
 	// internal/webtools 的 SSRF 防护（语义相反，见 internal/httpclient 包注释）。
 
 	// ---- AI 侧的配置与日志注入（绑定方法已随 Service 嵌入 App）----
-
-	// ---- Git 浅集成 ----
-	// 切换/检出分支、丢弃改动、清理这类 git 操作会成批删除工作树文件（切走的那个分支
-	// 独有的文件），对 watcher 而言与「大范围文件消失」无异——由发起方声明静默，
-	// 不做启发式猜测（2026-11-19 举一反三排查工作区防护误报）。
-	gitinfo.OnMutateWorktree = func() func() {
-		watch.BeginQuiet()
-		return watch.EndQuiet
-	}
 
 	// ---- 补丁库（internal/patch）----
 	// 绑定方法随 Service 嵌入 App（见 app_core.go 别名），这里只注入补丁库的

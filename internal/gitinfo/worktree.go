@@ -300,23 +300,23 @@ func splitZList(out string) map[string]bool {
 // → 打一个机器快照 commit 并返回新 HEAD。补丁基于同一个 HEAD，应用不会冲突。
 // 快照 commit 让 export 的 diff 语义保持「只含 AI 的草稿改动」——用户原有改动不会再被
 // 回灌一遍；隔离分支被 discard 删除，快照不留历史。
-func carryWorkingChanges(root, wtPath, baseSha string) (int, string, error) {
-	staged, _, err1 := gitRun(root, []string{"diff", "--cached", "--binary", baseSha}, 30000)
+func carryWorkingChanges(root, wtPath, baseSha string, mut func() func()) (int, string, error) {
+	staged, _, err1 := gitRunMut(mut, root, []string{"diff", "--cached", "--binary", baseSha}, 30000)
 	if err1 != nil {
 		return 0, "", err1
 	}
-	unstaged, _, err2 := gitRun(root, []string{"diff", "--binary"}, 30000)
+	unstaged, _, err2 := gitRunMut(mut, root, []string{"diff", "--binary"}, 30000)
 	if err2 != nil {
 		return 0, "", err2
 	}
-	untracked, _, err3 := gitRun(root, []string{"ls-files", "--others", "--exclude-standard", "-z"}, 30000)
+	untracked, _, err3 := gitRunMut(mut, root, []string{"ls-files", "--others", "--exclude-standard", "-z"}, 30000)
 	if err3 != nil {
 		return 0, "", err3
 	}
-	if err := applyCarryPatch(wtPath, staged, true); err != nil {
+	if err := applyCarryPatch(wtPath, staged, true, mut); err != nil {
 		return 0, "", fmt.Errorf("暂存改动带入失败: %w", err)
 	}
-	if err := applyCarryPatch(wtPath, unstaged, false); err != nil {
+	if err := applyCarryPatch(wtPath, unstaged, false, mut); err != nil {
 		return 0, "", fmt.Errorf("未暂存改动带入失败: %w", err)
 	}
 	for _, rel := range strings.Split(untracked, "\x00") {
@@ -338,7 +338,7 @@ func carryWorkingChanges(root, wtPath, baseSha string) (int, string, error) {
 		}
 	}
 	// 统计带入量：apply + 拷贝后的全部工作区改动
-	status, _, stErr := gitRun(wtPath, []string{"status", "--porcelain"}, 15000)
+	status, _, stErr := gitRunMut(mut, wtPath, []string{"status", "--porcelain"}, 15000)
 	if stErr != nil {
 		return 0, "", stErr
 	}
@@ -355,10 +355,10 @@ func carryWorkingChanges(root, wtPath, baseSha string) (int, string, error) {
 	for _, rel := range reparseRelPaths(wtPath) {
 		addArgs = append(addArgs, ":(exclude,literal)"+rel)
 	}
-	if _, code, err := gitRun(wtPath, addArgs, 60000); err != nil || code != 0 {
+	if _, code, err := gitRunMut(mut, wtPath, addArgs, 60000); err != nil || code != 0 {
 		return 0, "", fmt.Errorf("暂存带入改动失败")
 	}
-	out, code, err := gitRun(wtPath, []string{
+	out, code, err := gitRunMut(mut, wtPath, []string{
 		"-c", "user.name=cadt-carry", "-c", "user.email=cadt-carry@local",
 		"commit", "--no-verify", "-m", "cadt: carry main working changes",
 	}, 60000)
@@ -368,7 +368,7 @@ func carryWorkingChanges(root, wtPath, baseSha string) (int, string, error) {
 	if code != 0 {
 		return 0, "", fmt.Errorf("快照 commit 失败：%s", strings.TrimSpace(out))
 	}
-	newSha, shaCode, shaErr := gitRun(wtPath, []string{"rev-parse", "HEAD"}, 5000)
+	newSha, shaCode, shaErr := gitRunMut(mut, wtPath, []string{"rev-parse", "HEAD"}, 5000)
 	if shaErr != nil || shaCode != 0 {
 		return 0, "", fmt.Errorf("快照 commit 后取 HEAD 失败")
 	}
@@ -376,7 +376,7 @@ func carryWorkingChanges(root, wtPath, baseSha string) (int, string, error) {
 }
 
 // applyCarryPatch 把一段 binary patch 写临时文件后在工作区内应用（gitRun 不支持 stdin）。
-func applyCarryPatch(wtPath, patch string, index bool) error {
+func applyCarryPatch(wtPath, patch string, index bool, mut func() func()) error {
 	if strings.TrimSpace(patch) == "" {
 		return nil
 	}
@@ -398,7 +398,7 @@ func applyCarryPatch(wtPath, patch string, index bool) error {
 		args = append(args, "--index")
 	}
 	args = append(args, name)
-	_, code, err := gitRun(wtPath, args, 60000)
+	_, code, err := gitRunMut(mut, wtPath, args, 60000)
 	if err != nil {
 		return err
 	}
@@ -587,7 +587,7 @@ func parseWorktreePorcelain(raw, root string) []GitWorktreeInfo {
 // 候选 slug 依次试 base / base-2 / base-3（路径或分支任一已存在即换下一个），全部冲突报错。
 // carry=true 时把主根当前未提交改动带入（binary patch + 未跟踪拷贝，对齐 ZCode fork），
 // 并打机器快照 commit 推进 baseSha——export 的 diff 只含 AI 的草稿改动，不回灌用户原有改动。
-func WorktreeAdd(root, label, sessionKey string, carry bool) (*GitWorktreeAddResult, error) {
+func WorktreeAdd(root, label, sessionKey string, carry bool, mut func() func()) (*GitWorktreeAddResult, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return nil, fmt.Errorf("缺少目录")
@@ -613,16 +613,16 @@ func WorktreeAdd(root, label, sessionKey string, carry bool) (*GitWorktreeAddRes
 		if gitBranchRefExists(root, "refs/heads/"+branch) {
 			continue // 分支残留（worktree 已删但分支没删干净）
 		}
-		if _, code, err := gitRun(root, []string{"worktree", "add", "-b", branch, "--", path}, 120000); err != nil {
+		if _, code, err := gitRunMut(mut, root, []string{"worktree", "add", "-b", branch, "--", path}, 120000); err != nil {
 			return nil, err
 		} else if code != 0 {
 			return nil, fmt.Errorf("创建 worktree 失败（%s）", slug)
 		}
-		shaOut, shaCode, shaErr := gitRun(path, []string{"rev-parse", "HEAD"}, 5000)
+		shaOut, shaCode, shaErr := gitRunMut(mut, path, []string{"rev-parse", "HEAD"}, 5000)
 		if shaErr != nil || shaCode != 0 {
 			// 半成品要回滚，否则该 slug 的目录与分支永久占位，后续只能拿 -2/-3
-			_, _, _ = gitRun(root, []string{"worktree", "remove", "--force", "--", path}, 30000)
-			_, _, _ = gitRun(root, []string{"branch", "-D", branch}, 15000)
+			_, _, _ = gitRunMut(mut, root, []string{"worktree", "remove", "--force", "--", path}, 30000)
+			_, _, _ = gitRunMut(mut, root, []string{"branch", "-D", branch}, 15000)
 			return nil, fmt.Errorf("worktree 已创建但取基准 HEAD 失败（已回滚）：%s", path)
 		}
 		// 依赖目录 junction 共享（白名单内存在才建；失败不致命，记进结果告知 AI）
@@ -633,11 +633,11 @@ func WorktreeAdd(root, label, sessionKey string, carry bool) (*GitWorktreeAddRes
 		carried := 0
 		baseSha := strings.TrimSpace(shaOut)
 		if carry {
-			n, newSha, carryErr := carryWorkingChanges(root, path, baseSha)
+			n, newSha, carryErr := carryWorkingChanges(root, path, baseSha, mut)
 			if carryErr != nil {
 				// 带入失败整个创建失败（对齐 ZCode carry-failed）：回滚目录与分支，可重试。
-				_, _, _ = gitRun(root, []string{"worktree", "remove", "--force", "--", path}, 30000)
-				_, _, _ = gitRun(root, []string{"branch", "-D", branch}, 15000)
+				_, _, _ = gitRunMut(mut, root, []string{"worktree", "remove", "--force", "--", path}, 30000)
+				_, _, _ = gitRunMut(mut, root, []string{"branch", "-D", branch}, 15000)
 				return nil, fmt.Errorf("带入主根未提交改动失败（已回滚）：%w", carryErr)
 			}
 			carried = n

@@ -14,19 +14,19 @@ import (
 )
 
 // GitGraphCommit 是图谱里的一行提交。绘图数据来自 `git log --graph` 的字形矩阵
-//（git graph.c 是权威布局实现，见 graphglyph.go）：组内字形逐个直译成 SVG 段
-//（映射与 Gitea svgcontainer.tmpl 相同），相邻字形天然连接，前端零布局逻辑。
+// （git graph.c 是权威布局实现，见 graphglyph.go）：组内字形逐个直译成 SVG 段
+// （映射与 Gitea svgcontainer.tmpl 相同），相邻字形天然连接，前端零布局逻辑。
 type GitGraphCommit struct {
-	Sha     string `json:"sha"`
-	Refs    string `json:"refs,omitempty"` // git %D 原文（装饰器，如 HEAD -> master, origin/master）
-	Author  string `json:"author"`
-	Email   string `json:"email,omitempty"`
-	Date    string `json:"date"`  // 已格式化的本地时间
-	Subject string `json:"subject"`
-	DotPos  int    `json:"dotPos"`  // 圆点所在字形位置（偶数位 = 泳道）
-	DotFlow int64  `json:"dotFlow"` // 圆点所在 flow 的色号（≥1）
-	Rows    int         `json:"rows"`   // 本组行数（提交行 + 关系行）
-	Glyphs  []GlyphSpan `json:"glyphs"` // 组内所有字形
+	Sha     string      `json:"sha"`
+	Refs    string      `json:"refs,omitempty"` // git %D 原文（装饰器，如 HEAD -> master, origin/master）
+	Author  string      `json:"author"`
+	Email   string      `json:"email,omitempty"`
+	Date    string      `json:"date"` // 已格式化的本地时间
+	Subject string      `json:"subject"`
+	DotPos  int         `json:"dotPos"`  // 圆点所在字形位置（偶数位 = 泳道）
+	DotFlow int64       `json:"dotFlow"` // 圆点所在 flow 的色号（≥1）
+	Rows    int         `json:"rows"`    // 本组行数（提交行 + 关系行）
+	Glyphs  []GlyphSpan `json:"glyphs"`  // 组内所有字形
 }
 
 // GlyphSpan 是一个字形：组内行号 R、字符位置 Pos、字形 Ch（单字符 string——
@@ -40,15 +40,15 @@ type GlyphSpan struct {
 
 // GitGraphPage 是一页提交。HasMore + NextSkip 供前端滚动到底时续拉。
 type GitGraphPage struct {
-	Available bool             `json:"available"`
-	Reason    string           `json:"reason,omitempty"`
-	Root      string           `json:"root,omitempty"`
-	HeadBranch string          `json:"headBranch,omitempty"`
-	Ref       string           `json:"ref,omitempty"`          // 实际作用的 ref（空 = 当前 HEAD）
-	Commits   []GitGraphCommit `json:"commits"`
-	LaneCount int              `json:"laneCount"`
-	HasMore   bool             `json:"hasMore"`
-	NextSkip  int              `json:"nextSkip"`
+	Available  bool             `json:"available"`
+	Reason     string           `json:"reason,omitempty"`
+	Root       string           `json:"root,omitempty"`
+	HeadBranch string           `json:"headBranch,omitempty"`
+	Ref        string           `json:"ref,omitempty"` // 实际作用的 ref（空 = 当前 HEAD）
+	Commits    []GitGraphCommit `json:"commits"`
+	LaneCount  int              `json:"laneCount"`
+	HasMore    bool             `json:"hasMore"`
+	NextSkip   int              `json:"nextSkip"`
 }
 
 const (
@@ -132,10 +132,10 @@ func GraphCommits(dir string, ref string, limit int, skip int) (*GitGraphPage, e
 
 // graphGlyphRow 是解析器吐出的一行字形快照。
 type graphGlyphRow struct {
-	pos    []int   // 非空格字形的位置（字符偏移）
-	glyph  []byte
-	flow   []int64
-	color  []int
+	pos   []int // 非空格字形的位置（字符偏移）
+	glyph []byte
+	flow  []int64
+	color []int
 }
 
 // graphGlyphGroup 是一个视觉行的字形组：一条提交行 + 跟在后面的关系行（git 画斜线的
@@ -198,13 +198,13 @@ func buildGraphPage(raw string, limit int, skip int) ([]GitGraphCommit, int, boo
 				continue
 			}
 			c := &GitGraphCommit{
-				Sha:      strings.TrimSpace(fields[0]),
-				Refs:     strings.TrimSpace(fields[2]),
-				Author:   strings.TrimSpace(fields[3]),
-				Email:    strings.TrimSpace(fields[4]),
-				Subject:  strings.TrimSpace(fields[6]),
-				DotPos:   dotPos,
-				DotFlow:  parser.flows[dotPos],
+				Sha:     strings.TrimSpace(fields[0]),
+				Refs:    strings.TrimSpace(fields[2]),
+				Author:  strings.TrimSpace(fields[3]),
+				Email:   strings.TrimSpace(fields[4]),
+				Subject: strings.TrimSpace(fields[6]),
+				DotPos:  dotPos,
+				DotFlow: parser.flows[dotPos],
 			}
 			if ts, err := strconv.ParseInt(strings.TrimSpace(fields[5]), 10, 64); err == nil {
 				c.Date = formatGitTime(ts)
@@ -415,13 +415,13 @@ func GraphRefs(dir string) (*GitGraphRefsResult, error) {
 // ===== 历史上的写操作（用户在图谱上主动点，走确认弹窗 + 只读锁；不涉 AI 审批链） =====
 
 // GraphCheckout 签出到指定分支 / 标签 / 提交（复用 CheckoutRef 语义）。
-func GraphCheckout(dir string, ref string) (*GitOperationResult, error) {
-	return CheckoutRef(dir, ref)
+func GraphCheckout(dir string, ref string, mut func() func()) (*GitOperationResult, error) {
+	return CheckoutRef(dir, ref, mut)
 }
 
 // GraphReset 把当前分支重置到 sha。mode 限 soft / mixed / hard；hard 会丢工作区改动，
 // 前端必须先弹确认。sha 校验为十六进制，拒绝任意参数注入。
-func GraphReset(dir string, sha string, mode string) (*GitOperationResult, error) {
+func GraphReset(dir string, sha string, mode string, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	sha = strings.TrimSpace(sha)
 	mode = strings.TrimSpace(mode)
@@ -436,10 +436,10 @@ func GraphReset(dir string, sha string, mode string) (*GitOperationResult, error
 	default:
 		return nil, fmt.Errorf("非法重置模式：%s", mode)
 	}
-	if _, code, _ := gitRun(dir, []string{"rev-parse", "--verify", "--quiet", sha + "^{commit}"}, 5000); code != 0 {
+	if _, code, _ := gitRunMut(mut, dir, []string{"rev-parse", "--verify", "--quiet", sha + "^{commit}"}, 5000); code != 0 {
 		return &GitOperationResult{Success: false, Output: "找不到提交：" + sha}, nil
 	}
-	out, code, err := gitRun(dir, []string{"reset", "--" + mode, sha}, 30000)
+	out, code, err := gitRunMut(mut, dir, []string{"reset", "--" + mode, sha}, 30000)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +447,7 @@ func GraphReset(dir string, sha string, mode string) (*GitOperationResult, error
 }
 
 // GraphCherryPick 把单个提交摘到当前分支。冲突时如实返回失败输出，不静默。
-func GraphCherryPick(dir string, sha string) (*GitOperationResult, error) {
+func GraphCherryPick(dir string, sha string, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	sha = strings.TrimSpace(sha)
 	if dir == "" || sha == "" {
@@ -456,10 +456,10 @@ func GraphCherryPick(dir string, sha string) (*GitOperationResult, error) {
 	if strings.HasPrefix(sha, "-") || !shaRe.MatchString(sha) {
 		return nil, fmt.Errorf("非法提交：%s", sha)
 	}
-	if _, code, _ := gitRun(dir, []string{"rev-parse", "--verify", "--quiet", sha + "^{commit}"}, 5000); code != 0 {
+	if _, code, _ := gitRunMut(mut, dir, []string{"rev-parse", "--verify", "--quiet", sha + "^{commit}"}, 5000); code != 0 {
 		return &GitOperationResult{Success: false, Output: "找不到提交：" + sha}, nil
 	}
-	out, code, err := gitRun(dir, []string{"cherry-pick", sha}, 60000)
+	out, code, err := gitRunMut(mut, dir, []string{"cherry-pick", sha}, 60000)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +467,7 @@ func GraphCherryPick(dir string, sha string) (*GitOperationResult, error) {
 }
 
 // GraphCreateBranch 从指定提交新建分支；checkout=true 时立即检出到新分支
-//（对应 IDEA 右键菜单「新建分支」：分支名 + 签出分支 勾选）。
+// （对应 IDEA 右键菜单「新建分支」：分支名 + 签出分支 勾选）。
 func GraphCreateBranch(dir string, name string, sha string, checkout bool) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	name = strings.TrimSpace(name)
@@ -502,7 +502,7 @@ func GraphCreateBranch(dir string, name string, sha string, checkout bool) (*Git
 }
 
 // GraphCheckoutForce 强制签出（丢弃挡路的未提交改动，前端必须先弹确认列出受影响文件）。
-func GraphCheckoutForce(dir string, ref string) (*GitOperationResult, error) {
+func GraphCheckoutForce(dir string, ref string, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	ref = strings.TrimSpace(ref)
 	if dir == "" || ref == "" {
@@ -511,15 +511,15 @@ func GraphCheckoutForce(dir string, ref string) (*GitOperationResult, error) {
 	if strings.HasPrefix(ref, "-") {
 		return nil, fmt.Errorf("非法修订")
 	}
-	if _, code, _ := gitRun(dir, []string{"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, 5000); code != 0 {
+	if _, code, _ := gitRunMut(mut, dir, []string{"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, 5000); code != 0 {
 		return &GitOperationResult{Success: false, Output: "找不到标记或修订：" + ref}, nil
 	}
-	out, code, err := gitRun(dir, []string{"checkout", "-f", ref}, 30000)
+	out, code, err := gitRunMut(mut, dir, []string{"checkout", "-f", ref}, 30000)
 	if err != nil {
 		return nil, err
 	}
 	branch := ""
-	if b, c, _ := gitRun(dir, []string{"rev-parse", "--abbrev-ref", "HEAD"}, 5000); c == 0 {
+	if b, c, _ := gitRunMut(mut, dir, []string{"rev-parse", "--abbrev-ref", "HEAD"}, 5000); c == 0 {
 		branch = strings.TrimSpace(b)
 	}
 	return &GitOperationResult{Success: code == 0, Output: strings.TrimSpace(out), Branch: branch}, nil
@@ -527,7 +527,7 @@ func GraphCheckoutForce(dir string, ref string) (*GitOperationResult, error) {
 
 // GraphCheckoutSmart 智能签出（IDEA 语义）：先把本地改动 stash，签出成功后再恢复。
 // 签出失败会自动 pop 回滚；恢复冲突时改动保留在 stash 里并在输出中说明。
-func GraphCheckoutSmart(dir string, ref string) (*GitOperationResult, error) {
+func GraphCheckoutSmart(dir string, ref string, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	ref = strings.TrimSpace(ref)
 	if dir == "" || ref == "" {
@@ -536,10 +536,10 @@ func GraphCheckoutSmart(dir string, ref string) (*GitOperationResult, error) {
 	if strings.HasPrefix(ref, "-") {
 		return nil, fmt.Errorf("非法修订")
 	}
-	if _, code, _ := gitRun(dir, []string{"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, 5000); code != 0 {
+	if _, code, _ := gitRunMut(mut, dir, []string{"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, 5000); code != 0 {
 		return &GitOperationResult{Success: false, Output: "找不到标记或修订：" + ref}, nil
 	}
-	stashOut, code, err := gitRun(dir, []string{"stash", "push"}, 30000)
+	stashOut, code, err := gitRunMut(mut, dir, []string{"stash", "push"}, 30000)
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +547,7 @@ func GraphCheckoutSmart(dir string, ref string) (*GitOperationResult, error) {
 		return &GitOperationResult{Success: false, Output: "暂存本地改动失败：" + strings.TrimSpace(stashOut)}, nil
 	}
 	stashed := !strings.Contains(stashOut, "No local changes to save")
-	out, code, err := gitRun(dir, []string{"checkout", ref}, 30000)
+	out, code, err := gitRunMut(mut, dir, []string{"checkout", ref}, 30000)
 	if err != nil {
 		return nil, err
 	}
@@ -556,17 +556,17 @@ func GraphCheckoutSmart(dir string, ref string) (*GitOperationResult, error) {
 	if code != 0 {
 		// 签出仍失败（理论上 stash 后不该发生）：把改动恢复回来再报错
 		if stashed {
-			pOut, _, _ := gitRun(dir, []string{"stash", "pop"}, 30000)
+			pOut, _, _ := gitRunMut(mut, dir, []string{"stash", "pop"}, 30000)
 			sb.WriteString("\n已恢复暂存的本地改动。" + strings.TrimSpace(pOut))
 		}
 		return &GitOperationResult{Success: false, Output: strings.TrimSpace(sb.String())}, nil
 	}
 	branch := ""
-	if b, c, _ := gitRun(dir, []string{"rev-parse", "--abbrev-ref", "HEAD"}, 5000); c == 0 {
+	if b, c, _ := gitRunMut(mut, dir, []string{"rev-parse", "--abbrev-ref", "HEAD"}, 5000); c == 0 {
 		branch = strings.TrimSpace(b)
 	}
 	if stashed {
-		pOut, pcode, _ := gitRun(dir, []string{"stash", "pop"}, 30000)
+		pOut, pcode, _ := gitRunMut(mut, dir, []string{"stash", "pop"}, 30000)
 		sb.WriteString("\n" + strings.TrimSpace(pOut))
 		if pcode != 0 {
 			sb.WriteString("\n恢复暂存改动时冲突：改动仍保留在 stash 中，解决冲突后可 git stash drop。")

@@ -2,4 +2,4 @@
 # 由 arch_policy_test.go 校验，不要手改：
 #   UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
 # 只减不增：新域一律走「构造函数 Deps」；这些是待收编的存量。
-gitinfo.OnMutateWorktree
+

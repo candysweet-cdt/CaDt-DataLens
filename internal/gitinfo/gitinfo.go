@@ -74,12 +74,6 @@ type GitDiffResult struct {
 	Diff       string `json:"diff,omitempty"`
 }
 
-// OnMutateWorktree 会成批改写工作树的 git 子命令（切换/检出分支、丢弃改动、清理、
-// 合并/变基/拉取更新）前后回调，返回的 done 在命令结束时调用。根壳注入 watcher 静默门：
-// 「切分支」会把当前分支独有的文件从工作树里删掉，几秒内几十上百条删除事件，
-// 不声明就会被工作区破坏防护当成大范围文件消失（2026-11-19 举一反三排查）。
-var OnMutateWorktree func() (done func())
-
 // worktreeMutatingSubcommands 会批量删除/移动工作树文件的子命令白名单。
 // 只列白名单而不是黑名单（只读命令太多，漏一个反而更糟）。
 var worktreeMutatingSubcommands = map[string]bool{
@@ -111,12 +105,26 @@ func gitSubcommand(args []string) string {
 	return ""
 }
 
-func gitRun(dir string, args []string, timeoutMs int) (string, int, error) {
-	if OnMutateWorktree != nil && worktreeMutatingSubcommands[gitSubcommand(args)] {
-		if done := OnMutateWorktree(); done != nil {
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// OnMutateWorktree 在会成批改写工作树的 git 子命令（切分支 / 丢弃 / 清理 / 合并变基 /
+// 拉取更新）前后调用，返回的 done 在命令结束时执行。根壳用它接 watcher 静默门：
+// 「切分支」会删掉当前分支独有文件，不静默会被工作区破坏防护当成大范围文件消失。
+type Deps struct {
+	OnMutateWorktree func() (done func())
+}
+
+// gitRunMut 是 gitRun 的写命令包装：只有会改写工作树的子命令才进入静默门。
+// 只读路径继续走 gitRun（101 个调用点无需改签名）。
+func gitRunMut(mut func() func(), dir string, args []string, timeoutMs int) (string, int, error) {
+	if mut != nil && worktreeMutatingSubcommands[gitSubcommand(args)] {
+		if done := mut(); done != nil {
 			defer done()
 		}
 	}
+	return gitRun(dir, args, timeoutMs)
+}
+
+func gitRun(dir string, args []string, timeoutMs int) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -478,7 +486,7 @@ func gitBranchRefExists(dir, ref string) bool {
 }
 
 // CheckoutBranch 签出本地分支；远程分支会创建同名本地跟踪分支。
-func CheckoutBranch(dir string, name string, remote bool) (*GitOperationResult, error) {
+func CheckoutBranch(dir string, name string, remote bool, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	name = strings.TrimSpace(name)
 	if dir == "" || name == "" {
@@ -502,7 +510,7 @@ func CheckoutBranch(dir string, name string, remote bool) (*GitOperationResult, 
 		if gitBranchRefExists(dir, "refs/heads/"+short) {
 			args = []string{"checkout", short}
 		}
-		out, code, err := gitRun(dir, args, 30000)
+		out, code, err := gitRunMut(mut, dir, args, 30000)
 		if err != nil {
 			return nil, err
 		}
@@ -511,7 +519,7 @@ func CheckoutBranch(dir string, name string, remote bool) (*GitOperationResult, 
 	if !gitBranchRefExists(dir, "refs/heads/"+name) {
 		return &GitOperationResult{Success: false, Output: "本地分支不存在：" + name}, nil
 	}
-	out, code, err := gitRun(dir, []string{"checkout", name}, 30000)
+	out, code, err := gitRunMut(mut, dir, []string{"checkout", name}, 30000)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +538,7 @@ func checkoutResult(out string, code int, branch string) *GitOperationResult {
 }
 
 // CreateBranch 从当前 HEAD 新建分支并立即检出。
-func CreateBranch(dir string, name string) (*GitOperationResult, error) {
+func CreateBranch(dir string, name string, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	name = strings.TrimSpace(name)
 	if dir == "" || name == "" {
@@ -539,7 +547,7 @@ func CreateBranch(dir string, name string) (*GitOperationResult, error) {
 	if strings.HasPrefix(name, "-") {
 		return nil, fmt.Errorf("非法分支名")
 	}
-	valid, code, err := gitRun(dir, []string{"check-ref-format", "--branch", name}, 5000)
+	valid, code, err := gitRunMut(mut, dir, []string{"check-ref-format", "--branch", name}, 5000)
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +557,7 @@ func CreateBranch(dir string, name string) (*GitOperationResult, error) {
 	if gitBranchRefExists(dir, "refs/heads/"+name) {
 		return &GitOperationResult{Success: false, Output: "分支已存在：" + name}, nil
 	}
-	out, code, err := gitRun(dir, []string{"checkout", "-b", name}, 30000)
+	out, code, err := gitRunMut(mut, dir, []string{"checkout", "-b", name}, 30000)
 	if err != nil {
 		return nil, err
 	}
@@ -559,7 +567,7 @@ func CreateBranch(dir string, name string) (*GitOperationResult, error) {
 // CheckoutRef 签出分支、标签或提交 SHA（标签/提交会进入 detached HEAD）。
 // 被未提交改动挡住时（would be overwritten by checkout），解析出受影响文件列表
 // 供前端弹「强制签出 / 智能签出 / 不签出」。
-func CheckoutRef(dir string, ref string) (*GitOperationResult, error) {
+func CheckoutRef(dir string, ref string, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	ref = strings.TrimSpace(ref)
 	if dir == "" || ref == "" {
@@ -568,16 +576,16 @@ func CheckoutRef(dir string, ref string) (*GitOperationResult, error) {
 	if strings.HasPrefix(ref, "-") {
 		return nil, fmt.Errorf("非法修订")
 	}
-	if _, code, _ := gitRun(dir, []string{"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, 5000); code != 0 {
+	if _, code, _ := gitRunMut(mut, dir, []string{"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, 5000); code != 0 {
 		return &GitOperationResult{Success: false, Output: "找不到标记或修订：" + ref}, nil
 	}
-	out, code, err := gitRun(dir, []string{"checkout", ref}, 30000)
+	out, code, err := gitRunMut(mut, dir, []string{"checkout", ref}, 30000)
 	if err != nil {
 		return nil, err
 	}
 	res := checkoutResult(out, code, "")
 	branch := ""
-	if b, c, _ := gitRun(dir, []string{"rev-parse", "--abbrev-ref", "HEAD"}, 5000); c == 0 {
+	if b, c, _ := gitRunMut(mut, dir, []string{"rev-parse", "--abbrev-ref", "HEAD"}, 5000); c == 0 {
 		branch = strings.TrimSpace(b)
 	}
 	res.Branch = branch
@@ -616,12 +624,12 @@ func parseCheckoutConflictFiles(out string) []string {
 }
 
 // Pull 更新项目：拉取并合并当前分支的上游（git pull）。
-func Pull(dir string) (*GitOperationResult, error) {
+func Pull(dir string, mut func() func()) (*GitOperationResult, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return nil, fmt.Errorf("缺少目录")
 	}
-	out, code, err := gitRun(dir, []string{"pull", "--no-edit"}, 180000)
+	out, code, err := gitRunMut(mut, dir, []string{"pull", "--no-edit"}, 180000)
 	if err != nil {
 		return nil, err
 	}
@@ -798,7 +806,7 @@ func backupRollbackTargets(root string, rels []string) (string, error) {
 }
 
 // RollbackFor 回滚指定文件：已跟踪还原到 HEAD，未跟踪直接删除。
-func RollbackFor(dir string, paths []string, untracked []string) error {
+func RollbackFor(dir string, paths []string, untracked []string, mut func() func()) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return fmt.Errorf("缺少目录")
@@ -818,7 +826,7 @@ func RollbackFor(dir string, paths []string, untracked []string) error {
 		// `git checkout HEAD --` 会把工作区改动整份丢弃，同文件多会话叠加的改动
 		// 再也拿不回来（AGENTS.md 记载过同型事故）。备份失败不阻断，但错误里带上路径。
 		backupDir, backupErr := backupRollbackTargets(dir, paths)
-		if _, code, err := gitRun(dir, append([]string{"checkout", "HEAD", "--"}, paths...), 30000); err != nil {
+		if _, code, err := gitRunMut(mut, dir, append([]string{"checkout", "HEAD", "--"}, paths...), 30000); err != nil {
 			return err
 		} else if code != 0 {
 			if backupDir != "" {

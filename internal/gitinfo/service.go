@@ -2,10 +2,15 @@ package gitinfo
 
 // service.go：Wails 绑定承载类型（原根 gitinfo_app.go，37 条 Git 绑定）。
 // App 匿名嵌入 *Service 后方法自动进 *App 方法集，前端 FQN 仍是 main.App.Git<x>。
-// 工作树写静默钩子（OnMutateWorktree）在根 host_wiring.go 注入。
+// 工作树写静默钩子随 Deps 在构造期注入（不再是包级变量）。
 
 // Service 是 Git 浅集成的绑定承载类型。
-type Service struct{}
+type Service struct {
+	deps Deps
+}
+
+// New 构造绑定承载类型。
+func New(deps Deps) *Service { return &Service{deps: deps} }
 
 func (s *Service) GitStatusFor(dir string) (*GitTreeStatus, error) {
 	return StatusFor(dir)
@@ -16,19 +21,19 @@ func (s *Service) GitBranchesFor(dir string, includeRemote bool) (*GitBranchesRe
 }
 
 func (s *Service) GitCheckoutBranch(dir string, name string, remote bool) (*GitOperationResult, error) {
-	return CheckoutBranch(dir, name, remote)
+	return CheckoutBranch(dir, name, remote, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitCreateBranch(dir string, name string) (*GitOperationResult, error) {
-	return CreateBranch(dir, name)
+	return CreateBranch(dir, name, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitCheckoutRefFor(dir string, ref string) (*GitOperationResult, error) {
-	return CheckoutRef(dir, ref)
+	return CheckoutRef(dir, ref, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitPullFor(dir string) (*GitOperationResult, error) {
-	return Pull(dir)
+	return Pull(dir, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitPushFor(dir string) (*GitOperationResult, error) {
@@ -48,7 +53,7 @@ func (s *Service) GitCommitChanges(dir string, message string, paths []string, a
 }
 
 func (s *Service) GitRollbackFor(dir string, paths []string, untracked []string) error {
-	return RollbackFor(dir, paths, untracked)
+	return RollbackFor(dir, paths, untracked, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitFileHistoryFor(dir string, path string, limit int) (string, error) {
@@ -74,7 +79,7 @@ func (s *Service) GitWorktreeList(dir string) (*GitWorktreeListResult, error) {
 }
 
 func (s *Service) GitWorktreeAdd(dir, label, sessionKey string, carry bool) (*GitWorktreeAddResult, error) {
-	return WorktreeAdd(dir, label, sessionKey, carry)
+	return WorktreeAdd(dir, label, sessionKey, carry, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitWorktreeRemove(dir, name string, deleteBranch bool) error {
@@ -132,15 +137,15 @@ func (s *Service) GitGraphRefs(dir string) (*GitGraphRefsResult, error) {
 }
 
 func (s *Service) GitGraphCheckout(dir, ref string) (*GitOperationResult, error) {
-	return GraphCheckout(dir, ref)
+	return GraphCheckout(dir, ref, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphReset(dir, sha, mode string) (*GitOperationResult, error) {
-	return GraphReset(dir, sha, mode)
+	return GraphReset(dir, sha, mode, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphCherryPick(dir, sha string) (*GitOperationResult, error) {
-	return GraphCherryPick(dir, sha)
+	return GraphCherryPick(dir, sha, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphCreateBranch(dir, name, sha string, checkout bool) (*GitOperationResult, error) {
@@ -148,11 +153,11 @@ func (s *Service) GitGraphCreateBranch(dir, name, sha string, checkout bool) (*G
 }
 
 func (s *Service) GitGraphCheckoutForce(dir, ref string) (*GitOperationResult, error) {
-	return GraphCheckoutForce(dir, ref)
+	return GraphCheckoutForce(dir, ref, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphCheckoutSmart(dir, ref string) (*GitOperationResult, error) {
-	return GraphCheckoutSmart(dir, ref)
+	return GraphCheckoutSmart(dir, ref, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphCommitFiles(dir, sha string) ([]GitGraphFileChange, error) {

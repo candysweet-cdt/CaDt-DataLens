@@ -67,7 +67,7 @@ func TestWorktreeMergePreviewClassification(t *testing.T) {
 		t.Skip("git 版本过低，跳过")
 	}
 	dir := worktreeTestRepo(t)
-	added, err := WorktreeAdd(dir, "preview test", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "preview test", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestWorktreeMergePreviewClean(t *testing.T) {
 		t.Skip("git 版本过低，跳过")
 	}
 	dir := worktreeTestRepo(t)
-	added, err := WorktreeAdd(dir, "preview clean", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "preview clean", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestSnapshotPreservesStagedIndex(t *testing.T) {
 	gitTestCmd(t, dir, "add", "b.txt") // 用户暂存区：b.txt staged
 	before := gitTestCmd(t, dir, "diff", "--cached", "--name-only")
 
-	added, err := WorktreeAdd(dir, "snap idx", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "snap idx", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestWorktreeMergeApply(t *testing.T) {
 	gitTestCmd(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "extend base")
 	baseSha := strings.TrimSpace(gitTestCmd(t, dir, "rev-parse", "HEAD"))
 
-	added, err := WorktreeAdd(dir, "apply test", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "apply test", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,10 +245,10 @@ func TestWorktreeMergeApply(t *testing.T) {
 		}
 	}
 	// theirs（隔离区工作区，全部不提交——与真实 export 语义一致）
-	write(wt, "a.txt", "a\nb\nC-wt\nsep\nd\n")  // 第 3 行改动（与主根改动隔一行）→ 可合并
-	write(wt, "conflict.txt", "wt line\n")        // 新文件
-	write(wt, "already.txt", "same\n")            // 新文件
-	write(wt, "new.txt", "brand new\n")           // 新文件
+	write(wt, "a.txt", "a\nb\nC-wt\nsep\nd\n")                      // 第 3 行改动（与主根改动隔一行）→ 可合并
+	write(wt, "conflict.txt", "wt line\n")                          // 新文件
+	write(wt, "already.txt", "same\n")                              // 新文件
+	write(wt, "new.txt", "brand new\n")                             // 新文件
 	if err := os.Remove(filepath.Join(wt, "del.txt")); err != nil { // 删除 base 已跟踪文件
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestWorktreeSnapshotPatchAndDiffSince(t *testing.T) {
 	}
 	gitTestCmd(t, dir, "add", "-A")
 	gitTestCmd(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "base2")
-	added, err := WorktreeAdd(dir, "snap patch", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "snap patch", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

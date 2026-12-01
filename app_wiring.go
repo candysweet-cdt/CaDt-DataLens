@@ -16,9 +16,7 @@ package main
 //   - startupProbes：App.wireEventHooks() 里接线（需要 App 实例，但无副作用），
 //     测试显式调一次再断言。
 
-import (
-	"datalens/internal/gitinfo"
-)
+import ()
 
 type wiringProbe struct {
 	name string
@@ -26,9 +24,7 @@ type wiringProbe struct {
 }
 
 // initProbes 是 init 阶段必须接上的宿主注入。
-var initProbes = []wiringProbe{
-	{"gitinfo.OnMutateWorktree", func() bool { return gitinfo.OnMutateWorktree != nil }},
-}
+var initProbes = []wiringProbe{}
 
 // compositionProbes 是 NewApp 装配阶段接上的钩子（wireServiceHooks）：
 // 它们需要 App 实例才能接线，init 时还不存在 App。

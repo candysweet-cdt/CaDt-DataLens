@@ -51,7 +51,7 @@ func TestGitBranchFlow(t *testing.T) {
 		t.Fatalf("local branches = %v", names)
 	}
 
-	op, err := CheckoutBranch(dir, "feature/one", false)
+	op, err := CheckoutBranch(dir, "feature/one", false, nil)
 	if err != nil || !op.Success {
 		t.Fatalf("checkout local failed: %#v %v", op, err)
 	}
@@ -60,14 +60,14 @@ func TestGitBranchFlow(t *testing.T) {
 		t.Fatalf("current branch = %q, want feature/one", res.Current)
 	}
 
-	op, err = CreateBranch(dir, "feature/two")
+	op, err = CreateBranch(dir, "feature/two", nil)
 	if err != nil || !op.Success {
 		t.Fatalf("create branch failed: %#v %v", op, err)
 	}
 	if res, _ = BranchesFor(dir, true); res.Current != "feature/two" {
 		t.Fatalf("current branch after create = %q", res.Current)
 	}
-	op, err = CreateBranch(dir, "bad name")
+	op, err = CreateBranch(dir, "bad name", nil)
 	if err != nil {
 		t.Fatalf("invalid branch name returned error: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestGitBranchFlow(t *testing.T) {
 	}
 
 	gitTestCmd(t, dir, "tag", "v1")
-	op, err = CheckoutRef(dir, "v1")
+	op, err = CheckoutRef(dir, "v1", nil)
 	if err != nil || !op.Success {
 		t.Fatalf("checkout tag failed: %#v %v", op, err)
 	}
@@ -137,7 +137,7 @@ func TestGitRemoteBranchCheckout(t *testing.T) {
 	if !localOnly.Available || len(localOnly.Local) == 0 {
 		t.Fatalf("local-only result incomplete: %#v", localOnly)
 	}
-	op, err := CheckoutBranch(dir, "origin/remote-only", true)
+	op, err := CheckoutBranch(dir, "origin/remote-only", true, nil)
 	if err != nil || !op.Success {
 		t.Fatalf("checkout remote branch failed: %#v %v", op, err)
 	}
@@ -337,7 +337,7 @@ func TestCheckoutBranchDirtyWorktreeReportsConflicts(t *testing.T) {
 	gitTestCmd(t, dir, "checkout", "main")
 	writeA("dirty\n") // 不提交：工作树脏
 
-	op, err := CheckoutBranch(dir, "other", false)
+	op, err := CheckoutBranch(dir, "other", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestRollbackForBacksUpBeforeCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := RollbackFor(dir, []string{"a.txt"}, nil); err != nil {
+	if err := RollbackFor(dir, []string{"a.txt"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "a.txt"))

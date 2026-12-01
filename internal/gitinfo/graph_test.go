@@ -260,28 +260,28 @@ func TestParseCheckoutConflictFiles(t *testing.T) {
 // ===== 写操作参数校验测试 =====
 
 func TestGraphResetInvalidSha(t *testing.T) {
-	if _, err := GraphReset("/tmp", "-evil", "hard"); err == nil {
+	if _, err := GraphReset("/tmp", "-evil", "hard", nil); err == nil {
 		t.Error("以 - 开头的 sha 应报错")
 	}
-	if _, err := GraphReset("/tmp", "rm -rf /", "hard"); err == nil {
+	if _, err := GraphReset("/tmp", "rm -rf /", "hard", nil); err == nil {
 		t.Error("非十六进制 sha 应报错")
 	}
-	if _, err := GraphReset("/tmp", "abc123", "invalid"); err == nil {
+	if _, err := GraphReset("/tmp", "abc123", "invalid", nil); err == nil {
 		t.Error("非法 mode 应报错")
 	}
-	if _, err := GraphReset("", "abc123", "hard"); err == nil {
+	if _, err := GraphReset("", "abc123", "hard", nil); err == nil {
 		t.Error("空目录应报错")
 	}
 }
 
 func TestGraphCherryPickInvalidSha(t *testing.T) {
-	if _, err := GraphCherryPick("/tmp", "-evil"); err == nil {
+	if _, err := GraphCherryPick("/tmp", "-evil", nil); err == nil {
 		t.Error("以 - 开头的 sha 应报错")
 	}
-	if _, err := GraphCherryPick("/tmp", "not-a-sha"); err == nil {
+	if _, err := GraphCherryPick("/tmp", "not-a-sha", nil); err == nil {
 		t.Error("非十六进制 sha 应报错")
 	}
-	if _, err := GraphCherryPick("", "abc123"); err == nil {
+	if _, err := GraphCherryPick("", "abc123", nil); err == nil {
 		t.Error("空目录应报错")
 	}
 }
@@ -314,19 +314,19 @@ func TestGraphCreateBranchInvalidArgs(t *testing.T) {
 }
 
 func TestGraphCheckoutSmartInvalidRef(t *testing.T) {
-	if _, err := GraphCheckoutSmart("/tmp", "-evil"); err == nil {
+	if _, err := GraphCheckoutSmart("/tmp", "-evil", nil); err == nil {
 		t.Error("以 - 开头的 ref 应报错")
 	}
-	if _, err := GraphCheckoutSmart("", "master"); err == nil {
+	if _, err := GraphCheckoutSmart("", "master", nil); err == nil {
 		t.Error("空目录应报错")
 	}
 }
 
 func TestGraphCheckoutForceInvalidRef(t *testing.T) {
-	if _, err := GraphCheckoutForce("/tmp", "-evil"); err == nil {
+	if _, err := GraphCheckoutForce("/tmp", "-evil", nil); err == nil {
 		t.Error("以 - 开头的 ref 应报错")
 	}
-	if _, err := GraphCheckoutForce("", "master"); err == nil {
+	if _, err := GraphCheckoutForce("", "master", nil); err == nil {
 		t.Error("空目录应报错")
 	}
 }

@@ -63,7 +63,7 @@ func TestWorktreeLifecycleAndDiff(t *testing.T) {
 	dir := worktreeTestRepo(t)
 
 	// add：slug 派生 + 目录 + 分支
-	added, err := WorktreeAdd(dir, "Refactor Parser", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "Refactor Parser", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestWorktreeLifecycleAndDiff(t *testing.T) {
 	}
 
 	// 空 diff：新创建、没改动的 worktree 导出报哨兵错误
-	fresh, err := WorktreeAdd(dir, "fresh", "session-abcdef1234", false)
+	fresh, err := WorktreeAdd(dir, "fresh", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,12 +186,12 @@ func TestWorktreeAddConflictSuffix(t *testing.T) {
 		t.Skip("未安装 git，跳过 worktree 集成测试")
 	}
 	dir := worktreeTestRepo(t)
-	first, err := WorktreeAdd(dir, "demo", "session-abcdef1234", false)
+	first, err := WorktreeAdd(dir, "demo", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 同 label + 同会话 id 再建：slug 冲突自动换 -2 后缀
-	second, err := WorktreeAdd(dir, "demo", "session-abcdef1234", false)
+	second, err := WorktreeAdd(dir, "demo", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestWorktreeJunctionDeps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	added, err := WorktreeAdd(dir, "deps", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "deps", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestWorktreeIncludeCopy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".worktreeinclude"), []byte("# 只有 .env\n.env\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	added, err := WorktreeAdd(dir, "include", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "include", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestWorktreeCarryChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "c.txt"), []byte("untracked\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	added, err := WorktreeAdd(dir, "carry", "session-abcdef1234", true)
+	added, err := WorktreeAdd(dir, "carry", "session-abcdef1234", true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestWorktreeRemoveNestedJunction(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mainNM, "index.js"), []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	added, err := WorktreeAdd(dir, "nested", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "nested", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestWorktreeRemoveIdempotent(t *testing.T) {
 		t.Skip("未安装 git，跳过 worktree 集成测试")
 	}
 	dir := worktreeTestRepo(t)
-	added, err := WorktreeAdd(dir, "idem", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "idem", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestWorktreeRemoveRejectsRootJunction(t *testing.T) {
 		t.Skip("当前平台不支持 junction")
 	}
 	dir := worktreeTestRepo(t)
-	added, err := WorktreeAdd(dir, "rootlink", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "rootlink", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +549,7 @@ func TestWorktreePrune(t *testing.T) {
 		t.Skip("未安装 git，跳过 worktree 集成测试")
 	}
 	dir := worktreeTestRepo(t)
-	added, err := WorktreeAdd(dir, "orphan", "session-abcdef1234", false)
+	added, err := WorktreeAdd(dir, "orphan", "session-abcdef1234", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +600,7 @@ func TestWorktreeListNotInRepo(t *testing.T) {
 	if err != nil || list.Available || list.Reason == "" {
 		t.Fatalf("非仓库目录应优雅降级：%#v err=%v", list, err)
 	}
-	if _, err := WorktreeAdd(dir, "x", "session-abcdef1234", false); err == nil {
+	if _, err := WorktreeAdd(dir, "x", "session-abcdef1234", false, nil); err == nil {
 		t.Fatal("非仓库目录 add 应报错")
 	}
 }
