@@ -72,30 +72,31 @@ type aiIndexMessage struct {
 	Text string
 }
 
-var (
-	aiIndexMu      sync.Mutex
-	aiIndexDB      *sql.DB
-	aiIndexDBPath  string
-	aiIndexTrigram bool
-)
-
-// AppDataDir 宿主注入：应用数据根目录（main/appdata.go 的 appDataRoot）。
-var AppDataDir func() string
-
-// Path 返回索引库路径；未注入或无法定位应用数据目录时为空。
-func Path() string {
-	if AppDataDir == nil {
-		return ""
-	}
-	root := AppDataDir()
-	if root == "" {
-		return ""
-	}
-	return filepath.Join(root, aiIndexFileName)
+// Index 是派生搜索索引的实例：库路径、SQLite 句柄、trigram 标记与互斥都在这里。
+//
+// 迁移前这些是包级全局（一个 db 变量 + AppDataDir 钩子）：同进程只能有一份，
+// 测试之间会互相串，换工作区/换根就得重建。现在由根壳构造一个实例并注入。
+type Index struct {
+	root    string // 应用数据根（库文件在它下面的 aiIndexFileName）
+	mu      sync.Mutex
+	db      *sql.DB
+	dbPath  string
+	trigram bool
 }
 
-func Exists() bool {
-	path := Path()
+// NewIndex 构造索引实例。root 为空表示「定位不到应用数据目录」，各入口按空索引处理。
+func NewIndex(root string) *Index { return &Index{root: root} }
+
+// Path 返回索引库路径；根目录为空时返回空串。
+func (x *Index) Path() string {
+	if x == nil || x.root == "" {
+		return ""
+	}
+	return filepath.Join(x.root, aiIndexFileName)
+}
+
+func (x *Index) Exists() bool {
+	path := x.Path()
 	if path == "" {
 		return false
 	}
@@ -103,27 +104,27 @@ func Exists() bool {
 	return err == nil
 }
 
-func database() (*sql.DB, error) {
-	path := Path()
+func (x *Index) database() (*sql.DB, error) {
+	path := x.Path()
 	if path == "" {
 		return nil, appdata.ErrNoRoot
 	}
-	aiIndexMu.Lock()
-	defer aiIndexMu.Unlock()
-	if aiIndexDB != nil && aiIndexDBPath == path {
-		return aiIndexDB, nil
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.db != nil && x.dbPath == path {
+		return x.db, nil
 	}
-	if aiIndexDB != nil {
-		_ = aiIndexDB.Close()
-		aiIndexDB = nil
+	if x.db != nil {
+		_ = x.db.Close()
+		x.db = nil
 	}
 	db, trigram, err := openSessionIndex(path)
 	if err != nil {
 		return nil, err
 	}
-	aiIndexDB = db
-	aiIndexDBPath = path
-	aiIndexTrigram = trigram
+	x.db = db
+	x.dbPath = path
+	x.trigram = trigram
 	return db, nil
 }
 
@@ -598,11 +599,11 @@ func searchSessionIndex(db *sql.DB, trigram bool, query string, limit int) ([]Se
 
 // ---------- 写路径钩子（索引未创建时零开销） ----------
 
-func MarkDirty(id string) {
-	if !Exists() {
+func (x *Index) MarkDirty(id string) {
+	if !x.Exists() {
 		return
 	}
-	db, err := database()
+	db, err := x.database()
 	if err != nil {
 		return
 	}
@@ -610,11 +611,11 @@ func MarkDirty(id string) {
 		ON CONFLICT(id) DO UPDATE SET dirty=1`, id)
 }
 
-func UpdateMeta(id, metaJSON string) {
-	if !Exists() {
+func (x *Index) UpdateMeta(id, metaJSON string) {
+	if !x.Exists() {
 		return
 	}
-	db, err := database()
+	db, err := x.database()
 	if err != nil {
 		return
 	}
@@ -631,11 +632,11 @@ func UpdateMeta(id, metaJSON string) {
 		id, meta.Title, meta.Workspace, meta.Group, meta.UpdatedAt, meta.ArchivedAt, meta.MessageCount, meta.ArchivedCount)
 }
 
-func Delete(id string) {
-	if !Exists() {
+func (x *Index) Delete(id string) {
+	if !x.Exists() {
 		return
 	}
-	db, err := database()
+	db, err := x.database()
 	if err != nil {
 		return
 	}
@@ -648,11 +649,11 @@ func Delete(id string) {
 	_ = tx.Commit()
 }
 
-func Clear() {
-	if !Exists() {
+func (x *Index) Clear() {
+	if !x.Exists() {
 		return
 	}
-	db, err := database()
+	db, err := x.database()
 	if err != nil {
 		return
 	}
@@ -936,19 +937,17 @@ func searchScopedSessionIndex(db *sql.DB, trigram bool, query string, limit int,
 	return result, nil
 }
 
-// AISessionSearchScoped 全局搜索的 AI 会话通道：只搜未归档会话；
-// brief=true 时只搜用户消息 + 每轮最后一条 assistant（简要），false 为全文（详细）。
-// 硬预算：结果 ≤100 条、简要扫描 ≤32MB、脏索引重建 ≤1.5s、整次 ≤3s。
-func ResetFiles() {
-	aiIndexMu.Lock()
-	if aiIndexDB != nil {
-		_ = aiIndexDB.Close()
-		aiIndexDB = nil
+// Reset 关掉本进程句柄并删除索引文件（派生数据，随时可重建）。
+func (x *Index) Reset() {
+	x.mu.Lock()
+	if x.db != nil {
+		_ = x.db.Close()
+		x.db = nil
 	}
-	aiIndexDBPath = ""
-	aiIndexTrigram = false
-	path := Path()
-	aiIndexMu.Unlock()
+	x.dbPath = ""
+	x.trigram = false
+	path := x.Path()
+	x.mu.Unlock()
 	if path == "" {
 		return
 	}
@@ -960,7 +959,7 @@ func ResetFiles() {
 // ---------- 查询入口（App 壳与测试共用） ----------
 
 // Search 全量会话搜索（未归档 + 归档都参与）；首次调用会按需同步脏会话。
-func Search(store Store, query string, limit int) ([]SearchHit, error) {
+func (x *Index) Search(store Store, query string, limit int) ([]SearchHit, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return []SearchHit{}, nil
@@ -968,21 +967,21 @@ func Search(store Store, query string, limit int) ([]SearchHit, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	db, err := database()
+	db, err := x.database()
 	if err != nil {
 		return nil, err
 	}
 	if err := syncSessionIndex(db, store); err != nil {
 		return nil, err
 	}
-	return searchSessionIndex(db, aiIndexTrigram, q, limit)
+	return searchSessionIndex(db, x.trigram, q, limit)
 }
 
 // SearchScoped 全局搜索的 AI 会话通道：只搜未归档会话；brief=true 时只搜用户消息
 // + 每轮最后一条 assistant（简要），false 为全文（详细）。
 // workspaceKey 非空时按工作区收窄（归一化 key：\→/、去尾斜杠、小写），空串 = 搜全部。
 // 硬预算：结果 ≤100 条、简要扫描 ≤32MB、脏索引重建 ≤1.5s、整次 ≤3s。
-func SearchScoped(store Store, query string, limit int, brief bool, workspaceKey string) (ScopedSearchResult, error) {
+func (x *Index) SearchScoped(store Store, query string, limit int, brief bool, workspaceKey string) (ScopedSearchResult, error) {
 	q := strings.TrimSpace(query)
 	result := ScopedSearchResult{Hits: []SearchHit{}, Brief: brief}
 	if q == "" {
@@ -991,7 +990,7 @@ func SearchScoped(store Store, query string, limit int, brief bool, workspaceKey
 	if limit <= 0 || limit > aiScopedSearchMaxLimit {
 		limit = 30
 	}
-	db, err := database()
+	db, err := x.database()
 	if err != nil {
 		return result, err
 	}
@@ -999,13 +998,13 @@ func SearchScoped(store Store, query string, limit int, brief bool, workspaceKey
 	if err := syncSessionIndexBudgeted(db, store, aiScopedSearchSyncBudget); err != nil {
 		return result, err
 	}
-	return searchScopedSessionIndex(db, aiIndexTrigram, q, limit, brief, deadline, workspaceKey)
+	return searchScopedSessionIndex(db, x.trigram, q, limit, brief, deadline, workspaceKey)
 }
 
 // Reindex 显式重建 = 删掉派生索引后从 JSONL 全量重来，也用来恢复损坏的索引。
-func Reindex(store Store) (int, error) {
-	ResetFiles()
-	db, err := database()
+func (x *Index) Reindex(store Store) (int, error) {
+	x.Reset()
+	db, err := x.database()
 	if err != nil {
 		return 0, err
 	}
@@ -1022,17 +1021,17 @@ func Reindex(store Store) (int, error) {
 // Stats 返回索引健康度与容量统计。只读当前索引状态，不触发脏会话重建——
 // 诊断面板调用它，若顺带重放全部脏会话，长会话会把「正在分析会话数据…」卡住不消失。
 // 脏会话数照实上报（dirty 列），让诊断能看出有多少待索引，而不是先同步成 0。
-func Stats(_ Store) (IndexStats, error) {
-	stats := IndexStats{Exists: Exists()}
+func (x *Index) Stats(_ Store) (IndexStats, error) {
+	stats := IndexStats{Exists: x.Exists()}
 	if !stats.Exists {
 		return stats, nil
 	}
-	db, err := database()
+	db, err := x.database()
 	if err != nil {
 		return stats, err
 	}
 	stats.Exists = true
-	stats.Trigram = aiIndexTrigram
+	stats.Trigram = x.trigram
 	if err := db.QueryRow(`SELECT count(*) FROM sessions`).Scan(&stats.Sessions); err != nil {
 		return stats, err
 	}
@@ -1045,7 +1044,7 @@ func Stats(_ Store) (IndexStats, error) {
 	if err := db.QueryRow(`SELECT COALESCE(max(indexed_at),0) FROM sessions`).Scan(&stats.IndexedAt); err != nil {
 		return stats, err
 	}
-	if info, err := os.Stat(Path()); err == nil {
+	if info, err := os.Stat(x.Path()); err == nil {
 		stats.Bytes = info.Size()
 	}
 	return stats, nil

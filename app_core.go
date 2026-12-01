@@ -194,6 +194,7 @@ type App struct {
 	storage                *storage.Service      // 存储与清理引擎（组合根装配，Bindings 只做转发）
 	wipeGuard              *wipeguard.Service    // 工作区破坏防护引擎（同上）
 	sessionStore           *sessionstore.Store   // 会话存储实例（Service 与 sessionindex 共用）
+	sessionIndex           *sessionindex.Index   // 派生搜索索引（SQLite 句柄随实例走）
 	*aiTimerService                              // AI 计时器（internal/aitimer）
 	ctx                    context.Context
 	convert                *convertcli.Options
@@ -241,7 +242,7 @@ func NewApp() *App {
 		ActiveBrowserProfiles: browser.ActiveProfileDirs,
 		KeepWorktreeNames:     a.registeredWorktreePaths,
 		BeforeClear: map[string]func(string) (func(), error){
-			"session-index": func(string) (func(), error) { sessionindex.ResetFiles(); return nil, nil },
+			"session-index": func(string) (func(), error) { a.sessionIndex.Reset(); return nil, nil },
 			"ai-schedule":   func(string) (func(), error) { aischedule.Close(); return nil, nil },
 			"ai-usage":      func(string) (func(), error) { usagestats.Close(); return nil, nil },
 			"ai-sessions":   func(string) (func(), error) { return a.lockSessionsForClear() },
@@ -254,17 +255,19 @@ func NewApp() *App {
 	// 会话存储：应用数据目录不可用时 Store 为 nil，各绑定返回 appdata.ErrNoRoot，
 	// 派生索引（sessionindex）也拿同一个实例读会话——两处不再各自推一遍路径。
 	a.sessionStore = newSessionStore()
+	a.sessionIndex = sessionindex.NewIndex(appDataRoot())
 	a.Service = sessionstore.NewService(sessionstore.Deps{
 		Store: a.sessionStore,
 		Owner: callerWindowName,
 		Hooks: sessionstore.Hooks{
-			BodyChanged: sessionindex.MarkDirty,
-			MetaChanged: sessionindex.UpdateMeta,
-			Removed:     sessionindex.Delete,
-			Cleared:     sessionindex.Clear,
+			BodyChanged: a.sessionIndex.MarkDirty,
+			MetaChanged: a.sessionIndex.UpdateMeta,
+			Removed:     a.sessionIndex.Delete,
+			Cleared:     a.sessionIndex.Clear,
 		},
 	})
 	a.sessionindexService = sessionindex.New(sessionindex.Deps{
+		Index: a.sessionIndex,
 		Sessions: func() (sessionindex.Store, error) {
 			if a.sessionStore == nil {
 				return nil, appdata.ErrNoRoot
@@ -275,6 +278,7 @@ func NewApp() *App {
 	a.pluginsBindings = newPluginsBindings(a.Manager)
 	a.storageBindings = storage.NewBindings(a.storage)
 	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)
+	a.wireResourceWatch()
 	a.wireServiceHooks()
 	return a
 }

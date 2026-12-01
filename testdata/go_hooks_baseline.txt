@@ -49,7 +49,6 @@ reading.Logf
 run.Emit
 screenshot.FindParent
 screenshot.ParentForCall
-sessionindex.AppDataDir
 skills.Logf
 skills.Version
 terminal.Emit

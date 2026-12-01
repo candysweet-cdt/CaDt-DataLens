@@ -11,6 +11,8 @@ import "errors"
 
 // Deps 是宿主注入的引擎依赖。
 type Deps struct {
+	// Index 是派生索引实例（根壳按应用数据目录构造）。
+	Index *Index
 	// Sessions 返回会话读取能力（internal/sessionstore 的 Store 满足 Store 接口）。
 	Sessions func() (Store, error)
 }
@@ -22,6 +24,13 @@ type Service struct {
 
 // New 构造绑定承载类型。
 func New(deps Deps) *Service { return &Service{deps: deps} }
+
+func (s *Service) index() (*Index, error) {
+	if s.deps.Index == nil {
+		return nil, errors.New("索引实例未注入")
+	}
+	return s.deps.Index, nil
+}
 
 func (s *Service) sessions() (Store, error) {
 	if s.deps.Sessions == nil {
@@ -36,7 +45,11 @@ func (s *Service) AISessionSearch(query string, limit int) ([]SearchHit, error) 
 	if err != nil {
 		return nil, err
 	}
-	return Search(store, query, limit)
+	idx, err := s.index()
+	if err != nil {
+		return nil, err
+	}
+	return idx.Search(store, query, limit)
 }
 
 // AISessionSearchScoped 跨会话检索（brief=true 时走简要模式）。
@@ -46,7 +59,11 @@ func (s *Service) AISessionSearchScoped(query string, limit int, brief bool, wor
 	if err != nil {
 		return ScopedSearchResult{}, err
 	}
-	return SearchScoped(store, query, limit, brief, workspace)
+	idx, err := s.index()
+	if err != nil {
+		return ScopedSearchResult{}, err
+	}
+	return idx.SearchScoped(store, query, limit, brief, workspace)
 }
 
 // AISessionReindex 重建索引（JSONL 仍是唯一真源）。
@@ -55,7 +72,11 @@ func (s *Service) AISessionReindex() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return Reindex(store)
+	idx, err := s.index()
+	if err != nil {
+		return 0, err
+	}
+	return idx.Reindex(store)
 }
 
 // AISessionIndexStats 索引统计（前端设置页展示）。
@@ -64,10 +85,18 @@ func (s *Service) AISessionIndexStats() (IndexStats, error) {
 	if err != nil {
 		return IndexStats{}, err
 	}
-	return Stats(store)
+	idx, err := s.index()
+	if err != nil {
+		return IndexStats{}, err
+	}
+	return idx.Stats(store)
 }
 
 // AISessionIndexPath 返回索引库文件路径。
 func (s *Service) AISessionIndexPath() (string, error) {
-	return Path(), nil
+	idx, err := s.index()
+	if err != nil {
+		return "", err
+	}
+	return idx.Path(), nil
 }

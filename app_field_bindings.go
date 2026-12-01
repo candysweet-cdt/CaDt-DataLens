@@ -21,24 +21,27 @@ import (
 
 	"datalens/internal/appservices"
 	"datalens/internal/memo"
-	"datalens/internal/sessionindex"
 	"datalens/internal/watch"
 )
 
-func init() {
-	// 资源目录监听的 ai-session 变更异步标脏派生索引（MarkDirty 走 SQLite，回调必须快）。
+// wireResourceWatch 接资源目录监听：ai-session 变更异步标脏派生索引
+// （MarkDirty 走 SQLite，回调必须快，所以丢 goroutine）。
+//
+// 2026-12-01 从包级 init 移到这里：标脏现在打到 App 持有的索引实例上，
+// init 里拿不到 a.sessionIndex。
+func (a *App) wireResourceWatch() {
 	watch.Resources.OnEvent = func(kind, key string, paths []string, overflow bool) {
 		if kind != "ai-session" {
 			return
 		}
 		if overflow || len(paths) == 0 {
-			go sessionindex.MarkDirty(key)
+			go a.sessionIndex.MarkDirty(key)
 			return
 		}
 		for _, path := range paths {
 			norm := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
 			if strings.HasSuffix(norm, "session.v1.jsonl") || strings.HasSuffix(norm, "meta.json") {
-				go sessionindex.MarkDirty(key)
+				go a.sessionIndex.MarkDirty(key)
 				return
 			}
 		}

@@ -163,9 +163,8 @@ func TestSyncSessionIndexRebuildsDirty(t *testing.T) {
 // 回归：诊断面板调 Stats 只读索引状态，不能顺带重放脏会话——
 // 否则长会话会把「正在分析会话数据…」卡住，用户得点「重建搜索索引」才出数据。
 func TestStatsDoesNotRebuildDirtySessions(t *testing.T) {
-	dir := t.TempDir()
-	AppDataDir = func() string { return dir }
-	t.Cleanup(func() { ResetFiles(); AppDataDir = nil })
+	idx := NewIndex(t.TempDir())
+	t.Cleanup(idx.Reset)
 
 	store := sessionstore.New(t.TempDir())
 	header := `{"v":1,"t":"header","id":"s1","title":"诊断会话"}` + "\n"
@@ -177,16 +176,16 @@ func TestStatsDoesNotRebuildDirtySessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 先建索引（Search 会同步脏会话）
-	if _, err := Search(store, "第一次", 10); err != nil {
+	if _, err := idx.Search(store, "第一次", 10); err != nil {
 		t.Fatal(err)
 	}
 	// 追加新消息并标脏，此时索引里还没有这条新内容
 	if err := store.Append("s1", `{"v":1,"t":"msg","mid":"m2","m":{"role":"user","content":"后来新增","ts":2}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	MarkDirty("s1")
+	idx.MarkDirty("s1")
 
-	stats, err := Stats(store)
+	stats, err := idx.Stats(store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -614,28 +613,25 @@ type groupMetaStore struct {
 	logs  map[string]string
 }
 
-func (s *groupMetaStore) List() ([]string, error) { return s.metas, nil }
+func (s *groupMetaStore) List() ([]string, error)        { return s.metas, nil }
 func (s *groupMetaStore) Read(id string) (string, error) { return s.logs[id], nil }
 
 // TestUpdateMetaWritesGroup：meta 变更钩子写 group_name，改分组后覆盖旧值（ON CONFLICT 更新）。
 func TestUpdateMetaWritesGroup(t *testing.T) {
-	dir := t.TempDir()
-	oldDir := AppDataDir
-	AppDataDir = func() string { return dir }
-	ResetFiles()
-	t.Cleanup(func() { AppDataDir = oldDir; ResetFiles() })
+	idx := NewIndex(t.TempDir())
+	t.Cleanup(idx.Reset)
 
 	// UpdateMeta 有 Exists() 守卫：先建库文件（database 首次调用会建 schema）。
-	if _, err := database(); err != nil {
+	if _, err := idx.database(); err != nil {
 		t.Fatal(err)
 	}
 	meta := func(group string) string {
 		return `{"id":"m1","title":"标题","workspace":"","group":"` + group + `","updatedAt":1}`
 	}
-	UpdateMeta("m1", meta("前端"))
-	UpdateMeta("m1", meta("后端")) // 改分组：ON CONFLICT 更新路径
+	idx.UpdateMeta("m1", meta("前端"))
+	idx.UpdateMeta("m1", meta("后端")) // 改分组：ON CONFLICT 更新路径
 
-	db, err := database()
+	db, err := idx.database()
 	if err != nil {
 		t.Fatal(err)
 	}

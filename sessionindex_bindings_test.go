@@ -5,15 +5,13 @@ package main
 
 import (
 	"testing"
-
-	"datalens/internal/sessionindex"
 )
 
 func TestAppSessionSearchEndToEnd(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
-	t.Cleanup(sessionindex.ResetFiles)
-	// 2026-12-01 起会话存储随 Deps 注入，零值 App 不再自带实例，这里走完整装配。
+	// 2026-12-01 起会话存储与索引实例随 Deps 注入，零值 App 不再自带实例，这里走完整装配。
 	app := NewApp()
+	t.Cleanup(func() { app.sessionIndex.Reset() })
 	header := `{"v":1,"t":"header","id":"s1","title":"端到端会话"}` + "\n"
 	msg := `{"v":1,"t":"msg","mid":"m1","m":{"role":"user","content":"端到端搜索目标","ts":1}}` + "\n"
 	if err := app.AISessionAppend("s1", header+msg, true); err != nil {

@@ -51,7 +51,6 @@ import (
 	"datalens/internal/plugins"
 	"datalens/internal/reading"
 	"datalens/internal/run"
-	"datalens/internal/sessionindex"
 	"datalens/internal/sessionstore"
 	"datalens/internal/storage"
 	"datalens/internal/structuredir"
@@ -194,7 +193,6 @@ func init() {
 	// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），
 	// 这里只注入它们需要的应用数据目录、日志与窗口归属。
 	memo.SetDeps(memo.Deps{AppDataDir: appDataRoot, OwnerForCall: callerWindowName})
-	sessionindex.AppDataDir = appDataRoot
 	activity.AppDataDir = appDataRoot
 	activity.Logf = writeAppLog
 	usagestats.Logf = writeAppLog
@@ -312,7 +310,7 @@ func (a *App) storageLocation(name string) string {
 	case storage.LocDebugConsole:
 		return debugconsole.Path()
 	case storage.LocSessionIndex:
-		return sessionindex.Path()
+		return a.sessionIndex.Path()
 	case storage.LocScheduleDB:
 		return aischedule.Path()
 	case storage.LocUsageStats:
