@@ -2916,6 +2916,21 @@ const settingsPaneLifecycle = createSettingsPaneLifecycle({
     // 弹窗挂在 body（不在 .settings-pane 里），enhanceSetSelects 扫不到——打开后手动增强
     get enhanceSelect() { return settingsUI.enhanceSelect; },
 });
+// 设置 → 数据（缓存 / 数据条目）：设置页里最重的一个 pane，单独成模块。
+// 2026-12 补：工厂 import 了但创建语句漏了，导致 settings 页的「数据」pane
+// 一点开就 ReferenceError（settingsPaneStorage is not defined）。typecheck 之前
+// 看不见——main.js 还是 .js，不参与类型检查。
+const settingsPaneStorage = createSettingsPaneStorage({
+    get settings() { return settings; },
+    get applySettings() { return applySettings; },
+    get backend() { return backend; },
+    get flash() { return flash; },
+    get root() { return () => currentRoot() || ''; },
+    get enhanceSetSelects() { return () => settingsUI.enhanceSetSelects(); },
+    get openConfirmDialog() {
+        return (message, action, okLabel, title, variant) => openConfirmDialog(message, action, okLabel, title, variant);
+    },
+});
 // 设置 → 菜单管理：显隐 / 排序 / 模板，配置只在 settings.newFileMenu 一份
 const settingsPaneNewFileMenu = createSettingsPaneNewFileMenu({
     get settings() { return settings; },
