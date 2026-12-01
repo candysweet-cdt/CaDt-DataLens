@@ -181,16 +181,26 @@ export const SERVICE_TARGETS = [
     },
     {
         file: 'editor/editor-groups.ts',
-        mutable: 26,
+        mutable: 18,
         decision: 'planned',
-        note: '编辑器分组状态（分组/活动标签/几何）被 bridge 与 shell 多域读取，'
-            + '待判定是否成簇——若读写点确实跨域则服务化，否则登记 exempt。',
+        note: '【2026-12-02 判定：该服务化，但只限「分组树三件套 + groupSeq」】'
+            + 'editorGroups / splitRoot / focusedGroupId / groupSeq 四个状态共享同一生命周期，'
+            + '被判据 1、2、3 同时命中：shell/session-restore.ts:299,308 与 named-sessions.ts:251,260 '
+            + '**写** setFocusedGroupId / setSplitRoot，bridge 的 9 个视图经 addDocToFocusedGroup 写 docIds；'
+            + '且分组被序列化进会话（跨 DOM 生命周期）。另 11 个是拖拽/定位/rAF 等视图运行期状态，'
+            + '零外部消费者，属 exempt。'
+            + '数字由 26 修正为 18：原缩进口径把 8 个模块级函数的局部 let 算进来了（改用 TS AST 计数）。',
     },
     {
         file: 'bridge/bridge-memo-view.ts',
-        mutable: 24,
-        decision: 'planned',
-        note: '便签视图状态：待判定（多标签页共享还是单标签页自持）。',
+        mutable: 11,
+        decision: 'exempt',
+        note: '【2026-12-02 判定：不该服务化】单窗口实例自持，无跨域消费者——'
+            + 'openMemoTab 命中已有 doc 就 activate，一个窗口最多一个便签标签；'
+            + '所有状态 key 是 scope / scope|相对路径 / item.id，**没有任何状态按标签页 id 分桶**；'
+            + 'createBridgeMemoView 仅 2 个调用点（主窗口 + 便签独立窗），各持一份互不共享；'
+            + 'shell 只走方法面（open/list/add/update/remove），全仓无文件 import 其状态名。'
+            + '数字由 24 修正为 11：原缩进口径把 13 个函数局部 let 算进来了（改用 TS AST 计数）。',
     },
     {
         file: 'editor/editor-csv-view.ts',

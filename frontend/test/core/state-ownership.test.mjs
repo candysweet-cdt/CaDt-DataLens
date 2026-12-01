@@ -18,6 +18,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
+import ts from 'typescript';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {SERVICE_TARGETS} from '../../arch-policy.mjs';
@@ -28,26 +29,54 @@ const SRC = join(here, '..', '..', 'src');
 const MUTABLE = /^(?:export\s+)?(?:let|var)\s+[A-Za-z_$]/;
 const CONTAINER = /^(?:export\s+)?const\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*new\s+(?:Map|Set|WeakMap|WeakSet)\s*\(/;
 
-/** 按 R5 口径数一个文件里的宿主顶层可变状态声明。 */
-function countHostState(source) {
-    const lines = source.split('\n');
-    // 顶层工厂函数体的缩进约定是 4（`export function createXxx(deps) {` 下一层）
-    let hostIndent = null;
-    for (const line of lines) {
-        if (/^(?:export\s+)?(?:async\s+)?function\s+(?:create|init)[A-Za-z0-9_]*\s*\(/.test(line)) {
-            hostIndent = 4;
-            break;
-        }
-    }
+/**
+ * 按 R5 口径数一个文件里的宿主顶层可变状态声明（**用 TypeScript AST，不按缩进**）。
+ *
+ * 为什么改成 AST（2026-12-02）：原实现按「缩进 0 或 4」判，在**格式不统一**的文件上会数错。
+ * 典型例：`editor/editor-groups.ts` / `bridge/bridge-memo-view.ts` 里有模块级函数
+ * （缩进 0），它们的函数体也在缩进 4，于是几十个**函数内部局部 let** 被当成宿主状态：
+ * 前者数出 26（真实 18），后者数出 24（真实 11）。
+ *
+ * 更危险的是反例：`ai/ai-panel.js` 里 `requestActionApproval` / `requestApproval` 两个
+ * 内层函数被写成了**缩进 0**（JS 不依赖缩进，它们仍在 createAIPanel 内）。缩进口径在这种
+ * 文件上凑巧算对（113），但只要有人把某个内层函数改回缩进 4，数字就会莫名变化。
+ *
+ * AST 口径直接问「这个变量声明所在的那层块，是不是某个 create/init 工厂的函数体」——
+ * 与格式无关。实测三方对账（缩进 / 手写括号匹配 / AST）后以 AST 为准：
+ *   ai-panel 113（三方一致）、editor-groups 18、bridge-memo-view 11。
+ */
+function countHostState(source, filePath) {
+    const scriptKind = /\.tsx?$/.test(filePath) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
+    const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, scriptKind);
+
+    const isFactory = (node) => (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)
+        || ts.isArrowFunction(node))
+        && !!node.name && /^(?:create|init)[A-Z]/.test(node.name.text);
+
+    const isContainerInit = (node) => {
+        const init = node.initializer;
+        return !!init && ts.isNewExpression(init) && ts.isIdentifier(init.expression)
+            && ['Map', 'Set', 'WeakMap', 'WeakSet'].includes(init.expression.text);
+    };
+
     let n = 0;
-    for (const line of lines) {
-        const t = line.trim();
-        if (!t || t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) continue;
-        const ind = line.length - line.replace(/^\s+/, '').length;
-        const atHostLevel = ind === 0 || (hostIndent != null && ind === hostIndent);
-        if (!atHostLevel) continue;
-        if (MUTABLE.test(t) || CONTAINER.test(t)) n += 1;
-    }
+    const visit = (node) => {
+        if (ts.isVariableDeclaration(node) && node.initializer) {
+            // 往上找到包住它的第一层 Block（或 SourceFile），再看那层 Block 的父是不是工厂
+            let cursor = node.parent;
+            while (cursor && !ts.isBlock(cursor) && !ts.isSourceFile(cursor)) cursor = cursor.parent;
+            const owner = cursor && cursor.parent;
+            if (owner && isFactory(owner)) {
+                // 只在工厂**函数体直接子级**：即 cursor 必须正是 owner.body
+                if (cursor === owner.body) {
+                    const isConst = (node.parent.flags & ts.NodeFlags.Const) !== 0;
+                    if (!isConst || isContainerInit(node)) n += 1;
+                }
+            }
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(sf);
     return n;
 }
 
@@ -72,7 +101,7 @@ test('R5 宿主顶层可变状态只减不增', () => {
     for (const t of SERVICE_TARGETS) {
         const path = join(SRC, t.file);
         if (!existsSync(path)) continue; // 上一条已报
-        const actual = countHostState(readFileSync(path, 'utf8'));
+        const actual = countHostState(readFileSync(path, 'utf8'), path);
         checked += 1;
         if (actual > t.mutable) {
             problems.push(t.file + '：宿主顶层可变状态 ' + actual + ' 个，超过登记值 ' + t.mutable + '。\n'
@@ -92,7 +121,7 @@ test('R5 宿主顶层可变状态只减不增', () => {
 test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     const panel = SERVICE_TARGETS.find((t) => t.file === 'ai/ai-panel.js');
     assert.ok(panel, 'SERVICE_TARGETS 里少了 ai/ai-panel.js');
-    const actual = countHostState(readFileSync(join(SRC, panel.file), 'utf8'));
+    const actual = countHostState(readFileSync(join(SRC, panel.file), 'utf8'), join(SRC, panel.file));
     assert.ok(actual >= 100,
         'ai-panel.js 只数出 ' + actual + ' 个宿主顶层声明（期望 ≥100）：R5 的统计口径失效了'
         + '（顶层工厂函数的缩进约定变了？），修扫描，不要下调期望值。');
