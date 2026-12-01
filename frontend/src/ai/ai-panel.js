@@ -17920,7 +17920,8 @@ async function requestApproval(session, toolMessage, info) {
         openVirtualDoc(name, aiTextOf(read && read.text), {readOnlyFixed: true, viewKind: 'document'});
     };
 
-    let composerMod = createAIComposer({
+    // 只构造一次、从不重新赋值：这是模块句柄不是可变状态（原写成 let 属误分类）。
+    const composerMod = createAIComposer({
         el,
         backend,
         compactOf,

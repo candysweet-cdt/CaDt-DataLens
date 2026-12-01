@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 85,
+        mutable: 84,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -161,7 +161,9 @@ export const SERVICE_TARGETS = [
             + '归 createAISubagents 自持，宿主经 *Ref() 取活引用（91 → 87）。'
             + '⑭ S4a：stickBottom 归 ai/chat/ai-scroll-runtime.ts（滚动意图本就属滚动域）、'
             + 'inlineEdit 归 ai/chat/ai-inline-edit-state.ts（编辑会话；不塞进零状态的'
-            + 'ai-inline-edit 纯函数库）（87 → 85）。',
+            + 'ai-inline-edit 纯函数库）（87 → 85）。'
+            + '⑮ 顺手纠一处误分类：composerMod 是 createAIComposer 的句柄、从不重新赋值，'
+            + 'let 改 const（它不是状态，之前被计入 85）（85 → 84）。',
     },
     {
         file: 'main.ts',
