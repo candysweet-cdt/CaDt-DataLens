@@ -26,5 +26,3 @@ type Notifier struct {
 
 // NewNotifier 构造通知引擎。
 func NewNotifier(deps Deps) *Notifier { return &Notifier{deps: deps} }
-
-func (nt *Notifier) logf(level, format string, args ...any) { nt.deps.logf(level, format, args...) }

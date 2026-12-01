@@ -8,7 +8,6 @@ package browser
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -37,7 +36,6 @@ var (
 	procBrowserRegisterClassW            = browserUser32.NewProc("RegisterClassExW")
 	procBrowserCreateWindowEx            = browserUser32.NewProc("CreateWindowExW")
 	procBrowserDefWindowProcW            = browserUser32.NewProc("DefWindowProcW")
-	procBrowserGetMessageW               = browserUser32.NewProc("GetMessageW")
 	procBrowserTranslateMsg              = browserUser32.NewProc("TranslateMessage")
 	procBrowserDispatchMsg               = browserUser32.NewProc("DispatchMessageW")
 	procBrowserPostMessageW              = browserUser32.NewProc("PostMessageW")
@@ -716,12 +714,6 @@ func (h *Host) BrowserState(id string) (map[string]interface{}, error) {
 		return nil, jobErr
 	}
 	return state, taskErr
-}
-
-// jsonStringValue 把字符串编码为 JSON 字符串字面量（表达式内嵌用）。
-func jsonStringValue(s string) string {
-	raw, _ := json.Marshal(s)
-	return string(raw)
 }
 
 func (h *Host) BrowserEval(id string, script string) (string, error) {

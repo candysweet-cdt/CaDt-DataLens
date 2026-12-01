@@ -53,8 +53,6 @@ var (
 	procSetClassLongPtrW         = user32.NewProc("SetClassLongPtrW")
 	procLoadImageW               = user32.NewProc("LoadImageW")
 	procGetSystemMetrics         = user32.NewProc("GetSystemMetrics")
-	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
-	procSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
 	procGetModuleHandleW         = kernel32.NewProc("GetModuleHandleW")
 )
 

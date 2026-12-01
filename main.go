@@ -223,10 +223,4 @@ func main() {
 	}
 }
 
-// appExePath 返回当前 exe 路径（第二实例参数比对用；取不到时退回 os.Args[0]）。
-func appExePath() string {
-	if exe, err := os.Executable(); err == nil {
-		return exe
-	}
-	return os.Args[0]
-}
+

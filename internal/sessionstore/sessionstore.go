@@ -350,20 +350,6 @@ func (s *Store) lockSessionDir(id, workspace string, allowCreate bool) (string, 
 	return dir, nil
 }
 
-func (s *Store) ensureSessionDir(id string) (string, error) {
-	dir, err := s.sessionDir(id)
-	if err != nil {
-		return "", err
-	}
-	if err := s.EnsureRoot(); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("创建会话目录失败：%w", err)
-	}
-	return dir, nil
-}
-
 // RootGatePath 返回 Store 根的门闩路径（与根目录同级，根被改名/移动时不失效）。
 // 回合/写路径持共享，DeleteAll/存储清理持独占。
 func (s *Store) RootGatePath() string {

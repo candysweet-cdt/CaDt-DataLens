@@ -36,15 +36,6 @@ const (
 // 前端按字符串前缀 memo-busy: 识别；SaveResult.Busy 是结构化版本。
 var ErrBusy = errors.New("memo-busy: 快捷便签正在另一窗口编辑")
 
-// imageExtByMIME 放行的贴图类型（只信魔数嗅探结果，剪贴板图片基本都是 PNG）。
-var imageExtByMIME = map[string]string{
-	"image/png":  "png",
-	"image/jpeg": "jpg",
-	"image/gif":  "gif",
-	"image/webp": "webp",
-	"image/bmp":  "bmp",
-}
-
 // ===== 依赖与结果类型 =====
 // Deps 外部动作注入：全局作用域落在应用数据目录；OwnerForCall 从绑定 ctx 取
 // 调用方窗口名（多窗口写权租约的归属者）。

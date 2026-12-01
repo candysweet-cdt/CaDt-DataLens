@@ -328,37 +328,7 @@ func (h *browserCDPHandler) waitPump(timeout time.Duration) (string, error) {
 	return "", fmt.Errorf("CDP 调用超时（%.0fs）", timeout.Seconds())
 }
 
-// wait 在任意 goroutine 等待 CDP 完成（回调经宿主线程泵派发后填充 resultCh）。
-func (h *browserCDPHandler) wait(timeout time.Duration) (string, error) {
-	defer runtime.KeepAlive(h)
-	select {
-	case result := <-h.resultCh:
-		if result.errCode != 0 {
-			return "", fmt.Errorf("CDP 失败 0x%08x：%s", result.errCode, result.json)
-		}
-		return result.json, nil
-	case <-time.After(timeout):
-		return "", fmt.Errorf("CDP 调用超时（%.0fs）", timeout.Seconds())
-	}
-}
-
 // wvCallExecScript 用 ExecuteScript 槽位（29）跑脚本并拿 JSON 结果（诊断用，与 CDP 同样的 handler 形态）。
-
-// wvExecScriptFireAndForget nil handler 的 ExecuteScript（诊断：验证槽位与 JS 执行，不经 handler）。
-func wvExecScriptFireAndForget(wv *edge.ICoreWebView2, script string) error {
-	scriptPtr, err := windows.UTF16PtrFromString(script)
-	if err != nil {
-		return err
-	}
-	hr, _, _ := syscall.SyscallN(wvProc(wv, wvSlotExecuteScript),
-		uintptr(unsafe.Pointer(wv)),
-		uintptr(unsafe.Pointer(scriptPtr)),
-		0)
-	if hr != 0 {
-		return fmt.Errorf("ExecuteScript 0x%08x", hr)
-	}
-	return nil
-}
 
 // wvCallCDP 同步调用一个 DevTools Protocol 方法并返回结果 JSON。
 

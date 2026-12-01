@@ -535,14 +535,6 @@ func mcpRedactSecrets(env map[string]string, text string) string {
 	return text
 }
 
-// routeFor 公开名 → 路由信息（server / 原始名 / openWorld），前端留痕用。
-func (m *Manager) routeFor(publicName string) (mcpRoute, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	route, ok := m.routes[publicName]
-	return route, ok
-}
-
 // callTool 按公开名查表路由（绝不字符串反解），转发到对应 server 的原始名。
 // 失败路径文本经 env 值脱敏（args 可能把密钥带进错误回显）。
 func (m *Manager) CallTool(publicName string, args json.RawMessage) (CallResult, error) {

@@ -83,16 +83,6 @@ func validateChanges(s *dbSession, ch TableChanges, meta *DBTableMeta) error {
 	return nil
 }
 
-// sortedKeys map 键排序（预览 SQL 的列序确定，避免 map 遍历随机）。
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
 func sortedPtrKeys(m map[string]*string) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

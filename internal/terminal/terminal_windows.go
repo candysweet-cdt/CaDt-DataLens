@@ -355,27 +355,6 @@ func (s *termSession) closeAll() {
 	})
 }
 
-func (m *terminalManager) closeAll() {
-	m.mu.Lock()
-	ids := make([]string, 0, len(m.sessions))
-	for id := range m.sessions {
-		ids = append(ids, id)
-	}
-	m.mu.Unlock()
-	for _, id := range ids {
-		m.mu.Lock()
-		s := m.sessions[id]
-		m.mu.Unlock()
-		if s != nil {
-			s.terminate()
-			s.closeAll()
-		}
-	}
-	m.mu.Lock()
-	m.order = nil
-	m.mu.Unlock()
-}
-
 // ===== 绑定方法 =====
 func (t *Terminal) TermCreate(cols, rows int, shell string, cwd string) (map[string]string, error) {
 	resolvedShell, err := normalizeTermShell(shell)

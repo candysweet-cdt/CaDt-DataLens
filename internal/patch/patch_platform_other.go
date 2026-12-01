@@ -20,13 +20,5 @@ func lockPatchWorkspace(root string, timeout time.Duration) (func(), error) {
 	return func() {}, nil
 }
 
-func openExclusiveProbe(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	return f.Close()
-}
-
 // patchStdoutUsable 非 Windows 平台默认标准输出可用。
 func PatchStdoutUsable() bool { return true }

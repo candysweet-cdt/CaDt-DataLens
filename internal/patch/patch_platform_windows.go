@@ -71,27 +71,6 @@ func lockPatchWorkspace(root string, timeout time.Duration) (func(), error) {
 	}
 }
 
-// openExclusiveProbe 探测目标是否被其他程序独占：拿不到读共享就说明被锁住。
-func openExclusiveProbe(path string) error {
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return err
-	}
-	h, err := windows.CreateFile(
-		name,
-		windows.GENERIC_READ,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil,
-		windows.OPEN_EXISTING,
-		windows.FILE_ATTRIBUTE_NORMAL,
-		0,
-	)
-	if err != nil {
-		return err
-	}
-	return windows.CloseHandle(h)
-}
-
 // patchStdoutUsable 判断标准输出句柄是否可用：GUI 子系统进程从某些 shell 启动时，
 // STD_OUTPUT_HANDLE 可能指向一个 wFile 类型未知的句柄，写入会静默失败。
 func PatchStdoutUsable() bool {

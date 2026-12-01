@@ -379,14 +379,6 @@ func (c *mcpClient) setStatus(mutate func(*mcpStatus)) {
 	mutate(&c.status)
 }
 
-func (c *mcpClient) setStatusFailed(reason, errText string) {
-	c.setStatus(func(s *mcpStatus) {
-		s.State = "failed"
-		s.Reason = reason
-		s.LastError = errText
-	})
-}
-
 func (c *mcpClient) snapshotStatus() mcpStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -401,12 +393,6 @@ func (c *mcpClient) currentTools() map[string]RemoteTool {
 		out[k] = v
 	}
 	return out
-}
-
-func (c *mcpClient) diagnostics() (serverName, instructions, stderr string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.serverName, c.instructions, c.stderrLog.String()
 }
 
 // mcpProbeResult 探测结果。durationMs 不含清理时间——用户关心「多快能连上」。

@@ -86,8 +86,6 @@ func (a *App) finishConvertWithError(err error) {
 	go quitApp()
 }
 
-func (a *App) convertMode() bool { return a.convert != nil }
-
 func (a *App) waitConvertTimeout() {
 	go func() {
 		<-time.After(30 * time.Second)

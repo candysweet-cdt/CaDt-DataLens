@@ -258,15 +258,6 @@ func (c *rpcConn) shutdown() {
 	c.closeOnce.Do(func() { close(c.closed) })
 }
 
-func (c *rpcConn) isClosed() bool {
-	select {
-	case <-c.closed:
-		return true
-	default:
-		return false
-	}
-}
-
 func mcpLogPreview(b []byte, n int) string {
 	s := string(b)
 	if len(s) > n {

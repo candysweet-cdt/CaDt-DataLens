@@ -8,7 +8,6 @@ package sessionstore
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"datalens/internal/appdata"
@@ -60,5 +59,3 @@ func (s *Service) owner(ctx context.Context) string {
 	}
 	return strings.TrimSpace(s.deps.Owner(ctx))
 }
-
-var errNoStore = errors.New("会话存储未就绪")

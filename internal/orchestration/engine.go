@@ -56,12 +56,6 @@ type Deps struct {
 	Logf               func(level, format string, args ...any)
 }
 
-func (d Deps) logf(level, format string, args ...any) {
-	if d.Logf != nil {
-		d.Logf(level, format, args...)
-	}
-}
-
 type ticket struct {
 	Token           string
 	OrchestrationID string

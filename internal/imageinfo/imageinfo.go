@@ -318,8 +318,7 @@ func newTiffReader(data []byte, start int) *tiffReader {
 	return r
 }
 
-// u16 / u32 收**相对 TIFF 头**的偏移；越界安全返回 0（调用方对 0 的语义已容错）。
-func (r *tiffReader) u16(rel int) uint16 { return tiffU16(r.data, r.base+rel, r.le) }
+// u32 收**相对 TIFF 头**的偏移；越界安全返回 0（调用方对 0 的语义已容错）。
 func (r *tiffReader) u32(rel int) uint32 { return tiffU32(r.data, r.base+rel, r.le) }
 
 func (r *tiffReader) firstIFD() int {
@@ -387,11 +386,6 @@ func (r *tiffReader) collectIFD(ifdRel int, maxHops int) tiffTags {
 		ifdRel = next
 	}
 	return out
-}
-
-func (t tiffTags) get(tag uint16) (tiffTag, bool) {
-	v, ok := t.tags[tag]
-	return v, ok
 }
 
 // intValue：SHORT/LONG 值按 TIFF 全局字节序解 int。

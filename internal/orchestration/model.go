@@ -615,14 +615,6 @@ func batchActive(status string) bool {
 	return false
 }
 
-func batchTerminal(status string) bool {
-	switch status {
-	case BatchDone, BatchFailed, BatchSkipped, BatchCancelled:
-		return true
-	}
-	return false
-}
-
 func effectiveTimeout(o *Orchestration, b *Batch) int64 {
 	if b.TimeoutMs > 0 {
 		return b.TimeoutMs

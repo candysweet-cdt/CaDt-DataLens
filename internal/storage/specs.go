@@ -85,13 +85,6 @@ func appDirTarget(name string) target {
 	return target{path: func(s *Service, _ string) string { return s.appDirName(name) }}
 }
 
-func appDirChildrenTarget(name string, include func(name string) bool) target {
-	t := appDirTarget(name)
-	t.children = true
-	t.include = include
-	return t
-}
-
 func workspaceTarget(sub string) target {
 	return target{path: func(s *Service, ws string) string { return s.workspaceSubPath(ws, sub) }}
 }

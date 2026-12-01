@@ -4,7 +4,6 @@ package orchestration
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -727,14 +726,4 @@ func maxBatchTimeout(plan *PlanRequest) int64 {
 		}
 	}
 	return max
-}
-
-// batchIDsInOrder 计划顺序（仅用于稳定输出与测试）。
-func batchIDsInOrder(o *Orchestration) []string {
-	ids := make([]string, 0, len(o.Batches))
-	for _, b := range o.Batches {
-		ids = append(ids, b.ID)
-	}
-	sort.Strings(ids)
-	return ids
 }
