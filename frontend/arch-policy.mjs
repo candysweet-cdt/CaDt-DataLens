@@ -166,7 +166,18 @@ export const SERVICE_TARGETS = [
             + 'let 改 const（它不是状态，之前被计入 85）（85 → 84）。'
             + '⑯ S4b：压缩任务（oneShot）的独占槽进 ai/session/ai-compact-run.ts。'
             + '它和 streams 的关键区别是「全局单例」，原来只靠注释说明；搬进模块后单例写在'
-            + '一个槽上，谁想按会话复制都绕不过去（84 → 83）。',
+            + '一个槽上，谁想按会话复制都绕不过去（84 → 83）。'
+            + '⑰ S6 收口（137 → 83）：剩下这些**有意保留**，不是没做完——'
+            + '(a) config 值本身与 bootstrap/reload 读路径（bootstrap 读盘后要 adoptWorkspaceSession、'
+            + '按 viewedId 决定是否重绘，与会话接管交织；硬切会变成一层空壳转发）；'
+            + '(b) streams / stream（每会话流表，70 处引用，随流式状态机整体评估）；'
+            + '(c) mode（7 处局部同名遮蔽 const mode = externalModeOf(...)，全局替换会误伤那 7 段，'
+            + '而 float/fullscreen 布局无测试覆盖，不值得为 1 个状态冒这个险）；'
+            + '(d) 面板本地 UI 槽位（floatCollapsed / scrollLastTop / usagePopoverEl / '
+            + 'modelListPickerEl 等）：单宿主单写点、无跨模块消费者，按 R7 判据「只多一层间接、'
+            + '零收益」，搬出去就是刷指标；'
+            + '(e) 定时器句柄与一次性 promise（fontSaveTimer / listRefreshTimer / evictTimer / '
+            + 'configReady 等）：与各自 DOM/IO 循环同生共死，离开宿主没有意义。',
     },
     {
         file: 'main.ts',
