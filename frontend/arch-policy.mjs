@@ -62,6 +62,112 @@
 //   · 跨分区 import 会多出一条新边（arch-check R1/R2 拦下）。正确做法是改成 deps
 //     注入，而不是往基线里加一行。
 
+// ── 服务边界判据（R5–R7，2026-12 定，从 core/container.ts + state/ 五个服务的实践总结）──
+// 上面两套判据回答「要不要拆」，这三条回答「拆完长什么样」。缺了它们，服务化产出的东西会
+// 变成事实上的规范——后来者只能照抄，说不出为什么，也不知道边界在哪。
+//
+// R5 服务化射程
+//   上面「状态服务化判据」写的是「main.js 顶层的裸 let」。实际射程是**任何宿主的顶层可变
+//   状态簇**，不限 main.js：模块级（缩进 0）或顶层工厂 `createXxx(){…}` 的函数体（缩进 4）。
+//   统计口径（守卫按此实现，别改成"数所有 let"）：
+//     · 计入：该层级的 `let/var`、以及 `const x = new Map()/Set()/WeakMap()/WeakSet()`
+//     · 不计：函数内部的局部 let —— 那是实现细节，不是状态所有权
+//     实测（2026-12）：240 个文件有此类声明，合计 1,380 个；ai-panel 142 / main 42。
+//     若把函数内 let 也数进来，ai-panel 会变成 381、全仓 3,572（几乎每个文件都"超标"），
+//     那样的阈值只会制造噪音。
+//   守卫不做「≤N 硬阈值」（240 个文件全超标），改「登记 + 只减不增」：
+//     ≥20 的最大簇登记在 SERVICE_TARGETS，实际值超过登记值即红；服务化落地后登记值
+//     必须下调——下调就是进度，和其它基线守卫同一套语义。
+//
+// R6 三层角色（服务 / 域模块 / 纯函数，各自能拿什么）
+//   service  可变状态的唯一所有者 + 稳定方法面。**只在 state/ 分区声明，只由组合根 new。**
+//            服务之间不互相 container.get，依赖写成构造参数（arch-check R1/R2 保证 state/ 内无环）。
+//   domain   `createXxx(deps)` 编排层。deps 收 service 实例 + 宿主回调；自身不持有裸状态。
+//   pure     无状态、无 DOM、可单测；不 import 宿主。
+//   实测（2026-12）：state/ 下 5 个 Service（Doc/Workspace/Settings/Notify/UiShell），
+//   `new *Service(` 全在 main.ts，零违规——守卫把它钉住，防止后来者在域模块里直接 new。
+//
+// R7 域模块 deps 允许的形状
+//   收：① service 实例 ② 宿主回调（函数）③ 只读配置对象
+//   不收：可变容器（类型侧已由 deps-container-guard 拦）、宿主 let 的 getter 属性
+//   getter 活引用本身是合法的过渡形态（AGENTS.md「导出可变 let 状态一律 getter 活引用」），
+//   但它是「状态还没有主人」的信号：新模块一律收 service，不要新增 getter 注入。
+//   **本条不配守卫**：要判定"这个 getter 是活引用还是快照"必须看运行时行为，静态扫描判不出，
+//   硬造一条只会误报。规则留作评审指引，机械约束靠 R6 的构造边界。
+
+/** 服务类声明所在分区：R6。 */
+export const SERVICE_CLASS_DIR = 'state/';
+
+/** 唯一允许 `new *Service(` 的文件：R6（组合根）。 */
+export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
+
+/**
+ * R5 登记表：宿主顶层可变声明 ≥20 的状态簇。只减不增。
+ *
+ * 每条：file（相对 src/）、mutable（登记时的实测值）、decision（怎么处置）、note（为什么）。
+ * 服务化落地后把 mutable 下调；**上调需要在提交信息里说明**，否则守卫会红。
+ */
+export const SERVICE_TARGETS = [
+    {
+        file: 'ai/ai-panel.js',
+        mutable: 142,
+        decision: 'planned',
+        note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
+            + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。',
+    },
+    {
+        file: 'main.ts',
+        mutable: 42,
+        decision: 'partial',
+        note: '已有 5 个服务（doc / workspace / settings / notify / ui-shell）消化了一部分；'
+            + '余下的按服务化判据逐个判定，不追「清零」（配置快照与单例槽位明确不该服务化）。',
+    },
+    {
+        file: 'editor/structure.ts',
+        mutable: 56,
+        decision: 'exempt',
+        note: '结构面板的渲染缓存 + worker 句柄：单宿主 + 单写点，没有跨模块消费者，'
+            + '属「单例对象槽位」（判据 ❌ 第三条：只多一层间接，零收益）。',
+    },
+    {
+        file: 'db/db-table-grid.ts',
+        mutable: 37,
+        decision: 'exempt',
+        note: '表格视图的滚动/选择/列宽缓存：DOM 生命周期内自洽，退窗口即失效，'
+            + '不是跨模块共享状态。',
+    },
+    {
+        file: 'explorer/explorer.ts',
+        mutable: 31,
+        decision: 'exempt',
+        note: '判据 ❌ 第二条点名的「单例对象槽位」。',
+    },
+    {
+        file: 'reading/reading.ts',
+        mutable: 28,
+        decision: 'exempt',
+        note: '阅读模式是独占式视图（show()/close()），状态随视图生命周期，无跨域消费者。',
+    },
+    {
+        file: 'editor/editor-groups.ts',
+        mutable: 26,
+        decision: 'planned',
+        note: '编辑器分组状态（分组/活动标签/几何）被 bridge 与 shell 多域读取，'
+            + '待判定是否成簇——若读写点确实跨域则服务化，否则登记 exempt。',
+    },
+    {
+        file: 'bridge/bridge-memo-view.ts',
+        mutable: 24,
+        decision: 'planned',
+        note: '便签视图状态：待判定（多标签页共享还是单标签页自持）。',
+    },
+    {
+        file: 'editor/editor-csv-view.ts',
+        mutable: 20,
+        decision: 'exempt',
+        note: 'CSV 视图的编辑缓冲与选择态：随标签页生命周期，无跨域消费者。',
+    },
+];
 
 /** 分区层级：0 最底层，数字越大越靠近组合根。 */
 export const TIERS = {
