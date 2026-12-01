@@ -3772,7 +3772,12 @@ if (rt) {
 
 const menuBarMod = createMenuBar({
     get activityLog() { return activityLog; },
-    get closeAllMenus() { return closeAllMenus; },
+    // 下拉渲染需要的四项：菜单项清单 + 子菜单用的右键菜单实例 + 预测锥判定
+    menuItems: (kind) => menuItems(kind),
+    ctxMenu: () => ctxMenu,
+    inSubmenuCone: (x, y, anchor, menu) => inSubmenuCone(x, y, anchor, menu),
+    pointInRect: (x, y, rect) => pointInRect(x, y, rect),
+    submenuConeDelay: SUBMENU_CONE_CLOSE_DELAY_MS,
     get currentMode() { return docSvc.currentMode; },
     get editor() { return docSvc.editor; },
     get els() { return els; },
@@ -3781,13 +3786,13 @@ const menuBarMod = createMenuBar({
     get flushCsvCellEditor() { return flushCsvCellEditor; },
     get getFormatSettings() { return getFormatSettings; },
     get markDocDirty() { return markDocDirty; },
-    get openMenu() { return openMenu; },
     get renderCsvTableView() { return renderCsvTableView; },
     get settings() { return settings; },
     get textArea() { return textArea; },
     get updateStatus() { return updateStatus; },
 });
-const {clickEditorButton, formatDocument, getOpenMenuEl, hideMenuBar, menuBar, menuKeyMap, openMenuByKind, setOpenMenuEl, showMenuBar} = menuBarMod;
+// 下拉的渲染与开关自本批起由 shell/menu-bar.ts 实现（原先反向依赖本文件）
+const {clickEditorButton, closeAllMenus, formatDocument, getOpenMenuEl, hideMenuBar, menuBar, menuKeyMap, openMenu, openMenuByKind, setOpenMenuEl, showMenuBar} = menuBarMod;
 // switchMode 外壳负责操作留痕（view.switch）；实际切换在 applySwitchMode。
 const modeSwitch = createModeSwitch({
     set currentMode(v) { docSvc.currentMode = v; },
@@ -4267,160 +4272,6 @@ const menuItems = createMenuItems({
     openDevTools: (...a) => openDevTools(...a),
 });
 
-function renderDropdown(menuEl) {
-    const dd = menuEl.querySelector('.dropdown');
-    dd.textContent = '';
-    for (const it of menuItems(menuEl.dataset.menu)) {
-        if (it.sep) {
-            const s = document.createElement('div');
-            s.className = 'menu-sep';
-            dd.appendChild(s);
-            continue;
-        }
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'menu-item' + (it.disabled ? ' disabled' : '');
-        const icon = document.createElement('span');
-        icon.className = 'mi-icon' + (it.iconClass ? ' ' + it.iconClass : '');
-        renderMenuIcon(icon, it);
-        const label = document.createElement('span');
-        label.className = 'mi-label';
-        label.textContent = it.label;
-        const key = document.createElement('span');
-        key.className = 'mi-key';
-        key.textContent = it.shortcut || '';
-        row.append(icon, label, key);
-        if (it.submenu) {
-            const arrow = document.createElement('span');
-            arrow.className = 'ctx-arrow';
-            arrow.innerHTML = iconSvg('chevron-right', 10);
-            row.appendChild(arrow);
-            row.addEventListener('mouseenter', () => {
-                if (!it.disabled) openDropdownSubmenu(row, it.submenu);
-            });
-            row.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (!it.disabled) openDropdownSubmenu(row, it.submenu);
-            });
-        } else {
-            row.addEventListener('mouseenter', (e) => {
-                if (!ctxMenu || !ctxMenu.isOpen()) return;
-                // 菜单条下拉的子菜单是独立 ctxMenu 实例：指针在下拉项的预测锥内
-                // （斜向走向子菜单）时延迟收起，锥外立即收起。复用 lastMouseX/Y 到点复核。
-                const px = typeof e.clientX === 'number' ? e.clientX : lastMouseX;
-                const py = typeof e.clientY === 'number' ? e.clientY : lastMouseY;
-                if (dropdownSubAnchor && px != null && inSubmenuCone(px, py,
-                    dropdownSubAnchor.getBoundingClientRect(), ctxMenu.rootEl().getBoundingClientRect())) {
-                    clearTimeout(dropdownSubCloseTimer);
-                    dropdownSubCloseTimer = setTimeout(() => {
-                        dropdownSubCloseTimer = 0;
-                        if (!ctxMenu || !ctxMenu.isOpen()) return;
-                        const r = ctxMenu.rootEl().getBoundingClientRect();
-                        if (lastMouseX >= 0 && pointInRect(lastMouseX, lastMouseY, r)) return;
-                        ctxMenu.close();
-                    }, SUBMENU_CONE_CLOSE_DELAY_MS);
-                    return;
-                }
-                clearTimeout(dropdownSubCloseTimer);
-                ctxMenu.close();
-            });
-            row.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (it.disabled) return;
-                hideMenuBar();
-                it.action();
-            });
-        }
-        dd.appendChild(row);
-    }
-}
-
-// 子菜单动作执行后也要把菜单条收回三横（IDEA 同款）
-function wrapMenuActions(items) {
-    return items.map((it) => {
-        if (it.submenu) return {...it, submenu: wrapMenuActions(it.submenu)};
-        if (it.action) return {...it, action: (...args) => { hideMenuBar(); it.action(...args); }};
-        return it;
-    });
-}
-
-// 菜单条下拉子菜单的预测锥状态：锚点行 + 挂起收起计时器（onClose 复位锚点）
-let dropdownSubAnchor = null;
-let dropdownSubCloseTimer = 0;
-// 下拉的弹层栈条目：Esc 由栈按层序退（closeAllMenus 的每条路径都要出栈）
-let menubarPopHandle = null;
-
-function openDropdownSubmenu(anchor, items) {
-    if (!ctxMenu || !items || !items.length) return;
-    const rect = anchor.getBoundingClientRect();
-    clearTimeout(dropdownSubCloseTimer);
-    // open() 会先跑上一个菜单的 onClose（把 dropdownSubAnchor 清掉），锚点必须在 open 之后再记
-    ctxMenu.open(wrapMenuActions(items), rect.right + 2, rect.top - 4, {
-        onClose: () => { dropdownSubAnchor = null; },
-    });
-    dropdownSubAnchor = anchor;
-}
-
-function closeAllMenus() {
-    document.querySelectorAll('#menubar .menu').forEach((m) => {
-        m.classList.remove('open');
-        m.querySelector('.dropdown').classList.add('hidden');
-    });
-    if (menubarPopHandle) {
-        menubarPopHandle.dispose();
-        menubarPopHandle = null;
-    }
-    if (ctxMenu) ctxMenu.close();
-    setOpenMenuEl(null);
-}
-
-function openMenu(menuEl) {
-    closeAllMenus();
-    renderDropdown(menuEl);
-    const dd = menuEl.querySelector('.dropdown');
-    dd.classList.remove('hidden');
-    dd.style.maxHeight = '';
-    dd.style.overflowY = '';
-    // 窗口高度不够时限制在视口内并内部滚动（IDEA 同款），不再被底边截断
-    const rect = dd.getBoundingClientRect();
-    const available = window.innerHeight - rect.top - 8;
-    if (rect.height > available && available > 120) {
-        dd.style.maxHeight = available + 'px';
-        dd.style.overflowY = 'auto';
-    }
-    menuEl.classList.add('open');
-    setOpenMenuEl(menuEl);
-    // 下拉进全局弹层栈：Esc 由栈按层序退；z-index 也由栈分配（menu 档）
-    menubarPopHandle = overlayStack.open({
-        id: 'menubar-dropdown', kind: 'menu', el: dd,
-        onClose: () => { closeAllMenus(); return true; },
-    });
-}
-
-// 菜单条在静止鼠标下唤出时会补发 mouseenter，坐标与上次真实移动相同则不算悬停切换
-let lastMouseX = -1, lastMouseY = -1;
-document.addEventListener('mousemove', (e) => { lastMouseX = e.clientX; lastMouseY = e.clientY; }, true);
-document.querySelectorAll('#menubar .menu').forEach((menuEl) => {
-    menuEl.querySelector('.menu-label').addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (getOpenMenuEl() === menuEl) {
-            closeAllMenus();
-            return;
-        }
-        openMenu(menuEl);
-    });
-    menuEl.querySelector('.menu-label').addEventListener('mouseenter', (e) => {
-        if (e.clientX === lastMouseX && e.clientY === lastMouseY) return;
-        if (getOpenMenuEl() && getOpenMenuEl() !== menuEl) openMenu(menuEl);
-    });
-});
-window.addEventListener('blur', () => hideMenuBar());
-document.addEventListener('click', (e) => {
-    if (menuBar.classList.contains('hidden')) return;
-    const t = e.target;
-    if (t && t.closest && (t.closest('#menubar') || t.closest('.ctx-menu'))) return;
-    hideMenuBar();
-}, true);
 
 // ===== 查找状态 / 输入目标判定 / 关闭浮层（快捷键分发的前置判定）=====
 function updateSearchState() {

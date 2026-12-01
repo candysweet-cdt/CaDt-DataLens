@@ -133,7 +133,11 @@ const main = readFileSync(here + '../../src/main.js', 'utf8');
 //       5181 → 5187（2026-12 P0 服务层）：设置域三个状态服务（settings/notify/ui）的
 //       构造 + createSettingsUI 的 9 个入口装配。原 60 个 getter 收成服务对象，
 //       行数略增是因为服务构造是显式的；后续把服务创建挪进 bootstrap/ 后会回落。
-const MAIN_BASELINE_LINES = 5187;
+//       5187 → 5038（2026-12 P1）：菜单条下拉的渲染与开关（renderDropdown / openMenu /
+//       closeAllMenus / wrapMenuActions / openDropdownSubmenu + 5 个模块级状态 + 三处
+//       事件绑定，共 154 行）搬进 shell/menu-bar.ts，顺带消除了该模块对 main.js 的
+//       反向依赖（原先经 deps 拿 openMenu / closeAllMenus）。
+const MAIN_BASELINE_LINES = 5038;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
