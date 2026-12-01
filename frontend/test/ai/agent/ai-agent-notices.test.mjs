@@ -938,7 +938,10 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(src, /releaseTurnLease\(current\.sessionId, resumeTarget\)/);
     assert.match(src, /if \(anyStreaming\(\) \|\| oneShot \|\| compactStartingSessionId\) return;/);
     assert.match(src, /if \(sessionById\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
-    assert.match(src, /const compactPreparationAbort = new Map\(\)/);
+    // S3：Map 迁进 ai/session/ai-session-inflight.ts，宿主改取活引用
+    assert.match(src, /compactPreparationAborts\(\)/);
+    assert.match(readFileSync(new URL('../../../src/ai/session/ai-session-inflight.ts', import.meta.url), 'utf8'),
+        /const compactPreparationAbort = new Map/);
     assert.match(src, /const abortPreparation = \(\) => releasePreparationLease\(\)\.then/);
     assert.match(lease, /releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     // 分区状态与「已有循环只登记回调」的守卫：Map 现在带泛型注解，断言不绑具体写法

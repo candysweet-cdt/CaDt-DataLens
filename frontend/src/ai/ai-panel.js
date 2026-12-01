@@ -45,6 +45,7 @@ import {createAISessionHistory} from './session/ai-session-history.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
 import {pickEvictable} from './session/ai-session-hydration.ts';
+import {reloadingSessions, startingTurnSessions, nextStartingTurnSeq, nextCompactPreparationSeq, isCompactPreparationCurrent, compactPreparationAborts, nextSwitchSeq, isSwitchCurrent} from './session/ai-session-inflight.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
@@ -953,10 +954,9 @@ export function createAIPanel(options) {
     // 压缩的租约获取是异步的：oneShot 还没挂上时用这个标志挡住同一会话重复发起。
     // 按 sessionId 隔离，避免多工作区下 A 压缩准备时误阻塞 B 的后台通知。
     let compactStartingSessionId = '';
-    let compactPreparationSeq = 0;
-    const compactPreparationAbort = new Map(); // sessionId -> 释放已取租约并收尾准备态
+    // 压缩准备态的世代与取消收尾在 ai/session/ai-session-inflight.ts（S3）。
     // 资源 watch 正在整份重读的会话：重读期间禁止起新轮/压缩，避免覆盖刚 push 的消息。
-    const sessionReloading = new Set();
+    const sessionReloading = reloadingSessions(); // 容器由 inflight 模块创建（S3）
     // 会话「忙不忙」（生成中 / 压缩中）的唯一口径：原先 20+ 处逐字重复
     // `streamOf(id) || compactOf(id)`（有的写 streams.has）。判定本体在 ai-session-scope.js，
     // 这里只把三个闭包状态注入进去（建在状态声明之后，任何调用点都能安全引用）。
@@ -2566,7 +2566,7 @@ export function createAIPanel(options) {
         for (const id of streams.keys()) add(id);
         for (const id of startingTurns) add(id);
         if (compactStartingSessionId) add(compactStartingSessionId);
-        for (const id of compactPreparationAbort.keys()) add(id);
+        for (const id of compactPreparationAborts().keys()) add(id);
         for (const id of sessionReloading) add(id);
         // 支线对话标签页正在显示的会话（面板外的另一份视图，正文被抽空会白屏）
         for (const id of sideChatHosts.keys()) add(id);
@@ -11204,13 +11204,12 @@ async function requestApproval(session, toolMessage, info) {
     // 注册，applyLoadedSessions 的 anyStreaming 守卫看不见它——若此时磁盘重读整体替换
     // sessions 数组，起轮流程会继续往被淘汰的对象上写用户消息与 assistant 占位（界面看不
     // 见、persistSessions 也遍历不到）。登记后由 applyLoadedSessions 保留内存版本。
-    const startingTurns = new Set();
-    const startingTurnTokens = new Map();
-    let startingTurnSeq = 0;
+    const startingTurns = startingTurnSessions();
+    const startingTurnTokens = new Map(); // 令牌表仍随起轮流程（见 S3 说明）
 
     function beginStartingTurn(sessionId) {
         if (startingTurns.has(sessionId)) return 0;
-        const token = ++startingTurnSeq;
+        const token = nextStartingTurnSeq();
         startingTurns.add(sessionId);
         startingTurnTokens.set(sessionId, token);
         return token;
@@ -15161,14 +15160,14 @@ async function requestApproval(session, toolMessage, info) {
 
     // 切换序号令牌：switchSession 在工作区对齐（syncWorkspaceToSession）处 await——
     // 复用探测最长等 2.5s，期间用户又点别的会话时以最后那次为准（并发交错守卫）。
-    let switchSeq = 0;
+    // 切换世代在 ai/session/ai-session-inflight.ts（S3）。
 
     // 「当前会话不是由 switchSession 改的」入口（新建 / 新建临时会话 / 删除兜底 / 工作区
     // 对齐 / 磁盘重读兜底）必须调用它：否则在飞的切换与补水回调会按**旧意图**继续落地，
     // 把用户刚新建的会话切走并顺手当成空会话删掉（实测：点开未加载的大会话后立刻点
     // 「新建会话」，几秒后界面又跳回旧会话，新建的空会话也不见了）。
     function invalidatePendingSwitch() {
-        switchSeq += 1;
+        nextSwitchSeq();
         pendingSwitchId = '';
     }
 
@@ -15176,7 +15175,7 @@ async function requestApproval(session, toolMessage, info) {
     // 列表点击 / 桥（AI 工具 · 深链 · 跨窗复用事件）/ 补水重试 / 归档兜底等在日志里同形
     // （actor 硬编码 user），不带来源就无法区分「用户点的」和「程序切的」。未传按 'user'。
     async function switchSession(id, origin) {
-        const mySeq = ++switchSeq;
+        const mySeq = nextSwitchSeq();
         let target = sessionList().find((s) => s.id === id);
         if (!target) return;
         // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
@@ -15206,7 +15205,7 @@ async function requestApproval(session, toolMessage, info) {
         // await 期间又触发了别的切换（连点/软切换/新建会话）：以最后那次为准，本半段作废。
         // 工作区切换是 sync 的既成副作用（openFolderWorkspace 已落地），这里按新工作区
         // 再对齐一次，避免「面板会话属于 A 仓、工具却按 B 仓解析」的错配。
-        if (mySeq !== switchSeq) {
+        if (!isSwitchCurrent(mySeq)) {
             if (adoptWorkspaceSession()) refreshSessionUI();
             return;
         }
@@ -16190,16 +16189,16 @@ async function requestApproval(session, toolMessage, info) {
     function cancelCompactPreparation(sessionId) {
         if (compactStartingSessionId !== sessionId) return false;
         compactStartingSessionId = '';
-        compactPreparationSeq += 1;
-        const abort = compactPreparationAbort.get(sessionId);
-        compactPreparationAbort.delete(sessionId);
+        nextCompactPreparationSeq();
+        const abort = compactPreparationAborts().get(sessionId);
+        compactPreparationAborts().delete(sessionId);
         if (abort) abort();
         else settleCompactPreparation(sessionId);
         return true;
     }
 
     function isCurrentCompactPreparation(sessionId, token) {
-        return compactStartingSessionId === sessionId && compactPreparationSeq === token;
+        return compactStartingSessionId === sessionId && isCompactPreparationCurrent(token);
     }
 
     // 压缩生命周期收口：成功 / 空摘要 / ai-error / reject / 同步异常 / 取消都必须走到这里。
@@ -16243,9 +16242,9 @@ async function requestApproval(session, toolMessage, info) {
         if (token != null && compactStartingSessionId === sessionId && !isCurrentCompactPreparation(sessionId, token)) return;
         if (compactStartingSessionId === sessionId) {
             compactStartingSessionId = '';
-            compactPreparationSeq += 1;
+            nextCompactPreparationSeq();
         }
-        compactPreparationAbort.delete(sessionId);
+        compactPreparationAborts().delete(sessionId);
         flushMessageQueue(sessionId);
         resumeAgentNoticesAfterCompact(sessionId);
     }
@@ -16324,7 +16323,7 @@ async function requestApproval(session, toolMessage, info) {
             if (!auto) notify('正在准备压缩…', true);
             return false;
         }
-        const preparationToken = ++compactPreparationSeq;
+        const preparationToken = nextCompactPreparationSeq();
         compactStartingSessionId = session.id;
         let preparationLeaseHeld = false;
         const releasePreparationLease = () => {
@@ -16335,7 +16334,7 @@ async function requestApproval(session, toolMessage, info) {
         const abortPreparation = () => releasePreparationLease().then(() => {
             settleCompactPreparation(session.id, preparationToken);
         });
-        compactPreparationAbort.set(session.id, abortPreparation);
+        compactPreparationAborts().set(session.id, abortPreparation);
         const begin = () => {
             if (!isCurrentCompactPreparation(session.id, preparationToken)) {
                 abortPreparation();
@@ -16347,7 +16346,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             // 租约所有权转交 oneShot；后续失败由 settleCompact 统一释放。
             preparationLeaseHeld = false;
-            compactPreparationAbort.delete(session.id);
+            compactPreparationAborts().delete(session.id);
             compactStartingSessionId = '';
             oneShot = {
                 id, kind: 'compact', sessionId: session.id, buffer: '', startedAt: Date.now(), auto,

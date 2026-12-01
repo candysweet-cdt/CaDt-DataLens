@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 97,
+        mutable: 91,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -152,7 +152,11 @@ export const SERVICE_TARGETS = [
             + '⑪ S2：会话列表本体会话列表本体与加载态迁进 ai/session/ai-session-list-state.ts'
             + '（sessions / sessionsLoaded / sessionsReady / drafts / workspaceDrafts）。'
             + 'registry 仍管「怎么改」（get/set 指向新模块），宿主 105 处读取改走 sessionList()；'
-            + '写口从 3 行 let 赋值收到 replaceSessionList（registry-guard 白名单同步）（102 → 97）。',
+            + '写口从 3 行 let 赋值收到 replaceSessionList（registry-guard 白名单同步）（102 → 97）。'
+            + '⑫ S3：会话「进行中登记 + 世代号」六件套（sessionReloading / startingTurns / '
+            + 'startingTurnSeq / compactPreparationSeq / compactPreparationAbort / switchSeq）'
+            + '进 ai/session/ai-session-inflight.ts；容器给活引用、标量只给发号与比对函数'
+            + '（97 → 91）。',
     },
     {
         file: 'main.ts',
