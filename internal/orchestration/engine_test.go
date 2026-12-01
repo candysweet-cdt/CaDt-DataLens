@@ -52,6 +52,12 @@ func basePlan(ws string, id string) PlanRequest {
 	}
 }
 
+// waitFor 轮询等待条件成立（最多 4 秒）。
+//
+// 它只读状态、不推进状态：适合「另一个 goroutine 会推进」的场景。若推进只发生在
+// supervisor 巡检里（周期 5s > 这里的 4s 期限），光等一定会超时——所以超时后兜底
+// 主动驱动若干轮巡检再判一次（2026-12-01 修墙钟依赖：awaiting_user 回答后的重派发
+// 就是这类，曾以「偶发」形态出现在全量并发跑里）。要一开始就确定，用 tickUntil。
 func waitFor(t *testing.T, engine *Engine, id string, pred func(*Orchestration) bool) *Orchestration {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
@@ -62,11 +68,42 @@ func waitFor(t *testing.T, engine *Engine, id string, pred func(*Orchestration) 
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// 兜底：主动推进巡检，把「等后台 5s ticker」变成确定的推进。
+	for i := 0; i < 20; i++ {
+		if view, err := engine.Get(id, ""); err == nil && pred(view.Orchestration) {
+			return view.Orchestration
+		}
+		engine.tickAll()
+	}
 	view, _ := engine.Get(id, "")
 	if view != nil {
-		t.Fatalf("等待条件超时；当前状态：%s / %s", view.Orchestration.Status, view.Batches[0].Status)
+		t.Fatalf("等待条件超时（含 20 轮主动巡检）；当前状态：%s / %s", view.Orchestration.Status, view.Batches[0].Status)
 	}
 	t.Fatal("等待条件超时：编排不存在")
+	return nil
+}
+
+// tickUntil 主动驱动巡检直到条件成立：不依赖墙钟，也不依赖后台 supervisor 的 5s ticker。
+//
+// 为什么要它：有些状态推进（例如 awaiting_user 回答后重新派发）只发生在巡检里，
+// 而 waitFor 的 4s 期限比 supervisor 的 5s 周期还短——能不能过取决于别处是否恰好
+// 触发过一次 scheduleTick，属于典型的墙钟依赖（2026-12-01 全量并发时偶发超时）。
+// tickAll 与后台巡检走同一把锁、同一段判定，因此同步调用它得到的推进是确定的。
+func tickUntil(t *testing.T, engine *Engine, id string, pred func(*Orchestration) bool) *Orchestration {
+	t.Helper()
+	const maxRounds = 20
+	for i := 0; i < maxRounds; i++ {
+		if view, err := engine.Get(id, ""); err == nil && pred(view.Orchestration) {
+			return view.Orchestration
+		}
+		engine.tickAll()
+	}
+	view, _ := engine.Get(id, "")
+	if view != nil {
+		t.Fatalf("推进 %d 轮巡检后条件仍未成立；当前状态：%s / %s",
+			maxRounds, view.Orchestration.Status, view.Batches[0].Status)
+	}
+	t.Fatal("推进巡检后编排不存在")
 	return nil
 }
 
@@ -696,7 +733,7 @@ func TestPromptIncludesPreviousFailureAndAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, engine, res.ID, func(o *Orchestration) bool { return o.Batches[0].Status == BatchDispatched })
+	tickUntil(t, engine, res.ID, func(o *Orchestration) bool { return o.Batches[0].Status == BatchDispatched })
 	first := claimAndStart(t, engine, ws, res.ID, "B1", 1)
 	if strings.Contains(first.Prompt, "上一轮回顾") {
 		t.Fatal("首发不应带上一轮回顾")
@@ -704,7 +741,7 @@ func TestPromptIncludesPreviousFailureAndAnswer(t *testing.T) {
 	if err := engine.TurnEvent(TurnEventRequest{Token: first.ExecutionToken, Kind: "turn_finished"}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, engine, res.ID, func(o *Orchestration) bool { return o.Batches[0].Status == BatchDispatched })
+	tickUntil(t, engine, res.ID, func(o *Orchestration) bool { return o.Batches[0].Status == BatchDispatched })
 	second := claimAndStart(t, engine, ws, res.ID, "B1", 2)
 	if !strings.Contains(second.Prompt, "上一轮回顾") || !strings.Contains(second.Prompt, ReasonNoReport) {
 		t.Fatalf("重派 prompt 缺上一轮失败信息：%s", second.Prompt)
@@ -717,7 +754,7 @@ func TestPromptIncludesPreviousFailureAndAnswer(t *testing.T) {
 	if _, err := engine.UserControl(ControlRequest{OrchestrationID: res.ID, Action: "answer", BatchID: "B1", Answer: "选 A"}, ws); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, engine, res.ID, func(o *Orchestration) bool { return o.Batches[0].Status == BatchDispatched })
+	tickUntil(t, engine, res.ID, func(o *Orchestration) bool { return o.Batches[0].Status == BatchDispatched })
 	third := claimAndStart(t, engine, ws, res.ID, "B1", 2)
 	if !strings.Contains(third.Prompt, "用户回答") || !strings.Contains(third.Prompt, "选 A") {
 		t.Fatalf("用户回答没有进入重派 prompt：%s", third.Prompt)
