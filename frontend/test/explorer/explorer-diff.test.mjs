@@ -127,7 +127,7 @@ test('接线护栏：AI 写盘 / 补丁应用都走 notifyFileChange，不再整
     assert.ok(patchFn.includes('notifyFileChange(patchAbsPath(rel))'), '补丁应用未接 notifyFileChange');
     noFullRefresh(patchFn, '补丁应用');
 
-    assert.ok(/onFileChanged: \(path[^)]*\) => handleAIWorkspaceFileChanged\(path\)/.test(main),
+    assert.ok(/onFileChanged: \(path[^)]*\) => (?:host\.)?handleAIWorkspaceFileChanged\(path\)/.test(main),
         'main.js 的 onFileChanged 接线断了');
 
     const notifyFn = fnBody(explorer, 'function notifyFileChange(path: any) {');

@@ -392,7 +392,6 @@ const {startConsoleWindowMode, startTerminalWindowMode} = devWindowModes;
 consoleWindowMode.then((v) => { consoleWindowResolved = v; });
 window.__debugConsole = debugConsole;
 
-
 // 诊断日志单一入口：应用日志文件 + 调试台。此前它只写文件，模块里直接调
 // logFrontend('warn'/'error') 的失败（如「会话保存失败」）在调试台里是黑箱，
 // 排障时什么都看不到。fromConsole 由 console 补丁传 true（原文已 push 过，防重复）。
@@ -1800,12 +1799,10 @@ const relativePathFrom = (...a) => explorerOps.relativePathFrom(...a);
 const copyPathMenuItems = (...a) => explorerOps.copyPathMenuItems(...a);
 const showExplorerMenu = (...a) => explorerOps.showExplorerMenu(...a);
 
-
 // closeReadingForEditor 退出阅读模式再打开编辑器（阅读模式不进标签页）
 function closeReadingForEditor() {
     if (readingMode && readingMode.isActive()) readingMode.close();
 }
-
 
 function findDocByPath(path) {
     const key = String(path || '').replace(/\\/g, '/').toLowerCase();
@@ -1863,7 +1860,6 @@ const {
   openPathsHere, openInNewWindows, openPaths, openPath, setDocReadOnly,
   waitUntil, selectLineInDoc, openTargets, baseNameOf,
 } = docOpen;
-
 
 async function openDialog() {
     try {
@@ -1934,7 +1930,6 @@ const {
     touchRunProfileRecency,
 } = titlebarPopovers;
 
-
 // 工作区打开族（MB4）：域逻辑在 shell/workspace-open.ts，宿主状态经 getter/setter 延迟求值。
 const workspaceOpen = createWorkspaceOpen({
   get workspaceFolder() { return wsSvc.folder; },
@@ -1973,7 +1968,6 @@ const {
   openFolderSmart, closeFolder, applySidebarUI, toggleSidebar, setSidebarMode,
   syncExplorerActive, currentSessionScopeRoot, workspaceMarkOpened,
 } = workspaceOpen;
-
 
 function syncRunButtonState() {
     if (!els.tbRun) return;
@@ -2045,7 +2039,6 @@ function initActivityBar() {
     applySidebarUI();
     updateLockButton();
 }
-
 
 // 消息中心：状态栏【消息】入口 + 浮层面板 + 持久化队列（AI notify_send / 失败·提问·审批 / 版本更新进这里；
 // 例行「任务完成」不进——会刷屏，见 ai/core/ai-notify-policy.js）。
@@ -2182,96 +2175,96 @@ function initAIPanel() {
     const panelEl = els.aiPanel || document.getElementById('ai-panel');
     if (!panelEl) return;
     const deps = buildAIPanelDeps({
-        els,
+        get els() { return els; },
         getPanel: () => aiPanel,
-        aiGroupRuntime,
-        aiGroupSidebar,
-        aiGroupView,
-        aiPanel,
-        applySessionBadge,
-        backend,
-        cjkFonts,
-        copyText,
-        ctxMenu,
-        docSvc,
-        editorFonts,
-        ensureOrchestrationHost,
-        failureNotifier,
-        findDocByPath,
-        hasWails,
-        lifecycleHooksCtl,
-        logFrontend,
-        messageCenter,
-        mockScenario,
-        openExternalUrl,
-        openGlobalSearch,
-        openNewWindow,
-        parentDirOf,
-        readRecentOpen,
-        rt,
-        runAppAction,
-        selectedText,
-        setDragCursor,
-        settings,
-        settingsUI,
-        switchRootLight,
-        uiFonts,
-        viewRootMod,
-        wipeguardCtrl,
-        workspaceHiddenCtl,
-        wsSvc,
-        APP_ACTIONS,
-        activityLog,
-        appActionDocCaret,
-        appTabViewOf,
-        applyAutoCollapse,
-        applySettings,
-        applyViewRoot,
-        baseNameOf,
-        browserViewportLabel,
-        closeDocNow,
-        closeFolder,
-        cmdExitHandlers,
-        cmdOutHandlers,
-        currentRoot,
-        currentSessionScopeRoot,
-        decideSessionOpen,
-        fitActiveTerm,
-        flash,
-        getPluginHookBus,
-        gitRollbackPaths,
-        gitStateCache,
-        handleAIWorkspaceFileChanged,
-        isMultiWorkspace,
-        loadPlugins,
-        openAgentTab,
-        openAgentTeamTab,
-        openAppPageTab,
-        openBgTermTab,
-        openBrowserTab,
-        openConfirmDialog,
-        openFolderDialog,
-        openFolderSmart,
-        openFolderWorkspace,
-        openNameDialog,
-        openOrchestrationTab,
-        openPath,
-        openSettings,
-        openSideChatTab,
-        openVirtualDoc,
-        pluginHostWiring,
-        pluginToolsMod,
-        renderMarkdownHtml,
-        saveSessionNow,
-        sessionPathKey,
-        setBrowserViewport,
-        terminalHostApi,
-        terminalUI,
-        updateAiWidthWidget,
-        openTargets,
-        getPluginCommandClassifiers,
-        getPluginLoadErrors,
-        renderMermaidBlocks,
+        get aiGroupRuntime() { return aiGroupRuntime; },
+        get aiGroupSidebar() { return aiGroupSidebar; },
+        get aiGroupView() { return aiGroupView; },
+        get aiPanel() { return aiPanel; },
+        get applySessionBadge() { return applySessionBadge; },
+        get backend() { return backend; },
+        get cjkFonts() { return cjkFonts; },
+        get copyText() { return copyText; },
+        get ctxMenu() { return ctxMenu; },
+        get docSvc() { return docSvc; },
+        get editorFonts() { return editorFonts; },
+        get ensureOrchestrationHost() { return ensureOrchestrationHost; },
+        get failureNotifier() { return failureNotifier; },
+        get findDocByPath() { return findDocByPath; },
+        get hasWails() { return hasWails; },
+        get lifecycleHooksCtl() { return lifecycleHooksCtl; },
+        get logFrontend() { return logFrontend; },
+        get messageCenter() { return messageCenter; },
+        get mockScenario() { return mockScenario; },
+        get openExternalUrl() { return openExternalUrl; },
+        get openGlobalSearch() { return openGlobalSearch; },
+
+        get parentDirOf() { return parentDirOf; },
+        get readRecentOpen() { return readRecentOpen; },
+        get rt() { return rt; },
+        get runAppAction() { return runAppAction; },
+        get selectedText() { return selectedText; },
+        get setDragCursor() { return setDragCursor; },
+        get settings() { return settings; },
+        get settingsUI() { return settingsUI; },
+        get switchRootLight() { return switchRootLight; },
+        get uiFonts() { return uiFonts; },
+        get viewRootMod() { return viewRootMod; },
+        get wipeguardCtrl() { return wipeguardCtrl; },
+        get workspaceHiddenCtl() { return workspaceHiddenCtl; },
+        get wsSvc() { return wsSvc; },
+        get APP_ACTIONS() { return APP_ACTIONS; },
+        get activityLog() { return activityLog; },
+        get appActionDocCaret() { return appActionDocCaret; },
+        get appTabViewOf() { return appTabViewOf; },
+        get applyAutoCollapse() { return applyAutoCollapse; },
+        get applySettings() { return applySettings; },
+        get applyViewRoot() { return applyViewRoot; },
+        get baseNameOf() { return baseNameOf; },
+        get browserViewportLabel() { return browserViewportLabel; },
+        get closeDocNow() { return closeDocNow; },
+        get closeFolder() { return closeFolder; },
+        get cmdExitHandlers() { return cmdExitHandlers; },
+        get cmdOutHandlers() { return cmdOutHandlers; },
+        get currentRoot() { return currentRoot; },
+        get currentSessionScopeRoot() { return currentSessionScopeRoot; },
+        get decideSessionOpen() { return decideSessionOpen; },
+        get fitActiveTerm() { return fitActiveTerm; },
+        get flash() { return flash; },
+        get getPluginHookBus() { return getPluginHookBus; },
+        get gitRollbackPaths() { return gitRollbackPaths; },
+        get gitStateCache() { return gitStateCache; },
+        get handleAIWorkspaceFileChanged() { return handleAIWorkspaceFileChanged; },
+        get isMultiWorkspace() { return isMultiWorkspace; },
+        get loadPlugins() { return loadPlugins; },
+        get openAgentTab() { return openAgentTab; },
+        get openAgentTeamTab() { return openAgentTeamTab; },
+        get openAppPageTab() { return openAppPageTab; },
+        get openBgTermTab() { return openBgTermTab; },
+        get openBrowserTab() { return openBrowserTab; },
+        get openConfirmDialog() { return openConfirmDialog; },
+        get openFolderDialog() { return openFolderDialog; },
+        get openFolderSmart() { return openFolderSmart; },
+        get openFolderWorkspace() { return openFolderWorkspace; },
+        get openNameDialog() { return openNameDialog; },
+        get openOrchestrationTab() { return openOrchestrationTab; },
+        get openPath() { return openPath; },
+        get openSettings() { return openSettings; },
+        get openSideChatTab() { return openSideChatTab; },
+        get openVirtualDoc() { return openVirtualDoc; },
+        get pluginHostWiring() { return pluginHostWiring; },
+        get pluginToolsMod() { return pluginToolsMod; },
+        get renderMarkdownHtml() { return renderMarkdownHtml; },
+        get saveSessionNow() { return saveSessionNow; },
+        get sessionPathKey() { return sessionPathKey; },
+        get setBrowserViewport() { return setBrowserViewport; },
+        get terminalHostApi() { return terminalHostApi; },
+        get terminalUI() { return terminalUI; },
+        get updateAiWidthWidget() { return updateAiWidthWidget; },
+        get openTargets() { return openTargets; },
+        get getPluginCommandClassifiers() { return getPluginCommandClassifiers; },
+        get getPluginLoadErrors() { return getPluginLoadErrors; },
+        get renderMermaidBlocks() { return renderMermaidBlocks; },
     });
     if (!deps) return;
     aiPanel = createAIPanel(deps);
@@ -2558,7 +2551,6 @@ function initExplorer() {
     });
 }
 
-
 // 结构树复制/导出 + 文件剪贴板动作（MB11）：editor/structure-tree-actions.ts。
 const structureTreeActions = createStructureTreeActions({
   backend, flash, structureTreeText, copyTextToClipboard, baseNameOf,
@@ -2660,7 +2652,6 @@ function restoreActiveSessionAfterModeSwitch(keepId) {
     } catch (e) { /* 恢复失败不影响模式切换本身 */ }
     revealActiveSessionInList();
 }
-
 
 // 保存族（MB1）：域逻辑在 editor/doc-save.ts，宿主状态经 getter/setter 延迟求值。
 const docSave = createDocSave({
@@ -3658,7 +3649,6 @@ const menuItems = createMenuItems({
     openDevTools: (...a) => openDevTools(...a),
 });
 
-
 // ===== 资源管理器快捷键（复制 / 剪切 / 粘贴 / 撤销 / 全局 keydown）=====
 document.addEventListener('copy', (e) => {
     const selected = treeShortcutSelection();
@@ -4305,7 +4295,6 @@ const cursorThemes = createCursorThemes({
     get backend() { return backend; },
 });
 const {setDragCursor} = cursorThemes;
-
 
 const terminalMod = createTerminalUI({
     get renderAppPagesNav() { return renderAppPagesNav; },

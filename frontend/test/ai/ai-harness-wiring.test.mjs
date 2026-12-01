@@ -104,7 +104,7 @@ test('⑥ WindowRegister 必须带自增序号（Go 侧签名是 (workspace, seq
 });
 
 test('⑦ harness 下切会话走原地换手（switchRootLight），不是开新窗口', () => {
-    assert.ok(mainSrc.includes("openMode: isMultiWorkspace() ? 'in-place' : 'new-window'"),
+    assert.ok(/openMode:\s*(?:host\.)?isMultiWorkspace\(\)\s*\?\s*'in-place'\s*:\s*'new-window'/.test(mainSrc),
         'decideSessionOpen 的 openMode 必须由 isMultiWorkspace() 推导（模式判定收口在 core/root-scope）');
     assert.ok(/case 'switchInPlace':[\s\S]{0,240}switchRootLight\(dir\)/.test(mainSrc),
         'switchInPlace 分支必须调 switchRootLight(dir)——只切根 + 轻刷，不跑 lifecycle 钩子');

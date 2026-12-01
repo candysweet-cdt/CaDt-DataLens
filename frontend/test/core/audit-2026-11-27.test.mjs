@@ -124,6 +124,6 @@ test('AI 面板传给通知模块的 ctx 必须自备符号（裸简写会构造
     // 装配参数已搬 shell/ai-panel-deps.ts（2026-12）：createAIPanel({...}) 现在在那边。
     const deps = read('src/shell/ai-panel-deps.ts');
     const callBody = deps;
-    assert.match(callBody, /logFrontend: \(\.\.\.args(?:\s*:\s*[\w\[\]]+)?\)\s*=>\s*logFrontend\(\.\.\.args\)/,
+    assert.match(callBody, /logFrontend: \(\.\.\.args(?:\s*:\s*[\w\[\]]+)?\)\s*=>\s*(?:host\.)?logFrontend\(\.\.\.args\)/,
         'main.js 必须给 createAIPanel 注入 logFrontend（现由 ai-panel-deps.ts 提供）');
 });

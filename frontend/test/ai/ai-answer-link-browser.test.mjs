@@ -29,7 +29,7 @@ test('main.js 给 createAIPanel 注入 openBrowserTab（箭头函数延迟求值
     // 装配参数已搬 shell/ai-panel-deps.ts（2026-12）：mainSrc 末尾拼接了该文件，
     // 字符切片够不到，直接对整体断言（`openBrowserTab:` 全仓只此一处）。
     const init = mainSrc;
-    assert.match(init, /openBrowserTab:\s*\(url(?:\s*:\s*[\w\[\]]+)?\)\s*=>\s*openBrowserTab\(url/,
+    assert.match(init, /openBrowserTab:\s*\(url(?:\s*:\s*[\w\[\]]+)?\)\s*=>\s*host\.openBrowserTab\(url/,
         '必须以箭头函数注入 openBrowserTab，直接传值会在 bridgeUI 解构前 TDZ');
 });
 

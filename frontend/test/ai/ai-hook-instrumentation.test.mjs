@@ -40,7 +40,8 @@ test('三个插桩点：agent/pre-step / agent/request / agent/request-error 都
 
 test('main.js 把 getPluginHookBus 以 getter 注入面板', () => {
     assert.match(main, /getPluginHookBus/);
-    assert.match(main, /hookBus: \(\) => getPluginHookBus\(\)/);
+    // 注入值经 host 取（2026-12 装配参数搬迁），惰性要求不变
+    assert.match(main, /hookBus: \(\) => (?:host\.)?getPluginHookBus\(\)/);
 });
 
 test('agent/request 的钩子返回值必须是数组才采用（防插件污染请求）', () => {

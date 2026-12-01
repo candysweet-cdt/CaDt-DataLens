@@ -71,7 +71,7 @@ test('接线守卫：plugins.js 导出 registerSkill/readTextAsset 并在重载�
 });
 
 test('接线守卫：main.js 注入 pluginSkills 给 AI 面板', () => {
-    assert.match(mainSrc, /pluginSkills:\s*pluginHostWiring\.pluginSkillsMod/, 'initAIPanel 需注入 pluginSkills');
+    assert.match(mainSrc, /pluginSkills:\s*host\.pluginHostWiring\.pluginSkillsMod/, 'initAIPanel 需注入 pluginSkills');
 });
 
 test('接线守卫：命令的所有执行入口都走 runPluginCommand（含快捷键）', () => {
