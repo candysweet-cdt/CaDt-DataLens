@@ -222,7 +222,11 @@ type FileData = fileio.FileData
 func NewApp() *App {
 	// 内置 MCP 示例的依赖：字面量里就要用（Samples 与 mcp.Deps.PrepareServer 共用一份）。
 	sampleDeps := mcpsamples.Deps{Logf: writeAppLog, Version: appVersion}
-	a := &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: &aischedule.Scheduler{}, Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	scheduleDeps := aischedule.Deps{
+		Emit: func(event string, data any) { emitAppEvent(event, data) },
+		Logf: writeAppLog,
+	}
+	a := &App{Reader: &reading.Reader{}, Runner: &run.Runner{}, Host: &browser.Host{}, Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: &cmdbridge.Bridge{}, Terminal: &terminal.Terminal{}, Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher
@@ -238,7 +242,7 @@ func NewApp() *App {
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
 			prepareMCPServers(cfg, sampleDeps)
 		},
-	}), memoService: &memo.Service{}, activityService: &activity.Service{}, usagestatsService: &usagestats.Service{}, previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
+	}), memoService: &memo.Service{}, activityService: &activity.Service{}, usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,
 	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: &dbclient.Service{}, gitinfoService: &gitinfo.Service{}, desktopmcpService: &desktopmcp.Service{}, winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
@@ -332,9 +336,6 @@ func (a *App) wireEventHooks() {
 	}
 	browser.Emit = func(event string, data any) {
 		routeOwnedEvent("browser", event, data)
-	}
-	aischedule.Emit = func(event string, data any) {
-		emitAppEvent(event, data)
 	}
 	cmdbridge.Emit = func(event string, data any) {
 		routeOwnedEvent("cmd", event, data)

@@ -18,7 +18,6 @@ package main
 
 import (
 	"datalens/internal/activity"
-	"datalens/internal/aischedule"
 	"datalens/internal/browser"
 	"datalens/internal/cmdbridge"
 	"datalens/internal/dbclient"
@@ -31,7 +30,6 @@ import (
 	"datalens/internal/screenshot"
 	"datalens/internal/terminal"
 	"datalens/internal/tray"
-	"datalens/internal/usagestats"
 	"datalens/internal/watch"
 )
 
@@ -43,7 +41,6 @@ type wiringProbe struct {
 // initProbes 是 init 阶段必须接上的宿主注入。
 var initProbes = []wiringProbe{
 	{"activity.Logf", func() bool { return activity.Logf != nil }},
-	{"aischedule.Logf", func() bool { return aischedule.Logf != nil }},
 	{"browser.FindParent", func() bool { return browser.FindParent != nil }},
 	{"browser.Logf", func() bool { return browser.Logf != nil }},
 	{"browser.ParentForCall", func() bool { return browser.ParentForCall != nil }},
@@ -57,7 +54,6 @@ var initProbes = []wiringProbe{
 	{"screenshot.FindParent", func() bool { return screenshot.FindParent != nil }},
 	{"screenshot.ParentForCall", func() bool { return screenshot.ParentForCall != nil }},
 	{"tray.Logf", func() bool { return tray.Logf != nil }},
-	{"usagestats.Logf", func() bool { return usagestats.Logf != nil }},
 }
 
 // compositionProbes 是 NewApp 装配阶段接上的钩子（wireServiceHooks）：
@@ -75,7 +71,6 @@ var optionalProbes = []wiringProbe{
 
 // startupProbes 是 wireEventHooks 阶段必须接上的事件出口。
 var startupProbes = []wiringProbe{
-	{"aischedule.Emit", func() bool { return aischedule.Emit != nil }},
 	{"browser.Emit", func() bool { return browser.Emit != nil }},
 	{"cmdbridge.Emit", func() bool { return cmdbridge.Emit != nil }},
 	{"notify.OnToastActivation", func() bool { return notify.OnToastActivation != nil }},

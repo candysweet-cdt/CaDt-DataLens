@@ -114,9 +114,8 @@ func ensureDBLocked() error {
 	if addedColumn {
 		// 新增时序/状态列后，旧游标对应的文件不会因为「没变化」被重读，历史事实就永远
 		// 缺这些字段。清一次游标让下次打开面板全量重读（upsert 幂等，代价只在这一次）。
-		if _, err := conn.Exec(`DELETE FROM usage_sync_state`); err != nil {
-			logf("warn", "AI 使用统计清空扫描游标失败（新字段历史回填可能不完整）: %v", err)
-		}
+		// 清失败不回滚建表：下次打开面板仍会重读（upsert 幂等），只是可能重复解析一遍。
+		_, _ = conn.Exec(`DELETE FROM usage_sync_state`)
 	}
 	dbHandle = conn
 	return nil

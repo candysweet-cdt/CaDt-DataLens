@@ -17,28 +17,33 @@ import (
 	"datalens/internal/appdata"
 )
 
-// Scheduler AI 定时任务调度器。任务与状态存派生 SQLite；事件与日志经钩子注入。
-type Scheduler struct{}
-
-// 宿主注入（main 包的根壳在 init/startup 接线）。
-var (
-	// Logf 诊断日志（main/logging.go 的 writeAppLog）。
-	Logf func(level, format string, args ...any)
-	// Emit 前端事件推送（main 在 startup 注入 Wails EventsEmit）。
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Emit 前端事件推送（根壳注入应用级广播）。
 	Emit func(event string, data any)
-)
+	// Logf 诊断日志（根壳注入 writeAppLog）。
+	Logf func(level, format string, args ...any)
+}
 
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
+func (d Deps) logf(level, format string, args ...any) {
+	if d.Logf != nil {
+		d.Logf(level, format, args...)
 	}
 }
 
-func emit(event string, data any) {
-	if Emit != nil {
-		Emit(event, data)
+func (d Deps) emit(event string, data any) {
+	if d.Emit != nil {
+		d.Emit(event, data)
 	}
 }
+
+// Scheduler AI 定时任务调度器。任务与状态存派生 SQLite；事件与日志经 Deps 注入。
+type Scheduler struct {
+	deps Deps
+}
+
+// NewScheduler 构造绑定承载类型。
+func NewScheduler(deps Deps) *Scheduler { return &Scheduler{deps: deps} }
 
 // AI 定时任务（v2 功能 C）：调度器在 Go 侧（不受 Chromium 对后台页面的 timer 节流影响），
 // 任务定义与运行状态存派生 SQLite（ai-schedule.db，modernc pure Go，可随时删除重建）；
@@ -327,9 +332,9 @@ func Close() {
 // Start 在 startup 时调用：加载任务 + 启动单 ticker 每秒扫描。
 // 包级函数而非 Scheduler 方法：Scheduler 以服务嵌入 App，导出方法会被提升成
 // Wails 绑定（Start 曾因此误增绑定）。
-func Start() {
+func Start(deps Deps) {
 	if err := aiScheduleEnsureLoaded(); err != nil {
-		logf("warn", "AI 定时任务初始化失败: %v", err)
+		deps.logf("warn", "AI 定时任务初始化失败: %v", err)
 		return
 	}
 	aiScheduleMu.Lock()
@@ -346,7 +351,7 @@ func Start() {
 			case <-stop:
 				return
 			case <-ticker.C:
-				aiScheduleTick()
+				aiScheduleTick(deps)
 			}
 		}
 	}(aiScheduleStopCh)
@@ -354,7 +359,7 @@ func Start() {
 
 // aiScheduleTick 扫描到期任务：发 sched-fire、回写运行状态、按 kind 推进下一次触发；
 // once / 达到 maxRuns 的任务触发后自动删除。
-func aiScheduleTick() {
+func aiScheduleTick(deps Deps) {
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	fired := make([]AIScheduleFirePayload, 0, 2)
@@ -393,10 +398,10 @@ func aiScheduleTick() {
 		if finish {
 			finished[s.Id] = true
 			if _, err := aiScheduleDB.Exec(`DELETE FROM ai_schedules WHERE id = ?`, s.Id); err != nil {
-				logf("warn", "AI 定时任务删除失败（%s）: %v", s.Id, err)
+				deps.logf("warn", "AI 定时任务删除失败（%s）: %v", s.Id, err)
 			}
 		} else if err := aiSchedulePersistRow(s); err != nil {
-			logf("warn", "AI 定时任务状态回写失败（%s）: %v", s.Id, err)
+			deps.logf("warn", "AI 定时任务状态回写失败（%s）: %v", s.Id, err)
 		}
 	}
 	if len(finished) > 0 {
@@ -410,13 +415,13 @@ func aiScheduleTick() {
 	}
 	aiScheduleMu.Unlock()
 	for _, p := range fired {
-		emit("sched-fire", p)
-		logf("info", "AI 定时任务触发（%s · %s · 第 %d 次）", p.ScheduleId, p.Name, p.RunNo)
+		deps.emit("sched-fire", p)
+		deps.logf("info", "AI 定时任务触发（%s · %s · 第 %d 次）", p.ScheduleId, p.Name, p.RunNo)
 	}
 }
 
-func aiScheduleEmitChanged() {
-	emit("schedules-changed", map[string]bool{"changed": true})
+func aiScheduleEmitChanged(deps Deps) {
+	deps.emit("schedules-changed", map[string]bool{"changed": true})
 }
 
 // ---- 绑定：列表 / 创建 / 更新 / 删除 / 启停 / 结果回写 ----
@@ -470,7 +475,7 @@ func (sch *Scheduler) AIScheduleCreate(input AIScheduleInput) (*AISchedule, erro
 		return nil, err
 	}
 	aiSchedules = append(aiSchedules, s)
-	aiScheduleEmitChanged()
+	aiScheduleEmitChanged(sch.deps)
 	return cloneAISchedule(s), nil
 }
 
@@ -505,7 +510,7 @@ func (sch *Scheduler) AIScheduleUpdate(id string, input AIScheduleInput) (*AISch
 		return nil, err
 	}
 	*s = *next
-	aiScheduleEmitChanged()
+	aiScheduleEmitChanged(sch.deps)
 	return cloneAISchedule(s), nil
 }
 
@@ -531,7 +536,7 @@ func (sch *Scheduler) AIScheduleDelete(id string) error {
 	if _, err := aiScheduleDB.Exec(`DELETE FROM ai_schedules WHERE id = ?`, id); err != nil {
 		return err
 	}
-	aiScheduleEmitChanged()
+	aiScheduleEmitChanged(sch.deps)
 	return nil
 }
 
@@ -555,7 +560,7 @@ func (sch *Scheduler) AIScheduleToggle(id string, enabled bool) (*AISchedule, er
 	if err := aiSchedulePersistRow(s); err != nil {
 		return nil, err
 	}
-	aiScheduleEmitChanged()
+	aiScheduleEmitChanged(sch.deps)
 	return cloneAISchedule(s), nil
 }
 

@@ -116,7 +116,7 @@ func TestAIScheduleAlignNext(t *testing.T) {
 
 func TestAIScheduleCreateValidate(t *testing.T) {
 	resetAIScheduleTest(t)
-	app := &Scheduler{}
+	app := NewScheduler(Deps{})
 	if _, err := app.AIScheduleCreate(AIScheduleInput{Kind: "interval", IntervalMinutes: 5}); err == nil {
 		t.Fatal("缺少 prompt 应被拒绝")
 	}
@@ -146,7 +146,7 @@ func TestAIScheduleCreateValidate(t *testing.T) {
 
 func TestAIScheduleScopeAndModelRoundtrip(t *testing.T) {
 	resetAIScheduleTest(t)
-	app := &Scheduler{}
+	app := NewScheduler(Deps{})
 	s, err := app.AIScheduleCreate(AIScheduleInput{
 		Kind: "interval", IntervalMinutes: 5, Prompt: "x",
 		Scope: "full", ProfileId: "acct-1", ModelId: "gpt-x",
@@ -176,7 +176,7 @@ func TestAIScheduleScopeAndModelRoundtrip(t *testing.T) {
 
 func TestAIScheduleCreateListDeleteRoundtrip(t *testing.T) {
 	resetAIScheduleTest(t)
-	app := &Scheduler{}
+	app := NewScheduler(Deps{})
 	s, err := app.AIScheduleCreate(AIScheduleInput{
 		Name: "每 10 分钟问好", Kind: "interval", IntervalMinutes: 10,
 		Prompt: "向用户问好", Scope: "inherit",
@@ -228,7 +228,7 @@ func TestAIScheduleCreateListDeleteRoundtrip(t *testing.T) {
 
 func TestAIScheduleTickOnceFiresAndRemoves(t *testing.T) {
 	resetAIScheduleTest(t)
-	app := &Scheduler{} // ctx 为 nil：不真正发事件，仅验证扫描与状态推进
+	app := NewScheduler(Deps{}) // ctx 为 nil：不真正发事件，仅验证扫描与状态推进
 	future := time.Now().Add(2 * time.Minute).Format(time.RFC3339)
 	_, err := app.AIScheduleCreate(AIScheduleInput{Kind: "once", Prompt: "提醒我", At: future})
 	if err != nil {
@@ -239,7 +239,7 @@ func TestAIScheduleTickOnceFiresAndRemoves(t *testing.T) {
 	aiScheduleMu.Lock()
 	list[0].NextRunAt = time.Now().Add(-time.Second).UnixMilli()
 	aiScheduleMu.Unlock()
-	aiScheduleTick()
+	aiScheduleTick(Deps{})
 	list, _ = app.AIScheduleList()
 	if len(list) != 0 {
 		t.Fatalf("once 触发后应自动删除，剩余 %d", len(list))
@@ -248,7 +248,7 @@ func TestAIScheduleTickOnceFiresAndRemoves(t *testing.T) {
 
 func TestAIScheduleTickIntervalAdvances(t *testing.T) {
 	resetAIScheduleTest(t)
-	app := &Scheduler{}
+	app := NewScheduler(Deps{})
 	_, err := app.AIScheduleCreate(AIScheduleInput{Kind: "interval", IntervalMinutes: 2, Prompt: "检查", MaxRuns: 2})
 	if err != nil {
 		t.Fatalf("创建失败: %v", err)
@@ -257,7 +257,7 @@ func TestAIScheduleTickIntervalAdvances(t *testing.T) {
 	aiScheduleMu.Lock()
 	list[0].NextRunAt = time.Now().Add(-time.Second).UnixMilli()
 	aiScheduleMu.Unlock()
-	aiScheduleTick()
+	aiScheduleTick(Deps{})
 	list, _ = app.AIScheduleList()
 	if len(list) != 1 {
 		t.Fatalf("未达 maxRuns 不应删除: %d", len(list))
@@ -272,7 +272,7 @@ func TestAIScheduleTickIntervalAdvances(t *testing.T) {
 	aiScheduleMu.Lock()
 	list[0].NextRunAt = time.Now().Add(-time.Second).UnixMilli()
 	aiScheduleMu.Unlock()
-	aiScheduleTick()
+	aiScheduleTick(Deps{})
 	list, _ = app.AIScheduleList()
 	if len(list) != 0 {
 		t.Fatalf("达到 maxRuns 应自动删除，剩余 %d", len(list))
@@ -281,7 +281,7 @@ func TestAIScheduleTickIntervalAdvances(t *testing.T) {
 
 func TestAIScheduleReloadMissedOnceDisabled(t *testing.T) {
 	resetAIScheduleTest(t)
-	app := &Scheduler{}
+	app := NewScheduler(Deps{})
 	at := time.Now().Add(2 * time.Minute).Format(time.RFC3339)
 	if _, err := app.AIScheduleCreate(AIScheduleInput{Kind: "once", Prompt: "错过我", At: at}); err != nil {
 		t.Fatalf("创建失败: %v", err)
@@ -307,7 +307,7 @@ func TestAIScheduleReloadMissedOnceDisabled(t *testing.T) {
 		t.Fatalf("错过的 once 应停用并标记: %+v", list[0])
 	}
 	// 不会补跑
-	aiScheduleTick()
+	aiScheduleTick(Deps{})
 	if got := list[0].RunCount; got != 0 {
 		t.Fatalf("不应补跑，runCount=%d", got)
 	}
@@ -315,7 +315,7 @@ func TestAIScheduleReloadMissedOnceDisabled(t *testing.T) {
 
 func TestAIScheduleCronRoundtrip(t *testing.T) {
 	resetAIScheduleTest(t)
-	app := &Scheduler{}
+	app := NewScheduler(Deps{})
 	s, err := app.AIScheduleCreate(AIScheduleInput{Kind: "cron", Prompt: "每分钟", Cron: "* * * * *"})
 	if err != nil {
 		t.Fatalf("创建失败: %v", err)
@@ -329,7 +329,7 @@ func TestAIScheduleCronRoundtrip(t *testing.T) {
 	aiScheduleMu.Lock()
 	list[0].NextRunAt = time.Now().Add(-time.Second).UnixMilli()
 	aiScheduleMu.Unlock()
-	aiScheduleTick()
+	aiScheduleTick(Deps{})
 	list, _ = app.AIScheduleList()
 	if len(list) != 1 || list[0].RunCount != 1 {
 		t.Fatalf("cron 触发后应保留并计数: %+v", list)

@@ -139,7 +139,6 @@ func init() {
 
 	// ---- AI 定时任务（internal/aischedule）----
 	// 事件推送在 startup 拿到 ctx 后接线（见 app_core.go）。
-	aischedule.Logf = writeAppLog
 
 	// ---- 内嵌浏览器（internal/browser）----
 	// 只注入日志；窗口解析钩子在平台 glue browser_app_windows.go 里接。
@@ -176,7 +175,6 @@ func init() {
 	// 这里只注入它们需要的应用数据目录、日志与窗口归属。
 	memo.SetDeps(memo.Deps{AppDataDir: appDataRoot, OwnerForCall: callerWindowName})
 	activity.Logf = writeAppLog
-	usagestats.Logf = writeAppLog
 
 	// ---- 接口调试（HTTP 请求发送）----
 	// 绑定方法随 Service 嵌入 App（app_core.go 别名）；这里只注入大响应落盘

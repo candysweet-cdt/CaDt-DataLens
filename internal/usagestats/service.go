@@ -6,16 +6,31 @@ package usagestats
 // 事实库是派生 SQLite（ai-usage.db，可随时删除重建）；前端流结束静默上报，
 // 后台带游标增量回填会话 JSONL，查询只读库——打开面板不扫文件。
 
+// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+type Deps struct {
+	// Logf 诊断日志（根壳注入 writeAppLog）。
+	Logf func(level, format string, args ...any)
+}
+
 // Service 是 AI 使用统计的绑定承载类型。
-type Service struct{}
+type Service struct {
+	deps Deps
+}
+
+// New 构造绑定承载类型。
+func New(deps Deps) *Service { return &Service{deps: deps} }
+
+func (s *Service) logf(level, format string, args ...any) {
+	if s.deps.Logf != nil {
+		s.deps.Logf(level, format, args...)
+	}
+}
 
 // AIUsageStatsRecord 静默上报一条用量事实（幂等；失败返回错误文本，前端忽略）。
 func (s *Service) AIUsageStatsRecord(payloadJSON string) string {
 	if err := Record(payloadJSON); err != nil {
 		// 前端静默消费返回值：写失败的诊断信息必须落在运行日志里，否则永久静默
-		if Logf != nil {
-			Logf("warn", "AI 使用统计上报失败：%v", err)
-		}
+		s.logf("warn", "AI 使用统计上报失败：%v", err)
 		return err.Error()
 	}
 	return ""
@@ -43,6 +58,7 @@ func (s *Service) AIUsageStatsRequests(offset, limit int) RequestPage {
 // AIUsageStatsSync 手动触发增量同步（刷新按钮），返回错误文本（空 = 成功）。
 func (s *Service) AIUsageStatsSync() string {
 	if err := SyncAll(); err != nil {
+		s.logf("warn", "AI 使用统计同步失败：%v", err)
 		return err.Error()
 	}
 	return ""

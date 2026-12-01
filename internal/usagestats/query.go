@@ -19,7 +19,7 @@ func SessionTokens(sessionID string) (int64, bool) {
 		return conn.QueryRow(`SELECT COALESCE(SUM(total_tokens), 0), COUNT(*)
 			FROM usage_events WHERE session_id = ?`, sessionID).Scan(&tokens, &count)
 	}); err != nil {
-		logf("warn", "AI 使用统计按会话查询失败（%s）：%v", sessionID, err)
+		// 引擎不记日志（无日志出口）：返回 false 让调用方决定是否告警。
 		return 0, false
 	}
 	if tokens < 0 {

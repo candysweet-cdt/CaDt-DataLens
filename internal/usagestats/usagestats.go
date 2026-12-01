@@ -40,14 +40,8 @@ const (
 	unknownModelName = "未知模型"
 )
 
-// Logf 宿主注入诊断日志（main/logging.go 的 writeAppLog）；nil 时静默。
-var Logf func(level, format string, args ...any)
-
-func logf(level, format string, args ...any) {
-	if Logf != nil {
-		Logf(level, format, args...)
-	}
-}
+// 日志出口已上移到绑定层（Service.deps.Logf）：引擎只返回 error，
+// 「失败要不要记录、记在哪」由宿主决定（2026-12-01 deps 契约）。
 
 // Event 一条 assistant 回复的用量事实（库表 usage_events 的一行）。
 type Event struct {
@@ -198,11 +192,7 @@ func Path() string {
 
 // Start 初始化派生库（建表）。不启动任何后台扫描：兜底同步只在用户打开统计面板
 // 或点刷新时由前端调用 SyncAll 触发。
-func Start() {
-	if err := ensureDB(); err != nil {
-		logf("warn", "AI 使用统计初始化失败: %v", err)
-	}
-}
+func Start() error { return ensureDB() }
 
 // Close 释放库句柄（设置 → 存储与清理删 ai-usage.db 前调用）。
 // 关闭必须在写锁内完成：withDB 的读者持读锁跑完整个操作，Close 等它们结束再关，
@@ -282,15 +272,11 @@ func SyncAll() error {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %w", item.ID, err)
 			}
-			logf("warn", "AI 使用统计扫描失败（%s）: %v", item.ID, err)
 			continue
 		}
 		imported += n
 	}
 	pruneSyncStates(found)
-	if imported > 0 {
-		logf("info", "AI 使用统计增量导入 %d 条用量事实", imported)
-	}
 	if firstErr != nil {
 		return fmt.Errorf("%d 个会话扫描失败（首个：%w）", failed, firstErr)
 	}

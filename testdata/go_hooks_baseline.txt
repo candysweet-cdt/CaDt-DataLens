@@ -3,8 +3,6 @@
 #   UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
 # 只减不增：新域一律走「构造函数 Deps」；这些是待收编的存量。
 activity.Logf
-aischedule.Emit
-aischedule.Logf
 browser.Emit
 browser.FindParent
 browser.Logf
@@ -25,6 +23,5 @@ screenshot.FindParent
 screenshot.ParentForCall
 terminal.Emit
 tray.Logf
-usagestats.Logf
 watch.Emit
 watch.Logf

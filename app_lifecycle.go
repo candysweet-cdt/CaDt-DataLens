@@ -38,9 +38,15 @@ func (a *App) appServiceTable() []appService {
 		},
 		{
 			// AI 定时任务调度器：主窗口与 AI 悬浮窗各自扫描，执行去重由前端裁决。
-			name:  "ai-schedule",
-			start: func() error { aischedule.Start(); return nil },
-			stop:  aischedule.Close,
+			name: "ai-schedule",
+			start: func() error {
+				aischedule.Start(aischedule.Deps{
+					Emit: func(event string, data any) { emitAppEvent(event, data) },
+					Logf: writeAppLog,
+				})
+				return nil
+			},
+			stop: aischedule.Close,
 		},
 		{
 			// 插件后台服务：启动已声明且 autoStart 的服务（声明由前端加载插件后 Sync 推送；
@@ -52,7 +58,7 @@ func (a *App) appServiceTable() []appService {
 		{
 			// 使用统计：打开派生库并做一次增量扫描（浮窗/调试台/终端窗不拉）。
 			name:  "usage-stats",
-			start: func() error { usagestats.Start(); return nil },
+			start: usagestats.Start,
 			stop:  usagestats.Close,
 		},
 		{
