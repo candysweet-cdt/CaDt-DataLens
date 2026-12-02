@@ -45,6 +45,7 @@ test('finishStream：轮次完成后自动补查当前会话账号用量，静�
     assert.doesNotMatch(block, /flash\(/);
     assert.doesNotMatch(block, /showUsagePopover\(/);
     // 补查期间可能切会话：只刷新仍属于该会话的胶囊
+    // （R2 起 UI 通知走 deps.ui.notify(event)，宿主分派表把 quota-pill-dirty 落到 renderQuotaPill）
     assert.match(block, /(?:deps\.)?currentSession\(\) === session/);
-    assert.match(block, /(?:deps\.)?renderQuotaPill\(\)/);
+    assert.match(block, /deps\.ui\.notify\(\{type: 'quota-pill-dirty'\}\)/);
 });

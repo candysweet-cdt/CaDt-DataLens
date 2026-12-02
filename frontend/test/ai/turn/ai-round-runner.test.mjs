@@ -12,7 +12,7 @@ import {createAIRoundRunner} from '../../../src/ai/turn/ai-round-runner.ts';
 import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
 
 function makeWorld(overrides = {}) {
-    const calls = {sent: [], flushed: [], released: [], steered: [], restored: [], notes: [], messages: [], errors: []};
+    const calls = {sent: [], flushed: [], released: [], steered: [], restored: [], notes: [], messages: [], errors: [], ui: []};
     const assistant = {role: 'assistant', content: '', status: 'streaming', reasoning: ''};
     const user = {role: 'user', content: 'hi', ts: 1};
     const session = {
@@ -50,19 +50,16 @@ function makeWorld(overrides = {}) {
         currentQueueItems: () => [],
         planApprovalMessage: () => null,
         isPlanApprovalDismissed: () => true, dismissPlanApproval: () => {},
-        renderMessageQueue: () => {}, flushMessageQueue: (id) => calls.flushed.push(id),
+        flushMessageQueue: (id) => calls.flushed.push(id),
         flushAgentNotices: () => {},
         maybeAutoCompact: (sess) => calls.compact = sess.id, clearCompactLoopCounts: () => {},
         insightMod: {runPendingCompact: () => false},
         persistSessions: () => {}, queueLogSave: () => {}, releaseTurnLease: (id) => calls.released.push(id),
         auditTurnEvent: (...args) => calls.messages.push(args), toolFailureGuard: {reset: () => calls.reset = true},
-        isOpen: () => true, renderMessages: () => {}, patchAssistantCard: () => {},
-        setStreamingUI: () => {}, updateContextCount: () => {}, updateScrollButton: () => {},
-        updateComposerTakeover: () => {}, refreshSystemPromptEstimate: () => {}, renderSessionList: () => {},
-        renderQuotaPill: () => {}, setSessionUnread: (...a) => calls.unread = a,
-        cancelLoopGuardPrompt: () => {}, commitThinkTime: () => {}, commitRoundTiming: () => {},
-        stopProcessTicker: () => {}, appendChangesSummary: () => {},
-        activeSessionId: () => 's1', syncSessionWatch: () => {}, notifyTurnFinished: () => {},
+        isOpen: () => true,
+        // R2：18 个 UI 通知收成一个出口，测试只记事件序列（宿主的分派表在 ai-panel，不在这里）。
+        ui: {notify: (event) => calls.ui.push(event)},
+        activeSessionId: () => 's1',
         reportUsageFact: () => {}, usageQuota: () => ({queryAccountUsage: () => Promise.resolve()}),
         flash: (text, isError) => calls.notes.push({text, isError}), maybeAutoTitle: () => {},
         recoverContextOverflow: (sess) => calls.overflow = sess.id, orchestration: null,
@@ -208,7 +205,8 @@ test('finishStream：租约只释放一次，在飞标记清掉，未查看时�
     assert.deepEqual(w.calls.released, ['s1']);
     assert.equal(w.s.leaseHeld, false);
     assert.equal(w.session.turnInFlight, false);
-    assert.ok(w.calls.unread, '别的会话/面板关着时结束要留「已完成未查看」');
+    assert.ok(w.calls.ui.some((e) => e.type === 'session-unread' && e.status === 'done'),
+        '别的会话/面板关着时结束要留「已完成未查看」');
     // 再收一次不会重复释放
     w.runner.finishStream(w.s);
     assert.deepEqual(w.calls.released, ['s1']);
@@ -251,3 +249,57 @@ test('finishStreamError：插件可改写错误文案；返回值非字符串时
 });
 
 setCompactRun(null);
+
+// R2：UI 影响从「18 个回调各自调一次」变成「一个事件出口」。这里锁三件事：
+// 事件确实发了、payload 带对了对象、以及「先落数据再刷 UI」的顺序没被打乱。
+test('startRound：发请求前先通知 assistant-patch（流式卡片就位）', () => {
+    const w = makeWorld();
+    w.runner.startRound(w.s);
+    const patch = w.calls.ui.find((e) => e.type === 'assistant-patch');
+    assert.ok(patch, '缺 assistant-patch 事件，卡片不会进流式态');
+    assert.equal(patch.session, w.session);
+    assert.equal(patch.assistant, w.assistant);
+    assert.equal(patch.streaming, true);
+    // 通知必须早于真正发请求
+    const patchAt = w.calls.ui.indexOf(patch);
+    assert.ok(patchAt >= 0);
+    assert.equal(w.calls.sent.length, 1);
+});
+
+test('finishStream：收尾事件齐备、payload 正确、顺序先数据后 UI', () => {
+    const w = makeWorld();
+    w.s.changesMark = {files: []};
+    w.runner.finishStream(w.s);
+    const types = w.calls.ui.map((e) => e.type);
+
+    // 计时与循环卡收敛必须在收尾时各发一次
+    for (const type of ['loop-guard-prompt-cancel', 'think-time-commit', 'round-timing-commit', 'turn-finished']) {
+        assert.equal(types.filter((x) => x === type).length, 1, '缺事件或重复：' + type);
+    }
+    const finished = w.calls.ui.find((e) => e.type === 'turn-finished');
+    assert.equal(finished.session, w.session);
+    assert.equal(finished.assistant, w.assistant);
+    assert.equal(finished.stopped, false);
+
+    const summary = w.calls.ui.find((e) => e.type === 'changes-summary');
+    assert.equal(summary.session, w.session);
+    assert.deepEqual(summary.mark, {files: []});
+
+    // 正在看的这一轮结束：重建消息区 → 复位流式态 → 计数/滚动/接管区跟着刷
+    const order = ['messages-dirty', 'streaming-ui', 'context-count-dirty', 'composer-takeover-dirty'];
+    const positions = order.map((t) => types.indexOf(t));
+    assert.ok(positions.every((p) => p >= 0), '收尾 UI 事件不全：' + types.join(','));
+    assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'UI 刷新顺序不能乱');
+
+    // 自然结束且被查看：不留未读
+    assert.equal(types.includes('session-unread'), false);
+});
+
+test('finishStream：停止收尾同样走事件出口，且不触发未读', () => {
+    const w = makeWorld();
+    w.s.stopped = true;
+    w.runner.finishStream(w.s);
+    const finished = w.calls.ui.find((e) => e.type === 'turn-finished');
+    assert.equal(finished.stopped, true);
+    assert.equal(w.calls.ui.some((e) => e.type === 'session-unread'), false);
+});

@@ -9815,6 +9815,34 @@ async function requestApproval(session, toolMessage, info) {
     // 事件分发（handleEvent）留在主文件——它是六域共用的总线，不是回合逻辑。
     // 放在 queueMod 之后构造：deps 里的对象（queueMod / insightMod / toolFailureGuard）都是
     // const，早于它们初始化去取会撞 TDZ；函数依赖都是声明（提升），不受位置影响。
+    // 回合执行器的 UI 出口（R2）：模块只报「发生了什么」（RoundUiEvent），这张表决定「谁去改」。
+    // 表本身也是价值——19 个通知点从散在模块里各调一次，变成一处可枚举的清单；以后想知道
+    // 「回合结束会动哪些 UI」，看这里就够。新增事件必须两边同时登记，守卫在
+    // test/ai/turn/round-ui-events.test.mjs（表与联合类型对账，漏一条就红）。
+    // 表里的函数都是箭头惰性引用：renderMessageQueue / updateComposerTakeover 等是 const，
+    // 定义在本行之后，构造期只存引用不会撞 TDZ。
+    const roundUiDispatch = {
+        'messages-dirty': () => renderMessages(true),
+        'message-queue-dirty': () => renderMessageQueue(),
+        'assistant-patch': (e) => patchAssistantCard(e.session, e.assistant, e.streaming),
+        'streaming-ui': () => setStreamingUI(),
+        'context-count-dirty': () => updateContextCount(),
+        'scroll-button-dirty': () => updateScrollButton(),
+        'composer-takeover-dirty': () => updateComposerTakeover(true),
+        'system-prompt-estimate-dirty': () => refreshSystemPromptEstimate(true),
+        'session-list-dirty': () => renderSessionList(),
+        'quota-pill-dirty': () => renderQuotaPill(),
+        'session-unread': (e) => setSessionUnread(e.session, e.status),
+        'loop-guard-prompt-cancel': (e) => cancelLoopGuardPrompt(e.stream, e.reason),
+        'think-time-commit': (e) => commitThinkTime(e.stream),
+        'round-timing-commit': (e) => commitRoundTiming(e.stream),
+        'process-ticker-stop': () => stopProcessTicker(),
+        'changes-summary': (e) => appendChangesSummary(e.session, e.mark),
+        'session-watch': (e) => syncSessionWatch(e.sessionId),
+        'turn-finished': (e) => notifyTurnFinished(e.session, e.assistant, e.stopped),
+    };
+    const roundUi = {notify: (event) => roundUiDispatch[event.type] && roundUiDispatch[event.type](event)};
+
     const roundRunner = createAIRoundRunner({
         getConfig: () => config,
         backend,
@@ -9836,7 +9864,6 @@ async function requestApproval(session, toolMessage, info) {
         planApprovalMessage,
         isPlanApprovalDismissed,
         dismissPlanApproval,
-        renderMessageQueue,
         flushMessageQueue,
         flushAgentNotices,
         maybeAutoCompact,
@@ -9848,24 +9875,8 @@ async function requestApproval(session, toolMessage, info) {
         auditTurnEvent,
         toolFailureGuard,
         isOpen,
-        renderMessages,
-        patchAssistantCard,
-        setStreamingUI,
-        updateContextCount,
-        updateScrollButton,
-        updateComposerTakeover,
-        refreshSystemPromptEstimate,
-        renderSessionList,
-        renderQuotaPill,
-        setSessionUnread,
-        cancelLoopGuardPrompt,
-        commitThinkTime,
-        commitRoundTiming,
-        stopProcessTicker,
-        appendChangesSummary,
+        ui: roundUi,
         activeSessionId,
-        syncSessionWatch,
-        notifyTurnFinished,
         reportUsageFact,
         usageQuota,
         flash,

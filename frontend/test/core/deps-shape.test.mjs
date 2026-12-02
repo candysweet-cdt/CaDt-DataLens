@@ -1,0 +1,137 @@
+// deps-shape.test.mjs —— 模块依赖的**形状**守卫（方案 §4.1）。
+//
+// 已有的 packages-boundary 管「不许反向 import / 不许摸 DOM」，state-ownership 管宿主状态数；
+// 这个文件补的是第三个维度：**一个模块到底收了多少依赖、收的是哪一类**。
+//
+// 三条不变量（对 src/ai 下每个 `export type *Deps = {` 生效）：
+//   ① 键数不超过登记基线（只减不增）；
+//   ② 名字命中 /^(render|update|patch|set)[A-Z]/ 的键数不超过基线。
+//      这类键是渲染回调——出现即说明模块在指挥宿主改 DOM，而不是报告「发生了什么」；
+//   ③ 名字命中 /Mod$|Guard$|Quota$|Store$/ 的键数不超过基线——兄弟域对象当依赖传，
+//      说明模块没有自己的契约，只是在借用别人的闭包。
+//
+// ②③ 对「已完成依赖倒置」的模块应为 0（ai-round-runner 在 R2 后已是 0）；
+// 其余模块保留现状计数，作为**棘轮**：改动只能让它变小，不能变大。
+// 本表是上限不是目标——某批做完后请随手把数字改小，基线越松这条守卫越没用。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync, readdirSync, statSync} from 'node:fs';
+import {join, relative} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
+
+// 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
+const BASELINES = {
+    'config/ai-config-writer.ts': {keys: 17, render: 0, sibling: 0},
+    'session/ai-archive-notice.ts': {keys: 4, render: 0, sibling: 0},
+    'session/ai-compact-flow.ts': {keys: 38, render: 5, sibling: 1},
+    'session/ai-session-lease.ts': {keys: 5, render: 0, sibling: 1},
+    'skills/ai-skill-scan.ts': {keys: 12, render: 0, sibling: 1},
+    'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},
+    'tools/ai-external-tool-exec.ts': {keys: 16, render: 0, sibling: 3},
+    'tools/bundles/app-bundle.ts': {keys: 25, render: 0, sibling: 3},
+    'tools/bundles/browser-bundle.ts': {keys: 12, render: 0, sibling: 0},
+    'tools/bundles/cognition-bundle.ts': {keys: 6, render: 0, sibling: 1},
+    'tools/bundles/command-bundle.ts': {keys: 30, render: 0, sibling: 0},
+    'tools/bundles/env-bundle.ts': {keys: 3, render: 0, sibling: 0},
+    'tools/bundles/file-write-bundle.ts': {keys: 18, render: 0, sibling: 0},
+    'tools/bundles/memory-bundle.ts': {keys: 17, render: 0, sibling: 0},
+    'tools/bundles/plan-bundle.ts': {keys: 23, render: 2, sibling: 2},
+    'tools/bundles/timer-bundle.ts': {keys: 7, render: 1, sibling: 1},
+    'tools/bundles/todo-bundle.ts': {keys: 5, render: 1, sibling: 1},
+    // R1 66 → 56，R2 56 → 39。render=0 已达成（D 类收成 ui.notify）；
+    // sibling=4 是 queueMod / insightMod / toolFailureGuard / usageQuota，R4 收成小契约后再降。
+    'turn/ai-round-runner.ts': {keys: 39, render: 0, sibling: 4},
+    'turn/ai-tool-round.ts': {keys: 31, render: 2, sibling: 0},
+    'turn/ai-turn-start.ts': {keys: 66, render: 8, sibling: 3},
+};
+
+const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
+const SIBLING_DOMAIN = /(Mod|Guard|Quota|Store)$/;
+
+function tsFiles(dir, out = []) {
+    for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) tsFiles(full, out);
+        else if (name.endsWith('.ts')) out.push(full);
+    }
+    return out;
+}
+
+/** 截出 `export type <X>Deps = { ... }` 的类型体，再取顶层属性名。 */
+function depsKeys(text, openAt) {
+    let depth = 0;
+    let i = openAt;
+    let body = '';
+    for (; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) break;
+        } else if (depth === 1) body += ch;
+    }
+    const keys = [];
+    depth = 0;
+    for (let j = 0; j < body.length; j += 1) {
+        const ch = body[j];
+        if ('{(['.includes(ch)) depth += 1;
+        else if ('})]'.includes(ch)) depth -= 1;
+        else if (depth === 0) {
+            const m = /^([A-Za-z_$][\w$]*)\s*\??\s*:/.exec(body.slice(j));
+            if (m && (j === 0 || !/[\w$]/.test(body[j - 1]))) {
+                keys.push(m[1]);
+                j += m[0].length - 1;
+            }
+        }
+    }
+    return keys;
+}
+
+function scan() {
+    const found = new Map();
+    for (const file of tsFiles(SRC)) {
+        const text = readFileSync(file, 'utf8');
+        const m = /export type [A-Za-z]+Deps = \{/.exec(text);
+        if (!m) continue;
+        const rel = relative(SRC, file).replace(/\\/g, '/');
+        found.set(rel, depsKeys(text, m.index + m[0].length - 1));
+    }
+    return found;
+}
+
+test('每个 deps 类型都登记在基线表里（新模块不许绕过这条守卫）', () => {
+    const found = [...scan().keys()].sort();
+    const unknown = found.filter((f) => !BASELINES[f]);
+    const stale = Object.keys(BASELINES).filter((f) => !found.includes(f));
+    assert.deepEqual(unknown, [], '这些模块有 deps 类型但没登记基线');
+    assert.deepEqual(stale, [], '基线表里有已不存在的模块（文件改名 / 删除了？）');
+});
+
+test('deps 形状棘轮：键数、渲染回调、兄弟域对象都不许超过基线', () => {
+    const problems = [];
+    for (const [file, keys] of scan()) {
+        const base = BASELINES[file];
+        if (!base) continue;
+        const render = keys.filter((k) => RENDER_LIKE.test(k));
+        const sibling = keys.filter((k) => SIBLING_DOMAIN.test(k));
+        if (keys.length > base.keys) {
+            problems.push(file + '：键数 ' + keys.length + ' > 基线 ' + base.keys);
+        }
+        if (render.length > base.render) {
+            problems.push(file + '：渲染回调 ' + render.join('/') + '（' + render.length + ' > 基线 ' + base.render + '）');
+        }
+        if (sibling.length > base.sibling) {
+            problems.push(file + '：兄弟域对象 ' + sibling.join('/') + '（' + sibling.length + ' > 基线 ' + base.sibling + '）');
+        }
+    }
+    assert.deepEqual(problems, [], '依赖形状变胖了——新增依赖前先想清楚它属于 A/B/D/E 哪一类：\n' + problems.join('\n'));
+});
+
+test('回合执行器：D 类已收成唯一出口，渲染回调为 0', () => {
+    const keys = scan().get('turn/ai-round-runner.ts');
+    assert.ok(keys);
+    assert.deepEqual(keys.filter((k) => RENDER_LIKE.test(k)), [], 'R2 之后不该再有渲染回调');
+    assert.ok(keys.includes('ui'));
+});
