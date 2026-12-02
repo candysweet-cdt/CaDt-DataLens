@@ -56,6 +56,20 @@ const MODULES = [
         ui: {type: 'CompactUiEvent', dispatch: 'compactUiDispatch', minEvents: 5},
     },
     {
+        name: 'ai-tool-round（工具批次执行）',
+        file: 'turn/ai-tool-round.ts',
+        depsType: 'AIToolRoundDeps',
+        ports: {
+            ToolRoundStreamsPort: 'streams',
+            ToolRoundSessionsPort: 'sessions',
+            ToolRoundViewPort: 'view',
+            ToolRoundScopePort: 'scope',
+            ToolRoundAuditPort: 'audit',
+            ToolRoundWipeguardPort: 'wipeguard',
+        },
+        ui: {type: 'ToolRoundUiEvent', dispatch: 'toolRoundUiDispatch', minEvents: 7},
+    },
+    {
         name: 'ai-turn-start（起轮编排）',
         file: 'turn/ai-turn-start.ts',
         depsType: 'AITurnStartDeps',

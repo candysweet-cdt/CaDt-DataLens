@@ -67,9 +67,9 @@ test('工具调用挂 start / end 事件，审批裁定挂 approval 事件', () 
     // TE3：工具批次在 ai/turn/ai-tool-round.ts（抹掉 deps. 前缀后比对，断言只关心顺序）
     const toolRound = read('../../../src/ai/turn/ai-tool-round.ts');
     const fn = sliceBetween(toolRound, 'const runToolCall = async (call: any) => {', '// 执行批次：相邻的只读调用并发跑').replace(/deps\./g, '');
-    const startAt = fn.indexOf("auditToolEvent(session, call.id, call.name, 'start')");
-    const endAt = fn.indexOf("auditToolEvent(session, call.id, call.name, 'end'");
-    const approvalAt = fn.indexOf('auditApprovalEvent(session, call.id, toolMessage.approval');
+    const startAt = fn.indexOf("audit.toolEvent(session, call.id, call.name, 'start')");
+    const endAt = fn.indexOf("audit.toolEvent(session, call.id, call.name, 'end'");
+    const approvalAt = fn.indexOf('audit.approvalEvent(session, call.id, toolMessage.approval');
     assert.ok(startAt >= 0, '工具 start 事件缺失');
     assert.ok(endAt > startAt, '工具 end 事件须在 start 之后');
     assert.ok(approvalAt >= 0, '审批裁定事件缺失');

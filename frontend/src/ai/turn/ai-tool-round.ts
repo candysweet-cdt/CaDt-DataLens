@@ -9,61 +9,86 @@
 //      messages 顺序都等于模型的调用顺序；
 //   ② 被顶替 / 已停止的流不再继续批次（每批前后都查身份，停止时还要结算在跑的工具）；
 //   ③ 心跳只为喂 Go 侧的 120s 空闲看门狗，工具结束必须停（saveToolTiming 里统一收）。
-import {groupToolCalls, isParallelSpawnCall, isParallelToolCall} from '../tools/ai-tool-schedule.ts';
+import {groupToolCalls, isParallelSpawnCall, isParallelToolCall} from '../tools/ai-tool-schedule.ts'
+import {turnStartAt} from '../session/ai-session-store.ts';
+import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';;
 import {detectFenceToolMisuse, fenceToolMisuseMessage} from '../tools/ai-tool-args.ts';
 import {persistBudgetText, spillWanted} from '../chat/ai-context-slim.ts';
 import {shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from '../chat/ai-todos.ts';
 import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
 
+// UI 事件（R7）：工具批次对 UI 的全部影响——卡片增删 / 计数 / 通知，宿主分派表落 render 函数。
+export type ToolRoundUiEvent =
+    | {type: 'messages-dirty'; keepScroll?: boolean}
+    | {type: 'streaming-ui'}
+    | {type: 'tool-card-appended'; session: any; toolMessage: any}
+    | {type: 'tool-wrap-refreshed'; session: any; toolMessage: any}
+    | {type: 'tool-images-flushed'; session: any}
+    | {type: 'think-time-commit'; stream: any}
+    | {type: 'notify'; text: string; isError?: boolean};
+
+// —— 同域端口（R7）——
+export type ToolRoundStreamsPort = {
+    get: (sessionId: any) => any;
+};
+export type ToolRoundSessionsPort = {
+    byId: (id: any) => any;
+};
+export type ToolRoundViewPort = {
+    open: () => boolean;
+    session: () => any;
+};
+// 作用域能力：可用工具集 / 路径解析 / 文本脱敏——都由「会话作用域」派生。
+export type ToolRoundScopePort = {
+    tools: (...args: any[]) => any;
+    resolvePath: (value: any, session: any) => any;
+    redact: (text: any, session: any) => any;
+};
+export type ToolRoundAuditPort = {
+    toolEvent: (session: any, id: any, name: any, kind: string, ok?: boolean) => void;
+    approvalEvent: (session: any, id: any, approval: any, name: any) => void;
+    activity: (kind: string, text: string, meta: any) => void;
+};
+export type ToolRoundWipeguardPort = {
+    begin: () => void;
+    end: () => void;
+};
+
 export type AIToolRoundDeps = {
     backend: any;
-    streamOf: (sessionId: any) => any;
-    sessionById: (id: any) => any;
-    currentSession: () => any;
-    isOpen: () => boolean;
-    toolsForScope: (...args: any[]) => any;
+    getConfig: () => any;                     // B 模型解析需要活引用
+    ui: {notify: (event: ToolRoundUiEvent) => void};  // D UI 出口
+    streams: ToolRoundStreamsPort;
+    sessions: ToolRoundSessionsPort;
+    view: ToolRoundViewPort;
+    scope: ToolRoundScopePort;
+    audit: ToolRoundAuditPort;
+    wipeguard: ToolRoundWipeguardPort;
     // —— 工具执行入口（插桩在宿主，本模块只调这一个口） ——
     executeTool: (name: string, args: any, ctx: any) => Promise<any>;
     toolArgsSummary: (...args: any[]) => any;
-    redactToolText: (...args: any[]) => any;
-    aiResolveScopePath: (...args: any[]) => any;
     settleInterruptedTool: (...args: any[]) => any;
     // —— 审计 / 留痕 ——
-    auditToolEvent: (...args: any[]) => any;
-    auditApprovalEvent: (...args: any[]) => any;
-    logActivity: (...args: any[]) => any;
     // —— 回合推进（由 round-runner 提供） ——
     startRound: (stream: any) => any;
     finishStream: (stream: any) => any;
-    commitThinkTime: (...args: any[]) => any;
-    turnStartAt: (...args: any[]) => any;
     // —— 落盘 / 渲染 ——
     persistSessions: (...args: any[]) => any;
-    appendToolCard: (...args: any[]) => any;
-    refreshToolWrap: (...args: any[]) => any;
-    flushToolImages: (...args: any[]) => any;
-    renderMessages: (...args: any[]) => any;
-    setStreamingUI: (...args: any[]) => any;
     // —— 信箱 / 会话 ——
     foldAgentNotices: (...args: any[]) => any;
-    profileOf: (session: any) => any;
-    entryOf: (session: any) => any;
     newAssistantMessage: (...args: any[]) => any;
-    notify: (...args: any[]) => any;
     // —— wipe-guard 活跃度（两个宿主 let，收成一对动作） ——
-    wipeguardToolBegin: () => void;
-    wipeguardToolEnd: () => void;
 };
 
 export function createAIToolRound(deps: AIToolRoundDeps) {
     async function handleToolRound(s: any, calls: any, argErrors: any) {
-        if (deps.streamOf(s.sessionId) !== s) return;
-        const session = deps.sessionById(s.sessionId);
+        if (deps.streams.get(s.sessionId) !== s) return;
+        const session = deps.sessions.byId(s.sessionId);
         if (!session) {
             deps.finishStream(s);
             return;
         }
-        deps.commitThinkTime(s);
+        deps.ui.notify({type: 'think-time-commit', stream: s});
         deps.persistSessions();
         const requestingAssistant = s.assistant;
         const toolStartedAt = Date.now();
@@ -82,7 +107,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         const startToolHeartbeat = () => {
             if (toolHeartbeat || !deps.backend.AITouchStream) return;
             toolHeartbeat = setInterval(() => {
-                if (deps.streamOf(s.sessionId) !== s) {
+                if (deps.streams.get(s.sessionId) !== s) {
                     stopToolHeartbeat();
                     return;
                 }
@@ -98,7 +123,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             }
         };
         startToolHeartbeat();
-        const allowedTools = new Set((s.tools || deps.toolsForScope(s.scope, s.plan, deps.sessionById(s.sessionId))).map((tool: any) => tool.name));
+        const allowedTools = new Set((s.tools || deps.scope.tools(s.scope, s.plan, deps.sessions.byId(s.sessionId))).map((tool: any) => tool.name));
         // 单个调用的完整执行（建 tool 消息 → 跑工具 → 落盘 → 留痕 → 刷新卡片）。
         // 并发的只是「跑工具」这段等待；消息 push 在第一个 await 之前发生，所以
         // 无论并发与否，messages 顺序都等于模型的调用顺序。
@@ -113,19 +138,19 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 ts: Date.now(),
             };
             session.messages.push(toolMessage);
-            if (deps.isOpen() && deps.currentSession() === session) deps.appendToolCard(session, toolMessage);
+            if (deps.view.open() && deps.view.session() === session) deps.ui.notify({type: 'tool-card-appended', session, toolMessage});
             // 工具调用审计（S5）：start / end 各一条，与 turn 事件共用追加通道。
-            deps.auditToolEvent(session, call.id, call.name, 'start');
+            deps.audit.toolEvent(session, call.id, call.name, 'start');
             // 参数彻底无法修复：不执行工具，把错误作为工具结果回给模型，让它重新发起调用。
             const invalidArgs = argErrors && argErrors.get(call.id);
             if (invalidArgs) {
                 toolMessage.status = 'error';
                 toolMessage.content = invalidArgs;
                 // 操作留痕：参数非法未执行。
-                deps.logActivity('ai.tool', call.name + ' ' + deps.toolArgsSummary(call.arguments), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
-                deps.auditToolEvent(session, call.id, call.name, 'end', false);
+                deps.audit.activity('ai.tool', call.name + ' ' + deps.toolArgsSummary(call.arguments), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
+                deps.audit.toolEvent(session, call.id, call.name, 'end', false);
                 deps.persistSessions();
-                deps.refreshToolWrap(session, toolMessage);
+                deps.ui.notify({type: 'tool-wrap-refreshed', session, toolMessage});
                 return;
             }
             const toolExecStart = Date.now();
@@ -141,23 +166,23 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 }
                 const parsed = call.arguments ? JSON.parse(call.arguments) : {};
                 // wipe-guard AI 活跃度：在途工具计数（critical 判停用）
-                deps.wipeguardToolBegin();
+                deps.wipeguard.begin();
                 try {
                     result = await deps.executeTool(call.name, parsed, {session, toolMessage, stream: s});
                 } finally {
-                    deps.wipeguardToolEnd();
+                    deps.wipeguard.end();
                 }
             } catch (e) {
-                if (deps.streamOf(s.sessionId) === s) {
+                if (deps.streams.get(s.sessionId) === s) {
                     toolMessage.status = 'error';
-                    toolMessage.content = '工具执行失败：' + deps.redactToolText(((e as any) && (e as any).message) || e, session);
+                    toolMessage.content = '工具执行失败：' + deps.scope.redact(((e as any) && (e as any).message) || e, session);
                     if (call.name === 'spawn_agent' && toolMessage.agent && toolMessage.agent.state === 'running') {
                         toolMessage.agent.state = 'error';
-                        toolMessage.agent.summary = '子代理启动失败：' + deps.redactToolText(((e as any) && (e as any).message) || e, session);
+                        toolMessage.agent.summary = '子代理启动失败：' + deps.scope.redact(((e as any) && (e as any).message) || e, session);
                     }
                 }
             }
-            if (deps.streamOf(s.sessionId) !== s || s.stopped) {
+            if (deps.streams.get(s.sessionId) !== s || s.stopped) {
                 saveToolTiming();
                 deps.settleInterruptedTool(session, toolMessage);
                 return;
@@ -190,17 +215,17 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             // 作业归属拒绝各自成一种 status，优先于 done / error（否则拒绝会被记成普通成功）。
             const logStatus = toolMessage.activityStatus
                 || (toolMessage.status === 'error' ? 'error' : 'done');
-            deps.logActivity('ai.tool', call.name + ' ' + deps.toolArgsSummary(call.arguments), {
+            deps.audit.activity('ai.tool', call.name + ' ' + deps.toolArgsSummary(call.arguments), {
                 status: logStatus,
                 ms: Math.max(0, Date.now() - toolExecStart),
                 error: toolMessage.status === 'error' ? String(toolMessage.content || '').slice(0, 120) : undefined,
                 ...(toolMessage.sandbox ? {sandbox: toolMessage.sandbox} : {}),
             });
             // 工具 end 事件 + 审批裁定事件：ok 以工具消息终态为准（sandbox 拒绝等覆盖态算失败）。
-            deps.auditToolEvent(session, call.id, call.name, 'end', toolMessage.status !== 'error');
-            if (toolMessage.approval) deps.auditApprovalEvent(session, call.id, toolMessage.approval, call.name);
+            deps.audit.toolEvent(session, call.id, call.name, 'end', toolMessage.status !== 'error');
+            if (toolMessage.approval) deps.audit.approvalEvent(session, call.id, toolMessage.approval, call.name);
             deps.persistSessions();
-            deps.refreshToolWrap(session, toolMessage);
+            deps.ui.notify({type: 'tool-wrap-refreshed', session, toolMessage});
         };
         // 执行批次：相邻的只读调用并发跑，其余串行。
         // 并发资格除了工具名，还要看路径——工作区外的读会弹审批卡，两张卡同时弹会互相
@@ -214,14 +239,14 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 const args = call.arguments ? JSON.parse(call.arguments) : {};
                 const target = String(args.path || '');
                 if (!target) return false;
-                deps.aiResolveScopePath(target, session);
+                deps.scope.resolvePath(target, session);
                 return true;
             } catch (e) {
                 return false;
             }
         };
         for (const group of groupToolCalls(calls, parallelEligible)) {
-            if (deps.streamOf(s.sessionId) !== s || s.stopped) {
+            if (deps.streams.get(s.sessionId) !== s || s.stopped) {
                 saveToolTiming();
                 return;
             }
@@ -234,17 +259,17 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             await Promise.all(group.map((call) =>
                 runToolCall(call).catch((e) => {
                     try {
-                        deps.notify('工具执行收尾异常：' + String(((e as any) && (e as any).message) || e), true);
+                        deps.ui.notify({type: 'notify', text: '工具执行收尾异常：' + String(((e as any) && (e as any).message) || e), isError: true});
                     } catch (e2) {}
                 })));
         }
-        if (deps.streamOf(s.sessionId) !== s || s.stopped) {
+        if (deps.streams.get(s.sessionId) !== s || s.stopped) {
             saveToolTiming();
             return;
         }
         // 工具批次全部结束才挂 read_image / 生图 review 的图片消息：批次中途 push 会插在
         // assistant(tool_calls) 与 tool 结果之间，整轮请求会被服务商拒收。
-        deps.flushToolImages(session);
+        deps.ui.notify({type: 'tool-images-flushed', session});
         // 轮末清单同步提醒（起轮的 <task_todos> 是轮开始快照，长工具链中模型对被动提醒
         // 依从性低——在离行动点最近的地方（收尾请求前）再催一次）。
         // 必须包装成 <system-reminder> 宿主块而不是裸文本：这是唯一以 user 角色进入请求的
@@ -254,7 +279,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         // 清单全完成不催；文案与节流是 ai-todos.js 的纯函数，口径与 <task_todos> 对齐。
         const todosAll = Array.isArray(session.todos) ? session.todos : [];
         if (todosAll.some((t: any) => t.status !== 'completed')) {
-            const turnStart = deps.turnStartAt(session, session.messages.length - 1) || toolStartedAt;
+            const turnStart = turnStartAt(session, session.messages.length - 1) || toolStartedAt;
             const turnToolNames = session.messages
                 .filter((m: any) => m.role === 'tool' && (Number(m.ts) || 0) >= turnStart)
                 .map((m: any) => m.name);
@@ -287,15 +312,16 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         // 上下文——此刻流还在跑，不能起新轮，所以只折叠不唤醒。
         deps.foldAgentNotices(session.id);
         // 轮次轻提醒统一在 startRound 注入；工具循环不再有硬性上限。
-        const profile = deps.profileOf(session);
-        const assistant = deps.newAssistantMessage(profile, deps.entryOf(session));
+        const modelRef = resolveSessionModelRef(session, deps.getConfig());
+        const profile = modelRef.profile;
+        const assistant = deps.newAssistantMessage(profile, modelRef.entry);
         assistant.planMode = !!s.plan;
         session.messages.push(assistant);
         s.assistant = assistant;
         s.thinkStartedAt = 0;
-        if (deps.isOpen() && deps.currentSession() === session) {
-            deps.renderMessages(true);
-            deps.setStreamingUI();
+        if (deps.view.open() && deps.view.session() === session) {
+            deps.ui.notify({type: 'messages-dirty', keepScroll: true});
+            deps.ui.notify({type: 'streaming-ui'});
         }
         saveToolTiming();
         deps.startRound(s);

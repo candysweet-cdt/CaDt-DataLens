@@ -9919,38 +9919,46 @@ async function requestApproval(session, toolMessage, info) {
     // 分批 / 并发 / 落卡片 / 审计在 ai/turn/ai-tool-round.ts；工具执行体仍在
     // executeTool → executeToolInner（插桩顺序是 AGENTS.md 的硬规则）。
     // deps 一律箭头透传：toolArgsSummary / foldAgentNotices 是 const，且定义在本行之后。
+    // 工具批次的 UI 出口（R7）与同域端口：一行一个，与契约类型对照。
+    const toolRoundUiDispatch = {
+        'messages-dirty': (e) => renderMessages(e.keepScroll),
+        'streaming-ui': () => setStreamingUI(),
+        'tool-card-appended': (e) => appendToolCard(e.session, e.toolMessage),
+        'tool-wrap-refreshed': (e) => refreshToolWrap(e.session, e.toolMessage),
+        'tool-images-flushed': (e) => flushToolImages(e.session),
+        'think-time-commit': (e) => commitThinkTime(e.stream),
+        'notify': (e) => notify(e.text, e.isError),
+    };
+    const toolRoundUi = {notify: (event) => toolRoundUiDispatch[event.type] && toolRoundUiDispatch[event.type](event)};
+    const toolRoundStreams = {get: (id) => streamOf(id)};
+    const toolRoundSessions = {byId: (id) => sessionById(id)};
+    const toolRoundView = {open: () => isOpen(), session: () => currentSession()};
+    const toolRoundScope = {tools: (...a) => toolsForScope(...a), resolvePath: (v, x) => aiResolveScopePath(v, x), redact: (t, x) => redactToolText(t, x)};
+    const toolRoundAudit = {
+        toolEvent: (x, id, name, kind, ok) => auditToolEvent(x, id, name, kind, ok),
+        approvalEvent: (x, id, ap, name) => auditApprovalEvent(x, id, ap, name),
+        activity: (k, t, m) => logActivity(k, t, m),
+    };
+    const toolRoundWipeguard = {begin: () => wipeguardToolBegin(), end: () => wipeguardToolEnd()};
+
     const toolRound = createAIToolRound({
+        getConfig: () => config,
         backend,
-        streamOf,
-        sessionById,
-        currentSession,
-        isOpen,
-        toolsForScope,
+        streams: toolRoundStreams,
+        sessions: toolRoundSessions,
+        view: toolRoundView,
+        scope: toolRoundScope,
+        audit: toolRoundAudit,
+        wipeguard: toolRoundWipeguard,
+        ui: toolRoundUi,
         executeTool: (...args) => executeTool(...args),
         toolArgsSummary: (...args) => toolArgsSummary(...args),
-        redactToolText: (...args) => redactToolText(...args),
-        aiResolveScopePath: (...args) => aiResolveScopePath(...args),
         settleInterruptedTool: (...args) => settleInterruptedTool(...args),
-        auditToolEvent: (...args) => auditToolEvent(...args),
-        auditApprovalEvent: (...args) => auditApprovalEvent(...args),
-        logActivity: (...args) => logActivity(...args),
         startRound: (...args) => startRound(...args),
         finishStream: (...args) => finishStream(...args),
-        commitThinkTime: (...args) => commitThinkTime(...args),
-        turnStartAt: (...args) => turnStartAt(...args),
         persistSessions: (...args) => persistSessions(...args),
-        appendToolCard: (...args) => appendToolCard(...args),
-        refreshToolWrap: (...args) => refreshToolWrap(...args),
-        flushToolImages: (...args) => flushToolImages(...args),
-        renderMessages: (...args) => renderMessages(...args),
-        setStreamingUI: (...args) => setStreamingUI(...args),
         foldAgentNotices: (...args) => foldAgentNotices(...args),
-        profileOf: (...args) => profileOf(...args),
-        entryOf: (...args) => entryOf(...args),
         newAssistantMessage: (...args) => newAssistantMessage(...args),
-        notify: (...args) => notify(...args),
-        wipeguardToolBegin,
-        wipeguardToolEnd,
     });
     const handleToolRound = (...args) => toolRound.handleToolRound(...args);
 

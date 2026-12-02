@@ -17,37 +17,32 @@ function makeWorld(overrides = {}) {
     session.messages.push(assistant);
     const s = {sessionId: 's1', assistant, tools: [{name: 'read_file'}, {name: 'write_file'}], scope: 'read', plan: false, stopped: false, roundNo: 2};
     const deps = {
+        getConfig: () => ({retryMax: 2, activeProfileId: 'pa', activeModelId: 'ma', profiles: [{id: 'pa', models: [{id: 'ma', model: 'm1'}]}]}),
         backend: {},
-        streamOf: () => s,
-        sessionById: () => session,
-        currentSession: () => session,
-        isOpen: () => true,
-        toolsForScope: () => [{name: 'read_file'}],
+        // R7：同域读口与兄弟域收成端口，测试按契约提供方法。
+        streams: {get: () => s},
+        sessions: {byId: () => session},
+        view: {open: () => true, session: () => session},
+        scope: {tools: () => [{name: 'read_file'}], resolvePath: (v) => 'D:/w/' + v, redact: (t) => t},
+        audit: {
+            toolEvent: (x, id, name, phase) => calls.audit.push(phase + ':' + name),
+            approvalEvent: () => {}, activity: () => {},
+        },
+        wipeguard: {begin: () => { calls.wgBegin = (calls.wgBegin || 0) + 1; }, end: () => { calls.wgEnd = (calls.wgEnd || 0) + 1; }},
+        ui: {notify: (event) => {
+            if (event.type === 'tool-card-appended') calls.cards.push(event.toolMessage.name);
+            if (event.type === 'tool-images-flushed') calls.images += 1;
+            if (event.type === 'think-time-commit') calls.commitThink = (calls.commitThink || 0) + 1;
+            if (event.type === 'notify') calls.flushed.push(event.text);
+        }},
         executeTool: async (name, args) => { calls.exec.push({name, args}); return 'RESULT-' + name; },
         toolArgsSummary: () => 'args',
-        redactToolText: (text) => text,
-        aiResolveScopePath: (p, sess) => 'D:/w/' + p,
-        settleInterruptedTool: (sess, msg) => calls.settled = msg.name,
-        auditToolEvent: (sess, id, name, phase) => calls.audit.push(phase + ':' + name),
-        auditApprovalEvent: () => {},
-        logActivity: () => {},
+        settleInterruptedTool: (x, msg) => calls.settled = msg.name,
         startRound: (stream) => calls.started.push(stream),
         finishStream: (stream) => calls.finished.push(stream),
-        commitThinkTime: () => { calls.commitThink = (calls.commitThink || 0) + 1; },
-        turnStartAt: () => 0,
         persistSessions: () => {},
-        appendToolCard: (sess, msg) => calls.cards.push(msg.name),
-        refreshToolWrap: () => {},
-        flushToolImages: () => { calls.images += 1; },
-        renderMessages: () => {},
-        setStreamingUI: () => {},
         foldAgentNotices: () => { calls.folds += 1; },
-        profileOf: () => ({name: 'p'}),
-        entryOf: () => ({model: 'm'}),
         newAssistantMessage: () => ({role: 'assistant', content: '', status: 'streaming'}),
-        notify: (text) => calls.flushed.push(text),
-        wipeguardToolBegin: () => { calls.wgBegin = (calls.wgBegin || 0) + 1; },
-        wipeguardToolEnd: () => { calls.wgEnd = (calls.wgEnd || 0) + 1; },
         ...overrides,
     };
     return {round: createAIToolRound(deps), deps, calls, session, s, assistant};
@@ -56,7 +51,7 @@ function makeWorld(overrides = {}) {
 const call = (id, name, args = '{}') => ({id, name, arguments: args});
 
 test('流已被顶替 → 整批不跑（也不写消息）', async () => {
-    const w = makeWorld({streamOf: () => ({other: true})});
+    const w = makeWorld({streams: {get: () => ({other: true})}});
     await w.round.handleToolRound(w.s, [call('c1', 'read_file')], new Map());
     assert.equal(w.calls.exec.length, 0);
     assert.equal(w.session.messages.filter((m) => m.role === 'tool').length, 0);
@@ -65,7 +60,8 @@ test('流已被顶替 → 整批不跑（也不写消息）', async () => {
 });
 
 test('会话已被删除 → 直接收尾，不跑工具', async () => {
-    const w = makeWorld({sessionById: () => null});
+    const w = makeWorld();
+    w.deps.sessions.byId = () => null;
     await w.round.handleToolRound(w.s, [call('c1', 'read_file')], new Map());
     assert.equal(w.calls.exec.length, 0);
     assert.equal(w.calls.finished.length, 1);
@@ -107,7 +103,7 @@ test('单个调用成功：messages 顺序 = 调用顺序，工具消息落结�
 test('批次收尾：图片消息 → 通知折叠 → 新占位 → 下一轮请求', async () => {
     const w = makeWorld();
     const order = [];
-    w.deps.flushToolImages = () => order.push('images');
+    w.deps.ui.notify = (event) => { if (event.type === 'tool-images-flushed') order.push('images'); };
     w.deps.foldAgentNotices = () => order.push('fold');
     w.deps.startRound = () => order.push('startRound');
     await w.round.handleToolRound(w.s, [call('c1', 'read_file', '{"path":"a.txt"}')], new Map());

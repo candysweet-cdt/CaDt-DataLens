@@ -45,7 +45,9 @@ const BASELINES = {
     // R1 66 → 56，R2 56 → 39（D 类收成 ui.notify），R3 39 → 35（入口必带流 + 常量改 import），
     // R4 35 → 20（E 类收成 5 个窄契约 + 流表/作用域合成端口）。render 与 sibling 均已归零——这就是本方案的两条不变量。
     'turn/ai-round-runner.ts': {keys: 20, render: 0, sibling: 0},
-    'turn/ai-tool-round.ts': {keys: 31, render: 2, sibling: 0},
+    // R7：31 → 17（UI 7 事件 + 6 个端口 + 3 个纯函数改 import；getConfig 是新加的 B 类，
+    // 模型解析需要它——键数没降到底是因为工具批次本来就读得少）。
+    'turn/ai-tool-round.ts': {keys: 17, render: 0, sibling: 0},
     // R5：66 → 59（纯函数）→ 52（UI）→ 42（五个同域端口）→ 20（其余兄弟域收成 11 个契约）。
     // 与 ai-round-runner 同为 20：这是「每键回答一个不同问题」的下限。
     'turn/ai-turn-start.ts': {keys: 20, render: 0, sibling: 0},
