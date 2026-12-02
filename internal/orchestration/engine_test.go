@@ -552,17 +552,13 @@ func TestServiceWorkspaceIsolation(t *testing.T) {
 	wsA := testWorkspace(t)
 	wsB := testWorkspace(t)
 	engine := testEngine(t, Deps{})
-	old := Default
-	oldDeps := callDeps
-	Default = engine
-	callDeps = CallDeps{WorkspaceForCall: func(ctx context.Context) string {
+	// 实例化后不再切换包级 Default：引擎与调用上下文都是这个 Service 的字段。
+	svc := &Service{eng: engine, calls: CallDeps{WorkspaceForCall: func(ctx context.Context) string {
 		if v, _ := ctx.Value(wsKey{}).(string); v != "" {
 			return v
 		}
 		return wsA
-	}, WindowForCall: func(context.Context) string { return "win" }}
-	defer func() { Default = old; callDeps = oldDeps }()
-	svc := &Service{}
+	}, WindowForCall: func(context.Context) string { return "win" }}}
 	plan := basePlan(wsA, "B1")
 	raw := mustJSON(t, plan)
 	res, err := svc.OrchestrationCreate(context.Background(), raw)
@@ -580,16 +576,11 @@ func TestServiceWorkspaceIsolation(t *testing.T) {
 func TestServiceHarnessUsesExplicitWorkspace(t *testing.T) {
 	ws := testWorkspace(t)
 	engine := testEngine(t, Deps{})
-	old := Default
-	oldDeps := callDeps
-	Default = engine
-	callDeps = CallDeps{
+	svc := &Service{eng: engine, calls: CallDeps{
 		WorkspaceForCall:  func(context.Context) string { return "" },
 		WindowForCall:     func(context.Context) string { return "harness" },
 		MainWindowForCall: func(context.Context) bool { return true },
-	}
-	defer func() { Default = old; callDeps = oldDeps }()
-	svc := &Service{}
+	}}
 	plan := basePlan(ws, "B1")
 	plan.Batches[0].Verify = nil
 	if _, err := svc.OrchestrationCreate(context.Background(), mustJSON(t, plan)); err != nil {
@@ -603,7 +594,7 @@ func TestServiceHarnessUsesExplicitWorkspace(t *testing.T) {
 		t.Fatalf("harness 列表应包含该工作区编排：%+v", list)
 	}
 	// 浮窗/调试窗没有单一 workspace 且不是主窗口：仍 fail-closed。
-	callDeps.MainWindowForCall = func(context.Context) bool { return false }
+	svc.calls.MainWindowForCall = func(context.Context) bool { return false }
 	if _, err := svc.OrchestrationList(context.Background()); err == nil {
 		t.Fatal("辅助窗没有 workspace 时必须拒绝")
 	}

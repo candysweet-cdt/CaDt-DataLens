@@ -137,7 +137,7 @@ type App struct {
 	*run.Runner                                                            // 运行代码引擎（internal/run）
 	*browser.Host                                                          // 内嵌浏览器引擎（internal/browser）
 	*search.Searcher                                                       // 工作区检索 / glob（internal/search）
-	*aischedule.Scheduler                                                  // AI 定时任务调度器（internal/aischedule）
+	scheduler              *aischedule.Scheduler                           // AI 定时任务调度器（internal/aischedule）；非导出：启停方法不提升为 Wails 绑定
 	*cmdbridge.Bridge                                                      // 进程桥：插件 / AI 终端命令（internal/cmdbridge）
 	*terminal.Terminal                                                     // 内置终端后端（internal/terminal）
 	*toolchain.Toolchain                                                   // 语言环境检测（internal/toolchain）
@@ -272,7 +272,7 @@ func NewApp() *App {
 		Emit:         func(event string, data any) { routeOwnedEvent(winReg, "reading", event, data) },
 		Logf:         writeAppLog,
 		DebugEnabled: applog.DevMode,
-	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{}, Scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{}, scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher
@@ -310,7 +310,7 @@ func NewApp() *App {
 		KeepWorktreeNames:     a.registeredWorktreePaths,
 		BeforeClear: map[string]func(string) (func(), error){
 			"session-index": func(string) (func(), error) { a.sessionIndex.Reset(); return nil, nil },
-			"ai-schedule":   func(string) (func(), error) { aischedule.Close(); return nil, nil },
+			"ai-schedule":   func(string) (func(), error) { a.scheduler.CloseForWipe(); return nil, nil },
 			"ai-usage":      func(string) (func(), error) { usagestats.Close(); return nil, nil },
 			"ai-sessions":   func(string) (func(), error) { return a.lockSessionsForClear() },
 			"memo":          func(string) (func(), error) { return memo.LockForClear("global", "") },

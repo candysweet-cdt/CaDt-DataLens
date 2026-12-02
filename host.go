@@ -321,7 +321,9 @@ func (a *App) wireServiceHooks() {
 	// 状态真源落 <appdata>/orchestrations；事件经应用广播、前端按 payload.root 过滤。
 	// supervisor 的 session_gone 只查会话目录是否存在，不向 UI 询问“还在跑吗”。
 	notifier := a.Notifier
-	orchestration.Configure(appDataRoot(), orchestration.Deps{
+	// 引擎随 App 实例持有（不再有包级 Default）；启停经 orchestration.StartService/
+	// StopService 的包级函数，避免 Service 的导出方法变成额外 Wails 绑定。
+	a.orchestrationService = orchestration.NewService(appDataRoot(), orchestration.Deps{
 		Emit: func(event string, payload any) { emitAppEvent(event, payload) },
 		Notify: func(title, body, payload string) {
 			_ = notifier.NotifySystemToast(title, body, payload, false)

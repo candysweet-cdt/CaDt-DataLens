@@ -37,12 +37,20 @@ func (d Deps) emit(event string, data any) {
 	}
 }
 
-// Scheduler AI 定时任务调度器。任务与状态存派生 SQLite；事件与日志经 Deps 注入。
+// Scheduler AI 定时任务调度器。任务、库句柄与 ticker 全部归实例所有，不再有包级可变状态，
+// 两套实例可独立构造（测试一个 t.TempDir() 一个）。事件与日志经 Deps 注入。
 type Scheduler struct {
 	deps Deps
+
+	mu     sync.Mutex
+	db     *sql.DB
+	items  []*AISchedule
+	seq    int
+	stopCh chan struct{}
+	done   chan struct{}
 }
 
-// NewScheduler 构造绑定承载类型。
+// NewScheduler 构造绑定承载类型。AISchedule* 方法由 App 以非导出字段持有，不会被提升为绑定。
 func NewScheduler(deps Deps) *Scheduler { return &Scheduler{deps: deps} }
 
 // AI 定时任务（v2 功能 C）：调度器在 Go 侧（不受 Chromium 对后台页面的 timer 节流影响），
@@ -107,14 +115,6 @@ type AIScheduleFirePayload struct {
 	ModelId    string `json:"modelId"`
 }
 
-var (
-	aiScheduleMu     sync.Mutex
-	aiScheduleDB     *sql.DB
-	aiSchedules      []*AISchedule
-	aiScheduleSeq    int
-	aiScheduleStopCh chan struct{}
-)
-
 func Path() string {
 	root := appdata.Root()
 	if root == "" {
@@ -123,14 +123,14 @@ func Path() string {
 	return filepath.Join(root, aiScheduleFileName)
 }
 
-func aiScheduleEnsureLoaded() error {
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	return aiScheduleEnsureLocked()
+func (sch *Scheduler) ensureLoaded() error {
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	return sch.ensureLocked()
 }
 
-func aiScheduleEnsureLocked() error {
-	if aiScheduleDB != nil {
+func (sch *Scheduler) ensureLocked() error {
+	if sch.db != nil {
 		return nil
 	}
 	path := Path()
@@ -177,8 +177,8 @@ func aiScheduleEnsureLocked() error {
 		_ = db.Close()
 		return err
 	}
-	aiScheduleDB = db
-	if err := aiScheduleReloadLocked(time.Now()); err != nil {
+	sch.db = db
+	if err := sch.reloadLocked(time.Now()); err != nil {
 		return err
 	}
 	return nil
@@ -222,8 +222,8 @@ func aiScheduleMigrateLocked(db *sql.DB) error {
 
 // aiScheduleReloadLocked 读取全部任务并重算 nextRunAt：interval 顺延到下一个整周期，
 // cron 取下一个匹配时刻；once 已错过的标记为「已错过」并停用（不补跑）。
-func aiScheduleReloadLocked(now time.Time) error {
-	rows, err := aiScheduleDB.Query(`SELECT id, name, kind, at, interval_minutes, cron, prompt,
+func (sch *Scheduler) reloadLocked(now time.Time) error {
+	rows, err := sch.db.Query(`SELECT id, name, kind, at, interval_minutes, cron, prompt,
 		session_id, scope, profile_id, model_id, enabled, created_at, last_run_at, next_run_at,
 		run_count, max_runs, last_result
 		FROM ai_schedules`)
@@ -250,34 +250,34 @@ func aiScheduleReloadLocked(now time.Time) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	aiSchedules = list
+	sch.items = list
 	nowMs := now.UnixMilli()
-	for _, s := range aiSchedules {
+	for _, s := range sch.items {
 		if !s.Enabled {
 			continue
 		}
 		switch s.Kind {
 		case "interval":
 			s.NextRunAt = aiScheduleAlignNext(nowMs, s.NextRunAt, s.IntervalMinutes)
-			_ = aiSchedulePersistRow(s)
+			_ = sch.persistRow(s)
 		case "cron":
 			if nt, ok := aiCronNextAfter(s.Cron, now); ok {
 				s.NextRunAt = nt.UnixMilli()
-				_ = aiSchedulePersistRow(s)
+				_ = sch.persistRow(s)
 			}
 		case "once":
 			if s.NextRunAt > 0 && s.NextRunAt < nowMs-aiScheduleOnceGraceMs {
 				s.Enabled = false
 				s.LastResult = "已错过（应用未在触发时间运行，不补跑）"
-				_ = aiSchedulePersistRow(s)
+				_ = sch.persistRow(s)
 			}
 		}
 	}
 	return nil
 }
 
-func aiSchedulePersistRow(s *AISchedule) error {
-	_, err := aiScheduleDB.Exec(`INSERT INTO ai_schedules
+func (sch *Scheduler) persistRow(s *AISchedule) error {
+	_, err := sch.db.Exec(`INSERT INTO ai_schedules
 		(id, name, kind, at, interval_minutes, cron, prompt, session_id, scope, profile_id, model_id, enabled,
 		 created_at, last_run_at, next_run_at, run_count, max_runs, last_result)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -317,33 +317,37 @@ func aiScheduleAlignNext(nowMs, prev int64, intervalMinutes int) int64 {
 	return prev + k*step
 }
 
-// Close 释放派生库句柄并清空内存态，供「存储与清理」删 ai-schedule.db 前调用
-// （SQLite 的库文件在打开状态下删不掉）。调度器下一秒的 tick 会按空库重新拉起，不影响运行。
-func Close() {
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	if aiScheduleDB != nil {
-		_ = aiScheduleDB.Close()
-		aiScheduleDB = nil
+// CloseForWipe 释放派生库句柄并清空内存态，供「存储与清理」删 ai-schedule.db 前调用
+// （SQLite 的库文件在打开状态下删不掉）。**不停 ticker**：下一秒 tick 会在 ensureLocked
+// 里按空库重新拉起，删库后服务继续可用——这是删库专用语义，不要拿它做退出收口。
+func (sch *Scheduler) CloseForWipe() {
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	if sch.db != nil {
+		_ = sch.db.Close()
+		sch.db = nil
 	}
-	aiSchedules = nil
+	sch.items = nil
 }
 
-// Start 在 startup 时调用：加载任务 + 启动单 ticker 每秒扫描。
-// 包级函数而非 Scheduler 方法：Scheduler 以服务嵌入 App，导出方法会被提升成
-// Wails 绑定（Start 曾因此误增绑定）。
-func Start(deps Deps) {
-	if err := aiScheduleEnsureLoaded(); err != nil {
-		deps.logf("warn", "AI 定时任务初始化失败: %v", err)
-		return
+// Start 加载任务并启动单 ticker 每秒扫描；重复调用幂等。
+// Scheduler 在 App 里以非导出字段持有，所以导出方法不会变成 Wails 绑定——早期匿名嵌入
+// 时「Start/Close 必须写成包级函数」的限制已解除。
+func (sch *Scheduler) Start() error {
+	if err := sch.ensureLoaded(); err != nil {
+		return err
 	}
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	if aiScheduleStopCh != nil {
-		return
+	sch.mu.Lock()
+	if sch.stopCh != nil {
+		sch.mu.Unlock()
+		return nil
 	}
-	aiScheduleStopCh = make(chan struct{})
-	go func(stop chan struct{}) {
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	sch.stopCh, sch.done = stop, done
+	sch.mu.Unlock()
+	go func() {
+		defer close(done)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -351,21 +355,51 @@ func Start(deps Deps) {
 			case <-stop:
 				return
 			case <-ticker.C:
-				aiScheduleTick(deps)
+				sch.tick()
 			}
 		}
-	}(aiScheduleStopCh)
+	}()
+	return nil
 }
 
-// aiScheduleTick 扫描到期任务：发 sched-fire、回写运行状态、按 kind 推进下一次触发；
+// Shutdown 停 ticker、等 goroutine 退出，再释放库句柄；幂等，供应用退出收口。
+// 与 CloseForWipe 的分工：那个只放库（清库用，服务要继续跑），这个连调度一起停。
+func (sch *Scheduler) Shutdown() {
+	sch.mu.Lock()
+	stop, done := sch.stopCh, sch.done
+	sch.stopCh, sch.done = nil, nil
+	sch.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
+	if done != nil {
+		<-done
+	}
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	if sch.db != nil {
+		_ = sch.db.Close()
+		sch.db = nil
+	}
+	sch.items = nil
+}
+
+// tick 扫描到期任务：发 sched-fire、回写运行状态、按 kind 推进下一次触发；
 // once / 达到 maxRuns 的任务触发后自动删除。
-func aiScheduleTick(deps Deps) {
+func (sch *Scheduler) tick() {
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	fired := make([]AIScheduleFirePayload, 0, 2)
 	finished := make(map[string]bool, 2)
-	aiScheduleMu.Lock()
-	for _, s := range aiSchedules {
+	sch.mu.Lock()
+	// 清库（CloseForWipe）后按空库重新拉起：关库只丢了句柄，任务真源仍在磁盘。
+	// 原实现这里直接解引用 nil db 会 panic，注释承诺的「下一 tick 自动重开」并未落实。
+	if err := sch.ensureLocked(); err != nil {
+		sch.mu.Unlock()
+		sch.deps.logf("warn", "AI 定时任务库不可用：%v", err)
+		return
+	}
+	for _, s := range sch.items {
 		if !s.Enabled || s.NextRunAt <= 0 || s.NextRunAt > nowMs {
 			continue
 		}
@@ -397,43 +431,43 @@ func aiScheduleTick(deps Deps) {
 		})
 		if finish {
 			finished[s.Id] = true
-			if _, err := aiScheduleDB.Exec(`DELETE FROM ai_schedules WHERE id = ?`, s.Id); err != nil {
-				deps.logf("warn", "AI 定时任务删除失败（%s）: %v", s.Id, err)
+			if _, err := sch.db.Exec(`DELETE FROM ai_schedules WHERE id = ?`, s.Id); err != nil {
+				sch.deps.logf("warn", "AI 定时任务删除失败（%s）: %v", s.Id, err)
 			}
-		} else if err := aiSchedulePersistRow(s); err != nil {
-			deps.logf("warn", "AI 定时任务状态回写失败（%s）: %v", s.Id, err)
+		} else if err := sch.persistRow(s); err != nil {
+			sch.deps.logf("warn", "AI 定时任务状态回写失败（%s）: %v", s.Id, err)
 		}
 	}
 	if len(finished) > 0 {
-		kept := aiSchedules[:0]
-		for _, s := range aiSchedules {
+		kept := sch.items[:0]
+		for _, s := range sch.items {
 			if !finished[s.Id] {
 				kept = append(kept, s)
 			}
 		}
-		aiSchedules = kept
+		sch.items = kept
 	}
-	aiScheduleMu.Unlock()
+	sch.mu.Unlock()
 	for _, p := range fired {
-		deps.emit("sched-fire", p)
-		deps.logf("info", "AI 定时任务触发（%s · %s · 第 %d 次）", p.ScheduleId, p.Name, p.RunNo)
+		sch.deps.emit("sched-fire", p)
+		sch.deps.logf("info", "AI 定时任务触发（%s · %s · 第 %d 次）", p.ScheduleId, p.Name, p.RunNo)
 	}
 }
 
-func aiScheduleEmitChanged(deps Deps) {
-	deps.emit("schedules-changed", map[string]bool{"changed": true})
+func (sch *Scheduler) emitChanged() {
+	sch.deps.emit("schedules-changed", map[string]bool{"changed": true})
 }
 
 // ---- 绑定：列表 / 创建 / 更新 / 删除 / 启停 / 结果回写 ----
 
 func (sch *Scheduler) AIScheduleList() ([]*AISchedule, error) {
-	if err := aiScheduleEnsureLoaded(); err != nil {
+	if err := sch.ensureLoaded(); err != nil {
 		return nil, err
 	}
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	list := make([]*AISchedule, len(aiSchedules))
-	copy(list, aiSchedules)
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	list := make([]*AISchedule, len(sch.items))
+	copy(list, sch.items)
 	sort.Slice(list, func(i, k int) bool {
 		if list[i].NextRunAt != list[k].NextRunAt {
 			return list[i].NextRunAt < list[k].NextRunAt
@@ -444,7 +478,7 @@ func (sch *Scheduler) AIScheduleList() ([]*AISchedule, error) {
 }
 
 func (sch *Scheduler) AIScheduleCreate(input AIScheduleInput) (*AISchedule, error) {
-	if err := aiScheduleEnsureLoaded(); err != nil {
+	if err := sch.ensureLoaded(); err != nil {
 		return nil, err
 	}
 	s := &AISchedule{
@@ -461,31 +495,31 @@ func (sch *Scheduler) AIScheduleCreate(input AIScheduleInput) (*AISchedule, erro
 	if err := aiScheduleValidateAndFill(s, input.Prompt, input.Name, input.DelayMinutes, true, time.Now()); err != nil {
 		return nil, err
 	}
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	aiScheduleSeq++
-	s.Id = fmt.Sprintf("sch-%d-%d", time.Now().UnixMilli()%1_000_000_000, aiScheduleSeq)
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	sch.seq++
+	s.Id = fmt.Sprintf("sch-%d-%d", time.Now().UnixMilli()%1_000_000_000, sch.seq)
 	s.Enabled = true
 	s.CreatedAt = time.Now().UnixMilli()
 	s.NextRunAt = aiScheduleFirstRun(s, time.Now())
 	if s.NextRunAt <= 0 {
 		return nil, fmt.Errorf("无法计算下一次触发时间")
 	}
-	if err := aiSchedulePersistRow(s); err != nil {
+	if err := sch.persistRow(s); err != nil {
 		return nil, err
 	}
-	aiSchedules = append(aiSchedules, s)
-	aiScheduleEmitChanged(sch.deps)
+	sch.items = append(sch.items, s)
+	sch.emitChanged()
 	return cloneAISchedule(s), nil
 }
 
 func (sch *Scheduler) AIScheduleUpdate(id string, input AIScheduleInput) (*AISchedule, error) {
-	if err := aiScheduleEnsureLoaded(); err != nil {
+	if err := sch.ensureLoaded(); err != nil {
 		return nil, err
 	}
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	s := aiScheduleFindLocked(id)
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	s := sch.findLocked(id)
 	if s == nil {
 		return nil, fmt.Errorf("定时任务不存在：%s", id)
 	}
@@ -506,23 +540,23 @@ func (sch *Scheduler) AIScheduleUpdate(id string, input AIScheduleInput) (*AISch
 	if next.NextRunAt <= 0 {
 		return nil, fmt.Errorf("无法计算下一次触发时间")
 	}
-	if err := aiSchedulePersistRow(next); err != nil {
+	if err := sch.persistRow(next); err != nil {
 		return nil, err
 	}
 	*s = *next
-	aiScheduleEmitChanged(sch.deps)
+	sch.emitChanged()
 	return cloneAISchedule(s), nil
 }
 
 func (sch *Scheduler) AIScheduleDelete(id string) error {
-	if err := aiScheduleEnsureLoaded(); err != nil {
+	if err := sch.ensureLoaded(); err != nil {
 		return err
 	}
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
 	found := false
-	kept := aiSchedules[:0]
-	for _, s := range aiSchedules {
+	kept := sch.items[:0]
+	for _, s := range sch.items {
 		if s.Id == id {
 			found = true
 			continue
@@ -532,21 +566,21 @@ func (sch *Scheduler) AIScheduleDelete(id string) error {
 	if !found {
 		return fmt.Errorf("定时任务不存在：%s", id)
 	}
-	aiSchedules = kept
-	if _, err := aiScheduleDB.Exec(`DELETE FROM ai_schedules WHERE id = ?`, id); err != nil {
+	sch.items = kept
+	if _, err := sch.db.Exec(`DELETE FROM ai_schedules WHERE id = ?`, id); err != nil {
 		return err
 	}
-	aiScheduleEmitChanged(sch.deps)
+	sch.emitChanged()
 	return nil
 }
 
 func (sch *Scheduler) AIScheduleToggle(id string, enabled bool) (*AISchedule, error) {
-	if err := aiScheduleEnsureLoaded(); err != nil {
+	if err := sch.ensureLoaded(); err != nil {
 		return nil, err
 	}
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	s := aiScheduleFindLocked(id)
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	s := sch.findLocked(id)
 	if s == nil {
 		return nil, fmt.Errorf("定时任务不存在：%s", id)
 	}
@@ -557,25 +591,25 @@ func (sch *Scheduler) AIScheduleToggle(id string, enabled bool) (*AISchedule, er
 			return nil, fmt.Errorf("无法计算下一次触发时间")
 		}
 	}
-	if err := aiSchedulePersistRow(s); err != nil {
+	if err := sch.persistRow(s); err != nil {
 		return nil, err
 	}
-	aiScheduleEmitChanged(sch.deps)
+	sch.emitChanged()
 	return cloneAISchedule(s), nil
 }
 
 // AIScheduleSetResult 前端触发执行后回写结果（成功/失败 + 说明）。
 func (sch *Scheduler) AIScheduleSetResult(id string, ok bool, note string) error {
-	if err := aiScheduleEnsureLoaded(); err != nil {
+	if err := sch.ensureLoaded(); err != nil {
 		return err
 	}
 	note = strings.TrimSpace(note)
 	if len(note) > 300 {
 		note = note[:300]
 	}
-	aiScheduleMu.Lock()
-	defer aiScheduleMu.Unlock()
-	s := aiScheduleFindLocked(id)
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	s := sch.findLocked(id)
 	if s == nil {
 		return fmt.Errorf("定时任务不存在：%s", id)
 	}
@@ -584,7 +618,7 @@ func (sch *Scheduler) AIScheduleSetResult(id string, ok bool, note string) error
 	} else {
 		s.LastResult = "执行失败" + resultNote(note)
 	}
-	return aiSchedulePersistRow(s)
+	return sch.persistRow(s)
 }
 
 func resultNote(note string) string {
@@ -594,8 +628,8 @@ func resultNote(note string) string {
 	return "：" + note
 }
 
-func aiScheduleFindLocked(id string) *AISchedule {
-	for _, s := range aiSchedules {
+func (sch *Scheduler) findLocked(id string) *AISchedule {
+	for _, s := range sch.items {
 		if s.Id == id {
 			return s
 		}

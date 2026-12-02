@@ -12,7 +12,8 @@ package main
 // 一次性门控会漏掉后续主窗口）。
 
 import (
-	"datalens/internal/aischedule"
+	"errors"
+
 	"datalens/internal/mcp"
 	"datalens/internal/orchestration"
 	"datalens/internal/usagestats"
@@ -32,21 +33,27 @@ func (a *App) appServiceTable() []appService {
 	return []appService{
 		{
 			// 多会话编排：加载磁盘真源并做冷启动恢复，随后 supervisor/auditor 各自起循环。
+			// 引擎随 App 实例走（不再有包级 Default），启停经包级函数避免新增 Wails 绑定。
 			name:  "orchestration",
-			start: orchestration.StartDefault,
-			stop:  orchestration.StopDefault,
+			start: func() error { return orchestration.StartService(a.orchestrationService) },
+			stop:  func() { orchestration.StopService(a.orchestrationService) },
 		},
 		{
 			// AI 定时任务调度器：主窗口与 AI 悬浮窗各自扫描，执行去重由前端裁决。
+			// 启停分离：Shutdown 停 ticker 并等 goroutine 退出；CloseForWipe 只放库，
+			// 留给「存储与清理」删 ai-schedule.db——两者语义不同，不能互换。
 			name: "ai-schedule",
 			start: func() error {
-				aischedule.Start(aischedule.Deps{
-					Emit: func(event string, data any) { emitAppEvent(event, data) },
-					Logf: writeAppLog,
-				})
-				return nil
+				if a.scheduler == nil {
+					return errors.New("AI 定时任务调度器未初始化")
+				}
+				return a.scheduler.Start()
 			},
-			stop: aischedule.Close,
+			stop: func() {
+				if a.scheduler != nil {
+					a.scheduler.Shutdown()
+				}
+			},
 		},
 		{
 			// 插件后台服务：启动已声明且 autoStart 的服务（声明由前端加载插件后 Sync 推送；

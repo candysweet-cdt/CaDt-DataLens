@@ -20,62 +20,58 @@ type CallDeps struct {
 	MainWindowForCall func(context.Context) bool
 }
 
-var (
-	Default  *Engine
-	callDeps CallDeps
-)
-
-// Configure 由 host_wiring 调用：构造全局引擎并注入窗口上下文解析。
-func Configure(root string, deps Deps, calls CallDeps) *Engine {
-	callDeps = calls
-	Default = NewEngine(root, deps)
-	return Default
+// NewService 由组合根调用：构造引擎实例并注入窗口上下文解析。
+// 引擎与调用上下文都随实例走，不再有包级 Default——两套实例可独立构造（窗口归属测试）。
+func NewService(root string, deps Deps, calls CallDeps) *Service {
+	return &Service{eng: NewEngine(root, deps), calls: calls}
 }
 
-func engine() (*Engine, error) {
-	if Default == nil {
+func (s *Service) engine() (*Engine, error) {
+	if s == nil || s.eng == nil {
 		return nil, fmt.Errorf("编排引擎尚未初始化")
 	}
-	return Default, nil
+	return s.eng, nil
 }
 
-// StartDefault / StopDefault 由应用生命周期调用；不暴露成 Wails 绑定。
-func StartDefault() error {
-	if Default == nil {
+// StartService / StopService 由应用生命周期调用。写成包级函数而不是 Service 方法，是因为
+// Service 以**匿名嵌入**挂在 App 上：它的导出方法全都会变成 Wails 绑定（15 个 Orchestration*
+// 已在基线里），启停不该再增加两个前端可见入口。
+func StartService(s *Service) error {
+	if s == nil || s.eng == nil {
 		return fmt.Errorf("编排引擎尚未初始化")
 	}
-	return Default.Start()
+	return s.eng.Start()
 }
 
-func StopDefault() {
-	if Default != nil {
-		Default.Stop()
+func StopService(s *Service) {
+	if s != nil && s.eng != nil {
+		s.eng.Stop()
 	}
 }
 
-func callerWorkspace(ctx context.Context) string {
-	if callDeps.WorkspaceForCall == nil {
+func (s *Service) callerWorkspace(ctx context.Context) string {
+	if s.calls.WorkspaceForCall == nil {
 		return ""
 	}
-	return strings.TrimSpace(callDeps.WorkspaceForCall(ctx))
+	return strings.TrimSpace(s.calls.WorkspaceForCall(ctx))
 }
 
-func callerWindow(ctx context.Context) string {
-	if callDeps.WindowForCall == nil {
+func (s *Service) callerWindow(ctx context.Context) string {
+	if s.calls.WindowForCall == nil {
 		return ""
 	}
-	return callDeps.WindowForCall(ctx)
+	return s.calls.WindowForCall(ctx)
 }
 
 // requireWorkspace 对编排的读写默认 fail-closed；唯一例外是多工作区 harness 主窗口：
 // 它按设计不绑定单一目录，调用方用「当前会话的工作区」显式提交。返回空串代表
 // 该窗口可跨工作区读写（引擎侧约定空 workspace = 不过滤），浮窗/调试窗仍拒绝。
-func requireWorkspace(ctx context.Context) (string, error) {
-	ws := strings.TrimSpace(callerWorkspace(ctx))
+func (s *Service) requireWorkspace(ctx context.Context) (string, error) {
+	ws := strings.TrimSpace(s.callerWorkspace(ctx))
 	if ws != "" {
 		return ws, nil
 	}
-	if callDeps.MainWindowForCall != nil && callDeps.MainWindowForCall(ctx) {
+	if s.calls.MainWindowForCall != nil && s.calls.MainWindowForCall(ctx) {
 		return "", nil
 	}
 	return "", fmt.Errorf("当前窗口没有绑定工作区；请在主窗口或会话工作区里发起编排")
@@ -98,10 +94,13 @@ func bindRequestWorkspace(ws string, req *PlanRequest) error {
 }
 
 // Service 是 Wails 绑定入口；只在这里放导出方法（每个都进绑定基线）。
-type Service struct{}
+type Service struct {
+	eng   *Engine
+	calls CallDeps
+}
 
 func (s *Service) OrchestrationPlanPreview(ctx context.Context, reqJSON string) (PlanPreview, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return PlanPreview{}, err
 	}
@@ -109,7 +108,7 @@ func (s *Service) OrchestrationPlanPreview(ctx context.Context, reqJSON string) 
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return PlanPreview{}, fmt.Errorf("计划格式无效：%w", err)
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return PlanPreview{}, err
 	}
@@ -120,7 +119,7 @@ func (s *Service) OrchestrationPlanPreview(ctx context.Context, reqJSON string) 
 }
 
 func (s *Service) OrchestrationCreate(ctx context.Context, reqJSON string) (CreateResult, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return CreateResult{}, err
 	}
@@ -128,22 +127,22 @@ func (s *Service) OrchestrationCreate(ctx context.Context, reqJSON string) (Crea
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return CreateResult{}, fmt.Errorf("计划格式无效：%w", err)
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return CreateResult{}, err
 	}
 	if err := bindRequestWorkspace(ws, &req); err != nil {
 		return CreateResult{}, err
 	}
-	return e.Create(req, callerWindow(ctx))
+	return e.Create(req, s.callerWindow(ctx))
 }
 
 func (s *Service) OrchestrationList(ctx context.Context) ([]Summary, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return nil, err
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -151,11 +150,11 @@ func (s *Service) OrchestrationList(ctx context.Context) ([]Summary, error) {
 }
 
 func (s *Service) OrchestrationGet(ctx context.Context, id string) (*StatusView, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return nil, err
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +162,7 @@ func (s *Service) OrchestrationGet(ctx context.Context, id string) (*StatusView,
 }
 
 func (s *Service) OrchestrationClaimBatch(ctx context.Context, reqJSON string) (ClaimResponse, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return ClaimResponse{}, err
 	}
@@ -175,15 +174,15 @@ func (s *Service) OrchestrationClaimBatch(ctx context.Context, reqJSON string) (
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return ClaimResponse{}, fmt.Errorf("认领参数无效：%w", err)
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return ClaimResponse{}, err
 	}
-	return e.ClaimBatch(req.OrchestrationID, req.BatchID, req.ExpectedAttempt, callerWindow(ctx), ws), nil
+	return e.ClaimBatch(req.OrchestrationID, req.BatchID, req.ExpectedAttempt, s.callerWindow(ctx), ws), nil
 }
 
 func (s *Service) OrchestrationStartBatch(ctx context.Context, reqJSON string) (StartResponse, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return StartResponse{}, err
 	}
@@ -191,15 +190,15 @@ func (s *Service) OrchestrationStartBatch(ctx context.Context, reqJSON string) (
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return StartResponse{}, fmt.Errorf("起轮参数无效：%w", err)
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return StartResponse{}, err
 	}
-	return e.StartBatch(req, callerWindow(ctx), ws)
+	return e.StartBatch(req, s.callerWindow(ctx), ws)
 }
 
 func (s *Service) OrchestrationAbortStart(ctx context.Context, reqJSON string) error {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return err
 	}
@@ -207,16 +206,16 @@ func (s *Service) OrchestrationAbortStart(ctx context.Context, reqJSON string) e
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return fmt.Errorf("回滚参数无效：%w", err)
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return err
 	}
-	return e.AbortStart(req, callerWindow(ctx), ws)
+	return e.AbortStart(req, s.callerWindow(ctx), ws)
 }
 
 // OrchestrationReport 接收 AI 会话回报；执行票据由前端运行时自动附加，不进模型参数。
 func (s *Service) OrchestrationReport(token, payloadJSON string) (ReportResult, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return ReportResult{}, err
 	}
@@ -225,7 +224,7 @@ func (s *Service) OrchestrationReport(token, payloadJSON string) (ReportResult, 
 
 // OrchestrationAuthorizeWrite 受控写路径的 Go 侧所有权闸。
 func (s *Service) OrchestrationAuthorizeWrite(token, path string) (WriteResult, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -233,7 +232,7 @@ func (s *Service) OrchestrationAuthorizeWrite(token, path string) (WriteResult, 
 }
 
 func (s *Service) OrchestrationTurnEvent(ctx context.Context, reqJSON string) error {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return err
 	}
@@ -246,7 +245,7 @@ func (s *Service) OrchestrationTurnEvent(ctx context.Context, reqJSON string) er
 
 // OrchestrationControl 仲裁者控制动作；会话身份由前端运行时附加，模型不能自填。
 func (s *Service) OrchestrationControl(ctx context.Context, reqJSON string) (ControlResult, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return ControlResult{}, err
 	}
@@ -254,7 +253,7 @@ func (s *Service) OrchestrationControl(ctx context.Context, reqJSON string) (Con
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return ControlResult{}, fmt.Errorf("控制参数无效：%w", err)
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return ControlResult{}, err
 	}
@@ -265,7 +264,7 @@ func (s *Service) OrchestrationControl(ctx context.Context, reqJSON string) (Con
 }
 
 func (s *Service) OrchestrationUserControl(ctx context.Context, reqJSON string) (ControlResult, error) {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return ControlResult{}, err
 	}
@@ -273,7 +272,7 @@ func (s *Service) OrchestrationUserControl(ctx context.Context, reqJSON string) 
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return ControlResult{}, fmt.Errorf("控制参数无效：%w", err)
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return ControlResult{}, err
 	}
@@ -281,11 +280,11 @@ func (s *Service) OrchestrationUserControl(ctx context.Context, reqJSON string) 
 }
 
 func (s *Service) OrchestrationDelete(ctx context.Context, id string) error {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return err
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return err
 	}
@@ -294,11 +293,11 @@ func (s *Service) OrchestrationDelete(ctx context.Context, id string) error {
 
 // OrchestrationSetArbiter 前端建好新仲裁会话后回填（交接）。
 func (s *Service) OrchestrationSetArbiter(ctx context.Context, id, sessionID, reason string) error {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return err
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return err
 	}
@@ -310,11 +309,11 @@ func (s *Service) OrchestrationSetArbiter(ctx context.Context, id, sessionID, re
 
 // OrchestrationReportArbiterUsage 上报仲裁者上下文使用量（来自 usage 事实 + 模型窗口配置）。
 func (s *Service) OrchestrationReportArbiterUsage(ctx context.Context, id, sessionID string, generation int, used, window int64) error {
-	e, err := engine()
+	e, err := s.engine()
 	if err != nil {
 		return err
 	}
-	ws, err := requireWorkspace(ctx)
+	ws, err := s.requireWorkspace(ctx)
 	if err != nil {
 		return err
 	}
