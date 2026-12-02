@@ -1,7 +1,9 @@
-// visual-spec.js：AI 可视化规范的单一来源——主题 token、尺寸预算、提示词规范文本、路由决策表。
+// @ts-check
+// visual-spec.ts：AI 可视化规范的单一来源——主题 token、尺寸预算、提示词规范文本、路由决策表。
 // 消费方：core/widget.js（SHADOW_STYLE 与限额）、ai/core/ai-constants.ts（技能文本拼装）、图表引擎
 // （resolveThemeColors 给 SSR 注入当前主题的具体色值——静态 SVG 里 CSS 变量不会被解析）。
-// 阶段 1（docs/unfinished-plans/visualizer.md §4）：只搬运既有常量与文本，行为零变化。
+
+import {BUILTIN_UI_THEMES} from './theme-model.ts';
 
 // 尺寸与数量预算：widget.js 的限额常量与提示词里的数字都从这里取，改一处两处生效。
 export const VISUAL_BUDGET = {
@@ -90,39 +92,52 @@ const THEME_COLOR_SLOTS = [
     ['warn', '--warn', '#bf8700'],
 ];
 
+const CHART_COLOR_SLOTS = [
+    ['chartSeries', '--chart-series'],
+    ['chartOnSeries', '--chart-on-series'],
+    ['chartAxis', '--chart-axis'],
+    ['chartGrid', '--chart-grid'],
+    ['diagramNode', '--diagram-node'],
+    ['diagramGroup', '--diagram-group'],
+    ['diagramHighlight', '--diagram-highlight'],
+];
+
 export const VISUAL_TOKENS = {shadowAlias: SHADOW_ALIAS, colorSlots: THEME_COLOR_SLOTS};
 
 // resolveThemeColors 读取当前主题的具体色值（getComputedStyle 解析 var() 后的结果）。
 // ECharts / ELK / 词云的 SSR 输出是静态 SVG，CSS 变量在里面不生效，必须注入具体色值；
 // 不维护第二份 JS 色板——单一来源仍是 CSS，这里只做运行时读取。
 // 非 DOM 环境（node --test）直接返回兜底值，不抛错。
+function currentVisualStyles() {
+    return typeof getComputedStyle === 'function' && typeof document !== 'undefined' && document.documentElement
+        ? getComputedStyle(document.documentElement)
+        : null;
+}
+
 export function resolveThemeColors() {
-    
-    let styles: CSSStyleDeclaration | null = null;
-    try {
-        if (typeof document !== 'undefined' && document.documentElement) {
-            styles = getComputedStyle(document.documentElement);
-        }
-    } catch (e) {
-        styles = null;
-    }
-    
+    const styles = currentVisualStyles();
     const out: Record<string, string> = {};
     for (const [key, v, fb] of THEME_COLOR_SLOTS) {
-        let value = '';
-        if (styles) {
-            try { value = (styles.getPropertyValue(v) || '').trim(); } catch (e) { value = ''; }
-        }
-        out[key] = value || fb;
+        out[key] = styles?.getPropertyValue(v)?.trim() || fb;
     }
     return out;
 }
 
-// mermaid 主题映射与 editor/markdown-mermaid.js 的 mermaidThemeForCurrent 保持一致；
-// night 背景是深色（#16181f），必须落到 dark，否则图表配色脱节。
-/** @param {string | null | undefined} themeId @returns {'dark'|'neutral'} */
-export function mermaidThemeIdFor(themeId: string | null | undefined): 'dark' | 'neutral' {
-    return /dark|darcula|night/.test(String(themeId || '')) ? 'dark' : 'neutral';
+// 图表色默认来自同明暗度的内置 UI 主题。插件也可声明这些变量。
+export function resolveChartColors(styles = currentVisualStyles(), darkMode = styles?.colorScheme === 'dark') {
+    const defaults = BUILTIN_UI_THEMES.find(theme => theme.id === (darkMode ? 'dark' : 'light')).vars;
+    const colors: Record<string, string> = {};
+    for (const [key, variable] of [...THEME_COLOR_SLOTS, ...CHART_COLOR_SLOTS]) {
+        const value = styles?.getPropertyValue(variable)?.trim();
+        colors[key] = value || defaults[variable];
+    }
+    const defaultSeries = defaults['--chart-series'].split(/\s*,\s*/);
+    const series = colors.chartSeries.split(/\s*,\s*/);
+    return {
+        colors,
+        darkMode,
+        series: series.every(color => /^#[\da-f]{6}$/i.test(color)) ? series : defaultSeries,
+    };
 }
 
 // 统一决策表（方案 §3.3）：何时画、画哪种形态、要不要落盘。
@@ -204,34 +219,38 @@ const INLINE_VISUAL_BASE = [
     '',
     '### A. SVG 流程 / 架构图',
     '',
+    '画布留白，普通节点用低饱和填充，强调色只给一个关键节点。节点、连线和注释各有自己的颜色层级。',
+    '',
     '```svg',
-    '<svg viewBox="0 0 680 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="请求处理流程">',
+    '<svg viewBox="0 0 540 112" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="请求处理流程">',
     '  <style>',
-    '    .b{fill:var(--panel2,#f2f4f7);stroke:var(--border,#d8dde4);stroke-width:1.2}',
-    '    .t{fill:var(--text,#1f2328);font-size:13px;text-anchor:middle}',
-    '    .s{fill:var(--muted,#6b7280);font-size:11px;text-anchor:middle}',
-    '    .l{stroke:var(--muted,#9aa4b2);stroke-width:1.4;fill:none}',
+    '    .flow-node{fill:var(--diagram-node,#edf1f7);stroke:var(--chart-axis,#8b97a9)}',
+    '    .flow-key{fill:var(--diagram-highlight,#e2ebff);stroke:var(--accent,#2f6feb);stroke-width:1.5}',
+    '    .flow-title,.flow-detail{font-family:var(--ui-font,system-ui),sans-serif;text-anchor:middle}',
+    '    .flow-title{fill:var(--text,#1f2328);font-size:17px;font-weight:600}',
+    '    .flow-detail{fill:var(--muted,#6b7280);font-size:14px}',
+    '    .flow-edge{stroke:var(--chart-axis,#8b97a9);stroke-width:1.8;fill:none}',
     '  </style>',
     '  <defs>',
-    '    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">',
-    '      <path d="M0 0 10 5 0 10z" fill="var(--muted,#9aa4b2)"/>',
+    '    <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">',
+    '      <path d="M0 0 8 4 0 8Z" fill="var(--chart-axis,#8b97a9)"/>',
     '    </marker>',
     '  </defs>',
-    '  <rect class="b" x="16" y="84" width="150" height="54" rx="10"/>',
-    '  <text class="t" x="91" y="108">用户操作</text>',
-    '  <text class="s" x="91" y="126">点击 / 快捷键</text>',
-    '  <path class="l" d="M166 111 H246" marker-end="url(#ar)"/>',
-    '  <rect class="b" x="246" y="84" width="150" height="54" rx="10"/>',
-    '  <text class="t" x="321" y="108">主进程校验</text>',
-    '  <text class="s" x="321" y="126">权限 / 路径</text>',
-    '  <path class="l" d="M396 111 H476" marker-end="url(#ar)"/>',
-    '  <rect class="b" x="476" y="84" width="188" height="54" rx="10"/>',
-    '  <text class="t" x="570" y="108">前端渲染</text>',
-    '  <text class="s" x="570" y="126">卡片 / 表格</text>',
+    '  <path class="flow-edge" d="M166 56 H191" marker-end="url(#flow-arrow)"/>',
+    '  <path class="flow-edge" d="M348 56 H373" marker-end="url(#flow-arrow)"/>',
+    '  <rect class="flow-node" x="16" y="18" width="144" height="76" rx="10"/>',
+    '  <text class="flow-title" x="88" y="50">用户操作</text>',
+    '  <text class="flow-detail" x="88" y="73">点击或按快捷键</text>',
+    '  <rect class="flow-node flow-key" x="198" y="18" width="144" height="76" rx="10"/>',
+    '  <text class="flow-title" x="270" y="50">主进程校验</text>',
+    '  <text class="flow-detail" x="270" y="73">检查权限和路径</text>',
+    '  <rect class="flow-node" x="380" y="18" width="144" height="76" rx="10"/>',
+    '  <text class="flow-title" x="452" y="50">前端渲染</text>',
+    '  <text class="flow-detail" x="452" y="73">显示卡片或表格</text>',
     '</svg>',
     '```',
     '',
-    '要点：节点等宽等高、间距 80；箭头统一走 marker；标签两行（名词 + 一句说明）。',
+    '保持节点等宽等高，箭头留出端点间距。优先用蓝色标出一个关键节点，仅在内容确有状态含义时使用语义色。节点多或标签长时改为纵向布局。',
     '',
     '### B. HTML 对比 / 要点卡',
     '',
@@ -267,7 +286,7 @@ const INLINE_VISUAL_BASE = [
     '- SVG 硬编码 width="1200" → 撑爆卡片；用 viewBox。',
     '- 把整段解释塞进节点 → 拆成「图 + 正文」。',
     '- 一条回答贴五张卡片 → 只保留最关键的一张。',
-    '- 写死浅色配色（白底卡、浅灰分隔、深色文字）→ 暗色主题下整卡刺眼；对照模板 A/B：底色 var(--panel2)、文字 var(--text)、描边 var(--border)，灰色阶用 color-mix(in srgb, var(--text) N%, transparent) 生成，两种主题都成立。',
+    '- 模板 A 的画布透明，节点用 --diagram-node、关键节点用 --diagram-highlight、连线用 --chart-axis；模板 B 的卡片继续用 --panel2、--text、--border。',
     ].join('\n');
 
 // mermaid 图型速查（阶段 3）：零新增字节，把内置 19 种图型写进规范，
@@ -279,6 +298,7 @@ const MERMAID_SHEET = [
     '- 时序 / 状态：sequenceDiagram、stateDiagram-v2、gantt、timeline、gitGraph、journey',
     '- 层级 / 发散：mindmap、quadrantChart、packet-beta、sankey-beta',
     '- 数据：xychart-beta（柱 / 线）、pie',
+    '- 默认交给应用选择浅色或深色配色。需要突出某条路径或表达业务状态时，再单独设置对应样式。',
     '',
     '示例（柱状图）：',
     '```mermaid',

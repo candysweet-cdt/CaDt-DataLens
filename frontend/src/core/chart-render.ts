@@ -1,10 +1,11 @@
-// chart-render.js：ECharts option JSON → SSR 静态 SVG（方案 L2，+1.07 MiB 懒加载）。
+// @ts-check
+// chart-render.ts：ECharts option JSON → SSR 静态 SVG（方案 L2，+1.07 MiB 懒加载）。
 // 模型给的是数据不是代码：纯 JSON、禁 formatter / rich、强制 animation:false、背景透明、禁外链。
 // 库在应用侧跑、renderToSVGString 产出静态 SVG 后仍走 sanitizeWidgetHtml → Shadow DOM 管线，
 // 卡片里从头到尾没有可执行代码，禁脚本边界不变。静态 SVG 不支持 CSS 变量，
-// 主题色在渲染时经 resolveThemeColors 注入具体色值；主题切换由 widget.js 触发重渲染。
+// 主题色在渲染时经 resolveChartColors 注入具体色值；主题切换由 widget.ts 触发重渲染。
 
-import {resolveThemeColors} from './visual-spec.ts';
+import {resolveChartColors} from './visual-spec.ts';
 import {createLruCache} from './render-cache.ts';
 
 // ECharts option / 主题调色板是动态 JSON 对象（边界数据，按读写字段收窄）。
@@ -217,12 +218,12 @@ function ensureObject(host: OptNode, key: string): OptNode | null {
     return typeof host[key] === 'object' && !Array.isArray(host[key]) ? host[key] : null;
 }
 
-// themeLineStyle 给轴线 / 刻度 / 分割线填主题边框色；显式设了颜色的不动。
-function themeLineStyle(host: OptNode, key: string, colors: ThemeColors): void {
+// 给轴线和参考网格填各自的主题色，保留显式颜色。
+function themeLineStyle(host: OptNode, key: string, color: string): void {
     const node = ensureObject(host, key);
     if (!node) return;
     const style = ensureObject(node, 'lineStyle');
-    if (style && style.color === undefined) style.color = colors.border;
+    if (style && style.color === undefined) style.color = color;
 }
 
 // 分类轴的标签是「名字」（主信息），用正文色；数值轴标签是刻度数字（次要信息），用次要色。
@@ -244,11 +245,11 @@ function themeAxis(axis: OptNode, colors: ThemeColors): void {
         if (nameStyle.color === undefined) nameStyle.color = colors.text;
         enforceReadableText(nameStyle, 'color', colors, colors.text);
     }
-    themeLineStyle(axis, 'axisLine', colors);
-    themeLineStyle(axis, 'axisTick', colors);
+    themeLineStyle(axis, 'axisLine', colors.chartAxis);
+    themeLineStyle(axis, 'axisTick', colors.chartAxis);
     // 分类轴默认不画分割线，别凭空造出来；数值轴的分割线是默认可见的，填主题边框色。
     if (axis.splitLine !== false && (axis.splitLine !== undefined || AXIS_TYPE_VALUE.has(type))) {
-        themeLineStyle(axis, 'splitLine', colors);
+        themeLineStyle(axis, 'splitLine', colors.chartGrid);
     }
 }
 
@@ -320,8 +321,8 @@ function themeRadar(option: OptNode, colors: ThemeColors): void {
         if (name.color === undefined) name.color = colors.text;
         enforceReadableText(name, 'color', colors, colors.text);
     }
-    themeLineStyle(radar, 'axisLine', colors);
-    themeLineStyle(radar, 'splitLine', colors);
+    themeLineStyle(radar, 'axisLine', colors.chartAxis);
+    themeLineStyle(radar, 'splitLine', colors.chartGrid);
     const area = ensureObject(radar, 'splitArea');
     const areaStyle = area && ensureObject(area, 'areaStyle');
     if (areaStyle && areaStyle.color === undefined) areaStyle.color = [colors.bg, colors.panel];
@@ -343,14 +344,14 @@ function themeVisualMap(option: OptNode, colors: ThemeColors): void {
 
 // applyThemeToOption 注入主题（纯函数，供测试）：调色板、文本色、强制关动画、透明背景，
 // 并把坐标轴 / 标签 / 图例 / 标题的默认配色换成主题色（模型显式指定的色值保留，只做对比度体检）。
-export function applyThemeToOption(option: OptNode, colors: ThemeColors): OptNode {
+export function applyThemeToOption(option: OptNode, {colors, series}: ReturnType<typeof resolveChartColors>): OptNode {
     option.animation = false;
     option.animationDuration = 0;
     if (!option.backgroundColor) option.backgroundColor = 'transparent';
     if (!option.textStyle) option.textStyle = {};
     if (!option.textStyle.color) option.textStyle.color = colors.text;
     if (!option.color) {
-        option.color = [colors.accent, colors.green, colors.warn, colors.red, colors.muted, colors.border];
+        option.color = [...series];
     }
     resolveVarDeep(option, colors);
     themeAxes(option, colors);
@@ -394,8 +395,7 @@ export async function renderEchartsToSvg(code: unknown, themeId: unknown): Promi
     const cacheKey = (themeId || '') + ':' + code;
     const hit = cache.get(cacheKey);
     if (hit !== undefined) return hit;
-    const colors = resolveThemeColors();
-    applyThemeToOption(option, colors);
+    applyThemeToOption(option, resolveChartColors());
     const echarts = await ensureEcharts();
     const chart = echarts.init(null, null, {renderer: 'svg', ssr: true, width: SSR_WIDTH, height: SSR_HEIGHT});
     let svg;

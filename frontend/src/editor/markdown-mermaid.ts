@@ -1,10 +1,8 @@
 // @ts-check
-// Markdown 渲染管线与 mermaid 出图：共享渲染器实例、mermaid 脚本按需注入与主题、块渲染、图片路径解析。
+// Markdown 渲染管线：共享渲染器实例、Mermaid 占位块渲染、图片路径解析。
 // 从 writing-ui.js 拆出（放 editor/ 与 markdown.js 同域）。
 
-import DOMPurify from 'dompurify';
 import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.ts';
-import {svgSanitizeConfig} from '../core/visual-spec.ts';
 
 // 活动文档的最小面（writing-ui 的 doc；本模块只用到预览容器与路径）。
 type MarkdownMermaidDocLike = {
@@ -13,19 +11,9 @@ type MarkdownMermaidDocLike = {
 };
 type MarkdownMermaidDeps = {
     settings: { mdLineNumbers?: unknown; };
-    file?: MarkdownMermaidDocLike | null;
-    currentMode: string;
-    renderMarkdownPreview: (doc: MarkdownMermaidDocLike | null | undefined) => void;
     currentTheme: () => { id: string; };
     backend: import('../types/backend').Backend;
 };
-// mermaid 全局 API 的最小面（脚本按需注入，注入前不存在；形状同 core/mermaid-render.js）。
-type MermaidNS = { initialize: (config: Record<string, unknown>) => void; render: (id: string, code: string) => Promise<{ svg: string; }>; };
-/** @returns  */
-function mermaidGlobal() {
-    return ( ( (window) as (unknown)) as ({ mermaid?: MermaidNS; })).mermaid;
-}
-
 /** @param  deps */
 export function createMarkdownMermaid(deps: MarkdownMermaidDeps) {
 
@@ -43,51 +31,21 @@ function renderMermaidPlaceholder(text: string) {
     return '<div class="md-mermaid" data-src="' + encodeMermaidSource(text) + '"></div>';
 }
 
-let mermaidScriptLoading = false;
+let themeObserver: MutationObserver | null = null;
 
-function ensureMermaidScript() {
-    if (mermaidGlobal() || mermaidScriptLoading) return;
-    mermaidScriptLoading = true;
-    const script = document.createElement('script');
-    script.src = '/vendor/mermaid/mermaid.min.js';
-    script.onload = () => {
-        mermaidScriptLoading = false;
-        try {
-            const mm = mermaidGlobal();
-            if (mm) mm.initialize({startOnLoad: false, securityLevel: 'strict'});
-        } catch (e) {}
-        if (deps.file && deps.currentMode === 'preview') deps.renderMarkdownPreview(deps.file);
-    };
-    script.onerror = () => {
-        mermaidScriptLoading = false;
-        for (const el of document.querySelectorAll('.md-mermaid')) {
-            el.textContent = 'mermaid 库加载失败';
-        }
-    };
-    document.head.appendChild(script);
-}
-
-function mermaidThemeForCurrent() {
-    const id = deps.currentTheme().id;
-    // night 背景是深色（#16181f），必须落到 dark（功能验证报告 §1.4.1：误判 neutral 导致图表配色脱节）
-    return /dark|darcula|night/.test(id) ? 'dark' : 'neutral';
-}
-
-/** @param  root @returns  */
+// 已挂载的 Markdown 预览也响应主题变化，包括分屏和跨窗设置同步。
 async function renderMermaidBlocks(root: HTMLElement | null | undefined): Promise<void> {
-    const blocks =  ((root || document).querySelectorAll('.md-mermaid:not([data-rendered])')) as (NodeListOf<HTMLElement>);
+    const blocks = (root || document).querySelectorAll<HTMLElement>('.md-mermaid');
     if (!blocks.length) return;
-    let mm = mermaidGlobal();
-    if (!mm) {
-        ensureMermaidScript();
-        mm = mermaidGlobal();
-        if (!mm) return;
+    if (!themeObserver && typeof MutationObserver !== 'undefined') {
+        themeObserver = new MutationObserver(() => { void renderMermaidBlocks(null); });
+        themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
     }
-    try {
-        mm.initialize({startOnLoad: false, securityLevel: 'strict', theme: mermaidThemeForCurrent()});
-    } catch (e) {}
+    const themeId = deps.currentTheme().id;
     for (const block of blocks) {
-        block.dataset.rendered = '1';
+        if (deps.currentTheme().id !== themeId) return;
+        if (block.dataset.rendered === themeId) continue;
+        block.dataset.rendered = themeId;
         let msrc = '';
         try {
             msrc = decodeMermaidSource(block.dataset.src || '');
@@ -98,12 +56,14 @@ async function renderMermaidBlocks(root: HTMLElement | null | undefined): Promis
         }
         if (!msrc.trim()) continue;
         try {
-            const {svg} = await mm.render('mmd-' + Math.random().toString(36).slice(2), msrc);
-            // mermaid strict 已自净化，这里再过一遍 DOMPurify 兜底；配置来自 visual-spec 的单一来源
-            // （必须保留 foreignObject 与其 HTML 集成点，否则节点文字会被剥掉，只剩空框）。
-            // DOMPurify 的返回类型带 TrustedHTML 联合，运行时该配置产出 string（同 core/mermaid-render.js）。
-            block.innerHTML =  ( (DOMPurify.sanitize(svg, svgSanitizeConfig())) as (unknown)) as (string);
+            const {renderMermaidToSvg} = await import('../core/mermaid-render.ts');
+            if (block.dataset.rendered !== themeId || deps.currentTheme().id !== themeId) continue;
+            const svg = await renderMermaidToSvg(msrc, themeId, false);
+            if (block.dataset.rendered !== themeId) continue;
+            block.classList.remove('md-mermaid-error');
+            block.innerHTML = svg;
         } catch (e) {
+            if (block.dataset.rendered !== themeId) continue;
             const err =  (e) as ({ message?: unknown; } | null | undefined);
             block.classList.add('md-mermaid-error');
             block.textContent = 'mermaid 图表渲染失败：' + String(err && err.message || e);

@@ -1,14 +1,15 @@
-// visual-spec.js 的纯逻辑测试：SHADOW_STYLE 生成、预算值、主题色兜底、mermaid 主题映射。
+// visual-spec.ts 的纯逻辑测试：SHADOW_STYLE 生成、预算值、主题色兜底与图表配色。
 // resolveThemeColors 依赖 DOM 的分支在 node --test 里走不到（无 document），正好覆盖兜底路径。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createMermaidConfig} from '../../src/core/mermaid-render.ts';
 import {
     SHADOW_STYLE,
     VISUAL_BUDGET,
     VISUAL_ROUTING,
     VISUAL_RULES,
     VISUAL_TOKENS,
-    mermaidThemeIdFor,
+    resolveChartColors,
     resolveThemeColors,
     svgSanitizeConfig,
 } from '../../src/core/visual-spec.ts';
@@ -58,13 +59,34 @@ test('resolveThemeColors 无 DOM 时返回兜底色且不抛错', () => {
     }
 });
 
-test('mermaidThemeIdFor 深色主题族落到 dark（night 背景是深色）', () => {
-    assert.equal(mermaidThemeIdFor('dark'), 'dark');
-    assert.equal(mermaidThemeIdFor('darcula'), 'dark');
-    assert.equal(mermaidThemeIdFor('night'), 'dark');
-    assert.equal(mermaidThemeIdFor('light'), 'neutral');
-    assert.equal(mermaidThemeIdFor(''), 'neutral');
-    assert.equal(mermaidThemeIdFor(null), 'neutral');
+test('Mermaid 明暗配置使用界面主题的背景、节点与数据系列色', () => {
+    for (const darkMode of [false, true]) {
+        const palette = resolveChartColors(null, darkMode);
+        const config = createMermaidConfig(palette);
+        const vars = config.themeVariables;
+        assert.equal(config.theme, 'base');
+        assert.equal(config.securityLevel, 'strict');
+        assert.equal(vars.darkMode, darkMode);
+        assert.equal(vars.background, palette.colors.panel2);
+        assert.equal(vars.primaryColor, palette.colors.diagramNode);
+        assert.equal(vars.defaultLinkColor, palette.colors.chartAxis);
+        assert.equal(vars.pie1, palette.series[0]);
+        assert.equal(vars.pie12, palette.series[11 % palette.series.length]);
+        assert.equal(vars.pieSectionTextColor, palette.colors.chartOnSeries);
+        assert.equal(vars.xyChart.plotColorPalette, palette.series.join(','));
+    }
+});
+
+test('图表读取主题声明，Mermaid 遇到非十六进制主题色时使用同明暗度兜底', () => {
+    const vars = {'--chart-series': '#091a2b, #d3e4f5', '--diagram-node': 'rgb(10, 25, 40)'};
+    const style = {colorScheme: 'dark', getPropertyValue: (key) => vars[key] || ''};
+    const palette = resolveChartColors(style);
+    const dark = resolveChartColors(null, true);
+    assert.deepEqual(palette.series, ['#091a2b', '#d3e4f5']);
+    assert.equal(palette.colors.diagramNode, vars['--diagram-node']);
+    assert.equal(createMermaidConfig(palette).themeVariables.primaryColor, dark.colors.diagramNode);
+    vars['--chart-series'] = 'invalid';
+    assert.deepEqual(resolveChartColors(style).series, dark.series);
 });
 
 test('VISUAL_RULES.inlineVisual 保留规范正文锚点', () => {
@@ -74,6 +96,15 @@ test('VISUAL_RULES.inlineVisual 保留规范正文锚点', () => {
     assert.ok(text.includes('var(--text,#1f2328)'));
     assert.ok(text.includes('单条上限 8 张，单块上限 200 KB'));
     assert.ok(text.includes('prefers-color-scheme'));
+});
+
+test('SVG 流程示例有一个关键节点与主题化箭头', () => {
+    const svg = VISUAL_RULES.inlineVisual.match(/```svg\n(<svg[\s\S]+?<\/svg>)\n```/)[1];
+    assert.equal((svg.match(/class="flow-node flow-key"/g) || []).length, 1);
+    assert.ok(svg.includes('var(--diagram-node,'));
+    assert.ok(svg.includes('var(--diagram-highlight,'));
+    assert.ok(svg.includes('var(--chart-axis,'));
+    assert.ok(svg.includes('marker-end="url(#flow-arrow)"'));
 });
 
 test('VISUAL_RULES.inlineVisual 含 mermaid 速查与 echarts 模板（阶段 3）', () => {
