@@ -139,7 +139,7 @@ export type AITakeoverDeps = {
     getOrchestrationApproval: (...args: any[]) => any;
     getStickBottom: (...args: any[]) => any;
     openPlan: (...args: any[]) => any;
-    pendingApprovals: any;
+    pendingApprovals: Map<any, any>;
     positionOverlays: (...args: any[]) => any;
     projectRulesPath: (...args: any[]) => any;
     scrollToBottom: (...args: any[]) => any;

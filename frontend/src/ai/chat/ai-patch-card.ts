@@ -21,7 +21,7 @@ export type AIPatchCardDeps = {
     getApprovalTakeoverKey: (...args: any[]) => any;
     notifyWaiting: (...args: any[]) => any;
     openPath: (...args: any[]) => any;
-    pendingApprovals: any;
+    pendingApprovals: Map<any, any>;
     persistSessions: (...args: any[]) => any;
     setApprovalTakeoverCollapsed: (...args: any[]) => any;
     setApprovalTakeoverKey: (...args: any[]) => any;

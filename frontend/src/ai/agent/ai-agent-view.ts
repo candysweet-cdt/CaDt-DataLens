@@ -15,7 +15,7 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 export type AIAgentViewDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    agentRegistry: any;
+    agentRegistry: Map<any, any>;
     el: any;
     enhanceAnswerBody: (...args: any[]) => any;
     ensureSessionLoaded: (...args: any[]) => any;

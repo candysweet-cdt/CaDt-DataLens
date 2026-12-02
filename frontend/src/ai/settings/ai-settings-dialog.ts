@@ -94,7 +94,7 @@ export type AISettingsDialogDeps = {
     openScheduleEditor: (...args: any[]) => any;
     openSettings: any;
     opt: any;
-    panel: any;
+    panel: HTMLElement;
     persistSessions: (...args: any[]) => any;
     promptById: (...args: any[]) => any;
     queryUsageForAccount: any;

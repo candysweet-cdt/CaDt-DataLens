@@ -20,7 +20,7 @@ const ASK_PLAY_SVG = iconSvg('play');
 export type AIAskCardsDeps = {
     AI_CHEVRON_SVG: any;
     askCountdownText: (...args: any[]) => any;
-    askDrafts: any;
+    askDrafts: Map<any, any>;
     decideEnvCreation: (...args: any[]) => any;
     el: any;
     skipAsk: (...args: any[]) => any;

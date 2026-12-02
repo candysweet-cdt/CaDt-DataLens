@@ -128,7 +128,7 @@ export type AIRemindersDeps = {
     dialogNode: any;
     flash: (...args: any[]) => any;
     openDialog: any;
-    panel: any;
+    panel: HTMLElement;
     persistSessions: (...args: any[]) => any;
 };
 

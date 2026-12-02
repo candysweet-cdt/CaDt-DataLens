@@ -212,9 +212,9 @@ export type AIToolCardsDeps = {
     setDismissedPlanApproval: any;
     settings: any;
     streamOf: any;
-    subAgentTranscripts: any;
+    subAgentTranscripts: Map<any, any>;
     submitText: (...args: any[]) => any;
-    thinkFoldState: any;
+    thinkFoldState: Map<any, any>;
     toggleThink: (...args: any[]) => any;
     toolStateText: (...args: any[]) => any;
 };

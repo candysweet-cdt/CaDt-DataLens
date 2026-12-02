@@ -70,7 +70,7 @@ export type AISessionListDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
     /** 窗口列表状态表（Map，**不是**渲染函数——名字带 render 前缀但装的是一张表）。 */
-    renderWindows: any;
+    renderWindows: Map<any, any>;
     aiWorkspaceKey: (...args: any[]) => any;
     aiWorkspaceName: (...args: any[]) => any;
     archiveSession: (...args: any[]) => any;
@@ -101,11 +101,11 @@ export type AISessionListDeps = {
     renameSession: (...args: any[]) => any;
     renameSessionGroup: (...args: any[]) => any;
     sessionById: any;
-    sessionFilterBtn: any;
-    sessionFilterInput: any;
-    sessionFilterRow: any;
+    sessionFilterBtn: HTMLElement;
+    sessionFilterInput: HTMLInputElement;
+    sessionFilterRow: HTMLElement;
     sessionHasLiveBgJob: (...args: any[]) => any;
-    sessionListEl: any;
+    sessionListEl: HTMLElement;
     sessionUseDisk: (...args: any[]) => any;
     sessionWorkspacePath: (...args: any[]) => any;
     sessionsPending: (...args: any[]) => any;
@@ -114,7 +114,7 @@ export type AISessionListDeps = {
     showContextMenu: (...args: any[]) => any;
     showSessionDiagnostics: (...args: any[]) => any;
     stopSessionTurn: (...args: any[]) => any;
-    streams: any;
+    streams: Map<any, any>;
     switchSession: (...args: any[]) => any;
     toggleSessionPin: (...args: any[]) => any;
     vacuumSessionArchive: (...args: any[]) => any;

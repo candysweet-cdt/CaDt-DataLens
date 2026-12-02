@@ -76,7 +76,7 @@ export function nextRailScroll(scrollTop?: any, deltaY?: any, viewportHeight?: a
  */
 export type SessionRailDeps = {
     onJump: (...args: any[]) => any;
-    panel: any;
+    panel: HTMLElement;
 };
 
 export function createSessionRail(ctx: SessionRailDeps) {

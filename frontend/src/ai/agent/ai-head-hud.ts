@@ -33,7 +33,7 @@ export type AIHeadHudDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
     agentRegistry: any;
-    bgJobIndex: any;
+    bgJobIndex: Map<any, any>;
     currentSession: (...args: any[]) => any;
     el: any;
     flash: (...args: any[]) => any;
@@ -41,7 +41,7 @@ export type AIHeadHudDeps = {
     getSessions: (...args: any[]) => any;
     openAgentTeamTab: (...args: any[]) => any;
     openTermTab: (...args: any[]) => any;
-    panel: any;
+    panel: HTMLElement;
     reconcileBgJobs: (...args: any[]) => any;
     sessionById: (...args: any[]) => any;
     setChipsPopKind: (...args: any[]) => any;

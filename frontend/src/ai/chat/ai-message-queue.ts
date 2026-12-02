@@ -322,7 +322,7 @@ export type AIMessageQueueDeps = {
     setSessionUnread: (...args: any[]) => any;
     startSessionTurn: (...args: any[]) => any;
     stopGeneration: (...args: any[]) => any;
-    streams: any;
+    streams: Map<any, any>;
     syncStreamView: (...args: any[]) => any;
     videoSteerAllowed: (...args: any[]) => any;
 };
