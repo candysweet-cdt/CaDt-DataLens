@@ -209,7 +209,12 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 17550 → 17393（2026-12-02 TE-SKILLS）：技能目录解析 / 扫描合并 / 按会话根分桶的 TTL 缓存
 // 迁进 ai/skills/ai-skill-scan.ts（listSkillsRaw 112 + 缓存 22 + resolveSkillDirs 15 +
 // parseSkillText 27 + rank 表 1）；宿主留 deps 接线与一个薄转发。
-const PANEL_BASELINE_LINES = 17393;
+// 17393 → 17403（2026-12-02 依赖倒置 R2/R4）：唯一一次**上调**，原因是两次「从平铺到表」的
+// 结构性改写——R2 把 18 个 UI 回调换成 roundUiDispatch 分派表，R4 把 21 个兄弟域句柄换成
+// roundBuild / roundQueue / roundCompact / roundAudit / roundPlanApproval 五个契约对象。
+// 模块侧合计少 39 个 deps 键，宿主侧多 10 行：这是「一处可枚举」换来的，不是新增逻辑。
+// 后续批次仍按只减不增执行；要再动这个数，先说明为什么表不能留在模块侧。
+const PANEL_BASELINE_LINES = 17403;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

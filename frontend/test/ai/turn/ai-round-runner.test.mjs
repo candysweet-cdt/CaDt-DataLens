@@ -37,31 +37,36 @@ function makeWorld(overrides = {}) {
         sessionById: () => session, currentSession: () => session,
         scopeRootOf: () => 'D:/w',
         toolsForScope: () => [],
-        buildApiMessages: (sess, index, sys) => { calls.built = {index, sys}; return [{role: 'system', content: sys}]; },
-        getBuildAnchor: () => null,
-        fireHook: () => undefined,
-        queueMod: {
-            hasSteer: () => false, drainSteer: () => [], restoreItems: () => {}, renderMessageQueue: () => {},
+        // R4：E 类收成五个小契约（只含模块实际调用的方法）。
+        build: {
+            messages: (sess, index, sys) => { calls.built = {index, sys}; return [{role: 'system', content: sys}]; },
+            anchor: () => null,
+        },
+        queue: {
+            hasSteer: () => false, drainSteer: () => [], restoreItems: () => {},
             clearSteer: (id) => calls.steered.push('clear:' + id),
             fallbackSteerToQueue: (id) => calls.steered.push('fallback:' + id),
             hasInterject: () => false, itemsForSession: () => [], clearInterject: () => {},
-            renderMessageQueue: () => {},
+            currentItems: () => [], flush: (id) => calls.flushed.push(id), flushNotices: () => {},
+            render: () => {},
         },
-        currentQueueItems: () => [],
-        planApprovalMessage: () => null,
-        isPlanApprovalDismissed: () => true, dismissPlanApproval: () => {},
-        flushMessageQueue: (id) => calls.flushed.push(id),
-        flushAgentNotices: () => {},
-        maybeAutoCompact: (sess) => calls.compact = sess.id, clearCompactLoopCounts: () => {},
-        insightMod: {runPendingCompact: () => false},
-        persistSessions: () => {}, queueLogSave: () => {}, releaseTurnLease: (id) => calls.released.push(id),
-        auditTurnEvent: (...args) => calls.messages.push(args), toolFailureGuard: {reset: () => calls.reset = true},
+        compact: {
+            maybeAuto: (sess) => { calls.compact = sess.id; }, clearLoopCounts: () => {},
+            runPending: () => false, recoverOverflow: (sess) => { calls.overflow = sess.id; },
+        },
+        audit: {
+            turnEvent: (...args) => calls.messages.push(args), usageFact: () => {},
+            logSave: () => {}, resetToolFailures: () => { calls.reset = true; },
+        },
+        planApproval: {message: () => null, isDismissed: () => true, dismiss: () => {}},
+        fireHook: () => undefined,
+        persistSessions: () => {}, releaseTurnLease: (id) => calls.released.push(id),
         isOpen: () => true,
         // R2：18 个 UI 通知收成一个出口，测试只记事件序列（宿主的分派表在 ai-panel，不在这里）。
         ui: {notify: (event) => calls.ui.push(event)},
-        reportUsageFact: () => {}, usageQuota: () => ({queryAccountUsage: () => Promise.resolve()}),
+        usage: {queryAccount: () => Promise.resolve()},
         flash: (text, isError) => calls.notes.push({text, isError}), maybeAutoTitle: () => {},
-        recoverContextOverflow: (sess) => calls.overflow = sess.id, orchestration: null,
+        orchestration: null,
         ...overrides,
     };
     return {runner: createAIRoundRunner(deps), deps, calls, session, s, assistant, user};
@@ -111,8 +116,9 @@ test('startRound：首轮触发 pre-step 钩子，并把工具失败账清零（
     const order = [];
     const w = makeWorld({
         fireHook: (name) => { if (name === 'agent/pre-step') order.push('hook'); },
-        toolFailureGuard: {reset: () => order.push('reset')},
     });
+    // 工具失败账清零挂在 audit 契约上（R4）：单独替换这一个方法，别整个契约覆盖掉。
+    w.deps.audit.resetToolFailures = () => order.push('reset');
     w.runner.startRound(w.s);
     assert.deepEqual(order, ['hook', 'reset']);
     assert.ok(w.calls.messages.some((a) => a[2] === 'start'), '首轮要写 turn/start');
@@ -121,8 +127,8 @@ test('startRound：首轮触发 pre-step 钩子，并把工具失败账清零（
 test('startRound：第 2 轮起 drain steer，插在 assistant 占位之前并落盘', () => {
     const w = makeWorld();
     const steerItems = [{text: '补充一句', attachments: []}];
-    w.deps.queueMod.hasSteer = () => true;
-    w.deps.queueMod.drainSteer = () => steerItems;
+    w.deps.queue.hasSteer = () => true;
+    w.deps.queue.drainSteer = () => steerItems;
     w.s.roundNo = 1;
     const insertAt = w.session.messages.indexOf(w.assistant);
     w.runner.startRound(w.s);
@@ -137,9 +143,9 @@ test('startRound：第 2 轮起 drain steer，插在 assistant 占位之前并�
 
 test('startRound：占位 assistant 丢了 → steer 退回队列并收尾，不发请求', () => {
     const w = makeWorld();
-    w.deps.queueMod.hasSteer = () => true;
-    w.deps.queueMod.drainSteer = () => [{text: 'x', attachments: []}];
-    w.deps.queueMod.restoreItems = () => w.calls.restored.push('queue');
+    w.deps.queue.hasSteer = () => true;
+    w.deps.queue.drainSteer = () => [{text: 'x', attachments: []}];
+    w.deps.queue.restoreItems = () => w.calls.restored.push('queue');
     w.s.roundNo = 1;
     w.session.messages = [w.user]; // assistant 不在历史里
     w.runner.startRound(w.s);
@@ -151,13 +157,16 @@ test('startRound：插话后超窗 90% → 改回排队，并用重建后的下�
     // 估算与窗口现在都是真函数（R1 之后 estimateApiMessagesContext / sessionContextWindow 直接 import），
     // 不能再靠假 deps 造假数字：把会话上限压到 1000，并让组装结果本身超过 900 tokens。
     // 4000 个 ASCII 字符 ≈ 1000 tokens（aiEstimateTokens：ascii/4）。
-    const w = makeWorld({
-        buildApiMessages: (sess, index, sys) => { w.calls.built = {index, sys}; return [{role: 'user', content: 'x'.repeat(4000)}]; },
-    });
+    const w = makeWorld();
+    // 组装结果本身超过 900 tokens：只替换 build.messages，anchor 仍是原契约。
+    w.deps.build.messages = (sess, index, sys) => {
+        w.calls.built = {index, sys};
+        return [{role: 'user', content: 'x'.repeat(4000)}];
+    };
     w.session.ctxLimit = 1000;
-    w.deps.queueMod.hasSteer = () => true;
-    w.deps.queueMod.drainSteer = () => [{text: 'y', attachments: []}];
-    w.deps.queueMod.restoreItems = () => w.calls.restored.push('queue');
+    w.deps.queue.hasSteer = () => true;
+    w.deps.queue.drainSteer = () => [{text: 'y', attachments: []}];
+    w.deps.queue.restoreItems = () => w.calls.restored.push('queue');
     w.s.roundNo = 1;
     w.runner.startRound(w.s);
     assert.deepEqual(w.calls.restored, ['queue']);
@@ -167,9 +176,9 @@ test('startRound：插话后超窗 90% → 改回排队，并用重建后的下�
 
 test('startRound：窗口充足时插话不被回滚（90% 判定不能误伤）', () => {
     const w = makeWorld();
-    w.deps.queueMod.hasSteer = () => true;
-    w.deps.queueMod.drainSteer = () => [{text: 'z', attachments: []}];
-    w.deps.queueMod.restoreItems = () => w.calls.restored.push('queue');
+    w.deps.queue.hasSteer = () => true;
+    w.deps.queue.drainSteer = () => [{text: 'z', attachments: []}];
+    w.deps.queue.restoreItems = () => w.calls.restored.push('queue');
     w.s.roundNo = 1;
     w.runner.startRound(w.s);
     assert.deepEqual(w.calls.restored, [], '默认 128K 窗口下这点体积不该触发回滚');
@@ -214,23 +223,23 @@ test('finishStream：租约只释放一次，在飞标记清掉，未查看时�
 
 test('finishStream：有排队项就在收尾时冲刷，且先判定 shouldFlush 再冲', () => {
     const order = [];
-    const w = makeWorld({
-        currentQueueItems: () => [{}],
-        flushMessageQueue: (id) => order.push('flush:' + id),
-    });
-    w.deps.queueMod.itemsForSession = () => [{}];
+    const w = makeWorld();
+    w.deps.queue.currentItems = () => [{}];
+    w.deps.queue.flush = (id) => order.push('flush:' + id);
+    w.deps.queue.itemsForSession = () => [{}];
     w.runner.finishStream(w.s);
     assert.ok(order.includes('flush:s1'));
     // 无排队项时不冲用户队列，改冲信件箱
     const quiet = makeWorld();
     let noticeFlushed = false;
-    quiet.deps.flushAgentNotices = () => { noticeFlushed = true; };
+    quiet.deps.queue.flushNotices = () => { noticeFlushed = true; };
     quiet.runner.finishStream(quiet.s);
     assert.equal(noticeFlushed, true, '没冲用户队列时必须冲通知');
 });
 
 test('finishStreamError：上下文溢出 → 先收尾再强制压缩恢复', () => {
-    const w = makeWorld({isContextOverflowError: () => true});
+    // 溢出判定已是模块内的纯函数（R1 下沉），这里用真实措辞触发即可。
+    const w = makeWorld();
     w.runner.finishStreamError('context length exceeded', w.s);
     assert.equal(w.s.overflowRecovered, true);
     assert.equal(w.assistant.status, 'error');

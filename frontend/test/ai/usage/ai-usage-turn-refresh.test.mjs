@@ -37,10 +37,10 @@ test('finishStream：轮次完成后自动补查当前会话账号用量，静�
     assert.match(block, /resolveSessionModelRef\(session, (?:deps\.)?getConfig\(\)\)\.profile/);
     assert.match(block, /quotaUsage\.enabled/);
     // 走 queryAccountUsage 的节流路径（不传 force），不是每轮真发请求
-    assert.match(block, /(?:deps\.)?usageQuota\(\)\.queryAccountUsage\(quotaProfile\)/);
+    assert.match(block, /(?:deps\.)?usage\.queryAccount\(quotaProfile\)/);
     assert.doesNotMatch(block, /queryAccountUsage\(quotaProfile,\s*\{\s*force:\s*true/);
     // fire-and-forget：void + then/catch，不 await、不 flash、不弹用量层
-    assert.match(block, /void (?:deps\.)?usageQuota\(\)\.queryAccountUsage\(quotaProfile\)\.then\(/);
+    assert.match(block, /void (?:deps\.)?usage\.queryAccount\(quotaProfile\)\.then\(/);
     assert.match(block, /\.catch\(\(\) => \{/);
     assert.doesNotMatch(block, /flash\(/);
     assert.doesNotMatch(block, /showUsagePopover\(/);

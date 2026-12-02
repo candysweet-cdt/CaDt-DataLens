@@ -9844,6 +9844,44 @@ async function requestApproval(session, toolMessage, info) {
     };
     const roundUi = {notify: (event) => roundUiDispatch[event.type] && roundUiDispatch[event.type](event)};
 
+    // E 类小契约（R4）：每块只露模块实际调用的方法，不把整块域对象塞进去——
+    // 契约越窄，将来替换实现越容易，也能一眼看出「回合引擎到底借了队列哪些能力」。
+    const roundBuild = {
+        messages: (session, endIndex, systemText) => buildApiMessages(session, endIndex, systemText),
+        anchor: () => lastBuildAnchor,
+    };
+    const roundQueue = {
+        hasSteer: (id) => queueMod.hasSteer(id),
+        drainSteer: (id) => queueMod.drainSteer(id),
+        restoreItems: (items, kind) => queueMod.restoreItems(items, kind),
+        clearSteer: (id) => queueMod.clearSteer(id),
+        fallbackSteerToQueue: (id) => queueMod.fallbackSteerToQueue(id),
+        hasInterject: (id) => queueMod.hasInterject(id),
+        itemsForSession: (id) => queueMod.itemsForSession(id),
+        clearInterject: (id) => queueMod.clearInterject(id),
+        currentItems: () => currentQueueItems(),
+        flush: (id) => flushMessageQueue(id),
+        flushNotices: (id) => flushAgentNotices(id),
+        render: () => queueMod.renderMessageQueue(),
+    };
+    const roundCompact = {
+        maybeAuto: (session) => maybeAutoCompact(session),
+        clearLoopCounts: (id) => clearCompactLoopCounts(id),
+        runPending: (session) => insightMod.runPendingCompact(session),
+        recoverOverflow: (session) => recoverContextOverflow(session),
+    };
+    const roundAudit = {
+        turnEvent: (sessionId, roundKey, kind, reason) => auditTurnEvent(sessionId, roundKey, kind, reason),
+        usageFact: (sessionId, assistant) => reportUsageFact(sessionId, assistant),
+        logSave: (session) => queueLogSave(session),
+        resetToolFailures: () => toolFailureGuard.reset(),
+    };
+    const roundPlanApproval = {
+        message: (session) => planApprovalMessage(session),
+        isDismissed: (key) => isPlanApprovalDismissed(key),
+        dismiss: (key) => dismissPlanApproval(key),
+    };
+
     const roundRunner = createAIRoundRunner({
         getConfig: () => config,
         backend,
@@ -9854,31 +9892,20 @@ async function requestApproval(session, toolMessage, info) {
         currentSession,
         scopeRootOf,
         toolsForScope,
-        buildApiMessages,
-        getBuildAnchor: () => lastBuildAnchor,
+        build: roundBuild,
+        queue: roundQueue,
+        compact: roundCompact,
+        audit: roundAudit,
+        planApproval: roundPlanApproval,
         fireHook,
-        queueMod,
-        currentQueueItems,
-        planApprovalMessage,
-        isPlanApprovalDismissed,
-        dismissPlanApproval,
-        flushMessageQueue,
-        flushAgentNotices,
-        maybeAutoCompact,
-        clearCompactLoopCounts,
-        insightMod,
-        persistSessions,
-        queueLogSave,
-        releaseTurnLease,
-        auditTurnEvent,
-        toolFailureGuard,
         isOpen,
         ui: roundUi,
-        reportUsageFact,
-        usageQuota,
-        flash,
+        releaseTurnLease,
         maybeAutoTitle,
-        recoverContextOverflow,
+        // 用量只露「按账号补查」一个口；整个用量域对象不进模块。
+        usage: {queryAccount: (profile) => usageQuota().queryAccountUsage(profile)},
+        flash,
+        persistSessions,
         orchestration,
     });
     const startRound = (...args) => roundRunner.startRound(...args);

@@ -206,14 +206,14 @@ test('队列行拖动排序：3×3 点阵手柄 + 标签页式让位插槽', () 
 test('startRound：第 2 次及以后请求前 drain，且先落盘再组装请求', () => {
     // 模块里宿主调用统一带 deps. 前缀；本组断言只关心顺序与文案，先抹掉前缀再匹配
     const startRound = sliceFunction(roundRunner, 'function startRound(target: any) {').replace(/deps\./g, '');
-    assert.match(startRound, /s\.roundNo > 1 && queueMod\.hasSteer\(s\.sessionId\)/);
-    assert.match(startRound, /queueMod\.drainSteer\(s\.sessionId\)/);
+    assert.match(startRound, /s\.roundNo > 1 && queue\.hasSteer\(s\.sessionId\)/);
+    assert.match(startRound, /queue\.drainSteer\(s\.sessionId\)/);
     assert.match(startRound, /steer: true/);
-    assert.ok(startRound.indexOf('queueMod.drainSteer') < startRound.indexOf('buildApiMessages(session, index'));
+    assert.ok(startRound.indexOf('queue.drainSteer') < startRound.indexOf('build.messages(session, index'));
     // drain / 回滚后队列行要重绘（否则残留幽灵「插话」行）
-    assert.match(startRound, /queueMod\.renderMessageQueue\(\)/);
+    assert.match(startRound, /queue\.render\(\)/);
     // 预算超 90% 回滚为排队
-    assert.match(startRound, /queueMod\.restoreItems\(drainedSteer, 'queue'\)/);
+    assert.match(startRound, /queue\.restoreItems\(drainedSteer, 'queue'\)/);
     // 纯附件插话也要有正文，模板才不会被跳过
     assert.match(startRound, /body = '（附图）'/);
 });
@@ -274,19 +274,19 @@ test('ai-done：stop + pending steer 时新建 assistant 续轮，不复用已�
 
 test('finishStream / stopGeneration：自然结束降级排队，停止或抢占丢弃 steer', () => {
     const finish = sliceFunction(roundRunner, 'function finishStream(target: any) {').replace(/deps\./g, '');
-    assert.match(finish, /if \(current\.stopped\) queueMod\.clearSteer\(current\.sessionId\);/);
-    assert.match(finish, /else queueMod\.fallbackSteerToQueue\(current\.sessionId\);/);
-    assert.ok(finish.indexOf('queueMod.clearSteer') < finish.indexOf('const shouldFlush'));
+    assert.match(finish, /if \(current\.stopped\) queue\.clearSteer\(current\.sessionId\);/);
+    assert.match(finish, /else queue\.fallbackSteerToQueue\(current\.sessionId\);/);
+    assert.ok(finish.indexOf('queue.clearSteer') < finish.indexOf('const shouldFlush'));
     // 只有本会话确实有排队项时才跳过信箱即时冲刷；自然完成但队列为空时必须冲通知。
-    assert.match(finish, /const shouldFlush = queueMod\.hasInterject\(current\.sessionId\) \|\|\s*queueMod\.itemsForSession\(current\.sessionId\)\.length > 0;/);
-    assert.ok(finish.indexOf('const shouldFlush') < finish.indexOf('flushMessageQueue(session.id)'),
+    assert.match(finish, /const shouldFlush = queue\.hasInterject\(current\.sessionId\) \|\|\s*queue\.itemsForSession\(current\.sessionId\)\.length > 0;/);
+    assert.ok(finish.indexOf('const shouldFlush') < finish.indexOf('queue.flush(session.id)'),
         '冲刷必须在 shouldFlush 判定之后');
     // plan 模式抢占：冲刷前收起待批准的计划卡，否则 takeQueuedItem 静默拦下、
     // 消息永远停在排队框（2026-11-22 实测）。只对停止 / 抢占收尾生效，自然结束不收卡。
     assert.match(finish, /if \(shouldFlush && current\.stopped && session\) \{/);
     // TE2 起「已收起」是宿主状态，模块经 deps 动作读写（getter/setter 口径）
-    assert.match(finish, /isPlanApprovalDismissed\(planKey\)/);
-    assert.match(finish, /dismissPlanApproval\(planKey\)/);
+    assert.match(finish, /planApproval\.isDismissed\(planKey\)/);
+    assert.match(finish, /planApproval\.dismiss\(planKey\)/);
 
     const stop = sliceFunction(panel, 'function stopGeneration(target, byUser, options) {');
     assert.match(stop, /queueMod\.clearSteer\(sessionId\)/);

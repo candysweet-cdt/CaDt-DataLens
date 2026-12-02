@@ -66,7 +66,7 @@ test('回合首轮 reset 必须在 pre-step 钩子之后（钩子失败不被抹
     assert.ok(at > 0, 'startRound 里必须有首轮分支');
     const block = runnerSrc.slice(at, at + 800);
     const hookAt = block.indexOf("fireHook('agent/pre-step'");
-    const resetAt = block.indexOf('toolFailureGuard.reset()');
+    const resetAt = block.indexOf('audit.resetToolFailures()');
     assert.ok(hookAt > 0 && resetAt > hookAt,
         'reset 必须在 pre-step 钩子之后——钩子可能同步调工具，其失败不该被 reset 抹掉');
 });

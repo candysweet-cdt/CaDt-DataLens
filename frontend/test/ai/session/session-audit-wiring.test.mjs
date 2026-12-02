@@ -37,13 +37,13 @@ const startRound = sliceBetween(runner, 'function startRound(target: any) {', 'f
 const finishStream = sliceFromFn(runner, 'function finishStream(target: any) {');
 
 test('startRound：只在回合首个请求写 turn/start', () => {
-    assert.match(startRound, /if \(s\.roundNo === 1\) (?:deps\.)?auditTurnEvent\(/,
+    assert.match(startRound, /if \(s\.roundNo === 1\) (?:deps\.)?audit\.turnEvent\(/,
         '缺少「仅首轮」判定会在每个工具续轮重复开回合，interruptedTurnIds 会误报');
     assert.match(startRound, /'start'/);
 });
 
 test('finishStream：收尾写 turn/close，并区分 stop / error / done', () => {
-    assert.match(finishStream, /(?:deps\.)?auditTurnEvent\(/);
+    assert.match(finishStream, /(?:deps\.)?audit\.turnEvent\(/);
     assert.match(finishStream, /'close'/);
     assert.match(finishStream, /current\.stopped \? 'stop'/);
     assert.match(finishStream, /status === 'error' \? 'error' : 'done'/);
