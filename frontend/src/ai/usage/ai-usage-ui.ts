@@ -79,7 +79,18 @@ export function sessionUsageTotals(session: any) {
     };
 }
 
-export function createAIUsageUI(ctx: any) {
+/**
+ * createAIUsageUI 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIUsageUIDeps = {
+    currentSession: any;
+    el: any;
+    renderCtxPopover: any;
+};
+
+export function createAIUsageUI(ctx: AIUsageUIDeps) {
     const el = ctx.el;
     const currentSession = ctx.currentSession;
     // 惰性转发：renderCtxPopover 是面板闭包里的函数声明（构造早于定义，运行期才调用）

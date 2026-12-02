@@ -57,7 +57,19 @@ export function shouldSendTodosCheck({text, lastText, toolNames, minToolCalls = 
     return sinceTodoWrite >= minToolCalls;
 }
 
-export function createAITodos(ctx: any) {
+/**
+ * createAITodos 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AITodosDeps = {
+    currentSession: any;
+    el: any;
+    positionOverlays: any;
+    settings: any;
+};
+
+export function createAITodos(ctx: AITodosDeps) {
     // 会话 id -> {collapsed, doneCollapsed, timer}。**本模块是唯一所有者**（S0-1 迁入）：
     // 原来它声明在 ai-panel 闭包里、以 ctx 传进来，宿主只有一处「重置自动折叠计时」的外部
     // 写入者——那条路径已收成下面的 resetDoneTimer，模块外不再有任何直接读写。

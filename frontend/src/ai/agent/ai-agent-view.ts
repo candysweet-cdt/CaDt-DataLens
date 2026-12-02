@@ -6,7 +6,25 @@ import {createTextarea} from '../../core/form-controls.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 
-export function createAIAgentView(ctx: any, extras: any) {
+/**
+ * createAIAgentView 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIAgentViewDeps = {
+    agentRegistry: any;
+    el: any;
+    enhanceAnswerBody: any;
+    ensureSessionLoaded: any;
+    flash: any;
+    getSessions: any;
+    isFloatWindow: any;
+    openAgentTab: any;
+    renderMarkdown: any;
+    sessionById: any;
+};
+
+export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
     const el = ctx.el;
     const flash = ctx.flash;
     const renderMarkdown = ctx.renderMarkdown;

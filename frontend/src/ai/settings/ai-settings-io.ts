@@ -19,7 +19,28 @@ import {
 // 宿主注入的宽对象与导入文件的动态字段，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
 
-export function createAISettingsIO(ctx: Dict, extras: Dict) {
+/**
+ * createAISettingsIO 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AISettingsIODeps = {
+    backend: any;
+    flash: any;
+    getConfig: any;
+    invalidateSkillsCache: any;
+    isOpen: any;
+    normalizeProfile: any;
+    opt: any;
+    promptById: any;
+    readTextFile: any;
+    renderMessages: any;
+    renderProfileSelect: any;
+    saveAIConfig: any;
+    updateComposerState: any;
+};
+
+export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
 
     const opt = ctx.opt;
     const flash = ctx.flash;

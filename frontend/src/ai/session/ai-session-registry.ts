@@ -29,7 +29,18 @@ function currentList(deps: any): any[] {
  * @param deps.set  回写整个数组（宿主里唯一的写口）
  * @param deps.onChanged 可选：写成功后通知，宿主据此重选 active / 重渲染
  */
-export function createSessionRegistry(deps: any) {
+/**
+ * createSessionRegistry 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type SessionRegistryDeps = {
+    get: any;
+    onChanged: any;
+    set: any;
+};
+
+export function createSessionRegistry(deps: SessionRegistryDeps) {
     if (typeof deps?.get !== 'function' || typeof deps?.set !== 'function') {
         // fail-fast：漏传时静默退化会让所有增删变成空操作，比直接报错难查得多
         throw new TypeError('createSessionRegistry 需要 deps.get 与 deps.set 两个函数');

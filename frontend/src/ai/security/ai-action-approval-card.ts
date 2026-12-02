@@ -7,7 +7,22 @@ import {createCheckbox} from '../../core/form-controls.ts';
 
 const RISK_LABELS = {low: '低风险', medium: '中风险', high: '高风险'};
 
-export function createAIActionApprovalCard(ctx: any, extras: any) {
+/**
+ * createAIActionApprovalCard 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIActionApprovalCardDeps = {
+    AI_CHEVRON_SVG: any;
+    decideApproval: any;
+    el: any;
+    getApprovalTakeoverCollapsed: any;
+    getApprovalTakeoverKey: any;
+    setApprovalTakeoverCollapsed: any;
+    setApprovalTakeoverKey: any;
+};
+
+export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras: any) {
     const el = ctx.el;
     const decideApproval = ctx.decideApproval;
     const getApprovalTakeoverKey = ctx.getApprovalTakeoverKey;

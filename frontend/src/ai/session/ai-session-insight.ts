@@ -96,7 +96,38 @@ function firstLastTs(messages: unknown): {first: number, last: number} {
 
 const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai 请求', manual: '手动触发'};
 
-export function createAISessionInsight(deps: Dict) {
+/**
+ * createAISessionInsight 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AISessionInsightDeps = {
+    aiFormatCompactDuration: any;
+    aiFormatCompactTokens: any;
+    buildActionApprovalSpec: any;
+    compactThresholdOf: any;
+    contextWindowOf: any;
+    currentScopeOf: any;
+    ensureSessionLoaded: any;
+    entryOf: any;
+    estimateCurrentTokens: any;
+    flash: any;
+    getConfig: any;
+    getUsageSnapshot: any;
+    isSessionIdle: any;
+    logActivity: any;
+    persistSessions: any;
+    profileOf: any;
+    requestActionApproval: any;
+    sessionById: any;
+    sessionScopeRoot: any;
+    sessionUsageTotals: any;
+    startCompact: any;
+    streamOf: any;
+    toolsTokenEstimate: any;
+};
+
+export function createAISessionInsight(deps: AISessionInsightDeps) {
     const fmtTokens = deps.aiFormatCompactTokens;
     const fmtDuration: (ms: unknown) => string = deps.aiFormatCompactDuration || ((ms: unknown) => Math.round((Number(ms) || 0) / 1000) + 's');
     // 操作留痕：宿主未注入 activityLog 时静默（功能优先，留痕是可选增强）

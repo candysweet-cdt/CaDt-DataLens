@@ -69,7 +69,17 @@ export function nextRailScroll(scrollTop?: any, deltaY?: any, viewportHeight?: a
 
 // ctx: {panel, snapshot(), onJump(index)}
 // 返回 {render(snapshot), syncActive(activeIndex), syncVisibility(enabled, panelWidth), dispose()}
-export function createSessionRail(ctx?: any) {
+/**
+ * createSessionRail 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type SessionRailDeps = {
+    onJump: any;
+    panel: any;
+};
+
+export function createSessionRail(ctx: SessionRailDeps) {
     const panel = ctx.panel;
     if (!panel) return {render() {}, syncActive() {}, syncVisibility() {}, dispose() {}};
 

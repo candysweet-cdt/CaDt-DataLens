@@ -9,7 +9,26 @@ import {ctxLimitTiersFor, formatTokenAmount, normalizeCtxLimit, reasoningLevelIn
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota.ts';
 
-export function createAIModelPicker(ctx: any) {
+/**
+ * createAIModelPicker 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIModelPickerDeps = {
+    applyCtxLimit: any;
+    currentSession: any;
+    el: any;
+    entryOf: any;
+    flash: any;
+    getConfig: any;
+    openSettings: any;
+    sessionModelRef: any;
+    setReasoningLevelFor: any;
+    switchModel: any;
+    usageQuota: any;
+};
+
+export function createAIModelPicker(ctx: AIModelPickerDeps) {
     const el = ctx.el;
     const getConfig = ctx.getConfig;
     const currentSession = ctx.currentSession;

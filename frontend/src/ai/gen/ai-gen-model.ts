@@ -642,7 +642,16 @@ export const GEN_MODEL_PRESETS = [
 // 停止生长。deps.aiPanel 是 getter 活引用（组合根的 aiPanel 是 let）；签名 (p, actx) 与
 // runAppAction 的 bundle 契约一致（actx 含 scope / callerSessionId / requestActionApproval，
 // 本组动作只读面板桥不使用）。守卫文案与原 case 逐字一致。
-export function createGenModelAppActions(deps?: any) {
+/**
+ * createGenModelAppActions 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type GenModelAppActionsDeps = {
+    aiPanel: any;
+};
+
+export function createGenModelAppActions(deps: GenModelAppActionsDeps) {
     return {
         get_gen_models: () => {
             const aiPanel = deps.aiPanel();

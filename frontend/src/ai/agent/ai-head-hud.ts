@@ -23,7 +23,30 @@ export function makeHudDeduper() {
     };
 }
 
-export function createAIHeadHud(ctx?: any, extras?: any) {
+/**
+ * createAIHeadHud 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIHeadHudDeps = {
+    agentRegistry: any;
+    bgJobIndex: any;
+    currentSession: any;
+    el: any;
+    flash: any;
+    getChipsPopKind: any;
+    getSessions: any;
+    openAgentTeamTab: any;
+    openTermTab: any;
+    panel: any;
+    reconcileBgJobs: any;
+    renderChipsPopExtra: any;
+    renderSessionList: any;
+    sessionById: any;
+    setChipsPopKind: any;
+};
+
+export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     const el = ctx.el;
     const panel = ctx.panel;
     const flash = ctx.flash;

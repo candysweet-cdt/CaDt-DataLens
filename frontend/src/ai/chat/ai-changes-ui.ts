@@ -16,7 +16,26 @@ export function normalizeGitDiffBlock(diff: any) {
         .replace(/(?:\r?\n)+$/, '');
 }
 
-export function createAIChangesUI(ctx: any) {
+/**
+ * createAIChangesUI 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIChangesUIDeps = {
+    askConfirm: any;
+    backend: any;
+    currentSession: any;
+    el: any;
+    flash: any;
+    getScopeRoot: any;
+    openPath: any;
+    openVirtualDoc: any;
+    panel: any;
+    rollbackGitPaths: any;
+    scopeRootOf: any;
+};
+
+export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 文件改动汇总卡的「再显示 N 个文件」展开记忆（key = message 标识）。
     // **本模块是唯一所有者**（S0-1 从宿主闭包迁入）：全部读写都在下面的卡片渲染里，
     // 宿主原先只是把这个 Map 传进来，没有第二读者。

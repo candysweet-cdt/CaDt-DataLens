@@ -25,7 +25,36 @@ type RulesTable = ReturnType<typeof normalizePermissionRules>;
 // 沙箱授权残留的可读描述来自 ai-sandbox-grant.js（纯模块：本文件顶层挂了 window 监听，
 // 测试不能直接 import 这里的纯函数）。
 
-export function createAIPermissionSettings(ctx: any, extras: any) {
+/**
+ * createAIPermissionSettings 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIPermissionSettingsDeps = {
+    aiJoinPath: any;
+    aiNormalizePath: any;
+    aiPathDir: any;
+    aiPathKey: any;
+    aiProjectRoot: any;
+    aiWorkspaceKey: any;
+    backend: any;
+    currentSession: any;
+    flash: any;
+    getConfig: any;
+    getPermissionAudit: any;
+    getPluginCommandClassifiers: any;
+    getPluginLoadErrors: any;
+    getScopeRoot: any;
+    getSessions: any;
+    localClassifier: any;
+    openSettings: any;
+    opt: any;
+    readTextFile: any;
+    refreshPlugins: any;
+    saveAIConfig: any;
+};
+
+export function createAIPermissionSettings(ctx: AIPermissionSettingsDeps, extras: any) {
 
     const opt = ctx.opt;
     const flash = ctx.flash;

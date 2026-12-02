@@ -259,7 +259,17 @@ export function controlModeActionOf(input?: any) {
     return '';
 }
 
-export function createAIDesktopControl(ctx?: any) {
+/**
+ * createAIDesktopControl 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIDesktopControlDeps = {
+    mcpToolDefs: any;
+    onControlChange: any;
+};
+
+export function createAIDesktopControl(ctx?: AIDesktopControlDeps) {
     // ctx: mcpToolDefs（快照 defs 读口）· onControlChange（进入/退出后通知面板重绘跑马灯与胶囊）
     const mcpToolDefs = () => ((ctx && typeof ctx.mcpToolDefs === 'function') ? ctx.mcpToolDefs() : []);
     const onControlChange = (session?: any) => {

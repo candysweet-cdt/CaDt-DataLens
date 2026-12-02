@@ -12,7 +12,23 @@ const ASK_PAUSE_SVG = iconSvg('pause');
 const ASK_PLAY_SVG = iconSvg('play');
 
 // ===== 询问卡片入口与草稿 =====
-export function createAIAskCards(ctx: any, extras: any) {
+/**
+ * createAIAskCards 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIAskCardsDeps = {
+    AI_CHEVRON_SVG: any;
+    askCountdownText: any;
+    askDrafts: any;
+    decideEnvCreation: any;
+    el: any;
+    skipAsk: any;
+    submitAskAnswers: any;
+    toggleAskPause: any;
+};
+
+export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
     const el = ctx.el;
     const decideEnvCreation = ctx.decideEnvCreation;
     const askDrafts = ctx.askDrafts;

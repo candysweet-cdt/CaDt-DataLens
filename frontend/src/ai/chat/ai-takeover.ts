@@ -191,10 +191,16 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     // 补丁卡与提问卡（phase3 A2 拆出的同域兄弟模块）：ctx 同源直传，宿主侧符号经 extras 注入；
     // 分发器 updateComposerTakeover 在下方定义，extras 里用惰性箭头延迟解析。
     // 留守侧调用点（renderApprovalTakeover 的 patch 分支、分发器、返回面）经同名惰性别名零改动。
-    const patchCards = createAIPatchCard(ctx, {
+    // TODO(依赖倒置 P1)：createAIPatchCard 需要的 notifyWaiting, openPath, persistSessions, refreshToolWrap, renderSessionList
+    // 不在本模块的 Deps 里——patch-card 的五项宿主动作，takeover 的 Deps 未包含。
+    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
+    const patchCards = createAIPatchCard(ctx as any, {
         updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args),
     });
-    const askCards = createAIAskCards(ctx, {
+    // TODO(依赖倒置 P1)：createAIAskCards 需要的 askCountdownText, askDrafts, decideEnvCreation, skipAsk 等 6 项
+    // 不在本模块的 Deps 里——ask-cards 的提问态与动作，takeover 的 Deps 未包含。
+    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
+    const askCards = createAIAskCards(ctx as any, {
         askNavAction,
         // 提问卡折叠/展开走宿主分发器（与审批卡同口径：重定位浮层 + stickBottom 跟随）
         updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args),

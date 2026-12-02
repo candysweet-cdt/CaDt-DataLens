@@ -29,7 +29,24 @@ import {
 // 宿主注入的宽对象与生成条目动态字段，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
 
-export function createAIGenSettings(ctx: Dict, extras: Dict) {
+/**
+ * createAIGenSettings 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIGenSettingsDeps = {
+    askConfirm: any;
+    backend: any;
+    closeAIDialog: any;
+    dialogButton: any;
+    enhanceSelect: any;
+    getConfig: any;
+    openAIDialog: any;
+    readTextFile: any;
+    saveAIConfig: any;
+};
+
+export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
 
     const getConfig = ctx.getConfig;
     const saveAIConfig = ctx.saveAIConfig;

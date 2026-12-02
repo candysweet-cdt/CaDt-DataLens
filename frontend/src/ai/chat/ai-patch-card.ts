@@ -5,7 +5,28 @@
 import {iconSvg} from '../../core/icons.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 
-export function createAIPatchCard(ctx?: any, extras?: any) {
+/**
+ * createAIPatchCard 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIPatchCardDeps = {
+    AI_CHEVRON_SVG: any;
+    decideApproval: any;
+    el: any;
+    getApprovalTakeoverCollapsed: any;
+    getApprovalTakeoverKey: any;
+    notifyWaiting: any;
+    openPath: any;
+    pendingApprovals: any;
+    persistSessions: any;
+    refreshToolWrap: any;
+    renderSessionList: any;
+    setApprovalTakeoverCollapsed: any;
+    setApprovalTakeoverKey: any;
+};
+
+export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
     const el = ctx.el;
     const openPath = ctx.openPath;
     const persistSessions = ctx.persistSessions;

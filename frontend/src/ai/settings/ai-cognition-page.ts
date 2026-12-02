@@ -14,7 +14,20 @@ const DRIFT_KINDS = [
     {key: 'unbaselined', label: '未记账', tip: 'baseline 里缺失的文件（尚未收进治理基准）'},
 ];
 
-export function createAICognitionPage(deps?: any) {
+/**
+ * createAICognitionPage 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AICognitionPageDeps = {
+    backend: any;
+    flash: any;
+    getWorkspace: any;
+    openCognitionSettings: any;
+    settings: any;
+};
+
+export function createAICognitionPage(deps: AICognitionPageDeps) {
     let hostEl: HTMLElement | null = null;
     let mountedRoot = ''; // 本标签页绑定的工作区（perWorkspace：一个标签一个仓库）
     let statusEl: HTMLElement | null = null;

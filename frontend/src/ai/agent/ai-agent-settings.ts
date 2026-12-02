@@ -18,7 +18,23 @@ import {
     agentGroups, agentsByGroup, filterGroupSuggestions, groupNameError,
 } from './ai-agent-model.ts';
 
-export function createAIAgentSettings(ctx: any) {
+/**
+ * createAIAgentSettings 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIAgentSettingsDeps = {
+    askConfirm: any;
+    closeAIDialog: any;
+    dialogButton: any;
+    enhanceSelect: any;
+    flash: any;
+    getConfig: any;
+    openAIDialog: any;
+    saveAIConfig: any;
+};
+
+export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
     // 分组折叠记忆（本窗口会话内）：Set 只存组名，渲染时跳过成员行
     const collapsedGroups = new Set();
     // 分组建议弹层（接入弹层栈的 popover）：同一时刻最多一个，句柄收口一切关闭路径

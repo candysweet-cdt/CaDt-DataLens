@@ -8,7 +8,24 @@ import {iconSvg} from '../../core/icons.ts';
 // 宿主注入的宽配置对象（ctx / extras / opt / 配置项），逐字段在消费处收窄。
 type Dict = Record<string, any>;
 
-export function createAIPreferenceSettings(ctx: Dict, extras: Dict) {
+/**
+ * createAIPreferenceSettings 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIPreferenceSettingsDeps = {
+    aiPathKey: any;
+    defaultProfile: any;
+    flash: any;
+    getConfig: any;
+    opt: any;
+    promptById: any;
+    renderProfileSelect: any;
+    saveAIConfig: any;
+    showNameDialog: any;
+};
+
+export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras: Dict) {
 
     const opt = ctx.opt;
     const flash = ctx.flash;

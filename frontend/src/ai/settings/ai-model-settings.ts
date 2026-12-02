@@ -17,7 +17,33 @@ import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {usageCompactLine} from '../usage/ai-usage-quota.ts';
 
 // ===== 模型设置入口 =====
-export function createAIModelSettings(ctx?: any, extras?: any) {
+/**
+ * createAIModelSettings 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIModelSettingsDeps = {
+    activeProfile: any;
+    askConfirm: any;
+    currentSession: any;
+    defaultModelEntry: any;
+    defaultProfile: any;
+    dialogButton: any;
+    enhanceSelect: any;
+    flash: any;
+    getConfig: any;
+    isOpen: any;
+    opt: any;
+    queryUsageForAccount: any;
+    renderMessages: any;
+    renderModelChip: any;
+    renderProfileSelect: any;
+    saveAIConfig: any;
+    switchProfile: any;
+    updateComposerState: any;
+};
+
+export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
 
     const opt = ctx.opt;
     const flash = ctx.flash;

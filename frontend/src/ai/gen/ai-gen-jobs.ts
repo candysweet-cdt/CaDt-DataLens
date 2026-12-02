@@ -28,7 +28,19 @@ const GEN_MAX_JOBS = 16;        // 全局运行中任务上限
 const GEN_MAX_PER_SESSION = 4;  // 单会话运行中任务上限
 const GEN_POLL_ERROR_BUDGET = 3; // 连续轮询失败容忍（瞬时网络错误不杀死任务）
 
-export function createAIGenJobs(ctx: Dict) {
+/**
+ * createAIGenJobs 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIGenJobsDeps = {
+    backend: any;
+    getBackend: any;
+    onJobDone: any;
+    onJobUpdate: any;
+};
+
+export function createAIGenJobs(ctx: AIGenJobsDeps) {
 
     const jobs = new Map<string, Dict>(); // jobId -> job
 

@@ -1559,7 +1559,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         aiAddUnique: prefMod.aiAddUnique,
         editorEntryOf: modelMod.editorEntryOf,
     });
-    const permMod = createAIPermissionSettings(ctx, {});
+    // TODO(依赖倒置 P1)：createAIPermissionSettings 需要的 getScopeRoot
+    // 不在本模块的 Deps 里——permission-settings 用 getScopeRoot 时**有兜底**（回落到空串），所以是权限面板里 scopeRoot 恒为空 → 功能退化，不是崩溃。
+    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
+    const permMod = createAIPermissionSettings(ctx as any, {});
     // 个性化（称呼 / 名字 / 风格 / 人设 / 长期指令）：自管 DOM 与绑定，
     // 首次 render 时幂等 bind，之后由 refreshSettingsPane / 导航点击驱动
     const personaMod = createAIPersonalizationSettings(ctx, {setSettingsStatus});

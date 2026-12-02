@@ -3131,7 +3131,9 @@ export function createAIPanel(options) {
         // 队列模块构造于本模块之后，取数组本体会在构造期触发 TDZ）
         clearMessageQueue: () => queueMod.clearAll(),
         getSessions: () => sessionList(),
-        updateCtxBanner,
+        // 惰性转发：updateCtxBanner 在本工厂 13xxx 行才 const 定义，此处直传会在构造期
+        // 求值触发 TDZ（2026-12-02 启动阻断的根因之一）。
+        updateCtxBanner: (...a) => updateCtxBanner(...a),
         // 设置页切「任务清单默认展开」后，让既有会话的收起态立即跟随
         applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
         getConfig: () => config,
@@ -16244,18 +16246,25 @@ async function requestApproval(session, toolMessage, info) {
     const askResultText = (...args) => toolCardsMod.askResultText(...args);
     const enhanceAICodeBlocks = (...args) => toolCardsMod.enhanceAICodeBlocks(...args);
 
-    init();
-    whenConfigReady();
-    // 排队消息快照恢复：读盘完成后一次（会话 id 校验过滤已删/归档的条目）。
-    // 恢复走的是 queue 模块内部的渲染，不经过面板包装，胶囊角标在这里手动刷一次。
-    whenSessionsReady().then(() => {
-        queueMod.restorePersistedQueue((id) => {
-            const session = sessionById(id);
-            return session && !session.archivedAt ? session : null;
+    // 构造期零副作用：首屏渲染、读盘、订阅一律等宿主调 boot()（2026-12-02 启动 TDZ 修复）。
+    // 此前终端 UI 在装配期调 initAIPanel()，构造尾同步渲染读到尚未声明的 const 直接崩启动。
+    const bootState = {done: false};
+    function boot() {
+        if (bootState.done) return;
+        bootState.done = true;
+        init();
+        whenConfigReady();
+        // 排队消息快照恢复：读盘完成后一次（会话 id 校验过滤已删/归档的条目）。
+        // 恢复走的是 queue 模块内部的渲染，不经过面板包装，胶囊角标在这里手动刷一次。
+        whenSessionsReady().then(() => {
+            queueMod.restorePersistedQueue((id) => {
+                const session = sessionById(id);
+                return session && !session.archivedAt ? session : null;
+            });
+            updateMailboxChip();
         });
-        updateMailboxChip();
-    });
-    subagentsMod.initHud();
+        subagentsMod.initHud();
+    }
 
 
 
@@ -16422,6 +16431,8 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     return {
+        // 第二段启动（渲染 / 读盘 / 订阅）：构造期不调用，由宿主在装配完成后触发。
+        boot,
         toggle,
         open,
         isOpen,

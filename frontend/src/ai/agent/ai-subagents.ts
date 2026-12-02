@@ -586,7 +586,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 留守侧调用点（subThrottleRender / subTranscriptPush / 运行时刷新）与返回面经同名别名零改动。
     // agentStateBadge 来自 hudMod（在 viewMod 之后创建），只能惰性转发；用显式签名保留类型。
     const agentStateBadgeLazy = (state?: any): HTMLElement => agentStateBadge(state);
-    const viewMod = createAIAgentView(ctx, {
+    // TODO(依赖倒置 P1)：createAIAgentView 需要的 agentRegistry
+    // 不在本模块的 Deps 里——agent-view 用 ctx.agentRegistry 且**无兜底**（ai-agent-view.ts:38 直接取用），而 ai-subagents 的 agentRegistry 是它自己 new Map() 创建的、没放进 ctx。若 view.toolCallId 有值会崩（ai-agent-view.ts:504）。
+    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
+    const viewMod = createAIAgentView(ctx as any, {
         agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, canReviveRecord,
         agvToolDefaultCollapsed,
         subAgents, subAgentRecords, subAgentTranscripts,
@@ -622,7 +625,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 头部 HUD（phase3 A4b 拆出的同域兄弟模块）：ctx 同源直传；运行态注册表（const Map 活引用）
     // 与运行时动作 / 视图入口经 extras 注入。留守侧调用点（运行时刷新 / 派单归属判定）与
     // 返回面经同名惰性别名零改动。
-    const hudMod = createAIHeadHud(ctx, {
+    // TODO(依赖倒置 P1)：createAIHeadHud 需要的 agentRegistry, bgJobIndex, openAgentTeamTab, renderChipsPopExtra
+    // 不在本模块的 Deps 里——head-hud 用 ctx.bgJobIndex.values()（ai-head-hud.ts:130）**无兜底**，ai-subagents 没提供；四个键同样缺。
+    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
+    const hudMod = createAIHeadHud(ctx as any, {
         subAgents, subAgentRecords,
         unseenInboxCount,
         openAgentView,

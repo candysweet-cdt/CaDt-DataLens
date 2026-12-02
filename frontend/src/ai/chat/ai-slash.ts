@@ -57,7 +57,38 @@ export function findSkillBySlashToken(skills: Dict[] | null | undefined, token: 
     return null;
 }
 
-export function createAISlash(ctx: Dict) {
+/**
+ * createAISlash 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AISlashDeps = {
+    addAttachment: any;
+    attachSkillByName: any;
+    clearCurrentSession: any;
+    contextSummaryText: any;
+    createWorktree: any;
+    el: any;
+    exportSession: any;
+    handlePlanCommand: any;
+    listSkills: any;
+    openSchedulesPage: any;
+    openSettings: any;
+    positionOverlays: any;
+    resizeInput: any;
+    runInitAgentsMd: any;
+    sendComposerMessage: any;
+    showMemoryDialog: any;
+    showModelPicker: any;
+    showNote: any;
+    showSkillsDialog: any;
+    skillSourceLabel: any;
+    slashState: any;
+    startCompact: any;
+    updateSendState: any;
+};
+
+export function createAISlash(ctx: AISlashDeps) {
     const el = ctx.el;
     const slashState = ctx.slashState;
     const positionOverlays = ctx.positionOverlays;
