@@ -14895,7 +14895,7 @@ async function requestApproval(session, toolMessage, info) {
             preparationLeaseHeld = false;
             compactPreparationAborts().delete(session.id);
             compactStartingSessionId = '';
-            compactRun() = {
+            setCompactRun({
                 id, kind: 'compact', sessionId: session.id, buffer: '', startedAt: Date.now(), auto,
                 leaseHeld: true,
                 // 溢出恢复：压缩成功后只重发原来溢出的那一轮，不能重发期间新增的用户消息。
@@ -14913,7 +14913,7 @@ async function requestApproval(session, toolMessage, info) {
                     model: triggerEntry && triggerEntry.model ? triggerEntry.model : '',
                     instruction: instruction || '',
                 },
-            };
+            });
             try {
             notify(auto ? '上下文接近上限，正在自动压缩…' : '正在压缩上下文…');
             setStreamingUI(true);
