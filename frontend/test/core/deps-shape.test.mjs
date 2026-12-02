@@ -24,15 +24,16 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
+    'tools/ai-tool-defs.ts': {keys: 14, render: 0, sibling: 0},
     'chat/ai-reminders.ts': {keys: 8, render: 0, sibling: 0},
     'tools/ai-mcp-settings.ts': {keys: 8, render: 0, sibling: 0},
     'security/ai-local-classifier.ts': {keys: 6, render: 0, sibling: 0},
-    'session/ai-session-disk.ts': {keys: 5, render: 0, sibling: 0},
+    'session/ai-session-disk.ts': {keys: 14, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 21, render: 3, sibling: 0},
     'tools/ai-tool-cards.ts': {keys: 41, render: 10, sibling: 0},
     'session/ai-session-send.ts': {keys: 10, render: 0, sibling: 0},
     'settings/ai-manage-dialogs.ts': {keys: 37, render: 3, sibling: 0},
-    'chat/ai-message-queue.ts': {keys: 1, render: 0, sibling: 0},
+    'chat/ai-message-queue.ts': {keys: 30, render: 3, sibling: 0},
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
     'chat/ai-composer.ts': {keys: 39, render: 4, sibling: 0},
     'chat/ai-takeover.ts': {keys: 33, render: 7, sibling: 0},
@@ -132,14 +133,22 @@ function depsKeys(text, openAt) {
     return keys;
 }
 
+/**
+ * 扫出每个文件的依赖键（**同文件多个 Deps 类型会合并成一个数组**）。
+ *
+ * 原实现只取第一个匹配：ai-message-queue 有 QueueModelDeps(1) + AIMessageQueueDeps(29)，
+ * 却只被登记成 1 键——基线过松，守卫照样绿，什么也没守住。
+ */
 function scan() {
     const found = new Map();
     for (const file of tsFiles(SRC)) {
         const text = readFileSync(file, 'utf8');
-        const m = /export type [A-Za-z]+Deps = \{/.exec(text);
-        if (!m) continue;
         const rel = relative(SRC, file).replace(/\\/g, '/');
-        found.set(rel, depsKeys(text, m.index + m[0].length - 1));
+        const keys = [];
+        for (const m of text.matchAll(/export type [A-Za-z]+Deps = \{/g)) {
+            keys.push(...depsKeys(text, m.index + m[0].length - 1));
+        }
+        if (keys.length) found.set(rel, keys);
     }
     return found;
 }

@@ -1424,7 +1424,29 @@ export const AI_TOOL_GROUPS = [
     {key: 'cognition', title: 'Workspace cognition index (optional)', note: 'A per-file semantic layer (F responsibility / R relations / A contract / S constraint); switch in 设置 → AI → 上下文与记忆.'},
 ];
 
-export function createAIToolDefs(ctx: any) {
+/**
+ * createAIToolDefs 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ *
+ * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ */
+export type AIToolDefsDeps = {
+    appControlOn: any;
+    cognitionOn: any;
+    desktopDefsForSession: any;
+    desktopEnabledOn: any;
+    desktopInstalledOn: any;
+    externalToolsOn: any;
+    genModelsOn: any;
+    mcpToolDefs: any;
+    orchestrationInfoOf: any;
+    pluginToolCatalog: any;
+    pluginToolDefs: any;
+    subAgentModelChoices: any;
+    subAgentRounds: any;
+    videoCapableOf: any;
+};
+
+export function createAIToolDefs(ctx: AIToolDefsDeps) {
     const appControlOn = ctx.appControlOn;
     // 子代理默认轮次（设置项）：拼进 spawn_agent 的描述，缺省 0 表示「用内置默认」。
     const subAgentRounds = typeof ctx.subAgentRounds === 'function' ? ctx.subAgentRounds : () => 0;
