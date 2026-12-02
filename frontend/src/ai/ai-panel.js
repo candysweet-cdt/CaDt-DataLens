@@ -15873,7 +15873,11 @@ async function requestApproval(session, toolMessage, info) {
             cognitionToolGate: () => cognitionToolGate(),
             cognitionWorkspace: () => cognitionWorkspace(),
             cognitionCall: (...args) => cognitionCall(...args),
-            cognitionMod: cognitionMod,
+            cognition: {
+                baseFor: (...args) => cognitionMod.baseFor(...args),
+                noteRead: (...args) => cognitionMod.noteRead(...args),
+                noteEditSuccess: (...args) => cognitionMod.noteEditSuccess(...args),
+            },
             stringList: (...args) => stringList(...args),
         }),
         // T1：环境变量两工具（取快照 → 走审批 → 写回，值不入对话）。

@@ -105,7 +105,15 @@ export type AISettingsDialogDeps = {
     saveSettings: (...args: any[]) => any;
     sendAppMessage: (...args: any[]) => any;
     sessionActivity: any;
-    sessionStore: any;
+    /** 会话磁盘存储（E 类兄弟域收成窄端口）：设置页只用到「清空全部 / 改写单个」。 */
+    sessionStore: {
+        /** 把在途写入刷完。 */
+        flush: () => Promise<any>;
+        /** 删除全部会话文件。 */
+        removeAll: () => Promise<any>;
+        /** 改写单个会话。 */
+        rewriteSession: (session: any) => Promise<any>;
+    };
     sessionTitleById: any;
     sessionUseDisk: (...args: any[]) => any;
     setAIChatFont: (...args: any[]) => any;
@@ -120,7 +128,13 @@ export type AISettingsDialogDeps = {
     streamOf: any;
     switchProfile: any;
     switchSession: any;
-    usageQuota: any;
+    /** 账号用量（E 类兄弟域收成窄端口）：取值是函数调用，返回值上只读 peek。 */
+    usageQuota: () => {
+        /** 取账号用量快照（可能为空）。 */
+        peek: (accountId: string) => any;
+        /** 探测该账号的额度是否可用。 */
+        testConfig: (...args: any[]) => any;
+    };
 };
 
 export function createAISettingsDialog(ctx: AISettingsDialogDeps) {

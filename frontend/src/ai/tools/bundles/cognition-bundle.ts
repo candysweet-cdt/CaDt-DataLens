@@ -27,7 +27,15 @@ export type CognitionBundleDeps = {
     /** 后端调用（CognitionRead / CognitionEdit / CognitionStatus）。 */
     cognitionCall: (...args: any[]) => Promise<any>;
     /** 认知模块实例（noteRead / noteEditSuccess / baseFor）。 */
-    cognitionMod: any;
+    /** 认知索引（E 类兄弟域收成窄端口）：本 bundle 只用到 CAS 基准与指纹登记三件事。 */
+    cognition: {
+        /** 取该会话的 CAS 基准（前端自动附加，模型不可见）。 */
+        baseFor: (sessionId: string) => any;
+        /** 登记一次读取（指纹）。 */
+        noteRead: (sessionId: string, fingerprint: any) => void;
+        /** 登记一次成功编辑（指纹）。 */
+        noteEditSuccess: (sessionId: string, fingerprint: any) => void;
+    };
     /** 把 input 里的字符串数组归一化。 */
     stringList: (value: any) => string[];
 };
@@ -39,7 +47,7 @@ export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
             const ws = deps.cognitionWorkspace();
             const req = {paths: deps.stringList(input.paths), labels: deps.stringList(input.labels), query: aiTextOf(input.query).trim()};
             const res = await deps.cognitionCall('CognitionRead', ws, req);
-            deps.cognitionMod.noteRead(ctx && ctx.session ? ctx.session.id : '', res.fingerprint);
+            deps.cognition.noteRead(ctx && ctx.session ? ctx.session.id : '', res.fingerprint);
             if (!res.exists) return res.hint || '认知索引未建立';
             return res.text;
         },
@@ -61,10 +69,10 @@ export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
                 meta: typeof input.meta === 'string' ? input.meta : '',
                 ignore: typeof input.ignore === 'string' ? input.ignore : '',
                 reason: aiTextOf(input.reason).trim(),
-                base: deps.cognitionMod.baseFor(sessionId), // CAS 基准：前端自动附加，模型不可见（§4.3）
+                base: deps.cognition.baseFor(sessionId), // CAS 基准：前端自动附加，模型不可见（§4.3）
             };
             const res = await deps.cognitionCall('CognitionEdit', ws, req);
-            deps.cognitionMod.noteEditSuccess(sessionId, res.fingerprint);
+            deps.cognition.noteEditSuccess(sessionId, res.fingerprint);
             const lines = ['已写入：' + res.entries + ' 条 / ' + res.bytes + ' 字节' +
                 (res.bookkept ? '，baseline 簿记刷新 ' + res.bookkept + ' 条' : '') + '。',
             '卷指纹已登记为本会话 CAS base（下轮 edit 直接带它即可）。'];
@@ -76,8 +84,8 @@ export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
             const ws = deps.cognitionWorkspace();
             const sessionId = ctx && ctx.session ? ctx.session.id : '';
             const res = await deps.cognitionCall('CognitionStatus', ws, input.verbose === true);
-            const needs = resolveNeedsReread(deps.cognitionMod.baseFor(sessionId), res.fingerprint);
-            deps.cognitionMod.noteRead(sessionId, res.fingerprint);
+            const needs = resolveNeedsReread(deps.cognition.baseFor(sessionId), res.fingerprint);
+            deps.cognition.noteRead(sessionId, res.fingerprint);
             if (!res.exists) return res.hint || '认知索引未建立';
             const driftLine = (label: string, list: any) => {
                 let text = label + '：' + list.total;
