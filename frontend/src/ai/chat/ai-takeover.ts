@@ -16,6 +16,8 @@ import {createAIAskCards} from './ai-ask-cards.ts';
 import {createAIPatchCard} from './ai-patch-card.ts';
 import {pendingPlanOf, planApprovalKey} from './ai-plan-approval.ts';
 import {createAIActionApprovalCard} from '../security/ai-action-approval-card.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {lastAssistantIndex} from '../panel/pure-metrics.ts';
 
 // 审批卡判定区的行描述（纯函数，ai-takeover.test.mjs 覆盖）：
 // info = {engine: '线性'|'语义'|插件短名, score, threshold, aiReason}。
@@ -133,7 +135,6 @@ export type AITakeoverDeps = {
     getDismissedPlanApproval: any;
     getOrchestrationApproval: any;
     getStickBottom: any;
-    lastAssistantIndex: any;
     openPlan: any;
     pendingApprovals: any;
     positionOverlays: any;
@@ -165,7 +166,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const currentSystemTakeoverEntry = ctx.currentSystemTakeoverEntry;
     const systemTakeoverHost = ctx.systemTakeoverHost;
     const projectRulesPath = ctx.projectRulesPath;
-    const lastAssistantIndex = ctx.lastAssistantIndex;
     const scrollToBottom = ctx.scrollToBottom;
     const setScope = ctx.setScope;
     const streamOf = ctx.streamOf;

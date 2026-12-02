@@ -7,6 +7,9 @@ import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.ts';
 import {createSessionBusyProbe, canStartTurn} from '../session/ai-session-scope.ts';
 import {AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-layout-motion.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {planApprovalKey} from './ai-plan-approval.ts';
+import {planAwaitingUserReply} from '../core/ai-plan-file.ts';
 
 // 队列条目 → startSessionTurn 的附件载荷：分组本体在 ai-quote.js 的 groupAttachmentsForTurn
 // （手动发送 / 排队冲刷 / 原地编辑三条路共用）。保留这个导出名给测试桩与旧调用方。
@@ -309,9 +312,7 @@ export type AIMessageQueueDeps = {
     inboxWaiters: any;
     notifyFailure: any;
     onQueueOverBudget: any;
-    planApprovalKey: any;
     planApprovalMessage: any;
-    planAwaitingUserReply: any;
     positionOverlays: any;
     sessionById: any;
     setDismissedPlanApproval: any;
@@ -357,9 +358,6 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     const syncStreamView = ctx.syncStreamView;
     const currentQueueItems = ctx.currentQueueItems;
     const planApprovalMessage = ctx.planApprovalMessage;
-    const planApprovalKey = ctx.planApprovalKey;
-    const planAwaitingUserReply = typeof ctx.planAwaitingUserReply === 'function'
-        ? ctx.planAwaitingUserReply : () => true;
     const updateComposerTakeover = ctx.updateComposerTakeover;
     const editQueuedMessage = ctx.editQueuedMessage;
     const captureComposerMessage = ctx.captureComposerMessage;

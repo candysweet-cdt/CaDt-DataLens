@@ -15,6 +15,9 @@ import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {computeLineDiff} from '../chat/ai-diff-view.ts';
+import {toolArgsSummary} from './ai-tool-card-text.ts';
 
 // ===== 工具状态与实时摘要 =====
 // 解码可能未闭合的 JSON 字符串字面量：截掉不完整转义、补收尾引号再 parse；
@@ -188,7 +191,6 @@ export type AIToolCardsDeps = {
     approvalTraceNote: any;
     assistantName: any;
     backend: any;
-    computeLineDiff: any;
     copyText: any;
     currentScopeOf: any;
     currentSession: any;
@@ -218,7 +220,6 @@ export type AIToolCardsDeps = {
     submitText: any;
     thinkFoldState: any;
     toggleThink: any;
-    toolArgsSummary: any;
     toolStateText: any;
     updateComposerTakeover: any;
     updateScopeUI: any;
@@ -282,7 +283,6 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     // 文件引用链接（ai-panel 的 enhanceAIFileRefs）：inline code 里的工作区文件路径 → 可点击链接
     const enhanceAIFileRefs = typeof ctx.enhanceAIFileRefs === 'function' ? ctx.enhanceAIFileRefs : null;
     const toggleThink = ctx.toggleThink;
-    const toolArgsSummary = ctx.toolArgsSummary;
     const toolStateText = ctx.toolStateText;
     const approvalTraceNote = ctx.approvalTraceNote;
     const renderMessageQueue = ctx.renderMessageQueue;
@@ -662,7 +662,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             try {
                 const input = parseJson(message.arguments, {});
                 if (typeof input.oldString === 'string' && typeof input.newString === 'string') {
-                    const ops = ctx.computeLineDiff(input.oldString, input.newString);
+                    const ops = computeLineDiff(input.oldString, input.newString);
                     let added = 0;
                     let removed = 0;
                     for (const op of ops) {
@@ -1104,7 +1104,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
         const cached = liveStatsCache.get(key);
         if (cached && cached.len <= progress && progress - cached.len < 256) return cached;
-        const ops = ctx.computeLineDiff(baseText, name === 'write_file' ? parts.content : parts.newString);
+        const ops = computeLineDiff(baseText, name === 'write_file' ? parts.content : parts.newString);
         let added = 0;
         let removed = 0;
         for (const op of ops) {

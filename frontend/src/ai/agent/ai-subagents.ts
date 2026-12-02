@@ -28,6 +28,8 @@ import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning} from './ai-agent-notices.ts';
 import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
 
 // parseTranscriptLines：磁盘转录（JSONL，一行一条 {role,name,text}）→ 转录条目数组。
 // 格式契约的另一半在 finalizeSubAgent 的落盘处；坏行跳过而不是整份丢弃——重启后
@@ -396,8 +398,6 @@ export type AISubagentsDeps = {
     enhanceAnswerBody: any;
     ensureSessionLoaded: any;
     entryOf: any;
-    estimateApiMessagesContext: any;
-    estimateApiMessagesTokens: any;
     executeTool: any;
     flash: any;
     flushToolImages: any;
@@ -515,9 +515,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const contextWindowOf = ctx.contextWindowOf;
     // 保留预算的输出预留（模型条目 outputWindow / 全局 maxTokens），与主会话同源
     const outputReserveOf = ctx.outputReserveOf || (() => 0);
-    const estimateApiMessagesTokens = ctx.estimateApiMessagesTokens;
     // 实测 usage 锚点：与主会话同一口径（锚点由面板的 buildApiMessages 侧信道提供）
-    const estimateApiMessagesContext = ctx.estimateApiMessagesContext;
     const getBuildAnchor = ctx.getBuildAnchor || (() => null);
     // 等待原语（ai-inbox-wait.js）：子代理收件箱入队即唤醒在该代理上 wait_agent 的调用方
     // （典型是父代理在等这个下级回报）。内容仍在轮边界由 consumeSubInbox 注入。

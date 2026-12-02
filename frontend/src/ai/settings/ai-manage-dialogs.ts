@@ -9,6 +9,8 @@ import {overlayStack} from '../../core/overlay-stack.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {archivedTotalOf} from '../panel/pure-metrics.ts';
 
 /**
  * createAIManageDialogs 的依赖。
@@ -20,7 +22,6 @@ import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 export type AIManageDialogsDeps = {
     MEMORY_NAME_RULE: any;
     aiNormalizePath: any;
-    archivedTotalOf: any;
     askConfirm: any;
     assembleSystemContext: any;
     backend: any;
@@ -239,8 +240,8 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         if (!session) return;
         // 归档 = 内存（vacuum 后新增的压缩）+ 侧车（vacuum 移入的历史，按页读回）。
         const archived = Array.isArray(session.archived) ? session.archived : [];
-        const sidecarTotal = typeof ctx.archivedTotalOf === 'function'
-            ? Math.max(0, Number(ctx.archivedTotalOf(session)) || 0) - archived.length
+        const sidecarTotal = typeof archivedTotalOf === 'function'
+            ? Math.max(0, Number(archivedTotalOf(session)) || 0) - archived.length
             : 0;
         const body = dialogNode('div', 'ai-mgr-list');
         if (session.summary && session.summary.text) {

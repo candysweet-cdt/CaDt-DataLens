@@ -18,6 +18,8 @@ import {dataUrlToFile} from '../../core/image-clipboard.ts';
 import {createShiftDoubleTap} from '../../core/shift-double-tap.ts';
 import {openEditMenu} from '../../core/edit-menu.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {sessionImageBytes} from '../panel/pure-metrics.ts';
 
 function attachmentChipPrefix(item: any) {
     if (item.kind === 'skill') return '技能 · ';
@@ -161,7 +163,6 @@ export type AIComposerDeps = {
     readVideoFile: any;
     renderMessageQueue: any;
     runSlashCommand: any;
-    sessionImageBytes: any;
     settings: any;
     showContextMenu: any;
     showImagePreview: any;
@@ -216,7 +217,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const preemptComposerMessage = ctx.preemptComposerMessage;
     const renderMessageQueue = ctx.renderMessageQueue;
     const entryOf = ctx.entryOf;
-    const sessionImageBytes = ctx.sessionImageBytes;
     const readVideoFile = ctx.readVideoFile;
     // 图片三层限制：经 ctx 取当前投影（未注入时回落内置快照，dev mock 也能跑）。
     const imageLimits = typeof ctx.imageLimits === 'function' ? ctx.imageLimits : () => DEFAULT_IMAGE_LIMITS;

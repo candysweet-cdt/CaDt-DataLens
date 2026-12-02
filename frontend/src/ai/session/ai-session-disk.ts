@@ -32,6 +32,8 @@ import {
 } from '../core/ai-constants.ts';
 import {isTransientSession} from './ai-session-scope.ts';
 import {newId} from '../../core/id.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {normalizeMessage} from '../chat/ai-message-normalize.ts';
 
 // ---------- 磁盘适配 ----------
 
@@ -63,7 +65,6 @@ function tidyError(message: string, flags: Partial<Omit<SessionTidyError, 'messa
 export type SessionDiskStoreDeps = {
     backend: any;
     genId: any;
-    normalizeMessage: any;
     onError: any;
     onTidy: any;
 };
@@ -1002,8 +1003,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
             session._liveDominant = !!(e && (e as SessionTidyError).liveDominant);
             return false;
         }
-        const normalize = typeof options.normalizeMessage === 'function' ? options.normalizeMessage : null;
-        const messages = normalize ? replay.messages.map(normalize).filter(Boolean) : replay.messages;
+        const messages = replay.messages.map(normalizeMessage).filter(Boolean);
         session.messages = messages;
         session.archived = replay.archived || [];
         if (!session.summary && replay.summary) session.summary = replay.summary;
@@ -1176,8 +1176,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
 
     // 重放结果装配（reloadSession / reloadSessionForce / hydrate 的公共尾部）。
     async function applySessionReplay(session: any, replay: any) {
-        const normalize = typeof options.normalizeMessage === 'function' ? options.normalizeMessage : null;
-        const messages = normalize ? replay.messages.map(normalize).filter(Boolean) : replay.messages;
+        const messages = replay.messages.map(normalizeMessage).filter(Boolean);
         session.messages = messages;
         session.archived = replay.archived || [];
         if (replay.summary) session.summary = replay.summary;
