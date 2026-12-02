@@ -9663,21 +9663,24 @@ async function requestApproval(session, toolMessage, info) {
     };
     const turnStartUi = {notify: (event) => turnStartUiDispatch[event.type] && turnStartUiDispatch[event.type](event)};
 
+    // 起轮模块的同域端口（R5-3）：只露模块实际调用的方法；一行一个端口，便于和契约类型对照。
+    const turnStartLease = {busy: (id, o) => isSessionBusy(id, o), ownerLabel: () => leaseOwnerLabel(), releaseNow: (id) => releaseLeaseNow(id), releaseTurn: (id) => releaseTurnLease(id)};
+    const turnStartStore = {ready: () => sessionUseDisk(), whenIdle: (id) => sessionStore.whenIdle(id), persist: (x) => sessionStore.persistSession(x), sameLogStat: (a, b) => sessionStore.sameLogStat(a, b), reload: (x) => sessionStore.reloadSession(x), reloading: (id) => sessionReloading.has(id), ensureLoaded: (x) => ensureSessionLoaded(x)};
+    const turnStartLifecycle = {aiStart: lifecycleAIStart, markStarted: (id) => markLifecycleStarted(id), run: (n, pl) => runLifecycle(n, pl)};
+    const turnStartTitle = {fromText: (x, t) => updateSessionTitleFromText(x, t), auto: (x) => maybeAutoTitle(x)};
+    const turnStartStreams = {get: (id) => streamOf(id), attach: (init) => attachStream(init)};
+
     const turnStart = createAITurnStart({
         getConfig: () => config,
         backend,
+        lease: turnStartLease,
+        store: turnStartStore,
+        lifecycle: turnStartLifecycle,
+        title: turnStartTitle,
+        streams: turnStartStreams,
         sessionById,
         sessionsPending,
-        ensureSessionLoaded,
-        sessionModelRef,
-        sessionUseDisk,
-        sessionStore,
-        isSessionReloading: (sessionId) => sessionReloading.has(sessionId),
         startingTurnTokenOf: (sessionId) => startingTurnTokens.get(sessionId),
-        isSessionBusy,
-        leaseOwnerLabel,
-        releaseLeaseNow: (...args) => releaseLeaseNow(...args),
-        releaseTurnLease,
         configForProfile,
         pinSessionModel,
         imageLimits,
@@ -9686,15 +9689,10 @@ async function requestApproval(session, toolMessage, info) {
         toolsForScope,
         toolsTokenEstimate,
         getBuildAnchor: () => lastBuildAnchor,
-        lifecycleAIStart,
-        markLifecycleStarted,
-        runLifecycle,
         newAssistantMessage,
         normalizeAppMessage,
         snapshotFromAttachments,
         foldNoticesBeforeTurn: (...args) => foldNoticesBeforeTurn(...args),
-        updateSessionTitleFromText,
-        maybeAutoTitle,
         clearSessionUnread,
         flushModelSwitchNote,
         changesSnapshot,
@@ -9706,8 +9704,6 @@ async function requestApproval(session, toolMessage, info) {
         isOpen,
         currentSession,
         windowWorkspacePath,
-        streamOf,
-        attachStream,
         startRound: (...args) => startRound(...args),
         promptSvc,
         cognitionMod,

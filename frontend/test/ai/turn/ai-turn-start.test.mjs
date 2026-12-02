@@ -28,20 +28,33 @@ function makeWorld(overrides = {}) {
         },
         sessionById: () => session,
         sessionsPending: () => false,
-        ensureSessionLoaded: async () => true,
-        sessionUseDisk: () => true,
-        sessionStore: {
-            whenIdle: async () => ({ok: true}),
-            persistSession: async () => {},
-            sameLogStat: () => true,
-            reloadSession: async () => true,
+        // R5-3：同域读口收成端口（租约 / 磁盘存取 / 生命周期 / 标题 / 流表）。
+        lease: {
+            busy: () => false,
+            ownerLabel: () => 'owner',
+            releaseNow: async (id) => { calls.released.push(id); },
+            releaseTurn: () => {},
         },
-        isSessionReloading: () => false,
+        store: {
+            ready: () => true,
+            whenIdle: async () => ({ok: true}),
+            persist: async () => {},
+            sameLogStat: () => true,
+            reload: async () => true,
+            reloading: () => false,
+            ensureLoaded: async () => true,
+        },
+        lifecycle: {aiStart: null, markStarted: () => true, run: async () => {}},
+        title: {fromText: () => {}, auto: () => {}},
+        streams: {
+            get: () => null,
+            attach: (next) => {
+                Object.assign(stream, next);
+                calls.attached.push(stream);
+                return stream;
+            },
+        },
         startingTurnTokenOf: () => 'tok-1',
-        isSessionBusy: () => false,
-        leaseOwnerLabel: () => 'owner',
-        releaseLeaseNow: async (id) => { calls.released.push(id); },
-        releaseTurnLease: () => {},
         configForProfile: () => ({}),
         pinSessionModel: () => { calls.pinned = true; },
         imageLimits: () => ({maxImagesPerMessage: 5, maxImageBase64: 1e9, maxTotalBase64: 1e9}),
@@ -50,15 +63,10 @@ function makeWorld(overrides = {}) {
         toolsForScope: () => [],
         toolsTokenEstimate: () => 0,
         getBuildAnchor: () => null,
-        lifecycleAIStart: null,
-        markLifecycleStarted: () => true,
-        runLifecycle: async () => {},
         newAssistantMessage: () => ({role: 'assistant', content: '', status: 'streaming'}),
         normalizeAppMessage: (x) => x,
         snapshotFromAttachments: () => [],
         foldNoticesBeforeTurn: () => {},
-        updateSessionTitleFromText: () => {},
-        maybeAutoTitle: () => {},
         clearSessionUnread: () => {},
         flushModelSwitchNote: () => {},
         changesSnapshot: () => null,
@@ -71,12 +79,6 @@ function makeWorld(overrides = {}) {
         isOpen: () => true,
         currentSession: () => session,
         windowWorkspacePath: () => 'D:/w',
-        streamOf: () => null,
-        attachStream: (next) => {
-            Object.assign(stream, next);
-            calls.attached.push(stream);
-            return stream;
-        },
         startRound: (s) => calls.rounds.push(s),
         promptSvc: {remember: () => {}},
         cognitionMod: {prefetchTurnCache: async () => {}},
@@ -158,14 +160,14 @@ test('成功路径：先落用户消息 + 占位，再注册流，最后发首�
     const order = [];
     const w = makeWorld();
     w.deps.persistSessions = () => { order.push('persist'); w.calls.persisted += 1; };
-    w.deps.attachStream = (next) => {
+    w.deps.streams.attach = (next) => {
         order.push('attach');
         Object.assign(w.stream, next);
         w.calls.attached.push(w.stream);
         return w.stream;
     };
     w.deps.startRound = (s) => order.push('startRound');
-    w.deps.streamOf = () => w.stream;
+    w.deps.streams.get = () => w.stream;
 
     const r = await w.turnStart.startSessionTurnInner(w.session, '你好', {}, 'tok-1');
     assert.equal(r.ok, true);
@@ -183,7 +185,7 @@ test('onStarted 在发请求之前回调（清输入框早于「已发出」）'
     const w = makeWorld();
     w.deps.startRound = () => order.push('startRound');
     // 流已注册（否则会走「被顶替」早退，不发首轮）
-    w.deps.streamOf = () => w.stream;
+    w.deps.streams.get = () => w.stream;
     const r = await w.turnStart.startSessionTurnInner(w.session, '你好', {onStarted: () => order.push('onStarted')}, 'tok-1');
     assert.equal(r.ok, true);
     assert.deepEqual(order, ['onStarted', 'startRound']);
@@ -226,7 +228,7 @@ test('R5：非 openai 账号即使条目允许也不发视频（传输层会拒�
 // 后台唤醒不抢滚动位置（keepScroll=true），用户自己发消息则先贴底再重建。
 test('R5-2：preserveScroll 走 keepScroll 渲染；默认路径先贴底再重建', async () => {
     const w = makeWorld();
-    w.deps.streamOf = () => w.stream;
+    w.deps.streams.get = () => w.stream;
     w.deps.startRound = () => {};
     await w.turnStart.startSessionTurnInner(w.session, '后台唤醒', {preserveScroll: true}, 'tok-1');
     const keep = w.calls.ui.filter((e) => e.type === 'messages-dirty');
@@ -234,10 +236,20 @@ test('R5-2：preserveScroll 走 keepScroll 渲染；默认路径先贴底再重�
     assert.equal(w.calls.ui.some((e) => e.type === 'stick-bottom'), false, '后台唤醒不贴底');
 
     const w2 = makeWorld();
-    w2.deps.streamOf = () => w2.stream;
+    w2.deps.streams.get = () => w2.stream;
     w2.deps.startRound = () => {};
     await w2.turnStart.startSessionTurnInner(w2.session, '手动发送', {}, 'tok-1');
     assert.ok(w2.calls.ui.some((e) => e.type === 'stick-bottom'), '手动发送要先贴底');
     assert.ok(w2.calls.ui.some((e) => e.type === 'messages-dirty' && !e.keepScroll), '随后重建消息区');
     assert.ok(w2.calls.ui.some((e) => e.type === 'session-list-dirty'), '会话列表立刻出现生成中标记');
+});
+
+// R5-3：租约忙判定必须真的拦住（含「压缩准备中」这种伪忙），且不写任何消息。
+test('R5-3：会话忙 → busy，且不写消息', async () => {
+    const w = makeWorld();
+    w.deps.lease.busy = () => true;
+    const r = await w.turnStart.startSessionTurnInner(w.session, '你好', {}, 'tok-1');
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'busy');
+    assert.equal(w.session.messages.length, 0, '被门禁拦下时不能落消息');
 });

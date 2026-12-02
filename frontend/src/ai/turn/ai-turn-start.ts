@@ -34,22 +34,60 @@ export type TurnStartUiEvent =
     | {type: 'context-count-dirty'}
     | {type: 'context-banner-dirty'};
 
+// —— 同域读口合成端口（R5-3）——
+// 判断标准与 R4b 相同：它们回答同一个问题，平铺成多个键不增加信息量。
+
+// 租约：能不能起、谁占着、怎么放。四条状态读写都属「回合互斥」这一件事。
+export type TurnStartLeasePort = {
+    busy: (sessionId: any, opts?: any) => boolean;
+    ownerLabel: () => string;
+    releaseNow: (sessionId: any) => Promise<any>;
+    releaseTurn: (sessionId: any) => any;
+};
+
+// 磁盘会话存取：可用性、等空闲、读写、日志戳比对、懒加载。宿主的 sessionStore 对象 + 三个判定口。
+export type TurnStartStorePort = {
+    ready: () => boolean;
+    whenIdle: (sessionId: any) => Promise<any>;
+    persist: (session: any) => Promise<any>;
+    sameLogStat: (known: any, next: any) => boolean;
+    reload: (session: any) => Promise<any>;
+    reloading: (sessionId: any) => boolean;
+    ensureLoaded: (session: any) => Promise<any>;
+};
+
+// 应用生命周期：能否冷启动 AI、标记已启动、派发生命周期事件。
+export type TurnStartLifecyclePort = {
+    aiStart: any;
+    markStarted: (sessionId: any) => any;
+    run: (name: string, payload: any) => any;
+};
+
+// 会话标题：从首条消息推断、按阈值自动起名。
+export type TurnStartTitlePort = {
+    fromText: (session: any, text: string) => void;
+    auto: (session: any) => void;
+};
+
+// 流表：注册这一轮的流 + 读某会话的流（Map 本体留宿主）。
+export type TurnStartStreamsPort = {
+    get: (sessionId: any) => any;
+    attach: (init: any) => any;
+};
+
 export type AITurnStartDeps = {
     getConfig: () => any;
     backend: any;
+    lease: TurnStartLeasePort;
+    store: TurnStartStorePort;
+    lifecycle: TurnStartLifecyclePort;
+    title: TurnStartTitlePort;
+    streams: TurnStartStreamsPort;
     // —— 会话解析与懒加载 ——
     sessionById: (id: any) => any;
     sessionsPending: () => boolean;
-    ensureSessionLoaded: (session: any) => Promise<any>;
-    sessionUseDisk: () => any;
-    sessionStore: any;
-    isSessionReloading: (sessionId: any) => boolean;
     startingTurnTokenOf: (sessionId: any) => any;
     // —— 门禁 / 租约 ——
-    isSessionBusy: (...args: any[]) => any;
-    leaseOwnerLabel: () => string;
-    releaseLeaseNow: (sessionId: any) => Promise<any>;
-    releaseTurnLease: (...args: any[]) => any;
     // —— 作用域 / 模型 ——
     configForProfile: (...args: any[]) => any;
     pinSessionModel: (...args: any[]) => any;
@@ -61,16 +99,11 @@ export type AITurnStartDeps = {
     toolsTokenEstimate: (...args: any[]) => any;
     getBuildAnchor: () => any;
     // —— 生命周期钩子 ——
-    lifecycleAIStart: any;
-    markLifecycleStarted: (...args: any[]) => any;
-    runLifecycle: (...args: any[]) => any;
     // —— 落消息 / 渲染 ——
     newAssistantMessage: (...args: any[]) => any;
     normalizeAppMessage: (...args: any[]) => any;
     snapshotFromAttachments: (...args: any[]) => any;
     foldNoticesBeforeTurn: (...args: any[]) => any;
-    updateSessionTitleFromText: (...args: any[]) => any;
-    maybeAutoTitle: (...args: any[]) => any;
     clearSessionUnread: (...args: any[]) => any;
     flushModelSwitchNote: (...args: any[]) => any;
     changesSnapshot: (...args: any[]) => any;
@@ -85,8 +118,6 @@ export type AITurnStartDeps = {
     currentSession: () => any;
     windowWorkspacePath: () => string;
     // —— 流与模块句柄 ——
-    streamOf: (sessionId: any) => any;
-    attachStream: (...args: any[]) => any;
     startRound: (...args: any[]) => any;
     promptSvc: any;
     cognitionMod: any;
@@ -142,7 +173,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 懒加载会话：正文还没读上来（后台唤醒 / 投递到没点开过的会话会走到这里）。
         // 必须在任何 messages 写入之前补完，否则这一轮会落到空数组上、写盘又只写 meta，等于丢消息。
         if (session._stub) {
-            const ok = await deps.ensureSessionLoaded(session);
+            const ok = await deps.store.ensureLoaded(session);
             if (!ok || session._stub) return {ok: false, reason: 'load_failed'};
         }
         if (isCancelled()) return cancelledResult();
@@ -150,7 +181,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 判定（ai-session-scope.js 的 canStartTurn）。改造前四处各缺一截——原地编辑保存漏
         // _loadError，用户会先被问「将丢弃之后的 N 条对话」，点确定后才被告知发不出去。
         {
-            const gate = canStartTurn(session, {busy: deps.isSessionBusy(session.id, {includeCompactStarting: true})});
+            const gate = canStartTurn(session, {busy: deps.lease.busy(session.id, {includeCompactStarting: true})});
             if (!gate.ok) return gate;
         }
         // 临时 / 无工作区会话不绑工作区：这里曾把空 workspace 的会话回填成当前工作区——发第一条
@@ -217,7 +248,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 双方都还没注册流），各自起轮后后者顶掉前者的流注册，落败方在下方守卫处退出——
         // 它的 assistant 占位没人收尾，永远停在流式「…」。真正落消息前再查一次忙，
         // 把这个窗口关死；队列冲刷对 busy 会自动重新入队，不会丢消息。
-        if (deps.isSessionBusy(session.id, {includeCompactStarting: true})) return {ok: false, reason: 'busy'};
+        if (deps.lease.busy(session.id, {includeCompactStarting: true})) return {ok: false, reason: 'busy'};
 
         // 下面每个 await（whenIdle / 回合租约 / 交接重读 / 生命周期钩子）都是「sessions 被
         // 整体替换」的窗口。第一道防线是 startingTurns：applyLoadedSessions 见到起轮中的
@@ -231,13 +262,13 @@ export function createAITurnStart(deps: AITurnStartDeps) {
 
         // 同进程上一轮的终态写盘可能还在队列里：先等它排空再拿 stat/重读。
         // 否则会把上一轮尚未落盘的消息从内存里重读掉，随后队列按新内存写盘。
-        if (deps.sessionUseDisk() && deps.sessionStore && typeof deps.sessionStore.whenIdle === 'function') {
-            let idle = await deps.sessionStore.whenIdle(session.id);
+        if (deps.store.ready()) {
+            let idle = await deps.store.whenIdle(session.id);
             if (isCancelled()) return cancelledResult();
             if (idle && idle.ok === false) {
                 // 上一次写盘失败：给一次重试机会（磁盘瞬时错误/占用），仍失败才拒绝起轮。
-                try { await deps.sessionStore.persistSession(session); } catch (e) {}
-                idle = await deps.sessionStore.whenIdle(session.id);
+                try { await deps.store.persist(session); } catch (e) {}
+                idle = await deps.store.whenIdle(session.id);
                 if (isCancelled()) return cancelledResult();
                 if (idle && idle.ok === false) {
                     return {ok: false, reason: 'save_failed', error: idle.error};
@@ -252,14 +283,14 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             if (!isCancelled()) return null;
             if (leaseHeld) {
                 leaseHeld = false;
-                await deps.releaseLeaseNow(session.id);
+                await deps.lease.releaseNow(session.id);
             }
             return cancelledResult();
         };
-        if (deps.backend.AISessionLeaseAcquire && deps.sessionUseDisk()) {
+        if (deps.backend.AISessionLeaseAcquire && deps.store.ready()) {
             let lease = null;
             try {
-                lease = await deps.backend.AISessionLeaseAcquire(session.id, 'turn', deps.leaseOwnerLabel(), 0);
+                lease = await deps.backend.AISessionLeaseAcquire(session.id, 'turn', deps.lease.ownerLabel(), 0);
             } catch (e) {
                 return {ok: false, reason: 'lease_failed', error: ((e as any) && (e as any).message) || String(e)};
             }
@@ -276,16 +307,16 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             const leaseStat = lease.stat || null;
             const known = session._logStat || null;
             if (leaseStat && !leaseStat.exists && session._logCreated) {
-                await deps.releaseLeaseNow(session.id);
+                await deps.lease.releaseNow(session.id);
                 return {ok: false, reason: 'session_deleted'};
             }
             const isNew = !session._logCreated && (!leaseStat || !leaseStat.exists);
-            if (!isNew && (!known || !deps.sessionStore.sameLogStat(known, leaseStat))) {
+            if (!isNew && (!known || !deps.store.sameLogStat(known, leaseStat))) {
                 try {
-                    const ok = await deps.sessionStore.reloadSession(session);
+                    const ok = await deps.store.reload(session);
                     if (!ok) throw new Error('会话重读失败');
                 } catch (e) {
-                    await deps.releaseLeaseNow(session.id);
+                    await deps.lease.releaseNow(session.id);
                     return {ok: false, reason: 'stale_reload', error: ((e as any) && (e as any).message) || String(e)};
                 }
                 const cancelledAfterReload = await abortIfCancelled();
@@ -299,7 +330,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                             String(message.content || '') === cutAnchor.content;
                     });
                     if (anchorIndex < 0) {
-                        await deps.releaseLeaseNow(session.id);
+                        await deps.lease.releaseNow(session.id);
                         leaseHeld = false;
                         return {ok: false, reason: 'stale_anchor'};
                     }
@@ -314,10 +345,10 @@ export function createAITurnStart(deps: AITurnStartDeps) {
 
         // whenIdle / 租约获取两个 await 把“最终忙检查”到落用户消息之间拉开了窗口：
         // 双发或压缩准备期撞车时，释放刚拿到的租约并返回 busy（队列会重新入队）。
-        if (deps.isSessionBusy(session.id, {includeCompactStarting: true}) || deps.isSessionReloading(session.id)) {
+        if (deps.lease.busy(session.id, {includeCompactStarting: true}) || deps.store.reloading(session.id)) {
             if (leaseHeld) {
                 leaseHeld = false;
-                await deps.releaseLeaseNow(session.id);
+                await deps.lease.releaseNow(session.id);
             }
             return {ok: false, reason: 'busy'};
         }
@@ -327,12 +358,12 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 命令完成（每条自带超时上限，默认 30s 上限 600s）；失败不阻塞起轮，结果进消息中心。
         // 窗口生命周期内每会话只触发一次；恢复的历史会话（messages 非空）不触发；
         // 子代理回合不走 startSessionTurn，不受影响。
-        if (deps.lifecycleAIStart && session.messages.length === 0 && deps.markLifecycleStarted(session.id)) {
+        if (deps.lifecycle.aiStart && session.messages.length === 0 && deps.lifecycle.markStarted(session.id)) {
             try {
                 // 阻塞期状态栏反馈：控制器只在确有启用的 session-start 条目要跑时才回调——
                 // 默认 30s / 多条叠加时用户极易以为卡住而重复发送（审查 P2-2）；
                 // 没有钩子时闪这句纯属假反馈，一律不提示
-                await deps.lifecycleAIStart(session.workspace, () => {
+                await deps.lifecycle.aiStart(session.workspace, () => {
                     deps.flash('正在执行该会话的生命周期钩子，完成后再发送…');
                 });
             } catch (e) {} // 尽力而为路径：钩子失败不阻塞起轮（控制器内部已兜错，这里双保险）
@@ -341,7 +372,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         if (cancelledAfterSessionHook) return cancelledAfterSessionHook;
         // UserPromptSubmit：每一轮起轮前阻塞执行（与 session-start 的区别是每轮都触发，
         // 不只空会话第一轮）；订阅通知唤醒的空会话也走这里，与「提交用户输入」语义一致。
-        await deps.runLifecycle('user-prompt-submit', {session, blocking: true});
+        await deps.lifecycle.run('user-prompt-submit', {session, blocking: true});
         const cancelledBeforeWrite = await abortIfCancelled();
         if (cancelledBeforeWrite) return cancelledBeforeWrite;
 
@@ -393,10 +424,10 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 消费点 3（§4.14.4）：起轮前把信箱里的待投通知一并带上——覆盖「通知刚挂上、用户同时
         // 手动发了一条」的滞留竞态。顺序固定为「用户消息 → notices → 系统提醒」。
         deps.foldNoticesBeforeTurn(session);
-        deps.updateSessionTitleFromText(session, value || '图片对话');
+        deps.title.fromText(session, value || '图片对话');
         // 标题生成与主对话流并行（别家四家一致）：用户消息一落盘就发起，不等第一轮回复完成
         //（标题只用首条用户消息，提前触发不损失信息）。
-        deps.maybeAutoTitle(session);
+        deps.title.auto(session);
         // 用户在这个会话里说话了：之前后台结束留下的未读标记立刻作废。
         deps.clearSessionUnread(session);
         deps.ui.notify({type: 'session-list-dirty'});
@@ -415,7 +446,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         session.round = (Number(session.round) || 0) + 1;
         const baseRound = session.round;
 
-        run = deps.attachStream({
+        run = deps.streams.attach({
             sessionId: session.id,
             baseRound,
             roundNo: 0,
@@ -447,7 +478,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             if (run && run.leaseHeld) run.leaseHeld = false;
             if (leaseHeld) {
                 leaseHeld = false;
-                await deps.releaseLeaseNow(session.id);
+                await deps.lease.releaseNow(session.id);
             }
             throw e;
         }
@@ -490,7 +521,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         }
         deps.promptSvc.remember(session.id, bundle);
         if (viewed) deps.ui.notify({type: 'context-count-dirty'});
-        if (deps.streamOf(session.id) !== run || run.stopped) {
+        if (deps.streams.get(session.id) !== run || run.stopped) {
             // 兜底不变量：被顶替 / 已停止的轮，占位 assistant 不能留在 'streaming'——
             // 否则消息区的「…」永远转下去（忙复查在位时这条只是保险）。
             if (run.assistant.status === 'streaming') {
@@ -500,7 +531,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             }
             if (run.leaseHeld) {
                 run.leaseHeld = false;
-                deps.releaseTurnLease(session.id);
+                deps.lease.releaseTurn(session.id);
             }
             return {ok: true, run, ended: true};
         }
