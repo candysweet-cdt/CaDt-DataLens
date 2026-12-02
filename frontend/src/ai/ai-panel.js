@@ -1,9 +1,9 @@
 // ai-panel.js：右侧 AI 助手面板（批次 2–6：会话 / 流式聊天 / 思考链 / 三形态 / 工具桥 / 记忆 / 技能 / 写审批 / Todolist / 变更记录 / 提示词 / 压缩 / 设置）
 // 设计文档见 docs/finished-plans/ai-panel.md。
-// 文件地图：本文件约 2 万行，按 `// ---------- xxx ----------` 分节。
-//   精确行号刻意不写在这里——会随改动漂移。查 ai-panel.map.md
-//   （scripts/gen-file-maps.mjs 生成的分节 + 函数 + 工具 case 索引，--check 可验是否需刷新）。
-//   定位顺序：先读地图找目标行段 → read_file 精准读；executeToolInner 的工具分支 case 名即工具名。
+// 文件地图：本文件约 1.8 万行，按 `// ---------- xxx ----------` 分节。
+//   定位顺序：`grep -n "// ---------- "` 找大区 → 按符号名 grep → read_file 精准读；
+//   executeToolInner 的工具分支 case 名即工具名。
+//   ai-panel.map.md 是脚本时代留下的冻结快照，行号早已漂移（生成器 2026-12 已删），别照抄行号。
 //   域逻辑（会话/工具/安全/群聊等）优先在 ai/<域>/ 找对应模块，本文件主要是 createAIPanel 闭包内的编排。
 // 模块级生命周期钩子回填点：所有审批最终汇入 registerPendingApproval（在 createAIPanel 闭包内），
 // 面板创建时把 runLifecycle 装进它，PermissionRequest 事件在审批卡出现前阻塞执行。

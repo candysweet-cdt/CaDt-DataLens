@@ -1,6 +1,6 @@
 // code-outline.js：跨语言源码大纲解析器（读）+ 分节注释编辑计划（写前纯计算）。
 // 按扩展名选语言规则表，逐行正则提取分节/函数/类；JS/TS 委托 file-outline.js 的 parseOutline
-// 作为单一解析真源（依赖单向、避免循环），保证 gen-file-maps.mjs 与 .map.md 行号口径不变。
+// 作为单一解析真源（依赖单向、避免循环），保证 AI 工具 code_outline 与 .map.md 快照同一套行号口径。
 // 无 DOM、无 backend、无副作用：输入字符串，输出结构化数据。
 
 import {parseOutline} from './file-outline.ts';
