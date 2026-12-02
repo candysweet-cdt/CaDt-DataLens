@@ -37,12 +37,12 @@ type Dict = Record<string, any>;
 export type AIGenSettingsDeps = {
     askConfirm: (...args: any[]) => any;
     backend: any;
-    closeAIDialog: any;
+    closeAIDialog: (...args: any[]) => any;
     dialogButton: any;
     enhanceSelect: any;
     getConfig: (...args: any[]) => any;
-    openAIDialog: any;
-    readTextFile: any;
+    openAIDialog: (...args: any[]) => any;
+    readTextFile: (...args: any[]) => any;
     saveAIConfig: (...args: any[]) => any;
 };
 

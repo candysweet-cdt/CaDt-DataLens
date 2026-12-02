@@ -135,7 +135,7 @@ export function snapshotTimersForTree(timers?: any, sessionIdOf?: any, sessionId
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AITimerDeps = {
-    closeDialog: any;
+    closeDialog: (...args: any[]) => any;
     dialogButton: any;
     dialogNode: any;
     enhanceSelect: (...args: any[]) => any;
@@ -145,7 +145,7 @@ export type AITimerDeps = {
     getSessionId: (...args: any[]) => any;
     onFire: (...args: any[]) => any;
     onTimersChanged: (...args: any[]) => any;
-    openDialog: any;
+    openDialog: (...args: any[]) => any;
     session: any;
     togglePop: (...args: any[]) => any;
 };

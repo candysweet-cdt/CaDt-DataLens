@@ -42,7 +42,7 @@ export type AIManageDialogsDeps = {
     injectionStatusText: (...args: any[]) => any;
     invalidateSkillsCache: (...args: any[]) => any;
     listSkillsRaw: (...args: any[]) => any;
-    loadArchivedSidecarPage: any;
+    loadArchivedSidecarPage: (...args: any[]) => any;
     openPath: (...args: any[]) => any;
     openSettings: (...args: any[]) => any;
     persistSessions: (...args: any[]) => any;

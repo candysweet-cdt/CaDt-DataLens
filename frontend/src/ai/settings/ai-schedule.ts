@@ -36,27 +36,27 @@ export type AIScheduleDeps = {
     enhanceSelect: (...args: any[]) => any;
     flash: (...args: any[]) => any;
     getConfig: (...args: any[]) => any;
-    getSessionId: any;
+    getSessionId: (...args: any[]) => any;
     getSessions: (...args: any[]) => any;
     hideChipsPop: any;
-    isSessionLocal: any;
+    isSessionLocal: (...args: any[]) => any;
     modelChoices: (...args: any[]) => any;
     newSession: (...args: any[]) => any;
     notifyFailure: (...args: any[]) => any;
-    onSchedulesChanged: any;
+    onSchedulesChanged: (...args: any[]) => any;
     open: (...args: any[]) => any;
     openAIDialog: (...args: any[]) => any;
     openSchedulesPage: (...args: any[]) => any;
-    openSettings: any;
+    openSettings: (...args: any[]) => any;
     opt: any;
     persistSessions: (...args: any[]) => any;
     pinSessionModel: (...args: any[]) => any;
-    sendAppMessage: any;
+    sendAppMessage: (...args: any[]) => any;
     sessionActivity: (...args: any[]) => any;
     sessionTitleById: (...args: any[]) => any;
     streamOf: any;
     switchSession: any;
-    togglePop: any;
+    togglePop: (...args: any[]) => any;
 };
 
 export function createAISchedule(ctx: AIScheduleDeps) {

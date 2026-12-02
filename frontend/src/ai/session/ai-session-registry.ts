@@ -36,7 +36,7 @@ function currentList(deps: any): any[] {
  */
 export type SessionRegistryDeps = {
     get: any;
-    onChanged: any;
+    onChanged: (...args: any[]) => any;
     set: any;
 };
 

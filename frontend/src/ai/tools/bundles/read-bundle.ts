@@ -39,20 +39,20 @@ import { renderDirTreeText } from '../ai-file-tools.ts';
 
 type ReadBundleDeps = {
     aiRelPath: any;
-    applyWorkspaceWrite: any;
+    applyWorkspaceWrite: (...args: any[]) => any;
     assertNotCognitionPath: any;
     backend: any;
     currentScopeOf: any;
     entryOf: any;
-    formatOutlineText: any;
+    formatOutlineText: (...args: any[]) => any;
     gateWebTarget: any;
     imageLimits: any;
     queueSessionImage: any;
-    readTextFile: any;
+    readTextFile: (...args: any[]) => any;
     redactToolText: any;
-    resolveReadPathWithApproval: any;
-    resolveScanRoot: any;
-    resolveWritePath: any;
+    resolveReadPathWithApproval: (...args: any[]) => any;
+    resolveScanRoot: (...args: any[]) => any;
+    resolveWritePath: (...args: any[]) => any;
     sessionScopeRoot: any;
     videoCapableOf: any;
     wipeguardRef: any;

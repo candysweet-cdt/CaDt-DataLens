@@ -47,7 +47,7 @@ export type AIPermissionSettingsDeps = {
     getPermissionAudit: (...args: any[]) => any;
     getPluginCommandClassifiers: (...args: any[]) => any;
     getPluginLoadErrors: (...args: any[]) => any;
-    getScopeRoot: any;
+    getScopeRoot: (...args: any[]) => any;
     getSessions: (...args: any[]) => any;
     localClassifier: (...args: any[]) => any;
     openSettings: (...args: any[]) => any;

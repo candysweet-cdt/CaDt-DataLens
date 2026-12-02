@@ -22,8 +22,8 @@ const DRIFT_KINDS = [
 export type AICognitionPageDeps = {
     backend: any;
     flash: any;
-    getWorkspace: any;
-    openCognitionSettings: any;
+    getWorkspace: (...args: any[]) => any;
+    openCognitionSettings: (...args: any[]) => any;
     settings: any;
 };
 

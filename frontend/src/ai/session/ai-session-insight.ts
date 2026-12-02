@@ -108,13 +108,13 @@ const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai �
 export type AISessionInsightDeps = {
     contextWindowOf: any;
     currentScopeOf: any;
-    ensureSessionLoaded: any;
+    ensureSessionLoaded: (...args: any[]) => any;
     entryOf: any;
-    estimateCurrentTokens: any;
+    estimateCurrentTokens: (...args: any[]) => any;
     flash: any;
     getConfig: any;
-    getUsageSnapshot: any;
-    isSessionIdle: any;
+    getUsageSnapshot: (...args: any[]) => any;
+    isSessionIdle: (...args: any[]) => any;
     logActivity: (...args: any[]) => any;
     persistSessions: any;
     profileOf: any;

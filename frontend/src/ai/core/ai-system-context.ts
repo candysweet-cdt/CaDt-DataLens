@@ -71,15 +71,15 @@ export type AISystemContextDeps = {
     currentScopeOf: any;
     effectiveSystemPrompt: any;
     getScopeRoot: (...args: any[]) => any;
-    getWorkspaceContext: any;
+    getWorkspaceContext: (...args: any[]) => any;
     listEnvVarsForAI: any;
     listSkills: any;
     logFrontend: any;
     mcpServerNotes: any;
     planApprovalCardVisible: any;
     pluginContextText: any;
-    readTextFile: any;
-    resolveMemoryDir: any;
+    readTextFile: (...args: any[]) => any;
+    resolveMemoryDir: (...args: any[]) => any;
     scopeRootOf: any;
     sessionById: any;
     settings: any;

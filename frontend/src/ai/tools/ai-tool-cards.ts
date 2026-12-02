@@ -201,12 +201,12 @@ export type AIToolCardsDeps = {
     flash: (...args: any[]) => any;
     genStopJob: any;
     getScopeRoot: (...args: any[]) => any;
-    openExternal: any;
+    openExternal: (...args: any[]) => any;
     openPlan: (...args: any[]) => any;
     openTargets: (...args: any[]) => any;
-    openWidgetFullscreen: any;
+    openWidgetFullscreen: (...args: any[]) => any;
     persistSessions: any;
-    readOptionalText: any;
+    readOptionalText: (...args: any[]) => any;
     resolveAIImages: (...args: any[]) => any;
     scopeRootOf: any;
     setDismissedPlanApproval: any;
