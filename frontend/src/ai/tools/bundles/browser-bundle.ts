@@ -17,6 +17,8 @@
 // 与 browserActGate 的顺序、参数都未改动；改这里必须同步 docs/finished-plans 里的审批口径。
 
 import {aiTextOf, aiNormalizeImage} from '../../core/ai-constants.ts';
+// C 类纯函数：原本经 deps 从 browserHost 工厂实例传入，现直接 import（依赖倒置 R1）。
+import {browserEvalObject, browserSnapshotText} from '../ai-browser-host.ts';
 import {
     buildHoverScript,
     buildPressKeyScript,
@@ -41,37 +43,38 @@ import {buildActionApprovalSpec} from '../../../core/action-approval-spec.ts';
 export type BrowserBundleDeps = {
     /** 后端绑定（导航 / 前进后退 / 求值 / 状态 / 截图）。 */
     backend: any;
-    /** 取（或惰性创建）本会话的浏览器标签页。 */
-    ensureBrowserTab: (session: any) => Promise<{id: string}>;
-    /** 页面动作闸：站点授权 + 接管态判定，返回拒绝文案或空。 */
-    browserActGate: (ctx: any, toolName: string, input: any, tab: any) => Promise<string | null | undefined>;
-    /** 宿主浏览器视图（调整视口用；可能为 null）。 */
-    browserHost: any;
+    /** 标签页生命周期。 */
+    tabs: {
+        /** 取（或惰性创建）本会话的浏览器标签页。 */
+        ensure: (session: any) => Promise<{id: string}>;
+        /** 宿主浏览器视图（调整视口用；可能为 null）。 */
+        host: any;
+    };
+    /** 页面动作闸：站点授权 + 接管态 + 当前权限档。 */
+    gate: {
+        /** 站点授权 + 接管态判定，返回拒绝文案或空。 */
+        act: (ctx: any, toolName: string, input: any, tab: any) => Promise<string | null | undefined>;
+        /** 当前会话权限档（browser_evaluate 的审批路由用）。 */
+        scopeOf: (session: any) => any;
+    };
+    /** 审批链。 */
+    approval: {
+        /** 动作审批卡（browser_evaluate 展示脚本全文与指纹）。 */
+        request: (session: any, toolMessage: any, spec: any) => Promise<any>;
+        /** 工作区外读取授权链（file:// 导航走与 read_file 同口径）。 */
+        readPath: (ctx: any, toolName: string, path: string, opts?: any) => Promise<{ok: boolean; path?: string; message?: string}>;
+    };
     /** 会话落盘（截图追加、标签页身份变更）。 */
     persistSessions: () => void;
-    /** 工作区外读取授权链（file:// 导航走与 read_file 同口径）。 */
-    resolveReadPathWithApproval: (ctx: any, toolName: string, path: string, opts?: any) => Promise<{ok: boolean; path?: string; message?: string}>;
-    /** 当前会话权限档（browser_evaluate 的审批路由用）。 */
-    currentScopeOf: (session: any) => any;
-    /** 动作审批卡（browser_evaluate 展示脚本全文与指纹）。 */
-    requestActionApproval: (session: any, toolMessage: any, spec: any) => Promise<any>;
     /** 宿主 app_control 动作（close 走 close_browser_tab，带宿主侧 protectedId 守卫）。 */
     runHostAppAction: ((action: string, params: any) => Promise<any>) | null;
-    /** 把 BrowserEval 的原始返回解析成对象（宿主闭包里的纯工具）。 */
-    browserEvalObject: (raw: any) => any;
-    /** 把快照脚本的返回渲染成给模型看的文本。 */
-    browserSnapshotText: (page: any) => string;
 };
 
 /**
  * deps：标签页生命周期、页面动作闸与审批链。模块内零写宿主闭包状态。
  */
 export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
-    const {
-        backend, ensureBrowserTab, browserActGate, browserHost, persistSessions,
-        resolveReadPathWithApproval, currentScopeOf, requestActionApproval, runHostAppAction,
-        browserEvalObject, browserSnapshotText,
-    } = deps;
+    const {backend, tabs, gate, approval, persistSessions, runHostAppAction} = deps;
 
     return {
         browser_navigate: async (input: any, ctx: any) => {
@@ -85,13 +88,13 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
                 const local = normalizeFileUrlTarget(url) as
                     {ok: true; path: string; url: string} | {ok: false; reason: string};
                 if (!local.ok) throw new Error(local.reason);
-                const resolved = await resolveReadPathWithApproval(ctx, 'browser_navigate', local.path);
+                const resolved = await approval.readPath(ctx, 'browser_navigate', local.path);
                 if (!resolved.ok) throw new Error(resolved.message);
                 url = local.url;
             } else if (!/^(https?|about|data):/i.test(url)) {
                 throw new Error('URL 无效（需以 http/https/about/data 开头；本地文件用 file://）');
             }
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             await backend.BrowserNavigate(tab.id, url);
             await new Promise((resolve) => setTimeout(resolve, 400));
             let st = null;
@@ -100,25 +103,25 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
         },
 
         browser_back: async (input: any, ctx: any) => {
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             await backend.BrowserGoBack(tab.id);
             return '已后退一页。';
         },
 
         browser_forward: async (input: any, ctx: any) => {
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             await backend.BrowserGoForward(tab.id);
             return '已前进一页。';
         },
 
         browser_reload: async (input: any, ctx: any) => {
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             await backend.BrowserReload(tab.id);
             return '已重新加载页面。';
         },
 
         browser_snapshot: async (input: any, ctx: any) => {
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             const script = [
                 'JSON.stringify({',
                 'title: document.title,',
@@ -140,7 +143,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
         },
 
         browser_screenshot: async (input: any, ctx: any) => {
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             if (!backend.BrowserCaptureScreenshot) throw new Error('截图通道不可用');
             const base64 = await backend.BrowserCaptureScreenshot(tab.id);
             if (!base64 || base64.length < 50) throw new Error('截图数据为空');
@@ -163,8 +166,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const clickText = aiTextOf(input.text).trim();
             if (!selector && !clickText) throw new Error('selector 与 text 至少给一个');
             if (selector && clickText) throw new Error('selector 与 text 只能给一个');
-            const tab = await ensureBrowserTab(ctx.session);
-            const actGate = await browserActGate(ctx, 'browser_click', input, tab);
+            const tab = await tabs.ensure(ctx.session);
+            const actGate = await gate.act(ctx, 'browser_click', input, tab);
             if (actGate) return actGate;
             // 文本模式走「最小可点击元素」查找（选择器难写时更稳），选择器模式保持原行为
             const script = clickText
@@ -180,8 +183,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const selector = aiTextOf(input.selector).trim();
             const text = aiTextOf(input.text);
             if (!selector) throw new Error('selector 为空');
-            const tab = await ensureBrowserTab(ctx.session);
-            const actGate = await browserActGate(ctx, 'browser_type', input, tab);
+            const tab = await tabs.ensure(ctx.session);
+            const actGate = await gate.act(ctx, 'browser_type', input, tab);
             if (actGate) return actGate;
             const script = '(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return JSON.stringify({ok: false, message: "未找到元素"}); el.focus(); el.value = ' + JSON.stringify(text) + '; el.dispatchEvent(new Event("input", {bubbles: true})); el.dispatchEvent(new Event("change", {bubbles: true})); return JSON.stringify({ok: true, tag: el.tagName}); })()';
             const raw = await backend.BrowserEval(tab.id, script);
@@ -192,8 +195,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
 
         browser_press_key: async (input: any, ctx: any) => {
             const key = aiTextOf(input.key).trim() || 'Enter';
-            const tab = await ensureBrowserTab(ctx.session);
-            const actGate = await browserActGate(ctx, 'browser_press_key', input, tab);
+            const tab = await tabs.ensure(ctx.session);
+            const actGate = await gate.act(ctx, 'browser_press_key', input, tab);
             if (actGate) return actGate;
             const raw = await backend.BrowserEval(tab.id, buildPressKeyScript(key, input.modifiers));
             browserEvalObject(raw);
@@ -209,7 +212,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             if (!what) throw new Error('至少给出 selector / text / url 之一');
             const timeoutMs = clampWaitTimeout(input.timeoutMs);
             const probe = buildWaitProbe(cond);
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             const startedAt = Date.now();
             let lastError = '';
             while (true) {
@@ -235,7 +238,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
 
         browser_scroll: async (input: any, ctx: any) => {
             const script = buildScrollScript({selector: input.selector, byPx: input.byPx, position: input.position});
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
             if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '滚动失败');
             return '已滚动：纵向位置 ' + (result.scrollY || 0) + ' / 页面高 ' + (result.scrollHeight || 0) + '。';
@@ -244,8 +247,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
         browser_hover: async (input: any, ctx: any) => {
             const selector = aiTextOf(input.selector).trim();
             const script = buildHoverScript(selector);
-            const tab = await ensureBrowserTab(ctx.session);
-            const actGate = await browserActGate(ctx, 'browser_hover', input, tab);
+            const tab = await tabs.ensure(ctx.session);
+            const actGate = await gate.act(ctx, 'browser_hover', input, tab);
             if (actGate) return actGate;
             const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
             if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '悬停失败');
@@ -256,8 +259,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
         browser_select: async (input: any, ctx: any) => {
             const selector = aiTextOf(input.selector).trim();
             const script = buildSelectScript(selector, {value: input.value, label: input.label});
-            const tab = await ensureBrowserTab(ctx.session);
-            const actGate = await browserActGate(ctx, 'browser_select', input, tab);
+            const tab = await tabs.ensure(ctx.session);
+            const actGate = await gate.act(ctx, 'browser_select', input, tab);
             if (actGate) return actGate;
             const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
             if (!result || result.ok === false) {
@@ -275,7 +278,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             if (!script.trim()) throw new Error('script 为空');
             // 页面脚本审批闸：完全权限直通；写权限档（edit / auto）弹动作审批卡展示脚本全文，
             // 用户勾「本会话允许相同脚本」后同指纹脚本在本会话免重复确认。
-            const scope = currentScopeOf(ctx.session);
+            const scope = gate.scopeOf(ctx.session);
             // 先过一致性守卫：超长脚本无法逐字核对，直接拒绝（杜绝「看到前 2000 字符、
             // 执行全文」的越权面）；指纹对完整脚本计算，与展示的 scriptText 是同一段。
             const guard = browserScriptApprovalGuard(script);
@@ -286,7 +289,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             if (route === 'deny') throw new Error('只读档不允许执行页面脚本');
             if (route === 'approve') {
                 if (!guard.ok) throw new Error('页面脚本未执行：' + guard.reason);
-                const answer = await requestActionApproval(ctx.session, ctx.toolMessage, buildActionApprovalSpec('browser_evaluate', {
+                const answer = await approval.request(ctx.session, ctx.toolMessage, buildActionApprovalSpec('browser_evaluate', {
                     scriptLength: script.length,
                     // 全文与指纹经 passThrough 原样透传（不经 target 截断）
                     scriptHash: fingerprint,
@@ -297,7 +300,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
                     return answer.cancelled ? '用户已停止生成，页面脚本未执行。' : '用户拒绝了页面脚本：未执行。';
                 }
             }
-            const tab = await ensureBrowserTab(ctx.session);
+            const tab = await tabs.ensure(ctx.session);
             const raw = await backend.BrowserEval(tab.id, script);
             const result = browserEvalObject(raw);
             return '脚本结果：' + (typeof result === 'string' ? result : JSON.stringify(result)).slice(0, 4000);
@@ -310,11 +313,11 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             if (width < 200 || width > 8000 || height < 200 || height > 8000) {
                 throw new Error('宽高需在 200–8000 像素之间');
             }
-            const tab = await ensureBrowserTab(ctx.session);
-            const actGate = await browserActGate(ctx, 'browser_resize', input, tab);
+            const tab = await tabs.ensure(ctx.session);
+            const actGate = await gate.act(ctx, 'browser_resize', input, tab);
             if (actGate) return actGate;
-            const applied = browserHost && typeof browserHost.applyViewport === 'function'
-                ? await browserHost.applyViewport(tab.id, {mode: 'fixed', width, height})
+            const applied = tabs.host && typeof tabs.host.applyViewport === 'function'
+                ? await tabs.host.applyViewport(tab.id, {mode: 'fixed', width, height})
                 : null;
             if (!applied || !applied.applied) throw new Error('浏览器标签页不在当前窗口，无法调整视口');
             return '浏览器视口已调整为 ' + width + '×' + height +

@@ -37,6 +37,63 @@ export type BrowserHostDeps = {
 /**
  * deps：后端、宿主浏览器视图与审批通道。模块内零写宿主状态。
  */
+
+// ---- 纯函数：提为模块级导出（依赖倒置 R1）----
+// 原本定义在 createAiBrowserHost 工厂内部，靠 deps 传给 browser-bundle。
+// 两者都不读闭包状态：一个解 JSON 包装，一个把快照渲染成给模型看的文本。
+/** ExecuteScript 返回 {result:{value:"<json>"}}；把脚本结果对象解出来。 */
+export function browserEvalObject(raw: any) {
+    // WebView2 ExecuteScript 的返回就是「脚本结果值的 JSON 序列化」——不是 CDP
+    // Runtime.evaluate 的 {result:{value}} 包装（CallCDP 通道已禁用，见
+    // browser_windows.go BrowserEval 上方注释）。此前按 CDP 形态解包导致
+    // 恒为 undefined：browser_evaluate 的 .slice、browser_click 的「点击失败」
+    // browser_snapshot 的 reading 'title' 都是这一个根因（2026-11-14）。
+    // 脚本若 return JSON.stringify(...) 会得到二次编码的字符串，这里再解一层。
+    let outer;
+    try {
+        outer = JSON.parse(raw);
+    } catch (e) {
+        throw new Error('脚本结果解析失败（外层）');
+    }
+    if (typeof outer === 'string') {
+        try {
+            return JSON.parse(outer);
+        } catch (e) {
+            return outer;
+        }
+    }
+    return outer;
+}
+
+export function browserSnapshotText(page: any) {
+    const lines = [
+        '页面：' + (page.title || '（无标题）') + ' — ' + (page.url || ''),
+    ];
+    // 正文压平空白后再截断：innerText 里大量换行会把上下文吃满，而模型需要的是内容
+    // 不是排版。1500 字是实测的收支平衡点，超了要显式标注「已截断」——否则模型会
+    // 以为读到的是全文，据此下错结论。
+    const text = String(page.text || '').replace(/\s+/g, ' ').trim();
+    if (text) {
+        lines.push('文本摘要：' + (text.length > 1500 ? text.slice(0, 1500) + '…（已截断）' : text));
+    }
+    if (Array.isArray(page.inputs) && page.inputs.length) {
+        lines.push('可交互元素：');
+        for (const el of page.inputs.slice(0, 30)) {
+            lines.push('- ' + el.tag + (el.type ? '[' + el.type + ']' : '') +
+                (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '') +
+                (el.value ? ' 值=' + el.value : '') + (el.selector ? ' 选择器=' + el.selector : ''));
+        }
+    }
+    if (Array.isArray(page.links) && page.links.length) {
+        lines.push('链接（前 ' + Math.min(page.links.length, 30) + ' 个）：');
+        for (const link of page.links.slice(0, 30)) {
+            if (link.text || link.href) lines.push('- ' + (link.text || '(无文本)') + ' → ' + link.href);
+        }
+    }
+    if (lines.length === 1) lines.push('（页面为空）');
+    return lines.join(String.fromCharCode(10));
+}
+
 export function createBrowserHost(deps: BrowserHostDeps) {
     const {backend, browserHost, runHostAppAction, persistSessions, currentScopeOf, requestActionApproval} = deps;
 
@@ -81,58 +138,6 @@ export function createBrowserHost(deps: BrowserHostDeps) {
         return {id: session.browserTabId, state: null};
     }
 
-    /** ExecuteScript 返回 {result:{value:"<json>"}}；把脚本结果对象解出来。 */
-    function browserEvalObject(raw: any) {
-        // WebView2 ExecuteScript 的返回就是「脚本结果值的 JSON 序列化」——不是 CDP
-        // Runtime.evaluate 的 {result:{value}} 包装（CallCDP 通道已禁用，见
-        // browser_windows.go BrowserEval 上方注释）。此前按 CDP 形态解包导致
-        // 恒为 undefined：browser_evaluate 的 .slice、browser_click 的「点击失败」
-        // browser_snapshot 的 reading 'title' 都是这一个根因（2026-11-14）。
-        // 脚本若 return JSON.stringify(...) 会得到二次编码的字符串，这里再解一层。
-        let outer;
-        try {
-            outer = JSON.parse(raw);
-        } catch (e) {
-            throw new Error('脚本结果解析失败（外层）');
-        }
-        if (typeof outer === 'string') {
-            try {
-                return JSON.parse(outer);
-            } catch (e) {
-                return outer;
-            }
-        }
-        return outer;
-    }
-
-    function browserSnapshotText(page: any) {
-        const lines = [
-            '页面：' + (page.title || '（无标题）') + ' — ' + (page.url || ''),
-        ];
-        // 正文压平空白后再截断：innerText 里大量换行会把上下文吃满，而模型需要的是内容
-        // 不是排版。1500 字是实测的收支平衡点，超了要显式标注「已截断」——否则模型会
-        // 以为读到的是全文，据此下错结论。
-        const text = String(page.text || '').replace(/\s+/g, ' ').trim();
-        if (text) {
-            lines.push('文本摘要：' + (text.length > 1500 ? text.slice(0, 1500) + '…（已截断）' : text));
-        }
-        if (Array.isArray(page.inputs) && page.inputs.length) {
-            lines.push('可交互元素：');
-            for (const el of page.inputs.slice(0, 30)) {
-                lines.push('- ' + el.tag + (el.type ? '[' + el.type + ']' : '') +
-                    (el.id ? '#' + el.id : '') + (el.name ? '[name=' + el.name + ']' : '') +
-                    (el.value ? ' 值=' + el.value : '') + (el.selector ? ' 选择器=' + el.selector : ''));
-            }
-        }
-        if (Array.isArray(page.links) && page.links.length) {
-            lines.push('链接（前 ' + Math.min(page.links.length, 30) + ' 个）：');
-            for (const link of page.links.slice(0, 30)) {
-                if (link.text || link.href) lines.push('- ' + (link.text || '(无文本)') + ' → ' + link.href);
-            }
-        }
-        if (lines.length === 1) lines.push('（页面为空）');
-        return lines.join(String.fromCharCode(10));
-    }
 
     return {browserActGate, ensureBrowserTab, browserEvalObject, browserSnapshotText};
 }

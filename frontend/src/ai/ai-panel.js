@@ -15753,16 +15753,20 @@ async function requestApproval(session, toolMessage, info) {
         // ctx.session 的标签页身份与截图追加是工具语义（改传入的 ctx，不是宿主闭包）。
         createBrowserToolHandlers({
             backend: backend,
-            ensureBrowserTab: (...args) => ensureBrowserTab(...args),
-            browserActGate: (...args) => browserActGate(...args),
-            browserHost: browserHost,
+            tabs: {
+                ensure: (...args) => ensureBrowserTab(...args),
+                host: browserHost,
+            },
+            gate: {
+                act: (...args) => browserActGate(...args),
+                scopeOf: (...args) => currentScopeOf(...args),
+            },
+            approval: {
+                request: (...args) => requestActionApproval(...args),
+                readPath: (...args) => resolveReadPathWithApproval(...args),
+            },
             persistSessions: () => persistSessions(),
-            resolveReadPathWithApproval: (...args) => resolveReadPathWithApproval(...args),
-            currentScopeOf: (...args) => currentScopeOf(...args),
-            requestActionApproval: (...args) => requestActionApproval(...args),
             runHostAppAction: runHostAppAction,
-            browserEvalObject: (...args) => browserEvalObject(...args),
-            browserSnapshotText: (...args) => browserSnapshotText(...args),
         }),
         // 计时器与定时任务 7 个工具（AP-15d）：执行体在 tools/bundles/timer-bundle.ts。
         // 正计时停止的抑制表由 createCountupStopSuppressor() 持有，与 handleTimerEvent 共享同一实例

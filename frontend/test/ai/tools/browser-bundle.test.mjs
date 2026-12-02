@@ -23,28 +23,33 @@ function makeDeps(over = {}) {
             BrowserReload: async () => {},
             BrowserEval: async (id, script) => {
                 calls.eval.push(script);
-                // 默认返回「成功」形态（browserEvalObject 是注入的，这里直接给它解好的对象）
-                return {ok: true, tag: 'DIV'};
+                // 真实 WebView2 ExecuteScript 返回「脚本结果值的 JSON 序列化字符串」，
+                // 解包由 browserEvalObject 负责（依赖倒置后它是真实现，不再是 mock）。
+                return JSON.stringify({ok: true, tag: 'DIV'});
             },
             BrowserState: async () => ({title: 'T', url: 'https://e.com'}),
             BrowserCaptureScreenshot: async () => 'x'.repeat(100),
         },
-        ensureBrowserTab: async (session) => ({id: 'tab-' + (session && session.id || 'x')}),
-        browserActGate: async (ctx, toolName, input, tab) => {
-            calls.gate.push(toolName);
-            return '';   // 空 = 放行
+        tabs: {
+            ensure: async (session) => ({id: 'tab-' + (session && session.id || 'x')}),
+            host: {applyViewport: async () => ({applied: true})},
         },
-        browserHost: {applyViewport: async () => ({applied: true})},
+        gate: {
+            act: async (ctx, toolName, input, tab) => {
+                calls.gate.push(toolName);
+                return '';   // 空 = 放行
+            },
+            scopeOf: () => 'full',
+        },
+        approval: {
+            request: async (session, toolMessage, spec) => {
+                calls.approval.push(spec);
+                return {approved: true};
+            },
+            readPath: async (ctx, tool, path) => ({ok: true, path}),
+        },
         persistSessions: () => { calls.persist += 1; },
-        resolveReadPathWithApproval: async (ctx, tool, path) => ({ok: true, path}),
-        currentScopeOf: () => 'full',
-        requestActionApproval: async (session, toolMessage, spec) => {
-            calls.approval.push(spec);
-            return {approved: true};
-        },
         runHostAppAction: async (action, params) => { calls.hostAction.push({action, params}); },
-        browserEvalObject: (raw) => raw,
-        browserSnapshotText: () => '快照文本',
         ...over,
     };
     return {deps, calls, h: createBrowserToolHandlers(deps)};
@@ -54,7 +59,7 @@ function makeDeps(over = {}) {
 
 test('动作闸：闸返回文案时**不执行页面脚本**，原样把文案交回去', async () => {
     const {deps, calls} = makeDeps({
-        browserActGate: async () => '当前档位不允许页面操作',
+        gate: {act: async () => '当前档位不允许页面操作', scopeOf: () => 'full'},
     });
     const h = createBrowserToolHandlers(deps);
 
@@ -93,7 +98,7 @@ test('动作闸：导航与快照不过动作闸（只读，不产生页面副�
 // ---------- 不变量 ②：browser_evaluate 的三档路由 ----------
 
 test('evaluate：只读档直接拒绝，不弹卡也不执行', async () => {
-    const {deps, calls} = makeDeps({currentScopeOf: () => 'read'});
+    const {deps, calls} = makeDeps({gate: {act: async () => '', scopeOf: () => 'read'}});
     const h = createBrowserToolHandlers(deps);
     await assert.rejects(() => h.browser_evaluate({script: '1+1'}, {session: {}}), /只读档不允许/);
     assert.deepEqual(calls.approval, [], '只读档连问都不该问');
@@ -101,7 +106,7 @@ test('evaluate：只读档直接拒绝，不弹卡也不执行', async () => {
 });
 
 test('evaluate：写档弹卡，卡里带**脚本文本与指纹**（用户要能逐字核对）', async () => {
-    const {deps, calls} = makeDeps({currentScopeOf: () => 'edit'});
+    const {deps, calls} = makeDeps({gate: {act: async () => '', scopeOf: () => 'edit'}});
     const h = createBrowserToolHandlers(deps);
     await h.browser_evaluate({script: 'document.title'}, {session: {}, toolMessage: {}});
     assert.equal(calls.approval.length, 1);
@@ -111,8 +116,8 @@ test('evaluate：写档弹卡，卡里带**脚本文本与指纹**（用户要�
 
 test('evaluate：用户拒绝时返回文案且不执行', async () => {
     const {deps, calls} = makeDeps({
-        currentScopeOf: () => 'edit',
-        requestActionApproval: async () => ({approved: false}),
+        gate: {act: async () => '', scopeOf: () => 'edit'},
+        approval: {request: async () => ({approved: false}), readPath: async () => ({ok: true})},
     });
     const h = createBrowserToolHandlers(deps);
     const text = await h.browser_evaluate({script: 'x()'}, {session: {}, toolMessage: {}});
@@ -122,8 +127,8 @@ test('evaluate：用户拒绝时返回文案且不执行', async () => {
 
 test('evaluate：用户停止生成时文案与「拒绝」区分开', async () => {
     const {deps} = makeDeps({
-        currentScopeOf: () => 'edit',
-        requestActionApproval: async () => ({approved: false, cancelled: true}),
+        gate: {act: async () => '', scopeOf: () => 'edit'},
+        approval: {request: async () => ({approved: false, cancelled: true}), readPath: async () => ({ok: true})},
     });
     const h = createBrowserToolHandlers(deps);
     const text = await h.browser_evaluate({script: 'x()'}, {session: {}, toolMessage: {}});
@@ -131,7 +136,7 @@ test('evaluate：用户停止生成时文案与「拒绝」区分开', async () 
 });
 
 test('evaluate：完全权限直通，不弹卡', async () => {
-    const {deps, calls} = makeDeps({currentScopeOf: () => 'full'});
+    const {deps, calls} = makeDeps({gate: {act: async () => '', scopeOf: () => 'full'}});
     const h = createBrowserToolHandlers(deps);
     await h.browser_evaluate({script: '1+1'}, {session: {}});
     assert.deepEqual(calls.approval, []);
@@ -143,7 +148,7 @@ test('evaluate：本会话已允许相同脚本（指纹命中）时免重复弹
     // 所以这里直接依赖模块自己的指纹函数结果做断言。
     const {browserScriptFingerprint} = await import('../../../src/ai/security/ai-app-approval.ts');
     const fp = browserScriptFingerprint('1+1');
-    const {deps, calls} = makeDeps({currentScopeOf: () => 'auto'});
+    const {deps, calls} = makeDeps({gate: {act: async () => '', scopeOf: () => 'auto'}});
     const h = createBrowserToolHandlers(deps);
     await h.browser_evaluate({script: '1+1'}, {session: {browserScriptAllow: [fp]}, toolMessage: {}});
     assert.deepEqual(calls.approval, [], '同指纹脚本在本会话已批准过，不该再问');
@@ -196,7 +201,7 @@ test('navigate：非法协议抛错并指路 file://', async () => {
 
 test('navigate：file:// 走读权限链，未授权时抛错且不导航', async () => {
     const {deps, calls} = makeDeps({
-        resolveReadPathWithApproval: async () => ({ok: false, message: '工作区外读取被拒绝'}),
+        approval: {request: async () => ({approved: true}), readPath: async () => ({ok: false, message: '工作区外读取被拒绝'})},
     });
     const h = createBrowserToolHandlers(deps);
     await assert.rejects(() => h.browser_navigate({url: 'file:///D:/a.html'}, {session: {}}), /工作区外读取被拒绝/);
@@ -229,7 +234,9 @@ test('resize：越界尺寸抛错并给出范围', async () => {
 });
 
 test('resize：标签页不在当前窗口时抛错（应用失败不能假装成功）', async () => {
-    const {deps} = makeDeps({browserHost: {applyViewport: async () => ({applied: false})}});
+    const {deps} = makeDeps({
+        tabs: {ensure: async () => ({id: 'tab-1'}), host: {applyViewport: async () => ({applied: false})}},
+    });
     const h = createBrowserToolHandlers(deps);
     await assert.rejects(() => h.browser_resize({width: 800, height: 600}, {session: {}}), /不在当前窗口/);
 });
@@ -249,8 +256,16 @@ test('wait：三类条件都不给时抛错', async () => {
     await assert.rejects(() => h.browser_wait({}, {session: {}}), /至少给出/);
 });
 
-test('snapshot：走 browserSnapshotText 渲染，不把原始 JSON 直接丢给模型', async () => {
-    const {h} = makeDeps();
-    const text = await h.browser_snapshot({}, {session: {}});
-    assert.equal(text, '快照文本');
+test('snapshot：渲染成文本摘要，不把原始 JSON 直接丢给模型', async () => {
+    const {deps} = makeDeps({
+        backend: {
+            BrowserEval: async () => JSON.stringify({
+                title: '示例页', url: 'https://e.com', text: '正文内容', inputs: [], links: [],
+            }),
+        },
+    });
+    const text = await createBrowserToolHandlers(deps).browser_snapshot({}, {session: {}});
+    assert.match(text, /页面：示例页 — https:\/\/e\.com/);
+    assert.match(text, /文本摘要：正文内容/);
+    assert.doesNotMatch(text, /\{"title"/, '原始 JSON 不该直接交给模型');
 });
