@@ -12,7 +12,11 @@
 // 游标语义：cursors 每次读/停后写回后端返回的 cursor，保证下一次 check_command 只读增量；
 // 注意它同时是 check_command 的增量游标，别处读走会吞掉模型端未读输出。
 
-import {aiTextOf} from '../../core/ai-constants.ts';
+import {aiTextOf, aiClampInt} from '../../core/ai-constants.ts';
+// C 类纯函数：原本经 deps 传入，现直接 import（依赖倒置 R1）。
+// 判据：无副作用、不读宿主状态、不写 DOM —— 它们从来就不该是依赖。
+import {formatTerminalList, formatTerminalRead, terminalSendLabel} from '../ai-terminal-tools.ts';
+import {evaluatePermissionRules} from '../../security/ai-permissions.ts';
 
 export type CommandBundleDeps = {
     /** 后端绑定（AICommandStatus / AICommandStop 等）。 */
@@ -37,7 +41,6 @@ export type CommandBundleDeps = {
     subSandboxPolicy: (session: any, root: string) => any;
     /** 项目权限规则（deny 短路）。 */
     ensureProjectRules: (force: boolean) => Promise<any>;
-    evaluatePermissionRules: (rules: any, kind: string, command: string) => any;
     /** 命令审批（主会话）。 */
     approveCommandForRun: (...args: any[]) => Promise<any>;
     /** 审批/分类器 await 期间用户按了停止 → 不许再拉起进程。 */
@@ -55,16 +58,12 @@ export type CommandBundleDeps = {
     bgLiveFinish: (jobId: string, code: any, opts: any) => void;
 
     // ---- 以下供 run_command / terminal 使用 ----
-    aiClampInt: (value: any, min: number, max: number, fallback: number) => number;
     shellTimeoutMaxMs: number;
     shellTimeoutDefaultMs: number;
     /** 命令 runId 序号（toolCallId 缺失时兜底）。 */
     nextShellRunSeq: () => number;
     /** 内置终端宿主（null = 当前版本不支持）。 */
     terminalHostOf: () => any;
-    formatTerminalList: (local: any, infos: any) => string;
-    formatTerminalRead: (id: string, res: any, maxChars: number, tailLines: number) => string;
-    terminalSendLabel: (text: string) => string;
 };
 
 export function createCommandToolHandlers(deps: CommandBundleDeps) {
@@ -125,7 +124,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             const sandbox = deps.subSandboxPolicy(ctx.session, deps.sessionScopeRoot(ctx.session));
             if (sandbox) {
                 if (!deps.backend.AICommandStartConfined) throw new Error('当前版本不支持沙箱后台命令');
-                const denyHit = deps.evaluatePermissionRules(await deps.ensureProjectRules(false), 'command', command);
+                const denyHit = evaluatePermissionRules(await deps.ensureProjectRules(false), 'command', command);
                 if (denyHit.decision === 'deny') {
                     return '命令被项目权限规则禁止，未启动（规则 ' + denyHit.rule + '）。';
                 }
@@ -210,7 +209,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             if (action === 'list') {
                 const local = host.list();
                 const infos = deps.backend.TermList ? await deps.backend.TermList() : [];
-                return deps.formatTerminalList(local, infos);
+                return formatTerminalList(local, infos);
             }
 
             if (action === 'open') {
@@ -230,7 +229,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             if (action === 'send') {
                 const text = aiTextOf(input.text);
                 if (!text) throw new Error('text 不能为空（需要回车请自带 \\r）');
-                const denied = await approve(deps.terminalSendLabel(text), '终端 ' + id);
+                const denied = await approve(terminalSendLabel(text), '终端 ' + id);
                 if (denied) return denied;
                 if (deps.toolHalted(ctx.toolMessage)) return '用户已停止生成，未写入终端。';
                 await host.send(id, text);
@@ -248,10 +247,10 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
                 if (!deps.backend.TermRead) throw new Error('当前版本不支持读取终端输出（请重新构建或更新应用）');
                 // tail（最后 N 行）与 maxChars 二选一：tail 优先。Go 侧只按字节取尾部，
                 // 这里把读取量拉到上限再在前端按行切——不改 Go 绑定 / 前端绑定层 / exe。
-                const tailLines = input.tail == null || input.tail === '' ? 0 : deps.aiClampInt(input.tail, 1, 200, 0);
-                const maxChars = tailLines ? 20000 : deps.aiClampInt(input.maxChars, 200, 20000, 4000);
+                const tailLines = input.tail == null || input.tail === '' ? 0 : aiClampInt(input.tail, 1, 200, 0);
+                const maxChars = tailLines ? 20000 : aiClampInt(input.maxChars, 200, 20000, 4000);
                 const res = await deps.backend.TermRead(id, maxChars);
-                return deps.formatTerminalRead(id, res, maxChars, tailLines);
+                return formatTerminalRead(id, res, maxChars, tailLines);
             }
 
             if (action === 'close') {
@@ -268,7 +267,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             if (!command) throw new Error('命令不能为空');
             if (!deps.backend.AIRunShellCommand) throw new Error('当前版本不支持执行命令');
             const cwd = deps.commandCwdOf(ctx.session, input.cwd);
-            const timeoutMs = deps.aiClampInt(input.timeoutMs, 1000, deps.shellTimeoutMaxMs, deps.shellTimeoutDefaultMs);
+            const timeoutMs = aiClampInt(input.timeoutMs, 1000, deps.shellTimeoutMaxMs, deps.shellTimeoutDefaultMs);
             // 显式 shell（gitbash / pwsh / cmd）：空串 = 按旧优先级自动选择。
             // 合法性由 Go 侧统一判定（不可用直接报错，绝不静默换一个 shell）。
             const shell = aiTextOf(input.shell).trim();
@@ -279,7 +278,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
                 if (!deps.backend.AIRunShellCommandConfined) throw new Error('当前版本不支持沙箱执行命令');
                 // 子代理不弹审批（没人可答），但项目里写死的 deny 规则必须照旧生效——
                 // 那是用户的明确禁令，不是「需要人判断」的事。只取 deny：不问、不跑分类器。
-                const denyHit = deps.evaluatePermissionRules(await deps.ensureProjectRules(false), 'command', command);
+                const denyHit = evaluatePermissionRules(await deps.ensureProjectRules(false), 'command', command);
                 if (denyHit.decision === 'deny') {
                     return '命令被项目权限规则禁止，未执行（规则 ' + denyHit.rule + '）。';
                 }

@@ -15822,7 +15822,6 @@ async function requestApproval(session, toolMessage, info) {
             sessionScopeRoot: (...args) => sessionScopeRoot(...args),
             subSandboxPolicy: (...args) => subSandboxPolicy(...args),
             ensureProjectRules: (...args) => ensureProjectRules(...args),
-            evaluatePermissionRules: (...args) => evaluatePermissionRules(...args),
             approveCommandForRun: (...args) => approveCommandForRun(...args),
             toolHalted: (...args) => toolHalted(...args),
             wipeguardRef: () => wipeguardRef(),
@@ -15834,14 +15833,10 @@ async function requestApproval(session, toolMessage, info) {
             commandOutput: commandOutput,
             bgLiveAppend: (...args) => bgLiveAppend(...args),
             bgLiveFinish: (...args) => bgLiveFinish(...args),
-            aiClampInt: (...args) => aiClampInt(...args),
             shellTimeoutMaxMs: AI_SHELL_TIMEOUT_MAX_MS,
             shellTimeoutDefaultMs: AI_SHELL_TIMEOUT_DEFAULT_MS,
             nextShellRunSeq: () => nextShellRunSeq(),
             terminalHostOf: () => terminalHostOf(),
-            formatTerminalList: (...args) => formatTerminalList(...args),
-            formatTerminalRead: (...args) => formatTerminalRead(...args),
-            terminalSendLabel: (...args) => terminalSendLabel(...args),
         }),
         // T4：计划模式与交互四工具（提问 / 切计划模式 / 交计划 / 申请桌面控制）。
         // submit_plan 写 session.activePlan（审批卡 / 落盘 / 回注 / 角标都读它）。
