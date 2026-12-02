@@ -29,20 +29,28 @@ type ToolCardMessage = {
 /**
  * 无 deps（纯函数 + 一个无状态占位条渲染器）
  */
-export function createAIToolCardText() {
-    /**
-     * 工具调用的 arguments 原文（JSON 串或已解析对象）
-     */
-    function toolArgsSummary(value: unknown): string {
-        const text = aiTextOf(value);
-        if (!text) return '';
-        try {
-            const parsed = JSON.parse(text);
-            return JSON.stringify(parsed).slice(0, 120);
-        } catch (e) {
-            return text.replace(/\s+/g, ' ').slice(0, 120);
-        }
+/**
+ * 工具调用的 arguments 原文摘要（JSON 串或已解析对象，截 120 字符）。
+ *
+ * **注意**：与 ai-group-tools.ts 的 `toolArgsSummary(name, argsJson)` 是**两个不同函数**
+ * （那个是「工具名 + 参数」的领域摘要，这个是纯参数文本截断）。同名不同义，
+ * 靠参数个数区分——依赖倒置时这里踩过坑，故在类型上写明。
+ *
+ * 从 createAIToolCardText 工厂内提升为模块级导出（依赖倒置 R1）：它不读闭包状态，
+ * 却被当作 deps 传给 ai-tool-round。
+ */
+export function toolArgsSummary(value: unknown): string {
+    const text = aiTextOf(value);
+    if (!text) return '';
+    try {
+        const parsed = JSON.parse(text);
+        return JSON.stringify(parsed).slice(0, 120);
+    } catch (e) {
+        return text.replace(/\s+/g, ' ').slice(0, 120);
     }
+}
+
+export function createAIToolCardText() {
 
     /**
      * 工具消息（含派生状态：子代理 / 后台命令 / 审批）

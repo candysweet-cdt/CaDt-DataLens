@@ -9986,7 +9986,6 @@ async function requestApproval(session, toolMessage, info) {
         wipeguard: toolRoundWipeguard,
         ui: toolRoundUi,
         executeTool: (...args) => executeTool(...args),
-        toolArgsSummary: (...args) => toolArgsSummary(...args),
         settleInterruptedTool: (...args) => settleInterruptedTool(...args),
         startRound: (...args) => startRound(...args),
         finishStream: (...args) => finishStream(...args),

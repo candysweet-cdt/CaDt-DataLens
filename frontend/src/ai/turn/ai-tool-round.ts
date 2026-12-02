@@ -16,6 +16,8 @@ import {detectFenceToolMisuse, fenceToolMisuseMessage} from '../tools/ai-tool-ar
 import {persistBudgetText, spillWanted} from '../chat/ai-context-slim.ts';
 import {shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from '../chat/ai-todos.ts';
 import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
+// C 类纯函数：工具参数摘要（依赖倒置 R1，原本经 deps 从宿主转发）。
+import {toolArgsSummary} from '../tools/ai-tool-card-text.ts';
 
 // UI 事件（R7）：工具批次对 UI 的全部影响——卡片增删 / 计数 / 通知，宿主分派表落 render 函数。
 export type ToolRoundUiEvent =
@@ -66,7 +68,6 @@ export type AIToolRoundDeps = {
     wipeguard: ToolRoundWipeguardPort;
     // —— 工具执行入口（插桩在宿主，本模块只调这一个口） ——
     executeTool: (name: string, args: any, ctx: any) => Promise<any>;
-    toolArgsSummary: (...args: any[]) => any;
     settleInterruptedTool: (...args: any[]) => any;
     // —— 审计 / 留痕 ——
     // —— 回合推进（由 round-runner 提供） ——
@@ -147,7 +148,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 toolMessage.status = 'error';
                 toolMessage.content = invalidArgs;
                 // 操作留痕：参数非法未执行。
-                deps.audit.activity('ai.tool', call.name + ' ' + deps.toolArgsSummary(call.arguments), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
+                deps.audit.activity('ai.tool', call.name + ' ' + toolArgsSummary(call.arguments), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
                 deps.audit.toolEvent(session, call.id, call.name, 'end', false);
                 deps.persistSessions();
                 deps.ui.notify({type: 'tool-wrap-refreshed', session, toolMessage});
@@ -215,7 +216,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             // 作业归属拒绝各自成一种 status，优先于 done / error（否则拒绝会被记成普通成功）。
             const logStatus = toolMessage.activityStatus
                 || (toolMessage.status === 'error' ? 'error' : 'done');
-            deps.audit.activity('ai.tool', call.name + ' ' + deps.toolArgsSummary(call.arguments), {
+            deps.audit.activity('ai.tool', call.name + ' ' + toolArgsSummary(call.arguments), {
                 status: logStatus,
                 ms: Math.max(0, Date.now() - toolExecStart),
                 error: toolMessage.status === 'error' ? String(toolMessage.content || '').slice(0, 120) : undefined,
