@@ -27,28 +27,36 @@ import {controlModeActionOf, desktopAvailabilityMessage} from '../ai-desktop-con
 import {AI_CHAT_INPUT_LIMIT} from '../../core/ai-constants.ts';
 
 export type PlanBundleDeps = {
-    /** 按 id 查会话（判「是不是子会话」用）。 */
-    sessionById: (id: string) => any;
-    /** 子代理提问转交父代理作答。 */
-    runSubAskQuestion: (...args: any[]) => Promise<any>;
-    /** 普通会话的用户提问（审批卡形态）。 */
-    runAskQuestion: (...args: any[]) => Promise<any>;
-    /** 切换计划模式（返回 false = 会话不存在或正在生成）。 */
-    setPlanMode: (enabled: boolean, silent: boolean, immediate: boolean, session: any) => boolean;
-
-    // ---- submit_plan ----
-    currentScopeOf: (session: any) => string;
-    persistSessions: () => void;
-    isOpen: () => boolean;
-    currentSession: () => any;
-    renderMessages: (force: boolean) => void;
-
-    // ---- windows_control_mode ----
-    desktopMod: any;
-    releaseDesktopControl: (session: any) => any;
-    desktopInputGuard: () => Promise<{ok: boolean; message?: string}>;
-    refreshDesktopAvailability: () => Promise<any>;
-    desktopAvailability: any;
+    /** 会话：按 id 查 / 当前会话 / 落盘 / 权限档。 */
+    session: {
+        /** 按 id 查会话（判「是不是子会话」用）。 */
+        byId: (id: string) => any;
+        current: () => any;
+        persist: () => void;
+        scopeOf: (session: any) => string;
+    };
+    /** 提问：子代理转交父代理 / 普通会话（审批卡形态）。 */
+    ask: {
+        sub: (...args: any[]) => Promise<any>;
+        user: (...args: any[]) => Promise<any>;
+    };
+    /** 计划模式开关（返回 false = 会话不存在或正在生成）。 */
+    planMode: {
+        set: (enabled: boolean, silent: boolean, immediate: boolean, session: any) => boolean;
+    };
+    /** 面板视图：是否可见 + 消息重绘。 */
+    view: {
+        isOpen: () => boolean;
+        renderMessages: (force: boolean) => void;
+    };
+    /** 桌面控制：模块句柄 + 释放 + 输入闸 + 可用性刷新与当前态。 */
+    desktop: {
+        mod: any;
+        release: (session: any) => any;
+        inputGuard: () => Promise<{ok: boolean; message?: string}>;
+        refreshAvailability: () => Promise<any>;
+        availability: any;
+    };
 };
 
 export function createPlanToolHandlers(deps: PlanBundleDeps) {
@@ -57,10 +65,10 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             // 子代理提问（原语 6）：子代理没有用户 UI，问题转交父代理作答。
             // 判据：子会话不进 sessions 表且带 agentDepth——不能用「有 parentSessionId」，
             // 支线会话也是普通持久化会话（F 阶段）。
-            if (ctx && ctx.agentDepth > 0 && ctx.session && !deps.sessionById(ctx.session.id)) {
-                return await deps.runSubAskQuestion(input, ctx);
+            if (ctx && ctx.agentDepth > 0 && ctx.session && !deps.session.byId(ctx.session.id)) {
+                return await deps.ask.sub(input, ctx);
             }
-            return await deps.runAskQuestion(input, ctx);
+            return await deps.ask.user(input, ctx);
         },
         plan_mode: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
@@ -68,7 +76,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             if (ctx.session.planMode === enabled) {
                 return enabled ? '当前已处于计划模式。' : '当前不在计划模式。';
             }
-            const ok = deps.setPlanMode(enabled, false, true, ctx.session);
+            const ok = deps.planMode.set(enabled, false, true, ctx.session);
             if (!ok) throw new Error('切换失败（会话不存在或正在生成）');
             return enabled
                 ? '已进入计划模式：下一轮起只保留只读探索与规划类工具；请用 submit_plan 提交完整计划并等待用户批准。'
@@ -115,7 +123,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             let declaredCommands: any[] | null = null;
             let commandNotes = '';
             if (Array.isArray(input.commands) && input.commands.length &&
-                deps.currentScopeOf(ctx.session) !== 'full') {
+                deps.session.scopeOf(ctx.session) !== 'full') {
                 declaredCommands = normalizePlanDeclaredCommands(input.commands);
                 if (declaredCommands.length) {
                     const grants: string[] = [];
@@ -141,8 +149,8 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
                 status: 'pending',
                 ts: Date.now(),
             });
-            deps.persistSessions();
-            if (deps.isOpen() && deps.currentSession() === ctx.session) deps.renderMessages(true);
+            deps.session.persist();
+            if (deps.view.isOpen() && deps.session.current() === ctx.session) deps.view.renderMessages(true);
             return '计划已提交（' + planShape.lines + ' 行 · ' + planShape.chars + ' 字），但「用户尚未批准」。' +
                 commandNotes +
                 '请立即停止本轮：不要开始执行、不要调用 todo_write 建任务清单、不要继续读代码或写文件，' +
@@ -153,14 +161,14 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             if (!session) throw new Error('windows_control_mode 缺少会话上下文');
             const action = controlModeActionOf(input);
             if (action === 'status') {
-                return deps.desktopMod.activeOn(session)
+                return deps.desktop.mod.activeOn(session)
                     ? '当前处于桌面控制模式：桌面工具可用。任务结束后请 action=exit 交还控制权。'
-                    : (deps.desktopMod.enabledOn(session)
+                    : (deps.desktop.mod.enabledOn(session)
                         ? '本会话已启用桌面控制，但尚未进入控制模式：调用 action=enter 后才可调用桌面工具。'
                         : '本会话未启用桌面控制：请用户在权限面板开启，或用 app_control 的 request_desktop_control 申请。');
             }
             if (action === 'exit') {
-                const result = deps.releaseDesktopControl(session);
+                const result = deps.desktop.release(session);
                 return result.wasActive
                     ? '已退出控制模式：桌面工具已从工具表移除，用户的「AI 正在控制你的电脑」提示已停止，'
                         + '桌面 server 已重启以释放上游的低级键盘钩子（用户键盘立即恢复）。'
@@ -171,9 +179,9 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
                 throw new Error('计划模式只允许只读探索：windows_control_mode 不可用。请先用 submit_plan 提交完整计划，用户批准后再执行。');
             }
             // 上游低级键盘钩子闸：旧配置（缺 --no-control）会吞掉用户键盘，先拦住
-            const inputGuard = await deps.desktopInputGuard();
+            const inputGuard = await deps.desktop.inputGuard();
             if (!inputGuard.ok) return inputGuard.message;
-            const entered = deps.desktopMod.enter(session, input && input.reason);
+            const entered = deps.desktop.mod.enter(session, input && input.reason);
             if (entered.ok) {
                 return '已进入桌面控制模式：本会话现在可以调用以下桌面工具——'
                     + entered.tools.join(' / ')
@@ -191,8 +199,8 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             // enter 失败只剩「桌面 server 没就绪」一种可能：按真因回答（未安装 / 未启用 /
             // 启动中 / 启动失败各说各的），别一律报「未安装」——那会把已安装却启动失败的
             // 用户引到一个不存在的安装按钮上。
-            const avail = await deps.refreshDesktopAvailability();
-            if (avail.kind !== deps.desktopAvailability.READY) return desktopAvailabilityMessage(avail);
+            const avail = await deps.desktop.refreshAvailability();
+            if (avail.kind !== deps.desktop.availability.READY) return desktopAvailabilityMessage(avail);
             return '桌面工具尚未注册到本会话（可能刚要连上）：请稍后重试 windows_control_mode(action=enter)。';
         },
     };

@@ -15850,20 +15850,30 @@ async function requestApproval(session, toolMessage, info) {
         // T4：计划模式与交互四工具（提问 / 切计划模式 / 交计划 / 申请桌面控制）。
         // submit_plan 写 session.activePlan（审批卡 / 落盘 / 回注 / 角标都读它）。
         createPlanToolHandlers({
-            sessionById: (...args) => sessionById(...args),
-            runSubAskQuestion: (...args) => subagentsMod.runSubAskQuestion(...args),
-            runAskQuestion: (...args) => runAskQuestion(...args),
-            setPlanMode: (...args) => setPlanMode(...args),
-            currentScopeOf: (...args) => currentScopeOf(...args),
-            persistSessions: () => persistSessions(),
-            isOpen: () => isOpen(),
-            currentSession: () => currentSession(),
-            renderMessages: (...args) => renderMessages(...args),
-            desktopMod: desktopMod,
-            releaseDesktopControl: (...args) => releaseDesktopControl(...args),
-            desktopInputGuard: () => desktopInputGuard(),
-            refreshDesktopAvailability: () => refreshDesktopAvailability(),
-            desktopAvailability: DESKTOP_AVAILABILITY,
+            session: {
+                byId: (...args) => sessionById(...args),
+                current: () => currentSession(),
+                persist: () => persistSessions(),
+                scopeOf: (...args) => currentScopeOf(...args),
+            },
+            ask: {
+                sub: (...args) => subagentsMod.runSubAskQuestion(...args),
+                user: (...args) => runAskQuestion(...args),
+            },
+            planMode: {
+                set: (...args) => setPlanMode(...args),
+            },
+            view: {
+                isOpen: () => isOpen(),
+                renderMessages: (...args) => renderMessages(...args),
+            },
+            desktop: {
+                mod: desktopMod,
+                release: (...args) => releaseDesktopControl(...args),
+                inputGuard: () => desktopInputGuard(),
+                refreshAvailability: () => refreshDesktopAvailability(),
+                availability: DESKTOP_AVAILABILITY,
+            },
         }),
         // T5：app_control（单块最大的一支）。判定顺序即策略，搬动时一行没改。
         createAppControlToolHandlers({
