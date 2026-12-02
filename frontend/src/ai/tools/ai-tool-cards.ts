@@ -2,6 +2,7 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 折叠状态 Map 与转录 Map 经 ctx 注入（引用稳定）；dismissedPlanApproval 经 setDismissedPlanApproval 写。
 import {createToolCardParts, planApprovalInstruction, toolIsLive} from './ai-tool-card-parts.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 // 这两个仍从本模块导出（测试按 ai-tool-cards 路径引用）
 export {planApprovalInstruction, toolIsLive};
 import {iconSvg} from '../../core/icons.ts';
@@ -184,6 +185,8 @@ export function toolFileOpenTarget(message: any, info: any, root: any) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AIToolCardsDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     addCommandApprovalRule: any;
     aiThinkKey: any;
     aiThinkLabel: any;
@@ -204,13 +207,6 @@ export type AIToolCardsDeps = {
     openWidgetFullscreen: any;
     persistSessions: any;
     readOptionalText: any;
-    renderMarkdown: any;
-    renderMermaidBlocks: any;
-    renderMessageQueue: any;
-    renderMessages: any;
-    renderPatchApprovalBody: any;
-    renderPendingApprovalPlaceholder: any;
-    renderThinkBody: any;
     resolveAIImages: any;
     scopeRootOf: any;
     setDismissedPlanApproval: any;
@@ -221,8 +217,6 @@ export type AIToolCardsDeps = {
     thinkFoldState: any;
     toggleThink: any;
     toolStateText: any;
-    updateComposerTakeover: any;
-    updateScopeUI: any;
 };
 
 export function createAIToolCards(ctx: AIToolCardsDeps) {
@@ -249,8 +243,6 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     const flash = ctx.flash;
     // 可视化卡片「另存为」用：AIEnsureDir + SaveFileChecked 落盘 .cadt/answers/
     const backend = ctx.backend || null;
-    const renderMarkdown = ctx.renderMarkdown;
-    const renderMermaidBlocks = ctx.renderMermaidBlocks;
     const openExternal = ctx.openExternal;
     // 可视化卡片「全屏」：复用 AI 面板图片灯箱放大 SVG（经 ai-panel 注入）
     const openWidgetFullscreen = typeof ctx.openWidgetFullscreen === 'function' ? ctx.openWidgetFullscreen : null;
@@ -268,15 +260,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     const currentSession = ctx.currentSession;
     const currentScopeOf = ctx.currentScopeOf;
     const persistSessions = ctx.persistSessions;
-    const renderMessages = ctx.renderMessages;
     const submitText = ctx.submitText;
     const streamOf = ctx.streamOf;
-    const updateScopeUI = ctx.updateScopeUI;
     const addCommandApprovalRule = ctx.addCommandApprovalRule;
     const appendActions = ctx.appendActions;
-    const renderPatchApprovalBody = ctx.renderPatchApprovalBody;
-    const renderPendingApprovalPlaceholder = ctx.renderPendingApprovalPlaceholder;
-    const renderThinkBody = ctx.renderThinkBody;
     const aiThinkKey = ctx.aiThinkKey;
     const aiThinkLabel = ctx.aiThinkLabel;
     const resolveAIImages = ctx.resolveAIImages;
@@ -285,8 +272,6 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     const toggleThink = ctx.toggleThink;
     const toolStateText = ctx.toolStateText;
     const approvalTraceNote = ctx.approvalTraceNote;
-    const renderMessageQueue = ctx.renderMessageQueue;
-    const updateComposerTakeover = ctx.updateComposerTakeover;
     const thinkFoldState = ctx.thinkFoldState;
     // 工具卡折叠偏好（toolCallId -> collapsed）。**本模块是唯一所有者**（S0-1 从宿主闭包迁入）：
     // 手动展开/收起后要跨重渲保留，否则一轮内每次新输出触发全量重建都会把卡片折叠回去。
@@ -306,7 +291,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
 
     function renderApprovalBody(container: any, message: any, approval: any, opts: any) {
         if (approval.state === 'pending') {
-            renderPendingApprovalPlaceholder(container, approval);
+            ctx.ui.renderPendingApprovalPlaceholder(container, approval);
             return;
         }
         if (approval.kind === 'command') {
@@ -314,7 +299,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             return;
         }
         if (approval.kind === 'patch') {
-            renderPatchApprovalBody(container, message, approval);
+            ctx.ui.renderPatchApprovalBody(container, message, approval);
             return;
         }
         if (approval.kind === 'worktree') {
@@ -584,7 +569,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         verb.className = 'ai-tool-verb';
         verb.textContent = meta.verb;
         // 执行中：头部最前放旋转加载图标（替代旧 border-left 指示）
-        // 相位以消息对象为键：refreshToolWrap / renderMessages 整卡重建后接着转，不回弹。
+        // 相位以消息对象为键：refreshToolWrap / ctx.ui.renderMessages 整卡重建后接着转，不回弹。
         if (live) {
             head.appendChild(makeToolSpinner(cardSpinStart, message));
         }
@@ -1312,7 +1297,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     guardState === 'warned' || guardState === 'pending' ||
                     guardState === 'continued' || guardState === 'stopped');
             }
-            renderThinkBody(think.querySelector('.ai-think-body'), message, !!streaming);
+            ctx.ui.renderThinkBody(think.querySelector('.ai-think-body'), message, !!streaming);
             const storedThink = thinkFoldState.get(thinkKey);
             if (storedThink !== undefined) think.classList.toggle('collapsed', storedThink);
             else think.classList.toggle('collapsed',
@@ -1347,7 +1332,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     // 轮结束（streaming=false）不移植：让带最终源码的新占位留下供 mountCard 渲染，
                     // 复用旧节点会拿到半截源码、画出半张图。
                     const parked = parkPendingWidgets(md);
-                    md.innerHTML = renderMarkdown(content);
+                    md.innerHTML = ctx.ui.renderMarkdown(content);
                     enhanceAICodeBlocks(md);
                     resolveAIImages(md);
                     if (enhanceAIFileRefs) enhanceAIFileRefs(md);
@@ -1456,10 +1441,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 updateLiveTools(box, live, message);
             }
             // 非流式渲染完成后补渲染 mermaid 占位（AI 回复里的 ```mermaid 围栏，报告 §1.3.3）
-            if (!streaming && typeof renderMermaidBlocks === 'function') {
+            if (!streaming && typeof ctx.ui.renderMermaidBlocks === 'function') {
                 const mdEl = bubble.querySelector('.ai-md');
                 if (mdEl && mdEl.querySelector('.md-mermaid')) {
-                    renderMermaidBlocks(mdEl).catch(() => {}); // 渲染失败静默：writing-ui 内部已按块兜底
+                    ctx.ui.renderMermaidBlocks(mdEl).catch(() => {}); // 渲染失败静默：writing-ui 内部已按块兜底
                 }
             }
         }

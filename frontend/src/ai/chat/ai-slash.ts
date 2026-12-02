@@ -4,6 +4,7 @@
 import {AI_COMMANDS, aiClamp} from '../core/ai-constants.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 // 面板注入的宽 ctx 与命令/技能动态对象，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
@@ -65,6 +66,8 @@ export function findSkillBySlashToken(skills: Dict[] | null | undefined, token: 
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AISlashDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     addAttachment: any;
     attachSkillByName: any;
     clearCurrentSession: any;
@@ -86,7 +89,6 @@ export type AISlashDeps = {
     showSkillsDialog: any;
     slashState: any;
     startCompact: any;
-    updateSendState: any;
 };
 
 export function createAISlash(ctx: AISlashDeps) {
@@ -94,7 +96,6 @@ export function createAISlash(ctx: AISlashDeps) {
     const slashState = ctx.slashState;
     const positionOverlays = ctx.positionOverlays;
     const resizeInput = ctx.resizeInput;
-    const updateSendState = ctx.updateSendState;
     const contextSummaryText = ctx.contextSummaryText;
     const startCompact = ctx.startCompact;
     const clearCurrentSession = ctx.clearCurrentSession;
@@ -308,7 +309,7 @@ export function createAISlash(ctx: AISlashDeps) {
             el.input.value = '';
             resizeInput();
         }
-        updateSendState();
+        ctx.ui.updateSendState();
         switch (command.name) {
             case '/context':
                 try {
@@ -363,7 +364,7 @@ export function createAISlash(ctx: AISlashDeps) {
                     el.input.value = prompt;
                     el.input.focus();
                     try { el.input.setSelectionRange(prompt.length, prompt.length); } catch (e) {}
-                    updateSendState();
+                    ctx.ui.updateSendState();
                 }
                 showNote('已填入提示词。');
                 break;
@@ -377,7 +378,7 @@ export function createAISlash(ctx: AISlashDeps) {
                     el.input.value = prompt;
                     el.input.focus();
                     try { el.input.setSelectionRange(prompt.length, prompt.length); } catch (e) {}
-                    updateSendState();
+                    ctx.ui.updateSendState();
                 }
                 showNote('已填入提示词。');
                 break;

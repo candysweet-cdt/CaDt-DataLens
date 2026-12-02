@@ -4,6 +4,7 @@ import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, AI_PRESETS, aiNowId,
 } from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 // 宿主注入的宽配置对象（ctx / extras / opt / 配置项），逐字段在消费处收窄。
 type Dict = Record<string, any>;
@@ -14,13 +15,14 @@ type Dict = Record<string, any>;
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIPreferenceSettingsDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     aiPathKey: any;
     defaultProfile: any;
     flash: any;
     getConfig: any;
     opt: any;
     promptById: any;
-    renderProfileSelect: any;
     saveAIConfig: any;
     showNameDialog: any;
 };
@@ -30,7 +32,6 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
     const opt = ctx.opt;
     const flash = ctx.flash;
     const saveAIConfig = ctx.saveAIConfig;
-    const renderProfileSelect = ctx.renderProfileSelect;
     const defaultProfile = ctx.defaultProfile;
     const promptById = ctx.promptById;
     const aiPathKey = ctx.aiPathKey;
@@ -201,7 +202,7 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
         getConfig().profiles.push(profile);
         getConfig().activeProfileId = profile.id;
         saveAIConfig();
-        renderProfileSelect();
+        ctx.ui.renderProfileSelect();
         extras.renderModelList();
         extras.openModelEditor(profile.id);
         extras.setSettingsStatus('预设已添加：' + preset.name + '，请填写 API Key 并拉取模型列表', 'ok');

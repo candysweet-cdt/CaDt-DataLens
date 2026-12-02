@@ -6,6 +6,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {sandboxModeLabel} from '../security/ai-sandbox-grant.ts';
 import {buildAgentTree, flattenAgentTree} from './ai-agent-tree.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 // 子代理 HUD 条目的双维度判重器：key（agent-*）与 toolCallId（模型 call.id）任一命中即视为同一条。
 // 为什么两个维度：正常数据两者都有；历史会话的 spawn_agent meta 被旧版 normalizeMessage 剥掉了
@@ -29,6 +30,8 @@ export function makeHudDeduper() {
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIHeadHudDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     agentRegistry: any;
     bgJobIndex: any;
     currentSession: any;
@@ -40,8 +43,6 @@ export type AIHeadHudDeps = {
     openTermTab: any;
     panel: any;
     reconcileBgJobs: any;
-    renderChipsPopExtra: any;
-    renderSessionList: any;
     sessionById: any;
     setChipsPopKind: any;
 };
@@ -56,7 +57,6 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     const bgJobIndex = ctx.bgJobIndex;
     const agentRegistry = ctx.agentRegistry;
     const openTermTab = ctx.openTermTab;
-    const renderSessionList = ctx.renderSessionList;
     const reconcileBgJobs = ctx.reconcileBgJobs;
     const getChipsPopKind = ctx.getChipsPopKind;
     const setChipsPopKind = ctx.setChipsPopKind;
@@ -69,7 +69,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     // 团队详情标签页的打开入口（悬浮窗不提供内容区，面板会注入 null）
     const openAgentTeamTab = ctx.openAgentTeamTab;
 
-    let hudReady = false;             // HUD 块执行完才置真，之前的 renderSessionList 调用跳过
+    let hudReady = false;             // HUD 块执行完才置真，之前的 ctx.ui.renderSessionList 调用跳过
     const AGENT_STATE_LABEL: Record<string, any> = {running: '运行中', done: '已完成', error: '失败', stopped: '已停止'};
     // 智能体团队弹层的折叠态：按 agent.key 记，弹层重渲染（开关 / 切 chip / 实时刷新）后保留。
     const agentCollapsed = new Set();
@@ -79,7 +79,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     const AGENT_TREE_MAX_INDENT = 4;
 
     // ---- 头部 HUD：会话标题 + 智能体团队 / 后台终端入口 ----
-    // 标题显示当前会话标题（自动标题/改名/切换经 renderSessionList 统一走 updateHeadHud）；
+    // 标题显示当前会话标题（自动标题/改名/切换经 ctx.ui.renderSessionList 统一走 updateHeadHud）；
     // 两个 chip 是常驻入口：智能体团队（子代理状态）与后台终端（background_command 作业）。
 
     function sessionTitleOf(sessionId?: any) {
@@ -227,7 +227,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     // 后台作业 / 子代理状态变化：刷新头部角标，并让「会话列表的运行中标记」跟上。
     function notifyBackgroundActivity() {
         refreshHeadChips();
-        renderSessionList();
+        ctx.ui.renderSessionList();
     }
 
     // 弹层开着时的实时刷新：状态变化只重绘弹层内容，不丢折叠态 / 滚动位置 / 键盘焦点。
@@ -345,7 +345,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         if (!el.chipsPop) return;
         el.chipsPop.textContent = '';
         // 其它域的弹层内容（如计时器）：经 ctx 注入的钩子接管，返回 true 表示已渲染
-        if (typeof ctx.renderChipsPopExtra === 'function' && ctx.renderChipsPopExtra(kind, el.chipsPop)) return;
+        if (typeof ctx.ui.renderChipsPopExtra === 'function' && ctx.ui.renderChipsPopExtra(kind, el.chipsPop)) return;
         const title = document.createElement('div');
         title.className = 'ai-chips-pop-title';
         const titleText = document.createElement('span');

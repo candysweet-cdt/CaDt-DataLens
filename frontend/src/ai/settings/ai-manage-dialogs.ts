@@ -11,6 +11,7 @@ import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {archivedTotalOf} from '../panel/pure-metrics.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 /**
  * createAIManageDialogs 的依赖。
@@ -20,6 +21,8 @@ import {archivedTotalOf} from '../panel/pure-metrics.ts';
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AIManageDialogsDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     MEMORY_NAME_RULE: any;
     aiNormalizePath: any;
     askConfirm: any;
@@ -52,7 +55,6 @@ export type AIManageDialogsDeps = {
     setFloatCollapsed: any;
     showNote: any;
     toolsTokenEstimate: any;
-    updateContextCount: any;
 };
 
 export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
@@ -67,7 +69,6 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     const persistSessions = ctx.persistSessions;
     const saveAIConfig = ctx.saveAIConfig;
     const positionOverlays = ctx.positionOverlays;
-    const updateContextCount = ctx.updateContextCount;
     const buildApiMessages = ctx.buildApiMessages;
     const assembleSystemContext = ctx.assembleSystemContext;
     const effectiveSystemPrompt = ctx.effectiveSystemPrompt;
@@ -223,7 +224,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
                 persistSessions();
                 closeAIDialog();
                 showNote('已保存本会话提示词（下一轮生效）。');
-                updateContextCount();
+                ctx.ui.updateContextCount();
             }),
         ];
         openAIDialog('会话提示词', [selectRow, textRow, status], footer);
@@ -473,7 +474,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             getConfig().disabledSkills = [...disabled];
             saveAIConfig();
             invalidateSkillsCache();
-            updateContextCount();
+            ctx.ui.updateContextCount();
         }
 
         // 「不在 AI 索引」开关：只隐藏系统提示词里的索引行；技能仍可被输入框附加与 skill_use 加载
@@ -484,7 +485,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             getConfig().hiddenSkills = [...hidden];
             saveAIConfig();
             invalidateSkillsCache();
-            updateContextCount();
+            ctx.ui.updateContextCount();
         }
 
         async function reload() {

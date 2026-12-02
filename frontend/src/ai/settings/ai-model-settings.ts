@@ -8,6 +8,7 @@ import {
     modelEntryOf,
     resolveModelId,
 } from '../core/ai-config-model.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
     aiNowId,
 } from '../core/ai-constants.ts';
@@ -23,6 +24,8 @@ import {usageCompactLine} from '../usage/ai-usage-quota.ts';
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIModelSettingsDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     activeProfile: any;
     askConfirm: any;
     currentSession: any;
@@ -35,12 +38,8 @@ export type AIModelSettingsDeps = {
     isOpen: any;
     opt: any;
     queryUsageForAccount: any;
-    renderMessages: any;
-    renderModelChip: any;
-    renderProfileSelect: any;
     saveAIConfig: any;
     switchProfile: any;
-    updateComposerState: any;
 };
 
 export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
@@ -49,17 +48,15 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     const flash = ctx.flash;
     const askConfirm = ctx.askConfirm;
     const saveAIConfig = ctx.saveAIConfig;
-    const updateComposerState = ctx.updateComposerState;
-    const renderMessages = ctx.renderMessages;
     const isOpen = ctx.isOpen;
     // 账号增删后重绘主区：空态「尚未配置 AI / 未配置模型」与模型 chip 都按 profileOf(session)
-    // 画在消息区里，updateComposerState 只刷发送按钮/hint，不重画主区——不调这条就会停在旧空态，
+    // 画在消息区里，ctx.ui.updateComposerState 只刷发送按钮/hint，不重画主区——不调这条就会停在旧空态，
     // 直到关掉面板重开（与 switchProfile / importAIConfig 的收尾口径一致）。
     const refreshMainView = () => {
-        if (typeof updateComposerState === 'function') updateComposerState();
-        if (typeof ctx.renderModelChip === 'function') ctx.renderModelChip();
-        if (typeof renderMessages === 'function' && typeof isOpen === 'function' &&
-            isOpen() && ctx.currentSession && ctx.currentSession()) renderMessages(true);
+        if (typeof ctx.ui.updateComposerState === 'function') ctx.ui.updateComposerState();
+        if (typeof ctx.ui.renderModelChip === 'function') ctx.ui.renderModelChip();
+        if (typeof ctx.ui.renderMessages === 'function' && typeof isOpen === 'function' &&
+            isOpen() && ctx.currentSession && ctx.currentSession()) ctx.ui.renderMessages(true);
     };
     const enhanceSelect = typeof ctx.enhanceSelect === 'function' ? ctx.enhanceSelect : null;
     // 额度查询域：extras.usageQuota 是惰性 getter（管线在 ai-panel 构造）；
@@ -79,7 +76,6 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             modelEditorStackHandle = null;
         }
     }
-    const renderProfileSelect = ctx.renderProfileSelect;
     const activeProfile = ctx.activeProfile;
     const defaultModelEntry = ctx.defaultModelEntry;
     const defaultProfile = ctx.defaultProfile;
@@ -117,7 +113,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         profiles.splice(target, 0, moved);
         saveAIConfig();
         extras.refreshSettingsPane();
-        renderProfileSelect();
+        ctx.ui.renderProfileSelect();
         renderModelList();
         return true;
     }
@@ -501,7 +497,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             if (opt.modelEditor) opt.modelEditor.classList.add('hidden');
             if (opt.modelEditorMask) opt.modelEditorMask.classList.add('hidden');
             extras.refreshSettingsPane();
-            renderProfileSelect();
+            ctx.ui.renderProfileSelect();
             renderModelList();
             refreshMainView();
             flash('模型账号已保存：' + name + '（' + entries.length + ' 个模型）');
@@ -526,7 +522,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         if (opt.modelEditorMask) opt.modelEditorMask.classList.add('hidden');
         saveAIConfig();
         extras.refreshSettingsPane();
-        renderProfileSelect();
+        ctx.ui.renderProfileSelect();
         renderModelList();
         refreshMainView();
     }
@@ -640,7 +636,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         getConfig().activeProfileId = copy.id;
         saveAIConfig();
         extras.refreshSettingsPane();
-        renderProfileSelect();
+        ctx.ui.renderProfileSelect();
         renderModelList();
         openModelEditor(copy.id);
     }
@@ -659,7 +655,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             if (usageQuota) usageQuota().invalidate(id);
             saveAIConfig();
             extras.refreshSettingsPane();
-            renderProfileSelect();
+            ctx.ui.renderProfileSelect();
             renderModelList();
             refreshMainView();
             flash('已删除模型账号：' + (profile.name || '未命名'));

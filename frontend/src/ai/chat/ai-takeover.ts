@@ -18,6 +18,7 @@ import {pendingPlanOf, planApprovalKey} from './ai-plan-approval.ts';
 import {createAIActionApprovalCard} from '../security/ai-action-approval-card.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {lastAssistantIndex} from '../panel/pure-metrics.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 // 审批卡判定区的行描述（纯函数，ai-takeover.test.mjs 覆盖）：
 // info = {engine: '线性'|'语义'|插件短名, score, threshold, aiReason}。
@@ -118,6 +119,8 @@ function buildClassifyVerdict(info: any) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AITakeoverDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     AI_CHEVRON_SVG: any;
     acceptPlan: any;
     compactOf: any;
@@ -139,9 +142,6 @@ export type AITakeoverDeps = {
     pendingApprovals: any;
     positionOverlays: any;
     projectRulesPath: any;
-    renderDiffInto: any;
-    renderMarkdown: any;
-    renderMessageQueue: any;
     scrollToBottom: any;
     setApprovalTakeoverCollapsed: any;
     setApprovalTakeoverKey: any;
@@ -173,8 +173,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const isSessionBusy = createSessionBusyProbe({streamOf, compactOf});
     const positionOverlays = ctx.positionOverlays;
     const AI_CHEVRON_SVG = ctx.AI_CHEVRON_SVG;
-    const renderDiffInto = ctx.renderDiffInto;
-    const renderMessageQueue = ctx.renderMessageQueue;
     const getApprovalTakeoverKey = ctx.getApprovalTakeoverKey;
     const setApprovalTakeoverKey = ctx.setApprovalTakeoverKey;
     const getApprovalTakeoverCollapsed = ctx.getApprovalTakeoverCollapsed;
@@ -183,7 +181,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const setDismissedPlanApproval = ctx.setDismissedPlanApproval;
     const getStickBottom = ctx.getStickBottom;
     const toolMeta = ctx.toolMeta;
-    const renderMarkdown = ctx.renderMarkdown;
     const acceptPlan = ctx.acceptPlan;
     // 计划卡「查看完整计划」（ai-panel 注入）：已批准开 .cadt/plan/ 的真文件，未批准开虚拟只读预览
     const openPlan = typeof ctx.openPlan === 'function' ? ctx.openPlan : null;
@@ -466,7 +463,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
                     '（可勾选记住，免下次再问）；应用数据目录始终拒绝写入。';
                 body.appendChild(note);
             }
-            renderDiffInto(body, approval);
+            ctx.ui.renderDiffInto(body, approval);
             if (approval.truncated) {
                 const more = document.createElement('div');
                 more.className = 'ai-approval-more';
@@ -971,7 +968,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         // 计划格式不伤），走共享渲染链（markdown-it → DOMPurify → hljs），原始 HTML 不执行。
         // 「查看完整计划」放预览区**外面**（固定可见，不跟着内容滚走），点击打开虚拟只读预览（不写盘）。
         const slice = planPreviewSlice(text, PLAN_PREVIEW_CHARS);
-        preview.innerHTML = renderMarkdown(slice.text + (slice.truncated ? '\n\n…' : ''));
+        preview.innerHTML = ctx.ui.renderMarkdown(slice.text + (slice.truncated ? '\n\n…' : ''));
         const openFull = document.createElement('button');
         openFull.type = 'button';
         openFull.className = 'dlg-btn ai-plan-file-open';
@@ -1078,7 +1075,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             permission.addEventListener('click', () => {
                 setScope('edit');
                 updateComposerTakeover(true);
-                renderMessageQueue();
+                ctx.ui.renderMessageQueue();
             });
             foot.appendChild(permission);
         }
@@ -1089,7 +1086,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         continueBtn.addEventListener('click', () => {
             setDismissedPlanApproval(key);
             updateComposerTakeover(true);
-            renderMessageQueue();
+            ctx.ui.renderMessageQueue();
             if (el.input) el.input.focus();
             flash('已按你的意见继续规划');
         });

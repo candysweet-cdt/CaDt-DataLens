@@ -17,8 +17,11 @@ import {aiTextOf, aiClampInt} from '../../core/ai-constants.ts';
 // 判据：无副作用、不读宿主状态、不写 DOM —— 它们从来就不该是依赖。
 import {formatTerminalList, formatTerminalRead, terminalSendLabel} from '../ai-terminal-tools.ts';
 import {evaluatePermissionRules} from '../../security/ai-permissions.ts';
+import type {AIUiPort} from '../../core/ai-ui-port.ts';
 
 export type CommandBundleDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     /** 后端绑定（AICommandStatus / AICommandStop 等）。 */
     backend: any;
     /** 后台作业登记与增量游标（作业索引由 subagents 自持，宿主只写不读）。 */
@@ -70,7 +73,6 @@ export type CommandBundleDeps = {
     /** wipe-guard 实例（可能为空）。 */
     wipeguard: () => any;
     /** 工具卡刷新。 */
-    refreshToolWrap: (session: any, toolMessage: any) => void;
     /** shell 常量与终端宿主。 */
     shell: {
         timeoutMaxMs: number;
@@ -186,7 +188,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             if (deps.wipeguard()) await deps.wipeguard().preCommand(deps.sandbox.scopeRoot(ctx.session));
             ctx.toolMessage.status = 'running';
             ctx.toolMessage.content = '正在启动…';
-            deps.refreshToolWrap(ctx.session, ctx.toolMessage);
+            deps.ui.refreshToolWrap(ctx.session, ctx.toolMessage);
             let job;
             try {
                 job = sandbox
@@ -224,7 +226,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
                     onExit: (code: any) => deps.bgLive.finish(job.jobId, code, {wake: true}),
                 });
             }
-            deps.refreshToolWrap(ctx.session, ctx.toolMessage);
+            deps.ui.refreshToolWrap(ctx.session, ctx.toolMessage);
             return '已在后台启动：jobId=' + job.jobId + '（Shell：' + (job.shell || '未知') + '）\n' +
                 (job.sandboxMode
                     ? '沙箱：' + job.sandboxMode + '（' + (job.enforcement || 'partial') + '）· 写根：' + ((sandbox && sandbox.workspaceRoot) || '无') + '\n'
@@ -344,7 +346,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             ctx.toolMessage.content = '执行中…';
             // runId 注册到 Go 取消注册表：用户停止会话时按 id 杀进程树（AIStopShellRun）
             ctx.toolMessage.runId = (ctx.session.id || 'session') + '#shell-' + (ctx.toolMessage.toolCallId || deps.shell.nextRunSeq());
-            deps.refreshToolWrap(ctx.session, ctx.toolMessage);
+            deps.ui.refreshToolWrap(ctx.session, ctx.toolMessage);
             let result;
             try {
                 result = sandbox

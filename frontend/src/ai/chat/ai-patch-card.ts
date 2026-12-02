@@ -4,6 +4,7 @@
 // 函数体逐字搬移；el0 随唯一消费域迁入本模块。
 import {iconSvg} from '../../core/icons.ts';
 import {aiNowId} from '../core/ai-constants.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 /**
  * createAIPatchCard 的依赖（由模块内实际用法反推，值类型暂标 any）。
@@ -11,6 +12,8 @@ import {aiNowId} from '../core/ai-constants.ts';
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIPatchCardDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     AI_CHEVRON_SVG: any;
     decideApproval: any;
     el: any;
@@ -20,8 +23,6 @@ export type AIPatchCardDeps = {
     openPath: any;
     pendingApprovals: any;
     persistSessions: any;
-    refreshToolWrap: any;
-    renderSessionList: any;
     setApprovalTakeoverCollapsed: any;
     setApprovalTakeoverKey: any;
 };
@@ -30,10 +31,8 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
     const el = ctx.el;
     const openPath = ctx.openPath;
     const persistSessions = ctx.persistSessions;
-    const refreshToolWrap = ctx.refreshToolWrap;
     const decideApproval = ctx.decideApproval;
     const pendingApprovals = ctx.pendingApprovals;
-    const renderSessionList = ctx.renderSessionList;
     const getApprovalTakeoverKey = ctx.getApprovalTakeoverKey;
     const setApprovalTakeoverKey = ctx.setApprovalTakeoverKey;
     const getApprovalTakeoverCollapsed = ctx.getApprovalTakeoverCollapsed;
@@ -68,12 +67,12 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         toolMessage.status = 'pending';
         toolMessage.content = '等待用户审批补丁…';
         persistSessions();
-        refreshToolWrap(session, toolMessage);
+        ctx.ui.refreshToolWrap(session, toolMessage);
         const key = toolMessage.toolCallId || aiNowId('patch-');
         const entry = {session, toolMessage, resolve: null, approval};
         pendingApprovals.set(key, entry);
         updateComposerTakeover(true);
-        renderSessionList();
+        ctx.ui.renderSessionList();
         if (notifyWaiting) {
             notifyWaiting(session, approval, 'AI 待审批',
                 (session.title || '会话') + ' · 补丁待审批：' + (approval.summary || approval.relPath || '未命名'));

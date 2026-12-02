@@ -924,6 +924,41 @@ export function createAIPanel(options) {
         prefCount: document.getElementById('ai-opt-pref-count'),
     };
 
+    // ── 宿主界面重绘出口（D 类依赖倒置，2026-12）──────────────────────
+    // 20 个 AI 模块原本各收 1–9 个渲染回调（共 54 个键），去重后只有 21 个不同动作，
+    // 且高度重复（renderMessages 出现在 6 个模块、renderSessionList 6 个、renderMarkdown 4 个）。
+    // 现收成一个共享端口 core/ai-ui-port.ts 的 AIUiPort，各模块 Deps 只留 `ui: AIUiPort`，
+    // 这里构造**一个**实例复用给所有模块；新增重绘点只改 port 定义这一处。
+    //
+    // 全部用箭头延迟求值：下面这些函数多数是函数声明（提升），少部分是后置的 const，
+    // 拍快照会在构造期拿到 undefined。
+    const aiUiPort = {
+        renderMessages: (...args) => renderMessages(...args),
+        renderMarkdown: (...args) => renderMarkdown(...args),
+        renderMermaidBlocks: (...args) => renderMermaidBlocks(...args),
+        renderDiffInto: (...args) => renderDiffInto(...args),
+        renderMessage: (...args) => renderMessage(...args),
+        renderSessionList: (...args) => renderSessionList(...args),
+        renderWindows: (...args) => renderWindows(...args),
+        updateHeadHud: (...args) => updateHeadHud(...args),
+        renderChipsPopExtra: (...args) => renderChipsPopExtra(...args),
+        renderMessageQueue: (...args) => renderMessageQueue(...args),
+        updateSendState: (...args) => updateSendState(...args),
+        updateComposerState: (...args) => updateComposerState(...args),
+        updateComposerTakeover: (...args) => updateComposerTakeover(...args),
+        updateSlash: (...args) => updateSlash(...args),
+        updateContextCount: (...args) => updateContextCount(...args),
+        renderModelChip: (...args) => renderModelChip(...args),
+        renderProfileSelect: (...args) => renderProfileSelect(...args),
+        renderCtxPopover: (...args) => renderCtxPopover(...args),
+        refreshToolWrap: (...args) => refreshToolWrap(...args),
+        refreshPlugins: (...args) => refreshPlugins(...args),
+        renderPendingApprovalPlaceholder: (...args) => renderPendingApprovalPlaceholder(...args),
+        renderPatchApprovalBody: (...args) => renderPatchApprovalBody(...args),
+        renderThinkBody: (...args) => renderThinkBody(...args),
+        updateCtxBanner: (...args) => updateCtxBanner(...args),
+    };
+
     // ── 以下两个模块提前创建（2026-12 TDZ 修复）──────────────────────────
     // 它们原本在文件后段，但 createSessionData() 会读 desktopMod.installedCount()，
     // 而 createSessionData 经「启动时无可恢复会话」的兜底路径在下面几行就会执行。
@@ -2982,6 +3017,7 @@ export function createAIPanel(options) {
 
     // 会话列表域（阶段 3 拆出：ai-session-list.js；sessions 只读经 getSessions，stickBottom 经 setStickBottom）
     const sessionListMod = createAISessionList({
+            ui: aiUiPort,
         el,
         sessionListEl,
         // 会话过滤（漏斗 + 过滤行 + 输入）：交互与状态都在会话列表域内
@@ -3102,6 +3138,7 @@ export function createAIPanel(options) {
 
     // AI 设置页（阶段 3 拆出：ai-settings-dialog.ts；config 经 getConfig 读，sessions 写经 setSessions）
     const settingsMod = createAISettingsDialog({
+            ui: aiUiPort,
         el, panel, opt, settings, saveSettings, flash, askConfirm, backend, readTextFile,
         modelCatalog,
         isOpen, currentSession, persistSessions, saveAIConfig: () => cfgWriter.save(),
@@ -3261,6 +3298,7 @@ export function createAIPanel(options) {
 
     // 定时任务域（阶段 3 拆出：ai-schedule.js；sessions 模块内只读，经 getSessions 访问）
     const scheduleMod = createAISchedule({
+            ui: aiUiPort,
         opt,
         el,
         backend,
@@ -4957,6 +4995,7 @@ export function createAIPanel(options) {
     // 依赖面板闭包（系统上下文组装 / 记忆缓存 / 附件），留守并经 ctx 注入。下方别名让
     // 既有调用点（渲染 / 事件绑定）零改动。
     const usageMod = createAIUsageUI({
+            ui: aiUiPort,
         el,
         currentSession,
         renderCtxPopover,
@@ -13722,6 +13761,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 提示词 / 记忆 / 技能管理对话框（阶段 3 拆出：ai-manage-dialogs.js；config 经 getConfig() 读）
     const dialogsMod = createAIManageDialogs({
+            ui: aiUiPort,
         el,
         // 浮动窗折叠状态：openAIDialog 打开对话框前先展开浮窗（访问器延迟读）
         getFloatCollapsed: () => !!(floatWindow && floatCollapsed),
@@ -14069,6 +14109,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 斜杠命令（阶段 3 拆出：ai-slash.ts；slashState 与输入区共享同一对象）
     const slashMod = createAISlash({
+            ui: aiUiPort,
         el,
         slashState,
         positionOverlays,
@@ -15146,6 +15187,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 输入区接管卡（阶段 3 拆出：ai-takeover.js；approvalTakeover* / dismissedPlanApproval / stickBottom 经访问器读写）
     const takeoverMod = createAITakeover({
+            ui: aiUiPort,
         el,
         flash,
         openPath,
@@ -15253,6 +15295,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 只构造一次、从不重新赋值：这是模块句柄不是可变状态（原写成 let 属误分类）。
     const composerMod = createAIComposer({
+            ui: aiUiPort,
         el,
         backend,
         compactOf,
@@ -15352,6 +15395,7 @@ async function requestApproval(session, toolMessage, info) {
     // 消息排队 / 插话（阶段 3 拆出：ai-message-queue.js；队列状态与所有权都在该模块内部，
     // attachments / dismissedPlanApproval / stream 经访问器读写）
     const queueMod = createAIMessageQueue({
+            ui: aiUiPort,
         el,
         inboxWaiters,
         streams,
@@ -15596,6 +15640,7 @@ async function requestApproval(session, toolMessage, info) {
     // 三态投递（忙→排队 / 压缩中→排队 / 空闲→startSessionTurn 唤醒）都在模块内部，
     // panel 只保留三个消费点与工具执行处的薄调用。
     const noticesMod = createAIAgentNotices({
+            ui: aiUiPort,
         inboxWaiters,
         sessionById,
         streamOf,
@@ -15861,6 +15906,7 @@ async function requestApproval(session, toolMessage, info) {
         // T3-1：命令查询与停止（只读状态 / 停作业，无审批分支）。后台作业四张表由
         // createAISubagents 自持，这里取活引用——归属校验与游标必须和事件侧是同一份。
         createCommandToolHandlers({
+            ui: aiUiPort,
             backend: backend,
             jobs: {
                 ownerOf: (id) => subagentsMod.bgJobIndexRef().get(id),
@@ -15960,6 +16006,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 子代理域（阶段 3 拆出：ai-subagents.js；hudReady/chipsPopKind 经访问器，注册表经 ctx 注入）
     const subagentsMod = createAISubagents({
+            ui: aiUiPort,
         el,
         panel,
         backend,
@@ -16146,6 +16193,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 工具卡 / 审批卡渲染（阶段 3 拆出：ai-tool-cards.js；构造置于 init 之前（init 的渲染路径会触达工具卡与 HUD 别名））
     const toolCardsMod = createAIToolCards({
+            ui: aiUiPort,
         copyText,
         flash,
         backend,

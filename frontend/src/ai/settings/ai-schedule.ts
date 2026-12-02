@@ -10,6 +10,7 @@ import {schedFireKey} from '../../core/storage-keys.ts';
 import {normalizeScheduleScope, scheduleScopeOptions, resolveScheduleScope, resolveOnceAt, splitOnceAt} from './ai-schedule-scope.ts';
 import {sessionFilterHit} from '../session/ai-session-list.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 /**
  * createAISchedule 的依赖。
@@ -19,6 +20,8 @@ import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AIScheduleDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     askConfirm: any;
     backend: any;
     chipSchedules: any;
@@ -48,7 +51,6 @@ export type AIScheduleDeps = {
     opt: any;
     persistSessions: any;
     pinSessionModel: any;
-    renderSessionList: any;
     sendAppMessage: any;
     sessionActivity: any;
     sessionTitleById: any;
@@ -75,7 +77,6 @@ export function createAISchedule(ctx: AIScheduleDeps) {
     const open = ctx.open;
     const newSession = ctx.newSession;
     const persistSessions = ctx.persistSessions;
-    const renderSessionList = ctx.renderSessionList;
     const switchSession = ctx.switchSession;
     const streamOf = ctx.streamOf;
     const compactOf = ctx.compactOf;
@@ -375,7 +376,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             // 弹层开着时原位重渲染（重新定位）
             if (typeof ctx.onSchedulesChanged === 'function') ctx.onSchedulesChanged();
             // 会话列表条目的「定时」胶囊按同一份缓存取数，任务 CRUD / 触发后跟着重绘。
-            if (typeof ctx.renderSessionList === 'function') ctx.renderSessionList();
+            if (typeof ctx.ui.renderSessionList === 'function') ctx.ui.renderSessionList();
             if (typeof onReady === 'function') onReady(scheduleListCache);
         }).catch(() => {
             // 列表读取失败：胶囊回退隐藏（设置页打开时已有错误呈现）
@@ -894,7 +895,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
                 // 用户自己设的定时任务，唤醒即恢复归档（§4.13.4：与「外部投递拒收归档会话」是两套语义）
                 session.archivedAt = 0;
                 persistSessions();
-                renderSessionList();
+                ctx.ui.renderSessionList();
                 flash('定时任务目标会话已归档，已自动取消归档：' + (session.title || '新会话'));
             }
             const receipt = deliverAgentNotice(session, {

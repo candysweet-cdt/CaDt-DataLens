@@ -3,6 +3,7 @@
 import {
     commandFamilySignature, commandText, matchCommandRule,
 } from './ai-command-rules.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
     modelRefLabel, resolveModelRef,
 } from '../core/ai-config-model.ts';
@@ -33,6 +34,8 @@ type RulesTable = ReturnType<typeof normalizePermissionRules>;
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIPermissionSettingsDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     aiNormalizePath: any;
     aiPathKey: any;
     aiProjectRoot: any;
@@ -50,7 +53,6 @@ export type AIPermissionSettingsDeps = {
     openSettings: any;
     opt: any;
     readTextFile: any;
-    refreshPlugins: any;
     saveAIConfig: any;
 };
 
@@ -72,7 +74,6 @@ export function createAIPermissionSettings(ctx: AIPermissionSettingsDeps, extras
     const openSettings = ctx.openSettings;
     const getPluginCommandClassifiers = ctx.getPluginCommandClassifiers;
     const getPluginLoadErrors = typeof ctx.getPluginLoadErrors === 'function' ? ctx.getPluginLoadErrors : null;
-    const refreshPlugins = typeof ctx.refreshPlugins === 'function' ? ctx.refreshPlugins : null;
     const getPermissionAudit = ctx.getPermissionAudit;
 
 // 插件注册表可能在异步加载中变化（启动加载 / 市场装完 / 刷新）：loadPlugins 完成时广播
@@ -450,9 +451,9 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         // 完成后经 cadt-plugins-loaded 事件回填下拉与状态行
         const pluginsNow = typeof getPluginCommandClassifiers === 'function' ? getPluginCommandClassifiers() : [];
         const loadErrorsNow = getPluginLoadErrors ? getPluginLoadErrors() : [];
-        if (!pluginsNow.length && !loadErrorsNow.length && !semanticAutoRecheckDone && refreshPlugins) {
+        if (!pluginsNow.length && !loadErrorsNow.length && !semanticAutoRecheckDone && ctx.ui.refreshPlugins) {
             semanticAutoRecheckDone = true;
-            Promise.resolve(refreshPlugins()).catch(() => {}); // loadPlugins 自己收集错误，完成后事件回填
+            Promise.resolve(ctx.ui.refreshPlugins()).catch(() => {}); // loadPlugins 自己收集错误，完成后事件回填
         }
     }
 

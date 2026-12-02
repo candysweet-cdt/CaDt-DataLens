@@ -1,6 +1,6 @@
 // ai-usage-ui.js：用量 UI 域——本轮用量浮层、统计行弹层（会话 / tokens）与用量合计 /
 // 格式化纯函数。方案 V3 从 ai-panel.js 逐字搬移（docs/finished-plans/side-chat-tab.md §7.3）；
-// 上下文弹层（renderCtxPopover）依赖面板闭包过深（系统上下文组装 / 记忆缓存 / 附件），
+// 上下文弹层（ctx.ui.renderCtxPopover）依赖面板闭包过深（系统上下文组装 / 记忆缓存 / 附件），
 // 留在面板，经 ctx 注入给 toggleStatsPop。
 //
 // sessionUsageTotals 是纯数据核：面板统计行、两个弹层、支线标签页统计行共用同一份口径。
@@ -9,6 +9,7 @@
 import {accumulateUsage, emptyUsageAcc, normalizeArchivedUsage} from '../session/ai-session-store.ts';
 import {overlayStack} from '../../core/overlay-stack.ts';
 import {iconSvg} from '../../core/icons.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 export function aiFormatCompactTokens(value: any) {
     const num = Math.max(0, Math.round(Number(value) || 0));
@@ -85,16 +86,16 @@ export function sessionUsageTotals(session: any) {
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIUsageUIDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     currentSession: any;
     el: any;
-    renderCtxPopover: any;
 };
 
 export function createAIUsageUI(ctx: AIUsageUIDeps) {
     const el = ctx.el;
     const currentSession = ctx.currentSession;
-    // 惰性转发：renderCtxPopover 是面板闭包里的函数声明（构造早于定义，运行期才调用）
-    const renderCtxPopover = ctx.renderCtxPopover;
+    // 惰性转发：ctx.ui.renderCtxPopover 是面板闭包里的函数声明（构造早于定义，运行期才调用）
 
     // ---------- 本轮用量浮层 ----------
 
@@ -296,7 +297,7 @@ export function createAIUsageUI(ctx: AIUsageUIDeps) {
         pop.classList.remove('hidden');
         openStatsPop = kind;
         positionStatsPop(kind);
-        if (kind === 'ctx') void renderCtxPopover(true);
+        if (kind === 'ctx') void ctx.ui.renderCtxPopover(true);
         else if (kind === 'session') renderSessionPopover();
         else renderTokenPopover();
     }

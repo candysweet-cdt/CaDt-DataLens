@@ -14,6 +14,7 @@ import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retr
 import {encodeAgentEvent} from '../session/ai-session-store.ts';
 import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resume.ts';
 import {presetPromptSections} from './ai-agent-preset.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
     composeAgentCapabilities, subWriteVerdict, subToolDenyText, READ_ONLY_CAPABILITIES,
 } from './agent-capabilities.ts';
@@ -387,6 +388,8 @@ export function agentViewRuntimeText(snapshot: any) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AISubagentsDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     agentDepth: any;
     aiDelay: any;
     auditEvent: any;
@@ -422,9 +425,6 @@ export type AISubagentsDeps = {
     profileOf: any;
     queueLanesOf: any;
     reconcileBgJobs: any;
-    refreshToolWrap: any;
-    renderMarkdown: any;
-    renderSessionList: any;
     requestActionApproval: any;
     saveAgentRun: any;
     session: any;
@@ -448,7 +448,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const backend = ctx.backend;
     const flash = ctx.flash;
     const notifyFailure = typeof ctx.notifyFailure === 'function' ? ctx.notifyFailure : () => {};
-    const renderMarkdown = ctx.renderMarkdown;
     const openTermTab = ctx.openTermTab;
     // 能力确认卡（§6.3）与隔离 worktree 的工作区根：**必须从工厂 deps ctx 解构**——
     // startSubAgent(ctx, input) 的形参 ctx 是工具 ctx（只有 session/toolMessage/stream），
@@ -485,8 +484,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // assistant(tool_calls) 与 tool 结果），与主循环共用面板那一份 flush。
     const flushToolImages = typeof ctx.flushToolImages === 'function' ? ctx.flushToolImages : null;
     const buildApiMessages = ctx.buildApiMessages;
-    const refreshToolWrap = ctx.refreshToolWrap;
-    const renderSessionList = ctx.renderSessionList;
     const aiDelay = ctx.aiDelay;
     const syncBgCardState = ctx.syncBgCardState;
     const reconcileBgJobs = ctx.reconcileBgJobs;
@@ -860,7 +857,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sub.renderTimer = setTimeout(() => {
             sub.renderTimer = 0;
             const session = sessionById(sub.parentSessionId);
-            if (session && sub.parentToolMessage) refreshToolWrap(session, sub.parentToolMessage);
+            if (session && sub.parentToolMessage) ctx.ui.refreshToolWrap(session, sub.parentToolMessage);
             // 子代理详情视图开着时同步实时刷新（docs/finished-plans/ai-head-agents-terminal.md）
             for (const view of agentViews) {
                 if (view.subId ? view.subId === sub.id : view.toolCallId === sub.key) scheduleAgentViewRender(view);
@@ -1293,7 +1290,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         });
         notifyBackgroundActivity();
         persistSessions();
-        refreshToolWrap(parentSession, toolMessage);
+        ctx.ui.refreshToolWrap(parentSession, toolMessage);
         // 先挂 resolve 再启动子代理轮：runSubRound 的同步失败路径（请求抛错/轮次上限/
         // 消息越限/索引丢失）会立刻 finalizeSubAgent，若此时 resolve 尚未挂上，主代理的
         // await 会永远悬挂（实测：子代理失败后主代理卡死无反馈）。见 2026-11-14 修复。
@@ -1962,7 +1959,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 接管守卫：toolMessage 只属于派出它的那个会话。孤儿改挂根会话后 session 是根会话、
         // toolMessage 却在已死父代理的转录里，indexOf 落空会退化成整屏重渲染——先验证归属。
         if (session && sub.parentToolMessage && session.messages.includes(sub.parentToolMessage)) {
-            refreshToolWrap(session, sub.parentToolMessage);
+            ctx.ui.refreshToolWrap(session, sub.parentToolMessage);
         }
         // 孤儿接管：先于本代理自己的结算投递无所谓（两者独立），但要在 subAgents.delete
         // 之后跑——找下级按 parentSessionId === sub.id，子代理条目还在表里。
@@ -2195,7 +2192,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
         notifyBackgroundActivity();
         persistSessions();
-        if (toolMessage && parent) refreshToolWrap(parent, toolMessage);
+        if (toolMessage && parent) ctx.ui.refreshToolWrap(parent, toolMessage);
         // 投递消息必须先消费成 user 消息、再 push 空的 assistant 续写目标。
         // 顺序反了（assistant 在前）时，runSubRound 用 buildApiMessages(sub.session,
         // indexOf(assistant)) 组装请求，只会取到 assistant 之前的消息，这条投递被整体排除，

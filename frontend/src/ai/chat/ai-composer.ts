@@ -10,6 +10,7 @@ import {attachmentPathHint} from '../tools/ai-file-tools.ts';
 import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS} from '../tools/ai-image-policy.ts';
 import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './ai-quote.ts';
 import {dedupeAttachPaths, attachSummary} from './ai-attach-batch.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
     pasteOverflowPlaceholder, countPasteLines,
     PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.ts';
@@ -136,6 +137,8 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AIComposerDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     backend: any;
     compactOf: any;
     currentSession: any;
@@ -161,7 +164,6 @@ export type AIComposerDeps = {
     queue: any;
     readTextFile: any;
     readVideoFile: any;
-    renderMessageQueue: any;
     runSlashCommand: any;
     settings: any;
     showContextMenu: any;
@@ -171,9 +173,6 @@ export type AIComposerDeps = {
     stopGeneration: any;
     submitText: any;
     syncStreamView: any;
-    updateContextCount: any;
-    updateSendState: any;
-    updateSlash: any;
 };
 
 export function createAIComposer(ctx: AIComposerDeps) {
@@ -205,9 +204,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const showImagePreview = ctx.showImagePreview;
     const showNote = ctx.showNote;
     const syncStreamView = ctx.syncStreamView;
-    const updateContextCount = ctx.updateContextCount;
-    const updateSendState = ctx.updateSendState;
-    const updateSlash = ctx.updateSlash;
     const hideSlash = ctx.hideSlash;
     const moveSlashSelection = ctx.moveSlashSelection;
     const runSlashCommand = ctx.runSlashCommand;
@@ -215,7 +211,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const enqueueComposerMessage = ctx.enqueueComposerMessage;
     const interjectComposerMessage = ctx.interjectComposerMessage;
     const preemptComposerMessage = ctx.preemptComposerMessage;
-    const renderMessageQueue = ctx.renderMessageQueue;
     const entryOf = ctx.entryOf;
     const readVideoFile = ctx.readVideoFile;
     // 图片三层限制：经 ctx 取当前投影（未注入时回落内置快照，dev mock 也能跑）。
@@ -341,7 +336,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             onRemove: (item: any) => {
                 attachments = attachments.filter((current: any) => current.id !== item.id);
                 renderAttachments();
-                updateContextCount();
+                ctx.ui.updateContextCount();
             },
             onImageClick: (item: any) => showImagePreview(item),
             onQuoteClick: (item: any) => {
@@ -352,8 +347,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
             // 文件 chip 点击开只读预览：粘贴文本直接看 content，落盘附件按 path 读全文。
             onFileClick: (item: any) => openAttachmentDoc && openAttachmentDoc(item),
         });
-        updateContextCount();
-        updateSendState();
+        ctx.ui.updateContextCount();
+        ctx.ui.updateSendState();
     }
 
     function addAttachment(item: any) {
@@ -946,7 +941,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             text = absorbed;
             el.input.value = text;
             resizeInput();
-            updateSendState();
+            ctx.ui.updateSendState();
         }
         // 只有本会话在生成 / 压缩时才并入排队；别的会话在跑不影响本会话直接发送。
         if (isSessionBusy((currentSession() || {}).id)) {
@@ -976,12 +971,12 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 e.preventDefault();
                 const delta = e.key === 'ArrowDown' ? 1 : -1;
                 // 走 slashMod.moveSlashSelection：只换高亮 + 滚动跟随，不重建列表。
-                // 重建（updateSlash → renderSlash）会把 scrollTop 归零，选中项跑出可视区。
+                // 重建（ctx.ui.updateSlash → renderSlash）会把 scrollTop 归零，选中项跑出可视区。
                 if (typeof moveSlashSelection === 'function' && moveSlashSelection(delta)) return;
                 slashState.index = delta > 0
                     ? Math.min(slashState.items.length - 1, slashState.index + 1)
                     : Math.max(0, slashState.index - 1);
-                updateSlash();
+                ctx.ui.updateSlash();
                 return;
             }
             if (e.key === 'Tab') {
@@ -989,7 +984,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 const command = slashState.items[slashState.index];
                 if (command && el.input) {
                     el.input.value = command.name;
-                    updateSlash();
+                    ctx.ui.updateSlash();
                     const end = el.input.value.length;
                     el.input.setSelectionRange(end, end);
                 }
@@ -1071,7 +1066,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         attachments = [];
         renderAttachments();
         hideSlash();
-        updateSendState();
+        ctx.ui.updateSendState();
         // 输入内容已被排队/插话/抢占消费：会话草稿同步作废，防止切换会话时复活出已排队的文本
         if (dropComposerDraft) dropComposerDraft(session.id);
         return payload;
@@ -1104,8 +1099,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
         attachments = (item.attachments || []).map((att: any) => ({...att}));
         renderAttachments();
         resizeInput();
-        updateSendState();
-        renderMessageQueue();
+        ctx.ui.updateSendState();
+        ctx.ui.renderMessageQueue();
         el.input.focus();
         flash(queuedDraft ? '已取回待编辑消息；输入区原有内容已放回排队' : '已取回待编辑消息');
     }

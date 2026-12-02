@@ -3,6 +3,7 @@
 import {
     findModelEntry, resolveModelId, resolveModelRef, subAgentModelChoicesFrom,
 } from '../core/ai-config-model.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, aiClamp, aiClampInt, aiNowId, aiTextOf,
 } from '../core/ai-constants.ts';
@@ -27,6 +28,8 @@ type Dict = Record<string, any>;
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AISettingsIODeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     backend: any;
     flash: any;
     getConfig: any;
@@ -35,10 +38,7 @@ export type AISettingsIODeps = {
     opt: any;
     promptById: any;
     readTextFile: any;
-    renderMessages: any;
-    renderProfileSelect: any;
     saveAIConfig: any;
-    updateComposerState: any;
 };
 
 export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
@@ -49,9 +49,6 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
     const readTextFile = ctx.readTextFile;
     const isOpen = ctx.isOpen;
     const saveAIConfig = ctx.saveAIConfig;
-    const renderMessages = ctx.renderMessages;
-    const updateComposerState = ctx.updateComposerState;
-    const renderProfileSelect = ctx.renderProfileSelect;
     const promptById = ctx.promptById;
     const invalidateSkillsCache = ctx.invalidateSkillsCache;
     const getConfig = ctx.getConfig;
@@ -312,10 +309,10 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 extras.refreshPromptSettings();
             }
             saveAIConfig();
-            renderProfileSelect();
-            updateComposerState();
+            ctx.ui.renderProfileSelect();
+            ctx.ui.updateComposerState();
             extras.renderModelList();
-            if (isOpen()) renderMessages(true);
+            if (isOpen()) ctx.ui.renderMessages(true);
             extras.setSettingsStatus('已导入 ' + importedProfiles + ' 个模型账号' + (all ? '及 AI 配置' : ''), 'ok');
         } catch (e) {
             flash('导入失败：' + String((e as Error | null)?.message || e), true);

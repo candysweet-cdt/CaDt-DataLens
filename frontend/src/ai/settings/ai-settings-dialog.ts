@@ -14,6 +14,7 @@ import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
     AI_INJECT_OPTION_MAP, AI_DEFAULT_SYSTEM_PROMPT, AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, AI_PRESETS,
     aiClamp, aiClampInt, aiNowId, aiTextOf,
@@ -45,6 +46,8 @@ import {normalizeProfile} from '../config/ai-config-normalize.ts';
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AISettingsDialogDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     activeProfile: any;
     aiNormalizePath: any;
     aiPathKey: any;
@@ -97,11 +100,6 @@ export type AISettingsDialogDeps = {
     queryUsageForAccount: any;
     queueLogSave: any;
     readTextFile: any;
-    refreshPlugins: any;
-    renderMessages: any;
-    renderModelChip: any;
-    renderProfileSelect: any;
-    renderSessionList: any;
     resolveMemoryDir: any;
     saveAIConfig: any;
     saveSettings: any;
@@ -122,10 +120,6 @@ export type AISettingsDialogDeps = {
     streamOf: any;
     switchProfile: any;
     switchSession: any;
-    updateComposerState: any;
-    updateContextCount: any;
-    updateCtxBanner: any;
-    updateSendState: any;
     usageQuota: any;
 };
 
@@ -145,14 +139,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const currentSession = ctx.currentSession;
     const persistSessions = ctx.persistSessions;
     const saveAIConfig = ctx.saveAIConfig;
-    const renderMessages = ctx.renderMessages;
-    const updateContextCount = ctx.updateContextCount;
-    const updateSendState = ctx.updateSendState;
-    const updateComposerState = ctx.updateComposerState;
     const queueLogSave = ctx.queueLogSave;
-    const renderModelChip = ctx.renderModelChip;
-    const renderProfileSelect = ctx.renderProfileSelect;
-    const renderSessionList = ctx.renderSessionList;
     const sessionActivity = ctx.sessionActivity;
     const sessionTitleById = ctx.sessionTitleById;
     const newSession = ctx.newSession;
@@ -199,8 +186,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const openSettings = ctx.openSettings;
     const getPluginCommandClassifiers = ctx.getPluginCommandClassifiers;
     const getPluginLoadErrors = typeof ctx.getPluginLoadErrors === 'function' ? ctx.getPluginLoadErrors : null;
-    // 重新扫描插件源并重放注册（端侧模型「刷新」按钮）
-    const refreshPlugins = typeof ctx.refreshPlugins === 'function' ? ctx.refreshPlugins : null;
     // 插件注册表可能在异步加载中变化（启动加载 / 市场装完 / 刷新）：loadPlugins 完成时广播
     // cadt-plugins-loaded，端侧模型位与状态行原位刷新——避免「装了插件下拉里没有、要手动刷新」
     const getSkillsCache = ctx.getSkillsCache;
@@ -224,7 +209,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 排队消息的所有权在 ai-message-queue.js（阶段 A 迁移）：这里只要「清空」动作
     const clearMessageQueue = ctx.clearMessageQueue;
     const getSessions = ctx.getSessions;
-    const updateCtxBanner = ctx.updateCtxBanner;
     // 任务清单默认收起/展开切换后，让面板里已有的收起态立即跟随（惰性转发，todos 模块在同层构造）
     const applyTodosCollapseDefault = ctx.applyTodosCollapseDefault;
 
@@ -387,7 +371,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (agentsMod) agentsMod.renderAgentsPane();
         const profile = activeProfile();
         const entry = modelMod.editorEntryOf(profile);
-        renderProfileSelect();
+        ctx.ui.renderProfileSelect();
         refreshThinkingVisibility();
         settingsFormDisabled(!profile);
         refreshThinkingHint();
@@ -590,10 +574,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (!profile) return;
         profile[field] = value;
         saveAIConfig();
-        if (field === 'name' || field === 'provider') renderProfileSelect();
+        if (field === 'name' || field === 'provider') ctx.ui.renderProfileSelect();
         if (field === 'provider') refreshThinkingVisibility();
         if (['name', 'provider', 'baseURL', 'apiKey'].includes(field) && opt.modelList) modelMod.renderModelList();
-        updateComposerState();
+        ctx.ui.updateComposerState();
     }
 
 // ===== 事件绑定 =====
@@ -639,7 +623,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             refreshThinkingVisibility();
             refreshThinkingHint();
             renderCatalogNote();
-            updateComposerState();
+            ctx.ui.updateComposerState();
         });
         if (opt.temp) {
             const apply = () => {
@@ -680,7 +664,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (!profile || !entry) return;
             entry.reasoningEffort = opt.reasoning.value || '';
             saveAIConfig();
-            renderModelChip();
+            ctx.ui.renderModelChip();
         });
         if (opt.thinking) opt.thinking.addEventListener('change', () => {
             const profile = activeProfile();
@@ -712,7 +696,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             renderWindowHints(entry);
             saveAIConfig();
             modelMod.renderModelEntries();
-            updateContextCount();
+            ctx.ui.updateContextCount();
         });
         if (opt.modalities) {
             opt.modalities.addEventListener('change', () => {
@@ -725,7 +709,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 entry.autoFilled = false;
                 saveAIConfig();
                 renderCatalogNote();
-                updateComposerState();
+                ctx.ui.updateComposerState();
             });
         }
         if (opt.entryAdd) opt.entryAdd.addEventListener('click', modelMod.addEditorEntry);
@@ -739,7 +723,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             syncModelFieldsFromEntry(entry);
             renderCatalogNote();
-            updateContextCount();
+            ctx.ui.updateContextCount();
             if (result.changed) setSettingsStatus('已按配置表回填：' + (entry.model || '当前模型'), 'ok');
             else setSettingsStatus('配置表里没有这个模型的窗口数据', 'error');
         });
@@ -821,7 +805,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             setMemoryFallbackNotified(false);
             saveAIConfig();
             refreshMemoryPath();
-            updateContextCount();
+            ctx.ui.updateContextCount();
         });
         for (const [optKey, settingKey] of Object.entries(AI_INJECT_OPTION_MAP)) {
             const node = opt[optKey];
@@ -829,7 +813,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             node.addEventListener('change', () => {
                 settings[settingKey] = !!node.checked;
                 saveSettings();
-                updateContextCount();
+                ctx.ui.updateContextCount();
             });
         }
         if (opt.prefAdd) opt.prefAdd.addEventListener('click', () => prefMod.addPreference());
@@ -838,13 +822,13 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.outputLang) opt.outputLang.addEventListener('change', () => {
             getConfig().outputLanguage = ['zh', 'en', 'auto'].includes(opt.outputLang.value) ? opt.outputLang.value : 'zh';
             saveAIConfig();
-            updateContextCount();
+            ctx.ui.updateContextCount();
             setSettingsStatus('默认输出语言已更新（下一轮生效）', 'ok');
         });
         if (opt.sendKey) opt.sendKey.addEventListener('change', () => {
             settings.aiSendKey = opt.sendKey.value === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
             saveSettings();
-            updateSendState();
+            ctx.ui.updateSendState();
         });
         if (opt.longPaste) opt.longPaste.addEventListener('change', () => {
             settings.aiLongPaste = ['off', 'attachment'].includes(opt.longPaste.value) ? opt.longPaste.value : 'off';
@@ -895,7 +879,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.alwaysCollapse) opt.alwaysCollapse.addEventListener('change', () => {
             settings.aiAlwaysCollapse = !!opt.alwaysCollapse.checked;
             saveSettings();
-            if (isOpen() && currentSession()) renderMessages(true);
+            if (isOpen() && currentSession()) ctx.ui.renderMessages(true);
             setSettingsStatus('过程区始终折叠：' + (opt.alwaysCollapse.checked ? '开' : '关'), 'ok');
         });
         if (opt.showUsage) opt.showUsage.addEventListener('change', () => {
@@ -916,19 +900,19 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.msgActions) opt.msgActions.addEventListener('change', () => {
             settings.aiMsgActions = ['full', 'mid-basic', 'last-only'].includes(opt.msgActions.value) ? opt.msgActions.value : 'full';
             saveSettings();
-            if (isOpen() && currentSession()) renderMessages(true);
+            if (isOpen() && currentSession()) ctx.ui.renderMessages(true);
         });
         if (opt.turnMetaAll) opt.turnMetaAll.addEventListener('change', () => {
             settings.aiShowEveryTurnMeta = !!opt.turnMetaAll.checked;
             saveSettings();
             applyPanelSettings();
-            if (isOpen() && currentSession()) renderMessages(true);
+            if (isOpen() && currentSession()) ctx.ui.renderMessages(true);
         });
         if (opt.contextSlim) opt.contextSlim.addEventListener('change', () => {
             settings.aiContextSlim = !!opt.contextSlim.checked;
             saveSettings();
             // 瘦身只影响下次组装请求；立即刷新统计让用户看到开关效果
-            updateContextCount();
+            ctx.ui.updateContextCount();
         });
         if (opt.cognition) opt.cognition.addEventListener('change', () => {
             settings.aiCognition = !!opt.cognition.checked;
@@ -1133,7 +1117,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             getConfig().skillIndexMaxUser = aiClampInt(opt.skillIndexMax.value, 1, 100, 100);
             opt.skillIndexMax.value = String(getConfig().skillIndexMaxUser);
             saveAIConfig();
-            updateContextCount();
+            ctx.ui.updateContextCount();
             setSettingsStatus('技能索引 · 用户技能上限：' + getConfig().skillIndexMaxUser + '（内置技能不受限，下一轮生效）', 'ok');
         });
         if (opt.askTimeout) opt.askTimeout.addEventListener('change', () => {
@@ -1208,9 +1192,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             setSettingsStatus('语义模型：' + ((picked && picked.textContent) || opt.localSemantic.value), 'ok');
         });
         if (opt.localRefresh) opt.localRefresh.addEventListener('click', async () => {
-            if (!refreshPlugins) return;
+            if (!ctx.ui.refreshPlugins) return;
             try {
-                await refreshPlugins();
+                await ctx.ui.refreshPlugins();
             } catch (e) {
                 // loadPlugins 自己收集错误到状态行，这里不中断刷新后的重渲染
             }
@@ -1390,13 +1374,13 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             getConfig().autoCompactThreshold = aiClamp(Number(opt.threshold.value) || 0.8, 0.5, 0.95);
             opt.threshold.value = String(getConfig().autoCompactThreshold);
             saveAIConfig();
-            updateCtxBanner();
+            ctx.ui.updateCtxBanner();
         });
         if (opt.autoCompact) opt.autoCompact.addEventListener('change', () => {
             getConfig().autoCompact = !!opt.autoCompact.checked;
             saveAIConfig();
             setSettingsStatus(getConfig().autoCompact ? '已开启自动压缩上下文' : '已关闭自动压缩上下文', 'ok');
-            updateCtxBanner();
+            ctx.ui.updateCtxBanner();
         });
         if (opt.prompt) opt.prompt.addEventListener('change', () => {
             const selected = promptById(opt.prompt.value);
@@ -1414,7 +1398,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             selected.content = content;
             saveAIConfig();
             prefMod.refreshPromptSettings();
-            updateContextCount();
+            ctx.ui.updateContextCount();
             setSettingsStatus('模板已保存：' + selected.name, 'ok');
         });
         if (opt.promptNew) opt.promptNew.addEventListener('click', () => {
@@ -1449,7 +1433,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 }
                 saveAIConfig();
                 prefMod.refreshPromptSettings();
-                updateContextCount();
+                ctx.ui.updateContextCount();
                 setSettingsStatus('已删除模板：' + selected.name, 'ok');
             }, '删除', '删除模板');
         });
@@ -1459,7 +1443,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             getConfig().activePromptId = selected.id;
             saveAIConfig();
             prefMod.refreshPromptSettings();
-            updateContextCount();
+            ctx.ui.updateContextCount();
             setSettingsStatus('默认提示词模板：' + selected.name, 'ok');
         });
         if (opt.exportBtn) opt.exportBtn.addEventListener('click', ioMod.exportAIConfig);
@@ -1490,9 +1474,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 } else {
                     persistSessions();
                 }
-                renderSessionList();
-                renderMessages(true);
-                updateComposerState();
+                ctx.ui.renderSessionList();
+                ctx.ui.renderMessages(true);
+                ctx.ui.updateComposerState();
                 setSettingsStatus('已清空全部会话', 'ok');
             }, '清空', '清空全部会话');
         });

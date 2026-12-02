@@ -5,6 +5,7 @@
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
 import {newId} from '../../core/id.ts';
 import {AI_CHAT_INPUT_LIMIT} from '../core/ai-constants.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 // 信箱深度（pending 条数）上限：满则拒收回执——会话投递可丢，结算 / 提问只合并不丢弃（§4.12.4）。
 export const NOTICE_DEPTH_MAX = 10;
@@ -152,6 +153,8 @@ export function formatBgDuration(ms: any) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AIAgentNoticesDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     canAutoStartTurn: any;
     compactOf: any;
     currentSession: any;
@@ -165,8 +168,6 @@ export type AIAgentNoticesDeps = {
     onChanged: any;
     onOverBudget: any;
     persistSessions: any;
-    renderMessages: any;
-    renderSessionList: any;
     session: any;
     sessionById: any;
     setSessionUnread: any;
@@ -184,8 +185,6 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     const startSessionTurn = ctx.startSessionTurn;
     const currentSession = ctx.currentSession;
     const isOpen = ctx.isOpen;
-    const renderMessages = ctx.renderMessages;
-    const renderSessionList = ctx.renderSessionList;
     const setSessionUnread = ctx.setSessionUnread;
     const notifyDesktop = ctx.notifyDesktop;
     const flash = ctx.flash;
@@ -420,7 +419,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             notice: true,
         });
         maybeDropRecord(session.id, record);
-        if (!skipRender && isOpen() && currentSession() === session) renderMessages(true);
+        if (!skipRender && isOpen() && currentSession() === session) ctx.ui.renderMessages(true);
         persistSessions();
         return batch.length;
     }
@@ -690,7 +689,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             notifyWaiters(session.id);
             const result = kick(session.id);
             const receipt = receiptStateFor(record, messageId, result.state);
-            renderSessionList();
+            ctx.ui.renderSessionList();
             return {
                 ok: true, accepted: true,
                 state: receipt.state,
@@ -705,7 +704,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         notifyWaiters(session.id);
         const result = kick(session.id);
         const receipt = receiptStateFor(record, item.messageId, result.state);
-        renderSessionList();
+        ctx.ui.renderSessionList();
         return {
             ok: true, accepted: true,
             state: receipt.state,
@@ -994,7 +993,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     function clearMailbox(sessionId: any) {
         const had = outstandingCount(sessionId);
         dropSession(sessionId);
-        renderSessionList();
+        ctx.ui.renderSessionList();
         return had;
     }
 

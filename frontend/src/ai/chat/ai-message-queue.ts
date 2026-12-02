@@ -10,6 +10,7 @@ import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-
 // 纯函数改 import（依赖倒置 R1）。
 import {planApprovalKey} from './ai-plan-approval.ts';
 import {planAwaitingUserReply} from '../core/ai-plan-file.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 // 队列条目 → startSessionTurn 的附件载荷：分组本体在 ai-quote.js 的 groupAttachmentsForTurn
 // （手动发送 / 排队冲刷 / 原地编辑三条路共用）。保留这个导出名给测试桩与旧调用方。
@@ -296,6 +297,8 @@ export function createQueueModel(options: QueueModelDeps) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AIMessageQueueDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     captureComposerMessage: any;
     compactOf: any;
     currentPendingAskEntry: any;
@@ -321,7 +324,6 @@ export type AIMessageQueueDeps = {
     stopGeneration: any;
     streams: any;
     syncStreamView: any;
-    updateComposerTakeover: any;
     videoSteerAllowed: any;
 };
 
@@ -358,7 +360,6 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     const syncStreamView = ctx.syncStreamView;
     const currentQueueItems = ctx.currentQueueItems;
     const planApprovalMessage = ctx.planApprovalMessage;
-    const updateComposerTakeover = ctx.updateComposerTakeover;
     const editQueuedMessage = ctx.editQueuedMessage;
     const captureComposerMessage = ctx.captureComposerMessage;
     const handleSlashText = ctx.handleSlashText;
@@ -490,7 +491,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             view.textContent = '查看';
             view.addEventListener('click', () => {
                 setDismissedPlanApproval('');
-                updateComposerTakeover(true);
+                ctx.ui.updateComposerTakeover(true);
                 renderMessageQueue();
             });
             row.append(badge, text, view);
@@ -772,7 +773,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         const key = typeof planApprovalKey === 'function' ? planApprovalKey(session, plan) : '';
         if (!key || getDismissedPlanApproval() === key) return;
         setDismissedPlanApproval(key);
-        if (typeof updateComposerTakeover === 'function') updateComposerTakeover(true);
+        if (typeof ctx.ui.updateComposerTakeover === 'function') ctx.ui.updateComposerTakeover(true);
     }
 
     // 抢占（preempt）：停掉当前轮，消息作为普通用户消息开新一轮（原「插话」语义）。

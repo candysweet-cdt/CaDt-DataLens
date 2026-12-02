@@ -16,6 +16,7 @@ import {sessionActivityTs} from './ai-session-store.ts';
 import {isTransientSession} from './ai-session-scope.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
     aggregateSessionBadge,
     planPendingNeedsAttention,
@@ -66,6 +67,10 @@ export {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AISessionListDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
+    /** 窗口列表状态表（Map，**不是**渲染函数——名字带 render 前缀但装的是一张表）。 */
+    renderWindows: any;
     aiWorkspaceKey: any;
     aiWorkspaceName: any;
     archiveSession: any;
@@ -95,9 +100,6 @@ export type AISessionListDeps = {
     promoteSideChat: any;
     renameSession: any;
     renameSessionGroup: any;
-    renderMessages: any;
-    renderModelChip: any;
-    renderWindows: any;
     sessionById: any;
     sessionFilterBtn: any;
     sessionFilterInput: any;
@@ -115,7 +117,6 @@ export type AISessionListDeps = {
     streams: any;
     switchSession: any;
     toggleSessionPin: any;
-    updateHeadHud: any;
     vacuumSessionArchive: any;
     windowWorkspacePath: any;
     workspaceMenu: any;
@@ -128,7 +129,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
     const sessionFilterBtn = ctx.sessionFilterBtn;
     const sessionFilterRow = ctx.sessionFilterRow;
     const sessionFilterInput = ctx.sessionFilterInput;
-    const renderWindows = ctx.renderWindows;
     const streams = ctx.streams;
     const backend = ctx.backend;
     const aiWorkspaceKey = ctx.aiWorkspaceKey;
@@ -159,12 +159,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
     const isOpen = ctx.isOpen;
     const ensureOpen = ctx.ensureOpen;
     const persistSessions = ctx.persistSessions;
-    const renderMessages = ctx.renderMessages;
-    const renderModelChip = ctx.renderModelChip;
     const sessionById = ctx.sessionById;
     const sessionHasLiveBgJob = ctx.sessionHasLiveBgJob;
     const switchSession = ctx.switchSession;
-    const updateHeadHud = ctx.updateHeadHud;
     const toggleSessionPin = ctx.toggleSessionPin;
     const renameSession = ctx.renameSession;
     // 会话自定义分组：缺省空操作，保证浮窗/测试不报错
@@ -315,7 +312,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
 
     // 配置切换走「模型列表」卡片；旧的 <select id="ai-opt-profile"> 已从 HTML 移除
     function renderProfileSelect() {
-        renderModelChip();
+        ctx.ui.renderModelChip();
     }
 
     function sessionActivity(session: any) {
@@ -326,8 +323,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
     function jumpToMessage(session: any, index: any) {
         if (!session || index < 0 || index >= (session.messages || []).length) return;
         setStickBottom(false);
-        renderWindows.set(session.id, {start: Math.max(0, index - 3), len: session.messages.length});
-        if (currentSession() === session) renderMessages(true);
+        ctx.renderWindows.set(session.id, {start: Math.max(0, index - 3), len: session.messages.length});
+        if (currentSession() === session) ctx.ui.renderMessages(true);
         setTimeout(() => {
             if (!el.messages) return;
             const node = el.messages.querySelector('.ai-msg[data-ai-idx="' + index + '"]');
@@ -413,7 +410,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
     function renderSessionList() {
         // 头部身份（会话标题）与 chips 角标跟随会话列表刷新点（改名/切换/自动标题都会走到这里）
         // 读盘中不给——占位会话的「新会话」标题闪一下没有意义
-        if (!sessionsPending()) updateHeadHud();
+        if (!sessionsPending()) ctx.ui.updateHeadHud();
         // 活动栏状态点跟随每次列表刷新（读盘期间也重算一次，占位会话不产生点）
         refreshBadge();
         if (!sessionListEl) return;

@@ -5,6 +5,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {createTextarea} from '../../core/form-controls.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
+import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 /**
  * createAIAgentView 的依赖（由模块内实际用法反推，值类型暂标 any）。
@@ -12,6 +13,8 @@ import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIAgentViewDeps = {
+    /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
+    ui: AIUiPort;
     agentRegistry: any;
     el: any;
     enhanceAnswerBody: any;
@@ -20,14 +23,12 @@ export type AIAgentViewDeps = {
     getSessions: any;
     isFloatWindow: any;
     openAgentTab: any;
-    renderMarkdown: any;
     sessionById: any;
 };
 
 export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
     const el = ctx.el;
     const flash = ctx.flash;
-    const renderMarkdown = ctx.renderMarkdown;
     // 详情视图的宿主出口：主窗口在内容区开标签页（bridge-agent-view.js），悬浮窗退回面板覆盖层
     const openAgentTab = typeof ctx.openAgentTab === 'function' ? ctx.openAgentTab : null;
     const isFloatWindow = typeof ctx.isFloatWindow === 'function' ? ctx.isFloatWindow : () => false;
@@ -87,7 +88,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
     function agentBlock(className: any, contentText: any, markdown: any) {
         const div = document.createElement('div');
         div.className = className;
-        if (markdown) div.innerHTML = renderMarkdown(contentText || '');
+        if (markdown) div.innerHTML = ctx.ui.renderMarkdown(contentText || '');
         else div.textContent = contentText || '';
         return div;
     }
@@ -318,7 +319,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         }
         if (block.kind === 'think') {
             const body = node.querySelector('.ai-think-body');
-            if (body) body.innerHTML = renderMarkdown(block.text || '', {widgets: false});
+            if (body) body.innerHTML = ctx.ui.renderMarkdown(block.text || '', {widgets: false});
             return;
         }
         if (block.kind === 'inbox') {
@@ -353,7 +354,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
     // 子代理正文与主消息区走同一条渲染链：Markdown → 代码块复制钮 → 本地图片 → 可视化卡片
     // （mermaid / echarts / svg / html / 关系图 / 词云）。缺了增强链，围栏只会剩一块源码占位。
     function paintAgentMarkdown(node: any, text: any, streaming: any) {
-        node.innerHTML = renderMarkdown(text || '');
+        node.innerHTML = ctx.ui.renderMarkdown(text || '');
         if (enhanceAnswerBody) enhanceAnswerBody(node, {streaming: !!streaming});
     }
 
