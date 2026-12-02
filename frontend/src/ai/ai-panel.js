@@ -924,6 +924,15 @@ export function createAIPanel(options) {
         prefCount: document.getElementById('ai-opt-pref-count'),
     };
 
+    // 计时器 / 定时任务 / 会话信箱弹层（kind=timers / schedules / mailbox）由各自域提供内容，
+    // 这里只做转发。从 createAISubagents 的内联箭头提为模块级函数，供 aiUiPort 复用。
+    const renderChipsPopExtra = (kind, host) => {
+        if (kind === 'timers') { timerMod.renderPop(host); return true; }
+        if (kind === 'schedules') { scheduleMod.renderSchedulePop(host); return true; }
+        if (kind === 'mailbox') { renderMailboxPopInto(host); return true; }
+        return false;
+    };
+
     // ── 宿主界面重绘出口（D 类依赖倒置，2026-12）──────────────────────
     // 20 个 AI 模块原本各收 1–9 个渲染回调（共 54 个键），去重后只有 21 个不同动作，
     // 且高度重复（renderMessages 出现在 6 个模块、renderSessionList 6 个、renderMarkdown 4 个）。
@@ -16104,12 +16113,7 @@ async function requestApproval(session, toolMessage, info) {
         getChipsPopKind: () => chipsPopKind,
         setChipsPopKind: (value) => { chipsPopKind = value; },
         // 计时器 / 定时任务 / 会话信箱弹层（kind=timers / schedules / mailbox）由各自域提供内容，这里只做转发
-        renderChipsPopExtra: (kind, host) => {
-            if (kind === 'timers') { timerMod.renderPop(host); return true; }
-            if (kind === 'schedules') { scheduleMod.renderSchedulePop(host); return true; }
-            if (kind === 'mailbox') { renderMailboxPopInto(host); return true; }
-            return false;
-        },
+        renderChipsPopExtra,
         getConfig: () => config,
         contextWindowOf,
         outputReserveOf,
