@@ -11,6 +11,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const queue = read('../../src/ai/chat/ai-message-queue.ts');
 const panel = read('../../src/ai/ai-panel.js');
+// N1 起 normalizeMessage 在 chat/ai-message-normalize.ts
+const normSrc = read('../../src/ai/chat/ai-message-normalize.ts');
 const estimate = read('../../src/ai/chat/ai-context-estimate.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
 const usage = read('../../src/ai/usage/ai-usage-ui.ts');
@@ -219,7 +221,7 @@ test('buildApiMessages：steer 消息只在请求里包 user_steer 模板', () =
 });
 
 test('重放 / 懒加载：normalizeMessage 保留 steer 标记', () => {
-    const normalize = sliceBetween(panel, 'function normalizeMessage(raw) {', "if (role === 'tool') {");
+    const normalize = sliceBetween(normSrc, 'function normalizeMessage(raw: any) {', "if (role === 'tool') {");
     assert.match(normalize, /if \(raw\.steer === true\) message\.steer = true;/);
 });
 

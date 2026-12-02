@@ -9,6 +9,8 @@ import {readAllStyles} from '../_helpers/css.mjs';
 
 const root = new URL('../../', import.meta.url);
 const panel = readFileSync(fileURLToPath(new URL('src/ai/ai-panel.js', root)), 'utf8');
+// N1 起 ask 载荷归一化在 chat/ai-message-normalize.ts（纯函数，可直接 import；这里沿用源码断言口径）
+const normSrc = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-message-normalize.ts', root)), 'utf8');
 const cards = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-ask-cards.ts', root)), 'utf8');
 const css = readAllStyles();
 
@@ -54,7 +56,7 @@ test('不限时不显示倒计时文案：无 deadline 直接返回空，不再�
 test('ask 数据：初始化与历史恢复都带 paused / remainingMs 字段', () => {
     // 结束标记原为「思考循环守卫记录」注释，该注释随 normalizeGuard 搬到
     // ai/panel/pure-normalizers.ts（2026-12 P2）。改用稳定的函数边界。
-    const normalize = fnBody(panel, 'function normalizeAsk', 'function normalizeMessage');
+    const normalize = fnBody(normSrc, 'function normalizeAsk', 'function normalizeMessage');
     assert.match(normalize, /paused: !!raw\.paused/, '历史恢复 paused');
     assert.match(normalize, /remainingMs: Math\.max\(0, Number\(raw\.remainingMs\)/, '历史恢复 remainingMs');
     const create = fnBody(panel, 'const ask = {', 'const toolMessage = ctx.toolMessage;');
@@ -118,7 +120,7 @@ test('收起态留白：composer 在收起态降 min-height', () => {
 });
 
 test('ask_user 问题数上限为 8：主面板与子代理提问解析两处同步', () => {
-    const parse = fnBody(panel, 'function parseAskQuestions(input)', 'function normalizeAsk');
+    const parse = fnBody(normSrc, 'function parseAskQuestions(input: any)', 'function normalizeAsk');
     assert.match(parse, /source\.slice\(0, 8\)/, '主面板解析上限 8');
     const subagents = readFileSync(fileURLToPath(new URL('src/ai/agent/ai-subagents.ts', root)), 'utf8');
     const subAsk = fnBody(subagents, 'function subAskQuestions(input: any)', 'function askAnswerText');

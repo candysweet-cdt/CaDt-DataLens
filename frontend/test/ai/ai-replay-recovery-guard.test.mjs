@@ -9,11 +9,13 @@ import {fileURLToPath} from 'node:url';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'ai');
 const PANEL = readFileSync(join(SRC, 'ai-panel.js'), 'utf8');
+// N1 起消息读回归一化在 chat/ai-message-normalize.ts：*_LOST_TEXT 的使用与导入都在那里
+const NORMALIZE = readFileSync(join(SRC, 'chat', 'ai-message-normalize.ts'), 'utf8');
 
 test('重放降级：三类挂起卡片的正文走 *_LOST_TEXT 常量', () => {
     for (const name of ['ASK_LOST_TEXT', 'APPROVAL_LOST_TEXT', 'ENV_ASK_LOST_TEXT']) {
-        assert.ok(PANEL.includes(`message.content = ${name};`), `${name} 没有用于重放降级`);
-        assert.ok(PANEL.includes(`${name},`), `${name} 没有从 ai-constants 导入`);
+        assert.ok(NORMALIZE.includes(`message.content = ${name};`), `${name} 没有用于重放降级`);
+        assert.ok(NORMALIZE.includes(`${name},`), `${name} 没有从 ai-constants 导入`);
     }
 });
 
@@ -21,6 +23,6 @@ test('重放降级：不再留旧的「会话重新加载 / 页面已关闭」�
     // 这三句是旧版降级文案：说「取消了」但没交代副作用，且只在正文为空时生效（等于多数情况不生效）
     const legacy = ['审批已取消（会话重新加载）', '用户未回答（页面已关闭）', '变量创建已取消（会话重新加载）'];
     for (const text of legacy) {
-        assert.ok(!PANEL.includes(text), `旧降级文案仍在：${text}（应改成 *_LOST_TEXT 常量）`);
+        assert.ok(!(PANEL + NORMALIZE).includes(text), `旧降级文案仍在：${text}（应改成 *_LOST_TEXT 常量）`);
     }
 });

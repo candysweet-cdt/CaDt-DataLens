@@ -65,6 +65,9 @@ export const AI_FAILURE_NOTICE_COOLDOWN_MS = 30000;
 export const AI_PATCH_MAX_ATTEMPTS = 3;
 export const AI_DIFF_MAX_LINES = 4000;
 export const AI_DIFF_PREVIEW_LIMIT = 40;
+// 后台命令卡片保留的实时输出上限（字符）。写侧截断在 ai-panel 的 bgLiveAppend，
+// 读侧（历史消息归一化）也用它截——两处必须同一个数，否则重开前后看到的内容长度不一致。
+export const AI_BG_LIVE_MAX_CHARS = 8192;
 export const AI_CHANGES_LIMIT = 200;
 export const AI_SCOPES = ['read', 'edit', 'auto', 'full'];
 export const AI_WRITE_SCOPES = ['edit', 'auto', 'full'];

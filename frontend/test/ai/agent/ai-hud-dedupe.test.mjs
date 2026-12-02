@@ -9,6 +9,8 @@ import {makeHudDeduper} from '../../../src/ai/agent/ai-head-hud.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../../src/ai/ai-panel.js');
+// N1 起 normalizeMessage 在 chat/ai-message-normalize.ts
+const normSrc = read('../../../src/ai/chat/ai-message-normalize.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
@@ -59,7 +61,7 @@ test('makeHudDeduper：复现 5 个子代理 + 历史剥字段消息 → 去重�
 });
 
 test('normalizeMessage：会话读回保留 agent.key/id 等身份字段（防重复根因）', () => {
-    const normalize = sliceBetween(panel, 'message.agent = {', 'if (raw.agent.state === \'running\')');
+    const normalize = sliceBetween(normSrc, 'message.agent = {', 'if (raw.agent.state === \'running\')');
     // 身份字段必须被重建，缺 key 会让 HUD 去重退化到 toolCallId
     assert.match(normalize, /key:\s*aiTextOf\(raw\.agent\.key\)/, '必须保留 agent.key');
     assert.match(normalize, /id:\s*aiTextOf\(raw\.agent\.id\)/, '必须保留 agent.id（详情视图转录补读依赖）');

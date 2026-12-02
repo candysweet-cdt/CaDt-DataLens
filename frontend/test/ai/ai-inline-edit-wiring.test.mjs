@@ -7,6 +7,8 @@ import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
+// N1 起 normalizeMessage 在 chat/ai-message-normalize.ts
+const normSrc = read('../../src/ai/chat/ai-message-normalize.ts');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
 // AP-17c：用户气泡的附件卡渲染已下沉到 chat/ai-message-attachments.ts，断言照旧、只换切片对象
@@ -124,7 +126,7 @@ test('数据：发送时写快照、重放时回填、序列化自动透传', ()
     assert.match(turn, /snapshotFromAttachments\(textAttachments\)/);
     assert.match(turn, /if \(inlineAttachments\.length\) userMessage\.attachments = inlineAttachments;/);
 
-    const normalize = sliceBetween(panel, 'function normalizeMessage(raw) {', "if (role === 'tool') {");
+    const normalize = sliceBetween(normSrc, 'function normalizeMessage(raw: any) {', "if (role === 'tool') {");
     assert.match(normalize, /normalizeMessageAttachments\(raw\.attachments\)/);
 
     // 落盘是通用白名单（`_` 前缀之外全透传），新字段不需要改序列化

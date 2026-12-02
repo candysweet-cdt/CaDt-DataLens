@@ -1,0 +1,446 @@
+// ai-message-normalize.ts：会话消息与审批/提问载荷的**读回归一化**（N1 自 ai-panel.js 迁出）。
+//
+// 这一族全是纯函数：给一段来路不明的 JSON（旧版本写下的、被手工改过的、崩溃时正在写的），
+// 返回可以安全渲染与回灌模型的结构。它们不碰 DOM、不读状态、不发请求——所以能直接测。
+//
+// 三处最容易出错、也是本文件存在理由的语义：
+//  1. **崩溃残留必须收敛**：pending 的审批/提问/变量填写在重开后一律转成「没收到决定」，
+//     并把占位正文整句换掉。留着「等待用户审批…」发给模型，模型会把「还在等」读成
+//     「已有结果」，然后按错误前提继续干活。
+//  2. **旧数据要有回退路径**：没有 silent 字段的历史消息按内容识别机械注入块；
+//     没有 app 元数据的按固定前缀识别；没有 answers 的按旧版单问题字段还原。
+//  3. **kind 必须原样保住**：worktree / action / orchestration 的载荷重开后仍要能渲染，
+//     否则审批卡退回「在工作目录执行文件操作」这种错误文案。
+
+import {
+    aiNormalizeImage,
+    aiNormalizeVideo,
+    aiTextOf,
+    AI_DIFF_PREVIEW_LIMIT,
+    AI_IMAGE_LIMIT,
+    AI_VIDEO_LIMIT,
+    APPROVAL_LOST_TEXT,
+    ASK_LOST_TEXT,
+    ENV_ASK_LOST_TEXT,
+    TOOL_INTERRUPTED_RE,
+    TOOL_INTERRUPTED_TEXT,
+    AI_BG_LIVE_MAX_CHARS,
+} from '../core/ai-constants.ts';
+import {detectAppMessage, normalizeAppMessage} from '../security/ai-app-message.ts';
+import {isSilentInjection} from '../session/ai-session-store.ts';
+import {normalizeMessageAttachments} from './ai-inline-edit.ts';
+import {normalizeChangesSummary, normalizeEnvAsk, normalizeGuard} from '../panel/pure-normalizers.ts';
+import {normalizeGenSnapshot} from '../gen/ai-gen-model.ts';
+import {safeToolArguments} from '../tools/ai-tool-args.ts';
+
+function inferApprovalActor(raw: any, state: any) {
+    if (state !== 'approved') return '';
+    if (raw.autoRule === 'auto') return 'auto';
+    if (raw.autoRule === 'exact' || raw.autoRule === 'family') return 'user';
+    if (raw.remember === 'auto' || raw.remember === 'pre') return 'auto';
+    return 'user';
+}
+
+export function normalizeClassifyInfo(raw: any) {
+    if (!raw || typeof raw !== 'object') return null;
+    const verdictValue = (v: any) => (v === 'allow' || v === 'ask' ? v : null);
+    const rawVerdicts = raw.verdicts && typeof raw.verdicts === 'object' ? raw.verdicts : {};
+    return {
+        engine: aiTextOf(raw.engine),
+        score: Math.min(1, Math.max(0, Number(raw.score) || 0)),
+        threshold: Math.max(0, Number(raw.threshold) || 0),
+        aiReason: aiTextOf(raw.aiReason),
+        aiVerdict: verdictValue(raw.aiVerdict) || '',
+        verdicts: {
+            linear: verdictValue(rawVerdicts.linear) || null,
+            plugin: verdictValue(rawVerdicts.plugin) || null,
+        },
+    };
+}
+
+export function normalizeApproval(raw: any) {
+    if (!raw || typeof raw !== 'object') return null;
+    const state = ['pending', 'approved', 'denied', 'cancelled', 'failed'].includes(raw.state) ? raw.state : 'cancelled';
+    // worktree（AI 主动 create/discard）与 action（高危动作审批）要保住自己的 kind 与载荷：
+    // 重开会话后工具卡的结果文案依赖这些字段；其余仍归一成 file/command。
+    const kind = raw.kind === 'command'
+        ? 'command'
+        : (raw.kind === 'worktree' ? 'worktree'
+            : (raw.kind === 'action' ? 'action'
+                : (raw.kind === 'orchestration' ? 'orchestration' : 'file')));
+    // 命令类审批的 tool 只回这三个值；read_image 的网图审批带 web 标记，要按原样留住，
+    // 否则会话重开后卡文案退回「在工作目录执行命令」、记住粒度也变成「相同命令」。
+    let tool = 'run_command';
+    if (kind === 'command') {
+        if (raw.tool === 'background_command') tool = 'background_command';
+        else if (raw.tool === 'web_fetch') tool = 'web_fetch';
+        else if (raw.web === true && raw.tool === 'read_image') tool = 'read_image';
+    } else if (kind === 'action') {
+        tool = 'app_control';
+    } else if (kind === 'orchestration') {
+        tool = 'orchestration_plan';
+    } else {
+        tool = raw.tool === 'edit_file' ? 'edit_file' : 'write_file';
+    }
+    return {
+        state,
+        kind,
+        error: aiTextOf(raw.error),
+        command: aiTextOf(raw.command).slice(0, 8000),
+        cwd: aiTextOf(raw.cwd),
+        // worktree 审批载荷（kind 非 worktree 时保持空值，不影响旧会话）
+        action: raw.kind === 'worktree' ? (raw.action === 'discard' ? 'discard' : 'create') : '',
+        name: raw.kind === 'worktree' ? aiTextOf(raw.name) : '',
+        label: raw.kind === 'worktree' ? aiTextOf(raw.label) : '',
+        branch: raw.kind === 'worktree' ? aiTextOf(raw.branch) : '',
+        stat: raw.kind === 'worktree' ? aiTextOf(raw.stat) : '',
+        carry: raw.kind === 'worktree' ? !!raw.carry : false,
+        // 动作审批载荷（kind 非 action 时保持空值；字段见 ai-app-approval.js）
+        actionName: raw.kind === 'action' ? aiTextOf(raw.action) : '',
+        actionTitle: raw.kind === 'action' ? aiTextOf(raw.title) : '',
+        target: raw.kind === 'action' ? aiTextOf(raw.target) : '',
+        oldValue: raw.kind === 'action' ? aiTextOf(raw.oldValue) : '',
+        newValue: raw.kind === 'action' ? aiTextOf(raw.newValue) : '',
+        title: raw.kind === 'orchestration' ? aiTextOf(raw.title) : '',
+        summary: raw.kind === 'orchestration' ? aiTextOf(raw.summary) : '',
+        risk: ['low', 'medium', 'high'].includes(raw.risk) ? raw.risk : 'medium',
+        warnings: raw.kind === 'action' && Array.isArray(raw.warnings)
+            ? raw.warnings.map((item: any) => aiTextOf(item)).filter(Boolean).slice(0, 6)
+            : [],
+        origin: raw.kind === 'action' ? aiTextOf(raw.origin) : '',
+        locate: raw.kind === 'action' && raw.locate && typeof raw.locate === 'object'
+            ? {pane: aiTextOf(raw.locate.pane), row: aiTextOf(raw.locate.row)}
+            : null,
+        ownerSessionId: raw.kind === 'action' ? aiTextOf(raw.sessionId) : '',
+        // browser_evaluate 脚本指纹与全文（动作审批卡逐字核对 + 「本会话允许相同脚本」落盘凭据）
+        scriptHash: raw.kind === 'action' && /^bs-[0-9a-f]{8}$/.test(raw.scriptHash) ? raw.scriptHash : '',
+        scriptText: raw.kind === 'action' && raw.scriptHash ? aiTextOf(raw.scriptText) : '',
+        tool,
+        // 网络类审批（web_fetch / read_image 网图）：卡文案与「记住」粒度按网址走
+        web: raw.web === true,
+        path: aiTextOf(raw.path),
+        relPath: aiTextOf(raw.relPath),
+        added: Math.max(0, Number(raw.added) || 0),
+        removed: Math.max(0, Number(raw.removed) || 0),
+        newFile: !!raw.newFile,
+        dirty: !!raw.dirty,
+        truncated: !!raw.truncated,
+        diff: Array.isArray(raw.diff)
+            ? raw.diff.map((line: any) => ({
+                t: line && ['+', '-', '…'].includes(line.t) ? line.t : ' ',
+                text: aiTextOf(line && line.text),
+                // 真实文件行号（buildDiffPreview 按完整 diff 算好）；旧会话没有该字段 → 0，
+                // 渲染端退回从 1 连数
+                oldLine: Math.max(0, Math.round(Number(line && line.oldLine) || 0)),
+                newLine: Math.max(0, Math.round(Number(line && line.newLine) || 0)),
+            })).slice(0, AI_DIFF_PREVIEW_LIMIT + 8)
+            : [],
+        remember: ['session', 'always', 'family', 'pre', 'auto', 'project'].includes(raw.remember) ? raw.remember : '',
+        autoRule: ['exact', 'family', 'auto', 'readonly', 'classifier', 'session', 'project', 'full', 'dangerous'].includes(raw.autoRule) ? raw.autoRule : '',
+        // 旧会话没有 actor：老语义里 autoRule=auto / remember=auto|pre 都是自动放行，
+        // autoRule=exact|family 是「用户批准并记住」，其余已批准项按用户批准处理。
+        actor: ['auto', 'user'].includes(raw.actor) ? raw.actor : inferApprovalActor(raw, state),
+        danger: raw.danger && typeof raw.danger === 'object' && raw.danger.ruleId
+            ? {ruleId: aiTextOf(raw.danger.ruleId), label: aiTextOf(raw.danger.label)}
+            : null,
+        singleUse: !!raw.singleUse,
+        classifyNote: aiTextOf(raw.classifyNote),
+        askSource: aiTextOf(raw.askSource),
+        classifyScore: Math.min(1, Math.max(0, Number(raw.classifyScore) || 0)),
+        classifyInfo: normalizeClassifyInfo(raw.classifyInfo),
+        denyRule: aiTextOf(raw.denyRule),
+    };
+}
+
+export function parseAskQuestions(input: any) {
+    if (!input || typeof input !== 'object') return [];
+    const source = Array.isArray(input.questions)
+        ? input.questions
+        : (input.question ? [{
+            id: 'q1',
+            question: input.question,
+            options: input.options,
+            allow_custom: input.allow_custom,
+        }] : []);
+    const questions: any[] = [];
+    const usedIds = new Set<string>();
+    source.slice(0, 8).forEach((raw: any, index: any) => {
+        if (!raw || typeof raw !== 'object') return;
+        const question = aiTextOf(raw.question).trim().slice(0, 1000);
+        if (!question) return;
+        let id = aiTextOf(raw.id).trim().slice(0, 64) || ('q' + (index + 1));
+        while (usedIds.has(id)) id = id + '-' + (index + 1);
+        usedIds.add(id);
+        const options = (Array.isArray(raw.options) ? raw.options : [])
+            .map((option: any) => ({
+                label: aiTextOf(option && option.label).trim().slice(0, 160),
+                description: aiTextOf(option && option.description).trim().slice(0, 300),
+                recommended: !!(option && option.recommended),
+            }))
+            .filter((option: any) => option.label)
+            .slice(0, 8);
+        const allowCustom = raw.allow_custom !== false && raw.allowCustom !== false;
+        if (!options.length && !allowCustom) return;
+        questions.push({
+            id,
+            question,
+            header: aiTextOf(raw.header).trim().slice(0, 80),
+            detail: aiTextOf(raw.detail).trim().slice(0, 500),
+            options,
+            multiSelect: raw.multiSelect === true || raw.multi_select === true,
+            allowCustom,
+        });
+    });
+    return questions;
+}
+
+export function normalizeAsk(raw: any) {
+    if (!raw || typeof raw !== 'object') return null;
+    const questions = parseAskQuestions(raw);
+    if (!questions.length) return null;
+    const answersRaw = Array.isArray(raw.answers) ? raw.answers : [];
+    const answers = questions.map((question: any, index: any) => {
+        const found = answersRaw.find((answer: any) => answer && aiTextOf(answer.id) === question.id) || answersRaw[index];
+        let selected = Array.isArray(found && found.selected)
+            ? found.selected.map((label: any) => aiTextOf(label)).filter((label: any) => question.options.some((option: any) => option.label === label))
+            : [];
+        selected = [...new Set(selected)];
+        if (!question.multiSelect) selected = selected.slice(0, 1);
+        let custom = aiTextOf(found && found.custom).slice(0, 500);
+        // 兼容旧版单问题记录：raw.answer 是选项标签或自定义文本。
+        if (raw.answer && index === 0 && !selected.length && !custom) {
+            const legacy = aiTextOf(raw.answer);
+            if (question.options.some((option: any) => option.label === legacy)) selected = [legacy];
+            else if (legacy) custom = legacy.slice(0, 500);
+        }
+        return {id: question.id, selected, custom};
+    });
+    const states = ['pending', 'answered', 'skipped', 'timeout', 'timeout_abort', 'cancelled', 'expired'];
+    return {
+        questions,
+        answers,
+        state: states.includes(raw.state) ? raw.state : 'cancelled',
+        answer: aiTextOf(raw.answer).slice(0, 1000),
+        source: aiTextOf(raw.source),
+        deadline: Number(raw.deadline) || 0,
+        answeredAt: Number(raw.answeredAt) || 0,
+        timeoutSec: Math.max(0, Number(raw.timeoutSec) || 0),
+        timeoutAction: ['recommended', 'wait', 'abort', 'ai_decide'].includes(raw.timeoutAction)
+            ? raw.timeoutAction
+            : 'recommended',
+        timeoutCustom: !!raw.timeoutCustom,
+        // timeoutAction=wait 会忽略 timeoutSec；保留这个事实供数据层参考（面板不展示）
+        ignoredSec: Math.max(0, Number(raw.ignoredSec) || 0),
+        // 暂停态：暂停时冻结剩余毫秒，deadline 保留原值（文案走 paused 分支），
+        // 继续时用 remainingMs 重算 deadline。历史消息恢复后不重建计时器，仅保证文案一致。
+        paused: !!raw.paused,
+        remainingMs: Math.max(0, Number(raw.remainingMs) || 0),
+    };
+}
+
+export function normalizeMessage(raw: any) {
+    if (!raw || typeof raw !== 'object') return null;
+    const role = ['user', 'assistant', 'tool'].includes(raw.role) ? raw.role : '';
+    if (!role) return null;
+    const message: any = {
+        role,
+        content: aiTextOf(raw.content),
+        ts: Number(raw.ts) || Date.now(),
+    };
+    if (raw._mid) message._mid = aiTextOf(raw._mid);
+    if (role === 'user') {
+        message.turnStartedAt = Number(raw.turnStartedAt) || 0;
+        message.systemNote = raw.systemNote === true;
+        // 插话（steer）标记：随 JSONL 落盘，重放 / 懒加载补正文后仍要保留——
+        // 否则重启后历史 steer 不再包 user_steer 模板，轮次口径也会失真。
+        if (raw.steer === true) message.steer = true;
+        // 信箱折叠注入标记：与 steer 同理随 JSONL 保留——瘦身轮次口径靠它
+        // 识别「不是用户发起的轮」（app 标记虽也在，notice 语义更精确）。
+        if (raw.notice === true) message.notice = true;
+        // 历史会话没有 silent 字段：按内容识别机械提醒注入块并回填，旧数据同样隐藏
+        message.silent = raw.silent === true || isSilentInjection(message.content);
+        message.dedupeKey = aiTextOf(raw.dedupeKey).slice(0, 40);
+        if (raw.kind === 'model-switch') {
+            message.kind = 'model-switch';
+            if (raw.modelNote && typeof raw.modelNote === 'object') {
+                message.modelNote = {
+                    from: aiTextOf(raw.modelNote.from),
+                    to: aiTextOf(raw.modelNote.to),
+                    account: aiTextOf(raw.modelNote.account),
+                    effort: aiTextOf(raw.modelNote.effort),
+                };
+            }
+        }
+        // 应急收缩留痕：随 JSONL 落盘，重放 / 懒加载后仍是可见分隔行（不进模型上下文）
+        if (raw.kind === 'slim-note') {
+            message.kind = 'slim-note';
+            if (raw.slimNote && typeof raw.slimNote === 'object') {
+                message.slimNote = {
+                    percent: Number(raw.slimNote.percent) || 0,
+                    keptToolResults: Number(raw.slimNote.keptToolResults) || 0,
+                };
+            }
+        }
+        if (raw.app && typeof raw.app === 'object') {
+            // 应用注入的指令（Git 快捷操作 / 定时任务 / 其他功能）：聊天里按应用消息卡片展示，不当用户胶囊。
+            message.app = normalizeAppMessage(raw.app);
+        } else if (message.content) {
+            // 旧会话没有 app 元数据：按固定前缀补标识，避免历史注入消息继续显示成用户胶囊。
+            const detected = detectAppMessage(message.content);
+            if (detected) message.app = detected;
+        }
+        message.images = Array.isArray(raw.images)
+            ? raw.images.map(aiNormalizeImage).filter(Boolean).slice(0, AI_IMAGE_LIMIT)
+            : [];
+        message.videos = Array.isArray(raw.videos)
+            ? raw.videos.map(aiNormalizeVideo).filter(Boolean).slice(0, AI_VIDEO_LIMIT)
+            : [];
+        // 原地编辑的附件快照（本次改动之后的新消息才有）：只存文本类附件——
+        // 媒体走 images / videos、引用走 content 前缀，都不重复落盘。
+        const inlineAttachments = normalizeMessageAttachments(raw.attachments);
+        if (inlineAttachments.length) message.attachments = inlineAttachments;
+    }
+    if (role === 'tool') {
+        message.toolCallId = aiTextOf(raw.toolCallId);
+        message.name = aiTextOf(raw.name);
+        message.arguments = safeToolArguments(raw.arguments);
+        message.status = ['running', 'pending', 'done', 'error'].includes(raw.status) ? raw.status : 'done';
+        message.interrupted = raw.interrupted === true ||
+            (message.status === 'error' && TOOL_INTERRUPTED_RE.test(message.content));
+        message.approval = normalizeApproval(raw.approval);
+        if (message.approval && message.approval.state === 'pending') {
+            message.approval.state = 'cancelled';
+            message.status = 'done';
+            message._recovered = true;
+            // 占位正文有多个变体（「等待用户审批…」「等待用户审批命令…」「等待 AI 分类器判定…」），
+            // 一律整句换掉：既不能和新状态同框，也不能让模型把「还在等」读成「已有结果」。
+            message.content = APPROVAL_LOST_TEXT;
+        }
+        message.ask = normalizeAsk(raw.ask);
+        if (message.ask && message.ask.state === 'pending') {
+            message.ask.state = 'expired';
+            message.ask.answeredAt = Date.now();
+            message.status = 'done';
+            message._recovered = true;
+            // 占位「等待用户回答…」必须换掉：这条工具结果仍会发给模型，
+            // 留着它模型会把「正在等」当成「已答完」，然后替用户拍板。
+            message.content = ASK_LOST_TEXT;
+        } else if (raw.ask && !message.ask && message.status === 'pending') {
+            message.status = 'done';
+            message._recovered = true;
+            // 提问数据不完整（normalizeAsk 丢弃）：同样不能留「等待用户回答…」占位
+            message.content = '这条提问的数据不完整，已取消（答案未知）。需要的话请重新提问。';
+        }
+        message.envAsk = normalizeEnvAsk(raw.envAsk);
+        if (message.envAsk && message.envAsk.state === 'pending') {
+            // 会话重新加载后弹窗已不存在：状态收敛为取消，正文换成「没收到决定、变量没创建」
+            message.envAsk.state = 'cancelled';
+            message.status = 'done';
+            message._recovered = true;
+            // 同 ask / 审批：占位「等待用户填写变量值…」不能留给模型当结果
+            message.content = ENV_ASK_LOST_TEXT;
+        }
+        // 崩溃/关窗时正在执行的工具：结果未知，按 dsh 的 TOOL_OUTCOME_UNKNOWN 语义收尾，
+        // 让模型知道不要盲目假定成功，也避免界面永远转圈。
+        if (message.status === 'running' || message.status === 'pending') {
+            message.status = 'error';
+            message.interrupted = true;
+            message._recovered = true;
+            if (!message.content) {
+                message.content = TOOL_INTERRUPTED_TEXT;
+            }
+        }
+        // 子代理元数据：转录不落盘（内存态），恢复后只保留小元数据；
+        // 上次退出时仍在运行的子代理按「已停止」收敛（子代理不跨进程存活）。
+        if (raw.agent && typeof raw.agent === 'object') {
+            const agentState = ['done', 'error', 'stopped'].includes(raw.agent.state) ? raw.agent.state : 'stopped';
+            message.agent = {
+                // 身份字段必须随会话读回保留：HUD 的 listAgentsForHud 第 4 源靠 agent.key 去重
+                // （缺它则回退到 toolCallId，与运行期 Map 的 agent-* 不等 → 子代理显示两次）；
+                // id/artifactDir 供详情视图从磁盘补读转录，depth/sandboxMode 供层级与徽标展示。
+                key: aiTextOf(raw.agent.key),
+                id: aiTextOf(raw.agent.id),
+                depth: Math.max(0, Number(raw.agent.depth) || 0),
+                artifactDir: aiTextOf(raw.agent.artifactDir),
+                sandboxMode: aiTextOf(raw.agent.sandboxMode),
+                name: aiTextOf(raw.agent.name).slice(0, 16),
+                task: aiTextOf(raw.agent.task),
+                state: agentState,
+                rounds: Math.max(0, Number(raw.agent.rounds) || 0),
+                ms: Math.max(0, Number(raw.agent.ms) || 0),
+                tokens: Math.max(0, Number(raw.agent.tokens) || 0),
+                summary: aiTextOf(raw.agent.summary),
+                note: aiTextOf(raw.agent.note),
+            };
+            if (raw.agent.state === 'running') {
+                message._recovered = true;
+                message.agent.summary = message.agent.summary || '（应用重启，子对话已丢失）';
+            }
+        }
+        // 后台命令作业：应用重启后作业已丢失，运行中的作业收敛为已停止。
+        if (raw.bg && typeof raw.bg === 'object') {
+            message.bg = {
+                jobId: aiTextOf(raw.bg.jobId),
+                state: ['exited', 'stopped'].includes(raw.bg.state) ? raw.bg.state : 'stopped',
+                code: raw.bg.code == null ? null : Number(raw.bg.code),
+            };
+            if (raw.bg.state === 'running') {
+                message._recovered = true;
+                if (!message.bg.state || message.bg.state === 'stopped') message.bg.code = -1;
+            }
+        }
+        // 生成任务快照（generate_image / generate_video）：轮询不跨重启，运行中收敛为失败。
+        if (raw.gen && typeof raw.gen === 'object') {
+            message.gen = normalizeGenSnapshot(raw.gen);
+            if (message.gen.status === 'running') {
+                message._recovered = true;
+                message.gen.status = 'failed';
+                message.gen.error = message.gen.error || '应用重启，生成任务已丢失';
+            }
+        }
+        if (raw.bgLog) message.bgLog = aiTextOf(raw.bgLog).slice(0, AI_BG_LIVE_MAX_CHARS);
+        return message;
+    }
+    if (role === 'assistant') {
+        message.reasoning = aiTextOf(raw.reasoning);
+        message.thinkingSignature = aiTextOf(raw.thinkingSignature);
+        message.model = aiTextOf(raw.model);
+        message.modelAccount = aiTextOf(raw.modelAccount);
+        message.planMode = raw.planMode === true;
+        message.guard = normalizeGuard(raw.guard);
+        message.thinkMs = Number(raw.thinkMs) || 0;
+        message.finishedAt = Number(raw.finishedAt) || 0;
+        message.turnMs = Math.max(0, Number(raw.turnMs) || 0);
+        message.status = ['done', 'stopped', 'error', 'streaming'].includes(raw.status) ? raw.status : 'done';
+        if (message.status === 'streaming') {
+            // 流式消息不落盘；能读到说明上次进程在生成中被杀，按“已中断”收尾。
+            message.status = 'stopped';
+            message._recovered = true;
+        }
+        message.error = aiTextOf(raw.error);
+        message.toolCalls = Array.isArray(raw.toolCalls)
+            ? raw.toolCalls.map((call: any) => ({
+                id: aiTextOf(call && call.id),
+                name: aiTextOf(call && call.name),
+                // 历史会话可能存过非法参数（模型多写括号/截断），恢复时先修成合法 JSON。
+                arguments: safeToolArguments(call && call.arguments),
+            })).filter((call: any) => call.id && call.name)
+            : [];
+        message.usage = raw.usage && typeof raw.usage === 'object'
+            ? {
+                promptTokens: Number(raw.usage.promptTokens) || 0,
+                completionTokens: Number(raw.usage.completionTokens) || 0,
+                totalTokens: Number(raw.usage.totalTokens) || 0,
+                cachedTokens: Number(raw.usage.cachedTokens) || 0,
+                cacheWriteTokens: Number(raw.usage.cacheWriteTokens) || 0,
+            }
+            : null;
+        // 每轮结束的文件改动汇总卡：随 JSONL 持久化，重放后照常渲染
+        if (raw.kind === 'changes-summary') {
+            message.kind = 'changes-summary';
+            message.changes = normalizeChangesSummary(raw.changes);
+        }
+        if (message.status === 'done' && !message.kind && !message.content && !message.reasoning && !message.toolCalls.length) return null;
+    }
+    return message;
+}
