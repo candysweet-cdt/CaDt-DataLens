@@ -68,3 +68,15 @@ test('模块不得再把渲染函数当依赖传（R2 的硬约束）', () => {
     assert.deepEqual(offenders, []);
     assert.match(block, /ui: \{notify: \(event: RoundUiEvent\) => void\}/, 'D 类必须收成这唯一一个出口');
 });
+
+// R3：「是不是活动会话」的判定从模块挪到宿主分派表——两侧都握着这个事实，
+// 模块没必要先读一次 id 再比。这条守卫锁住「比较仍然发生在宿主」。
+test('session-watch：活动会话判定仍在宿主侧（模块只报 sessionId）', () => {
+    const start = panel.indexOf("'session-watch':");
+    assert.notEqual(start, -1, '分派表里找不到 session-watch');
+    const line = panel.slice(start, panel.indexOf('\n', start));
+    assert.match(line, /activeSessionId\(\) === e\.sessionId/, '必须先比较再同步监视');
+    assert.match(line, /syncSessionWatch\(e\.sessionId\)/);
+    // 模块侧只发事实，不许再读 activeSessionId
+    assert.doesNotMatch(runner, /deps\.activeSessionId/, '模块不该再依赖 activeSessionId');
+});

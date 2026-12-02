@@ -9838,7 +9838,8 @@ async function requestApproval(session, toolMessage, info) {
         'round-timing-commit': (e) => commitRoundTiming(e.stream),
         'process-ticker-stop': () => stopProcessTicker(),
         'changes-summary': (e) => appendChangesSummary(e.session, e.mark),
-        'session-watch': (e) => syncSessionWatch(e.sessionId),
+        // 「是不是活动会话」在宿主判断——两侧都握着这个事实，没必要让模块读一次再比。
+        'session-watch': (e) => { if (activeSessionId() === e.sessionId) syncSessionWatch(e.sessionId); },
         'turn-finished': (e) => notifyTurnFinished(e.session, e.assistant, e.stopped),
     };
     const roundUi = {notify: (event) => roundUiDispatch[event.type] && roundUiDispatch[event.type](event)};
@@ -9846,10 +9847,7 @@ async function requestApproval(session, toolMessage, info) {
     const roundRunner = createAIRoundRunner({
         getConfig: () => config,
         backend,
-        defaultSystemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
-        toolRoundLimit: AI_TOOL_ROUND_LIMIT,
         streamOf,
-        syncStreamView,
         detachStream,
         anyStreaming,
         sessionById,
@@ -9876,7 +9874,6 @@ async function requestApproval(session, toolMessage, info) {
         toolFailureGuard,
         isOpen,
         ui: roundUi,
-        activeSessionId,
         reportUsageFact,
         usageQuota,
         flash,

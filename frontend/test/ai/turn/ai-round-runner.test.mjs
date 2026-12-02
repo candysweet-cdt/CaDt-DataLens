@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIRoundRunner} from '../../../src/ai/turn/ai-round-runner.ts';
 import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
+import {AI_TOOL_ROUND_LIMIT} from '../../../src/ai/core/ai-constants.ts';
 
 function makeWorld(overrides = {}) {
     const calls = {sent: [], flushed: [], released: [], steered: [], restored: [], notes: [], messages: [], errors: [], ui: []};
@@ -31,8 +32,7 @@ function makeWorld(overrides = {}) {
             calls.sent.push({roundId, cfg, messages, tools, retry});
             return Promise.resolve();
         }},
-        defaultSystemPrompt: 'SYS', toolRoundLimit: 5,
-        streamOf: () => s, syncStreamView: () => s, detachStream: (stream) => { calls.detached = stream; },
+        streamOf: () => s, detachStream: (stream) => { calls.detached = stream; },
         anyStreaming: () => false,
         sessionById: () => session, currentSession: () => session,
         scopeRootOf: () => 'D:/w',
@@ -59,7 +59,6 @@ function makeWorld(overrides = {}) {
         isOpen: () => true,
         // R2：18 个 UI 通知收成一个出口，测试只记事件序列（宿主的分派表在 ai-panel，不在这里）。
         ui: {notify: (event) => calls.ui.push(event)},
-        activeSessionId: () => 's1',
         reportUsageFact: () => {}, usageQuota: () => ({queryAccountUsage: () => Promise.resolve()}),
         flash: (text, isError) => calls.notes.push({text, isError}), maybeAutoTitle: () => {},
         recoverContextOverflow: (sess) => calls.overflow = sess.id, orchestration: null,
@@ -94,15 +93,16 @@ test('startRound：已停止的流不再续轮', () => {
 });
 
 test('startRound：每 N 轮注入一条系统提醒，且同轮只注入一次', () => {
+    // N 现在是模块常量 AI_TOOL_ROUND_LIMIT（100），不再由 deps 注入。
     const w = makeWorld();
-    w.s.roundNo = 5; // 第 6 轮（roundNo 自增后 = 6 不触发），改判自增前
+    w.s.roundNo = AI_TOOL_ROUND_LIMIT;
     w.runner.startRound(w.s);
     const notes = w.session.messages.filter((m) => m.systemNote);
     assert.equal(notes.length, 1, 'roundNo 到 N 的倍数时注入一次');
     assert.match(notes[0].content, /工具调用轮次已达/);
     // 同一轮重入不再重复注入
     w.session.messages = w.session.messages.filter((m) => !m.systemNote);
-    w.s.lastRoundNote = 5;
+    w.s.lastRoundNote = AI_TOOL_ROUND_LIMIT;
     w.runner.startRound(w.s);
     assert.equal(w.session.messages.filter((m) => m.systemNote).length, 0);
 });
@@ -302,4 +302,17 @@ test('finishStream：停止收尾同样走事件出口，且不触发未读', ()
     const finished = w.calls.ui.find((e) => e.type === 'turn-finished');
     assert.equal(finished.stopped, true);
     assert.equal(w.calls.ui.some((e) => e.type === 'session-unread'), false);
+});
+
+// R3：三个入口都必带「要处理的那条流」，模块里不再有「当前流」这个概念。
+// 不带流调用必须是安静的 no-op（防御分支），而不是抛错或误伤别人的流。
+test('R3：不带流调用三个入口都是 no-op（不再回落到「当前显示的流」）', () => {
+    const w = makeWorld();
+    w.runner.startRound();
+    w.runner.finishStream();
+    w.runner.finishStreamError('boom');
+    w.runner.startRound(null);
+    assert.deepEqual(w.calls.sent, [], '没有流就不该发请求');
+    assert.deepEqual(w.calls.ui, [], '没有流就不该产生任何 UI 通知');
+    assert.equal(w.s.finished, false, '不能把别的流收尾');
 });

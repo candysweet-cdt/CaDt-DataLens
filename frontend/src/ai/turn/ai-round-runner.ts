@@ -15,7 +15,7 @@
 import {SHRINK_KEEP_TOOL_RESULTS, SHRINK_NOTE_COOLDOWN_MS} from '../chat/ai-context-slim.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {lastBuildShrinkPressure, lastBuildShrinkRatio, shouldMarkShrinkNote} from '../chat/ai-build-metrics.ts';
-import {aiEstimateToolsTokens, aiIsContextOverflowError, aiNormalizeImage, aiNormalizeVideo, aiScopeOf} from '../core/ai-constants.ts';
+import {AI_DEFAULT_SYSTEM_PROMPT, AI_TOOL_ROUND_LIMIT, aiEstimateToolsTokens, aiIsContextOverflowError, aiNormalizeImage, aiNormalizeVideo, aiScopeOf} from '../core/ai-constants.ts';
 import {planModeBlock} from '../core/ai-system-context.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
@@ -59,12 +59,9 @@ export type AIRoundRunnerDeps = {
     backend: any;                             // A 后端 IPC
     flash: (...args: any[]) => any;           // A 用户提示
     persistSessions: (...args: any[]) => any; // A 落盘
-    // —— B 状态读口（14）——
+    // —— B 状态读口（10）——
     getConfig: () => any;                     // B config 会被 reload 整体替换，必须活引用
-    defaultSystemPrompt: any;                 // B 窗口默认系统提示词（配置快照）
-    toolRoundLimit: number;                   // B 轮次提醒间隔（配置快照）
     streamOf: (sessionId: any) => any;        // B 每会话一条流，Map 本体留宿主
-    syncStreamView: () => any;                // B 当前显示的流
     detachStream: (stream: any) => void;      // B 注销流（写宿主 Map）
     anyStreaming: () => boolean;              // B 是否仍有流在跑
     sessionById: (id: any) => any;            // B 会话查表
@@ -73,7 +70,6 @@ export type AIRoundRunnerDeps = {
     toolsForScope: (...args: any[]) => any;   // B 工具集装配（读工具注册表）
     getBuildAnchor: () => any;                // B 上次组装的实测 usage 锚点
     isOpen: () => boolean;                    // B 面板是否可见
-    activeSessionId: () => string;            // B 活动会话 id
     // —— D UI 通知（18 个通知点 → 1 个出口）——
     ui: {notify: (event: RoundUiEvent) => void};
     // —— E 兄弟域（21）——
@@ -101,8 +97,9 @@ export type AIRoundRunnerDeps = {
 };
 
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
+    // 三个入口都必带「要处理的那条流」：模块没有「当前流」这个概念，也就不会拿错别人的流。
     function startRound(target: any) {
-        const s = target || deps.syncStreamView();
+        const s = target;
         if (!s) return;
         // 已被同一会话的新请求顶替，或该会话的流已注销：不再续轮
         if (deps.streamOf(s.sessionId) !== s) return;
@@ -118,7 +115,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         }
         // 对齐 harness：无硬性轮数上限。每 AI_TOOL_ROUND_LIMIT 轮注入一次轻提醒，
         // 停止只由用户中止、上下文压缩或模型自然结束触发。
-        if (s.roundNo > 0 && s.roundNo % deps.toolRoundLimit === 0 && s.lastRoundNote !== s.roundNo) {
+        if (s.roundNo > 0 && s.roundNo % AI_TOOL_ROUND_LIMIT === 0 && s.lastRoundNote !== s.roundNo) {
             s.lastRoundNote = s.roundNo;
             // 只进数据层（随请求发给模型 + 回合切分口径），对话区不渲染（msg-silent），
             // 也不再弹 transient 提示——2026-11-19 作者裁定：这是模型的内部维护信息，不是对话内容
@@ -163,7 +160,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
         s.plan = !!session.planMode;
         s.tools = deps.toolsForScope(aiScopeOf(session), !!session.planMode, session);
-        s.systemPrompt = (s.baseSystemPrompt || deps.defaultSystemPrompt) +
+        s.systemPrompt = (s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
             (session.planMode ? '\n\n' + planModeBlock() : '');
         // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，
         // 本轮剩余的工具轮仍走旧模型；消息头标签跟随本轮实际请求的模型。
@@ -282,7 +279,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     }
 
     function finishStreamError(message: any, target: any) {
-        const current = target || deps.syncStreamView();
+        const current = target;
         if (!current) return;
         // 插桩点 agent/request-error（Cordis waterfall）：请求失败时，插件可改写错误文案；
         // 返回非字符串时忽略原文继续。
@@ -305,7 +302,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
 
     function finishStream(target: any) {
         // 只收尾指定的那条流：别的会话可能还在生成，不能碰它们的注册与 UI。
-        const current = target || deps.syncStreamView();
+        const current = target;
         if (!current) return;
         // 回合收尾：日志里落一条 turn/close。崩溃路径走不到这里（进程已死），
         // 由载入时的未闭合回合检测补 crash。
@@ -377,7 +374,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             current.leaseHeld = false;
             deps.releaseTurnLease(current.sessionId);
         }
-        if (deps.activeSessionId() === current.sessionId) deps.ui.notify({type: 'session-watch', sessionId: current.sessionId});
+        // 「是不是活动会话」由宿主判断（两边都握着这个事实）：模块只报「这条流的监视可以同步了」。
+        deps.ui.notify({type: 'session-watch', sessionId: current.sessionId});
         if (session && wasViewed && deps.isOpen()) {
             // 正在看的这一轮结束了才重建消息区；后台会话只更新列表与未读标记。
             deps.ui.notify({type: 'messages-dirty'});
