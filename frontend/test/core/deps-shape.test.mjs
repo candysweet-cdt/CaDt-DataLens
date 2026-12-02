@@ -29,7 +29,7 @@ const BASELINES = {
     // 第三个样本：非 turn 模块，验证五步法可迁移。
     'session/ai-compact-flow.ts': {keys: 14, render: 0, sibling: 0},
     'session/ai-session-lease.ts': {keys: 5, render: 0, sibling: 1},
-    'skills/ai-skill-scan.ts': {keys: 12, render: 0, sibling: 1},
+    'skills/ai-skill-scan.ts': {keys: 6, render: 0, sibling: 1},
     'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},
     'tools/ai-external-tool-exec.ts': {keys: 7, render: 0, sibling: 3},
     'tools/bundles/app-bundle.ts': {keys: 9, render: 0, sibling: 0},

@@ -15,20 +15,26 @@ function makeScan(overrides = {}) {
     const calls = {reads: []};
     const dirs = new Map(); // dir -> entries
     const deps = {
-        getConfig: () => ({disabledSkills: [], hiddenSkills: []}),
         backend: {
             ReadDir: async (dir) => ({entries: dirs.get(normKey(dir)) || []}),
         },
-        pluginSkillsMod: null,
-        currentSession: () => ({id: 's1', workspace: 'D:/w'}),
-        sessionScopeRoot: () => 'D:/w',
-        aiProjectRoot: () => 'D:/w',
-        aiJoinPath: (root, rel) => root + '/' + rel,
-        appControlOn: () => true,
-        getAIAppDir: async () => '',
-        getAIHomeDir: async () => '',
-        getAIBuiltinSkillsDir: async () => '',
-        readTextFile: async (path) => {
+        config: {
+            get: () => ({disabledSkills: [], hiddenSkills: []}),
+            appControlOn: () => true,
+        },
+        session: {
+            current: () => ({id: 's1', workspace: 'D:/w'}),
+            scopeRoot: () => 'D:/w',
+            projectRoot: () => 'D:/w',
+        },
+        dirs: {
+            app: async () => '',
+            home: async () => '',
+            builtinSkills: async () => '',
+        },
+        pluginSkills: null,
+        // aiJoinPath 已改 import（依赖倒置 R1），不再经 deps 传入。
+        readText: async (path) => {
             calls.reads.push(path);
             // 目录技能的正文在 <name>/SKILL.md，技能名取父目录；单文件技能取文件名
             const parts = String(path).split(/[\\/]/);
@@ -61,9 +67,9 @@ test('缓存按会话根分桶：两个根各自持有技能表，互不覆盖',
     const rootA = 'D:/a';
     const rootB = 'D:/b';
     let current = {id: 'sa', workspace: rootA};
-    deps.currentSession = () => current;
-    deps.sessionScopeRoot = (s) => s.workspace;
-    deps.aiProjectRoot = (s) => s.workspace;
+    deps.session.current = () => current;
+    deps.session.scopeRoot = (s) => s.workspace;
+    deps.session.projectRoot = (s) => s.workspace;
     dirs.set(normKey(rootA + '/.cadt/skills'), [{name: 'only-a', path: rootA + '/.cadt/skills/only-a', isDir: true}]);
     dirs.set(normKey(rootB + '/.cadt/skills'), [{name: 'only-b', path: rootB + '/.cadt/skills/only-b', isDir: true}]);
 
@@ -85,8 +91,8 @@ test('缓存按会话根分桶：两个根各自持有技能表，互不覆盖',
 test('槽对象身份稳定：skillsCacheFor 两次返回同一对象，置 at=0 即失效', async () => {
     const {scan, deps, dirs} = makeScan();
     dirs.set(normKey('D:/w/.cadt/skills'), [{name: 'k1', path: 'D:/w/.cadt/skills/k1', isDir: true}]);
-    const slot1 = scan.skillsCacheFor(deps.currentSession());
-    const slot2 = scan.skillsCacheFor(deps.currentSession());
+    const slot1 = scan.skillsCacheFor(deps.session.current());
+    const slot2 = scan.skillsCacheFor(deps.session.current());
     assert.equal(slot1, slot2, '同一会话根必须是同一个槽对象');
     await scan.listSkillsRaw(true);
     assert.ok(slot1.at > 0);
@@ -104,7 +110,7 @@ test('合并优先级：工作区技能压过内置同名技能', async () => {
     const hit = list.filter((s) => s.name === builtinName);
     assert.equal(hit.length, 1, '同名只保留一条');
     assert.equal(hit[0].source, 'workspace', 'rank 100 的工作区技能必须胜出');
-    assert.equal(deps.appControlOn(), true);
+    assert.equal(deps.config.appControlOn(), true);
 });
 
 test('app-operations 随应用操作开关隐藏（关掉时技能表里没有它）', async () => {
@@ -112,13 +118,20 @@ test('app-operations 随应用操作开关隐藏（关掉时技能表里没有�
     const withApp = await on.scan.listSkillsRaw(true);
     assert.ok(withApp.some((s) => s.name === 'app-operations'));
 
-    const off = makeScan({appControlOn: () => false});
+    const off = makeScan({
+        config: {get: () => ({disabledSkills: [], hiddenSkills: []}), appControlOn: () => false},
+    });
     const withoutApp = await off.scan.listSkillsRaw(true);
     assert.equal(withoutApp.some((s) => s.name === 'app-operations'), false);
 });
 
 test('disabled / hidden 来自配置，且按大小写不敏感匹配', async () => {
-    const w = makeScan({getConfig: () => ({disabledSkills: ['ORCHESTRATE'], hiddenSkills: ['orchestrate']})});
+    const w = makeScan({
+        config: {
+            get: () => ({disabledSkills: ['ORCHESTRATE'], hiddenSkills: ['orchestrate']}),
+            appControlOn: () => true,
+        },
+    });
     const list = await w.scan.listSkillsRaw(true);
     const hit = list.find((s) => s.name === 'orchestrate');
     assert.equal(hit.disabled, true, '禁用按小写比对');
@@ -127,7 +140,7 @@ test('disabled / hidden 来自配置，且按大小写不敏感匹配', async ()
 
 test('插件技能与文件技能并列合并：插件压内置（rank 300 < 600），但压不过工作区', async () => {
     const w = makeScan();
-    w.deps.pluginSkillsMod = {
+    w.deps.pluginSkills = {
         getPluginSkillList: async () => [
             {name: 'plugin-only', description: 'p', content: 'x', rank: 300},
             {name: 'orchestrate', description: '插件想覆盖', content: 'x', rank: 300},

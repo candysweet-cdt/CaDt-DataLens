@@ -10,21 +10,34 @@
 // 槽对象身份必须稳定（设置页 getSkillsCache().at = 0 就地失效），所以这里是改字段、
 // 不整体替换 Map 里的对象——这一条写进测试。
 import {AI_BUILTIN_SKILLS} from '../core/ai-constants.ts';
+// C 类纯函数：路径拼接（依赖倒置 R1）。
+import {aiJoinPath} from '../core/ai-path.ts';
 import {workspaceKey as aiWorkspaceKey, normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
 
 export type AISkillScanDeps = {
-    getConfig: () => any;
     backend: any;
-    pluginSkillsMod: any;
-    currentSession: () => any;
-    sessionScopeRoot: (session: any) => string;
-    aiProjectRoot: (session: any) => string;
-    aiJoinPath: (root: string, rel: string) => string;
-    appControlOn: () => boolean;
-    getAIAppDir: () => Promise<string>;
-    getAIHomeDir: () => Promise<string>;
-    getAIBuiltinSkillsDir: () => Promise<string>;
-    readTextFile: (path: string, maxChars?: number) => Promise<any>;
+    /** 配置读取（getConfig 必须活引用：config 会被 reload 整体替换）。 */
+    config: {
+        get: () => any;
+        /** 应用操作总开关（关闭时技能索引隐藏）。 */
+        appControlOn: () => boolean;
+    };
+    /** 会话与作用域根。 */
+    session: {
+        current: () => any;
+        scopeRoot: (session: any) => string;
+        projectRoot: (session: any) => string;
+    };
+    /** 技能目录解析（应用 / 用户主目录 / 内置）。 */
+    dirs: {
+        app: () => Promise<string>;
+        home: () => Promise<string>;
+        builtinSkills: () => Promise<string>;
+    };
+    /** 插件斜杠技能。 */
+    pluginSkills: any;
+    /** 受限读文本。 */
+    readText: (path: string, maxChars?: number) => Promise<any>;
 };
 
 export function createAISkillScan(deps: AISkillScanDeps) {
@@ -63,7 +76,7 @@ export function createAISkillScan(deps: AISkillScanDeps) {
     const skillsCacheByRoot = new Map(); // wsKey -> {at, list}
 
     function cacheKeyOf(session: any) {
-        const root = deps.sessionScopeRoot(session || deps.currentSession());
+        const root = deps.session.scopeRoot(session || deps.session.current());
         return root ? aiWorkspaceKey(root) : '';
     }
 
@@ -83,16 +96,16 @@ export function createAISkillScan(deps: AISkillScanDeps) {
 
     async function resolveSkillDirs(sessionOverride: any) {
         const dirs = [];
-        const project = deps.aiProjectRoot(sessionOverride || deps.currentSession());
+        const project = deps.session.projectRoot(sessionOverride || deps.session.current());
         if (project) {
-            dirs.push({source: 'workspace', dir: aiNormalizePath(deps.aiJoinPath(project, '.cadt/skills')), rank: AI_SKILL_RANKS.workspace});
-            dirs.push({source: 'workspace-agents', dir: aiNormalizePath(deps.aiJoinPath(project, '.agents/skills')), rank: AI_SKILL_RANKS.workspaceAgents});
+            dirs.push({source: 'workspace', dir: aiNormalizePath(aiJoinPath(project, '.cadt/skills')), rank: AI_SKILL_RANKS.workspace});
+            dirs.push({source: 'workspace-agents', dir: aiNormalizePath(aiJoinPath(project, '.agents/skills')), rank: AI_SKILL_RANKS.workspaceAgents});
         }
-        const app = aiNormalizePath(await deps.getAIAppDir());
-        if (app) dirs.push({source: 'app', dir: aiNormalizePath(deps.aiJoinPath(app, 'ai-skills')), rank: AI_SKILL_RANKS.app});
-        const home = await deps.getAIHomeDir();
-        if (home) dirs.push({source: 'user-agents', dir: aiNormalizePath(deps.aiJoinPath(home, '.agents/skills')), rank: AI_SKILL_RANKS.userAgents});
-        const builtin = await deps.getAIBuiltinSkillsDir();
+        const app = aiNormalizePath(await deps.dirs.app());
+        if (app) dirs.push({source: 'app', dir: aiNormalizePath(aiJoinPath(app, 'ai-skills')), rank: AI_SKILL_RANKS.app});
+        const home = await deps.dirs.home();
+        if (home) dirs.push({source: 'user-agents', dir: aiNormalizePath(aiJoinPath(home, '.agents/skills')), rank: AI_SKILL_RANKS.userAgents});
+        const builtin = await deps.dirs.builtinSkills();
         if (builtin) dirs.push({source: 'builtin', dir: builtin, rank: AI_SKILL_RANKS.builtin});
         return dirs;
     }
@@ -104,14 +117,14 @@ export function createAISkillScan(deps: AISkillScanDeps) {
             session = force;
             forceScan = false;
         }
-        const target = session || deps.currentSession();
+        const target = session || deps.session.current();
         const cache = skillsCacheSlot(cacheKeyOf(target));
         if (!forceScan && Date.now() - cache.at < AI_SKILLS_CACHE_TTL) return cache.list;
         const candidates = [];
         for (let index = 0; index < AI_BUILTIN_SKILLS.length; index += 1) {
             const builtin = AI_BUILTIN_SKILLS[index];
             // 应用操作关闭时 app-operations 技能一并隐藏（避免模型加载用不到的动作表）
-            if (builtin.name === 'app-operations' && !deps.appControlOn()) continue;
+            if (builtin.name === 'app-operations' && !deps.config.appControlOn()) continue;
             candidates.push({
                 name: builtin.name,
                 description: builtin.description,
@@ -141,7 +154,7 @@ export function createAISkillScan(deps: AISkillScanDeps) {
                 let path = null;
                 let fallback = entry.name;
                 if (entry.isDir) {
-                    path = deps.aiJoinPath(entry.path, 'SKILL.md');
+                    path = aiJoinPath(entry.path, 'SKILL.md');
                     if (!entry.name) fallback = 'skill';
                 } else if (String(entry.name || '').toLowerCase().endsWith('.md')) {
                     path = entry.path;
@@ -150,7 +163,7 @@ export function createAISkillScan(deps: AISkillScanDeps) {
                 if (!path) continue;
                 let read;
                 try {
-                    read = await deps.readTextFile(path, 64 << 10);
+                    read = await deps.readText(path, 64 << 10);
                 } catch (e) {
                     continue;
                 }
@@ -171,12 +184,12 @@ export function createAISkillScan(deps: AISkillScanDeps) {
         }
         // 插件注册的斜杠技能（plugin/plugin-skills.js）：与文件技能并列合并。
         // content() 惰性求值 + 单点超时在纯模块里做；这里只 catch 整体失败（如模块未注入）。
-        if (deps.pluginSkillsMod && typeof deps.pluginSkillsMod.getPluginSkillList === 'function') {
+        if (deps.pluginSkills && typeof deps.pluginSkills.getPluginSkillList === 'function') {
             let pluginSkills = [];
             try {
-                pluginSkills = await deps.pluginSkillsMod.getPluginSkillList({
+                pluginSkills = await deps.pluginSkills.getPluginSkillList({
                     plugin: {id: '', name: ''}, // 基座身份由各技能自己带，这里给空壳占位
-                    workspace: deps.aiProjectRoot(target) || '',
+                    workspace: deps.session.projectRoot(target) || '',
                     sessionId: target && target.id ? target.id : '',
                     origin: 'prompt',
                 }) || [];
@@ -198,8 +211,8 @@ export function createAISkillScan(deps: AISkillScanDeps) {
         for (const candidate of candidates) {
             if (!merged.has(candidate.name)) merged.set(candidate.name, candidate);
         }
-        const disabled = new Set((deps.getConfig().disabledSkills || []).map((name: any) => String(name).toLowerCase()));
-        const hidden = new Set((deps.getConfig().hiddenSkills || []).map((name: any) => String(name).toLowerCase()));
+        const disabled = new Set((deps.config.get().disabledSkills || []).map((name: any) => String(name).toLowerCase()));
+        const hidden = new Set((deps.config.get().hiddenSkills || []).map((name: any) => String(name).toLowerCase()));
         const list = [...merged.values()].map((skill) => ({
             ...skill,
             disabled: disabled.has(skill.name.toLowerCase()),
@@ -212,7 +225,7 @@ export function createAISkillScan(deps: AISkillScanDeps) {
 
     /** 某会话根对应的缓存槽（设置页拿它做 `.at = 0` 就地失效）。 */
     function skillsCacheFor(session: any) {
-        return skillsCacheSlot(cacheKeyOf(session || deps.currentSession()));
+        return skillsCacheSlot(cacheKeyOf(session || deps.session.current()));
     }
 
     return {

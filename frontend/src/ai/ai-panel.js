@@ -6156,18 +6156,24 @@ export function createAIPanel(options) {
     // 目录解析 / 扫描合并 / 按会话根分桶的 TTL 缓存都在 ai/skills/ai-skill-scan.ts。
     // 缓存随扫描一起迁出：槽对象按会话根稳定，设置页仍用返回的同一对象就地失效（.at = 0）。
     const skillScan = createAISkillScan({
-        getConfig: () => config,
         backend,
-        pluginSkillsMod,
-        currentSession,
-        sessionScopeRoot,
-        aiProjectRoot,
-        aiJoinPath,
-        appControlOn,
-        getAIAppDir,
-        getAIHomeDir,
-        getAIBuiltinSkillsDir,
-        readTextFile,
+        config: {
+            // getConfig 必须活引用：config 会被 reload 整体替换，拍快照会拿到过期对象。
+            get: () => config,
+            appControlOn,
+        },
+        session: {
+            current: currentSession,
+            scopeRoot: sessionScopeRoot,
+            projectRoot: aiProjectRoot,
+        },
+        dirs: {
+            app: getAIAppDir,
+            home: getAIHomeDir,
+            builtinSkills: getAIBuiltinSkillsDir,
+        },
+        pluginSkills: pluginSkillsMod,
+        readText: readTextFile,
     });
     const listSkillsRaw = (...args) => skillScan.listSkillsRaw(...args);
     // 插件注入的 AI 上下文（plugin/plugin-context.js）：与工具注册表同样由宿主注入
