@@ -38,7 +38,8 @@ test('起轮：回落值不 pin 到会话，非法权限档不写回字段', () 
     assert.ok(turn, '应能定位 startSessionTurnInner');
     // 模块里宿主调用带 deps. 前缀：断言只关心「用了几次解析结果」，先抹掉前缀
     const body = turn[1].replace(/deps\./g, '');
-    assert.ok(/const modelRef = sessionModelRef\(session\)/.test(body),
+    // R5 起解析改由模块内纯函数完成（配置经 getConfig 活引用传入）
+    assert.ok(/const modelRef = resolveSessionModelRef\(session, getConfig\(\)\)/.test(body),
         '起轮必须用一次解析结果（profile/entry/fallback 同源）');
     assert.ok(/if \(!modelRef\.fallback\) pinSessionModel\(session, profile, entry\)/.test(body),
         '回落值绝不能 pin：否则一次读不到就把失效账号永久改写成窗口当前账号');

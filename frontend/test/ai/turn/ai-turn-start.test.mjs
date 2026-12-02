@@ -15,7 +15,12 @@ function makeWorld(overrides = {}) {
     const session = {id: 's1', messages: [], round: 0, planMode: false, workspace: 'D:/w', _stub: false, _logCreated: true, _logStat: null};
     const stream = {sessionId: 's1', assistant: null, stopped: false, leaseHeld: true, baseRound: 1, roundNo: 0};
     const deps = {
-        getConfig: () => ({retryMax: 3}),
+        // R5：模型解析改由模块内纯函数完成（resolveSessionModelRef / sessionContextWindow），
+        // 所以配置里必须有可解析的账号与条目，否则会走 no_profile 早退。
+        getConfig: () => ({
+            retryMax: 3, activeProfileId: 'pa', activeModelId: 'ma',
+            profiles: [{id: 'pa', models: [{id: 'ma', model: 'm1', contextWindow: 100000}]}],
+        }),
         backend: {
             AISendChat: () => Promise.resolve(),
             AISessionLeaseAcquire: async () => ({acquired: true, stat: {exists: true}}),
@@ -24,7 +29,6 @@ function makeWorld(overrides = {}) {
         sessionById: () => session,
         sessionsPending: () => false,
         ensureSessionLoaded: async () => true,
-        sessionModelRef: () => ({profile: {name: 'p'}, entry: {model: 'm1'}, fallback: false}),
         sessionUseDisk: () => true,
         sessionStore: {
             whenIdle: async () => ({ok: true}),
@@ -39,17 +43,12 @@ function makeWorld(overrides = {}) {
         releaseLeaseNow: async (id) => { calls.released.push(id); },
         releaseTurnLease: () => {},
         configForProfile: () => ({}),
-        contextWindowOf: () => 100000,
-        profileOf: () => ({name: 'p'}),
-        entryOf: () => ({model: 'm1'}),
         pinSessionModel: () => { calls.pinned = true; },
-        modelVideoInputEnabled: () => true,
         imageLimits: () => ({maxImagesPerMessage: 5, maxImageBase64: 1e9, maxTotalBase64: 1e9}),
         checkRequestBudget: () => ({ok: true}),
         assembleSystemContext: async () => ({text: 'SYS', meta: null, turnBlock: ''}),
         toolsForScope: () => [],
         toolsTokenEstimate: () => 0,
-        estimateApiMessagesContext: () => ({tokens: 100}),
         getBuildAnchor: () => null,
         lifecycleAIStart: null,
         markLifecycleStarted: () => true,
@@ -93,7 +92,6 @@ function makeWorld(overrides = {}) {
         clearPendingEdit: () => { calls.clearedPendingEdit = true; },
         isMultiWorkspace: () => false,
         buildApiMessages: () => [{role: 'system', content: 'SYS'}],
-        currentScopeOf: () => 'read',
         ...overrides,
     };
     return {turnStart: createAITurnStart(deps), deps, calls, session, stream};
@@ -195,4 +193,35 @@ test('onStarted 在发请求之前回调（清输入框早于「已发出」）'
     const r = await w.turnStart.startSessionTurnInner(w.session, '你好', {onStarted: () => order.push('onStarted')}, 'tok-1');
     assert.equal(r.ok, true);
     assert.deepEqual(order, ['onStarted', 'startRound']);
+});
+
+// R5：视频能力判定与模型解析改成模块内纯函数（modelVideoInputEnabled /
+// resolveSessionModelRef）。这条锁住「协议 + 模态位」的单一判定仍生效——
+// 放错一处就会出现「用户附件放行、read_video 拦截」的双口径。
+test('R5：条目声明不支持视频 → video_protocol，且不写消息', async () => {
+    const w = makeWorld({
+        getConfig: () => ({
+            retryMax: 3, activeProfileId: 'pa', activeModelId: 'ma',
+            profiles: [{
+                id: 'pa', provider: 'openai',
+                models: [{id: 'ma', model: 'm1', contextWindow: 100000, modalities: {video: false}}],
+            }],
+        }),
+    });
+    const r = await w.turnStart.startSessionTurnInner(
+        w.session, '看看这个', {attachments: {videos: [{data: 'AAAA', mime: 'video/mp4'}]}}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'video_protocol'});
+    assert.equal(w.session.messages.length, 0);
+});
+
+test('R5：非 openai 账号即使条目允许也不发视频（传输层会拒）', async () => {
+    const w = makeWorld({
+        getConfig: () => ({
+            retryMax: 3, activeProfileId: 'pa', activeModelId: 'ma',
+            profiles: [{id: 'pa', provider: 'anthropic', models: [{id: 'ma', model: 'm1', contextWindow: 100000}]}],
+        }),
+    });
+    const r = await w.turnStart.startSessionTurnInner(
+        w.session, '看看这个', {attachments: {videos: [{data: 'AAAA', mime: 'video/mp4'}]}}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'video_protocol'});
 });

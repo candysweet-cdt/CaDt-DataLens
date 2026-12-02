@@ -12,8 +12,12 @@
 // 写宿主状态只有两处，都走 deps：清 pendingEdit（原地编辑态）、起轮令牌表。
 import {
     AI_CHAT_INPUT_LIMIT, AI_CTX_SEND_BLOCK_RATIO, AI_DEFAULT_SYSTEM_PROMPT, AI_SCOPES,
-    aiEstimateImageTokens, aiEstimateTokens, aiEstimateVideoTokens, aiNormalizeImage, aiNormalizeVideo, aiTextOf,
+    aiEstimateImageTokens, aiEstimateTokens, aiEstimateVideoTokens, aiNormalizeImage, aiNormalizeVideo,
+    aiScopeOf, aiTextOf,
 } from '../core/ai-constants.ts';
+import {modelVideoInputEnabled} from '../core/ai-config-model.ts';
+import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
+import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
 import {canStartTurn, isUnboundSession} from '../session/ai-session-scope.ts';
 
 export type AITurnStartDeps = {
@@ -23,7 +27,6 @@ export type AITurnStartDeps = {
     sessionById: (id: any) => any;
     sessionsPending: () => boolean;
     ensureSessionLoaded: (session: any) => Promise<any>;
-    sessionModelRef: (session: any) => any;
     sessionUseDisk: () => any;
     sessionStore: any;
     isSessionReloading: (sessionId: any) => boolean;
@@ -35,18 +38,13 @@ export type AITurnStartDeps = {
     releaseTurnLease: (...args: any[]) => any;
     // —— 作用域 / 模型 ——
     configForProfile: (...args: any[]) => any;
-    contextWindowOf: (session: any) => any;
-    profileOf: (session: any) => any;
-    entryOf: (session: any) => any;
     pinSessionModel: (...args: any[]) => any;
-    modelVideoInputEnabled: (...args: any[]) => any;
     imageLimits: () => any;
     checkRequestBudget: (...args: any[]) => any;
     // —— 请求组装 ——
     assembleSystemContext: (...args: any[]) => Promise<any>;
     toolsForScope: (...args: any[]) => any;
     toolsTokenEstimate: (...args: any[]) => any;
-    estimateApiMessagesContext: (...args: any[]) => any;
     getBuildAnchor: () => any;
     // —— 生命周期钩子 ——
     lifecycleAIStart: any;
@@ -75,7 +73,6 @@ export type AITurnStartDeps = {
     flash: (...args: any[]) => any;
     noteForSession: (...args: any[]) => any;
     isMultiWorkspace: () => boolean;
-    currentScopeOf: (session: any) => any;
     buildApiMessages: (...args: any[]) => any;
     isOpen: () => boolean;
     currentSession: () => any;
@@ -159,14 +156,14 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             if (current) session.workspace = current;
         }
         // fallback=true：会话绑定的账号/条目已失效，profile/entry 只供本次请求，不许写回
-        const modelRef = deps.sessionModelRef(session);
+        const modelRef = resolveSessionModelRef(session, deps.getConfig());
         const {profile, entry} = modelRef;
         if (!profile) return {ok: false, reason: 'no_profile'};
         if (!deps.backend.AISendChat) return {ok: false, reason: 'no_backend'};
         // 视频只有 OpenAI 兼容 chat completions 有公认内容段：用与 read_video 下发/执行
         // 同一判定（协议 + 模态位），杜绝对用户附件放行、对工具附件拦截的双口径。
         // Go 传输层对 Anthropic / Responses 遇 videos 也会报错，这里是前端双保险。
-        if (videoAttachments.length && !deps.modelVideoInputEnabled(profile, entry)) {
+        if (videoAttachments.length && !modelVideoInputEnabled(profile, entry)) {
             return {ok: false, reason: 'video_protocol'};
         }
 
@@ -188,13 +185,13 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                 };
             }
         }
-        const windowSize = deps.contextWindowOf(session);
+        const windowSize = sessionContextWindow(session, deps.getConfig());
         try {
             const previewBundle = await deps.assembleSystemContext(session, textAttachments);
             if (isCancelled()) return cancelledResult();
             const previewMessages = deps.buildApiMessages(session, cut != null && cut >= 0 ? cut : null, previewBundle.text);
             // 上下文占用用实测 usage 锚点 + 增量估算（与提醒条、auto-compact 同口径）
-            let previewTokens = deps.estimateApiMessagesContext(previewMessages, deps.getBuildAnchor()).tokens +
+            let previewTokens = estimateApiMessagesContext(previewMessages, deps.getBuildAnchor()).tokens +
                 aiEstimateTokens(value);
             for (const item of imageAttachments) previewTokens += aiEstimateImageTokens(item);
             for (const item of videoAttachments) previewTokens += aiEstimateVideoTokens();
@@ -401,7 +398,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 账号（2026-12-01 事故：会话的 OpenCode 账号被静默换成 Deepseek，且无任何留痕）。
         if (!modelRef.fallback) deps.pinSessionModel(session, profile, entry);
         deps.queueLogSave(session);
-        const scope = deps.currentScopeOf(session);
+        const scope = aiScopeOf(session);
         // 权限档缺失时 currentScopeOf 兜底 read（安全），但只在会话本来就有合法档位时才写回：
         // 否则一次读侧残缺就会把 full 永久降成 read（当时的工具集也随之只剩只读）。
         if (AI_SCOPES.includes(session.scope)) session.scope = scope;

@@ -44,7 +44,8 @@ const BASELINES = {
     // R4 35 → 20（E 类收成 5 个窄契约 + 流表/作用域合成端口）。render 与 sibling 均已归零——这就是本方案的两条不变量。
     'turn/ai-round-runner.ts': {keys: 20, render: 0, sibling: 0},
     'turn/ai-tool-round.ts': {keys: 31, render: 2, sibling: 0},
-    'turn/ai-turn-start.ts': {keys: 66, render: 8, sibling: 3},
+    // R5 起：66 → 59（模型 / 窗口 / 作用域 / 估算 / 视频能力五个纯函数改 import，另删 profileOf/entryOf 两个死键）。
+    'turn/ai-turn-start.ts': {keys: 59, render: 8, sibling: 3},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
