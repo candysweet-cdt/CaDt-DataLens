@@ -15714,24 +15714,30 @@ async function requestApproval(session, toolMessage, info) {
         // 偏好写入走 mutatePreferences：模块拿不到 config 对象，无法绕过落盘与重绘链路。
         createMemoryToolHandlers({
             backend: backend,
-            resolveMemoryDir: (...args) => resolveMemoryDir(...args),
-            memoryFileName: (...args) => memoryFileName(...args),
-            readTextFile: (...args) => readTextFile(...args),
-            aiJoinPath: (...args) => aiJoinPath(...args),
-            aiPathDir: (...args) => aiPathDir(...args),
-            listSkillsRaw: (...args) => listSkillsRaw(...args),
-            skillSourceLabel: (...args) => skillSourceLabel(...args),
-            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
-            aiProjectRoot: (...args) => aiProjectRoot(...args),
-            sessionById: (...args) => sessionById(...args),
-            runSessionHistoryQuery: (...args) => runSessionHistoryQuery(...args),
-            preferences: () => config.preferences || [],
-            isWorklogEnabled: () => config.worklogEnabled !== false,
-            mutatePreferences: (mutator) => {
-                const result = mutator(config.preferences || []);
-                cfgWriter.save();
-                renderPreferenceSettings();
-                return result;
+            fs: {
+                memoryDirOf: (...args) => resolveMemoryDir(...args),
+                readText: (...args) => readTextFile(...args),
+            },
+            session: {
+                byId: (...args) => sessionById(...args),
+                scopeRoot: (...args) => sessionScopeRoot(...args),
+                projectRoot: (...args) => aiProjectRoot(...args),
+                historyQuery: (...args) => runSessionHistoryQuery(...args),
+            },
+            skills: {
+                list: (...args) => listSkillsRaw(...args),
+            },
+            prefs: {
+                list: () => config.preferences || [],
+                worklogEnabled: () => config.worklogEnabled !== false,
+                // 写必须经这里：宿主在回调里改列表，再统一落盘 + 重绘设置页。
+                // 模块拿不到 config 对象，所以绕不过这条链路。
+                mutate: (mutator) => {
+                    const result = mutator(config.preferences || []);
+                    cfgWriter.save();
+                    renderPreferenceSettings();
+                    return result;
+                },
             },
             addMessage: (...args) => (typeof opts.addMessage === 'function' ? opts.addMessage(...args) : undefined),
             memoryNoRootText: MEMORY_NO_ROOT_TEXT,

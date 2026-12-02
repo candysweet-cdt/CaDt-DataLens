@@ -224,3 +224,19 @@ export function createAISkillScan(deps: AISkillScanDeps) {
         resolveSkillDirs,
     };
 }
+
+/**
+ * 技能来源的中文标签（纯映射，无副作用）。
+ *
+ * 从 ai-panel 闭包下沉（依赖倒置 R1）：它有 10 处消费者——ai-slash、
+ * ai-system-context、memory-bundle 都各自经 ctx/deps 拿到同一份 switch，
+ * 属典型的「纯逻辑被当成宿主能力传」。
+ */
+export function skillSourceLabel(source: string): string {
+    if (source === 'builtin') return '内置';
+    if (source === 'workspace') return '工作区';
+    if (source === 'workspace-agents') return '工作区·通用';
+    if (source === 'plugin') return '插件';
+    if (source === 'user-agents') return '用户·通用';
+    return '应用';
+}

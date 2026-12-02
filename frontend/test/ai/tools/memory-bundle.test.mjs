@@ -27,21 +27,28 @@ function makeDeps(over = {}) {
             AISessionSearchScoped: async () => ({results: []}),
             AISessionRead: async () => '',
         },
-        resolveMemoryDir: async () => ({dir: '/mem', mode: '工作区'}),
-        memoryFileName: (v) => String(v || '').replace(/[^\w.-]/g, ''),
-        readTextFile: async () => ({text: 'MEMO'}),
-        aiJoinPath: (a, b) => a + '/' + b,
-        aiPathDir: (p) => p.replace(/\/[^/]+$/, ''),
-        listSkillsRaw: async () => [],
-        skillSourceLabel: (s) => s,
-        sessionScopeRoot: () => '/ws',
-        aiProjectRoot: () => '/ws',
-        sessionById: () => null,
-        runSessionHistoryQuery: async () => 'history',
-        preferences: () => prefs,
-        isWorklogEnabled: () => true,
-        // 关键契约：宿主在回调里改列表，模块不持有 config
-        mutatePreferences: (mutator) => { calls.mutate += 1; return mutator(prefs); },
+        // 契约：记忆存储侧（目录解析 + 受限读）
+        fs: {
+            memoryDirOf: async () => ({dir: '/mem', mode: '工作区'}),
+            readText: async () => ({text: 'MEMO'}),
+        },
+        // 契约：会话与作用域
+        session: {
+            byId: () => null,
+            scopeRoot: () => '/ws',
+            projectRoot: () => '/ws',
+            historyQuery: async () => 'history',
+        },
+        // 契约：技能链
+        skills: {
+            list: async () => [],
+        },
+        // 契约：偏好（写必须经 mutate —— 这是本模块唯一的落盘通道）
+        prefs: {
+            list: () => prefs,
+            worklogEnabled: () => true,
+            mutate: (mutator) => { calls.mutate += 1; return mutator(prefs); },
+        },
         addMessage: (m, o) => { calls.addMessage.push({m, o}); },
         memoryNoRootText: '没有可用的记忆目录',
         ...over,
@@ -70,7 +77,7 @@ test('memory_list：只列 .md，子目录与其它扩展名滤掉', async () =>
 });
 
 test('memory_list：没有记忆根时抛错并用宿主给的文案', async () => {
-    const {deps} = makeDeps({resolveMemoryDir: async () => ({dir: '', mode: ''})});
+    const {deps} = makeDeps({fs: {memoryDirOf: async () => ({dir: '', mode: '工作区'}), readText: async () => ({text: ''})}});
     await assert.rejects(() => createMemoryToolHandlers(deps).memory_list({}, {}), /没有可用的记忆目录/);
 });
 
@@ -157,12 +164,12 @@ test('preference_remove：按 text 也能删（不必先查 id）', async () => 
 // ---------- 工作日志 ----------
 
 test('write_worklog：用户关闭工作日志时抛错并指路设置项', async () => {
-    const {deps} = makeDeps({isWorklogEnabled: () => false});
+    const {deps} = makeDeps({prefs: {list: () => [], worklogEnabled: () => false, mutate: (fn) => fn([])}});
     await assert.rejects(() => createMemoryToolHandlers(deps).write_worklog({title: 'x'}, {}), /已被用户关闭.*权限/);
 });
 
 test('write_worklog：没有工作区时抛错（不能落到无主位置）', async () => {
-    const {deps} = makeDeps({sessionScopeRoot: () => '', aiProjectRoot: () => ''});
+    const {deps} = makeDeps({session: {byId: () => null, scopeRoot: () => '', projectRoot: () => '', historyQuery: async () => ''}});
     await assert.rejects(() => createMemoryToolHandlers(deps).write_worklog({title: 'x'}, {}), /没有工作区/);
 });
 
@@ -199,7 +206,7 @@ test('skill_use：技能不存在 → 抛错', async () => {
 
 test('skill_use：名称大小写不敏感，命中后带出正文与来源', async () => {
     const {deps} = makeDeps({
-        listSkillsRaw: async () => [{name: 'PDF', source: 'builtin', content: '正文', path: '/s/PDF.md'}],
+        skills: {list: async () => [{name: 'PDF', source: 'builtin', content: '正文', path: '/s/PDF.md'}]},
     });
     const text = await createMemoryToolHandlers(deps).skill_use({name: 'pdf'}, {});
     assert.match(text, /技能：PDF/);
@@ -245,4 +252,21 @@ test('session_read：读不到日志时给「可能已删除」而不是空串',
 test('session_history：缺会话上下文抛错', async () => {
     const {h} = makeDeps();
     await assert.rejects(() => h.session_history({}, {}), /缺少会话上下文/);
+});
+
+
+// ---------- 内联函数的行为保真 ----------
+
+test('memoryFileName：允许中文名（内联时必须保留原正则的中文区间）', async () => {
+    // 原实现在 ai-panel.js:6285：/^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i
+    // 若简化成 [^\w.-] 会把中文判成非法 —— 这是迁移最容易引入的静默行为变更。
+    const {deps} = makeDeps();
+    const text = await createMemoryToolHandlers(deps).memory_write({name: '中文记忆.md', content: 'x'}, {});
+    assert.match(text, /已写入记忆 中文记忆\.md/);
+});
+
+test('memoryFileName：拒绝路径穿越与超长名', async () => {
+    const {h} = makeDeps();
+    await assert.rejects(() => h.memory_read({name: '../etc/passwd.md'}, {}), /文件名无效/);
+    await assert.rejects(() => h.memory_read({name: 'a'.repeat(65) + '.md'}, {}), /文件名无效/);
 });

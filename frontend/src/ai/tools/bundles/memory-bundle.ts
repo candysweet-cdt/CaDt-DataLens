@@ -13,6 +13,10 @@
 //   · 其余工具只读文件系统或调用 backend，不持有任何跨调用状态。
 
 import {aiTextOf, aiClampInt, aiNowId, AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT} from '../../core/ai-constants.ts';
+
+// C 类纯函数/纯映射：原本经 deps 传入，现直接 import 或内联（依赖倒置 R1）。
+import {aiJoinPath, aiPathDir} from '../../core/ai-path.ts';
+import {skillSourceLabel} from '../../skills/ai-skill-scan.ts';
 import {formatSessionSearchResult, sessionLogDigest} from '../../session/ai-session-tools.ts';
 import {queryAppActions, appActionDomainText} from '../../core/app-action-catalog.ts';
 import type {AppActionGroup} from '../../core/app-action-catalog.ts';
@@ -31,30 +35,31 @@ export interface AIPreferenceEntry {
 export type MemoryBundleDeps = {
     /** 后端绑定（读目录 / 读写记忆文件 / 会话检索 / 工作日志）。 */
     backend: any;
-    /** 记忆目录解析（工作区 .cadt/memory 或应用数据）。 */
-    resolveMemoryDir: (session: any) => Promise<{dir: string; mode: string}>;
-    /** 记忆文件名校验与归一（防路径穿越）。 */
-    memoryFileName: (value: unknown) => string;
-    /** 读文本文件（带大小上限）。 */
-    readTextFile: (path: string, maxChars: number, allowLarge?: boolean) => Promise<{text: string}>;
-    /** 路径拼接 / 取父目录。 */
-    aiJoinPath: (root: string, rel: string) => string;
-    aiPathDir: (value: string) => string;
-    /** 技能链：列表 / 来源标签。 */
-    listSkillsRaw: (force: boolean, session: any) => Promise<any[]>;
-    skillSourceLabel: (source: string) => string;
-    /** 会话根与项目根（写工作日志用）。 */
-    sessionScopeRoot: (session: any) => string;
-    aiProjectRoot: (session: any) => string;
-    /** 会话按 id 取（session_read 用来补 group）。 */
-    sessionById: (id: string) => any;
-    /** session_history 执行体（已在 ai-session-history.ts）。 */
-    runSessionHistoryQuery: (session: any, input: any) => Promise<string>;
-    /** 读配置：偏好列表与工作日志开关。 */
-    preferences: () => AIPreferenceEntry[];
-    isWorklogEnabled: () => boolean;
-    /** 写偏好：宿主在回调里改列表，并统一 saveAIConfig + 重绘设置页。 */
-    mutatePreferences: <T>(mutator: (list: AIPreferenceEntry[]) => T) => T;
+    /** 宿主的记忆存储侧：目录解析与受限读取。 */
+    fs: {
+        /** 记忆目录（工作区 .cadt/memory 或应用数据）。 */
+        memoryDirOf: (session: any) => Promise<{dir: string; mode: string}>;
+        /** 读文本文件（带大小上限）。 */
+        readText: (path: string, maxChars: number, allowLarge?: boolean) => Promise<{text: string}>;
+    };
+    /** 会话与作用域。 */
+    session: {
+        byId: (id: string) => any;
+        scopeRoot: (session: any) => string;
+        projectRoot: (session: any) => string;
+        /** session_history 执行体（在 ai-session-history.ts）。 */
+        historyQuery: (session: any, input: any) => Promise<string>;
+    };
+    /** 技能链。 */
+    skills: {
+        list: (force: boolean, session: any) => Promise<any[]>;
+    };
+    /** 用户偏好与工作日志开关。**写必须经 mutate** —— 宿主在回调里改并统一落盘。 */
+    prefs: {
+        list: () => AIPreferenceEntry[];
+        worklogEnabled: () => boolean;
+        mutate: <T>(mutator: (list: AIPreferenceEntry[]) => T) => T;
+    };
     /** 消息中心投递（notify_send）。 */
     addMessage: (message: any, opts?: any) => void;
     /** 记忆不可用时的提示文案（宿主按工作区/应用数据模式拼）。 */
@@ -64,17 +69,25 @@ export type MemoryBundleDeps = {
 /**
  * deps：记忆/技能/偏好/会话检索的宿主能力。模块内零写宿主状态。
  */
+/** 记忆文件名校验（仅允许安全字符且以 .md 结尾；防路径穿越）。
+ *  只有本模块用 → 随实现自持，不再经 deps 传递（依赖倒置 R1）。
+ *  正则**逐字取自** ai-panel.js:6285 的原定义（含中文区间与 1-64 长度上限）——
+ *  简化成 `[^\w.-]` 会把中文文件名判成非法，是行为变更。 */
+const MEMORY_NAME_RULE = /^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i;
+function memoryFileName(value: unknown): string {
+    const name = String(value == null ? '' : value).trim();
+    if (!MEMORY_NAME_RULE.test(name) || name.includes('..')) {
+        throw new Error('记忆文件名无效（仅允许安全字符且以 .md 结尾）');
+    }
+    return name;
+}
+
 export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
-    const {
-        backend, resolveMemoryDir, memoryFileName, readTextFile, aiJoinPath, aiPathDir,
-        listSkillsRaw, skillSourceLabel, sessionScopeRoot, aiProjectRoot, sessionById,
-        runSessionHistoryQuery, preferences, isWorklogEnabled, mutatePreferences, addMessage,
-        memoryNoRootText,
-    } = deps;
+    const {backend, fs, session, skills, prefs, addMessage, memoryNoRootText} = deps;
 
     /** 记忆目录 + 空根判定，三处工具共用。 */
     async function requireMemoryDir(ctx: any) {
-        const mem = await resolveMemoryDir(ctx && ctx.session);
+        const mem = await fs.memoryDirOf(ctx && ctx.session);
         if (!mem.dir) throw new Error(memoryNoRootText);
         return mem;
     }
@@ -97,7 +110,7 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
         memory_read: async (input: any, ctx: any) => {
             const name = memoryFileName(input.name);
             const mem = await requireMemoryDir(ctx);
-            const read = await readTextFile(aiJoinPath(mem.dir, name), 64 << 10);
+            const read = await fs.readText(aiJoinPath(mem.dir, name), 64 << 10);
             return '记忆文件：' + name + '\n\n' + read.text;
         },
 
@@ -123,12 +136,12 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
 
         write_worklog: async (input: any, ctx: any) => {
             // AI 工作日志：只写标题 + 一句话摘要，正文与敏感信息一律不落盘（Go 侧再做一次清洗）。
-            if (!isWorklogEnabled()) {
+            if (!prefs.worklogEnabled()) {
                 throw new Error('工作日志已被用户关闭（设置 → AI → 权限 → AI 工具权限）');
             }
             if (!backend.AIWorklogAppend) throw new Error('当前版本不支持工作日志');
             // 会话根（批次 E：aiProjectRoot 已会话化，内部就是会话根 + 兼容回落）
-            const worklogRoot = sessionScopeRoot(ctx && ctx.session) || aiProjectRoot(ctx && ctx.session);
+            const worklogRoot = session.scopeRoot(ctx && ctx.session) || session.projectRoot(ctx && ctx.session);
             if (!worklogRoot) throw new Error('当前没有工作区，无法写工作日志');
             const worklogTitle = aiTextOf(input.title).trim();
             if (!worklogTitle) throw new Error('日志标题为空');
@@ -149,9 +162,9 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
         },
 
         preference_list: async (input: any, ctx: any) => {
-            const prefs = preferences() || [];
-            if (!prefs.length) return '用户偏好为空（可用 preference_write 新增）。';
-            return '用户偏好（共 ' + prefs.length + ' 条）：\n' + prefs.map((pref) =>
+            const items = prefs.list() || [];
+            if (!items.length) return '用户偏好为空（可用 preference_write 新增）。';
+            return '用户偏好（共 ' + items.length + ' 条）：\n' + items.map((pref) =>
                 '- [' + pref.id + '] ' + pref.text + (pref.source === 'ai' ? '（AI 记录）' : '')
             ).join('\n');
         },
@@ -160,17 +173,17 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
             const text = aiTextOf(input.text).trim().slice(0, AI_PREF_TEXT_LIMIT);
             if (!text) throw new Error('偏好内容为空');
             const id = aiTextOf(input.id).trim();
-            const prefs = preferences() || [];
-            let entry: AIPreferenceEntry | null = id ? prefs.find((pref) => pref.id === id) || null : null;
+            const items = prefs.list() || [];
+            let entry: AIPreferenceEntry | null = id ? items.find((pref) => pref.id === id) || null : null;
             if (id && !entry) throw new Error('偏好不存在：' + id + '（先用 preference_list 查看 id）');
             const updating = !!entry;
             if (!entry) {
-                const dup = prefs.find((pref) => pref.text === text);
+                const dup = items.find((pref) => pref.text === text);
                 if (dup) return '已存在相同偏好 [' + dup.id + ']，无需重复添加。';
-                if (prefs.length >= AI_PREF_LIMIT) {
+                if (items.length >= AI_PREF_LIMIT) {
                     throw new Error('偏好数量已达上限（' + AI_PREF_LIMIT + ' 条），请先删除不用的条目');
                 }
-                entry = mutatePreferences((list) => {
+                entry = prefs.mutate((list) => {
                     const created: AIPreferenceEntry = {
                         id: aiNowId('pref-'), text, source: 'ai', createdAt: Date.now(), updatedAt: Date.now(),
                     };
@@ -178,7 +191,7 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
                     return created;
                 });
             } else {
-                entry = mutatePreferences((list) => {
+                entry = prefs.mutate((list) => {
                     const found = list.find((pref) => pref.id === entry!.id) || entry!;
                     found.text = text;
                     found.source = 'ai';
@@ -193,20 +206,20 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
             const id = aiTextOf(input.id).trim();
             const text = aiTextOf(input.text).trim();
             if (!id && !text) throw new Error('请提供偏好 id 或 text');
-            const prefs = preferences() || [];
+            const items = prefs.list() || [];
             const index = id
-                ? prefs.findIndex((pref) => pref.id === id)
-                : prefs.findIndex((pref) => pref.text === text);
+                ? items.findIndex((pref) => pref.id === id)
+                : items.findIndex((pref) => pref.text === text);
             if (index < 0) throw new Error('偏好不存在（先用 preference_list 查看）');
-            const removed = mutatePreferences((list) => list.splice(index, 1)[0]);
+            const removed = prefs.mutate((list) => list.splice(index, 1)[0]);
             return '已删除用户偏好：' + (removed ? removed.text : '');
         },
 
         skill_use: async (input: any, ctx: any) => {
             const name = aiTextOf(input.name).trim();
             if (!name) throw new Error('技能名称为空');
-            const skills = await listSkillsRaw(true, ctx && ctx.session);
-            const skill = skills.find((item: any) => item.name.toLowerCase() === name.toLowerCase());
+            const all = await skills.list(true, ctx && ctx.session);
+            const skill = all.find((item: any) => item.name.toLowerCase() === name.toLowerCase());
             if (!skill) throw new Error('技能不存在：' + name);
             const baseDir = skill.path ? aiPathDir(skill.path) : '';
             return '技能：' + skill.name + '（' + skillSourceLabel(skill.source) + '）' +
@@ -215,10 +228,10 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
         },
 
         skill_list: async (input: any, ctx: any) => {
-            const skills = await listSkillsRaw(true, ctx && ctx.session);
-            if (!skills.length) return '当前没有可用技能。把 SKILL.md 放进技能目录即可（工作区 .cadt/skills、.agents/skills 或应用数据 ai-skills）。';
+            const all = await skills.list(true, ctx && ctx.session);
+            if (!all.length) return '当前没有可用技能。把 SKILL.md 放进技能目录即可（工作区 .cadt/skills、.agents/skills 或应用数据 ai-skills）。';
             const groups = new Map<string, any[]>();
-            for (const skill of skills) {
+            for (const skill of all) {
                 const label = skillSourceLabel(skill.source);
                 if (!groups.has(label)) groups.set(label, []);
                 groups.get(label)!.push(skill);
@@ -231,7 +244,7 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
                         (skill.disabled ? '（已禁用）' : (skill.hidden ? '（不在 AI 索引）' : '')));
                 }
             }
-            return '全部技能（' + skills.length + ' 个）：\n' + lines.join('\n');
+            return '全部技能（' + all.length + ' 个）：\n' + lines.join('\n');
         },
 
         query_app_action: async (input: any, ctx: any) => {
@@ -251,7 +264,7 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
 
         session_history: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
-            return await runSessionHistoryQuery(ctx.session, input);
+            return await session.historyQuery(ctx.session, input);
         },
 
         session_search: async (input: any, ctx: any) => {
@@ -266,7 +279,7 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
             // "current" → 发起会话的根；具体路径 → 归一化 key；省略 → 空串（搜全部）。
             const workspaceRaw = aiTextOf(input.workspace).trim();
             const workspaceKey = workspaceRaw
-                ? aiWorkspaceKey(workspaceRaw === 'current' ? (sessionScopeRoot(ctx && ctx.session) || '') : workspaceRaw)
+                ? aiWorkspaceKey(workspaceRaw === 'current' ? (session.scopeRoot(ctx && ctx.session) || '') : workspaceRaw)
                 : '';
             const result = await backend.AISessionSearchScoped(query, limit, brief, workspaceKey);
             return formatSessionSearchResult(query, result);
@@ -280,13 +293,13 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
             if (!raw) {
                 return '会话没有可读的日志：' + id + '（可能已被删除，或还没落盘）。先用 session_search 重新找 id。';
             }
-            const digestSession = sessionById(id);
+            const digestSession = session.byId(id);
             return sessionLogDigest(raw, {
                 limit: aiClampInt(input.limit, 1, 50, 20),
                 query: aiTextOf(input.query).trim(),
                 // 比对基准 = **调用方所在会话**的根（与日志头里的 workspace 比对，跨工作区时
                 // 摘要里追加「这是别的工作区的会话」提示）。批次 E：从窗口根改为会话根。
-                workspace: sessionScopeRoot(ctx && ctx.session),
+                workspace: session.scopeRoot(ctx && ctx.session),
                 group: digestSession ? (digestSession.group || '') : '',
                 id,
             });
