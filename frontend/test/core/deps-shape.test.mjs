@@ -31,7 +31,7 @@ const BASELINES = {
     'session/ai-session-lease.ts': {keys: 5, render: 0, sibling: 1},
     'skills/ai-skill-scan.ts': {keys: 12, render: 0, sibling: 1},
     'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},
-    'tools/ai-external-tool-exec.ts': {keys: 16, render: 0, sibling: 3},
+    'tools/ai-external-tool-exec.ts': {keys: 7, render: 0, sibling: 3},
     'tools/bundles/app-bundle.ts': {keys: 19, render: 0, sibling: 3},
     'tools/bundles/browser-bundle.ts': {keys: 11, render: 0, sibling: 0},
     'tools/bundles/cognition-bundle.ts': {keys: 5, render: 0, sibling: 1},

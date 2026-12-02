@@ -8363,22 +8363,28 @@ async function requestApproval(session, toolMessage, info) {
     // 桌面闸在审批链之前、插件工具执行前重判、longRunning 不套超时。
     // 这里只留薄转发，调用点（executeToolInner 的 mcp__/plugin__ 旁路、外部能力路由）零改动。
     const externalToolMod = createExternalToolExec({
-        currentScopeOf: (...args) => currentScopeOf(...args),
-        ensureProjectRules: (...args) => ensureProjectRules(...args),
-        commandRulesFor: (...args) => commandRulesFor(...args),
-        logPermission: (...args) => logPermission(...args),
-        desktopMod: desktopMod,
-        requestCommandApproval: (...args) => requestCommandApproval(...args),
-        mcpMod: mcpMod,
-        mcpLogActivity: (...args) => mcpLogActivity(...args),
-        pluginToolsMod: pluginToolsMod,
-        pluginToolAuth: (...args) => pluginToolAuth(...args),
+        permissions: {
+            scopeOf: (...args) => currentScopeOf(...args),
+            projectRules: (...args) => ensureProjectRules(...args),
+            commandRulesFor: (...args) => commandRulesFor(...args),
+            log: (...args) => logPermission(...args),
+            requestCommandApproval: (...args) => requestCommandApproval(...args),
+        },
+        mcp: {
+            mod: mcpMod,
+            logActivity: (...args) => mcpLogActivity(...args),
+            // externalToolsConfig 是 let（用户改绑定要立刻生效）：传 getter 保活引用，不拍快照。
+            config: () => externalToolsConfig,
+            toolNames: (...args) => externalMcpToolNames(...args),
+            providerHost: (...args) => externalProviderHost(...args),
+        },
+        plugin: {
+            toolsMod: pluginToolsMod,
+            auth: (...args) => pluginToolAuth(...args),
+        },
+        desktop: {mod: desktopMod},
         deliverAgentNotice: (...args) => deliverAgentNotice(...args),
         sessionScopeRoot: (...args) => sessionScopeRoot(...args),
-        // externalToolsConfig 是 let（用户改绑定要立刻生效）：传 getter 保活引用，不拍快照。
-        externalToolsConfig: () => externalToolsConfig,
-        externalMcpToolNames: (...args) => externalMcpToolNames(...args),
-        externalProviderHost: (...args) => externalProviderHost(...args),
         aiPathKey: (...args) => aiPathKey(...args),
     });
     const invokeMcpToolWithApproval = (...args) => externalToolMod.invokeMcpToolWithApproval(...args);
