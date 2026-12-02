@@ -50,15 +50,21 @@ export type TimerBundleDeps = {
     /** 后端绑定（定时任务的增删改查）。 */
     backend: any;
     /** 计时器模块实例（start / stop / snapshot / onStopped）。 */
-    timerMod: any;
-    /** 当前查看的会话（只在 ctx.session 缺失时兜底）。 */
-    currentSession: () => any;
-    /** 具体的停止通知文案由宿主 flash 展示。 */
-    flash: (message: string, isError?: boolean) => void;
-    /** 定时任务列表刷新（设置页与应用页面共用）。 */
-    renderScheduleSettings: () => void;
-    /** 会话标题（定时任务唤醒目标展示用）。 */
-    sessionTitleById: (id: string) => string;
+    timer: any;
+    /** 会话：当前查看的会话 + 按 id 取标题。 */
+    session: {
+        /** 当前查看的会话（只在 ctx.session 缺失时兜底）。 */
+        current: () => any;
+        /** 会话标题（定时任务唤醒目标展示用）。 */
+        titleById: (id: string) => string;
+    };
+    /** 宿主界面出口。 */
+    ui: {
+        /** 停止通知文案（由宿主 flash 展示）。 */
+        flash: (message: string, isError?: boolean) => void;
+        /** 定时任务列表刷新（设置页与应用页面共用）。 */
+        renderSchedules: () => void;
+    };
     /** 抑制器实例（与事件分发共享）。 */
     stopSuppressor: CountupStopSuppressor;
 };
@@ -67,11 +73,11 @@ export type TimerBundleDeps = {
  * deps：计时器模块、后端定时任务绑定与三处宿主回调。模块内零写宿主闭包状态。
  */
 export function createTimerToolHandlers(deps: TimerBundleDeps) {
-    const {backend, timerMod, currentSession, flash, renderScheduleSettings, sessionTitleById, stopSuppressor} = deps;
+    const {backend, timer, session, ui, stopSuppressor} = deps;
 
     return {
         timer_list: async (input: any, ctx: any) => {
-            const list = timerMod.snapshot(timerTreeIdsOf(ctx && ctx.session));
+            const list = timer.snapshot(timerTreeIdsOf(ctx && ctx.session));
             if (!list.length) return '本会话树没有运行中的计时器（计时器不跨应用重启，重启后全部消失）。';
             const clock = (ms: any) => {
                 const total = Math.max(0, Math.round(Number(ms) / 1000));
@@ -98,8 +104,8 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
             if (mode === 'countdown' && seconds < 1) throw new Error('倒计时必须提供大于 0 的秒数（seconds）');
             // 归属记「发起这次调用的会话」而不是当前查看的会话：后台会话建的计时器
             // 到点要唤醒自己（同 schedule_create 的口径）
-            const timerCaller = (ctx && ctx.session) || currentSession();
-            const created = await timerMod.start(mode, seconds, label, timerCaller ? timerCaller.id : '');
+            const timerCaller = (ctx && ctx.session) || session.current();
+            const created = await timer.start(mode, seconds, label, timerCaller ? timerCaller.id : '');
             // 返回值必须带 id：stop_timer 在多计时器并存时按 id 停止（功能验证报告 §2.3.2）
             if (mode === 'countdown') {
                 const total = Math.round((created.endMs - created.startMs) / 1000);
@@ -113,7 +119,7 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
             // 只能停「本会话树」启动的计时器（与 timer_list 的可见口径一致）：别的会话的 id
             // 一律拒绝——否则一个会话能顺手掐掉另一个会话的计时器，还会把对方应得的
             // 正计时停止通知一起抑制掉。
-            const running = timerMod.snapshot(timerTreeIdsOf(ctx && ctx.session));
+            const running = timer.snapshot(timerTreeIdsOf(ctx && ctx.session));
             let stopId = aiTextOf(input.id).trim();
             if (!stopId) {
                 if (!running.length) throw new Error('本会话没有运行中的计时器');
@@ -126,7 +132,7 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
             stopSuppressor.suppress(stopId);
             let stopped;
             try {
-                stopped = await timerMod.stop(stopId);
+                stopped = await timer.stop(stopId);
             } catch (e) {
                 stopSuppressor.release(stopId); // 没停成：事件不会来，回收抑制标记
                 throw e;
@@ -147,7 +153,7 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
             const explicitTarget = aiTextOf(input.sessionId).trim();
             // 默认绑定「发起这次调用的会话」而不是当前查看的会话：后台会话建的定时任务
             // 不该被塞到用户正看着的另一个对话里。
-            const callerSession = (ctx && ctx.session) || currentSession();
+            const callerSession = (ctx && ctx.session) || session.current();
             const resolvedTarget = input.newSession === true
                 ? ''
                 : (explicitTarget || (callerSession ? callerSession.id : ''));
@@ -166,11 +172,11 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
                 maxRuns: aiClampInt(input.maxRuns, 0, 1000000, 0),
             });
             // 工具卡在过程折叠体里，创建成功后再给一个过程外的可见提示，并刷新设置列表。
-            flash('已创建定时任务：' + created.name + '（' + describeAISchedule(created) + '）');
-            renderScheduleSettings();
+            ui.flash('已创建定时任务：' + created.name + '（' + describeAISchedule(created) + '）');
+            ui.renderSchedules();
             return '已创建定时任务：' + created.name + '（id=' + created.id + '）\n' +
                 describeAISchedule(created) + ' · 权限档：' + (created.scope || 'inherit') +
-                (created.sessionId ? ' · 唤醒会话 ' + (sessionTitleById(created.sessionId) || created.sessionId) : ' · 每次新建会话') +
+                (created.sessionId ? ' · 唤醒会话 ' + (session.titleById(created.sessionId) || created.sessionId) : ' · 每次新建会话') +
                 (created.scope === 'edit' ? '\n注意：edit 档任务触发时若无人在场处理写审批会一直挂起。' : '') +
                 (created.scope === 'full' ? '\n注意：full 档任务触发时 AI 以完全权限运行，无沙箱、命令不进审批。' : '');
         },
@@ -182,7 +188,7 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
             return list.map((s: any, i: number) =>
                 (i + 1) + '. ' + s.name + '（id=' + s.id + '）\n' +
                 '   ' + describeAISchedule(s) + ' · ' + (s.enabled ? '启用' : '停用') +
-                ' · ' + (s.sessionId ? '唤醒会话「' + (sessionTitleById(s.sessionId) || s.sessionId) + '」' : '每次新建会话') +
+                ' · ' + (s.sessionId ? '唤醒会话「' + (session.titleById(s.sessionId) || s.sessionId) + '」' : '每次新建会话') +
                 ' · 已触发 ' + (s.runCount || 0) + ' 次' +
                 (s.lastResult ? '\n   最近：' + s.lastResult : '')
             ).join('\n');
@@ -193,8 +199,8 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
             const id = aiTextOf(input.id).trim();
             if (!id) throw new Error('id 不能为空');
             await backend.AIScheduleDelete(id);
-            flash('已删除定时任务：' + id);
-            renderScheduleSettings();
+            ui.flash('已删除定时任务：' + id);
+            ui.renderSchedules();
             return '已删除定时任务 ' + id;
         },
 
@@ -204,8 +210,8 @@ export function createTimerToolHandlers(deps: TimerBundleDeps) {
             if (!id) throw new Error('id 不能为空');
             const enabled = input.enabled !== false;
             const s = await backend.AIScheduleToggle(id, enabled);
-            flash('已' + (enabled ? '启用' : '停用') + '定时任务：' + s.name);
-            renderScheduleSettings();
+            ui.flash('已' + (enabled ? '启用' : '停用') + '定时任务：' + s.name);
+            ui.renderSchedules();
             return '已' + (enabled ? '启用' : '停用') + '定时任务「' + s.name + '」（id=' + s.id + '）' +
                 (enabled ? '\n' + describeAISchedule(s) : '');
         },

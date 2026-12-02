@@ -15773,11 +15773,15 @@ async function requestApproval(session, toolMessage, info) {
         // （原先它是闭包里的裸 Set，工具侧写、事件侧读，属跨节状态）。
         createTimerToolHandlers({
             backend: backend,
-            timerMod: timerMod,
-            currentSession: () => currentSession(),
-            flash: (...args) => flash(...args),
-            renderScheduleSettings: () => renderScheduleSettings(),
-            sessionTitleById: (...args) => sessionTitleById(...args),
+            timer: timerMod,
+            session: {
+                current: () => currentSession(),
+                titleById: (...args) => sessionTitleById(...args),
+            },
+            ui: {
+                flash: (...args) => flash(...args),
+                renderSchedules: () => renderScheduleSettings(),
+            },
             stopSuppressor: countupStopSuppressor,
         }),
         // T1：认知索引三工具（只读/只写索引，无预载依赖）。deps 一律 (...args) 透传，
@@ -15797,11 +15801,15 @@ async function requestApproval(session, toolMessage, info) {
         }),
         // T1：todo_write（只改本会话 todos + 重画）。
         createTodoToolHandlers({
-            todosMod: todosMod,
-            persistSessions: () => persistSessions(),
-            isOpen: () => isOpen(),
-            currentSession: () => currentSession(),
-            renderTodos: () => renderTodos(),
+            todos: todosMod,
+            session: {
+                persist: () => persistSessions(),
+                current: () => currentSession(),
+            },
+            view: {
+                isOpen: () => isOpen(),
+                render: () => renderTodos(),
+            },
         }),
         // T2：文件写路径三工具（write/edit/delete）。共用的「解析→校验→diff→落盘」链路
         // 全在 applyWorkspaceWrite / applyDelete 里，本 bundle 只做前置与参数组装。

@@ -40,8 +40,8 @@ const BASELINES = {
     'tools/bundles/file-write-bundle.ts': {keys: 3, render: 0, sibling: 0},
     'tools/bundles/memory-bundle.ts': {keys: 7, render: 0, sibling: 0},
     'tools/bundles/plan-bundle.ts': {keys: 5, render: 0, sibling: 0},
-    'tools/bundles/timer-bundle.ts': {keys: 7, render: 1, sibling: 1},
-    'tools/bundles/todo-bundle.ts': {keys: 5, render: 1, sibling: 1},
+    'tools/bundles/timer-bundle.ts': {keys: 5, render: 1, sibling: 1},
+    'tools/bundles/todo-bundle.ts': {keys: 3, render: 1, sibling: 1},
     // R1 66 → 56，R2 56 → 39（D 类收成 ui.notify），R3 39 → 35（入口必带流 + 常量改 import），
     // R4 35 → 20（E 类收成 5 个窄契约 + 流表/作用域合成端口）。render 与 sibling 均已归零——这就是本方案的两条不变量。
     'turn/ai-round-runner.ts': {keys: 20, render: 0, sibling: 0},

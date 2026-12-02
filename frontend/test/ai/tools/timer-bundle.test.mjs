@@ -25,7 +25,7 @@ function makeDeps(over = {}) {
             AIScheduleDelete: async (id) => { calls.schedule.push({deleted: id}); },
             AIScheduleToggle: async (id, on) => ({id, name: 'S', enabled: on}),
         },
-        timerMod: {
+        timer: {
             snapshot: (ids) => { calls.snapshot.push(ids); return []; },
             start: async (mode, seconds, label, ownerId) => {
                 calls.start.push({mode, seconds, label, ownerId});
@@ -36,10 +36,14 @@ function makeDeps(over = {}) {
                 return {id, label: 'L', mode: 'countdown', startMs: Date.now(), marks: []};
             },
         },
-        currentSession: () => ({id: 'viewer'}),
-        flash: (m, e) => { calls.flash.push([m, e]); },
-        renderScheduleSettings: () => { calls.render.push(1); },
-        sessionTitleById: (id) => 'T-' + id,
+        session: {
+            current: () => ({id: 'viewer'}),
+            titleById: (id) => 'T-' + id,
+        },
+        ui: {
+            flash: (m, e) => { calls.flash.push([m, e]); },
+            renderSchedules: () => { calls.render.push(1); },
+        },
         stopSuppressor: createCountupStopSuppressor(),
         ...over,
     };
@@ -104,7 +108,7 @@ test('timer_list：只列本会话树（snapshot 收到的是本会话的树 id�
 
 test('timer_list：正计时显示已计与自动停止时刻，倒计时显示剩余', async () => {
     const {deps} = makeDeps({
-        timerMod: {
+        timer: {
             snapshot: () => [
                 {id: 'a', mode: 'countup', label: '甲', elapsedMs: 65000, autoStopMs: Date.now() + 60000},
                 {id: 'b', mode: 'countdown', label: '乙', remainingMs: 30000},
@@ -155,7 +159,7 @@ test('stop_timer：没有 id 且没有运行中的计时器 → 抛错', async (
 });
 
 test('stop_timer：有多个计时器却没给 id → 抛错并提示去取 id', async () => {
-    const {deps} = makeDeps({timerMod: {snapshot: () => [{id: 'a'}, {id: 'b'}], stop: async () => ({})}});
+    const {deps} = makeDeps({timer: {snapshot: () => [{id: 'a'}, {id: 'b'}], stop: async () => ({})}});
     await assert.rejects(() => createTimerToolHandlers(deps).stop_timer({}, {session: {}}), /请指定 id/);
 });
 
@@ -173,7 +177,7 @@ test('stop_timer：成功停止后抑制标记留下（事件晚于 await 到达
     const s = createCountupStopSuppressor();
     const {deps} = makeDeps({
         stopSuppressor: s,
-        timerMod: {snapshot: () => [{id: 't1'}], stop: async () => ({id: 't1', label: 'L', mode: 'countdown', startMs: Date.now()})},
+        timer: {snapshot: () => [{id: 't1'}], stop: async () => ({id: 't1', label: 'L', mode: 'countdown', startMs: Date.now()})},
     });
     await createTimerToolHandlers(deps).stop_timer({id: 't1'}, {session: {}});
     assert.equal(s.consume('t1'), false, '停止成功后事件侧应当被抑制');
@@ -183,7 +187,7 @@ test('stop_timer：停止抛错时回收抑制标记（事件不会来，不能�
     const s = createCountupStopSuppressor();
     const {deps} = makeDeps({
         stopSuppressor: s,
-        timerMod: {snapshot: () => [{id: 't1'}], stop: async () => { throw new Error('boom'); }},
+        timer: {snapshot: () => [{id: 't1'}], stop: async () => { throw new Error('boom'); }},
     });
     await assert.rejects(() => createTimerToolHandlers(deps).stop_timer({id: 't1'}, {session: {}}), /boom/);
     assert.equal(s.consume('t1'), true, '没停成还留着标记 = 这条计时器永远收不到停止通知');
