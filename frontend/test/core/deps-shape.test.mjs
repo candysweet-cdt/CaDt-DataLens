@@ -44,11 +44,14 @@ const BASELINES = {
     // R4 35 → 20（E 类收成 5 个窄契约 + 流表/作用域合成端口）。render 与 sibling 均已归零——这就是本方案的两条不变量。
     'turn/ai-round-runner.ts': {keys: 20, render: 0, sibling: 0},
     'turn/ai-tool-round.ts': {keys: 31, render: 2, sibling: 0},
-    // R5 起：66 → 59（模型 / 窗口 / 作用域 / 估算 / 视频能力五个纯函数改 import，另删 profileOf/entryOf 两个死键）。
-    'turn/ai-turn-start.ts': {keys: 59, render: 8, sibling: 3},
+    // R5：66 → 59（五个纯函数改 import + 删两个死键）→ 52（8 个渲染回调收成 ui.notify）。
+    'turn/ai-turn-start.ts': {keys: 52, render: 0, sibling: 3},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
+// 命中渲染前缀但**不是**渲染回调的例外（逐个人工确认，不按模块放水）：
+//   updateSessionTitleFromText —— 从首条消息推断并写回会话标题，属标题域状态变更。
+const NOT_RENDER_CALLBACK = new Set(['updateSessionTitleFromText']);
 const SIBLING_DOMAIN = /(Mod|Guard|Quota|Store)$/;
 
 function tsFiles(dir, out = []) {
@@ -115,7 +118,7 @@ test('deps 形状棘轮：键数、渲染回调、兄弟域对象都不许超过
     for (const [file, keys] of scan()) {
         const base = BASELINES[file];
         if (!base) continue;
-        const render = keys.filter((k) => RENDER_LIKE.test(k));
+        const render = keys.filter((k) => RENDER_LIKE.test(k) && !NOT_RENDER_CALLBACK.has(k));
         const sibling = keys.filter((k) => SIBLING_DOMAIN.test(k));
         if (keys.length > base.keys) {
             problems.push(file + '：键数 ' + keys.length + ' > 基线 ' + base.keys);
@@ -133,6 +136,7 @@ test('deps 形状棘轮：键数、渲染回调、兄弟域对象都不许超过
 test('回合执行器：D 类已收成唯一出口，渲染回调为 0', () => {
     const keys = scan().get('turn/ai-round-runner.ts');
     assert.ok(keys);
-    assert.deepEqual(keys.filter((k) => RENDER_LIKE.test(k)), [], 'R2 之后不该再有渲染回调');
+    assert.deepEqual(keys.filter((k) => RENDER_LIKE.test(k) && !NOT_RENDER_CALLBACK.has(k)), [],
+        'R2 之后不该再有渲染回调');
     assert.ok(keys.includes('ui'));
 });

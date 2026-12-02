@@ -20,6 +20,20 @@ import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-sessio
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
 import {canStartTurn, isUnboundSession} from '../session/ai-session-scope.ts';
 
+// 起轮对 UI 的全部影响（R5-2）：模块报事件，宿主分派到具体渲染。
+// 与回合执行器的 RoundUiEvent 是两个独立清单——两边的 messages-dirty 语义不同
+// （这里 keepScroll 可缺省，收尾时按 preserveScroll 分支），强行合并会把差异藏进参数。
+// 守卫：test/ai/turn/turn-start-ui-events.test.mjs 对账两边。
+export type TurnStartUiEvent =
+    | {type: 'messages-dirty'; keepScroll?: boolean}
+    | {type: 'todos-dirty'}
+    | {type: 'session-list-dirty'}
+    | {type: 'streaming-ui'}
+    | {type: 'stick-bottom'}
+    | {type: 'overlays-position'}
+    | {type: 'context-count-dirty'}
+    | {type: 'context-banner-dirty'};
+
 export type AITurnStartDeps = {
     getConfig: () => any;
     backend: any;
@@ -62,14 +76,7 @@ export type AITurnStartDeps = {
     changesSnapshot: (...args: any[]) => any;
     persistSessions: (...args: any[]) => any;
     queueLogSave: (...args: any[]) => any;
-    renderMessages: (...args: any[]) => any;
-    renderSessionList: (...args: any[]) => any;
-    renderTodos: (...args: any[]) => any;
-    setStreamingUI: (...args: any[]) => any;
-    setStickBottom: (...args: any[]) => any;
-    positionOverlays: (...args: any[]) => any;
-    updateContextCount: (...args: any[]) => any;
-    updateCtxBanner: (...args: any[]) => any;
+    ui: {notify: (event: TurnStartUiEvent) => void};  // D UI 出口（渲染回调收成一个）
     flash: (...args: any[]) => any;
     noteForSession: (...args: any[]) => any;
     isMultiWorkspace: () => boolean;
@@ -201,7 +208,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             else for (const item of textAttachments) previewTokens += aiEstimateTokens(aiTextOf(item.content));
             previewTokens += deps.toolsTokenEstimate(session);
             if (windowSize > 0 && previewTokens > windowSize * AI_CTX_SEND_BLOCK_RATIO) {
-                deps.updateCtxBanner();
+                deps.ui.notify({type: 'context-banner-dirty'});
                 return {ok: false, reason: 'over_budget', tokens: previewTokens, windowSize};
             }
         } catch (e) {}
@@ -298,7 +305,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                     }
                     cut = anchorIndex + 1;
                 }
-                if (deps.isOpen() && deps.currentSession() === session) deps.renderMessages(true);
+                if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty', keepScroll: true});
             }
             if (leaseStat) session._logStat = leaseStat;
         }
@@ -351,7 +358,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         if (Array.isArray(session.todos) && session.todos.length && session.todos.every((t: any) => t.status === 'completed')) {
             session.todos = [];
             deps.persistSessions();
-            if (deps.isOpen() && deps.currentSession() === session) deps.renderTodos();
+            if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'todos-dirty'});
         }
         // 每轮环境块随用户消息落盘（不再进系统提示词）：历史字节保持追加式，服务商前缀缓存可
         // 整段命中；块在起轮时冻结一份（与旧 baseSystemPrompt 快照同等新鲜度）。生成失败不阻塞起轮。
@@ -392,7 +399,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         deps.maybeAutoTitle(session);
         // 用户在这个会话里说话了：之前后台结束留下的未读标记立刻作废。
         deps.clearSessionUnread(session);
-        deps.renderSessionList();
+        deps.ui.notify({type: 'session-list-dirty'});
         // 这条消息用哪个模型，就把它固定成该会话自己的选择（其他会话不受影响）。
         // 回落值（会话绑定的账号/条目已失效）不 pin：那会把一次「读不到」永久改写成窗口当前
         // 账号（2026-12-01 事故：会话的 OpenCode 账号被静默换成 Deepseek，且无任何留痕）。
@@ -452,16 +459,16 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                 // 后台唤醒（通知冲刷 / 排队消息轮末发送）：用户可能正上翻阅读，不抢滚动位置——
                 // 贴底态照常跟随（stickBottom 为 true 时 keepScroll 渲染仍会贴底），上翻态保持原位，
                 // 底下靠滚动按钮提示有新内容。
-                deps.renderMessages(true);
+                deps.ui.notify({type: 'messages-dirty', keepScroll: true});
             } else {
-                deps.setStickBottom(true);
-                deps.renderMessages();
+                deps.ui.notify({type: 'stick-bottom'});
+                deps.ui.notify({type: 'messages-dirty'});
             }
-            deps.setStreamingUI();
-            deps.positionOverlays();
+            deps.ui.notify({type: 'streaming-ui'});
+            deps.ui.notify({type: 'overlays-position'});
         }
         // 会话列表立刻出现「生成中」标记（按会话独立显示，其他会话的流不受影响）
-        deps.renderSessionList();
+        deps.ui.notify({type: 'session-list-dirty'});
         // 回合在飞标记随这次 meta 落盘：进程被外部强杀时来不及走收尾，标记残留在
         // meta.json，下次读盘据此挂「回合中断」横幅。finishStream（含用户停止的
         // 1.2s 兜底）会清掉它——只有「没走收尾的死亡」才留痕。
@@ -482,14 +489,14 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             deps.noteForSession(session.id, '上下文注入失败：' + (((e as any) && (e as any).message) || e), true);
         }
         deps.promptSvc.remember(session.id, bundle);
-        if (viewed) deps.updateContextCount();
+        if (viewed) deps.ui.notify({type: 'context-count-dirty'});
         if (deps.streamOf(session.id) !== run || run.stopped) {
             // 兜底不变量：被顶替 / 已停止的轮，占位 assistant 不能留在 'streaming'——
             // 否则消息区的「…」永远转下去（忙复查在位时这条只是保险）。
             if (run.assistant.status === 'streaming') {
                 run.assistant.status = 'stopped';
                 deps.persistSessions();
-                if (deps.isOpen() && deps.currentSession() && deps.currentSession().id === session.id) deps.renderMessages();
+                if (deps.isOpen() && deps.currentSession() && deps.currentSession().id === session.id) deps.ui.notify({type: 'messages-dirty'});
             }
             if (run.leaseHeld) {
                 run.leaseHeld = false;

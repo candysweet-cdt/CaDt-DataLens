@@ -9649,6 +9649,20 @@ async function requestApproval(session, toolMessage, info) {
     // 两道防线在模块内，改这里之前先读它头部的注释。
     // deps 里的对象都是本行之前初始化的 const（promptSvc / systemCtxMod / cognitionMod），
     // 函数一律直传（声明提升），可变容器一律收成方法（Map/Set 不进 deps）。
+    // 起轮模块的 UI 出口（R5-2）：与回合执行器同构，但事件清单独立——两边的
+    // messages-dirty 语义不同（起轮侧 keepScroll 可缺省，收尾按 preserveScroll 分支）。
+    const turnStartUiDispatch = {
+        'messages-dirty': (e) => renderMessages(e.keepScroll),
+        'todos-dirty': () => renderTodos(),
+        'session-list-dirty': () => renderSessionList(),
+        'streaming-ui': () => setStreamingUI(),
+        'stick-bottom': () => setStickBottom(true),
+        'overlays-position': () => positionOverlays(),
+        'context-count-dirty': () => updateContextCount(),
+        'context-banner-dirty': () => updateCtxBanner(),
+    };
+    const turnStartUi = {notify: (event) => turnStartUiDispatch[event.type] && turnStartUiDispatch[event.type](event)};
+
     const turnStart = createAITurnStart({
         getConfig: () => config,
         backend,
@@ -9686,14 +9700,7 @@ async function requestApproval(session, toolMessage, info) {
         changesSnapshot,
         persistSessions,
         queueLogSave,
-        renderMessages,
-        renderSessionList,
-        renderTodos,
-        setStreamingUI,
-        setStickBottom,
-        positionOverlays,
-        updateContextCount,
-        updateCtxBanner: (...args) => updateCtxBanner(...args),
+        ui: turnStartUi,
         flash,
         noteForSession,
         isOpen,

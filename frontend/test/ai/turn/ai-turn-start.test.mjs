@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {createAITurnStart} from '../../../src/ai/turn/ai-turn-start.ts';
 
 function makeWorld(overrides = {}) {
-    const calls = {released: [], persisted: 0, rounds: [], attached: [], notes: []};
+    const calls = {released: [], persisted: 0, rounds: [], attached: [], notes: [], ui: []};
     const session = {id: 's1', messages: [], round: 0, planMode: false, workspace: 'D:/w', _stub: false, _logCreated: true, _logStat: null};
     const stream = {sessionId: 's1', assistant: null, stopped: false, leaseHeld: true, baseRound: 1, roundNo: 0};
     const deps = {
@@ -64,14 +64,8 @@ function makeWorld(overrides = {}) {
         changesSnapshot: () => null,
         persistSessions: () => { calls.persisted += 1; },
         queueLogSave: () => {},
-        renderMessages: () => {},
-        renderSessionList: () => {},
-        renderTodos: () => {},
-        setStreamingUI: () => {},
-        setStickBottom: () => {},
-        positionOverlays: () => {},
-        updateContextCount: () => {},
-        updateCtxBanner: () => {},
+        // R5-2：8 个渲染回调收成一个事件出口，测试只记事件序列。
+        ui: {notify: (event) => calls.ui.push(event)},
         flash: (t) => calls.notes.push(t),
         noteForSession: () => {},
         isOpen: () => true,
@@ -224,4 +218,26 @@ test('R5：非 openai 账号即使条目允许也不发视频（传输层会拒�
     const r = await w.turnStart.startSessionTurnInner(
         w.session, '看看这个', {attachments: {videos: [{data: 'AAAA', mime: 'video/mp4'}]}}, 'tok-1');
     assert.deepEqual(r, {ok: false, reason: 'video_protocol'});
+});
+
+
+// R5-2：UI 影响收成事件出口。起轮有两条渲染分支（preserveScroll 与否），
+// 这两条以前各调一次不同的渲染函数，现在体现为两个事件——语义必须保持原样：
+// 后台唤醒不抢滚动位置（keepScroll=true），用户自己发消息则先贴底再重建。
+test('R5-2：preserveScroll 走 keepScroll 渲染；默认路径先贴底再重建', async () => {
+    const w = makeWorld();
+    w.deps.streamOf = () => w.stream;
+    w.deps.startRound = () => {};
+    await w.turnStart.startSessionTurnInner(w.session, '后台唤醒', {preserveScroll: true}, 'tok-1');
+    const keep = w.calls.ui.filter((e) => e.type === 'messages-dirty');
+    assert.ok(keep.length > 0 && keep.every((e) => e.keepScroll === true), '后台唤醒不得抢滚动位置');
+    assert.equal(w.calls.ui.some((e) => e.type === 'stick-bottom'), false, '后台唤醒不贴底');
+
+    const w2 = makeWorld();
+    w2.deps.streamOf = () => w2.stream;
+    w2.deps.startRound = () => {};
+    await w2.turnStart.startSessionTurnInner(w2.session, '手动发送', {}, 'tok-1');
+    assert.ok(w2.calls.ui.some((e) => e.type === 'stick-bottom'), '手动发送要先贴底');
+    assert.ok(w2.calls.ui.some((e) => e.type === 'messages-dirty' && !e.keepScroll), '随后重建消息区');
+    assert.ok(w2.calls.ui.some((e) => e.type === 'session-list-dirty'), '会话列表立刻出现生成中标记');
 });
