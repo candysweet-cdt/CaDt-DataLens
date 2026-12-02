@@ -48,6 +48,8 @@ import {cloneConfig} from './config/ai-config-writer.ts';
 import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
 import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, patchErrorText, patchHashOf, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
+// 纯函数（已迁出本文件，仅依赖少量 import）
+import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, readRootDirOf, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
@@ -1696,15 +1698,6 @@ export function createAIPanel(options) {
     // 上一次真正画进面板的会话 id：配置从磁盘读回后用它判断「视图是不是还留在旧会话上」。
     let lastRenderedSessionId = '';
 
-    // 启动瞬间（磁盘会话还没读出来）sessions 只是占位：老 localStorage 快照或一个空会话。
-    // 这时按它渲染就会先闪一个错误的会话、几秒后再跳到真正上次打开的会话——
-    // 所以这段时间只给加载态，等 bootstrapSessionStorage 结束时的 refreshSessionUI 一次性画真内容。
-    function sessionsPending() {
-        // 三条 bootstrap 路径都会置 isSessionListLoaded()=true（legacy 直通 / 磁盘读成功 / 失败回退），
-        // 所以「未就绪」就等于「还没走到那一步」——不再看存储模式：模式在运行中被另一窗口
-        // 翻转时，旧写法会瞬间变成「已就绪」并用占位会话写配置。
-        return !isSessionListLoaded();
-    }
 
     // 本窗口的当前会话 id：按**窗口绑定**工作区各记一条（config.activeSessionByWorkspace），
     // 单值 activeSessionId 只在启动恢复窗口（会话读盘完成前，老配置可能只有全局值）兜底。
@@ -2711,25 +2704,6 @@ export function createAIPanel(options) {
     }
 
 
-    function generatedTitle(text) {
-        let value = aiTextOf(text).trim();
-        if (!value) return '';
-        // 成对的内联思考块先整体去掉；只剩闭合标签时（部分网关把思考「关掉」后会把
-        // 思维链直接写进 content 并以 </think> 结尾）丢掉标签之前的所有分析文本。
-        value = value.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, ' ');
-        value = value.replace(/^[\s\S]*<\/think(?:ing)?>/i, '');
-        value = value.replace(/^```[a-z]*\s*/i, '').replace(/```$/, '').trim();
-        if (!value) return '';
-        value = value.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
-        value = value.replace(/^#+\s*/, '');
-        value = value.replace(/^(标题|会话标题|title)\s*[:：]\s*/i, '');
-        value = value.replace(/^[*_]+|[*_]+$/g, '');
-        value = value.replace(/^["'“”‘’「」『』《》]+|["'“”‘’「」『』《》]+$/g, '');
-        value = value.replace(/[。．.!！?？,，;；:：]+$/g, '');
-        value = value.replace(/\s+/g, ' ').trim();
-        if (value.length < 2) return '';
-        return value.slice(0, 24);
-    }
 
     // 标题请求失败：计数在发请求时已累加（代表「已尝试次数」），这里不再改动——
     // 保留计数才能形成「最多 AI_TITLE_MAX_ATTEMPTS 次」的封顶；减回去会变成每轮都重试。
@@ -3557,16 +3531,6 @@ export function createAIPanel(options) {
         lastRenderedSessionId = '';
     }
 
-    function windowStartFrom(session, fromIndex, needTokens) {
-        let tokens = 0;
-        let start = 0;
-        for (let i = fromIndex - 1; i >= 0; i--) {
-            tokens += messageWindowTokens(session.messages[i]);
-            start = i;
-            if (tokens >= needTokens) break;
-        }
-        return alignWindowToTurn(session, start);
-    }
 
     function renderWindowState(session) {
         const len = session.messages.length;
@@ -4290,16 +4254,6 @@ export function createAIPanel(options) {
         return null;
     }
 
-    function turnDurationMs(group, finalItem, live) {
-        if (live && finalItem) return Math.max(0, Date.now() - (Number(live.startedAt) || turnStartMs(group)));
-        if (!finalItem) return 0;
-        // 有结束时刻就按当前回合起点现算：落盘的 turnMs 可能是旧口径写入的（把轮中的
-        // 信箱通知当成了起点，见 turnClockLabel 注释），现算连历史轮次一起改正。
-        const started = turnStartMs(group);
-        const finishedAt = Number(finalItem.message.finishedAt) || 0;
-        if (started && finishedAt > started) return finishedAt - started;
-        return Number(finalItem.message.turnMs) || 0;
-    }
 
     function processFoldLabel(group, finalItem, turnRunning, live) {
         const ms = turnRunning && live
@@ -4902,14 +4856,6 @@ export function createAIPanel(options) {
         return !!(live && index === session.messages.length - 1);
     }
 
-    function lastUserIndex(session) {
-        for (let i = session.messages.length - 1; i >= 0; i--) {
-            // 与回合边界同源：steer 是本轮补充指示，systemNote / 信箱 notice 是机器注入，
-            // 都不是用户发起的新问题——重新生成 / 编辑重发要回到原始用户消息。
-            if (isTurnBoundaryMessage(session.messages[i])) return i;
-        }
-        return -1;
-    }
 
     // ---------- 会话消息导航滑轨（session rail） ----------
     // 控制器在 session-outline.js：数据快照 / 视口吸附 / 跳转与高亮通知。
@@ -5487,31 +5433,7 @@ export function createAIPanel(options) {
         return true;
     }
 
-    function aiWorkspaceName(value) {
-        const normalized = aiNormalizePath(value).replace(/\/+$/, '');
-        const index = normalized.lastIndexOf('/');
-        return index >= 0 ? (normalized.slice(index + 1) || normalized) : normalized;
-    }
 
-    // 老会话没有 workspace 时，若其变更记录落在某个已知工作区内，就按最长前缀归属。
-    function inferSessionWorkspace(session, knownWorkspaces) {
-        const paths = (session && Array.isArray(session.changes) ? session.changes : [])
-            .map((change) => aiWorkspaceKey(change && change.path))
-            .filter(Boolean);
-        if (!paths.length || !Array.isArray(knownWorkspaces) || !knownWorkspaces.length) return '';
-        let best = '';
-        let bestLength = 0;
-        for (const workspace of knownWorkspaces) {
-            const key = aiWorkspaceKey(workspace);
-            if (!key) continue;
-            const hit = paths.some((path) => path === key || path.startsWith(key + '/'));
-            if (hit && key.length > bestLength) {
-                best = workspace;
-                bestLength = key.length;
-            }
-        }
-        return best;
-    }
 
     function windowWorkspacePath() {
         const context = getWorkspaceContext() || {};
@@ -5591,12 +5513,6 @@ export function createAIPanel(options) {
         }
     }
 
-    function aiPathInside(root, path) {
-        const r = aiNormalizePath(root).replace(/\/+$/, '').toLowerCase();
-        const p = aiNormalizePath(path).toLowerCase();
-        if (!r) return false;
-        return p === r || p.startsWith(r + '/');
-    }
 
     // ---- 会话根（AI 作用域的唯一取根入口，批次 B）----
     // 改造前 getScopeRoot() = 工作区文件夹 ‖ 活动文件父目录，与「会话」无关：切个标签，
@@ -5705,15 +5621,6 @@ export function createAIPanel(options) {
         return normalizeReadRoots(session && session.readRoots);
     }
 
-    // 审批记住的目录粒度：越界文件的父目录；父目录是盘符根时退化为文件自身
-    // （避免一次批准整个盘）。
-    function readRootDirOf(abs) {
-        const path = normalizeReadRoot(abs);
-        const idx = path.lastIndexOf('/');
-        if (idx < 0) return path;
-        const parent = path.slice(0, idx);
-        return /^[A-Za-z]:$/.test(parent) ? path : parent;
-    }
 
     // 工作区外读取的授权链（各读类工具共用）。按「谁想读」分流：
     // ⓪ 应用数据目录按档位分流（appDataAccessVerdict，2026-11-29 作者裁定）：full 放行
@@ -6290,12 +6197,6 @@ export function createAIPanel(options) {
         return aiNormalizePath(path).replace(/\/+$/, '').toLowerCase();
     }
 
-    function aiRelPath(root, path) {
-        const base = aiNormalizePath(root).replace(/\/+$/, '');
-        const full = aiNormalizePath(path);
-        if (base && full.toLowerCase().startsWith(base.toLowerCase() + '/')) return full.slice(base.length + 1);
-        return full;
-    }
 
     // 给模型看的路径：工作区内用相对路径；工作区外只留文件名，避免把用户名/盘符/目录结构发出去。
     // 缺省基准是**会话根**（批次 E）：路径与相对路径必须同源，否则会话根下的路径会显示成「范围外」。
@@ -7459,23 +7360,6 @@ async function requestApproval(session, toolMessage, info) {
         askDrafts.delete(key);
     }
 
-    function askCountdownText(ask) {
-        if (!ask || ask.state !== 'pending') return '';
-        // 不限时（wait / 0 秒，无 deadline）不渲染倒计时：既没有秒数，也不显示任何
-        // 提示文案——那类文字挤在收起条中间既突兀又无意义。
-        if (!ask.deadline) return '';
-        // 暂停时冻结在 remainingMs，不再随 wall clock 递减；继续后回到 deadline 计时。
-        const leftMs = ask.paused ? ask.remainingMs : Math.max(0, ask.deadline - Date.now());
-        const left = Math.ceil(leftMs / 1000);
-        const mm = Math.floor(left / 60);
-        const ss = left % 60;
-        const time = mm + ':' + String(ss).padStart(2, '0');
-        if (ask.paused) return '已暂停 · 剩余 ' + time;
-        if (!left) return '';
-        const action = askTimeoutActionOf(ask);
-        const label = {recommended: '按 AI 推荐项继续', abort: '停止本轮', ai_decide: '交给 AI 决定'}[action] || '继续';
-        return '超时后' + label + ' · 剩余 ' + time;
-    }
 
     function updateAskCountdown(entry) {
         if (!entry) return;
@@ -10059,36 +9943,6 @@ async function requestApproval(session, toolMessage, info) {
         return el.messages && el.messages.querySelector('.ai-streaming-bar');
     }
 
-    // 在指定 bar 上按状态重画排队提示
-    function paintQueueNote(bar, note) {
-        if (!bar || !note) return;
-        let item = bar.querySelector('.ai-queue-note');
-        if (!item) {
-            item = document.createElement('span');
-            item.className = 'ai-queue-note';
-            const icon = document.createElement('span');
-            icon.className = 'ai-queue-icon';
-            icon.innerHTML = iconSvg('refresh', 11);
-            item.append(icon);
-            const timer = bar.querySelector('.ai-process-timer');
-            bar.insertBefore(item, timer || null);
-        }
-        const waitMs = Math.max(0, Number(note.waitMs) || 0);
-        item.dataset.waitMs = String(waitMs);
-        // 两种排队必须分开说：本地窗口满（≤60s，自己收手就好）与服务端 429 冻结
-        // （可能几小时后才恢复，删请求没用）。文案同源时用户会误判成因。
-        const kind = note.kind === 'frozen' ? 'frozen' : 'rpm';
-        const wait = formatWaitDuration(waitMs);
-        item.dataset.kind = kind;
-        if (note.roundId) item.dataset.roundId = String(note.roundId);
-        else delete item.dataset.roundId;
-        const label = item.querySelector('.ai-queue-text') || document.createElement('span');
-        label.className = 'ai-queue-text';
-        label.textContent = kind === 'frozen'
-            ? '服务商配额已用尽 · 约 ' + wait + '后恢复'
-            : '排队中 · 约 ' + wait;
-        if (!label.parentNode) item.append(label);
-    }
 
     // handleEvent 按 roundId 路由后把命中的流放在这里；show / clear 一律针对它，
     // 不用「当前查看会话」兜底——否则后台会话的权威事件会清掉前台会话的提示。
@@ -14140,21 +13994,6 @@ async function requestApproval(session, toolMessage, info) {
         scheduleEvict();
     }
 
-    // 磁盘 meta 与内存是否一致：只比「列表看得见」的那些字段 + 增删。
-    // 一致就什么都不用读——否则每次打开面板都要把那几十个会话的正文全量重放一遍，
-    // 懒加载等于白做。
-    function sessionMetaMatches(meta, session) {
-        if (!meta || !session) return false;
-        if (aiTextOf(meta.title) !== aiTextOf(session.title)) return false;
-        if ((Number(meta.updatedAt) || 0) !== (Number(session.updatedAt) || 0)) return false;
-        if ((Number(meta.archivedAt) || 0) !== (Number(session.archivedAt) || 0)) return false;
-        if (!!meta.pinned !== !!session.pinned) return false;
-        const unread = meta.unread === 'error' ? 'error' : (meta.unread === 'done' || meta.unread === true ? 'done' : '');
-        if (unread !== (session.unread || '')) return false;
-        if (aiTextOf(meta.workspace) !== aiTextOf(session.workspace)) return false;
-        if ((Number(meta.messageCount) || 0) !== sessionMessageCount(session)) return false;
-        return true;
-    }
 
     function metasDiffer(metas) {
         const diskIds = new Set();
