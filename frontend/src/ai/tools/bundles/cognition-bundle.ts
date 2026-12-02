@@ -16,6 +16,8 @@
 // executeToolInner 入口，本文件只接管「已经决定要执行这个工具之后」的那一段。
 
 import {aiTextOf} from '../../core/ai-constants.ts';
+// C 类纯函数：纯比较，无副作用（依赖倒置 R1）。
+import {resolveNeedsReread} from '../../settings/ai-cognition.ts';
 
 export type CognitionBundleDeps = {
     /** 开关 + 后端绑定检查；未启用时抛可读错误（文案含开启路径）。 */
@@ -28,8 +30,6 @@ export type CognitionBundleDeps = {
     cognitionMod: any;
     /** 把 input 里的字符串数组归一化。 */
     stringList: (value: any) => string[];
-    /** 登记的指纹与当前卷指纹是否不一致（登记缺失也算不一致）。 */
-    resolveNeedsReread: (registered: any, current: any) => boolean;
 };
 
 export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
@@ -76,7 +76,7 @@ export function createCognitionToolHandlers(deps: CognitionBundleDeps) {
             const ws = deps.cognitionWorkspace();
             const sessionId = ctx && ctx.session ? ctx.session.id : '';
             const res = await deps.cognitionCall('CognitionStatus', ws, input.verbose === true);
-            const needs = deps.resolveNeedsReread(deps.cognitionMod.baseFor(sessionId), res.fingerprint);
+            const needs = resolveNeedsReread(deps.cognitionMod.baseFor(sessionId), res.fingerprint);
             deps.cognitionMod.noteRead(sessionId, res.fingerprint);
             if (!res.exists) return res.hint || '认知索引未建立';
             const driftLine = (label: string, list: any) => {

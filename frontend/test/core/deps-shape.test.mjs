@@ -34,7 +34,7 @@ const BASELINES = {
     'tools/ai-external-tool-exec.ts': {keys: 16, render: 0, sibling: 3},
     'tools/bundles/app-bundle.ts': {keys: 19, render: 0, sibling: 3},
     'tools/bundles/browser-bundle.ts': {keys: 11, render: 0, sibling: 0},
-    'tools/bundles/cognition-bundle.ts': {keys: 6, render: 0, sibling: 1},
+    'tools/bundles/cognition-bundle.ts': {keys: 5, render: 0, sibling: 1},
     'tools/bundles/command-bundle.ts': {keys: 25, render: 0, sibling: 0},
     'tools/bundles/env-bundle.ts': {keys: 3, render: 0, sibling: 0},
     'tools/bundles/file-write-bundle.ts': {keys: 11, render: 0, sibling: 0},

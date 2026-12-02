@@ -15772,7 +15772,6 @@ async function requestApproval(session, toolMessage, info) {
             cognitionCall: (...args) => cognitionCall(...args),
             cognitionMod: cognitionMod,
             stringList: (...args) => stringList(...args),
-            resolveNeedsReread: (...args) => resolveNeedsReread(...args),
         }),
         // T1：环境变量两工具（取快照 → 走审批 → 写回，值不入对话）。
         createEnvToolHandlers({
