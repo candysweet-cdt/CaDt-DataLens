@@ -7,6 +7,17 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 
 设计目标：**单 exe、零依赖、系统提供引擎**——不自带 Chromium、不打包 Node、不做项目索引。许可证 Apache-2.0。
 
+## 协作与交付流程（按需读取）
+
+团队协作、交付流程、门禁、复盘与外部 PR 收口的执行面在 `docs/collaboration/README.md`，按场景选读，不随每轮上下文注入。本文件中的硬规则（禁止操作、代码规模与质量红线、维护者专属文件、文档与提交红线）**仍然全部有效，且冲突时以本文件为准**——`collaboration/` 只是它们的展开与执行面。
+
+- **门禁（唯一入口）**：`powershell -NoProfile -File tools/check.ps1`；双击入口 `tools/check.cmd`。
+- **确需跳过**：`tools/check.ps1 -Skip -Reason "<原因>"`（仅维护者），并在提交信息写 `gate-skip: <原因>`。
+- **按场景选读（改动前）**：改 git 前 → `docs/collaboration/git-workflow.md`；开并行 worktree → `docs/collaboration/parallel-sessions.md`；高危 / 红队 / 批量文件操作 → `docs/collaboration/high-risk-ops.md`；门禁红 → `docs/collaboration/gates.md`。
+- **按场景选读（交付时）**：发版与方案归档 → `docs/collaboration/release.md`；出事故 → `docs/collaboration/incidents.md`；合入外部 PR → `docs/collaboration/external-pr.md`；新增 / 更换 harness → `docs/collaboration/git-workflow.md` §四 harness 挂载矩阵。
+- **冲突优先级**：`AGENTS.md` 红线 > `docs/collaboration/roles.md` 写边界 > 场景文档 > 模板。
+- **维护提示**：新增约定优先写进 `collaboration/` 对应文档；只有硬红线才回写 `AGENTS.md`（保持单文件不膨胀）。
+
 ## 目录结构
 > 逐文件/逐包的职责、沿革与暗约束见 `docs/repo-layout.md`（总入口，按需读取，不随每轮上下文注入）：Go 后端在 `docs/repo-layout/go.md`、前端在 `docs/repo-layout/frontend.md`、`docs/` 目录在 `docs/repo-layout/docs.md`；认知索引开启时可直接 `cognition_read` 按路径 / 标签 / 关键词查条目。以下只列顶层地图与最关键的结构性约束。
 

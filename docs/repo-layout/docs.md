@@ -5,8 +5,9 @@
 
 ## `docs/`
 - `packaging.md`（打包与发布）、`plugins/`、`skills/`、`samples/`、`screenshots/`、`icons/`、`legal/`、`mcp-samples/`（外部工具本地来源示例：SAPI TTS / Windows OCR / whisper ASR）；三份脚本已随 exe 内嵌、可在设置 → AI → 外部工具 → MCP 服务器 → 内置示例一键安装，本目录保留用于单独分发、审查与修改（Python / whisper 模型 / OCR 引擎仍不打包）
-- `finished-plans/`：已实施完的方案存档（114 份）。**完整清单按主题分组见 [INDEX.md](../finished-plans/INDEX.md)**（一行一份，标题沿用方案原文）；下方 `unfinished-plans/` 条目里提到的方案完成后也移入此处。
+- `finished-plans/`：已实施完的方案存档（115 份）。**完整清单按主题分组见 [INDEX.md](../finished-plans/INDEX.md)**（一行一份，标题沿用方案原文）；下方 `unfinished-plans/` 条目里提到的方案完成后也移入此处。
 - `unfinished-plans/`：未开工/进行中的方案（目前：`ai-rerank.md`、`pdf-xlsx-docx-preview.md`（PDF / xlsx / docx 预览，三期分报体积）、`multi-instance-sync.md`（P1–P5 已实施、群聊复用与手工双窗口验收待做））；已实施的方案完成即移入 `finished-plans/`（`desktop-mcp.md`（Windows 桌面操作 MCP：P1/P3/P4/P2 落地 + 实机回归通过，2026-11-22 归档移入）、`turn-fold-redesign.md`（轮次折叠：轮级折叠头 + 已答提问卡并入过程流已落地，治本整轮容器方向经实测否决、归档，2026-11-22）；2026-11-18 整理移入：`memo-panel.md`、`ai-group-chat.md`、`git-worktree.md`、`subagent-sandbox.md`、`bookmarks-app-control.md`、`auto-cache-cleanup.md`；`workspace-wipe-guard.md`（2026-11-19 移入，已实施）；`wails-v3-migration.md` / `wails-v3-event-filtering.md` / `multi-window-session-reuse.md`（2026-11-20 Wails v3 P0–P3 完成移入：一进程多窗口、事件桥、windowreg/newwindow/wailsjs 删除）；`tab-registry.md`（2026-11-22 成文当日实施并移入：「一切皆标签页」的 `TAB_KINDS` 注册表 + `createVirtualTabDoc` 工厂 + `doc.tabUnmount` 统一卸载契约）；群聊 G5 增强等后续范围如开工另立新方案）
+- `collaboration/`：团队协作与交付流程（入口 [README.md](../collaboration/README.md)）：角色写边界、git 纪律、并行隔离、门禁、发版、事故复盘、外部 PR 收口；模板在 `collaboration/templates/`
 - `icon-guidelines.md`
 - `reports/optimization-proposals.md`：体积与性能优化提案（含实测体积基线）
 - `reports/external-file-viewers.md`：外部文件预览选型评估（open-file-viewer / kkFileView），**结论为两者均不引入**（2026-11-21 从 `unfinished-plans/` 归档到此——决策已定、不会再产生实施动作；PDF/xlsx/docx 预览另见 `unfinished-plans/pdf-xlsx-docx-preview.md`）

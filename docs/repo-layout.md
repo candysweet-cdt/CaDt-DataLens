@@ -23,5 +23,6 @@
 - `tools/build-installer.ps1` + `tools/build-installer.cmd`（双击入口）：构建安装包——前端 + syso + `go build (production,devtools)` + 签名 + WebView2 引导器 + `makensis` + 验签；**不跑测试门**（要跑用 `rebuild-exe`），运行中的实例默认自动关闭（`-KeepRunning` 可跳过）；包产线脚本统一放 `tools/`，`scripts/` 只留语料、模型训练与导出类脚本
 - `tools/hooks/git-guard.mjs`：跨 harness 的命令守卫（当前禁 `git checkout` / `git restore` 及其缩写与 shell 包装），挂在 `.workbuddy/settings.json` / `.claude/settings.json` / `.cursor/hooks.json` / `zcode.json`（ZCode 工作区配置，`process` 型免 shell 引号问题）四份配置上，见「禁止操作」
 - `tools/rebuild-exe.ps1` + `tools/rebuild-exe.cmd`（双击入口）：一键构建并替换根目录便携副本 `datalens.exe`——测试门（Go + 前端）通过才构建、失败可复制剪贴板给 AI 修复或强行构建；运行中实例优雅关闭 / 改名让路（见脚本头注释）
+- `tools/check.ps1` + `tools/check.cmd`（双击入口）：**提交前全量门禁**（与 `rebuild-exe.ps1` 并列、互不调用）——自举检查（缺 `frontend/dist` 等直接退出码 2）+ 四步 `gen-backend-types --check` / `arch:check` / `go test` / `npm test`，默认收集全部失败；只判定不修复，日志落 `.cadt/tmp/check-<时间戳>.log`；契约与红灯四分类见 `docs/collaboration/gates.md`
 - `plugins/`：**本机开发/试验目录，不入版本库**（`.gitignore` 的 `/plugins/` 整目录排除）——本地可能放 ONNX 分类器、轮播样例等大体积试验插件；随仓库分发的插件样例实际在 `docs/plugins/`
 - `.cadt/`：本应用 AI 助手的本地状态（`memory/` 记忆 · `plan/` 计划模式产出的计划正文 · `patches/` 补丁库 · `logs/` 工作日志 · `gen/` 生图产物 · `answers/` HTML 回答页）

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 先读团队协作与交付流程
+    url: https://github.com/OraSkyC/CaDt-DataLens/blob/master/docs/collaboration/README.md
+    about: 场景索引、开 PR 前的红线、门禁命令与失败分诊都在这里
+  - name: 使用问题 / 讨论
+    url: https://github.com/OraSkyC/CaDt-DataLens/blob/master/README.md
+    about: 功能用法与常见问题见 README
