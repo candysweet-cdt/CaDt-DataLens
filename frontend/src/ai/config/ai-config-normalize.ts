@@ -142,7 +142,7 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         // 应用内 toast 默认关（作者反馈：太烦人）；开关存值要如实生效——「任务完成不弹」
         // 由 ai-notify-policy 的 completion 档管，不在这里一刀切（否则设置页开关是死的）
         notifyInApp: stored.notifyInApp === true,
-        notifySystem: stored.notifySystem === true,
+        notifySystem: stored.notifySystem !== false,
         notifyFinish: stored.notifyFinish !== false,
         notifyError: stored.notifyError !== false,
         notifyAsk: stored.notifyAsk !== false,
