@@ -77,6 +77,8 @@ const PACKAGES = [
     {name: 'inline-edit-state', files: ['ai/chat/ai-inline-edit-state.ts']},
     // S4b：压缩任务独占槽（全局单例，无 DOM）。
     {name: 'compact-run', files: ['ai/session/ai-compact-run.ts']},
+    // S7：压缩生命周期（发起/租约/收尾结算 + 准备闸），状态与实现同迁。
+    {name: 'compact-flow', files: ['ai/session/ai-compact-flow.ts']},
     // N1：消息/审批/提问的读回归一化（纯函数，无 DOM、无状态）。
     {name: 'message-normalize', files: ['ai/chat/ai-message-normalize.ts']},
     // N2：会话记录的读回归一化（同族纯函数）。

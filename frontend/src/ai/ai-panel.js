@@ -49,6 +49,7 @@ import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.t
 import {pickEvictable} from './session/ai-session-hydration.ts';
 import {compactRun, setCompactRun, compactRunOf} from './session/ai-compact-run.ts';
 import {reloadingSessions, startingTurnSessions, nextStartingTurnSeq, nextCompactPreparationSeq, isCompactPreparationCurrent, compactPreparationAborts, nextSwitchSeq, isSwitchCurrent} from './session/ai-session-inflight.ts';
+import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
@@ -962,9 +963,9 @@ export function createAIPanel(options) {
     const streams = new Map();
     let stream = null;
     // 压缩任务（oneShot）的独占槽在 ai/session/ai-compact-run.ts（S4b）。
-    // 压缩的租约获取是异步的：oneShot 还没挂上时用这个标志挡住同一会话重复发起。
-    // 按 sessionId 隔离，避免多工作区下 A 压缩准备时误阻塞 B 的后台通知。
-    let compactStartingSessionId = '';
+    // 「准备中」的按会话闸在 ai/session/ai-compact-flow.ts（S7）——租约获取是异步的，
+    // oneShot 还没挂上时用那个标志挡住同一会话重复发起；按 sessionId 隔离，避免多工作区下
+    // A 压缩准备时误阻塞 B 的后台通知。宿主只读，写点在模块里。
     // 压缩准备态的世代与取消收尾在 ai/session/ai-session-inflight.ts（S3）。
     // 资源 watch 正在整份重读的会话：重读期间禁止起新轮/压缩，避免覆盖刚 push 的消息。
     const sessionReloading = reloadingSessions(); // 容器由 inflight 模块创建（S3）
@@ -976,7 +977,7 @@ export function createAIPanel(options) {
     const isSessionBusy = createSessionBusyProbe({
         streamOf,
         compactOf,
-        compactStartingOf: (sessionId) => !!sessionId && sessionId === compactStartingSessionId,
+        compactStartingOf: (sessionId) => compactStartingOf(sessionId),
     });
     // 标题任务跨会话并行（对齐别家四家取法：用户消息发出后、第一轮回复完成前就并行发起，
     // 后端流注册表按 id 路由、多路并发天然支持）；同会话在途不重复，排队的会话等结束后补。
@@ -1847,7 +1848,7 @@ export function createAIPanel(options) {
         if (session.id !== activeSessionId()) return false;
         // 支线有独立标签页承载：静默删掉会让那个标签页指向不存在的会话
         if (aiTextOf(session.sideOf)) return false;
-        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactStartingSessionId === session.id) return false;
+        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) return false;
         stashWorkspaceDraft(session);
         sessionRegistry.remove(session);
         commandApprovalRules.delete(session.id);
@@ -2085,7 +2086,8 @@ export function createAIPanel(options) {
         if (viewing) add(viewing.id);
         for (const id of streams.keys()) add(id);
         for (const id of startingTurns) add(id);
-        if (compactStartingSessionId) add(compactStartingSessionId);
+        const preparing = compactPreparationSessionId();
+        if (preparing) add(preparing);
         for (const id of compactPreparationAborts().keys()) add(id);
         for (const id of sessionReloading) add(id);
         // 支线对话标签页正在显示的会话（面板外的另一份视图，正文被抽空会白屏）
@@ -10869,7 +10871,7 @@ async function requestApproval(session, toolMessage, info) {
                 overflowRecoveryCount.delete(session.id);
             }
             setTimeout(() => {
-                if (!anyStreaming() && !compactRun() && !compactStartingSessionId && !currentQueueItems().length) {
+                if (!anyStreaming() && !compactRun() && !compactPreparationSessionId() && !currentQueueItems().length) {
                     // AI 登记的压缩优先于自动压缩：同一时刻只跑一个压缩任务（oneShot 是全局单例）
                     if (!insightMod.runPendingCompact(session)) maybeAutoCompact(session);
                 }
@@ -12940,7 +12942,7 @@ async function requestApproval(session, toolMessage, info) {
         // 生成中 / 压缩中都不许回退（裁剪历史会与在飞的写入打架）。判定用统一构件；
         // compactStarting 也一并算上（只阻塞正在准备压缩的那个会话）。
         if (isSessionBusy(target.id, {includeCompactStarting: true})) {
-            flash(compactOf(target.id) || compactStartingSessionId === target.id
+            flash(compactOf(target.id) || compactPreparationSessionId() === target.id
                 ? '该会话正在压缩上下文，请先停止'
                 : '请先停止当前会话的生成', true);
             return;
@@ -14217,8 +14219,8 @@ async function requestApproval(session, toolMessage, info) {
         if (!session) return;
         // 生成中 / 压缩中都不许归档（归档会清队列、改指当前会话）。判定用统一构件，
         // 压缩的提示更具体所以单列；compactStarting 不算——它是目标会话的准备窗口，归档不写会话正文。
-        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactStartingSessionId === session.id) {
-            flash(compactOf(session.id) || compactStartingSessionId === session.id
+        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) {
+            flash(compactOf(session.id) || compactPreparationSessionId() === session.id
                 ? '该会话正在压缩上下文，请先停止'
                 : '请先停止当前会话的生成', true);
             return;
@@ -14280,15 +14282,15 @@ async function requestApproval(session, toolMessage, info) {
         const session = target && target.id ? target : currentSession();
         if (!session) return;
         // 与 archiveSession 同一口径（见那里的注释）：生成中 / 压缩中都不许删。
-        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactStartingSessionId === session.id) {
-            flash(compactOf(session.id) || compactStartingSessionId === session.id
+        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) {
+            flash(compactOf(session.id) || compactPreparationSessionId() === session.id
                 ? '该会话正在压缩上下文，请先停止'
                 : '请先停止当前会话的生成', true);
             return;
         }
         askConfirm('删除会话「' + (session.title || '新会话') + '」及其全部消息？', () => {
             // 确认框停留期间会话可能开始起轮/压缩，落地前必须重新校验。
-            if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactStartingSessionId === session.id) {
+            if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) {
                 flash('会话正在运行或准备发送，已取消删除', true);
                 return;
             }
@@ -14691,7 +14693,7 @@ async function requestApproval(session, toolMessage, info) {
         requestActionApproval: (...args) => requestActionApproval(...args),
         persistSessions: () => persistSessions(),
         streamOf: (id) => streamOf(id),
-        isSessionIdle: (target) => !streamOf(target && target.id) && !compactRun() && !compactStartingSessionId,
+        isSessionIdle: (target) => !streamOf(target && target.id) && !compactRun() && !compactPreparationSessionId(),
         startCompact: (options) => startCompact(options),
         flash: (text, isError) => flash(text, isError),
     });
@@ -14721,7 +14723,7 @@ async function requestApproval(session, toolMessage, info) {
         sessionState: (target) => ({
             busy: !!(target && streamOf(target.id)),
             queued: currentQueueItems().length,
-            compacting: !!(compactRun() || compactStartingSessionId),
+            compacting: !!(compactRun() || compactPreparationSessionId()),
             approvals: pendingApprovals.size,
         }),
         getUsageSnapshot: (range) => (backend && typeof backend.AIUsageStatsSnapshot === 'function'
@@ -14733,307 +14735,56 @@ async function requestApproval(session, toolMessage, info) {
         return compactTranscriptOf(session);
     }
 
-    function cancelCompactPreparation(sessionId) {
-        if (compactStartingSessionId !== sessionId) return false;
-        compactStartingSessionId = '';
-        nextCompactPreparationSeq();
-        const abort = compactPreparationAborts().get(sessionId);
-        compactPreparationAborts().delete(sessionId);
-        if (abort) abort();
-        else settleCompactPreparation(sessionId);
-        return true;
-    }
+    // 压缩生命周期（发起 → 等写盘 → 租约 / 重读 → 请求 → 收尾结算）在
+    // ai/session/ai-compact-flow.ts（S7）。这里只留接线与薄转发。
+    // deps 一律箭头透传：flushMessageQueue / flushAgentNotices / updateComposerTakeover
+    // 等依赖定义在 16k 行之后，构造期做值快照会撞 TDZ。
+    const compactFlow = createAICompactFlow({
+        getConfig: () => config,
+        backend,
+        sessionStore,
+        compactSystemPrompt: AI_COMPACT_SYSTEM_PROMPT,
+        showNote: (...args) => showNote(...args),
+        flash: (...args) => flash(...args),
+        notifyDesktop: (...args) => notifyDesktop(...args),
+        currentSession,
+        streamOf,
+        sessionById,
+        profileOf,
+        entryOf,
+        contextWindowOf,
+        configForProfile,
+        estimateCurrentTokens: (...args) => estimateCurrentTokens(...args),
+        estimateMessageTokens: (...args) => estimateMessageTokens(...args),
+        lastUserIndex,
+        regenerateLast,
+        aiTextOf,
+        sessionUseDisk,
+        isOpen,
+        renderMessages,
+        setStreamingUI,
+        updateSendState,
+        updateContextCount,
+        updateComposerTakeover: (...args) => updateComposerTakeover(...args),
+        persistSessions,
+        queueLogSave,
+        notifySideChatHosts,
+        releaseLeaseNow: (...args) => releaseLeaseNow(...args),
+        releaseTurnLease,
+        whenSessionLeaseFree,
+        leaseOwnerLabel,
+        flushMessageQueue: (...args) => flushMessageQueue(...args),
+        flushAgentNotices: (...args) => flushAgentNotices(...args),
+        flushAllAgentNotices: (...args) => flushAllAgentNotices(...args),
+        pushArchivedMessages,
+        outputReserveOf,
+    });
+    const startCompact = (...args) => compactFlow.startCompact(...args);
+    const finishCompact = (...args) => compactFlow.finishCompact(...args);
+    const cancelOneShot = (...args) => compactFlow.cancelOneShot(...args);
+    const cancelCompactPreparation = (...args) => compactFlow.cancelCompactPreparation(...args);
+    const settleCompact = (...args) => compactFlow.settleCompact(...args);
 
-    function isCurrentCompactPreparation(sessionId, token) {
-        return compactStartingSessionId === sessionId && isCompactPreparationCurrent(token);
-    }
-
-    // 压缩生命周期收口：成功 / 空摘要 / ai-error / reject / 同步异常 / 取消都必须走到这里。
-    // clearCompactRuntime 只清运行态；租约释放与信箱恢复由 settleCompact 统一完成。
-    function clearCompactRuntime(current) {
-        if (!current) return;
-        if (compactRun() && compactRun().id === current.id) setCompactRun(null);
-        if (compactStartingSessionId === current.sessionId) compactStartingSessionId = '';
-        setStreamingUI(false);
-        updateSendState();
-    }
-
-    function resumeAgentNoticesAfterCompact(sessionId) {
-        // 其他会话没有压缩租约，可立即恢复；压缩目标若仍在释放租约，由信箱状态机重试。
-        flushAllAgentNotices({excludeId: sessionId});
-        flushAgentNotices(sessionId);
-    }
-
-    function settleCompact(current, options) {
-        if (!current) return;
-        const opts = options || {};
-        if (!opts.alreadyCleared) clearCompactRuntime(current);
-        // 其他会话没有压缩租约，可立即恢复；压缩目标必须等租约真正释放后再冲队列与信箱，
-        // 否则排队消息连续撞两次旧租约后可能永久留在队列。
-        flushAllAgentNotices({excludeId: current.sessionId});
-        const resumeTarget = () => {
-            flushMessageQueue(current.sessionId);
-            flushAgentNotices(current.sessionId);
-        };
-        if (!opts.deferRelease && current.leaseHeld) {
-            current.leaseHeld = false;
-            releaseTurnLease(current.sessionId, resumeTarget);
-        } else {
-            resumeTarget();
-        }
-    }
-
-    // oneShot 尚未挂上时的准备阶段失败：没有租约可释放，但仍必须解除按会话阻塞并恢复信箱。
-    function settleCompactPreparation(sessionId, token) {
-        // 旧准备流程的迟到收尾不能清掉同会话新一轮准备；已取消（无 active id）则仍需恢复队列。
-        if (token != null && compactStartingSessionId === sessionId && !isCurrentCompactPreparation(sessionId, token)) return;
-        if (compactStartingSessionId === sessionId) {
-            compactStartingSessionId = '';
-            nextCompactPreparationSeq();
-        }
-        compactPreparationAborts().delete(sessionId);
-        flushMessageQueue(sessionId);
-        resumeAgentNoticesAfterCompact(sessionId);
-    }
-
-    // options.auto = true：自动压缩。不弹窗打断、用状态栏提示，且不要求用户在当前会话。
-    function startCompact(options) {
-        const auto = !!(options && options.auto);
-        // flashNotify：发起方不在面板里（支线标签页的 /compact），提示走全局 toast——
-        // showNote 会写进面板消息区，与发起会话对不上。
-        const notify = (text, isError) => {
-            if (auto || (options && options.flashNotify)) {
-                try {
-                    if (typeof flash === 'function') flash(text, isError);
-                } catch (e) {}
-            } else {
-                showNote(text, isError);
-            }
-        };
-        const session = (options && options.session) || currentSession();
-        // 生成门禁按「目标会话」判断：别的会话在生成不拦本会话压缩（每会话一条独立流、
-        // 租约按 sessionId 隔离）。oneShot 是全局单例，压缩任务本身只能一个，保持全局拦。
-        // auto 路径的调用方（轮末 maybeAutoCompact / 溢出恢复 whenSessionLeaseFree）已各自
-        // 保证目标会话无流，这里按会话判断不会让后台压缩与生成并发。
-        if (session && streamOf(session.id)) {
-            if (!auto) notify('请先停止当前生成，再压缩上下文。', true);
-            return false;
-        }
-        if (compactRun()) {
-            if (!auto) notify('已有压缩任务在进行中。', true);
-            return false;
-        }
-        const profile = profileOf(session);
-        if (!session || !profile) {
-            if (!auto) notify('请先配置 AI 并创建会话。', true);
-            return false;
-        }
-        if (sessionReloading.has(session.id)) {
-            if (!auto) notify('正在读取会话变更，稍后再压缩。', true);
-            return false;
-        }
-        if (session.archivedAt) {
-            if (!auto) notify('该会话已归档，请先取消归档再压缩。', true);
-            return false;
-        }
-        if (session.messages.length <= 6) {
-            if (!auto) notify('消息太少（≤6 条），无需压缩。');
-            return false;
-        }
-        if (!backend.AISendChat) {
-            notify('当前版本不支持压缩。', true);
-            return false;
-        }
-        const id = nextCompactId(session);
-        // Codex 风格压缩焦点指令：/compact 保住补丁库方案 —— 摘要器按指令决定取舍
-        const instruction = aiTextOf(options && options.instruction).slice(0, 500);
-        // 记下触发快照：压缩会砍掉几十上百条消息，事后必须能回答「凭什么压的」。
-        const triggerWindow = contextWindowOf(session);
-        const triggerThreshold = compactThresholdOf(config);
-        const triggerEstimate = estimateCurrentTokens(session).tokens;
-        const triggerEntry = entryOf(session);
-        // 超窗兜底（对齐 codex 的 token-budget 思路）：摘要请求本身发不出去，压缩这条路就死在
-        // 自己身上。所以不再一律拒绝——把喂给摘要器的转录按窗口比例截断，保证它一定发得出去。
-        // 截断只影响「摘要能看到多少」，归档原文与保留下来的消息都不动，用户可在归档里翻全文。
-        let transcriptCap = 0; // 0 = 用模块默认上限（120 K 字符）
-        if (triggerWindow > 0 && triggerEstimate >= triggerWindow) {
-            // 1 token ≈ 3.2 字符，取窗口的 40% 作为转录预算（余量留给摘要输出与系统提示）。
-            // 只有真的会截断（预算低于默认上限）才提示；auto 压缩不是错误，用普通提示级。
-            transcriptCap = Math.max(8000, Math.floor(triggerWindow * 0.4 * 3.2));
-            if (transcriptCap < 120000 && !(options && options.force)) {
-                notify(auto
-                    ? '上下文已超过模型上限：本次自动压缩只喂入最近的部分转录，摘要会略粗。'
-                    : '上下文已超过模型上限：本次压缩只喂入最近的部分转录，摘要会略粗。');
-            }
-        }
-        if (compactStartingSessionId) {
-            if (!auto) notify('正在准备压缩…', true);
-            return false;
-        }
-        const preparationToken = nextCompactPreparationSeq();
-        compactStartingSessionId = session.id;
-        let preparationLeaseHeld = false;
-        const releasePreparationLease = () => {
-            if (!preparationLeaseHeld) return Promise.resolve(true);
-            preparationLeaseHeld = false;
-            return releaseLeaseNow(session.id);
-        };
-        const abortPreparation = () => releasePreparationLease().then(() => {
-            settleCompactPreparation(session.id, preparationToken);
-        });
-        compactPreparationAborts().set(session.id, abortPreparation);
-        const begin = () => {
-            if (!isCurrentCompactPreparation(session.id, preparationToken)) {
-                abortPreparation();
-                return;
-            }
-            if (sessionById(session.id) !== session) {
-                abortPreparation();
-                return;
-            }
-            // 租约所有权转交 oneShot；后续失败由 settleCompact 统一释放。
-            preparationLeaseHeld = false;
-            compactPreparationAborts().delete(session.id);
-            compactStartingSessionId = '';
-            setCompactRun({
-                id, kind: 'compact', sessionId: session.id, buffer: '', startedAt: Date.now(), auto,
-                leaseHeld: true,
-                // 溢出恢复：压缩成功后只重发原来溢出的那一轮，不能重发期间新增的用户消息。
-                retryAfter: options && options.retryAfter
-                    ? (typeof options.retryAfter === 'object' ? {...options.retryAfter} : {})
-                    : null,
-                trigger: {
-                    // byAI：模型自己请求的压缩（compact_session），与 auto / manual 区分开留痕
-                    kind: (options && options.byAI) ? 'ai' : (auto ? 'auto' : 'manual'),
-                    force: !!(options && options.force),
-                    windowSize: triggerWindow,
-                    threshold: triggerThreshold,
-                    estimate: triggerEstimate,
-                    profileName: profile.name || '',
-                    model: triggerEntry && triggerEntry.model ? triggerEntry.model : '',
-                    instruction: instruction || '',
-                },
-            });
-            try {
-            notify(auto ? '上下文接近上限，正在自动压缩…' : '正在压缩上下文…');
-            setStreamingUI(true);
-            updateSendState();
-            const messages = buildCompactMessages(session, AI_COMPACT_SYSTEM_PROMPT, instruction, transcriptCap);
-            Promise.resolve(backend.AISendChat(id, configForProfile(profile, entryOf(session)), messages, [], config.retryMax)).catch((e) => {
-                if (!compactRun() || compactRun().id !== id) return;
-                const message = (e && e.message) || String(e);
-                const failed = compactRun();
-                const wasAuto = failed.auto;
-                settleCompact(failed);
-                if (wasAuto) {
-                    try {
-                        if (typeof flash === 'function') flash('自动压缩失败：' + message, true);
-                    } catch (err) {}
-                } else {
-                    showNote('压缩失败：' + message, true);
-                }
-            });
-            } catch (e) {
-                // 起压缩前半段抛错：oneShot 已挂上但请求没发出去，统一释放租约并恢复信箱。
-                const failed = compactRun();
-                settleCompact(failed);
-                try { notify('压缩未开始：' + ((e && e.message) || e), true); } catch (err) {}
-            }
-        };
-        const startLease = () => {
-            if (!isCurrentCompactPreparation(session.id, preparationToken)) return;
-            if (!sessionUseDisk() || !backend.AISessionLeaseAcquire) {
-                begin();
-                return;
-            }
-            let leaseAcquired = false;
-            Promise.resolve(backend.AISessionLeaseAcquire(session.id, 'compact', leaseOwnerLabel(), 0)).then((lease) => {
-                if (!isCurrentCompactPreparation(session.id, preparationToken)) {
-                    if (lease && lease.acquired) releaseLeaseNow(session.id);
-                    return;
-                }
-                if (!lease || !lease.acquired) {
-                    settleCompactPreparation(session.id, preparationToken);
-                    notify(lease && lease.busy
-                        ? '该会话正在另一窗口运行，稍后再压缩。'
-                        : '无法获取会话写权，压缩未开始。', true);
-                    return;
-                }
-                leaseAcquired = true;
-                preparationLeaseHeld = true;
-                const stat = lease.stat || null;
-                const known = session._logStat || null;
-                if (stat && !stat.exists && session._logCreated) {
-                    notify('该会话已被删除，压缩未开始。', true);
-                    return releasePreparationLease().then(() => {
-                        leaseAcquired = false;
-                        settleCompactPreparation(session.id, preparationToken);
-                    });
-                }
-                if (!session._logCreated && (!stat || !stat.exists)) {
-                    session._logStat = stat;
-                    begin();
-                    return;
-                }
-                if (known && sessionStore.sameLogStat(known, stat)) {
-                    session._logStat = stat;
-                    begin();
-                    return;
-                }
-                // 与回合同一交接协议：另一个窗口写过 -> 先整份重读再压缩。
-                return sessionStore.reloadSession(session).then((ok) => {
-                    if (!isCurrentCompactPreparation(session.id, preparationToken) || sessionById(session.id) !== session) {
-                        abortPreparation();
-                        return;
-                    }
-                    if (!ok) throw new Error('会话重读失败');
-                    session._logStat = stat;
-                    if (isOpen() && currentSession() === session) renderMessages(true);
-                    begin();
-                });
-            }).catch((e) => {
-                if (!isCurrentCompactPreparation(session.id, preparationToken)) {
-                    if (preparationLeaseHeld) abortPreparation();
-                    return;
-                }
-                if (preparationLeaseHeld && (!compactRun() || compactRun().id !== id)) {
-                    leaseAcquired = false;
-                    abortPreparation();
-                } else {
-                    settleCompactPreparation(session.id, preparationToken);
-                }
-                notify('压缩未开始：' + ((e && e.message) || e), true);
-            });
-        };
-        // 同进程上一轮的终态写盘可能还在队列里：先等排空再拿锁/重读。
-        const idle = (sessionUseDisk() && sessionStore && typeof sessionStore.whenIdle === 'function')
-            ? sessionStore.whenIdle(session.id)
-            : Promise.resolve({ok: true});
-        Promise.resolve(idle).then((res) => {
-            if (!isCurrentCompactPreparation(session.id, preparationToken)) return;
-            if (!res || res.ok !== false) {
-                startLease();
-                return;
-            }
-            // 上一次写盘失败：给一次重试机会，仍失败才拒绝压缩。
-            return Promise.resolve(sessionStore.persistSession(session))
-                .then(() => sessionStore.whenIdle(session.id))
-                .then((retry) => {
-                    if (!isCurrentCompactPreparation(session.id, preparationToken)) return;
-                    if (retry && retry.ok === false) {
-                        settleCompactPreparation(session.id, preparationToken);
-                        notify('上一次保存失败，暂不能压缩：' + (retry.error || '未知错误'), true);
-                        return;
-                    }
-                    startLease();
-                });
-        }).catch(() => {
-            if (!isCurrentCompactPreparation(session.id, preparationToken)) return;
-            settleCompactPreparation(session.id, preparationToken);
-            notify('压缩未开始：等待会话写盘失败', true);
-        });
-        return true;
-    }
 
     // 发送门禁拦下时的兜底：被拦的轮永远完不成，轮末检查从此不会再跑——不在这里
     // 补一脚，会话就卡死在红条上（实测路径：最后一轮 error 收尾越过阈值）。输入框里的
@@ -15082,79 +14833,6 @@ async function requestApproval(session, toolMessage, info) {
         return startCompact({auto: true, session: target});
     }
 
-    function finishCompact(payload) {
-        const current = compactRun();
-        if (!current || current.kind !== 'compact') return;
-        const session = sessionById(current.sessionId);
-        clearCompactRuntime(current);
-        try {
-            if (!session) return;
-            const viewed = !!(currentSession() && currentSession().id === session.id);
-            const text = String(current.buffer || '').trim();
-            if (!text) {
-                if (viewed) showNote('压缩失败：模型没有返回摘要。', true);
-                else notifyDesktop({kind: 'error', title: '自动压缩失败', body: (session.title || '会话') + ' · 模型没有返回摘要', sessionId: session.id});
-                return;
-            }
-            // cutoff / summary 形状 / 裁剪内核在 ai-compact.js（子代理压缩共用同一份）。
-            const retainBudget = compactRetainBudget(contextWindowOf(session), outputReserveOf(session));
-            const cutoff = computeCompactCutoffByBudget(
-                session.messages, retainBudget, estimateMessageTokens, COMPACT_KEEP_TAIL);
-            const archived = session.messages.slice(0, cutoff);
-            const summary = buildCompactSummary(text, cutoff, current.trigger, archived.length + session.messages.length);
-            if (sessionUseDisk()) sessionStore.archiveSession(session, cutoff, summary);
-            applyCompactToSession(session, summary, cutoff);
-            pushArchivedMessages(session, archived);
-            persistSessions();
-            queueLogSave(session);
-            notifySideChatHosts(session.id);
-            if (isOpen() && currentSession() === session) renderMessages(true);
-            if (viewed) {
-                updateContextCount();
-                updateComposerTakeover(true);
-                showNote('已压缩上下文：摘要 ' + text.length + ' 字符，保留最近 ' + session.messages.length +
-                    ' 条（预留预算约 ' + retainBudget + ' tokens），归档 ' + archived.length + ' 条。');
-            }
-            if (current.retryAfter) {
-                // 只重发原来溢出的那一轮；压缩期间用户又发了消息时，最新消息不能被顺带重发。
-                whenSessionLeaseFree(session.id, () => {
-                    if (session.archivedAt) return;
-                    const userIndex = lastUserIndex(session);
-                    const userMessage = userIndex >= 0 ? session.messages[userIndex] : null;
-                    if (!userMessage) return;
-                    const anchor = current.retryAfter;
-                    const sameTurn = anchor.mid
-                        ? userMessage._mid === anchor.mid
-                        : (userMessage.role === anchor.role &&
-                            (Number(userMessage.turnStartedAt) || 0) === anchor.turnStartedAt &&
-                            String(userMessage.content || '') === anchor.content);
-                    if (!sameTurn) return;
-                    regenerateLast(session);
-                }, 8);
-            }
-        } catch (e) {
-            const message = '压缩收尾失败：' + ((e && e.message) || e);
-            if (session && currentSession() === session) showNote(message, true);
-            else if (typeof flash === 'function') flash(message, true);
-        } finally {
-            // 任何成功/失败/异常路径都必须释放租约，并恢复用户队列与信箱。
-            settleCompact(current, {alreadyCleared: true});
-        }
-    }
-
-    function cancelOneShot() {
-        const current = compactRun();
-        if (!current) {
-            const viewing = currentSession();
-            if (viewing) cancelCompactPreparation(viewing.id);
-            return;
-        }
-        try {
-            if (backend.AIStop) backend.AIStop(current.id);
-        } catch (e) {}
-        settleCompact(current);
-        showNote('已取消压缩。');
-    }
 
     // 用户手点的隔离区操作（pill / 菜单 / /worktree / 胶囊丢弃）没有 AI 工具调用可落历史，
     // 合成一条 worktree_manage 的 assistant+tool 消息对写进会话历史（同 /init 的做法）——
@@ -15573,7 +15251,7 @@ async function requestApproval(session, toolMessage, info) {
         // 生成中绝不替换 sessions 数组：新会话的 user/占位 assistant 只存在内存里（磁盘可能还是空会话），
         // 替换后 stream 指向被丢弃的对象，后续 ai-chunk/ai-done 全部落空，消息丢失。
         // 典型触发：定时任务 open() 触发的磁盘重读恰好在 submitText 之后完成。
-        if (anyStreaming() || compactRun() || compactStartingSessionId) return;
+        if (anyStreaming() || compactRun() || compactPreparationSessionId()) return;
         // 读盘期间用户改过的元数据（改名 / 置顶 / 归档 / 分组 / 未读 / 待办）不能被更早的
         // 磁盘快照回滚：只把「本轮读盘开始之后被本窗口写过 meta」的会话按 meta 字段保留
         // 内存版本，正文基线仍用磁盘的（见 ai-session-merge.js）。

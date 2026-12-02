@@ -898,10 +898,13 @@ test('接线：信箱胶囊自身显隐必须由 updateMailboxChip 摘除（setC
 test('接线：自动起轮门禁同源，压缩退出路径统一收口', () => {
     const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
     assert.match(src, /function canAutoStartTurn\(sessionId\)[\s\S]{0,700}sessionReloading\.has\(id\)[\s\S]{0,300}startingTurns\.has\(id\)/);
-    assert.match(src, /compactStartingOf:\s*\(sessionId\)\s*=>\s*!!sessionId\s*&&\s*sessionId\s*===\s*compactStartingSessionId/);
-    assert.match(src, /function settleCompact\(current, options\)/);
-    assert.match(src, /settleCompact\(failed\)/);
-    assert.match(src, /function cancelOneShot\(\)[\s\S]{0,500}settleCompact\(current\)/);
+    // S7：压缩生命周期在 ai/session/ai-compact-flow.ts——宿主断接线、模块断实现，不合并源。
+    const flowSrc = readFileSync(new URL('../../../src/ai/session/ai-compact-flow.ts', import.meta.url), 'utf8');
+    assert.match(src, /compactStartingOf:\s*\(sessionId\)\s*=>\s*compactStartingOf\(sessionId\)/);
+    assert.match(flowSrc, /export function compactStartingOf\(sessionId: any\): boolean \{\s*return !!sessionId && sessionId === startingSessionId;/);
+    assert.match(flowSrc, /function settleCompact\(current: any, options\?: any\)/);
+    assert.match(flowSrc, /settleCompact\(failed\)/);
+    assert.match(flowSrc, /function cancelOneShot\(\)[\s\S]{0,500}settleCompact\(current\)/);
     assert.match(src, /const cancelledBeforeMessage = await abortIfCancelled\(\);[\s\S]{0,900}session\.messages\.push\(userMessage\)/,
         '写消息前必须检查取消信号');
     assert.match(src, /notice\.parkedReason/, '信箱弹层必须展示停泊原因');
@@ -912,8 +915,8 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
     assert.match(src, /function beginStartingTurn\(sessionId\)[\s\S]{0,260}if \(startingTurns\.has\(sessionId\)\) return 0;/);
     assert.match(src, /const token = beginStartingTurn\(id\);\s*if \(!token\) return \{ok: false, reason: 'starting'\};/);
     assert.match(src, /function discardVirginOnLeave\(session\)[\s\S]{0,900}startingTurns\.has\(session\.id\)/);
-    assert.match(src, /function archiveSession\(target, archived\)[\s\S]{0,900}compactStartingSessionId === session\.id/);
-    assert.match(src, /function deleteSession\(target\)[\s\S]{0,900}compactStartingSessionId === session\.id/);
+    assert.match(src, /function archiveSession\(target, archived\)[\s\S]{0,900}compactPreparationSessionId\(\) === session\.id/);
+    assert.match(src, /function deleteSession\(target\)[\s\S]{0,900}compactPreparationSessionId\(\) === session\.id/);
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,2200}canClearComposer\(\)/);
     // 会话身份判定用字符串比较（异步起轮期间对象可能被重读替换）；attachSeq 快照守卫仍在
     assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\)[\s\S]{0,160}attachSeq === attachmentSeq/);
@@ -926,23 +929,24 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     // 租约的实现已随 AP-16a 迁到 session/ai-session-lease.ts（2026-12）：这几条断言
     // 关心的是「重试与分区守卫在不在」，不关心写在哪个文件，所以按新位置读。
     const lease = readFileSync(new URL('../../../src/ai/session/ai-session-lease.ts', import.meta.url), 'utf8');
-    assert.match(src, /function finishCompact\(payload\)[\s\S]{0,5200}finally \{[\s\S]{0,260}settleCompact\(current, \{alreadyCleared: true\}\);/);
-    assert.match(src, /function settleCompact\(current, options\)[\s\S]{0,900}flushMessageQueue\(current\.sessionId\)/);
-    assert.match(src, /function settleCompactPreparation\(sessionId, token\)[\s\S]{0,700}flushMessageQueue\(sessionId\)/);
+    const flowMod = readFileSync(new URL('../../../src/ai/session/ai-compact-flow.ts', import.meta.url), 'utf8');
+    assert.match(flowMod, /function finishCompact\(payload\?: any\)[\s\S]{0,5200}finally \{[\s\S]{0,260}settleCompact\(current, \{alreadyCleared: true\}\);/);
+    assert.match(flowMod, /function settleCompact\(current: any, options\?: any\)[\s\S]{0,900}flushMessageQueue\(current\.sessionId\)/);
+    assert.match(flowMod, /function settleCompactPreparation\(sessionId: any, token\?: any\)[\s\S]{0,700}flushMessageQueue\(sessionId\)/);
     assert.match(lease, /function releaseLeaseNow\(sessionId: string\)[\s\S]{0,900}releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     assert.match(src, /const retryAnchor = userMessage \? \{[\s\S]{0,500}retryAfter: retryAnchor/);
-    assert.match(src, /const sameTurn = anchor\.mid[\s\S]{0,500}if \(!sameTurn\) return;/);
+    assert.match(flowMod, /const sameTurn = anchor\.mid[\s\S]{0,500}if \(!sameTurn\) return;/);
     assert.match(src, /handleToolRound\(current, calls, argErrors\)[\s\S]{0,500}finishStreamError\(message, current\)/);
     assert.match(lease, /Promise\.resolve\(\)\.then\(\(\) => backend\.AISessionLeaseRelease\(id\)\)/);
     assert.match(lease, /function releaseTurnLease\(sessionId: string, onReleased\?: \(\) => void\)/);
-    assert.match(src, /releaseTurnLease\(current\.sessionId, resumeTarget\)/);
-    assert.match(src, /if \(anyStreaming\(\) \|\| compactRun\(\) \|\| compactStartingSessionId\) return;/);
-    assert.match(src, /if \(sessionById\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
+    assert.match(flowMod, /(?:deps\.)?releaseTurnLease\(current\.sessionId, resumeTarget\)/);
+    assert.match(src, /if \(anyStreaming\(\) \|\| compactRun\(\) \|\| compactPreparationSessionId\(\)\) return;/);
+    assert.match(flowMod, /if \((?:deps\.)?sessionById\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
     // S3：Map 迁进 ai/session/ai-session-inflight.ts，宿主改取活引用
     assert.match(src, /compactPreparationAborts\(\)/);
     assert.match(readFileSync(new URL('../../../src/ai/session/ai-session-inflight.ts', import.meta.url), 'utf8'),
         /const compactPreparationAbort = new Map/);
-    assert.match(src, /const abortPreparation = \(\) => releasePreparationLease\(\)\.then/);
+    assert.match(flowMod, /const abortPreparation = \(\) => releasePreparationLease\(\)\.then/);
     assert.match(lease, /releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     // 分区状态与「已有循环只登记回调」的守卫：Map 现在带泛型注解，断言不绑具体写法
     assert.match(lease, /const leaseReleaseStates = new Map/);

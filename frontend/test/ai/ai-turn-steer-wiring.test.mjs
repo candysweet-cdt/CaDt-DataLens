@@ -11,6 +11,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const queue = read('../../src/ai/chat/ai-message-queue.ts');
 const panel = read('../../src/ai/ai-panel.js');
+// S7：压缩生命周期在 ai/session/ai-compact-flow.ts（门禁断言按新位置读）
+const compactFlow = read('../../src/ai/session/ai-compact-flow.ts');
 // N1 起 normalizeMessage 在 chat/ai-message-normalize.ts
 const normSrc = read('../../src/ai/chat/ai-message-normalize.ts');
 const estimate = read('../../src/ai/chat/ai-context-estimate.ts');
@@ -322,10 +324,11 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     assert.match(streaming, /syncCtxCompactButton\(\)/);
     const paint = sliceFunction(panel, 'function paintCtxPop(session, systemText) {');
     assert.match(paint, /syncCtxCompactButton\(\)/);
-    // startCompact 门禁同口径：生成按目标会话 streamOf，oneShot 仍全局
-    const compact = sliceFunction(panel, 'function startCompact(options) {');
-    assert.match(compact, /const session = \(options && options\.session\) \|\| currentSession\(\);/);
-    assert.match(compact, /if \(session && streamOf\(session\.id\)\)/);
+    // startCompact 门禁同口径：生成按目标会话 streamOf，oneShot 仍全局。
+    // S7 起函数体在 ai/session/ai-compact-flow.ts——断言跟着走，不合并源。
+    const compact = sliceFunction(compactFlow, 'function startCompact(options?: any): boolean {');
+    assert.match(compact, /const session = \(options && options\.session\) \|\| (?:deps\.)?currentSession\(\);/);
+    assert.match(compact, /if \(session && (?:deps\.)?streamOf\(session\.id\)\)/);
     assert.doesNotMatch(compact, /if \(anyStreaming\(\)\)/);
     assert.match(compact, /if \(compactRun\(\)\)/);
     // 视觉：禁用态压暗（.dlg-btn:disabled 只改 cursor，看不出来）

@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 83,
+        mutable: 82,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -177,7 +177,14 @@ export const SERVICE_TARGETS = [
             + 'modelListPickerEl 等）：单宿主单写点、无跨模块消费者，按 R7 判据「只多一层间接、'
             + '零收益」，搬出去就是刷指标；'
             + '(e) 定时器句柄与一次性 promise（fontSaveTimer / listRefreshTimer / evictTimer / '
-            + 'configReady 等）：与各自 DOM/IO 循环同生共死，离开宿主没有意义。',
+            + 'configReady 等）：与各自 DOM/IO 循环同生共死，离开宿主没有意义。'
+            + '⑱ S7（83 → 82）：压缩生命周期整体迁进 ai/session/ai-compact-flow.ts——'
+            + 'startCompact / finishCompact / cancelOneShot 与结算四件（settleCompact / '
+            + 'settleCompactPreparation / clearCompactRuntime / resumeAgentNoticesAfterCompact），'
+            + '连「准备闸」compactStartingSessionId 一起走：闸的写点只有这几个函数，读点 15 处'
+            + '（忙判定 / 会话登记 / 发送门禁）改走模块导出 compactPreparationSessionId() / '
+            + 'compactStartingOf()。state-ownership 是单向守卫（实际 82 < 登记 83 不会红），'
+            + '所以这一格必须手工下调，否则少掉的会在下次改动里悄悄长回来。',
     },
     {
         file: 'main.ts',
