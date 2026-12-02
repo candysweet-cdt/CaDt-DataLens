@@ -64,7 +64,9 @@ test('switchSession 不再手写会话级芯片清单', () => {
 // 来历：后台会话（子代理 / 切走后仍在跑的会话）调 plan_mode(true) 点亮了前台会话的计划开关，
 // 自己反而没进计划模式，紧接着 submit_plan 报「尚未进入计划模式」。
 test('plan_mode 工具按 ctx.session 切换，后台会话不刷新面板 UI', () => {
-    assert.ok(src.includes('setPlanMode(enabled, false, true, ctx.session)'),
+    // T4 起 plan_mode 的调用点在 tools/bundles/plan-bundle.ts（deps.setPlanMode）
+    const planBundle = readFileSync(new URL('../../src/ai/tools/bundles/plan-bundle.ts', import.meta.url), 'utf8');
+    assert.ok(planBundle.includes('setPlanMode(enabled, false, true, ctx.session)'),
         'plan_mode 工具必须把 ctx.session 作为目标会话传给 setPlanMode');
     assert.ok(/function setPlanMode\(on, announce, force, target\)/.test(src),
         'setPlanMode 必须接受目标会话参数');

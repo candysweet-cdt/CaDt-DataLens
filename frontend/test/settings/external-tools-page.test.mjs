@@ -192,7 +192,9 @@ test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩�
         '退出控制模式必须走 releaseDesktopControl（清状态 + 重启 server 释放钩子）');
     assert.ok(/MCPRestartServer\(DESKTOP_MCP_SERVER\)/.test(panelSrc),
         'releaseDesktopControl 必须重启桌面 server——只清前端状态救不回被吞的键盘');
-    assert.ok(/await desktopInputGuard\(\)/.test(panelSrc), 'enter 分支必须真的调用守卫');
+    // T4 起 windows_control_mode 的执行分支在 tools/bundles/plan-bundle.ts
+    const planBundleSrc = read('src/ai/tools/bundles/plan-bundle.ts');
+    assert.ok(/await deps\.desktopInputGuard\(\)/.test(planBundleSrc), 'enter 分支必须真的调用守卫');
 });
 
 test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式工具接线', () => {
@@ -201,7 +203,8 @@ test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式�
     assert.ok(/function confirmDesktopControl/.test(panelSrc), '用户手动开启必须二次确认（完全权限同款）');
     assert.ok(/request_desktop_control/.test(panelSrc), 'AI 申请通道必须在 app_control 里拦截处理');
     assert.ok(/function syncDesktopControlUI/.test(panelSrc), '标题胶囊与跑马灯统一由 syncDesktopControlUI 驱动');
-    assert.ok(/case 'windows_control_mode'/.test(panelSrc), '必须实现 windows_control_mode 执行分支');
+    assert.ok(/windows_control_mode: async \(input: any, ctx: any\) =>/.test(read('src/ai/tools/bundles/plan-bundle.ts')),
+        '必须实现 windows_control_mode 执行分支（T4 起在 plan-bundle）');
     assert.ok(!/case 'windows_desktop'/.test(panelSrc), '揭示层执行分支必须删除');
     assert.ok(!htmlSrc.includes('id="ai-computer-use"'), 'composer 的「桌面」pill 必须删除');
     assert.ok(htmlSrc.includes('id="ai-chip-desktop"') && htmlSrc.includes('id="ai-desktop-marquee"'),
