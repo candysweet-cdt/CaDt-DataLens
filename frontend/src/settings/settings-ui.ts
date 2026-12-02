@@ -344,7 +344,7 @@ function logSettingsChange(snapshot: Record<string, unknown>) {
 // ===== 格式设置读取 =====
 /** @param {string} id @returns {SettingsUiFormatSettings} */
 function getFormatSettings(id: string): SettingsUiFormatSettings {
-    return deps.settings.value.formatSettings[id] || deps.settings.value.defaultFormatSettings()[id] || {encoding: 'auto', indent: '2', eol: 'follow', view: 'tree'};
+    return deps.settings.value.formatSettings[id] || deps.settings.defaultFormatSettings()[id] || {encoding: 'auto', indent: '2', eol: 'follow', view: 'tree'};
 }
 
 
@@ -440,11 +440,11 @@ function applySettings() {
             deps.ui.els.gitCommitArea.style.flex = '';
         }
     }
-    if (typeof deps.settings.value.applySidebarUI === 'function') {
-        try {
-            deps.settings.value.applySidebarUI();
-        } catch (e) {}
-    }
+    // 侧栏显隐/视图由 applySidebarUI 落到 DOM（组合根注入；这是设置变更后重绘侧栏的唯一入口）。
+    // 注意它是 SettingsService 上的方法，不在 settings.value 里——写 value.xxx 会静默跳过。
+    try {
+        deps.settings.applySidebarUI();
+    } catch (e) {}
     document.documentElement.style.setProperty('--key-col-w', deps.settings.value.keyWidth + 'px');
     elsSettings.fixed.checked = deps.settings.value.fixedKeys;
     elsSettings.width.value = String(deps.settings.value.keyWidth);
@@ -559,7 +559,7 @@ function applySettings() {
         try { deps.host.readingMode.applyReadingSettings(); } catch (e) {}
     }
     try {
-        localStorage.setItem(deps.settings.value.key, JSON.stringify(deps.settings.value));
+        localStorage.setItem(deps.settings.key, JSON.stringify(deps.settings.value));
     } catch (e) {}
     // 设置变更留痕：首次调用（启动恢复）只建快照，不记变更。
     try {
@@ -589,7 +589,7 @@ function broadcastSettings() {
 // 布局键进广播无害：接收方 applyRemoteSettings 会剥掉（PER_WINDOW_LAYOUT_KEYS）。
 function persistSettingsLight() {
     try {
-        localStorage.setItem(deps.settings.value.key, JSON.stringify(deps.settings.value));
+        localStorage.setItem(deps.settings.key, JSON.stringify(deps.settings.value));
     } catch (e) {}
     broadcastSettings();
 }
@@ -607,7 +607,7 @@ function applyRemoteSettings(values: unknown) {
         // 这里是广播与方案 C 重读（reloadSettingsFromDisk）的共同必经点，别处不要再直并。
         const changed = mergeSettingsInto(deps.settings.value, stripPerWindowLayout(values));
         if (!changed.length) return; // 同源回声（发出的窗口自己也收）：值没变，不重绘
-        try { localStorage.setItem(deps.settings.value.key, JSON.stringify(deps.settings.value)); } catch (e) {}
+        try { localStorage.setItem(deps.settings.key, JSON.stringify(deps.settings.value)); } catch (e) {}
         applySettings();
     } finally {
         applyingRemoteSettings = false;
@@ -619,7 +619,7 @@ function applyRemoteSettings(values: unknown) {
 // 读到的仍是旧值，此时纯靠事件广播（applyRemoteSettings）保证正确，本函数无副作用。
 function reloadSettingsFromDisk() {
     // 只读一次本窗口 localStorage 快照；读不到 / 损坏时保持现状（正确性由事件广播兜底）
-    const stored = kvGetJson(deps.settings.value.key, null);
+    const stored = kvGetJson(deps.settings.key, null);
     if (!stored || typeof stored !== 'object') return;
     applyRemoteSettings(stored);
 }
@@ -711,8 +711,8 @@ function openSettings(pane: string = 'general', preset?: string) {
     }
     // 横幅配图按打开时刻刷新：设置页可能跨过白天/夜间边界一直开着
     syncAboutBannerByTime();
-    deps.settings.value.refreshDeveloperMode();
-    deps.settings.value.refreshLogPath();
+    deps.settings.refreshDeveloperMode();
+    deps.settings.refreshLogPath();
     if (pane === 'about') {
         const status = document.getElementById('about-update-status');
         if (status) {
@@ -747,8 +747,10 @@ dlgDeps.elsDialogs = elsDialogs;
 dlgDeps.openSettings = openSettings;
 const dlgMod = createSettingsDialogs(dlgDeps);
 
-// settings-select 只用到图标工厂；deps 已按服务分组，这里传收窄后的依赖
-const selMod = createSettingsSelect({iconSvg: deps.ui.iconSvg});
+// settings-select 只用到图标工厂；deps 已按服务分组，这里传收窄后的依赖。
+// 必须包一层箭头：iconSvg 是 UiShellService 的方法（内部读 this.host），
+// 直接传方法引用会丢 this，调用时抛「Cannot read properties of undefined」。
+const selMod = createSettingsSelect({iconSvg: (icon: string, size?: number) => deps.ui.iconSvg(icon, size)});
 
 const searchDeps = Object.create(deps);
 searchDeps.selectSettingsPane = selectSettingsPane;

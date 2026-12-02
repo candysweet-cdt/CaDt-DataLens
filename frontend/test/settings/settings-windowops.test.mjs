@@ -82,18 +82,27 @@ test('统一出口：settings-changed 广播全仓只有 settings-ui.js 一处�
 
 test('统一出口：settings 落盘（localStorage.setItem）只允许发生在 settings-ui.ts', () => {
     const offenders = [];
+    const stray = [];
     for (const file of walkJs(SRC_ROOT)) {
         const text = readFileSync(file, 'utf8');
         const isSettingsUi = file.endsWith(join('settings', 'settings-ui.ts'));
-        const re = /localStorage\.setItem\(deps\.settings\.value\.key/g;
+        // 键名在 SettingsService 上是 getter（deps.settings.key），不在值对象里；
+        // 写成 deps.settings.value.key 会拿到 undefined，把整份设置写进 localStorage["undefined"]。
+        const re = /localStorage\.setItem\(deps\.settings\.key/g;
         const count = (text.match(re) || []).length;
         if (isSettingsUi) {
-            assert.ok(count >= 1, 'settings-ui.js 应承载落盘');
+            assert.ok(count >= 1, 'settings-ui.ts 应承载落盘');
         } else if (count > 0) {
             offenders.push(file + ' x' + count);
         }
+        if (/deps\.settings\.value\.(?:key|applySidebarUI)(?![A-Za-z0-9_])/.test(text)) {
+            stray.push(file);
+        }
     }
-    assert.deepEqual(offenders, [], 'settings-ui.js 之外的直写点必须改走 persistSettingsLight / applySettings');
+    assert.deepEqual(offenders, [], 'settings-ui.ts 之外的直写点必须改走 persistSettingsLight / applySettings');
+    // 服务化回归护栏（2026-12）：key / applySidebarUI 是 SettingsService 的成员，
+    // 挂在服务实例上而不是 settings.value 上；写成 value.xxx 会被 typeof 守卫静默跳过。
+    assert.deepEqual(stray, [], 'deps.settings.value.<服务成员> 是失效写法（应为 deps.settings.<成员>）');
 });
 
 test('统一入口：mergeSettingsInto 调用全仓只有 applyRemoteSettings 一处', () => {

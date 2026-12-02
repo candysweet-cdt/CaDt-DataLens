@@ -38,11 +38,12 @@ type NameDialogOptions = {
     selectStem?: boolean;
 };
 // createSettingsDialogs 依赖（settings-ui 以 Object.create 委托原 deps）。
+// 按 2026-12 服务化后的分组取：跨域动作在 deps.host，AI 域在 deps.ai（不再是平权的 deps.aiPanel）。
 type SettingsDialogsDeps = {
     elsDialogs: SettingsDialogsEls;
     openSettings: (pane?: string) => void;
-    syncAllBrowserTabs: () => void;
-    aiPanel?: { closeModelEditor?: (keepOpen: boolean) => void; };
+    host?: { syncAllBrowserTabs?: () => void; };
+    ai?: { panel?: { closeModelEditor?: (keepOpen: boolean) => void; }; };
 };
 
 /** @param {SettingsDialogsDeps} deps */
@@ -86,7 +87,7 @@ function openDialogEl(dlg: HTMLElement, options?: { keepSettings?: boolean; } | 
     dlg.style.top = '';
     dlg.style.transform = '';
     dlg.classList.remove('hidden');
-    deps.syncAllBrowserTabs();
+    deps.host?.syncAllBrowserTabs?.();
     // 进全局弹层栈；被藏起的兄弟对话框顺手出栈。dlg 自己的旧句柄先撤，
     // 否则重复打开同一对话框（如反复点「设置」）会在栈里叠出多个同档条目。
     const stale = familyHandles.get(dlg);
@@ -117,7 +118,7 @@ function closeTopDialog() {
                 nameSubmit = null;
                 nameBusy = false;
             }
-            deps.syncAllBrowserTabs();
+            deps.host?.syncAllBrowserTabs?.();
             return;
         }
     }
@@ -127,8 +128,9 @@ function closeTopDialog() {
 function closeDialogs() {
     // 常规路径下模型编辑器由弹层栈挡在设置窗之前（Esc 先退它）；这里保留防御联动，
     // 兜住非 Esc 的 closeDialogs 调用方（如切换工作区时的强制收场）。
-    if (deps.aiPanel && typeof deps.aiPanel.closeModelEditor === 'function') {
-        try { deps.aiPanel.closeModelEditor(false); } catch (e) {}
+    const aiPanel = deps.ai && deps.ai.panel;
+    if (aiPanel && typeof aiPanel.closeModelEditor === 'function') {
+        try { aiPanel.closeModelEditor(false); } catch (e) {}
     }
     deps.elsDialogs.mask.classList.add('hidden');
     deps.elsDialogs.settings.classList.add('hidden');
@@ -148,7 +150,7 @@ function closeDialogs() {
     deps.elsDialogs.writingName.classList.add('hidden');
     disposeFamilyHandlesExcept(null);
     confirmAction = null;
-    deps.syncAllBrowserTabs();
+    deps.host?.syncAllBrowserTabs?.();
     nameSubmit = null;
     nameBusy = false;
 }
