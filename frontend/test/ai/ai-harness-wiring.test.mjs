@@ -49,7 +49,9 @@ test('② wipeguardIsAIActive 按根扫描在跑的会话，不拿当前会话�
 });
 
 test('③ 指纹兜底：preCommand 传会话根，postCommand 用快照自带根的新形式', () => {
-    const pre = panelSrc.match(/preCommand\((.*?)\)/g) || [];
+    // T3-2 起 background_command 的 preCommand 在 tools/bundles/command-bundle.ts
+    const cmdBundle = readFileSync(new URL('../../src/ai/tools/bundles/command-bundle.ts', import.meta.url), 'utf8');
+    const pre = [...(panelSrc.match(/preCommand\((.*?)\)/g) || []), ...(cmdBundle.match(/preCommand\((.*?)\)/g) || [])];
     assert.equal(pre.length, 2, '应有 run_command / background_command 两处 preCommand');
     for (const call of pre) {
         assert.ok(call.includes('sessionScopeRoot(ctx.session)'),

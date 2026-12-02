@@ -10437,85 +10437,6 @@ async function requestApproval(session, toolMessage, info) {
                 if (wipeguardRef()) await wipeguardRef().postCommand(wgFpBefore);
                 return lines.join('\n');
             }
-            case 'background_command': {
-                if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('后台命令缺少会话上下文');
-                const command = aiTextOf(input.command).trim();
-                if (!command) throw new Error('命令不能为空');
-                if (!backend.AICommandStart) throw new Error('当前版本不支持后台命令');
-                const cwd = commandCwdOf(ctx.session, input.cwd);
-                // 显式 shell 与 run_command 同参数、同语义（空串 = 自动档）
-                const shell = aiTextOf(input.shell).trim();
-                // 与 run_command 同口径：子代理走沙箱、永不弹审批，只过项目 deny 规则；
-                // 主会话审批链不变。
-                const sandbox = subSandboxPolicy(ctx.session, sessionScopeRoot(ctx.session));
-                if (sandbox) {
-                    if (!backend.AICommandStartConfined) throw new Error('当前版本不支持沙箱后台命令');
-                    const denyHit = evaluatePermissionRules(await ensureProjectRules(false), 'command', command);
-                    if (denyHit.decision === 'deny') {
-                        return '命令被项目权限规则禁止，未启动（规则 ' + denyHit.rule + '）。';
-                    }
-                } else {
-                    const decision = await approveCommandForRun(ctx.session, ctx.toolMessage, command, cwd, 'background_command', shell);
-                    if (!decision.approved) {
-                        return decision.denied
-                            ? '命令被项目权限规则禁止，未启动（规则 ' + decision.rule + '）。'
-                            : (decision.cancelled
-                                ? '用户已停止生成，命令未启动。'
-                                : '用户取消了本次后台命令，未启动。');
-                    }
-                }
-                // 同 run_command：停止之后不再拉起后台作业
-                if (toolHalted(ctx.toolMessage)) return '用户已停止生成，命令未启动。';
-                // wipe-guard 指纹保底：后台命令只取「前」基线（进程存活期间 / 结束后的变化由 watcher 覆盖）。
-                // 根同 run_command：会话根（harness 下窗口根为空，传窗口根会让基线根本取不到）。
-                if (wipeguardRef()) await wipeguardRef().preCommand(sessionScopeRoot(ctx.session));
-                ctx.toolMessage.status = 'running';
-                ctx.toolMessage.content = '正在启动…';
-                refreshToolWrap(ctx.session, ctx.toolMessage);
-                let job;
-                try {
-                    job = sandbox
-                        ? await backend.AICommandStartConfined(command, cwd, sandbox.mode, sandbox.workspaceRoot, shell)
-                        : await backend.AICommandStart(command, cwd, shell);
-                } catch (e) {
-                    if (sandbox && String((e && e.message) || e).includes('沙箱不可用')) {
-                        ctx.toolMessage.sandbox = sandbox.mode;
-                        ctx.toolMessage.activityStatus = 'sandbox-unavailable';
-                    }
-                    annotateSandboxError(e, sandbox);
-                    const approval = ctx.toolMessage.approval;
-                    if (approval && approval.kind === 'command') {
-                        approval.state = 'failed';
-                        approval.error = String((e && e.message) || e);
-                        persistApprovalMutation(ctx.session, ctx.toolMessage);
-                    }
-                    throw e;
-                }
-                if (job.sandboxMode) ctx.toolMessage.sandbox = job.sandboxMode;
-                ctx.toolMessage.bg = {jobId: job.jobId, state: 'running', code: null};
-                ctx.toolMessage.bgLog = '';
-                subagentsMod.bgJobCursorsRef().set(job.jobId, 0);
-                // 头部「终端」chip 与内容区标签页的数据源（运行期）
-                subagentsMod.bgJobIndexRef().set(job.jobId, {
-                    session: ctx.session, rootSessionId: rootSessionIdOf(ctx.session),
-                    message: ctx.toolMessage, command, cwd, startedAt: Date.now(),
-                });
-                notifyBackgroundActivity();
-                // 实时输出：cmd-out 广播 → 卡片；面板关闭时只更新 bgLog，切回可见即恢复
-                if (commandOutput) {
-                    commandOutput(job.jobId, {
-                        onOut: (data) => bgLiveAppend(ctx.session, ctx.toolMessage, 'out', data),
-                        onErr: (data) => bgLiveAppend(ctx.session, ctx.toolMessage, 'err', data),
-                        onExit: (code) => bgLiveFinish(job.jobId, code, {wake: true}),
-                    });
-                }
-                refreshToolWrap(ctx.session, ctx.toolMessage);
-                return '已在后台启动：jobId=' + job.jobId + '（Shell：' + (job.shell || '未知') + '）\n' +
-                    (job.sandboxMode
-                        ? '沙箱：' + job.sandboxMode + '（' + (job.enforcement || 'partial') + '）· 写根：' + ((sandbox && sandbox.workspaceRoot) || '无') + '\n'
-                        : '') +
-                    '不要用 run_command 重复执行它。用 check_command 轮询进度，作业结束后向用户汇报结果；需提前终止用 stop_command（jobId 传 ' + job.jobId + '）。';
-            }
             case 'spawn_agent': {
                 if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('子代理缺少会话上下文 v2');
                 const mode = String(aiTextOf(input && input.mode) || 'blocking').toLowerCase() === 'background'
@@ -18176,6 +18097,22 @@ async function requestApproval(session, toolMessage, info) {
             writeCursor: (id, cursor) => { subagentsMod.bgJobCursorsRef().set(id, cursor); },
             rootSessionIdOf: (...args) => rootSessionIdOf(...args),
             syncBgCardState: (...args) => syncBgCardState(...args),
+            commandCwdOf: (...args) => commandCwdOf(...args),
+            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
+            subSandboxPolicy: (...args) => subSandboxPolicy(...args),
+            ensureProjectRules: (...args) => ensureProjectRules(...args),
+            evaluatePermissionRules: (...args) => evaluatePermissionRules(...args),
+            approveCommandForRun: (...args) => approveCommandForRun(...args),
+            toolHalted: (...args) => toolHalted(...args),
+            wipeguardRef: () => wipeguardRef(),
+            refreshToolWrap: (...args) => refreshToolWrap(...args),
+            annotateSandboxError: (...args) => annotateSandboxError(...args),
+            persistApprovalMutation: (...args) => persistApprovalMutation(...args),
+            registerJob: (id, entry) => { subagentsMod.bgJobIndexRef().set(id, entry); },
+            notifyBackgroundActivity: () => notifyBackgroundActivity(),
+            commandOutput: commandOutput,
+            bgLiveAppend: (...args) => bgLiveAppend(...args),
+            bgLiveFinish: (...args) => bgLiveFinish(...args),
         }),
     ]);
 

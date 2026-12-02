@@ -278,7 +278,9 @@ test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威�
 test('P6 background_command 分支：沙箱档走 AICommandStartConfined，且先过项目 deny 规则', () => {
     const text = sourceOf('ai/ai-panel.js');
     // T3-1 起 check_command/stop_command 已迁 command-bundle，background_command 的下一支是 spawn_agent
-    const branch = sliceBetween(text, "case 'background_command': {", "case 'spawn_agent': {");
+    // T3-2：background_command 已迁 command-bundle，按 handler 边界取
+    const branch = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
+        'background_command: async (input: any, ctx: any) => {', 'stop_command: async (input: any, ctx: any) => {');
 
     assert.ok(branch.includes('subSandboxPolicy(ctx.session'), '后台命令也要按会话判定沙箱');
     const sandboxAt = branch.indexOf('if (sandbox) {');
@@ -378,7 +380,8 @@ test('P17 复活重建沙箱档与隔离区登记（2026-11-28 审查补的存�
 
 test('P5 run_command 分支：沙箱时跳过审批并调 AIRunShellCommandConfined', () => {
     const text = sourceOf('ai/ai-panel.js');
-    const branch = sliceBetween(text, "case 'run_command': {", "case 'background_command': {");
+    // T3-2 起 background_command 已迁出，run_command 的下一支是 spawn_agent
+    const branch = sliceBetween(text, "case 'run_command': {", "case 'spawn_agent': {");
 
     assert.ok(branch.includes('subSandboxPolicy(ctx.session'), '分支必须按会话判定是否沙箱');
     const sandboxAt = branch.indexOf('if (sandbox) {');

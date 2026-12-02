@@ -27,6 +27,32 @@ export type CommandBundleDeps = {
     rootSessionIdOf: (session: any) => string;
     /** 后台作业卡片状态同步。 */
     syncBgCardState: (jobId: string, st: any) => void;
+
+    // ---- 以下供 background_command 使用 ----
+    /** 命令的工作目录（会话根优先，显式 cwd 覆盖）。 */
+    commandCwdOf: (session: any, cwd: any) => string;
+    /** 会话根（沙箱写根与 wipe-guard 基线都用它）。 */
+    sessionScopeRoot: (session: any) => string;
+    /** 子代理沙箱策略（null = 主会话，走审批链）。 */
+    subSandboxPolicy: (session: any, root: string) => any;
+    /** 项目权限规则（deny 短路）。 */
+    ensureProjectRules: (force: boolean) => Promise<any>;
+    evaluatePermissionRules: (rules: any, kind: string, command: string) => any;
+    /** 命令审批（主会话）。 */
+    approveCommandForRun: (...args: any[]) => Promise<any>;
+    /** 审批/分类器 await 期间用户按了停止 → 不许再拉起进程。 */
+    toolHalted: (toolMessage: any) => boolean;
+    wipeguardRef: () => any;
+    refreshToolWrap: (session: any, toolMessage: any) => void;
+    annotateSandboxError: (e: any, sandbox: any) => void;
+    persistApprovalMutation: (session: any, toolMessage: any) => void;
+    /** 登记后台作业（作业索引由 subagents 自持，宿主只写不读）。 */
+    registerJob: (jobId: string, entry: any) => void;
+    notifyBackgroundActivity: () => void;
+    /** 实时输出订阅（cmd-out 广播）。 */
+    commandOutput: any;
+    bgLiveAppend: (session: any, toolMessage: any, kind: string, data: any) => void;
+    bgLiveFinish: (jobId: string, code: any, opts: any) => void;
 };
 
 export function createCommandToolHandlers(deps: CommandBundleDeps) {
@@ -73,6 +99,85 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
                 lines.push('（无新增输出）');
             }
             return lines.join('\n');
+        },
+        background_command: async (input: any, ctx: any) => {
+            if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('后台命令缺少会话上下文');
+            const command = aiTextOf(input.command).trim();
+            if (!command) throw new Error('命令不能为空');
+            if (!deps.backend.AICommandStart) throw new Error('当前版本不支持后台命令');
+            const cwd = deps.commandCwdOf(ctx.session, input.cwd);
+            // 显式 shell 与 run_command 同参数、同语义（空串 = 自动档）
+            const shell = aiTextOf(input.shell).trim();
+            // 与 run_command 同口径：子代理走沙箱、永不弹审批，只过项目 deny 规则；
+            // 主会话审批链不变。
+            const sandbox = deps.subSandboxPolicy(ctx.session, deps.sessionScopeRoot(ctx.session));
+            if (sandbox) {
+                if (!deps.backend.AICommandStartConfined) throw new Error('当前版本不支持沙箱后台命令');
+                const denyHit = deps.evaluatePermissionRules(await deps.ensureProjectRules(false), 'command', command);
+                if (denyHit.decision === 'deny') {
+                    return '命令被项目权限规则禁止，未启动（规则 ' + denyHit.rule + '）。';
+                }
+            } else {
+                const decision = await deps.approveCommandForRun(ctx.session, ctx.toolMessage, command, cwd, 'background_command', shell);
+                if (!decision.approved) {
+                    return decision.denied
+                        ? '命令被项目权限规则禁止，未启动（规则 ' + decision.rule + '）。'
+                        : (decision.cancelled
+                            ? '用户已停止生成，命令未启动。'
+                            : '用户取消了本次后台命令，未启动。');
+                }
+            }
+            // 同 run_command：停止之后不再拉起后台作业
+            if (deps.toolHalted(ctx.toolMessage)) return '用户已停止生成，命令未启动。';
+            // wipe-guard 指纹保底：后台命令只取「前」基线（进程存活期间 / 结束后的变化由 watcher 覆盖）。
+            // 根同 run_command：会话根（harness 下窗口根为空，传窗口根会让基线根本取不到）。
+            if (deps.wipeguardRef()) await deps.wipeguardRef().preCommand(deps.sessionScopeRoot(ctx.session));
+            ctx.toolMessage.status = 'running';
+            ctx.toolMessage.content = '正在启动…';
+            deps.refreshToolWrap(ctx.session, ctx.toolMessage);
+            let job;
+            try {
+                job = sandbox
+                    ? await deps.backend.AICommandStartConfined(command, cwd, sandbox.mode, sandbox.workspaceRoot, shell)
+                    : await deps.backend.AICommandStart(command, cwd, shell);
+            } catch (e: any) {
+                if (sandbox && String((e && e.message) || e).includes('沙箱不可用')) {
+                    ctx.toolMessage.sandbox = sandbox.mode;
+                    ctx.toolMessage.activityStatus = 'sandbox-unavailable';
+                }
+                deps.annotateSandboxError(e, sandbox);
+                const approval = ctx.toolMessage.approval;
+                if (approval && approval.kind === 'command') {
+                    approval.state = 'failed';
+                    approval.error = String((e && e.message) || e);
+                    deps.persistApprovalMutation(ctx.session, ctx.toolMessage);
+                }
+                throw e;
+            }
+            if (job.sandboxMode) ctx.toolMessage.sandbox = job.sandboxMode;
+            ctx.toolMessage.bg = {jobId: job.jobId, state: 'running', code: null};
+            ctx.toolMessage.bgLog = '';
+            deps.writeCursor(job.jobId, 0);
+            // 头部「终端」chip 与内容区标签页的数据源（运行期）
+            deps.registerJob(job.jobId, {
+                session: ctx.session, rootSessionId: deps.rootSessionIdOf(ctx.session),
+                message: ctx.toolMessage, command, cwd, startedAt: Date.now(),
+            });
+            deps.notifyBackgroundActivity();
+            // 实时输出：cmd-out 广播 → 卡片；面板关闭时只更新 bgLog，切回可见即恢复
+            if (deps.commandOutput) {
+                deps.commandOutput(job.jobId, {
+                    onOut: (data: any) => deps.bgLiveAppend(ctx.session, ctx.toolMessage, 'out', data),
+                    onErr: (data: any) => deps.bgLiveAppend(ctx.session, ctx.toolMessage, 'err', data),
+                    onExit: (code: any) => deps.bgLiveFinish(job.jobId, code, {wake: true}),
+                });
+            }
+            deps.refreshToolWrap(ctx.session, ctx.toolMessage);
+            return '已在后台启动：jobId=' + job.jobId + '（Shell：' + (job.shell || '未知') + '）\n' +
+                (job.sandboxMode
+                    ? '沙箱：' + job.sandboxMode + '（' + (job.enforcement || 'partial') + '）· 写根：' + ((sandbox && sandbox.workspaceRoot) || '无') + '\n'
+                    : '') +
+                '不要用 run_command 重复执行它。用 check_command 轮询进度，作业结束后向用户汇报结果；需提前终止用 stop_command（jobId 传 ' + job.jobId + '）。';
         },
         stop_command: async (input: any, ctx: any) => {
             const jobId = aiTextOf(input.jobId).trim();
