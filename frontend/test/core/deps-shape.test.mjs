@@ -44,8 +44,9 @@ const BASELINES = {
     // R4 35 → 20（E 类收成 5 个窄契约 + 流表/作用域合成端口）。render 与 sibling 均已归零——这就是本方案的两条不变量。
     'turn/ai-round-runner.ts': {keys: 20, render: 0, sibling: 0},
     'turn/ai-tool-round.ts': {keys: 31, render: 2, sibling: 0},
-    // R5：66 → 59（纯函数改 import）→ 52（UI 收成 ui.notify）→ 42（租约/存取/生命周期/标题/流表合成端口）。
-    'turn/ai-turn-start.ts': {keys: 42, render: 0, sibling: 3},
+    // R5：66 → 59（纯函数）→ 52（UI）→ 42（五个同域端口）→ 20（其余兄弟域收成 11 个契约）。
+    // 与 ai-round-runner 同为 20：这是「每键回答一个不同问题」的下限。
+    'turn/ai-turn-start.ts': {keys: 20, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

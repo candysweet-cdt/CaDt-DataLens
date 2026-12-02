@@ -9667,8 +9667,28 @@ async function requestApproval(session, toolMessage, info) {
     const turnStartLease = {busy: (id, o) => isSessionBusy(id, o), ownerLabel: () => leaseOwnerLabel(), releaseNow: (id) => releaseLeaseNow(id), releaseTurn: (id) => releaseTurnLease(id)};
     const turnStartStore = {ready: () => sessionUseDisk(), whenIdle: (id) => sessionStore.whenIdle(id), persist: (x) => sessionStore.persistSession(x), sameLogStat: (a, b) => sessionStore.sameLogStat(a, b), reload: (x) => sessionStore.reloadSession(x), reloading: (id) => sessionReloading.has(id), ensureLoaded: (x) => ensureSessionLoaded(x)};
     const turnStartLifecycle = {aiStart: lifecycleAIStart, markStarted: (id) => markLifecycleStarted(id), run: (n, pl) => runLifecycle(n, pl)};
-    const turnStartTitle = {fromText: (x, t) => updateSessionTitleFromText(x, t), auto: (x) => maybeAutoTitle(x)};
     const turnStartStreams = {get: (id) => streamOf(id), attach: (init) => attachStream(init)};
+
+    // 起轮模块的兄弟域契约（R5-4）：一行一个，按「模块借来做什么」分组。
+    const turnStartSessions = {byId: (id) => sessionById(id), pending: () => sessionsPending(), turnToken: (id) => startingTurnTokens.get(id), clearUnread: (x) => clearSessionUnread(x)};
+    const turnStartScope = {tools: (...a) => toolsForScope(...a), toolsTokens: (x) => toolsTokenEstimate(x)};
+    const turnStartBuild = {messages: (x, i, t) => buildApiMessages(x, i, t), anchor: () => lastBuildAnchor};
+    const turnStartMessageKit = {
+        newAssistant: (p, e) => newAssistantMessage(p, e), normalizeApp: (a) => normalizeAppMessage(a),
+        snapshotAttachments: (t) => snapshotFromAttachments(t), foldNotices: (x) => foldNoticesBeforeTurn(x),
+        modelSwitchNote: (x) => flushModelSwitchNote(x), changesSnapshot: (x) => changesSnapshot(x),
+        titleFromText: (x, t) => updateSessionTitleFromText(x, t), autoTitle: (x) => maybeAutoTitle(x),
+    };
+    const turnStartPersist = {sessions: () => persistSessions(), logSave: (x) => queueLogSave(x)};
+    const turnStartNotices = {flash: (t, e) => flash(t, e), note: (id, t, e) => noteForSession(id, t, e)};
+    const turnStartWorkspace = {windowPath: () => windowWorkspacePath(), multi: () => isMultiWorkspace()};
+    const turnStartEditState = {pending: () => pendingEdit, clear: () => clearPendingEdit()};
+    const turnStartRequestCfg = {forProfile: (p, e) => configForProfile(p, e), pinModel: (x, p, e) => pinSessionModel(x, p, e), imageLimits: () => imageLimits()};
+    const turnStartPrompt = {
+        assemble: (x, a) => assembleSystemContext(x, a), turnBundle: (x, a) => systemCtxMod.turnContextBundle(x, a),
+        remember: (id, b) => promptSvc.remember(id, b), prefetch: (x) => cognitionMod.prefetchTurnCache(x),
+    };
+    const turnStartView = {open: () => isOpen(), session: () => currentSession()};
 
     const turnStart = createAITurnStart({
         getConfig: () => config,
@@ -9676,44 +9696,21 @@ async function requestApproval(session, toolMessage, info) {
         lease: turnStartLease,
         store: turnStartStore,
         lifecycle: turnStartLifecycle,
-        title: turnStartTitle,
         streams: turnStartStreams,
-        sessionById,
-        sessionsPending,
-        startingTurnTokenOf: (sessionId) => startingTurnTokens.get(sessionId),
-        configForProfile,
-        pinSessionModel,
-        imageLimits,
-        checkRequestBudget,
-        assembleSystemContext,
-        toolsForScope,
-        toolsTokenEstimate,
-        getBuildAnchor: () => lastBuildAnchor,
-        newAssistantMessage,
-        normalizeAppMessage,
-        snapshotFromAttachments,
-        foldNoticesBeforeTurn: (...args) => foldNoticesBeforeTurn(...args),
-        clearSessionUnread,
-        flushModelSwitchNote,
-        changesSnapshot,
-        persistSessions,
-        queueLogSave,
+        sessions: turnStartSessions,
+        scope: turnStartScope,
+        build: turnStartBuild,
+        messageKit: turnStartMessageKit,
+        persist: turnStartPersist,
+        notices: turnStartNotices,
+        workspace: turnStartWorkspace,
+        editState: turnStartEditState,
+        requestCfg: turnStartRequestCfg,
+        prompt: turnStartPrompt,
+        view: turnStartView,
         ui: turnStartUi,
-        flash,
-        noteForSession,
-        isOpen,
-        currentSession,
-        windowWorkspacePath,
         startRound: (...args) => startRound(...args),
-        promptSvc,
-        cognitionMod,
-        systemCtxMod,
         orchestration,
-        pendingEdit: () => pendingEdit,
-        clearPendingEdit,
-        isMultiWorkspace,
-        buildApiMessages,
-        currentScopeOf,
     });
     const startSessionTurnInner = (...args) => turnStart.startSessionTurnInner(...args);
 

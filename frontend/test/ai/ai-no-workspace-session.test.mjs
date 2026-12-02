@@ -80,7 +80,7 @@ test('adopt / sync / 起轮三处守卫都含 noWorkspace', () => {
     assert.match(turn, /!session\.workspace[\s\S]{0,140}?!isUnboundSession\(session\)/, '否则发第一条消息会被回填工作区');
     // 多工作区下连「回填」这一步都不走：那时 windowWorkspacePath 会退化成活动文件所在目录，
     // 无关会话会被悄悄绑到别的仓库（工具根、记忆、AGENTS.md 全跟着错）。
-    assert.match(turn, /!session\.workspace && !isMultiWorkspace\(\)/,
+    assert.match(turn, /!session\.workspace && !workspace\.multi\(\)/,
         'startSessionTurnInner 的工作区回填必须有多工作区短路');
 });
 
@@ -95,7 +95,7 @@ test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () 
     assert.match(legacy, /!session\.workspace && !isNoWorkspaceSession\(session\)/, 'legacy 回填不能收养无工作区会话');
     // TE4：认知预取在起轮内核
     const turnSrc2 = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
-    assert.match(turnSrc2, /if \(!isUnboundSession\(session\)\) await cognitionMod\.prefetchTurnCache\(session\)/);
+    assert.match(turnSrc2, /if \(!isUnboundSession\(session\)\) await prompt\.prefetch\(session\)/);
 });
 
 test('派生：分支 / 支线继承 noWorkspace 且清空 workspace', () => {

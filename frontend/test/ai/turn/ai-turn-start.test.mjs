@@ -26,68 +26,43 @@ function makeWorld(overrides = {}) {
             AISessionLeaseAcquire: async () => ({acquired: true, stat: {exists: true}}),
             AISessionLeaseRelease: async () => {},
         },
-        sessionById: () => session,
-        sessionsPending: () => false,
-        // R5-3：同域读口收成端口（租约 / 磁盘存取 / 生命周期 / 标题 / 流表）。
-        lease: {
-            busy: () => false,
-            ownerLabel: () => 'owner',
-            releaseNow: async (id) => { calls.released.push(id); },
-            releaseTurn: () => {},
-        },
+        // R5-3/R5-4：同域读口与兄弟域都收成端口，测试只按契约提供方法。
+        lease: {busy: () => false, ownerLabel: () => 'owner', releaseNow: async (id) => { calls.released.push(id); }, releaseTurn: () => {}},
         store: {
-            ready: () => true,
-            whenIdle: async () => ({ok: true}),
-            persist: async () => {},
-            sameLogStat: () => true,
-            reload: async () => true,
-            reloading: () => false,
-            ensureLoaded: async () => true,
+            ready: () => true, whenIdle: async () => ({ok: true}), persist: async () => {},
+            sameLogStat: () => true, reload: async () => true, reloading: () => false, ensureLoaded: async () => true,
         },
         lifecycle: {aiStart: null, markStarted: () => true, run: async () => {}},
-        title: {fromText: () => {}, auto: () => {}},
         streams: {
             get: () => null,
-            attach: (next) => {
-                Object.assign(stream, next);
-                calls.attached.push(stream);
-                return stream;
-            },
+            attach: (next) => { Object.assign(stream, next); calls.attached.push(stream); return stream; },
         },
-        startingTurnTokenOf: () => 'tok-1',
-        configForProfile: () => ({}),
-        pinSessionModel: () => { calls.pinned = true; },
-        imageLimits: () => ({maxImagesPerMessage: 5, maxImageBase64: 1e9, maxTotalBase64: 1e9}),
-        checkRequestBudget: () => ({ok: true}),
-        assembleSystemContext: async () => ({text: 'SYS', meta: null, turnBlock: ''}),
-        toolsForScope: () => [],
-        toolsTokenEstimate: () => 0,
-        getBuildAnchor: () => null,
-        newAssistantMessage: () => ({role: 'assistant', content: '', status: 'streaming'}),
-        normalizeAppMessage: (x) => x,
-        snapshotFromAttachments: () => [],
-        foldNoticesBeforeTurn: () => {},
-        clearSessionUnread: () => {},
-        flushModelSwitchNote: () => {},
-        changesSnapshot: () => null,
-        persistSessions: () => { calls.persisted += 1; },
-        queueLogSave: () => {},
+        sessions: {byId: () => session, pending: () => false, turnToken: () => 'tok-1', clearUnread: () => {}},
+        scope: {tools: () => [], toolsTokens: () => 0},
+        build: {messages: () => [{role: 'system', content: 'SYS'}], anchor: () => null},
+        messageKit: {
+            newAssistant: () => ({role: 'assistant', content: '', status: 'streaming'}),
+            normalizeApp: (x) => x, snapshotAttachments: () => [], foldNotices: () => {},
+            modelSwitchNote: () => {}, changesSnapshot: () => null,
+            titleFromText: () => {}, autoTitle: () => {},
+        },
+        persist: {sessions: () => { calls.persisted += 1; }, logSave: () => {}},
+        notices: {flash: (t) => calls.notes.push(t), note: () => {}},
+        workspace: {windowPath: () => 'D:/w', multi: () => false},
+        editState: {pending: () => null, clear: () => { calls.clearedPendingEdit = true; }},
+        requestCfg: {
+            forProfile: () => ({}), pinModel: () => { calls.pinned = true; },
+            imageLimits: () => ({maxImagesPerMessage: 5, maxImageBase64: 1e9, maxTotalBase64: 1e9}),
+        },
+        prompt: {
+            assemble: async () => ({text: 'SYS', meta: null, turnBlock: ''}),
+            turnBundle: () => ({text: ''}), remember: () => {}, prefetch: async () => {},
+        },
+        view: {open: () => true, session: () => session},
         // R5-2：8 个渲染回调收成一个事件出口，测试只记事件序列。
         ui: {notify: (event) => calls.ui.push(event)},
-        flash: (t) => calls.notes.push(t),
-        noteForSession: () => {},
-        isOpen: () => true,
-        currentSession: () => session,
-        windowWorkspacePath: () => 'D:/w',
         startRound: (s) => calls.rounds.push(s),
-        promptSvc: {remember: () => {}},
-        cognitionMod: {prefetchTurnCache: async () => {}},
-        systemCtxMod: {turnContextBundle: () => ({text: ''})},
         orchestration: null,
-        pendingEdit: () => null,
-        clearPendingEdit: () => { calls.clearedPendingEdit = true; },
-        isMultiWorkspace: () => false,
-        buildApiMessages: () => [{role: 'system', content: 'SYS'}],
         ...overrides,
     };
     return {turnStart: createAITurnStart(deps), deps, calls, session, stream};
@@ -101,13 +76,15 @@ test('空输入 → empty，且不写任何消息', async () => {
 });
 
 test('会话已被删除 → session_deleted', async () => {
-    const w = makeWorld({sessionById: () => null});
+    const w = makeWorld();
+    w.deps.sessions.byId = () => null;
     const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
     assert.deepEqual(r, {ok: false, reason: 'session_deleted'});
 });
 
 test('取消令牌不匹配 → cancelled，不发请求', async () => {
-    const w = makeWorld({startingTurnTokenOf: () => 'tok-OTHER'});
+    const w = makeWorld();
+    w.deps.sessions.turnToken = () => 'tok-OTHER';
     const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
     assert.deepEqual(r, {ok: false, reason: 'cancelled'});
     assert.equal(w.calls.rounds.length, 0);
@@ -115,7 +92,8 @@ test('取消令牌不匹配 → cancelled，不发请求', async () => {
 });
 
 test('懒加载失败 → load_failed，不写消息', async () => {
-    const w = makeWorld({ensureSessionLoaded: async () => false});
+    const w = makeWorld();
+    w.deps.store.ensureLoaded = async () => false;
     w.session._stub = true;
     const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
     assert.deepEqual(r, {ok: false, reason: 'load_failed'});
@@ -125,7 +103,6 @@ test('懒加载失败 → load_failed，不写消息', async () => {
 test('拿完租约才发现被取消 → 还租约并返回 cancelled（不能把锁带走）', async () => {
     let token = 'tok-1';
     const w = makeWorld({
-        startingTurnTokenOf: () => token,
         backend: {
             AISendChat: () => Promise.resolve(),
             AISessionLeaseAcquire: async () => {
@@ -135,6 +112,7 @@ test('拿完租约才发现被取消 → 还租约并返回 cancelled（不能�
             AISessionLeaseRelease: async () => {},
         },
     });
+    w.deps.sessions.turnToken = () => token;
     const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
     assert.deepEqual(r, {ok: false, reason: 'cancelled'});
     assert.deepEqual(w.calls.released, ['s1'], '被取消必须把刚拿到的租约还回去');
@@ -159,7 +137,7 @@ test('租约被别的窗口占用 → other_window，且不落消息', async () 
 test('成功路径：先落用户消息 + 占位，再注册流，最后发首轮请求', async () => {
     const order = [];
     const w = makeWorld();
-    w.deps.persistSessions = () => { order.push('persist'); w.calls.persisted += 1; };
+    w.deps.persist.sessions = () => { order.push('persist'); w.calls.persisted += 1; };
     w.deps.streams.attach = (next) => {
         order.push('attach');
         Object.assign(w.stream, next);

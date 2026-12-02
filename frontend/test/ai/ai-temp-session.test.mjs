@@ -78,7 +78,7 @@ test('起轮路径不回绑工作区（临时会话发第一条消息也不能�
     // TE4：起轮编排在 ai/turn/ai-turn-start.ts
     const turnSrc = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
     const fn = sliceFunction(turnSrc, 'async function startSessionTurnInner(', '\n    async function ');
-    assert.match(fn, /if \(!session\.workspace && !isMultiWorkspace\(\)[\s\S]{0,80}?!isUnboundSession\(session\)\)/,
+    assert.match(fn, /if \(!session\.workspace && !workspace\.multi\(\)[\s\S]{0,80}?!isUnboundSession\(session\)\)/,
         'startSessionTurn 会把空 workspace 回填成当前工作区——这条最常走的路径必须挡住');
 });
 
@@ -147,7 +147,7 @@ test('磁盘重读不把临时会话弄丢、也不把它当「别处删了」',
 test('临时会话不预取认知索引；会话列表给「临时」徽标', () => {
     // TE4：认知预取在起轮内核（ai/turn/ai-turn-start.ts）
     const turnSrc2 = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
-    assert.match(turnSrc2, /if \(!isUnboundSession\(session\)\) await cognitionMod\.prefetchTurnCache\(session\);/);
+    assert.match(turnSrc2, /if \(!isUnboundSession\(session\)\) await prompt\.prefetch\(session\);/);
     assert.match(list, /if \(isTransientSession\(session\)\) \{/);
     assert.match(list, /badge\.className = 'ai-session-badge temp';/);
     assert.match(list, /badge\.textContent = '临时';/);

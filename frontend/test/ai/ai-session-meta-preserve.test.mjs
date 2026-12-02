@@ -41,7 +41,7 @@ test('起轮：回落值不 pin 到会话，非法权限档不写回字段', () 
     // R5 起解析改由模块内纯函数完成（配置经 getConfig 活引用传入）
     assert.ok(/const modelRef = resolveSessionModelRef\(session, getConfig\(\)\)/.test(body),
         '起轮必须用一次解析结果（profile/entry/fallback 同源）');
-    assert.ok(/if \(!modelRef\.fallback\) pinSessionModel\(session, profile, entry\)/.test(body),
+    assert.ok(/if \(!modelRef\.fallback\) requestCfg\.pinModel\(session, profile, entry\)/.test(body),
         '回落值绝不能 pin：否则一次读不到就把失效账号永久改写成窗口当前账号');
     assert.ok(/if \(AI_SCOPES\.includes\(session\.scope\)\) session\.scope = scope;/.test(body),
         '权限档缺省时只在会话本来合法时才写回：否则一次残缺就把 full 永久降成 read');

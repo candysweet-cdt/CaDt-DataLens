@@ -16,8 +16,18 @@ const PORTS = {
     TurnStartLeasePort: 'lease',
     TurnStartStorePort: 'store',
     TurnStartLifecyclePort: 'lifecycle',
-    TurnStartTitlePort: 'title',
     TurnStartStreamsPort: 'streams',
+    TurnStartSessionsPort: 'sessions',
+    TurnStartScopePort: 'scope',
+    TurnStartBuildPort: 'build',
+    TurnStartMessageKitPort: 'messageKit',
+    TurnStartPersistPort: 'persist',
+    TurnStartNoticesPort: 'notices',
+    TurnStartWorkspacePort: 'workspace',
+    TurnStartEditStatePort: 'editState',
+    TurnStartRequestCfgPort: 'requestCfg',
+    TurnStartPromptPort: 'prompt',
+    TurnStartViewPort: 'view',
 };
 
 function declaredMethods(typeName) {
@@ -55,7 +65,7 @@ test('每个端口的声明宽度 = 实际调用宽度（不多不少）', () =>
     assert.deepEqual(problems, [], '端口契约与调用点不一致：\n' + problems.join('\n'));
 });
 
-test('五个端口都在 deps 里，且没有任何 *Mod / *Guard / *Quota 句柄', () => {
+test('全部端口都在 deps 里，且没有任何 *Mod / *Guard / *Quota 句柄', () => {
     const start = runner.indexOf('export type AITurnStartDeps = {');
     const end = runner.indexOf('\n};', start);
     const depsBlock = runner.slice(start, end);
@@ -63,8 +73,7 @@ test('五个端口都在 deps 里，且没有任何 *Mod / *Guard / *Quota 句�
     for (const key of Object.values(PORTS)) {
         assert.ok(keys.includes(key), 'deps 缺契约：' + key);
     }
-    // R5-4 之前还允许这两个整对象；它们已被点名，收口时必须移出本表（只减不增）。
-    const NOT_YET_MERGED = new Set(['cognitionMod', 'systemCtxMod']);
-    const offenders = keys.filter((k) => /(Mod|Guard|Quota|Store)$/.test(k) && !NOT_YET_MERGED.has(k));
+    // R5-4 已把 cognitionMod / systemCtxMod 收进 prompt 契约，豁免表清零。
+    const offenders = keys.filter((k) => /(Mod|Guard|Quota|Store)$/.test(k));
     assert.deepEqual(offenders, [], '兄弟域整对象不许当 deps——要么收成窄契约，要么别传');
 });

@@ -124,8 +124,8 @@ test('退出：整面重画与切会话都会释放编辑态', () => {
 test('数据：发送时写快照、重放时回填、序列化自动透传', () => {
     // TE4：起轮落消息段在 ai/turn/ai-turn-start.ts（deps. 前缀先抹掉）
     const turnSrc = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
-    const turn = sliceBetween(turnSrc, 'const userMessage: any = {', 'foldNoticesBeforeTurn(session)');
-    assert.match(turn, /snapshotFromAttachments\(textAttachments\)/);
+    const turn = sliceBetween(turnSrc, 'const userMessage: any = {', 'messageKit.foldNotices(session)');
+    assert.match(turn, /messageKit\.snapshotAttachments\(textAttachments\)/);
     assert.match(turn, /if \(inlineAttachments\.length\) userMessage\.attachments = inlineAttachments;/);
 
     const normalize = sliceBetween(normSrc, 'function normalizeMessage(raw: any) {', "if (role === 'tool') {");
