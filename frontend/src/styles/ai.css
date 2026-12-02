@@ -946,6 +946,9 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     font-variant-numeric: tabular-nums;
 }
 .ai-msg-meta .ai-model { color: var(--faint); }
+html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .ai-app-msg-time, .ai-msg-duration) {
+    color: var(--muted);
+}
 
 .ai-think {
     margin: 2px 0 7px;
@@ -1833,9 +1836,16 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     /* 圆角单一来源 --ai-composer-radius：底部堆叠区的圆角兜底扩层（.ai-bottom-stack::after）
        按它外扩 6px 铺同色底，消息卡滚入时沿本卡圆角轮廓被遮住 */
     border-radius: var(--ai-composer-radius);
-    /* 底色由 .ai-bottom-stack 统一铺：去掉半透明底 / 阴影 / 毛玻璃，只留描边标识输入框 */
+    /* 堆叠区负责遮挡滚入的消息，输入框表面由各主题着色。 */
     background: none;
     overflow: hidden;
+}
+html[data-theme="dark"] .ai-composer {
+    background: #24262b;
+    border-color: #474c56;
+}
+html:is([data-theme="light"], [data-theme="dark"]) .ai-composer:focus-within {
+    border-color: var(--accent);
 }
 .ai-composer.ai-takeover-active > :not(#ai-takeover) { display: none; }
 .ai-takeover {
@@ -2564,6 +2574,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     line-height: 1.5;
 }
 .ai-input::placeholder { color: var(--placeholder); }
+html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { color: var(--muted); }
 .ai-input:focus { outline: none; }
 /* 输入区包在相对定位容器里（镜像层已移除，容器保留供浮层定位参考） */
 .ai-input-wrap { position: relative; width: 100%; }

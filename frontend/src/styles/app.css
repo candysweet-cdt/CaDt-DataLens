@@ -3075,6 +3075,9 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     user-select: none;
 }
 #sidebar.hidden { display: none; }
+
+html[data-theme="dark"] :is(#toolbar, #statusbar, #activity-bar) { background: #27292d; }
+html[data-theme="dark"] #sidebar { background: #292b30; }
 .sb-head {
     height: 30px;
     flex: none;
@@ -3159,6 +3162,12 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     bottom: 1px;
     border-bottom-left-radius: 5px;
     border-bottom-right-radius: 5px;
+}
+html[data-theme="dark"] .sb-row.selected:not(.drop-target)::before {
+    background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+}
+html:is([data-theme="light"], [data-theme="dark"]) .sb-row:focus-visible::before {
+    box-shadow: inset 2px 0 var(--accent);
 }
 .sb-row.cut { opacity: 0.55; }
 .sb-row.dragging { opacity: 0.5; }
@@ -3418,6 +3427,7 @@ html.tree-guides .sb-children { border-left: 1px solid var(--border); }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+html:is([data-theme="light"], [data-theme="dark"]) #st-path { color: var(--muted); }
 #st-path:empty { display: none; }
 #st-mode,
 #st-eol,

@@ -13,7 +13,6 @@ html[data-theme="light"] {
     --light-panel-line: #e4e6ea;
     --light-selected: #e8eaee;
     --light-soft: #f0f1f3;
-    --light-elevation: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px rgba(15, 23, 42, 0.08);
 }
 
 /* 框架：工具栏 / 标签栏 / 状态栏 / 侧栏统一浅灰，内容区保持纯白。 */
@@ -27,7 +26,6 @@ html[data-theme="light"] .ai-head {
     border-color: var(--light-chrome-line);
 }
 html[data-theme="light"] #toolbar { padding-left: 14px; padding-right: 14px; }
-html[data-theme="light"] #statusbar { color: #747982; }
 html[data-theme="light"] .tb-tools { background: var(--panel); }
 
 /* 标签页：激活态是与内容区连成一体的白色卡片，未激活只保留文字。 */
@@ -95,7 +93,7 @@ html[data-theme="light"] .ai-code-bar { background: #f8f8f9; }
 html[data-theme="light"] .ai-composer {
     background: #ffffff;
     border-color: #e2e4e8;
-    box-shadow: var(--light-elevation);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.045);
 }
 html[data-theme="light"] .ai-composer .ai-pill {
     border-color: transparent;
