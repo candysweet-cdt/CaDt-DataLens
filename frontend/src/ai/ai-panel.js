@@ -1183,22 +1183,30 @@ export function createAIPanel(options) {
     // ai/config/ai-config-writer.ts；这里只注入宿主能力，config 值本身与启动编排仍在本闭包。
     const cfgWriter = createAIConfigWriter({
         backend,
-        readModeKey: (key) => kvGet(key),
-        writeMirror: (text) => kvSet(AI_CONFIG_KEY, text),
-        redactMirror: mirrorWithoutKeys,
-        normalize: (raw) => normalizeAIConfig(raw, {isMock, mockEmpty}),
-        merge: mergeAIConfig,
-        clone: cloneConfig,
-        notifyFailure,
-        flash,
-        getConfig: () => config,
-        replaceConfig: (next) => { config = next; },
-        snapshotForSave: () => configForSave(),
-        syncPluginAccounts: () => syncPluginAIAccounts(),
-        onReplaced: () => applyLoadedAIConfig(),
+        store: {
+            readKey: (key) => kvGet(key),
+            writeMirror: (text) => kvSet(AI_CONFIG_KEY, text),
+            redactMirror: mirrorWithoutKeys,
+        },
+        config: {
+            // getConfig 必须活引用：config 会被 reload 整体替换。
+            get: () => config,
+            // normalize 依赖 mock 上下文（isMock / mockEmpty），不是纯转发，保留。
+            normalize: (raw) => normalizeAIConfig(raw, {isMock, mockEmpty}),
+            replace: (next) => { config = next; },
+            snapshotForSave: () => configForSave(),
+            cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
+            legacyModeKey: AI_CONFIG_MODE_KEY,
+        },
+        ui: {
+            notifyFailure,
+            flash,
+        },
+        hooks: {
+            syncPluginAccounts: () => syncPluginAIAccounts(),
+            onReplaced: () => applyLoadedAIConfig(),
+        },
         workspaceKey: () => activeSessionKey(getWorkspaceContext()),
-        cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
-        legacyModeKey: AI_CONFIG_MODE_KEY,
     });
 
     // 插件启用/禁用后原位增删虚拟账号，不动用户已保存的配置。

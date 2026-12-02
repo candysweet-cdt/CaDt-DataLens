@@ -14,42 +14,58 @@
 // 状态边界（arch-policy R7）：模块只持有自己的持久化元数据，不碰 DOM、不碰会话；
 // 配置对象的读写经 getConfig / replaceConfig 注入，UI 刷新经 onReplaced 回调。
 
+// C 类：mergeAIConfig 本来就已导出（依赖倒置 R1）。
+import {mergeAIConfig} from '../core/ai-config-merge.ts';
+
 export type ConfigWriterDeps = {
-    /** 后端绑定（AIConfigRead/Write/WriteIfUnchanged/BackupSealed）。 */
     backend: any;
-    /** 存储模式键（legacy 表示不走磁盘）。 */
-    readModeKey: (key: string) => any;
-    /** 写 localStorage 镜像（未去密钥的原文由本模块先 redact）。 */
-    writeMirror: (text: string) => void;
-    /** 镜像去密钥（纯函数）。 */
-    redactMirror: (text: string) => string;
-    /** 把磁盘原文归一化成内存配置。 */
-    normalize: (raw: any) => any;
-    /** 三方合并（base / 本窗口 / 磁盘）。 */
-    merge: (base: any, ours: any, theirs: any, opts: any) => {config: any; conflicts: string[]};
-    /** 深拷贝（配置是纯 JSON）。 */
-    clone: (value: any) => any;
-    /** A 级提示（合并冲突等）。 */
-    notifyFailure: (title: string, detail: string, meta: {key: string; kind?: string}) => void;
-    /** 面板内联提示。 */
-    flash: (text: string, isError?: boolean) => void;
-    /** 当前内存配置。 */
-    getConfig: () => any;
-    /** 整体替换内存配置（写盘冲突合并 / 读盘成功后由调用方刷新 UI）。 */
-    replaceConfig: (next: any) => void;
-    /** 写盘形态：插件虚拟账号只在内存里，绝不落盘。 */
-    snapshotForSave: () => any;
-    /** 插件账号原位增删（合并后、替换前调用）。 */
-    syncPluginAccounts: () => void;
-    /** 配置被整体替换后的 UI 刷新（设置页 / 模型下拉 / 输入区）。 */
-    onReplaced: () => void;
-    /** 合并时用的本窗口工作区键。 */
-    workspaceKey: () => any;
-    /** 失败提示的冷却窗口。 */
-    cooldownMs: number;
-    /** 存储模式键名。 */
-    legacyModeKey: string;
+    /** 按键读原始存储（模式串 / 镜像）。 */
+    store: {
+        readKey: (key: string) => any;
+        /** 写镜像（去密钥后的留档）。 */
+        writeMirror: (text: string) => void;
+        /** 镜像去密钥。 */
+        redactMirror: (text: string) => string;
+    };
+    /** 配置本体：读 / 归一 / 替换 / 快照（getConfig 必须活引用）。 */
+    config: {
+        get: () => any;
+        /** 归一（依赖 mock 上下文，不是纯转发）。 */
+        normalize: (raw: any) => any;
+        replace: (next: any) => void;
+        /** 保存前快照。 */
+        snapshotForSave: () => any;
+        /** 两次落盘的最小间隔。 */
+        cooldownMs: number;
+        /** 旧版模式键（迁移时读一次）。 */
+        legacyModeKey: string;
+    };
+    /** 宿主界面出口。 */
+    ui: {
+        notifyFailure: (title: string, detail: string, meta: { key?: string; kind?: string }) => void;
+        flash: (text: string, isError?: boolean) => void;
+    };
+    /** 落盘后的联动钩子。 */
+    hooks: {
+        /** 同步插件账号（配置里的 provider 账号变了）。 */
+        syncPluginAccounts: () => void;
+        /** 配置被整体替换后的回调。 */
+        onReplaced: () => void;
+    };
+    /** 当前工作区键（活引用：跟随活动会话）。 */
+    workspaceKey: () => string;
 };
+
+
+/** 配置深拷贝（JSON 往返，失败返回 null）。
+ *  只有本模块用 → 随实现自持（依赖倒置 R1，逐字搬迁自 ai-panel.js:1174）。 */
+function cloneConfig(value: any): any {
+    try {
+        return JSON.parse(JSON.stringify(value));
+    } catch (e) {
+        return null;
+    }
+}
 
 export function createAIConfigWriter(deps: ConfigWriterDeps) {
     const {backend} = deps;
@@ -79,15 +95,15 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
         if (fallback) return false;
         if (!backend.AIConfigRead || !backend.AIConfigWrite) return false;
         // 未存过（null）或存储不可用时按磁盘模式（原 catch 分支同样返回 true）
-        return deps.readModeKey(deps.legacyModeKey) !== 'legacy';
+        return deps.store.readKey(deps.config.legacyModeKey) !== 'legacy';
     }
 
     function notifyStoreError(error: any) {
         const now = Date.now();
-        if (now - storeErrorAt < deps.cooldownMs) return;
+        if (now - storeErrorAt < deps.config.cooldownMs) return;
         storeErrorAt = now;
         try {
-            if (typeof deps.flash === 'function') deps.flash('AI 配置保存失败：' + ((error && error.message) || error), true);
+            if (typeof deps.ui.flash === 'function') deps.ui.flash('AI 配置保存失败：' + ((error && error.message) || error), true);
         } catch (e) {}
     }
 
@@ -106,19 +122,19 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
             lastDiskText = diskText;
             return false;
         }
-        const theirs = deps.normalize(theirsRaw);
-        const merged = deps.merge(snapshot, deps.getConfig(), theirs, {
+        const theirs = deps.config.normalize(theirsRaw);
+        const merged = mergeAIConfig(snapshot, deps.config.get(), theirs, {
             ownWorkspaceKey: deps.workspaceKey(),
         });
-        deps.replaceConfig(deps.normalize(merged.config));
+        deps.config.replace(deps.config.normalize(merged.config));
         mutationSeq += 1;
-        deps.syncPluginAccounts();
+        deps.hooks.syncPluginAccounts();
         // 内存配置变了：设置页 / 模型下拉 / 输入区状态一起刷新（与读盘成功后同一出口）。
-        deps.onReplaced();
-        snapshot = deps.clone(deps.snapshotForSave());
+        deps.hooks.onReplaced();
+        snapshot = cloneConfig(deps.config.snapshotForSave());
         lastDiskText = diskText;
         if (merged.conflicts.length) {
-            deps.notifyFailure('AI 配置已在另一窗口修改',
+            deps.ui.notifyFailure('AI 配置已在另一窗口修改',
                 '已合并两边的改动（本窗口优先）：' + merged.conflicts.slice(0, 5).join('、'),
                 {key: 'config-merge', kind: 'info'});
         }
@@ -144,7 +160,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
             }
             const diskText = String((result && result.current) || '');
             if (!applyConflict(diskText)) return undefined;
-            const retrySnapshot = deps.clone(deps.snapshotForSave());
+            const retrySnapshot = cloneConfig(deps.config.snapshotForSave());
             let retryText = '';
             try {
                 retryText = JSON.stringify(retrySnapshot);
@@ -160,7 +176,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
     function save() {
         // 磁盘配置还没加载完时先别写，避免用启动瞬间的 localStorage 旧值覆盖文件/镜像。
         if (useDisk() && !loaded) return;
-        const forSave = deps.snapshotForSave();
+        const forSave = deps.config.snapshotForSave();
         let text = '';
         try {
             text = JSON.stringify(forSave);
@@ -169,7 +185,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
         }
         // localStorage 永远保留一份镜像：旧版本回退、WebView2 重置、降级路径都靠它。
         // 但**不写密钥**：磁盘那份是 DPAPI 密文，镜像再存明文等于把加密绕过去。
-        deps.writeMirror(deps.redactMirror(text)); // 写不进（配额满）只影响回退路径
+        deps.store.writeMirror(deps.store.redactMirror(text)); // 写不进（配额满）只影响回退路径
         if (!useDisk()) return;
         // sealed 时同样按内容去重：基线在 bootstrap 的 sealed 分支里设好，配置没变就不写。
         // 去掉这条的话，发第一条消息触发的 persistSessions 就会把镜像覆写上去。
@@ -188,7 +204,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
             }
             sealedBroken = false;
             lastText = text;
-            snapshot = deps.clone(forSave);
+            snapshot = cloneConfig(forSave);
             writeChain = writeChain
                 .then(() => (backend.AIConfigBackupSealed ? backend.AIConfigBackupSealed() : ''))
                 .then(() => backend.AIConfigWrite(text))
@@ -201,7 +217,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
             return;
         }
         writeChain = writeChain
-            .then(() => writeWithCas(text, deps.clone(forSave)))
+            .then(() => writeWithCas(text, cloneConfig(forSave)))
             .catch((e: any) => {
                 // 写盘失败：清掉基线，下一次 save 会按当前内存内容重试。
                 // 同时使正在等待写盘的热重读失效，避免随后读到旧快照把本地改动回滚。
@@ -220,7 +236,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
     function noteLoaded(config: any, diskText: string) {
         lastText = JSON.stringify(config);
         lastDiskText = diskText;
-        snapshot = deps.clone(deps.snapshotForSave());
+        snapshot = cloneConfig(deps.config.snapshotForSave());
         loaded = true;
         loadAt = Date.now();
     }
@@ -228,7 +244,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
     /** 解不开的密文：基线按写盘形态对齐，避免第一条消息的自动保存「内容没变也覆写」。 */
     function noteSealedBaseline(text: string, sealedSnapshot: any) {
         lastText = text;
-        snapshot = deps.clone(sealedSnapshot);
+        snapshot = cloneConfig(sealedSnapshot);
         loaded = true;
     }
 
