@@ -44,6 +44,15 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **测试归位**：`app_fs_test.go` → `internal/fsops`、`save_conflict_test.go` → `internal/fileio`、`patch_app_test.go` + `patch_bindings_test.go` → `patch_test.go`。
 - 验证：`go test ./... -timeout 300s` 全绿、`tools/check-crossbuild.cmd` 三平台通过、绑定基线 463 条不变、`go vet` 无告警。
 
+### 内部重构（AI 面板：回合引擎与技能域迁出）
+
+- **回合执行整体迁出闭包**：`startRound` / `finishStream` / `finishStreamError` → `ai/turn/ai-round-runner.ts`，`handleToolRound` → `ai/turn/ai-tool-round.ts`，`startSessionTurnInner` → `ai/turn/ai-turn-start.ts`。`handleEvent` 仍是主文件里的六域事件总线（分类器 / 标题 / 压缩 / 子代理压缩 / 子代理 / 主会话流），流式事件分发按约定留在主文件。
+- **压缩生命周期与技能扫描各成一域**：`startCompact` / `finishCompact` / `cancelOneShot` + 结算四件 → `ai/session/ai-compact-flow.ts`；技能目录解析 / 合并 / 按会话根分桶的 TTL 缓存 → `ai/skills/ai-skill-scan.ts`（缓存随扫描走，「谁写谁清」在一个文件里）。
+- 面板 18,653 → **17,392 行**（行数基线逐批棘轮），宿主顶层可变状态 83 → **81**，全量测试 4,525 → **4,574**。用户可见行为不变。
+- **修掉一个让 `vite build` 全仓失败的语法错**：S4b 的批量替换把 `oneShot = {…}` 写成了 `compactRun() = {…}`（给函数调用赋值）。`typecheck` 因 `checkJs: false` 看不见它，4,525 条测试全是读源码文本也看不见——补 `source-syntax` 守卫：用 esbuild 解析 `src` 下每个 `.js`，坏文件报「文件:行:列」。
+- 删除跑不起来的 `scripts/gen-file-maps.mjs`（TS 化改名后已 `ERR_MODULE_NOT_FOUND`）；两份 `.map.md` 保留但标注为冻结快照，行号不可信、定位按符号名 grep。
+- 验证：`npm test` 4,574 条通过、`npm run build` 与 `npm run arch:check` 通过；每批做保真度逐字比对 + 行为测试 + 变异验证（共 21 处）。变更说明见 `docs/finished-plans/ai-panel-migration-2026-12-02.md`。
+
 ### 变更（Markdown 预览宽度：默认档改为「自动」）
 
 - 状态栏「宽度」弹出菜单与预览右键菜单的档位改为与「AI 宽度」同一套：新增**自动（默认）**档——容器窄于 1320px 时跟随容器、更宽时列宽停在 1320px（CSS `min(100%, 1320px)`）；原「跟随窗口宽度」更名为「跟随」（不限宽，撑满容器）。升级时旧配置里的「跟随」一次性迁到自动档，与 AI 宽度引入自动档时的迁移同口径。
