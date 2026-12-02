@@ -13,6 +13,8 @@ const runner = readFileSync(new URL('../../../src/ai/turn/ai-round-runner.ts', i
 
 // 端口类型 → deps 上的键名
 const PORTS = {
+    RoundStreamsPort: 'streams',
+    RoundScopePort: 'scope',
     RoundBuildPort: 'build',
     RoundQueuePort: 'queue',
     RoundCompactPort: 'compact',

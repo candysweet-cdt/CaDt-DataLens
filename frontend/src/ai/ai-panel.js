@@ -9885,13 +9885,11 @@ async function requestApproval(session, toolMessage, info) {
     const roundRunner = createAIRoundRunner({
         getConfig: () => config,
         backend,
-        streamOf,
-        detachStream,
-        anyStreaming,
+        // 流表与作用域各收成一个端口（R4b）：同一件事的三个读口不必平铺成三个键。
+        streams: {get: (id) => streamOf(id), detach: (stream) => detachStream(stream), anyLive: () => anyStreaming()},
+        scope: {root: (session) => scopeRootOf(session), tools: (...args) => toolsForScope(...args)},
         sessionById,
         currentSession,
-        scopeRootOf,
-        toolsForScope,
         build: roundBuild,
         queue: roundQueue,
         compact: roundCompact,

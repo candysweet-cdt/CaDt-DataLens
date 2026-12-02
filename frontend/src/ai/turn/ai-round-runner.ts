@@ -50,6 +50,20 @@ export type RoundUiEvent =
     | {type: 'session-watch'; sessionId: string}
     | {type: 'turn-finished'; session: any; assistant: any; stopped: boolean};
 
+// —— B 类：两个同域读口合成端口 ——
+// 流表：每会话一条流，Map 本体留在宿主（方案 §5），模块只经这个口读/注销/问「还有没有在跑」。
+export type RoundStreamsPort = {
+    get: (sessionId: any) => any;
+    detach: (stream: any) => void;
+    anyLive: () => boolean;
+};
+
+// 会话作用域：这一轮在哪个根下、能用哪些工具——同一件事（按会话派生能力），所以合成一个口。
+export type RoundScopePort = {
+    root: (session: any) => any;
+    tools: (...args: any[]) => any;
+};
+
 // —— E 类：兄弟域的「小契约」——
 // 每个端口只声明本模块**实际调用**的方法，不把整块域对象塞进来：契约越小，别处替换越容易，
 // 也能一眼看出「这个模块到底借了队列哪些能力」。
@@ -115,15 +129,12 @@ export type AIRoundRunnerDeps = {
     backend: any;                             // A 后端 IPC
     flash: (...args: any[]) => any;           // A 用户提示
     persistSessions: (...args: any[]) => any; // A 落盘
-    // —— B 状态读口（9）——
+    // —— B 状态读口（6）——
     getConfig: () => any;                     // B config 会被 reload 整体替换，必须活引用
-    streamOf: (sessionId: any) => any;        // B 每会话一条流，Map 本体留宿主
-    detachStream: (stream: any) => void;      // B 注销流（写宿主 Map）
-    anyStreaming: () => boolean;              // B 是否仍有流在跑
+    streams: RoundStreamsPort;                // B 流表端口（读 / 注销 / 是否仍有在跑）
+    scope: RoundScopePort;                    // B 会话作用域端口（根 + 工具集）
     sessionById: (id: any) => any;            // B 会话查表
     currentSession: () => any;                // B 当前显示会话
-    scopeRootOf: (session: any) => any;       // B 会话根解析（窗口工作区 / 活动文件 / 沙盒）
-    toolsForScope: (...args: any[]) => any;   // B 工具集装配（读工具注册表）
     isOpen: () => boolean;                    // B 面板是否可见
     // —— D UI 通知（18 个通知点 → 1 个出口）——
     ui: {notify: (event: RoundUiEvent) => void};
@@ -146,7 +157,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         const s = target;
         if (!s) return;
         // 已被同一会话的新请求顶替，或该会话的流已注销：不再续轮
-        if (deps.streamOf(s.sessionId) !== s) return;
+        if (deps.streams.get(s.sessionId) !== s) return;
         const session = deps.sessionById(s.sessionId);
         if (!session) {
             finishStream(s);
@@ -183,7 +194,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             deps.fireHook('agent/pre-step', undefined, {
                 sessionId: s.sessionId,
                 session,
-                scopeRoot: deps.scopeRootOf(session),
+                scopeRoot: deps.scope.root(session),
                 stream: s,
             });
             // 新回合开始：清空工具连续失败账。放在 pre-step 钩子之后——钩子可能同步调工具，
@@ -203,7 +214,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         s.loopGuardDisarmedUntil = 0;
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
         s.plan = !!session.planMode;
-        s.tools = deps.toolsForScope(aiScopeOf(session), !!session.planMode, session);
+        s.tools = deps.scope.tools(aiScopeOf(session), !!session.planMode, session);
         s.systemPrompt = (s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
             (session.planMode ? '\n\n' + planModeBlock() : '');
         // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，
@@ -313,7 +324,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             const result = deps.backend.AISendChat(s.roundId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
             if (result && typeof result.then === 'function') {
                 result.catch((e: any) => {
-                    if (deps.streamOf(s.sessionId) !== s) return;
+                    if (deps.streams.get(s.sessionId) !== s) return;
                     finishStreamError(((e as any) && (e as any).message) || String(e || '请求失败'), s);
                 });
             }
@@ -395,8 +406,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         const shouldFlush = deps.queue.hasInterject(current.sessionId) ||
             deps.queue.itemsForSession(current.sessionId).length > 0;
         deps.queue.clearInterject(current.sessionId);
-        deps.detachStream(current);
-        if (!deps.anyStreaming()) {
+        deps.streams.detach(current);
+        if (!deps.streams.anyLive()) {
             deps.ui.notify({type: 'process-ticker-stop'});
         }
         // 本轮文件改动汇总卡（Qoder 风格）：在落盘前追加，保证重放后仍显示
@@ -470,7 +481,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 deps.compact.clearLoopCounts(session.id);
             }
             setTimeout(() => {
-                if (!deps.anyStreaming() && !compactRun() && !compactPreparationSessionId() && !deps.queue.currentItems().length) {
+                if (!deps.streams.anyLive() && !compactRun() && !compactPreparationSessionId() && !deps.queue.currentItems().length) {
                     // AI 登记的压缩优先于自动压缩：同一时刻只跑一个压缩任务（oneShot 是全局单例）
                     if (!deps.compact.runPending(session)) deps.compact.maybeAuto(session);
                 }

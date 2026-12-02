@@ -32,11 +32,9 @@ function makeWorld(overrides = {}) {
             calls.sent.push({roundId, cfg, messages, tools, retry});
             return Promise.resolve();
         }},
-        streamOf: () => s, detachStream: (stream) => { calls.detached = stream; },
-        anyStreaming: () => false,
+        streams: {get: () => s, detach: (stream) => { calls.detached = stream; }, anyLive: () => false},
         sessionById: () => session, currentSession: () => session,
-        scopeRootOf: () => 'D:/w',
-        toolsForScope: () => [],
+        scope: {root: () => 'D:/w', tools: () => []},
         // R4：E 类收成五个小契约（只含模块实际调用的方法）。
         build: {
             messages: (sess, index, sys) => { calls.built = {index, sys}; return [{role: 'system', content: sys}]; },
@@ -73,7 +71,7 @@ function makeWorld(overrides = {}) {
 }
 
 test('startRound：流已被同一会话的新请求顶替 → 一个请求都不发', () => {
-    const w = makeWorld({streamOf: () => ({})});
+    const w = makeWorld({streams: {get: () => ({}), detach: () => {}, anyLive: () => false}});
     w.runner.startRound(w.s);
     assert.equal(w.calls.sent.length, 0);
     assert.equal(w.calls.built, undefined);
