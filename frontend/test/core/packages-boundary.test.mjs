@@ -81,6 +81,8 @@ const PACKAGES = [
     {name: 'compact-flow', files: ['ai/session/ai-compact-flow.ts']},
     // TE1/TE2：一轮的发请求与收尾（只经流表访问器，不持有 stream 状态）。
     {name: 'round-runner', files: ['ai/turn/ai-round-runner.ts']},
+    // TE3：工具批次编排（执行体仍在面板，插桩顺序不动）。
+    {name: 'tool-round', files: ['ai/turn/ai-tool-round.ts']},
     // N1：消息/审批/提问的读回归一化（纯函数，无 DOM、无状态）。
     {name: 'message-normalize', files: ['ai/chat/ai-message-normalize.ts']},
     // N2：会话记录的读回归一化（同族纯函数）。

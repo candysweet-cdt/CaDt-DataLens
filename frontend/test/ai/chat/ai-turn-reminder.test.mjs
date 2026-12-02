@@ -80,7 +80,9 @@ test('splitTurnReminderPrefix：计划审批卡状态（plan_status）是已知�
 test('ai-panel：轮末催促必须包成 <system-reminder> 宿主块，不许裸 user 文本', () => {
     // 2026-11-17 实证：裸 <task_todos_check> 会被弱模型当成「用户刚说的话」并据此反问。
     // 回归护栏：注入内容必须走 wrapTurnReminder，角色仍是 user + systemNote + dedupeKey。
-    const panelSrc = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
+    // TE3：工具批次（含轮末催促）在 ai/turn/ai-tool-round.ts
+    const panelSrc = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8')
+        + readFileSync(join(SRC, 'ai', 'turn', 'ai-tool-round.ts'), 'utf8');
     const block = panelSrc.match(/session\.messages\.push\(\{\s*role: 'user',\s*content: wrapTurnReminder\(checkText\),[\s\S]*?dedupeKey: 'task_todos_check'[\s\S]*?\}\);/);
     assert.ok(block, '找到轮末催促注入块');
     assert.match(block[0], /systemNote: true/);

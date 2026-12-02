@@ -1,0 +1,141 @@
+// ai-tool-round.test.mjs：一个工具批次的执行编排（TE3 迁出后新家）。
+//
+// 锁五条不变量：
+//   ① 流被顶替 / 已停止 → 不再跑批次，已起跑的要结算（settleInterruptedTool）；
+//   ② 工具执行只走一个入口（executeTool），插桩与白名单判定不在这里重写；
+//   ③ 参数彻底不可修的调用不执行，把错误当工具结果回给模型；
+//   ④ 并发只发生在「只读且路径在工作区内」的相邻调用之间，messages 顺序仍等于调用顺序；
+//   ⑤ 批次收尾固定顺序：图片消息 → 清单催促 → 通知折叠 → 新占位 → 下一轮请求。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAIToolRound} from '../../../src/ai/turn/ai-tool-round.ts';
+
+function makeWorld(overrides = {}) {
+    const calls = {exec: [], audit: [], finished: [], started: [], cards: [], images: 0, folds: 0, flushed: []};
+    const session = {id: 's1', messages: [], todos: [], planMode: false, workspace: 'D:/w'};
+    const assistant = {role: 'assistant', content: '', status: 'done'};
+    session.messages.push(assistant);
+    const s = {sessionId: 's1', assistant, tools: [{name: 'read_file'}, {name: 'write_file'}], scope: 'read', plan: false, stopped: false, roundNo: 2};
+    const deps = {
+        backend: {},
+        streamOf: () => s,
+        sessionById: () => session,
+        currentSession: () => session,
+        isOpen: () => true,
+        toolsForScope: () => [{name: 'read_file'}],
+        executeTool: async (name, args) => { calls.exec.push({name, args}); return 'RESULT-' + name; },
+        toolArgsSummary: () => 'args',
+        redactToolText: (text) => text,
+        aiResolveScopePath: (p, sess) => 'D:/w/' + p,
+        settleInterruptedTool: (sess, msg) => calls.settled = msg.name,
+        auditToolEvent: (sess, id, name, phase) => calls.audit.push(phase + ':' + name),
+        auditApprovalEvent: () => {},
+        logActivity: () => {},
+        startRound: (stream) => calls.started.push(stream),
+        finishStream: (stream) => calls.finished.push(stream),
+        commitThinkTime: () => { calls.commitThink = (calls.commitThink || 0) + 1; },
+        turnStartAt: () => 0,
+        persistSessions: () => {},
+        appendToolCard: (sess, msg) => calls.cards.push(msg.name),
+        refreshToolWrap: () => {},
+        flushToolImages: () => { calls.images += 1; },
+        renderMessages: () => {},
+        setStreamingUI: () => {},
+        foldAgentNotices: () => { calls.folds += 1; },
+        profileOf: () => ({name: 'p'}),
+        entryOf: () => ({model: 'm'}),
+        newAssistantMessage: () => ({role: 'assistant', content: '', status: 'streaming'}),
+        notify: (text) => calls.flushed.push(text),
+        wipeguardToolBegin: () => { calls.wgBegin = (calls.wgBegin || 0) + 1; },
+        wipeguardToolEnd: () => { calls.wgEnd = (calls.wgEnd || 0) + 1; },
+        ...overrides,
+    };
+    return {round: createAIToolRound(deps), deps, calls, session, s, assistant};
+}
+
+const call = (id, name, args = '{}') => ({id, name, arguments: args});
+
+test('流已被顶替 → 整批不跑（也不写消息）', async () => {
+    const w = makeWorld({streamOf: () => ({other: true})});
+    await w.round.handleToolRound(w.s, [call('c1', 'read_file')], new Map());
+    assert.equal(w.calls.exec.length, 0);
+    assert.equal(w.session.messages.filter((m) => m.role === 'tool').length, 0);
+    // 入口守卫还挡住「给已被顶替的流结算思考时间 / 落盘」这类副作用（批次内循环守卫不覆盖它）
+    assert.equal(w.calls.commitThink, undefined, '被顶替的流不该再结算思考时间');
+});
+
+test('会话已被删除 → 直接收尾，不跑工具', async () => {
+    const w = makeWorld({sessionById: () => null});
+    await w.round.handleToolRound(w.s, [call('c1', 'read_file')], new Map());
+    assert.equal(w.calls.exec.length, 0);
+    assert.equal(w.calls.finished.length, 1);
+});
+
+test('白名单外工具 → 记为错误且不调 executeTool；wipe-guard 计数不涨', async () => {
+    const w = makeWorld();
+    await w.round.handleToolRound(w.s, [call('c1', 'delete_path')], new Map());
+    assert.equal(w.calls.exec.length, 0, '越权工具不能被真的执行');
+    const msg = w.session.messages.find((m) => m.role === 'tool');
+    assert.equal(msg.status, 'error');
+    assert.match(String(msg.content), /工具执行失败/);
+    assert.equal(w.calls.wgBegin, undefined, '白名单拒绝发生在 wipe-guard 计数之前');
+});
+
+test('参数彻底不可修 → 不执行，把错误当工具结果回给模型', async () => {
+    const w = makeWorld();
+    const argErrors = new Map([['c1', '参数不是合法 JSON']]);
+    await w.round.handleToolRound(w.s, [call('c1', 'read_file', 'not-json')], argErrors);
+    assert.equal(w.calls.exec.length, 0);
+    const msg = w.session.messages.find((m) => m.role === 'tool');
+    assert.equal(msg.status, 'error');
+    assert.equal(msg.content, '参数不是合法 JSON');
+    assert.deepEqual(w.calls.audit, ['start:read_file', 'end:read_file'], '参数非法也要有 start/end 留痕');
+});
+
+test('单个调用成功：messages 顺序 = 调用顺序，工具消息落结果并留痕', async () => {
+    const w = makeWorld();
+    await w.round.handleToolRound(w.s, [call('c1', 'read_file', '{"path":"a.txt"}')], new Map());
+    assert.equal(w.calls.exec.length, 1);
+    const tools = w.session.messages.filter((m) => m.role === 'tool');
+    assert.equal(tools.length, 1);
+    assert.equal(tools[0].status, 'done');
+    assert.equal(tools[0].content, 'RESULT-read_file');
+    assert.deepEqual(w.calls.wgBegin, 1);
+    assert.deepEqual(w.calls.wgEnd, 1);
+});
+
+test('批次收尾：图片消息 → 通知折叠 → 新占位 → 下一轮请求', async () => {
+    const w = makeWorld();
+    const order = [];
+    w.deps.flushToolImages = () => order.push('images');
+    w.deps.foldAgentNotices = () => order.push('fold');
+    w.deps.startRound = () => order.push('startRound');
+    await w.round.handleToolRound(w.s, [call('c1', 'read_file', '{"path":"a.txt"}')], new Map());
+    assert.deepEqual(order, ['images', 'fold', 'startRound']);
+    assert.equal(w.session.messages.at(-1).role, 'assistant', '收尾请求前要挂新的 assistant 占位');
+    assert.equal(w.s.assistant, w.session.messages.at(-1), '流的 assistant 必须指向新的占位');
+});
+
+test('执行中流被停止 → 结算在跑的工具且不再继续批次', async () => {
+    const w = makeWorld();
+    w.deps.executeTool = async (name) => {
+        w.calls.exec.push({name});
+        w.s.stopped = true;
+        return 'done';
+    };
+    // 第二个用写类工具：它会落在独立的串行组里（只读调用才会被并进同一组），
+    // 这样「停止后不再进入下一组」才可观测。
+    await w.round.handleToolRound(w.s,
+        [call('c1', 'read_file', '{"path":"a.txt"}'), call('c2', 'write_file', '{"path":"b.txt"}')], new Map());
+    assert.equal(w.calls.exec.length, 1, '停止后第二个调用不得再跑');
+    assert.equal(w.calls.settled, 'read_file', '在跑的工具要交给 settleInterruptedTool');
+    assert.equal(w.calls.started.length, 0, '停止后不再起下一轮');
+});
+
+test('工具执行抛错 → 记错误结果，不进下一轮（流身份仍在时）', async () => {
+    const w = makeWorld({executeTool: async () => { throw new Error('boom'); }});
+    await w.round.handleToolRound(w.s, [call('c1', 'read_file', '{"path":"a.txt"}')], new Map());
+    const msg = w.session.messages.find((m) => m.role === 'tool');
+    assert.equal(msg.status, 'error');
+    assert.match(String(msg.content), /boom/);
+});

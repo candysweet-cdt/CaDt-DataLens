@@ -298,7 +298,9 @@ test('P6 background_command 分支：沙箱档走 AICommandStartConfined，且�
 
 test('P7 留痕：沙箱拒绝 / 不可用各自成 status，主循环与子代理循环都按它记', () => {
     // T3 起 run_command / background_command / check_command 的 status 写入点在 command-bundle
-    const panel = sourceOf('ai/ai-panel.js') + sourceOf('ai/tools/bundles/command-bundle.ts');
+    // TE3：主循环的留痕判定在 ai/turn/ai-tool-round.ts（命令 bundle 仍写 activityStatus）
+    const panel = sourceOf('ai/ai-panel.js') + sourceOf('ai/tools/bundles/command-bundle.ts')
+        + sourceOf('ai/turn/ai-tool-round.ts');
     assert.ok(panel.includes("activityStatus = 'sandbox-denied'"), '命令被沙箱拦住要标 sandbox-denied');
     assert.ok(panel.includes("activityStatus = 'sandbox-unavailable'"), '沙箱建不起来要标 sandbox-unavailable');
     assert.ok(panel.includes('const logStatus = toolMessage.activityStatus'),

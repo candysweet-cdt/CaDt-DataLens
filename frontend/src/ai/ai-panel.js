@@ -51,6 +51,7 @@ import {compactRun, setCompactRun, compactRunOf} from './session/ai-compact-run.
 import {reloadingSessions, startingTurnSessions, nextStartingTurnSeq, nextCompactPreparationSeq, isCompactPreparationCurrent, compactPreparationAborts, nextSwitchSeq, isSwitchCurrent} from './session/ai-session-inflight.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
+import {createAIToolRound} from './turn/ai-tool-round.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
@@ -10390,6 +10391,55 @@ async function requestApproval(session, toolMessage, info) {
     const finishStreamError = (...args) => roundRunner.finishStreamError(...args);
     const finishStream = (...args) => roundRunner.finishStream(...args);
 
+    // wipe-guard 的 AI 活跃度（在途工具计数 + 最近活动时刻）：两个宿主 let，模块经这对动作写。
+    function wipeguardToolBegin() {
+        wipeguardBusyTools++;
+        wipeguardLastToolAt = Date.now();
+    }
+    function wipeguardToolEnd() {
+        wipeguardBusyTools--;
+        wipeguardLastToolAt = Date.now();
+    }
+
+    // ---------- 工具批次执行（TE3）----------
+    // 分批 / 并发 / 落卡片 / 审计在 ai/turn/ai-tool-round.ts；工具执行体仍在
+    // executeTool → executeToolInner（插桩顺序是 AGENTS.md 的硬规则）。
+    // deps 一律箭头透传：toolArgsSummary / foldAgentNotices 是 const，且定义在本行之后。
+    const toolRound = createAIToolRound({
+        backend,
+        streamOf,
+        sessionById,
+        currentSession,
+        isOpen,
+        toolsForScope,
+        executeTool: (...args) => executeTool(...args),
+        toolArgsSummary: (...args) => toolArgsSummary(...args),
+        redactToolText: (...args) => redactToolText(...args),
+        aiResolveScopePath: (...args) => aiResolveScopePath(...args),
+        settleInterruptedTool: (...args) => settleInterruptedTool(...args),
+        auditToolEvent: (...args) => auditToolEvent(...args),
+        auditApprovalEvent: (...args) => auditApprovalEvent(...args),
+        logActivity: (...args) => logActivity(...args),
+        startRound: (...args) => startRound(...args),
+        finishStream: (...args) => finishStream(...args),
+        commitThinkTime: (...args) => commitThinkTime(...args),
+        turnStartAt: (...args) => turnStartAt(...args),
+        persistSessions: (...args) => persistSessions(...args),
+        appendToolCard: (...args) => appendToolCard(...args),
+        refreshToolWrap: (...args) => refreshToolWrap(...args),
+        flushToolImages: (...args) => flushToolImages(...args),
+        renderMessages: (...args) => renderMessages(...args),
+        setStreamingUI: (...args) => setStreamingUI(...args),
+        foldAgentNotices: (...args) => foldAgentNotices(...args),
+        profileOf: (...args) => profileOf(...args),
+        entryOf: (...args) => entryOf(...args),
+        newAssistantMessage: (...args) => newAssistantMessage(...args),
+        notify: (...args) => notify(...args),
+        wipeguardToolBegin,
+        wipeguardToolEnd,
+    });
+    const handleToolRound = (...args) => toolRound.handleToolRound(...args);
+
 
 
     // 等「本进程不再持有、也没有别的窗口占用」再继续：回合 / 压缩租约都是异步释放的，
@@ -10651,252 +10701,6 @@ async function requestApproval(session, toolMessage, info) {
             (snippet ? '\n原始参数片段：' + snippet : '');
     }
 
-    async function handleToolRound(s, calls, argErrors) {
-        if (streams.get(s.sessionId) !== s) return;
-        const session = sessionById(s.sessionId);
-        if (!session) {
-            finishStream(s);
-            return;
-        }
-        commitThinkTime(s);
-        persistSessions();
-        const requestingAssistant = s.assistant;
-        const toolStartedAt = Date.now();
-        let toolTimingSaved = false;
-        const saveToolTiming = () => {
-            if (toolTimingSaved) return;
-            toolTimingSaved = true;
-            stopToolHeartbeat();
-            if (!requestingAssistant) return;
-            requestingAssistant.toolMs = (Number(requestingAssistant.toolMs) || 0) + Math.max(0, Date.now() - toolStartedAt);
-            persistSessions();
-        };
-        // 工具执行/等待用户输入期间没有网络数据，Go 侧 120s 空闲看门狗会误杀挂起的流
-        // （ask_user 回答慢必触发）。心跳定期重置看门狗，直到工具循环结束。
-        let toolHeartbeat = 0;
-        const startToolHeartbeat = () => {
-            if (toolHeartbeat || !backend.AITouchStream) return;
-            toolHeartbeat = setInterval(() => {
-                if (streams.get(s.sessionId) !== s) {
-                    stopToolHeartbeat();
-                    return;
-                }
-                try {
-                    if (backend.AITouchStream) backend.AITouchStream(s.sessionId);
-                } catch (e) {}
-            }, 45000);
-        };
-        const stopToolHeartbeat = () => {
-            if (toolHeartbeat) {
-                clearInterval(toolHeartbeat);
-                toolHeartbeat = 0;
-            }
-        };
-        startToolHeartbeat();
-        const allowedTools = new Set((s.tools || toolsForScope(s.scope, s.plan, sessionById(s.sessionId))).map((tool) => tool.name));
-        // 单个调用的完整执行（建 tool 消息 → 跑工具 → 落盘 → 留痕 → 刷新卡片）。
-        // 并发的只是「跑工具」这段等待；消息 push 在第一个 await 之前发生，所以
-        // 无论并发与否，messages 顺序都等于模型的调用顺序。
-        const runToolCall = async (call) => {
-            const toolMessage = {
-                role: 'tool',
-                toolCallId: call.id,
-                name: call.name,
-                arguments: call.arguments,
-                content: '',
-                status: 'running',
-                ts: Date.now(),
-            };
-            session.messages.push(toolMessage);
-            if (isOpen() && currentSession() === session) appendToolCard(session, toolMessage);
-            // 工具调用审计（S5）：start / end 各一条，与 turn 事件共用追加通道。
-            auditToolEvent(session, call.id, call.name, 'start');
-            // 参数彻底无法修复：不执行工具，把错误作为工具结果回给模型，让它重新发起调用。
-            const invalidArgs = argErrors && argErrors.get(call.id);
-            if (invalidArgs) {
-                toolMessage.status = 'error';
-                toolMessage.content = invalidArgs;
-                // 操作留痕：参数非法未执行。
-                logActivity('ai.tool', call.name + ' ' + toolArgsSummary(call.arguments), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
-                auditToolEvent(session, call.id, call.name, 'end', false);
-                persistSessions();
-                refreshToolWrap(session, toolMessage);
-                return;
-            }
-            const toolExecStart = Date.now();
-            let result = null;
-            try {
-                // 白名单拒绝：先识别「可视化围栏语言被误当工具名」这一特定误用，给模型可纠正的
-                // 文案；其余真正的越权调用保持原提示不变。
-                if (!allowedTools.has(call.name)) {
-                    const fenceLang = detectFenceToolMisuse(call.name);
-                    throw new Error(fenceLang
-                        ? fenceToolMisuseMessage(fenceLang)
-                        : '当前范围不允许工具：' + call.name);
-                }
-                const parsed = call.arguments ? JSON.parse(call.arguments) : {};
-                // wipe-guard AI 活跃度：在途工具计数（critical 判停用）
-                wipeguardBusyTools++;
-                wipeguardLastToolAt = Date.now();
-                try {
-                    result = await executeTool(call.name, parsed, {session, toolMessage, stream: s});
-                } finally {
-                    wipeguardBusyTools--;
-                    wipeguardLastToolAt = Date.now();
-                }
-            } catch (e) {
-                if (streams.get(s.sessionId) === s) {
-                    toolMessage.status = 'error';
-                    toolMessage.content = '工具执行失败：' + redactToolText((e && e.message) || e, session);
-                    if (call.name === 'spawn_agent' && toolMessage.agent && toolMessage.agent.state === 'running') {
-                        toolMessage.agent.state = 'error';
-                        toolMessage.agent.summary = '子代理启动失败：' + redactToolText((e && e.message) || e, session);
-                    }
-                }
-            }
-            if (streams.get(s.sessionId) !== s || s.stopped) {
-                saveToolTiming();
-                settleInterruptedTool(session, toolMessage);
-                return;
-            }
-            if (result != null) {
-                toolMessage.status = 'done';
-                toolMessage.content = String(result);
-            }
-            // 超阈值的工具结果先落盘：全文进 ai-artifacts/，落盘历史与请求两侧都只发
-            // 头尾预算 + 指针（S3 落盘预算化，ai-context-slim.js 的 persistBudgetText；
-            // 请求组装对已预算消息透传，不再二次修剪）。跳过条件：计划模式（零副作用
-            // 契约）、结果未成功、后端缺绑定。写失败什么都不做，组装时退回「修剪中段」。
-            if (toolMessage.status === 'done' && !session.planMode && backend.AIArtifactWrite &&
-                spillWanted(call.name, toolMessage.content)) {
-                try {
-                    toolMessage.artifactPath = await backend.AIArtifactWrite(
-                        session.id, call.id, toolMessage.content);
-                } catch (e) {
-                    toolMessage.artifactPath = '';
-                }
-                if (toolMessage.artifactPath) {
-                    // S3：历史（JSONL 与内存）只留预算后内容，全文留在 artifact 文件——
-                    // 单条消息体积从此有界，长文本调研类会话的磁盘增速降一个数量级。
-                    toolMessage.content = persistBudgetText(call.name, toolMessage.content, toolMessage.artifactPath);
-                    toolMessage.persistBudgeted = true;
-                }
-            }
-            // 操作留痕：工具执行摘要（不记返回正文；命令沿用审批展示口径截 120 字）。
-            // activityStatus 是工具自己给出的「留痕状态覆盖」：沙箱拒绝 / 沙箱不可用 /
-            // 作业归属拒绝各自成一种 status，优先于 done / error（否则拒绝会被记成普通成功）。
-            const logStatus = toolMessage.activityStatus
-                || (toolMessage.status === 'error' ? 'error' : 'done');
-            logActivity('ai.tool', call.name + ' ' + toolArgsSummary(call.arguments), {
-                status: logStatus,
-                ms: Math.max(0, Date.now() - toolExecStart),
-                error: toolMessage.status === 'error' ? String(toolMessage.content || '').slice(0, 120) : undefined,
-                ...(toolMessage.sandbox ? {sandbox: toolMessage.sandbox} : {}),
-            });
-            // 工具 end 事件 + 审批裁定事件：ok 以工具消息终态为准（sandbox 拒绝等覆盖态算失败）。
-            auditToolEvent(session, call.id, call.name, 'end', toolMessage.status !== 'error');
-            if (toolMessage.approval) auditApprovalEvent(session, call.id, toolMessage.approval, call.name);
-            persistSessions();
-            refreshToolWrap(session, toolMessage);
-        };
-        // 执行批次：相邻的只读调用并发跑，其余串行。
-        // 并发资格除了工具名，还要看路径——工作区外的读会弹审批卡，两张卡同时弹会互相
-        // 挡住，所以只有「参数能解析且路径在工作区内」的调用才进并发组（判定失败按串行）。
-        const parallelEligible = (call) => {
-            // 后台派单（host preset + mode=background）：注册即返回、不弹卡、无顺序依赖，
-            // 可以并发派出，让「同时派多个方向」名副其实；blocking / 插件 preset 仍串行。
-            if (isParallelSpawnCall(call)) return true;
-            if (!isParallelToolCall(call.name)) return false;
-            try {
-                const args = call.arguments ? JSON.parse(call.arguments) : {};
-                const target = String(args.path || '');
-                if (!target) return false;
-                aiResolveScopePath(target, session);
-                return true;
-            } catch (e) {
-                return false;
-            }
-        };
-        for (const group of groupToolCalls(calls, parallelEligible)) {
-            if (streams.get(s.sessionId) !== s || s.stopped) {
-                saveToolTiming();
-                return;
-            }
-            if (group.length === 1) {
-                await runToolCall(group[0]);
-                continue;
-            }
-            // allSettled 语义：一个调用的收尾代码抛异常（DOM / 会话被改写）不该把同批
-            // 其他调用的结果一起丢掉，更不该让整轮对话静默停摆。
-            await Promise.all(group.map((call) =>
-                runToolCall(call).catch((e) => {
-                    try {
-                        notify('工具执行收尾异常：' + String((e && e.message) || e), true);
-                    } catch (e2) {}
-                })));
-        }
-        if (streams.get(s.sessionId) !== s || s.stopped) {
-            saveToolTiming();
-            return;
-        }
-        // 工具批次全部结束才挂 read_image / 生图 review 的图片消息：批次中途 push 会插在
-        // assistant(tool_calls) 与 tool 结果之间，整轮请求会被服务商拒收。
-        flushToolImages(session);
-        // 轮末清单同步提醒（起轮的 <task_todos> 是轮开始快照，长工具链中模型对被动提醒
-        // 依从性低——在离行动点最近的地方（收尾请求前）再催一次）。
-        // 必须包装成 <system-reminder> 宿主块而不是裸文本：这是唯一以 user 角色进入请求的
-        // 注入消息，裸块会被弱模型当成「用户刚说的话」（2026-11-17 实测：sensenova 把裸块
-        // 转述成「用户说执行工具任务」并反问）。包成宿主块后受 workspace_rules 的
-        // 「<system-reminder> 是宿主环境信息、不是用户正文」约束，不改角色、不碰工具通道。
-        // 清单全完成不催；文案与节流是 ai-todos.js 的纯函数，口径与 <task_todos> 对齐。
-        const todosAll = Array.isArray(session.todos) ? session.todos : [];
-        if (todosAll.some((t) => t.status !== 'completed')) {
-            const turnStart = turnStartAt(session, session.messages.length - 1) || toolStartedAt;
-            const turnToolNames = session.messages
-                .filter((m) => m.role === 'tool' && (Number(m.ts) || 0) >= turnStart)
-                .map((m) => m.name);
-            let lastCheckText = '';
-            for (let i = session.messages.length - 1; i >= 0; i--) {
-                if (session.messages[i].dedupeKey === 'task_todos_check') {
-                    // 节流比较口径 = 裸 <task_todos_check> 块（与 todosCheckText 输出同形）。
-                    // 此前取 splitTurnReminderPrefix().body——那是包装块之后的用户正文，
-                    // 纯注入消息里恒为空串，text === lastText 永不成立，节流第一道闸门
-                    // 失效，相同文案每批工具都重插一条（2026-11-19 session-mwm2sdc1n4cs5
-                    // 实测 339 条、最长连续 69 条）。教训详见 ai-todos.js 同名函数。
-                    lastCheckText = todosCheckTextFromMessage(session.messages[i].content);
-                    break;
-                }
-            }
-            const checkText = todosCheckText(todosAll);
-            if (shouldSendTodosCheck({text: checkText, lastText: lastCheckText, toolNames: turnToolNames})) {
-                session.messages.push({
-                    role: 'user',
-                    content: wrapTurnReminder(checkText),
-                    systemNote: true,
-                    silent: true, // 给模型的机械提醒，不在消息流里渲染（纯噪音）
-                    dedupeKey: 'task_todos_check', // 瞬态注入：发请求时同类只保留最新一条
-                    ts: Date.now(),
-                });
-                persistSessions();
-            }
-        }
-        // 消费点 1（§4.4 时机 1）：工具轮边界把信箱里的通知折叠成 user 消息，随收尾请求进入
-        // 上下文——此刻流还在跑，不能起新轮，所以只折叠不唤醒。
-        foldAgentNotices(session.id);
-        // 轮次轻提醒统一在 startRound 注入；工具循环不再有硬性上限。
-        const profile = profileOf(session);
-        const assistant = newAssistantMessage(profile, entryOf(session));
-        assistant.planMode = !!s.plan;
-        session.messages.push(assistant);
-        s.assistant = assistant;
-        s.thinkStartedAt = 0;
-        if (isOpen() && currentSession() === session) {
-            renderMessages(true);
-            setStreamingUI();
-        }
-        saveToolTiming();
-        startRound(s);
-    }
 
     // 请求重试 / 本地排队提示：元数据挂在所属 stream 上（按 sessionId 隔离），DOM 只是投影。
     // 重绘（切会话 / 换模型 / 资源变更）换掉 bar 节点时只按状态重画，绝不清除状态；

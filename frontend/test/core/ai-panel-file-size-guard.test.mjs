@@ -201,7 +201,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 18332 → 18081（2026-12-02 TE1/TE2 回合执行器）：startRound(182) + finishStreamError(21) +
 // finishStream(149) 迁进 ai/turn/ai-round-runner.ts；宿主留 deps 接线、三个薄转发与四个
 // 新动作（patchAssistantCard / 计划卡显示态 get/set / 两个计数的清零）。
-const PANEL_BASELINE_LINES = 18081;
+// 18081 → 17885（2026-12-02 TE3 工具批次）：handleToolRound(246) 迁进 ai/turn/ai-tool-round.ts；
+// 宿主留 deps 接线、一个薄转发与 wipe-guard 活跃度的一对动作。
+const PANEL_BASELINE_LINES = 17885;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
