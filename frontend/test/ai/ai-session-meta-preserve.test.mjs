@@ -32,9 +32,12 @@ test('sessionModelRef：账号/条目失效时返回 fallback 标记，而不是
 });
 
 test('起轮：回落值不 pin 到会话，非法权限档不写回字段', () => {
-    const turn = panelSrc.match(/async function startSessionTurnInner\(([\s\S]*?)\n    \}/);
+    // TE4：起轮编排在 ai/turn/ai-turn-start.ts
+    const turnSrc = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
+    const turn = turnSrc.match(/async function startSessionTurnInner\(([\s\S]*?)\n    \}/);
     assert.ok(turn, '应能定位 startSessionTurnInner');
-    const body = turn[1];
+    // 模块里宿主调用带 deps. 前缀：断言只关心「用了几次解析结果」，先抹掉前缀
+    const body = turn[1].replace(/deps\./g, '');
     assert.ok(/const modelRef = sessionModelRef\(session\)/.test(body),
         '起轮必须用一次解析结果（profile/entry/fallback 同源）');
     assert.ok(/if \(!modelRef\.fallback\) pinSessionModel\(session, profile, entry\)/.test(body),

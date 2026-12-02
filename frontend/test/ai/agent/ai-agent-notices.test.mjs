@@ -905,13 +905,17 @@ test('接线：自动起轮门禁同源，压缩退出路径统一收口', () =>
     assert.match(flowSrc, /function settleCompact\(current: any, options\?: any\)/);
     assert.match(flowSrc, /settleCompact\(failed\)/);
     assert.match(flowSrc, /function cancelOneShot\(\)[\s\S]{0,500}settleCompact\(current\)/);
-    assert.match(src, /const cancelledBeforeMessage = await abortIfCancelled\(\);[\s\S]{0,900}session\.messages\.push\(userMessage\)/,
+    // TE4：起轮编排在 ai/turn/ai-turn-start.ts
+    const turnSrc = readFileSync(new URL('../../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
+    assert.match(turnSrc, /const cancelledBeforeMessage = await abortIfCancelled\(\);[\s\S]{0,900}session\.messages\.push\(userMessage\)/,
         '写消息前必须检查取消信号');
     assert.match(src, /notice\.parkedReason/, '信箱弹层必须展示停泊原因');
 });
 
 test('接线：起轮单飞、准备态破坏性操作与异步输入快照保护', () => {
     const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    // TE4：cutAnchor 等起轮细节在 ai/turn/ai-turn-start.ts
+    const turnSrc = readFileSync(new URL('../../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
     assert.match(src, /function beginStartingTurn\(sessionId\)[\s\S]{0,260}if \(startingTurns\.has\(sessionId\)\) return 0;/);
     assert.match(src, /const token = beginStartingTurn\(id\);\s*if \(!token\) return \{ok: false, reason: 'starting'\};/);
     assert.match(src, /function discardVirginOnLeave\(session\)[\s\S]{0,900}startingTurns\.has\(session\.id\)/);
@@ -920,8 +924,8 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,2200}canClearComposer\(\)/);
     // 会话身份判定用字符串比较（异步起轮期间对象可能被重读替换）；attachSeq 快照守卫仍在
     assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\)[\s\S]{0,160}attachSeq === attachmentSeq/);
-    assert.match(src, /let cutAnchor = null;[\s\S]{0,900}cutAnchor = \{/);
-    assert.match(src, /if \(cutAnchor\) \{[\s\S]{0,1200}reason: 'stale_anchor'/);
+    assert.match(turnSrc, /let cutAnchor = null;[\s\S]{0,900}cutAnchor = \{/);
+    assert.match(turnSrc, /if \(cutAnchor\) \{[\s\S]{0,1200}reason: 'stale_anchor'/);
 });
 
 test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身份', () => {

@@ -86,7 +86,7 @@ test('Worker 工具裁剪与写闸都在宿主接线里，不靠 prompt', () => 
     // TE2：回合收尾在 ai/turn/ai-round-runner.ts（起轮事实仍在 panel 的 startSessionTurnInner）
     const runner = read('ai/turn/ai-round-runner.ts');
     assert.match(panel, /orchestration\.authorizeWrite/, '受控写入前没有调用编排写闸');
-    assert.match(panel, /orchestration\.onTurnStarted/, '起轮事实没有交给编排宿主');
+    assert.match(read('ai/turn/ai-turn-start.ts'), /orchestration\.onTurnStarted/, '起轮事实没有交给编排宿主');
     assert.match(runner, /orchestration\.onTurnFinished/, '回合结束事实没有交给编排宿主');
     const domain = read('orchestration/orchestration-ui.ts');
     assert.match(domain, /OrchestrationTurnEvent/, '编排宿主没有把回合生命周期事实写入 Go');

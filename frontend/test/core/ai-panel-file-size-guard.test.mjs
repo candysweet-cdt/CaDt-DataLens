@@ -203,7 +203,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 新动作（patchAssistantCard / 计划卡显示态 get/set / 两个计数的清零）。
 // 18081 → 17885（2026-12-02 TE3 工具批次）：handleToolRound(246) 迁进 ai/turn/ai-tool-round.ts；
 // 宿主留 deps 接线、一个薄转发与 wipe-guard 活跃度的一对动作。
-const PANEL_BASELINE_LINES = 17885;
+// 17885 → 17550（2026-12-02 TE4 起轮编排）：startSessionTurnInner(417) 迁进
+// ai/turn/ai-turn-start.ts；宿主留 deps 接线、一个薄转发与 clearPendingEdit 一个动作。
+// 四批（TE1–TE4）合计 18,654 → 17,550，回合相关只剩 handleEvent 一个路由器。
+const PANEL_BASELINE_LINES = 17550;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

@@ -83,6 +83,8 @@ const PACKAGES = [
     {name: 'round-runner', files: ['ai/turn/ai-round-runner.ts']},
     // TE3：工具批次编排（执行体仍在面板，插桩顺序不动）。
     {name: 'tool-round', files: ['ai/turn/ai-tool-round.ts']},
+    // TE4：起轮编排（取消令牌与替换防线在模块内，宿主只给依赖）。
+    {name: 'turn-start', files: ['ai/turn/ai-turn-start.ts']},
     // N1：消息/审批/提问的读回归一化（纯函数，无 DOM、无状态）。
     {name: 'message-normalize', files: ['ai/chat/ai-message-normalize.ts']},
     // N2：会话记录的读回归一化（同族纯函数）。

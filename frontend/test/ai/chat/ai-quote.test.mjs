@@ -123,7 +123,9 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     // 引用不进 <attachments> 的过滤已收口到 ai-quote.js 的 groupAttachmentsForTurn
     // （2026-11-27），panel 只调共享函数；分组函数排除 message_quote 由上面的纯函数测试锁住
     assert.ok(panel.includes('groupAttachmentsForTurn(attached)'));
-    assert.ok(panel.includes('!value && !imageAttachments.length && !videoAttachments.length && !textAttachments.length'));
+    // TE4：「空输入 + 纯附件占位」的判定在起轮内核
+    const turnSrc = read('../../../src/ai/turn/ai-turn-start.ts');
+    assert.ok(turnSrc.includes('!value && !imageAttachments.length && !videoAttachments.length && !textAttachments.length'));
     assert.ok(panel.includes('!hasText && !hasImages && !hasVideos && !hasTextAttachments'));
     // 气泡 / 编辑重发 / 支线编辑三条路径：先剥开头的 <system-reminder> 环境块，再拆 <quote>
     // 三条路径都要先剥环境块：面板侧是编辑重发（editLast），气泡侧在 message-render 里

@@ -74,7 +74,9 @@ test('adopt / sync / 起轮三处守卫都含 noWorkspace', () => {
     const sync = sliceFunction(panel, 'async function syncWorkspaceToSession(session)');
     assert.match(sync, /isUnboundSession\(session\)/, '否则切过去会绑工作区');
 
-    const turn = sliceFunction(panel, 'async function startSessionTurnInner(', '\n    async function ');
+    // TE4：起轮编排在 ai/turn/ai-turn-start.ts
+    const turnSrc = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
+    const turn = sliceFunction(turnSrc, 'async function startSessionTurnInner(', '\n    async function ');
     assert.match(turn, /!session\.workspace[\s\S]{0,140}?!isUnboundSession\(session\)/, '否则发第一条消息会被回填工作区');
     // 多工作区下连「回填」这一步都不走：那时 windowWorkspacePath 会退化成活动文件所在目录，
     // 无关会话会被悄悄绑到别的仓库（工具根、记忆、AGENTS.md 全跟着错）。
@@ -91,7 +93,9 @@ test('newSession 空会话复用排除 noWorkspace（当前 + 列表两处）', 
 test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () => {
     const legacy = sliceFunction(panel, 'function loadLegacySessions(rawList)');
     assert.match(legacy, /!session\.workspace && !isNoWorkspaceSession\(session\)/, 'legacy 回填不能收养无工作区会话');
-    assert.match(panel, /if \(!isUnboundSession\(session\)\) await cognitionMod\.prefetchTurnCache\(session\)/);
+    // TE4：认知预取在起轮内核
+    const turnSrc2 = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
+    assert.match(turnSrc2, /if \(!isUnboundSession\(session\)\) await cognitionMod\.prefetchTurnCache\(session\)/);
 });
 
 test('派生：分支 / 支线继承 noWorkspace 且清空 workspace', () => {

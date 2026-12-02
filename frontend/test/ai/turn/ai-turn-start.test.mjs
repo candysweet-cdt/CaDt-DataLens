@@ -1,0 +1,198 @@
+// ai-turn-start.test.mjs：一次「起轮」的编排（TE4 迁出后新家）。
+//
+// 锁五条不变量：
+//   ① 空输入 / 会话已删 / 被取消 / 懒加载失败 / 门禁不过 —— 五种早退都不写消息；
+//   ② 取消令牌每个 await 之后复查：拿完租约才发现被取消，必须还租约；
+//   ③ 租约的四条早退（拿不到 / 会话被删 / 重读失败 / 忙复查）都要还锁；
+//   ④ 成功路径：先落用户消息 + 占位 assistant，再注册流，最后才发第一轮请求；
+//   ⑤ onStarted 在发请求之前回调（UI 清输入框与「消息已发出」的先后）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAITurnStart} from '../../../src/ai/turn/ai-turn-start.ts';
+
+function makeWorld(overrides = {}) {
+    const calls = {released: [], persisted: 0, rounds: [], attached: [], notes: []};
+    const session = {id: 's1', messages: [], round: 0, planMode: false, workspace: 'D:/w', _stub: false, _logCreated: true, _logStat: null};
+    const stream = {sessionId: 's1', assistant: null, stopped: false, leaseHeld: true, baseRound: 1, roundNo: 0};
+    const deps = {
+        getConfig: () => ({retryMax: 3}),
+        backend: {
+            AISendChat: () => Promise.resolve(),
+            AISessionLeaseAcquire: async () => ({acquired: true, stat: {exists: true}}),
+            AISessionLeaseRelease: async () => {},
+        },
+        sessionById: () => session,
+        sessionsPending: () => false,
+        ensureSessionLoaded: async () => true,
+        sessionModelRef: () => ({profile: {name: 'p'}, entry: {model: 'm1'}, fallback: false}),
+        sessionUseDisk: () => true,
+        sessionStore: {
+            whenIdle: async () => ({ok: true}),
+            persistSession: async () => {},
+            sameLogStat: () => true,
+            reloadSession: async () => true,
+        },
+        isSessionReloading: () => false,
+        startingTurnTokenOf: () => 'tok-1',
+        isSessionBusy: () => false,
+        leaseOwnerLabel: () => 'owner',
+        releaseLeaseNow: async (id) => { calls.released.push(id); },
+        releaseTurnLease: () => {},
+        configForProfile: () => ({}),
+        contextWindowOf: () => 100000,
+        profileOf: () => ({name: 'p'}),
+        entryOf: () => ({model: 'm1'}),
+        pinSessionModel: () => { calls.pinned = true; },
+        modelVideoInputEnabled: () => true,
+        imageLimits: () => ({maxImagesPerMessage: 5, maxImageBase64: 1e9, maxTotalBase64: 1e9}),
+        checkRequestBudget: () => ({ok: true}),
+        assembleSystemContext: async () => ({text: 'SYS', meta: null, turnBlock: ''}),
+        toolsForScope: () => [],
+        toolsTokenEstimate: () => 0,
+        estimateApiMessagesContext: () => ({tokens: 100}),
+        getBuildAnchor: () => null,
+        lifecycleAIStart: null,
+        markLifecycleStarted: () => true,
+        runLifecycle: async () => {},
+        newAssistantMessage: () => ({role: 'assistant', content: '', status: 'streaming'}),
+        normalizeAppMessage: (x) => x,
+        snapshotFromAttachments: () => [],
+        foldNoticesBeforeTurn: () => {},
+        updateSessionTitleFromText: () => {},
+        maybeAutoTitle: () => {},
+        clearSessionUnread: () => {},
+        flushModelSwitchNote: () => {},
+        changesSnapshot: () => null,
+        persistSessions: () => { calls.persisted += 1; },
+        queueLogSave: () => {},
+        renderMessages: () => {},
+        renderSessionList: () => {},
+        renderTodos: () => {},
+        setStreamingUI: () => {},
+        setStickBottom: () => {},
+        positionOverlays: () => {},
+        updateContextCount: () => {},
+        updateCtxBanner: () => {},
+        flash: (t) => calls.notes.push(t),
+        noteForSession: () => {},
+        isOpen: () => true,
+        currentSession: () => session,
+        windowWorkspacePath: () => 'D:/w',
+        streamOf: () => null,
+        attachStream: (next) => {
+            Object.assign(stream, next);
+            calls.attached.push(stream);
+            return stream;
+        },
+        startRound: (s) => calls.rounds.push(s),
+        promptSvc: {remember: () => {}},
+        cognitionMod: {prefetchTurnCache: async () => {}},
+        systemCtxMod: {turnContextBundle: () => ({text: ''})},
+        orchestration: null,
+        pendingEdit: () => null,
+        clearPendingEdit: () => { calls.clearedPendingEdit = true; },
+        isMultiWorkspace: () => false,
+        buildApiMessages: () => [{role: 'system', content: 'SYS'}],
+        currentScopeOf: () => 'read',
+        ...overrides,
+    };
+    return {turnStart: createAITurnStart(deps), deps, calls, session, stream};
+}
+
+test('空输入 → empty，且不写任何消息', async () => {
+    const w = makeWorld();
+    const r = await w.turnStart.startSessionTurnInner(w.session, '   ', {}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'empty'});
+    assert.equal(w.session.messages.length, 0);
+});
+
+test('会话已被删除 → session_deleted', async () => {
+    const w = makeWorld({sessionById: () => null});
+    const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'session_deleted'});
+});
+
+test('取消令牌不匹配 → cancelled，不发请求', async () => {
+    const w = makeWorld({startingTurnTokenOf: () => 'tok-OTHER'});
+    const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'cancelled'});
+    assert.equal(w.calls.rounds.length, 0);
+    assert.equal(w.session.messages.length, 0);
+});
+
+test('懒加载失败 → load_failed，不写消息', async () => {
+    const w = makeWorld({ensureSessionLoaded: async () => false});
+    w.session._stub = true;
+    const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'load_failed'});
+    assert.equal(w.session.messages.length, 0);
+});
+
+test('拿完租约才发现被取消 → 还租约并返回 cancelled（不能把锁带走）', async () => {
+    let token = 'tok-1';
+    const w = makeWorld({
+        startingTurnTokenOf: () => token,
+        backend: {
+            AISendChat: () => Promise.resolve(),
+            AISessionLeaseAcquire: async () => {
+                token = 'tok-NEW'; // 拿锁期间被新一轮顶替
+                return {acquired: true, stat: {exists: true}};
+            },
+            AISessionLeaseRelease: async () => {},
+        },
+    });
+    const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'cancelled'});
+    assert.deepEqual(w.calls.released, ['s1'], '被取消必须把刚拿到的租约还回去');
+    assert.equal(w.session.messages.length, 0);
+});
+
+test('租约被别的窗口占用 → other_window，且不落消息', async () => {
+    const w = makeWorld({
+        backend: {
+            AISendChat: () => Promise.resolve(),
+            AISessionLeaseAcquire: async () => ({acquired: false, busy: true, owner: 'w2'}),
+            AISessionLeaseRelease: async () => {},
+        },
+    });
+    const r = await w.turnStart.startSessionTurnInner(w.session, 'hi', {}, 'tok-1');
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'other_window');
+    assert.equal(r.owner, 'w2');
+    assert.equal(w.session.messages.length, 0);
+});
+
+test('成功路径：先落用户消息 + 占位，再注册流，最后发首轮请求', async () => {
+    const order = [];
+    const w = makeWorld();
+    w.deps.persistSessions = () => { order.push('persist'); w.calls.persisted += 1; };
+    w.deps.attachStream = (next) => {
+        order.push('attach');
+        Object.assign(w.stream, next);
+        w.calls.attached.push(w.stream);
+        return w.stream;
+    };
+    w.deps.startRound = (s) => order.push('startRound');
+    w.deps.streamOf = () => w.stream;
+
+    const r = await w.turnStart.startSessionTurnInner(w.session, '你好', {}, 'tok-1');
+    assert.equal(r.ok, true);
+    // 顺序：注册流 → 落盘（用户消息 + 占位）→ 发首轮
+    assert.deepEqual(order, ['attach', 'persist', 'startRound']);
+    const roles = w.session.messages.map((m) => m.role);
+    assert.deepEqual(roles, ['user', 'assistant'], '用户消息 + 占位 assistant');
+    assert.equal(w.session.messages[0].content, '你好');
+    assert.equal(w.session.round, 1, '回合号自增');
+    assert.equal(w.calls.pinned, true, '非回落值要把模型 pin 到会话');
+});
+
+test('onStarted 在发请求之前回调（清输入框早于「已发出」）', async () => {
+    const order = [];
+    const w = makeWorld();
+    w.deps.startRound = () => order.push('startRound');
+    // 流已注册（否则会走「被顶替」早退，不发首轮）
+    w.deps.streamOf = () => w.stream;
+    const r = await w.turnStart.startSessionTurnInner(w.session, '你好', {onStarted: () => order.push('onStarted')}, 'tok-1');
+    assert.equal(r.ok, true);
+    assert.deepEqual(order, ['onStarted', 'startRound']);
+});

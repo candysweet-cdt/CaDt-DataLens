@@ -52,6 +52,7 @@ import {reloadingSessions, startingTurnSessions, nextStartingTurnSeq, nextCompac
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
+import {createAITurnStart} from './turn/ai-turn-start.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
@@ -3109,7 +3110,7 @@ export function createAIPanel(options) {
         // 队列模块构造于本模块之后，取数组本体会在构造期触发 TDZ）
         clearMessageQueue: () => queueMod.clearAll(),
         getSessions: () => sessionList(),
-        updateCtxBanner: (...args) => updateCtxBanner(...args),
+        updateCtxBanner,
         // 设置页切「任务清单默认展开」后，让既有会话的收起态立即跟随
         applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
         getConfig: () => config,
@@ -9806,423 +9807,87 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    async function startSessionTurnInner(session, text, options, turnToken) {
-        const opts = options || {};
-        // 后台信箱可取消尚未写入消息的起轮；请求真正发出后不撤回，边界由写消息前的检查保证。
-        const isCancelled = () => {
-            if (startingTurnTokens.get(session && session.id) !== turnToken) return true;
-            return typeof opts.isCancelled === 'function' && !!opts.isCancelled();
-        };
-        const cancelledResult = () => ({ok: false, reason: 'cancelled'});
-        // 磁盘重读（applyLoadedSessions）会**整体替换** sessions 数组：调用方拿进来的可能是
-        // 已被淘汰的旧对象（消息写进没人渲染的副本 = 界面看着像丢了，虽然可能已落盘）。
-        // 进函数就用 id 重新解析到当前对象；解析不到说明会话已被删，按删除处理。
-        if (session && session.id) {
-            const live = sessionById(session.id);
-            if (!live) return {ok: false, reason: 'session_deleted'};
-            session = live;
-        }
-        if (isCancelled()) return cancelledResult();
-        let value = String(text == null ? '' : text).trim();
-        const source = opts.attachments || {};
-        const imageAttachments = (source.images || []).map(aiNormalizeImage).filter(Boolean);
-        const videoAttachments = (source.videos || []).map(aiNormalizeVideo).filter(Boolean);
-        const textAttachments = (source.texts || []).slice();
-        if (!value && !imageAttachments.length && !videoAttachments.length && !textAttachments.length) return {ok: false, reason: 'empty'};
-        // 请求预算最后一道前端兜底（对齐 dsh：Host 强制前先自检一遍）：
-        // 图片编码后单张/合计超限就不发起请求，避免整轮被 Go 校验拒收后用户白等一次往返。
-        // 张数也在这里查：编辑重发 / 支线重发 / 队列冲刷都不经过 composer 的入口校验。
-        const limitsNow = imageLimits();
-        if (imageAttachments.length > limitsNow.maxImagesPerMessage) {
-            return {
-                ok: false,
-                reason: 'images_too_large',
-                message: '每条消息最多附加 ' + limitsNow.maxImagesPerMessage + ' 张图片',
-            };
-        }
-        const imageBudget = checkRequestBudget(limitsNow, imageAttachments);
-        if (!imageBudget.ok) return {ok: false, reason: 'images_too_large', message: imageBudget.reason};
-        // 纯文本附件 + 空输入：给一个极短占位，避免向 API 发送空 content（Anthropic 不接受空文本块）
-        if (!value && textAttachments.length) value = '（已附加引用/文件，见 <attachments>）';
-        if (value.length > AI_CHAT_INPUT_LIMIT) return {ok: false, reason: 'too_long'};
-        if (!session) return {ok: false, reason: 'no_session'};
-        // 首次读盘未完成时 session 是占位对象：消息落上去会被读盘结果整份替换掉（等于丢消息）。
-        if (sessionsPending()) return {ok: false, reason: 'sessions_pending'};
-        // 懒加载会话：正文还没读上来（后台唤醒 / 投递到没点开过的会话会走到这里）。
-        // 必须在任何 messages 写入之前补完，否则这一轮会落到空数组上、写盘又只写 meta，等于丢消息。
-        if (session._stub) {
-            const ok = await ensureSessionLoaded(session);
-            if (!ok || session._stub) return {ok: false, reason: 'load_failed'};
-        }
-        if (isCancelled()) return cancelledResult();
-        // 正文读取失败 / 忙 / 归档：这三条与 UI 发送门禁、原地编辑保存、队列冲刷共用同一个
-        // 判定（ai-session-scope.js 的 canStartTurn）。改造前四处各缺一截——原地编辑保存漏
-        // _loadError，用户会先被问「将丢弃之后的 N 条对话」，点确定后才被告知发不出去。
-        {
-            const gate = canStartTurn(session, {busy: isSessionBusy(session.id, {includeCompactStarting: true})});
-            if (!gate.ok) return gate;
-        }
-        // 临时 / 无工作区会话不绑工作区：这里曾把空 workspace 的会话回填成当前工作区——发第一条
-        // 消息就会走到这，等于把会话收进工作区分组；临时会话还会在重启后被当成该工作区的会话恢复。
-        // 多工作区下**不**做这个回填：windowWorkspacePath 此时为空，回落值会取「活动文件所在目录」——
-        // 那个文件完全可能属于别的仓库，于是无关会话被悄悄绑到错误工作区（工具根也随之跑偏）。
-        // 无根会话本身就是合法状态（见 noWorkspace / 会话沙盒），要绑由新建流程补 viewRoot。
-        if (!session.workspace && !isMultiWorkspace() && !isUnboundSession(session)) {
-            const current = windowWorkspacePath();
-            if (current) session.workspace = current;
-        }
-        // fallback=true：会话绑定的账号/条目已失效，profile/entry 只供本次请求，不许写回
-        const modelRef = sessionModelRef(session);
-        const {profile, entry} = modelRef;
-        if (!profile) return {ok: false, reason: 'no_profile'};
-        if (!backend.AISendChat) return {ok: false, reason: 'no_backend'};
-        // 视频只有 OpenAI 兼容 chat completions 有公认内容段：用与 read_video 下发/执行
-        // 同一判定（协议 + 模态位），杜绝对用户附件放行、对工具附件拦截的双口径。
-        // Go 传输层对 Anthropic / Responses 遇 videos 也会报错，这里是前端双保险。
-        if (videoAttachments.length && !modelVideoInputEnabled(profile, entry)) {
-            return {ok: false, reason: 'video_protocol'};
-        }
-
-        // 重发 / 编辑态的截断只在 UI 路径生效：注入路径恒传 truncateAt=null 且
-        // allowPendingEdit=false，否则用户正在编辑的那条会被后台唤醒顺手砍掉（§4.4 唤醒防护）。
-        let cut = opts.truncateAt == null ? null : opts.truncateAt;
-        if (cut == null && opts.allowPendingEdit && pendingEdit && pendingEdit.index != null &&
-            (!pendingEdit.sessionId || pendingEdit.sessionId === session.id)) cut = pendingEdit.index;
-        // 租约交接可能整份重读 messages，数字下标会漂移；保存稳定锚点，重读后重新定位。
-        let cutAnchor = null;
-        if (cut != null && cut > 0) {
-            const anchorMessage = session.messages[cut - 1];
-            if (anchorMessage) {
-                cutAnchor = {
-                    mid: anchorMessage._mid || '',
-                    turnStartedAt: Number(anchorMessage.turnStartedAt) || 0,
-                    role: anchorMessage.role || '',
-                    content: String(anchorMessage.content || ''),
-                };
-            }
-        }
-        const windowSize = contextWindowOf(session);
-        try {
-            const previewBundle = await assembleSystemContext(session, textAttachments);
-            if (isCancelled()) return cancelledResult();
-            const previewMessages = buildApiMessages(session, cut != null && cut >= 0 ? cut : null, previewBundle.text);
-            // 上下文占用用实测 usage 锚点 + 增量估算（与提醒条、auto-compact 同口径）
-            let previewTokens = estimateApiMessagesContext(previewMessages, lastBuildAnchor).tokens +
-                aiEstimateTokens(value);
-            for (const item of imageAttachments) previewTokens += aiEstimateImageTokens(item);
-            for (const item of videoAttachments) previewTokens += aiEstimateVideoTokens();
-            // 文本附件已包含在 <system-reminder> 环境块里（随用户消息落盘），不再单独累加；
-            // 块生成失败（turnBlock 为空）时按旧口径单独计附件。
-            if (previewBundle.turnBlock) previewTokens += aiEstimateTokens(previewBundle.turnBlock);
-            else for (const item of textAttachments) previewTokens += aiEstimateTokens(aiTextOf(item.content));
-            previewTokens += toolsTokenEstimate(session);
-            if (windowSize > 0 && previewTokens > windowSize * AI_CTX_SEND_BLOCK_RATIO) {
-                updateCtxBanner();
-                return {ok: false, reason: 'over_budget', tokens: previewTokens, windowSize};
-            }
-        } catch (e) {}
-        if (isCancelled()) return cancelledResult();
-        // 预检的 assembleSystemContext 是异步点：两次极快连发可能都通过了上面的忙检查（此时
-        // 双方都还没注册流），各自起轮后后者顶掉前者的流注册，落败方在下方守卫处退出——
-        // 它的 assistant 占位没人收尾，永远停在流式「…」。真正落消息前再查一次忙，
-        // 把这个窗口关死；队列冲刷对 busy 会自动重新入队，不会丢消息。
-        if (isSessionBusy(session.id, {includeCompactStarting: true})) return {ok: false, reason: 'busy'};
-
-        // 下面每个 await（whenIdle / 回合租约 / 交接重读 / 生命周期钩子）都是「sessions 被
-        // 整体替换」的窗口。第一道防线是 startingTurns：applyLoadedSessions 见到起轮中的
-        // 会话会保留内存对象，替换不会发生；这里按 id 再解析一次作为第二道防线（覆盖
-        // 「进函数到登记生效之间」以及未来新增的替换路径）。
-        {
-            const live = sessionById(session.id);
-            if (!live) return {ok: false, reason: 'session_deleted'};
-            session = live;
-        }
-
-        // 同进程上一轮的终态写盘可能还在队列里：先等它排空再拿 stat/重读。
-        // 否则会把上一轮尚未落盘的消息从内存里重读掉，随后队列按新内存写盘。
-        if (sessionUseDisk() && sessionStore && typeof sessionStore.whenIdle === 'function') {
-            let idle = await sessionStore.whenIdle(session.id);
-            if (isCancelled()) return cancelledResult();
-            if (idle && idle.ok === false) {
-                // 上一次写盘失败：给一次重试机会（磁盘瞬时错误/占用），仍失败才拒绝起轮。
-                try { await sessionStore.persistSession(session); } catch (e) {}
-                idle = await sessionStore.whenIdle(session.id);
-                if (isCancelled()) return cancelledResult();
-                if (idle && idle.ok === false) {
-                    return {ok: false, reason: 'save_failed', error: idle.error};
-                }
-            }
-        }
-
-        // 多实例：拿到回合租约才能继续。锁后先做交接检查——另一个窗口在上次回合后
-        // 写过日志时，内存里的 _mids 已过期，retry/edit 的 truncate 会截掉对方消息。
-        let leaseHeld = false;
-        const abortIfCancelled = async () => {
-            if (!isCancelled()) return null;
-            if (leaseHeld) {
-                leaseHeld = false;
-                await releaseLeaseNow(session.id);
-            }
-            return cancelledResult();
-        };
-        if (backend.AISessionLeaseAcquire && sessionUseDisk()) {
-            let lease = null;
-            try {
-                lease = await backend.AISessionLeaseAcquire(session.id, 'turn', leaseOwnerLabel(), 0);
-            } catch (e) {
-                return {ok: false, reason: 'lease_failed', error: (e && e.message) || String(e)};
-            }
-            if (!lease || !lease.acquired) {
-                return {
-                    ok: false,
-                    reason: lease && lease.busy ? 'other_window' : 'lease_failed',
-                    owner: lease && lease.owner,
-                };
-            }
-            leaseHeld = true;
-            const cancelledAfterLease = await abortIfCancelled();
-            if (cancelledAfterLease) return cancelledAfterLease;
-            const leaseStat = lease.stat || null;
-            const known = session._logStat || null;
-            if (leaseStat && !leaseStat.exists && session._logCreated) {
-                await releaseLeaseNow(session.id);
-                return {ok: false, reason: 'session_deleted'};
-            }
-            const isNew = !session._logCreated && (!leaseStat || !leaseStat.exists);
-            if (!isNew && (!known || !sessionStore.sameLogStat(known, leaseStat))) {
-                try {
-                    const ok = await sessionStore.reloadSession(session);
-                    if (!ok) throw new Error('会话重读失败');
-                } catch (e) {
-                    await releaseLeaseNow(session.id);
-                    return {ok: false, reason: 'stale_reload', error: (e && e.message) || String(e)};
-                }
-                const cancelledAfterReload = await abortIfCancelled();
-                if (cancelledAfterReload) return cancelledAfterReload;
-                if (cutAnchor) {
-                    const anchorIndex = session.messages.findIndex((message) => {
-                        if (!message) return false;
-                        if (cutAnchor.mid) return message._mid === cutAnchor.mid;
-                        return message.role === cutAnchor.role &&
-                            (Number(message.turnStartedAt) || 0) === cutAnchor.turnStartedAt &&
-                            String(message.content || '') === cutAnchor.content;
-                    });
-                    if (anchorIndex < 0) {
-                        await releaseLeaseNow(session.id);
-                        leaseHeld = false;
-                        return {ok: false, reason: 'stale_anchor'};
-                    }
-                    cut = anchorIndex + 1;
-                }
-                if (isOpen() && currentSession() === session) renderMessages(true);
-            }
-            if (leaseStat) session._logStat = leaseStat;
-        }
-        const cancelledBeforeHooks = await abortIfCancelled();
-        if (cancelledBeforeHooks) return cancelledBeforeHooks;
-
-        // whenIdle / 租约获取两个 await 把“最终忙检查”到落用户消息之间拉开了窗口：
-        // 双发或压缩准备期撞车时，释放刚拿到的租约并返回 busy（队列会重新入队）。
-        if (isSessionBusy(session.id, {includeCompactStarting: true}) || sessionReloading.has(session.id)) {
-            if (leaseHeld) {
-                leaseHeld = false;
-                await releaseLeaseNow(session.id);
-            }
-            return {ok: false, reason: 'busy'};
-        }
-
-        // AI 会话开始的预指令（shell/lifecycle-hooks.js，方案 docs/finished-plans/workspace-lifecycle-hooks.md）：
-        // 「空会话第一轮」起轮前先跑工作区的 ai-session-start 条目——「开始前」语义要求起轮等待
-        // 命令完成（每条自带超时上限，默认 30s 上限 600s）；失败不阻塞起轮，结果进消息中心。
-        // 窗口生命周期内每会话只触发一次；恢复的历史会话（messages 非空）不触发；
-        // 子代理回合不走 startSessionTurn，不受影响。
-        if (lifecycleAIStart && session.messages.length === 0 && markLifecycleStarted(session.id)) {
-            try {
-                // 阻塞期状态栏反馈：控制器只在确有启用的 session-start 条目要跑时才回调——
-                // 默认 30s / 多条叠加时用户极易以为卡住而重复发送（审查 P2-2）；
-                // 没有钩子时闪这句纯属假反馈，一律不提示
-                await lifecycleAIStart(session.workspace, () => {
-                    flash('正在执行该会话的生命周期钩子，完成后再发送…');
-                });
-            } catch (e) {} // 尽力而为路径：钩子失败不阻塞起轮（控制器内部已兜错，这里双保险）
-        }
-        const cancelledAfterSessionHook = await abortIfCancelled();
-        if (cancelledAfterSessionHook) return cancelledAfterSessionHook;
-        // UserPromptSubmit：每一轮起轮前阻塞执行（与 session-start 的区别是每轮都触发，
-        // 不只空会话第一轮）；订阅通知唤醒的空会话也走这里，与「提交用户输入」语义一致。
-        await runLifecycle('user-prompt-submit', {session, blocking: true});
-        const cancelledBeforeWrite = await abortIfCancelled();
-        if (cancelledBeforeWrite) return cancelledBeforeWrite;
-
-        let run = null;
-        try {
-        if (cut != null && cut >= 0) session.messages = session.messages.slice(0, cut);
-        if (opts.allowPendingEdit) pendingEdit = null;
-        // 上一次切换的模型从这条消息开始生效：先把切换记录落到本条消息之前
-        flushModelSwitchNote(session);
-
-        const turnStartedAt = Date.now();
-        // 上一轮清单已全部完成：新轮开工即收走（dsh 的 turn/start 语义）——
-        // 不指望 AI 清理，旧清单也不跨轮挂在底部
-        if (Array.isArray(session.todos) && session.todos.length && session.todos.every((t) => t.status === 'completed')) {
-            session.todos = [];
-            persistSessions();
-            if (isOpen() && currentSession() === session) renderTodos();
-        }
-        // 每轮环境块随用户消息落盘（不再进系统提示词）：历史字节保持追加式，服务商前缀缓存可
-        // 整段命中；块在起轮时冻结一份（与旧 baseSystemPrompt 快照同等新鲜度）。生成失败不阻塞起轮。
-        let turnBlock = '';
-        try {
-            // 认知索引 overview 预取（本地文件读，≈1–2ms）：bundle 只同步消费缓存、不自己调
-            // 后端（§5.3 注入落点约束）。未启用时零开销；失败按无索引处理（内部吞错）。
-            // 临时 / 无工作区会话不注入认知索引，也就不必预取。
-            if (!isUnboundSession(session)) await cognitionMod.prefetchTurnCache(session);
-            turnBlock = systemCtxMod.turnContextBundle(session, textAttachments).text;
-        } catch (e) {
-            // 尽力而为路径：环境块生成失败时按无块发送，下一轮会重建
-        }
-        const cancelledBeforeMessage = await abortIfCancelled();
-        if (cancelledBeforeMessage) return cancelledBeforeMessage;
-        const userMessage = {
-            role: 'user',
-            content: turnBlock ? turnBlock + '\n\n' + value : value,
-            images: imageAttachments,
-            videos: videoAttachments,
-            ts: turnStartedAt,
-            turnStartedAt,
-        };
-        // 原地编辑的附件快照：文本类附件随消息落 JSONL，重开应用后仍能还原成 chip
-        //（媒体与引用由既有字段 / content 前缀承载，这里不重复存）。
-        const inlineAttachments = snapshotFromAttachments(textAttachments);
-        if (inlineAttachments.length) userMessage.attachments = inlineAttachments;
-        if (opts.app && typeof opts.app === 'object') {
-            userMessage.app = normalizeAppMessage(opts.app);
-        }
-        session.messages.push(userMessage);
-        // 消费点 3（§4.14.4）：起轮前把信箱里的待投通知一并带上——覆盖「通知刚挂上、用户同时
-        // 手动发了一条」的滞留竞态。顺序固定为「用户消息 → notices → 系统提醒」。
-        foldNoticesBeforeTurn(session);
-        updateSessionTitleFromText(session, value || '图片对话');
-        // 标题生成与主对话流并行（别家四家一致）：用户消息一落盘就发起，不等第一轮回复完成
-        //（标题只用首条用户消息，提前触发不损失信息）。
-        maybeAutoTitle(session);
-        // 用户在这个会话里说话了：之前后台结束留下的未读标记立刻作废。
-        clearSessionUnread(session);
-        renderSessionList();
-        // 这条消息用哪个模型，就把它固定成该会话自己的选择（其他会话不受影响）。
-        // 回落值（会话绑定的账号/条目已失效）不 pin：那会把一次「读不到」永久改写成窗口当前
-        // 账号（2026-12-01 事故：会话的 OpenCode 账号被静默换成 Deepseek，且无任何留痕）。
-        if (!modelRef.fallback) pinSessionModel(session, profile, entry);
-        queueLogSave(session);
-        const scope = currentScopeOf(session);
-        // 权限档缺失时 currentScopeOf 兜底 read（安全），但只在会话本来就有合法档位时才写回：
-        // 否则一次读侧残缺就会把 full 永久降成 read（当时的工具集也随之只剩只读）。
-        if (AI_SCOPES.includes(session.scope)) session.scope = scope;
-        const assistant = newAssistantMessage(profile, entry);
-        assistant.planMode = !!session.planMode;
-        session.messages.push(assistant);
-        session.round = (Number(session.round) || 0) + 1;
-        const baseRound = session.round;
-
-        run = attachStream({
-            sessionId: session.id,
-            baseRound,
-            roundNo: 0,
-            roundId: session.id + '#' + baseRound + '-0',
-            assistant,
-            startedAt: turnStartedAt,
-            // 本轮改动记录的起点：收尾时据此切出「本轮」写过的文件。
-            changesMark: changesSnapshot(session),
-            thinkStartedAt: 0,
-            roundStartedAt: 0,
-            firstTokenAt: 0,
-            renderTimer: 0,
-            finished: false,
-            stopped: false,
-            toolCalls: new Map(),
-            tools: toolsForScope(scope, !!session.planMode, session),
-            profileCfg: configForProfile(profile, entry),
-            // 本轮实际使用的模型条目（对象引用即 config.profiles 里的那条）：
-            // 服务端给出 max_tokens 上界时用它精确回写输出窗口，不靠模型名反查。
-            modelEntry: entry,
-            systemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
-            baseSystemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
-            scope,
-            plan: !!session.planMode,
-            leaseHeld,
-        });
-        } catch (e) {
-            // 起轮前半段抛错：把还没挂到 stream 上的租约还回去，避免泄漏到进程退出。
-            if (run && run.leaseHeld) run.leaseHeld = false;
-            if (leaseHeld) {
-                leaseHeld = false;
-                await releaseLeaseNow(session.id);
-            }
-            throw e;
-        }
-        // 只渲染「用户正在看的会话」：后台注入不改用户视图、不强开面板，
-        // 完成经会话列表未读标记提示（§4.13.2）。
-        const viewed = isOpen() && currentSession() === session;
-        if (viewed) {
-            if (opts.preserveScroll) {
-                // 后台唤醒（通知冲刷 / 排队消息轮末发送）：用户可能正上翻阅读，不抢滚动位置——
-                // 贴底态照常跟随（stickBottom 为 true 时 keepScroll 渲染仍会贴底），上翻态保持原位，
-                // 底下靠滚动按钮提示有新内容。
-                renderMessages(true);
-            } else {
-                setStickBottom(true);
-                renderMessages();
-            }
-            setStreamingUI();
-            positionOverlays();
-        }
-        // 会话列表立刻出现「生成中」标记（按会话独立显示，其他会话的流不受影响）
-        renderSessionList();
-        // 回合在飞标记随这次 meta 落盘：进程被外部强杀时来不及走收尾，标记残留在
-        // meta.json，下次读盘据此挂「回合中断」横幅。finishStream（含用户停止的
-        // 1.2s 兜底）会清掉它——只有「没走收尾的死亡」才留痕。
-        session.turnInFlight = true;
-        // 用户没点横幅的「继续」而是直接发新消息：中断横幅一并收掉
-        session._interruptNotice = false;
-        // 先把用户消息与占位 assistant 落盘：即使流事件丢失、应用崩溃或磁盘重读打断，
-        // 会话也不会只剩一个空壳（定时任务/后台注入尤其明显）。
-        persistSessions();
-        // UI 侧同点动作（清输入框、收起斜杠菜单）：由 submitText 传入，内核不碰 DOM 输入区。
-        if (typeof opts.onStarted === 'function') opts.onStarted();
-
-        let bundle = {text: AI_DEFAULT_SYSTEM_PROMPT, meta: null};
-        const attachmentList = textAttachments.slice();
-        try {
-            bundle = await assembleSystemContext(session, attachmentList);
-        } catch (e) {
-            noteForSession(session.id, '上下文注入失败：' + ((e && e.message) || e), true);
-        }
-        promptSvc.remember(session.id, bundle);
-        if (viewed) updateContextCount();
-        if (streams.get(session.id) !== run || run.stopped) {
-            // 兜底不变量：被顶替 / 已停止的轮，占位 assistant 不能留在 'streaming'——
-            // 否则消息区的「…」永远转下去（忙复查在位时这条只是保险）。
-            if (run.assistant.status === 'streaming') {
-                run.assistant.status = 'stopped';
-                persistSessions();
-                if (isOpen() && currentSession() && currentSession().id === session.id) renderMessages();
-            }
-            if (run.leaseHeld) {
-                run.leaseHeld = false;
-                releaseTurnLease(session.id);
-            }
-            return {ok: true, run, ended: true};
-        }
-        run.baseSystemPrompt = bundle.text;
-        run.systemPrompt = bundle.text;
-        startRound(run);
-        // 编排宿主：起轮已注册流（不是“等整轮跑完”）。Worker 的 deadline 判定仍以 Go 账本为准，
-        // 这条事实只用于区分“自然结束没回报”和“卡住”。
-        if (orchestration && typeof orchestration.onTurnStarted === 'function') {
-            try { orchestration.onTurnStarted(session); } catch (e) {}
-        }
-        return {ok: true, run};
+    // 原地编辑态（宿主 let）：模块只读快照、只清空，不持有（TE4）。
+    function clearPendingEdit() {
+        pendingEdit = null;
     }
+
+    // ---------- 起轮编排（TE4）----------
+    // 校验 → 懒加载 → 门禁 → 等写盘 → 抢写权 → 交接重读 → 生命周期钩子 → 落消息 → 发首轮，
+    // 全在 ai/turn/ai-turn-start.ts。宿主只提供依赖；取消令牌与「sessions 可能整体替换」
+    // 两道防线在模块内，改这里之前先读它头部的注释。
+    // deps 里的对象都是本行之前初始化的 const（promptSvc / systemCtxMod / cognitionMod），
+    // 函数一律直传（声明提升），可变容器一律收成方法（Map/Set 不进 deps）。
+    const turnStart = createAITurnStart({
+        getConfig: () => config,
+        backend,
+        sessionById,
+        sessionsPending,
+        ensureSessionLoaded,
+        sessionModelRef,
+        sessionUseDisk,
+        sessionStore,
+        isSessionReloading: (sessionId) => sessionReloading.has(sessionId),
+        startingTurnTokenOf: (sessionId) => startingTurnTokens.get(sessionId),
+        isSessionBusy,
+        leaseOwnerLabel,
+        releaseLeaseNow: (...args) => releaseLeaseNow(...args),
+        releaseTurnLease,
+        configForProfile,
+        contextWindowOf,
+        profileOf,
+        entryOf,
+        pinSessionModel,
+        modelVideoInputEnabled,
+        imageLimits,
+        checkRequestBudget,
+        assembleSystemContext,
+        toolsForScope,
+        toolsTokenEstimate,
+        estimateApiMessagesContext: (...args) => estimateApiMessagesContext(...args),
+        getBuildAnchor: () => lastBuildAnchor,
+        lifecycleAIStart,
+        markLifecycleStarted,
+        runLifecycle,
+        newAssistantMessage,
+        normalizeAppMessage,
+        snapshotFromAttachments,
+        foldNoticesBeforeTurn: (...args) => foldNoticesBeforeTurn(...args),
+        updateSessionTitleFromText,
+        maybeAutoTitle,
+        clearSessionUnread,
+        flushModelSwitchNote,
+        changesSnapshot,
+        persistSessions,
+        queueLogSave,
+        renderMessages,
+        renderSessionList,
+        renderTodos,
+        setStreamingUI,
+        setStickBottom,
+        positionOverlays,
+        updateContextCount,
+        updateCtxBanner: (...args) => updateCtxBanner(...args),
+        flash,
+        noteForSession,
+        isOpen,
+        currentSession,
+        windowWorkspacePath,
+        streamOf,
+        attachStream,
+        startRound: (...args) => startRound(...args),
+        promptSvc,
+        cognitionMod,
+        systemCtxMod,
+        orchestration,
+        pendingEdit: () => pendingEdit,
+        clearPendingEdit,
+        isMultiWorkspace,
+        buildApiMessages,
+        currentScopeOf,
+    });
+    const startSessionTurnInner = (...args) => turnStart.startSessionTurnInner(...args);
+
 
     // UI 路径：读输入区（正文 + 附件）→ 交内核起轮 → 清空输入区并刷新当前视图。
     // 会话 / 预算 / 后端校验全在内核里，这里只把失败原因翻成用户提示。
