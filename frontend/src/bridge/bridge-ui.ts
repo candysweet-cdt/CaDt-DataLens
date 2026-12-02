@@ -326,6 +326,11 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
             if (sess) await deps.restoreSession(sess);
         }
     }
+    // AI 面板第二段启动：装配期只构造对象，启动文件恢复完成后再渲染。
+    // 此前由终端 UI 在 main.ts 装配中段代为调用，会读到尚未初始化的依赖并打断启动（2026-12-02）。
+    try { deps.initAIPanel(); } catch (e: any) {
+        deps.logFrontend('warn', 'AI 面板启动失败：' + ((e as Error)?.stack || (e as Error)?.message || e));
+    }
     // 个人浏览器标签恢复（P0，docs/finished-plans/browser-tab-restore.md）：文件标签先
     // 恢复，再恢复网页；仅主窗口（悬浮窗 / 独立窗在上面已分流）。BrowserOpen 本就是
     // 异步的，实例目录被占时靠 openBrowserTab 内置的重试兜底。

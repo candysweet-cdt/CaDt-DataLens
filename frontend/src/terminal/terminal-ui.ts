@@ -43,7 +43,6 @@ type TerminalUIDeps = {
     gitRollbackPaths: (...args: any[]) => void;
     gitStateCache: Record<string, any>;
     gitUncheckedFiles: Record<string, any>;
-    initAIPanel: () => void;
     openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
     // 调用点传入、本模块当前未读取（透传键）：漏声明会让调用方转 .ts 后报 TS2353
     openDocDirtyByPath?: any;
@@ -88,9 +87,6 @@ sessDeps.toggleTerminalPanel = toggleTerminalPanel;
 sessDeps.runGitCommit = runGitCommit;
 const sessMod = createTerminalSessions(sessDeps);
 
-// AI 面板初始化必须在 terminalUI 等模块级声明之后：面板若按上次状态自动打开，
-// open() → onLayout 会同步引用这些声明，放在前面会触发 TDZ 中断整个模块求值。
-deps.initAIPanel();
 let mockBgSeq = 0; // mock 后台作业编号
 let mockSchedSeq = 0; // mock 定时任务编号
 

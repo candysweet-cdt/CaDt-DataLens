@@ -2242,6 +2242,9 @@ function initAIPanel() {
     });
     if (!deps) return;
     aiPanel = createAIPanel(deps);
+    // 第二段启动：构造期不渲染、不读盘、不订阅（2026-12-02 启动 TDZ 修复）。
+    // initAIPanel 只在启动序列或用户交互路径触发，此组合根已装配完毕，可安全驱动。
+    aiPanel.boot();
     // 播种一次：面板刚建好时会话可能已读完盘，别等下一次列表刷新才出点
     if (aiPanel && aiPanel.refreshSessionBadge) aiPanel.refreshSessionBadge();
     // 多工作区模式：订阅会话切换，让文件树 / 监听跟随聚焦会话的工作区
@@ -4314,7 +4317,6 @@ const terminalMod = createTerminalUI({
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
     get gitStateCache() { return gitStateCache; },
-    get initAIPanel() { return initAIPanel; },
     get openAIPanelWithDraft() { return openAIPanelWithDraft; },
     get openBrowserTab() { return openBrowserTab; },
     get openConfirmDialog() { return openConfirmDialog; },
