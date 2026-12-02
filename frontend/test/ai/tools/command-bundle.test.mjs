@@ -158,3 +158,129 @@ test('background_command：登记作业、游标归零、订阅实时输出', as
     assert.match(out, /不要用 run_command 重复执行它/);
     assert.equal(log.wg, 1, 'wipe-guard 只取前基线');
 });
+
+// ---- T3-3：run_command / terminal ----
+function makeRun(opts) {
+    const o = opts || {};
+    const log = {approved: [], ran: [], wg: 0, post: 0, interrupted: null};
+    const handlers = createCommandToolHandlers({
+        backend: {
+            AIRunShellCommand: async (cmd, cwd, t, runId, shell) => {
+                log.ran.push({cmd, cwd, runId, shell, confined: false});
+                if (o.throws) throw new Error(o.throws);
+                return o.result || {shell: 'bash', code: 0, durationMs: 12, stdout: 'ok', stderr: ''};
+            },
+            AIRunShellCommandConfined: async (cmd, cwd, t, runId, mode, root, shell) => {
+                log.ran.push({cmd, runId, mode, root, confined: true});
+                return {shell: 'bash', code: 0, sandboxMode: mode, enforcement: 'partial'};
+            },
+        },
+        jobOwnerOf: () => undefined,
+        readCursor: () => 0,
+        writeCursor: () => {},
+        rootSessionIdOf: (s) => s.id,
+        syncBgCardState: () => {},
+        commandCwdOf: () => '/w',
+        sessionScopeRoot: () => '/w',
+        subSandboxPolicy: () => o.sandbox || null,
+        ensureProjectRules: async () => o.rules || [],
+        evaluatePermissionRules: () => (o.deny ? {decision: 'deny', rule: 'R2'} : {decision: 'pass'}),
+        approveCommandForRun: async (...args) => { log.approved.push(args); return o.decision || {approved: true}; },
+        toolHalted: () => o.halted === true,
+        wipeguardRef: () => (o.noWipeguard ? null : {
+            preCommand: async () => { log.wg += 1; return 'fp'; },
+            postCommand: async () => { log.post += 1; },
+        }),
+        refreshToolWrap: () => {},
+        annotateSandboxError: () => {},
+        persistApprovalMutation: () => {},
+        registerJob: () => {},
+        notifyBackgroundActivity: () => {},
+        commandOutput: null,
+        bgLiveAppend: () => {},
+        bgLiveFinish: () => {},
+        aiClampInt: (v, min, max, fb) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Number(v))) : fb),
+        shellTimeoutMaxMs: 600000,
+        shellTimeoutDefaultMs: 120000,
+        nextShellRunSeq: () => 7,
+        terminalHostOf: () => o.host || null,
+        formatTerminalList: () => 'LIST',
+        formatTerminalRead: () => 'READ',
+        terminalSendLabel: (t) => '写入 ' + t.length + ' 字符',
+    });
+    return {handlers, log};
+}
+const rctx = () => ({session: {id: 's1'}, toolMessage: {}});
+
+test('run_command：审批通过后执行，runId 用 toolCallId、wipe-guard 前后各一次', async () => {
+    const {handlers, log} = makeRun({});
+    const c = rctx();
+    c.toolMessage.toolCallId = 'tc-9';
+    const out = await handlers.run_command({command: 'npm test'}, c);
+    assert.equal(log.ran[0].runId, 's1#shell-tc-9', 'runId 要带 toolCallId（Go 侧按它杀进程树）');
+    assert.equal(log.wg, 1);
+    assert.equal(log.post, 1, '结束后要比对指纹');
+    assert.match(out, /退出码：0 · 用时：12 ms/);
+    assert.match(out, /stdout：\nok/);
+});
+
+test('run_command：审批被拒 / 停止闸门 → 绝不执行', async () => {
+    const denied = makeRun({decision: {approved: false, denied: true, rule: 'R7'}});
+    assert.match(await denied.handlers.run_command({command: 'rm -rf /'}, rctx()), /被项目权限规则禁止，未执行（规则 R7）/);
+    assert.equal(denied.log.ran.length, 0);
+
+    const halted = makeRun({halted: true});
+    assert.match(await halted.handlers.run_command({command: 'npm test'}, rctx()), /用户已停止生成，命令未执行/);
+    assert.equal(halted.log.ran.length, 0, '审批期间按了停止，绝不能再拉起进程');
+});
+
+test('run_command：子代理走沙箱、不弹审批、deny 仍然生效', async () => {
+    const sb = makeRun({sandbox: {mode: 'workspace-write', workspaceRoot: '/w'}});
+    const out = await sb.handlers.run_command({command: 'npm test'}, rctx());
+    assert.equal(sb.log.approved.length, 0);
+    assert.equal(sb.log.ran[0].confined, true);
+    assert.match(out, /沙箱：workspace-write（partial）· 写根：\/w/);
+
+    const deny = makeRun({sandbox: {mode: 'workspace-write', workspaceRoot: '/w'}, deny: true});
+    assert.match(await deny.handlers.run_command({command: 'x'}, rctx()), /被项目权限规则禁止，未执行（规则 R2）/);
+    assert.equal(deny.log.ran.length, 0);
+});
+
+test('run_command：interrupted 两个时点各自收尾，不标失败', async () => {
+    const c = rctx();
+    c.toolMessage.interrupted = true;
+    const before = makeRun({throws: 'boom'});
+    assert.match(await before.handlers.run_command({command: 'x'}, c), /用户已停止生成，命令已终止/);
+
+    const after = makeRun({});
+    const c2 = rctx();
+    c2.toolMessage.interrupted = true;
+    assert.match(await after.handlers.run_command({command: 'x'}, c2), /命令输出已丢弃/);
+});
+
+test('terminal：list/read 免审批，send/open 走审批且停止后不执行', async () => {
+    const host = {list: () => [], open: async (shell, opts) => ({id: 't1', shell: 'bash'}), send: async () => {}, close: async () => {}};
+    const {handlers, log} = makeRun({host});
+    assert.equal(await handlers.terminal({action: 'list'}, rctx()), 'LIST');
+    assert.equal(log.approved.length, 0, 'list 是只读，不该问');
+
+    const out = await handlers.terminal({action: 'open'}, rctx());
+    assert.equal(log.approved.length, 1, 'open 要审批');
+    assert.match(out, /已创建终端：t1（bash）/);
+
+    const halted = makeRun({host, halted: true});
+    assert.match(await halted.handlers.terminal({action: 'send', id: 't1', text: 'ls\n'}, rctx()), /用户已停止生成，未写入终端/);
+
+    const denied = makeRun({host, decision: {approved: false, denied: true, rule: 'R3'}});
+    assert.match(await denied.handlers.terminal({action: 'close', id: 't1'}, rctx()), /被项目权限规则禁止，未执行（规则 R3）/);
+});
+
+test('terminal：缺 action / 缺 id / 未知 action 各有明确拒绝', async () => {
+    const host = {list: () => [], open: async () => ({}), send: async () => {}, close: async () => {}};
+    const {handlers} = makeRun({host});
+    await assert.rejects(() => handlers.terminal({}, rctx()), /action 不能为空/);
+    await assert.rejects(() => handlers.terminal({action: 'send'}, rctx()), /id 不能为空/);
+    await assert.rejects(() => handlers.terminal({action: 'nope', id: 't1'}, rctx()), /未知的 action：nope/);
+    const noHost = makeRun({host: null});
+    await assert.rejects(() => noHost.handlers.terminal({action: 'list'}, rctx()), /当前版本不支持终端操作/);
+});

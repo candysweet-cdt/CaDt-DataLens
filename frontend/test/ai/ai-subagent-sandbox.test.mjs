@@ -297,7 +297,8 @@ test('P6 background_command 分支：沙箱档走 AICommandStartConfined，且�
 });
 
 test('P7 留痕：沙箱拒绝 / 不可用各自成 status，主循环与子代理循环都按它记', () => {
-    const panel = sourceOf('ai/ai-panel.js');
+    // T3 起 run_command / background_command / check_command 的 status 写入点在 command-bundle
+    const panel = sourceOf('ai/ai-panel.js') + sourceOf('ai/tools/bundles/command-bundle.ts');
     assert.ok(panel.includes("activityStatus = 'sandbox-denied'"), '命令被沙箱拦住要标 sandbox-denied');
     assert.ok(panel.includes("activityStatus = 'sandbox-unavailable'"), '沙箱建不起来要标 sandbox-unavailable');
     assert.ok(panel.includes('const logStatus = toolMessage.activityStatus'),
@@ -381,7 +382,8 @@ test('P17 复活重建沙箱档与隔离区登记（2026-11-28 审查补的存�
 test('P5 run_command 分支：沙箱时跳过审批并调 AIRunShellCommandConfined', () => {
     const text = sourceOf('ai/ai-panel.js');
     // T3-2 起 background_command 已迁出，run_command 的下一支是 spawn_agent
-    const branch = sliceBetween(text, "case 'run_command': {", "case 'spawn_agent': {");
+    const branch = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
+        'run_command: async (input: any, ctx: any) => {', 'stop_command: async (input: any, ctx: any) => {');
 
     assert.ok(branch.includes('subSandboxPolicy(ctx.session'), '分支必须按会话判定是否沙箱');
     const sandboxAt = branch.indexOf('if (sandbox) {');
