@@ -32,6 +32,9 @@ import {matchCommandRule, commandFamilySignature, commandText} from '../security
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
 import {canAutoFill} from '../core/model-catalog.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
+import {normalizeProfile} from '../config/ai-config-normalize.ts';
 
 // ===== 设置对话框构建 =====
 /**
@@ -43,9 +46,7 @@ import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
  */
 export type AISettingsDialogDeps = {
     activeProfile: any;
-    aiJoinPath: any;
     aiNormalizePath: any;
-    aiPathDir: any;
     aiPathKey: any;
     aiProjectRoot: any;
     aiWorkspaceKey: any;
@@ -83,7 +84,6 @@ export type AISettingsDialogDeps = {
     makeSessionWithRoot: any;
     modelCatalog: any;
     newSession: any;
-    normalizeProfile: any;
     onUsageQuotaUpdated: any;
     open: any;
     openAIDialog: any;
@@ -168,7 +168,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const appControlOn = ctx.appControlOn;
     const defaultModelEntry = ctx.defaultModelEntry;
     const defaultProfile = ctx.defaultProfile;
-    const normalizeProfile = ctx.normalizeProfile;
     const configForProfile = ctx.configForProfile;
     const promptById = ctx.promptById;
     const emptyState = ctx.emptyState;
@@ -185,8 +184,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const getAILogRoot = ctx.getAILogRoot;
     const openAILogDir = ctx.openAILogDir;
     const aiNormalizePath = ctx.aiNormalizePath;
-    const aiJoinPath = ctx.aiJoinPath;
-    const aiPathDir = ctx.aiPathDir;
     const aiPathKey = ctx.aiPathKey;
     const aiProjectRoot = ctx.aiProjectRoot;
     const aiWorkspaceKey = ctx.aiWorkspaceKey;

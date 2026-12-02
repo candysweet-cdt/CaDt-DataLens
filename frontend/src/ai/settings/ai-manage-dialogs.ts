@@ -6,6 +6,9 @@ import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimate
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
 import {overlayStack} from '../../core/overlay-stack.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
+import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 
 /**
  * createAIManageDialogs 的依赖。
@@ -16,9 +19,7 @@ import {overlayStack} from '../../core/overlay-stack.ts';
  */
 export type AIManageDialogsDeps = {
     MEMORY_NAME_RULE: any;
-    aiJoinPath: any;
     aiNormalizePath: any;
-    aiPathDir: any;
     archivedTotalOf: any;
     askConfirm: any;
     assembleSystemContext: any;
@@ -49,7 +50,6 @@ export type AIManageDialogsDeps = {
     setCtxGate: any;
     setFloatCollapsed: any;
     showNote: any;
-    skillSourceLabel: any;
     toolsTokenEstimate: any;
     updateContextCount: any;
 };
@@ -77,12 +77,9 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     const injectionStatusText = ctx.injectionStatusText;
     const resolveMemoryDir = ctx.resolveMemoryDir;
     const getAIAppDir = ctx.getAIAppDir;
-    const skillSourceLabel = ctx.skillSourceLabel;
     const listSkillsRaw = ctx.listSkillsRaw;
     const invalidateSkillsCache = ctx.invalidateSkillsCache;
     const aiNormalizePath = ctx.aiNormalizePath;
-    const aiJoinPath = ctx.aiJoinPath;
-    const aiPathDir = ctx.aiPathDir;
     const MEMORY_NAME_RULE = ctx.MEMORY_NAME_RULE;
     const getConfig = ctx.getConfig;
     const getAttachments = ctx.getAttachments;

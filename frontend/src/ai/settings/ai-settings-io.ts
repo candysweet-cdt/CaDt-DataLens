@@ -15,6 +15,8 @@ import {
 import {
     normalizePersona,
 } from '../core/ai-persona.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {normalizeProfile} from '../config/ai-config-normalize.ts';
 
 // 宿主注入的宽对象与导入文件的动态字段，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
@@ -30,7 +32,6 @@ export type AISettingsIODeps = {
     getConfig: any;
     invalidateSkillsCache: any;
     isOpen: any;
-    normalizeProfile: any;
     opt: any;
     promptById: any;
     readTextFile: any;
@@ -51,7 +52,6 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
     const renderMessages = ctx.renderMessages;
     const updateComposerState = ctx.updateComposerState;
     const renderProfileSelect = ctx.renderProfileSelect;
-    const normalizeProfile = ctx.normalizeProfile;
     const promptById = ctx.promptById;
     const invalidateSkillsCache = ctx.invalidateSkillsCache;
     const getConfig = ctx.getConfig;

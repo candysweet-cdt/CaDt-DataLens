@@ -17,6 +17,7 @@ function textOf(value: unknown): string {
 }
 
 // baseURL 只留 host：userinfo 与 query 里可能带密钥（?key= / user:pass@）
+import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 export function baseURLHost(raw: unknown): string {
     const text = textOf(raw).trim();
     if (!text) return '';
@@ -104,7 +105,6 @@ const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai �
 export type AISessionInsightDeps = {
     aiFormatCompactDuration: any;
     aiFormatCompactTokens: any;
-    buildActionApprovalSpec: any;
     compactThresholdOf: any;
     contextWindowOf: any;
     currentScopeOf: any;
@@ -412,7 +412,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
                 return '压缩需要用户在界面审批；当前调用没有审批通道，未登记。';
             }
             const answer = await deps.requestActionApproval(session, ctx.toolMessage,
-                deps.buildActionApprovalSpec('compact_session', {instruction, reason}));
+                buildActionApprovalSpec('compact_session', {instruction, reason}));
             if (answer && answer.error) return '压缩审批失败：' + answer.error;
             if (!answer || !answer.approved) {
                 return answer && answer.cancelled ? '用户已停止生成，压缩未登记。' : '用户拒绝了本次压缩请求，未登记。';

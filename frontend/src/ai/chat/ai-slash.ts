@@ -2,6 +2,8 @@
 // 与技能补全：指令固定在前、技能在后分区显示；/技能名 立即发送（只发 skill），/技能名 参数 连原文一起发（生成中由 sendComposerMessage 排队）。
 // slashState 由面板与输入区共享（引用稳定、仅属性级读写），经 ctx 注入。
 import {AI_COMMANDS, aiClamp} from '../core/ai-constants.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 
 // 面板注入的宽 ctx 与命令/技能动态对象，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
@@ -82,7 +84,6 @@ export type AISlashDeps = {
     showModelPicker: any;
     showNote: any;
     showSkillsDialog: any;
-    skillSourceLabel: any;
     slashState: any;
     startCompact: any;
     updateSendState: any;
@@ -109,7 +110,6 @@ export function createAISlash(ctx: AISlashDeps) {
     const handlePlanCommand = ctx.handlePlanCommand;
     const runInitAgentsMd = ctx.runInitAgentsMd;
     const listSkills = ctx.listSkills;
-    const skillSourceLabel = ctx.skillSourceLabel;
     const addAttachment = ctx.addAttachment;
     const sendComposerMessage = ctx.sendComposerMessage;
 

@@ -16,6 +16,9 @@ import {isTransientSession, isNoWorkspaceSession, isUnboundSession} from '../ses
 // 按工作区分层渲染时用它把「本会话根下」与「其它工作区」分开，不另写一份比较。
 import {readRootCovers} from '../security/ai-read-roots.ts';
 import {contextDigest, headerEquals, createContextWarmCache} from './ai-context-dedup.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {aiJoinPath} from './ai-path.ts';
+import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 
 
 // 空记忆占位引导：MEMORY.md 不存在或为空时注入，替代「整块消失」——模型由此得知记忆区的存在与写入时机
@@ -60,7 +63,6 @@ export function planModeBlock() {
 export type AISystemContextDeps = {
     aiDisplayPath: any;
     aiDisplayRootLabel: any;
-    aiJoinPath: any;
     aiNormalizePath: any;
     aiProjectRoot: any;
     cognitionEnabled: any;
@@ -81,7 +83,6 @@ export type AISystemContextDeps = {
     scopeRootOf: any;
     sessionById: any;
     settings: any;
-    skillSourceLabel: any;
     toolCatalogText: any;
     worktreeBlock: any;
 };
@@ -555,7 +556,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 let picked = '';
                 let lastPath = '';
                 for (const name of AGENT_DOC_NAMES) {
-                    const path = ctx.aiJoinPath(project, name);
+                    const path = aiJoinPath(project, name);
                     lastPath = path;
                     try {
                         const read = await ctx.readTextFile(path, 64 << 10);
@@ -580,7 +581,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 const attr = ' mode="' + mem.mode + '" path="' + memPath.replace(/"/g, '&quot;') + '"';
                 let memoryText = '';
                 try {
-                    const read = await ctx.readTextFile(ctx.aiJoinPath(mem.dir, 'MEMORY.md'), 8 << 10);
+                    const read = await ctx.readTextFile(aiJoinPath(mem.dir, 'MEMORY.md'), 8 << 10);
                     if (aiTextOf(read.text).trim()) memoryText = read.text;
                 } catch (e) {
                     // MEMORY.md 不存在/读不到：走空记忆占位引导（尽力而为路径，不作为错误上报）
@@ -624,7 +625,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 if (index.listed.length) {
                     const lines = index.listed.map((skill: any) =>
                         '- ' + skill.name + '：' + truncateSkillDescription(skill.description) +
-                        '（' + ctx.skillSourceLabel(skill.source) + '）'
+                        '（' + skillSourceLabel(skill.source) + '）'
                     );
                     if (index.overflow > 0) {
                         lines.push('…（另有 ' + index.overflow + ' 个技能未列出：用 skill_list 查看全部）');

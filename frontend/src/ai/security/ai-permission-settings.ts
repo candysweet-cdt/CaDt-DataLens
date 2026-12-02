@@ -16,6 +16,8 @@ import {createSwitch} from '../../core/form-controls.ts';
 import {parseJson} from '../../core/json-safe.ts';
 // 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权
 import * as pluginToolsMod from '../../plugin/plugin-tools.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 
 // 规则表的键类型：PermissionRules 未导出，从归一化函数反推其形状。
 type RuleKind = 'command' | 'write' | 'delete' | 'web' | 'read';
@@ -31,9 +33,7 @@ type RulesTable = ReturnType<typeof normalizePermissionRules>;
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIPermissionSettingsDeps = {
-    aiJoinPath: any;
     aiNormalizePath: any;
-    aiPathDir: any;
     aiPathKey: any;
     aiProjectRoot: any;
     aiWorkspaceKey: any;
@@ -63,8 +63,6 @@ export function createAIPermissionSettings(ctx: AIPermissionSettingsDeps, extras
     const currentSession = ctx.currentSession;
     const saveAIConfig = ctx.saveAIConfig;
     const aiNormalizePath = ctx.aiNormalizePath;
-    const aiJoinPath = ctx.aiJoinPath;
-    const aiPathDir = ctx.aiPathDir;
     const aiPathKey = ctx.aiPathKey;
     const aiProjectRoot = ctx.aiProjectRoot;
     const aiWorkspaceKey = ctx.aiWorkspaceKey;
