@@ -21,6 +21,14 @@
 
 import {aiTextOf} from '../../core/ai-constants.ts';
 
+// C 类纯函数：原本经 deps 传入，现直接 import（依赖倒置 R1）。
+// prepareImagePayload 不在此列——它触 canvas（DOM），不是纯函数，仍是依赖。
+import {aiNormalizeImage} from '../../core/ai-constants.ts';
+import {normalizeFileUrlTarget} from '../ai-file-tools.ts';
+import {normalizeAppMessage} from '../../security/ai-app-message.ts';
+import {checkRequestBudget} from '../ai-image-policy.ts';
+import {resolveSessionBrowserTabId, resolveBrowserTabAdoption} from '../ai-browser-tools.ts';
+
 export type AppBundleDeps = {
     /** 总开关（设置 → AI → 权限）。 */
     appControlOn: () => boolean;
@@ -36,23 +44,17 @@ export type AppBundleDeps = {
     permissionReportMod: any;
     ensureProjectRules: (force: boolean) => Promise<any>;
     runRequestDesktopControl: (...args: any[]) => Promise<any>;
-    normalizeFileUrlTarget: (url: string) => any;
     resolveReadPathWithApproval: (...args: any[]) => Promise<any>;
     mcpConfigActions: string[];
     runMcpConfigAction: (...args: any[]) => Promise<any>;
     currentScopeOf: (session: any) => string;
     requestActionApproval: (...args: any[]) => Promise<any>;
-    aiNormalizeImage: (img: any) => any;
-    normalizeAppMessage: (msg: any) => any;
     persistSessions: () => void;
     entryOf: (session: any) => any;
     imageLimits: () => any;
     prepareImagePayload: (...args: any[]) => Promise<any>;
     aiImageMaxBase64: number;
-    checkRequestBudget: (limits: any, images: any[]) => {ok: boolean};
     queueSessionImage: (session: any, message: any) => void;
-    resolveSessionBrowserTabId: (...args: any[]) => any;
-    resolveBrowserTabAdoption: (...args: any[]) => any;
 };
 
 export function createAppControlToolHandlers(deps: AppBundleDeps) {
@@ -124,7 +126,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             if (action === 'open_browser_tab') {
                 const rawUrl = aiTextOf(params.url).trim();
                 if (/^file:/i.test(rawUrl)) {
-                    const local = deps.normalizeFileUrlTarget(rawUrl);
+                    const local = normalizeFileUrlTarget(rawUrl);
                     if (!local.ok) throw new Error(local.reason);
                     const resolved = await deps.resolveReadPathWithApproval(ctx, 'open_browser_tab', local.path);
                     if (!resolved.ok) throw new Error(resolved.message);
@@ -155,7 +157,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             // 视觉动作（screenshot）：宿主回传 base64 PNG，转成图片消息附加给模型
             if (result && typeof result === 'object' && result.image) {
                 if (!ctx || !ctx.session) throw new Error('缺少会话上下文');
-                const normalized = deps.aiNormalizeImage({
+                const normalized = aiNormalizeImage({
                     mime: result.mime || 'image/png',
                     data: result.image,
                     name: result.name || '应用截图',
@@ -165,7 +167,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                     role: 'user',
                     content: '[应用窗口截图（app_control · screenshot 自动附加）]',
                     images: [normalized],
-                    app: deps.normalizeAppMessage({kind: 'app', label: '应用截图', icon: 'camera'}),
+                    app: normalizeAppMessage({kind: 'app', label: '应用截图', icon: 'camera'}),
                     ts: Date.now(),
                 });
                 deps.persistSessions();
@@ -216,7 +218,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                             maxBase64: deps.aiImageMaxBase64,
                             name: rel,
                         });
-                        const one = deps.aiNormalizeImage(payload);
+                        const one = aiNormalizeImage(payload);
                         if (!one) throw new Error('图片数据无法解析');
                         normalized.push(one);
                     } catch (e) {
@@ -226,7 +228,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                 }
                 // 单张按上限降采样/压缩后，还要过一遍整条消息的预算：
                 // 超预算就逐张退掉（末尾补文本提示），不能让整轮请求被服务商拒收。
-                while (normalized.length && !deps.checkRequestBudget(limits, normalized).ok) {
+                while (normalized.length && !checkRequestBudget(limits, normalized).ok) {
                     normalized.pop();
                     notes.push('便签贴图合计超过单条消息预算，部分未附加，请用 get_memo 的过滤参数缩小范围。');
                 }
@@ -235,7 +237,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                         role: 'user',
                         content: '[便签贴图（get_memo 自动附加，' + normalized.length + ' 张）]',
                         images: normalized,
-                        app: deps.normalizeAppMessage({kind: 'read-image', label: '便签贴图', icon: 'image'}),
+                        app: normalizeAppMessage({kind: 'read-image', label: '便签贴图', icon: 'image'}),
                         ts: Date.now(),
                     });
                 }
@@ -249,8 +251,8 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             // 走 ensureBrowserTab 看不到 id 会另开 about:blank「新标签页」，截到白图
             // （2026-11-22 高频 bug）。adopt 成功时同时置接管态（禁止 AI 关闭）。
             if (ctx && ctx.session && (action === 'open_browser_tab' || action === 'adopt_browser_tab' || action === 'close_browser_tab')) {
-                const nextId = deps.resolveSessionBrowserTabId(action, params, result, ctx.session.browserTabId);
-                const nextAdopted = deps.resolveBrowserTabAdoption(action, result, ctx.session.browserTabAdopted);
+                const nextId = resolveSessionBrowserTabId(action, params, result, ctx.session.browserTabId);
+                const nextAdopted = resolveBrowserTabAdoption(action, result, ctx.session.browserTabAdopted);
                 if (nextId !== ctx.session.browserTabId || nextAdopted !== ctx.session.browserTabAdopted) {
                     ctx.session.browserTabId = nextId;
                     ctx.session.browserTabAdopted = nextAdopted;
