@@ -15806,17 +15806,20 @@ async function requestApproval(session, toolMessage, info) {
         // T2：文件写路径三工具（write/edit/delete）。共用的「解析→校验→diff→落盘」链路
         // 全在 applyWorkspaceWrite / applyDelete 里，本 bundle 只做前置与参数组装。
         createFileWriteToolHandlers({
-            resolveWritePath: (...args) => resolveWritePath(...args),
-            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
-            aiRelPath: (...args) => aiRelPath(...args),
-            assertNotCognitionPath: (...args) => assertNotCognitionPath(...args),
-            writeLimit: AI_WRITE_LIMIT,
-            readOptionalText: (...args) => readOptionalText(...args),
-            wipeguardRef: () => wipeguardRef(),
-            applyWorkspaceWrite: (...args) => applyWorkspaceWrite(...args),
-            deletePathsLimit: AI_DELETE_PATHS_LIMIT,
-            resolveDeleteEntry: (...args) => resolveDeleteEntry(...args),
-            applyDelete: (...args) => applyDelete(...args),
+            fs: {
+                resolveWritePath: (...args) => resolveWritePath(...args),
+                relPath: (...args) => aiRelPath(...args),
+                writeLimit: AI_WRITE_LIMIT,
+                readOptional: (...args) => readOptionalText(...args),
+                scopeRoot: (...args) => sessionScopeRoot(...args),
+            },
+            wipeguard: () => wipeguardRef(),
+            ops: {
+                applyWrite: (...args) => applyWorkspaceWrite(...args),
+                applyDelete: (...args) => applyDelete(...args),
+                resolveDeleteEntry: (...args) => resolveDeleteEntry(...args),
+                deletePathsLimit: AI_DELETE_PATHS_LIMIT,
+            },
         }),
         // T3-1：命令查询与停止（只读状态 / 停作业，无审批分支）。后台作业四张表由
         // createAISubagents 自持，这里取活引用——归属校验与游标必须和事件侧是同一份。

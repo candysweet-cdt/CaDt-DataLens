@@ -18,6 +18,8 @@
 // 插桩顺序不在这里（计划模式闸 / mcp__ 旁路 / deny 兜底 / 查表 / 预载 留在 executeToolInner）。
 
 import {aiTextOf} from '../../core/ai-constants.ts';
+// C 类纯校验：9 处消费者共用同一段正则（依赖倒置 R1）。
+import {assertNotCognitionPath} from '../../settings/ai-cognition.ts';
 
 // C 类纯函数：原本经 deps 传入，现直接 import（依赖倒置 R1）。
 import {checkWriteFresh} from '../../security/ai-write-guard.ts';
@@ -25,45 +27,48 @@ import {computeLineDiff, diffStats, buildDiffPreview} from '../../chat/ai-diff-v
 import {locateEditTarget, collectDeleteTargets} from '../ai-file-tools.ts';
 
 export type FileWriteBundleDeps = {
-    /** 解析写入路径（越界判定 + 应用数据目录敏感性）。 */
-    resolveWritePath: (...args: any[]) => Promise<any>;
-    /** 会话作用域根（相对路径与 wipe-guard 快照都用它）。 */
-    sessionScopeRoot: (session: any) => string;
-    /** 绝对路径 → 相对路径。 */
-    aiRelPath: (...args: any[]) => string;
-    /** 认知索引卷路径禁止直接写。 */
-    assertNotCognitionPath: (relPath: string) => void;
-    /** 可写上限（256KB）。 */
-    writeLimit: number;
-    /** 读现有文件（不存在返回 exists:false，不抛）。 */
-    readOptionalText: (path: string) => Promise<any>;
+    /** 路径解析与受限读：越界判定、相对化、可写上限、读现有文件、会话作用域根。 */
+    fs: {
+        /** 解析写入路径（越界判定 + 应用数据目录敏感性）。 */
+        resolveWritePath: (...args: any[]) => Promise<any>;
+        /** 绝对路径 → 相对路径。 */
+        relPath: (...args: any[]) => string;
+        /** 可写上限（256KB）。 */
+        writeLimit: number;
+        /** 读现有文件（不存在返回 exists:false，不抛）。 */
+        readOptional: (path: string) => Promise<any>;
+        /** 会话作用域根（相对路径与 wipe-guard 快照都用它）。 */
+        scopeRoot: (session: any) => string;
+    };
     /** wipe-guard 实例（可能为空）。 */
-    wipeguardRef: () => any;
-    /** 统一写盘（审批 / 隔离闸 / 落盘都在里面）。 */
-    applyWorkspaceWrite: (...args: any[]) => Promise<string>;
-    /** oldString → 新内容定位（含 replaceAll 语义与错误文案）。 */
-    /** 删除清单收集（条数上限）。 */
-    deletePathsLimit: number;
-    /** 单条删除目标解析（路径校验 / 敏感性 / 是否存在）。 */
-    resolveDeleteEntry: (...args: any[]) => Promise<any>;
-    /** 统一删除（审批卡 + 回收站 / 永久删除）。 */
-    applyDelete: (...args: any[]) => Promise<string>;
+    wipeguard: () => any;
+    /** 写盘与删除的编排（审批 / 隔离闸 / 落盘都在里面）。 */
+    ops: {
+        /** 统一写盘。 */
+        applyWrite: (...args: any[]) => Promise<string>;
+        /** 统一删除（审批卡 + 回收站 / 永久删除）。 */
+        applyDelete: (...args: any[]) => Promise<string>;
+        /** 单条删除目标解析（路径校验 / 敏感性 / 是否存在）。 */
+        resolveDeleteEntry: (...args: any[]) => Promise<any>;
+        /** 删除条数上限。 */
+        deletePathsLimit: number;
+    };
 };
 
 export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
     return {
         write_file: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('写操作缺少会话上下文');
-            const resolved = await deps.resolveWritePath(input.path, ctx.session);
+            const resolved = await deps.fs.resolveWritePath(input.path, ctx.session);
             const path = resolved.path;
             const outOfWorkspace = resolved.outOfWorkspace;
             const appDataSensitive = resolved.appDataSensitive;
-            const relPath = deps.aiRelPath(deps.sessionScopeRoot(ctx.session), path);
-            deps.assertNotCognitionPath(relPath);
+            const relPath = deps.fs.relPath(deps.fs.scopeRoot(ctx.session), path);
+            assertNotCognitionPath(relPath);
             const content = aiTextOf(input.content);
             if (!content.trim()) throw new Error('文件内容为空');
-            if (content.length > deps.writeLimit) throw new Error('内容过长（上限 256KB）');
-            const existing = await deps.readOptionalText(path);
+            if (content.length > deps.fs.writeLimit) throw new Error('内容过长（上限 256KB）');
+            const existing = await deps.fs.readOptional(path);
             const oldText = existing.exists ? existing.text : '';
             if (existing.exists && oldText === content) return '文件内容未变化：' + relPath;
             if (existing.exists) {
@@ -77,11 +82,11 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             }
             // wipe-guard 写前快照（方案 §4.6）：原文本已在内存，只多一次落盘。
             // 备份尽力而为（失败不阻断写入），落盘前必须完成——否则快到的可能是写入后内容。
-            if (deps.wipeguardRef() && existing.exists) {
-                await deps.wipeguardRef().backupWrite({
+            if (deps.wipeguard() && existing.exists) {
+                await deps.wipeguard().backupWrite({
                     sessionId: ctx.session.id,
                     tool: 'write_file',
-                    ws: deps.sessionScopeRoot(ctx.session),
+                    ws: deps.fs.scopeRoot(ctx.session),
                     relPath,
                     absPath: path,
                     content: oldText,
@@ -91,7 +96,7 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             const ops = computeLineDiff(oldText, content);
             const stats = diffStats(ops);
             const preview = buildDiffPreview(ops);
-            return deps.applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
+            return deps.ops.applyWrite(ctx.session, ctx.toolMessage, {
                 tool: 'write_file',
                 path,
                 relPath,
@@ -111,26 +116,26 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
         },
         edit_file: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('写操作缺少会话上下文');
-            const resolved = await deps.resolveWritePath(input.path, ctx.session);
+            const resolved = await deps.fs.resolveWritePath(input.path, ctx.session);
             const path = resolved.path;
             const outOfWorkspace = resolved.outOfWorkspace;
             const appDataSensitive = resolved.appDataSensitive;
-            const relPath = deps.aiRelPath(deps.sessionScopeRoot(ctx.session), path);
-            deps.assertNotCognitionPath(relPath);
+            const relPath = deps.fs.relPath(deps.fs.scopeRoot(ctx.session), path);
+            assertNotCognitionPath(relPath);
             const oldString = aiTextOf(input.oldString);
             const newString = aiTextOf(input.newString);
             if (!oldString) throw new Error('oldString 不能为空');
             if (oldString === newString) throw new Error('oldString 与 newString 相同，无需修改');
-            if (newString.length > deps.writeLimit) throw new Error('newString 过长（上限 256KB）');
-            const existing = await deps.readOptionalText(path);
+            if (newString.length > deps.fs.writeLimit) throw new Error('newString 过长（上限 256KB）');
+            const existing = await deps.fs.readOptional(path);
             if (!existing.exists) throw new Error('文件不存在：' + relPath + '（新建文件请用 write_file）');
             const text = existing.text;
             // wipe-guard 写前快照（原文本已在内存；备份尽力而为，失败不阻断修改）
-            if (deps.wipeguardRef()) {
-                await deps.wipeguardRef().backupWrite({
+            if (deps.wipeguard()) {
+                await deps.wipeguard().backupWrite({
                     sessionId: ctx.session.id,
                     tool: 'edit_file',
-                    ws: deps.sessionScopeRoot(ctx.session),
+                    ws: deps.fs.scopeRoot(ctx.session),
                     relPath,
                     absPath: path,
                     content: text,
@@ -148,7 +153,7 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             const ops = computeLineDiff(text, next);
             const stats = diffStats(ops);
             const preview = buildDiffPreview(ops);
-            const msg = await deps.applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
+            const msg = await deps.ops.applyWrite(ctx.session, ctx.toolMessage, {
                 tool: 'edit_file',
                 path,
                 relPath,
@@ -171,7 +176,7 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
         },
         delete_path: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('删除操作缺少会话上下文');
-            const collected = collectDeleteTargets(input, deps.deletePathsLimit);
+            const collected = collectDeleteTargets(input, deps.ops.deletePathsLimit);
             // 同上：collected 是 {ok:false,error} | {ok:true,rawList,…} 的联合，ok 的字面量
             // 收窄需要显式断言（原 deps 签名是 any，遮住了这一点）。
             if (!collected.ok) return collected.error;
@@ -182,13 +187,13 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             for (const raw of targets.rawList) {
                 let entry;
                 try {
-                    entry = await deps.resolveDeleteEntry(raw, ctx.session);
+                    entry = await deps.ops.resolveDeleteEntry(raw, ctx.session);
                 } catch (e: any) {
                     return '删除清单未发起（整单拒绝）：' + raw + ' —— ' + ((e && e.message) || e);
                 }
                 entries.push(entry);
             }
-            return deps.applyDelete(ctx.session, ctx.toolMessage, {
+            return deps.ops.applyDelete(ctx.session, ctx.toolMessage, {
                 tool: 'delete_path',
                 entries,
                 permanent: input.permanent === true,

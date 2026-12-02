@@ -309,3 +309,27 @@ export function createAICognition(deps: CognitionDeps) {
 
     return {isEnabled, prefetchTurnCache, turnBlocks, noteRead, noteEditSuccess, baseFor};
 }
+
+/**
+ * `.cadt/cognition` 整树是 AI write_file / edit_file / delete_path 的拒绝路径。
+ *
+ * 从 ai-panel 闭包下沉（依赖倒置 R1）：它有 9 处消费者（file-write-bundle、
+ * ai-delete-path 及若干工具执行体），却一直靠 deps 传递同一段正则。
+ *
+ * 为什么必须拦：卷只能经 cognition_edit 改——write_file 直写会绕过预算 / 规则 /
+ * CAS 校验并污染 CAS 基准；`.state` 与锁文件（树外的 `.cadt/cognition.lock`）由 Go
+ * 独占，被覆盖会打破单写者互斥（atomfile Replace 换掉被锁的旧文件对象）。
+ * 用户手工编辑不受限（人优先）。
+ *
+ * 绝对路径（full 档可写工作区外）也按路径段判定，防止绕过前缀比对。
+ * 语义逐字搬迁自 ai-panel.js:8838。
+ */
+export function assertNotCognitionPath(relPath: unknown): void {
+    const raw = String(relPath || '').replace(/\\/g, '/').toLowerCase();
+    const hit = /(^|\/)\.cadt\/cognition(\.lock|\/|$)/.test(raw)
+        || /(^|\/)\.cadt\/cognition(\.lock|\/)/.test(raw.split('/./').join('/'));
+    if (hit) {
+        throw new Error('认知索引卷与锁文件（.cadt/cognition*）只能经 cognition_edit 维护：'
+            + 'write_file / edit_file 直写会绕过预算、规则与 CAS 校验，覆盖锁文件还会打破单写者互斥。');
+    }
+}
