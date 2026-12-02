@@ -277,7 +277,8 @@ test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威�
 
 test('P6 background_command 分支：沙箱档走 AICommandStartConfined，且先过项目 deny 规则', () => {
     const text = sourceOf('ai/ai-panel.js');
-    const branch = sliceBetween(text, "case 'background_command': {", "case 'check_command': {");
+    // T3-1 起 check_command/stop_command 已迁 command-bundle，background_command 的下一支是 spawn_agent
+    const branch = sliceBetween(text, "case 'background_command': {", "case 'spawn_agent': {");
 
     assert.ok(branch.includes('subSandboxPolicy(ctx.session'), '后台命令也要按会话判定沙箱');
     const sandboxAt = branch.indexOf('if (sandbox) {');
@@ -347,13 +348,16 @@ test('P9 HUD 档位标签、后台拒绝分类与作业归属校验', () => {
     assert.ok(!hud.includes("'沙箱 ' + sandboxModeLabel"), '副标题不再拼「沙箱 …」文本（胶囊已承载）');
 
     const panel = sourceOf('ai/ai-panel.js');
-    const check = sliceBetween(panel, "case 'check_command': {", "case 'stop_command': {");
+    // T3-1：两个 case 已迁 tools/bundles/command-bundle.ts，断言改读 bundle
+    const check = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
+        'check_command: async (input: any, ctx: any) => {', 'stop_command: async (input: any, ctx: any) => {');
     assert.ok(check.includes('st.sandboxDenied'), '后台作业的拒绝只能在轮询时分类');
     assert.ok(check.includes("ctx.toolMessage.activityStatus = 'sandbox-denied'"), '轮询到拒绝要留痕');
 
     // stop_command 的结束标记已换成紧随其后的 spawn_agent（原 schedule_create 已随 AP-15d
     // 迁到 tools/bundles/timer-bundle.ts，不能再当边界）。
-    const stop = sliceBetween(panel, "case 'stop_command': {", "case 'spawn_agent': {");
+    const stop = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
+        'stop_command: async (input: any, ctx: any) => {', '\n    };');
     assert.ok(stop.includes('rootSessionIdOf(ctx.session)'), 'stop_command 必须校验作业归属，不能按 jobId 乱停');
 });
 

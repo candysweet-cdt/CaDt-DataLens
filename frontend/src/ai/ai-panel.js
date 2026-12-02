@@ -181,6 +181,7 @@ import {createCognitionToolHandlers} from './tools/bundles/cognition-bundle.ts';
 import {createEnvToolHandlers} from './tools/bundles/env-bundle.ts';
 import {createTodoToolHandlers} from './tools/bundles/todo-bundle.ts';
 import {createFileWriteToolHandlers} from './tools/bundles/file-write-bundle.ts';
+import {createCommandToolHandlers} from './tools/bundles/command-bundle.ts';
 import {createSessionLease} from './session/ai-session-lease.ts';
 import {createSessionRegistry} from './session/ai-session-registry.ts';
 import {planRemember} from './approval/index.ts';
@@ -10515,78 +10516,6 @@ async function requestApproval(session, toolMessage, info) {
                         : '') +
                     '不要用 run_command 重复执行它。用 check_command 轮询进度，作业结束后向用户汇报结果；需提前终止用 stop_command（jobId 传 ' + job.jobId + '）。';
             }
-            case 'check_command': {
-                const jobId = aiTextOf(input.jobId).trim();
-                if (!jobId) throw new Error('jobId 不能为空');
-                if (!backend.AICommandStatus) throw new Error('当前版本不支持查询后台命令');
-                // 归属校验同 stop_command：输出可能含敏感信息，别的任务树的作业不能按 id 读
-                // （bg-<序号> 的编号可猜，不拦就等于没有会话隔离）。
-                const bgOwner = subagentsMod.bgJobIndexRef().get(jobId);
-                if (bgOwner && ctx && ctx.session && bgOwner.rootSessionId !== rootSessionIdOf(ctx.session)) {
-                    if (ctx.toolMessage) ctx.toolMessage.activityStatus = 'denied';
-                    return '作业 ' + jobId + ' 不属于当前任务（它属于另一个会话），不可读取。';
-                }
-                const since = subagentsMod.bgJobCursorsRef().get(jobId) || 0;
-                const st = await backend.AICommandStatus(jobId, since);
-                subagentsMod.bgJobCursorsRef().set(jobId, Number(st.cursor) || since);
-                syncBgCardState(jobId, st);
-                const stateText = st.state === 'running' ? '运行中' : (st.state === 'exited' ? '已退出' : '不存在');
-                const lines = [
-                    '作业：' + jobId + (st.command ? '（' + st.command + '）' : ''),
-                    '状态：' + stateText +
-                        (st.state === 'exited' ? ' · 退出码：' + st.code : '') +
-                        ' · ' + (Number(st.durationMs) || 0) + ' ms',
-                ];
-                if (st.truncated) lines.push('（最早的部分输出因超出缓冲已被丢弃）');
-                // 后台作业的拒绝发生在输出缓冲里，只能在轮询时分类：Go 侧在作业退出时
-                // 已按 stderr 特征串判定，这里如实转成留痕 status。
-                if (st.sandboxDenied) {
-                    if (ctx && ctx.toolMessage) ctx.toolMessage.activityStatus = 'sandbox-denied';
-                    lines.push('（这条命令被沙箱拒绝：写入超出了允许范围）');
-                }
-                const clip = (text) => {
-                    const value = aiTextOf(text).replace(/\r\n/g, '\n').trimEnd();
-                    return value.length > 16000 ? value.slice(0, 16000) + '\n…（输出已截断）' : value;
-                };
-                const out = clip(st.output);
-                if (st.state === 'notfound') {
-                    lines.push('（作业不存在：可能编号无效，或应用重启后作业已丢失）');
-                } else if (out) {
-                    lines.push('新增输出：\n' + out);
-                } else {
-                    lines.push('（无新增输出）');
-                }
-                return lines.join('\n');
-            }
-            case 'stop_command': {
-                const jobId = aiTextOf(input.jobId).trim();
-                if (!jobId) throw new Error('jobId 不能为空');
-                if (!backend.AICommandStop) throw new Error('当前版本不支持停止后台命令');
-                // 归属校验：只能停「本任务树」起的作业。子代理跑命令后没人看着，
-                // 若允许按 jobId 乱停，一个会话能顺手掐掉另一个会话的后台作业。
-                const owner = subagentsMod.bgJobIndexRef().get(jobId);
-                if (owner && ctx && ctx.session && owner.rootSessionId !== rootSessionIdOf(ctx.session)) {
-                    if (ctx.toolMessage) ctx.toolMessage.activityStatus = 'denied';
-                    return '作业 ' + jobId + ' 不属于当前任务（它属于另一个会话），未停止。只停自己起的作业。';
-                }
-                const st = await backend.AICommandStop(jobId);
-                subagentsMod.bgJobCursorsRef().set(jobId, Number(st.cursor) || 0);
-                syncBgCardState(jobId, st);
-                const lines = ['作业：' + jobId + (st.command ? '（' + st.command + '）' : '')];
-                if (st.state === 'notfound') {
-                    lines.push('状态：不存在（可能已经结束并被清理，或编号无效）');
-                    return lines.join('\n');
-                }
-                lines.push('状态：' + (st.code === -1 ? '已终止' : '已退出') + ' · 退出码：' + st.code + ' · ' + (Number(st.durationMs) || 0) + ' ms');
-                const clip = (text) => {
-                    const value = aiTextOf(text).replace(/\r\n/g, '\n').trimEnd();
-                    return value.length > 16000 ? value.slice(0, 16000) + '\n…（输出已截断）' : value;
-                };
-                const out = clip(st.output);
-                if (out) lines.push('已捕获输出：\n' + out);
-                else lines.push('（无已捕获输出）');
-                return lines.join('\n');
-            }
             case 'spawn_agent': {
                 if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('子代理缺少会话上下文 v2');
                 const mode = String(aiTextOf(input && input.mode) || 'blocking').toLowerCase() === 'background'
@@ -18237,6 +18166,16 @@ async function requestApproval(session, toolMessage, info) {
             deletePathsLimit: AI_DELETE_PATHS_LIMIT,
             resolveDeleteEntry: (...args) => resolveDeleteEntry(...args),
             applyDelete: (...args) => applyDelete(...args),
+        }),
+        // T3-1：命令查询与停止（只读状态 / 停作业，无审批分支）。后台作业四张表由
+        // createAISubagents 自持，这里取活引用——归属校验与游标必须和事件侧是同一份。
+        createCommandToolHandlers({
+            backend: backend,
+            jobOwnerOf: (id) => subagentsMod.bgJobIndexRef().get(id),
+            readCursor: (id) => subagentsMod.bgJobCursorsRef().get(id) || 0,
+            writeCursor: (id, cursor) => { subagentsMod.bgJobCursorsRef().set(id, cursor); },
+            rootSessionIdOf: (...args) => rootSessionIdOf(...args),
+            syncBgCardState: (...args) => syncBgCardState(...args),
         }),
     ]);
 
