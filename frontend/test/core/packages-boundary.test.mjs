@@ -85,6 +85,8 @@ const PACKAGES = [
     {name: 'tool-round', files: ['ai/turn/ai-tool-round.ts']},
     // TE4：起轮编排（取消令牌与替换防线在模块内，宿主只给依赖）。
     {name: 'turn-start', files: ['ai/turn/ai-turn-start.ts']},
+    // TE-SKILLS：技能扫描与按会话根分桶的缓存（缓存随扫描走，槽对象身份稳定）。
+    {name: 'skill-scan', files: ['ai/skills/ai-skill-scan.ts']},
     // N1：消息/审批/提问的读回归一化（纯函数，无 DOM、无状态）。
     {name: 'message-normalize', files: ['ai/chat/ai-message-normalize.ts']},
     // N2：会话记录的读回归一化（同族纯函数）。

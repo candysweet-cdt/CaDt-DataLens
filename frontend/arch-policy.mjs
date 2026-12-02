@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 82,
+        mutable: 81,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -184,7 +184,10 @@ export const SERVICE_TARGETS = [
             + '连「准备闸」compactStartingSessionId 一起走：闸的写点只有这几个函数，读点 15 处'
             + '（忙判定 / 会话登记 / 发送门禁）改走模块导出 compactPreparationSessionId() / '
             + 'compactStartingOf()。state-ownership 是单向守卫（实际 82 < 登记 83 不会红），'
-            + '所以这一格必须手工下调，否则少掉的会在下次改动里悄悄长回来。',
+            + '所以这一格必须手工下调，否则少掉的会在下次改动里悄悄长回来。'
+            + '⑲ TE-SKILLS（82 → 81）：技能扫描与它的按会话根分桶缓存（AI_SKILLS_CACHE_TTL/MAX + '
+            + 'skillsCacheByRoot）一起迁进 ai/skills/ai-skill-scan.ts。缓存随扫描走是关键——'
+            + '「谁写谁清」从此在一个文件里；槽对象按会话根稳定，设置页仍用 .at = 0 就地失效。',
     },
     {
         file: 'main.ts',

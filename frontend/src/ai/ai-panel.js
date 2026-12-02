@@ -53,6 +53,7 @@ import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} fro
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
 import {createAITurnStart} from './turn/ai-turn-start.ts';
+import {createAISkillScan} from './skills/ai-skill-scan.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
@@ -3122,7 +3123,7 @@ export function createAIPanel(options) {
         getPluginLoadErrors,
         refreshPlugins,
         setSessions: (value) => { replaceSessionList(value); },
-        getSkillsCache: () => skillsCacheSlot(skillsCacheKeyOf()),
+        getSkillsCache: () => skillScan.skillsCacheFor(currentSession()),
         getPermissionAudit: () => permissionAudit,
         // 惰性转发：三别名构造于本模块之后（对话框 / 定时任务互引）
         showMemoryDialog: (...args) => showMemoryDialog(...args),
@@ -5956,7 +5957,6 @@ export function createAIPanel(options) {
 
     // 技能扫描顺序对齐 dsh 的本地提供方：rank 越小越优先。
     // plugin=300：工作区(100/200) 之后、应用(400) 之前；插件不覆盖作者自带技能。
-    const AI_SKILL_RANKS = {workspace: 100, workspaceAgents: 200, plugin: 300, app: 400, userAgents: 500, builtin: 600};
 
     let homeDirPromise = null;
     function getAIHomeDir() {
@@ -5980,21 +5980,6 @@ export function createAIPanel(options) {
 
     // 技能来源目录：工作区两档按**会话根**扫（批次 E5），会话的仓库与当前窗口不同时
     // 读到的是本会话的技能；应用数据 / 用户目录 / 内置三档与工作区无关，照旧。
-    async function resolveSkillDirs(sessionOverride) {
-        const dirs = [];
-        const project = aiProjectRoot(sessionOverride || currentSession());
-        if (project) {
-            dirs.push({source: 'workspace', dir: aiNormalizePath(aiJoinPath(project, '.cadt/skills')), rank: AI_SKILL_RANKS.workspace});
-            dirs.push({source: 'workspace-agents', dir: aiNormalizePath(aiJoinPath(project, '.agents/skills')), rank: AI_SKILL_RANKS.workspaceAgents});
-        }
-        const app = aiNormalizePath(await getAIAppDir());
-        if (app) dirs.push({source: 'app', dir: aiNormalizePath(aiJoinPath(app, 'ai-skills')), rank: AI_SKILL_RANKS.app});
-        const home = await getAIHomeDir();
-        if (home) dirs.push({source: 'user-agents', dir: aiNormalizePath(aiJoinPath(home, '.agents/skills')), rank: AI_SKILL_RANKS.userAgents});
-        const builtin = await getAIBuiltinSkillsDir();
-        if (builtin) dirs.push({source: 'builtin', dir: builtin, rank: AI_SKILL_RANKS.builtin});
-        return dirs;
-    }
 
     async function readTextFile(path, maxChars, allowLarge) {
         if (!backend.OpenFile) throw new Error('当前版本不支持读取文件');
@@ -6032,59 +6017,10 @@ export function createAIPanel(options) {
         return backend.ReadVideoAsDataURL(path);
     }
 
-    function parseSkillText(text, fallbackName) {
-        let name = fallbackName;
-        let description = '';
-        let body = text;
-        if (text.startsWith('---')) {
-            const end = text.indexOf('\n---', 3);
-            if (end > 0) {
-                const front = text.slice(3, end);
-                body = text.slice(end + 4).replace(/^\r?\n/, '');
-                for (const line of front.split(/\r?\n/)) {
-                    const nameMatch = line.match(/^\s*name:\s*(.*)$/i);
-                    const descMatch = line.match(/^\s*description:\s*(.*)$/i);
-                    if (nameMatch) name = nameMatch[1].trim().replace(/^["']|["']$/g, '') || name;
-                    if (descMatch) description = descMatch[1].trim().replace(/^["']|["']$/g, '');
-                }
-            }
-        }
-        if (!description) {
-            for (const line of body.split(/\r?\n/)) {
-                const trimmed = line.trim();
-                if (!trimmed || trimmed.startsWith('#') || trimmed === '---') continue;
-                description = trimmed.slice(0, 80);
-                break;
-            }
-        }
-        return {name: name || fallbackName, description: description || '（无描述）', content: text};
-    }
 
     // 技能扫描缓存：按**会话根**分桶（批次 E5）。原来是一个单槽 {at, list}——harness 下
     // 两个会话的根不同，A 会话刚扫完，B 会话就会把 A 的技能表（含 A 的 workspace 技能）当成自己的。
     // 键 = 会话根 key（aiWorkspaceKey，空根单独一格），上限 8 格（超出丢最早插入的一格）。
-    const AI_SKILLS_CACHE_TTL = 5000;
-    const AI_SKILLS_CACHE_MAX = 8;
-    const skillsCacheByRoot = new Map(); // wsKey -> {at, list}
-
-    function skillsCacheKeyOf(session) {
-        const root = sessionScopeRoot(session || currentSession());
-        return root ? aiWorkspaceKey(root) : '';
-    }
-
-    // 取（必要时建）某会话根对应的缓存槽。槽对象身份稳定，`slot.at = 0` 就是就地失效
-    //（设置页 ai-settings-dialog 的 getSkillsCache().at = 0 走这条语义，故不改成整体替换）。
-    function skillsCacheSlot(key) {
-        const hit = skillsCacheByRoot.get(key);
-        if (hit) return hit;
-        if (skillsCacheByRoot.size >= AI_SKILLS_CACHE_MAX) {
-            const oldest = skillsCacheByRoot.keys().next();
-            if (oldest && !oldest.done) skillsCacheByRoot.delete(oldest.value);
-        }
-        const slot = {at: 0, list: []};
-        skillsCacheByRoot.set(key, slot);
-        return slot;
-    }
 
     function skillSourceLabel(source) {
         if (source === 'builtin') return '内置';
@@ -6097,118 +6033,6 @@ export function createAIPanel(options) {
 
     // force=true 强扫；sessionOverride 可选（按会话根取缓存与工作区技能目录）。
     // 兼容把会话当第一参的写法（listSkillsRaw(session)）：对象首参按会话处理，不强扫。
-    async function listSkillsRaw(force, sessionOverride) {
-        let forceScan = force === true;
-        let session = sessionOverride;
-        if (force && typeof force === 'object') {
-            session = force;
-            forceScan = false;
-        }
-        const target = session || currentSession();
-        const cache = skillsCacheSlot(skillsCacheKeyOf(target));
-        if (!forceScan && Date.now() - cache.at < AI_SKILLS_CACHE_TTL) return cache.list;
-        const candidates = [];
-        for (let index = 0; index < AI_BUILTIN_SKILLS.length; index += 1) {
-            const builtin = AI_BUILTIN_SKILLS[index];
-            // 应用操作关闭时 app-operations 技能一并隐藏（避免模型加载用不到的动作表）
-            if (builtin.name === 'app-operations' && !appControlOn()) continue;
-            candidates.push({
-                name: builtin.name,
-                description: builtin.description,
-                path: '',
-                source: 'builtin',
-                content: builtin.content,
-                builtin: true,
-                rank: AI_SKILL_RANKS.builtin,
-                rootOrder: 0,
-                localOrder: index,
-            });
-        }
-        let rootOrder = 0;
-        for (const root of await resolveSkillDirs(target)) {
-            rootOrder += 1;
-            let listing;
-            try {
-                listing = await backend.ReadDir(root.dir, 500);
-            } catch (e) {
-                continue;
-            }
-            const entries = ((listing && listing.entries) || [])
-                .filter((entry) => entry && entry.isDir !== undefined)
-                .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-            let localOrder = 0;
-            for (const entry of entries) {
-                let path = null;
-                let fallback = entry.name;
-                if (entry.isDir) {
-                    path = aiJoinPath(entry.path, 'SKILL.md');
-                    if (!entry.name) fallback = 'skill';
-                } else if (String(entry.name || '').toLowerCase().endsWith('.md')) {
-                    path = entry.path;
-                    fallback = String(entry.name).replace(/\.md$/i, '');
-                }
-                if (!path) continue;
-                let read;
-                try {
-                    read = await readTextFile(path, 64 << 10);
-                } catch (e) {
-                    continue;
-                }
-                const skill = parseSkillText(read.text, fallback);
-                candidates.push({
-                    name: skill.name,
-                    description: skill.description,
-                    path,
-                    source: root.source,
-                    content: read.text,
-                    builtin: false,
-                    rank: root.rank,
-                    rootOrder,
-                    localOrder,
-                });
-                localOrder += 1;
-            }
-        }
-        // 插件注册的斜杠技能（plugin/plugin-skills.js）：与文件技能并列合并。
-        // content() 惰性求值 + 单点超时在纯模块里做；这里只 catch 整体失败（如模块未注入）。
-        if (pluginSkillsMod && typeof pluginSkillsMod.getPluginSkillList === 'function') {
-            let pluginSkills = [];
-            try {
-                pluginSkills = await pluginSkillsMod.getPluginSkillList({
-                    plugin: {id: '', name: ''}, // 基座身份由各技能自己带，这里给空壳占位
-                    workspace: aiProjectRoot(target) || '',
-                    sessionId: target && target.id ? target.id : '',
-                    origin: 'prompt',
-                }) || [];
-            } catch (e) {
-                pluginSkills = [];
-            }
-            for (const skill of pluginSkills) {
-                candidates.push({
-                    ...skill,
-                    builtin: false,
-                    rootOrder: 0,
-                    localOrder: candidates.length,
-                });
-            }
-        }
-        // rank 小者优先；同 rank 按根注册顺序，再按根内条目名顺序，先到先得。
-        candidates.sort((a, b) => a.rank - b.rank || a.rootOrder - b.rootOrder || a.localOrder - b.localOrder);
-        const merged = new Map();
-        for (const candidate of candidates) {
-            if (!merged.has(candidate.name)) merged.set(candidate.name, candidate);
-        }
-        const disabled = new Set((config.disabledSkills || []).map((name) => String(name).toLowerCase()));
-        const hidden = new Set((config.hiddenSkills || []).map((name) => String(name).toLowerCase()));
-        const list = [...merged.values()].map((skill) => ({
-            ...skill,
-            disabled: disabled.has(skill.name.toLowerCase()),
-            hidden: hidden.has(skill.name.toLowerCase()),
-        })).sort((a, b) => a.name.localeCompare(b.name));
-        cache.at = Date.now();
-        cache.list = list;
-        return list;
-    }
 
     async function listSkills(force, sessionOverride) {
         return (await listSkillsRaw(force, sessionOverride)).filter((skill) => !skill.disabled);
@@ -6334,6 +6158,25 @@ export function createAIPanel(options) {
     const pluginToolsMod = opts.pluginTools || null;
     // 插件斜杠技能（plugin/plugin-skills.js）：注册表与求值都在纯模块里，面板只合并候选。
     const pluginSkillsMod = opts.pluginSkills || null;
+
+    // ---------- 技能扫描（TE-SKILLS）----------
+    // 目录解析 / 扫描合并 / 按会话根分桶的 TTL 缓存都在 ai/skills/ai-skill-scan.ts。
+    // 缓存随扫描一起迁出：槽对象按会话根稳定，设置页仍用返回的同一对象就地失效（.at = 0）。
+    const skillScan = createAISkillScan({
+        getConfig: () => config,
+        backend,
+        pluginSkillsMod,
+        currentSession,
+        sessionScopeRoot,
+        aiProjectRoot,
+        aiJoinPath,
+        appControlOn,
+        getAIAppDir,
+        getAIHomeDir,
+        getAIBuiltinSkillsDir,
+        readTextFile,
+    });
+    const listSkillsRaw = (...args) => skillScan.listSkillsRaw(...args);
     // 插件注入的 AI 上下文（plugin/plugin-context.js）：与工具注册表同样由宿主注入
     const pluginContextMod = opts.pluginContext || null;
     // 插件按轮求值的上下文提供者（plugin/plugin-context-provider.js）

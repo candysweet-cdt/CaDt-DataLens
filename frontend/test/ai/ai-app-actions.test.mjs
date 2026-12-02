@@ -277,9 +277,12 @@ test('动作清单无重复', () => {
 // 内置技能在 listSkillsRaw 里的接线（ai-panel.js）：正文直取内置 content、app-operations 按 appControlOn() 隐藏。
 // 这两处只有运行时路径，删掉 / 改回替换函数都不会让其他守卫变红——用静态断言钉住。
 test('listSkillsRaw 接线：content 直取内置正文，app-operations 按开关隐藏', () => {
-    assert.ok(/content: builtin\.content,/.test(panelSrc), '内置技能正文必须直取 builtin.content');
-    assert.ok(/builtin\.name === 'app-operations' && !appControlOn\(\)/.test(panelSrc),
+    // TE-SKILLS：扫描在 ai/skills/ai-skill-scan.ts
+    const skillSrc = readFileSync(new URL('../../src/ai/skills/ai-skill-scan.ts', import.meta.url), 'utf8');
+    assert.ok(/content: builtin\.content,/.test(skillSrc), '内置技能正文必须直取 builtin.content');
+    assert.ok(/builtin\.name === 'app-operations' && !deps\.appControlOn\(\)/.test(skillSrc),
         'app-operations 必须在应用操作关闭时隐藏（技能表跟着消失）');
+    assert.ok(/content: builtin\.content,/.test(panelSrc) === false, '面板里不该再有内置技能扫描的残留拷贝');
     assert.ok(!/builtinSkillText/.test(panelSrc), 'builtinSkillText 已随技能文件化删除，不应再出现');
 });
 
