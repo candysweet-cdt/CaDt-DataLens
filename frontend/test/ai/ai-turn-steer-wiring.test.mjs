@@ -13,6 +13,8 @@ const queue = read('../../src/ai/chat/ai-message-queue.ts');
 const panel = read('../../src/ai/ai-panel.js');
 // S7：压缩生命周期在 ai/session/ai-compact-flow.ts（门禁断言按新位置读）
 const compactFlow = read('../../src/ai/session/ai-compact-flow.ts');
+// TE1/TE2：回合的发请求与收尾在 ai/turn/ai-round-runner.ts
+const roundRunner = read('../../src/ai/turn/ai-round-runner.ts');
 // N1 起 normalizeMessage 在 chat/ai-message-normalize.ts
 const normSrc = read('../../src/ai/chat/ai-message-normalize.ts');
 const estimate = read('../../src/ai/chat/ai-context-estimate.ts');
@@ -202,7 +204,8 @@ test('队列行拖动排序：3×3 点阵手柄 + 标签页式让位插槽', () 
 });
 
 test('startRound：第 2 次及以后请求前 drain，且先落盘再组装请求', () => {
-    const startRound = sliceFunction(panel, 'function startRound(target) {');
+    // 模块里宿主调用统一带 deps. 前缀；本组断言只关心顺序与文案，先抹掉前缀再匹配
+    const startRound = sliceFunction(roundRunner, 'function startRound(target: any) {').replace(/deps\./g, '');
     assert.match(startRound, /s\.roundNo > 1 && queueMod\.hasSteer\(s\.sessionId\)/);
     assert.match(startRound, /queueMod\.drainSteer\(s\.sessionId\)/);
     assert.match(startRound, /steer: true/);
@@ -270,7 +273,7 @@ test('ai-done：stop + pending steer 时新建 assistant 续轮，不复用已�
 });
 
 test('finishStream / stopGeneration：自然结束降级排队，停止或抢占丢弃 steer', () => {
-    const finish = sliceFunction(panel, 'function finishStream(target) {');
+    const finish = sliceFunction(roundRunner, 'function finishStream(target: any) {').replace(/deps\./g, '');
     assert.match(finish, /if \(current\.stopped\) queueMod\.clearSteer\(current\.sessionId\);/);
     assert.match(finish, /else queueMod\.fallbackSteerToQueue\(current\.sessionId\);/);
     assert.ok(finish.indexOf('queueMod.clearSteer') < finish.indexOf('const shouldFlush'));
@@ -281,7 +284,9 @@ test('finishStream / stopGeneration：自然结束降级排队，停止或抢占
     // plan 模式抢占：冲刷前收起待批准的计划卡，否则 takeQueuedItem 静默拦下、
     // 消息永远停在排队框（2026-11-22 实测）。只对停止 / 抢占收尾生效，自然结束不收卡。
     assert.match(finish, /if \(shouldFlush && current\.stopped && session\) \{/);
-    assert.match(finish, /dismissedPlanApproval = planKey;/);
+    // TE2 起「已收起」是宿主状态，模块经 deps 动作读写（getter/setter 口径）
+    assert.match(finish, /isPlanApprovalDismissed\(planKey\)/);
+    assert.match(finish, /dismissPlanApproval\(planKey\)/);
 
     const stop = sliceFunction(panel, 'function stopGeneration(target, byUser, options) {');
     assert.match(stop, /queueMod\.clearSteer\(sessionId\)/);

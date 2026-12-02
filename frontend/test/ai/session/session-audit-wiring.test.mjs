@@ -31,17 +31,19 @@ function sliceFromFn(source, marker) {
     return next < 0 ? source.slice(start) : source.slice(start, next);
 }
 
-const startRound = sliceBetween(panel, 'function startRound(target) {', 'function handleToolRound(');
-const finishStream = sliceFromFn(panel, 'function finishStream(target) {');
+// TE1/TE2：一轮的起止在 ai/turn/ai-round-runner.ts（事件分发仍在 panel）
+const runner = read('../../../src/ai/turn/ai-round-runner.ts');
+const startRound = sliceBetween(runner, 'function startRound(target: any) {', 'function finishStreamError(');
+const finishStream = sliceFromFn(runner, 'function finishStream(target: any) {');
 
 test('startRound：只在回合首个请求写 turn/start', () => {
-    assert.match(startRound, /if \(s\.roundNo === 1\) auditTurnEvent\(/,
+    assert.match(startRound, /if \(s\.roundNo === 1\) (?:deps\.)?auditTurnEvent\(/,
         '缺少「仅首轮」判定会在每个工具续轮重复开回合，interruptedTurnIds 会误报');
     assert.match(startRound, /'start'/);
 });
 
 test('finishStream：收尾写 turn/close，并区分 stop / error / done', () => {
-    assert.match(finishStream, /auditTurnEvent\(/);
+    assert.match(finishStream, /(?:deps\.)?auditTurnEvent\(/);
     assert.match(finishStream, /'close'/);
     assert.match(finishStream, /current\.stopped \? 'stop'/);
     assert.match(finishStream, /status === 'error' \? 'error' : 'done'/);

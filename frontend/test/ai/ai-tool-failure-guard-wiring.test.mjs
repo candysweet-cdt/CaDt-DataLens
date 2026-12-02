@@ -8,6 +8,8 @@ import {fileURLToPath} from 'node:url';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const panelSrc = src('ai/ai-panel.js');
+// TE1/TE2：startRound 在 ai/turn/ai-round-runner.ts
+const runnerSrc = src('ai/turn/ai-round-runner.ts');
 // config 归一化已迁 ai/config/ai-config-normalize.ts（2026-12 拆分）
 const cfgNormSrc = src('ai/config/ai-config-normalize.ts');
 const settingsSrc = src('ai/settings/ai-settings-dialog.ts');
@@ -60,9 +62,9 @@ test('配置闭环：归一化 → 设置渲染 → change 写回 → 持久化'
 });
 
 test('回合首轮 reset 必须在 pre-step 钩子之后（钩子失败不被抹掉）', () => {
-    const at = panelSrc.indexOf("if (s.roundNo === 1) {", panelSrc.indexOf('function startRound('));
+    const at = runnerSrc.indexOf("if (s.roundNo === 1) {", runnerSrc.indexOf('function startRound('));
     assert.ok(at > 0, 'startRound 里必须有首轮分支');
-    const block = panelSrc.slice(at, at + 800);
+    const block = runnerSrc.slice(at, at + 800);
     const hookAt = block.indexOf("fireHook('agent/pre-step'");
     const resetAt = block.indexOf('toolFailureGuard.reset()');
     assert.ok(hookAt > 0 && resetAt > hookAt,

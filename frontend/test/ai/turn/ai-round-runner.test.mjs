@@ -1,0 +1,237 @@
+// ai-round-runner.test.mjs：一轮的「发请求 → 收尾」行为测试（TE1/TE2 迁出后新家）。
+//
+// 这些行为原先只能靠面板里的源码切片间接锁住；迁出后可以直接喂假 deps 驱动。
+// 锁四条不变量：
+//   ① 只处理「传进来的这一条流」——被顶替 / 已注销就不发请求；
+//   ② steer 在轮边界 drain，且「占位 assistant 丢了」「插话后超窗 90%」两条都要回滚成排队；
+//   ③ 收尾只有一个汇点，租约只释放一次（错误路径、停止兜底、正常 done 都汇到 finishStream）；
+//   ④ 上下文溢出错误先收尾再恢复，不能把错误卡留成死路。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAIRoundRunner} from '../../../src/ai/turn/ai-round-runner.ts';
+import {setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
+
+function makeWorld(overrides = {}) {
+    const calls = {sent: [], flushed: [], released: [], steered: [], restored: [], notes: [], messages: [], errors: []};
+    const assistant = {role: 'assistant', content: '', status: 'streaming', reasoning: ''};
+    const user = {role: 'user', content: 'hi', ts: 1};
+    const session = {
+        id: 's1', title: 't', messages: [user, assistant], round: 1, planMode: false,
+        workspace: 'D:/w', todos: [], archivedAt: 0,
+    };
+    const s = {
+        sessionId: 's1', baseRound: 1, roundId: 's1#1-0', roundNo: 0,
+        assistant, profileCfg: {model: 'm1'}, tools: [], systemPrompt: 'SYS', baseSystemPrompt: 'SYS',
+        toolCalls: new Map(), stopped: false, finished: false, leaseHeld: true, changesMark: null,
+        renderTimer: 0, thinkStartedAt: 0, roundStartedAt: 0, firstTokenAt: 0,
+    };
+    const deps = {
+        getConfig: () => ({retryMax: 3}),
+        backend: {AISendChat: (roundId, cfg, messages, tools, retry) => {
+            calls.sent.push({roundId, cfg, messages, tools, retry});
+            return Promise.resolve();
+        }},
+        defaultSystemPrompt: 'SYS', toolRoundLimit: 5, isContextOverflowError: () => false,
+        streamOf: () => s, syncStreamView: () => s, detachStream: (stream) => { calls.detached = stream; },
+        anyStreaming: () => false,
+        sessionById: () => session, currentSession: () => session, currentScopeOf: () => 'read',
+        scopeRootOf: () => 'D:/w', contextWindowOf: () => 100000, sessionModelRef: () => ({profile: null}),
+        toolsForScope: () => [], planModeBlock: () => '',
+        buildApiMessages: (sess, index, sys) => { calls.built = {index, sys}; return [{role: 'system', content: sys}]; },
+        estimateApiMessagesContext: () => ({tokens: 1000}), toolsTokenEstimate: () => 0,
+        getBuildAnchor: () => null, normalizeUsageConfig: () => null,
+        fireHook: () => undefined,
+        queueMod: {
+            hasSteer: () => false, drainSteer: () => [], restoreItems: () => {}, renderMessageQueue: () => {},
+            clearSteer: (id) => calls.steered.push('clear:' + id),
+            fallbackSteerToQueue: (id) => calls.steered.push('fallback:' + id),
+            hasInterject: () => false, itemsForSession: () => [], clearInterject: () => {},
+            renderMessageQueue: () => {},
+        },
+        currentQueueItems: () => [],
+        planApprovalMessage: () => null, planApprovalKey: () => '',
+        isPlanApprovalDismissed: () => true, dismissPlanApproval: () => {},
+        renderMessageQueue: () => {}, flushMessageQueue: (id) => calls.flushed.push(id),
+        flushAgentNotices: () => {},
+        maybeAutoCompact: (sess) => calls.compact = sess.id, clearCompactLoopCounts: () => {},
+        insightMod: {runPendingCompact: () => false},
+        persistSessions: () => {}, queueLogSave: () => {}, releaseTurnLease: (id) => calls.released.push(id),
+        auditTurnEvent: (...args) => calls.messages.push(args), toolFailureGuard: {reset: () => calls.reset = true},
+        isOpen: () => true, renderMessages: () => {}, patchAssistantCard: () => {},
+        setStreamingUI: () => {}, updateContextCount: () => {}, updateScrollButton: () => {},
+        updateComposerTakeover: () => {}, refreshSystemPromptEstimate: () => {}, renderSessionList: () => {},
+        renderQuotaPill: () => {}, setSessionUnread: (...a) => calls.unread = a,
+        cancelLoopGuardPrompt: () => {}, commitThinkTime: () => {}, commitRoundTiming: () => {},
+        turnStartAt: () => 0, stopProcessTicker: () => {}, appendChangesSummary: () => {},
+        activeSessionId: () => 's1', syncSessionWatch: () => {}, notifyTurnFinished: () => {},
+        reportUsageFact: () => {}, usageQuota: () => ({queryAccountUsage: () => Promise.resolve()}),
+        flash: (text, isError) => calls.notes.push({text, isError}), maybeAutoTitle: () => {},
+        recoverContextOverflow: (sess) => calls.overflow = sess.id, orchestration: null,
+        ...overrides,
+    };
+    return {runner: createAIRoundRunner(deps), deps, calls, session, s, assistant, user};
+}
+
+test('startRound：流已被同一会话的新请求顶替 → 一个请求都不发', () => {
+    const w = makeWorld({streamOf: () => ({})});
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length, 0);
+    assert.equal(w.calls.built, undefined);
+});
+
+test('startRound：会话已被删除 → 直接收尾（不留 streaming 占位）', () => {
+    const w = makeWorld({sessionById: () => null});
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length, 0);
+    assert.equal(w.s.finished, true);
+    assert.equal(w.assistant.status, 'done');
+    assert.deepEqual(w.calls.released, ['s1'], '租约必须还回去');
+});
+
+test('startRound：已停止的流不再续轮', () => {
+    const w = makeWorld();
+    w.s.stopped = true;
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length, 0);
+    assert.equal(w.assistant.status, 'stopped');
+    assert.equal(w.s.finished, true);
+});
+
+test('startRound：每 N 轮注入一条系统提醒，且同轮只注入一次', () => {
+    const w = makeWorld();
+    w.s.roundNo = 5; // 第 6 轮（roundNo 自增后 = 6 不触发），改判自增前
+    w.runner.startRound(w.s);
+    const notes = w.session.messages.filter((m) => m.systemNote);
+    assert.equal(notes.length, 1, 'roundNo 到 N 的倍数时注入一次');
+    assert.match(notes[0].content, /工具调用轮次已达/);
+    // 同一轮重入不再重复注入
+    w.session.messages = w.session.messages.filter((m) => !m.systemNote);
+    w.s.lastRoundNote = 5;
+    w.runner.startRound(w.s);
+    assert.equal(w.session.messages.filter((m) => m.systemNote).length, 0);
+});
+
+test('startRound：首轮触发 pre-step 钩子，并把工具失败账清零（顺序在钩子之后）', () => {
+    const order = [];
+    const w = makeWorld({
+        fireHook: (name) => { if (name === 'agent/pre-step') order.push('hook'); },
+        toolFailureGuard: {reset: () => order.push('reset')},
+    });
+    w.runner.startRound(w.s);
+    assert.deepEqual(order, ['hook', 'reset']);
+    assert.ok(w.calls.messages.some((a) => a[2] === 'start'), '首轮要写 turn/start');
+});
+
+test('startRound：第 2 轮起 drain steer，插在 assistant 占位之前并落盘', () => {
+    const w = makeWorld();
+    const steerItems = [{text: '补充一句', attachments: []}];
+    w.deps.queueMod.hasSteer = () => true;
+    w.deps.queueMod.drainSteer = () => steerItems;
+    w.s.roundNo = 1;
+    const insertAt = w.session.messages.indexOf(w.assistant);
+    w.runner.startRound(w.s);
+    const steerMsg = w.session.messages.find((m) => m.steer);
+    assert.ok(steerMsg, 'steer 必须落进历史');
+    assert.equal(steerMsg.content, '补充一句');
+    assert.ok(w.session.messages.indexOf(steerMsg) < w.session.messages.indexOf(w.assistant),
+        'steer 必须插在 assistant 占位之前');
+    assert.ok(insertAt > 0);
+    assert.equal(w.calls.sent.length, 1);
+});
+
+test('startRound：占位 assistant 丢了 → steer 退回队列并收尾，不发请求', () => {
+    const w = makeWorld();
+    w.deps.queueMod.hasSteer = () => true;
+    w.deps.queueMod.drainSteer = () => [{text: 'x', attachments: []}];
+    w.deps.queueMod.restoreItems = () => w.calls.restored.push('queue');
+    w.s.roundNo = 1;
+    w.session.messages = [w.user]; // assistant 不在历史里
+    w.runner.startRound(w.s);
+    assert.deepEqual(w.calls.restored, ['queue'], '这批 steer 不能变成「从未发出的消息」');
+    assert.equal(w.calls.sent.length, 0);
+});
+
+test('startRound：插话后超窗 90% → 改回排队，并用重建后的下标重发请求', () => {
+    const w = makeWorld({contextWindowOf: () => 1000, estimateApiMessagesContext: () => ({tokens: 5000})});
+    w.deps.queueMod.hasSteer = () => true;
+    w.deps.queueMod.drainSteer = () => [{text: 'y', attachments: []}];
+    w.deps.queueMod.restoreItems = () => w.calls.restored.push('queue');
+    w.s.roundNo = 1;
+    w.runner.startRound(w.s);
+    assert.deepEqual(w.calls.restored, ['queue']);
+    assert.ok(w.calls.notes.some((n) => /超过窗口 90%/.test(n.text)));
+    assert.equal(w.calls.sent.length, 1, '回滚后仍要发请求（本轮继续）');
+});
+
+test('startRound：后端 reject → 走 finishStreamError 统一收尾', async () => {
+    const w = makeWorld({
+        backend: {AISendChat: () => Promise.reject(new Error('boom'))},
+    });
+    w.runner.startRound(w.s);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(w.assistant.status, 'error');
+    assert.match(String(w.assistant.error), /boom/);
+    assert.deepEqual(w.calls.released, ['s1'], '错误路径同样要释放租约');
+});
+
+test('finishStream：停止 → 丢弃 steer；自然结束 → 降级排队', () => {
+    const stopped = makeWorld();
+    stopped.s.stopped = true;
+    stopped.runner.finishStream(stopped.s);
+    assert.deepEqual(stopped.calls.steered, ['clear:s1']);
+
+    const natural = makeWorld();
+    natural.runner.finishStream(natural.s);
+    assert.deepEqual(natural.calls.steered, ['fallback:s1']);
+});
+
+test('finishStream：租约只释放一次，在飞标记清掉，未查看时留未读', () => {
+    const w = makeWorld({isOpen: () => false});
+    w.runner.finishStream(w.s);
+    assert.deepEqual(w.calls.released, ['s1']);
+    assert.equal(w.s.leaseHeld, false);
+    assert.equal(w.session.turnInFlight, false);
+    assert.ok(w.calls.unread, '别的会话/面板关着时结束要留「已完成未查看」');
+    // 再收一次不会重复释放
+    w.runner.finishStream(w.s);
+    assert.deepEqual(w.calls.released, ['s1']);
+});
+
+test('finishStream：有排队项就在收尾时冲刷，且先判定 shouldFlush 再冲', () => {
+    const order = [];
+    const w = makeWorld({
+        currentQueueItems: () => [{}],
+        flushMessageQueue: (id) => order.push('flush:' + id),
+    });
+    w.deps.queueMod.itemsForSession = () => [{}];
+    w.runner.finishStream(w.s);
+    assert.ok(order.includes('flush:s1'));
+    // 无排队项时不冲用户队列，改冲信件箱
+    const quiet = makeWorld();
+    let noticeFlushed = false;
+    quiet.deps.flushAgentNotices = () => { noticeFlushed = true; };
+    quiet.runner.finishStream(quiet.s);
+    assert.equal(noticeFlushed, true, '没冲用户队列时必须冲通知');
+});
+
+test('finishStreamError：上下文溢出 → 先收尾再强制压缩恢复', () => {
+    const w = makeWorld({isContextOverflowError: () => true});
+    w.runner.finishStreamError('context length exceeded', w.s);
+    assert.equal(w.s.overflowRecovered, true);
+    assert.equal(w.assistant.status, 'error');
+    assert.deepEqual(w.calls.released, ['s1'], '恢复前必须先收尾释放租约');
+    assert.equal(w.calls.overflow, 's1');
+});
+
+test('finishStreamError：插件可改写错误文案；返回值非字符串时保留原文', () => {
+    const rewritten = makeWorld({fireHook: () => '改写后的错误'});
+    rewritten.runner.finishStreamError('原始错误', rewritten.s);
+    assert.equal(rewritten.assistant.error, '改写后的错误');
+
+    const ignored = makeWorld({fireHook: () => 123});
+    ignored.runner.finishStreamError('原始错误', ignored.s);
+    assert.equal(ignored.assistant.error, '原始错误');
+});
+
+setCompactRun(null);

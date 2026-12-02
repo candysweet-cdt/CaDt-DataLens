@@ -50,6 +50,7 @@ import {pickEvictable} from './session/ai-session-hydration.ts';
 import {compactRun, setCompactRun, compactRunOf} from './session/ai-compact-run.ts';
 import {reloadingSessions, startingTurnSessions, nextStartingTurnSeq, nextCompactPreparationSeq, isCompactPreparationCurrent, compactPreparationAborts, nextSwitchSeq, isSwitchCurrent} from './session/ai-session-inflight.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
+import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
 import {buildGuardNotice} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
@@ -10289,210 +10290,107 @@ async function requestApproval(session, toolMessage, info) {
         return true;
     }
 
-    function startRound(target) {
-        const s = target || syncStreamView();
-        if (!s) return;
-        // 已被同一会话的新请求顶替，或该会话的流已注销：不再续轮
-        if (streams.get(s.sessionId) !== s) return;
-        const session = sessionById(s.sessionId);
-        if (!session) {
-            finishStream(s);
-            return;
-        }
-        if (s.stopped) {
-            if (s.assistant.status === 'streaming') s.assistant.status = 'stopped';
-            finishStream(s);
-            return;
-        }
-        // 对齐 harness：无硬性轮数上限。每 AI_TOOL_ROUND_LIMIT 轮注入一次轻提醒，
-        // 停止只由用户中止、上下文压缩或模型自然结束触发。
-        if (s.roundNo > 0 && s.roundNo % AI_TOOL_ROUND_LIMIT === 0 && s.lastRoundNote !== s.roundNo) {
-            s.lastRoundNote = s.roundNo;
-            // 只进数据层（随请求发给模型 + 回合切分口径），对话区不渲染（msg-silent），
-            // 也不再弹 transient 提示——2026-11-19 作者裁定：这是模型的内部维护信息，不是对话内容
-            session.messages.push({
-                role: 'user',
-                content: '（系统提示）工具调用轮次已达 ' + s.roundNo + '。长任务可以继续执行；如已接近完成，建议适时总结收尾。',
-                status: 'done',
-                ts: Date.now(),
-                systemNote: true,
-            });
-        }
-        s.roundNo += 1;
-        s.roundId = session.id + '#' + s.baseRound + '-' + s.roundNo;
-        // 新一轮开始：上一轮若异常收尾没走权威清除事件，重试/排队提示会挂在 stream 上残留。
-        // roundId 已更新，重绘时按 roundId 校验即可丢弃旧提示；这里主动清掉更彻底。
-        s.retryNote = null;
-        s.queueNote = null;
-        // 插桩点 agent/pre-step（Cordis waterfall）：回合起点，插件可改写 scopeRoot / 返回
-        // 短路标记。只在首轮触发（续轮是同一回合内的工具循环），失败不影响回合。
-        if (s.roundNo === 1) {
-            fireHook('agent/pre-step', undefined, {
-                sessionId: s.sessionId,
-                session,
-                scopeRoot: scopeRootOf(session),
-                stream: s,
-            });
-            // 新回合开始：清空工具连续失败账。放在 pre-step 钩子之后——钩子可能同步调工具，
-            // 它的失败不该被随后的 reset 抹掉。工具循环内的续轮（roundNo>1）不重置，
-            // 否则死循环每轮清零永远熔不断；跨回合 / 换策略后的旧账则不该带进来误判。
-            toolFailureGuard.reset();
-        }
-        // 只在回合的首个请求记 turn/start：roundNo>1 是同一回合内的工具续轮，
-        // 重复记会让「未闭合回合」的判定把所有续轮都算成新回合。
-        if (s.roundNo === 1) auditTurnEvent(s.sessionId, s.sessionId + '#' + s.baseRound, 'start', '');
-        s.thinkStartedAt = 0;
-        s.roundStartedAt = Date.now();
-        s.firstTokenAt = 0;
-        s.toolCalls.clear();
-        // 每轮单独判定：上一轮的重复不能把新 Assistant 消息直接拖进确认卡。
-        s.loopGuard = createLoopGuard();
-        s.loopGuardDisarmedUntil = 0;
-        // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
-        s.plan = !!session.planMode;
-        s.tools = toolsForScope(currentScopeOf(session), !!session.planMode, session);
-        s.systemPrompt = (s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
-            (session.planMode ? '\n\n' + planModeBlock() : '');
-        // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，
-        // 本轮剩余的工具轮仍走旧模型；消息头标签跟随本轮实际请求的模型。
-        if (s.assistant && s.profileCfg && s.profileCfg.model) s.assistant.model = s.profileCfg.model;
-        // 轮边界 drain（对齐 ZCode / pi / cline）：第一次请求前不注入；工具批次全部完成后
-        // （新的 assistant 占位已就位）取出该会话全部 pending steer，落进 session.messages
-        // 的 assistant 之前——落盘的是用户原文，请求里才包 user_steer 模板。
-        // 契约：不跳过正在执行的 tool（工具批次 Promise.all 结束才回到 startRound）。
-        let drainedSteer = null;
-        let drainedSteerMessages = null;
-        if (s.roundNo > 1 && queueMod.hasSteer(s.sessionId)) {
-            drainedSteer = queueMod.drainSteer(s.sessionId);
-            if (drainedSteer.length) {
-                drainedSteerMessages = drainedSteer.map((item) => {
-                    const attachments = item.attachments || [];
-                    const images = attachments.filter((att) => att.kind === 'image')
-                        .map(aiNormalizeImage).filter(Boolean);
-                    const videos = attachments.filter((att) => att.kind === 'video')
-                        .map(aiNormalizeVideo).filter(Boolean);
-                    const quoteMarkup = quoteMarkupFromAttachments(attachments);
-                    let body = quoteMarkup
-                        ? (item.text ? quoteMarkup + '\n\n' + item.text : quoteMarkup)
-                        : (item.text || '');
-                    // 纯附件插话也要有正文：否则 buildApiMessages 跳过模板，模型看不到「轮中补充」语义。
-                    if (!String(body).trim() && (images.length || videos.length)) body = '（附图）';
-                    return {
-                        role: 'user',
-                        content: body,
-                        steer: true,
-                        images,
-                        videos,
-                        ts: Date.now(),
-                    };
-                });
-                const insertAt = session.messages.indexOf(s.assistant);
-                if (insertAt < 0) {
-                    // 占位 assistant 丢了（异常状态）：这批 steer 退回队列，别留在历史里成为从未发出的消息。
-                    queueMod.restoreItems(drainedSteer, 'queue');
-                    queueMod.renderMessageQueue();
-                    finishStream(s);
-                    return;
-                }
-                session.messages.splice(insertAt, 0, ...drainedSteerMessages);
-                persistSessions();
-                queueMod.renderMessageQueue();
-                if (isOpen() && currentSession() === session) renderMessages(true);
-            }
-        }
-        const index = session.messages.indexOf(s.assistant);
-        if (index < 0) {
-            finishStream(s);
-            return;
-        }
-        if (isOpen() && currentSession() === session) {
-            const wrap = el.messages.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
-            if (wrap) updateAssistantElement(wrap, s.assistant, true, {session});
-        }
-        let apiMessages = buildApiMessages(session, index, s.systemPrompt);
-        // 插桩点 agent/request（Cordis waterfall）：请求发出前，插件可改写 apiMessages；
-        // 返回非数组时忽略（防止插件把请求换成垃圾导致整轮崩）。
-        {
-            const hooked = fireHook('agent/request', apiMessages, {
-                sessionId: s.sessionId, session, tools: s.tools, roundId: s.roundId,
-            });
-            if (Array.isArray(hooked)) apiMessages = hooked;
-        }
-        // steer 会增加请求体积：超过窗口 90% 时把这批插话改回排队（不中断本轮，也不强塞超限请求）。
-        if (drainedSteerMessages && drainedSteerMessages.length) {
-            const windowSize = contextWindowOf(session);
-            const tokens = estimateApiMessagesContext(apiMessages, lastBuildAnchor).tokens + toolsTokenEstimate(session);
-            if (windowSize > 0 && tokens > windowSize * 0.9) {
-                const inserted = new Set(drainedSteerMessages);
-                session.messages = session.messages.filter((message) => !inserted.has(message));
-                queueMod.restoreItems(drainedSteer, 'queue');
-                persistSessions();
-                queueMod.renderMessageQueue();
-                if (isOpen() && currentSession() === session) renderMessages(true);
-                flash('插话后上下文将超过窗口 90%，已改回排队（本轮结束后发送）', true);
-                const rebuiltIndex = session.messages.indexOf(s.assistant);
-                apiMessages = buildApiMessages(session, rebuiltIndex >= 0 ? rebuiltIndex : null, s.systemPrompt);
-            }
-        }
-        // 应急收缩首次介入时落一条会话留痕：它只改「发出去的内容」、磁盘历史原样，
-        // 面板占用会突然掉一大截（如 85%→64%），不留痕用户无从知晓发生了什么。
-        // 触发/解除随估算在 90% 线两侧抖动，冷却由 ai-build-metrics 的 shouldMarkShrinkNote 去重。
-        // 注记插在 assistant 占位之前（渲染上出现在本轮回复之前），且不进本轮请求
-        // （组装对 kind=slim-note 直接跳过）。
-        if (lastBuildShrinkPressure() && session && !session._loadError) {
-            const now = Date.now();
-            if (shouldMarkShrinkNote(session, now, SHRINK_NOTE_COOLDOWN_MS)) {
-                const noteMsg = {
-                    role: 'user',
-                    kind: 'slim-note',
-                    systemNote: true,
-                    content: '上下文应急瘦身已介入：本轮请求已把历史工具结果修剪/指针化（会话历史不受影响）',
-                    slimNote: {percent: lastBuildShrinkRatio(), keptToolResults: SHRINK_KEEP_TOOL_RESULTS},
-                    ts: now,
-                    turnStartedAt: 0,
-                };
-                const insertAt = session.messages.indexOf(s.assistant);
-                if (insertAt >= 0) session.messages.splice(insertAt, 0, noteMsg);
-                else session.messages.push(noteMsg);
-                persistSessions();
-                queueLogSave(session);
-                if (isOpen() && currentSession() === session) renderMessages(true);
-            }
-        }
-        try {
-            const result = backend.AISendChat(s.roundId, s.profileCfg, apiMessages, s.tools, config.retryMax);
-            if (result && typeof result.then === 'function') {
-                result.catch((e) => {
-                    if (streams.get(s.sessionId) !== s) return;
-                    finishStreamError((e && e.message) || String(e || '请求失败'), s);
-                });
-            }
-        } catch (e) {
-            finishStreamError((e && e.message) || String(e || '请求失败'), s);
-        }
+    // 按 assistant 消息在当前会话里的下标找卡片并刷新：DOM 细节不进回合模块（TE1）。
+    function patchAssistantCard(session, assistant, streaming) {
+        if (!isOpen() || currentSession() !== session) return;
+        const index = session.messages.indexOf(assistant);
+        if (index < 0) return;
+        const wrap = el.messages.querySelector('.ai-msg.assistant[data-ai-idx="' + index + '"]');
+        if (wrap) updateAssistantElement(wrap, assistant, streaming, {session});
     }
 
-    function finishStreamError(message, target) {
-        const current = target || syncStreamView();
-        if (!current) return;
-        // 插桩点 agent/request-error（Cordis waterfall）：请求失败时，插件可改写错误文案；
-        // 返回非字符串时忽略原文继续。
-        let text = String(message || '请求失败');
-        const hooked = fireHook('agent/request-error', text, {
-            sessionId: current.sessionId, session: sessionById(current.sessionId), roundId: current.roundId,
-        });
-        if (typeof hooked === 'string') text = hooked;
-        const session = sessionById(current.sessionId);
-        // 上下文溢出：先收尾这一轮（释放租约 / 落盘），再强制压缩 + 重发本轮，
-        // 不把「错误卡」留成死路（六份参照 harness 都有这条恢复分支）。
-        const recover = !!session && !current.stopped && !current.overflowRecovered &&
-            aiIsContextOverflowError(text);
-        if (recover) current.overflowRecovered = true;
-        current.assistant.status = 'error';
-        current.assistant.error = text;
-        finishStream(current);
-        if (recover) recoverContextOverflow(session);
+    // 计划卡的「已收起」显示态（宿主 let）：回合模块只判断/设置，不持有。
+    function isPlanApprovalDismissed(key) {
+        return dismissedPlanApproval === key;
     }
+    function dismissPlanApproval(key) {
+        dismissedPlanApproval = key;
+    }
+
+    // 轮末把「自动压缩连击计数」与「溢出恢复计数」清零（两个 Map 留在宿主）。
+    function clearCompactLoopCounts(sessionId) {
+        autoCompactCount.delete(sessionId);
+        overflowRecoveryCount.delete(sessionId);
+    }
+
+    // ---------- 回合执行器（TE1/TE2）----------
+    // 一轮的「发请求 / 错误收尾 / 正常收尾」在 ai/turn/ai-round-runner.ts。这里只接线：
+    // 事件分发（handleEvent）留在主文件——它是六域共用的总线，不是回合逻辑。
+    // 放在 queueMod 之后构造：deps 里的对象（queueMod / insightMod / toolFailureGuard）都是
+    // const，早于它们初始化去取会撞 TDZ；函数依赖都是声明（提升），不受位置影响。
+    const roundRunner = createAIRoundRunner({
+        getConfig: () => config,
+        backend,
+        defaultSystemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
+        toolRoundLimit: AI_TOOL_ROUND_LIMIT,
+        isContextOverflowError: aiIsContextOverflowError,
+        streamOf,
+        syncStreamView,
+        detachStream,
+        anyStreaming,
+        sessionById,
+        currentSession,
+        currentScopeOf,
+        scopeRootOf,
+        contextWindowOf,
+        sessionModelRef,
+        toolsForScope,
+        planModeBlock,
+        buildApiMessages,
+        estimateApiMessagesContext,
+        toolsTokenEstimate,
+        getBuildAnchor: () => lastBuildAnchor,
+        normalizeUsageConfig,
+        fireHook,
+        queueMod,
+        currentQueueItems,
+        planApprovalMessage,
+        planApprovalKey,
+        isPlanApprovalDismissed,
+        dismissPlanApproval,
+        renderMessageQueue,
+        flushMessageQueue,
+        flushAgentNotices,
+        maybeAutoCompact,
+        clearCompactLoopCounts,
+        insightMod,
+        persistSessions,
+        queueLogSave,
+        releaseTurnLease,
+        auditTurnEvent,
+        toolFailureGuard,
+        isOpen,
+        renderMessages,
+        patchAssistantCard,
+        setStreamingUI,
+        updateContextCount,
+        updateScrollButton,
+        updateComposerTakeover,
+        refreshSystemPromptEstimate,
+        renderSessionList,
+        renderQuotaPill,
+        setSessionUnread,
+        cancelLoopGuardPrompt,
+        commitThinkTime,
+        commitRoundTiming,
+        turnStartAt,
+        stopProcessTicker,
+        appendChangesSummary,
+        activeSessionId,
+        syncSessionWatch,
+        notifyTurnFinished,
+        reportUsageFact,
+        usageQuota,
+        flash,
+        maybeAutoTitle,
+        recoverContextOverflow,
+        orchestration,
+    });
+    const startRound = (...args) => roundRunner.startRound(...args);
+    const finishStreamError = (...args) => roundRunner.finishStreamError(...args);
+    const finishStream = (...args) => roundRunner.finishStream(...args);
+
+
 
     // 等「本进程不再持有、也没有别的窗口占用」再继续：回合 / 压缩租约都是异步释放的，
     // 立刻起下一步会被 AISessionLeaseAcquire 判成 busy（表现为「另一窗口正在运行」）。
@@ -10745,155 +10643,6 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    function finishStream(target) {
-        // 只收尾指定的那条流：别的会话可能还在生成，不能碰它们的注册与 UI。
-        const current = target || syncStreamView();
-        if (!current) return;
-        // 回合收尾：日志里落一条 turn/close。崩溃路径走不到这里（进程已死），
-        // 由载入时的未闭合回合检测补 crash。
-        auditTurnEvent(current.sessionId, current.sessionId + '#' + current.baseRound, 'close',
-            current.stopped ? 'stop'
-                : (current.assistant && current.assistant.status === 'error' ? 'error' : 'done'));
-        // 流已结束：挂起的循环确认卡直接收敛，避免用户对着已结束的轮次点停止。
-        cancelLoopGuardPrompt(current, 'stream-ended');
-        if (current.renderTimer) {
-            clearTimeout(current.renderTimer);
-            current.renderTimer = 0;
-        }
-        current.finished = true;
-        const wasViewed = !!(currentSession() && currentSession().id === current.sessionId);
-        commitThinkTime(current);
-        commitRoundTiming(current);
-        if (current.assistant.status === 'streaming') current.assistant.status = 'done';
-        const session = sessionById(current.sessionId);
-        if (session) {
-            const idx = session.messages.indexOf(current.assistant);
-            if (idx >= 0) {
-                current.assistant.finishedAt = Date.now();
-                const started = turnStartAt(session, idx);
-                if (started) current.assistant.turnMs = Math.max(0, current.assistant.finishedAt - started);
-            }
-        }
-        notifyTurnFinished(session, current.assistant, current.stopped);
-        // 编排宿主：回合生命周期事实（自然结束 / 失败 / 用户停止）主动推送，供 Go 区分
-        // no_report / turn_failed；不参与 deadline 计算。
-        if (orchestration && typeof orchestration.onTurnFinished === 'function' && session) {
-            try {
-                orchestration.onTurnFinished(session, {
-                    stopped: !!current.stopped,
-                    status: current.assistant && current.assistant.status,
-                    error: (current.assistant && current.assistant.error) || '',
-                });
-            } catch (e) {}
-        }
-        reportUsageFact(current.sessionId, current.assistant);
-        // 计划模式的最终计划不在这里落盘：未批准不落盘（对话区入口卡 + 虚拟只读预览），
-        // 用户点「执行计划」时才写 <工作区>/.cadt/plan/plan-<会话id>.md（见 acceptPlan 包装）。
-        // 轮已结束：steer 窗口关闭。停止 / 抢占 → 丢弃 pending steer（用户放弃当前任务）；
-        // 自然结束 → 降级为排队，由下面的 shouldFlush 冲刷（不丢消息，也不需要额外续轮路径）。
-        if (current.stopped) queueMod.clearSteer(current.sessionId);
-        else queueMod.fallbackSteerToQueue(current.sessionId);
-        const shouldFlush = queueMod.hasInterject(current.sessionId) ||
-            queueMod.itemsForSession(current.sessionId).length > 0;
-        queueMod.clearInterject(current.sessionId);
-        detachStream(current);
-        if (!anyStreaming()) {
-            stopProcessTicker();
-        }
-        // 本轮文件改动汇总卡（Qoder 风格）：在落盘前追加，保证重放后仍显示
-        appendChangesSummary(session, current.changesMark);
-        // 回合已收尾：清掉在飞标记（所有结束路径——done/error/stopped——都汇到这里，
-        // 包括用户停止的 1.2s 兜底）。残留 = 进程没走到这行就死了。
-        if (session) session.turnInFlight = false;
-        // 用户在别的会话或面板关着时结束：条目上留一个「已完成未查看」，切回来（或打开面板）才清掉。
-        if (session && !current.stopped && (!wasViewed || !isOpen())) {
-            if (current.assistant.status === 'done') setSessionUnread(session, 'done');
-            else if (current.assistant.status === 'error') setSessionUnread(session, 'error');
-        }
-        persistSessions();
-        renderSessionList();
-        queueLogSave(session);
-        if (session) maybeAutoTitle(session);
-        // 终态写盘已入队：whenIdle 等队列排空后再释放回合租约；失败则保持锁。
-        if (current.leaseHeld) {
-            current.leaseHeld = false;
-            releaseTurnLease(current.sessionId);
-        }
-        if (activeSessionId() === current.sessionId) syncSessionWatch(current.sessionId);
-        if (session && wasViewed && isOpen()) {
-            // 正在看的这一轮结束了才重建消息区；后台会话只更新列表与未读标记。
-            renderMessages(true);
-        }
-        if (wasViewed) {
-            setStreamingUI();
-            updateContextCount();
-            // 本轮发送时的提示词含当次附件；结束后按下一轮重新估算（附件已清空）。
-            refreshSystemPromptEstimate(true);
-            updateScrollButton();
-            updateComposerTakeover(true);
-        }
-        if (shouldFlush && current.stopped && session) {
-            // 抢占 / 停止窗口的消息要立即发出：待批准的计划卡收起让路（只改显示、计划保持
-            // pending，队列上方有「计划等待批准 · 查看」入口可回到批准卡）。同时兜住抢占
-            // 瞬间计划尚未提交、收尾时才 pending 的工具竞态；普通停止（无待发消息）与
-            // 自然结束不收卡（自然结束的排队消息按既定语义等用户处理计划）。
-            const plan = planApprovalMessage(session);
-            const planKey = plan ? planApprovalKey(session, plan) : '';
-            if (plan && dismissedPlanApproval !== planKey) {
-                dismissedPlanApproval = planKey;
-                updateComposerTakeover(true);
-                renderMessageQueue();
-            }
-        }
-        if (shouldFlush) {
-            if (session) flushMessageQueue(session.id);
-            const viewing = currentSession();
-            if (viewing && (!session || viewing.id !== session.id)) flushMessageQueue(viewing.id);
-        }
-        // 消费点 2（§4.4 时机 3）：流已注销，残余通知交给空闲唤醒——目标此时空闲就起新一轮，
-        // 否则按忙排队。
-        //
-        // **只在不冲用户队列时才冲通知**：flushMessageQueue 是 async 且不 await，
-        // 它内部的 startSessionTurn 要经过多个 await 才 attachStream，此刻 isSessionBusy
-        // 仍是 false → 紧接着冲通知会**再起一轮**，两轮并发、落败方的 assistant 被置
-        // stopped（子代理审查 #5）。用户队列优先的语义本来也是「这一轮先跑用户消息，
-        // 通知等它结束的边界」——跳过即可，且现在有重试触发器兜底，不会滞留。
-        if (!shouldFlush && session) flushAgentNotices(session.id);
-        // 一轮结束后检查上下文预算：超阈值则自动压缩（不打断生成，此处已无 stream）。
-        // **error 收尾同样要检查**：一轮把上下文堆过阈值后报错收场（限流 / 超窗措辞没命中
-        // 恢复分支），而发送门禁已经拦住新轮——轮末检查若只在 done 时跑，这个会话就永久
-        // 卡死（实测：47 轮的会话停在 94%，最后一轮恰好 error 越阈）。maybeAutoCompact
-        // 内部有阈值判断，估算没过线时本来就是空操作，error 时多调一次没有副作用。
-        // overflowRecovered 的错误已走「强制压缩 + 重发」分支，这里跳过避免双重压缩。
-        if (session && !current.stopped && (current.assistant.status === 'done' || current.assistant.status === 'error')) {
-            if (current.assistant.status === 'done') {
-                autoCompactCount.delete(session.id);
-                overflowRecoveryCount.delete(session.id);
-            }
-            setTimeout(() => {
-                if (!anyStreaming() && !compactRun() && !compactPreparationSessionId() && !currentQueueItems().length) {
-                    // AI 登记的压缩优先于自动压缩：同一时刻只跑一个压缩任务（oneShot 是全局单例）
-                    if (!insightMod.runPendingCompact(session)) maybeAutoCompact(session);
-                }
-            }, 0);
-        }
-        // 轮次完成后自动补查「当前会话绑定账号」的用量（cc-switch 式）：
-        // fire-and-forget——不 await、不 flash、不弹用量层，失败只落 error 缓存，全程静默；
-        // 走 queryAccountUsage 的 autoIntervalMin 节流，避免每轮真发请求（0 = 有缓存就不再查）。
-        // 只认正在查看且自然完成的轮：后台会话 / 停止 / 报错都不打扰。
-        if (session && wasViewed && isOpen() && !current.stopped && current.assistant.status === 'done') {
-            const quotaProfile = sessionModelRef(session).profile;
-            const quotaUsage = quotaProfile && normalizeUsageConfig(quotaProfile.usage);
-            if (quotaProfile && quotaUsage && quotaUsage.enabled) {
-                void usageQuota().queryAccountUsage(quotaProfile).then(() => {
-                    // 补查期间可能已切会话：只刷新仍属于该会话的胶囊
-                    if (currentSession() === session) renderQuotaPill();
-                }).catch(() => {
-                    // 尽力而为的后台补查：查询管线本身不抛，这里兜住意外并静默忽略
-                });
-            }
-        }
-    }
 
     function toolArgsErrorText(name, raw) {
         const snippet = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim().slice(0, 240);

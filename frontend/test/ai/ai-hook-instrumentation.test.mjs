@@ -8,6 +8,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
 const main = read('../../src/main.ts') + read('../../src/shell/ai-panel-deps.ts');
+// TE1/TE2：回合的「发请求 / 收尾」在 ai/turn/ai-round-runner.ts（事件分发仍在 panel）
+const runner = read('../../src/ai/turn/ai-round-runner.ts');
 
 test('面板注入 hookBus getter，延迟求值（总线 loadPlugins 后才初始化）', () => {
     assert.match(panel, /const hookBusOf = \(\) => \{/);
@@ -25,17 +27,18 @@ test('fireHook 走 waterfall 且吞错，不打断回合', () => {
 });
 
 test('三个插桩点：agent/pre-step / agent/request / agent/request-error 都接进回合循环', () => {
-    const startRound = panel.slice(
-        panel.indexOf('function startRound(target) {'),
-        panel.indexOf('function handleToolRound('),
+    // 两个点仍在 startRound 体内，但它已迁进 ai-round-runner.ts
+    const startRound = runner.slice(
+        runner.indexOf('function startRound(target: any) {'),
+        runner.indexOf('function finishStreamError('),
     );
-    assert.match(startRound, /fireHook\('agent\/pre-step'/);
-    assert.match(startRound, /fireHook\('agent\/request'/);
+    assert.match(startRound, /(?:deps\.)?fireHook\('agent\/pre-step'/);
+    assert.match(startRound, /(?:deps\.)?fireHook\('agent\/request'/);
     // request-error 在 finishStreamError 里
-    const errStart = panel.indexOf('function finishStreamError(');
-    const errEnd = panel.indexOf('\n    function ', errStart + 10);
-    const errFn = panel.slice(errStart, errEnd < 0 ? undefined : errEnd);
-    assert.match(errFn, /fireHook\('agent\/request-error'/);
+    const errStart = runner.indexOf('function finishStreamError(');
+    const errEnd = runner.indexOf('\n    function ', errStart + 10);
+    const errFn = runner.slice(errStart, errEnd < 0 ? undefined : errEnd);
+    assert.match(errFn, /(?:deps\.)?fireHook\('agent\/request-error'/);
 });
 
 test('main.js 把 getPluginHookBus 以 getter 注入面板', () => {
@@ -45,7 +48,7 @@ test('main.js 把 getPluginHookBus 以 getter 注入面板', () => {
 });
 
 test('agent/request 的钩子返回值必须是数组才采用（防插件污染请求）', () => {
-    const start = panel.indexOf("fireHook('agent/request'");
-    const chunk = panel.slice(start, start + 400);
+    const start = runner.indexOf("fireHook('agent/request'");
+    const chunk = runner.slice(start, start + 400);
     assert.match(chunk, /Array\.isArray\(hooked\)/);
 });
