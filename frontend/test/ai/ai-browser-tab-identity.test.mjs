@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const panel = read('../../src/ai/ai-panel.js');
+// T5 起 app_control 执行体在 tools/bundles/app-bundle.ts，合并取源
+const panel = read('../../src/ai/ai-panel.js') + read('../../src/ai/tools/bundles/app-bundle.ts');
 const browserTools = read('../../src/ai/tools/ai-browser-tools.ts');
 
 test('ai-panel 从 ai-browser-tools 导入 resolveSessionBrowserTabId', () => {

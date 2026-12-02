@@ -31,6 +31,7 @@ import {createTodoToolHandlers} from '../../src/ai/tools/bundles/todo-bundle.ts'
 import {createFileWriteToolHandlers} from '../../src/ai/tools/bundles/file-write-bundle.ts';
 import {createCommandToolHandlers} from '../../src/ai/tools/bundles/command-bundle.ts';
 import {createPlanToolHandlers} from '../../src/ai/tools/bundles/plan-bundle.ts';
+import {createAppControlToolHandlers} from '../../src/ai/tools/bundles/app-bundle.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -97,6 +98,9 @@ const registryKeys = new Set(
             : [])
         .concat(toolRegistryBlock.includes('createEnvToolHandlers(')
             ? Object.keys(createEnvToolHandlers({}))
+            : [])
+        .concat(toolRegistryBlock.includes('createAppControlToolHandlers(')
+            ? Object.keys(createAppControlToolHandlers({}))
             : [])
         .concat(toolRegistryBlock.includes('createPlanToolHandlers(')
             ? Object.keys(createPlanToolHandlers({}))
@@ -408,9 +412,11 @@ test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队
     assert.ok(/function memoListResultOf\(scope: any, listed: any\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(ctxSrc),
         '域模块 memoListResultOf 应透传 images 与 missingImages 给 AI 面板');
     assert.ok(/memoListResultOf\(/.test(appBrowserMemo), 'app-action-browser-memo 的 get_memo 分支应经域模块整形回传');
-    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage\(ctx\.session/.test(panelSrc),
-        'ai-panel 的 app_control 分支应把 get_memo 图片走 queueSessionImage 入队（轮末 flush）');
-    assert.ok(/贴图 .* 图片过大或无法读取，请 read_image 指定某张/.test(panelSrc),
+    // T5 起 app_control 分支在 tools/bundles/app-bundle.ts（deps.queueSessionImage）
+    const appBundleSrc = readFileSync(new URL('../../src/ai/tools/bundles/app-bundle.ts', import.meta.url), 'utf8');
+    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage\(ctx\.session/.test(appBundleSrc),
+        'app_control 的 get_memo 分支应把图片走 queueSessionImage 入队（轮末 flush）');
+    assert.ok(/贴图 .* 图片过大或无法读取，请 read_image 指定某张/.test(appBundleSrc),
         '超限图片要有文本提示，不得静默丢弃');
 });
 
@@ -442,6 +448,7 @@ test('执行分支不得读取未声明的参数', () => {
         {file: 'ai/tools/bundles/file-write-bundle.ts', keys: ['write_file', 'edit_file', 'delete_path']},
         {file: 'ai/tools/bundles/command-bundle.ts', keys: ['check_command', 'stop_command', 'background_command', 'run_command', 'terminal']},
         {file: 'ai/tools/bundles/plan-bundle.ts', keys: ['ask_user', 'plan_mode', 'submit_plan', 'windows_control_mode']},
+        {file: 'ai/tools/bundles/app-bundle.ts', keys: ['app_control']},
         // AP-15b：记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族。handler 签名同 read-bundle
         // （`name: async (input: any, ctx: any) => {`），故同一套 input 字段对账可直接复用。
         {

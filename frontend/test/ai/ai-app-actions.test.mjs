@@ -295,9 +295,10 @@ test('get_memo：技能表声明贴图自动附加，宿主与面板透传实现
     // 回传结构下沉到 memoListResultOf：images/missingImages 在这里钉死，删任一字段即红。
     assert.ok(/function memoListResultOf\(scope: any, listed: any\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(appActionCtxSrc),
         '域模块 memoListResultOf 应回传 images 与 missingImages 给 AI 面板');
-    const appCase = panelSrc.slice(panelSrc.indexOf("case 'app_control':"));
-    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage/.test(appCase),
-        'ai-panel 的 app_control 分支应把 get_memo 图片入队（轮末 flush）');
+    // T5 起 app_control 执行体在 tools/bundles/app-bundle.ts
+    const appBundle = readFileSync(new URL('../../src/ai/tools/bundles/app-bundle.ts', import.meta.url), 'utf8');
+    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage/.test(appBundle),
+        'app_control 的 get_memo 分支应把图片入队（轮末 flush）');
 });
 
 // open_app_page 是「直接开应用页面标签页」的只读导航动作：技能表用纯 id、宿主不传 root

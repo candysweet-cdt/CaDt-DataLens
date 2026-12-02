@@ -58,7 +58,8 @@ test('接线护栏：五动作三处清单 + 计划模式拦截 + quick-switch �
     const main = read('main.ts');
     // 书签五动作分发已迁 shell/app-action-view.ts（MB7c）
     const appView = read('shell/app-action-view.ts');
-    const panel = read('ai/ai-panel.js');
+    // T5 起 app_control（含计划模式拦截）在 tools/bundles/app-bundle.ts
+    const panel = read('ai/ai-panel.js') + read('ai/tools/bundles/app-bundle.ts');
     const quickSwitch = read('shell/quick-switch.ts');
     const keybindings = read('core/keybindings.ts');
     const actions = ['list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark'];
