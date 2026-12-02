@@ -33,7 +33,7 @@ const BASELINES = {
     'chat/ai-ask-cards.ts': {keys: 8, render: 0, sibling: 0},
     'agent/ai-agent-settings.ts': {keys: 8, render: 0, sibling: 0},
     'settings/ai-cognition-page.ts': {keys: 5, render: 0, sibling: 0},
-    'session/ai-session-insight.ts': {keys: 22, render: 0, sibling: 0},
+    'session/ai-session-insight.ts': {keys: 18, render: 0, sibling: 0},
     'chat/ai-slash.ts': {keys: 22, render: 1, sibling: 0},
     'gen/ai-gen-jobs.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},
@@ -64,7 +64,7 @@ const BASELINES = {
     'settings/ai-schedule.ts': {keys: 36, render: 1, sibling: 0},
     'settings/ai-settings-dialog.ts': {keys: 82, render: 12, sibling: 2},
     'session/ai-session-list.ts': {keys: 53, render: 6, sibling: 1},
-    'agent/ai-subagents.ts': {keys: 54, render: 3, sibling: 0},
+    'agent/ai-subagents.ts': {keys: 53, render: 3, sibling: 0},
     'core/ai-system-context.ts': {keys: 24, render: 0, sibling: 0},
     'session/ai-archive-notice.ts': {keys: 2, render: 0, sibling: 0},
     // R6：38 → 14（5 个纯函数改 import + 5 个渲染回调收成 ui.notify + 8 个同域端口）。

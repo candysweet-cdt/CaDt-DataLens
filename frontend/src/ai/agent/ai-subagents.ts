@@ -30,6 +30,8 @@ import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, 
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {outputReserveOf} from '../session/ai-session-model-ref.ts';
 
 // parseTranscriptLines：磁盘转录（JSONL，一行一条 {role,name,text}）→ 转录条目数组。
 // 格式契约的另一半在 finalizeSubAgent 的落盘处；坏行跳过而不是整份丢弃——重启后
@@ -414,7 +416,6 @@ export type AISubagentsDeps = {
     notifyFailure: any;
     openAgentTab: any;
     openTermTab: any;
-    outputReserveOf: any;
     panel: any;
     persistSessions: any;
     pluginToolDefsForSubagent: any;
@@ -514,7 +515,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 压缩判定需要「窗口大小」与「当前上下文估算」——与主会话同一口径，不另立一套
     const contextWindowOf = ctx.contextWindowOf;
     // 保留预算的输出预留（模型条目 outputWindow / 全局 maxTokens），与主会话同源
-    const outputReserveOf = ctx.outputReserveOf || (() => 0);
     // 实测 usage 锚点：与主会话同一口径（锚点由面板的 buildApiMessages 侧信道提供）
     const getBuildAnchor = ctx.getBuildAnchor || (() => null);
     // 等待原语（ai-inbox-wait.js）：子代理收件箱入队即唤醒在该代理上 wait_agent 的调用方
@@ -2458,7 +2458,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const session = (sub && sub.session) || (record && record.session) || null;
         if (!session) return;
         // 保留预算按 token 计（窗口−输出预留 的 16%，与 dsh 的 retainRatio 对齐）
-        const retainBudget = compactRetainBudget(contextWindowOf(session), outputReserveOf(session));
+        const retainBudget = compactRetainBudget(contextWindowOf(session), outputReserveOf(session, getConfig()));
         const cutoff = computeCompactCutoffByBudget(
             session.messages, retainBudget, (message: any) => estimateApiMessagesTokens([message]), COMPACT_KEEP_TAIL);
         if (cutoff > 0) {

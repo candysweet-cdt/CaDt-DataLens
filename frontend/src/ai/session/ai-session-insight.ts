@@ -18,6 +18,9 @@ function textOf(value: unknown): string {
 
 // baseURL 只留 host：userinfo 与 query 里可能带密钥（?key= / user:pass@）
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
+// 纯函数改 import（依赖倒置 R1）。
+import {aiFormatCompactDuration, aiFormatCompactTokens, sessionUsageTotals} from '../usage/ai-usage-ui.ts';
+import {compactThresholdOf} from '../chat/ai-compact.ts';
 export function baseURLHost(raw: unknown): string {
     const text = textOf(raw).trim();
     if (!text) return '';
@@ -103,9 +106,6 @@ const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai �
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AISessionInsightDeps = {
-    aiFormatCompactDuration: any;
-    aiFormatCompactTokens: any;
-    compactThresholdOf: any;
     contextWindowOf: any;
     currentScopeOf: any;
     ensureSessionLoaded: any;
@@ -121,15 +121,14 @@ export type AISessionInsightDeps = {
     requestActionApproval: any;
     sessionById: any;
     sessionScopeRoot: any;
-    sessionUsageTotals: any;
     startCompact: any;
     streamOf: any;
     toolsTokenEstimate: any;
 };
 
 export function createAISessionInsight(deps: AISessionInsightDeps) {
-    const fmtTokens = deps.aiFormatCompactTokens;
-    const fmtDuration: (ms: unknown) => string = deps.aiFormatCompactDuration || ((ms: unknown) => Math.round((Number(ms) || 0) / 1000) + 's');
+    const fmtTokens = aiFormatCompactTokens;
+    const fmtDuration: (ms: unknown) => string = aiFormatCompactDuration || ((ms: unknown) => Math.round((Number(ms) || 0) / 1000) + 's');
     // 操作留痕：宿主未注入 activityLog 时静默（功能优先，留痕是可选增强）
     const logActivity = (action: string, target: string, detail: Dict): void => {
         if (typeof deps.logActivity !== 'function') return;
@@ -186,7 +185,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
             caliber = '口径=纯字符估算（跨会话无实测锚点，通常偏低 10–30%）';
         }
         const percent = windowSize > 0 ? Math.round(tokens / windowSize * 100) : 0;
-        const threshold = deps.compactThresholdOf(deps.getConfig());
+        const threshold = compactThresholdOf(deps.getConfig());
         const thresholdPct = Math.round(threshold * 100);
         const gap = Math.max(0, Math.round(windowSize * threshold) - tokens);
         const slim = deps.getConfig().aiContextSlim !== false ? '开' : '关';
@@ -245,7 +244,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
     }
 
     function usageLine(target: Dict): string {
-        const totals = deps.sessionUsageTotals(target);
+        const totals = sessionUsageTotals(target);
         const parts = [];
         if (!totals.total && !totals.prompt && !totals.completion) {
             return '用量（累计，含归档）：还没有可统计的用量。';
@@ -285,7 +284,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         if (!isSelf) {
             return '提示：这是别的会话的统计，不能据此推断你自己的剩余上下文；查自己的请不传 sessionId。';
         }
-        const threshold = Math.round(deps.compactThresholdOf(deps.getConfig()) * 100);
+        const threshold = Math.round(compactThresholdOf(deps.getConfig()) * 100);
         return '提示：占用 ≥' + threshold + '% 会自动压缩；要立刻压请调 compact_session（本轮结束后执行）。';
     }
 
