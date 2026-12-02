@@ -46,6 +46,8 @@ import {annotateSandboxError} from './tools/bundles/command-bundle.ts';
 import {cloneConfig} from './config/ai-config-writer.ts';
 // 纯格式化函数（已迁出本文件，零依赖）
 import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
+// 纯工具函数（已迁出本文件，零依赖）
+import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, patchErrorText, patchHashOf, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
@@ -1454,19 +1456,6 @@ export function createAIPanel(options) {
         try { flushAllAgentNotices(); } catch (e) { /* 投递尽力而为，不拦可见性恢复 */ }
     });
 
-    // ---------- 懒加载会话（对齐 dsh 的「列表行 vs 打开后的会话」分层）----------
-    // dsh 用类型把这两层分开：列表行（SessionSummary）类型上就没有 events 字段，正文只在
-    // open() 时才整份校验读一次。这里是原生 JS、没有类型，等价物是运行时标记 `_stub`：
-    //   · `_stub` 会话只有 meta，`messages` 恒为空数组（不是 undefined——很多读取点直接 .length）；
-    //   · 条数等展示一律走 sessionMessageCount()，它读 meta 缓存的 `_msgCount`；
-    //   · 「当会话用」的入口只有三个：switchSession / startSessionTurn / bridgeSwitchSession，
-    //     它们先 ensureSessionLoaded() 再继续，所以界面永远拿不到半加载的会话；
-    //   · 写盘侧另有硬护栏（ai-session-disk.js）：占位只允许写 meta，整份重写一律拒绝。
-    function sessionMessageCount(session) {
-        if (!session) return 0;
-        if (session._stub) return Math.max(0, Number(session._msgCount) || 0);
-        return (session.messages || []).length;
-    }
 
     // 新会话要继承的模型：优先「当前这个会话实际在用的」账号+条目，没有才回落窗口默认。
     // 只看 config.active*（上次显式切换的结果）会与实际脱节——切到一个 pin 着别的模型的
@@ -2611,12 +2600,6 @@ export function createAIPanel(options) {
         return Number(config.maxTokens) || 0;
     }
 
-    // 把选择固定到会话上（发送时 / 手动切换模型时）。
-    function pinSessionModel(session, profile, entry) {
-        if (!session) return;
-        session.profileId = profile ? profile.id : '';
-        session.modelId = entry ? entry.id : '';
-    }
 
     // 窗口默认跟着「实际在用的」模型走：切换会话后把该会话的账号+条目写回 config，
     // 否则 config.active* 会一直停在最后一次显式切换的值上（新会话继承、设置页「当前」
@@ -2727,11 +2710,6 @@ export function createAIPanel(options) {
         return target;
     }
 
-    function updateSessionTitleFromText(session, text) {
-        if (session.title && session.title !== '新会话' && session.title !== '会话') return;
-        const title = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 24);
-        if (title) session.title = title;
-    }
 
     function generatedTitle(text) {
         let value = aiTextOf(text).trim();
@@ -7474,13 +7452,6 @@ async function requestApproval(session, toolMessage, info) {
         renderSessionList();
     }
 
-    function askTimeoutActionOf(ask) {
-        const hasRecommended = (ask.questions || []).some((question) => question.options.some((option) => option.recommended));
-        if (ask.timeoutAction === 'recommended' && !hasRecommended) {
-            return 'ai_decide';
-        }
-        return ask.timeoutAction || 'recommended';
-    }
 
 
 
@@ -7529,13 +7500,6 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    function clearAskTimers(entry) {
-        if (!entry) return;
-        if (entry.timer) clearTimeout(entry.timer);
-        if (entry.ticker) clearInterval(entry.ticker);
-        entry.timer = 0;
-        entry.ticker = 0;
-    }
 
     function settleAsk(key, data) {
         const entry = pendingAsks.get(key);
@@ -8231,11 +8195,6 @@ async function requestApproval(session, toolMessage, info) {
         return message;
     }
 
-    function webToolLimit(value, min, max, fallback) {
-        const n = Math.round(Number(value));
-        if (!Number.isFinite(n) || n <= 0) return fallback;
-        return Math.max(min, Math.min(max, n));
-    }
 
 
 
@@ -9937,22 +9896,7 @@ async function requestApproval(session, toolMessage, info) {
         return true;
     }
 
-    function appToastPreview(text, max) {
-        const clean = String(text || '')
-            .replace(/```[\s\S]*?```/g, ' [代码] ')
-            .replace(/[#>*_`~]/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-        return clean.length > max ? clean.slice(0, max) + '…' : clean;
-    }
 
-    // 页面级焦点判断：只能当兜底。WebView2 在嵌入场景下 hasFocus 会滞留
-    //（切走了还报 true），所以真正说了算的是后端的 AppWindowActive（GetForegroundWindow）。
-    function appInForeground() {
-        if (document.hidden) return false;
-        if (typeof document.hasFocus === 'function') return document.hasFocus();
-        return true;
-    }
 
     // 「本进程有没有窗口在前台」——后端系统级判定优先，拿不到（旧构建 / 非 Windows）再退回页面判断。
     function appReallyForeground() {
@@ -10744,27 +10688,8 @@ async function requestApproval(session, toolMessage, info) {
         return currentScopeOf(currentSession());
     }
 
-    function scopeLabel(scope) {
-        if (scope === 'full') return '完全权限';
-        if (scope === 'auto') return '自动审批';
-        if (scope === 'edit') return '每次询问';
-        return '只读访问';
-    }
 
-    // 权限档图标单一来源：菜单与 composer 胶囊共用，避免两处各写一套映射而漂移。
-    function scopeIcon(scope) {
-        if (scope === 'full') return 'warn';
-        if (scope === 'auto') return 'zap';
-        if (scope === 'edit') return 'shield';
-        return 'eye';
-    }
 
-    function scopeDescription(scope) {
-        if (scope === 'full') return '不再询问，可自由访问用户的文件、终端和网络';
-        if (scope === 'auto') return '仅在检测到潜在风险时询问（页面点击 / 输入也会问）';
-        if (scope === 'edit') return '执行命令、修改工作区文件前，始终询问';
-        return '只能查看文件与页面，不执行修改';
-    }
 
     function updateScopeUI() {
         const session = currentSession();
@@ -11250,22 +11175,6 @@ async function requestApproval(session, toolMessage, info) {
         return (entry && entry.model) || (profile && profile.name) || '';
     }
 
-    function appendModelSwitchNote(session, note) {
-        session.messages.push({
-            role: 'user',
-            kind: 'model-switch',
-            systemNote: true,
-            content: '模型已从 ' + note.from + ' 更改为 ' + note.to,
-            modelNote: {
-                from: note.from,
-                to: note.to,
-                account: note.account || '',
-                effort: note.effort || '',
-            },
-            ts: Date.now(),
-            turnStartedAt: 0,
-        });
-    }
 
     function recordModelSwitch(fromProfile, fromEntry, toProfile, toEntry) {
         const session = currentSession();
@@ -11823,26 +11732,7 @@ async function requestApproval(session, toolMessage, info) {
         showContextMenu(items, event.clientX, event.clientY);
     }
 
-    function attachmentsFromImages(images) {
-        return (images || []).filter((image) => image && image.data).map((image) => ({
-            kind: 'image',
-            label: image.name || '图片',
-            mime: image.mime,
-            data: image.data,
-            width: image.width,
-            height: image.height,
-        }));
-    }
 
-    function attachmentsFromVideos(videos) {
-        return (videos || []).filter((video) => video && video.data).map((video) => ({
-            kind: 'video',
-            label: video.name || '视频',
-            mime: video.mime,
-            data: video.data,
-            bytes: video.bytes,
-        }));
-    }
 
     // sessionOverride：支线标签页里的重试。面板路径走输入区附件条；标签页不碰面板
     // composer——媒体附件随轮直接带给 startSessionTurn。
@@ -12102,12 +11992,6 @@ async function requestApproval(session, toolMessage, info) {
         };
     }
 
-    // 编辑区高度自适应：跟着内容长，上限 520px（与 CSS max-height 同口径，到顶后内部滚动）。
-    function autoGrowInline(input) {
-        if (!input) return;
-        input.style.height = 'auto';
-        input.style.height = Math.min(520, Math.max(88, input.scrollHeight || 88)) + 'px';
-    }
 
     // 退出编辑态并整面重画（编辑是低频操作，keepScroll 让滚动位置不跳）。
     function endInlineEdit() {
@@ -14926,21 +14810,7 @@ async function requestApproval(session, toolMessage, info) {
 
     const patchAttempts = new Map(); // patchHash -> {count, lastCode, at}
 
-    function patchHashOf(text) {
-        let h = 2166136261;
-        const s = String(text || '');
-        for (let i = 0; i < s.length; i += 1) {
-            h ^= s.charCodeAt(i);
-            h = Math.imul(h, 16777619);
-        }
-        return (h >>> 0).toString(16) + '-' + s.length;
-    }
 
-    function patchErrorText(code, message, detail, retryable) {
-        const lines = ['【patch:error】code=' + code + ' retryable=' + (retryable ? 'yes' : 'no'), message || ''];
-        if (detail) lines.push(detail);
-        return lines.join('\n');
-    }
 
     // 补丁应用结果的文本（AI 面向）。extras.okTotal = 预检可应用的文件总数：部分应用
     // （partial / 用户取消勾选冲突文件）时，未勾选的文件不在 PatchApply 结果里，
