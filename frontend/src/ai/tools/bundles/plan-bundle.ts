@@ -17,6 +17,15 @@
 
 import {aiTextOf} from '../../core/ai-constants.ts';
 
+// C 类纯函数：原本经 deps 传入，现直接 import（依赖倒置 R1）。
+import {
+    normalizePlanSections, planSectionsChars, planMarkdownFrom,
+    planDigest, normalizeActivePlan,
+} from '../../core/ai-plan-file.ts';
+import {normalizePlanDeclaredCommands} from '../../security/ai-command-rules.ts';
+import {controlModeActionOf, desktopAvailabilityMessage} from '../ai-desktop-control.ts';
+import {AI_CHAT_INPUT_LIMIT} from '../../core/ai-constants.ts';
+
 export type PlanBundleDeps = {
     /** 按 id 查会话（判「是不是子会话」用）。 */
     sessionById: (id: string) => any;
@@ -28,13 +37,6 @@ export type PlanBundleDeps = {
     setPlanMode: (enabled: boolean, silent: boolean, immediate: boolean, session: any) => boolean;
 
     // ---- submit_plan ----
-    normalizePlanSections: (input: any) => any[];
-    planSectionsChars: (sections: any[]) => number;
-    planMarkdownFrom: (plan: {title: string; sections: any[]}) => string;
-    aiChatInputLimit: number;
-    planDigest: (text: string) => {lines: number; chars: number};
-    normalizePlanDeclaredCommands: (input: any) => any[];
-    normalizeActivePlan: (plan: any) => any;
     currentScopeOf: (session: any) => string;
     persistSessions: () => void;
     isOpen: () => boolean;
@@ -42,13 +44,11 @@ export type PlanBundleDeps = {
     renderMessages: (force: boolean) => void;
 
     // ---- windows_control_mode ----
-    controlModeActionOf: (input: any) => string;
     desktopMod: any;
     releaseDesktopControl: (session: any) => any;
     desktopInputGuard: () => Promise<{ok: boolean; message?: string}>;
     refreshDesktopAvailability: () => Promise<any>;
     desktopAvailability: any;
-    desktopAvailabilityMessage: (avail: any) => string;
 };
 
 export function createPlanToolHandlers(deps: PlanBundleDeps) {
@@ -85,8 +85,8 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             // 应用拼成完整文档——比「整篇长参数」（模型会交摘要）和「固定六字段」
             // （文档被压成填表）都好。steps 容错 / 旧字段全部移除。
             const rejects = Number(assistant.planRejects) || 0;
-            const sections = deps.normalizePlanSections(input.sections);
-            const sectionChars = deps.planSectionsChars(sections);
+            const sections = normalizePlanSections(input.sections);
+            const sectionChars = planSectionsChars(sections);
             const missing: string[] = [];
             if (sections.length < 3) missing.push('sections（至少 3 个小节，按你的设计逻辑自由分节）');
             if (sectionChars < 300) {
@@ -99,12 +99,12 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
                     '。请按 title / sections[{heading, body}] 重新提交——每节 body 写实写全' +
                     '（涉及文件逐行列出、实施步骤按顺序、细节不省略），不是一句摘要或状态说明。');
             }
-            const planText = deps.planMarkdownFrom({title: aiTextOf(input.title), sections});
-            if (planText.length > deps.aiChatInputLimit) {
-                throw new Error('计划过长（' + planText.length + ' 字符，上限 ' + deps.aiChatInputLimit + '）');
+            const planText = planMarkdownFrom({title: aiTextOf(input.title), sections});
+            if (planText.length > AI_CHAT_INPUT_LIMIT) {
+                throw new Error('计划过长（' + planText.length + ' 字符，上限 ' + AI_CHAT_INPUT_LIMIT + '）');
             }
             // 长度兜底**不放行**：占位话绝不收下——宁可让循环守卫停住，也不能把废话当计划弹审批。
-            const planShape = deps.planDigest(planText);
+            const planShape = planDigest(planText);
             if (planShape.lines < 4 || planShape.chars < 120) {
                 assistant.planRejects = rejects + 1;
                 throw new Error('计划过短（' + planShape.lines + ' 行 · ' + planShape.chars +
@@ -116,7 +116,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             let commandNotes = '';
             if (Array.isArray(input.commands) && input.commands.length &&
                 deps.currentScopeOf(ctx.session) !== 'full') {
-                declaredCommands = deps.normalizePlanDeclaredCommands(input.commands);
+                declaredCommands = normalizePlanDeclaredCommands(input.commands);
                 if (declaredCommands.length) {
                     const grants: string[] = [];
                     const withheld: string[] = [];
@@ -134,7 +134,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             }
             // 计划的唯一真源：session.activePlan（审批卡 / 落盘 / 回注 / 列表角标都读它）。
             // 消息不再承载计划内容——对话区只留 submit_plan 工具卡。
-            ctx.session.activePlan = deps.normalizeActivePlan({
+            ctx.session.activePlan = normalizeActivePlan({
                 title: aiTextOf(input.title).replace(/\s+/g, ' ').trim().slice(0, 120),
                 markdown: planText,
                 declaredCommands: declaredCommands || undefined,
@@ -151,7 +151,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
         windows_control_mode: async (input: any, ctx: any) => {
             const session = ctx && ctx.session;
             if (!session) throw new Error('windows_control_mode 缺少会话上下文');
-            const action = deps.controlModeActionOf(input);
+            const action = controlModeActionOf(input);
             if (action === 'status') {
                 return deps.desktopMod.activeOn(session)
                     ? '当前处于桌面控制模式：桌面工具可用。任务结束后请 action=exit 交还控制权。'
@@ -192,7 +192,7 @@ export function createPlanToolHandlers(deps: PlanBundleDeps) {
             // 启动中 / 启动失败各说各的），别一律报「未安装」——那会把已安装却启动失败的
             // 用户引到一个不存在的安装按钮上。
             const avail = await deps.refreshDesktopAvailability();
-            if (avail.kind !== deps.desktopAvailability.READY) return deps.desktopAvailabilityMessage(avail);
+            if (avail.kind !== deps.desktopAvailability.READY) return desktopAvailabilityMessage(avail);
             return '桌面工具尚未注册到本会话（可能刚要连上）：请稍后重试 windows_control_mode(action=enter)。';
         },
     };
