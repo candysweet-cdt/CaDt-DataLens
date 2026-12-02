@@ -17,13 +17,13 @@ export type AIAgentViewDeps = {
     ui: AIUiPort;
     agentRegistry: any;
     el: any;
-    enhanceAnswerBody: any;
-    ensureSessionLoaded: any;
-    flash: any;
-    getSessions: any;
-    isFloatWindow: any;
-    openAgentTab: any;
-    sessionById: any;
+    enhanceAnswerBody: (...args: any[]) => any;
+    ensureSessionLoaded: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getSessions: (...args: any[]) => any;
+    isFloatWindow: (...args: any[]) => any;
+    openAgentTab: (...args: any[]) => any;
+    sessionById: (...args: any[]) => any;
 };
 
 export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {

@@ -36,24 +36,24 @@ type RulesTable = ReturnType<typeof normalizePermissionRules>;
 export type AIPermissionSettingsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    aiNormalizePath: any;
-    aiPathKey: any;
-    aiProjectRoot: any;
-    aiWorkspaceKey: any;
+    aiNormalizePath: (...args: any[]) => any;
+    aiPathKey: (...args: any[]) => any;
+    aiProjectRoot: (...args: any[]) => any;
+    aiWorkspaceKey: (...args: any[]) => any;
     backend: any;
-    currentSession: any;
-    flash: any;
-    getConfig: any;
-    getPermissionAudit: any;
-    getPluginCommandClassifiers: any;
-    getPluginLoadErrors: any;
+    currentSession: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
+    getPermissionAudit: (...args: any[]) => any;
+    getPluginCommandClassifiers: (...args: any[]) => any;
+    getPluginLoadErrors: (...args: any[]) => any;
     getScopeRoot: any;
-    getSessions: any;
-    localClassifier: any;
-    openSettings: any;
+    getSessions: (...args: any[]) => any;
+    localClassifier: (...args: any[]) => any;
+    openSettings: (...args: any[]) => any;
     opt: any;
-    readTextFile: any;
-    saveAIConfig: any;
+    readTextFile: (...args: any[]) => any;
+    saveAIConfig: (...args: any[]) => any;
 };
 
 export function createAIPermissionSettings(ctx: AIPermissionSettingsDeps, extras: any) {

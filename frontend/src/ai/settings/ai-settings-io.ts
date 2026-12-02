@@ -31,14 +31,14 @@ export type AISettingsIODeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
     backend: any;
-    flash: any;
-    getConfig: any;
-    invalidateSkillsCache: any;
-    isOpen: any;
+    flash: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
+    invalidateSkillsCache: (...args: any[]) => any;
+    isOpen: (...args: any[]) => any;
     opt: any;
-    promptById: any;
-    readTextFile: any;
-    saveAIConfig: any;
+    promptById: (...args: any[]) => any;
+    readTextFile: (...args: any[]) => any;
+    saveAIConfig: (...args: any[]) => any;
 };
 
 export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {

@@ -75,7 +75,7 @@ export function nextRailScroll(scrollTop?: any, deltaY?: any, viewportHeight?: a
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type SessionRailDeps = {
-    onJump: any;
+    onJump: (...args: any[]) => any;
     panel: any;
 };
 

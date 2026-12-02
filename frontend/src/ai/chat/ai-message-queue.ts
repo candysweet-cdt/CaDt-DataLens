@@ -117,7 +117,7 @@ function copyQueueItem(item: any) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type QueueModelDeps = {
-    onChange: any;
+    onChange: (...args: any[]) => any;
 };
 
 export function createQueueModel(options: QueueModelDeps) {
@@ -299,32 +299,32 @@ export function createQueueModel(options: QueueModelDeps) {
 export type AIMessageQueueDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    captureComposerMessage: any;
-    compactOf: any;
-    currentPendingAskEntry: any;
-    currentQueueItems: any;
-    currentSession: any;
-    describeTurnFailure: any;
-    editQueuedMessage: any;
+    captureComposerMessage: (...args: any[]) => any;
+    compactOf: (...args: any[]) => any;
+    currentPendingAskEntry: (...args: any[]) => any;
+    currentQueueItems: (...args: any[]) => any;
+    currentSession: (...args: any[]) => any;
+    describeTurnFailure: (...args: any[]) => any;
+    editQueuedMessage: (...args: any[]) => any;
     el: any;
-    flash: any;
-    getAttachments: any;
-    getDismissedPlanApproval: any;
-    getStream: any;
-    handleSlashText: any;
+    flash: (...args: any[]) => any;
+    getAttachments: (...args: any[]) => any;
+    getDismissedPlanApproval: (...args: any[]) => any;
+    getStream: (...args: any[]) => any;
+    handleSlashText: (...args: any[]) => any;
     inboxWaiters: any;
-    notifyFailure: any;
-    onQueueOverBudget: any;
-    planApprovalMessage: any;
-    positionOverlays: any;
-    sessionById: any;
-    setDismissedPlanApproval: any;
-    setSessionUnread: any;
-    startSessionTurn: any;
-    stopGeneration: any;
+    notifyFailure: (...args: any[]) => any;
+    onQueueOverBudget: (...args: any[]) => any;
+    planApprovalMessage: (...args: any[]) => any;
+    positionOverlays: (...args: any[]) => any;
+    sessionById: (...args: any[]) => any;
+    setDismissedPlanApproval: (...args: any[]) => any;
+    setSessionUnread: (...args: any[]) => any;
+    startSessionTurn: (...args: any[]) => any;
+    stopGeneration: (...args: any[]) => any;
     streams: any;
-    syncStreamView: any;
-    videoSteerAllowed: any;
+    syncStreamView: (...args: any[]) => any;
+    videoSteerAllowed: (...args: any[]) => any;
 };
 
 export function createAIMessageQueue(ctx: AIMessageQueueDeps) {

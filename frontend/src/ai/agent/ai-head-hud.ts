@@ -34,17 +34,17 @@ export type AIHeadHudDeps = {
     ui: AIUiPort;
     agentRegistry: any;
     bgJobIndex: any;
-    currentSession: any;
+    currentSession: (...args: any[]) => any;
     el: any;
-    flash: any;
-    getChipsPopKind: any;
-    getSessions: any;
-    openAgentTeamTab: any;
-    openTermTab: any;
+    flash: (...args: any[]) => any;
+    getChipsPopKind: (...args: any[]) => any;
+    getSessions: (...args: any[]) => any;
+    openAgentTeamTab: (...args: any[]) => any;
+    openTermTab: (...args: any[]) => any;
     panel: any;
-    reconcileBgJobs: any;
-    sessionById: any;
-    setChipsPopKind: any;
+    reconcileBgJobs: (...args: any[]) => any;
+    sessionById: (...args: any[]) => any;
+    setChipsPopKind: (...args: any[]) => any;
 };
 
 export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {

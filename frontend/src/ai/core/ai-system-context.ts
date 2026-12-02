@@ -70,7 +70,7 @@ export type AISystemContextDeps = {
     config: any;
     currentScopeOf: any;
     effectiveSystemPrompt: any;
-    getScopeRoot: any;
+    getScopeRoot: (...args: any[]) => any;
     getWorkspaceContext: any;
     listEnvVarsForAI: any;
     listSkills: any;

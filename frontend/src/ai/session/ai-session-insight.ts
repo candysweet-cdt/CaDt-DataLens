@@ -115,7 +115,7 @@ export type AISessionInsightDeps = {
     getConfig: any;
     getUsageSnapshot: any;
     isSessionIdle: any;
-    logActivity: any;
+    logActivity: (...args: any[]) => any;
     persistSessions: any;
     profileOf: any;
     requestActionApproval: any;

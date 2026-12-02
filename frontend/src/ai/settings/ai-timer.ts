@@ -138,16 +138,16 @@ export type AITimerDeps = {
     closeDialog: any;
     dialogButton: any;
     dialogNode: any;
-    enhanceSelect: any;
-    flash: any;
-    getBackend: any;
-    getChip: any;
-    getSessionId: any;
-    onFire: any;
-    onTimersChanged: any;
+    enhanceSelect: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getBackend: (...args: any[]) => any;
+    getChip: (...args: any[]) => any;
+    getSessionId: (...args: any[]) => any;
+    onFire: (...args: any[]) => any;
+    onTimersChanged: (...args: any[]) => any;
     openDialog: any;
     session: any;
-    togglePop: any;
+    togglePop: (...args: any[]) => any;
 };
 
 export function createAITimer(ctx: AITimerDeps) {

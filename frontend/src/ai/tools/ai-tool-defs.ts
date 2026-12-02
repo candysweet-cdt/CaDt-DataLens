@@ -1430,20 +1430,20 @@ export const AI_TOOL_GROUPS = [
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIToolDefsDeps = {
-    appControlOn: any;
-    cognitionOn: any;
+    appControlOn: (...args: any[]) => any;
+    cognitionOn: (...args: any[]) => any;
     desktopDefsForSession: any;
     desktopEnabledOn: any;
     desktopInstalledOn: any;
     externalToolsOn: any;
     genModelsOn: any;
     mcpToolDefs: any;
-    orchestrationInfoOf: any;
+    orchestrationInfoOf: (...args: any[]) => any;
     pluginToolCatalog: any;
     pluginToolDefs: any;
     subAgentModelChoices: any;
-    subAgentRounds: any;
-    videoCapableOf: any;
+    subAgentRounds: (...args: any[]) => any;
+    videoCapableOf: (...args: any[]) => any;
 };
 
 export function createAIToolDefs(ctx: AIToolDefsDeps) {

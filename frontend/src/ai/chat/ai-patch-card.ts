@@ -15,16 +15,16 @@ export type AIPatchCardDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
     AI_CHEVRON_SVG: any;
-    decideApproval: any;
+    decideApproval: (...args: any[]) => any;
     el: any;
-    getApprovalTakeoverCollapsed: any;
-    getApprovalTakeoverKey: any;
-    notifyWaiting: any;
-    openPath: any;
+    getApprovalTakeoverCollapsed: (...args: any[]) => any;
+    getApprovalTakeoverKey: (...args: any[]) => any;
+    notifyWaiting: (...args: any[]) => any;
+    openPath: (...args: any[]) => any;
     pendingApprovals: any;
-    persistSessions: any;
-    setApprovalTakeoverCollapsed: any;
-    setApprovalTakeoverKey: any;
+    persistSessions: (...args: any[]) => any;
+    setApprovalTakeoverCollapsed: (...args: any[]) => any;
+    setApprovalTakeoverKey: (...args: any[]) => any;
 };
 
 export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {

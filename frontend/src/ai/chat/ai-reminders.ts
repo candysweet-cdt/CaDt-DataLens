@@ -123,13 +123,13 @@ const REMINDER_STYLE = `
  */
 export type AIRemindersDeps = {
     closeDialog: any;
-    currentSession: any;
+    currentSession: (...args: any[]) => any;
     dialogButton: any;
     dialogNode: any;
-    flash: any;
+    flash: (...args: any[]) => any;
     openDialog: any;
     panel: any;
-    persistSessions: any;
+    persistSessions: (...args: any[]) => any;
 };
 
 export function createAIReminders(ctx: AIRemindersDeps) {

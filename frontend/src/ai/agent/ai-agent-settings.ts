@@ -24,14 +24,14 @@ import {
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIAgentSettingsDeps = {
-    askConfirm: any;
-    closeAIDialog: any;
-    dialogButton: any;
-    enhanceSelect: any;
-    flash: any;
-    getConfig: any;
-    openAIDialog: any;
-    saveAIConfig: any;
+    askConfirm: (...args: any[]) => any;
+    closeAIDialog: (...args: any[]) => any;
+    dialogButton: (...args: any[]) => any;
+    enhanceSelect: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
+    openAIDialog: (...args: any[]) => any;
+    saveAIConfig: (...args: any[]) => any;
 };
 
 export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {

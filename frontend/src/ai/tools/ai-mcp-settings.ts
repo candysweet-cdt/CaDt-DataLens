@@ -104,13 +104,13 @@ export function mcpApplyServerEnabled(config: any, name: any, enabled: any) {
  */
 export type AIMcpSettingsDeps = {
     backend: any;
-    closeAIDialog: any;
-    confirmAction: any;
-    dialogButton: any;
-    flash: any;
-    getMcpState: any;
-    onChanged: any;
-    openAIDialog: any;
+    closeAIDialog: (...args: any[]) => any;
+    confirmAction: (...args: any[]) => any;
+    dialogButton: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getMcpState: (...args: any[]) => any;
+    onChanged: (...args: any[]) => any;
+    openAIDialog: (...args: any[]) => any;
 };
 
 export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {

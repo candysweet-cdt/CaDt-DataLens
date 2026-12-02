@@ -68,27 +68,27 @@ export function findSkillBySlashToken(skills: Dict[] | null | undefined, token: 
 export type AISlashDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    addAttachment: any;
-    attachSkillByName: any;
-    clearCurrentSession: any;
-    contextSummaryText: any;
+    addAttachment: (...args: any[]) => any;
+    attachSkillByName: (...args: any[]) => any;
+    clearCurrentSession: (...args: any[]) => any;
+    contextSummaryText: (...args: any[]) => any;
     createWorktree: any;
     el: any;
-    exportSession: any;
-    handlePlanCommand: any;
-    listSkills: any;
-    openSchedulesPage: any;
-    openSettings: any;
-    positionOverlays: any;
-    resizeInput: any;
-    runInitAgentsMd: any;
-    sendComposerMessage: any;
-    showMemoryDialog: any;
-    showModelPicker: any;
-    showNote: any;
-    showSkillsDialog: any;
+    exportSession: (...args: any[]) => any;
+    handlePlanCommand: (...args: any[]) => any;
+    listSkills: (...args: any[]) => any;
+    openSchedulesPage: (...args: any[]) => any;
+    openSettings: (...args: any[]) => any;
+    positionOverlays: (...args: any[]) => any;
+    resizeInput: (...args: any[]) => any;
+    runInitAgentsMd: (...args: any[]) => any;
+    sendComposerMessage: (...args: any[]) => any;
+    showMemoryDialog: (...args: any[]) => any;
+    showModelPicker: (...args: any[]) => any;
+    showNote: (...args: any[]) => any;
+    showSkillsDialog: (...args: any[]) => any;
     slashState: any;
-    startCompact: any;
+    startCompact: (...args: any[]) => any;
 };
 
 export function createAISlash(ctx: AISlashDeps) {

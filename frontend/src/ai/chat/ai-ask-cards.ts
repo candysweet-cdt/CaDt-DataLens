@@ -19,13 +19,13 @@ const ASK_PLAY_SVG = iconSvg('play');
  */
 export type AIAskCardsDeps = {
     AI_CHEVRON_SVG: any;
-    askCountdownText: any;
+    askCountdownText: (...args: any[]) => any;
     askDrafts: any;
-    decideEnvCreation: any;
+    decideEnvCreation: (...args: any[]) => any;
     el: any;
-    skipAsk: any;
-    submitAskAnswers: any;
-    toggleAskPause: any;
+    skipAsk: (...args: any[]) => any;
+    submitAskAnswers: (...args: any[]) => any;
+    toggleAskPause: (...args: any[]) => any;
 };
 
 export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {

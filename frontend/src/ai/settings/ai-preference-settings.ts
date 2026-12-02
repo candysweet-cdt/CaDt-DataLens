@@ -17,14 +17,14 @@ type Dict = Record<string, any>;
 export type AIPreferenceSettingsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    aiPathKey: any;
-    defaultProfile: any;
-    flash: any;
-    getConfig: any;
+    aiPathKey: (...args: any[]) => any;
+    defaultProfile: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
     opt: any;
-    promptById: any;
-    saveAIConfig: any;
-    showNameDialog: any;
+    promptById: (...args: any[]) => any;
+    saveAIConfig: (...args: any[]) => any;
+    showNameDialog: (...args: any[]) => any;
 };
 
 export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras: Dict) {

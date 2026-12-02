@@ -155,25 +155,25 @@ export function formatBgDuration(ms: any) {
 export type AIAgentNoticesDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    canAutoStartTurn: any;
-    compactOf: any;
-    currentSession: any;
-    flash: any;
-    getPendingEdit: any;
-    getSessions: any;
+    canAutoStartTurn: (...args: any[]) => any;
+    compactOf: (...args: any[]) => any;
+    currentSession: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getPendingEdit: (...args: any[]) => any;
+    getSessions: (...args: any[]) => any;
     inboxWaiters: any;
-    isOpen: any;
-    logFrontend: any;
-    notifyDesktop: any;
-    onChanged: any;
-    onOverBudget: any;
-    persistSessions: any;
+    isOpen: (...args: any[]) => any;
+    logFrontend: (...args: any[]) => any;
+    notifyDesktop: (...args: any[]) => any;
+    onChanged: (...args: any[]) => any;
+    onOverBudget: (...args: any[]) => any;
+    persistSessions: (...args: any[]) => any;
     session: any;
-    sessionById: any;
-    setSessionUnread: any;
-    startSessionTurn: any;
-    streamOf: any;
-    workspaceKeyOf: any;
+    sessionById: (...args: any[]) => any;
+    setSessionUnread: (...args: any[]) => any;
+    startSessionTurn: (...args: any[]) => any;
+    streamOf: (...args: any[]) => any;
+    workspaceKeyOf: (...args: any[]) => any;
 };
 
 export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {

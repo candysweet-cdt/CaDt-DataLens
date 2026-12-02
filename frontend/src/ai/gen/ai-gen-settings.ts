@@ -35,15 +35,15 @@ type Dict = Record<string, any>;
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIGenSettingsDeps = {
-    askConfirm: any;
+    askConfirm: (...args: any[]) => any;
     backend: any;
     closeAIDialog: any;
     dialogButton: any;
     enhanceSelect: any;
-    getConfig: any;
+    getConfig: (...args: any[]) => any;
     openAIDialog: any;
     readTextFile: any;
-    saveAIConfig: any;
+    saveAIConfig: (...args: any[]) => any;
 };
 
 export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {

@@ -22,17 +22,17 @@ export function normalizeGitDiffBlock(diff: any) {
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIChangesUIDeps = {
-    askConfirm: any;
+    askConfirm: (...args: any[]) => any;
     backend: any;
-    currentSession: any;
+    currentSession: (...args: any[]) => any;
     el: any;
     flash: any;
-    getScopeRoot: any;
-    openPath: any;
-    openVirtualDoc: any;
+    getScopeRoot: (...args: any[]) => any;
+    openPath: (...args: any[]) => any;
+    openVirtualDoc: (...args: any[]) => any;
     panel: any;
-    rollbackGitPaths: any;
-    scopeRootOf: any;
+    rollbackGitPaths: (...args: any[]) => any;
+    scopeRootOf: (...args: any[]) => any;
 };
 
 export function createAIChangesUI(ctx: AIChangesUIDeps) {

@@ -15,17 +15,17 @@ import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIModelPickerDeps = {
-    applyCtxLimit: any;
-    currentSession: any;
+    applyCtxLimit: (...args: any[]) => any;
+    currentSession: (...args: any[]) => any;
     el: any;
-    entryOf: any;
-    flash: any;
-    getConfig: any;
-    openSettings: any;
-    sessionModelRef: any;
-    setReasoningLevelFor: any;
-    switchModel: any;
-    usageQuota: any;
+    entryOf: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
+    openSettings: (...args: any[]) => any;
+    sessionModelRef: (...args: any[]) => any;
+    setReasoningLevelFor: (...args: any[]) => any;
+    switchModel: (...args: any[]) => any;
+    usageQuota: (...args: any[]) => any;
 };
 
 export function createAIModelPicker(ctx: AIModelPickerDeps) {

@@ -55,16 +55,16 @@ const STATE_TEXT = {streaming: '运行中', compacting: '压缩中', idle: '空�
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AISessionSendDeps = {
-    clearComposer: any;
-    closeDialog: any;
-    deliverToSessions: any;
-    flash: any;
-    getComposerText: any;
-    listSessions: any;
-    node: any;
-    openDialog: any;
-    stateOf: any;
-    workspaceName: any;
+    clearComposer: (...args: any[]) => any;
+    closeDialog: (...args: any[]) => any;
+    deliverToSessions: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getComposerText: (...args: any[]) => any;
+    listSessions: (...args: any[]) => any;
+    node: (...args: any[]) => any;
+    openDialog: (...args: any[]) => any;
+    stateOf: (...args: any[]) => any;
+    workspaceName: (...args: any[]) => any;
 };
 
 export function createAISessionSend(ctx: AISessionSendDeps) {

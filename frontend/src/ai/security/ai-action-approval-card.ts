@@ -14,12 +14,12 @@ const RISK_LABELS = {low: '低风险', medium: '中风险', high: '高风险'};
  */
 export type AIActionApprovalCardDeps = {
     AI_CHEVRON_SVG: any;
-    decideApproval: any;
+    decideApproval: (...args: any[]) => any;
     el: any;
-    getApprovalTakeoverCollapsed: any;
-    getApprovalTakeoverKey: any;
-    setApprovalTakeoverCollapsed: any;
-    setApprovalTakeoverKey: any;
+    getApprovalTakeoverCollapsed: (...args: any[]) => any;
+    getApprovalTakeoverKey: (...args: any[]) => any;
+    setApprovalTakeoverCollapsed: (...args: any[]) => any;
+    setApprovalTakeoverKey: (...args: any[]) => any;
 };
 
 export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras: any) {

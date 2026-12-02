@@ -410,12 +410,12 @@ export function lcSanitizeCommand(text: any, limit: any) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AILocalClassifierDeps = {
-    flash: any;
-    getAIAppDir: any;
-    getBackend: any;
-    getConfig: any;
-    getPluginClassifiers: any;
-    readTextFile: any;
+    flash: (...args: any[]) => any;
+    getAIAppDir: (...args: any[]) => any;
+    getBackend: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
+    getPluginClassifiers: (...args: any[]) => any;
+    readTextFile: (...args: any[]) => any;
 };
 
 export function createAILocalClassifier(ctx: AILocalClassifierDeps) {

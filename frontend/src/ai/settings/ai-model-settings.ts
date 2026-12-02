@@ -26,20 +26,20 @@ import {usageCompactLine} from '../usage/ai-usage-quota.ts';
 export type AIModelSettingsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    activeProfile: any;
-    askConfirm: any;
+    activeProfile: (...args: any[]) => any;
+    askConfirm: (...args: any[]) => any;
     currentSession: any;
-    defaultModelEntry: any;
-    defaultProfile: any;
+    defaultModelEntry: (...args: any[]) => any;
+    defaultProfile: (...args: any[]) => any;
     dialogButton: any;
-    enhanceSelect: any;
-    flash: any;
-    getConfig: any;
-    isOpen: any;
+    enhanceSelect: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
+    isOpen: (...args: any[]) => any;
     opt: any;
-    queryUsageForAccount: any;
-    saveAIConfig: any;
-    switchProfile: any;
+    queryUsageForAccount: (...args: any[]) => any;
+    saveAIConfig: (...args: any[]) => any;
+    switchProfile: (...args: any[]) => any;
 };
 
 export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {

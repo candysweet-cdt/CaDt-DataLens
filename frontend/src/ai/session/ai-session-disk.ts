@@ -64,9 +64,9 @@ function tidyError(message: string, flags: Partial<Omit<SessionTidyError, 'messa
  */
 export type SessionDiskStoreDeps = {
     backend: any;
-    genId: any;
-    onError: any;
-    onTidy: any;
+    genId: (...args: any[]) => any;
+    onError: (...args: any[]) => any;
+    onTidy: (...args: any[]) => any;
 };
 
 export function createSessionDiskStore(options: SessionDiskStoreDeps) {
@@ -1369,15 +1369,15 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
 export type AIConversationLogDeps = {
-    askResultText: any;
-    askStateLabel: any;
+    askResultText: (...args: any[]) => any;
+    askStateLabel: (...args: any[]) => any;
     backend: any;
-    ensureLogDir: any;
-    flash: any;
-    getConfig: any;
-    joinPath: any;
-    notifyFailure: any;
-    persistSessions: any;
+    ensureLogDir: (...args: any[]) => any;
+    flash: (...args: any[]) => any;
+    getConfig: (...args: any[]) => any;
+    joinPath: (...args: any[]) => any;
+    notifyFailure: (...args: any[]) => any;
+    persistSessions: (...args: any[]) => any;
 };
 
 export function createAIConversationLog(ctx: AIConversationLogDeps) {
