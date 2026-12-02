@@ -24,13 +24,13 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
-    'session/ai-archive-notice.ts': {keys: 4, render: 0, sibling: 0},
+    'session/ai-archive-notice.ts': {keys: 2, render: 0, sibling: 0},
     // R6：38 → 14（5 个纯函数改 import + 5 个渲染回调收成 ui.notify + 8 个同域端口）。
     // 第三个样本：非 turn 模块，验证五步法可迁移。
     'session/ai-compact-flow.ts': {keys: 14, render: 0, sibling: 0},
-    'session/ai-session-lease.ts': {keys: 5, render: 0, sibling: 1},
+    'session/ai-session-lease.ts': {keys: 3, render: 0, sibling: 0},
     'skills/ai-skill-scan.ts': {keys: 6, render: 0, sibling: 1},
-    'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},
+    'tools/ai-browser-host.ts': {keys: 5, render: 0, sibling: 0},
     'tools/ai-external-tool-exec.ts': {keys: 7, render: 0, sibling: 3},
     'tools/bundles/app-bundle.ts': {keys: 9, render: 0, sibling: 0},
     'tools/bundles/browser-bundle.ts': {keys: 6, render: 0, sibling: 0},

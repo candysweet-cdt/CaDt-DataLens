@@ -11,21 +11,27 @@
 // 提示动作由宿主以回调注入。
 
 export type ArchiveNoticeDeps = {
-    /** 面板内联提示（dock 底部那行字）。 */
-    flash: (text: string, isError?: boolean) => void;
-    /** 消息中心 / 失败通知（A 级：历史被丢弃是不可逆的）。 */
-    notifyFailure: (title: string, detail: string, meta: {key: string; kind?: string}) => void;
-    /** 同一提示的最小间隔（宿主传 AI_FAILURE_NOTICE_COOLDOWN_MS）。 */
-    cooldownMs: number;
-    /** 归档条数上限（宿主传 AI_ARCHIVE_LIMIT）。 */
-    archiveLimit: number;
+    /** 宿主界面出口。 */
+    ui: {
+        /** 面板内联提示（dock 底部那行字）。 */
+        flash: (text: string, isError?: boolean) => void;
+        /** 消息中心 / 失败通知（A 级：历史被丢弃是不可逆的）。 */
+        notifyFailure: (title: string, detail: string, meta: {key: string; kind?: string}) => void;
+    };
+    /** 宿主给的限额常量。 */
+    limits: {
+        /** 同一提示的最小间隔。 */
+        cooldownMs: number;
+        /** 归档条数上限。 */
+        archiveLimit: number;
+    };
 };
 
 export function createArchiveNotice(deps: ArchiveNoticeDeps) {
-    const flash = deps.flash;
-    const notifyFailure = deps.notifyFailure;
-    const AI_FAILURE_NOTICE_COOLDOWN_MS = deps.cooldownMs;
-    const AI_ARCHIVE_LIMIT = deps.archiveLimit;
+    const flash = deps.ui.flash;
+    const notifyFailure = deps.ui.notifyFailure;
+    const AI_FAILURE_NOTICE_COOLDOWN_MS = deps.limits.cooldownMs;
+    const AI_ARCHIVE_LIMIT = deps.limits.archiveLimit;
     // 上次提示的时刻（0 = 从未提示）。节流是模块私事，宿主不读也不写。
     let archiveOverflowAt = 0;
 

@@ -16,14 +16,19 @@
 export type SessionLeaseDeps = {
     /** 后端绑定（AISessionLeaseRelease）。 */
     backend: any;
-    /** 会话磁盘存储（whenIdle / persistSession）。 */
-    sessionStore: any;
-    /** 按 id 取内存会话。 */
-    sessionById: (id: string) => any;
-    /** 把挂起的代理通知投递出去（尽力而为，失败不拦收尾）。 */
-    flushAgentNotices: (sessionId: string) => void;
+    /** 会话：磁盘存储、按 id 取、挂起通知投递。 */
+    sessions: {
+        /** 会话磁盘存储（whenIdle / persistSession）。 */
+        store: any;
+        /** 按 id 取内存会话。 */
+        byId: (id: string) => any;
+        /** 把挂起的代理通知投递出去（尽力而为，失败不拦收尾）。 */
+        flushNotices: (sessionId: string) => void;
+    };
     /** 面板内联提示。 */
-    showNote: (text: string, isError?: boolean) => void;
+    ui: {
+        note: (text: string, isError?: boolean) => void;
+    };
 };
 
 export type SessionLease = {
@@ -37,7 +42,7 @@ export type SessionLease = {
  * deps：后端租约绑定与会话存储。模块自持两块重试状态，不写宿主。
  */
 export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
-    const {backend, sessionStore, sessionById, flushAgentNotices, showNote} = deps;
+    const {backend, sessions, ui} = deps;
     // 已提示过「会话保存失败」的会话：只提示一次，释放成功再移除。
     const leaseWarned = new Set<string>();
     // sessionId -> {timer, running, callbacks}
@@ -70,7 +75,7 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
             for (const callback of callbacks) {
                 try { callback(); } catch (e) { /* 单个恢复回调失败不影响其他回调 */ }
             }
-            try { flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦租约收尾 */ }
+            try { sessions.flushNotices(id); } catch (e) { /* 投递尽力而为，不拦租约收尾 */ }
         };
         const schedule = () => {
             if (leaseReleaseStates.get(id) !== state || state!.timer) return;
@@ -81,8 +86,8 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
         };
         const attempt = () => {
             if (leaseReleaseStates.get(id) !== state) return;
-            const wait = (sessionStore && typeof sessionStore.whenIdle === 'function')
-                ? sessionStore.whenIdle(id)
+            const wait = (sessions.store && typeof sessions.store.whenIdle === 'function')
+                ? sessions.store.whenIdle(id)
                 : Promise.resolve({ok: true});
             Promise.resolve(wait).then((res: any) => {
                 if (res && res.ok === false) {
@@ -90,13 +95,13 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
                         leaseWarned.delete(id);
                         return Promise.resolve().then(() => backend.AISessionLeaseRelease(id)).then(finish).catch(schedule);
                     }
-                    const session = sessionById(id);
-                    if (session && sessionStore && typeof sessionStore.persistSession === 'function') {
-                        Promise.resolve(sessionStore.persistSession(session)).catch(() => {});
+                    const session = sessions.byId(id);
+                    if (session && sessions.store && typeof sessions.store.persistSession === 'function') {
+                        Promise.resolve(sessions.store.persistSession(session)).catch(() => {});
                     }
                     if (!leaseWarned.has(id)) {
                         leaseWarned.add(id);
-                        try { showNote('会话保存失败，已阻止其他窗口写入：' + (res.error || '未知错误'), true); } catch (e) {}
+                        try { ui.note('会话保存失败，已阻止其他窗口写入：' + (res.error || '未知错误'), true); } catch (e) {}
                     }
                     schedule();
                     return;

@@ -2172,10 +2172,14 @@ export function createAIPanel(options) {
 
     // 归档溢出提示（含 30 秒节流）在 ai/session/ai-archive-notice.ts：时间戳随实现走。
     const archiveNotice = createArchiveNotice({
-        flash,
-        notifyFailure,
-        cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
-        archiveLimit: AI_ARCHIVE_LIMIT,
+        ui: {
+            flash,
+            notifyFailure,
+        },
+        limits: {
+            cooldownMs: AI_FAILURE_NOTICE_COOLDOWN_MS,
+            archiveLimit: AI_ARCHIVE_LIMIT,
+        },
     });
 
     // 仅 legacy 回退路径使用：旧 localStorage 整包容量有限，需要淘汰。
@@ -2386,10 +2390,14 @@ export function createAIPanel(options) {
     // 为搬家而扩大 root-scope 守卫的白名单不值得。
     const leaseMod = createSessionLease({
         backend: backend,
-        sessionStore: sessionStore,
-        sessionById: (...args) => sessionById(...args),
-        flushAgentNotices: (...args) => flushAgentNotices(...args),
-        showNote: (...args) => showNote(...args),
+        sessions: {
+            store: sessionStore,
+            byId: (...args) => sessionById(...args),
+            flushNotices: (...args) => flushAgentNotices(...args),
+        },
+        ui: {
+            note: (...args) => showNote(...args),
+        },
     });
     const releaseLeaseNow = (...args) => leaseMod.releaseLeaseNow(...args);
     const releaseTurnLease = (...args) => leaseMod.releaseTurnLease(...args);
@@ -6307,11 +6315,17 @@ export function createAIPanel(options) {
     // 审批语义（read=deny / edit+auto=ask / full=allow、同 origin 记住、输入不回显）逐字保留。
     const browserHostMod = createBrowserHost({
         backend: backend,
-        browserHost: browserHost,
-        runHostAppAction: (...args) => runHostAppAction(...args),
-        persistSessions: () => persistSessions(),
-        currentScopeOf: (...args) => currentScopeOf(...args),
-        requestActionApproval: (...args) => requestActionApproval(...args),
+        view: browserHost,
+        appActions: {
+            run: (...args) => runHostAppAction(...args),
+        },
+        session: {
+            persist: () => persistSessions(),
+            scopeOf: (...args) => currentScopeOf(...args),
+        },
+        approval: {
+            request: (...args) => requestActionApproval(...args),
+        },
     });
     const browserActGate = (...args) => browserHostMod.browserActGate(...args);
     const ensureBrowserTab = (...args) => browserHostMod.ensureBrowserTab(...args);

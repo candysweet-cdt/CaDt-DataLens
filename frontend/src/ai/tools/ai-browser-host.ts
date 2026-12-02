@@ -23,15 +23,20 @@ export type BrowserHostDeps = {
     /** 后端绑定（BrowserState 等）。 */
     backend: any;
     /** 宿主浏览器视图；为空时视为「浏览器宿主不可用」。 */
-    browserHost: any;
+    view: any;
     /** 宿主 app_control 动作（open_browser_tab）。 */
-    runHostAppAction: (action: string, params: any) => Promise<any>;
-    /** 会话落盘。 */
-    persistSessions: () => void;
-    /** 当前会话权限档。 */
-    currentScopeOf: (session: any) => any;
+    appActions: {
+        run: (action: string, params: any) => Promise<any>;
+    };
+    /** 会话：落盘 + 当前权限档。 */
+    session: {
+        persist: () => void;
+        scopeOf: (session: any) => any;
+    };
     /** 动作审批卡。 */
-    requestActionApproval: (session: any, toolMessage: any, spec: any) => Promise<any>;
+    approval: {
+        request: (session: any, toolMessage: any, spec: any) => Promise<any>;
+    };
 };
 
 /**
@@ -95,19 +100,19 @@ export function browserSnapshotText(page: any) {
 }
 
 export function createBrowserHost(deps: BrowserHostDeps) {
-    const {backend, browserHost, runHostAppAction, persistSessions, currentScopeOf, requestActionApproval} = deps;
+    const {backend, view, appActions, session, approval} = deps;
 
     async function browserActGate(ctx: any, toolName: string, input: any, tab: any) {
         const session = ctx && ctx.session;
         if (!session || !tab) return '';
-        const scope = currentScopeOf(session);
+        const scope = session.scopeOf(session);
         const denied = policyDenyText(toolName, 'web_act', scope);
         if (denied) return denied;
         if (resolveScopePolicy('web_act', scope) !== 'ask') return '';
         const origin = await browserOriginOf(tab, backend.BrowserState ? (id: string) => backend.BrowserState(id) : null);
         const allowed = Array.isArray(session.browserActAllowOrigins) ? session.browserActAllowOrigins : [];
         if (origin && allowed.includes(origin)) return '';
-        const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('browser_act', {
+        const answer = await approval.request(session, ctx.toolMessage, buildActionApprovalSpec('browser_act', {
             origin,
             toolName,
             summary: browserActSummary(toolName, input),
@@ -118,7 +123,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     }
 
     async function ensureBrowserTab(session: any) {
-        if (!browserHost) throw new Error('浏览器宿主不可用');
+        if (!view) throw new Error('浏览器宿主不可用');
         if (session.browserTabId) {
             try {
                 const st = await backend.BrowserState(session.browserTabId);
@@ -126,7 +131,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
             } catch (e) { /* 标签页可能已被用户手动关闭：下面重建 */ }
             session.browserTabId = '';
         }
-        const opened = await runHostAppAction('open_browser_tab', {
+        const opened = await appActions.run('open_browser_tab', {
             url: 'about:blank',
             profileKey: 'sess-' + session.id,
         });
@@ -134,7 +139,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
         if (!session.browserTabId) throw new Error('浏览器标签页创建失败');
         // 惰性重建的标签是会话自建的，不再是用户接管的标签（用户可能已手动关掉旧标签）
         session.browserTabAdopted = false;
-        persistSessions();
+        session.persist();
         return {id: session.browserTabId, state: null};
     }
 
