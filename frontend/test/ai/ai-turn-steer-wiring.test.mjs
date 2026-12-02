@@ -332,8 +332,8 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     // startCompact 门禁同口径：生成按目标会话 streamOf，oneShot 仍全局。
     // S7 起函数体在 ai/session/ai-compact-flow.ts——断言跟着走，不合并源。
     const compact = sliceFunction(compactFlow, 'function startCompact(options?: any): boolean {');
-    assert.match(compact, /const session = \(options && options\.session\) \|\| (?:deps\.)?currentSession\(\);/);
-    assert.match(compact, /if \(session && (?:deps\.)?streamOf\(session\.id\)\)/);
+    assert.match(compact, /const session = \(options && options\.session\) \|\| (?:deps\.)?sessions\.current\(\);/);
+    assert.match(compact, /if \(session && (?:deps\.)?streams\.get\(session\.id\)\)/);
     assert.doesNotMatch(compact, /if \(anyStreaming\(\)\)/);
     assert.match(compact, /if \(compactRun\(\)\)/);
     // 视觉：禁用态压暗（.dlg-btn:disabled 只改 cursor，看不出来）

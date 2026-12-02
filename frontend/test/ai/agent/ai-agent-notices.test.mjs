@@ -935,17 +935,17 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     const lease = readFileSync(new URL('../../../src/ai/session/ai-session-lease.ts', import.meta.url), 'utf8');
     const flowMod = readFileSync(new URL('../../../src/ai/session/ai-compact-flow.ts', import.meta.url), 'utf8');
     assert.match(flowMod, /function finishCompact\(payload\?: any\)[\s\S]{0,5200}finally \{[\s\S]{0,260}settleCompact\(current, \{alreadyCleared: true\}\);/);
-    assert.match(flowMod, /function settleCompact\(current: any, options\?: any\)[\s\S]{0,900}flushMessageQueue\(current\.sessionId\)/);
-    assert.match(flowMod, /function settleCompactPreparation\(sessionId: any, token\?: any\)[\s\S]{0,700}flushMessageQueue\(sessionId\)/);
+    assert.match(flowMod, /function settleCompact\(current: any, options\?: any\)[\s\S]{0,900}queue\.flush\(current\.sessionId\)/);
+    assert.match(flowMod, /function settleCompactPreparation\(sessionId: any, token\?: any\)[\s\S]{0,700}queue\.flush\(sessionId\)/);
     assert.match(lease, /function releaseLeaseNow\(sessionId: string\)[\s\S]{0,900}releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     assert.match(src, /const retryAnchor = userMessage \? \{[\s\S]{0,500}retryAfter: retryAnchor/);
     assert.match(flowMod, /const sameTurn = anchor\.mid[\s\S]{0,500}if \(!sameTurn\) return;/);
     assert.match(src, /handleToolRound\(current, calls, argErrors\)[\s\S]{0,500}finishStreamError\(message, current\)/);
     assert.match(lease, /Promise\.resolve\(\)\.then\(\(\) => backend\.AISessionLeaseRelease\(id\)\)/);
     assert.match(lease, /function releaseTurnLease\(sessionId: string, onReleased\?: \(\) => void\)/);
-    assert.match(flowMod, /(?:deps\.)?releaseTurnLease\(current\.sessionId, resumeTarget\)/);
+    assert.match(flowMod, /(?:deps\.)?lease\.releaseTurn\(current\.sessionId, resumeTarget\)/);
     assert.match(src, /if \(anyStreaming\(\) \|\| compactRun\(\) \|\| compactPreparationSessionId\(\)\) return;/);
-    assert.match(flowMod, /if \((?:deps\.)?sessionById\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
+    assert.match(flowMod, /if \((?:deps\.)?sessions\.byId\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
     // S3：Map 迁进 ai/session/ai-session-inflight.ts，宿主改取活引用
     assert.match(src, /compactPreparationAborts\(\)/);
     assert.match(readFileSync(new URL('../../../src/ai/session/ai-session-inflight.ts', import.meta.url), 'utf8'),

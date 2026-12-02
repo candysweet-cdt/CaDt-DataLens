@@ -68,3 +68,13 @@ export function sessionContextWindow(session: any, config: SessionModelRefConfig
     const entry = resolveSessionModelRef(session, config).entry;
     return effectiveContextWindow((entry && entry.contextWindow) || 128000, session && session.ctxLimit);
 }
+
+// 输出预留：模型条目自己的 outputWindow 优先，否则用配置的 maxTokens。
+// 压缩时它决定「给回答留多少」，算错会把窗口让给回复或让给历史——两头都会炸。
+// 原为 ai-panel.js 闭包内的 outputReserveOf（2026-12-02 依赖倒置 R6 下沉）。
+export function outputReserveOf(session: any, config: SessionModelRefConfig & {maxTokens?: any}) {
+    const entry = resolveSessionModelRef(session, config).entry;
+    const entryOutput = Number(entry && entry.outputWindow) || 0;
+    if (entryOutput > 0) return entryOutput;
+    return Number(config && config.maxTokens) || 0;
+}

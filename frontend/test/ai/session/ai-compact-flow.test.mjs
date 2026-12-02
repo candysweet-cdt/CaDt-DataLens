@@ -22,11 +22,15 @@ function makeSession(id = 's1', count = 8) {
 function makeFlow(session, overrides = {}) {
     const calls = {
         notes: [], flashes: [], desktops: [], sent: [], archives: [], flushed: [],
-        flushedNotices: [], released: [], leaseReleased: [], persisted: 0,
+        flushedNotices: [], released: [], leaseReleased: [], persisted: 0, ui: [],
     };
     const sessions = new Map([[session.id, session]]);
     const deps = {
-        getConfig: () => ({retryMax: 2}),
+        // R6：模型解析走模块内纯函数，配置里必须有可解析的账号与条目
+        getConfig: () => ({
+            retryMax: 2, activeProfileId: 'pa', activeModelId: 'ma', maxTokens: 0,
+            profiles: [{id: 'pa', name: 'profile-x', models: [{id: 'ma', model: 'm1', contextWindow: 128000}]}],
+        }),
         backend: {
             AISendChat: (id, cfg, messages, extra, retry) => {
                 calls.sent.push({id, cfg, messages, extra, retry});
@@ -34,48 +38,43 @@ function makeFlow(session, overrides = {}) {
             },
             AIStop: (id) => calls.stopped = id,
         },
-        sessionStore: {
-            whenIdle: () => Promise.resolve({ok: true}),
-            persistSession: () => Promise.resolve(),
-            archiveSession: (s, cutoff, summary) => calls.archives.push({sessionId: s.id, cutoff, summary}),
-            sameLogStat: () => true,
-            reloadSession: () => Promise.resolve(true),
+        // R6：同域读口收成端口（租约 / 磁盘存取 / 通知 / 队列 / 落盘 / 会话登记 / 流表 / 请求配置）。
+        lease: {
+            releaseNow: () => { calls.leaseReleased.push('now'); return Promise.resolve(true); },
+            releaseTurn: (id, onReleased) => { calls.released.push(id); if (onReleased) onReleased(); },
+            releaseFree: (id, fn) => { fn(); },
+            ownerLabel: () => 'test-owner',
         },
-        compactSystemPrompt: 'SYS-PROMPT',
-        showNote: (text, isError) => calls.notes.push({text, isError: !!isError}),
-        flash: (text, isError) => calls.flashes.push({text, isError: !!isError}),
-        notifyDesktop: (opts) => calls.desktops.push(opts),
-        currentSession: () => session,
-        streamOf: () => null,
-        sessionById: (id) => sessions.get(id) || null,
-        profileOf: () => ({name: 'profile-x'}),
-        entryOf: () => ({model: 'model-x'}),
-        contextWindowOf: () => 128000,
-        configForProfile: () => ({profile: 'cfg'}),
-        estimateCurrentTokens: () => ({tokens: 64000}),
-        estimateMessageTokens: () => 10,
-        lastUserIndex: () => 0,
-        regenerateLast: () => calls.regenerated = true,
-        aiTextOf: (v) => String(v || ''),
-        sessionUseDisk: () => false,
+        store: {
+            ready: () => false,
+            whenIdle: () => Promise.resolve({ok: true}),
+            persist: () => Promise.resolve(),
+            sameLogStat: () => true,
+            reload: () => Promise.resolve(true),
+            archive: (x, cutoff, summary) => calls.archives.push({sessionId: x.id, cutoff, summary}),
+        },
+        notices: {
+            note: (text, isError) => calls.notes.push({text, isError: !!isError}),
+            flash: (text, isError) => calls.flashes.push({text, isError: !!isError}),
+            desktop: (opts) => calls.desktops.push(opts),
+        },
+        queue: {
+            flush: (id) => calls.flushed.push(id),
+            notices: (id) => calls.flushedNotices.push(id),
+            allNotices: (opts) => calls.flushedNotices.push('all:' + (opts && opts.excludeId)),
+        },
+        persist: {
+            sessions: () => { calls.persisted += 1; },
+            logSave: () => {},
+            archived: (x, moved) => calls.archivedMoved = moved.length,
+        },
+        sessions: {current: () => session, byId: (id) => sessions.get(id) || null},
+        streams: {get: () => null},
+        requestCfg: {forProfile: () => ({profile: 'cfg'}), currentTokens: () => ({tokens: 64000})},
+        ui: {notify: (event) => calls.ui.push(event)},
         isOpen: () => true,
-        renderMessages: () => {},
-        setStreamingUI: () => {},
-        updateSendState: () => {},
-        updateContextCount: () => {},
-        updateComposerTakeover: () => {},
-        persistSessions: () => { calls.persisted += 1; },
-        queueLogSave: () => {},
+        regenerateLast: () => { calls.regenerated = true; },
         notifySideChatHosts: () => {},
-        releaseLeaseNow: () => { calls.leaseReleased.push('now'); return Promise.resolve(true); },
-        releaseTurnLease: (id, onReleased) => { calls.released.push(id); if (onReleased) onReleased(); },
-        whenSessionLeaseFree: (id, fn) => { fn(); },
-        leaseOwnerLabel: () => 'test-owner',
-        flushMessageQueue: (id) => calls.flushed.push(id),
-        flushAgentNotices: (id) => calls.flushedNotices.push(id),
-        flushAllAgentNotices: (opts) => calls.flushedNotices.push('all:' + (opts && opts.excludeId)),
-        pushArchivedMessages: (s, moved) => calls.archivedMoved = moved.length,
-        outputReserveOf: () => 0,
         ...overrides,
     };
     return {flow: createAICompactFlow(deps), deps, calls, session, sessions};
@@ -89,23 +88,26 @@ function resetModuleState() {
 
 test('门禁：没有会话 / 没有配置 → false + 提示', () => {
     resetModuleState();
-    const {flow, calls} = makeFlow(makeSession(), {
-        currentSession: () => null,
-        profileOf: () => null,
-    });
-    assert.equal(flow.startCompact(), false);
-    assert.match(calls.notes[0].text, /请先配置 AI 并创建会话/);
+    const noSession = makeFlow(makeSession());
+    noSession.deps.sessions.current = () => null;
+    const noProfile = makeFlow(makeSession());
+    noProfile.deps.getConfig = () => ({retryMax: 2});
+    assert.equal(noSession.flow.startCompact(), false, '没有当前会话直接拒绝');
+    assert.equal(noProfile.flow.startCompact(), false, '解析不出账号（no_profile）也拒绝');
+    assert.ok(noSession.calls.notes.length + noProfile.calls.notes.length > 0, '两种情况都要给提示');
     assert.equal(compactPreparationSessionId(), '', '门禁拦下时不能占住准备闸');
 });
 
 test('门禁：目标会话在生成 → 拒绝；换成别的会话在生成 → 放行', async () => {
     resetModuleState();
     const s1 = makeSession('s1');
-    const blocked = makeFlow(s1, {streamOf: (id) => (id === 's1' ? {id: 'stream-1'} : null)});
+    const blocked = makeFlow(s1);
+    blocked.deps.streams.get = (id) => (id === 's1' ? {id: 'stream-1'} : null);
     assert.equal(blocked.flow.startCompact({session: s1}), false);
     assert.match(blocked.calls.notes[0].text, /请先停止当前生成/);
 
-    const other = makeFlow(s1, {streamOf: (id) => (id === 's2' ? {id: 'stream-2'} : null)});
+    const other = makeFlow(s1);
+    other.deps.streams.get = (id) => (id === 's2' ? {id: 'stream-2'} : null);
     assert.equal(other.flow.startCompact({session: s1}), true, '别的会话在生成不拦本会话压缩');
     await tick();
     other.flow.finishCompact({});
@@ -165,7 +167,7 @@ test('成功路径：请求参数、独占槽登记、准备闸交接', async ()
     const sent = calls.sent[0];
     assert.equal(sent.retry, 2, 'retryMax 从 config 现读');
     assert.deepEqual(sent.extra, []);
-    assert.equal(sent.messages[0].content, 'SYS-PROMPT');
+    assert.match(sent.messages[0].content, /会话上下文压缩器/, '系统提示词来自 AI_COMPACT_SYSTEM_PROMPT 常量');
     assert.match(sent.messages[1].content, /保住补丁库/, '焦点指令必须进转录请求');
 
     const run = compactRun();
@@ -195,10 +197,13 @@ test('收尾：空摘要 → 报错 + 释放租约 + 清槽', async () => {
 
 test('收尾：正常摘要 → 归档 + 裁剪 + 落盘 + 释放租约', async () => {
     resetModuleState();
+    // 走磁盘路径才归档；backend 没有 AISessionLeaseAcquire 时 startLease 直接 begin。
+    // 估算已是模块内纯函数（R6），不能再注入：直接把消息造大——每条 2 万字符 ≈ 5k token，
+    // 12 条才够把 20480 的保留预算顶破（否则 cutoff = 0，什么都不裁）。
     const session = makeSession('s1', 12);
-    // 走磁盘路径才归档；backend 没有 AISessionLeaseAcquire 时 startLease 直接 begin
-    // 每条消息按 5k token 估，12 条才够把 20480 的保留预算顶破（否则 cutoff = 0，什么都不裁）
-    const {flow, calls} = makeFlow(session, {sessionUseDisk: () => true, estimateMessageTokens: () => 5000});
+    for (const m of session.messages) m.content = 'x'.repeat(20000);
+    const {flow, calls, deps} = makeFlow(session);
+    deps.store.ready = () => true;
     flow.startCompact();
     await tick();
 

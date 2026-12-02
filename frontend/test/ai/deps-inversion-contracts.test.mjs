@@ -40,6 +40,22 @@ const MODULES = [
         ui: {type: 'RoundUiEvent', dispatch: 'roundUiDispatch', minEvents: 18},
     },
     {
+        name: 'ai-compact-flow（压缩编排，第三个样本：非 turn 模块）',
+        file: 'session/ai-compact-flow.ts',
+        depsType: 'AICompactFlowDeps',
+        ports: {
+            CompactLeasePort: 'lease',
+            CompactStorePort: 'store',
+            CompactNoticesPort: 'notices',
+            CompactQueuePort: 'queue',
+            CompactPersistPort: 'persist',
+            CompactSessionsPort: 'sessions',
+            CompactStreamsPort: 'streams',
+            CompactRequestCfgPort: 'requestCfg',
+        },
+        ui: {type: 'CompactUiEvent', dispatch: 'compactUiDispatch', minEvents: 5},
+    },
+    {
         name: 'ai-turn-start（起轮编排）',
         file: 'turn/ai-turn-start.ts',
         depsType: 'AITurnStartDeps',

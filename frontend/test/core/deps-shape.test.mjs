@@ -25,7 +25,9 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 const BASELINES = {
     'config/ai-config-writer.ts': {keys: 17, render: 0, sibling: 0},
     'session/ai-archive-notice.ts': {keys: 4, render: 0, sibling: 0},
-    'session/ai-compact-flow.ts': {keys: 38, render: 5, sibling: 1},
+    // R6：38 → 14（5 个纯函数改 import + 5 个渲染回调收成 ui.notify + 8 个同域端口）。
+    // 第三个样本：非 turn 模块，验证五步法可迁移。
+    'session/ai-compact-flow.ts': {keys: 14, render: 0, sibling: 0},
     'session/ai-session-lease.ts': {keys: 5, render: 0, sibling: 1},
     'skills/ai-skill-scan.ts': {keys: 12, render: 0, sibling: 1},
     'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},

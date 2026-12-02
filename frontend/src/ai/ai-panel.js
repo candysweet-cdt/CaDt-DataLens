@@ -13804,45 +13804,41 @@ async function requestApproval(session, toolMessage, info) {
     // ai/session/ai-compact-flow.ts（S7）。这里只留接线与薄转发。
     // deps 一律箭头透传：flushMessageQueue / flushAgentNotices / updateComposerTakeover
     // 等依赖定义在 16k 行之后，构造期做值快照会撞 TDZ。
+    // 压缩模块的 UI 出口（R6）：与两个 turn 模块同构，但 streaming-ui 带 on（压缩起止各一次）。
+    const compactUiDispatch = {
+        'messages-dirty': (e) => renderMessages(e.keepScroll),
+        'streaming-ui': (e) => setStreamingUI(e.on),
+        'send-state-dirty': () => updateSendState(),
+        'context-count-dirty': () => updateContextCount(),
+        'composer-takeover-dirty': () => updateComposerTakeover(true),
+    };
+    const compactUi = {notify: (event) => compactUiDispatch[event.type] && compactUiDispatch[event.type](event)};
+
+    // 压缩模块的兄弟域契约（R6）：一行一个端口，按「模块借来做什么」分组。
+    const compactLease = {releaseNow: (id) => releaseLeaseNow(id), releaseTurn: (id, cb) => releaseTurnLease(id, cb), releaseFree: (id, fn, tries) => whenSessionLeaseFree(id, fn, tries), ownerLabel: () => leaseOwnerLabel()};
+    const compactStore = {ready: () => sessionUseDisk(), whenIdle: (id) => sessionStore.whenIdle(id), persist: (x) => sessionStore.persistSession(x), sameLogStat: (a, b) => sessionStore.sameLogStat(a, b), reload: (x) => sessionStore.reloadSession(x), archive: (x, c, sum) => sessionStore.archiveSession(x, c, sum)};
+    const compactNotices = {note: (t, e) => showNote(t, e), flash: (t, e) => flash(t, e), desktop: (o) => notifyDesktop(o)};
+    const compactQueue = {flush: (id) => flushMessageQueue(id), notices: (id) => flushAgentNotices(id), allNotices: (o) => flushAllAgentNotices(o)};
+    const compactPersist = {sessions: () => persistSessions(), logSave: (x) => queueLogSave(x), archived: (x, m) => pushArchivedMessages(x, m)};
+    const compactSessions = {current: () => currentSession(), byId: (id) => sessionById(id)};
+    const compactStreams = {get: (id) => streamOf(id)};
+    const compactRequestCfg = {forProfile: (p, e) => configForProfile(p, e), currentTokens: (x) => estimateCurrentTokens(x)};
+
     const compactFlow = createAICompactFlow({
         getConfig: () => config,
         backend,
-        sessionStore,
-        compactSystemPrompt: AI_COMPACT_SYSTEM_PROMPT,
-        showNote: (...args) => showNote(...args),
-        flash: (...args) => flash(...args),
-        notifyDesktop: (...args) => notifyDesktop(...args),
-        currentSession,
-        streamOf,
-        sessionById,
-        profileOf,
-        entryOf,
-        contextWindowOf,
-        configForProfile,
-        estimateCurrentTokens: (...args) => estimateCurrentTokens(...args),
-        estimateMessageTokens: (...args) => estimateMessageTokens(...args),
-        lastUserIndex,
-        regenerateLast,
-        aiTextOf,
-        sessionUseDisk,
+        lease: compactLease,
+        store: compactStore,
+        notices: compactNotices,
+        queue: compactQueue,
+        persist: compactPersist,
+        sessions: compactSessions,
+        streams: compactStreams,
+        requestCfg: compactRequestCfg,
+        ui: compactUi,
         isOpen,
-        renderMessages,
-        setStreamingUI,
-        updateSendState,
-        updateContextCount,
-        updateComposerTakeover: (...args) => updateComposerTakeover(...args),
-        persistSessions,
-        queueLogSave,
+        regenerateLast,
         notifySideChatHosts,
-        releaseLeaseNow: (...args) => releaseLeaseNow(...args),
-        releaseTurnLease,
-        whenSessionLeaseFree,
-        leaseOwnerLabel,
-        flushMessageQueue: (...args) => flushMessageQueue(...args),
-        flushAgentNotices: (...args) => flushAgentNotices(...args),
-        flushAllAgentNotices: (...args) => flushAllAgentNotices(...args),
-        pushArchivedMessages,
-        outputReserveOf,
     });
     const startCompact = (...args) => compactFlow.startCompact(...args);
     const finishCompact = (...args) => compactFlow.finishCompact(...args);

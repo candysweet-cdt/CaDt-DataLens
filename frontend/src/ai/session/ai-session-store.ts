@@ -124,6 +124,17 @@ export function turnStartAt(session: any, assistantIndex: any) {
     return 0;
 }
 
+// 最近一条「用户发起」的消息下标（重新生成 / 编辑重发要回到原始问题）。
+// 边界判定必须与 groupTurns / turnStartAt 同一套：steer、systemNote、信箱 notice 都不是新回合。
+// 原为 ai-panel.js 闭包内的 lastUserIndex（2026-12-02 依赖倒置 R6 下沉）。
+export function lastUserIndex(session: any) {
+    const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+        if (isTurnBoundaryMessage(messages[i])) return i;
+    }
+    return -1;
+}
+
 // 用量统计的单一累加核（纯函数，无 DOM / 无后端）：sessionUsageTotals 逐条累加当前消息、
 // 归档累加器逐条累加被裁剪消息，两边共用同一口径，避免「统计行一套、累加器一套」漂移。
 // 放在本模块（isTurnBoundaryMessage 的所在地）以避免与 ai-usage-ui.js / ai-compact.js 循环依赖。
