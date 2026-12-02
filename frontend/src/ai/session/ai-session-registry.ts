@@ -36,7 +36,11 @@ function currentList(deps: any): any[] {
  */
 export type SessionRegistryDeps = {
     get: any;
-    onChanged: (...args: any[]) => any;
+    /**
+     * 写成功后通知（可选）：模块里是 `typeof deps.onChanged === 'function'` 才调，
+     * 原来标成必填与实现不符——调用点（ai-panel.js:1009）本来就不传，契约守卫因此误报。
+     */
+    onChanged?: (...args: any[]) => any;
     set: any;
 };
 

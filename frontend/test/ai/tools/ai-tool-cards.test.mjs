@@ -191,7 +191,8 @@ test('停止闸门接线：审批 / 分类器回调不许把已停止的卡片�
     // 自动放行、人工裁定、审批弹窗、run_command、background_command、写入、补丁：每处 await 之后都要查
     const guards = panel.match(/toolHalted\(/g) || [];
     assert.ok(guards.length >= 6, '停止闸门覆盖不足（只有 ' + guards.length + ' 处）');
-    assert.match(panel, /if \((?:deps\.)?toolHalted\(ctx\.toolMessage\)\) return '用户已停止生成，命令未执行。'/, 'run_command 审批后必须停手');
+    // 端口形态：deps.approval.halted(ctx.toolMessage)（依赖倒置后 toolHalted 收进 approval 端口）
+    assert.match(panel, /if \(deps\.approval\.halted\(ctx\.toolMessage\)\) return '用户已停止生成，命令未执行。'/, 'run_command 审批后必须停手');
     assert.match(panel, /function settleInterruptedTool\(/, '结束后仍停在 running 的卡片需要收口兜底');
 });
 

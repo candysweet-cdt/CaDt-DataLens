@@ -3,11 +3,71 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCommandToolHandlers} from '../../../src/ai/tools/bundles/command-bundle.ts';
+import {normalizePermissionRules} from '../../../src/ai/security/ai-permissions.ts';
+
+// 依赖倒置后 deps 是嵌套端口（jobs / bgLive / sandbox / approval / ui / shell + backend + wipeguard）。
+// 测试仍按搬家前的平铺键书写（三个 make* 各有几十行调用点），这里做一次翻译，避免逐键改。
+function flatDeps(flat) {
+    const noop = () => {};
+    return {
+        backend: flat.backend,
+        jobs: {
+            ownerOf: flat.jobOwnerOf,
+            rootSessionIdOf: flat.rootSessionIdOf || ((s) => s.id),
+            readCursor: flat.readCursor || (() => 0),
+            writeCursor: flat.writeCursor || noop,
+            register: flat.registerJob || noop,
+        },
+        bgLive: {
+            syncCard: flat.syncBgCardState || noop,
+            append: flat.bgLiveAppend || noop,
+            finish: flat.bgLiveFinish || noop,
+            notifyActivity: flat.notifyBackgroundActivity || noop,
+            output: flat.commandOutput !== undefined ? flat.commandOutput : null,
+        },
+        sandbox: {
+            cwdOf: flat.commandCwdOf || (() => ''),
+            scopeRoot: flat.sessionScopeRoot || (() => ''),
+            policy: flat.subSandboxPolicy || (() => null),
+        },
+        approval: {
+            // 模块现在直接 import evaluatePermissionRules（纯函数），测试里的 rules 仍需归一成
+            // PermissionRules 形状——搬家前的平铺键写的是原始表或「deny 开关」，直喂会拿到空 decision。
+            projectRules: async () => {
+                const raw = await (flat.ensureProjectRules || (async () => []))();
+                if (raw && typeof raw === 'object' && !Array.isArray(raw) && raw.command) return normalizePermissionRules(raw);
+                // 旧写法：evaluatePermissionRules 假实现直接给 decision（deny 开关）。翻成真规则表，
+                // 规则原文即文案里的「规则 X」——断言按真实规则名写，不再绑自造编号。
+                if (flat.evaluatePermissionRules) {
+                    const hit = flat.evaluatePermissionRules(raw, 'command', flat.__denyCmd || 'x');
+                    if (hit && hit.decision === 'deny') return normalizePermissionRules({command: {deny: [String(hit.rule || 'x')]}});
+                }
+                return normalizePermissionRules(raw);
+            },
+            approve: flat.approveCommandForRun || (async () => ({approved: true})),
+            halted: flat.toolHalted || (() => false),
+            persistMutation: flat.persistApprovalMutation || noop,
+        },
+        ui: {
+            refreshToolWrap: flat.refreshToolWrap || noop,
+            formatTerminalList: flat.formatTerminalList || (() => ''),
+            formatTerminalRead: flat.formatTerminalRead || (() => ''),
+            terminalSendLabel: flat.terminalSendLabel || ((t) => '写入 ' + t.length + ' 字符'),
+        },
+        shell: {
+            timeoutMaxMs: flat.shellTimeoutMaxMs || 600000,
+            timeoutDefaultMs: flat.shellTimeoutDefaultMs || 120000,
+            nextRunSeq: flat.nextShellRunSeq || (() => 1),
+            terminalHostOf: flat.terminalHostOf || (() => null),
+        },
+        wipeguard: flat.wipeguardRef || (() => null),
+    };
+}
 
 function make(opts) {
     const o = opts || {};
     const log = {status: [], stop: [], cursors: new Map(), card: []};
-    const handlers = createCommandToolHandlers({
+    const handlers = createCommandToolHandlers(flatDeps({
         backend: {
             AICommandStatus: o.noStatus ? undefined : async (id, since) => {
                 log.status.push({id, since});
@@ -23,7 +83,7 @@ function make(opts) {
         writeCursor: (id, cursor) => { log.cursors.set(id, cursor); },
         rootSessionIdOf: (s) => (o.rootOf ? o.rootOf(s) : s.id),
         syncBgCardState: (id, st) => log.card.push({id, st}),
-    });
+    }));
     return {handlers, log};
 }
 const ctx = (id) => ({session: {id}, toolMessage: {}});
@@ -87,7 +147,7 @@ test('缺 jobId / 后端不支持时有明确拒绝', async () => {
 function makeBg(opts) {
     const o = opts || {};
     const log = {approved: [], started: [], cursors: new Map(), jobs: [], wraps: 0, notified: 0, subs: []};
-    const handlers = createCommandToolHandlers({
+    const handlers = createCommandToolHandlers(flatDeps({
         backend: {
             AICommandStart: async (cmd, cwd, shell) => { log.started.push({cmd, cwd, shell}); return o.job || {jobId: 'bg-1', shell: 'bash'}; },
             AICommandStartConfined: o.confined || (async (cmd, cwd, mode, root, shell) => {
@@ -104,7 +164,8 @@ function makeBg(opts) {
         sessionScopeRoot: () => '/w',
         subSandboxPolicy: () => o.sandbox || null,
         ensureProjectRules: async () => o.rules || [],
-        evaluatePermissionRules: (rules, kind, cmd) => (o.deny ? {decision: 'deny', rule: 'R1'} : {decision: 'pass'}),
+        evaluatePermissionRules: (rules, kind, cmd) => (o.deny ? {decision: 'deny', rule: cmd} : {decision: 'pass'}),
+        __denyCmd: 'rm -rf /',
         approveCommandForRun: async (...args) => { log.approved.push(args); return o.decision || {approved: true}; },
         toolHalted: () => o.halted === true,
         wipeguardRef: () => (o.noWipeguard ? null : {preCommand: async () => { log.wg = (log.wg || 0) + 1; }}),
@@ -116,7 +177,7 @@ function makeBg(opts) {
         commandOutput: (id, subs) => { log.subs.push({id, subs}); },
         bgLiveAppend: () => {},
         bgLiveFinish: () => {},
-    });
+    }));
     return {handlers, log};
 }
 const bctx = () => ({session: {id: 's1'}, toolMessage: {}});
@@ -142,7 +203,7 @@ test('background_command：子代理走沙箱且不弹审批，但项目 deny �
     assert.match(out, /沙箱：workspace-write（partial）· 写根：\/w/);
 
     const deny = makeBg({sandbox: {mode: 'workspace-write', workspaceRoot: '/w'}, deny: true});
-    assert.match(await deny.handlers.background_command({command: 'rm -rf /'}, bctx()), /被项目权限规则禁止，未启动（规则 R1）/);
+    assert.match(await deny.handlers.background_command({command: 'rm -rf /'}, bctx()), /被项目权限规则禁止，未启动（规则 rm -rf \/）/);
     assert.equal(deny.log.started.length, 0, '沙箱不是免死金牌：用户写死的 deny 必须照旧');
 });
 
@@ -162,8 +223,8 @@ test('background_command：登记作业、游标归零、订阅实时输出', as
 // ---- T3-3：run_command / terminal ----
 function makeRun(opts) {
     const o = opts || {};
-    const log = {approved: [], ran: [], wg: 0, post: 0, interrupted: null};
-    const handlers = createCommandToolHandlers({
+    const log = {approved: [], ran: [], wg: 0, post: 0, interrupted: null, termList: []};
+    const handlers = createCommandToolHandlers(flatDeps({
         backend: {
             AIRunShellCommand: async (cmd, cwd, t, runId, shell) => {
                 log.ran.push({cmd, cwd, runId, shell, confined: false});
@@ -174,6 +235,7 @@ function makeRun(opts) {
                 log.ran.push({cmd, runId, mode, root, confined: true});
                 return {shell: 'bash', code: 0, sandboxMode: mode, enforcement: 'partial'};
             },
+            TermList: async () => { log.termList.push(1); return [{id: 't1', shell: 'bash', exited: false}]; },
         },
         jobOwnerOf: () => undefined,
         readCursor: () => 0,
@@ -184,7 +246,7 @@ function makeRun(opts) {
         sessionScopeRoot: () => '/w',
         subSandboxPolicy: () => o.sandbox || null,
         ensureProjectRules: async () => o.rules || [],
-        evaluatePermissionRules: () => (o.deny ? {decision: 'deny', rule: 'R2'} : {decision: 'pass'}),
+        evaluatePermissionRules: () => (o.deny ? {decision: 'deny', rule: 'x'} : {decision: 'pass'}),
         approveCommandForRun: async (...args) => { log.approved.push(args); return o.decision || {approved: true}; },
         toolHalted: () => o.halted === true,
         wipeguardRef: () => (o.noWipeguard ? null : {
@@ -207,7 +269,7 @@ function makeRun(opts) {
         formatTerminalList: () => 'LIST',
         formatTerminalRead: () => 'READ',
         terminalSendLabel: (t) => '写入 ' + t.length + ' 字符',
-    });
+    }));
     return {handlers, log};
 }
 const rctx = () => ({session: {id: 's1'}, toolMessage: {}});
@@ -242,7 +304,7 @@ test('run_command：子代理走沙箱、不弹审批、deny 仍然生效', asyn
     assert.match(out, /沙箱：workspace-write（partial）· 写根：\/w/);
 
     const deny = makeRun({sandbox: {mode: 'workspace-write', workspaceRoot: '/w'}, deny: true});
-    assert.match(await deny.handlers.run_command({command: 'x'}, rctx()), /被项目权限规则禁止，未执行（规则 R2）/);
+    assert.match(await deny.handlers.run_command({command: 'x'}, rctx()), /被项目权限规则禁止，未执行（规则 x）/);
     assert.equal(deny.log.ran.length, 0);
 });
 
@@ -259,9 +321,10 @@ test('run_command：interrupted 两个时点各自收尾，不标失败', async 
 });
 
 test('terminal：list/read 免审批，send/open 走审批且停止后不执行', async () => {
-    const host = {list: () => [], open: async (shell, opts) => ({id: 't1', shell: 'bash'}), send: async () => {}, close: async () => {}};
+    const host = {list: () => [{id: 't1', label: '我的终端', shell: 'bash'}], open: async (shell, opts) => ({id: 't1', shell: 'bash'}), send: async () => {}, close: async () => {}};
     const {handlers, log} = makeRun({host});
-    assert.equal(await handlers.terminal({action: 'list'}, rctx()), 'LIST');
+    assert.equal(await handlers.terminal({action: 'list'}, rctx()), '内置终端（1 个）：\n- t1（我的终端 · bash · 运行中）\n读输出用 terminal read（id 传上面的 id）；写入用 terminal send（文本自带 \\r 才回车）。');
+    assert.equal(log.termList.length, 1, 'list 要走后端 TermList（本地 + 后端合并）');
     assert.equal(log.approved.length, 0, 'list 是只读，不该问');
 
     const out = await handlers.terminal({action: 'open'}, rctx());
@@ -276,7 +339,7 @@ test('terminal：list/read 免审批，send/open 走审批且停止后不执行'
 });
 
 test('terminal：缺 action / 缺 id / 未知 action 各有明确拒绝', async () => {
-    const host = {list: () => [], open: async () => ({}), send: async () => {}, close: async () => {}};
+    const host = {list: () => [{id: 't1', label: '我的终端', shell: 'bash'}], open: async () => ({}), send: async () => {}, close: async () => {}};
     const {handlers} = makeRun({host});
     await assert.rejects(() => handlers.terminal({}, rctx()), /action 不能为空/);
     await assert.rejects(() => handlers.terminal({action: 'send'}, rctx()), /id 不能为空/);

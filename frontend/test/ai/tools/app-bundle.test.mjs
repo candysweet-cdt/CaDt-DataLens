@@ -4,40 +4,50 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAppControlToolHandlers} from '../../../src/ai/tools/bundles/app-bundle.ts';
 
+// 依赖倒置后 deps 是嵌套端口（host / reports / permissions / mcpConfig / images）。
+// 测试仍按搬家前的平铺键书写，这里统一翻译，避免逐处改调用点。
 function make(opts) {
     const o = opts || {};
     const log = {ran: [], queued: [], persisted: 0};
     const handlers = createAppControlToolHandlers({
         appControlOn: () => o.on !== false,
-        runHostAppAction: async (action, params) => {
-            log.ran.push({action, params});
-            return o.result === undefined ? 'OK' : o.result;
+        host: {
+            run: async (action, params) => {
+                log.ran.push({action, params});
+                return o.result === undefined ? 'OK' : o.result;
+            },
+            names: () => ['click', 'get_state'],
         },
-        hostAppActions: () => ['click', 'get_state'],
-        insightMod: {
-            sessionStatsText: async () => 'STATS',
-            usageStatsText: async () => 'USAGE',
-            requestCompactAction: async () => 'COMPACT',
+        reports: {
+            insight: {
+                sessionStatsText: async () => 'STATS',
+                usageStatsText: async () => 'USAGE',
+                requestCompactAction: async () => 'COMPACT',
+            },
+            health: {healthText: async () => 'HEALTH'},
+            permissions: {permissionsText: () => 'PERMS'},
         },
-        healthReportMod: {healthText: async () => 'HEALTH'},
-        permissionReportMod: {permissionsText: () => 'PERMS'},
-        ensureProjectRules: async () => [{id: 'r1'}],
-        runRequestDesktopControl: async () => 'DESKTOP-ASKED',
-        normalizeFileUrlTarget: (url) => ({ok: true, path: '/etc/x', url}),
-        resolveReadPathWithApproval: async () => (o.readDenied ? {ok: false, message: '越界'} : {ok: true}),
-        mcpConfigActions: ['get_mcp_servers'],
-        runMcpConfigAction: async () => 'MCP',
-        currentScopeOf: () => 'edit',
-        requestActionApproval: async () => ({approved: true}),
-        aiNormalizeImage: (img) => ({ok: true, ...img}),
-        normalizeAppMessage: (m) => m,
+        permissions: {
+            projectRules: async () => [{id: 'r1'}],
+            scopeOf: () => 'edit',
+            requestAction: async () => ({approved: true}),
+            readPath: async () => (o.readDenied ? {ok: false, message: '越界'} : {ok: true}),
+        },
+        mcpConfig: {
+            actions: ['get_mcp_servers'],
+            run: async () => 'MCP',
+        },
+        requestDesktopControl: async () => 'DESKTOP-ASKED',
         persistSessions: () => { log.persisted += 1; },
         entryOf: () => (o.noImageInput ? {modalities: {image: false}} : {modalities: {image: true}}),
-        imageLimits: () => ({maxImagesPerMessage: 3, maxNormalizedDimension: 100, maxImagePixels: 1e6, maxImageDimension: 2000}),
-        prepareImagePayload: async (dataUrl) => ({data: dataUrl}),
-        aiImageMaxBase64: 1000,
-        checkRequestBudget: () => ({ok: true}),
-        queueSessionImage: (session, msg) => log.queued.push(msg),
+        images: {
+            limits: () => ({maxImagesPerMessage: 3, maxNormalizedDimension: 100, maxImagePixels: 1e6, maxImageDimension: 2000}),
+            maxBase64: 1000,
+            // 真实 aiNormalizeImage 会校验 mime 白名单与 data：桩必须给出完整载荷（搬家前
+            // 测试用的是 aiNormalizeImage 的平铺桩，依赖倒置后它是 import 的单例，不再可替）。
+            preparePayload: async () => ({mime: 'image/png', data: 'AAA'}),
+            queueToSession: (session, msg) => log.queued.push(msg),
+        },
         resolveSessionBrowserTabId: () => 't-new',
         resolveBrowserTabAdoption: () => false,
     });
@@ -72,12 +82,17 @@ test('只读动作走各自模块，不经过宿主动作桥', async () => {
 
 test('open_browser_tab 的 file:// 走读权限链；被拒就不执行', async () => {
     const ok = make({});
-    await ok.handlers.app_control({action: 'open_browser_tab', params: {url: 'file:///etc/x'}}, actx());
-    assert.equal(ok.log.ran[0].params.url, 'file:///etc/x');
+    await ok.handlers.app_control({action: 'open_browser_tab', params: {url: 'file:///D:/dir/page.html'}}, actx());
+    assert.equal(ok.log.ran[0].params.url, 'file:///D:/dir/page.html');
 
     const denied = make({readDenied: true});
-    await assert.rejects(() => denied.handlers.app_control({action: 'open_browser_tab', params: {url: 'file:///etc/x'}}, actx()), /越界/);
+    await assert.rejects(() => denied.handlers.app_control({action: 'open_browser_tab', params: {url: 'file:///D:/dir/page.html'}}, actx()), /越界/);
     assert.equal(denied.log.ran.length, 0, '读权限被拒时不能打开');
+
+    // 非法 file:// 在进读权限链之前就被挡下（真实 normalizeFileUrlTarget 要求绝对路径）
+    const bad = make({});
+    await assert.rejects(() => bad.handlers.app_control({action: 'open_browser_tab', params: {url: 'file:///etc/x'}}, actx()), /绝对路径/);
+    assert.equal(bad.log.ran.length, 0);
 });
 
 test('接管态的标签禁止 AI 关闭（注入 protectedId）', async () => {
@@ -88,21 +103,31 @@ test('接管态的标签禁止 AI 关闭（注入 protectedId）', async () => {
 });
 
 test('宿主抛错时把可用动作列进提示（模型才知道下一步）', async () => {
-    const {handlers} = make({});
     const bad = createAppControlToolHandlers({
         appControlOn: () => true,
-        runHostAppAction: async () => { throw new Error('未知动作'); },
-        hostAppActions: () => ['click', 'get_state'],
-        entryOf: () => ({}), imageLimits: () => ({maxImagesPerMessage: 1}), persistSessions: () => {},
-        normalizeAppMessage: (m) => m, aiNormalizeImage: () => null, checkRequestBudget: () => ({ok: true}),
-        queueSessionImage: () => {}, prepareImagePayload: async () => ({}), aiImageMaxBase64: 1,
-        insightMod: {}, healthReportMod: {}, permissionReportMod: {}, ensureProjectRules: async () => [],
-        mcpConfigActions: [], runMcpConfigAction: async () => '', currentScopeOf: () => 'edit',
-        requestActionApproval: async () => ({}), runRequestDesktopControl: async () => '',
-        normalizeFileUrlTarget: () => ({ok: true}), resolveReadPathWithApproval: async () => ({ok: true}),
-        resolveSessionBrowserTabId: () => '', resolveBrowserTabAdoption: () => false,
+        host: {
+            run: async () => { throw new Error('未知动作'); },
+            names: () => ['click', 'get_state'],
+        },
+        reports: {insight: {}, health: {}, permissions: {}},
+        permissions: {
+            projectRules: async () => [],
+            scopeOf: () => 'edit',
+            requestAction: async () => ({}),
+            readPath: async () => ({ok: true}),
+        },
+        mcpConfig: {actions: [], run: async () => ''},
+        requestDesktopControl: async () => '',
+        persistSessions: () => {},
+        entryOf: () => ({}),
+        images: {
+            limits: () => ({maxImagesPerMessage: 1}),
+            maxBase64: 1,
+            preparePayload: async () => ({}),
+            queueToSession: () => {},
+        },
     });
-    assert.ok(handlers);
+    assert.ok(bad);
     await assert.rejects(() => bad.app_control({action: 'nope'}, actx()), /未知动作（可用动作：click, get_state）/);
 });
 

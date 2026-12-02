@@ -19,6 +19,11 @@ const SRC = join(here, '..', '..', 'src');
 
 // 允许在 deps 类型里出现可变容器的位置（只减不增）。
 // 每条都要能回答「为什么它是只读索引 / 表，而不是状态所有权」。
+//
+// 2026-12-03 补登 10 条：这批不是新增的所有权转移，而是「类型收紧把原来写成 any 的字段
+// 变成了 Map」（ed6f925c / 3e463f86 的 Deps 补型），本守卫因此第一次看见它们。
+// 逐条按「模块到底写不写它」标注：✅只读＝真例外，⚠待收编＝确实是宿主持有的状态表，
+// 收编方式是按域搬进模块自持（判据见 arch-policy「分节拆分」），登记只为不让它继续隐形。
 const BASELINE = new Map([
     ['ai/chat/ai-sidechat-bridge.ts|AISideChatBridgeDeps|bgJobIndex',
         '后台任务索引：宿主持有的只读查找表，模块不通过它写状态'],
@@ -32,6 +37,31 @@ const BASELINE = new Map([
         '纯文本扩展名集合：常量配置，不是可变状态'],
     ['editor/json-query.ts|JsonQueryDeps|lineMap',
         '行号映射：调用方算好后传入的只读索引，模块只查不写'],
+    // ---- 2026-12-03 补登（类型收紧后可见）----
+    ['ai/agent/ai-agent-view.ts|AIAgentViewDeps|agentRegistry',
+        '✅只读：只 .get(view.toolCallId) 查归属，不写（注释见于本文件 505 行）'],
+    ['ai/agent/ai-head-hud.ts|AIHeadHudDeps|bgJobIndex',
+        '✅只读：只 .values() 遍历给 HUD 计数，不写'],
+    ['ai/chat/ai-takeover.ts|AITakeoverDeps|pendingApprovals',
+        '✅只读：只 .get(toolCallId) 判断审批是否还在，不写'],
+    ['ai/session/ai-session-list.ts|AISessionListDeps|streams',
+        '✅只读：只 .has(id) 判「这条会话在不在生成」，流注册归宿主'],
+    ['ai/chat/ai-message-queue.ts|AIMessageQueueDeps|streams',
+        '✅只读：队列只 .has(id) 判会话忙不忙，流的注册与停止都归宿主'],
+    ['ai/tools/ai-tool-cards.ts|AIToolCardsDeps|subAgentTranscripts',
+        '✅只读：只 .get(agent.key) 展示子代理转写，写入在 ai-agent-view'],
+    ['ai/tools/ai-tool-cards.ts|AIToolCardsDeps|thinkFoldState',
+        '✅只读：只 .get(thinkKey) 恢复折叠态，写入在宿主'],
+    // ai-agent-view 的 subAgentTranscripts 走 extras（不是 AIAgentViewDeps 字段），故不登记
+    ['ai/chat/ai-ask-cards.ts|AIAskCardsDeps|askDrafts',
+        '⚠待收编：模块 .get/.set 草稿（71/83 行）。宿主持表是为了面板刷新后草稿不丢，'
+        + '收编方向是搬进 ask-cards 自持 + 暴露快照，届时删除本条'],
+    ['ai/chat/ai-patch-card.ts|AIPatchCardDeps|pendingApprovals',
+        '⚠待收编：模块 .set 登记待审批条目（73 行）。审批表本身是宿主状态（20 处读写），'
+        + '收编需连同权限链一起，暂登记'],
+    ['ai/session/ai-session-list.ts|AISessionListDeps|renderWindows',
+        '⚠待收编：模块 .set 渲染窗口（326 行）。窗口状态与宿主 re-render 共管，'
+        + '收编方向是搬进 session-list 自持，届时删除本条'],
 ]);
 
 function walk(dir, out) {

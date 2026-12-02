@@ -280,7 +280,7 @@ test('listSkillsRaw 接线：content 直取内置正文，app-operations 按开�
     // TE-SKILLS：扫描在 ai/skills/ai-skill-scan.ts
     const skillSrc = readFileSync(new URL('../../src/ai/skills/ai-skill-scan.ts', import.meta.url), 'utf8');
     assert.ok(/content: builtin\.content,/.test(skillSrc), '内置技能正文必须直取 builtin.content');
-    assert.ok(/builtin\.name === 'app-operations' && !deps\.appControlOn\(\)/.test(skillSrc),
+    assert.ok(/builtin\.name === 'app-operations' && !deps\.config\.appControlOn\(\)/.test(skillSrc),
         'app-operations 必须在应用操作关闭时隐藏（技能表跟着消失）');
     assert.ok(/content: builtin\.content,/.test(panelSrc) === false, '面板里不该再有内置技能扫描的残留拷贝');
     assert.ok(!/builtinSkillText/.test(panelSrc), 'builtinSkillText 已随技能文件化删除，不应再出现');
@@ -298,9 +298,9 @@ test('get_memo：技能表声明贴图自动附加，宿主与面板透传实现
     // 回传结构下沉到 memoListResultOf：images/missingImages 在这里钉死，删任一字段即红。
     assert.ok(/function memoListResultOf\(scope: any, listed: any\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(appActionCtxSrc),
         '域模块 memoListResultOf 应回传 images 与 missingImages 给 AI 面板');
-    // T5 起 app_control 执行体在 tools/bundles/app-bundle.ts
+    // T5 起 app_control 执行体在 tools/bundles/app-bundle.ts（依赖倒置后端口是 deps.images.queueToSession）
     const appBundle = readFileSync(new URL('../../src/ai/tools/bundles/app-bundle.ts', import.meta.url), 'utf8');
-    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage/.test(appBundle),
+    assert.ok(/action === 'get_memo'[\s\S]{0,6000}deps\.images\.queueToSession\(/.test(appBundle),
         'app_control 的 get_memo 分支应把图片入队（轮末 flush）');
 });
 

@@ -412,9 +412,9 @@ test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队
     assert.ok(/function memoListResultOf\(scope: any, listed: any\)[\s\S]{0,240}images:[\s\S]{0,120}missingImages:/.test(ctxSrc),
         '域模块 memoListResultOf 应透传 images 与 missingImages 给 AI 面板');
     assert.ok(/memoListResultOf\(/.test(appBrowserMemo), 'app-action-browser-memo 的 get_memo 分支应经域模块整形回传');
-    // T5 起 app_control 分支在 tools/bundles/app-bundle.ts（deps.queueSessionImage）
+    // T5 起 app_control 分支在 tools/bundles/app-bundle.ts；依赖倒置后端口是 deps.images.queueToSession
     const appBundleSrc = readFileSync(new URL('../../src/ai/tools/bundles/app-bundle.ts', import.meta.url), 'utf8');
-    assert.ok(/action === 'get_memo'[\s\S]{0,6000}queueSessionImage\(ctx\.session/.test(appBundleSrc),
+    assert.ok(/action === 'get_memo'[\s\S]{0,6000}deps\.images\.queueToSession\(ctx\.session/.test(appBundleSrc),
         'app_control 的 get_memo 分支应把图片走 queueSessionImage 入队（轮末 flush）');
     assert.ok(/贴图 .* 图片过大或无法读取，请 read_image 指定某张/.test(appBundleSrc),
         '超限图片要有文本提示，不得静默丢弃');

@@ -20,21 +20,41 @@ async function tick(rounds = 12) {
     for (let i = 0; i < rounds; i += 1) await Promise.resolve();
 }
 
+// 依赖倒置后 deps 是嵌套端口（sessions.store / sessions.byId / sessions.flushNotices / ui.note）。
+// 测试的 overrides 仍按搬家前的平铺键书写，这里统一翻译，避免逐处改调用点。
+//   sessionStore → sessions.store（整组替换），其余三个是函数槽。
+const FLAT_TO_NESTED = {
+    sessionStore: ['sessions', 'store'],
+    sessionById: ['sessions', 'byId'],
+    flushAgentNotices: ['sessions', 'flushNotices'],
+    showNote: ['ui', 'note'],
+};
 function makeDeps(overrides = {}) {
     const calls = {release: [], persist: [], note: [], flush: []};
     const deps = {
         backend: {
             AISessionLeaseRelease: async (id) => { calls.release.push(id); },
         },
-        sessionStore: {
-            whenIdle: async () => ({ok: true}),
-            persistSession: async (session) => { calls.persist.push(session.id); },
+        sessions: {
+            store: {
+                whenIdle: async () => ({ok: true}),
+                persistSession: async (session) => { calls.persist.push(session.id); },
+            },
+            byId: (id) => ({id}),
+            flushNotices: (id) => { calls.flush.push(id); },
         },
-        sessionById: (id) => ({id}),
-        flushAgentNotices: (id) => { calls.flush.push(id); },
-        showNote: (text, isError) => { calls.note.push({text, isError}); },
-        ...overrides,
+        ui: {
+            note: (text, isError) => { calls.note.push({text, isError}); },
+        },
     };
+    for (const [flat, [group, slot]] of Object.entries(FLAT_TO_NESTED)) {
+        if (flat in overrides) {
+            if (slot === 'store') deps.sessions.store = overrides[flat];
+            else deps[group][slot] = overrides[flat];
+            delete overrides[flat];
+        }
+    }
+    Object.assign(deps, overrides);
     return {deps, calls};
 }
 

@@ -11,9 +11,11 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {nextTitleJobId} from '../../src/ai/core/ai-seq.ts';
+import {panelSource} from './_helpers/panel-source.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
-const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
+// 纯函数已随瘦身搬进 panel/pure-*：用共享 helper 拼成一份（export 剥掉，锚点仍是 `function xxx(`）。
+const panel = panelSource();
 
 test('自动标题：请求 id 用独立前缀，不带会话 id（避开 AIStop 前缀取消）', () => {
     // 旧写法 id = session.id + '#title-' + Date.now() 会被 AIStop(session.id) 匹配并取消
@@ -87,7 +89,8 @@ test('自动标题：英文强约束提示词 + 任务框架写进用户消息',
 });
 
 test('自动标题：先剥内联思考块再取首行（部分网关把思维链写进 content）', () => {
-    const fn = panel.match(/function generatedTitle\(text\) \{[\s\S]*?\n    \}/);
+    // 已迁 panel/pure-imports.ts（TS 签名带类型注解，锚点放宽到 `[\w\s:]+`）
+    const fn = panel.match(/function generatedTitle\([\w\s:]+\) \{[\s\S]*?\n\}/);
     assert.ok(fn, '找到 generatedTitle 函数体');
     // 成对 <think>...</think> 与只剩闭合标签的泄漏形态都要先剥掉
     assert.match(fn[0], /<think\(\?:ing\)\?>\[\\s\\S\]\*\?<\\\/think/);

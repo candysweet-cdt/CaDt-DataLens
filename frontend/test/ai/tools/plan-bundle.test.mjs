@@ -7,34 +7,38 @@ import {createPlanToolHandlers} from '../../../src/ai/tools/bundles/plan-bundle.
 function make(opts) {
     const o = opts || {};
     const log = {asked: [], subAsked: [], persisted: 0, rendered: 0, setPlan: []};
+    // 依赖倒置后 deps 是嵌套端口（session / ask / planMode / view / desktop）；
+    // normalizePlanSections / planMarkdownFrom / planDigest / controlModeActionOf 等
+    // 已改 import 的单例纯函数，不再能替换（测试改断真实行为）。
     const deps = {
-        sessionById: (id) => (o.inSessions ? {id} : null),
-        runSubAskQuestion: async () => { log.subAsked.push(1); return 'sub'; },
-        runAskQuestion: async () => { log.asked.push(1); return 'main'; },
-        setPlanMode: (enabled) => { log.setPlan.push(enabled); return o.setPlanOk !== false; },
-        normalizePlanSections: (s) => (Array.isArray(s) ? s : []),
-        planSectionsChars: (sections) => sections.reduce((n, s) => n + String(s.body || '').length, 0),
-        planMarkdownFrom: ({title, sections}) => '# ' + title + '\n' + sections.map((s) => '## ' + s.heading + '\n' + s.body).join('\n'),
-        aiChatInputLimit: 100000,
-        planDigest: (text) => ({lines: text.split('\n').length, chars: text.length}),
-        normalizePlanDeclaredCommands: (c) => c.map((x) => ({mode: 'exact', command: x})),
-        normalizeActivePlan: (p) => p,
-        currentScopeOf: () => 'edit',
-        persistSessions: () => { log.persisted += 1; },
-        isOpen: () => o.open !== false,
-        currentSession: () => o.current || null,
-        renderMessages: () => { log.rendered += 1; },
-        controlModeActionOf: (input) => String(input.action || ''),
-        desktopMod: {
-            activeOn: () => o.active === true,
-            enabledOn: () => o.enabled === true,
-            enter: () => o.enterResult || {ok: true, tools: ['desktop_click']},
+        session: {
+            byId: (id) => (o.inSessions ? {id} : null),
+            current: () => o.current || null,
+            persist: () => { log.persisted += 1; },
+            scopeOf: () => 'edit',
         },
-        releaseDesktopControl: () => ({wasActive: o.wasActive !== false}),
-        desktopInputGuard: async () => o.guard || {ok: true},
-        refreshDesktopAvailability: async () => ({kind: 'READY'}),
-        desktopAvailability: {READY: 'READY', MISSING: 'MISSING'},
-        desktopAvailabilityMessage: (a) => 'AVAIL:' + a.kind,
+        ask: {
+            sub: async () => { log.subAsked.push(1); return 'sub'; },
+            user: async () => { log.asked.push(1); return 'main'; },
+        },
+        planMode: {
+            set: (enabled) => { log.setPlan.push(enabled); return o.setPlanOk !== false; },
+        },
+        view: {
+            isOpen: () => o.open !== false,
+            renderMessages: () => { log.rendered += 1; },
+        },
+        desktop: {
+            mod: {
+                activeOn: () => o.active === true,
+                enabledOn: () => o.enabled === true,
+                enter: () => o.enterResult || {ok: true, tools: ['desktop_click']},
+            },
+            release: () => ({wasActive: o.wasActive !== false}),
+            inputGuard: async () => o.guard || {ok: true},
+            refreshAvailability: async () => ({kind: 'READY'}),
+            availability: {READY: 'READY', MISSING: 'MISSING'},
+        },
     };
     return {handlers: createPlanToolHandlers(deps), log};
 }
@@ -91,14 +95,21 @@ test('submit_plan：写入 session.activePlan（唯一真源）并在看的就�
     const session = {planMode: true};
     const {handlers, log} = make({current: session});
     const ctx = {session, stream: {assistant: {}}};
-    const out = await handlers.submit_plan({title: '重构  A', sections: three, commands: ['npm test']}, ctx);
+    // 真实 normalizePlanSections 要求三节都有实内容（空 body 的小节不计），
+    // 这里给足三节，避免与「分节不足」用例混用同一份夹具。
+    const threeFull = [
+        {heading: 'a', body: big},
+        {heading: 'b', body: big},
+        {heading: 'c', body: big},
+    ];
+    const out = await handlers.submit_plan({title: '重构  A', sections: threeFull, commands: ['npm test']}, ctx);
     assert.equal(session.activePlan.status, 'pending', '计划状态初始必须是 pending');
     assert.equal(session.activePlan.title, '重构 A', '标题空白要归一');
     assert.equal(Array.isArray(session.activePlan.declaredCommands), true);
     assert.match(out, /用户尚未批准/);
     assert.match(out, /命令申报预判/);
     assert.equal(log.rendered, 1, '正在看这个会话才重绘');
-    await handlers.submit_plan({title: 't', sections: three}, {session: {planMode: true}, stream: {assistant: {}}});
+    await handlers.submit_plan({title: 't', sections: threeFull}, {session: {planMode: true}, stream: {assistant: {}}});
     assert.equal(log.rendered, 1, '别的会话不该触发重绘');
 });
 

@@ -435,7 +435,10 @@ test('shouldStopSubOnSessionStop：归属 / 运行态 / keepBackground 过滤', 
 
 // S5a：后台作业四张表归 createAISubagents 自持（原由宿主闭包声明、经 ctx 传入）。
 test('后台作业表本模块自持：不读 ctx.bgJob*，且活引用稳定', () => {
-    const src = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    const raw = readFileSync(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    // 只判代码：模块里留了 TODO 注释解释「head-hud 仍拿 ctx.bgJobIndex」，按原文匹配会假红
+    const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').split('\n')
+        .map((line) => line.replace(/(^|[^:])\/\/.*$/, '$1')).join('\n');
     for (const key of ['bgJobIndex', 'bgJobLive', 'bgJobCursors', 'bgUpdateListeners']) {
         assert.equal(new RegExp('ctx\\.' + key + '\\b').test(src), false, key + ' 不应再从 ctx 注入');
     }

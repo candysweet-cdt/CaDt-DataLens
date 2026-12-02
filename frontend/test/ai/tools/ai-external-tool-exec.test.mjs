@@ -19,37 +19,66 @@ const DESKTOP_TOOL = 'mcp__windows__screenshot';
 
 function makeDeps(overrides = {}) {
     const calls = {logPermission: [], approval: [], mcpCall: [], mcpLog: [], notices: []};
+    // 依赖倒置后 deps 是嵌套端口（permissions / mcp / plugin / desktop）。测试的 overrides
+    // 仍按搬家前的平铺键写（几十处调用点），这里做一次翻译，避免逐个改调用点。
+    const FLAT_TO_NESTED = {
+        currentScopeOf: ['permissions', 'scopeOf'],
+        ensureProjectRules: ['permissions', 'projectRules'],
+        commandRulesFor: ['permissions', 'commandRulesFor'],
+        logPermission: ['permissions', 'log'],
+        requestCommandApproval: ['permissions', 'requestCommandApproval'],
+        desktopMod: ['desktop', 'mod'],
+        mcpMod: ['mcp', 'mod'],
+        mcpLogActivity: ['mcp', 'logActivity'],
+        externalToolsConfig: ['mcp', 'config'],
+        externalMcpToolNames: ['mcp', 'toolNames'],
+        externalProviderHost: ['mcp', 'providerHost'],
+        pluginToolsMod: ['plugin', 'toolsMod'],
+        pluginToolAuth: ['plugin', 'auth'],
+    };
     const deps = {
-        currentScopeOf: () => 'full',
-        ensureProjectRules: async () => normalizePermissionRules({}),
-        commandRulesFor: () => [],
-        logPermission: (...args) => { calls.logPermission.push(args); },
-        desktopMod: {enabledOn: () => true, activeOn: () => true},
-        requestCommandApproval: async () => {
-            calls.approval.push(true);
-            return {approved: true};
-        },
-        mcpMod: {
-            routeInfo: () => ({server: 'srv'}),
-            callTool: async (name, input) => {
-                calls.mcpCall.push({name, input});
-                return 'mcp-result';
+        permissions: {
+            scopeOf: () => 'full',
+            projectRules: async () => normalizePermissionRules({}),
+            commandRulesFor: () => [],
+            log: (...args) => { calls.logPermission.push(args); },
+            requestCommandApproval: async () => {
+                calls.approval.push(true);
+                return {approved: true};
             },
         },
-        mcpLogActivity: (...args) => { calls.mcpLog.push(args); },
-        pluginToolsMod: null,
-        pluginToolAuth: () => ({}),
+        mcp: {
+            mod: {
+                routeInfo: () => ({server: 'srv'}),
+                callTool: async (name, input) => {
+                    calls.mcpCall.push({name, input});
+                    return 'mcp-result';
+                },
+            },
+            logActivity: (...args) => { calls.mcpLog.push(args); },
+            config: () => ({mcpBindings: {}}),
+            toolNames: () => [],
+            providerHost: () => 'api.example.com',
+        },
+        plugin: {
+            toolsMod: null,
+            auth: () => ({}),
+        },
+        desktop: {
+            mod: {enabledOn: () => true, activeOn: () => true},
+        },
         deliverAgentNotice: (session, notice) => {
             calls.notices.push(notice);
             return {ok: true};
         },
         sessionScopeRoot: () => 'D:/ws',
-        externalToolsConfig: () => ({mcpBindings: {}}),
-        externalMcpToolNames: () => [],
-        externalProviderHost: () => 'api.example.com',
         aiPathKey: (p) => p,
-        ...overrides,
     };
+    for (const [flat, [group, key]] of Object.entries(FLAT_TO_NESTED)) {
+        if (flat in overrides) deps[group][key] = overrides[flat];
+        delete overrides[flat];
+    }
+    Object.assign(deps, overrides);
     return {deps, calls};
 }
 

@@ -15,23 +15,44 @@ import {createBrowserHost} from '../../../src/ai/tools/ai-browser-host.ts';
 
 function makeDeps(overrides = {}) {
     const calls = {openTab: [], persist: 0, approval: []};
+    // 依赖倒置后 deps 是嵌套端口（view / appActions / session / approval），测试按新形状构造。
+    // overrides 仍按搬家前的平铺键书写，这里翻译一次。
+    const FLAT = {
+        browserHost: ['view'],
+        runHostAppAction: ['appActions', 'run'],
+        persistSessions: ['session', 'persist'],
+        currentScopeOf: ['session', 'scopeOf'],
+        requestActionApproval: ['approval', 'request'],
+    };
     const deps = {
         backend: {
             BrowserState: async (id) => ({id, url: 'https://example.com/page', title: '示例'}),
         },
-        browserHost: {openTab: () => {}},
-        runHostAppAction: async (action, params) => {
-            calls.openTab.push({action, params});
-            return {browserTab: {id: 'tab-new'}};
+        view: {openTab: () => {}},
+        appActions: {
+            run: async (action, params) => {
+                calls.openTab.push({action, params});
+                return {browserTab: {id: 'tab-new'}};
+            },
         },
-        persistSessions: () => { calls.persist += 1; },
-        currentScopeOf: () => 'full',
-        requestActionApproval: async () => {
-            calls.approval.push(true);
-            return {approved: true};
+        session: {
+            persist: () => { calls.persist += 1; },
+            scopeOf: () => 'full',
         },
-        ...overrides,
+        approval: {
+            request: async () => {
+                calls.approval.push(true);
+                return {approved: true};
+            },
+        },
     };
+    for (const [flat, path] of Object.entries(FLAT)) {
+        if (!(flat in overrides)) continue;
+        if (path.length === 1) deps[path[0]] = overrides[flat];
+        else deps[path[0]][path[1]] = overrides[flat];
+        delete overrides[flat];
+    }
+    Object.assign(deps, overrides);
     return {deps, calls};
 }
 
@@ -151,14 +172,14 @@ test('标签页：绑定已失效时重建，并清掉「接管态」', async ()
 });
 
 test('标签页：没有浏览器宿主时直接报错（不是静默返回空 id）', async () => {
-    const {deps} = makeDeps({browserHost: null});
+    const {deps} = makeDeps({view: null});
     await assert.rejects(() => createBrowserHost(deps).ensureBrowserTab({id: 's1'}), /浏览器宿主不可用/);
 });
 
 test('标签页：创建失败（宿主没回 id）时报错', async () => {
     const {deps} = makeDeps({
         backend: {BrowserState: async () => null},
-        runHostAppAction: async () => ({browserTab: {}}),
+        appActions: {run: async () => ({browserTab: {}})},
     });
     await assert.rejects(() => createBrowserHost(deps).ensureBrowserTab({id: 's1'}), /标签页创建失败/);
 });

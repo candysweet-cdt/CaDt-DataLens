@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {panelSource} from './_helpers/panel-source.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const panel = read('../../src/ai/ai-panel.js');
+const panel = panelSource();
 const html = read('../../index.html');
 const style = readAllStyles();
 
@@ -63,7 +64,7 @@ test('入口：canInlineEdit 与保存路径都挡住归档会话', () => {
 
 test('兜底：archived 失败原因统一成中文文案，不露裸 reason 码', () => {
     // 文案单一来源：turnStartFailureText（手动发送 / 原地编辑 / 排队冲刷共用）；薄壳只写状态栏
-    const text = sliceFunction(panel, 'function turnStartFailureText(result, opts) {');
+    const text = sliceFunction(panel, 'function turnStartFailureText(');
     assert.match(text, /case 'archived':/);
     assert.match(text, /'该会话已归档，取消归档后再发送'/);
     assert.match(text, /'发送失败：' \+ \(result\.reason \|\| 'unknown'\)/,

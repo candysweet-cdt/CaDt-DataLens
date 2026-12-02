@@ -107,7 +107,8 @@ test('main.js：settings-changed 用 payload 权威值 + lastCog 基线判翻转
 });
 
 test('页面模块：mount/unmount 对称、数据走 CognitionRead/CognitionStatus', () => {
-    assert.ok(/export function createAICognitionPage\(deps\?: any\)/.test(pageSrc), '必须是 factory + deps 注入形态');
+    // 依赖倒置后签名带显式 Deps 类型（原 deps?: any）
+    assert.ok(/export function createAICognitionPage\(deps\??: (?:any|AICognitionPageDeps)\)/.test(pageSrc), '必须是 factory + deps 注入形态');
     const mountBody = pageSrc.slice(pageSrc.indexOf('function mount(host'), pageSrc.indexOf('function refresh()'));
     assert.ok(/host\.classList\.add\('cog-root'\)/.test(mountBody), 'mount 必须给宿主加 .cog-root（纵向节奏）');
     assert.ok(/hostEl\.classList\.remove\('cog-root'\)/.test(pageSrc), '卸载必须移除 .cog-root（对称契约）');

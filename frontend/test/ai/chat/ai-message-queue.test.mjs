@@ -3,6 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createQueueModel, createAIMessageQueue, formatSteerMessage, queuedAttachmentsPayload, persistSafeItem, restorableQueueItems} from '../../../src/ai/chat/ai-message-queue.ts';
+// planApprovalKey 已改 import（user 依赖倒置 R1）：真键含 markdown 长度，
+// 不再是测试桩里的 s.id + ':' + plan.ts。夹具必须用同一个函数算键。
+import {planApprovalKey} from '../../../src/ai/chat/ai-plan-approval.ts';
 
 const item = (over = {}) => ({sessionId: 's1', text: 'hi', attachments: [], ...over});
 
@@ -521,9 +524,11 @@ test('当前会话：同样走内核起轮，不再经过输入区代发', async
 
 const planSession = () => ({id: 's1', title: '计划会话', planMode: true, messages: [],
     activePlan: {status: 'pending', markdown: '# 计划', ts: 1}});
+// 真键 = id:ts:markdown长度（planApprovalKey 已改 import，模块不再用测试桩）
+const PLAN_KEY = planApprovalKey(planSession(), planSession().activePlan);
 const planGuards = (dismissed) => ({
     planApprovalMessage: (s) => (s && s.activePlan && s.activePlan.status === 'pending' ? s.activePlan : null),
-    planApprovalKey: (s, plan) => s.id + ':' + plan.ts,
+    planApprovalKey,
     getDismissedPlanApproval: () => (typeof dismissed === 'function' ? dismissed() : dismissed),
     setDismissedPlanApproval: () => {},
     planAwaitingUserReply: () => true,
@@ -544,7 +549,7 @@ test('计划卡收起（继续规划 / 抢占收起）后冲刷照常发送', as
     // 收起后输入区已空闲、手动发送可行：队列冲刷同一口径放行（否则 pending 计划永远钉住队列）
     const current = planSession();
     const {ctx, calls} = shellCtx({currentSession: () => current, sessionById: () => current,
-        ...planGuards('s1:1')});
+        ...planGuards(PLAN_KEY)});
     const shell = createAIMessageQueue(ctx);
     shell.enqueueItem({sessionId: 's1', text: '排队 7'});
     await shell.flushMessageQueue('s1');
@@ -562,12 +567,13 @@ test('抢占：待批准的计划卡自动收起让路，空闲分支消息立�
         sessionById: () => current,
         ...planGuards(() => dismissed[dismissed.length - 1] || ''),
         setDismissedPlanApproval: (v) => dismissed.push(v),
-        updateComposerTakeover: (force) => takeovers.push(force),
+        // D 类收口后 UI 出口统一走 ui 端口（core/ai-ui-port.ts）
+        ui: {updateComposerTakeover: (force) => takeovers.push(force)},
         captureComposerMessage: () => ({sessionId: 's1', text: '抢占', attachments: []}),
     });
     const shell = createAIMessageQueue(ctx);
     shell.preemptComposerMessage({});
-    assert.deepEqual(dismissed, ['s1:1'], '抢占把待批准计划卡收起（只改显示，计划本体不动）');
+    assert.deepEqual(dismissed, [PLAN_KEY], '抢占把待批准计划卡收起（只改显示，计划本体不动）');
     assert.deepEqual(takeovers, [true]);
     // streams 为空 → 空闲直冲刷分支：收起后守卫放行，takeQueuedItem 同步摘条
     assert.equal(shell.itemsForSession('s1').length, 0);

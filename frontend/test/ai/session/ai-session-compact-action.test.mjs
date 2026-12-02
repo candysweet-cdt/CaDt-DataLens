@@ -97,7 +97,10 @@ test('edit/auto 档：弹审批；批准后登记，拒绝则不登记', async (
     const ok = makeSession();
     const approved = await run(ok, {instruction: '保住补丁库', reason: '上下文要满了'});
     assert.equal(approved.calls.approvals.length, 1);
-    assert.deepEqual(approved.calls.approvals[0], {action: 'compact_session', vars: {instruction: '保住补丁库', reason: '上下文要满了'}});
+    // buildActionApprovalSpec 已改 import（真实现返回完整审批规格，不再经 deps 注入桩）
+    assert.equal(approved.calls.approvals[0].action, 'compact_session');
+    assert.match(JSON.stringify(approved.calls.approvals[0]), /保住补丁库/, 'instruction 要进审批规格');
+    assert.match(JSON.stringify(approved.calls.approvals[0]), /上下文要满了/, 'reason 要进审批规格');
     assert.equal(ok.pendingCompact.trigger, 'ai');
     assert.equal(ok.pendingCompact.instruction, '保住补丁库');
     assert.ok(ok.pendingCompact.requestedAt > 0);
@@ -138,10 +141,15 @@ test('没有审批通道时拒绝登记（不能绕过用户）', async () => {
 test('instruction / reason 截断到 500 / 200', async () => {
     const session = makeSession();
     const {calls} = await run(session, {instruction: 'x'.repeat(900), reason: 'y'.repeat(400)});
-    const vars = calls.approvals[0].vars;
-    assert.equal(vars.instruction.length, 500);
-    assert.equal(vars.reason.length, 200);
+    // 审批规格由真 buildActionApprovalSpec 构造（instruction → target、reason → source），
+    // 断言改成「规格文本里带截断后的原文」，同时仍钉住登记值的长度上限。
+    const specText = JSON.stringify(calls.approvals[0]);
+    assert.ok(specText.includes('x'.repeat(500)), 'instruction 截断到 500 后要进审批规格');
+    assert.equal(specText.includes('x'.repeat(501)), false, 'instruction 不得超过 500');
+    assert.ok(specText.includes('y'.repeat(200)), 'reason 截断到 200 后要进审批规格');
+    assert.equal(specText.includes('y'.repeat(201)), false, 'reason 不得超过 200');
     assert.equal(session.pendingCompact.instruction.length, 500);
+    assert.equal(session.pendingCompact.reason.length, 200);
 });
 
 test('轮末消费：无标记不动作；忙则保留；空闲才执行并清标记', async () => {

@@ -55,7 +55,7 @@ test('③ 指纹兜底：preCommand 传会话根，postCommand 用快照自带�
     // T3-3 起 run_command 也在 bundle，两处都从那里数
     assert.equal(pre.length, 2, '应有 run_command / background_command 两处 preCommand');
     for (const call of pre) {
-        assert.ok(call.includes('sessionScopeRoot(ctx.session)'),
+        assert.ok(call.includes('deps.sandbox.scopeRoot(ctx.session)') || call.includes('sessionScopeRoot(ctx.session)'),
             'preCommand 必须传会话根：harness 下窗口根为空，传窗口根等于整条兜底静默关闭 —— ' + call);
     }
     assert.ok(cmdBundle.includes('postCommand(wgFpBefore)') || panelSrc.includes('postCommand(wgFpBefore)'),

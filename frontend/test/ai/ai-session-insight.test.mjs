@@ -256,15 +256,16 @@ test('usage：全历史汇总 + 区间模型分布，口径写清', async () => 
     const {deps} = makeUsageDeps(makeSnapshot());
     const text = await createAISessionInsight(deps).usageStatsText({});
     assert.ok(text.startsWith('用量统计（本机 · 近 7 日；汇总为全历史）'), text);
-    assert.ok(text.includes('合计 12400000 tokens'), text);
+    // 数字走 aiFormatCompactTokens（已改 import 的真实现，不再经 deps 注入桩）
+    assert.ok(text.includes('合计 12M tokens'), text);
     assert.ok(text.includes('1842 次请求'), text);
     assert.ok(text.includes('37 个会话'));
     assert.ok(text.includes('活跃 21 天'));
     assert.ok(text.includes('当前连续 3 天（最长 9 天）'));
-    assert.ok(text.includes('单日 1800000（11-18）'));
-    assert.ok(text.includes('单轮最长 860s'), text);
+    assert.ok(text.includes('单日 1.8M（11-18）'), text);
+    assert.ok(text.includes('单轮最长 14分20秒'), text);
     assert.ok(text.includes('首末：2026-10-03 → 2026-11-29'));
-    assert.ok(text.includes('近 7 日按模型：deepseek-chat 3200000（62%，412 次）'));
+    assert.ok(text.includes('近 7 日按模型：deepseek-chat 3.2M（62%，412 次）'), text);
     assert.ok(text.includes('口径：本机派生统计库'), text);
     assert.ok(text.includes('不含金额'));
 });

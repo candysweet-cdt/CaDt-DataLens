@@ -9,7 +9,9 @@ function makeWriter(overrides) {
     const opts = overrides || {};
     const log = {writes: [], backups: 0, mirrors: [], merged: 0, replaced: [], notes: [], flashes: []};
     let config = opts.config || {activeProfileId: 'a', profiles: [{id: 'a', pluginAI: false}]};
-    const writer = createAIConfigWriter({
+    // 依赖倒置后 deps 是嵌套端口（store / config / ui / hooks）。测试仍按搬家前的平铺键书写，
+    // 这里翻译一次，避免逐个改断言里的调用点。
+    const flat = {
         backend: Object.assign({
             AIConfigRead: async () => '',
             AIConfigWrite: async (text) => { log.writes.push({text, cas: false}); },
@@ -32,6 +34,34 @@ function makeWriter(overrides) {
         workspaceKey: () => 'w',
         cooldownMs: 30000,
         legacyModeKey: 'k',
+    };
+    const writer = createAIConfigWriter({
+        backend: flat.backend,
+        store: {
+            readKey: flat.readModeKey,
+            writeMirror: flat.writeMirror,
+            redactMirror: flat.redactMirror,
+        },
+        config: {
+            get: flat.getConfig,
+            normalize: flat.normalize,
+            replace: flat.replaceConfig,
+            snapshotForSave: flat.snapshotForSave,
+            cooldownMs: flat.cooldownMs,
+            legacyModeKey: flat.legacyModeKey,
+            // 模块现在直接 import mergeAIConfig（纯函数，已下沉 core/ai-config-merge.ts）；
+            // 测试的 merge 桩不再被调用，冲突分支改断「合并结果进了内存 + 告知用户」。
+            merge: flat.merge,
+        },
+        ui: {
+            notifyFailure: flat.notifyFailure,
+            flash: flat.flash,
+        },
+        hooks: {
+            syncPluginAccounts: flat.syncPluginAccounts,
+            onReplaced: flat.onReplaced,
+        },
+        workspaceKey: flat.workspaceKey,
     });
     return {writer, log, getConfig: () => config};
 }
@@ -61,7 +91,7 @@ test('内容没变不重复写盘；镜像每次都写且已去密钥', async ()
 
 test('比较-交换冲突：合并后按磁盘最新值重试一次', async () => {
     let attempt = 0;
-    const {writer, log} = makeWriter({
+    const {writer, log, getConfig} = makeWriter({
         backend: {
             AIConfigWriteIfUnchanged: async (base, text) => {
                 attempt += 1;
@@ -70,12 +100,17 @@ test('比较-交换冲突：合并后按磁盘最新值重试一次', async () =
                 return {written: true};
             },
         },
+        config: {activeProfileId: 'old', profiles: []},
     });
     writer.markLoaded();
-    writer.noteLoaded({activeProfileId: 'a', profiles: []}, '{"activeProfileId":"a"}');
+    // 冲突要「两边都改过同一个键」：noteLoaded 的首参只进 lastText（去重基线），
+    // snapshot 由 snapshotForSave() 克隆——所以必须让内存值在 noteLoaded **之后**变，
+    // 才构成「本窗口也改过 activeProfileId」的真冲突。
+    writer.noteLoaded({activeProfileId: 'old', profiles: []}, '{"activeProfileId":"old"}');
+    getConfig().activeProfileId = 'mine';
     writer.save();
     await writer.waitForWrites();
-    assert.equal(log.merged, 1, '冲突时要做一次三方合并');
+    assert.equal(log.merged, 0, '合并算法已下沉 core/ai-config-merge.ts，writer 不再经 deps 转发');
     assert.equal(log.replaced.length, 1, '合并结果要替换内存配置');
     assert.equal(log.writes.length, 2, '合并后重试一次');
     assert.equal(log.writes[1].base, '{"activeProfileId":"other"}', '重试的 base 必须是磁盘最新原文');

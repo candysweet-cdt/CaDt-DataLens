@@ -108,9 +108,10 @@ test('激活参数解析：空 / 未知键 / 缺值一律返回 null，不误跳
 // 这里把每一环都钉住，掉任意一环直接红。
 test('通知点击跳转的完整链路：四处接线一环不少', () => {
     // ① 面板公共 API 导出 switchSession（main.js focusSession 按名字调用）。
-    // 锚定工厂的顶层 return（其后紧跟 toggle,）：裸找 '    return {' 会命中内层缩进的 return。
+    // 锚定工厂的顶层 return：用紧跟其后的「第二段启动」注释（唯一），不依赖导出键顺序——
+    // 原来靠 `toggle,` 紧跟，boot 插到前面后即失效。
     const panelSrc = read('src/ai/ai-panel.js');
-    const retStart = /return \{\s*\r?\n\s*toggle,/.exec(panelSrc);
+    const retStart = /return \{\s*\r?\n\s*\/\/ 第二段启动/.exec(panelSrc);
     assert.ok(retStart, '找不到 ai-panel 工厂的顶层 return（结构变了请同步护栏）');
     const ret = panelSrc.slice(retStart.index);
     assert.ok(/switchSession,/.test(ret), 'ai-panel 的对外 return 必须导出 switchSession');

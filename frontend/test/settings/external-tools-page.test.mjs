@@ -192,9 +192,10 @@ test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩�
         '退出控制模式必须走 releaseDesktopControl（清状态 + 重启 server 释放钩子）');
     assert.ok(/MCPRestartServer\(DESKTOP_MCP_SERVER\)/.test(panelSrc),
         'releaseDesktopControl 必须重启桌面 server——只清前端状态救不回被吞的键盘');
-    // T4 起 windows_control_mode 的执行分支在 tools/bundles/plan-bundle.ts
+    // T4 起 windows_control_mode 的执行分支在 tools/bundles/plan-bundle.ts；
+    // E 类收口后桌面域收成 deps.desktop 端口（inputGuard 在端口内）
     const planBundleSrc = read('src/ai/tools/bundles/plan-bundle.ts');
-    assert.ok(/await deps\.desktopInputGuard\(\)/.test(planBundleSrc), 'enter 分支必须真的调用守卫');
+    assert.ok(/await deps\.desktop\.inputGuard\(\)/.test(planBundleSrc), 'enter 分支必须真的调用守卫');
 });
 
 test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式工具接线', () => {

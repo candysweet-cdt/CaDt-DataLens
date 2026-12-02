@@ -8,11 +8,13 @@ import {createArchiveNotice} from '../../../src/ai/session/ai-archive-notice.ts'
 function makeNotice() {
     const flashes = [];
     const failures = [];
+    // 依赖倒置后 deps 是嵌套端口（ui / limits）
     const mod = createArchiveNotice({
-        flash: (text, isError) => flashes.push({text, isError}),
-        notifyFailure: (title, detail, meta) => failures.push({title, detail, meta}),
-        cooldownMs: 30000,
-        archiveLimit: 200,
+        ui: {
+            flash: (text, isError) => flashes.push({text, isError}),
+            notifyFailure: (title, detail, meta) => failures.push({title, detail, meta}),
+        },
+        limits: {cooldownMs: 30000, archiveLimit: 200},
     });
     return {mod, flashes, failures};
 }
@@ -41,10 +43,11 @@ test('30 秒内重复溢出只提示一次（批量归档不刷屏）', () => {
 
 test('提示回调抛异常不外泄（尽力而为路径）', () => {
     const mod = createArchiveNotice({
-        flash: () => { throw new Error('boom'); },
-        notifyFailure: () => {},
-        cooldownMs: 30000,
-        archiveLimit: 200,
+        ui: {
+            flash: () => { throw new Error('boom'); },
+            notifyFailure: () => {},
+        },
+        limits: {cooldownMs: 30000, archiveLimit: 200},
     });
     assert.doesNotThrow(() => mod.notifyArchiveOverflow(1));
 });

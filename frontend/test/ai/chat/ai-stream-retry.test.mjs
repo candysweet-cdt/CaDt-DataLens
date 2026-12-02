@@ -9,9 +9,11 @@ import {readFileSync} from 'node:fs';
 import {AI_STREAM_RETRY_LIMIT, aiStreamRetryBudget, shouldAutoRetryStream} from '../../../src/ai/chat/ai-stream-retry.ts';
 import {formatWaitDuration, friendlyRetryReason} from '../../../src/ai/tools/ai-terminal-tools.ts';
 
-// 指标 / 计时类已搬 ai/panel/pure-metrics.ts（2026-12 P2）
+// 指标 / 计时类已搬 ai/panel/pure-metrics.ts（2026-12 P2）；提示族的纯渲染 paintQueueNote
+// 随后又随 ai-panel 瘦身搬进 ai/panel/pure-imports.ts——三处拼起来才是完整的一套。
 const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8');
+    + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
+    + readFileSync(new URL('../../../src/ai/panel/pure-imports.ts', import.meta.url), 'utf8');
 
 // ---------- 纯函数：断流重试预算 ----------
 
@@ -46,6 +48,15 @@ function slice(startMarker, endMarker) {
     const end = endMarker ? panel.indexOf(endMarker, start) : -1;
     assert.ok(end > start, 'ai-panel.js 缺少结束标记 ' + endMarker);
     return panel.slice(start, end);
+}
+
+// 提示族被拆成三处：paintRetryNote / tickRetryNote 在 pure-metrics，paintQueueNote 在
+// pure-imports，碰闭包状态的 show*/clear* 在 ai-panel.js 本体。三块拼起来才完整。
+function pureImportsBlock() {
+    return slice('export function paintQueueNote(', 'export function sessionMetaMatches(')
+        .replace(/^export /gm, '')
+        .replace(/([A-Za-z_$][\w$]*)\s*:\s*(any|string|number|boolean)\b/g, '$1')
+        .replace(/\)\s*:\s*(?:any|string|number|boolean|void)\s*\{/g, ') {');
 }
 
 test('建 streaming bar 时按流状态重绘重试 / 排队提示', () => {
@@ -127,7 +138,7 @@ function createHarness(viewed) {
         .replace(/\)\s*:\s*(?:any|string|number|boolean|void)\s*\{/g, ') {');
     const stateBlock = slice('    function viewedStream(target)', '    function handleParamAdjust')
         .replace(/^export /gm, '');
-    const noteBlock = pureBlock + ';' + stateBlock;
+    const noteBlock = pureBlock + ';' + pureImportsBlock() + ';' + stateBlock;
     const el = {messages: makeNode('ai-messages')};
     const documentStub = {createElement: () => makeNode('')};
     const iconSvgStub = () => '<svg></svg>';

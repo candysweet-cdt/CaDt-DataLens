@@ -4,10 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {panelSource} from './_helpers/panel-source.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const panel = read('../../src/ai/ai-panel.js');
-// N1 起 normalizeMessage 在 chat/ai-message-normalize.ts
+const panel = panelSource();
 const normSrc = read('../../src/ai/chat/ai-message-normalize.ts');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
@@ -165,7 +165,7 @@ test('编辑区：占满整行并随内容自动增高', () => {
     assert.match(style, /\.ai-msg\.user\.editing \{[^}]*max-width: none/, '编辑态要解除气泡的收缩宽度');
     assert.match(style, /\.ai-msg\.user\.editing \{[^}]*align-self: stretch/);
     assert.match(style, /\.ai-edit-input \{[^}]*min-height: 88px/);
-    const grow = sliceFunction(panel, 'function autoGrowInline(input) {');
+    const grow = sliceFunction(panel, 'function autoGrowInline(');
     assert.match(grow, /input\.style\.height = 'auto'/);
     assert.match(grow, /input\.scrollHeight/);
     assert.match(grow, /Math\.min\(520/, '上限与 CSS 的 max-height 同口径');

@@ -6,9 +6,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {askCountdownText} from '../../src/ai/panel/pure-imports.ts';
 
 const root = new URL('../../', import.meta.url);
-const panel = readFileSync(fileURLToPath(new URL('src/ai/ai-panel.js', root)), 'utf8');
+// 提示族纯渲染已随 ai-panel 瘦身搬进 panel/pure-imports.ts（askCountdownText 等）：
+// 源码断言把两处拼起来才是完整的一套。
+const panel = readFileSync(fileURLToPath(new URL('src/ai/ai-panel.js', root)), 'utf8')
+    + readFileSync(fileURLToPath(new URL('src/ai/panel/pure-imports.ts', root)), 'utf8');
 // N1 起 ask 载荷归一化在 chat/ai-message-normalize.ts（纯函数，可直接 import；这里沿用源码断言口径）
 const normSrc = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-message-normalize.ts', root)), 'utf8');
 const cards = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-ask-cards.ts', root)), 'utf8');
@@ -39,15 +43,15 @@ test('setupAskTimer 尊重暂停态：paused 时不启动计时器', () => {
 });
 
 test('倒计时文案：暂停时冻结在 remainingMs，显示「已暂停」', () => {
-    const text = fnBody(panel, 'function askCountdownText(ask)', 'function updateAskCountdown');
-    assert.match(text, /ask\.paused \? ask\.remainingMs/, '暂停时用 remainingMs 而非 wall clock');
-    assert.match(text, /'已暂停 · 剩余 '/, '暂停文案');
+    // askCountdownText 已随瘦身搬进 pure-imports（纯函数，直接 import 断行为比源码切片稳）
+    const paused = askCountdownText({state: 'pending', paused: true, remainingMs: 65000, deadline: Date.now() + 999999});
+    assert.match(paused, /已暂停 · 剩余 1:05/, '暂停时用 remainingMs 而非 wall clock');
 });
 
 test('不限时不显示倒计时文案：无 deadline 直接返回空，不再有「已忽略 N 秒」', () => {
-    const text = fnBody(panel, 'function askCountdownText(ask)', 'function updateAskCountdown');
-    assert.match(text, /if \(!ask\.deadline\) return ''/, '无 deadline 返回空串');
-    assert.doesNotMatch(text, /本次不限时|已忽略/, '不再渲染"已忽略 N 秒"提示');
+    assert.equal(askCountdownText({state: 'pending'}), '', '无 deadline 返回空串');
+    assert.equal(askCountdownText({state: 'done', deadline: Date.now() + 1000}), '', '非 pending 返回空串');
+    assert.doesNotMatch(askCountdownText({state: 'pending', deadline: Date.now() + 5000}), /本次不限时|已忽略/, '不再渲染「已忽略 N 秒」提示');
     // 渲染层两处都按文案为空就不建节点
     const head = fnBody(cards, 'const countdownText = askCountdownText(ask);', '// 临时收起');
     assert.match(head, /if \(countdownText\)/, '展开态按文案判空');
@@ -104,7 +108,8 @@ test('CSS：暂停按钮样式存在且收起态不伸缩', () => {
 
 test('快超时高亮：≤10 秒且未暂停时挂 urgent，暂停时移除', () => {
     assert.match(panel, /const ASK_URGENT_MS = 10000/, '高亮阈值常量');
-    const update = fnBody(panel, 'function updateAskCountdown(entry)', 'function clearAskTimers');
+    // 结束锚点改为 settleAsk：clearAskTimers 已随 ai-panel 瘦身搬进 pure-misc.ts
+    const update = fnBody(panel, 'function updateAskCountdown(entry)', 'function settleAsk(');
     assert.match(update, /leftMs <= ASK_URGENT_MS/, '按阈值判定');
     assert.match(update, /!ask\.paused/, '暂停不高亮');
     assert.match(update, /classList\.toggle\('urgent', urgent\)/, '切换 urgent 类');

@@ -266,7 +266,9 @@ test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威�
     assert.ok(branch.includes('decidePermission({'), '主会话 decidePermission 零改动（§0.3 第 2 条）');
     assert.ok(!branch.includes('agentWorktreeWriteVerdict'), 'worktree 特判不应回归（快照已注入前缀）');
     // Go 权威判定在编排写闸之后、落盘之前
-    const write = sliceBetween(panel, 'async function applyWorkspaceWrite(', 'function webToolLimit(');
+    // 注：webToolLimit 已随 ai-panel 瘦身迁进 panel/pure-misc.ts，不能再当结尾锚点；
+    // 用同一个分节里的下一个函数 applyDelete 作边界。
+    const write = sliceBetween(panel, 'async function applyWorkspaceWrite(', 'async function applyDelete(');
     const orchAt = write.indexOf('authorizeWrite');
     const goAt = write.indexOf('backend.WriteBoundaryCheck(');
     const saveAt = write.indexOf('backend.SaveFileChecked(');
@@ -282,7 +284,7 @@ test('P6 background_command 分支：沙箱档走 AICommandStartConfined，且�
     const branch = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
         'background_command: async (input: any, ctx: any) => {', 'stop_command: async (input: any, ctx: any) => {');
 
-    assert.ok(branch.includes('subSandboxPolicy(ctx.session'), '后台命令也要按会话判定沙箱');
+    assert.ok(branch.includes('deps.sandbox.policy(ctx.session'), '后台命令也要按会话判定沙箱');
     const sandboxAt = branch.indexOf('if (sandbox) {');
     const elseAt = branch.indexOf('} else {');
     const approveAt = branch.indexOf('approveCommandForRun');
@@ -387,13 +389,14 @@ test('P5 run_command 分支：沙箱时跳过审批并调 AIRunShellCommandConfi
     const branch = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
         'run_command: async (input: any, ctx: any) => {', 'stop_command: async (input: any, ctx: any) => {');
 
-    assert.ok(branch.includes('subSandboxPolicy(ctx.session'), '分支必须按会话判定是否沙箱');
+    assert.ok(branch.includes('deps.sandbox.policy(ctx.session'), '分支必须按会话判定是否沙箱');
     const sandboxAt = branch.indexOf('if (sandbox) {');
     const elseAt = branch.indexOf('} else {');
     const approveAt = branch.indexOf('approveCommandForRun');
     assert.ok(sandboxAt >= 0 && elseAt > sandboxAt, '分支必须先判沙箱，再走 else 的审批链');
-    assert.ok(approveAt > elseAt, '审批只能出现在「非沙箱」的 else 分支里：子代理永远不问');
-    assert.ok(!branch.slice(sandboxAt, elseAt).includes('approveCommandForRun'), '沙箱分支里不得出现审批');
+    // 依赖倒置后审批走 deps.approval.approve（端口），不是原来的自由函数名
+    assert.ok(branch.indexOf('deps.approval.approve(') > elseAt, '审批只能出现在「非沙箱」的 else 分支里：子代理永远不问');
+    assert.ok(!branch.slice(sandboxAt, elseAt).includes('deps.approval.approve('), '沙箱分支里不得出现审批');
     assert.ok(branch.includes('AIRunShellCommandConfined('), '沙箱档必须走受限入口');
     assert.ok(branch.includes('result.sandboxMode'), '结果必须如实回显沙箱档位');
 
@@ -430,9 +433,13 @@ test('P18 续跑接线补全 + 终态记录带隔离区登记（2026-11-28 实�
 // S0-1：子代理注册表归 createAISubagents 自持（原来由宿主闭包声明、经 ctx 传入）。
 test('子代理注册表本模块自持：不读 ctx.agentRegistry', () => {
     const src = readFileSync(new URL('../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
-    assert.equal(/ctx\.agentRegistry/.test(src), false,
+    // 只判代码：模块里留了几条 TODO 注释解释「agent-view / head-hud 仍拿 ctx.agentRegistry」，
+    // 按原文匹配会把注释算成注入点（本测试一度因此假红）。
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n')
+        .map((line) => line.replace(/(^|[^:])\/\/.*$/, '$1')).join('\n');
+    assert.equal(/ctx\.agentRegistry/.test(code), false,
         '注册表已迁进本模块，不能再从 ctx 注入');
-    assert.match(src, /const agentRegistry = new Map\(\);/,
+    assert.match(code, /const agentRegistry = new Map\(\);/,
         '注册表必须是实例内的 Map');
-    assert.ok(src.includes('agentRegistry.get(kid.key)'), '归属迁移仍要读注册表');
+    assert.ok(code.includes('agentRegistry.get(kid.key)'), '归属迁移仍要读注册表');
 });

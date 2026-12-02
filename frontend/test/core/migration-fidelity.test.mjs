@@ -45,6 +45,7 @@ const MANIFEST = [
         before: 'function releaseTurnLease(sessionId, onReleased)',
         afterFile: 'src/ai/session/ai-session-lease.ts',
         after: 'function releaseTurnLease(sessionId: string, onReleased?: () => void)',
+        adaptation: 'flushAgentNotices(id) → sessions.flushNotices(id)（依赖倒置 E 类：宿主闭包收成 sessions 端口）',
     },
     {
         name: 'releaseLeaseNow', rev: '8894f750^', from: 'frontend/src/ai/ai-panel.js',
@@ -58,12 +59,15 @@ const MANIFEST = [
         before: 'async function browserActGate(ctx, toolName, input, tab)',
         afterFile: 'src/ai/tools/ai-browser-host.ts',
         after: 'async function browserActGate(ctx: any, toolName: string, input: any, tab: any)',
+        adaptation: 'currentScopeOf(session) → sessionPort.scopeOf(session)（session 端口必须改名，'
+            + '否则与函数内的同名局部量冲突——那正是本函数曾经的运行时 TypeError）',
     },
     {
         name: 'ensureBrowserTab', rev: 'a363c5a0^', from: 'frontend/src/ai/ai-panel.js',
         before: 'async function ensureBrowserTab(session)',
         afterFile: 'src/ai/tools/ai-browser-host.ts',
         after: 'async function ensureBrowserTab(session: any)',
+        adaptation: 'browserHost → view（依赖倒置 D 类：端口按宿主语义改名）',
     },
     {
         name: 'browserEvalObject', rev: 'a363c5a0^', from: 'frontend/src/ai/ai-panel.js',
@@ -83,12 +87,15 @@ const MANIFEST = [
         before: 'function desktopDispatchGate(name, session)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'function desktopDispatchGate(name: string, session: any)',
+        adaptation: 'desktopMod → desktop.mod（依赖倒置 E 类：按域收成 desktop 端口）',
     },
     {
         name: 'invokeMcpToolWithApproval', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
         before: 'async function invokeMcpToolWithApproval(name, input, ctx, approvalText)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function invokeMcpToolWithApproval(name: string, input: any, ctx: any, approvalText?: string)',
+        adaptation: 'currentScopeOf / ensureProjectRules / requestCommandApproval → permissions.{scopeOf,projectRules,requestCommandApproval}'
+            + '（权限链收成一个端口，语义与顺序不变）',
     },
     {
         name: 'executeMcpTool', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
@@ -101,6 +108,7 @@ const MANIFEST = [
         before: 'async function executePluginTool(name, input, ctx)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function executePluginTool(name: string, input: any, ctx: any)',
+        adaptation: 'pluginToolsMod → plugin.toolsMod（依赖倒置 E 类：插件域收成 plugin 端口）',
     },
     {
         name: 'notifyPluginTaskDone', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
@@ -129,12 +137,14 @@ const MANIFEST = [
         before: 'async function approveExternalProviderUpload(toolName, ctx, command)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function approveExternalProviderUpload(toolName: string, ctx: any, command: string)',
+        adaptation: 'externalProviderHost() → mcp.providerHost()（依赖倒置 E 类：MCP 域收成 mcp 端口）',
     },
     {
         name: 'approveExternalWrite', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',
         before: 'async function approveExternalWrite(toolName, ctx, command)',
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function approveExternalWrite(toolName: string, ctx: any, command: string)',
+        adaptation: 'ensureProjectRules(false) → permissions.projectRules(false)（同 permissions 端口）',
     },
     // S0-2：思考链滚动跟随状态随唯一读者整体迁出 → chat/ai-think-scroll.ts
     {

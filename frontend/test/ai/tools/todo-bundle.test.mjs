@@ -6,12 +6,17 @@ import {createTodoToolHandlers} from '../../../src/ai/tools/bundles/todo-bundle.
 function make(opts) {
     const o = opts || {};
     const log = {reset: [], persisted: 0, rendered: 0};
+    // 依赖倒置后 deps 是嵌套端口（todos / session / view）。
     const handlers = createTodoToolHandlers({
-        todosMod: {resetDoneTimer: (id) => log.reset.push(id)},
-        persistSessions: () => { log.persisted += 1; },
-        isOpen: () => o.open !== false,
-        currentSession: () => o.current || null,
-        renderTodos: () => { log.rendered += 1; },
+        todos: {resetDoneTimer: (id) => log.reset.push(id)},
+        session: {
+            persist: () => { log.persisted += 1; },
+            current: () => o.current || null,
+        },
+        view: {
+            isOpen: () => o.open !== false,
+            render: () => { log.rendered += 1; },
+        },
     });
     return {handlers, log};
 }

@@ -40,8 +40,10 @@ test('六个页面交互分支都过 browserActGate（漏一个就是 read 档�
     // 闸本身已随 AP-16b 迁到 tools/ai-browser-host.ts（2026-12）：闸内实现断言读那边。
     const browserHost = src('ai/tools/ai-browser-host.ts');
     for (const tool of ['browser_click', 'browser_type', 'browser_press_key', 'browser_hover', 'browser_select', 'browser_resize']) {
-        const marker = "const actGate = await browserActGate(ctx, '" + tool + "', input, tab);";
-        assert.ok(browserBundle.includes(marker), tool + ' 分支缺少审批闸');
+        // 依赖倒置后闸经 deps 注入（gate.act / deps.browserActGate），两种形式都认
+        const legacy = "const actGate = await browserActGate(ctx, '" + tool + "', input, tab);";
+        const ported = "const actGate = await gate.act(ctx, '" + tool + "', input, tab);";
+        assert.ok(browserBundle.includes(legacy) || browserBundle.includes(ported), tool + ' 分支缺少审批闸');
     }
     assert.ok(browserHost.includes('if (resolveScopePolicy(\'web_act\', scope) !== \'ask\') return \'\';'),
         '闸内必须查表决定是否弹卡');
@@ -75,7 +77,8 @@ test('会话字段两处登记：normalizeSession 与 buildSessionMeta', () => {
 });
 
 test('auto 档文案与行为同源（页面交互也会问）', () => {
-    assert.ok(panel.includes("仅在检测到潜在风险时询问（页面点击 / 输入也会问）"),
+    // scopeDescription 已随 ai-panel 瘦身搬进 panel/pure-misc.ts
+    assert.ok(src('ai/panel/pure-misc.ts').includes('仅在检测到潜在风险时询问（页面点击 / 输入也会问）'),
         'auto 档说明必须承认页面交互会询问，否则又是文案漂移');
 });
 

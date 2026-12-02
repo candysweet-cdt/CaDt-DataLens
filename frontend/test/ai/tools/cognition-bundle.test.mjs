@@ -13,7 +13,8 @@ function make(calls) {
             log[method.replace('Cognition', '').toLowerCase()].push({ws, req});
             return calls && calls.result ? calls.result : {exists: true, text: 'T', fingerprint: 'fp1'};
         },
-        cognitionMod: {
+        // 依赖倒置后 cognition 模块句柄收成 cognition 端口（baseFor / noteRead / noteEditSuccess）
+        cognition: {
             baseFor: (sid) => 'base-' + sid,
             noteRead: (sid, fp) => { log.noteRead = [sid, fp]; },
             noteEditSuccess: (sid, fp) => { log.noteEditOk = [sid, fp]; },

@@ -100,12 +100,15 @@ export function browserSnapshotText(page: any) {
 }
 
 export function createBrowserHost(deps: BrowserHostDeps) {
-    const {backend, view, appActions, session, approval} = deps;
+    // 端口名必须避开 `session`：本模块每个工具函数都有同名的 `session` 局部量（ctx.session），
+    // 直接解构会让 `session.scopeOf(...)` 变成「在 ctx.session 上找 scopeOf」——运行时 TypeError。
+    // （契约名词撞业务局部变量是依赖倒置的老坑，见 ai-module-dependency-inversion.md §9.3。）
+    const {backend, view, appActions, approval, session: sessionPort} = deps;
 
     async function browserActGate(ctx: any, toolName: string, input: any, tab: any) {
         const session = ctx && ctx.session;
         if (!session || !tab) return '';
-        const scope = session.scopeOf(session);
+        const scope = sessionPort.scopeOf(session);
         const denied = policyDenyText(toolName, 'web_act', scope);
         if (denied) return denied;
         if (resolveScopePolicy('web_act', scope) !== 'ask') return '';
@@ -139,7 +142,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
         if (!session.browserTabId) throw new Error('浏览器标签页创建失败');
         // 惰性重建的标签是会话自建的，不再是用户接管的标签（用户可能已手动关掉旧标签）
         session.browserTabAdopted = false;
-        session.persist();
+        sessionPort.persist();
         return {id: session.browserTabId, state: null};
     }
 

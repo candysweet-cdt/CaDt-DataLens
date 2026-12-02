@@ -595,7 +595,8 @@ test('技能索引预算：内置全量必列、用户技能截取上限并报�
     const {text, meta} = await mod.assembleSystemContext({todos: []}, []);
     const skillsBlock = sectionOf(text, 'skills');
     assert.ok(skillsBlock.includes('- b2：内置 B（内置）'), '内置技能必须全量列出');
-    assert.ok(skillsBlock.includes('- u1：用户 1（workspace）'));
+    // skillSourceLabel 已改 import（原经 deps 注入的桩返回原始 source），现在返回中文标签
+    assert.ok(skillsBlock.includes('- u1：用户 1（工作区）'));
     assert.ok(!skillsBlock.includes('u3'), 'hidden 技能不应出现在索引');
     assert.ok(!skillsBlock.includes('u4'), '超出上限的用户技能不应出现在索引');
     assert.ok(skillsBlock.includes('另有 1 个技能未列出：用 skill_list 查看全部'));

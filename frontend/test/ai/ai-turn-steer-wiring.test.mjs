@@ -6,11 +6,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createAIMessageQueue} from '../../src/ai/chat/ai-message-queue.ts';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {panelSource} from './_helpers/panel-source.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const queue = read('../../src/ai/chat/ai-message-queue.ts');
-const panel = read('../../src/ai/ai-panel.js');
+const panel = panelSource();
 // S7：压缩生命周期在 ai/session/ai-compact-flow.ts（门禁断言按新位置读）
 const compactFlow = read('../../src/ai/session/ai-compact-flow.ts');
 // TE1/TE2：回合的发请求与收尾在 ai/turn/ai-round-runner.ts
@@ -231,7 +232,7 @@ test('重放 / 懒加载：normalizeMessage 保留 steer 标记', () => {
 });
 
 test('steer 不进轮次口径：lastUserIndex / 回合边界 / 统计', () => {
-    const lastUser = sliceFunction(panel, 'function lastUserIndex(session) {');
+    const lastUser = sliceFunction(panel, 'function lastUserIndex(');
     // 轮次口径收敛到单一判据：lastUserIndex 直接复用 isTurnBoundaryMessage（steer 在那边排除）
     assert.match(lastUser, /if \(isTurnBoundaryMessage\(session\.messages\[i\]\)\) return i;/);
     const boundary = sliceBetween(store, 'export function isTurnBoundaryMessage(message: any) {', '// 轮次起点：最后一条边界消息的时间');
@@ -349,7 +350,8 @@ test('接线：composer 拿到 preempt，队列壳导出 steer 车道与手势 A
         assert.equal(typeof shell[api], 'function', '队列壳缺少导出：' + api);
     }
     // 纯模型现在接受可选的 {onChange}（steer 入队即唤醒 wait_agent 的调用方），签名不再是无参
-    assert.match(queue, /export function createQueueModel\(options: any\)/);
+    // deps 收成类型后签名是 QueueModelDeps（依赖倒置 R1）；锚点按新签名放宽
+    assert.match(queue, /export function createQueueModel\(options: (?:any|QueueModelDeps)\)/);
     // 引用 kind 与附件分组的单一来源（对话引用前缀、起轮载荷分组都从同一模块取）
     assert.match(queue, /import \{AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn\} from '\.\/ai-quote\.ts';/);
 });

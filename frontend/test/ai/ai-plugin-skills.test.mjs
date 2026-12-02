@@ -61,7 +61,8 @@ test('接线守卫：ai-panel.js 有 rank 300 / source label / 合并 / 缓存�
     assert.match(skillSrc, /app:\s*400/);
     assert.match(skillSrc, /userAgents:\s*500/);
     assert.match(skillSrc, /builtin:\s*600/);
-    assert.match(panelSrc, /source === 'plugin'.*?return '插件'/, 'skillSourceLabel 需识别 plugin');
+    // skillSourceLabel 已随依赖倒置搬进 ai-skill-scan.ts（原本在 ai-panel 闭包里）
+    assert.match(skillSrc, /source === 'plugin'.*?return '插件'/, 'skillSourceLabel 需识别 plugin');
     assert.match(skillSrc, /getPluginSkillList\(/, 'listSkillsRaw 需合并插件技能');
     assert.match(panelSrc, /addEventListener\('cadt-plugins-loaded'[\s\S]{0,120}invalidateSkillsCache/, '插件加载完成需失效技能缓存');
 });

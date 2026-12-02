@@ -48,8 +48,8 @@ function makeHarness(overrides) {
         }),
         currentSession: () => session,
         isOpen: () => false,
-        renderMessages: () => {},
-        renderSessionList: () => {},
+        // D 类收口：散回调已收进共享 ui: AIUiPort（见 core/ai-ui-port.ts），测试里按新形状传。
+        ui: {renderMessages: () => {}, renderSessionList: () => {}},
         setSessionUnread: (s, kind) => calls.unread.push({id: s.id, kind}),
         notifyDesktop: (o) => calls.desktop.push(o),
         flash: (text, isError) => calls.flashes.push({text, isError}),
@@ -991,7 +991,11 @@ test('接线：session_search 传 workspace 给后端；session_list 的 workspa
     // session_search 的执行体已随 AP-15b 迁到 memory-bundle（2026-12）：断言该关心
     // 「接线在不在」，所以按新位置读，且不绑形参注解写法（签名以后还会变）。
     const bundle = readFileSync(new URL('../../../src/ai/tools/bundles/memory-bundle.ts', import.meta.url), 'utf8');
-    assert.match(bundle, /const workspaceKey = workspaceRaw\s*\?\s*aiWorkspaceKey\(workspaceRaw === 'current' \? \(sessionScopeRoot\(ctx && ctx\.session\) \|\| ''\) : workspaceRaw\)\s*:\s*'';/);
+    // 断言的是「语义」不是排版：E 类把宿主闭包收成 session 端口后，取值从
+    // sessionScopeRoot(...) 变成 session.scopeRoot(...)，旧的整行正则会随每次重构腐烂。
+    assert.match(bundle, /const workspaceRaw = aiTextOf\(input\.workspace\)\.trim\(\);/);
+    assert.match(bundle, /aiWorkspaceKey\(workspaceRaw === 'current' \? \(session\.scopeRoot\(ctx && ctx\.session\) \|\| ''\) : workspaceRaw\)/);
+    assert.match(bundle, /\? aiWorkspaceKey\([\s\S]{0,160}?: '';/, '省略 workspace 时传空串（搜全部）');
     assert.match(bundle, /backend\.AISessionSearchScoped\(query, limit, brief, workspaceKey\)/);
     assert.match(src, /workspaceKeyOf: \(value\) => aiWorkspaceKey\(typeof value === 'string' \? value : sessionWorkspacePath\(value\)\)/);
 });

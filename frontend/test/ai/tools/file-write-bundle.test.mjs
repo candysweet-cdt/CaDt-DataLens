@@ -4,36 +4,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createFileWriteToolHandlers} from '../../../src/ai/tools/bundles/file-write-bundle.ts';
+import {recordRead} from '../../../src/ai/security/ai-write-guard.ts';
 
+// 依赖倒置后 deps 是嵌套端口（fs / ops + wipeguard），且 assertNotCognitionPath /
+// checkWriteFresh / locateEditTarget / collectDeleteTargets 等已改 import（C 类），
+// 不再能替换。这里按新形状构造，测试改断真实纯函数的行为。
 function make(opts) {
     const o = opts || {};
     const log = {backups: [], writes: [], deletes: []};
     const handlers = createFileWriteToolHandlers({
-        resolveWritePath: async (p) => ({path: '/w/' + p, outOfWorkspace: false, appDataSensitive: false}),
-        sessionScopeRoot: () => '/w',
-        aiRelPath: (root, p) => p.replace(root + '/', ''),
-        assertNotCognitionPath: (rel) => { if (o.cognitionPath && rel.includes('cognition')) throw new Error('禁止写认知卷'); },
-        writeLimit: 262144,
-        readOptionalText: async () => (o.file || {exists: false}),
-        checkWriteFresh: () => (o.stale ? {ok: false, message: '文件已被外部修改'} : {ok: true}),
-        wipeguardRef: () => (o.noWipeguard ? null : {backupWrite: async (info) => { log.backups.push(info); }}),
-        computeLineDiff: () => [],
-        diffStats: () => ({added: 1, removed: 0}),
-        buildDiffPreview: () => ({truncated: false, lines: []}),
-        applyWorkspaceWrite: async (session, msg, payload) => {
-            log.writes.push(payload);
-            return o.writeReply || '已应用更改';
+        fs: {
+            resolveWritePath: async (p) => ({path: '/w/' + p, outOfWorkspace: false, appDataSensitive: false}),
+            scopeRoot: () => '/w',
+            relPath: (root, p) => p.replace(root + '/', ''),
+            writeLimit: 262144,
+            readOptional: async () => (o.file || {exists: false}),
         },
-        locateEditTarget: () => (o.locate || {next: 'NEW', count: 1}),
-        collectDeleteTargets: (input, limit) => (o.collect || {ok: true, rawList: ['a.txt']}),
-        deletePathsLimit: 20,
-        resolveDeleteEntry: async (raw) => {
-            if (o.badEntry === raw) throw new Error('不存在');
-            return {raw};
-        },
-        applyDelete: async (session, msg, payload) => {
-            log.deletes.push(payload);
-            return '已删除 ' + payload.entries.length + ' 项';
+        wipeguard: () => (o.noWipeguard ? null : {backupWrite: async (info) => { log.backups.push(info); }}),
+        ops: {
+            applyWrite: async (session, msg, payload) => {
+                log.writes.push(payload);
+                return o.writeReply || '已应用更改';
+            },
+            deletePathsLimit: 20,
+            resolveDeleteEntry: async (raw) => {
+                if (o.badEntry === raw) throw new Error('不存在');
+                return {raw};
+            },
+            applyDelete: async (session, msg, payload) => {
+                log.deletes.push(payload);
+                return '已删除 ' + payload.entries.length + ' 项';
+            },
         },
     });
     return {handlers, log};
@@ -49,13 +50,22 @@ test('write_file：内容与磁盘相同 → 直接返回未变化，不备份�
 });
 
 test('write_file：陈旧缓冲被拒（本会话没读过 / 外部改过）', async () => {
-    const {handlers} = make({file: {exists: true, text: 'old', data: {eol: '\n', enc: 'utf-8'}}, stale: true});
-    await assert.rejects(() => handlers.write_file({path: 'a.txt', content: 'new'}, ctx()), /文件已被外部修改/);
+    // checkWriteFresh 已是 import 的纯函数：判据是「本会话读过没有 + mtime 对不对」。
+    // ctx 里的 session 是裸对象（没有 read 记录）→ 走「尚未读取」分支。
+    const {handlers} = make({file: {exists: true, text: 'old', data: {eol: '\n', enc: 'utf-8'}}});
+    await assert.rejects(() => handlers.write_file({path: 'a.txt', content: 'new'}, ctx()), /本会话尚未 read_file 读取该文件/);
 });
 
 test('write_file：wipe-guard 备份的是**旧**文本，且落盘前完成', async () => {
-    const {handlers, log} = make({file: {exists: true, text: 'old', data: {eol: '\n', enc: 'utf-8'}}});
-    await handlers.write_file({path: 'a.txt', content: 'new'}, ctx());
+    // 新文件没有覆盖风险，checkWriteFresh 直接放行；想测备份要让它「已存在」，
+    // 所以给会话补一条 read 记录（mtime 与磁盘一致）。
+    const session = {id: 's1'};
+    recordRead(session, '/w/a.txt', 'm1', 3);
+    const {handlers, log} = make({
+        file: {exists: true, text: 'old', data: {eol: '\n', enc: 'utf-8', mtime: 'm1', size: 3}},
+        session,
+    });
+    await handlers.write_file({path: 'a.txt', content: 'new'}, {session, toolMessage: {}});
     assert.equal(log.backups[0].content, 'old', '备份必须是写前内容');
     assert.equal(log.writes[0].newFile, false);
 });
@@ -76,17 +86,19 @@ test('edit_file：文件不存在、oldString 为空、新旧相同都拒绝', a
 });
 
 test('edit_file：「已替换 N 处」只在真正落盘后追加', async () => {
-    const ok = make({file: {exists: true, text: 't', data: {eol: '\n', enc: 'utf-8'}}, locate: {next: 'N', count: 3}}).handlers;
-    assert.match(await ok.edit_file({path: 'a', oldString: 't', newString: 'N'}, ctx()), /已应用更改（已替换 3 处）/);
+    // locateEditTarget 已是 import 的纯函数：要 count>1 得让 oldString 真出现 3 次并传 replaceAll
+    const ok = make({file: {exists: true, text: 'ttt', data: {eol: '\n', enc: 'utf-8', mtime: '', size: 3}}}).handlers;
+    assert.match(await ok.edit_file({path: 'a', oldString: 't', newString: 'N', replaceAll: true}, ctx()), /已应用更改（已替换 3 处）/);
 
-    const blocked = make({file: {exists: true, text: 't', data: {eol: '\n', enc: 'utf-8'}},
-        locate: {next: 'N', count: 3}, writeReply: '被权限策略拒绝'}).handlers;
-    assert.equal(await blocked.edit_file({path: 'a', oldString: 't', newString: 'N'}, ctx()), '被权限策略拒绝', '拒绝说明后面不能拼「已替换」');
+    const blocked = make({file: {exists: true, text: 'ttt', data: {eol: '\n', enc: 'utf-8', mtime: '', size: 3}},
+        writeReply: '被权限策略拒绝'}).handlers;
+    assert.equal(await blocked.edit_file({path: 'a', oldString: 't', newString: 'N', replaceAll: true}, ctx()), '被权限策略拒绝', '拒绝说明后面不能拼「已替换」');
 });
 
 test('delete_path：清单收集失败直接返回错误文案，不解析不发卡', async () => {
-    const {handlers, log} = make({collect: {ok: false, error: '路径无效'}});
-    assert.equal(await handlers.delete_path({paths: ['x']}, ctx()), '路径无效');
+    // collectDeleteTargets 已是 import 的纯函数：通配符 / 空清单会被它自己拦下
+    const {handlers, log} = make({});
+    assert.match(await handlers.delete_path({paths: ['x*.txt']}, ctx()), /不支持通配符或空路径/);
     assert.equal(log.deletes.length, 0);
 });
 

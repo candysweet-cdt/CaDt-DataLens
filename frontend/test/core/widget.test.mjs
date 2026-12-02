@@ -330,7 +330,8 @@ test('接线：流式重渲染按 park → innerHTML → restore → enhanceWidg
     const src = readFileSync(new URL('../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const parkAt = src.indexOf('const parked = parkPendingWidgets(md);');
     assert.ok(parkAt > 0, '摘出在 innerHTML 覆盖之前');
-    const writeAt = src.indexOf('md.innerHTML = renderMarkdown(content);', parkAt);
+    // D 类收口后渲染走 ui 端口：md.innerHTML = ctx.ui.renderMarkdown(content)
+    const writeAt = src.indexOf('md.innerHTML = ctx.ui.renderMarkdown(content);', parkAt);
     assert.ok(writeAt > parkAt, 'innerHTML 覆盖在摘出之后');
     const restoreAt = src.indexOf('if (streaming) restoreParkedWidgets(parked, md);', writeAt);
     assert.ok(restoreAt > writeAt, '移植在覆盖之后，且只在流式期间（轮结束让新占位带完整源码留下）');

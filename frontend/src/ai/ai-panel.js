@@ -40,10 +40,8 @@ import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastB
 import {skillSourceLabel} from './skills/ai-skill-scan.ts';
 // 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
 import {assertNotCognitionPath} from './settings/ai-cognition.ts';
-// 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
-import {annotateSandboxError} from './tools/bundles/command-bundle.ts';
-// 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
-import {cloneConfig} from './config/ai-config-writer.ts';
+// annotateSandboxError / cloneConfig 两条 import 已删（fec7dd98 删掉本地副本时留下的死导入：
+// 这两个函数在各自模块里是模块内私有、从未导出，rollup 只会警告、运行时拿到 undefined）。
 // 纯格式化函数（已迁出本文件，零依赖）
 import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
@@ -5880,7 +5878,9 @@ export function createAIPanel(options) {
     function invalidateSkillsCache() {
         // 技能目录来自配置与磁盘（新建 / 启停 / 隐藏 / 换根都可能变）：所有会话根的桶一起丢掉，
         // 下次访问按需重建（槽对象重建后 at=0，天然失效）。
-        skillsCacheByRoot.clear();
+        // 缓存表已随扫描迁进 ai-skill-scan.ts（TE-SKILLS），这里只能走它的出口——
+        // 原来那句 `skillsCacheByRoot.clear()` 早已够不到那张表，是 ReferenceError。
+        skillScan.clearSkillsCache();
         if (!slashSkillsInvalidate) return;
         try {
             slashSkillsInvalidate();
@@ -9653,7 +9653,9 @@ async function requestApproval(session, toolMessage, info) {
         'tool-wrap-refreshed': (e) => refreshToolWrap(e.session, e.toolMessage),
         'tool-images-flushed': (e) => flushToolImages(e.session),
         'think-time-commit': (e) => commitThinkTime(e.stream),
-        'notify': (e) => notify(e.text, e.isError),
+        // 事件里不带会话信息，按当前消息区提示。原写作 `notify(...)`——闭包里从来没有这个
+        // 声明（只有 startCompact 内的同名局部量），属 ReferenceError，靠本轮的未定义引用检查抓到。
+        'notify': (e) => showNote(e.text, e.isError),
     };
     const toolRoundUi = {notify: (event) => toolRoundUiDispatch[event.type] && toolRoundUiDispatch[event.type](event)};
     const toolRoundStreams = {get: (id) => streamOf(id)};
@@ -10363,7 +10365,9 @@ async function requestApproval(session, toolMessage, info) {
                             // 批次外的意外（组装/收尾阶段抛错）：必须走统一错误收尾，释放流与租约。
                             const message = '工具批次执行异常：' + String((e && e.message) || e);
                             finishStreamError(message, current);
-                            try { notify(message, true); } catch (e2) {}
+                            // noteForSession 而不是 showNote：批次可能属于后台会话，往当前消息区
+                            // 塞提示会串台。同上，原 `notify` 是未声明引用（还被 try/catch 吞掉）。
+                            try { noteForSession(current.sessionId, message, true); } catch (e2) {}
                         });
                     return;
                 }

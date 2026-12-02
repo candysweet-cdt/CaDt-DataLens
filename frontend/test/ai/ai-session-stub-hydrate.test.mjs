@@ -15,9 +15,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {panelSource} from './_helpers/panel-source.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
-const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
+const panel = panelSource();
 
 function sliceFunction(source, marker, nextMarker = '\n    function ') {
     const start = source.indexOf(marker);
