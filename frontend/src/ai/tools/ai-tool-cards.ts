@@ -173,7 +173,58 @@ export function toolFileOpenTarget(message: any, info: any, root: any) {
 
 
 // ===== 审批与询问卡片渲染 =====
-export function createAIToolCards(ctx: any) {
+/**
+ * createAIToolCards 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIToolCardsDeps = {
+    addCommandApprovalRule: any;
+    aiThinkKey: any;
+    aiThinkLabel: any;
+    appendActions: any;
+    approvalTraceNote: any;
+    assistantName: any;
+    backend: any;
+    computeLineDiff: any;
+    copyText: any;
+    currentScopeOf: any;
+    currentSession: any;
+    enhanceAIFileRefs: any;
+    flash: any;
+    genStopJob: any;
+    getScopeRoot: any;
+    openExternal: any;
+    openPlan: any;
+    openTargets: any;
+    openWidgetFullscreen: any;
+    persistSessions: any;
+    readOptionalText: any;
+    renderMarkdown: any;
+    renderMermaidBlocks: any;
+    renderMessageQueue: any;
+    renderMessages: any;
+    renderPatchApprovalBody: any;
+    renderPendingApprovalPlaceholder: any;
+    renderThinkBody: any;
+    resolveAIImages: any;
+    scopeRootOf: any;
+    setDismissedPlanApproval: any;
+    settings: any;
+    streamOf: any;
+    subAgentTranscripts: any;
+    submitText: any;
+    thinkFoldState: any;
+    toggleThink: any;
+    toolArgsSummary: any;
+    toolStateText: any;
+    updateComposerTakeover: any;
+    updateScopeUI: any;
+};
+
+export function createAIToolCards(ctx: AIToolCardsDeps) {
     // 独立渲染片段（ai-tool-card-parts.ts）：不碰本文件的状态，只做纯渲染
     const parts = createToolCardParts(ctx);
     const {

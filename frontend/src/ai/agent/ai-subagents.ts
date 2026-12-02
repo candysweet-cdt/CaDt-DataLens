@@ -375,7 +375,73 @@ export function agentViewRuntimeText(snapshot: any) {
     return bits.join(' · ');
 }
 
-export function createAISubagents(ctx: any) {
+/**
+ * createAISubagents 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AISubagentsDeps = {
+    agentDepth: any;
+    aiDelay: any;
+    auditEvent: any;
+    backend: any;
+    buildApiMessages: any;
+    cognitionOn: any;
+    configForProfile: any;
+    contextWindowOf: any;
+    currentSession: any;
+    el: any;
+    enhanceAnswerBody: any;
+    ensureSessionLoaded: any;
+    entryOf: any;
+    estimateApiMessagesContext: any;
+    estimateApiMessagesTokens: any;
+    executeTool: any;
+    flash: any;
+    flushToolImages: any;
+    getBuildAnchor: any;
+    getChipsPopKind: any;
+    getConfig: any;
+    getNotices: any;
+    getScopeRoot: any;
+    getSessions: any;
+    inboxWaiters: any;
+    isFloatWindow: any;
+    logActivity: any;
+    newAssistantMessage: any;
+    notifyFailure: any;
+    openAgentTab: any;
+    openTermTab: any;
+    outputReserveOf: any;
+    panel: any;
+    persistSessions: any;
+    pluginToolDefsForSubagent: any;
+    profileOf: any;
+    queueLanesOf: any;
+    reconcileBgJobs: any;
+    refreshToolWrap: any;
+    renderMarkdown: any;
+    renderSessionList: any;
+    requestActionApproval: any;
+    saveAgentRun: any;
+    session: any;
+    sessionById: any;
+    setChipsPopKind: any;
+    stream: any;
+    subAgentConfigFor: any;
+    subAgentModelChoices: any;
+    subAgentModelPick: any;
+    subAgentModelTarget: any;
+    syncBgCardState: any;
+    toolArgsErrorText: any;
+    toolMessage: any;
+    toolMeta: any;
+    videoCapableOf: any;
+};
+
+export function createAISubagents(ctx: AISubagentsDeps) {
     const el = ctx.el;
     const panel = ctx.panel;
     const backend = ctx.backend;

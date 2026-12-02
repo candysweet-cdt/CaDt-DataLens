@@ -11,7 +11,53 @@ import {normalizeScheduleScope, scheduleScopeOptions, resolveScheduleScope, reso
 import {sessionFilterHit} from '../session/ai-session-list.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
 
-export function createAISchedule(ctx: any) {
+/**
+ * createAISchedule 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIScheduleDeps = {
+    askConfirm: any;
+    backend: any;
+    chipSchedules: any;
+    closeAIDialog: any;
+    compactOf: any;
+    confirmFullPermission: any;
+    currentScopeOf: any;
+    currentSession: any;
+    deliverAgentNotice: any;
+    dialogButton: any;
+    el: any;
+    enhanceSelect: any;
+    flash: any;
+    getConfig: any;
+    getSessionId: any;
+    getSessions: any;
+    hideChipsPop: any;
+    isSessionLocal: any;
+    modelChoices: any;
+    newSession: any;
+    notifyFailure: any;
+    onSchedulesChanged: any;
+    open: any;
+    openAIDialog: any;
+    openSchedulesPage: any;
+    openSettings: any;
+    opt: any;
+    persistSessions: any;
+    pinSessionModel: any;
+    renderSessionList: any;
+    sendAppMessage: any;
+    sessionActivity: any;
+    sessionTitleById: any;
+    streamOf: any;
+    switchSession: any;
+    togglePop: any;
+};
+
+export function createAISchedule(ctx: AIScheduleDeps) {
     const opt = ctx.opt;
     const el = ctx.el;
     const backend = ctx.backend;

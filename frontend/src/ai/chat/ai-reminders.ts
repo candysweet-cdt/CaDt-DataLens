@@ -114,7 +114,25 @@ const REMINDER_STYLE = `
 .ai-rem-create-err { font-size: 11px; color: var(--red, #e5534b); min-height: 14px; }
 `;
 
-export function createAIReminders(ctx: any) {
+/**
+ * createAIReminders 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIRemindersDeps = {
+    closeDialog: any;
+    currentSession: any;
+    dialogButton: any;
+    dialogNode: any;
+    flash: any;
+    openDialog: any;
+    panel: any;
+    persistSessions: any;
+};
+
+export function createAIReminders(ctx: AIRemindersDeps) {
     const panel = ctx.panel;
     const currentSession = ctx.currentSession;
     const persistSessions = ctx.persistSessions;

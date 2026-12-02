@@ -49,7 +49,44 @@ export function planModeBlock() {
     ].join('\n');
 }
 
-export function createAISystemContext(ctx: any) {
+/**
+ * createAISystemContext 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推而来**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。
+ * 值类型一律暂标 any —— 这一步只求「零行为变化地把盲区变成可检查面」，
+ * 精确签名留给后续批次按 A/B/D/E 归类时补。
+ */
+export type AISystemContextDeps = {
+    aiDisplayPath: any;
+    aiDisplayRootLabel: any;
+    aiJoinPath: any;
+    aiNormalizePath: any;
+    aiProjectRoot: any;
+    cognitionEnabled: any;
+    cognitionTurnBlocks: any;
+    config: any;
+    currentScopeOf: any;
+    effectiveSystemPrompt: any;
+    getScopeRoot: any;
+    getWorkspaceContext: any;
+    listEnvVarsForAI: any;
+    listSkills: any;
+    logFrontend: any;
+    mcpServerNotes: any;
+    planApprovalCardVisible: any;
+    pluginContextText: any;
+    readTextFile: any;
+    resolveMemoryDir: any;
+    scopeRootOf: any;
+    sessionById: any;
+    settings: any;
+    skillSourceLabel: any;
+    toolCatalogText: any;
+    worktreeBlock: any;
+};
+
+export function createAISystemContext(ctx: AISystemContextDeps) {
     // 稳定区 warm cache（S6）：系统提示词的 durable 部分每轮逐字一致，digest 未变时
     // 复用上一轮文本，避免重复拼装；动态块（工作区 / 清单 / 提醒 / 附件）仍每轮重算。
     // digest 由「会影响稳定区的输入」拼成，任一变化即失效重算。

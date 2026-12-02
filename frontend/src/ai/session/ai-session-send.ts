@@ -47,7 +47,27 @@ export function canSubmit(pickCount: any, hasContent: any) {
 
 const STATE_TEXT = {streaming: '运行中', compacting: '压缩中', idle: '空闲'};
 
-export function createAISessionSend(ctx: any) {
+/**
+ * createAISessionSend 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AISessionSendDeps = {
+    clearComposer: any;
+    closeDialog: any;
+    deliverToSessions: any;
+    flash: any;
+    getComposerText: any;
+    listSessions: any;
+    node: any;
+    openDialog: any;
+    stateOf: any;
+    workspaceName: any;
+};
+
+export function createAISessionSend(ctx: AISessionSendDeps) {
     const openDialog = ctx.openDialog;
     const closeDialog = ctx.closeDialog;
     const node = ctx.node;

@@ -58,7 +58,70 @@ export {
     sessionScheduleTip,
 } from './session-list-model.ts';
 
-export function createAISessionList(ctx: any) {
+/**
+ * createAISessionList 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AISessionListDeps = {
+    aiWorkspaceKey: any;
+    aiWorkspaceName: any;
+    archiveSession: any;
+    backend: any;
+    clearMailbox: any;
+    copyText: any;
+    currentSession: any;
+    deleteSession: any;
+    dissolveSessionGroup: any;
+    el: any;
+    ensureOpen: any;
+    exportSession: any;
+    flash: any;
+    focusedWorkspaceKey: any;
+    getScheduleMod: any;
+    getSessions: any;
+    isOpen: any;
+    messageCount: any;
+    newSession: any;
+    newSessionInGroup: any;
+    newSessionInWorkspace: any;
+    onBadgeChange: any;
+    openOrchestrationTab: any;
+    openSideChat: any;
+    pendingNoticeCount: any;
+    persistSessions: any;
+    promoteSideChat: any;
+    renameSession: any;
+    renameSessionGroup: any;
+    renderMessages: any;
+    renderModelChip: any;
+    renderWindows: any;
+    sessionById: any;
+    sessionFilterBtn: any;
+    sessionFilterInput: any;
+    sessionFilterRow: any;
+    sessionHasLiveBgJob: any;
+    sessionListEl: any;
+    sessionUseDisk: any;
+    sessionWorkspacePath: any;
+    sessionsPending: any;
+    setSessionGroup: any;
+    setStickBottom: any;
+    showContextMenu: any;
+    showSessionDiagnostics: any;
+    stopSessionTurn: any;
+    streams: any;
+    switchSession: any;
+    toggleSessionPin: any;
+    updateHeadHud: any;
+    vacuumSessionArchive: any;
+    windowWorkspacePath: any;
+    workspaceMenu: any;
+};
+
+export function createAISessionList(ctx: AISessionListDeps) {
     const el = ctx.el;
     const sessionListEl = ctx.sessionListEl;
     // 会话过滤（侧栏头部漏斗按钮 + 分段下方的过滤行，同文件树的过滤交互）

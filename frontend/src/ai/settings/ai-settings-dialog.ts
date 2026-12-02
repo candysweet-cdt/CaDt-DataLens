@@ -34,7 +34,102 @@ import {canAutoFill} from '../core/model-catalog.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 
 // ===== 设置对话框构建 =====
-export function createAISettingsDialog(ctx: any) {
+/**
+ * createAISettingsDialog 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AISettingsDialogDeps = {
+    activeProfile: any;
+    aiJoinPath: any;
+    aiNormalizePath: any;
+    aiPathDir: any;
+    aiPathKey: any;
+    aiProjectRoot: any;
+    aiWorkspaceKey: any;
+    appControlOn: any;
+    applyPanelSettings: any;
+    applyTodosCollapseDefault: any;
+    askConfirm: any;
+    backend: any;
+    clearMessageQueue: any;
+    closeAIDialog: any;
+    compactOf: any;
+    configForProfile: any;
+    confirmDesktopControl: any;
+    confirmFullPermission: any;
+    createSessionData: any;
+    currentSession: any;
+    defaultModelEntry: any;
+    defaultProfile: any;
+    desktopInstalled: any;
+    dialogButton: any;
+    el: any;
+    emptyState: any;
+    enhanceSelect: any;
+    flash: any;
+    getAILogRoot: any;
+    getConfig: any;
+    getPermissionAudit: any;
+    getPluginCommandClassifiers: any;
+    getPluginLoadErrors: any;
+    getSessions: any;
+    getSkillsCache: any;
+    invalidateSkillsCache: any;
+    isOpen: any;
+    localClassifier: any;
+    makeSessionWithRoot: any;
+    modelCatalog: any;
+    newSession: any;
+    normalizeProfile: any;
+    onUsageQuotaUpdated: any;
+    open: any;
+    openAIDialog: any;
+    openAILogDir: any;
+    openScheduleEditor: any;
+    openSettings: any;
+    opt: any;
+    panel: any;
+    persistSessions: any;
+    promptById: any;
+    queryUsageForAccount: any;
+    queueLogSave: any;
+    readTextFile: any;
+    refreshPlugins: any;
+    renderMessages: any;
+    renderModelChip: any;
+    renderProfileSelect: any;
+    renderSessionList: any;
+    resolveMemoryDir: any;
+    saveAIConfig: any;
+    saveSettings: any;
+    sendAppMessage: any;
+    sessionActivity: any;
+    sessionStore: any;
+    sessionTitleById: any;
+    sessionUseDisk: any;
+    setAIChatFont: any;
+    setMemoryFallbackNotified: any;
+    setMode: any;
+    setSessions: any;
+    settings: any;
+    showMemoryDialog: any;
+    showModelListPicker: any;
+    showNameDialog: any;
+    showSkillsDialog: any;
+    streamOf: any;
+    switchProfile: any;
+    switchSession: any;
+    updateComposerState: any;
+    updateContextCount: any;
+    updateCtxBanner: any;
+    updateSendState: any;
+    usageQuota: any;
+};
+
+export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const el = ctx.el;
     const panel = ctx.panel;
     const opt = ctx.opt;

@@ -144,7 +144,38 @@ export function formatBgDuration(ms: any) {
     return Math.floor(total) + ' 秒';
 }
 
-export function createAIAgentNotices(ctx: any) {
+/**
+ * createAIAgentNotices 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIAgentNoticesDeps = {
+    canAutoStartTurn: any;
+    compactOf: any;
+    currentSession: any;
+    flash: any;
+    getPendingEdit: any;
+    getSessions: any;
+    inboxWaiters: any;
+    isOpen: any;
+    logFrontend: any;
+    notifyDesktop: any;
+    onChanged: any;
+    onOverBudget: any;
+    persistSessions: any;
+    renderMessages: any;
+    renderSessionList: any;
+    session: any;
+    sessionById: any;
+    setSessionUnread: any;
+    startSessionTurn: any;
+    streamOf: any;
+    workspaceKeyOf: any;
+};
+
+export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     const sessionById = ctx.sessionById;
     const streamOf = ctx.streamOf;
     const compactOf = ctx.compactOf;

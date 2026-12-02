@@ -105,7 +105,18 @@ function copyQueueItem(item: any) {
 
 // 纯队列模型（无 DOM / 无 flash 依赖）：单一队列 + delivery 车道（'queue' | 'steer'）。
 // 单一队列是为了将来跨端整体同步：item 自带 delivery，合并按 id 去重即可。
-export function createQueueModel(options: any) {
+/**
+ * createQueueModel 的依赖。
+ *
+ * **类型由本模块内实际的 `options.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type QueueModelDeps = {
+    onChange: any;
+};
+
+export function createQueueModel(options: QueueModelDeps) {
     // onChange：条目入队后的通知钩子（ai-message-queue 用它唤醒 wait_agent 的调用方）。
     // 纯模型本身不认识会话与等待者，钩子由装配方传入，测试不传即空跑。
     const onChange = options && typeof options.onChange === 'function' ? options.onChange : null;
@@ -274,7 +285,46 @@ export function createQueueModel(options: any) {
     };
 }
 
-export function createAIMessageQueue(ctx: any) {
+/**
+ * createAIMessageQueue 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIMessageQueueDeps = {
+    captureComposerMessage: any;
+    compactOf: any;
+    currentPendingAskEntry: any;
+    currentQueueItems: any;
+    currentSession: any;
+    describeTurnFailure: any;
+    editQueuedMessage: any;
+    el: any;
+    flash: any;
+    getAttachments: any;
+    getDismissedPlanApproval: any;
+    getStream: any;
+    handleSlashText: any;
+    inboxWaiters: any;
+    notifyFailure: any;
+    onQueueOverBudget: any;
+    planApprovalKey: any;
+    planApprovalMessage: any;
+    planAwaitingUserReply: any;
+    positionOverlays: any;
+    sessionById: any;
+    setDismissedPlanApproval: any;
+    setSessionUnread: any;
+    startSessionTurn: any;
+    stopGeneration: any;
+    streams: any;
+    syncStreamView: any;
+    updateComposerTakeover: any;
+    videoSteerAllowed: any;
+};
+
+export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     const el = ctx.el;
     // 队列所有权在本模块（阶段 A 迁移）：panel / composer / 设置页一律经下面这组 API 访问，
     // 不再各自持有数组引用——历史上所有权在 panel、flush 调用点散布在三处，容易漏刷。

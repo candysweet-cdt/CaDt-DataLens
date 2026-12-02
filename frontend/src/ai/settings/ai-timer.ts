@@ -127,7 +127,30 @@ export function snapshotTimersForTree(timers?: any, sessionIdOf?: any, sessionId
 }
 
 // ===== 计时器服务入口 =====
-export function createAITimer(ctx?: any) {
+/**
+ * createAITimer 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AITimerDeps = {
+    closeDialog: any;
+    dialogButton: any;
+    dialogNode: any;
+    enhanceSelect: any;
+    flash: any;
+    getBackend: any;
+    getChip: any;
+    getSessionId: any;
+    onFire: any;
+    onTimersChanged: any;
+    openDialog: any;
+    session: any;
+    togglePop: any;
+};
+
+export function createAITimer(ctx: AITimerDeps) {
     const timers = new Map();   // id → AITimerInfo
     const sessions = new Map(); // id → 启动时的会话 id（Go 侧不感知会话）
     // 弹窗里的下拉交给设置页同款自绘增强器（原生 select 展开是系统菜单，与周边控件两套观感）

@@ -402,7 +402,23 @@ export function lcSanitizeCommand(text: any, limit: any) {
 
 // ---------- 运行时：权重懒加载 + 分类器聚合 + 个性化学习 ----------
 
-export function createAILocalClassifier(ctx: any) {
+/**
+ * createAILocalClassifier 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AILocalClassifierDeps = {
+    flash: any;
+    getAIAppDir: any;
+    getBackend: any;
+    getConfig: any;
+    getPluginClassifiers: any;
+    readTextFile: any;
+};
+
+export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
     // ctx（ai-panel 注入，getter 延迟求值）：
     // - getBackend(): Wails 后端（AIEnsureDir / SaveFile / SaveFileDialog）
     // - getAIAppDir(): 应用数据目录（Promise<string>）

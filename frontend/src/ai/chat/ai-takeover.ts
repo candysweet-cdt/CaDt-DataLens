@@ -108,7 +108,50 @@ function buildClassifyVerdict(info: any) {
     return box;
 }
 
-export function createAITakeover(ctx: any) {
+/**
+ * createAITakeover 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AITakeoverDeps = {
+    AI_CHEVRON_SVG: any;
+    acceptPlan: any;
+    compactOf: any;
+    currentPendingApprovalEntry: any;
+    currentPendingAskEntry: any;
+    currentPendingEnvEntry: any;
+    currentScopeOf: any;
+    currentSession: any;
+    currentSystemTakeoverEntry: any;
+    decideApproval: any;
+    el: any;
+    flash: any;
+    getApprovalTakeoverCollapsed: any;
+    getApprovalTakeoverKey: any;
+    getDismissedPlanApproval: any;
+    getOrchestrationApproval: any;
+    getStickBottom: any;
+    lastAssistantIndex: any;
+    openPlan: any;
+    pendingApprovals: any;
+    positionOverlays: any;
+    projectRulesPath: any;
+    renderDiffInto: any;
+    renderMarkdown: any;
+    renderMessageQueue: any;
+    scrollToBottom: any;
+    setApprovalTakeoverCollapsed: any;
+    setApprovalTakeoverKey: any;
+    setDismissedPlanApproval: any;
+    setScope: any;
+    streamOf: any;
+    systemTakeoverHost: any;
+    toolMeta: any;
+};
+
+export function createAITakeover(ctx: AITakeoverDeps) {
     const el = ctx.el;
     const flash = ctx.flash;
     const compactOf = ctx.compactOf;

@@ -7,7 +7,54 @@ import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTo
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
 import {overlayStack} from '../../core/overlay-stack.ts';
 
-export function createAIManageDialogs(ctx: any) {
+/**
+ * createAIManageDialogs 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIManageDialogsDeps = {
+    MEMORY_NAME_RULE: any;
+    aiJoinPath: any;
+    aiNormalizePath: any;
+    aiPathDir: any;
+    archivedTotalOf: any;
+    askConfirm: any;
+    assembleSystemContext: any;
+    backend: any;
+    buildApiMessages: any;
+    contextWindowOf: any;
+    currentSession: any;
+    effectiveSystemPrompt: any;
+    el: any;
+    flash: any;
+    getAIAppDir: any;
+    getAttachments: any;
+    getBuildAnchor: any;
+    getConfig: any;
+    getFloatCollapsed: any;
+    injectionStatusText: any;
+    invalidateSkillsCache: any;
+    listSkillsRaw: any;
+    loadArchivedSidecarPage: any;
+    openPath: any;
+    openSettings: any;
+    persistSessions: any;
+    positionOverlays: any;
+    promptById: any;
+    promptTextOf: any;
+    resolveMemoryDir: any;
+    saveAIConfig: any;
+    setCtxGate: any;
+    setFloatCollapsed: any;
+    showNote: any;
+    skillSourceLabel: any;
+    toolsTokenEstimate: any;
+    updateContextCount: any;
+};
+
+export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     const el = ctx.el;
     const flash = ctx.flash;
     const askConfirm = ctx.askConfirm;

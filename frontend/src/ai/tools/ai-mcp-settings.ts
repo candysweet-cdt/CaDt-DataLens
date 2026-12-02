@@ -95,7 +95,25 @@ export function mcpApplyServerEnabled(config: any, name: any, enabled: any) {
 
 // ---- 设置面板工厂 ----
 
-export function createAIMcpSettings(ctx: any) {
+/**
+ * createAIMcpSettings 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIMcpSettingsDeps = {
+    backend: any;
+    closeAIDialog: any;
+    confirmAction: any;
+    dialogButton: any;
+    flash: any;
+    getMcpState: any;
+    onChanged: any;
+    openAIDialog: any;
+};
+
+export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
     const backend = (ctx && ctx.backend) || {};
     const getMcpState = (ctx && ctx.getMcpState) || (() => ({enabled: false, servers: []}));
     const flash = (ctx && ctx.flash) || (() => {});

@@ -24,6 +24,23 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
+    'chat/ai-reminders.ts': {keys: 8, render: 0, sibling: 0},
+    'tools/ai-mcp-settings.ts': {keys: 8, render: 0, sibling: 0},
+    'security/ai-local-classifier.ts': {keys: 6, render: 0, sibling: 0},
+    'session/ai-session-disk.ts': {keys: 5, render: 0, sibling: 0},
+    'agent/ai-agent-notices.ts': {keys: 21, render: 3, sibling: 0},
+    'tools/ai-tool-cards.ts': {keys: 41, render: 10, sibling: 0},
+    'session/ai-session-send.ts': {keys: 10, render: 0, sibling: 0},
+    'settings/ai-manage-dialogs.ts': {keys: 37, render: 3, sibling: 0},
+    'chat/ai-message-queue.ts': {keys: 1, render: 0, sibling: 0},
+    'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
+    'chat/ai-composer.ts': {keys: 39, render: 4, sibling: 0},
+    'chat/ai-takeover.ts': {keys: 33, render: 7, sibling: 0},
+    'settings/ai-schedule.ts': {keys: 36, render: 1, sibling: 0},
+    'settings/ai-settings-dialog.ts': {keys: 85, render: 12, sibling: 2},
+    'session/ai-session-list.ts': {keys: 53, render: 6, sibling: 1},
+    'agent/ai-subagents.ts': {keys: 56, render: 3, sibling: 0},
+    'core/ai-system-context.ts': {keys: 26, render: 0, sibling: 0},
     'session/ai-archive-notice.ts': {keys: 2, render: 0, sibling: 0},
     // R6：38 → 14（5 个纯函数改 import + 5 个渲染回调收成 ui.notify + 8 个同域端口）。
     // 第三个样本：非 turn 模块，验证五步法可迁移。

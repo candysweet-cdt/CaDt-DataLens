@@ -126,7 +126,56 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
     }
 }
 
-export function createAIComposer(ctx: any) {
+/**
+ * createAIComposer 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIComposerDeps = {
+    backend: any;
+    compactOf: any;
+    currentSession: any;
+    dropComposerDraft: any;
+    el: any;
+    enqueueComposerMessage: any;
+    entryOf: any;
+    flash: any;
+    getScopeRoot: any;
+    getSelection: any;
+    getWorkspaceContext: any;
+    handleSlashText: any;
+    hideSlash: any;
+    imageLimits: any;
+    interjectComposerMessage: any;
+    listSkills: any;
+    moveSlashSelection: any;
+    nextAttachSeq: any;
+    openAttachmentDoc: any;
+    openVirtualDoc: any;
+    pickFiles: any;
+    preemptComposerMessage: any;
+    queue: any;
+    readTextFile: any;
+    readVideoFile: any;
+    renderMessageQueue: any;
+    runSlashCommand: any;
+    sessionImageBytes: any;
+    settings: any;
+    showContextMenu: any;
+    showImagePreview: any;
+    showNote: any;
+    slashState: any;
+    stopGeneration: any;
+    submitText: any;
+    syncStreamView: any;
+    updateContextCount: any;
+    updateSendState: any;
+    updateSlash: any;
+};
+
+export function createAIComposer(ctx: AIComposerDeps) {
     const el = ctx.el;
     const backend = ctx.backend || {};
     const compactOf = ctx.compactOf;

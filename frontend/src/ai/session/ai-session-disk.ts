@@ -53,7 +53,22 @@ function tidyError(message: string, flags: Partial<Omit<SessionTidyError, 'messa
 // createSessionDiskStore 的 options 约定：
 //   onTidy(id, result)    超限自动整理成功后的宿主回调（toast / 列表刷新），可缺省。
 //   normalizeMessage(...) 消息归一（与 loadAll/hydrate 共用），可缺省。
-export function createSessionDiskStore(options: any) {
+/**
+ * createSessionDiskStore 的依赖。
+ *
+ * **类型由本模块内实际的 `options.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type SessionDiskStoreDeps = {
+    backend: any;
+    genId: any;
+    normalizeMessage: any;
+    onError: any;
+    onTidy: any;
+};
+
+export function createSessionDiskStore(options: SessionDiskStoreDeps) {
     const backend = options.backend || {};
     const onTidy = typeof options.onTidy === 'function' ? options.onTidy : null;
     // genId 保留为可注入覆盖点（测试与真实存储校验假 id），默认形状见 core/id.js。
@@ -1347,7 +1362,26 @@ export function createSessionDiskStore(options: any) {
 // Markdown 构建（含工具 / ask / 图片附件）+ 图片归档 + 400ms 防抖后按会话串行排队。
 // 目录定位（应用数据 ai-logs）、配置开关与审批文案（askStateLabel / askResultText）
 // 由宿主注入——本模块不碰面板闭包。
-export function createAIConversationLog(ctx: any) {
+/**
+ * createAIConversationLog 的依赖。
+ *
+ * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
+ * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ */
+export type AIConversationLogDeps = {
+    askResultText: any;
+    askStateLabel: any;
+    backend: any;
+    ensureLogDir: any;
+    flash: any;
+    getConfig: any;
+    joinPath: any;
+    notifyFailure: any;
+    persistSessions: any;
+};
+
+export function createAIConversationLog(ctx: AIConversationLogDeps) {
     const backend = ctx.backend || {};
     const getConfig = ctx.getConfig;
     const ensureLogDir = ctx.ensureLogDir;
