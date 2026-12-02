@@ -33,11 +33,11 @@ const BASELINES = {
     'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},
     'tools/ai-external-tool-exec.ts': {keys: 16, render: 0, sibling: 3},
     'tools/bundles/app-bundle.ts': {keys: 19, render: 0, sibling: 3},
-    'tools/bundles/browser-bundle.ts': {keys: 12, render: 0, sibling: 0},
+    'tools/bundles/browser-bundle.ts': {keys: 11, render: 0, sibling: 0},
     'tools/bundles/cognition-bundle.ts': {keys: 6, render: 0, sibling: 1},
     'tools/bundles/command-bundle.ts': {keys: 25, render: 0, sibling: 0},
     'tools/bundles/env-bundle.ts': {keys: 3, render: 0, sibling: 0},
-    'tools/bundles/file-write-bundle.ts': {keys: 18, render: 0, sibling: 0},
+    'tools/bundles/file-write-bundle.ts': {keys: 11, render: 0, sibling: 0},
     'tools/bundles/memory-bundle.ts': {keys: 17, render: 0, sibling: 0},
     'tools/bundles/plan-bundle.ts': {keys: 14, render: 2, sibling: 2},
     'tools/bundles/timer-bundle.ts': {keys: 7, render: 1, sibling: 1},
@@ -68,19 +68,36 @@ function tsFiles(dir, out = []) {
     return out;
 }
 
-/** 截出 `export type <X>Deps = { ... }` 的类型体，再取顶层属性名。 */
+/**
+ * 截出 `export type <X>Deps = { ... }` 的类型体，再取顶层属性名。
+ *
+ * **先剥注释再扫**（2026-12-02 修）：原实现直接在原文上扫，于是类型体里的文档注释
+ * `/** 读现有文件（不存在返回 exists:false，不抛）。 *\/` 中的 `exists:` 被当成一个
+ * 依赖键计入——file-write-bundle 因此长期被多算 1 个（基线 18 实为 17，改完实为 11
+ * 却被算成 12 才暴露）。
+ *
+ * 与 state-ownership 那个缩进口径 bug 属同类：**守卫自己的解析器不可靠时，
+ * 它守的东西就是假的**。剥注释是唯一稳妥做法——任何注释里写 `foo:` 都不该影响计数。
+ */
 function depsKeys(text, openAt) {
+    // ① 先截类型体（此时还需要注释里的花括号参与配平，所以不能先剥）
     let depth = 0;
     let i = openAt;
-    let body = '';
+    let raw = '';
     for (; i < text.length; i += 1) {
         const ch = text[i];
         if (ch === '{') depth += 1;
         else if (ch === '}') {
             depth -= 1;
             if (depth === 0) break;
-        } else if (depth === 1) body += ch;
+        } else if (depth === 1) raw += ch;
     }
+
+    // ② 剥掉块注释与行注释，保留字符串字面量（类型体里可能有模板/引号）
+    const body = raw
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/\/\/[^\n]*/g, ' ');
+
     const keys = [];
     depth = 0;
     for (let j = 0; j < body.length; j += 1) {

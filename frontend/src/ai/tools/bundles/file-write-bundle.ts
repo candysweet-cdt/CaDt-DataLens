@@ -19,6 +19,11 @@
 
 import {aiTextOf} from '../../core/ai-constants.ts';
 
+// C 类纯函数：原本经 deps 传入，现直接 import（依赖倒置 R1）。
+import {checkWriteFresh} from '../../security/ai-write-guard.ts';
+import {computeLineDiff, diffStats, buildDiffPreview} from '../../chat/ai-diff-view.ts';
+import {locateEditTarget, collectDeleteTargets} from '../ai-file-tools.ts';
+
 export type FileWriteBundleDeps = {
     /** 解析写入路径（越界判定 + 应用数据目录敏感性）。 */
     resolveWritePath: (...args: any[]) => Promise<any>;
@@ -32,19 +37,12 @@ export type FileWriteBundleDeps = {
     writeLimit: number;
     /** 读现有文件（不存在返回 exists:false，不抛）。 */
     readOptionalText: (path: string) => Promise<any>;
-    /** 陈旧缓冲校验（本会话读过且未被外部改才放行）。 */
-    checkWriteFresh: (...args: any[]) => {ok: boolean; message?: string};
     /** wipe-guard 实例（可能为空）。 */
     wipeguardRef: () => any;
-    computeLineDiff: (...args: any[]) => any;
-    diffStats: (...args: any[]) => any;
-    buildDiffPreview: (...args: any[]) => any;
     /** 统一写盘（审批 / 隔离闸 / 落盘都在里面）。 */
     applyWorkspaceWrite: (...args: any[]) => Promise<string>;
     /** oldString → 新内容定位（含 replaceAll 语义与错误文案）。 */
-    locateEditTarget: (...args: any[]) => any;
     /** 删除清单收集（条数上限）。 */
-    collectDeleteTargets: (...args: any[]) => any;
     deletePathsLimit: number;
     /** 单条删除目标解析（路径校验 / 敏感性 / 是否存在）。 */
     resolveDeleteEntry: (...args: any[]) => Promise<any>;
@@ -70,7 +68,7 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             if (existing.exists && oldText === content) return '文件内容未变化：' + relPath;
             if (existing.exists) {
                 // 陈旧缓冲防护：本会话没读过、或读取后文件已被外部修改 → 拒绝整体覆盖
-                const fresh = deps.checkWriteFresh(ctx.session, path, {
+                const fresh = checkWriteFresh(ctx.session, path, {
                     exists: true,
                     mtime: existing.data && existing.data.mtime,
                     size: existing.data && existing.data.size,
@@ -90,9 +88,9 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
                     existed: true,
                 });
             }
-            const ops = deps.computeLineDiff(oldText, content);
-            const stats = deps.diffStats(ops);
-            const preview = deps.buildDiffPreview(ops);
+            const ops = computeLineDiff(oldText, content);
+            const stats = diffStats(ops);
+            const preview = buildDiffPreview(ops);
             return deps.applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
                 tool: 'write_file',
                 path,
@@ -139,13 +137,17 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
                     existed: true,
                 });
             }
-            const located = deps.locateEditTarget(text, oldString, newString, !!input.replaceAll);
+            const located = locateEditTarget(text, oldString, newString, !!input.replaceAll);
+            // 依赖倒置后接的是真类型：locateEditTarget 返回 {error} | {next,count,needle,replacement}
+            // 两个分支的联合让 TS 认为 count 可能缺失。这里的 throw 已把失败分支排除，
+            // 显式收窄一次（原来的 deps 签名是 (...args:any[])=>any，把这个问题遮住了）。
             if (located.error) throw new Error(located.error);
-            const next = located.next;
+            const locatedOk = located as {next: string; count: number};
+            const next = locatedOk.next;
             if (next === text) return '文件内容未变化：' + relPath;
-            const ops = deps.computeLineDiff(text, next);
-            const stats = deps.diffStats(ops);
-            const preview = deps.buildDiffPreview(ops);
+            const ops = computeLineDiff(text, next);
+            const stats = diffStats(ops);
+            const preview = buildDiffPreview(ops);
             const msg = await deps.applyWorkspaceWrite(ctx.session, ctx.toolMessage, {
                 tool: 'edit_file',
                 path,
@@ -165,16 +167,19 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
                 diff: preview.lines,
             });
             // 只在真正落盘后补「替换 N 处」——被权限/隔离闸拦下时 msg 是拒绝说明
-            return (located.count > 1 && msg.startsWith('已应用更改')) ? msg + '（已替换 ' + located.count + ' 处）' : msg;
+            return (locatedOk.count > 1 && msg.startsWith('已应用更改')) ? msg + '（已替换 ' + locatedOk.count + ' 处）' : msg;
         },
         delete_path: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('删除操作缺少会话上下文');
-            const collected = deps.collectDeleteTargets(input, deps.deletePathsLimit);
+            const collected = collectDeleteTargets(input, deps.deletePathsLimit);
+            // 同上：collected 是 {ok:false,error} | {ok:true,rawList,…} 的联合，ok 的字面量
+            // 收窄需要显式断言（原 deps 签名是 any，遮住了这一点）。
             if (!collected.ok) return collected.error;
+            const targets = collected as {rawList: any[]};
             // 逐条解析与校验：任一条失败整单拒绝、不发卡——用户批准的是完整清单，
             // 部分有效会造成「批的卡和删的东西不一致」；错误点名问题条目供模型修正。
             const entries: any[] = [];
-            for (const raw of collected.rawList) {
+            for (const raw of targets.rawList) {
                 let entry;
                 try {
                     entry = await deps.resolveDeleteEntry(raw, ctx.session);
