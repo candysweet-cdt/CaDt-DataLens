@@ -265,8 +265,8 @@ export function controlModeActionOf(input?: any) {
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIDesktopControlDeps = {
-    mcpToolDefs: any;
-    onControlChange: any;
+    mcpToolDefs: (...args: any[]) => any;
+    onControlChange: (...args: any[]) => any;
 };
 
 export function createAIDesktopControl(ctx?: AIDesktopControlDeps) {

@@ -88,7 +88,10 @@ export function sessionUsageTotals(session: any) {
 export type AIUsageUIDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    currentSession: any;
+    /** 当前查看的会话（活引用：面板切会话后要跟着变）。 */
+    currentSession: () => any;
+    /** 面板的元素引用集合（不是单个元素：带 sessionPop / tokenPop / ctxPop / statsSessionBtn …）。
+     *  各模块用到的属性不同，且是宿主与模块间的内部约定，保持 any。 */
     el: any;
 };
 

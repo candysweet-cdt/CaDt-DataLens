@@ -63,9 +63,9 @@ export function shouldSendTodosCheck({text, lastText, toolNames, minToolCalls = 
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AITodosDeps = {
-    currentSession: any;
+    currentSession: (...args: any[]) => any;
     el: any;
-    positionOverlays: any;
+    positionOverlays: (...args: any[]) => any;
     settings: any;
 };
 

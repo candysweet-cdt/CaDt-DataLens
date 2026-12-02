@@ -35,7 +35,7 @@ const GEN_POLL_ERROR_BUDGET = 3; // 连续轮询失败容忍（瞬时网络错�
  */
 export type AIGenJobsDeps = {
     backend: any;
-    getBackend: any;
+    getBackend: (...args: any[]) => any;
     onJobDone: any;
     onJobUpdate: any;
 };
