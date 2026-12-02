@@ -150,6 +150,39 @@ const MANIFEST = [
         afterFile: 'src/ai/session/ai-archive-notice.ts',
         after: 'function notifyArchiveOverflow(dropped: number)',
     },
+    // 依赖倒置 R1：回合执行器的 C 类纯函数下沉（66 键 → 56 键）
+    {
+        // 权限作用域判定：闭包函数原样搬成模块级纯函数，函数体逐字一致。
+        name: 'currentScopeOf', rev: 'a821156c', from: 'frontend/src/ai/ai-panel.js',
+        before: 'function currentScopeOf(session)',
+        afterFile: 'src/ai/core/ai-constants.ts',
+        after: 'function aiScopeOf(session: any)',
+    },
+    {
+        // 会话上下文窗口：闭包里的 entryOf/currentSession 换成「纯函数 + 显式 config」，
+        // 「session 缺省取当前会话」的分支留在宿主薄转发（contextWindowOf）里。
+        name: 'contextWindowOf', rev: 'a821156c', from: 'frontend/src/ai/ai-panel.js',
+        before: 'function contextWindowOf(session)',
+        afterFile: 'src/ai/session/ai-session-model-ref.ts',
+        after: 'function sessionContextWindow(session: any, config: SessionModelRefConfig)',
+        adaptation: 'entryOf(target) → resolveSessionModelRef(session, config).entry（config 由调用方传入）；'
+            + 'session===undefined → currentSession() 的默认分支留在宿主 contextWindowOf 薄转发',
+    },
+    {
+        // 回合起点时刻：增加非数组会话的防御（原实现直接读 session.messages.length）。
+        name: 'turnStartAt', rev: 'a821156c', from: 'frontend/src/ai/ai-panel.js',
+        before: 'function turnStartAt(session, assistantIndex)',
+        afterFile: 'src/ai/session/ai-session-store.ts',
+        after: 'function turnStartAt(session: any, assistantIndex: any)',
+        adaptation: '先取 messages 并按空列表兜底（session 为 null / messages 缺失时返回 0），循环体不变',
+    },
+    {
+        // 请求体积估算：从对话框工厂搬到纯模块，函数体逐字一致（含三个辅助函数）。
+        name: 'estimateApiMessagesContext', rev: 'a821156c', from: 'frontend/src/ai/settings/ai-manage-dialogs.ts',
+        before: 'function estimateApiMessagesContext(messages: any, anchor: any)',
+        afterFile: 'src/ai/chat/ai-token-estimate.ts',
+        after: 'function estimateApiMessagesContext(messages: any, anchor: any)',
+    },
 ];
 
 /** 按花括号配对截出函数体（从签名处开始）。 */

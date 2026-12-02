@@ -14,88 +14,82 @@
 import {SHRINK_KEEP_TOOL_RESULTS, SHRINK_NOTE_COOLDOWN_MS} from '../chat/ai-context-slim.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {lastBuildShrinkPressure, lastBuildShrinkRatio, shouldMarkShrinkNote} from '../chat/ai-build-metrics.ts';
-import {aiNormalizeImage, aiNormalizeVideo} from '../core/ai-constants.ts';
+import {aiEstimateToolsTokens, aiIsContextOverflowError, aiNormalizeImage, aiNormalizeVideo, aiScopeOf} from '../core/ai-constants.ts';
+import {planModeBlock} from '../core/ai-system-context.ts';
+import {normalizeUsageConfig} from '../core/ai-config-model.ts';
+import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
+import {planApprovalKey} from '../chat/ai-plan-approval.ts';
 import {quoteMarkupFromAttachments} from '../chat/ai-quote.ts';
 import {compactRun} from '../session/ai-compact-run.ts';
 import {compactPreparationSessionId} from '../session/ai-compact-flow.ts';
+import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
+import {turnStartAt} from '../session/ai-session-store.ts';
 
+// 依赖形状的归并口径见 docs/unfinished-plans/ai-module-dependency-inversion.md §2：
+//   A 真端口（模块无法自己实现的能力）｜B 状态读口（读宿主闭包状态）｜
+//   D UI 通知（宿主渲染点）｜E 兄弟域句柄（别的域的编排入口）。
+// C 类纯函数不在此列——它们已下沉成 L0 模块，本文件直接 import（R1，2026-12-02）。
 export type AIRoundRunnerDeps = {
-    // —— 配置 / 后端（getter 活引用；config 会被 reload 整体替换） ——
-    getConfig: () => any;
-    backend: any;
-    defaultSystemPrompt: any;
-    toolRoundLimit: number;
-    isContextOverflowError: (message: any) => boolean;
-    // —— 流表访问器（每会话一条；Map 本体留在宿主，见方案 §3.2） ——
-    streamOf: (sessionId: any) => any;
-    syncStreamView: () => any;
-    detachStream: (stream: any) => void;
-    anyStreaming: () => boolean;
-    // —— 会话 / 作用域 ——
-    sessionById: (id: any) => any;
-    currentSession: () => any;
-    currentScopeOf: (session: any) => any;
-    scopeRootOf: (session: any) => any;
-    contextWindowOf: (session: any) => any;
-    sessionModelRef: (session: any) => any;
-    toolsForScope: (...args: any[]) => any;
-    planModeBlock: (...args: any[]) => any;
-    // —— 请求组装与估算 ——
-    buildApiMessages: (...args: any[]) => any;
-    estimateApiMessagesContext: (...args: any[]) => any;
-    toolsTokenEstimate: (...args: any[]) => any;
-    getBuildAnchor: () => any;
-    normalizeUsageConfig: (...args: any[]) => any;
-    // —— 插件插桩 ——
-    fireHook: (...args: any[]) => any;
-    // —— 审批 / 队列 ——
-    queueMod: any;
-    currentQueueItems: () => any[];
-    planApprovalMessage: (session: any) => any;
-    planApprovalKey: (session: any, plan: any) => string;
-    isPlanApprovalDismissed: (key: string) => boolean;
-    dismissPlanApproval: (key: string) => void;
-    renderMessageQueue: (...args: any[]) => any;
-    flushMessageQueue: (...args: any[]) => any;
-    flushAgentNotices: (...args: any[]) => any;
-    // —— 压缩（轮末自动压缩） ——
-    maybeAutoCompact: (session: any) => any;
-    clearCompactLoopCounts: (sessionId: string) => void;
-    insightMod: any;
-    // —— 落盘 / 租约 ——
-    persistSessions: (...args: any[]) => any;
-    queueLogSave: (...args: any[]) => any;
-    releaseTurnLease: (...args: any[]) => any;
-    // —— 审计 / 工具失败账 ——
-    auditTurnEvent: (...args: any[]) => any;
-    toolFailureGuard: any;
-    // —— 渲染 / UI ——
-    isOpen: () => boolean;
-    renderMessages: (...args: any[]) => any;
-    patchAssistantCard: (session: any, assistant: any, streaming: boolean) => void;
-    setStreamingUI: (...args: any[]) => any;
-    updateContextCount: (...args: any[]) => any;
-    updateScrollButton: (...args: any[]) => any;
-    updateComposerTakeover: (...args: any[]) => any;
-    refreshSystemPromptEstimate: (...args: any[]) => any;
-    renderSessionList: (...args: any[]) => any;
-    renderQuotaPill: (...args: any[]) => any;
-    setSessionUnread: (...args: any[]) => any;
-    cancelLoopGuardPrompt: (...args: any[]) => any;
-    commitThinkTime: (...args: any[]) => any;
-    commitRoundTiming: (...args: any[]) => any;
-    turnStartAt: (...args: any[]) => any;
-    stopProcessTicker: (...args: any[]) => any;
-    appendChangesSummary: (...args: any[]) => any;
-    activeSessionId: () => string;
-    syncSessionWatch: (...args: any[]) => any;
-    notifyTurnFinished: (...args: any[]) => any;
-    reportUsageFact: (...args: any[]) => any;
-    usageQuota: any;
-    flash: (...args: any[]) => any;
-    maybeAutoTitle: (...args: any[]) => any;
-    recoverContextOverflow: (...args: any[]) => any;
-    orchestration: any;
+    // —— A 真端口（3）——
+    backend: any;                             // A 后端 IPC
+    flash: (...args: any[]) => any;           // A 用户提示
+    persistSessions: (...args: any[]) => any; // A 落盘
+    // —— B 状态读口（14）——
+    getConfig: () => any;                     // B config 会被 reload 整体替换，必须活引用
+    defaultSystemPrompt: any;                 // B 窗口默认系统提示词（配置快照）
+    toolRoundLimit: number;                   // B 轮次提醒间隔（配置快照）
+    streamOf: (sessionId: any) => any;        // B 每会话一条流，Map 本体留宿主
+    syncStreamView: () => any;                // B 当前显示的流
+    detachStream: (stream: any) => void;      // B 注销流（写宿主 Map）
+    anyStreaming: () => boolean;              // B 是否仍有流在跑
+    sessionById: (id: any) => any;            // B 会话查表
+    currentSession: () => any;                // B 当前显示会话
+    scopeRootOf: (session: any) => any;       // B 会话根解析（窗口工作区 / 活动文件 / 沙盒）
+    toolsForScope: (...args: any[]) => any;   // B 工具集装配（读工具注册表）
+    getBuildAnchor: () => any;                // B 上次组装的实测 usage 锚点
+    isOpen: () => boolean;                    // B 面板是否可见
+    activeSessionId: () => string;            // B 活动会话 id
+    // —— D UI 通知（18）——
+    renderMessageQueue: (...args: any[]) => any;        // D
+    renderMessages: (...args: any[]) => any;            // D
+    patchAssistantCard: (session: any, assistant: any, streaming: boolean) => void; // D
+    setStreamingUI: (...args: any[]) => any;            // D
+    updateContextCount: (...args: any[]) => any;        // D
+    updateScrollButton: (...args: any[]) => any;        // D
+    updateComposerTakeover: (...args: any[]) => any;    // D
+    refreshSystemPromptEstimate: (...args: any[]) => any; // D
+    renderSessionList: (...args: any[]) => any;         // D
+    renderQuotaPill: (...args: any[]) => any;           // D
+    setSessionUnread: (...args: any[]) => any;          // D
+    cancelLoopGuardPrompt: (...args: any[]) => any;     // D
+    commitThinkTime: (...args: any[]) => any;           // D
+    commitRoundTiming: (...args: any[]) => any;         // D
+    stopProcessTicker: (...args: any[]) => any;         // D
+    appendChangesSummary: (...args: any[]) => any;      // D
+    syncSessionWatch: (...args: any[]) => any;          // D
+    notifyTurnFinished: (...args: any[]) => any;        // D
+    // —— E 兄弟域（21）——
+    buildApiMessages: (...args: any[]) => any;   // E 宿主服务（写 anchor / 瘦身记账，非纯函数）
+    fireHook: (...args: any[]) => any;           // E 插件插桩
+    queueMod: any;                               // E 消息队列域
+    currentQueueItems: () => any[];              // E 队列域读口
+    planApprovalMessage: (session: any) => any;  // E 接管域（含会话忙检查）
+    isPlanApprovalDismissed: (key: string) => boolean; // E 接管域显示态
+    dismissPlanApproval: (key: string) => void;  // E 接管域显示态
+    flushMessageQueue: (...args: any[]) => any;  // E 队列冲刷
+    flushAgentNotices: (...args: any[]) => any;  // E 通知冲刷
+    maybeAutoCompact: (session: any) => any;     // E 压缩域
+    clearCompactLoopCounts: (sessionId: string) => void; // E 压缩域计数
+    insightMod: any;                             // E 会话自省 / 压缩请求域
+    queueLogSave: (...args: any[]) => any;       // E 会话日志落盘队列
+    releaseTurnLease: (...args: any[]) => any;   // E 回合租约
+    auditTurnEvent: (...args: any[]) => any;     // E 回合审计
+    toolFailureGuard: any;                       // E 工具失败熔断
+    reportUsageFact: (...args: any[]) => any;    // E 用量统计
+    usageQuota: any;                             // E 账号用量域
+    maybeAutoTitle: (...args: any[]) => any;     // E 标题域
+    recoverContextOverflow: (...args: any[]) => any; // E 溢出恢复（压缩 + 重发）
+    orchestration: any;                          // E 编排宿主
 };
 
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
@@ -160,9 +154,9 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         s.loopGuardDisarmedUntil = 0;
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
         s.plan = !!session.planMode;
-        s.tools = deps.toolsForScope(deps.currentScopeOf(session), !!session.planMode, session);
+        s.tools = deps.toolsForScope(aiScopeOf(session), !!session.planMode, session);
         s.systemPrompt = (s.baseSystemPrompt || deps.defaultSystemPrompt) +
-            (session.planMode ? '\n\n' + deps.planModeBlock() : '');
+            (session.planMode ? '\n\n' + planModeBlock() : '');
         // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，
         // 本轮剩余的工具轮仍走旧模型；消息头标签跟随本轮实际请求的模型。
         if (s.assistant && s.profileCfg && s.profileCfg.model) s.assistant.model = s.profileCfg.model;
@@ -227,8 +221,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         }
         // steer 会增加请求体积：超过窗口 90% 时把这批插话改回排队（不中断本轮，也不强塞超限请求）。
         if (drainedSteerMessages && drainedSteerMessages.length) {
-            const windowSize = deps.contextWindowOf(session);
-            const tokens = deps.estimateApiMessagesContext(apiMessages, deps.getBuildAnchor()).tokens + deps.toolsTokenEstimate(session);
+            const windowSize = sessionContextWindow(session, deps.getConfig());
+            const tokens = estimateApiMessagesContext(apiMessages, deps.getBuildAnchor()).tokens + aiEstimateToolsTokens(s.tools);
             if (windowSize > 0 && tokens > windowSize * 0.9) {
                 const inserted = new Set(drainedSteerMessages);
                 session.messages = session.messages.filter((message: any) => !inserted.has(message));
@@ -293,7 +287,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 上下文溢出：先收尾这一轮（释放租约 / 落盘），再强制压缩 + 重发本轮，
         // 不把「错误卡」留成死路（六份参照 harness 都有这条恢复分支）。
         const recover = !!session && !current.stopped && !current.overflowRecovered &&
-            deps.isContextOverflowError(text);
+            aiIsContextOverflowError(text);
         if (recover) current.overflowRecovered = true;
         current.assistant.status = 'error';
         current.assistant.error = text;
@@ -326,7 +320,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             const idx = session.messages.indexOf(current.assistant);
             if (idx >= 0) {
                 current.assistant.finishedAt = Date.now();
-                const started = deps.turnStartAt(session, idx);
+                const started = turnStartAt(session, idx);
                 if (started) current.assistant.turnMs = Math.max(0, current.assistant.finishedAt - started);
             }
         }
@@ -394,7 +388,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             // 瞬间计划尚未提交、收尾时才 pending 的工具竞态；普通停止（无待发消息）与
             // 自然结束不收卡（自然结束的排队消息按既定语义等用户处理计划）。
             const plan = deps.planApprovalMessage(session);
-            const planKey = plan ? deps.planApprovalKey(session, plan) : '';
+            const planKey = plan ? planApprovalKey(session, plan) : '';
             if (plan && !deps.isPlanApprovalDismissed(planKey)) {
                 deps.dismissPlanApproval(planKey);
                 deps.updateComposerTakeover(true);
@@ -437,8 +431,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 走 queryAccountUsage 的 autoIntervalMin 节流，避免每轮真发请求（0 = 有缓存就不再查）。
         // 只认正在查看且自然完成的轮：后台会话 / 停止 / 报错都不打扰。
         if (session && wasViewed && deps.isOpen() && !current.stopped && current.assistant.status === 'done') {
-            const quotaProfile = deps.sessionModelRef(session).profile;
-            const quotaUsage = quotaProfile && deps.normalizeUsageConfig(quotaProfile.usage);
+            const quotaProfile = resolveSessionModelRef(session, deps.getConfig()).profile;
+            const quotaUsage = quotaProfile && normalizeUsageConfig(quotaProfile.usage);
             if (quotaProfile && quotaUsage && quotaUsage.enabled) {
                 void deps.usageQuota().queryAccountUsage(quotaProfile).then(() => {
                     // 补查期间可能已切会话：只刷新仍属于该会话的胶囊

@@ -7,7 +7,7 @@
 //   · 绝不可写回会话、也不可写回窗口默认（否则失效绑定被静默替换并扩散到别的会话）。
 // 纯函数、无 DOM、无闭包状态：面板侧只做 config 取值与薄转发。
 import {aiTextOf} from '../core/ai-constants.ts';
-import {findModelEntry, modelEntryOf} from '../core/ai-config-model.ts';
+import {effectiveContextWindow, findModelEntry, modelEntryOf} from '../core/ai-config-model.ts';
 
 export type SessionModelRef = {
     profile: any;
@@ -58,4 +58,13 @@ export function resolveSessionModelRef(session: any, config: SessionModelRefConf
         pinned: !missedEntry,
         fallback: missedEntry,
     };
+}
+
+// 会话自己的上下文窗口（预算 / 压缩估算用）：模型条目窗口被「本次会话上下文上限」
+// 收窄（取 min，永不放大）。用量百分比 / auto-compact / 发送预检等消费方全部经此单点。
+// 原为 ai-panel.js 闭包内的 contextWindowOf（2026-12-02 依赖倒置 R1 下沉）；
+// 闭包那份只剩「session 缺省取 currentSession()」的薄转发，config 由调用方传入。
+export function sessionContextWindow(session: any, config: SessionModelRefConfig) {
+    const entry = resolveSessionModelRef(session, config).entry;
+    return effectiveContextWindow((entry && entry.contextWindow) || 128000, session && session.ctxLimit);
 }

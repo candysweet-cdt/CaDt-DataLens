@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {AI_BUILTIN_SKILLS, aiCtxBannerShow, aiCtxBannerState, aiFindAttachedImageByRef, aiFormatBytes, aiFormatDuration, aiFormatLiveDuration, aiImageExt, aiImageFromSrc, aiImageSrc, aiIsContextOverflowError, aiMsgActionsStepMode, APPROVAL_LOST_TEXT, ASK_LOST_TEXT, ENV_ASK_LOST_TEXT, TOOL_INTERRUPTED_TEXT} from '../../../src/ai/core/ai-constants.ts';
+import {AI_BUILTIN_SKILLS, aiCtxBannerShow, aiCtxBannerState, aiEstimateToolsTokens, aiFindAttachedImageByRef, aiFormatBytes, aiFormatDuration, aiFormatLiveDuration, aiImageExt, aiImageFromSrc, aiImageSrc, aiIsContextOverflowError, aiMsgActionsStepMode, aiScopeOf, APPROVAL_LOST_TEXT, ASK_LOST_TEXT, ENV_ASK_LOST_TEXT, TOOL_INTERRUPTED_TEXT} from '../../../src/ai/core/ai-constants.ts';
 import {VISUAL_RULES} from '../../../src/core/visual-spec.ts';
 import {appActionSkillText} from '../../../src/ai/core/app-action-catalog.ts';
 
@@ -326,4 +326,28 @@ test('AI_BUILTIN_SKILLS 只留三项硬编码技能，inline-visual 正文仍取
     const ui = AI_BUILTIN_SKILLS.find((s) => s.name === 'app-operations');
     assert.equal(ui.content, appActionSkillText(), 'app-operations 正文必须由 app-action-catalog 的单一来源生成');
     assert.ok(/## 动作表/.test(ui.content), 'app-operations 正文必须保留动作表段');
+});
+
+// aiScopeOf（R1 从 ai-panel 闭包下沉）：作用域白名单判定是工具准入的第一道闸，
+// 认不出的取值必须回落 read（不能因为字段缺失/写错就放大成 full）。
+test('aiScopeOf：白名单内的作用域原样返回，其余一律回落 read', () => {
+    for (const scope of ['read', 'edit', 'auto', 'full']) {
+        assert.equal(aiScopeOf({scope}), scope);
+    }
+    for (const bad of ['FULL', 'admin', '', null, undefined, 0, {}]) {
+        assert.equal(aiScopeOf({scope: bad}), 'read', '未知作用域必须降级为 read：' + String(bad));
+    }
+    assert.equal(aiScopeOf(null), 'read');
+    assert.equal(aiScopeOf(undefined), 'read');
+});
+
+// aiEstimateToolsTokens（R1 下沉）：必须按发给模型的 JSON 形态计体积——
+// 描述与 enum 也算进去，只数名字会系统性低估工具 schema 的占用。
+test('aiEstimateToolsTokens：按 schema JSON 计，空数组只余下括号的体积', () => {
+    // "[]" 两个字符 = 1 token（ascii/4 向上取整）——口径是「序列化后的字符串」，不是「工具条数」。
+    assert.equal(aiEstimateToolsTokens([]), 1);
+    const one = [{name: 'read_file', description: 'Read a file from disk', parameters: {type: 'object', properties: {path: {type: 'string'}}}}];
+    const two = one.concat([{name: 'write_file', description: 'Write a file', parameters: {type: 'object', properties: {}}}]);
+    assert.ok(aiEstimateToolsTokens(one) > 0);
+    assert.ok(aiEstimateToolsTokens(two) > aiEstimateToolsTokens(one), '工具越多体积必须越大');
 });

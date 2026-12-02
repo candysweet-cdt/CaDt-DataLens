@@ -4,7 +4,7 @@
 // OpenCode/deepseek-v4.1-flash 被无声换成 Deepseek/deepseek-flash 并永久写进 meta。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveSessionModelRef} from '../../../src/ai/session/ai-session-model-ref.ts';
+import {resolveSessionModelRef, sessionContextWindow} from '../../../src/ai/session/ai-session-model-ref.ts';
 
 function cfg(profiles, activeProfileId, activeModelId) {
     return {profiles, activeProfileId, activeModelId};
@@ -81,4 +81,28 @@ test('配置为空 / 账号无模型：不抛错，profile 或 entry 给 null �
     const noModels = resolveSessionModelRef({id: 's2', profileId: 'px'}, cfg([{id: 'px', models: []}], 'px', ''));
     assert.equal(noModels.profile.id, 'px');
     assert.equal(noModels.entry, null);
+});
+
+// 会话上下文窗口（R1 从 ai-panel 闭包下沉）：预算 / 压缩 / 发送门禁共用这一个口径。
+// 关键不变式是「会话上限只收窄、永不放大」——放大就会让 auto-compact 永远不触发。
+const wide = {
+    id: 'pw', name: '宽窗账号', lastModelId: 'mw',
+    models: [{id: 'mw', model: 'w', contextWindow: 64000}],
+};
+
+test('sessionContextWindow：取模型条目窗口；会话上限更低时收窄', () => {
+    const config = cfg([wide], 'pw', 'mw');
+    assert.equal(sessionContextWindow({id: 's1', profileId: 'pw', modelId: 'mw'}, config), 64000);
+    assert.equal(sessionContextWindow({id: 's1', profileId: 'pw', modelId: 'mw', ctxLimit: 32000}, config), 32000);
+});
+
+test('sessionContextWindow：会话上限比模型窗口大时不得放大', () => {
+    const config = cfg([wide], 'pw', 'mw');
+    assert.equal(sessionContextWindow({id: 's1', profileId: 'pw', modelId: 'mw', ctxLimit: 200000}, config), 64000);
+});
+
+test('sessionContextWindow：条目没有窗口信息时按 128000 基线，仍受会话上限收窄', () => {
+    const config = cfg([accountA], 'pa', 'ma1');
+    assert.equal(sessionContextWindow({id: 's1', profileId: 'pa', modelId: 'ma1'}, config), 128000);
+    assert.equal(sessionContextWindow({id: 's1', profileId: 'pa', modelId: 'ma1', ctxLimit: 16000}, config), 16000);
 });

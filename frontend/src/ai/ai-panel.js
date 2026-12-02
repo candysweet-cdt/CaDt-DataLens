@@ -40,9 +40,9 @@ import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
-import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
+import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, turnStartAt, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
-import {resolveSessionModelRef} from './session/ai-session-model-ref.ts';
+import {resolveSessionModelRef, sessionContextWindow} from './session/ai-session-model-ref.ts';
 import {createAISessionHistory} from './session/ai-session-history.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
@@ -362,10 +362,13 @@ import {
     AI_CTX_SEND_BLOCK_RATIO,
     aiIsContextOverflowError,
     AI_BG_LIVE_MAX_CHARS,
+    // 权限作用域判定（原闭包函数 currentScopeOf，R1 下沉）：调用点沿用旧名，纯函数。
+    aiScopeOf as currentScopeOf,
+    aiEstimateToolsTokens,
 } from './core/ai-constants.ts';
 import {recordRead, recordWrite, checkWriteFresh} from './security/ai-write-guard.ts';
 import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.ts';
-import {createAISystemContext, truncateSkillDescription} from './core/ai-system-context.ts';
+import {createAISystemContext, planModeBlock, truncateSkillDescription} from './core/ai-system-context.ts';
 import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.ts';
 import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
 import {subWriteVerdict} from './agent/agent-capabilities.ts';
@@ -419,6 +422,8 @@ import {
     normalizePlanSections,
     planSectionsChars,
 } from './core/ai-plan-file.ts';
+import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from './chat/ai-token-estimate.ts';
+import {planApprovalKey} from './chat/ai-plan-approval.ts';
 import {createAIManageDialogs} from './settings/ai-manage-dialogs.ts';
 import {createAISettingsDialog} from './settings/ai-settings-dialog.ts';
 import {createAISubagents, subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
@@ -2599,12 +2604,11 @@ export function createAIPanel(options) {
         return modelVideoInputEnabled(ref.profile, ref.entry);
     }
 
-    // 会话自己的上下文窗口（预算 / 压缩估算用）：模型条目窗口被「本次会话上下文上限」
-    // 收窄（取 min，永不放大）。用量百分比 / auto-compact / 发送预检等消费方全部经此单点。
+    // 会话自己的上下文窗口（预算 / 压缩估算用）：见 ai-session-model-ref.ts 的 sessionContextWindow
+    // （R1 下沉的纯函数）；本处只保留「session 缺省取当前会话」的薄转发，config 从闭包取。
     function contextWindowOf(session) {
         const target = session === undefined ? currentSession() : session;
-        const entry = entryOf(target);
-        return effectiveContextWindow((entry && entry.contextWindow) || 128000, target && target.ctxLimit);
+        return sessionContextWindow(target, config);
     }
 
     // 压缩保留预算的「输出预留」：与 dsh 的 reservedCompletionTokens 同义（模型条目的
@@ -5014,17 +5018,6 @@ export function createAIPanel(options) {
         railMod.syncVisibility(settings.aiSessionRail === true, panel ? panel.clientWidth : 0);
     }
 
-    function turnStartAt(session, assistantIndex) {
-        for (let i = Math.min(assistantIndex, session.messages.length - 1); i >= 0; i--) {
-            // 与 groupTurns / 会话列表排序键同一套边界判定（isTurnBoundaryMessage）：
-            // steer、systemNote、信箱 notice、轮中自动附加的截图都不是回合起点——否则
-            // turnMs 会从注入时刻起算，末尾显示的耗时被截短。
-            const message = session.messages[i];
-            if (isTurnBoundaryMessage(message)) return Number(message.turnStartedAt) || Number(message.ts) || 0;
-        }
-        return 0;
-    }
-
     // 消息区滚动条槽宽交给 CSS：.ai-bottom-stack::before 用它让位。
     // 堆叠区 z-index 高于消息区，若铺底整块铺满就会把滚动条下半截一起盖住——看不见也拖不动。
     // 滚动条有两种形态：经典（占布局宽度，实测 >0）与 Edge Fluent 式浮层（不占宽度，实测 0），
@@ -5282,7 +5275,7 @@ export function createAIPanel(options) {
     // ---------- Composer 统计行 / 上下文弹层 ----------
 
     function toolsTokenEstimate(session) {
-        return aiEstimateTokens(JSON.stringify(toolsForScope(currentScopeOf(session), !!(session && session.planMode), session)));
+        return aiEstimateToolsTokens(toolsForScope(currentScopeOf(session), !!(session && session.planMode), session));
     }
 
     // aiFormatCompactTokens / aiFormatExactCount / aiFormatCompactDuration 收编进
@@ -6287,7 +6280,7 @@ export function createAIPanel(options) {
         },
     });
     const assembleSystemContext = (session, attachmentList) => systemCtxMod.assembleSystemContext(session, attachmentList);
-    const planModeBlock = () => systemCtxMod.planModeBlock();
+    // planModeBlock 已是 core/ai-system-context.ts 的模块级纯函数（R1 下沉），直接 import。
 
     const MEMORY_NAME_RULE = /^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i;
     // 记忆不可用（批次 E2）：无会话根时 resolveMemoryDir 返回空目录、不再回落到应用数据目录，
@@ -9290,11 +9283,6 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    function currentScopeOf(session) {
-        const scope = session && session.scope;
-        return AI_SCOPES.includes(scope) ? scope : 'read';
-    }
-
     // ---------- 流式对话 ----------
 
     // 「发送 / 停止」按钮显隐：空闲显示发送；生成中若输入区已有内容（文字 / 图片），保持「发送」；输入区为空才切回「停止」。
@@ -9832,29 +9820,20 @@ async function requestApproval(session, toolMessage, info) {
         backend,
         defaultSystemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
         toolRoundLimit: AI_TOOL_ROUND_LIMIT,
-        isContextOverflowError: aiIsContextOverflowError,
         streamOf,
         syncStreamView,
         detachStream,
         anyStreaming,
         sessionById,
         currentSession,
-        currentScopeOf,
         scopeRootOf,
-        contextWindowOf,
-        sessionModelRef,
         toolsForScope,
-        planModeBlock,
         buildApiMessages,
-        estimateApiMessagesContext,
-        toolsTokenEstimate,
         getBuildAnchor: () => lastBuildAnchor,
-        normalizeUsageConfig,
         fireHook,
         queueMod,
         currentQueueItems,
         planApprovalMessage,
-        planApprovalKey,
         isPlanApprovalDismissed,
         dismissPlanApproval,
         renderMessageQueue,
@@ -9882,7 +9861,6 @@ async function requestApproval(session, toolMessage, info) {
         cancelLoopGuardPrompt,
         commitThinkTime,
         commitRoundTiming,
-        turnStartAt,
         stopProcessTicker,
         appendChangesSummary,
         activeSessionId,
@@ -13721,9 +13699,7 @@ async function requestApproval(session, toolMessage, info) {
     const showSkillsDialog = (...args) => dialogsMod.showSkillsDialog(...args);
     const updateCtxBanner = (...args) => dialogsMod.updateCtxBanner(...args);
     const showArchivedDialog = (...args) => dialogsMod.showArchivedDialog(...args);
-    const estimateMessageTokens = (...args) => dialogsMod.estimateMessageTokens(...args);
-    const estimateApiMessagesTokens = (...args) => dialogsMod.estimateApiMessagesTokens(...args);
-    const estimateApiMessagesContext = (...args) => dialogsMod.estimateApiMessagesContext(...args);
+    // 请求体积估算三件是 chat/ai-token-estimate.ts 的纯函数（R1 下沉），直接 import。
     const estimateCurrentTokens = (...args) => dialogsMod.estimateCurrentTokens(...args);
 
     // 会话自省（app_control 的 get_session_stats）：装配与跨会话口径在 session/ai-session-insight.ts，

@@ -31,15 +31,14 @@ function makeWorld(overrides = {}) {
             calls.sent.push({roundId, cfg, messages, tools, retry});
             return Promise.resolve();
         }},
-        defaultSystemPrompt: 'SYS', toolRoundLimit: 5, isContextOverflowError: () => false,
+        defaultSystemPrompt: 'SYS', toolRoundLimit: 5,
         streamOf: () => s, syncStreamView: () => s, detachStream: (stream) => { calls.detached = stream; },
         anyStreaming: () => false,
-        sessionById: () => session, currentSession: () => session, currentScopeOf: () => 'read',
-        scopeRootOf: () => 'D:/w', contextWindowOf: () => 100000, sessionModelRef: () => ({profile: null}),
-        toolsForScope: () => [], planModeBlock: () => '',
+        sessionById: () => session, currentSession: () => session,
+        scopeRootOf: () => 'D:/w',
+        toolsForScope: () => [],
         buildApiMessages: (sess, index, sys) => { calls.built = {index, sys}; return [{role: 'system', content: sys}]; },
-        estimateApiMessagesContext: () => ({tokens: 1000}), toolsTokenEstimate: () => 0,
-        getBuildAnchor: () => null, normalizeUsageConfig: () => null,
+        getBuildAnchor: () => null,
         fireHook: () => undefined,
         queueMod: {
             hasSteer: () => false, drainSteer: () => [], restoreItems: () => {}, renderMessageQueue: () => {},
@@ -49,7 +48,7 @@ function makeWorld(overrides = {}) {
             renderMessageQueue: () => {},
         },
         currentQueueItems: () => [],
-        planApprovalMessage: () => null, planApprovalKey: () => '',
+        planApprovalMessage: () => null,
         isPlanApprovalDismissed: () => true, dismissPlanApproval: () => {},
         renderMessageQueue: () => {}, flushMessageQueue: (id) => calls.flushed.push(id),
         flushAgentNotices: () => {},
@@ -62,7 +61,7 @@ function makeWorld(overrides = {}) {
         updateComposerTakeover: () => {}, refreshSystemPromptEstimate: () => {}, renderSessionList: () => {},
         renderQuotaPill: () => {}, setSessionUnread: (...a) => calls.unread = a,
         cancelLoopGuardPrompt: () => {}, commitThinkTime: () => {}, commitRoundTiming: () => {},
-        turnStartAt: () => 0, stopProcessTicker: () => {}, appendChangesSummary: () => {},
+        stopProcessTicker: () => {}, appendChangesSummary: () => {},
         activeSessionId: () => 's1', syncSessionWatch: () => {}, notifyTurnFinished: () => {},
         reportUsageFact: () => {}, usageQuota: () => ({queryAccountUsage: () => Promise.resolve()}),
         flash: (text, isError) => calls.notes.push({text, isError}), maybeAutoTitle: () => {},
@@ -152,7 +151,13 @@ test('startRound：占位 assistant 丢了 → steer 退回队列并收尾，不
 });
 
 test('startRound：插话后超窗 90% → 改回排队，并用重建后的下标重发请求', () => {
-    const w = makeWorld({contextWindowOf: () => 1000, estimateApiMessagesContext: () => ({tokens: 5000})});
+    // 估算与窗口现在都是真函数（R1 之后 estimateApiMessagesContext / sessionContextWindow 直接 import），
+    // 不能再靠假 deps 造假数字：把会话上限压到 1000，并让组装结果本身超过 900 tokens。
+    // 4000 个 ASCII 字符 ≈ 1000 tokens（aiEstimateTokens：ascii/4）。
+    const w = makeWorld({
+        buildApiMessages: (sess, index, sys) => { w.calls.built = {index, sys}; return [{role: 'user', content: 'x'.repeat(4000)}]; },
+    });
+    w.session.ctxLimit = 1000;
     w.deps.queueMod.hasSteer = () => true;
     w.deps.queueMod.drainSteer = () => [{text: 'y', attachments: []}];
     w.deps.queueMod.restoreItems = () => w.calls.restored.push('queue');
@@ -161,6 +166,17 @@ test('startRound：插话后超窗 90% → 改回排队，并用重建后的下�
     assert.deepEqual(w.calls.restored, ['queue']);
     assert.ok(w.calls.notes.some((n) => /超过窗口 90%/.test(n.text)));
     assert.equal(w.calls.sent.length, 1, '回滚后仍要发请求（本轮继续）');
+});
+
+test('startRound：窗口充足时插话不被回滚（90% 判定不能误伤）', () => {
+    const w = makeWorld();
+    w.deps.queueMod.hasSteer = () => true;
+    w.deps.queueMod.drainSteer = () => [{text: 'z', attachments: []}];
+    w.deps.queueMod.restoreItems = () => w.calls.restored.push('queue');
+    w.s.roundNo = 1;
+    w.runner.startRound(w.s);
+    assert.deepEqual(w.calls.restored, [], '默认 128K 窗口下这点体积不该触发回滚');
+    assert.equal(w.calls.sent.length, 1);
 });
 
 test('startRound：后端 reject → 走 finishStreamError 统一收尾', async () => {

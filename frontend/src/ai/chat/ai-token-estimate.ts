@@ -1,0 +1,62 @@
+// ai-token-estimate.ts：请求体积估算（纯函数，无 DOM / 无闭包状态）。
+// 原在 settings/ai-manage-dialogs.ts（对话框工厂内），2026-12-02 依赖倒置 R1 下沉——
+// 它被回合执行器（ai/turn/ai-round-runner.ts）当成 deps 传，但它本来就不是「能力」：
+// 同样的 messages + anchor 永远得到同样的数字。
+//
+// 口径必须唯一：上下文弹层分段展示、发送门禁、auto-compact 触发、回合末超窗判断
+// 全部走这里，任何新增体积来源只改 estimateMessageTokens 一处。
+import {aiEstimateTokens, aiEstimateVideoTokens, aiImageStats, aiTextOf} from '../core/ai-constants.ts';
+
+// 请求体积估算：content + 思考链 + 工具调用参数 + 图片。
+// 只累加点内容会漏掉约 1/3——长会话里思考链能占内容总量的 35%，write_file / edit_file
+// 的 arguments 更大，结果是百分比环系统性偏低、auto-compact 触发过晚。
+export function estimateMessageTokens(message: any) {
+    let tokens = aiEstimateTokens(aiTextOf(message.content));
+    if (message.thinking) tokens += aiEstimateTokens(aiTextOf(message.thinking));
+    if (Array.isArray(message.toolCalls)) {
+        for (const call of message.toolCalls) {
+            if (!call) continue;
+            tokens += aiEstimateTokens(aiTextOf(call.name));
+            tokens += aiEstimateTokens(aiTextOf(call.arguments));
+        }
+    }
+    return tokens + aiImageStats([message]).tokens +
+        // 视频按固定值估算（AI_VIDEO_ESTIMATE_TOKENS）；已归档（无 data）的视频不随请求发，不计
+        (Array.isArray(message.videos) ? message.videos.filter((v: any) => v && v.data).length * aiEstimateVideoTokens() : 0);
+}
+
+export function estimateApiMessagesTokens(messages: any) {
+    let tokens = 0;
+    for (const message of messages) {
+        if (!message) continue;
+        tokens += estimateMessageTokens(message);
+    }
+    return tokens;
+}
+
+// 上下文占用的**实测锚点**：最近一条已成功发送的 assistant 的 usage。
+// 六个参照 harness（opencode/pi/ZCode/cline/codex/dsh）都优先用 provider 返回的用量，
+// 缺失时才退回字符估算——纯字符估算在工具 schema / 思考链 / CJK 场景系统性偏低，
+// 会出现「估算没到阈值、实际早已超窗」。Anthropic 的 promptTokens 已含 cache 读写。
+export function usageContextTokens(usage: any) {
+    if (!usage) return 0;
+    const total = Number(usage.totalTokens) || 0;
+    if (total > 0) return total;
+    return Math.max(0, Number(usage.promptTokens) || 0) +
+        Math.max(0, Number(usage.completionTokens) || 0);
+}
+
+// anchor = {index, usage}：buildApiMessages 记下的「最后一条带 usage 的 assistant」
+// 在发送数组里的位置。实测值 + 其后的增量估算 = 本轮真实上下文占用。
+export function estimateApiMessagesContext(messages: any, anchor: any) {
+    const list = Array.isArray(messages) ? messages : [];
+    let measured = 0;
+    let from = 0;
+    if (anchor && Number.isInteger(anchor.index) && anchor.index >= 0 && anchor.index < list.length) {
+        measured = usageContextTokens(anchor.usage);
+        if (measured > 0) from = anchor.index + 1;
+    }
+    let estimated = 0;
+    for (let i = from; i < list.length; i++) estimated += estimateMessageTokens(list[i]);
+    return {tokens: measured + estimated, measured, estimated};
+}

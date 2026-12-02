@@ -32,6 +32,23 @@ const AGENT_DOC_NAMES = ['AGENTS.md', 'CLAUDE.md'];
 // 各自只追加本模式的执行差异（立即创建 / 写进计划），避免三份措辞漂移。
 const WORKTREE_RULE_TEXT = 'When the user asks to work in an isolated worktree (「基于 worktree」「用隔离区」「在 worktree 里开发」) — that is a development-environment request, not a request to read the worktree plan document —';
 
+// 计划模式块：纯常量拼装，不读 ctx / session（2026-12-02 依赖倒置 R1 从工厂闭包提到模块级，
+// 让回合执行器直接 import 而不是把「提示词域」当依赖传）。
+export function planModeBlock() {
+    return [
+        '<plan_mode>',
+        'You are in plan mode: only read-only exploration and ask_user are available; write_file / edit_file / run_command are not.',
+        'Planning process (in order): (1) explore read-only, looking first for reusable implementations and existing patterns; (2) summarize the background, affected files, and constraints from what you found; (3) check the user\'s intent — when the requirement is ambiguous, several approaches are viable, or a decision would shape the implementation (interface shape, field naming, boundary behavior, whether to add a switch), clarify with ask_user before finalizing; do not assume for the user and do not leave questions in the plan; (4) write the final plan; (5) submit it section by section with submit_plan (title + sections[{heading, body}]; when the permission tier needs approval, declare the commands you expect to run during execution in commands — the approval card lists them for pre-authorization; full access needs no approval, so declare none), and the app assembles a Markdown document.',
+        'Clarify with ask_user, get approval via submit_plan: do not ask questions in plain prose, and do not use ask_user to ask whether the plan is OK — that is what the 「执行计划」 button is for. Questions must be specific with a recommended option; do not ask for information you can verify yourself.',
+        'Organize submit_plan sections by design logic (e.g. goals and current state / implementation — one subsection per component if needed / steps / verification). Each body must be concrete and complete: list every affected file, order the steps, and keep component-level detail (functions and responsibilities). Thin content is rejected. Do not send a summary, a status note, or "plan submitted". Declare commands (include them whenever you expect to run go test / npm test and similar): only single simple commands (pipes / redirection / chained commands cannot be pre-authorized); declare dangerous commands truthfully so the user knows — they are never pre-authorized and still ask once at execution. During execution, prefer running approved commands exactly as declared.',
+        'Submitting is not approval: a successful submit_plan only means the plan was handed in; the user must click 「执行计划」 to approve. After submitting, end the turn immediately: leave the reply empty or one sentence, and wait for the user.',
+        'The reply does not carry the plan: after submitting, do not repeat the plan in the reply; drop openers, exploration narration, and closing questions.',
+        'A user follow-up message means revise the current plan: modify the original and re-submit the complete revision with submit_plan (unchanged parts stay as they are); do not start over.',
+        'Isolated development. ' + WORKTREE_RULE_TEXT + ' call worktree_manage(action=create) as the first step of the plan, and write every later step\'s paths under the .cadt/worktree/<slug>/ prefix; this mode creates nothing — it runs only after approval.',
+        '</plan_mode>',
+    ].join('\n');
+}
+
 export function createAISystemContext(ctx: any) {
     // 稳定区 warm cache（S6）：系统提示词的 durable 部分每轮逐字一致，digest 未变时
     // 复用上一轮文本，避免重复拼装；动态块（工作区 / 清单 / 提醒 / 附件）仍每轮重算。
@@ -152,21 +169,6 @@ export function createAISystemContext(ctx: any) {
         const attrs = ' name="' + escAttr(item.label) + '"' +
             (item.path ? ' path="' + escAttr(item.path) + '"' : '');
         return '<attachment' + attrs + '>\n' + item.content + '\n</attachment>';
-    }
-
-    function planModeBlock() {
-        return [
-            '<plan_mode>',
-            'You are in plan mode: only read-only exploration and ask_user are available; write_file / edit_file / run_command are not.',
-            'Planning process (in order): (1) explore read-only, looking first for reusable implementations and existing patterns; (2) summarize the background, affected files, and constraints from what you found; (3) check the user\'s intent — when the requirement is ambiguous, several approaches are viable, or a decision would shape the implementation (interface shape, field naming, boundary behavior, whether to add a switch), clarify with ask_user before finalizing; do not assume for the user and do not leave questions in the plan; (4) write the final plan; (5) submit it section by section with submit_plan (title + sections[{heading, body}]; when the permission tier needs approval, declare the commands you expect to run during execution in commands — the approval card lists them for pre-authorization; full access needs no approval, so declare none), and the app assembles a Markdown document.',
-            'Clarify with ask_user, get approval via submit_plan: do not ask questions in plain prose, and do not use ask_user to ask whether the plan is OK — that is what the 「执行计划」 button is for. Questions must be specific with a recommended option; do not ask for information you can verify yourself.',
-            'Organize submit_plan sections by design logic (e.g. goals and current state / implementation — one subsection per component if needed / steps / verification). Each body must be concrete and complete: list every affected file, order the steps, and keep component-level detail (functions and responsibilities). Thin content is rejected. Do not send a summary, a status note, or "plan submitted". Declare commands (include them whenever you expect to run go test / npm test and similar): only single simple commands (pipes / redirection / chained commands cannot be pre-authorized); declare dangerous commands truthfully so the user knows — they are never pre-authorized and still ask once at execution. During execution, prefer running approved commands exactly as declared.',
-            'Submitting is not approval: a successful submit_plan only means the plan was handed in; the user must click 「执行计划」 to approve. After submitting, end the turn immediately: leave the reply empty or one sentence, and wait for the user.',
-            'The reply does not carry the plan: after submitting, do not repeat the plan in the reply; drop openers, exploration narration, and closing questions.',
-            'A user follow-up message means revise the current plan: modify the original and re-submit the complete revision with submit_plan (unchanged parts stay as they are); do not start over.',
-            'Isolated development. ' + WORKTREE_RULE_TEXT + ' call worktree_manage(action=create) as the first step of the plan, and write every later step\'s paths under the .cadt/worktree/<slug>/ prefix; this mode creates nothing — it runs only after approval.',
-            '</plan_mode>',
-        ].join('\n');
     }
 
     // 支线对话定性块：不写身份宣告（「你是支线」对模型行动没有指导价值），只写三件

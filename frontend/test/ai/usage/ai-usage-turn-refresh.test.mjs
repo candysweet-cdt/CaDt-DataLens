@@ -33,7 +33,8 @@ test('finishStream：轮次完成后自动补查当前会话账号用量，静�
     // 只在「正在查看 + 面板打开 + 自然完成（非停止/报错）」时触发
     assert.match(block, /session && wasViewed && (?:deps\.)?isOpen\(\) && !current\.stopped && current\.assistant\.status === 'done'/);
     // 只补查当前会话绑定的账号，且账号开启了用量查询
-    assert.match(block, /(?:deps\.)?sessionModelRef\(session\)\.profile/);
+    // （R1 起 modelRef 解析走纯函数 + getConfig 活引用，不再把 sessionModelRef 当依赖传）
+    assert.match(block, /resolveSessionModelRef\(session, (?:deps\.)?getConfig\(\)\)\.profile/);
     assert.match(block, /quotaUsage\.enabled/);
     // 走 queryAccountUsage 的节流路径（不传 force），不是每轮真发请求
     assert.match(block, /(?:deps\.)?usageQuota\(\)\.queryAccountUsage\(quotaProfile\)/);

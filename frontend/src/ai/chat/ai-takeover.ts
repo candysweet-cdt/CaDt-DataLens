@@ -14,6 +14,7 @@ import {planDigest, planPreviewSlice, PLAN_PREVIEW_CHARS} from '../core/ai-plan-
 import {worktreeRelPath, worktreeStatNode} from '../tools/ai-worktree.ts';
 import {createAIAskCards} from './ai-ask-cards.ts';
 import {createAIPatchCard} from './ai-patch-card.ts';
+import {pendingPlanOf, planApprovalKey} from './ai-plan-approval.ts';
 import {createAIActionApprovalCard} from '../security/ai-action-approval-card.ts';
 
 // 审批卡判定区的行描述（纯函数，ai-takeover.test.mjs 覆盖）：
@@ -749,17 +750,11 @@ export function createAITakeover(ctx: any) {
         el.takeover.appendChild(card);
     }
 
+    // 计划审批卡的可见性 = 「本会话空闲」+ 纯判定（判定本体在 ai-plan-approval.ts，
+    // 2026-12-02 依赖倒置 R1 抽出：回合执行器收尾也要用它，不该为此依赖整块接管域）。
     function planApprovalMessage(session: any) {
-        if (!session || isSessionBusy(session.id) || !session.planMode) return null;
-        // 计划唯一真源是 session.activePlan：pending 且属于本会话才弹审批卡。
-        // 不扫消息——模型提交后补一句话、工具轮，都不影响卡的显示与指向。
-        const plan = session.activePlan;
-        if (!plan || plan.status !== 'pending' || !String(plan.markdown || '').trim()) return null;
-        return plan;
-    }
-
-    function planApprovalKey(session: any, plan: any) {
-        return session.id + ':' + (Number(plan.ts) || 0) + ':' + String(plan.markdown || '').length;
+        if (!session || isSessionBusy(session.id)) return null;
+        return pendingPlanOf(session);
     }
 
     // 计划审批卡临时收起状态（仅显示层，不影响审批）：换一条计划（key 变化）自动复位展开。

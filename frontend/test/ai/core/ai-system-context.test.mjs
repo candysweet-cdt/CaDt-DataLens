@@ -2,7 +2,7 @@
 // workspace_rules 按档位给守则。面板闭包状态全部经 ctx getter 注入，这里用假 ctx。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAISystemContext, buildSkillsIndexEntries, truncateSkillDescription} from '../../../src/ai/core/ai-system-context.ts';
+import {createAISystemContext, buildSkillsIndexEntries, planModeBlock, truncateSkillDescription} from '../../../src/ai/core/ai-system-context.ts';
 
 function makeCtx(overrides = {}) {
     const settings = {
@@ -791,4 +791,18 @@ test('env_vars 说明覆盖三种 shell 的引用写法', async () => {
     assert.ok(text.includes('Bash 用 $名称'));
     assert.ok(text.includes('cmd 用 %名称%'));
     assert.ok(text.includes('PowerShell 用 $env:名称'), 'PowerShell 档已支持，说明不能漏');
+});
+
+// 计划模式块（R1 从工厂闭包提到模块级）：不读 ctx，只拼常量——回合执行器直接 import 它，
+// 不再把「提示词域」当依赖传。内容一旦漂移，plan_mode 的执行约束就静默失效。
+test('planModeBlock：模块级导出，且工厂返回的就是同一个函数（没有两份实现）', () => {
+    const text = planModeBlock();
+    assert.ok(text.startsWith('<plan_mode>'));
+    assert.ok(text.endsWith('</plan_mode>'));
+    assert.ok(text.includes('submit_plan'), '必须点名提交工具');
+    assert.ok(text.includes('ask_user'), '必须说清澄清方式是 ask_user');
+    assert.ok(text.includes('worktree_manage(action=create)'), '隔离开发场景句不能丢');
+    assert.ok(text.includes('the user must click'), '必须说明提交不等于批准');
+    const mod = createAISystemContext(makeCtx());
+    assert.equal(mod.planModeBlock, planModeBlock, '工厂不得再留一份同名实现');
 });

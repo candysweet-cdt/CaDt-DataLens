@@ -409,6 +409,20 @@ export function aiEstimateTokens(text: any) {
     return Math.ceil(ascii / 4 + cjk * 0.75);
 }
 
+// 会话的权限作用域（read / edit / auto / full），未知值一律按 read 处理——
+// 与工具准入的白名单口径一致：认不出的取值不能放大权限。
+// 原为 ai-panel.js 闭包内的 currentScopeOf（2026-12-02 依赖倒置 R1 下沉）。
+export function aiScopeOf(session: any) {
+    const scope = session && session.scope;
+    return AI_SCOPES.includes(scope) ? scope : 'read';
+}
+
+// 工具 schema 的 token 估算：按发给模型的 JSON 形态计（与按名字数参数不同，
+// 描述与 enum 都算得进）。调用方传「本回合实际要发的 tools 数组」，不要传 scope 让它再解析一次。
+export function aiEstimateToolsTokens(tools: any) {
+    return aiEstimateTokens(JSON.stringify(tools));
+}
+
 // ===== 时间格式化 =====
 export function aiFormatTime(ts: any) {
     const date = new Date(ts || Date.now());

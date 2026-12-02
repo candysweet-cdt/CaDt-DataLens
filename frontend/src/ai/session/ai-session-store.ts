@@ -110,6 +110,20 @@ export function isTurnBoundaryMessage(message: any) {
     return true;
 }
 
+// 某条 assistant 所在回合的起点时刻：从它往前找最近一条「回合边界」消息，取其
+// turnStartedAt（缺省 ts）。边界判定必须与 groupTurns / 会话列表排序键同一套——
+// steer、systemNote、信箱 notice、轮中自动附加的截图都不是回合起点，否则 turnMs
+// 会从注入时刻起算，末尾显示的耗时被截短。
+// 原为 ai-panel.js 闭包内的 turnStartAt（2026-12-02 依赖倒置 R1 下沉）。
+export function turnStartAt(session: any, assistantIndex: any) {
+    const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
+    for (let i = Math.min(assistantIndex, messages.length - 1); i >= 0; i--) {
+        const message = messages[i];
+        if (isTurnBoundaryMessage(message)) return Number(message.turnStartedAt) || Number(message.ts) || 0;
+    }
+    return 0;
+}
+
 // 用量统计的单一累加核（纯函数，无 DOM / 无后端）：sessionUsageTotals 逐条累加当前消息、
 // 归档累加器逐条累加被裁剪消息，两边共用同一口径，避免「统计行一套、累加器一套」漂移。
 // 放在本模块（isTurnBoundaryMessage 的所在地）以避免与 ai-usage-ui.js / ai-compact.js 循环依赖。

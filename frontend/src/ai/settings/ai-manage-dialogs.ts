@@ -2,7 +2,8 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // config 为重赋值 let（经 getConfig() 读）；
 // 对话框基建（openAIDialog/closeAIDialog/dialogNode/dialogButton）也归本模块（方案 M4 搬入）；浮动窗折叠状态经 ctx 访问器读写。
-import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiImageStats, aiTextOf} from '../core/ai-constants.ts';
+import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiTextOf} from '../core/ai-constants.ts';
+import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
 import {overlayStack} from '../../core/overlay-stack.ts';
 
@@ -538,63 +539,9 @@ export function createAIManageDialogs(ctx: any) {
 
     // ---------- 上下文压缩 / 超限提示 / init ----------
 
-    // 请求体积估算：content + 思考链 + 工具调用参数 + 图片。
-    // 原来两处都只累加 aiTextOf(message.content)，实测会漏掉约 1/3：
-    // 长会话里思考链能占内容总量的 35%，write_file / edit_file 的 arguments 更大。
-    // 结果是百分比环系统性偏低、auto-compact 触发过晚（真实占用早已超窗口）。
-    // 统一入口，保证「显示」「弹层」「触发压缩」全部用同一口径：
-    // 上下文弹层（renderCtxPopover）按 system / 消息 / 工具定义分段展示，
-    // 必须逐条调用 estimateMessageTokens，任何新增体积来源都改这里一处。
-    function estimateMessageTokens(message: any) {
-        let tokens = aiEstimateTokens(aiTextOf(message.content));
-        if (message.thinking) tokens += aiEstimateTokens(aiTextOf(message.thinking));
-        if (Array.isArray(message.toolCalls)) {
-            for (const call of message.toolCalls) {
-                if (!call) continue;
-                tokens += aiEstimateTokens(aiTextOf(call.name));
-                tokens += aiEstimateTokens(aiTextOf(call.arguments));
-            }
-        }
-        return tokens + aiImageStats([message]).tokens +
-            // 视频按固定值估算（AI_VIDEO_ESTIMATE_TOKENS）；已归档（无 data）的视频不随请求发，不计
-            (Array.isArray(message.videos) ? message.videos.filter((v: any) => v && v.data).length * aiEstimateVideoTokens() : 0);
-    }
-
-    function estimateApiMessagesTokens(messages: any) {
-        let tokens = 0;
-        for (const message of messages) {
-            if (!message) continue;
-            tokens += estimateMessageTokens(message);
-        }
-        return tokens;
-    }
-
-    // 上下文占用的**实测锚点**：最近一条已成功发送的 assistant 的 usage。
-    // 六个参照 harness（opencode/pi/ZCode/cline/codex/dsh）都优先用 provider 返回的用量，
-    // 缺失时才退回字符估算——纯字符估算在工具 schema / 思考链 / CJK 场景系统性偏低，
-    // 会出现「估算没到阈值、实际早已超窗」。Anthropic 的 promptTokens 已含 cache 读写。
-    function usageContextTokens(usage: any) {
-        if (!usage) return 0;
-        const total = Number(usage.totalTokens) || 0;
-        if (total > 0) return total;
-        return Math.max(0, Number(usage.promptTokens) || 0) +
-            Math.max(0, Number(usage.completionTokens) || 0);
-    }
-
-    // anchor = {index, usage}：buildApiMessages 记下的「最后一条带 usage 的 assistant」
-    // 在发送数组里的位置。实测值 + 其后的增量估算 = 本轮真实上下文占用。
-    function estimateApiMessagesContext(messages: any, anchor: any) {
-        const list = Array.isArray(messages) ? messages : [];
-        let measured = 0;
-        let from = 0;
-        if (anchor && Number.isInteger(anchor.index) && anchor.index >= 0 && anchor.index < list.length) {
-            measured = usageContextTokens(anchor.usage);
-            if (measured > 0) from = anchor.index + 1;
-        }
-        let estimated = 0;
-        for (let i = from; i < list.length; i++) estimated += estimateMessageTokens(list[i]);
-        return {tokens: measured + estimated, measured, estimated};
-    }
+    // 请求体积估算（estimateMessageTokens / estimateApiMessagesTokens / usageContextTokens /
+    // estimateApiMessagesContext）2026-12-02 下沉到 chat/ai-token-estimate.ts：回合执行器也要用，
+    // 而它本来就是纯函数。四个名字仍从本工厂返回，调用点零改动。
 
     // sessionOverride：支线标签页的统计行按指定会话估算（附件只属于面板输入框，不计入）；
     // 无参调用 = 面板当前会话，行为不变。
