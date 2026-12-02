@@ -79,6 +79,8 @@ const PACKAGES = [
     {name: 'compact-run', files: ['ai/session/ai-compact-run.ts']},
     // N1：消息/审批/提问的读回归一化（纯函数，无 DOM、无状态）。
     {name: 'message-normalize', files: ['ai/chat/ai-message-normalize.ts']},
+    // N2：会话记录的读回归一化（同族纯函数）。
+    {name: 'session-normalize', files: ['ai/session/ai-session-normalize.ts']},
     // 未登记：ai/usage/ai-usage-quota.ts —— 它直接用 window.localStorage 存用量快照，
     // 是**真实的浏览器依赖**（不是假阳性）。要成包得先把存储改成注入，属独立改造。
     // 这类「看起来是纯逻辑、其实摸浏览器」的情况，正是逐个核对而非按行数估值的原因。

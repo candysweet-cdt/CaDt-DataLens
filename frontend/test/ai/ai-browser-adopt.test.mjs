@@ -79,7 +79,9 @@ test('计划模式拦截 adopt_browser_tab', () => {
 });
 
 test('接管态随会话持久化：加载归一 + 落盘归一', () => {
-    assert.ok(/browserTabAdopted: raw\.browserTabAdopted === true/.test(panel));
+    // N2 起 normalizeSession 在 session/ai-session-normalize.ts
+    assert.ok(readFileSync(new URL('../../src/ai/session/ai-session-normalize.ts', import.meta.url), 'utf8')
+        .includes('browserTabAdopted: raw.browserTabAdopted === true'));
     assert.ok(/browserTabAdopted: \(session && session\.browserTabAdopted\) === true/.test(store));
 });
 

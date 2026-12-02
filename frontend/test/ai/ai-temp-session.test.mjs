@@ -11,6 +11,8 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
+// N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）
+const normSessionSrc = readFileSync(new URL('../../src/ai/session/ai-session-normalize.ts', import.meta.url), 'utf8');
 const list = read('../../src/ai/session/ai-session-list.ts');
 const html = read('../../index.html');
 
@@ -114,7 +116,7 @@ test('createSessionData：临时会话 = 只读 + 不绑工作区 + temp 标记 
 });
 
 test('normalizeSession 读回 temp 标记（只认 === true）', () => {
-    const fn = sliceFunction(panel, 'function normalizeSession(raw, index)');
+    const fn = sliceFunction(normSessionSrc, 'function normalizeSession(raw: any, index: any)');
     assert.match(fn, /temp: raw\.temp === true,/);
 });
 

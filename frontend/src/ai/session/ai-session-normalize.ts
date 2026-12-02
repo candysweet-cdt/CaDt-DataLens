@@ -1,0 +1,120 @@
+// ai-session-normalize.ts：会话记录的**读回归一化**（N2 自 ai-panel.js 迁出）。
+//
+// 与 chat/ai-message-normalize.ts 同族：给磁盘上来路不明的 JSON（旧版本写的、被手工改过的、
+// 崩溃时正在写的），返回可安全渲染、可安全写回的结构。纯函数，不碰 DOM / 状态 / 后端。
+//
+// 这里最容易出错的是「**新字段的读回**」：会话是逐字段手工归一的对象字面量，
+// 加字段时只写了一半（写了落盘、忘了读回）就会表现为
+// 「开关开着、胶囊亮着，但功能说没启用」这类幽灵 bug。所以每个字段的注释都写清
+// 「丢了会怎样」——它们不是说明文字，是这张表存在的理由。
+
+import {
+    aiNowId,
+    aiTextOf,
+    AI_CHANGES_LIMIT,
+    AI_SCOPES,
+} from '../core/ai-constants.ts';
+import {normalizeCtxLimit, newOpencodeSessionId} from '../core/ai-config-model.ts';
+import {
+    normalizeArchivedUsage,
+    normalizeSessionGroup,
+    normalizeSessionOrchestration,
+} from './ai-session-store.ts';
+import {normalizeChange, normalizeTodos} from '../panel/pure-normalizers.ts';
+import {normalizeReminders} from '../chat/ai-reminders.ts';
+import {normalizeReadRoots} from '../security/ai-read-roots.ts';
+import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
+import {normalizeMessage} from '../chat/ai-message-normalize.ts';
+
+export function normalizeSession(raw: any, index: any) {
+    if (!raw || typeof raw !== 'object') return null;
+    const messages = Array.isArray(raw.messages)
+        ? raw.messages.map(normalizeMessage).filter(Boolean)
+        : [];
+    return {
+        id: aiTextOf(raw.id) || aiNowId('session-'),
+        title: aiTextOf(raw.title) || ('会话 ' + (index + 1)),
+        createdAt: Number(raw.createdAt) || Date.now(),
+        updatedAt: Number(raw.updatedAt) || Number(raw.createdAt) || Date.now(),
+        _recovered: messages.some((message: any) => message && message._recovered),
+        scope: AI_SCOPES.includes(raw.scope) ? raw.scope : 'read',
+        workspace: aiTextOf(raw.workspace),
+        // 临时会话标记：只在本次运行内可见，启动加载按它过滤（磁盘里仍留着正文作留档）
+        temp: raw.temp === true,
+        // 无工作区会话标记：持久保留，不绑工作区、不注入工作区知识
+        noWorkspace: raw.noWorkspace === true,
+        profileId: aiTextOf(raw.profileId),
+        // 会话级模型：账号 + 条目 id（未选择时回落到窗口默认）
+        modelId: aiTextOf(raw.modelId),
+        // 本次会话上下文上限（模型选择器档位；0 = 不设限，生效值取 min(上限, 模型窗口)）
+        ctxLimit: normalizeCtxLimit(raw.ctxLimit),
+        systemPrompt: aiTextOf(raw.systemPrompt),
+        promptTemplateId: aiTextOf(raw.promptTemplateId),
+        messages,
+        summary: raw.summary && typeof raw.summary === 'object' ? raw.summary : null,
+        archived: Array.isArray(raw.archived) ? raw.archived : [],
+        // 压缩归档的累计用量（只增不减）：统计行读它，归档出栈 / 重启后总量不回退。
+        archivedUsage: normalizeArchivedUsage(raw.archivedUsage),
+        archivedAt: Number(raw.archivedAt) || 0,
+        pinned: raw.pinned === true,
+        // 会话自定义分组（工作区内归类）：随 meta 持久化，脏值归一成空串（= 未分组）
+        group: normalizeSessionGroup(raw.group),
+        // 回合在飞标记（meta.turnInFlight）：进程被强杀时来不及走 finishStream，
+        // 标记残留 → 读盘后挂「回合中断」横幅（appendInterruptedTurnNotice 消费并清除）。
+        turnInFlight: raw.turnInFlight === true,
+        // 会话在后台结束（用户没在看它 / 面板关着）时置位，用于列表右侧的「未查看」圆点。
+        unread: raw.unread === 'error' ? 'error' : (raw.unread === 'done' || raw.unread === true ? 'done' : ''),
+        planMode: raw.planMode === true,
+        // 会话级桌面控制启用（与 planMode 同族）：不写这一行，落盘 / 读回后字段就丢了，
+        // 表现为「开了开关、装好了、胶囊也亮着，但 windows_control_mode 说尚未启用」
+        desktopEnabled: raw.desktopEnabled === true,
+        browserTabId: aiTextOf(raw.browserTabId),
+        // 用户交给 AI 的标签（禁止 AI 关闭）：与 browserTabId 一起落盘，重启后仍守住
+        browserTabAdopted: raw.browserTabAdopted === true,
+        round: Number(raw.round) || 0,
+        logFile: aiTextOf(raw.logFile),
+        logSavedAt: Number(raw.logSavedAt) || 0,
+        todos: normalizeTodos(raw.todos),
+        // 本会话任务提醒（AI 经 reminder_* 工具 / 面板弹层维护，随会话持久化）
+        reminders: normalizeReminders(raw.reminders),
+        changes: Array.isArray(raw.changes)
+            ? raw.changes.map(normalizeChange).filter(Boolean).slice(-AI_CHANGES_LIMIT)
+            : [],
+        approvedPaths: Array.isArray(raw.approvedPaths)
+            ? raw.approvedPaths.filter((path: any) => typeof path === 'string' && path).slice(0, 200)
+            : [],
+        // 本会话已批准的页面脚本签名（browser_evaluate 审批卡「本会话允许相同脚本」）：
+        // 存脚本内容哈希而非原文，命中即免弹卡；仅本会话有效，不落全局/项目规则。
+        browserScriptAllow: Array.isArray(raw.browserScriptAllow)
+            ? raw.browserScriptAllow.filter((h: any) => typeof h === 'string' && h).slice(0, 200)
+            : [],
+        // 本会话已允许操作页面交互的站点（browser_click/type/... 审批卡「本会话允许操作该站点」）：
+        // 存 origin（scheme://host[:port]），命中即同站点免重复弹卡；仅本会话有效。
+        browserActAllowOrigins: Array.isArray(raw.browserActAllowOrigins)
+            ? raw.browserActAllowOrigins.filter((o: any) => typeof o === 'string' && o).slice(0, 50)
+            : [],
+        // 会话级「AI 可压缩」开关（审批卡勾选后置真；随会话 meta 持久化）
+        compactAllowAlways: raw.compactAllowAlways === true,
+        // AI 登记的压缩意图（轮末消费）：只认形状完整的对象，其余按无处理
+        pendingCompact: (raw.pendingCompact && typeof raw.pendingCompact === 'object'
+            && typeof raw.pendingCompact.requestedAt === 'number')
+            ? {
+                instruction: typeof raw.pendingCompact.instruction === 'string' ? raw.pendingCompact.instruction.slice(0, 500) : '',
+                reason: typeof raw.pendingCompact.reason === 'string' ? raw.pendingCompact.reason.slice(0, 200) : '',
+                requestedAt: raw.pendingCompact.requestedAt,
+                trigger: 'ai',
+            }
+            : null,
+        // 已批准的工作区外读根（读审批卡「本会话记住」；目录树语义，判定见 ai-read-roots.js）
+        readRoots: normalizeReadRoots(raw.readRoots),
+        // 支线对话：指向母会话 id（普通会话为空）。不嵌套——读盘时也压成一层的语义。
+        sideOf: aiTextOf(raw.sideOf),
+        // 编排归属（批次/仲裁角色）：随 meta 持久化；票据不落盘。
+        orchestration: normalizeSessionOrchestration(raw.orchestration),
+        // 隔离 worktree 会话态（唯一归属凭证；fork/支线/投递产生的新会话不继承——
+        // 它们走 createSessionData 新建，raw 里没有这个字段就归一成 null）
+        worktree: normalizeWorktreeState(raw.worktree),
+        // OpenCode 稳定会话标识：存量会话读盘时没有就补生成一个，下次保存即持久化。
+        opencodeSessionId: aiTextOf(raw.opencodeSessionId) || newOpencodeSessionId(),
+    };
+}

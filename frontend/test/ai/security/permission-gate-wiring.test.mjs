@@ -66,7 +66,8 @@ test('「记住」链路：卡片画勾选框、规格透传字段、decideAppro
 });
 
 test('会话字段两处登记：normalizeSession 与 buildSessionMeta', () => {
-    assert.ok(panel.includes('browserActAllowOrigins: Array.isArray(raw.browserActAllowOrigins)'),
+    // N2 起 normalizeSession 在 session/ai-session-normalize.ts
+    assert.ok(src('ai/session/ai-session-normalize.ts').includes('browserActAllowOrigins: Array.isArray(raw.browserActAllowOrigins)'),
         'normalizeSession 必须归一该字段');
     const store = src('ai/session/ai-session-store.ts');
     assert.ok(store.includes('browserActAllowOrigins: Array.isArray(session && session.browserActAllowOrigins)'),

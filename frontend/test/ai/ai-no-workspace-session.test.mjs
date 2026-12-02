@@ -11,6 +11,8 @@ import {readFileSync} from 'node:fs';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const scope = read('../../src/ai/session/ai-session-scope.ts');
 const panel = read('../../src/ai/ai-panel.js');
+// N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）
+const normSessionSrc = readFileSync(new URL('../../src/ai/session/ai-session-normalize.ts', import.meta.url), 'utf8');
 const store = read('../../src/ai/session/ai-session-store.ts');
 const fork = read('../../src/ai/session/ai-session-fork.ts');
 const sidechat = read('../../src/ai/chat/ai-sidechat.ts');
@@ -50,7 +52,7 @@ test('createSessionData：noWorkspace = 只读 + 空 workspace + 标记 + 默认
 });
 
 test('normalizeSession 读回 noWorkspace（只认 === true）', () => {
-    const fn = sliceFunction(panel, 'function normalizeSession(raw, index)');
+    const fn = sliceFunction(normSessionSrc, 'function normalizeSession(raw: any, index: any)');
     assert.match(fn, /noWorkspace: raw\.noWorkspace === true,/);
 });
 

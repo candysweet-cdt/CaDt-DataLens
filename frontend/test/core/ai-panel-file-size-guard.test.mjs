@@ -194,7 +194,7 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 搬进 tools/bundles/{cognition,env,todo}-bundle.ts（−118，含三处接线与注释净额）。
 // 19853 → 19739：T2 把 write_file/edit_file/delete_path 搬进 tools/bundles/file-write-bundle.ts。
 // 19740 → 19678：T3-1 把 check_command/stop_command 搬进 tools/bundles/command-bundle.ts。
-const PANEL_BASELINE_LINES = 18745;
+const PANEL_BASELINE_LINES = 18654;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
