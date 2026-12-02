@@ -15868,24 +15868,34 @@ async function requestApproval(session, toolMessage, info) {
         // T5：app_control（单块最大的一支）。判定顺序即策略，搬动时一行没改。
         createAppControlToolHandlers({
             appControlOn: () => appControlOn(),
-            runHostAppAction: (...args) => runHostAppAction(...args),
-            hostAppActions: () => hostAppActions(),
-            insightMod: insightMod,
-            healthReportMod: healthReportMod,
-            permissionReportMod: permissionReportMod,
-            ensureProjectRules: (...args) => ensureProjectRules(...args),
-            runRequestDesktopControl: (...args) => runRequestDesktopControl(...args),
-            resolveReadPathWithApproval: (...args) => resolveReadPathWithApproval(...args),
-            mcpConfigActions: MCP_CONFIG_ACTIONS,
-            runMcpConfigAction: (...args) => runMcpConfigAction(...args),
-            currentScopeOf: (...args) => currentScopeOf(...args),
-            requestActionApproval: (...args) => requestActionApproval(...args),
+            host: {
+                run: (...args) => runHostAppAction(...args),
+                names: () => hostAppActions(),
+            },
+            reports: {
+                insight: insightMod,
+                health: healthReportMod,
+                permissions: permissionReportMod,
+            },
+            permissions: {
+                projectRules: (...args) => ensureProjectRules(...args),
+                scopeOf: (...args) => currentScopeOf(...args),
+                requestAction: (...args) => requestActionApproval(...args),
+                readPath: (...args) => resolveReadPathWithApproval(...args),
+            },
+            mcpConfig: {
+                actions: MCP_CONFIG_ACTIONS,
+                run: (...args) => runMcpConfigAction(...args),
+            },
+            requestDesktopControl: (...args) => runRequestDesktopControl(...args),
             persistSessions: () => persistSessions(),
             entryOf: (...args) => entryOf(...args),
-            imageLimits: () => imageLimits(),
-            prepareImagePayload: (...args) => prepareImagePayload(...args),
-            aiImageMaxBase64: AI_IMAGE_MAX_BASE64,
-            queueSessionImage: (...args) => queueSessionImage(...args),
+            images: {
+                limits: () => imageLimits(),
+                maxBase64: AI_IMAGE_MAX_BASE64,
+                preparePayload: (...args) => prepareImagePayload(...args),
+                queueToSession: (...args) => queueSessionImage(...args),
+            },
         }),
     ]);
 

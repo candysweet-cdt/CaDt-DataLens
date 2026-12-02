@@ -32,36 +32,51 @@ import {resolveSessionBrowserTabId, resolveBrowserTabAdoption} from '../ai-brows
 export type AppBundleDeps = {
     /** 总开关（设置 → AI → 权限）。 */
     appControlOn: () => boolean;
-    /** 宿主动作桥（不存在 = 当前宿主不支持）。 */
-    runHostAppAction: (...args: any[]) => Promise<any>;
-    /** 宿主已注册的动作名（错误提示里列可用动作）。 */
-    hostAppActions: () => any;
-    /** 会话统计 / 用量 / 压缩请求。 */
-    insightMod: any;
-    /** 环境自检。 */
-    healthReportMod: any;
-    /** 权限概览。 */
-    permissionReportMod: any;
-    ensureProjectRules: (force: boolean) => Promise<any>;
-    runRequestDesktopControl: (...args: any[]) => Promise<any>;
-    resolveReadPathWithApproval: (...args: any[]) => Promise<any>;
-    mcpConfigActions: string[];
-    runMcpConfigAction: (...args: any[]) => Promise<any>;
-    currentScopeOf: (session: any) => string;
-    requestActionApproval: (...args: any[]) => Promise<any>;
+    /** 宿主动作桥 + 已注册动作名。 */
+    host: {
+        /** 执行宿主动作（不存在 = 当前宿主不支持）。 */
+        run: (...args: any[]) => Promise<any>;
+        /** 已注册的动作名（错误提示里列可用动作）。 */
+        names: () => any;
+    };
+    /** 报告类模块（会话统计 / 环境自检 / 权限概览）。 */
+    reports: {
+        insight: any;
+        health: any;
+        permissions: any;
+    };
+    /** 权限链：项目规则、权限档、动作审批、读授权。 */
+    permissions: {
+        projectRules: (force: boolean) => Promise<any>;
+        scopeOf: (session: any) => string;
+        requestAction: (...args: any[]) => Promise<any>;
+        readPath: (...args: any[]) => Promise<any>;
+    };
+    /** MCP 配置动作（应用页面 → 外部工具）。 */
+    mcpConfig: {
+        actions: string[];
+        run: (...args: any[]) => Promise<any>;
+    };
+    /** 桌面控制申请。 */
+    requestDesktopControl: (...args: any[]) => Promise<any>;
+    /** 会话落盘。 */
     persistSessions: () => void;
+    /** 会话条目。 */
     entryOf: (session: any) => any;
-    imageLimits: () => any;
-    prepareImagePayload: (...args: any[]) => Promise<any>;
-    aiImageMaxBase64: number;
-    queueSessionImage: (session: any, message: any) => void;
+    /** 图片链：上限、载荷准备、会话内排队投递。 */
+    images: {
+        limits: () => any;
+        maxBase64: number;
+        preparePayload: (...args: any[]) => Promise<any>;
+        queueToSession: (session: any, message: any) => void;
+    };
 };
 
 export function createAppControlToolHandlers(deps: AppBundleDeps) {
     return {
         app_control: async (input: any, ctx: any) => {
             if (!deps.appControlOn()) throw new Error('应用操作已被禁用（设置 → AI → 权限 → AI 工具权限）');
-            if (typeof deps.runHostAppAction !== 'function') throw new Error('当前宿主不支持应用操作桥');
+            if (typeof deps.host.run !== 'function') throw new Error('当前宿主不支持应用操作桥');
             const action = aiTextOf(input.action).trim();
             if (!action) throw new Error('action 为空；先用 skill_use 加载 app-operations 获取动作索引，或用 query_app_action 查动作');
             // 快捷便签的写动作：用户可见的面板，批准计划前写入会误导用户（get_memo 只读不受限）
@@ -95,30 +110,30 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             // 会话统计（只读）：本会话或按 sessionId 读别的会话（read 档仅本会话）。
             // 读范围判定与装配在 insightMod 内，这里只做薄转发。
             if (action === 'get_session_stats') {
-                return await deps.insightMod.sessionStatsText(ctx && ctx.session, (input.params && typeof input.params === 'object') ? input.params : {});
+                return await deps.reports.insight.sessionStatsText(ctx && ctx.session, (input.params && typeof input.params === 'object') ? input.params : {});
             }
             // 本机用量账本（只读、不发网络：读的是本地派生统计库）
             if (action === 'get_usage_stats') {
-                return await deps.insightMod.usageStatsText((input.params && typeof input.params === 'object') ? input.params : {});
+                return await deps.reports.insight.usageStatsText((input.params && typeof input.params === 'object') ? input.params : {});
             }
             // 压缩请求：read 拒绝 / edit+auto 审批 / full 直通；语义是「登记意图、轮末执行」
             if (action === 'compact_session') {
-                return await deps.insightMod.requestCompactAction(ctx, (input.params && typeof input.params === 'object') ? input.params : {});
+                return await deps.reports.insight.requestCompactAction(ctx, (input.params && typeof input.params === 'object') ? input.params : {});
             }
             // 环境自检（只读聚合）：版本 / 配置 / 工具面 / 当前会话 / 统计库
             if (action === 'get_health') {
-                return await deps.healthReportMod.healthText(ctx && ctx.session);
+                return await deps.reports.health.healthText(ctx && ctx.session);
             }
             // 权限概览（只读）：现场探针问 decidePermission / 能力表，不维护静态矩阵
             if (action === 'get_permissions') {
-                const rules = await deps.ensureProjectRules(false);
-                return deps.permissionReportMod.permissionsText(ctx && ctx.session,
+                const rules = await deps.permissions.projectRules(false);
+                return deps.reports.permissions.permissionsText(ctx && ctx.session,
                     (input.params && typeof input.params === 'object') ? input.params : {}, rules);
             }
             // 桌面控制申请必须由用户在审批卡上批准（全档必弹，含完全权限）；执行体在本闭包内
             // （要 session 与 pendingApprovals 通道），故不进 runAppAction 的 switch。
             if (action === 'request_desktop_control') {
-                return await deps.runRequestDesktopControl(ctx, input.params || {});
+                return await deps.requestDesktopControl(ctx, input.params || {});
             }
             const params = (input.params && typeof input.params === 'object' && !Array.isArray(input.params)) ? input.params : {};
             // open_browser_tab 的 file:// 与 browser_navigate 同一条读权限链：这条 UI 动作
@@ -128,7 +143,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                 if (/^file:/i.test(rawUrl)) {
                     const local = normalizeFileUrlTarget(rawUrl);
                     if (!local.ok) throw new Error(local.reason);
-                    const resolved = await deps.resolveReadPathWithApproval(ctx, 'open_browser_tab', local.path);
+                    const resolved = await deps.permissions.readPath(ctx, 'open_browser_tab', local.path);
                     if (!resolved.ok) throw new Error(resolved.message);
                     params.url = local.url;
                 }
@@ -140,17 +155,17 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             }
             let result;
             try {
-                result = deps.mcpConfigActions.includes(action)
-                    ? await deps.runMcpConfigAction(action, params, ctx)
+                result = deps.mcpConfig.actions.includes(action)
+                    ? await deps.mcpConfig.run(action, params, ctx)
                     // 第 4 参传调用者自己的会话 id：后台会话（用户已切到别的会话）调 get_ai /
                     // ai_rename_session 时，宿主据此区分「调用者自己」与「面板当前查看的会话」，
                     // 不传 id 的改名默认改自己，不会误改前台会话。
                     // 第 5 参：需要用户批准的高危动作（危险设置 / 装删插件）经此发起动作审批
-                    : await deps.runHostAppAction(action, params, deps.currentScopeOf(ctx && ctx.session),
+                    : await deps.host.run(action, params, deps.permissions.scopeOf(ctx && ctx.session),
                         ctx && ctx.session ? ctx.session.id : '',
-                        (spec: any) => deps.requestActionApproval(ctx && ctx.session, ctx && ctx.toolMessage, spec));
+                        (spec: any) => deps.permissions.requestAction(ctx && ctx.session, ctx && ctx.toolMessage, spec));
             } catch (e: any) {
-                const known = typeof deps.hostAppActions === 'function' ? deps.hostAppActions() : null;
+                const known = typeof deps.host.names === 'function' ? deps.host.names() : null;
                 const hint = Array.isArray(known) && known.length ? '可用动作：' + known.join(', ') : '可用动作见 app-operations 技能，或用 query_app_action 查询';
                 throw new Error(((e && e.message) || String(e)) + '（' + hint + '）');
             }
@@ -201,7 +216,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                     notes.push('当前模型未启用图像输入，便签贴图未附到对话；可让用户换用支持图像输入的模型。');
                     return finish({imageNote: notes.join(' ')});
                 }
-                const limits = deps.imageLimits();
+                const limits = deps.images.limits();
                 const normalized: any[] = [];
                 for (const img of memoImages) {
                     if (normalized.length >= limits.maxImagesPerMessage) {
@@ -211,11 +226,11 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                     }
                     const rel = String((img && img.rel) || '').split(/[\\/]/).pop() || '便签贴图';
                     try {
-                        const payload = await deps.prepareImagePayload(img && img.dataUrl, {
+                        const payload = await deps.images.preparePayload(img && img.dataUrl, {
                             maxDim: limits.maxNormalizedDimension,
                             maxPixels: limits.maxImagePixels,
                             maxDimension: limits.maxImageDimension,
-                            maxBase64: deps.aiImageMaxBase64,
+                            maxBase64: deps.images.maxBase64,
                             name: rel,
                         });
                         const one = aiNormalizeImage(payload);
@@ -233,7 +248,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                     notes.push('便签贴图合计超过单条消息预算，部分未附加，请用 get_memo 的过滤参数缩小范围。');
                 }
                 if (normalized.length) {
-                    deps.queueSessionImage(ctx.session, {
+                    deps.images.queueToSession(ctx.session, {
                         role: 'user',
                         content: '[便签贴图（get_memo 自动附加，' + normalized.length + ' 张）]',
                         images: normalized,
