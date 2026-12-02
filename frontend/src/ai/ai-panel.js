@@ -36,6 +36,14 @@ import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
 import {gutterIfChanged, noteSmoothScroll, smoothScrollActive, stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
 import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
+// 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
+import {skillSourceLabel} from './skills/ai-skill-scan.ts';
+// 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
+import {assertNotCognitionPath} from './settings/ai-cognition.ts';
+// 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
+import {annotateSandboxError} from './tools/bundles/command-bundle.ts';
+// 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
+import {cloneConfig} from './config/ai-config-writer.ts';
 import {
     AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
 } from './core/ai-mascot-phrases.ts';
@@ -1214,14 +1222,6 @@ export function createAIPanel(options) {
             : config;
     }
 
-    // 深拷贝（配置是纯 JSON）：三方合并的 base 必须与内存对象脱钩，否则基线会跟着一起漂。
-    function cloneConfig(value) {
-        try {
-            return JSON.parse(JSON.stringify(value));
-        } catch (e) {
-            return null;
-        }
-    }
 
     // 配置落盘路径（比较-交换 / sealed 留档 / 镜像去密钥 / 世代号）在
     // ai/config/ai-config-writer.ts；这里只注入宿主能力，config 值本身与启动编排仍在本闭包。
@@ -6081,14 +6081,6 @@ export function createAIPanel(options) {
     // 两个会话的根不同，A 会话刚扫完，B 会话就会把 A 的技能表（含 A 的 workspace 技能）当成自己的。
     // 键 = 会话根 key（aiWorkspaceKey，空根单独一格），上限 8 格（超出丢最早插入的一格）。
 
-    function skillSourceLabel(source) {
-        if (source === 'builtin') return '内置';
-        if (source === 'workspace') return '工作区';
-        if (source === 'workspace-agents') return '工作区·通用';
-        if (source === 'plugin') return '插件';
-        if (source === 'user-agents') return '用户·通用';
-        return '应用';
-    }
 
     // force=true 强扫；sessionOverride 可选（按会话根取缓存与工作区技能目录）。
     // 兼容把会话当第一参的写法（listSkillsRaw(session)）：对象首参按会话处理，不强扫。
@@ -6819,27 +6811,6 @@ async function requestApproval(session, toolMessage, info) {
         return token;
     }
 
-    // 沙箱失败的错误文案（5.2 B）：排障信息在错误发生时返回，不预占子代理系统提示词。
-    // 子代理与主会话共用这条命令路径，两处 catch 都走它。
-    function annotateSandboxError(error, sandbox) {
-        if (!sandbox) return error;
-        const raw = String((error && error.message) || error || '');
-        let extra = '';
-        if (raw.includes('沙箱不可用')) {
-            extra += '\n本次命令未执行：改用只读工具完成调查，并在结论中说明哪些结论未用命令验证。';
-        }
-        if (/Access is denied/i.test(raw)) {
-            extra += '\n这是宿主机权限问题（工作区目录属于另一个账户，当前账户没有它的「更改权限」）：本次会话的命令通道不可用。';
-        }
-        if (extra) {
-            try {
-                error.message = raw + extra;
-            } catch (err) {
-                // 错误对象只读（极少见）：保留原文，错误类型本身已足以让模型停下。
-            }
-        }
-        return error;
-    }
 
     // run_command / background_command 共用审批：项目规则 → 危险命令单次确认 → 会话/项目放行
     // → 完全权限 → 自动审批（只读命令 / 已知命令族 / Git 快捷操作豁免 / 可选分类器）→ 逐次询问.
@@ -8907,19 +8878,6 @@ async function requestApproval(session, toolMessage, info) {
     }
     function stringList(value) {
         return Array.isArray(value) ? value.map((item) => aiTextOf(item).trim()).filter(Boolean) : [];
-    }
-    // .cadt/cognition 整树是 AI write_file / edit_file 的拒绝路径（§3.1）：卷只能经
-    // cognition_edit 改——write_file 直写会绕过预算 / 规则 / CAS 校验并污染 CAS 基准；
-    // .state 与锁文件（树外的 .cadt/cognition.lock）由 Go 独占——锁文件被覆盖会打破
-    // 单写者互斥（atomfile Replace 换掉被锁的旧文件对象）。用户手工编辑不受限（人优先）。
-    // 绝对路径（full 档可写工作区外）也按路径段判定，防止绕过前缀比对。
-    function assertNotCognitionPath(relPath) {
-        const raw = String(relPath || '').replace(/\\/g, '/').toLowerCase();
-        const hit = /(^|\/)\.cadt\/cognition(\.lock|\/|$)/.test(raw) ||
-            /(^|\/)\.cadt\/cognition(\.lock|\/)/.test(raw.split('/./').join('/'));
-        if (hit) {
-            throw new Error('认知索引卷与锁文件（.cadt/cognition*）只能经 cognition_edit 维护：write_file / edit_file 直写会绕过预算、规则与 CAS 校验，覆盖锁文件还会打破单写者互斥。');
-        }
     }
 
     // 工具连续失败熔断：主对话与子代理都走 executeTool 这一个收口（子代理经 ctx 注入），
