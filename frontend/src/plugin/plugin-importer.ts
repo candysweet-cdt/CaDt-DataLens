@@ -2,7 +2,7 @@
 // 从 main.js 拆出（phase4 M3），函数体逐字搬移；纯函数直接 import，UI/后端能力经 deps 注入。
 
 import {extOf} from '../core/file-ext.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './context/plugin-ctx.ts';
 import {findImporterFor, hexDumpToBase64} from './plugin-importers.ts';
 
 type PluginImporterDeps = {

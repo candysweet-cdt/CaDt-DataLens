@@ -5,7 +5,7 @@
 //
 // deps 一律传**函数**而不是值：currentMode / editor / textArea / file / settings 在 main.js 里
 // 都是会整体替换的可变绑定，拍成快照就会拿到旧值（AGENTS.md「导出可变 let 状态一律 getter 活引用」）。
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../context/plugin-ctx.ts';
 
 // Ace 编辑器宿主最小形状（真实对象在 main.js 构造，本层只读选区与焦点）。
 type PluginCommandEditorLike = {

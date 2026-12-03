@@ -21,7 +21,7 @@
 import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {decidePermission} from '../security/ai-permissions.ts';
 import {isDesktopToolName} from './ai-desktop-control.ts';
-import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/plugin-ctx.ts';
+import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/context/plugin-ctx.ts';
 
 export type ExternalToolExecDeps = {
     /** 权限判定、项目规则与命令审批（同一域，读写同源）。 */

@@ -12,7 +12,7 @@ import {
     mergePluginAIRequest,
     pluginAIAccounts,
     registerPluginAIProvider,
-} from '../../src/plugin/plugin-ai-providers.ts';
+} from '../../src/plugin/registries/plugin-ai-providers.ts';
 
 const baseSpec = (extra = {}) => ({
     id: 'demo-provider',

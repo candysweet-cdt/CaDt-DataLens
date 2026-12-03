@@ -17,7 +17,7 @@ import {
     isPluginDbKind,
     splitPluginDbKind,
     pluginDbKind,
-} from '../../src/plugin/plugin-db-drivers.ts';
+} from '../../src/plugin/registries/plugin-db-drivers.ts';
 
 function baseSpec(overrides = {}) {
     return Object.assign({

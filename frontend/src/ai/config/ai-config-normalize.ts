@@ -17,7 +17,7 @@ import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
 import {normalizeGenModels} from '../gen/ai-gen-model.ts';
 import {normalizeAgents} from '../agent/ai-agent-model.ts';
 import {normalizeAgentRuns} from '../agent/ai-agent-resume.ts';
-import {pluginAIAccounts} from '../../plugin/plugin-ai-providers.ts';
+import {pluginAIAccounts} from '../../plugin/registries/plugin-ai-providers.ts';
 
 export function normalizeProfile(raw: any, index: number): any {
     if (!raw || typeof raw !== 'object') return null;

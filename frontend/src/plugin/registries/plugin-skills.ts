@@ -5,7 +5,7 @@
 // 本模块负责归一化、上限、重名检测、when 求值与错误隔离；AI 面板把 getPluginSkillList()
 // 的结果合并进技能候选（rank 300，位于工作区之后 / 应用之前）。
 
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../context/plugin-ctx.ts';
 
 export const MAX_SKILLS_PER_PLUGIN = 64;
 export const MAX_SKILLS_TOTAL = 200;

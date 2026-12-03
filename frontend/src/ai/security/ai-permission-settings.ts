@@ -16,7 +16,7 @@ import {describeSandboxGrant, sandboxHasResidue} from './ai-sandbox-grant.ts';
 import {createSwitch} from '../../core/form-controls.ts';
 import {parseJson} from '../../core/json-safe.ts';
 // 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权
-import * as pluginToolsMod from '../../plugin/plugin-tools.ts';
+import * as pluginToolsMod from '../../plugin/registries/plugin-tools.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 

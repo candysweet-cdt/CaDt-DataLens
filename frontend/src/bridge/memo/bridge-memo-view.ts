@@ -12,7 +12,7 @@ import {overlayStack} from '../../core/overlay-stack.ts';
 import {placePopover} from '../../core/popover-position.ts';
 import {MEMO_SCOPE_KEY} from '../../core/storage-keys.ts';
 import {createImageLightbox} from '../../core/image-lightbox.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/context/plugin-ctx.ts';
 import {getPluginDocConverters} from '../../plugin/plugins.ts';
 import {memoDocxBase64} from './memo-docx.ts';
 import {

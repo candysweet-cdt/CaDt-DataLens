@@ -87,12 +87,12 @@ import {queryJsonPath} from './core/jsonpath.ts';
 import {unifiedDiff} from './core/diff.ts';
 import {validateJsonSchema} from './core/jsonschema.ts';
 import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './plugin/plugins.ts';
-import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './plugin/plugin-commands-model.ts';
-import * as pluginToolsMod from './plugin/plugin-tools.ts';
-import {createServiceWriteAttribution} from './plugin/plugin-services.ts';
+import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './plugin/commands/plugin-commands-model.ts';
+import * as pluginToolsMod from './plugin/registries/plugin-tools.ts';
+import {createServiceWriteAttribution} from './plugin/registries/plugin-services.ts';
 import * as pluginHostWiring from './plugin/plugin-host-wiring.ts';
 import {createPluginImporter} from './plugin/plugin-importer.ts';
-import {createPluginCommandHost} from './plugin/plugin-command-host.ts';
+import {createPluginCommandHost} from './plugin/commands/plugin-command-host.ts';
 import {createMarkdownRenderer} from './core/markdown.ts';
 import {
     showPatchView, hidePatchView, disposePatchView, refreshPatchView,

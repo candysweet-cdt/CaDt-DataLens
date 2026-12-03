@@ -8,7 +8,7 @@
 // DBCredentialPut/Get（dpapi，键 dbplug:<条目id>:<字段键>）存取，connect 前合并进 config。
 // 所有插件调用包 120s 超时——插件忘做超时也不至于把标签页永远挂在「执行中」。
 
-import {getPluginDbDriverByKind, isPluginDbKind} from '../../plugin/plugin-db-drivers.ts';
+import {getPluginDbDriverByKind, isPluginDbKind} from '../../plugin/registries/plugin-db-drivers.ts';
 
 export {isPluginDbKind};
 

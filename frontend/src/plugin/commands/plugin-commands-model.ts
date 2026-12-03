@@ -5,7 +5,7 @@
 // 出现 / 可用」。真正的菜单渲染、命令面板、快捷键分发都在宿主（main.js / editor-menus.js）
 // 里，宿主只消费本模块的判定结果。
 
-import {comboSpecFromText} from '../core/keymap.ts';
+import {comboSpecFromText} from '../../core/keymap.ts';
 
 // 归一化后的插件命令记录（宿主直接消费，无需再校验）。
 type PluginCommand = {

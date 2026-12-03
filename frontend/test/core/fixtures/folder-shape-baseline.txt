@@ -19,7 +19,7 @@ explorer           6
 git-graph          2
 maven              2
 orchestration      4
-plugin             pending:27
+plugin             6                   commands,context,registries
 reading            7
 settings           1                   panes,controls,runtime
 shell              pending:58

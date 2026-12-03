@@ -21,7 +21,7 @@ import {fileURLToPath} from 'node:url';
 import {AI_SHELL_TIMEOUT_DEFAULT_MS, AI_SHELL_TIMEOUT_MAX_MS, AI_SESSION_READ_LIMIT, AI_WRITE_LIMIT, AI_PATCH_LIMIT,
     AI_IMAGE_MAX_BASE64, AI_VIDEO_LIMIT, AI_VIDEO_MAX_INPUT_BYTES, AI_VIDEO_MAX_BASE64} from '../../src/ai/core/ai-constants.ts';
 import {MCP_TIMEOUT_MAX_MS} from '../../src/ai/tools/ai-mcp-settings.ts';
-import {AI_PROVIDER_MAX_HEADERS, AI_PROVIDER_MAX_BODY_KEYS, AI_PROVIDER_MAX_BODY_BYTES} from '../../src/plugin/plugin-ai-providers.ts';
+import {AI_PROVIDER_MAX_HEADERS, AI_PROVIDER_MAX_BODY_KEYS, AI_PROVIDER_MAX_BODY_BYTES} from '../../src/plugin/registries/plugin-ai-providers.ts';
 import {WORKTREE_PATCH_LIMIT} from '../../src/ai/tools/ai-worktree.ts';
 import {SEARCH_DEFAULT_LIMIT, SEARCH_HARD_LIMIT} from '../../src/ai/tools/ai-search-advanced.ts';
 import {WIPEGUARD_SNAPSHOT_INTERVAL_MS} from '../../src/ai/security/ai-wipeguard.ts';

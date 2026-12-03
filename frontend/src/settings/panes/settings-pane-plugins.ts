@@ -4,9 +4,9 @@ import {iconSvg} from '../../core/icons.ts';
 
 import {formats} from '../../core/formats.ts';
 import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/plugin-ctx.ts';
-import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../../plugin/plugin-settings-panels.ts';
-import {serviceLogs, serviceStatus, startService, stopService} from '../../plugin/plugin-services.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/context/plugin-ctx.ts';
+import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../../plugin/registries/plugin-settings-panels.ts';
+import {serviceLogs, serviceStatus, startService, stopService} from '../../plugin/registries/plugin-services.ts';
 
 export function createSettingsPanePlugins(deps?: any) {
 

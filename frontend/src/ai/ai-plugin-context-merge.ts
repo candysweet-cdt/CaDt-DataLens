@@ -1,6 +1,6 @@
 // plugin-context-merge.js：把「稳定插件上下文」与「按轮求值的 provider」合并成一块系统提示词文本。
 // 从 ai-panel.js 拆出（组合根只减不增）；纯逻辑，无 DOM，可单测。
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/context/plugin-ctx.ts';
 
 /**
  * stableMod plugin/plugin-context.js（renderPluginContextBlocks）

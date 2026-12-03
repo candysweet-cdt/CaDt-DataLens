@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     MAX_TOTAL_CHARS, clearPluginAIContexts, registerPluginAIContext, renderPluginContextBlocks,
-} from '../../src/plugin/plugin-context.ts';
+} from '../../src/plugin/context/plugin-context.ts';
 
 function fresh() {
     clearPluginAIContexts();

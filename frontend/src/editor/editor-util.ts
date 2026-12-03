@@ -13,7 +13,7 @@ import {iconSvg} from '../core/icons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
-import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../plugin/plugin-viewers.ts';
+import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../plugin/registries/plugin-viewers.ts';
 
 // 本地类型（原在 editor-groups.ts 顶部）
 export interface DetectedFormat {

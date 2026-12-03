@@ -3,27 +3,27 @@
 import {registerPluginFormat, unregisterAllPluginFormats} from '../core/formats.ts';
 import {themeRegistry} from '../core/theme-registry.ts';
 import {createHookBus} from '../core/hook-bus.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './context/plugin-ctx.ts';
 import {createPluginContainer} from './plugin-container.ts';
 import {orderByDependencies} from './plugin-dependencies.ts';
-import {clearPluginAIProviders, getPluginAIProviders, registerPluginAIProvider} from './plugin-ai-providers.ts';
-import {normalizePluginCommand} from './plugin-commands-model.ts';
+import {clearPluginAIProviders, getPluginAIProviders, registerPluginAIProvider} from './registries/plugin-ai-providers.ts';
+import {normalizePluginCommand} from './commands/plugin-commands-model.ts';
 import {
     clearPluginDbDrivers, getPluginDbDrivers, registerPluginDbDriver,
-} from './plugin-db-drivers.ts';
+} from './registries/plugin-db-drivers.ts';
 import {
     bindServiceBackend, buildServiceSpecs, clearPluginServices, registerPluginService,
     serviceLogs, serviceStatus, startService, stopService,
-} from './plugin-services.ts';
+} from './registries/plugin-services.ts';
 import {
     clearPluginSettingsPanels, getPluginSettingsPanels, registerPluginSettingsPanel,
-} from './plugin-settings-panels.ts';
-import {clearPluginTools, registerPluginTool} from './plugin-tools.ts';
-import {clearPluginAIContexts, registerPluginAIContext} from './plugin-context.ts';
+} from './registries/plugin-settings-panels.ts';
+import {clearPluginTools, registerPluginTool} from './registries/plugin-tools.ts';
+import {clearPluginAIContexts, registerPluginAIContext} from './context/plugin-context.ts';
 import {clearPluginImporters, registerPluginImporter} from './plugin-importers.ts';
-import {clearPluginViewers, registerPluginViewer} from './plugin-viewers.ts';
-import {registerPluginSkill, getPluginSkillList, clearPluginSkills} from './plugin-skills.ts';
-import {dataUrlToText} from './plugin-text-asset.ts';
+import {clearPluginViewers, registerPluginViewer} from './registries/plugin-viewers.ts';
+import {registerPluginSkill, getPluginSkillList, clearPluginSkills} from './registries/plugin-skills.ts';
+import {dataUrlToText} from './context/plugin-text-asset.ts';
 import {platformApiFor, clearAllPlatformExtensions, revokePlatformOwner} from './plugin-host-wiring.ts';
 import {createLogger} from '../core/logger.ts';
 
