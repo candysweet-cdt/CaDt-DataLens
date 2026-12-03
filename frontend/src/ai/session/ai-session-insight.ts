@@ -104,23 +104,36 @@ const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai �
  * createAISessionInsight 的依赖（由模块内实际用法反推，值类型暂标 any）。
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ *
+ * 2026-12-03（组合工厂 B4）补齐五个漏声明的键：`estimateOtherSessionTokens`（跨会话统计）
+ * 一直读 `getBuildAnchor / setBuildAnchor / buildApiMessages / promptTextOf /
+ * estimateApiMessagesContext`，只是原调用点在 `ai-panel.js`（JS，checkJs:false）里，
+ * 类型缺键不会报错，于是长期「能用但没声明」。装配搬进 TS 工厂后 excess-property 检查
+ * 把它照出来了——补声明而不是加 `as any`，否则契约又回到看不见的状态。
+ * 锚点必须是 get/set 成对：跨会话统计要「存 → 无锚点组装 → finally 还原」，
+ * 少了任一端，用户上下文环会永久掉到字符口径。
  */
 export type AISessionInsightDeps = {
+    buildApiMessages: (session: any, endIndex: any, systemText: any) => any;
     contextWindowOf: any;
     currentScopeOf: any;
     ensureSessionLoaded: (...args: any[]) => any;
     entryOf: any;
+    estimateApiMessagesContext: (...args: any[]) => any;
     estimateCurrentTokens: (...args: any[]) => any;
     flash: any;
+    getBuildAnchor: () => any;
     getConfig: any;
     getUsageSnapshot: (...args: any[]) => any;
     isSessionIdle: (...args: any[]) => any;
     logActivity: (...args: any[]) => any;
     persistSessions: any;
     profileOf: any;
+    promptTextOf: (sessionId: string) => string;
     requestActionApproval: any;
     sessionById: any;
     sessionScopeRoot: any;
+    setBuildAnchor: (value: any) => void;
     startCompact: any;
     streamOf: any;
     toolsTokenEstimate: any;

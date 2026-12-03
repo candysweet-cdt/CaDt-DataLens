@@ -42,9 +42,15 @@ test('bridgeNewSession 把调用方会话传给补根入口', () => {
         '必须先解析出调用方会话');
     assert.match(commands, /deps\.createSession\(title \|\| undefined, \{[\s\S]{0,400}?\}, baseSession\)/,
         '补根时要传 baseSession：后台新建的会话应继承**调用方会话**的工作区，而不是当前视图根');
-    // 宿主把「建会话」接到 makeSessionWithRoot（补根的唯一入口）
-    assert.match(panel, /createSession: \(title, opts, baseSession\) => makeSessionWithRoot\(title, opts, baseSession\)/,
+    // 宿主把「建会话」接到 makeSessionWithRoot（补根的唯一入口）。
+    // 2026-12-03 组合工厂 B4：新建命令的装配搬进 compose/session-actions-factory.ts，
+    // 因此这条钉子拆成两段——宿主端口必须接到 makeSessionWithRoot，工厂只是原样转发，
+    // 不许在中间自己造会话（造会话绕过补根就是「新会话消失」那个 bug）。
+    assert.match(panel, /create: \{session: \(title, sessionOpts, baseSession\) => makeSessionWithRoot\(title, sessionOpts, baseSession\)/,
         '宿主必须把创建接到 makeSessionWithRoot');
+    const compose = readFileSync(join(here, '../../src/ai/compose/session-actions-factory.ts'), 'utf8');
+    assert.match(compose, /createSession: \(title: any, opts: any, baseSession: any\) => ports\.create\.session\(title, opts, baseSession\)/,
+        '工厂必须把 createSession 原样转给宿主的 makeSessionWithRoot，不许自己造会话');
 });
 
 test('裸 createSessionData() 只允许四类免补根场景', () => {

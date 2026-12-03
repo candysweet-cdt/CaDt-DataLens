@@ -33,7 +33,10 @@ const BASELINES = {
     'chat/ai-ask-cards.ts': {keys: 7, render: 0, sibling: 0},
     'agent/ai-agent-settings.ts': {keys: 8, render: 0, sibling: 0},
     'settings/ai-cognition-page.ts': {keys: 5, render: 0, sibling: 0},
-    'session/ai-session-insight.ts': {keys: 18, render: 0, sibling: 0},
+    // 会话自省（get_session_stats / compact_session / get_usage_stats）：2026-12-03 组合工厂 B4
+    // 补齐五个一直漏声明的键（跨会话统计读的锚点与请求组装），18 → 23。
+    // 补声明而非 `as any`：装配搬进 TS 工厂后被 excess-property 检查照出来的，不是新增依赖。
+    'session/ai-session-insight.ts': {keys: 23, render: 0, sibling: 0},
     'chat/ai-slash.ts': {keys: 22, render: 0, sibling: 0},
     'gen/ai-gen-jobs.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},
@@ -168,12 +171,18 @@ const BASELINES = {
     // R5：66 → 59（纯函数）→ 52（UI）→ 42（五个同域端口）→ 20（其余兄弟域收成 11 个契约）。
     // 与 ai-round-runner 同为 20：这是「每键回答一个不同问题」的下限。
     'turn/ai-turn-start.ts': {keys: 20, render: 0, sibling: 0},
+    // session 域「动作类」装配（组合工厂 B4）：导出 / 诊断 / 自省 / 环境自检 / 只读查询 /
+    // 会话命令 / 新建命令 / 编排会话八组收成 23 个顶层端口。键数按顶层组算（端口是分组对象），
+    // 与 chat-factory 同口径；渲染回调 0——工厂只把宿主刷新出口原样交给子模块，自己不指挥 DOM。
+    'compose/session-actions-factory.ts': {keys: 23, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
 // 命中渲染前缀但**不是**渲染回调的例外（逐个人工确认，不按模块放水）：
 //   updateSessionTitleFromText —— 从首条消息推断并写回会话标题，属标题域状态变更。
-const NOT_RENDER_CALLBACK = new Set(['updateSessionTitleFromText']);
+//   setBuildAnchor —— 写宿主「实测 usage 锚点」这个变量（自省跨会话统计的存 / 还原），
+//     不碰 DOM；组合工厂 B4 补声明时暴露出来的（名字撞棘轮口径，语义是状态写口）。
+const NOT_RENDER_CALLBACK = new Set(['updateSessionTitleFromText', 'setBuildAnchor']);
 const SIBLING_DOMAIN = /(Mod|Guard|Quota|Store)$/;
 
 function tsFiles(dir, out = []) {
