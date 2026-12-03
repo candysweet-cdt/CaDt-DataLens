@@ -86,9 +86,9 @@ test('body 预建：展开时必建；始终折叠 + 流式也要建（点开才
 // ---- 接线护栏 ----
 
 test('接线：main.js 默认关 + 存量归一', () => {
-    const code = read('src/main.ts') + read('src/core/format-settings.ts');
+    const code = read('src/main.ts') + read('src/settings/settings-normalize.ts') + read('src/core/format-settings.ts');
     assert.match(code, /aiAlwaysCollapse:\s*false/, '默认值必须是关（会改变默认体验，须主动开启）');
-    assert.match(code, /settings\.aiAlwaysCollapse = settings\.aiAlwaysCollapse === true/, '缺少存量配置归一（缺键即关）');
+    assert.match(code, /s\.aiAlwaysCollapse = s\.aiAlwaysCollapse === true/, '缺少存量配置归一（缺键即关）');
 });
 
 test('接线：设置页开关四处齐全', () => {
@@ -103,9 +103,12 @@ test('接线：设置页开关四处齐全', () => {
 
 test('接线：ai-panel 两处判定走纯函数 + 显示方式菜单有开关', () => {
     const code = read('src/ai/ai-panel.js');
-    assert.match(code, /turnProcessDefaultExpanded\(/, 'renderTurn 未走纯函数判定');
+    // 提交 6：renderTurn 搬进 chat/ai-transcript-blocks.ts，这两条判定随它走
+    const blocksCode = read('src/ai/chat/ai-transcript-blocks.ts');
+    assert.match(blocksCode, /turnProcessDefaultExpanded\(/, 'renderTurn 未走纯函数判定');
+    assert.match(blocksCode, /shouldEnsureBody\(/, 'R1 护栏：未预建流式折叠体 body');
+    // renderProcessThinking 仍留在宿主
     assert.match(code, /processThinkingDefaultCollapsed\(/, 'renderProcessThinking 未走纯函数判定');
-    assert.match(code, /shouldEnsureBody\(/, 'R1 护栏：未预建流式折叠体 body');
     // 精确钉住菜单项：不能只搜「始终折叠」（注释里也有这词，会自证式假阳性）。
     // 菜单项必须真的写 settings.aiAlwaysCollapse + saveSettings + 重渲染，且 checked 绑定当前值。
     assert.match(code, /label:\s*'过程区始终折叠',\s*checked:\s*settings\.aiAlwaysCollapse === true/,

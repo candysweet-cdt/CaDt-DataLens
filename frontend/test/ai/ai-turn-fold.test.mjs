@@ -5,8 +5,14 @@
 // 2026-11-19 起提问卡不再切段——「body｜卡｜body」展开时过程被打断，改由
 // 「含已答提问的轮完成后默认展开」兜住问答记录的可见性（turn-fold-redesign.md §5）。
 //
-// 这些不变量写在渲染函数里（renderTurn 依赖 DOM 与后端，无法直接单测），所以按项目惯例
-// 用源码断言钉住，改动时先确认是不是真的要拆掉它们：
+// **2026-12-03 提交 6 改造**：renderTurn 搬进 `chat/ai-transcript-blocks.ts`，
+// 于是本文件按两层重新分工：
+//   · **行为**（key 只到轮 / 折叠头只出一个 / 插话整条渲染 / 点头同步各段 / 锚定补偿）
+//     由 `test/ai/chat/ai-transcript-blocks.test.mjs` 的 13 例在最小假 DOM 上真跑；
+//   · **结构不变量**（本文件的源码断言）继续钉住几条「一旦回退就静默出错」的写法，
+//     断言对象换成模块。
+// 判据与前几批一致：问「这条断言在实现搬走后还红不红」。
+//
 //   R1 折叠状态 key 不带段号（带段号就等于每段一个开关）
 //   R2 折叠头只在 isFoldHead 段创建，续段只出无头 body 容器
 //   R3 点头后同一轮所有段同步开合
@@ -25,51 +31,57 @@ function read(rel) {
     return readFileSync(join(SRC, rel), 'utf8');
 }
 
+// 提交 6：轮次块的实现在模块里；宿主只留一行转发
+const blocks = () => read('ai/chat/ai-transcript-blocks.ts');
+
 test('轮次折叠：key 只到轮，段号不进折叠状态', () => {
-    const panel = read('ai/ai-panel.js');
-    assert.ok(!/\+\s*':s'\s*\+\s*segIndex/.test(panel),
+    const mod = blocks();
+    assert.ok(!/\+\s*':s'\s*\+\s*segIndex/.test(mod),
         '折叠状态 key 不许再拼段号——那一轮就会按段数长出多个独立开关');
-    assert.match(panel, /const turnFoldKey = session\.id \+ ':' \+ \(group\.user \? 'u' \+ group\.user\.ts : 'g' \+ group\.startIndex\)/);
+    assert.match(mod, /const turnFoldKey = session\.id \+ ':' \+ \(group\.user \? 'u' \+ group\.user\.ts : 'g' \+ group\.startIndex\)/);
     // 同一个 key 同时用于状态记忆、DOM 标记与点击同步
-    assert.match(panel, /const key = turnFoldKey;/);
+    assert.match(mod, /const key = turnFoldKey;/);
+    // 宿主必须转发到模块，不许把实现写回来
+    const panel = read('ai/ai-panel.js');
+    assert.match(panel, /const renderTurn = \(\.\.\.args\) => transcriptBlocksMod\.renderTurn\(\.\.\.args\);/);
+    assert.doesNotMatch(panel, /const turnFoldKey = session\.id \+ ':'/);
 });
 
 test('轮次折叠：折叠头只在首个可渲染段创建', () => {
-    const panel = read('ai/ai-panel.js');
-    assert.match(panel, /const foldHeadIndex = segments\.findIndex\(\(seg, idx\) => !seg\.steer && segRenderable\(seg, idx\)\)/);
+    const mod = blocks();
+    assert.match(mod, /const foldHeadIndex = segments\.findIndex\(\(seg, idx\) => !seg\.steer && segRenderable\(seg, idx\)\)/);
     // head 的创建必须在 isFoldHead 分支里，续段只挂 body
-    const headBlock = panel.match(/if \(isFoldHead\) \{[\s\S]*?fold\.appendChild\(head\);\s*\}/);
+    const headBlock = mod.match(/if \(isFoldHead\) \{[\s\S]*?fold\.appendChild\(head\);\s*\}/);
     assert.ok(headBlock, '折叠头应当被 isFoldHead 包住');
     assert.match(headBlock[0], /className = 'ai-process-head'/);
     // 续段靠 cont 类区分：无头、共享同一个开合状态
-    assert.match(panel, /\(isFoldHead \? '' : ' cont'\)/);
+    assert.match(mod, /\(isFoldHead \? '' : ' cont'\)/);
 });
 
 test('轮次折叠：已答提问卡不切段，留在过程流里', () => {
-    const panel = read('ai/ai-panel.js');
-    assert.ok(!/segments\.push\(\{ask:/.test(panel),
+    const mod = blocks();
+    assert.ok(!/segments\.push\(\{ask:/.test(mod),
         '已答提问卡不许再把过程流切成 body｜卡｜body（2026-11-19 作者裁定）');
-    // 卡片随过程一起开合，默认值不再为提问特判
-    assert.ok(!/hasSettledAsk/.test(panel),
+    assert.ok(!/hasSettledAsk/.test(mod),
         '提问卡不参与默认展开判定——与其他过程条目同一条开合规则');
 });
 
 test('轮次折叠：用户插话整条渲染在折叠区外', () => {
-    const panel = read('ai/ai-panel.js');
-    assert.match(panel, /segments\.push\(\{steer: item\}\)/);
-    assert.match(panel, /if \(seg\.steer\) \{[\s\S]*?renderMessage\(seg\.steer\.message, seg\.steer\.index, session, host, turnOptions\);[\s\S]*?return;/);
+    const mod = blocks();
+    assert.match(mod, /segments\.push\(\{steer: item\}\)/);
+    assert.match(mod, /if \(seg\.steer\) \{[\s\S]*?deps\.blocks\.message\(seg\.steer\.message, seg\.steer\.index, session, host, turnOptions\);[\s\S]*?return;/);
     // 插话段不参与折叠判定，避免把用户消息塞进过程 body
-    assert.match(panel, /const segHasBody = \(seg, segIndex\) => !seg\.steer &&/);
-    assert.match(panel, /const segRenderable = \(seg, segIndex\) => !seg\.steer &&/);
+    assert.match(mod, /const segHasBody = \(seg: any, segIndex: number\) => !seg\.steer &&/);
+    assert.match(mod, /const segRenderable = \(seg: any, segIndex: number\) => !seg\.steer &&/);
 });
 
 test('轮次折叠：点头同步同一轮所有段', () => {
-    const panel = read('ai/ai-panel.js');
-    assert.match(panel, /for \(const node of host\.querySelectorAll\('\.ai-process'\)\) \{/);
-    assert.match(panel, /if \(node\.dataset\.processKey === key\) node\.classList\.toggle\('collapsed', !next\)/);
+    const mod = blocks();
+    assert.match(mod, /for \(const node of host\.querySelectorAll\('\.ai-process'\)\) \{/);
+    assert.match(mod, /dataset\.processKey === key\) node\.classList\.toggle\('collapsed', !next\)/);
     // 展开时每个段各自的懒建 body 都要补上（各段 ensureBody 是独立闭包）
-    assert.match(panel, /segEnsureBody\.push\(ensureBody\)/);
-    assert.match(panel, /if \(next\) segEnsureBody\.forEach\(\(fn\) => fn\(\)\)/);
+    assert.match(mod, /segEnsureBody\.push\(ensureBody\)/);
+    assert.match(mod, /if \(next\) segEnsureBody\.forEach\(\(fn\) => fn\(\)\)/);
 });
 
 test('轮次折叠：续段收起不占位，展开与首段同缩进', () => {
@@ -91,20 +103,19 @@ test('分支会话：标题派生自母会话，不留成「新会话」', () =>
 });
 
 test('轮次折叠：点头开合后以折叠头为锚补偿 scrollTop，视图不跳', () => {
-    const panel = read('ai/ai-panel.js');
-    const start = panel.indexOf("head.addEventListener('click'");
-    const end = panel.indexOf('fold.appendChild(head)', start);
-    const click = panel.slice(start, end);
+    const mod = blocks();
+    const start = mod.indexOf("head.addEventListener('click'");
+    const end = mod.indexOf('fold.appendChild(head)', start);
+    const click = mod.slice(start, end);
     assert.ok(click.length > 100, '折叠头 click 源码切片失效');
     // 开合前量锚点、开合后按锚点位移补偿 scrollTop（同一轮续段同步开合会顶走视口）
     assert.match(click, /head\.getBoundingClientRect\(\)\.top/, '点击前要量折叠头的视口位置');
     assert.match(click, /anchorScrollDelta\(/, '要用锚定纯函数算补偿量');
     assert.match(click, /host\.scrollTop = scrollBefore \+ delta/, '要把补偿量写回 scrollTop');
     // 补偿后同步滚动基准，避免程序位移被滚动监听当成用户上滚、误解除贴底
-    assert.match(click, /scrollLastTop = host\.scrollTop/);
-    assert.match(click, /scrollGesture\.reset\(\)/);
+    assert.match(click, /deps\.noteProgrammaticScroll\(host, host\.scrollTop\)/);
     // 只从单一来源导入锚定函数，不许就地重写
-    assert.match(panel, /anchorScrollDelta[^\n]*from '\.\/chat\/ai-scroll-follow\.ts'/);
+    assert.match(mod, /anchorScrollDelta[^\n]*from '\.\/ai-scroll-follow\.ts'/);
 });
 
 test('消息操作栏：纯图标按钮必须挂 data-tip，否则悬停无气泡', () => {

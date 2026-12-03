@@ -68,6 +68,8 @@ const BASELINES = {
     'session/ai-orchestration-sessions.ts': {keys: 19, render: 0, sibling: 0},
     // 消息原地编辑（交互 + 保存流程）：14 键，composer 端口收 6 项附件链能力
     'chat/ai-inline-edit-controller.ts': {keys: 14, render: 0, sibling: 0},
+    // 轮次块渲染（轮次外壳 + 压缩摘要卡）：10 键，块成品收 blocks 端口、重绘走 ui 端口
+    'chat/ai-transcript-blocks.ts': {keys: 10, render: 0, sibling: 0},
     'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
     'tools/ai-tool-cards.ts': {keys: 31, render: 1, sibling: 0},

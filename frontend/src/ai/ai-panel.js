@@ -204,6 +204,8 @@ import {projectOrchestrationSnapshot} from './session/ai-orchestration-projectio
 import {createAIOrchestrationSessions} from './session/ai-orchestration-sessions.ts';
 // 用户消息原地编辑的交互与保存流程（提交 5）
 import {createAIInlineEditController} from './chat/ai-inline-edit-controller.ts';
+// 轮次块渲染（提交 6）
+import {createAITranscriptBlocks} from './chat/ai-transcript-blocks.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -1084,7 +1086,8 @@ export function createAIPanel(options) {
     const scrollGesture = createScrollGesture();
     // 兜底：没有手势事件时凭「连续多次 scrollTop 减小」认出真实拖动（见 ai-scroll-follow.js）
     const shrinkBurst = createShrinkBurst();
-    let processFoldState = new Map();
+    // 轮次折叠的开合记忆与「流式中手动碰过」集合已随 renderTurn 迁进
+    // chat/ai-transcript-blocks.ts（2026-12-03 提交 6），宿主不再持有。
     // 用户超长消息默认折叠：手动展开/收起的状态按消息 key 记住（内存即可，重渲染不弹回）。
     const userFoldExpanded = new Set();
     const AI_USER_FOLD_LINES = 12;
@@ -1123,18 +1126,14 @@ export function createAIPanel(options) {
         bubble.appendChild(toggle);
         return toggle;
     }
-    // 流式期间被手动折叠/展开过的轮次 key：轮次结束后要丢弃这些记忆，
-    // 否则「处理中点过折叠条」会把状态带进完成态，压掉“完成后默认展开/收起”的判断。
-    const processFoldTouched = new Set();
     const thinkFoldState = new Map();
     // 思考链滚动跟随的每元素状态已随 aiThinkScrollState 迁走，见 ai/chat/ai-think-scroll.ts。
     // 消息懒加载：每会话记录当前渲染窗口起点；首屏至少覆盖约 1M tokens 上下文，上滑触顶再往前补。
     const renderWindows = new Map();
     const AI_RENDER_INITIAL_TOKENS = 1000000;
     const AI_RENDER_STEP_TOKENS = 250000;
-    // 已压缩会话在消息流顶部常驻一张摘要卡：压缩本身不再"凭空消失"，
-    // 归档消息可就地展开回看（只读，不参与请求）。key = session.id，value = 是否展开。
-    const archivedFlowOpen = new Map();
+    // 已压缩会话顶部的摘要卡：展开态随 chat/ai-transcript-blocks.ts 自持（提交 6），
+    // 清空会话时经 forgetArchivedFlow 抹掉。
     let loadingEarlier = false;
     let pendingEdit = null;
     let attachSeq = 0;
@@ -3517,150 +3516,10 @@ export function createAIPanel(options) {
         return state;
     }
 
-    // 压缩摘要卡：常驻消息流顶部，让「已压缩」这件事看得见、历史可回看。
-    // 压缩本身会砍掉几十上百条消息，原来界面上毫无痕迹，用户只会觉得「对话突然没了」。
-    function renderArchivedSummaryCard(session) {
-        const archived = Array.isArray(session.archived) ? session.archived : [];
-        const sidecarTotal = Math.max(0, Number(session._archiveSidecarTotal) || 0);
-        const summaryText = aiTextOf(session && session.summary && session.summary.text).trim();
-        if (!archived.length && !sidecarTotal && !summaryText) return;
-        const open = !!archivedFlowOpen.get(session.id);
-
-        const card = document.createElement('div');
-        card.className = 'ai-archived-card' + (open ? ' open' : '');
-
-        const head = document.createElement('div');
-        head.className = 'ai-archived-head';
-
-        const dot = document.createElement('span');
-        dot.className = 'ai-archived-dot';
-        dot.setAttribute('aria-hidden', 'true');
-
-        const text = document.createElement('span');
-        text.className = 'ai-archived-text';
-        const parts = ['上下文已压缩'];
-        const archivedTotal = archived.length + sidecarTotal;
-        if (archivedTotal) parts.push('归档 ' + archivedTotal + ' 条');
-        parts.push('保留 ' + session.messages.length + ' 条');
-        text.textContent = parts.join(' · ');
-        // 触发依据：事后能看出「凭什么压的」——自动/手动、当时窗口、估算占比。
-        const trigger = session.summary && session.summary.trigger;
-        const storageArchive = session.storageArchive;
-        let detailText = '';
-        // 存储降级归档：与上下文压缩无关，单独标注，避免再被误认为「凭空压缩」。
-        if (storageArchive && storageArchive.moved) {
-            detailText = '本地存储告急 · 降级归档 ' + storageArchive.moved + ' 条（与上下文压缩无关）';
-        }
-        if (!detailText && trigger && trigger.windowSize) {
-            const pct = trigger.estimate > 0 ? Math.round(trigger.estimate / trigger.windowSize * 100) : 0;
-            detailText = (trigger.kind === 'auto' ? '自动触发' : trigger.kind === 'ai' ? 'AI 请求' : '手动触发') +
-                ' · 当时窗口 ' + aiFormatCompactTokens(trigger.windowSize) +
-                ' · 估算 ' + aiFormatCompactTokens(trigger.estimate) + '（' + pct + '%）' +
-                (trigger.threshold ? ' · 阈值 ' + Math.round(trigger.threshold * 100) + '%' : '') +
-                (trigger.model ? ' · ' + trigger.model : '');
-        }
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'ai-archived-btn';
-        btn.textContent = open ? '收起历史' : '展开历史';
-        btn.addEventListener('click', () => {
-            archivedFlowOpen.set(session.id, !open);
-            renderMessages(true);
-            // 展开时若历史在侧车（vacuum 后内存归档为空）：先按页读回再重绘。
-            if (!open && sidecarTotal && !(archivedSidecarPages.get(session.id) || {}).messages?.length) {
-                ensureArchivedSidecar(session);
-            }
-        });
-
-        head.append(dot, text, btn);
-        card.appendChild(head);
-
-        const meta = document.createElement('div');
-        meta.className = 'ai-archived-meta';
-        const created = session.summary && session.summary.createdAt
-            ? new Date(session.summary.createdAt).toLocaleString() : '';
-        const lines = [];
-        if (detailText) lines.push(detailText);
-        if (created) lines.push('压缩于 ' + created);
-        meta.textContent = lines.join(' · ');
-        if (lines.length) card.appendChild(meta);
-
-        if (open) {
-            const body = document.createElement('div');
-            body.className = 'ai-archived-body';
-            if (summaryText) {
-                const sum = document.createElement('div');
-                sum.className = 'ai-archived-summary';
-                const sumTitle = document.createElement('div');
-                sumTitle.className = 'ai-archived-summary-title';
-                sumTitle.textContent = '会话摘要（当前上下文以此代替更早的消息）';
-                const sumBody = document.createElement('div');
-                sumBody.className = 'ai-md';
-                sumBody.innerHTML = renderMarkdown(summaryText);
-                sum.append(sumTitle, sumBody);
-                body.appendChild(sum);
-            }
-            // 侧车归档（vacuum 移入的历史）：按页读回渲染，时间序在内存归档之前。
-            const sidecarState = archivedSidecarPages.get(session.id);
-            if (sidecarTotal && (!sidecarState || !sidecarState.messages.length)) {
-                const note = document.createElement('div');
-                note.className = 'ai-archived-note';
-                note.textContent = sidecarState && sidecarState.loading
-                    ? '正在读取侧车历史…'
-                    : '另有 ' + sidecarTotal + ' 条历史在侧车中，点击「展开历史」读取';
-                body.appendChild(note);
-            }
-            if (sidecarState && sidecarState.messages.length) {
-                const note = document.createElement('div');
-                note.className = 'ai-archived-note';
-                const omitted = Math.max(0, sidecarState.total - sidecarState.messages.length);
-                note.textContent = '以下为侧车中的压缩前原文（已显示 ' + sidecarState.messages.length +
-                    (omitted ? ' / ' + sidecarState.total : '') + ' 条），仅供参考，不再发送给模型';
-                body.appendChild(note);
-                const list = document.createElement('div');
-                list.className = 'ai-archived-list';
-                const sidecarSession = Object.assign({}, session,
-                    {id: session.id + '#archived-sidecar', messages: sidecarState.messages});
-                const groups = groupTurns(sidecarSession, 0);
-                groups.forEach((group) => renderTurn(group, sidecarSession, false, list, {archived: true}));
-                if (sidecarState.messages.length < sidecarState.total) {
-                    const more = document.createElement('button');
-                    more.type = 'button';
-                    more.className = 'ai-archived-btn';
-                    more.textContent = sidecarState.loading ? '正在读取…' : '读取更多历史（剩 ' +
-                        (sidecarState.total - sidecarState.messages.length) + ' 条）';
-                    more.addEventListener('click', () => {
-                        ensureArchivedSidecar(session);
-                    });
-                    body.appendChild(more);
-                }
-                if (sidecarState.error) {
-                    const err = document.createElement('div');
-                    err.className = 'ai-archived-note';
-                    err.textContent = '侧车读取失败：' + sidecarState.error;
-                    body.appendChild(err);
-                }
-                body.appendChild(list);
-            }
-            if (archived.length) {
-                const note = document.createElement('div');
-                note.className = 'ai-archived-note';
-                note.textContent = '以下 ' + archived.length + ' 条为压缩前原文，仅供参考，不再发送给模型';
-                body.appendChild(note);
-                const list = document.createElement('div');
-                list.className = 'ai-archived-list';
-                // 伪 session id：让折叠记忆（processFoldState 以 session.id 为键）不与当前消息串味。
-                const archivedSession = Object.assign({}, session,
-                    {id: session.id + '#archived', messages: archived});
-                const groups = groupTurns(archivedSession, 0);
-                groups.forEach((group) => renderTurn(group, archivedSession, false, list, {archived: true}));
-                body.appendChild(list);
-            }
-            card.appendChild(body);
-        }
-        msgHost().appendChild(card);
-    }
+    // 轮次块渲染（renderTurn / 压缩摘要卡 / 工具等待判定 / 终项与折叠文案）在
+    // chat/ai-transcript-blocks.ts（2026-12-03 提交 6）；单条消息渲染与思考链仍在宿主。
+    const renderTurn = (...args) => transcriptBlocksMod.renderTurn(...args);
+    const renderArchivedSummaryCard = (...args) => transcriptBlocksMod.renderArchivedSummaryCard(...args);
 
     // 拒载卡片（方案 §5.4）：「重试整理」与「临时加载」两个自救出口。
     function renderLoadFailureCard(session) {
@@ -4166,49 +4025,6 @@ export function createAIPanel(options) {
         }
     }
 
-    // 工具消息是否仍在等用户 / 外部事件（审批、回答、后台作业）：
-    // 只有这类「组尾是 tool」才真是未完成。工具已执行完的轮次（典型：start_timer
-    // 设好后等计时器到点）不该被 processFoldLabel 误标成「未完成」。
-    function toolMessageWaiting(message) {
-        if (!message || message.role !== 'tool') return false;
-        if (message.status === 'pending' || message.status === 'running') return true;
-        if (message.approval && message.approval.state === 'pending') return true;
-        if (message.agent && message.agent.state === 'running') return true;
-        if (message.bg && message.bg.state === 'running') return true;
-        return false;
-    }
-
-    function turnFinalItem(group, turnRunning) {
-        // 组尾是 tool 且仍在流式 / 等审批 / 等回答：本轮确实未完成，最后一条 assistant
-        // 的正文与思考必须留在过程时间线里按顺序展示，不能抽出来当「最终回答」排到工具卡后。
-        // 工具已执行完则回退找最后的 assistant 作为终项（状态 / 用时），让折叠条显示真实结果。
-        const last = group.items[group.items.length - 1];
-        if (last && last.message.role === 'tool' && (turnRunning || toolMessageWaiting(last.message))) return null;
-        // 回退找最后的 assistant；带工具调用但正文为空的 assistant（工具回合）也算有效终结。
-        for (let i = group.items.length - 1; i >= 0; i--) {
-            const item = group.items[i];
-            if (item.message.kind === 'changes-summary') continue;
-            if (item.message.role !== 'assistant') continue;
-            const message = item.message;
-            const valid = message.status === 'streaming' || message.content || message.status === 'error' ||
-                message.status === 'stopped' || message.reasoning || (Array.isArray(message.toolCalls) && message.toolCalls.length);
-            return valid ? item : null;
-        }
-        return null;
-    }
-
-
-    function processFoldLabel(group, finalItem, turnRunning, live) {
-        const ms = turnRunning && live
-            ? Math.max(0, Date.now() - (Number(live.startedAt) || turnStartMs(group)))
-            : turnDurationMs(group, finalItem, null);
-        const duration = ms ? '，用时 ' + aiFormatDuration(ms) : '';
-        if (turnRunning) return '处理中' + duration;
-        if (!finalItem) return '未完成' + duration;
-        if (finalItem.message.status === 'error') return '已失败' + duration;
-        if (finalItem.message.status === 'stopped') return '已停止' + duration;
-        return '已完成' + duration;
-    }
 
     function aiThinkKey(message, index) {
         const session = currentSession();
@@ -4388,181 +4204,6 @@ export function createAIPanel(options) {
         return think;
     }
 
-    function renderTurn(group, session, isLastGroup, parent, extraOptions) {
-        const host = parent || msgHost();
-        const turnOptions = extraOptions || {};
-        const live = streamOf(session.id);
-        const turnRunning = !!(live && isLastGroup);
-        const finalItem = turnFinalItem(group, turnRunning);
-        // 本轮文件改动汇总卡固定在轮次末尾（final answer 之后），不进过程折叠区。
-        // 取组内最后一张汇总卡，而不是只认「组内最后一项」——重放的历史数据里
-        // 卡片后面可能还跟着收尾消息，硬绑最后一项会让卡片在重开对话后消失。
-        let summaryItem = null;
-        for (let i = group.items.length - 1; i >= 0; i--) {
-            if (group.items[i].message.kind === 'changes-summary') {
-                summaryItem = group.items[i];
-                break;
-            }
-        }
-        const processAll = (finalItem ? group.items.filter((item) => item !== finalItem) : group.items.slice())
-            .filter((item) => item.message.kind !== 'changes-summary');
-        const streamingFinal = turnRunning && finalItem && live.assistant === finalItem.message;
-        // 最终回答是否有正文可展示（流式/出错/停止都算；纯工具调用的 done 不算）。
-        const finalHasBody = !!(finalItem && (finalItem.message.content || finalItem.message.status !== 'done'));
-        // 最终回答的思考链平时挂在「最后一个 items 段」的折叠体里；轮次进行中若最终回答本身
-        // 不渲染（纯工具调用、等待终端执行/审批），也必须挂过去，否则思考链会在工具执行期间消失。
-        const finalReasoning = !!(finalItem && finalItem.message.reasoning && settings.aiShowThinking !== false &&
-            (!turnRunning || !finalHasBody));
-        const duration = turnRunning && live
-            ? Math.max(0, Date.now() - (Number(live.startedAt) || turnStartMs(group)))
-            : turnDurationMs(group, finalItem, false);
-        // 已答（含超时/跳过/取消）提问卡不再切段，直接留在过程流里按时间序渲染：
-        // 切段会把一条折叠流劈成「body｜卡｜body」，展开时过程被打断（2026-11-19 作者裁定）。
-        // 卡片随过程一起开合、默认收起——宁可点开看问答，也不要长轮次一直铺开。
-        // 只剩插话（steer）切段：它是用户说过的话，整条渲染在折叠区外，不能被过程折叠藏起来。
-        // **折叠状态与折叠头仍是轮级唯一的**，续段只出无头 body 容器。
-        const segments = [];
-        {
-            let cur = [];
-            for (const item of processAll) {
-                if (item.message.steer) {
-                    if (cur.length) {
-                        segments.push({items: cur});
-                        cur = [];
-                    }
-                    segments.push({steer: item});
-                } else {
-                    cur.push(item);
-                }
-            }
-            if (cur.length) segments.push({items: cur});
-        }
-        if (!segments.length) segments.push({items: []});
-        // 注入卡（计时器到点 / 定时任务 / 会话投递）本身就是本轮轮首 user 消息，直接渲染全宽卡。
-        // 不要再做「整轮外壳 + 过程开关」：外壳会把用户自己的消息一起折叠，且与内部过程条
-        // 形成两级折叠（2026-11-16 实测后回滚，方案见 docs/finished-plans/turn-fold-redesign.md）。
-        if (group.user) renderMessage(group.user, group.startIndex, session, host, turnOptions);
-        // 完成后默认收起；但最终回答没有正文时（如工具轮收尾、以工具调用结束），
-        // 过程行是唯一信息载体，默认展开以免「全部折叠」看起来没有任何输出。
-        // 最终回答的思考链跟随「最后一个 items 段」的折叠体（与完成后收起的设计一致）。
-        const lastItemsIndex = segments.reduce((acc, seg, idx) => (seg.steer ? acc : idx), -1);
-        // 折叠状态的 key 只到轮：段号不进 key，否则每段一个开关、一轮被切成好几条。
-        const turnFoldKey = session.id + ':' + (group.user ? 'u' + group.user.ts : 'g' + group.startIndex);
-        // 段是否有可展示内容（仅末段可能只挂最终回答的思考链）；插话段不进折叠体。
-        const segHasBody = (seg, segIndex) => !seg.steer && (seg.items.length > 0 ||
-            (segIndex === lastItemsIndex && !!finalReasoning));
-        // 只有「收尾但无正文、也无可展开内容」的那一条退化过程条才允许空 body。
-        const segRenderable = (seg, segIndex) => !seg.steer && (segHasBody(seg, segIndex) ||
-            (segments.length === 1 && !!finalItem && !!duration));
-        // 折叠头只出一次：落在第一个真正渲染出来的 items 段上（前面的空段会被跳过）。
-        const foldHeadIndex = segments.findIndex((seg, idx) => !seg.steer && segRenderable(seg, idx));
-        // 展开/收起时要把同一轮所有段的 body 建起来（每段的 ensureBody 是各自闭包）。
-        const segEnsureBody = [];
-        segments.forEach((seg, segIndex) => {
-            if (seg.steer) {
-                // 插话始终整条渲染：用户需要确认自己说的话模型看到了。
-                renderMessage(seg.steer.message, seg.steer.index, session, host, turnOptions);
-                return;
-            }
-            const processItems = seg.items;
-            const segReasoning = segIndex === lastItemsIndex && !!finalReasoning;
-            const hasBody = segHasBody(seg, segIndex);
-            if (!segRenderable(seg, segIndex)) return;
-            const key = turnFoldKey;
-            const isFoldHead = segIndex === foldHeadIndex;
-            const fold = document.createElement('div');
-            // 只有首个段带折叠头；其余段只是「无头的 body 容器」，与首段共享同一个开合状态，
-            // 视觉上仍是一条折叠流被插话隔开（不再逐段吐一条「已完成 · 用时」）。
-            fold.className = 'ai-process' + (turnRunning ? ' streaming' : '') + (isFoldHead ? '' : ' cont');
-            fold.dataset.processKey = key;
-            if (turnRunning) fold.dataset.processStart = String(Number(live.startedAt) || turnStartMs(group));
-            // 轮次已结束：丢掉「处理中点过折叠条」留下的记忆，回到完成后默认值。
-            if (!turnRunning && processFoldTouched.has(key)) {
-                processFoldTouched.delete(key);
-                processFoldState.delete(key);
-            }
-            const stored = processFoldState.has(key) ? processFoldState.get(key) : undefined;
-            const expanded = stored !== undefined
-                ? stored
-                : turnProcessDefaultExpanded(turnRunning, finalHasBody, settings.aiAlwaysCollapse === true);
-            fold.classList.toggle('collapsed', !expanded);
-            let body = null;
-            const ensureBody = () => {
-                if (body) return body;
-                body = document.createElement('div');
-                body.className = 'ai-process-body';
-                for (const item of processItems) {
-                    // 过程折叠展开时，中间轮次的思考链也一并展开（与最终回答的思考链保持一致）。
-                    renderMessage(item.message, item.index, session, body, Object.assign({}, turnOptions,
-                        item.message.role === 'assistant' ? {expandThinking: true} : null));
-                }
-                if (segReasoning) {
-                    body.appendChild(renderProcessThinking(finalItem.message, finalItem.index));
-                }
-                fold.appendChild(body);
-                return body;
-            };
-            segEnsureBody.push(ensureBody);
-            if (isFoldHead) {
-                const head = document.createElement('button');
-                head.type = 'button';
-                head.className = 'ai-process-head';
-                head.disabled = !hasBody;
-                const chev = document.createElement('span');
-                chev.className = 'ai-process-chev';
-                chev.innerHTML = iconSvg('chevron-down');
-                if (!hasBody) chev.style.visibility = 'hidden';
-                const label = document.createElement('span');
-                label.className = 'ai-process-label';
-                // 流式时计时器在底部状态条（.ai-streaming-bar），fold 头只显示状态文本
-                label.textContent = turnRunning ? '处理中' : processFoldLabel(group, finalItem, turnRunning, live);
-                head.append(chev, label);
-                head.addEventListener('click', () => {
-                    if (!hasBody) return;
-                    // 以用户点的折叠头为锚：开合会改变消息区高度（同一轮被提问卡隔开的续段
-                    // 也跟着一起开合），不补偿就把正在看的这行顶走。先量锚点在视口里的位置。
-                    const anchorBefore = head.getBoundingClientRect().top;
-                    const scrollBefore = host.scrollTop;
-                    const next = fold.classList.contains('collapsed');
-                    processFoldState.set(key, next);
-                    // 轮次还在跑时记下「用户手动碰过」，等轮次结束后丢弃这条记忆。
-                    if (turnRunning) processFoldTouched.add(key);
-                    else processFoldTouched.delete(key);
-                    // 同一轮被提问卡隔开的所有段落一起开合：只有一条折叠条，不能各段不同步。
-                    // next = true 表示即将展开——先把各段懒建的 body 补齐，再统一撤掉 collapsed。
-                    if (next) segEnsureBody.forEach((fn) => fn());
-                    for (const node of host.querySelectorAll('.ai-process')) {
-                        if (node.dataset.processKey === key) node.classList.toggle('collapsed', !next);
-                    }
-                    // 开合后把锚点拉回原来的视口位置。用 scrollTop 的差值而非直接写回
-                    // scrollBefore：若用户此刻贴底（在底部点开最后一条），补偿后仍应贴底，
-                    // 不该被拽回原位。量不到布局（后台宿主 display:none）就跳过。
-                    if (host.clientHeight > 0) {
-                        const delta = anchorScrollDelta(anchorBefore, head.getBoundingClientRect().top);
-                        if (delta) host.scrollTop = scrollBefore + delta;
-                        // 同步滚动监听的基准，避免这次程序位移被当成用户上滚而解除贴底。
-                        scrollLastTop = host.scrollTop;
-                        scrollGesture.reset();
-                        shrinkBurst.reset();
-                    }
-                });
-                fold.appendChild(head);
-            }
-            // 始终折叠 + 流式：即使默认收起也预建 body，增量更新才找得到节点，
-            // 用户中途点开折叠头看到的是当前内容而非空白/旧签名（R1 护栏）。
-            if (hasBody && shouldEnsureBody(expanded, turnRunning, settings.aiAlwaysCollapse === true)) ensureBody();
-            host.appendChild(fold);
-        });
-        if (finalItem) {
-            const showFinal = finalHasBody;
-            if (showFinal) renderMessage(finalItem.message, finalItem.index, session, host,
-                Object.assign({}, turnOptions, {hideThinking: !streamingFinal}));
-        }
-        if (summaryItem && (!turnRunning || !live || live.assistant !== summaryItem.message)) {
-            host.appendChild(changesSummaryBlock(summaryItem.message, session));
-        }
-    }
-
 
     // 看板娘文案池与轮换索引见 ai-mascot-phrases.ts（纯逻辑 + 单测护栏），此处只做接线。
 
@@ -4658,6 +4299,31 @@ export function createAIPanel(options) {
         AI_USER_FOLD_PX: AI_USER_FOLD_PX,
     });
     const renderMessage = (...args) => messageRenderMod.renderMessage(...args);
+
+    // 轮次块（一轮对话的外壳 + 压缩摘要卡）：实现在 chat/ai-transcript-blocks.ts（提交 6）。
+    // 放在 renderMessage 之后构造：块渲染要调它，早于本行会撞 TDZ。
+    const transcriptBlocksMod = createAITranscriptBlocks({
+        ui: aiUiPort,
+        blocks: {
+            message: (message, index, session, parent, options) => renderMessage(message, index, session, parent, options),
+            // 思考链依赖消息内容增强链（代码高亮 / 图片解析 / 文件引用），仍留在宿主
+            thinking: (message, index) => renderProcessThinking(message, index),
+            changesSummary: (message, session) => changesSummaryBlock(message, session),
+        },
+        msgHost: () => msgHost(),
+        streamOf: (sessionId) => streamOf(sessionId),
+        currentSession,
+        settings,
+        thinkFoldState,
+        // 程序化滚动后同步基准 + 清手势（三个容器属滚动跟随域，不交给模块）
+        noteProgrammaticScroll: (host, top) => {
+            scrollLastTop = top;
+            scrollGesture.reset();
+            shrinkBurst.reset();
+        },
+        sidecarStateOf: (sessionId) => archivedSidecarPages.get(sessionId),
+        ensureArchivedSidecar: (session) => { void ensureArchivedSidecar(session); },
+    });
 
     // 应用注入的消息（Git 快捷操作 / 定时任务）：全宽卡片 + 来源标识，不用用户胶囊；
     // 指令全文默认收起，点「查看指令」展开。
@@ -12895,7 +12561,7 @@ async function requestApproval(session, toolMessage, info) {
                 session.archivedUsage = null;
                 // 显式清空：写盘兜底据此放行 null（否则归档段旧值会被塞回来）
                 session._archivedUsageCleared = true;
-                archivedFlowOpen.delete(session.id);
+                transcriptBlocksMod.forgetArchivedFlow(session.id);
                 // 清空要真正抹掉磁盘上的历史，而不是追加 reset 事件继续留着明文。
                 if (sessionUseDisk()) sessionStore.resetSession(session);
                 session._loadError = '';

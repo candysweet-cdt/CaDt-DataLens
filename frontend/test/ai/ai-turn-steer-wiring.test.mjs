@@ -252,11 +252,13 @@ test('插话可见性：会话滑轨列出插话（同轮号 + 标记），回�
     // 呈现层：结构面板「会话结构」来源已下线，插话标记由会话滑轨承担
     assert.match(rail, /ai-rail-tick-steer/);
     // 回合折叠：插话切成独立段，整条渲染在折叠区外
-    const turn = sliceBetween(panel, 'function renderTurn(group, session, isLastGroup, parent, extraOptions) {', '// 看板娘文案池与轮换索引见 ai-mascot-phrases.ts');
+    // 提交 6：renderTurn 搬进 chat/ai-transcript-blocks.ts
+    const blocksSrc = read('../../src/ai/chat/ai-transcript-blocks.ts');
+    const turn = sliceBetween(blocksSrc, 'function renderTurn(group: GroupLike, session: SessionLike, isLastGroup: boolean, parent: Element | null, extraOptions?: any) {', 'function renderArchivedSummaryCard(');
     assert.match(turn, /if \(item\.message\.steer\) \{/);
     assert.match(turn, /segments\.push\(\{steer: item\}\)/);
     assert.match(turn, /if \(seg\.steer\) \{/);
-    assert.match(turn, /renderMessage\(seg\.steer\.message, seg\.steer\.index, session, host, turnOptions\)/);
+    assert.match(turn, /deps\.blocks\.message\(seg\.steer\.message, seg\.steer\.index, session, host, turnOptions\)/);
     assert.match(turn, /!seg\.steer &&/);
 });
 

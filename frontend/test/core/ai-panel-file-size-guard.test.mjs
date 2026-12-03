@@ -241,7 +241,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 16330 → 16280 → 15943（2026-12-03 提交 5）：消息原地编辑（364 行）搬进
 // chat/ai-inline-edit-controller.ts（20 例测试，含最小假 DOM 的结构与按键验证）。
 // 这批净减最多，因为搬走的是面板里最长的一段「读 DOM → 改数据 → 起轮」。
-const PANEL_BASELINE_LINES = 15943;
+// 15943 → 15608（2026-12-03 提交 6）：轮次块渲染（renderTurn 174 + 压缩摘要卡 120 +
+// 工具等待判定 10 + 终项 18 + 折叠文案 11）搬进 chat/ai-transcript-blocks.ts（13 例测试）。
+const PANEL_BASELINE_LINES = 15609;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

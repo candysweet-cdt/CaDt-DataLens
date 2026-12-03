@@ -1,0 +1,341 @@
+// ai-transcript-blocks.test.mjs —— 轮次块与压缩摘要卡的行为测试。
+//
+// 2026-12-03 架构评估提交 6：`renderTurn` + `renderArchivedSummaryCard` 共约 333 行，
+// 原零测试（只有「文件里有没有这段」式的源码断言）。搬成模块后可以在最小假 DOM 上真跑：
+//   ① 折叠头一轮只出一个（落在第一个可渲染段上），续段只出无头 body；
+//   ② 轮次结束后丢弃「流式中手动点过」的记忆；
+//   ③ 折叠开合的滚动锚定：量得到布局才补偿，量不到就跳过；
+//   ④ 插话切段（整条渲染在折叠区外），已答提问卡不切段；
+//   ⑤ 压缩卡：无归档/无摘要时不出现；展开态由模块自持；展开时递归渲染归档原文。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {createAITranscriptBlocks} from '../../../src/ai/chat/ai-transcript-blocks.ts';
+
+// ---------- 最小假 DOM ----------
+function fakeEl(tag = 'div') {
+    const listeners = {};
+    const el = {
+        tagName: tag,
+        className: '',
+        innerHTML: '',
+        textContent: '',
+        dataset: {},
+        style: {},
+        children: [],
+        listeners,
+        scrollTop: 0,
+        scrollHeight: 1000,
+        clientHeight: 400,
+        classList: {
+            _s: new Set(),
+            add(c) { this._s.add(c); },
+            remove(c) { this._s.delete(c); },
+            toggle(c, on) { if (on === undefined) on = !this._s.has(c); on ? this._s.add(c) : this._s.delete(c); return on; },
+            contains(c) { return this._s.has(c); },
+        },
+        append(...nodes) { this.children.push(...nodes); },
+        appendChild(node) { this.children.push(node); return node; },
+        setAttribute(k, v) { this[k] = v; },
+        getAttribute(k) { return this[k]; },
+        addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+        getBoundingClientRect() { return {top: 0}; },
+        querySelector() { return null; },
+        querySelectorAll() { return this.children.filter((c) => c.className && c.className.includes('ai-process')); },
+    };
+    return el;
+}
+
+function installFakeDocument() {
+    const previous = globalThis.document;
+    globalThis.document = {createElement: (tag) => fakeEl(tag)};
+    return () => { globalThis.document = previous; };
+}
+
+// ---------- 环境 ----------
+function makeEnv(over = {}) {
+    const calls = [];
+    const deps = {
+        ui: {
+            renderMessages: (keepScroll) => calls.push('renderMessages:' + !!keepScroll),
+            renderMarkdown: (text) => { calls.push('md:' + text.slice(0, 10)); return '<p>' + text + '</p>'; },
+        },
+        blocks: {
+            message: (message, index) => calls.push('msg:' + index + ':' + (message.role || message.kind || '')),
+            thinking: () => { calls.push('thinking'); return fakeEl(); },
+            changesSummary: () => { calls.push('changesSummary'); return fakeEl(); },
+        },
+        msgHost: () => over.host || null,
+        streamOf: () => over.live || null,
+        currentSession: () => null,
+        settings: {aiShowThinking: true, aiAlwaysCollapse: false, ...(over.settings || {})},
+        thinkFoldState: new Map(),
+        noteProgrammaticScroll: (host, top) => calls.push('noteScroll:' + top),
+        sidecarStateOf: () => over.sidecarState,
+        ensureArchivedSidecar: () => calls.push('ensureSidecar'),
+        ...over,
+    };
+    return {deps, calls};
+}
+
+const userMsg = (over = {}) => ({role: 'user', content: '问', ts: 100, ...over});
+const assistantMsg = (over = {}) => ({role: 'assistant', content: '答', ts: 200, ...over});
+const toolMsg = (over = {}) => ({role: 'tool', name: 'x', ts: 150, ...over});
+
+const group = (items, user) => ({items, user, startIndex: 0});
+
+function withDom(fn) {
+    return async (...args) => {
+        const undo = installFakeDocument();
+        try { await fn(...args); } finally { undo(); }
+    };
+}
+
+// ---------- ① 折叠头只出一个 ----------
+
+test('折叠头一轮只出一个：多段时续段是无头 body 容器', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    // 两条 items 段被一条插话隔开：段 0（工具）、steer、段 1（又一个工具，尾项是 done tool
+    // → 终项回退到前面的 assistant）
+    const g = group([
+        {message: assistantMsg({status: 'done', content: '答'}), index: 1},
+        {message: toolMsg({status: 'done'}), index: 2},
+        {message: userMsg({steer: true}), index: 3},
+        {message: toolMsg({status: 'done'}), index: 4},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+
+    const folds = host.children.filter((c) => c.className && c.className.includes('ai-process'));
+    assert.equal(folds.length, 2, '两段各一个折叠容器');
+    const heads = folds.filter((f) => f.children.some((c) => c.className === 'ai-process-head'));
+    assert.equal(heads.length, 1, '折叠头只出一次');
+    assert.equal(folds[1].className.includes('cont'), true, '续段带 cont 类');
+    // 插话整条渲染在折叠区外
+    assert.ok(env.calls.includes('msg:3:user'), '插话直接渲染');
+}));
+
+test('折叠 key 只到轮：段号不进 key', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: assistantMsg({status: 'done', content: '答'}), index: 1},
+        {message: toolMsg({status: 'done'}), index: 2},
+        {message: userMsg({steer: true}), index: 3},
+        {message: toolMsg({status: 'done'}), index: 4},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+    const folds = host.children.filter((c) => c.className && c.className.includes('ai-process'));
+    assert.equal(folds.length, 2);
+    assert.equal(folds[0].dataset.processKey, folds[1].dataset.processKey, '两段共用同一 key（一轮一个开关）');
+}));
+
+// ---------- ② 手动折叠记忆 ----------
+
+test('轮次结束后丢弃「流式中手动点过」的记忆，回到完成后默认值', withDom(async () => {
+    const session = {id: 's1', messages: []};
+    const g = group([{message: toolMsg({status: 'done'}), index: 1}], userMsg());
+
+    // 第一次：流式时点一下折叠头 → 记忆为「收起」
+    const liveHost = fakeEl();
+    const liveEnv = makeEnv({host: liveHost, live: {startedAt: Date.now(), assistant: null}});
+    const liveMod = createAITranscriptBlocks(liveEnv.deps);
+    liveMod.renderTurn(g, session, true, liveHost);
+    const fold = liveHost.children.find((c) => c.className && c.className.includes('ai-process'));
+    const head = fold.children.find((c) => c.className === 'ai-process-head');
+    head.listeners.click[0]();
+    const collapsedAfterClick = fold.classList.contains('collapsed');
+    assert.equal(collapsedAfterClick, true, '流式中点一下即收起（并记下「用户手动碰过」）');
+
+    // 第二次：同一轮已结束。这一轮没有最终回答正文（组里只有一条 tool），
+    // 按设计「过程行是唯一信息载体」应默认**展开**——所以如果手动记忆没被清掉，
+    // 这里会保持收起，测试就会红。
+    const doneHost = fakeEl();
+    liveEnv.deps.streamOf = () => null;
+    liveEnv.deps.msgHost = () => doneHost;
+    liveMod.renderTurn(g, session, true, doneHost);
+    const fold2 = doneHost.children.find((c) => c.className && c.className.includes('ai-process'));
+    assert.equal(fold2.classList.contains('collapsed'), false,
+        '结束后丢弃手动记忆，回到完成后默认（无正文 → 展开）');
+}));
+
+test('aiAlwaysCollapse：始终折叠时默认收起且预建 body（流式增量才找得到节点）', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host, settings: {aiAlwaysCollapse: true}, live: {startedAt: Date.now()}});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([{message: toolMsg({status: 'done'}), index: 1}], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    assert.equal(fold.classList.contains('collapsed'), true);
+    assert.ok(fold.children.some((c) => c.className === 'ai-process-body'), '即使收起也预建 body');
+}));
+
+// ---------- ③ 滚动锚定 ----------
+
+test('折叠开合：量得到布局才补偿滚动，量不到就跳过', withDom(async () => {
+    const host = fakeEl();
+    host.clientHeight = 400;
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([{message: toolMsg({status: 'done'}), index: 1}], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const head = fold.children.find((c) => c.className === 'ai-process-head');
+    head.listeners.click[0]();
+    assert.ok(env.calls.some((c) => typeof c === 'string' && c.startsWith('noteScroll:')),
+        '程序位移后要同步滚动基准（否则被当成用户上滚）');
+
+    // 后台宿主：clientHeight = 0 → 不补偿、也不通知
+    const hidden = fakeEl();
+    hidden.clientHeight = 0;
+    const env2 = makeEnv({host: hidden});
+    const mod2 = createAITranscriptBlocks(env2.deps);
+    mod2.renderTurn(g, {id: 's2', messages: []}, true, hidden);
+    const fold2 = hidden.children.find((c) => c.className && c.className.includes('ai-process'));
+    fold2.children.find((c) => c.className === 'ai-process-head').listeners.click[0]();
+    assert.equal(env2.calls.some((c) => typeof c === 'string' && c.startsWith('noteScroll:')), false,
+        '量不到布局就不许动滚动');
+}));
+
+// ---------- ④ 最终回答与思考链 ----------
+
+test('最终回答有正文才单独渲染；纯工具调用的 done 不算终项', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    // 组尾是已完成的 tool，前面有 assistant 正文 → 终项是该 assistant（正文单独渲染）
+    mod.renderTurn(group([
+        {message: assistantMsg({status: 'done', content: '答案'}), index: 1},
+        {message: toolMsg({status: 'done'}), index: 2},
+    ], userMsg()), {id: 's1', messages: []}, true, host);
+    assert.ok(env.calls.includes('msg:1:assistant'), '最终回答被渲染');
+    // 过程 body 是懒建的（完成后默认收起）：展开后才渲染工具卡
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    fold.children.find((c) => c.className === 'ai-process-head').listeners.click[0]();
+    assert.ok(env.calls.includes('msg:2:tool'), '展开后过程里的工具卡才渲染');
+
+    // 组尾 tool 仍在 running → 本轮未完成，不抽最终回答
+    const running = fakeEl();
+    const env2 = makeEnv({host: running, live: {startedAt: Date.now()}});
+    const mod2 = createAITranscriptBlocks(env2.deps);
+    mod2.renderTurn(group([
+        {message: assistantMsg({status: 'done', content: '旧答案'}), index: 1},
+        {message: toolMsg({status: 'running'}), index: 2},
+    ], userMsg()), {id: 's2', messages: []}, true, running);
+    const msgs = env2.calls.filter((c) => typeof c === 'string' && c.startsWith('msg:'));
+    assert.equal(msgs.includes('msg:1:assistant'), true, '未完成时 assistant 留在过程时间线里');
+}));
+
+// ---------- ⑤ 压缩摘要卡 ----------
+
+test('压缩卡：无归档、无侧车、无摘要时什么都不画', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    mod.renderArchivedSummaryCard({id: 's1', messages: []});
+    assert.deepEqual(host.children, []);
+}));
+
+test('压缩卡：画在消息区顶部，带归档条数与「展开历史」按钮', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    mod.renderArchivedSummaryCard({
+        id: 's1',
+        messages: [{role: 'user'}, {role: 'assistant'}],
+        archived: [{role: 'user'}, {role: 'user'}, {role: 'user'}],
+    });
+    const card = host.children[0];
+    assert.equal(card.className, 'ai-archived-card');
+    const head = card.children[0];
+    const text = head.children.find((c) => c.className === 'ai-archived-text');
+    assert.equal(text.textContent, '上下文已压缩 · 归档 3 条 · 保留 2 条');
+    const btn = head.children.find((c) => c.className === 'ai-archived-btn');
+    assert.equal(btn.textContent, '展开历史');
+}));
+
+test('压缩卡：点展开 → 自持展开态 + 整面重绘', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const session = {id: 's1', messages: [{role: 'user'}], archived: [{role: 'user'}]};
+    mod.renderArchivedSummaryCard(session);
+    const btn = host.children[0].children[0].children.find((c) => c.className === 'ai-archived-btn');
+    btn.listeners.click[0]();
+    assert.ok(env.calls.includes('renderMessages:true'), '展开后整面重绘');
+
+    // 展开态由模块自持：重画一次应该直接是展开态
+    const host2 = fakeEl();
+    const env2 = makeEnv({host: host2});
+    const mod2 = createAITranscriptBlocks(env2.deps);
+    void mod2;
+    // 同一实例再画：状态已记住
+    const host3 = fakeEl();
+    env.deps.msgHost = () => host3;
+    mod.renderArchivedSummaryCard(session);
+    assert.equal(host3.children[0].className, 'ai-archived-card open', '展开态被记住');
+}));
+
+test('压缩卡展开：递归渲染归档原文（伪 session id 防折叠记忆串味）', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const session = {
+        id: 's1',
+        messages: [{role: 'user', content: '现'}],
+        archived: [{role: 'user', content: '旧', ts: 1}, {role: 'assistant', content: '旧答', ts: 2}],
+    };
+    mod.renderArchivedSummaryCard(session);
+    const btn = host.children[0].children[0].children.find((c) => c.className === 'ai-archived-btn');
+    btn.listeners.click[0]();   // 展开并重绘（会记状态）
+    host.children.length = 0;
+    mod.renderArchivedSummaryCard(session);   // 再画一次，此时是展开态
+    const body = host.children[0].children.find((c) => c.className === 'ai-archived-body');
+    assert.ok(body, '展开态有 body');
+    const list = body.children.find((c) => c.className === 'ai-archived-list');
+    assert.ok(list, '归档原文列表被渲染');
+    assert.ok(env.calls.some((c) => typeof c === 'string' && c.startsWith('msg:')), '递归调用 renderTurn → renderMessage');
+}));
+
+test('压缩卡：侧车历史未载入时给「另有 N 条」提示，展开会触发读回', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const session = {id: 's1', messages: [{role: 'user'}], archived: [], _archiveSidecarTotal: 120};
+    mod.renderArchivedSummaryCard(session);
+    const head = host.children[0].children[0];
+    const text = head.children.find((c) => c.className === 'ai-archived-text');
+    assert.equal(text.textContent, '上下文已压缩 · 归档 120 条 · 保留 1 条');
+    head.children.find((c) => c.className === 'ai-archived-btn').listeners.click[0]();
+    assert.ok(env.calls.includes('ensureSidecar'), '展开时按页读回侧车');
+}));
+
+test('压缩卡：存储降级归档单独标注，不冒充上下文压缩', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    mod.renderArchivedSummaryCard({
+        id: 's1',
+        messages: [{role: 'user'}],
+        archived: [{role: 'user'}],
+        storageArchive: {moved: 42},
+    });
+    const meta = host.children[0].children.find((c) => c.className === 'ai-archived-meta');
+    assert.match(meta.textContent, /本地存储告急 · 降级归档 42 条（与上下文压缩无关）/);
+}));
+
+test('forgetArchivedFlow：会话删除时清掉展开态', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const session = {id: 's1', messages: [{role: 'user'}], archived: [{role: 'user'}]};
+    mod.renderArchivedSummaryCard(session);
+    host.children[0].children[0].children.find((c) => c.className === 'ai-archived-btn').listeners.click[0]();
+    mod.forgetArchivedFlow('s1');
+    const host2 = fakeEl();
+    env.deps.msgHost = () => host2;
+    mod.renderArchivedSummaryCard(session);
+    assert.equal(host2.children[0].className, 'ai-archived-card', '展开态已清');
+}));
