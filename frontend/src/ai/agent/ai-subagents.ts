@@ -625,13 +625,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 与 HUD 互引：teamMod 先声明、后赋值，HUD 的 onAgentsChanged 经闭包延迟读取。
     let teamMod: any = null;
 
-    // 头部 HUD（phase3 A4b 拆出的同域兄弟模块）：ctx 同源直传；运行态注册表（const Map 活引用）
-    // 与运行时动作 / 视图入口经 extras 注入。留守侧调用点（运行时刷新 / 派单归属判定）与
-    // 返回面经同名惰性别名零改动。
-    // TODO(依赖倒置 P1)：createAIHeadHud 需要的 agentRegistry, bgJobIndex, openAgentTeamTab, renderChipsPopExtra
-    // 不在本模块的 Deps 里——head-hud 用 ctx.bgJobIndex.values()（ai-head-hud.ts:130）**无兜底**，ai-subagents 没提供；四个键同样缺。
-    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
-    const hudMod = createAIHeadHud(ctx as any, {
+    // HUD 与会话徽标读取子代理域持有的同一份注册表和后台作业索引。
+    const hudMod = createAIHeadHud({
+        ui: ctx.ui, agentRegistry, bgJobIndex, currentSession, el, flash, getChipsPopKind,
+        getSessions, openTermTab, panel, reconcileBgJobs, sessionById, setChipsPopKind,
+    }, {
         subAgents, subAgentRecords,
         unseenInboxCount,
         openAgentView,

@@ -39,8 +39,8 @@ export type AIHeadHudDeps = {
     flash: (...args: any[]) => any;
     getChipsPopKind: (...args: any[]) => any;
     getSessions: (...args: any[]) => any;
-    openAgentTeamTab: (...args: any[]) => any;
-    openTermTab: (...args: any[]) => any;
+    openAgentTeamTab?: (...args: any[]) => any;
+    openTermTab?: ((...args: any[]) => any) | null;
     panel: HTMLElement;
     reconcileBgJobs: (...args: any[]) => any;
     sessionById: (...args: any[]) => any;

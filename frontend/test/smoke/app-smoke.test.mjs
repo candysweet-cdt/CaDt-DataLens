@@ -19,8 +19,9 @@
 //   3) 视图切换：树视图 → 代码视图，Ace 里是原始 JSONL 文本
 //   4) 查找：Ctrl+F 打开查找条 → 输入 → 命中计数（Ace 会话 + 查找条联动）
 //   5) 另一种格式：整页重载 ?csv → 数据表（表头 + 行数）
+//   6) AI 面板：从空列表创建初始会话、恢复旧版会话，并检查启动异常日志
 //
-// 已知测不到的东西（别指望它）：AI 面板与任何真模型对话、终端 ConPTY、插件加载、
+// 已知测不到的东西（别指望它）：真实模型对话、终端 ConPTY、插件加载、
 // 多窗口/跨窗事件、WebView2 与 Wails 绑定（浏览器里走的是 mock 后端，Go 侧一行都不跑）、
 // 视觉与布局（只断言 DOM 文本与结构，不做像素比对）。
 
@@ -176,31 +177,25 @@ test('另一格式：整页重载 ?csv 后渲染数据表', async () => {
     assert.deepEqual(JSON.parse(await page.evaluate('JSON.stringify(window.__early || [])')), []);
 });
 
-// 回归：启动期 TDZ（2026-12 客户报障）
-//
-// createSessionData 会读 desktopMod.installedCount()，而 desktopMod 在同一份
-// ai-panel.js 的后段才 const 创建；调用链是
-//   let sessions = loadAISessions()（文件前段）
-//     → 无可恢复会话时兜底 makeSessionWithRoot() → createSessionData()
-// 那行前面是 && 短路，所以只有「defaultDesktopControl 开启」才会真的执行到，
-// 于是长期藏着：默认配置下永远不会走到。
-//
-// 一旦触发，异常会在模块求值早期抛出，整个模块剩下的顶层语句全部不执行——
-// 界面外壳还在，但事件没接上，表现为「有形、点着全死」，且下次启动仍无会话
-// → 再次进入同一分支 → 永久打不开。
+async function readBootedAISessions(page) {
+    const bootError = `(window.__mockLogs || []).find((line) => line.includes('AI 面板启动失败'))`;
+    // bridge-ui 会记录面板启动异常，然后继续恢复主窗口。等待面板本身完成装配。
+    await page.waitFor(`!!window.__lens?.aiPanel || !!${bootError}`);
+    const failure = await page.evaluate(`${bootError} || null`);
+    assert.equal(failure, null, failure || 'AI 面板启动未完成');
+    return page.evaluate(`(async () => {
+        const panel = window.__lens.aiPanel;
+        await panel.whenReady();
+        return panel.bridgeListSessions();
+    })()`);
+}
+
 test('启动：新会话默认开启桌面控制时，无会话兜底不炸（TDZ 回归）', async () => {
     const page = state.page;
-    // 关键：桌面控制开关**不在后端配置里**，而是 localStorage 的 datalens-ai
-    // （AI_CONFIG_KEY）。ai-panel 用 loadAIConfig() 同步读它，紧接着 loadAISessions()
-    // 走无会话兜底 → createSessionData 会执行到 `desktopMod.installedCount()`。
-    //
-    // 必须在**页面脚本执行前**注入：事后 evaluate 设值会被启动流程里的
-    // 后端配置加载覆盖回 false（mock 的 AIConfigRead 返回空），实测读回来永远是 false。
+    // 首次启动要走空列表兜底，配置和会话均在页面脚本执行前写入。
     const init = await page.addInitScript(`
-        try {
-            localStorage.setItem('datalens-ai',
-                JSON.stringify({defaultDesktopControl: true}));
-        } catch (e) { /* 隐私模式等：忽略，让用例自然失败而不是抛在这里 */ }
+        localStorage.setItem('datalens-ai', JSON.stringify({defaultDesktopControl: true}));
+        localStorage.setItem('datalens-ai-sessions', '[]');
     `);
     try {
         await page.navigate(state.server.url + '?jsonl&tdz=1');
@@ -218,6 +213,54 @@ test('启动：新会话默认开启桌面控制时，无会话兜底不炸（TD
         const early = JSON.parse(await page.evaluate('JSON.stringify(window.__early || [])'));
         assert.deepEqual(early, [], '启动期有未捕获异常（多为 TDZ）：\n' + early.join('\n'));
         assert.equal(await page.evaluate('document.title'), 'sample.jsonl - CaDt-DataLens');
+        const sessions = await readBootedAISessions(page);
+        assert.equal(sessions.length, 1, '空列表应创建一个初始会话');
+        assert.equal(sessions[0].active, true);
+    } finally {
+        await init.dispose();
+    }
+});
+
+test('命令面板：可搜索工具菜单的子项并打开操作记录标签页', async () => {
+    const page = state.page;
+    await page.pressKey('P', {modifiers: 10, code: 'KeyP', virtualKeyCode: 80});
+    await page.waitFor(`document.activeElement.id === 'palette-input'`);
+    await page.insertText('操作记录');
+    await page.waitFor(`document.querySelectorAll('#palette-list .palette-item').length === 1`);
+    assert.equal(await page.textOf('#palette-list .quick-switch-label'), '操作记录');
+    assert.equal(await page.evaluate(`!!document.querySelector('#palette-list .palette-item-icon svg')`), true);
+    await page.pressKey('Enter', {code: 'Enter', virtualKeyCode: 13});
+    await page.waitFor(`document.querySelector('#editor .tab.active')?.textContent.includes('操作记录')`);
+});
+
+test('标题栏：窗口按钮通过运行时执行最小化、最大化和关闭', async () => {
+    const page = state.page;
+    await page.navigate(state.server.url + '?jsonl&winctl');
+    await page.waitFor(`document.getElementById('st-mode').textContent === 'JSONL · 树视图'`, {timeoutMs: 20000});
+    assert.equal(await page.evaluate(`document.getElementById('wc-max').dataset.tip`), '最大化');
+
+    await page.click('#wc-min');
+    await page.click('#wc-max');
+    await page.waitFor(`document.getElementById('wc-max').dataset.tip === '还原'`);
+    await page.click('#wc-close');
+    assert.deepEqual(await page.evaluate(`window.__mockRt._calls.filter((call) => /^(min|toggle:.*|close|quit)$/.test(call))`),
+        ['min', 'toggle:true', 'close']);
+    assert.deepEqual(await page.evaluate(`window.__early || []`), []);
+});
+
+test('AI 面板启动时恢复已有的本地会话（旧版存储）', async () => {
+    const page = state.page;
+    const saved = {id: 'startup-legacy', title: '已保存的会话', messages: [{role: 'user', content: '保留正文'}]};
+    const init = await page.addInitScript(`
+        localStorage.setItem('datalens-ai-storage', 'legacy');
+        localStorage.setItem('datalens-ai-sessions', JSON.stringify([${JSON.stringify(saved)}]));
+    `);
+    try {
+        await page.navigate(state.server.url + '?jsonl&legacyStartup');
+        const sessions = await readBootedAISessions(page);
+        assert.deepEqual(sessions.map(({id, title, messages, active}) => ({id, title, messages, active})), [
+            {id: saved.id, title: saved.title, messages: 1, active: true},
+        ]);
     } finally {
         await init.dispose();
     }

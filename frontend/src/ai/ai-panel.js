@@ -756,10 +756,7 @@ export function createAIPanel(options) {
         updateCtxBanner: (...args) => updateCtxBanner(...args),
     };
 
-    // ── 以下两个模块提前创建（2026-12 TDZ 修复）──────────────────────────
-    // 它们原本在文件后段，但 createSessionData() 会读 desktopMod.installedCount()，
-    // 而 createSessionData 经「启动时无可恢复会话」的兜底路径在下面几行就会执行。
-    // 两者只依赖 backend / flash / mcpMod 与两个提升函数，提前无副作用。
+    // 首次启动创建占位会话时，createSessionData() 会读取 desktopMod 的可用性。
     // 工具定义表与权限档工具清单（阶段 3 拆出：ai-tool-defs.js）
     // MCP 客户端前端逻辑层（ai-mcp.js）：registry 只被 Go 的整代快照替换（§5.4）
     const mcpMod = createMcpModule({backend, flash});
@@ -776,8 +773,6 @@ export function createAIPanel(options) {
     });
 
     let config = loadAIConfig();
-    // 会话列表本体与加载态在 ai/session/ai-session-list-state.ts（S2）。
-    initSessionList(loadAISessions());
 
     // 2026-12：会话列表的唯一写入口（方案 docs/unfinished-plans/ai-panel-session-registry.md）。
     // P1 只构造、不替换任何调用点——注册表要先把行为测试铺够，再逐批接管那 21 个写点。
@@ -1241,8 +1236,7 @@ export function createAIPanel(options) {
         try {
             ref = sessionModelRef();
         } catch (e) {
-            // 启动期 `let sessions = loadAISessions()` 的初始化过程中就会建占位会话，
-            // 此时 sessions 还在 TDZ，问不到当前会话，只能用窗口默认。
+            // 取不到当前会话的模型时，沿用窗口默认值。
             ref = null;
         }
         return {
@@ -2815,8 +2809,6 @@ export function createAIPanel(options) {
     });
     worktreeMod.mountChip();
     worktreeMod.pruneStartup();
-    // 启动即按当前会话同步胶囊（恢复的会话 meta 里有 worktree 字段，占位也能显示）
-    worktreeMod.syncChip(currentSession());
 
     // 定时任务 / 计时器的装配在 compose/settings-factory.ts（B5）；两个急切调用留在原位。
     timerMod.syncFromBackend();
@@ -4315,8 +4307,8 @@ export function createAIPanel(options) {
         },
         dirs: {
             app: getAIAppDir,
-            home: toolsFunctions.getAIHomeDir,
-            builtinSkills: toolsFunctions.getAIBuiltinSkillsDir,
+            home: () => toolsFunctions.getAIHomeDir(),
+            builtinSkills: () => toolsFunctions.getAIBuiltinSkillsDir(),
         },
         pluginSkills: pluginSkillsMod,
         readText: readTextFile,
@@ -5481,11 +5473,11 @@ async function requestApproval(session, toolMessage, info) {
         },
         mcp: {
             mod: mcpMod,
-            logActivity: toolsFunctions.mcpLogActivity,
+            logActivity: (...args) => toolsFunctions.mcpLogActivity(...args),
             // externalToolsConfig 是 let（用户改绑定要立刻生效）：传 getter 保活引用，不拍快照。
             config: () => externalToolsConfig,
-            toolNames: toolsFunctions.externalMcpToolNames,
-            providerHost: toolsFunctions.externalProviderHost,
+            toolNames: (...args) => toolsFunctions.externalMcpToolNames(...args),
+            providerHost: (...args) => toolsFunctions.externalProviderHost(...args),
         },
         plugin: {toolsMod: pluginToolsMod, auth: (...args) => pluginToolAuth(...args)},
         desktop: {mod: desktopMod},
@@ -8958,7 +8950,7 @@ async function requestApproval(session, toolMessage, info) {
         listSkills,
         pickFiles,
         readTextFile,
-        readVideoFile: toolsFunctions.readVideoFile,
+        readVideoFile: (...args) => toolsFunctions.readVideoFile(...args),
         settings,
         showContextMenu,
         showImagePreview,
@@ -9237,8 +9229,7 @@ async function requestApproval(session, toolMessage, info) {
         bindSettingsPane();
         applyPanelSettings();
         // 首次读盘没完成时 renderMessages 内部会画加载态，读盘结束后再画真内容；
-        // 会话级 chrome（流式按钮 / 提醒 / 计时 / 隔离芯片）一并统一刷新——
-        // 上面的 activeSessionId 兜底改指后，构造期的那次 syncChip 可能已指向旧会话
+        // 按选中的会话统一刷新流式按钮、提醒、计时和隔离芯片。
         syncActiveSessionUI();
         panel.classList.toggle('hidden', floatWindow ? false : !settings.aiPanelOpen);
         refreshDockFill();
@@ -9674,6 +9665,8 @@ async function requestApproval(session, toolMessage, info) {
     function boot() {
         if (bootState.done) return;
         bootState.done = true;
+        // 首批会话依赖 sessionDomain 的旧存储加载器，空列表也会走会话创建逻辑。
+        initSessionList(loadAISessions());
         init();
         whenConfigReady();
         // 排队消息快照恢复：读盘完成后一次（会话 id 校验过滤已删/归档的条目）。
