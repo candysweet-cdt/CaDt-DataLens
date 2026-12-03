@@ -44,7 +44,7 @@ import {assertNotCognitionPath} from './settings/ai-cognition.ts';
 // 纯格式化函数（已迁出本文件，零依赖）
 import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
-import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
+import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, normalizeFloatMode, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, readRootDirOf, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
@@ -66,7 +66,6 @@ import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
 import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.ts';
-import {showNewSessionPicker} from './session/ai-new-session-picker.ts';
 import {
     spillWanted,
     persistBudgetText,
@@ -202,6 +201,7 @@ import {
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
 // session 域「动作类」装配（导出 / 诊断 / 自省 / 自检 / 查询 / 命令 / 编排会话）
 import {createSessionActionsDomain} from './compose/session-actions-factory.ts';
+import {createSessionCreateDomain} from './compose/session-create-factory.ts';
 // 编排快照 → 会话字段投影的纯计算（提交 3）
 import {projectOrchestrationSnapshot} from './session/ai-orchestration-projection.ts';
 // 用户消息原地编辑的交互与保存流程（提交 5）
@@ -8144,7 +8144,7 @@ async function requestApproval(session, toolMessage, info) {
             mode: () => mode,
             floatWindow: () => floatWindow,
             setMode: (next) => setMode(next),
-            toggleSide: () => togglePanelSide(),
+            toggleSide: () => panelWindow.togglePanelSide(),
         },
         permission: {
             currentScope: () => currentScope(),
@@ -8654,216 +8654,66 @@ async function requestApproval(session, toolMessage, info) {
         if (el.input) el.input.focus();
     }
 
-    // 临时会话（侧栏「新建会话」右侧「⋯」→ 新建临时会话）：一次性对话。
-    // 语义：默认只读、不绑定工作区、不注入 AGENTS.md / 记忆 / 认知索引等工作区知识；
-    // 落盘只作留档（meta.temp），重启后启动加载一律滤掉——对用户来说关掉应用就没了。
-    // 不复用空会话、不接管工作区草稿：它就该是一张干净的白纸。
-    function newTempSession() {
-        if (groupBridge.getPanelView() !== 'session') setPanelView('session');
-        const current = currentSession();
-        // 当前就是一张没写过的临时会话：直接复用（连点不刷一堆空临时会话）
-        if (isTransientSession(current) && !current.archivedAt && !(current.messages || []).length) {
-            pendingEdit = null;
-            flash('当前临时会话为空，已复用');
-            if (el.input) el.input.focus();
-            return;
-        }
-        saveComposerDraft(current && current.id);
-        // 离开的会话若也是「没写过」的空会话（普通或临时）就顺手删掉，别在列表里留占位；
-        // discardVirginOnLeave 自带 active / 支线 / 运行中守卫，对写过的会话是空操作。
-        discardVirginOnLeave(current);
-        const session = createSessionData(AI_TEMP_SESSION_TITLE, {transient: true});
-        pendingEdit = null;
-        // 同 newSession：新建即作废在飞的切换意图
-        invalidatePendingSwitch();
-        sessionRegistry.add(session);
-        setActiveSessionId(session.id, 'new-session');
-        // 立刻落盘，理由同 newSession：别的工作区那条老会话不能把面板带回去
-        cfgWriter.save();
-        // 不接工作区草稿（第二个参数传 null 跳过「空会话接工作区草稿」分支）
-        loadComposerDraft(session.id, null);
-        persistSessions();
-        logActivity('ai.session', session.id, {op: 'create', title: session.title || '', temp: true}, {actor: 'user', source: 'user'});
-        // 临时会话归「未关联工作区」分组：展开并滚到可见，否则点完看不到它
-        sessionListMod.revealSession(session.id, session);
-        syncActiveSessionUI();
-        if (el.input) el.input.focus();
-    }
-
-    // 会话沙盒（侧栏「新建会话」右侧「⋯」→ 新建会话沙盒）：持久会话。
-    // 语义：不绑定工作区，根是应用数据下的会话沙盒目录（批次 F4 的 backing workspace）；
-    // 不注入 AGENTS.md / 记忆 / 认知索引等工作区知识，默认只读（用户可自行提权）。
-    // 与临时会话的区别：标题正常生成、不显示「临时」徽标、重启后仍留在会话列表里。
-    function newNoWorkspaceSession() {
-        if (groupBridge.getPanelView() !== 'session') setPanelView('session');
-        const current = currentSession();
-        // 当前就是一张没写过的会话沙盒：直接复用（连点不刷一堆空会话）。
-        // 排除 _stub：会话沙盒持久保留，重启后会被懒加载成占位（messages 空但正文未读），
-        // 复用它会提示「已复用」却不新建——临时会话读盘被滤、永不成为 _stub，没有这个问题。
-        if (isNoWorkspaceSession(current) && !current._stub && !current.archivedAt && !(current.messages || []).length) {
-            pendingEdit = null;
-            flash('当前会话沙盒为空，已复用');
-            if (el.input) el.input.focus();
-            return;
-        }
-        saveComposerDraft(current && current.id);
-        // 离开的会话若也是「没写过」的空会话就顺手删掉，别在列表里留占位
-        discardVirginOnLeave(current);
-        // 标题留空 → createSessionData 回落「新会话」，首条消息与 AI 标题都能正常生成
-        const session = createSessionData('', {noWorkspace: true});
-        pendingEdit = null;
-        invalidatePendingSwitch();
-        sessionRegistry.add(session);
-        setActiveSessionId(session.id, 'new-session');
-        cfgWriter.save();
-        // 不接工作区草稿（会话沙盒不该吃工作区草稿）
-        loadComposerDraft(session.id, null);
-        persistSessions();
-        logActivity('ai.session', session.id, {op: 'create', title: session.title || '', noWorkspace: true}, {actor: 'user', source: 'user'});
-        // 展开它所在的工作区分组并滚到可见（多工作区下新会话归它自己的分组，
-        // 那个分组若收着或在滚动区外，用户建完看不到它建在哪）
-        sessionListMod.revealSession(session.id, session);
-        syncActiveSessionUI();
-        // 沙盒目录预取：建完就发 IPC，用户写第一条消息时根已经就位（失败按无根处理）
-        sessionBackingWorkspace(session);
-        if (el.input) el.input.focus();
-    }
-
-    // 侧栏「新建会话」右侧的「⋯」：新建方式的菜单（常规 / 临时 / 会话沙盒）
-    function showNewSessionMenu() {
-        if (!showContextMenu) {
-            newSession();
-            return;
-        }
-        const anchor = sessionActionNewMoreBtn || sessionActionNewBtn;
-        if (!anchor) return;
-        const rect = anchor.getBoundingClientRect();
-        showContextMenu([
-            {label: '新建会话', icon: 'plus', description: '绑定当前工作区，权限取「新会话默认读写权限」', action: () => { ensureOpen(); requestNewSession(); }},
-            {label: '新建临时会话', icon: 'clock', description: '只读 · 不绑工作区 · 不注入 AGENTS.md 与记忆，关闭应用后不再显示', action: () => { ensureOpen(); newTempSession(); }},
-            {label: '新建会话沙盒', icon: 'circle', description: '不绑工作区 · 根是应用数据下的会话沙盒 · 不注入 AGENTS.md 与记忆，重启后仍保留在会话列表', action: () => { ensureOpen(); newNoWorkspaceSession(); }},
-        ], rect.left - 120, rect.bottom + 4);
-    }
-
-    // 分组头「+」：在当前工作区直接新建；别的工作区把会话建在它的名下，
-    // 落盘后走软切换（目标工作区在新窗口打开并选中该会话），避免会话落到错误的分组。
-    // 「未关联工作区」组（没有 path）→ 建**会话沙盒**：那一组装的就是不绑工作区的会话，
-    // 在那里点「+」却建出一条绑当前仓库的会话，用户会以为按钮绑错了组。
-    function newSessionInWorkspace(group) {
-        const path = group && group.path ? aiNormalizePath(group.path) : '';
-        if (!path) {
-            newNoWorkspaceSession();
-            return;
-        }
-        // 多工作区下没有「窗口工作区」，取视图根（聚焦会话的工作区）作为「当前在哪」；
-        // 用 windowWorkspacePath 会恒为空 → 下面的 !now 短路 → 丢 path 走 newSession()，
-        // 结果在「日记星辰」组头点「+」却建出一条无根会话（视图跳到「无工作区」）。
-        // 换用 viewRoot 后两种情况都正确：
-        //   path == 视图根 → newSession()（它会把视图根绑给新会话）
-        //   path != 视图根 → 走下面的跨根路径，显式带 path 建会话
-        const now = viewRoot();
-        if (!now || aiWorkspaceKey(path) === aiWorkspaceKey(now)) {
-            newSession();
-            return;
-        }
-        const session = createSessionData();
-        session.workspace = path;
-        pendingEdit = null;
-        sessionRegistry.add(session);
-        persistSessions();
-        logActivity('ai.session', session.id, {op: 'create', title: session.title || ''}, {actor: 'user', source: 'user'});
-        // 建在**别的工作区**名下：展开那个分组并滚到可见，否则用户点完组头「+」
-        // 在当前分组里找不到新会话（它跑到另一个分组去了）。
-        sessionListMod.revealSession(session.id, session);
-        // 先等新会话落盘，目标工作区的新窗口才能按 --ai-session 恢复它。
-        Promise.resolve(sessionStore && sessionStore.flush ? sessionStore.flush() : null)
-            .catch(() => {})
-            .then(() => switchSession(session.id));
-    }
-
-    // ---- harness 窗口的「新建会话」：先选根（最近工作区 / 打开文件夹 / 会话沙盒）----
-    // 非 harness 窗口行为逐字不变（直接 newSession()）。背景见
-    // docs/finished-plans/agent-host-platform.md §4.8：harness 不带工作区，静默建一条无根会话
-    // 会让模型没有可解析的相对路径。
-
-    // 最近工作区：会话表里出现过的 workspace，按最近更新排序（去重后取前 N 个）。
-    function recentSessionWorkspaces(limit) {
-        const best = new Map();
-        for (const item of sessionList()) {
-            const dir = sessionWorkspacePath(item);
-            if (!dir) continue;
-            const key = aiWorkspaceKey(dir);
-            if (!key) continue;
-            const at = Number(item.updatedAt) || 0;
-            const prev = best.get(key);
-            if (!prev || prev.at < at) best.set(key, {dir, at});
-        }
-        return [...best.values()]
-            .sort((a, b) => b.at - a.at)
-            .slice(0, limit || 5)
-            .map((entry) => entry.dir);
-    }
-
-    // 换根 + 在新根上建会话：只切根 + 轻刷（switchRootLight，不跑 lifecycle 钩子），
-    // 再走 newSessionInWorkspace——同根时它就是 newSession()，跨根时回到既有「另一窗口建会话」路径。
-    function adoptWorkspaceForNewSession(dir) {
-        const root = aiTextOf(dir).trim();
-        if (!root) return;
-        // 多工作区窗口**不能**调 switchRootLight：它会把 dir 写进 workspaceFolder，而多工作区
-        // 的窗口级工作区必须恒为空（否则模式 chip / 会话快照槽 / activeSession key 全部跟着错，
-        // 还会连带触发会话切换级联）。这里只建一条带 root 的会话，视图跟随交给会话切换回调。
-        if (!isMultiWorkspace() && typeof opts.switchRootLight === 'function') {
-            try {
-                opts.switchRootLight(root);
-            } catch (e) {
-                // 换根失败不拦建会话：会话自己带 workspace，工具路径按会话根解析仍然对
-                console.debug('[新建会话] switchRootLight 失败：' + ((e && e.message) || e));
-            }
-        }
-        newSessionInWorkspace({path: root});
-    }
-
-    // 「打开文件夹…」：系统目录对话框 → 换根 → 建会话。
-    function pickWorkspaceForNewSession() {
-        if (!backend || typeof backend.OpenFolderDialog !== 'function') {
-            newSession();
-            return;
-        }
-        Promise.resolve(backend.OpenFolderDialog(''))
-            .then((dir) => {
-                const root = aiTextOf(dir).trim();
-                if (!root) return; // 用户取消
-                adoptWorkspaceForNewSession(root);
-            })
-            .catch((e) => flash('打开文件夹失败：' + ((e && (e.message || e)) || e), true));
-    }
-
-    // 「新建会话」统一入口：**始终在当前根建**，不再弹选择器。
-    //   当前根 = 单工作区：窗口工作区；多工作区：聚焦会话的工作区。
-    //   没有当前根（没开文件夹 / 聚焦的是沙盒会话）→ 建成会话沙盒。
-    // 需要挑**别的工作区**时才走按钮右侧的 ⌄（showNewSessionPicker）：挑工作区是例外情况，
-    // 不该成为每次新建的必经步骤。
-    function requestNewSession() {
-        if (!viewRoot()) {
-            newNoWorkspaceSession();
-            return;
-        }
-        newSession();
-    }
-
-    // 按钮右侧 ⌄：列出最近工作区 / 打开文件夹 / 会话沙盒（图3 那份菜单）。
-    function requestNewSessionHere(anchor) {
-        showNewSessionPicker({
-            anchor: anchor || sessionActionNewBtn || el.newBtn || sessionMoreBtn,
-            recents: recentSessionWorkspaces(5),
-            // 多工作区下 windowWorkspacePath() 恒空，选择器就没法标出「当前在哪」。
-            // 用视图根（聚焦会话的工作区）代替。
-            currentWorkspace: viewRoot(),
-            onPickWorkspace: (dir) => adoptWorkspaceForNewSession(dir),
-            onOpenFolder: () => pickWorkspaceForNewSession(),
-            onSandbox: () => newNoWorkspaceSession(),
-        });
-    }
+    // 六种新建入口（常规 / 临时 / 会话沙盒 / 指定工作区 / 分组内 / ⌄ 选择器）的函数体已迁进
+    // compose/session-create-factory.ts（B15）。`newSession` 本身没有搬（提升语义支柱，§1 约束 2），
+    // 工厂经 actions.newSession 调它；下面六个是提升转发壳——2966 的 sessionDomain 端口按值取用
+    // newSessionInWorkspace，3006 的会话列表菜单与 panelDomain 的 sessionActions 按名取用其余几个，
+    // 改成 const 解构会让这些「构造期取值」的调用点命中 TDZ。
+    const sessionCreateMod = createSessionCreateDomain({
+        el,
+        ui: {flash: (...args) => flash(...args)},
+        backend,
+        showContextMenu,
+        view: {
+            kind: () => groupBridge.getPanelView(),
+            set: (...args) => setPanelView(...args),
+            ensureOpen: () => ensureOpen(),
+        },
+        sessions: {
+            current: () => currentSession(),
+            list: () => sessionList(),
+            reveal: (id, session) => sessionListMod.revealSession(id, session),
+            activeUiSync: (...args) => syncActiveSessionUI(...args),
+            setActive: (...args) => setActiveSessionId(...args),
+            registryAdd: (session) => sessionRegistry.add(session),
+            // 有就冲、没有就算了：判定留在宿主（工厂只当它是「落盘后回调」）
+            storeFlush: () => (sessionStore && sessionStore.flush ? sessionStore.flush() : null),
+            persist: () => persistSessions(),
+            log: (...args) => logActivity(...args),
+        },
+        drafts: {
+            save: (...args) => saveComposerDraft(...args),
+            load: (...args) => loadComposerDraft(...args),
+        },
+        lifecycle: {
+            discardVirgin: (session) => discardVirginOnLeave(session),
+            create: (...args) => createSessionData(...args),
+            backing: (...args) => sessionBackingWorkspace(...args),
+        },
+        scope: {
+            viewRoot: () => viewRoot(),
+            pathOf: (session) => sessionWorkspacePath(session),
+            // 多工作区下宿主侧本就没有这个能力（工厂里先判 isMultiWorkspace 再判 typeof）
+            switchRootLight: opts.switchRootLight,
+        },
+        pending: {
+            clearEdit: () => { pendingEdit = null; },
+            invalidateSwitch: () => invalidatePendingSwitch(),
+        },
+        actions: {
+            newSession: () => newSession(),
+            switchSession: (...args) => switchSession(...args),
+            saveConfig: () => cfgWriter.save(),
+        },
+        nodes: {newMore: sessionActionNewMoreBtn, newBtn: sessionActionNewBtn, moreBtn: sessionMoreBtn},
+        tempSessionTitle: AI_TEMP_SESSION_TITLE,
+    });
+    function newTempSession() { return sessionCreateMod.newTempSession(); }
+    function newNoWorkspaceSession() { return sessionCreateMod.newNoWorkspaceSession(); }
+    function showNewSessionMenu() { return sessionCreateMod.showNewSessionMenu(); }
+    function newSessionInWorkspace(group) { return sessionCreateMod.newSessionInWorkspace(group); }
+    function requestNewSession() { return sessionCreateMod.requestNewSession(); }
+    function requestNewSessionHere(anchor) { return sessionCreateMod.requestNewSessionHere(anchor); }
 
     function renameSession(target) {
         const session = target && target.id ? target : currentSession();
@@ -9557,151 +9407,18 @@ async function requestApproval(session, toolMessage, info) {
     const setPanelView = (...args) => groupBridge.setPanelView(...args);
 
     // ---------- 显示方式与几何 ----------
-
-    function normalizeFloatMode(value) {
-        return value === 'fullscreen' ? 'fullscreen' : 'dock';
-    }
-
-    // 停靠模式自适应：内容区没有打开文件时占满内容区，打开文件后回到分屏宽度。
-    function refreshDockFill() {
-        if (floatWindow || !dockParent) return;
-        const ctx = getWorkspaceContext() || {};
-        const fill = mode === 'dock' && isOpen() && !ctx.activeFile;
-        dockParent.classList.toggle('ai-dock-fill', fill);
-        if (mode !== 'dock') return;
-        if (fill) {
-            panel.style.width = '';
-        } else {
-            const width = aiClamp(Number(settings.aiPanelWidth) || 380, 280, Math.max(640, Math.round(window.innerWidth * 0.6)));
-            settings.aiPanelWidth = width;
-            panel.style.width = width + 'px';
-        }
-        positionOverlays();
-        // 无文件占满 ↔ 分屏宽度切换：按新宽度刷新导航滑轨显隐
-        refreshSessionRail();
-    }
-
-    // 面板形态唯一的落地点，只由用户手势触发（面板 […] 菜单 / 设置页 / 视图菜单）。
-    function applyMode(nextMode, persist) {
-        mode = normalizeFloatMode(nextMode);
-        if (persist) {
-            settings.aiFloatMode = mode;
-            saveSettings();
-        }
-        panel.classList.remove('ai-dock', 'ai-snap', 'ai-float', 'ai-maximized', 'ai-fullscreen');
-        panel.style.left = '';
-        panel.style.top = '';
-        panel.style.right = '';
-        panel.style.bottom = '';
-        panel.style.width = '';
-        panel.style.height = '';
-        if (mode === 'fullscreen') {
-            if (dockParent) dockParent.classList.remove('ai-dock-fill');
-            if (overlayParent && panel.parentElement !== overlayParent) overlayParent.appendChild(panel);
-            panel.classList.add('ai-fullscreen');
-        } else {
-            if (dockParent && panel.parentElement !== dockParent) dockParent.appendChild(panel);
-            panel.classList.add('ai-dock');
-        }
-        refreshDockFill();
-        positionOverlays();
-        notifyStructure();
-        setTimeout(() => {
-            onLayout();
-            if (stickBottomOn()) scrollToBottom(false);
-            else updateScrollButton();
-            // 形态切换后宽度已定型：按新宽度刷新导航滑轨显隐
-            refreshSessionRail();
-        }, 0);
-    }
-
-    function openFloatWindow() {
-        if (floatWindow) return;
-        if (!backend.OpenAIFloatWindow) {
-            flash('当前版本不支持独立窗口', true);
-            return;
-        }
-        // 浮窗继承**当前会话根**（批次 E）：浮窗里的工具与面板同一个作用域，
-        // 不能因为「窗口工作区」不同就把浮窗钉到别的根上
-        const root = sessionScopeRoot(currentSession()) || '';
-        Promise.resolve(backend.OpenAIFloatWindow(root)).then(() => {
-            flash('已在独立窗口打开 AI 助手');
-            open(false);
-        }).catch((e) => flash('打开独立窗口失败：' + ((e && e.message) || e), true));
-    }
-
-    function setMode(next) {
-        if (next === 'float') {
-            openFloatWindow();
-            return;
-        }
-        if (next === 'snap') next = 'dock';
-        if (!['dock', 'fullscreen'].includes(next)) return;
-        applyMode(next, true);
-        if (isOpen()) requestAnimationFrame(() => el.input && el.input.focus());
-    }
+    // 函数体（形态落地 / 停靠自适应 / 悬浮窗打开）已迁进 compose/panel-factory.ts（B15）。
+    // 下面三个是提升转发：宿主仍有按值取用的调用点（3044 的 setMode、构造期的 refreshDockFill、
+    // 以及 init / open 里的 applyMode），改成 const 会在构造期命中 TDZ。
+    function refreshDockFill() { return panelWindow.refreshDockFill(); }
+    function applyMode(nextMode, persist) { return panelWindow.applyMode(nextMode, persist); }
+    function setMode(next) { return panelWindow.setMode(next); }
 
     // ---------- 悬浮窗专用：全屏 / 收起（只保留标题栏） ----------
+    // 两个函数体已迁进 compose/panel-factory.ts（B15）；setFloatCollapsed 在设置域端口里按值传
+    // （3045 行构造期取值），留着提升转发壳。
+    function setFloatCollapsed(next) { return panelWindow.setFloatCollapsed(next); }
 
-    async function toggleFloatFullscreen() {
-        if (!floatWindow) return;
-        const rt = window.runtime || {};
-        if (!rt.WindowFullscreen) return;
-        let full = false;
-        try {
-            if (rt.WindowIsFullscreen) full = !!(await rt.WindowIsFullscreen());
-        } catch (e) {}
-        try {
-            if (full) {
-                if (rt.WindowUnfullscreen) rt.WindowUnfullscreen();
-            } else {
-                rt.WindowFullscreen();
-            }
-            if (el.floatFullscreen) el.floatFullscreen.dataset.tip = full ? '全屏（当前窗口）' : '退出全屏';
-        } catch (e) {}
-    }
-
-    function setFloatCollapsed(next) {
-        if (!floatWindow) return;
-        const rt = window.runtime || {};
-        const collapsed = !!next;
-        if (collapsed === floatCollapsed) return;
-        // 收起态的标题栏高度不是用户偏好：同步给 Go，几何采集跳过这段时间。
-        try {
-            if (backend.SetWindowCollapsed) backend.SetWindowCollapsed(collapsed);
-        } catch (e) {}
-        if (collapsed) {
-            const apply = (size) => {
-                const w = size && (size.w || size.width);
-                const h = size && (size.h || size.height);
-                if (w && h) floatSizeBeforeCollapse = {w, h};
-                const headH = Math.max(40, Math.ceil((el.head && el.head.getBoundingClientRect().height) || 44));
-                if (rt.WindowSetMinSize) rt.WindowSetMinSize(300, headH);
-                if (rt.WindowSetSize) rt.WindowSetSize(w || window.outerWidth || 560, headH);
-            };
-            floatCollapsed = true;
-            document.body.classList.add('ai-float-collapsed');
-            if (el.floatCollapse) {
-                el.floatCollapse.dataset.tip = '展开（恢复面板）';
-                const path = el.floatCollapse.querySelector('path');
-                if (path) path.setAttribute('d', 'M4.2 6 8 9.8 11.8 6');
-            }
-            if (rt.WindowGetSize) Promise.resolve(rt.WindowGetSize()).then(apply).catch(() => apply(null));
-            else apply(null);
-            return;
-        }
-        floatCollapsed = false;
-        document.body.classList.remove('ai-float-collapsed');
-        if (el.floatCollapse) {
-            el.floatCollapse.dataset.tip = '收起（只保留标题栏）';
-            const path = el.floatCollapse.querySelector('path');
-            if (path) path.setAttribute('d', 'M4.2 10 8 6.2 11.8 10');
-        }
-        if (rt.WindowSetMinSize) rt.WindowSetMinSize(360, 480);
-        const size = floatSizeBeforeCollapse || {w: window.outerWidth || 560, h: window.outerHeight || 760};
-        if (rt.WindowSetSize) rt.WindowSetSize(size.w, size.h);
-        floatSizeBeforeCollapse = null;
-    }
 
     function applyLoadedSessions(next, readStartedAt) {
         if (!next || !next.length) return;
@@ -9893,81 +9610,10 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     // ---------- 停靠分屏的左右互换 ----------
+    // 左右互换与尺寸拖拽已迁进 compose/panel-factory.ts（B15）：拖拽四个入口由工厂自己挂到
+    // bind() 上，主文件不再经 `resize` 端口转手（少一层转发，也让「拖宽」只改一处）。
+    function applyPanelSide() { return panelWindow.applyPanelSide(); }
 
-    function panelSide() {
-        return settings.aiPanelSide === 'left' ? 'left' : 'right';
-    }
-
-    function applyPanelSide() {
-        if (dockParent) dockParent.classList.toggle('ai-left', panelSide() === 'left');
-        if (el.sideBtn) {
-            el.sideBtn.dataset.tip = panelSide() === 'left'
-                ? 'AI 面板在左侧，点击换到右侧'
-                : 'AI 面板在右侧，点击换到左侧';
-        }
-    }
-
-    function togglePanelSide() {
-        if (floatWindow) return;
-        settings.aiPanelSide = panelSide() === 'left' ? 'right' : 'left';
-        applyPanelSide();
-        saveSettings();
-        onLayout();
-        flash('AI 面板已移到' + (panelSide() === 'left' ? '左侧' : '右侧'));
-    }
-
-    function startResize(e, dir) {
-        if (floatWindow || mode !== 'dock') return;
-        if (dir !== 'l' && !(dir === 'r' && panelSide() === 'left')) return;
-        if (dockParent && dockParent.classList.contains('ai-dock-fill')) return;
-        const rect = panel.getBoundingClientRect();
-        drag = {
-            kind: 'resize',
-            pointerId: e.pointerId,
-            startX: e.clientX,
-            startWidth: rect.width,
-        };
-        const target = e.currentTarget;
-        if (target && target.setPointerCapture) {
-            try { target.setPointerCapture(e.pointerId); } catch (err) {}
-        }
-        setDragCursor('ew');
-        document.body.style.userSelect = 'none';
-        e.preventDefault();
-        e.stopPropagation();
-    }
-
-    function moveResize(e) {
-        if (!drag || drag.kind !== 'resize') return;
-        // 面板在右：向左拖变宽（-dx）；面板在左：向右拖变宽（+dx）。
-        // 上限不写死：大屏分屏用 AI 面板常要拖到半屏宽（此前硬顶 640px 被卡）——
-        // 给视口 60%，至少 640 保底小窗体验。
-        const delta = e.clientX - drag.startX;
-        const maxWidth = Math.max(640, Math.round(window.innerWidth * 0.6));
-        const width = panelSide() === 'left'
-            ? aiClamp(drag.startWidth + delta, 280, maxWidth)
-            : aiClamp(drag.startWidth - delta, 280, maxWidth);
-        panel.style.width = width + 'px';
-    }
-
-    function endResize() {
-        if (!drag) return;
-        if (drag.kind === 'resize') {
-            settings.aiPanelWidth = aiClamp(panel.offsetWidth, 280, Math.max(640, Math.round(window.innerWidth * 0.6)));
-            saveSettings();
-            onLayout();
-            refreshSessionRail(); // 拖宽后按新宽度刷新滑轨显隐
-        }
-        drag = null;
-        setDragCursor(null);
-        document.body.style.userSelect = '';
-    }
-
-    function onWindowResize() {
-        if (!isOpen()) return;
-        if (mode === 'dock' && !floatWindow) applyMode('dock', false);
-        else refreshSessionRail(); // fullscreen 宽度随窗口变，dock 分支由 applyMode 内部刷新
-    }
 
     // ---------- 设置页 ----------
 
@@ -10020,12 +9666,6 @@ async function requestApproval(session, toolMessage, info) {
                 button: (...args) => dialogButton(...args),
                 open: (...args) => openAIDialog(...args),
                 close: () => closeAIDialog(),
-            },
-            sideWindow: {
-                toggleSide: () => togglePanelSide(),
-                toggleFullscreen: () => toggleFloatFullscreen(),
-                setCollapsed: (collapsed) => setFloatCollapsed(collapsed),
-                isCollapsed: () => floatCollapsed,
             },
         },
         sessionActions: {
@@ -10081,13 +9721,39 @@ async function requestApproval(session, toolMessage, info) {
             setScrollLastTop: (top) => { scrollLastTop = top; },
         },
         showAIEditMenu: (event, target) => showAIEditMenu(event, target),
-        resize: {
-            start: (event, side) => startResize(event, side),
-            move: moveResize,
-            end: endResize,
-            onWindowResize,
+        // 窗口形态与几何（B15）：函数体在工厂里，主文件只给可变 let 的读写口与宿主重排出口。
+        // mode / floatCollapsed / floatSizeBeforeCollapse / drag 都是 let，一律 getter/setter。
+        geom: {
+            mode: () => mode,
+            setMode: (next) => { mode = next; },
+            settings,
+            dockParent,
+            overlayParent,
+            backend,
+            flash: (...args) => flash(...args),
+            floatCollapsed: () => floatCollapsed,
+            setFloatCollapsed: (next) => { floatCollapsed = next; },
+            sizeBeforeCollapse: {get: () => floatSizeBeforeCollapse, set: (value) => { floatSizeBeforeCollapse = value; }},
+            drag: {get: () => drag, set: (value) => { drag = value; }},
+            cursor: (value) => setDragCursor(value),
+            saveSettings: () => saveSettings(),
+            onLayout: () => onLayout(),
+            notifyStructure: () => notifyStructure(),
+            positionOverlays: () => positionOverlays(),
+            refreshRail: () => refreshSessionRail(),
+            stickBottom: () => stickBottomOn(),
+            scrollToBottom: (...args) => scrollToBottom(...args),
+            updateScrollButton: () => updateScrollButton(),
+            openPanel: (force) => open(force),
+            isOpen: () => isOpen(),
+            workspaceContext: () => getWorkspaceContext(),
+            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
+            side: () => (settings.aiPanelSide === 'left' ? 'left' : 'right'),
+            setSide: (next) => { settings.aiPanelSide = next; },
         },
     });
+    // 窗口形态与几何的出口：上面四个提升转发壳与 init / open 里的调用都指向它。
+    const panelWindow = panelDomain.window;
 
     function bindPanelInteractions() {
         panelDomain.bind();

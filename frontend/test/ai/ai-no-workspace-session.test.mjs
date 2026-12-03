@@ -19,6 +19,9 @@ const store = read('../../src/ai/session/ai-session-store.ts');
 const fork = read('../../src/ai/session/ai-session-fork.ts');
 const sidechat = read('../../src/ai/chat/ai-sidechat.ts');
 const systemCtx = read('../../src/ai/core/ai-system-context.ts');
+// B15 起「新建会话」入口族（含会话沙盒 / 临时会话两支）的函数体搬进组合工厂：
+// 断言读工厂，宿主侧只留提升转发壳与端口接线（只认面板文件会假红）。
+const sessionCreate = read('../../src/ai/compose/session-create-factory.ts');
 
 function sliceFunction(source, marker, nextMarker = '\n    function ') {
     const start = source.indexOf(marker);
@@ -124,11 +127,14 @@ test('系统上下文：判定扩展 + noWorkspace 独立定性块（不含「�
 // ---- 入口与去重 ----
 
 test('newNoWorkspaceSession：用 noWorkspace 造会话、空标题、不接草稿、展开分组', () => {
-    const fn = sliceFunction(panel, 'function newNoWorkspaceSession()');
+    const fn = sliceFunction(sessionCreate, 'function newNoWorkspaceSession()');
     assert.match(fn, /createSessionData\('', \{noWorkspace: true\}\)/);
     assert.match(fn, /loadComposerDraft\(session\.id, null\)/, '不接工作区草稿');
-    // 展开分组 + 滚到可见（revealSession 内含 expandWorkspaceGroup 与渲染）
-    assert.match(fn, /sessionListMod\.revealSession\(session\.id, session\)/, '展开「未关联工作区」分组并定位到新会话');
+    // 展开分组 + 滚到可见（revealSession 内含 expandWorkspaceGroup 与渲染）。
+    // 工厂里的 revealSession 是端口别名，所以「真的是会话列表那个 revealSession」由下面这条钉住。
+    assert.match(fn, /revealSession\(session\.id, session\)/, '展开「未关联工作区」分组并定位到新会话');
+    assert.match(panel, /reveal: \(id, session\) => sessionListMod\.revealSession\(id, session\)/,
+        '端口必须接到会话列表的 revealSession（不能换成别的渲染口）');
     assert.match(fn, /discardVirginOnLeave\(current\)/);
     assert.match(fn, /persistSessions\(\)/, '持久会话必须落盘');
     assert.match(fn, /isNoWorkspaceSession\(current\)/, '空会话复用判定');
@@ -136,7 +142,7 @@ test('newNoWorkspaceSession：用 noWorkspace 造会话、空标题、不接草�
 });
 
 test('两个新建菜单都给出「新建会话沙盒」入口', () => {
-    const newMenu = sliceFunction(panel, 'function showNewSessionMenu()');
+    const newMenu = sliceFunction(sessionCreate, 'function showNewSessionMenu(): void {', '\n    // ');
     assert.match(newMenu, /label: '新建会话沙盒'/);
     assert.match(newMenu, /newNoWorkspaceSession\(\)/);
     const listMenu = sliceFunction(panel, 'function showSessionListMenu()');

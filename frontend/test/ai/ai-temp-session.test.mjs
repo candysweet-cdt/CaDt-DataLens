@@ -17,6 +17,9 @@ const sessionFactory = read('../../src/ai/compose/session-factory.ts');
 const normSessionSrc = readFileSync(new URL('../../src/ai/session/ai-session-normalize.ts', import.meta.url), 'utf8');
 const list = read('../../src/ai/session/ai-session-list.ts');
 const html = read('../../index.html');
+// B15 起「新建会话」入口族（临时 / 沙盒 / 选择器）的函数体搬进组合工厂：
+// 本文件读工厂做源码断言，宿主侧只留提升转发壳与端口接线。
+const sessionCreate = read('../../src/ai/compose/session-create-factory.ts');
 
 function sliceFunction(source, marker, nextMarker = '\n    function ') {
     const start = source.indexOf(marker);
@@ -56,22 +59,27 @@ test('⋯ 按钮绑定 showNewSessionMenu，菜单里给出临时会话入口', 
     // 2026-12-03：⋯ 的点击绑定搬进 panel/ai-panel-chrome-bindings.ts（bindPanelInteractions 分批搬）
     const chrome = read('../../src/ai/panel/ai-panel-chrome-bindings.ts');
     assert.match(chrome, /if \(nodes\.sessionActionNewMoreBtn\) \{\s*\n\s*nodes\.sessionActionNewMoreBtn\.addEventListener\('click', \(\) => \{\s*\n\s*deps\.ensureOpen\(\);\s*\n\s*deps\.sessionActions\.showMenu\(\);/);
-    const menu = sliceFunction(panel, 'function showNewSessionMenu()');
+    const menu = sliceFunction(sessionCreate, 'function showNewSessionMenu(): void {', '\n    // ');
     assert.match(menu, /label: '新建临时会话'/);
     assert.match(menu, /action: \(\) => \{ ensureOpen\(\); newTempSession\(\); \}/);
     assert.match(menu, /label: '新建会话'/, '菜单里常规新建仍在，临时会话是额外一项');
 });
 
 test('newTempSession 用 transient 造会话，且不接工作区草稿', () => {
-    const fn = sliceFunction(panel, 'function newTempSession()');
-    assert.match(fn, /createSessionData\(AI_TEMP_SESSION_TITLE, \{transient: true\}\)/);
+    const fn = sliceFunction(sessionCreate, 'function newTempSession()');
+    // 标题常量仍在宿主（AI_TEMP_SESSION_TITLE），工厂经 tempSessionTitle 端口拿：
+    // 两处都钉住，否则「换了个标题」这种改动会静默通过。
+    assert.match(fn, /createSessionData\(ports\.tempSessionTitle, \{transient: true\}\)/);
+    assert.match(panel, /tempSessionTitle: AI_TEMP_SESSION_TITLE/);
     assert.match(fn, /loadComposerDraft\(session\.id, null\)/, '临时会话不接管工作区草稿');
     // 加进列表走会话注册表（2026-12 P2：sessions.push 收口到 createSessionRegistry.add）
     assert.match(fn, /sessionRegistry\.add\(session\)/);
+    assert.match(panel, /registryAdd: \(session\) => sessionRegistry\.add\(session\)/);
     assert.match(fn, /persistSessions\(\)/, '仍要落盘（磁盘只作留档）');
     assert.match(fn, /setActiveSessionId\(session\.id, 'new-session'\)/);
     // 它归「未关联工作区」分组，该分组默认收起：revealSession 展开分组并滚到新会话
-    assert.match(fn, /sessionListMod\.revealSession\(session\.id, session\)/);
+    assert.match(fn, /revealSession\(session\.id, session\)/);
+    assert.match(panel, /reveal: \(id, session\) => sessionListMod\.revealSession\(id, session\)/);
     // 离开的空会话一律清理（普通空会话也要删，否则留一条 0 消息残留）
     assert.match(fn, /discardVirginOnLeave\(current\);/);
     assert.doesNotMatch(fn, /if \(isTransientSession\(current\)\) discardVirginOnLeave/, '不能只清理临时空会话');

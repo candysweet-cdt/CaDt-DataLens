@@ -95,6 +95,18 @@ export function scopeDescription(scope: any) {
     return '只能查看文件与页面，不执行修改';
 }
 
+/**
+ * 面板形态归一：只有 `fullscreen` 是独立形态，其余（含历史 `snap` / `float` 残留值）
+ * 一律按停靠处理。
+ *
+ * 原先它是 ai-panel.js 里的函数声明，被两处按提升语义取值（顶层 `let mode` 的初始化
+ * 与 `applyMode`）。B15 把 `applyMode` 的实体搬进 compose/panel-factory.ts 后两处都要用它，
+ * 所以提到这里：宿主侧不再有第二份实现（提到纯函数模块也比在两个文件里各写一遍好）。
+ */
+export function normalizeFloatMode(value: any): string {
+    return value === 'fullscreen' ? 'fullscreen' : 'dock';
+}
+
 export function sessionMessageCount(session: any) {
     if (!session) return 0;
     if (session._stub) return Math.max(0, Number(session._msgCount) || 0);

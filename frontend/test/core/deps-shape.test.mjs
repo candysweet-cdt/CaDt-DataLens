@@ -216,6 +216,13 @@ const BASELINES = {
     'tools/bundles/spawn-bundle.ts': {keys: 2, render: 0, sibling: 0},
     // B9: 生图 / 视频 / 查作业执行体（执行体实例一个键，工具名 → kind 的映射在模块内）
     'tools/bundles/gen-bundle.ts': {keys: 1, render: 0, sibling: 0},
+    // B15 session 域「新建会话入口族」的函数体（常规 / 临时 / 沙盒 / 指定工作区 / 分组内 /
+    // ⌄ 选择器 六个入口）。13 个顶层键按宿主能力分组（el / ui / backend / showContextMenu /
+    // view / sessions / drafts / lifecycle / scope / pending / actions / nodes / tempSessionTitle）。
+    // 渲染回调 0：`setActive` 在 sessions 组内（不进顶层口径），刷新出口没有新增；
+    // 兄弟域 0：组名是能力组，不撞 Mod$|Guard$|Quota$|Store$。
+    // 另起文件而不是并进 session-factory.ts：那是 B3 的落点、并行长尾批还在改（同 B4 口径）。
+    'compose/session-create-factory.ts': {keys: 13, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
