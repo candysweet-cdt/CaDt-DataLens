@@ -314,7 +314,15 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // B11 读授权链与 MCP 配置动作进城（−178）、B12 上下文与状态栏四个函数进城（−132）。
 // **规律：搬函数体（这一波）比搬装配（上一波 −701/5 批）净减率高 1.6 倍**——
 // 装配批的上限是「deps 行数 − 端口定义」，函数体批则整段搬走、只留回调端口。
-const PANEL_BASELINE_LINES = 12051;
+// 12,051 → 11,340（2026-12-03 第 3 波第 1 轮：B13 + B15 + B16 按行区间隔离并行）：
+// 三批同时跑，ai-panel.js 的 hunk **全部自动合并**（九处接壤一处都没打架），只有
+// deps-shape 的 BASELINES 一处文本冲突。净减 −711，比第 2 波（−829/5 批）的单批均值高：
+// 长尾小函数搬进工厂后彼此互调不再需要 deps 键，几乎没有端口成本。
+//   · B13 session 长尾 −195（落 session-factory + session-actions-factory）
+//   · B15 panel/settings 长尾 −334（落 panel-factory，新建会话入口族另起 session-create-factory）
+//   · B16 tools 长尾 −182（先把 875 行的 tools-factory 拆出 tools-functions-factory 638 行，
+//     再搬长尾——拆文件本身不算净减，但把装配与实现分了界，后续批才有地方放）
+const PANEL_BASELINE_LINES = 11340;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
