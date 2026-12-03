@@ -10,12 +10,21 @@
 // 已有的 import-symbol-guard 判据是「裸用名 = 某个被 import 模块的导出名却没导入」，
 // 对「谁都不拥有这个名字」天然不覆盖 —— 所以需要这一道。
 //
-// 做法：用 tsc 的宽松模式（strict / noImplicitAny 全关）只看 ai-panel.js，只认三类错误：
+// 做法：用 tsc 的宽松模式（strict / noImplicitAny 全关）只看 ai-panel.js，只认五类错误：
 //   TS2304 Cannot find name          —— 裸用未声明标识符（上面三例都是它）
-//   TS2459 模块声明了但没导出         —— import {x} 但对方没 export（运行时拿到 undefined）
+//   TS2459 模块声明了但没导出         —— import {x} 但对方是同文件内的私有（运行时 undefined）
 //   TS2551 属性名疑似拼错             —— 「是否要写成 xxx?」
-// 这三类当前恒为 0，所以**不需要基线、不需要豁免表**：新增一个就是红。
+//   TS2305 模块没有这个导出           —— import {x} 但对方根本没有 x（2026-12-03 补，见下）
+//   TS2724 同上的「名字相近」变体      —— 「Did you mean 'y'?」，与 2305 同类一并收
+// 这五类当前恒为 0，所以**不需要基线、不需要豁免表**：新增一个就是红。
 // 其余错误（TS2339 / TS2556 等 300+ 条）是宽对象与 (...args) 透传的噪音，本门一概不管。
+//
+// TS2305 为什么是 2026-12-03 才补的（一次真实漏网）：
+//   写 `import {dirTreeLines as renderDirTreeText} from './ai-file-tools.ts'` 时把两边写反了
+//   （对方导出的是 renderDirTreeText）。当时四道门里只有 build 抓到它：
+//   typecheck 不查 .js、check:idents 只认 2304/2459/2551、npm test 没覆盖那条路径。
+//   而门自身的夹具 undeclared-probe.js 里同时含 TS2304，所以测试一直绿——**盲区被自己的夹具掩盖了**。
+//   现在补 fixtures/missing-export-probe.js（只含 TS2305），单独证明这一类能抓到。
 //
 // 用法：node scripts/check-undefined-idents.mjs   （已挂进 npm test 前置）
 import {spawnSync} from 'node:child_process';
@@ -24,7 +33,11 @@ import {fileURLToPath} from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // 默认为 ai-panel.js；传参可指向别的文件（自测用，见 scripts/check-undefined-idents.selftest.mjs）
 const TARGET = process.argv[2] || 'src/ai/ai-panel.js';
-const CODES = new Set(['TS2304', 'TS2459', 'TS2551']);
+// TS2305 / TS2724：模块没有这个导出（运行时拿到 undefined，调它就是 TypeError）。
+// 2026-12-03 补：一次 `import {dirTreeLines as renderDirTreeText}` 写反了（对方导出的是
+// renderDirTreeText），四道门里只有 build 抓到——typecheck 不查 .js、测试没覆盖那条路径。
+// 这类错误的特征是「名字拼错 / 改名没同步 / 模块搬过家」，正是本门该管的。
+const CODES = new Set(['TS2304', 'TS2305', 'TS2459', 'TS2551', 'TS2724']);
 
 const args = [
     'node_modules/typescript/bin/tsc',
@@ -61,11 +74,13 @@ for (const line of output.split('\n')) {
 }
 
 if (hits.length) {
-    console.error('✖ ai-panel.js 存在未定义的标识符 / 未导出的导入（' + hits.length + ' 处）：');
+    console.error('✖ ' + TARGET + ' 存在未定义的标识符 / 未导出的导入（' + hits.length + ' 处）：');
     for (const line of hits) console.error(line);
     console.error('');
     console.error('这类错误 typecheck 看不见（checkJs:false）、build 只查语法、测试多半没覆盖到那条路径。');
     console.error('修法：确认名字是不是拼错、对应的实现是否已迁到 ai/<域>/ 模块（那就改成 import 或走 deps 端口）。');
+    console.error('若是「模块没有这个导出」（TS2305/2724）：多半是改名没同步或 import 两侧写反了，');
+    console.error('用 grep 确认对方真实导出名。');
     process.exit(1);
 }
-console.log('✔ ai-panel.js 未定义标识符门：0 处（TS2304 / TS2459 / TS2551）');
+console.log('✔ ' + TARGET + ' 未定义标识符门：0 处（TS2304 / TS2305 / TS2459 / TS2551 / TS2724）');
