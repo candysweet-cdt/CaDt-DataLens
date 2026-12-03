@@ -18,11 +18,15 @@ const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('形态切换只剩菜单一条路：没有标题栏双击，也没有自动调用', () => {
     const panel = read('ai/ai-panel.js');
-    assert.doesNotMatch(panel, /addEventListener\('dblclick'/, '标题栏双击切形态已删除，不许回归');
-    assert.doesNotMatch(panel, /toggleFullscreen\(/, 'toggleFullscreen 已删除');
-    // 5 处：定义、导出到 main.js、[…] 菜单三项（停靠 / 全屏 / 悬浮窗）
-    assert.equal([...panel.matchAll(/setMode\(/g)].length, 5,
-        'setMode 只该有定义 / 导出 / 菜单三项');
+    // B5 起设置页装配在 compose/settings-factory.ts：setMode 的 deps 注入随之迁入工厂，
+    // 计数面必须跟上（否则搬进工厂的引用会整片逃过守卫——与 deps-contract 扩口径同源）。
+    const settingsFactory = read('ai/compose/settings-factory.ts');
+    const wiring = panel + '\n' + settingsFactory;
+    assert.doesNotMatch(wiring, /addEventListener\('dblclick'/, '标题栏双击切形态已删除，不许回归');
+    assert.doesNotMatch(wiring, /toggleFullscreen\(/, 'toggleFullscreen 已删除');
+    // 5 处：定义、导出到 main.js、[…] 菜单三项（停靠 / 全屏 / 悬浮窗）、设置页 deps 注入（B5 起在工厂）
+    assert.equal([...wiring.matchAll(/setMode\(/g)].length, 5,
+        'setMode 只该有定义 / 导出 / 菜单三项 / 设置页注入');
 });
 
 test('标签页出口不按面板形态改行为（全屏 / 停靠都照常打开）', () => {

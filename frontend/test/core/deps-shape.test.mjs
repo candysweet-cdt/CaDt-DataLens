@@ -168,6 +168,11 @@ const BASELINES = {
     // R5：66 → 59（纯函数）→ 52（UI）→ 42（五个同域端口）→ 20（其余兄弟域收成 11 个契约）。
     // 与 ai-round-runner 同为 20：这是「每键回答一个不同问题」的下限。
     'turn/ai-turn-start.ts': {keys: 20, render: 0, sibling: 0},
+    // B5 settings 域组合工厂：21 个顶层键（hostUi/el/dialogs/sessions/ui/persist/model/
+    // paths/skills/security/ctx/cross 等分组）。渲染回调 0——工厂只把宿主刷新出口原样传给
+    // 子模块；兄弟域 0——hostUi 是宿主 aiUiPort 对象本体（不撞 Mod$ 口径），其余组都是
+    // 动作/查询/路径端口，不撞 Mod$|Guard$|Quota$|Store$。
+    'compose/settings-factory.ts': {keys: 21, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

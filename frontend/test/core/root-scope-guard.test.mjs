@@ -48,6 +48,9 @@ const WINDOW_PATH_ALLOWED = {
     'ai/session/ai-session-list.ts': '会话列表的「当前工作区分组」判定（窗口级语义，单工作区才用）',
     'main.ts': '注释引用（说明面板内部语义）',
     'ai/turn/ai-turn-start.ts': '起轮的单工作区回填分支（TE4 从 ai-panel 迁出，原处已在豁免表内）',
+    // B5 从 ai-panel.js 随 isSessionLocal 装配迁入（经 cross 端口转发）：自动化弹层的
+    // 「本工作区会话」判定，多工作区短路语义与原处一致（见 settings-factory 注释）
+    'ai/compose/settings-factory.ts': '定时任务弹层的会话归属判定（多工作区短路，经 cross 端口）',
 };
 
 test('多工作区判定只允许在 root-scope 与其注入/置位点出现', () => {

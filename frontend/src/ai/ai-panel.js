@@ -209,6 +209,8 @@ import {createAIPanelChipBindings} from './panel/ai-panel-chip-bindings.ts';
 import {createPanelDomain} from './compose/panel-factory.ts';
 // chat 域装配（消息渲染与消息操作这组）
 import {createChatDomain} from './compose/chat-factory.ts';
+// settings 域装配（设置对话框 / 管理对话框 / 定时任务 / 计时器 / 模型选择器）
+import {createSettingsDomain} from './compose/settings-factory.ts';
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
 import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
 // 编排快照 → 会话字段投影的纯计算（提交 3）
@@ -317,7 +319,7 @@ import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
 import {queryAppActions, appActionDomainText} from './core/app-action-catalog.ts';
 import {agentLevelText} from './group/ai-team-model.ts';
 import {createAIGroupBridge} from './group/ai-group-bridge.ts';
-import {normalizeAIConfig, normalizeProfile} from './config/ai-config-normalize.ts';
+import {normalizeAIConfig} from './config/ai-config-normalize.ts';
 import {normalizeAgents} from './agent/ai-agent-model.ts';
 import {mergeAgentRun, normalizeAgentRuns} from './agent/ai-agent-resume.ts';
 // 会话落盘 / 审批 / 清单的归一层（2026-12 P2 从本文件搬出，纯函数）
@@ -435,7 +437,6 @@ import {subWriteVerdict} from './agent/agent-capabilities.ts';
 import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from './chat/ai-todos.ts';
 import {anchorScrollDelta, createScrollGesture, createShrinkBurst, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
 import {createAIChangesUI} from './chat/ai-changes-ui.ts';
-import {createAIModelPicker} from './settings/ai-model-picker.ts';
 import {createAIUsageUI, aiFormatCompactTokens, aiFormatExactCount, aiFormatCompactDuration, turnUsageTotal} from './usage/ai-usage-ui.ts';
 import {createAIUsageQuota, formatUsageAge} from './usage/ai-usage-quota.ts';
 import {createAIUsageRender, paintUsageBody} from './usage/ai-usage-render.ts';
@@ -446,8 +447,6 @@ import {resolveTruncation, truncatedNotice} from './chat/ai-truncation.ts';
 import {createAIGitUi} from './tools/ai-git-ui.ts';
 import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.ts';
-import {createAISchedule} from './settings/ai-schedule.ts';
-import {createAITimer} from './settings/ai-timer.ts';
 import {createAISessionList} from './session/ai-session-list.ts';
 import {createAISessionInsight} from './session/ai-session-insight.ts';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
@@ -484,8 +483,6 @@ import {
 } from './core/ai-plan-file.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from './chat/ai-token-estimate.ts';
 import {planApprovalKey} from './chat/ai-plan-approval.ts';
-import {createAIManageDialogs} from './settings/ai-manage-dialogs.ts';
-import {createAISettingsDialog} from './settings/ai-settings-dialog.ts';
 import {createAISubagents, subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
 import {createAIAgentNotices, buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.ts';
 import {createAISidechat} from './chat/ai-sidechat.ts';
@@ -3028,89 +3025,91 @@ export function createAIPanel(options) {
     }
     const clearSessionUnread = (...args) => sessionListMod.clearSessionUnread(...args);
 
-    // AI 设置页（阶段 3 拆出：ai-settings-dialog.ts；config 经 getConfig 读，sessions 写经 setSessions）
-    const settingsMod = createAISettingsDialog({
-            ui: aiUiPort,
-        el, panel, opt, settings, saveSettings, flash, askConfirm, backend, readTextFile,
-        modelCatalog,
-        isOpen, currentSession, persistSessions, saveAIConfig: () => cfgWriter.save(),
-        renderMessages, updateContextCount, updateSendState, updateComposerState, queueLogSave,
-        renderModelChip, renderProfileSelect, renderSessionList, sessionActivity, sessionTitleById: (...args) => sessionTitleById(...args),
-        newSession, open, switchSession, compactOf, streamOf, sendAppMessage,
-        activeProfile, appControlOn, defaultModelEntry, defaultProfile, normalizeProfile,
-        configForProfile, promptById, emptyState, dialogButton, openAIDialog, closeAIDialog,
-        confirmFullPermission,
-        // 桌面控制：确认框与「是否已安装」判定（设置 → AI → 权限 → 新会话 的默认桌面控制项）
-        confirmDesktopControl,
-        // 「装了没」按配置行 + 快照 state 判（desktopInstalledForUI）：只按工具数会把
-        // 「已安装但 server 启动失败」误判成未安装，把这一项置灰。
-        desktopInstalled: () => desktopInstalledForUI(),
-        invalidateSkillsCache, resolveMemoryDir, getAILogRoot, openAILogDir,
-        aiNormalizePath, aiJoinPath, aiPathDir, aiPathKey, aiProjectRoot, aiWorkspaceKey,
-        queryUsageForAccount, showModelListPicker, switchProfile,
-        // 额度查询完成后刷新 composer 胶囊（自动 sweep 批次结束时回调）
-        onUsageQuotaUpdated: () => renderStats(),
-        // 额度查询管线（hoisted 函数声明，弹窗/卡片惰性调用）
-        usageQuota,
-        // makeSessionWithRoot 与 createSessionData 一起给：新建会话的地方要用前者补根
-        // （多工作区下 createSessionData 刻意不猜根，裸用会落到「未关联工作区」分组）。
-        showNameDialog, setAIChatFont, applyPanelSettings, createSessionData, makeSessionWithRoot,
-        sessionStore, sessionUseDisk,
-        // 队列所有权在 ai-message-queue.js：这里只给「清空」这一个动作（惰性转发，
-        // 队列模块构造于本模块之后，取数组本体会在构造期触发 TDZ）
-        clearMessageQueue: () => queueMod.clearAll(),
-        getSessions: () => sessionList(),
-        // 惰性转发：updateCtxBanner 在本工厂 13xxx 行才 const 定义，此处直传会在构造期
-        // 求值触发 TDZ（2026-12-02 启动阻断的根因之一）。
-        updateCtxBanner: (...a) => updateCtxBanner(...a),
-        // 设置页切「任务清单默认展开」后，让既有会话的收起态立即跟随
-        applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
+    // AI 设置页 / 管理对话框 / 定时任务 / 计时器 / 模型选择器这组的装配在
+    // compose/settings-factory.ts（组合工厂 B5）。五个模块的 deps 原本分散在这里逐键写死
+    // （约 180 行）外加三组转发别名（34 行），现在只付一次端口成本；端口里除 el /
+    // hostUi（aiUiPort 对象本体）/ 稳定对象之外全是惰性箭头或宿主提升函数——可变 let
+    // （config / chipsPopKind / lastBuildAnchor / floatCollapsed）走 getter，不存副本。
+    const settingsDomain = createSettingsDomain({
+        hostUi: aiUiPort,
+        el, panel, settings, opt, modelCatalog, backend, flash, askConfirm, openSettings,
         getConfig: () => config,
-        // 端侧分类器（本模块构造于设置对话框之后，经 getter 惰性触达）
-        localClassifier: () => localClassifierMod,
-        openSettings,
-        enhanceSelect,
-        getPluginCommandClassifiers,
-        getPluginLoadErrors,
-        refreshPlugins,
-        setSessions: (value) => { replaceSessionList(value); },
-        getSkillsCache: () => skillScan.skillsCacheFor(currentSession()),
-        getPermissionAudit: () => permissionAudit,
-        // 惰性转发：三别名构造于本模块之后（对话框 / 定时任务互引）
-        showMemoryDialog: (...args) => showMemoryDialog(...args),
-        // 操作留痕：个性化改动只记字段名，不记正文（activity 为空时各子域自行降级）
-        activity,
-        // 个性化页用：展示当前生效的助手名（与气泡 / 状态条同一解析）
-        assistantName,
-        showSkillsDialog: (...args) => showSkillsDialog(...args),
-        openScheduleEditor: (...args) => openScheduleEditor(...args),
-        // 显示方式设置行：setMode 兼管 'float'（打开独立悬浮窗）
-        setMode: (...args) => setMode(...args),
+        dialogs: {open: openAIDialog, close: closeAIDialog, node: dialogNode, button: dialogButton},
+        sessions: {
+            isOpen, currentSession, persistSessions, switchSession, newSession,
+            createSessionData, makeSessionWithRoot, compactOf, streamOf, sendAppMessage,
+            open, sessionActivity,
+            sessionTitleById: (...args) => sessionTitleById(...args),
+            setSessions: (value) => { replaceSessionList(value); },
+            getSessions: () => sessionList(),
+            ensureArchivedSidecar,
+        },
+        ui: {
+            queueLogSave, emptyState, enhanceSelect,
+            setMode, showNameDialog, setAIChatFont, applyPanelSettings, positionOverlays,
+            showNote, setFloatCollapsed,
+            getFloatCollapsed: () => !!(floatWindow && floatCollapsed),
+            onUsageQuotaUpdated: () => renderStats(),
+        },
+        persist: {
+            saveSettings, readTextFile, sessionStore, sessionUseDisk,
+            saveAIConfig: () => cfgWriter.save(),
+        },
+        model: {
+            activeProfile, appControlOn, defaultModelEntry, defaultProfile, configForProfile,
+            switchProfile, switchModel, entryOf, sessionModelRef, setReasoningLevelFor,
+            applyCtxLimit, showModelListPicker, usageQuota, queryUsageForAccount,
+            config: () => config,
+        },
+        paths: {
+            openPath, aiPathKey, aiProjectRoot,
+            resolveMemoryDir, getAIAppDir, getAILogRoot, openAILogDir,
+        },
+        skills: {
+            invalidateSkillsCache, getPluginCommandClassifiers, getPluginLoadErrors,
+            getSkillsCache: () => skillScan.skillsCacheFor(currentSession()),
+            listSkillsRaw: (...args) => listSkillsRaw(...args),
+        },
+        security: {
+            confirmFullPermission, confirmDesktopControl,
+            desktopInstalled: () => desktopInstalledForUI(),
+            getPermissionAudit: () => permissionAudit,
+        },
+        ctx: {
+            buildApiMessages, effectiveSystemPrompt, contextWindowOf, toolsTokenEstimate,
+            promptById, promptTextOf, injectionStatusText, setCtxGate,
+            assembleSystemContext: (...args) => assembleSystemContext(...args),
+            getBuildAnchor: () => lastBuildAnchor,
+        },
+        cross: {
+            notifyFailure, wakeSessionByTimer, windowWorkspacePath, openSchedulesPage,
+            toggleChipsPop: (...args) => toggleChipsPop(...args),
+            renderChipsPop: (...args) => renderChipsPop(...args),
+            hideChipsPop: () => hideChipsPop(),
+            chipsPopKind: () => chipsPopKind,
+            clearMessageQueue: () => queueMod.clearAll(),
+            applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
+            localClassifier: () => localClassifierMod,
+            deliverAgentNotice: (...args) => noticesMod.deliverAgentNotice(...args),
+            getAttachments: (...args) => getAttachments(...args),
+        },
     });
-    const renderApprovedSettings = (...args) => settingsMod.renderApprovedSettings(...args);
-    const renderPermissionSettings = (...args) => settingsMod.renderPermissionSettings(...args);
-    const renderPreferenceSettings = (...args) => settingsMod.renderPreferenceSettings(...args);
-    const aiAddUnique = (...args) => settingsMod.aiAddUnique(...args);
-    const commandRulesFor = (...args) => settingsMod.commandRulesFor(...args);
-    const addProjectRule = (...args) => settingsMod.addProjectRule(...args);
-    const setSettingsStatus = (...args) => settingsMod.setSettingsStatus(...args);
-    const clampThinkingBudget = (...args) => settingsMod.clampThinkingBudget(...args);
-    const refreshSettingsPane = (...args) => settingsMod.refreshSettingsPane(...args);
-    const renderPresetSelect = (...args) => settingsMod.renderPresetSelect(...args);
-    const refreshPromptSettings = (...args) => settingsMod.refreshPromptSettings(...args);
-    const renderModelList = (...args) => settingsMod.renderModelList(...args);
-    const closeModelEditor = (...args) => settingsMod.closeModelEditor(...args);
-    const bindSettingsPane = (...args) => settingsMod.bindSettingsPane(...args);
-    // 以下函数随 O 区段被卷入设置模块（阶段 2 遗留的权限规则/偏好基建），别名回接
-    const isPathApproved = (...args) => settingsMod.isPathApproved(...args);
-    const addCommandApprovalRule = (...args) => settingsMod.addCommandApprovalRule(...args);
-    const matchCommandApproval = (...args) => settingsMod.matchCommandApproval(...args);
-    const projectRulesPath = (...args) => settingsMod.projectRulesPath(...args);
-    const ensureProjectRules = (...args) => settingsMod.ensureProjectRules(...args);
-    const refreshChatSettings = (...args) => settingsMod.refreshChatSettings(...args);
-    const refreshMemoryPath = (...args) => settingsMod.refreshMemoryPath(...args);
-    const providerLabelFor = (...args) => settingsMod.providerLabelFor(...args);
-    const commandApprovalRules = settingsMod.commandApprovalRules;
+    // 转发别名改由工厂返回（名字逐字保留，下游几十处裸名调用）；commandApprovalRules
+    // 是构造期属性快照，取值时机与原先（settingsMod 构造后立刻读）一致。
+    const {
+        settingsDialog: settingsMod, schedule: scheduleMod, timer: timerMod,
+        modelPicker: pickerMod, manageDialogs: dialogsMod,
+        renderApprovedSettings, renderPermissionSettings, renderPreferenceSettings,
+        aiAddUnique, commandRulesFor, addProjectRule, setSettingsStatus,
+        clampThinkingBudget, refreshSettingsPane, renderPresetSelect,
+        refreshPromptSettings, renderModelList, closeModelEditor, bindSettingsPane,
+        isPathApproved, addCommandApprovalRule, matchCommandApproval, projectRulesPath,
+        ensureProjectRules, refreshChatSettings, refreshMemoryPath, providerLabelFor,
+        commandApprovalRules,
+        renderScheduleSettings, openScheduleEditor, aiDelay, handleScheduleFire,
+        showPromptDialog, showMemoryDialog, showSkillsDialog, updateCtxBanner,
+        showArchivedDialog, estimateCurrentTokens,
+    } = settingsDomain;
 
     // 任务提醒域（ai-reminders.js）：自带按钮与弹层，挂在面板标题栏；数据存 session.reminders
     remindersMod.mount();
@@ -3162,117 +3161,7 @@ export function createAIPanel(options) {
     // 启动即按当前会话同步胶囊（恢复的会话 meta 里有 worktree 字段，占位也能显示）
     worktreeMod.syncChip(currentSession());
 
-
-
-    // 定时任务域（阶段 3 拆出：ai-schedule.js；sessions 模块内只读，经 getSessions 访问）
-    const scheduleMod = createAISchedule({
-            ui: aiUiPort,
-        opt,
-        el,
-        backend,
-        flash,
-        notifyFailure,
-        askConfirm,
-        openAIDialog,
-        closeAIDialog,
-        dialogButton,
-        // 定时任务弹窗挂在 body（不在 .apppage-root 里），表单里的原生 select 需手动增强成自绘浮层
-        enhanceSelect: typeof enhanceSelect === 'function' ? enhanceSelect : null,
-        sessionTitleById: (...args) => sessionTitleById(...args),
-        sessionActivity,
-        currentSession,
-        getSessions: () => sessionList(),
-        open,
-        newSession,
-        persistSessions,
-        renderSessionList,
-        switchSession,
-        streamOf,
-        compactOf,
-        sendAppMessage,
-        // 静默注入（阶段 I）：定时任务改走会话信箱，不切视图、不强开面板
-        deliverAgentNotice: (...args) => noticesMod.deliverAgentNotice(...args),
-        // 权限档 / 模型：设置默认档、会话权限、full 确认框、触发时落模型
-        getConfig: () => config,
-        currentScopeOf: (session) => currentScopeOf(session),
-        confirmFullPermission: (onConfirm, options) => confirmFullPermission(onConfirm, options),
-        // 定时任务的模型字段是 id 字符串（非 profile/entry 对象），直接写会话字段即可。
-        pinSessionModel: (session, profileId, modelId) => {
-            if (!session) return;
-            if (profileId) session.profileId = profileId;
-            if (modelId) session.modelId = modelId;
-        },
-        // 模型下拉选项：value = 'profileId|modelId'，空值 = 跟随会话默认
-        modelChoices: () => {
-            const out = [{value: '', label: '跟随会话默认'}];
-            for (const p of config.profiles || []) {
-                for (const e of p.models || []) {
-                    out.push({value: p.id + '|' + e.id, label: modelRefLabel(p, e)});
-                }
-            }
-            return out;
-        },
-        // 头部定时任务胶囊与弹层（kind=schedules，与计时器胶囊同机制）
-        chipSchedules: el.chipSchedules,
-        togglePop: (chip) => toggleChipsPop('schedules', chip),
-        hideChipsPop: () => hideChipsPop(),
-        openSettings,
-        // 「全部管理」统一走定时任务应用页面标签页（悬浮窗降级回对话框）
-        openSchedulesPage,
-        // 会话归属判定：自动化弹层只展示本工作区会话的任务（跨工作区的折叠成提示行）。
-        // 多工作区窗口里所有会话都算「本地」：窗口本就不绑定目录，各会话按自己的 workspace
-        // 解析上下文；若按 windowWorkspacePath（恒空）照判，会把除沙盒外的会话全判成外区，
-        // 弹层里几乎什么都不剩。
-        isSessionLocal: (session) => !session || !session.workspace || isMultiWorkspace()
-            || aiWorkspaceKey(session.workspace) === aiWorkspaceKey(windowWorkspacePath()),
-        // 胶囊 = 当前会话口径（与计时胶囊一致）
-        getSessionId: () => {
-            const session = currentSession();
-            return session ? session.id : '';
-        },
-        onSchedulesChanged: () => {
-            if (chipsPopKind === 'schedules') renderChipsPop('schedules');
-        },
-    });
-    const renderScheduleSettings = (host) => scheduleMod.renderScheduleSettings(host);
-    const openScheduleEditor = (...args) => scheduleMod.openScheduleEditor(...args);
-    const aiDelay = (...args) => scheduleMod.aiDelay(...args);
-    const handleScheduleFire = (...args) => scheduleMod.handleScheduleFire(...args);
-
-    // 计时器（类一-11）：Go 侧计时 + 头部单胶囊（点开弹层列表）；到点经系统消息唤醒启动它的会话
-    const timerMod = createAITimer({
-        getBackend: () => backend,
-        getSessionId: () => {
-            const session = currentSession();
-            return session ? session.id : '';
-        },
-        getChip: () => el.chipTimers,
-        flash,
-        notifyFailure,
-        // 创建对话框用居中弹窗（openAIDialog 三件套；函数声明提升，此处引用安全）
-        openDialog: openAIDialog,
-        closeDialog: closeAIDialog,
-        dialogNode,
-        dialogButton,
-        // 弹层里的下拉走设置页同款自绘下拉（原生 select 会露出系统菜单，与周边控件两套观感）
-        enhanceSelect: typeof enhanceSelect === 'function' ? enhanceSelect : null,
-        // 弹层复用 chips-pop 机制（kind=timers），内容经 renderChipsPopExtra 钩子由本域提供
-        togglePop: (chip) => toggleChipsPop('timers', chip),
-        onTimersChanged: () => {
-            if (chipsPopKind === 'timers') renderChipsPop('timers');
-        },
-        onFire: (payload) => {
-            // 不能空 catch：唤醒链路的异常必须可见，否则用户只看到胶囊消失、没有任何提示
-            // （track 过一次真实事故：getSessions 未定义被这里吞掉，到点永远静默无反应）。
-            Promise.resolve(wakeSessionByTimer(payload)).catch((e) => {
-                const label = String((payload && payload.label) || '计时器');
-                const detail = String((e && e.message) || e);
-                flash('计时器「' + label + '」唤醒失败：' + detail, true);
-                // A 级：到点唤醒失败意味着定时任务没落地，用户可能一直在等。
-                notifyFailure('计时器唤醒失败', '「' + label + '」：' + detail, {key: 'timer-wake', kind: 'error'});
-            });
-        },
-    });
+    // 定时任务 / 计时器的装配在 compose/settings-factory.ts（B5）；两个急切调用留在原位。
     timerMod.syncFromBackend();
     // 头部定时任务胶囊初查（无启用任务时保持隐藏）
     scheduleMod.renderChip();
@@ -5429,7 +5318,6 @@ export function createAIPanel(options) {
     const assembleSystemContext = (session, attachmentList) => systemCtxMod.assembleSystemContext(session, attachmentList);
     // planModeBlock 已是 core/ai-system-context.ts 的模块级纯函数（R1 下沉），直接 import。
 
-    const MEMORY_NAME_RULE = /^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i;
     // 记忆不可用（批次 E2）：无会话根时 resolveMemoryDir 返回空目录、不再回落到应用数据目录，
     // 三个记忆工具统一用这一句回复（模型据此知道是「没绑工作区」而不是文件不存在）。
     const MEMORY_NO_ROOT_TEXT = '本会话未绑定工作区，记忆不可用（先为本会话绑定工作区，或在设置 → AI → 记忆 里切到应用数据模式）';
@@ -9157,21 +9045,6 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    // 选择器本体（搜索 / 账号分组 / 行内思考等级 / 会话上下文上限）搬进 ai-model-picker.js（方案 M1）。
-    const pickerMod = createAIModelPicker({
-        el,
-        getConfig: () => config,
-        currentSession,
-        entryOf,
-        sessionModelRef,
-        switchModel,
-        openSettings,
-        providerLabelFor,
-        setReasoningLevelFor,
-        applyCtxLimit,
-        flash,
-        usageQuota,
-    });
     // 账号额度查询管线（ai-usage-quota.js）：缓存 + Worker 沙箱提取 + 自动刷新节流。
     // 配置弹窗（ai-settings-dialog 的 usageMod）与模型卡余额行经 ctx.usageQuota 惰性触达。
     const usageQuotaMod = createAIUsageQuota({
@@ -10455,59 +10328,6 @@ async function requestApproval(session, toolMessage, info) {
         const skills = meta.skills ? meta.skills.count + ' 个' : '0 个';
         return '注入状态：AGENTS.md ' + agents + ' · 记忆 ' + memory + ' · 技能 ' + skills + ' · 上下文 ' + workspace;
     }
-
-    // 提示词 / 记忆 / 技能管理对话框（阶段 3 拆出：ai-manage-dialogs.js；config 经 getConfig() 读）
-    const dialogsMod = createAIManageDialogs({
-            ui: aiUiPort,
-        el,
-        // 浮动窗折叠状态：openAIDialog 打开对话框前先展开浮窗（访问器延迟读）
-        getFloatCollapsed: () => !!(floatWindow && floatCollapsed),
-        setFloatCollapsed: (next) => setFloatCollapsed(next),
-        flash,
-        askConfirm,
-        backend,
-        openPath,
-        openSettings,
-        showNote,
-        currentSession,
-        // 已归档消息对话框的侧车分页（vacuum 后归档正文只在 sidecar）
-        archivedTotalOf: (...args) => archivedTotalOf(...args),
-        loadArchivedSidecarPage: (...args) => ensureArchivedSidecar(...args),
-        persistSessions,
-        saveAIConfig: () => cfgWriter.save(),
-        positionOverlays,
-        updateContextCount,
-        buildApiMessages,
-        assembleSystemContext,
-        effectiveSystemPrompt,
-        contextWindowOf,
-        toolsTokenEstimate,
-        promptById,
-        promptTextOf,
-        injectionStatusText,
-        resolveMemoryDir,
-        getAIAppDir,
-        skillSourceLabel,
-        listSkillsRaw,
-        invalidateSkillsCache,
-        aiNormalizePath,
-        aiJoinPath,
-        aiPathDir,
-        MEMORY_NAME_RULE,
-        getConfig: () => config,
-        getAttachments: (...args) => getAttachments(...args),
-        // 实测 usage 锚点（buildApiMessages 侧信道）：上下文估算与发送门禁同口径
-        getBuildAnchor: () => lastBuildAnchor,
-        // 上下文提醒条 → 发送门禁回写（updateSendState 读 ctxGate 决定按钮禁用与提示行）
-        setCtxGate: (next) => setCtxGate(next),
-    });
-    const showPromptDialog = (...args) => dialogsMod.showPromptDialog(...args);
-    const showMemoryDialog = (...args) => dialogsMod.showMemoryDialog(...args);
-    const showSkillsDialog = (...args) => dialogsMod.showSkillsDialog(...args);
-    const updateCtxBanner = (...args) => dialogsMod.updateCtxBanner(...args);
-    const showArchivedDialog = (...args) => dialogsMod.showArchivedDialog(...args);
-    // 请求体积估算三件是 chat/ai-token-estimate.ts 的纯函数（R1 下沉），直接 import。
-    const estimateCurrentTokens = (...args) => dialogsMod.estimateCurrentTokens(...args);
 
     // 会话自省（app_control 的 get_session_stats）：装配与跨会话口径在 session/ai-session-insight.ts，
     // 这里只提供依赖（getter 活引用；config 是可变 let，锚点是 lastBuildAnchor）。
