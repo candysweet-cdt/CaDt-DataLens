@@ -336,7 +336,15 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 省下的行被新注释吃掉。换来的是「三种 pending 表各有唯一实现」，以及 take* 把
 // 「取回并移除」收成一个动作（原来 get + delete 两行，漏 delete 会让表只涨不降）。
 // state-ownership 的 mutable 同步 65 → 63（见 arch-policy 第 ㉔ 条）。
-const PANEL_BASELINE_LINES = 10552;
+// 10,552 → 10,406（2026-12-03 B19 import 清理）
+// B3–B17 一共把 400 多个函数与它们的域一起搬走，但**import 没说再见**：AST 扫出 279 个
+// 具名导入在主文件里已零引用（占 594 个导入的 47%），其中 49 段 import 声明整段为空。
+// 删掉后净减 146 行。价值不在行数：这些导入让读代码的人以为主文件还在用那些常量与工具
+// （`AI_SESSIONS_KEY` / `analyzeDangerousCommand` / `createAIWorktree`…），实际上它们
+// 早随函数进了 compose/*.ts 与各域模块——「看起来在用其实没用」比行数更费解。
+// 注意：删 import 时**别名不许丢**（`import {aiScopeOf as currentScopeOf}` 重写成
+// `import {currentScopeOf}` 会报 TS2305），这一条是踩过回滚后才发现的。
+const PANEL_BASELINE_LINES = 10406;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

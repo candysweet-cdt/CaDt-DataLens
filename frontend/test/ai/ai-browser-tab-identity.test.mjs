@@ -14,7 +14,11 @@ const panel = read('../../src/ai/ai-panel.js') + read('../../src/ai/tools/bundle
 const browserTools = read('../../src/ai/tools/ai-browser-tools.ts');
 
 test('ai-panel 从 ai-browser-tools 导入 resolveSessionBrowserTabId', () => {
-    assert.match(panel, /import\s*\{[\s\S]*?resolveSessionBrowserTabId[\s\S]*?\}\s*from\s*['"]\.\/tools\/ai-browser-tools\.ts['"]/);
+    // B19：import 随实现走。app_control 执行体早已搬到 tools/bundles/app-bundle.ts（见第 12 行），
+    // 它从 '../ai-browser-tools.ts' 导入；原先只认 ai-panel.js 的 './tools/...' 写法，
+    // 等长尾批把这两行 import 从主文件清掉后就误报了。断言的是「这个纯函数被导入并使用」，
+    // 不是「import 必须写在主文件里」——所以相对路径两种形态都接受。
+    assert.match(panel, /import\s*\{[\s\S]*?resolveSessionBrowserTabId[\s\S]*?\}\s*from\s*['"](?:\.\/tools\/|\.\.\/)ai-browser-tools\.ts['"]/);
 });
 
 test('app_control 分支在 open/adopt/close 后同步会话标签页身份与接管态', () => {
@@ -35,7 +39,8 @@ test('同步接线覆盖 open / adopt / close 三个动作', () => {
 });
 
 test('ai-panel 从 ai-browser-tools 导入 resolveBrowserTabAdoption', () => {
-    assert.match(panel, /import\s*\{[\s\S]*?resolveBrowserTabAdoption[\s\S]*?\}\s*from\s*['"]\.\/tools\/ai-browser-tools\.ts['"]/);
+    // 同上：import 随实现走，两种相对路径都接受。
+    assert.match(panel, /import\s*\{[\s\S]*?resolveBrowserTabAdoption[\s\S]*?\}\s*from\s*['"](?:\.\/tools\/|\.\.\/)ai-browser-tools\.ts['"]/);
 });
 
 test('resolveSessionBrowserTabId / resolveBrowserTabAdoption 落在纯函数层而非面板内联', () => {

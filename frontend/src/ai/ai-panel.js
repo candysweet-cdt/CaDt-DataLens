@@ -12,29 +12,25 @@ import {setPermissionLifecycleHook} from './approval/index.ts';
 import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
-import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../core/code-outline.ts';
-import {createContextMenu} from '../core/contextmenu.ts';
+
 import {mergePluginAIRequest, pluginAIAccounts} from '../plugin/registries/plugin-ai-providers.ts';
 import {mergePluginContextText} from './ai-plugin-context-merge.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/context/plugin-ctx.ts';
-import {copyImageUrlToClipboard} from '../core/image-clipboard.ts';
-import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.ts';
-import {createImageLightbox} from '../core/image-lightbox.ts';
-import {svgToDataUrl} from '../core/widget.ts';
-import {createFileIcon} from '../core/fileicons.ts';
+
+import {kvGet, kvGetJson, kvSet} from '../core/kv-store.ts';
+
 import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
-import {mergeAIConfig} from './core/ai-config-merge.ts';
+
 import {createAIConfigWriter} from './config/ai-config-writer.ts';
 import {normalizeMessage, parseAskQuestions, normalizeClassifyInfo} from './chat/ai-message-normalize.ts';
 import {normalizeSession} from './session/ai-session-normalize.ts';
-import {nextTitleJobId, nextCompactId, nextShellRunSeq, nextNoteSeq} from './core/ai-seq.ts';
+import {nextShellRunSeq, nextNoteSeq} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
 import {gutterIfChanged, noteSmoothScroll, stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
-import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
+import {setBuildSavedTokens, setBuildShrinkPressure, setBuildShrinkRatio} from './chat/ai-build-metrics.ts';
 // 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
 import {skillSourceLabel} from './skills/ai-skill-scan.ts';
 // 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
@@ -42,78 +38,56 @@ import {assertNotCognitionPath} from './settings/ai-cognition.ts';
 // annotateSandboxError / cloneConfig 两条 import 已删（fec7dd98 删掉本地副本时留下的死导入：
 // 这两个函数在各自模块里是模块内私有、从未导出，rollup 只会警告、运行时拿到 undefined）。
 // 纯格式化函数（已迁出本文件，零依赖）
-import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
+import {aiThinkLabel, askAnswerSummary, formatAskAnswers, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
-import {AI_RENDER_INITIAL_TOKENS, AI_RENDER_STEP_TOKENS, appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, normalizeFloatMode, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
+import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, normalizeFloatMode, pinSessionModel, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
-import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, sessionMetaMatches, sessionsPending, turnDurationMs} from './panel/pure-imports.ts';
+import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, lastUserIndex, paintQueueNote, sessionMetaMatches, sessionsPending} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
-import {replaySessionLog, isSilentInjection, turnStartAt, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
+import {normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
 import {resolveSessionModelRef, sessionContextWindow} from './session/ai-session-model-ref.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
-import {pickEvictable} from './session/ai-session-hydration.ts';
-import {compactRun, setCompactRun} from './session/ai-compact-run.ts';
-import {reloadingSessions, startingTurnSessions, nextCompactPreparationSeq, isCompactPreparationCurrent, compactPreparationAborts, nextSwitchSeq, isSwitchCurrent} from './session/ai-session-inflight.ts';
+
+import {compactRun} from './session/ai-compact-run.ts';
+import {reloadingSessions, startingTurnSessions, compactPreparationAborts, nextSwitchSeq} from './session/ai-session-inflight.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
 import {createAITurnStart} from './turn/ai-turn-start.ts';
 import {createAISkillScan} from './skills/ai-skill-scan.ts';
-import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
+import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady} from './session/ai-session-list-state.ts';
 import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
-import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
-import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.ts';
-import {
-    spillWanted,
-    persistBudgetText,
-    SHRINK_KEEP_TOOL_RESULTS,
-    SHRINK_NOTE_COOLDOWN_MS,
-} from './chat/ai-context-slim.ts';
+
 import {createAIContextEstimate} from './chat/ai-context-estimate.ts';
-import {groupToolCalls, isParallelToolCall, isParallelSpawnCall} from './tools/ai-tool-schedule.ts';
+
 import {isBlockingEvent} from '../core/lifecycle-hooks.ts';
+
+import {friendlyRetryReason} from './tools/ai-terminal-tools.ts';
 import {
-    buildHoverScript,
-    buildPressKeyScript,
-    buildScrollScript,
-    buildSelectScript,
-    buildTextClickScript,
-    buildWaitProbe,
-    clampWaitTimeout,
-    describeKeyCombo,
-    describeWait,
-    resolveBrowserTabAdoption,
-    resolveSessionBrowserTabId,
-    WAIT_POLL_MS,
-} from './tools/ai-browser-tools.ts';
-import {formatTerminalList, formatTerminalRead, formatWaitDuration, friendlyRetryReason, terminalSendLabel} from './tools/ai-terminal-tools.ts';
-import {
-    collectDeleteTargets,
     globMatchPath,
     humanSizeBytes,
-    locateEditTarget,
-    normalizeFileUrlTarget,
     normalizeReadWindow,
     readWindowOf,
     renderDirTreeText,
     resolveWithinRoot,
 } from './tools/ai-file-tools.ts';
 import {
-    filterSearchResult, filterSearchResultToFile, formatSearchAnswer, normalizeSearchOptions,
+    filterSearchResult,
+    formatSearchAnswer,
+    normalizeSearchOptions,
 } from './tools/ai-search-advanced.ts';
 import {redactScopePaths} from './security/ai-scope-redact.ts';
 import {
-    createToolFailureGuard, resolveToolFailureMax,
-    toolFailureNotice, toolFailureToastText, toolFailureToolResultText,
+    createToolFailureGuard,
+    toolFailureNotice,
+    toolFailureToastText,
+    toolFailureToolResultText,
 } from './chat/ai-tool-failure-guard.ts';
-import {createImagePolicyStore, checkRequestBudget} from './tools/ai-image-policy.ts';
-import {
-    turnProcessDefaultExpanded,
-    shouldEnsureBody,
-} from './chat/ai-always-collapse.ts';
+import {createImagePolicyStore} from './tools/ai-image-policy.ts';
+
 import {createSystemTakeoverHost} from './core/ai-system-takeover.ts';
 import {buildNotifyActivationPayload, desktopNotifyTargets} from './core/ai-notify-policy.ts';
 import {prepareImagePayload} from './tools/ai-image-encode.ts';
@@ -122,7 +96,7 @@ import {
     externalCapabilityUsable,
     normalizeExternalToolsConfig,
 } from './tools/ai-external-tools.ts';
-import {arrayBufferToBase64, isDirectAsrPath, transcodeAudioToWav16k} from './tools/ai-audio-transcode.ts';
+
 // isArtifactPath / normalizeReadRoot / userNamedPath 已随读授权链迁
 // compose/tools-factory.ts（B11），主文件不再直接使用（import 列表里不许夹注释——
 // import-symbol-guard 按逗号切分导入名，注释会把相邻名字粘进去）。
@@ -133,30 +107,12 @@ import {
     readRootCoversAny,
 } from './security/ai-read-roots.ts';
 import {
-    analyzeDangerousCommand,
-    analyzeEnvValueExposure,
-    analyzeReadOnlyCommand,
-    collectCommandFamilies,
-    commandFamilySignature,
-    commandText,
-    gitFlowSafeCommand,
     matchCommandRule,
-    normalizePlanDeclaredCommands,
-    shellScriptPolicy,
 } from './security/ai-command-rules.ts';
 import {
-    PERMISSION_VERSION,
-    countPermissionRules,
     decidePermission,
-    emptyPermissionRules,
     evaluatePermissionRules,
-    formatRuleLines,
-    isWebApproval,
     normalizeDefaultScope,
-    resolveStoredDefaultScope,
-    normalizeLocalClassifierStrictness,
-    normalizePermissionRules,
-    parseRuleLines,
     permissionAuditActor,
     scopeUpgradedToFull,
     writeRuleSubject,
@@ -164,19 +120,19 @@ import {
 import {createAILocalClassifier} from './security/ai-local-classifier.ts';
 import {capabilityOfTool, policyDenyText, resolveScopePolicy} from './security/permission-policy.ts';
 import {createAIPermissionsReport} from './security/ai-permissions-report.ts';
-import {browserActSummary, browserOriginOf} from './tools/ai-browser-act.ts';
+
 import {buildActionApprovalSpec} from '../core/action-approval-spec.ts';
 // 自动审批分类器的状态簇（job / queue / cache / inflight）在模块自持；宿主只用三个入口。
 // 判定解析（parseClassifierVerdict）也只在那边用，本文件不再导入。
-import {createAIAutoClassifier, localEngineOf} from './security/ai-auto-classifier.ts';
+import {createAIAutoClassifier} from './security/ai-auto-classifier.ts';
 // Git 快捷操作的一次性窄豁免令牌表（同样自持状态）。
 import {createGitFlowTokens} from './security/ai-git-flow-token.ts';
 // 自动会话标题的生成队列（titleJobs / titleAttempts / pendingTitleSessions 自持）。
 import {createAIAutoTitle} from './session/ai-auto-title.ts';
 // 头部与新建会话操作条的点击绑定（bindPanelInteractions 第一组）
-import {createAIPanelChromeBindings} from './panel/ai-panel-chrome-bindings.ts';
+
 // 头顶气片的点击绑定（bindPanelInteractions 第 2 组）
-import {createAIPanelChipBindings} from './panel/ai-panel-chip-bindings.ts';
+
 // 统计 / 上下文 / 额度弹层与 document 级监听（bindPanelInteractions 第 2 组）
 import {createPanelDomain} from './compose/panel-factory.ts';
 // chat 域装配（消息渲染与消息操作这组）
@@ -204,11 +160,11 @@ import {projectOrchestrationSnapshot} from './session/ai-orchestration-projectio
 // 用户消息原地编辑的交互与保存流程（提交 5）
 import {createAIInlineEditController} from './chat/ai-inline-edit-controller.ts';
 // 轮次块渲染（提交 6）
-import {createAITranscriptBlocks} from './chat/ai-transcript-blocks.ts';
+
 // 消息区「绘制目标 + 全量重绘」（提交 7）：主面板与支线各持目标，游标只由面板推进
-import {createAITranscriptView} from './chat/ai-transcript-view.ts';
+
 // 消息区事件绑定（提交 9 第一步）：点击 / 文件芯片 / 右键 / 滚动贴底跟随 / 长高补底
-import {createAITranscriptBindings} from './chat/ai-transcript-bindings.ts';
+
 // 群成员只读工具的执行体（第二阶段切口）
 import {createAIGroupMemberTools} from './group/ai-group-member-tools.ts';
 // 写入执行协调（闸门链 → 审批 → 落盘）
@@ -222,99 +178,58 @@ import {createAIDomRefs} from './panel/ai-dom-refs.ts';
 // 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）
 import {createAICommandGate, createAIPendingRegistry, createAIPendingRequests} from './approval/index.ts';
 // 消息区操作按钮（渲染 + 点击分发）：两者必须成对，故同模块
-import {createAIMessageActions} from './chat/ai-message-actions.ts';
+
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
-import {buildGitActionPrompt} from './tools/ai-git.ts';
-import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.ts';
-import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.ts';
-import {normalizeActionApprovalSpec, browserScriptFingerprint, browserScriptRoute, browserScriptApprovalGuard} from './security/ai-app-approval.ts';
-import {safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from './tools/ai-tool-args.ts';
+
+import {normalizeAppMessage} from './security/ai-app-message.ts';
+import {normalizeActionApprovalSpec} from './security/ai-app-approval.ts';
+
 import {createAIDeletePath} from './tools/ai-delete-path.ts';
-import {createAIToolRegistry, forwardEntries} from './tools/ai-tool-registry.ts';
-import {createReadToolHandlers} from './tools/bundles/read-bundle.ts';
-import {createMemoryToolHandlers} from './tools/bundles/memory-bundle.ts';import {createBrowserToolHandlers} from './tools/bundles/browser-bundle.ts';
-import {createTimerToolHandlers, createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
-import {createCognitionToolHandlers} from './tools/bundles/cognition-bundle.ts';
-import {createEnvToolHandlers} from './tools/bundles/env-bundle.ts';
-import {createTodoToolHandlers} from './tools/bundles/todo-bundle.ts';
-import {createFileWriteToolHandlers} from './tools/bundles/file-write-bundle.ts';
-import {createCommandToolHandlers} from './tools/bundles/command-bundle.ts';
-import {createPlanToolHandlers} from './tools/bundles/plan-bundle.ts';
-import {createAppControlToolHandlers} from './tools/bundles/app-bundle.ts';
+
+import {createCountupStopSuppressor} from './tools/bundles/timer-bundle.ts';
+
 import {createSessionLease} from './session/ai-session-lease.ts';
 import {createSessionRegistry} from './session/ai-session-registry.ts';
 import {createBrowserHost} from './tools/ai-browser-host.ts';
-import {createExternalToolExec} from './tools/ai-external-tool-exec.ts';
+
 import {
-    CONTEXT_WINDOW_MAX,
-    CONTEXT_WINDOW_MIN,
-    IDLE_TIMEOUT_DEFAULT_SEC,
-    IDLE_TIMEOUT_MAX_SEC,
-    IDLE_TIMEOUT_MIN_SEC,
-    MODALITY_KEYS,
-    MODALITY_LABELS,
-    OUTPUT_WINDOW_MAX,
-    OUTPUT_WINDOW_MIN,
     applyOutputWindowLimit,
     configForModel,
-    ctxLimitTiersFor,
     effectiveContextWindow,
     findModelEntry,
     formatTokenAmount,
-    migrateAccountModels,
     modelEntryOf,
     modelRefLabel,
     modelVideoInputEnabled,
     newOpencodeSessionId,
     normalizeCtxLimit,
-    normalizeModalities,
-    normalizeModelEntry,
-    normalizeUsageConfig,
-    parseTokenAmount,
     reasoningLevelInfo,
     redactAIConfigMirror,
-    resolveModelId,
     resolveModelRef,
     resolveModelRefTarget,
     matchSubAgentModelChoice,
     subAgentModelChoicesFrom,
-    windowValue,
     withOpencodeSessionHeader,
 } from './core/ai-config-model.ts';
 import {
-    classifyGenRef,
-    dataURLBytes,
-    GEN_REF_BYTES_LIMIT,
-    GEN_REF_LIMIT,
-    genModelByRef,
     genModelEcho,
-    isAsyncGenModel,
     mergeGenModelEntry,
-    randomGenSeed,
-    normalizeGenModels,
-    normalizeGenSnapshot,
 } from './gen/ai-gen-model.ts';
 import {createAIGenJobs} from './gen/ai-gen-jobs.ts';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
 import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
-import {queryAppActions, appActionDomainText} from './core/app-action-catalog.ts';
+
 import {createAIGroupBridge} from './group/ai-group-bridge.ts';
 import {normalizeAIConfig} from './config/ai-config-normalize.ts';
-import {normalizeAgents} from './agent/ai-agent-model.ts';
+
 // 会话落盘 / 审批 / 清单的归一层（2026-12 P2 从本文件搬出，纯函数）
-import {
-    normalizeChange, normalizeChangesSummary, normalizeEnvAsk, normalizeGuard, normalizeTodos,
-} from './panel/pure-normalizers.ts';
+
 // 指标 / 计时 / 计数（2026-12 P2 从本文件搬出，纯函数）
 import {
     sessionImageBytes,
     timerMarksText,
-    timerTreeIdsOf,
-    messageWindowTokens,
-    alignWindowToTurn,
     groupTurns,
-    turnStartMs,
     turnUsageChip,
     lastAssistantIndex,
     commitThinkTime,
@@ -326,127 +241,66 @@ import {
 } from './panel/pure-metrics.ts';
 import {
     AI_CONFIG_KEY,
-    AI_SESSIONS_KEY,
-    AI_STORAGE_MODE_KEY,
     AI_CONFIG_MODE_KEY,
     AI_SESSION_MIGRATED_AT_KEY,
-    AI_SESSION_MIGRATED_IDS_KEY,
-    AI_LEGACY_KEEP_DAYS,
-    TOOL_INTERRUPTED_TEXT,
-    TOOL_INTERRUPTED_RE,
-    ASK_LOST_TEXT,
-    APPROVAL_LOST_TEXT,
-    ENV_ASK_LOST_TEXT,
-    AI_TOOL_ROUND_LIMIT,
-    AI_CHAT_INPUT_LIMIT,
     AI_ARCHIVE_LIMIT,
-    AI_LEGACY_SESSION_LIMIT,
-    AI_WRITE_LIMIT,
-    AI_DELETE_BULK_WARN,
-    AI_DELETE_PATHS_LIMIT,
-    AI_DELETE_SIZE_ASK,
-    AI_SHELL_TIMEOUT_DEFAULT_MS,
-    AI_SHELL_TIMEOUT_MAX_MS,
     AI_FAILURE_NOTICE_COOLDOWN_MS,
-    AI_DIFF_PREVIEW_LIMIT,
     AI_CHANGES_LIMIT,
     AI_SCOPES,
-    AI_WRITE_SCOPES,
-    AI_TODO_LIMIT,
-    AI_PREF_LIMIT,
-    AI_PREF_TEXT_LIMIT,
-    AI_REMINDER_LIMIT,
-    AI_REMINDER_TITLE_MAX,
-    AI_REMINDER_DETAIL_MAX,
-    AI_INJECT_OPTION_MAP,
-    AI_IMAGE_LIMIT,
-    AI_IMAGE_MAX_BASE64,
-    AI_VIDEO_LIMIT,
-    AI_VIDEO_ESTIMATE_TOKENS,
     AI_DEFAULT_SYSTEM_PROMPT,
-    AI_LEGACY_DEFAULT_PROMPTS,
-    aiNormalizedPromptText,
-    AI_BUILTIN_SKILLS,
-    AI_BUILTIN_PROMPTS,
-    AI_PRESETS,
-    AI_COMPACT_SYSTEM_PROMPT,
-    AI_TITLE_SYSTEM_PROMPT,
-    AI_COMMANDS,
-    aiClamp,
     aiClampInt,
     aiNowId,
     aiTextOf,
-    aiFormatTime,
-    aiFormatLocalMs,
-    describeAISchedule,
-    aiFormatDuration,
-    aiFormatBytes,
-    aiFormatSessionTime,
-    aiNormalizeImage,
     aiImageSrc,
     aiFindAttachedImageByRef,
-    aiImageFromSrc,
-    aiImageExt,
-    aiNormalizeVideo,
-    aiVideoFromSrc,
-    isReadableVideoPath,
     aiMsgActionsStepMode,
-    AI_CTX_SEND_BLOCK_RATIO,
-    aiIsContextOverflowError,
     AI_BG_LIVE_MAX_CHARS,
-    // 权限作用域判定（原闭包函数 currentScopeOf，R1 下沉）：调用点沿用旧名，纯函数。
     aiScopeOf as currentScopeOf,
     aiEstimateToolsTokens,
 } from './core/ai-constants.ts';
-import {recordRead, recordWrite, checkWriteFresh} from './security/ai-write-guard.ts';
+import {recordWrite} from './security/ai-write-guard.ts';
 import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.ts';
-import {createAISystemContext, planModeBlock, truncateSkillDescription} from './core/ai-system-context.ts';
-import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.ts';
-import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
+import {createAISystemContext} from './core/ai-system-context.ts';
+import {createAICognition} from './settings/ai-cognition.ts';
+import {normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
 import {subWriteVerdict} from './agent/agent-capabilities.ts';
-import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from './chat/ai-todos.ts';
-import {anchorScrollDelta, createScrollGesture, createShrinkBurst, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
-import {createAIChangesUI} from './chat/ai-changes-ui.ts';
-import {createAIUsageUI, aiFormatCompactTokens, aiFormatExactCount, aiFormatCompactDuration, turnUsageTotal} from './usage/ai-usage-ui.ts';
+
+import {createScrollGesture, createShrinkBurst, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
+
+import {createAIUsageUI, turnUsageTotal} from './usage/ai-usage-ui.ts';
 import {createAIUsageQuota} from './usage/ai-usage-quota.ts';
 import {createAIUsageRender} from './usage/ai-usage-render.ts';
 import {computeLineDiff, diffStats, buildDiffPreview} from './chat/ai-diff-view.ts';
 import {commandCwdHint, missingFileHint} from './tools/ai-path-hints.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from './chat/ai-stream-retry.ts';
 import {createStreamEventHandlers} from './chat/ai-stream-event-handlers.ts';
-import {createAIGitUi} from './tools/ai-git-ui.ts';
+
 import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.ts';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.ts';
 import {createStopOptions} from './chat/ai-stop-options.ts';
-import {normalizeMessageAttachments, inlineEditPayload, snapshotFromAttachments} from './chat/ai-inline-edit.ts';
+import {normalizeMessageAttachments, snapshotFromAttachments} from './chat/ai-inline-edit.ts';
 import {inlineEditOf, setInlineEdit} from './chat/ai-inline-edit-state.ts';
-import {quoteMarkupFromAttachments, splitQuotePrefix, quoteLabel, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, AI_QUOTE_KIND} from './chat/ai-quote.ts';
-import {splitTurnReminderPrefix, wrapTurnReminder} from './chat/ai-turn-reminder.ts';
-import {parseFileRef, pickOpenFileMatch, applyFileRefChip} from './tools/ai-file-refs.ts';
-import {createAIToolCards} from './tools/ai-tool-cards.ts';
+
+import {splitTurnReminderPrefix} from './chat/ai-turn-reminder.ts';
+
 import {createAITakeover} from './chat/ai-takeover.ts';
 import {createAIInterruptBanner, AI_INTERRUPT_RESUME_PROMPT} from './chat/ai-interrupt-banner.ts';
 import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
 import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
 import {createAIMessageRender} from './chat/ai-message-render.ts';
 import {createAIImagePreview} from './chat/ai-image-preview.ts';
-import {createAIStreamTicker} from './chat/ai-stream-ticker.ts';
+
 import {markLifecycleStarted} from './session/ai-lifecycle-started.ts';
 import {createAIFileRefEnhance} from './tools/ai-file-ref-enhance.ts';
 import {createAIToolCardText} from './tools/ai-tool-card-text.ts';
 import {createAIMessageAttachments} from './chat/ai-message-attachments.ts';
 import {
     PLAN_DIR_REL,
-    planDigest,
     planFileBody,
     planFileRelPath,
-    planMarkdownFrom,
     planAwaitingUserReply,
-    normalizeActivePlan,
-    normalizePlanSections,
-    planSectionsChars,
 } from './core/ai-plan-file.ts';
 import {estimateApiMessagesContext} from './chat/ai-token-estimate.ts';
 import {planApprovalKey} from './chat/ai-plan-approval.ts';
@@ -458,14 +312,14 @@ import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
 import {createAISessionSend} from './session/ai-session-send.ts';
 import {createAIPlanCleanup} from './session/ai-plan-cleanup.ts';
-import {compactTranscriptOf, computeCompactCutoff, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from './chat/ai-compact.ts';
-import {createAIMcp, mcpNotesBlock} from './tools/ai-mcp.ts';
-import {createAIDesktopControl, isDesktopToolName, controlModeActionOf, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage, desktopAvailabilitySummary} from './tools/ai-desktop-control.ts';
+import {compactThresholdOf} from './chat/ai-compact.ts';
+import {mcpNotesBlock} from './tools/ai-mcp.ts';
+import {createAIDesktopControl, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage, desktopAvailabilitySummary} from './tools/ai-desktop-control.ts';
 // mcpConfigView / mcpServerCommandPreview / mergeMcpServerConfig / planMcpServerDelete
 // 已随 runMcpConfigAction 迁 compose/tools-factory.ts（B11），主文件不再直接使用。
-import {createAIMcpSettings} from './tools/ai-mcp-settings.ts';
+
 import {
-    escapeXmlText, normalizePersona, personaSegments, resolveAssistantName,
+    resolveAssistantName,
 } from './core/ai-persona.ts';
 
 export function createAIPanel(options) {
