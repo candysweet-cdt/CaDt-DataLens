@@ -31,6 +31,9 @@ import {createFileWriteToolHandlers} from '../tools/bundles/file-write-bundle.ts
 import {createCommandToolHandlers} from '../tools/bundles/command-bundle.ts';
 import {createPlanToolHandlers} from '../tools/bundles/plan-bundle.ts';
 import {createAppControlToolHandlers} from '../tools/bundles/app-bundle.ts';
+import {createExternalServiceToolHandlers} from '../tools/bundles/external-service-bundle.ts';
+import {createGenToolHandlers} from '../tools/bundles/gen-bundle.ts';
+import {createSpawnToolHandlers} from '../tools/bundles/spawn-bundle.ts';
 import {
     AI_WRITE_LIMIT,
     AI_DELETE_PATHS_LIMIT,
@@ -355,6 +358,8 @@ export type ToolsPorts = {
         videoCapableOf: (...args: any[]) => boolean;
         // imageLimits 是 function（返回策略对象）：箭头保活，宿主侧常量替换后仍读最新
         imageLimits: (...args: any[]) => any;
+        /** 路径末段（外部能力的审批卡与 ASR 文件名）。 */
+        fileNameOf: (...args: any[]) => any;
     };
     approval: {
         ensureProjectRules: (...args: any[]) => any;
@@ -370,6 +375,17 @@ export type ToolsPorts = {
         appControlOn: () => boolean;
         runMcpConfigAction: (...args: any[]) => any;
         runRequestDesktopControl: (...args: any[]) => any;
+        /**
+         * 外部能力来源（B9 收编五工具的端口）：模式判定 / 服务商主机 / 配置活引用 / 预载 /
+         * 本地 MCP 转发 / 两条审批口。config 是 `let`，必须传 getter（用户的开关立刻生效）。
+         */
+        externalModeOf: (...args: any[]) => any;
+        externalProviderHost: (...args: any[]) => any;
+        externalConfig: () => any;
+        loadExternalConfig: () => Promise<any>;
+        invokeExternalMcp: (...args: any[]) => any;
+        approveProviderUpload: (...args: any[]) => any;
+        approveExternalWrite: (...args: any[]) => any;
     };
     /** 构造晚于本工厂的模块；一律 getter，禁止在构造期求值。 */
     mods: {
@@ -382,6 +398,12 @@ export type ToolsPorts = {
         permissionsReport: () => any;
         desktop: () => any;
         orchestration: () => any;
+        /** 生图 / 视频执行体（generate_image / generate_video / check_gen）。 */
+        gen: () => any;
+        /** propose_patch 执行体。 */
+        patch: () => any;
+        /** 隔离工作区模块（worktree_manage）。 */
+        worktree: () => any;
     };
     values: {
         browserHost: any;
@@ -413,11 +435,12 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         prefsList, prefsWorklogEnabled, prefsMutate, addMessage,
     } = host;
     const {resolveMemoryDir, resolveScanRoot, formatOutlineText, redactToolText, gateWebTarget,
-        videoCapableOf, imageLimits} = fs;
+        videoCapableOf, imageLimits, fileNameOf} = fs;
     const {ensureProjectRules, approveCommandForRun, requestActionApproval,
         resolveReadPathWithApproval, requestEnvCreation, runAskQuestion} = approval;
     const {runHostAppAction, hostAppActions, appControlOn, runMcpConfigAction,
-        runRequestDesktopControl} = actions;
+        runRequestDesktopControl, externalModeOf, externalProviderHost, externalConfig,
+        loadExternalConfig, invokeExternalMcp, approveProviderUpload, approveExternalWrite} = actions;
     const {browserHost, memoryNoRootText, mcpConfigActions, countupStopSuppressor} = values;
 
     // 工具执行注册表（tool-action-registry P1）：薄分发工具查表直达，case 热区停止生长。
@@ -686,6 +709,35 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
                 queueToSession: (...args: any[]) => queueSessionImage(...args),
             },
         }),
+        // B9：外部能力来源五工具（web_search / web_fetch / ocr / text_to_speech / transcribe_audio），
+        // 原先是 executeToolInner 的存量 switch case。**配置预载由各 handler 首行 self-serve**：
+        // 注册表查表发生在主文件那段 `loadExternalToolsConfig()` 之前（插桩顺序是硬规则，不许动），
+        // 所以搬进注册表就必须把这步跟着搬，否则模式判定读到默认值——用户关掉的通道静默照跑。
+        createExternalServiceToolHandlers({
+            backend: backend,
+            loadConfig: () => loadExternalConfig(),
+            config: () => externalConfig(),
+            modeOf: (...args: any[]) => externalModeOf(...args),
+            providerHost: (...args: any[]) => externalProviderHost(...args),
+            fileNameOf: (...args: any[]) => fileNameOf(...args),
+            gateWebTarget: (...args: any[]) => gateWebTarget(...args),
+            resolveReadPathWithApproval: (...args: any[]) => resolveReadPathWithApproval(...args),
+            sessionScopeRoot: (...args: any[]) => sessionScopeRoot(...args),
+            invokeExternalMcp: (...args: any[]) => invokeExternalMcp(...args),
+            approveProviderUpload: (...args: any[]) => approveProviderUpload(...args),
+            approveExternalWrite: (...args: any[]) => approveExternalWrite(...args),
+        } as any),
+        // B9：spawn_agent（后台 / 阻塞两条派单路径）。派单口从子代理模块取活引用——
+        // 它构造在本工厂之后，惰性取值。
+        createSpawnToolHandlers({
+            start: (...args: any[]) => mods.subagents().startSubAgent(...args),
+            run: (...args: any[]) => mods.subagents().runSubAgent(...args),
+        } as any),
+        // B9：原 switch 尾部的单委托（生图 / 视频 / 查作业在 gen-bundle.ts；补丁与隔离区一行
+        // 转发，用 forwardEntries 收编）。执行体本来就在各自模块里，不再占主文件 switch 的位置。
+        createGenToolHandlers({gen: mods.gen()}),
+        forwardEntries(['propose_patch'], (name, input, ctx) => mods.patch().execute(input, ctx)),
+        forwardEntries(['worktree_manage'], (name, input, ctx) => mods.worktree().manageTool(ctx, input)),
     ]);
     return {toolRegistry};
 }

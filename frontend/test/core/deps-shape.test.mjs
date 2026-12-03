@@ -191,6 +191,14 @@ const BASELINES = {
     'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
     // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
     'compose/tools-factory.ts': {keys: 48, render: 0, sibling: 0},
+    // B9: executeToolInner 薄化——外部能力五工具的执行体。12 键：后端绑定 / 配置预载与活引用 /
+    // 模式判定 / 服务商主机 / 路径基名 / 域名闸 / 读路径授权 / 会话根 / MCP 转发 / 两条审批口。
+    // 渲染回调 0，兄弟域 0（全是窄能力，不是整域对象）。
+    'tools/bundles/external-service-bundle.ts': {keys: 12, render: 0, sibling: 0},
+    // B9: spawn_agent 执行体（后台 / 阻塞两条派单口，2 键）
+    'tools/bundles/spawn-bundle.ts': {keys: 2, render: 0, sibling: 0},
+    // B9: 生图 / 视频 / 查作业执行体（执行体实例一个键，工具名 → kind 的映射在模块内）
+    'tools/bundles/gen-bundle.ts': {keys: 1, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
