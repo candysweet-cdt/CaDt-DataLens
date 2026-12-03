@@ -107,7 +107,9 @@ test('审批卡回归：mock this / audit 阈值 / 提交中关闭 / 跨工作�
     assert.match(domain, /d\.timeoutSec > 0[\s\S]{0,120}'wait'/, 'ask 不限时应转成 timeoutAction=wait');
     const panel = read('ai/ai-panel.js');
     assert.match(panel, /refreshProjections/, '磁盘重读后必须重放编排投影');
-    assert.match(panel, /!toolHalted\(toolMessage\)/, '用户停止后不得再发回合恢复事实');
+    // 2026-12-03：裁定的收尾顺序随审批登记簿搬进 approval/pending-registry.ts
+    assert.match(read('ai/approval/pending-registry.ts'), /!deps\.toolHalted\(toolMessage\)/,
+        '用户停止后不得再发回合恢复事实');
 });
 
 test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，模型收进高级设置', () => {
@@ -143,7 +145,8 @@ test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，
     assert.match(domain, /留空 = 继承母会话/, '模型留空必须写明继承母会话');
     assert.match(domain, /isMultiWorkspace\(\)/, '多工作区派发必须跨当前聚焦根接收');
     assert.match(domain, /cancelFromHost/, '停止生成必须让在飞的创建请求收口');
-    assert.match(read('ai/ai-panel.js'), /cancelFromHost/, 'AI 面板停止审批时要通知编排编辑器');
+    // 2026-12-03：取消路径（含编排编辑器收尾）随审批登记簿搬进 approval/pending-registry.ts
+    assert.match(read('ai/approval/pending-registry.ts'), /cancelFromHost/, 'AI 面板停止审批时要通知编排编辑器');
 });
 
 test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', () => {

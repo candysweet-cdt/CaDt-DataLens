@@ -13,7 +13,10 @@ import {formatWaitDuration, friendlyRetryReason} from '../../../src/ai/tools/ai-
 // 随后又随 ai-panel 瘦身搬进 ai/panel/pure-imports.ts——三处拼起来才是完整的一套。
 const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
     + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../../src/ai/panel/pure-imports.ts', import.meta.url), 'utf8');
+    + readFileSync(new URL('../../../src/ai/panel/pure-imports.ts', import.meta.url), 'utf8')
+    // 2026-12-03 提交 7：renderMessagesInner（建 streaming bar 那一段）搬进渲染器模块。
+    // 拼进来只为了让下面的 slice 找到唯一实现；断言本身仍按 marker 精确切段。
+    + readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');
 
 // ---------- 纯函数：断流重试预算 ----------
 
@@ -60,11 +63,11 @@ function pureImportsBlock() {
 }
 
 test('建 streaming bar 时按流状态重绘重试 / 排队提示', () => {
-    const body = slice('    function renderMessagesInner(', '    // ---------- 中断回合横幅');
+    const body = slice('    function renderMessagesInner(', '    return {');
     assert.match(body, /host\.innerHTML = ''/, '前置条件：重绘确实清空了消息区');
-    assert.match(body, /const noteStream = streamOf\(session\.id\)/, '重绘必须按当前渲染会话取流');
-    assert.match(body, /paintRetryNote\(bar,[\s\S]{0,160}retry[\s\S]{0,80}retry/, '重绘未从流状态恢复重试提示');
-    assert.match(body, /paintQueueNote\(bar,[\s\S]{0,160}queue[\s\S]{0,80}queue/, '重绘未从流状态恢复排队提示');
+    assert.match(body, /const noteStream = deps\.streamOf\(session\.id\)/, '重绘必须按当前渲染会话取流');
+    assert.match(body, /deps\.paintRetryNote\(bar,[\s\S]{0,160}retry[\s\S]{0,80}retry/, '重绘未从流状态恢复重试提示');
+    assert.match(body, /deps\.paintQueueNote\(bar,[\s\S]{0,160}queue[\s\S]{0,80}queue/, '重绘未从流状态恢复排队提示');
     // 跨轮残留防护：旧 roundId 的提示不得重画
     assert.match(body, /retry\.roundId === curRound/, '重绘应按 roundId 校验重试提示，丢弃跨轮残留');
     assert.match(body, /queue\.roundId === curRound/, '重绘应按 roundId 校验排队提示，丢弃跨轮残留');

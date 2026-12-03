@@ -66,7 +66,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 **文件规模**
 - 新建源码文件目标 ≤ 1500 行，**硬上限 3000 行**（Go 与前端同规）；豁免类不计上限：测试文件（`*_test.go` / `*.test.mjs`）、样式、HTML、表驱动常量（`structure.js`、`run.js`、`ai/tools/ai-tool-defs.js`、`ai/core/ai-constants.js`、`dev/mock-backend.js`）。
 - 拆分信号看职责不看行数：文件里出现第二个互不相关域（靠分节注释隔开的两类功能）就必须拆，几百行也不留——「现在无痛拆」的成本远低于「将来被迫拆」。
-- 存量超线文件「只减不增」：不往里加新域，改动到哪顺手收敛到哪。当前超线（按 3000 行口径）：前端 `ai/ai-panel.js`（约 2.3 万行，兄弟工厂组合根）。`main.ts`（4.7k）2026-12 已完成 TS 化，**经实测确认可拆空间已耗尽**（5 个高频全局 settings 481 / aiPanel 206 / docSvc 194 / backend 164 / explorer 53 次引用，使全文没有任何可整块切走的段），故其定位从「待拆的超线文件」正式变为「组合根装配文件」，基线定为 5000 并在守卫处写明了理由——**它仍是护栏（超过 5000 会红），但不再按 3000 硬线逼拆分**；真要瘦身只有一条路：服务化那 5 个全局，不是搬代码。Go 侧无超线。两者行数基线分别由 `test/core/ai-panel-file-size-guard.test.mjs` 与 `test/core/main-file-size-guard.test.mjs` 锁，确需上调基线必须在基线常量上方写明原因（2026-11-24 phase4 收口后 ai-panel.js 五天 +3402 行的教训：停止拆存量不等于放开增量）。
+- 存量超线文件「只减不增」：不往里加新域，改动到哪顺手收敛到哪。当前超线（按 3000 行口径）：前端 `ai/ai-panel.js`（当前 13,670 行，兄弟工厂组合根；守卫基线 `PANEL_BASELINE_LINES` 同值，只减不增）。`main.ts`（4.7k）2026-12 已完成 TS 化，**经实测确认可拆空间已耗尽**（5 个高频全局 settings 481 / aiPanel 206 / docSvc 194 / backend 164 / explorer 53 次引用，使全文没有任何可整块切走的段），故其定位从「待拆的超线文件」正式变为「组合根装配文件」，基线定为 5000 并在守卫处写明了理由——**它仍是护栏（超过 5000 会红），但不再按 3000 硬线逼拆分**；真要瘦身只有一条路：服务化那 5 个全局，不是搬代码。Go 侧无超线。两者行数基线分别由 `test/core/ai-panel-file-size-guard.test.mjs` 与 `test/core/main-file-size-guard.test.mjs` 锁，确需上调基线必须在基线常量上方写明原因（2026-11-24 phase4 收口后 ai-panel.js 五天 +3402 行的教训：停止拆存量不等于放开增量）。
 - **超线文件增量纪律（2026-11-29 定，上一条的执行面；2026-11-30 修订 case 口径）**：往超线文件加新逻辑前，默认先落对应域模块/兄弟工厂，主文件只留接线与薄转发——AI 新特性（渲染簇、会话管理、工具执行体、审批域等）落 `ai/<域>/` 兄弟模块（factory + 显式 deps 注入、getter 活引用），组合根新逻辑落 `shell/` `editor/` 等既有域模块。新工具/新动作一律按注册表规则落域模块 bundle（tool-action-registry P1，见「AI 工具增删改」节）；例外收紧为：executeToolInner 的**存量** `case` 与流式事件处理留在 ai-panel.js、不许把 switch 整块搬到别的文件——执行体拆到兄弟模块后，`case` 可进一步薄化成查表调用（`case` 只留 `default`，参照 `docs/unfinished-plans/main-aipanel-split.md` 的 AP-15），但**插桩顺序（计划模式闸 → mcp__/plugin__ 旁路 → deny-only 兜底 → 查表 → 预载 → switch）与流式事件分发必须留在主文件**；薄化前还须先把 `ai-tool-wiring.test.mjs` 的独立 bundle 文件参数对账（`BUNDLE_SOURCES`）补上，否则参数校验会静默失效。触碰这两个文件时顺手跑对应护栏测试；基线红了优先拆出增长块，而不是上调基线。
 
 **函数与命名**
@@ -82,7 +82,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   3. **可验证性**：工厂调用点必须被 `frontend/test/core/ai-panel-deps-contract.test.mjs` 覆盖（它按 `type XxxDeps` 对账调用点的必填键，缺键/拼错即红）。**没有被这条守卫覆盖的批次不许开工**——键数再低也一样。
   仍要停手的情形（与键数无关）：deps 里出现共享可变状态的**写**入口（如直接拿 `sessionReloading` 去 `add`/`delete` 而不走宿主方法），或同一符号被宿主多处读写、搬运方无法确定唯一所有者。
   **调用点多传的键不判失败**：宿主常透传更大的 ctx（实测 `createModelCatalogStore` 多传 `getSettings`/`now`，`createAIPlanCleanup` 多传 `persistSessions`/`backend`/`flash`），多传在 JS 里无害，判死只会逼着模块类型去容纳宿主整包 ctx。
-  现状与沿革：守卫当前覆盖 `ai-panel.js` 的 18 个契约工厂调用点（按同一口径全仓试扫 50 个 `*Deps` 工厂，实测 0 例缺键）。要把 `main.ts` 纳入，先解决「`deps: Dict` / `ctx: any` 这类共享 ctx 工厂无法对账」的口径——它们不是 deps 契约，硬算只会制造误报（`createEditorKeybindings`、`createCursorThemes` 就是 `deps: Dict`，先前按名字硬解出的「缺 start / 缺 7 键」全是误报）。旧口径出处 `docs/unfinished-plans/main-aipanel-split.md` §4（源自 `side-chat-tab.md:275-286`）按本条理解，实测回填由主线同步。
+  现状与沿革：守卫当前覆盖 `ai-panel.js` 的 69 个契约工厂调用点（2026-12-03 实跑；同一口径全仓试扫 `*Deps` 工厂，实测 0 例缺键）。要把 `main.ts` 纳入，先解决「`deps: Dict` / `ctx: any` 这类共享 ctx 工厂无法对账」的口径——它们不是 deps 契约，硬算只会制造误报（`createEditorKeybindings`、`createCursorThemes` 就是 `deps: Dict`，先前按名字硬解出的「缺 start / 缺 7 键」全是误报）。旧口径出处 `docs/unfinished-plans/main-aipanel-split.md` §4（源自 `side-chat-tab.md:275-286`）按本条理解，实测回填由主线同步。
 
 **错误处理**
 - 禁止空 catch 吞错；`.catch(() => {})` 仅限尽力而为路径（事后清理/状态同步）并注明忽略原因。

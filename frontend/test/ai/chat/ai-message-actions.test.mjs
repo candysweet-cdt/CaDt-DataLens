@@ -1,0 +1,318 @@
+// ai-message-actions.test.mjs —— 消息区操作按钮（渲染 + 点击分发）。
+//
+// 2026-12-03 从 ai-panel.js 搬出（appendActions 92 行 + handleMessageClick 83 行）。
+// 两者必须成对：这里既断言「画了哪些按钮」，也断言「点了哪个按钮走到哪个出口」，
+// 因为按钮改名而点击分支没跟的失效表现是「点了没反应」，没有任何报错。
+//
+// 手写最小 DOM（与 test/ai/chat/ai-inline-edit-controller.test.mjs 同一写法，不引 jsdom）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {createAIMessageActions} from '../../../src/ai/chat/ai-message-actions.ts';
+
+function fakeEl(tag = 'div') {
+    const el = {
+        tagName: tag,
+        className: '',
+        type: '',
+        innerHTML: '',
+        textContent: '',
+        disabled: false,
+        checked: false,
+        value: '',
+        dataset: {},
+        children: [],
+        attrs: {},
+        setAttribute(k, v) { el.attrs[k] = v; },
+        getAttribute(k) { return el.attrs[k] || null; },
+        appendChild(child) { el.children.push(child); return child; },
+        querySelector() { return null; },
+    };
+    Object.defineProperty(el, 'classes', {value: []});
+    return el;
+}
+
+function withFakeDocument(fn) {
+    const previous = globalThis.document;
+    globalThis.document = {createElement: (tag) => fakeEl(tag)};
+    try { return fn(); } finally { globalThis.document = previous; }
+}
+
+function makeEnv(over = {}) {
+    const calls = [];
+    const session = Object.assign({
+        id: 's1',
+        messages: [
+            {role: 'user', content: 'hi'},
+            {role: 'assistant', content: 'yo', status: 'done'},
+        ],
+        archivedAt: 0,
+        sideOf: '',
+    }, over.session);
+    const deps = {
+        currentSession: () => session,
+        settings: () => ({aiMsgActions: 'full', aiShowUsage: true}),
+        streamOf: () => null,
+        lastAssistantIndex: () => 1,
+        lastUserIndex: () => 0,
+        canInlineEdit: () => true,
+        isSessionBusy: () => false,
+        turnUsageTotal: () => 0,
+        turnUsageChip: () => fakeEl('div'),
+        turnClockLabel: () => '',
+        stepMode: (setting, isLast) => {
+            if (setting === 'last-only' && !isLast) return 'none';
+            return 'full';
+        },
+        sessionSend: {openDeliver: (m) => calls.push('deliverOpen:' + m.content)},
+        usage: {
+            matchesAnchor: () => false,
+            closePop: () => calls.push('usageClose'),
+            showPop: () => calls.push('usageShow'),
+        },
+        openLink: (href) => calls.push('link:' + href),
+        decideApproval: (m, approved, remember) => calls.push('approve:' + approved + ':' + remember),
+        decideEnvCreation: (m, create, value) => calls.push('env:' + create + ':' + value),
+        actions: {
+            copy: (m) => calls.push('copy:' + m.content),
+            edit: () => calls.push('edit'),
+            regenerate: (ov) => calls.push('regenerate:' + (ov ? ov.id : '')),
+            retry: (ov) => calls.push('retry:' + (ov ? ov.id : '')),
+            rewind: (s, i) => calls.push('rewind:' + s.id + ':' + i),
+            branch: (s, i) => calls.push('branch:' + s.id + ':' + i),
+            openSideChat: (o) => calls.push('sidechat:' + o.quote),
+            bringBack: (s, c) => calls.push('bringback:' + c),
+            deliver: (s, m) => calls.push('deliver:' + m.content),
+        },
+    };
+    Object.assign(deps, over.deps);
+    return {calls, session, deps, api: createAIMessageActions(deps)};
+}
+
+function actsOf(host) {
+    const box = host.children[0];
+    return box ? box.children.filter((c) => c.dataset && c.dataset.aiAct).map((c) => c.dataset.aiAct) : [];
+}
+
+// ---------- 渲染 ----------
+
+test('appendActions：归档消息与系统注记一个动作都不给', () => {
+    withFakeDocument(() => {
+        const {api} = makeEnv();
+        const archived = fakeEl('div');
+        archived.dataset.aiArchived = '1';
+        api.appendActions(archived, {role: 'user', content: 'x'}, 0, null);
+        assert.deepEqual(archived.children, [], '归档消息没有可信索引，不给操作');
+
+        const noted = fakeEl('div');
+        api.appendActions(noted, {role: 'assistant', content: 'x', systemNote: true}, 1, null);
+        assert.deepEqual(noted.children, [], '系统注记不是用户输入');
+    });
+});
+
+test('appendActions：用户消息给复制 + 编辑，会话在生成时不给编辑', () => {
+    withFakeDocument(() => {
+        const idle = makeEnv();
+        const wrap = fakeEl('div');
+        idle.api.appendActions(wrap, {role: 'user', content: 'hi'}, 0, null);
+        assert.deepEqual(actsOf(wrap), ['copy', 'edit']);
+
+        const busy = makeEnv({deps: {streamOf: () => ({active: true})}});
+        const wrap2 = fakeEl('div');
+        busy.api.appendActions(wrap2, {role: 'user', content: 'hi'}, 0, null);
+        assert.deepEqual(actsOf(wrap2), ['copy'], '生成中不给编辑');
+    });
+});
+
+test('appendActions：归档会话收起全部改写动作，只留只读动作', () => {
+    withFakeDocument(() => {
+        const {api, session} = makeEnv({session: {archivedAt: 1}});
+        const wrap = fakeEl('div');
+        api.appendActions(wrap, session.messages[1], 1, session);
+        const acts = actsOf(wrap);
+        assert.ok(!acts.includes('regenerate'), '归档会话不能重新生成');
+        assert.ok(!acts.includes('branch'), '归档会话不能分支');
+        assert.ok(!acts.includes('retry'));
+        assert.ok(acts.includes('copy'));
+        assert.ok(acts.includes('deliver'), '投递是只读动作，保留');
+    });
+});
+
+test('appendActions：中间步骤按颗粒度收敛（last-only 整行不出现）', () => {
+    withFakeDocument(() => {
+        const {api, session} = makeEnv({
+            session: {messages: [{role: 'user', content: 'q'}, {role: 'assistant', content: 'a1', status: 'done'}, {role: 'assistant', content: 'a2', status: 'done'}]},
+            deps: {settings: () => ({aiMsgActions: 'last-only', aiShowUsage: false}), lastAssistantIndex: () => 2},
+        });
+        const wrap = fakeEl('div');
+        api.appendActions(wrap, session.messages[1], 1, session);
+        assert.deepEqual(wrap.children, [], 'last-only 时中间步骤不出现按钮行');
+
+        const lastWrap = fakeEl('div');
+        api.appendActions(lastWrap, session.messages[2], 2, session);
+        assert.ok(lastWrap.children.length > 0, '最后一条照常出按钮行');
+    });
+});
+
+test('appendActions：非最后一条给回退，最后一条给重新生成与分支', () => {
+    withFakeDocument(() => {
+        const {api, session} = makeEnv();
+        const first = fakeEl('div');
+        api.appendActions(first, {role: 'assistant', content: 'a', status: 'done'}, 0, session);
+        assert.ok(actsOf(first).includes('rewind'), '后面还有消息才给回退');
+        assert.ok(!actsOf(first).includes('regenerate'));
+
+        const last = fakeEl('div');
+        api.appendActions(last, session.messages[1], 1, session);
+        assert.ok(actsOf(last).includes('regenerate'));
+        assert.ok(actsOf(last).includes('branch'));
+        assert.ok(!actsOf(last).includes('rewind'), '最后一条没有可回退的后续');
+    });
+});
+
+test('appendActions：失败轮给重试而不是重新生成', () => {
+    withFakeDocument(() => {
+        const {api, session} = makeEnv();
+        const wrap = fakeEl('div');
+        api.appendActions(wrap, {role: 'assistant', content: 'x', status: 'error'}, 1, session);
+        assert.deepEqual(actsOf(wrap), ['copy', 'retry']);
+    });
+});
+
+// ---------- 点击分发 ----------
+
+function clickEl(dataset, extra = {}) {
+    const el = {
+        dataset,
+        closest(sel) {
+            // 极简选择器：只认我们关心的几种，命中就返回自身
+            if (sel === '.ai-md a[href]' || sel === '[data-ai-approve]' || sel === '[data-ai-env]'
+                || sel === '[data-ai-act="usage"]' || sel === '.ai-msg-action') {
+                if (sel === '[data-ai-act="usage"]') return dataset.aiAct === 'usage' ? el : null;
+                if (sel === '.ai-msg-action') return dataset.aiAct && dataset.aiAct !== 'usage' ? el : null;
+                return null;
+            }
+            if (sel === '.ai-msg') return el.msgWrap || null;
+            if (sel === '.ai-tool-card') return el.card || null;
+            return null;
+        },
+        getAttribute: (k) => el.attrs[k] || null,
+        attrs: {},
+    };
+    return Object.assign(el, extra);
+}
+
+function makeEvent(target) {
+    const ev = {target, prevented: false, stopped: false};
+    ev.preventDefault = () => { ev.prevented = true; };
+    ev.stopPropagation = () => { ev.stopped = true; };
+    return ev;
+}
+
+test('handleClick：正文外链走 openLink 并阻止默认（否则会弹裸 WebView2 窗口）', () => {
+    const {api, calls} = makeEnv();
+    const link = clickEl({});
+    link.attrs.href = 'https://example.com/doc';
+    const ev = makeEvent({closest: (sel) => (sel === '.ai-md a[href]' ? link : null)});
+    api.handleClick(ev);
+    assert.deepEqual(calls, ['link:https://example.com/doc']);
+    assert.ok(ev.prevented && ev.stopped);
+});
+
+test('handleClick：非 http(s) 链接不拦（相对链接交给默认行为）', () => {
+    const {api, calls} = makeEnv();
+    const link = clickEl({});
+    link.attrs.href = '../doc.md';
+    const ev = makeEvent({closest: (sel) => (sel === '.ai-md a[href]' ? link : null)});
+    api.handleClick(ev);
+    assert.deepEqual(calls, []);
+    assert.equal(ev.prevented, false);
+});
+
+test('handleClick：消息动作按 data-ai-act 分发', () => {
+    const {api, calls, session} = makeEnv();
+    const msgWrap = {dataset: {aiIdx: '1'}};
+    for (const [act, expected] of [
+        ['copy', 'copy:yo'],
+        ['regenerate', 'regenerate:'],
+        ['retry', 'retry:'],
+        ['rewind', 'rewind:s1:1'],
+        ['branch', 'branch:s1:1'],
+        ['sidechat', 'sidechat:yo'],
+        ['bringback', 'bringback:yo'],
+        ['deliver', 'deliver:yo'],
+    ]) {
+        calls.length = 0;
+        const button = clickEl({aiAct: act}, {msgWrap});
+        api.handleClick(makeEvent(button));
+        assert.deepEqual(calls, [expected], '动作 ' + act + ' 的分发不符');
+    }
+    assert.ok(session);
+});
+
+test('handleClick：编辑只在面板路径生效（sessionOverride 为标签页路径时跳过）', () => {
+    const {api, calls, session} = makeEnv();
+    const msgWrap = {dataset: {aiIdx: '1'}};
+    const button = clickEl({aiAct: 'edit'}, {msgWrap});
+    api.handleClick(makeEvent(button), session);
+    assert.deepEqual(calls, [], '标签页路径由 sideChatClick 返回预填文本，这里不就地编辑');
+
+    const panel = makeEnv();
+    panel.api.handleClick(makeEvent(clickEl({aiAct: 'edit'}, {msgWrap})));
+    assert.deepEqual(panel.calls, ['edit']);
+});
+
+test('handleClick：归档会话里的按钮点下去仍会走到出口（收口在渲染侧，不改点击侧）', () => {
+    // 渲染侧不给归档会话画改写按钮；点击侧保持纯分发，不重复做权限判定
+    const {api, calls} = makeEnv({session: {archivedAt: 1}});
+    const msgWrap = {dataset: {aiIdx: '1'}};
+    api.handleClick(makeEvent(clickEl({aiAct: 'regenerate'}, {msgWrap})));
+    assert.deepEqual(calls, ['regenerate:']);
+});
+
+test('handleClick：审批卡按勾选框决定 remember 档位', () => {
+    const {api, calls} = makeEnv();
+    const always = {checked: true};
+    const card = {querySelector: (sel) => (sel === 'input[data-ai-remember="always"]' ? always : null)};
+    const msgWrap = {dataset: {aiIdx: '1'}};
+    const btn = clickEl({}, {msgWrap, card});
+    btn.dataset.aiApprove = 'apply';
+    api.handleClick(makeEvent({closest: (sel) => {
+        if (sel === '[data-ai-approve]') return btn;
+        if (sel === '.ai-msg') return msgWrap;
+        if (sel === '.ai-tool-card') return card;
+        return null;
+    }}));
+    assert.deepEqual(calls, ['approve:true:always']);
+});
+
+test('handleClick：环境变量卡读输入框的值', () => {
+    const {api, calls} = makeEnv();
+    const input = {value: 'secret-value'};
+    const card = {querySelector: (sel) => (sel === '[data-ai-env-value]' ? input : null)};
+    const msgWrap = {dataset: {aiIdx: '1'}};
+    const btn = clickEl({}, {msgWrap, card});
+    btn.dataset.aiEnv = 'create';
+    const map = {'[data-ai-env]': btn, '.ai-msg': msgWrap, '.ai-tool-card': card};
+    api.handleClick(makeEvent({closest: (sel) => map[sel] || null}));
+    assert.deepEqual(calls, ['env:true:secret-value']);
+});
+
+test('handleClick：用量徽标点同一锚点关浮层，点别处开浮层', () => {
+    const open = makeEnv();
+    const chip = clickEl({aiAct: 'usage'}, {msgWrap: {dataset: {aiIdx: '1'}}});
+    open.api.handleClick(makeEvent(chip));
+    assert.deepEqual(open.calls, ['usageShow']);
+
+    const close = makeEnv();
+    close.deps.usage = {matchesAnchor: () => true, closePop: () => close.calls.push('usageClose'), showPop: () => {}};
+    const closeApi = createAIMessageActions(close.deps);
+    closeApi.handleClick(makeEvent(chip));
+    assert.deepEqual(close.calls, ['usageClose']);
+});
+
+test('handleClick：没有 .ai-msg-action 命中时什么也不做（普通正文点击）', () => {
+    const {api, calls} = makeEnv();
+    api.handleClick(makeEvent({closest: () => null}));
+    assert.deepEqual(calls, []);
+});

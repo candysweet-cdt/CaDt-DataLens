@@ -12,6 +12,9 @@ const modelSettingsSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/settings/ai-model-settings.ts', import.meta.url)), 'utf8');
 const panelSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
+// 2026-12-03 提交 7：空态绘制搬进 chat/ai-transcript-view.ts，断言指向唯一实现。
+const transcriptSrc = readFileSync(
+    fileURLToPath(new URL('../../src/ai/chat/ai-transcript-view.ts', import.meta.url)), 'utf8');
 
 test('模型账号模块有主区刷新钩子，且包含 renderMessages(true)', () => {
     assert.ok(/const\s+refreshMainView\s*=/.test(modelSettingsSrc),
@@ -41,8 +44,8 @@ test('新建/保存、取消、删除模型账号后都要触发主区刷新', (
 });
 
 test('主区空态确实由 renderMessages 按 profileOf 绘制（刷新点有效的前提）', () => {
-    assert.ok(/if\s*\(!profileOf\(session\)\s*&&\s*!session\.messages\.length\)/.test(panelSrc),
-        'ai-panel.js 必须仍按 profileOf(session) 绘制无模型空态');
-    assert.ok(/emptyState\('no-profile'\)/.test(panelSrc),
+    assert.ok(/if\s*\(!deps\.profileOf\(session\)\s*&&\s*!session\.messages\.length\)/.test(transcriptSrc),
+        'transcript 渲染器必须仍按 profileOf(session) 绘制无模型空态');
+    assert.ok(/emptyState\('no-profile'\)/.test(transcriptSrc),
         '无模型空态必须是 emptyState("no-profile")');
 });

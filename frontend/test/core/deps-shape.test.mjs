@@ -72,6 +72,41 @@ const BASELINES = {
     'chat/ai-transcript-blocks.ts': {keys: 10, render: 0, sibling: 0},
     // 输入框草稿（按会话 / 按工作区）：4 键，两张草稿表随模块自持
     'session/ai-composer-drafts.ts': {keys: 4, render: 0, sibling: 0},
+    // 手动导出会话（对话框 → 侧车全量归档 → Markdown 构建）：5 键
+    // （backend 是三个方法的窄端口，另三个宿主能力 + 与自动日志共用的 ask 渲染）
+    'session/ai-session-export.ts': {keys: 5, render: 0, sibling: 0},
+    // propose_patch 执行体：8 键（backend 是三条方法的窄端口，另五个宿主动作）
+    'tools/ai-patch-exec.ts': {keys: 8, render: 0, sibling: 0},
+    // 消息区绘制目标 + 全量重绘：39 键。渲染回调 13（已知形状：本模块**就是**渲染器，
+    // 「画到哪」必须知道 todos / 改动汇总 / 计数 / 滚动钮 / 接管区 / 状态条这些宿主单例；
+    // 后续把它们收成一个 ui 端口对象时这 13 会一起降到 1）
+    'chat/ai-transcript-view.ts': {keys: 39, render: 13, sibling: 0},
+    // 消息区事件绑定：12 键（点击 / 芯片 / 右键 / 滚动判定 / 两个观察者共用的手势与爆发表）
+    // 渲染回调 2：updateScrollButton（滚动的直接结果）+ setScrollLastTop（写回宿主的
+    // 「上次滚动位置」；它不是渲染回调，只是名字撞上棘轮口径）
+    'chat/ai-transcript-bindings.ts': {keys: 12, render: 2, sibling: 0},
+    // 待审批登记簿（登记 / 裁定 / 取消）：24 键。渲染回调 3（会话列表 / 接管区 / 「已批准设置」），
+    // 其余是授权落盘口（config / 项目规则 / 命令规则 / 审计 / 分类器学习）
+    'approval/pending-registry.ts': {keys: 24, render: 3, sibling: 0},
+    // 命令审批判定链（安全路径）：16 键。渲染回调 2（refreshToolWrap 刷工具卡 / 审批标志），
+    // 其余是判定输入（规则 / 环境变量名 / 分类器开关）与出口（审计 / 审批卡 / 落盘）
+    'approval/command-run-gate.ts': {keys: 16, render: 2, sibling: 0},
+    // 消息区操作按钮（渲染 + 点击分发）：20 键。渲染回调 0（appendActions 只造 DOM 不调宿主渲染），
+    // 兄弟域 0（usage / sessionSend / actions 都是窄对象，白名单只认 Mod$|Guard$|Quota$|Store$）
+    'chat/ai-message-actions.ts': {keys: 20, render: 0, sibling: 0},
+    // 会话数据诊断（日志体检报告）：11 键。渲染回调 0（只往自己持有的 pre 写文本），
+    // 对话框基建（dialogNode / dialogButton / open / close）是窄函数，不是兄弟域对象
+    'session/ai-session-diagnostics.ts': {keys: 11, render: 0, sibling: 0},
+    // 会话回退（安全路径）：12 键。渲染回调 5（贴底 / 重画 / composer / 接管 / 列表），
+    // 其余是安全前置（忙判定 / 租约 / 重读）与持久化口。
+    // 日志对照与重读是**平铺的两个键**：它们来自 sessionStore，但塞成 logStore 对象会被
+    // 兄弟域棘轮判成「整域依赖」（按 *Store$ 名字识别），而这里只要两个具体能力
+    'session/ai-session-rewind.ts': {keys: 13, render: 5, sibling: 0},
+    // 前台会话切换：18 键（端口收口后：seq / sessions / hydrate / workspace / drafts /
+    // session / ui / sideChat / pendingSwitch / pendingEdit / chipsPop + 7 个宿主动作）。
+    // 渲染回调 0：上一版的 6 个 set* / render* 平铺键已并进 ui 端口与 session 端口，
+    // 端口方法名不进棘轮口径——这正是收端口的目的：把「一堆写口」变成两个有名字的契约
+    'session/ai-session-navigation.ts': {keys: 18, render: 0, sibling: 0},
     // 群成员只读工具执行体：15 键，全是成品函数 + 后端（无状态）
     'group/ai-group-member-tools.ts': {keys: 15, render: 0, sibling: 0},
     // 写入执行协调（闸门链 → 审批 → 落盘）：24 键，全是成品判定器 / 执行器（无状态）

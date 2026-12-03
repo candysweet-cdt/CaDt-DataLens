@@ -12,6 +12,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const panelSrc = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+// 2026-12-03：handleMessageClick 搬进 chat/ai-message-actions.ts（实现唯一），断言改指那里
+const actionsSrc = readFileSync(new URL('../../src/ai/chat/ai-message-actions.ts', import.meta.url), 'utf8');
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
 const mainSrc = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8')
     + readFileSync(new URL('../../src/shell/ai-panel-deps.ts', import.meta.url), 'utf8');
@@ -39,12 +41,14 @@ test('AI 面板工厂读取注入的 openBrowserTab 能力', () => {
 });
 
 test('handleMessageClick 拦截 .ai-md 正文里的 http(s) 链接', () => {
-    const start = panelSrc.indexOf('function handleMessageClick(e, sessionOverride)');
-    assert.ok(start >= 0, '找不到 handleMessageClick');
-    const body = panelSrc.slice(start, start + 900);
+    const start = actionsSrc.indexOf('function handleClick(e: any, sessionOverride?: SessionLike | null): void {');
+    assert.ok(start >= 0, '找不到 handleClick');
+    const body = actionsSrc.slice(start, start + 900);
     assert.match(body, /closest\('\.ai-md a\[href\]'\)/, '必须只拦正文 .ai-md 内的链接');
     assert.match(body, /\^https\?:\\\/\\\//, '必须限定 http(s) 协议');
     assert.match(body, /e\.preventDefault\(\)/, '必须 preventDefault 阻止 target=_blank 默认新窗口');
-    assert.match(body, /if \(openBrowserTab\) openBrowserTab\(href\)/, '必须改走内置浏览器标签页');
-    assert.match(body, /else openExternal\(href\)/, '未注入时降级回系统浏览器');
+    assert.match(body, /deps\.openLink\(href\)/, '必须交宿主的外链出口');
+    // 宿主的 openLink 注入里必须保留「未注入内置浏览器时降级系统浏览器」
+    assert.match(panelSrc, /openLink: \(href\) => \{[\s\S]{0,120}?openBrowserTab\(href\)/, '必须改走内置浏览器标签页');
+    assert.match(panelSrc, /else openExternal\(href\)/, '未注入时降级回系统浏览器');
 });

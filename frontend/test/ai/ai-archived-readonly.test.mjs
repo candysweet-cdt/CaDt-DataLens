@@ -9,6 +9,8 @@ import {panelSource} from './_helpers/panel-source.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = panelSource();
+// 2026-12-03：appendActions 搬进 chat/ai-message-actions.ts（实现唯一），切片改指那里
+const actionsSrc = read('../../src/ai/chat/ai-message-actions.ts');
 const html = read('../../index.html');
 const style = readAllStyles();
 
@@ -38,13 +40,13 @@ test('视觉：横幅由 updateSendState 统一驱动，textarea 只读、按钮
 });
 
 test('入口：归档会话的编辑动作收起，改写动作（重试/重新生成/回退/分支）全部禁用', () => {
-    const actions = sliceFunction(panel, 'function appendActions(wrap, message, index, session, target) {');
+    const actions = sliceFunction(actionsSrc, 'function appendActions(wrap: any, message: MessageLike, index: number, session: SessionLike | null, target?: any): void {');
     assert.match(actions, /const archived = !!\((sessionNow && sessionNow\.archivedAt)\)|const archived = !!\((sessionNow && sessionNow\.archivedAt)\)/);
-    assert.match(actions, /canInlineEdit\(message, sessionNow\)/);
+    assert.match(actions, /deps\.canInlineEdit\(message, sessionNow\)/);
     // 四条改写动作都带 !archived
     assert.match(actions, /!sessionBusy && !archived && \(isLast \|\| stepMode === 'full'\)\) add\('retry'/);
     assert.match(actions, /isLast && !sessionBusy && !archived\) \{\s*add\('regenerate'/);
-    assert.match(actions, /!sessionBusy && !archived && !isSessionBusy\(sessionNow\.id\)/);
+    assert.match(actions, /!sessionBusy && !archived && !deps\.isSessionBusy\(sessionNow\.id\)/);
     assert.match(actions, /!sessionBusy && !archived\) add\('branch'/);
     // 只读动作保留：复制、投递
     assert.match(actions, /add\('copy', '复制'\)/);

@@ -15,6 +15,17 @@ const cardSrc = readFileSync(fileURLToPath(new URL('../../src/ai/tools/ai-tool-c
 // AP-17d：消息分发渲染已下沉 chat/ai-message-render.ts，渲染会话透传改在该模块里断言
 const messageRenderSrc = readFileSync(fileURLToPath(new URL('../../src/ai/chat/ai-message-render.ts', import.meta.url)), 'utf8');
 
+// 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
+const navSrc = readFileSync(fileURLToPath(new URL('../../src/ai/session/ai-session-navigation.ts', import.meta.url)), 'utf8');
+
+/** 取导航模块里 switchTo 的函数体（切片口径同上，只是换文件与函数名）。 */
+function navBody() {
+    const start = navSrc.indexOf('async function switchTo(');
+    assert.ok(start >= 0, 'ai-session-navigation.ts 缺少 async function switchTo(');
+    const next = navSrc.slice(start).search(/\n    \}/);
+    return next < 0 ? navSrc.slice(start) : navSrc.slice(start, start + next);
+}
+
 // 按函数声明切片：从 `function NAME(` 到下一个同缩进（4 空格）的兄弟函数声明。
 // 模块惯例：createAIPanel 体内函数声明一律 4 空格缩进，嵌套箭头函数不会命中。
 function fnBody(name) {
@@ -47,14 +58,17 @@ test('syncActiveSessionUI：包含全部会话级 chrome 刷新', () => {
 // 「当前会话可能变了」的路径：切会话 / 新建 / 删除兜底 / 跨窗口重载兜底 / 启动加载与 init
 test('当前会话可能变化的路径一律走 syncActiveSessionUI', () => {
     for (const name of ['switchSession', 'newSession', 'deleteSession', 'refreshSessionUI', 'applyLoadedSessions', 'init']) {
-        assert.ok(fnBody(name).includes('syncActiveSessionUI('), name + ' 缺少 syncActiveSessionUI 调用');
+        // 切会话的实现已搬进导航模块，其余仍在本文件
+        const body = name === 'switchSession' ? navBody() : fnBody(name);
+        const call = name === 'switchSession' ? 'deps.ui.syncActiveUi(' : 'syncActiveSessionUI(';
+        assert.ok(body.includes(call), name + ' 缺少 syncActiveSessionUI 调用');
     }
 });
 
 // switchSession 不再手写会话级清单：往里加第 N 个芯片刷新而不动统一入口，
 // 其他路径就会各漏一份（本守卫的来历）
 test('switchSession 不再手写会话级芯片清单', () => {
-    const body = fnBody('switchSession');
+    const body = navBody();
     for (const call of ['worktreeMod.syncChip', 'timerMod.render', 'scheduleMod.syncChip', 'syncRemindersUI(']) {
         assert.ok(!body.includes(call), 'switchSession 里出现裸的 ' + call + '（应统一走 syncActiveSessionUI）');
     }

@@ -20,6 +20,8 @@ import {fileURLToPath} from 'node:url';
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
+// 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
+const navSrc = readFileSync(join(SRC, 'ai', 'session', 'ai-session-navigation.ts'), 'utf8');
 
 test('空会话切走即删：只处理正在看的那个会话，且不碰支线/运行中/压缩中', () => {
     assert.match(panel, /function discardVirginOnLeave\(session\) \{/);
@@ -39,12 +41,14 @@ test('空会话切走即删：switchSession 与 newSession 都先存草稿再删
     // E3（切会话）：previous 块里 save 必须在 discard 之前。sameSession（同 id 重复切换）
     // 保持输入区现场、不走 save/discard——那是 2026-11-22 排队消息回流修复的一部分
     //（见 ai-draft-hygiene.test.mjs），真实跨会话切换仍是「先存草稿再删空会话」。
-    const switchBlock = panel.match(/const previous = currentSession\(\);[\s\S]*?const sameSession = !!\(previous && previous\.id === id\);\s*if \(previous && !sameSession\) \{[\s\S]*?\n        \}/);
+    // 2026-12-03：切换流程搬进 session/ai-session-navigation.ts（实现唯一），切片改指那里
+    const nav = read(join('ai', 'session', 'ai-session-navigation.ts'));
+    const switchBlock = nav.match(/const previous = deps\.sessions\.current\(\);[\s\S]*?const sameSession = !!\(previous && previous\.id === id\);\s*if \(previous && !sameSession\) \{[\s\S]*?\n        \}/);
     assert.ok(switchBlock, 'switchSession 里应有 previous 处理块（含 sameSession 守卫）');
-    assert.match(switchBlock[0], /saveComposerDraft\(previous\.id\);/);
-    assert.match(switchBlock[0], /discardVirginOnLeave\(previous\);/);
+    assert.match(switchBlock[0], /deps\.drafts\.save\(previous\.id\);/);
+    assert.match(switchBlock[0], /deps\.drafts\.discardVirgin\(previous\);/);
     assert.ok(
-        switchBlock[0].indexOf('saveComposerDraft(previous.id)') < switchBlock[0].indexOf('discardVirginOnLeave(previous)'),
+        switchBlock[0].indexOf('deps.drafts.save(previous.id)') < switchBlock[0].indexOf('deps.drafts.discardVirgin(previous)'),
         '必须先保存草稿再删会话，否则输入框内容没进草稿槽',
     );
 
@@ -96,7 +100,8 @@ test('草稿只回填给空会话，两个切换入口都要带上会话对象',
 
     // 两个切换入口都经模块的 load（宿主转发层统一）
     assert.match(panel, /const loadComposerDraft = \(\.\.\.args\) => composerDrafts\.load\(\.\.\.args\);/);
-    assert.match(panel, /loadComposerDraft\(id, target\);/);
+    // 切会话的载草稿在 session/ai-session-navigation.ts，新建的仍在宿主
+    assert.match(navSrc, /deps\.drafts\.load\(id, target\);/);
     assert.match(panel, /loadComposerDraft\(session\.id, session\);/);
 });
 

@@ -45,8 +45,10 @@ function sliceFunction(source, marker) {
 // ---------- 面板侧接线（不在这条搬动线上） ----------
 
 test('入口：任意一条用户消息都能原地编辑（不再只认最后一条）', () => {
-    const actions = sliceFunction(panel, 'function appendActions(wrap, message, index, session, target) {');
-    assert.match(actions, /if \(!sessionBusy && canInlineEdit\(message, sessionNow\)\) add\('edit', '编辑'\);/);
+    // 2026-12-03：appendActions 搬进 chat/ai-message-actions.ts（实现唯一）
+    const actionsMod = read('../../src/ai/chat/ai-message-actions.ts');
+    const actions = sliceFunction(actionsMod, 'function appendActions(wrap: any, message: MessageLike, index: number, session: SessionLike | null, target?: any): void {');
+    assert.match(actions, /if \(!sessionBusy && deps\.canInlineEdit\(message, sessionNow\)\) add\('edit', '编辑'\);/);
     assert.doesNotMatch(actions, /index === lastUser && !sessionBusy\) add\('edit'/, '不允许退回「仅最后一条」');
     // 规则本身在模块里（行为测试覆盖），这里只钉「面板确实调模块的判定」
     assert.match(panel, /const canInlineEdit = \(\.\.\.args\) => inlineEditMod\.canInlineEdit\(\.\.\.args\);/);
@@ -57,13 +59,17 @@ test('入口：任意一条用户消息都能原地编辑（不再只认最后�
 });
 
 test('退出：整面重画与切会话都会释放编辑态', () => {
-    const render = sliceFunction(panel, 'function renderMessages(keepScroll) {');
-    assert.match(render, /if \(inlineEditOf\(\)\) setInlineEdit\(null\);/);
+    // 2026-12-03 提交 7：renderMessages 外壳搬进 chat/ai-transcript-view.ts。
+    const transcript = read('../../src/ai/chat/ai-transcript-view.ts');
+    const render = sliceFunction(transcript, 'function renderMessages(');
+    assert.match(render, /if \(deps\.inlineEditOf\(\)\) deps\.setInlineEdit\(null\);/);
     // 重绘快照 → 恢复：面板的两个钩子必须还在（模块提供实现）
-    assert.match(render, /snapshotInlineEdit\(inlineEditOf\(\)\)/);
-    assert.match(render, /restoreInlineEdit\(editSnapshot\)/);
-    const pick = sliceFunction(panel, 'function switchSession(id, origin) {');
-    assert.match(pick, /inlineEditOf\(\)\.sessionId !== id/);
+    assert.match(render, /deps\.snapshotInlineEdit\(deps\.inlineEditOf\(\)\)/);
+    assert.match(render, /deps\.restoreInlineEdit\(editSnapshot\)/);
+    // 2026-12-03：切会话流程搬进 session/ai-session-navigation.ts（唯一实现）
+    const nav = read('../../src/ai/session/ai-session-navigation.ts');
+    const pick = sliceFunction(nav, 'async function switchTo(');
+    assert.match(pick, /deps\.ui\.inlineEditOf\(\).sessionId !== id/);
 });
 
 test('宿主只转发，实现不许回填主文件', () => {

@@ -69,7 +69,8 @@ function createHarness(options) {
         // 热重读视图保留（2026-11-29）：面板正在显示的会话（viewedId）与内存会话表。
         // activeSessionId / rememberActiveSession / activeIdAfterConfigReload 用真实现，
         // 只把「本地 config」经 getLocalConfig 暴露给读数桩。
-        lastRenderedSessionId: opts.viewedId || '',
+        // 2026-12-03 提交 7：游标随渲染器走（chat/ai-transcript-view.ts），这里给最小端口。
+        transcriptView: {lastRenderedId: () => opts.viewedId || ''},
         sessions: opts.sessions || [],
         sessionList: () => opts.sessions || [],
         activeSessionId: () => {

@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 81,
+        mutable: 77,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -187,7 +187,17 @@ export const SERVICE_TARGETS = [
             + '所以这一格必须手工下调，否则少掉的会在下次改动里悄悄长回来。'
             + '⑲ TE-SKILLS（82 → 81）：技能扫描与它的按会话根分桶缓存（AI_SKILLS_CACHE_TTL/MAX + '
             + 'skillsCacheByRoot）一起迁进 ai/skills/ai-skill-scan.ts。缓存随扫描走是关键——'
-            + '「谁写谁清」从此在一个文件里；槽对象按会话根稳定，设置页仍用 .at = 0 就地失效。',
+            + '「谁写谁清」从此在一个文件里；槽对象按会话根稳定，设置页仍用 .at = 0 就地失效。'
+            + '⑳ propose_patch 执行体（81 → 80）：熔断表 patchAttempts（patchHash → {count, lastCode}）'
+            + '随执行体进 ai/tools/ai-patch-exec.ts——读写它的一直只有补丁那一段，交出去后宿主'
+            + '不再持任何「单个工具专属」的容器。'
+            + '㉑ 提交 7 渲染目标（80 → 78）：renderTarget 与 lastRenderedSessionId 随'
+            + 'chat/ai-transcript-view.ts 走——它们是同一个「这次画到哪 / 上次画了谁」状态的'
+            + '两个面，留在宿主只会让支线渲染有机会改主面板游标。'
+            + '㉒ 审批登记簿（78 → 77）：pendingApprovals（toolCallId → 待审批条目）随'
+            + 'approval/pending-registry.ts 走。它此前是「表在宿主、登记/裁定/取消也在宿主」的'
+            + '半截状态，审批域只能算文案层；交出表后三个写口（hold / decide / cancel）与表在同一个'
+            + '文件里，补丁卡与状态条各走窄门面（register/get/table）。',
     },
     {
         file: 'main.ts',

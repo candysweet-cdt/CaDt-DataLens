@@ -19,6 +19,9 @@ import {panelSource} from './_helpers/panel-source.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const panel = panelSource();
+// 2026-12-03 提交 7：renderMessagesInner 搬进 chat/ai-transcript-view.ts。
+// 源码切片改指**唯一实现**（不把两个文件拼起来断言——拼接会让「旧文件也有一份」瞒过守卫）。
+const transcript = readFileSync(join(SRC, 'ai', 'chat', 'ai-transcript-view.ts'), 'utf8');
 
 function sliceFunction(source, marker, nextMarker = '\n    function ') {
     const start = source.indexOf(marker);
@@ -28,7 +31,7 @@ function sliceFunction(source, marker, nextMarker = '\n    function ') {
 }
 
 test('S2：渲染到 _stub 必须顺手补水，不能只画载入态', () => {
-    const fn = sliceFunction(panel, 'function renderMessagesInner(keepScroll)');
+    const fn = sliceFunction(transcript, "function renderMessagesInner(");
     const stubBlock = fn.match(/if \(session\._stub\) \{[\s\S]*?\n        \}/);
     assert.ok(stubBlock, 'renderMessagesInner 应保留 _stub 分支');
     assert.match(stubBlock[0], /正在载入对话…/, '载入态文案保留');
@@ -37,7 +40,7 @@ test('S2：渲染到 _stub 必须顺手补水，不能只画载入态', () => {
     // 补水失败时 _stub 已被清掉并打了 _loadError：面板要重绘一次退出载入态，
     // 但只在仍是当前会话（且是面板而非支线宿主）时重绘；_stub 还在同理跳过，
     // 否则重绘 → 再画载入态 → 再补水 会自激。
-    assert.match(stubBlock[0], /if \(ok \|\| session\._stub \|\| !forPanel \|\| currentSession\(\) !== session\) return;/);
+    assert.match(stubBlock[0], /if \(ok \|\| session\._stub \|\| !forPanel \|\| deps\.currentSession\(\) !== session\) return;/);
     assert.match(stubBlock[0], /renderMessages\(true\);/);
 });
 
@@ -46,7 +49,7 @@ test('S1：adoptWorkspaceSession 切会话时只改 active（渲染侧兜底）�
     // 这条是背景说明：adopt 自身不做 IO，补正文的责任在渲染兜底（上一条测试）。
     // 若将来有人在 adopt 里补 ensureSessionLoaded 也可以，但必须至少有一处覆盖它。
     assert.match(adopt, /setActiveSessionId\(next\.id\);/);
-    const stubRender = sliceFunction(panel, 'function renderMessagesInner(keepScroll)');
+    const stubRender = sliceFunction(transcript, "function renderMessagesInner(");
     assert.match(stubRender, /ensureSessionLoaded\(session\)/);
 });
 

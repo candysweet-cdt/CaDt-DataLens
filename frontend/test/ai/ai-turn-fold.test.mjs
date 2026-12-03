@@ -124,10 +124,11 @@ test('轮次折叠：点头开合后以折叠头为锚补偿 scrollTop，视图�
 });
 
 test('消息操作栏：纯图标按钮必须挂 data-tip，否则悬停无气泡', () => {
-    const panel = read('ai/ai-panel.js');
+    // 2026-12-03：appendActions 搬进 chat/ai-message-actions.ts（实现唯一）
+    const panel = read('ai/chat/ai-message-actions.ts');
     const append = panel.slice(panel.indexOf('function appendActions'));
     assert.ok(append.length > 100, 'appendActions 源码切片失效');
-    const addFn = append.match(/const add = \(act, label, disabled\) => \{[\s\S]*?\n        \};/);
+    const addFn = append.match(/const add = \(act: string, label: string, disabled\?: boolean\) => \{[\s\S]*?\n        \};/);
     assert.ok(addFn, '找不到 appendActions 里的 add() 按钮工厂');
     // tooltip 运行时只认 data-tip；只设 aria-label 不会弹气泡（2026-11-17 用户反馈「分不清按钮干啥的」）
     assert.match(addFn[0], /button\.dataset\.tip = label/, 'add() 必须把 label 同时写进 data-tip');

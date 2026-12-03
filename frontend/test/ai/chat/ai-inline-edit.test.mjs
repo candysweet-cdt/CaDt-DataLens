@@ -147,7 +147,9 @@ test('snapshotFromAttachments 与 normalizeMessageAttachments 往返稳定', () 
 // 根因是 renderMessages 无条件 inlineEdit=null，而 handleResourceChange 的会话重读
 // （重试最多 ~6s）会在用户打字时触发重绘。修复：重绘前存编辑数据、重绘后恢复。
 
-const panelSrc = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+// 2026-12-03 提交 7：renderMessages 外壳搬进 chat/ai-transcript-view.ts，
+// 切片改指唯一实现（不拼 ai-panel 与模块，否则「旧文件里也有一份」会瞒过守卫）。
+const panelSrc = readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');
 
 function panelFn(signature) {
     const start = panelSrc.indexOf(signature);
@@ -169,18 +171,18 @@ function controllerFn(signature) {
 }
 
 test('renderMessages：重绘前快照编辑态、重绘后恢复，而非直接丢弃', () => {
-    const body = panelFn('function renderMessages(keepScroll)');
-    assert.ok(body.includes('snapshotInlineEdit(inlineEditOf())'),
+    const body = panelFn('function renderMessages(');
+    assert.ok(body.includes('deps.snapshotInlineEdit(deps.inlineEditOf())'),
         '重绘前必须快照编辑态');
-    assert.ok(body.includes('restoreInlineEdit(editSnapshot)'),
+    assert.ok(body.includes('deps.restoreInlineEdit(editSnapshot)'),
         '重绘后必须恢复编辑态');
     // 快照必须早于清空（否则读到的是被丢掉的 DOM）
-    const snapAt = body.indexOf('snapshotInlineEdit(inlineEditOf())');
-    const clearAt = body.indexOf('setInlineEdit(null)');
+    const snapAt = body.indexOf('deps.snapshotInlineEdit(deps.inlineEditOf())');
+    const clearAt = body.indexOf('deps.setInlineEdit(null)');
     assert.ok(snapAt >= 0 && clearAt >= 0 && snapAt < clearAt,
         '编辑态快照必须先于 inlineEdit 清空');
     // 恢复必须早于函数结束（在 renderMessagesInner 之后）
-    const restoreAt = body.indexOf('restoreInlineEdit(editSnapshot)');
+    const restoreAt = body.indexOf('deps.restoreInlineEdit(editSnapshot)');
     const innerAt = body.indexOf('renderMessagesInner(keepScroll)');
     assert.ok(innerAt >= 0 && restoreAt > innerAt,
         '恢复必须在重绘（renderMessagesInner）之后');

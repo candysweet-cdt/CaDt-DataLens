@@ -1,0 +1,196 @@
+// ai-session-navigation.ts：前台会话切换（面板「当前看哪个会话」的唯一写入口）。
+//
+// 2026-12-03 架构评估提交 2 的导航部分（原 ai-panel.js:10158-10265，108 行）。
+// 2026-12-03 端口收口：deps 从 39 个平铺键收成 18 个（会话状态 / UI 刷新 / 草稿各成端口），
+// 目的是让后续同类搬迁不再为「一堆 set* 写口」付 39 键的接线成本。
+//
+// 为什么单独成模块：这段是**所有会话切换入口的收口处**（会话列表点击、投递跳转、重启恢复、
+// 工具跳转、跨工作区软切换之后、通知唤醒六个入口）。它同时管三件容易被拆散的事：
+//   ① 切换世代（`seq.next` / `seq.isCurrent`）——await 期间又点了别的会话时，
+//      本次切换的所有后续副作用必须作废，且要按**新工作区**重新对齐一次；
+//   ② 草稿（`drafts.save` / `load` / `discardVirgin`）——同 id 重复切换必须保持输入区现场
+//      （草稿可能落后于用户正在敲的内容）；
+//   ③ 支线重定向——支线会话不在面板里显示，要转成「切母会话 + 开/激活支线标签页」。
+//
+// 宿主状态（pendingSwitchId / pendingEdit / chipsPopKind）走 getter/setter，模块内不自持副本：
+// 它们还有别的读者，各自搬一份就是两份真相。
+import {aiTextOf} from '../core/ai-constants.ts';
+import {setStickBottom} from '../chat/ai-scroll-runtime.ts';
+
+type SessionLike = any;
+
+/** 会话状态写口：活动会话 / 模型同步 / 未读 / 淘汰登记 / 切换广播。 */
+export type AISessionSwitchPort = {
+    /** 活动会话写口（按窗口工作区分桶，内部走 rememberActiveSession）。 */
+    setActive: (id: string, reason: string) => void;
+    syncWatch: (id: string) => void;
+    /** 窗口默认模型同步成该会话的账号+条目（新会话才继承得对）。 */
+    syncModel: (session: SessionLike) => void;
+    clearUnread: (session: SessionLike) => void;
+    /** 记为「最近使用」，并在下一拍把超额的冷会话回退成占位。 */
+    touch: (id: string) => void;
+    scheduleEvict: () => void;
+    /** 切换广播：支线标签页据此重新判定「在位 / 失联」。 */
+    notifySwitch: (id: string) => void;
+};
+
+/** 面板视图刷新口：切换后要跟着变的那批 UI。 */
+export type AISessionUiPort = {
+    renderList: () => void;
+    /** 会话级 chrome 的统一刷新入口（消息区 / 输入区 / 各胶囊）。 */
+    syncActiveUi: () => void;
+    refreshUi: () => void;
+    hideChipsPop: () => void;
+    viewOf: () => string;
+    setPanelView: (view: string) => void;
+    inlineEditOf: () => any;
+    setInlineEdit: (edit: any) => void;
+};
+
+export type AISessionNavigationDeps = {
+    seq: {next: () => number; isCurrent: (seq: number) => boolean};
+    sessions: {list: () => SessionLike[]; byId: (id: string) => SessionLike | null; current: () => SessionLike | null};
+    /** 懒加载会话补水（切到未水合的会话时先补正文再走切换流程）。 */
+    hydrate: (session: SessionLike) => Promise<boolean>;
+    workspace: {
+        /** 把工作区切到目标会话所属仓库；返回 soft / assigned / window 等既有语义。 */
+        syncTo: (session: SessionLike) => Promise<string>;
+        adopt: () => boolean;
+    };
+    drafts: {
+        save: (id: string) => void;
+        load: (id: string, session: SessionLike) => void;
+        discardVirgin: (session: SessionLike) => void;
+    };
+    session: AISessionSwitchPort;
+    ui: AISessionUiPort;
+    /** 支线标签页出口；悬浮窗等宿主没有 openTab 时（undefined）不重定向。 */
+    sideChat: {openTab?: (info: {sessionId: string; title: string; ownerTitle: string; snapAt: number}) => void};
+    pendingSwitch: {get: () => string; set: (id: string) => void};
+    /** 待生效的原地编辑收尾（切会话时清空）。 */
+    pendingEdit: {set: (edit: any) => void};
+    /** 头部弹层（团队 / 后台终端）当前种类：切会话要收起来，它是「上个会话的」列表。 */
+    chipsPop: {kind: () => string};
+    persistSessions: () => void;
+    saveConfig: () => void;
+    logActivity: (action: string, target: string, detail: Record<string, any>, extra: Record<string, any>) => void;
+    flash: (message: string, isError?: boolean) => void;
+    sessionBackingWorkspace: (session: SessionLike) => void;
+    flushMessageQueue: (id: string) => void;
+    flushAgentNotices: (id: string) => void;
+};
+
+export type AISessionNavigation = {
+    switchTo: (id: string, origin?: string) => Promise<void>;
+};
+
+export function createAISessionNavigation(deps: AISessionNavigationDeps): AISessionNavigation {
+    async function switchTo(id: string, origin?: string): Promise<void> {
+        const mySeq = deps.seq.next();
+        let target = deps.sessions.list().find((s) => s.id === id);
+        if (!target) return;
+        // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
+        if (deps.ui.inlineEditOf() && deps.ui.inlineEditOf().sessionId !== id) {
+            deps.ui.setInlineEdit(null);
+            deps.flash('已退出消息编辑（会话已切换）');
+        }
+        // 点会话即退出群聊视图（G6 面板化）：群讨论继续在 runtime 里跑，只是不显示
+        if (deps.ui.viewOf() !== 'session') deps.ui.setPanelView('session');
+        // 懒加载会话：正文还没读上来（启动只补了当前会话 + 最近若干条）。先补正文再走切换流程，
+        // 界面永远看不到「空对话」；同时避免任何一次写盘把还没读完的历史当成空内容写出去。
+        if (target._stub) {
+            deps.pendingSwitch.set(id);
+            deps.hydrate(target).then((ok) => {
+                if (deps.pendingSwitch.get() !== id) return; // 期间又点了别的会话，以最后那次为准
+                deps.pendingSwitch.set('');
+                if (!ok) {
+                    deps.flash('会话正文读取失败：' + (target._loadError || '未知原因'), true);
+                    return;
+                }
+                switchTo(id, origin || 'hydrate-retry');
+            });
+            return;
+        }
+        deps.pendingSwitch.set('');
+        const sync = await deps.workspace.syncTo(target);
+        // await 期间又触发了别的切换（连点/软切换/新建会话）：以最后那次为准，本半段作废。
+        // 工作区切换是 sync 的既成副作用（openFolderWorkspace 已落地），这里按新工作区
+        // 再对齐一次，避免「面板会话属于 A 仓、工具却按 B 仓解析」的错配。
+        if (!deps.seq.isCurrent(mySeq)) {
+            if (deps.workspace.adopt()) deps.ui.refreshUi();
+            return;
+        }
+        // await 期间目标会话可能被删除、或被磁盘重读换成了同 id 的新对象：
+        // 按 id 重新解析（stale 对象会让后续 syncModel / clearUnread
+        // 作用在已淘汰的副本上，并把已删 id 写进 activeSessionId）。
+        const fresh = deps.sessions.list().find((s) => s.id === id);
+        if (!fresh) return;
+        target = fresh;
+        // 软切换：目标会话属于另一个工作区，新窗口会带着该会话启动，本窗口保持原状态；
+        // 'reused'（复用别的窗口）已在 syncTo 里映射成 'window' 同样短路。
+        if (sync === 'window') return;
+        if (sync === 'assigned') deps.persistSessions();
+        // 不变量：支线对话不在面板里显示。目标是支线时重定向为「切母会话 + 在内容区
+        // 开/激活支线标签页」——六个入口（列表、投递跳转、重启恢复、工具跳转、跨工作区
+        // 软切换之后、通知唤醒）全靠这一处收口；母会话已删除时清 sideOf 按普通会话继续。
+        // 没有标签页出口（悬浮窗）时不重定向：否则会切回母会话，用户就再也看不到这条支线。
+        const sideOfId = aiTextOf(target.sideOf).trim();
+        if (sideOfId && sideOfId !== id && deps.sideChat.openTab) {
+            const owner = deps.sessions.byId(sideOfId);
+            if (owner) {
+                deps.sideChat.openTab({
+                    sessionId: target.id,
+                    title: target.title || '支线对话',
+                    ownerTitle: owner.title || '',
+                    snapAt: Number(target.createdAt) || Date.now(),
+                });
+                return switchTo(owner.id, origin);
+            }
+            target.sideOf = '';
+            deps.persistSessions();
+        }
+        const previous = deps.sessions.current();
+        // 同 id 重复切换（信箱行 / 失联返回 / 桥跳转打在当前会话上）：输入区保持现场——
+        // 不保存（当前输入就是草稿真相），也不用草稿覆盖（草稿可能落后于用户正在敲的内容；
+        // 历史遗留草稿还会把已发出 / 已排队的文本复活回输入框，2026-11-22 排队消息回流实测）。
+        const sameSession = !!(previous && previous.id === id);
+        if (previous && !sameSession) {
+            deps.drafts.save(previous.id);
+            // 没发过消息的空会话：切走就删（草稿已转存到工作区槽），列表里不留占位
+            deps.drafts.discardVirgin(previous);
+        }
+        deps.session.setActive(id, 'switch-session');
+        deps.session.syncWatch(id);
+        // 切会话即「我改用这个模型了」：窗口默认同步成该会话的账号+条目，新会话才继承得对
+        deps.session.syncModel(target);
+        deps.saveConfig();
+        deps.session.clearUnread(target);
+        deps.logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
+        setStickBottom(true);
+        deps.pendingEdit.set(null);
+        // 输入框 / 附件换成目标会话自己的草稿（各会话互不夹带）；目标若是新建的空会话，
+        // loadComposerDraft 会把它所属工作区暂存的草稿接过来。同 id 重复切换不动输入区。
+        if (!sameSession) deps.drafts.load(id, target);
+        deps.ui.renderList();
+        deps.ui.syncActiveUi();
+        // 头部弹层（智能体团队 / 后台终端）是「上个会话的」列表：切会话就收起来
+        if (deps.chipsPop.kind()) deps.ui.hideChipsPop();
+        setTimeout(() => deps.flushMessageQueue(id), 0);
+        // 切到该会话时也冲一次通知：用户切回来往往是「看到信箱角标想读内容」，
+        // 若只冲用户队列，通知会一直等到重试退避或下次发消息（子代理审查 #4）。
+        setTimeout(() => {
+            try { deps.flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦切换 */ }
+        }, 0);
+        // 面板切了会话：支线标签页据此重新判定「在位 / 失联」（统一收口在 notifySwitch：
+        // 其余改指入口也走同一处）
+        deps.session.notifySwitch(id);
+        // 会话沙盒预取（批次 F4）：切到 noWorkspace 会话时先把 backing workspace 目录拿回来，
+        // 否则第一条消息里的工具路径会撞上「沙盒还没解析完」的空根。命中缓存时是纯 Map 查表。
+        deps.sessionBackingWorkspace(target);
+        // 切到的会话记为「最近使用」，并把超额的冷会话回退成占位（当前会话在保护名单里）
+        deps.session.touch(id);
+        deps.session.scheduleEvict();
+    }
+
+    return {switchTo};
+}

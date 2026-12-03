@@ -250,7 +250,43 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // tools/ai-write-exec.ts / ai-delete-exec.ts；el 的 94 键 DOM 引用表 96 行 →
 // panel/ai-dom-refs.ts；59 个零引用转发别名 + 11 项零引用死函数/状态（模块化残留，
 // 守卫见 no-dead-aliases.test.mjs）。七批合计 −728。
-const PANEL_BASELINE_LINES = 14799;
+// 14,799 → 14,690（2026-12-03 会话导出）：exportSession(36) + loadAllArchivedForExport(21) +
+// buildSessionMarkdown(62) 共 118 行实现搬进 session/ai-session-export.ts（12 例行为测试）；
+// 宿主留 1 行薄转发 + 5 键 deps 接线，调用点（菜单 / 命令面板 / 对外 API）零改动。
+// 14,690 → 14,522（2026-12-03 propose_patch 执行体）：157 行 case 体搬进 tools/ai-patch-exec.ts
+// （13 例行为测试），连同 patchResultText(28) 与熔断表 patchAttempts 一起迁出；宿主留一行
+// `return patchExec.execute(input, ctx)` + 8 键 deps，switch 的插桩位置与顺序一位未动。
+// 宿主可变状态同时 −1（81 → 80）：最后一个「只有补丁自己在读写」的 Map 交还给执行体。
+// 14,522 → 14,367（2026-12-03 提交 7 渲染目标）：renderTarget / lastRenderedId / renderMessages
+// 外壳 / renderSideChatInto / renderMessagesInner 共 207 行搬进 chat/ai-transcript-view.ts
+// （用户可见行为零变化，靠 8 例状态机测试 + 既有渲染测试兜底）；宿主留 4 行薄转发 + 39 键 deps。
+// 可变状态再 −2（renderTarget 与 lastRenderedSessionId 随渲染器走，80 → 78）。
+// 14,367 → 14,300（2026-12-03 提交 9 第一步 消息区绑定）：8 个监听 + 两个观察者共 86 行搬进
+// chat/ai-transcript-bindings.ts（10 例行为测试）；宿主只留一次 createAITranscriptBindings({…}).bind()。
+// 14,300 → 14,146（2026-12-03 审批登记簿）：hold / decide / cancel 三入口共 148 行搬进
+// approval/pending-registry.ts（14 例行为测试，含「先落授权再结算」等安全顺序）；宿主三个
+// 函数各留一行转发 + 24 键 deps，`pendingApprovals` Map 随表一起交出去（可变状态 78 → 77）。
+// 14,146 → 14,088（2026-12-03 会话导航）：switchSession（108 行，六个切换入口的收口）搬进
+// session/ai-session-navigation.ts（14 例行为测试：世代作废 / 同 id 保持现场 / 补水期间改点 /
+// 支线重定向 / 收尾顺序）。宿主留一行转发 + 39 键 deps（三个宿主状态走 getter/setter）。
+// 14,088 → 14,095（2026-12-03 端口收口，**唯一一次为架构收益上调**）：把上一批那 39 个平铺键
+// 收成 18 个（会话状态端口 7 方法 / UI 刷新端口 8 方法 / 草稿端口 3 方法 + 11 个宿主动作）。
+// 宿主侧多了 7 行对象字面量（键名分组后每行更短、可读性更好），换来的是一批的教训：
+// 「deps 平铺键数」才是后续搬迁的成本主因（39 键那批净减只有 58 行，5 键那批是 109 行）。
+// deps-shape 的渲染回调棘轮同时从 6 降到 0；基线只能收不能放，下次再涨必须回来说明理由。
+// 14,095 → 13,917（2026-12-03 命令审批闸门）：approveCommandForRun（202 行，安全路径）搬进
+// approval/command-run-gate.ts（15 例行为测试，其中判定链用真实现、只桩副作用）。
+// 宿主留 1 行转发 + 16 键 deps；插桩顺序（静态判定 → 端侧 → 远程 / 转人工）逐字未动。
+// 13,917 → 13,589（2026-12-03 消息区操作按钮）：appendActions（92 行）+ handleMessageClick（83 行）
+// 搬进 chat/ai-message-actions.ts（15 例行为测试，最小假 DOM 上真跑渲染与分发）。
+// 两者成对搬：按钮改名而点击分支没跟的失效表现是「点了没反应」，没有任何报错。
+// 13,917 → 13,715（2026-12-03 会话诊断）：showSessionDiagnostics（95 行）搬进
+// session/ai-session-diagnostics.ts（9 例行为测试：如实报告 / 三种索引状态 / 读失败不中断 /
+// 占位会话写「未载入」/ 复制按钮的两态）。宿主留 1 行转发 + 11 键 deps。
+// 13,715 → 13,670（2026-12-03 会话回退）：rewindToMessage（89 行，**安全路径**）搬进
+// session/ai-session-rewind.ts（13 例行为测试：忙则拒 / 拿不到写权就放弃 / 重读后按 _mid
+// 重新定位 / 定位失败绝不按旧下标裁 / 截断→落盘→重绘→finally 释放的固定顺序）。
+const PANEL_BASELINE_LINES = 13670;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -369,6 +405,16 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         ['rememberPrompt', 'state/ai-prompt-cache-service.ts'],
         ['forgetPrompt', 'state/ai-prompt-cache-service.ts'],
         // phase5 批次每落地一批就在这里登记一批（与该批提交同文件改动）。
+        // 2026-12-03 会话导出：三段实现随 manual export 迁出；exportSession 留 1 行 function 薄转发
+        // （hoisted，菜单 / 对外 API 在构造前引用它），故只登记另两个无对外调用点的实现。
+        ['loadAllArchivedForExport', 'ai/session/ai-session-export.ts'],
+        ['buildSessionMarkdown', 'ai/session/ai-session-export.ts'],
+        // 2026-12-03 propose_patch：执行体（case 体）+ 结果文案 + 熔断表一起迁出；
+        // patchResultText 由模块导出，宿主只 import 后转给 worktree 域（那里也要用它）。
+        ['patchResultText', 'ai/tools/ai-patch-exec.ts'],
+        // 2026-12-03 提交 7：绘制目标与全量重绘整体迁出（renderMessages 等四个名字留宿主薄转发）。
+        ['renderMessagesInner', 'ai/chat/ai-transcript-view.ts'],
+        ['withRenderTarget', 'ai/chat/ai-transcript-view.ts'],
     ];
     // 两种「搬回来」的形态都要抓：function 声明，以及块体箭头 const（`const x = (a) => {…}`）。
     // 后者 2026-12-01 审查指出是漏洞：只匹配 function 声明时，写成 const 就两个守卫都放行。
@@ -415,6 +461,20 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['ensureProcessTicker', 'streamTickerMod.ensureProcessTicker('],
         ['stopProcessTicker', 'streamTickerMod.stopProcessTicker('],
         ['enhanceAIFileRefs', 'fileRefEnhanceMod.enhanceAIFileRefs('],
+        ['exportSession', 'sessionExportMod.exportSession('],
+        ['msgHost', 'transcriptView.msgHost('],
+        ['renderSessionOf', 'transcriptView.renderSessionOf('],
+        ['renderMessages', 'transcriptView.renderMessages('],
+        ['renderSideChatInto', 'transcriptView.renderSideChatInto('],
+        ['registerPendingApproval', 'pendingRegistry.hold('],
+        ['decideApproval', 'pendingRegistry.decide('],
+        ['cancelPendingApprovals', 'pendingRegistry.cancel('],
+        ['switchSession', 'sessionNav.switchTo('],
+        ['approveCommandForRun', 'commandGate.approve('],
+        ['appendActions', 'messageActions.appendActions('],
+        ['handleMessageClick', 'messageActions.handleClick('],
+        ['showSessionDiagnostics', 'sessionDiagnostics.show('],
+        ['rewindToMessage', 'sessionRewind.rewind('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {

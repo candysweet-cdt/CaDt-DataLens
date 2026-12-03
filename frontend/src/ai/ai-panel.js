@@ -8,7 +8,7 @@
 // 模块级生命周期钩子回填点：所有审批最终汇入 registerPendingApproval（在 createAIPanel 闭包内），
 // 面板创建时把 runLifecycle 装进它，PermissionRequest 事件在审批卡出现前阻塞执行。
 // 注入槽与调用口都在 ai/approval（permission-lifecycle.ts），未注入即 no-op。
-import {setPermissionLifecycleHook, notifyPermissionLifecycle} from './approval/index.ts';
+import {setPermissionLifecycleHook} from './approval/index.ts';
 import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
@@ -34,7 +34,7 @@ import {nextTitleJobId, nextCompactId, nextShellRunSeq, nextNoteSeq, nextCtxPopG
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
-import {gutterIfChanged, noteSmoothScroll, smoothScrollActive, stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
+import {gutterIfChanged, noteSmoothScroll, stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
 import {setBuildSavedTokens, lastBuildSavedTokens, setBuildShrinkPressure, lastBuildShrinkPressure, setBuildShrinkRatio, lastBuildShrinkRatio, shouldMarkShrinkNote} from './chat/ai-build-metrics.ts';
 // 从各自模块 import（原本在 ai-panel 内有逐字重复的实现，依赖倒置时漏删）
 import {skillSourceLabel} from './skills/ai-skill-scan.ts';
@@ -45,12 +45,9 @@ import {assertNotCognitionPath} from './settings/ai-cognition.ts';
 // 纯格式化函数（已迁出本文件，零依赖）
 import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
-import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, patchErrorText, patchHashOf, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
+import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, readRootDirOf, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
-import {
-    AI_MASCOT_PHRASES, mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
-} from './core/ai-mascot-phrases.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
 import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, turnStartAt, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
@@ -179,7 +176,7 @@ import {
     webRuleSubject,
     writeRuleSubject,
 } from './security/ai-permissions.ts';
-import {createAILocalClassifier, hasVerdictDisagreement} from './security/ai-local-classifier.ts';
+import {createAILocalClassifier} from './security/ai-local-classifier.ts';
 import {capabilityOfTool, policyDenyText, resolveScopePolicy} from './security/permission-policy.ts';
 import {createAIPermissionsReport} from './security/ai-permissions-report.ts';
 import {createAIHealthReport} from './session/ai-health-report.ts';
@@ -196,6 +193,14 @@ import {createAIAutoTitle} from './session/ai-auto-title.ts';
 import {createAISessionQueries} from './session/ai-session-queries.ts';
 // 会话命令面（改名 / 改分组 / 切会话；目标选择规则的唯一实现）
 import {createAISessionCommands} from './session/ai-session-commands.ts';
+// 手动导出会话为 Markdown（保存对话框 → 侧车全量归档 → 文档构建）
+import {createAISessionExport} from './session/ai-session-export.ts';
+// 前台会话切换（世代 / 草稿 / 支线重定向）
+import {createAISessionNavigation} from './session/ai-session-navigation.ts';
+// 会话数据诊断（日志体检报告）
+import {createAISessionDiagnostics} from './session/ai-session-diagnostics.ts';
+// 会话回退（安全路径：写权租约 + 重读定位 + 截断落盘）
+import {createAISessionRewind} from './session/ai-session-rewind.ts';
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
 import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
 // 编排快照 → 会话字段投影的纯计算（提交 3）
@@ -206,6 +211,10 @@ import {createAIOrchestrationSessions} from './session/ai-orchestration-sessions
 import {createAIInlineEditController} from './chat/ai-inline-edit-controller.ts';
 // 轮次块渲染（提交 6）
 import {createAITranscriptBlocks} from './chat/ai-transcript-blocks.ts';
+// 消息区「绘制目标 + 全量重绘」（提交 7）：主面板与支线各持目标，游标只由面板推进
+import {createAITranscriptView} from './chat/ai-transcript-view.ts';
+// 消息区事件绑定（提交 9 第一步）：点击 / 文件芯片 / 右键 / 滚动贴底跟随 / 长高补底
+import {createAITranscriptBindings} from './chat/ai-transcript-bindings.ts';
 // 输入框草稿（按会话 / 按工作区暂存）
 import {createAIComposerDrafts} from './session/ai-composer-drafts.ts';
 // 群成员只读工具的执行体（第二阶段切口）
@@ -214,12 +223,14 @@ import {createAIGroupMemberTools} from './group/ai-group-member-tools.ts';
 import {createAIWriteExec} from './tools/ai-write-exec.ts';
 // 删除执行协调（闸门链 → 审批 → 逐条删除）
 import {createAIDeleteExec} from './tools/ai-delete-exec.ts';
+// propose_patch 执行体（预检 → 保存 .patch → 审批 → 应用 → 熔断）；patchResultText 一并随模块导出
+import {createAIPatchExec, patchResultText} from './tools/ai-patch-exec.ts';
 // 面板 DOM 引用表（94 个节点，构造搬出后引用点一处未改）
 import {createAIDomRefs} from './panel/ai-dom-refs.ts';
-// 审批裁定后的结果文案与审计参数（纯计算）；对外只经 approval/index.ts
-import {
-    approvalAuditDetail, approvalAuditKind, approvalAuditRule, approvalAuditSubject, approvalResultText,
-} from './approval/index.ts';
+// 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）
+import {createAICommandGate, createAIPendingRegistry} from './approval/index.ts';
+// 消息区操作按钮（渲染 + 点击分发）：两者必须成对，故同模块
+import {createAIMessageActions} from './chat/ai-message-actions.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -241,11 +252,8 @@ import {createPlanToolHandlers} from './tools/bundles/plan-bundle.ts';
 import {createAppControlToolHandlers} from './tools/bundles/app-bundle.ts';
 import {createSessionLease} from './session/ai-session-lease.ts';
 import {createSessionRegistry} from './session/ai-session-registry.ts';
-import {planRemember} from './approval/index.ts';
 import {createBrowserHost} from './tools/ai-browser-host.ts';
 import {createExternalToolExec} from './tools/ai-external-tool-exec.ts';
-import {patchErrorParts} from './security/ai-patch-error.ts';
-import {patchAllowApply, lastUserTextOf} from './security/ai-patch-policy.ts';
 import {
     CONTEXT_WINDOW_MAX,
     CONTEXT_WINDOW_MIN,
@@ -349,14 +357,12 @@ import {
     AI_ARCHIVE_LIMIT,
     AI_LEGACY_SESSION_LIMIT,
     AI_WRITE_LIMIT,
-    AI_PATCH_LIMIT,
     AI_DELETE_BULK_WARN,
     AI_DELETE_PATHS_LIMIT,
     AI_DELETE_SIZE_ASK,
     AI_SHELL_TIMEOUT_DEFAULT_MS,
     AI_SHELL_TIMEOUT_MAX_MS,
     AI_FAILURE_NOTICE_COOLDOWN_MS,
-    AI_PATCH_MAX_ATTEMPTS,
     AI_DIFF_PREVIEW_LIMIT,
     AI_CHANGES_LIMIT,
     AI_SCOPES,
@@ -392,7 +398,6 @@ import {
     describeAISchedule,
     aiFormatDuration,
     aiFormatBytes,
-    aiFormatLiveDuration,
     aiFormatSessionTime,
     aiNormalizeImage,
     aiImageSrc,
@@ -406,7 +411,6 @@ import {
     isReadableVideoPath,
     aiEstimateVideoTokens,
     aiMsgActionsStepMode,
-    aiSafeFileStem,
     AI_CTX_SEND_BLOCK_RATIO,
     aiIsContextOverflowError,
     AI_BG_LIVE_MAX_CHARS,
@@ -421,7 +425,7 @@ import {createAICognition, resolveNeedsReread} from './settings/ai-cognition.ts'
 import {createAIWorktree, normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
 import {subWriteVerdict} from './agent/agent-capabilities.ts';
 import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from './chat/ai-todos.ts';
-import {anchorScrollDelta, createScrollGesture, createShrinkBurst, nextStickState, shouldRefollowGrowth, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
+import {anchorScrollDelta, createScrollGesture, createShrinkBurst, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
 import {createAIChangesUI} from './chat/ai-changes-ui.ts';
 import {createAIModelPicker} from './settings/ai-model-picker.ts';
 import {createAIUsageUI, aiFormatCompactTokens, aiFormatExactCount, aiFormatCompactDuration, turnUsageTotal} from './usage/ai-usage-ui.ts';
@@ -1073,7 +1077,39 @@ export function createAIPanel(options) {
     let lastApplied = {font: 0, thinking: null, usage: null, widgets: null};
     let slashState = {open: false, index: 0, items: []};
     // 提示条序号见 ai/core/ai-seq.ts 的 nextNoteSeq。
-    const pendingApprovals = new Map();
+    // 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）：实现在 approval/pending-registry.ts。
+    // deps 全惰性箭头——多数依赖是闭包靠后的 const（配置写入器 / 接管区 / 分类器 / 列表），
+    // 而这三个入口都在用户交互或工具执行时才会被调用，晚于初始化。
+    const pendingRegistry = createAIPendingRegistry({
+        config: () => config,
+        saveConfig: () => cfgWriter.save(),
+        persistSessions: () => persistSessions(),
+        persistApprovalMutation: (...args) => persistApprovalMutation(...args),
+        refreshToolWrap: (...args) => refreshToolWrap(...args),
+        renderSessionList: () => renderSessionList(),
+        updateComposerTakeover: (...args) => updateComposerTakeover(...args),
+        renderApprovedSettings: () => renderApprovedSettings(),
+        toolHalted: (...args) => toolHalted(...args),
+        logPermission: (...args) => logPermission(...args),
+        flash: (...args) => flash(...args),
+        clearSessionUnread: (...args) => clearSessionUnread(...args),
+        markWaitingOnUser: (...args) => markWaitingOnUser(...args),
+        addCommandApprovalRule: (...args) => addCommandApprovalRule(...args),
+        aiAddUnique: (...args) => aiAddUnique(...args),
+        addProjectRule: (...args) => addProjectRule(...args),
+        addReadRoot,
+        onTurnWaiting: (session, waiting) => {
+            if (orchestration && typeof orchestration.onTurnWaiting === 'function') orchestration.onTurnWaiting(session, waiting);
+        },
+        invalidateMessage: (session, toolMessage) => {
+            if (sessionStore && sessionStore.invalidateMessage) sessionStore.invalidateMessage(session, toolMessage);
+        },
+        localClassifier: () => localClassifierMod,
+        resetTakeoverState: () => { approvalTakeoverKey = ''; approvalTakeoverCollapsed = false; },
+        orchestrationEditorOf: (key) => orchestrationApprovals.get(key),
+        dropOrchestrationEditor: (key) => { orchestrationApprovals.delete(key); },
+        newKey: (prefix) => aiNowId(prefix),
+    });
     // 编排计划审批的富编辑器（toolCallId -> record）：卡片主体由 orchestration 域提供，
     // ai/ 只负责把 pendingApprovals 通道与 composer 接管区借给它，不反向 import 编排域。
     const orchestrationApprovals = new Map();
@@ -1286,7 +1322,7 @@ export function createAIPanel(options) {
             adoptWorkspaceSession();
             if (isSessionListLoaded() && isOpen()) {
                 const viewing = currentSession();
-                if (viewing && viewing.id !== lastRenderedSessionId) {
+                if (viewing && viewing.id !== transcriptView.lastRenderedId()) {
                     setStickBottom(true);
                     renderMessages(true);
                     updateComposerState();
@@ -1351,7 +1387,7 @@ export function createAIPanel(options) {
             // 一律把它写回本工作区条目（口径与写侧 mergeSessionMap 对 ownWorkspaceKey 的
             // 「只有本窗口有权写」保护对齐）；它已不存在才交给磁盘值走既有兜底。
             const viewedId = activeIdAfterConfigReload(
-                lastRenderedSessionId || activeSessionId(),
+                transcriptView.lastRenderedId() || activeSessionId(),
                 (id) => sessionList().some((session) => session.id === id),
             );
             config = normalizeAIConfig(stored, {isMock, mockEmpty});
@@ -1629,8 +1665,8 @@ export function createAIPanel(options) {
     // 加载完成标记与首次加载 promise 在 ai/session/ai-session-list-state.ts（S2）。
     let pendingPersist = false;
     let lastDiskLoadAt = 0;
-    // 上一次真正画进面板的会话 id：配置从磁盘读回后用它判断「视图是不是还留在旧会话上」。
-    let lastRenderedSessionId = '';
+    // 上一次真正画进面板的会话 id 随渲染器走（chat/ai-transcript-view.ts）：
+    // 配置从磁盘读回后用它判断「视图是不是还留在旧会话上」。
 
 
     // 本窗口的当前会话 id：按**窗口绑定**工作区各记一条（config.activeSessionByWorkspace），
@@ -2072,7 +2108,7 @@ export function createAIPanel(options) {
         // 支线对话标签页正在显示的会话（面板外的另一份视图，正文被抽空会白屏）
         for (const id of sideChatHosts.keys()) add(id);
         // 待审批 / 待提问 / 待建环境变量：审批卡引用着会话里的工具消息
-        for (const entry of pendingApprovals.values()) add(entry && entry.session && entry.session.id);
+        for (const entry of pendingRegistry.values()) add(entry && entry.session && entry.session.id);
         for (const entry of pendingAsks.values()) add(entry && entry.session && entry.session.id);
         for (const entry of pendingEnvCreations.values()) add(entry && entry.session && entry.session.id);
         // 后台终端作业归属会话（输出还要追加回它的工具消息）
@@ -3355,7 +3391,7 @@ export function createAIPanel(options) {
         box.append(title, text);
         host.appendChild(box);
         setStickBottom(true);
-        lastRenderedSessionId = '';
+        transcriptView.resetRendered();
     }
 
 
@@ -3613,64 +3649,64 @@ export function createAIPanel(options) {
 
     // ---------- 渲染目标（多宿主） ----------
     // 内容区「支线对话」标签页复用面板的渲染函数，但不能让它们写到面板的消息区里。
-    // 渲染期间把消息区容器与会话临时指向宿主，其余单例 UI（todos / 改动汇总 / 统计行 /
-    // 接管区 / 滚动钮 / 结构面板）一律跳过——那些属于面板外壳。
-    // 全量渲染是同步的，用 try/finally 复位；异步路径（流式增量）不走这里。
-    let renderTarget = null;
+    // 实现在 chat/ai-transcript-view.ts（提交 7）：renderTarget / lastRenderedId / 全量重绘
+    // 与「面板外壳单例只在 forPanel 时刷新」的判定都收在那一个工厂里。
+    // deps 一律惰性箭头：这里的多数依赖是闭包靠后的 const（渲染器 / 接管区 / 滚动）。
+    const transcriptView = createAITranscriptView({
+        panelHost: () => el.messages,
+        currentSession: () => currentSession(),
+        sessionById: (id) => sessionById(id),
+        sessionsPending: () => sessionsPending(),
+        renderSessionsLoading: () => renderSessionsLoading(),
+        streamOf: (id) => streamOf(id),
+        closeTurnUsagePop: () => closeTurnUsagePop(),
+        syncStreamView: () => syncStreamView(),
+        renderTodos: () => renderTodos(),
+        updateChangesUI: () => updateChangesUI(),
+        notifyStructure: () => notifyStructure(),
+        scheduleOutlineSync: () => scheduleOutlineSync(),
+        refreshSessionRail: () => refreshSessionRail(),
+        updateContextCount: () => updateContextCount(),
+        updateScrollButton: () => updateScrollButton(),
+        updateComposerTakeover: () => updateComposerTakeover(),
+        ensureProcessTicker: () => ensureProcessTicker(),
+        renderLoadFailureCard: (session) => renderLoadFailureCard(session),
+        emptyState: (kind) => emptyState(kind),
+        profileOf: (session) => profileOf(session),
+        renderWindowState: (session) => renderWindowState(session),
+        renderArchivedSummaryCard: (session) => renderArchivedSummaryCard(session),
+        renderLoadEarlier: (start) => renderLoadEarlier(start),
+        groupTurns: (session, start) => groupTurns(session, start),
+        renderTurn: (group, session, isLast) => renderTurn(group, session, isLast),
+        appendInterruptedTurnNotice: (host, session) => appendInterruptedTurnNotice(host, session),
+        paintRetryNote: (bar, note) => paintRetryNote(bar, note),
+        paintQueueNote: (bar, note) => paintQueueNote(bar, note),
+        stickBottomOn: () => stickBottomOn(),
+        setStickBottom: (value) => setStickBottom(value),
+        scrollToBottom: (smooth) => scrollToBottom(smooth),
+        inlineEditOf: () => inlineEditOf(),
+        setInlineEdit: (edit) => setInlineEdit(edit),
+        snapshotInlineEdit: (edit) => snapshotInlineEdit(edit),
+        restoreInlineEdit: (snap) => restoreInlineEdit(snap),
+        ensureSessionLoaded: (session) => ensureSessionLoaded(session),
+        touchHydrated: (id) => touchHydrated(id),
+        personaText: (text) => personaText(text),
+        resetSlash: () => { slashState.open = false; },
+    });
+
     function msgHost() {
-        return (renderTarget && renderTarget.container) || el.messages;
+        return transcriptView.msgHost();
     }
     function renderSessionOf() {
-        return (renderTarget && renderTarget.session) || currentSession();
+        return transcriptView.renderSessionOf();
     }
-    function withRenderTarget(target, fn) {
-        const prev = renderTarget;
-        renderTarget = target || null;
-        try {
-            return fn();
-        } finally {
-            renderTarget = prev;
-        }
-    }
-
     function renderMessages(keepScroll) {
-        // 整面重绘会让原地编辑区的 DOM 悬空。旧实现直接 inlineEdit=null 丢弃编辑态：
-        // 异步的会话重读 / 资源变更（handleResourceChange，重试最多 ~6s）会在用户打字时
-        // 触发重绘，导致「第一次编辑几秒后莫名退出，第二次又不会（没有新的写盘事件了）」。
-        // 现在保存编辑数据，重绘后在新的消息节点上原样恢复，不丢未保存内容。
-        const editSnapshot = inlineEditOf() && !renderTarget ? snapshotInlineEdit(inlineEditOf()) : null;
-        if (inlineEditOf()) setInlineEdit(null);
-        // 首次读盘未完成：此时 sessions 只是占位（老快照 / 一个空会话），任何来源的重绘
-        // 都只会画出一个错误会话再被替换。统一压成加载态，读盘结束后 refreshSessionUI 画真内容。
-        if (sessionsPending()) {
-            renderSessionsLoading();
-            return;
-        }
-        renderMessagesInner(keepScroll);
-        // 重绘完成后恢复编辑态（消息节点已换成新的）
-        if (editSnapshot) restoreInlineEdit(editSnapshot);
-        // 消息流变了：结构面板的会话大纲要跟着更新（新增轮次 / 切换会话 / 压缩 / 编辑重发）
-        notifyStructure();
-        scheduleOutlineSync();
-        refreshSessionRail(); // 导航滑轨刻度随消息变化重绘（含显隐，面板可能刚切到够宽）
+        return transcriptView.renderMessages(keepScroll);
     }
-
     // 内容区「支线对话」标签页的渲染入口：宿主给容器，面板用自己的渲染函数画进去。
     // 不调 renderMessages 外壳——那会顺手刷新面板的结构面板与大纲，跟这个会话无关。
-    // keepScroll：增量原位刷新（refreshToolWrap 兜底）传 true 保持滚动位置；
-    // 标签页轮询的全量重绘传 false（贴底），滚动细节由宿主自己修。
     function renderSideChatInto(root, sessionId, keepScroll) {
-        if (!root) return false;
-        const session = sessionById(sessionId);
-        if (!session) {
-            root.textContent = '这个对话已不存在（可能已被删除）';
-            root.classList.add('empty');
-            return false;
-        }
-        // 支线标签页正在渲染的会话记为「最近使用」（它同时在 evictProtectedIds 的保护名单里）
-        touchHydrated(session.id);
-        withRenderTarget({container: root, session}, () => renderMessagesInner(!!keepScroll));
-        return true;
+        return transcriptView.renderSideChatInto(root, sessionId, keepScroll);
     }
 
     // ---------- 支线对话标签页的桥（状态 / 发送 / 停止 / 胶囊 / 会话切换通知） ----------
@@ -3705,159 +3741,6 @@ export function createAIPanel(options) {
         contextSummaryText: (session) => contextSummaryText(session),
         flash: (message, isError) => flash(message, isError),
     });
-
-    // 面板单例 UI 的收尾刷新：外部宿主渲染时跳过（宿主自己管滚动与状态条）
-    function finishRender(forPanel) {
-        if (!forPanel) return;
-        updateContextCount();
-        updateScrollButton();
-        updateComposerTakeover();
-    }
-
-    function renderMessagesInner(keepScroll) {
-        const host = msgHost();
-        if (!host) return;
-        const forPanel = !renderTarget;
-        // 重绘会换掉消息节点，用量浮层的锚点随即失效
-        if (forPanel) {
-            closeTurnUsagePop();
-            syncStreamView();
-        }
-        const session = renderSessionOf();
-        // 会话是否真的换了（相对上次画进面板的）。keepScroll 只对「同一会话的重绘」有意义：
-        // 程序化改指路径（工作区对齐 / 磁盘重读兜底 / 后台会话事件的兜底重绘）传
-        // keepScroll=true 时若会话已变，旧会话的 scrollTop 会被原样写到新会话的 DOM 上——
-        // 视口停在工具卡 / 助手消息中部，「滑轨没变、看不到用户消息」（2026-11-29 跳会话
-        // bug 的第二个症状）。会话变了就与 switchSession 同口径：贴底 + 复位贴底跟随。
-        const sessionChanged = forPanel && lastRenderedSessionId !== (session ? session.id : '');
-        // 面板视图落点：配置从磁盘读回后据此判断要不要把视图切到真正的当前会话
-        //（支线标签页借用同一套渲染，不能覆盖这个标记）
-        if (forPanel) lastRenderedSessionId = session ? session.id : '';
-        // 全量重建会把 scrollTop 钳到 0；keepScroll=true 时记录并在重建后恢复，
-        // 否则像切换计划模式这类重渲染会把当前对话弹到顶部。
-        const prevTop = host.scrollTop;
-        // 清空退场动画未结束就被别的操作（切会话 / 新消息）触发重绘时撤掉淡出态，
-        // 否则新消息会带着 opacity:0 画出来（190ms 后 doClear 才移除，中间会闪一下）
-        host.classList.remove('ai-clearing');
-        host.innerHTML = '';
-        slashState.open = false;
-        if (forPanel) {
-            renderTodos();
-            updateChangesUI();
-        }
-        if (!session) return;
-        // 懒加载会话：正文还没从磁盘读上来。宁可先显示「正在载入」，也不能把「空 messages」
-        // 当成「这个会话没有消息」画出来——同时这里必须**顺手补水**：把「当前会话」换成
-        // 另一个会话的路径不止 switchSession 一种（工作区变更的 adoptWorkspaceSession 的
-        // switch 分支、配置读盘后的工作区对齐、删除会话兜底），那些路径不经过 switchSession，
-        // 漏一处面板就永久停在「正在载入对话…」（2026-11-24 实测：打开/切到某个仓库后当前会话
-        // 是未水合的 stub，点「新建会话」还被当成空会话复用，只能去列表里硬点一下才恢复）。
-        // 并发由 ensureSessionLoaded 的 hydrateJobs 去重；补水完成时它的回调自己重绘面板。
-        if (session._stub) {
-            const box = document.createElement('div');
-            box.className = 'ai-empty';
-            const title = document.createElement('strong');
-            title.textContent = '正在载入对话…';
-            box.appendChild(title);
-            host.appendChild(box);
-            finishRender(forPanel);
-            ensureSessionLoaded(session).then((ok) => {
-                // 补失败时 _stub 已被清掉并打了 _loadError：重绘一次让面板退出载入态
-                // （失败说明交给 composer 提示 / 拒载卡片，这里不叠 flash）。只在面板仍
-                // 停在这个会话时重绘，期间切走/支线宿主的重绘不归这里管；_stub 还在说明
-                // 这次补水压根没进到 hydrate（后端缺失等），重绘只会再画一遍载入态，跳过。
-                if (ok || session._stub || !forPanel || currentSession() !== session) return;
-                renderMessages(true);
-            });
-            return;
-        }
-        // 拒载卡片（方案 §5.4）：只保留给两类真失败——自动整理执行失败（给「重试整理」）
-        // 与整理后仍超限的 live 主导会话（给「临时加载」）。其余加载错误维持原状
-        // （composer 提示 + 写保护），不在此冒充可自救。
-        if (session._loadError && (session._tidyFailed || session._liveDominant)) {
-            host.appendChild(renderLoadFailureCard(session));
-            finishRender(forPanel);
-            return;
-        }
-        if (!profileOf(session) && !session.messages.length) {
-            host.appendChild(emptyState('no-profile'));
-            finishRender(forPanel);
-            return;
-        }
-        if (!session.messages.length) {
-            host.appendChild(emptyState('empty'));
-            finishRender(forPanel);
-            return;
-        }
-        const state = renderWindowState(session);
-        renderArchivedSummaryCard(session);
-        if (state.start > 0) renderLoadEarlier(state.start);
-        const groups = groupTurns(session, state.start);
-        groups.forEach((group, groupIndex) => {
-            renderTurn(group, session, groupIndex === groups.length - 1);
-        });
-        const live = streamOf(session.id);
-        // 回合中断横幅（进程强杀残留的 turnInFlight）：只在无流时挂——流式中的会话
-        // 是活回合，挂中断条反而自相矛盾
-        if (!live) appendInterruptedTurnNotice(host, session);
-        if (live) {
-            // 流式状态条钉在消息区最底部（任务清单卡片上方）：看板娘 + 随机开场文案 + 实时计时
-            const bar = document.createElement('div');
-            bar.className = 'ai-streaming-bar';
-            bar.dataset.processStart = String(Number(live.startedAt) || 0);
-            // 开场即定随机偏移与全局基准；阶段切换不清零，索引随 8 秒 tick 连续漂移。
-            const waitPhrases = phrasesForPhase('wait');
-            const phraseSalt = randomMascotSalt(waitPhrases.length);
-            bar.dataset.phraseBaseAt = String(Date.now());
-            bar.dataset.phraseSalt = String(phraseSalt);
-            const mascot = document.createElement('img');
-            mascot.className = 'ai-process-mascot';
-            mascot.src = '/brand/mascot.png';
-            mascot.alt = '';
-            mascot.draggable = false;
-            const label = document.createElement('span');
-            label.className = 'ai-streaming-label';
-            label.textContent = personaText(waitPhrases[mascotPhraseIndex(0, phraseSalt, waitPhrases.length)]);
-            const dots = document.createElement('span');
-            dots.className = 'ai-process-dots';
-            dots.innerHTML = '<i></i><i></i><i></i>';
-            const timer = document.createElement('span');
-            timer.className = 'ai-process-timer';
-            timer.textContent = aiFormatLiveDuration(Math.max(0, Date.now() - (Number(live.startedAt) || 0)));
-            bar.append(mascot, label, dots, timer);
-            host.appendChild(bar);
-            // 限流 / 排队提示是流状态的一部分：重绘换掉 bar 节点后只按状态重画，不清除。
-            // 切会话 / 换模型 / 资源变更触发的重绘因此能恢复提示，retryAt 是绝对时刻，
-            // 倒计时从剩余时间接着走（按当前渲染的会话取流，支线标签页同样成立）。
-            const noteStream = streamOf(session.id);
-            if (noteStream) {
-                // 跨轮残留防护：note 属于旧 roundId 时不重画（异常收尾没走权威清除事件时，
-                // 状态可能仍挂在 stream 上）。新一轮 roundId 已更新，旧提示自然失效。
-                const curRound = noteStream.roundId;
-                const retry = noteStream.retryNote;
-                const queue = noteStream.queueNote;
-                paintRetryNote(bar, retry && (!retry.roundId || retry.roundId === curRound) ? retry : null);
-                paintQueueNote(bar, queue && (!queue.roundId || queue.roundId === curRound) ? queue : null);
-            }
-            // 走表针（进程中计时）只服务面板：外部宿主的流式条自己刷新，否则面板的
-            // ticker 会来清一条它这边根本不存在的 bar
-            if (forPanel) ensureProcessTicker();
-        }
-        if (!forPanel) {
-            // 外部宿主自己管滚动：保持原位 or 贴底，不碰面板的 stickBottom / 滚动钮
-            host.scrollTop = keepScroll ? prevTop : host.scrollHeight;
-            return;
-        }
-        if (!keepScroll || stickBottomOn() || sessionChanged) {
-            if (sessionChanged) setStickBottom(true);
-            scrollToBottom(false);
-        } else {
-            host.scrollTop = prevTop;
-        }
-        updateContextCount();
-        updateScrollButton();
-        updateComposerTakeover();
-    }
 
     // ---------- 中断回合横幅（进程被外部强杀的善后） ----------
     // 重建脚本 / 任务管理器杀进程时，在飞的回合没有收尾路径：meta.turnInFlight 残留，
@@ -4096,7 +3979,7 @@ export function createAIPanel(options) {
     // 流式状态条的 ticker 与阶段文案（AP-17f 拆到 chat/ai-stream-ticker.ts）：
     // ticker 句柄随模块走，宿主只留两个薄转发（渲染时启动、轮结束时收掉）。
     const streamTickerMod = createAIStreamTicker({
-        pendingApprovals: () => pendingApprovals,
+        pendingApprovals: () => pendingRegistry.table(),
         pendingAsks: () => pendingAsks,
         pendingEnvCreations: () => pendingEnvCreations,
         sessionById: (id) => sessionById(id),
@@ -4228,97 +4111,47 @@ export function createAIPanel(options) {
     const renderPendingApprovalPlaceholder = (...args) => toolCardText.renderPendingApprovalPlaceholder(...args);
     const approvalTraceNote = (...args) => toolCardText.approvalTraceNote(...args);
 
+    // 消息区操作按钮：渲染（appendActions）与点击分发（handleMessageClick）在同一个模块里
+    // ——按钮改名而点击分支没跟，表现为点了没反应，所以两者必须成对存在。
+    const messageActions = createAIMessageActions({
+        currentSession: () => currentSession(),
+        settings: () => settings,
+        streamOf: (sessionId) => streamOf(sessionId),
+        lastAssistantIndex,
+        lastUserIndex,
+        canInlineEdit: (...args) => canInlineEdit(...args),
+        isSessionBusy: (sessionId) => isSessionBusy(sessionId),
+        turnUsageTotal,
+        turnUsageChip,
+        turnClockLabel,
+        stepMode: aiMsgActionsStepMode,
+        sessionSend: {openDeliver: (message, session) => sessionSendMod.openDeliver(message, session)},
+        usage: {
+            matchesAnchor: (el) => usageMod.matchesAnchor(el),
+            closePop: () => closeTurnUsagePop(),
+            showPop: (el, message) => showTurnUsagePop(el, message),
+        },
+        openLink: (href) => {
+            if (openBrowserTab) openBrowserTab(href);
+            else openExternal(href);
+        },
+        decideApproval: (...args) => decideApproval(...args),
+        decideEnvCreation: (...args) => decideEnvCreation(...args),
+        actions: {
+            copy: (message) => copyMessage(message),
+            edit: (wrap, session, index) => beginInlineEdit(wrap, session, index),
+            regenerate: (sessionOverride) => regenerateLast(sessionOverride),
+            retry: (sessionOverride) => retryLast(sessionOverride),
+            rewind: (session, index) => rewindToMessage(session, index),
+            branch: (session, index) => branchSessionAt(session, index),
+            openSideChat: (opts) => openSideChat(opts),
+            bringBack: (session, content) => bringBackToParent(session, content),
+            deliver: (session, message, button) => deliverMessageToSession(session, message, button),
+        },
+    });
+
     function appendActions(wrap, message, index, session, target) {
-        // 归档消息只读：没有可信的 messages 索引，任何操作都会指错条目。
-        if (wrap && wrap.dataset.aiArchived === '1') return;
-        // 系统注记（工具轮次提醒 / 模型切换记录）不是用户输入：不给复制、编辑重发。
-        if (message && message.systemNote) return;
-        const sessionNow = session || currentSession();
-        const lastAssistant = sessionNow ? lastAssistantIndex(sessionNow) : -1;
-        const lastUser = sessionNow ? lastUserIndex(sessionNow) : -1;
-        // 回复操作按钮颗粒度（设置 → AI 助手 → 回复操作按钮）：'last-only' 时中间步骤
-        // 整行不出现——早退放在元素创建之前；中间步骤 'basic' 档在按钮分支里收敛。
-        if (message && message.role !== 'user' &&
-            aiMsgActionsStepMode(settings.aiMsgActions, index === lastAssistant) === 'none') return;
-        const host = target || wrap;
-        let actions = host.querySelector(':scope > .ai-msg-actions');
-        if (!actions) {
-            actions = document.createElement('div');
-            actions.className = 'ai-msg-actions';
-            host.appendChild(actions);
-        }
-        actions.innerHTML = '';
-        // 只有「这条消息所属会话」在生成时才收起改写类操作：其他会话在跑不影响这里。
-        const sessionBusy = !!(sessionNow && streamOf(sessionNow.id));
-        // 归档会话只读：收起所有会改写当前会话的动作（编辑 / 重试 / 重新生成 / 回退 / 分支），
-        // 只留复制、投递、支线引用等只读动作；横幅已就地给出「取消归档」出口。
-        const archived = !!(sessionNow && sessionNow.archivedAt);
-        // 消息动作图标统一走注册表（影子工厂已拆）：edit 与 rename 同为「笔」造型共用一键
-        const icons = {
-            copy: iconSvg('copy'),
-            edit: iconSvg('rename'),
-            regenerate: iconSvg('refresh'),
-            retry: iconSvg('refresh'),
-            rewind: iconSvg('rewind'),
-            branch: iconSvg('git'),
-            database: iconSvg('database'),
-            sidechat: iconSvg('sidechat'),
-            bringback: iconSvg('bringback'),
-            deliver: iconSvg('deliver'),
-        };
-        const add = (act, label, disabled) => {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'ai-msg-action';
-            button.dataset.aiAct = act;
-            button.setAttribute('aria-label', label);
-            // 纯图标按钮：tooltip 运行时只认 data-tip，aria-label 不会弹气泡。
-            // 沿用 label 作文案——它本就是每个动作的准确说明（与无障碍名同源）。
-            button.dataset.tip = label;
-            button.innerHTML = icons[act] || label;
-            button.disabled = !!disabled;
-            actions.appendChild(button);
-        };
-        if (message.role === 'user') {
-            add('copy', '复制');
-            // 原地编辑：任意一条「用户亲手键入」的消息都能改（注入类消息截断重发会砍掉
-            // 注入语义，按黑名单排除）；生成中 / 归档会话不给入口。
-            if (!sessionBusy && canInlineEdit(message, sessionNow)) add('edit', '编辑');
-        } else {
-            // 中间步骤按颗粒度收敛：'basic' 只留复制 + 回退（回合收尾信息也只属于最后一条）
-            const stepMode = aiMsgActionsStepMode(settings.aiMsgActions, index === lastAssistant);
-            const isLast = index === lastAssistant;
-            add('copy', '复制');
-            if (message.status === 'error') {
-                if (!sessionBusy && !archived && (isLast || stepMode === 'full')) add('retry', '重试');
-            } else if (isLast && !sessionBusy && !archived) {
-                add('regenerate', '重新生成');
-            }
-            if (!sessionBusy && !archived && !isSessionBusy(sessionNow.id) && index < sessionNow.messages.length - 1) {
-                add('rewind', '回退到此轮（丢弃之后的消息）');
-            }
-            // 回合收尾信息：分支 / 本轮用量 / 耗时。生成中与失败轮不显示（还没得看、也没意义）
-            const finished = message.status !== 'streaming' && message.status !== 'error';
-            if (finished && (isLast || stepMode === 'full')) {
-                if (!sessionBusy && !archived) add('branch', '在新对话中分支');
-                // 支线对话（旁路追问）：轻关联，不复制历史，只把这条消息作为引用带入新会话
-                if (!sessionBusy) add('sidechat', '新建支线对话（带这条引用追问）');
-                // 这条消息在支线会话里：一键把结论送回母会话的信箱
-                if (sessionNow && sessionNow.sideOf) add('bringback', '把这条结论带回主对话');
-                // 会话间投递（§4.12.3）：把这条消息作为「挂号信」发给另一个会话
-                add('deliver', '投递到会话…');
-                if (settings.aiShowUsage !== false && turnUsageTotal(message) > 0) {
-                    actions.appendChild(turnUsageChip(message, icons));
-                }
-                const clock = turnClockLabel(message, sessionNow, index);
-                if (clock) {
-                    const duration = document.createElement('span');
-                    duration.className = 'ai-msg-duration';
-                    duration.textContent = clock;
-                    actions.appendChild(duration);
-                }
-            }
-        }
+        return messageActions.appendActions(wrap, message, index, session, target);
     }
 
 
@@ -5756,38 +5589,10 @@ export function createAIPanel(options) {
         });
     }
 
-    // 审批登记的公共路径（write 与 read 审批共用）：登记 pendingApprovals、刷新接管区与列表；
-    // 后台轮次（用户没在看该会话）打未读 + 桌面通知，60 秒后再提醒一次——不自动放行。
-    async function registerPendingApproval(session, toolMessage, approval, notifyBody) {
-        // PermissionRequest 统一挂点：所有审批（读 / 写 / 命令 / 动作 / worktree）都经此登记，
-        // 在审批卡出现前阻塞执行匹配的工具钩子。之前散落在三个 request* 里的钩子已移除，
-        // 避免覆盖遗漏（命令/读取审批直走这里）或重复触发。
-        await notifyPermissionLifecycle(
-            (approval && (approval.tool || approval.actionName || (approval.action ? 'worktree:' + approval.action : ''))) || '',
-            session);
-        toolMessage.approval = approval;
-        toolMessage.status = 'pending';
-        toolMessage.content = '等待用户审批…';
-        persistSessions();
-        refreshToolWrap(session, toolMessage);
-        const key = toolMessage.toolCallId || aiNowId('approval-');
-        const entry = {session, toolMessage, resolve: null, approval};
-        pendingApprovals.set(key, entry);
-        // 先登记再刷新接管区：查找逻辑依赖 pendingApprovals 已有条目。
-        updateComposerTakeover(true);
-        // 列表条目的「待确认」状态跟着审批走（用户可能正在看别的会话）。
-        renderSessionList();
-        // 后台轮次触发审批（§4.14.1）：接管卡只渲染「当前查看会话」的审批，而写操作审批没有
-        // 超时——不通知就等于让这一轮挂在用户看不见的输入区里永不结束。**不自动放行**，
-        // 只做「可见 + 可跳转」：桌面通知带 sessionId（消息中心点击即跳），条目打未读。
-        markWaitingOnUser(session, approval, 'AI 待审批', notifyBody);
-        // 编排 Worker 的截止时限要冻结在审批上：审批是正常等待，不是 stalled。
-        if (orchestration && typeof orchestration.onTurnWaiting === 'function') {
-            try { orchestration.onTurnWaiting(session, true); } catch (e) {}
-        }
-        return new Promise((resolve) => {
-            entry.resolve = resolve;
-        });
+    // 审批登记的公共路径（write / read / 动作 / worktree / 编排共用）：实现在
+    // approval/pending-registry.ts。后台轮次的未读、桌面通知与 60 秒再提醒也在那边（**不自动放行**）。
+    function registerPendingApproval(session, toolMessage, approval, notifyBody) {
+        return pendingRegistry.hold(session, toolMessage, approval, notifyBody);
     }
 
     // 隔离工作区动作审批（AI 主动 create / discard）：接管 composer 的审批卡，而不是居中
@@ -6033,207 +5838,29 @@ async function requestApproval(session, toolMessage, info) {
 
     // run_command / background_command 共用审批：项目规则 → 危险命令单次确认 → 会话/项目放行
     // → 完全权限 → 自动审批（只读命令 / 已知命令族 / Git 快捷操作豁免 / 可选分类器）→ 逐次询问.
-    async function approveCommandForRun(session, toolMessage, command, cwd, toolName, shell) {
-        // 判定胶囊一律按会话归属投递：后台会话在跑命令时，别的会话不该冒出它的放行/转人工提示。
-        const note = (text) => noteForSession(session && session.id, text);
-        const scope = currentScopeOf(session);
-        const rules = await ensureProjectRules(false);
-        // 显式 shell（pwsh / powershell / cmd）：命令是那个 shell 的脚本，argv 级分析看不见内容。
-        // 与「解释器 + 内联代码」同口径：只读判定作废、不套会话与命令族授权、不走 Git 快捷豁免，
-        // 否则等于用一个新参数换来更松的审批。危险与否先由脚本特征表判（命中即单次确认），
-        // 没命中才交分类器——且端侧分类器对脚本档只拦不放（见下方 classify 分支）。
-        const shellPolicy = shellScriptPolicy(shell, command);
-        const readOnly = !shellPolicy.script && analyzeReadOnlyCommand(command).readOnly;
-        const dangerBase = shellPolicy.script
-            ? (shellPolicy.danger || {dangerous: false, ruleId: '', label: ''})
-            : analyzeDangerousCommand(command);
-        // 作者拍板（2026-11-16）：命令引用 env_list 存储的变量名或整表 dump 环境变量时
-        // 强制人工审批——并入 dangerous 通道，decidePermission 在会话/项目授权与分类器
-        // 之前直接 ask singleUse，端侧与 AI 分类器均无权放行；没存在软件里的变量走正常流程。
-        // 脚本档同样适用（规则本身已覆盖 $env:NAME / Env: NAME 写法）：脚本里 echo 密钥一样要拦。
-        const envLeak = analyzeEnvValueExposure(command, await managedEnvVarNames());
-        const danger = dangerBase.dangerous ? dangerBase : envLeak;
-        const sessionRule = shellPolicy.script ? null : matchCommandApproval(session, command, cwd);
-        const family = shellPolicy.script ? '' : commandFamilySignature(command);
-        // Git 快捷操作一次性窄豁免：令牌有效 + 命令静态安全（危险检测与项目规则已在上方判定）。
-        // 显式排除 terminal 通道——它走同一审批链但 cwd 实参是「终端 <id>」而非路径，
-        // 不能依赖「cwd 不是路径」这一偶然事实挡住豁免。
-        const gitToken = gitFlowTokenFor(session && session.id);
-        const gitFlowSafe = !shellPolicy.script && toolName !== 'terminal' && !!(gitToken && gitFlowSafeCommand(command, gitToken.root, cwd));
-        const decision = decidePermission({
-            scope,
-            kind: 'command',
-            rules,
-            subject: command,
-            sessionAllow: !!sessionRule,
-            familyAuto: !!family,
-            readOnly,
-            dangerous: danger.dangerous,
-            classifierEnabled: config.autoClassifier === true,
-            gitFlowSafe,
-        });
-        if (decision.decision !== 'classify') {
-            logPermission('command', command, decision.decision, decision.source, decision.rule);
-        }
-        if (decision.decision === 'deny') {
-            toolMessage.approval = {
-                state: 'denied',
-                kind: 'command',
-                tool: toolName || 'run_command',
-                command,
-                cwd,
-                denyRule: decision.rule,
-            };
-            toolMessage.status = 'done';
-            toolMessage.content = '项目权限规则禁止执行该命令';
-            persistApprovalMutation(session, toolMessage);
-            refreshToolWrap(session, toolMessage);
-            return {approved: false, denied: true, rule: decision.rule};
-        }
-        if (decision.decision === 'classify') {
-            // 端侧分类器先行（线性与语义插件同时生效、保守合并取 max）：离线毫秒级，产出危险概率，
-            // 按严格度阈值统一判 allow/ask。无可用分类器（未启用/加载失败/全部熔断）→ 回退远程。
-            const local = await localClassifierMod.classifyAll(command, {
-                cwd,
-                toolName: toolName || 'run_command',
-                sessionId: (session && session.id) || '',
-                // 插件分类器的 ctx 也走基座：workspace 与会话同源（同技能 / 认知 / 记忆）
-                workspace: sessionScopeRoot(session) || '',
-            });
-            // 调试探针：端侧分类器各层结果（线性 / 语义插件）输出到调试控制台。
-            // 排查「端侧判险但远程放行」时看这里：每层 score、allow、以及聚合后的 final。
-            if (local) {
-                console.debug('[classifier:local] cmd=' + commandText(command).slice(0, 120) +
-                    ' final=' + (local.allow ? 'allow' : 'ask') +
-                    ' score=' + local.score.toFixed(3) + ' threshold=' + local.threshold +
-                    ' degraded=' + (local.degraded ? 'yes' : 'no') +
-                    ' layers=' + JSON.stringify((local.layers || []).map((l) => ({
-                        id: l.id, score: Number(l.score).toFixed(3), allow: l.allow ? 'allow' : 'ask',
-                    }))));
-            } else {
-                console.debug('[classifier:local] cmd=' + commandText(command).slice(0, 120) + ' final=unavailable');
-            }
-            // 脚本档（显式 shell）：端侧**只拦不放**。它对目标 shell 的脚本没有可靠训练
-            // （PowerShell 安全样本极少、别名 ri/gci/sc 又追不全，见 ai-command-rules 的注释），
-            // 判「安全」不能作为放行依据；放行只由 AI 分类器做（它读得懂别名）。
-            const scriptShell = shellPolicy.script;
-            if (local && local.allow && !scriptShell) {
-                const localNote = local.sourceLabel + ' score=' + local.score.toFixed(2) +
-                    (local.reason ? '：' + local.reason : '') +
-                    (local.classifierCount > 1 ? '（' + local.classifierCount + ' 个分类器合并）' : '');
-                logPermission('command', command, 'allow', 'local-classifier', 'score=' + local.score.toFixed(2));
-                note('端侧分类器已放行：' + localNote);
-                markCommandAutoApproved(session, toolMessage, command, cwd, toolName, 'local-classifier', localNote, shell);
-                return {approved: true};
-            }
-            if (local) {
-                // 端侧未放行（脚本档另含「判安全但无权放行」）：远程分类器启用时交大模型判定；
-                // 远程未启用 → 直接转人工（fail-closed）。
-                const localSummary = local.allow
-                    ? local.sourceLabel + ' score=' + local.score.toFixed(2) + '（端侧判安全，脚本档不作放行依据）'
-                    : local.sourceLabel + ' score=' + local.score.toFixed(2) + ' ≥ 阈值 ' + local.threshold +
-                        (local.reason ? '（' + local.reason + '）' : '');
-                if (local.allow && scriptShell) note('端侧判安全，但脚本档不由端侧放行（继续交 AI 分类器 / 人工）');
-                if (config.autoClassifier === true) {
-                    // 脚本档不把端侧结论注入提示词：端侧对脚本不可靠，注入只会把 AI 往「安全」带。
-                    const hint = local.allow && scriptShell ? null : {
-                        source: local.sourceLabel,
-                        score: local.score,
-                        threshold: local.threshold,
-                        reason: local.reason,
-                    };
-                    const verdict = await classifyCommandForAuto(session, command, cwd, hint);
-                    // 调试探针：远程 AI 分类器复核结果输出到调试控制台。
-                    // 端侧判险但这里 allow 时，就是「端侧拦截、远程放行」的现场。
-                    console.debug('[classifier:ai] cmd=' + commandText(command).slice(0, 120) +
-                        ' verdict=' + (verdict.allow ? 'allow' : 'ask') +
-                        ' reason=' + (verdict.reason || '').slice(0, 80) +
-                        ' local_score=' + local.score.toFixed(3) + ' local_threshold=' + local.threshold);
-                    logPermission('command', command, verdict.allow ? 'allow' : 'ask', 'classifier',
-                        localSummary + ' · 复核' + (verdict.allow ? '放行' : '未放行'));
-                    if (verdict.allow) {
-                        note((local.allow && scriptShell ? '脚本档（' + (shell || '') + '）' : '端侧未放行（' + localSummary + '）') +
-                            '，AI 分类器放行：' + (verdict.reason || '未说明原因'));
-                        markCommandAutoApproved(session, toolMessage, command, cwd, toolName, 'classifier',
-                            (local.allow && scriptShell ? '脚本档，AI 分类器放行：' : '端侧未放行，AI 复核放行：') + (verdict.reason || ''), shell);
-                        return {approved: true};
-                    }
-                    note('端侧（' + localSummary + '）与 AI 分类器复核均未放行：' + (verdict.reason || '转人工'));
-                    return await requestCommandApproval(session, toolMessage, {
-                        command,
-                        cwd,
-                        shell,
-                        tool: toolName || 'run_command',
-                        // source：档位在分类器等待期间被提升到 full 时用于重判（项目 ask 除外）
-                        source: 'classifier',
-                        classifyNote: '端侧 ' + localSummary + '；AI 分类器复核未放行：' + (verdict.reason || ''),
-                        classifyInfo: {
-                            engine: localEngineOf(local),
-                            score: local.score,
-                            threshold: local.threshold,
-                            aiReason: verdict.reason || '',
-                            aiVerdict: 'ask',
-                            verdicts: local.verdicts || {},
-                        },
-                        askSource: 'local-classifier',
-                        classifyScore: local.score,
-                    });
-                }
-                logPermission('command', command, 'ask', 'local-classifier', 'score=' + local.score.toFixed(2) + ' ≥ ' + local.threshold);
-                note(local.allow && scriptShell
-                    ? '脚本档（' + (shell || '') + '）未开启 AI 分类器，转人工审批'
-                    : '端侧分类器转人工：' + localSummary);
-                return await requestCommandApproval(session, toolMessage, {
-                    command,
-                    cwd,
-                    shell,
-                    tool: toolName || 'run_command',
-                    source: 'local-classifier',
-                    classifyNote: localSummary,
-                    classifyInfo: {
-                        engine: localEngineOf(local),
-                        score: local.score,
-                        threshold: local.threshold,
-                        verdicts: local.verdicts || {},
-                    },
-                    askSource: 'local-classifier',
-                    classifyScore: local.score,
-                });
-            }
-            toolMessage.content = '等待 AI 分类器判定…';
-            refreshToolWrap(session, toolMessage);
-            const verdict = await classifyCommandForAuto(session, command, cwd);
-            logPermission('command', command, verdict.allow ? 'allow' : 'ask', 'classifier', verdict.reason);
-            if (verdict.allow) {
-                note('AI 分类器已放行：' + (verdict.reason || '未说明原因'));
-                markCommandAutoApproved(session, toolMessage, command, cwd, toolName, 'classifier', verdict.reason, shell);
-                return {approved: true};
-            }
-            note('AI 分类器未放行：' + (verdict.reason || '转人工审批'));
-            return await requestCommandApproval(session, toolMessage, {
-                command,
-                cwd,
-                shell,
-                tool: toolName || 'run_command',
-                source: 'classifier',
-                classifyNote: verdict.reason,
-                classifyInfo: {aiReason: verdict.reason || '', aiVerdict: 'ask'},
-            });
-        }
-        if (decision.decision === 'allow') {
-            markCommandAutoApproved(session, toolMessage, command, cwd, toolName, decision.source, '', shell);
-            return {approved: true};
-        }
-        return await requestCommandApproval(session, toolMessage, {
-            command,
-            cwd,
-            shell,
-            tool: toolName || 'run_command',
-            // 项目 ask 规则在 full 档也保留（source='project' 不参与档位重判）
-            source: decision.source,
-            danger: danger.dangerous ? danger : null,
-            singleUse: decision.source === 'dangerous',
-        });
+    // 命令审批判定链（静态判定 → 端侧分类器 → 远程复核 / 转人工）实现在 approval/command-run-gate.ts。
+    // 判定本身全用 ai/security 的纯函数，这里只接宿主的副作用（审计 / 审批卡 / 落盘）。
+    const commandGate = createAICommandGate({
+        note: (sessionId, text) => noteForSession(sessionId, text),
+        scopeOf: (session) => currentScopeOf(session),
+        scopeRootOf: (session) => sessionScopeRoot(session),
+        ensureProjectRules: () => ensureProjectRules(false),
+        managedEnvVarNames: () => managedEnvVarNames(),
+        matchCommandApproval: (session, cmd, cwd) => matchCommandApproval(session, cmd, cwd),
+        gitFlowTokenFor: (sessionId) => gitFlowTokenFor(sessionId),
+        autoClassifier: () => config.autoClassifier === true,
+        logPermission: (...args) => logPermission(...args),
+        persistApprovalMutation: (...args) => persistApprovalMutation(...args),
+        refreshToolWrap: (...args) => refreshToolWrap(...args),
+        classifyLocal: (cmd, ctx) => localClassifierMod.classifyAll(cmd, ctx),
+        classifyRemote: (session, cmd, cwd, hint) => classifyCommandForAuto(session, cmd, cwd, hint),
+        markAutoApproved: (...args) => markCommandAutoApproved(...args),
+        requestApproval: (...args) => requestCommandApproval(...args),
+    });
+
+    // run_command / terminal 的执行前闸门：判定链在模块里，宿主只转发（调用点零改动）。
+    function approveCommandForRun(session, toolMessage, command, cwd, toolName, shell) {
+        return commandGate.approve(session, toolMessage, command, cwd, toolName, shell);
     }
 
     const COMMAND_AUTO_LABELS = {
@@ -6352,7 +5979,7 @@ async function requestApproval(session, toolMessage, info) {
         refreshToolWrap(session, toolMessage);
         const key = toolMessage.toolCallId || aiNowId('approval-');
         const entry = {session, toolMessage, resolve: null, approval};
-        pendingApprovals.set(key, entry);
+        pendingRegistry.register(key, entry);
         updateComposerTakeover(true);
         renderSessionList();
         markWaitingOnUser(session, approval, 'AI 待审批',
@@ -6362,172 +5989,17 @@ async function requestApproval(session, toolMessage, info) {
         });
     }
 
-    // 审批「记住」的执行端：**策略在 ai/approval（纯函数，可穷举测试）**，这里只落地。
-    // 当前只接命令类审批，因此只处理 command 目标；其余 target 随各自 kind 接入时再补——
-    // 先写永远不会走到的分支，等于给将来埋一份没人验证过的死代码。
-    function applyRememberActions(session, actions) {
-        for (const action of actions) {
-            if (action.target !== 'command') continue;
-            if (action.scope === 'session') {
-                addCommandApprovalRule(session, action.mode === 'family'
-                    ? {mode: 'family', signature: action.signature, cwd: action.cwd}
-                    : {mode: 'exact', command: action.command, cwd: action.cwd});
-            } else {
-                addProjectRule('command', 'allow', action.signature).then((added) => {
-                    if (added) flash('已加入项目权限规则：' + action.signature);
-                }).catch((e) => flash('项目权限规则保存失败：' + ((e && e.message) || e), true));
-            }
-        }
-    }
-
+    // 用户裁定（允许 / 拒绝）：表操作、授权落盘（approvedPaths / readRoots / 项目规则）、
+    // 文案与审计、结算顺序全在 approval/pending-registry.ts（18 种 state 组合的文案另有
+    // approval/decide-result.ts 的测试）。这里只留一行转发，调用点零改动。
     function decideApproval(toolMessage, approved, remember, extra) {
-        if (!toolMessage) return;
-        const key = toolMessage.toolCallId;
-        const entry = pendingApprovals.get(key);
-        if (!entry) return;
-        pendingApprovals.delete(key);
-        if (entry.approval && entry.approval.kind === 'orchestration') orchestrationApprovals.delete(key);
-        // 审批已决定：丢弃接管卡的收起状态（下一条审批恢复默认展开）
-        approvalTakeoverKey = '';
-        approvalTakeoverCollapsed = false;
-        const approval = entry.approval;
-        approval.state = approved ? 'approved' : 'denied';
-        approval.actor = 'user';
-        approval.remember = typeof remember === 'string' ? remember : '';
-        if (approval.kind === 'command') {
-            // 记住策略交给 ai/approval（纯函数，可穷举）：危险命令不落长期授权、
-            // family/exact 互斥、项目级独立判断，这些规则现在有 26 条测试守着。
-            const commandPlan = planRemember({
-                kind: 'command',
-                approved: !!approved,
-                remember,
-                singleUse: !!approval.singleUse,
-                dangerous: !!approval.danger,
-                command: approval.command || '',
-                cwd: approval.cwd || '',
-                hasSession: !!entry.session,
-            });
-            approval.remember = commandPlan.remember;
-            applyRememberActions(entry.session, commandPlan.actions);
-        } else if (approval.kind === 'read') {
-            // 读授权的「记住」：目录粒度（rootDir），进已批准读根而不是 approvedPaths（写路径）。
-            if (approved && approval.rootDir) {
-                if (remember === 'session' && entry.session) {
-                    entry.session.readRoots = addReadRoot(entry.session.readRoots, approval.rootDir);
-                } else if (remember === 'always') {
-                    config.approvedReadRoots = addReadRoot(config.approvedReadRoots, approval.rootDir);
-                    cfgWriter.save();
-                } else if (remember === 'project') {
-                    addProjectRule('read', 'allow', writeRuleSubject(approval.rootDir) + '/**').then((added) => {
-                        if (added) flash('已加入项目权限规则：Read(' + writeRuleSubject(approval.rootDir) + '/**)');
-                    }).catch((e) => flash('项目权限规则保存失败：' + ((e && e.message) || e), true));
-                }
-            }
-        } else if (approval.kind === 'action') {
-            // 动作审批默认一次性授权；两类「记住」例外（都仅本会话有效，不落全局/项目规则）：
-            //   · browser_evaluate：记脚本指纹（相同脚本免重复确认）；
-            //   · browser_click/type/...：记站点 origin（同站点免重复确认）。
-            if (approved && remember === 'session' && approval.scriptHash && entry.session) {
-                aiAddUnique(entry.session.browserScriptAllow, approval.scriptHash);
-                persistSessions();
-                approval.remember = 'session';
-            } else if (approved && remember === 'session' && approval.actionName === 'compact_session' && entry.session) {
-                // 「本会话总是允许 AI 压缩」：会话级开关，换会话重新问
-                entry.session.compactAllowAlways = true;
-                persistSessions();
-                approval.remember = 'session';
-            } else if (approved && remember === 'session' && approval.actionName === 'browser_act'
-                && approval.rememberPayload && entry.session) {
-                if (!Array.isArray(entry.session.browserActAllowOrigins)) entry.session.browserActAllowOrigins = [];
-                aiAddUnique(entry.session.browserActAllowOrigins, approval.rememberPayload);
-                persistSessions();
-                approval.remember = 'session';
-            }
-        } else if (approval.kind === 'delete') {
-            // 删除不提供「记住」：授权写 ≠ 授权删，风险合成之外的删除每次必问。
-            // 彻底删除（不进回收站）由人在卡上勾选（extra.permanent）或模型请求
-            // （approval.permanent，非 full 档已被 risky 合成强制转人工到这张卡）。
-            approval.remember = '';
-            approval.permanent = !!approval.permanent || !!(extra && extra.permanent);
-        } else if (approved && remember === 'always') {
-            aiAddUnique(config.approvedPaths, approval.path);
-            cfgWriter.save();
-            renderApprovedSettings();
-        } else if (approved && remember === 'session' && entry.session) {
-            aiAddUnique(entry.session.approvedPaths, approval.path);
-        } else if (approved && remember === 'project' && approval.relPath) {
-            addProjectRule('write', 'allow', writeRuleSubject(approval.relPath)).then((added) => {
-                if (added) flash('已加入项目权限规则：Write(' + writeRuleSubject(approval.relPath) + ')');
-            }).catch((e) => flash('项目权限规则保存失败：' + ((e && e.message) || e), true));
-        }
-        // 放弃 / 拒绝不是「执行中」：状态落 cancelled（此前无条件 running，卡片会转圈 + 已放弃同框）
-        // 已停止的轮（用户点停止与点击执行撞在一起的竞态）同理：保持终止态，别把卡片点亮。
-        // 六类审批 × 允许/拒绝 × 是否已停止 = 18 种组合的文案在 approval/decide-result.ts。
-        const halted = toolHalted(toolMessage);
-        toolMessage.status = halted ? 'error' : (approved ? 'running' : 'cancelled');
-        toolMessage.content = approvalResultText(approval, !!approved, halted);
-        // 用户裁定也进审批记录：来源标 user，避免只看到「待审批」看不到结果。
-        // kind / subject / rule / detail 的推导在 approval/decide-result.ts（纯计算，可穷举）。
-        logPermission(approvalAuditKind(approval), approvalAuditSubject(approval),
-            approved ? 'allow' : 'deny', 'user', approvalAuditRule(approval), approvalAuditDetail(approval));
-        // 用户裁定的唯一学习点 = **三层结论分歧**（线性 / 语义 / 云端 AI 放行结论不一致）：
-        // 此时不一致的是模型之间，用户的允许 / 拒绝是在裁决「谁对谁错」，值得回流；
-        // 结论一致时（如写文件场景端侧与云端都转人工，用户允许只是执行预期行为）不学——
-        // 否则一次性授权会被学成永久放行。模型蒸馏路径不变（云端结论 / 语义结论随时可学）。
-        if (approval.kind === 'command' && config.localClassifierPersonalize === true && localClassifierMod) {
-            const info = approval.classifyInfo || {};
-            const verdicts = {
-                linear: (info.verdicts && info.verdicts.linear) || null,
-                plugin: (info.verdicts && info.verdicts.plugin) || null,
-                cloud: info.aiVerdict || null,
-            };
-            if (hasVerdictDisagreement(verdicts)) {
-                Promise.resolve(localClassifierMod.recordDecision(approval.command, approved, {source: 'user'}))
-                    .catch((e) => flash('分类器学习失败：' + ((e && e.message) || e), true));
-            }
-        }
-        persistApprovalMutation(entry.session, toolMessage);
-        refreshToolWrap(entry.session, toolMessage);
-        if (orchestration && typeof orchestration.onTurnWaiting === 'function' && !toolHalted(toolMessage)) {
-            try { orchestration.onTurnWaiting(entry.session, false); } catch (e) {}
-        }
-        entry.resolve({
-            approved: !!approved,
-            remember: remember || '',
-            // 删除卡勾选的「彻底删除」经这里带回执行链（applyDelete 选绑定）
-            permanent: !!(extra && extra.permanent),
-        });
-        updateComposerTakeover(true);
-        // 用户已经在处理这个会话了，「未查看」圆点顺手清掉。
-        if (entry.session) clearSessionUnread(entry.session);
-        renderSessionList();
+        return pendingRegistry.decide(toolMessage, approved, remember, extra);
     }
 
     // sessionId 提供时只取消该会话的待审批：多会话并发生成时停 A 不能连坐 B。
+    // 实现（结案 / 编排编辑器收尾 / 失效消息 / 落盘）在 approval/pending-registry.ts。
     function cancelPendingApprovals(reason, sessionId) {
-        for (const [key, entry] of pendingApprovals) {
-            if (sessionId && !(entry.session && entry.session.id === sessionId)) continue;
-            entry.approval.state = 'cancelled';
-            entry.toolMessage.status = 'done';
-            entry.toolMessage.content = reason || '审批已取消';
-            pendingApprovals.delete(key);
-            if (entry.approval && entry.approval.kind === 'orchestration') {
-                const editor = orchestrationApprovals.get(key);
-                if (editor && typeof editor.cancelFromHost === 'function') editor.cancelFromHost();
-                orchestrationApprovals.delete(key);
-            }
-            // 停止路径不在这里发“回合恢复”：随后 finishStream 会发 turn_failed(user_stopped)，
-            // 迟到的 turn_started 会把已 blocked 的批次重新挂上 deadline。
-            entry.resolve({approved: false, cancelled: true});
-            if (sessionStore && entry.session) {
-                try { sessionStore.invalidateMessage(entry.session, entry.toolMessage); } catch (e) {}
-            }
-            refreshToolWrap(entry.session, entry.toolMessage);
-        }
-        if (!sessionId && pendingApprovals.size) pendingApprovals.clear();
-        persistSessions();
-        updateComposerTakeover(true);
-        renderSessionList();
+        return pendingRegistry.cancel(reason, sessionId);
     }
 
     // ---- env_create：AI 提供名称与描述，值由用户在卡片里亲自填写（值不进对话） ----
@@ -7286,7 +6758,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     // 工具连续失败熔断：主对话与子代理都走 executeTool 这一个收口（子代理经 ctx 注入），
-    // 所以在这里统一记账，覆盖所有工具而非只管补丁（propose_patch 的 patchAttempts 另算）。
+    // 所以在这里统一记账，覆盖所有工具而非只管补丁（propose_patch 的熔断表随执行体自持，见 tools/ai-patch-exec.ts）。
     // maxAttempts 传 getter：设置页改阈值后立即生效，无需重建 guard；0 = 关闭熔断。
     const toolFailureGuard = createToolFailureGuard({
         maxAttempts: () => config.toolFailureMax,
@@ -7523,163 +6995,10 @@ async function requestApproval(session, toolMessage, info) {
             // （tool-action-registry P3 首批），经构造区 toolRegistry 查表直达。
             // ---------- 计时器（timer_list / start_timer / stop_timer）：Go 侧计时，到点系统消息唤醒 ----------
             // timer_list：主代理与子/孙代理共享的只读时钟（按会话树过滤，只有读权）
-            case 'propose_patch': {
-                if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('补丁工具缺少会话上下文');
-                const patchText = aiTextOf(input.patch);
-                const summary = aiTextOf(input.summary).trim() || '补丁';
-                if (!patchText.trim()) {
-                    return patchErrorText('PATCH_EMPTY', '补丁内容为空：至少要有一个 @@ hunk', '', false);
-                }
-                if (patchText.length > AI_PATCH_LIMIT) {
-                    return patchErrorText('PATCH_LIMIT', '补丁超过 256 KB：请拆成 2–3 个补丁分批提交', '当前 ' + Math.round(patchText.length / 1024) + ' KB', false);
-                }
-                // 根按会话取（会话根优先于窗口根）：补丁落在会话所属仓库的 .cadt/patches，
-                // 预检 / 应用也在同一根上做——否则换标签后补丁会落到别的仓库。
-                const root = sessionScopeRoot(ctx && ctx.session);
-                if (!root) {
-                    return patchErrorText('PATCH_PATH_DENIED', '当前没有工作区范围：请先打开文件夹再生成补丁', '', false);
-                }
-                // 计划模式（或显式 dry_run）：只预检不落地——不生成 .patch、不写索引、不弹审批卡。
-                // 计划模式的契约是「零副作用」，而 PatchSave 会写 .cadt/patches；这里改走
-                // PatchPreviewText（仅内存计划 + 预检结果），批准计划后再真正出补丁。
-                const dryRun = input.dry_run === true || !!(ctx.session && ctx.session.planMode === true);
-                if (dryRun) {
-                    if (!backend.PatchPreviewText) {
-                        return patchErrorText('PATCH_BACKEND', '当前版本不支持补丁预检，请重启应用', '', false);
-                    }
-                    let preview;
-                    try {
-                        preview = await backend.PatchPreviewText(patchText, root);
-                    } catch (e) {
-                        const info = patchErrorParts(String((e && e.message) || e));
-                        return patchErrorText(info.code,
-                            info.code === 'PATCH_PARSE' ? '补丁无法解析或路径不合法' : info.text,
-                            info.code === 'PATCH_PARSE' ? String((e && e.message) || e) : '',
-                            info.retryable);
-                    }
-                    const files = preview.files || [];
-                    const okFiles = files.filter((f) => f.status === 'ok');
-                    const lines = ['【patch:preview】dry_run=yes files=' + files.length + ' applicable=' + okFiles.length
-                        + ' added=' + (preview.added || 0) + ' removed=' + (preview.removed || 0)];
-                    for (const f of files) {
-                        lines.push((f.status === 'ok' ? '可应用' : '不可应用') + '：' + (f.relPath || '(路径未知)')
-                            + (f.reason ? '（' + f.reason + '）' : ''));
-                    }
-                    lines.push('计划模式下只做预检：没有生成 .patch、没有写 .cadt/patches、没有改动任何文件；批准计划后再出补丁。');
-                    return lines.join('\n');
-                }
-                // 完全权限档不再拦补丁：补丁是可分享/可转交的交付物，与"直接改"并不冲突。
-                // 默认仍优先 edit_file / write_file，但需要留一份可审阅、可分享的 patch 时随时可以出。
-                // 熔断：同一补丁连续失败 3 次就停手
-                const hash = patchHashOf(patchText);
-                const attempt = patchAttempts.get(hash) || {count: 0, lastCode: ''};
-                if (attempt.count >= AI_PATCH_MAX_ATTEMPTS) {
-                    return patchErrorText('PATCH_GIVEUP', '同一补丁已连续失败 ' + attempt.count + ' 次（最近：' + (attempt.lastCode || '未知') + '），已停止自动重试', '请向用户说明失败原因，并改用 write_file / edit_file 逐文件修改，不要重复提交同一补丁。', false);
-                }
-                if (!backend.PatchSave) {
-                    return patchErrorText('PATCH_BACKEND', '当前版本不支持补丁能力，请重启应用', '', false);
-                }
-                let preview;
-                try {
-                    preview = await backend.PatchSave(root, summary, patchText);
-                } catch (e) {
-                    const msg = String((e && e.message) || e);
-                    // 还原后端错误码：确定性失败（空补丁/越界/超限）标 retryable=no，
-                    // 也不计入「同一补丁连续失败」的熔断计数——否则模型会照着"可重试"白试一轮
-                    const info = patchErrorParts(msg);
-                    attempt.lastCode = info.code;
-                    if (info.retryable) attempt.count += 1;
-                    patchAttempts.set(hash, attempt);
-                    return patchErrorText(
-                        info.code,
-                        info.code === 'PATCH_PARSE' ? '补丁无法解析或路径不合法' : info.text,
-                        info.code === 'PATCH_PARSE' ? msg : '',
-                        info.retryable,
-                    );
-                }
-                const okFiles = (preview.files || []).filter((f) => f.status === 'ok');
-                // 内容与库里已有补丁完全一致时后端直接复用（不新建文件）；告诉模型，
-                // 免得它以为每次重试都产出了新补丁
-                const reusedNote = preview.reused
-                    ? '（内容与已有补丁 ' + (preview.patchId || '') + ' 完全相同，已复用该补丁，未新建文件）'
-                    : '';
-                if (!okFiles.length) {
-                    const first = (preview.files || []).find((f) => f.reason) || {};
-                    attempt.count += 1;
-                    attempt.lastCode = 'PATCH_HUNK_CONFLICT';
-                    patchAttempts.set(hash, attempt);
-                    return patchErrorText('PATCH_HUNK_CONFLICT',
-                        '补丁已保存但没有任何文件可直接应用：' + (first.relPath || '') + (first.reason ? '（' + first.reason + '）' : ''),
-                        '建议重新 read_file 目标文件后重写对应 hunk；' + (preview.patchPath ? '补丁文件：' + preview.patchPath : ''),
-                        true);
-                }
-                // 隔离工作区开启时全档必弹：主根只读闸下 propose_patch 是唯一能写主根的通道，
-                // 与 worktree_manage(export) 的回灌卡同一条红线
-                const allowApply = patchAllowApply(
-                    input,
-                    currentScopeOf(ctx.session),
-                    lastUserTextOf(ctx.session && ctx.session.messages),
-                    !!(ctx.session && !ctx.session.parentSessionId && normalizeWorktreeState(ctx.session.worktree)),
-                );
-                if (!allowApply) {
-                    // 完全权限档默认走到这里：只产出可分享的 .patch，不弹审批卡打断流程
-                    const fullNote = input.apply === false
-                        ? ''
-                        : '（完全权限档：只产出文件、未弹审批卡；用户同意当场应用就再调一次本工具并带 apply:true 直接弹审批卡，或打开补丁视图点应用）';
-                    return '已生成补丁 ' + (preview.patchPath || '') + '（' + (preview.files || []).length + ' 文件 +' + preview.added + ' −' + preview.removed + '）' + reusedNote + fullNote + '\n'
-                        + '预检：' + okFiles.length + ' 个文件可应用。用户可打开该文件在补丁视图中应用。';
-                }
-                const decision = await requestPatchApproval(ctx.session, ctx.toolMessage, preview, allowApply);
-                if (!decision.approved) {
-                    return decision.cancelled
-                        ? patchErrorText('PATCH_USER_DENIED', '用户停止了生成，补丁未应用', '补丁文件已保留：' + (preview.patchPath || ''), false)
-                        : patchErrorText('PATCH_USER_DENIED', '用户放弃了本次补丁，文件未修改', '补丁文件已保留：' + (preview.patchPath || ''), false);
-                }
-                // 停止之后不再落盘（同 run_command 的停止闸门）：审批 await 期间用户可能已按停止
-                if (toolHalted(ctx.toolMessage)) {
-                    return patchErrorText('PATCH_USER_DENIED', '用户停止了生成，补丁未应用', '补丁文件已保留：' + (preview.patchPath || ''), false);
-                }
-                const approvalRef = ctx.toolMessage.approval || {};
-                const mode = approvalRef.mode === 'atomic' ? 'atomic' : 'partial';
-                const selected = Array.isArray(approvalRef.selected) && approvalRef.selected.length
-                    ? approvalRef.selected
-                    : okFiles.map((f) => f.relPath);
-                ctx.toolMessage.status = 'running';
-                ctx.toolMessage.content = '正在应用补丁…';
-                refreshToolWrap(ctx.session, ctx.toolMessage);
-                let result;
-                try {
-                    result = await backend.PatchApply(approvalRef.planId, selected, null, mode);
-                } catch (e) {
-                    const msg = String((e && e.message) || e);
-                    attempt.count += 1;
-                    attempt.lastCode = 'PATCH_APPLY_IO';
-                    patchAttempts.set(hash, attempt);
-                    return patchErrorText('PATCH_APPLY_IO', '写入失败', msg, false);
-                }
-                if (ctx.toolMessage.approval) {
-                    ctx.toolMessage.approval.result = result;
-                    ctx.toolMessage.approval.state = 'approved';
-                }
-                for (const f of result.files || []) {
-                    if (f.status === 'applied') {
-                        recordChange(ctx.session, {path: aiJoinPath(root, f.relPath), relPath: f.relPath, tool: 'propose_patch', added: f.added || 0, removed: f.removed || 0});
-                        notifyFileChanged(aiJoinPath(root, f.relPath));
-                    }
-                }
-                if (result.code === 'PATCH_ROLLBACK_FAILED') {
-                    attempt.count += 1;
-                    attempt.lastCode = result.code;
-                    patchAttempts.set(hash, attempt);
-                } else if (result.applied > 0) {
-                    patchAttempts.delete(hash);
-                } else {
-                    attempt.count += 1;
-                    attempt.lastCode = result.code || 'PATCH_HUNK_CONFLICT';
-                    patchAttempts.set(hash, attempt);
-                }
-                return (reusedNote ? reusedNote + '\n' : '') + patchResultText(result, {okTotal: okFiles.length});
-            }
+            case 'propose_patch':
+                // 执行体在 tools/ai-patch-exec.ts（预检 → 保存 .patch → 审批 → 应用 → 熔断记账）。
+                // 本文件只保留插桩位置：计划模式闸 → mcp__/plugin__ 旁路 → deny-only → 查表 → 预载 → switch。
+                return patchExec.execute(input, ctx);
             case 'worktree_manage':
                 return worktreeMod.manageTool(ctx, input);
             case 'spawn_agent': {
@@ -8638,7 +7957,7 @@ async function requestApproval(session, toolMessage, info) {
     // 重绘（切会话 / 换模型 / 资源变更）换掉 bar 节点时只按状态重画，绝不清除状态；
     // 只有收到数据 / 结束 / 错误等权威事件才清。retryAt 是绝对时刻，重绘后倒计时接着走。
     // 多会话并发：事件先按 payload.id（roundId）路由到具体流，再按「当前查看会话」决定是否落 DOM，
-    // 后台会话的提示不会画到别人会话的 bar 上（切回去时由 renderMessagesInner 从状态恢复）。
+    // 后台会话的提示不会画到别人会话的 bar 上（切回去时由 transcriptView 从状态恢复）。
 
     function viewedStream(target) {
         const session = currentSession();
@@ -10294,94 +9613,47 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     // 回退到某条 assistant 回复：保留它及之前的消息，丢弃之后的所有轮次。
+    // 会话回退：忙则拒 / 写权租约 / 重读后按 _mid 重新定位 / 截断落盘 / finally 释放。
+    // 四步顺序在模块里（安全路径，少一步就会两个窗口互相覆盖）。
+    const sessionRewind = createAISessionRewind({
+        currentSession: () => currentSession(),
+        busy: {
+            isBusy: (sessionId, opts) => isSessionBusy(sessionId, opts),
+            compactOf: (sessionId) => compactOf(sessionId),
+            compactPreparing: () => compactPreparationSessionId(),
+        },
+        flash: (...args) => flash(...args),
+        askConfirm: (...args) => askConfirm(...args),
+        backend,
+        lease: {
+            acquire: (sessionId, purpose, owner, waitMs) => backend.AISessionLeaseAcquire(sessionId, purpose, owner, waitMs),
+            release: (sessionId) => releaseTurnLease(sessionId),
+            releaseNow: (sessionId) => releaseLeaseNow(sessionId),
+            ownerLabel: () => leaseOwnerLabel(),
+            usesDisk: () => sessionUseDisk(),
+        },
+        sameLogStat: (a, b) => sessionStore.sameLogStat(a, b),
+        reloadSession: (session) => sessionStore.reloadSession(session),
+        host: {
+            persistSessions: () => persistSessions(),
+            queueLogSave: (session) => queueLogSave(session),
+            dropRenderWindows: (sessionId) => { renderWindows.delete(sessionId); },
+            clearQueue: (sessionId) => clearQueueForSession(sessionId),
+            setPendingEdit: (value) => { pendingEdit = value; },
+        },
+        ui: {
+            stickBottom: () => setStickBottom(true),
+            renderMessages: (force) => renderMessages(force),
+            updateContextCount: () => updateContextCount(),
+            updateComposerState: () => updateComposerState(),
+            updateComposerTakeover: (force) => updateComposerTakeover(force),
+            notifySideChatHosts: (sessionId) => notifySideChatHosts(sessionId),
+            renderSessionList: () => renderSessionList(),
+        },
+    });
+
     function rewindToMessage(session, index) {
-        const target = session || currentSession();
-        if (!target) return;
-        // 生成中 / 压缩中都不许回退（裁剪历史会与在飞的写入打架）。判定用统一构件；
-        // compactStarting 也一并算上（只阻塞正在准备压缩的那个会话）。
-        if (isSessionBusy(target.id, {includeCompactStarting: true})) {
-            flash(compactOf(target.id) || compactPreparationSessionId() === target.id
-                ? '该会话正在压缩上下文，请先停止'
-                : '请先停止当前会话的生成', true);
-            return;
-        }
-        const messages = target.messages || [];
-        if (!Number.isInteger(index) || index < 0 || index >= messages.length) return;
-        if (!messages[index] || messages[index].role !== 'assistant') return;
-        const targetMid = messages[index]._mid || '';
-        const removed = messages.length - (index + 1);
-        if (removed <= 0) return;
-        askConfirm('回退到此轮？之后的 ' + removed + ' 条消息将被删除（已归档内容不受影响）。', async () => {
-            let leaseHeld = false;
-            let cutIndex = index;
-            if (backend.AISessionLeaseAcquire && sessionUseDisk()) {
-                let lease = null;
-                try {
-                    lease = await backend.AISessionLeaseAcquire(target.id, 'rewind', leaseOwnerLabel(), 0);
-                } catch (e) {
-                    lease = null;
-                }
-                if (!lease || !lease.acquired) {
-                    flash(lease && lease.busy
-                        ? '该会话正在另一窗口运行，暂不能回退'
-                        : '无法获取会话写权，回退未执行', true);
-                    return;
-                }
-                leaseHeld = true;
-                const stat = lease.stat || null;
-                const known = target._logStat || null;
-                if (stat && !stat.exists && target._logCreated) {
-                    await releaseLeaseNow(target.id);
-                    flash('该会话已被删除，回退未执行', true);
-                    return;
-                }
-                const isNew = !target._logCreated && (!stat || !stat.exists);
-                if (!isNew && (!known || !sessionStore.sameLogStat(known, stat))) {
-                    try {
-                        const ok = await sessionStore.reloadSession(target);
-                        if (!ok) throw new Error('会话重读失败');
-                    } catch (e) {
-                        await releaseLeaseNow(target.id);
-                        flash('会话重读失败，回退未执行', true);
-                        return;
-                    }
-                    if (targetMid) {
-                        const found = target.messages.findIndex((m) => m && m._mid === targetMid);
-                        if (found < 0) {
-                            await releaseLeaseNow(target.id);
-                            flash('会话已被其他窗口改写，回退未执行', true);
-                            return;
-                        }
-                        cutIndex = found;
-                    }
-                }
-                if (stat) target._logStat = stat;
-            }
-            try {
-                const beforeCount = target.messages.length;
-                // 内存截断后由持久化层追加 truncate 事件，磁盘历史同步裁掉。
-                target.messages = target.messages.slice(0, cutIndex + 1);
-                pendingEdit = null;
-                clearQueueForSession(target.id);
-                renderWindows.delete(target.id);
-                persistSessions();
-                queueLogSave(target);
-                if (currentSession() === target) {
-                    setStickBottom(true);
-                    renderMessages(true);
-                    updateContextCount();
-                    updateComposerState();
-                    updateComposerTakeover(true);
-                }
-                // 会话在支线标签页里被回退：面板没显示它，上面的面板路径不会画，单独通知宿主重绘
-                notifySideChatHosts(target.id);
-                renderSessionList();
-                flash('已回退到该轮，删除 ' + Math.max(0, beforeCount - target.messages.length) + ' 条消息');
-            } finally {
-                // 终态写盘完成后释放；whenIdle 会等 persistSessions 的队列尾。
-                if (leaseHeld) releaseTurnLease(target.id);
-            }
-        }, '回退', '回退到该轮');
+        return sessionRewind.rewind(session, index);
     }
 
     // 在当前轮收尾处分叉出一条新对话：把 [0..index] 的历史复制过去，再切到新会话。
@@ -10469,87 +9741,7 @@ async function requestApproval(session, toolMessage, info) {
 
 
     function handleMessageClick(e, sessionOverride) {
-        // 回答正文（.ai-md）里的 http(s) 链接走内置浏览器标签页。
-        // markdown 渲染给外链加了 target="_blank"，不拦就会弹一个裸 WebView2 窗口；
-        // 这里 preventDefault 后交给 openBrowserTab，未注入时降级回系统浏览器。
-        const link = e.target.closest && e.target.closest('.ai-md a[href]');
-        if (link) {
-            const href = (link.getAttribute('href') || '').trim();
-            if (/^https?:\/\//i.test(href)) {
-                e.preventDefault();
-                e.stopPropagation();
-                if (openBrowserTab) openBrowserTab(href);
-                else openExternal(href);
-                return;
-            }
-        }
-        const approveBtn = e.target.closest('[data-ai-approve]');
-        if (approveBtn) {
-            const wrap = approveBtn.closest('.ai-msg');
-            const session = sessionOverride || currentSession();
-            const index = wrap ? Number(wrap.dataset.aiIdx) : -1;
-            const message = session && index >= 0 ? session.messages[index] : null;
-            if (message) {
-                const card = approveBtn.closest('.ai-tool-card');
-                const always = card && card.querySelector('input[data-ai-remember="always"]');
-                const sessionBox = card && card.querySelector('input[data-ai-remember="session"]');
-                const remember = always && always.checked ? 'always' : (sessionBox && sessionBox.checked ? 'session' : '');
-                decideApproval(message, approveBtn.dataset.aiApprove === 'apply', remember);
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-        }
-        const envBtn = e.target.closest('[data-ai-env]');
-        if (envBtn) {
-            const wrap = envBtn.closest('.ai-msg');
-            const session = sessionOverride || currentSession();
-            const index = wrap ? Number(wrap.dataset.aiIdx) : -1;
-            const message = session && index >= 0 ? session.messages[index] : null;
-            if (message) {
-                const card = envBtn.closest('.ai-tool-card');
-                const input = card && card.querySelector('[data-ai-env-value]');
-                decideEnvCreation(message, envBtn.dataset.aiEnv === 'create', input ? input.value : '');
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-        }
-        // 本轮用量徽标：开关浮层（不算 .ai-msg-action，单独处理）
-        const usageChip = e.target.closest('[data-ai-act="usage"]');
-        if (usageChip) {
-            e.preventDefault();
-            e.stopPropagation();
-            const usageWrap = usageChip.closest('.ai-msg');
-            const usageIndex = usageWrap ? Number(usageWrap.dataset.aiIdx) : -1;
-            const usageSession = sessionOverride || currentSession();
-            const usageMessage = usageSession && usageIndex >= 0 ? usageSession.messages[usageIndex] : null;
-            if (usageMessage) {
-                if (usageMod.matchesAnchor(usageChip)) closeTurnUsagePop();
-                else showTurnUsagePop(usageChip, usageMessage);
-            }
-            return;
-        }
-        const button = e.target.closest('.ai-msg-action');
-        if (!button) return;
-        const wrap = button.closest('.ai-msg');
-        if (!wrap) return;
-        const index = Number(wrap.dataset.aiIdx);
-        const session = sessionOverride || currentSession();
-        const message = session && session.messages[index];
-        if (!message) return;
-        const action = button.dataset.aiAct;
-        if (action === 'copy') copyMessage(message);
-        // 编辑：面板里就地编辑这条消息；标签页路径由 sideChatClick 返回预填文本，这里跳过
-        else if (action === 'edit') {
-            if (!sessionOverride) beginInlineEdit(wrap, session, index);
-        } else if (action === 'regenerate') regenerateLast(sessionOverride);
-        else if (action === 'retry') retryLast(sessionOverride);
-        else if (action === 'rewind') rewindToMessage(session, index);
-        else if (action === 'branch') branchSessionAt(session, index);
-        else if (action === 'sidechat') openSideChat({session, quote: message.content});
-        else if (action === 'bringback') bringBackToParent(session, message.content);
-        else if (action === 'deliver') deliverMessageToSession(session, message, button);
+        return messageActions.handleClick(e, sessionOverride);
     }
 
     // 用户向投递 / 广播：交互都在 ai-session-send.js（多选 + 搜索 + 键盘），这里只转调。
@@ -10616,113 +9808,60 @@ async function requestApproval(session, toolMessage, info) {
     // 切会话。origin：调用来源，只进操作记录（detail.via），用于把「视图被谁切走」归因——
     // 列表点击 / 桥（AI 工具 · 深链 · 跨窗复用事件）/ 补水重试 / 归档兜底等在日志里同形
     // （actor 硬编码 user），不带来源就无法区分「用户点的」和「程序切的」。未传按 'user'。
-    async function switchSession(id, origin) {
-        const mySeq = nextSwitchSeq();
-        let target = sessionList().find((s) => s.id === id);
-        if (!target) return;
-        // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
-        if (inlineEditOf() && inlineEditOf().sessionId !== id) {
-            setInlineEdit(null);
-            flash('已退出消息编辑（会话已切换）');
-        }
-        // 点会话即退出群聊视图（G6 面板化）：群讨论继续在 runtime 里跑，只是不显示
-        if (groupBridge.getPanelView() !== 'session') setPanelView('session');
-        // 懒加载会话：正文还没读上来（启动只补了当前会话 + 最近若干条）。先补正文再走切换流程，
-        // 界面永远看不到「空对话」；同时避免任何一次写盘把还没读完的历史当成空内容写出去。
-        if (target._stub) {
-            pendingSwitchId = id;
-            ensureSessionLoaded(target).then((ok) => {
-                if (pendingSwitchId !== id) return; // 期间又点了别的会话，以最后那次为准
-                pendingSwitchId = '';
-                if (!ok) {
-                    flash('会话正文读取失败：' + (target._loadError || '未知原因'), true);
-                    return;
-                }
-                switchSession(id, origin || 'hydrate-retry');
-            });
-            return;
-        }
-        pendingSwitchId = '';
-        const sync = await syncWorkspaceToSession(target);
-        // await 期间又触发了别的切换（连点/软切换/新建会话）：以最后那次为准，本半段作废。
-        // 工作区切换是 sync 的既成副作用（openFolderWorkspace 已落地），这里按新工作区
-        // 再对齐一次，避免「面板会话属于 A 仓、工具却按 B 仓解析」的错配。
-        if (!isSwitchCurrent(mySeq)) {
-            if (adoptWorkspaceSession()) refreshSessionUI();
-            return;
-        }
-        // await 期间目标会话可能被删除、或被磁盘重读换成了同 id 的新对象：
-        // 按 id 重新解析（stale 对象会让后续 syncActiveFromSession / clearSessionUnread
-        // 作用在已淘汰的副本上，并把已删 id 写进 activeSessionId）。
-        const fresh = sessionList().find((s) => s.id === id);
-        if (!fresh) return;
-        target = fresh;
-        // 软切换：目标会话属于另一个工作区，新窗口会带着该会话启动，本窗口保持原状态；
-        // 'reused'（复用别的窗口）已在 syncWorkspaceToSession 里映射成 'window' 同样短路。
-        if (sync === 'window') return;
-        if (sync === 'assigned') persistSessions();
-        // 不变量：支线对话不在面板里显示。目标是支线时重定向为「切母会话 + 在内容区
-        // 开/激活支线标签页」——六个入口（列表、投递跳转、重启恢复、工具跳转、跨工作区
-        // 软切换之后、通知唤醒）全靠这一处收口；母会话已删除时清 sideOf 按普通会话继续。
-        // 没有标签页出口（悬浮窗）时不重定向：否则会切回母会话，用户就再也看不到这条支线。
-        const sideOfId = aiTextOf(target.sideOf).trim();
-        if (sideOfId && sideOfId !== id && sideChatTabOutlet) {
-            const owner = sessionById(sideOfId);
-            if (owner) {
-                if (sideChatTabOutlet) {
-                    sideChatTabOutlet({
-                        sessionId: target.id,
-                        title: target.title || '支线对话',
-                        ownerTitle: owner.title || '',
-                        snapAt: Number(target.createdAt) || Date.now(),
-                    });
-                }
-                return switchSession(owner.id, origin);
-            }
-            target.sideOf = '';
-            persistSessions();
-        }
-        const previous = currentSession();
-        // 同 id 重复切换（信箱行 / 失联返回 / 桥跳转打在当前会话上）：输入区保持现场——
-        // 不保存（当前输入就是草稿真相），也不用草稿覆盖（草稿可能落后于用户正在敲的内容；
-        // 历史遗留草稿还会把已发出 / 已排队的文本复活回输入框，2026-11-22 排队消息回流实测）。
-        const sameSession = !!(previous && previous.id === id);
-        if (previous && !sameSession) {
-            saveComposerDraft(previous.id);
-            // 没发过消息的空会话：切走就删（草稿已转存到工作区槽），列表里不留占位
-            discardVirginOnLeave(previous);
-        }
-        setActiveSessionId(id, 'switch-session');
-        syncSessionWatch(id);
-        // 切会话即「我改用这个模型了」：窗口默认同步成该会话的账号+条目，新会话才继承得对
-        syncActiveFromSession(target);
-        cfgWriter.save();
-        clearSessionUnread(target);
-        logActivity('ai.session', id, {op: 'switch', via: origin || 'user', title: target.title || ''}, {actor: 'user', source: 'user'});
-        setStickBottom(true);
-        pendingEdit = null;
-        // 输入框 / 附件换成目标会话自己的草稿（各会话互不夹带）；目标若是新建的空会话，
-        // loadComposerDraft 会把它所属工作区暂存的草稿接过来。同 id 重复切换不动输入区。
-        if (!sameSession) loadComposerDraft(id, target);
-        renderSessionList();
-        syncActiveSessionUI();
-        // 头部弹层（智能体团队 / 后台终端）是「上个会话的」列表：切会话就收起来
-        if (chipsPopKind) hideChipsPop();
-        setTimeout(() => flushMessageQueue(id), 0);
-        // 切到该会话时也冲一次通知：用户切回来往往是「看到信箱角标想读内容」，
-        // 若只冲用户队列，通知会一直等到重试退避或下次发消息（子代理审查 #4）。
-        setTimeout(() => {
-            try { flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦切换 */ }
-        }, 0);
-        // 面板切了会话：支线标签页据此重新判定「在位 / 失联」（统一收口在
-        // notifySessionSwitchListeners：其余改指入口也走同一处）
-        notifySessionSwitchListeners(id);
-        // 会话沙盒预取（批次 F4）：切到 noWorkspace 会话时先把 backing workspace 目录拿回来，
-        // 否则第一条消息里的工具路径会撞上「沙盒还没解析完」的空根。命中缓存时是纯 Map 查表。
-        sessionBackingWorkspace(target);
-        // 切到的会话记为「最近使用」，并把超额的冷会话回退成占位（当前会话在保护名单里）
-        touchHydrated(id);
-        scheduleEvict();
+    // 前台会话切换（世代 / 草稿 / 支线重定向）实现在 session/ai-session-navigation.ts。
+    // deps 里三个宿主状态走 getter/setter（它们还有别的读者，各自搬一份就是两份真相）。
+    const sessionNav = createAISessionNavigation({
+        seq: {next: () => nextSwitchSeq(), isCurrent: (seq) => isSwitchCurrent(seq)},
+        sessions: {
+            list: () => sessionList(),
+            byId: (sid) => sessionById(sid),
+            current: () => currentSession(),
+        },
+        hydrate: (session) => ensureSessionLoaded(session),
+        workspace: {
+            syncTo: (session) => syncWorkspaceToSession(session),
+            adopt: () => adoptWorkspaceSession(),
+        },
+        drafts: {
+            save: (sid) => saveComposerDraft(sid),
+            load: (sid, session) => loadComposerDraft(sid, session),
+            discardVirgin: (session) => discardVirginOnLeave(session),
+        },
+        session: {
+            setActive: (sid, reason) => setActiveSessionId(sid, reason),
+            syncWatch: (sid) => syncSessionWatch(sid),
+            syncModel: (session) => syncActiveFromSession(session),
+            clearUnread: (session) => clearSessionUnread(session),
+            touch: (sid) => touchHydrated(sid),
+            scheduleEvict: () => scheduleEvict(),
+            notifySwitch: (sid) => notifySessionSwitchListeners(sid),
+        },
+        ui: {
+            renderList: () => renderSessionList(),
+            syncActiveUi: () => syncActiveSessionUI(),
+            refreshUi: () => refreshSessionUI(),
+            hideChipsPop: () => hideChipsPop(),
+            viewOf: () => groupBridge.getPanelView(),
+            setPanelView: (view) => setPanelView(view),
+            inlineEditOf: () => inlineEditOf(),
+            setInlineEdit: (edit) => setInlineEdit(edit),
+        },
+        sideChat: typeof sideChatTabOutlet === 'function' ? {openTab: (info) => sideChatTabOutlet(info)} : {},
+        pendingSwitch: {get: () => pendingSwitchId, set: (sid) => { pendingSwitchId = sid; }},
+        pendingEdit: {set: (edit) => { pendingEdit = edit; }},
+        chipsPop: {kind: () => chipsPopKind},
+        persistSessions: () => persistSessions(),
+        saveConfig: () => cfgWriter.save(),
+        logActivity: (...args) => logActivity(...args),
+        flash: (...args) => flash(...args),
+        sessionBackingWorkspace: (...args) => sessionBackingWorkspace(...args),
+        flushMessageQueue: (sid) => flushMessageQueue(sid),
+        flushAgentNotices: (sid) => flushAgentNotices(sid),
+    });
+
+    // 六个切换入口都打这里：世代、草稿、支线重定向与刷新顺序实现在模块里。
+    function switchSession(id, origin) {
+        return sessionNav.switchTo(id, origin);
     }
 
     function newSession() {
@@ -11219,128 +10358,9 @@ async function requestApproval(session, toolMessage, info) {
         }, '删除', '删除会话');
     }
 
-    function exportSession(target) {
-        const session = target && target.id ? target : currentSession();
-        if (!session) return;
-        // 懒加载会话：正文还没读上来，直接导出会是一份空文档
-        if (session._stub) {
-            ensureSessionLoaded(session).then((ok) => {
-                if (!ok) {
-                    flash('会话正文读取失败，无法导出：' + (session._loadError || ''), true);
-                    return;
-                }
-                exportSession(session);
-            });
-            return;
-        }
-        if (!backend.SaveFileDialog || !backend.SaveFile) {
-            flash('当前版本不支持导出会话', true);
-            return;
-        }
-        // 先弹保存对话框再读侧车：事故级侧车（数十万行）的分页读回可能要几秒，
-        // 取消路径不能排在全部读回之后。
-        Promise.resolve(backend.SaveFileDialog(aiSafeFileStem(session.title) + '.md')).then((path) => {
-            if (!path) {
-                flash('已取消导出');
-                return;
-            }
-            // S1 消费点接线：全量读回侧车归档（vacuum 后归档正文只在 sidecar），再构建文档。
-            return loadAllArchivedForExport(session).then((merged) => {
-                const markdown = buildSessionMarkdown(session, merged.archived, merged.omitted);
-                return backend.SaveFile(path, markdown, 'lf', false, 'utf-8').then(() => {
-                    flash('已导出会话：' + path);
-                });
-            });
-        }).catch((e) => {
-            flash('导出会话失败：' + ((e && e.message) || e), true);
-        });
-    }
-
-    // 导出用全量归档：sidecar 分页读回（500 条/页）+ 内存归档（时间序在前）。
-    // 读回失败退化为内存归档——导出不能因为侧车读失败而整体失败。
-    async function loadAllArchivedForExport(session) {
-        const memory = Array.isArray(session.archived) ? session.archived : [];
-        if (!backend.AISessionReadArchive) return {archived: memory, omitted: 0};
-        try {
-            const head = await backend.AISessionReadArchive(session.id, 0, 0);
-            const total = Math.max(0, Number(head && head.total) || 0);
-            if (!total) return {archived: memory, omitted: 0};
-            const events = [];
-            const PAGE = 500;
-            for (let offset = 0; offset < total; offset += PAGE) {
-                const page = await backend.AISessionReadArchive(session.id, offset, PAGE);
-                events.push(...((page && page.events) || []));
-                if (((page && page.events) || []).length < PAGE) break;
-            }
-            const replay = events.length ? replaySessionLog(events.join('\n') + '\n') : replaySessionLog('');
-            return {archived: replay.archived.concat(memory), omitted: Math.max(0, total - replay.archived.length)};
-        } catch (e) {
-            return {archived: memory, omitted: 0};
-        }
-    }
-
-    function buildSessionMarkdown(session, archivedOverride, omittedArchived) {
-        const lines = ['# ' + (session.title || 'AI 会话'), '', '> 导出时间：' + new Date().toLocaleString(), ''];
-        if (session.summary && session.summary.text) {
-            lines.push('## 会话摘要', '', session.summary.text, '');
-        }
-        for (const message of session.messages) {
-            // 宿主注入块（轮末清单催促等）不进导出文档：那是模型上下文的内部维护信息
-            if (message.silent) continue;
-            if (message.role === 'tool') {
-                lines.push('## 工具调用：' + (message.name || 'tool'), '');
-                if (message.arguments) lines.push('参数：`' + message.arguments + '`', '');
-                if (message.ask) conversationLog.appendAskMarkdown(lines, message.ask);
-                lines.push('```text', message.content || '（无输出）', '```', '');
-            } else if (message.role === 'user') {
-                // 导出只保留用户正文：环境块是宿主注入的每轮状态，不进导出文档
-                lines.push('## ' + (message.app && message.app.label ? '应用 · ' + message.app.label : '用户'), '',
-                    splitTurnReminderPrefix(message.content || '').body, '');
-                for (const image of message.images || []) {
-                    const src = aiImageSrc(image);
-                    if (src) lines.push('![图片](<' + src + '>)', '');
-                    else if (image.logFile) lines.push('（图片已归档：`' + image.logFile + '`）', '');
-                }
-                for (const video of message.videos || []) {
-                    if (video.file || video.logFile) lines.push('（视频已归档：`' + (video.file || video.logFile) + '`）', '');
-                    else lines.push('（视频附件：' + (video.name || video.mime || 'video') + '）', '');
-                }
-            } else {
-                lines.push('## AI' + (message.model ? '（' + message.model + '）' : ''), '');
-                if (message.reasoning) {
-                    lines.push('> 思考过程：', '>', '> ' + message.reasoning.replace(/\n/g, '\n> '), '');
-                }
-                lines.push(message.content || '', '');
-                if (message.status === 'error' && message.error) lines.push('> 错误：' + message.error, '');
-            }
-            lines.push('---', '');
-        }
-        if (Array.isArray(session.changes) && session.changes.length) {
-            lines.push('## 变更记录', '');
-            for (const change of session.changes) {
-                lines.push('- `' + (change.relPath || change.path) + '` +' + change.added + ' −' + change.removed +
-                    ' · ' + new Date(change.time).toLocaleString());
-            }
-            lines.push('');
-        }
-        // 归档 = sidecar 全量（vacuum 前的历史）+ 内存归档（vacuum 后新增的压缩）。
-        const archived = Array.isArray(archivedOverride)
-            ? archivedOverride
-            : (Array.isArray(session.archived) ? session.archived : []);
-        if (archived.length) {
-            lines.push('## 已归档消息（压缩前，不发送）', '');
-            const omitted = Math.max(0, Number(omittedArchived) || 0);
-            if (omitted) lines.push('> 另有 ' + omitted + ' 条归档行读取失败，未包含在本文档中。', '');
-            for (const message of archived) {
-                if (!message || !message.role) continue;
-                const label = message.role === 'user'
-                    ? (message.app && message.app.label ? '应用 · ' + message.app.label : '用户')
-                    : (message.role === 'tool' ? ('工具：' + (message.name || '')) : 'AI');
-                lines.push('### ' + label, '', message.content || '（无内容）', '');
-            }
-        }
-        return lines.join('\n');
-    }
+    // 手动导出会话的实现随迁到 session/ai-session-export.ts（2026-12-03）；
+    // 宿主只留这一行委托——菜单、命令面板与对外 API 的调用点全部不变。
+    function exportSession(target) { return sessionExportMod.exportSession(target); }
 
     // ---------- 对话日志（自动落盘） ----------
 
@@ -11369,6 +10389,15 @@ async function requestApproval(session, toolMessage, info) {
         askResultText: (...args) => askResultText(...args),
         joinPath: (...args) => aiJoinPath(...args),
     });
+    // 手动导出会话：对话框 → 侧车全量归档 → Markdown 构建（实现见 session/ai-session-export.ts）。
+    // 放在 conversationLog 之后：appendAskMarkdown 是 ask 文案的宿主实现，随日志工厂可见。
+    const sessionExportMod = createAISessionExport({
+        backend,
+        currentSession,
+        ensureSessionLoaded,
+        flash,
+        appendAskMarkdown: (...args) => conversationLog.appendAskMarkdown(...args),
+    });
     // 函数声明（hoisted）：sessionListMod 构造期就把 queueLogSave 当依赖传进来，
     // 用 const 箭头会在「构造先于本行执行」时命中 TDZ。
     function queueLogSave(session) {
@@ -11385,100 +10414,24 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    async function showSessionDiagnostics(session) {
-        const target = session || currentSession();
-        if (!target) return;
-        ensureOpen();
-        if (!backend.AISessionRead) {
-            showNote('当前版本不支持会话诊断。', true);
-            return;
-        }
-        // 长会话的读取 / 重放 / 逐行解析可能要几秒，先弹对话框给出「分析中」反馈，
-        // 否则点击后界面毫无变化，用户会以为没点上。模式同 showPromptDialog：先开后填。
-        const pre = dialogNode('pre', 'ai-diagnostic-pre', '正在分析会话数据…');
-        let text = '';
-        const copyBtn = dialogButton('复制诊断信息', 'dlg-btn', () => {
-            if (!text) { flash('诊断信息还在生成中…'); return; }
-            Promise.resolve(copyText(text)).then(() => flash('诊断信息已复制')).catch(() => flash('复制失败', true));
-        });
-        copyBtn.disabled = true;
-        openAIDialog('会话数据诊断', [pre], [
-            dialogButton('重建搜索索引', 'dlg-btn', async () => {
-                if (!backend.AISessionReindex) return;
-                try {
-                    const count = await backend.AISessionReindex();
-                    flash('搜索索引已重建：' + count + ' 个会话');
-                } catch (e) {
-                    flash('重建索引失败：' + ((e && e.message) || e), true);
-                }
-            }),
-            copyBtn,
-            dialogButton('关闭', 'dlg-btn primary', closeAIDialog),
-        ]);
-        let raw = '';
-        let readError = '';
-        try {
-            raw = await backend.AISessionRead(target.id) || '';
-        } catch (e) {
-            readError = (e && e.message) || String(e);
-        }
-        const replay = replaySessionLog(raw);
-        const bytes = raw ? new TextEncoder().encode(raw).length : 0;
-        const lines = raw ? raw.split('\n').filter((line) => line.trim()).length : 0;
-        const counts = new Map();
-        for (const line of raw.split('\n')) {
-            if (!line.trim()) continue;
-            try {
-                const event = JSON.parse(line);
-                const type = aiTextOf(event && event.t) || '?';
-                counts.set(type, (counts.get(type) || 0) + 1);
-            } catch (e) {}
-        }
-        const eventText = Array.from(counts.entries()).map(([type, count]) => type + '×' + count).join(' · ') || '—';
-        let indexLine = '搜索索引：未建立';
-        if (backend.AISessionIndexStats) {
-            try {
-                const stats = await backend.AISessionIndexStats();
-                if (!stats.exists) {
-                    indexLine = '搜索索引：未建立（首次搜索时创建）';
-                } else {
-                    indexLine = '搜索索引：' + Number(stats.sessions || 0) + ' 会话 / ' + Number(stats.messages || 0) + ' 条 / 脏 ' +
-                        Number(stats.dirty || 0) + ' / ' + Math.round(Number(stats.bytes || 0) / 1024) + ' KB（' + aiFormatBytes(stats.bytes) + '）' +
-                        (stats.trigram ? ' / trigram' : ' / LIKE');
-                }
-            } catch (e) {
-                indexLine = '搜索索引：不可用（' + ((e && e.message) || e) + '）';
-            }
-        }
-        text = [
-            '会话：' + (target.title || '新会话'),
-            'ID：' + target.id,
-            '工作区：' + (target.workspace || '（未绑定）'),
-            '存储模式：' + effectiveStorageMode(),
-            '正文：' + bytes + ' 字节（' + aiFormatBytes(bytes) + '）/ ' + lines + ' 行',
-            '事件：' + eventText,
-            '重放：live ' + replay.messages.length + ' / archived ' + replay.archived.length +
-                ' / issue ' + replay.issues + ' / 撕裂尾 ' + (replay.torn ? '是' : '否'),
-            '归档侧车：' + await (async () => {
-                if (!backend.AISessionReadArchive) return '不可用（缺绑定）';
-                try {
-                    const page = await backend.AISessionReadArchive(target.id, 0, 0);
-                    if (!page || !page.total) return '无（未整理过）';
-                    return page.total + ' 条（archive.v1.jsonl）';
-                } catch (e) {
-                    return '读取失败（' + ((e && e.message) || e) + '）';
-                }
-            })(),
-            '内存：live ' + (target._stub ? '(未载入)' : (target.messages || []).length) + ' / archived ' +
-                (target._stub ? '(未载入)' : (target.archived || []).length) +
-                ' / mids ' + ((target._mids || []).length + '/' + (target._archivedMids || []).length),
-            '摘要：' + (target.summary && target.summary.text ? target.summary.text.length + ' 字符' : '无'),
-            '加载错误：' + (readError || target._loadError || '无'),
-            indexLine,
-        ].join('\n');
-        // 只更新自己持有的节点：若用户中途关掉对话框或连点两次，更新已脱离 DOM 的节点无害，也不会覆盖别的对话框
-        pre.textContent = text;
-        copyBtn.disabled = false;
+    // 会话数据诊断：先弹对话框再填内容（长会话读取 / 重放要几秒，点完没反应会被当成没点上）。
+    // 每一项如实报告，宁写「不可用（缺绑定）」也不省略——省略会让人以为没问题。
+    const sessionDiagnostics = createAISessionDiagnostics({
+        currentSession: () => currentSession(),
+        ensureOpen: () => ensureOpen(),
+        storageMode: () => effectiveStorageMode(),
+        backend,
+        showNote: (...args) => showNote(...args),
+        flash: (...args) => flash(...args),
+        dialogNode: (...args) => dialogNode(...args),
+        dialogButton: (...args) => dialogButton(...args),
+        openAIDialog: (...args) => openAIDialog(...args),
+        closeAIDialog: () => closeAIDialog(),
+        copyText: (value) => copyText(value),
+    });
+
+    function showSessionDiagnostics(session) {
+        return sessionDiagnostics.show(session);
     }
 
     // ---------- 管理对话框 / 提示词 / 记忆 / 技能 ----------
@@ -11614,7 +10567,7 @@ async function requestApproval(session, toolMessage, info) {
             busy: !!(target && streamOf(target.id)),
             queued: currentQueueItems().length,
             compacting: !!(compactRun() || compactPreparationSessionId()),
-            approvals: pendingApprovals.size,
+            approvals: pendingRegistry.size(),
         }),
         getUsageSnapshot: (range) => (backend && typeof backend.AIUsageStatsSnapshot === 'function'
             ? backend.AIUsageStatsSnapshot(range) : null),
@@ -12569,91 +11522,22 @@ async function requestApproval(session, toolMessage, info) {
             }
         });
         if (el.messages) {
-            el.messages.addEventListener('click', handleMessageClick);
-            // 文件引用芯片：点击在编辑器打开（带 :行:列 时同步跳行）
-            el.messages.addEventListener('click', (e) => {
-                const chip = e.target.closest && e.target.closest('.ai-file-ref[data-ai-ref-path]');
-                if (!chip || typeof openTargets !== 'function') return;
-                openTargets([{path: chip.dataset.aiRefPath, line: Number(chip.dataset.aiRefLine) || 0, column: Number(chip.dataset.aiRefCol) || 0}]);
-            });
-            el.messages.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                showAIMessageContextMenu(e);
-            });
-            el.messages.addEventListener('scroll', () => {
-                const top = el.messages.scrollTop;
-                const distance = el.messages.scrollHeight - top - el.messages.clientHeight;
-                // 判定收在 ai-scroll-follow.js：只有用户手势里的上滚才解除贴底。
-                // 任务清单 / 审批卡出现后底部留白变高（.ai-bottom-stack 是 overlay，消息区靠
-                // padding-bottom 让位），滚动条 thumb 被顶上去；overlay 收起 / 面板缩放还会把
-                // scrollTop 钳小。这些都不是用户在滚——照旧按「距底 > 80 或 scrollTop 变小」
-                // 判上翻就再也不跟随触底了。贴底态被挤离底部时这里直接补回去。
-                const shrunk = top < scrollLastTop - 0.5;
-                let byUser = scrollGesture.active();
-                // observing：非手势的单发减小——先观望再决定是不是补底，否则「补底」会立刻
-                // 把 scrollTop 顶回去，连续减小的兜底永远攒不起来（无 wheel 的环境上翻失效）
-                let observing = false;
-                if (!byUser && shrunk) {
-                    byUser = shrinkBurst.push();
-                    observing = !byUser;
-                } else {
-                    shrinkBurst.reset();
-                }
-                const next = nextStickState(
-                    {stickBottom: stickBottomOn(), lastTop: scrollLastTop, byUser},
-                    {top, distance},
-                );
-                setStickBottom(next.stickBottom);
-                // 平滑滚动动画期间的中间帧、以及正在观望的减小都不算「被挤离底部」
-                if (next.refollow && !observing && !smoothScrollActive(performance.now())) scrollToBottom(false);
-                scrollLastTop = el.messages.scrollTop;
-                updateScrollButton();
-                if (el.messages.scrollTop <= 24) loadEarlierMessages();
-                scheduleOutlineSync();
-            });
-            // 用户滚动意图（判定的另一半）：滚轮 / 触摸移动按次刷新宽限期，
-            // 滚动条与触屏拖拽用 begin/end 覆盖整段手势（拖拽期间不产生 wheel）。
-            el.messages.addEventListener('wheel', () => scrollGesture.note(), {passive: true});
-            el.messages.addEventListener('touchstart', () => scrollGesture.begin(), {passive: true});
-            el.messages.addEventListener('touchmove', () => scrollGesture.note(), {passive: true});
-            el.messages.addEventListener('touchend', () => scrollGesture.end(), {passive: true});
-            el.messages.addEventListener('touchcancel', () => scrollGesture.end(), {passive: true});
-            // WebView2/Chromium 把滚动条上的指针事件派发到被滚动的元素本身：只有按在
-            // 滚动条槽里才进入拖拽态，点消息正文不该开启「用户在滚」的窗口
-            el.messages.addEventListener('pointerdown', (e) => {
-                const rect = el.messages.getBoundingClientRect();
-                const x = e.clientX - rect.left - el.messages.clientLeft;
-                if (x >= el.messages.clientWidth) scrollGesture.begin();
-            });
-            const endScrollGesture = () => scrollGesture.end();
-            window.addEventListener('pointerup', endScrollGesture);
-            window.addEventListener('pointercancel', endScrollGesture);
-            // 内容异步长高（工具卡自动展开、截图/图片 onload、widget 出图）不产生 scroll 事件：
-            // 贴底态只靠渲染帧跟随的话，帧走完之后的长高就再也补不回来——滚动条卡在半空、
-            // 距底几百像素，也没有任何事件把它拉回去（用户看到的就是「定死」）。
-            // 盯每个消息节点的高度，长高时若仍贴底就补一次；改 scrollTop 不改节点尺寸，
-            // 不会自激。图片 load 再兜一路（少数宿主不派发 RO 回调）。
-            const refollowAfterGrowth = () => {
-                if (!shouldRefollowGrowth(stickBottomOn(), messagesBottomGap(), scrollGesture.active())) return;
-                scrollToBottom(false);
-            };
-            if (typeof ResizeObserver === 'function') {
-                const growthRO = new ResizeObserver(refollowAfterGrowth);
-                const watch = (node) => {
-                    if (node && node.nodeType === 1) growthRO.observe(node);
-                };
-                for (const child of el.messages.children) watch(child);
-                new MutationObserver((records) => {
-                    for (const record of records) {
-                        for (const node of record.removedNodes) {
-                            if (node.nodeType === 1) growthRO.unobserve(node);
-                        }
-                        for (const node of record.addedNodes) watch(node);
-                    }
-                }).observe(el.messages, {childList: true});
-            }
-            el.messages.addEventListener('load', refollowAfterGrowth, true);
+            // 消息区事件绑定在 chat/ai-transcript-bindings.ts（提交 9 第一步）：
+            // 点击 / 文件芯片 / 右键 / 滚动与贴底跟随 / 滚动手势 / 长高补底。
+            createAITranscriptBindings({
+                handleMessageClick,
+                openTargets: openTargets ? (...args) => openTargets(...args) : undefined,
+                showAIMessageContextMenu,
+                scrollToBottom,
+                updateScrollButton,
+                loadEarlierMessages,
+                scheduleOutlineSync,
+                messagesBottomGap,
+                scrollGesture,
+                shrinkBurst,
+                getScrollLastTop: () => scrollLastTop,
+                setScrollLastTop: (top) => { scrollLastTop = top; },
+            }).bind(el.messages);
         }
         panel.addEventListener('contextmenu', (e) => {
             if (el.messages && el.messages.contains(e.target)) return;
@@ -12828,7 +11712,7 @@ async function requestApproval(session, toolMessage, info) {
     function currentPendingApprovalEntry(sessionId) {
         const session = pendingSessionOf(sessionId);
         if (!session) return null;
-        for (const entry of pendingApprovals.values()) {
+        for (const entry of pendingRegistry.values()) {
             if (entry.session === session && entry.toolMessage && entry.approval && entry.approval.state === 'pending') return entry;
         }
         return null;
@@ -12844,33 +11728,7 @@ async function requestApproval(session, toolMessage, info) {
     // ---- 补丁审批（propose_patch） ----
     // 与 write_file 审批共用 pendingApprovals 通道，但卡片形态不同：
     // 多文件 + 模式选择（整体成功 / 允许部分成功，AI 侧默认后者）+ 逐文件勾选。
-
-    const patchAttempts = new Map(); // patchHash -> {count, lastCode, at}
-
-
-
-    // 补丁应用结果的文本（AI 面向）。extras.okTotal = 预检可应用的文件总数：部分应用
-    // （partial / 用户取消勾选冲突文件）时，未勾选的文件不在 PatchApply 结果里，
-    // 但必须写进 unselected= 让 AI 知道这些文件没有应用、保持原样（2026-11-18 真机）。
-    function patchResultText(res, extras) {
-        const statusFiles = res.files || [];
-        const lines = ['【patch:result】mode=' + (res.mode || 'atomic') + ' applied=' + (res.applied || 0) + ' skipped=' + (res.skipped || 0) + ' added=' + (res.added || 0) + ' removed=' + (res.removed || 0)];
-        for (const f of statusFiles) {
-            const label = {applied: '已应用', skipped: '已跳过', failed: '失败', notapplied: '未执行'}[f.status] || f.status;
-            lines.push(label + '：' + f.relPath + (f.reason ? '（' + f.reason + '）' : ''));
-        }
-        if (extras && extras.okTotal != null) {
-            const handled = statusFiles.filter((f) => f.status === 'applied' || f.status === 'skipped' || f.status === 'failed' || f.status === 'notapplied').length;
-            const unselected = Math.max(0, extras.okTotal - handled);
-            if (unselected > 0) {
-                lines[0] += ' unselected=' + unselected;
-                lines.push('未勾选：' + unselected + ' 个文件不在本次应用中（预检冲突或用户取消勾选），文件保持原样'
-                    + (extras.inWorktree ? '、仍留在隔离区' : '') + '。');
-            }
-        }
-        if (res.message) lines.push(res.message);
-        return lines.join('\n');
-    }
+    // 执行体与熔断表、结果文案都在 tools/ai-patch-exec.ts（2026-12-03 迁出）。
 
     // 编排审批（计划 / 控制）共用 composer 接管通道；editor 由 orchestration 域提供。
     function requestOrchestrationApproval(session, toolMessage, editor, mode) {
@@ -12924,7 +11782,7 @@ async function requestApproval(session, toolMessage, info) {
         toggleAskPause,
         streamOf,
         positionOverlays,
-        pendingApprovals,
+        pendingApprovals: {set: (key, entry) => pendingRegistry.register(key, entry), get: (key) => pendingRegistry.get(key)},
         getOrchestrationApproval: (toolMessage) => (toolMessage && orchestrationApprovals.get(toolMessage.toolCallId)) || null,
         AI_CHEVRON_SVG,
         renderMarkdown,
@@ -12951,6 +11809,19 @@ async function requestApproval(session, toolMessage, info) {
     const updateComposerTakeover = (...args) => takeoverMod.updateComposerTakeover(...args);
     const planApprovalMessage = (...args) => takeoverMod.planApprovalMessage(...args);
     const planApprovalKey = (...args) => takeoverMod.planApprovalKey(...args);
+
+    // propose_patch 执行体（预检 → 保存 → 审批 → 应用 → 熔断）；熔断表随模块自持。
+    // 放在 requestPatchApproval 之后：补丁审批卡由 takeover 域提供，构造晚于本行。
+    const patchExec = createAIPatchExec({
+        backend,
+        scopeRootOf: (session) => sessionScopeRoot(session),
+        requestApproval: (...args) => requestPatchApproval(...args),
+        toolHalted: (...args) => toolHalted(...args),
+        refreshToolWrap: (...args) => refreshToolWrap(...args),
+        recordChange,
+        notifyFileChanged,
+        joinPath: (...args) => aiJoinPath(...args),
+    });
 
     // 图片三层限制的投影消费端：启动时拉一次，composer / startSessionTurn 共用同一份。
     // 后端未就绪时回落 ai-image-policy.js 的内置快照（与 Go 侧数值镜像）。
