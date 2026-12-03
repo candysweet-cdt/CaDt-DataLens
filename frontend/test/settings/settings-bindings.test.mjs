@@ -8,7 +8,7 @@
 //   3. 非 applySettings 的副作用（预览重绘、文件树刷新、后端落盘）仍在。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bindSettingsControls} from '../../src/settings/settings-bindings.ts';
+import {bindSettingsControls} from '../../src/settings/runtime/settings-bindings.ts';
 
 function fakeEl(init = {}) {
     return {

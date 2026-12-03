@@ -35,7 +35,7 @@ export const SS_POP_LIMITS: SSPopLimits = {gap: 6, edge: 8, maxHeight: 320, minW
 
 // 浮层进全局弹层栈（popover 档）：实证须压过设置窗/编辑器（旧 CSS 1200 的由来），
 // Esc 由栈先退浮层再退底下的对话框——旧 document capture 兜底监听随之删除。
-import {overlayStack} from '../core/overlay-stack.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
 
 // 纯函数：浮层宽度 = max(最小宽度, 触发器/容器宽度)，并受视口边界约束（不溢出屏幕）。
 // 不再设固定上限：宽 select（如 JDK 路径）展开后应与触发器同宽，选项文本才不会被截断。
@@ -130,7 +130,7 @@ let typeaheadTimer = 0;
 let rafId = 0;
 // 浮层的弹层栈条目（openInstance/setSelectCloseAll 收口）
 
-let selectStackHandle: ReturnType<typeof import('../core/overlay-stack.ts').overlayStack.open> | null = null;
+let selectStackHandle: ReturnType<typeof import('../../core/overlay-stack.ts').overlayStack.open> | null = null;
 
 // ---- 全局浮层（唯一 DOM 节点，挂 body，绕过所有 overflow 裁剪） ----
 function ensurePop() {

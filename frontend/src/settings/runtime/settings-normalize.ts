@@ -11,13 +11,13 @@
 //   与键位索引切换经 deps 注入，副作用由调用方显式执行。
 // - **跨区依赖注入**：normalizeNewFileMenu 来自 explorer 域，settings 与它同层，
 //   arch-policy R2 禁止直接 import，只能由组合根注入。
-import {formatDefs, defaultFormatSettings} from '../core/format-settings.ts';
-import {normalizeScratchExt} from '../core/scratch.ts';
-import {migrateLegacyTheme} from '../core/theme-model.ts';
-import {normalizeMdPreviewWidth} from '../core/md-preview-width.ts';
-import {isValidKeyStyleId, DEFAULT_KEY_STYLE} from '../core/keybindings.ts';
-import {WRITING_FONTS, WRITING_PAPERS} from '../core/writing.ts';
-import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../core/code-shot.ts';
+import {formatDefs, defaultFormatSettings} from '../../core/format-settings.ts';
+import {normalizeScratchExt} from '../../core/scratch.ts';
+import {migrateLegacyTheme} from '../../core/theme-model.ts';
+import {normalizeMdPreviewWidth} from '../../core/md-preview-width.ts';
+import {isValidKeyStyleId, DEFAULT_KEY_STYLE} from '../../core/keybindings.ts';
+import {WRITING_FONTS, WRITING_PAPERS} from '../../core/writing.ts';
+import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../../core/code-shot.ts';
 
 export interface UiFontFace {
     id: string;

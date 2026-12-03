@@ -21,7 +21,7 @@ maven              2
 orchestration      4
 plugin             pending:27
 reading            7
-settings           pending:33
+settings           1                   panes,controls,runtime
 shell              pending:58
 state              6
 styles             8

@@ -7,7 +7,7 @@ import {
     effectiveCodeStyleId as resolveCodeStyleId,
     isValidCodeStyleId as validCodeStyleId,
     migrateLegacyTheme as migrateTheme,
-} from '../core/theme-model.ts';
+} from '../../core/theme-model.ts';
 
 export {
     CODE_STYLE_AUTO, CODE_TOKEN_VARS, EDITOR_CHROME_VARS,

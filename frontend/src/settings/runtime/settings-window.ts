@@ -11,7 +11,7 @@
 //      让另一个窗口跳到前台再被回声顶回来，表现为两窗来回闪一下。
 //   2. applyReadOnlyMode 的 appliedReadOnly 守卫同理：它要跨 doc 遍历并可能触发整表重绘。
 
-import {isDocReadOnly} from '../core/readonly.ts';
+import {isDocReadOnly} from '../../core/readonly.ts';
 
 export type SettingsWindowDoc = {
     binary?: boolean;

@@ -3,7 +3,7 @@
 // 只要有任何一条 scannedAt / scanning → null，走各语言 pane 自己的首开补扫。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {firstFullScanRuns} from '../../src/settings/settings-pane-lang.ts';
+import {firstFullScanRuns} from '../../src/settings/panes/settings-pane-lang.ts';
 
 const LANGS = [
     {id: 'python', tools: [{id: 'python', name: '解释器'}, {id: 'pip', name: 'pip', optional: true}]},

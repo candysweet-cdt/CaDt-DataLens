@@ -15,7 +15,7 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('disposeFamilyHandlesExcept：只出栈已隐藏的兄弟，可见的设置窗留在栈里', () => {
-    const dialogs = read('settings/settings-dialogs.ts');
+    const dialogs = read('settings/runtime/settings-dialogs.ts');
     const fnAt = dialogs.indexOf('function disposeFamilyHandlesExcept(');
     assert.ok(fnAt >= 0, '家族出栈函数应存在');
     const body = dialogs.slice(fnAt, dialogs.indexOf('function openDialogEl(', fnAt));
@@ -27,7 +27,7 @@ test('disposeFamilyHandlesExcept：只出栈已隐藏的兄弟，可见的设置
 });
 
 test('openDialogEl：入栈前先撤掉同一对话框的旧句柄，不重复叠层', () => {
-    const dialogs = read('settings/settings-dialogs.ts');
+    const dialogs = read('settings/runtime/settings-dialogs.ts');
     const openAt = dialogs.indexOf('function openDialogEl(');
     const body = dialogs.slice(openAt, dialogs.indexOf('function closeTopDialog()', openAt));
     const staleAt = body.indexOf('familyHandles.get(dlg)');
@@ -37,7 +37,7 @@ test('openDialogEl：入栈前先撤掉同一对话框的旧句柄，不重复�
 });
 
 test('closeDialogs：强制收场要把 runDirty / runConfirm 一并藏起来', () => {
-    const dialogs = read('settings/settings-dialogs.ts');
+    const dialogs = read('settings/runtime/settings-dialogs.ts');
     const at = dialogs.indexOf('function closeDialogs()');
     const body = dialogs.slice(at, dialogs.indexOf('function openAbout()', at));
     // 「只出栈已隐藏」之后，漏 hidden 的成员会既不隐藏也不出栈（既露在屏上又占着 Esc）

@@ -10,7 +10,7 @@
 //   2. 迁移只搬不盖：用户已写新键时不能被旧键覆盖，旧键迁移后必须删除。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeSettings} from '../../src/settings/settings-normalize.ts';
+import {normalizeSettings} from '../../src/settings/runtime/settings-normalize.ts';
 
 /** 最小依赖集：字体表 + 跨区归一化 + 键位副作用 + 视口宽度。 */
 function makeDeps(overrides = {}) {

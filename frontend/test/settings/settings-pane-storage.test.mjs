@@ -16,7 +16,7 @@ import {
     selectedBytes,
     shouldAutoClean,
     tileText,
-} from '../../src/settings/settings-pane-storage.ts';
+} from '../../src/settings/panes/settings-pane-storage.ts';
 
 const ITEMS = [
     {id: 'run-temp', label: '运行临时副本', kind: 'cache', scope: 'app', inCache: true, bytes: 3 * 1024, files: 42, entries: 6, exists: true},

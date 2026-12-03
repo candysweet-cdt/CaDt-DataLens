@@ -33,7 +33,7 @@ test('index.html + settings-ui.js：行高滑块存在且双向绑定', () => {
     assert.match(html, /id="opt-editor-line-height-val"/, '必须有行高数值回显');
 
     // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）
-    const ui = read('src/settings/settings-ui.ts') + read('src/settings/settings-els.ts');
+    const ui = read('src/settings/settings-ui.ts') + read('src/settings/runtime/settings-els.ts');
     // @ts-check 类型化后键值可带 JSDoc cast 前缀与包裹括号（存在即用键按非空注解），断言仍盯「捕获该元素」
     assert.match(ui, /editorLineHeight:\s*(\/\*\* @type \{[^*]+\} \*\/\s*)?\(?document\.getElementById\('opt-editor-line-height'\)\s*\)?/,
         'settings-ui 必须捕获行高滑块元素');
@@ -47,7 +47,7 @@ test('index.html + settings-ui.js：行高滑块存在且双向绑定', () => {
 
 test('main.js：行高滑块的 input 事件走 applySettings 统一出口', () => {
     // 控件监听自 2026-12 起在 settings/settings-bindings.ts
-    const src = read('src/settings/settings-bindings.ts');
+    const src = read('src/settings/runtime/settings-bindings.ts');
     const at = src.indexOf("els.editorLineHeight.addEventListener('input'");
     assert.ok(at >= 0, '必须绑定行高滑块的 input 事件');
     const body = src.slice(at, at + 260);
@@ -58,7 +58,7 @@ test('main.js：行高滑块的 input 事件走 applySettings 统一出口', () 
 
 test('settings-ui.js：applySettings 先写 CSS 变量，再显式触发 Ace 度量重算', () => {
     // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）
-    const ui = read('src/settings/settings-ui.ts') + read('src/settings/settings-els.ts');
+    const ui = read('src/settings/settings-ui.ts') + read('src/settings/runtime/settings-els.ts');
     const varAt = ui.indexOf("setProperty('--editor-line-height'");
     assert.ok(varAt >= 0, 'applySettings 必须写 --editor-line-height CSS 变量');
     const aceAt = ui.indexOf('checkForSizeChanges()', varAt);

@@ -6,7 +6,7 @@
 //
 // 唯一的缓存 aboutVersionText 只服务 fillAboutVersion：版本号在进程生命周期内不变，
 // 缓存避免每次打开设置页都打一次后端。
-import {iconSvg} from '../core/icons.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 export type IntegrationEls = {
     fileAssoc?: HTMLInputElement | null;

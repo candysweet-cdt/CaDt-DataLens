@@ -113,7 +113,7 @@ import {buildActionApprovalSpec} from './core/action-approval-spec.ts';
 import {
     applySettingsValue, buildSettingsTree, coerceSettingsValue,
     describeSettingsInput, describeSettingsValue, findSettingsRow, settingsRowSnapshot,
-} from './settings/settings-tree.ts';
+} from './settings/runtime/settings-tree.ts';
 import {aiNowId, AI_DEFAULT_SYSTEM_PROMPT} from './ai/core/ai-constants.ts';
 import {createCursorThemes} from './shell/cursor-themes.ts';
 import {createTerminalUI} from './terminal/terminal-ui.ts';
@@ -145,22 +145,22 @@ import {createApplyCompletionSettingsToAllDocs} from './editor/format-completion
 import {createMessageCenter} from './shell/message-center.ts';
 import {createFailureNotifier} from './shell/failure-notifier.ts';
 import {createFindBar} from './editor/find-bar.ts';
-import {createActivityPane} from './settings/activity-pane.ts';
-import {createSettingsPanePatches} from './settings/settings-pane-patches.ts';
-import {createSettingsPaneStorage} from './settings/settings-pane-storage.ts';
-import {createSettingsPaneUsageStats} from './settings/settings-pane-usage-stats.ts';
-import {mountOrchestrationSettings} from './settings/settings-pane-orchestration.ts';
-import {createSettingsPaneAppPages} from './settings/settings-pane-app-pages.ts';
-import {createSettingsPaneWipeguard} from './settings/settings-pane-wipeguard.ts';
-import {createSettingsPanePlanCleanup} from './settings/settings-pane-plan-cleanup.ts';
-import {createSettingsPaneNewFileMenu} from './settings/settings-pane-new-file-menu.ts';
-import {createSettingsPaneLifecycle} from './settings/settings-pane-lifecycle.ts';
+import {createActivityPane} from './settings/panes/activity-pane.ts';
+import {createSettingsPanePatches} from './settings/panes/settings-pane-patches.ts';
+import {createSettingsPaneStorage} from './settings/panes/settings-pane-storage.ts';
+import {createSettingsPaneUsageStats} from './settings/panes/settings-pane-usage-stats.ts';
+import {mountOrchestrationSettings} from './settings/panes/settings-pane-orchestration.ts';
+import {createSettingsPaneAppPages} from './settings/panes/settings-pane-app-pages.ts';
+import {createSettingsPaneWipeguard} from './settings/panes/settings-pane-wipeguard.ts';
+import {createSettingsPanePlanCleanup} from './settings/panes/settings-pane-plan-cleanup.ts';
+import {createSettingsPaneNewFileMenu} from './settings/panes/settings-pane-new-file-menu.ts';
+import {createSettingsPaneLifecycle} from './settings/panes/settings-pane-lifecycle.ts';
 import {createLifecycleHooks} from './shell/lifecycle-hooks.ts';
 import {analyzeDangerousCommand} from './ai/security/ai-command-rules.ts';
 // 「计划文件」区块的纯函数（解析 / 分类 / 总量）从这里注入 settings 域：settings 不 import ai 域
 import * as planCleanupCore from './ai/core/plan-cleanup.ts';
-import {createStorageAutoClean} from './settings/storage-autoclean.ts';
-import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.ts';
+import {createStorageAutoClean} from './settings/runtime/storage-autoclean.ts';
+import {createSettingsPaneExternalTools} from './settings/panes/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/menu-bar.ts';
 import {createShortcutRouter} from './shell/shortcut-router.ts';
 import {createGlobalKeydown} from './shell/global-keydown.ts';
@@ -173,10 +173,10 @@ import {createRootSwitch} from './shell/root-switch.ts';
 import {createModeSwitch} from './shell/mode-switch.ts';
 import {createTitlebarPopovers} from './shell/titlebar-popovers.ts';
 import {createSettingsUI} from './settings/settings-ui.ts';
-import {uiFonts, editorFonts, cjkFonts} from './settings/settings-fonts.ts';
-import {normalizeSettings} from './settings/settings-normalize.ts';
-import {bindSettingsControls} from './settings/settings-bindings.ts';
-import {CODE_STYLE_AUTO} from './settings/code-styles.ts';
+import {uiFonts, editorFonts, cjkFonts} from './settings/controls/settings-fonts.ts';
+import {normalizeSettings} from './settings/runtime/settings-normalize.ts';
+import {bindSettingsControls} from './settings/runtime/settings-bindings.ts';
+import {CODE_STYLE_AUTO} from './settings/controls/code-styles.ts';
 import {createWritingUI} from './writing/writing-ui.ts';
 import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgentPresets, countPresetGrantsByOwner, revokePresetGrantsByOwner} from './ai/agent/ai-agent-preset-registry.ts';
 import {createStructurePanelController} from './editor/structure-panel.ts';

@@ -7,16 +7,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
-import {join, dirname} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/settings-sync.ts';
+import {PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/runtime/settings-sync.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('settings-ui.js：applyAlwaysOnTop 必须带「值未变不调用」守卫', () => {
     // 已搬 settings/settings-window.ts（2026-12 P2 分节拆分），守卫语义不变
-    const src = read('settings/settings-window.ts');
+    const src = read('settings/runtime/settings-window.ts');
     const at = src.indexOf('function applyAlwaysOnTop');
     assert.ok(at >= 0, 'applyAlwaysOnTop 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));
@@ -30,7 +30,7 @@ test('settings-ui.js：applyAlwaysOnTop 必须带「值未变不调用」守卫'
 });
 
 test('settings-sync.js：对象键必须按值比较，Object.is 直通会被禁止', () => {
-    const src = read('settings/settings-sync.ts');
+    const src = read('settings/runtime/settings-sync.ts');
     const at = src.indexOf('export function mergeSettingsInto');
     assert.ok(at >= 0, 'mergeSettingsInto 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));
@@ -85,7 +85,7 @@ test('统一出口：settings 落盘（localStorage.setItem）只允许发生在
     const stray = [];
     for (const file of walkJs(SRC_ROOT)) {
         const text = readFileSync(file, 'utf8');
-        const isSettingsUi = file.endsWith(join('settings', 'settings-ui.ts'));
+        const isSettingsUi = basename(file) === 'settings-ui.ts';
         // 键名在 SettingsService 上是 getter（deps.settings.key），不在值对象里；
         // 写成 deps.settings.value.key 会拿到 undefined，把整份设置写进 localStorage["undefined"]。
         const re = /localStorage\.setItem\(deps\.settings\.key/g;
@@ -109,7 +109,7 @@ test('统一入口：mergeSettingsInto 调用全仓只有 applyRemoteSettings �
     const offenders = [];
     for (const file of walkJs(SRC_ROOT)) {
         const text = readFileSync(file, 'utf8');
-        const isSync = file.endsWith(join('settings', 'settings-sync.ts'));
+        const isSync = file.endsWith(join('settings', 'runtime', 'settings-sync.ts'));
         const isSettingsUi = file.endsWith(join('settings', 'settings-ui.ts'));
         const calls = (text.match(/mergeSettingsInto\(/g) || []).length;
         if (isSync) continue; // 定义处

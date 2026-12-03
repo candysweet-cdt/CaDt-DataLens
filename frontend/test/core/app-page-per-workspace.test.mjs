@@ -66,7 +66,7 @@ test('标签页去重按 (页面, 工作区)：不同根必须各开一份', () 
 });
 
 test('perWorkspace 页在 mount 时锁根，不随当前根漂移', () => {
-    const patches = read('src/settings/settings-pane-patches.ts');
+    const patches = read('src/settings/panes/settings-pane-patches.ts');
     assert.match(patches, /function mount\(host: any, workspaceRoot: any\)/, '补丁库 mount 要接受固定根');
     assert.match(patches, /if \(mountedRoot\) return mountedRoot;/, '根解析优先用 mount 时的固定根');
 
@@ -90,7 +90,7 @@ test('每个标签页独立实例：共用单例会让两个标签互相覆盖',
 });
 
 test('页面内显示所属工作区（否则多份标签分不清是哪个仓库）', () => {
-    const patches = read('src/settings/settings-pane-patches.ts');
+    const patches = read('src/settings/panes/settings-pane-patches.ts');
     assert.match(patches, /'工作区：' \+ mountedRoot/, '补丁库页头要显示工作区路径');
     const cognition = read('src/ai/settings/ai-cognition-page.ts');
     assert.match(cognition, /'工作区：' \+ mountedRoot/, '认知索引页头要显示工作区路径');

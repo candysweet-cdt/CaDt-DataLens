@@ -22,12 +22,12 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
-const paneSrc = read('src/settings/settings-pane-external-tools.ts');
-const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
+const paneSrc = read('src/settings/panes/settings-pane-external-tools.ts');
+const dirPaneSrc = read('src/settings/panes/settings-pane-app-pages.ts');
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
 const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
-const selectSrc = read('src/settings/settings-select.ts');
+const selectSrc = read('src/settings/controls/settings-select.ts');
 const cssSrc = readAllStyles();
 
 test('APP_PAGES 注册 external-tools，图标已在注册表', () => {

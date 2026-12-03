@@ -340,9 +340,9 @@ const BASELINE = {
     'src/editor/foot-menus.ts': 1,
     'src/editor/patch-view.ts': 4,
     'src/reading/reading.ts': 1,
-    'src/settings/settings-pane-envvars.ts': 1,
-    'src/settings/settings-pane-lang.ts': 3,
-    'src/settings/settings-pane-plugins.ts': 1,
+    'src/settings/panes/settings-pane-envvars.ts': 1,
+    'src/settings/panes/settings-pane-lang.ts': 3,
+    'src/settings/panes/settings-pane-plugins.ts': 1,
     'src/terminal/terminal-ui.ts': 2,
 };
 

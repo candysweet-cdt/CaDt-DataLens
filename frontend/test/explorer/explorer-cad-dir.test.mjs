@@ -53,8 +53,8 @@ test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步'
     const html = readSrc('index.html');
     const main = readImpls(['main', 'settings-normalize']) + readSrc('src/core/format-settings.ts') + readSrc('src/core/setting-rules.ts');
     // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）；控件监听在 settings-bindings.ts
-    const ui = readSrc('src/settings/settings-ui.ts') + readSrc('src/settings/settings-els.ts');
-    const bindings = readSrc('src/settings/settings-bindings.ts');
+    const ui = readSrc('src/settings/settings-ui.ts') + readSrc('src/settings/runtime/settings-els.ts');
+    const bindings = readSrc('src/settings/runtime/settings-bindings.ts');
 
     assert.match(html, /id="opt-show-cad-dir"/, '设置页要有开关控件');
     // @ts-check 类型化后键值可带 JSDoc cast 前缀与包裹括号，断言仍盯「登记控件」

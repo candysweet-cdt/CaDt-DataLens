@@ -5,13 +5,13 @@
 // 控件一律经 core/form-controls.js 工厂创建（表单硬规范），权限判定不在这里——
 // readOnlyMode 由 explorer-ops 合成菜单时兜底，配置改了也绕不过去。
 
-import {createInput, createSwitch, createTextarea} from '../core/form-controls.ts';
-import {iconSvg} from '../core/icons.ts';
+import {createInput, createSwitch, createTextarea} from '../../core/form-controls.ts';
+import {iconSvg} from '../../core/icons.ts';
 import {
     BUILTIN_FILE_TYPES, MAX_CUSTOM, SPECIAL_IDS, SPECIAL_LABELS,
     defaultNewFileMenu, moveMenuItem, normalizeNewFileMenu, promoteMenuItem,
     removeCustomTemplate, reorderMenuItem, setMenuItemHidden, upsertCustomTemplate,
-} from '../explorer/new-file-menu.ts';
+} from '../../explorer/new-file-menu.ts';
 
 type NewFileMenuDeps = {
     settings: Record<string, any>;

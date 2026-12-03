@@ -92,7 +92,7 @@ function locals(text) {
 const HOSTS = [
     {
         host: 'settings/settings-ui.ts',
-        modules: ['settings/settings-dialogs.ts', 'settings/settings-select.ts', 'settings/settings-search.ts'],
+        modules: ['settings/runtime/settings-dialogs.ts', 'settings/controls/settings-select.ts', 'settings/runtime/settings-search.ts'],
     },
     {
         host: 'writing/writing-ui.ts',
@@ -100,10 +100,10 @@ const HOSTS = [
             'writing/writing-mode.ts',
             'editor/foot-menus.ts',
             'editor/markdown-mermaid.ts',
-            'settings/settings-pane-run.ts',
-            'settings/settings-pane-plugins.ts',
-            'settings/settings-pane-envvars.ts',
-            'settings/settings-pane-lang.ts',
+            'settings/panes/settings-pane-run.ts',
+            'settings/panes/settings-pane-plugins.ts',
+            'settings/panes/settings-pane-envvars.ts',
+            'settings/panes/settings-pane-lang.ts',
         ],
     },
     {

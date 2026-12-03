@@ -19,7 +19,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
 const uiSrc = read('src/settings/settings-ui.ts');
-const pluginsPaneSrc = read('src/settings/settings-pane-plugins.ts');
+const pluginsPaneSrc = read('src/settings/panes/settings-pane-plugins.ts');
 const panelSrc = read('src/ai/ai-panel.js');
 // 插件工具的执行端已随 AP-16c 迁到 tools/ai-external-tool-exec.ts（2026-12）：
 // 「未授权或当前档位不可用」这条用户可见文案跟过去了。

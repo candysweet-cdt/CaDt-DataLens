@@ -8,10 +8,10 @@
 // 这边负责**应用值与切换**。refreshThemes 需要重填下拉，所以 refreshThemeSelects
 // 与 enhanceSelect 经 deps 注入，不反向 import。
 import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './code-styles.ts';
-import {isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
-import {refreshFileIconElements, setFileIconTheme} from '../core/fileicons.ts';
-import {keymap} from '../core/keymap.ts';
-import {themeRegistry} from '../core/theme-registry.ts';
+import {isValidKeyStyleId, keyStyleName} from '../../core/keybindings.ts';
+import {refreshFileIconElements, setFileIconTheme} from '../../core/fileicons.ts';
+import {keymap} from '../../core/keymap.ts';
+import {themeRegistry} from '../../core/theme-registry.ts';
 
 export type SettingsThemeDeps = {
     settings: () => any;

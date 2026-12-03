@@ -5,9 +5,9 @@
 // mount/unmount 把停靠 DOM 搬进 / 搬出标签页容器——保持节点身份，启动时按 id 捕获的
 // 引用与事件绑定（本模块 els、ai-mcp-settings 的 el）跨开关标签页始终有效。
 // 配置读写走 Go（WebToolsConfigGet / Save / ClearKey）。
-import {createInput, createSelect, createSwitch} from '../core/form-controls.ts';
-import {copyTextToClipboard} from '../core/clipboard.ts';
-import {pageHeader, statusBadge, stateBlock} from '../core/ui-kit.ts';
+import {createInput, createSelect, createSwitch} from '../../core/form-controls.ts';
+import {copyTextToClipboard} from '../../core/clipboard.ts';
+import {pageHeader, statusBadge, stateBlock} from '../../core/ui-kit.ts';
 import {
     DEFAULT_PROVIDER_BASE_URL,
     EXTERNAL_CAPABILITIES,
@@ -16,13 +16,13 @@ import {
     effectiveExternalMode,
     externalProviderReady,
     normalizeExternalToolsConfig,
-} from '../ai/tools/ai-external-tools.ts';
+} from '../../ai/tools/ai-external-tools.ts';
 // 桌面控制（Computer Use）的配置行构造（desktop-mcp.md §5.3/§13.5 P2 降级：
 // 复制安装命令 + 一键写入 mcp.json 行 + doctor 只读诊断；不做自动安装依赖）
-import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, isDesktopToolDef} from '../ai/tools/ai-desktop-control.ts';
-import {onAppEvent} from '../core/app-events.ts';
+import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, isDesktopToolDef} from '../../ai/tools/ai-desktop-control.ts';
+import {onAppEvent} from '../../core/app-events.ts';
 // 确认框契约（跨域真源）：implementation 是 writing-mode 的 openConfirmDialog（6 参）
-import type {ConfirmDialogFn} from '../types/dialogs';
+import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
 type ExternalToolsBackend = { [key: string]: (...args: any[]) => Promise<any> };
 type ExternalToolsPanel = {

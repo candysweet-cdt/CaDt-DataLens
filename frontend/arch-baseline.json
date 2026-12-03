@@ -15,28 +15,28 @@
       "reason": "存量：待收窄"
     },
     {
-      "key": "settings/settings-pane-external-tools.ts|../ai/tools/ai-desktop-control.ts",
+      "key": "settings/panes/settings-pane-external-tools.ts|../../ai/tools/ai-desktop-control.ts",
       "rule": "R1",
       "from": "settings",
       "to": "ai",
       "reason": "存量：待收窄"
     },
     {
-      "key": "settings/settings-pane-external-tools.ts|../ai/tools/ai-external-tools.ts",
+      "key": "settings/panes/settings-pane-external-tools.ts|../../ai/tools/ai-external-tools.ts",
       "rule": "R1",
       "from": "settings",
       "to": "ai",
       "reason": "存量：待收窄"
     },
     {
-      "key": "settings/settings-pane-new-file-menu.ts|../explorer/new-file-menu.ts",
+      "key": "settings/panes/settings-pane-new-file-menu.ts|../../explorer/new-file-menu.ts",
       "rule": "R2",
       "from": "settings",
       "to": "explorer",
       "reason": "存量：待收窄"
     },
     {
-      "key": "settings/settings-pane-run.ts|../terminal/run.ts",
+      "key": "settings/panes/settings-pane-run.ts|../../terminal/run.ts",
       "rule": "R2",
       "from": "settings",
       "to": "terminal",
@@ -120,28 +120,28 @@
       "reason": "存量：待收窄"
     },
     {
-      "key": "writing/writing-ui.ts|../settings/settings-pane-envvars.ts",
+      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-envvars.ts",
       "rule": "R2",
       "from": "writing",
       "to": "settings",
       "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
     },
     {
-      "key": "writing/writing-ui.ts|../settings/settings-pane-lang.ts",
+      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-lang.ts",
       "rule": "R2",
       "from": "writing",
       "to": "settings",
       "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
     },
     {
-      "key": "writing/writing-ui.ts|../settings/settings-pane-plugins.ts",
+      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-plugins.ts",
       "rule": "R2",
       "from": "writing",
       "to": "settings",
       "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
     },
     {
-      "key": "writing/writing-ui.ts|../settings/settings-pane-run.ts",
+      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-run.ts",
       "rule": "R2",
       "from": "writing",
       "to": "settings",

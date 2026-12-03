@@ -9,12 +9,12 @@
 // 渲染照 settings-pane-wipeguard.js 的先例 append 到 storage pane，与主面板零耦合；
 // 逻辑类全部由 main.js 经 deps 注入（settings 域不 import ai 域），纯函数在
 // ai/core/plan-cleanup.js（有独立测试）。
-import {createBadge} from '../core/badge.ts';
-import {createCheckbox} from '../core/form-controls.ts';
-import {el} from '../core/dom.ts';
-import {formatBytes} from '../core/humanize.ts';
+import {createBadge} from '../../core/badge.ts';
+import {createCheckbox} from '../../core/form-controls.ts';
+import {el} from '../../core/dom.ts';
+import {formatBytes} from '../../core/humanize.ts';
 import {formatBackupTime, resolveDep} from './settings-pane-wipeguard.ts';
-import type {ConfirmDialogFn} from '../types/dialogs';
+import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
 /** 分类 → 徽标色调。 */
 const KIND_TONES: Record<string, 'accent' | 'success' | 'warn' | 'danger' | 'muted'> = {orphan: 'danger', temp: 'muted', pending: 'warn', stale: 'muted', active: 'success', invalid: 'muted'};

@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 const modelSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/settings/ai-model-settings.ts', import.meta.url)), 'utf8');
 const envSrc = readFileSync(
-    fileURLToPath(new URL('../../src/settings/settings-pane-envvars.ts', import.meta.url)), 'utf8');
+    fileURLToPath(new URL('../../src/settings/panes/settings-pane-envvars.ts', import.meta.url)), 'utf8');
 
 function assertClearsInlinePosition(src, label, removeHiddenLine) {
     const at = src.indexOf(removeHiddenLine);

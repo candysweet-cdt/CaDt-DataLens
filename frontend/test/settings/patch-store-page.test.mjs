@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
-const paneSrc = read('src/settings/settings-pane-patches.ts');
+const paneSrc = read('src/settings/panes/settings-pane-patches.ts');
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
 const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 

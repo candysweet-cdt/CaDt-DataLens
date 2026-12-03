@@ -10,7 +10,7 @@ import {
     describeSettingsValue,
     settingsRowId,
     settingsRiskReason,
-} from '../../src/settings/settings-tree.ts';
+} from '../../src/settings/runtime/settings-tree.ts';
 
 function fakeSelect(options, value) {
     const opts = options.map(([optionValue, label]) => ({value: optionValue, textContent: label}));

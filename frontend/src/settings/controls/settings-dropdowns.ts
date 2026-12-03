@@ -5,13 +5,13 @@
 // 从「settings-ui 加载时」变成「本模块加载时」——表面等价，实际取决于 import 顺序，
 // 出问题时极难查。所以这里改成 **工厂 + 显式 init()**：由组合根在依赖就绪后调用一次，
 // 时序写在代码里而不是藏在模块加载顺序里。
-import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../core/code-shot.ts';
-import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
-import {KEY_STYLES, renderShortcutsTable} from '../core/keybindings.ts';
-import {keymap} from '../core/keymap.ts';
-import {themeRegistry} from '../core/theme-registry.ts';
+import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../../core/code-shot.ts';
+import {renderEditorShortcutsTable} from '../../core/editor-keybindings.ts';
+import {KEY_STYLES, renderShortcutsTable} from '../../core/keybindings.ts';
+import {keymap} from '../../core/keymap.ts';
+import {themeRegistry} from '../../core/theme-registry.ts';
 import {CODE_STYLE_AUTO} from './code-styles.ts';
-import {elsSettings} from './settings-els.ts';
+import {elsSettings} from '../runtime/settings-els.ts';
 
 export type SettingsDropdownsDeps = {
     settings: () => any;

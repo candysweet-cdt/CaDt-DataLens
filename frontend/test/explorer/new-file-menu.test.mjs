@@ -147,15 +147,15 @@ test('接线：设置页有独立「菜单管理」页、容器与渲染入口�
     assert.match(html, /class="settings-pane hidden" data-pane="new-file-menu"/);
     const ui = src('settings/settings-ui.ts');
     assert.match(ui, /pane === 'new-file-menu' && deps\.host\.newFileMenuPane/);
-    const pane = src('settings/settings-pane-new-file-menu.ts');
-    assert.match(pane, /from '\.\.\/core\/form-controls\.ts'/);
+    const pane = src('settings/panes/settings-pane-new-file-menu.ts');
+    assert.match(pane, /from '(?:\.\.\/)+core\/form-controls\.ts'/);
     assert.match(pane, /createSwitch\(/);
     assert.match(pane, /createTextarea\(/);
     assert.doesNotMatch(pane, /document\.createElement\('input'\)/);
 });
 
 test('接线：拖拽排序用排队消息同款手柄 + 让位插槽，上下移保留', () => {
-    const pane = src('settings/settings-pane-new-file-menu.ts');
+    const pane = src('settings/panes/settings-pane-new-file-menu.ts');
     assert.match(pane, /iconSvg\('grip', 12\)/);
     assert.match(pane, /handle\.draggable = true/);
     assert.match(pane, /drop-gap-before/);

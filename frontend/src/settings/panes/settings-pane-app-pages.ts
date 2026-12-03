@@ -6,7 +6,7 @@
 //
 // 这样设置页仍是这些功能的「发现入口」，但不再当容器：模态框关掉就不再丢滚动位置与筛选状态。
 
-import {appPageGroups} from '../core/app-pages.ts';
+import {appPageGroups} from '../../core/app-pages.ts';
 
 type SettingsPaneAppPagesDeps = {
     openAppPageTab: (id: string) => void;

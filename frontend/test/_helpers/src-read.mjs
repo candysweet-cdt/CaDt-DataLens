@@ -24,9 +24,9 @@ const SRC = join(HERE, '..', '..', 'src');
  */
 export const LOCATIONS = {
     main: 'main.ts',
-    'settings-fonts': 'settings/settings-fonts.ts',
-    'settings-normalize': 'settings/settings-normalize.ts',
-    'settings-bindings': 'settings/settings-bindings.ts',
+    'settings-fonts': 'settings/controls/settings-fonts.ts',
+    'settings-normalize': 'settings/runtime/settings-normalize.ts',
+    'settings-bindings': 'settings/runtime/settings-bindings.ts',
     'global-keydown': 'shell/global-keydown.ts',
     'terminal-events': 'shell/terminal-events.ts',
     'browser-events': 'shell/browser-events.ts',

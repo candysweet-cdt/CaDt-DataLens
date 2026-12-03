@@ -23,7 +23,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const mainSrc = readImpls(['main', 'ai-panel-events']) + read('src/shell/app-pages-host.ts');
 const navSrc = read('src/app-pages/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
-const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');
+const dirPaneSrc = read('src/settings/panes/settings-pane-app-pages.ts');
 const cssSrc = readAllStyles();
 const mockSrc = read('src/dev/mock-backend.ts');
 

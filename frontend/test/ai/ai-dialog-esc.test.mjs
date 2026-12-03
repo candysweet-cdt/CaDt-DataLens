@@ -52,7 +52,7 @@ test('ai-panel.js：AI 弹窗经 openAIDialog 进栈，旧让路查询已移除'
 });
 
 test('settings-dialogs.js：对话框族逐个进栈，遮罩作 underEl', () => {
-    const dialogs = read('settings/settings-dialogs.ts');
+    const dialogs = read('settings/runtime/settings-dialogs.ts');
     assert.match(dialogs, /overlayStack\.open\(\{[\s\S]*?id: 'settings-dialog'/,
         'openDialogEl 要把对话框注册进全局弹层栈');
     assert.match(dialogs, /underEl: deps\.elsDialogs\.mask/, '共享遮罩必须作 underEl 钉档位地板');
@@ -60,7 +60,7 @@ test('settings-dialogs.js：对话框族逐个进栈，遮罩作 underEl', () =>
 });
 
 test('旧跨层特判已退役：抢跑监听与 DOM 反查', () => {
-    const envvars = read('settings/settings-pane-envvars.ts');
+    const envvars = read('settings/panes/settings-pane-envvars.ts');
     assert.ok(!/addEventListener\('keydown'[\s\S]{0,120}stopImmediatePropagation/.test(envvars),
         '环境变量编辑器的 window capture 抢跑监听应已删除（归栈）');
     const lightbox = read('core/image-lightbox.ts');

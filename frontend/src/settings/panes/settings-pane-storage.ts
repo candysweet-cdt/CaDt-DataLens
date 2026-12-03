@@ -2,10 +2,10 @@
 // 条目表、体积统计与删除都在 Go 侧 internal/storage，这里只渲染与传 id；
 // 缓存直删，数据进回收站，WebView2 相关的两项排到下次启动前执行。
 
-import {createSelect, createSwitch} from '../core/form-controls.ts';
-import {formatBytes} from '../core/humanize.ts';
-import {kvGet} from '../core/kv-store.ts';
-import {AUTO_CLEAN_LAST_KEY} from '../core/storage-keys.ts';
+import {createSelect, createSwitch} from '../../core/form-controls.ts';
+import {formatBytes} from '../../core/humanize.ts';
+import {kvGet} from '../../core/kv-store.ts';
+import {AUTO_CLEAN_LAST_KEY} from '../../core/storage-keys.ts';
 
 // ---- 纯函数（测试见 settings-pane-storage.test.mjs）----
 

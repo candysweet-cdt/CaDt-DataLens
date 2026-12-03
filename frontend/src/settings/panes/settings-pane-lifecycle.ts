@@ -6,8 +6,8 @@
 // 条目行不用 .set-row 标记类——刻意不进设置树（设置树只暴露总开关一行，见 §7 决策 10）。
 // 2026-11-21 由 settings-pane-precommands.js 改名，DOM id / CSS 类同步 precmd-* → lifecycle-*。
 
-import {createInput, createNumber, createSelect, createSwitch} from '../core/form-controls.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
+import {createInput, createNumber, createSelect, createSwitch} from '../../core/form-controls.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
 import {
     LIFECYCLE_HOOK_TIMEOUT_DEFAULT,
     LIFECYCLE_HOOK_TIMEOUT_MIN,
@@ -21,8 +21,8 @@ import {
     isToolEvent,
     wsDisplayName,
     commandDigest,
-} from '../core/lifecycle-hooks.ts';
-import type {ConfirmDialogFn} from '../types/dialogs';
+} from '../../core/lifecycle-hooks.ts';
+import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
 type LifecyclePaneDeps = {
     settings: Record<string, any>;

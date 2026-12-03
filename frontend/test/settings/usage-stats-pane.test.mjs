@@ -25,7 +25,7 @@ import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.mjs';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const paneSrc = readFileSync(join(srcRoot, 'settings/settings-pane-usage-stats.ts'), 'utf8');
+const paneSrc = readFileSync(join(srcRoot, 'settings/panes/settings-pane-usage-stats.ts'), 'utf8');
 const cssSrc = readAllStyles();
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
 const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8')

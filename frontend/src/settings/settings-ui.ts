@@ -11,21 +11,21 @@ import {isDocReadOnly} from '../core/readonly.ts';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../core/code-shot.ts';
 import {refreshFileIconElements, setFileIconTheme} from '../core/fileicons.ts';
 import {themeRegistry} from '../core/theme-registry.ts';
-import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './code-styles.ts';
-import {createSettingsDialogs} from './settings-dialogs.ts';
-import {createSettingsSearch} from './settings-search.ts';
-import {createWordCount} from './settings-wordcount.ts';
-import {createSettingsWindow} from './settings-window.ts';
-import {createSettingsTheme} from './settings-theme.ts';
-import {createSettingsIntegration} from './settings-integration.ts';
-import {elsDialogs, elsSettings, type SettingsUiEls} from './settings-els.ts';
-import {createSettingsDropdowns} from './settings-dropdowns.ts';
-import {createSettingsSelect} from './settings-select.ts';
+import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './controls/code-styles.ts';
+import {createSettingsDialogs} from './runtime/settings-dialogs.ts';
+import {createSettingsSearch} from './runtime/settings-search.ts';
+import {createWordCount} from './runtime/settings-wordcount.ts';
+import {createSettingsWindow} from './runtime/settings-window.ts';
+import {createSettingsTheme} from './controls/settings-theme.ts';
+import {createSettingsIntegration} from './runtime/settings-integration.ts';
+import {elsDialogs, elsSettings, type SettingsUiEls} from './runtime/settings-els.ts';
+import {createSettingsDropdowns} from './controls/settings-dropdowns.ts';
+import {createSettingsSelect} from './controls/settings-select.ts';
 import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
 import {SCROLL_STYLES} from '../editor/editor-smooth-scroll.ts';
 import {keymap} from '../core/keymap.ts';
-import {mergeSettingsInto, stripPerWindowLayout} from './settings-sync.ts';
+import {mergeSettingsInto, stripPerWindowLayout} from './runtime/settings-sync.ts';
 
 // ===== 契约类型（与 main.js 组合根的实际接线一一对应；探针见 docs/finished-plans/frontend-typescript.md）=====
 

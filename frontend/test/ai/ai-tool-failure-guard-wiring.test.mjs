@@ -14,7 +14,7 @@ const runnerSrc = src('ai/turn/ai-round-runner.ts');
 const cfgNormSrc = src('ai/config/ai-config-normalize.ts');
 const settingsSrc = src('ai/settings/ai-settings-dialog.ts');
 const htmlSrc = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
-const treeSrc = src('settings/settings-tree.ts');
+const treeSrc = src('settings/runtime/settings-tree.ts');
 
 // 截取 executeTool 包装层（到 executeToolInner 定义前），避免被文件里别的同名调用干扰。
 const execBlock = (() => {

@@ -11,7 +11,7 @@ const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.
 const mainSrc = read('main.ts');
 const closeSrc = read('shell/window-close.ts');
 const wmSrc = read('writing/writing-mode.ts');
-const dialogsSrc = read('settings/settings-dialogs.ts');
+const dialogsSrc = read('settings/runtime/settings-dialogs.ts');
 const scopeSrc = read('core/event-scope.ts');
 
 // 截到下一个函数标记（而非靠缩进匹配闭合 `}`——CRLF 下内层 4 空格 `}` 会提前命中）。
