@@ -322,7 +322,12 @@ const BASELINE = {
     // phase3 A2 把 ai-takeover 的补丁卡 / ask 卡拆成兄弟模块：4 处裸控件随域迁移
     // （ask-cards 2 + patch-card 2），宿主 11 → 7，总量不变、非新增债务
     'src/ai/chat/ai-ask-cards.ts': 2,
-    'src/ai/ai-panel.js': 1,
+    // B10：模型列表多选弹层的复选框随 showModelListPicker 迁进 settings/ai-settings-menus.ts。
+    // 宿主 1 → 0（该行随之删除），新文件 1——**总量不变、非新增债务**，与 ask-cards / patch-card /
+    // inline-edit-controller 同例。是否改用 createCheckbox 工厂另说：工厂固定 .set-check 结构与
+    // 文案节点，换过来会改掉 .ai-model-list-pop-item 的样式与「（已添加）」回显，属视觉改动，
+    // 本批只做零行为变化的搬运。
+    'src/ai/settings/ai-settings-menus.ts': 1,
     // 2026-12-03 提交 5：原地编辑的编辑器 textarea 随域迁进 controller（1 处），
     // 宿主同额减少（2 → 1）——**总量不变、非新增债务**，与 ask-cards / patch-card 同例。
     // 是否改用 createTextarea 工厂另说：工厂会带 fc-textarea 基础样式 + Tab 填充行为，

@@ -191,6 +191,14 @@ const BASELINES = {
     'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
     // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
     'compose/tools-factory.ts': {keys: 48, render: 0, sibling: 0},
+    // B10 settings 域菜单与浮层构造器（权限菜单 / 更多菜单 / 用量明细 / 模型列表多选）：
+    // 18 个顶层键按宿主能力分组（el / panel / settings / opt / modelCatalog / showContextMenu /
+    // currentSession / getConfig / view / layout / permission / worktree / sessionActions / cross /
+    // dialogs / modelList / usage / handles）。渲染回调 0（四个构造器只拼菜单项与浮层，
+    // 刷新出口收在 view 端口里）；兄弟域 0（worktree / dialogs / handles 是窄能力组，
+    // 不撞 Mod$|Guard$|Quota$|Store$）。handles 的 8 个 getter/setter 是宿主四个 let 的
+    // 读写口——宿主状态没随本批搬迁（state-ownership 的语义基础不变）。
+    'settings/ai-settings-menus.ts': {keys: 18, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

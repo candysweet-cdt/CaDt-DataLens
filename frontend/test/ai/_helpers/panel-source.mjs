@@ -1,8 +1,9 @@
-// panel-source.mjs：把「ai-panel.js 闭包 + 已迁出的 pure-* 模块」拼成一份可用于源码断言的文本。
+// panel-source.mjs：把「ai-panel.js 闭包 + 已迁出的 pure-* / 面板域模块」拼成一份可用于源码断言的文本。
 //
-// 为什么需要：2026-12 的 ai-panel 瘦身把纯函数搬进 src/ai/panel/pure-*.ts，
-// 而一批「源码接线守卫」测试仍按 `function xxx(` 在 ai-panel.js 里切片——搬走的函数
-// 就此从断言里消失，测试红得莫名其妙（不是行为坏了，是切片锚点不在了）。
+// 为什么需要：2026-12 的 ai-panel 瘦身把纯函数搬进 src/ai/panel/pure-*.ts，把面板菜单与浮层
+// 构造器搬进 src/ai/settings/ai-settings-menus.ts，而一批「源码接线守卫」测试仍按
+// `function xxx(` 在 ai-panel.js 里切片——搬走的函数就此从断言里消失，测试红得莫名其妙
+// （不是行为坏了，是切片锚点不在了）。
 //
 // 用法：
 //   import {panelSource} from './_helpers/panel-source.mjs';
@@ -31,7 +32,22 @@ export function pureSources() {
         .join('\n');
 }
 
-/** ai-panel.js + 全部 pure-* 拼成一份（推荐）。 */
+/**
+ * 从面板闭包搬进域模块、但**行为仍是面板的**源码（行首 export 已剥）。
+ *
+ * 2026-12-03 B10：权限菜单 / 更多菜单 / 用量明细 / 模型列表多选整块搬进
+ * settings/ai-settings-menus.ts。源码断言若只读 ai-panel.js，这四个构造器会从断言里
+ * 消失——红得不是行为坏了，而是切片锚点搬了家（与 pure-* 那次同因）。
+ */
+const MOVED_DOMAIN_MODULES = ['settings/ai-settings-menus.ts'];
+
+export function movedDomainSources() {
+    return MOVED_DOMAIN_MODULES
+        .map((rel) => readFileSync(join(AI_DIR, rel), 'utf8').replace(/^export /gm, ''))
+        .join('\n');
+}
+
+/** ai-panel.js + 全部 pure-* + 已搬出的面板域模块，拼成一份（推荐）。 */
 export function panelSource() {
-    return panelFile() + '\n' + pureSources();
+    return panelFile() + '\n' + pureSources() + '\n' + movedDomainSources();
 }

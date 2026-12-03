@@ -103,7 +103,8 @@ test('接线：设置页开关四处齐全', () => {
 });
 
 test('接线：ai-panel 两处判定走纯函数 + 显示方式菜单有开关', () => {
-    const code = read('src/ai/ai-panel.js');
+    // B10：showMoreMenu 搬进 settings/ai-settings-menus.ts，菜单项的断言要跟着搬（拼成一份扫）。
+    const code = read('src/ai/ai-panel.js') + '\n' + read('src/ai/settings/ai-settings-menus.ts');
     // 提交 6：renderTurn 搬进 chat/ai-transcript-blocks.ts，这两条判定随它走
     const blocksCode = read('src/ai/chat/ai-transcript-blocks.ts');
     assert.match(blocksCode, /turnProcessDefaultExpanded\(/, 'renderTurn 未走纯函数判定');

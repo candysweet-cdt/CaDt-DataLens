@@ -13,7 +13,6 @@ import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
 import {detectLanguage, outlineForLanguage, planSectionComments, applySectionEdits} from '../core/code-outline.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
 import {createContextMenu} from '../core/contextmenu.ts';
 import {mergePluginAIRequest, pluginAIAccounts} from '../plugin/registries/plugin-ai-providers.ts';
 import {mergePluginContextText} from './ai-plugin-context-merge.ts';
@@ -45,7 +44,7 @@ import {assertNotCognitionPath} from './settings/ai-cognition.ts';
 // 纯格式化函数（已迁出本文件，零依赖）
 import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
-import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
+import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, pinSessionModel, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, readRootDirOf, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
@@ -199,6 +198,8 @@ import {createChatDomain} from './compose/chat-factory.ts';
 import {createSessionDomain} from './compose/session-factory.ts';
 // settings 域装配（设置对话框 / 管理对话框 / 定时任务 / 计时器 / 模型选择器）
 import {createSettingsDomain} from './compose/settings-factory.ts';
+// settings 域的四个菜单 / 浮层构造器（权限菜单 / 更多菜单 / 用量明细 / 模型列表多选，B10）
+import {createAISettingsMenus} from './settings/ai-settings-menus.ts';
 // tools 域装配（工具卡 / 工作区 / 执行注册表 / MCP / 外部工具 / Git UI）
 import {
     createMcpModule, createWorktreeModule, createMcpSettingsModule, createExternalToolModule,
@@ -233,7 +234,7 @@ import {createAICommandGate, createAIPendingRegistry} from './approval/index.ts'
 import {createAIMessageActions} from './chat/ai-message-actions.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
-import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
+import {buildGitActionPrompt} from './tools/ai-git.ts';
 import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.ts';
 import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.ts';
 import {normalizeActionApprovalSpec, browserScriptFingerprint, browserScriptRoute, browserScriptApprovalGuard} from './security/ai-app-approval.ts';
@@ -427,8 +428,8 @@ import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromM
 import {anchorScrollDelta, createScrollGesture, createShrinkBurst, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
 import {createAIChangesUI} from './chat/ai-changes-ui.ts';
 import {createAIUsageUI, aiFormatCompactTokens, aiFormatExactCount, aiFormatCompactDuration, turnUsageTotal} from './usage/ai-usage-ui.ts';
-import {createAIUsageQuota, formatUsageAge} from './usage/ai-usage-quota.ts';
-import {createAIUsageRender, paintUsageBody} from './usage/ai-usage-render.ts';
+import {createAIUsageQuota} from './usage/ai-usage-quota.ts';
+import {createAIUsageRender} from './usage/ai-usage-render.ts';
 import {computeLineDiff, diffStats, buildDiffPreview} from './chat/ai-diff-view.ts';
 import {commandCwdHint, missingFileHint} from './tools/ai-path-hints.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from './chat/ai-stream-retry.ts';
@@ -8737,79 +8738,6 @@ async function requestApproval(session, toolMessage, info) {
         if (value) void submitText(value);
     }
 
-    function showPermissionMenu() {
-        if (!el.permission || !showContextMenu) return;
-        const scope = currentScope();
-        const session = currentSession();
-        const worktree = normalizeWorktreeState(session && session.worktree);
-        // 会话运行中：与两个 pill 同源的纯 UI 防误触（底层 AI 工具路径仍可 force/allowRunning 进入）。
-        const running = !!(session && isSessionBusy(session.id));
-        // 会话模式两行（对齐 ZCode 的权限弹窗）：窄宽度时「计划」「隔离」两个 pill 会被容器
-        // 查询收掉，这里是它们的唯一入口——所以**任何宽度都保留**，宽档 pill 与菜单并存。
-        const modeItems = [
-            {
-                label: '计划模式',
-                description: running
-                    ? '生成中不能切换，请先停止当前轮次'
-                    : (session && session.planMode
-                        ? '编辑前先出只读计划；批准后我再动手（点此关闭）'
-                        : '编辑前先出只读计划，批准后再动手'),
-                icon: 'compass',
-                selected: !!(session && session.planMode),
-                disabled: running,
-                action: () => togglePlanMode(),
-            },
-            {
-                label: '隔离工作区',
-                description: running
-                    ? '生成中不能切换，请先停止当前轮次'
-                    : (worktree
-                        ? '改动落在 ' + worktreeRelPath(worktree.name) + '/；点此查看路径与改动统计（可丢弃）'
-                        : '在独立 git worktree 里试改，主根零改动；导出补丁审阅后回灌'),
-                icon: 'folder',
-                selected: !!worktree,
-                disabled: running,
-                // 已开启时进入信息卡（丢弃要再点一次弹窗按钮），不做"点一下即退出"的危险开关
-                action: () => (worktree
-                    ? worktreeMod.openChipDialog()
-                    : worktreeMod.createForSession(currentSession(), '')),
-            },
-            {
-                label: '桌面控制',
-                // 描述按可用性五态给（未安装 / 已装未启用 / 启动中 / 启动失败），不能只用
-                // 工具数判「未安装」——server 启动失败时工具数也是 0（2026-11-23 实测）。
-                description: (desktopAvail && desktopAvail.kind !== DESKTOP_AVAILABILITY.READY)
-                    ? (desktopAvailabilitySummary(desktopAvail) || '不可用：请到 应用页面 → 外部工具 → 桌面控制 检查')
-                    : (session && desktopMod.activeOn(session)
-                        ? 'AI 正在控制你的电脑；点此关闭并立即收回'
-                        : (session && desktopMod.enabledOn(session)
-                            ? '本会话已启用（AI 进入控制模式后才动手）；点此关闭'
-                            : '让 AI 操作第三方原生窗口：点击、输入、滚动；开启后仍需 AI 进入控制模式才动手')),
-                icon: 'cursor',
-                selected: !!(session && desktopMod.enabledOn(session)),
-                // 只有真没装才置灰；已装但没起来要让用户点得动（点了会给出真因与修法）
-                disabled: !desktopInstalledForUI(),
-                danger: !!(session && desktopMod.activeOn(session)),
-                action: () => toggleDesktopControlForCurrent(),
-            },
-            {sep: true},
-        ];
-        const items = modeItems.concat(AI_SCOPES.map((value) => ({
-            label: scopeLabel(value),
-            description: scopeDescription(value),
-            icon: scopeIcon(value),
-            selected: scope === value,
-            danger: value === 'full',
-            // 分类器开启时在「自动审批」旁标注 AI 胶囊，提示该档位会额外请求模型判定
-            ...(value === 'auto' && config.autoClassifier === true ? {badge: 'AI'} : {}),
-            ...(value === 'auto' && config.localClassifierEnabled === true ? {badgeIcon: 'zap'} : {}),
-            action: () => setScope(value),
-        })));
-        // 底部的权限胶囊：菜单向上展开、底边贴住胶囊，按实测高度定位——写死偏移会在
-        // 菜单高度变化（描述行 / 缩放）时飘出一段空档
-        showContextMenu(items, null, null, {anchor: el.permission, anchorAbove: true});
-    }
-
     // 思考等级推导统一走数据层 reasoningLevelInfo（单一来源：档位表 / 中文标签 / 徽标 tone）
     function effortLabel(account, entry) {
         if (!account) return '';
@@ -8995,22 +8923,103 @@ async function requestApproval(session, toolMessage, info) {
 
     // ---------- 双层级模型选择器（搜索 + 按账号分组 + 推理等级） ----------
 
+    // 两个 body 浮层的 DOM 句柄与弹层栈条目：**宿主状态留在主文件**（B10 不搬状态，B18 才授权），
+    // 构造器在 settings/ai-settings-menus.ts，只经 handles 端口的 getter/setter 读写这四个 let。
     let modelListPickerEl = null;
     let usagePopoverEl = null;
     // 页面级浮层的弹层栈条目（body 浮层，popover 档）：Esc 由栈按层序退
     let modelListStackHandle = null;
     let usagePopStackHandle = null;
 
-    function closeModelListPicker() {
-        if (modelListStackHandle) {
-            modelListStackHandle.dispose();
-            modelListStackHandle = null;
-        }
-        if (modelListPickerEl) {
-            modelListPickerEl.remove();
-            modelListPickerEl = null;
-        }
+    // 权限菜单 / 更多菜单 / 用量明细 / 模型列表多选：四个纯 UI 构造器（B10 从本文件搬出）。
+    // 端口全是宿主动作与只读视图；可变 let（config / mode / desktopAvail）走 getter。
+    const menusMod = createAISettingsMenus({
+        el,
+        panel,
+        settings,
+        opt,
+        modelCatalog,
+        showContextMenu,
+        currentSession,
+        getConfig: () => config,
+        view: {isOpen, renderMessages, saveSettings},
+        layout: {
+            mode: () => mode,
+            floatWindow: () => floatWindow,
+            setMode: (next) => setMode(next),
+            toggleSide: () => togglePanelSide(),
+        },
+        permission: {
+            currentScope: () => currentScope(),
+            setScope: (value) => setScope(value),
+            togglePlanMode: () => togglePlanMode(),
+            isSessionBusy: (id) => isSessionBusy(id),
+            availability: () => desktopAvail,
+            installed: () => desktopInstalledForUI(),
+            activeOn: (session) => desktopMod.activeOn(session),
+            enabledOn: (session) => desktopMod.enabledOn(session),
+            toggle: () => toggleDesktopControlForCurrent(),
+        },
+        worktree: {
+            normalize: normalizeWorktreeState,
+            relPath: worktreeRelPath,
+            openChipDialog: () => worktreeMod.openChipDialog(),
+            createForSession: (session, note) => worktreeMod.createForSession(session, note),
+        },
+        sessionActions: {
+            newSession: () => newSession(),
+            rename: () => renameSession(),
+            remove: () => deleteSession(),
+            exportSession: () => exportSession(),
+            diagnostics: (session) => showSessionDiagnostics(session),
+            notifyRunning: () => notifyRunningSessions(),
+        },
+        // 群聊 / 支线 / Git 三个跨域对象都构造于本模块之后，一律惰性转发
+        cross: {
+            groupHub,
+            setPanelView: (...args) => setPanelView(...args),
+            openSideChat: (...args) => openSideChat(...args),
+            runGitAction: (id) => gitUiMod.runGitAction(id),
+        },
+        dialogs: {
+            openSettings: (page) => openSettings(page),
+            prompt: () => showPromptDialog(),
+            memory: () => showMemoryDialog(),
+            skills: () => showSkillsDialog(),
+            openLogDir: () => openAILogDir(),
+        },
+        modelList: {
+            anchor: () => opt.models,
+            fill: (entry, id) => modelCatalog.fill(entry, id),
+            save: () => cfgWriter.save(),
+            refreshPane: () => refreshSettingsPane(),
+            renderList: () => renderModelList(),
+            status: (text, tone) => setSettingsStatus(text, tone),
+        },
+        usage: {
+            query: (profile) => usageQuota().queryAccountUsage(profile, {force: true}),
+            refreshPill: () => renderQuotaPill(),
+        },
+        handles: {
+            getUsageEl: () => usagePopoverEl,
+            setUsageEl: (next) => { usagePopoverEl = next; },
+            getUsageHandle: () => usagePopStackHandle,
+            setUsageHandle: (next) => { usagePopStackHandle = next; },
+            getModelListEl: () => modelListPickerEl,
+            setModelListEl: (next) => { modelListPickerEl = next; },
+            getModelListHandle: () => modelListStackHandle,
+            setModelListHandle: (next) => { modelListStackHandle = next; },
+        },
+    });
+
+    // 函数声明（hoisted）：设置对话框在 settingsDomain 构造期就把 showModelListPicker 当依赖
+    // 传进来（第 3047 行），那时 menusMod 还没求值——转发壳必须是提升的函数声明，不能改 const。
+    function showModelListPicker(profile, list) {
+        return menusMod.showModelListPicker(profile, list);
     }
+    // 其余三个只被面板装配处的惰性箭头与用量查询（await 之后）调用，解构即可，
+    // 调用点都晚于本行求值（TDZ 已过）。
+    const {showPermissionMenu, showMoreMenu, showUsagePopover} = menusMod;
 
     // 账号额度查询管线（ai-usage-quota.js）：缓存 + Worker 沙箱提取 + 自动刷新节流。
     // 配置弹窗（ai-settings-dialog 的 usageMod）与模型卡余额行经 ctx.usageQuota 惰性触达。
@@ -9037,83 +9046,6 @@ async function requestApproval(session, toolMessage, info) {
     function closeModelPicker() {
         return pickerMod.closeModelPicker();
     }
-    // 获取列表的多选弹层：勾选模型 ID 批量添加为该账号的模型条目
-    function showModelListPicker(profile, list) {
-        if (!opt.models) return;
-        closeModelListPicker();
-        const rect = opt.models.getBoundingClientRect();
-        const pop = document.createElement('div');
-        pop.className = 'ai-model-list-pop';
-        modelListPickerEl = pop;
-        const listBox = document.createElement('div');
-        listBox.className = 'ai-model-list-pop-items';
-        const existing = new Set((profile.models || []).map((entry) => entry.model).filter(Boolean));
-        const boxes = [];
-        for (const id of list) {
-            const label = document.createElement('label');
-            label.className = 'ai-model-list-pop-item';
-            const box = document.createElement('input');
-            box.type = 'checkbox';
-            box.value = id;
-            // 已添加的模型默认勾选（回显当前账号已有的模型）；未添加的保持未勾选。
-            // 添加时只取「勾选且尚未存在」的，已存在的勾不会重复建条目。
-            box.checked = existing.has(id);
-            const text = document.createElement('span');
-            text.textContent = id + (existing.has(id) ? '（已添加）' : '');
-            label.append(box, text);
-            listBox.appendChild(label);
-            boxes.push(box);
-        }
-        const foot = document.createElement('div');
-        foot.className = 'ai-model-list-pop-foot';
-        const count = document.createElement('span');
-        count.className = 'ai-model-list-pop-count';
-        const addBtn = document.createElement('button');
-        addBtn.type = 'button';
-        addBtn.className = 'dlg-btn primary';
-        addBtn.textContent = '添加选中';
-        const syncCount = () => {
-            // 只统计「勾选且尚未添加」的：已添加的默认勾选只是回显，不该计入新增数。
-            const added = boxes.filter((box) => box.checked && !existing.has(box.value)).length;
-            count.textContent = added ? '新增 ' + added + ' 个' : '已选中的都已添加';
-            addBtn.disabled = added === 0;
-        };
-        listBox.addEventListener('change', syncCount);
-        addBtn.addEventListener('click', () => {
-            const picked = boxes.filter((box) => box.checked).map((box) => box.value)
-                .filter((id) => !existing.has(id));
-            for (const id of picked) {
-                const entry = normalizeModelEntry({model: id, autoFilled: true}, () => aiNowId('model-'));
-                // 拉下来的 ID 直接在配置表里有的，顺手把窗口/能力填好——这是「智能填充」命中率最高的一步
-                modelCatalog.fill(entry, id);
-                profile.models.push(entry);
-            }
-            closeModelListPicker();
-            cfgWriter.save();
-            refreshSettingsPane();
-            renderModelList();
-            if (picked.length) setSettingsStatus('已添加 ' + picked.length + ' 个模型条目', 'ok');
-        });
-        foot.append(count, addBtn);
-        pop.append(listBox, foot);
-        listBox.style.maxHeight = '260px';
-        document.body.appendChild(pop);
-        const width = Math.min(320, window.innerWidth - 16);
-        let top = rect.bottom + 6;
-        if (top + pop.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - pop.offsetHeight - 6);
-        pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
-        pop.style.top = top + 'px';
-        pop.style.width = width + 'px';
-        // Esc 与外点关闭都归全局弹层栈（body 浮层，popover 档）
-        if (modelListStackHandle) modelListStackHandle.dispose();
-        modelListStackHandle = overlayStack.open({
-            id: 'ai-model-list-pop', kind: 'popover', el: pop,
-            closeOnOutsideClick: true,
-            onClose: () => { closeModelListPicker(); return true; },
-        });
-        syncCount();
-    }
-
     // 用量查询（cc-switch 式）：走 ai-usage-quota 管线（官方白名单 / 脚本模板统一入口），
     // 结果写缓存后由余额行 / 明细弹层消费；调用方不区分模板类型。
     async function queryUsageForAccount(profile, anchor) {
@@ -9130,98 +9062,8 @@ async function requestApproval(session, toolMessage, info) {
         return snapshot;
     }
 
-    // formatCountCompact / usageItemVisual / paintUsageBody 拆到 usage/ai-usage-render.js（phase5 C1），
-    // showUsagePopover 经直接 import 的 paintUsageBody 绘制，调用点不变。
-
-    // 明细弹层：账号卡余额行与 composer 额度胶囊共用这一份渲染，只换锚点。
-    function showUsagePopover(profile, snapshot, anchor) {
-        closeUsagePopover();
-        const pop = document.createElement('div');
-        pop.className = 'ai-usage-pop';
-        usagePopoverEl = pop;
-        const head = document.createElement('div');
-        head.className = 'ai-usage-pop-head';
-        const icon = document.createElement('span');
-        icon.className = 'ai-usage-pop-icon';
-        icon.innerHTML = iconSvg('chart', 14);
-        const title = document.createElement('span');
-        title.className = 'ai-usage-pop-title';
-        title.textContent = '用量 · ' + (profile.name || '未命名账号');
-        const age = document.createElement('span');
-        age.className = 'ai-usage-pop-age';
-        age.textContent = snapshot && snapshot.at ? formatUsageAge(snapshot.at) : '';
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'ai-usage-pop-close';
-        closeBtn.setAttribute('aria-label', '关闭');
-        closeBtn.innerHTML = iconSvg('close', 14);
-        closeBtn.addEventListener('click', closeUsagePopover);
-        head.append(icon, title, age, closeBtn);
-        const body = document.createElement('div');
-        body.className = 'ai-usage-pop-body';
-        paintUsageBody(body, snapshot);
-        const foot = document.createElement('div');
-        foot.className = 'ai-usage-pop-foot';
-        const refresh = document.createElement('button');
-        refresh.type = 'button';
-        refresh.className = 'ai-usage-pop-refresh';
-        refresh.innerHTML = iconSvg('refresh', 12);
-        refresh.appendChild(document.createTextNode('重新查询'));
-        // 原地刷新：不关弹层、不依赖锚点（锚点可能被重渲染销毁）。查询期间禁用按钮 + 文案反馈。
-        refresh.addEventListener('click', async () => {
-            if (refresh.disabled) return;
-            refresh.disabled = true;
-            refresh.classList.add('loading');
-            refresh.lastChild.textContent = '查询中…';
-            try {
-                const fresh = await usageQuota().queryAccountUsage(profile, {force: true});
-                // 弹层可能在外点 / Esc / 切会话时被关掉，关掉后不再往游离节点写
-                if (usagePopoverEl !== pop) return;
-                paintUsageBody(body, fresh);
-                age.textContent = fresh && fresh.at ? formatUsageAge(fresh.at) : '';
-                renderQuotaPill();
-            } finally {
-                refresh.disabled = false;
-                refresh.classList.remove('loading');
-                refresh.lastChild.textContent = '重新查询';
-            }
-        });
-        foot.appendChild(refresh);
-        pop.append(head, body, foot);
-        document.body.appendChild(pop);
-        const width = Math.min(400, window.innerWidth - 16);
-        pop.style.width = width + 'px';
-        let left = window.innerWidth / 2 - width / 2;
-        let top = window.innerHeight / 2 - pop.offsetHeight / 2;
-        if (anchor && anchor.getBoundingClientRect) {
-            const rect = anchor.getBoundingClientRect();
-            left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-            top = rect.bottom + 6;
-            if (top + pop.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - pop.offsetHeight - 6);
-        }
-        pop.style.left = Math.max(8, left) + 'px';
-        pop.style.top = Math.max(8, top) + 'px';
-        // 外点 / Esc 收口到全局弹层栈（弹层硬规范）：anchor 支持元素或选择器
-        if (usagePopStackHandle) usagePopStackHandle.dispose();
-        const anchors = anchor ? [anchor] : [];
-        usagePopStackHandle = overlayStack.open({
-            id: 'ai-usage-detail', kind: 'popover', el: pop,
-            closeOnOutsideClick: true, anchors,
-            onClose: () => { closeUsagePopover(); return true; },
-        });
-    }
-
-    function closeUsagePopover() {
-        if (usagePopStackHandle) {
-            usagePopStackHandle.dispose();
-            usagePopStackHandle = null;
-        }
-        if (usagePopoverEl) {
-            usagePopoverEl.remove();
-            usagePopoverEl = null;
-        }
-    }
-
+    // formatCountCompact / usageItemVisual / paintUsageBody 拆到 usage/ai-usage-render.js（phase5 C1）；
+    // 明细浮层（showUsagePopover）随 B10 迁到 settings/ai-settings-menus.ts，绘制口不变。
     function showAttachMenu() {
         if (!el.attachBtn || !showContextMenu) return;
         showContextMenu([
@@ -9245,75 +9087,6 @@ async function requestApproval(session, toolMessage, info) {
                 {label: '技能管理…', action: () => showSkillsDialog()},
             ]},
         ], null, null, {anchor: el.attachBtn, anchorAbove: true});
-    }
-
-    function showMoreMenu() {
-        if (!el.moreBtn || !showContextMenu) return;
-        const rect = el.moreBtn.getBoundingClientRect();
-        const items = floatWindow ? [
-            {label: '新建会话', icon: 'plus', action: () => newSession()},
-            {label: '重命名会话…', icon: 'rename', action: () => renameSession()},
-            {label: '删除会话', icon: 'trash', action: () => deleteSession()},
-            {label: '导出会话…', icon: 'export', action: () => exportSession()},
-            {label: '会话数据诊断…', icon: 'info', action: () => showSessionDiagnostics(currentSession())},
-            {sep: true},
-        ] : [];
-        // 显示方式收进二级菜单：头部不再常驻三形态切换按钮（默认停靠，调整走这里或设置页）
-        if (!floatWindow) {
-            items.push(
-                {label: '显示方式', icon: 'layout-dock', submenu: [
-                    {label: '停靠分屏（无文件时占满）', checked: mode === 'dock', action: () => setMode('dock')},
-                    {label: '全屏（仅覆盖文件内容区）', checked: mode === 'fullscreen', action: () => setMode('fullscreen')},
-                    {label: '在独立悬浮窗打开', action: () => setMode('float')},
-                    {sep: true},
-                    {label: '过程区始终折叠', checked: settings.aiAlwaysCollapse === true, action: () => {
-                        settings.aiAlwaysCollapse = settings.aiAlwaysCollapse !== true;
-                        saveSettings();
-                        if (isOpen() && currentSession()) renderMessages(true);
-                    }},
-                ]},
-            );
-            // 群聊（G6 面板化）：侧栏不在 chats 视图时也能从这里切群 / 建群
-            if (groupHub && typeof groupHub.list === 'function') {
-                const groupItems = (groupHub.list() || []).slice(0, 12).map((meta) => ({
-                    label: meta.title || '未命名群聊',
-                    icon: 'group',
-                    action: () => setPanelView('group', {groupId: meta.id, title: meta.title}),
-                }));
-                if (typeof groupHub.create === 'function') {
-                    groupItems.push({label: '新建群聊…', icon: 'plus', action: () => groupHub.create()});
-                }
-                items.push({label: '群聊', icon: 'group', submenu: groupItems.length ? groupItems : [{label: '还没有群聊', disabled: true}]});
-            }
-        }
-        // 头部宽度不足（浮窗最小宽 360 也会触发）时换侧按钮与 Git 入口都已收起，在菜单里补回
-        const head = panel.querySelector('.ai-head-title-row');
-        if (head && head.classList.contains('ai-head-compact')) {
-            if (!floatWindow) items.push({label: '换到另一侧', icon: 'swap-side', action: togglePanelSide});
-            // Git 快捷操作的唯一入口就是头部按钮，仅 Git 可用时补回（与按钮显隐条件一致）
-            if (el.gitBtn && !el.gitBtn.classList.contains('hidden')) {
-                items.push({label: 'Git 操作', icon: 'git', submenu: GIT_ACTIONS.map((a) => ({
-                    label: a.label,
-                    icon: a.icon,
-                    action: () => gitUiMod.runGitAction(a.id),
-                }))});
-            }
-        }
-        if (!floatWindow) items.push({sep: true});
-        items.push(
-            {label: '新建支线对话（旁路追问）', icon: 'bookmark', action: () => openSideChat({session: currentSession()})},
-            {label: '通知运行中的会话…', icon: 'bell', action: () => notifyRunningSessions()},
-            {sep: true},
-            {label: '提示词…', icon: 'doc', action: () => showPromptDialog()},
-            {label: '记忆管理…', icon: 'save', action: () => showMemoryDialog()},
-            {label: '技能管理…', icon: 'sparkles', action: () => showSkillsDialog()},
-            {sep: true},
-            {label: '会话数据诊断…', icon: 'info', action: () => showSessionDiagnostics(currentSession())},
-            {label: '对话日志目录…', icon: 'open-folder', action: openAILogDir},
-            {label: '个性化设置…', icon: 'star', action: () => openSettings('persona')},
-            {label: '模型设置…', icon: 'gear', action: () => openSettings('models')},
-        );
-        showContextMenu(items, rect.left - 160, rect.bottom + 4);
     }
 
     // Git 快捷操作 UI：装配在 compose/tools-factory.ts（B7），仓库根仍按会话作用域根取

@@ -436,6 +436,14 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         // 2026-12-03 提交 7：绘制目标与全量重绘整体迁出（renderMessages 等四个名字留宿主薄转发）。
         ['renderMessagesInner', 'ai/chat/ai-transcript-view.ts'],
         ['withRenderTarget', 'ai/chat/ai-transcript-view.ts'],
+        // B10 settings 域菜单与浮层：四个构造器 + 两个浮层收口整体迁出；showModelListPicker 因
+        // 设置对话框在构造期就按值取它（settingsDomain 的 deps），宿主留 3 行薄转发——按 exportSession
+        // 的先例不登记实现名，改登记到下面的 forwarders 表（单行委托）。
+        ['showPermissionMenu', 'ai/settings/ai-settings-menus.ts'],
+        ['showMoreMenu', 'ai/settings/ai-settings-menus.ts'],
+        ['showUsagePopover', 'ai/settings/ai-settings-menus.ts'],
+        ['closeUsagePopover', 'ai/settings/ai-settings-menus.ts'],
+        ['closeModelListPicker', 'ai/settings/ai-settings-menus.ts'],
     ];
     // 两种「搬回来」的形态都要抓：function 声明，以及块体箭头 const（`const x = (a) => {…}`）。
     // 后者 2026-12-01 审查指出是漏洞：只匹配 function 声明时，写成 const 就两个守卫都放行。
@@ -496,6 +504,8 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['handleMessageClick', 'messageActions.handleClick('],
         ['showSessionDiagnostics', 'sessionDiagnostics.show('],
         ['rewindToMessage', 'sessionRewind.rewind('],
+        // B10：设置对话框按值依赖它（settingsDomain 构造期），宿主必须保留提升的函数声明形态
+        ['showModelListPicker', 'menusMod.showModelListPicker('],
     ];
     const problems = [];
     for (const [name, delegate] of forwarders) {
