@@ -1,7 +1,7 @@
 // bridge-team-view.js：智能体团队详情在内容区的标签页（对齐子代理详情标签页的先例）。
 // 本模块只负责「建标签页 + 提供容器 + 关标签时卸载」；正文渲染归 AI 面板
 // （ai-team-view.ts）——运行态注册表与主代理状态都在面板闭包里。
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
+import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
 
 // 团队视图 spec（AI 面板运行态注册表按 sessionId 取运行态）。
 type TeamViewSpec = {

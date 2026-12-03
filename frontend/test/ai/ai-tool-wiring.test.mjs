@@ -397,8 +397,8 @@ test('描述里反引号标注的参数名必须已声明', () => {
 // get_memo 的图片自动注入是「app_control 动作 → 宿主 → AI 面板」三段接线，
 // 漏一段模型就看不到便签贴图：这里静态钉住三段（任何一段改名/删除都会红）。
 test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队', () => {
-    const memoModel = read('bridge/memo-model.ts');
-    const memoView = read('bridge/bridge-memo-view.ts');
+    const memoModel = read('bridge/memo/memo-model.ts');
+    const memoView = read('bridge/memo/bridge-memo-view.ts');
     const main = read('main.ts');
     const ctxSrc = read('shell/app-action-context.ts');
     // get_memo 执行体已迁 shell/app-action-browser-memo.ts（MB7d）

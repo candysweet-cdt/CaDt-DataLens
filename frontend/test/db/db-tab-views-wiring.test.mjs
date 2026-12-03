@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.mjs';
 
-const src = readFileSync(fileURLToPath(new URL('../../src/db/db-tab-views.ts', import.meta.url)), 'utf8');
+const src = readFileSync(fileURLToPath(new URL('../../src/db/views/db-tab-views.ts', import.meta.url)), 'utf8');
 const css = readAllStyles();
 
 test('视图切换：表格面板显隐必须走内联 display，不得用 .hidden 类', () => {

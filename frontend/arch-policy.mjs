@@ -204,7 +204,7 @@ export const SERVICE_TARGETS = [
             + '属「单例对象槽位」（判据 ❌ 第三条：只多一层间接，零收益）。',
     },
     {
-        file: 'db/db-table-grid.ts',
+        file: 'db/grid/db-table-grid.ts',
         mutable: 37,
         decision: 'exempt',
         note: '表格视图的滚动/选择/列宽缓存：DOM 生命周期内自洽，退窗口即失效，'
@@ -235,7 +235,7 @@ export const SERVICE_TARGETS = [
             + '数字由 26 修正为 18：原缩进口径把 8 个模块级函数的局部 let 算进来了（改用 TS AST 计数）。',
     },
     {
-        file: 'bridge/bridge-memo-view.ts',
+        file: 'bridge/memo/bridge-memo-view.ts',
         mutable: 11,
         decision: 'exempt',
         note: '【2026-12-02 判定：不该服务化】单窗口实例自持，无跨域消费者——'

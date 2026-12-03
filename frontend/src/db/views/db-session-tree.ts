@@ -6,15 +6,15 @@
 // 会话状态（连接中/失败/断开）由 db-sessions.js 管理并广播，本模块只管展示与展开缓存。
 // 清单分组（按 kind）沿用 db-ui 原语义：内置类型固定序在前，插件按显示名排。
 
-import {iconSvg} from '../core/icons.ts';
-import {createInput} from '../core/form-controls.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createInput} from '../../core/form-controls.ts';
 import {
     kindLabel, rowEstimateLabel, buildDDL,
     redisPrefixTree, redisGroupPrefix, redisKeyDisplayName, redisTTLLabel, REDIS_KEY_SEP,
-} from './db-model.ts';
-import {pluginDbLabel} from './db-plugin.ts';
-import {ensureSession, getSessionState, disconnectSession, subscribeSession} from './db-sessions.ts';
-import {openCreateTableForm} from './db-create-table.ts';
+} from '../model/db-model.ts';
+import {pluginDbLabel} from '../model/db-plugin.ts';
+import {ensureSession, getSessionState, disconnectSession, subscribeSession} from '../model/db-sessions.ts';
+import {openCreateTableForm} from '../query/db-create-table.ts';
 
 const SERVER_OBJ_ID = 'server-objects';
 

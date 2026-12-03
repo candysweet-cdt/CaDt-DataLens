@@ -48,7 +48,7 @@ test('main.js：常驻订阅、应用页面挂载器、桥视图工厂与 AI 适
     assert.match(main, /createOrchestrationView/, 'editor-groups 依赖没有接编排视图工厂');
     assert.match(main, /orchestration:\s*(?:host\.)?ensureOrchestrationHost\(\)\.adapter/, 'AI 面板没有注入 orchestration 适配器');
     assert.match(main, /ensureAI:\s*\(\)\s*=>/, '派发宿主需要能惰性初始化 AI 面板');
-    const bridge = read('bridge/bridge-orchestration-view.ts');
+    const bridge = read('bridge/views/bridge-orchestration-view.ts');
     assert.match(bridge, /marker:\s*'orchestration'\s*,\s*key/, '虚拟标签创建点必须成对传 marker + key');
     assert.match(bridge, /doc\.tabUnmount\s*=/, '编排标签页必须挂统一卸载契约');
 });

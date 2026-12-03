@@ -30,10 +30,14 @@ const writingSrc = read('writing/writing-ui.ts');
 const mainSrc = read('main.ts');
 // appTabViewOf / APP_TAB_KIND_LABELS 已拆到 shell/app-action-context.ts（超线治理第 3 批）
 const appActionSrc = read('shell/app-action-context.ts');
-const bridgeSrc = readdirSync(join(srcRoot, 'bridge'))
-    .filter((name) => name.endsWith('.js') || (name.endsWith('.ts') && !name.endsWith('.d.ts')))
-    .map((name) => read('bridge/' + name))
-    .join('\n');
+// bridge/ 已分层（v2 批 2）：memo/ 与 views/ 各一簇，读整棵树而不是只看根。
+// bridgeFiles 按「相对 bridge/ 的路径（posix）」索引，下面的按文件名断言仍能命中。
+const bridgeFiles = {};
+for (const file of allSourceFiles(join(srcRoot, 'bridge'))) {
+    if (file.endsWith('.d.ts')) continue;
+    bridgeFiles[file.replace(/\\/g, '/').split('bridge/').pop()] = readFileSync(file, 'utf8');
+}
+const bridgeSrc = Object.values(bridgeFiles).join('\n');
 
 // 整棵 src 树的源码（文本型虚拟文档的 viewKind 产生点散在 ai / bridge / git-graph 多处）
 function allSourceFiles(dir) {
@@ -109,7 +113,7 @@ test('虚拟标签页卸载走统一契约 doc.tabUnmount', () => {
         'bridge-sidechat-view.ts', 'bridge-group-member-view.ts', 'bridge-memo-view.ts',
         'bridge-database-view.ts',
     ];
-    const missing = owners.filter((file) => !/doc\.tabUnmount\s*=/.test(read('bridge/' + file)));
+    const missing = owners.filter((file) => { const name = Object.keys(bridgeFiles).find((k) => k.endsWith('/' + file) || k === file); return !name || !/doc\.tabUnmount\s*=/.test(bridgeFiles[name]); });
     assert.deepEqual(missing, [], '这些域没挂 doc.tabUnmount：关标签后订阅 / 监听 / DOM 会泄漏');
     // 浏览器单独走 Go 侧释放
     assert.match(closeDocBody, /BrowserClose/, '浏览器标签页要靠 BrowserClose 释放 WebView2 实例');

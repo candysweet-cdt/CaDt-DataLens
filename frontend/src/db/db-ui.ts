@@ -14,14 +14,14 @@ import {iconSvg} from '../core/icons.ts';
 import {createInput, createSwitch} from '../core/form-controls.ts';
 import {overlayStack} from '../core/overlay-stack.ts';
 import {getPluginDbDrivers} from '../plugin/plugin-db-drivers.ts';
-import {openConnectionsManager, confirmDeleteConnection} from './db-connections.ts';
-import {createDbDropHandler} from './db-drop.ts';
-import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './db-plugin.ts';
-import {createDbSessionTree} from './db-session-tree.ts';
-import {disconnectSession, getSessionState} from './db-sessions.ts';
+import {openConnectionsManager, confirmDeleteConnection} from './model/db-connections.ts';
+import {createDbDropHandler} from './query/db-drop.ts';
+import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './model/db-plugin.ts';
+import {createDbSessionTree} from './views/db-session-tree.ts';
+import {disconnectSession, getSessionState} from './model/db-sessions.ts';
 // 清单键的唯一来源在 db-registry.js（该模块还提供增删改语义）。
 // 这里曾自己硬编码一份同样的字符串——两处各写一份，改一处漏一处就会读到空清单。
-import {DB_REGISTRY_KEY} from './db-registry.ts';
+import {DB_REGISTRY_KEY} from './model/db-registry.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 
 const REGISTRY_KEY = DB_REGISTRY_KEY;

@@ -71,7 +71,7 @@
       "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
     },
     {
-      "key": "shell/aux-window-modes.ts|../bridge/bridge-memo-view.ts",
+      "key": "shell/aux-window-modes.ts|../bridge/memo/bridge-memo-view.ts",
       "rule": "R2",
       "from": "shell",
       "to": "bridge",

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../_helpers/css.mjs';
 
-const view = readFileSync(new URL('../../src/bridge/bridge-memo-view.ts', import.meta.url), 'utf8');
+const view = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
 
 test('bridge-memo-view：footer 搜索框替换旧跳转平铺菜单', () => {
     assert.ok(!/\bopenJumpMenu\s*\(/.test(view), '不应再有 openJumpMenu 调用/定义');

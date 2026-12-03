@@ -2,18 +2,18 @@
 // 本模块管「开标签 + 渲染 + 交互 + 粘贴图 + 作用域切换」；所有数据变更统一经
 // run() → memo-store.mutate（缓存 + 防抖 CAS 保存 + 广播），AI 工具
 // （memoApi）走同一套 store，保证用户与 AI 的编辑互相可见。
-import {iconSvg} from '../core/icons.ts';
-import {copyImageUrlToClipboard, dataUrlToFile} from '../core/image-clipboard.ts';
-import {createInput, createTextarea} from '../core/form-controls.ts';
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
-import {escapeHtml} from '../core/escape.ts';
-import {kvGet, kvSet} from '../core/kv-store.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
-import {placePopover} from '../core/popover-position.ts';
-import {MEMO_SCOPE_KEY} from '../core/storage-keys.ts';
-import {createImageLightbox} from '../core/image-lightbox.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/plugin-ctx.ts';
-import {getPluginDocConverters} from '../plugin/plugins.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {copyImageUrlToClipboard, dataUrlToFile} from '../../core/image-clipboard.ts';
+import {createInput, createTextarea} from '../../core/form-controls.ts';
+import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
+import {escapeHtml} from '../../core/escape.ts';
+import {kvGet, kvSet} from '../../core/kv-store.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {placePopover} from '../../core/popover-position.ts';
+import {MEMO_SCOPE_KEY} from '../../core/storage-keys.ts';
+import {createImageLightbox} from '../../core/image-lightbox.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/plugin-ctx.ts';
+import {getPluginDocConverters} from '../../plugin/plugins.ts';
 import {memoDocxBase64} from './memo-docx.ts';
 import {
     MEMO_LIMITS,

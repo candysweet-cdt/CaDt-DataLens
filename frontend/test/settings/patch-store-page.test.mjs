@@ -47,7 +47,7 @@ test('补丁库应用页：时间含相对时间 + 去掉嵌套滚动', () => {
 
 test('应用页面抽屉定位：pane 不滚动当定位锚，抽屉挂 pane 不随列表滚走', () => {
     const css = readAllStyles();
-    const bridgeSrc = read('src/bridge/bridge-app-page-view.ts');
+    const bridgeSrc = read('src/bridge/views/bridge-app-page-view.ts');
     const paneRule = /\.apppage-pane\s*\{[^}]*\}/.exec(css);
     assert.ok(paneRule, '必须有 .apppage-pane 样式');
     assert.ok(/overflow:\s*hidden/.test(paneRule[0]),

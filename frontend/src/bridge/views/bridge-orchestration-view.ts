@@ -8,7 +8,7 @@
 // 与「应用页面」入口共用同一个挂载器（main.js 的 orchestration mount）；这个标签页
 // 只是把「某一条编排」作为业务对象打开，标题取 doc.orchestrationSpec.title。
 // 视图型虚拟标签页的统一卸载契约是 doc.tabUnmount（closeDocNow 只调它）。
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
+import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
 
 // 编排标签页 doc 子集（orchestration 族；orchestrationSpec 在建标签时必然写入）。
 type OrchestrationDocLike = {

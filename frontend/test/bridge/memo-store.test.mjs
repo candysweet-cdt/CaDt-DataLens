@@ -3,8 +3,8 @@
 // 视图与 AI 动作都经这套 store，任何一条被改坏都是丢用户数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMemoStore} from '../../src/bridge/memo-store.ts';
-import {addBlock, addItem, attachImage, removeById, removeImageById, updateById} from '../../src/bridge/memo-model.ts';
+import {createMemoStore} from '../../src/bridge/memo/memo-store.ts';
+import {addBlock, addItem, attachImage, removeById, removeImageById, updateById} from '../../src/bridge/memo/memo-model.ts';
 
 const SAVE_DEBOUNCE_MS = 1100; // store 里 1000ms + 余量
 

@@ -2,12 +2,12 @@
 // 会话绑定由 db-page.js 切换（查询随连接会话走，不另开标签页，方案 §5.1 决策 2）。
 // 危险/缺 WHERE 语句走两阶段确认：Status=confirm 时出横幅，确认后带 confirmed=true 重发。
 
-import {iconSvg} from '../core/icons.ts';
-import {createTextarea, createSelect} from '../core/form-controls.ts';
-import {createDbGrid} from './db-grid-core.ts';
-import {formatElapsed, confirmReasonLabel, DB_ROW_DEFAULT, DB_ROW_MAX} from './db-model.ts';
-import {isSessionMissing} from './db-sessions.ts';
-import {normalizeCompletionSettings, isAceCompletionCapable, enableAceCompletion} from '../core/completion.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createTextarea, createSelect} from '../../core/form-controls.ts';
+import {createDbGrid} from '../grid/db-grid-core.ts';
+import {formatElapsed, confirmReasonLabel, DB_ROW_DEFAULT, DB_ROW_MAX} from '../model/db-model.ts';
+import {isSessionMissing} from '../model/db-sessions.ts';
+import {normalizeCompletionSettings, isAceCompletionCapable, enableAceCompletion} from '../../core/completion.ts';
 import {createSqlCompletion} from './db-completion.ts';
 
 // 边界动态数据（会话 / 查询结果 / 后端 outcome / Ace 实例）按读写字段收窄。

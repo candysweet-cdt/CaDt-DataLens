@@ -30,7 +30,7 @@ import {
     normalizeMemoFontTier,
     shouldFoldMemoItem,
     updateById,
-} from '../../src/bridge/memo-model.ts';
+} from '../../src/bridge/memo/memo-model.ts';
 
 function sampleDoc() {
     const r1 = addBlock(defaultMemoData(), '阶段一');
@@ -284,7 +284,7 @@ test('updateById：index 是移动后的目标下标（下移一格 = idx+1，�
 
 // 守卫：便签视图菜单的「下移」必须把 idx+1 交给 updateById（曾被写成 idx+2，跳两格且末条无效）。
 test('bridge-memo-view 的下移不传 idx + 2', () => {
-    const src = readFileSync(new URL('../../src/bridge/bridge-memo-view.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
     assert.equal(/index:\s*idx \+ 2/.test(src), false);
     assert.ok(/index:\s*idx \+ 1/.test(src), '下移应传 idx + 1');
 });
@@ -453,7 +453,7 @@ test('textMax：便签正文上限放宽到长笔记量级（>= 1 万字符）',
 // 顺序敏感：footer 必须在 scrollTop 恢复之前入树——footer 缺席时 .memo-body 被 flex 撑高一个
 // footer 的高度，恢复的 scrollTop 会被 clamp 到偏小的 max（滚动条偏移 43px bug 的根因）。
 test('bridge-memo-view：render 保留滚动位置', () => {
-    const src = readFileSync(new URL('../../src/bridge/bridge-memo-view.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
     assert.ok(/prevBody\?\.scrollTop|\.scrollTop/.test(src), 'render 应读取并还原 .memo-body 的 scrollTop');
     assert.ok(/body\.scrollTop\s*=\s*scrollTop/.test(src), '重建后应把 scrollTop 还原到新 body');
     const footerAt = src.indexOf('root.appendChild(footer)');
@@ -464,7 +464,7 @@ test('bridge-memo-view：render 保留滚动位置', () => {
 
 // 守卫：块右键菜单的「折叠/展开」项必须可点（曾因误加 disabled 导致整个折叠功能不可用）。
 test('bridge-memo-view：块菜单折叠项不带 disabled', () => {
-    const src = readFileSync(new URL('../../src/bridge/bridge-memo-view.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
     const lines = src.split('\n');
     const foldLine = lines.find((l) => l.includes("'展开' : '折叠'") || l.includes('展开\' : \'折叠'));
     assert.ok(foldLine, '应找到折叠/展开菜单项定义');
@@ -475,7 +475,7 @@ test('bridge-memo-view：块菜单折叠项不带 disabled', () => {
 // 守卫：便签面板右键必须掐断冒泡，否则事件冒到 mainPane 会弹出编辑器通用菜单
 // （撤销/折叠/书签…），把便签自己的块/条目菜单覆盖掉——用户看到的是灰掉的「折叠」。
 test('bridge-memo-view：root 的 contextmenu 阻止冒泡到编辑器', () => {
-    const src = readFileSync(new URL('../../src/bridge/bridge-memo-view.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
     assert.ok(/addEventListener\('contextmenu',\s*onContextMenu\)/.test(src), 'root 应挂 contextmenu 处理器');
     assert.ok(/onContextMenu[\s\S]{0,200}stopPropagation\(\)/.test(src), '处理器必须 stopPropagation 掐断冒泡');
     assert.ok(/removeEventListener\('contextmenu',\s*onContextMenu\)/.test(src), '卸载时要解绑');
@@ -628,7 +628,7 @@ test('memoItemFoldHeight / shouldFoldMemoItem：字体档位联动折叠判据',
 // ===== 便签增强接线守卫（标题 / 派生序号 / 字体档位）=====
 
 test('bridge-memo-view：标题行 / 序号 / 字体档位接线齐全', () => {
-    const src = readFileSync(new URL('../../src/bridge/bridge-memo-view.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
     assert.ok(/memoDerivedNumbers\(doc\)/.test(src), 'render 应调用 memoDerivedNumbers 派生序号');
     assert.ok(/memo-item-title/.test(src) && /startItemTitleEdit/.test(src), '应有标题行与标题行内编辑');
     assert.ok(/memo-item-no/.test(src) && /memo-block-no/.test(src), '应有条目/块序号样式类');

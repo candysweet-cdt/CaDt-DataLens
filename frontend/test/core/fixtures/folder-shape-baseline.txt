@@ -9,9 +9,9 @@
 
 ai                 2
 app-pages          pending:2
-bridge             pending:16
+bridge             1                   memo,views
 core               76
-db                 pending:16
+db                 1                   model,grid,views,query
 dev                1
 devtools           4
 editor             pending:40

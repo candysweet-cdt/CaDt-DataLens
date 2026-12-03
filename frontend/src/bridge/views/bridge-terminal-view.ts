@@ -1,8 +1,8 @@
 // bridge-terminal-view.js：后台终端标签页视图：AI background_command 作业在内容区的只读视图。
 // 从 bridge-ui.js 拆出；依赖仍经 deps 延迟求值，不持有宿主状态。
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
-import {kvGet, kvSet} from '../core/kv-store.ts';
-import {BGTERM_SPLIT_KEY} from '../core/storage-keys.ts';
+import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
+import {kvGet, kvSet} from '../../core/kv-store.ts';
+import {BGTERM_SPLIT_KEY} from '../../core/storage-keys.ts';
 
 // 后台作业快照（aiPanel.bridgeBgJob 的返回；运行态字段由 AI 面板闭包维护）。
 type BgJobSnapshotLike = {

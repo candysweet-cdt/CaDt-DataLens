@@ -5,17 +5,17 @@
 // 行定位只认主键；无主键/视图/只读会话/全局只读锁一律不可编辑，工具栏给出原因。
 // 主键列本身不可编辑（改主键 = 改行身份，不支持）。
 
-import {iconSvg} from '../core/icons.ts';
-import {createInput, createSelect} from '../core/form-controls.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
-import {formats} from '../core/formats.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createInput, createSelect} from '../../core/form-controls.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {formats} from '../../core/formats.ts';
 import {createDbGrid} from './db-grid-core.ts';
-import {isSessionMissing} from './db-sessions.ts';
+import {isSessionMissing} from '../model/db-sessions.ts';
 import {
     rowKeyOf, rowKeysMap, FILTER_OPS, filterOpNeedsValue,
     rowEstimateLabel, dirtySummary, tableEditable, formatElapsed, buildDDL,
     DB_ROW_DEFAULT, DB_ROW_MAX,
-} from './db-model.ts';
+} from '../model/db-model.ts';
 
 const PAGE_SIZES = [10, 100, 250, DB_ROW_DEFAULT, 1000, DB_ROW_MAX]; // 档位；末档 = 服务端 rowMax 上限（「所有」）
 const DEFAULT_PAGE_SIZE = DB_ROW_DEFAULT;

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {
     configureDbSessions, ensureSession, disconnectSession, reconnectSession,
     getSessionState, subscribeSession, isSessionMissing, _resetDbSessionsForTests,
-} from '../../src/db/db-sessions.ts';
+} from '../../src/db/model/db-sessions.ts';
 
 // 模块级单例跨用例隔离：每个用例开头 reset()
 function reset() {

@@ -137,7 +137,7 @@ test('convertTargetDriver：别名 + 扩展名匹配 + 双全校验（两处共�
     assert.equal(convertTargetDriver('csv').extensions.includes('csv'), true);
     assert.throws(() => convertTargetDriver('rar7z'), /不支持的目标格式/);
     // bridge-cli-convert 不再有本地副本（收敛为 formats.js 共享导出）
-    assert.doesNotMatch(read('src/bridge/bridge-cli-convert.ts'), /function convertTargetDriver/);
+    assert.doesNotMatch(read('src/bridge/views/bridge-cli-convert.ts'), /function convertTargetDriver/);
     assert.match(read('src/core/formats.ts'), /export function convertTargetDriver/);
 });
 

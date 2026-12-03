@@ -16,7 +16,7 @@ type BridgeGitState = {
 type BridgeGitEntry = { path: string; state: string; };
 // createBridgeGit 依赖（bridge-ui.js 的 git 分域；main.js 组合根传 getter）。
 type BridgeGitDeps = {
-    backend: import('../types/backend').Backend;
+    backend: import('../../types/backend.d').Backend;
     workspaceFolder: string;
     file?: { path?: string; } | null;
     renderWorkspaceCrumbs: () => void;

@@ -3,7 +3,7 @@
 // 侧栏会话树（db-session-tree.js）双击表 → openDbTableTab（每表一个标签，key = 条目|库|表）；
 // 行菜单「打开查询控制台」→ openDbConsoleTab（每会话一个标签，key = 条目 id）。
 // 视图本体在 db 域（db-tab-views.js），经 deps.dbTabMounter 注入——bridge/ 不 import db/（同级域互相不 import）。
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
+import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
 
 // 连接条目的最小面（来自 db 域工作区清单，这里只读 id/name/kind）。
 interface DbEntryLike {

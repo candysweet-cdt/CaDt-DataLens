@@ -14,10 +14,10 @@
 // 各绑各的根，互不干扰——用户能并排看两个仓库的索引，而不是切过去再点刷新。
 // 全局页（使用统计 / 定时任务…）仍是单例，全应用只有一个。
 // 页面内要显示自己是哪个工作区（标签名带仓库名 + 页头给完整路径）。
-import {appPageOf, appPageTabTitle} from '../core/app-pages.ts';
-import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
-import {pathKey} from '../core/event-scope.ts';
-import {isMultiWorkspace} from '../core/root-scope.ts';
+import {appPageOf, appPageTabTitle} from '../../core/app-pages.ts';
+import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
+import {pathKey} from '../../core/event-scope.ts';
+import {isMultiWorkspace} from '../../core/root-scope.ts';
 
 // 应用页面虚拟标签页 doc 子集（createVirtualTabDoc 产物 + 本模块写入的挂载字段）。
 type AppPageViewDocLike = {

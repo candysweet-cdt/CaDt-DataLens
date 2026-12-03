@@ -5,17 +5,17 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {loadPlugins} from '../plugin/plugins.ts';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
-import {createBridgeCliConvert} from './bridge-cli-convert.ts';
-import {createBridgeGit} from './bridge-git.ts';
-import {createBridgeTerminalView} from './bridge-terminal-view.ts';
-import {createBridgeAgentView} from './bridge-agent-view.ts';
-import {createBridgeTeamView} from './bridge-team-view.ts';
-import {createBridgeSideChat} from './bridge-sidechat-view.ts';
-import {createBridgeGroupMemberView} from './bridge-group-member-view.ts';
-import {createBridgeMemoView} from './bridge-memo-view.ts';
-import {createBridgeAppPageView} from './bridge-app-page-view.ts';
-import {createBridgeDatabaseView} from './bridge-database-view.ts';
-import {createBridgeOrchestrationView} from './bridge-orchestration-view.ts';
+import {createBridgeCliConvert} from './views/bridge-cli-convert.ts';
+import {createBridgeGit} from './views/bridge-git.ts';
+import {createBridgeTerminalView} from './views/bridge-terminal-view.ts';
+import {createBridgeAgentView} from './views/bridge-agent-view.ts';
+import {createBridgeTeamView} from './views/bridge-team-view.ts';
+import {createBridgeSideChat} from './views/bridge-sidechat-view.ts';
+import {createBridgeGroupMemberView} from './views/bridge-group-member-view.ts';
+import {createBridgeMemoView} from './memo/bridge-memo-view.ts';
+import {createBridgeAppPageView} from './views/bridge-app-page-view.ts';
+import {createBridgeDatabaseView} from './views/bridge-database-view.ts';
+import {createBridgeOrchestrationView} from './views/bridge-orchestration-view.ts';
 import {createSandboxStartupCheck} from '../ai/security/ai-sandbox-startup-check.ts';
 
 export function createBridgeUI(deps: any) {

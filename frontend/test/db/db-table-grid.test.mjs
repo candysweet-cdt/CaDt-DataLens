@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const src = readFileSync(fileURLToPath(new URL('../../src/db/db-table-grid.ts', import.meta.url)), 'utf8');
+const src = readFileSync(fileURLToPath(new URL('../../src/db/grid/db-table-grid.ts', import.meta.url)), 'utf8');
 
 test('数据表状态条：行高 / 分页下拉必须走 enhanceSelect 增强', () => {
     assert.ok(/const rowHeightSel = createSelect\(/.test(src), '行高档位下拉必须由 createSelect 建（form-controls 工厂）');

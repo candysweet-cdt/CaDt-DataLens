@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import {
     kindLabel, redisPrefixTree, redisGroupPrefix, redisKeyDisplayName, redisTTLLabel, redisTTLDraftAction, REDIS_KEY_SEP,
-} from '../../src/db/db-model.ts';
+} from '../../src/db/model/db-model.ts';
 
 test('kindLabel：redis', () => {
     assert.equal(kindLabel('redis'), 'Redis');

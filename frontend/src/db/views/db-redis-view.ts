@@ -7,10 +7,10 @@
 // 等价命令文本（§5.4「编辑生成命令预览」）；SET 清 TTL 由 setString op 携带原 TTL 自动补偿。
 // 弹层全部经 overlay-stack 注册（close/onClose 双路径清理，与 db-create-table.js 同款）。
 
-import {iconSvg} from '../core/icons.ts';
-import {createInput, createNumber, createSelect, createTextarea} from '../core/form-controls.ts';
-import {createDbGrid} from './db-grid-core.ts';
-import {redisTTLLabel, redisTTLDraftAction} from './db-model.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createInput, createNumber, createSelect, createTextarea} from '../../core/form-controls.ts';
+import {createDbGrid} from '../grid/db-grid-core.ts';
+import {redisTTLLabel, redisTTLDraftAction} from '../model/db-model.ts';
 
 // redisTypeLabel 类型徽标文案
 function redisTypeLabel(type: any) {

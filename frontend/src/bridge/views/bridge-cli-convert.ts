@@ -1,7 +1,7 @@
 // CLI 转换模式：隐藏窗口加载前端格式层，转换完立即退出（--convert）。
 // 从 bridge-ui.js 拆出。
-import {detectFormat, convertTargetDriver} from '../core/formats.ts';
-import {parseJson} from '../core/json-safe.ts';
+import {detectFormat, convertTargetDriver} from '../../core/formats.ts';
+import {parseJson} from '../../core/json-safe.ts';
 
 // formats.js 格式驱动的最小面（formats.js 未开检查，推断形状是宽 object）。
 type CliFormatDriver = {
@@ -11,7 +11,7 @@ type CliFormatDriver = {
 };
 type BridgeCliConvertDeps = {
     hasWails: boolean;
-    backend: import('../types/backend').Backend;
+    backend: import('../../types/backend.d').Backend;
 };
 
 /** @param {BridgeCliConvertDeps} deps */

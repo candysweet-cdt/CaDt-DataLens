@@ -4,7 +4,7 @@
 // 由调用方退回用图片自身的 src 放大，不再静默进编辑。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeMemoRel, imageExtFromSrc} from '../../src/bridge/bridge-memo-view.ts';
+import {normalizeMemoRel, imageExtFromSrc} from '../../src/bridge/memo/bridge-memo-view.ts';
 
 test('粘贴生成的引用原样通过', () => {
     assert.equal(normalizeMemoRel('img/img-dmygwy0op3ys.png'), 'img/img-dmygwy0op3ys.png');

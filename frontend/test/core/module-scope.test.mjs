@@ -112,7 +112,7 @@ const HOSTS = [
     },
     {
         host: 'bridge/bridge-ui.ts',
-        modules: ['bridge/bridge-git.ts', 'bridge/bridge-terminal-view.ts', 'bridge/bridge-cli-convert.ts'],
+        modules: ['bridge/views/bridge-git.ts', 'bridge/views/bridge-terminal-view.ts', 'bridge/views/bridge-cli-convert.ts'],
     },
     {
         // 扁平列表引擎与宿主共享选择状态 / 渲染辅助 / options，经 deps 注入；let 状态走 getter/setter

@@ -12,7 +12,7 @@ import {
     formatTermStatus,
     termRunId,
     trimTermLines,
-} from '../../src/bridge/memo-term.ts';
+} from '../../src/bridge/memo/memo-term.ts';
 
 test('buildShellArgv：按 shell 名给 argv（PowerShell/GitBash/cmd），未知兜底 cmd 语义', () => {
     assert.deepEqual(

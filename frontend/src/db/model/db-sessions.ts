@@ -52,14 +52,14 @@ type DbSessionSnapshot = {
 };
 
 
-let backend: import('../types/backend').Backend | null = null; // 由组合根 configureDbSessions 注入（main.js 启动时一次）
+let backend: import('../../types/backend.d').Backend | null = null; // 由组合根 configureDbSessions 注入（main.js 启动时一次）
 
-/** @param {{backend: import('../types/backend').Backend}} deps */
-export function configureDbSessions(deps: { backend: import('../types/backend').Backend; }) {
+/** @param {{backend: import('../../types/backend.d').Backend}} deps */
+export function configureDbSessions(deps: { backend: import('../../types/backend.d').Backend; }) {
     backend = deps.backend;
 }
 
-/** @returns {import('../types/backend').Backend} */
+/** @returns {import('../../types/backend.d').Backend} */
 function db() {
     if (!backend) throw new Error('db-sessions 未初始化（configureDbSessions）');
     return backend;

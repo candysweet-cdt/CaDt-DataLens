@@ -6,8 +6,8 @@
 // 命令字符串 → argv 的拼接是本模块纯函数 buildShellArgv。运行 id 固定 `memo-<itemId>`
 // 前缀，与 F5 的 run-N-build/run 互不干扰（run.js 对未知 id 静默忽略）。
 // 顶部纯函数不依赖 DOM/Wails，node:test 直接导入（memo-term.test.mjs）。
-import {iconSvg} from '../core/icons.ts';
-import {whenAppEvents} from '../core/app-events.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {whenAppEvents} from '../../core/app-events.ts';
 
 // 终端输出行（stream 区分 stdout / stderr 着色）。
 type MemoTermLine = { text: string; stream: 'out' | 'err'; };
@@ -34,7 +34,7 @@ type MemoTermRunEvent = {
 type MemoTermShellInfo = { path: string; name?: string; };
 // createMemoTerm 依赖（bridge-memo-view / main.js 组合根注入）。
 type MemoTermDeps = {
-    backend: import('../types/backend').Backend;
+    backend: import('../../types/backend.d').Backend;
     flash: (msg: string, isErr?: boolean) => void;
     appEvents?: { onWindowOrBroadcast: (event: string, cb: (payload: unknown) => void) => void; };
     normalizeTermText?: (text: string) => string;

@@ -45,7 +45,7 @@ type MemoStoreResult = {
 type MemoMutateResult = { ok: true; doc: ReturnType<typeof parseMemoDoc>; error?: string; } | { ok: false; error: string; } | null;
 // createMemoStore 依赖（组合根 getter 注入）。
 type MemoStoreDeps = {
-    backend: import('../types/backend').Backend;
+    backend: import('../../types/backend.d').Backend;
     flash?: (msg: string, isErr?: boolean) => void;
     workspaceRoot: () => string;
     notifyFailure?: (...args: unknown[]) => unknown;

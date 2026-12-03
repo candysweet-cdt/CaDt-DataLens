@@ -69,7 +69,7 @@ test('深链不得裸取 .size（缺对象时抛 TypeError）', () => {
     assert.doesNotMatch(panel, /(^|[^&\s.])read\.data\.size/m,
         'read.data 可能是 undefined（readTextFile 的返回形状不保证），裸取 .size 会抛 '
         + 'Cannot read properties of undefined（与项目历史 .size 事故同类）');
-    const grid = read('src/db/db-table-grid.ts');
+    const grid = read('src/db/grid/db-table-grid.ts');
     assert.doesNotMatch(grid, /!u \|\| !u\.cells\.size/,
         'u.cells 也要防御');
 });

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const src = readFileSync(fileURLToPath(new URL('../../src/db/db-session-tree.ts', import.meta.url)), 'utf8');
+const src = readFileSync(fileURLToPath(new URL('../../src/db/views/db-session-tree.ts', import.meta.url)), 'utf8');
 
 test('侧栏树：必须提供 sessionApi 分派（插件 api 优先，内置回落 deps.backend）', () => {
     assert.ok(/function sessionApi\(entry: any\): DbSessionTreeDeps\[.backend.\]\s*\{/.test(src), '必须有 sessionApi(entry) 解析函数');

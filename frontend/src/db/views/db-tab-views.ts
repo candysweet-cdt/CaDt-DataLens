@@ -2,14 +2,14 @@
 // 由原 db-tab.js 三栏布局演进（方案 §11.8）：侧栏会话树承接对象浏览后，双击表直接全宽开标签页。
 // 会话经 db-sessions.js 共享：关标签页只关视图不断会话；会话失效/断开时面板给出重连入口。
 
-import {iconSvg} from '../core/icons.ts';
-import {createTextarea} from '../core/form-controls.ts';
-import {createDbQueryEditor} from './db-query-editor.ts';
-import {createDbTablePane} from './db-table-grid.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createTextarea} from '../../core/form-controls.ts';
+import {createDbQueryEditor} from '../query/db-query-editor.ts';
+import {createDbTablePane} from '../grid/db-table-grid.ts';
 import {createDbRedisKeyPane} from './db-redis-view.ts';
-import {kindLabel} from './db-model.ts';
-import {isPluginDbKind, pluginDbDriverOf} from './db-plugin.ts';
-import {ensureSession, getSessionState, disconnectSession, reconnectSession, subscribeSession} from './db-sessions.ts';
+import {kindLabel} from '../model/db-model.ts';
+import {isPluginDbKind, pluginDbDriverOf} from '../model/db-plugin.ts';
+import {ensureSession, getSessionState, disconnectSession, reconnectSession, subscribeSession} from '../model/db-sessions.ts';
 
 // 会话门面通道在 build 回调内按 getSessionState 动态解析（api || deps.backend）
 

@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildCreateTableSQL, isValidIdent, COLUMN_TYPES} from '../../src/db/db-create-table.ts';
+import {buildCreateTableSQL, isValidIdent, COLUMN_TYPES} from '../../src/db/query/db-create-table.ts';
 
 test('isValidIdent：字母数字下划线、不以数字开头、非空', () => {
     assert.equal(isValidIdent('gen_table'), true);
