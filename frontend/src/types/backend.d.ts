@@ -117,13 +117,13 @@ export interface Backend {
     AIRunShellCommand(command: string, cwd: string, timeoutMs: number, runId: string, shell: string): Promise<unknown>;
     /** @go AIRunShellCommandConfined(command string, cwd string, timeoutMs int, runId string, mode string, workspaceRoot string, shell string) → (*AIShellCommandResult, error) // 待补: AIShellCommandResult */
     AIRunShellCommandConfined(command: string, cwd: string, timeoutMs: number, runId: string, mode: string, workspaceRoot: string, shell: string): Promise<unknown>;
-    /** @go AIScheduleCreate(input AIScheduleInput) → (*AISchedule, error) // 待补: AIScheduleInput */
+    /** @go AIScheduleCreate(input aischedule.AIScheduleInput) → (*aischedule.AISchedule, error) // 待补: AIScheduleInput */
     AIScheduleCreate(input: unknown): Promise<AISchedule | null>;
     AIScheduleDelete(id: string): Promise<void>;
     AIScheduleList(): Promise<(AISchedule | null)[]>;
     AIScheduleSetResult(id: string, ok: boolean, note: string): Promise<void>;
     AIScheduleToggle(id: string, enabled: boolean): Promise<AISchedule | null>;
-    /** @go AIScheduleUpdate(id string, input AIScheduleInput) → (*AISchedule, error) // 待补: AIScheduleInput */
+    /** @go AIScheduleUpdate(id string, input aischedule.AIScheduleInput) → (*aischedule.AISchedule, error) // 待补: AIScheduleInput */
     AIScheduleUpdate(id: string, input: unknown): Promise<AISchedule | null>;
     /** @go AISendChat(sessionId string, cfg aitransport.Config, messages []aitransport.Message, tools []aitransport.ToolDef, retryMax int) → (error) // 待补: Config, Message, ToolDef */
     AISendChat(sessionId: string, cfg: unknown, messages: unknown[], tools: unknown[], retryMax: number): Promise<void>;
