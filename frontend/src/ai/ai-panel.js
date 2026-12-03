@@ -307,7 +307,6 @@ import {agentLevelText} from './group/ai-team-model.ts';
 import {createAIGroupBridge} from './group/ai-group-bridge.ts';
 import {normalizeAIConfig} from './config/ai-config-normalize.ts';
 import {normalizeAgents} from './agent/ai-agent-model.ts';
-import {mergeAgentRun, normalizeAgentRuns} from './agent/ai-agent-resume.ts';
 // 会话落盘 / 审批 / 清单的归一层（2026-12 P2 从本文件搬出，纯函数）
 import {
     normalizeChange, normalizeChangesSummary, normalizeEnvAsk, normalizeGuard, normalizeTodos,
@@ -465,10 +464,12 @@ import {
     normalizePlanSections,
     planSectionsChars,
 } from './core/ai-plan-file.ts';
-import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from './chat/ai-token-estimate.ts';
+import {estimateApiMessagesContext, estimateMessageTokens} from './chat/ai-token-estimate.ts';
 import {planApprovalKey} from './chat/ai-plan-approval.ts';
-import {createAISubagents, subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
-import {createAIAgentNotices, buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.ts';
+// 子代理 / 信箱的装配在 compose/agent-factory.ts；这里只留仍被主文件直接使用的纯函数。
+import {subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
+import {buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.ts';
+import {createAgentDomain} from './compose/agent-factory.ts';
 import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
 import {createAISessionSend} from './session/ai-session-send.ts';
@@ -2538,15 +2539,7 @@ export function createAIPanel(options) {
         return sessionContextWindow(target, config);
     }
 
-    // 压缩保留预算的「输出预留」：与 dsh 的 reservedCompletionTokens 同义（模型条目的
-    // 输出窗口，缺省用全局 maxTokens）。保留预算 = (窗口 − 预留) × 16%。
-    function outputReserveOf(session) {
-        const entry = entryOf(session === undefined ? currentSession() : session);
-        const entryOutput = Number(entry && entry.outputWindow) || 0;
-        if (entryOutput > 0) return entryOutput;
-        return Number(config.maxTokens) || 0;
-    }
-
+    // 压缩保留预算的「输出预留」薄转发已随 B6 进城（agent-factory.ts 直接 import 同名纯函数）。
 
     // 窗口默认跟着「实际在用的」模型走：切换会话后把该会话的账号+条目写回 config，
     // 否则 config.active* 会一直停在最后一次显式切换的值上（新会话继承、设置页「当前」
@@ -11818,35 +11811,9 @@ async function requestApproval(session, toolMessage, info) {
     // 一条管道 N 个发送方：子代理结算与提问、支线带回、会话间投递、定时任务与计时器。
     // 三态投递（忙→排队 / 压缩中→排队 / 空闲→startSessionTurn 唤醒）都在模块内部，
     // panel 只保留三个消费点与工具执行处的薄调用。
-    const noticesMod = createAIAgentNotices({
-            ui: aiUiPort,
-        inboxWaiters,
-        sessionById,
-        streamOf,
-        compactOf,
-        // 后台自动起轮的唯一门禁：流 / 压缩 / 压缩准备 / 资源重读 / 起轮占位同源。
-        canAutoStartTurn,
-        startSessionTurn,
-        currentSession,
-        isOpen,
-        renderMessages,
-        renderSessionList,
-        setSessionUnread,
-        notifyDesktop,
-        flash,
-        // busy 退回队列这类「预期内的等待」只留诊断日志，不弹系统通知。
-        logFrontend,
-        persistSessions,
-        getPendingEdit: () => pendingEdit,
-        // 上下文超阈时触发一次自动压缩；压缩统一收口后再恢复信箱。
-        onOverBudget: (session) => maybeAutoCompact(session),
-        // 会话间投递（阶段 H）：选址列表按工作区过滤，默认只列同工作区；排除隐藏工作区的会话
-        getSessions: () => getVisibleSessions(),
-        // 兼容两种入参：session 对象取其工作区路径，字符串直接归一化（workspace 筛选参数用）。
-        workspaceKeyOf: (value) => aiWorkspaceKey(typeof value === 'string' ? value : sessionWorkspacePath(value)),
-        // 信箱增减 → 头部「信箱」胶囊角标刷新（noticesMod 内部各变更点回调）
-        onChanged: () => updateMailboxChip(),
-    });
+    // **装配在 compose/agent-factory.ts（组合工厂 B6）**：信箱与子代理共用同一批会话 / 信箱
+    // 能力，两份端口合成「子代理域」那一处的工厂调用，所以 noticesMod 的构造点也移到了那里；
+    // 下面六个转发壳都是惰性箭头（构造点之后才被调用），不受构造位置影响。
     const deliverAgentNotice = (...args) => noticesMod.deliverAgentNotice(...args);
     const foldAgentNotices = (...args) => noticesMod.foldNotices(...args);
     const flushAgentNotices = (...args) => noticesMod.flushNotices(...args);
@@ -12183,116 +12150,48 @@ async function requestApproval(session, toolMessage, info) {
         }),
     ]);
 
-    // 子代理域（阶段 3 拆出：ai-subagents.js；hudReady/chipsPopKind 经访问器，注册表经 ctx 注入）
-    const subagentsMod = createAISubagents({
-            ui: aiUiPort,
-        el,
-        panel,
-        backend,
-        inboxWaiters,
-        flash,
-        notifyFailure,
-        renderMarkdown,
-        openTermTab,
-        // 隔离 worktree（spawn isolation='worktree'）：子代理草稿区建在主根 .cadt/worktree/ 下
-        getScopeRoot,
-        // 能力确认卡（§6.3）：插件写 preset 首次派单时由主会话审批卡一次性确认——
-        // 确认必须由主代理在场完成，嵌套派单（父是子代理）没有审批通道，会按只读降级
-        requestActionApproval: (session, toolMessage, info) => requestActionApproval(session, toolMessage, info),
-        // 认知索引只读两件的启用门（默认关；写能力由能力快照决定，认知 edit 不在子代理面内）
-        cognitionOn: () => cognitionMod.isEnabled(),
-        // 插件工具（2026-11-29）：只有快照 tools.pluginTools=true 的 preset 才会被问到。这里
-        // 沿用主代理同一份三层授权（用户勾过的天然继承），档位由**快照的只读性**决定——
-        // 子代理的权限由 preset 定死，不看父会话档：只读快照只放 readOnly 工具，可写快照
-        // 走非只读档（非 readOnly 工具也下发）。计划模式恒 false（子代理没有计划模式）。
-        pluginToolDefsForSubagent: (sub) => {
-            if (!pluginToolsMod) return [];
-            const caps = sub && sub.capabilities;
-            if (!(caps && caps.tools && caps.tools.pluginTools === true)) return [];
-            const readOnlyFace = !!(caps.fs && caps.fs.mode === 'read-only');
-            return pluginToolsMod.authorizedPluginToolDefs(pluginToolAuth(), readOnlyFace ? 'read' : 'edit', false);
+    // 子代理域（阶段 3 拆出：ai-subagents.js）＋ 会话信箱（ai-agent-notices.js）：装配在
+    // compose/agent-factory.ts（组合工厂 B6），端口按宿主能力分组（session / inbox / spawn /
+    // tree / hud / tools）。可变状态一律 getter 读活值；跨域能力（toolCardsMod 的增强链与
+    // toolMeta）由这里的惰性箭头转发——工厂不 import 别域（compose-boundary 守卫 ①）。
+    const agentDomain = createAgentDomain({
+        el, panel, backend, ui: aiUiPort, flash,
+        session: {
+            currentSession, sessionById, persistSessions, isOpen, streamOf, compactOf, setSessionUnread,
+            ensureSessionLoaded, getSessions: () => sessionList(), getPendingEdit: () => pendingEdit,
+            queueItemsOf: (id) => queueMod.itemsForSession(id), auditStore: () => sessionStore,
         },
-        // 子代理详情落在内容区标签页（编辑区收起时由 main.js 的 revealEditorForContent 展开；
-        // 不动面板形态）。悬浮窗没有内容区，置 null 让调用方退回面板内覆盖层。
-        openAgentTab: !openAgentTab || window.__aiFloatWindow ? null : (spec) => openAgentTab(spec),
-        // 团队详情同样只在有内容区时开标签页（悬浮窗里的「查看详情」入口不渲染）
-        openAgentTeamTab: !openAgentTeamTab || window.__aiFloatWindow ? null : (spec) => openAgentTeamTab(spec),
-        // 悬浮窗没有内容区：详情视图退回面板内覆盖层（与改造前的表现一致）
-        isFloatWindow: () => !!window.__aiFloatWindow,
-        // 子代理正文与主消息区同一条增强链（代码复制钮 / 本地图片 / 可视化卡片）
-        enhanceAnswerBody: (...args) => toolCardsMod.enhanceAnswerBody(...args),
-        // 子代理详情里的工具行复用主消息区同一份动词+图标映射（toolMeta 是工具卡工厂内
-        // 局部函数，经 ctx 延迟注入，避免搬动它破坏 ai-tool-wiring 的源码切片守卫）
-        toolMeta: (...args) => toolCardsMod.toolMeta(...args),
-        currentSession,
-        persistSessions,
-        sessionById,
-        // 子代理生命周期写审计事件（S6 切片）：与回合事件共用同一条追加通道，尽力而为。
-        auditEvent: (sessionId, event) => {
-            if (!sessionStore || !sessionId || !event) return;
-            const target = sessionById(sessionId);
-            if (!target || target._logCreated !== true) return;
-            try { sessionStore.appendAuditEvent(sessionId, event).catch(() => {}); } catch (e) {}
+        inbox: {
+            inboxWaiters, canAutoStartTurn, startSessionTurn, notifyDesktop, logFrontend,
+            onOverBudget: (session) => maybeAutoCompact(session),
+            workspaceKeyOf: (value) => aiWorkspaceKey(typeof value === 'string' ? value : sessionWorkspacePath(value)),
+            onChanged: () => updateMailboxChip(),
         },
-        // 子代理运行态快照（S6）：按根会话归集，写进 session.agentRuns 随 meta 落盘。
-        // 嵌套子代理的 parentSessionId 是上层子代理的会话 id，所以优先用 rootSessionId——
-        // 否则删根会话时快照清不掉，且重启后找不到归属。
-        saveAgentRun: (snapshot) => {
-            if (!snapshot) return;
-            const owner = sessionById(snapshot.rootSessionId) || sessionById(snapshot.parentSessionId);
-            if (!owner) return;
-            owner.agentRuns = mergeAgentRun(owner.agentRuns, snapshot);
-            persistSessions();
+        spawn: {
+            getScopeRoot, requestActionApproval, openTermTab, executeTool, flushToolImages, buildApiMessages,
+            newAssistantMessage, configForProfile, subAgentConfigFor, subAgentModelTarget, subAgentModelPick,
+            subAgentModelChoices,
+            // 详情开内容区标签页；悬浮窗没有内容区 → null，调用方退回面板内覆盖层
+            openAgentTab: !openAgentTab || window.__aiFloatWindow ? null : (spec) => openAgentTab(spec),
+            isFloatWindow: () => !!window.__aiFloatWindow,
         },
-        // wait_agent 的两条车道快照 {queue, steer}：只有插话（steer）算「待消费输入」——
-        // 排队不打扰等待（本轮结束后由 flushMessageQueue 送达，唤醒也读不到内容），
-        // queue 只供超时文案提示「输入框有排队消息」。
-        queueLanesOf: (sessionId) => {
-            const list = queueMod.itemsForSession(sessionId) || [];
-            return {
-                queue: list.some((item) => item.delivery !== 'steer'),
-                steer: list.some((item) => item.delivery === 'steer'),
-            };
+        tree: {
+            entryOf, profileOf, videoCapableOf, logActivity, notifyFailure,
+            getChipsPopKind: () => chipsPopKind, setChipsPopKind: (value) => { chipsPopKind = value; },
         },
-        // 子代理详情头部兜底：所属会话还是懒加载占位时只补它一个（见 ai-subagents 的
-        // requestAgentRecordHydrate），不为了一个徽标扫全部会话的正文
-        ensureSessionLoaded,
-        entryOf,
-        profileOf,
-        // 子代理 read_video 下发裁剪：与主会话同一视频能力判定
-        videoCapableOf,
-        configForProfile,
-        // 子代理请求模型：设置里指定了专用模型就用它，否则跟随派出方（见 subAgentConfigFor）
-        subAgentConfigFor,
-        subAgentModelTarget,
-        // spawn_agent 点名的模型（白名单校验 + 错误带清单）与候选清单（孙代理 def 用）
-        subAgentModelPick,
-        subAgentModelChoices,
-        executeTool,
-        flushToolImages,
-        buildApiMessages,
-        refreshToolWrap,
-        renderSessionList,
-        aiDelay,
-        syncBgCardState,
-        reconcileBgJobs,
-        toolArgsErrorText,
-        newAssistantMessage,
-        getSessions: () => sessionList(),
-        logActivity,
-        getChipsPopKind: () => chipsPopKind,
-        setChipsPopKind: (value) => { chipsPopKind = value; },
-        // 计时器 / 定时任务 / 会话信箱弹层（kind=timers / schedules / mailbox）由各自域提供内容，这里只做转发
-        renderChipsPopExtra,
-        getConfig: () => config,
-        contextWindowOf,
-        outputReserveOf,
-        estimateApiMessagesTokens: (...args) => estimateApiMessagesTokens(...args),
-        estimateApiMessagesContext: (...args) => estimateApiMessagesContext(...args),
-        getBuildAnchor: () => lastBuildAnchor,
-        // 结算通知走会话信箱（惰性：noticesMod 构造在上方，运行时才取值，无 TDZ 风险）
-        getNotices: () => noticesMod,
+        hud: {
+            contextWindowOf, syncBgCardState, reconcileBgJobs,
+            getConfig: () => config, getBuildAnchor: () => lastBuildAnchor,
+            enhanceAnswerBody: (...args) => toolCardsMod.enhanceAnswerBody(...args),
+            toolMeta: (...args) => toolCardsMod.toolMeta(...args),
+        },
+        tools: {
+            aiDelay, cognitionOn: () => cognitionMod.isEnabled(),
+            pluginTools: () => pluginToolsMod, pluginToolAuth: () => pluginToolAuth(),
+        },
     });
+    const noticesMod = agentDomain.notices;
+    const subagentsMod = agentDomain.subagents;
     const subAgentMaxDepth = (...args) => subagentsMod.subAgentMaxDepth(...args);
     const activeSubCount = (...args) => subagentsMod.activeSubCount(...args);
     const sessionTitleById = (...args) => subagentsMod.sessionTitleById(...args);

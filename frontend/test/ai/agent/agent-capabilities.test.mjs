@@ -493,8 +493,13 @@ test('pluginTools：投影层接线（源码守卫）', () => {
     assert.match(subs, /pluginToolDefsForSubagent/, '拼装应经宿主注入的读口');
     assert.match(subs, /deny\.has\(def\.name\)/, 'deny 里显式点名仍要拦');
 
+    // 装配随组合工厂 B6 进城：注入点搬到 compose/agent-factory.ts，panel 只给插件工具模块与
+    // 授权快照。守卫跟着搬家——否则这条「源码守卫」会在装配搬走后静默失守。
     const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    assert.match(panel, /pluginToolDefsForSubagent: \(sub\) =>/, '面板应注入子代理插件工具读口');
-    assert.match(panel, /readOnlyFace \? 'read' : 'edit'/,
+    assert.match(panel, /pluginTools: \(\) => pluginToolsMod/, '面板应注入插件工具模块读口');
+    assert.match(panel, /pluginToolAuth: \(\) => pluginToolAuth\(\)/, '面板应注入插件工具授权快照');
+    const factory = readFileSync(new URL('../../../src/ai/compose/agent-factory.ts', import.meta.url), 'utf8');
+    assert.match(factory, /pluginToolDefsForSubagent/, '拼装应经宿主注入的读口');
+    assert.match(factory, /readOnlyFace \? 'read' : 'edit'/,
         '档位由快照只读性决定，不看父会话档');
 });

@@ -386,11 +386,18 @@ export function agentViewRuntimeText(snapshot: any) {
  * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
  * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ *
+ * 五个键标成可选（组合工厂 B6 标注，运行时行为未变）：
+ *   · agentDepth / session / stream / toolMessage 是**工具 ctx** 的键——
+ *     `startSubAgent(ctx, input)` / `waitForInbox(input, ctx)` 的形参 `ctx` 遮蔽了工厂 ctx，
+ *     这几个键只在那些函数里读，宿主侧从来没传过（反推类型时按 `ctx.xxx` 一并收了进来）；
+ *   · openAgentTab / openTermTab 也是五个之一：悬浮窗没有内容区时宿主传 null，
+ *     模块内用 `typeof === 'function'` 兜底。
  */
 export type AISubagentsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    agentDepth: any;
+    agentDepth?: any;
     aiDelay: (...args: any[]) => any;
     auditEvent: any;
     backend: any;
@@ -417,8 +424,9 @@ export type AISubagentsDeps = {
     logActivity: (...args: any[]) => any;
     newAssistantMessage: (...args: any[]) => any;
     notifyFailure: (...args: any[]) => any;
-    openAgentTab: (...args: any[]) => any;
-    openTermTab: (...args: any[]) => any;
+    /** 可缺省：悬浮窗没有内容区时宿主传 null，模块内 `typeof === 'function'` 兜底。 */
+    openAgentTab?: ((...args: any[]) => any) | null;
+    openTermTab?: ((...args: any[]) => any) | null;
     panel: any;
     persistSessions: (...args: any[]) => any;
     pluginToolDefsForSubagent: any;
@@ -427,17 +435,17 @@ export type AISubagentsDeps = {
     reconcileBgJobs: any;
     requestActionApproval: any;
     saveAgentRun: (...args: any[]) => any;
-    session: any;
+    session?: any;
     sessionById: (...args: any[]) => any;
     setChipsPopKind: any;
-    stream: any;
+    stream?: any;
     subAgentConfigFor: (...args: any[]) => any;
     subAgentModelChoices: (...args: any[]) => any;
     subAgentModelPick: (...args: any[]) => any;
     subAgentModelTarget: (...args: any[]) => any;
     syncBgCardState: (...args: any[]) => any;
     toolArgsErrorText: (...args: any[]) => any;
-    toolMessage: any;
+    toolMessage?: any;
     toolMeta: any;
     videoCapableOf: (...args: any[]) => any;
 };

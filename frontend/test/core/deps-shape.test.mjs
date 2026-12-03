@@ -185,6 +185,10 @@ const BASELINES = {
     // 子模块；兄弟域 0——hostUi 是宿主 aiUiPort 对象本体（不撞 Mod$ 口径），其余组都是
     // 动作/查询/路径端口，不撞 Mod$|Guard$|Quota$|Store$。
     'compose/settings-factory.ts': {keys: 21, render: 0, sibling: 0},
+    // 组合工厂（2026-12 B6）：agent 域 = 子代理 + 会话信箱。端口按宿主能力分组，键数按顶层算
+    // （el / panel / backend / ui / flash + session / inbox / spawn / tree / hud / tools）。
+    // 渲染回调 0——刷新出口全在 ui 端口里，工厂自己不指挥 DOM；兄弟域 0——组名不撞 Mod|Guard|Quota|Store。
+    'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

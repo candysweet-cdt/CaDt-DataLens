@@ -168,7 +168,8 @@ export type AIAgentNoticesDeps = {
     onChanged: (...args: any[]) => any;
     onOverBudget: (...args: any[]) => any;
     persistSessions: (...args: any[]) => any;
-    session: any;
+    /** 工具 ctx 的键，不由宿主注入（`sendToSessions(input, ctx)` 的形参遮蔽，组合工厂 B6 标注）。 */
+    session?: any;
     sessionById: (...args: any[]) => any;
     setSessionUnread: (...args: any[]) => any;
     startSessionTurn: (...args: any[]) => any;
