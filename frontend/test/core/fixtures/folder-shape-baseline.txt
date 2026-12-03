@@ -1,4 +1,4 @@
-# folder-shape-baseline.txt —— 目录形状基线（方案见 docs/unfinished-plans/frontend-structure-v2.md §8）
+# folder-shape-baseline.txt —— 目录形状基线（方案见 docs/finished-plans/frontend-structure-v2.md §8）
 #
 # 格式：<域>  <上限 或 pending:当前值>  [必须存在的子目录,逗号分隔]
 # 统计口径：只数域根下直接躺着的 .ts / .js / .css（.md 符号地图、fixture 不算源码）。
@@ -10,7 +10,7 @@
 ai                 2
 app-pages          0
 bridge             1                   memo,views
-core               77
+core               76                  # 74 源文件 + ui-kit + scroll-styles（themes.json 不计）
 db                 1                   model,grid,views,query
 dev                1
 devtools           4

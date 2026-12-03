@@ -21,7 +21,7 @@ const mock = read('dev/mock-backend.ts');
 const pane = read('settings/panes/settings-pane-plan-cleanup.ts');
 
 test('设置页：storage pane 渲染完追加「计划文件」区块', () => {
-    assert.match(main, /import \{createSettingsPanePlanCleanup\} from '\.\/settings\/settings-pane-plan-cleanup\.ts';/);
+    assert.match(main, /import \{createSettingsPanePlanCleanup\} from '\.\/settings\/panes\/settings-pane-plan-cleanup\.ts';/);
     const at = main.indexOf('await settingsPaneStorage.renderStoragePane();');
     assert.ok(at > 0, '找不到 storage pane 渲染调用');
     const block = main.slice(at, at + 900);

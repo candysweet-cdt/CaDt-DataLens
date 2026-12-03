@@ -200,8 +200,8 @@ test('接线护栏：三条发送路径都复用 groupAttachmentsForTurn，不�
 
 test('接线护栏：编辑器右键代码截图复用剪贴板与保存链路', () => {
     const menus = read('../../../src/editor/menus/editor-menus.ts');
-    assert.ok(menus.includes("from '../core/code-shot.ts'"));
-    assert.ok(menus.includes("from '../core/image-clipboard.ts'"));
+    assert.ok(menus.includes("from '../../core/code-shot.ts'"));
+    assert.ok(menus.includes("from '../../core/image-clipboard.ts'"));
     assert.ok(menus.includes("label: '代码截图'"));
     assert.ok(menus.includes('copyCodeShot') && menus.includes('exportCodeShot'));
     assert.ok(menus.includes('SaveFileDialog') && menus.includes('SaveDataURL'));

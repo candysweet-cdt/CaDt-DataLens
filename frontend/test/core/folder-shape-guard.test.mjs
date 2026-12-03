@@ -1,4 +1,4 @@
-// test/core/folder-shape-guard.test.mjs —— 目录形状守卫（方案 docs/unfinished-plans/frontend-structure-v2.md §8）。
+// test/core/folder-shape-guard.test.mjs —— 目录形状守卫（方案 docs/finished-plans/frontend-structure-v2.md §8）。
 //
 // 目的：把「域根又长出一个平铺文件」从「靠自觉」变成「门禁红灯」。与 icon-guard 同一套语言：
 // 基线只减不增，登记值就是当前允许的最大值，超了要么把文件放进对应子目录、幺在基线里
@@ -94,7 +94,7 @@ test('域根文件数不超上限（超了就把文件放进对应子目录）',
         '以下域根平铺文件超上限，新代码请放进该域的子目录：\n  ' +
             over.join('\n  ') +
             '\n（真要放宽就在 fixtures/folder-shape-baseline.txt 里上调并写明原因；' +
-            '方案见 docs/unfinished-plans/frontend-structure-v2.md）'
+            '方案见 docs/finished-plans/frontend-structure-v2.md）'
     );
 });
 

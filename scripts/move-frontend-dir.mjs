@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/move-frontend-dir.mjs —— 前端目录搬家的机械工人（方案见 docs/unfinished-plans/frontend-structure-v2.md §9）。
+// scripts/move-frontend-dir.mjs —— 前端目录搬家的机械工人（方案见 docs/finished-plans/frontend-structure-v2.md §9）。
 //
 // 职责：把「一批文件从旧路径搬到新路径」做干净，两件事一次做完：
 //   1. git mv 移动（保留历史，不用 cp + 删）；
