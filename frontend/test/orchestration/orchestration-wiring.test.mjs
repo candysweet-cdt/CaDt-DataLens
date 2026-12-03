@@ -157,8 +157,18 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
     assert.match(domain, /\]\.includes\(b\.status\)[\s\S]{0,80}formatElapsed/,
         '已完成批次不应残留“剩余：0s”');
     const panel = read('ai/ai-panel.js');
-    assert.match(panel, /snapshotAttempt < sessionAttempt/, '旧 attempt 快照不能覆盖新投影');
-    assert.match(panel, /sessionAttempt >= batchAttempt/, '旧快照不能归档当前 attempt');
+    // 2026-12-03 提交 3：投影计算搬进 ai/session/ai-orchestration-projection.ts，
+    // 行为断言在 test/ai/session/ai-orchestration-projection.test.mjs（21 例）；
+    // 这里钉「规则没丢 + 宿主确实把结果应用回会话对象」。
+    const projection = read('ai/session/ai-orchestration-projection.ts');
+    assert.match(projection, /snapshotAttempt < sessionAttempt/, '旧 attempt 快照不能覆盖新投影');
+    assert.match(projection, /sessionAttempt >= batchAttempt/, '旧快照不能归档当前 attempt');
+    assert.match(projection, /s\.id === input\.activeSessionId/, '当前查看的会话不归档');
+    assert.match(projection, /input\.isBusy\(s\.id\)/, '运行中的会话不归档');
+    // 宿主应用：字段更新写回会话、归档写 archivedAt + superseded + 清信箱
+    assert.match(panel, /projectOrchestrationSnapshot\(\{/, '宿主必须调用投影');
+    assert.match(panel, /session\._orchestrationBatchStatus = update\.batchStatus/);
+    assert.match(panel, /session\._orchestrationSuperseded = true/);
 });
 
 test('仲裁者上下文使用量取最后一次 API 用量，不能累加整会话 token', () => {

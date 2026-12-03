@@ -198,6 +198,8 @@ import {createAISessionQueries} from './session/ai-session-queries.ts';
 import {createAISessionCommands} from './session/ai-session-commands.ts';
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
 import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
+// 编排快照 → 会话字段投影的纯计算（提交 3）
+import {projectOrchestrationSnapshot} from './session/ai-orchestration-projection.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -15894,93 +15896,44 @@ async function requestApproval(session, toolMessage, info) {
         }),
         // 编排状态投影到会话列表：父会话显示进度，批次子项显示自己的批次状态。
         // 只改内存态，不落盘（看板才是真源；重启后下一次事件会重新投影）。
+        // 编排快照投影：纯计算在 session/ai-orchestration-projection.ts（2026-12-03 提交 3），
+        // 这里只应用它产出的两份清单（字段更新 / 归档），再按 touched / archivedAny 决定落盘与重画。
         bridgeApplyOrchestrationSnapshot: (orchestrationId, parentSessionId, summary, batches) => {
-            const id = String(orchestrationId || '');
-            const parentId = String(parentSessionId || '');
-            const batchList = Array.isArray(batches) ? batches : [];
-            const byBatch = new Map(batchList.map((b) => [b.id, b]));
-            const batchIndex = new Map(batchList.map((b, i) => [b.id, i]));
-            const workIndex = new Map(batchList
-                .map((b, i) => [b, i])
-                .filter(([b]) => b.kind !== 'review')
-                .map(([b, i]) => [b.id, i]));
-            const orderOfBatch = (b) => {
-                if (!b) return 0;
-                if (b.kind !== 'review') return Math.max(0, Number(batchIndex.get(b.id)) || 0);
-                if (b.finalReview) return 1000 + Math.max(0, Number(batchIndex.get(b.id)) || 0);
-                return Math.max(0, Number(workIndex.get(b.reviewOf)) || 0) + 0.5;
-            };
-            let touched = false;
-            for (const s of sessionList()) {
-                if (!s) continue;
-                if (s.id === parentId || (s.orchestration && s.orchestration.id === id && s.orchestration.role === 'arbiter')) {
-                    // 完成事件的 summary 可能先/后于 changed 事件到达：缺省时保留旧值，
-                    // 不能用 null 把已经投影好的进度徽标清空。
-                    if (summary) {
-                        const before = s._orchestrationSummary;
-                        if (!before || JSON.stringify(before) !== JSON.stringify(summary)) {
-                            s._orchestrationSummary = summary;
-                            touched = true;
-                        }
-                    } else if (!s._orchestrationSummary) {
-                        s._orchestrationSummary = null;
+            const result = projectOrchestrationSnapshot({
+                orchestrationId,
+                parentSessionId,
+                summary,
+                batches,
+                sessions: sessionList(),
+                activeSessionId: activeSessionId(),
+                isBusy: (sessionId) => isSessionBusy(sessionId),
+            });
+            if (result.updates.length) {
+                const byId = new Map(sessionList().map((s) => [s && s.id, s]));
+                for (const update of result.updates) {
+                    const session = byId.get(update.sessionId);
+                    if (!session) continue;
+                    if (Object.prototype.hasOwnProperty.call(update, 'summary')) session._orchestrationSummary = update.summary;
+                    if (Object.prototype.hasOwnProperty.call(update, 'order') && session.orchestration) {
+                        session.orchestration.order = update.order;
                     }
-                }
-                if (s.orchestration && s.orchestration.id === id && s.orchestration.batchId) {
-                    const b = byBatch.get(s.orchestration.batchId);
-                    const order = orderOfBatch(b);
-                    if (s.orchestration.order !== order) {
-                        s.orchestration.order = order;
-                        touched = true;
-                    }
-                    // 旧 attempt 的快照不能覆盖新 attempt 的投影；attempt 相等才允许更新。
-                    const sessionAttempt = Number(s.orchestration.attempt) || 0;
-                    const snapshotAttempt = b ? (Number(b.attempts) || 0) : 0;
-                    if (sessionAttempt > 0 && snapshotAttempt > 0 && snapshotAttempt < sessionAttempt) continue;
-                    const next = b ? {
-                        status: b.status || '', failureReason: b.failureReason || '',
-                        attempts: Number(b.attempts) || 0, title: b.title || '',
-                    } : null;
-                    const before = s._orchestrationBatchStatus || null;
-                    const changed = (!before && !!next) || (!!before && !next)
-                        || (before && next && (
-                            before.status !== next.status
-                            || before.failureReason !== next.failureReason
-                            || before.attempts !== next.attempts
-                            || before.title !== next.title));
-                    if (changed) {
-                        s._orchestrationBatchStatus = next;
-                        touched = true;
-                    }
+                    if (Object.prototype.hasOwnProperty.call(update, 'batchStatus')) session._orchestrationBatchStatus = update.batchStatus;
                 }
             }
-            // 同一 batch 重派/重审会产生新会话，旧会话仍带着同一个 batchId。
-            // 列表只保留后端当前绑定的 b.sessionId，其余旧 attempt 归档（不删除，历史可查）。
-            let archivedAny = false;
-            const currentByBatch = new Map(batchList
-                .filter((b) => b && b.sessionId)
-                .map((b) => [b.id, b.sessionId]));
-            for (const s of sessionList()) {
-                const orc = s && s.orchestration;
-                if (!orc || orc.id !== id || !orc.batchId) continue;
-                const keep = currentByBatch.get(orc.batchId);
-                if (!keep || s.id === keep || s.archivedAt || s.id === activeSessionId()) continue;
-                if (isSessionBusy(s.id)) continue;
-                // 只归档「确实落后于当前 attempt」的会话。快照可能早于 StartBatch 到达，
-                // 此时 batch.sessionId 还指向上一个会话；不能把刚建好的当前 attempt 归档。
-                const sessionAttempt = Number(orc.attempt) || 0;
-                const batch = byBatch.get(orc.batchId);
-                const batchAttempt = batch ? (Number(batch.attempts) || 0) : 0;
-                if (sessionAttempt > 0 && batchAttempt > 0 && sessionAttempt >= batchAttempt) continue;
-                s.archivedAt = Date.now();
-                s._orchestrationSuperseded = true;
-                try { noticesMod.clearMailbox(s.id); } catch (e) {}
-                archivedAny = true;
-                touched = true;
+            if (result.archives.length) {
+                const now = Date.now();
+                for (const id of result.archives) {
+                    const session = sessionById(id);
+                    if (!session) continue;
+                    // 归档不删除：历史仍可查（列表按 archivedAt 折进归档区）
+                    session.archivedAt = now;
+                    session._orchestrationSuperseded = true;
+                    try { noticesMod.clearMailbox(id); } catch (e) {}
+                }
             }
-            if (archivedAny) persistSessions();
-            if (touched) renderSessionList();
-            return touched;
+            if (result.archivedAny) persistSessions();
+            if (result.touched) renderSessionList();
+            return result.touched;
         },
         // 编排看板「子代理」区：复用 HUD 的同源列表（不重写树构建）。
         bridgeOrchestrationAgents: (sessionId) => {

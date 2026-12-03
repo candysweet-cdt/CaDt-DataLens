@@ -234,7 +234,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 16457 → 16451 → 16377（2026-12-03 架构评估提交 2 第二步）：bridgeNewSession（109 行）
 // 搬进 session/ai-session-create-command.ts（17 例行为测试）；宿主一行转发 + 21 键 deps。
 // 净减 74 行：模块侧 193 行，但搬走的是带注释的 109 行实现。
-const PANEL_BASELINE_LINES = 16377;
+// 16451 → 16330（2026-12-03 提交 3）：编排快照投影（88 行）搬进
+// session/ai-orchestration-projection.ts 的纯函数；宿主留 38 行应用两份清单（21 例测试）。
+const PANEL_BASELINE_LINES = 16330;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
