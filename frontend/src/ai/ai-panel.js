@@ -214,6 +214,8 @@ import {createAIGroupMemberTools} from './group/ai-group-member-tools.ts';
 import {createAIWriteExec} from './tools/ai-write-exec.ts';
 // 删除执行协调（闸门链 → 审批 → 逐条删除）
 import {createAIDeleteExec} from './tools/ai-delete-exec.ts';
+// 面板 DOM 引用表（94 个节点，构造搬出后引用点一处未改）
+import {createAIDomRefs} from './panel/ai-dom-refs.ts';
 // 审批裁定后的结果文案与审计参数（纯计算）；对外只经 approval/index.ts
 import {
     approvalAuditDetail, approvalAuditKind, approvalAuditRule, approvalAuditSubject, approvalResultText,
@@ -681,102 +683,9 @@ export function createAIPanel(options) {
     // 与 sessionSwitchListeners 同理提前声明：activeSessionId 在初始化路径就会被调用。
     let lastActiveId = '';
 
-    const el = {
-        panel,
-        head: panel.querySelector('#ai-head'),
-        headTitle: panel.querySelector('#ai-session-title'),
-        chipAgents: panel.querySelector('#ai-chip-agents'),
-        chipTerms: panel.querySelector('#ai-chip-terms'),
-        chipTimers: panel.querySelector('#ai-chip-timers'),
-        chipQueue: panel.querySelector('#ai-chip-queue'),
-        chipSchedules: panel.querySelector('#ai-chip-schedules'),
-        chipWorktree: panel.querySelector('#ai-chip-worktree'),
-        headSearch: panel.querySelector('#ai-head-search'),
-        chipsPop: panel.querySelector('#ai-chips-pop'),
-        agentView: panel.querySelector('#ai-agent-view'),
-        groupHost: panel.querySelector('#ai-group-host'),
-        close: panel.querySelector('#ai-close'),
-        newBtn: panel.querySelector('#ai-new-session'),
-        gitBtn: panel.querySelector('#ai-git'),
-        changesBtn: panel.querySelector('#ai-changes'),
-        changesCount: panel.querySelector('#ai-changes-count'),
-        moreBtn: panel.querySelector('#ai-more'),
-        changesPop: panel.querySelector('#ai-changes-pop'),
-        sideBtn: panel.querySelector('#ai-side-btn'),
-        floatFullscreen: panel.querySelector('#ai-float-fullscreen'),
-        floatCollapse: panel.querySelector('#ai-float-collapse'),
-        todos: panel.querySelector('#ai-todos'),
-        bottomStack: panel.querySelector('.ai-bottom-stack'),
-        messages: panel.querySelector('#ai-messages'),
-        scrollBtn: panel.querySelector('#ai-scroll-btn'),
-        slash: panel.querySelector('#ai-slash'),
-        ctxBanner: panel.querySelector('#ai-ctx-banner'),
-        ctxBannerText: panel.querySelector('#ai-ctx-banner-text'),
-        ctxBannerClose: panel.querySelector('#ai-ctx-close'),
-        ctxCompact: panel.querySelector('#ai-ctx-compact'),
-        dialog: panel.querySelector('#ai-dialog'),
-        dialogTitle: panel.querySelector('#ai-dialog-title'),
-        dialogBody: panel.querySelector('#ai-dialog-body'),
-        dialogFoot: panel.querySelector('#ai-dialog-foot'),
-        dialogClose: panel.querySelector('#ai-dialog-close'),
-        dialogCard: panel.querySelector('.ai-dialog-card'),
-        composer: panel.querySelector('.ai-composer'),
-        archivedBanner: panel.querySelector('#ai-archived-banner'),
-        unarchiveBtn: panel.querySelector('#ai-unarchive-btn'),
-        queue: panel.querySelector('#ai-queue'),
-        takeover: panel.querySelector('#ai-takeover'),
-        attach: panel.querySelector('#ai-attach'),
-        attachBtn: panel.querySelector('#ai-attach-btn'),
-        permission: panel.querySelector('#ai-permission'),
-        chipDesktop: panel.querySelector('#ai-chip-desktop'),
-        desktopMarquee: panel.querySelector('#ai-desktop-marquee'),
-        plan: panel.querySelector('#ai-plan'),
-        worktreeToggle: panel.querySelector('#ai-worktree'),
-        modelChip: panel.querySelector('#ai-model-chip'),
-        input: panel.querySelector('#ai-input'),
-        hint: panel.querySelector('#ai-hint'),
-        send: panel.querySelector('#ai-send'),
-        stop: panel.querySelector('#ai-stop'),
-        statsWrap: panel.querySelector('.ai-stats-wrap'),
-        stats: panel.querySelector('#ai-stats'),
-        statsTurns: panel.querySelector('#ai-stats-turns'),
-        statsSpeed: panel.querySelector('#ai-stats-speed'),
-        statsTotal: panel.querySelector('#ai-stats-total'),
-        statsCache: panel.querySelector('#ai-stats-cache'),
-        statsSessionBtn: panel.querySelector('#ai-stats-session'),
-        statsTokenBtn: panel.querySelector('#ai-stats-token'),
-        statsSep: panel.querySelector('#ai-stats-sep'),
-        quotaPill: panel.querySelector('#ai-quota-pill'),
-        quotaPillRing: panel.querySelector('#ai-quota-pill-ring'),
-        quotaPillText: panel.querySelector('#ai-quota-pill-text'),
-        sessionPop: panel.querySelector('#ai-session-pop'),
-        sessionPopTurns: panel.querySelector('#ai-session-pop-turns'),
-        sessionModel: panel.querySelector('#ai-session-model'),
-        sessionTools: panel.querySelector('#ai-session-tools'),
-        sessionTtft: panel.querySelector('#ai-session-ttft'),
-        sessionTps: panel.querySelector('#ai-session-tps'),
-        tokenPop: panel.querySelector('#ai-token-pop'),
-        tokenPopTotal: panel.querySelector('#ai-token-pop-total'),
-        tokenHit: panel.querySelector('#ai-token-hit'),
-        tokenUncached: panel.querySelector('#ai-token-uncached'),
-        tokenCached: panel.querySelector('#ai-token-cached'),
-        tokenOutput: panel.querySelector('#ai-token-output'),
-        ctxBtn: panel.querySelector('#ai-ctx-btn'),
-        ctxRing: panel.querySelector('#ai-ctx-ring'),
-        statsCtxPct: panel.querySelector('#ai-stats-ctx-pct'),
-        ctxPop: panel.querySelector('#ai-ctx-pop'),
-        ctxPopPct: panel.querySelector('#ai-ctx-pop-pct'),
-        ctxPopSize: panel.querySelector('#ai-ctx-pop-size'),
-        ctxSegSystem: panel.querySelector('#ai-ctx-seg-system'),
-        ctxSegTools: panel.querySelector('#ai-ctx-seg-tools'),
-        ctxSegMessages: panel.querySelector('#ai-ctx-seg-messages'),
-        ctxTokSystem: panel.querySelector('#ai-ctx-tok-system'),
-        ctxTokTools: panel.querySelector('#ai-ctx-tok-tools'),
-        ctxTokMessages: panel.querySelector('#ai-ctx-tok-messages'),
-        ctxTokSaved: panel.querySelector('#ai-ctx-tok-saved'),
-        ctxSavedTip: panel.querySelector('#ai-ctx-saved-tip'),
-        ctxPopCompact: panel.querySelector('#ai-ctx-pop-compact'),
-    };
+    // 面板 DOM 引用表（94 个节点）：构造在 panel/ai-dom-refs.ts，本处之外一处未改。
+    // 键名与选择器集中在那份文件里，加/改节点的同时跑 test/ai/panel/ai-dom-refs.test.mjs。
+    const el = createAIDomRefs(panel);
     if (el.gitBtn) el.gitBtn.innerHTML = iconSvg('git', 14);
 
     // 头部 HUD 状态（声明在闭包顶部：renderSessionList 等早期调用点经 updateHeadHud 触达，避免 TDZ）
@@ -4738,17 +4647,9 @@ export function createAIPanel(options) {
     }
 
     function updateContextCount() {
-        if (el.contextCount) {
-            const session = currentSession();
-            const messages = buildApiMessages(session, null, promptSvc.textOf(session && session.id));
-            const chars = messages.reduce((sum, message) => sum + aiTextOf(message.content).length, 0);
-            const extra = getAttachments().reduce((sum, item) => sum + aiTextOf(item.content).length, 0);
-            const imageCount = aiImageStats(messages).count + getAttachments().filter((item) => item.kind === 'image').length;
-            const videoCount = getAttachments().filter((item) => item.kind === 'video').length;
-            el.contextCount.textContent = '上下文约 ' + (chars + extra) + ' 字符' +
-                (imageCount ? ' · 图片 ' + imageCount + ' 张' : '') +
-                (videoCount ? ' · 视频 ' + videoCount + ' 个' : '');
-        }
+        // 这里原本有一段 `if (el.contextCount) { ... 写「上下文约 N 字符」 }`：
+        // 那个元素（#ai-context-count）早已不在 index.html 里，键也从未进过 el 表，
+        // 所以整段恒不执行——估算信息现在由 ctx banner 与 stats 承担。2026-12-03 删除。
         updateCtxBanner();
         renderStats();
     }
@@ -8882,7 +8783,12 @@ async function requestApproval(session, toolMessage, info) {
             || '模型参数超出服务端上限，已自动调整并重试';
         const model = String((payload && payload.model) || '').trim();
         const entry = current && current.modelEntry;
-        const editorOpen = !!(el.modelEditor && !el.modelEditor.classList.contains('hidden'));
+        // #dlg-model-editor 是全局对话框（不在 ai-panel 内），所以不经 el 表查。
+        // 原代码读的是 `el.modelEditor` —— 那个键从未进过 el 表（el 只查 panel 内的节点），
+        // 于是 editorOpen 恒 false：用户正在模型设置里编辑账号时，这段「别把旧值写回去覆盖
+        // 编辑」的保护实际上是失效的。2026-12-03 修正为按真实元素判断。
+        const modelEditorEl = document.getElementById('dlg-model-editor');
+        const editorOpen = !!(modelEditorEl && !modelEditorEl.classList.contains('hidden'));
         // 编辑器开着时用户可能有在途输入，别把旧值写回去覆盖编辑；条目被删掉同理。
         const linked = entry && entry.model === model &&
             config.profiles.some((p) => Array.isArray(p.models) && p.models.includes(entry));
@@ -12707,9 +12613,9 @@ async function requestApproval(session, toolMessage, info) {
         if (el.desktopMarquee) el.desktopMarquee.addEventListener('click', toggleDesktopControlForCurrent);
         if (el.plan) el.plan.addEventListener('click', togglePlanMode);
         if (el.modelChip) el.modelChip.addEventListener('click', showModelPicker);
-        if (el.promptsBtn) el.promptsBtn.addEventListener('click', () => showPromptDialog());
-        if (el.memoryBtn) el.memoryBtn.addEventListener('click', () => showMemoryDialog());
-        if (el.skillsBtn) el.skillsBtn.addEventListener('click', () => showSkillsDialog());
+        // 这里原有 promptsBtn / memoryBtn / skillsBtn 三行绑定：对应的 #ai-prompts-btn 等元素
+        // 与 showPromptDialog / showMemoryDialog / showSkillsDialog 三个函数**都不存在**，
+        // `if (el.xxx)` 恒假，从未执行。相关入口早已收进设置页。2026-12-03 删除。
         if (el.ctxCompact) el.ctxCompact.addEventListener('click', () => startCompact());
         if (el.ctxBannerClose) el.ctxBannerClose.addEventListener('click', () => dialogsMod.dismissCtxBanner());
         if (el.unarchiveBtn) el.unarchiveBtn.addEventListener('click', () => {

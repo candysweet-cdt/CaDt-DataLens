@@ -245,10 +245,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 工具等待判定 10 + 终项 18 + 折叠文案 11）搬进 chat/ai-transcript-blocks.ts（13 例测试）。
 // 15943 → 15609 → 15527（2026-12-03 第二阶段：输入框草稿）：
 // 草稿的按会话 / 按工作区暂存（104 行）搬进 session/ai-composer-drafts.ts（15 例测试）。
-// 15,527 → 15,044（2026-12-03 第二阶段后半）：群成员工具 145 行 → ai-group-member-tools.ts；
+// 15,527 → 14,950（2026-12-03 第二阶段后半）：群成员工具 145 行 → ai-group-member-tools.ts；
 // 审批结果文案与审计参数 → approval/decide-result.ts；写入 / 删除执行协调各 205 / 170 行 →
-// tools/ai-write-exec.ts / ai-delete-exec.ts。四批合计 −483。
-const PANEL_BASELINE_LINES = 15044;
+// tools/ai-write-exec.ts / ai-delete-exec.ts；el 的 94 键 DOM 引用表 96 行 →
+// panel/ai-dom-refs.ts（引用点一处未改，由 ai-dom-refs.test.mjs 守卫键集）。五批合计 −577。
+const PANEL_BASELINE_LINES = 14950;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
