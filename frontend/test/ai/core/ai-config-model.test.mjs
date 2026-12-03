@@ -357,12 +357,19 @@ test('applyOutputWindowLimit：只降不升，超限时同步压低思考预算'
     assert.equal(clamped.outputWindow, 2097152, '超过 UI 上限时夹到 OUTPUT_WINDOW_MAX');
 });
 
+// 流式事件处理体的两个位置（B8）：ai-panel.js 只保留前置认领链与查表分发，八个 name 的 case 体
+// 在 ai/chat/ai-stream-event-handlers.ts 的 handler 表里。护栏按「case 分支 ∪ 表键」对账——
+// 只扫主文件会让搬家后的接线整片逃过检查（见 .cadt/memory/guard-text-scan-vs-di.md）。
+const readEventHandlers = () => readFileSync(new URL('../../../src/ai/chat/ai-stream-event-handlers.ts', import.meta.url), 'utf8');
+const hasEventBranch = (panel, handlers, name) => panel.includes(`case '${name}':`) || handlers.includes(`'${name}':`);
+
 test('接线护栏：max_tokens 自动降档事件跨 Go / main.js / ai-panel.js 一致', () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
     assert.match(read('../../../../internal/aitransport/types.go'), /EventParamAdjust\s*=\s*"ai-param-adjust"/);
     assert.match(readImpls(['main', 'ai-panel-events']), /'ai-param-adjust'/,
         'main.js 必须订阅降档事件，否则 Go 侧 emit 无人接收');
-    assert.match(read('../../../src/ai/ai-panel.js'), /case 'ai-param-adjust':/);
+    assert.ok(hasEventBranch(read('../../../src/ai/ai-panel.js'), readEventHandlers(), 'ai-param-adjust'),
+        'ai-panel.js（case 分支）或 ai-stream-event-handlers.ts（handler 表）缺 ai-param-adjust 的处理体');
     assert.match(read('../../../src/ai/ai-panel.js'), /applyOutputWindowLimit\(/,
         '输出窗口回写必须走单一纯函数');
 });
@@ -376,9 +383,11 @@ test('接线护栏：Go 侧每个 AI 流式事件都有 main.js 订阅与面板�
     const list = /for \(const eventName of \[([^\]]+)\]\)\s*\{\s*(?:rt\.EventsOn|(?:deps\.)?appEvents\.onApp)\(eventName/.exec(main);
     assert.ok(list, 'main.js 的 AI 事件订阅数组应存在');
     const panel = read('../../../src/ai/ai-panel.js');
+    const handlers = readEventHandlers();
     for (const name of names) {
         assert.ok(list[1].includes(`'${name}'`), `main.js 未订阅 ${name}，Go 侧 emit 无人接收`);
-        assert.ok(panel.includes(`case '${name}':`), `ai-panel.js 缺少 ${name} 的处理分支`);
+        assert.ok(hasEventBranch(panel, handlers, name),
+            `ai-panel.js 的 case 分支与 ai-stream-event-handlers.ts 的 handler 表都没有 ${name}`);
     }
 });
 
