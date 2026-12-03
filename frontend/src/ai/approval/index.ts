@@ -21,3 +21,12 @@ export type {RememberInput} from './remember-plan.ts';
 // S0-6：审批生命周期钩子的回填点（宿主在面板创建时装 runLifecycle，未注入即 no-op）。
 export {setPermissionLifecycleHook, notifyPermissionLifecycle} from './permission-lifecycle.ts';
 export type {PermissionLifecycleHook} from './permission-lifecycle.ts';
+
+// 裁定后的结果文案与审计参数（纯计算，2026-12-03 从 decideApproval 抽出）。
+export {
+    approvalResultText,
+    approvalAuditKind,
+    approvalAuditSubject,
+    approvalAuditRule,
+    approvalAuditDetail,
+} from './decide-result.ts';

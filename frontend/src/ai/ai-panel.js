@@ -106,7 +106,7 @@ import {
     normalizeFileUrlTarget,
     normalizeReadWindow,
     readWindowOf,
-    dirTreeLines as renderDirTreeText,
+    renderDirTreeText,
     resolveWithinRoot,
 } from './tools/ai-file-tools.ts';
 import {
@@ -210,6 +210,10 @@ import {createAITranscriptBlocks} from './chat/ai-transcript-blocks.ts';
 import {createAIComposerDrafts} from './session/ai-composer-drafts.ts';
 // 群成员只读工具的执行体（第二阶段切口）
 import {createAIGroupMemberTools} from './group/ai-group-member-tools.ts';
+// 审批裁定后的结果文案与审计参数（纯计算）；对外只经 approval/index.ts
+import {
+    approvalAuditDetail, approvalAuditKind, approvalAuditRule, approvalAuditSubject, approvalResultText,
+} from './approval/index.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -5870,10 +5874,7 @@ export function createAIPanel(options) {
 
     // 用户裁定的留痕要带审批卡上下文（端侧 score / 远程复核结论）：否则「拒绝」这条最重要的
     // 个性化学习信号在留痕里完全不可追溯——分不清是模型判险、解析失败还是别的规则接住。
-    function approvalAuditRule(approval) {
-        if (!approval || !approval.classifyNote) return '';
-        return aiTextOf(approval.classifyNote).replace(/\s+/g, ' ').slice(0, 160);
-    }
+    // approvalAuditRule 已随审计参数一起搬进 approval/decide-result.ts（2026-12-03 第二阶段）。
 
     async function readOptionalText(path) {
         try {
@@ -6623,65 +6624,14 @@ async function requestApproval(session, toolMessage, info) {
         }
         // 放弃 / 拒绝不是「执行中」：状态落 cancelled（此前无条件 running，卡片会转圈 + 已放弃同框）
         // 已停止的轮（用户点停止与点击执行撞在一起的竞态）同理：保持终止态，别把卡片点亮。
+        // 六类审批 × 允许/拒绝 × 是否已停止 = 18 种组合的文案在 approval/decide-result.ts。
         const halted = toolHalted(toolMessage);
         toolMessage.status = halted ? 'error' : (approved ? 'running' : 'cancelled');
-        toolMessage.content = halted
-            ? '用户已停止生成，本次审批未执行。'
-            : approval.kind === 'command'
-                ? (approved ? '正在执行命令…' : '用户取消了本次命令')
-                : approval.kind === 'read'
-                    ? (approved ? '用户已授权，正在读取…' : '用户未授权本次读取')
-                    : approval.kind === 'action'
-                        ? (approved ? '用户已批准，正在执行…' : '用户拒绝了本次操作')
-                        : approval.kind === 'delete'
-                            ? (approved ? '正在删除…' : '用户取消了本次删除')
-                            : approval.kind === 'worktree'
-                                ? (approved
-                                    ? (approval.action === 'discard' ? '正在丢弃隔离工作区…' : '正在创建隔离工作区…')
-                                    : '用户取消了隔离工作区操作')
-                                : approval.kind === 'orchestration'
-                                    ? (approval.continue
-                                        ? '已继续编排计划，等待你的修改意见'
-                                        : (approved
-                                            ? (approval.mode === 'control'
-                                                ? '已批准编排控制，正在执行…'
-                                                : '已批准编排计划，正在创建…')
-                                            : (approval.mode === 'control' ? '用户取消了编排控制' : '用户取消了编排计划')))
-                                    : (approved ? '正在应用更改…' : '用户放弃了本次更改');
+        toolMessage.content = approvalResultText(approval, !!approved, halted);
         // 用户裁定也进审批记录：来源标 user，避免只看到「待审批」看不到结果。
-        const auditKind = approval.kind === 'command'
-            ? (isWebApproval(approval) ? 'web' : 'command')
-            : (approval.kind === 'read'
-                ? 'read'
-                : (approval.kind === 'delete'
-                    ? 'delete'
-                    : (approval.kind === 'worktree'
-                        ? 'worktree'
-                        : (approval.kind === 'action'
-                            ? 'action'
-                            : (approval.kind === 'orchestration' ? 'orchestration' : 'write')))));
-        const auditSubject = approval.kind === 'command'
-            ? (isWebApproval(approval)
-                ? (webRuleSubject(approval.command) || approval.command)
-                : approval.command)
-            : approval.kind === 'worktree'
-                ? (approval.relPath || approval.name || 'worktree')
-                : approval.kind === 'action'
-                    ? (approval.target || approval.actionTitle || approval.actionName || 'action')
-                    : (approval.kind === 'orchestration'
-                        ? (approval.summary || approval.title || 'orchestration-plan')
-                        : (approval.relPath || approval.path || ''));
-        // 动作审批把「改了什么、原值 → 新值、危险度、发起会话」一并落进操作留痕。
-        logPermission(auditKind, auditSubject, approved ? 'allow' : 'deny', 'user', approvalAuditRule(approval),
-            approval.kind === 'action'
-                ? {
-                    action: approval.actionName,
-                    old: approval.oldValue,
-                    new: approval.newValue,
-                    risk: approval.risk,
-                    sessionId: approval.sessionId,
-                }
-                : null);
+        // kind / subject / rule / detail 的推导在 approval/decide-result.ts（纯计算，可穷举）。
+        logPermission(approvalAuditKind(approval), approvalAuditSubject(approval),
+            approved ? 'allow' : 'deny', 'user', approvalAuditRule(approval), approvalAuditDetail(approval));
         // 用户裁定的唯一学习点 = **三层结论分歧**（线性 / 语义 / 云端 AI 放行结论不一致）：
         // 此时不一致的是模型之间，用户的允许 / 拒绝是在裁决「谁对谁错」，值得回流；
         // 结论一致时（如写文件场景端侧与云端都转人工，用户允许只是执行预期行为）不学——
