@@ -198,10 +198,7 @@ type App struct {
 	reuseWaiters           sync.Map                                        // reqId -> chan string
 	winReg                 *windowreg.Registry[*application.WebviewWindow] // 进程内窗口集合
 	geom                   *windowGeometryManager                          // 窗口几何采集/落盘（随 App 走）
-	wipeguardMu            sync.Mutex                                      // 保护 wipeguardSlots
-	// wipeguardSlots 窗口名 → 它订过的合成槽名。合成槽不归窗口 owner 直系，
-	// UnwatchWorkspaceFor(窗口名) 摘不到，必须自己记账。
-	wipeguardSlots  map[string]map[string]bool
+
 	notifyDeps      notify.Deps            // 系统通知依赖（启动登记在 startup 用）
 	resources       *watch.ResourceWatcher // 资源目录监听（memo / ai-session 共用）
 	storage         *storage.Service       // 存储与清理引擎（组合根装配，Bindings 只做转发）
@@ -369,7 +366,6 @@ func NewApp() *App {
 	})
 	a.winReg = winReg
 	a.geom = &windowGeometryManager{reg: winReg}
-	a.wipeguardSlots = map[string]map[string]bool{}
 	a.notifyDeps = notifyDeps
 	toastActivation = a.onToastActivation
 	a.pluginsBindings = newPluginsBindings(a.Manager)
@@ -420,7 +416,7 @@ func (a *App) startup(ctx context.Context) {
 func (a *App) secondInstance(args []string) {
 	plan := secondinstance.Decide(args, secondinstance.Deps{
 		ResolveSessionWorkspace: a.ResolveSessionWorkspace,
-		RouteWindowForPath:      func(path string) string { return routeWindowForPath(a.winReg, path) },
+		RouteWindowForPath:      a.winReg.RouteWindowForPath,
 		Warnf: func(format string, args ...any) {
 			writeAppLog("warn", format, args...)
 		},

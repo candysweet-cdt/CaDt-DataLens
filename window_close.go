@@ -1,19 +1,11 @@
 package main
 
-// 关闭行为（设置 → 通用 → 关闭窗口时）：
-//   · exit：点 X 走原来的退出流程（未保存 / AI 回合 / 终端 / 后台命令照旧二次确认）。
-//   · tray：点 X 只是把窗口藏起来——进程、AI 回合、终端会话、后台命令全都继续跑，
-//     想找回窗口就点通知区图标；真想退出走托盘右键「退出」或菜单「退出」。
-//
-// P2 起多窗口在同一进程内，「托盘」按「还有没有别的主窗口」算：
-//   · 还有别的主窗口活着 → 点 X 就是关掉这个窗口（含脏文件确认），绝不藏；
-//   · 它是最后一个主窗口 → 才藏进托盘。
-// 否则多窗口下一个 X 藏一个，通知区会堆一串图标，而每个图标只能唤回一个窗口。
-// 附属窗口（AI 浮窗 / 调试控制台）只按其窗口类型判定，从不藏进托盘。
+// window_close.go：窗口关闭、托盘和应用退出流程。
+// 托盘模式下主窗口共用一个图标，附属窗口走各自的关闭流程。
+// 应用级服务在最后一个主窗口或最后一个窗口退出时收尾。
 
 import (
 	"context"
-	"datalens/internal/windowreg"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -21,6 +13,7 @@ import (
 	"datalens/internal/appconfig"
 	"datalens/internal/cmdbridge"
 	"datalens/internal/tray"
+	"datalens/internal/windowreg"
 	"datalens/internal/winutil"
 )
 
@@ -80,6 +73,110 @@ func (a *App) MinimizeToTray(ctx context.Context) bool {
 	setMainWindow(w)
 	a.hideToTray(w)
 	return true
+}
+
+// beforeCloseWindow 是单个窗口的关窗确认（v2 OnBeforeClose 的等价物）。
+func (a *App) beforeCloseWindow(st *windowState) bool {
+	if st == nil {
+		return false
+	}
+	isMain := st.Startup().Mode == windowModeMain
+	// 设置里选了「最小化到托盘」：点 X 只是把窗口藏起来，进程与后台任务全部照旧跑。
+	// 主窗口共用托盘图标，恢复时一起找回。
+	if a.convert == nil && isMain && traySupported() &&
+		shouldHideOnClose(a.closeAction, true, st.ForceClosed(), a.quitRequested.Load(), systemShuttingDown()) {
+		setMainWindow(st.Window())
+		a.hideToTray(st.Window())
+		return true
+	}
+	// 设置里选了「每次询问」（默认值）：点 X 弹三选一确认框（取消 / 退出应用 / 最小化到托盘）。
+	// 仅主窗口参与；非 Windows 无托盘能力时回落下面的 exit 逻辑（避免「最小化到托盘」藏了找不回）。
+	// 系统关机 / 显式退出 / 强制关闭时不能弹框卡住，直接走下面的放行分支。
+	if a.convert == nil && isMain && traySupported() && a.closeAction == appconfig.CloseActionAsk &&
+		!st.ForceClosed() && !a.quitRequested.Load() && !systemShuttingDown() {
+		if w := st.Window(); w != nil {
+			// 风险快照按「退出应用」口径（弹窗的「退出应用」走 ForceQuitAll，带走全部窗口与进程级任务）。
+			w.EmitEvent("close-choice", a.appQuitReasonSnapshot())
+			return true
+		}
+	}
+	scope := a.windowCloseScope(st)
+	// 应用退出会终止进程级的终端会话和后台命令，把它们计入确认。
+	terms, bgJobs := 0, 0
+	if scope.exitsApp {
+		terms = a.Terminal.RunningSessionCount()
+		bgJobs = cmdbridge.RunningAIJobCount()
+	}
+	dirty, aiRunning := st.IsDirty(), st.IsAIRunning()
+	if scope.lastMain {
+		// 退出应用会带走附属窗口：它们的未保存/AI 状态也要算进这次确认。
+		dirty = dirty || a.winReg.AnyDirty()
+		aiRunning = aiRunning || a.winReg.AnyAIRunning()
+	}
+	if st.ForceClosed() || (!dirty && !aiRunning && terms == 0 && bgJobs == 0) {
+		a.teardownForWindowClose(st, scope)
+		return false
+	}
+	if w := st.Window(); w != nil {
+		w.EmitEvent("confirm-close", map[string]interface{}{
+			"dirty": dirty, "aiRunning": aiRunning, "terms": terms, "bgJobs": bgJobs,
+		})
+	}
+	return true
+}
+
+func (a *App) ForceClose(ctx context.Context) {
+	st := stateForCaller(a.winReg, ctx)
+	if st == nil {
+		return
+	}
+	st.MarkForceClose()
+	st.SetDirty(false)
+	st.SetAIRunning(false)
+	a.teardownForWindowClose(st, a.windowCloseScope(st))
+	closeWindow(st.Window())
+}
+
+type windowCloseScope struct {
+	lastMain bool
+	exitsApp bool
+}
+
+// windowCloseScope 区分单窗关闭、最后一个主窗口关闭及独立辅助窗口退出。
+func (a *App) windowCloseScope(st *windowState) windowCloseScope {
+	lastMain := st.Startup().Mode == windowModeMain && a.winReg.CountMain() <= 1
+	return windowCloseScope{lastMain: lastMain, exitsApp: lastMain || a.winReg.Count() <= 1}
+}
+
+func (a *App) teardownForWindowClose(st *windowState, scope windowCloseScope) {
+	if scope.exitsApp {
+		hideWindowsBeforeTeardown(a.winReg)
+		a.teardownAppServices()
+	}
+	if scope.lastMain {
+		closeOtherWindows(a.winReg, st)
+	}
+}
+
+// closeWindow 关闭指定窗口并触发它的 WindowClosing 钩子。
+func closeWindow(w *application.WebviewWindow) {
+	if w != nil {
+		w.Close()
+	}
+}
+
+// closeOtherWindows 关闭除 except 外的全部窗口（最后一个主窗口退出时带走浮窗/调试台）。
+// 先置 forceClose：这些窗口的 AI 回合/未保存状态已经算进主窗口的退出确认，不再逐个弹框。
+func closeOtherWindows(reg *windowreg.Registry[*application.WebviewWindow], except *windowState) {
+	for _, st := range reg.List() {
+		if st == except {
+			continue
+		}
+		st.MarkForceClose()
+		st.SetDirty(false)
+		st.SetAIRunning(false)
+		closeWindow(st.Window())
+	}
 }
 
 // QuitApp 显式退出（菜单「退出」/ 托盘右键「退出」）。与点 X 不同，它不受

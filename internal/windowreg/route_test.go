@@ -1,13 +1,6 @@
-package main
-
-// window_route_test.go：routeWindowForPath（文件 → 归属工作区窗口）的专项测试。
-// 决策层的表驱动测试已随 internal/secondinstance 迁走，这里只剩依赖 winReg 的
-// 真实注册表路由语义。
+package windowreg
 
 import (
-	"github.com/wailsapp/wails/v3/pkg/application"
-
-	"datalens/internal/windowreg"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,15 +14,10 @@ func TestRouteWindowForPath(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	winReg := windowreg.New[*application.WebviewWindow]()
-	winReg.Add(windowSpec{Name: "main", Mode: windowModeMain, Workspace: root})
-	winReg.Add(windowSpec{Name: "main-2", Mode: windowModeMain, Workspace: sub})
-	winReg.Add(windowSpec{Name: "float", Mode: windowModeFloat, Workspace: root})
-	t.Cleanup(func() {
-		winReg.Remove("main")
-		winReg.Remove("main-2")
-		winReg.Remove("float")
-	})
+	winReg := New[struct{}]()
+	winReg.Add(Spec{Name: "main", Mode: ModeMain, Workspace: root})
+	winReg.Add(Spec{Name: "main-2", Mode: ModeMain, Workspace: sub})
+	winReg.Add(Spec{Name: "float", Mode: ModeFloat, Workspace: root})
 	inside := filepath.Join(sub, "x.json")
 	top := filepath.Join(root, "other.json")
 	for _, f := range []string{inside, top} {
@@ -52,8 +40,8 @@ func TestRouteWindowForPath(t *testing.T) {
 		{`C:\a.json`, ""}, // 盘根终止：c: → c:. 链路收敛（审查 P3-6）
 	}
 	for _, tc := range cases {
-		if got := routeWindowForPath(winReg, tc.path); got != tc.want {
-			t.Errorf("routeWindowForPath(%q) = %q, want %q", tc.path, got, tc.want)
+		if got := winReg.RouteWindowForPath(tc.path); got != tc.want {
+			t.Errorf("RouteWindowForPath(%q) = %q, want %q", tc.path, got, tc.want)
 		}
 	}
 }

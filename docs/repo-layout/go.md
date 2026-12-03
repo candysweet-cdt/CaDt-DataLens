@@ -11,8 +11,8 @@
 
 1. **应用核心与生命周期**：`main.go` · `app_core.go`（App 结构 + 启动 + 第二实例执行）· `app_window.go` · `app_infra.go`（应用数据目录 + 日志；原 appdata.go + logging.go）· `app_dialogs.go`（文件对话框；含原 app_fs.go）· `crashrecovery_app.go`
 2. **宿主接线**：`host.go`（**Wails 运行时兼容层 + 各引擎 deps 注入唯一入口**：wailsApp/mainWin 指针、`emitAppEvent` / `emitWindowEventTo`、剪贴板、`quitApp`，以及 AI 传输/定时任务/浏览器/群聊/阅读/会话存储/MCP/便签/会话索引/操作留痕/使用统计/外部工具/数据库/Git/补丁/插件/存储清理/wipe-guard 的注入；原 host_wails.go + host_wiring.go）· `embed_assets.go`（`docs/skills` + `docs/mcp-samples` + `docs/mcp-desktop` 三份 `//go:embed`）
-3. **窗口宿主**：`window_host.go`（注册表别名 + `callerWindow`/`stateForCaller` + 跨窗会话复用）· `window_factory.go`（建窗，9 种形态；含外部拖放载荷收敛 `fileDropEventPayload`，原 window_drop.go）· `window_geometry.go`（几何记忆 + 显示器看护；key 规则在 `internal/windowgeom`）· `window_close.go`（关闭行为/托盘/优雅退出/收尾）· `window_aux.go`（终端弹出窗 + AI 浮窗 + 全局热键 + 便签/监控/对比/轻量查看/实时预览五类辅助窗 + 调试控制台窗）· `window_route.go`（第二实例文件投递的祖先链路由）
-4. **平台 glue 与 CLI**：`platform_windows.go` / `platform_other.go`（5 对 Wails 平台 glue 合并而成：windowicon / devtools / screenshot / trayhost / browser；依赖 `findWailsWindow` / `appIconID` / Wails 内部结构，必须留根）· `convert_cli.go` · `mcp_variant.go` / `mcp_variant_default.go`。另有 `app_field_bindings.go`（包装 App 嵌入字段的 appservices/resource_watch 绑定壳合并）。
+3. **窗口宿主**：`window_host.go`（注册表别名 + `callerWindow`/`stateForCaller` + 跨窗会话复用）· `window_factory.go`（建窗，9 种形态；含外部拖放载荷收敛 `fileDropEventPayload`，原 window_drop.go）· `window_geometry.go`（几何记忆 + 显示器看护；key 规则在 `internal/windowgeom`）· `window_close.go`（关闭行为/托盘/优雅退出/收尾）· `window_aux.go`（终端弹出窗 + AI 浮窗 + 全局热键 + 便签/监控/对比/轻量查看/实时预览五类辅助窗 + 调试控制台窗）。第二实例文件投递的祖先链查询在 `internal/windowreg/route.go`。
+4. **平台 glue 与 CLI**：`platform_windows.go` / `platform_other.go`（5 对 Wails 平台 glue 合并而成：windowicon / devtools / screenshot / trayhost / browser；依赖 `findWailsWindow` / `appIconID` / Wails 内部结构，必须留根）· `convert_cli.go`（转换窗口与进程生命周期，参数及结果输出在 `internal/convertcli`）· `mcp_variant.go` / `mcp_variant_default.go`。另有 `app_field_bindings.go`（包装 App 嵌入字段的 appservices/resource_watch 绑定壳合并）。
 
 **绑定承载走「服务化嵌入」**：`internal/<域>` 的 `type Service struct{}` 经根 `app_core.go` 的未导出别名（`type memoService = memo.Service` + `*memoService`）匿名嵌入 `App`，方法集提升即绑定，前端零改动。已服务化：memo · sessionindex · activity · usagestats · previewassets · aiartifact · aicatalog · aigen · aiimagepolicy · aiusage · aiworklog · cognition（`Bindings`，包内已有 `Service`）· mavenproject · sandbox · runproject · sqlview · update · envvars · patch（`Service`，含保存/应用/撤销/列表）· webtools · structuredir · dbclient · gitinfo · desktopmcp（异步安装作业 + 进度事件经注入的 `Emit` 出口）· **oauthquota · storage（`Bindings`）· wipeguard（`Bindings`）· aitimer · plugins（`Bindings`，对话框经 Deps 注入）**（2026-11-29 收编，根壳文件全删、宿主接线进 `host.go`）。
 
@@ -42,7 +42,7 @@
 | `ai_artifact_app.go` / `ai_catalog_app.go` / `ai_gen_app.go` / `ai_image_policy_app.go` / `ai_usage_app.go` / `ai_worklog_app.go` / `cognition_app.go` | 同上（cognition 是 `internal/cognition.Bindings`） |
 | `maven_app.go` / `sandbox_app.go` / `run_project_app.go` / `structuredir_app.go` / `sqlview_app.go` / `update_app.go` / `envvars_app.go` / `patch_review.go` / `webtools_app.go` / `webtools_config.go` | 同上 |
 | `dbclient_app.go` / `gitinfo_app.go` | 同上（24 / 37 条绑定最厚的两个壳） |
-| `secondinstance_plan_test.go` | 随包迁 `internal/secondinstance/secondinstance_test.go`；路由专项留 `window_route_test.go` |
+| `secondinstance_plan_test.go` / `window_route_test.go` | 转发计划用例在 `internal/secondinstance/secondinstance_test.go`，路径路由用例在 `internal/windowreg/route_test.go` |
 | `window_geometry_test.go` / `aux_windows_test.go` | 随包迁 `internal/windowgeom/keys_test.go` / `internal/windowreg/windowreg_test.go` |
 | `console_*` / `windowhide_*` / `webview_args_*` / `cursors_*` | 下沉 `internal/winutil/`（纯平台能力，零 App/Wails 依赖）；`GetSystemCursors` 随 `Service` 嵌入提升 |
 | `notify_app_windows.go` | init 注入并入 `windowicon_windows.go`（共用 `appIconID`） |
@@ -56,10 +56,11 @@
 
 - `main.go`：Wails 启动配置、窗口选项、`//go:embed all:frontend/dist` 资源内嵌、单实例锁
 - `app_core.go`：App 结构与生命周期（startup/domReady/单实例）、命令行目标与启动参数解析；`const appVersion` 在 `app_core.go:43`
-- `app_window.go` / `app_fs.go`：脏标记/应用配置/多窗口与资源管理器定位 · 文件/文件夹对话框 · 关窗确认与退出收口（`beforeCloseWindow` / `ForceClose` / `QuitApp`：最后一个主窗口关闭=退出程序并带走浮窗/调试台，应用级服务经幂等 `teardownAppServices` 只收口一次）；文件读写与目录条目操作已下沉 `internal/fileio` / `internal/fsops`
+- `app_window.go` 管脏标记、应用配置、多窗口入口和资源管理器定位。文件和文件夹对话框在 `app_dialogs.go`，文件读写与目录条目操作在 `internal/fileio` / `internal/fsops`。
+- `window_close.go` 集中关窗确认、强制关闭、托盘与应用退出。关闭最后一个主窗口会带走附属窗口，普通关闭和强制关闭共用应用级服务收尾。
 - `window_app.go` + `windowmeta.go` / `window_factory.go` / `window_geometry.go`：**Wails v3 一进程多窗口**的窗口注册与会话复用——`windowmeta.go` 维护进程内窗口注册表（名字 / 形态 / 工作区 / 启动参数 / 每窗脏标记与 AI 状态），绑定方法经 `ctx.Value(application.WindowKey)` 归属调用方窗口（无上下文回退主窗口）；`window_factory.go` 创建主窗口（可多开 main/main-N）、AI 浮窗（float 单例）、调试控制台（debug 单例）、终端独立窗口（term/term-N，`PopOutTerminal` 弹出会话、关窗广播 `term-popout-closed` 交还），每窗独立 WindowClosing / 导航完成钩子；`window_geometry.go` + `internal/windowgeom/` 按窗口角色（main/float/debug/terminal）记忆位置/尺寸/最大化（`<应用数据>/window-state.json`，移动缩放 500ms 防抖、关窗同步 flush），还原时按 `Screen.PhysicalWorkArea` 收进可见区（拔屏/改分辨率不会落到屏幕外），额外主窗口从 main 级联 28px；`WindowRegister` / `WindowReuseForSession` 按工作区匹配存活窗口并直接投 `app-open-ai-session` 事件（v2 的文件注册表与信箱协议已在 P3 删除）；窗口切换（quick-switch「窗口」层 ↔ `WindowList` / `WindowFocusByName`）；显示器布局看护（`window_geometry.go` 的 `startScreenWatch`：布局变化后 `windowgeom.ClampVisible` 只平移收敛可见窗口）；复用决策纯函数仍在前端 `ai-session-scope.js` 的 `decideSessionOpen`
 - `global_hotkey.go` + `mcp_variant.go`：迁移后新增的 v3 能力壳——全局热键（v3 `GlobalShortcutManager`，`Ctrl+Alt+A` 呼 AI 浮窗 / `Ctrl+Alt+T` 主窗终端面板 / `Ctrl+Alt+D` 调试台，冲突只记日志）；MCP 变体（`-tags mcp` 构建开关 `tools/rebuild-exe.ps1 -IncludeMCP`：v3 内置 MCP server 在 Run 自动启动，这里引导随机令牌/端口探测并写 `<应用数据>/mcp-server.json`，标准构建零端点，见 `docs/finished-plans/app-mcp-server.md`）
-- `event_owner.go`：流式事件的窗口归属路由（term/cmd/run/browser/reading 五类带 id 资源，`RegisterEventOwner` 按调用方窗口登记，FIFO 淘汰上限 8192，`-exit` 事件后自动摘除；未命中回退应用广播）——终端弹出窗口的会话交接就靠它
+- `event_owner.go`：从 Wails 调用上下文获取窗口名，并提供窗口发射和应用广播。`internal/eventowner` 管理 term/cmd/run/browser/reading 的资源归属、FIFO 淘汰、广播回退和定向投递后的 `-exit` 摘除。
 - `appdata.go` / `logging.go`：应用数据目录、日志（文件属性在 `internal/fsops` 的 `GetPathInfo`）
 - `internal/aichat/` + `internal/aitransport/`：AI 对话与传输——发消息/停止/流注册表/看门狗/连通性/目录（aichat）· OpenAI/Anthropic/Responses 三套请求构造 · SSE 解码 · 重试与空闲看门狗 · 参数校验与代理 · 事件契约（aitransport）；`ai_transport_app.go` 注入 Logf/Version/LogsDir/看门狗挂载点
 - `ai_gen_app.go` + `internal/aigen/`：生图/视频执行通道（哑通道两绑定：`AIGenHTTPRequest` 按前端渲染好的规格发同步 HTTP、`AIGenSaveProducts` 产物解码/下载 + 工作区路径校验落盘 `.cadt/gen/`；模板渲染/提取/轮询在前端 `ai-gen-model.js` / `ai-gen-jobs.js`，方案见 `docs/finished-plans/ai-gen-models.md`）

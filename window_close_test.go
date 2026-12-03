@@ -1,15 +1,17 @@
 package main
 
-// 关闭行为（最小化到托盘 / 直接退出）的判定守卫。
-//
-// 这里只钉「什么情况下允许藏窗口」这一条：藏错了的后果比退出更严重——窗口和任务栏
-// 按钮一起消失，用户找不到程序，只能去任务管理器结束进程。多窗口下藏错还会在通知区
-// 堆出一串图标，每个只能唤回自己那个窗口。
+// window_close_test.go：托盘条件与单窗关闭时的应用级收尾。
 
 import (
+	"context"
 	"testing"
 
 	"datalens/internal/appconfig"
+	"datalens/internal/terminal"
+	"datalens/internal/watch"
+	"datalens/internal/windowreg"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func TestShouldHideOnClose(t *testing.T) {
@@ -38,5 +40,69 @@ func TestShouldHideOnClose(t *testing.T) {
 					tc.action, tc.portable, tc.force, tc.quitRequest, tc.shuttingDown, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestWindowCloseTeardown(t *testing.T) {
+	cases := []struct {
+		name        string
+		anotherMain bool
+		auxiliary   bool
+		exitsApp    bool
+	}{
+		{"另一主窗口仍打开", true, true, false},
+		{"最后主窗口带走辅助窗口", false, true, true},
+		{"唯一主窗口退出", false, false, true},
+	}
+	for _, tc := range cases {
+		for _, method := range []string{"普通关闭", "强制关闭"} {
+			t.Run(tc.name+"/"+method, func(t *testing.T) {
+				a := &App{
+					winReg:   windowreg.New[*application.WebviewWindow](),
+					Terminal: terminal.NewTerminal(terminal.Deps{}),
+					Watcher:  watch.NewWatcher(watch.Deps{}),
+				}
+				st := a.winReg.Add(windowSpec{Name: "main", Mode: windowModeMain})
+				var peer, auxiliary *windowState
+				if tc.anotherMain {
+					peer = a.winReg.Add(windowSpec{Name: "main-2", Mode: windowModeMain})
+				}
+				if tc.auxiliary {
+					auxiliary = a.winReg.Add(windowSpec{Name: "float", Mode: windowModeFloat})
+				}
+				if method == "强制关闭" {
+					a.ForceClose(context.Background())
+				} else if a.beforeCloseWindow(st) {
+					t.Fatal("没有未保存内容或后台任务时应允许关闭")
+				}
+				if got := a.teardownDone.Load(); got != tc.exitsApp {
+					t.Fatalf("应用级收尾 = %v，期望 %v", got, tc.exitsApp)
+				}
+				if auxiliary != nil && auxiliary.ForceClosed() != tc.exitsApp {
+					t.Fatalf("强制关闭辅助窗口 = %v，期望 %v", auxiliary.ForceClosed(), tc.exitsApp)
+				}
+				if peer != nil && peer.ForceClosed() {
+					t.Fatal("另一个主窗口应保留")
+				}
+			})
+		}
+	}
+}
+
+func TestWindowCloseWithUnsavedAuxiliary(t *testing.T) {
+	a := &App{
+		winReg:   windowreg.New[*application.WebviewWindow](),
+		Terminal: terminal.NewTerminal(terminal.Deps{}),
+		Watcher:  watch.NewWatcher(watch.Deps{}),
+	}
+	st := a.winReg.Add(windowSpec{Name: "main", Mode: windowModeMain})
+	auxiliary := a.winReg.Add(windowSpec{Name: "float", Mode: windowModeFloat})
+	auxiliary.SetDirty(true)
+	if !a.beforeCloseWindow(st) || a.teardownDone.Load() || auxiliary.ForceClosed() {
+		t.Fatal("最后一个主窗口普通关闭时应先确认辅助窗口的未保存内容")
+	}
+	a.ForceClose(context.Background())
+	if !a.teardownDone.Load() || !auxiliary.ForceClosed() || auxiliary.IsDirty() {
+		t.Fatal("确认强制关闭后应收尾并关闭辅助窗口")
 	}
 }

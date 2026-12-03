@@ -13,7 +13,6 @@ import (
 
 	"datalens/internal/appconfig"
 	"datalens/internal/clipboard"
-	"datalens/internal/cmdbridge"
 	"datalens/internal/launchargs"
 	"datalens/internal/shellexec"
 )
@@ -255,92 +254,4 @@ func (a *App) SetWindowBg(ctx context.Context, r, g, b int) {
 	if w != nil {
 		w.SetBackgroundColour(application.NewRGBA(clamp(r), clamp(g), clamp(b), 255))
 	}
-}
-
-// beforeCloseWindow 是单个窗口的关窗确认（v2 OnBeforeClose 的等价物）。
-func (a *App) beforeCloseWindow(st *windowState) bool {
-	if st == nil {
-		return false
-	}
-	isMain := st.Startup().Mode == windowModeMain
-	// 设置里选了「最小化到托盘」：点 X 只是把窗口藏起来，进程与后台任务全部照旧跑。
-	// 只有主窗口参与；且只在该窗口是最后一个主窗口时才藏（否则直接关掉本窗口）。
-	if a.convert == nil && isMain && traySupported() &&
-		shouldHideOnClose(a.closeAction, true, st.ForceClosed(), a.quitRequested.Load(), systemShuttingDown()) {
-		setMainWindow(st.Window())
-		a.hideToTray(st.Window())
-		return true
-	}
-	// 设置里选了「每次询问」（默认值）：点 X 弹三选一确认框（取消 / 退出应用 / 最小化到托盘）。
-	// 仅主窗口参与；非 Windows 无托盘能力时回落下面的 exit 逻辑（避免「最小化到托盘」藏了找不回）。
-	// 系统关机 / 显式退出 / 强制关闭时不能弹框卡住，直接走下面的放行分支。
-	if a.convert == nil && isMain && traySupported() && a.closeAction == appconfig.CloseActionAsk &&
-		!st.ForceClosed() && !a.quitRequested.Load() && !systemShuttingDown() {
-		if w := st.Window(); w != nil {
-			// 风险快照按「退出应用」口径（弹窗的「退出应用」走 ForceQuitAll，带走全部窗口与进程级任务）。
-			w.EmitEvent("close-choice", a.appQuitReasonSnapshot())
-			return true
-		}
-	}
-	// 关窗二次确认的依据不止「AI 回合进行中」：终端会话与 AI 后台命令作业都会随
-	// 进程退出被静默终止，一并计入。这些是进程级资源：只有「退出应用」的路径
-	// （最后一个主窗口 / 最后一个窗口）才真正带走它们——关掉中间某个主窗口时
-	// 任务还在别的窗口/进程里活着，不该用「关闭将终止这些任务」吓唬用户
-	//（审查 P2-3：v2 一窗一进程时文案准确，v3 同进程后口径要跟着收）。
-	// lastMain：关闭的是最后一个主窗口，即「退出应用」——会连带关掉浮窗/调试台；
-	// lastWindow：关闭后进程里没有窗口了（--ai-float / --debug-console 单独运行）。
-	lastMain := isMain && a.winReg.CountMain() <= 1
-	lastWindow := a.winReg.Count() <= 1
-	terms, bgJobs := 0, 0
-	if (isMain && lastMain) || lastWindow {
-		terms = a.Terminal.RunningSessionCount()
-		bgJobs = cmdbridge.RunningAIJobCount()
-	}
-	dirty, aiRunning := st.IsDirty(), st.IsAIRunning()
-	if lastMain {
-		// 退出应用会带走附属窗口：它们的未保存/AI 状态也要算进这次确认。
-		dirty = dirty || a.winReg.AnyDirty()
-		aiRunning = aiRunning || a.winReg.AnyAIRunning()
-	}
-	if st.ForceClosed() || (!dirty && !aiRunning && terms == 0 && bgJobs == 0) {
-		if lastMain || lastWindow {
-			// 先摘窗口再收口：teardown 可能要等 MCP 子进程 / 插件服务退出，
-			// 让用户盯着一个已经点了 X 的窗口等这档时间没有意义。
-			hideWindowsBeforeTeardown(a.winReg)
-			a.teardownAppServices()
-		}
-		if lastMain {
-			// 最后一个主窗口关闭 = 退出程序：应用级服务已收口，再带走附属窗口。
-			closeOtherWindows(a.winReg, st)
-		}
-		return false
-	}
-	if w := st.Window(); w != nil {
-		w.EmitEvent("confirm-close", map[string]interface{}{
-			"dirty": dirty, "aiRunning": aiRunning, "terms": terms, "bgJobs": bgJobs,
-		})
-	}
-	return true
-}
-
-func (a *App) ForceClose(ctx context.Context) {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil {
-		return
-	}
-	st.MarkForceClose()
-	st.SetDirty(false)
-	st.SetAIRunning(false)
-	isMain := st.Startup().Mode == windowModeMain
-	lastMain := isMain && a.winReg.CountMain() <= 1
-	lastWindow := a.winReg.Count() <= 1
-	if lastMain || lastWindow {
-		// 同 beforeCloseWindow：窗口先消失，收口（可能等子进程）在后面做。
-		hideWindowsBeforeTeardown(a.winReg)
-		a.teardownAppServices()
-	}
-	if lastMain {
-		closeOtherWindows(a.winReg, st)
-	}
-	closeWindow(st.Window())
 }

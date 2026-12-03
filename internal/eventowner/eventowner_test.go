@@ -1,8 +1,6 @@
 package eventowner
 
-// eventowner_test.go：归属表与载荷取字段（原根目录 event_owner_test.go 迁入，
-// 去掉依赖 App/winReg 的部分——那一段留在根的 window_route_test.go 之外，
-// 由 TestRegisterEventOwnerNeedsWindow 覆盖）。
+// eventowner_test.go：归属登记、容量上限与载荷字段解析。
 
 import (
 	"fmt"
