@@ -31,6 +31,18 @@ import {compactPreparationSessionId} from '../session/ai-compact-flow.ts';
 import {aiWorkspaceName, sessionsPending} from '../panel/pure-imports.ts';
 import {sessionMessageCount} from '../panel/pure-misc.ts';
 import {inlineEditOf, setInlineEdit} from '../chat/ai-inline-edit-state.ts';
+// B13 长尾函数迁入：纯函数与存储常量直连（与 `ai-panel.js` 用的是同一份实现）。
+import {aiNowId, aiTextOf} from '../core/ai-constants.ts';
+import {normalizeModelEntry, normalizeUsageConfig} from '../core/ai-config-model.ts';
+import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../../core/kv-store.ts';
+import {AI_SESSIONS_KEY, AI_STORAGE_MODE_KEY, AI_SESSION_MIGRATED_AT_KEY, AI_SESSION_MIGRATED_IDS_KEY, AI_LEGACY_KEEP_DAYS, AI_LEGACY_SESSION_LIMIT} from '../core/ai-constants.ts';
+import {normalizeSession} from '../session/ai-session-normalize.ts';
+import {isTransientSession, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
+import {inferSessionWorkspace} from '../panel/pure-imports.ts';
+// B13 批二：归档上限 / hydration 上限 / 失败文案等纯常量与纯函数直连。
+import {AI_ARCHIVE_LIMIT} from '../core/ai-constants.ts';
+import {pickEvictable} from '../session/ai-session-hydration.ts';
+import {sessionActivityTs} from '../session/ai-session-store.ts';
 
 export type SessionPorts = {
     /** 面板骨架（DOM 引用表）。 */
@@ -46,6 +58,10 @@ export type SessionPorts = {
         /** 活动会话 id（`activeSessionId()`：按窗口工作区分桶的那份）。 */
         activeId: () => string;
         hasLiveBgJob: (...args: any[]) => any;
+        /** B13：本地会话表与活动 id（只经端口现取，不存快照）。 */
+        list: () => any[];
+        readyCount: () => number;
+        armReady: (p: Promise<any>) => void;
     };
     /** 工作区归属与存储模式（`useDisk` 是「磁盘模式」判定，回退的写权租约靠它）。 */
     workspace: {
@@ -91,6 +107,10 @@ export type SessionPorts = {
         cancelOneShot: () => void;
         cancelCompactPreparation: (sessionId: string) => boolean;
         inboxWaiters: () => any;
+        /** B13：会话级流的镜像与回合状态广播（宿主持有）。 */
+        syncView: () => any;
+        onTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
+        clearUnread: (session: any) => void;
     };
     /** 写权租约与磁盘日志（回退是安全路径：没有租约就不裁历史）。 */
     lease: {
@@ -121,6 +141,9 @@ export type SessionPorts = {
     };
     /** 宿主人格化出口（面板 options 注入的那批：提示 / 确认 / 复制 / 右键菜单 / 审计）。 */
     host: {
+        /** B13：归档溢出提示 / 起轮失败文案 / 插件钩子与诊断日志。 */
+        archiveNotice: {notifyArchiveOverflow: (n: number) => void};
+        turnStartFailureText: (result: any, opts?: any) => string;
         flash: (...args: any[]) => void;
         askConfirm: (...args: any[]) => any;
         copyText: (...args: any[]) => any;
@@ -148,9 +171,21 @@ export type SessionPorts = {
     };
     /** 持久化出口：会话落盘 / 配置落盘 / 日志排队。 */
     persist: {
+        /** B13：hydrated LRU 的访问表 / 会话存储器 / 列表重画定时。 */
+        hydratedAccess: Map<string, number>;
+        store: {canStub: (s: any) => boolean; stubSession: (s: any) => boolean};
+        evictProtectedIds: () => Set<string>;
+        refreshTimer: {get: () => number; set: (v: number) => void};
+        renderList: () => void;
         sessions: () => void;
         config: () => void;
         queueLogSave: (session: any) => void;
+        /** B13：legacy 快照写失败的用户提示。 */
+        storageFailed: () => void;
+        /** B13：存储回退标记与写失败节流（活引用，不自持副本）。 */
+        fallback: {get: () => boolean};
+        failedAt: {get: () => number; set: (v: number) => void};
+        showNote: (text: string, isError?: boolean) => void;
     };
     /** 生成 / 压缩忙判定（回退的前置闸）。 */
     isBusy: (sessionId: string, opts: {includeCompactStarting?: boolean}) => boolean;
@@ -164,6 +199,26 @@ export type SessionPorts = {
 };
 
 export type SessionDomain = {
+    // B13 长尾函数（从 ai-panel.js 迁入，调用点沿用原名）。
+    defaultModelEntry: () => any;
+    defaultProfile: () => any;
+    storageMode: () => string;
+    legacySessionsRaw: () => any[];
+    loadLegacySessions: (rawList?: any) => any[];
+    migratedSessionIDs: () => Set<string>;
+    markMigratedSessionIDs: (ids: any[]) => void;
+    cleanupLegacySessions: () => void;
+    pickSessionToDrop: (list: any[], protectedId: string) => number;
+    persistLegacySessions: () => void;
+    effectiveStorageMode: () => string;
+    pushArchivedMessages: (session: any, moved: any[]) => number;
+    evictColdSessions: () => void;
+    scheduleSessionListRefresh: () => void;
+    notifyTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
+    attachStream: (next: any) => any;
+    detachStream: (next: any) => void;
+    flashTurnStartFailure: (result: any, opts?: any) => void;
+    startupHydrateTargets: () => any[];
     sessionList: any;
     sessionNavigation: any;
     sessionRewind: any;
@@ -400,5 +455,233 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         sessionUseDisk: () => ports.workspace.useDisk(),
     });
 
-    return {sessionList: sessionListMod, sessionNavigation: sessionNav, sessionRewind, composerDrafts, sessionHistory};
+// ---------- B13 长尾函数体（配置默认 / 存储模式 / legacy 会话加载与淘汰）----------
+    function defaultModelEntry() {
+        // autoFilled=true：新条目还没被手改，填模型 ID 时允许配置表接管窗口/能力
+        return normalizeModelEntry({autoFilled: true}, () => aiNowId('model-'));
+    }
+
+    function defaultProfile() {
+        return {
+            id: aiNowId('profile-'),
+            name: '配置',
+            provider: 'openai',
+            baseURL: '',
+            apiKey: '',
+            temperature: 0.7,
+            proxy: '',
+            extraHeaders: {},
+            models: [defaultModelEntry()],
+            lastModelId: '',
+            // 额度查询配置（cc-switch 式账号额度外显）：归一化进 ai-config-model
+            usage: normalizeUsageConfig(null),
+            // 旧字段镜像（仅旧版本 exe 回滚时读取）
+            model: '',
+            maxTokens: 4096,
+            thinking: false,
+            thinkingBudget: 8000,
+            reasoningEffort: '',
+            contextWindow: 128000,
+        };
+    }
+
+    function storageMode() {
+        return kvGet(AI_STORAGE_MODE_KEY) === 'legacy' ? 'legacy' : 'disk';
+    }
+
+    function legacySessionsRaw() {
+        const raw = kvGetJson(AI_SESSIONS_KEY, []);
+        return Array.isArray(raw) ? raw : [];
+    }
+
+    function loadLegacySessions(rawList?: any): any[] {
+        const raw: any[] = Array.isArray(rawList) ? rawList : legacySessionsRaw();
+        const out: any[] = [];
+        const seen = new Set<string>();
+        raw.forEach((item, index) => {
+            const session = normalizeSession(item, index);
+            if (!session) return;
+            // 临时会话只在本次运行内可见（磁盘侧由 ai-session-disk 的 keepMeta 滤掉）：
+            // legacy / 磁盘不可用回退模式同样不能把它们带回来，否则「关掉应用就没了」不成立
+            // （而且下面会把空 workspace 的会话回填成工作区，等于把它收养进工作区）。
+            if (isTransientSession(session)) return;
+            let id = session.id;
+            let suffix = 2;
+            while (seen.has(id)) id = session.id + '-' + suffix++;
+            session.id = id;
+            seen.add(id);
+            out.push(session);
+        });
+        while (out.length > AI_LEGACY_SESSION_LIMIT) {
+            out.splice(pickSessionToDrop(out, ports.sessions.activeId()), 1);
+        }
+        // 老会话没有 workspace：用其他会话已知的工作区 + 本会话的变更路径做一次温和回填。
+        const knownWorkspaces: string[] = [];
+        for (const session of out) {
+            if (session.workspace && !knownWorkspaces.includes(session.workspace)) knownWorkspaces.push(session.workspace);
+        }
+        for (const session of out) {
+            // 无工作区会话要持久保留，但不能在 legacy 回填里被收养进工作区（临时会话已在上面滤掉）
+            if (!session.workspace && !isNoWorkspaceSession(session)) {
+                session.workspace = inferSessionWorkspace(session, knownWorkspaces);
+            }
+        }
+        return out;
+    }
+
+    function migratedSessionIDs() {
+        const raw = kvGetJson(AI_SESSION_MIGRATED_IDS_KEY, []);
+        return new Set(Array.isArray(raw) ? raw.map((id) => aiTextOf(id)).filter(Boolean) : []);
+    }
+
+    function markMigratedSessionIDs(ids: any[]): void {
+        const set = migratedSessionIDs();
+        for (const id of ids || []) if (id) set.add(aiTextOf(id));
+        // 只留最近 2000 条：迁移标记是尽力而为的去重辅助，写不进不影响迁移本身
+        kvSetJson(AI_SESSION_MIGRATED_IDS_KEY, Array.from(set).slice(-2000));
+    }
+
+    function cleanupLegacySessions() {
+        if (storageMode() === 'legacy') return;
+        const at = Number(kvGet(AI_SESSION_MIGRATED_AT_KEY)) || 0;
+        if (!at || Date.now() - at < AI_LEGACY_KEEP_DAYS * 86400000) return;
+        kvRemove(AI_SESSIONS_KEY);
+        kvRemove(AI_SESSION_MIGRATED_IDS_KEY);
+    }
+
+    function pickSessionToDrop(list: any[], protectedId: string): number {
+        if (!list.length) return -1;
+        const oldest = (pool: any[]): number => {
+            let best = -1;
+            let bestAt = Infinity;
+            pool.forEach((session, index) => {
+                const at = sessionListMod.sessionActivity(session) || Number(session.createdAt) || 0;
+                if (at < bestAt) {
+                    bestAt = at;
+                    best = index;
+                }
+            });
+            return best;
+        };
+        const archivedIndexes: number[] = [];
+        const liveIndexes: number[] = [];
+        list.forEach((session, index) => {
+            (session && session.archivedAt ? archivedIndexes : liveIndexes).push(index);
+        });
+        const archivedPick = oldest(archivedIndexes.map((index) => list[index]));
+        if (archivedPick >= 0) return archivedIndexes[archivedPick];
+        const safeLive = liveIndexes.filter((index) => !protectedId || list[index].id !== protectedId);
+        const pick = oldest(safeLive.map((index) => list[index]));
+        if (pick >= 0) return safeLive[pick];
+        return safeLive.length ? safeLive[0] : (liveIndexes[0] ?? 0);
+    }
+
+    function persistLegacySessions() {
+        let payload;
+        try {
+            // 下划线开头的字段是内存态的临时字段，不进整包快照（replacer 不能丢，kvSetJson 不支持）
+            payload = JSON.stringify(ports.sessions.list(), (key, value) => (
+                key && key.startsWith('_') ? undefined : value
+            ));
+        } catch (e) {
+            ports.persist.storageFailed(); // 序列化失败：退化为只留内存态，并提示用户
+            ports.persist.config();
+            return;
+        }
+        if (!kvSet(AI_SESSIONS_KEY, payload)) ports.persist.storageFailed(); // 配额满 / 隐私模式
+        ports.persist.config();
+    }
+
+// ---------- B13 长尾函数体（批二：淘汰 / 流注册表 / hydration / 归档）----------
+    // 这两个上限原本是 ai-panel.js 的局部 const，随本批迁入（仅本闭包读者）。
+    const AI_STARTUP_HYDRATE = 12;
+    const AI_HYDRATED_MAX = 8;
+    function effectiveStorageMode() {
+        return ports.persist.fallback.get() ? 'legacy' : storageMode();
+    }
+
+    function pushArchivedMessages(session: any, moved: any[]): number {
+        if (!session || !moved || !moved.length) return 0;
+        const list = (session.archived || []).concat(moved);
+        const overflow = Math.max(0, list.length - AI_ARCHIVE_LIMIT);
+        session.archived = overflow ? list.slice(-AI_ARCHIVE_LIMIT) : list;
+        // _archivedMids 必须与 archived 同长同序：整份重写按位置取 mid，错位会给归档消息
+        // 分配别人的 mid（重复追加 / truncate 截错内容）。
+        if (Array.isArray(session._archivedMids)) {
+            session._archivedMids = session.archived.map((message: any) => aiTextOf(message && message._mid));
+        }
+        if (overflow) ports.host.archiveNotice.notifyArchiveOverflow(overflow);
+        return overflow;
+    }
+
+    function evictColdSessions() {
+        // legacy 模式的「列表」就是 localStorage 全量快照，没有懒加载这一层，不参与淘汰。
+        if (!ports.workspace.useDisk()) return;
+        const victims = pickEvictable({
+            sessions: ports.sessions.list(),
+            max: AI_HYDRATED_MAX,
+            protectedIds: ports.persist.evictProtectedIds(),
+            accessOf: (id) => Number(ports.persist.hydratedAccess.get(String(id))) || 0,
+            canEvict: (session) => ports.persist.store.canStub(session),
+        });
+        for (const session of victims) {
+            if (ports.persist.store.stubSession(session)) ports.persist.hydratedAccess.delete(String(session.id));
+        }
+    }
+
+    function scheduleSessionListRefresh() {
+        if (ports.persist.refreshTimer.get()) return;
+        ports.persist.refreshTimer.set(setTimeout(() => {
+            ports.persist.refreshTimer.set(0);
+            ports.persist.renderList();
+        }, 150));
+    }
+
+    function notifyTurnState(running: boolean, sessionId: string, isCurrent: boolean): void {
+        if (!ports.runtime.onTurnState) return;
+        try { ports.runtime.onTurnState(!!running, sessionId || '', !!isCurrent); } catch (e) {}
+    }
+
+    function attachStream(next: any): any {
+        ports.runtime.streams.set(next.sessionId, next);
+        // 正在看的会话开始新一轮：上一轮留下的「已完成未查看」已经没有意义，
+        // 否则列表里会先显示绿点、要等用户再点一次条目才变成运行中。
+        const viewed = ports.sessions.current();
+        if (viewed && viewed.id === next.sessionId) ports.runtime.clearUnread(viewed);
+        ports.runtime.syncView();
+        ports.runtime.onTurnState(true, next.sessionId, !!(viewed && viewed.id === next.sessionId));
+        return next;
+    }
+
+    function detachStream(next: any): void {
+        if (next && ports.runtime.streams.get(next.sessionId) === next) ports.runtime.streams.delete(next.sessionId);
+        ports.runtime.syncView();
+        if (next) {
+            const viewed = ports.sessions.current();
+            ports.runtime.onTurnState(false, next.sessionId, !!(viewed && viewed.id === next.sessionId));
+        }
+    }
+
+    function flashTurnStartFailure(result: any, opts?: any): void {
+        const text = ports.host.turnStartFailureText(result, opts);
+        if (text) ports.host.flash(text, true);
+    }
+
+    function startupHydrateTargets() {
+        const out: any[] = [];
+        const active = ports.sessions.list().find((session) => session.id === ports.sessions.activeId());
+        if (active && active._stub) out.push(active);
+        const recent = ports.sessions.list().slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
+        for (const session of recent) {
+            if (out.length >= AI_STARTUP_HYDRATE) break;
+            if (session._stub && !out.includes(session)) out.push(session);
+        }
+        return out;
+    }
+
+    return {sessionList: sessionListMod, sessionNavigation: sessionNav, sessionRewind, composerDrafts, sessionHistory,
+        defaultModelEntry, defaultProfile, storageMode, legacySessionsRaw, loadLegacySessions,
+        migratedSessionIDs, markMigratedSessionIDs, cleanupLegacySessions, pickSessionToDrop, persistLegacySessions,
+        effectiveStorageMode, pushArchivedMessages, evictColdSessions, scheduleSessionListRefresh,
+        notifyTurnState, attachStream, detachStream, flashTurnStartFailure, startupHydrateTargets};
 }

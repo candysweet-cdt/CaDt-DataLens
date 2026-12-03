@@ -1128,37 +1128,10 @@ export function createAIPanel(options) {
 
     // ---------- 配置与会话持久化 ----------
 
-    function defaultModelEntry() {
-        // autoFilled=true：新条目还没被手改，填模型 ID 时允许配置表接管窗口/能力
-        return normalizeModelEntry({autoFilled: true}, () => aiNowId('model-'));
-    }
-
+    // defaultModelEntry() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 账号（profile）保存连接信息；模型条目放 models[]，每条有独立窗口/能力/推理配置。
     // 旧版单模型字段由 migrateAccountModels 迁移并回写镜像。
-    function defaultProfile() {
-        return {
-            id: aiNowId('profile-'),
-            name: '配置',
-            provider: 'openai',
-            baseURL: '',
-            apiKey: '',
-            temperature: 0.7,
-            proxy: '',
-            extraHeaders: {},
-            models: [defaultModelEntry()],
-            lastModelId: '',
-            // 额度查询配置（cc-switch 式账号额度外显）：归一化进 ai-config-model
-            usage: normalizeUsageConfig(null),
-            // 旧字段镜像（仅旧版本 exe 回滚时读取）
-            model: '',
-            maxTokens: 4096,
-            thinking: false,
-            thinkingBudget: 8000,
-            reasoningEffort: '',
-            contextWindow: 128000,
-        };
-    }
-
+    // defaultProfile() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
 
     // 配置持久化的 11 个元数据（fallback / loaded / sealed / 三条基线 / 写链 / 世代）
     // 全部随 cfgWriter 迁到 ai/config/ai-config-writer.ts；宿主只保留 config 值本身。
@@ -1529,82 +1502,21 @@ export function createAIPanel(options) {
 
     // ---------- 存储模式与会话加载 ----------
 
-    function storageMode() {
-        return kvGet(AI_STORAGE_MODE_KEY) === 'legacy' ? 'legacy' : 'disk';
-    }
-
+    // storageMode() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     let storageFallback = false;
-    function effectiveStorageMode() {
-        return storageFallback ? 'legacy' : storageMode();
-    }
-
-    function legacySessionsRaw() {
-        const raw = kvGetJson(AI_SESSIONS_KEY, []);
-        return Array.isArray(raw) ? raw : [];
-    }
-
-    function loadLegacySessions(rawList) {
-        const raw = Array.isArray(rawList) ? rawList : legacySessionsRaw();
-        const out = [];
-        const seen = new Set();
-        raw.forEach((item, index) => {
-            const session = normalizeSession(item, index);
-            if (!session) return;
-            // 临时会话只在本次运行内可见（磁盘侧由 ai-session-disk 的 keepMeta 滤掉）：
-            // legacy / 磁盘不可用回退模式同样不能把它们带回来，否则「关掉应用就没了」不成立
-            // （而且下面会把空 workspace 的会话回填成工作区，等于把它收养进工作区）。
-            if (isTransientSession(session)) return;
-            let id = session.id;
-            let suffix = 2;
-            while (seen.has(id)) id = session.id + '-' + suffix++;
-            session.id = id;
-            seen.add(id);
-            out.push(session);
-        });
-        while (out.length > AI_LEGACY_SESSION_LIMIT) {
-            out.splice(pickSessionToDrop(out, activeSessionId()), 1);
-        }
-        // 老会话没有 workspace：用其他会话已知的工作区 + 本会话的变更路径做一次温和回填。
-        const knownWorkspaces = [];
-        for (const session of out) {
-            if (session.workspace && !knownWorkspaces.includes(session.workspace)) knownWorkspaces.push(session.workspace);
-        }
-        for (const session of out) {
-            // 无工作区会话要持久保留，但不能在 legacy 回填里被收养进工作区（临时会话已在上面滤掉）
-            if (!session.workspace && !isNoWorkspaceSession(session)) {
-                session.workspace = inferSessionWorkspace(session, knownWorkspaces);
-            }
-        }
-        return out;
-    }
-
+    // effectiveStorageMode() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
+    // legacySessionsRaw() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
+    // loadLegacySessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     function loadAISessions() {
         const out = loadLegacySessions();
         if (!out.length) out.push(makeSessionWithRoot());
         return out;
     }
 
-    function migratedSessionIDs() {
-        const raw = kvGetJson(AI_SESSION_MIGRATED_IDS_KEY, []);
-        return new Set(Array.isArray(raw) ? raw.map((id) => aiTextOf(id)).filter(Boolean) : []);
-    }
-
-    function markMigratedSessionIDs(ids) {
-        const set = migratedSessionIDs();
-        for (const id of ids || []) if (id) set.add(aiTextOf(id));
-        // 只留最近 2000 条：迁移标记是尽力而为的去重辅助，写不进不影响迁移本身
-        kvSetJson(AI_SESSION_MIGRATED_IDS_KEY, Array.from(set).slice(-2000));
-    }
-
+    // migratedSessionIDs() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
+    // markMigratedSessionIDs() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 旧 localStorage 数据保留 30 天供回退；到期后清理（回退开关置 legacy 时不清理）。
-    function cleanupLegacySessions() {
-        if (storageMode() === 'legacy') return;
-        const at = Number(kvGet(AI_SESSION_MIGRATED_AT_KEY)) || 0;
-        if (!at || Date.now() - at < AI_LEGACY_KEEP_DAYS * 86400000) return;
-        kvRemove(AI_SESSIONS_KEY);
-        kvRemove(AI_SESSION_MIGRATED_IDS_KEY);
-    }
-
+    // cleanupLegacySessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     let sessionStoreErrorAt = 0;
     function notifySessionStoreError(error) {
         const text = String((error && error.message) || error || '');
@@ -1945,18 +1857,7 @@ export function createAIPanel(options) {
     // 与 dsh 一致：列表永不打开冷日志，只有「要用」的才读正文。
     const AI_STARTUP_HYDRATE = 12;
 
-    function startupHydrateTargets() {
-        const out = [];
-        const active = sessionList().find((session) => session.id === activeSessionId());
-        if (active && active._stub) out.push(active);
-        const recent = sessionList().slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
-        for (const session of recent) {
-            if (out.length >= AI_STARTUP_HYDRATE) break;
-            if (session._stub && !out.includes(session)) out.push(session);
-        }
-        return out;
-    }
-
+    // startupHydrateTargets() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     async function hydrateStartupSessions() {
         const targets = startupHydrateTargets();
         if (!targets.length) return;
@@ -2052,14 +1953,7 @@ export function createAIPanel(options) {
 
     // 补水会改变列表上的「待审批 / 计划待批准」徽标：攒一下再画，别每条都整树重建
     let listRefreshTimer = 0;
-    function scheduleSessionListRefresh() {
-        if (listRefreshTimer) return;
-        listRefreshTimer = setTimeout(() => {
-            listRefreshTimer = 0;
-            renderSessionList();
-        }, 150);
-    }
-
+    // scheduleSessionListRefresh() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // ---------- 已水合会话的 LRU 淘汰 ----------
     // 正文（messages / archived + 图片 base64 + _mids / _fps 索引）水合后原本永久驻留：
     // 点开过 / 被后台唤醒过 / 子代理或编排会话跑过的会话全留在内存里，磁盘 638 MB 的数据
@@ -2108,21 +2002,7 @@ export function createAIPanel(options) {
         return ids;
     }
 
-    function evictColdSessions() {
-        // legacy 模式的「列表」就是 localStorage 全量快照，没有懒加载这一层，不参与淘汰。
-        if (!sessionUseDisk()) return;
-        const victims = pickEvictable({
-            sessions: sessionList(),
-            max: AI_HYDRATED_MAX,
-            protectedIds: evictProtectedIds(),
-            accessOf: (id) => Number(hydratedAccess.get(String(id))) || 0,
-            canEvict: (session) => sessionStore.canStub(session),
-        });
-        for (const session of victims) {
-            if (sessionStore.stubSession(session)) hydratedAccess.delete(String(session.id));
-        }
-    }
-
+    // evictColdSessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 攒到下一拍执行：switchSession 里 await 期间 renderTarget / 临时态已恢复，
     // 不会把「正在切的会话」误判成冷会话。
     function scheduleEvict() {
@@ -2136,20 +2016,7 @@ export function createAIPanel(options) {
     }
 
     // 归档入栈：超过 AI_ARCHIVE_LIMIT 会丢弃最旧的归档，这里主动提示，避免静默。
-    function pushArchivedMessages(session, moved) {
-        if (!session || !moved || !moved.length) return 0;
-        const list = (session.archived || []).concat(moved);
-        const overflow = Math.max(0, list.length - AI_ARCHIVE_LIMIT);
-        session.archived = overflow ? list.slice(-AI_ARCHIVE_LIMIT) : list;
-        // _archivedMids 必须与 archived 同长同序：整份重写按位置取 mid，错位会给归档消息
-        // 分配别人的 mid（重复追加 / truncate 截错内容）。
-        if (Array.isArray(session._archivedMids)) {
-            session._archivedMids = session.archived.map((message) => aiTextOf(message && message._mid));
-        }
-        if (overflow) archiveNotice.notifyArchiveOverflow(overflow);
-        return overflow;
-    }
-
+    // pushArchivedMessages() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 归档溢出提示（含 30 秒节流）在 ai/session/ai-archive-notice.ts：时间戳随实现走。
     const archiveNotice = createArchiveNotice({
         ui: {
@@ -2164,50 +2031,9 @@ export function createAIPanel(options) {
 
     // 仅 legacy 回退路径使用：旧 localStorage 整包容量有限，需要淘汰。
     // 优先已归档里最久没动的，其次最久没动的非归档会话。
-    function pickSessionToDrop(list, protectedId) {
-        if (!list.length) return -1;
-        const oldest = (pool) => {
-            let best = -1;
-            let bestAt = Infinity;
-            pool.forEach((session, index) => {
-                const at = sessionActivity(session) || Number(session.createdAt) || 0;
-                if (at < bestAt) {
-                    bestAt = at;
-                    best = index;
-                }
-            });
-            return best;
-        };
-        const archivedIndexes = [];
-        const liveIndexes = [];
-        list.forEach((session, index) => {
-            (session && session.archivedAt ? archivedIndexes : liveIndexes).push(index);
-        });
-        const archivedPick = oldest(archivedIndexes.map((index) => list[index]));
-        if (archivedPick >= 0) return archivedIndexes[archivedPick];
-        const safeLive = liveIndexes.filter((index) => !protectedId || list[index].id !== protectedId);
-        const pick = oldest(safeLive.map((index) => list[index]));
-        if (pick >= 0) return safeLive[pick];
-        return safeLive.length ? safeLive[0] : (liveIndexes[0] ?? 0);
-    }
-
+    // pickSessionToDrop() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     let storageFailAt = 0;
-    function persistLegacySessions() {
-        let payload;
-        try {
-            // 下划线开头的字段是内存态的临时字段，不进整包快照（replacer 不能丢，kvSetJson 不支持）
-            payload = JSON.stringify(sessionList(), (key, value) => (
-                key && key.startsWith('_') ? undefined : value
-            ));
-        } catch (e) {
-            notifyStorageFailed(); // 序列化失败：退化为只留内存态，并提示用户
-            cfgWriter.save();
-            return;
-        }
-        if (!kvSet(AI_SESSIONS_KEY, payload)) notifyStorageFailed(); // 配额满 / 隐私模式
-        cfgWriter.save();
-    }
-
+    // persistLegacySessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     function sessionUseDisk() {
         return isSessionListLoaded() && effectiveStorageMode() === 'disk';
     }
@@ -2334,32 +2160,10 @@ export function createAIPanel(options) {
     }
 
     // 回合运行态广播：异常必须吞掉，宿主回调不能影响流本身的生命周期。
-    function notifyTurnState(running, sessionId, isCurrent) {
-        if (!onTurnStateChange) return;
-        try { onTurnStateChange(!!running, sessionId || '', !!isCurrent); } catch (e) {}
-    }
-
+    // notifyTurnState() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 注册 / 注销会话流，并立即刷新镜像与 composer 状态。
-    function attachStream(next) {
-        streams.set(next.sessionId, next);
-        // 正在看的会话开始新一轮：上一轮留下的「已完成未查看」已经没有意义，
-        // 否则列表里会先显示绿点、要等用户再点一次条目才变成运行中。
-        const viewed = currentSession();
-        if (viewed && viewed.id === next.sessionId) clearSessionUnread(viewed);
-        syncStreamView();
-        notifyTurnState(true, next.sessionId, !!(viewed && viewed.id === next.sessionId));
-        return next;
-    }
-
-    function detachStream(next) {
-        if (next && streams.get(next.sessionId) === next) streams.delete(next.sessionId);
-        syncStreamView();
-        if (next) {
-            const viewed = currentSession();
-            notifyTurnState(false, next.sessionId, !!(viewed && viewed.id === next.sessionId));
-        }
-    }
-
+    // attachStream() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
+    // detachStream() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // ---------- 多实例回合租约 ----------
     // 拿到 lease 才能改会话/落盘；终态写盘完成后才释放。写盘失败时保持租约并定时重试释放，
     // 宁可让资源暂时不可写，也不交接半成品（详见 multi-instance-sync.md）。
@@ -2486,11 +2290,7 @@ export function createAIPanel(options) {
 
     // 起轮失败的用户提示（薄壳）：文案本体在 turnStartFailureText，写状态栏 + 标红。
     // opts 透传给文案函数（编辑保存传 context:'inline-edit'）。
-    function flashTurnStartFailure(result, opts) {
-        const text = turnStartFailureText(result, opts);
-        if (text) flash(text, true);
-    }
-
+    // flashTurnStartFailure() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // ---------- 每会话系统提示词缓存 ----------
     // 缓存本体在 state/ai-prompt-cache-service.ts（promptSvc）：占用估算用的是「这一轮真会
     // 发给模型的系统提示词」，A 会话的注入上下文（工作区 / 附件 / 记忆）不能拿去估 B 会话，
@@ -2903,7 +2703,7 @@ export function createAIPanel(options) {
         el,
         els: {list: sessionListEl, filterBtn: sessionFilterBtn, filterRow: sessionFilterRow, filterInput: sessionFilterInput},
         ui: aiUiPort,
-        sessions: {current: () => currentSession(), byId: (id) => sessionById(id), activeId: () => activeSessionId(), hasLiveBgJob: (...args) => sessionHasLiveBgJob(...args)},
+        sessions: {current: () => currentSession(), byId: (id) => sessionById(id), activeId: () => activeSessionId(), hasLiveBgJob: (...args) => sessionHasLiveBgJob(...args), list: () => sessionList(), readyCount: () => sessionListReady(), armReady: (p) => armSessionListReady(p)},
         workspace: {
             pathOf: (session) => sessionWorkspacePath(session),
             windowPath: () => windowWorkspacePath(),
@@ -2938,6 +2738,7 @@ export function createAIPanel(options) {
             stopGeneration: (...args) => stopGeneration(...args),
             cancelStartingTurn: (...args) => cancelStartingTurn(...args),
             compactOf: (sessionId) => compactOf(sessionId),
+            syncView: () => syncStreamView(), onTurnState: (running, sid, isCurrent) => onTurnStateChange && onTurnStateChange(running, sid, isCurrent), clearUnread: (sess) => clearSessionUnread(sess),
             cancelOneShot: (...args) => cancelOneShot(...args),
             cancelCompactPreparation: (...args) => cancelCompactPreparation(...args),
             inboxWaiters: () => inboxWaiters,
@@ -2968,6 +2769,7 @@ export function createAIPanel(options) {
             openOrchestrationTab,
         },
         host: {
+            archiveNotice, turnStartFailureText: (r, o) => turnStartFailureText(r, o),
             flash: (...args) => flash(...args),
             askConfirm: (...args) => askConfirm(...args),
             copyText: (...args) => copyText(...args),
@@ -2986,7 +2788,7 @@ export function createAIPanel(options) {
             switchListeners: (sid) => notifySessionSwitchListeners(sid),
             sideChatHosts: (sid) => notifySideChatHosts(sid),
         },
-        persist: {sessions: () => persistSessions(), config: () => cfgWriter.save(), queueLogSave: (session) => queueLogSave(session)},
+        persist: {hydratedAccess, store: sessionStore, evictProtectedIds: () => evictProtectedIds(), refreshTimer: {get: () => listRefreshTimer, set: (v) => { listRefreshTimer = v; }}, renderList: () => renderSessionList(), sessions: () => persistSessions(), config: () => cfgWriter.save(), queueLogSave: (session) => queueLogSave(session), storageFailed: () => notifyStorageFailed(), fallback: {get: () => storageFallback}, failedAt: {get: () => storageFailAt, set: (v) => { storageFailAt = v; }}, showNote: (text, isError) => showNote(text, isError)},
         isBusy: (sessionId, opts) => isSessionBusy(sessionId, opts),
         backend,
         schedule: () => scheduleMod,
@@ -2997,6 +2799,9 @@ export function createAIPanel(options) {
     // sessionRewind / composerDrafts / sessionNav。
     const {sessionList: sessionListMod, sessionHistory: sessionHistoryMod, sessionRewind} = sessionDomain;
     const {composerDrafts, sessionNavigation: sessionNav} = sessionDomain;
+    // B13：长尾函数体从 sessionDomain 解构沿用原名（下游调用点零改动）。
+    const {defaultModelEntry, defaultProfile, storageMode, legacySessionsRaw, loadLegacySessions, migratedSessionIDs, markMigratedSessionIDs, cleanupLegacySessions, pickSessionToDrop, persistLegacySessions} = sessionDomain;
+    const {effectiveStorageMode, pushArchivedMessages, evictColdSessions, scheduleSessionListRefresh, notifyTurnState, attachStream, detachStream, flashTurnStartFailure, startupHydrateTargets} = sessionDomain;
     const renderProfileSelect = () => sessionListMod.renderProfileSelect();
     const sessionActivity = (...args) => sessionListMod.sessionActivity(...args);
     const setSessionUnread = (...args) => sessionListMod.setSessionUnread(...args);

@@ -122,8 +122,11 @@ test('接线：同一文档重新激活也要解开收起态（单例虚拟文�
 test('接线：AI 面板在流注册/注销处广播回合状态', () => {
     const code = read('src/ai/ai-panel.js');
     assert.match(code, /const onTurnStateChange = typeof opts\.onTurnStateChange/, '未接宿主回调');
-    assert.match(code, /notifyTurnState\(true, next\.sessionId/, 'attachStream 未广播回合开始');
-    assert.match(code, /notifyTurnState\(false, next\.sessionId/, 'detachStream 未广播回合结束');
+    // B13：attachStream / detachStream 函数体已迁进 compose/session-factory.ts。
+    const factory = read('src/ai/compose/session-factory.ts');
+    assert.match(factory, /onTurnState\(true, next\.sessionId/, 'attachStream 未广播回合开始');
+    assert.match(factory, /onTurnState\(false, next\.sessionId/, 'detachStream 未广播回合结束');
+    assert.match(code, /onTurnState: \(running, sid, isCurrent\)/, '主文件未把宿主广播回调接进 sessionDomain 端口');
 });
 
 test('接线：设置页开关四处齐全', () => {

@@ -76,7 +76,9 @@ test('兜底：archived 失败原因统一成中文文案，不露裸 reason 码
     assert.match(text, /'该会话已归档，取消归档后再发送'/);
     assert.match(text, /'发送失败：' \+ \(result\.reason \|\| 'unknown'\)/,
         '通用兜底仍在，archived 已在前面 return，不会走到「发送失败：archived」');
-    const flash = sliceFunction(panel, 'function flashTurnStartFailure(result, opts) {');
+    // B13：flashTurnStartFailure 函数体已迁进 compose/session-factory.ts，按新落点断言。
+    const sessionFactory = readFileSync(new URL('../../src/ai/compose/session-factory.ts', import.meta.url), 'utf8');
+    const flash = sliceFunction(sessionFactory, 'function flashTurnStartFailure(');
     assert.match(flash, /turnStartFailureText\(result, opts\)/);
     assert.match(flash, /flash\(text, true\)/);
     // 编辑保存（2026-11-27 收口）：不再自建 reason 表，整条失败链复用主表 + 编辑语境
