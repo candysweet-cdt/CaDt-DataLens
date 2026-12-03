@@ -266,8 +266,9 @@ test('代码块工具条：思考链走 noBar 不建「语言 + 复制」栏，�
     const answer = cards.slice(cards.indexOf('function enhanceAnswerBody'), cards.indexOf('function codeBlockLanguage'));
     assert.match(answer, /enhanceAICodeBlocks\(root\)\s*;/, '正文增强链必须调用默认带条版本');
 
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    assert.match(panel, /enhanceAICodeBlocks\(body, \{noBar: true\}\)/,
+    // B14：思考体渲染（renderThinkBody）已迁进 compose/chat-factory.ts
+    const factory = readFileSync(new URL('../../../src/ai/compose/chat-factory.ts', import.meta.url), 'utf8');
+    assert.match(factory, /enhanceAICodeBlocks\(body, \{noBar: true\}\)/,
         '思考链必须走 noBar——「js + 复制」栏在弱化的思考区里很突兀');
 });
 

@@ -148,3 +148,9 @@ export function patchErrorText(code: any, message: any, detail: any, retryable: 
     if (detail) lines.push(detail);
     return lines.join('\n');
 }
+
+// 消息懒加载窗口的两档预算（B14 从 ai-panel.js 闭包提到此处）：每会话记录当前渲染窗口
+// 起点，首屏至少覆盖约 1M tokens 上下文，上滑触顶再往前补一屏。宿主（面板）与
+// compose/chat-factory.ts 共用同一份，避免两处各写一个常数。
+export const AI_RENDER_INITIAL_TOKENS = 1000000;
+export const AI_RENDER_STEP_TOKENS = 250000;

@@ -119,6 +119,8 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     const messageRender = read('../../../src/ai/chat/ai-message-render.ts');
     const composer = read('../../../src/ai/chat/ai-composer.ts');
     const context = read('../../../src/ai/core/ai-system-context.ts');
+    // B14：消息区右键菜单（「引用所选到输入框」）已迁进 compose/chat-factory.ts
+    const chatFactory = read('../../../src/ai/compose/chat-factory.ts');
     assert.ok(panel.includes('quoteMarkupFromAttachments(attached)'));
     // 引用不进 <attachments> 的过滤已收口到 ai-quote.js 的 groupAttachmentsForTurn
     // （2026-11-27），panel 只调共享函数；分组函数排除 message_quote 由上面的纯函数测试锁住
@@ -135,11 +137,11 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     assert.ok(messageRender.includes('splitTurnReminderPrefix(message.content'), '用户气泡路径');
     assert.ok(inlineEdit.includes('splitQuotePrefix(parsedReminder.body)'), '编辑重发要拆引用块');
     assert.ok(messageRender.includes('excerpt.dataset.tip = quote.text'));
-    assert.ok(panel.includes('引用所选到输入框'));
+    assert.ok(chatFactory.includes('引用所选到输入框'));
     // 右键菜单图标语义：复制类用 copy、引用类用 quote、全选补 select-all，不再四个都挂同一个图标
-    assert.ok(panel.includes("label: '复制所选', shortcut: 'Ctrl+C', icon: 'copy'"));
-    assert.ok(panel.includes("label: '引用所选到输入框', icon: 'quote'"));
-    assert.ok(panel.includes("label: '全选对话', icon: 'select-all'"));
+    assert.ok(chatFactory.includes("label: '复制所选', shortcut: 'Ctrl+C', icon: 'copy'"));
+    assert.ok(chatFactory.includes("label: '引用所选到输入框', icon: 'quote'"));
+    assert.ok(chatFactory.includes("label: '全选对话', icon: 'select-all'"));
     const icons = read('../../../src/core/icons.ts');
     assert.ok(icons.includes("'quote':"));
     // 引用走专用卡片分支（ai-chip-quote），不再套 attachmentChipPrefix 的单行前缀
