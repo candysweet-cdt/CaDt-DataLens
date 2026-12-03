@@ -4,6 +4,20 @@
 > 返回总入口：[repo-layout.md](../repo-layout.md)；其余分册：[Go 后端](go.md) · [前端](frontend.md) · [docs](docs.md)
 
 ## 前端 `frontend/`
+> **2026-12 域内分层**（方案 `finished-plans/frontend-structure-v2.md`）：6 个扁平大域已按功能簇分子目录，**下面各域的逐文件清单仍按旧扁平路径写**——文件名不变，位置按这张表找；域根只留入口编排件（`createXxxUI` 之类）。
+>
+> | 域 | 根（入口 / 装配件） | 子目录 |
+> | --- | --- | --- |
+> | `settings/` | `settings-ui.ts` | `panes/` 设置页与面板 · `controls/` 控件增强 · `runtime/` 树 / 搜索 / 同步 / 对话框 / 绑定 |
+> | `shell/` | 15 个装配件与事件出口（`app-pages-host` / `ai-panel-*` / `global-keydown` / `mode-switch` …） | `actions/` 应用动作 bundle · `titlebar/` 标题栏与菜单 · `palette/` 命令面板与快切 · `sessions/` 会话与标签恢复 · `windows/` 窗口形态 · `drop/` 拖放 · `workspace/` 工作区动作 |
+> | `editor/` | `editor-groups.ts` + `doc-save` / `find-bar` / `nav-history` / `undo-guard` / `patch-view` / `markdown-mermaid` | `views/` 视图族 · `structure/` 结构面板（worker 必须同目录）· `bookmarks/` · `tools/` JSON / Schema / 格式 / 脱敏 · `menus/` 右键与底栏菜单 · `engine/` Ace 钩子 / 折叠 / 补全 / 键盘 · `writing/` 写作模式（原 `src/writing/`） |
+> | `plugin/` | `plugins` / `plugin-container` / `plugin-dependencies` / `plugin-host-wiring` / `plugin-importer` / `plugin-importers` | `commands/` · `context/` · `registries/`（`cadt.*` 注册生命周期全部落点） |
+> | `db/` | `db-ui.ts` | `model/` · `grid/` · `views/` · `query/` |
+> | `bridge/` | `bridge-ui.ts` | `memo/` 快捷便签族 · `views/` 各类虚拟标签页 |
+> | `core/` | 不分层（一个文件一个能力） | — |
+>
+> 顶层目录 21 → 19（`app-pages/` 拆进 `core/` 与 `shell/`，`writing/` 并入 `editor/`，`state/` 保留——它是 `arch-policy.mjs` 的 tier 1 分区）。形状由 `test/core/folder-shape-guard.test.mjs` 钉住：域根新增文件即红。
+>
 > 2026-11-14 目录归位：`src/` 顶层只留 `main.ts`，其余按域进目录。**Go 的目录即包，前端的目录只是分组**——新增模块直接放进对应域目录，不要往顶层加文件。
 
 - `src/main.ts`：组合根与核心枢纽（标签页核心状态、命令面板、菜单注册表、初始化接线，约 4,400 行）。域逻辑已拆到下列目录；改动某域先找对应模块，接线约定见「前端侧」
