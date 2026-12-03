@@ -17,6 +17,9 @@ const mainSrc = src('main.ts') + src('shell/ai-panel-deps.ts');
 const bridgeUiSrc = src('bridge/bridge-ui.ts');
 const restoreSrc = src('shell/sessions/session-restore.ts');
 const pickerSrc = src('ai/session/ai-new-session-picker.ts');
+// B15 起「新建会话」入口族（requestNewSession / requestNewSessionHere / 沙盒与临时分支）
+// 的函数体搬进 compose/session-create-factory.ts：断言要连它一起读，只认主文件会假红。
+const createSrc = panelSrc + '\n' + src('ai/compose/session-create-factory.ts');
 
 test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫嗅探）', () => {
     // 两条都要：ctx getter 供内部注入用；**面板 return 对象上的属性**才是 main.js 真正调到的那个。
@@ -118,10 +121,11 @@ test('⑧ 新建会话选择器：浮层走 overlayStack，无裸表单控件', 
     for (const tag of ['<input', '<select', '<textarea']) {
         assert.ok(!pickerSrc.includes(tag), '选择器里不许出现裸 ' + tag + '（仓库硬规范：表单控件走 core/form-controls.js）');
     }
-    assert.ok(panelSrc.includes('showNewSessionPicker('), 'ai-panel 必须接上选择器');
+    assert.ok(createSrc.includes('showNewSessionPicker('), 'ai-panel（含 B15 迁入的工厂）必须接上选择器');
     // 2026-11-26 改口径：「新建会话」**始终直接建在当前根**（单/多工作区一致，无根则建会话沙盒），
     // 选择器降级为按钮右侧 ⌄ 的入口——挑工作区是例外，不该成为每次新建的必经步骤。
-    assert.ok(/function requestNewSession\(\) \{\s*if \(!viewRoot\(\)\) \{\s*newNoWorkspaceSession\(\);/.test(panelSrc),
+    // B15 起这两段函数体在 compose/session-create-factory.ts（createSrc = 主文件 + 工厂）。
+    assert.ok(/function requestNewSession\(\): void \{\s*if \(!viewRoot\(\)\) \{\s*newNoWorkspaceSession\(\);/.test(createSrc),
         'requestNewSession 必须直接在当前根建会话，无根时建成会话沙盒（不再弹选择器）');
-    assert.ok(panelSrc.includes('requestNewSessionHere('), '选择器必须保留独立入口（右侧 ⌄）');
+    assert.ok(createSrc.includes('requestNewSessionHere('), '选择器必须保留独立入口（右侧 ⌄）');
 });
