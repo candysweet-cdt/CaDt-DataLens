@@ -1,4 +1,4 @@
-// convertcli：--convert 命令行模式的参数解析与任务构建（实际格式互转由前端执行，本包只管命令行协议）。
+// convertcli：--convert 的参数解析、任务构建与结果输出。实际格式转换由前端执行。
 package convertcli
 
 import (

@@ -1,17 +1,15 @@
 package main
 
-// convert_cli.go：--convert 命令行模式的 App 生命周期（隐藏窗口、前端回调、退出码）。
-// 参数解析与任务构建在 internal/convertcli。
+// convert_cli.go：--convert 的隐藏窗口、前端回调与进程退出。
+// internal/convertcli 负责参数、任务与结果输出。
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
-	"datalens/internal/atomfile"
 	"datalens/internal/convertcli"
 )
 
@@ -34,54 +32,17 @@ func (a *App) FinishConvert(payload string) error {
 	}
 	var data convertcli.Payload
 	if err := json.Unmarshal([]byte(payload), &data); err != nil {
-		a.finishConvertWithError(fmt.Errorf("转换结果格式无效：%w", err))
+		fmt.Fprintf(os.Stderr, "转换结果格式无效：%v\n", err)
+		a.finishConvert(1)
 		return err
 	}
-	var firstErr error
-	written := 0
-	for _, result := range data.Results {
-		if strings.TrimSpace(result.Error) != "" {
-			fmt.Fprintf(os.Stderr, "转换失败 %s：%s\n", result.Input, result.Error)
-			if firstErr == nil {
-				firstErr = errors.New(result.Error)
-			}
-			continue
-		}
-		if result.Output == "" {
-			fmt.Fprint(os.Stdout, result.Content)
-			if !strings.HasSuffix(result.Content, "\n") {
-				fmt.Fprintln(os.Stdout)
-			}
-			continue
-		}
-		if err := atomfile.WriteFileAtomic(result.Output, []byte(result.Content)); err != nil {
-			fmt.Fprintf(os.Stderr, "写入失败 %s：%v\n", result.Output, err)
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		written++
-		fmt.Fprintf(os.Stderr, "已转换：%s -> %s\n", result.Input, result.Output)
-	}
-	if firstErr != nil {
-		a.convertExitCode = 1
-	} else {
-		a.convertExitCode = 0
-	}
-	if data.Stdout {
-		fmt.Fprintln(os.Stderr, "完成。")
-	} else {
-		fmt.Fprintf(os.Stderr, "完成，共写入 %d 个文件。\n", written)
-	}
-	a.convertDone.Store(true)
-	go quitApp()
-	return firstErr
+	exitCode, err := convertcli.WriteConversionResults(data, os.Stdout, os.Stderr)
+	a.finishConvert(exitCode)
+	return err
 }
 
-func (a *App) finishConvertWithError(err error) {
-	fmt.Fprintln(os.Stderr, err)
-	a.convertExitCode = 1
+func (a *App) finishConvert(exitCode int) {
+	a.convertExitCode = exitCode
 	a.convertDone.Store(true)
 	go quitApp()
 }
