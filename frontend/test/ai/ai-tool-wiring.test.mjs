@@ -316,7 +316,9 @@ test('注册表无幽灵键（registryKeys ⊆ toolNames）', () => {
 });
 
 test('B7 接线：主文件构造注册表并交给 executeToolInner 查表', () => {
-    assert.match(panelSrc, /const \{toolRegistry\} = createToolsDomain\(\{/,
+    // B11：解构里多了 resolveReadPathWithApproval（读授权链函数体迁进工厂后，主文件
+    // 存量调用点经解构引用同名符号），只钉「构造 createToolsDomain 且解构出 toolRegistry」。
+    assert.match(panelSrc, /const \{toolRegistry[^}]*\} = createToolsDomain\(\{/,
         'ai-panel.js 未构造 createToolsDomain：工厂里的 bundles 没接进宿主');
     assert.match(executeBody, /toolRegistry\.get\(name\)/,
         'executeToolInner 不再查表：注册表接线断了');

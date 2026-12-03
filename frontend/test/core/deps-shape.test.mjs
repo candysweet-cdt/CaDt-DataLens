@@ -190,7 +190,11 @@ const BASELINES = {
     // 渲染回调 0——刷新出口全在 ui 端口里，工厂自己不指挥 DOM；兄弟域 0——组名不撞 Mod|Guard|Quota|Store。
     'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
     // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
-    'compose/tools-factory.ts': {keys: 48, render: 0, sibling: 0},
+    // B11 函数体迁入后 48 → 63：新增 ReadApprovalPorts（8，读授权链）+ McpConfigRunnerPorts
+    // （6，MCP 配置动作分发）+ ToolsPorts 的 mcp 组（mod / settings / externalConfig，1 个顶层键）。
+    // 键数上升是「函数体进工厂」的诚实代价——对应 ai-panel.js 净减约 190 行；判定层纯函数
+    // （appDataAccessVerdict / decidePermission / mcpConfigView 等）直接 import，不占端口键。
+    'compose/tools-factory.ts': {keys: 63, render: 0, sibling: 0},
     // B8 handleEvent 薄化：8 个流式事件的处理体从 switch 迁到这里。7 个顶层端口
     // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
     // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。
