@@ -23,6 +23,8 @@ const store = read('../../src/ai/session/ai-session-store.ts');
 const usage = read('../../src/ai/usage/ai-usage-ui.ts');
 const outline = read('../../src/ai/session/session-outline.ts');
 const rail = read('../../src/ai/session/session-rail.ts');
+// B12：paintCtxPop 函数体随上下文域迁进 compose/chat-factory.ts
+const chatFactory = read('../../src/ai/compose/chat-factory.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
@@ -333,7 +335,7 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     // 流开始/结束（setStreamingUI）与弹层打开（paintCtxPop）两处都要同步，覆盖弹层开着时别的会话起轮
     const streaming = sliceFunction(panel, 'function setStreamingUI() {');
     assert.match(streaming, /syncCtxCompactButton\(\)/);
-    const paint = sliceFunction(panel, 'function paintCtxPop(session, systemText) {');
+    const paint = sliceFunction(chatFactory, 'function paintCtxPop(session: any, systemText: string): void {');
     assert.match(paint, /syncCtxCompactButton\(\)/);
     // startCompact 门禁同口径：生成按目标会话 streamOf，oneShot 仍全局。
     // S7 起函数体在 ai/session/ai-compact-flow.ts——断言跟着走，不合并源。

@@ -49,7 +49,7 @@ import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActio
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, readRootDirOf, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
-import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, turnStartAt, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
+import {replaySessionLog, isSilentInjection, turnStartAt, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
 import {resolveSessionModelRef, sessionContextWindow} from './session/ai-session-model-ref.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
@@ -73,7 +73,6 @@ import {
     persistBudgetText,
     SHRINK_KEEP_TOOL_RESULTS,
     SHRINK_NOTE_COOLDOWN_MS,
-    slimBreakdownParts,
 } from './chat/ai-context-slim.ts';
 import {createAIContextEstimate} from './chat/ai-context-estimate.ts';
 import {groupToolCalls, isParallelToolCall, isParallelSpawnCall} from './tools/ai-tool-schedule.ts';
@@ -322,7 +321,6 @@ import {
     timerTreeIdsOf,
     messageWindowTokens,
     alignWindowToTurn,
-    archivedTotalOf,
     groupTurns,
     turnStartMs,
     loopGuardLabel,
@@ -389,8 +387,6 @@ import {
     aiClampInt,
     aiNowId,
     aiTextOf,
-    aiIsCJK,
-    aiEstimateTokens,
     aiFormatTime,
     aiFormatLocalMs,
     describeAISchedule,
@@ -402,12 +398,9 @@ import {
     aiFindAttachedImageByRef,
     aiImageFromSrc,
     aiImageExt,
-    aiEstimateImageTokens,
-    aiImageStats,
     aiNormalizeVideo,
     aiVideoFromSrc,
     isReadableVideoPath,
-    aiEstimateVideoTokens,
     aiMsgActionsStepMode,
     AI_CTX_SEND_BLOCK_RATIO,
     aiIsContextOverflowError,
@@ -467,7 +460,7 @@ import {
     normalizePlanSections,
     planSectionsChars,
 } from './core/ai-plan-file.ts';
-import {estimateApiMessagesContext, estimateMessageTokens} from './chat/ai-token-estimate.ts';
+import {estimateApiMessagesContext} from './chat/ai-token-estimate.ts';
 import {planApprovalKey} from './chat/ai-plan-approval.ts';
 // 子代理 / 信箱的装配在 compose/agent-factory.ts；这里只留仍被主文件直接使用的纯函数。
 import {subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
@@ -2798,6 +2791,21 @@ export function createAIPanel(options) {
             personaText: (text) => personaText(text),
             msgHost: () => transcriptView.msgHost(),
             resetSlash: () => { slashState.open = false; },
+            // B12 上下文/状态栏：多数指向本模块之后才构造的别名，一律惰性箭头。
+            context: {
+                buildApiMessages: (...args) => buildApiMessages(...args),
+                assembleSystemContext: (...args) => assembleSystemContext(...args),
+                getAttachments: () => getAttachments(),
+                toolsTokenEstimate: (session) => toolsTokenEstimate(session),
+                contextWindowOf: (session) => contextWindowOf(session),
+                entryOf: (session) => entryOf(session),
+                estimateCurrentTokens: (...args) => estimateCurrentTokens(...args),
+                // lastBuildAnchor 是宿主 let：活引用 getter，不拍快照
+                getBuildAnchor: () => lastBuildAnchor,
+                syncCtxCompactButton: () => syncCtxCompactButton(),
+                showNote: (text, isError) => showNote(text, isError),
+                rememberPrompt: (id, bundle) => promptSvc.remember(id, bundle),
+            },
         },
         scroll: {
             stickBottomOn: () => stickBottomOn(),
@@ -2871,6 +2879,12 @@ export function createAIPanel(options) {
         streamTicker: streamTickerMod,
         transcriptBlocks: transcriptBlocksMod,
         messageActions,
+        // B12：上下文摘要 / 弹层 / 注入状态 / 会话提示条的函数体已迁进 chat-factory，
+        // 这里解构沿用原名，下游调用点零改动。
+        contextSummaryText,
+        paintCtxPop,
+        injectionStatusText,
+        noteForSession,
     } = chatDomain;
 
     const renderTodos = () => todosMod.renderTodos();
@@ -4230,74 +4244,7 @@ export function createAIPanel(options) {
         return contextEstimate.buildApiMessages(session, endIndex, systemText);
     }
 
-    // sessionOverride：支线标签页的 /context 按指定会话统计（附件只属于面板输入框，不计入）
-    async function contextSummaryText(sessionOverride) {
-        const session = sessionOverride || currentSession();
-        const profile = profileOf(session);
-        const bundle = await assembleSystemContext(session, sessionOverride ? [] : getAttachments());
-        promptSvc.remember(session && session.id, bundle);
-        const apiMessages = buildApiMessages(session, null, bundle.text);
-        let chars = 0;
-        let cjk = 0;
-        for (const message of apiMessages) {
-            const text = aiTextOf(message.content);
-            chars += text.length;
-            for (const ch of text) if (aiIsCJK(ch.codePointAt(0))) cjk++;
-        }
-        const tokenView = estimateApiMessagesContext(apiMessages, lastBuildAnchor);
-        const tokens = tokenView.tokens;
-        const imageStats = aiImageStats(apiMessages);
-        const totalTokens = tokens;
-        const windowSize = contextWindowOf(session);
-        const percent = windowSize > 0 ? (totalTokens / windowSize * 100) : 0;
-        const userCount = session ? session.messages.filter((m) => isTurnBoundaryMessage(m)).length : 0;
-        const assistantCount = session ? session.messages.filter((m) => m.role === 'assistant').length : 0;
-        const toolCount = session ? session.messages.filter((m) => m.role === 'tool').length : 0;
-        let lastUsage = null;
-        if (session) {
-            for (let i = session.messages.length - 1; i >= 0; i--) {
-                const message = session.messages[i];
-                if (message.role === 'assistant' && message.usage) {
-                    lastUsage = message.usage;
-                    break;
-                }
-            }
-        }
-        const lines = [
-            '上下文估算（字符近似，非精确 tokenizer）',
-            '消息：' + userCount + ' 条用户 / ' + assistantCount + ' 条助手 / ' + toolCount + ' 条工具结果（共 ' + apiMessages.length + ' 条发送项，含 system）',
-            '字符：' + chars + '（其中 CJK ' + cjk + '）',
-            '图片：' + imageStats.count + ' 张（估算 ' + imageStats.tokens + ' tokens）',
-            '估算 tokens：' + totalTokens + ' / 窗口 ' + windowSize + '（' + percent.toFixed(1) + '%）' +
-                (tokenView.measured > 0
-                    ? '＝ 实测锚点 ' + tokenView.measured + ' + 增量 ' + tokenView.estimated
-                    : '（纯估算，尚无 usage 锚点）'),
-            '系统注入：AGENTS.md ' + (bundle.meta.agents.loaded ? '✓ ' + bundle.meta.agents.chars + ' 字符' : '—') +
-                ' · 记忆 ' + (bundle.meta.memory.loaded
-                    ? '✓ ' + bundle.meta.memory.mode + ' ' + bundle.meta.memory.chars + ' 字符' + (bundle.meta.memory.placeholder ? '（空索引占位）' : '')
-                    : '—') +
-                ' · 技能 ' + bundle.meta.skills.count + ' 个' +
-                ((bundle.meta.skills && bundle.meta.skills.overflow) ? '（另有 ' + bundle.meta.skills.overflow + ' 个未列出）' : '') +
-                ' · 环境变量 ' + (bundle.meta.env.count || 0) + ' 个' +
-                ' · 附加 ' + bundle.meta.attachments.count + ' 项',
-        ];
-        if (bundle.meta.memory.error && bundle.meta.memory.error !== '' && !bundle.meta.memory.placeholder) {
-            lines.push('记忆未注入：' + bundle.meta.memory.error);
-        }
-        if (lastUsage) {
-            lines.push('最近一次 API 实际用量：输入 ' + (lastUsage.promptTokens || 0) +
-                ' · 输出 ' + (lastUsage.completionTokens || 0) +
-                ' · 合计 ' + (lastUsage.totalTokens || 0));
-        } else {
-            lines.push('尚无 API 用量数据（接口返回 usage 后显示）。');
-        }
-        if (session && session.summary && session.summary.text) {
-            lines.push('已压缩：摘要 ' + session.summary.text.length + ' 字符，归档 ' +
-                archivedTotalOf(session) + ' 条（归档不发送；命令面板「AI： 查看已归档消息」或导出 Markdown 可查看）。');
-        }
-        if (percent >= 80) lines.push('上下文接近窗口上限。');
-        return lines.join('\n');
-    }
+    // contextSummaryText 函数体已迁进 compose/chat-factory.ts（B12），本闭包从 chatDomain 解构沿用原名。
 
     function updateContextCount() {
         // 这里原本有一段 `if (el.contextCount) { ... 写「上下文约 N 字符」 }`：
@@ -4387,70 +4334,8 @@ export function createAIPanel(options) {
 
     const statsPopEl = (...args) => usageMod.statsPopEl(...args);
 
-    // ctx 弹层的渲染世代在 ai/core/ai-seq.ts（nextCtxPopGeneration / isCurrentCtxPopGeneration）。
-    // 同步绘制 ctx 弹层正文（纯计算，无异步）。抽出来让「打开瞬间画当前会话缓存版」
-    // 与「异步精修后画精确版」共用同一段，避免两处逻辑漂移。
-    function paintCtxPop(session, systemText) {
-        const windowSize = contextWindowOf(session);
-        const messages = buildApiMessages(session, null, systemText);
-        let systemTokens = 0;
-        let messageTokens = 0;
-        // 与 estimateCurrentTokens（状态栏角标 / auto-compact）同口径：
-        // content + 思考链 + 工具调用参数 + 图片。此前这里只累加 content，
-        // 重工具会话漏掉约 1/3，弹层百分比会明显低于角标（如 5% vs 9%）。
-        messages.forEach((message, index) => {
-            const tokens = estimateMessageTokens(message);
-            if (index === 0 && message.role === 'system') systemTokens += tokens;
-            else messageTokens += tokens;
-        });
-        for (const item of getAttachments()) {
-            if (item.kind === 'image') messageTokens += aiEstimateImageTokens(item);
-            else if (item.kind === 'video') messageTokens += aiEstimateVideoTokens();
-            else messageTokens += aiEstimateTokens(aiTextOf(item.content));
-        }
-        const toolTokens = toolsTokenEstimate(session);
-        const estTotal = systemTokens + messageTokens + toolTokens;
-        // 头部总量与状态栏角标 / auto-compact 同源（实测锚点 + 增量估算）：纯字符估算
-        // 在 CJK / 工具 schema 场景系统性偏低，会出现「弹层 30%、角标 39%」两张皮。
-        // 三段图例按估算占比等比缩放到锚点总量，保证「分段之和 = 头部总量」。
-        const anchored = estimateCurrentTokens();
-        const total = anchored.tokens;
-        const factor = estTotal > 0 ? total / estTotal : 1;
-        const systemShown = systemTokens * factor;
-        const toolsShown = toolTokens * factor;
-        const messagesShown = messageTokens * factor;
-        const pct = windowSize > 0 ? Math.round(total / windowSize * 100) : 0;
-        if (el.ctxPopPct) el.ctxPopPct.textContent = pct + '%';
-        // 分母是生效窗口（可能被「本次会话上下文上限」收窄），收窄时标注来源
-        const baseWindow = (entryOf(session) && entryOf(session).contextWindow) || 128000;
-        if (el.ctxPopSize) {
-            el.ctxPopSize.textContent = '~' + aiFormatCompactTokens(total) + ' / ' + aiFormatCompactTokens(windowSize) +
-                (windowSize < baseWindow ? '（会话上限 ' + formatTokenAmount(windowSize) + '）' : '');
-        }
-        const raw = [systemShown, toolsShown, messagesShown].map((tokens) => windowSize > 0 ? tokens / windowSize * 100 : 0);
-        const sum = raw.reduce((a, b) => a + b, 0);
-        const scale = sum > 100 ? 100 / sum : 1;
-        const nodes = [el.ctxSegSystem, el.ctxSegTools, el.ctxSegMessages];
-        nodes.forEach((node, index) => {
-            if (node) node.style.width = (raw[index] * scale).toFixed(2) + '%';
-        });
-        if (el.ctxTokSystem) el.ctxTokSystem.textContent = '~' + aiFormatCompactTokens(systemShown);
-        if (el.ctxTokTools) el.ctxTokTools.textContent = '~' + aiFormatCompactTokens(toolsShown);
-        if (el.ctxTokMessages) el.ctxTokMessages.textContent = '~' + aiFormatCompactTokens(messagesShown);
-        if (el.ctxTokSaved) {
-            const parts = slimBreakdownParts(lastBuildSavedTokens());
-            el.ctxTokSaved.textContent = '~' + aiFormatCompactTokens(parts.reduce((sum, part) => sum + part.tokens, 0));
-            if (el.ctxSavedTip) {
-                // 明细收进 ⓘ tooltip（第一行分类数字，第二行语义说明）：
-                // 行位留给布局本身，构成按需展开
-                el.ctxSavedTip.dataset.tip = (parts.length
-                    ? '本次剔除：' + parts.map((part) => part.label + ' ' + aiFormatCompactTokens(part.tokens)).join(' · ') + '\n'
-                    : '') + '旧轮思考、过时的大文件/命令输出、过期注入块在组装请求时被剔除的量（会话里仍保留）';
-            }
-        }
-        // 弹层打开 / 重绘时同步压缩按钮禁用态：流可能在弹层开着时由别的会话起轮
-        syncCtxCompactButton();
-    }
+    // paintCtxPop 函数体已迁进 compose/chat-factory.ts（B12），本闭包从 chatDomain 解构沿用原名；
+    // ctx 弹层的渲染世代仍在 ai/core/ai-seq.ts（nextCtxPopGeneration / isCurrentCtxPopGeneration）。
 
     // 上下文弹层渲染：
     // 打开瞬间先用「当前会话」的缓存同步画一帧（paintCtxPop），消除异步 assemble 期间
@@ -10092,19 +9977,7 @@ async function requestApproval(session, toolMessage, info) {
     function closeAIDialog() { return dialogsMod.closeAIDialog(); }
     function dialogNode(...args) { return dialogsMod.dialogNode(...args); }
     function dialogButton(...args) { return dialogsMod.dialogButton(...args); }
-    function injectionStatusText(meta) {
-        if (!meta) return '注入状态：—';
-        const agents = meta.agents && meta.agents.loaded ? '✓ ' + meta.agents.chars + ' 字符' : '—';
-        const memory = meta.memory && meta.memory.loaded
-            ? '✓ ' + meta.memory.mode + ' ' + meta.memory.chars + ' 字符' + (meta.memory.placeholder ? '（占位）' : '')
-            : '—';
-        const workspace = meta.workspace && meta.workspace.loaded
-            ? '✓ ' + meta.workspace.files + ' 个文件' + (meta.workspace.views ? ' · ' + meta.workspace.views + ' 个标签页' : '')
-            : '—';
-        const skills = meta.skills ? meta.skills.count + ' 个' : '0 个';
-        return '注入状态：AGENTS.md ' + agents + ' · 记忆 ' + memory + ' · 技能 ' + skills + ' · 上下文 ' + workspace;
-    }
-
+    // injectionStatusText 函数体已迁进 compose/chat-factory.ts（B12），本闭包从 chatDomain 解构沿用原名。
 
     // 权限概览（app_control 的 get_permissions）：探针表与文本在 security/ai-permissions-report.js。
     const permissionReportMod = createAIPermissionsReport({
@@ -10435,12 +10308,7 @@ async function requestApproval(session, toolMessage, info) {
         }, '清空', '清空会话');
     }
 
-    // 后台会话（没被查看）的流事件不要往当前消息区塞提示，否则会串台。
-    function noteForSession(sessionId, text, isError) {
-        const viewing = currentSession();
-        if (viewing && sessionId && viewing.id !== sessionId) return;
-        showNote(text, isError);
-    }
+    // noteForSession 函数体已迁进 compose/chat-factory.ts（B12），本闭包从 chatDomain 解构沿用原名。
 
     function showNote(text, isError) {
         if (!el.messages) return;
