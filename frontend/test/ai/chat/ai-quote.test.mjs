@@ -162,9 +162,11 @@ test('接线护栏：气泡与输入区引用都能点击开只读全文虚拟�
     // 输入区 / 编辑区：openVirtualDoc 从主窗注入 composer，两个渲染点都传 onQuoteClick
     assert.ok(composer.includes('const openVirtualDoc = ctx.openVirtualDoc;'));
     assert.ok(composer.includes('quoteFullDoc(item)'));
-    // 输入区在 composer 内部、编辑区在 panel 内，两处都传了 onQuoteClick
+    // 输入区在 composer 内部、编辑区在 chat/ai-inline-edit-controller.ts（2026-12-03 提交 5 迁出），
+    // 两处都传了 onQuoteClick
     assert.ok(composer.includes('onQuoteClick: (item: any) =>'));
-    assert.ok(panel.includes('onQuoteClick: (item) =>'));
+    const inlineEdit = read('../../../src/ai/chat/ai-inline-edit-controller.ts');
+    assert.ok(inlineEdit.includes('onQuoteClick: (item: any) =>'));
     assert.ok(panel.includes('openVirtualDoc,') && panel.includes('nextAttachSeq: () => ++attachSeq'));
 });
 

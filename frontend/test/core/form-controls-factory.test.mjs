@@ -322,7 +322,12 @@ const BASELINE = {
     // phase3 A2 把 ai-takeover 的补丁卡 / ask 卡拆成兄弟模块：4 处裸控件随域迁移
     // （ask-cards 2 + patch-card 2），宿主 11 → 7，总量不变、非新增债务
     'src/ai/chat/ai-ask-cards.ts': 2,
-    'src/ai/ai-panel.js': 2,
+    'src/ai/ai-panel.js': 1,
+    // 2026-12-03 提交 5：原地编辑的编辑器 textarea 随域迁进 controller（1 处），
+    // 宿主同额减少（2 → 1）——**总量不变、非新增债务**，与 ask-cards / patch-card 同例。
+    // 是否改用 createTextarea 工厂另说：工厂会带 fc-textarea 基础样式 + Tab 填充行为，
+    // 属视觉/交互改动，本批只做零行为变化的搬运，留待能在真实窗口验证时再动。
+    'src/ai/chat/ai-inline-edit-controller.ts': 1,
     'src/ai/chat/ai-patch-card.ts': 2,
     'src/ai/chat/ai-reminders.ts': 4,
     'src/ai/session/ai-session-list.ts': 1,

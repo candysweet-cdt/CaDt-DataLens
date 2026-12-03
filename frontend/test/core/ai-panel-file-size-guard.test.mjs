@@ -238,7 +238,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // session/ai-orchestration-projection.ts 的纯函数；宿主留 38 行应用两份清单（21 例测试）。
 // 16377 → 16330 → 16280（2026-12-03 提交 4）：编排执行会话生命周期（88 行 / 5 个桥）
 // 搬进 session/ai-orchestration-sessions.ts（15 例测试）；SCOPE_RANK 唯一份也随它出主文件。
-const PANEL_BASELINE_LINES = 16280;
+// 16330 → 16280 → 15943（2026-12-03 提交 5）：消息原地编辑（364 行）搬进
+// chat/ai-inline-edit-controller.ts（20 例测试，含最小假 DOM 的结构与按键验证）。
+// 这批净减最多，因为搬走的是面板里最长的一段「读 DOM → 改数据 → 起轮」。
+const PANEL_BASELINE_LINES = 15943;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

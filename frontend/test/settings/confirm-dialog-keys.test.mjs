@@ -52,9 +52,10 @@ test('确认提交后清空本次绑定键，避免残留', () => {
 });
 
 test('重新发送确认框显式绑定 Enter', () => {
-    const panel = read('ai/ai-panel.js');
-    const save = sliceFunction(panel, 'function saveInlineEdit(skipConfirm) {');
-    assert.match(save, /askConfirm\('重新发送这条消息？将丢弃它之后的 ' \+ tail \+ ' 条对话。',[\s\S]*?'重新发送', undefined, undefined, \{keys: \['Enter'\]\}\)/);
+    // 2026-12-03 提交 5：保存流程搬进 chat/ai-inline-edit-controller.ts
+    const controller = read('ai/chat/ai-inline-edit-controller.ts');
+    const save = sliceFunction(controller, 'function saveInlineEdit(skipConfirm?: boolean) {');
+    assert.match(save, /deps\.askConfirm\('重新发送这条消息？将丢弃它之后的 ' \+ tail \+ ' 条对话。',[\s\S]*?'重新发送', undefined, undefined, \{keys: \['Enter'\]\}\)/);
 });
 
 test('透传链完整：main.js 包装与补丁视图都转发第 6 参', () => {

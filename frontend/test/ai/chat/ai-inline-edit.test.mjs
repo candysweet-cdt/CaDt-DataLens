@@ -157,6 +157,17 @@ function panelFn(signature) {
     return signature + (next ? rest.slice(0, next.index) : rest);
 }
 
+// 2026-12-03 提交 5：交互与保存流程搬进 chat/ai-inline-edit-controller.ts。
+// 这两条断言护的是「快照/恢复的字段与定位方式」，跟着实现走。
+const controllerSrc = readFileSync(new URL('../../../src/ai/chat/ai-inline-edit-controller.ts', import.meta.url), 'utf8');
+function controllerFn(signature) {
+    const start = controllerSrc.indexOf(signature);
+    assert.ok(start >= 0, '找不到函数：' + signature);
+    const rest = controllerSrc.slice(start + signature.length);
+    const next = /\n    (?:async )?function [A-Za-z_]/.exec(rest);
+    return signature + (next ? rest.slice(0, next.index) : rest);
+}
+
 test('renderMessages：重绘前快照编辑态、重绘后恢复，而非直接丢弃', () => {
     const body = panelFn('function renderMessages(keepScroll)');
     assert.ok(body.includes('snapshotInlineEdit(inlineEditOf())'),
@@ -179,7 +190,7 @@ test('renderMessages：重绘前快照编辑态、重绘后恢复，而非直接
 });
 
 test('snapshotInlineEdit：保存文本/附件/光标，不含 DOM 引用', () => {
-    const body = panelFn('function snapshotInlineEdit(state)');
+    const body = controllerFn('function snapshotInlineEdit(state: any)');
     for (const field of ['sessionId', 'index', 'items', 'text', 'selStart', 'selEnd']) {
         assert.ok(body.includes(field), '快照必须包含 ' + field);
     }
@@ -188,8 +199,8 @@ test('snapshotInlineEdit：保存文本/附件/光标，不含 DOM 引用', () =
 });
 
 test('restoreInlineEdit：校验会话/消息仍有效后用 data-ai-idx 定位新节点', () => {
-    const body = panelFn('function restoreInlineEdit(snap)');
-    assert.ok(body.includes("currentSession()"), '必须校验会话仍是当前查看的');
+    const body = controllerFn('function restoreInlineEdit(snap: any)');
+    assert.ok(body.includes('deps.currentSession()'), '必须校验会话仍是当前查看的');
     assert.ok(body.includes('canInlineEdit(message, session)'), '必须校验消息仍可编辑');
     assert.ok(body.includes('.ai-msg[data-ai-idx='), '必须按 data-ai-idx 定位新的消息节点');
     assert.ok(body.includes('renderInlineEditor(state)'), '必须在新的 wrap 上重建编辑区');

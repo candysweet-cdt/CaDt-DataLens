@@ -1,5 +1,12 @@
-// ai-inline-edit 接线护栏：原地编辑的入口 / 保存语义 / 键盘 / 退出 / 快照落盘。
-// 这些行为依赖真实 DOM 与 Wails 后端，只能在源码层面锁住接线点（同 ai-tool-wiring 惯例）。
+// ai-inline-edit 接线护栏：原地编辑的**接线点**与不在这条搬动线上的部分。
+//
+// **2026-12-03 架构评估提交 5 改造**：交互与保存流程搬进
+// `chat/ai-inline-edit-controller.ts`，于是这个文件按两层重新分工：
+//   · **行为**（可编辑判定 / 保存截断 / _mid 定位 / 键盘 / 跳过确认 / 成功收口）由
+//     `test/ai/chat/ai-inline-edit-controller.test.mjs` 的 20 例真跑断言；
+//   · **接线**（面板侧入口与重绘钩子 / 数据层快照与落盘 / composer 单一来源 /
+//     CSS / 气泡附件卡 / openAttachmentDoc）继续留在这里做源码断言。
+// 判据与前几批一致：问「这条断言在实现搬走后还红不红」——不红却重要的留下，红的搬去行为测试。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -15,6 +22,8 @@ const store = read('../../src/ai/session/ai-session-store.ts');
 const attachRender = read('../../src/ai/chat/ai-message-attachments.ts');
 // AP-17d：消息分发渲染与纯附件占位常量已下沉 chat/ai-message-render.ts
 const messageRender = read('../../src/ai/chat/ai-message-render.ts');
+// 提交 5：交互与保存流程的实现
+const controller = read('../../src/ai/chat/ai-inline-edit-controller.ts');
 
 function sliceBetween(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
@@ -24,7 +33,7 @@ function sliceBetween(source, startMarker, endMarker) {
     return source.slice(start, end);
 }
 
-// 从函数签名切到下一个同级函数声明（面板里的函数都是 4 空格缩进）
+// 从函数签名切到下一个同级函数声明
 function sliceFunction(source, marker) {
     const start = source.indexOf(marker);
     assert.notEqual(start, -1, '找不到函数：' + marker);
@@ -33,93 +42,38 @@ function sliceFunction(source, marker) {
     return next < 0 ? source.slice(start) : source.slice(start, start + marker.length + next);
 }
 
+// ---------- 面板侧接线（不在这条搬动线上） ----------
+
 test('入口：任意一条用户消息都能原地编辑（不再只认最后一条）', () => {
     const actions = sliceFunction(panel, 'function appendActions(wrap, message, index, session, target) {');
     assert.match(actions, /if \(!sessionBusy && canInlineEdit\(message, sessionNow\)\) add\('edit', '编辑'\);/);
     assert.doesNotMatch(actions, /index === lastUser && !sessionBusy\) add\('edit'/, '不允许退回「仅最后一条」');
-    const can = sliceFunction(panel, 'function canInlineEdit(message, session) {');
-    // 注入类消息不可编辑：截断重发会把它们的语义一起砍掉
+    // 规则本身在模块里（行为测试覆盖），这里只钉「面板确实调模块的判定」
+    assert.match(panel, /const canInlineEdit = \(\.\.\.args\) => inlineEditMod\.canInlineEdit\(\.\.\.args\);/);
+    const can = sliceFunction(controller, 'function canInlineEdit(');
     assert.match(can, /message\.systemNote \|\| message\.notice \|\| message\.steer \|\| message\.silent/);
     assert.match(can, /return !message\.app;/);
-    // 归档会话只读：同样不可编辑（与 ai-archived-readonly.test.mjs 双保险）
     assert.match(can, /if \(owner && owner\.archivedAt\) return false;/);
-});
-
-test('保存：截断到被编辑那条并重新起轮，不读底部输入区', () => {
-    const save = sliceFunction(panel, 'async function doSaveInlineEdit(state, session, payload) {');
-    assert.match(save, /truncateAt: state\.index/);
-    assert.match(save, /allowPendingEdit: false/);
-    assert.match(save, /startSessionTurn\(session, payload\.value, \{/);
-    assert.match(save, /preserveScroll: true/);
-    assert.equal(save.includes('submitText'), false, '保存不得回调 submitText（会去读输入区）');
-    assert.equal(save.includes('setAttachments'), false, '保存不得改动输入区附件');
-});
-
-test('非末条：先二次确认，取消时编辑态保留', () => {
-    const save = sliceFunction(panel, 'function saveInlineEdit(skipConfirm) {');
-    assert.match(save, /const tail = Math\.max\(0, session\.messages\.length - state\.index - 1\);/);
-    assert.match(save, /askConfirm\('重新发送这条消息？将丢弃它之后的 ' \+ tail \+ ' 条对话。'/);
-});
-
-test('编辑态按消息 _mid 定位（重读换掉消息序列时不挂到别的消息上）', () => {
-    // 快照带 mid
-    const snap = sliceFunction(panel, 'function snapshotInlineEdit(state) {');
-    assert.match(snap, /mid: aiTextOf\(state\.mid \|\| \(message && message\._mid\)\)/);
-    // 恢复：按 _mid 现算下标，找不到就放弃（不能退回 snap.index 硬挂）
-    const restore = sliceFunction(panel, 'function restoreInlineEdit(snap) {');
-    assert.match(restore, /const index = snap\.mid \? mids\.indexOf\(snap\.mid\) : snap\.index;/);
-    assert.match(restore, /if \(!\(index >= 0\) \|\| index >= session\.messages\.length\) return;/);
-    assert.match(restore, /host\.querySelector\('\.ai-msg\[data-ai-idx="' \+ index \+ '"\]'\)/);
-    // 保存：按 _mid 现算截断点，找不到就让用户重选（宁可不动历史也不能截错位置）
-    const save = sliceFunction(panel, 'function saveInlineEdit(skipConfirm) {');
-    assert.match(save, /const targetIndex = state\.mid \? mids\.indexOf\(state\.mid\) : state\.index;/);
-    assert.match(save, /if \(!\(targetIndex >= 0\) \|\| targetIndex >= session\.messages\.length\) \{/);
-    assert.match(save, /endInlineEdit\(\);/);
-    // 进入编辑态时记下 mid
-    const begin = sliceFunction(panel, 'function beginInlineEdit(wrap, session, index) {');
-    assert.match(begin, /mid: aiTextOf\(message && message\._mid\),/);
-});
-
-test('保存成功：编辑态作废不能只按对象身份清（重画快照恢复会换掉对象）', () => {
-    // startSessionTurn 成功起轮会在当前会话重画消息区，renderMessages 的快照恢复
-    // 机制把编辑态原样搬到新消息节点上（防异步重读丢内容），inlineEdit 已换成
-    // 恢复出的新对象——只按身份清恒失配，编辑框就会挂在流式回复上不退
-    // （2026-11-22 用户实测）。成功路径必须按会话+位置匹配并走 endInlineEdit
-    // 统一收口（摘 .editing 类 + 整面重画还原正文）。
-    const ok = sliceBetween(panel, 'if (result && result.ok) {', '// 失败：编辑态与内容原样保留');
-    assert.match(ok, /inlineEditOf\(\)\.sessionId === state\.sessionId \&\& inlineEditOf\(\)\.index === state\.index/);
-    assert.match(ok, /endInlineEdit\(\)/);
-    assert.doesNotMatch(ok, /if \(inlineEdit === state\) inlineEdit = null;/, '不允许退回只按对象身份清');
-});
-
-test('键盘：Esc 取消 / Enter 发送 / Shift+Enter 换行；均不冒泡', () => {
-    const editor = sliceFunction(panel, 'function renderInlineEditor(state) {');
-    assert.match(editor, /if \(e\.key === 'Escape'\)/);
-    // Enter 直接发送；Shift / Alt + Enter 放行走默认换行
-    assert.match(editor, /if \(e\.key !== 'Enter'\) return;/);
-    assert.match(editor, /if \(e\.shiftKey \|\| e\.altKey\) return;/);
-    assert.match(editor, /saveInlineEdit\(e\.ctrlKey \|\| e\.metaKey\);/);
-    // 输入法组词中的回车不能当发送
-    assert.match(editor, /if \(e\.isComposing \|\| e\.keyCode === 229\) return;/);
-    assert.match(editor, /e\.stopPropagation\(\)/);
-});
-
-test('跳过确认：Ctrl/Cmd+Enter 与 Ctrl/Cmd+点击直接保存，普通发送仍弹确认', () => {
-    const editor = sliceFunction(panel, 'function renderInlineEditor(state) {');
-    // 键盘与点击两条入口都传 skipConfirm
-    assert.match(editor, /saveInlineEdit\(e\.ctrlKey \|\| e\.metaKey\);/);
-    assert.match(editor, /saveBtn\.addEventListener\('click', \(e\) => saveInlineEdit\(e\.ctrlKey \|\| e\.metaKey\)\);/);
-    const save = sliceFunction(panel, 'function saveInlineEdit(skipConfirm) {');
-    assert.match(save, /if \(tail > 0 && !skipConfirm\) \{/, 'Ctrl/Cmd 捷径跳过确认');
-    assert.match(save, /askConfirm\('重新发送这条消息？将丢弃它之后的 ' \+ tail \+ ' 条对话。'/);
 });
 
 test('退出：整面重画与切会话都会释放编辑态', () => {
     const render = sliceFunction(panel, 'function renderMessages(keepScroll) {');
     assert.match(render, /if \(inlineEditOf\(\)\) setInlineEdit\(null\);/);
+    // 重绘快照 → 恢复：面板的两个钩子必须还在（模块提供实现）
+    assert.match(render, /snapshotInlineEdit\(inlineEditOf\(\)\)/);
+    assert.match(render, /restoreInlineEdit\(editSnapshot\)/);
     const pick = sliceFunction(panel, 'function switchSession(id, origin) {');
     assert.match(pick, /inlineEditOf\(\)\.sessionId !== id/);
 });
+
+test('宿主只转发，实现不许回填主文件', () => {
+    assert.match(panel, /const beginInlineEdit = \(\.\.\.args\) => inlineEditMod\.beginInlineEdit\(\.\.\.args\);/);
+    assert.doesNotMatch(panel, /async function doSaveInlineEdit/, '保存流程不许回填');
+    assert.doesNotMatch(panel, /function renderInlineEditor/, '编辑器渲染不许回填');
+    assert.doesNotMatch(panel, /function renderInlineAttachments/, '附件区渲染不许回填');
+});
+
+// ---------- 数据层（未搬迁） ----------
 
 test('数据：发送时写快照、重放时回填、序列化自动透传', () => {
     // TE4：起轮落消息段在 ai/turn/ai-turn-start.ts（deps. 前缀先抹掉）
@@ -135,6 +89,8 @@ test('数据：发送时写快照、重放时回填、序列化自动透传', ()
     assert.match(store, /for \(const key of Object\.keys\(message\)\)/);
 });
 
+// ---------- composer 单一来源（编辑区复用输入区的附件链） ----------
+
 test('附件：chip 渲染单一来源，编辑区复用输入区的附件链', () => {
     assert.match(composer, /export function renderAttachmentChips\(container: any, items: any, handlers: any\)/);
     assert.match(composer, /const pickFiles = ctx\.pickFiles;/);
@@ -146,17 +102,16 @@ test('附件：chip 渲染单一来源，编辑区复用输入区的附件链', 
     const inputPaste = sliceFunction(composer, 'async function handleInputPaste(e: any) {');
     assert.match(inputPaste, /await attachmentsFromDataTransfer\(data\)/);
 
-    const editor = sliceFunction(panel, 'function renderInlineEditor(state) {');
-    assert.match(editor, /const attach = document\.createElement\('div'\);/);
-    assert.match(editor, /ai-edit-attach ai-attach hidden/, '附件条复用输入区的 .ai-attach 布局');
-    // 编辑区支持 Ctrl+V 贴图：纯文本粘贴放行走默认行为
+    // 模块侧：附件条复用 .ai-attach、粘贴走同一份解析、chip 走单一来源
+    const editor = sliceFunction(controller, 'function renderInlineEditor(state: any) {');
+    assert.match(editor, /attach\.className = 'ai-edit-attach ai-attach hidden'/);
     assert.match(editor, /addEventListener\('paste'/);
-    assert.match(editor, /attachmentsFromDataTransfer\(data, \{currentImages\}\)/);
-    const chips = sliceFunction(panel, 'function renderInlineAttachments(state) {');
-    assert.match(chips, /renderAttachmentChips\(state\.attachEl/, 'chip 渲染走单一来源');
-    assert.match(chips, /onFileClick: \(item\) => openAttachmentDoc\(item\)/, '编辑区文本 chip 也走统一只读预览');
-    const add = sliceFunction(panel, 'async function addInlineAttachments(state) {');
-    assert.match(add, /pickAttachmentFiles\(\{currentImages\}\)/);
+    assert.match(editor, /deps\.composer\.fromDataTransfer\(data, \{currentImages\}\)/);
+    const chips = sliceFunction(controller, 'function renderInlineAttachments(state: any) {');
+    assert.match(chips, /deps\.composer\.renderChips\(state\.attachEl/, 'chip 渲染走单一来源');
+    assert.match(chips, /onFileClick: \(item: any\) => deps\.openAttachmentDoc\(item\)/, '文本 chip 也走统一只读预览');
+    const add = sliceFunction(controller, 'async function addInlineAttachments(state: any) {');
+    assert.match(add, /deps\.composer\.pickFiles\(\{currentImages\}\)/);
     assert.match(add, /if \(inlineEditOf\(\) !== state\) return;/);
 });
 
@@ -165,11 +120,14 @@ test('编辑区：占满整行并随内容自动增高', () => {
     assert.match(style, /\.ai-msg\.user\.editing \{[^}]*max-width: none/, '编辑态要解除气泡的收缩宽度');
     assert.match(style, /\.ai-msg\.user\.editing \{[^}]*align-self: stretch/);
     assert.match(style, /\.ai-edit-input \{[^}]*min-height: 88px/);
+    // autoGrowInline 在 panel/pure-misc.ts（未搬迁）
     const grow = sliceFunction(panel, 'function autoGrowInline(');
     assert.match(grow, /input\.style\.height = 'auto'/);
     assert.match(grow, /input\.scrollHeight/);
     assert.match(grow, /Math\.min\(520/, '上限与 CSS 的 max-height 同口径');
 });
+
+// ---------- 用户气泡 / 只读预览（未搬迁） ----------
 
 test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位文本', () => {
     const cards = sliceFunction(attachRender, 'function appendUserAttachmentCards(');
@@ -216,13 +174,13 @@ test('附件预览：openAttachmentDoc 统一处理 content / path，读取失�
 });
 
 test('编辑区还原：媒体来自 images/videos、引用来自 content 前缀、文本类来自快照', () => {
-    const load = sliceFunction(panel, 'function inlineAttachmentsOf(message) {');
-    assert.match(load, /attachmentsFromImages\(message\.images\)\.concat\(attachmentsFromVideos\(message\.videos\)\)/);
+    const load = sliceFunction(controller, 'function inlineAttachmentsOf(message: MessageLike) {');
+    assert.match(load, /deps\.composer\.fromImages\(message\.images\)\.concat\(deps\.composer\.fromVideos\(message\.videos\)\)/);
     assert.match(load, /splitTurnReminderPrefix\(message\.content \|\| ''\)/);
     assert.match(load, /splitQuotePrefix\(parsedReminder\.body\)/);
     assert.match(load, /normalizeMessageAttachments\(message\.attachments\)/);
     // 旧消息的文本类附件已固化进环境块：识别出来并给说明
     assert.match(load, /legacyPacked/);
-    const renderer = sliceFunction(panel, 'function renderInlineAttachments(state) {');
+    const renderer = sliceFunction(controller, 'function renderInlineAttachments(state: any) {');
     assert.match(renderer, /这条消息的文件附件已固化进上下文/);
 });

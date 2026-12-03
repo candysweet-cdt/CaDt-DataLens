@@ -52,14 +52,16 @@ test('入口：归档会话的编辑动作收起，改写动作（重试/重新�
 });
 
 test('入口：canInlineEdit 与保存路径都挡住归档会话', () => {
-    const can = sliceFunction(panel, 'function canInlineEdit(message, session) {');
+    // 2026-12-03 提交 5：实现搬进 chat/ai-inline-edit-controller.ts
+    const controller = readFileSync(new URL('../../src/ai/chat/ai-inline-edit-controller.ts', import.meta.url), 'utf8');
+    const can = sliceFunction(controller, 'function canInlineEdit(');
     assert.match(can, /if \(owner && owner\.archivedAt\) return false;/);
-    const begin = sliceFunction(panel, 'function beginInlineEdit(wrap, session, index) {');
     // 进编辑态与保存都走与起轮内核同源的门禁（canStartTurn），归档只是其中一维
-    assert.match(begin, /canStartTurn\(session, \{busy: isSessionBusy\(session\.id\)\}\)/);
-    const save = sliceFunction(panel, 'function saveInlineEdit(skipConfirm) {');
-    assert.match(save, /canStartTurn\(session, \{busy: isSessionBusy\(session\.id\)\}\)/);
-    assert.match(save, /gate\.reason === 'archived'/);
+    const gate = sliceFunction(controller, 'function gateOrFlash(');
+    assert.match(gate, /deps\.canStartTurn\(session, \{busy: deps\.isSessionBusy\(session\.id\)\}\)/);
+    assert.match(gate, /gate\.reason === 'archived'/);
+    assert.match(controller, /if \(!gateOrFlash\(session, false\)\) return;/, '进编辑态过闸');
+    assert.match(controller, /if \(!gateOrFlash\(session, true\)\) return;/, '保存过闸');
 });
 
 test('兜底：archived 失败原因统一成中文文案，不露裸 reason 码', () => {
@@ -73,8 +75,10 @@ test('兜底：archived 失败原因统一成中文文案，不露裸 reason 码
     assert.match(flash, /turnStartFailureText\(result, opts\)/);
     assert.match(flash, /flash\(text, true\)/);
     // 编辑保存（2026-11-27 收口）：不再自建 reason 表，整条失败链复用主表 + 编辑语境
-    const save = sliceFunction(panel, 'async function doSaveInlineEdit(state, session, payload) {');
-    assert.match(save, /flashTurnStartFailure\(result, \{context: 'inline-edit'\}\)/, '编辑保存必须复用统一文案');
+    // 2026-12-03 提交 5：保存流程搬进 chat/ai-inline-edit-controller.ts
+    const controller = readFileSync(new URL('../../src/ai/chat/ai-inline-edit-controller.ts', import.meta.url), 'utf8');
+    const save = sliceFunction(controller, 'async function doSaveInlineEdit(');
+    assert.match(save, /deps\.flashTurnStartFailure\(result, \{context: 'inline-edit'\}\)/, '编辑保存必须复用统一文案');
     assert.doesNotMatch(save, /reason === 'archived'/, '编辑保存不再自建失败分支');
     // 编辑态专属文案只在主表里出现（busy / empty 两条），其余 reason 与手动发送同款
     assert.match(text, /case 'busy':\s*return editing \? '该会话刚开始新一轮，稍后再保存'/);
