@@ -84,22 +84,32 @@ func (w *Watcher) WatchWorkspaceFor(owner, root string) error {
 		w.mu.Unlock()
 		return nil
 	}
-	info, err := os.Stat(root)
-	if err != nil {
+	if err := validateWorkspaceRoot(root); err != nil {
 		w.mu.Unlock()
 		return err
 	}
+	w.setSlotLocked(owner, w.startWorkspaceWatch(owner, root))
+	w.mu.Unlock()
+	return nil
+}
+
+func validateWorkspaceRoot(root string) error {
+	info, err := os.Stat(root)
+	if err != nil {
+		return err
+	}
 	if !info.IsDir() {
-		w.mu.Unlock()
 		return fmt.Errorf("不是目录：%s", root)
 	}
+	return nil
+}
+
+func (w *Watcher) startWorkspaceWatch(owner, root string) *watchSlot {
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	w.setSlotLocked(owner, &watchSlot{root: root, stop: stop, done: done})
-	w.mu.Unlock()
-	w.logf("info", "文件监听：%s（owner=%s）", root, owner)
 	go func() {
 		defer close(done)
+		w.logf("info", "文件监听：%s（owner=%s）", root, owner)
 		err := watchDirectory(root, stop, func(events []watchEvent, overflow bool) {
 			filtered := make([]string, 0, len(events))
 			removed := make([]string, 0, len(events))
@@ -147,7 +157,7 @@ func (w *Watcher) WatchWorkspaceFor(owner, root string) error {
 			w.logf("warn", "文件监听已停止（%s）：%v", root, err)
 		}
 	}()
-	return nil
+	return &watchSlot{root: root, stop: stop, done: done}
 }
 
 // UnwatchWorkspaceFor 停掉指定归属者的工作区监听。
@@ -163,11 +173,15 @@ func (w *Watcher) UnwatchWorkspaceFor(owner string) {
 // UnwatchAll 停掉全部监听槽（应用退出收口用）。
 func (w *Watcher) UnwatchAll() {
 	w.mu.Lock()
-	slots := make([]*watchSlot, 0, len(w.slots))
+	slots := make([]*watchSlot, 0, len(w.slots)+len(w.wipeguardRoots))
 	for _, s := range w.slots {
 		slots = append(slots, s)
 	}
+	for _, subscription := range w.wipeguardRoots {
+		slots = append(slots, subscription.slot)
+	}
 	w.slots = map[string]*watchSlot{}
+	w.wipeguardRoots = nil
 	w.mu.Unlock()
 	for _, s := range slots {
 		stopSlotLocked(s)

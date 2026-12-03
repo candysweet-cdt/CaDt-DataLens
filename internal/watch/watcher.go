@@ -18,9 +18,10 @@ type watchSlot struct {
 // 后开窗口不得顶掉先开窗口的槽位（否则先开窗口的自动刷新失效、wipe-guard L2
 // 对它的工作区静默失明——2026-11-21 审查第 1 项）。
 type Watcher struct {
-	deps  Deps
-	mu    sync.Mutex
-	slots map[string]*watchSlot
+	deps           Deps
+	mu             sync.Mutex
+	slots          map[string]*watchSlot
+	wipeguardRoots map[string]*wipeguardRootWatch
 }
 
 func (w *Watcher) logf(level, format string, args ...any) { w.deps.logf(level, format, args...) }
