@@ -9,7 +9,7 @@
 > | 域 | 根（入口 / 装配件） | 子目录 |
 > | --- | --- | --- |
 > | `settings/` | `settings-ui.ts` | `panes/` 设置页与面板 · `controls/` 控件增强 · `runtime/` 树 / 搜索 / 同步 / 对话框 / 绑定 |
-> | `shell/` | 15 个装配件与事件出口（`app-pages-host` / `ai-panel-*` / `global-keydown` / `mode-switch` …） | `actions/` 应用动作 bundle · `titlebar/` 标题栏与菜单 · `palette/` 命令面板与快切 · `sessions/` 会话与标签恢复 · `windows/` 窗口形态 · `drop/` 拖放 · `workspace/` 工作区动作 |
+> | `shell/` | 15 个装配件与事件出口（`app-pages-host` / `ai-panel-*` / `global-keydown` / `mode-switch` …） | `actions/` 应用动作 bundle · `titlebar/` 标题栏、窗口按钮与活动栏 · `palette/` 命令面板与快切 · `sessions/` 会话与标签恢复 · `windows/` 窗口形态 · `drop/` 拖放 · `workspace/` 工作区动作 |
 > | `editor/` | `editor-groups.ts` + `doc-save` / `find-bar` / `nav-history` / `undo-guard` / `patch-view` / `markdown-mermaid` | `views/` 视图族 · `structure/` 结构面板（worker 必须同目录）· `bookmarks/` · `tools/` JSON / Schema / 格式 / 脱敏 · `menus/` 右键与底栏菜单 · `engine/` Ace 钩子 / 折叠 / 补全 / 键盘 · `writing/` 写作模式（原 `src/writing/`） |
 > | `plugin/` | `plugins` / `plugin-container` / `plugin-dependencies` / `plugin-host-wiring` / `plugin-importer` / `plugin-importers` | `commands/` · `context/` · `registries/`（`cadt.*` 注册生命周期全部落点） |
 > | `db/` | `db-ui.ts` | `model/` · `grid/` · `views/` · `query/` |

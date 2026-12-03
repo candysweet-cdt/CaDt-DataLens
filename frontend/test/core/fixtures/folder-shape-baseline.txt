@@ -15,7 +15,7 @@ db                 1                   model,grid,views,query
 dev                1
 devtools           4
 editor             7                   views,structure,bookmarks,tools,menus,engine,writing
-explorer           6
+explorer           7                   # 6 → 7（2026-12）：+sidebar-filter.ts——侧栏过滤框的显隐/聚焦/防抖/Escape 归文件树域
 git-graph          2
 maven              2
 orchestration      4
@@ -26,5 +26,5 @@ shell              15                  actions,titlebar,palette,sessions,windows
 state              6
 styles             8
 terminal           7
-types              5
+types              6                   # 5 → 6（2026-12）：+explorer-handle.d.ts——文件树能力面的跨域类型契约，state 不能 import 业务域类型故落 tier 0
 writing            0

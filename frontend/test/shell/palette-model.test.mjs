@@ -2,8 +2,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    parsePaletteLabel, fuzzyScore, groupActions, groupIcon, DEFAULT_GROUP_ICON,
+    flattenPaletteMenuActions, parsePaletteLabel, fuzzyScore, groupActions, groupIcon, DEFAULT_GROUP_ICON,
 } from '../../src/shell/palette/palette-model.ts';
+
+test('展开子菜单时按菜单顺序保留动作、快捷键和图标', () => {
+    let ran = 0;
+    const leaf = Object.freeze({
+        label: 'Markdown', action: () => { ran++; }, shortcut: 'Ctrl+M',
+        icon: 'file', iconHtml: '<svg></svg>', iconClass: 'file-icon',
+    });
+    const plain = {label: '空白', action: () => {}};
+    const items = [{label: '新建', submenu: [{submenu: [leaf]}, plain]},
+        {label: '打开', submenu: [], action: () => {}}];
+
+    const actions = flattenPaletteMenuActions('文件', items);
+    assert.deepEqual(actions, [
+        {...leaf, label: '文件： Markdown'},
+        {...plain, label: '文件： 空白', shortcut: ''},
+        {...items[1], label: '文件： 打开', shortcut: ''},
+    ]);
+    assert.equal(ran, 0, '动作只在用户选中时执行');
+    actions[0].action();
+    assert.equal(ran, 1);
+});
+
+test('展开菜单时跳过分隔项、禁用子树、插件命令和无动作叶子', () => {
+    const leaf = {label: '正常', action: () => {}};
+    const items = [null, undefined, {sep: true},
+        {disabled: true, submenu: [leaf]}, {pluginCommand: true, submenu: [leaf]},
+        {...leaf, pluginCommand: true}, {label: '无动作'}, leaf];
+    assert.deepEqual(flattenPaletteMenuActions('工具', items), [{...leaf, label: '工具： 正常', shortcut: ''}]);
+});
 
 test('parsePaletteLabel：中文冒号前缀拆成组 + 文本，去空白', () => {
     assert.deepEqual(parsePaletteLabel('文件： Markdown'), {group: '文件', text: 'Markdown'});

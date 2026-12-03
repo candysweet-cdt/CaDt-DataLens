@@ -26,7 +26,8 @@ type ExplorerOpsDeps = {
     ctxMenu: { open: (...args: any[]) => void };
     currentRootOf: (...args: any[]) => string;
     docs: any[];
-    explorer: Record<string, any>;
+    // 文件树实例：启动早期可能尚未创建（组合根在 initExplorer 时才 bind），各用法都带空守卫。
+    explorer: Record<string, any> | null;
     exportStructuredDir: (...args: any[]) => void;
     file: Record<string, any>;
     fileClipboard: Record<string, any> | null;

@@ -167,7 +167,7 @@ function collectFactories(file) {
     // 组合工厂的签名是 `createXxxDomain(ports: XxxPorts)`：参数名不同、类型后缀不同，
     // 但对账口径完全一样（都是「调用点必须给全必填键」）。只认 Deps 会让新工厂整片裸奔——
     // 而 ai-panel.js 是 JS（checkJs:false），键名抄错连 typecheck 都不报。
-    for (const m of raw.matchAll(/export function (create[A-Za-z0-9_]+)\s*\(\s*(deps|ports)\s*:\s*([A-Za-z0-9_]+)\s*\)/g)) {
+    for (const m of raw.matchAll(/export function ((?:create|install)[A-Za-z0-9_]+)\s*\(\s*(deps|ports)\s*:\s*([A-Za-z0-9_]+)\s*\)/g)) {
         const name = m[1];
         const typeName = m[3];
         if (!/(Deps|Ports)$/.test(typeName)) continue; // Dict / Record / 共享 ctx 不是契约
@@ -189,7 +189,7 @@ function callSitesOf(panelCode, factoryName) {
     const sites = [];
     const re = new RegExp('\\b' + factoryName + '\\s*\\(', 'g');
     for (const m of panelCode.matchAll(re)) {
-        // 声明处（`function createXxx(`）不是调用点
+        // `function createXxx(` 和 `function installXxx(` 是声明。
         if (/function\s+$/.test(panelCode.slice(Math.max(0, m.index - 40), m.index))) continue;
         let i = m.index + m[0].length;
         while (i < panelCode.length && /\s/.test(panelCode[i])) i += 1;
@@ -231,6 +231,19 @@ test('工厂调用点必须给全 deps 类型声明的必填键（主文件 + �
         + '（正则漂移、目录改名，或调用点被搬到了扫描范围外）——修扫描，不要下调下限。');
     assert.ok(factoriesWithCall >= 40,
         '只找到 ' + factoriesWithCall + ' 个被构造的契约工厂，低于预期（40）：同样说明扫描坏了。');
+});
+
+test('main.ts 必须给全标题栏窗口按钮的安装依赖', () => {
+    const name = 'installTitlebarWindowControls';
+    const file = join(SRC, 'shell', 'titlebar', 'window-controls.ts');
+    const contract = collectFactories(file).find((factory) => factory.name === name);
+    assert.ok(contract, '标题栏窗口按钮应声明可核对的安装契约');
+
+    const main = strip(readFileSync(join(SRC, 'main.ts'), 'utf8'));
+    const sites = callSitesOf(main, name);
+    assert.equal(sites.length, 1, '组合根应显式安装一次标题栏窗口按钮');
+    const missing = contract.keys.filter((key) => !contract.optional.has(key) && !sites[0].keys.includes(key));
+    assert.deepEqual(missing, [], '标题栏窗口按钮缺必填安装依赖');
 });
 
 // ── 第二层：bundle 透传必须用展开形式 ────────────────────────────────────────────────

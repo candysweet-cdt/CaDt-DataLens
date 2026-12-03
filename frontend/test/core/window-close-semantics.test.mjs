@@ -1,12 +1,11 @@
 // 窗口关闭语义护栏（v3 一进程多窗口）：runtime.Quit 是应用级退出，
-// 只有显式的「退出应用」动作可以用；浮窗、独立调试台、标题栏 X 必须走
-// 窗口级关闭，否则会绕过 WindowClosing（托盘/关窗确认）或直接杀掉整个应用。
+// 浮窗与独立调试台必须走窗口级关闭，避免绕过 WindowClosing 或退出整个应用。
+// 标题栏 X 的运行时调用顺序由 shell/window-controls.test.mjs 覆盖。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.ts', import.meta.url)), 'utf8');
 const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/dev-window-modes.ts', import.meta.url)), 'utf8');
 const aiPanelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
 const closeSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/window-close.ts', import.meta.url)), 'utf8');
@@ -20,16 +19,6 @@ function blockAt(src, marker) {
     assert.ok(match, `${marker} 的函数体没有闭合`);
     return match[0];
 }
-
-test('主窗口标题栏 X 先走窗口级关闭', () => {
-    const line = mainSrc.split(/\r?\n/).find((l) => l.includes("getElementById('wc-close')"));
-    assert.ok(line, '找不到 wc-close 绑定');
-    assert.match(line, /if \(rt\.WindowClose\)/);
-    assert.ok(
-        line.indexOf('rt.WindowClose') < line.indexOf('rt.Quit'),
-        'WindowClose 必须先于 Quit：Quit 是应用级退出，会绕过 WindowClosing',
-    );
-});
 
 test('独立调试控制台关闭不退出整个应用', () => {
     const body = blockAt(devSrc, 'function startConsoleWindowMode()');

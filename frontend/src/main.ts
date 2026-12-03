@@ -44,6 +44,7 @@ import {allFormatDefs, defaultFormatSettings, createDefaultSettings} from './cor
 import {MD_PREVIEW_WIDTH_OPTIONS} from './core/md-preview-width.ts';
 import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
+import {createSidebarFilter} from './explorer/sidebar-filter.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure/structure.ts';
 import {createDocSave} from './editor/doc-save.ts';
 import {installUndoGuard} from './editor/undo-guard.ts';
@@ -74,6 +75,7 @@ import {configureDbSessions} from './db/model/db-sessions.ts';
 import {createDbAppActions} from './db/views/db-app-actions.ts';
 import {iconSvg, renderMenuIcon} from './core/icons.ts';
 import {createPalette} from './shell/palette/palette.ts';
+import {flattenPaletteMenuActions} from './shell/palette/palette-model.ts';
 import {createAIPanel} from './ai/ai-panel.js';
 import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.ts';
 import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.ts';
@@ -162,6 +164,8 @@ import * as planCleanupCore from './ai/core/plan-cleanup.ts';
 import {createStorageAutoClean} from './settings/runtime/storage-autoclean.ts';
 import {createSettingsPaneExternalTools} from './settings/panes/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/titlebar/menu-bar.ts';
+import {installTitlebarWindowControls} from './shell/titlebar/window-controls.ts';
+import {installActivityBarBindings} from './shell/titlebar/activity-bar.ts';
 import {createShortcutRouter} from './shell/palette/shortcut-router.ts';
 import {createGlobalKeydown} from './shell/global-keydown.ts';
 import {subscribeTerminalEvents} from './shell/terminal-events.ts';
@@ -543,7 +547,6 @@ services.register({id: 'doc', create: () => new DocService()});
 const docSvc = services.get('doc');
 let docSeq = 0;
 let autoSaveTimer = 0;
-let explorer: any = null;
 let structurePanel: any = null;
 let structureRefreshTimer = 0;
 let structureWorker: any = null;
@@ -554,6 +557,23 @@ const structureCache = new Map();
 const STRUCTURE_CACHE_LIMIT = 12;
 services.register({id: 'workspace', create: () => new WorkspaceService()});
 const wsSvc = services.get('workspace');
+
+// 文件树实例归 WorkspaceService 所有（bindExplorer 是唯一写入口），组合根不再留第二份 let。
+// 具体工厂类型只有组合根知道，向下转型只在这一处发生；其余入口一律经 currentExplorer()
+// 现取当前实例，不缓存快照——替换后旧入口必须指向新树，否则表现为「改了设置没反应」。
+type ExplorerInstance = ReturnType<typeof createExplorer>;
+function currentExplorer(): ExplorerInstance | null {
+    return wsSvc.explorer as ExplorerInstance | null;
+}
+
+// 侧栏文件树过滤框（explorer 域）：显隐 / 聚焦 / 150ms 防抖 / Escape 清空都在 sidebar-filter.ts。
+// 这里只创建控制器（无副作用）并在 initExplorer 的原位置 install()——拆出去之前监听就注册在那里。
+const sidebarFilterUi = createSidebarFilter({
+    row: els.sbFilterRow,
+    input: els.sbFilter,
+    button: els.sbFilterBtn,
+    getTree: () => wsSvc.explorer,
+});
 
 // ── 当前根 / 视图跟随（shell/view-root.js）──────────────────────────────────
 // 这域原先整个堆在 main.js（超线治理第 1 批拆分）。核心是两个根的区别：
@@ -569,7 +589,7 @@ const wsSvc = services.get('workspace');
 // 之后才创建，延迟求值才不会踩 TDZ，也不会被拍成 null 快照。
 const viewRootMod = createViewRoot({
     windowWorkspace: () => wsSvc.folder,
-    explorer: () => explorer,
+    explorer: () => currentExplorer(),
     aiPanel: () => aiPanel,
     mavenUi: () => mavenUi,
     syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
@@ -599,7 +619,7 @@ const wipeguardRootsMod = createWipeguardRoots({
     backend: () => backend,
     wipeguardCtrl: () => wipeguardCtrl,
     currentSessionScopeRoot: () => currentSessionScopeRoot(),
-    explorer: () => explorer,
+    explorer: () => currentExplorer(),
     currentRoot: () => currentRoot(),
     normalizeWsKey: (ws: any) => normalizeWsKey(ws),
 });
@@ -710,7 +730,7 @@ window.__lens = {
     get file() { return docSvc.file; },
     get docs() { return docSvc.docs; },
     get currentMode() { return docSvc.currentMode; },
-    get explorer() { return explorer; },
+    get explorer() { return currentExplorer(); },
     get structurePanel() { return structurePanel; },
     get terminalUI() { return terminalUI; },
     get closedTabs() { return docSvc.closedTabs; },
@@ -737,7 +757,7 @@ const shortcutRouter = createShortcutRouter({
     ensureFindBarHost: () => ensureFindBarHost(),
     runFind: (opts: any) => runFind(opts),
     elsDialogs: () => elsDialogs as any,
-    explorer: () => explorer,
+    explorer: () => currentExplorer(),
     explorerOps: () => explorerOps,
 });
 const {
@@ -805,7 +825,7 @@ const rootSwitch = createRootSwitch({
     rememberRecentOpen: (dir: any, name: any, flag: any) => rememberRecentOpen(dir, name, flag),
     baseNameOf: (p: any) => baseNameOf(p),
     scheduleSessionSave: () => scheduleSessionSave(),
-    explorer: () => explorer,
+    explorer: () => currentExplorer(),
     syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
     applySidebarUI: () => applySidebarUI(),
     gitStateCache: () => gitStateCache,
@@ -1211,7 +1231,7 @@ const editorGroupsMod = createEditorGroups({
     get editor() { return docSvc.editor; },
     get editorLocale() { return editorLocale; },
     get els() { return els; },
-    get explorer() { return explorer; },
+    get explorer() { return currentExplorer(); },
     get file() { return docSvc.file; },
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
@@ -1540,7 +1560,7 @@ const explorerOps = createExplorerOps({
     get copyText() { return copyText; },
     get ctxMenu() { return ctxMenu; },
     get docs() { return docSvc.docs; },
-    get explorer() { return explorer; },
+    get explorer() { return currentExplorer(); },
     get exportStructuredDir() { return exportStructuredDir; },
     get file() { return docSvc.file; },
     get fileClipboard() { return fileClipboard; },
@@ -1729,7 +1749,7 @@ const workspaceOpen = createWorkspaceOpen({
   get backend() { return backend; },
   get settings() { return settings; },
   get els() { return els; },
-  get explorer() { return explorer; },
+  get explorer() { return currentExplorer(); },
   get editor() { return docSvc.editor; },
   get structurePanel() { return structurePanel; },
   get aiPanel() { return aiPanel; },
@@ -1745,7 +1765,7 @@ const workspaceOpen = createWorkspaceOpen({
   renderWorkspaceCrumbs, updateWindowTitle, flash, applySettings, activityLog,
   baseNameOf, isMultiWorkspace, pathKey, normalizeWsKey,
   pluginHostWiring, getPluginHookBus, workspaceHiddenCtl,
-  get toggleSidebarFilter() { return toggleSidebarFilter; },
+  get toggleSidebarFilter() { return sidebarFilterUi.toggle; },
   get renderAppPagesNav() { return renderAppPagesNav; },
   get currentSidebarView() { return currentSidebarView; },
   get rememberRecentOpen() { return rememberRecentOpen; },
@@ -1784,25 +1804,26 @@ function syncRunButtonState() {
 function initActivityBar() {
     syncRunButtonState();
     if (!els.activityBar) return;
-    if (els.abFiles) els.abFiles.addEventListener('click', () => toggleSidebarView('files'));
-    if (els.abStructure) els.abStructure.addEventListener('click', () => toggleSidebarView('structure'));
+    // 普通按钮（侧栏 / 底部面板 / 便签 / 折叠 / 应用页面 / 设置 / 关于）的绑定在
+    // shell/titlebar/activity-bar.ts；运行按钮、运行配置菜单与「更多」菜单留在组合根。
+    // 不同元素上的监听注册先后不影响行为，故统一在活动栏就绪后一次装配。
+    installActivityBarBindings({
+        elements: els,
+        actions: {
+            toggleSidebarView: (view: string) => toggleSidebarView(view),
+            toggleDockView: (view: string) => toggleDockView(view),
+            openMemoTab: () => openMemoTab(),
+            toggleEditorCollapsed: () => toggleEditorCollapsed(),
+            toggleAppPagesPanel: () => toggleAppPagesPanel(),
+            openSettings: (pane: string) => openSettings(pane),
+        },
+    });
     // 搜索入口已从活动栏移除（Ctrl+F / Ctrl+Shift+F 与菜单「编辑」两项兜底）：
     // 活动栏只留面板开关。
     if (els.tbRun) els.tbRun.addEventListener('click', () => (runController as any).run());
     if (els.tbRunConfig) els.tbRunConfig.addEventListener('click', () => showRunConfigMenu(els.tbRunConfig));
     // 浏览器入口已从活动栏移到「应用页面」侧栏面板与文件菜单：
     // 活动栏只留面板开关，一次性动作不该和开关抢位置。
-    // 快捷便签面板：一次性打开成内容区标签页
-    if (els.abMemo) els.abMemo.addEventListener('click', () => openMemoTab());
-    if (els.editorCollapseStrip) els.editorCollapseStrip.addEventListener('click', () => toggleEditorCollapsed());
-    if (els.abTerminal) els.abTerminal.addEventListener('click', () => toggleDockView('terminal'));
-    if (els.abGitGraph) els.abGitGraph.addEventListener('click', () => toggleDockView('graph'));
-    if (els.abDebug) els.abDebug.addEventListener('click', () => toggleDockView('debug'));
-    if (els.abGit) els.abGit.addEventListener('click', () => toggleSidebarView('git'));
-    if (els.abChats) els.abChats.addEventListener('click', () => toggleSidebarView('chats'));
-    if (els.abAppPages) els.abAppPages.addEventListener('click', () => toggleAppPagesPanel());
-    if (els.abDatabase) els.abDatabase.addEventListener('click', () => toggleSidebarView('database'));
-    if (els.abMaven) els.abMaven.addEventListener('click', () => toggleSidebarView('maven'));
     if (els.abMore) els.abMore.addEventListener('click', () => {
         if (!ctxMenu) return;
         const rect = els.abMore.getBoundingClientRect();
@@ -1825,8 +1846,6 @@ function initActivityBar() {
             },
         ], rect.right + 6, rect.top - 4);
     });
-    if (els.abSettings) els.abSettings.addEventListener('click', () => openSettings('general'));
-    if (els.abAbout) els.abAbout.addEventListener('click', () => openSettings('about'));
     applySidebarUI();
     updateLockButton();
 }
@@ -2114,25 +2133,9 @@ function initAIPanel() {
     });
 }
 
-// toggleSidebarFilter 侧边栏文件名过滤框的开关与清理
-function toggleSidebarFilter(force: any) {
-    if (!els.sbFilterRow || !els.sbFilter) return;
-    const show = typeof force === 'boolean' ? force : els.sbFilterRow.classList.contains('hidden');
-    els.sbFilterRow.classList.toggle('hidden', !show);
-    if (els.sbFilterBtn) els.sbFilterBtn.classList.toggle('active', show);
-    if (els.sbFilterBtn) els.sbFilterBtn.setAttribute('aria-pressed', String(show));
-    if (show) {
-        els.sbFilter.focus();
-        els.sbFilter.select();
-    } else if (explorer && explorer.setFilter) {
-        els.sbFilter.value = '';
-        explorer.setFilter('');
-    }
-}
-
 function initExplorer() {
     if (!els.sbBody) return;
-    explorer = createExplorer({
+    const explorer = createExplorer({
         body: els.sbBody,
         titleEl: els.sbTitle,
         refreshBtn: els.sbRefresh,
@@ -2151,7 +2154,7 @@ function initExplorer() {
         isSupported: isSupportedFile,
         onContextMenu: (info: any, x: any, y: any) => showExplorerMenu(info, x, y),
         onMove: (items: any, destDir: any) => moveEntriesByDrag(items, destDir),
-        onToggleFilter: toggleSidebarFilter,
+        onToggleFilter: sidebarFilterUi.toggle,
         canDrag: () => !settings.readOnlyMode,
         onModeChange: (mode: any) => {
             settings.sidebarMode = mode;
@@ -2160,26 +2163,15 @@ function initExplorer() {
             syncWorkspaceWatcher();
         },
     });
-    // 注入服务：设置页等晚创建的消费者经 wsSvc.explorer 读实例。
-    // 只在 initExplorer 的局部变量上挂着的话，它们永远读到 null，改刷新间隔会静默跳过。
+    // 注入服务：文件树实例的唯一所有者是 WorkspaceService，bindExplorer 是唯一写入口。
+    // 之后所有入口（设置页 / 过滤框 / 外部变更 / app_control）都经服务现取，
+    // 重建实例时只需再 bind 一次，旧入口自然指向新树。
     wsSvc.bindExplorer(explorer);
     explorer.setMode(settings.sidebarMode, false);
     explorer.setAutoRefresh(settings.treeRefreshInterval);
-    if (els.sbFilter) {
-        let filterDebounce = 0;
-        els.sbFilter.addEventListener('input', () => {
-            clearTimeout(filterDebounce);
-            filterDebounce = setTimeout(() => {
-                if (explorer && explorer.setFilter) explorer.setFilter(els.sbFilter.value);
-            }, 150);
-        });
-        els.sbFilter.addEventListener('keydown', (e: any) => {
-            if (e.key === 'Escape') {
-                e.stopPropagation();
-                toggleSidebarFilter(false);
-            }
-        });
-    }
+    // 过滤框的 input（150ms 防抖）与局部 Escape 在 explorer/sidebar-filter.ts；
+    // 注册位置与拆分前一致：树创建、绑定、模式与刷新间隔之后，applySidebarUI 之前。
+    sidebarFilterUi.install();
     applySidebarUI();
     if (els.btnSidebar) els.btnSidebar.addEventListener('click', () => toggleSidebar());
     // 各左侧面板标题栏的「−」收起按钮：统一收起侧边栏（含文件树 / 结构 / git / AI 会话）
@@ -2361,7 +2353,7 @@ bindSettingsControls({
     logFrontend: (level: any, msg: any) => logFrontend(level, msg),
     setDeveloperMode: (v: boolean) => { developerMode = v; },
     backend,
-    getExplorer: () => explorer,
+    getExplorer: () => currentExplorer(),
     getFile: () => docSvc.file,
     getCurrentMode: () => docSvc.currentMode,
 });
@@ -2605,38 +2597,7 @@ window.addEventListener('wheel', (e: any) => {
     flash('编辑器字号 ' + next);
 }, {passive: false, capture: true});
 
-const winControls = document.getElementById('win-controls');
-if (rt) {
-    const maxBtn = document.getElementById('wc-max')!;
-    const syncMaxIcon = async () => {
-        const maximised = await rt.WindowIsMaximised();
-        maxBtn.innerHTML = iconSvg(maximised ? 'restore' : 'maximize', 12);
-        maxBtn.dataset.tip = maximised ? '还原' : '最大化';
-        // Wails 运行时的边缘 resize 检测不判断最大化状态：无边框窗口最大化后
-        // 鼠标靠近左右两侧仍会亮起调整宽度光标。最大化时直接关掉检测，
-        // 还原（含 Win+方向键贴靠，经 resize 事件回到这里）再恢复。
-        try {
-            if (window.wails && window.wails.flags) window.wails.flags.enableResize = !maximised;
-        } catch (e) {}
-    };
-    document.getElementById('wc-min')!.addEventListener('click', () => rt.WindowMinimise());
-    maxBtn.addEventListener('click', async () => {
-        rt.WindowToggleMaximise();
-        setTimeout(syncMaxIcon, 100);
-    });
-    // 标题栏 X 走窗口级关闭（触发 Go 的 WindowClosing：托盘隐藏/关窗确认/
-    // 最后一个窗口收口）；runtime.Quit 是应用级退出，留给菜单里的「退出」。
-    document.getElementById('wc-close')!.addEventListener('click', () => { if (rt.WindowClose) rt.WindowClose(); else if (rt.Quit) rt.Quit(); });
-    document.getElementById('toolbar')!.addEventListener('dblclick', (e: any) => {
-        if (e.target.closest('button, input, select, textarea')) return;
-        rt.WindowToggleMaximise();
-        setTimeout(syncMaxIcon, 120);
-    });
-    window.addEventListener('resize', syncMaxIcon);
-    syncMaxIcon();
-} else {
-    winControls!.style.display = 'none';
-}
+installTitlebarWindowControls({rt, window, document});
 
 const menuBarMod = createMenuBar({
     get activityLog() { return activityLog; },
@@ -2831,7 +2792,7 @@ const {handleQuickSwitchKey, openQuickSwitch, openQuickSwitchAt, quickSwitch, to
 const appActions = createAppActions({
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
-    get explorer() { return explorer; },
+    get explorer() { return currentExplorer(); },
     get flash() { return flash; },
     get openFolderSmart() { return openFolderSmart; },
     get openPath() { return openPath; },
@@ -3043,25 +3004,13 @@ function pluginEditorMenuItems() {
 }
 
 // ---- 命令面板动作注册表 ----
-function flattenPaletteItems(prefix: any, item: any, out: any) {
-    if (!item || item.sep || item.disabled) return;
-    // 插件命令由 paletteActions 按 category 单独分组，这里跳过避免与工具菜单重复
-    if (item.pluginCommand) return;
-    if (item.submenu && item.submenu.length) {
-        for (const sub of item.submenu) flattenPaletteItems(prefix, sub, out);
-        return;
-    }
-    if (typeof item.action !== 'function') return;
-    out.push({...item, label: prefix + '： ' + item.label, shortcut: item.shortcut || ''}); // 展开透传 icon/iconHtml/iconClass 供命令面板渲染图标
-}
-
 function paletteActions() {
     const actions: any[] = [];
     const kinds = [['file', '文件'], ['edit', '编辑'], ['format', '格式'], ['view', '视图'], ['tools', '工具'], ['theme', '主题'], ['help', '帮助']];
     for (const [kind, prefix] of kinds) {
         let items = [];
         try { items = menuItems(kind) || []; } catch (e) { items = []; }
-        for (const item of items) flattenPaletteItems(prefix, item, actions);
+        for (const action of flattenPaletteMenuActions(prefix, items)) actions.push(action);
     }
     // 菜单外的高频动作
     actions.push({label: 'AI： 打开 / 关闭助手面板', shortcut: 'Alt+9', action: () => toggleAIPanel()});
@@ -3238,7 +3187,7 @@ const handleGlobalKeydown = createGlobalKeydown({
     getFile: () => docSvc.file,
     getMode: () => docSvc.currentMode,
     getSettings: () => settings,
-    getExplorer: () => explorer,
+    getExplorer: () => currentExplorer(),
     flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
     getRuntime: () => (window as any).runtime,
     isTerminalWindowMode: () => !!(window as any).__terminalWindowMode,
@@ -3278,7 +3227,8 @@ if (rt) {
     // 事件按「当前根」过滤：多工作区下窗口没有绑定，用裸 workspaceFolder 会永远不匹配，
     // 文件被外部修改后文件树 / 文档 / 便签完全无感知。
     appEvents.onWorkspace('workspace-changed', () => currentRoot(), (payload: any) => {
-        if (explorer && typeof explorer.handleExternalChanges === 'function') explorer.handleExternalChanges(payload);
+        const tree = currentExplorer();
+        if (tree && typeof tree.handleExternalChanges === 'function') tree.handleExternalChanges(payload);
         handleExternalDocChanges(payload);
         // 写盘归因（2026-11-29）：补一句「插件 X 的后台服务改的」，不改变任何刷新行为
         attributePluginServiceWrites(payload);
@@ -3827,7 +3777,7 @@ const appActionRegistry = createAIToolRegistry([
     createAppStateActions({
         aiPanel: () => aiPanel,
         backend: () => backend,
-        explorer: () => explorer,
+        explorer: () => currentExplorer(),
         settings: () => settings,
         gitStateCache: () => gitStateCache,
         file: () => docSvc.file,
@@ -3896,7 +3846,7 @@ const appActionRegistry = createAIToolRegistry([
         flash, currentRoot: () => currentRoot(), appActionWorkspacePath, toggleSidebar, switchSidebarView,
         appActionEditableTarget, comboSpecFromText, appActionDispatchKey, appActionDispatchClick,
         appActionDescribeNode, APP_SCREENSHOT_AREAS,
-        explorer: () => explorer, file: () => docSvc.file, settings: () => settings, backend: () => backend,
+        explorer: () => currentExplorer(), file: () => docSvc.file, settings: () => settings, backend: () => backend,
     }),
 ]);
 

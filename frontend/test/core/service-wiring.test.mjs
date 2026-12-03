@@ -68,29 +68,68 @@ test('服务层不得复制第二份调度：doc-service 里不出现 setTimeout
         'doc-service.ts 自己排定时器了：调度实现只能在 writing-ui，服务层只持引用');
 });
 
-// ── WorkspaceService：文件树实例 ─────────────────────────────────────────────
+// ── WorkspaceService：文件树实例（唯一所有者） ──────────────────────────────
 
-test('WorkspaceService：默认无实例，bind 后消费者读到同一实例', () => {
-    const ws = new WorkspaceService();
-    assert.equal(ws.explorer, null, '未初始化前必须是 null（settings-ui 的 `if (explorer)` 依赖它）');
-
+/** 文件树替身：记录收到的调用，用于验证「打到哪个实例」。 */
+function treeStub(name) {
     const calls = [];
-    const explorer = {setAutoRefresh: (v) => calls.push(v)};
-    ws.bindExplorer(explorer);
-    assert.equal(ws.explorer, explorer, '服务必须持有组合根创建的那个实例，不能是副本');
+    return {
+        name,
+        calls,
+        setAutoRefresh: (seconds) => calls.push(['refresh', seconds]),
+        setFilter: (text) => calls.push(['filter', text]),
+        getRoot: () => 'D:/' + name,
+        setShowCadDir: (show) => calls.push(['cadDir', show]),
+    };
+}
 
-    // 复刻 settings-ui:462 的消费写法
-    if (ws.explorer && ws.explorer.setAutoRefresh) ws.explorer.setAutoRefresh(10000);
-    assert.deepEqual(calls, [10000], '设置页改间隔必须打到真实文件树');
+test('WorkspaceService：未绑定 → 绑定 → 替换 三态', () => {
+    const ws = new WorkspaceService();
+    // 未绑定是合法状态：启动期设置页会先读一次，窄方法必须静默跳过而不是抛
+    assert.equal(ws.explorer, null, '未初始化前必须是 null');
+    assert.equal(ws.treeRoot(), '', '未绑定时树根为空串');
+    assert.doesNotThrow(() => ws.applyTreeRefreshInterval(5000));
+    assert.doesNotThrow(() => ws.applyTreeFilter('a'));
+    assert.doesNotThrow(() => ws.applyTreeCadDir(false));
+
+    const first = treeStub('first');
+    ws.bindExplorer(first);
+    assert.equal(ws.explorer, first, '服务必须持有组合根创建的那个实例，不能是副本');
+    assert.equal(ws.treeRoot(), 'D:/first');
+
+    const second = treeStub('second');
+    ws.bindExplorer(second);
+    assert.equal(ws.explorer, second, '替换后服务必须指向最新实例（旧入口读旧实例才是 bug）');
 });
 
-test('WorkspaceService：重复 bind 是替换（工作区切换会重建文件树）', () => {
+test('场景 1：设置页改刷新间隔，当前实例立即收到新值', () => {
     const ws = new WorkspaceService();
-    const first = {id: 'first'};
-    const second = {id: 'second'};
-    ws.bindExplorer(first);
-    ws.bindExplorer(second);
-    assert.equal(ws.explorer, second, '第 53 处裸引用仍读旧实例才是 bug，服务侧必须指向最新');
+    const tree = treeStub('tree');
+    ws.bindExplorer(tree);
+
+    // 真实消费路径：settings-ui.applySettings → deps.workspace.applyTreeRefreshInterval
+    ws.applyTreeRefreshInterval(10000);
+    assert.deepEqual(tree.calls, [['refresh', 10000]], '设置页改间隔必须打到真实文件树');
+    // 0 = 关自动刷新，不能被当成「无值」跳过
+    ws.applyTreeRefreshInterval(0);
+    assert.deepEqual(tree.calls, [['refresh', 10000], ['refresh', 0]]);
+});
+
+test('场景 2：实例替换后过滤/刷新落到新实例，旧实例不再收到调用', () => {
+    const ws = new WorkspaceService();
+    const oldTree = treeStub('old');
+    const newTree = treeStub('new');
+
+    ws.bindExplorer(oldTree);
+    ws.applyTreeFilter('old');
+    assert.deepEqual(oldTree.calls, [['filter', 'old']]);
+
+    // 工作区切换会重建文件树：组合根再 bind 一次
+    ws.bindExplorer(newTree);
+    ws.applyTreeFilter('new');
+    ws.applyTreeRefreshInterval(3000);
+    assert.deepEqual(newTree.calls, [['filter', 'new'], ['refresh', 3000]], '替换后的调用必须打到新实例');
+    assert.deepEqual(oldTree.calls, [['filter', 'old']], '旧实例不得再收到调用（缓存实例快照的典型故障）');
 });
 
 test('WorkspaceService：bind 空实例被拒绝', () => {
@@ -107,16 +146,29 @@ test('main.ts 装配：自动保存调度注入到 DocService', () => {
         'main.ts 没有把 writing-ui 的调度器注入 DocService：设置页的自动保存又会静默失效');
 });
 
-test('main.ts 装配：文件树实例注入到 WorkspaceService', () => {
+test('main.ts 装配：文件树实例注入到 WorkspaceService（唯一写入口）', () => {
     const main = readSrc('main.ts');
     assert.match(main, /wsSvc\.bindExplorer\(\s*explorer\s*\)/,
         'main.ts 没有把文件树实例注入 WorkspaceService：设置页改刷新间隔又会静默跳过');
+    assert.ok(!/^let explorer\b/m.test(main),
+        'main.ts 仍有模块级 `let explorer`：实例出现第二真源，替换后旧入口会打到旧树');
+    assert.match(main, /function currentExplorer\(\): ExplorerInstance \| null \{/,
+        'main.ts 缺少 currentExplorer() 访问器：消费者应每次现取当前实例');
+    assert.match(main, /wsSvc\.explorer as ExplorerInstance \| null/,
+        '向下转型只应发生在组合根的 currentExplorer() 一处');
 });
 
-test('消费点仍走服务字段（防把守卫改回读别的来源）', () => {
+test('消费点走服务的窄能力（防绕回实例字段）', () => {
     const settings = readSrc('settings/settings-ui.ts');
     assert.match(settings, /deps\.doc\.scheduleAutoSave\(\)/,
         'settings-ui 的自动保存必须经 DocService，不能绕回 writing-ui 的私有实现');
-    assert.match(settings, /deps\.workspace\.explorer[^\n]*setAutoRefresh/,
-        'settings-ui 的文件树必须经 WorkspaceService，不能绕回 main.ts 的局部变量');
+    assert.match(settings, /deps\.workspace\.applyTreeRefreshInterval\(/,
+        'settings-ui 的刷新间隔必须经 WorkspaceService 的窄方法');
+    assert.match(settings, /deps\.workspace\.applyTreeCadDir\(/,
+        'settings-ui 的 .cadt 显隐必须经 WorkspaceService 的窄方法');
+    assert.ok(!/deps\.workspace\.explorer/.test(settings),
+        'settings-ui 直接摸实例了：它只需要「改间隔 / 改 .cadt 显隐」，应只用窄方法');
+    const main = readSrc('main.ts');
+    assert.ok(!/explorer && explorer\.setFilter/.test(main),
+        '过滤框不得再判实例并直调 setFilter：应走 wsSvc.applyTreeFilter');
 });

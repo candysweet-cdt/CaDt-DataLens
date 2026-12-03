@@ -20,6 +20,8 @@ import {fileURLToPath} from 'node:url';
 import {createViewRoot} from '../../src/shell/windows/view-root.ts';
 import {createWipeguardRoots} from '../../src/shell/workspace/wipeguard-roots.ts';
 import {createAppActionContext} from '../../src/shell/actions/app-action-context.ts';
+import {installActivityBarBindings} from '../../src/shell/titlebar/activity-bar.ts';
+import {createSidebarFilter} from '../../src/explorer/sidebar-filter.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const main = readFileSync(here + '../../src/main.ts', 'utf8');
@@ -302,6 +304,8 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['notifyConsoleWindow', 'shell/windows/dev-window-modes.ts'],
         ['startConsoleWindowMode', 'shell/windows/dev-window-modes.ts'],
         ['startTerminalWindowMode', 'shell/windows/dev-window-modes.ts'],
+        // 2026-12（侧栏过滤框）：显隐 / 聚焦 / 防抖 / Escape 归文件树域
+        ['toggleSidebarFilter', 'explorer/sidebar-filter.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))
@@ -373,6 +377,74 @@ test('createAppPagesNav 接线也是函数形状（应用页面搜索面板）',
         assert.match(block, new RegExp('\\b' + key + ':\\s*(\\(\\)\\s*=>|\\([^)]*\\)\\s*=>)'),
             'deps.' + key + ' 必须以函数形式接线');
     }
+});
+
+test('活动栏普通按钮绑定留在 shell/titlebar/activity-bar.ts（组合根只留接线）', () => {
+    assert.match(mainCode, /installActivityBarBindings\(\{/,
+        'main.ts 应通过 installActivityBarBindings 装配活动栏普通按钮');
+    // 运行按钮 / 运行配置菜单 / 「更多」菜单是组合根职责，仍应留在这里。
+    for (const id of ['tbRun', 'tbRunConfig', 'abMore']) {
+        assert.match(mainCode, new RegExp('els\\.' + id + '\\.addEventListener'),
+            'els.' + id + ' 的绑定应留在组合根（运行按钮状态 / 运行配置 / 更多菜单不属于迁移范围）');
+    }
+    const migrated = ['abFiles', 'abStructure', 'abGit', 'abChats', 'abDatabase', 'abMaven',
+        'abTerminal', 'abGitGraph', 'abDebug', 'abMemo', 'editorCollapseStrip', 'abAppPages',
+        'abSettings', 'abAbout'];
+    const regressed = migrated.filter((id) => new RegExp('els\\.' + id + '\\.addEventListener').test(mainCode));
+    assert.deepEqual(regressed, [],
+        '这些按钮的点击绑定已迁到 activity-bar.ts，不要再写回组合根（新增入口改映射表）');
+});
+
+test('activity-bar 模块能用函数形状 deps 跑通（运行时契约）', () => {
+    const handlers = new Map();
+    const element = (id) => ({
+        addEventListener: (type, handler) => {
+            assert.equal(type, 'click');
+            handlers.set(id, handler);
+        },
+    });
+    const clicked = [];
+    installActivityBarBindings({
+        elements: {abFiles: element('abFiles'), abTerminal: element('abTerminal'), abAbout: element('abAbout')},
+        actions: {
+            toggleSidebarView: (view) => clicked.push('sidebar:' + view),
+            toggleDockView: (view) => clicked.push('dock:' + view),
+            openMemoTab: () => clicked.push('memo'),
+            toggleEditorCollapsed: () => clicked.push('collapse'),
+            toggleAppPagesPanel: () => clicked.push('appPages'),
+            openSettings: (pane) => clicked.push('settings:' + pane),
+        },
+    });
+    handlers.get('abFiles')();
+    handlers.get('abTerminal')();
+    handlers.get('abAbout')();
+    assert.deepEqual(clicked, ['sidebar:files', 'dock:terminal', 'settings:about'],
+        '动作必须是函数形状（deps.actions.xxx 可直接调用），且按钮映射到目标视图 / 设置 pane');
+});
+
+test('侧栏过滤框接线：控制器在 explorer 域，组合根只创建 + 原位置 install', () => {
+    assert.match(mainCode, /createSidebarFilter\(\{/, 'main.ts 应通过 createSidebarFilter 接线');
+    assert.match(mainCode, /sidebarFilterUi\.install\(\)/, 'install() 的调用点要保留（监听注册时点与拆分前一致）');
+    assert.match(mainCode, /onToggleFilter:\s*sidebarFilterUi\.toggle/,
+        'createExplorer 的 onToggleFilter 应指向控制器');
+    for (const pattern of [/els\.sbFilter\s*\.addEventListener\('input'/, /els\.sbFilter\s*\.addEventListener\('keydown'/]) {
+        assert.ok(!pattern.test(mainCode), '过滤框的 input/keydown（含防抖与 Escape）已迁到 sidebar-filter.ts，不要再写回组合根');
+    }
+});
+
+test('sidebar-filter 模块能用函数形状 deps 跑通（运行时契约）', () => {
+    const calls = [];
+    const el = () => ({
+        value: '',
+        classList: {contains: () => true, toggle() {}},
+        setAttribute() {}, focus() {}, select() {}, addEventListener() {},
+    });
+    const ui = createSidebarFilter({
+        row: el(), input: el(), button: el(),
+        getTree: () => ({setFilter: (text) => calls.push(text)}),
+    });
+    ui.toggle(false);
+    assert.deepEqual(calls, [''], '收起应把当前树上的过滤词清掉（deps.getTree 是函数形状）');
 });
 
 test('view-root 模块能用函数形状 deps 跑通（运行时契约）', () => {

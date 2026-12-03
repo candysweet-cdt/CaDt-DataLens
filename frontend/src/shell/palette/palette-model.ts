@@ -1,5 +1,36 @@
-// palette-model.js：命令面板的纯逻辑（标签拆分 / 分组 / 模糊评分 / 组图标）。
+// palette-model.ts：命令面板的纯逻辑（菜单展开 / 标签拆分 / 分组 / 模糊评分）。
 // 从 palette.js 抽出，使这部分可脱离 DOM 单测；渲染仍留在 palette.js。
+
+type PaletteMenuItem = {
+    sep?: boolean;
+    disabled?: boolean;
+    pluginCommand?: unknown;
+    submenu?: readonly (PaletteMenuItem | null | undefined)[];
+    label?: unknown;
+    shortcut?: string;
+    action?: () => unknown;
+    icon?: string;
+    iconHtml?: string;
+    iconClass?: string;
+};
+
+export function flattenPaletteMenuActions(prefix: string, items: readonly (PaletteMenuItem | null | undefined)[]) {
+    const actions: PaletteMenuItem[] = [];
+
+    function visit(item: PaletteMenuItem | null | undefined) {
+        // 插件命令由组合根按类别另外加入命令面板。
+        if (!item || item.sep || item.disabled || item.pluginCommand) return;
+        if (item.submenu?.length) {
+            for (const child of item.submenu) visit(child);
+            return;
+        }
+        if (typeof item.action !== 'function') return;
+        actions.push({...item, label: prefix + '： ' + item.label, shortcut: item.shortcut || ''});
+    }
+
+    for (const item of items) visit(item);
+    return actions;
+}
 
 // 组名 → 命名图标（键必须已在 core/icons.js 注册，否则静默渲染为空）。
 

@@ -65,5 +65,6 @@ test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步'
     assert.match(bindings, /els\.showCadDir\.addEventListener\('change'/, '要有 change 事件');
     assert.match(bindings, /explorer\.setShowCadDir\(s\.showCadDir\)/, '事件里要同步 explorer');
     assert.match(ui, /elsSettings\.showCadDir\.checked = deps\.settings\.value\.showCadDir !== false/, 'applySettings 要回填勾选态');
-    assert.match(ui, /deps\.workspace\.explorer\.setShowCadDir\(deps\.settings\.value\.showCadDir !== false\)/, 'applySettings 要把状态推给 explorer（覆盖 AI set_setting 路径）');
+    assert.match(ui, /deps\.workspace\.applyTreeCadDir\(deps\.settings\.value\.showCadDir !== false\)/,
+        'applySettings 要经 WorkspaceService 的窄方法把状态推给当前文件树（覆盖 AI set_setting 路径）');
 });

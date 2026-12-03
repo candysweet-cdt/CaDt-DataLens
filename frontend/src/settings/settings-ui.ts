@@ -154,12 +154,6 @@ type SettingsUiElsHost = {
     gitCommitArea?: HTMLElement | null;
     stCount?: HTMLElement | null;
 };
-// 文件树实例子集（explorer 域工厂返回值）。
-type SettingsUiExplorerLike = {
-    getRoot?: () => string;
-    setAutoRefresh?: (interval: number) => void;
-    setShowCadDir?: (value: boolean) => void;
-};
 // AI 面板子集（ai-panel.js 工厂返回值）。
 type SettingsUiAIPanelLike = {
     applySettings?: () => void;
@@ -291,7 +285,7 @@ function actRel(path: string): string {
     const raw = String(path || '');
     if (!raw) return '';
     try {
-        const root = deps.workspace.folder || (deps.workspace.explorer && deps.workspace.explorer.getRoot ? deps.workspace.explorer.getRoot() : '');
+        const root = deps.workspace.folder || deps.workspace.treeRoot();
         if (root) {
             const rel = deps.workspace.relativePathFrom(raw, root);
             if (rel) return rel;
@@ -459,9 +453,10 @@ function applySettings() {
     elsSettings.treeGuides.checked = !!deps.settings.value.treeGuides;
     elsSettings.treeCounts.checked = !!deps.settings.value.treeCounts;
     elsSettings.treeRefresh.value = String(deps.settings.value.treeRefreshInterval);
-    if (deps.workspace.explorer && deps.workspace.explorer.setAutoRefresh) deps.workspace.explorer.setAutoRefresh(deps.settings.value.treeRefreshInterval);
+    // 文件树能力经服务转交（窄接口）：设置页只关心刷新间隔与 .cadt 显隐，不持有实例。
+    deps.workspace.applyTreeRefreshInterval(deps.settings.value.treeRefreshInterval);
     if (elsSettings.showCadDir) elsSettings.showCadDir.checked = deps.settings.value.showCadDir !== false;
-    if (deps.workspace.explorer && deps.workspace.explorer.setShowCadDir) deps.workspace.explorer.setShowCadDir(deps.settings.value.showCadDir !== false);
+    deps.workspace.applyTreeCadDir(deps.settings.value.showCadDir !== false);
     elsSettings.autoSave.checked = !!deps.settings.value.autoSave;
     elsSettings.codeGuides.checked = !!deps.settings.value.codeGuides;
     elsSettings.alwaysOnTop.checked = !!deps.settings.value.alwaysOnTop;
