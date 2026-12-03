@@ -188,6 +188,10 @@ import {buildActionApprovalSpec} from '../core/action-approval-spec.ts';
 // 自动审批分类器的状态簇（job / queue / cache / inflight）在模块自持；宿主只用三个入口。
 // 判定解析（parseClassifierVerdict）也只在那边用，本文件不再导入。
 import {createAIAutoClassifier, localEngineOf} from './security/ai-auto-classifier.ts';
+// Git 快捷操作的一次性窄豁免令牌表（同样自持状态）。
+import {createGitFlowTokens} from './security/ai-git-flow-token.ts';
+// 自动会话标题的生成队列（titleJobs / titleAttempts / pendingTitleSessions 自持）。
+import {createAIAutoTitle} from './session/ai-auto-title.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
 import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.ts';
 import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.ts';
@@ -1048,15 +1052,10 @@ export function createAIPanel(options) {
     });
     // 标题任务跨会话并行（对齐别家四家取法：用户消息发出后、第一轮回复完成前就并行发起，
     // 后端流注册表按 id 路由、多路并发天然支持）；同会话在途不重复，排队的会话等结束后补。
-    const titleJobs = new Map(); // sessionId -> job
-    // 自动标题最多尝试 2 次：失败（4xx / 空回复 / 被取消）后下一轮还能补，但不会每轮白跑请求。
-    // 用计数而非「试过就永久跳过」——原逻辑把一次偶发失败变成该会话永久停留在首条消息截断。
-    const AI_TITLE_MAX_ATTEMPTS = 2;
-    // 标题请求的输出预算是「防失控上限」，不是标题长度目标（对齐 deepseek-harness 的取法）：
-    // 只给 64 时，关不掉思考的模型（如 sensenova-6.8-flash）会把预算全烧在 reasoning 上，
-    // 正文 0 字符、finish_reason=length，标题永远停在首条消息截断。标题本身仍由提示词限长。
-    const AI_TITLE_MAX_TOKENS = 4096;
-    const titleAttempts = new Map(); // sessionId -> 已发起的标题请求次数
+    // 2026-12 依赖倒置「按分节搬」第 3 例：titleJobs / titleAttempts / pendingTitleSessions
+    // 三个容器连同四个方法整体搬进 session/ai-auto-title.ts，状态由模块自持——
+    // 宿主只剩 maybeAutoTitle（起轮时触发）与 handleStreamEvent（事件分发）两个入口。
+    // 尝试上限与输出预算（AI_TITLE_MAX_ATTEMPTS / AI_TITLE_MAX_TOKENS）随语义一起在模块里。
     // 标题 / 压缩流的发号器已随 id 铸造挪到 ai/core/ai-seq.ts（本文件不再持有计数器）。
     let mode = floatWindow ? 'dock' : normalizeFloatMode(settings.aiFloatMode);
     let floatCollapsed = false;
@@ -2705,91 +2704,19 @@ export function createAIPanel(options) {
 
 
 
-    // 标题请求失败：计数在发请求时已累加（代表「已尝试次数」），这里不再改动——
-    // 保留计数才能形成「最多 AI_TITLE_MAX_ATTEMPTS 次」的封顶；减回去会变成每轮都重试。
-    // 失败仍允许下一轮补（除非已达上限），日志留痕，别再静默吞。
-    function failTitleJob(job, reason) {
-        console.warn('[AI 标题] 会话 ' + job.sessionId + ' 生成失败（' + reason + '），标题保留为：' + job.titleBase);
-    }
-
-    function finishTitleJob(job) {
-        if (titleJobs.get(job.sessionId) !== job) return; // 已被取代/清理的过期 job 不落标题
-        titleJobs.delete(job.sessionId);
-        const session = sessionById(job.sessionId);
-        const title = session && session.title === job.titleBase ? generatedTitle(job.buffer) : '';
-        if (title && title !== session.title) {
-            session.title = title;
-            persistSessions();
-            renderSessionList();
-            queueLogSave(session);
-        } else if (session && session.title !== job.titleBase) {
-            // 用户/AI 在生成期间改过名：不覆盖、不算失败（改名优先于自动生成）
-        } else {
-            // ai-done 但没拿到可用标题（空回复 / 答非所问 / 被取消）——按失败处理，允许下轮重试
-            failTitleJob(job, '未返回有效标题');
-        }
-        // 结束（无论成败）后再处理排队的会话：多会话同时收尾时都能拿到标题
-        drainTitleQueue();
-    }
-
-    // 排队的会话不能丢：以前 titleJob 忙时第二个会话的标题会被静默跳过，要等它下一轮才补。
-    const pendingTitleSessions = [];
-
-    function drainTitleQueue() {
-        while (pendingTitleSessions.length) {
-            const session = sessionById(pendingTitleSessions.shift());
-            if (session) maybeAutoTitle(session);
-        }
-    }
-
-    // 首轮进行中就并行请求一次模型生成标题（与主对话流分离）；失败/用户已改名时保留原标题。
-    function maybeAutoTitle(session) {
-        if (!config.autoTitle) return false;
-        if (!session || session.archivedAt || !backend.AISendChat) return false;
-        if ((titleAttempts.get(session.id) || 0) >= AI_TITLE_MAX_ATTEMPTS) return false;
-        const user = (session.messages || []).find((m) => m && m.role === 'user' && !m.systemNote);
-        if (!user) return false;
-        // 标题只依据用户正文：开头的 <system-reminder> 环境块是宿主注入的每轮状态，不参与命名
-        //（fallback 与落标题时的口径必须一致，否则「标题仍是首条消息截断」的判定永远不成立）
-        const text = splitTurnReminderPrefix(aiTextOf(user.content)).body.trim();
-        if (!text) return false;
-        const fallback = text.replace(/\s+/g, ' ').trim().slice(0, 24);
-        if (session.title !== fallback) return false;
-        const profile = profileOf(session);
-        if (!profile) return false;
-        // 同一会话已有标题任务在途：排队等它结束（同会话连发多条消息时常见）
-        if (titleJobs.has(session.id)) {
-            if (!pendingTitleSessions.includes(session.id)) pendingTitleSessions.push(session.id);
-            return false;
-        }
-        titleAttempts.set(session.id, (titleAttempts.get(session.id) || 0) + 1);
-        // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
-        // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
-        const id = nextTitleJobId();
-        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title};
-        titleJobs.set(session.id, job);
-        // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，
-        // 弱指令跟随的模型也少答话。
-        const requestMessages = [
-            {role: 'system', content: AI_TITLE_SYSTEM_PROMPT},
-            {role: 'user', content: 'Generate the session title from this JSON array of human messages:\n'
-                + JSON.stringify([text.slice(0, 4000)])},
-        ];
-        const titleConfig = Object.assign(configForProfile(profile, entryOf(session)), {
-            maxTokens: AI_TITLE_MAX_TOKENS,
-            temperature: 0.3,
-            thinking: false,
-            reasoningEffort: '',
-        });
-        Promise.resolve(backend.AISendChat(id, titleConfig, requestMessages, [], 0)).catch((e) => {
-            if (titleJobs.get(session.id) === job) {
-                titleJobs.delete(session.id);
-                failTitleJob(job, '请求异常：' + ((e && e.message) || e));
-            }
-            drainTitleQueue();
-        });
-        return true;
-    }
+    // 自动标题的行为全在 session/ai-auto-title.ts（三个容器自持）。这里只接依赖：
+    // 落标题后的落盘 / 重画 / 日志走宿主出口，模型配置取会话自己的那份。
+    const autoTitle = createAIAutoTitle({
+        ui: aiUiPort,
+        getConfig: () => config,
+        sendChat: backend.AISendChat,
+        sessionById: (id) => sessionById(id),
+        sessionModelRef: (session) => sessionModelRef(session),
+        configForProfile: (account, entry) => configForProfile(account, entry),
+        persistSessions: () => persistSessions(),
+        queueLogSave: (session) => queueLogSave(session),
+    });
+    const maybeAutoTitle = (session) => autoTitle.maybeAutoTitle(session);
 
     // ---------- 面板基础渲染 ----------
 
@@ -6571,25 +6498,12 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     // ---------- Git 快捷操作一次性窄豁免（2026-11-16） ----------
-    // 点 Git 快捷操作时给当前会话打一个令牌（git 根 + 过期时间），auto 档下常规 git 写命令
-    // 在危险检测与项目规则通过后免逐条审批。令牌按会话归属、TTL 15 分钟、不持久化。
-    const GIT_FLOW_TOKEN_TTL_MS = 15 * 60 * 1000;
-    const gitFlowTokens = new Map(); // sessionId -> {root, expiresAt}
-
-    function setGitFlowToken(sessionId, root) {
-        if (!sessionId || !root) return;
-        gitFlowTokens.set(sessionId, {root, expiresAt: Date.now() + GIT_FLOW_TOKEN_TTL_MS});
-    }
-
-    function gitFlowTokenFor(sessionId) {
-        const token = gitFlowTokens.get(sessionId);
-        if (!token) return null;
-        if (Date.now() > token.expiresAt) {
-            gitFlowTokens.delete(sessionId);
-            return null;
-        }
-        return token;
-    }
+    // 令牌表（sessionId -> {git 根, 过期时间}）随 §12.7 第 2 例搬进 security/ai-git-flow-token.ts：
+    // 状态由模块自持，宿主只有 set / get 两个口。语义（TTL 15 分钟、按会话、不持久化）
+    // 与审批链的用法都没变——点 Git 动作打令牌，auto 档下常规 git 写命令免逐条审批。
+    const gitFlowTokens = createGitFlowTokens();
+    const setGitFlowToken = (sessionId, root) => gitFlowTokens.set(sessionId, root);
+    const gitFlowTokenFor = (sessionId) => gitFlowTokens.get(sessionId);
 
 
     // run_command / background_command 共用审批：项目规则 → 危险命令单次确认 → 会话/项目放行
@@ -10020,18 +9934,8 @@ async function requestApproval(session, toolMessage, info) {
         // 命中就消费掉，不命中原样往下派。原来这里内联读模块外的 classifierJob，
         // 搬走后宿主持有的那四张表消失，只剩这一个入口（见 §12.7 第 2 条）。
         if (autoClassifier.handleStreamEvent(name, payload)) return;
-        const titleJob = payload && payload.id ? [...titleJobs.values()].find((job) => job.id === payload.id) : null;
-        if (titleJob) {
-            if (name === 'ai-chunk' && payload.delta) titleJob.buffer += payload.delta;
-            else if (name === 'ai-done') finishTitleJob(titleJob);
-            else if (name === 'ai-error') {
-                const job = titleJob;
-                titleJobs.delete(job.sessionId);
-                failTitleJob(job, '服务端返回错误：' + (String((payload && payload.message) || '').slice(0, 120) || '未知'));
-                drainTitleQueue();
-            }
-            return;
-        }
+        // 标题请求同样按 id 认领（在途表在模块里），命中就消费掉。
+        if (autoTitle.handleStreamEvent(name, payload)) return;
         if (compactRun() && payload && payload.id === compactRun().id) {
             if (name === 'ai-chunk' && payload.delta) {
                 compactRun().buffer += payload.delta;
