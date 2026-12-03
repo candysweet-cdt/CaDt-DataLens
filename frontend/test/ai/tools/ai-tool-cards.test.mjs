@@ -133,7 +133,10 @@ test('工具卡折叠动画：refreshToolWrap 在整卡重建时补收缩，且�
     // 从旧高度补一段收缩，避免跑完瞬间矮一截的闪。这里断言接线没被后续重构碰掉。
     // toolHalted 已搬 ai/panel/pure-metrics.ts（2026-12 P2）
     // T3 起 run_command / background_command 在 tools/bundles/command-bundle.ts，一并计入
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+    // B17：refreshToolWrap / sendAppMessage 迁 compose/turn-factory.ts，切片先找实现体再退回主文件
+    const turn = readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
+    const panel = turn
+        + readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/tools/bundles/command-bundle.ts', import.meta.url), 'utf8');
     const fn = panel.slice(panel.indexOf('function refreshToolWrap'), panel.indexOf('function sendAppMessage'));

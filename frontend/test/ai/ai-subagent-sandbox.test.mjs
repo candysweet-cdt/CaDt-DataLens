@@ -161,8 +161,9 @@ test('P7 子代理挂 wait_agent，且等的是自己的收件箱（不指向具
     assert.ok(waitFn.includes('lanesOf(viewer.id).queue'), '超时检查点要提示排队消息');
     // 停止要立刻生效：两处统一停止入口都必须调 cancel
     assert.ok(text.includes('inboxWaiters.cancel(sub.id)'), 'stopSubAgent 必须放行等待（不等心跳）');
-    const panel = sourceOf('ai/ai-panel.js');
-    assert.ok(panel.includes('inboxWaiters.cancel(sessionId)'), 'stopGeneration 必须放行等待');
+    // B17：stopGeneration 迁 compose/turn-factory.ts，信箱放行经 inbox 端口在实现体里断言
+    const turn = sourceOf('ai/compose/turn-factory.ts');
+    assert.ok(turn.includes('waiters.cancel(sessionId)'), 'stopGeneration 必须放行等待');
 });
 
 test('P10 嵌套投递：结算与提问都经 deliverToParent，不只看 sessions 表', () => {

@@ -9,6 +9,8 @@ import {readFileSync} from 'node:fs';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const mod = read('../../src/ai/chat/ai-stop-options.ts');
 const panel = read('../../src/ai/ai-panel.js');
+// B17：stopGeneration 函数体迁进 compose/turn-factory.ts，切片改指实现体
+const turn = read('../../src/ai/compose/turn-factory.ts');
 const subagents = read('../../src/ai/agent/ai-subagents.ts');
 
 test('ai-stop-options.js：触发条件同时要求有在飞流 + running background 子代理', () => {
@@ -55,7 +57,7 @@ test('ai-panel.js：停止按钮默认点击行为零变化 + 创建悬浮选项
 });
 
 test('ai-panel.js：stopGeneration 透传 options 给 stopSubAgentsOf，缺省行为不变', () => {
-    const fn = panel.match(/function stopGeneration\(target, byUser, options\) \{[\s\S]*?\n    \}/);
+    const fn = turn.match(/function stopGeneration\(target\?: any, byUser\?: boolean, options\?: any\): void \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'stopGeneration 应接受第三参 options');
     assert.match(fn[0], /stopSubAgentsOf\(sessionId, options\)/, 'options 透传给子代理域');
 });

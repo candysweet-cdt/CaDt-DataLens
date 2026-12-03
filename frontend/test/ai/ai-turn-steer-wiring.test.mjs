@@ -18,6 +18,9 @@ const compactFlow = read('../../src/ai/session/ai-compact-flow.ts');
 const roundRunner = read('../../src/ai/turn/ai-round-runner.ts');
 // N1 起 normalizeMessage 在 chat/ai-message-normalize.ts
 const normSrc = read('../../src/ai/chat/ai-message-normalize.ts');
+// B17：turn 域函数体（setStreamingUI / syncSendStopButtons / syncCtxCompactButton /
+// stopGeneration 等）迁进 compose/turn-factory.ts，切片改指实现体
+const turn = read('../../src/ai/compose/turn-factory.ts');
 const estimate = read('../../src/ai/chat/ai-context-estimate.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
 const usage = read('../../src/ai/usage/ai-usage-ui.ts');
@@ -296,9 +299,9 @@ test('finishStream / stopGeneration：自然结束降级排队，停止或抢占
     assert.match(finish, /planApproval\.isDismissed\(planKey\)/);
     assert.match(finish, /planApproval\.dismiss\(planKey\)/);
 
-    const stop = sliceFunction(panel, 'function stopGeneration(target, byUser, options) {');
-    assert.match(stop, /queueMod\.clearSteer\(sessionId\)/);
-    assert.ok(stop.indexOf('queueMod.clearSteer') < stop.indexOf('stopSubAgentsOf'));
+    const stop = sliceFunction(turn, 'function stopGeneration(target?: any, byUser?: boolean, options?: any): void {');
+    assert.match(stop, /queueClearSteer\(sessionId\)/, '抢占要作废挂着的 pending steer（经 stop 端口）');
+    assert.ok(stop.indexOf('queueClearSteer') < stop.indexOf('stopSubAgentsOf'));
     // 「仅停止主会话」：options 透传给 stopSubAgentsOf，缺省时行为不变
     assert.match(stop, /stopSubAgentsOf\(sessionId, options\)/);
 });
@@ -308,13 +311,13 @@ test('输入区提示：按键说明只在 placeholder / tooltip，hint 不重�
     const render = sliceBetween(queue, 'function renderMessageQueue() {', 'function enqueueComposerMessage(opts: any) {');
     assert.doesNotMatch(render, /Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
     assert.match(render, /el\.hint\.textContent = '生成中'/);
-    const streaming = sliceBetween(panel, 'function setStreamingUI() {', 'function updateSendState() {');
+    const streaming = sliceBetween(turn, 'function setStreamingUI(): void {', 'function setCtxGate(next: any): void {');
     // 只看 hint 赋值部分（placeholder 的调用之后），确认 hint 本身不带按键提示
     const hintPart = streaming.slice(streaming.indexOf('updateSendState();'));
     assert.doesNotMatch(hintPart, /Enter 排队|Ctrl\+Enter 插话|Ctrl\+Shift\+Enter 抢占/);
     assert.match(streaming, /正在压缩上下文：消息将排队/); // placeholder 仍保留手势
     // 发送按钮 tooltip：生成中且有内容时显示三行简洁文案
-    const sendBtn = sliceBetween(panel, 'function syncSendStopButtons(busy) {', 'function setStreamingUI() {');
+    const sendBtn = sliceBetween(turn, 'function syncSendStopButtons(busy: boolean): void {', 'function setStreamingUI(): void {');
     assert.match(sendBtn, /发送消息 Enter\\n插话 Ctrl \+ Enter\\n抢占 Ctrl \+ Shift \+ Enter/);
 });
 
@@ -324,7 +327,7 @@ test('formatSteerMessage：文案合同（while you were working / mid-turn）',
 });
 
 test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + 全局压缩任务禁用（与 startCompact 门禁同源）', () => {
-    const sync = sliceFunction(panel, 'function syncCtxCompactButton() {');
+    const sync = sliceFunction(turn, 'function syncCtxCompactButton(): void {');
     // 生成判断按「当前查看会话」自己的流，不再用全局 anyStreaming()；oneShot 是全局单例仍全局拦
     assert.match(sync, /const viewing = currentSession\(\);/);
     assert.match(sync, /!!\(viewing && streamOf\(viewing\.id\)\) \|\| !!compactRun\(\)/);
@@ -333,7 +336,7 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     assert.match(sync, /'已有压缩任务在进行中'/);
     assert.match(sync, /'请先停止当前生成，再压缩上下文'/);
     // 流开始/结束（setStreamingUI）与弹层打开（paintCtxPop）两处都要同步，覆盖弹层开着时别的会话起轮
-    const streaming = sliceFunction(panel, 'function setStreamingUI() {');
+    const streaming = sliceFunction(turn, 'function setStreamingUI(): void {');
     assert.match(streaming, /syncCtxCompactButton\(\)/);
     const paint = sliceFunction(chatFactory, 'function paintCtxPop(session: any, systemText: string): void {');
     assert.match(paint, /syncCtxCompactButton\(\)/);
