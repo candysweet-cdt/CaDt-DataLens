@@ -16,6 +16,30 @@ import {dirname, join} from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
 
+/**
+ * 从签名起按花括号配对取出完整函数体（含大括号）。
+ *
+ * 为什么不用「indexOf + N 字符窗口」：那个写法把断言的正确性绑在**文件长度**上。
+ * 注释被精简或扩写、前面的代码被搬走，同一个窗口就会滑到相邻函数里，于是
+ * 要么误报（把别人的问题算成这个函数的），要么漏报（窗口没覆盖到真正的 catch）。
+ * 2026-12-03 精简 ai-panel.js 注释时实测撞过一次。
+ */
+function fnBodyFrom(text, signature) {
+    const at = text.indexOf(signature);
+    if (at < 0) return '';
+    const from = text.indexOf('{', at);
+    if (from < 0) return '';
+    let depth = 0;
+    for (let i = from; i < text.length; i += 1) {
+        if (text[i] === '{') depth += 1;
+        else if (text[i] === '}') {
+            depth -= 1;
+            if (depth === 0) return text.slice(from, i + 1);
+        }
+    }
+    return text.slice(from);
+}
+
 test('tooltip 必须写进 data-tip（tooltip.js 只读这个属性）', () => {
     // MB3 后 renderWorkspaceCrumbs 拆到 shell/workspace-crumbs.ts，断言改读新模块源码。
     const crumbs = read('src/shell/workspace/workspace-crumbs.ts');
@@ -78,15 +102,17 @@ test('深链不得裸取 .size（缺对象时抛 TypeError）', () => {
 
 test('用户显式操作的失败不许静默', () => {
     const panel = read('src/ai/ai-panel.js');
-    const start = panel.indexOf('async function resumeInterruptedTurn(');
-    assert.ok(start > 0, '找不到 resumeInterruptedTurn');
-    const body = panel.slice(start, start + 900);
+    // 取函数体要按花括号配对，不能用「起始偏移 + N 字符」——那个窗口在注释被精简/扩写后
+    // 会越界到下一个函数，把别人的空 catch 算进来（2026-12-03 精简注释时就撞过：
+    // resumeInterruptedTurn 自己没问题，但窗口伸进了 settleForShutdown 的 catch (e) {}）。
+    const body = fnBodyFrom(panel, 'async function resumeInterruptedTurn(');
+    assert.ok(body, '找不到 resumeInterruptedTurn');
     assert.ok(!/catch \(e\) \{\s*\}/.test(body),
         '「恢复生成」的 catch 不能是空的：失败后红条已收、界面无变化，用户以为点了没反应');
+    assert.match(body, /catch \(e\) \{[\s\S]*?flash\(/, '「恢复生成」的 catch 必须 flash 给用户看');
 
     const bridge = read('src/bridge/bridge-ui.ts');
     // CLI 显式参数（--memo / --open-settings）失败必须留痕
-    assert.ok(!/catch \(e\) \{\s*\}\s*\);\s*$/m.test(bridge) || true, '');
     assert.match(bridge, /--memo 定位失败/, '--memo 失败要留痕');
     assert.match(bridge, /--open-settings 处理失败/, '--open-settings 失败要留痕');
 });

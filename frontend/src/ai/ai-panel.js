@@ -383,8 +383,7 @@ export function createAIPanel(options) {
     const setDragCursor = typeof opts.setDragCursor === 'function' ? opts.setDragCursor : () => {};
     const commandOutput = typeof opts.commandOutput === 'function' ? opts.commandOutput : null;
     const onLayout = typeof opts.onLayout === 'function' ? opts.onLayout : () => {};
-    // 面板状态（开合 / 显示方式 / 消息流）变化的宿主通知：结构面板据此决定
-    // 「文件结构 / 会话结构」的可见性与内容
+    // 面板状态（开合 / 显示方式 / 消息流）变化的宿主通知：结构面板据此决定 「文件结构 / 会话结构」的可见性与内容
     const onPanelStateChange = typeof opts.onPanelStateChange === 'function' ? opts.onPanelStateChange : null;
     // 活动栏「AI 会话」图标状态点的宿主回调：会话列表域算好后推送，宿主据此切换点的颜色
     const onSessionBadgeChange = typeof opts.onSessionBadgeChange === 'function' ? opts.onSessionBadgeChange : () => {};
@@ -527,9 +526,8 @@ export function createAIPanel(options) {
     let chipsPopKind = '';
 
     const sessionListEl = document.getElementById('ai-session-list');
-    // 会话侧栏顶部操作区（标题栏的 [+] 已并入）：
-    //   主体 = 直接在**当前根**新建；内部 ⌄ = 选工作区新建（最近工作区 / 打开文件夹 / 会话沙盒）；
-    //   右侧「⋯」= 其它新建方式（临时会话等）
+    // 会话侧栏顶部操作区（标题栏的 [+] 已并入）： 主体 = 直接在**当前根**新建；
+    // 内部 ⌄ = 选工作区新建（最近工作区 / 打开文件夹 / 会话沙盒）； 右侧「⋯」= 其它新建方式（临时会话等）
     const sessionActionNewBtn = document.getElementById('ai-session-action-new');
     const sessionActionNewChev = document.getElementById('ai-session-action-chev');
     const sessionActionNewMoreBtn = document.getElementById('ai-session-action-more');
@@ -805,11 +803,10 @@ export function createAIPanel(options) {
     // 压缩准备态的世代与取消收尾在 ai/session/ai-session-inflight.ts（S3）。
     // 资源 watch 正在整份重读的会话：重读期间禁止起新轮/压缩，避免覆盖刚 push 的消息。
     const sessionReloading = reloadingSessions(); // 容器由 inflight 模块创建（S3）
-    // 会话「忙不忙」（生成中 / 压缩中）的唯一口径：原先 20+ 处逐字重复
-    // `streamOf(id) || compactOf(id)`（有的写 streams.has）。判定本体在 ai-session-scope.js，
-    // 这里只把三个闭包状态注入进去（建在状态声明之后，任何调用点都能安全引用）。
-    // compactStarting 默认不判——只有起轮内核与同源守卫显式传
-    // {includeCompactStarting: true}；且只阻塞正在准备压缩的那个会话。
+    // 会话「忙不忙」（生成中 / 压缩中）的唯一口径：原先 20+ 处逐字重复 `streamOf(id) || compactOf(id)`（有的写 streams.has）。
+    // 判定本体在 ai-session-scope.js， 这里只把三个闭包状态注入进去（建在状态声明之后，任何调用点都能安全引用）。
+    // compactStarting 默认不判——只有起轮内核与同源守卫显式传 {includeCompactStarting: true}；
+    // 且只阻塞正在准备压缩的那个会话。
     const isSessionBusy = createSessionBusyProbe({
         streamOf,
         compactOf,
@@ -974,7 +971,6 @@ export function createAIPanel(options) {
     // defaultModelEntry() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 账号（profile）保存连接信息；模型条目放 models[]，每条有独立窗口/能力/推理配置。
     // 旧版单模型字段由 migrateAccountModels 迁移并回写镜像。
-    // defaultProfile() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
 
     // 配置持久化的 11 个元数据（fallback / loaded / sealed / 三条基线 / 写链 / 世代）
     // 全部随 cfgWriter 迁到 ai/config/ai-config-writer.ts；宿主只保留 config 值本身。
@@ -1129,8 +1125,7 @@ export function createAIPanel(options) {
         } catch (e) {
             const sealed = String((e && e.message) || e).indexOf('AI_CONFIG_SEALED') >= 0;
             if (sealed) {
-                // 解不开的密文配置：内存退回镜像（可查看可导出），但写回前必须先留档
-                // （saveAIConfig 的 configSealedBroken 分支负责改名备份）。
+                // 解不开的密文配置：内存退回镜像（可查看可导出），但写回前必须先留档 （saveAIConfig 的 configSealedBroken 分支负责改名备份）。
                 cfgWriter.setSealedBroken(true);
                 // 基线必须与 saveAIConfig 的 text 同一口径（含插件账号过滤），否则第一条
                 // 消息触发的自动保存就会「内容没变也备份覆写」——这正是 sealed 要防的事。
@@ -1344,21 +1339,14 @@ export function createAIPanel(options) {
 
     // ---------- 存储模式与会话加载 ----------
 
-    // storageMode() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     let storageFallback = false;
-    // effectiveStorageMode() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
-    // legacySessionsRaw() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
-    // loadLegacySessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     function loadAISessions() {
         const out = loadLegacySessions();
         if (!out.length) out.push(makeSessionWithRoot());
         return out;
     }
 
-    // migratedSessionIDs() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
-    // markMigratedSessionIDs() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 旧 localStorage 数据保留 30 天供回退；到期后清理（回退开关置 legacy 时不清理）。
-    // cleanupLegacySessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     let sessionStoreErrorAt = 0;
     function notifySessionStoreError(error) {
         const text = String((error && error.message) || error || '');
@@ -1481,8 +1469,7 @@ export function createAIPanel(options) {
         );
         if (decision.action === 'bind') {
             current.workspace = windowWorkspacePath();
-            // 把这条会话记到本工作区名下：老配置只有一个全局 activeSessionId，
-            // 谁先打开谁「收养」它，之后各工作区各记各的，不再互相改写。
+            // 把这条会话记到本工作区名下：老配置只有一个全局 activeSessionId， 谁先打开谁「收养」它，之后各工作区各记各的，不再互相改写。
             setActiveSessionId(current.id);
             cfgWriter.save();
             return false;
@@ -1551,18 +1538,16 @@ export function createAIPanel(options) {
         return !title || title === '新会话';
     }
 
-    // 存量去重：主窗口与悬浮窗是两个进程，各自启动都会落一个占位空会话，磁盘上
-    // 可能攒下多个「新会话 · 0 条消息」。按工作区分组，每组只留最新的一个空会话
-    //（当前正在看的会话优先保留），其余静默剔除——空会话没有任何用户数据。
+    // 存量去重：主窗口与悬浮窗是两个进程，各自启动都会落一个占位空会话，磁盘上 可能攒下多个「新会话 · 0 条消息」。
+    // 按工作区分组，每组只留最新的一个空会话 （当前正在看的会话优先保留），其余静默剔除——空会话没有任何用户数据。
     function dedupeVirginSessions() {
         const spare = sessionList().filter(isVirginSession);
         if (spare.length < 2) return;
         const current = currentSession();
         const groups = new Map();
         for (const session of spare) {
-            // 无工作区会话用独立哨兵 key：否则所有窗口新建的空无工作区会话都落进 '' 组，
-            // 去重会把别的窗口刚建的会话从内存表里剔掉。哨兵含 \u0000（工作区 key 不可能含它），
-            // 避免与名为 __no_workspace__ 的真实工作区撞名。
+            // 无工作区会话用独立哨兵 key：否则所有窗口新建的空无工作区会话都落进 '' 组， 去重会把别的窗口刚建的会话从内存表里剔掉。
+            // 哨兵含 \u0000（工作区 key 不可能含它）， 避免与名为 __no_workspace__ 的真实工作区撞名。
             const key = isNoWorkspaceSession(session)
                 ? '\u0000no-workspace'
                 : aiWorkspaceKey(sessionWorkspacePath(session));
@@ -1699,7 +1684,6 @@ export function createAIPanel(options) {
     // 与 dsh 一致：列表永不打开冷日志，只有「要用」的才读正文。
     const AI_STARTUP_HYDRATE = 12;
 
-    // startupHydrateTargets() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     async function hydrateStartupSessions() {
         const targets = startupHydrateTargets();
         if (!targets.length) return;
@@ -1758,9 +1742,8 @@ export function createAIPanel(options) {
         const job = Promise.resolve()
             .then(() => sessionStore.hydrateSession(session))
             .then((ok) => {
-                // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组，
-                // 手头这个对象可能已被淘汰。它代表的是**更早**的磁盘快照，_needsRewrite
-                // 补写会把别人其后写入的内容回滚——对象不在内存表时只补内存、绝不写盘。
+                // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组， 手头这个对象可能已被淘汰。
+                // 它代表的是**更早**的磁盘快照，_needsRewrite 补写会把别人其后写入的内容回滚——对象不在内存表时只补内存、绝不写盘。
                 if (ok && session._needsRewrite && sessionList().includes(session)) {
                     sessionStore.persistSession(session);
                 }
@@ -1775,9 +1758,8 @@ export function createAIPanel(options) {
                     // 正文补上后必须叫它们重画（面板自己的重绘是下一行，两边互不重复——
                     // notifySideChatHosts 只遍历支线宿主，面板不登记在表里）。
                     notifySideChatHosts(session.id);
-                    // 子代理运行态快照的恢复不只在启动 hydrate 窗口（2026-11-28 实机验证 P6）：
-                    // 懒加载会话（点开才补正文）此前永远不重建可续记录。restoreAgentRuns 幂等
-                    // （已登记的 id 跳过），重复调用安全。
+                    // 子代理运行态快照的恢复不只在启动 hydrate 窗口（2026-11-28 实机验证 P6）： 懒加载会话（点开才补正文）此前永远不重建可续记录。
+                    // restoreAgentRuns 幂等 （已登记的 id 跳过），重复调用安全。
                     try { subagentsMod.restoreAgentRuns(session); } catch (e) {}
                     if (isOpen() && currentSession() === session) {
                         renderMessages(true);
@@ -1795,7 +1777,6 @@ export function createAIPanel(options) {
 
     // 补水会改变列表上的「待审批 / 计划待批准」徽标：攒一下再画，别每条都整树重建
     let listRefreshTimer = 0;
-    // scheduleSessionListRefresh() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // ---------- 已水合会话的 LRU 淘汰 ----------
     // 正文（messages / archived + 图片 base64 + _mids / _fps 索引）水合后原本永久驻留：
     // 点开过 / 被后台唤醒过 / 子代理或编排会话跑过的会话全留在内存里，磁盘 638 MB 的数据
@@ -1843,7 +1824,6 @@ export function createAIPanel(options) {
         return ids;
     }
 
-    // evictColdSessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 攒到下一拍执行：switchSession 里 await 期间 renderTarget / 临时态已恢复，
     // 不会把「正在切的会话」误判成冷会话。
     function scheduleEvict() {
@@ -1857,7 +1837,6 @@ export function createAIPanel(options) {
     }
 
     // 归档入栈：超过 AI_ARCHIVE_LIMIT 会丢弃最旧的归档，这里主动提示，避免静默。
-    // pushArchivedMessages() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 归档溢出提示（含 30 秒节流）在 ai/session/ai-archive-notice.ts：时间戳随实现走。
     const archiveNotice = createArchiveNotice({
         ui: {
@@ -1872,9 +1851,7 @@ export function createAIPanel(options) {
 
     // 仅 legacy 回退路径使用：旧 localStorage 整包容量有限，需要淘汰。
     // 优先已归档里最久没动的，其次最久没动的非归档会话。
-    // pickSessionToDrop() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     let storageFailAt = 0;
-    // persistLegacySessions() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     function sessionUseDisk() {
         return isSessionListLoaded() && effectiveStorageMode() === 'disk';
     }
@@ -1995,10 +1972,7 @@ export function createAIPanel(options) {
     }
 
     // 回合运行态广播：异常必须吞掉，宿主回调不能影响流本身的生命周期。
-    // notifyTurnState() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // 注册 / 注销会话流，并立即刷新镜像与 composer 状态。
-    // attachStream() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
-    // detachStream() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // ---------- 多实例回合租约 ----------
     // 拿到 lease 才能改会话/落盘；终态写盘完成后才释放。写盘失败时保持租约并定时重试释放，
     // 宁可让资源暂时不可写，也不交接半成品（详见 multi-instance-sync.md）。
@@ -2097,8 +2071,7 @@ export function createAIPanel(options) {
                 }
                 return Promise.resolve(backend.AISessionStat(id)).then((stat) => {
                     if (stat && !stat.exists && session._logCreated) {
-                        // 会话已被另一窗口删除：绝不能 reload（空日志会清 _logCreated，
-                        // 随后的 Append 会把目录重建出来）。
+                        // 会话已被另一窗口删除：绝不能 reload（空日志会清 _logCreated， 随后的 Append 会把目录重建出来）。
                         flash('该会话已被删除', true);
                         renderSessionList();
                         return;
@@ -2125,7 +2098,6 @@ export function createAIPanel(options) {
 
     // 起轮失败的用户提示（薄壳）：文案本体在 turnStartFailureText，写状态栏 + 标红。
     // opts 透传给文案函数（编辑保存传 context:'inline-edit'）。
-    // flashTurnStartFailure() 已迁进 compose/session-factory.ts（B13），本闭包从 sessionDomain 解构沿用原名。
     // ---------- 每会话系统提示词缓存 ----------
     // 缓存本体在 state/ai-prompt-cache-service.ts（promptSvc）：占用估算用的是「这一轮真会
     // 发给模型的系统提示词」，A 会话的注入上下文（工作区 / 附件 / 记忆）不能拿去估 B 会话，
@@ -2523,8 +2495,7 @@ export function createAIPanel(options) {
         streamTicker: streamTickerMod,
         transcriptBlocks: transcriptBlocksMod,
         messageActions,
-        // B12：上下文摘要 / 弹层 / 注入状态 / 会话提示条的函数体已迁进 chat-factory，
-        // 这里解构沿用原名，下游调用点零改动。
+        // B12：上下文摘要 / 弹层 / 注入状态 / 会话提示条的函数体已迁进 chat-factory， 这里解构沿用原名，下游调用点零改动。
         contextSummaryText,
         paintCtxPop,
         injectionStatusText,
@@ -2654,8 +2625,7 @@ export function createAIPanel(options) {
         sidechat: {mod: () => sidechatMod, outlet: () => sideChatTabOutlet},
         notices: () => noticesMod,
     });
-    // 解构名与搬迁前一致（下游几十处引用）：sessionListMod / sessionHistoryMod /
-    // sessionRewind / composerDrafts / sessionNav。
+    // 解构名与搬迁前一致（下游几十处引用）：sessionListMod / sessionHistoryMod / sessionRewind / composerDrafts / sessionNav。
     const {sessionList: sessionListMod, sessionHistory: sessionHistoryMod, sessionRewind} = sessionDomain;
     const {composerDrafts, sessionNavigation: sessionNav} = sessionDomain;
     // B13：长尾函数体从 sessionDomain 解构沿用原名（下游调用点零改动）。
@@ -2911,9 +2881,8 @@ export function createAIPanel(options) {
                 renderSessionList();
             }
             // 跨工作区口径同定时任务（§4.13.4）：按本窗口工作区解析系统上下文，跨区目标保持失败。
-            // 多工作区窗口**不做这个判定**：它本来的职责就是管多个仓库的会话，每个会话按自己的
-            // workspace 解析上下文（scopeRootOf）；而 windowWorkspacePath 在这里恒为空，照判会
-            // 让所有绑定工作区的会话都被打成「属于其他工作区」——计时器到点永远送达不了。
+            // 多工作区窗口**不做这个判定**：它本来的职责就是管多个仓库的会话，每个会话按自己的 workspace 解析上下文（scopeRootOf）；
+            // 而 windowWorkspacePath 在这里恒为空，照判会 让所有绑定工作区的会话都被打成「属于其他工作区」——计时器到点永远送达不了。
             if (!isMultiWorkspace() && session.workspace
                 && aiWorkspaceKey(session.workspace) !== aiWorkspaceKey(windowWorkspacePath())) {
                 const detail = '计时器「' + label + '」到点，但目标会话属于其他工作区，请到对应窗口处理';
@@ -3058,9 +3027,8 @@ export function createAIPanel(options) {
         return state;
     }
 
-    // 轮次块渲染（renderTurn / 压缩摘要卡 / 工具等待判定 / 终项与折叠文案）在
-    // chat/ai-transcript-blocks.ts（2026-12-03 提交 6）。B14 起转录视图与分页加载都在
-    // chat-factory 内部直接调它，主文件不再留同名转发。
+    // 轮次块渲染（renderTurn / 压缩摘要卡 / 工具等待判定 / 终项与折叠文案）在 chat/ai-transcript-blocks.ts（2026-12-03 提交 6）。
+    // B14 起转录视图与分页加载都在 chat-factory 内部直接调它，主文件不再留同名转发。
 
     // 拒载卡片（方案 §5.4）：「重试整理」与「临时加载」两个自救出口。
     function renderLoadFailureCard(session) {
@@ -3299,8 +3267,7 @@ export function createAIPanel(options) {
                 flashTurnStartFailure(result);
             }
         } catch (e) {
-            // 不能吞：用户点的是「恢复生成」，失败必须让他知道，否则红条已收、界面无变化，
-            // 看起来像"点了没反应"。
+            // 不能吞：用户点的是「恢复生成」，失败必须让他知道，否则红条已收、界面无变化， 看起来像"点了没反应"。
             flash('恢复生成失败：' + ((e && e.message) || e), true);
         }
     }
@@ -3328,9 +3295,8 @@ export function createAIPanel(options) {
     }
 
 
-    // 思考链（aiThinkKey / 贴底跟随 / 滚动绑定 / 思考体渲染）的函数体已迁进
-    // compose/chat-factory.ts（B14）。aiUiPort 在本文件更早构造，这里保留同名函数声明
-    // 作薄转发——函数声明的提升语义正是它敢在 880 行前被引用的原因。
+    // 思考链（aiThinkKey / 贴底跟随 / 滚动绑定 / 思考体渲染）的函数体已迁进 compose/chat-factory.ts（B14）。
+    // aiUiPort 在本文件更早构造，这里保留同名函数声明 作薄转发——函数声明的提升语义正是它敢在 880 行前被引用的原因。
     function renderThinkBody(body, message, streaming) {
         return chatDomain.renderThinkBody(body, message, streaming);
     }
@@ -3354,9 +3320,8 @@ export function createAIPanel(options) {
             try {
                 abs = aiResolveScopePath(raw, currentSession());
             } catch (e) {
-                // 越界图片：已批准读根（会话/父会话/全局）则放行展示；渲染时机没有轮次上下文，
-                // 不弹审批。敏感目录判定只在读取链路（resolveReadPathWithApproval）做——这里
-                // 同步拿不到 appDir，且展示放行不产生读取面，不对称可接受。
+                // 越界图片：已批准读根（会话/父会话/全局）则放行展示； 渲染时机没有轮次上下文， 不弹审批。
+                // 敏感目录判定只在读取链路（resolveReadPathWithApproval）做——这里 同步拿不到 appDir，且展示放行不产生读取面，不对称可接受。
                 const session = currentSession();
                 const parent = session && session.parentSessionId ? sessionById(session.parentSessionId) : null;
                 const covered = e && e.outOfWorkspace &&
@@ -3526,10 +3491,9 @@ export function createAIPanel(options) {
     }
 
 
-    // ---------- 用量 UI 域（阶段 3 拆出：ai-usage-ui.js） ----------
-    // 本轮用量浮层 + 统计行弹层（会话 / tokens）搬进模块；ctx 弹层正文（renderCtxPopover）
-    // 依赖面板闭包（系统上下文组装 / 记忆缓存 / 附件），留守并经 ctx 注入。下方别名让
-    // 既有调用点（渲染 / 事件绑定）零改动。
+    // ---------- 用量 UI 域（阶段 3 拆出：ai-usage-ui.js） ---------- 本轮用量浮层 + 统计行弹层（会话 / tokens）搬进模块；
+    // ctx 弹层正文（renderCtxPopover） 依赖面板闭包（系统上下文组装 / 记忆缓存 / 附件），留守并经 ctx 注入。
+    // 下方别名让 既有调用点（渲染 / 事件绑定）零改动。
     const usageMod = createAIUsageUI({
             ui: aiUiPort,
         el,
@@ -3546,10 +3510,9 @@ export function createAIPanel(options) {
     const sessionUsageTotals = (...args) => usageMod.sessionUsageTotals(...args);
 
 
-    // ---------- 会话消息导航滑轨（session rail） ----------
-    // 控制器在 session-outline.js：数据快照 / 视口吸附 / 跳转与高亮通知。
-    // 结构面板的「会话结构」来源已下线，滑轨是会话导航的唯一呈现，复用同一 controller
-    // 的 snapshot / jumpTo；active 变化经回调同步高亮。下方函数声明保持既有调用点不变。
+    // ---------- 会话消息导航滑轨（session rail） ---------- 控制器在 session-outline.js：数据快照 / 视口吸附 / 跳转与高亮通知。
+    // 结构面板的「会话结构」来源已下线，滑轨是会话导航的唯一呈现，复用同一 controller 的 snapshot / jumpTo；
+    // active 变化经回调同步高亮。 下方函数声明保持既有调用点不变。
     // railMod 先声明再赋值——controller 的 onActiveChange 在初始化期就可能触发，惰性引用避免 TDZ。
     let railMod = null;
     const outlineMod = createSessionOutlineController({
@@ -3608,8 +3571,7 @@ export function createAIPanel(options) {
     function scrollToBottom(smooth) {
         if (!el.messages) return;
         const top = Math.max(0, el.messages.scrollHeight - el.messages.clientHeight);
-        // 平滑滚动的宽限期：动画中间的帧距底还很远，不能被当成「贴底态被布局挤离底部」
-        // 再补一次瞬时跳底（那动画就没了）
+        // 平滑滚动的宽限期：动画中间的帧距底还很远，不能被当成「贴底态被布局挤离底部」 再补一次瞬时跳底（那动画就没了）
         noteSmoothScroll(smooth ? performance.now() + 800 : 0);
         if (smooth && el.messages.scrollTo) el.messages.scrollTo({top, behavior: 'smooth'});
         else el.messages.scrollTop = top;
@@ -3662,12 +3624,10 @@ export function createAIPanel(options) {
             if (usageMod.openStatsPopKind()) positionStatsPop(usageMod.openStatsPopKind());
     }
 
-    // 消息区占满面板全高（滚动条轨道随之占满），底部堆叠区浮在其上：
-    // 消息内容 padding-bottom 跟随堆叠区实际高度。刷新统一走 positionOverlays
-    // （todos/警告条渲染、会话切换、窗口缩放都会调它），打字增行走 input 事件。
+    // 消息区占满面板全高（滚动条轨道随之占满），底部堆叠区浮在其上： 消息内容 padding-bottom 跟随堆叠区实际高度。
+    // 刷新统一走 positionOverlays （todos/警告条渲染、会话切换、窗口缩放都会调它），打字增行走 input 事件。
     // 不用 ResizeObserver：部分宿主（IAB 节流渲染帧）不派发 RO 回调。
-    // 留白二次校准的帧句柄：底部浮层一次性长高（展开任务清单、审批卡首帧）时，
-    // 这一帧量到的盒高可能还没定型，下一帧再校一次
+    // 留白二次校准的帧句柄：底部浮层一次性长高（展开任务清单、审批卡首帧）时， 这一帧量到的盒高可能还没定型，下一帧再校一次
     let underflowResyncRaf = 0;
 
     function syncMessagesUnderflow() {
@@ -3684,11 +3644,9 @@ export function createAIPanel(options) {
             // 补底判定要在写留白之前取：写完 padding 就「不贴底」了
             const gap = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight;
             el.messages.style.paddingBottom = pad;
-            // 留白变化直接改「距底距离」（scrollHeight 变大），但 scrollTop 不动、也不派发
-            // scroll 事件——贴底态就地补回去。否则任务清单 / 审批卡出现后要等下一个流式帧
-            // 才跟到底，流已结束（正在等审批）时就永远停在被顶上去的位置。
-            // 严格贴底（gap ≈ 0）也算贴底并顺手把 stickBottom 修回来：旧版本被布局误判掉
-            // 的贴底态不必等用户手动再滚一次才恢复
+            // 留白变化直接改「距底距离」（scrollHeight 变大），但 scrollTop 不动、也不派发 scroll 事件——贴底态就地补回去。
+            // 否则任务清单 / 审批卡出现后要等下一个流式帧 才跟到底，流已结束（正在等审批）时就永远停在被顶上去的位置。
+            // 严格贴底（gap ≈ 0）也算贴底并顺手把 stickBottom 修回来：旧版本被布局误判掉 的贴底态不必等用户手动再滚一次才恢复
             if (stickBottomOn() || gap <= STRICT_BOTTOM_PX) {
                 setStickBottom(true);
                 scrollToBottom(false);
@@ -3777,8 +3735,7 @@ export function createAIPanel(options) {
         return aiEstimateToolsTokens(toolsForScope(currentScopeOf(session), !!(session && session.planMode), session));
     }
 
-    // aiFormatCompactTokens / aiFormatExactCount / aiFormatCompactDuration 收编进
-    // ai-usage-ui.js（import 进来，调用点零改动）。
+    // aiFormatCompactTokens / aiFormatExactCount / aiFormatCompactDuration 收编进 ai-usage-ui.js（import 进来，调用点零改动）。
 
     // TPS 采样下限与 sessionUsageTotals 搬进 ai-usage-ui.js（统计行 / 弹层 / 支线统计行共用）。
 
@@ -3821,9 +3778,8 @@ export function createAIPanel(options) {
     }
 
     // 「这个会话的项目根」（记忆 / 技能 / 项目规则 / AGENTS.md 共用）。
-    // sessionOverride 可选（批次 E）：会话自己的 workspace 优先，会话可能属于别的仓库，
-    // 也可能是无工作区会话的沙盒。无会话根时保持旧的三级回落（窗口工作区 → 活动文件
-    // 父目录 → getScopeRoot），老宿主 / 面板未初始化时行为不变。
+    // sessionOverride 可选（批次 E）：会话自己的 workspace 优先，会话可能属于别的仓库， 也可能是无工作区会话的沙盒。
+    // 无会话根时保持旧的三级回落（窗口工作区 → 活动文件 父目录 → getScopeRoot），老宿主 / 面板未初始化时行为不变。
     function aiProjectRoot(sessionOverride) {
         const session = sessionOverride || currentSession();
         const root = sessionScopeRoot(session);
@@ -3966,8 +3922,7 @@ export function createAIPanel(options) {
         return windowWorkspacePath();
     }
 
-    // 打开/切换到某个会话时对齐应用工作区：会话有工作区就切过去，
-    // 老会话没有工作区则绑定到当前工作区（只绑定一次）。
+    // 打开/切换到某个会话时对齐应用工作区：会话有工作区就切过去， 老会话没有工作区则绑定到当前工作区（只绑定一次）。
     async function syncWorkspaceToSession(session) {
         if (!session) return '';
         // 临时 / 无工作区会话没有工作区归属，也不该被「绑到当前工作区」：切过去就只是换个对话
@@ -4021,8 +3976,7 @@ export function createAIPanel(options) {
     }
 
     // 返回的是**活动文件路径**（不是目录）：scopeRootOf 内部按 activeFileDir() 折算目录。
-    // 沿用任务书的函数名（getActiveFileDirForScope），语义以本注释为准——
-    // 见 .cadt/tmp/agent-host-platform/STATUS.md 偏离说明 1。
+    // 沿用任务书的函数名（getActiveFileDirForScope），语义以本注释为准—— 见 .cadt/tmp/agent-host-platform/STATUS.md 偏离说明 1。
     function getActiveFileDirForScope() {
         const active = (getWorkspaceContext() || {}).activeFile;
         return (active && active.path) || '';
@@ -4065,9 +4019,8 @@ export function createAIPanel(options) {
         if (!root) throw new Error('当前没有工作区范围，请先打开文件或文件夹');
         const path = absolute ? aiNormalizePath(rel) : aiNormalizePath(aiJoinPath(root, rel));
         if (!aiPathInside(root, path)) {
-            // 读工具（read_file/list_dir）捕获该标记走授权链 resolveReadPathWithApproval
-            // （点名直读 / 已批准读根 / 按档审批）；写工具经 resolveWritePath 捕获后继续
-            // 走既有 diff 审批管线（2026-11-28 起工作区外写入弹卡，不再硬拒）。
+            // 读工具（read_file/list_dir）捕获该标记走授权链 resolveReadPathWithApproval （点名直读 / 已批准读根 / 按档审批）；
+            // 写工具经 resolveWritePath 捕获后继续 走既有 diff 审批管线（2026-11-28 起工作区外写入弹卡，不再硬拒）。
             const err = new Error('路径超出工作区范围：' + rel);
             err.outOfWorkspace = true;
             err.absPath = path;
@@ -4135,10 +4088,9 @@ export function createAIPanel(options) {
         return appDirPromise;
     }
 
-    // 记忆目录的唯一解析点。sessionOverride 可选（批次 E2）：内部按**会话根**取项目根。
-    // 无会话根时**不再静默回落到应用数据目录**：记忆是用户数据，回落会让「本会话」与别的
-    // 会话共写同一份 MEMORY.md。返回 {dir:'', mode:'none', project:''}，调用方负责提示
-    // 「本会话未绑定工作区，记忆不可用」。
+    // 记忆目录的唯一解析点。 sessionOverride 可选（批次 E2）：内部按**会话根**取项目根。
+    // 无会话根时**不再静默回落到应用数据目录**：记忆是用户数据，回落会让「本会话」与别的 会话共写同一份 MEMORY.md。
+    // 返回 {dir:'', mode:'none', project:''}，调用方负责提示 「本会话未绑定工作区，记忆不可用」。
     // 「应用数据记忆」仍是用户显式选的模式（config.memoryMode !== 'workspace'），不是回落。
     async function resolveMemoryDir(sessionOverride) {
         const project = aiProjectRoot(sessionOverride || currentSession());
@@ -4162,8 +4114,7 @@ export function createAIPanel(options) {
         const data = await backend.OpenFile(path, 'auto');
         if (!data) throw new Error('读取失败');
         if (data.isDir) throw new Error('这是目录，不是文件');
-        // code 供附件入口区分「读不了正文但路径有效」的情况（降级为路径引用），
-        // 其余调用方只读 message，加 code 不影响它们。
+        // code 供附件入口区分「读不了正文但路径有效」的情况（降级为路径引用）， 其余调用方只读 message，加 code 不影响它们。
         // allowLarge 仅供 code_outline 这类「不返回正文、只输出结构化摘要」的调用放开 10MB 闸；
         // 后端 >100MB 硬闸与二进制拒绝不受此参数影响，照常生效。
         if (data.large && !allowLarge) throw Object.assign(new Error('文件过大（>10 MB）'), {code: 'large'});
@@ -4290,8 +4241,7 @@ export function createAIPanel(options) {
     // 插件斜杠技能（plugin/plugin-skills.js）：注册表与求值都在纯模块里，面板只合并候选。
     const pluginSkillsMod = opts.pluginSkills || null;
 
-    // ---------- 技能扫描（TE-SKILLS）----------
-    // 目录解析 / 扫描合并 / 按会话根分桶的 TTL 缓存都在 ai/skills/ai-skill-scan.ts。
+    // ---------- 技能扫描（TE-SKILLS）---------- 目录解析 / 扫描合并 / 按会话根分桶的 TTL 缓存都在 ai/skills/ai-skill-scan.ts。
     // 缓存随扫描一起迁出：槽对象按会话根稳定，设置页仍用返回的同一对象就地失效（.at = 0）。
     const skillScan = createAISkillScan({
         backend,
@@ -4373,8 +4323,7 @@ export function createAIPanel(options) {
         pluginContextText: (session) => mergePluginContextText(pluginContextMod, pluginCtxProviderMod, {
             scope: currentScopeOf(session),
             sessionId: session && session.id ? session.id : '',
-            // 会话根就是插件眼里的「工作区」：与技能扫描 / 认知 / 记忆同源，
-            // 不要换成窗口根（harness 下窗口根为空，插件会永远读到空串）。
+            // 会话根就是插件眼里的「工作区」：与技能扫描 / 认知 / 记忆同源， 不要换成窗口根（harness 下窗口根为空，插件会永远读到空串）。
             workspace: sessionScopeRoot(session) || '',
         }),
         get settings() { return settings; },
@@ -5459,9 +5408,8 @@ async function requestApproval(session, toolMessage, info) {
     // 归档 sidecar 拼接、硬预算截断与翻页文案都在模块里；装配在 compose/session-factory.ts。
     const runSessionHistoryQuery = (...args) => sessionHistoryMod.runSessionHistoryQuery(...args);
 
-    // MCP / 插件 / 外部能力来源的审批与执行链（§10.2/§15.4）：2026-12 AP-16c 整体搬进
-    // tools/ai-external-tool-exec.ts。三条不变量与它们的来历都写在那个文件头——
-    // 桌面闸在审批链之前、插件工具执行前重判、longRunning 不套超时。
+    // MCP / 插件 / 外部能力来源的审批与执行链（§10.2/§15.4）：2026-12 AP-16c 整体搬进 tools/ai-external-tool-exec.ts。
+    // 三条不变量与它们的来历都写在那个文件头—— 桌面闸在审批链之前、插件工具执行前重判、longRunning 不套超时。
     // 这里只留薄转发，调用点（executeToolInner 的 mcp__/plugin__ 旁路、外部能力路由）零改动。
     const externalToolMod = createExternalToolModule({
         permissions: {
@@ -5686,8 +5634,7 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    // ---------- 流式对话 ----------
-    // B17：本节的函数体已迁进 compose/turn-factory.ts（34 个函数之一部分，见工厂头注）。
+    // ---------- 流式对话 ---------- B17：本节的函数体已迁进 compose/turn-factory.ts（34 个函数之一部分，见工厂头注）。
     // 宿主状态（ctxGate / startingTurns / startingTurnTokens）仍在这里，工厂经端口引用；
     // 工厂构造点放在三份状态之后，端口里对 const 容器直传、对靠后的 const 函数一律惰性箭头。
 
@@ -5999,9 +5946,8 @@ async function requestApproval(session, toolMessage, info) {
         wipeguardLastToolAt = Date.now();
     }
 
-    // ---------- 工具批次执行（TE3）----------
-    // 分批 / 并发 / 落卡片 / 审计在 ai/turn/ai-tool-round.ts；工具执行体仍在
-    // executeTool → executeToolInner（插桩顺序是 AGENTS.md 的硬规则）。
+    // ---------- 工具批次执行（TE3）---------- 分批 / 并发 / 落卡片 / 审计在 ai/turn/ai-tool-round.ts；
+    // 工具执行体仍在 executeTool → executeToolInner（插桩顺序是 AGENTS.md 的硬规则）。
     // deps 一律箭头透传：toolArgsSummary / foldAgentNotices 是 const，且定义在本行之后。
     // 工具批次的 UI 出口（R7）与同域端口：一行一个，与契约类型对照。
     const toolRoundUiDispatch = {
@@ -6172,9 +6118,8 @@ async function requestApproval(session, toolMessage, info) {
                 opts.addMessage({kind, title, body, sessionId}, {toast: !!targets.inAppToast});
             }
             if (targets.systemToast && backend.NotifySystemToast) {
-                // 未在系统登记过应用标识时，Windows 会「返回成功但不显示」——后端会主动登记，
-                // 并把登记失败 / 用户关掉本应用通知这类错误返回来；以前这里静默吞掉，
-                // 只能看到「开关开着但从来不弹」，现在至少留一条可查的日志。
+                // 未在系统登记过应用标识时，Windows 会「返回成功但不显示」——后端会主动登记， 并把登记失败 / 用户关掉本应用通知这类错误返回来；
+                // 以前这里静默吞掉， 只能看到「开关开着但从来不弹」，现在至少留一条可查的日志。
                 // payload（ai-session=<id>）在点击通知时由 Go 侧原样回传，前端据此跳会话。
                 try {
                     const sent = backend.NotifySystemToast(title, body, buildNotifyActivationPayload(sessionId), config.notifySound === false);
@@ -6450,9 +6395,8 @@ async function requestApproval(session, toolMessage, info) {
                 return;
             }
         }
-        // 分类器事件归属判定与判定解析都在 ai-auto-classifier.ts（它自持在飞 job）：
-        // 命中就消费掉，不命中原样往下派。原来这里内联读模块外的 classifierJob，
-        // 搬走后宿主持有的那四张表消失，只剩这一个入口（见 §12.7 第 2 条）。
+        // 分类器事件归属判定与判定解析都在 ai-auto-classifier.ts（它自持在飞 job）： 命中就消费掉，不命中原样往下派。
+        // 原来这里内联读模块外的 classifierJob， 搬走后宿主持有的那四张表消失，只剩这一个入口（见 §12.7 第 2 条）。
         if (autoClassifier.handleStreamEvent(name, payload)) return;
         // 标题请求同样按 id 认领（在途表在模块里），命中就消费掉。
         if (autoTitle.handleStreamEvent(name, payload)) return;
@@ -6516,10 +6460,9 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    // settleInterruptedTool / stopRunningToolMessages / stopGeneration 已迁
-    // compose/turn-factory.ts（B17）。stopRunningToolMessages 只被 stopGeneration 调
-    // （同域互调），整体迁走不留壳；另外两个被 roundQueue 端口与 streamHandlers /
-    // 停止按钮引用，留 hoisted 同名薄转发。
+    // settleInterruptedTool / stopRunningToolMessages / stopGeneration 已迁 compose/turn-factory.ts（B17）。
+    // stopRunningToolMessages 只被 stopGeneration 调 （同域互调），整体迁走不留壳；
+    // 另外两个被 roundQueue 端口与 streamHandlers / 停止按钮引用，留 hoisted 同名薄转发。
     function settleInterruptedTool(session, toolMessage) { turnDomain.settleInterruptedTool(session, toolMessage); }
     function stopGeneration(target, byUser, options) { turnDomain.stopGeneration(target, byUser, options); }
 
@@ -6904,15 +6847,13 @@ async function requestApproval(session, toolMessage, info) {
             el.modelChip.append(cap);
         }
         el.modelChip.append(chev);
-        // 窄档只显示单图标（容器查询隐藏 name/effort/cap）——把模型名放进 tooltip / aria-label，
-        // 否则图标形态下当前模型不可发现
+        // 窄档只显示单图标（容器查询隐藏 name/effort/cap）——把模型名放进 tooltip / aria-label， 否则图标形态下当前模型不可发现
         const tipText = '模型：' + model + (effort ? ' · ' + effort : '');
         el.modelChip.dataset.tip = tipText;
         el.modelChip.setAttribute('aria-label', tipText);
     }
 
-    // 对话内切换模型 / 账号的留痕：切换只在下一条消息发出时生效，
-    // 分隔记录也在那一刻落到对话里（不进入模型上下文，重放后仍在）。
+    // 对话内切换模型 / 账号的留痕：切换只在下一条消息发出时生效， 分隔记录也在那一刻落到对话里（不进入模型上下文，重放后仍在）。
     const pendingModelSwitches = new Map();
 
     function modelSwitchLabel(profile, entry) {
@@ -7137,8 +7078,7 @@ async function requestApproval(session, toolMessage, info) {
     function showModelListPicker(profile, list) {
         return menusMod.showModelListPicker(profile, list);
     }
-    // 其余三个只被面板装配处的惰性箭头与用量查询（await 之后）调用，解构即可，
-    // 调用点都晚于本行求值（TDZ 已过）。
+    // 其余三个只被面板装配处的惰性箭头与用量查询（await 之后）调用，解构即可， 调用点都晚于本行求值（TDZ 已过）。
     const {showPermissionMenu, showMoreMenu, showUsagePopover} = menusMod;
 
     // 账号额度查询管线（ai-usage-quota.js）：缓存 + Worker 沙箱提取 + 自动刷新节流。
@@ -7390,8 +7330,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 不带来源消息的投递：内容由用户在面板里自己写（+ 菜单 / 侧栏「投递」/ 会话行图标共用）。
     // 这是用户全局动作：不挂会话身份，面板当前会话也作为合法目标出现在列表里。
-    // options.session 是显式指定的发起方（按会话绑定的入口）；不给就是全局入口。
-    // options.picked 预选目标。
+    // options.session 是显式指定的发起方（按会话绑定的入口）； 不给就是全局入口。 options.picked 预选目标。
     function openDeliverComposer(options) {
         const opts = options || {};
         const sender = opts.session || null;
@@ -7471,9 +7410,8 @@ async function requestApproval(session, toolMessage, info) {
                 return;
             }
         }
-        // 列表里已有当前工作区（或未绑定工作区）的空会话：直接切换过去复用，
-        // 不再新建。主窗口与悬浮窗进程各建过占位空会话、或空会话不是当前会话时，
-        // 旧逻辑会再攒一个「新会话 · 0 条消息」。
+        // 列表里已有当前工作区（或未绑定工作区）的空会话：直接切换过去复用， 不再新建。
+        // 主窗口与悬浮窗进程各建过占位空会话、或空会话不是当前会话时， 旧逻辑会再攒一个「新会话 · 0 条消息」。
         const nowKey = aiWorkspaceKey(viewRoot());
         const spare = sessionList()
             .filter((item) => item !== current && isVirginSession(item))
@@ -7501,14 +7439,12 @@ async function requestApproval(session, toolMessage, info) {
             return;
         }
         saveComposerDraft(current && current.id);
-        // 当前会话若是没发过消息的空会话，新建即离开：删掉它（草稿已进工作区槽），
-        // 由下面的新会话把草稿接回来。
+        // 当前会话若是没发过消息的空会话，新建即离开：删掉它（草稿已进工作区槽）， 由下面的新会话把草稿接回来。
         discardVirginOnLeave(current);
         // 建到当前视图根（多工作区下 createSessionData 不猜根，由统一入口补）。
         const session = makeSessionWithRoot();
         pendingEdit = null;
-        // 用户显式新建：让在飞的会话切换 / 补水回调作废（否则几秒后会被切回旧会话，
-        // 这个新建的空会话还会被当成「离开的空会话」删掉）。
+        // 用户显式新建：让在飞的会话切换 / 补水回调作废（否则几秒后会被切回旧会话， 这个新建的空会话还会被当成「离开的空会话」删掉）。
         invalidatePendingSwitch();
         sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
@@ -7770,8 +7706,7 @@ async function requestApproval(session, toolMessage, info) {
             // （数组头 = 最旧的会话，列表里看着像「跳到了最后一个对话」）；删对话的意图
             // 通常是「从这里开新的」。删别的会话时当前选中不变。
             if (!sessionList().some((s) => s.id === activeSessionId())) {
-                // 删会话也会改指当前会话：作废在飞的切换/补水回调，避免它把视图切回
-                // 一个刚被删掉的会话
+                // 删会话也会改指当前会话：作废在飞的切换/补水回调，避免它把视图切回 一个刚被删掉的会话
                 invalidatePendingSwitch();
                 const fresh = makeSessionWithRoot();
                 sessionRegistry.add(fresh);
@@ -7879,8 +7814,7 @@ async function requestApproval(session, toolMessage, info) {
         createCommand, orchestration: orchestrationSessions,
     } = sessionActionsDomain;
 
-    // 函数声明（hoisted）：sessionListMod 构造期就把 queueLogSave 当依赖传进来，
-    // 用 const 箭头会在「构造先于本行执行」时命中 TDZ。
+    // 函数声明（hoisted）：sessionListMod 构造期就把 queueLogSave 当依赖传进来， 用 const 箭头会在「构造先于本行执行」时命中 TDZ。
     function queueLogSave(session) {
         return conversationLog.queueLogSave(session);
     }
@@ -8286,9 +8220,8 @@ async function requestApproval(session, toolMessage, info) {
     function applyMode(nextMode, persist) { return panelWindow.applyMode(nextMode, persist); }
     function setMode(next) { return panelWindow.setMode(next); }
 
-    // ---------- 悬浮窗专用：全屏 / 收起（只保留标题栏） ----------
-    // 两个函数体已迁进 compose/panel-factory.ts（B15）；setFloatCollapsed 在设置域端口里按值传
-    // （3045 行构造期取值），留着提升转发壳。
+    // ---------- 悬浮窗专用：全屏 / 收起（只保留标题栏） ---------- 两个函数体已迁进 compose/panel-factory.ts（B15）；
+    // setFloatCollapsed 在设置域端口里按值传 （3045 行构造期取值），留着提升转发壳。
     function setFloatCollapsed(next) { return panelWindow.setFloatCollapsed(next); }
 
 
@@ -8350,8 +8283,7 @@ async function requestApproval(session, toolMessage, info) {
         syncActiveSessionUI(true);
         // 上一步保留了内存里更全的会话时，立刻补写磁盘，避免下次读盘又回到旧内容。
         if (diskActive && diskActive._needsRewrite) persistSessions();
-        // 重读不再全量水合正文（走 toStubs + overlayHydrated），但内存里残留的已水合
-        // 会话仍可能超额：顺带收一次。
+        // 重读不再全量水合正文（走 toStubs + overlayHydrated），但内存里残留的已水合 会话仍可能超额：顺带收一次。
         scheduleEvict();
     }
 
@@ -8392,10 +8324,9 @@ async function requestApproval(session, toolMessage, info) {
             return;
         }
         if (anyStreaming() || compactRun() || pendingEdit) return;
-        // 先只读 meta（一次 IPC）：没有变化就到此为止；只有真变了（别的窗口写了东西 /
-        // 会话被增删）才走全量读+合并那条重路。
-        // 记下读盘起点：这段时间里用户对任何会话做的 meta 改动，合并时按「本窗口写得更晚」
-        // 保留内存版本（见 ai-session-merge.js）。
+        // 先只读 meta（一次 IPC）：没有变化就到此为止；
+        // 只有真变了（别的窗口写了东西 / 会话被增删）才走全量读+合并那条重路。
+        // 记下读盘起点：这段时间里用户对任何会话做的 meta 改动，合并时按「本窗口写得更晚」 保留内存版本（见 ai-session-merge.js）。
         const readStartedAt = Date.now();
         sessionStore.loadMetas()
             .then((metas) => {
@@ -8410,9 +8341,8 @@ async function requestApproval(session, toolMessage, info) {
                     .then(() => sessionStore.loadMetas())
                     .then((fresh) => {
                         // 只读 meta（toStubs）+ 保留已水合会话的正文（overlayHydrated）。
-                        // 原先这里 loadAll 会把所有会话正文全量重放——638 MB 磁盘数据驻留成
-                        // 约 3 GB JS 对象（WebView2 renderer 吃满）。正文同步仍由
-                        // handleResourceChange → reloadSession 单会话负责，语义不变。
+                        // 原先这里 loadAll 会把所有会话正文全量重放——638 MB 磁盘数据驻留成 约 3 GB JS 对象（WebView2 renderer 吃满）。
+                        // 正文同步仍由 handleResourceChange → reloadSession 单会话负责，语义不变。
                         const stubs = sessionStore.toStubs(fresh, normalizeSession);
                         if (stubs.length) applyLoadedSessions(overlayHydrated(sessionList(), stubs, {readStartedAt}), readStartedAt);
                         return null;
@@ -8787,10 +8717,9 @@ async function requestApproval(session, toolMessage, info) {
         return null;
     }
 
-    // renderApprovalTakeover 审批接管：写文件 / 终端命令的待审批项直接在 composer 位置展开，
-    // 消息流里只留一条「等待审批…」占位。这样 diff 可以吃满可用高度，
-    // 「放弃 / 应用」固定在底部操作条，不会被长 diff 推到视野外。
-    // 审批接管卡的临时收起状态：仅影响显示，不取消审批；换一条审批或决定后自动复位
+    // renderApprovalTakeover 审批接管：写文件 / 终端命令的待审批项直接在 composer 位置展开， 消息流里只留一条「等待审批…」占位。
+    // 这样 diff 可以吃满可用高度， 「放弃 / 应用」固定在底部操作条，不会被长 diff 推到视野外。
+    // 审批接管卡的临时收起状态：仅影响显示，不取消审批； 换一条审批或决定后自动复位
     let approvalTakeoverKey = '';
     let approvalTakeoverCollapsed = false;
 
@@ -8927,8 +8856,7 @@ async function requestApproval(session, toolMessage, info) {
                 flash('附件超过 10MB，无法在预览中打开：' + item.path +
                     '\n（可用 read_file 按行查看，或用外部编辑器打开）', true);
             } else {
-                // .cadt/tmp/paste/ 会被一键清缓存回收，落盘附件可能已不存在——必须说清楚，
-                // 不能静默失败让用户以为「点了没反应」。
+                // .cadt/tmp/paste/ 会被一键清缓存回收，落盘附件可能已不存在——必须说清楚， 不能静默失败让用户以为「点了没反应」。
                 flash('附件文件已不存在或无法读取：' + item.path +
                     '\n（临时粘贴目录 .cadt/tmp/paste 可能已被清理）', true);
             }
@@ -9108,8 +9036,7 @@ async function requestApproval(session, toolMessage, info) {
     function updateMailboxChip() {
         if (!el.chipQueue) return;
         const count = pendingMailboxCount();
-        // setChipCount 只管角标数字，胶囊自身的显隐要在这里摘：初始是 hidden，
-        // 漏了这行胶囊就永远看不见（信箱有数据也藏着）。
+        // setChipCount 只管角标数字，胶囊自身的显隐要在这里摘：初始是 hidden， 漏了这行胶囊就永远看不见（信箱有数据也藏着）。
         el.chipQueue.classList.toggle('hidden', count <= 0);
         setChipCount(el.chipQueue, count, 0);
         // 弹层开着时后台冲刷消费了条目：内容与角标一起原位刷新
@@ -9790,8 +9717,7 @@ async function requestApproval(session, toolMessage, info) {
                 // 的原字段为空，用旧写法会因「两边的 key 都为空」而绕过比对，让沙盒会话收到
                 // 所有真实仓库的告警。沙盒根 ≠ 真实仓库根，下面自然被跳过。
                 const sessKey = aiWorkspaceKey(sessionScopeRoot(sess));
-                // 只投给被告警的那个工作区：别的后台会话不该被牵连。
-                // 被告警的根未知时不投（宁缺勿滥——不知道该唤醒谁）。
+                // 只投给被告警的那个工作区：别的后台会话不该被牵连。 被告警的根未知时不投（宁缺勿滥——不知道该唤醒谁）。
                 if (!key) continue;
                 if (sessKey !== key) continue;
                 const receipt = noticesMod.deliverAgentNotice(sess, {
@@ -10284,8 +10210,7 @@ async function requestApproval(session, toolMessage, info) {
             if (!sid) return false;
             const sess = (sessionList() || []).find((s) => s.id === sid);
             // 与「切换到此工作区」共用同一个候选池谓词：排归档、排支线、排临时/沙盒。
-            // 早先这里排了归档与支线、漏了临时/沙盒，两处条件各缺一截（同一语义两套条件
-            // 正是「判定散落」的典型——漏的那一侧就是静默错误）。
+            // 早先这里排了归档与支线、漏了临时/沙盒，两处条件各缺一截（同一语义两套条件 正是「判定散落」的典型——漏的那一侧就是静默错误）。
             if (!sess || !isWorkspaceEligibleSession(sess)) return false;
             if (!isMultiWorkspace()) {
                 const own = aiWorkspaceKey(windowWorkspacePath());

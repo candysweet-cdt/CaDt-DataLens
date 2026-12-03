@@ -344,7 +344,16 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 早随函数进了 compose/*.ts 与各域模块——「看起来在用其实没用」比行数更费解。
 // 注意：删 import 时**别名不许丢**（`import {aiScopeOf as currentScopeOf}` 重写成
 // `import {currentScopeOf}` 会报 TS2305），这一条是踩过回滚后才发现的。
-const PANEL_BASELINE_LINES = 10406;
+// 10,406 → 10,324（2026-12-03 注释精简，机械可验证的两档）
+// **这批只动注释，一行代码没改**（diff 里非注释行 0 处）。两档：
+//   ① 断行合并 55 块 / 省 57 行：只在句末标点（。；！？）处断行。
+//      第一版按空格硬断省了 95 行，但把 `grep -n "// ----------"` 从中间截断、还把两个
+//      独立句子拼成一行——「文字一字不差」不等于「可读」，判据设计错了，推翻重做。
+//   ② 搬迁记账模板句 18 处 / 省 18 行：形如「xxx() 已迁进 compose/xxx.ts（B13）…」
+//      的句子在 19 处重复，保留第一处（它解释「为什么还留原名」），其余删。
+// 另有 262 个块因「单个句子本身就超宽」被跳过——印证原注释是一句一行，没有排版浪费。
+// 这也说明：这文件的注释不是水分，1,978 行里绝大多数是踩坑记录。
+const PANEL_BASELINE_LINES = 10324;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
