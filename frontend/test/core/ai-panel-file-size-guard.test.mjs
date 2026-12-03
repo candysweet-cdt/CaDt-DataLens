@@ -307,7 +307,14 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 几乎没有注释可搬，而原来的两处内联闭包（后台轮次停止入口 17 行 / 聚焦工作区 key 10 行）
 // 搬进工厂后变成 9 个端口键，两块基本互相抵消。**净减/端口键 ≈ 4.9（按顶层键）/ ≈1.1（按键位）**——
 // 主线按 README 的判据（连续两批低于 2 就停下评估）决定这条路线还要不要继续。
-const PANEL_BASELINE_LINES = 12880;
+// 12,880 → 12,051（2026-12-03 第 2 波 B8–B12，共五批并行）：这是净减率最好的一波——
+// B8 handleEvent 的 8 个 case 体下沉成 handler 表（chat/ai-stream-event-handlers.ts，−127）、
+// B9 executeToolInner 的存量 case 全部收编进 toolRegistry bundle（−166）、
+// B10 settings 四个菜单/浮层构造器进城（settings/ai-settings-menus.ts，−227）、
+// B11 读授权链与 MCP 配置动作进城（−178）、B12 上下文与状态栏四个函数进城（−132）。
+// **规律：搬函数体（这一波）比搬装配（上一波 −701/5 批）净减率高 1.6 倍**——
+// 装配批的上限是「deps 行数 − 端口定义」，函数体批则整段搬走、只留回调端口。
+const PANEL_BASELINE_LINES = 12051;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
