@@ -56,6 +56,17 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **测试归位**：`app_fs_test.go` → `internal/fsops`、`save_conflict_test.go` → `internal/fileio`、`patch_app_test.go` + `patch_bindings_test.go` → `patch_test.go`。
 - 验证：`go test ./... -timeout 300s` 全绿、`tools/check-crossbuild.cmd` 三平台通过、绑定基线 463 条不变、`go vet` 无告警。
 
+### 内部重构（AI 面板：组合工厂，13,611 → 10,406）
+
+- **新目录 `frontend/src/ai/compose/`（11 个组合工厂，6,094 行）**：把「一族模块的 deps 装配 + 域内函数体」一起搬进工厂，工厂内部闭包直接互调，不再逐键声明 deps。`ai-panel.js` 13,611 → **10,406 行**（−3,205），宿主顶层可变状态 542 → **63**。
+- **三条约束**（每批守卫强制）：宿主状态留主文件、工厂之间零 import、`handleEvent` 前置认领链与 `executeToolInner` 五段插桩顺序一字不动。守卫 `compose-boundary` 的四条边界都用临时探针验证过确实会红。
+- **两处守卫缺口顺手补上**：`ai-panel-deps-contract` 与 `deps-shape` 原本只认 `(deps: XxxDeps)` / `export type XxxDeps`，组合工厂的端口类型叫 `XxxPorts` —— 整片裸奔（调用方是 JS，`checkJs: false` 下键名抄错连 typecheck 都不报，只表现成「某个按钮点了没反应」）。现已扩到 `Deps|Ports`、扫描范围含 `compose/*.ts`，受检调用点 72 → **96**（12 文件）。
+- **清掉 279 个未使用的 import**（占 594 个具名导入的 47%）：前面的搬迁把函数与它们的域搬走了，import 没说再见。删除后 `ai-panel.js` 再减 146 行。
+- **两张 pending 表收口**：`pendingAsks` / `pendingEnvCreations` 交进 `approval/pending-requests.ts`，与早已交出的审批表同族。此前是「一张交了、两张没交」的半截状态。
+- 测试 3,126 → **3,219**；每批自带行为测试（审批登记簿 14 例、命令判定 15 例、会话导航 14 例、消息操作 15 例、pending-requests 10 例等），并修正 14 处「实现搬走后会变假绿」的源码断言。
+- **实测净减率**（治理口径的依据）：搬装配 140/批（**零和**，上限是 deps 行数 − 端口定义）、搬函数体 166/批、搬长尾小函数 **299/批**（同域函数互调不占端口键）。距 8,000 还差 2,406 行，按长尾净减率估还需 12–16 批。用户可见行为不变。
+- 治理口径与禁区见 `docs/unfinished-plans/ai-panel-5000.md`，批次提示词见 `ai-panel-5000-batches.md`，工厂形态见 `frontend/src/ai/compose/README.md`。
+
 ### 内部重构（AI 面板：回合引擎与技能域迁出）
 
 - **回合执行整体迁出闭包**：`startRound` / `finishStream` / `finishStreamError` → `ai/turn/ai-round-runner.ts`，`handleToolRound` → `ai/turn/ai-tool-round.ts`，`startSessionTurnInner` → `ai/turn/ai-turn-start.ts`。`handleEvent` 仍是主文件里的六域事件总线（分类器 / 标题 / 压缩 / 子代理压缩 / 子代理 / 主会话流），流式事件分发按约定留在主文件。
