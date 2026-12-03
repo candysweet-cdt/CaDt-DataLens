@@ -178,7 +178,6 @@ import {
 import {createAILocalClassifier} from './security/ai-local-classifier.ts';
 import {capabilityOfTool, policyDenyText, resolveScopePolicy} from './security/permission-policy.ts';
 import {createAIPermissionsReport} from './security/ai-permissions-report.ts';
-import {createAIHealthReport} from './session/ai-health-report.ts';
 import {browserActSummary, browserOriginOf} from './tools/ai-browser-act.ts';
 import {buildActionApprovalSpec} from '../core/action-approval-spec.ts';
 // 自动审批分类器的状态簇（job / queue / cache / inflight）在模块自持；宿主只用三个入口。
@@ -188,14 +187,6 @@ import {createAIAutoClassifier, localEngineOf} from './security/ai-auto-classifi
 import {createGitFlowTokens} from './security/ai-git-flow-token.ts';
 // 自动会话标题的生成队列（titleJobs / titleAttempts / pendingTitleSessions 自持）。
 import {createAIAutoTitle} from './session/ai-auto-title.ts';
-// 会话 / 工作区的三个只读查询（bridge* 的实现，2026-12-03 架构评估第一批）
-import {createAISessionQueries} from './session/ai-session-queries.ts';
-// 会话命令面（改名 / 改分组 / 切会话；目标选择规则的唯一实现）
-import {createAISessionCommands} from './session/ai-session-commands.ts';
-// 手动导出会话为 Markdown（保存对话框 → 侧车全量归档 → 文档构建）
-import {createAISessionExport} from './session/ai-session-export.ts';
-// 会话数据诊断（日志体检报告）
-import {createAISessionDiagnostics} from './session/ai-session-diagnostics.ts';
 // 头部与新建会话操作条的点击绑定（bindPanelInteractions 第一组）
 import {createAIPanelChromeBindings} from './panel/ai-panel-chrome-bindings.ts';
 // 头顶气片的点击绑定（bindPanelInteractions 第 2 组）
@@ -208,10 +199,10 @@ import {createChatDomain} from './compose/chat-factory.ts';
 import {createSessionDomain} from './compose/session-factory.ts';
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
 import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
+// session 域「动作类」装配（导出 / 诊断 / 自省 / 自检 / 查询 / 命令 / 编排会话）
+import {createSessionActionsDomain} from './compose/session-actions-factory.ts';
 // 编排快照 → 会话字段投影的纯计算（提交 3）
 import {projectOrchestrationSnapshot} from './session/ai-orchestration-projection.ts';
-// 编排执行会话的生命周期（提交 4）
-import {createAIOrchestrationSessions} from './session/ai-orchestration-sessions.ts';
 // 用户消息原地编辑的交互与保存流程（提交 5）
 import {createAIInlineEditController} from './chat/ai-inline-edit-controller.ts';
 // 轮次块渲染（提交 6）
@@ -443,7 +434,6 @@ import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.ts';
 import {createAISchedule} from './settings/ai-schedule.ts';
 import {createAITimer} from './settings/ai-timer.ts';
-import {createAISessionInsight} from './session/ai-session-insight.ts';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.ts';
 import {createStopOptions} from './chat/ai-stop-options.ts';
@@ -10289,15 +10279,68 @@ async function requestApproval(session, toolMessage, info) {
         askResultText: (...args) => askResultText(...args),
         joinPath: (...args) => aiJoinPath(...args),
     });
-    // 手动导出会话：对话框 → 侧车全量归档 → Markdown 构建（实现见 session/ai-session-export.ts）。
-    // 放在 conversationLog 之后：appendAskMarkdown 是 ask 文案的宿主实现，随日志工厂可见。
-    const sessionExportMod = createAISessionExport({
+    // ── session 域「动作类」装配（组合工厂 B4）──────────────────────────
+    // 导出 / 数据诊断 / 自省 / 环境自检 / 三个只读查询 / 会话命令 / 新建命令 / 编排执行会话
+    // 这八组的 deps 原本在这里与文件后段逐键写死（约 160 行）。现在只付一次端口成本，
+    // 由 compose/session-actions-factory.ts 集中装配；端口按「借来做什么」分组，见该文件的
+    // 端口类型（每组都有名字，比 70 个平铺键好审）。
+    // 端口里除 backend / aiUiPort 外全是惰性箭头：多数依赖指向本行之后才构造的别名
+    // （estimateCurrentTokens / startCompact 等），提前求值会撞 TDZ。
+    // 宿主状态一律 getter/setter：config 是可变 let；lastBuildAnchor 被自省的跨会话统计
+    // 「存 → 无锚点组装 → finally 还原」来回读写，工厂里留副本会把上下文环永久降到字符口径。
+    const sessionActionsDomain = createSessionActionsDomain({
         backend,
-        currentSession,
-        ensureSessionLoaded,
-        flash,
+        ui: aiUiPort,
+        notices: {flash, showNote, ensureOpen},
+        dialogs: {node: dialogNode, button: dialogButton, open: openAIDialog, close: closeAIDialog, copyText},
+        sessions: {list: sessionList, current: currentSession, byId: sessionById, activeId: activeSessionId,
+            load: ensureSessionLoaded, messageCount: sessionMessageCount},
+        scope: {of: currentScopeOf, root: sessionScopeRoot, workspacePath: sessionWorkspacePath,
+            workspaceKey: (session) => aiWorkspaceKey(sessionWorkspacePath(session)), window: windowWorkspacePath},
+        context: {windowOf: contextWindowOf, tools: (session) => toolsTokenEstimate(session),
+            estimateCurrent: (...args) => estimateCurrentTokens(...args),
+            estimateMessages: (...args) => estimateApiMessagesContext(...args)},
+        messages: {build: (...args) => buildApiMessages(...args), promptTextOf: (id) => promptTextOf(id)},
+        models: {profileOf, entryOf, pick: subAgentModelPick, pin: pinSessionModel, label: modelRefLabel,
+            resolveRef: (ref) => resolveModelRefTarget(ref, config.profiles)},
+        state: {config: () => config, storageMode: () => effectiveStorageMode(),
+            anchor: {get: () => lastBuildAnchor, set: (value) => { lastBuildAnchor = value; }}},
+        activity: () => (typeof opts.activityLog === 'function' ? opts.activityLog() : null),
+        // queueLogSave 是函数声明（hoisted）：sessionListMod 构造期就把它当依赖传进来
+        persist: {sessions: persistSessions, logSave: (session) => queueLogSave(session)},
+        // actor='ai' 不闪 user 提示；'值相同不改'、落盘、刷列表、留痕都在 groupsMod 里
+        groups: {resolveGroupName: resolveSessionGroupName, applyGroup: (target, value) => setSessionGroup(target, value, 'ai')},
+        registry: {add: (session) => sessionRegistry.add(session), remove: (session) => sessionRegistry.remove(session)},
+        turn: {start: (session, message) => startSessionTurn(session, message),
+            stop: (stream) => stopGeneration(stream), stream: (id) => streamOf(id),
+            compactingOf: (id) => compactOf(id), canStart: (id) => canAutoStartTurn(id).ok,
+            isIdle: (target) => !streamOf(target && target.id) && !compactRun() && !compactPreparationSessionId(),
+            isCompacting: () => !!(compactRun() || compactPreparationSessionId()),
+            startCompact: (options) => startCompact(options), requestApproval: (...args) => requestActionApproval(...args)},
+        create: {session: (title, sessionOpts, baseSession) => makeSessionWithRoot(title, sessionOpts, baseSession),
+            openPanel: () => open(true), newSession: () => newSession(), submit: (message) => submitText(message)},
+        readiness: {focus: () => typeof newSession === 'function' && typeof submitText === 'function',
+            background: () => typeof createSessionData === 'function' && typeof startSessionTurn === 'function'},
+        // 切会话委派给宿主的 switchSession（草稿 / 订阅 / 焦点都归它）；'bridge' 是来源标记
+        switchTo: (id) => (typeof switchSession === 'function'
+            ? switchSession(id, 'bridge')
+            : Promise.reject(new Error('会话桥不可用'))),
+        mcp: {state: () => mcpMod.getState(), pluginErrors: () => getPluginLoadErrors()},
+        desktop: {installed: () => desktopInstalledForUI(), enabledOn: (target) => desktopMod.enabledOn(target),
+            activeOn: (target) => desktopMod.activeOn(target)},
+        runtime: {panelOpen: () => isOpen(), appControlOn: () => appControlOn(),
+            queueItems: () => currentQueueItems(), pendingCount: () => pendingRegistry.size()},
+        normalizeOrchestration: (value) => normalizeSessionOrchestration(value),
+        // 放在 conversationLog 之后：appendAskMarkdown 是 ask 文案的宿主实现，随日志工厂可见
         appendAskMarkdown: (...args) => conversationLog.appendAskMarkdown(...args),
     });
+    // 解构名与原来的局部变量一一对应（下游几十处引用），后段那批模块不再单独装配。
+    const {
+        sessionExport: sessionExportMod, diagnostics: sessionDiagnostics, insight: insightMod,
+        health: healthReportMod, queries: sessionQueries, commands: sessionCommands,
+        createCommand, orchestration: orchestrationSessions,
+    } = sessionActionsDomain;
+
     // 函数声明（hoisted）：sessionListMod 构造期就把 queueLogSave 当依赖传进来，
     // 用 const 箭头会在「构造先于本行执行」时命中 TDZ。
     function queueLogSave(session) {
@@ -10314,21 +10357,9 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    // 会话数据诊断：先弹对话框再填内容（长会话读取 / 重放要几秒，点完没反应会被当成没点上）。
-    // 每一项如实报告，宁写「不可用（缺绑定）」也不省略——省略会让人以为没问题。
-    const sessionDiagnostics = createAISessionDiagnostics({
-        currentSession: () => currentSession(),
-        ensureOpen: () => ensureOpen(),
-        storageMode: () => effectiveStorageMode(),
-        backend,
-        showNote: (...args) => showNote(...args),
-        flash: (...args) => flash(...args),
-        dialogNode: (...args) => dialogNode(...args),
-        dialogButton: (...args) => dialogButton(...args),
-        openAIDialog: (...args) => openAIDialog(...args),
-        closeAIDialog: () => closeAIDialog(),
-        copyText: (value) => copyText(value),
-    });
+    // 会话数据诊断（先弹对话框再填内容，每一项如实报告）的装配也在上文的 sessionActionsDomain：
+    // 长会话读取 / 重放要几秒，点完没反应会被当成没点上，这条交互契约在
+    // session/ai-session-diagnostics.ts 里。
 
     function showSessionDiagnostics(session) {
         return sessionDiagnostics.show(session);
@@ -10408,38 +10439,8 @@ async function requestApproval(session, toolMessage, info) {
     // 请求体积估算三件是 chat/ai-token-estimate.ts 的纯函数（R1 下沉），直接 import。
     const estimateCurrentTokens = (...args) => dialogsMod.estimateCurrentTokens(...args);
 
-    // 会话自省（app_control 的 get_session_stats）：装配与跨会话口径在 session/ai-session-insight.ts，
-    // 这里只提供依赖（getter 活引用；config 是可变 let，锚点是 lastBuildAnchor）。
-    // 操作留痕（可选注入）：未注入时静默不记，不影响功能
-    const activityLogOf = () => (typeof opts.activityLog === 'function' ? opts.activityLog() : null);
-    const insightMod = createAISessionInsight({
-        logActivity: (action, target, detail) => {
-            const log = activityLogOf();
-            if (log && typeof log.log === 'function') log.log(action, target, detail, {actor: 'ai', source: 'ai'});
-        },
-        sessionById, currentScopeOf, ensureSessionLoaded,
-        buildApiMessages, promptTextOf, toolsTokenEstimate,
-        estimateApiMessagesContext: (...args) => estimateApiMessagesContext(...args),
-        estimateCurrentTokens: (...args) => estimateCurrentTokens(...args),
-        sessionUsageTotals: (...args) => sessionUsageTotals(...args),
-        contextWindowOf, compactThresholdOf, profileOf, entryOf, sessionScopeRoot,
-        getBuildAnchor: () => lastBuildAnchor,
-        setBuildAnchor: (value) => { lastBuildAnchor = value; },
-        getConfig: () => config,
-        aiFormatCompactTokens, aiFormatCompactDuration,
-        // 用量账本（get_usage_stats）：Go 侧派生统计库；绑定缺失时返回 null，由模块给失败文案
-        getUsageSnapshot: (range) => (backend && typeof backend.AIUsageStatsSnapshot === 'function'
-            ? backend.AIUsageStatsSnapshot(range) : null),
-        // 压缩请求（compact_session）：审批卡 + 轮末执行；startCompact / streamOf 都是本闭包的
-        // 函数声明（hoisted），构造期只存引用，调用发生在轮末。
-        buildActionApprovalSpec,
-        requestActionApproval: (...args) => requestActionApproval(...args),
-        persistSessions: () => persistSessions(),
-        streamOf: (id) => streamOf(id),
-        isSessionIdle: (target) => !streamOf(target && target.id) && !compactRun() && !compactPreparationSessionId(),
-        startCompact: (options) => startCompact(options),
-        flash: (text, isError) => flash(text, isError),
-    });
+    // 会话自省（get_session_stats / compact_session）与环境自检（get_health）的装配
+    // 都在上文的 createSessionActionsDomain（compose/session-actions-factory.ts，B4）。
 
     // 权限概览（app_control 的 get_permissions）：探针表与文本在 security/ai-permissions-report.js。
     const permissionReportMod = createAIPermissionsReport({
@@ -10447,31 +10448,7 @@ async function requestApproval(session, toolMessage, info) {
         getConfig: () => config,
     });
 
-    // 环境自检（app_control 的 get_health）：只读聚合，不初始化任何子系统（不 refresh MCP）。
-    const healthReportMod = createAIHealthReport({
-        getVersion: () => (backend && typeof backend.GetAppVersion === 'function' ? backend.GetAppVersion() : ''),
-        getConfig: () => config,
-        profileOf: (target) => profileOf(target),
-        currentScopeOf: (target) => currentScopeOf(target),
-        sessionRoot: (target) => sessionScopeRoot(target),
-        panelOpen: () => isOpen(),
-        appControlOn: () => appControlOn(),
-        getMcpState: () => mcpMod.getState(),
-        getPluginLoadErrors: () => getPluginLoadErrors(),
-        desktopState: (target) => ({
-            installed: desktopInstalledForUI(),
-            enabled: !!(target && desktopMod.enabledOn(target)),
-            active: !!(target && desktopMod.activeOn(target)),
-        }),
-        sessionState: (target) => ({
-            busy: !!(target && streamOf(target.id)),
-            queued: currentQueueItems().length,
-            compacting: !!(compactRun() || compactPreparationSessionId()),
-            approvals: pendingRegistry.size(),
-        }),
-        getUsageSnapshot: (range) => (backend && typeof backend.AIUsageStatsSnapshot === 'function'
-            ? backend.AIUsageStatsSnapshot(range) : null),
-    });
+    // 环境自检（get_health）的装配同样在上文的 createSessionActionsDomain（B4）。
 
     // 压缩转录与请求组装已归位 ai-compact.js（主会话与子代理共用一份）
     // 压缩生命周期（发起 → 等写盘 → 租约 / 重读 → 请求 → 收尾结算）在
@@ -12706,106 +12683,9 @@ async function requestApproval(session, toolMessage, info) {
     const execMemberTool = (name, argsJson, workspace) => groupMemberTools.execMemberTool(name, argsJson, workspace);
 
 
-    // 三个会话 / 工作区只读查询（bridge*）的实现（2026-12-03 架构评估第一批）：
-    // 主窗口商品条、编排页、工作区面包屑、get_state 共用这批数据；模块只读不写状态，
-    // 事实全部经 deps 现取（活引用），因此可以在返回对象之前构造一次、长期复用。
-    const sessionQueries = createAISessionQueries({
-        sessionList,
-        activeSessionId,
-        currentSession,
-        streaming: (sessionId) => !!streamOf(sessionId),
-        compacting: (sessionId) => !!compactOf(sessionId),
-        canStartTurn: (sessionId) => canAutoStartTurn(sessionId).ok,
-        messageCount: (session) => sessionMessageCount(session),
-        workspacePathOf: (session) => sessionWorkspacePath(session),
-        windowWorkspace: () => windowWorkspacePath(),
-    });
-
-    // 会话命令（改名 / 改分组）：目标选择规则与副作用顺序在模块里，宿主只给九项能力。
-    const sessionCommands = createAISessionCommands({
-        ui: aiUiPort,
-        sessionList,
-        currentSession,
-        // 同工作区的既有分组名（排除目标自身）：归一口径与新建共用
-        existingGroupsOf: (target) => {
-            const baseKey = aiWorkspaceKey(sessionWorkspacePath(target));
-            const existingGroups = [];
-            for (const s of sessionList()) {
-                if (s !== target && s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
-                    existingGroups.push(s.group);
-                }
-            }
-            return existingGroups;
-        },
-        loadSession: (target) => ensureSessionLoaded(target),
-        writeTitle: (target, title) => { target.title = title; },
-        persist: () => persistSessions(),
-        logSave: (target) => queueLogSave(target),
-        resolveGroupName: (value, existing) => resolveSessionGroupName(value, existing),
-        // actor='ai' 不闪 user 提示；'值相同不改'、落盘、刷列表、留痕都在 groupsMod 里
-        applyGroup: (target, value) => setSessionGroup(target, value, 'ai'),
-        // 切会话委派给宿主的 switchSession（草稿 / 订阅 / 焦点都归它）；'bridge' 是来源标记
-        switchTo: (id) => (typeof switchSession === 'function'
-            ? switchSession(id, 'bridge')
-            : Promise.reject(new Error('会话桥不可用'))),
-    });
-
-    // 新建会话命令（focus / 后台两支路）：实现在 session/ai-session-create-command.ts。
-    const createCommand = createAISessionCreateCommand({
-        ui: aiUiPort,
-        sessionList,
-        currentSession,
-        sessionById: (id) => sessionById(id),
-        scopeOf: (session) => currentScopeOf(session),
-        pickModel: (raw) => subAgentModelPick(raw),
-        modelRefOf: (session) => {
-            const profile = profileOf(session);
-            const entry = entryOf(session);
-            return profile && entry ? {account: profile, entry} : null;
-        },
-        // 归一化 key（不是原始路径）：分组归一按大小写/斜杠不敏感比对
-        workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
-        resolveGroupName: (value, existing) => resolveSessionGroupName(value, existing),
-        writeTitle: (session, title) => { session.title = title; },
-        persist: () => persistSessions(),
-        pinModel: (session, account, entry) => pinSessionModel(session, account, entry),
-        modelLabel: (account, entry) => modelRefLabel(account, entry),
-        openPanel: () => open(true),
-        newSession: () => newSession(),
-        sendFromComposer: (message) => submitText(message),
-        createSession: (title, opts, baseSession) => makeSessionWithRoot(title, opts, baseSession),
-        registerSession: (session) => sessionRegistry.add(session),
-        startTurn: (session, message) => startSessionTurn(session, message),
-        focusReady: () => typeof newSession === 'function' && typeof submitText === 'function',
-        backgroundReady: () => typeof createSessionData === 'function' && typeof startSessionTurn === 'function',
-    });
-
-    // 编排执行会话的生命周期（建 / 挂 / 弃 / 起轮 / 批量停）：实现在 session/ai-orchestration-sessions.ts。
-    const orchestrationSessions = createAIOrchestrationSessions({
-        ui: aiUiPort,
-        sessionList,
-        sessionById: (id) => sessionById(id),
-        currentSession,
-        scopeOf: (session) => currentScopeOf(session),
-        pickModel: (raw) => subAgentModelPick(raw),
-        resolveModelRef: (ref) => resolveModelRefTarget(ref, config.profiles),
-        modelRefOf: (session) => {
-            const profile = profileOf(session);
-            const entry = entryOf(session);
-            return profile && entry ? {account: profile, entry} : null;
-        },
-        workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
-        resolveGroupName: (value, existing) => resolveSessionGroupName(value, existing),
-        createSession: (title, opts, baseSession) => makeSessionWithRoot(title, opts, baseSession),
-        addSession: (session) => sessionRegistry.add(session),
-        removeSession: (session) => sessionRegistry.remove(session),
-        persist: () => persistSessions(),
-        normalizeOrchestration: (value) => normalizeSessionOrchestration(value),
-        loadSession: (session) => ensureSessionLoaded(session),
-        startTurn: (session, prompt) => startSessionTurn(session, prompt),
-        streamOf: (sessionId) => streamOf(sessionId),
-        stopGeneration: (stream) => stopGeneration(stream),
-    });
+    // 三个会话 / 工作区只读查询（bridge*）、会话命令、新建命令与编排执行会话这四组的装配，
+    // 都在上文的 createSessionActionsDomain（compose/session-actions-factory.ts，B4）。
+    // 它们的构造点在返回对象之前即可（模块只读不写状态、事实全部调用时现取），因此统一提前装配。
 
     return {
         // 第二段启动（渲染 / 读盘 / 订阅）：构造期不调用，由宿主在装配完成后触发。
