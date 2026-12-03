@@ -246,25 +246,47 @@ const BUNDLE_FACTORY_CALLS = [
     {factory: 'createReadToolHandlers', module: 'ai/tools/bundles/read-bundle.ts'},
 ];
 
+/** 从 `{` 起按花括号配对取整段 deps 字面量（B7 后工厂里写 `} as any),`，不能靠找 `})`）。 */
+function objectBody(code, openIdx) {
+    let depth = 0;
+    for (let i = openIdx; i < code.length; i += 1) {
+        if (code[i] === '{') depth += 1;
+        else if (code[i] === '}') {
+            depth -= 1;
+            if (depth === 0) return code.slice(openIdx, i + 1);
+        }
+    }
+    return code.slice(openIdx);
+}
+
 test('bundle 工厂的 deps 必须展开透传（固定参数箭头会静默丢实参）', () => {
-    const panel = strip(readFileSync(PANEL, 'utf8'));
+    // B7：read-bundle 的接线从 ai-panel.js 搬进 compose/tools-factory.ts。
+    // 主文件 + 工厂一起扫——只扫主文件会让它整片逃过对账（与第一层同款口径）。
+    const sources = callSiteFiles().map((f) => ({label: relOf(f), code: strip(readFileSync(f, 'utf8'))}));
     const problems = [];
     let checked = 0;
     for (const {factory, module} of BUNDLE_FACTORY_CALLS) {
-        const at = panel.indexOf(factory + '(');
-        assert.ok(at >= 0, '找不到 bundle 工厂调用：' + factory);
-        let i = panel.indexOf('{', at);
-        const body = panel.slice(i, panel.indexOf('})', i));
-        for (const m of body.matchAll(/^\s{8,}([A-Za-z_$][\w$]*):\s*(.+?),?$/gm)) {
-            const key = m[1];
-            const rhs = m[2].trim();
-            checked += 1;
-            // 裸标识符（对象 / 已绑定函数）直传：形状由调用点负责，不在此规则内
-            if (/^[A-Za-z_$][\w$]*$/.test(rhs)) continue;
-            if (/^\(\.\.\.args\)\s*=>\s*[A-Za-z_$][\w$]*\(\.\.\.args\)$/.test(rhs)) continue;
-            if (/^\(\)\s*=>\s*[A-Za-z_$][\w$]*\(\)$/.test(rhs)) continue;
-            problems.push(factory + ' 的 ' + key + ' 用了非展开形式：' + rhs + '（见 ' + module + ' 的实际调用实参个数）');
+        let found = false;
+        for (const src of sources) {
+            const at = src.code.indexOf(factory + '(');
+            if (at < 0) continue;
+            found = true;
+            const i = src.code.indexOf('{', at);
+            const body = objectBody(src.code, i);
+            for (const m of body.matchAll(/^\s{8,}([A-Za-z_$][\w$]*):\s*(.+?),?$/gm)) {
+                const key = m[1];
+                const rhs = m[2].trim();
+                checked += 1;
+                // 裸标识符（对象 / 已绑定函数）直传：形状由调用点负责，不在此规则内
+                if (/^[A-Za-z_$][\w$]*$/.test(rhs)) continue;
+                // B7：工厂是 .ts，`(...args: any[])` 与 JS 侧 `(...args)` 同为展开透传
+                if (/^\(\.\.\.args(?:\s*:\s*any\[\])?\)\s*=>\s*[A-Za-z_$][\w$]*\(\.\.\.args\)$/.test(rhs)) continue;
+                if (/^\(\)\s*=>\s*[A-Za-z_$][\w$]*\(\)$/.test(rhs)) continue;
+                problems.push(src.label + '：' + factory + ' 的 ' + key + ' 用了非展开形式：' + rhs
+                    + '（见 ' + module + ' 的实际调用实参个数）');
+            }
         }
+        assert.ok(found, '找不到 bundle 工厂调用：' + factory + '（扫了主文件 + compose/*.ts）');
     }
     assert.deepEqual(problems, [], 'bundle 透传丢实参：\n' + problems.join('\n'));
     assert.ok(checked >= 10, '只检查到 ' + checked + ' 个 bundle dep，扫描可能失效');

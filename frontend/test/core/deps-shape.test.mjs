@@ -189,6 +189,8 @@ const BASELINES = {
     // （el / panel / backend / ui / flash + session / inbox / spawn / tree / hud / tools）。
     // 渲染回调 0——刷新出口全在 ui 端口里，工厂自己不指挥 DOM；兄弟域 0——组名不撞 Mod|Guard|Quota|Store。
     'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
+    // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
+    'compose/tools-factory.ts': {keys: 48, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

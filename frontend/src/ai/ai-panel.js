@@ -199,8 +199,12 @@ import {createChatDomain} from './compose/chat-factory.ts';
 import {createSessionDomain} from './compose/session-factory.ts';
 // settings 域装配（设置对话框 / 管理对话框 / 定时任务 / 计时器 / 模型选择器）
 import {createSettingsDomain} from './compose/settings-factory.ts';
+// tools 域装配（工具卡 / 工作区 / 执行注册表 / MCP / 外部工具 / Git UI）
+import {
+    createMcpModule, createWorktreeModule, createMcpSettingsModule, createExternalToolModule,
+    createGitUiModule, createToolsDomain, createToolCardsModule,
+} from './compose/tools-factory.ts';
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
-import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
 // session 域「动作类」装配（导出 / 诊断 / 自省 / 自检 / 查询 / 命令 / 编排会话）
 import {createSessionActionsDomain} from './compose/session-actions-factory.ts';
 // 编排快照 → 会话字段投影的纯计算（提交 3）
@@ -923,7 +927,7 @@ export function createAIPanel(options) {
     // 两者只依赖 backend / flash / mcpMod 与两个提升函数，提前无副作用。
     // 工具定义表与权限档工具清单（阶段 3 拆出：ai-tool-defs.js）
     // MCP 客户端前端逻辑层（ai-mcp.js）：registry 只被 Go 的整代快照替换（§5.4）
-    const mcpMod = createAIMcp({backend, flash});
+    const mcpMod = createMcpModule({backend, flash});
     // 桌面控制（Computer Use）闸门（ai-desktop-control.js，2026-11-22 重设计）：
     // 会话级启用（session.desktopEnabled）+ 控制模式（windows_control_mode 声明）。
     // 取消旧的应用级单飞与懒加载揭示：授权按会话独立，控制模式只存内存（重启即清空）。
@@ -3102,41 +3106,33 @@ export function createAIPanel(options) {
 
     // 隔离 worktree 域（ai-worktree.js）：工具执行、会话态、胶囊与启动 reconcile。
     // requestPatchApproval / patchResultText 构造于本模块之后，一律惰性转发。
-    const worktreeMod = createAIWorktree({
+    // 隔离 worktree 域：装配在 compose/tools-factory.ts（B7）；构造点与启动挂载仍在原处
+    const worktreeMod = createWorktreeModule({
         backend,
-        // 根按会话取（批次 B）：模块内所有取根都传 ctx.session，后台会话不会串到当前显示的会话
-        getScopeRoot: (session) => sessionScopeRoot(session),
-        currentSession,
-        currentScopeOf,
-        persistSessions,
-        flash,
-        requestPatchApproval: (...args) => requestPatchApproval(...args),
-        requestWorktreeApproval: (...args) => requestWorktreeApproval(...args),
-        // 审批通过后执行失败/停止：把 approval.state 落成 failed/cancelled（卡片文案与状态一致）
-        persistApprovalMutation: (...args) => persistApprovalMutation(...args),
-        // 用户手点的创建/丢弃合成 worktree_manage 消息对写进会话历史（AI 路径有真实工具卡）
-        recordToolEvent: (...args) => recordWorktreeToolEvent(...args),
-        patchResultText: (...args) => patchResultText(...args),
-        recordChange,
-        notifyFileChanged,
-        refreshToolWrap: (...args) => refreshToolWrap(...args),
-        toolHalted: (...args) => toolHalted(...args),
+        scope: {
+            rootOf: (session) => sessionScopeRoot(session),
+            current: currentSession,
+            currentOf: currentScopeOf,
+        },
+        session: {
+            list: () => sessionList(),
+            // 子代理模块此时尚未构造：惰性箭头
+            subWorktrees: (...args) => subagentsMod.worktreeNamesForSession(...args),
+        },
+        persist: {sessions: persistSessions, approvalMutation: (...args) => persistApprovalMutation(...args)},
+        approval: {patch: (...args) => requestPatchApproval(...args), worktree: (...args) => requestWorktreeApproval(...args)},
+        events: {
+            recordTool: (...args) => recordWorktreeToolEvent(...args),
+            patchResultText: (...args) => patchResultText(...args),
+            recordChange, notifyFileChanged,
+            refreshToolWrap: (...args) => refreshToolWrap(...args),
+            toolHalted: (...args) => toolHalted(...args),
+        },
+        ui: {flash, isRunning: (sessionId) => isSessionBusy(sessionId)},
         logPermission,
-        getSessions: () => sessionList(),
-        // 本会话派生的子代理隔离区（含终态记录）：export/discard by name 的归属判定
-        getSubWorktrees: (...args) => subagentsMod.worktreeNamesForSession(...args),
-        joinPath: (...args) => aiJoinPath(...args),
-        openDialog: openAIDialog,
-        closeDialog: closeAIDialog,
-        dialogNode,
-        dialogButton,
-        dialogEl: el.dialog,
-        chip: el.chipWorktree,
-        // 输入区常驻开关（对齐 ZCode）：勾上=创建隔离区，取消=确认丢弃；运行中不许切换。
-        // 口径与 UI 锁 syncModeTogglesRunning 一致用 isSessionBusy（stream + compact）——
-        // 压缩期间 streamOf 为空但写效应仍在，旧口径会让键盘触发绕过守卫建/弃隔离区。
-        toggle: el.worktreeToggle,
-        isRunning: (sessionId) => isSessionBusy(sessionId),
+        paths: {join: (...args) => aiJoinPath(...args)},
+        dialogs: {open: openAIDialog, close: closeAIDialog, node: dialogNode, button: dialogButton},
+        dom: {dialog: el.dialog, chipWorktree: el.chipWorktree, worktreeToggle: el.worktreeToggle},
     });
     worktreeMod.mountChip();
     worktreeMod.pruneStartup();
@@ -5146,17 +5142,13 @@ export function createAIPanel(options) {
         if (desktopAvail && desktopAvail.kind) return desktopAvail.kind !== DESKTOP_AVAILABILITY.NOT_INSTALLED;
         return desktopMod.installedCount() > 0;
     }
-    // MCP 设置页（ai-mcp-settings.js）：配置读写走 Go，状态走 mcpMod 快照
-    const mcpSettingsMod = createAIMcpSettings({
+    // MCP 设置页：装配在 compose/tools-factory.ts（B7），状态仍走 mcpMod 快照
+    const mcpSettingsMod = createMcpSettingsModule({
         backend,
         flash,
         confirmAction: askConfirm,
-        getMcpState: () => mcpMod.getState(),
-        onChanged: () => Promise.resolve(mcpMod.refresh()).catch(() => {}), // 尽力而为：保存后拉一次新配置的快照
-        // 服务器编辑器走独立弹层（与「添加生图模型」同一套居中弹窗）
-        openAIDialog,
-        closeAIDialog,
-        dialogButton,
+        mcp: mcpMod,
+        dialogs: {open: openAIDialog, close: closeAIDialog, button: dialogButton},
     });
     // 插件 AI 工具（plugin/plugin-tools.js）：注册表与三层授权判定都在纯模块里，
     // 面板只提供两个读口 + 一份授权快照。宿主未注入时降级为「无插件工具」。
@@ -6339,7 +6331,7 @@ async function requestApproval(session, toolMessage, info) {
     // tools/ai-external-tool-exec.ts。三条不变量与它们的来历都写在那个文件头——
     // 桌面闸在审批链之前、插件工具执行前重判、longRunning 不套超时。
     // 这里只留薄转发，调用点（executeToolInner 的 mcp__/plugin__ 旁路、外部能力路由）零改动。
-    const externalToolMod = createExternalToolExec({
+    const externalToolMod = createExternalToolModule({
         permissions: {
             scopeOf: (...args) => currentScopeOf(...args),
             projectRules: (...args) => ensureProjectRules(...args),
@@ -6355,10 +6347,7 @@ async function requestApproval(session, toolMessage, info) {
             toolNames: (...args) => externalMcpToolNames(...args),
             providerHost: (...args) => externalProviderHost(...args),
         },
-        plugin: {
-            toolsMod: pluginToolsMod,
-            auth: (...args) => pluginToolAuth(...args),
-        },
+        plugin: {toolsMod: pluginToolsMod, auth: (...args) => pluginToolAuth(...args)},
         desktop: {mod: desktopMod},
         deliverAgentNotice: (...args) => deliverAgentNotice(...args),
         sessionScopeRoot: (...args) => sessionScopeRoot(...args),
@@ -9327,27 +9316,18 @@ async function requestApproval(session, toolMessage, info) {
         showContextMenu(items, rect.left - 160, rect.bottom + 4);
     }
 
-    // Git 快捷操作 UI（阶段 3 拆出：ai-git-ui.js；gitEntryState 随域迁入模块）
-    const gitUiMod = createAIGitUi({
+    // Git 快捷操作 UI：装配在 compose/tools-factory.ts（B7），仓库根仍按会话作用域根取
+    const gitUiMod = createGitUiModule({
         el,
         getGitRepo,
-        // Git 快捷操作针对的仓库 = 当前会话的作用域根（与 AI 工具根同源）。
-        // 参数名是 scopeRoot 而不是 windowWorkspacePath：语义就是「会话根」，用窗口那个名字
-        // 会诱导后来者传 windowWorkspacePath（多工作区下恒空 → 头部 Git 按钮永久消失，实测）。
-        scopeRoot: () => sessionScopeRoot(currentSession()),
+        sessionScopeRoot,
         currentScopeOf,
-        syncStreamView,
-        compactOf,
-        currentSession,
-        flash,
-        ensureOpen,
-        showNote,
+        ui: {syncStreamView, flash, ensureOpen, showNote, showContextMenu},
         sendAppMessage,
-        showContextMenu,
-        // 「维护认知索引」项随 aiCognition 开关显隐（settings 为闭包活引用）
+        currentSession,
+        compactOf,
         getSettings: () => settings,
-        // Git 快捷操作一次性窄豁免：动作发送前给会话打令牌（auto 档常规 git 写命令免逐条审批）
-        setGitFlowToken,
+        gitFlowToken: setGitFlowToken,
     });
     const refreshGitEntry = () => gitUiMod.refreshGitEntry();
     const showGitMenu = () => gitUiMod.showGitMenu();
@@ -11883,272 +11863,121 @@ async function requestApproval(session, toolMessage, info) {
     // 新工具默认落域模块 bundle 后并入此处数组；switch case 仅用于存量工具。
     // 原 switch 尾部两组薄分发（会话消息化 7 标签 → agentToolHandler、编排 4 标签 → orchestration.runTool）
     // 迁出于此，各自 case 内的守卫随迁进 run 闭包，异常语义逐字保持。
-    const toolRegistry = createAIToolRegistry([
-        forwardEntries(
-            ['agent_tree', 'agent_send', 'agent_stop', 'wait_agent', 'agent_compact', 'session_list', 'session_send'],
-            (name, input, ctx) => {
-                if (typeof agentToolHandler !== 'function') throw new Error('当前版本不支持工具：' + name);
-                return agentToolHandler(name, input, ctx);
-            },
-        ),
-        forwardEntries(
-            ['orchestration_plan', 'orchestration_report', 'orchestration_status', 'orchestration_control'],
-            (name, input, ctx) => {
-                if (!orchestration || typeof orchestration.runTool !== 'function') {
-                    throw new Error('当前版本不支持编排工具（宿主未接线）');
-                }
-                return orchestration.runTool(name, input, ctx);
-            },
-        ),
-        // 任务提醒四工具（tool-action-registry P3 首批）：bundle 工厂落 chat/ai-reminders.js，
-        // deps 传工厂内函数引用（persistSessions / syncRemindersUI 是 hoisted function，安全）
-        createReminderToolHandlers({aiNowId, persistSessions, syncRemindersUI}),
-        // 只读工具七件（AP-15a）：list_dir / read_file / code_outline / read_image / read_video /
-        // search_text / glob，执行体在 tools/bundles/read-bundle.ts。deps 一律惰性箭头（多数是
-        // 闭包里靠后的 const）；code_outline 的 maintain 模式仍走原写审批链，语义未变。
-        // 一律 (...args) 透传：固定参数箭头会静默丢实参（2026-12-01 审查实测两处 P0——
-        // formatOutlineText 丢 opts 导致分页/过滤失效、resolveScanRoot 丢 {allowFile:true}
-        // 导致 search_text 搜不了单文件），两侧签名变化时不会有任何报错。
-        createReadToolHandlers({
-            aiRelPath: (...args) => aiRelPath(...args),
-            applyWorkspaceWrite: (...args) => applyWorkspaceWrite(...args),
-            assertNotCognitionPath: (...args) => assertNotCognitionPath(...args),
-            backend: backend,
+    // 工具执行注册表（tool-action-registry P1）：bundles 与注册顺序在 compose/tools-factory.ts（B7），
+    // executeToolInner 的五段插桩顺序不动；这里只把宿主能力交给工厂。
+    const {toolRegistry} = createToolsDomain({
+        backend,
+        uiPort: aiUiPort,
+        ui: {
+            renderMessages: (...args) => renderMessages(...args),
+            renderTodos: () => renderTodos(),
+            renderScheduleSettings: () => renderScheduleSettings(),
+            refreshToolWrap: (...args) => refreshToolWrap(...args),
+            flash: (...args) => flash(...args),
+            isOpen: () => isOpen(),
+        },
+        host: {
+            persistSessions: () => persistSessions(),
+            currentSession,
+            sessionById: (...args) => sessionById(...args),
+            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
             currentScopeOf: (...args) => currentScopeOf(...args),
             entryOf: (...args) => entryOf(...args),
-            formatOutlineText: (...args) => formatOutlineText(...args),
-            gateWebTarget: (...args) => gateWebTarget(...args),
-            imageLimits: imageLimits,
-            queueSessionImage: (...args) => queueSessionImage(...args),
+            wipeguardRef: () => wipeguardRef(),
+            aiRelPath: (...args) => aiRelPath(...args),
+            aiProjectRoot: (...args) => aiProjectRoot(...args),
             readTextFile: (...args) => readTextFile(...args),
-            redactToolText: (...args) => redactToolText(...args),
-            resolveReadPathWithApproval: (...args) => resolveReadPathWithApproval(...args),
-            resolveScanRoot: (...args) => resolveScanRoot(...args),
+            readOptionalText: (...args) => readOptionalText(...args),
+            assertNotCognitionPath: (...args) => assertNotCognitionPath(...args),
             resolveWritePath: (...args) => resolveWritePath(...args),
-            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
-            videoCapableOf: (...args) => videoCapableOf(...args),
-            wipeguardRef: (...args) => wipeguardRef(...args),
-        }),
-        // 记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族（AP-15b）：执行体在
-        // tools/bundles/memory-bundle.ts。这一族按「case 的闭包依赖面」选出来的——14 个工具
-        // 只依赖 1~5 个宿主符号，而 app_control（18）/ background_command（17）那类属密集
-        // 共享执行体，仍留主文件。deps 一律惰性箭头（多数是闭包里靠后的函数）。
-        // 偏好写入走 mutatePreferences：模块拿不到 config 对象，无法绕过落盘与重绘链路。
-        createMemoryToolHandlers({
-            backend: backend,
-            fs: {
-                memoryDirOf: (...args) => resolveMemoryDir(...args),
-                readText: (...args) => readTextFile(...args),
-            },
-            session: {
-                byId: (...args) => sessionById(...args),
-                scopeRoot: (...args) => sessionScopeRoot(...args),
-                projectRoot: (...args) => aiProjectRoot(...args),
-                historyQuery: (...args) => runSessionHistoryQuery(...args),
-            },
-            skills: {
-                list: (...args) => listSkillsRaw(...args),
-            },
-            prefs: {
-                list: () => config.preferences || [],
-                worklogEnabled: () => config.worklogEnabled !== false,
-                // 写必须经这里：宿主在回调里改列表，再统一落盘 + 重绘设置页。
-                // 模块拿不到 config 对象，所以绕不过这条链路。
-                mutate: (mutator) => {
-                    const result = mutator(config.preferences || []);
-                    cfgWriter.save();
-                    renderPreferenceSettings();
-                    return result;
-                },
-            },
-            addMessage: (...args) => (typeof opts.addMessage === 'function' ? opts.addMessage(...args) : undefined),
-            memoryNoRootText: MEMORY_NO_ROOT_TEXT,
-        }),
-        // 内置浏览器族 16 个工具（AP-15c）：执行体在 tools/bundles/browser-bundle.ts。
-        // 页面动作闸（站点授权 / 接管态）与 browser_evaluate 的审批链原样保留，模块只编排；
-        // ctx.session 的标签页身份与截图追加是工具语义（改传入的 ctx，不是宿主闭包）。
-        createBrowserToolHandlers({
-            backend: backend,
-            tabs: {
-                ensure: (...args) => ensureBrowserTab(...args),
-                host: browserHost,
-            },
-            gate: {
-                act: (...args) => browserActGate(...args),
-                scopeOf: (...args) => currentScopeOf(...args),
-            },
-            approval: {
-                request: (...args) => requestActionApproval(...args),
-                readPath: (...args) => resolveReadPathWithApproval(...args),
-            },
-            persistSessions: () => persistSessions(),
-            runHostAppAction: runHostAppAction,
-        }),
-        // 计时器与定时任务 7 个工具（AP-15d）：执行体在 tools/bundles/timer-bundle.ts。
-        // 正计时停止的抑制表由 createCountupStopSuppressor() 持有，与 handleTimerEvent 共享同一实例
-        // （原先它是闭包里的裸 Set，工具侧写、事件侧读，属跨节状态）。
-        createTimerToolHandlers({
-            backend: backend,
-            timer: timerMod,
-            session: {
-                current: () => currentSession(),
-                titleById: (...args) => sessionTitleById(...args),
-            },
-            ui: {
-                flash: (...args) => flash(...args),
-                renderSchedules: () => renderScheduleSettings(),
-            },
-            stopSuppressor: countupStopSuppressor,
-        }),
-        // T1：认知索引三工具（只读/只写索引，无预载依赖）。deps 一律 (...args) 透传，
-        // 理由同 read-bundle：固定参数箭头会静默丢实参。
-        createCognitionToolHandlers({
+            applyWorkspaceWrite: (...args) => applyWorkspaceWrite(...args),
+            applyDelete: (...args) => applyDelete(...args),
+            resolveDeleteEntry: (...args) => resolveDeleteEntry(...args),
+            sessionTitleById: (...args) => sessionTitleById(...args),
+            stringList: (...args) => stringList(...args),
+            aiNowId,
+            syncRemindersUI,
+            logPermission,
+            toolHalted: (...args) => toolHalted(...args),
+            persistApprovalMutation: (...args) => persistApprovalMutation(...args),
+            listSkillsRaw,
+            runSessionHistoryQuery,
+            listEnvVarsForAI: (...args) => listEnvVarsForAI(...args),
+            rootSessionIdOf: (...args) => rootSessionIdOf(...args),
+            syncBgCardState: (...args) => syncBgCardState(...args),
+            bgLiveAppend: (...args) => bgLiveAppend(...args),
+            bgLiveFinish: (...args) => bgLiveFinish(...args),
+            notifyBackgroundActivity: () => notifyBackgroundActivity(),
+            commandOutput,
+            commandCwdOf: (...args) => commandCwdOf(...args),
+            subSandboxPolicy: (...args) => subSandboxPolicy(...args),
+            nextShellRunSeq: () => nextShellRunSeq(),
+            terminalHostOf: () => terminalHostOf(),
+            setPlanMode: (...args) => setPlanMode(...args),
+            releaseDesktopControl: (...args) => releaseDesktopControl(...args),
+            desktopInputGuard: () => desktopInputGuard(),
+            refreshDesktopAvailability: () => refreshDesktopAvailability(),
+            prepareImagePayload: (...args) => prepareImagePayload(...args),
+            queueSessionImage: (...args) => queueSessionImage(...args),
+            ensureBrowserTab: (...args) => ensureBrowserTab(...args),
+            browserActGate: (...args) => browserActGate(...args),
             cognitionToolGate: () => cognitionToolGate(),
             cognitionWorkspace: () => cognitionWorkspace(),
             cognitionCall: (...args) => cognitionCall(...args),
-            cognition: {
-                baseFor: (...args) => cognitionMod.baseFor(...args),
-                noteRead: (...args) => cognitionMod.noteRead(...args),
-                noteEditSuccess: (...args) => cognitionMod.noteEditSuccess(...args),
+            agentToolHandler,
+            // 偏好三件：写必须经宿主 mutate（落盘 + 重绘），模块拿不到 config 对象
+            prefsList: () => config.preferences || [],
+            prefsWorklogEnabled: () => config.worklogEnabled !== false,
+            prefsMutate: (mutator) => {
+                const result = mutator(config.preferences || []);
+                cfgWriter.save();
+                renderPreferenceSettings();
+                return result;
             },
-            stringList: (...args) => stringList(...args),
-        }),
-        // T1：环境变量两工具（取快照 → 走审批 → 写回，值不入对话）。
-        createEnvToolHandlers({
-            listEnvVarsForAI: () => listEnvVarsForAI(),
+            addMessage: (...args) => (typeof opts.addMessage === 'function' ? opts.addMessage(...args) : undefined),
+        },
+        fs: {
+            resolveMemoryDir: (...args) => resolveMemoryDir(...args),
+            resolveScanRoot: (...args) => resolveScanRoot(...args),
+            formatOutlineText: (...args) => formatOutlineText(...args),
+            redactToolText: (...args) => redactToolText(...args),
+            gateWebTarget: (...args) => gateWebTarget(...args),
+            videoCapableOf: (...args) => videoCapableOf(...args),
+            imageLimits: (...args) => imageLimits(...args),
+        },
+        approval: {
+            ensureProjectRules: (...args) => ensureProjectRules(...args),
+            approveCommandForRun: (...args) => approveCommandForRun(...args),
+            requestActionApproval: (...args) => requestActionApproval(...args),
+            resolveReadPathWithApproval: (...args) => resolveReadPathWithApproval(...args),
             requestEnvCreation: (...args) => requestEnvCreation(...args),
-            backend: backend,
-        }),
-        // T1：todo_write（只改本会话 todos + 重画）。
-        createTodoToolHandlers({
-            todos: todosMod,
-            session: {
-                persist: () => persistSessions(),
-                current: () => currentSession(),
-            },
-            view: {
-                isOpen: () => isOpen(),
-                render: () => renderTodos(),
-            },
-        }),
-        // T2：文件写路径三工具（write/edit/delete）。共用的「解析→校验→diff→落盘」链路
-        // 全在 applyWorkspaceWrite / applyDelete 里，本 bundle 只做前置与参数组装。
-        createFileWriteToolHandlers({
-            fs: {
-                resolveWritePath: (...args) => resolveWritePath(...args),
-                relPath: (...args) => aiRelPath(...args),
-                writeLimit: AI_WRITE_LIMIT,
-                readOptional: (...args) => readOptionalText(...args),
-                scopeRoot: (...args) => sessionScopeRoot(...args),
-            },
-            wipeguard: () => wipeguardRef(),
-            ops: {
-                applyWrite: (...args) => applyWorkspaceWrite(...args),
-                applyDelete: (...args) => applyDelete(...args),
-                resolveDeleteEntry: (...args) => resolveDeleteEntry(...args),
-                deletePathsLimit: AI_DELETE_PATHS_LIMIT,
-            },
-        }),
-        // T3-1：命令查询与停止（只读状态 / 停作业，无审批分支）。后台作业四张表由
-        // createAISubagents 自持，这里取活引用——归属校验与游标必须和事件侧是同一份。
-        createCommandToolHandlers({
-            ui: aiUiPort,
-            backend: backend,
-            jobs: {
-                ownerOf: (id) => subagentsMod.bgJobIndexRef().get(id),
-                rootSessionIdOf: (...args) => rootSessionIdOf(...args),
-                readCursor: (id) => subagentsMod.bgJobCursorsRef().get(id) || 0,
-                writeCursor: (id, cursor) => { subagentsMod.bgJobCursorsRef().set(id, cursor); },
-                register: (id, entry) => { subagentsMod.bgJobIndexRef().set(id, entry); },
-            },
-            bgLive: {
-                syncCard: (...args) => syncBgCardState(...args),
-                append: (...args) => bgLiveAppend(...args),
-                finish: (...args) => bgLiveFinish(...args),
-                notifyActivity: () => notifyBackgroundActivity(),
-                output: commandOutput,
-            },
-            sandbox: {
-                cwdOf: (...args) => commandCwdOf(...args),
-                scopeRoot: (...args) => sessionScopeRoot(...args),
-                policy: (...args) => subSandboxPolicy(...args),
-            },
-            approval: {
-                projectRules: (...args) => ensureProjectRules(...args),
-                approve: (...args) => approveCommandForRun(...args),
-                halted: (...args) => toolHalted(...args),
-                persistMutation: (...args) => persistApprovalMutation(...args),
-            },
-            wipeguard: () => wipeguardRef(),
-            refreshToolWrap: (...args) => refreshToolWrap(...args),
-            shell: {
-                timeoutMaxMs: AI_SHELL_TIMEOUT_MAX_MS,
-                timeoutDefaultMs: AI_SHELL_TIMEOUT_DEFAULT_MS,
-                nextRunSeq: () => nextShellRunSeq(),
-                terminalHostOf: () => terminalHostOf(),
-            },
-        }),
-        // T4：计划模式与交互四工具（提问 / 切计划模式 / 交计划 / 申请桌面控制）。
-        // submit_plan 写 session.activePlan（审批卡 / 落盘 / 回注 / 角标都读它）。
-        createPlanToolHandlers({
-            session: {
-                byId: (...args) => sessionById(...args),
-                current: () => currentSession(),
-                persist: () => persistSessions(),
-                scopeOf: (...args) => currentScopeOf(...args),
-            },
-            ask: {
-                sub: (...args) => subagentsMod.runSubAskQuestion(...args),
-                user: (...args) => runAskQuestion(...args),
-            },
-            planMode: {
-                set: (...args) => setPlanMode(...args),
-            },
-            view: {
-                isOpen: () => isOpen(),
-                renderMessages: (...args) => renderMessages(...args),
-            },
-            desktop: {
-                mod: desktopMod,
-                release: (...args) => releaseDesktopControl(...args),
-                inputGuard: () => desktopInputGuard(),
-                refreshAvailability: () => refreshDesktopAvailability(),
-                availability: DESKTOP_AVAILABILITY,
-            },
-        }),
-        // T5：app_control（单块最大的一支）。判定顺序即策略，搬动时一行没改。
-        createAppControlToolHandlers({
+            runAskQuestion: (...args) => runAskQuestion(...args),
+        },
+        actions: {
+            runHostAppAction: (...args) => runHostAppAction(...args),
+            hostAppActions: () => hostAppActions(),
             appControlOn: () => appControlOn(),
-            host: {
-                run: (...args) => runHostAppAction(...args),
-                names: () => hostAppActions(),
-            },
-            reports: {
-                insight: insightMod,
-                health: healthReportMod,
-                permissions: permissionReportMod,
-            },
-            permissions: {
-                projectRules: (...args) => ensureProjectRules(...args),
-                scopeOf: (...args) => currentScopeOf(...args),
-                requestAction: (...args) => requestActionApproval(...args),
-                readPath: (...args) => resolveReadPathWithApproval(...args),
-            },
-            mcpConfig: {
-                actions: MCP_CONFIG_ACTIONS,
-                run: (...args) => runMcpConfigAction(...args),
-            },
-            requestDesktopControl: (...args) => runRequestDesktopControl(...args),
-            persistSessions: () => persistSessions(),
-            entryOf: (...args) => entryOf(...args),
-            images: {
-                limits: () => imageLimits(),
-                maxBase64: AI_IMAGE_MAX_BASE64,
-                preparePayload: (...args) => prepareImagePayload(...args),
-                queueToSession: (...args) => queueSessionImage(...args),
-            },
-        }),
-    ]);
+            runMcpConfigAction: (...args) => runMcpConfigAction(...args),
+            runRequestDesktopControl: (...args) => runRequestDesktopControl(...args),
+        },
+        mods: {
+            subagents: () => subagentsMod,
+            todos: () => todosMod,
+            timer: () => timerMod,
+            cognition: () => cognitionMod,
+            insight: () => insightMod,
+            health: () => healthReportMod,
+            permissionsReport: () => permissionReportMod,
+            desktop: () => desktopMod,
+            orchestration: () => orchestration,
+        },
+        values: {
+            browserHost,
+            memoryNoRootText: MEMORY_NO_ROOT_TEXT,
+            mcpConfigActions: MCP_CONFIG_ACTIONS,
+            countupStopSuppressor,
+        },
+    });
 
     // 子代理域（阶段 3 拆出：ai-subagents.js）＋ 会话信箱（ai-agent-notices.js）：装配在
     // compose/agent-factory.ts（组合工厂 B6），端口按宿主能力分组（session / inbox / spawn /
@@ -12239,52 +12068,28 @@ async function requestApproval(session, toolMessage, info) {
     const agentViewSnapshot = (...args) => subagentsMod.agentViewSnapshot(...args);
 
     // 工具卡 / 审批卡渲染（阶段 3 拆出：ai-tool-cards.js；构造置于 init 之前（init 的渲染路径会触达工具卡与 HUD 别名））
-    const toolCardsMod = createAIToolCards({
-            ui: aiUiPort,
-        copyText,
-        flash,
+    // 工具卡 / 审批卡渲染：装配在 compose/tools-factory.ts（B7）
+    const toolCardsMod = createToolCardsModule({
+        uiPort: aiUiPort,
         backend,
-        genStopJob: (jobId) => genJobsMod.stopJob(jobId),
-        renderMarkdown,
-        renderMermaidBlocks,
-        openExternal,
-        openTargets,
-        openWidgetFullscreen,
-        // submit_plan 工具卡「查看计划」：与接管区同一条落盘 + 打开路径
-        openPlan: (...args) => openPlan(...args),
-        settings,
-        getScopeRoot,
-        // 会话根（批次 B）：计划审批卡记命令规则的 cwd 按会话根，不按当前显示的工作区
-        scopeRootOf: (session) => sessionScopeRoot(session),
-        currentSession,
-        currentScopeOf,
-        persistSessions,
-        renderMessages,
-        submitText,
-        streamOf,
-        updateScopeUI,
-        addCommandApprovalRule,
-        appendActions,
-        renderPatchApprovalBody,
-        renderPendingApprovalPlaceholder,
-        renderThinkBody,
-        aiThinkKey,
-        aiThinkLabel,
-        resolveAIImages,
-        enhanceAIFileRefs,
-        toggleThink,
-        toolArgsSummary,
-        toolStateText,
-        approvalTraceNote,
-        renderMessageQueue,
-        updateComposerTakeover: (...args) => takeoverMod.updateComposerTakeover(...args),
-        readOptionalText,
-        computeLineDiff,
-        thinkFoldState,
-        subAgentTranscripts: subagentsMod.subAgentTranscripts,
-        setDismissedPlanApproval: (value) => { dismissedPlanApproval = value; },
-        // 助手气泡头的角色标签：跟随个性化命名（默认名即「甜澄」），文本产物仍写 'AI'
-        assistantName,
+        mod: {genJobs: genJobsMod, subagents: subagentsMod, takeover: () => takeoverMod},
+        host: {
+            copyText, flash, renderMarkdown, renderMermaidBlocks, openExternal, openTargets,
+            openWidgetFullscreen,
+            openPlan: (...args) => openPlan(...args),
+            settings, getScopeRoot,
+            currentSession, currentScopeOf, persistSessions, renderMessages,
+            submitText, streamOf, updateScopeUI,
+            addCommandApprovalRule, appendActions,
+            renderPatchApprovalBody, renderPendingApprovalPlaceholder, renderThinkBody,
+            aiThinkKey, aiThinkLabel, resolveAIImages, enhanceAIFileRefs, toggleThink,
+            toolArgsSummary, toolStateText, approvalTraceNote, renderMessageQueue,
+            readOptionalText, computeLineDiff, thinkFoldState,
+            // 宿主 let：setter 写回，工厂不存副本
+            setDismissedPlanApproval: (value) => { dismissedPlanApproval = value; },
+            assistantName,
+            sessionScopeRoot: (...args) => sessionScopeRoot(...args),
+        },
     });
     const renderDiffInto = (...args) => toolCardsMod.renderDiffInto(...args);
     const renderToolMessage = (...args) => toolCardsMod.renderToolMessage(...args);

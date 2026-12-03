@@ -116,7 +116,9 @@ test('ai-git-ui 的根来自会话作用域，不是窗口绑定', () => {
     assert.match(ui, /const scopeRoot = ctx\.scopeRoot;/, '参数名必须是 scopeRoot（自带语义，防误传窗口根）');
     assert.doesNotMatch(ui, /windowWorkspacePath/,
         'ai-git-ui 不能用窗口绑定根：多工作区下恒空 → 头部 Git 按钮永久隐藏（实测）');
-    const panel = readFileSync(join(srcRoot, 'ai/ai-panel.js'), 'utf8');
+    // B7：注入点从 ai-panel.js 搬进 compose/tools-factory.ts，两处一起扫
+    const panel = readFileSync(join(srcRoot, 'ai/ai-panel.js'), 'utf8')
+        + readFileSync(join(srcRoot, 'ai/compose/tools-factory.ts'), 'utf8');
     assert.match(panel, /scopeRoot: \(\) => sessionScopeRoot\(currentSession\(\)\)/,
         '注入处必须给会话作用域根');
 });
