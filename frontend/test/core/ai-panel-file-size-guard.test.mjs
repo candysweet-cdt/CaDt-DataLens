@@ -322,7 +322,15 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //   · B15 panel/settings 长尾 −334（落 panel-factory，新建会话入口族另起 session-create-factory）
 //   · B16 tools 长尾 −182（先把 875 行的 tools-factory 拆出 tools-functions-factory 638 行，
 //     再搬长尾——拆文件本身不算净减，但把装配与实现分了界，后续批才有地方放）
-const PANEL_BASELINE_LINES = 11340;
+// 11,340 → 10,554（2026-12-03 第 3 波第 2 轮：B14 + B17，零冲突）
+//   · B14 chat 长尾 −254（落 chat-factory，521 → 898）
+//   · B17 turn 域函数体 −532（新建 turn-factory 925 行，接 34 个函数体）
+// 第 3 波两轮合计 −1,497（12,051 → 10,554），是至今净减最多的一波：
+// 长尾小函数搬进工厂后彼此互调不占 deps 键，端口成本几乎为 0；
+// 而同域函数还带走了它们原来的宿主符号读取，主文件的转发壳也跟着变薄。
+// **注意 B17 留了 26 个同名薄转发壳**（streamOf / compactOf 这类被几十处引用）——
+// 那是刻意的：改几十个调用点的风险大于留壳的成本。后续清理见 B19。
+const PANEL_BASELINE_LINES = 10554;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
