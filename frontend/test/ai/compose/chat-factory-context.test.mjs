@@ -11,13 +11,13 @@ const noop = () => {};
 globalThis.document ??= {addEventListener: noop, removeEventListener: noop};
 globalThis.window ??= {addEventListener: noop, removeEventListener: noop, matchMedia: () => ({matches: false})};
 const noopUiKeys = [
-    'renderSessionsLoading', 'syncStreamView', 'renderTodos', 'updateChangesUI',
+    'syncStreamView', 'renderTodos', 'updateChangesUI',
     'notifyStructure', 'scheduleOutlineSync', 'refreshSessionRail', 'updateContextCount',
     'updateScrollButton', 'updateComposerTakeover', 'ensureProcessTicker',
-    'renderLoadFailureCard', 'emptyState', 'profileOf', 'renderWindowState',
-    'renderArchivedSummaryCard', 'renderLoadEarlier', 'groupTurns', 'renderTurn',
-    'appendInterruptedTurnNotice', 'paintRetryNote', 'paintQueueNote', 'renderMessage',
-    'renderProcessThinking', 'changesSummaryBlock', 'personaText', 'msgHost', 'resetSlash',
+    'renderLoadFailureCard', 'emptyState', 'profileOf',
+    'groupTurns', 'appendInterruptedTurnNotice', 'paintRetryNote', 'paintQueueNote',
+    'renderMessage', 'renderMarkdown', 'enhanceAICodeBlocks', 'resolveAIImages',
+    'personaText', 'msgHost', 'resetSlash',
 ];
 
 function makeDomain(overrides = {}) {
@@ -88,6 +88,8 @@ function makeDomain(overrides = {}) {
         session: {
             ensureSessionLoaded: (s) => s, touchHydrated: noop, isSessionBusy: () => false,
             persistSessions: noop, sidecarStateOf: () => null, ensureArchivedSidecar: noop,
+            renderWindows: new Map(),
+            loadingEarlier: {get: () => false, set: noop},
         },
         usage: {
             turnUsageTotal: () => 0, turnUsageChip: () => null, turnClockLabel: () => '',
@@ -97,14 +99,20 @@ function makeDomain(overrides = {}) {
         blocksUi: {},
         thinkingFold: new Map(),
         actions: {
-            copyMessage: noop, beginInlineEdit: noop, regenerateLast: noop, retryLast: noop,
+            beginInlineEdit: noop, regenerateLast: noop, retryLast: noop,
             rewindToMessage: noop, branchSessionAt: noop, openSideChat: noop,
             bringBackToParent: noop, deliverMessageToSession: noop, openDeliver: noop,
         },
         approval: {decideApproval: noop, decideEnvCreation: noop},
-        flash: noop,
-        askConfirm: noop,
-        dialogs: {openDialog: noop, closeDialog: noop, node: () => null, button: () => null},
+        host: {
+            flash: noop,
+            askConfirm: noop,
+            showContextMenu: noop,
+            copyText: noop,
+            addMessageQuote: noop,
+            dialogs: {openDialog: noop, closeDialog: noop, node: () => null, button: () => null},
+        },
+        stats: {usageModule: () => ({}), renderQuotaPill: noop, promptCache: () => ({}), hasHost: () => true},
     });
     return {domain, calls, el};
 }

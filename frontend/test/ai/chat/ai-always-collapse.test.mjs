@@ -68,7 +68,8 @@ test('回归：过程区思考块的手动展开记忆优先于 alwaysCollapse�
     // 纯函数只给默认值；手动记忆（含 false=用户手动展开）必须在调用处优先，
     // 与回答气泡内思考块（storedThink !== undefined）同构。否则手动展开的思考块
     // 在任意 renderMessages(true) 后被强制收起。
-    const code = read('src/ai/ai-panel.js');
+    // B14：renderProcessThinking 的函数体已迁进 compose/chat-factory.ts
+    const code = read('src/ai/compose/chat-factory.ts');
     assert.match(code, /storedThink !== undefined\s*\n?\s*\?\s*storedThink\s*\n?\s*:\s*processThinkingDefaultCollapsed\(/,
         'renderProcessThinking 未让手动记忆优先于默认折叠判定');
 });
@@ -104,12 +105,13 @@ test('接线：设置页开关四处齐全', () => {
 
 test('接线：ai-panel 两处判定走纯函数 + 显示方式菜单有开关', () => {
     // B10：showMoreMenu 搬进 settings/ai-settings-menus.ts，菜单项的断言要跟着搬（拼成一份扫）。
-    const code = read('src/ai/ai-panel.js') + '\n' + read('src/ai/settings/ai-settings-menus.ts');
+    const code = read('src/ai/ai-panel.js') + '\n' + read('src/ai/settings/ai-settings-menus.ts')
+        + '\n' + read('src/ai/compose/chat-factory.ts');
     // 提交 6：renderTurn 搬进 chat/ai-transcript-blocks.ts，这两条判定随它走
     const blocksCode = read('src/ai/chat/ai-transcript-blocks.ts');
     assert.match(blocksCode, /turnProcessDefaultExpanded\(/, 'renderTurn 未走纯函数判定');
     assert.match(blocksCode, /shouldEnsureBody\(/, 'R1 护栏：未预建流式折叠体 body');
-    // renderProcessThinking 仍留在宿主
+    // B14 起 renderProcessThinking 在 compose/chat-factory.ts（上面已把工厂拼进 code）
     assert.match(code, /processThinkingDefaultCollapsed\(/, 'renderProcessThinking 未走纯函数判定');
     // 精确钉住菜单项：不能只搜「始终折叠」（注释里也有这词，会自证式假阳性）。
     // 菜单项必须真的写 settings.aiAlwaysCollapse + saveSettings + 重渲染，且 checked 绑定当前值。

@@ -31,6 +31,16 @@ import {aiFormatCompactTokens} from '../usage/ai-usage-ui.ts';
 import {slimBreakdownParts} from '../chat/ai-context-slim.ts';
 import {lastBuildSavedTokens} from '../chat/ai-build-metrics.ts';
 import {estimateApiMessagesContext, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
+// B14 消息窗口 / 统计行 / 思考链迁入：下面这批同样是纯函数与常量，直连 import 不占端口键。
+import {aiThinkLabel} from '../panel/pure-format.ts';
+import {groupTurns, loopGuardLabel} from '../panel/pure-metrics.ts';
+import {windowStartFrom} from '../panel/pure-imports.ts';
+import {processThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
+import {aiThinkScrollState} from '../chat/ai-think-scroll.ts';
+import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
+import {nextCtxPopGeneration, isCurrentCtxPopGeneration} from '../core/ai-seq.ts';
+import {AI_RENDER_INITIAL_TOKENS, AI_RENDER_STEP_TOKENS} from '../panel/pure-misc.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 export type ChatPorts = {
     /** 面板骨架（DOM 引用表与面板根节点）。 */
@@ -65,7 +75,6 @@ export type ChatPorts = {
     };
     /** 面板刷新出口（渲染委派给主文件，工厂不指挥 DOM 结构）。 */
     ui: {
-        renderSessionsLoading: () => void;
         syncStreamView: () => void;
         renderTodos: () => void;
         updateChangesUI: () => void;
@@ -79,21 +88,22 @@ export type ChatPorts = {
         renderLoadFailureCard: (session: any) => void;
         emptyState: (kind: string) => any;
         profileOf: (session: any) => any;
-        renderWindowState: (session: any) => any;
-        renderArchivedSummaryCard: (session: any) => any;
-        renderLoadEarlier: (start: number) => any;
         groupTurns: (session: any, start: number) => any;
-        renderTurn: (group: any, session: any, isLast: boolean) => any;
         appendInterruptedTurnNotice: (host: any, session: any) => void;
         paintRetryNote: (bar: any, note: any) => void;
         paintQueueNote: (bar: any, note: any) => void;
-        /** 单条消息与过程思考的渲染（思考链依赖消息内容增强链）。 */
+        /** 单条消息的渲染（消息内容增强链仍由宿主持有）。 */
         renderMessage: (message: any, index: number, session: any, parent: any, options: any) => any;
-        renderProcessThinking: (message: any, index: number) => any;
-        changesSummaryBlock: (message: any, session: any) => any;
         personaText: (text: string) => string;
         /** 渲染外壳的出口（转录视图要把消息画进哪个容器）。 */
         msgHost: () => any;
+        /**
+         * 思考体渲染需要的三个内容增强出口（B14）：markdown 渲染器是宿主 opts 注入，
+         * 代码高亮与图片解析是宿主后期构造的 const，一律惰性箭头。
+         */
+        renderMarkdown: (text: string, options?: any) => string;
+        enhanceAICodeBlocks: (root: any, options?: any) => void;
+        resolveAIImages: (root: any) => void;
         /** / 命令状态（反斜杠面板开关状态由宿主持有）。 */
         resetSlash: () => void;
         /**
@@ -142,6 +152,16 @@ export type ChatPorts = {
         /** 归档侧车分页（惰性读）。 */
         sidecarStateOf: (sessionId: string) => any;
         ensureArchivedSidecar: (session: any) => void;
+        /**
+         * 消息懒加载窗口表（sessionId → 当前渲染起点）。宿主状态：Map 引用传入，
+         * 工厂只读写不另存副本（state-ownership 的语义基础不变）。
+         */
+        renderWindows: Map<any, any>;
+        /** 「正在补更早消息」的重入闸（宿主 let，B14 前在主文件闭包里）。 */
+        loadingEarlier: {
+            get: () => boolean;
+            set: (value: boolean) => void;
+        };
     };
     /** 用量与耗时展示。 */
     usage: {
@@ -164,7 +184,6 @@ export type ChatPorts = {
     thinkingFold: Map<string, any>;
     /** 消息动作的出口（九个动作全在宿主侧实现）。 */
     actions: {
-        copyMessage: (message: any) => void;
         beginInlineEdit: (wrap: any, session: any, index: number) => void;
         regenerateLast: (sessionOverride: any) => void;
         retryLast: (sessionOverride: any) => void;
@@ -180,13 +199,33 @@ export type ChatPorts = {
         decideApproval: (...args: any[]) => void;
         decideEnvCreation: (...args: any[]) => void;
     };
-    flash: (text: string, error?: boolean) => void;
-    askConfirm: (...args: any[]) => void;
-    dialogs: {
-        openDialog: (...args: any[]) => void;
-        closeDialog: () => void;
-        node: (...args: any[]) => any;
-        button: (...args: any[]) => any;
+    /**
+     * 宿主动作（B14 把 flash / askConfirm / 对话框三件与本批新增的剪贴板与右键菜单出口
+     * 收成一组：顶层键数于是从 3 降回 1）。
+     */
+    host: {
+        flash: (text: string, error?: boolean) => void;
+        askConfirm: (...args: any[]) => void;
+        showContextMenu: ((items: any[], x: number, y: number) => void) | null;
+        copyText: (text: string, label?: string) => void;
+        addMessageQuote: (opts: any) => void;
+        dialogs: {
+            openDialog: (...args: any[]) => void;
+            closeDialog: () => void;
+            node: (...args: any[]) => any;
+            button: (...args: any[]) => any;
+        };
+    };
+    /**
+     * 统计行 / 上下文弹层的宿主单例（B14）：用量 UI 与额度胶囊都在宿主后段构造，
+     * 因此取引用必须惰性；`hasHost` 是「该会话有没有渲染宿主」的判定（支线标签页登记表
+     * 仍由主文件持有，不随本批搬迁）。
+     */
+    stats: {
+        usageModule: () => any;
+        renderQuotaPill: (...args: any[]) => void;
+        promptCache: () => any;
+        hasHost: (sessionId: string) => boolean;
     };
 };
 
@@ -203,6 +242,22 @@ export type ChatDomain = {
     paintCtxPop: (session: any, systemText: string) => void;
     injectionStatusText: (meta: any) => string;
     noteForSession: (sessionId: string, text: string, isError?: boolean) => void;
+    /** B14 消息窗口宿主：加载态 / 渲染窗口 / 上滑分页。 */
+    renderSessionsLoading: () => void;
+    renderWindowState: (session: any) => {start: number; len: number};
+    renderLoadEarlier: (start: number) => void;
+    loadEarlierMessages: () => void;
+    /** B14 常用消息操作与右键菜单。 */
+    copyMessage: (message: any) => void;
+    showAIMessageContextMenu: (event: any) => void;
+    /** B14 统计行 / 上下文弹层。 */
+    renderStats: () => void;
+    renderCtxPopover: (refreshSystem?: boolean) => Promise<void>;
+    /** B14 思考链（折叠态 / 思考体 / 过程区思考块）。 */
+    aiThinkKey: (message: any, index: number) => string;
+    renderThinkBody: (body: any, message: any, streaming: boolean) => void;
+    toggleThink: (think: any) => void;
+    renderProcessThinking: (message: any, index: number) => any;
 };
 
 export function createChatDomain(ports: ChatPorts): ChatDomain {
@@ -225,8 +280,8 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         // 会话根（批次 B）：汇总卡「撤销」的 Git 状态查询与回滚都按会话根算
         scopeRootOf: ports.files.scopeRootOf,
         backend: ports.files.backend,
-        flash: ports.flash,
-        askConfirm: ports.askConfirm,
+        flash: ports.host.flash,
+        askConfirm: ports.host.askConfirm,
         // 轮尾汇总卡的「撤销」：回滚本轮编辑的文件到 HEAD（main.js 的 gitRollbackPaths）
         rollbackGitPaths: ports.files.rollbackGitPaths,
     });
@@ -235,12 +290,12 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         panel: ports.panel,
         currentSession: ports.currentSession,
         persistSessions: ports.session.persistSessions,
-        flash: ports.flash,
+        flash: ports.host.flash,
         // 创建对话框用居中弹窗（openAIDialog 三件套；函数声明提升，此处引用安全）
-        openDialog: ports.dialogs.openDialog,
-        closeDialog: ports.dialogs.closeDialog,
-        dialogNode: ports.dialogs.node,
-        dialogButton: ports.dialogs.button,
+        openDialog: ports.host.dialogs.openDialog,
+        closeDialog: ports.host.dialogs.closeDialog,
+        dialogNode: ports.host.dialogs.node,
+        dialogButton: ports.host.dialogs.button,
     });
 
     // 渲染目标（多宿主）：内容区「支线对话」标签页复用面板的渲染函数，
@@ -251,7 +306,9 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         currentSession: ports.currentSession,
         sessionById: ports.sessionById,
         sessionsPending: ports.sessionsPending,
-        renderSessionsLoading: ports.ui.renderSessionsLoading,
+        // B14：加载态 / 窗口状态 / 分页入口 / 轮次块都成了本工厂内部实现，
+        // 端口那一层（原 ports.ui.render*）随之去掉——不再多绕一圈。
+        renderSessionsLoading,
         streamOf: ports.streamOf,
         closeTurnUsagePop: ports.usage.closePop,
         syncStreamView: ports.ui.syncStreamView,
@@ -267,11 +324,13 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         renderLoadFailureCard: ports.ui.renderLoadFailureCard,
         emptyState: ports.ui.emptyState,
         profileOf: ports.ui.profileOf,
-        renderWindowState: ports.ui.renderWindowState,
-        renderArchivedSummaryCard: ports.ui.renderArchivedSummaryCard,
-        renderLoadEarlier: ports.ui.renderLoadEarlier,
+        renderWindowState,
+        // 轮次块模块在本工厂内构造（见下方 transcriptBlocks），直接引用即可
+        renderArchivedSummaryCard: (session: any) => transcriptBlocks.renderArchivedSummaryCard(session),
+        renderLoadEarlier,
         groupTurns: ports.ui.groupTurns,
-        renderTurn: ports.ui.renderTurn,
+        renderTurn: (group: any, session: any, isLast: boolean, parent?: any) =>
+            transcriptBlocks.renderTurn(group, session, isLast, parent),
         appendInterruptedTurnNotice: ports.ui.appendInterruptedTurnNotice,
         paintRetryNote: ports.ui.paintRetryNote,
         paintQueueNote: ports.ui.paintQueueNote,
@@ -307,9 +366,9 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         blocks: {
             message: (message: any, index: number, session: any, parent: any, options: any) =>
                 ports.ui.renderMessage(message, index, session, parent, options),
-            // 思考链依赖消息内容增强链（代码高亮 / 图片解析 / 文件引用），仍留在宿主
-            thinking: (message: any, index: number) => ports.ui.renderProcessThinking(message, index),
-            changesSummary: (message: any, session: any) => ports.ui.changesSummaryBlock(message, session),
+            // B14：思考链与改动汇总都是本域的块成品，直接内部调用（原端口回调去掉）
+            thinking: (message: any, index: number) => renderProcessThinking(message, index),
+            changesSummary: (message: any, session: any) => changes.changesSummaryBlock(message, session),
         },
         msgHost: ports.ui.msgHost,
         streamOf: ports.streamOf,
@@ -349,7 +408,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         decideApproval: (...args: any[]) => ports.approval.decideApproval(...args),
         decideEnvCreation: (...args: any[]) => ports.approval.decideEnvCreation(...args),
         actions: {
-            copy: ports.actions.copyMessage,
+            copy: copyMessage,
             edit: ports.actions.beginInlineEdit,
             regenerate: ports.actions.regenerateLast,
             retry: ports.actions.retryLast,
@@ -516,6 +575,324 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         ports.ui.context.showNote(text, isError);
     }
 
+    // ---------- 消息窗口宿主（B14 从 ai-panel.js 迁入） ----------
+
+    /** 面板消息区容器（转录视图自己的「画到哪」判定，别在工厂里另存一份）。 */
+    const msgHost = () => transcriptView.msgHost();
+
+    // 首次读盘期间的占位：消息区不要空着（空面板像「会话丢了」），也不要用占位会话渲染。
+    function renderSessionsLoading(): void {
+        const host = msgHost();
+        if (!host) return;
+        host.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'ai-empty';
+        const title = document.createElement('strong');
+        title.textContent = '正在读取会话…';
+        const text = document.createElement('span');
+        text.textContent = '历史对话较多时会稍等一下';
+        box.append(title, text);
+        host.appendChild(box);
+        ports.scroll.setStickBottom(true);
+        transcriptView.resetRendered();
+    }
+
+    function renderWindowState(session: any): {start: number; len: number} {
+        const len = session.messages.length;
+        let state = ports.session.renderWindows.get(session.id);
+        // 消息变少（/compact、编辑重发、清空）时旧窗口索引失效，重新计算。
+        if (state && len < state.len) state = null;
+        if (!state) {
+            const need = Math.max(AI_RENDER_INITIAL_TOKENS, ports.ui.context.contextWindowOf(session));
+            state = {start: windowStartFrom(session, len, need), len};
+            ports.session.renderWindows.set(session.id, state);
+        }
+        state.len = len;
+        if (state.start > len) state.start = 0;
+        return state;
+    }
+
+    function renderLoadEarlier(start: number): void {
+        const row = document.createElement('div');
+        row.className = 'ai-load-earlier';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ai-load-earlier-btn';
+        btn.textContent = '↑ 上方还有 ' + start + ' 条更早消息';
+        btn.addEventListener('click', () => loadEarlierMessages());
+        row.appendChild(btn);
+        msgHost().appendChild(row);
+    }
+
+    function loadEarlierMessages(): void {
+        if (ports.session.loadingEarlier.get()) return;
+        const session = ports.currentSession();
+        if (!session) return;
+        const state = ports.session.renderWindows.get(session.id);
+        if (!state || state.start <= 0) return;
+        ports.session.loadingEarlier.set(true);
+        try {
+            const oldStart = state.start;
+            const newStart = windowStartFrom(session, oldStart, AI_RENDER_STEP_TOKENS);
+            const row = el.messages.querySelector('.ai-load-earlier');
+            if (newStart >= oldStart) {
+                if (row) row.remove();
+                return;
+            }
+            const prevHeight = el.messages.scrollHeight;
+            const prevTop = el.messages.scrollTop;
+            state.start = newStart;
+            const fragment = document.createDocumentFragment();
+            const groups = groupTurns(session, newStart, oldStart);
+            groups.forEach((group: any) => transcriptBlocks.renderTurn(group, session, false, fragment as any));
+            el.messages.insertBefore(fragment, row ? row.nextSibling : el.messages.firstChild);
+            if (row) {
+                if (newStart <= 0) row.remove();
+                else {
+                    const btn = row.querySelector('.ai-load-earlier-btn');
+                    if (btn) btn.textContent = '↑ 上方还有 ' + newStart + ' 条更早消息';
+                }
+            }
+            // 保持视口内容不动：新增内容在顶部，补偿对应高度。
+            el.messages.scrollTop = prevTop + (el.messages.scrollHeight - prevHeight);
+        } finally {
+            ports.session.loadingEarlier.set(false);
+        }
+        ports.ui.updateScrollButton();
+    }
+
+    // ---------- 常用消息操作 / 右键菜单（B14 迁入） ----------
+
+    function copyMessage(message: any): void {
+        if (!message) return;
+        // 用户消息只复制正文：开头的 <system-reminder> 环境块是宿主注入的每轮状态
+        const content = message.role === 'user'
+            ? splitTurnReminderPrefix(message.content || '').body
+            : (message.content || '');
+        ports.host.copyText(content, 'AI 消息');
+    }
+
+    function selectAllAIText(): void {
+        if (!el.messages || !window.getSelection) return;
+        const selection = window.getSelection();
+        if (!selection) return;
+        const range = document.createRange();
+        range.selectNodeContents(el.messages);
+        selection.removeAllRanges();
+        selection.addRange(range);
+    }
+
+    // 菜单本体（撤销/重做/剪切/复制/粘贴/全选 + 剪贴板图片回读）在 chat/ai-composer.ts；
+    // 这里只管消息区的「复制 / 引用 / 复制代码 / 全选」四项。
+    function showAIMessageContextMenu(event: any): void {
+        const showContextMenu = ports.host.showContextMenu;
+        if (!showContextMenu) return;
+        const selection = window.getSelection ? window.getSelection() : null;
+        const selectedText = selection ? String(selection.toString() || '') : '';
+        const anchor = selection && selection.anchorNode;
+        const selectionInside = !!(anchor && el.messages && (el.messages === anchor || el.messages.contains(anchor)));
+        const wrap = event.target && event.target.closest ? event.target.closest('.ai-msg') : null;
+        const index = wrap ? Number(wrap.dataset.aiIdx) : -1;
+        const session = ports.currentSession();
+        const message = session && Number.isInteger(index) && index >= 0 ? session.messages[index] : null;
+        const codeEl = event.target && event.target.closest ? event.target.closest('.ai-md pre, .ai-md code') : null;
+        const codeText = codeEl ? String(codeEl.textContent || '') : '';
+        const items: any[] = [];
+        if (selectedText.trim() && selectionInside) {
+            items.push({label: '复制所选', shortcut: 'Ctrl+C', icon: 'copy', action: () => ports.host.copyText(selectedText, '所选文本')});
+        }
+        // 对话引用：与编辑器右键的「引用该文件 / 引用选取」（只给路径、让模型自己读）区分，
+        // 这里把消息正文/选区带进输入区附件条，发送时拼成 user content 前缀的 <quote>。
+        if (message && (message.role === 'assistant' || message.role === 'user')) {
+            const quoteOf = (text: string, scope: string) => ports.host.addMessageQuote({
+                source: message.role, index, scope, content: text,
+            });
+            if (selectedText.trim() && selectionInside) {
+                items.push({label: '引用所选到输入框', icon: 'quote', action: () => quoteOf(selectedText, 'selection')});
+            }
+        }
+        if (codeText.trim()) {
+            items.push({label: '复制代码', icon: 'copy', action: () => ports.host.copyText(codeText, '代码')});
+        }
+        if (message) {
+            const label = message.role === 'assistant' ? '复制整条回复' : (message.role === 'user' ? '复制这条消息' : '复制工具输出');
+            items.push({label, icon: 'copy', action: () => copyMessage(message)});
+        }
+        if (items.length) items.push({sep: true});
+        items.push({label: '全选对话', icon: 'select-all', action: selectAllAIText});
+        showContextMenu(items, event.clientX, event.clientY);
+    }
+
+    // ---------- 统计行 / 上下文弹层（B14 迁入） ----------
+
+    function setStatItem(node: any, text: string): void {
+        if (!node) return;
+        node.textContent = text;
+        node.classList.toggle('hidden', !text);
+    }
+
+    function renderStats(): void {
+        if (!el.stats) return;
+        const session = ports.currentSession();
+        const show = !!(session && ((session.messages && session.messages.length) || (session.archived && session.archived.length)));
+        el.stats.classList.toggle('hidden', !show);
+        ports.stats.renderQuotaPill();
+        const usageMod = ports.stats.usageModule();
+        if (!show) {
+            usageMod.hideStatsPops();
+            return;
+        }
+        const totals = usageMod.sessionUsageTotals(session);
+        setStatItem(el.statsTurns, totals.rounds + ' 轮 ' + totals.steps + ' 步');
+        setStatItem(el.statsSpeed, totals.speed > 0 ? totals.speed + ' tok/s' : '');
+        setStatItem(el.statsTotal, totals.total > 0 ? aiFormatCompactTokens(totals.total) + ' tok' : '');
+        const cacheRate = totals.prompt > 0 && totals.cached > 0 ? Math.round(totals.cached / totals.prompt * 100) : 0;
+        setStatItem(el.statsCache, cacheRate > 0 ? '缓存命中 ' + cacheRate + '%' : '');
+        const tokenVisible = totals.total > 0 || totals.prompt > 0 || totals.completion > 0;
+        if (el.statsTokenBtn) el.statsTokenBtn.classList.toggle('hidden', !tokenVisible);
+        if (el.statsSep) el.statsSep.classList.toggle('hidden', !tokenVisible);
+        const {percent} = ports.ui.context.estimateCurrentTokens();
+        const pct = Math.max(0, Math.round(percent * 100));
+        if (el.statsCtxPct) el.statsCtxPct.textContent = pct + '%';
+        if (el.ctxRing) el.ctxRing.style.setProperty('--ctx-pct', String(Math.min(100, pct)));
+        const popKind = usageMod.openStatsPopKind();
+        if (popKind === 'ctx') void renderCtxPopover(false);
+        else if (popKind === 'session') usageMod.renderSessionPopover();
+        else if (popKind === 'token') usageMod.renderTokenPopover();
+        ports.stats.renderQuotaPill();
+    }
+
+    // 上下文弹层渲染：
+    // 打开瞬间先用「当前会话」的缓存同步画一帧（paintCtxPop），消除异步 assemble 期间
+    // 复用同一个弹层 DOM 而残留的上一个会话数据——这正是切会话后点开「先闪几帧旧信息、
+    // 再一闪刷成当前会话」的根因。随后异步精修系统提示词，再画一帧精确值；两帧之间用
+    // seq + 会话 id 双重校验，防止异步返回时弹层已关 / 已切到别的会话导致串台。
+    async function renderCtxPopover(refreshSystem?: boolean): Promise<void> {
+        const seq = nextCtxPopGeneration();
+        const session = ports.currentSession();
+        if (!session || !el.ctxPop || el.ctxPop.classList.contains('hidden')) return;
+        const sessionId = session.id;
+        // 第一帧：同步、当前会话、缓存提示词——弹层一可见就是对的会话，无空窗
+        paintCtxPop(session, ports.stats.promptCache().textOf(sessionId));
+        if (!refreshSystem) return;
+        try {
+            const bundle = await ports.ui.context.assembleSystemContext(session, ports.ui.context.getAttachments());
+            ports.stats.promptCache().remember(sessionId, bundle);
+            if (!isCurrentCtxPopGeneration(seq) || !ports.stats.hasHost(sessionId) || el.ctxPop.classList.contains('hidden')) return;
+            const viewing = ports.currentSession();
+            if (!viewing || viewing.id !== sessionId) return;
+            // 第二帧：异步精修后的精确值
+            paintCtxPop(viewing, bundle.text);
+        } catch (e) {}
+    }
+
+    // ---------- 思考链（B14 迁入） ----------
+
+    function aiThinkKey(message: any, index: number): string {
+        const session = ports.currentSession();
+        const ts = Number(message && message.ts) || 0;
+        return (session ? session.id : '') + ':' + (ts || (index != null ? 'i' + index : '0'));
+    }
+
+    // 思考体比 .ai-think-body 的 max-height 高时出现内滚动条。默认跟随底部，
+    // 这样流式输出时新内容始终在视野里，不用手动往下翻。
+    const AI_THINK_BOTTOM_SLACK = 24;
+
+    function aiThinkAtBottom(body: any): boolean {
+        return body.scrollHeight - body.scrollTop - body.clientHeight <= AI_THINK_BOTTOM_SLACK;
+    }
+
+    // 只在滚动位置偏离我们上次写入的值时才改变跟随状态：
+    // 否则每次流式重渲染（innerHTML 重建会把 scrollTop 钳回 0）都会被误判成「用户上滑」。
+    function bindThinkScroll(body: any): void {
+        const st = aiThinkScrollState(body);
+        if (st.bound) return;
+        st.bound = true;
+        body.addEventListener('scroll', () => {
+            if (Math.abs(body.scrollTop - st.expectedTop) <= 2) return;
+            st.pinned = aiThinkAtBottom(body);
+        }, {passive: true});
+    }
+
+    function renderThinkBody(body: any, message: any, streaming: boolean): void {
+        if (!body) return;
+        bindThinkScroll(body);
+        const st = aiThinkScrollState(body);
+        const text = (message && message.reasoning) || '';
+        // 同类防抖：工具参数接收帧里 reasoning 没变，别每 80ms 重写整块思考体
+        // （里面的代码块 / 图片 / 打字动画会被反复重建）。签名带 streaming，
+        // 轮结束时仍会重渲染一次以补上代码高亮等收尾增强。
+        const sig = (streaming ? 's' : 'd') + text.length + ':' + text.slice(-64);
+        if (body.dataset.renderSig === sig) return;
+        const prevTop = body.scrollTop;
+        body.classList.add('ai-md');
+        // 思考链里的 svg/html 围栏是 AI 推理时写的代码示例，不是要渲染的图；可视化占位只在
+        // 最终回答挂载，思考里的占位永远挂不上，会一直显示「正在生成可视化…」。这里关掉 widget，
+        // 按普通代码块（仍带高亮）显示。
+        body.innerHTML = ports.ui.renderMarkdown(text, {widgets: false});
+        // 思考链是弱化的灰色区域：代码块只留代码区，不挂「js + 复制」工具栏（那行比代码本身还跳）
+        if (!streaming) ports.ui.enhanceAICodeBlocks(body, {noBar: true});
+        ports.ui.resolveAIImages(body);
+        // 流式中且仍处于跟随状态 → 贴底；用户上滑过就保留他看的位置。
+        if (streaming && st.pinned) body.scrollTop = body.scrollHeight;
+        else body.scrollTop = prevTop;
+        st.expectedTop = body.scrollTop;
+        body.dataset.renderSig = sig;
+    }
+
+    function toggleThink(think: any): void {
+        if (!think) return;
+        const collapsed = !think.classList.contains('collapsed');
+        think.classList.toggle('collapsed', collapsed);
+        const key = think.dataset.thinkKey;
+        if (key) ports.thinkingFold.set(key, collapsed);
+        // 流式展开：回到最新内容并恢复跟随；已结束的展开保持从头看。
+        if (!collapsed && think.classList.contains('thinking')) {
+            const body = think.querySelector('.ai-think-body');
+            if (body) {
+                const st = aiThinkScrollState(body);
+                st.pinned = true;
+                body.scrollTop = body.scrollHeight;
+                st.expectedTop = body.scrollTop;
+            }
+        }
+    }
+
+    function renderProcessThinking(message: any, index: number): any {
+        const think = document.createElement('div');
+        think.className = 'ai-think';
+        const key = aiThinkKey(message, index);
+        think.dataset.thinkKey = key;
+        // 手动记忆优先（含 false=用户手动展开），与回答气泡内思考块同构；
+        // 只有没手动碰过时才用始终折叠的默认值。
+        const storedThink = ports.thinkingFold.get(key);
+        const collapsed = storedThink !== undefined
+            ? storedThink
+            : processThinkingDefaultCollapsed(ports.settings.aiAlwaysCollapse === true);
+        if (collapsed) think.classList.add('collapsed');
+        const head = document.createElement('button');
+        head.type = 'button';
+        head.className = 'ai-think-head';
+        const chev = document.createElement('span');
+        chev.className = 'ai-think-chev';
+        chev.innerHTML = iconSvg('chevron-down');
+        const label = document.createElement('span');
+        label.className = 'ai-think-label';
+        label.textContent = aiThinkLabel(message, false);
+        label.classList.toggle('ai-think-guard', !!loopGuardLabel(message));
+        head.append(chev, label);
+        head.addEventListener('click', () => toggleThink(think));
+        const body = document.createElement('div');
+        body.className = 'ai-think-body';
+        renderThinkBody(body, message, false);
+        think.append(head, body);
+        return think;
+    }
+
     return {todos, changes, reminders, transcriptView, streamTicker, transcriptBlocks, messageActions,
-        contextSummaryText, paintCtxPop, injectionStatusText, noteForSession};
+        contextSummaryText, paintCtxPop, injectionStatusText, noteForSession,
+        renderSessionsLoading, renderWindowState, renderLoadEarlier, loadEarlierMessages,
+        copyMessage, showAIMessageContextMenu,
+        renderStats, renderCtxPopover,
+        aiThinkKey, renderThinkBody, toggleThink, renderProcessThinking};
 }

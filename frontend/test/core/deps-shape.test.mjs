@@ -113,7 +113,12 @@ const BASELINES = {
     // 兄弟域 0——端口里的对象名字是 windowCtl / sessionActions / popovers 这类动作组，
     // 不是整域对象（不撞 Mod$|Guard$|Quota$|Store$）
     'compose/panel-factory.ts': {keys: 14, render: 0, sibling: 0},
-    'compose/chat-factory.ts': {keys: 25, render: 0, sibling: 0},
+    // B14 chat 长尾：25 → 24。ui 组内化了 7 个渲染回调（加载态 / 渲染窗口 / 分页入口 /
+    // 轮次块 / 过程区思考块 / 改动汇总 / 归档摘要卡——它们本就是本域模块的成品，
+    // 原先经端口回调绕一圈），顶层则把 flash + askConfirm + dialogs 三组收成一个 host 组
+    // （新增的右键菜单出口 showContextMenu / copyText / addMessageQuote 也在里面），
+    // 另加一个 stats 组（用量 UI 单例 / 额度胶囊 / 提示词缓存 / hasHost）。
+    'compose/chat-factory.ts': {keys: 24, render: 0, sibling: 0},
     // session 域装配（B3）：21 个顶层键按宿主能力分组（sessions / workspace / view /
     // lifecycle / runtime / lease / actions / host / composer / pending / queue / notify /
     // persist），渲染回调 0（工厂只把 ui 端口对象与惰性箭头原样传给子模块），兄弟域 0

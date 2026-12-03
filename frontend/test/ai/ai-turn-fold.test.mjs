@@ -41,9 +41,12 @@ test('轮次折叠：key 只到轮，段号不进折叠状态', () => {
     assert.match(mod, /const turnFoldKey = session\.id \+ ':' \+ \(group\.user \? 'u' \+ group\.user\.ts : 'g' \+ group\.startIndex\)/);
     // 同一个 key 同时用于状态记忆、DOM 标记与点击同步
     assert.match(mod, /const key = turnFoldKey;/);
-    // 宿主必须转发到模块，不许把实现写回来
+    // B14：转录视图与上滑分页都在 chat-factory 内部直调模块，主文件不再留 renderTurn 转发
     const panel = read('ai/ai-panel.js');
-    assert.match(panel, /const renderTurn = \(\.\.\.args\) => transcriptBlocksMod\.renderTurn\(\.\.\.args\);/);
+    const factory = read('ai/compose/chat-factory.ts');
+    assert.doesNotMatch(panel, /const renderTurn = \(\.\.\.args\) => transcriptBlocksMod\.renderTurn/);
+    assert.match(factory, /transcriptBlocks\.renderTurn\(group, session/,
+        'chat-factory 必须直调轮次块模块，不许把实现写回来');
     assert.doesNotMatch(panel, /const turnFoldKey = session\.id \+ ':'/);
 });
 
