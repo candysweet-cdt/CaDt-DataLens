@@ -85,7 +85,12 @@ test('Worker 工具裁剪与写闸都在宿主接线里，不靠 prompt', () => 
     const panel = read('ai/ai-panel.js');
     // TE2：回合收尾在 ai/turn/ai-round-runner.ts（起轮事实仍在 panel 的 startSessionTurnInner）
     const runner = read('ai/turn/ai-round-runner.ts');
-    assert.match(panel, /orchestration\.authorizeWrite/, '受控写入前没有调用编排写闸');
+    // 2026-12-03：写闸与删闸都搬进 tools/ai-write-exec.ts / ai-delete-exec.ts（受控写入前必须调它）
+    const writeExec = read('ai/tools/ai-write-exec.ts');
+    const deleteExec = read('ai/tools/ai-delete-exec.ts');
+    assert.match(writeExec, /orchestration\.authorizeWrite/, '受控写入前没有调用编排写闸');
+    assert.match(deleteExec, /orchestration\.authorizeWrite/, '受控删除前没有调用编排写闸');
+    void panel;
     assert.match(read('ai/turn/ai-turn-start.ts'), /orchestration\.onTurnStarted/, '起轮事实没有交给编排宿主');
     assert.match(runner, /orchestration\.onTurnFinished/, '回合结束事实没有交给编排宿主');
     const domain = read('orchestration/orchestration-ui.ts');
