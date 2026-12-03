@@ -13,6 +13,8 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
 // B10：权限菜单构造器搬进 settings/ai-settings-menus.ts（菜单项本体在那，主文件只剩端口接线）
 const menus = read('../../src/ai/settings/ai-settings-menus.ts');
+// B17：syncModeTogglesRunning / setStreamingUI 函数体迁进 compose/turn-factory.ts
+const turn = read('../../src/ai/compose/turn-factory.ts');
 const worktree = read('../../src/ai/tools/ai-worktree.ts');
 const css = readAllStyles();
 
@@ -25,7 +27,7 @@ function sliceFunction(source, marker) {
 }
 
 test('syncModeTogglesRunning：按当前会话的流/压缩判运行，同时禁用两个 pill', () => {
-    const fn = sliceFunction(panel, 'function syncModeTogglesRunning() {');
+    const fn = sliceFunction(turn, 'function syncModeTogglesRunning(): void {');
     assert.match(fn, /const session = currentSession\(\)/);
     assert.match(fn, /isSessionBusy\(session\.id\)/, '口径与底层守卫一致：流或压缩在跑（isSessionBusy）');
     // 用 disabled 完整禁用（鼠标 / 键盘 / 读屏都拦），灰显外观由 CSS 覆盖
@@ -42,7 +44,7 @@ test('worktree 底层 isRunning 守卫与 UI 锁同口径（含压缩态）', ()
 });
 
 test('setStreamingUI 在流开始/结束都调用 syncModeTogglesRunning', () => {
-    const fn = sliceFunction(panel, 'function setStreamingUI() {');
+    const fn = sliceFunction(turn, 'function setStreamingUI(): void {');
     assert.match(fn, /syncModeTogglesRunning\(\)/, '流态变化必须同步两个 pill 的禁用态');
 });
 

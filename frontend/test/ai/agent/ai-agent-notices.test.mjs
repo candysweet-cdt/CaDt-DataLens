@@ -896,8 +896,10 @@ test('接线：信箱胶囊自身显隐必须由 updateMailboxChip 摘除（setC
 });
 
 test('接线：自动起轮门禁同源，压缩退出路径统一收口', () => {
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    assert.match(src, /function canAutoStartTurn\(sessionId\)[\s\S]{0,700}sessionReloading\.has\(id\)[\s\S]{0,300}startingTurns\.has\(id\)/);
+    // B17：canAutoStartTurn 迁 compose/turn-factory.ts，断言源并入实现体
+    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
+    assert.match(src, /function canAutoStartTurn\(sessionId: any\)[\s\S]{0,700}reloading\(id\)[\s\S]{0,300}startingTurns\.has\(id\)/);
     // S7：压缩生命周期在 ai/session/ai-compact-flow.ts——宿主断接线、模块断实现，不合并源。
     const flowSrc = readFileSync(new URL('../../../src/ai/session/ai-compact-flow.ts', import.meta.url), 'utf8');
     assert.match(src, /compactStartingOf:\s*\(sessionId\)\s*=>\s*compactStartingOf\(sessionId\)/);
@@ -913,17 +915,19 @@ test('接线：自动起轮门禁同源，压缩退出路径统一收口', () =>
 });
 
 test('接线：起轮单飞、准备态破坏性操作与异步输入快照保护', () => {
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    // B17：beginStartingTurn / startSessionTurn / submitText 迁 compose/turn-factory.ts，断言源并入实现体
+    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
     // TE4：cutAnchor 等起轮细节在 ai/turn/ai-turn-start.ts
     const turnSrc = readFileSync(new URL('../../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
-    assert.match(src, /function beginStartingTurn\(sessionId\)[\s\S]{0,260}if \(startingTurns\.has\(sessionId\)\) return 0;/);
+    assert.match(src, /function beginStartingTurn\(sessionId: string\)[\s\S]{0,260}if \(startingTurns\.has\(sessionId\)\) return 0;/);
     assert.match(src, /const token = beginStartingTurn\(id\);\s*if \(!token\) return \{ok: false, reason: 'starting'\};/);
     assert.match(src, /function discardVirginOnLeave\(session\)[\s\S]{0,900}startingTurns\.has\(session\.id\)/);
     assert.match(src, /function archiveSession\(target, archived\)[\s\S]{0,900}compactPreparationSessionId\(\) === session\.id/);
     assert.match(src, /function deleteSession\(target\)[\s\S]{0,900}compactPreparationSessionId\(\) === session\.id/);
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,2200}canClearComposer\(\)/);
     // 会话身份判定用字符串比较（异步起轮期间对象可能被重读替换）；attachSeq 快照守卫仍在
-    assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\)[\s\S]{0,160}attachSeq === attachmentSeq/);
+    assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\)[\s\S]{0,160}attachSeq\(\) === attachmentSeq/);
     assert.match(turnSrc, /let cutAnchor = null;[\s\S]{0,900}cutAnchor = \{/);
     assert.match(turnSrc, /if \(cutAnchor\) \{[\s\S]{0,1200}reason: 'stale_anchor'/);
 });

@@ -9,6 +9,8 @@ import {panelSource} from './_helpers/panel-source.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = panelSource();
+// B17：syncArchivedBanner 函数体迁进 compose/turn-factory.ts，切片改指实现体
+const turn = read('../../src/ai/compose/turn-factory.ts');
 // 2026-12-03：appendActions 搬进 chat/ai-message-actions.ts（实现唯一），切片改指那里
 const actionsSrc = read('../../src/ai/chat/ai-message-actions.ts');
 const html = read('../../index.html');
@@ -31,7 +33,7 @@ test('视觉：composer 里有归档横幅与「取消归档」出口，非隐�
 });
 
 test('视觉：横幅由 updateSendState 统一驱动，textarea 只读、按钮点击即取消归档', () => {
-    const sync = sliceFunction(panel, 'function syncArchivedBanner(archived) {');
+    const sync = sliceFunction(turn, 'function syncArchivedBanner(archived: any): void {');
     assert.match(sync, /el\.archivedBanner\.classList\.toggle\('hidden', !on\)/);
     assert.match(sync, /el\.composer\.classList\.toggle\('is-archived', on\)/);
     assert.match(sync, /el\.input\.readOnly = on/);

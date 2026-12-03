@@ -81,10 +81,11 @@ test('ai-composer.js：异步附件准备与提交带会话亲和性，切会话
 });
 
 test('ai-panel.js：异步提交只清理提交时的输入与附件快照', () => {
-    const src = read('ai/ai-panel.js');
+    // B17：submitText 函数体迁进 compose/turn-factory.ts，断言跟着实现走
+    const src = read('ai/compose/turn-factory.ts');
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,500}const canClearComposer =/);
     assert.match(src, /if \(!canClearComposer\(\)\) return;/);
-    assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\) && attachSeq === attachmentSeq/);
+    assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\) && ports\.editState\.attachSeq\(\) === attachmentSeq/);
 });
 
 test('ai-panel.js：输入框 keydown 只绑定一处，不做重复接线', () => {

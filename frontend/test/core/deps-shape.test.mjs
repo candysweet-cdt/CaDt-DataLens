@@ -236,6 +236,13 @@ const BASELINES = {
     // commandRulesFor / aiPathKey / activity / desktopAvail / desktopInstalledCount /
     // notices / subagents 八个长尾端口）。渲染回调 0，兄弟域 0（全是窄能力组，不撞 Mod$|Guard$|Quota$|Store$）。
     'compose/tools-functions-factory.ts': {keys: 37, render: 0, sibling: 0},
+    // B17 新建的 turn 域组合工厂：16 个顶层键按宿主能力分组（el / mirror / streams /
+    // session / ui / composer / compact / gate / turnStart / editState / stop / actions /
+    // backend / round / guardCfg / cards）。渲染回调 0——工厂把宿主刷新出口原样收进
+    // ui / session 端口组，自己不指挥 DOM；兄弟域 0（stop / round / cards 是窄动作组，
+    // 不撞 Mod$|Guard$|Quota$|Store$）。纯函数依赖（compactRun / canSendMessage /
+    // sessionList 等 12 个）直接 import，不占端口键。
+    'compose/turn-factory.ts': {keys: 16, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

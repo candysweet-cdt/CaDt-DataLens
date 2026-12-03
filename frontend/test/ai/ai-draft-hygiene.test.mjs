@@ -11,6 +11,8 @@ import {readFileSync} from 'node:fs';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const panel = read('../../src/ai/ai-panel.js');
+// B17：submitText 函数体迁进 compose/turn-factory.ts，onStarted 断言跟着实现走
+const turn = read('../../src/ai/compose/turn-factory.ts');
 
 function sliceFunction(source, marker) {
     const start = source.indexOf(marker);
@@ -40,10 +42,10 @@ test('editQueuedMessage：输入区原有内容挪进队列时同步作废草稿
 });
 
 test('submitText onStarted：起轮成功清输入区时同步作废会话草稿', () => {
-    const start = panel.indexOf('onStarted: () => {');
+    const start = turn.indexOf('onStarted: () => {');
     assert.notEqual(start, -1, '找不到 onStarted');
-    const end = panel.indexOf('\n            },', start);
-    const body = panel.slice(start, end);
+    const end = turn.indexOf('\n            },', start);
+    const body = turn.slice(start, end);
     assert.match(body, /el\.input\.value = '';/);
     // 参数名可能是 session.id / 提交时捕获的 sessionId（异步起轮期间防误清）
     assert.match(body, /dropComposerDraft\((?:session\.id|sessionId)\);/, '发送消费输入后草稿必须作废');
