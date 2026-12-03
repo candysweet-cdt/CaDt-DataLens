@@ -11,6 +11,8 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
+// B13：loadLegacySessions 函数体已迁进 compose/session-factory.ts，按新落点断言。
+const sessionFactory = read('../../src/ai/compose/session-factory.ts');
 // N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）
 const normSessionSrc = readFileSync(new URL('../../src/ai/session/ai-session-normalize.ts', import.meta.url), 'utf8');
 const list = read('../../src/ai/session/ai-session-list.ts');
@@ -85,7 +87,7 @@ test('起轮路径不回绑工作区（临时会话发第一条消息也不能�
 });
 
 test('legacy / 回退存储模式也不把临时会话带回来', () => {
-    const fn = sliceFunction(panel, 'function loadLegacySessions(rawList)');
+    const fn = sliceFunction(sessionFactory, 'function loadLegacySessions(rawList');
     assert.match(fn, /if \(isTransientSession\(session\)\) return;/,
         'legacy 读盘不过滤 = 临时会话跨重启存活（磁盘侧 keepMeta 挡不住 localStorage）');
 });
