@@ -146,7 +146,9 @@ export type AITimerDeps = {
     onFire: (...args: any[]) => any;
     onTimersChanged: (...args: any[]) => any;
     openDialog: (...args: any[]) => any;
-    session: any;
+    // 死键改可选（B5 实测）：类型由 ctx.xxx 用法反推时误留的占位——模块从不读
+    // ctx.session（会话口径走 getSessionId），宿主调用点也从未传过它。
+    session?: any;
     togglePop: (...args: any[]) => any;
 };
 

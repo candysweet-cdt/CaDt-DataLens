@@ -156,7 +156,9 @@ test('Git 快捷操作的根跟会话，不能注入裸 windowWorkspacePath', ()
 //   · 计时器 / 生成任务到点永远报「请到对应窗口处理」，功能静默失效；
 //   · 自动化弹层把除沙盒外的会话全折叠掉。
 test('多工作区下必须短路「跨工作区」判定（计时器 / 生成任务 / 自动化弹层）', () => {
-    const aiPanelSrc = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8');
+    // B5 起 isSessionLocal 装配在 compose/settings-factory.ts，扫描面跟上（与 deps-contract 同源）
+    const aiPanelSrc = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8')
+        + '\n' + readFileSync(join(here, '../../src/ai/compose/settings-factory.ts'), 'utf8');
     // 三处：计时器到点、生成任务结束、isSessionLocal
     const crossWs = aiPanelSrc.match(/session\.workspace\s*&&\s*aiWorkspaceKey\(session\.workspace\)\s*!==\s*aiWorkspaceKey\(windowWorkspacePath\(\)\)/g) || [];
     assert.ok(crossWs.length >= 2, '预期至少两处跨工作区比较（计时器 / 生成任务），实际 ' + crossWs.length);

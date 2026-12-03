@@ -180,6 +180,11 @@ const BASELINES = {
     // 会话命令 / 新建命令 / 编排会话八组收成 23 个顶层端口。键数按顶层组算（端口是分组对象），
     // 与 chat-factory 同口径；渲染回调 0——工厂只把宿主刷新出口原样交给子模块，自己不指挥 DOM。
     'compose/session-actions-factory.ts': {keys: 23, render: 0, sibling: 0},
+    // B5 settings 域组合工厂：21 个顶层键（hostUi/el/dialogs/sessions/ui/persist/model/
+    // paths/skills/security/ctx/cross 等分组）。渲染回调 0——工厂只把宿主刷新出口原样传给
+    // 子模块；兄弟域 0——hostUi 是宿主 aiUiPort 对象本体（不撞 Mod$ 口径），其余组都是
+    // 动作/查询/路径端口，不撞 Mod$|Guard$|Quota$|Store$。
+    'compose/settings-factory.ts': {keys: 21, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

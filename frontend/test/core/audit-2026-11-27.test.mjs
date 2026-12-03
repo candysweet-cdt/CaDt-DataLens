@@ -47,10 +47,12 @@ test('清空全部会话后的兜底会话要补根', () => {
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(dialog, /setSessions\(\[makeSessionWithRoot\(\)\]\)/,
         '清空后的那条会话必须走统一入口补根，否则落到「未关联工作区」用户看不到');
-    // 注入方要提供它
-    const panel = read('src/ai/ai-panel.js');
-    assert.match(panel, /applyPanelSettings, createSessionData, makeSessionWithRoot/,
-        'ai-panel 必须把 makeSessionWithRoot 注入设置模块');
+    // 注入方要提供它（B5 起装配在 compose/settings-factory.ts：端口在主文件提供，工厂注入模块）
+    const wiring = read('src/ai/ai-panel.js') + '\n' + read('src/ai/compose/settings-factory.ts');
+    assert.match(wiring, /createSessionData, makeSessionWithRoot,/,
+        '端口必须同时提供 createSessionData 与 makeSessionWithRoot');
+    assert.match(wiring, /makeSessionWithRoot: ports\.sessions\.makeSessionWithRoot/,
+        '组合工厂必须把 makeSessionWithRoot 注入设置模块');
 });
 
 test('跨窗口复用会话：多工作区窗口不拿窗口根硬比', () => {
