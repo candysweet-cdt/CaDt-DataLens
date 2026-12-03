@@ -23,7 +23,8 @@ const ESCAPE_LOCAL_WHITELIST = {
     // 气泡不进弹层栈（跟随指针的转瞬浮层）：任何 Esc 顺手隐藏且不消费事件
     'core/tooltip.ts': 'tooltip 非栈成员：任何 Esc 顺手藏气泡，不 preventDefault',
     // 面板层叠上下文内自管的小浮层（栈消费时被抢占、栈空时自关，见 AGENTS.md）
-    'ai/ai-panel.js': '面板内 ctx/changes pop：面板层叠上下文内自管',
+    // 2026-12-03：这个 Esc 监听随 bindPanelInteractions 后段搬进独立模块
+    'ai/panel/ai-panel-popover-bindings.ts': '面板内 ctx/changes pop：面板层叠上下文内自管（共用一次 pointerdown/keydown）',
     'ai/group/ai-group-view.ts': '群聊菜单/mention pop：挂群聊视图 shell 内自管',
     // 全屏视图 / 文档内浮层：非页面级弹层
     'reading/reading.ts': '阅读模式是全屏视图状态机，Esc 链只管视图内部',
@@ -50,7 +51,9 @@ test('window/document 级 Esc 监听只允许出现在豁免清单里（新弹�
     for (const file of walkJs(SRC)) {
         const lines = readFileSync(file, 'utf8').split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {
-            if (!/(window|document)\.addEventListener\('keydown'/.test(lines[i])) continue;
+            // 注入式 document 也要扫：面板绑定模块把 document 当 deps 传（便于单测），
+            // 只认 `document.` 字面量会让搬进模块的 Esc 监听静默逃过（2026-12-03 实测）。
+            if (!/(window|document|doc)\.addEventListener\('keydown'/.test(lines[i])) continue;
             const around = lines.slice(Math.max(0, i - 4), i + 17).join('\n');
             if (/Escape/.test(around)) hits.push({file: toRel(file), line: i + 1});
         }

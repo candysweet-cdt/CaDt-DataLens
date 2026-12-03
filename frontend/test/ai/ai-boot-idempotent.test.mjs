@@ -84,6 +84,11 @@ test('交互绑定集中在 bindPanelInteractions，且由 init 调一次', () =
 });
 
 test('document 级 keydown 只有一处全局注册（Esc / 快捷键的地基）', () => {
+    // 2026-12-03 起面板内自管的小浮层 Esc 监听搬进 panel/ai-panel-popover-bindings.ts，
+    // 所以计数要**跨这两个文件合计**——只看主文件会让守卫在搬家后静默失效（计数从 1 变 0）。
+    const popover = read('../../src/ai/panel/ai-panel-popover-bindings.ts');
     const hits = [...panel.matchAll(/document\.addEventListener\('keydown'/g)];
-    assert.ok(hits.length <= 1, 'document 级 keydown 多于一处会重复处理同一次按键');
+    const popoverHits = [...popover.matchAll(/addEventListener\('keydown'/g)];
+    assert.equal(hits.length + popoverHits.length, 1, 'document 级 keydown 必须且只能有一处');
+    assert.equal(hits.length, 0, '主文件不该再有 document keydown（已迁到 popover 绑定模块）');
 });

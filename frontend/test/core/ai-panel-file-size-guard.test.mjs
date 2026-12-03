@@ -286,7 +286,22 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 13,715 → 13,670（2026-12-03 会话回退）：rewindToMessage（89 行，**安全路径**）搬进
 // session/ai-session-rewind.ts（13 例行为测试：忙则拒 / 拿不到写权就放弃 / 重读后按 _mid
 // 重新定位 / 定位失败绝不按旧下标裁 / 截断→落盘→重绘→finally 释放的固定顺序）。
-const PANEL_BASELINE_LINES = 13670;
+// 13,670 → 13,645（2026-12-03 面板头部绑定，bindPanelInteractions 第 1 组）：
+// 头部与新建会话操作条的 13 处点击绑定搬进 panel/ai-panel-chrome-bindings.ts
+// （13 例行为测试：悬浮窗关闭的两条分岔 / ⌄ 在按钮内部且有键盘可达性）。
+// 13,645 → 13,611（2026-12-03 第 2 组）：头顶气片 12 条绑定 → panel/ai-panel-chip-bindings.ts
+// （15 键）+ 统计/上下文/额度弹层 9 条绑定与两个 document 监听 → panel/ai-panel-popover-bindings.ts
+// （10 键），共 22 例行为测试。这两个模块接手了原在主文件的两处 document 级监听，
+// 守卫也同步改为跨文件合计（否则搬家后计数归零、守卫静默失效）。
+// 13,611 → 13,586（2026-12-03 组合工厂 B1·panel 域）：三个气片/弹层绑定工厂的装配、消息区
+// 绑定、面板级右键菜单、回底按钮、尺寸拖拽手柄一起搬进 compose/panel-factory.ts。
+// 净减只有 25：端口对象本身约 110 行，替换掉的装配约 110 行——这批的收益是**形态验证**
+// （第一个工厂，deps 契约守卫同步扩到 *Ports），不是行数。
+// 13,586 → 13,581（2026-12-03 组合工厂 B2·chat 域装配）：七个消息渲染/操作模块的装配
+// 搬进 compose/chat-factory.ts（端口 25 键）。净减同样只有 5：这批模块的 deps 本来就短，
+// 端口定义把省下的行吃掉了。**这是组合工厂路线的真实节奏**——装配搬家本身不赚行数，
+// 它赚的是「后续把函数体搬进工厂时不再需要逐键声明 deps」，函数体那步才是净减来源。
+const PANEL_BASELINE_LINES = 13581;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

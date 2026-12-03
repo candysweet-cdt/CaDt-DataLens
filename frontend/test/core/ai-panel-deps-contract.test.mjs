@@ -19,15 +19,37 @@
 //   守卫会变成静默空转——那比没有守卫更糟。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync, statSync} from 'node:fs';
+import {readFileSync, readdirSync, statSync, existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 const PANEL = join(SRC, 'ai', 'ai-panel.js');
 const AI_DIR = join(SRC, 'ai');
-// 当前实测核对 20+ 个调用点；低于这个数说明扫描坏了（不是「刚好没东西可查」）
-const MIN_CHECKED = 15;
+// 组合工厂改造（2026-12）：工厂调用点从「只在 ai-panel.js」扩到「ai-panel.js + compose/*.ts」。
+// 若仍只扫主文件，搬进工厂的调用点会整片逃过对账——主文件的受检数会掉，而下限只是下限、
+// 不是覆盖面，掉到下限之上就静默放过了。新增工厂文件不需要改这里（按目录扫）。
+const COMPOSE_DIR = join(AI_DIR, 'compose');
+// 2026-12-03 实测：主文件 72 个受检调用点。低于 60 说明扫描坏了或调用点被搬到扫描范围外。
+const MIN_CHECKED = 60;
+
+/** 需要扫描调用点的文件：主文件 + 组合工厂（目录不存在时只有主文件）。 */
+function callSiteFiles() {
+    const files = [PANEL];
+    if (existsSync(COMPOSE_DIR)) {
+        for (const name of readdirSync(COMPOSE_DIR)) {
+            if (name.endsWith('.ts') && !name.endsWith('.d.ts') && !name.endsWith('.test.ts')) {
+                files.push(join(COMPOSE_DIR, name));
+            }
+        }
+    }
+    return files;
+}
+
+/** 相对 src/ 的展示路径（报错信息用）。 */
+function relOf(file) {
+    return file.slice(SRC.length).replace(/\\/g, '/');
+}
 
 /** 判断 `/` 是正则字面量的开始还是除号/注释（按前一个有效字符猜，与各类词法器同法）。 */
 function isRegexStart(text, index) {
@@ -142,10 +164,13 @@ function collectFactories(file) {
     const raw = readFileSync(file, 'utf8');
     const code = strip(raw);
     const out = [];
-    for (const m of raw.matchAll(/export function (create[A-Za-z0-9_]+)\s*\(\s*deps\s*:\s*([A-Za-z0-9_]+)\s*\)/g)) {
+    // 组合工厂的签名是 `createXxxDomain(ports: XxxPorts)`：参数名不同、类型后缀不同，
+    // 但对账口径完全一样（都是「调用点必须给全必填键」）。只认 Deps 会让新工厂整片裸奔——
+    // 而 ai-panel.js 是 JS（checkJs:false），键名抄错连 typecheck 都不报。
+    for (const m of raw.matchAll(/export function (create[A-Za-z0-9_]+)\s*\(\s*(deps|ports)\s*:\s*([A-Za-z0-9_]+)\s*\)/g)) {
         const name = m[1];
-        const typeName = m[2];
-        if (!/Deps$/.test(typeName)) continue; // Dict / Record / 共享 ctx 不是契约
+        const typeName = m[3];
+        if (!/(Deps|Ports)$/.test(typeName)) continue; // Dict / Record / 共享 ctx 不是契约
         const decl = new RegExp('(?:type|interface)\\s+' + typeName + '\\s*=?').exec(code);
         if (!decl) continue;
         const brace = code.indexOf('{', decl.index);
@@ -159,7 +184,7 @@ function collectFactories(file) {
     return out;
 }
 
-/** 取 ai-panel.js 里某个工厂的全部「对象字面量实参」调用点。 */
+/** 取一段代码里某个工厂的全部「对象字面量实参」调用点。 */
 function callSitesOf(panelCode, factoryName) {
     const sites = [];
     const re = new RegExp('\\b' + factoryName + '\\s*\\(', 'g');
@@ -175,34 +200,37 @@ function callSitesOf(panelCode, factoryName) {
     return sites;
 }
 
-test('ai-panel.js 的工厂调用点必须给全 deps 类型声明的必填键', () => {
-    const panelCode = strip(readFileSync(PANEL, 'utf8'));
+test('工厂调用点必须给全 deps 类型声明的必填键（主文件 + 组合工厂）', () => {
+    const sources = callSiteFiles().map((file) => ({label: relOf(file), code: strip(readFileSync(file, 'utf8'))}));
     const problems = [];
     let checked = 0;
     let factoriesWithCall = 0;
     for (const file of listAiSources()) {
         for (const factory of collectFactories(file)) {
-            const sites = callSitesOf(panelCode, factory.name);
-            if (!sites.length) continue;
-            factoriesWithCall += 1;
-            for (const site of sites) {
-                checked += 1;
-                const missing = factory.keys.filter((key) => !factory.optional.has(key) && !site.keys.includes(key));
-                if (missing.length) {
-                    problems.push(factory.name + '（ai-panel.js:' + site.line + '，契约 ' + factory.typeName + '）缺必填键：'
-                        + missing.join(', ') + '  ← 检查是否拼错或漏传');
+            let sites = 0;
+            for (const src of sources) {
+                for (const site of callSitesOf(src.code, factory.name)) {
+                    sites += 1;
+                    checked += 1;
+                    const missing = factory.keys.filter((key) => !factory.optional.has(key) && !site.keys.includes(key));
+                    if (missing.length) {
+                        problems.push(factory.name + '（' + src.label + ':' + site.line + '，契约 ' + factory.typeName + '）缺必填键：'
+                            + missing.join(', ') + '  ← 检查是否拼错或漏传');
+                    }
                 }
             }
+            if (sites) factoriesWithCall += 1;
         }
     }
     assert.deepEqual(problems, [], '工厂调用点与 deps 契约不一致：\n' + problems.join('\n'));
     // 诊断走 stderr（测试路径不许往 stdout 写纯文本，见 AGENTS.md「错误处理」）
-    process.stderr.write('[deps-contract] 核对 ' + checked + ' 个调用点 / ' + factoriesWithCall + ' 个契约工厂\n');
+    process.stderr.write('[deps-contract] 核对 ' + checked + ' 个调用点 / ' + factoriesWithCall + ' 个契约工厂'
+        + '（扫描 ' + sources.length + ' 个文件）\n');
     assert.ok(checked >= MIN_CHECKED,
         '只核对了 ' + checked + ' 个调用点（下限 ' + MIN_CHECKED + '）：deps 契约守卫退化成空转了'
-        + '（正则漂移或目录改名？），这比没有守卫更危险——修扫描，不要下调下限。');
-    assert.ok(factoriesWithCall >= 10,
-        '只找到 ' + factoriesWithCall + ' 个在面板里被构造的契约工厂，低于预期（10）：同样说明扫描坏了。');
+        + '（正则漂移、目录改名，或调用点被搬到了扫描范围外）——修扫描，不要下调下限。');
+    assert.ok(factoriesWithCall >= 40,
+        '只找到 ' + factoriesWithCall + ' 个被构造的契约工厂，低于预期（40）：同样说明扫描坏了。');
 });
 
 // ── 第二层：bundle 透传必须用展开形式 ────────────────────────────────────────────────

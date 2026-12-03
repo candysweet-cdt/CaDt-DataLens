@@ -51,7 +51,9 @@ test('「新建会话」按钮内部右侧有 ⌄（选工作区），且是 spa
 
 test('⋯ 按钮绑定 showNewSessionMenu，菜单里给出临时会话入口', () => {
     assert.match(panel, /const sessionActionNewMoreBtn = document\.getElementById\('ai-session-action-more'\);/);
-    assert.match(panel, /if \(sessionActionNewMoreBtn\) \{\s*\n\s*sessionActionNewMoreBtn\.addEventListener\('click', \(\) => \{\s*\n\s*ensureOpen\(\);\s*\n\s*showNewSessionMenu\(\);/);
+    // 2026-12-03：⋯ 的点击绑定搬进 panel/ai-panel-chrome-bindings.ts（bindPanelInteractions 分批搬）
+    const chrome = read('../../src/ai/panel/ai-panel-chrome-bindings.ts');
+    assert.match(chrome, /if \(nodes\.sessionActionNewMoreBtn\) \{\s*\n\s*nodes\.sessionActionNewMoreBtn\.addEventListener\('click', \(\) => \{\s*\n\s*deps\.ensureOpen\(\);\s*\n\s*deps\.sessionActions\.showMenu\(\);/);
     const menu = sliceFunction(panel, 'function showNewSessionMenu()');
     assert.match(menu, /label: '新建临时会话'/);
     assert.match(menu, /action: \(\) => \{ ensureOpen\(\); newTempSession\(\); \}/);

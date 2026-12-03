@@ -102,6 +102,20 @@ const BASELINES = {
     // 日志对照与重读是**平铺的两个键**：它们来自 sessionStore，但塞成 logStore 对象会被
     // 兄弟域棘轮判成「整域依赖」（按 *Store$ 名字识别），而这里只要两个具体能力
     'session/ai-session-rewind.ts': {keys: 13, render: 5, sibling: 0},
+    // 面板头部与新建会话操作条的点击绑定：12 键。渲染回调 0（只挂监听），兄弟域 0
+    // （dialogs / sideWindow / sessionActions 是三个窄口对象，名字不撞 Mod$|Guard$|Quota$|Store$）
+    'panel/ai-panel-chrome-bindings.ts': {keys: 12, render: 0, sibling: 0},
+    // 组合工厂（2026-12 B1/B2）：端口是分组对象（el / nodes / windowCtl / dialogs / menus…），
+    // 键数按顶层算。渲染回调 0——工厂只把宿主刷新出口原样传给子模块，自己不指挥 DOM；
+    // 兄弟域 0——端口里的对象名字是 windowCtl / sessionActions / popovers 这类动作组，
+    // 不是整域对象（不撞 Mod$|Guard$|Quota$|Store$）
+    'compose/panel-factory.ts': {keys: 14, render: 0, sibling: 0},
+    'compose/chat-factory.ts': {keys: 25, render: 0, sibling: 0},
+    // 头顶气片绑定：15 键。渲染回调 0，兄弟域 0（全是动作转调 + 一个会话查询）
+    'panel/ai-panel-chip-bindings.ts': {keys: 15, render: 0, sibling: 0},
+    // 统计 / 上下文 / 额度弹层 + 两个 document 级监听：10 键。渲染回调 0
+    // （quota / statsPop / ctxPop / changesPop 是四个窄口对象，名字不撞 Mod$|Guard$|Quota$|Store$）
+    'panel/ai-panel-popover-bindings.ts': {keys: 10, render: 0, sibling: 0},
     // 前台会话切换：18 键（端口收口后：seq / sessions / hydrate / workspace / drafts /
     // session / ui / sideChat / pendingSwitch / pendingEdit / chipsPop + 7 个宿主动作）。
     // 渲染回调 0：上一版的 6 个 set* / render* 平铺键已并进 ui 端口与 session 端口，
@@ -230,7 +244,10 @@ function scan() {
         const text = readFileSync(file, 'utf8');
         const rel = relative(SRC, file).replace(/\\/g, '/');
         const keys = [];
-        for (const m of text.matchAll(/export type [A-Za-z]+Deps = \{/g)) {
+        // 组合工厂的端口类型是 `XxxPorts`（签名 `createXxx(ports: XxxPorts)`）：与 Deps 是同一类
+        // 契约（键数 / 渲染回调 / 兄弟域对象都该被棘轮管）。只认 Deps 会让新工厂整片裸奔——
+        // 与 deps-contract 那次扩口径同源（2026-12-03 组合工厂 B1/B2）。
+        for (const m of text.matchAll(/export type [A-Za-z]+(?:Deps|Ports) = \{/g)) {
             keys.push(...depsKeys(text, m.index + m[0].length - 1));
         }
         if (keys.length) found.set(rel, keys);

@@ -35,8 +35,11 @@ test('视觉：横幅由 updateSendState 统一驱动，textarea 只读、按钮
     assert.match(sync, /el\.archivedBanner\.classList\.toggle\('hidden', !on\)/);
     assert.match(sync, /el\.composer\.classList\.toggle\('is-archived', on\)/);
     assert.match(sync, /el\.input\.readOnly = on/);
-    assert.match(panel, /if \(el\.unarchiveBtn\) el\.unarchiveBtn\.addEventListener\('click'/);
-    assert.match(panel, /archiveSession\(session, false\)/);
+    // 2026-12-03：取消归档按钮的绑定搬进 panel/ai-panel-chip-bindings.ts（bindPanelInteractions 分批搬）
+    const chip = read('../../src/ai/panel/ai-panel-chip-bindings.ts');
+    assert.match(chip, /if \(el\.unarchiveBtn\) el\.unarchiveBtn\.addEventListener\('click'/);
+    assert.match(chip, /archiveSession\(session, false\)/);
+    assert.match(panel, /archiveSession: \(session, archived\) => archiveSession\(session, archived\)/, '宿主必须把取消归档接到真实实现');
 });
 
 test('入口：归档会话的编辑动作收起，改写动作（重试/重新生成/回退/分支）全部禁用', () => {
