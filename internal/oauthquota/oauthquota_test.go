@@ -65,7 +65,7 @@ func TestSealPasswordJWE(t *testing.T) {
 	setJWKSCache("https://test.jwks", mustParseKeys(t, doc))
 
 	p := Provider{EncKeyID: "test-key", JWKSURL: "https://test.jwks"}
-	sealed, err := sealPassword("my-password", p)
+	sealed, err := sealPassword("my-password", p, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestSealPasswordJWE(t *testing.T) {
 	}
 	// 换 kid 必须报找不到 key
 	p.EncKeyID = "missing"
-	if _, err := sealPassword("x", p); err == nil {
+	if _, err := sealPassword("x", p, false); err == nil {
 		t.Fatal("换错 kid 应该报错")
 	}
 }

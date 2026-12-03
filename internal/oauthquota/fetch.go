@@ -55,6 +55,10 @@ func sameOrigin(target, origin string) bool {
 }
 
 func fetch(p Provider, target string, retried bool) (FetchResult, error) {
+	useProxy := false
+	if stored, err := LoadCredential(p.ID); err == nil {
+		useProxy = stored.UseProxy
+	}
 	token, err := freshAccessToken(p)
 	if err != nil {
 		return FetchResult{Error: err.Error()}, nil
@@ -66,7 +70,7 @@ func fetch(p Provider, target string, retried bool) (FetchResult, error) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", p.UserAgent)
-	resp, err := (&http.Client{Timeout: requestTimeout}).Do(req)
+	resp, err := newHTTPClient(requestTimeout, useProxy).Do(req)
 	if err != nil {
 		return FetchResult{Error: err.Error()}, nil
 	}
@@ -110,6 +114,7 @@ type StatusResult struct {
 	CanRenew  bool   `json:"canRenew"` // 有 refresh token：到期会自动续期，不需要重登
 	Username  string `json:"username,omitempty"`
 	ExpiresAt int64  `json:"expiresAt,omitempty"` // 当前 access token 到期时间（会自动续，不是重登期限）
+	UseProxy  bool   `json:"useProxy"`            // 当前是否走系统代理
 	Error     string `json:"error,omitempty"`
 }
 
@@ -152,7 +157,22 @@ func Status(providerID string) (StatusResult, error) {
 		CanRenew:  stored.RefreshToken != "",
 		Username:  stored.Username,
 		ExpiresAt: stored.ExpiresAt,
+		UseProxy:  stored.UseProxy,
 	}, nil
+}
+
+// SetProxy 切换是否走系统代理（企业内网等必须走代理的场景）。
+func SetProxy(providerID string, useProxy bool) error {
+	stored, err := LoadCredential(providerID)
+	if err != nil {
+		if errors.Is(err, ErrNoCredential) {
+			// 没登录过也允许设置（下次登录时生效）
+			return SaveCredential(providerID, storedGrant{UseProxy: useProxy})
+		}
+		return err
+	}
+	stored.UseProxy = useProxy
+	return SaveCredential(providerID, stored)
 }
 
 func Logout(providerID string) error {

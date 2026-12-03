@@ -15,11 +15,15 @@ import (
 
 // storedGrant 是落盘形态：refresh token 是长期凭据，access token 只是顺带缓存。
 // 用户名也存（续期失败需要提示重新登录时显示是谁）。密码永不落盘。
+// UseProxy 控制是否走系统代理（默认 false = 直连）：SenseCore 是国内服务直连更稳，
+// 且 OAuth refresh token 绑定签发时的网络环境，走代理改出口 IP 会被 Hydra 判成
+// 凭据盗用而吊销 token。企业内网等必须走代理的场景可手动开启。
 type storedGrant struct {
 	Username     string `json:"username"`
 	AccessToken  string `json:"accessToken"`
 	RefreshToken string `json:"refreshToken"`
 	ExpiresAt    int64  `json:"expiresAt"` // unix seconds
+	UseProxy     bool   `json:"useProxy"`  // 默认 false = 禁用系统代理
 }
 
 const sealedPrefix = "enc:v1:"

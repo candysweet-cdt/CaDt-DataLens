@@ -36,8 +36,9 @@ func newClient(p Provider) (*http.Client, error) {
 		return nil, err
 	}
 	return &http.Client{
-		Jar:     jar,
-		Timeout: requestTimeout,
+		Jar:        jar,
+		Timeout:    requestTimeout,
+		Transport:  noProxyTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse // 手工跟，跨主机且要扫 body
 		},
@@ -148,7 +149,12 @@ func followUntil(client *http.Client, start string, wanted *regexp.Regexp, p Pro
 
 // Login 用账号密码登录 SenseNova 控制台，返回 access/refresh token 对。
 // 密码经 JWKS 公钥封成 JWE 后发出，明文不写日志、不落盘；本函数只发这一处 POST。
+// useProxy 从已存凭据读（首次登录时凭据可能不存在，按 false 直连）。
 func Login(p Provider, username, password string) (grant, error) {
+	useProxy := false
+	if stored, err := LoadCredential(p.ID); err == nil {
+		useProxy = stored.UseProxy
+	}
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
 		return grant{}, errors.New("账号与密码不能为空")
@@ -184,7 +190,7 @@ func Login(p Provider, username, password string) (grant, error) {
 		return grant{}, errors.New("没有 login_challenge")
 	}
 
-	sealed, err := sealPassword(password, p)
+	sealed, err := sealPassword(password, p, useProxy)
 	if err != nil {
 		return grant{}, fmt.Errorf("密码加密失败：%w", err)
 	}
@@ -238,24 +244,29 @@ func Login(p Provider, username, password string) (grant, error) {
 		"client_id":     {p.ClientID},
 		"redirect_uri":  {p.RedirectURI},
 		"scope":         {p.Scope},
-	})
+	}, useProxy)
 }
 
 // Refresh 用 refresh token 换新 token 对（Hydra 会轮转 refresh token，必须回写新值）。
+// useProxy 从已存凭据读（续期时凭据一定存在）。
 func Refresh(p Provider, refreshToken string) (grant, error) {
 	if strings.TrimSpace(refreshToken) == "" {
 		return grant{}, errors.New("没有 refresh token")
+	}
+	useProxy := false
+	if stored, err := LoadCredential(p.ID); err == nil {
+		useProxy = stored.UseProxy
 	}
 	return exchangeToken(p, url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {refreshToken},
 		"client_id":     {p.ClientID},
 		"scope":         {p.Scope},
-	})
+	}, useProxy)
 }
 
-func exchangeToken(p Provider, form url.Values) (grant, error) {
-	client := &http.Client{Timeout: requestTimeout}
+func exchangeToken(p Provider, form url.Values, useProxy bool) (grant, error) {
+	client := newHTTPClient(requestTimeout, useProxy)
 	req, err := http.NewRequest(http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return grant{}, err

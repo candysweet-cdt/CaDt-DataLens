@@ -37,6 +37,14 @@ func (s *Service) AIOAuthQuotaStatus(providerID string) StatusResult {
 	return result
 }
 
+// AIOAuthQuotaSetProxy 切换是否走系统代理（企业内网等必须走代理的场景）。
+func (s *Service) AIOAuthQuotaSetProxy(providerID string, useProxy bool) string {
+	if err := SetProxy(providerID, useProxy); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 // AIOAuthQuotaLogout 清除指定 provider 的凭据。
 func (s *Service) AIOAuthQuotaLogout(providerID string) string {
 	if err := Logout(providerID); err != nil {

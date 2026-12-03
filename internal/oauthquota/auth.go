@@ -83,6 +83,31 @@ const (
 	tokenSkewSeconds = 120 // token 至少再活 2 分钟才算新鲜
 )
 
+// noProxyTransport 是禁用代理的共享 Transport：SenseCore 是国内服务，直连更稳，
+// 且 OAuth refresh token 绑定签发时的网络环境，走代理（Clash 等改出口 IP）会被
+// Hydra 判成凭据盗用而吊销 token，返回 invalid_grant（HTTP 400）。
+// 这里显式把 Proxy 设为 nil，绕开 http.Client 零值默认读系统代理的行为。
+var noProxyTransport = &http.Transport{
+	Proxy: nil,
+}
+
+// systemProxyTransport 走系统代理（读环境变量 + 系统设置），供企业内网等必须走代理的场景。
+var systemProxyTransport = &http.Transport{
+	Proxy: http.ProxyFromEnvironment,
+}
+
+// newHTTPClient 返回一个 HTTP client，按 useProxy 决定是否走系统代理。
+func newHTTPClient(timeout time.Duration, useProxy bool) *http.Client {
+	transport := noProxyTransport
+	if useProxy {
+		transport = systemProxyTransport
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+	}
+}
+
 var (
 	loginChallengeRe = regexp.MustCompile(`[?&]login_challenge=`)
 	authCodeRe       = regexp.MustCompile(`[?&]code=`)
@@ -159,11 +184,11 @@ func randomNonce() (string, error) {
 	return b64url(raw), nil
 }
 
-func fetchJWKS(endpoint string) ([]jwksKey, error) {
+func fetchJWKS(endpoint string, useProxy bool) ([]jwksKey, error) {
 	if entry := jwksCacheFor(endpoint); entry != nil {
 		return entry.keys, nil
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newHTTPClient(15*time.Second, useProxy)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -197,8 +222,8 @@ func fetchJWKS(endpoint string) ([]jwksKey, error) {
 // sealPassword 把密码封成平台 IAM 接受的 5 段紧凑 JWE：
 // RSA-OAEP(SHA-1) 包 AES-256 key + A256GCM 加密密码，AAD 是 protected header 的
 // base64url 段（RFC 7516 §5.1 step 14，不是 JSON 原文）。
-func sealPassword(password string, p Provider) (string, error) {
-	keys, err := fetchJWKS(p.JWKSURL)
+func sealPassword(password string, p Provider, useProxy bool) (string, error) {
+	keys, err := fetchJWKS(p.JWKSURL, useProxy)
 	if err != nil {
 		return "", err
 	}
