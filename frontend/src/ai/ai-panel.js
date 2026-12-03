@@ -2484,11 +2484,6 @@ export function createAIPanel(options) {
     }
 
     // 当前激活的模型条目（激活账号下按 activeModelId 精确匹配，缺省首条目）。
-    function activeModelEntry() {
-        const profile = activeProfile();
-        return profile ? modelEntryOf(profile, config.activeModelId) : null;
-    }
-
     // ---------- 会话级模型 ----------
     // 选择属于会话（随会话持久化），没选过的回落窗口默认；解析本体与 fallback 语义见 ai-session-model-ref.ts。
     function sessionModelRef(session) {
@@ -2543,23 +2538,6 @@ export function createAIPanel(options) {
 
     // 激活账号的旧字段镜像 = 激活条目；写盘前同步（cfgWriter.save），
     // 旧版本 exe 回滚后仍能读到与保存时一致的一份可用配置。
-    function syncActiveMirror() {
-        const profile = activeProfile();
-        const entry = activeModelEntry();
-        if (!profile || !entry) return;
-        profile.model = entry.model;
-        profile.maxTokens = entry.outputWindow;
-        profile.contextWindow = entry.contextWindow;
-        profile.reasoningEffort = entry.reasoningEffort;
-        profile.thinking = entry.thinking;
-        profile.thinkingBudget = entry.thinkingBudget;
-    }
-
-    function providerLabel(profile) {
-        return profile && profile.provider === 'anthropic' ? '/v1/messages'
-            : (profile && profile.provider === 'responses' ? '/responses' : '/chat/completions');
-    }
-
     function promptById(id) {
         return config.prompts.find((prompt) => prompt.id === id) || null;
     }
@@ -4365,11 +4343,6 @@ export function createAIPanel(options) {
     const toggleCtxPop = (...args) => usageMod.toggleCtxPop(...args);
     const sessionUsageTotals = (...args) => usageMod.sessionUsageTotals(...args);
 
-    function isStreamingMessage(session, index) {
-        const live = session ? streamOf(session.id) : null;
-        return !!(live && index === session.messages.length - 1);
-    }
-
 
     // ---------- 会话消息导航滑轨（session rail） ----------
     // 控制器在 session-outline.js：数据快照 / 视口吸附 / 跳转与高亮通知。
@@ -4394,10 +4367,6 @@ export function createAIPanel(options) {
             snapshot: () => outlineMod.snapshot(),
             onJump: (index) => outlineMod.jumpTo(index),
         });
-    }
-
-    function sessionOutlineSnapshot() {
-        return outlineMod.snapshot();
     }
 
     function scheduleOutlineSync() {
@@ -5348,18 +5317,6 @@ export function createAIPanel(options) {
 
     // 读不到文件时的自解释错误（纯逻辑在 ai-path-hints.js）：确认不存在 + 同名文件在
     // 工作区其它目录的位置，让模型一轮就改对路径（最常见：把 test/ 镜像位猜成 src/）。
-    async function readFileMissingHint(err, inputPath, absPath, ctx) {
-        return missingFileHint(err, inputPath, absPath, {
-            findFiles: backend.FindFiles ? (root, pattern, max) => backend.FindFiles(root, pattern, max) : null,
-            resolveRoot: async () => {
-                const resolved = await resolveScanRoot(ctx, 'glob', '');
-                return resolved.ok ? resolved.path : '';
-            },
-            redact: redactToolText,
-            session: ctx && ctx.session,
-        });
-    }
-
     // 视频附件/ read_video 的读取通道：Go 侧 ReadVideoAsDataURL（mp4 白名单 + ftyp 魔数 + 16 MB 上限）
     async function readVideoFile(path) {
         if (!backend.ReadVideoAsDataURL) throw new Error('当前版本不支持读取视频');
@@ -5687,12 +5644,6 @@ export function createAIPanel(options) {
         } catch (e) {
             return [];
         }
-    }
-
-    function memoryFileName(value) {
-        const name = String(value == null ? '' : value).trim();
-        if (!MEMORY_NAME_RULE.test(name) || name.includes('..')) throw new Error('记忆文件名无效（仅允许安全字符且以 .md 结尾）');
-        return name;
     }
 
     // ---------- 行 diff 与写审批 ----------
@@ -10240,10 +10191,6 @@ async function requestApproval(session, toolMessage, info) {
 
     // ---------- 常用消息操作 ----------
 
-    function findMessageWrap(index) {
-        return el.messages.querySelector('.ai-msg[data-ai-idx="' + index + '"]');
-    }
-
     function copyMessage(message) {
         if (!message) return;
         // 用户消息只复制正文：开头的 <system-reminder> 环境块是宿主注入的每轮状态
@@ -10485,40 +10432,6 @@ async function requestApproval(session, toolMessage, info) {
         renderSessionList();
         switchSession(branch.id, 'fork');
         flash('已在新对话中分支（复制 ' + branch.messages.length + ' 条消息）');
-    }
-
-    function editLast() {
-        const session = currentSession();
-        if (!session || streamOf(session.id)) return;
-        const userIndex = lastUserIndex(session);
-        if (userIndex < 0) return;
-        const message = session.messages[userIndex];
-        if (!el.input) return;
-        // 环境块（<system-reminder>）不进输入框：编辑重发时按最新状态重新生成
-        const parsedReminder = splitTurnReminderPrefix(message.content);
-        const parsedQuote = splitQuotePrefix(parsedReminder.body);
-        el.input.value = parsedQuote.quotes.length ? parsedQuote.body : parsedReminder.body;
-        // 引用还原成附件条：编辑重发时不把 <quote> 标记原文暴露在输入框里。
-        // 走 addAttachment 让 chip 拿到稳定 id，否则移除按钮会连带删掉所有无 id 附件。
-        setAttachments(attachmentsFromImages(message.images).concat(attachmentsFromVideos(message.videos)));
-        for (const quote of parsedQuote.quotes) {
-            addAttachment({
-                kind: AI_QUOTE_KIND,
-                label: quoteChipLabel(quote),
-                source: quote.source,
-                index: quote.index,
-                scope: quote.scope,
-                content: quote.text,
-            });
-        }
-        renderAttachments();
-        pendingEdit = {index: userIndex, sessionId: session.id};
-        resizeInput();
-        updateSendState();
-        if (el.hint) el.hint.textContent = '编辑中：发送将从这条消息重新开始';
-        el.input.focus();
-        const end = el.input.value.length;
-        el.input.setSelectionRange(end, end);
     }
 
     // ---------- 用户消息原地编辑（正文 + 图片/视频/文件/引用附件就地增删） ----------
@@ -11708,10 +11621,6 @@ async function requestApproval(session, toolMessage, info) {
     });
 
     // 压缩转录与请求组装已归位 ai-compact.js（主会话与子代理共用一份）
-    function compactTranscript(session) {
-        return compactTranscriptOf(session);
-    }
-
     // 压缩生命周期（发起 → 等写盘 → 租约 / 重读 → 请求 → 收尾结算）在
     // ai/session/ai-compact-flow.ts（S7）。这里只留接线与薄转发。
     // deps 一律箭头透传：flushMessageQueue / flushAgentNotices / updateComposerTakeover
@@ -13948,7 +13857,6 @@ async function requestApproval(session, toolMessage, info) {
     const handleSubEvent = (...args) => subagentsMod.handleSubEvent(...args);
     const stopSubAgentsOf = (...args) => subagentsMod.stopSubAgentsOf(...args);
     const subAgents = subagentsMod.subAgents;
-    const subAgentRecords = subagentsMod.subAgentRecords;
     const dropSubAgentRecordsOf = (...args) => subagentsMod.dropSubAgentRecordsOf(...args);
     const handleSubCompactEvent = (...args) => subagentsMod.handleSubCompactEvent(...args);
     const subCompacts = subagentsMod.subCompacts;

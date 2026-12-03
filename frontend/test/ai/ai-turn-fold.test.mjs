@@ -93,7 +93,12 @@ test('轮次折叠：续段收起不占位，展开与首段同缩进', () => {
 test('分支会话：标题派生自母会话，不留成「新会话」', () => {
     const panel = read('ai/ai-panel.js');
     const start = panel.indexOf('function branchSessionAt');
-    const block = panel.slice(start, panel.indexOf('function editLast', start));
+    assert.notEqual(start, -1, '找不到 branchSessionAt');
+    // 终点锚点：2026-12-03 起 editLast（零引用的旧「编辑最后一条」入口）已删除，
+    // 改用紧随其后的 canInlineEdit 别名行。锚点失效会静默切成「到文件末尾」。
+    const end = panel.indexOf('const canInlineEdit', start);
+    assert.notEqual(end, -1, '切片终点锚点失效（canInlineEdit 不在 branchSessionAt 之后）');
+    const block = panel.slice(start, end);
     assert.ok(block.length > 100, 'branchSessionAt 源码切片失效');
     // 派生标题必须真的传给 createSessionData，而不是再调一次空的
     assert.match(block, /createSessionData\(sourceTitle \? '分支 · ' \+ sourceTitle : '分支'\)/,

@@ -248,9 +248,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 15,527 → 14,895（2026-12-03 第二阶段后半）：群成员工具 145 行 → ai-group-member-tools.ts；
 // 审批结果文案与审计参数 → approval/decide-result.ts；写入 / 删除执行协调各 205 / 170 行 →
 // tools/ai-write-exec.ts / ai-delete-exec.ts；el 的 94 键 DOM 引用表 96 行 →
-// panel/ai-dom-refs.ts；59 个零引用转发别名（模块化残留，守卫见 no-dead-aliases.test.mjs）。
-// 六批合计 −635。
-const PANEL_BASELINE_LINES = 14892;
+// panel/ai-dom-refs.ts；59 个零引用转发别名 + 11 项零引用死函数/状态（模块化残留，
+// 守卫见 no-dead-aliases.test.mjs）。七批合计 −728。
+const PANEL_BASELINE_LINES = 14799;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
