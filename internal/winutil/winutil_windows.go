@@ -31,10 +31,15 @@ var (
 // attachParentProcess 是 AttachConsole 的伪参数（ATTACH_PARENT_PROCESS）。
 const attachParentProcess = uintptr(0xFFFFFFFF)
 
-func bindStdHandle(handle uint32, name string) *os.File {
+func bindStdHandle(current *os.File, handle uint32, name string) *os.File {
 	h, err := windows.GetStdHandle(handle)
 	if err != nil || h == 0 || h == windows.InvalidHandle {
 		return nil
+	}
+	// Go 启动时已经封装了继承的标准句柄。复用该对象，避免两份 os.File 共享
+	// 同一个可关闭的句柄，导致旧对象被 GC 回收时把新对象正在用的句柄关掉。
+	if current != nil && current.Fd() == uintptr(h) {
+		return current
 	}
 	return os.NewFile(uintptr(h), name)
 }
@@ -42,8 +47,8 @@ func bindStdHandle(handle uint32, name string) *os.File {
 // AttachParentConsole 让 GUI 子系统进程在命令行启动时能向父控制台/管道输出。
 // 已存在的重定向句柄优先保留，不能因为 AttachConsole 覆盖掉管道/文件重定向。
 func AttachParentConsole() {
-	out := bindStdHandle(windows.STD_OUTPUT_HANDLE, "stdout")
-	errOut := bindStdHandle(windows.STD_ERROR_HANDLE, "stderr")
+	out := bindStdHandle(os.Stdout, windows.STD_OUTPUT_HANDLE, "stdout")
+	errOut := bindStdHandle(os.Stderr, windows.STD_ERROR_HANDLE, "stderr")
 	if out != nil {
 		os.Stdout = out
 	}
@@ -55,12 +60,12 @@ func AttachParentConsole() {
 	}
 	_, _, _ = procAttachConsole.Call(attachParentProcess)
 	if out == nil {
-		if f := bindStdHandle(windows.STD_OUTPUT_HANDLE, "stdout"); f != nil {
+		if f := bindStdHandle(os.Stdout, windows.STD_OUTPUT_HANDLE, "stdout"); f != nil {
 			os.Stdout = f
 		}
 	}
 	if errOut == nil {
-		if f := bindStdHandle(windows.STD_ERROR_HANDLE, "stderr"); f != nil {
+		if f := bindStdHandle(os.Stderr, windows.STD_ERROR_HANDLE, "stderr"); f != nil {
 			os.Stderr = f
 		}
 	}

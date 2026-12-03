@@ -129,11 +129,12 @@ CaDt-DataLens.exe -g "D:\data\sample.json:42"
 CaDt-DataLens.exe --convert a.json --to yaml
 CaDt-DataLens.exe --convert logs\*.jsonl --to csv --out dist\
 CaDt-DataLens.exe --convert config.yaml --to json --stdout
+CaDt-DataLens.exe --convert config.yaml --to json --stdout > config.json
 ```
 
 - `--to` 支持 json / jsonl / yaml / xml / csv / toml / ini；默认在源文件旁生成同名新扩展名文件。
 - `--out` 为已存在目录时按原文件名批量输出；为文件路径时只允许单个输入。
-- `--stdout` 只输出内容（需要单个输入）；默认拒绝覆盖已有文件，加 `--force` 覆盖。
+- `--stdout` 将单个输入的转换内容写到标准输出，可重定向到文件或传给管道。直接输出到文件时默认拒绝覆盖，加 `--force` 覆盖。
 - 退出码：0 成功、1 转换失败、2 参数错误。
 
 ## 支持的文件类型
