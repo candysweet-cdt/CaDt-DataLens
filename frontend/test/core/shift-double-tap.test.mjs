@@ -178,7 +178,7 @@ test('文案统一为「双击 Shift」，不再出现「连按 3 次」', () =>
     const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'index.html'), 'utf8');
     // 菜单里的快捷键文案跟随当前风格（单一来源，不再写死）
     // 菜单项已迁 shell/menu-items.ts（MB8）
-    const menuSrc = read('shell/menu-items.ts');
+    const menuSrc = read('shell/titlebar/menu-items.ts');
     assert.match(menuSrc, /shortcut: deps\.getShortcut\('edit\.globalSearch', deps\.keymap\(\)\.style\)/);
     // 快捷键表的文案单一来源在 keybindings.js（index.html 只留容器，由它渲染）
     assert.equal(getShortcut('edit.globalSearch'), '双击 Shift');

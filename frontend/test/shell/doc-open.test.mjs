@@ -3,8 +3,8 @@
 // 防止「符号存在但调用崩」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDocOpen} from '../../src/shell/doc-open.ts';
-import {createWorkspaceCrumbs} from '../../src/shell/workspace-crumbs.ts';
+import {createDocOpen} from '../../src/shell/workspace/doc-open.ts';
+import {createWorkspaceCrumbs} from '../../src/shell/workspace/workspace-crumbs.ts';
 
 function makeDocOpenDeps(overrides = {}) {
     const calls = [];

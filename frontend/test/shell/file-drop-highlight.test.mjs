@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {installDropHighlightFallback} from '../../src/shell/file-drop-highlight.ts';
+import {installDropHighlightFallback} from '../../src/shell/drop/file-drop-highlight.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
@@ -125,7 +125,7 @@ test('uninstall 摘监听并清残留', () => {
 
 test('接线：main.js 安装兜底，并在 app-file-drop 处理末尾同步清一次', () => {
     const main = read('main.ts');
-    assert.match(main, /import \{installDropHighlightFallback\} from '\.\/shell\/file-drop-highlight\.ts';/, '引入兜底模块');
+    assert.match(main, /import \{installDropHighlightFallback\} from '\.\/shell\/drop\/file-drop-highlight\.ts';/, '引入兜底模块');
     assert.match(main, /installDropHighlightFallback\(window, document\);/, '启动时安装');
     assert.match(main, /appEvents\.onWindow\('app-file-drop', \(data[^)]*\) => \{/, '事件处理改成函数体（末尾清高亮）');
     // forEach 的回调参数现带类型注解 ((el: any) =>)

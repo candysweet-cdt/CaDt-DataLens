@@ -6,8 +6,8 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
-const quickSrc = read('../../src/shell/quick-switch.ts');
-const quickEntriesSrc = read('../../src/shell/quick-switch-entries.ts');
+const quickSrc = read('../../src/shell/palette/quick-switch.ts');
+const quickEntriesSrc = read('../../src/shell/palette/quick-switch-entries.ts');
 const mainSrc = read('../../src/main.ts');
 const scopeSrc = read('../../src/core/event-scope.ts');
 

@@ -70,7 +70,7 @@ test('裸 workspaceFolder 注入只允许白名单模块', () => {
 test('currentRoot 的单一来源存在且语义正确', () => {
     // currentRoot 已拆到 shell/view-root.js（main.js 超线治理）。
     // 这里检查实现处；下面另有「注入层指向 currentRoot()」的检查仍看 main.js。
-    const vsrc = readFileSync(join(here, '../../src/shell/view-root.ts'), 'utf8');
+    const vsrc = readFileSync(join(here, '../../src/shell/windows/view-root.ts'), 'utf8');
     assert.match(vsrc, /function currentRoot\(\) \{[\s\S]{0,400}?lastFocusedRoot/,
         'currentRoot() 必须同时考虑 lastFocusedRoot（多工作区的聚焦会话仓库）');
     assert.match(vsrc, /isMultiWorkspace\(\)/, 'currentRoot() 必须走 isMultiWorkspace()');
@@ -81,7 +81,7 @@ test('currentRoot 的单一来源存在且语义正确', () => {
 
 test('switchRootLight 在多工作区下不写 workspaceFolder', () => {
     // switchRootLight 已搬 shell/root-switch.ts（2026-12 P1）
-    const rsSrc = readFileSync(join(here, '../../src/shell/root-switch.ts'), 'utf8');
+    const rsSrc = readFileSync(join(here, '../../src/shell/windows/root-switch.ts'), 'utf8');
     const start = rsSrc.indexOf('function switchRootLight(dir');
     assert.ok(start > 0, '找不到 switchRootLight');
     // 只看函数开头一段：harness 守卫必须在写入 workspaceFolder 之前
@@ -102,7 +102,7 @@ test('switchRootLight 在多工作区下不写 workspaceFolder', () => {
 // 修法是入口统一守卫 + currentRoot 多工作区优先，这里锁这两点。
 test('openFolderWorkspace 在多工作区下不写 workspaceFolder', () => {
     // MB4 后 openFolderWorkspace 已拆到 shell/workspace-open.ts，断言改读新模块源码。
-    const wsSrc = readFileSync(join(here, '../../src/shell/workspace-open.ts'), 'utf8');
+    const wsSrc = readFileSync(join(here, '../../src/shell/workspace/workspace-open.ts'), 'utf8');
     const start = wsSrc.indexOf('function openFolderWorkspace(dir: string) {');
     assert.ok(start > 0, '找不到 openFolderWorkspace');
     const head = wsSrc.slice(start, start + 1600);
@@ -120,7 +120,7 @@ test('openFolderWorkspace 在多工作区下不写 workspaceFolder', () => {
 });
 
 test('currentRoot 在多工作区下优先于 workspaceFolder（防脏值凌驾）', () => {
-    const vsrc = readFileSync(join(here, '../../src/shell/view-root.ts'), 'utf8');
+    const vsrc = readFileSync(join(here, '../../src/shell/windows/view-root.ts'), 'utf8');
     const start = vsrc.indexOf('function currentRoot() {');
     assert.ok(start > 0, '找不到 currentRoot');
     const head = vsrc.slice(start, start + 600);
@@ -191,7 +191,7 @@ test('分组内新建会话用 viewRoot 判跨区，不用 windowWorkspacePath',
 // 实测 bug：从无工作区会话切回**同根**的普通会话时，applyViewRoot 的同根短路提前 return，
 // orphan 停在 true 没被重置 → 标题栏一直挂着提示（树 / git / 分组都正确，只有它错）。
 test('applyViewRoot 同根短路必须重置 orphan', () => {
-    const vsrc = readFileSync(join(here, '../../src/shell/view-root.ts'), 'utf8');
+    const vsrc = readFileSync(join(here, '../../src/shell/windows/view-root.ts'), 'utf8');
     const start = vsrc.indexOf('function applyViewRoot(root: string, opts?: { logEmpty?: boolean; } | null | undefined): boolean {');
     assert.ok(start > 0, '找不到 applyViewRoot');
     const head = vsrc.slice(start, start + 1000);
@@ -205,7 +205,7 @@ test('applyViewRoot 同根短路必须重置 orphan', () => {
 
 test('「借来的根」判定以面板当前会话为准，不只依赖状态位', () => {
     // MB3 后这些函数已拆到 shell/workspace-crumbs.ts（main.js 只留接线），断言改读新模块源码。
-    const crumbsSrc = readFileSync(join(here, '../../src/shell/workspace-crumbs.ts'), 'utf8');
+    const crumbsSrc = readFileSync(join(here, '../../src/shell/workspace/workspace-crumbs.ts'), 'utf8');
     assert.ok(/const focusedSessionWorkspace = \(\) =>/.test(crumbsSrc),
         '必须有 focusedSessionWorkspace()：直接问面板「当前会话有没有 workspace」');
     const start = crumbsSrc.indexOf('const renderWorkspaceCrumbs = () => {');

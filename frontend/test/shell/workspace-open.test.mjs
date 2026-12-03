@@ -3,7 +3,7 @@
 // 防止「符号存在但调用崩」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWorkspaceOpen} from '../../src/shell/workspace-open.ts';
+import {createWorkspaceOpen} from '../../src/shell/workspace/workspace-open.ts';
 
 // Node 下无 requestAnimationFrame：注入内存实现，让 applySidebarUI 的 resize 调度不崩。
 if (!globalThis.requestAnimationFrame) {

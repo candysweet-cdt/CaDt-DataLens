@@ -24,7 +24,7 @@ const DELEGATE_FILES = [
     {file: 'bridge/bridge-ui.ts', factoryVar: 'bridgeUI'},
     {file: 'settings/settings-ui.ts', factoryVar: 'settingsUI'},
     {file: 'terminal/terminal-ui.ts', factoryVar: 'terminalMod'},
-    {file: 'shell/titlebar-popovers.ts', factoryVar: 'titlebarPopovers'},
+    {file: 'shell/titlebar/titlebar-popovers.ts', factoryVar: 'titlebarPopovers'},
 ];
 
 function parseFactoryDeps(mainSrc) {

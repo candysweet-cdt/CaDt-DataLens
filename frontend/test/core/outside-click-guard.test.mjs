@@ -29,7 +29,7 @@ const OUTSIDE_CLICK_WHITELIST = {
     'ai/chat/ai-reminders.ts': '提醒浮层是面板内全局单监听（初始化挂一次、按 hidden 判断），非每开一次挂一个',
     'ai/ai-panel.js': '用量弹层无栈条目、面板内自管（待迁移）；另 17895 处是消息选择等非关闭语义',
     'core/contextmenu.ts': '右键菜单需记录 lastPointerTarget 供动作判定，外点关闭只是其副作用之一',
-    'shell/titlebar-git-branch.ts': '项目/Git分支/运行配置三个标题栏弹层共用一个 document 监听，含 pin 状态判定',
+    'shell/titlebar/titlebar-git-branch.ts': '项目/Git分支/运行配置三个标题栏弹层共用一个 document 监听，含 pin 状态判定',
     'reading/reading.ts': '阅读模式是全屏视图状态机，设置浮层在其层叠上下文内自管',
 };
 

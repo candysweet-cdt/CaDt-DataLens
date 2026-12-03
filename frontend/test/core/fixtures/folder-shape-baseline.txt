@@ -8,7 +8,7 @@
 # 顶层目录全量登记：出现未登记的顶层目录即红（新分区要先改 arch-policy.mjs 的 AREAS）。
 
 ai                 2
-app-pages          1
+app-pages          0
 bridge             1                   memo,views
 core               77
 db                 1                   model,grid,views,query
@@ -22,7 +22,7 @@ orchestration      4
 plugin             6                   commands,context,registries
 reading            7
 settings           1                   panes,controls,runtime
-shell              pending:58
+shell              15                  actions,titlebar,palette,sessions,windows,drop,workspace
 state              6
 styles             8
 terminal           7

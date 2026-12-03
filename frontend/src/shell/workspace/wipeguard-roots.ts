@@ -28,14 +28,14 @@ type WipeguardExplorerLike = {
 };
 /**
  * @param {object} deps
- * @param {() => import('../types/backend').Backend | null} deps.backend Wails 后端（可能尚未就绪；签名真源 src/types/backend.d.ts）
+ * @param {() => import('../../types/backend.d').Backend | null} deps.backend Wails 后端（可能尚未就绪；签名真源 src/types/backend.d.ts）
  * @param {() => WipeguardCtrlLike | null} deps.wipeguardCtrl 破坏防护控制器（在 main.js 4k 行处构造，故用 getter）
  * @param {() => string} deps.currentSessionScopeRoot 当前会话的作用域根（可能为空）
  * @param {() => WipeguardExplorerLike | null} deps.explorer 文件树
  * @param {() => string} deps.currentRoot 当前根（视图根）
  * @param {(ws: string) => string} deps.normalizeWsKey 工作区归一 key
  */
-export function createWipeguardRoots(deps: { backend: () => import('../types/backend').Backend | null; wipeguardCtrl: () => WipeguardCtrlLike | null; currentSessionScopeRoot: () => string; explorer: () => WipeguardExplorerLike | null; currentRoot: () => string; normalizeWsKey: (ws: string) => string }) {
+export function createWipeguardRoots(deps: { backend: () => import('../../types/backend.d').Backend | null; wipeguardCtrl: () => WipeguardCtrlLike | null; currentSessionScopeRoot: () => string; explorer: () => WipeguardExplorerLike | null; currentRoot: () => string; normalizeWsKey: (ws: string) => string }) {
     // 窗口自己的 WatchWorkspace 当前盯着的根（与下面多根表分开：同一棵树不开两路监听，
     // 否则每个文件事件都来两遍）。
     let watchedWorkspaceRoot = '';

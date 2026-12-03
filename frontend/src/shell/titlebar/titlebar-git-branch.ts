@@ -1,7 +1,7 @@
 // 标题栏 Git 分支弹层（IDEA 式）：分支树、搜索、切换/新建/推送/拉取/更新项目、固定与键盘导航。
 // 从 titlebar-popovers.js 拆出；定位工具与 SVG 常量由宿主经 deps 注入，关闭项目弹层经 deps.closeProjectPopover。
-import {overlayStack} from '../core/overlay-stack.ts';
-import {iconSvg} from '../core/icons.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 // Go 侧 GitBranchesResult 里的单条分支（本层收窄；d.ts 该绑定仍是 unknown 占位）。
 type GitBranchInfo = {
@@ -68,7 +68,7 @@ type TitlebarGitBranchDeps = {
     isToolbarPopOpen: (el: HTMLElement) => boolean;
     closeProjectPopover: () => void;
     closeRunConfigPopover: () => void;
-    backend: import('../types/backend').Backend;
+    backend: import('../../types/backend.d').Backend;
     samePathValue: (a: string, b: string) => boolean;
     flash: (msg: string, isErr?: boolean) => void;
     openVirtualDoc: (name: string, content: string) => unknown;
@@ -103,7 +103,7 @@ const gitBranchCache: GitBranchCache = {dir: '', remote: [], hasRemote: false, r
 let gitBranchRows: GitBranchRow[] = [];
 // 分支弹层的弹层栈条目（showBranchMenu/closeGitBranchPopover 收口）
 
-let gbStackHandle: ReturnType<typeof import('../core/overlay-stack.ts').overlayStack.open> | null = null;
+let gbStackHandle: ReturnType<typeof import('../../core/overlay-stack.ts').overlayStack.open> | null = null;
 
 function invalidateGitBranchRemoteCache() {
     gitBranchCache.hasRemote = false;

@@ -10,7 +10,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {DROP_ROUTES, normalizeDropPaths, routeExternalDrop, createFileDropRouter} from '../../src/shell/file-drop-router.ts';
+import {DROP_ROUTES, normalizeDropPaths, routeExternalDrop, createFileDropRouter} from '../../src/shell/drop/file-drop-router.ts';
 import {readAllStyles} from '../_helpers/css.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -125,7 +125,7 @@ test('文件树行标注 data-drop-dir；旧 5 秒 pending 目录 hack 已彻底
     const list = readSrc('explorer/explorer-list.ts');
     assert.match(list, /row\.dataset\.dropDir = parentDirOf\(entry\.path\);/, '列表行落点=父目录');
 
-    const appActions = readSrc('shell/app-actions.ts');
+    const appActions = readSrc('shell/actions/app-actions.ts');
     const main = readSrc('main.ts');
     assert.doesNotMatch(appActions, /pendingExternalDrop/, 'app-actions 不该再有 pending 目录状态');
     assert.doesNotMatch(main, /pendingExternalDrop|setPendingExternalDrop|getPendingExternalDrop/,

@@ -21,7 +21,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
 const mainSrc = readImpls(['main', 'ai-panel-events']) + read('src/shell/app-pages-host.ts');
-const navSrc = read('src/app-pages/app-pages-nav.ts');
+const navSrc = read('src/shell/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
 const dirPaneSrc = read('src/settings/panes/settings-pane-app-pages.ts');
 const cssSrc = readAllStyles();
@@ -74,7 +74,7 @@ test('四个入口全部传 settings 给 appPageGroups（visibleWhen 的统一�
     assert.deepEqual(bare, [], 'main.js 不得再有 appPageGroups() 裸调用（条件页会永远隐藏）');
     const withSettings = mainSrc.match(/appPageGroups\(settings\)/g) || [];
     // tools 菜单那处已迁 shell/menu-items.ts（MB8），按 deps.appPageGroups(deps.settings()) 形态核对。
-    const menuSrc = read('src/shell/menu-items.ts');
+    const menuSrc = read('src/shell/titlebar/menu-items.ts');
     const menuWithSettings = /appPageGroups\(deps\.settings\(\)\)/.test(menuSrc) ? 1 : 0;
     assert.ok(withSettings.length + menuWithSettings >= 2,
         'ab-more / tools 菜单两处都要传 settings，实得 ' + (withSettings.length + menuWithSettings));

@@ -15,7 +15,7 @@ const panelSrc = src('ai/ai-panel.js');
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
 const mainSrc = src('main.ts') + src('shell/ai-panel-deps.ts');
 const bridgeUiSrc = src('bridge/bridge-ui.ts');
-const restoreSrc = src('shell/session-restore.ts');
+const restoreSrc = src('shell/sessions/session-restore.ts');
 const pickerSrc = src('ai/session/ai-new-session-picker.ts');
 
 test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫嗅探）', () => {
@@ -28,10 +28,10 @@ test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫
         'ai-panel.js 的面板 return 对象必须带 currentSessionScopeRoot 属性——'
         + '只定义函数不算，main.js 的 typeof aiPanel.currentSessionScopeRoot 会恒假、'
         + 'currentWatchRoot() 回落树根，harness 下树根为空 ⇒ wipe-guard 监听与周期校准全部不注册');
-    assert.ok(src('shell/workspace-open.ts').includes("typeof deps.aiPanel.currentSessionScopeRoot !== 'function'"),
+    assert.ok(src('shell/workspace/workspace-open.ts').includes("typeof deps.aiPanel.currentSessionScopeRoot !== 'function'"),
         'workspace-open.ts 的 currentSessionScopeRoot 必须保留 typeof 守卫（面板未初始化 / 旧宿主）');
     // currentWatchRoot 已拆到 shell/wipeguard-roots.js（main.js 超线治理）
-    const rootsSrc = src('shell/wipeguard-roots.ts');
+    const rootsSrc = src('shell/workspace/wipeguard-roots.ts');
     assert.match(rootsSrc, /deps\.currentSessionScopeRoot\(\)[\s\S]{0,120}?deps\.currentRoot\(\)/,
         'currentWatchRoot 必须会话根优先、视图根兜底（用裸窗口绑定根会让多工作区下退化成无根，监听失明）');
 });
@@ -100,7 +100,7 @@ test('⑤ session-restore：harness 用独立快照槽，且不被 auxWindowNoSe
 
 test('⑥ WindowRegister 必须带自增序号（Go 侧签名是 (workspace, seq)）', () => {
     // MB4 后 syncWindowRegRegistration 已拆到 shell/workspace-open.ts，断言改读新模块源码。
-    const wsSrc = src('shell/workspace-open.ts');
+    const wsSrc = src('shell/workspace/workspace-open.ts');
     assert.ok(/deps\.backend\.WindowRegister\(dir \|\| '', windowRegSeq\)/.test(wsSrc),
         'workspace-open.ts 必须传第二个自增序号：Go 侧 WindowRegister(ctx, workspace, seq) 少传会被绑定层拒绝');
     assert.ok(/windowRegSeq \+= 1/.test(wsSrc), '序号要自增');

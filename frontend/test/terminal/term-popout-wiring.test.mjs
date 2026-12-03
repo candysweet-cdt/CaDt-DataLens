@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 const sessionsSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-sessions.ts', import.meta.url)), 'utf8');
 // term-popout-closed 的订阅自 2026-12 起在 shell/terminal-events.ts
 const mainSrc = readImpls(['main', 'terminal-events']);
-const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/dev-window-modes.ts', import.meta.url)), 'utf8');
+const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/dev-window-modes.ts', import.meta.url)), 'utf8');
 const bridgeSrc = readFileSync(fileURLToPath(new URL('../../src/bridge/bridge-ui.ts', import.meta.url)), 'utf8');
 const scopeSrc = readFileSync(fileURLToPath(new URL('../../src/core/event-scope.ts', import.meta.url)), 'utf8');
 

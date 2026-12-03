@@ -17,9 +17,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {createViewRoot} from '../../src/shell/view-root.ts';
-import {createWipeguardRoots} from '../../src/shell/wipeguard-roots.ts';
-import {createAppActionContext} from '../../src/shell/app-action-context.ts';
+import {createViewRoot} from '../../src/shell/windows/view-root.ts';
+import {createWipeguardRoots} from '../../src/shell/workspace/wipeguard-roots.ts';
+import {createAppActionContext} from '../../src/shell/actions/app-action-context.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const main = readFileSync(here + '../../src/main.ts', 'utf8');
@@ -206,38 +206,38 @@ function viewDeps(overrides = {}) {
 
 test('已迁出的域不得回流到 main.js（按 function 声明锚定，排除注释）', () => {
     const movedOut = [
-        ['currentRoot', 'shell/view-root.ts'],
-        ['applyViewRoot', 'shell/view-root.ts'],
-        ['followSessionWorkspace', 'shell/view-root.ts'],
-        ['followActiveSession', 'shell/view-root.ts'],
-        ['installSessionFollow', 'shell/view-root.ts'],
-        ['syncWorkspaceWatcher', 'shell/wipeguard-roots.ts'],
-        ['currentWatchRoot', 'shell/wipeguard-roots.ts'],
-        ['watchWipeguardRoot', 'shell/wipeguard-roots.ts'],
-        ['releaseWipeguardWatch', 'shell/wipeguard-roots.ts'],
-        ['unwatchWipeguardRoot', 'shell/wipeguard-roots.ts'],
+        ['currentRoot', 'shell/windows/view-root.ts'],
+        ['applyViewRoot', 'shell/windows/view-root.ts'],
+        ['followSessionWorkspace', 'shell/windows/view-root.ts'],
+        ['followActiveSession', 'shell/windows/view-root.ts'],
+        ['installSessionFollow', 'shell/windows/view-root.ts'],
+        ['syncWorkspaceWatcher', 'shell/workspace/wipeguard-roots.ts'],
+        ['currentWatchRoot', 'shell/workspace/wipeguard-roots.ts'],
+        ['watchWipeguardRoot', 'shell/workspace/wipeguard-roots.ts'],
+        ['releaseWipeguardWatch', 'shell/workspace/wipeguard-roots.ts'],
+        ['unwatchWipeguardRoot', 'shell/workspace/wipeguard-roots.ts'],
         // app_control 动作前置（第 3 批）
-        ['appActionDocInfo', 'shell/app-action-context.ts'],
-        ['appActionFindBrowserDoc', 'shell/app-action-context.ts'],
-        ['appTabViewOf', 'shell/app-action-context.ts'],
-        ['appActionDocCaret', 'shell/app-action-context.ts'],
-        ['appActionResolveDoc', 'shell/app-action-context.ts'],
-        ['appActionDispatchClick', 'shell/app-action-context.ts'],
-        ['appActionDispatchKey', 'shell/app-action-context.ts'],
-        ['appActionDescribeNode', 'shell/app-action-context.ts'],
-        ['appActionEditableTarget', 'shell/app-action-context.ts'],
-        ['appActionDocText', 'shell/app-action-context.ts'],
-        ['appActionTermTail', 'shell/app-action-context.ts'],
-        ['appActionAIConfig', 'shell/app-action-context.ts'],
-        ['appActionAgentSnapshot', 'shell/app-action-context.ts'],
-        ['appActionWorkspacePath', 'shell/app-action-context.ts'],
-        ['appActionGroupBrief', 'shell/app-action-context.ts'],
-        ['appActionResolveGroup', 'shell/app-action-context.ts'],
-        ['appActionInstallUrlFromName', 'shell/app-action-context.ts'],
+        ['appActionDocInfo', 'shell/actions/app-action-context.ts'],
+        ['appActionFindBrowserDoc', 'shell/actions/app-action-context.ts'],
+        ['appTabViewOf', 'shell/actions/app-action-context.ts'],
+        ['appActionDocCaret', 'shell/actions/app-action-context.ts'],
+        ['appActionResolveDoc', 'shell/actions/app-action-context.ts'],
+        ['appActionDispatchClick', 'shell/actions/app-action-context.ts'],
+        ['appActionDispatchKey', 'shell/actions/app-action-context.ts'],
+        ['appActionDescribeNode', 'shell/actions/app-action-context.ts'],
+        ['appActionEditableTarget', 'shell/actions/app-action-context.ts'],
+        ['appActionDocText', 'shell/actions/app-action-context.ts'],
+        ['appActionTermTail', 'shell/actions/app-action-context.ts'],
+        ['appActionAIConfig', 'shell/actions/app-action-context.ts'],
+        ['appActionAgentSnapshot', 'shell/actions/app-action-context.ts'],
+        ['appActionWorkspacePath', 'shell/actions/app-action-context.ts'],
+        ['appActionGroupBrief', 'shell/actions/app-action-context.ts'],
+        ['appActionResolveGroup', 'shell/actions/app-action-context.ts'],
+        ['appActionInstallUrlFromName', 'shell/actions/app-action-context.ts'],
         // 第 4 批（2026-11-29）：跨窗口会话复用 / AI 会话聚焦 / 插件写盘归因
-        ['handleReuseSessionRequest', 'shell/session-restore.ts'],
-        ['focusAISession', 'shell/ai-session-focus.ts'],
-        ['handleNotifyActivation', 'shell/ai-session-focus.ts'],
+        ['handleReuseSessionRequest', 'shell/sessions/session-restore.ts'],
+        ['focusAISession', 'shell/sessions/ai-session-focus.ts'],
+        ['handleNotifyActivation', 'shell/sessions/ai-session-focus.ts'],
         ['attributePluginServiceWrites', 'plugin/registries/plugin-services.ts'],
         // MB1（2026-12）：保存族拆出到 editor/doc-save.ts
         ['requestReload', 'editor/doc-save.ts'],
@@ -252,40 +252,40 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['newFileTypeMenuItems', 'explorer/new-file-menu.ts'],
         ['rememberScratchExt', 'explorer/new-file-menu.ts'],
         // MB3（2026-12）：文档打开族拆到 shell/doc-open.ts
-        ['openPathsHere', 'shell/doc-open.ts'],
-        ['openInNewWindows', 'shell/doc-open.ts'],
-        ['openPaths', 'shell/doc-open.ts'],
-        ['openPath', 'shell/doc-open.ts'],
-        ['setDocReadOnly', 'shell/doc-open.ts'],
-        ['waitUntil', 'shell/doc-open.ts'],
-        ['selectLineInDoc', 'shell/doc-open.ts'],
-        ['openTargets', 'shell/doc-open.ts'],
-        ['baseNameOf', 'shell/doc-open.ts'],
+        ['openPathsHere', 'shell/workspace/doc-open.ts'],
+        ['openInNewWindows', 'shell/workspace/doc-open.ts'],
+        ['openPaths', 'shell/workspace/doc-open.ts'],
+        ['openPath', 'shell/workspace/doc-open.ts'],
+        ['setDocReadOnly', 'shell/workspace/doc-open.ts'],
+        ['waitUntil', 'shell/workspace/doc-open.ts'],
+        ['selectLineInDoc', 'shell/workspace/doc-open.ts'],
+        ['openTargets', 'shell/workspace/doc-open.ts'],
+        ['baseNameOf', 'shell/workspace/doc-open.ts'],
         // MB3（2026-12）：标题栏工作区面包屑拆到 shell/workspace-crumbs.ts
-        ['displayRoot', 'shell/workspace-crumbs.ts'],
-        ['focusedSessionWorkspace', 'shell/workspace-crumbs.ts'],
-        ['renderWorkspaceCrumbs', 'shell/workspace-crumbs.ts'],
+        ['displayRoot', 'shell/workspace/workspace-crumbs.ts'],
+        ['focusedSessionWorkspace', 'shell/workspace/workspace-crumbs.ts'],
+        ['renderWorkspaceCrumbs', 'shell/workspace/workspace-crumbs.ts'],
         // MB4（2026-12）：工作区打开族拆到 shell/workspace-open.ts
-        ['defaultFolderDir', 'shell/workspace-open.ts'],
-        ['openFolderDialog', 'shell/workspace-open.ts'],
-        ['syncWindowRegRegistration', 'shell/workspace-open.ts'],
-        ['openFolderWorkspace', 'shell/workspace-open.ts'],
-        ['openFolderSmart', 'shell/workspace-open.ts'],
-        ['closeFolder', 'shell/workspace-open.ts'],
-        ['applySidebarUI', 'shell/workspace-open.ts'],
-        ['toggleSidebar', 'shell/workspace-open.ts'],
-        ['setSidebarMode', 'shell/workspace-open.ts'],
-        ['syncExplorerActive', 'shell/workspace-open.ts'],
-        ['currentSessionScopeRoot', 'shell/workspace-open.ts'],
-        ['workspaceMarkOpened', 'shell/workspace-open.ts'],
+        ['defaultFolderDir', 'shell/workspace/workspace-open.ts'],
+        ['openFolderDialog', 'shell/workspace/workspace-open.ts'],
+        ['syncWindowRegRegistration', 'shell/workspace/workspace-open.ts'],
+        ['openFolderWorkspace', 'shell/workspace/workspace-open.ts'],
+        ['openFolderSmart', 'shell/workspace/workspace-open.ts'],
+        ['closeFolder', 'shell/workspace/workspace-open.ts'],
+        ['applySidebarUI', 'shell/workspace/workspace-open.ts'],
+        ['toggleSidebar', 'shell/workspace/workspace-open.ts'],
+        ['setSidebarMode', 'shell/workspace/workspace-open.ts'],
+        ['syncExplorerActive', 'shell/workspace/workspace-open.ts'],
+        ['currentSessionScopeRoot', 'shell/workspace/workspace-open.ts'],
+        ['workspaceMarkOpened', 'shell/workspace/workspace-open.ts'],
         // MB11 部分（2026-12）：quick-switch 窗口/草稿层数据源拆出
-        ['refreshWindowSwitchEntries', 'shell/quick-switch-entries.ts'],
-        ['windowSwitchEntries', 'shell/quick-switch-entries.ts'],
-        ['refreshScratchEntries', 'shell/quick-switch-entries.ts'],
-        ['scratchMtimeText', 'shell/quick-switch-entries.ts'],
-        ['scratchSwitchEntries', 'shell/quick-switch-entries.ts'],
+        ['refreshWindowSwitchEntries', 'shell/palette/quick-switch-entries.ts'],
+        ['windowSwitchEntries', 'shell/palette/quick-switch-entries.ts'],
+        ['refreshScratchEntries', 'shell/palette/quick-switch-entries.ts'],
+        ['scratchMtimeText', 'shell/palette/quick-switch-entries.ts'],
+        ['scratchSwitchEntries', 'shell/palette/quick-switch-entries.ts'],
         // MB10（2026-12）：关窗/退出确认拆出
-        ['closeReasonsText', 'shell/window-close.ts'],
+        ['closeReasonsText', 'shell/windows/window-close.ts'],
         // MB11 另一半（2026-12）：结构树复制/导出 + 文件剪贴板动作拆出
         ['copyText', 'editor/structure/structure-tree-actions.ts'],
         ['copyStructureTree', 'editor/structure/structure-tree-actions.ts'],
@@ -297,11 +297,11 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         ['navCaptureCursor', 'editor/nav-history.ts'],
         ['navJumpToEntry', 'editor/nav-history.ts'],
         // MB8（2026-12）：菜单条目树拆出
-        ['menuItems', 'shell/menu-items.ts'],
+        ['menuItems', 'shell/titlebar/menu-items.ts'],
         // MB5 部分（2026-12）：独立调试控制台 / 终端窗口启动编排拆出
-        ['notifyConsoleWindow', 'shell/dev-window-modes.ts'],
-        ['startConsoleWindowMode', 'shell/dev-window-modes.ts'],
-        ['startTerminalWindowMode', 'shell/dev-window-modes.ts'],
+        ['notifyConsoleWindow', 'shell/windows/dev-window-modes.ts'],
+        ['startConsoleWindowMode', 'shell/windows/dev-window-modes.ts'],
+        ['startTerminalWindowMode', 'shell/windows/dev-window-modes.ts'],
     ];
     const offenders = movedOut
         .filter(([name]) => new RegExp('^\\s*(async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(mainCode))

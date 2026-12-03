@@ -120,8 +120,8 @@ const HOSTS = [
         modules: ['explorer/explorer-list.ts'],
     },
     {
-        host: 'shell/titlebar-popovers.ts',
-        modules: ['shell/titlebar-project.ts', 'shell/titlebar-git-branch.ts'],
+        host: 'shell/titlebar/titlebar-popovers.ts',
+        modules: ['shell/titlebar/titlebar-project.ts', 'shell/titlebar/titlebar-git-branch.ts'],
     },
     {
         host: 'ai/session/ai-session-store.ts',

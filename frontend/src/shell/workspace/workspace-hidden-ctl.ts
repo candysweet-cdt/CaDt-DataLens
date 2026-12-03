@@ -4,9 +4,9 @@
 
 import {
     hideWorkspace, unhideWorkspace, getHiddenKeys, reloadFromDisk, isWorkspaceHidden,
-} from '../ai/session/hidden-workspaces.ts';
-import {HIDDEN_WORKSPACES_KEY} from '../core/storage-keys.ts';
-import {workspaceKey} from '../ai/session/ai-session-scope.ts';
+} from '../../ai/session/hidden-workspaces.ts';
+import {HIDDEN_WORKSPACES_KEY} from '../../core/storage-keys.ts';
+import {workspaceKey} from '../../ai/session/ai-session-scope.ts';
 
 // 宿主能力对象（main.js 以 thunk 惰性提供，每次调用取最新值；部分字段可能晚于本工厂就绪）。
 type WorkspaceHiddenCtlDeps = {

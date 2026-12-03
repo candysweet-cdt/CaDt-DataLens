@@ -3,7 +3,7 @@
 // 走同一条路；锁住「先强制展开面板，再以 notify-activate 切会话」的次序与参数解析规则。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAiSessionFocus} from '../../src/shell/ai-session-focus.ts';
+import {createAiSessionFocus} from '../../src/shell/sessions/ai-session-focus.ts';
 
 test('focusAISession：先强制展开面板，再以 notify-activate 切会话', () => {
     const calls = [];

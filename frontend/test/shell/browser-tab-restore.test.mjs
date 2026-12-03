@@ -21,7 +21,7 @@ import {
     normalizeBrowserUrls,
     parseBrowserUrls,
     serializeBrowserTabs,
-} from '../../src/shell/browser-tab-restore.ts';
+} from '../../src/shell/sessions/browser-tab-restore.ts';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -292,7 +292,7 @@ test('接线：main.js 注入 getter、browser-nav 通知、bridge-ui 恢复调�
     const main = src('main.ts');
     const getters = main.match(/get browserTabRestore\(\) \{ return browserTabRestore; \}/g) || [];
     assert.ok(getters.length >= 2, 'main.js 必须把 browserTabRestore 以 getter 注入 editor-groups 与 bridge-ui 两处 deps');
-    assert.match(main, /import \{createBrowserTabRestore\} from '\.\/shell\/browser-tab-restore\.ts';/,
+    assert.match(main, /import \{createBrowserTabRestore\} from '\.\/shell\/sessions\/browser-tab-restore\.ts';/,
         'main.js 必须引入 browser-tab-restore 模块');
     // browser-nav 的订阅自 2026-12 起在 shell/browser-events.ts
     const browserEvents = src('shell/browser-events.ts');

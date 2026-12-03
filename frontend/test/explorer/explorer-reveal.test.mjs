@@ -68,7 +68,7 @@ test('删除后不做全量刷新：performDelete 不调 explorer.refresh()', ()
 
 // 其余「自己写盘 / 定位」的入口同样不许整树重建（刷新按钮与切工作区除外）。
 test('外部拖入复制的收尾不整树重建（refreshDir + notifyDirChange）', () => {
-    const src = readFileSync(new URL('../../src/shell/app-actions.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const src = readFileSync(new URL('../../src/shell/actions/app-actions.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const start = src.indexOf('async function copyExternalIntoDir(');
     assert.ok(start > 0, '找不到 copyExternalIntoDir');
     const end = src.indexOf('\n}\n', start);
@@ -81,7 +81,7 @@ test('外部拖入复制的收尾不整树重建（refreshDir + notifyDirChange�
 
 test('reveal_in_explorer 不再先整树刷新（revealPath 自己逐层重读）', () => {
     // reveal_in_explorer 执行体已迁 shell/app-action-misc.ts（MB7h）
-    const src = readFileSync(new URL('../../src/shell/app-action-misc.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const src = readFileSync(new URL('../../src/shell/actions/app-action-misc.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const start = src.indexOf('reveal_in_explorer: async (p, ctx) => {');
     assert.ok(start > 0, '找不到 reveal_in_explorer 分支');
     const end = src.indexOf('type_text:', start + 10);

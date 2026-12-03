@@ -11,7 +11,7 @@ import {buildActionApprovalSpec} from '../../src/core/action-approval-spec.ts';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const main = read('../../src/main.ts');
 // appAction* 已拆到 shell/app-action-context.ts（超线治理第 3 批）
-const appAction = read('../../src/shell/app-action-context.ts');
+const appAction = read('../../src/shell/actions/app-action-context.ts');
 // T5 起 app_control 执行体在 tools/bundles/app-bundle.ts，合并取源
 const panel = read('../../src/ai/ai-panel.js') + read('../../src/ai/tools/bundles/app-bundle.ts');
 // 浏览器工具族执行体（AP-15c）：browser_close 等分支的接线断言读这里
@@ -22,7 +22,7 @@ const browserHost = read('../../src/ai/tools/ai-browser-host.ts');
 const constants = read('../../src/ai/core/app-action-catalog.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
 // 浏览器标签/便签动作执行体已迁 shell/app-action-browser-memo.ts（MB7d）
-const appBrowserMemo = read('../../src/shell/app-action-browser-memo.ts');
+const appBrowserMemo = read('../../src/shell/actions/app-action-browser-memo.ts');
 
 test('三处清单都登记了 adopt_browser_tab', () => {
     assert.ok(constants.includes("name: 'adopt_browser_tab'"), '技能表要下发动作，模型才知道能用');

@@ -400,9 +400,9 @@ test('get_memo：便签贴图从 memoApi.list 透传到 app_control 图片入队
     const memoModel = read('bridge/memo/memo-model.ts');
     const memoView = read('bridge/memo/bridge-memo-view.ts');
     const main = read('main.ts');
-    const ctxSrc = read('shell/app-action-context.ts');
+    const ctxSrc = read('shell/actions/app-action-context.ts');
     // get_memo 执行体已迁 shell/app-action-browser-memo.ts（MB7d）
-    const appBrowserMemo = read('shell/app-action-browser-memo.ts');
+    const appBrowserMemo = read('shell/actions/app-action-browser-memo.ts');
     assert.ok(/export function formatMemoForAIStructured/.test(memoModel),
         'memo-model 应导出结构化 {text, images} 格式化函数');
     // 收紧：images 与 missingImages 两者都必须在回传里，删任一字段都会红（降级提示不静默丢）。

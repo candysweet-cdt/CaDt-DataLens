@@ -29,7 +29,7 @@ const groupsSrc = read('editor/editor-groups.ts');
 const writingSrc = read('editor/writing/writing-ui.ts');
 const mainSrc = read('main.ts');
 // appTabViewOf / APP_TAB_KIND_LABELS 已拆到 shell/app-action-context.ts（超线治理第 3 批）
-const appActionSrc = read('shell/app-action-context.ts');
+const appActionSrc = read('shell/actions/app-action-context.ts');
 // bridge/ 已分层（v2 批 2）：memo/ 与 views/ 各一簇，读整棵树而不是只看根。
 // bridgeFiles 按「相对 bridge/ 的路径（posix）」索引，下面的按文件名断言仍能命中。
 const bridgeFiles = {};
@@ -193,7 +193,7 @@ test('文本型虚拟文档不屏蔽文件视图下拉（计划 / 差异该有�
 test('命名会话 codec 覆盖所有 TAB_KINDS，且快照不含运行时对象字段', () => {
     // 命名标签会话的 codec 以 TAB_KINDS 为单一来源逐类编码；新增一类虚拟标签时，
     // 这里与 codec 测试一起逼着实现方同步补 case，否则旧快照恢复时会静默丢标签。
-    const codecSrc = read('shell/tab-session-codec.ts');
+    const codecSrc = read('shell/sessions/tab-session-codec.ts');
     for (const spec of TAB_KINDS) {
         assert.ok(codecSrc.includes("case '" + spec.kind + "':"),
             '命名会话 codec 缺 ' + spec.kind + ' 的序列化分支');

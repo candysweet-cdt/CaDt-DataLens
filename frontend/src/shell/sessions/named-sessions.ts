@@ -6,7 +6,7 @@
 // 不自己 splice deps.docs / 不直接 remove pane：关闭一律走 deps.closeDocsWithConfirm → closeDocNow
 // 的 tabUnmount 契约；虚拟标签重建一律走各域 openXxxTab 创建点。
 
-import {defaultMediaMode} from '../core/formats.ts';
+import {defaultMediaMode} from '../../core/formats.ts';
 import {
     isVirtualRestorable,
     serializeTextVirtual,

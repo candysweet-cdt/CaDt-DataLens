@@ -19,15 +19,15 @@ import {fileURLToPath} from 'node:url';
 import {APP_ACTION_SPECS} from '../../src/ai/core/app-action-catalog.ts';
 import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.ts';
 import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.ts';
-import {createAppStateActions} from '../../src/shell/app-action-context.ts';
-import {createAppReadActions} from '../../src/shell/app-action-read.ts';
-import {createAppTabActions} from '../../src/shell/app-action-tabs.ts';
-import {createAppViewActions} from '../../src/shell/app-action-view.ts';
-import {createAppBrowserMemoActions} from '../../src/shell/app-action-browser-memo.ts';
-import {createAppSettingsActions} from '../../src/shell/app-action-settings.ts';
-import {createAppSessionActivityActions} from '../../src/shell/app-action-session-activity.ts';
-import {createAppPluginAgentActions} from '../../src/shell/app-action-plugin-agent.ts';
-import {createAppMiscActions} from '../../src/shell/app-action-misc.ts';
+import {createAppStateActions} from '../../src/shell/actions/app-action-context.ts';
+import {createAppReadActions} from '../../src/shell/actions/app-action-read.ts';
+import {createAppTabActions} from '../../src/shell/actions/app-action-tabs.ts';
+import {createAppViewActions} from '../../src/shell/actions/app-action-view.ts';
+import {createAppBrowserMemoActions} from '../../src/shell/actions/app-action-browser-memo.ts';
+import {createAppSettingsActions} from '../../src/shell/actions/app-action-settings.ts';
+import {createAppSessionActivityActions} from '../../src/shell/actions/app-action-session-activity.ts';
+import {createAppPluginAgentActions} from '../../src/shell/actions/app-action-plugin-agent.ts';
+import {createAppMiscActions} from '../../src/shell/actions/app-action-misc.ts';
 
 const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
@@ -35,11 +35,11 @@ const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
 const panelSrc = read('ai/ai-panel.js');
 const mainSrc = read('main.ts');
 // activate_tab 的参数整形已下沉到域模块（组合根超线治理），断言改在域模块里核对。
-const appActionCtxSrc = read('shell/app-action-context.ts');
+const appActionCtxSrc = read('shell/actions/app-action-context.ts');
 // 文件/标签动作执行体已迁 shell/app-action-tabs.ts（MB7b）
-const appTabsSrc = read('shell/app-action-tabs.ts');
-const appMemoSrc = read('shell/app-action-browser-memo.ts');
-const appSettingsSrc = read('shell/app-action-settings.ts');
+const appTabsSrc = read('shell/actions/app-action-tabs.ts');
+const appMemoSrc = read('shell/actions/app-action-browser-memo.ts');
+const appSettingsSrc = read('shell/actions/app-action-settings.ts');
 
 // 1) 动作单一来源：APP_ACTION_SPECS 的 name（技能索引 / 查询工具都由它派生）
 function skillActions() {

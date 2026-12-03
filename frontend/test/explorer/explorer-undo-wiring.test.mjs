@@ -49,7 +49,7 @@ test('刷新走差量通知而非整树 refresh', () => {
 
 test('Ctrl+Z/Y 在文件树焦点时改走 explorerOps，不让编辑器撤销', () => {
     // 判定与统一入口已搬 shell/shortcut-router.ts（2026-12 P1），行为契约不变
-    const router = read('shell/shortcut-router.ts');
+    const router = read('shell/palette/shortcut-router.ts');
     assert.match(router, /function isExplorerUndoTarget\(\)[\s\S]*?explorer\.hasFocus\(\)/);
     const handler = `function handleExplorerUndoKey(e: KeyboardEvent) {`;
     assert.ok(norm(router).includes(norm(handler)), '应有文件树快捷键统一入口');

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createNamedSessions} from '../../src/shell/named-sessions.ts';
+import {createNamedSessions} from '../../src/shell/sessions/named-sessions.ts';
 
 function makeDeps(overrides = {}) {
     const doc = (path) => ({id: 'd-' + path, path, name: path, mode: 'code', dirty: false});
@@ -198,7 +198,7 @@ test('rebuildVirtual：截断文本用占位说明且固定只读', async () => 
 });
 
 test('编排层不直接 splice docs / 不 remove pane', () => {
-    const src = readFileSync(new URL('../../src/shell/named-sessions.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/shell/sessions/named-sessions.ts', import.meta.url), 'utf8');
     assert.ok(!/deps\.docs\.splice/.test(src), '不直接 splice docs');
     assert.ok(!/\.pane\.remove\(/.test(src), '不直接 remove pane');
     assert.ok(/closeDocNow/.test(src), '关闭走 closeDocNow');

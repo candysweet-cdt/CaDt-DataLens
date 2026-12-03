@@ -25,8 +25,8 @@
 // 状态位本身是易漏维护的东西（实测：同根短路分支忘了重置，标题栏长期挂错提示），
 // 所以消费方（面包屑）改成「优先按面板当前会话现算，状态位只作面板未就绪时的兜底」。
 
-import {isMultiWorkspace} from '../core/root-scope.ts';
-import {createLogger} from '../core/logger.ts';
+import {isMultiWorkspace} from '../../core/root-scope.ts';
+import {createLogger} from '../../core/logger.ts';
 
 const log = createLogger('view-root');
 

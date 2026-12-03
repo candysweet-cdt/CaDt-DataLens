@@ -1,6 +1,6 @@
 // shell/quick-switch-entries.ts：quick-switch「窗口 / 临时草稿」两层的数据源（main.js 拆分 MB11）。
 // 缓存状态（windowSwitchRows / scratchSwitchRows）随函数整包搬入；宿主能力经 deps 延迟求值。
-import {listScratchDrafts} from '../core/scratch.ts';
+import {listScratchDrafts} from '../../core/scratch.ts';
 
 type AnyFn = (...args: any[]) => any;
 type QuickSwitchDeps = {

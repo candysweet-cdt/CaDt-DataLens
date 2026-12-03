@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');
 const mainSrc = read('main.ts');
-const closeSrc = read('shell/window-close.ts');
+const closeSrc = read('shell/windows/window-close.ts');
 const wmSrc = read('editor/writing/writing-mode.ts');
 const dialogsSrc = read('settings/runtime/settings-dialogs.ts');
 const scopeSrc = read('core/event-scope.ts');

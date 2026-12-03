@@ -47,8 +47,8 @@ test('默认视图：持久化的 binary 不得盖掉媒体视图（恢复与保
     const f = src('core/formats.ts');
     assert.match(f, /export function defaultMediaMode\(source: MediaSourceShape \| null\)/);
     assert.match(f, /if \(source\.audio\) return 'audio';/);
-    const r = src('shell/session-restore.ts');
-    assert.match(r, /import \{defaultMediaMode\} from '\.\.\/core\/formats\.ts';/);
+    const r = src('shell/sessions/session-restore.ts');
+    assert.match(r, /import \{defaultMediaMode\} from '(?:\.\.\/)+core\/formats\.ts';/);
     // 恢复：媒体文档优先用自己的视图，旧会话里的 binary / text 不参与
     assert.match(r, /const mode = defaultMediaMode\(current\) \|\| \(sess\.modes && sess\.modes\[current\.path\]\);/);
     // 保存：媒体文档只记自己的媒体视图

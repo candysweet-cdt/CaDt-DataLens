@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const ui = readFileSync(new URL('../../src/shell/named-session-ui.ts', import.meta.url), 'utf8');
+const ui = readFileSync(new URL('../../src/shell/sessions/named-session-ui.ts', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
 
 test('named-session-ui：三个入口齐全，管理对话框进 overlay-stack', () => {
@@ -31,7 +31,7 @@ test('named-session-ui：图标走 iconSvg，重命名/删除接线', () => {
 });
 
 test('main.js：命名会话工厂接线 + 菜单三项入口', () => {
-    const menuSrc = readFileSync(new URL('../../src/shell/menu-items.ts', import.meta.url), 'utf8');
+    const menuSrc = readFileSync(new URL('../../src/shell/titlebar/menu-items.ts', import.meta.url), 'utf8');
     assert.ok(/import \{createNamedSessionStore\}/.test(main));
     assert.ok(/import \{createNamedSessions\}/.test(main));
     assert.ok(/import \{createNamedSessionUI\}/.test(main));

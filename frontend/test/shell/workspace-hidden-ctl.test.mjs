@@ -3,7 +3,7 @@
 // 幂等（无变化不刷新/不切会话）、远端变化把当前会话切到可见会话。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWorkspaceHiddenCtl} from '../../src/shell/workspace-hidden-ctl.ts';
+import {createWorkspaceHiddenCtl} from '../../src/shell/workspace/workspace-hidden-ctl.ts';
 import {setHiddenKeys, isWorkspaceHidden} from '../../src/ai/session/hidden-workspaces.ts';
 import {HIDDEN_WORKSPACES_KEY} from '../../src/core/storage-keys.ts';
 

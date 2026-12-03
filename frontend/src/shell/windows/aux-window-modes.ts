@@ -1,14 +1,14 @@
 // aux-window-modes.js：辅助独立窗（便签 / 会话监控 / 文件对比 / 查看 / 实时预览）的启动编排。
 // 从 main.js 拆出（phase4 M1），函数体逐字搬移；backend/rt/appEvents/applySettings/baseNameOf 经 deps 注入（getter 活引用）。
 
-import {iconSvg} from '../core/icons.ts';
-import {createContextMenu} from '../core/contextmenu.ts';
-import {normalizeTermText} from '../ai/tools/ai-terminal-tools.ts';
-import {createBridgeMemoView} from '../bridge/memo/bridge-memo-view.ts';
-import {createAIMonitorView} from '../ai/agent/ai-monitor-view.ts';
-import {createDiffWindowView} from '../editor/views/diff-window-view.ts';
-import {createLightView} from '../editor/views/light-view.ts';
-import {createPreviewWindowView, pickPreviewKind} from '../editor/views/preview-window-view.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createContextMenu} from '../../core/contextmenu.ts';
+import {normalizeTermText} from '../../ai/tools/ai-terminal-tools.ts';
+import {createBridgeMemoView} from '../../bridge/memo/bridge-memo-view.ts';
+import {createAIMonitorView} from '../../ai/agent/ai-monitor-view.ts';
+import {createDiffWindowView} from '../../editor/views/diff-window-view.ts';
+import {createLightView} from '../../editor/views/light-view.ts';
+import {createPreviewWindowView, pickPreviewKind} from '../../editor/views/preview-window-view.ts';
 
 type AuxWindowModesDeps = {
     appEvents: { onApp: (name: string, fn: (payload: any) => void) => () => void };

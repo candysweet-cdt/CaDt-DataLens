@@ -148,7 +148,7 @@ test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
     assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/tools\/batch-convert\.ts';/);
     assert.match(main, /const batchConvert = createBatchConvert\(/);
     // 工具菜单项已迁 shell/menu-items.ts（MB8）
-    const menuSrc = read('src/shell/menu-items.ts');
+    const menuSrc = read('src/shell/titlebar/menu-items.ts');
     assert.match(menuSrc, /label: '批量转换…',/);
     assert.match(menuSrc, /deps\.batchConvert\(\)\.openBatchConvertDialog\(\)/);
     const bc = read('src/editor/tools/batch-convert.ts');

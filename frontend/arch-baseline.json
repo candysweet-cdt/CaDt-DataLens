@@ -78,32 +78,11 @@
       "reason": "存量：待收窄"
     },
     {
-      "key": "shell/app-action-context.ts|../ai/agent/ai-agent-model.ts",
+      "key": "shell/actions/app-action-context.ts|../../ai/agent/ai-agent-model.ts",
       "rule": "R2",
       "from": "shell",
       "to": "ai",
       "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
-    },
-    {
-      "key": "shell/aux-window-modes.ts|../ai/agent/ai-monitor-view.ts",
-      "rule": "R2",
-      "from": "shell",
-      "to": "ai",
-      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
-    },
-    {
-      "key": "shell/aux-window-modes.ts|../ai/tools/ai-terminal-tools.ts",
-      "rule": "R2",
-      "from": "shell",
-      "to": "ai",
-      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
-    },
-    {
-      "key": "shell/aux-window-modes.ts|../bridge/memo/bridge-memo-view.ts",
-      "rule": "R2",
-      "from": "shell",
-      "to": "bridge",
-      "reason": "存量：待收窄"
     },
     {
       "key": "shell/message-center.ts|../ai/chat/ai-layout-motion.ts",
@@ -113,14 +92,35 @@
       "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
     },
     {
-      "key": "shell/workspace-hidden-ctl.ts|../ai/session/ai-session-scope.ts",
+      "key": "shell/windows/aux-window-modes.ts|../../ai/agent/ai-monitor-view.ts",
       "rule": "R2",
       "from": "shell",
       "to": "ai",
       "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
     },
     {
-      "key": "shell/workspace-hidden-ctl.ts|../ai/session/hidden-workspaces.ts",
+      "key": "shell/windows/aux-window-modes.ts|../../ai/tools/ai-terminal-tools.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/windows/aux-window-modes.ts|../../bridge/memo/bridge-memo-view.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "bridge",
+      "reason": "存量：待收窄"
+    },
+    {
+      "key": "shell/workspace/workspace-hidden-ctl.ts|../../ai/session/ai-session-scope.ts",
+      "rule": "R2",
+      "from": "shell",
+      "to": "ai",
+      "reason": "同层跨区：宿主装配 AI 面板所需能力，待改为经 deps 注入"
+    },
+    {
+      "key": "shell/workspace/workspace-hidden-ctl.ts|../../ai/session/hidden-workspaces.ts",
       "rule": "R2",
       "from": "shell",
       "to": "ai",

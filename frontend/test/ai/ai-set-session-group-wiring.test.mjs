@@ -12,9 +12,9 @@ const notices = read('../../src/ai/agent/ai-agent-notices.ts');
 // ai_set_session_group 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
 const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');
 // APP_ACTIONS 已迁 shell/app-action-context.ts（tool-action-registry P2）
-const appActionCtx = read('../../src/shell/app-action-context.ts');
+const appActionCtx = read('../../src/shell/actions/app-action-context.ts');
 // get_state 执行体已迁 shell/app-action-read.ts（MB7a）
-const appRead = read('../../src/shell/app-action-read.ts');
+const appRead = read('../../src/shell/actions/app-action-read.ts');
 
 function sliceFunction(source, marker, nextMarker) {
     const start = source.indexOf(marker);

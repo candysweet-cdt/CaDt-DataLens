@@ -4,7 +4,7 @@
 // 按 kind 编成最小重建参数 VirtualSpec。任何运行时对象（pane/editor/tabUnmount/订阅句柄/
 // DOM/凭据）都不得进快照——白名单字段 + 测试断言双重保证。
 
-import {tabKindOf, tabKindByName} from '../core/tab-kinds.ts';
+import {tabKindOf, tabKindByName} from '../../core/tab-kinds.ts';
 
 export const NAMED_SESSION_VERSION = 1;
 export const NAMED_SESSION_LIMIT = 20;

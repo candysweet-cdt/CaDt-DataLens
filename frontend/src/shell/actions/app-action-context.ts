@@ -13,8 +13,8 @@
 // 因为它们谁都没真正执行过这些函数（见 main-file-size-guard 的运行时冒烟）。
 // 这些状态（docs / file / aiPanel / aiGroupRuntime / backend）在模块构造之后才赋值，
 // findDocByPath 更定义在 main.js 更下方；传函数延迟求值才不踩 TDZ、不拍快照。
-import {tabKindOf} from '../core/tab-kinds.ts';
-import {listModelOptions} from '../ai/agent/ai-agent-model.ts';
+import {tabKindOf} from '../../core/tab-kinds.ts';
+import {listModelOptions} from '../../ai/agent/ai-agent-model.ts';
 
 // ===== 动作清单（tool-action-registry P2 迁家）=====
 // 错误提示与可用性提示列的是它（main.js 经 hostAppActions 引用）；三方对账守卫

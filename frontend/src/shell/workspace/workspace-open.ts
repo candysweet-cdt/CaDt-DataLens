@@ -3,7 +3,7 @@
 // 从组合根拆出的 12 个函数，宿主状态经 deps getter/setter 延迟求值，函数类直接注入。
 // 模块内函数互调直接调；switchRootLight（MB14）留在 main.js，不迁入本模块。
 
-import {createLogger} from '../core/logger.ts';
+import {createLogger} from '../../core/logger.ts';
 
 const log = createLogger('workspace');
 

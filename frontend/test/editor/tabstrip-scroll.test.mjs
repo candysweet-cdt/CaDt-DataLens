@@ -35,9 +35,9 @@ const src = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8')
 // setEditorCollapsed 已搬 editor/editor-collapse.ts（2026-12 P2）
 const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8')
     + readFileSync(join(srcRoot, 'editor/engine/editor-collapse.ts'), 'utf8');
-const ctxSrc = readFileSync(join(srcRoot, 'shell/app-action-context.ts'), 'utf8');
+const ctxSrc = readFileSync(join(srcRoot, 'shell/actions/app-action-context.ts'), 'utf8');
 // 文件/标签动作执行体已迁 shell/app-action-tabs.ts（MB7b）
-const tabsSrc = readFileSync(join(srcRoot, 'shell/app-action-tabs.ts'), 'utf8');
+const tabsSrc = readFileSync(join(srcRoot, 'shell/actions/app-action-tabs.ts'), 'utf8');
 
 // 切出顶层函数体（editor-groups.js 的域函数都在 0 缩进的 `function` 层）。
 function sliceTopFunction(text, signature) {

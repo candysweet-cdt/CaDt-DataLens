@@ -2,8 +2,8 @@
 // 单键内数组结构；配额/隐私模式失败返回 false 并记 warn，不静默。损坏 JSON 回退空列表不抛。
 // 纯数据层，不碰 DOM；快照结构校验与字节估算在 shell/tab-session-codec.js。
 
-import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
-import {NAMED_TAB_SESSIONS_KEY} from '../core/storage-keys.ts';
+import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
+import {NAMED_TAB_SESSIONS_KEY} from '../../core/storage-keys.ts';
 import {
     NAMED_SESSION_LIMIT,
     NAMED_SESSION_BYTES_MAX,

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {runConfigMenuModel} from '../../src/shell/titlebar-run-config.ts';
+import {runConfigMenuModel} from '../../src/shell/titlebar/titlebar-run-config.ts';
 
 test('runConfigMenuModel：无配置时标签落到当前文件名，三段数据为空', () => {
     const model = runConfigMenuModel({runProfiles: [], runActiveProfile: ''}, 'main.py');

@@ -31,7 +31,7 @@ test('AI 输入框：Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 只挡冒泡，不 preventDe
 
 test('全局豁免只放行普通输入控件，Ace / jsoneditor 仍走编辑器撤销', () => {
     // 判定函数已搬 shell/shortcut-router.ts（2026-12 P1），仍要求单一来源
-    const router = read('shell/shortcut-router.ts');
+    const router = read('shell/palette/shortcut-router.ts');
     const helper = router.match(/function isPlainTextUndoTarget\(\) \{[\s\S]*?\n    \}/);
     assert.ok(helper, '应有 isPlainTextUndoTarget 判定（单一来源）');
     assert.match(helper[0], /isTypingTarget\(\)/);

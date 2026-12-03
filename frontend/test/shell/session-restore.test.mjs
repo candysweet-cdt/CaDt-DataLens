@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {createSessionRestore} from '../../src/shell/session-restore.ts';
+import {createSessionRestore} from '../../src/shell/sessions/session-restore.ts';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 
@@ -302,8 +302,8 @@ test('跨窗口复用会话：面板缺失 / 切换落空 / 会话抛错都判 m
 test('命名会话与自动槽互不串台：命名模块只写新键，恢复后只 scheduleSessionSave 一次', () => {
     // 命名快照是「用户资产」，自动槽是「过程状态」：两套并存。守卫钉住命名模块不引用
     // WINDOW_SESSION_KEY / WORKSPACE_SESSINGS_KEY，也不直接调 saveSessionNow（只 schedule）。
-    const namedStore = src('shell/named-session-store.ts');
-    const namedSessions = src('shell/named-sessions.ts');
+    const namedStore = src('shell/sessions/named-session-store.ts');
+    const namedSessions = src('shell/sessions/named-sessions.ts');
     assert.ok(!/WINDOW_SESSION_KEY|WORKSPACE_SESSIONS_KEY|windowSessionKeyOf/.test(namedStore + namedSessions),
         '命名会话不应碰自动槽键');
     assert.ok(!/saveSessionNow/.test(namedSessions), '命名会话恢复不直接写自动槽，只 scheduleSessionSave');

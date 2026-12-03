@@ -7,10 +7,10 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.ts', import.meta.url)), 'utf8');
-const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/dev-window-modes.ts', import.meta.url)), 'utf8');
+const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/dev-window-modes.ts', import.meta.url)), 'utf8');
 const aiPanelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
-const closeSrc = readFileSync(fileURLToPath(new URL('../../src/shell/window-close.ts', import.meta.url)), 'utf8');
-const appActionsSrc = readFileSync(fileURLToPath(new URL('../../src/shell/app-actions.ts', import.meta.url)), 'utf8');
+const closeSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/window-close.ts', import.meta.url)), 'utf8');
+const appActionsSrc = readFileSync(fileURLToPath(new URL('../../src/shell/actions/app-actions.ts', import.meta.url)), 'utf8');
 
 // 从函数声明截到所属函数结束（顶层 `}` 或 4 空格缩进的 `}`）。
 function blockAt(src, marker) {

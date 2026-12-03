@@ -101,7 +101,7 @@ test('三级桥：ai-settings-dialog 转发 → ai-panel 桥 → main.js 挂载�
 
 test('main.js：create_agent 落盘后刷新开着的标签页，指引口径换新', () => {
     // create_agent 执行体已迁 shell/app-action-plugin-agent.ts（MB7g）
-    const agentSrc = readFileSync(new URL('../../src/shell/app-action-plugin-agent.ts', import.meta.url), 'utf8');
+    const agentSrc = readFileSync(new URL('../../src/shell/actions/app-action-plugin-agent.ts', import.meta.url), 'utf8');
     assert.ok(/d\.appPage === 'agents'/.test(agentSrc) && /appPageRoot\.isConnected/.test(agentSrc),
         'create_agent 后必须判应用页面标签开着才刷新（同 schedules-changed 订阅先例）');
     assert.ok(/应用页面 → 智能体 再编辑/.test(agentSrc), 'create_agent 的 note 必须指应用页面');

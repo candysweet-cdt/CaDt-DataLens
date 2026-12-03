@@ -138,9 +138,11 @@ for (const abs of literalsOnly ? [] : scanFiles) {
         const newTarget = targetNew || targetOld;
 
         const hadExt = /\.(ts|js|mjs|cjs)$/.test(spec);
+        const suffix = spec.slice(cleanSpec(spec).length); // ?raw / ?url 必须原样带回（vite 资源导入）
         let next = posix(relative(dirname(realRel), newTarget));
         if (!next.startsWith('.')) next = './' + next;
         if (!hadExt) next = next.replace(/\.(ts|js|mjs|cjs)$/, '');
+        next += suffix;
         if (next === spec) continue;
         // 只替换说明符本体（不含引号）
         const specStart = m.index + m[0].length - spec.length - 1;
