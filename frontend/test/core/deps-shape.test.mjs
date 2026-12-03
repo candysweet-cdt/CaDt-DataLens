@@ -74,6 +74,8 @@ const BASELINES = {
     'session/ai-composer-drafts.ts': {keys: 4, render: 0, sibling: 0},
     // 群成员只读工具执行体：15 键，全是成品函数 + 后端（无状态）
     'group/ai-group-member-tools.ts': {keys: 15, render: 0, sibling: 0},
+    // 写入执行协调（闸门链 → 审批 → 落盘）：24 键，全是成品判定器 / 执行器（无状态）
+    'tools/ai-write-exec.ts': {keys: 24, render: 0, sibling: 0},
     'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
     'tools/ai-tool-cards.ts': {keys: 31, render: 1, sibling: 0},

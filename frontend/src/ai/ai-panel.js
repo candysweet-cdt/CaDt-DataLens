@@ -210,6 +210,8 @@ import {createAITranscriptBlocks} from './chat/ai-transcript-blocks.ts';
 import {createAIComposerDrafts} from './session/ai-composer-drafts.ts';
 // 群成员只读工具的执行体（第二阶段切口）
 import {createAIGroupMemberTools} from './group/ai-group-member-tools.ts';
+// 写入执行协调（闸门链 → 审批 → 落盘）
+import {createAIWriteExec} from './tools/ai-write-exec.ts';
 // 审批裁定后的结果文案与审计参数（纯计算）；对外只经 approval/index.ts
 import {
     approvalAuditDetail, approvalAuditKind, approvalAuditRule, approvalAuditSubject, approvalResultText,
@@ -7071,210 +7073,37 @@ async function requestApproval(session, toolMessage, info) {
         return false;
     }
 
-    async function applyWorkspaceWrite(session, toolMessage, info) {
-        const scope = currentScopeOf(session);
-        const dirty = isFileDirty(info.path);
-        const risky = dirty || isAutoWriteRisky(info.path, session);
-        const rules = await ensureProjectRules(false);
-        // 规则 / 审批 await 期间用户可能已按停止：不再落盘（同 run_command 的停止闸门）
-        if (toolHalted(toolMessage)) {
-            toolMessage.status = 'error';
-            toolMessage.content = '用户已停止生成，写入已取消。';
-            refreshToolWrap(session, toolMessage);
-            return '用户已停止生成，写入已取消。';
-        }
-        const relRaw = aiRelPath(sessionScopeRoot(session), info.path);
-        const rel = writeRuleSubject(relRaw);
-        // 主会话隔离写闸：隔离区开启期间主根只读（全档生效，含完全权限）——回灌只能走
-        // worktree_manage(export) 的补丁审批卡。否则导出预检冲突时模型会「直接改主根对齐」
-        // 把未审阅内容写进主根（2026-11-17 真机）。/init 是应用代发的用户动作，不在此列。
-        const ownWorktree = (!session.parentSessionId && !info.appInitiated)
-            ? normalizeWorktreeState(session.worktree)
-            : null;
-        if (ownWorktree) {
-            const worktreeVerdict = mainRootWriteVerdict(ownWorktree, relRaw);
-            if (worktreeVerdict.verdict === 'deny') {
-                logPermission('write', rel, 'deny', 'worktree-isolation', '');
-                toolMessage.status = 'done';
-                // 操作留痕与工具卡头据此显示「已拒绝」，而不是伪装成「完成」
-                toolMessage.activityStatus = 'denied';
-                toolMessage.content = '隔离工作区开启期间主根只读';
-                refreshToolWrap(session, toolMessage);
-                return worktreeVerdict.message;
-            }
-        }
-        // 子代理写：按能力快照 fs.mode + writableRoots 快筛（§5.3）——只读确定性拒绝（写工具
-        // 本不该挂载，幻觉调用在这里兜住）、workspace-write 限可写根内、danger-full-access 直通。
-        // 项目 deny 规则先于能力快照（§5.2 guard 链）：子代理不能审批，ask 同样确定性拒绝——
-        // 那是用户的明确禁令 / 要求人工把关的项，写能力再大也不能越过（含 permissions.json
-        // 自改链）。worktree 只是可写根的一种来源（快照在派单时已注入前缀），不再是特判开关；
-        // 主会话的 scope 审批链零改动。前端快筛只做字符串规范化比对，落盘前的权威判定
-        // （符号链接 / TOCTOU）在 Go 侧 WriteBoundaryCheck（§5.5）。
-        let decision;
-        const subCaps = session.parentSessionId ? session.capabilities : null;
-        if (subCaps) {
-            const ruleHit = evaluatePermissionRules(rules, 'write', rel);
-            if (ruleHit.decision === 'deny' || ruleHit.decision === 'ask') {
-                logPermission('write', rel, 'deny', 'project', ruleHit.rule);
-                toolMessage.status = 'done';
-                toolMessage.activityStatus = 'denied';
-                toolMessage.content = '项目权限规则禁止写入该文件';
-                refreshToolWrap(session, toolMessage);
-                return ruleHit.decision === 'ask'
-                    ? '项目权限规则对该路径要求人工审批，子代理没有审批通道：写入被拒绝（规则 ' + ruleHit.rule
-                        + '）。不要重试，在最终结论中说明该限制，由主代理决定如何处理。'
-                    : '项目权限规则禁止写入：' + info.relPath + '（规则 ' + ruleHit.rule + '）';
-            }
-            // 子代理没有审批通道：appdata 敏感写入确定性拒绝（对齐读侧 ask→deny）。
-            // 否则 full 父派出的 danger-full-access 子代理可写 appdata，却读不了同一文件（倒挂）。
-            if (info.appDataSensitive) {
-                logPermission('write', rel, 'deny', 'appdata', '');
-                toolMessage.status = 'done';
-                toolMessage.activityStatus = 'denied';
-                toolMessage.content = '子代理不能写入应用数据目录';
-                refreshToolWrap(session, toolMessage);
-                return '写入被拒绝：应用数据目录含 API 密钥与会话数据，子代理没有审批通道，不能写入其中的文件。' +
-                    '请在最终结论中说明需要写入的路径，由主代理发起并接受审批。';
-            }
-            const verdict = subWriteVerdict(subCaps, info.path);
-            if (verdict.verdict === 'deny') {
-                logPermission('write', rel, 'deny', 'agent-caps', '');
-                toolMessage.status = 'done';
-                toolMessage.activityStatus = 'denied';
-                toolMessage.content = '超出子代理可写范围';
-                refreshToolWrap(session, toolMessage);
-                return verdict.reason;
-            }
-            decision = {decision: 'allow', source: verdict.source, rule: ''};
-        } else {
-            decision = decidePermission({
-                scope,
-                kind: 'write',
-                rules,
-                subject: rel,
-                sessionAllow: isPathApproved(session, info.path),
-                risky,
-                // 工作区外写入（resolveWritePath 捕获越界标记后继续走管线）：auto 档绝不
-                // 自动应用，非 full 档一律转人工——判定在 decidePermission write 分支。
-                outOfWorkspace: info.outOfWorkspace === true,
-            });
-            // 应用数据目录敏感写入：auto 档的静默放行（source=auto）强制转 ask，交用户审核。
-            // session（已批准路径）/ project（显式 allow）的放行予以保留，尊重用户显式授权。
-            if (info.appDataSensitive && decision.decision === 'allow' && decision.source === 'auto') {
-                decision = {decision: 'ask', source: 'appdata', rule: ''};
-            }
-        }
-        logPermission('write', rel, decision.decision, decision.source, decision.rule);
-        if (decision.decision === 'deny') {
-            toolMessage.approval = {
-                state: 'denied',
-                tool: info.tool,
-                path: info.path,
-                relPath: info.relPath,
-                added: info.added,
-                removed: info.removed,
-                newFile: info.newFile,
-                dirty,
-                truncated: info.truncated,
-                diff: info.diff,
-                denyRule: decision.rule,
-            };
-            toolMessage.status = 'done';
-            toolMessage.content = '项目权限规则禁止写入该文件';
-            persistApprovalMutation(session, toolMessage);
-            refreshToolWrap(session, toolMessage);
-            return '项目权限规则禁止写入：' + info.relPath + '（规则 ' + decision.rule + '）';
-        }
-        if (decision.decision === 'allow') {
-            toolMessage.approval = {
-                state: 'approved',
-                tool: info.tool,
-                path: info.path,
-                relPath: info.relPath,
-                added: info.added,
-                removed: info.removed,
-                newFile: info.newFile,
-                dirty,
-                truncated: info.truncated,
-                diff: info.diff,
-                remember: decision.source === 'auto' ? 'auto' : 'pre',
-                autoRule: decision.source,
-                actor: 'auto',
-            };
-            toolMessage.status = 'running';
-            toolMessage.content = decision.source === 'auto' ? '自动审批已放行，正在应用更改…' : '已授权，正在应用更改…';
-            // 消息可能已被排队中的持久化任务以「未审批」状态落盘：标记重写，保住放行来源。
-            persistApprovalMutation(session, toolMessage);
-            refreshToolWrap(session, toolMessage);
-        } else {
-            const answer = await requestApproval(session, toolMessage, info);
-            if (!answer.approved) {
-                return answer.cancelled
-                    ? '用户已停止生成，写操作已取消。'
-                    : '用户放弃了本次更改，文件未修改。';
-            }
-        }
-        // 编排写闸放在所有权限/审批之后、真正落盘之前：writeLog 只记录确实放行的写入，
-        // 被用户拒绝或规则拦下的尝试不会污染上游摘要与审查依据。失败即拒绝（fail-closed）。
-        if (orchestration && typeof orchestration.authorizeWrite === 'function') {
-            const verdict = await orchestration.authorizeWrite(session, info.path);
-            if (verdict && verdict.allowed === false) {
-                toolMessage.status = 'done';
-                toolMessage.activityStatus = 'denied';
-                toolMessage.content = '编排写闸拒绝';
-                refreshToolWrap(session, toolMessage);
-                return verdict.message || '路径不在本批 owns 内，写入被拒绝';
-            }
-        }
-        // 子代理 workspace-write 写入的落盘前权威判定（§5.5）：Go 逐节 Lstat 拒绝 symlink/junction、
-        // EvalSymlinks 归一化后可写根前缀比对——JS 不解析 reparse point，这一遍才是权威；
-        // 前端 subWriteVerdict 只是快筛。full 档不设边界（用户显式授权完全权限）。
-        if (subCaps && subCaps.fs && subCaps.fs.mode === 'workspace-write'
-            && typeof backend.WriteBoundaryCheck === 'function') {
-            try {
-                await backend.WriteBoundaryCheck(JSON.stringify(subCaps.fs.writableRoots || []), info.path);
-            } catch (e) {
-                logPermission('write', rel, 'deny', 'agent-caps-go', '');
-                toolMessage.status = 'done';
-                toolMessage.activityStatus = 'denied';
-                toolMessage.content = '写边界判定拒绝（Go 侧）';
-                refreshToolWrap(session, toolMessage);
-                return '写入被拒绝：' + ((e && e.message) || e);
-            }
-        }
-        try {
-            if (info.newFile && backend.AIEnsureDir) {
-                // 新文件可能位于尚不存在的目录（如 .cadt/）：SaveFile 只写文件、不建父目录。
-                try { await backend.AIEnsureDir(aiPathDir(info.path)); } catch (e) {}
-            }
-            if (typeof backend.SaveFileChecked === 'function') {
-                // 与编辑器保存同一道防线（app.go SaveFileChecked）：读取到落盘的瞬间若磁盘被
-                // 其他会话/外部程序改过（expectMtime 不一致）→ 拒绝覆盖，绝不静默清掉他人改动。
-                // 会话级陈旧性闸门在 write_file case（ai-write-guard.js），这里是最后一道竞态兜底。
-                const result = await backend.SaveFileChecked(
-                    info.path, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8', info.expectMtime || '');
-                if (result && (result.conflict || result.deleted)) {
-                    throw new Error(result.deleted
-                        ? '文件已被外部删除，写入取消：' + info.relPath + '（如需重建请重新发起写入）'
-                        : '落盘前检测到文件刚被外部修改，写入取消：' + info.relPath + '（请 read_file 重读后再试）');
-                }
-                // 回写指纹：同会话对该文件的后续写入不需重读
-                recordWrite(session, info.path, result && result.mtime);
-            } else {
-                await backend.SaveFile(info.path, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8');
-            }
-        } catch (e) {
-            if (toolMessage.approval) {
-                toolMessage.approval.state = 'failed';
-                toolMessage.approval.error = String((e && e.message) || e);
-                persistApprovalMutation(session, toolMessage);
-            }
-            throw e;
-        }
-        recordChange(session, info);
-        notifyFileChanged(info.path);
-        return '已应用更改：' + info.relPath + '（+' + info.added + ' −' + info.removed + '）';
-    }
+    // 写入执行协调（闸门链 → 审批 → 落盘）在 tools/ai-write-exec.ts（2026-12-03 第二阶段切口）。
+    // 搬它的理由不是行数，而是**顺序语义**：哪一道闸先拦决定用户看到什么、留痕记成什么、
+    // 会不会把该拒的写落到盘上。每一道闸现在都有独立测试。
+    const writeExecMod = createAIWriteExec({
+        scopeOf: (session) => currentScopeOf(session),
+        isFileDirty: (path) => isFileDirty(path),
+        isAutoWriteRisky: (path, session) => isAutoWriteRisky(path, session),
+        projectRules: (force) => ensureProjectRules(force),
+        toolHalted: (toolMessage) => toolHalted(toolMessage),
+        relPathOf: (root, path) => aiRelPath(root, path),
+        scopeRootOf: (session) => sessionScopeRoot(session),
+        ruleSubject: (relPath) => writeRuleSubject(relPath),
+        normalizeWorktree: (value) => normalizeWorktreeState(value),
+        mainRootWriteVerdict: (worktree, relPath) => mainRootWriteVerdict(worktree, relPath),
+        logPermission: (kind, subject, decision, source, rule) => logPermission(kind, subject, decision, source, rule),
+        refreshTool: (session, toolMessage) => refreshToolWrap(session, toolMessage),
+        evaluateRules: (rules, kind, subject) => evaluatePermissionRules(rules, kind, subject),
+        subWriteVerdict: (caps, path) => subWriteVerdict(caps, path),
+        decidePermission: (input) => decidePermission(input),
+        isPathApproved: (session, path) => isPathApproved(session, path),
+        persistApproval: (session, toolMessage) => persistApprovalMutation(session, toolMessage),
+        requestApproval: (session, toolMessage, info) => requestApproval(session, toolMessage, info),
+        orchestration: () => orchestration,
+        backend: () => backend,
+        pathDir: (path) => aiPathDir(path),
+        recordWrite: (session, path, mtime) => recordWrite(session, path, mtime),
+        recordChange: (session, info) => recordChange(session, info),
+        notifyFileChanged: (path) => notifyFileChanged(path),
+    });
+    const applyWorkspaceWrite = (session, toolMessage, info) => writeExecMod.applyWorkspaceWrite(session, toolMessage, info);
+
 
     // 删除前置域（phase5 C2 拆到 tools/ai-delete-path.js）：清单解析 + 审批卡组装，deps getter 注入。
     const deletePathMod = createAIDeletePath({

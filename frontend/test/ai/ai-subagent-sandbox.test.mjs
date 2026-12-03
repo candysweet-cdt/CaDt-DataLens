@@ -256,19 +256,18 @@ test('P15 嵌套预算继承：子代理再派单未点名 maxRounds 时继承�
 });
 
 test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威判定在落盘前（§5.2/§5.5）', () => {
-    const panel = sourceOf('ai/ai-panel.js');
-    const branch = sliceBetween(panel, 'let decision;', 'logPermission(\'write\', rel, decision.decision');
+    // 2026-12-03：执行协调搬进 tools/ai-write-exec.ts，断言对象换成模块（行为测试在
+    // test/ai/tools/ai-write-exec.test.mjs 的 18 例）。
+    const write = sourceOf('ai/tools/ai-write-exec.ts');
+    const branch = sliceBetween(write, 'let decision', "deps.logPermission('write', rel, decision.decision");
     // 项目 deny/ask 规则先于能力快照（§5.2）：子代理不能审批，ask 同样确定性拒绝
-    assert.ok(branch.includes("evaluatePermissionRules(rules, 'write', rel)"),
+    assert.ok(branch.includes("deps.evaluateRules(rules, 'write', rel)"),
         '子代理分支必须先过项目 write 规则（deny 与 ask 都拦）');
-    assert.ok(branch.includes('subWriteVerdict(subCaps, info.path)'), '子代理分支必须按快照快筛');
+    assert.ok(branch.includes('deps.subWriteVerdict(subCaps, info.path)'), '子代理分支必须按快照快筛');
     assert.ok(branch.includes('session.parentSessionId ? session.capabilities'), '只对子代理会话生效，主会话走审批链');
-    assert.ok(branch.includes('decidePermission({'), '主会话 decidePermission 零改动（§0.3 第 2 条）');
+    assert.ok(branch.includes('deps.decidePermission({'), '主会话 decidePermission 零改动（§0.3 第 2 条）');
     assert.ok(!branch.includes('agentWorktreeWriteVerdict'), 'worktree 特判不应回归（快照已注入前缀）');
     // Go 权威判定在编排写闸之后、落盘之前
-    // 注：webToolLimit 已随 ai-panel 瘦身迁进 panel/pure-misc.ts，不能再当结尾锚点；
-    // 用同一个分节里的下一个函数 applyDelete 作边界。
-    const write = sliceBetween(panel, 'async function applyWorkspaceWrite(', 'async function applyDelete(');
     const orchAt = write.indexOf('authorizeWrite');
     const goAt = write.indexOf('backend.WriteBoundaryCheck(');
     const saveAt = write.indexOf('backend.SaveFileChecked(');
