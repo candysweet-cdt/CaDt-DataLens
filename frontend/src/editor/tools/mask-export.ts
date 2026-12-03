@@ -8,8 +8,8 @@
 // utility-duplication-guard 的既有清单不涉及，登记豁免理由见 guard 测试注释）。
 // 同值同哈希 → 保持可连接性；纯 JS 不引依赖。
 
-import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
-import {MASK_RULES_KEY} from '../core/storage-keys.ts';
+import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
+import {MASK_RULES_KEY} from '../../core/storage-keys.ts';
 
 /** 规则清单（顺序即对话框下拉顺序；id 与方案 §3.1 一致）。 */
 export const MASK_RULES = [

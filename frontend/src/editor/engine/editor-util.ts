@@ -9,11 +9,11 @@
 // focusedGroupId 跨 5 个分节）是共享的——按分节拆会把状态机拆成跨模块传参。
 // 所以这里只收真正独立的工具函数，主体留在原处。
 
-import {iconSvg} from '../core/icons.ts';
-import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
-import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
-import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
-import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../plugin/registries/plugin-viewers.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../../core/formats.ts';
+import {createFileIcon, fileIconSpec} from '../../core/fileicons.ts';
+import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../../core/readonly.ts';
+import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../../plugin/registries/plugin-viewers.ts';
 
 // 本地类型（原在 editor-groups.ts 顶部）
 export interface DetectedFormat {

@@ -6,10 +6,10 @@
 // renderMarkdownPreview（分屏预览域）与核心函数 updateStatus / closeDocsWithConfirm /
 // requestCloseDoc / showPathInFolder / openWithDefaultApp / reopenClosedTab / groupDocs / groupOfDoc 的转发箭头。
 import DOMPurify from 'dompurify';
-import {copyImageBlobToClipboard} from '../core/image-clipboard.ts';
-import {iconSvg} from '../core/icons.ts';
-import {MD_PREVIEW_WIDTH_OPTIONS} from '../core/md-preview-width.ts';
-import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
+import {copyImageBlobToClipboard} from '../../core/image-clipboard.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {MD_PREVIEW_WIDTH_OPTIONS} from '../../core/md-preview-width.ts';
+import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../../core/readonly.ts';
 
 // 宿主注入的宽 deps 与 doc / 菜单项动态字段，统一用 Dict 承载。
 type Dict = Record<string, any>;

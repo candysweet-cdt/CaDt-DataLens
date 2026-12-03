@@ -21,7 +21,7 @@ function sliceFunction(source, marker) {
     return next < 0 ? source.slice(start) : source.slice(start, start + marker.length + next);
 }
 
-const writing = read('writing/writing-mode.ts');
+const writing = read('editor/writing/writing-mode.ts');
 
 test('openConfirmDialog 接受第 6 参 options，解析 keys 为数组', () => {
     const open = sliceFunction(writing, 'const openConfirmDialog: ConfirmDialogFn = (');

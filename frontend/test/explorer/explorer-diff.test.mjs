@@ -108,7 +108,7 @@ function fnBody(src, signature) {
 test('接线护栏：AI 写盘 / 补丁应用都走 notifyFileChange，不再整树 refresh', () => {
     // handleAIWorkspaceFileChanged 已搬 editor/editor-util.ts（2026-12 P2）
     const editorGroups = readFileSync(join(here, '..', '..', 'src', 'editor', 'editor-groups.ts'), 'utf8')
-        + readFileSync(join(here, '..', '..', 'src', 'editor', 'editor-util.ts'), 'utf8');
+        + readFileSync(join(here, '..', '..', 'src', 'editor', 'engine', 'editor-util.ts'), 'utf8');
     const explorer = readFileSync(join(here, '..', '..', 'src', 'explorer', 'explorer.ts'), 'utf8');
     // 装配参数已搬 shell/ai-panel-deps.ts（2026-12），onFileChanged 的注入在那边
     const main = readFileSync(join(here, '..', '..', 'src', 'main.ts'), 'utf8')

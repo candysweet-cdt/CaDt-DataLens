@@ -9,11 +9,11 @@
 //   2. 必须能 destroy：切视图 / 关标签一律调用（closeDocNow → disposePluginView）；
 //   3. >10 MB 与二进制档不挂插件视图（判定单一来源在 plugin/plugin-viewers.ts）；
 //   4. 主题切换调 setTheme，不重挂。
-import {isDocReadOnly} from '../core/readonly.ts';
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../plugin/context/plugin-ctx.ts';
+import {isDocReadOnly} from '../../core/readonly.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/context/plugin-ctx.ts';
 import {
     getPluginViewerByMode, isPluginViewMode, pluginViewerBlockedReason, viewerIdFromMode,
-} from '../plugin/registries/plugin-viewers.ts';
+} from '../../plugin/registries/plugin-viewers.ts';
 
 // 宿主注入的宽 deps 与 doc/插件句柄，逐字段在消费处收窄。
 type Dict = Record<string, any>;

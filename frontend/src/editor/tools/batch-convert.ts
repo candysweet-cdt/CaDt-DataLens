@@ -13,10 +13,10 @@
 //
 // deps 全部 getter 惰性：backend / flash / baseNameOf。
 
-import {formats, pluginFormats, detectFormat, convertTargetDriver} from '../core/formats.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
-import {createSelect, createSwitch} from '../core/form-controls.ts';
-import {iconSvg} from '../core/icons.ts';
+import {formats, pluginFormats, detectFormat, convertTargetDriver} from '../../core/formats.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {createSelect, createSwitch} from '../../core/form-controls.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 // detectFormat 返回的格式驱动：只列本模块读取的字段。
 interface DetectedFormat { id?: string; parse?: (...args: any[]) => any; }

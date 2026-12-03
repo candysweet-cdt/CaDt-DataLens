@@ -26,7 +26,7 @@ const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const read = (rel) => readFileSync(join(srcRoot, rel), 'utf8');
 
 const groupsSrc = read('editor/editor-groups.ts');
-const writingSrc = read('writing/writing-ui.ts');
+const writingSrc = read('editor/writing/writing-ui.ts');
 const mainSrc = read('main.ts');
 // appTabViewOf / APP_TAB_KIND_LABELS 已拆到 shell/app-action-context.ts（超线治理第 3 批）
 const appActionSrc = read('shell/app-action-context.ts');

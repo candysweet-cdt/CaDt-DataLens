@@ -22,7 +22,7 @@ test('formats：视频有独立驱动与扩展名表', () => {
 });
 
 test('视图选项：视频文档给视频/二进制/文本三档，文案与禁用判定齐全', () => {
-    const w = src('writing/writing-ui.ts');
+    const w = src('editor/writing/writing-ui.ts');
     assert.match(w, /const VIDEO_VIEWS = \[\['video', '视频视图'\]/);
     assert.match(w, /if \(fmt && fmt\.video\) return VIDEO_VIEWS;/);
     assert.match(w, /if \(mode === 'video'\) return '视频视图';/);
@@ -31,7 +31,7 @@ test('视图选项：视频文档给视频/二进制/文本三档，文案与禁
 
 test('文档层：视频标记落到 createDoc 与首屏视图', () => {
     // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
-    const g = src('editor/editor-groups.ts') + src('editor/editor-util.ts');
+    const g = src('editor/editor-groups.ts') + src('editor/engine/editor-util.ts');
     assert.match(g, /format: data\.image \? formats\.image : \(data\.video \? formats\.video : \(data\.audio \? formats\.audio : formats\.bytes\)\)/);
     assert.match(g, /video: !!data\.video/);
     assert.match(g, /mode: defaultMediaMode\(data\) \|\| 'binary'/, '首屏视图走媒体默认单一来源');
@@ -45,23 +45,23 @@ test('文档层：视频标记落到 createDoc 与首屏视图', () => {
 
 test('生命周期：切标签先暂停，关标签先断源再摘节点', () => {
     // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
-    const g = src('editor/editor-groups.ts') + src('editor/editor-util.ts');
+    const g = src('editor/editor-groups.ts') + src('editor/engine/editor-util.ts');
     assert.match(g, /pauseVideoInDoc\(deps\.file\);/);
     assert.match(g, /releaseVideo\(doc\);/);
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /function releaseVideo\(doc: any\)[\s\S]*?removeAttribute\('src'\)/);
     assert.match(sp, /if \(!node \|\| node\.paused\) return;/);
 });
 
 test('播放源：走 /__local 令牌通道，不把视频读成 base64', () => {
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /deps\.backend\.RegisterPreviewRoot\(root\)/);
     assert.match(sp, /doc\.videoSrc = '\/__local\/' \+ token/);
     assert.doesNotMatch(sp, /ReadVideoAsDataURL/);
 });
 
 test('失败回退：解不了就切二进制视图并说清原因', () => {
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /function videoErrorMessage\(code: any\)/);
     assert.match(sp, /HEVC/);
     assert.match(sp, /deps\.switchMode\('binary'\)/);
@@ -71,13 +71,13 @@ test('失败回退：解不了就切二进制视图并说清原因', () => {
 });
 
 test('横幅与右键菜单：视频视图不弹「二进制文件」提示，也不接管右键', () => {
-    assert.match(src('editor/editor-doc-extras.ts'), /data\.video && data\.mode === 'video'/);
-    assert.match(src('editor/editor-menus.ts'), /deps\.currentMode === 'video'/);
+    assert.match(src('editor/engine/editor-doc-extras.ts'), /data\.video && data\.mode === 'video'/);
+    assert.match(src('editor/menus/editor-menus.ts'), /deps\.currentMode === 'video'/);
 });
 
 test('样式：video-active 能盖住 Ace，覆盖层本身默认不显示', () => {
     const css = readAllStyles();
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /doc\.pane\.classList\.add\('video-active'\)/);
     assert.match(sp, /doc\.pane\.classList\.remove\('video-active'\)/);
     assert.match(css, /\.jsoneditor-pane\.video-active > \.jsoneditor \{ display: none !important; \}/);

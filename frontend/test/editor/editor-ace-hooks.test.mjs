@@ -10,7 +10,7 @@
 // 任何 setTimeout 去抖都会晚于绘制，肉眼看到闪烁。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adjustCodeFoldRange, createEditorAceHooks, disableAceFoldWidgetTooltips} from '../../src/editor/editor-ace-hooks.ts';
+import {adjustCodeFoldRange, createEditorAceHooks, disableAceFoldWidgetTooltips} from '../../src/editor/engine/editor-ace-hooks.ts';
 
 // 模拟 session.getLine：按行给文本
 function fakeSession(lines) {

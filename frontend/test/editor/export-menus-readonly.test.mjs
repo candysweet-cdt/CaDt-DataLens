@@ -1,7 +1,7 @@
 // 标签页右键菜单：固定只读（审阅快照）不给解锁入口，普通标签仍可锁定 / 解锁。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createEditorExportMenus} from '../../src/editor/editor-export-menus.ts';
+import {createEditorExportMenus} from '../../src/editor/menus/editor-export-menus.ts';
 
 function tabMenuFor(doc, calls) {
     let items = null;

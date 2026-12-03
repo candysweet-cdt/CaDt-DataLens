@@ -16,9 +16,9 @@ import {
     normalizeCompletionSettings,
     isAceCompletionCapable,
     enableAceCompletion,
-} from '../core/completion.ts';
-import {isDocReadOnly} from '../core/readonly.ts';
-import {iconSvg} from '../core/icons.ts';
+} from '../../core/completion.ts';
+import {isDocReadOnly} from '../../core/readonly.ts';
+import {iconSvg} from '../../core/icons.ts';
 
 const MAX_RESULT = 60;
 // 词表节流：脏标记后 300ms 内复用旧表（live 模式每键触发，重建太频），超时即重建。

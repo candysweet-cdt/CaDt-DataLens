@@ -3,7 +3,7 @@
 // 空格 / 中文路径不会被拆断。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createEditorExportMenus} from '../../src/editor/editor-export-menus.ts';
+import {createEditorExportMenus} from '../../src/editor/menus/editor-export-menus.ts';
 import {createExplorerOps} from '../../src/explorer/explorer-ops.ts';
 
 const LABEL = '用默认应用打开';

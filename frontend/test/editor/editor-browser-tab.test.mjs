@@ -2,7 +2,7 @@
 // 用最小 DOM 桩跑纯逻辑；真实 WebView2 / Shadow DOM 由浏览器冒烟覆盖。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {browserRectsOverlap, createEditorBrowserTab} from '../../src/editor/editor-browser-tab.ts';
+import {browserRectsOverlap, createEditorBrowserTab} from '../../src/editor/views/editor-browser-tab.ts';
 
 const SURFACE = rect(200, 60, 700, 600);
 

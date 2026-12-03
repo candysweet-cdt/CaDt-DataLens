@@ -287,12 +287,12 @@ test('已迁出的域不得回流到 main.js（按 function 声明锚定，排�
         // MB10（2026-12）：关窗/退出确认拆出
         ['closeReasonsText', 'shell/window-close.ts'],
         // MB11 另一半（2026-12）：结构树复制/导出 + 文件剪贴板动作拆出
-        ['copyText', 'editor/structure-tree-actions.ts'],
-        ['copyStructureTree', 'editor/structure-tree-actions.ts'],
-        ['exportStructureTree', 'editor/structure-tree-actions.ts'],
-        ['showInFolder', 'editor/structure-tree-actions.ts'],
-        ['copyStructuredDir', 'editor/structure-tree-actions.ts'],
-        ['exportStructuredDir', 'editor/structure-tree-actions.ts'],
+        ['copyText', 'editor/structure/structure-tree-actions.ts'],
+        ['copyStructureTree', 'editor/structure/structure-tree-actions.ts'],
+        ['exportStructureTree', 'editor/structure/structure-tree-actions.ts'],
+        ['showInFolder', 'editor/structure/structure-tree-actions.ts'],
+        ['copyStructuredDir', 'editor/structure/structure-tree-actions.ts'],
+        ['exportStructuredDir', 'editor/structure/structure-tree-actions.ts'],
         // MB15 部分（2026-12）：导航条目采集/跳转归入 nav-history
         ['navCaptureCursor', 'editor/nav-history.ts'],
         ['navJumpToEntry', 'editor/nav-history.ts'],

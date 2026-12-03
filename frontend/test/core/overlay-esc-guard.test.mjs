@@ -27,7 +27,7 @@ const ESCAPE_LOCAL_WHITELIST = {
     'ai/group/ai-group-view.ts': '群聊菜单/mention pop：挂群聊视图 shell 内自管',
     // 全屏视图 / 文档内浮层：非页面级弹层
     'reading/reading.ts': '阅读模式是全屏视图状态机，Esc 链只管视图内部',
-    'editor/editor-csv-view.ts': 'CSV 统计面板挂 doc.tableEl 内，per-doc 自管',
+    'editor/views/editor-csv-view.ts': 'CSV 统计面板挂 doc.tableEl 内，per-doc 自管',
 };
 
 function walkJs(dir) {

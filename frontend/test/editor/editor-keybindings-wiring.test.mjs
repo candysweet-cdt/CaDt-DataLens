@@ -11,14 +11,14 @@ const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 const main = read('src/main.ts');
 const groups = read('src/editor/editor-groups.ts');
-const aceHooks = read('src/editor/editor-ace-hooks.ts');
+const aceHooks = read('src/editor/engine/editor-ace-hooks.ts');
 const ui = read('src/settings/settings-ui.ts');
 // setKeyStyle 已搬 settings/settings-theme.ts（2026-12 P2 分节拆分）
 const themeSrc = read('src/settings/controls/settings-theme.ts');
-const runtime = read('src/editor/editor-keybindings.ts');
+const runtime = read('src/editor/engine/editor-keybindings.ts');
 
 test('组合根创建实例并注入两个消费方', () => {
-    assert.match(main, /import \{createEditorKeybindings\} from '\.\/editor\/editor-keybindings\.ts'/);
+    assert.match(main, /import \{createEditorKeybindings\} from '\.\/editor\/engine\/editor-keybindings\.ts'/);
     assert.match(main, /const editorKeybindings = createEditorKeybindings\(/);
     // settingsUI 切风格时 applyToAll
     assert.match(main, /applyEditorKeybindingsToAll: \(\) => editorKeybindings\.applyToAll\(\)/);

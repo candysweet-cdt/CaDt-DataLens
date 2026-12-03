@@ -17,7 +17,7 @@ import {
     retryItems,
     skipJob,
     jobStats,
-} from '../../src/editor/batch-convert.ts';
+} from '../../src/editor/tools/batch-convert.ts';
 import {convertTargetDriver} from '../../src/core/formats.ts';
 import {readAllStyles} from '../_helpers/css.mjs';
 
@@ -145,13 +145,13 @@ test('convertTargetDriver：别名 + 扩展名匹配 + 双全校验（两处共�
 
 test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
     const main = read('src/main.ts');
-    assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/batch-convert\.ts';/);
+    assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/tools\/batch-convert\.ts';/);
     assert.match(main, /const batchConvert = createBatchConvert\(/);
     // 工具菜单项已迁 shell/menu-items.ts（MB8）
     const menuSrc = read('src/shell/menu-items.ts');
     assert.match(menuSrc, /label: '批量转换…',/);
     assert.match(menuSrc, /deps\.batchConvert\(\)\.openBatchConvertDialog\(\)/);
-    const bc = read('src/editor/batch-convert.ts');
+    const bc = read('src/editor/tools/batch-convert.ts');
     assert.match(bc, /overlayStack\.open\(\{\s*id: 'batch-convert-dialog',\s*kind: 'modal',/);
     // 冲突默认跳过（比 CLI --force 保守）、运行期让出渲染、写副本固定 utf-8
     assert.match(bc, /overwrite: state\.overwrite/);

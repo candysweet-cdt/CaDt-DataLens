@@ -1,12 +1,12 @@
 // 写作模式：生效判定、编辑器 chrome（typewriter/焦点段落/范围类）、字数统计与目标、
 // 中文排版整理、起名器、场景分隔符、光标位置与 goto 对话框、关闭确认对话框。
 // 从 writing-ui.js 拆出；四个模块级 let（基线/光标 rAF）随本域迁入，deps.flash 由宿主注入。
-import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.ts';
-import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
-import {WRITING_DAILY_KEY as WRITING_DAILY_STORAGE_KEY} from '../core/storage-keys.ts';
+import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../../core/writing.ts';
+import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
+import {WRITING_DAILY_KEY as WRITING_DAILY_STORAGE_KEY} from '../../core/storage-keys.ts';
 // 确认框的跨域契约（唯一真源）：各域 deps 里注入的 confirmAction / openConfirmDialog 用它，
 // 不要在各 pane 里再写一份 4 / 5 参签名——宿主按 6 参转发时那会报「too few arguments」。
-import type {ConfirmDialogFn} from '../types/dialogs';
+import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
 type WritingModeDeps = {
     applySettings: () => void;

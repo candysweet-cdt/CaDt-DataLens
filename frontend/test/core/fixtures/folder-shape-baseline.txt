@@ -8,13 +8,13 @@
 # 顶层目录全量登记：出现未登记的顶层目录即红（新分区要先改 arch-policy.mjs 的 AREAS）。
 
 ai                 2
-app-pages          pending:2
+app-pages          1
 bridge             1                   memo,views
-core               76
+core               77
 db                 1                   model,grid,views,query
 dev                1
 devtools           4
-editor             pending:40
+editor             7                   views,structure,bookmarks,tools,menus,engine,writing
 explorer           6
 git-graph          2
 maven              2
@@ -27,4 +27,4 @@ state              6
 styles             8
 terminal           7
 types              5
-writing            pending:2
+writing            0

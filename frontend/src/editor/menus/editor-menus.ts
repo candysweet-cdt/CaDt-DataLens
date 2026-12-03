@@ -4,10 +4,10 @@
 //
 // deps 由 main.js 显式传入（getter 延迟求值）；原裸标识符引用已重写为 deps.X，
 // 对象简写位展开为 key: deps.X。
-import {isDocReadOnly} from '../core/readonly.ts';
-import {scratchExtFromName} from '../core/scratch.ts';
-import {renderCodeShot, planCodeShot} from '../core/code-shot.ts';
-import {copyImageBlobToClipboard} from '../core/image-clipboard.ts';
+import {isDocReadOnly} from '../../core/readonly.ts';
+import {scratchExtFromName} from '../../core/scratch.ts';
+import {renderCodeShot, planCodeShot} from '../../core/code-shot.ts';
+import {copyImageBlobToClipboard} from '../../core/image-clipboard.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
 interface EditorMenusDeps {

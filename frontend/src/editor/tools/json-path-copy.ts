@@ -7,7 +7,7 @@
 // deps 全部 getter 惰性求值（照域模块惯例）：file / currentMode / editor / textArea /
 // structureTextForDoc / copyText / flash。
 
-import {jsonPathAt} from '../core/jsonpath.ts';
+import {jsonPathAt} from '../../core/jsonpath.ts';
 
 // 右键 / 快捷键是用户显式动作，单次计算放宽到 16 MB；状态栏逐光标移动走热路径，5 MB 封顶
 const ACTION_MAX_CHARS = 16 * 1024 * 1024;

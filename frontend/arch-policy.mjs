@@ -197,7 +197,7 @@ export const SERVICE_TARGETS = [
             + '余下的按服务化判据逐个判定，不追「清零」（配置快照与单例槽位明确不该服务化）。',
     },
     {
-        file: 'editor/structure.ts',
+        file: 'editor/structure/structure.ts',
         mutable: 56,
         decision: 'exempt',
         note: '结构面板的渲染缓存 + worker 句柄：单宿主 + 单写点，没有跨模块消费者，'
@@ -246,7 +246,7 @@ export const SERVICE_TARGETS = [
             + '数字由 24 修正为 11：原缩进口径把 13 个函数局部 let 算进来了（改用 TS AST 计数）。',
     },
     {
-        file: 'editor/editor-csv-view.ts',
+        file: 'editor/views/editor-csv-view.ts',
         mutable: 20,
         decision: 'exempt',
         note: 'CSV 视图的编辑缓冲与选择态：随标签页生命周期，无跨域消费者。',

@@ -22,7 +22,7 @@ test('formats：音频有独立驱动与扩展名表', () => {
 });
 
 test('视图选项：音频文档给音频/二进制/文本三档，文案与禁用判定齐全', () => {
-    const w = src('writing/writing-ui.ts');
+    const w = src('editor/writing/writing-ui.ts');
     assert.match(w, /const AUDIO_VIEWS = \[\['audio', '音频视图'\]/);
     assert.match(w, /if \(fmt && fmt\.audio\) return AUDIO_VIEWS;/);
     assert.match(w, /if \(mode === 'audio'\) return '音频视图';/);
@@ -31,7 +31,7 @@ test('视图选项：音频文档给音频/二进制/文本三档，文案与禁
 
 test('文档层：音频标记落到 createDoc 与首屏视图', () => {
     // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
-    const g = src('editor/editor-groups.ts') + src('editor/editor-util.ts');
+    const g = src('editor/editor-groups.ts') + src('editor/engine/editor-util.ts');
     assert.match(g, /data\.audio \? formats\.audio : formats\.bytes/);
     assert.match(g, /audio: !!data\.audio/);
     assert.match(g, /mode: defaultMediaMode\(data\) \|\| 'binary'/, '首屏视图走媒体默认单一来源');
@@ -57,23 +57,23 @@ test('默认视图：持久化的 binary 不得盖掉媒体视图（恢复与保
 
 test('生命周期：切标签先暂停，关标签先断源再摘节点', () => {
     // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
-    const g = src('editor/editor-groups.ts') + src('editor/editor-util.ts');
+    const g = src('editor/editor-groups.ts') + src('editor/engine/editor-util.ts');
     assert.match(g, /pauseAudioInDoc\(deps\.file\);/);
     assert.match(g, /releaseAudio\(doc\);/);
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /function releaseAudio\(doc: any\)[\s\S]*?removeAttribute\('src'\)/);
     assert.match(sp, /if \(!node \|\| node\.paused\) return;/);
 });
 
 test('播放源：走 /__local 令牌通道，不把音频读成 base64', () => {
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /deps\.backend\.RegisterPreviewRoot\(root\)/);
     assert.match(sp, /doc\.audioSrc = '\/__local\/' \+ token/);
     assert.doesNotMatch(sp, /ReadAudioAsDataURL/);
 });
 
 test('失败回退：解不了就切二进制视图并说清原因', () => {
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /function audioErrorMessage\(code: any\)/);
     assert.match(sp, /deps\.switchMode\('binary'\)/);
     const ms = src('shell/mode-switch.ts');
@@ -82,13 +82,13 @@ test('失败回退：解不了就切二进制视图并说清原因', () => {
 });
 
 test('横幅与右键菜单：音频视图不弹「二进制文件」提示，也不接管右键', () => {
-    assert.match(src('editor/editor-doc-extras.ts'), /data\.audio && data\.mode === 'audio'/);
-    assert.match(src('editor/editor-menus.ts'), /deps\.currentMode === 'audio'/);
+    assert.match(src('editor/engine/editor-doc-extras.ts'), /data\.audio && data\.mode === 'audio'/);
+    assert.match(src('editor/menus/editor-menus.ts'), /deps\.currentMode === 'audio'/);
 });
 
 test('样式：audio-active 能盖住 Ace，覆盖层本身默认不显示', () => {
     const css = readAllStyles();
-    const sp = src('editor/editor-split-preview.ts');
+    const sp = src('editor/views/editor-split-preview.ts');
     assert.match(sp, /doc\.pane\.classList\.add\('audio-active'\)/);
     assert.match(sp, /doc\.pane\.classList\.remove\('audio-active'\)/);
     assert.match(css, /\.jsoneditor-pane\.audio-active > \.jsoneditor \{ display: none !important; \}/);

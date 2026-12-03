@@ -6,9 +6,9 @@ import {createContextMenu} from '../core/contextmenu.ts';
 import {normalizeTermText} from '../ai/tools/ai-terminal-tools.ts';
 import {createBridgeMemoView} from '../bridge/memo/bridge-memo-view.ts';
 import {createAIMonitorView} from '../ai/agent/ai-monitor-view.ts';
-import {createDiffWindowView} from '../editor/diff-window-view.ts';
-import {createLightView} from '../editor/light-view.ts';
-import {createPreviewWindowView, pickPreviewKind} from '../editor/preview-window-view.ts';
+import {createDiffWindowView} from '../editor/views/diff-window-view.ts';
+import {createLightView} from '../editor/views/light-view.ts';
+import {createPreviewWindowView, pickPreviewKind} from '../editor/views/preview-window-view.ts';
 
 type AuxWindowModesDeps = {
     appEvents: { onApp: (name: string, fn: (payload: any) => void) => () => void };

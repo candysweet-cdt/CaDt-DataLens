@@ -4,11 +4,12 @@
 // 与分屏同步共用 changeScrollTop 信号，互不冲突。
 // 纯逻辑（逼近 / 缓动 / 风格解析 / 可滚动上限）导出供单测；运行时 hook 幂等且带能力探测，失败静默回退原生滚动。
 
+import {SCROLL_STYLES, DEFAULT_SCROLL_STYLE, type ScrollStyle} from '../../core/scroll-styles.ts';
+
+// 风格表已下沉 core（设置页也要用，不能让 settings 反向依赖 editor）；这里原样转出，对外 API 不变。
+export {SCROLL_STYLES, DEFAULT_SCROLL_STYLE} from '../../core/scroll-styles.ts';
+
 type Dict = Record<string, any>;
-interface ScrollStyle {
-    value: string; label: string; mode: 'exp' | 'duration' | 'off';
-    factor?: number; duration?: number; desc: string;
-}
 interface SmoothAnim {raf: number; last: number; start: number; from: number}
 interface SmoothAce {
     session: Dict; renderer?: Dict;
@@ -25,16 +26,6 @@ interface ScrollDeps {
     getDocs?: () => unknown[];
 }
 
-// 风格表（单一来源）：value 落盘，label 给用户看，mode 决定算法。
-// - exp：累积目标 + 指数逼近，factor 越大越快；连续滚动不断推高目标，跟手不拖尾。
-// - duration：固定时长 easeOut，每格重启一段（VSCode 风格），干脆利落。
-export const SCROLL_STYLES: ScrollStyle[] = [
-    {value: 'standard', label: '标准', mode: 'exp', factor: 0.5, desc: '均衡跟手（默认）'},
-    {value: 'swift', label: '迅捷', mode: 'exp', factor: 0.7, desc: '最快、最跟手'},
-    {value: 'brisk', label: '轻快', mode: 'duration', duration: 80, desc: '短促的 VSCode 风格'},
-    {value: 'off', label: '关闭', mode: 'off', desc: '恢复原生逐行硬切'},
-];
-export const DEFAULT_SCROLL_STYLE = 'standard';
 
 const FRAME_MS = 1000 / 60;
 // 吸附阈值：差值小于此值直接落位，消除指数逼近无限拖尾。

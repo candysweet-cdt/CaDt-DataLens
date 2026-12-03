@@ -50,7 +50,7 @@ test('formatColorRgb：十进制口径', () => {
 // ── 接线对账 ─────────────────────────────────────────────────────────────
 
 test('图片视图接线：工具条两开关 + 平移短路 + Esc 元素级监听', () => {
-    const sp = read('src/editor/editor-split-preview.ts');
+    const sp = read('src/editor/views/editor-split-preview.ts');
     // 工具条与开关
     assert.match(sp, /image-preview-toolbar/);
     assert.match(sp, /iconSvg\('info'\)/);
@@ -74,7 +74,7 @@ test('图片视图接线：工具条两开关 + 平移短路 + Esc 元素级监�
 });
 
 test('信息面板口径：无 EXIF 明示、GPS 只给度分摘要、Orientation 不做二次旋转', () => {
-    const sp = read('src/editor/editor-split-preview.ts');
+    const sp = read('src/editor/views/editor-split-preview.ts');
     assert.match(sp, /add\('EXIF', '无'\)/);
     assert.match(sp, /info\.hasGps \? '有 · '/);
     assert.match(sp, /ORIENTATION_LABELS(?:\s+as\s+Record<number, string>)?\)?\[info\.orientation\]/);
@@ -83,7 +83,7 @@ test('信息面板口径：无 EXIF 明示、GPS 只给度分摘要、Orientatio
 
 test('接线链完整：split-preview → editor-groups → main → 右键菜单', () => {
     // split-preview return
-    const sp = read('src/editor/editor-split-preview.ts');
+    const sp = read('src/editor/views/editor-split-preview.ts');
     assert.match(sp, /toggleImageInfo,\n\s*applyImageZoom,/);
     // editor-groups 转发（函数 + return 清单 + menusDeps）
     const groups = read('src/editor/editor-groups.ts');
@@ -94,7 +94,7 @@ test('接线链完整：split-preview → editor-groups → main → 右键菜�
     const main = read('src/main.ts');
     assert.match(main, /get toggleImageInfo\(\) \{ return toggleImageInfo; \},/);
     // 右键菜单入口
-    const menus = read('src/editor/editor-export-menus.ts');
+    const menus = read('src/editor/menus/editor-export-menus.ts');
     assert.match(menus, /label: '图片信息', icon: 'info'/);
     assert.match(menus, /deps\.toggleImageInfo && deps\.toggleImageInfo\(doc\)/);
 });

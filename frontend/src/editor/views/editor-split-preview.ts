@@ -5,9 +5,9 @@
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接
 // applyAceMode / updateStatus / showBanner / syncTabViewTools /
 // patchMarkdownPreview / renderMarkdownBlocksHtml 的转发箭头。
-import {iconSvg} from '../core/icons.ts';
-import {imagePickPoint, formatColorHex, formatColorRgb} from '../core/image-pick.ts';
-import {formatBytes} from '../core/humanize.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {imagePickPoint, formatColorHex, formatColorRgb} from '../../core/image-pick.ts';
+import {formatBytes} from '../../core/humanize.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
 interface SplitPreviewDeps {

@@ -3,8 +3,8 @@
 // 弹层显隐同步、标题回写。
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集。
-import {iconSvg} from '../core/icons.ts';
-import {createSwitch} from '../core/form-controls.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createSwitch} from '../../core/form-controls.ts';
 
 // 纯函数：两个矩形是否真正相交。pad 用来忽略「边缘刚好相切」的 1px 误差，
 // 避免菜单贴着网页区域右边界就被判成遮挡。放在模块顶层供单测直接导入。

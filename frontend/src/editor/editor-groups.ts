@@ -3,21 +3,21 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
-import {createEditorUtil} from './editor-util.ts';
+import {createEditorUtil} from './engine/editor-util.ts';
 import DOMPurify from 'dompurify';
 import {iconSvg} from '../core/icons.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 import {isBlankDraftText} from '../core/scratch.ts';
-import {createEditorAceHooks} from './editor-ace-hooks.ts';
-import {beforeEditorRebuild, reopenCompletionAfterRebuild} from './editor-completion.ts';
-import {createEditorSmoothScroll} from './editor-smooth-scroll.ts';
-import {createEditorCsvView} from './editor-csv-view.ts';
-import {createEditorSplitPreview} from './editor-split-preview.ts';
-import {createEditorBrowserTab} from './editor-browser-tab.ts';
-import {createEditorSqlView} from './editor-sql-view.ts';
-import {createEditorDocExtras} from './editor-doc-extras.ts';
-import {createEditorExportMenus} from './editor-export-menus.ts';
-import {createEditorPluginView} from './editor-plugin-view.ts';
+import {createEditorAceHooks} from './engine/editor-ace-hooks.ts';
+import {beforeEditorRebuild, reopenCompletionAfterRebuild} from './engine/editor-completion.ts';
+import {createEditorSmoothScroll} from './engine/editor-smooth-scroll.ts';
+import {createEditorCsvView} from './views/editor-csv-view.ts';
+import {createEditorSplitPreview} from './views/editor-split-preview.ts';
+import {createEditorBrowserTab} from './views/editor-browser-tab.ts';
+import {createEditorSqlView} from './views/editor-sql-view.ts';
+import {createEditorDocExtras} from './engine/editor-doc-extras.ts';
+import {createEditorExportMenus} from './menus/editor-export-menus.ts';
+import {createEditorPluginView} from './views/editor-plugin-view.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../plugin/registries/plugin-viewers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';

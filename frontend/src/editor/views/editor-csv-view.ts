@@ -4,10 +4,10 @@
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，
 // 另接内部函数 markDocDirty / updateStatus 的转发箭头。
-import {isDocReadOnly} from '../core/readonly.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
-import {createSelect, createInput} from '../core/form-controls.ts';
-import {iconSvg} from '../core/icons.ts';
+import {isDocReadOnly} from '../../core/readonly.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {createSelect, createInput} from '../../core/form-controls.ts';
+import {iconSvg} from '../../core/icons.ts';
 import {
     MASK_RULES,
     maskTable,
@@ -15,7 +15,7 @@ import {
     ruleSlotFor,
     loadSavedRules,
     saveRules,
-} from './mask-export.ts';
+} from '../tools/mask-export.ts';
 
 // ===== CSV 视图服务入口 =====
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。

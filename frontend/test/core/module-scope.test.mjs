@@ -95,10 +95,10 @@ const HOSTS = [
         modules: ['settings/runtime/settings-dialogs.ts', 'settings/controls/settings-select.ts', 'settings/runtime/settings-search.ts'],
     },
     {
-        host: 'writing/writing-ui.ts',
+        host: 'editor/writing/writing-ui.ts',
         modules: [
-            'writing/writing-mode.ts',
-            'editor/foot-menus.ts',
+            'editor/writing/writing-mode.ts',
+            'editor/menus/foot-menus.ts',
             'editor/markdown-mermaid.ts',
             'settings/panes/settings-pane-run.ts',
             'settings/panes/settings-pane-plugins.ts',

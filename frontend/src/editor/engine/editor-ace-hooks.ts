@@ -4,8 +4,8 @@
 //
 // deps 与 editor-groups 共用同一对象（main.js 传入的 getter 集），延迟求值。
 import hljs from 'highlight.js/lib/common';
-import {aceModeFor} from '../core/formats.ts';
-import {isDocReadOnly} from '../core/readonly.ts';
+import {aceModeFor} from '../../core/formats.ts';
+import {isDocReadOnly} from '../../core/readonly.ts';
 import {setupEditorCompletion} from './editor-completion.ts';
 
 // ===== 折叠范围调整 =====

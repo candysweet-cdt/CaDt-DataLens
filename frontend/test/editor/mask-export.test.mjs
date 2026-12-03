@@ -14,7 +14,7 @@ import {
     ruleSlotFor,
     loadSavedRules,
     saveRules,
-} from '../../src/editor/mask-export.ts';
+} from '../../src/editor/tools/mask-export.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -150,7 +150,7 @@ test('loadSavedRules：无 localStorage 时安全返回 null（不 throw）', ()
 // ── 接线对账 ─────────────────────────────────────────────────────────────
 
 test('接线：菜单项 + 对话框进 overlay-stack + 工厂控件 + 副本红线', () => {
-    const csv = read('src/editor/editor-csv-view.ts');
+    const csv = read('src/editor/views/editor-csv-view.ts');
     assert.match(csv, /label: '脱敏导出…', icon: 'shield'/);
     assert.match(csv, /openCsvMaskDialog\(doc\)/);
     assert.match(csv, /overlayStack\.open\(\{\s*id: 'csv-mask-dialog',\s*kind: 'modal',/);

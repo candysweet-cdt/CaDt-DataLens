@@ -35,7 +35,7 @@ const BASELINE = new Map([
         '同上：环境变量创建待办表'],
     ['editor/editor-groups.ts|EditorGroupsDeps|plainTextExtensions',
         '纯文本扩展名集合：常量配置，不是可变状态'],
-    ['editor/json-query.ts|JsonQueryDeps|lineMap',
+    ['editor/tools/json-query.ts|JsonQueryDeps|lineMap',
         '行号映射：调用方算好后传入的只读索引，模块只查不写'],
     // ---- 2026-12-03 补登（类型收紧后可见）----
     ['ai/agent/ai-agent-view.ts|AIAgentViewDeps|agentRegistry',

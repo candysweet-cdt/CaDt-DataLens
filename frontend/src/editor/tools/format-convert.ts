@@ -4,8 +4,8 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
-import {formats} from '../core/formats.ts';
-import {repairJson} from '../core/jsonrepair.ts';
+import {formats} from '../../core/formats.ts';
+import {repairJson} from '../../core/jsonrepair.ts';
 
 // formats.js 格式驱动的最小面（formats.js 未开检查，推断形状是宽 object）。
 type FormatConvertDriver = {
@@ -28,7 +28,7 @@ type FormatConvertDeps = {
     file?: FormatConvertDoc | null;
     flash: (message: string, isError?: boolean) => void;
     baseNameOf: (path: string) => string;
-    backend: import('../types/backend').Backend;
+    backend: import('../../types/backend.d').Backend;
     openPath: (path: string) => Promise<void>;
     // 调用点透传、本文件体不读取：读写文本一律走 deps.file.editor（见 deps.file.editor.getText），
     // 不使用宿主级 editor；保留声明以容忍调用点的对象字面量。

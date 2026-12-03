@@ -23,7 +23,7 @@ import {createSettingsDropdowns} from './controls/settings-dropdowns.ts';
 import {createSettingsSelect} from './controls/settings-select.ts';
 import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, keyStyleName} from '../core/keybindings.ts';
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
-import {SCROLL_STYLES} from '../editor/editor-smooth-scroll.ts';
+import {SCROLL_STYLES} from '../core/scroll-styles.ts';
 import {keymap} from '../core/keymap.ts';
 import {mergeSettingsInto, stripPerWindowLayout} from './runtime/settings-sync.ts';
 

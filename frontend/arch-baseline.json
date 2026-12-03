@@ -15,6 +15,41 @@
       "reason": "存量：待收窄"
     },
     {
+      "key": "editor/writing/writing-ui.ts|../../settings/panes/settings-pane-envvars.ts",
+      "rule": "R2",
+      "from": "editor",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "editor/writing/writing-ui.ts|../../settings/panes/settings-pane-lang.ts",
+      "rule": "R2",
+      "from": "editor",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "editor/writing/writing-ui.ts|../../settings/panes/settings-pane-plugins.ts",
+      "rule": "R2",
+      "from": "editor",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "editor/writing/writing-ui.ts|../../settings/panes/settings-pane-run.ts",
+      "rule": "R2",
+      "from": "editor",
+      "to": "settings",
+      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
+    },
+    {
+      "key": "editor/writing/writing-ui.ts|../../terminal/run.ts",
+      "rule": "R2",
+      "from": "editor",
+      "to": "terminal",
+      "reason": "存量：待收窄"
+    },
+    {
       "key": "settings/panes/settings-pane-external-tools.ts|../../ai/tools/ai-desktop-control.ts",
       "rule": "R1",
       "from": "settings",
@@ -40,13 +75,6 @@
       "rule": "R2",
       "from": "settings",
       "to": "terminal",
-      "reason": "存量：待收窄"
-    },
-    {
-      "key": "settings/settings-ui.ts|../editor/editor-smooth-scroll.ts",
-      "rule": "R2",
-      "from": "settings",
-      "to": "editor",
       "reason": "存量：待收窄"
     },
     {
@@ -103,55 +131,6 @@
       "rule": "R2",
       "from": "terminal",
       "to": "git-graph",
-      "reason": "存量：待收窄"
-    },
-    {
-      "key": "writing/writing-ui.ts|../editor/foot-menus.ts",
-      "rule": "R2",
-      "from": "writing",
-      "to": "editor",
-      "reason": "存量：待收窄"
-    },
-    {
-      "key": "writing/writing-ui.ts|../editor/markdown-mermaid.ts",
-      "rule": "R2",
-      "from": "writing",
-      "to": "editor",
-      "reason": "存量：待收窄"
-    },
-    {
-      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-envvars.ts",
-      "rule": "R2",
-      "from": "writing",
-      "to": "settings",
-      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
-    },
-    {
-      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-lang.ts",
-      "rule": "R2",
-      "from": "writing",
-      "to": "settings",
-      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
-    },
-    {
-      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-plugins.ts",
-      "rule": "R2",
-      "from": "writing",
-      "to": "settings",
-      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
-    },
-    {
-      "key": "writing/writing-ui.ts|../settings/panes/settings-pane-run.ts",
-      "rule": "R2",
-      "from": "writing",
-      "to": "settings",
-      "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
-    },
-    {
-      "key": "writing/writing-ui.ts|../terminal/run.ts",
-      "rule": "R2",
-      "from": "writing",
-      "to": "terminal",
       "reason": "存量：待收窄"
     }
   ],

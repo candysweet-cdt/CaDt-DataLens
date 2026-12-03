@@ -21,10 +21,10 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const splitSrc = readFileSync(join(srcRoot, 'editor/editor-split-preview.ts'), 'utf8');
+const splitSrc = readFileSync(join(srcRoot, 'editor/views/editor-split-preview.ts'), 'utf8');
 // snapshotActiveDoc 等已搬 editor/editor-util.ts（2026-12 P2）
 const groupsSrc = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8')
-    + readFileSync(join(srcRoot, 'editor/editor-util.ts'), 'utf8');
+    + readFileSync(join(srcRoot, 'editor/engine/editor-util.ts'), 'utf8');
 
 function sliceTopFunction(text, signature) {
     const start = text.indexOf(signature);

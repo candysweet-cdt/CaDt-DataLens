@@ -187,22 +187,22 @@ test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => 
     // dwell 锚点：editor-groups updateStatus 两处 + ace-hooks changeCursor
     const groups = read('src/editor/editor-groups.ts');
     assert.match(groups, /deps\.noteNavCursorActivity\(\)/);
-    const aceHooks = read('src/editor/editor-ace-hooks.ts');
+    const aceHooks = read('src/editor/engine/editor-ace-hooks.ts');
     assert.match(aceHooks, /deps\.noteNavCursorActivity\(\)/);
     // writing-mode 跳转埋点
-    const wm = read('src/writing/writing-mode.ts');
+    const wm = read('src/editor/writing/writing-mode.ts');
     assert.match(wm, /deps\.navCaptureOrigin\(\)/);
     assert.match(wm, /deps\.navRecordJump\(/);
 });
 
 test('JSON 路径复制接线：菜单项 + 状态栏 + 主线程不建 RegExp', () => {
     const main = readImpls(['main', 'global-keydown']);
-    assert.match(main, /import \{createJsonPathCopy\} from '\.\/editor\/json-path-copy\.ts';/);
+    assert.match(main, /import \{createJsonPathCopy\} from '\.\/editor\/tools\/json-path-copy\.ts';/);
     assert.match(main, /get cursorPathForDoc\(\) \{ return jsonPathCopy\.statusPathForDoc; \}/);
-    const menus = read('src/editor/editor-menus.ts');
+    const menus = read('src/editor/menus/editor-menus.ts');
     assert.match(menus, /label: '复制 JSON 路径'/);
     assert.match(menus, /disabled: !deps\.canCopyJsonPath\(\)/);
-    const wm = read('src/writing/writing-mode.ts');
+    const wm = read('src/editor/writing/writing-mode.ts');
     assert.match(wm, /deps\.cursorPathForDoc/);
     // 路径计算收口在 editor/json-path-copy.js + core/jsonpath.js，writing-mode 不碰扫描器
     assert.doesNotMatch(wm, /jsonPathAt|createJsonPathCopy/);

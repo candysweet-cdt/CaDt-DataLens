@@ -4,23 +4,23 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import DOMPurify from 'dompurify';
-import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../core/writing.ts';
-import {isDocReadOnly} from '../core/readonly.ts';
-import {suppressesViewOptions} from '../core/tab-kinds.ts';
-import {RECIPES, SELF_TEST} from '../terminal/run.ts';
-import {initPluginRuntime, loadPlugins} from '../plugin/plugins.ts';
-import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../plugin/plugin-viewers.ts';
-import {iconSvg} from '../core/icons.ts';
-import {aceModeFor, formats} from '../core/formats.ts';
-import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.ts';
+import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../../core/writing.ts';
+import {isDocReadOnly} from '../../core/readonly.ts';
+import {suppressesViewOptions} from '../../core/tab-kinds.ts';
+import {RECIPES, SELF_TEST} from '../../terminal/run.ts';
+import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
+import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../../plugin/registries/plugin-viewers.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {aceModeFor, formats} from '../../core/formats.ts';
+import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../../core/markdown.ts';
 
 import {createWritingMode} from './writing-mode.ts';
-import {createMarkdownMermaid} from '../editor/markdown-mermaid.ts';
-import {createFootMenus} from '../editor/foot-menus.ts';
-import {createSettingsPaneRun} from '../settings/panes/settings-pane-run.ts';
-import {createSettingsPanePlugins} from '../settings/panes/settings-pane-plugins.ts';
-import {createSettingsPaneEnvvars} from '../settings/panes/settings-pane-envvars.ts';
-import {createSettingsPaneLang} from '../settings/panes/settings-pane-lang.ts';
+import {createMarkdownMermaid} from '../markdown-mermaid.ts';
+import {createFootMenus} from '../menus/foot-menus.ts';
+import {createSettingsPaneRun} from '../../settings/panes/settings-pane-run.ts';
+import {createSettingsPanePlugins} from '../../settings/panes/settings-pane-plugins.ts';
+import {createSettingsPaneEnvvars} from '../../settings/panes/settings-pane-envvars.ts';
+import {createSettingsPaneLang} from '../../settings/panes/settings-pane-lang.ts';
 type WritingUIDeps = {
     // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
     agentPresetGrantCount?: any;
