@@ -32,6 +32,9 @@ import {createFileWriteToolHandlers} from '../../src/ai/tools/bundles/file-write
 import {createCommandToolHandlers} from '../../src/ai/tools/bundles/command-bundle.ts';
 import {createPlanToolHandlers} from '../../src/ai/tools/bundles/plan-bundle.ts';
 import {createAppControlToolHandlers} from '../../src/ai/tools/bundles/app-bundle.ts';
+import {createExternalServiceToolHandlers} from '../../src/ai/tools/bundles/external-service-bundle.ts';
+import {createGenToolHandlers} from '../../src/ai/tools/bundles/gen-bundle.ts';
+import {createSpawnToolHandlers} from '../../src/ai/tools/bundles/spawn-bundle.ts';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
@@ -141,6 +144,19 @@ const registryKeys = new Set(
         // 计时器与定时任务（AP-15d）：同上
         .concat(toolRegistryBlock.includes('createTimerToolHandlers(')
             ? Object.keys(createTimerToolHandlers({}))
+            : [])
+        // B9：外部能力来源五工具（web_search / web_fetch / ocr / text_to_speech / transcribe_audio）
+        // 与 spawn_agent。这一族原先都是 executeToolInner 的存量 switch case，收编进注册表后
+        // 必须能被静态取到键，否则「执行分支覆盖」「switch 与注册表互斥」两条会同时误判。
+        .concat(toolRegistryBlock.includes('createExternalServiceToolHandlers(')
+            ? Object.keys(createExternalServiceToolHandlers({}))
+            : [])
+        .concat(toolRegistryBlock.includes('createSpawnToolHandlers(')
+            ? Object.keys(createSpawnToolHandlers({}))
+            : [])
+        // B9：生图 / 视频 / 查作业（工具名 → kind 的映射字面量在家里，不污染本静态提取）
+        .concat(toolRegistryBlock.includes('createGenToolHandlers(')
+            ? Object.keys(createGenToolHandlers({}))
             : []),
 );
 
@@ -484,6 +500,23 @@ test('执行分支不得读取未声明的参数', () => {
             file: 'ai/tools/bundles/timer-bundle.ts',
             keys: ['timer_list', 'start_timer', 'stop_timer', 'schedule_create',
                 'schedule_list', 'schedule_delete', 'schedule_toggle'],
+        },
+        // B9：外部能力来源五工具（原 executeToolInner 的存量 switch case）。handler 签名同
+        // read-bundle，input 字段对账直接复用——这五个都真的读参数，漏登记就是参数校验静默失效。
+        {
+            file: 'ai/tools/bundles/external-service-bundle.ts',
+            keys: ['web_search', 'web_fetch', 'ocr', 'text_to_speech', 'transcribe_audio'],
+        },
+        // B9：spawn_agent（读 `input.mode`，必须参与参数对账）。
+        {
+            file: 'ai/tools/bundles/spawn-bundle.ts',
+            keys: ['spawn_agent'],
+        },
+        // B9：生图 / 视频 / 查作业（工具名 → kind 映射在 bundle 内，handler 不直接读 input 字段，
+        // 但仍登记以保证签名形态统一、后续加参数时自动进入对账）。
+        {
+            file: 'ai/tools/bundles/gen-bundle.ts',
+            keys: ['generate_image', 'generate_video', 'check_gen'],
         },
     ];
     for (const bundle of BUNDLE_SOURCES) {

@@ -1309,7 +1309,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     }
 
     // 阻塞模式：派单即等待终态（调用方拿到结论文本作为工具结果）。
-    // 后台模式不走这里——ai-panel 的 spawn_agent case 用 startSubAgent 直接返回回执。
+    // 后台模式不走这里——spawn_agent 的执行体在 tools/bundles/spawn-bundle.ts（B9），
+    // 它用 startSubAgent 直接返回回执。
     async function runSubAgent(ctx: any, input: any) {
         const started = await startSubAgent(ctx, input);
         const outcome = await started.outcome;

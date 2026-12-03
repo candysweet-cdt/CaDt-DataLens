@@ -42,9 +42,9 @@ import {assertNotCognitionPath} from './settings/ai-cognition.ts';
 // annotateSandboxError / cloneConfig 两条 import 已删（fec7dd98 删掉本地副本时留下的死导入：
 // 这两个函数在各自模块里是模块内私有、从未导出，rollup 只会警告、运行时拿到 undefined）。
 // 纯格式化函数（已迁出本文件，零依赖）
-import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
+import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, formatWebSearchOutput, toolArgsErrorText, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
-import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, pinSessionModel, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
+import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, readRootDirOf, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
@@ -124,14 +124,9 @@ import {prepareImagePayload} from './tools/ai-image-encode.ts';
 import {
     DEFAULT_PROVIDER_BASE_URL,
     defaultExternalToolsConfig,
-    defaultSearchCount,
     effectiveExternalMode,
     externalCapabilityUsable,
-    formatAsrOutput,
-    formatMcpSourceLine,
-    formatOcrOutput,
-    formatTtsOutput,
-    normalizeExternalToolsConfig, TTS_MAX_CHARS,
+    normalizeExternalToolsConfig,
 } from './tools/ai-external-tools.ts';
 import {arrayBufferToBase64, isDirectAsrPath, transcodeAudioToWav16k} from './tools/ai-audio-transcode.ts';
 // isArtifactPath / normalizeReadRoot / userNamedPath 已随读授权链迁
@@ -307,7 +302,6 @@ import {createAIGenJobs} from './gen/ai-gen-jobs.ts';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
 import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
 import {queryAppActions, appActionDomainText} from './core/app-action-catalog.ts';
-import {agentLevelText} from './group/ai-team-model.ts';
 import {createAIGroupBridge} from './group/ai-group-bridge.ts';
 import {normalizeAIConfig} from './config/ai-config-normalize.ts';
 import {normalizeAgents} from './agent/ai-agent-model.ts';
@@ -6183,7 +6177,6 @@ async function requestApproval(session, toolMessage, info) {
         },
         rootSessionIdOf: (session) => rootSessionIdOf(session),
     });
-    const runGenerateTool = (kind, input, ctx) => genTool.runGenerateTool(kind, input, ctx);
 
     function mcpLogActivity(route, name, input, status, ms) {
         if (!activity) return;
@@ -6397,187 +6390,18 @@ async function requestApproval(session, toolMessage, info) {
         // 顺序不许动（守卫钉死：闸 → 旁路 → 兜底 → 查表 → 预载 → switch）。
         const regHandler = toolRegistry.get(name);
         if (regHandler) return regHandler(input, ctx);
-        // 外部工具执行前确保来源配置已读入（缓存命中时只是微任务；首次失败会重试）
+        // 外部工具执行前确保来源配置已读入（缓存命中时只是微任务；首次失败会重试）。
+        // B9 起这五个已收编进注册表，而查表在本段之前——所以它们改由各自 bundle 的 handler
+        // 首行 `await loadConfig()` 自保；本段位置仍按插桩顺序保留（守卫钉死「查表 → 预载 → switch」）。
         if (name === 'web_search' || name === 'web_fetch' || name === 'ocr' ||
             name === 'text_to_speech' || name === 'transcribe_audio') {
             await loadExternalToolsConfig();
         }
+        // B9：存量 switch case 已全部收编进 toolRegistry（外部能力五件 / 生图视频查作业 /
+        // 补丁 / 隔离区 / 子代理 / 任务提醒 / 计时器 / 只读 / 记忆 / 浏览器 / 环境变量 / 待办 /
+        // 文件写 / 命令 / 计划 / app_control / 会话消息化 / 编排）。switch 只剩兜底报错：
+        // **新增工具落所属域 bundle 并入 compose/tools-factory.ts 的 bundles 数组，不要再加 case**。
         switch (name) {
-            case 'web_search': {
-                const query = aiTextOf(input.query).trim();
-                if (!query) throw new Error('搜索词为空');
-                const mode = externalModeOf('search');
-                if (mode === 'off') throw new Error('网页搜索已被用户关闭（应用页面 → 外部工具）');
-                const maxResults = webToolLimit(input.maxResults, 1, 10, defaultSearchCount(externalToolsConfig));
-                if (mode === 'mcp') {
-                    const routed = await invokeExternalMcp('search', {query, count: maxResults}, ctx);
-                    if (!routed.ok) return routed.message;
-                    return formatMcpSourceLine(externalToolsConfig.mcpBindings.search) + '\n\n' + routed.text;
-                }
-                let fallbackNote = '';
-                if (mode === 'provider') {
-                    try {
-                        if (!backend.ExternalSearch) throw new Error('外部搜索通道不可用（请重新构建或更新应用）');
-                        const result = await backend.ExternalSearch(query, maxResults);
-                        return formatWebSearchOutput(query, result);
-                    } catch (e) {
-                        fallbackNote = '外部搜索失败（' + ((e && e.message) || e) + '），已回退内置 Bing';
-                    }
-                }
-                if (!backend.WebSearch) throw new Error('联网搜索通道不可用（请重新构建或更新应用）');
-                const result = await backend.WebSearch(query, maxResults);
-                const output = formatWebSearchOutput(query, result);
-                return fallbackNote ? output + '\n（' + fallbackNote + '）' : output;
-            }
-            case 'web_fetch': {
-                const target = aiTextOf(input.url).trim();
-                if (!/^https?:\/\//i.test(target)) throw new Error('URL 无效（需以 http:// 或 https:// 开头）');
-                // 目标域名规则对所有来源都生效（项目规则 deny 仍应拦住）；返回非空即本次不抓
-                const blocked = await gateWebTarget(target, ctx, 'web_fetch');
-                if (blocked) return blocked;
-                const mode = externalModeOf('fetch');
-                const maxChars = webToolLimit(input.maxChars, 1000, 60000, 12000);
-                if (mode === 'mcp') {
-                    try {
-                        const routed = await invokeExternalMcp('fetch', {url: target}, ctx);
-                        if (!routed.ok) return routed.message;
-                        return formatMcpSourceLine(externalToolsConfig.mcpBindings.fetch) + '\n\n' + routed.text;
-                    } catch (e) {
-                        // 本地 MCP 抓取失败：回退内置并注明
-                        if (!backend.WebFetch) throw new Error('本地 MCP 抓取失败（' + ((e && e.message) || e) + '），且内置通道不可用');
-                        const result = await backend.WebFetch(target, maxChars);
-                        return formatWebFetchOutput(result) + '\n（本地 MCP 抓取失败：' + ((e && e.message) || e) + '；已回退内置抓取）';
-                    }
-                }
-                let fallbackNote = '';
-                if (mode === 'provider') {
-                    try {
-                        if (!backend.ExternalFetch) throw new Error('外部抓取通道不可用（请重新构建或更新应用）');
-                        const result = await backend.ExternalFetch(target, maxChars);
-                        return formatWebFetchOutput(result);
-                    } catch (e) {
-                        fallbackNote = '外部抓取失败（' + ((e && e.message) || e) + '），已回退内置抓取';
-                    }
-                }
-                if (!backend.WebFetch) throw new Error('网页抓取通道不可用（请重新构建或更新应用）');
-                const result = await backend.WebFetch(target, maxChars);
-                const output = formatWebFetchOutput(result);
-                return fallbackNote ? output + '\n（' + fallbackNote + '）' : output;
-            }
-            case 'ocr': {
-                const resolved = await resolveReadPathWithApproval(ctx, 'ocr', input.path);
-                if (!resolved.ok) return resolved.message;
-                const path = resolved.path;
-                const mode = externalModeOf('ocr');
-                if (mode === 'off') throw new Error('OCR 未启用（应用页面 → 外部工具）');
-                const purpose = input.purpose === 'rich_layout_recognition' ? 'rich_layout_recognition' : 'text_recognition';
-                if (mode === 'mcp') {
-                    const routed = await invokeExternalMcp('ocr', {path, purpose}, ctx);
-                    if (!routed.ok) return routed.message;
-                    return formatMcpSourceLine(externalToolsConfig.mcpBindings.ocr) + '\n\n' + routed.text;
-                }
-                const denied = await approveExternalProviderUpload('ocr', ctx,
-                    'ocr · ' + fileNameOf(path) + ' → ' + externalProviderHost() + '（按页计费）');
-                if (denied) return denied;
-                if (!backend.ExternalOCR) throw new Error('外部 OCR 通道不可用（请重新构建或更新应用）');
-                const result = await backend.ExternalOCR(path, purpose);
-                return formatOcrOutput(result);
-            }
-            case 'text_to_speech': {
-                const text = aiTextOf(input.text).trim();
-                if (!text) throw new Error('朗读文本为空');
-                if ([...text].length > TTS_MAX_CHARS) throw new Error('文本超过 ' + TTS_MAX_CHARS + ' 字符，请分段后再试');
-                const mode = externalModeOf('tts');
-                if (mode === 'off') throw new Error('语音合成未启用（应用页面 → 外部工具）');
-                const voice = input.voice === 'tide' ? 'tide' : 'stella';
-                if (mode === 'mcp') {
-                    const routed = await invokeExternalMcp('tts', {text, voice}, ctx);
-                    if (!routed.ok) return routed.message;
-                    return formatMcpSourceLine(externalToolsConfig.mcpBindings.tts) + '\n\n' + routed.text;
-                }
-                const denied = await approveExternalWrite('text_to_speech', ctx,
-                    'text_to_speech · voice=' + voice + '：' + text.slice(0, 80) + (text.length > 80 ? '…' : ''));
-                if (denied) return denied;
-                const workspace = sessionScopeRoot(ctx && ctx.session);
-                if (!workspace) throw new Error('当前没有工作区，无法保存语音产物');
-                if (!backend.ExternalTTS) throw new Error('外部语音合成通道不可用（请重新构建或更新应用）');
-                const result = await backend.ExternalTTS(workspace, text, voice);
-                if (ctx && ctx.toolMessage && result && result.path) ctx.toolMessage.targetPath = result.path;
-                return formatTtsOutput(result);
-            }
-            case 'transcribe_audio': {
-                const resolved = await resolveReadPathWithApproval(ctx, 'transcribe_audio', input.path);
-                if (!resolved.ok) return resolved.message;
-                const path = resolved.path;
-                const mode = externalModeOf('asr');
-                if (mode === 'off') throw new Error('语音识别未启用（应用页面 → 外部工具）');
-                const name = fileNameOf(path);
-                if (mode === 'mcp') {
-                    const routed = await invokeExternalMcp('asr', {path}, ctx);
-                    if (!routed.ok) return routed.message;
-                    return formatMcpSourceLine(externalToolsConfig.mcpBindings.asr) + '\n\n' + routed.text;
-                }
-                const denied = await approveExternalProviderUpload('transcribe_audio', ctx,
-                    'transcribe_audio · ' + name + ' → ' + externalProviderHost() + '（按音频时长计费）');
-                if (denied) return denied;
-                if (!backend.ExternalASR) throw new Error('外部语音识别通道不可用（请重新构建或更新应用）');
-                let wavBase64 = '';
-                if (!isDirectAsrPath(path)) {
-                    if (!backend.ReadAudioDataURL) throw new Error('当前版本不支持音频转码（请重新构建或更新应用）');
-                    const dataURL = await backend.ReadAudioDataURL(path);
-                    const wav = await transcodeAudioToWav16k(dataURL);
-                    wavBase64 = arrayBufferToBase64(wav);
-                }
-                const result = await backend.ExternalASR(name, path, wavBase64);
-                return formatAsrOutput(result);
-            }
-            case 'generate_image': {
-                return await runGenerateTool('image', input, ctx);
-            }
-            case 'generate_video': {
-                return await runGenerateTool('video', input, ctx);
-            }
-            case 'check_gen': {
-                // 执行体在 gen/ai-gen-tool.ts（含会话隔离判定）
-                return genTool.checkGen(input, ctx);
-            }
-            // ---------- 任务提醒（reminder_*）：只改会话自身状态，不碰工作区文件 ----------
-            // reminder_* 四工具执行体已迁 chat/ai-reminders.js 的 createReminderToolHandlers
-            // （tool-action-registry P3 首批），经构造区 toolRegistry 查表直达。
-            // ---------- 计时器（timer_list / start_timer / stop_timer）：Go 侧计时，到点系统消息唤醒 ----------
-            // timer_list：主代理与子/孙代理共享的只读时钟（按会话树过滤，只有读权）
-            case 'propose_patch':
-                // 执行体在 tools/ai-patch-exec.ts（预检 → 保存 .patch → 审批 → 应用 → 熔断记账）。
-                // 本文件只保留插桩位置：计划模式闸 → mcp__/plugin__ 旁路 → deny-only → 查表 → 预载 → switch。
-                return patchExec.execute(input, ctx);
-            case 'worktree_manage':
-                return worktreeMod.manageTool(ctx, input);
-            case 'spawn_agent': {
-                if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('子代理缺少会话上下文 v2');
-                const mode = String(aiTextOf(input && input.mode) || 'blocking').toLowerCase() === 'background'
-                    ? 'background' : 'blocking';
-                if (mode === 'background') {
-                    // 后台派单：注册即返回，主代理继续自己的回合；结论以后续通知注入（§4.5 原语 1）
-                    const started = await startSubAgent(ctx, input);
-                    const sub = started.sub;
-                    // 能力面一句话回执（模型据此知道派出去的是什么角色）：preset + 沙箱档。
-                    // 快照必带 fs（合成失败即派单失败），未知档位按「只读」兜底而不是误导性的「完全权限」。
-                    const caps = sub.capabilities || {};
-                    const fsMode = caps.fs && caps.fs.mode ? caps.fs.mode : 'read-only';
-                    const modeText = fsMode === 'workspace-write' ? '可写'
-                        : (fsMode === 'danger-full-access' ? '完全权限' : '只读');
-                    return '已在后台并行派出子代理「' + sub.name + '」（id=' + sub.id + '，' + agentLevelText(sub.depth) + '，轮次上限 ' +
-                        sub.maxRounds + '，能力 ' + (caps.preset || 'host.default') + ' · ' + modeText + '）——它正在独立运行、不占用你的回合，同一轮的其他后台派单也与之并行。\n完成后会自动通知你（进你的收件箱）；期间可继续其他工作，需要补充线索就 agent_send' +
-                        '（urgent=true 插队）。要停下等回报用 wait_agent；不需要了用 agent_stop 停止并收集记录。';
-                }
-                const outcome = await runSubAgent(ctx, input);
-                const meta = ctx.toolMessage.agent || {};
-                const head = '子代理「' + (meta.name || '') + '」' +
-                    ({done: '已完成', stopped: '已被用户停止', error: '失败'}[meta.state] || meta.state) +
-                    '（轮次 ' + (meta.rounds || 0) + ' · 用时 ' + Math.round((meta.ms || 0) / 1000) + 's' +
-                    (meta.tokens ? ' · ' + meta.tokens + ' tokens' : '') + '）';
-                return head + '\n' + (outcome || '（无结论）');
-            }
             default:
                 throw new Error('未知工具：' + name);
         }
@@ -11271,6 +11095,7 @@ async function requestApproval(session, toolMessage, info) {
             gateWebTarget: (...args) => gateWebTarget(...args),
             videoCapableOf: (...args) => videoCapableOf(...args),
             imageLimits: (...args) => imageLimits(...args),
+            fileNameOf: (...args) => fileNameOf(...args),
         },
         approval: {
             ensureProjectRules: (...args) => ensureProjectRules(...args),
@@ -11289,6 +11114,14 @@ async function requestApproval(session, toolMessage, info) {
             hostAppActions: () => hostAppActions(),
             appControlOn: () => appControlOn(),
             runRequestDesktopControl: (...args) => runRequestDesktopControl(...args),
+            // 外部能力来源（B9 收编五工具）：config 是 let，getter 保活引用不拍快照。
+            externalModeOf: (...args) => externalModeOf(...args),
+            externalProviderHost: (...args) => externalProviderHost(...args),
+            externalConfig: () => externalToolsConfig,
+            loadExternalConfig: () => loadExternalToolsConfig(),
+            invokeExternalMcp: (...args) => invokeExternalMcp(...args),
+            approveProviderUpload: (...args) => approveExternalProviderUpload(...args),
+            approveExternalWrite: (...args) => approveExternalWrite(...args),
         },
         mcp: {
             mod: () => mcpMod,
@@ -11306,6 +11139,10 @@ async function requestApproval(session, toolMessage, info) {
             permissionsReport: () => permissionReportMod,
             desktop: () => desktopMod,
             orchestration: () => orchestration,
+            // B9：原先挂在 executeToolInner switch 上的四家族执行体
+            gen: () => genTool,
+            patch: () => patchExec,
+            worktree: () => worktreeMod,
         },
         values: {
             browserHost,
@@ -11390,8 +11227,6 @@ async function requestApproval(session, toolMessage, info) {
             state: compacting ? 'compacting' : (streaming ? 'streaming' : 'idle'),
         };
     }
-    const runSubAgent = (...args) => subagentsMod.runSubAgent(...args);
-    const startSubAgent = (...args) => subagentsMod.startSubAgent(...args);
     const handleSubEvent = (...args) => subagentsMod.handleSubEvent(...args);
     const stopSubAgentsOf = (...args) => subagentsMod.stopSubAgentsOf(...args);
     const subAgents = subagentsMod.subAgents;

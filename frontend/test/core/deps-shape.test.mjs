@@ -192,7 +192,8 @@ const BASELINES = {
     // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
     // B11 函数体迁入后 48 → 63：新增 ReadApprovalPorts（8，读授权链）+ McpConfigRunnerPorts
     // （6，MCP 配置动作分发）+ ToolsPorts 的 mcp 组（mod / settings / externalConfig，1 个顶层键）。
-    // 键数上升是「函数体进工厂」的诚实代价——对应 ai-panel.js 净减约 190 行；判定层纯函数
+    // B9 又并入 external-service / spawn / gen 三组能力（函数体从 executeToolInner 的 case 迁入）。
+    // 键数上升是「函数体进工厂」的诚实代价——对应 ai-panel.js 净减约 360 行；判定层纯函数
     // （appDataAccessVerdict / decidePermission / mcpConfigView 等）直接 import，不占端口键。
     'compose/tools-factory.ts': {keys: 63, render: 0, sibling: 0},
     // B8 handleEvent 薄化：8 个流式事件的处理体从 switch 迁到这里。7 个顶层端口
@@ -207,6 +208,14 @@ const BASELINES = {
     // 不撞 Mod$|Guard$|Quota$|Store$）。handles 的 8 个 getter/setter 是宿主四个 let 的
     // 读写口——宿主状态没随本批搬迁（state-ownership 的语义基础不变）。
     'settings/ai-settings-menus.ts': {keys: 18, render: 0, sibling: 0},
+    // B9: executeToolInner 薄化——外部能力五工具的执行体。12 键：后端绑定 / 配置预载与活引用 /
+    // 模式判定 / 服务商主机 / 路径基名 / 域名闸 / 读路径授权 / 会话根 / MCP 转发 / 两条审批口。
+    // 渲染回调 0，兄弟域 0（全是窄能力，不是整域对象）。
+    'tools/bundles/external-service-bundle.ts': {keys: 12, render: 0, sibling: 0},
+    // B9: spawn_agent 执行体（后台 / 阻塞两条派单口，2 键）
+    'tools/bundles/spawn-bundle.ts': {keys: 2, render: 0, sibling: 0},
+    // B9: 生图 / 视频 / 查作业执行体（执行体实例一个键，工具名 → kind 的映射在模块内）
+    'tools/bundles/gen-bundle.ts': {keys: 1, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
