@@ -15540,6 +15540,10 @@ async function requestApproval(session, toolMessage, info) {
         resolveGroupName: (value, existing) => resolveSessionGroupName(value, existing),
         // actor='ai' 不闪 user 提示；'值相同不改'、落盘、刷列表、留痕都在 groupsMod 里
         applyGroup: (target, value) => setSessionGroup(target, value, 'ai'),
+        // 切会话委派给宿主的 switchSession（草稿 / 订阅 / 焦点都归它）；'bridge' 是来源标记
+        switchTo: (id) => (typeof switchSession === 'function'
+            ? switchSession(id, 'bridge')
+            : Promise.reject(new Error('会话桥不可用'))),
     });
 
     return {
@@ -16124,20 +16128,10 @@ async function requestApproval(session, toolMessage, info) {
                 ...(turn ? {turn: {ok: !!turn.ok, reason: turn.reason || ''}} : {}),
             };
         },
-        bridgeSwitchSession: async (id) => {
-            if (typeof switchSession !== 'function') throw new Error('会话桥不可用');
-            const target = sessionList().find((s) => s.id === String(id || ''));
-            // 懒加载会话要先补正文：切完再返回，调用方（全局搜索命中 / app_control）拿到的
-            // 一定是「已打开」的会话，紧接着的按 mid 定位消息才不会落空。
-            if (target && target._stub && !(await ensureSessionLoaded(target))) {
-                throw new Error('会话正文读取失败：' + (target._loadError || '未知原因'));
-            }
-            await switchSession(String(id || ''), 'bridge');
-            return currentSession() ? {id: currentSession().id, title: currentSession().title} : null;
-        },
-        // 会话命令（改名 / 改分组）的实现已搬进 session/ai-session-commands.ts
-        // （2026-12-03 架构评估提交 1）：「显式 id > 调用者自己 > 当前查看」这条目标选择
-        // 规则从此有唯一实现 + 行为测试；宿主只提供九项能力。
+        bridgeSwitchSession: (id) => sessionCommands.switchTo(id),
+        // 会话命令（改名 / 改分组 / 切会话）的实现已搬进 session/ai-session-commands.ts
+        // （2026-12-03 架构评估提交 1/2）：「显式 id > 调用者自己 > 当前查看」这条目标选择
+        // 规则从此有唯一实现 + 行为测试；宿主只提供十项能力。
         bridgeRenameSession: (id, title, callerSessionId) => sessionCommands.rename(id, title, callerSessionId),
         // app_control ai_set_session_group：改会话的自定义分组。不传 id 改调用者自己的会话
         //（与 ai_rename_session 同口径，后台会话不会误改前台）。空 group = 移出分组。

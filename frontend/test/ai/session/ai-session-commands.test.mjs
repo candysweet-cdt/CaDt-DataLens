@@ -203,3 +203,73 @@ test('分组遇到不存在的显式 id：同步抛错（不是 rejected promise
     const mod = createAISessionCommands(env.deps);
     assert.throws(() => mod.setGroup('ghost', 'g', ''), /找不到会话：ghost/);
 });
+
+// ---------- ④ 切会话（bridgeSwitchSession） ----------
+
+test('切会话：先补正文、再委派、返回**实际落到的**会话', async () => {
+    const env = makeEnv({sessions: [session('A'), session('B', {_stub: true})], activeId: 'A'});
+    const switched = [];
+    env.deps.switchTo = async (id) => {
+        switched.push(id);
+        // 模拟宿主 switchSession：切成功后 currentSession 跟着变
+        env.deps.currentSession = () => env.byId.get(id) || null;
+    };
+    const mod = createAISessionCommands(env.deps);
+    const out = await mod.switchTo('B');
+    assert.deepEqual(out, {id: 'B', title: '标题 B'});
+    assert.deepEqual(env.rec.calls, ['load:B'], '切之前先补了懒加载会话的正文');
+    assert.deepEqual(switched, ['B'], '委派给宿主的 switchSession');
+});
+
+test('切会话：正文加载失败 → 抛错且**不委派**（不许切到读不出正文的会话）', async () => {
+    const env = makeEnv({
+        sessions: [session('A'), session('B', {_stub: true, _loadError: '磁盘坏了'})],
+        activeId: 'A',
+        loadResult: false,
+    });
+    const switched = [];
+    env.deps.switchTo = async (id) => { switched.push(id); };
+    const mod = createAISessionCommands(env.deps);
+    await assert.rejects(() => mod.switchTo('B'), /会话正文读取失败：磁盘坏了/);
+    assert.deepEqual(switched, [], '没补成正文就不许切');
+});
+
+test('切会话：软切换短路时返回原会话 —— 调用方靠 id 比对判 mismatch', async () => {
+    // 典型场景：会话已被删除 / 支线被重定向到母会话。宿主不报错，但 currentSession 没变。
+    const env = makeEnv({sessions: [session('A')], activeId: 'A'});
+    env.deps.switchTo = async () => { /* 软短路：什么都不做 */ };
+    const mod = createAISessionCommands(env.deps);
+    const out = await mod.switchTo('已被删的会话');
+    assert.deepEqual(out, {id: 'A', title: '标题 A'}, '返回实际落到的会话，不是请求的那个');
+    assert.notEqual(out.id, '已被删的会话', '绝不假装切成功');
+});
+
+test('切会话：会话桥不可用 → 抛错，且不补正文不委派', async () => {
+    const env = makeEnv({sessions: [session('A', {_stub: true})], activeId: 'A'});
+    const mod = createAISessionCommands(env.deps);   // 没给 switchTo
+    await assert.rejects(() => mod.switchTo('A'), /会话桥不可用/);
+    assert.deepEqual(env.rec.calls, [], '连加载都不该发生');
+});
+
+test('切会话：id 不在列表里也照样委派（既有行为，不在这里提前拒绝）', async () => {
+    const env = makeEnv({sessions: [session('A')], activeId: 'A'});
+    const switched = [];
+    env.deps.switchTo = async (id) => { switched.push(id); };
+    const mod = createAISessionCommands(env.deps);
+    const out = await mod.switchTo('不存在的 id');
+    assert.deepEqual(switched, ['不存在的 id']);
+    assert.deepEqual(out, {id: 'A', title: '标题 A'}, '由 switchSession 决定落到哪');
+    assert.deepEqual(env.rec.calls, [], '没有目标可补正文');
+});
+
+test('切会话：不传 id 委派空串；当前会话为空时返回 null', async () => {
+    const env = makeEnv({sessions: [session('A')], activeId: 'A'});
+    const switched = [];
+    env.deps.switchTo = async (id) => { switched.push(id); };
+    const mod = createAISessionCommands(env.deps);
+    await mod.switchTo();
+    assert.deepEqual(switched, [''], '空串照委派（宿主决定软切换）');
+
+    env.deps.currentSession = () => null;
+    assert.equal(await mod.switchTo('A'), null);
+});

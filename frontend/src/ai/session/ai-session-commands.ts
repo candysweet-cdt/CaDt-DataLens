@@ -45,6 +45,11 @@ export type AISessionCommandsDeps = {
     resolveGroupName: (value: unknown, existing: string[]) => string;
     /** 应用分组（groupsMod.setSessionGroup(target, value, 'ai')：内含「值相同不改」+ 落盘 + 留痕）。 */
     applyGroup: (target: SessionLike, value: string) => void;
+    /**
+     * 切到某个会话（真实现是宿主的 `switchSession(id, 'bridge')`，它管草稿 / 订阅 / 焦点）。
+     * 可选：缺了就是「会话桥不可用」，与原来的 `typeof switchSession !== 'function'` 同义。
+     */
+    switchTo?: (id: string) => Promise<void>;
 };
 
 /**
@@ -106,5 +111,29 @@ export function createAISessionCommands(deps: AISessionCommandsDeps) {
         return {id: target.id, title: target.title, group: target.group || ''};
     }
 
-    return {rename, setGroup};
+    /**
+     * 切到指定会话（面板对外 `bridgeSwitchSession` 的实现）。
+     *
+     * 与 rename / setGroup 不同，这里**没有**「调用者自己」的兜底：切会话一定要点名，
+     * 省略 id 就按空串交给下面的 switchSession（它自己会决定软切换 / 重定向）。
+     *
+     * 返回值是**实际落到的会话**，不是请求的那个 —— `switchSession` 对「会话已删 /
+     * 软切换短路 / 支线重定向到母会话」都不报错，调用方（shell/session-restore.ts）
+     * 正是靠 `res.id !== 请求的 id` 判 mismatch 才不会假装切成功。别把这里改成返回 target。
+     */
+    async function switchTo(id?: unknown) {
+        if (typeof deps.switchTo !== 'function') throw new Error('会话桥不可用');
+        const wanted = String(id || '');
+        const target = deps.sessionList().find((s) => s && s.id === wanted);
+        // 懒加载会话要先补正文：切完再返回，调用方（全局搜索命中 / app_control）拿到的
+        // 一定是「已打开」的会话，紧接着的按 mid 定位消息才不会落空。
+        if (target && target._stub && !(await deps.loadSession(target))) {
+            throw new Error('会话正文读取失败：' + (target._loadError || '未知原因'));
+        }
+        await deps.switchTo(wanted);
+        const now = deps.currentSession();
+        return now ? {id: now.id, title: now.title} : null;
+    }
+
+    return {rename, setGroup, switchTo};
 }
