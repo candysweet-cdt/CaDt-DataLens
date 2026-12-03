@@ -55,7 +55,9 @@ const BASELINES = {
     // 自动审批分类器的状态簇（job/queue/cache/inflight 自持）：8 必需 + 2 可选
     'security/ai-auto-classifier.ts': {keys: 10, render: 0, sibling: 0},
     // 自动会话标题的生成队列（titleJobs/titleAttempts/pending 自持）：8 必需 + 2 可选
-    'session/ai-auto-title.ts': {keys: 10, render: 0, sibling: 0},    'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
+    'session/ai-auto-title.ts': {keys: 10, render: 0, sibling: 0},
+    // 生图/视频执行体（无状态，全是接线）：18 键，其中 jobs 是 3 方法的窄端口
+    'gen/ai-gen-tool.ts': {keys: 18, render: 0, sibling: 0},    'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
     'tools/ai-tool-cards.ts': {keys: 31, render: 1, sibling: 0},
     'session/ai-session-send.ts': {keys: 10, render: 0, sibling: 0},

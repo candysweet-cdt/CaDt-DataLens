@@ -214,7 +214,13 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // roundBuild / roundQueue / roundCompact / roundAudit / roundPlanApproval 五个契约对象。
 // 模块侧合计少 39 个 deps 键，宿主侧多 10 行：这是「一处可枚举」换来的，不是新增逻辑。
 // 后续批次仍按只减不增执行；要再动这个数，先说明为什么表不能留在模块侧。
-const PANEL_BASELINE_LINES = 17403;
+// 17403 → 16547（2026-12-03 依赖倒置「按分节搬」四例）：
+//   ① 自动审批分类器（job/queue/cache/inflight 自持）→ security/ai-auto-classifier.ts  −188
+//   ② Git 快捷操作窄豁免令牌表 → security/ai-git-flow-token.ts                          −13
+//   ③ 自动会话标题队列（titleJobs/titleAttempts/pending 自持）→ session/ai-auto-title.ts  −96
+//   ④ 生图/视频执行体（无状态流程）→ gen/ai-gen-tool.ts（switch 与插桩顺序留主文件）      −198
+// 四例都配了行为测试（合计 0 → 52 例），基线随之下调以锁住收成。
+const PANEL_BASELINE_LINES = 16547;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
