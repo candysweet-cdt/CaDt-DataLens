@@ -189,13 +189,14 @@ const BASELINES = {
     // （el / panel / backend / ui / flash + session / inbox / spawn / tree / hud / tools）。
     // 渲染回调 0——刷新出口全在 ui 端口里，工厂自己不指挥 DOM；兄弟域 0——组名不撞 Mod|Guard|Quota|Store。
     'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
-    // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
-    // B11 函数体迁入后 48 → 63：新增 ReadApprovalPorts（8，读授权链）+ McpConfigRunnerPorts
-    // （6，MCP 配置动作分发）+ ToolsPorts 的 mcp 组（mod / settings / externalConfig，1 个顶层键）。
-    // B9 又并入 external-service / spawn / gen 三组能力（函数体从 executeToolInner 的 case 迁入）。
-    // 键数上升是「函数体进工厂」的诚实代价——对应 ai-panel.js 净减约 360 行；判定层纯函数
-    // （appDataAccessVerdict / decidePermission / mcpConfigView 等）直接 import，不占端口键。
-    'compose/tools-factory.ts': {keys: 63, render: 0, sibling: 0},
+    // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / functions / mods / values）
+    // B11 函数体迁入后 48 → 63；B16 把函数体（读授权链 / MCP 配置动作 / 长尾小函数）再移
+    // compose/tools-functions-factory.ts：63 → 49——删掉 ReadApprovalPorts（8）与
+    // McpConfigRunnerPorts（6）两个契约、host 组的 aiResolveScopePath / getAIAppDir /
+    // logPermission、approval 组的 requestCommandApproval / approvedReadRoots /
+    // registerPendingApproval、整个 mcp 组；新增 functions 组（成品整体传入，1 个顶层键）。
+    // 实现侧的键数记在新工厂名下，见下方 tools-functions-factory 条目。
+    'compose/tools-factory.ts': {keys: 49, render: 0, sibling: 0},
     // B8 handleEvent 薄化：8 个流式事件的处理体从 switch 迁到这里。7 个顶层端口
     // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
     // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。
@@ -223,6 +224,13 @@ const BASELINES = {
     // 兄弟域 0：组名是能力组，不撞 Mod$|Guard$|Quota$|Store$。
     // 另起文件而不是并进 session-factory.ts：那是 B3 的落点、并行长尾批还在改（同 B4 口径）。
     'compose/session-create-factory.ts': {keys: 13, render: 0, sibling: 0},
+    // B16 tools 域**函数体**工厂（tools-factory 875 行撞装配/实现分界后拆出）：四份契约合计
+    // 37 顶层键——ReadApprovalPorts（8，读授权链）+ McpConfigRunnerPorts（6，MCP 配置动作）
+    // + DesktopInputGuardDeps（1，桌面闸独立小工厂，行为测试直接构造）
+    // + ToolsFunctionsPorts（22：读链 8 + MCP 配置 6 与上面两组同键，另加 sessionScopeRoot /
+    // commandRulesFor / aiPathKey / activity / desktopAvail / desktopInstalledCount /
+    // notices / subagents 八个长尾端口）。渲染回调 0，兄弟域 0（全是窄能力组，不撞 Mod$|Guard$|Quota$|Store$）。
+    'compose/tools-functions-factory.ts': {keys: 37, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

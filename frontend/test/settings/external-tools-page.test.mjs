@@ -183,11 +183,14 @@ test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩�
     const changesPopAt = htmlSrc.indexOf('id="ai-changes-pop"');
     assert.ok(headAt >= 0 && marqueeAt > headAt && marqueeAt < changesPopAt,
         '跑马灯节点必须位于 #ai-head 内（头标签之后、#ai-changes-pop 之前）');
-    // 键盘被吞的根因：上游 --control 的低级钩子只在 server 进程退出时释放
+    // 键盘被吞的根因：上游 --control 的低级钩子只在 server 进程退出时释放。
+    // B16：desktopInputGuard 的实现迁 compose/tools-functions-factory.ts（createDesktopInputGuard），
+    // 护栏按字面量扫描会静默失效（guard-text-scan-vs-di 的教训）——扫描范围随之加上工厂文件。
     const panelSrc = read('src/ai/ai-panel.js');
-    assert.ok(/function desktopInputGuard/.test(panelSrc),
+    const guardSrc = panelSrc + read('src/ai/compose/tools-functions-factory.ts');
+    assert.ok(/function desktopInputGuard/.test(guardSrc),
         '进入控制模式前必须校验 args 含 --no-control（缺失会吞掉用户键盘）');
-    assert.ok(/args\.includes\('--no-control'\)/.test(panelSrc), '校验必须是 args 包含 --no-control');
+    assert.ok(/args\.includes\('--no-control'\)/.test(guardSrc), '校验必须是 args 包含 --no-control');
     assert.ok(/function releaseDesktopControl/.test(panelSrc),
         '退出控制模式必须走 releaseDesktopControl（清状态 + 重启 server 释放钩子）');
     assert.ok(/MCPRestartServer\(DESKTOP_MCP_SERVER\)/.test(panelSrc),
