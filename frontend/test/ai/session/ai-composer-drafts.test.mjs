@@ -1,0 +1,290 @@
+// ai-composer-drafts.test.mjs —— 输入框草稿的按会话 / 按工作区暂存。
+//
+// 2026-12-03 第二阶段切口：这 104 行原先只有「源码里有没有这段」的接线断言，
+// 而它管的是「在 A 粘的图片会不会被发到 B」这类容易出事的地方。搬成模块后可以真跑：
+//   ① 按会话隔离：A 的草稿不会出现在 B 上；
+//   ② 文本落 localStorage、附件只留内存；
+//   ③ 清空即删（不留空草稿，否则下次切回来会填回旧字）；
+//   ④ 空会话切走时草稿转存到工作区槽，下次在该工作区新建会话时回填；
+//   ⑤ 取用即清空（一次性），跨工作区不串门。
+//
+// **注意**：草稿表是模块级容器（`sessionDrafts()` / `workspaceDraftMap()` 返回活引用，
+// 与原实现一致——面板本来就只有一个）。所以每个用例必须有独立的 sessionId 与工作区路径，
+// 否则会互相污染。下面的 `sess()` 自动给 id 与路径加用例序号。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {createAIComposerDrafts} from '../../../src/ai/session/ai-composer-drafts.ts';
+import {wsDraftLSKey} from '../../../src/core/storage-keys.ts';
+import {kvSetJson} from '../../../src/core/kv-store.ts';
+
+// ---- localStorage 桩（kv-store 走 window.localStorage）----
+function installKv() {
+    const mem = new Map();
+    const previous = globalThis.localStorage;
+    globalThis.localStorage = {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => mem.set(k, String(v)),
+        removeItem: (k) => mem.delete(k),
+        get length() { return mem.size; },
+        key: (i) => [...mem.keys()][i] || null,
+    };
+    return {mem, restore: () => { globalThis.localStorage = previous; }};
+}
+
+function makeEnv() {
+    const calls = [];
+    const composer = {text: '', attachments: []};
+    const deps = {
+        readComposer: () => ({text: composer.text, attachments: composer.attachments}),
+        applyDraft: (draft) => {
+            calls.push('apply:' + (draft ? draft.text : '<null>'));
+            composer.text = draft ? draft.text : '';
+            composer.attachments = draft ? draft.attachments.slice() : [];
+        },
+        isVirginSession: (session) => !!(session && session._virgin),
+        workspaceKeyOf: (session) => String((session && session.workspace) || '').toLowerCase(),
+    };
+    return {deps, calls, composer};
+}
+
+let caseSeq = 0;
+
+/** 每个用例独立的命名空间：唯一的 sessionId 与工作区路径。 */
+function withKv(fn) {
+    return async () => {
+        caseSeq += 1;
+        const ns = 'c' + caseSeq;
+        const kv = installKv();
+        const env = makeEnv();
+        const ws = 'D:/ws-' + ns;
+        // 会话（id 与路径都带用例序号；over 可覆盖 workspace）
+        const sess = (name, over = {}) => ({id: name + '-' + ns, workspace: ws, ...over});
+        try {
+            await fn({env, kv, ns, sess, ws});
+        } finally {
+            kv.restore();
+        }
+    };
+}
+
+// ---------- ① 按会话隔离 ----------
+
+test('按会话隔离：A 的草稿不会出现在 B 上', withKv(async ({env, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a');
+    const b = sess('b');
+    env.composer.text = 'A 的半句话';
+    env.composer.attachments = [{kind: 'image', data: 'AAA'}];
+    mod.save(a.id);
+
+    env.composer.text = '';
+    env.composer.attachments = [];
+    mod.load(b.id, b);
+    assert.equal(env.composer.text, '', 'B 没有草稿');
+    assert.deepEqual(env.composer.attachments, []);
+
+    mod.load(a.id, a);
+    assert.equal(env.composer.text, 'A 的半句话', 'A 的草稿原样回来');
+    assert.equal(env.composer.attachments.length, 1, '附件也回来');
+}));
+
+// ---------- ② 文本落 KV、附件只留内存 ----------
+
+test('文本落 localStorage、附件只留内存', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    env.composer.text = '要落盘的文字';
+    env.composer.attachments = [{kind: 'image', data: 'BIG'}];
+    mod.save(sess('a').id);
+    const keys = [...kv.mem.keys()];
+    assert.equal(keys.length, 1, '只写一个键');
+    assert.match(kv.mem.get(keys[0]), /要落盘的文字/, '文本在里面');
+    assert.equal(kv.mem.get(keys[0]).includes('BIG'), false, '附件绝不进 localStorage');
+}));
+
+test('只留附件不留文本时不写 localStorage（省一次无意义写入）', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a');
+    env.composer.text = '   ';
+    env.composer.attachments = [{kind: 'image', data: 'X'}];
+    mod.save(a.id);
+    assert.equal(kv.mem.size, 0, '空白文本不落盘');
+    env.composer.text = '';
+    env.composer.attachments = [];
+    mod.load(a.id, a);
+    assert.equal(env.composer.attachments.length, 1, '但附件仍在内存里');
+}));
+
+test('内存丢了：从 localStorage 恢复文本（附件本就回不来）', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a');
+    env.composer.text = '重启前写的';
+    env.composer.attachments = [{kind: 'image', data: 'X'}];
+    mod.save(a.id);
+
+    // 模拟「内存表里没有这条」：直接清掉内存入口不可得，改用新 sessionId + 手写 KV
+    // ——这正是重开面板后首次切换的真实形态（内存表是空的，LS 里有文本）。
+    const fresh = sess('fresh');
+    const key = [...kv.mem.keys()][0].replace(encodeURIComponent(a.id), encodeURIComponent(fresh.id));
+    kv.mem.set(key, kv.mem.get([...kv.mem.keys()][0]));
+    env.composer.text = '';
+    env.composer.attachments = [];
+    mod.load(fresh.id, fresh);
+    assert.equal(env.composer.text, '重启前写的');
+    assert.deepEqual(env.composer.attachments, [], '附件不落盘，回不来');
+}));
+
+// ---------- ③ 清空即删 ----------
+
+test('输入区清空 = 这条草稿不要了：删掉而不是存空的', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a');
+    env.composer.text = '先写点';
+    mod.save(a.id);
+    assert.equal(kv.mem.size, 1);
+
+    env.composer.text = '';
+    env.composer.attachments = [];
+    mod.save(a.id);   // 再存一次（此时输入区已空）
+    assert.equal(kv.mem.size, 0, 'localStorage 也删掉');
+    mod.load(a.id, a);
+    assert.equal(env.composer.text, '', '不会填回旧字');
+}));
+
+test('drop：主动丢弃某会话的草稿', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a');
+    env.composer.text = '写了一半';
+    mod.save(a.id);
+    mod.drop(a.id);
+    assert.equal(kv.mem.size, 0);
+    mod.load(a.id, a);
+    assert.equal(env.composer.text, '');
+}));
+
+// ---------- ④⑤ 工作区暂存 ----------
+
+test('空会话切走：草稿转存到工作区槽，下次同工作区新建会话时回填', withKv(async ({env, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const empty = sess('a', {_virgin: true});
+    env.composer.text = '没发出去的话';
+    env.composer.attachments = [{kind: 'image', data: 'IMG'}];
+    mod.save(empty.id);
+    mod.stashWorkspace(empty);
+    mod.drop(empty.id);   // 空会话被删掉
+
+    const fresh = sess('b', {_virgin: true});
+    env.composer.text = '';
+    env.composer.attachments = [];
+    mod.load(fresh.id, fresh);
+    assert.equal(env.composer.text, '没发出去的话', '文字接住了');
+    assert.equal(env.composer.attachments.length, 1, '附件也接住了');
+}));
+
+test('取用即清空：同工作区第二个空会话不会再拿到同一份', withKv(async ({env, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a', {_virgin: true});
+    env.composer.text = '只该被接一次';
+    mod.save(a.id);
+    mod.stashWorkspace(a);
+    mod.drop(a.id);
+
+    const b = sess('b', {_virgin: true});
+    mod.load(b.id, b);
+    assert.equal(env.composer.text, '只该被接一次');
+
+    const c = sess('c', {_virgin: true});
+    mod.load(c.id, c);
+    assert.equal(env.composer.text, '', '第二次拿不到（一次性）');
+}));
+
+test('跨工作区不串门', withKv(async ({env, sess, ws}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a', {_virgin: true});
+    env.composer.text = '仓库 A 的话';
+    mod.save(a.id);
+    mod.stashWorkspace(a);
+    mod.drop(a.id);
+
+    const other = sess('b', {_virgin: true, workspace: ws + '-other'});
+    env.composer.text = '';
+    mod.load(other.id, other);
+    assert.equal(env.composer.text, '', '另一个工作区的新会话不该拿到 A 的草稿');
+}));
+
+test('非空会话不接工作区草稿（只在空会话上回填）', withKv(async ({env, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a', {_virgin: true});
+    env.composer.text = '暂存的';
+    mod.save(a.id);
+    mod.stashWorkspace(a);
+    mod.drop(a.id);
+
+    const busy = sess('b', {_virgin: false});
+    mod.load(busy.id, busy);
+    assert.equal(env.composer.text, '', '有内容的会话不抢别人的草稿');
+}));
+
+test('工作区槽：取用带上附件；只写 LS 时兜底恢复文本（附件回不来）', withKv(async ({env, kv, sess, ws}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a', {_virgin: true});
+    env.composer.text = '跨重启的文字';
+    env.composer.attachments = [{kind: 'image', data: 'X'}];
+    mod.save(a.id);
+    mod.stashWorkspace(a);
+    mod.drop(a.id);
+
+    // ① 同一实例：内存槽里有，文字与附件都在
+    const taken = mod.takeWorkspace({id: 'x', workspace: ws});
+    assert.equal(taken.text, '跨重启的文字');
+    assert.equal(taken.attachments.length, 1, '内存槽带附件');
+
+    // ② 模拟重启：内存槽空了，只剩 localStorage 里那条工作区草稿
+    //（直接按模块用的同一条键写 LS，避免猜键名）
+    const otherWs = (ws + '-ls').toLowerCase();
+    kvSetJson(wsDraftLSKey(otherWs), {text: '只存在磁盘里的字'});
+    const fromLs = mod.takeWorkspace({id: 'y', workspace: otherWs});
+    assert.equal(fromLs.text, '只存在磁盘里的字');
+    assert.deepEqual(fromLs.attachments, [], '附件不落盘，只能回文字');
+}));
+
+// ---------- setDraft（支线引用预填） ----------
+
+test('setDraft：给还没切过去的会话预填（写内存 + localStorage）', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a');
+    mod.setDraft(a.id, '引用块内容');
+    assert.equal(kv.mem.size, 1, '文本落盘（切过去后 load 能恢复）');
+    env.composer.text = '';
+    mod.load(a.id, a);
+    assert.equal(env.composer.text, '引用块内容');
+}));
+
+test('setDraft：空文本等于清掉 localStorage（内存里那份空白文本灌进输入区等于空）', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a');
+    mod.setDraft(a.id, '先写');
+    mod.setDraft(a.id, '  ');
+    assert.equal(kv.mem.size, 0, 'localStorage 已清（下次切过去不会恢复旧字）');
+    mod.load(a.id, a);
+    assert.equal(env.composer.text.trim(), '', '输入区等价于空');
+}));
+
+// ---------- 边界 ----------
+
+test('空 sessionId：save / drop / setDraft 都是 no-op', withKv(async ({env, kv}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    env.composer.text = 'x';
+    mod.save('');
+    mod.drop('');
+    mod.setDraft('', 'y');
+    assert.equal(kv.mem.size, 0);
+}));
+
+test('stashWorkspace：没有草稿 / 空会话对象时不动', withKv(async ({env, kv, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    mod.stashWorkspace(null);
+    mod.stashWorkspace({});
+    mod.stashWorkspace(sess('none'));
+    assert.equal(kv.mem.size, 0);
+}));

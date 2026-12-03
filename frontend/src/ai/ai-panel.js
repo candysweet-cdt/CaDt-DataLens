@@ -206,6 +206,8 @@ import {createAIOrchestrationSessions} from './session/ai-orchestration-sessions
 import {createAIInlineEditController} from './chat/ai-inline-edit-controller.ts';
 // 轮次块渲染（提交 6）
 import {createAITranscriptBlocks} from './chat/ai-transcript-blocks.ts';
+// 输入框草稿（按会话 / 按工作区暂存）
+import {createAIComposerDrafts} from './session/ai-composer-drafts.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -11138,110 +11140,26 @@ async function requestApproval(session, toolMessage, info) {
 
     // ---------- 会话管理 ----------
 
-    // 每个会话各自的输入草稿：输入框里的文字与附件都属于「当前会话」，
-    // 切到别的会话要各自保留、互不夹带（否则在 A 粘的图片 / 写了一半的话会被发到 B）。
-    // 文本草稿额外持久化到 localStorage（键名带会话 id）：重开面板 / 重启后切换回来仍能恢复；
-    // 附件可能含大体积 dataURL，不落盘，只留在内存。
-    // 两种草稿键（按会话 / 按工作区）的键名与构造器在 core/storage-keys.js，这里只是转调。
-    const drafts = sessionDrafts(); // sessionId -> {text, attachments}（容器由模块创建）
-
-    // 工作区级草稿槽：空会话「没发出去就切走」时会被直接删掉，输入框里的内容不能跟着
-    // 会话一起消失。按工作区（归一化路径）暂存，下次在该工作区新建会话时回填——不同
-    // 工作区的草稿互不串门。文字照旧落 localStorage，附件（可能是大体积 dataURL）只随内存走。
-    const workspaceDrafts = workspaceDraftMap(); // wsKey -> {text, attachments}（容器由模块创建）
-
-    function draftLSKey(sessionId) {
-        return aiDraftLSKey(sessionId);
-    }
-
-    function wsDraftLSKey(wsKey) {
-        return aiWsDraftLSKey(wsKey);
-    }
-
-    function saveComposerDraft(sessionId) {
-        if (!sessionId) return;
-        const text = el.input ? String(el.input.value || '') : '';
-        const items = getAttachments().slice();
-        if (!text.trim() && !items.length) {
-            // 输入框已被清空（用户主动清空 / 发送后清空）：删除该会话草稿，而不是存一条空的。
-            drafts.delete(sessionId);
-            kvRemove(draftLSKey(sessionId));
-            return;
-        }
-        drafts.set(sessionId, {text, attachments: items});
-        if (text.trim()) kvSetJson(draftLSKey(sessionId), {text});
-        else kvRemove(draftLSKey(sessionId));
-    }
-
-    function loadComposerDraft(sessionId, session) {
-        let draft = sessionId ? drafts.get(sessionId) : null;
-        if (!draft && sessionId) {
-            // 内存里没有（重开面板 / 重启后的首次切换）：从 localStorage 兜底恢复文本草稿
-            const parsed = kvGetJson(draftLSKey(sessionId), null);
-            const text = parsed && typeof parsed.text === 'string' ? parsed.text : '';
-            if (text.trim()) {
-                draft = {text, attachments: []};
-                drafts.set(sessionId, draft);
-            }
-        }
-        if (!draft && session && isVirginSession(session)) {
-            // 本会话没有自己的草稿：接住它所属工作区里暂存的输入——上一个空会话
-            // 没发出去就切走了，那些文字 / 图片应该在这里继续，而不是随会话消失。
-            draft = takeWorkspaceDraft(session);
-            if (draft) drafts.set(sessionId, draft);
-        }
-        setAttachments(draft ? draft.attachments.slice() : []);
-        if (el.input) el.input.value = draft ? draft.text : '';
-        resizeInput();
-        renderAttachments();
-        hideSlash();
-    }
-
-    function dropComposerDraft(sessionId) {
-        if (!sessionId) return;
-        drafts.delete(sessionId);
-        kvRemove(draftLSKey(sessionId));
-    }
-
-    // 把某个会话当前的输入草稿转存到它所属工作区的草稿槽（删空会话前调用）。
-    function stashWorkspaceDraft(session) {
-        if (!session || !session.id) return;
-        const draft = drafts.get(session.id);
-        if (!draft) return;
-        const text = String(draft.text == null ? '' : draft.text);
-        const attachments = Array.isArray(draft.attachments) ? draft.attachments.slice() : [];
-        if (!text.trim() && !attachments.length) return;
-        const key = aiWorkspaceKey(sessionWorkspacePath(session));
-        workspaceDrafts.set(key, {text, attachments});
-        if (text.trim()) kvSetJson(wsDraftLSKey(key), {text});
-        else kvRemove(wsDraftLSKey(key));
-    }
-
-    // 取走该工作区暂存的草稿（取用即清空）：交给这个工作区里新建 / 复用的空会话。
-    function takeWorkspaceDraft(session) {
-        const key = aiWorkspaceKey(sessionWorkspacePath(session));
-        let draft = workspaceDrafts.get(key) || null;
-        if (!draft) {
-            // 重开面板 / 重启后内存槽没了：只剩文本能从 localStorage 恢复（附件本就不落盘）
-            const parsed = kvGetJson(wsDraftLSKey(key), null);
-            const text = parsed && typeof parsed.text === 'string' ? parsed.text : '';
-            if (text.trim()) draft = {text, attachments: []};
-        }
-        if (!draft) return null;
-        workspaceDrafts.delete(key);
-        kvRemove(wsDraftLSKey(key));
-        return draft;
-    }
-
-    // 给「还没切过去」的会话预填草稿（支线对话的引用块）：写内存 + localStorage，
-    // switchSession 里的 loadComposerDraft 会照常恢复。
-    function setComposerDraft(sessionId, text) {
-        if (!sessionId) return;
-        const value = String(text == null ? '' : text);
-        drafts.set(sessionId, {text: value, attachments: []});
-        if (value.trim()) kvSetJson(draftLSKey(sessionId), {text: value});
-        else kvRemove(draftLSKey(sessionId));
-    }
+    // 输入框草稿（按会话 / 按工作区）：实现在 session/ai-composer-drafts.ts（第二阶段切口），
+    // 两张草稿表随模块自持；宿主只提供「读/写输入区」与两个判定。
+    const composerDrafts = createAIComposerDrafts({
+        readComposer: () => ({text: el.input ? String(el.input.value || '') : '', attachments: getAttachments()}),
+        applyDraft: (draft) => {
+            setAttachments(draft ? draft.attachments.slice() : []);
+            if (el.input) el.input.value = draft ? draft.text : '';
+            resizeInput();
+            renderAttachments();
+            hideSlash();
+        },
+        isVirginSession: (session) => isVirginSession(session),
+        workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
+    });
+    const saveComposerDraft = (...args) => composerDrafts.save(...args);
+    const loadComposerDraft = (...args) => composerDrafts.load(...args);
+    const dropComposerDraft = (...args) => composerDrafts.drop(...args);
+    const stashWorkspaceDraft = (...args) => composerDrafts.stashWorkspace(...args);
+    const takeWorkspaceDraft = (...args) => composerDrafts.takeWorkspace(...args);
+    const setComposerDraft = (...args) => composerDrafts.setDraft(...args);
 
     // 正在等正文补上来的目标会话：连点多个未加载会话时，只让最后一次点击落地
     let pendingSwitchId = '';

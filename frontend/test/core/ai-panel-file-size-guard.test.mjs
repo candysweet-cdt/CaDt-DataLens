@@ -243,7 +243,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 这批净减最多，因为搬走的是面板里最长的一段「读 DOM → 改数据 → 起轮」。
 // 15943 → 15608（2026-12-03 提交 6）：轮次块渲染（renderTurn 174 + 压缩摘要卡 120 +
 // 工具等待判定 10 + 终项 18 + 折叠文案 11）搬进 chat/ai-transcript-blocks.ts（13 例测试）。
-const PANEL_BASELINE_LINES = 15609;
+// 15943 → 15609 → 15527（2026-12-03 第二阶段：输入框草稿）：
+// 草稿的按会话 / 按工作区暂存（104 行）搬进 session/ai-composer-drafts.ts（15 例测试）。
+const PANEL_BASELINE_LINES = 15527;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

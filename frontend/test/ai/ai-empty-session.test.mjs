@@ -18,6 +18,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
+const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
 
 test('空会话切走即删：只处理正在看的那个会话，且不碰支线/运行中/压缩中', () => {
@@ -63,39 +64,46 @@ test('空会话切走即删：磁盘删目录，legacy 重写全量快照', () =
 });
 
 test('草稿按工作区暂存：槽键统一为归一化工作区路径', () => {
-    assert.match(panel, /const workspaceDrafts = workspaceDraftMap\(\);/);
-    // 键名与构造器都在 core/storage-keys.js（持久化键名的唯一登记处）：面板只转调，
+    // 2026-12-03 第二阶段切口：两张草稿表与读写规则搬进 session/ai-composer-drafts.ts，
+    // 行为断言在同目录 ai-composer-drafts.test.mjs（15 例）；这里只钉接线与键名来源。
+    const mod = read('ai/session/ai-composer-drafts.ts');
+    assert.match(mod, /const workspaceDrafts = workspaceDraftMap\(\);/);
+    // 键名与构造器都在 core/storage-keys.ts（持久化键名的唯一登记处）：模块只转调，
     // 不再自己写字面量——两处各写一份时改名必然漏一边，读回来就成了「草稿没保存」。
-    assert.match(panel, /import \{draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey\} from '\.\.\/core\/storage-keys\.ts';/);
-    assert.match(panel, /function wsDraftLSKey\(wsKey\) \{\s*return aiWsDraftLSKey\(wsKey\);/);
-    assert.match(panel, /function draftLSKey\(sessionId\) \{\s*return aiDraftLSKey\(sessionId\);/);
+    assert.match(mod, /import \{draftLSKey, wsDraftLSKey\} from '\.\.\/\.\.\/core\/storage-keys\.ts';/);
+    // 归一化工作区 key 由宿主注入（workspaceKeyOf）
+    assert.match(panel, /workspaceKeyOf: \(session\) => aiWorkspaceKey\(sessionWorkspacePath\(session\)\)/);
 
-    const stash = panel.match(/function stashWorkspaceDraft\(session\) \{[\s\S]*?\n    \}/);
-    assert.ok(stash, '缺少 stashWorkspaceDraft');
-    assert.match(stash[0], /const key = aiWorkspaceKey\(sessionWorkspacePath\(session\)\);/);
-    // 草稿对象可能还带 paste（粘贴胶囊），字段增加不影响「按工作区 key 暂存」的语义
-    assert.match(stash[0], /workspaceDrafts\.set\(key, \{text, attachments(?:, paste)?\}\);/);
+    const stash = mod.match(/function stashWorkspace\(session: SessionLike\) \{[\s\S]*?\n    \}/);
+    assert.ok(stash, '缺少 stashWorkspace');
+    assert.match(stash[0], /const key = deps\.workspaceKeyOf\(session\);/);
+    assert.match(stash[0], /workspaceDrafts\.set\(key, \{text, attachments\}\);/);
 
-    const take = panel.match(/function takeWorkspaceDraft\(session\) \{[\s\S]*?\n    \}/);
-    assert.ok(take, '缺少 takeWorkspaceDraft');
-    assert.match(take[0], /const key = aiWorkspaceKey\(sessionWorkspacePath\(session\)\);/);
+    const take = mod.match(/function takeWorkspace\(session: SessionLike\) \{[\s\S]*?\n    \}/);
+    assert.ok(take, '缺少 takeWorkspace');
+    assert.match(take[0], /const key = deps\.workspaceKeyOf\(session\);/);
     // 取用即清空：同一份草稿不能一辈子反复塞给每个新会话
     assert.match(take[0], /workspaceDrafts\.delete\(key\);/);
 });
 
 test('草稿只回填给空会话，两个切换入口都要带上会话对象', () => {
-    const load = panel.match(/function loadComposerDraft\(sessionId, session\) \{[\s\S]*?\n    \}/);
-    assert.ok(load, 'loadComposerDraft 应接受会话对象');
+    const mod = read('ai/session/ai-composer-drafts.ts');
+    const load = mod.match(/function load\(sessionId: string, session: SessionLike\) \{[\s\S]*?\n    \}/);
+    assert.ok(load, 'load 应接受会话对象');
     // E5：切到有历史的会话时不能把工作区草稿塞进它的输入框
-    assert.match(load[0], /if \(!draft && session && isVirginSession\(session\)\) \{/);
-    assert.match(load[0], /draft = takeWorkspaceDraft\(session\);/);
+    assert.match(load[0], /if \(!draft && session && deps\.isVirginSession\(session\)\) \{/);
+    assert.match(load[0], /draft = takeWorkspace\(session\);/);
 
+    // 两个切换入口都经模块的 load（宿主转发层统一）
+    assert.match(panel, /const loadComposerDraft = \(\.\.\.args\) => composerDrafts\.load\(\.\.\.args\);/);
     assert.match(panel, /loadComposerDraft\(id, target\);/);
     assert.match(panel, /loadComposerDraft\(session\.id, session\);/);
 });
 
 test('图片附件随草稿走：stash 复制附件，回填时恢复', () => {
-    assert.match(panel, /const attachments = Array\.isArray\(draft\.attachments\) \? draft\.attachments\.slice\(\) : \[\];/);
+    const mod = read('ai/session/ai-composer-drafts.ts');
+    assert.match(mod, /const attachments = Array\.isArray\(draft\.attachments\) \? draft\.attachments\.slice\(\) : \[\];/);
+    // 「灌回输入区」由宿主 applyDraft 实现（附件要 copy 一份，避免编辑区改动反写草稿）
     assert.match(panel, /setAttachments\(draft \? draft\.attachments\.slice\(\) : \[\]\);/);
 });
 

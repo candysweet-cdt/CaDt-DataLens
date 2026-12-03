@@ -70,6 +70,8 @@ const BASELINES = {
     'chat/ai-inline-edit-controller.ts': {keys: 14, render: 0, sibling: 0},
     // 轮次块渲染（轮次外壳 + 压缩摘要卡）：10 键，块成品收 blocks 端口、重绘走 ui 端口
     'chat/ai-transcript-blocks.ts': {keys: 10, render: 0, sibling: 0},
+    // 输入框草稿（按会话 / 按工作区）：4 键，两张草稿表随模块自持
+    'session/ai-composer-drafts.ts': {keys: 4, render: 0, sibling: 0},
     'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
     'tools/ai-tool-cards.ts': {keys: 31, render: 1, sibling: 0},
