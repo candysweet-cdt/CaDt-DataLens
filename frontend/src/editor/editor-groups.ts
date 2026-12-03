@@ -47,7 +47,7 @@ interface EditorGroupsDeps {
     plainTextExtensions: Set<string>;
     settings: Dict;
     structurePanel: Dict | null;
-    workspaceFolder: string;
+    workspaceFolder: string | null;
     applyEditorKeybindings: (...args: any[]) => any;
     applyReadOnlyToDoc: (...args: any[]) => any;
     applyWritingMode: (...args: any[]) => any;

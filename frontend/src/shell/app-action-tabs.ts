@@ -8,7 +8,7 @@ type AppTabsDeps = {
     appActionResolveDoc: AnyFn; activateTabRefOf: AnyFn; activateTabMissingText: AnyFn; activateDoc: AnyFn;
     closeDocsWithConfirm: AnyFn; requestCloseDoc: AnyFn; reopenClosedTab: AnyFn;
     groupOfDoc: AnyFn; moveTabInGroup: AnyFn; groupDocs: AnyFn; appActionWorkspacePath: AnyFn;
-    workspaceFolder: () => string; docs: () => any[]; file: () => any;
+    workspaceFolder: () => string | null; docs: () => any[]; file: () => any;
     currentRoot: () => string; editorGroupsMod: () => any;
 };
 

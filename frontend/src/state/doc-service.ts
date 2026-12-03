@@ -19,8 +19,38 @@ export class DocService {
     currentMode = 'tree';
     /** 当前文档的编辑器宿主实例。 */
     editor: any = null;
-    /** 取消挂起的自动保存（组合根注入；settings-ui 的 deps.cancelAutoSave）。 */
-    cancelAutoSave: () => void = () => {};
-    /** 排一次自动保存（组合根注入；settings-ui 的 deps.scheduleAutoSave）。 */
-    scheduleAutoSave: () => void = () => {};
+
+    // 自动保存调度：实现只有一份（writing-ui 的 scheduleAutoSave / cancelAutoSave），
+    // 本服务只持引用。组合根经 bindAutoSave 注入，不要在这里再实现一份定时器——
+    // 两份实现的后果是编辑路径与设置路径分叉（2026-12 的实测故障）。
+    private autoSaveSchedule: (() => void) | null = null;
+    private autoSaveCancel: (() => void) | null = null;
+
+    /** 绑定唯一的自动保存调度实现。同一引用重复绑定幂等；第二份实现直接报错。 */
+    bindAutoSave(schedule: () => void, cancel: () => void): void {
+        if (typeof schedule !== 'function' || typeof cancel !== 'function') {
+            throw new Error('DocService.bindAutoSave 需要两个函数：schedule 与 cancel');
+        }
+        if (this.autoSaveSchedule && this.autoSaveSchedule !== schedule) {
+            throw new Error('DocService.bindAutoSave 重复绑定：自动保存调度只能有一份实现');
+        }
+        this.autoSaveSchedule = schedule;
+        this.autoSaveCancel = cancel;
+    }
+
+    /** 排一次自动保存。未接线时显式报错——静默 no-op 会让「设置里开了不生效」无从发现。 */
+    scheduleAutoSave(): void {
+        if (!this.autoSaveSchedule) {
+            throw new Error('DocService.scheduleAutoSave 未接线：组合根应调用 bindAutoSave 注入 writing-ui 的调度器');
+        }
+        this.autoSaveSchedule();
+    }
+
+    /** 取消挂起的自动保存。未接线时显式报错（理由同上）。 */
+    cancelAutoSave(): void {
+        if (!this.autoSaveCancel) {
+            throw new Error('DocService.cancelAutoSave 未接线：组合根应调用 bindAutoSave 注入 writing-ui 的调度器');
+        }
+        this.autoSaveCancel();
+    }
 }

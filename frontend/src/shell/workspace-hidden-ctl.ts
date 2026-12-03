@@ -14,7 +14,7 @@ type WorkspaceHiddenCtlDeps = {
     aiPanel: { refreshSessionList?: () => void; refreshSessionBadge?: () => void; bridgeEnsureVisibleSession?: () => void; } | null | undefined;
     appEvents: { onApp: (name: string, cb: () => void) => void; } | null | undefined;
     isMultiWorkspace: () => boolean;
-    workspaceFolder: string;
+    workspaceFolder: string | null;
     closeFolder: () => void;
     flash: (msg: string) => void;
     baseNameOf: (path: string) => string;

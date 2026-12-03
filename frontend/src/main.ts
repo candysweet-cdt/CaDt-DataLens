@@ -526,7 +526,15 @@ async function refreshLogPath() {
 
 // 服务容器（core/container.ts）：状态的所有者按依赖顺序装配、反向销毁。
 // 每完成一个域的服务化，就在这里注册一行；服务间依赖写在 deps 上。
-const services = new Container();
+// 服务 id → 实例类型：只有真正注册到容器的服务才能登记。
+// settings / notify / ui 三个服务由 createSettingsUI 手工装配、不经容器，
+// 登记它们会让 get('settings') 类型通过而运行时报「未注册」。
+// 新增服务时这里加一行，下面的 get('xxx') 就自动拿到真实类型而非 any。
+type AppServiceMap = {
+    doc: DocService;
+    workspace: WorkspaceService;
+};
+const services = new Container<AppServiceMap>();
 services.register({id: 'doc', create: () => new DocService()});
 const docSvc = services.get('doc');
 let docSeq = 0;
@@ -756,7 +764,7 @@ const windowModes = createWindowModes({
     isMultiWorkspace: () => isMultiWorkspace(),
     // 多工作区标记的唯一写入点（root-scope 白名单要求）：window-modes 只经此置位
     setHarnessWindow: (multi: any) => { window.__harnessWindow = multi; },
-    ws: wsSvc,
+    ws: () => wsSvc,
     syncWindowRegRegistration: (root: any) => syncWindowRegRegistration(root),
     iconSvg: (icon: any, size: any) => iconSvg(icon, size),
     ctxMenu: () => ctxMenu,
@@ -1343,6 +1351,10 @@ const {
     viewOptionsFor,
     writingFormatable,
 } = writingUI;
+// 自动保存的唯一调度实现来自 writing-ui（它闭包着 dirty/file/editor/settings），
+// 注入给 DocService 让设置页经同一份实现生效——缺这一行，设置里开自动保存对
+// 「已有未保存修改」的文档不触发保存（两条路径接到不同实现）。
+docSvc.bindAutoSave(scheduleAutoSave, cancelAutoSave);
 const editorGroupsMod = createEditorGroups({
     set currentMode(v) { docSvc.currentMode = v; },
     set dirty(v) { docSvc.dirty = v; },
@@ -2489,6 +2501,9 @@ function initExplorer() {
             syncWorkspaceWatcher();
         },
     });
+    // 注入服务：设置页等晚创建的消费者经 wsSvc.explorer 读实例。
+    // 只在 initExplorer 的局部变量上挂着的话，它们永远读到 null，改刷新间隔会静默跳过。
+    wsSvc.bindExplorer(explorer);
     explorer.setMode(settings.sidebarMode, false);
     explorer.setAutoRefresh(settings.treeRefreshInterval);
     if (els.sbFilter) {

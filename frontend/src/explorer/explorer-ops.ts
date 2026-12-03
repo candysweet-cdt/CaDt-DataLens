@@ -56,7 +56,7 @@ type ExplorerOpsDeps = {
     showPathInFolder: (...args: any[]) => void;
     switchMode: (...args: any[]) => void;
     updateWindowTitle: (...args: any[]) => void;
-    workspaceFolder: string;
+    workspaceFolder: string | null;
 };
 export function createExplorerOps(deps: ExplorerOpsDeps) {
 

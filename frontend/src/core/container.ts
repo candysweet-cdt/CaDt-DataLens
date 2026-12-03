@@ -9,14 +9,22 @@
 // 只实现真正用得上的部分。扩展点在文件末尾集中说明，位置预留但**不放空壳 API**——
 // 调用未实现的接口应当明确报错，而不是静默返回假结果。
 
-/** 创建服务时拿到的上下文：可取其他服务、可反向访问容器。 */
-export interface ServiceContext {
-    /** 取服务；未创建则先按依赖顺序创建。 */
+/**
+ * 服务 id → 实例类型的映射。由**组合根**（src/main.ts）提供，容器本身不认识任何具体服务。
+ *
+ * 为什么不在这里 import DocService / WorkspaceService：arch-policy 的 R1/R4 禁止
+ * core → state 的边（即使 `import type` 也会被算成边，见 scripts/arch-check.mjs 的
+ * 边收集正则），而 state 服务本来就依赖 core，依赖成环。把映射留在组合根既满足分层，
+ * 又让 `get('doc')` 拿到真实类型。
+ */
+export interface ServiceContext<M = Record<string, any>> {
+    /** 取服务（按依赖顺序创建）。映射 M 里登记的 id 返回真实类型。 */
+    get<K extends keyof M>(id: K): M[K];
     get<T = any>(id: string): T;
     /** 该服务是否已注册（不代表已实例化）。 */
     has(id: string): boolean;
     /** 容器自身（供需要注册/诊断能力的服务反向访问）。 */
-    readonly container: Container;
+    readonly container: Container<M>;
 }
 
 /** 一个服务的定义。 */
@@ -26,7 +34,7 @@ export interface ServiceDef<T = any> {
     /** 依赖的服务 id；创建本服务前先创建它们。 */
     deps?: readonly string[];
     /** 创建实例。可在此经 ctx.get 取依赖（也可直接读 applyDeps 注入的形参）。 */
-    create: (ctx: ServiceContext) => T;
+    create: (ctx: ServiceContext<any>) => T;
     /** 销毁钩子；按依赖的反向顺序调用。 */
     dispose?: (instance: T) => void;
     /** false = 注册时立即创建；默认 true（首次 get 才创建）。 */
@@ -47,7 +55,7 @@ export type LifecycleEvent =
 export type LifecycleListener = (e: LifecycleEvent) => void;
 
 /** 依赖注入容器。同步实现——异步服务请自行在 create 内管好 Promise 并暴露就绪信号。 */
-export class Container implements ServiceContext {
+export class Container<M = Record<string, any>> implements ServiceContext<M> {
     private readonly defs = new Map<string, ServiceDef>();
     private readonly instances = new Map<string, unknown>();
     /** 正在创建中的服务（用于循环依赖检测）。 */
@@ -61,9 +69,9 @@ export class Container implements ServiceContext {
      * 预留：子作用域父指针。当前恒为 null（只有根容器）。
      * 将来做作用域隔离时，子容器在此指向父容器，未命中时向上查找。
      */
-    readonly parent: Container | null = null;
+    readonly parent: Container<M> | null = null;
 
-    get container(): Container {
+    get container(): Container<M> {
         return this;
     }
 
@@ -94,10 +102,12 @@ export class Container implements ServiceContext {
         return this.instances.has(id);
     }
 
-    /** 取服务（按需创建）。 */
-    get<T = any>(id: string): T {
+    /** 取服务（按需创建）。映射 M 里登记的 id 返回真实类型，其余回落到 T。 */
+    get<K extends keyof M>(id: K): M[K];
+    get<T = any>(id: string): T;
+    get(id: string): any {
         if (this.disposed) throw new Error('容器已销毁，不能再取服务：' + id);
-        return this.resolve(id, []) as T;
+        return this.resolve(id, []);
     }
 
     /** 订阅生命周期事件，返回取消订阅函数。 */

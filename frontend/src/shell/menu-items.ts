@@ -3,7 +3,7 @@
 // 纯数据构造（无副作用），所有宿主能力经 deps 注入：值状态走 deps.x()，函数走 deps.x。
 type AnyFn = (...args: any[]) => any;
 type MenuItemsDeps = {
-    currentMode: () => string; file: () => any; docs: () => any[]; workspaceFolder: () => string;
+    currentMode: () => string; file: () => any; docs: () => any[]; workspaceFolder: () => string | null;
     closedTabs: () => any[]; settings: () => Record<string, any>; terminalUI: () => any;
     developerMode: () => boolean; rtFullscreen: () => boolean; aiPanel: () => any; editor: () => any;
     palette: () => any; keymap: () => any; themeRegistry: () => any; runController: () => any;
