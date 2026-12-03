@@ -222,7 +222,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 四例都配了行为测试（合计 0 → 52 例），基线随之下调以锁住收成。
 // 16547 → 16535（2026-12-03 依赖倒置收编三条 ⚠）：提问草稿表搬进 ai-ask-cards 自持、
 // patch-card 的审批表与 session-list 的窗口表各收成一个写口（详见 deps-container-guard 的说明）。
-const PANEL_BASELINE_LINES = 16535;
+// 16535 → 16471（2026-12-03 架构评估第一批）：三个会话 / 工作区只读查询
+// （bridgeListSessions / Brief / Workspaces，原 91 行含两份重复的运行状态判定）
+// 搬进 ai/session/ai-session-queries.ts；宿主只留三行转发 + 9 键 deps 接线。
+const PANEL_BASELINE_LINES = 16471;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

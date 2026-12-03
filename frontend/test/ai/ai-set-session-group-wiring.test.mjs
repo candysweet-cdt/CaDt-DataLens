@@ -70,9 +70,12 @@ test('get_ai 返回 session.group / callerSession / sessionGroups', () => {
     assert.match(fn, /currentScopeOf\(callerSession\)/);
     // session 块（面板当前会话）也带 group
     assert.match(fn, /session\.group \|\| '',\n\s*messages:/);
-    // bridgeListSessions（get_state 用）也带 group
-    const list = sliceFunction(panel, 'bridgeListSessions: (callerSessionId) => {', '\n        // AI 弹窗');
-    assert.match(list, /group: s\.group \|\| '',/);
+    // bridgeListSessions（get_state 用）也带 group —— 2026-12-03 实现搬进
+    // ai/session/ai-session-queries.ts，行为断言在同名行为测试里；这里只钉接线。
+    const queries = read('../../src/ai/session/ai-session-queries.ts');
+    assert.match(queries, /group: s\.group \|\| '',/, '全量列表字段仍是契约（编排页 / 窗口列表读它）');
+    const forward = sliceFunction(panel, 'bridgeListSessions: (callerSessionId) => sessionQueries.listSessions(callerSessionId)', '\n        // get_state 专用');
+    assert.ok(forward.length > 0, '宿主必须转发到 sessionQueries.listSessions');
 });
 
 test('session_list 输出带分组（有分组才显示）', () => {
@@ -95,29 +98,19 @@ test('get_state 用精简会话列表 + 工作区列表，不再下发全量会�
     assert.match(line, /session_list \/ get_ai/);
 });
 
-test('bridgeListSessionsBrief：身份 2 条必含 + 运行中 20 条上限，字段瘦身', () => {
-    const brief = sliceFunction(panel, 'bridgeListSessionsBrief: (callerSessionId) => {', '\n        // get_state 专用：会话涉及的工作区');
-    // 身份会话必含（caller + activeId）
-    assert.match(brief, /for \(const id of \[caller, activeId\]\)/);
-    assert.match(brief, /identity\.push/);
-    // 运行中会话上限 20、合计 22
-    assert.match(brief, /running\.length >= 20/);
-    assert.match(brief, /\.slice\(0, 22\)/);
-    // 去重
-    assert.match(brief, /seen\.has\(s\.id\)/);
-    // 字段最小集（含 state）
-    for (const key of ['id: s.id', 'title: s.title', 'workspace: s.workspace', 'state,', 'active:', 'caller:']) {
-        assert.ok(brief.includes(key), '精简会话缺字段 ' + key);
-    }
-    // 全量字段（messages/orchestration 等）不出现
-    assert.doesNotMatch(brief, /messages: sessionMessageCount/);
-    assert.doesNotMatch(brief, /orchestration:/);
-});
-
-test('bridgeListWorkspaces 去重聚合、上限 8、带 current/active 标记', () => {
-    const ws = sliceFunction(panel, 'bridgeListWorkspaces: () => {', '\n        // AI 弹窗已进全局弹层栈');
-    assert.match(ws, /\.slice\(0, 8\)/);
-    assert.match(ws, /current: aiWorkspaceKey\(entry\.path\) === current/);
-    assert.match(ws, /active: aiWorkspaceKey\(entry\.path\) === activeWs/);
-    assert.match(ws, /sessions: entry\.count/);
+// bridgeListSessionsBrief / bridgeListWorkspaces 的实现 2026-12-03 搬进
+// ai/session/ai-session-queries.ts：容量与去重的**行为**断言搬到
+// test/ai/session/ai-session-queries.test.mjs（真跑一遍，比源码切片强），
+// 这里只留「宿主确实转发过去、没把逻辑写回主文件」的接线断言。
+test('两个精简查询已搬进 session-queries 模块，宿主只转发', () => {
+    const queries = read('../../src/ai/session/ai-session-queries.ts');
+    // 身份会话必含 + 上限常量（真实行为在模块行为测试里跑）
+    assert.match(queries, /for \(const id of \[caller, activeId\]\)/);
+    assert.match(queries, /AI_BRIEF_RUNNING_LIMIT = 20/, '运行中上限 20');
+    assert.match(queries, /AI_BRIEF_TOTAL_LIMIT = 22/, '合计上限 22');
+    assert.match(queries, /AI_WORKSPACES_LIMIT = 8/, '工作区上限 8');
+    // 宿主侧只转发，不许把实现写回来
+    assert.match(panel, /bridgeListSessionsBrief: \(callerSessionId\) => sessionQueries\.listSessionsBrief\(callerSessionId\)/);
+    assert.match(panel, /bridgeListWorkspaces: \(\) => sessionQueries\.listWorkspaces\(\)/);
+    assert.doesNotMatch(panel, /running\.length >= 20/, '精简列表实现不许回填主文件');
 });

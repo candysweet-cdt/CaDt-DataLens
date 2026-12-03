@@ -192,6 +192,8 @@ import {createAIAutoClassifier, localEngineOf} from './security/ai-auto-classifi
 import {createGitFlowTokens} from './security/ai-git-flow-token.ts';
 // 自动会话标题的生成队列（titleJobs / titleAttempts / pendingTitleSessions 自持）。
 import {createAIAutoTitle} from './session/ai-auto-title.ts';
+// 会话 / 工作区的三个只读查询（bridge* 的实现，2026-12-03 架构评估第一批）
+import {createAISessionQueries} from './session/ai-session-queries.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -15498,6 +15500,21 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
+    // 三个会话 / 工作区只读查询（bridge*）的实现（2026-12-03 架构评估第一批）：
+    // 主窗口商品条、编排页、工作区面包屑、get_state 共用这批数据；模块只读不写状态，
+    // 事实全部经 deps 现取（活引用），因此可以在返回对象之前构造一次、长期复用。
+    const sessionQueries = createAISessionQueries({
+        sessionList,
+        activeSessionId,
+        currentSession,
+        streaming: (sessionId) => !!streamOf(sessionId),
+        compacting: (sessionId) => !!compactOf(sessionId),
+        canStartTurn: (sessionId) => canAutoStartTurn(sessionId).ok,
+        messageCount: (session) => sessionMessageCount(session),
+        workspacePathOf: (session) => sessionWorkspacePath(session),
+        windowWorkspace: () => windowWorkspacePath(),
+    });
+
     return {
         // 第二段启动（渲染 / 读盘 / 订阅）：构造期不调用，由宿主在装配完成后触发。
         boot,
@@ -16369,97 +16386,16 @@ async function requestApproval(session, toolMessage, info) {
             sessionListMod.revealSession(sess.id, sess);
             return true;
         },
-        bridgeListSessions: (callerSessionId) => {
-            const caller = String(callerSessionId || '').trim();
-            return (sessionList() || []).map((s) => {
-                const state = streamOf(s.id) ? 'streaming'
-                    : (compactOf(s.id) ? 'compacting'
-                        : (canAutoStartTurn(s.id).ok ? 'idle' : 'streaming'));
-                return {
-                    id: s.id,
-                    title: s.title,
-                    scope: s.scope || 'read',
-                    group: s.group || '',
-                    workspace: s.workspace || '',
-                    planMode: !!s.planMode,
-                    orchestration: s.orchestration ? Object.assign({}, s.orchestration) : null,
-                    messages: sessionMessageCount(s),
-                    state,
-                    unread: !!s.unread,
-                    active: s.id === (activeSessionId()),
-                    // 「哪一个是我」：active 只是面板当前查看的会话，后台会话调用时 caller 才是自己
-                    caller: !!caller && s.id === caller,
-                };
-            });
-        },
+        // 三个「会话 / 工作区」只读查询的实现已搬进 ai/session/ai-session-queries.ts
+        // （2026-12-03 架构评估第一批）：宿主只提供事实来源，方法名与返回结构保持不变，
+        // 主窗口商品条 / 编排页 / 工作区面包屑 / get_state 的调用点零改动。
+        bridgeListSessions: (callerSessionId) => sessionQueries.listSessions(callerSessionId),
         // get_state 专用：身份会话（调用者自己 + 面板当前查看，最多 2 条）+ 运行中会话（streaming/compacting，最多 20 条），
         // 去重、带 state、合计上限 22 防无界。字段瘦身到最小集；全量列表仍走 bridgeListSessions（orchestration 等在用）。
-        bridgeListSessionsBrief: (callerSessionId) => {
-            const caller = String(callerSessionId || '').trim();
-            const activeId = activeSessionId();
-            const stateOf = (s) => streamOf(s.id) ? 'streaming'
-                : (compactOf(s.id) ? 'compacting'
-                    : (canAutoStartTurn(s.id).ok ? 'idle' : 'streaming'));
-            const seen = new Set();
-            const identity = [];
-            const running = [];
-            // 身份会话必含（即便 idle），保证后台唤醒时消歧信息不丢
-            for (const id of [caller, activeId]) {
-                if (!id || seen.has(id)) continue;
-                const s = (sessionList() || []).find((item) => item && item.id === id);
-                if (!s) continue;
-                seen.add(id);
-                identity.push({s, state: stateOf(s)});
-            }
-            // 运行中会话补齐（排除已入列的身份会话），上限 20
-            for (const s of sessionList() || []) {
-                if (seen.has(s.id)) continue;
-                const state = stateOf(s);
-                if (state === 'idle') continue;
-                seen.add(s.id);
-                running.push({s, state});
-                if (running.length >= 20) break;
-            }
-            return identity.concat(running).slice(0, 22).map(({s, state}) => ({
-                id: s.id,
-                title: s.title,
-                workspace: s.workspace || '',
-                state,
-                active: s.id === activeId,
-                caller: !!caller && s.id === caller,
-            }));
-        },
+        bridgeListSessionsBrief: (callerSessionId) => sessionQueries.listSessionsBrief(callerSessionId),
         // get_state 专用：会话涉及的工作区去重聚合（按最近更新排序、上限 8），
         // 让模型知道「有哪些根可用」而不必背下整张会话表。current=本窗口工作区，active=面板当前会话所在根。
-        bridgeListWorkspaces: () => {
-            const current = aiWorkspaceKey(windowWorkspacePath());
-            const activeWs = aiWorkspaceKey(sessionWorkspacePath(currentSession()));
-            const best = new Map();
-            for (const s of sessionList() || []) {
-                const dir = sessionWorkspacePath(s);
-                if (!dir) continue;
-                const key = aiWorkspaceKey(dir);
-                if (!key) continue;
-                const at = Number(s.updatedAt) || 0;
-                const prev = best.get(key);
-                if (prev) {
-                    prev.count++;
-                    if (at > prev.at) { prev.at = at; prev.path = dir; }
-                } else {
-                    best.set(key, {path: dir, name: aiWorkspaceName(dir) || dir, at, count: 1});
-                }
-            }
-            return [...best.values()]
-                .sort((a, b) => b.at - a.at)
-                .slice(0, 8)
-                .map((entry) => ({
-                    path: entry.path,
-                    name: entry.name,
-                    sessions: entry.count,
-                    current: aiWorkspaceKey(entry.path) === current,
-                    active: aiWorkspaceKey(entry.path) === activeWs,
-                }));
-        },
+        bridgeListWorkspaces: () => sessionQueries.listWorkspaces(),
         // AI 弹窗已进全局弹层栈（openAIDialog/closeAIDialog 注册），Esc 层序由栈分发，
         // 旧的顶层弹窗让路查询已随栈退役（main.js 不再需要知道 AI 域的弹窗）。
         bridgeGetState: (callerSessionId) => {
