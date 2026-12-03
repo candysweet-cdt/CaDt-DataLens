@@ -52,6 +52,8 @@ const BASELINE = new Map([
         '✅只读：只 .get(agent.key) 展示子代理转写，写入在 ai-agent-view'],
     ['ai/tools/ai-tool-cards.ts|AIToolCardsDeps|thinkFoldState',
         '✅只读：只 .get(thinkKey) 恢复折叠态，写入在宿主'],
+    ['ai/chat/ai-transcript-blocks.ts|AITranscriptBlocksDeps|thinkFoldState',
+        '✅只读：过程折叠里的思考体只 .get(thinkKey) 恢复折叠态，写入在宿主 toggleThink'],
     // ai-agent-view 的 subAgentTranscripts 走 extras（不是 AIAgentViewDeps 字段），故不登记
     // ---- 2026-12-03 收编：三条 ⚠ 全部落地，只留下面这些说明作为决策记录 ----
     // · askDrafts：表搬进 ai/chat/ai-ask-cards.ts 自持，宿主经 draftAnswersOf / dropDraft 读写。
