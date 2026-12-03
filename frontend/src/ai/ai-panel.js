@@ -200,6 +200,8 @@ import {createAISessionCommands} from './session/ai-session-commands.ts';
 import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
 // 编排快照 → 会话字段投影的纯计算（提交 3）
 import {projectOrchestrationSnapshot} from './session/ai-orchestration-projection.ts';
+// 编排执行会话的生命周期（提交 4）
+import {createAIOrchestrationSessions} from './session/ai-orchestration-sessions.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -15580,6 +15582,33 @@ async function requestApproval(session, toolMessage, info) {
         backgroundReady: () => typeof createSessionData === 'function' && typeof startSessionTurn === 'function',
     });
 
+    // 编排执行会话的生命周期（建 / 挂 / 弃 / 起轮 / 批量停）：实现在 session/ai-orchestration-sessions.ts。
+    const orchestrationSessions = createAIOrchestrationSessions({
+        ui: aiUiPort,
+        sessionList,
+        sessionById: (id) => sessionById(id),
+        currentSession,
+        scopeOf: (session) => currentScopeOf(session),
+        pickModel: (raw) => subAgentModelPick(raw),
+        resolveModelRef: (ref) => resolveModelRefTarget(ref, config.profiles),
+        modelRefOf: (session) => {
+            const profile = profileOf(session);
+            const entry = entryOf(session);
+            return profile && entry ? {account: profile, entry} : null;
+        },
+        workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
+        resolveGroupName: (value, existing) => resolveSessionGroupName(value, existing),
+        createSession: (title, opts, baseSession) => makeSessionWithRoot(title, opts, baseSession),
+        addSession: (session) => sessionRegistry.add(session),
+        removeSession: (session) => sessionRegistry.remove(session),
+        persist: () => persistSessions(),
+        normalizeOrchestration: (value) => normalizeSessionOrchestration(value),
+        loadSession: (session) => ensureSessionLoaded(session),
+        startTurn: (session, prompt) => startSessionTurn(session, prompt),
+        streamOf: (sessionId) => streamOf(sessionId),
+        stopGeneration: (stream) => stopGeneration(stream),
+    });
+
     return {
         // 第二段启动（渲染 / 读盘 / 订阅）：构造期不调用，由宿主在装配完成后触发。
         boot,
@@ -15802,89 +15831,20 @@ async function requestApproval(session, toolMessage, info) {
             const session = typeof sessionOrId === 'string' ? sessionById(sessionOrId) : sessionOrId;
             return session && session.orchestration ? Object.assign({}, session.orchestration) : null;
         },
-        bridgeCreateOrchestrationSession: async (opts2) => {
-            const o = opts2 || {};
-            const callerId = String(o.callerSessionId || '').trim();
-            const baseSession = (callerId ? sessionById(callerId) : null) || currentSession();
-            const baseScope = currentScopeOf(baseSession) || 'read';
-            const SCOPE_RANK = {full: 0, auto: 1, edit: 2, read: 3};
-            const wanted = String(o.scope || baseScope).trim();
-            if (!AI_SCOPES.includes(wanted)) throw new Error('非法权限档：' + wanted);
-            if ((SCOPE_RANK[wanted] || 0) < (SCOPE_RANK[baseScope] || 0)) {
-                throw new Error('编排执行会话不能比发起会话更宽（只能继承或更严）');
-            }
-            let modelTarget = o.modelRef
-                ? resolveModelRefTarget(String(o.modelRef), config.profiles)
-                : (o.model ? subAgentModelPick(o.model) : null);
-            if (o.modelRef && !modelTarget) throw new Error('编排指定的模型 ref 已失效：' + o.modelRef);
-            // 编排未指定模型且调用方在后台时，继承调用方的模型而不是面板当前会话的模型。
-            if (!modelTarget && baseSession && baseSession !== currentSession()) {
-                const p = profileOf(baseSession);
-                const e = entryOf(baseSession);
-                if (p && e) modelTarget = {account: p, entry: e};
-            }
-            const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseSession));
-            const existingGroups = [];
-            for (const s of sessionList()) {
-                if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
-                    existingGroups.push(s.group);
-                }
-            }
-            const group = o.group ? resolveSessionGroupName(o.group, existingGroups) : '';
-            const session = makeSessionWithRoot(String(o.title || '编排批次').slice(0, 60), {
-                scope: wanted,
-                ...(modelTarget ? {model: modelTarget} : {}),
-                group,
-            }, baseSession);
-            // 编排的归属工作区是硬约束：不能因为父会话被删就回落到面板当前仓库。
-            if (o.workspace) session.workspace = String(o.workspace);
-            if (o.orchestration) session.orchestration = normalizeSessionOrchestration(o.orchestration);
-            session._orchestrationToken = String(o.executionToken || '');
-            session._orchestrationDiscardable = true;
-            sessionRegistry.add(session);
-            persistSessions();
-            renderSessionList();
-            return {
-                id: session.id, title: session.title, scope: currentScopeOf(session), group: session.group || '',
-            };
-        },
-        bridgeAttachOrchestrationSession: (sessionId, info, executionToken) => {
-            const session = sessionById(String(sessionId || ''));
-            if (!session) throw new Error('编排执行会话不存在：' + sessionId);
-            session.orchestration = normalizeSessionOrchestration(info);
-            session._orchestrationToken = String(executionToken || '');
-            persistSessions();
-            renderSessionList();
-            return true;
-        },
+        // 编排执行会话的生命周期（建 / 挂 / 弃 / 起轮 / 批量停）在
+        // session/ai-orchestration-sessions.ts（2026-12-03 提交 4），宿主各留一行转发。
+        bridgeCreateOrchestrationSession: (opts2) => orchestrationSessions.create(opts2),
+        bridgeAttachOrchestrationSession: (sessionId, info, executionToken) =>
+            orchestrationSessions.attach(sessionId, info, executionToken),
         // 起轮前基础设施失败：刚建、尚未起轮的占位会话直接摘掉，避免列表里留垃圾。
-        bridgeDiscardOrchestrationSession: (sessionId) => {
-            const id = String(sessionId || '');
-            // 查找保持原样（findIndex 不短路空 id，改成 byId 会改变空 id 的语义）；
-            // 只把删除收口到注册表（2026-12 P3）。
-            const at = sessionList().findIndex((s) => s.id === id);
-            if (at < 0) return false;
-            const session = sessionList()[at];
-            if (!session._orchestrationDiscardable) return false;
-            sessionRegistry.remove(session);
-            persistSessions();
-            renderSessionList();
-            return true;
-        },
+        bridgeDiscardOrchestrationSession: (sessionId) => orchestrationSessions.discard(sessionId),
         // 编排计划审批走 composer 接管区：正文编辑器由 orchestration 域提供，
         // 这里只登记 pendingApprovals（复用审批的阻塞、停止、审计与通知语义）。
         bridgeRequestOrchestrationPlanApproval: (session, toolMessage, editor) =>
             requestOrchestrationApproval(session, toolMessage, editor, 'plan'),
         bridgeRequestOrchestrationControlApproval: (session, toolMessage, editor) =>
             requestOrchestrationApproval(session, toolMessage, editor, 'control'),
-        bridgeOrchestrationStartTurn: async (sessionId, prompt) => {
-            const session = sessionById(String(sessionId || ''));
-            if (!session) throw new Error('编排执行会话不存在：' + sessionId);
-            if (session._stub && !(await ensureSessionLoaded(session))) {
-                throw new Error('执行会话正文读取失败：' + (session._loadError || '未知原因'));
-            }
-            return startSessionTurn(session, String(prompt || ''));
-        },
+        bridgeOrchestrationStartTurn: (sessionId, prompt) => orchestrationSessions.startTurnOn(sessionId, prompt),
         bridgeOrchestrationTokenOf: (sessionId) => {
             const session = sessionById(String(sessionId || ''));
             return session ? String(session._orchestrationToken || '') : '';
@@ -15968,18 +15928,8 @@ async function requestApproval(session, toolMessage, info) {
             });
         },
         // 统一停止：停的是会话当前回合；子代理子树 / 命令进程树由宿主停止接口另接。
-        bridgeStopOrchestrationSessions: (sessionIds) => {
-            const out = [];
-            for (const id of (Array.isArray(sessionIds) ? sessionIds : [])) {
-                const target = streamOf(String(id));
-                if (target) {
-                    try { stopGeneration(target); out.push({id, stopped: true}); } catch (e) { out.push({id, stopped: false}); }
-                } else {
-                    out.push({id, stopped: false});
-                }
-            }
-            return out;
-        },
+        // 逐条返回结果（一条失败不影响其它条）——实现随生命周期一起进了模块。
+        bridgeStopOrchestrationSessions: (sessionIds) => orchestrationSessions.stopSessions(sessionIds),
         // 仲裁者上下文使用量（用于预判式交接）：由宿主按 usage 事实 + 当前模型窗口计算。
         bridgeSessionUsage: (sessionId) => {
             const session = sessionById(String(sessionId || ''));

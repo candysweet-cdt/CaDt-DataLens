@@ -236,7 +236,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 净减 74 行：模块侧 193 行，但搬走的是带注释的 109 行实现。
 // 16451 → 16330（2026-12-03 提交 3）：编排快照投影（88 行）搬进
 // session/ai-orchestration-projection.ts 的纯函数；宿主留 38 行应用两份清单（21 例测试）。
-const PANEL_BASELINE_LINES = 16330;
+// 16377 → 16330 → 16280（2026-12-03 提交 4）：编排执行会话生命周期（88 行 / 5 个桥）
+// 搬进 session/ai-orchestration-sessions.ts（15 例测试）；SCOPE_RANK 唯一份也随它出主文件。
+const PANEL_BASELINE_LINES = 16280;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

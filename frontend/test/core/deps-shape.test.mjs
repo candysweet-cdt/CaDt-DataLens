@@ -64,6 +64,8 @@ const BASELINES = {
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）
     'session/ai-session-create-command.ts': {keys: 21, render: 0, sibling: 0},
+    // 编排执行会话生命周期（建 / 挂 / 弃 / 起轮 / 批量停）：19 键
+    'session/ai-orchestration-sessions.ts': {keys: 19, render: 0, sibling: 0},
     'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
     'tools/ai-tool-cards.ts': {keys: 31, render: 1, sibling: 0},

@@ -31,8 +31,8 @@ function sliceFunction(source, marker, nextMarker = '\n        bridge') {
 test('宿主只剩一行转发，实现不许回填主文件', () => {
     const forward = sliceFunction(panel, 'bridgeNewSession: (opts2) => createCommand.createSession(opts2)', '\n        bridgeSwitchSession');
     assert.ok(forward.length > 0, '宿主必须转发到 createCommand.createSession');
-    // 注意：SCOPE_RANK 在 ai-panel 的编排会话桥里还有一份（另一段代码），
-    // 所以不能断言「全文不许出现」；这里只钉「新建会话的 focus 支路没回填」。
+    // 注意：SCOPE_RANK 曾在本文件的编排会话桥里另有一份（提交 4 已随搬迁清掉），
+    // 所以断言只写「focus 支路没回填」而不是「全文不许出现」——后者当时会误伤。
     assert.doesNotMatch(panel, /if \(focus\) \{\n\s+open\(true\);/, 'focus 支路不许回填主文件');
     assert.doesNotMatch(panel, /const focus = !!\(opts2 && opts2\.focus\);/, '参数解析也不许回填');
 });

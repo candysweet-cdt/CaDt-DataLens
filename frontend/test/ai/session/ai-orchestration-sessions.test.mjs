@@ -1,0 +1,223 @@
+// ai-orchestration-sessions.test.mjs —— 编排执行会话生命周期（建 / 挂 / 弃 / 起轮 / 批量停）。
+//
+// 2026-12-03 架构评估提交 4：五个桥共 88 行，原零测试。
+// 四条语义各一组：
+//   ① 权限只许更严（编排执行会话不能比发起会话宽）；
+//   ② 归属工作区是硬约束（opts.workspace 优先，不回落面板当前仓库）；
+//   ③ 只有 _orchestrationDiscardable 的会话能摘；
+//   ④ 批量停止逐条返回结果，一条失败不影响其它条。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {createAIOrchestrationSessions} from '../../../src/ai/session/ai-orchestration-sessions.ts';
+
+function makeEnv(over = {}) {
+    const calls = [];
+    const sessions = [];
+    const byId = new Map();
+    const state = {activeId: ''};
+    const deps = {
+        ui: {renderSessionList: () => calls.push('renderList')},
+        sessionList: () => sessions,
+        sessionById: (id) => byId.get(id) || null,
+        currentSession: () => byId.get(state.activeId) || null,
+        scopeOf: (s) => (s && s.scope) || 'read',
+        pickModel: (raw) => { calls.push('pickModel:' + raw); return {account: {id: 'pa'}, entry: {id: 'ea', model: 'm-a'}}; },
+        resolveModelRef: (ref) => {
+            calls.push('resolveModelRef:' + ref);
+            return ref === 'bad' ? null : {account: {id: 'pr'}, entry: {id: 'er', model: 'm-r'}};
+        },
+        modelRefOf: (s) => (s && s._ref) || null,
+        workspaceKeyOf: (s) => String((s && s.workspace) || '').toLowerCase(),
+        resolveGroupName: (value, existing) => {
+            const raw = String(value == null ? '' : value).trim();
+            if (!raw) return '';
+            const hit = existing.find((n) => n.toLowerCase() === raw.toLowerCase());
+            return hit || raw;
+        },
+        createSession: (title, opts, base) => {
+            calls.push('create:' + JSON.stringify({title, scope: opts.scope, group: opts.group, base: base && base.id}));
+            return {id: 'orch-1', title, scope: opts.scope, group: opts.group, workspace: base && base.workspace};
+        },
+        addSession: (s) => { calls.push('add:' + s.id); sessions.push(s); byId.set(s.id, s); },
+        removeSession: (s) => {
+            calls.push('remove:' + s.id);
+            const at = sessions.indexOf(s);
+            if (at >= 0) sessions.splice(at, 1);
+            byId.delete(s.id);
+        },
+        persist: () => calls.push('persist'),
+        normalizeOrchestration: (v) => (v && v.id ? {id: v.id, role: v.role || 'work', batchId: v.batchId || ''} : null),
+        loadSession: async (s) => { calls.push('load:' + s.id); return s._loadOk !== false; },
+        startTurn: async (s, prompt) => { calls.push('startTurn:' + s.id + ':' + prompt); return {ok: true}; },
+        streamOf: (id) => (over.streams && over.streams[id]) || null,
+        stopGeneration: (stream) => {
+            if (stream === 'boom') throw new Error('停止失败');
+            calls.push('stop:' + stream);
+        },
+        ...over,
+    };
+    return {deps, calls, sessions, byId, state};
+}
+
+function seed(env, list, activeId) {
+    for (const s of list) { env.sessions.push(s); env.byId.set(s.id, s); }
+    env.state.activeId = activeId || '';
+    return env;
+}
+
+// ---------- ① 建：权限只许更严 ----------
+
+test('建：显式 scope 比发起会话宽 → 抛错，且不建任何东西', async () => {
+    const env = seed(makeEnv(), [{id: 'caller', scope: 'read'}], 'caller');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await assert.rejects(() => mod.create({callerSessionId: 'caller', scope: 'auto'}),
+        /编排执行会话不能比发起会话更宽/);
+    assert.deepEqual(env.calls, []);
+});
+
+test('建：非法档位 → 报「非法权限档」；省略 scope 继承发起会话', async () => {
+    const env = seed(makeEnv(), [{id: 'caller', scope: 'edit'}], 'caller');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await assert.rejects(() => mod.create({callerSessionId: 'caller', scope: 'root'}), /非法权限档：root/);
+    const out = await mod.create({callerSessionId: 'caller'});
+    assert.equal(out.scope, 'edit');
+    assert.match(env.calls.find((c) => c.startsWith('create:')), /"scope":"edit"/);
+});
+
+// ---------- ② 归属工作区 ----------
+
+test('建：opts.workspace 优先生效（父会话被删也不回落面板当前仓库）', async () => {
+    const env = seed(makeEnv(), [{id: 'view', scope: 'edit', workspace: 'D:/view-repo'}], 'view');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await mod.create({workspace: 'D:/orch-repo'});
+    assert.equal(env.byId.get('orch-1').workspace, 'D:/orch-repo');
+});
+
+test('建：caller 命中时用它补根与继承模型（后台场景不读 currentSession）', async () => {
+    const env = seed(makeEnv(), [
+        {id: 'caller', scope: 'edit', workspace: 'D:/caller-repo', _ref: {account: {id: 'pc'}, entry: {id: 'ec', model: 'caller-model'}}},
+        {id: 'view', scope: 'edit', workspace: 'D:/view-repo', _ref: {account: {id: 'pv'}, entry: {id: 'ev'}}},
+    ], 'view');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await mod.create({callerSessionId: 'caller'});
+    assert.match(env.calls.find((c) => c.startsWith('create:')), /"base":"caller"/);
+    assert.equal(env.byId.get('orch-1').workspace, 'D:/caller-repo');
+});
+
+test('建：modelRef 优先于 model，失效 ref 直接抛错', async () => {
+    const env = seed(makeEnv(), [{id: 'view', scope: 'edit'}], 'view');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await mod.create({modelRef: 'pa|ea'});
+    assert.ok(env.calls.includes('resolveModelRef:pa|ea'));
+    assert.equal(env.calls.some((c) => c.startsWith('pickModel:')), false, '有 modelRef 就不走白名单关键字');
+
+    await assert.rejects(() => mod.create({modelRef: 'bad'}), /编排指定的模型 ref 已失效：bad/);
+});
+
+test('建：model 走白名单校验', async () => {
+    const env = seed(makeEnv(), [{id: 'view', scope: 'edit'}], 'view');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await mod.create({model: 'hy4-flash'});
+    assert.ok(env.calls.includes('pickModel:hy4-flash'));
+});
+
+test('建：标记可丢弃 + 编排信息 + 令牌；返回 id/title/scope/group', async () => {
+    const env = seed(makeEnv(), [{id: 'view', scope: 'edit'}], 'view');
+    const mod = createAIOrchestrationSessions(env.deps);
+    const out = await mod.create({
+        title: '批 A', group: '前端', executionToken: 'tk-1',
+        orchestration: {id: 'o1', role: 'work', batchId: 'b1'},
+    });
+    const session = env.byId.get('orch-1');
+    assert.equal(session._orchestrationDiscardable, true, '只有它建的会话才可被摘');
+    assert.equal(session._orchestrationToken, 'tk-1');
+    assert.deepEqual(session.orchestration, {id: 'o1', role: 'work', batchId: 'b1'});
+    assert.deepEqual(out, {id: 'orch-1', title: '批 A', scope: 'edit', group: '前端'});
+    assert.deepEqual(env.calls.filter((c) => c === 'add:orch-1' || c === 'persist' || c === 'renderList'),
+        ['add:orch-1', 'persist', 'renderList']);
+});
+
+test('建：分组归一到发起会话工作区已有组名（baseSession 自己的组也算候选）', async () => {
+    const env = seed(makeEnv(), [
+        {id: 'caller', scope: 'edit', workspace: 'D:/ws', group: '前端'},
+        {id: 'far', scope: 'edit', workspace: 'D:/other', group: '别的组'},
+    ], 'caller');
+    const mod = createAIOrchestrationSessions(env.deps);
+    const out = await mod.create({callerSessionId: 'caller', group: '前端'});
+    assert.equal(out.group, '前端');
+});
+
+// ---------- 挂 ----------
+
+test('挂：写编排信息与令牌，落盘并重画；会话不存在 → 抛错', () => {
+    const env = seed(makeEnv(), [{id: 's1'}], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    assert.equal(mod.attach('s1', {id: 'o1', role: 'review', batchId: 'b1'}, 'tk-2'), true);
+    assert.deepEqual(env.byId.get('s1').orchestration, {id: 'o1', role: 'review', batchId: 'b1'});
+    assert.equal(env.byId.get('s1')._orchestrationToken, 'tk-2');
+    assert.throws(() => mod.attach('ghost', {}, ''), /编排执行会话不存在：ghost/);
+});
+
+// ---------- ③ 只有可丢弃的会话能摘 ----------
+
+test('弃：可丢弃的占位会话被摘掉（落盘 + 重画）', () => {
+    const env = seed(makeEnv(), [{id: 's1', _orchestrationDiscardable: true}], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    assert.equal(mod.discard('s1'), true);
+    assert.equal(env.byId.has('s1'), false);
+    assert.deepEqual(env.calls, ['remove:s1', 'persist', 'renderList']);
+});
+
+test('弃：未标记可丢弃 / 不存在 → 返回 false 且什么都不做', () => {
+    const env = seed(makeEnv(), [{id: 'normal'}], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    assert.equal(mod.discard('normal'), false, '普通会话不许被这条善后通道删掉');
+    assert.equal(mod.discard('ghost'), false);
+    assert.deepEqual(env.calls, []);
+    assert.equal(env.byId.has('normal'), true);
+});
+
+// ---------- 起轮 ----------
+
+test('起轮：懒加载会话先补正文再起；正文读不出 → 抛错且不起轮', async () => {
+    const env = seed(makeEnv(), [{id: 's1', _stub: true}], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await mod.startTurnOn('s1', '开工');
+    assert.deepEqual(env.calls, ['load:s1', 'startTurn:s1:开工']);
+
+    const bad = seed(makeEnv(), [{id: 's2', _stub: true, _loadOk: false, _loadError: '磁盘坏了'}], '');
+    const mod2 = createAIOrchestrationSessions(bad.deps);
+    await assert.rejects(() => mod2.startTurnOn('s2', 'x'), /执行会话正文读取失败：磁盘坏了/);
+    assert.equal(bad.calls.some((c) => c.startsWith('startTurn:')), false, '没补成正文就不许起轮');
+});
+
+test('起轮：会话不存在 → 抛错；prompt 归一成字符串', async () => {
+    const env = seed(makeEnv(), [{id: 's1'}], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    await assert.rejects(() => mod.startTurnOn('ghost', 'x'), /编排执行会话不存在：ghost/);
+    await mod.startTurnOn('s1', undefined);
+    assert.ok(env.calls.includes('startTurn:s1:'), 'prompt 缺省为空串');
+});
+
+// ---------- ④ 批量停 ----------
+
+test('批量停：逐条返回结果，一条失败不影响其它条', () => {
+    const env = makeEnv({streams: {a: 'sa', b: 'boom', c: 'sc'}});
+    const mod = createAIOrchestrationSessions(env.deps);
+    const out = mod.stopSessions(['a', 'b', 'missing', 'c']);
+    assert.deepEqual(out, [
+        {id: 'a', stopped: true},
+        {id: 'b', stopped: false},
+        {id: 'missing', stopped: false},
+        {id: 'c', stopped: true},
+    ]);
+    assert.deepEqual(env.calls, ['stop:sa', 'stop:sc'], 'b 抛错后 c 仍然被停');
+});
+
+test('批量停：非数组入参返回空（不抛错）', () => {
+    const env = makeEnv();
+    const mod = createAIOrchestrationSessions(env.deps);
+    assert.deepEqual(mod.stopSessions(null), []);
+    assert.deepEqual(mod.stopSessions('a'), []);
+});

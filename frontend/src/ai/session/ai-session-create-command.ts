@@ -22,8 +22,9 @@ type SessionLike = any;
 /** 模型引用 {account, entry}（与 spawn_agent 同款）。 */
 type ModelRef = {account: any; entry: any};
 
-/** 严格度：数值越大越严（与 ai-subagents 的 SCOPE_STRICTNESS 同口径）。 */
-const SCOPE_RANK: Record<string, number> = {full: 0, auto: 1, edit: 2, read: 3};
+/** 严格度：数值越大越严（与 ai-subagents 的 SCOPE_STRICTNESS 同口径）。
+ *  导出供「编排执行会话」复用——两张表必须同源，各自抄一份迟早漂移。 */
+export const SCOPE_RANK: Record<string, number> = {full: 0, auto: 1, edit: 2, read: 3};
 /** 复用的空会话改标题时的上限（与改名的 AI_SESSION_TITLE_MAX 同值，各自独立不许漂移）。 */
 const CREATE_TITLE_MAX = 60;
 
