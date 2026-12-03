@@ -225,7 +225,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 16535 → 16471（2026-12-03 架构评估第一批）：三个会话 / 工作区只读查询
 // （bridgeListSessions / Brief / Workspaces，原 91 行含两份重复的运行状态判定）
 // 搬进 ai/session/ai-session-queries.ts；宿主只留三行转发 + 9 键 deps 接线。
-const PANEL_BASELINE_LINES = 16471;
+// 16471 → 16457（2026-12-03 架构评估提交 1）：bridgeRenameSession / bridgeSetSessionGroup
+// 搬进 ai/session/ai-session-commands.ts（16 例行为测试）；宿主两个公开方法各一行转发
+// + 10 键 deps 接线（比原实现多出的是显式能力划分，不是新逻辑）。
+const PANEL_BASELINE_LINES = 16457;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

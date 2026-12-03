@@ -59,7 +59,10 @@ const BASELINES = {
     // 生图/视频执行体（无状态，全是接线）：18 键，其中 jobs 是 3 方法的窄端口
     'gen/ai-gen-tool.ts': {keys: 18, render: 0, sibling: 0},
     // 会话 / 工作区三个只读查询（无状态）：9 键，全是事实来源，无写口
-    'session/ai-session-queries.ts': {keys: 9, render: 0, sibling: 0},    'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
+    'session/ai-session-queries.ts': {keys: 9, render: 0, sibling: 0},
+    // 会话命令（改名 / 改分组）：10 键，六类能力皆为窄写口
+    'session/ai-session-commands.ts': {keys: 10, render: 0, sibling: 0},
+    'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
     'tools/ai-tool-cards.ts': {keys: 31, render: 1, sibling: 0},
     'session/ai-session-send.ts': {keys: 10, render: 0, sibling: 0},

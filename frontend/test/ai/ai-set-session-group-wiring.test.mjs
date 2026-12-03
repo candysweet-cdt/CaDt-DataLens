@@ -24,14 +24,19 @@ function sliceFunction(source, marker, nextMarker) {
 }
 
 test('bridgeSetSessionGroup：目标解析优先级与归一', () => {
-    const fn = sliceFunction(panel, 'bridgeSetSessionGroup: (id, group, callerSessionId) => {', '\n        // ---------- 生成条目桥');
-    // 显式 id > 调用者自己的会话 > 面板当前会话（与 ai_rename_session 同口径）
-    assert.match(fn, /wanted\s*\n?\s*\? sessionList\(\)\.find\(\(s\) => s\.id === wanted\)/);
-    assert.match(fn, /\(caller \? sessionList\(\)\.find\(\(s\) => s\.id === caller\) : null\) \|\| currentSession\(\)/);
-    // 归一同新建：resolveSessionGroupName + 工作区既有分组
-    assert.match(fn, /resolveSessionGroupName\(group, existingGroups\)/);
-    assert.match(fn, /setSessionGroup\(target, next, 'ai'\)/);
-    assert.match(fn, /return \{id: target\.id, title: target\.title, group: target\.group \|\| ''\};/);
+    // 2026-12-03 架构评估提交 1：实现搬进 session/ai-session-commands.ts，
+    // 行为断言在同目录 ai-session-commands.test.mjs（16 例）；这里只钉宿主接线。
+    const commands = read('../../src/ai/session/ai-session-commands.ts');
+    // 目标解析优先级（模块内唯一实现）
+    assert.match(commands, /const target = wanted\s*\n?\s*\? deps\.sessionList\(\)\.find\(\(s\) => s && s\.id === wanted\)/);
+    assert.match(commands, /\(caller \? deps\.sessionList\(\)\.find\(\(s\) => s && s\.id === caller\) : null\) \|\| deps\.currentSession\(\)/);
+    // 归一同新建 + 走 actor='ai' 的既有分组实现（宿主 applyGroup 注入）
+    assert.match(commands, /deps\.resolveGroupName\(group, deps\.existingGroupsOf\(target\)\)/);
+    assert.match(panel, /applyGroup: \(target, value\) => setSessionGroup\(target, value, 'ai'\)/);
+    assert.match(commands, /return \{id: target\.id, title: target\.title, group: target\.group \|\| ''\};/);
+    // 宿主两个公开方法只剩一行转发
+    assert.match(panel, /bridgeSetSessionGroup: \(id, group, callerSessionId\) => sessionCommands\.setGroup\(id, group, callerSessionId\)/);
+    assert.match(panel, /bridgeRenameSession: \(id, title, callerSessionId\) => sessionCommands\.rename\(id, title, callerSessionId\)/);
 });
 
 test("setSessionGroup 支持 actor=ai（AI 调用不闪 user 提示、留痕记 ai）", () => {

@@ -194,6 +194,8 @@ import {createGitFlowTokens} from './security/ai-git-flow-token.ts';
 import {createAIAutoTitle} from './session/ai-auto-title.ts';
 // 会话 / 工作区的三个只读查询（bridge* 的实现，2026-12-03 架构评估第一批）
 import {createAISessionQueries} from './session/ai-session-queries.ts';
+// 会话命令面（改名 / 改分组；目标选择规则的唯一实现）
+import {createAISessionCommands} from './session/ai-session-commands.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -15515,6 +15517,31 @@ async function requestApproval(session, toolMessage, info) {
         windowWorkspace: () => windowWorkspacePath(),
     });
 
+    // 会话命令（改名 / 改分组）：目标选择规则与副作用顺序在模块里，宿主只给九项能力。
+    const sessionCommands = createAISessionCommands({
+        ui: aiUiPort,
+        sessionList,
+        currentSession,
+        // 同工作区的既有分组名（排除目标自身）：归一口径与新建共用
+        existingGroupsOf: (target) => {
+            const baseKey = aiWorkspaceKey(sessionWorkspacePath(target));
+            const existingGroups = [];
+            for (const s of sessionList()) {
+                if (s !== target && s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
+                    existingGroups.push(s.group);
+                }
+            }
+            return existingGroups;
+        },
+        loadSession: (target) => ensureSessionLoaded(target),
+        writeTitle: (target, title) => { target.title = title; },
+        persist: () => persistSessions(),
+        logSave: (target) => queueLogSave(target),
+        resolveGroupName: (value, existing) => resolveSessionGroupName(value, existing),
+        // actor='ai' 不闪 user 提示；'值相同不改'、落盘、刷列表、留痕都在 groupsMod 里
+        applyGroup: (target, value) => setSessionGroup(target, value, 'ai'),
+    });
+
     return {
         // 第二段启动（渲染 / 读盘 / 订阅）：构造期不调用，由宿主在装配完成后触发。
         boot,
@@ -16108,54 +16135,13 @@ async function requestApproval(session, toolMessage, info) {
             await switchSession(String(id || ''), 'bridge');
             return currentSession() ? {id: currentSession().id, title: currentSession().title} : null;
         },
-        bridgeRenameSession: async (id, title, callerSessionId) => {
-            if (typeof renameSession !== 'function') throw new Error('会话桥不可用');
-            const wanted = String(id || '').trim();
-            const caller = String(callerSessionId || '').trim();
-            // 目标解析优先级：显式 id > 调用者自己的会话 > 面板当前查看的会话。
-            // 不传 id 时优先改「调用者自己」——用户已切到别的会话时，后台会话改自己的标题
-            // 不会误改前台会话（currentSession() 只是最后的兜底）。
-            const target = wanted
-                ? sessionList().find((s) => s.id === wanted)
-                : (caller ? sessionList().find((s) => s.id === caller) : null) || currentSession();
-            if (!target) throw new Error(wanted ? '找不到会话：' + wanted : '当前没有可重命名的会话');
-            // 懒加载会话要先补正文：改名后的 queueLogSave 会把 md 日志写盘，不能把
-            // 没读完的历史当成空内容写出去（同 bridgeSwitchSession / exportSession 的护栏）。
-            if (target._stub && !(await ensureSessionLoaded(target))) {
-                throw new Error('会话正文读取失败：' + (target._loadError || '未知原因'));
-            }
-            const next = String(title || '').trim();
-            if (!next) throw new Error('会话名称不能为空');
-            target.title = next.slice(0, 60);
-            persistSessions();
-            renderSessionList();
-            queueLogSave(target);
-            return {id: target.id, title: target.title};
-        },
+        // 会话命令（改名 / 改分组）的实现已搬进 session/ai-session-commands.ts
+        // （2026-12-03 架构评估提交 1）：「显式 id > 调用者自己 > 当前查看」这条目标选择
+        // 规则从此有唯一实现 + 行为测试；宿主只提供九项能力。
+        bridgeRenameSession: (id, title, callerSessionId) => sessionCommands.rename(id, title, callerSessionId),
         // app_control ai_set_session_group：改会话的自定义分组。不传 id 改调用者自己的会话
         //（与 ai_rename_session 同口径，后台会话不会误改前台）。空 group = 移出分组。
-        bridgeSetSessionGroup: (id, group, callerSessionId) => {
-            if (typeof setSessionGroup !== 'function') throw new Error('会话桥不可用');
-            const wanted = String(id || '').trim();
-            const caller = String(callerSessionId || '').trim();
-            const target = wanted
-                ? sessionList().find((s) => s.id === wanted)
-                : (caller ? sessionList().find((s) => s.id === caller) : null) || currentSession();
-            if (!target) throw new Error(wanted ? '找不到会话：' + wanted : '当前没有可改分组的会话');
-            // 归一口径与新建共用：大小写/空白近似时复用工作区已有分组名。
-            const baseKey = aiWorkspaceKey(sessionWorkspacePath(target));
-            const existingGroups = [];
-            for (const s of sessionList()) {
-                if (s !== target && s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
-                    existingGroups.push(s.group);
-                }
-            }
-            const next = resolveSessionGroupName(group, existingGroups);
-            // setSessionGroup(target, presetValue, actor) 内部做「值相同不改」+ 落盘 + 刷列表 + 记留痕。
-            // 传 '' 表示移出分组（normalizeSessionGroup('') === ''，apply 会写空串）。actor='ai' 不闪 user 提示。
-            setSessionGroup(target, next, 'ai');
-            return {id: target.id, title: target.title, group: target.group || ''};
-        },
+        bridgeSetSessionGroup: (id, group, callerSessionId) => sessionCommands.setGroup(id, group, callerSessionId),
         // ---------- 生成条目桥（app_control：get_gen_models / set_gen_model / delete_gen_model） ----------
         // AI 可代填除 API Key 外的全部字段（mergeGenModelEntry 保证密钥只来自 existing）；
         // 新建后用户在设置里填 Key 并核对 baseURL。列表/返回值一律不带密钥。
