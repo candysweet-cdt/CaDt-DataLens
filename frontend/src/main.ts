@@ -40,8 +40,8 @@ import './reading.css';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/formats.ts';
-import {formatDefs, allFormatDefs, defaultFormatSettings, createDefaultSettings} from './core/format-settings.ts';
-import {MD_PREVIEW_WIDTH_OPTIONS, normalizeMdPreviewWidth} from './core/md-preview-width.ts';
+import {allFormatDefs, defaultFormatSettings, createDefaultSettings} from './core/format-settings.ts';
+import {MD_PREVIEW_WIDTH_OPTIONS} from './core/md-preview-width.ts';
 import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure.ts';
@@ -98,16 +98,13 @@ import {
     showPatchView, hidePatchView, disposePatchView, refreshPatchView,
     patchViewSnapshot, setPatchTargetRoot, repreviewPatchView,
 } from './editor/patch-view.ts';
-import {WRITING_FONTS, WRITING_PAPERS, SCENE_SEPARATOR} from './core/writing.ts';
+
 import termsText from '../../docs/legal/terms.md?raw';
 import privacyText from '../../docs/legal/privacy.md?raw';
 import {createBridgeUI} from './bridge/bridge-ui.ts';
 import {createOrchestrationHost} from './orchestration/orchestration-ui.ts';
 import './orchestration/orchestration.css';
-import {createAIGroupRuntime} from './ai/group/ai-group-runtime.ts';
-import {createAIGroupSidebar} from './ai/group/ai-group-sidebar.ts';
-import {createAIGroupView} from './ai/group/ai-group-view.ts';
-import {createAIGroupMemberView} from './ai/group/ai-group-member-view.ts';
+import {createAIGroupWiring} from './ai/group/ai-group-wiring.ts';
 // app_control 代建智能体 / 群聊：数据层纯函数（模型清单/关键词解析/校验/群草稿）+ 唯一 id 生成
 import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.ts';
 import {buildGroupDraft} from './ai/group/ai-group-model.ts';
@@ -141,7 +138,7 @@ import {createJsonQuery} from './editor/json-query.ts';
 import {createGlobalSearch} from './explorer/global-search.ts';
 import {createShiftDoubleTap} from './core/shift-double-tap.ts';
 import {keymap, comboSpecFromText} from './core/keymap.ts';
-import {DOUBLE_SHIFT, DEFAULT_KEY_STYLE, isValidKeyStyleId, getShortcut} from './core/keybindings.ts';
+import {DOUBLE_SHIFT, getShortcut} from './core/keybindings.ts';
 import {createEditorKeybindings} from './editor/editor-keybindings.ts';
 import {refreshCompletionSettings} from './editor/editor-completion.ts';
 import {createApplyCompletionSettingsToAllDocs} from './editor/format-completion.ts';
@@ -166,13 +163,20 @@ import {createStorageAutoClean} from './settings/storage-autoclean.ts';
 import {createSettingsPaneExternalTools} from './settings/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/menu-bar.ts';
 import {createShortcutRouter} from './shell/shortcut-router.ts';
+import {createGlobalKeydown} from './shell/global-keydown.ts';
+import {subscribeTerminalEvents} from './shell/terminal-events.ts';
+import {subscribeBrowserEvents} from './shell/browser-events.ts';
+import {subscribeAIPanelEvents} from './shell/ai-panel-events.ts';
 import {createBookmarkUi} from './editor/bookmark-ui.ts';
 import {createWindowModes} from './shell/window-modes.ts';
 import {createRootSwitch} from './shell/root-switch.ts';
 import {createModeSwitch} from './shell/mode-switch.ts';
 import {createTitlebarPopovers} from './shell/titlebar-popovers.ts';
 import {createSettingsUI} from './settings/settings-ui.ts';
-import {CODE_STYLE_AUTO, migrateLegacyTheme} from './settings/code-styles.ts';
+import {uiFonts, editorFonts, cjkFonts} from './settings/settings-fonts.ts';
+import {normalizeSettings} from './settings/settings-normalize.ts';
+import {bindSettingsControls} from './settings/settings-bindings.ts';
+import {CODE_STYLE_AUTO} from './settings/code-styles.ts';
 import {createWritingUI} from './writing/writing-ui.ts';
 import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgentPresets, countPresetGrantsByOwner, revokePresetGrantsByOwner} from './ai/agent/ai-agent-preset-registry.ts';
 import {createStructurePanelController} from './editor/structure-panel.ts';
@@ -185,7 +189,7 @@ import {createEditorGroups} from './editor/editor-groups.ts';
 import {bookmarkOverview, formatBookmarkListText} from './editor/bookmark-list.ts';
 import {createBookmarkActions} from './editor/bookmark-actions.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/readonly.ts';
-import {listScratchDrafts, isScratchPath, normalizeScratchExt, scratchDir} from './core/scratch.ts';
+import {listScratchDrafts, isScratchPath, scratchDir} from './core/scratch.ts';
 import {tabKindOf} from './core/tab-kinds.ts';
 import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.ts';
 import {overlayStack} from './core/overlay-stack.ts';
@@ -857,220 +861,22 @@ const {
 } = editorCollapse;
 editorCollapse.start();
 
-const uiFonts = [
-    {id: 'inter', name: 'Inter', family: '"Inter"'},
-    {id: 'system', name: 'Segoe UI', family: '"Segoe UI"'},
-];
-const editorFonts = [
-    {id: 'jetbrains', name: 'JetBrains Mono', family: '"JetBrains Mono"'},
-    {id: 'fira', name: 'Fira Code', family: '"Fira Code"'},
-    {id: 'consolas', name: 'Consolas', family: 'Consolas'},
-    {id: 'cascadia', name: 'Cascadia Code', family: '"Cascadia Code"'},
-    {id: 'system', name: '系统等宽', family: 'Consolas, "Courier New"'},
-];
-const cjkFonts = [
-    {id: 'auto', name: '跟随设置', family: '"Microsoft YaHei UI", "微软雅黑"'},
-    {id: 'dengxian', name: '等线', family: '"DengXian", "等线"'},
-    {id: 'simsun', name: '宋体', family: '"SimSun", "宋体"'},
-    {id: 'simhei', name: '黑体', family: '"SimHei", "黑体"'},
-    {id: 'kaiti', name: '楷体', family: '"KaiTi", "楷体"'},
-    {id: 'fangsong', name: '仿宋', family: '"FangSong", "仿宋"'},
-    {id: 'jhenghei', name: '微软正黑体', family: '"Microsoft JhengHei UI", "Microsoft JhengHei", "微软正黑体"'},
-];
-// 格式默认值（MB2）：formatDefs / allFormatDefs / defaultFormatSettings 已移入 core/format-settings.ts。
-// 默认设置数据（MB2）：core/format-settings.ts；newFileMenu 经 deps 注入避免反向依赖。
 const defaultSettings = createDefaultSettings({defaultNewFileMenu});
-let settings = JSON.parse(JSON.stringify(defaultSettings));
-try {
-    const stored = kvGetJson(settingsKey, {}) || {};
-    settings = {...settings, ...stored};
-    settings.formatSettings = {...defaultFormatSettings(), ...(stored.formatSettings || {})};
-    for (const f of formatDefs) {
-        settings.formatSettings[f.id] = {...defaultFormatSettings()[f.id], ...(settings.formatSettings[f.id] || {})};
-    }
-    const fineInjectKeys = ['aiInjectRoot', 'aiInjectActiveFile', 'aiInjectCaret', 'aiInjectViewport', 'aiInjectOpenFiles',
-        'aiInjectMemory', 'aiInjectSkills', 'aiInjectPreferences'];
-    if (stored.aiInjectContext === false && !fineInjectKeys.some((key: any) => Object.prototype.hasOwnProperty.call(stored, key))) {
-        for (const key of fineInjectKeys) settings[key] = false;
-    }
-} catch (e) {}
-// 2026-11-21 命名迁移：preCommands / preCommandsEnabled → lifecycleHooks / lifecycleHooksEnabled
-// （旧名 pre-command 只表达「前置命令」，与 9 个生命周期事件不符）。只在旧键存在时搬一次，
-// 已写新键的配置不被覆盖；旧键一律删除，避免两套字段长期并存。
-if (Object.prototype.hasOwnProperty.call(settings, 'preCommands')) {
-    if (!Array.isArray(settings.lifecycleHooks) && Array.isArray(settings.preCommands)) {
-        settings.lifecycleHooks = settings.preCommands;
-    }
-    delete settings.preCommands;
-}
-if (Object.prototype.hasOwnProperty.call(settings, 'preCommandsEnabled')) {
-    if (settings.lifecycleHooksEnabled === undefined) settings.lifecycleHooksEnabled = settings.preCommandsEnabled;
-    delete settings.preCommandsEnabled;
-}
-// 新建菜单配置：损坏 / 旧版残留字段一律归一化，不让它把右键菜单搞成空白
-settings.newFileMenu = normalizeNewFileMenu(settings.newFileMenu);
-// 临时草稿的默认扩展名：非法的旧值（含手工改坏的 localStorage）回落到 .md
-settings.scratchExt = normalizeScratchExt(settings.scratchExt);
-// 2026-11-16 主题体系重构：旧版 9 套界面主题降级为代码主题 —— 迁移成 深色/浅色
-// UI 主题 + 对应代码主题（映射单一来源 code-styles.js，index.html 启动脚本有同表副本）；
-// 未知主题（可能是已卸载插件注册的）先保留，等插件加载后 CSS 生效
-const legacyThemeMigration = migrateLegacyTheme(settings.theme, settings.codeStyle);
-if (legacyThemeMigration) {
-    settings.theme = legacyThemeMigration.theme;
-    settings.codeStyle = legacyThemeMigration.codeStyle;
-}
-if (!uiFonts.some((f: any) => f.id === settings.uiFont)) settings.uiFont = 'inter';
-// 快捷键风格：非法值回落默认，并把运行时索引切到生效风格（按键链查表用）。
-if (!isValidKeyStyleId(settings.keyStyle)) settings.keyStyle = DEFAULT_KEY_STYLE;
-keymap.setStyle(settings.keyStyle);
-if (!editorFonts.some((f: any) => f.id === settings.editorFontFamily)) settings.editorFontFamily = 'jetbrains';
-// 编辑器行高倍数：非法值回落 1.5，夹在 1.2–2（与设置滑块范围一致）
-settings.editorLineHeight = Math.min(2, Math.max(1.2, Number(settings.editorLineHeight) || 1.5));
-if (!cjkFonts.some((f: any) => f.id === settings.uiCjkFont)) settings.uiCjkFont = 'auto';
-if (!cjkFonts.some((f: any) => f.id === settings.editorCjkFont)) settings.editorCjkFont = 'auto';
-settings.autoSave = !!settings.autoSave;
-// openMode 仅支持 tab：「一个文件一个窗口」在 v3 一进程多窗口下会造成同工作区
-// 双开，轻量查看窗评估前禁用（2026-11-21 用户裁定）；旧配置里的 window 值回落。
-settings.openMode = 'tab';
-// 关闭行为（ask 每次询问 / exit 直接退出 / tray 最小化到托盘）：非法值回落退出——藏窗口是不可见的坑，
-// 宁可退出也不要让用户找不到程序。真相在后端 config.json（见 SetCloseAction）。
-if (settings.closeAction !== 'tray' && settings.closeAction !== 'ask' && settings.closeAction !== 'exit') settings.closeAction = 'exit';
-if (settings.sidebarMode !== 'list') settings.sidebarMode = 'tree';
-// sidebarView 白名单放行 'maven'：触发判定异步，识别失败时面板自动退回 files（兜底见方案 §5.3）
-if (!['files', 'git', 'structure', 'chats', 'maven'].includes(settings.sidebarView)) settings.sidebarView = 'files';
-settings.showSidebar = !!settings.showSidebar;
-settings.treeGuides = !!settings.treeGuides;
-settings.treeCounts = !!settings.treeCounts;
-settings.showCadDir = settings.showCadDir !== false;
-settings.codeGuides = !!settings.codeGuides;
-settings.alwaysOnTop = !!settings.alwaysOnTop;
-// 存储自动清理：取值白名单与设置页下拉一致，非法值回落默认
-settings.storageAutoClean = settings.storageAutoClean === true;
-if (![1, 3, 7, 30, 0].includes(Number(settings.storageAutoCleanDays))) settings.storageAutoCleanDays = 7;
-if (![100, 200, 500, 1024, 2048, 0].includes(Number(settings.storageAutoCleanMB))) settings.storageAutoCleanMB = 500;
-settings.storageAutoCleanDays = Number(settings.storageAutoCleanDays);
-settings.storageAutoCleanMB = Number(settings.storageAutoCleanMB);
-settings.treeRefreshInterval = Number(settings.treeRefreshInterval);
-if (![0, 1, 2, 3, 5, 10].includes(settings.treeRefreshInterval)) settings.treeRefreshInterval = 3;
-settings.terminalHeight = Math.min(2000, Math.max(120, Number(settings.terminalHeight) || 240));
-settings.sidebarWidth = Math.min(500, Math.max(160, Number(settings.sidebarWidth) || 264));
-settings.codeWrap = !!settings.codeWrap;
-settings.codeShotTitle = !!settings.codeShotTitle;
-settings.codeShotLineNumbers = settings.codeShotLineNumbers !== false;
-if (!CODE_SHOT_RADII.includes(settings.codeShotRadius)) settings.codeShotRadius = 10;
-if (!CODE_SHOT_SCALES.includes(settings.codeShotScale)) settings.codeShotScale = 2;
-settings.mdLineNumbers = !!settings.mdLineNumbers;
-settings.mdScrollSync = settings.mdScrollSync !== false;
-settings.writingMode = !!settings.writingMode;
-if (!WRITING_FONTS.some((f: any) => f.id === settings.writingFont)) settings.writingFont = 'kaiti';
-settings.writingFontSize = Math.min(22, Math.max(12, Number(settings.writingFontSize) || 16));
-if (!WRITING_PAPERS.some((p: any) => p.id === settings.writingPaper)) settings.writingPaper = 'off';
-settings.writingLineNumbers = !!settings.writingLineNumbers;
-settings.writingTypewriter = settings.writingTypewriter !== false;
-settings.writingFocus = settings.writingFocus !== false;
-settings.writingDailyGoal = Math.max(0, Number(settings.writingDailyGoal) || 0);
-// Markdown 预览宽度：白名单归一 + 一次性迁移（旧默认「跟随」/ 920px → 自动档），逻辑在 core 模块内
-normalizeMdPreviewWidth(settings);
-if (!['auto', '0', '720', '860', '920', '1100', '1300'].includes(String(settings.aiFullscreenWidth))) settings.aiFullscreenWidth = 'auto';
-if (settings.aiWidthAutoDefaultMigrated !== true) {
-    // 旧版默认是「跟随」；自动模式引入后，未显式选过固定宽度的用户迁到新默认
-    if (String(settings.aiFullscreenWidth) === '0') settings.aiFullscreenWidth = 'auto';
-    settings.aiWidthAutoDefaultMigrated = true;
-}
-settings.autoCheckUpdate = settings.autoCheckUpdate !== false;
-settings.structureExportLineNums = !!settings.structureExportLineNums;
-if (!settings.langEnv || typeof settings.langEnv !== 'object') settings.langEnv = {};
-settings.runCwd = settings.runCwd === 'workspace' ? 'workspace' : 'file';
-if (!['ask', 'save', 'temp'].includes(settings.runDirtyMode)) settings.runDirtyMode = 'ask';
-if (!settings.runArgs || typeof settings.runArgs !== 'object') settings.runArgs = {};
-if (!settings.runConfigs || typeof settings.runConfigs !== 'object') settings.runConfigs = {};
-if (!Array.isArray(settings.runProfiles)) settings.runProfiles = [];
-if (typeof settings.runActiveProfile !== 'string') settings.runActiveProfile = '';
-// 窗口模式只认两个值；历史配置缺字段 / 脏值一律回落单工作区（默认形态）
-if (settings.windowMode !== 'multi') settings.windowMode = 'single';
-if (!Array.isArray(settings.runConfirmSeen)) settings.runConfirmSeen = [];
-if (!settings.mavenFlags || typeof settings.mavenFlags !== 'object' || Array.isArray(settings.mavenFlags)) settings.mavenFlags = {};
-settings.splitRatio = Number(settings.splitRatio);
-if (!Number.isFinite(settings.splitRatio)) settings.splitRatio = 0.5;
-settings.splitRatio = Math.min(0.85, Math.max(0.15, settings.splitRatio));
-settings.treeExpandDefault = settings.treeExpandDefault === 'collapse' ? 'collapse' : 'expand';
-settings.showBanners = settings.showBanners !== false;
-settings.readOnlyMode = !!settings.readOnlyMode;
-if (!['always', 'hover', 'none'].includes(settings.tabCloseMode)) settings.tabCloseMode = 'always';
-settings.dblClickClose = !!settings.dblClickClose;
-settings.shiftClickClose = settings.shiftClickClose !== false;
-settings.sidebarFont = Number(settings.sidebarFont);
-if (!Number.isFinite(settings.sidebarFont)) settings.sidebarFont = 12.5;
-settings.sidebarFont = Math.min(20, Math.max(10, settings.sidebarFont));
-settings.aiPanelOpen = !!settings.aiPanelOpen;
-// 上限不写死：大屏分屏用 AI 面板常要拖到半屏宽（视口 60%，至少 640）
-  settings.aiPanelWidth = Math.min(Math.max(640, Math.round(window.innerWidth * 0.6)), Math.max(280, Number(settings.aiPanelWidth) || 380));
-settings.aiFloatMode = ['dock', 'fullscreen'].includes(settings.aiFloatMode) ? settings.aiFloatMode : 'dock';
-// AI 面板停靠侧（dock 分屏模式下与内容区互换左右）
-settings.aiPanelSide = settings.aiPanelSide === 'left' ? 'left' : 'right';
-settings.aiSendKey = settings.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
-// 长文本粘贴模式（两档，非法值含存量 collapse 回落 off）
-settings.aiLongPaste = ['off', 'attachment'].includes(settings.aiLongPaste) ? settings.aiLongPaste : 'off';
-// 2026-11-25 出厂字号调整（编辑器 13 → 15、聊天 13 → 14）：存量配置里仍停在旧出厂值的各跟一次，
-// 用户显式选过别的值不动；迁移只跑一次（flag 落进 localStorage，之后不再干预）。
-if (settings.fontDefaults15Migrated !== true) {
-    if (Number(settings.editorFont) === 13) settings.editorFont = 15;
-    if (Number(settings.aiChatFont) === 13) settings.aiChatFont = 14;
-    settings.fontDefaults15Migrated = true;
-}
-settings.aiChatFont = Math.min(32, Math.max(10, Number(settings.aiChatFont) || 14));
-for (const key of ['aiChatFontEn', 'aiChatFontCjk', 'aiChatCodeFont']) {
-    if (typeof settings[key] !== 'string' || !settings[key]) settings[key] = 'follow';
-}
-settings.aiShowThinking = settings.aiShowThinking !== false;
-settings.aiShowUsage = settings.aiShowUsage !== false;
-settings.aiShowQuotaPill = settings.aiShowQuotaPill === true;
-// 回复操作按钮颗粒度（三档，非法值回落 full）
-settings.aiMsgActions = ['full', 'mid-basic', 'last-only'].includes(settings.aiMsgActions) ? settings.aiMsgActions : 'full';
-settings.aiAssistantCard = settings.aiAssistantCard === true;
-// AI 回答里把 svg / html 围栏渲染成可视化卡片（默认开；关闭后按普通代码块显示）
-settings.aiInlineWidgets = settings.aiInlineWidgets !== false;
-// 任务清单默认展开（默认关 = 收起成一行进度摘要）
-settings.aiTodosDefaultExpanded = settings.aiTodosDefaultExpanded === true;
-// AI 工作时自动收起编辑区（默认关；存量配置缺该键即视为关，不会悄悄改布局）
-settings.aiAutoCollapseEditor = settings.aiAutoCollapseEditor === true;
-// AI 过程区始终折叠（默认关；存量配置缺该键即视为关，不改变既有展开习惯）
-settings.aiAlwaysCollapse = settings.aiAlwaysCollapse === true;
-// 新标签页打开时自动展开编辑区（默认开；存量配置缺该键即视为开）
-settings.editorExpandOnNewTab = settings.editorExpandOnNewTab !== false;
-settings.aiMaxSessions = Math.min(500, Math.max(2, Number(settings.aiMaxSessions) || 50));
-settings.aiInjectContext = settings.aiInjectContext !== false;
-for (const key of ['aiInjectRoot', 'aiInjectActiveFile', 'aiInjectCaret', 'aiInjectViewport', 'aiInjectOpenFiles',
-    'aiInjectAgentsMd', 'aiInjectMemory', 'aiInjectSkills', 'aiInjectPreferences', 'aiInjectEnvVars',
-    // 个性化总开关：名字是身份信息不是上下文注入，故意不进上面的 fineInjectKeys 迁移语义
-    'aiInjectPersona']) {
-    settings[key] = settings[key] !== false;
-}
-// 阅读模式设置归一化（§14.1）
-if (!['songti', 'kaiti', 'yahei', 'dengxian', 'system'].includes(settings.readingFont)) settings.readingFont = 'songti';
-settings.readingFontSize = Math.min(28, Math.max(16, Number(settings.readingFontSize) || 19));
-settings.readingLineHeight = Math.min(2.2, Math.max(1.6, Number(settings.readingLineHeight) || 1.9));
-settings.readingPageWidth = Math.min(56, Math.max(32, Number(settings.readingPageWidth) || 42));
-settings.readingParagraphGap = Math.min(1.2, Math.max(0, Number(settings.readingParagraphGap) || 0.6));
-settings.readingIndent = !!settings.readingIndent;
-if (!['auto', 'paper', 'sepia', 'light', 'dark'].includes(settings.readingTheme)) settings.readingTheme = 'auto';
-settings.readingJoinSoftLines = settings.readingJoinSoftLines !== false;
-settings.readingContinuous = !!settings.readingContinuous;
-settings.readingPaged = !!settings.readingPaged;
-settings.readingTocDepth = Math.min(4, Math.max(1, Number(settings.readingTocDepth) || 2));
-settings.readingRestoreSession = settings.readingRestoreSession !== false;
-settings.readingTtsRate = Math.min(2, Math.max(0.5, Number(settings.readingTtsRate) || 1));
-settings.readingTtsAutoNext = settings.readingTtsAutoNext !== false;
-if (!settings.csvTableMigrated) {
-    settings.formatSettings.csv.view = 'table';
-    settings.csvTableMigrated = true;
-}
-if (!['table', 'tree', 'text'].includes(settings.formatSettings.csv.view)) {
-    settings.formatSettings.csv.view = 'table';
-}
-if (!['split', 'preview', 'code', 'text'].includes(settings.formatSettings.markdown.view)) {
-    settings.formatSettings.markdown.view = 'preview';
-}
+// 读取已存配置并交给 settings 域归一化：旧键迁移 / 白名单 / 夹取都在
+// settings-normalize.ts（可独立测试）。这里只负责注入环境依赖：字体表、
+// 跨区归一化、键位索引与视口宽度。
+let storedSettings: any = {};
+try { storedSettings = kvGetJson(settingsKey, {}) || {}; } catch (e) {}
+let settings = normalizeSettings({
+    defaults: defaultSettings,
+    stored: storedSettings,
+    uiFonts,
+    editorFonts,
+    cjkFonts,
+    normalizeNewFileMenu,
+    setKeyStyle: (id) => keymap.setStyle(id),
+    viewportWidth: window.innerWidth,
+});
 
 // 编辑器内键位（复制行 / 删除行 / 多选…）随快捷键风格联动：与全局 keymap 共用 settings.keyStyle。
 // 纯运行时，deps 全 getter 延迟求值；创建后注入 settingsUI（切风格时 applyToAll）与 editorGroups（建编辑器时 applyTo）。
@@ -2165,7 +1971,6 @@ function initAIPanel() {
         get aiGroupRuntime() { return aiGroupRuntime; },
         get aiGroupSidebar() { return aiGroupSidebar; },
         get aiGroupView() { return aiGroupView; },
-        get aiPanel() { return aiPanel; },
         get applySessionBadge() { return applySessionBadge; },
         get backend() { return backend; },
         get cjkFonts() { return cjkFonts; },
@@ -2265,194 +2070,48 @@ function initAIPanel() {
     window.__lens.aiPanel = aiPanel;
     // AI 群聊域：运行时 + 侧栏（面板薄 API aiGroupApi 提供配置/渲染链/弹窗三件套；
     // ai-* 流事件经下方 EventsOn 循环同时转发给面板与本运行时）
-    aiGroupRuntime = createAIGroupRuntime({
+    // AI 群聊四件套（ai/group/ai-group-wiring.ts）：运行时 / 侧栏 / 群视图 / 成员视图。
+    // 装配顺序与面板 API 的动态取值见该模块文件头。
+    const groupWiring = createAIGroupWiring({
         backend,
-        getAIConfig: () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null),
-        // modelRef → 请求配置（漏传则每次发言都报「模型不可用」——群聊 G2 接线事故修复）
-        resolveModel: (ref: any) => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.resolveModel(ref) : null),
-        // G5 落地：群成员只读文件工具执行体（读取/搜索/格式化助手在面板闭包里，
-        // 路径边界在面板侧钳到群工作区）。漏传则成员请求不下发工具，退回纯对话。
-        execMemberTool: (name: any, argsJson: any, workspace: any) => (
-            aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.execMemberTool(name, argsJson, workspace) : null
-        ),
+        getAiPanel: () => aiPanel,
         flash: (...args: any[]) => (flash as any)(...args),
-        // 落盘 / 调度等后台失败：走消息中心 + toast + 节流（状态栏 flash 5s 就清，看不见）
+        currentRoot: () => currentRoot(),
         notifyFailure: (...args: any[]) => (failureNotifier.notifyFailure as any)(...args),
-        // G6 面板化：点群聊行 / 创建群聊 → AI 面板切到群聊视图（不再开内容区标签页）
-        openGroupView: (spec: any) => {
-            if (aiPanel && aiPanel.bridgeShowGroupView) aiPanel.bridgeShowGroupView(spec);
-        },
-        getWorkspace: () => (currentRoot() || ''),
-        // G4 纪要带回会话：走面板信箱（deliverToSessions）；会话 id 取面板当前会话
-        deliverToSessions: aiPanel.aiGroupApi
-            ? (...args: any[]) => (aiPanel.aiGroupApi.deliverToSessions as any)(...args)
-            : null,
-        getCurrentSessionId: () => {
-            try {
-                const state = aiPanel && aiPanel.bridgeGetState ? aiPanel.bridgeGetState() : null;
-                return state && state.session ? state.session.id : '';
-            } catch (e) {
-                return '';
-            }
-        },
-    });
-    aiGroupRuntime.init();
-    aiGroupSidebar = createAIGroupSidebar({
-        runtime: aiGroupRuntime,
-        get backend() { return backend; },
-        getAIConfig: () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null),
-        saveConfig: () => {
-            if (aiPanel && aiPanel.aiGroupApi) aiPanel.aiGroupApi.saveConfig();
-        },
-        flash: (...args: any[]) => (flash as any)(...args),
-        confirm: (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options),
-        // 新建群聊弹窗左下角的齿轮：直达 应用页面 → 智能体（成员管理）；箭头包一层防
-        // 组合根声明顺序（openAppPageTab 在 bridgeUI 解构之后才有值），调用时才求值
+        openConfirmDialog: (message: any, action: any, okLabel: any, title: any, variant: any, options: any) =>
+            openConfirmDialog(message, action, okLabel, title, variant, options),
         openAppPageTab: (...args: any[]) => (openAppPageTab as any)(...args),
-        dialog: aiPanel.aiGroupApi
-            ? {
-                open: (...args: any[]) => (aiPanel.aiGroupApi.openDialog as any)(...args),
-                close: () => aiPanel.aiGroupApi.closeDialog(),
-                node: (...args: any[]) => (aiPanel.aiGroupApi.node as any)(...args),
-                button: (...args: any[]) => (aiPanel.aiGroupApi.button as any)(...args),
-                enhanceSelect: aiPanel.aiGroupApi.enhanceSelect,
-            }
-            : {},
-    });
-    aiGroupSidebar.bindSidebar();
-    // 群聊视图（挂 AI 面板）+ 成员详情视图（内容区标签页）：消息 / 流式 / 输入区由视图模块负责
-    aiGroupView = createAIGroupView({
-        runtime: aiGroupRuntime,
-        getAIConfig: () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null),
-        renderMarkdown: aiPanel.aiGroupApi ? (text: any) => aiPanel.aiGroupApi.renderMarkdown(text) : null,
-        enhanceAnswerBody: aiPanel.aiGroupApi && aiPanel.aiGroupApi.enhanceAnswerBody
-            ? (root: any) => aiPanel.aiGroupApi.enhanceAnswerBody(root)
-            : null,
-        flash: (...args: any[]) => (flash as any)(...args),
-        // 成员详情：头像 / 名字点击 → 内容区标签页（像子代理）；hook 在 bridge 工厂后回填
         openMemberTab: (spec: any) => {
             if (openGroupMemberTabHook) openGroupMemberTabHook(spec);
             else flash('成员详情视图不可用：界面尚未就绪');
         },
-        // 顶部「返回会话」：AI 面板切回会话视图
-        showSessions: () => {
-            if (aiPanel && aiPanel.bridgeShowSessionView) aiPanel.bridgeShowSessionView();
-        },
-        groupHub: {
-            list: () => aiGroupRuntime.groupList(),
-            open: (groupId: any, title: any) => {
-                if (aiPanel && aiPanel.bridgeShowGroupView) aiPanel.bridgeShowGroupView({groupId, title});
-            },
-            create: () => {
-                if (aiGroupSidebar && aiGroupSidebar.openCreateDialog) aiGroupSidebar.openCreateDialog();
-            },
-        },
-        // ⋯ 菜单里的「群设置…」：复用侧栏的面板对话框实现
-        openGroupSettings: (groupId: any) => {
-            if (aiGroupSidebar && aiGroupSidebar.openGroupSettingsDialog) aiGroupSidebar.openGroupSettingsDialog(groupId);
-        },
+        bootstrapSessionProjections: () => { ensureOrchestrationHost().bootstrapSessionProjections().catch(() => {}); },
     });
-    ensureOrchestrationHost().bootstrapSessionProjections().catch(() => {});
-    aiGroupMemberView = createAIGroupMemberView({
-        runtime: aiGroupRuntime,
-        getAIConfig: () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null),
-        renderMarkdown: aiPanel.aiGroupApi ? (text: any) => aiPanel.aiGroupApi.renderMarkdown(text) : null,
-        enhanceAnswerBody: aiPanel.aiGroupApi && aiPanel.aiGroupApi.enhanceAnswerBody
-            ? (root: any) => aiPanel.aiGroupApi.enhanceAnswerBody(root)
-            : null,
-        flash: (...args: any[]) => (flash as any)(...args),
-        // 成员详情页「打开群聊」：面板切回该群视图
-        openGroupView: (spec: any) => {
-            if (aiPanel && aiPanel.bridgeShowGroupView) aiPanel.bridgeShowGroupView(spec);
-        },
-    });
+    aiGroupRuntime = groupWiring.runtime;
+    aiGroupSidebar = groupWiring.sidebar;
+    aiGroupView = groupWiring.view;
+    aiGroupMemberView = groupWiring.memberView;
     window.__lens.aiGroupRuntime = aiGroupRuntime;
     window.__mockAiEmit = (name: any, payload: any) => {
         // dev mock 的 ai-* 事件与真实 Wails EventsOn 同语义：面板与群聊运行时都要认领
         if (aiPanel) aiPanel.handleEvent(name, payload);
         if (aiGroupRuntime) aiGroupRuntime.handleEvent(name, payload);
     };
-    if (rt) {
-        // 新增 Go 侧 aiEvent* 常量时必须同步加进这里，否则事件发出后前端无人接收
-        // （ai-retry 曾长期漏订阅，导致流式状态条的重试提示是死代码）。
-        for (const eventName of ['ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry', 'ai-param-adjust', 'ai-queue']) {
-            appEvents.onApp(eventName, (payload: any) => {
-                if (aiPanel) aiPanel.handleEvent(eventName, payload);
-                if (aiGroupRuntime) aiGroupRuntime.handleEvent(eventName, payload);
-            });
-        }
-        // 定时任务：sched-fire 由 Go 调度器广播（多窗口都会收到，执行去重在面板内裁决）
-        appEvents.onApp('sched-fire', (payload: any) => {
-            if (aiPanel && typeof aiPanel.handleScheduleFire === 'function') {
-                try { aiPanel.handleScheduleFire(payload); } catch (e) {}
-            }
-        });
-        // AI 计时器：到点/停止事件（多窗口都会收到，胶囊只在启动窗口注册过）
-        appEvents.onApp('ai-timer-fired', (info: any) => {
-            if (aiPanel && typeof aiPanel.handleTimerEvent === 'function') {
-                try { aiPanel.handleTimerEvent('ai-timer-fired', info); } catch (e) {}
-            }
-        });
-        appEvents.onApp('ai-timer-stopped', (info: any) => {
-            if (aiPanel && typeof aiPanel.handleTimerEvent === 'function') {
-                try { aiPanel.handleTimerEvent('ai-timer-stopped', info); } catch (e) {}
-            }
-        });
-        appEvents.onApp('schedules-changed', () => {
-            // 设置面板可见时刷新（兼容旧路径）
-            const activePane = document.querySelector('.settings-pane[data-pane="schedules"]:not(.hidden)');
-            if (activePane && aiPanel && typeof aiPanel.refreshScheduleSettings === 'function') {
-                try { aiPanel.refreshScheduleSettings(); } catch (e) {}
-            }
-            // 应用页面标签页开着时也要刷新（修复跨窗口/工具 CRUD 后标签页陈旧）
-            const schedDoc = docSvc.docs.find((d: any) => d.appPage === 'schedules');
-            if (schedDoc && schedDoc.appPageRoot && schedDoc.appPageRoot.isConnected
-                && aiPanel && typeof aiPanel.refreshScheduleSettings === 'function') {
-                try { aiPanel.refreshScheduleSettings(); } catch (e) {}
-            }
-        });
-        // 跨窗口设置同步：别的窗口改了设置（含 AI 的 cognition_toggle 审批卡）后广播全量快照，
-        // 本窗口原地合并内存并重绘——否则窗口1的设置页/认知开关一直显示启动时的旧值。
-        // 发出的窗口自己也收（v3 广播无定向），applyRemoteSettings 会写回同源值，幂等。
-        // 上次 settings-changed 处理时的权威开关值（null=尚未收到过事件）。
-        // 本地开关先改 settings 再广播，处理器里 settings 已是新值，故必须以独立基线比对 payload。
-        let lastCog: any = null;
-        appEvents.onApp('settings-changed', (payload: any) => {
-            const values = payload && payload.values;
-            if (!values) return;
-            // 认知索引开关翻转：应用页面的入口可见性（visibleWhen=aiCognition）与已开的认知页
-            // 要跟着变。基线必须用模块级 lastCog 而非 settings.aiCognition——本地开关是「先改 settings
-            // 再广播」，广播到达时 settings 已是新值，拿它当 before 会让比较恒 false（翻转永不刷新）。
-            // 权威值是 payload.values（广播快照），跨窗口/本窗口两条路径统一走这里。
-            const nowCog = values.aiCognition === true;
-            try { applyRemoteSettings(values); } catch (e) {}
-            if (lastCog !== null && nowCog !== lastCog) {
-                refreshAppPagesNavIfVisible();
-                refreshCognitionPageIfVisible();
-            }
-            lastCog = nowCog;
-            if (mavenUi) mavenUi.revalidate(); // Maven 图标随设置重算（补扫后即出现；revalidate 内部含已就绪跳过）
-        });
-        // MCP 客户端：Go 侧世代/状态事件都推全量快照，面板整表替换（ai-mcp.js §5.4）
-        appEvents.onApp('mcp-tools-changed', (snapshot: any) => {
-            if (aiPanel && typeof aiPanel.handleMcpEvent === 'function') {
-                try { aiPanel.handleMcpEvent(snapshot); } catch (e) {}
-            }
-            refreshExternalToolsPaneIfVisible();
-        });
-        appEvents.onApp('mcp-status-changed', (snapshot: any) => {
-            if (aiPanel && typeof aiPanel.handleMcpEvent === 'function') {
-                try { aiPanel.handleMcpEvent(snapshot); } catch (e) {}
-            }
-            refreshExternalToolsPaneIfVisible();
-        });
-        // 桌面控制状态广播（desktop-grant-changed）：别的窗口改了同一会话的启用状态时刷新本窗口 UI
-        appEvents.onApp('desktop-grant-changed', (payload: any) => {
-            if (aiPanel && typeof aiPanel.handleDesktopGrantEvent === 'function') {
-                try { aiPanel.handleDesktopGrantEvent(payload); } catch (e) {}
-            }
-        });
-    }
+    // AI 面板 / 群聊共享的 app 事件订阅（shell/ai-panel-events.ts）：
+    // 8 个 ai-* 流事件必须同时投给面板与群聊运行时，漏投一边只会表现为「群聊不动」。
+    subscribeAIPanelEvents({
+        appEvents,
+        rt,
+        getAiPanel: () => aiPanel,
+        getAiGroupRuntime: () => aiGroupRuntime,
+        getDocs: () => docSvc.docs,
+        applyRemoteSettings: (values: any) => applyRemoteSettings(values),
+        refreshAppPagesNavIfVisible: () => refreshAppPagesNavIfVisible(),
+        refreshCognitionPageIfVisible: () => refreshCognitionPageIfVisible(),
+        refreshExternalToolsPaneIfVisible: () => refreshExternalToolsPaneIfVisible(),
+        getMavenUi: () => mavenUi,
+        querySelector: (sel: string) => document.querySelector(sel),
+    });
 }
 
 // toggleSidebarFilter 侧边栏文件名过滤框的开关与清理
@@ -2684,105 +2343,28 @@ els.welcome.querySelectorAll('.wb-item[data-wentry]').forEach((btn: any) => {
     });
 });
 
-elsSettings.fixed.addEventListener('change', () => {
-    settings.fixedKeys = elsSettings.fixed.checked;
-    applySettings();
+// 41 处设置控件监听：统一由 settings/settings-bindings.ts 注册（原先散在两段，
+// 中间夹着别的工厂，搬动时容易漏掉一段且不报错）。副作用经 deps 显式注入。
+bindSettingsControls({
+    els: elsSettings,
+    getSettings: () => settings,
+    applySettings: () => applySettings(),
+    renderMarkdownPreview: (file: any) => renderMarkdownPreview(file),
+    mdSyncScrollFromAce: (file: any) => mdSyncScrollFromAce(file),
+    updateStatus: () => updateStatus(),
+    showBanner: (file: any, err: any) => showBanner(file, err),
+    hideBanner: () => hideBanner(),
+    humanizeCounts: () => humanizeCounts(),
+    renderTabs: () => renderTabs(),
+    flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
+    syncDevConsoleVisibility: () => syncDevConsoleVisibility(),
+    logFrontend: (level: any, msg: any) => logFrontend(level, msg),
+    setDeveloperMode: (v: boolean) => { developerMode = v; },
+    backend,
+    getExplorer: () => explorer,
+    getFile: () => docSvc.file,
+    getCurrentMode: () => docSvc.currentMode,
 });
-elsSettings.autoSave.addEventListener('change', () => {
-    settings.autoSave = elsSettings.autoSave.checked;
-    applySettings();
-});
-elsSettings.codeGuides.addEventListener('change', () => {
-    settings.codeGuides = elsSettings.codeGuides.checked;
-    applySettings();
-});
-elsSettings.alwaysOnTop.addEventListener('change', () => {
-    settings.alwaysOnTop = elsSettings.alwaysOnTop.checked;
-    applySettings();
-});
-elsSettings.codeWrap.addEventListener('change', () => {
-    settings.codeWrap = elsSettings.codeWrap.checked;
-    applySettings();
-});
-elsSettings.completionFiles.addEventListener('change', () => {
-    settings.completion = settings.completion || {};
-    settings.completion.files = elsSettings.completionFiles.checked;
-    applySettings();
-});
-elsSettings.completionSql.addEventListener('change', () => {
-    settings.completion = settings.completion || {};
-    settings.completion.sql = elsSettings.completionSql.checked;
-    applySettings();
-});
-elsSettings.completionLive.addEventListener('change', () => {
-    settings.completion = settings.completion || {};
-    settings.completion.live = elsSettings.completionLive.checked;
-    applySettings();
-});
-elsSettings.tabClose.addEventListener('change', () => {
-    settings.tabCloseMode = elsSettings.tabClose.value;
-    applySettings();
-});
-elsSettings.dblClickClose.addEventListener('change', () => {
-    settings.dblClickClose = elsSettings.dblClickClose.checked;
-    applySettings();
-});
-elsSettings.shiftClickClose.addEventListener('change', () => {
-    settings.shiftClickClose = elsSettings.shiftClickClose.checked;
-    applySettings();
-});
-elsSettings.treeExpand.addEventListener('change', () => {
-    settings.treeExpandDefault = elsSettings.treeExpand.value;
-    applySettings();
-});
-elsSettings.mdLineNumbers.addEventListener('change', () => {
-    settings.mdLineNumbers = elsSettings.mdLineNumbers.checked;
-    applySettings();
-    if (docSvc.currentMode === 'preview' && docSvc.file) renderMarkdownPreview(docSvc.file);
-});
-elsSettings.mdScrollSync.addEventListener('change', () => {
-    settings.mdScrollSync = elsSettings.mdScrollSync.checked;
-    applySettings();
-    // 关闭后如果预览已经滚偏，立即按当前设置拉回/不再跟随
-    if (settings.mdScrollSync && docSvc.file) mdSyncScrollFromAce(docSvc.file);
-});
-elsSettings.mdPreviewWidth.addEventListener('change', () => {
-    settings.mdPreviewWidth = elsSettings.mdPreviewWidth.value;
-    applySettings();
-    updateStatus();
-});
-elsSettings.autoCheckUpdate.addEventListener('change', () => {
-    settings.autoCheckUpdate = elsSettings.autoCheckUpdate.checked;
-    applySettings();
-});
-elsSettings.showBanners.addEventListener('change', () => {
-    settings.showBanners = elsSettings.showBanners.checked;
-    applySettings();
-    if (docSvc.file) showBanner(docSvc.file, docSvc.file.parseError);
-    else hideBanner();
-});
-if (elsSettings.developerMode) {
-    elsSettings.developerMode.addEventListener('change', async () => {
-        developerMode = elsSettings.developerMode.checked;
-        syncDevConsoleVisibility();
-        try {
-            if (backend.SetDeveloperMode) await backend.SetDeveloperMode(developerMode);
-            logFrontend('info', '开发者模式已' + (developerMode ? '开启' : '关闭'));
-        } catch (e) {
-            flash('保存开发者模式失败：' + e, true);
-        }
-    });
-}
-if (elsSettings.openLogs) {
-    elsSettings.openLogs.addEventListener('click', async () => {
-        if (!backend.OpenLogDir) return flash('当前版本不支持打开日志目录', true);
-        try {
-            await backend.OpenLogDir();
-        } catch (e) {
-            flash('打开日志目录失败：' + e, true);
-        }
-    });
-}
 
 const activityPane = createActivityPane({
     get activityLog() { return activityLog; },
@@ -2998,104 +2580,6 @@ const settingsPaneExternalTools = createSettingsPaneExternalTools({
 });
 const debugConsoleBtn = document.getElementById('opt-debug-console');
 if (debugConsoleBtn) debugConsoleBtn.addEventListener('click', () => toggleDockView('debug'));
-elsSettings.openMode.addEventListener('change', () => {
-    settings.openMode = elsSettings.openMode.value;
-    applySettings();
-    renderTabs();
-});
-// 关闭窗口时：每次询问 / 直接退出 / 最小化到托盘（applySettings 里的 syncCloseAction 推给后端落盘）
-elsSettings.closeAction.addEventListener('change', () => {
-    const v = elsSettings.closeAction.value;
-    settings.closeAction = v === 'tray' || v === 'ask' ? v : 'exit';
-    applySettings();
-    if (settings.closeAction === 'tray') flash('点 X 将最小化到托盘，右键托盘图标可退出');
-});
-elsSettings.width.addEventListener('input', () => {
-    settings.keyWidth = Number(elsSettings.width.value);
-    applySettings();
-});
-elsSettings.font.addEventListener('input', () => {
-    settings.editorFont = Number(elsSettings.font.value);
-    applySettings();
-});
-elsSettings.editorLineHeight.addEventListener('input', () => {
-    settings.editorLineHeight = Number(elsSettings.editorLineHeight.value);
-    applySettings();
-});
-elsSettings.sidebarFont.addEventListener('input', () => {
-    settings.sidebarFont = Number(elsSettings.sidebarFont.value);
-    applySettings();
-});
-elsSettings.treeGuides.addEventListener('change', () => {
-    settings.treeGuides = elsSettings.treeGuides.checked;
-    applySettings();
-});
-elsSettings.treeCounts.addEventListener('change', () => {
-    settings.treeCounts = elsSettings.treeCounts.checked;
-    applySettings();
-    humanizeCounts();
-});
-elsSettings.treeRefresh.addEventListener('change', () => {
-    settings.treeRefreshInterval = Number(elsSettings.treeRefresh.value) || 0;
-    applySettings();
-});
-elsSettings.showCadDir.addEventListener('change', () => {
-    settings.showCadDir = elsSettings.showCadDir.checked;
-    applySettings();
-    if (explorer) {
-        explorer.setShowCadDir(settings.showCadDir);
-        explorer.refresh();
-    }
-});
-elsSettings.uiFont.addEventListener('change', () => {
-    settings.uiFont = elsSettings.uiFont.value;
-    applySettings();
-});
-elsSettings.uiCjkFont.addEventListener('change', () => {
-    settings.uiCjkFont = elsSettings.uiCjkFont.value;
-    applySettings();
-});
-elsSettings.editorFontFamily.addEventListener('change', () => {
-    settings.editorFontFamily = elsSettings.editorFontFamily.value;
-    applySettings();
-});
-elsSettings.editorCjkFont.addEventListener('change', () => {
-    settings.editorCjkFont = elsSettings.editorCjkFont.value;
-    applySettings();
-});
-elsSettings.writingMode.addEventListener('change', () => {
-    settings.writingMode = elsSettings.writingMode.checked;
-    applySettings();
-    flash(settings.writingMode ? '写作模式已开启' : '写作模式已关闭');
-});
-elsSettings.writingFont.addEventListener('change', () => {
-    settings.writingFont = elsSettings.writingFont.value;
-    applySettings();
-});
-elsSettings.writingFontSize.addEventListener('input', () => {
-    settings.writingFontSize = Number(elsSettings.writingFontSize.value);
-    applySettings();
-});
-elsSettings.writingPaper.addEventListener('change', () => {
-    settings.writingPaper = elsSettings.writingPaper.value;
-    applySettings();
-});
-elsSettings.writingLineNumbers.addEventListener('change', () => {
-    settings.writingLineNumbers = elsSettings.writingLineNumbers.checked;
-    applySettings();
-});
-elsSettings.writingTypewriter.addEventListener('change', () => {
-    settings.writingTypewriter = elsSettings.writingTypewriter.checked;
-    applySettings();
-});
-elsSettings.writingFocus.addEventListener('change', () => {
-    settings.writingFocus = elsSettings.writingFocus.checked;
-    applySettings();
-});
-elsSettings.writingDailyGoal.addEventListener('change', () => {
-    settings.writingDailyGoal = Math.max(0, Number(elsSettings.writingDailyGoal.value) || 0);
-    applySettings();
-});
 
 window.addEventListener('wheel', (e: any) => {
     if (!e.ctrlKey) return;
@@ -3674,339 +3158,92 @@ document.addEventListener('cut', (e: any) => {
     else setFileClipboard(selected, true);
 }, true);
 
-window.addEventListener('keydown', (e: any) => {
-    if (isGlobalSearchOpen()) return;
-    // 双击 Shift 判定：每个 keydown 都喂给状态机（中间按任意键要能清零配对）。
-    // 这里只更新状态，真正触发在 keyup 结算——保证是两次完整的「按下 + 抬起」。
-    shiftDoubleTap.onKeyDown(e);
-    if (e.key === 'Shift' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat) {
-        return;
-    }
-    // 快捷键风格查表：事件归一化成 'Ctrl+Shift+P' 这样的组合串，再按当前风格命中动作。
-    // 风格（settings.keyStyle）切换后索引重建，这里立即按新风格生效；
-    // 键位单一来源在 core/keybindings.ts，与设置页文案同源。
-    const kb = keymap.combo(e);
-    if (keymap.is(kb, 'view.quickSwitch')) {
-        if (isDialogOpen()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        toggleQuickSwitch();
-        return;
-    }
-    if (quickSwitch.open) {
-        if (handleQuickSwitchKey(e)) e.preventDefault();
-        e.stopPropagation();
-        return;
-    }
-    if (palette && palette.isOpen()) {
-        // 输入框内的键由 palette 自行处理，全局键屏蔽
-        return;
-    }
-    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (menuKeyMap as any)[e.code]) {
-        e.preventDefault();
-        e.stopPropagation();
-        showMenuBar();
-        openMenuByKind((menuKeyMap as any)[e.code]);
-        return;
-    }
-    if (keymap.is(kb, 'view.palette')) {
-        e.preventDefault();
-        e.stopPropagation();
-        palette.toggle();
-        return;
-    }
-    // 全局搜索：VS Code 风格下是 Ctrl+P / Ctrl+Shift+F；
-    // CandySweet / IDEA 风格走双击 Shift（在 keyup 里结算，见下方监听）。
-    if (keymap.is(kb, 'edit.globalSearch')) {
-        e.preventDefault();
-        e.stopPropagation();
-        openGlobalSearch();
-        return;
-    }
-    if (keymap.is(kb, 'view.sidebar')) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleSidebar();
-        return;
-    }
-    const key = e.key.toLowerCase();
-    // gitStateCache 在模块底部才从 bridgeUI 解构绑定；面板/求值早期到达的按键事件读它会 TDZ——按无仓库处理（同 getGitRepo 先例）
-    let gitAvailableEarly = false;
-    try { gitAvailableEarly = !!gitStateCache.available; } catch (e) {}
-    if (!isDialogOpen() && gitAvailableEarly && !isPlainTextEntryTarget()) {
-        if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 'k') {
-            e.preventDefault();
-            e.stopPropagation();
-            gitPopOpenCommit();
-            return;
-        }
-        if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 't') {
-            e.preventDefault();
-            e.stopPropagation();
-            gitPopUpdateProject();
-            return;
-        }
-        if (e.ctrlKey && e.shiftKey && !e.altKey && key === 'k') {
-            e.preventDefault();
-            e.stopPropagation();
-            gitPopPush();
-            return;
-        }
-        if (e.ctrlKey && e.altKey && !e.shiftKey && key === 'n') {
-            e.preventDefault();
-            e.stopPropagation();
-            gitPopNewBranch();
-            return;
-        }
-    }
-    if (!isDialogOpen() && (keymap.is(kb, 'run.current') || keymap.is(kb, 'run.stop'))) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (keymap.is(kb, 'run.stop')) (runController as any).stop();
-        else (runController as any).run();
-        return;
-    }
-    if (!isDialogOpen() && keymap.is(kb, 'run.project')) {
-        e.preventDefault();
-        e.stopPropagation();
-        startRunProject();
-        return;
-    }
-    if (!isDialogOpen() && keymap.is(kb, 'run.panel')) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleDockView('run');
-        return;
-    }
-    if (keymap.is(kb, 'view.structure')) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleSidebarView('structure');
-    } else if (keymap.is(kb, 'view.chats')) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleSidebarView('chats');
-    } else if (keymap.is(kb, 'ai.togglePanel')) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleAIPanel();
-    } else if (keymap.is(kb, 'file.openInNewWindow')) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (docSvc.file && docSvc.file.path) openInNewWindows([docSvc.file.path]);
-    } else if (keymap.is(kb, 'edit.nextBookmark')) {
-        e.preventDefault();
-        e.stopPropagation();
-        jumpBookmark(1);
-    } else if (keymap.is(kb, 'edit.bookmarkList')) {
-        e.preventDefault();
-        e.stopPropagation();
-        openBookmarkList();
-    } else if (keymap.is(kb, 'edit.prevBookmark')) {
-        e.preventDefault();
-        e.stopPropagation();
-        jumpBookmark(-1);
-    } else if (keymap.is(kb, 'tree.delete')) {
-        const selected = treeShortcutSelection();
-        if (selected && selected.length) {
-            e.preventDefault();
-            e.stopPropagation();
-            deleteExplorerEntries(selected);
-        }
-    } else if (keymap.is(kb, 'tree.copy') || keymap.is(kb, 'tree.cut') || keymap.is(kb, 'tree.paste')) {
-        const selected = treeShortcutSelection();
-        if (selected) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (keymap.is(kb, 'tree.copy')) setFileClipboard(selected, false);
-            else if (keymap.is(kb, 'tree.cut')) {
-                if (settings.readOnlyMode) flash('只读模式下不能剪切', true);
-                else setFileClipboard(selected, true);
-            } else {
-                if (settings.readOnlyMode) flash('只读模式下不能粘贴', true);
-                else pasteFileClipboard(explorer.getAnchor() || selected[selected.length - 1]);
-            }
-        }
-    } else if (keymap.is(kb, 'edit.gotoLine')) {
-        if ((docSvc.currentMode === 'code' || docSvc.currentMode === 'text') && docSvc.file && !isDialogOpen()) {
-            e.preventDefault();
-            e.stopPropagation();
-            openGotoDialog();
-        }
-    } else if (keymap.is(kb, 'edit.copyJsonPath')) {
-        // Alt+Shift+P：复制光标处 JSON 路径（JSON/JSONL；可用性与编排全在 editor/json-path-copy.js）
-        if (!isDialogOpen() && jsonPathCopy.canCopyJsonPath()) {
-            e.preventDefault();
-            e.stopPropagation();
-            jsonPathCopy.copyJsonPath();
-        }
-    } else if (keymap.is(kb, 'edit.navBack') || keymap.is(kb, 'edit.navForward')) {
-        // 导航返回 / 前进（editor/nav-history.js）：按实际方向判栈（审查 P2：联合判定会在
-        // 「back 栈空但 forward 非空」时吞掉 Alt+←）；该向栈空时不拦截默认行为
-        const wantsBack = keymap.is(kb, 'edit.navBack');
-        const canNav = wantsBack ? navHistory.canBack() : navHistory.canForward();
-        if (!isDialogOpen() && canNav) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (wantsBack) navHistory.back();
-            else navHistory.forward();
-        }
-    } else if (keymap.is(kb, 'edit.format')) {
-        e.preventDefault();
-        e.stopPropagation();
-        formatDocument();
-    } else if (keymap.is(kb, 'file.newBrowserTab')) {
-        // 新建浏览器标签页（与活动栏图标、文件菜单同一入口）
-        e.preventDefault();
-        e.stopPropagation();
-        openBrowserTab('about:blank');
-    } else if (keymap.is(kb, 'file.newMemo')) {
-        // 快捷便签面板（与活动栏图标、文件菜单同一入口）
-        e.preventDefault();
-        e.stopPropagation();
-        openMemoTab();
-    } else if (keymap.is(kb, 'file.saveAs')) {
-        e.preventDefault();
-        e.stopPropagation();
-        saveAs();
-    } else if (keymap.is(kb, 'file.save')) {
-        e.preventDefault();
-        e.stopPropagation();
-        save();
-    } else if (keymap.is(kb, 'file.newWindow')) {
-        e.preventDefault();
-        e.stopPropagation();
-        openNewWindow();
-    } else if (keymap.is(kb, 'file.reopenTab')) {
-        e.preventDefault();
-        e.stopPropagation();
-        reopenClosedTab();
-    } else if (keymap.is(kb, 'view.jsonQuery')) {
-        e.preventDefault();
-        e.stopPropagation();
-        openJsonQuery();
-    } else if (keymap.is(kb, 'file.new')) {
-        e.preventDefault();
-        e.stopPropagation();
-        newDocument();
-    } else if (keymap.is(kb, 'file.closeTab')) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (docSvc.file) requestCloseDoc(docSvc.file);
-    } else if (keymap.is(kb, 'file.settings')) {
-        e.preventDefault();
-        e.stopPropagation();
-        openSettings('general');
-    } else if (keymap.is(kb, 'edit.toggleBookmark')) {
-        // F11：切换行书签（全屏不再绑定快捷键）
-        e.preventDefault();
-        e.stopPropagation();
-        toggleBookmark();
-    } else if (keymap.is(kb, 'view.closeDockPanel')) {
-        // Shift+Esc（JetBrains 语义）：底部面板打开时收起，不论当前是终端 / 调试 / 运行 / Git 图谱。
-        // 面板未打开或对话框打开时不拦截，交还默认处理。
-        if (isDialogOpen() || !terminalUI.open) return;
-        e.preventDefault();
-        e.stopPropagation();
-        // 终端独立窗口只有一个面板：收起等于一块空白无边框窗口，改为关窗
-        // （走 Go 的 term-popout-closed 把会话交还主窗口，审查 P2-3）。
-        if (window.__terminalWindowMode) {
-            try { if (window.runtime && window.runtime.WindowClose) window.runtime.WindowClose(); } catch (e2) {}
-            return;
-        }
-        toggleTerminalPanel(false);
-    } else if (keymap.is(kb, 'view.terminal')) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleDockView('terminal');
-    } else if (keymap.is(kb, 'view.debug')) {
-        // F12：底部面板切换到调试控制台（仅开发者模式）
-        if (!developerMode) return;
-        e.preventDefault();
-        e.stopPropagation();
-        toggleDockView('debug');
-    } else if (keymap.is(kb, 'file.open')) {
-        e.preventDefault();
-        e.stopPropagation();
-        openDialog();
-    } else if (keymap.is(kb, 'edit.undo')) {
-        if (isPlainTextUndoTarget()) return;
-        if (handleExplorerUndoKey(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        doUndo();
-    } else if (keymap.is(kb, 'edit.redo')) {
-        if (isPlainTextUndoTarget()) return;
-        if (handleExplorerUndoKey(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        doRedo();
-    } else if (keymap.is(kb, 'edit.find')) {
-        if (isDialogOpen()) return;
-        const active = document.activeElement;
-        const inFind = active === els.findInput;
-        const inEditor = !!active && ((active.closest && active.closest('.ace_editor')) ||
-            (active.matches && active.matches('textarea.jsoneditor-text')));
-        if (!inFind && !inEditor && isTypingTarget()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (inFind) {
-            els.findInput.select();
-            return;
-        }
-        openFindBar();
-    } else if (e.ctrlKey && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' ||
-        e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) {
-        const vplus = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
-        if (docSvc.currentMode === 'image' && docSvc.file && docSvc.file.image) {
-            e.preventDefault();
-            e.stopPropagation();
-            zoomImageBy(docSvc.file, vplus ? -1 : 1);
-            return;
-        }
-        if (docSvc.currentMode === 'table' && docSvc.file && docSvc.file.format && docSvc.file.format.table) {
-            e.preventDefault();
-            e.stopPropagation();
-            zoomCsvTable(docSvc.file, vplus ? -1 : 1);
-            return;
-        }
-        if (docSvc.currentMode === 'render' && docSvc.file && isSvgDoc(docSvc.file)) {
-            e.preventDefault();
-            e.stopPropagation();
-            zoomSvgRenderBy(docSvc.file, vplus ? -1 : 1);
-            return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        if (!docSvc.editor || docSvc.currentMode !== 'tree' || !docSvc.file || docSvc.file.format.rawOnly) return;
-        const plus = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
-        if (e.shiftKey) {
-            if (plus) expandAllWithGuard(docSvc.file);
-            else docSvc.editor.collapseAll();
-        } else {
-            toggleFocusedNode(plus ? 'expand' : 'collapse');
-        }
-    } else if (e.key === 'Escape') {
-        // 全局弹层栈接管 Esc：一次只退栈顶层（core/overlay-stack.js）。查找条、AI 顶层
-        // 弹窗、菜单条、状态栏浮层都已进栈，不再需要这里的手写优先级链。栈让路
-        // （Shift+Esc 归 dock 关闭、data-esc-local 归元素语义）时也不能兜底，否则
-        // 「Esc 只清搜索词」会连带关掉整个设置窗——只在栈真空时兜一次设置对话框族。
-        if (overlayStack.dispatchEscape(e)) return;
-        if (overlayStack.size() === 0) closeTopDialog();
-    }
-    // 插件命令快捷键：内置键位优先——走到这里说明没命中任何内置动作。
-    // 对话框打开或正在输入框里打字时不触发，避免抢走正常输入。
-    if (!isDialogOpen() && !isTypingTarget()) {
-        const pluginEnv = pluginCommandEnv();
-        const pluginCmd = matchCommandShortcut(getPluginCommands(), kb, pluginEnv);
-        if (pluginCmd) {
-            e.preventDefault();
-            e.stopPropagation();
-            runPluginCommand(pluginCmd); // 写回意图由统一 runner 处理（含补 plugin 身份）
-            return;
-        }
-    }
-}, {capture: true});
+// 全局快捷键分发：实现搬 shell/global-keydown.ts（原 333 行内联回调，超单函数红线）。
+// 这里只做依赖装配；动作链顺序与三态语义（consumed / matched / none）见该模块文件头。
+const handleGlobalKeydown = createGlobalKeydown({
+    isGlobalSearchOpen: () => isGlobalSearchOpen(),
+    shiftDoubleTap: {onKeyDown: (e: any) => shiftDoubleTap.onKeyDown(e)},
+    keymap,
+    isDialogOpen: () => isDialogOpen(),
+    isTypingTarget: () => isTypingTarget(),
+    isPlainTextEntryTarget: () => isPlainTextEntryTarget(),
+    isPlainTextUndoTarget: () => isPlainTextUndoTarget(),
+    quickSwitch: {get open() { return quickSwitch.open; }},
+    handleQuickSwitchKey: (e: any) => handleQuickSwitchKey(e),
+    toggleQuickSwitch: () => toggleQuickSwitch(),
+    palette: {isOpen: () => palette.isOpen(), toggle: () => palette.toggle()},
+    menuKeyMap: menuKeyMap as any,
+    showMenuBar: () => showMenuBar(),
+    openMenuByKind: (kind: string) => openMenuByKind(kind as any),
+    openGlobalSearch: () => openGlobalSearch(),
+    toggleSidebar: () => toggleSidebar(),
+    // gitStateCache 在模块底部才从 bridgeUI 解构绑定；早期到达的按键读它会 TDZ——按无仓库处理
+    isGitAvailable: () => { try { return !!gitStateCache.available; } catch (e) { return false; } },
+    gitPopOpenCommit: () => gitPopOpenCommit(),
+    gitPopUpdateProject: () => gitPopUpdateProject(),
+    gitPopPush: () => gitPopPush(),
+    gitPopNewBranch: () => gitPopNewBranch(),
+    runController: {run: () => (runController as any).run(), stop: () => (runController as any).stop()},
+    startRunProject: () => startRunProject(),
+    toggleDockView: (view: string) => toggleDockView(view as any),
+    toggleSidebarView: (view: string) => toggleSidebarView(view as any),
+    toggleAIPanel: () => toggleAIPanel(),
+    openInNewWindows: (paths: string[]) => openInNewWindows(paths),
+    jumpBookmark: (delta: number) => jumpBookmark(delta),
+    openBookmarkList: () => openBookmarkList(),
+    toggleBookmark: () => toggleBookmark(),
+    treeShortcutSelection: () => treeShortcutSelection(),
+    deleteExplorerEntries: (items: string[]) => deleteExplorerEntries(items),
+    setFileClipboard: (items: string[], cut: boolean) => setFileClipboard(items, cut),
+    pasteFileClipboard: (dest: string) => pasteFileClipboard(dest),
+    openGotoDialog: () => openGotoDialog(),
+    jsonPathCopy,
+    navHistory,
+    formatDocument: () => formatDocument(),
+    openBrowserTab: (url: string) => openBrowserTab(url),
+    openMemoTab: () => openMemoTab(),
+    saveAs: () => saveAs(),
+    save: () => save(),
+    openNewWindow: () => openNewWindow(),
+    reopenClosedTab: () => reopenClosedTab(),
+    openJsonQuery: () => openJsonQuery(),
+    newDocument: () => newDocument(),
+    requestCloseDoc: (doc: any) => requestCloseDoc(doc),
+    openSettings: (pane: string) => openSettings(pane as any),
+    // terminalUI 声明在本块之后（TDZ），用 getter 延迟到按键发生时读
+    terminalUI: {get open() { return terminalUI.open; }},
+    toggleTerminalPanel: (open?: boolean) => toggleTerminalPanel(open as any),
+    isDeveloperMode: () => !!developerMode,
+    openDialog: () => openDialog(),
+    handleExplorerUndoKey: (e: any) => handleExplorerUndoKey(e),
+    doUndo: () => doUndo(),
+    doRedo: () => doRedo(),
+    getActiveElement: () => document.activeElement,
+    els: {findInput: els.findInput},
+    openFindBar: () => openFindBar(),
+    zoomImageBy: (file: any, dir: number) => zoomImageBy(file, dir),
+    zoomCsvTable: (file: any, dir: number) => zoomCsvTable(file, dir),
+    zoomSvgRenderBy: (file: any, dir: number) => zoomSvgRenderBy(file, dir),
+    isSvgDoc: (doc: any) => isSvgDoc(doc),
+    expandAllWithGuard: (file: any) => expandAllWithGuard(file),
+    collapseAllEditor: () => docSvc.editor.collapseAll(),
+    toggleFocusedNode: (dir: string) => toggleFocusedNode(dir as any),
+    hasEditor: () => !!docSvc.editor,
+    overlayStack,
+    closeTopDialog: () => closeTopDialog(),
+    pluginCommandEnv: () => pluginCommandEnv(),
+    matchCommandShortcut: (cmds: any[], kb: any, env: any) => matchCommandShortcut(cmds, kb, env),
+    getPluginCommands: () => getPluginCommands(),
+    runPluginCommand: (cmd: any) => runPluginCommand(cmd),
+    getFile: () => docSvc.file,
+    getMode: () => docSvc.currentMode,
+    getSettings: () => settings,
+    getExplorer: () => explorer,
+    flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
+    getRuntime: () => (window as any).runtime,
+    isTerminalWindowMode: () => !!(window as any).__terminalWindowMode,
+});
+window.addEventListener('keydown', handleGlobalKeydown, {capture: true});
 
 // 全局搜索：双击 Shift 的第二次「抬起」在此结算。keydown 只登记，keyup 才触发，
 // 以保证两次都是完整轻按、且中间没有被别的按键打断（防线见 core/shift-double-tap.js）。
@@ -4168,76 +3405,27 @@ installWindowCloseHandlers({
             if (backend.SetAIRunning) backend.SetAIRunning(running);
         } catch (e) {}
     }, 800);
-    appEvents.onWindowOrBroadcast('browser-nav', (data: any) => {
-        const doc = docSvc.docs.find((d: any) => d.id === (data && data.id));
-        if (!doc) return;
-        if (data.loading !== undefined) doc.loading = !!data.loading;
-        if (doc.browserEmpty) {
-            doc.browserEmpty.remove();
-            doc.browserEmpty = null;
-        }
-        if (data.url) doc.browserUrl = data.url;
-        // 个人浏览器地址变化：通知恢复模块防抖落盘（cadt.browser-tabs.v1）。事件先按
-        // doc 归属过滤过（本窗口没有这个 doc 时上面已 return），不会收到别的窗口的导航。
-        if (doc.browserPersist && browserTabRestore) browserTabRestore.notePersonalNav(data.url);
-        if (doc.browserAddr && document.activeElement !== doc.browserAddr) {
-            doc.browserAddr.value = data.url && data.url !== 'about:blank' ? data.url : '';
-        }
-        if (doc.browserBackBtn && data.canGoBack !== undefined) doc.browserBackBtn.disabled = !data.canGoBack;
-        if (doc.browserFwdBtn && data.canGoForward !== undefined) doc.browserFwdBtn.disabled = !data.canGoForward;
-        if (data.title) updateBrowserTitle(doc, data.title);
+    // 浏览器标签事件与显隐兜底（shell/browser-events.ts）：返回值是卸载函数，
+    // 卸载会移除 resize 监听并清 250ms 定时器（组合根当前不主动卸载）。
+    subscribeBrowserEvents({
+        appEvents,
+        getDocs: () => docSvc.docs,
+        getBrowserTabRestore: () => browserTabRestore,
+        updateBrowserTitle: (doc: any, title: string) => updateBrowserTitle(doc, title),
+        flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
+        syncAllBrowserTabs: () => syncAllBrowserTabs(),
+        getActiveElement: () => document.activeElement,
+        window,
     });
-    // browser-title：**Go 侧目前不发射这个事件**。WebView2 的 DocumentTitleChanged 尚未接，
-    // 标题当前由 `browser-nav` 的 title 字段承载（见上面那段 onWindowOrBroadcast 的
-    // `if (data.title) updateBrowserTitle(...)`）。保留这个订阅是为了将来接
-    // DocumentTitleChanged（SPA 内改 document.title 不触发导航事件，只能走独立通道）。
-    // 不要因为「看着像死代码」就删——删了将来要重新找。也别把它当成标题的常规来源。
-    appEvents.onWindowOrBroadcast('browser-title', (data: any) => {
-        const doc = docSvc.docs.find((d: any) => d.id === (data && data.id));
-        if (doc && data && data.title) updateBrowserTitle(doc, data.title);
-    });
-    appEvents.onWindowOrBroadcast('browser-error', (data: any) => {
-        const doc = docSvc.docs.find((d: any) => d.id === (data && data.id));
-        if (doc) flash('浏览器进程异常，标签页可能需要重新打开', true);
-    });
-    // ===== 浏览器标签显隐同步（resize + 定时兜底，防 WebView2 HWND 永久盖住其他视图）=====
-    window.addEventListener('resize', syncAllBrowserTabs);
-    // 菜单/命令面板/AI 面板全屏等浮层没有统一的开关事件：定时兜底同步内嵌浏览器的显隐。
-    // 必须同步「所有」浏览器标签而非仅当前 file：切走后非活动浏览器标签靠 browserVisibleFor
-    // 的 doc !== deps.file 判定隐藏，若轮询只盯着 file，那次隐藏一旦被全局锁吞掉就再无重试
-    // 路径，原生 WebView2 HWND 会永久盖在其他视图上（只有关标签才消失）。
-    setInterval(() => {
-        syncAllBrowserTabs();
-    }, 250);
-    appEvents.onWindowOrBroadcast('term-out', (data: any) => {
-        // 走 terminal 域的统一入口：session 未注册时先缓冲（Go 在 TermCreate 返回前就开始推输出），
-        // attachTermSession 注册后按序回放，首屏 banner 不再被丢
-        terminalMod.writeTermOut(data);
-    });
-    appEvents.onWindowOrBroadcast('term-exit', (data: any) => {
-        const s = terminalUI.sessions.get(data.id);
-        if (s) s.term.write('\r\n\x1b[90m[进程已退出，代码 ' + data.code + ']\x1b[0m');
-        // AI 创建的终端 shell 退出：经会话信箱唤醒发起会话（用户自己开的终端不投递）。
-        // aiPanel 在此处闭包里尚未赋值也没关系——事件只会触发在应用起来之后。
-        if (s && s.aiSessionId && aiPanel && typeof aiPanel.notifyAITerminalExit === 'function') {
-            try { aiPanel.notifyAITerminalExit(s.aiSessionId, data.id, Number(data.code)); }
-            catch (e) {} // 尽力而为路径：唤醒失败不影响终端 UI 的退出标记
-        }
-    });
-    // 终端独立窗口关闭：Go 指定了交还目标窗口，只有目标窗口接（避免多个主窗口抢）。
-    // 会话已退出/已关闭时 Go 不发这个事件。
-    appEvents.onApp('term-popout-closed', async (data: any) => {
-        const d = data || {};
-        logFrontend('info', '[term-popout] 收到交还事件 id=' + (d.id || '') + ' target=' + (d.target || '') + ' self=' + wailsWindowName);
-        if (!d.id || d.target !== wailsWindowName) return;
-        if (terminalUI.sessions.has(d.id)) return;
-        try {
-            await terminalMod.attachResumedTermSession(d.id, d.shell || '');
-            toggleTerminalPanel(true);
-            logFrontend('info', '[term-popout] 会话已接回：' + d.id);
-        } catch (e) {
-            logFrontend('error', '[term-popout] 接回失败：' + ((((e as any) && ((e as any).stack || (e as any).message))) || e));
-        }
+    // 终端事件（shell/terminal-events.ts）：输出缓冲/回放、退出标记、独立窗口交还。
+    subscribeTerminalEvents({
+        appEvents,
+        getTerminalMod: () => terminalMod,
+        getTerminalUI: () => terminalUI,
+        getAiPanel: () => aiPanel,
+        logFrontend: (level: any, msg: any) => logFrontend(level, msg),
+        getWindowName: () => wailsWindowName,
+        toggleTerminalPanel: (open?: boolean) => toggleTerminalPanel(open as any),
     });
     appEvents.onWindowOrBroadcast('cmd-out', (payload: any) => {
         const h = cmdOutHandlers.get(payload.id);

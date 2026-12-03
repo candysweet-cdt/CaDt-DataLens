@@ -1,5 +1,6 @@
 // 事件桥守卫：EventsOn 只允许出现在 core/app-events.js（和 dev mock），
 // 并且桥注册的事件名必须已在 event-scope.js 分类。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
@@ -53,7 +54,8 @@ test('桥注册的字面事件名必须已在 event-scope 分类', () => {
 });
 
 test('ai-* 动态注册列表与分类表一致', () => {
-    const main = readFileSync(join(srcRoot, 'main.ts'), 'utf8');
+    // ai-* 动态注册列表自 2026-12 起在 shell/ai-panel-events.ts
+    const main = readImpls(['main', 'ai-panel-events']);
     const m = main.match(/for \(const eventName of \[([^\]]+)\]\)/);
     assert.ok(m, 'main.js 里找不到 ai-* 事件列表');
     const names = [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);

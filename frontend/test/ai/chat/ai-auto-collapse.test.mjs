@@ -3,6 +3,7 @@
 // 判定是纯函数（src/ai/ai-auto-collapse.js），副作用在 main.js。这里既测判定表，
 // 也测「漏一处就坏」的接线点——这个功能横跨 settings / 面板回调 / DOM 状态位 /
 // 设置页 UI 四处，任何一处掉了都表现为「开关点了没反应」，只靠手测很难发现。
+import {readImpls} from '../../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -79,7 +80,7 @@ test('有未保存修改时不收（收起会把脏标记藏起来）', () => {
 test('接线：main.js 用双原因位，AI 自动收起不得覆盖用户意图', () => {
     // 编辑区收起的状态与副作用已搬 editor/editor-collapse.ts（2026-12 P2）
     // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
-const code = read('src/main.ts') + read('src/core/format-settings.ts')
+const code = readImpls(['main', 'settings-normalize']) + read('src/core/format-settings.ts')
         + read('src/editor/editor-collapse.ts') + read('src/shell/ai-panel-deps.ts');
     assert.match(code, /let editorCollapseReason = ''/, '缺少收起原因位');
     assert.match(code, /reason === 'auto' \? 'auto' : 'manual'/, 'setEditorCollapsed 未区分收起原因');
@@ -87,13 +88,13 @@ const code = read('src/main.ts') + read('src/core/format-settings.ts')
     assert.match(code, /onTurnStateChange:\s*\(running[^,)]*, sessionId[^,)]*, isCurrent[^)]*\)/, '未注入回合状态回调');
     assert.match(code, /decideAutoCollapse\(\{/, 'applyAutoCollapse 未走纯函数判定');
     assert.match(code, /aiAutoCollapseEditor:\s*false/, '默认值必须是关（会改变布局，须用户主动开启）');
-    assert.match(code, /settings\.aiAutoCollapseEditor = settings\.aiAutoCollapseEditor === true/, '缺少存量配置归一（缺键即关）');
+    assert.match(code, /s\.aiAutoCollapseEditor = s\.aiAutoCollapseEditor === true/, '缺少存量配置归一（缺键即关）');
 });
 
 test('接线：有内容打开时解开收起态（含 AI 打开文件 / 浏览器与子代理标签页）', () => {
     const groups = read('src/editor/editor-groups.ts');
     // revealEditorForContent / 粘性位已搬 editor/editor-collapse.ts（2026-12 P2）
-    const main = read('src/main.ts') + read('src/editor/editor-collapse.ts');
+    const main = readImpls(['main', 'settings-normalize']) + read('src/editor/editor-collapse.ts');
     // 唯一收敛点：activateDoc → updateDocChrome。挂在这里才能一网打尽
     // 用户点文件、AI 打开文件、浏览器标签、子代理标签、补丁预览。
     assert.match(groups, /if \(deps\.onDocVisible\) deps\.onDocVisible\(deps\.file\)/, 'updateDocChrome 未通知宿主');
@@ -155,7 +156,7 @@ test('新标签页展开：开关关、未收起、缺参数都不动', () => {
 
 test('接线：新标签页展开的判定走进 revealEditorForContent（不再无条件展开）', () => {
     // revealEditorForContent 已搬 editor/editor-collapse.ts（2026-12 P2）
-    const code = read('src/main.ts') + read('src/core/format-settings.ts')
+    const code = readImpls(['main', 'settings-normalize']) + read('src/core/format-settings.ts')
         + read('src/editor/editor-collapse.ts');
     const fn = code.slice(code.indexOf('function revealEditorForContent'));
     const body = fn.slice(0, fn.indexOf('\n}'));

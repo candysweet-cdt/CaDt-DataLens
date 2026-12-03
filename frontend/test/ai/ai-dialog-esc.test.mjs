@@ -3,6 +3,7 @@
 // 历史根因（留档）：main.js 在 window 捕获阶段无条件 closeTopDialog()（只认设置对话框栈），
 // 比 ai-panel.js 冒泡阶段的 closeAIDialog() 先执行，导致设置窗里以 top 方式打开的 AI 二级
 // 弹层被 Esc 连带误关。无法在 node 里派发真实键盘事件，按项目惯例用源码断言钉住接线。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -13,12 +14,13 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('main.js：Esc 分支先走弹层栈分发，兜底只在栈真空时执行', () => {
-    const main = read('main.ts');
-    const esc = main.indexOf("} else if (e.key === 'Escape') {");
-    assert.ok(esc >= 0, '应有全局 ESC 分支');
-    const block = main.slice(esc, esc + 700);
+    const main = readImpls(['main', 'global-keydown']);
+    // 直接锚定 dispatchEscape 调用点：main.ts 里另有无关的 Escape 判断，
+    // 按 "if (e.key === 'Escape')" 找会先撞上它。
+    const dispatchAll = main.indexOf('overlayStack.dispatchEscape(e)');
+    assert.ok(dispatchAll >= 0, '应有全局 ESC 分支');
+    const block = main.slice(Math.max(0, dispatchAll - 400), dispatchAll + 400);
     const dispatchAt = block.indexOf('overlayStack.dispatchEscape(e)');
-    assert.ok(dispatchAt >= 0, 'ESC 分支必须先问弹层栈');
     const fallbackAt = block.indexOf('closeTopDialog()');
     assert.ok(fallbackAt > dispatchAt, 'closeTopDialog 只能是栈之后的兜底');
     assert.match(block.slice(dispatchAt, fallbackAt), /size\(\) === 0/,
@@ -28,7 +30,7 @@ test('main.js：Esc 分支先走弹层栈分发，兜底只在栈真空时执行
 });
 
 test('main.js：弹层栈监听先于一切弹层工厂安装', () => {
-    const main = read('main.ts');
+    const main = readImpls(['main', 'global-keydown']);
     const installAt = main.indexOf('overlayStack.install(window)');
     assert.ok(installAt >= 0, 'main.js 要安装弹层栈监听');
     // 关键约束：install 必须出现在第一个弹层工厂（createSettingsUI）之前，

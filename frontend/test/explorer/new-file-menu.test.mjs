@@ -1,6 +1,7 @@
 // new-file-menu.test.mjs —— 右键「新建」菜单定制的纯函数 + 接线守卫。
 // 背景：docs/finished-plans/feature-evaluations-2026-11-18.md §1
 
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -121,10 +122,11 @@ test('损坏配置不 throw，回退到可用菜单', () => {
 });
 
 test('接线：main.js 从注册表派生旧表并归一化 settings', () => {
-    const main = src('main.ts') + src('core/format-settings.ts') + src('explorer/new-file-menu.ts');
+    // 归一化自 2026-12 起在 settings/settings-normalize.ts（main.ts 只注入 normalizeNewFileMenu）
+    const main = readImpls(['main', 'settings-normalize']) + src('core/format-settings.ts') + src('explorer/new-file-menu.ts');
     assert.match(main, /from '\.\/explorer\/new-file-menu\.ts'/);
     assert.match(main, /BUILTIN_FILE_TYPES\.filter\(\(t\) => t\.group === 'top'\)/);
-    assert.match(main, /settings\.newFileMenu = normalizeNewFileMenu\(settings\.newFileMenu\)/);
+    assert.match(main, /s\.newFileMenu = deps\.normalizeNewFileMenu\(s\.newFileMenu\)/);
     assert.match(main, /newFileMenu: deps\.defaultNewFileMenu\(\)/);
 });
 

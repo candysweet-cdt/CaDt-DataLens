@@ -4,6 +4,7 @@
 //   ① 用 plugin-skills 的产出验证「rank 300 排在 workspace 之后 / app 之前」的去重契约；
 //   ② 静态断言 ai-panel.js 的关键接线确实存在（漏接线时红），这是守卫测试的常见做法。
 
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -15,8 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const panelSrc = readFileSync(resolve(here, '../../src/ai/ai-panel.js'), 'utf8');
 const pluginsSrc = readFileSync(resolve(here, '../../src/plugin/plugins.ts'), 'utf8');
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
-const mainSrc = readFileSync(resolve(here, '../../src/main.ts'), 'utf8')
-    + readFileSync(resolve(here, '../../src/shell/ai-panel-deps.ts'), 'utf8');
+const mainSrc = readImpls(['main', 'ai-panel-deps', 'global-keydown']);
 
 // 模拟 ai-panel.js 的合并排序（同一口径：rank → rootOrder → localOrder，先到先得）
 function mergeSkills(candidates) {
@@ -81,7 +81,7 @@ test('接线守卫：命令的所有执行入口都走 runPluginCommand（含快
     // 直接裸调 cmd.run( 只允许在 runner 内部（plugin-command-runner.js），main.js 里不允许
     const bareRuns = mainSrc.match(/pluginCmd\.run\(|cmd\.run\(/g) || [];
     assert.equal(bareRuns.length, 0, 'main.js 不应有裸 cmd.run 调用，都要走 runPluginCommand');
-    assert.match(mainSrc, /runPluginCommand\(pluginCmd\)/, '快捷键入口也要走写回包装');
+    assert.match(mainSrc, /runPluginCommand\(cmd\)/, '快捷键入口也要走写回包装');
 });
 
 test('接线守卫：半插件失败时按 owner 撤销平台扩展', () => {

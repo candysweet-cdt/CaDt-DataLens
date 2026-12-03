@@ -5,6 +5,7 @@
 //   - 纯函数 isCadDirEntry / visibleTreeEntries 决定根层过滤；
 //   - showCadDir 开关同步树的过滤与列表的跳过表（LIST_SKIP_DIRS）；
 //   - 设置项 showCadDir 走完 HTML → elsSettings → main.js 事件 → settings-ui 同步的全链路。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -50,18 +51,19 @@ test('explorer.js：列表跳过表不含 .cadt，setShowCadDir 同步增删并�
 
 test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步', () => {
     const html = readSrc('index.html');
-    const main = readSrc('src/main.ts') + readSrc('src/core/format-settings.ts') + readSrc('src/core/setting-rules.ts');
-    // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）
+    const main = readImpls(['main', 'settings-normalize']) + readSrc('src/core/format-settings.ts') + readSrc('src/core/setting-rules.ts');
+    // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）；控件监听在 settings-bindings.ts
     const ui = readSrc('src/settings/settings-ui.ts') + readSrc('src/settings/settings-els.ts');
+    const bindings = readSrc('src/settings/settings-bindings.ts');
 
     assert.match(html, /id="opt-show-cad-dir"/, '设置页要有开关控件');
     // @ts-check 类型化后键值可带 JSDoc cast 前缀与包裹括号，断言仍盯「登记控件」
     assert.match(ui, /showCadDir:\s*(\/\*\* @type \{[^*]+\} \*\/\s*)?\(?document\.getElementById\('opt-show-cad-dir'\)\s*\)?/, 'elsSettings 要登记控件');
     assert.match(main, /showCadDir: \{type: 'bool'\}/, 'APP_SETTING_RULES 要登记白名单');
     assert.match(main, /showCadDir: true,/, '默认值必须是显示');
-    assert.match(main, /settings\.showCadDir = settings\.showCadDir !== false;/, '非法值回落显示');
-    assert.match(main, /elsSettings\.showCadDir\.addEventListener\('change'/, '要有 change 事件');
-    assert.match(main, /explorer\.setShowCadDir\(settings\.showCadDir\)/, '事件里要同步 explorer');
+    assert.match(main, /s\.showCadDir = s\.showCadDir !== false;/, '非法值回落显示');
+    assert.match(bindings, /els\.showCadDir\.addEventListener\('change'/, '要有 change 事件');
+    assert.match(bindings, /explorer\.setShowCadDir\(s\.showCadDir\)/, '事件里要同步 explorer');
     assert.match(ui, /elsSettings\.showCadDir\.checked = deps\.settings\.value\.showCadDir !== false/, 'applySettings 要回填勾选态');
     assert.match(ui, /deps\.workspace\.explorer\.setShowCadDir\(deps\.settings\.value\.showCadDir !== false\)/, 'applySettings 要把状态推给 explorer（覆盖 AI set_setting 路径）');
 });

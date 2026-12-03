@@ -11,11 +11,109 @@
 // 收紧顺序是先给 host 定义接口，再逐个消 any——但那要在所有域边界清晰之后。
 
 /**
+ * buildAIPanelDeps 实际读取的宿主能力清单。
+ *
+ * 类型暂为 any：这些值本身是组合根的顶层状态 / 函数，逐个收窄要在各域边界
+ * 清晰之后做。本接口当下解决两件事——「漏传/拼错的属性在编译期报错」和
+ * 「拆 initAIPanel 时能一眼看到依赖面」。新增读取 host.xxx 时必须在这里登记。
+ */
+export interface AIPanelHost {
+    APP_ACTIONS: any;
+    activityLog: any;
+    aiGroupRuntime: any;
+    aiGroupSidebar: any;
+    aiGroupView: any;
+    aiPromptCacheService: any;
+    appActionDocCaret: any;
+    appTabViewOf: any;
+    applyAutoCollapse: any;
+    applySessionBadge: any;
+    applySettings: any;
+    applyViewRoot: any;
+    backend: any;
+    baseNameOf: any;
+    browserViewportLabel: any;
+    cjkFonts: any;
+    closeDocNow: any;
+    closeFolder: any;
+    cmdExitHandlers: any;
+    cmdOutHandlers: any;
+    copyText: any;
+    ctxMenu: any;
+    currentRoot: any;
+    currentSessionScopeRoot: any;
+    decideSessionOpen: any;
+    docSvc: any;
+    editorFonts: any;
+    els: any;
+    ensureOrchestrationHost: any;
+    failureNotifier: any;
+    findDocByPath: any;
+    fitActiveTerm: any;
+    flash: any;
+    getPanel: any;
+    getPluginCommandClassifiers: any;
+    getPluginHookBus: any;
+    getPluginLoadErrors: any;
+    gitRollbackPaths: any;
+    gitStateCache: any;
+    handleAIWorkspaceFileChanged: any;
+    hasWails: any;
+    isMultiWorkspace: any;
+    lifecycleHooksCtl: any;
+    loadPlugins: any;
+    logFrontend: any;
+    messageCenter: any;
+    mockScenario: any;
+    openAgentTab: any;
+    openAgentTeamTab: any;
+    openAppPageTab: any;
+    openBgTermTab: any;
+    openBrowserTab: any;
+    openConfirmDialog: any;
+    openExternalUrl: any;
+    openFolderDialog: any;
+    openFolderSmart: any;
+    openFolderWorkspace: any;
+    openGlobalSearch: any;
+    openNameDialog: any;
+    openOrchestrationTab: any;
+    openPath: any;
+    openSettings: any;
+    openSideChatTab: any;
+    openTargets: any;
+    openVirtualDoc: any;
+    parentDirOf: any;
+    pluginHostWiring: any;
+    pluginToolsMod: any;
+    readRecentOpen: any;
+    renderMarkdownHtml: any;
+    renderMermaidBlocks: any;
+    rt: any;
+    runAppAction: any;
+    saveSessionNow: any;
+    selectedText: any;
+    sessionPathKey: any;
+    setBrowserViewport: any;
+    setDragCursor: any;
+    settings: any;
+    settingsUI: any;
+    switchRootLight: any;
+    terminalHostApi: any;
+    terminalUI: any;
+    uiFonts: any;
+    updateAiWidthWidget: any;
+    viewRootMod: any;
+    wipeguardCtrl: any;
+    workspaceHiddenCtl: any;
+    wsSvc: any;
+}
+/**
  * 构造 ai-panel 的装配参数。
  * @param host 宿主能力（main.js 顶层状态 / 服务 / UI 动作）
  * @returns 参数对象；面板 DOM 不存在时返回 null（调用方据此跳过初始化）
  */
-export function buildAIPanelDeps(host: any): any {
+export function buildAIPanelDeps(host: AIPanelHost): any {
     const panelEl = host.els.aiPanel || document.getElementById('ai-panel');
     if (!panelEl) return null;
 

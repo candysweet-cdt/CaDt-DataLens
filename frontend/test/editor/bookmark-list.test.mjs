@@ -2,6 +2,7 @@
 // 加一条全链路接线护栏（技能动作表 ↔ APP_ACTIONS ↔ runAppAction 分发 ↔
 // 计划模式拦截 ↔ quick-switch 书签层级 ↔ 键位登记与派发）——五动作四处对齐
 // 由 ai-app-actions.test.mjs 机械对账，这里补它覆盖不到的形状断言。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -55,7 +56,7 @@ test('formatBookmarkListText：分组文本、计数与空态指引', () => {
 
 test('接线护栏：五动作三处清单 + 计划模式拦截 + quick-switch 层级 + 键位', () => {
     const catalog = read('ai/core/app-action-catalog.ts');
-    const main = read('main.ts');
+    const main = readImpls(['main', 'global-keydown']);
     // 书签五动作分发已迁 shell/app-action-view.ts（MB7c）
     const appView = read('shell/app-action-view.ts');
     // T5 起 app_control（含计划模式拦截）在 tools/bundles/app-bundle.ts

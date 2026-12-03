@@ -3,6 +3,7 @@
 // 用户按 Enter 期望等同点「重新发送」。为此给 openConfirmDialog 加第 6 参 options.keys，
 // 在 window 捕获阶段绑定触发键。Esc 仍归 overlay-stack，不在此列。
 // 依赖真实 DOM 与 Wails 后端，按项目惯例用源码断言钉住接线点。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -59,8 +60,9 @@ test('重新发送确认框显式绑定 Enter', () => {
 });
 
 test('透传链完整：main.js 包装与补丁视图都转发第 6 参', () => {
-    const main = read('main.ts');
-    const forwards = [...main.matchAll(/(?:confirm:|return) \([^)]*variant[^)]*options[^)]*\) => openConfirmDialog\([^)]*variant[^)]*options\)/g)];
+    // 群聊装配自 2026-12 起在 ai/group/ai-group-wiring.ts，第 6 参透传点跟着搬
+    const main = readImpls(['main', 'ai-group-wiring']);
+    const forwards = [...main.matchAll(/(?:confirm:|openConfirmDialog:|return) \([^)]*variant[^)]*options[^)]*\)\s*=>\s*openConfirmDialog\([^)]*variant[^)]*options\)/g)];
     assert.ok(forwards.length >= 4, `main.js 的透传包装应全部带 options（实际 ${forwards.length} 处）`);
     const groups = read('editor/editor-groups.ts');
     assert.match(groups, /openConfirmDialog: \(message: any, action: any, okLabel: any, title: any, variant: any, options: any\) => deps\.openConfirmDialog\(message, action, okLabel, title, variant, options\)/);

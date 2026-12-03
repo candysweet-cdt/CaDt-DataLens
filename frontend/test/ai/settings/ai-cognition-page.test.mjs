@@ -6,6 +6,7 @@
 //   · 漏登记 appPageMounters → 标签页只显示「界面尚未就绪」且不自愈；
 //   · 入口调用点漏传 settings → visibleWhen 过滤永远不生效（或全藏）；
 //   · settings-changed 不刷新 → 开关翻转后侧栏/已开标签停在旧状态。
+import {readImpls} from '../../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -19,7 +20,7 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 // 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
-const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
+const mainSrc = readImpls(['main', 'ai-panel-events']) + read('src/shell/app-pages-host.ts');
 const navSrc = read('src/app-pages/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
 const dirPaneSrc = read('src/settings/settings-pane-app-pages.ts');

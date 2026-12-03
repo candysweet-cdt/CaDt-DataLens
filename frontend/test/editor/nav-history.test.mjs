@@ -1,5 +1,6 @@
 // nav-history.test.mjs：editor/nav-history.js 双栈语义 + 接线对账（node:test，无 DOM）。
 // dwell 用 dwellMs 注入缩短（生产 2s 不进测试等待）。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -172,7 +173,7 @@ test('键表登记：三风格键位 + 风格内无冲突', () => {
 });
 
 test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => {
-    const main = read('src/main.ts');
+    const main = readImpls(['main', 'global-keydown']);
     assert.match(main, /import \{createNavHistory, createNavCapture\} from '\.\/editor\/nav-history\.ts';/);
     assert.match(main, /const navHistory = createNavHistory\(/);
     // 漏斗埋点（MB3 后 selectLineInDoc 拆到 shell/doc-open.ts）：开头 captureOrigin，两个落点 recordJump
@@ -195,7 +196,7 @@ test('main.js 接线：工厂 + 漏斗埋点 + 键分发 case 三件齐', () => 
 });
 
 test('JSON 路径复制接线：菜单项 + 状态栏 + 主线程不建 RegExp', () => {
-    const main = read('src/main.ts');
+    const main = readImpls(['main', 'global-keydown']);
     assert.match(main, /import \{createJsonPathCopy\} from '\.\/editor\/json-path-copy\.ts';/);
     assert.match(main, /get cursorPathForDoc\(\) \{ return jsonPathCopy\.statusPathForDoc; \}/);
     const menus = read('src/editor/editor-menus.ts');

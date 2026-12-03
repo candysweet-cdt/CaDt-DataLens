@@ -4,6 +4,7 @@
 // index.html 开关 / ai-settings-dialog 回填写入 / ai-panel 两处判定与菜单 /
 // ai-tool-cards 思考块判定。任何一处掉了都表现为「开关点了没反应」或
 // 「点开折叠头看到空白」，只靠手测很难发现，这里逐处钉住。
+import {readImpls} from '../../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -86,7 +87,7 @@ test('body 预建：展开时必建；始终折叠 + 流式也要建（点开才
 // ---- 接线护栏 ----
 
 test('接线：main.js 默认关 + 存量归一', () => {
-    const code = read('src/main.ts') + read('src/settings/settings-normalize.ts') + read('src/core/format-settings.ts');
+    const code = readImpls(['main', 'settings-normalize']) + read('src/core/format-settings.ts');
     assert.match(code, /aiAlwaysCollapse:\s*false/, '默认值必须是关（会改变默认体验，须主动开启）');
     assert.match(code, /s\.aiAlwaysCollapse = s\.aiAlwaysCollapse === true/, '缺少存量配置归一（缺键即关）');
 });

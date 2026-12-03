@@ -2,13 +2,15 @@
 // 机制（见 docs/finished-plans/window-geometry-memory.md 同批记录）：
 //   主窗口 PopOutTerminal → 弹出窗口 attachResumedTermSession（切 owner + 环形缓冲回放）
 //   → 弹出窗口关闭时 Go 广播 term-popout-closed 指定交还目标 → 主窗口接回页签。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const sessionsSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-sessions.ts', import.meta.url)), 'utf8');
-const mainSrc = readFileSync(fileURLToPath(new URL('../../src/main.ts', import.meta.url)), 'utf8');
+// term-popout-closed 的订阅自 2026-12 起在 shell/terminal-events.ts
+const mainSrc = readImpls(['main', 'terminal-events']);
 const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/dev-window-modes.ts', import.meta.url)), 'utf8');
 const bridgeSrc = readFileSync(fileURLToPath(new URL('../../src/bridge/bridge-ui.ts', import.meta.url)), 'utf8');
 const scopeSrc = readFileSync(fileURLToPath(new URL('../../src/core/event-scope.ts', import.meta.url)), 'utf8');
@@ -44,7 +46,7 @@ test('主窗口监听 term-popout-closed 并按 target 接回', () => {
     const start = mainSrc.indexOf("appEvents.onApp('term-popout-closed'");
     assert.ok(start >= 0, 'main.js 缺少 term-popout-closed 处理器');
     const body = mainSrc.slice(start, start + 700);
-    assert.match(body, /d\.target !== wailsWindowName/, '只接自己被指定的会话');
+    assert.match(body, /d\.target !== self/, '只接自己被指定的会话');
     assert.match(body, /attachResumedTermSession/);
     assert.match(scopeSrc, /'term-popout-closed': 'app'/, '事件必须登记进 event-scope');
 });

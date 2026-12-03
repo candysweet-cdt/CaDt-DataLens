@@ -294,7 +294,9 @@ test('接线：main.js 注入 getter、browser-nav 通知、bridge-ui 恢复调�
     assert.ok(getters.length >= 2, 'main.js 必须把 browserTabRestore 以 getter 注入 editor-groups 与 bridge-ui 两处 deps');
     assert.match(main, /import \{createBrowserTabRestore\} from '\.\/shell\/browser-tab-restore\.ts';/,
         'main.js 必须引入 browser-tab-restore 模块');
-    assert.match(main, /if \(doc\.browserPersist && browserTabRestore\) browserTabRestore\.notePersonalNav\(data\.url\);/,
+    // browser-nav 的订阅自 2026-12 起在 shell/browser-events.ts
+    const browserEvents = src('shell/browser-events.ts');
+    assert.match(browserEvents, /if \(doc\.browserPersist && restore\) restore\.notePersonalNav\(data\.url\);/,
         'browser-nav 事件必须把个人浏览器地址变化通知恢复模块');
 
     const bridge = src('bridge/bridge-ui.ts');

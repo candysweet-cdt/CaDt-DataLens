@@ -1,4 +1,5 @@
 // 代码主题 / 软件主题双通道护栏：统一数据 → 生成 CSS → 设置与菜单接线。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -16,7 +17,7 @@ const frontend = join(here, '..', '..');
 const css = readAllStyles();
 const generated = compileBuiltInThemeCss();
 const html = readFileSync(join(frontend, 'index.html'), 'utf8');
-const main = readFileSync(join(frontend, 'src', 'main.ts'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'format-settings.ts'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'setting-rules.ts'), 'utf8');
+const main = readImpls(['main', 'settings-normalize']) + readFileSync(join(frontend, 'src', 'core', 'format-settings.ts'), 'utf8') + readFileSync(join(frontend, 'src', 'core', 'setting-rules.ts'), 'utf8');
 const settingsUi = readFileSync(join(frontend, 'src', 'settings', 'settings-ui.ts'), 'utf8');
 
 test('代码主题列表：id 唯一、明暗分组与来源齐全', () => {
@@ -89,7 +90,8 @@ test('旧界面主题迁移：9 条映射齐全、显式 codeStyle 不被覆盖�
     assert.equal(migrateLegacyTheme('dark', CODE_STYLE_AUTO), null);
     assert.equal(migrateLegacyTheme('light', CODE_STYLE_AUTO), null);
     assert.equal(migrateLegacyTheme('plugin-demo', CODE_STYLE_AUTO), null);
-    assert.ok(main.includes('migrateLegacyTheme(settings.theme'), 'main.js 未接迁移');
+    // 迁移逻辑自 2026-12 起在 settings/settings-normalize.ts（main.ts 只调用）
+    assert.ok(main.includes('migrateLegacyTheme(s.theme'), 'main.js 未接迁移');
     assert.ok(html.includes('window.__CADT_THEME_BOOTSTRAP__'), 'index.html 未消费生成的迁移数据');
     assert.ok(!html.includes("darcula: 'dark'"), 'index.html 不应再手写旧主题迁移表');
 });

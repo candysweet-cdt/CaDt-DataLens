@@ -3,6 +3,7 @@
 // 编辑器改用 core/form-controls.js 工厂（修复裸控件违规）；跨窗口刷新走 main.js 的
 // schedules-changed 订阅。这些都是源码级接线，漏一处会静默降级，故用守卫钉死。
 
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -10,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL('../../' + rel, import.meta.url)), 'utf8');
 const scheduleSrc = read('src/ai/settings/ai-schedule.ts');
-const mainSrc = read('src/main.ts');
+const mainSrc = readImpls(['main', 'ai-panel-events']);
 
 test('定时任务应用页：表格式排程列表 + 列头', () => {
     assert.ok(/function renderScheduleTableRow\(s: any\)/.test(scheduleSrc),

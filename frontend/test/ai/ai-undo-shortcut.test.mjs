@@ -3,6 +3,7 @@
 // 结果在 AI 会话输入框（原生 textarea）里按 Ctrl+Z 撤销的是代码文件，不是刚打的字。
 // 修复分三层：输入框挡冒泡、全局冒泡层豁免普通输入控件、捕获层同样豁免。
 // 这些接线无法在 node 里直接派发键盘事件验证，按项目惯例用源码断言钉住。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -39,10 +40,11 @@ test('全局豁免只放行普通输入控件，Ace / jsoneditor 仍走编辑器
 });
 
 test('全局冒泡层与捕获层都要调用豁免判定', () => {
-    const main = read('main.ts') + read('editor/undo-guard.ts');
+    const main = readImpls(['main', 'global-keydown']) + read('editor/undo-guard.ts');
     // 撤销 / 重做走快捷键风格查表（core/keymap.js），条件是「keymap.is(kb, 'edit.undo')」
-    assert.match(main, /keymap\.is\(kb, 'edit\.undo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;/);
-    assert.match(main, /keymap\.is\(kb, 'edit\.redo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;/);
+    assert.match(main, /deps\.keymap\.is\(kb, 'edit\.undo'\)\)\s*return handleUndo\(e, true\)/);
+    assert.match(main, /deps\.keymap\.is\(kb, 'edit\.redo'\)\)\s*return handleUndo\(e, false\)/);
+    assert.match(main, /function handleUndo\(e: any, undo: boolean\)[\s\S]{0,200}?isPlainTextUndoTarget\(\)\) return 'consumed';/);
     // 捕获层：代码模式空撤销栈回退保存态的拦截器，同样不能在输入框里触发
     const capture = main.match(/window\.addEventListener\('keydown', \(e\) => \{\s*if \(!e\.ctrlKey \|\| e\.shiftKey \|\| e\.altKey\) return;[\s\S]*?\}, true\);/);
     assert.ok(capture, 'Ctrl+Z 捕获拦截器应存在');

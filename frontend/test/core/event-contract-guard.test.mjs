@@ -13,6 +13,7 @@
 //     这类点被静默跳过——所以本守卫保证的是「抽出来的都成对」，不是「所有发射都成对」；
 //   · 事件名约定 kebab-case（`ai-chunk` / `app-open-memo`），不符合这个形状的字面量不参与比对
 //     （避免把 payload 里的 "running" 之类误当事件名）。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
@@ -106,7 +107,8 @@ function goEmittedEvents() {
 
 // main.js 里 ai-* 的动态注册列表（8 条流式事件走 for 循环注册，不是字面量调用点）。
 function dynamicSubscribedNames() {
-    const main = readFileSync(join(FRONTEND_SRC, 'main.ts'), 'utf8');
+    // ai-* 动态注册列表自 2026-12 起在 shell/ai-panel-events.ts
+    const main = readImpls(['main', 'ai-panel-events']);
     const m = main.match(/for \(const eventName of \[([^\]]+)\]\)/);
     if (!m) return [];
     return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);

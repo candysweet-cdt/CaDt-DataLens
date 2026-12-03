@@ -3,6 +3,7 @@
 // 不认 setOption('lineHeight')；行高必须经 --editor-line-height → .ace_editor line-height
 // → 显式 checkForSizeChanges 重算 才能生效。任一手断开都会让设置变成「拖了没反应」。
 // 无法在 node 里跑真实 WebView，按项目惯例用源码断言钉住全链路。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -14,11 +15,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 test('main.js：editorLineHeight 有 schema / 默认值 1.5 / 归一化夹在 1.2–2', () => {
-    const src = read('src/main.ts') + read('src/core/format-settings.ts') + read('src/core/setting-rules.ts');
+    const src = readImpls(['main', 'settings-normalize']) + read('src/core/format-settings.ts') + read('src/core/setting-rules.ts');
     assert.match(src, /editorLineHeight:\s*\{type:\s*'number',\s*min:\s*1\.2,\s*max:\s*2\}/,
         '设置树 schema 必须登记 editorLineHeight 范围，供 app_control 反射与取值整形');
     assert.match(src, /editorLineHeight:\s*1\.5/, '默认行高必须是 1.5（对齐 JetBrains 观感）');
-    assert.match(src, /settings\.editorLineHeight\s*=\s*Math\.min\(2,\s*Math\.max\(1\.2,\s*Number\(settings\.editorLineHeight\)\s*\|\|\s*1\.5\)\)/,
+    assert.match(src, /s\.editorLineHeight\s*=\s*Math\.min\(2,\s*Math\.max\(1\.2,\s*Number\(s\.editorLineHeight\)\s*\|\|\s*1\.5\)\)/,
         '存量配置的非法行高值必须归一化，且范围与滑块/schema 一致');
 });
 
@@ -45,11 +46,12 @@ test('index.html + settings-ui.js：行高滑块存在且双向绑定', () => {
 });
 
 test('main.js：行高滑块的 input 事件走 applySettings 统一出口', () => {
-    const src = read('src/main.ts') + read('src/core/format-settings.ts') + read('src/core/setting-rules.ts');
-    const at = src.indexOf("elsSettings.editorLineHeight.addEventListener('input'");
+    // 控件监听自 2026-12 起在 settings/settings-bindings.ts
+    const src = read('src/settings/settings-bindings.ts');
+    const at = src.indexOf("els.editorLineHeight.addEventListener('input'");
     assert.ok(at >= 0, '必须绑定行高滑块的 input 事件');
     const body = src.slice(at, at + 260);
-    assert.match(body, /settings\.editorLineHeight\s*=\s*Number\(elsSettings\.editorLineHeight\.value\)/,
+    assert.match(body, /getSettings\(\)\.editorLineHeight\s*=\s*Number\(els\.editorLineHeight\.value\)/,
         '事件必须把滑块值写回 settings');
     assert.match(body, /applySettings\(\)/, '必须走 applySettings 统一出口（落盘 + 广播 + 重绘）');
 });

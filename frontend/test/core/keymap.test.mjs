@@ -1,6 +1,7 @@
 // 快捷键分发层护栏（core/keymap.js）。
 // 目标：① 事件 → 组合串的归一化要抗中文输入法（字母走 e.code 物理键位）；
 // ② 一个动作可绑多个组合，命中任一即触发；③ 切风格立即换索引并通知订阅者。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -81,9 +82,9 @@ test('VS Code 风格：全局搜索走 Ctrl+P / Ctrl+Shift+F，双击 Shift 失�
 });
 
 test('main.js 按键链确实查表分发，且双击 Shift 按风格开关', () => {
-    const main = read('src/main.ts');
+    const main = readImpls(['main', 'global-keydown']);
     assert.match(main, /import \{[^}]*\bkeymap\b[^}]*\} from '\.\/core\/keymap\.ts';/);
-    assert.match(main, /const kb = keymap\.combo\(e\);/, '每次按键先归一化成组合串');
+    assert.match(main, /const kb = deps\.keymap\.combo\(e\);/, '每次按键先归一化成组合串');
     assert.match(main, /keymap\.is\(kb, 'edit\.format'\)/);
     assert.match(main, /keymap\.is\(kb, 'edit\.globalSearch'\)/);
     assert.match(main, /keymap\.hasSpecial\('edit\.globalSearch', DOUBLE_SHIFT\)/, '双击 Shift 受风格控制');

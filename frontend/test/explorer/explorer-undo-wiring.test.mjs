@@ -1,5 +1,6 @@
 // explorer-undo-wiring.test.mjs：文件树撤销接线护栏（源码断言）。
 // 这些接线分散在 explorer-ops.js 与 main.js，单测无法派发真实键盘事件，按项目惯例钉住。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -52,10 +53,13 @@ test('Ctrl+Z/Y 在文件树焦点时改走 explorerOps，不让编辑器撤销',
     assert.match(router, /function isExplorerUndoTarget\(\)[\s\S]*?explorer\.hasFocus\(\)/);
     const handler = `function handleExplorerUndoKey(e: KeyboardEvent) {`;
     assert.ok(norm(router).includes(norm(handler)), '应有文件树快捷键统一入口');
-    const main = read('main.ts') + read('editor/undo-guard.ts');
-    // 撤销 / 重做走快捷键风格查表（core/keymap.js），命中条件在表里
-    assert.match(main, /keymap\.is\(kb, 'edit\.undo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;\s*if \(handleExplorerUndoKey\(e\)\) return;/);
-    assert.match(main, /keymap\.is\(kb, 'edit\.redo'\)\) \{\s*if \(isPlainTextUndoTarget\(\)\) return;\s*if \(handleExplorerUndoKey\(e\)\) return;/);
+    const main = readImpls(['main', 'global-keydown']) + read('editor/undo-guard.ts');
+    // 撤销 / 重做走快捷键风格查表（core/keymap.js），命中条件在表里；
+    // 让路顺序封装在 handleUndo：纯文本目标 → 文件树 → 文档。
+    assert.match(main, /deps\.keymap\.is\(kb, 'edit\.undo'\)\)\s*return handleUndo\(e, true\)/);
+    assert.match(main, /deps\.keymap\.is\(kb, 'edit\.redo'\)\)\s*return handleUndo\(e, false\)/);
+    assert.match(main, /function handleUndo\(e: any, undo: boolean\)[\s\S]{0,200}?isPlainTextUndoTarget\(\)\) return 'consumed';[\s\S]{0,160}?handleExplorerUndoKey\(e\)\) return 'consumed';/,
+        '撤销必须先让纯文本输入框、再让文件树，最后才动文档');
     // 捕获层（Ace 空栈回退）也必须让开文件树
     const capture = main.match(/window\.addEventListener\('keydown', \(e\) => \{\s*if \(!e\.ctrlKey \|\| e\.shiftKey \|\| e\.altKey\) return;[\s\S]*?\}, true\);/);
     assert.ok(capture, 'Ctrl+Z 捕获拦截器应存在');

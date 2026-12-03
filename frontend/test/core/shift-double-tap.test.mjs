@@ -1,6 +1,7 @@
 // 全局搜索「双击 Shift」判定护栏。
 // 纯逻辑层：用可注入的 now 精确驱动各种时序，不 sleep。
 // 接线层：源码断言 main.js 的 keydown 登记 / keyup 结算 / 文案，防漏接线和回退到旧的三击。
+import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -154,15 +155,16 @@ test('默认键位仍是 Shift，Escape 在默认实例里只是打断键（全�
 // —— 接线护栏 ——
 
 test('main.js：import + 每个 keydown 登记 + keyup 结算接线', () => {
-    const main = read('main.ts');
+    const main = readImpls(['main', 'global-keydown']);
     assert.match(main, /import \{createShiftDoubleTap\} from '\.\/core\/shift-double-tap\.ts';/);
     assert.match(main, /const shiftDoubleTap = createShiftDoubleTap\(\);/);
     // keydown 捕获层：无条件把事件喂给状态机，且注释点明"中间任意键清零"
-    // 事件参数现带类型注解 (e: any)，正则不绑写法
-    const kd = main.match(/window\.addEventListener\('keydown', \(e[^)]*\) => \{[\s\S]*?\}, \{capture: true\}\);/);
+    // 事件参数现带类型注解；分发体自 2026-12 起在 shell/global-keydown.ts，
+    // main.ts 只注册一个工厂返回的处理器。
+    const kd = main.match(/window\.addEventListener\('keydown', (?:\(e[^)]*\) => \{[\s\S]*?\}|[A-Za-z_$][\w$]*), \{capture: true\}\);/);
     assert.ok(kd, 'keydown 捕获监听应存在');
-    assert.match(kd[0], /shiftDoubleTap\.onKeyDown\(e\);/);
-    assert.ok(!/gsShiftCount|gsShiftAt/.test(kd[0]), '不得残留旧的三击计数变量');
+    assert.match(main, /deps\.shiftDoubleTap\.onKeyDown\(e\);[\s\S]{0,400}?e\.key === 'Shift'/, '每个 keydown 先喂状态机再判单独 Shift');
+    assert.ok(!/gsShiftCount|gsShiftAt/.test(main), '不得残留旧的三击计数变量');
     // keyup 捕获层：结算触发
     const ku = main.match(/window\.addEventListener\('keyup', \(e[^)]*\) => \{[\s\S]*?\}, \{capture: true\}\);/);
     assert.ok(ku, 'keyup 捕获监听应存在');
@@ -172,7 +174,7 @@ test('main.js：import + 每个 keydown 登记 + keyup 结算接线', () => {
 });
 
 test('文案统一为「双击 Shift」，不再出现「连按 3 次」', () => {
-    const main = read('main.ts');
+    const main = readImpls(['main', 'global-keydown']);
     const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'index.html'), 'utf8');
     // 菜单里的快捷键文案跟随当前风格（单一来源，不再写死）
     // 菜单项已迁 shell/menu-items.ts（MB8）
