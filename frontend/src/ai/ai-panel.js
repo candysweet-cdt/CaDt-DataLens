@@ -67,7 +67,7 @@ import {createAIToolRound} from './turn/ai-tool-round.ts';
 import {createAITurnStart} from './turn/ai-turn-start.ts';
 import {createAISkillScan} from './skills/ai-skill-scan.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady, sessionDrafts, workspaceDraftMap} from './session/ai-session-list-state.ts';
-import {buildGuardNotice} from './security/ai-wipeguard.ts';
+import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn, canSendMessage} from './session/ai-session-scope.ts';
 import {draftLSKey as aiDraftLSKey, wsDraftLSKey as aiWsDraftLSKey} from '../core/storage-keys.ts';
 import {formatSessionSearchResult, sessionLogDigest} from './session/ai-session-tools.ts';
@@ -137,7 +137,7 @@ import {
     formatMcpSourceLine,
     formatOcrOutput,
     formatTtsOutput,
-    normalizeExternalToolsConfig,
+    normalizeExternalToolsConfig, TTS_MAX_CHARS,
 } from './tools/ai-external-tools.ts';
 import {arrayBufferToBase64, isDirectAsrPath, transcodeAudioToWav16k} from './tools/ai-audio-transcode.ts';
 import {
@@ -7463,7 +7463,7 @@ async function requestApproval(session, toolMessage, info) {
             case 'text_to_speech': {
                 const text = aiTextOf(input.text).trim();
                 if (!text) throw new Error('朗读文本为空');
-                if ([...text].length > 5000) throw new Error('文本超过 5000 字符，请分段后再试');
+                if ([...text].length > TTS_MAX_CHARS) throw new Error('文本超过 ' + TTS_MAX_CHARS + ' 字符，请分段后再试');
                 const mode = externalModeOf('tts');
                 if (mode === 'off') throw new Error('语音合成未启用（应用页面 → 外部工具）');
                 const voice = input.voice === 'tide' ? 'tide' : 'stella';
@@ -14161,7 +14161,7 @@ async function requestApproval(session, toolMessage, info) {
             // 走不到这一层。取舍：宁可少投一次会话提醒（红条与运行日志照常写），也不引入
             // 「按会话记时间戳」的额外状态——它的失效方式是最多漏投一条告警，不是漏报。
             if (aiWorkspaceKey(sessionScopeRoot(currentSession())) === want) {
-                return Date.now() - wipeguardLastToolAt < 60000;
+                return Date.now() - wipeguardLastToolAt < WIPEGUARD_AI_ACTIVE_MS;
             }
             return false;
         },

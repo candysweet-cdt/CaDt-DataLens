@@ -24,7 +24,7 @@ export const WIPEGUARD_WINDOW_MS = 10 * 1000;       // 滚动窗口
 export const WIPEGUARD_DELETE_THRESHOLD = 40;        // 窗口内「净消失」阈值
 export const WIPEGUARD_SETTLE_MS = 1200;             // 超阈值后的确认延迟（等重建事件落地）
 export const WIPEGUARD_NOTIFY_COOLDOWN_MS = 2 * 60 * 1000; // 向会话投递告警的冷却（防刷屏 + 护上下文）
-export const WIPEGUARD_AI_ACTIVE_MS = 60 * 1000;     // AI 活跃窗口
+export const WIPEGUARD_AI_ACTIVE_MS = 60 * 1000;     // AI 活跃窗口（宿主 ai-panel 的 wipeguardIsAIActive 消费；2026-12-03 前那里写的是字面量 60000）
 export const WIPEGUARD_FINGERPRINT_DEBOUNCE_MS = 3 * 1000; // 指纹去抖
 export const WIPEGUARD_FINGERPRINT_INTERVAL_MS = 10 * 60 * 1000; // 周期校准
 // L3 定期状态快照的节拍（main.js 的 setInterval）：与 Go 侧 internal/wipeguard 的

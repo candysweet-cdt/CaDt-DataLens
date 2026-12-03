@@ -20,7 +20,7 @@ export const EXTERNAL_MODE_LABELS = {
 };
 
 export const OCR_TEXT_BUDGET = 40000;
-export const TTS_MAX_CHARS = 5000;
+export const TTS_MAX_CHARS = 5000;   // 单次朗读上限：text_to_speech 的执行体与工具描述都以此为准（2026-12-03 前执行体写的是字面量 5000）
 export const DEFAULT_PROVIDER_BASE_URL = 'https://api.deepseek.com/v1/tools';
 
 export function defaultExternalToolsConfig() {
