@@ -3,7 +3,7 @@
 // （卷只能经 cognition_edit 的 CAS 写）。入口条件可见：APP_PAGES 的 visibleWhen=aiCognition，
 // 开关翻转后的刷新由 main.js 的 settings-changed 订阅驱动（refreshCognitionPageIfVisible）。
 
-import {pageHeader, statusBadge, commandBar, filterChips, stateBlock, detailDrawer, copyButton, iconButton} from '../../app-pages/ui-kit.ts';
+import {pageHeader, statusBadge, commandBar, filterChips, stateBlock, detailDrawer, copyButton, iconButton} from '../../core/ui-kit.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 // drift 四态的页面措辞与解释（悬停提示）

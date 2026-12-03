@@ -7,7 +7,7 @@
 // 配置读写走 Go（WebToolsConfigGet / Save / ClearKey）。
 import {createInput, createSelect, createSwitch} from '../core/form-controls.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
-import {pageHeader, statusBadge, stateBlock} from '../app-pages/ui-kit.ts';
+import {pageHeader, statusBadge, stateBlock} from '../core/ui-kit.ts';
 import {
     DEFAULT_PROVIDER_BASE_URL,
     EXTERNAL_CAPABILITIES,

@@ -15,13 +15,6 @@
       "reason": "存量：待收窄"
     },
     {
-      "key": "settings/activity-pane.ts|../app-pages/ui-kit.ts",
-      "rule": "R2",
-      "from": "settings",
-      "to": "app-pages",
-      "reason": "同层跨区：设置页跳应用页面，待改经 deps 注入"
-    },
-    {
       "key": "settings/settings-pane-external-tools.ts|../ai/tools/ai-desktop-control.ts",
       "rule": "R1",
       "from": "settings",
@@ -36,25 +29,11 @@
       "reason": "存量：待收窄"
     },
     {
-      "key": "settings/settings-pane-external-tools.ts|../app-pages/ui-kit.ts",
-      "rule": "R2",
-      "from": "settings",
-      "to": "app-pages",
-      "reason": "同层跨区：设置页跳应用页面，待改经 deps 注入"
-    },
-    {
       "key": "settings/settings-pane-new-file-menu.ts|../explorer/new-file-menu.ts",
       "rule": "R2",
       "from": "settings",
       "to": "explorer",
       "reason": "存量：待收窄"
-    },
-    {
-      "key": "settings/settings-pane-patches.ts|../app-pages/ui-kit.ts",
-      "rule": "R2",
-      "from": "settings",
-      "to": "app-pages",
-      "reason": "同层跨区：设置页跳应用页面，待改经 deps 注入"
     },
     {
       "key": "settings/settings-pane-run.ts|../terminal/run.ts",

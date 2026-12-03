@@ -10,11 +10,11 @@
 // - 页面级浮层（detailDrawer）经 overlay-stack 注册，Esc 由栈序分发，不自挂全局监听。
 // - 颜色只用主题变量（--panel2/--border/--text/--muted/--accent/--on-accent/--green/--red/--warn）。
 
-import {createInput} from '../core/form-controls.ts';
-import {copyTextToClipboard} from '../core/clipboard.ts';
-import {randomIdSuffix} from '../core/id.ts';
-import {iconSvg} from '../core/icons.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
+import {createInput} from './form-controls.ts';
+import {copyTextToClipboard} from './clipboard.ts';
+import {randomIdSuffix} from './id.ts';
+import {iconSvg} from './icons.ts';
+import {overlayStack} from './overlay-stack.ts';
 
 /**
  * 页头：标题 + 一句话说明 + 右侧主操作区。
@@ -218,7 +218,7 @@ export function detailDrawer(o: { title?: string; onClose?: () => void; content?
 }
 
 // 完整时间 / 相对时间：统一到 core/humanize.js，这里 re-export 供应用页面沿用。
-export {formatFullTime, relativeTime} from '../core/humanize.ts';
+export {formatFullTime, relativeTime} from './humanize.ts';
 
 /**
  * 复制按钮：点击把 text 写入剪贴板并 flash 反馈。

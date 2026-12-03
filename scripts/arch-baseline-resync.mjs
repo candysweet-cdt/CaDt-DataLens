@@ -57,8 +57,10 @@ const r = runArchCheck();
 
 // 新增违规按「文件 + 目标文件」建索引（spec 字符串会随搬家改变，索引不能用它）
 const key2 = (file, target) => `${posix(file)}|${target}`;
+// 对齐目标是「当前仍然违规的全部边」而不是 r.fresh：没搬过的边本来就在基线里，
+// 用 fresh 会把它们全判成「已合规」而误删（第一次跑就这么错过，25 条被清空）。
 const freshIndex = new Map();
-for (const v of r.fresh) freshIndex.set(key2(v.file, targetOf(v.file, v.spec)), v);
+for (const v of r.violations) freshIndex.set(key2(v.file, targetOf(v.file, v.spec)), v);
 
 const kept = [];
 const dropped = [];

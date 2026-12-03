@@ -9,7 +9,7 @@
 // 渲染思路）+ 整行可点打开补丁视图。分页在前端做（Go PatchList 一次取足够多），不改后端契约。
 
 import {createInput, createSelect} from '../core/form-controls.ts';
-import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, iconButton, detailDrawer} from '../app-pages/ui-kit.ts';
+import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, iconButton, detailDrawer} from '../core/ui-kit.ts';
 
 // 状态徽标：文案与色调（tone 决定 CSS class）。未知状态按「未应用」展示原文更保险，
 // 但索引只会有这几种，多余的走 default 兜底。
