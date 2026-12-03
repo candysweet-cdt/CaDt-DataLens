@@ -53,15 +53,13 @@ const BASELINE = new Map([
     ['ai/tools/ai-tool-cards.ts|AIToolCardsDeps|thinkFoldState',
         '✅只读：只 .get(thinkKey) 恢复折叠态，写入在宿主'],
     // ai-agent-view 的 subAgentTranscripts 走 extras（不是 AIAgentViewDeps 字段），故不登记
-    ['ai/chat/ai-ask-cards.ts|AIAskCardsDeps|askDrafts',
-        '⚠待收编：模块 .get/.set 草稿（71/83 行）。宿主持表是为了面板刷新后草稿不丢，'
-        + '收编方向是搬进 ask-cards 自持 + 暴露快照，届时删除本条'],
-    ['ai/chat/ai-patch-card.ts|AIPatchCardDeps|pendingApprovals',
-        '⚠待收编：模块 .set 登记待审批条目（73 行）。审批表本身是宿主状态（20 处读写），'
-        + '收编需连同权限链一起，暂登记'],
-    ['ai/session/ai-session-list.ts|AISessionListDeps|renderWindows',
-        '⚠待收编：模块 .set 渲染窗口（326 行）。窗口状态与宿主 re-render 共管，'
-        + '收编方向是搬进 session-list 自持，届时删除本条'],
+    // ---- 2026-12-03 收编：三条 ⚠ 全部落地，只留下面这些说明作为决策记录 ----
+    // · askDrafts：表搬进 ai/chat/ai-ask-cards.ts 自持，宿主经 draftAnswersOf / dropDraft 读写。
+    // · patch-card 的 pendingApprovals：表仍归宿主（审批通道 20 处读写），但补丁卡不再拿到整张表，
+    //   只借 `registerPending(key, entry)` 一个写口——它本来也只做 .set。
+    // · session-list 的 renderWindows：同款处理，收成 `setRenderWindow(sessionId, state)` 写口；
+    //   表与宿主 re-render（renderWindowState / loadEarlierMessages / 大纲控制器）共管，不归模块。
+    // 判据：**模块要的是「登记一条 / 设置一格」，不是「整张表」时，收成函数而不是搬表。**
 ]);
 
 function walk(dir, out) {

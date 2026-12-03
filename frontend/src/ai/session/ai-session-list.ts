@@ -69,8 +69,12 @@ export {
 export type AISessionListDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    /** 窗口列表状态表（Map，**不是**渲染函数——名字带 render 前缀但装的是一张表）。 */
-    renderWindows: Map<any, any>;
+    /**
+     * 设置某个会话的渲染窗口（{start, len}）。**不是表**：窗口状态与宿主 re-render 共管
+     * （宿主 renderWindowState / loadEarlierMessages / 大纲控制器都读写它），所以这里只收
+     * 一个写口——2026-12-03 把原来的 `renderWindows: Map` 收成这个窄函数。
+     */
+    setRenderWindow: (sessionId: any, state: any) => void;
     aiWorkspaceKey: (...args: any[]) => any;
     aiWorkspaceName: (...args: any[]) => any;
     archiveSession: (...args: any[]) => any;
@@ -323,7 +327,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
     function jumpToMessage(session: any, index: any) {
         if (!session || index < 0 || index >= (session.messages || []).length) return;
         setStickBottom(false);
-        ctx.renderWindows.set(session.id, {start: Math.max(0, index - 3), len: session.messages.length});
+        ctx.setRenderWindow(session.id, {start: Math.max(0, index - 3), len: session.messages.length});
         if (currentSession() === session) ctx.ui.renderMessages(true);
         setTimeout(() => {
             if (!el.messages) return;

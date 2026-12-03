@@ -160,6 +160,9 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const currentScopeOf = ctx.currentScopeOf;
     const decideApproval = ctx.decideApproval;
     const pendingApprovals = ctx.pendingApprovals;
+    // 补丁卡只借「登记一条」这个写口，不拿整张审批表（2026-12-03 收编）：
+    // 表是宿主审批通道（写 / 命令 / 动作 / worktree / 编排共用），本模块只用 .get 查一条。
+    const registerPendingApproval = (key: any, entry: any) => { pendingApprovals.set(key, entry); };
     const currentPendingApprovalEntry = ctx.currentPendingApprovalEntry;
     const currentPendingAskEntry = ctx.currentPendingAskEntry;
     const currentPendingEnvEntry = ctx.currentPendingEnvEntry;
@@ -191,7 +194,8 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     // TODO(依赖倒置 P1)：createAIPatchCard 需要的 notifyWaiting, openPath, persistSessions, refreshToolWrap, renderSessionList
     // 不在本模块的 Deps 里——patch-card 的五项宿主动作，takeover 的 Deps 未包含。
     // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
-    const patchCards = createAIPatchCard(ctx as any, {
+    // 审批登记口单独补：patch-card 不再持有审批表（2026-12-03 收编），只借这一个写口。
+    const patchCards = createAIPatchCard({...ctx, registerPending: registerPendingApproval} as any, {
         updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args),
     });
     // TODO(依赖倒置 P1)：createAIAskCards 需要的 askCountdownText, askDrafts, decideEnvCreation, skipAsk 等 6 项
@@ -219,6 +223,10 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const askTakeoverKey: typeof askCards.askTakeoverKey = (...args) => askCards.askTakeoverKey(...args);
     const renderEnvAskTakeover: typeof askCards.renderEnvAskTakeover = (...args) => askCards.renderEnvAskTakeover(...args);
     const renderAskTakeover: typeof askCards.renderAskTakeover = (...args) => askCards.renderAskTakeover(...args);
+    // 提问草稿表在 ask-cards 自持（2026-12-03 收编）：宿主结算时要读已答、清草稿，
+    // 走这两个方法而不是拿 Map。
+    const askDraftAnswersOf: typeof askCards.draftAnswersOf = (...args) => askCards.draftAnswersOf(...args);
+    const dropAskDraft: typeof askCards.dropDraft = (...args) => askCards.dropDraft(...args);
 
     function renderApprovalTakeover(entry: any) {
         if (entry && entry.approval && entry.approval.kind === 'orchestration') {
@@ -1164,5 +1172,8 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         renderAskTakeover,
         renderPlanTakeover,
         updateComposerTakeover,
+        // 提问草稿（ask-cards 自持）的两个口：结算时取已答 / 清草稿
+        askDraftAnswersOf,
+        dropAskDraft,
     };
 }

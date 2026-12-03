@@ -20,7 +20,6 @@ const ASK_PLAY_SVG = iconSvg('play');
 export type AIAskCardsDeps = {
     AI_CHEVRON_SVG: any;
     askCountdownText: (...args: any[]) => any;
-    askDrafts: Map<any, any>;
     decideEnvCreation: (...args: any[]) => any;
     el: any;
     skipAsk: (...args: any[]) => any;
@@ -31,7 +30,11 @@ export type AIAskCardsDeps = {
 export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
     const el = ctx.el;
     const decideEnvCreation = ctx.decideEnvCreation;
-    const askDrafts = ctx.askDrafts;
+    // 提问草稿（序号 / 收起态 / 焦点 / 已选答案）由本模块自持：
+    // 2026-12-03 从宿主搬进来（deps-container-guard 的「待收编」清单）。宿主仍需要一个
+    // 「结算时取已答、清草稿」的口，所以对外暴露 draftAnswersOf / dropDraft 两个方法，
+    // 而不是把 Map 传进传出的——表只属于提问卡，别的域要读就走方法。
+    const askDrafts = new Map();
     const askCountdownText = ctx.askCountdownText;
     const toggleAskPause = ctx.toggleAskPause;
     const skipAsk = ctx.skipAsk;
@@ -82,6 +85,29 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         };
         askDrafts.set(key, draft);
         return draft;
+    }
+
+    /** 结算时取回草稿里「用户实际已作答」的题（超时保留草稿的唯一入口）。 */
+    function draftAnswersOf(entry: any) {
+        const key = askTakeoverKey(entry);
+        const draft = askDrafts.get(key);
+        const draftAnswers = draft && Array.isArray(draft.answers) ? draft.answers : [];
+        return entry.ask.questions.map((question: any, qi: number) => {
+            const picked = draftAnswers[qi];
+            const hasDraft = picked && ((Array.isArray(picked.selected) && picked.selected.length)
+                || (picked.custom && String(picked.custom).trim()));
+            if (!hasDraft) return null;
+            return {
+                id: question.id,
+                selected: Array.isArray(picked.selected) ? [...picked.selected] : [],
+                custom: picked.custom || '',
+            };
+        });
+    }
+
+    /** 结算 / 取消 / 跳过时丢弃草稿（避免同一 toolCallId 复用旧进度）。 */
+    function dropDraft(key: string) {
+        askDrafts.delete(key);
     }
 
 // ===== env 询问接管 =====
@@ -455,5 +481,5 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         el.takeover.appendChild(bar);
     }
 
-    return {askTakeoverKey, renderEnvAskTakeover, renderAskTakeover};
+    return {askTakeoverKey, renderEnvAskTakeover, renderAskTakeover, draftAnswersOf, dropDraft};
 }

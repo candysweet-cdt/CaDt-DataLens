@@ -220,7 +220,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //   ③ 自动会话标题队列（titleJobs/titleAttempts/pending 自持）→ session/ai-auto-title.ts  −96
 //   ④ 生图/视频执行体（无状态流程）→ gen/ai-gen-tool.ts（switch 与插桩顺序留主文件）      −198
 // 四例都配了行为测试（合计 0 → 52 例），基线随之下调以锁住收成。
-const PANEL_BASELINE_LINES = 16547;
+// 16547 → 16535（2026-12-03 依赖倒置收编三条 ⚠）：提问草稿表搬进 ai-ask-cards 自持、
+// patch-card 的审批表与 session-list 的窗口表各收成一个写口（详见 deps-container-guard 的说明）。
+const PANEL_BASELINE_LINES = 16535;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

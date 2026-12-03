@@ -74,9 +74,13 @@ test('ctx 注入：toggleAskPause 传给提问卡模块', () => {
 });
 
 test('超时保留草稿：抽取草稿答案，已答保留、未答才套推荐项/交 AI', () => {
-    const draft = fnBody(panel, 'function askDraftAnswersOf(entry)', 'function handleAskTimeout');
-    assert.match(draft, /askDrafts\.get\(key\)/, '从 askDrafts 取草稿');
+    // 草稿表已搬进 ask-cards 自持（2026-12-03）：取草稿的逻辑随之进模块，宿主只是转发。
+    const cardsSrc = cards;
+    const draft = fnBody(cardsSrc, 'function draftAnswersOf(entry: any)', 'function dropDraft');
+    assert.match(draft, /askDrafts\.get\(key\)/, '从模块自持的 askDrafts 取草稿');
     assert.match(draft, /hasDraft/, '判定是否作答');
+    const forward = fnBody(panel, 'function askDraftAnswersOf(entry)', 'function handleAskTimeout');
+    assert.match(forward, /takeoverMod\.askDraftAnswersOf\(entry\)/, '宿主转发到提问卡模块');
     const timeout = fnBody(panel, 'function handleAskTimeout(entry)', 'function setupAskTimer');
     assert.match(timeout, /askDraftAnswersOf\(entry\)/, '超时读取草稿');
     assert.match(timeout, /if \(draftAnswers\[qi\]\) return draftAnswers\[qi\]/, '已答优先');

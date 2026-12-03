@@ -21,7 +21,12 @@ export type AIPatchCardDeps = {
     getApprovalTakeoverKey: (...args: any[]) => any;
     notifyWaiting: (...args: any[]) => any;
     openPath: (...args: any[]) => any;
-    pendingApprovals: Map<any, any>;
+    /**
+     * 登记一条待审批（真实现是宿主 `pendingApprovals.set(key, entry)`）。
+     * 2026-12-03 收成函数：审批表是宿主的审批通道（写 / 命令 / 动作 / worktree / 编排共用，
+     * 20 处读写），补丁卡只是其中一个登记方，不该拿到整张表。
+     */
+    registerPending: (key: any, entry: any) => void;
     persistSessions: (...args: any[]) => any;
     setApprovalTakeoverCollapsed: (...args: any[]) => any;
     setApprovalTakeoverKey: (...args: any[]) => any;
@@ -32,7 +37,8 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
     const openPath = ctx.openPath;
     const persistSessions = ctx.persistSessions;
     const decideApproval = ctx.decideApproval;
-    const pendingApprovals = ctx.pendingApprovals;
+    // 登记入口（宿主审批通道的写口）——本模块不持有审批表
+    const registerPending = ctx.registerPending;
     const getApprovalTakeoverKey = ctx.getApprovalTakeoverKey;
     const setApprovalTakeoverKey = ctx.setApprovalTakeoverKey;
     const getApprovalTakeoverCollapsed = ctx.getApprovalTakeoverCollapsed;
@@ -70,7 +76,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         ctx.ui.refreshToolWrap(session, toolMessage);
         const key = toolMessage.toolCallId || aiNowId('patch-');
         const entry = {session, toolMessage, resolve: null, approval};
-        pendingApprovals.set(key, entry);
+        registerPending(key, entry);
         updateComposerTakeover(true);
         ctx.ui.renderSessionList();
         if (notifyWaiting) {

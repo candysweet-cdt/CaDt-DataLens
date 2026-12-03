@@ -30,7 +30,7 @@ const BASELINES = {
     'gen/ai-gen-model.ts': {keys: 1, render: 0, sibling: 0},
     'settings/ai-model-settings.ts': {keys: 15, render: 0, sibling: 0},
     'agent/ai-head-hud.ts': {keys: 14, render: 1, sibling: 0},
-    'chat/ai-ask-cards.ts': {keys: 8, render: 0, sibling: 0},
+    'chat/ai-ask-cards.ts': {keys: 7, render: 0, sibling: 0},
     'agent/ai-agent-settings.ts': {keys: 8, render: 0, sibling: 0},
     'settings/ai-cognition-page.ts': {keys: 5, render: 0, sibling: 0},
     'session/ai-session-insight.ts': {keys: 18, render: 0, sibling: 0},

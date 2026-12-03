@@ -1149,7 +1149,8 @@ export function createAIPanel(options) {
     // （ai/tool-cards 的 toolFoldState、ai-changes-ui 的 changesSummaryFold）。
     const pendingAsks = new Map();
     const pendingEnvCreations = new Map();
-    const askDrafts = new Map();
+    // 提问草稿表已随提问卡迁进 ai/chat/ai-ask-cards.ts 自持（2026-12-03 收编）：
+    // 宿主结算时经 takeoverMod.askDraftAnswersOf / dropAskDraft 两个方法读写，不再持有 Map。
     // 系统接管（应用发起、模型不可见）：与 ask / 审批共用 composer 位置，但结算只回给调用方，
     // 不生成任何喂回模型的消息。onChange 只做 UI 收敛，运行时才取后面的渲染函数。
     const systemTakeoverHost = createSystemTakeoverHost({
@@ -2845,7 +2846,8 @@ export function createAIPanel(options) {
         sessionFilterBtn,
         sessionFilterRow,
         sessionFilterInput,
-        renderWindows,
+        // 只露「设渲染窗口」一个写口：表本身与宿主 re-render 共管，不给模块拿 Map
+        setRenderWindow: (sessionId, state) => { renderWindows.set(sessionId, state); },
         streams,
         backend,
         // 支线对话（阶段 F）与会话信箱（阶段 H）：构造在本模块之后，惰性转发
@@ -7121,7 +7123,7 @@ async function requestApproval(session, toolMessage, info) {
 
 
     function removeAskDraft(key) {
-        askDrafts.delete(key);
+        takeoverMod.dropAskDraft(key);
     }
 
 
@@ -7177,23 +7179,10 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
-    // 超时前用户可能已点选/自填了部分题但没点「提交回答」。草稿只存在 askDrafts，
+    // 超时前用户可能已点选/自填了部分题但没点「提交回答」。草稿只存在提问卡模块内部，
     // 结算时先取回：已答的题保留用户答案，未答的题才交给推荐项/AI，避免整卡覆盖。
     function askDraftAnswersOf(entry) {
-        const key = (entry.toolMessage && entry.toolMessage.toolCallId) || entry.key;
-        const draft = askDrafts.get(key);
-        const draftAnswers = draft && Array.isArray(draft.answers) ? draft.answers : [];
-        return entry.ask.questions.map((question, qi) => {
-            const picked = draftAnswers[qi];
-            const hasDraft = picked && ((Array.isArray(picked.selected) && picked.selected.length)
-                || (picked.custom && String(picked.custom).trim()));
-            if (!hasDraft) return null;
-            return {
-                id: question.id,
-                selected: Array.isArray(picked.selected) ? [...picked.selected] : [],
-                custom: picked.custom || '',
-            };
-        });
+        return takeoverMod.askDraftAnswersOf(entry);
     }
 
     function handleAskTimeout(entry) {
@@ -14250,7 +14239,6 @@ async function requestApproval(session, toolMessage, info) {
         positionOverlays,
         pendingApprovals,
         getOrchestrationApproval: (toolMessage) => (toolMessage && orchestrationApprovals.get(toolMessage.toolCallId)) || null,
-        askDrafts,
         AI_CHEVRON_SVG,
         renderMarkdown,
         // 惰性转发：渲染别名构造于本模块之后（工具卡 / 消息队列互引）
