@@ -940,7 +940,12 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(lease, /function releaseLeaseNow\(sessionId: string\)[\s\S]{0,900}releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
     assert.match(src, /const retryAnchor = userMessage \? \{[\s\S]{0,500}retryAfter: retryAnchor/);
     assert.match(flowMod, /const sameTurn = anchor\.mid[\s\S]{0,500}if \(!sameTurn\) return;/);
-    assert.match(src, /handleToolRound\(current, calls, argErrors\)[\s\S]{0,500}finishStreamError\(message, current\)/);
+    // B8：ai-done 的 case 体（工具批次异常 → 统一错误收尾）迁进 ai-stream-event-handlers.ts。
+    // 断言关心的仍是「工具批次抛错必须走统一收尾，释放流与租约」，所以按新位置读——
+    // 留在这里用旧正则就是对主文件的文本锚定失效（见 .cadt/memory/guard-text-scan-vs-di.md）。
+    const handlersSrc = readFileSync(new URL('../../../src/ai/chat/ai-stream-event-handlers.ts', import.meta.url), 'utf8');
+    assert.match(handlersSrc, /handleToolRound\(current, calls, argErrors\)[\s\S]{0,600}finishError\(message, current\)/,
+        '工具批次异常必须走统一错误收尾（释放流与租约）');
     assert.match(lease, /Promise\.resolve\(\)\.then\(\(\) => backend\.AISessionLeaseRelease\(id\)\)/);
     assert.match(lease, /function releaseTurnLease\(sessionId: string, onReleased\?: \(\) => void\)/);
     assert.match(flowMod, /(?:deps\.)?lease\.releaseTurn\(current\.sessionId, resumeTarget\)/);

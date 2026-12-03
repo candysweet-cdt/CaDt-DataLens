@@ -191,6 +191,10 @@ const BASELINES = {
     'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
     // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
     'compose/tools-factory.ts': {keys: 48, render: 0, sibling: 0},
+    // B8 handleEvent 薄化：8 个流式事件的处理体从 switch 迁到这里。7 个顶层端口
+    // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
+    // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。
+    'chat/ai-stream-event-handlers.ts': {keys: 7, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

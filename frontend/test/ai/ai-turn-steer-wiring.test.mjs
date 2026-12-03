@@ -263,8 +263,11 @@ test('插话可见性：会话滑轨列出插话（同轮号 + 标记），回�
 });
 
 test('ai-done：stop + pending steer 时新建 assistant 续轮，不复用已完成消息', () => {
-    const done = sliceBetween(panel, "case 'ai-done': {", "case 'ai-error':");
-    const branchStart = done.indexOf('queueMod.hasSteer(current.sessionId)');
+    // B8：ai-done 的 case 体迁到 ai/chat/ai-stream-event-handlers.ts 的 onDone。断言关心的仍是
+    // 「续轮必须新建占位、已停止的流不许复活」，所以按新位置读，并抹掉 deps 端口前缀再匹配。
+    const done = sliceBetween(read('../../src/ai/chat/ai-stream-event-handlers.ts'), 'function onDone(', 'function onError(')
+        .replace(/deps\.[a-zA-Z]+\./g, '');
+    const branchStart = done.indexOf('hasSteer(current.sessionId)');
     assert.notEqual(branchStart, -1, 'ai-done 缺少 pending steer 续轮分支');
     const startRoundAt = done.indexOf('startRound(current);', branchStart);
     assert.notEqual(startRoundAt, -1, '续轮分支必须调用 startRound');

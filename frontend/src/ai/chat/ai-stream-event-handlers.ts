@@ -1,0 +1,253 @@
+// ai-stream-event-handlers.ts：流式事件的 case 处理体（ai-retry / ai-queue / ai-param-adjust /
+// ai-chunk / ai-think / ai-toolcall / ai-done / ai-error）。ai-panel.js 的 handleEvent 只留
+// 前置认领链（param-adjust 状态栏兜底 → 分类器 → 标题 → 压缩 → 子代理压缩 → 子代理 → 找 stream）
+// 与查表分发，顺序一字不动——插桩顺序是安全语义，不是重构对象。
+//
+// 每个 handler 拿到的 current 就是 roundId 命中的那条流：只改它自己的字段，不碰别的会话，
+// 也不持任何宿主状态（想要宿主能力一律经 deps 端口）。
+// 纯函数（markFirstToken / commitThinkTime / commitRoundTiming / resolveTruncation /
+// inspectToolArguments / toolArgsErrorText / aiTextOf）直接 import，不进 deps。
+import {aiTextOf} from '../core/ai-constants.ts';
+import {inspectToolArguments} from '../tools/ai-tool-args.ts';
+import {toolArgsErrorText} from '../panel/pure-format.ts';
+import {commitRoundTiming, commitThinkTime, markFirstToken} from '../panel/pure-metrics.ts';
+import {resolveTruncation, truncatedNotice} from './ai-truncation.ts';
+
+// 重试 / 排队提示条：**归属轮次由宿主在分发前写进 noteRouteTarget**（handleEvent 里那行
+// `noteRouteTarget = current`），模块只下指令，所以 show / clear 一律针对那条流而不是当前会话。
+export type StreamNotesPort = {
+    showRetry: (payload: any) => void;
+    showQueue: (payload: any) => void;
+    clearRetry: () => void;
+    clearQueue: () => void;
+};
+
+// 会话事实读口（无写口）：当前查看会话 / 按 id 查 / 模型与条目解析 / 面板是否可见。
+export type StreamSessionsPort = {
+    current: () => any;
+    byId: (id: string) => any;
+    profileOf: (session: any) => any;
+    entryOf: (session: any) => any;
+    isOpen: () => boolean;
+};
+
+// 宿主渲染点：模块只报「该刷什么」，画到哪个节点由宿主决定。
+export type StreamUiPort = {
+    showNote: (text: string, isError?: boolean) => void;
+    noteForSession: (sessionId: string, text: string, isError?: boolean) => void;
+    updateAssistant: (wrap: any, assistant: any, streaming: boolean, opts: any) => void;
+    renderMessages: (keepScroll?: boolean) => void;
+    setStreaming: () => void;
+};
+
+// 回合引擎（ai/turn/* 的入口）：流收尾 / 续轮 / 工具批次 / 循环守卫 / 服务端降档。
+export type StreamTurnPort = {
+    finish: (stream: any) => void;
+    finishError: (message: string, stream: any) => void;
+    startRound: (stream: any) => void;
+    scheduleRender: (stream: any) => void;
+    reportUsage: (sessionId: string, assistant: any) => void;
+    newAssistantMessage: (profile: any, entry: any) => any;
+    handleToolRound: (stream: any, calls: any[], argErrors: any) => any;
+    retryTruncated: (stream: any, payload: any) => boolean;
+    cancelLoopGuard: (stream: any, reason: string) => void;
+    handleParamAdjust: (stream: any, payload: any, onScreen: boolean) => void;
+    handleThinkLoopGuard: (stream: any, delta: string, onScreen: boolean) => void;
+};
+
+// 依赖形状口径与 ai/turn/* 一致：A 真端口 / B 状态读口 / D UI 通知 / E 兄弟域小契约。
+// 平铺是 28 项能力，按「同一件事」收成 7 个顶层键（deps-shape 的棘轮按顶层键记）。
+export type StreamEventHandlersDeps = {
+    sessions: StreamSessionsPort;
+    persistSessions: () => void;
+    ui: StreamUiPort;
+    notes: StreamNotesPort;
+    turn: StreamTurnPort;
+    queue: {hasSteer: (sessionId: string) => boolean};
+    // 消息区容器：ai-done 要按消息下标找回「正在屏上」的那张 assistant 卡片刷一次。
+    el: {messages: HTMLElement};
+};
+
+export type StreamEventHandler = (current: any, payload: any, onScreen: boolean) => void;
+export type StreamEventHandlers = Record<string, StreamEventHandler>;
+
+export function createStreamEventHandlers(deps: StreamEventHandlersDeps): StreamEventHandlers {
+    function onRetry(_current: any, payload: any) {
+        deps.notes.showRetry(payload);
+    }
+
+    function onQueue(_current: any, payload: any) {
+        deps.notes.showQueue(payload);
+    }
+
+    function onParamAdjust(current: any, payload: any, onScreen: boolean) {
+        deps.turn.handleParamAdjust(current, payload, onScreen);
+    }
+
+    function onChunk(current: any, payload: any) {
+        if (!payload.delta) return;
+        deps.notes.clearRetry(); deps.notes.clearQueue();
+        markFirstToken(current);
+        current.assistant.content += payload.delta;
+        deps.turn.scheduleRender(current);
+    }
+
+    function onThink(current: any, payload: any, onScreen: boolean) {
+        if (!payload.delta) return;
+        deps.notes.clearRetry(); deps.notes.clearQueue();
+        markFirstToken(current);
+        if (!current.thinkStartedAt) current.thinkStartedAt = Date.now();
+        current.assistant.reasoning += payload.delta;
+        deps.turn.handleThinkLoopGuard(current, payload.delta, onScreen);
+        deps.turn.scheduleRender(current);
+    }
+
+    function onToolCall(current: any, payload: any) {
+        markFirstToken(current);
+        const index = Number(payload.index) || 0;
+        let call = current.toolCalls.get(index);
+        if (!call) {
+            call = {id: '', name: '', arguments: ''};
+            current.toolCalls.set(index, call);
+        }
+        if (payload.callId) call.id = payload.callId;
+        if (payload.name) call.name = payload.name;
+        if (payload.argsDelta) call.arguments += payload.argsDelta;
+        // 流式期间就把工具调用亮出来（写大文件时不再像卡住，参数增量可见）
+        if (call.name) deps.turn.scheduleRender(current);
+    }
+
+    function onDone(current: any, payload: any, onScreen: boolean) {
+        deps.notes.clearRetry(); deps.notes.clearQueue();
+        // 本轮思考已结束：挂起的循环确认卡没有继续等待的意义。
+        deps.turn.cancelLoopGuard(current, 'round-ended');
+        if (current.renderTimer) {
+            clearTimeout(current.renderTimer);
+            current.renderTimer = 0;
+        }
+        commitRoundTiming(current);
+        current.assistant.statusCode = Number(payload.statusCode) || 0;
+        // 结束原因随消息落盘：没有它，「被截断」与「模型写完了」事后完全无法区分
+        // （2026-11-21 排查 hy4-flash-free 停在 SVG 围栏前时的直接障碍）。
+        current.assistant.finishReason = aiTextOf(payload.finishReason) || 'stop';
+        if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
+        if (payload.usage) {
+            current.assistant.usage = payload.usage;
+            // 工具轮会直接 return（不经过 finishStream），每轮都要上报；
+            // 幂等键是 sessionId+消息 ts，finishStream 再报一次也只是 upsert
+            deps.turn.reportUsage(current.sessionId, current.assistant);
+        }
+        if (payload.finishReason === 'stopped') {
+            current.assistant.status = 'stopped';
+            deps.turn.finish(current);
+            return;
+        }
+        const argErrors = new Map();
+        const calls = [...current.toolCalls.values()]
+            .filter((call: any) => call.name)
+            .map((call: any, index: number) => {
+                const check = inspectToolArguments(call.arguments);
+                const id = call.id || ('call_' + current.roundNo + '_' + index);
+                if (!check.valid && !check.repaired) {
+                    argErrors.set(id, toolArgsErrorText(call.name, call.arguments));
+                }
+                return {id, name: call.name, arguments: check.text};
+            });
+        if (payload.finishReason === 'tool' && calls.length) {
+            current.assistant.status = 'done';
+            current.assistant.toolCalls = calls;
+            const session = deps.sessions.byId(current.sessionId);
+            const idx = session ? session.messages.indexOf(current.assistant) : -1;
+            const wrap = idx >= 0 && onScreen ? deps.el.messages.querySelector('.ai-msg.assistant[data-ai-idx="' + idx + '"]') : null;
+            if (wrap) deps.ui.updateAssistant(wrap, current.assistant, false, {session});
+            deps.turn.handleToolRound(current, calls, argErrors)
+                .catch((e: any) => {
+                    // 批次外的意外（组装/收尾阶段抛错）：必须走统一错误收尾，释放流与租约。
+                    const message = '工具批次执行异常：' + String((e && e.message) || e);
+                    deps.turn.finishError(message, current);
+                    // noteForSession 而不是 showNote：批次可能属于后台会话，往当前消息区
+                    // 塞提示会串台。同上，原 `notify` 是未声明引用（还被 try/catch 吞掉）。
+                    try { deps.ui.noteForSession(current.sessionId, message, true); } catch (e2) {}
+                });
+            return;
+        }
+        // 空回复兜底：模型偶发返回 finishReason=stop 且无任何内容（ask_user 回答后
+        // 的续轮尤其常见）。移除空 assistant 自动重试一轮，而不是静默「已完成」。
+        if (payload.finishReason === 'stop' && !calls.length &&
+            !String(current.assistant.content || '').trim() &&
+            !String(current.assistant.reasoning || '').trim() &&
+            !current.emptyRetried) {
+            const session = deps.sessions.byId(current.sessionId);
+            if (session) {
+                // 这条 assistant 马上被替换掉，先把它这一轮的 usage 记下来
+                deps.turn.reportUsage(current.sessionId, current.assistant);
+                const idx = session.messages.indexOf(current.assistant);
+                if (idx >= 0) session.messages.splice(idx, 1);
+                const profile = deps.sessions.profileOf(session);
+                const assistant = deps.turn.newAssistantMessage(profile, deps.sessions.entryOf(session));
+                session.messages.push(assistant);
+                current.assistant = assistant;
+                current.emptyRetried = true;
+                current.thinkStartedAt = 0;
+                current.firstTokenAt = 0;
+                current.roundStartedAt = Date.now();
+                if (onScreen) deps.ui.showNote('模型返回了空回复，已自动重试…');
+                deps.persistSessions();
+                if (deps.sessions.isOpen() && deps.sessions.current() === session) deps.ui.renderMessages(true);
+                deps.ui.setStreaming();
+                deps.turn.startRound(current);
+                return;
+            }
+        }
+        // no-tool final response 但还有 pending steer：本轮不结束——新建 assistant 占位，
+        // 下一次 startRound 在请求前 drain（方案 §5.4）。绝不能复用已完成的 assistant
+        // 继续写，否则新一轮正文会追加进上一条消息。空回复先走上面的自动重试（它也会 drain）。
+        if (!current.stopped && payload.finishReason === 'stop' && !calls.length && deps.queue.hasSteer(current.sessionId)) {
+            const session = deps.sessions.byId(current.sessionId);
+            if (session) {
+                commitThinkTime(current);
+                current.assistant.status = 'done';
+                const assistant = deps.turn.newAssistantMessage(deps.sessions.profileOf(session), deps.sessions.entryOf(session));
+                assistant.planMode = !!current.plan;
+                session.messages.push(assistant);
+                current.assistant = assistant;
+                current.thinkStartedAt = 0;
+                current.firstTokenAt = 0;
+                current.roundStartedAt = Date.now();
+                deps.persistSessions();
+                if (deps.sessions.isOpen() && deps.sessions.current() === session) {
+                    deps.ui.renderMessages(true);
+                    deps.ui.setStreaming();
+                }
+                deps.turn.startRound(current);
+                return;
+            }
+        }
+        // 截断提示：length = 打满输出预算；unknown = 上游只发 [DONE] 没给原因且正文
+        // 悬空收尾。标记落在消息上（随会话落盘），历史会话重开也看得到「继续」入口。
+        const truncKind = resolveTruncation(current.assistant.finishReason, current.assistant.content);
+        if (truncKind) {
+            current.assistant.truncated = truncKind;
+            if (onScreen) deps.ui.showNote(truncatedNotice(truncKind) + '——点回复末尾的「继续」可接着写。');
+        }
+        current.assistant.status = 'done';
+        deps.turn.finish(current);
+    }
+
+    function onError(current: any, payload: any) {
+        deps.notes.clearRetry(); deps.notes.clearQueue();
+        if (deps.turn.retryTruncated(current, payload)) return;
+        deps.turn.finishError(payload.message || '请求失败', current);
+    }
+
+    return {
+        'ai-retry': onRetry,
+        'ai-queue': onQueue,
+        'ai-param-adjust': onParamAdjust,
+        'ai-chunk': onChunk,
+        'ai-think': onThink,
+        'ai-toolcall': onToolCall,
+        'ai-done': onDone,
+        'ai-error': onError,
+    };
+}

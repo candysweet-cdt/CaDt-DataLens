@@ -80,8 +80,18 @@ test('事件按 roundId 路由后，提示的显示 / 清除针对命中的流',
     const body = slice('    function handleEvent(name, payload) {', 'function settleInterruptedTool');
     assert.match(body, /candidate\.roundId === payload\.id/, '事件必须按 roundId 精确路由');
     assert.match(body, /noteRouteTarget = current/, '路由命中的流必须交给提示函数，不能按当前会话兜底');
-    assert.match(body, /case 'ai-retry':[\s\S]*?showRetryNote\(payload\)/, 'ai-retry 未写流状态');
-    assert.match(body, /case 'ai-queue':[\s\S]*?showQueueNote\(payload\)/, 'ai-queue 未写流状态');
+    // B8：八个 name 的 case 体迁到 ai/chat/ai-stream-event-handlers.ts 的 handler 表，主文件只查表。
+    // 查表必须在上两行**之后**（提示条归属靠那条流），所以这里同时钉「查表位置 + 表项 + 宿主接线」。
+    assert.match(body, /noteRouteTarget = current;[\s\S]{0,400}streamHandlers\[name\][\s\S]{0,160}handler\(current, payload, onScreen\)/,
+        'handleEvent 必须在路由之后按 name 查表，并把命中的流与 onScreen 一起传下去');
+    const handlers = readFileSync(new URL('../../../src/ai/chat/ai-stream-event-handlers.ts', import.meta.url), 'utf8');
+    assert.match(handlers, /'ai-retry': onRetry,/, 'ai-retry 必须登记在 handler 表里');
+    assert.match(handlers, /function onRetry\([\s\S]{0,160}notes\.showRetry\(payload\)/, 'ai-retry 未写流状态');
+    assert.match(handlers, /'ai-queue': onQueue,/, 'ai-queue 必须登记在 handler 表里');
+    assert.match(handlers, /function onQueue\([\s\S]{0,160}notes\.showQueue\(payload\)/, 'ai-queue 未写流状态');
+    // 宿主侧接线：表里的 showRetry / showQueue 必须指向真正写 noteRouteTarget 的那条流的实现
+    assert.match(panel, /showRetry: \(payload\) => showRetryNote\(payload\)/, '宿主的 showRetry 端口接错了');
+    assert.match(panel, /showQueue: \(payload\) => showQueueNote\(payload\)/, '宿主的 showQueue 端口接错了');
 });
 
 // ---------- 抽取真实函数跑最小 DOM ----------
