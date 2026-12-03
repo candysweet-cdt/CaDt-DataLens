@@ -110,7 +110,7 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 77,
+        mutable: 63,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
@@ -197,7 +197,21 @@ export const SERVICE_TARGETS = [
             + '㉒ 审批登记簿（78 → 77）：pendingApprovals（toolCallId → 待审批条目）随'
             + 'approval/pending-registry.ts 走。它此前是「表在宿主、登记/裁定/取消也在宿主」的'
             + '半截状态，审批域只能算文案层；交出表后三个写口（hold / decide / cancel）与表在同一个'
-            + '文件里，补丁卡与状态条各走窄门面（register/get/table）。',
+            + '文件里，补丁卡与状态条各走窄门面（register/get/table）。'
+            + '㉓ 组合工厂 B13–B17（77 → 65）：五个长尾批把同域的「函数 + 它读写的那几个状态」'
+            + '一起搬进 compose/*.ts 的工厂，12 个宿主 let 随之离场。**这一格是主线手工下调的，'
+            + '不是某一批自己改的**——state-ownership 是单向守卫（实际 65 < 登记 77 不会红），'
+            + '不手工下调，少掉的 12 个会在下次改动里悄悄长回来（与第 ⑱ 条同一教训）。'
+            + '搬走的：会话侧 applyLoadedAIConfig / scope 相关三格、chat 侧渲染窗口与折叠态、'
+            + 'turn 侧起轮令牌与节流戳。剩下的 65 见 ⑰ 条分类，仍按 (a)–(e) 有意保留。'
+            + '㉔ B18 收口（65 → 63）：pendingAsks / pendingEnvCreations 两张表交进'
+            + 'approval/pending-requests.ts，与早已交出的审批表同族。它们此前是「一张交了、'
+            + '两张没交」的半截状态——宿主同时持三种 pending 容器，登记 / 取消 / 全清 / '
+            + '「哪些会话在等」四处各写一遍。交出后 take* 把「取回并移除」收成一个动作'
+            + '（原来 get + delete 两行，漏掉 delete 会让表只涨不降、取消对同一会话生效两次），'
+            + 'forEachSessionOf 一次给出两张表的保护名单（漏一张，LRU 淘汰会抽空正在等用户的'
+            + '会话正文，卡片变白屏）。**本格收益不是行数**（ai-panel 只少 2 行）：22 处引用'
+            + '改成方法调用，省下的行被新注释吃掉；它买的是「三种 pending 表各有唯一实现」。',
     },
     {
         file: 'main.ts',

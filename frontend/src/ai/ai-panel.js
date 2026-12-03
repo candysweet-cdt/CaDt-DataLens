@@ -220,7 +220,7 @@ import {createAIPatchExec, patchResultText} from './tools/ai-patch-exec.ts';
 // 面板 DOM 引用表（94 个节点，构造搬出后引用点一处未改）
 import {createAIDomRefs} from './panel/ai-dom-refs.ts';
 // 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）
-import {createAICommandGate, createAIPendingRegistry} from './approval/index.ts';
+import {createAICommandGate, createAIPendingRegistry, createAIPendingRequests} from './approval/index.ts';
 // 消息区操作按钮（渲染 + 点击分发）：两者必须成对，故同模块
 import {createAIMessageActions} from './chat/ai-message-actions.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
@@ -1090,8 +1090,9 @@ export function createAIPanel(options) {
     const orchestrationApprovals = new Map();
     // 工具卡折叠偏好与文件改动汇总卡的展开记忆已随各自渲染模块迁走
     // （ai/tool-cards 的 toolFoldState、ai-changes-ui 的 changesSummaryFold）。
-    const pendingAsks = new Map();
-    const pendingEnvCreations = new Map();
+    // 提问 / 环境变量填写两张表已交进 approval/pending-requests.ts（与审批表同族）：
+    // 宿主不再持 Map，登记 / 取回 / 取消 / 「哪些会话在等」都改走它的方法。
+    const pendingRequests = createAIPendingRequests();
     // 提问草稿表已随提问卡迁进 ai/chat/ai-ask-cards.ts 自持（2026-12-03 收编）：
     // 宿主结算时经 takeoverMod.askDraftAnswersOf / dropAskDraft 两个方法读写，不再持有 Map。
     // 系统接管（应用发起、模型不可见）：与 ask / 审批共用 composer 位置，但结算只回给调用方，
@@ -1978,8 +1979,7 @@ export function createAIPanel(options) {
         for (const id of sideChatHosts.keys()) add(id);
         // 待审批 / 待提问 / 待建环境变量：审批卡引用着会话里的工具消息
         for (const entry of pendingRegistry.values()) add(entry && entry.session && entry.session.id);
-        for (const entry of pendingAsks.values()) add(entry && entry.session && entry.session.id);
-        for (const entry of pendingEnvCreations.values()) add(entry && entry.session && entry.session.id);
+        pendingRequests.forEachSessionOf((id) => { if (id) add(id); });
         // 后台终端作业归属会话（输出还要追加回它的工具消息）
         for (const entry of subagentsMod.bgJobIndexRef().values()) add(entry && entry.session && entry.session.id);
         // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
@@ -2529,8 +2529,8 @@ export function createAIPanel(options) {
         positionOverlays,
         pending: {
             approvals: () => pendingRegistry.table(),
-            asks: () => pendingAsks,
-            envCreations: () => pendingEnvCreations,
+            asks: () => pendingRequests.askTable(),
+            envCreations: () => pendingRequests.envCreationTable(),
         },
         files: {
             openPath,
@@ -5168,8 +5168,8 @@ async function requestApproval(session, toolMessage, info) {
         refreshToolWrap(session, toolMessage);
         const key = toolMessage.toolCallId || aiNowId('env-ask-');
         const entry = {session, toolMessage, resolve: null};
-        pendingEnvCreations.set(key, entry);
-        // 先登记再刷新接管区：查找逻辑依赖 pendingEnvCreations 已有条目。
+        pendingRequests.registerEnvCreation(key, entry);
+        // 先登记再刷新接管区：查找逻辑依赖表里已有条目。
         updateComposerTakeover(true);
         renderSessionList();
         markWaitingOnUser(session, envAsk, 'AI 待填写',
@@ -5181,9 +5181,8 @@ async function requestApproval(session, toolMessage, info) {
 
     function decideEnvCreation(toolMessage, approved, value) {
         if (!toolMessage) return;
-        const entry = pendingEnvCreations.get(toolMessage.toolCallId);
+        const entry = pendingRequests.takeEnvCreation(toolMessage.toolCallId);
         if (!entry) return;
-        pendingEnvCreations.delete(toolMessage.toolCallId);
         const envAsk = toolMessage.envAsk;
         if (envAsk) envAsk.state = approved ? 'approved' : 'cancelled';
         toolMessage.status = 'running';
@@ -5197,16 +5196,16 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     function cancelPendingEnvCreations(reason, sessionId) {
-        for (const [key, entry] of pendingEnvCreations) {
+        for (const [key, entry] of pendingRequests.envCreationEntries()) {
             if (sessionId && !(entry.session && entry.session.id === sessionId)) continue;
             if (entry.toolMessage.envAsk) entry.toolMessage.envAsk.state = 'cancelled';
             entry.toolMessage.status = 'done';
             entry.toolMessage.content = reason || '变量创建已取消';
-            pendingEnvCreations.delete(key);
+            pendingRequests.takeEnvCreation(key);
             entry.resolve({approved: false, cancelled: true});
             refreshToolWrap(entry.session, entry.toolMessage);
         }
-        if (!sessionId && pendingEnvCreations.size) pendingEnvCreations.clear();
+        if (!sessionId && pendingRequests.envCreationSize()) pendingRequests.clearEnvCreations();
         persistSessions();
         updateComposerTakeover(true);
         renderSessionList();
@@ -5245,9 +5244,8 @@ async function requestApproval(session, toolMessage, info) {
 
 
     function settleAsk(key, data) {
-        const entry = pendingAsks.get(key);
+        const entry = pendingRequests.takeAsk(key);
         if (!entry) return;
-        pendingAsks.delete(key);
         clearAskTimers(entry);
         removeAskDraft(key);
         const ask = entry.ask;
@@ -5279,7 +5277,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     function handleAskTimeout(entry) {
-        if (!entry || !pendingAsks.has(entry.key)) return;
+        if (!entry || !pendingRequests.hasAsk(entry.key)) return;
         const action = askTimeoutActionOf(entry.ask);
         if (action === 'abort') {
             settleAsk(entry.key, {
@@ -5391,7 +5389,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     function cancelPendingAsks(reason, sessionId) {
-        for (const [key, entry] of pendingAsks) {
+        for (const [key, entry] of pendingRequests.askEntries()) {
             if (sessionId && !(entry.session && entry.session.id === sessionId)) continue;
             clearAskTimers(entry);
             removeAskDraft(key);
@@ -5403,11 +5401,11 @@ async function requestApproval(session, toolMessage, info) {
             entry.ask.deadline = 0;
             entry.toolMessage.status = 'done';
             entry.toolMessage.content = reason || '用户未回答';
-            pendingAsks.delete(key);
+            pendingRequests.takeAsk(key);
             entry.resolve(reason || '用户未回答');
             refreshToolWrap(entry.session, entry.toolMessage);
         }
-        if (!sessionId && pendingAsks.size) pendingAsks.clear();
+        if (!sessionId && pendingRequests.askSize()) pendingRequests.clearAsks();
         persistSessions();
         updateComposerTakeover();
         renderSessionList();
@@ -5480,7 +5478,7 @@ async function requestApproval(session, toolMessage, info) {
         return new Promise((resolve) => {
             const key = toolMessage.toolCallId || aiNowId('ask-');
             const entry = {key, session: ctx.session, toolMessage, ask, resolve, stream: ctx.stream, timer: 0, ticker: 0};
-            pendingAsks.set(key, entry);
+            pendingRequests.registerAsk(key, entry);
             setupAskTimer(entry);
             if (isOpen() && currentSession() === ctx.session) renderMessages(true);
             else refreshToolWrap(ctx.session, toolMessage);
@@ -8919,7 +8917,7 @@ async function requestApproval(session, toolMessage, info) {
     function currentPendingAskEntry(sessionId) {
         const session = pendingSessionOf(sessionId);
         if (!session) return null;
-        for (const entry of pendingAsks.values()) {
+        for (const entry of pendingRequests.askValues()) {
             if (entry.session === session && entry.ask && entry.ask.state === 'pending') return entry;
         }
         return null;
@@ -8928,7 +8926,7 @@ async function requestApproval(session, toolMessage, info) {
     function currentPendingEnvEntry(sessionId) {
         const session = pendingSessionOf(sessionId);
         if (!session) return null;
-        for (const entry of pendingEnvCreations.values()) {
+        for (const entry of pendingRequests.envCreationValues()) {
             if (entry.session === session && entry.toolMessage && entry.toolMessage.envAsk && entry.toolMessage.envAsk.state === 'pending') return entry;
         }
         return null;

@@ -33,6 +33,8 @@ export {
 
 // 待审批登记簿（登记 / 裁定 / 取消）：表与三个写口在同一个文件里。
 export {createAIPendingRegistry} from './pending-registry.ts';
+export {createAIPendingRequests} from './pending-requests.ts';
+export type {AIPendingRequests, PendingRequestEntry} from './pending-requests.ts';
 export type {AIPendingApprovalEntry, AIPendingRegistry, AIPendingRegistryDeps} from './pending-registry.ts';
 
 // 命令审批判定链（run_command / terminal 的执行前闸门，安全路径）。

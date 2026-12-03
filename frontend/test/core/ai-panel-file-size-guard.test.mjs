@@ -330,7 +330,13 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 而同域函数还带走了它们原来的宿主符号读取，主文件的转发壳也跟着变薄。
 // **注意 B17 留了 26 个同名薄转发壳**（streamOf / compactOf 这类被几十处引用）——
 // 那是刻意的：改几十个调用点的风险大于留壳的成本。后续清理见 B19。
-const PANEL_BASELINE_LINES = 10554;
+// 10,554 → 10,552（2026-12-03 B18 状态簇外置）
+// 只减 2 行——**这批的收益不是行数**，是状态所有权：pendingAsks / pendingEnvCreations
+// 两张表交进 approval/pending-requests.ts（与早已交出的审批表同族），22 处引用改成方法调用，
+// 省下的行被新注释吃掉。换来的是「三种 pending 表各有唯一实现」，以及 take* 把
+// 「取回并移除」收成一个动作（原来 get + delete 两行，漏 delete 会让表只涨不降）。
+// state-ownership 的 mutable 同步 65 → 63（见 arch-policy 第 ㉔ 条）。
+const PANEL_BASELINE_LINES = 10552;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
