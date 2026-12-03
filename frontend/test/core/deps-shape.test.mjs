@@ -168,6 +168,10 @@ const BASELINES = {
     // R5：66 → 59（纯函数）→ 52（UI）→ 42（五个同域端口）→ 20（其余兄弟域收成 11 个契约）。
     // 与 ai-round-runner 同为 20：这是「每键回答一个不同问题」的下限。
     'turn/ai-turn-start.ts': {keys: 20, render: 0, sibling: 0},
+    // 组合工厂（2026-12 B6）：agent 域 = 子代理 + 会话信箱。端口按宿主能力分组，键数按顶层算
+    // （el / panel / backend / ui / flash + session / inbox / spawn / tree / hud / tools）。
+    // 渲染回调 0——刷新出口全在 ui 端口里，工厂自己不指挥 DOM；兄弟域 0——组名不撞 Mod|Guard|Quota|Store。
+    'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
