@@ -17,10 +17,10 @@ import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '
 import {createWritingMode} from './writing-mode.ts';
 import {createMarkdownMermaid} from '../editor/markdown-mermaid.ts';
 import {createFootMenus} from '../editor/foot-menus.ts';
-import {createSettingsPaneRun} from '../settings/settings-pane-run.ts';
-import {createSettingsPanePlugins} from '../settings/settings-pane-plugins.ts';
-import {createSettingsPaneEnvvars} from '../settings/settings-pane-envvars.ts';
-import {createSettingsPaneLang} from '../settings/settings-pane-lang.ts';
+import {createSettingsPaneRun} from '../settings/panes/settings-pane-run.ts';
+import {createSettingsPanePlugins} from '../settings/panes/settings-pane-plugins.ts';
+import {createSettingsPaneEnvvars} from '../settings/panes/settings-pane-envvars.ts';
+import {createSettingsPaneLang} from '../settings/panes/settings-pane-lang.ts';
 type WritingUIDeps = {
     // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
     agentPresetGrantCount?: any;

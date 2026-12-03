@@ -44,7 +44,8 @@ const targetOf = (fileRel, spec) => {
     for (const ext of ['', '.ts', '.js', '.mjs', '.cjs', '.d.ts']) {
         try {
             readFileSync(base + ext);
-            return posix(relative(SRC_ROOT, base + ext));
+            // 目标文件可能已经被搬走：老坐标算出来后立刻映射到当前坐标
+            return mapFile(posix(relative(SRC_ROOT, base + ext)));
         } catch {
             /* 试下一个扩展名 */
         }
@@ -62,6 +63,11 @@ const key2 = (file, target) => `${posix(file)}|${target}`;
 const freshIndex = new Map();
 for (const v of r.violations) freshIndex.set(key2(v.file, targetOf(v.file, v.spec)), v);
 
+// 被搬走的文件按 basename 建索引：老条目的 spec 指向的文件已经不在原处，
+// 解析老坐标（readFileSync）探不到，只能靠「同名文件的新坐标」认领。
+const byBasename = new Map();
+for (const [from, to] of forward) byBasename.set(posix(from).split('/').pop(), to);
+
 const kept = [];
 const dropped = [];
 const unmatched = new Set(freshIndex.keys());
@@ -69,8 +75,8 @@ const unmatched = new Set(freshIndex.keys());
 for (const entry of baseline.edges) {
     const [oldFile, oldSpec] = entry.key.split('|');
     const newFile = mapFile(oldFile);
-    const oldTarget = targetOf(oldFile, oldSpec);
-    const newTarget = oldTarget ? mapFile(oldTarget) : null;
+    const base = posix(oldSpec).split('/').pop();
+    const newTarget = byBasename.get(base) || targetOf(oldFile, oldSpec);
     const hit = newTarget ? freshIndex.get(key2(newFile, newTarget)) : undefined;
     if (!hit) {
         dropped.push(`${entry.rule} ${entry.key}`);

@@ -18,7 +18,7 @@
 // 只处理相对路径，不做语义判断——「哪一批、按什么簇分」留在批次计划里。
 
 import {execFileSync} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -29,6 +29,7 @@ const SRC = join(FRONTEND, 'src');
 
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
+const literalsOnly = args.includes('--literals-only'); // 只补跑「测试里的路径字面量」那一趟
 const mapArg = args.indexOf('--map');
 if (mapArg < 0 || !args[mapArg + 1]) {
     console.error('用法：node scripts/move-frontend-dir.mjs --map <moves.json> [--apply]');
@@ -41,19 +42,24 @@ const posix = (p) => p.split('\\').join('/');
 const problems = [];
 for (const [from, to] of Object.entries(moves)) {
     if (from.includes('..') || to.includes('..')) problems.push(`路径越界：${from} → ${to}`);
-    if (!existsSync(join(SRC, from))) problems.push(`源不存在：${from}`);
-    if (from !== to && existsSync(join(SRC, to))) problems.push(`目标已存在：${to}`);
+    const srcExists = existsSync(join(SRC, from));
+    const dstExists = from !== to && existsSync(join(SRC, to));
+    if (!srcExists && !dstExists) problems.push(`源不存在：${from}`);
+    if (srcExists && dstExists) problems.push(`目标已存在：${to}`);
 }
 if (problems.length) {
     console.error('前置校验失败：\n' + problems.map((p) => '  · ' + p).join('\n'));
     process.exit(1);
 }
 
-const moved = Object.entries(moves).filter(([f, t]) => f !== t);
+const movedAll = Object.entries(moves).filter(([f, t]) => f !== t);
+// 幂等到「重跑」：上次半途失败已搬走的文件不再搬（源没了、目标在）
+const moved = movedAll.filter(([f, t]) => existsSync(join(SRC, f)));
 
 // ── 2. 先搬（apply 时） ────────────────────────────────────────────────────
-if (apply) {
+if (apply && !literalsOnly) {
     for (const [from, to] of moved) {
+        mkdirSync(dirname(join(SRC, to)), {recursive: true});
         execFileSync('git', ['mv', '--', posix(join('frontend/src', from)), posix(join('frontend/src', to))], {
             cwd: REPO,
             stdio: 'pipe',
@@ -107,7 +113,7 @@ const SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|new URL\(\s*|^[ \t]*import\s*)(['
 const rewritten = new Map();
 const warnings = [];
 
-for (const abs of scanFiles) {
+for (const abs of literalsOnly ? [] : scanFiles) {
     const realRel = posix(abs);
     const oldSelf = reverse.get(realRel) || realRel; // 文件「搬前」的坐标（importee 解析基准）
     const selfMoved = oldSelf !== realRel;
@@ -148,9 +154,45 @@ for (const abs of scanFiles) {
     if (apply) writeFileSync(abs, out, 'utf8');
 }
 
-// ── 4. 报告 ────────────────────────────────────────────────────────────────
+// ── 4. 测试/脚本里的「路径字面量」（不是 import，是 read('src/x.ts') 这类守卫入参） ──────
+// 说明符改写管不到这些：它们是把路径当字符串用。按四种常见形态做纯文本替换：
+//   `src/<旧>`（'src/x.ts'、'../../../src/x.ts'）、`../<旧>`（'../settings/x.ts'，相对 src 的简写）、
+//   `'<旧>'` / `"<旧>"`（裸 'settings/x.ts'）。只匹配完整旧路径，不会误伤同名前缀。
+let literalFiles = 0;
+let literalHits = 0;
+if (movedAll.length) {
+    const literalTargets = [];
+    for (const root of [join(FRONTEND, 'test'), join(FRONTEND, 'scripts'), join(REPO, 'scripts')]) {
+        if (existsSync(root)) literalTargets.push(...walk(root).filter((f) => /\.(mjs|js|ts)$/.test(f)));
+    }
+    for (const abs of literalTargets) {
+        const before = readFileSync(abs, 'utf8');
+        let after = before;
+        let hits = 0;
+        for (const [from, to] of movedAll) {
+            for (const [needle, replacement] of [
+                [`src/${from}`, `src/${to}`],
+                [`../${from}`, `../${to}`],
+                [`'${from}'`, `'${to}'`],
+                [`"${from}"`, `"${to}"`],
+            ]) {
+                const n = after.split(needle).length - 1;
+                if (!n) continue;
+                hits += n;
+                after = after.split(needle).join(replacement);
+            }
+        }
+        if (!hits) continue;
+        literalFiles += 1;
+        literalHits += hits;
+        if (apply) writeFileSync(abs, after, 'utf8');
+    }
+}
+
+// ── 5. 报告 ────────────────────────────────────────────────────────────────
 const total = [...rewritten.values()].reduce((a, b) => a + b, 0);
 console.log(`移动 ${moved.length} 个文件；${apply ? '改写' : '将改写'} ${rewritten.size} 个文件的 ${total} 处相对路径`);
+console.log(`测试/脚本路径字面量：${literalFiles} 个文件 ${literalHits} 处`);
 if (apply) {
     for (const [f, n] of [...rewritten].sort()) console.log(`  ${f}  (${n})`);
 }
