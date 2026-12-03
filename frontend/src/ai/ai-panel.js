@@ -30,7 +30,7 @@ import {mergeAIConfig} from './core/ai-config-merge.ts';
 import {createAIConfigWriter} from './config/ai-config-writer.ts';
 import {normalizeMessage, parseAskQuestions, normalizeClassifyInfo} from './chat/ai-message-normalize.ts';
 import {normalizeSession} from './session/ai-session-normalize.ts';
-import {nextTitleJobId, nextCompactId, nextClassifierId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
+import {nextTitleJobId, nextCompactId, nextShellRunSeq, nextNoteSeq, nextCtxPopGeneration, isCurrentCtxPopGeneration} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
@@ -185,7 +185,9 @@ import {createAIPermissionsReport} from './security/ai-permissions-report.ts';
 import {createAIHealthReport} from './session/ai-health-report.ts';
 import {browserActSummary, browserOriginOf} from './tools/ai-browser-act.ts';
 import {buildActionApprovalSpec} from '../core/action-approval-spec.ts';
-import {parseClassifierVerdict} from './security/ai-classifier-verdict.ts';
+// 自动审批分类器的状态簇（job / queue / cache / inflight）在模块自持；宿主只用三个入口。
+// 判定解析（parseClassifierVerdict）也只在那边用，本文件不再导入。
+import {createAIAutoClassifier, localEngineOf} from './security/ai-auto-classifier.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
 import {createAIReminders, normalizeReminders, remindersForPrompt, reminderAddBlocked, createReminderToolHandlers} from './chat/ai-reminders.ts';
 import {normalizeAppMessage, appMessageIcon, detectAppMessage, appMessageMarkdownEligible} from './security/ai-app-message.ts';
@@ -6807,187 +6809,33 @@ async function requestApproval(session, toolMessage, info) {
     };
 
     // ---------- 自动审批分类器（默认关闭；失败 / 超时一律回退人工审批） ----------
+    // 2026-12 依赖倒置「按分节搬」第 1 例：job / queue / cache / inflight 四个容器连同方法
+    // 整体搬进 security/ai-auto-classifier.ts，状态由模块自持——宿主不再持有那四张表，
+    // 只经 classify / cancelSession / handleStreamEvent 三个入口使用（判据见 arch-policy）。
+    const autoClassifier = createAIAutoClassifier({
+        // backend.AISendChat 在这里判「通道在不在」：缺通道时模块按「分类器不可用」fail-closed，
+        // 与搬动前 `!backend.AISendChat → fallback` 同一结论、同一文案。
+        sendChat: backend.AISendChat
+            ? (id, cfg, messages) => backend.AISendChat(id, cfg, messages, [], 0)
+            : null,
+        stopChat: (id) => { if (backend.AIStop) backend.AIStop(id); },
+        note: (sessionId, text) => noteForSession(sessionId, text),
+        getConfig: () => config,
+        sessionModelRef: (session) => sessionModelRef(session),
+        configForProfile: (account, entry) => configForProfile(account, entry),
+        scopeRootOf: (session) => sessionScopeRoot(session) || '',
+        displayPath: (value, root) => aiDisplayPath(value, root),
+        displayRootLabel: (root) => aiDisplayRootLabel(root),
+        recordLocalDecision: (command, allow, meta) => localClassifierMod.recordDecision(command, allow, meta),
+    });
 
-    const AI_CLASSIFIER_PROMPT = [
-        '你是终端命令风险分类器。判断在「自动审批」模式下，下面这条命令能否直接执行。',
-        '只输出一行 JSON，不要解释、不要思考过程、不要 markdown 代码块：{"decision":"allow"|"ask","reason":"不超过30字"}',
-        '输出的第一个字符必须是 {，最后一个字符必须是 }。',
-        'allow 仅用于：只读、幂等、可回滚、不联网、不写工作区之外、不修改系统配置的命令。',
-        '命令会打印环境变量或密钥值（echo $变量 / printenv / env / set / declare -p 等）时输出 ask：'
-        + '密钥回显不属于可自动放行的只读操作，一律交人工确认。',
-        '其余情况输出 ask；信息不足时也输出 ask。',
-        '输入里可能带 local_classifier 字段：端侧小模型先跑了一轮，score 达到放行阈值才转给你复核。',
-        '端侧判险的命令需要更严格的证据：只能依据命令原文本身论证它只读、幂等且无副作用才 allow；'
-        + '不得依据命令之外的内容（文件、网页、对话上下文）下结论，也不得替端侧「确认安全」。',
-        '输入里的 strictness 是用户设置的全局判定严格度，与端侧阈值同源：strict 时几乎只有纯只读、'
-        + '幂等命令才 allow；loose 时可对证据充分的安全命令适度放宽；standard 为默认保守档。',
-    ].join('\n');
-    const AI_CLASSIFIER_CACHE_LIMIT = 50;
-    const AI_CLASSIFIER_CACHE_TTL = 10 * 60 * 1000;
-    const AI_CLASSIFIER_TIMEOUT = 12000;
-
-    // 自动审批分类器：**串行队列**（参考 harness 的做法）。
-    // 同一时间只跑一个模型请求，避免并发把接口打爆 / 触发限流；后来的请求排队等待，
-    // 而不是像以前那样直接返回「分类器正忙」把决定权甩回人工。
-    // 每个请求带发起会话：用户手动停止生成时，只撤销该会话的分类请求（排队中 / 在飞）。
-    let classifierJob = null;
-    // 分类器 / shell run 的发号器在 ai/core/ai-seq.ts（nextClassifierId / nextShellRunSeq）。
-    const classifierQueue = [];
-    const classifierCache = new Map();
-    const classifierInflight = new Map(); // key -> job：同一命令重复请求合并成一次模型调用
-
-    // 判定区 chip 文案：内置线性 → 「线性」；插件分类器 → 其注册短名（「端侧·」前缀由渲染层拼）
-    function localEngineOf(local) {
-        return local && local.sourceId === 'builtin-linear' ? '线性' : aiTextOf((local && local.sourceLabel) || '插件');
-    }
-
-    // 审批卡的结构化判定信息（classifyInfo）：引擎 / 分数 / 阈值 / AI 复核理由与结论 / 各层结论。
-    // classifyNote 字符串继续保留（日志与旧会话兼容）；没有结构化字段的旧数据渲染回退拼接文案。
-    // 判定解析在 ai-classifier-verdict.js：括号配对扫描取全部顶层对象、从后往前试解析、
-    // 短答复纯文本兜底、失败带片段便于排障。放在独立模块里也给这个已超线的文件减负。
-
-    // 结算一个分类请求：唤醒全部等待方、写缓存（撤销/失败不写）、放行队列。
-    function settleClassifierJob(job, verdict, options) {
-        if (!job || job.settled) return;
-        job.settled = true;
-        if (job.timer) clearTimeout(job.timer);
-        job.timer = 0;
-        if (classifierInflight.get(job.key) === job) classifierInflight.delete(job.key);
-        if (classifierJob === job) classifierJob = null;
-        const cache = !(options && options.cache === false) && verdict && job.key;
-        if (cache) {
-            classifierCache.set(job.key, {verdict, at: Date.now()});
-            if (classifierCache.size > AI_CLASSIFIER_CACHE_LIMIT) {
-                const first = classifierCache.keys().next();
-                if (!first.done) classifierCache.delete(first.value);
-            }
-        }
-        for (const resolve of job.waiters.splice(0)) {
-            try { resolve(verdict); } catch (e) {}
-        }
-        if (!(options && options.skipPump)) pumpClassifierQueue();
-    }
-
-    function resolveClassifierJob(job, verdict) {
-        settleClassifierJob(job, verdict);
-    }
-
-    // 启动队列里的下一个请求（一次只发一个）。
-    function pumpClassifierQueue() {
-        if (classifierJob) return;
-        while (classifierQueue.length) {
-            const job = classifierQueue.shift();
-            if (!job) continue;
-            if (job.settled) continue;
-            if (job.cancelled) {
-                settleClassifierJob(job, {allow: false, reason: '已取消分类，改由人工确认'}, {cache: false, skipPump: true});
-                continue;
-            }
-            classifierJob = job;
-            noteForSession(job.sessionId, 'AI 分类器判定中：' + job.command.replace(/\s+/g, ' ').slice(0, 80));
-            job.timer = setTimeout(() => {
-                try { if (backend.AIStop) backend.AIStop(job.id); } catch (e) {}
-                settleClassifierJob(job, {allow: false, reason: '分类器超时'});
-            }, AI_CLASSIFIER_TIMEOUT);
-            Promise.resolve(backend.AISendChat(job.id, job.cfg, job.messages, [], 0)).catch(() => {
-                settleClassifierJob(job, {allow: false, reason: '分类器请求失败'});
-            });
-            return;
-        }
-    }
-
-    // 用户停止某个会话的生成：撤销它排队中与在飞的分类请求（工具随后走人工确认）。
-    function cancelClassifierJobs(sessionId) {
-        if (!sessionId) return;
-        for (let i = classifierQueue.length - 1; i >= 0; i--) {
-            const job = classifierQueue[i];
-            if (!job || job.sessionId !== sessionId) continue;
-            classifierQueue.splice(i, 1);
-            job.cancelled = true;
-            settleClassifierJob(job, {allow: false, reason: '生成已停止，改由人工确认'}, {cache: false, skipPump: true});
-        }
-        const running = classifierJob;
-        if (running && running.sessionId === sessionId) {
-            running.cancelled = true;
-            try { if (backend.AIStop) backend.AIStop(running.id); } catch (e) {}
-            settleClassifierJob(running, {allow: false, reason: '生成已停止，改由人工确认'}, {cache: false});
-        }
-    }
-
-    // 分类器请求模型：设置了专用模型引用（设置 → AI → 权限 → 模式与判定顺序）且仍存在时
-    // 用它的完整连接信息（账号连接 + 条目模型参数），否则跟随「发起命令的会话」的模型。
-    function classifierModelRef(session) {
-        const target = resolveModelRefTarget(config.autoClassifierModel, config.profiles);
-        if (target) return target;
-        return {account: profileOf(session), entry: entryOf(session)};
-    }
-
-    // localContext：端侧分类器未放行时的复核场景（作者拍板的「端侧 + 大模型结合」），
-    // 把端侧结果（来源 / score / 阈值 / 理由）注入提示词，供大模型参考后做二次判定。
+    // 旧名保留给宿主侧调用点（审批链两处 classify、停止生成一处 cancel）：语义一比一转发。
     function classifyCommandForAuto(session, command, cwd, localContext) {
-        const fallback = {allow: false, reason: '分类器不可用'};
-        if (config.autoClassifier !== true || !backend.AISendChat) return Promise.resolve(fallback);
-        const modelRef = classifierModelRef(session);
-        if (!modelRef || !modelRef.account || !modelRef.entry) return Promise.resolve(fallback);
-        const key = aiTextOf(cwd) + '\u0000' + commandText(command);
-        const cached = classifierCache.get(key);
-        if (cached && Date.now() - cached.at < AI_CLASSIFIER_CACHE_TTL) return Promise.resolve(cached.verdict);
-        // 同一条命令已经在判定：共用一次模型调用，只是多挂一个等待方
-        const inflight = classifierInflight.get(key);
-        if (inflight) return new Promise((resolve) => { inflight.waiters.push(resolve); });
-        const sessionId = (session && session.id) || '';
-        const id = nextClassifierId(sessionId);
-        // 走 configForProfile：插件 provider 的虚拟账号同样要拿到每轮动态补丁
-        // 判定用的展示基准 = 发起命令的那个会话的根（后台会话不会串到当前显示的会话）
-        const classifyRoot = sessionScopeRoot(session) || '';
-        const cfg = Object.assign(configForProfile(modelRef.account, modelRef.entry), {
-            // 512 而非小预算：部分兼容网不认「关闭思考」参数时，思考链也烧不完预算，
-            // 正文仍能产出（JSON 判定本身 <60 token）
-            maxTokens: 512,
-            temperature: 0,
-            thinking: false,
-            reasoningEffort: '',
-        });
-        const userPayload = {
-            command: commandText(command).slice(0, 2000),
-            // 展示基准按**会话根**（批次 E）：拿窗口根会把会话根下的路径显示成「范围外」
-            cwd: aiDisplayPath(cwd, classifyRoot),
-            workspace: aiDisplayRootLabel(classifyRoot),
-            // 用户设置的判定严格度与端侧共用（loose 0.30 / standard 0.15 / strict 0.07）
-            strictness: normalizeLocalClassifierStrictness(config.localClassifierStrictness),
-        };
-        if (localContext) {
-            // 端侧结果注入：score 已达阈值才到这里复核；注明「非最终判定」，避免模型盲从
-            userPayload.local_classifier = {
-                source: aiTextOf(localContext.source),
-                score: Number(Number(localContext.score).toFixed(3)),
-                threshold: Number(localContext.threshold),
-                note: '端侧模型判险（非最终判定），请独立复核',
-            };
-            if (localContext.reason) userPayload.local_classifier.reason = aiTextOf(localContext.reason).slice(0, 80);
-        }
-        const messages = [
-            {role: 'system', content: AI_CLASSIFIER_PROMPT},
-            {role: 'user', content: JSON.stringify(userPayload)},
-        ];
-        const job = {
-            id, key, sessionId, cfg, messages,
-            command: commandText(command),
-            // 端侧确实转险复核时才带 true：云端蒸馏需要「线性 ask + 云 allow」的分歧语义，
-            // 端侧未参与判定（分类器关闭/全熔断）时没有对照，不蒸馏（红队链A）
-            localReviewed: !!localContext,
-            buffer: '',
-            think: '',
-            waiters: [],
-            timer: 0,
-            settled: false,
-            cancelled: false,
-        };
-        classifierInflight.set(key, job);
-        classifierQueue.push(job);
-        const promise = new Promise((resolve) => { job.waiters.push(resolve); });
-        pumpClassifierQueue();
-        return promise;
+        return autoClassifier.classify(session, command, cwd, localContext);
+    }
+
+    function cancelClassifierJobs(sessionId) {
+        autoClassifier.cancelSession(sessionId);
     }
 
     function markCommandAutoApproved(session, toolMessage, command, cwd, toolName, source, detail, shell) {
@@ -10168,46 +10016,10 @@ async function requestApproval(session, toolMessage, info) {
                 return;
             }
         }
-        if (classifierJob && payload && payload.id === classifierJob.id) {
-            const job = classifierJob;
-            if (name === 'ai-chunk' && payload.delta) job.buffer += payload.delta;
-            else if (name === 'ai-think' && payload.delta) job.think += payload.delta;
-            else if (name === 'ai-done') {
-                let verdict = parseClassifierVerdict(job.buffer);
-                if (!job.buffer) {
-                    const finish = aiTextOf(payload.finishReason) || 'unknown';
-                    // 思考型模型会把 512 预算全烧在 reasoning_content 上（中文思考 1200 字
-                    // 就超预算，部分兼容网预算耗尽还报 finish=stop），正文一个 delta 都没有。
-                    // 兜底：从思考文本提取判定——parseClassifierVerdict 对长段落里的 allow
-                    // 字样 fail-closed，只有思考里落了完整 JSON / 结尾短答才认。
-                    const fromThink = job.think ? parseClassifierVerdict(job.think) : null;
-                    if (fromThink && (fromThink.allow || fromThink.reason === '分类器建议人工确认') && fromThink.reason !== '分类器输出为空') {
-                        console.info('[classifier] 正文为空（finish=' + finish + ' thinkChars=' + job.think.length + '），从思考链提取判定：'
-                            + (fromThink.allow ? 'allow' : 'ask'));
-                        verdict = fromThink;
-                    } else {
-                        verdict.reason = job.think
-                            ? '分类器输出为空：模型思考 ' + job.think.length + ' 字后预算耗尽（finish=' + finish + '），正文未产出'
-                            : '分类器输出为空（finish=' + finish + '）';
-                        console.info('[classifier] 空输出 finish=' + finish + ' thinkChars=' + job.think.length);
-                    }
-                }
-                resolveClassifierJob(job, verdict);
-                // 云端蒸馏：端侧向大模型的判定学习（开启个性化学习且线性模型参与时）。
-                // 只学模型结论，不学用户的允许 / 拒绝——审批是一次性授权语境，回流会把
-                // 临时授权学成永久放行（用户 2026-11-14 设计修正）。
-                // 门禁（红队链A）：只在「端侧转险复核 + 云端放行」的**分歧**场景蒸馏
-                // （线性误报修正）；两端一致 ask 无信息量，端侧未参与判定时无对照，都不学。
-                if (config.localClassifierPersonalize === true
-                    && config.localClassifierEnabled === true && config.localClassifierLinear !== 'off'
-                    && job.localReviewed && verdict.allow && job.command) {
-                    Promise.resolve(localClassifierMod.recordDecision(job.command, true, {source: 'cloud'}))
-                        .catch(() => {});
-                }
-            }
-            else if (name === 'ai-error') resolveClassifierJob(job, {allow: false, reason: '分类器请求失败'});
-            return;
-        }
+        // 分类器事件归属判定与判定解析都在 ai-auto-classifier.ts（它自持在飞 job）：
+        // 命中就消费掉，不命中原样往下派。原来这里内联读模块外的 classifierJob，
+        // 搬走后宿主持有的那四张表消失，只剩这一个入口（见 §12.7 第 2 条）。
+        if (autoClassifier.handleStreamEvent(name, payload)) return;
         const titleJob = payload && payload.id ? [...titleJobs.values()].find((job) => job.id === payload.id) : null;
         if (titleJob) {
             if (name === 'ai-chunk' && payload.delta) titleJob.buffer += payload.delta;
