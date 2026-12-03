@@ -52,7 +52,6 @@ import {createModelCatalogStore} from './core/model-catalog.ts';
 import {replaySessionLog, isSilentInjection, isTurnBoundaryMessage, turnStartAt, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
 import {resolveSessionModelRef, sessionContextWindow} from './session/ai-session-model-ref.ts';
-import {createAISessionHistory} from './session/ai-session-history.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
 import {pickEvictable} from './session/ai-session-hydration.ts';
@@ -195,12 +194,8 @@ import {createAISessionQueries} from './session/ai-session-queries.ts';
 import {createAISessionCommands} from './session/ai-session-commands.ts';
 // 手动导出会话为 Markdown（保存对话框 → 侧车全量归档 → 文档构建）
 import {createAISessionExport} from './session/ai-session-export.ts';
-// 前台会话切换（世代 / 草稿 / 支线重定向）
-import {createAISessionNavigation} from './session/ai-session-navigation.ts';
 // 会话数据诊断（日志体检报告）
 import {createAISessionDiagnostics} from './session/ai-session-diagnostics.ts';
-// 会话回退（安全路径：写权租约 + 重读定位 + 截断落盘）
-import {createAISessionRewind} from './session/ai-session-rewind.ts';
 // 头部与新建会话操作条的点击绑定（bindPanelInteractions 第一组）
 import {createAIPanelChromeBindings} from './panel/ai-panel-chrome-bindings.ts';
 // 头顶气片的点击绑定（bindPanelInteractions 第 2 组）
@@ -209,6 +204,8 @@ import {createAIPanelChipBindings} from './panel/ai-panel-chip-bindings.ts';
 import {createPanelDomain} from './compose/panel-factory.ts';
 // chat 域装配（消息渲染与消息操作这组）
 import {createChatDomain} from './compose/chat-factory.ts';
+// session 域装配（会话列表 / 前台切换 / 回退 / 输入框草稿 / 历史查询）
+import {createSessionDomain} from './compose/session-factory.ts';
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
 import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
 // 编排快照 → 会话字段投影的纯计算（提交 3）
@@ -223,8 +220,6 @@ import {createAITranscriptBlocks} from './chat/ai-transcript-blocks.ts';
 import {createAITranscriptView} from './chat/ai-transcript-view.ts';
 // 消息区事件绑定（提交 9 第一步）：点击 / 文件芯片 / 右键 / 滚动贴底跟随 / 长高补底
 import {createAITranscriptBindings} from './chat/ai-transcript-bindings.ts';
-// 输入框草稿（按会话 / 按工作区暂存）
-import {createAIComposerDrafts} from './session/ai-composer-drafts.ts';
 // 群成员只读工具的执行体（第二阶段切口）
 import {createAIGroupMemberTools} from './group/ai-group-member-tools.ts';
 // 写入执行协调（闸门链 → 审批 → 落盘）
@@ -448,7 +443,6 @@ import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.ts';
 import {createAISchedule} from './settings/ai-schedule.ts';
 import {createAITimer} from './settings/ai-timer.ts';
-import {createAISessionList} from './session/ai-session-list.ts';
 import {createAISessionInsight} from './session/ai-session-insight.ts';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.ts';
@@ -2907,104 +2901,109 @@ export function createAIPanel(options) {
     const renderChangesSummaryCard = (message, session) => changesMod.renderChangesSummaryCard(message, session);
     const changesSummaryBlock = (message, session) => changesMod.changesSummaryBlock(message, session);
 
-    // 会话列表域（阶段 3 拆出：ai-session-list.js；sessions 只读经 getSessions，stickBottom 经 setStickBottom）
-    const sessionListMod = createAISessionList({
-            ui: aiUiPort,
+    // session 域装配（会话列表 / 前台切换 / 回退 / 输入框草稿 / 历史查询）在
+    // compose/session-factory.ts（组合工厂 B3）：五段 deps 字面量原本在这里逐键写死
+    // （197 行 / 88 个键），现在只付一次端口成本。端口里除 el / ui 端口对象 / 几个 Map
+    // 之外全是**惰性箭头**——多数依赖指向「本工厂之后才构造」的别名，提前求值会撞 TDZ
+    // （sideChatTabOutlet / chipsPopKind / pendingSwitchId 三个宿主状态同理，走 getter）。
+    const sessionDomain = createSessionDomain({
         el,
-        sessionListEl,
-        // 会话过滤（漏斗 + 过滤行 + 输入）：交互与状态都在会话列表域内
-        sessionFilterBtn,
-        sessionFilterRow,
-        sessionFilterInput,
-        // 只露「设渲染窗口」一个写口：表本身与宿主 re-render 共管，不给模块拿 Map
-        setRenderWindow: (sessionId, state) => { renderWindows.set(sessionId, state); },
-        streams,
+        els: {list: sessionListEl, filterBtn: sessionFilterBtn, filterRow: sessionFilterRow, filterInput: sessionFilterInput},
+        ui: aiUiPort,
+        sessions: {current: () => currentSession(), byId: (id) => sessionById(id), activeId: () => activeSessionId(), hasLiveBgJob: (...args) => sessionHasLiveBgJob(...args)},
+        workspace: {
+            pathOf: (session) => sessionWorkspacePath(session),
+            windowPath: () => windowWorkspacePath(),
+            useDisk: () => sessionUseDisk(),
+            viewRoot: () => viewRoot(),
+            syncTo: (session) => syncWorkspaceToSession(session),
+            adopt: () => adoptWorkspaceSession(),
+            backing: (...args) => sessionBackingWorkspace(...args),
+        },
+        view: {
+            isOpen: () => isOpen(),
+            ensureOpen: () => ensureOpen(),
+            chipKind: () => chipsPopKind,
+            group: () => groupBridge,
+            syncActiveUi: (...args) => syncActiveSessionUI(...args),
+            refreshUi: () => refreshSessionUI(),
+            hideChipsPop: (...args) => hideChipsPop(...args),
+            setStickBottom: (value) => { setStickBottom(value); },
+        },
+        lifecycle: {
+            ensureLoaded: (session) => ensureSessionLoaded(session),
+            touch: (id) => touchHydrated(id),
+            evict: () => scheduleEvict(),
+            setActive: (id, reason) => setActiveSessionId(id, reason),
+            syncWatch: (id) => syncSessionWatch(id),
+            syncModel: (session) => syncActiveFromSession(session),
+            discardVirgin: (session) => discardVirginOnLeave(session),
+        },
+        runtime: {
+            streams,
+            renderWindows,
+            stopGeneration: (...args) => stopGeneration(...args),
+            cancelStartingTurn: (...args) => cancelStartingTurn(...args),
+            compactOf: (sessionId) => compactOf(sessionId),
+            cancelOneShot: (...args) => cancelOneShot(...args),
+            cancelCompactPreparation: (...args) => cancelCompactPreparation(...args),
+            inboxWaiters: () => inboxWaiters,
+        },
+        lease: {
+            releaseTurn: (...args) => releaseTurnLease(...args),
+            releaseLeaseNow: (...args) => releaseLeaseNow(...args),
+            ownerLabel: () => leaseOwnerLabel(),
+            sameLogStat: (a, b) => sessionStore.sameLogStat(a, b),
+            reloadSession: (session) => sessionStore.reloadSession(session),
+        },
+        actions: {
+            switchSession: (...args) => switchSession(...args),
+            toggleSessionPin: (...args) => toggleSessionPin(...args),
+            renameSession: (...args) => renameSession(...args),
+            setSessionGroup: (...args) => setSessionGroup(...args),
+            renameSessionGroup: (...args) => renameSessionGroup(...args),
+            dissolveSessionGroup: (...args) => dissolveSessionGroup(...args),
+            newSessionInGroup: (...args) => newSessionInGroup(...args),
+            exportSession: (...args) => exportSession(...args),
+            showSessionDiagnostics: (...args) => showSessionDiagnostics(...args),
+            archiveSession: (...args) => archiveSession(...args),
+            deleteSession: (...args) => deleteSession(...args),
+            vacuumSessionArchive: (...args) => vacuumSessionArchiveAction(...args),
+            newSession: (...args) => newSession(...args),
+            newSessionInWorkspace: (...args) => newSessionInWorkspace(...args),
+            getVisibleSessions: () => getVisibleSessions(),
+            openOrchestrationTab,
+        },
+        host: {
+            flash: (...args) => flash(...args),
+            askConfirm: (...args) => askConfirm(...args),
+            copyText: (...args) => copyText(...args),
+            showContextMenu,
+            workspaceMenu,
+            logActivity: (...args) => logActivity(...args),
+        },
+        composer: {mod: () => composerMod, slash: () => slashMod, isVirgin: (session) => isVirginSession(session)},
+        pending: {
+            switchId: {get: () => pendingSwitchId, set: (sid) => { pendingSwitchId = sid; }},
+            edit: {set: (edit) => { pendingEdit = edit; }},
+        },
+        queue: {message: (sid) => flushMessageQueue(sid), clear: (sid) => clearQueueForSession(sid)},
+        notify: {
+            badge: (...args) => onSessionBadgeChange(...args),
+            switchListeners: (sid) => notifySessionSwitchListeners(sid),
+            sideChatHosts: (sid) => notifySideChatHosts(sid),
+        },
+        persist: {sessions: () => persistSessions(), config: () => cfgWriter.save(), queueLogSave: (session) => queueLogSave(session)},
+        isBusy: (sessionId, opts) => isSessionBusy(sessionId, opts),
         backend,
-        // 支线对话（阶段 F）与会话信箱（阶段 H）：构造在本模块之后，惰性转发
-        openSideChat: (...args) => sidechatMod.openSideChat(...args),
-        openOrchestrationTab,
-        promoteSideChat: (...args) => sidechatMod.promoteSideChat(...args),
-        clearMailbox: (...args) => noticesMod.clearMailbox(...args),
-        pendingNoticeCount: (...args) => noticesMod.outstandingCount(...args),
-        // 后台轮次的停止入口（§4.14.2）：streams 按会话隔离，停谁都不用切视图
-        flash,
-        copyText,
-        stopSessionTurn: (sessionId) => {
-            const target = streamOf(sessionId);
-            if (target) {
-                stopGeneration(target);
-                return;
-            }
-            if (cancelStartingTurn(sessionId)) {
-                if (inboxWaiters && typeof inboxWaiters.cancel === 'function') inboxWaiters.cancel(sessionId);
-                flash('已取消准备中的发送');
-                return;
-            }
-            if (compactOf(sessionId)) {
-                cancelOneShot();
-                return;
-            }
-            if (cancelCompactPreparation(sessionId)) flash('已取消准备中的压缩');
-        },
-        aiWorkspaceKey,
-        aiWorkspaceName,
-        sessionWorkspacePath,
-        sessionUseDisk,
-        // 首次读盘未完成：列表给加载态，别把占位会话当列表画出来（启动闪烁的根因之一）
-        sessionsPending,
-        // 条数单一来源：懒加载占位读 meta 缓存，已载体的现算
-        messageCount: sessionMessageCount,
-        currentSession,
-        // **窗口绑定**的工作区（多工作区下恒空）。会话列表用它算 activeSessionByWorkspace 的
-        // key 与「当前工作区分组」——这两件事本来就是窗口级语义，不是「当前在哪个目录」。
-        // 名字带 window 前缀是刻意的：它曾被误当作「当前根」注入给 Git 入口等模块，
-        // 结果那些功能在多工作区下永久失效（实测）。
-        windowWorkspacePath,
-        // 「聚焦会话所在工作区」的路径：默认展开哪个分组由它决定。
-        // **直接读当前会话的 workspace**，不经过 viewRoot()（= lastFocusedRoot）——
-        // 后者由 followActiveSession 在异步阶段才设置，第一帧渲染时还是空，会先落到
-        // 「名字序第一组」，几帧后才纠正，用户能肉眼看到分组先展开别的再收起的跳动。
-        // 会话对象在启动恢复时就带着 workspace，第一帧即可命中。
-        focusedWorkspaceKey: () => {
-            // 不用 currentSession()：它末尾有 `|| sessions[0]` 兜底，active 还没恢复时会
-            // 返回列表第一条会话（可能是别的工作区），照样跳一次。这里只认 active 精确命中的那条。
-            const id = activeSessionId();
-            const sess = id ? sessionList().find((s) => s.id === id) : null;
-            const own = sessionWorkspacePath(sess);
-            if (own) return own;
-            // 当前会话没有工作区（沙盒 / 临时 / 尚未就绪）→ 退回视图根，再不行交给调用方兜底
-            return viewRoot();
-        },
-        isOpen,
-        ensureOpen,
-        persistSessions,
-        renderMessages,
-        renderModelChip,
-        sessionById,
-        // 惰性转发：sessionHasLiveBgJob 别名随子代理域构造于本模块之后
-        sessionHasLiveBgJob: (...args) => sessionHasLiveBgJob(...args),
-        switchSession,
-        updateHeadHud: (...args) => updateHeadHud(...args),
-        toggleSessionPin,
-        renameSession,
-        setSessionGroup: (...args) => setSessionGroup(...args),
-        renameSessionGroup: (...args) => renameSessionGroup(...args),
-        dissolveSessionGroup: (...args) => dissolveSessionGroup(...args),
-        newSessionInGroup,
-        exportSession,
-        showSessionDiagnostics,
-        archiveSession,
-        deleteSession,
-        // 右键「瘦身归档」（≥16 MB）：vacuum 出栈归档 + 内存对账，面板侧统一守卫与提示
-        vacuumSessionArchive: (...args) => vacuumSessionArchiveAction(...args),
-        newSession,
-        newSessionInWorkspace,
-        showContextMenu,
-        workspaceMenu,
-        getSessions: () => getVisibleSessions(),
-        setStickBottom: (value) => { setStickBottom(value); },
-        onBadgeChange: (...args) => onSessionBadgeChange(...args), getScheduleMod: () => scheduleMod,
+        schedule: () => scheduleMod,
+        sidechat: {mod: () => sidechatMod, outlet: () => sideChatTabOutlet},
+        notices: () => noticesMod,
     });
+    // 解构名与搬迁前一致（下游几十处引用）：sessionListMod / sessionHistoryMod /
+    // sessionRewind / composerDrafts / sessionNav。
+    const {sessionList: sessionListMod, sessionHistory: sessionHistoryMod, sessionRewind} = sessionDomain;
+    const {composerDrafts, sessionNavigation: sessionNav} = sessionDomain;
     const renderProfileSelect = () => sessionListMod.renderProfileSelect();
     const sessionActivity = (...args) => sessionListMod.sessionActivity(...args);
     const setSessionUnread = (...args) => sessionListMod.setSessionUnread(...args);
@@ -6462,11 +6461,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // ---------- session_history：查询本会话原始历史（上下文压缩后找回早期内容） ----------
     // 执行体在 session/ai-session-history.ts（AP-8a 拆出）：数据源（磁盘 JSONL → 内存会话）、
-    // 归档 sidecar 拼接、硬预算截断与翻页文案都在模块里；本文件只注入后端与存储模式两个活引用。
-    const sessionHistoryMod = createAISessionHistory({
-        backend: () => backend,
-        sessionUseDisk: () => sessionUseDisk(),
-    });
+    // 归档 sidecar 拼接、硬预算截断与翻页文案都在模块里；装配在 compose/session-factory.ts。
     const runSessionHistoryQuery = (...args) => sessionHistoryMod.runSessionHistoryQuery(...args);
 
     // MCP / 插件 / 外部能力来源的审批与执行链（§10.2/§15.4）：2026-12 AP-16c 整体搬进
@@ -9614,44 +9609,8 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     // 回退到某条 assistant 回复：保留它及之前的消息，丢弃之后的所有轮次。
-    // 会话回退：忙则拒 / 写权租约 / 重读后按 _mid 重新定位 / 截断落盘 / finally 释放。
-    // 四步顺序在模块里（安全路径，少一步就会两个窗口互相覆盖）。
-    const sessionRewind = createAISessionRewind({
-        currentSession: () => currentSession(),
-        busy: {
-            isBusy: (sessionId, opts) => isSessionBusy(sessionId, opts),
-            compactOf: (sessionId) => compactOf(sessionId),
-            compactPreparing: () => compactPreparationSessionId(),
-        },
-        flash: (...args) => flash(...args),
-        askConfirm: (...args) => askConfirm(...args),
-        backend,
-        lease: {
-            acquire: (sessionId, purpose, owner, waitMs) => backend.AISessionLeaseAcquire(sessionId, purpose, owner, waitMs),
-            release: (sessionId) => releaseTurnLease(sessionId),
-            releaseNow: (sessionId) => releaseLeaseNow(sessionId),
-            ownerLabel: () => leaseOwnerLabel(),
-            usesDisk: () => sessionUseDisk(),
-        },
-        sameLogStat: (a, b) => sessionStore.sameLogStat(a, b),
-        reloadSession: (session) => sessionStore.reloadSession(session),
-        host: {
-            persistSessions: () => persistSessions(),
-            queueLogSave: (session) => queueLogSave(session),
-            dropRenderWindows: (sessionId) => { renderWindows.delete(sessionId); },
-            clearQueue: (sessionId) => clearQueueForSession(sessionId),
-            setPendingEdit: (value) => { pendingEdit = value; },
-        },
-        ui: {
-            stickBottom: () => setStickBottom(true),
-            renderMessages: (force) => renderMessages(force),
-            updateContextCount: () => updateContextCount(),
-            updateComposerState: () => updateComposerState(),
-            updateComposerTakeover: (force) => updateComposerTakeover(force),
-            notifySideChatHosts: (sessionId) => notifySideChatHosts(sessionId),
-            renderSessionList: () => renderSessionList(),
-        },
-    });
+    // 安全路径四步（忙则拒 / 写权租约 / 重读后按 _mid 重新定位 / 截断落盘 + finally 释放）
+    // 在 session/ai-session-rewind.ts，装配在 compose/session-factory.ts。
 
     function rewindToMessage(session, index) {
         return sessionRewind.rewind(session, index);
@@ -9770,20 +9729,8 @@ async function requestApproval(session, toolMessage, info) {
 
     // ---------- 会话管理 ----------
 
-    // 输入框草稿（按会话 / 按工作区）：实现在 session/ai-composer-drafts.ts（第二阶段切口），
-    // 两张草稿表随模块自持；宿主只提供「读/写输入区」与两个判定。
-    const composerDrafts = createAIComposerDrafts({
-        readComposer: () => ({text: el.input ? String(el.input.value || '') : '', attachments: getAttachments()}),
-        applyDraft: (draft) => {
-            setAttachments(draft ? draft.attachments.slice() : []);
-            if (el.input) el.input.value = draft ? draft.text : '';
-            resizeInput();
-            renderAttachments();
-            hideSlash();
-        },
-        isVirginSession: (session) => isVirginSession(session),
-        workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
-    });
+    // 输入框草稿（按会话 / 按工作区）：实现在 session/ai-composer-drafts.ts（两张草稿表随模块
+    // 自持），装配在 compose/session-factory.ts。
     const saveComposerDraft = (...args) => composerDrafts.save(...args);
     const loadComposerDraft = (...args) => composerDrafts.load(...args);
     const dropComposerDraft = (...args) => composerDrafts.drop(...args);
@@ -9809,56 +9756,8 @@ async function requestApproval(session, toolMessage, info) {
     // 切会话。origin：调用来源，只进操作记录（detail.via），用于把「视图被谁切走」归因——
     // 列表点击 / 桥（AI 工具 · 深链 · 跨窗复用事件）/ 补水重试 / 归档兜底等在日志里同形
     // （actor 硬编码 user），不带来源就无法区分「用户点的」和「程序切的」。未传按 'user'。
-    // 前台会话切换（世代 / 草稿 / 支线重定向）实现在 session/ai-session-navigation.ts。
-    // deps 里三个宿主状态走 getter/setter（它们还有别的读者，各自搬一份就是两份真相）。
-    const sessionNav = createAISessionNavigation({
-        seq: {next: () => nextSwitchSeq(), isCurrent: (seq) => isSwitchCurrent(seq)},
-        sessions: {
-            list: () => sessionList(),
-            byId: (sid) => sessionById(sid),
-            current: () => currentSession(),
-        },
-        hydrate: (session) => ensureSessionLoaded(session),
-        workspace: {
-            syncTo: (session) => syncWorkspaceToSession(session),
-            adopt: () => adoptWorkspaceSession(),
-        },
-        drafts: {
-            save: (sid) => saveComposerDraft(sid),
-            load: (sid, session) => loadComposerDraft(sid, session),
-            discardVirgin: (session) => discardVirginOnLeave(session),
-        },
-        session: {
-            setActive: (sid, reason) => setActiveSessionId(sid, reason),
-            syncWatch: (sid) => syncSessionWatch(sid),
-            syncModel: (session) => syncActiveFromSession(session),
-            clearUnread: (session) => clearSessionUnread(session),
-            touch: (sid) => touchHydrated(sid),
-            scheduleEvict: () => scheduleEvict(),
-            notifySwitch: (sid) => notifySessionSwitchListeners(sid),
-        },
-        ui: {
-            renderList: () => renderSessionList(),
-            syncActiveUi: () => syncActiveSessionUI(),
-            refreshUi: () => refreshSessionUI(),
-            hideChipsPop: () => hideChipsPop(),
-            viewOf: () => groupBridge.getPanelView(),
-            setPanelView: (view) => setPanelView(view),
-            inlineEditOf: () => inlineEditOf(),
-            setInlineEdit: (edit) => setInlineEdit(edit),
-        },
-        sideChat: typeof sideChatTabOutlet === 'function' ? {openTab: (info) => sideChatTabOutlet(info)} : {},
-        pendingSwitch: {get: () => pendingSwitchId, set: (sid) => { pendingSwitchId = sid; }},
-        pendingEdit: {set: (edit) => { pendingEdit = edit; }},
-        chipsPop: {kind: () => chipsPopKind},
-        persistSessions: () => persistSessions(),
-        saveConfig: () => cfgWriter.save(),
-        logActivity: (...args) => logActivity(...args),
-        flash: (...args) => flash(...args),
-        sessionBackingWorkspace: (...args) => sessionBackingWorkspace(...args),
-        flushMessageQueue: (sid) => flushMessageQueue(sid),
-        flushAgentNotices: (sid) => flushAgentNotices(sid),
-    });
+    // 前台会话切换（世代 / 草稿 / 支线重定向）实现在 session/ai-session-navigation.ts，
+    // 装配在 compose/session-factory.ts（三个宿主状态走 getter/setter，各自搬一份就是两份真相）。
 
     // 六个切换入口都打这里：世代、草稿、支线重定向与刷新顺序实现在模块里。
     function switchSession(id, origin) {
@@ -12160,8 +12059,6 @@ async function requestApproval(session, toolMessage, info) {
     // 正确性由信箱状态机的持续低频重试保证，这里只负责即时恢复。
     const flushAllAgentNotices = (opts) => noticesMod.flushAllPending(opts);
     const foldNoticesBeforeTurn = (...args) => noticesMod.foldBeforeTurn(...args);
-    // 会话列表/角标统计“尚未进入模型上下文”的总数，包含投递中批次。
-    const pendingNoticeCount = (...args) => noticesMod.outstandingCount(...args);
 
     // 会话投递的选择器 UI（ai-session-send.js）：多选 + 搜索 + 键盘 + 内容预览。
     // 传输仍走上面的信箱（deliverToSessions），本模块只管「选谁、写什么、回执怎么说」。

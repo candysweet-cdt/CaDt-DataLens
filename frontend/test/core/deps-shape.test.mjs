@@ -111,6 +111,11 @@ const BASELINES = {
     // 不是整域对象（不撞 Mod$|Guard$|Quota$|Store$）
     'compose/panel-factory.ts': {keys: 14, render: 0, sibling: 0},
     'compose/chat-factory.ts': {keys: 25, render: 0, sibling: 0},
+    // session 域装配（B3）：21 个顶层键按宿主能力分组（sessions / workspace / view /
+    // lifecycle / runtime / lease / actions / host / composer / pending / queue / notify /
+    // persist），渲染回调 0（工厂只把 ui 端口对象与惰性箭头原样传给子模块），兄弟域 0
+    // （sidechat / notices / schedule 是能力取用函数，不是整域对象传参）
+    'compose/session-factory.ts': {keys: 21, render: 0, sibling: 0},
     // 头顶气片绑定：15 键。渲染回调 0，兄弟域 0（全是动作转调 + 一个会话查询）
     'panel/ai-panel-chip-bindings.ts': {keys: 15, render: 0, sibling: 0},
     // 统计 / 上下文 / 额度弹层 + 两个 document 级监听：10 键。渲染回调 0

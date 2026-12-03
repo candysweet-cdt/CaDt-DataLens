@@ -22,6 +22,10 @@ const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
 // 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
 const navSrc = readFileSync(join(SRC, 'ai', 'session', 'ai-session-navigation.ts'), 'utf8');
+// 2026-12-03 B3：五个 session 模块的**装配**搬进 compose/session-factory.ts——applyDraft /
+// workspaceKeyOf 这些「宿主只提供能力」的接线现在在那里（按字面量扫主文件会静默失效，
+// 见 .cadt/memory/guard-text-scan-vs-di.md）。
+const sessionFactory = read('ai/compose/session-factory.ts');
 
 test('空会话切走即删：只处理正在看的那个会话，且不碰支线/运行中/压缩中', () => {
     assert.match(panel, /function discardVirginOnLeave\(session\) \{/);
@@ -75,8 +79,8 @@ test('草稿按工作区暂存：槽键统一为归一化工作区路径', () =>
     // 键名与构造器都在 core/storage-keys.ts（持久化键名的唯一登记处）：模块只转调，
     // 不再自己写字面量——两处各写一份时改名必然漏一边，读回来就成了「草稿没保存」。
     assert.match(mod, /import \{draftLSKey, wsDraftLSKey\} from '\.\.\/\.\.\/core\/storage-keys\.ts';/);
-    // 归一化工作区 key 由宿主注入（workspaceKeyOf）
-    assert.match(panel, /workspaceKeyOf: \(session\) => aiWorkspaceKey\(sessionWorkspacePath\(session\)\)/);
+    // 归一化工作区 key 由宿主注入（workspaceKeyOf）；B3 起这条接线在 compose/session-factory.ts
+    assert.match(sessionFactory, /workspaceKeyOf: \(session: any\) => aiWorkspaceKey\(ports\.workspace\.pathOf\(session\)\)/);
 
     const stash = mod.match(/function stashWorkspace\(session: SessionLike\) \{[\s\S]*?\n    \}/);
     assert.ok(stash, '缺少 stashWorkspace');
@@ -108,8 +112,9 @@ test('草稿只回填给空会话，两个切换入口都要带上会话对象',
 test('图片附件随草稿走：stash 复制附件，回填时恢复', () => {
     const mod = read('ai/session/ai-composer-drafts.ts');
     assert.match(mod, /const attachments = Array\.isArray\(draft\.attachments\) \? draft\.attachments\.slice\(\) : \[\];/);
-    // 「灌回输入区」由宿主 applyDraft 实现（附件要 copy 一份，避免编辑区改动反写草稿）
-    assert.match(panel, /setAttachments\(draft \? draft\.attachments\.slice\(\) : \[\]\);/);
+    // 「灌回输入区」由宿主 applyDraft 实现（附件要 copy 一份，避免编辑区改动反写草稿）；
+    // B3 起 applyDraft 的接线在 compose/session-factory.ts（ai-panel.js 只剩一次性装配调用）
+    assert.match(sessionFactory, /setAttachments\(draft \? draft\.attachments\.slice\(\) : \[\]\);/);
 });
 
 test('复用当前空会话时也接回工作区草稿，但不覆盖正在写的输入', () => {

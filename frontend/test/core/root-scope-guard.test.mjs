@@ -48,6 +48,8 @@ const WINDOW_PATH_ALLOWED = {
     'ai/session/ai-session-list.ts': '会话列表的「当前工作区分组」判定（窗口级语义，单工作区才用）',
     'main.ts': '注释引用（说明面板内部语义）',
     'ai/turn/ai-turn-start.ts': '起轮的单工作区回填分支（TE4 从 ai-panel 迁出，原处已在豁免表内）',
+    'ai/compose/session-factory.ts': '会话列表装配的 windowWorkspacePath 端口（B3 从 ai-panel 迁出，'
+        + '用途仍是 activeSession key / 当前工作区分组；原实现本就在豁免表内）',
 };
 
 test('多工作区判定只允许在 root-scope 与其注入/置位点出现', () => {
