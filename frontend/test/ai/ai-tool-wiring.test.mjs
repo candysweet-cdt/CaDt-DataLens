@@ -52,6 +52,10 @@ function sliceTopFunction(text, signature) {
 }
 
 const panelSrc = read('ai/ai-panel.js');
+// B7：执行体注册表的 bundles 数组搬进 tools-factory.ts；守卫改扫工厂源码，
+// 但**接线仍在 ai-panel.js**（下方单独断言 createToolsDomain 调用 + executeToolInner 查表），
+// 所以删掉接线、或把 bundles 搬去别处而未登记，依然会红。
+const registrySrc = read('ai/compose/tools-factory.ts');
 // toolMeta / toolPrimary 已搬 ai-tool-card-parts.ts（2026-12 P2）
 const cardSrc = read('ai/tools/ai-tool-cards.ts') + read('ai/tools/ai-tool-card-parts.ts');
 const subSrc = read('ai/agent/ai-subagents.ts');
@@ -64,8 +68,9 @@ const metaBody = sliceTopFunction(cardSrc, 'function toolMeta(name: any, approva
 const casesIn = (text) => new Set([...text.matchAll(/case '([a-z_][a-z0-9_]*)':/g)].map((m) => m[1]));
 const executeCases = casesIn(executeBody);
 
-// 注册表键提取（tool-action-registry P1）：面板构造区 `const toolRegistry = createAIToolRegistry([...])`
-// 的实参块用圆括号配对取整（不能用固定长度切片，会越界到下一个函数；手法同 main-file-size-guard 的
+// 注册表键提取（tool-action-registry P1）：B7 起构造区在 compose/tools-factory.ts，
+// `const toolRegistry = createAIToolRegistry([...])` 的实参块用圆括号配对取整
+// （不能用固定长度切片，会越界到下一个函数；手法同 main-file-size-guard 的
 // factoryBlock）。块内提取单引号字符串前先剥掉 `===/!== 'function'` 比较字面量——迁移时随 case 带
 // 进 run 闭包的守卫用了它，不剥会被误提成一个叫 function 的幽灵键。
 function registryBlock(text) {
@@ -85,7 +90,7 @@ function registryBlock(text) {
     return '';
 }
 // 构造块文本：剥 typeof 比较字面量与注释行（注释里的引号串 / 工厂调用名不贡献，防假绿）
-const toolRegistryBlock = registryBlock(panelSrc)
+const toolRegistryBlock = registryBlock(registrySrc)
     .replace(/(?:===|!==)\s*'function'/g, '')
     .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n');
 // 域 bundle 行为化取键（tool-action-registry P3 首批启用）：域工厂 bundle 的键是裸标识符
@@ -310,6 +315,13 @@ test('注册表无幽灵键（registryKeys ⊆ toolNames）', () => {
     assert.deepEqual(ghost, [], 'toolRegistry 注册了未定义的工具：' + ghost.join(' '));
 });
 
+test('B7 接线：主文件构造注册表并交给 executeToolInner 查表', () => {
+    assert.match(panelSrc, /const \{toolRegistry\} = createToolsDomain\(\{/,
+        'ai-panel.js 未构造 createToolsDomain：工厂里的 bundles 没接进宿主');
+    assert.match(executeBody, /toolRegistry\.get\(name\)/,
+        'executeToolInner 不再查表：注册表接线断了');
+});
+
 // 插桩位置钉死（tool-action-registry P1）：查表必须落在计划模式闸与 mcp__/plugin__ 旁路
 // 之后（注册表工具天然继承计划模式闸）、外部工具预载与 switch 之前（查不到走原 default）。
 // 任何一环挪动都会静默改变语义，所以逐对断言顺序 + 查表两行的精确形态。
@@ -490,7 +502,7 @@ test('执行分支不得读取未声明的参数', () => {
         }
     }
 
-    const regInput = new Set([...registryBlock(panelSrc).matchAll(/\binput\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]));
+    const regInput = new Set([...registryBlock(registrySrc).matchAll(/\binput\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]));
     for (const key of regInput) {
         for (const name of registryKeys) {
             const def = AI_TOOL_DEFS[name];

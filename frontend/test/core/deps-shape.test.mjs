@@ -168,6 +168,8 @@ const BASELINES = {
     // R5：66 → 59（纯函数）→ 52（UI）→ 42（五个同域端口）→ 20（其余兄弟域收成 11 个契约）。
     // 与 ai-round-runner 同为 20：这是「每键回答一个不同问题」的下限。
     'turn/ai-turn-start.ts': {keys: 20, render: 0, sibling: 0},
+    // B7 tools 域组合工厂（端口分组：backend / uiPort / ui / host / fs / approval / actions / mods / values）
+    'compose/tools-factory.ts': {keys: 48, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

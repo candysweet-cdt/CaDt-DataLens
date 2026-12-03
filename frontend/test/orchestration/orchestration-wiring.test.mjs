@@ -62,7 +62,8 @@ test('四个编排工具定义、目录、分组与执行分支齐全', () => {
         assert.ok(groupKeys.has(AI_TOOL_CATALOG[name].group), name + ' 的目录组未注册');
     }
     assert.equal(AI_TOOL_CATALOG.orchestration_report.group, 'orchestration');
-    const panel = read('ai/ai-panel.js');
+    // B7：构造区 forwardEntries 搬进 tools-factory.ts；两处一起扫，编排四工具仍须有执行分支
+    const panel = read('ai/ai-panel.js') + read('ai/compose/tools-factory.ts');
     // tool-action-registry P1：编排四工具已迁出 switch，走构造区 forwardEntries labels——
     // 两种承载（switch case 或注册表键）都算接线齐全，两边都不在才算缺。
     for (const name of names) {

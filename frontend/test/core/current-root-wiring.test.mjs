@@ -137,11 +137,13 @@ test('currentRoot 在多工作区下优先于 workspaceFolder（防脏值凌驾�
 // 实测 bug（2026-11-26）：ai-git-ui 的 refreshGitEntry 用 windowWorkspacePath() 算按钮可用性，
 // 而多工作区下它恒为空 → available 恒 false → 头部 Git 按钮（「快捷操作」）永久消失。
 test('Git 快捷操作的根跟会话，不能注入裸 windowWorkspacePath', () => {
-    // 注入口在 ai-panel.js（本文件的 src 只是 main.js）
+    // B7：构造搬进 compose/tools-factory.ts，主文件只留 createGitUiModule 接线
     const aiPanelSrc = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8');
-    const start = aiPanelSrc.indexOf('const gitUiMod = createAIGitUi({');
-    assert.ok(start > 0, '找不到 createAIGitUi 的构造');
-    const seg = aiPanelSrc.slice(start, start + 900);
+    const factorySrc = readFileSync(join(here, '../../src/ai/compose/tools-factory.ts'), 'utf8');
+    assert.ok(/createGitUiModule\(\{/.test(aiPanelSrc), '主文件未接 Git UI 工厂');
+    const start = factorySrc.indexOf('createAIGitUi({');
+    assert.ok(start > 0, '找不到 createAIGitUi 的构造（应在 compose/tools-factory.ts）');
+    const seg = factorySrc.slice(start, start + 900);
     assert.ok(!/^\s{8}windowWorkspacePath,\s*$/m.test(seg),
         '不能把裸 windowWorkspacePath 注入 ai-git-ui：多工作区下它恒为空，'
         + 'Git 快捷操作按钮会永久隐藏（改用 sessionScopeRoot(currentSession())）');
