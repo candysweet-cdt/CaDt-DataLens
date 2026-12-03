@@ -2871,7 +2871,6 @@ export function createAIPanel(options) {
     const sessionActivity = (...args) => sessionListMod.sessionActivity(...args);
     const setSessionUnread = (...args) => sessionListMod.setSessionUnread(...args);
     const renderSessionList = () => sessionListMod.renderSessionList();
-    const showSessionMenu = (...args) => sessionListMod.showSessionMenu(...args);
     // 侧栏「AI 会话」面板头部的「⋯」：会话列表级操作（新建 / 自动化 / 投递 / 搜索 / 日志目录）。
     // 单条会话的置顶 / 重命名 / 分组 / 导出 / 归档 / 删除走会话条目右键菜单（showSessionMenu），不在这里。
     function showSessionListMenu() {
@@ -2951,31 +2950,18 @@ export function createAIPanel(options) {
         setMode: (...args) => setMode(...args),
     });
     const renderApprovedSettings = (...args) => settingsMod.renderApprovedSettings(...args);
-    const renderProjectRuleTable = (...args) => settingsMod.renderProjectRuleTable(...args);
     const renderPermissionSettings = (...args) => settingsMod.renderPermissionSettings(...args);
-    const refreshPermissionEditors = (...args) => settingsMod.refreshPermissionEditors(...args);
     const renderPreferenceSettings = (...args) => settingsMod.renderPreferenceSettings(...args);
-    const submitPreferenceText = (...args) => settingsMod.submitPreferenceText(...args);
-    const editPreference = (...args) => settingsMod.editPreference(...args);
-    const addPreference = (...args) => settingsMod.addPreference(...args);
     const aiAddUnique = (...args) => settingsMod.aiAddUnique(...args);
     const commandRulesFor = (...args) => settingsMod.commandRulesFor(...args);
-    const enqueueProjectRulesMutation = (...args) => settingsMod.enqueueProjectRulesMutation(...args);
-    const saveProjectRules = (...args) => settingsMod.saveProjectRules(...args);
     const addProjectRule = (...args) => settingsMod.addProjectRule(...args);
     const setSettingsStatus = (...args) => settingsMod.setSettingsStatus(...args);
-    const settingsFormDisabled = (...args) => settingsMod.settingsFormDisabled(...args);
-    const refreshThinkingVisibility = (...args) => settingsMod.refreshThinkingVisibility(...args);
     const clampThinkingBudget = (...args) => settingsMod.clampThinkingBudget(...args);
-    const editorEntryOf = (...args) => settingsMod.editorEntryOf(...args);
     const refreshSettingsPane = (...args) => settingsMod.refreshSettingsPane(...args);
     const renderPresetSelect = (...args) => settingsMod.renderPresetSelect(...args);
     const refreshPromptSettings = (...args) => settingsMod.refreshPromptSettings(...args);
     const renderModelList = (...args) => settingsMod.renderModelList(...args);
-    const openModelEditor = (...args) => settingsMod.openModelEditor(...args);
     const closeModelEditor = (...args) => settingsMod.closeModelEditor(...args);
-    const exportAIConfig = (...args) => settingsMod.exportAIConfig(...args);
-    const importAIConfig = (...args) => settingsMod.importAIConfig(...args);
     const bindSettingsPane = (...args) => settingsMod.bindSettingsPane(...args);
     // 以下函数随 O 区段被卷入设置模块（阶段 2 遗留的权限规则/偏好基建），别名回接
     const isPathApproved = (...args) => settingsMod.isPathApproved(...args);
@@ -4158,8 +4144,6 @@ export function createAIPanel(options) {
         dialogButton: (label, className, onClick) => dialogButton(label, className, onClick),
     });
     const showImagePreview = (...args) => imagePreviewMod.showImagePreview(...args);
-    const showImagePreviewMenu = (...args) => imagePreviewMod.showImagePreviewMenu(...args);
-    const showImageFullscreen = (...args) => imagePreviewMod.showImageFullscreen(...args);
     const openWidgetFullscreen = (...args) => imagePreviewMod.openWidgetFullscreen(...args);
     const openMarkdownImage = (...args) => imagePreviewMod.openMarkdownImage(...args);
     const closeHostLightbox = (...args) => imagePreviewMod.closeHostLightbox(...args);
@@ -5679,8 +5663,6 @@ export function createAIPanel(options) {
     });
     const browserActGate = (...args) => browserHostMod.browserActGate(...args);
     const ensureBrowserTab = (...args) => browserHostMod.ensureBrowserTab(...args);
-    const browserEvalObject = (...args) => browserHostMod.browserEvalObject(...args);
-    const browserSnapshotText = (...args) => browserHostMod.browserSnapshotText(...args);
 
     // 环境变量（AI 视角）：只取名称/描述/启用状态，值永远不出现在 AI 可见文本里
     async function listEnvVarsForAI() {
@@ -7092,7 +7074,6 @@ async function requestApproval(session, toolMessage, info) {
         sessionScopeRoot: (...args) => sessionScopeRoot(...args),
         aiPathKey: (...args) => aiPathKey(...args),
     });
-    const invokeMcpToolWithApproval = (...args) => externalToolMod.invokeMcpToolWithApproval(...args);
     const executeMcpTool = (...args) => externalToolMod.executeMcpTool(...args);
     const executePluginTool = (...args) => externalToolMod.executePluginTool(...args);
     const invokeExternalMcp = (...args) => externalToolMod.invokeExternalMcp(...args);
@@ -10570,7 +10551,6 @@ async function requestApproval(session, toolMessage, info) {
     });
     const canInlineEdit = (...args) => inlineEditMod.canInlineEdit(...args);
     const beginInlineEdit = (...args) => inlineEditMod.beginInlineEdit(...args);
-    const endInlineEdit = (...args) => inlineEditMod.endInlineEdit(...args);
     const snapshotInlineEdit = (...args) => inlineEditMod.snapshotInlineEdit(...args);
     const restoreInlineEdit = (...args) => inlineEditMod.restoreInlineEdit(...args);
 
@@ -10702,7 +10682,6 @@ async function requestApproval(session, toolMessage, info) {
     const loadComposerDraft = (...args) => composerDrafts.load(...args);
     const dropComposerDraft = (...args) => composerDrafts.drop(...args);
     const stashWorkspaceDraft = (...args) => composerDrafts.stashWorkspace(...args);
-    const takeWorkspaceDraft = (...args) => composerDrafts.takeWorkspace(...args);
     const setComposerDraft = (...args) => composerDrafts.setDraft(...args);
 
     // 正在等正文补上来的目标会话：连点多个未加载会话时，只让最后一次点击落地
@@ -11171,7 +11150,6 @@ async function requestApproval(session, toolMessage, info) {
         askConfirm: (...args) => askConfirm(...args),
     });
     const setSessionGroup = (...args) => groupsMod.setSessionGroup(...args);
-    const sessionsOfGroup = (...args) => groupsMod.sessionsOfGroup(...args);
     const renameSessionGroup = (...args) => groupsMod.renameSessionGroup(...args);
     const dissolveSessionGroup = (...args) => groupsMod.dissolveSessionGroup(...args);
 
@@ -11658,7 +11636,6 @@ async function requestApproval(session, toolMessage, info) {
     });
     const showPromptDialog = (...args) => dialogsMod.showPromptDialog(...args);
     const showMemoryDialog = (...args) => dialogsMod.showMemoryDialog(...args);
-    const createAppSkill = (...args) => dialogsMod.createAppSkill(...args);
     const showSkillsDialog = (...args) => dialogsMod.showSkillsDialog(...args);
     const updateCtxBanner = (...args) => dialogsMod.updateCtxBanner(...args);
     const showArchivedDialog = (...args) => dialogsMod.showArchivedDialog(...args);
@@ -13060,11 +13037,7 @@ async function requestApproval(session, toolMessage, info) {
         notifyWaiting: (...args) => markWaitingOnUser(...args),
     });
     const requestPatchApproval = (...args) => takeoverMod.requestPatchApproval(...args);
-    const renderPatchTakeover = (...args) => takeoverMod.renderPatchTakeover(...args);
     const renderPatchApprovalBody = (...args) => takeoverMod.renderPatchApprovalBody(...args);
-    const renderApprovalTakeover = (...args) => takeoverMod.renderApprovalTakeover(...args);
-    const renderAskTakeover = (...args) => takeoverMod.renderAskTakeover(...args);
-    const renderPlanTakeover = (...args) => takeoverMod.renderPlanTakeover(...args);
     // 未批准的计划不再补落盘（预览走 openPlanFile 的虚拟只读分支），直接转发。
     const updateComposerTakeover = (...args) => takeoverMod.updateComposerTakeover(...args);
     const planApprovalMessage = (...args) => takeoverMod.planApprovalMessage(...args);
@@ -13184,7 +13157,6 @@ async function requestApproval(session, toolMessage, info) {
     }
     const renderAttachments = () => composerMod.renderAttachments();
     const addAttachment = (...args) => composerMod.addAttachment(...args);
-    const prepareImageAttachment = (...args) => composerMod.prepareImageAttachment(...args);
     const showAIEditMenu = (...args) => composerMod.showAIEditMenu(...args);
     const attachPath = (...args) => composerMod.attachPath(...args);
     const attachSelection = (...args) => composerMod.attachSelection(...args);
@@ -13522,8 +13494,6 @@ async function requestApproval(session, toolMessage, info) {
             updateSendState();
         },
     });
-    const openDeliverDialog = (...args) => sessionSendMod.openDeliver(...args);
-    const openBroadcastDialog = (...args) => sessionSendMod.openBroadcast(...args);
 
     // 支线对话域（阶段 F：普通持久化会话 + sideOf 元数据；动作在 ai-sidechat.js，
     // 列表缩进/徽标与排序在 ai-session-list.js，结论带回走上面的信箱通道）
@@ -13940,39 +13910,19 @@ async function requestApproval(session, toolMessage, info) {
         // 结算通知走会话信箱（惰性：noticesMod 构造在上方，运行时才取值，无 TDZ 风险）
         getNotices: () => noticesMod,
     });
-    const subAgentLimit = (...args) => subagentsMod.subAgentLimit(...args);
     const subAgentMaxDepth = (...args) => subagentsMod.subAgentMaxDepth(...args);
-    const subAgentCanSpawn = (...args) => subagentsMod.subAgentCanSpawn(...args);
-    const subSystemPromptFor = (...args) => subagentsMod.subSystemPromptFor(...args);
     const activeSubCount = (...args) => subagentsMod.activeSubCount(...args);
-    const subTranscriptPush = (...args) => subagentsMod.subTranscriptPush(...args);
-    const subThrottleRender = (...args) => subagentsMod.subThrottleRender(...args);
-    const sessionTitleOf = (...args) => subagentsMod.sessionTitleOf(...args);
     const sessionTitleById = (...args) => subagentsMod.sessionTitleById(...args);
-    const updateHeadIdentity = (...args) => subagentsMod.updateHeadIdentity(...args);
     const bgJobStateOf = (...args) => subagentsMod.bgJobStateOf(...args);
     // 后台作业退出通知的投递路由（子代理收件箱 / 根会话信箱）：ai-subagents 内部持有
     // subAgents 表，只有它知道发起者是否还是运行中的子代理
     const deliverBgExitNotice = (...args) => subagentsMod.deliverBgExitNotice(...args);
     const rootSessionIdOf = (...args) => subagentsMod.rootSessionIdOf(...args);
-    const hudSessionId = (...args) => subagentsMod.hudSessionId(...args);
-    const bgEntryOwnerId = (...args) => subagentsMod.bgEntryOwnerId(...args);
-    const isBgEntryOfHud = (...args) => subagentsMod.isBgEntryOfHud(...args);
-    const hudBgEntries = (...args) => subagentsMod.hudBgEntries(...args);
     const sessionHasLiveBgJob = (...args) => subagentsMod.sessionHasLiveBgJob(...args);
-    const runningBgCount = (...args) => subagentsMod.runningBgCount(...args);
-    const listAgentsForHud = (...args) => subagentsMod.listAgentsForHud(...args);
     const setChipCount = (...args) => subagentsMod.setChipCount(...args);
     const notifyBackgroundActivity = (...args) => subagentsMod.notifyBackgroundActivity(...args);
-    const refreshHeadChips = (...args) => subagentsMod.refreshHeadChips(...args);
     const updateHeadHud = (...args) => subagentsMod.updateHeadHud(...args);
     const hideChipsPop = (...args) => subagentsMod.hideChipsPop(...args);
-    const positionChipsPop = (...args) => subagentsMod.positionChipsPop(...args);
-    const agentStateBadge = (...args) => subagentsMod.agentStateBadge(...args);
-    const agentStatusIcon = (...args) => subagentsMod.agentStatusIcon(...args);
-    const bgJobFirstLine = (...args) => subagentsMod.bgJobFirstLine(...args);
-    const taskSnippet = (...args) => subagentsMod.taskSnippet(...args);
-    const openBgTermInContent = (...args) => subagentsMod.openBgTermInContent(...args);
     const renderChipsPop = (...args) => subagentsMod.renderChipsPop(...args);
     const toggleChipsPop = (...args) => subagentsMod.toggleChipsPop(...args);
     const mountAgentView = (...args) => subagentsMod.mountAgentView(...args);
@@ -13993,17 +13943,12 @@ async function requestApproval(session, toolMessage, info) {
             state: compacting ? 'compacting' : (streaming ? 'streaming' : 'idle'),
         };
     }
-    const parentSessionOfSub = (...args) => subagentsMod.parentSessionOfSub(...args);
     const runSubAgent = (...args) => subagentsMod.runSubAgent(...args);
     const startSubAgent = (...args) => subagentsMod.startSubAgent(...args);
-    const runSubRound = (...args) => subagentsMod.runSubRound(...args);
     const handleSubEvent = (...args) => subagentsMod.handleSubEvent(...args);
-    const finalizeSubAgent = (...args) => subagentsMod.finalizeSubAgent(...args);
     const stopSubAgentsOf = (...args) => subagentsMod.stopSubAgentsOf(...args);
     const subAgents = subagentsMod.subAgents;
     const subAgentRecords = subagentsMod.subAgentRecords;
-    const pushSubAgentRecord = (...args) => subagentsMod.pushSubAgentRecord(...args);
-    const unseenInboxCount = (...args) => subagentsMod.unseenInboxCount(...args);
     const dropSubAgentRecordsOf = (...args) => subagentsMod.dropSubAgentRecordsOf(...args);
     const handleSubCompactEvent = (...args) => subagentsMod.handleSubCompactEvent(...args);
     const subCompacts = subagentsMod.subCompacts;
@@ -14060,10 +14005,6 @@ async function requestApproval(session, toolMessage, info) {
         // 助手气泡头的角色标签：跟随个性化命名（默认名即「甜澄」），文本产物仍写 'AI'
         assistantName,
     });
-    const renderCommandApprovalBody = (...args) => toolCardsMod.renderCommandApprovalBody(...args);
-    const renderApprovalBody = (...args) => toolCardsMod.renderApprovalBody(...args);
-    const renderEnvAskBody = (...args) => toolCardsMod.renderEnvAskBody(...args);
-    const renderAskCard = (...args) => toolCardsMod.renderAskCard(...args);
     const renderDiffInto = (...args) => toolCardsMod.renderDiffInto(...args);
     const renderToolMessage = (...args) => toolCardsMod.renderToolMessage(...args);
     const updateAssistantElement = (...args) => toolCardsMod.updateAssistantElement(...args);
