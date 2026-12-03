@@ -231,7 +231,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 16471 → 16457 → 16451（2026-12-03 架构评估提交 2 第一步）：bridgeSwitchSession 的
 // 「补正文 → 委派 switchSession → 返回实际落到的会话」适配也并进 ai-session-commands.ts
 // （switchTo，+1 键）；宿主一行转发。
-const PANEL_BASELINE_LINES = 16451;
+// 16457 → 16451 → 16377（2026-12-03 架构评估提交 2 第二步）：bridgeNewSession（109 行）
+// 搬进 session/ai-session-create-command.ts（17 例行为测试）；宿主一行转发 + 21 键 deps。
+// 净减 74 行：模块侧 193 行，但搬走的是带注释的 109 行实现。
+const PANEL_BASELINE_LINES = 16377;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

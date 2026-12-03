@@ -194,8 +194,10 @@ import {createGitFlowTokens} from './security/ai-git-flow-token.ts';
 import {createAIAutoTitle} from './session/ai-auto-title.ts';
 // 会话 / 工作区的三个只读查询（bridge* 的实现，2026-12-03 架构评估第一批）
 import {createAISessionQueries} from './session/ai-session-queries.ts';
-// 会话命令面（改名 / 改分组；目标选择规则的唯一实现）
+// 会话命令面（改名 / 改分组 / 切会话；目标选择规则的唯一实现）
 import {createAISessionCommands} from './session/ai-session-commands.ts';
+// 新建会话命令（focus 抢占面板 / 后台新建两支路）
+import {createAISessionCreateCommand} from './session/ai-session-create-command.ts';
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
 import {createAIGenTool} from './gen/ai-gen-tool.ts';
 import {GIT_ACTIONS, buildGitActionPrompt} from './tools/ai-git.ts';
@@ -15546,6 +15548,36 @@ async function requestApproval(session, toolMessage, info) {
             : Promise.reject(new Error('会话桥不可用'))),
     });
 
+    // 新建会话命令（focus / 后台两支路）：实现在 session/ai-session-create-command.ts。
+    const createCommand = createAISessionCreateCommand({
+        ui: aiUiPort,
+        sessionList,
+        currentSession,
+        sessionById: (id) => sessionById(id),
+        scopeOf: (session) => currentScopeOf(session),
+        pickModel: (raw) => subAgentModelPick(raw),
+        modelRefOf: (session) => {
+            const profile = profileOf(session);
+            const entry = entryOf(session);
+            return profile && entry ? {account: profile, entry} : null;
+        },
+        // 归一化 key（不是原始路径）：分组归一按大小写/斜杠不敏感比对
+        workspaceKeyOf: (session) => aiWorkspaceKey(sessionWorkspacePath(session)),
+        resolveGroupName: (value, existing) => resolveSessionGroupName(value, existing),
+        writeTitle: (session, title) => { session.title = title; },
+        persist: () => persistSessions(),
+        pinModel: (session, account, entry) => pinSessionModel(session, account, entry),
+        modelLabel: (account, entry) => modelRefLabel(account, entry),
+        openPanel: () => open(true),
+        newSession: () => newSession(),
+        sendFromComposer: (message) => submitText(message),
+        createSession: (title, opts, baseSession) => makeSessionWithRoot(title, opts, baseSession),
+        registerSession: (session) => sessionRegistry.add(session),
+        startTurn: (session, message) => startSessionTurn(session, message),
+        focusReady: () => typeof newSession === 'function' && typeof submitText === 'function',
+        backgroundReady: () => typeof createSessionData === 'function' && typeof startSessionTurn === 'function',
+    });
+
     return {
         // 第二段启动（渲染 / 读盘 / 订阅）：构造期不调用，由宿主在装配完成后触发。
         boot,
@@ -16019,115 +16051,9 @@ async function requestApproval(session, toolMessage, info) {
             const window = Number(entry && entry.contextWindow) || Number(profile && profile.contextWindow) || 0;
             return {used, window};
         },
-        bridgeNewSession: async (opts2) => {
-            const title = String((opts2 && opts2.title) || '').trim();
-            const message = String((opts2 && opts2.message) || '').trim();
-            // focus=true 抢占面板（打开面板 + 切到新会话 + 走 UI 输入区发消息，旧行为）；
-            // 缺省后台新建：不打开面板、不切 currentSession、不碰输入区，带 message 时经
-            // startSessionTurn 会话级内核起轮（定时任务/通知唤醒同款路径，见 11662 注释）。
-            const focus = !!(opts2 && opts2.focus);
-
-            // —— 可选参数解析（scope / model / group），基准是「调用方自己的会话」——
-            // callerSessionId 命中优先，回退面板当前会话（后台会话被用户切走时两者不同）。
-            const callerId = String((opts2 && opts2.callerSessionId) || '').trim();
-            const baseSession = (callerId ? sessionById(callerId) : null) || currentSession();
-            const baseScope = currentScopeOf(baseSession) || 'read';
-            const hasScope = opts2 && opts2.scope != null;
-            const hasModel = opts2 && opts2.model != null;
-            const hasGroup = opts2 && opts2.group != null;
-            // 权限档：省略 = 继承调用方档位；显式 = 必须合法且「不比调用方宽」（只许更严）。
-            // 严格度数值越大越严（与 ai-subagents.js 的 SCOPE_STRICTNESS 同口径）。
-            const SCOPE_RANK = {full: 0, auto: 1, edit: 2, read: 3};
-            let resolvedScope = baseScope;
-            if (hasScope) {
-                const wanted = String(opts2.scope).trim();
-                if (!AI_SCOPES.includes(wanted)) {
-                    throw new Error('scope="' + wanted + '" 不是合法权限档。可选：' + AI_SCOPES.join(' / '));
-                }
-                if ((SCOPE_RANK[wanted] || 0) < (SCOPE_RANK[baseScope] || 0)) {
-                    throw new Error('当前会话是「' + baseScope + '」档，新会话不能更宽（只能继承或更严）。'
-                        + '合法档位（由宽到严）：full / auto / edit / read');
-                }
-                resolvedScope = wanted;
-            }
-            // 模型：显式 = 走子代理自选模型白名单（校验与报错同 spawn_agent）；省略 = 继承调用方会话
-            // 的模型（调用方在后台时不能用 inheritModelRef——它读 currentSession 会是别人的会话）。
-            let resolvedModel = null;
-            if (hasModel) {
-                resolvedModel = subAgentModelPick(opts2.model);
-            } else if (baseSession && baseSession !== currentSession()) {
-                const p = profileOf(baseSession);
-                const e = entryOf(baseSession);
-                if (p && e) resolvedModel = {account: p, entry: e};
-            }
-            // 分组：自由填，但大小写/空白近似时归一到调用方工作区已有的分组名。
-            const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseSession));
-            const existingGroups = [];
-            for (const s of sessionList()) {
-                if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !existingGroups.includes(s.group)) {
-                    existingGroups.push(s.group);
-                }
-            }
-            const resolvedGroup = hasGroup ? resolveSessionGroupName(opts2.group, existingGroups) : '';
-
-            if (typeof newSession !== 'function' || typeof submitText !== 'function') throw new Error('会话桥不可用');
-            if (focus) {
-                open(true);
-                newSession();
-                const session = currentSession();
-                if (session) {
-                    // scope 无条件应用 resolvedScope：省略时它已是调用方档位，显式时是更严档——
-                    // 不能让复用的空会话保留更宽的档位（否则 read 调用方会在 full 会话里干活）。
-                    if (title) session.title = title.slice(0, 60);
-                    const appliedScope = resolvedScope || 'read';
-                    const scopeChanged = currentScopeOf(session) !== appliedScope;
-                    if (scopeChanged) session.scope = appliedScope;
-                    // model：省略且调用方在后台时 resolvedModel 已带出调用方模型，无条件 pin；
-                    // 省略且调用方在前台时 resolvedModel=null，newSession() 已按当前模型 pin，无需动。
-                    if (resolvedModel) pinSessionModel(session, resolvedModel.account, resolvedModel.entry);
-                    // group 省略表示不改分组（复用空会话可能用户已归类），只显式时覆盖。
-                    if (hasGroup) session.group = resolvedGroup;
-                    if (title || scopeChanged || resolvedModel || hasGroup) {
-                        persistSessions();
-                        renderSessionList();
-                    }
-                }
-                // submitText 发送失败会返回 false（busy / sessions_pending / no_profile 等，
-                // 内部已 flash 错误）：如实带出 sent，避免 note 误报「已发送」。
-                const sent = message ? !!(await submitText(message)) : null;
-                return session ? {
-                    id: session.id, title: session.title, sent,
-                    scope: currentScopeOf(session),
-                    group: session.group || '',
-                    model: (() => { const p = profileOf(session); const e = entryOf(session); return p && e ? {model: e.model || '', label: modelRefLabel(p, e)} : null; })(),
-                } : null;
-            }
-            // 后台路径：createSessionData 接受 scope/model/group 覆盖；没传的字段走既有默认。
-            if (typeof createSessionData !== 'function' || typeof startSessionTurn !== 'function') {
-                throw new Error('会话桥不可用');
-            }
-            // 与 newSession 同款：统一入口补根。第三参传 baseSession（调用方会话）——
-            // 后台场景下 caller 与「当前视图根」可能不是同一个仓库，新会话必须落在 caller 的
-            // 仓库里（否则工具根 / AGENTS.md / 记忆全跟着视图跑偏）。
-            const session = makeSessionWithRoot(title || undefined, {
-                scope: resolvedScope,
-                ...(resolvedModel ? {model: resolvedModel} : {}),
-                group: resolvedGroup,
-            }, baseSession);
-            sessionRegistry.add(session);
-            persistSessions();
-            renderSessionList();
-            let turn = null;
-            if (message) turn = await startSessionTurn(session, message);
-            return {
-                id: session.id,
-                title: session.title,
-                scope: currentScopeOf(session),
-                group: session.group || '',
-                model: (() => { const p = profileOf(session); const e = entryOf(session); return p && e ? {model: e.model || '', label: modelRefLabel(p, e)} : null; })(),
-                ...(turn ? {turn: {ok: !!turn.ok, reason: turn.reason || ''}} : {}),
-            };
-        },
+        // 新建会话的实现搬进 session/ai-session-create-command.ts（2026-12-03 提交 2）；
+        // 两支路（抢占面板 vs 后台）、权限只许更严、落在 caller 仓库都在那边。
+        bridgeNewSession: (opts2) => createCommand.createSession(opts2),
         bridgeSwitchSession: (id) => sessionCommands.switchTo(id),
         // 会话命令（改名 / 改分组 / 切会话）的实现已搬进 session/ai-session-commands.ts
         // （2026-12-03 架构评估提交 1/2）：「显式 id > 调用者自己 > 当前查看」这条目标选择

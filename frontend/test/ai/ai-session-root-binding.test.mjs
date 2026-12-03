@@ -34,13 +34,17 @@ test('存在 makeSessionWithRoot，且它才负责补根', () => {
 });
 
 test('bridgeNewSession 把调用方会话传给补根入口', () => {
-    const start = panel.indexOf('bridgeNewSession: async');
-    assert.ok(start > 0, '找不到 bridgeNewSession');
-    const seg = panel.slice(start, start + 6000);
-    assert.match(seg, /const baseSession = \(callerId \? sessionById\(callerId\) : null\) \|\| currentSession\(\);/,
+    // 2026-12-03 架构评估提交 2：实现搬进 session/ai-session-create-command.ts。
+    // 「解析调用方会话」在模块，「传给补根入口」在宿主接线（createSession 一项）。
+    // 行为断言（caller 失效回退、落在 caller 仓库）在 ai-session-create-command.test.mjs。
+    const commands = readFileSync(join(here, '../../src/ai/session/ai-session-create-command.ts'), 'utf8');
+    assert.match(commands, /const baseSession = \(callerId \? deps\.sessionById\(callerId\) : null\) \|\| deps\.currentSession\(\);/,
         '必须先解析出调用方会话');
-    assert.match(seg, /makeSessionWithRoot\(title \|\| undefined, \{[\s\S]{0,400}?\}, baseSession\)/,
+    assert.match(commands, /deps\.createSession\(title \|\| undefined, \{[\s\S]{0,400}?\}, baseSession\)/,
         '补根时要传 baseSession：后台新建的会话应继承**调用方会话**的工作区，而不是当前视图根');
+    // 宿主把「建会话」接到 makeSessionWithRoot（补根的唯一入口）
+    assert.match(panel, /createSession: \(title, opts, baseSession\) => makeSessionWithRoot\(title, opts, baseSession\)/,
+        '宿主必须把创建接到 makeSessionWithRoot');
 });
 
 test('裸 createSessionData() 只允许四类免补根场景', () => {
@@ -66,9 +70,8 @@ test('裸 createSessionData() 只允许四类免补根场景', () => {
 });
 
 test('bridgeNewSession 后台路径用统一入口（回归守卫）', () => {
-    const start = panel.indexOf('bridgeNewSession: async');
-    assert.ok(start > 0, '找不到 bridgeNewSession');
-    const seg = panel.slice(start, start + 6000);
-    // 后台路径（focus=false）必须走统一入口
-    assert.match(seg, /makeSessionWithRoot\(title/, '后台新建必须用 makeSessionWithRoot');
+    // 实现搬进模块后，这条钉子变成「模块走 deps.createSession，宿主把它接到 makeSessionWithRoot」
+    const commands = readFileSync(join(here, '../../src/ai/session/ai-session-create-command.ts'), 'utf8');
+    const bg = commands.slice(commands.indexOf('// 后台路径'));
+    assert.match(bg, /deps\.createSession\(title/, '后台新建必须用统一入口（宿主接 makeSessionWithRoot）');
 });

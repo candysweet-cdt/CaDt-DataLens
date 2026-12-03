@@ -1,9 +1,13 @@
 // ai-new-session-focus.test.mjs —— app_control 的 ai_new_session 动作「后台新建 / focus 抢占」合同，
 // 以及 scope / model / group 三个可选参数的接线（继承、越宽报错、分组归一）。
 //
-// bridgeNewSession 在 ai-panel.js 的大闭包里，node 无法直接实例化（依赖 Wails 后端与 DOM），
-// 因此按项目 wiring 测试的惯例做源码级断言：锁住参数的三处接线（技能表 / main.js 分发 /
-// bridgeNewSession 实现）与后台路径的关键不变量（不切 currentSession、不碰 UI、走 startSessionTurn）。
+// **2026-12-03 架构评估提交 2 改造**：`bridgeNewSession` 的实现搬进了
+// `session/ai-session-create-command.ts`，于是这个文件按两层重新分工：
+//   · **行为**（focus 支路做什么、后台支路不做什么、越宽报错、继承、归一）由
+//     `test/ai/session/ai-session-create-command.test.mjs` 的 17 例真跑断言；
+//   · **接线**（技能表 / main.js 分发 / bundle 透传 / createSessionData 的覆盖语义 /
+//     宿主一行转发且没把实现写回来）继续留在这里做源码断言。
+// 判据与前几批一致：问「这条断言在实现搬走后还红不红」——不红却重要的留下，红的搬去行为测试。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -14,6 +18,8 @@ const main = read('../../src/main.ts');
 const constants = read('../../src/ai/core/app-action-catalog.ts');
 // ai_new_session 执行体已迁 ai/session/ai-session-app-actions.js（tool-action-registry P3 批2）
 const sessionActions = read('../../src/ai/session/ai-session-app-actions.ts');
+// 新建会话的实现（提交 2 迁出）
+const commands = read('../../src/ai/session/ai-session-create-command.ts');
 
 function sliceFunction(source, marker, nextMarker = '\n        bridge') {
     const start = source.indexOf(marker);
@@ -22,75 +28,70 @@ function sliceFunction(source, marker, nextMarker = '\n        bridge') {
     return source.slice(start, end < 0 ? undefined : end);
 }
 
-const newSessionFn = () => sliceFunction(panel, 'bridgeNewSession: async (opts2) => {');
+test('宿主只剩一行转发，实现不许回填主文件', () => {
+    const forward = sliceFunction(panel, 'bridgeNewSession: (opts2) => createCommand.createSession(opts2)', '\n        bridgeSwitchSession');
+    assert.ok(forward.length > 0, '宿主必须转发到 createCommand.createSession');
+    // 注意：SCOPE_RANK 在 ai-panel 的编排会话桥里还有一份（另一段代码），
+    // 所以不能断言「全文不许出现」；这里只钉「新建会话的 focus 支路没回填」。
+    assert.doesNotMatch(panel, /if \(focus\) \{\n\s+open\(true\);/, 'focus 支路不许回填主文件');
+    assert.doesNotMatch(panel, /const focus = !!\(opts2 && opts2\.focus\);/, '参数解析也不许回填');
+});
 
-test('bridgeNewSession 解析 focus 参数，默认后台', () => {
-    const fn = newSessionFn();
-    assert.match(fn, /const focus = !!\(opts2 && opts2\.focus\);/);
-    // focus 分支必有 open(true)+newSession()（抢占），否则语义反了
-    const focusBranch = fn.slice(fn.indexOf('if (focus) {'), fn.indexOf('// 后台路径'));
-    assert.match(focusBranch, /open\(true\);/);
-    assert.match(focusBranch, /newSession\(\);/);
-    assert.match(focusBranch, /submitText\(message\)/);
+test('focus 支路：抢占面板三件套 + 如实带出 sent', () => {
+    // 行为由 ai-session-create-command.test.mjs 覆盖；这里钉「模块确实按这个顺序调」
+    const focusBranch = commands.slice(commands.indexOf('if (focus) {'), commands.indexOf('// 后台路径'));
+    assert.match(focusBranch, /deps\.openPanel\(\);/);
+    assert.match(focusBranch, /deps\.newSession\(\);/);
+    assert.match(focusBranch, /deps\.sendFromComposer\(message\)/);
     // 抢占路径也如实带出发送结果（sent），不能误报「已发送」
-    assert.match(focusBranch, /const sent = message \? !!\(await submitText\(message\)\) : null;/);
+    assert.match(focusBranch, /const sent = message \? !!\(await deps\.sendFromComposer\(message\)\) : null;/);
     assert.match(focusBranch, /id: session\.id, title: session\.title, sent,/);
 });
 
-test('后台路径：不打开面板、不切会话、不碰输入区，走 startSessionTurn', () => {
-    const fn = newSessionFn();
-    const bg = fn.slice(fn.indexOf('// 后台路径'));
-    // 后台路径不得出现抢占三件套
-    assert.doesNotMatch(bg, /\bopen\(true\)/);
-    assert.doesNotMatch(bg, /\bnewSession\(\)/);
-    assert.doesNotMatch(bg, /\bsubmitText\(/);
-    assert.doesNotMatch(bg, /setActiveSessionId\(/);
-    // 必须经会话级内核起轮，且落盘 + 刷列表。
-    // 建会话走统一入口 makeSessionWithRoot(title, opts)——多工作区下补视图根，
-    // 见 ai-session-root-binding.test.mjs（漏补会让会话落到「未关联工作区」分组）。
-    assert.match(bg, /makeSessionWithRoot\(title \|\| undefined, \{/);
+test('后台支路：不碰抢占三件套，经统一入口建会话 + 注册表 + 起轮', () => {
+    const bg = commands.slice(commands.indexOf('// 后台路径'));
+    assert.doesNotMatch(bg, /deps\.openPanel/);
+    assert.doesNotMatch(bg, /deps\.newSession/);
+    assert.doesNotMatch(bg, /deps\.sendFromComposer/);
+    // 建会话走统一入口（多工作区下补视图根，见 ai-session-root-binding.test.mjs）
+    assert.match(bg, /deps\.createSession\(title \|\| undefined, \{/);
     // 加进列表走会话注册表（2026-12 P2：sessions.push 收口到 createSessionRegistry.add）
-    assert.match(bg, /sessionRegistry\.add\(session\)/);
-    assert.match(bg, /persistSessions\(\)/);
-    assert.match(bg, /startSessionTurn\(session, message\)/);
+    assert.match(bg, /deps\.registerSession\(session\);/);
+    assert.match(bg, /deps\.persist\(\);/);
+    assert.match(bg, /deps\.startTurn\(session, message\)/);
 });
 
 test('后台继承调用方会话：省略 scope/model 走继承，callerSessionId 命中优先', () => {
-    const fn = newSessionFn();
     // 基准是「调用方自己的会话」：callerSessionId 命中优先，回退面板当前会话
-    assert.match(fn, /const baseSession = \(callerId \? sessionById\(callerId\) : null\) \|\| currentSession\(\);/);
-    assert.match(fn, /const baseScope = currentScopeOf\(baseSession\) \|\| 'read';/);
+    assert.match(commands, /const baseSession = \(callerId \? deps\.sessionById\(callerId\) : null\) \|\| deps\.currentSession\(\);/);
+    assert.match(commands, /const baseScope = deps\.scopeOf\(baseSession\) \|\| 'read';/);
     // 省略 scope = 继承调用方档位（resolvedScope 初值 = baseScope）
-    assert.match(fn, /let resolvedScope = baseScope;/);
-    // 调用方在后台时，省略 model 从 baseSession 取（不用 inheritModelRef——它读 currentSession 是别人）
-    assert.match(fn, /else if \(baseSession && baseSession !== currentSession\(\)\)/);
-    assert.match(fn, /if \(p && e\) resolvedModel = \{account: p, entry: e\};/);
+    assert.match(commands, /let resolvedScope = baseScope;/);
+    // 调用方在后台时，省略 model 从 baseSession 取（不读 currentSession——那是别人的会话）
+    assert.match(commands, /else if \(baseSession && baseSession !== deps\.currentSession\(\)\)/);
 });
 
 test('scope 越宽报错：只许继承或更严（SCOPE_RANK 单向）', () => {
-    const fn = newSessionFn();
-    assert.match(fn, /const SCOPE_RANK = \{full: 0, auto: 1, edit: 2, read: 3\};/);
-    assert.match(fn, /if \(!AI_SCOPES\.includes\(wanted\)\)/);
-    assert.match(fn, /\(SCOPE_RANK\[wanted\] \|\| 0\) < \(SCOPE_RANK\[baseScope\] \|\| 0\)/);
-    assert.match(fn, /新会话不能更宽（只能继承或更严）/);
+    assert.match(commands, /const SCOPE_RANK: Record<string, number> = \{full: 0, auto: 1, edit: 2, read: 3\};/);
+    assert.match(commands, /if \(!AI_SCOPES\.includes\(wanted\)\)/);
+    assert.match(commands, /\(SCOPE_RANK\[wanted\] \|\| 0\) < \(SCOPE_RANK\[baseScope\] \|\| 0\)/);
+    assert.match(commands, /新会话不能更宽（只能继承或更严）/);
 });
 
 test('model 走子代理自选模型白名单，group 走 resolveSessionGroupName 归一', () => {
-    const fn = newSessionFn();
-    assert.match(fn, /resolvedModel = subAgentModelPick\(opts2\.model\);/);
-    assert.match(fn, /resolveSessionGroupName\(opts2\.group, existingGroups\)/);
+    assert.match(commands, /resolvedModel = deps\.pickModel\(opts\.model\);/);
+    assert.match(commands, /deps\.resolveGroupName\(opts\.group, existingGroups\)/);
 });
 
 test('focus 复用空会话：scope 无条件应用 resolvedScope（杜绝继承更宽档提权）', () => {
-    const fn = newSessionFn();
-    const focusBranch = fn.slice(fn.indexOf('if (focus) {'), fn.indexOf('// 后台路径'));
-    assert.match(focusBranch, /if \(title\) session\.title = title\.slice\(0, 60\);/);
+    const focusBranch = commands.slice(commands.indexOf('if (focus) {'), commands.indexOf('// 后台路径'));
+    assert.match(focusBranch, /deps\.writeTitle\(session, title\.slice\(0, CREATE_TITLE_MAX\)\);/);
     // scope 无条件应用（省略时 resolvedScope=调用方档位），不能让复用会话保留更宽档位
     assert.match(focusBranch, /const appliedScope = resolvedScope \|\| 'read';/);
-    assert.match(focusBranch, /const scopeChanged = currentScopeOf\(session\) !== appliedScope;/);
+    assert.match(focusBranch, /const scopeChanged = deps\.scopeOf\(session\) !== appliedScope;/);
     assert.match(focusBranch, /if \(scopeChanged\) session\.scope = appliedScope;/);
     // model 有 resolvedModel（显式或调用方在后台）时无条件 pin
-    assert.match(focusBranch, /if \(resolvedModel\) pinSessionModel\(session, resolvedModel\.account, resolvedModel\.entry\);/);
+    assert.match(focusBranch, /if \(resolvedModel\) deps\.pinModel\(session, resolvedModel\.account, resolvedModel\.entry\);/);
     // group 省略表示不改（复用空会话可能用户已归类）
     assert.match(focusBranch, /if \(hasGroup\) session\.group = resolvedGroup;/);
 });
