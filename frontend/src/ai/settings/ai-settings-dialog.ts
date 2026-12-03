@@ -1519,8 +1519,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         // OAuth 额度模板的登录/状态/登出绑定（通用引擎，provider 参数化）
         oauth: {
             login: (id: unknown, user: string, pass: string) => backend.AIOAuthQuotaLogin(String(id), user, pass) as Promise<{ok?: boolean; username?: string; error?: string}>,
-            status: (id: unknown) => backend.AIOAuthQuotaStatus(String(id)) as Promise<{error?: string; loggedIn?: boolean; username?: string; canRenew?: boolean; expiresAt?: number}>,
+            status: (id: unknown) => backend.AIOAuthQuotaStatus(String(id)) as Promise<{error?: string; loggedIn?: boolean; username?: string; canRenew?: boolean; expiresAt?: number; useProxy?: boolean}>,
             logout: (id: unknown) => backend.AIOAuthQuotaLogout(String(id)),
+            setProxy: (id: unknown, useProxy: boolean) => backend.AIOAuthQuotaSetProxy(String(id), useProxy),
         },
     });
     const modelMod = createAIModelSettings(ctx, {

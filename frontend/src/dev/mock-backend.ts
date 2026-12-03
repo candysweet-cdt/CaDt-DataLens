@@ -950,9 +950,12 @@ const mockBackend: any = {
         return {ok: true, username: String(username || 'mock'), expiresAt: Math.floor(Date.now() / 1000) + 10800};
     },
     async AIOAuthQuotaStatus() {
-        return {loggedIn: false};
+        return {loggedIn: false, useProxy: false};
     },
     async AIOAuthQuotaLogout() {
+        return '';
+    },
+    async AIOAuthQuotaSetProxy() {
         return '';
     },
     async AIOAuthQuotaFetch() {

@@ -57,6 +57,7 @@ interface OAuthStatus {
     username?: string;
     canRenew?: boolean;
     expiresAt?: number;
+    useProxy?: boolean;
 }
 interface OAuthResult {ok?: boolean; username?: string; error?: string}
 
@@ -66,6 +67,7 @@ interface UsageDialogExtras {
         status: (id: unknown) => Promise<OAuthStatus>;
         login: (id: unknown, user: string, pass: string) => Promise<OAuthResult>;
         logout: (id: unknown) => Promise<string | null>;
+        setProxy?: (id: unknown, useProxy: boolean) => Promise<string>;
     };
     testUsageConfig: (profile: UsageProfile | undefined, draft: UsageDraft) => Promise<unknown>;
     refreshSettingsPane: () => void;
@@ -223,9 +225,11 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
         }
         const statusLine = dialogNode('div', 'ai-usage-hint', '读取登录状态…');
         box.appendChild(statusLine);
+        let lastStatus: OAuthStatus | null = null;
         const refreshStatus = async () => {
             try {
                 const status = await oauth.status(providerID);
+                lastStatus = status;
                 statusLine.textContent = status.error
                     ? '状态读取失败：' + status.error
                     : (status.loggedIn
@@ -236,11 +240,45 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
                                 ? ' · 当前令牌至 ' + new Date(status.expiresAt * 1000).toLocaleString() + '（无续期凭据，到期需重登）'
                                 : '')
                         : '未登录——填账号密码点「登录」');
+                syncProxySwitch();
                 return status;
             } catch (e) {
                 statusLine.textContent = '状态读取失败：' + String((e as {message?: string} | null)?.message || e);
+                lastStatus = null;
                 return null;
             }
+        };
+        // 代理开关：默认直连（SenseCore 是国内服务，走代理改出口 IP 会被判凭据盗用吊销 token）。
+        // 企业内网等必须走代理的场景手动开启；未登录时也可切，下次登录生效。
+        let proxySwitch: {element: HTMLElement; control: HTMLInputElement} | null = null;
+        if (typeof oauth.setProxy === 'function') {
+            proxySwitch = createSwitch({
+                checked: false, // 初始态由 refreshStatus 按服务端值回填
+                onChange: async () => {
+                    const useProxy = proxySwitch!.control.checked;
+                    proxySwitch!.control.disabled = true;
+                    try {
+                        const err = await oauth.setProxy!(providerID, useProxy);
+                        if (err) {
+                            flash('代理设置失败：' + err);
+                            proxySwitch!.control.checked = !useProxy; // 回滚
+                        } else {
+                            flash(useProxy
+                                ? '已开启系统代理（企业内网等场景）'
+                                : '已关闭系统代理，直连（推荐）');
+                        }
+                    } finally {
+                        proxySwitch!.control.disabled = false;
+                    }
+                },
+            });
+            const proxyRow = fieldRow('走系统代理', proxySwitch.element);
+            proxyRow.appendChild(dialogNode('div', 'ai-usage-hint',
+                '默认直连。开启后走系统代理（Clash 等），仅企业内网等必须走代理的场景需要。'));
+            box.appendChild(proxyRow);
+        }
+        const syncProxySwitch = () => {
+            if (proxySwitch) proxySwitch.control.checked = !!(lastStatus && lastStatus.useProxy);
         };
         const userCtl = createInput({placeholder: '控制台账号', spellcheck: false, autocomplete: 'username'});
         const passCtl = createInput({type: 'password', placeholder: '密码（只用于本次登录）', autocomplete: 'current-password'});

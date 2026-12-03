@@ -11,6 +11,8 @@ import {readAllStyles} from '../_helpers/css.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
+// B10：权限菜单构造器搬进 settings/ai-settings-menus.ts（菜单项本体在那，主文件只剩端口接线）
+const menus = read('../../src/ai/settings/ai-settings-menus.ts');
 const worktree = read('../../src/ai/tools/ai-worktree.ts');
 const css = readAllStyles();
 
@@ -45,7 +47,10 @@ test('setStreamingUI 在流开始/结束都调用 syncModeTogglesRunning', () =>
 });
 
 test('权限菜单「计划模式」「隔离工作区」两项运行中 disabled', () => {
-    const fn = sliceFunction(panel, 'function showPermissionMenu() {');
+    // B10：构造器在 settings/ai-settings-menus.ts；主文件只把宿主的 isSessionBusy 透传进去。
+    const fn = sliceFunction(menus, 'function showPermissionMenu() {');
+    assert.match(panel, /isSessionBusy: \(id\) => isSessionBusy\(id\)/,
+        '菜单端口必须接宿主的 isSessionBusy（与两个 pill 同口径，不许另造判定）');
     // 菜单里算运行中的口径与 pill 同源
     assert.match(fn, /isSessionBusy\(session\.id\)/);
     const planItem = fn.slice(fn.indexOf("label: '计划模式'"), fn.indexOf("label: '隔离工作区'"));

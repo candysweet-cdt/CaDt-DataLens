@@ -195,6 +195,14 @@ const BASELINES = {
     // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
     // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。
     'chat/ai-stream-event-handlers.ts': {keys: 7, render: 0, sibling: 0},
+    // B10 settings 域菜单与浮层构造器（权限菜单 / 更多菜单 / 用量明细 / 模型列表多选）：
+    // 18 个顶层键按宿主能力分组（el / panel / settings / opt / modelCatalog / showContextMenu /
+    // currentSession / getConfig / view / layout / permission / worktree / sessionActions / cross /
+    // dialogs / modelList / usage / handles）。渲染回调 0（四个构造器只拼菜单项与浮层，
+    // 刷新出口收在 view 端口里）；兄弟域 0（worktree / dialogs / handles 是窄能力组，
+    // 不撞 Mod$|Guard$|Quota$|Store$）。handles 的 8 个 getter/setter 是宿主四个 let 的
+    // 读写口——宿主状态没随本批搬迁（state-ownership 的语义基础不变）。
+    'settings/ai-settings-menus.ts': {keys: 18, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

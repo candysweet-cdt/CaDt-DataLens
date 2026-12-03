@@ -199,7 +199,8 @@ test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩�
 });
 
 test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式工具接线', () => {
-    const panelSrc = read('src/ai/ai-panel.js');
+    // B10：权限菜单构造器搬进 settings/ai-settings-menus.ts，「桌面控制」行随它走（拼成一份扫）
+    const panelSrc = read('src/ai/ai-panel.js') + '\n' + read('src/ai/settings/ai-settings-menus.ts');
     assert.ok(/label: '桌面控制'/.test(panelSrc), '权限面板必须有「桌面控制」行');
     assert.ok(/function confirmDesktopControl/.test(panelSrc), '用户手动开启必须二次确认（完全权限同款）');
     assert.ok(/request_desktop_control/.test(panelSrc), 'AI 申请通道必须在 app_control 里拦截处理');
