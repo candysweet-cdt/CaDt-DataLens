@@ -1,0 +1,638 @@
+// tools-functions-factory.ts：tools 域的**函数体**工厂（B16 自 ai-panel.js / tools-factory 迁入）。
+//
+// 拆分动机：compose/tools-factory.ts 在 B11 后已 1,179 行，再塞长尾函数会逼近 AGENTS.md 的
+// 行数红线。两块天然可分——tools-factory 留「接线」（toolRegistry bundles 装配、各模块装配），
+// 本文件留「实现」（读授权链 / MCP 配置动作一族 + tools 域长尾小函数）。
+//
+// 工厂之间零 import（compose-boundary ①）：tools-factory 不能 import 本文件，所以成品
+// （resolveReadPathWithApproval / runMcpConfigAction / 外部模式判定 / 联网闸 / 扫描根 /
+// 桌面闸 / agent 分发……）由 ai-panel.js 先经 createToolsFunctionsDomain 构造，
+// 再作为 `functions` 端口传入 createToolsDomain。
+//
+// 红线不变：
+//   ① 函数体逐字搬迁——判定顺序即策略（appDataAccessVerdict 档位裁决先于 inScope 提前返回、
+//      appdata 敏感路径点名不算授权等），一行没改；
+//   ② 宿主状态（externalToolsConfig / desktopAvail / activity 等 let）只经 getter 读写，
+//      不在本文件存副本（compose-boundary ③）；
+//   ③ 安全路径的搬迁有行为测试兜底：读授权链 test/ai/security/ai-read-approval.test.mjs
+//      （B11 起），桌面输入闸与联网闸 test/ai/tools/ai-tools-guards.test.mjs（本批新增）。
+import {
+    appDataAccessVerdict,
+    isArtifactPath,
+    normalizeReadRoot,
+    normalizeReadRoots,
+    readRootCoversAny,
+    userNamedPath,
+} from '../security/ai-read-roots.ts';
+import {decidePermission, writeRuleSubject, webRuleSubject} from '../security/ai-permissions.ts';
+import {matchCommandRule} from '../security/ai-command-rules.ts';
+import {readRootDirOf} from '../panel/pure-imports.ts';
+import {normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
+import {mcpConfigView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpServerDelete} from '../tools/ai-mcp-config.ts';
+import {DEFAULT_PROVIDER_BASE_URL, effectiveExternalMode} from '../tools/ai-external-tools.ts';
+import {DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY} from '../tools/ai-desktop-control.ts';
+import {aiTextOf} from '../core/ai-constants.ts';
+
+// ── 工作区外读授权链（B11 自 ai-panel.js 迁入，B16 自 tools-factory 移到本文件）────────
+//
+// 判定层（appDataAccessVerdict / decidePermission / userNamedPath / readRootCoversAny）
+// 是安全模块的单一来源，直接 import；宿主闭包能力（路径解析 / 已批准读根 / 审批登记 /
+// 审计）走端口。行为测试：frontend/test/ai/security/ai-read-approval.test.mjs。
+export type ReadApprovalPorts = {
+    currentScopeOf: (session: any) => any;
+    sessionById: (id: any) => any;
+    /** 工作区作用域路径解析（越界抛 {outOfWorkspace:true, absPath}）。 */
+    aiResolveScopePath: (value: any, session: any) => string;
+    /** 应用数据根（宿主缓存的 Promise，见 ai-panel.js 的 getAIAppDir）。 */
+    getAIAppDir: () => Promise<string>;
+    /** config.approvedReadRoots 的活引用（审批卡「总是」记住的读根）。 */
+    approvedReadRoots: () => any;
+    /** 审批卡登记（宿主 pending 链路的唯一入口）。 */
+    registerPendingApproval: (...args: any[]) => any;
+    ensureProjectRules: (...args: any[]) => any;
+    logPermission: (...args: any[]) => void;
+};
+
+/** 读授权链成品。故意放宽为 rest 形态：bundle 接线一律 `(...args)` 展开透传
+ * （deps-contract 第二层守卫的硬规则），固定参数签名会让展开调用报 TS2556。 */
+export type ReadApprovalResolver = {
+    resolveReadPathWithApproval: (...args: any[]) => Promise<any>;
+};
+
+export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprovalResolver {
+    const {currentScopeOf, sessionById, aiResolveScopePath, getAIAppDir, approvedReadRoots,
+        registerPendingApproval, ensureProjectRules, logPermission} = ports;
+
+    function readRootsOf(session: any) {
+        return normalizeReadRoots(session && session.readRoots);
+    }
+
+    // 工作区外读取的授权链（各读类工具共用）。按「谁想读」分流：
+    // ⓪ 应用数据目录按档位分流（appDataAccessVerdict，2026-11-29 作者裁定）：full 放行
+    //    （命令通道本就能读，硬拒只是纸面约束）；read 硬拒（只读档没有命令通道，这是唯一
+    //    防线，连审批卡都不给）；edit/auto 强制弹审批卡交用户审核（auto 本会静默放行，
+    //    这里拦下转成 ask）。产物/沙盒子树不敏感，照常走。
+    // ① 用户点名（含子代理回查父会话）直接读——审批只区分「谁想读」；
+    // ② 已批准读根（会话 readRoots / config.approvedReadRoots / 项目规则 Read(...)）直接读；
+    // ③ auto 档直接读（契约即非风险自主执行，命令通道本就绕行）；read/edit 档弹审批卡；
+    // ④ 子代理永不弹卡（接管卡按 currentSession 匹配，子会话不可达会永久悬挂），指引报回主代理。
+    // 留痕口径：点名/已批准的例行读不记审计，只记「模型起意」的放行（auto / 项目规则）与全部拒绝。
+    // opts.scanRoot：扫描类工具（search_text / glob）的目录起点——多挡一层「起点包含应用数据目录」，
+    // 且审批「记住」的粒度是目录本身（单文件读取记父目录）。
+    async function resolveReadPathWithApproval(ctx: any, toolName: string, inputPath: any, opts?: any) {
+        const session = ctx && ctx.session;
+        const scope = currentScopeOf(session);
+        let abs = '';
+        let inScope = false;
+        try {
+            abs = aiResolveScopePath(inputPath, session);
+            inScope = true;
+        } catch (e) {
+            const err = e as any;
+            if (!err || !err.outOfWorkspace) throw e;
+            abs = err.absPath;
+        }
+        const appDir = await getAIAppDir();
+        // 应用数据目录档位裁决必须先于「在范围内」提前返回：full 档下 appdata 路径
+        // inScope=true，read 档下若工作区恰好是 appdata 的祖先也会 inScope=true，漏了顺序就绕开。
+        const verdict = appDataAccessVerdict(scope, abs, appDir, 'read', opts);
+        if (verdict.verdict === 'deny') return {ok: false, message: verdict.reason};
+        // 产物子树是宿主给模型自己落盘的区域（appdata/ai-artifacts）：读它不需要
+        // 工作区授权——路径天然在工作区外，走审批只会打断「读回上下文指针」这件事。
+        if (verdict.verdict === 'pass' && isArtifactPath(abs, appDir)) return {ok: true, path: abs};
+        if (verdict.verdict === 'pass' && inScope) return {ok: true, path: abs};
+        // 走到这里：verdict=ask（appdata 敏感路径，edit/auto 档），或普通工作区外路径。
+        const isAppDataAsk = verdict.verdict === 'ask';
+        const parent = session && session.parentSessionId ? sessionById(session.parentSessionId) : null;
+        const named = userNamedPath(session, abs) || (parent ? userNamedPath(parent, abs) : false);
+        const covered = readRootCoversAny(readRootsOf(session), abs) ||
+            (parent ? readRootCoversAny(readRootsOf(parent), abs) : false) ||
+            readRootCoversAny(approvedReadRoots(), abs);
+        let decision = decidePermission({
+            scope,
+            kind: 'read',
+            rules: await ensureProjectRules(false),
+            subject: writeRuleSubject(abs),
+            // appdata 敏感路径：文本点名（named）不算授权——模型复述路径就能绕过审批卡；
+            // 只认用户通过审批卡记住的读根 / 项目 allow 规则（covered），那是真正审核过的。
+            sessionAllow: isAppDataAsk ? covered : (named || covered),
+        });
+        // appdata 敏感路径：auto 档的静默放行（source=auto）强制转 ask，交用户审核。
+        // session（已记住读根）/ project（显式 allow 规则）的放行予以保留，尊重用户显式授权。
+        if (isAppDataAsk && decision.decision === 'allow' && decision.source === 'auto') {
+            decision = {decision: 'ask', source: 'appdata', rule: ''};
+        }
+        if (decision.decision === 'deny') {
+            logPermission('read', abs, 'deny', decision.source, decision.rule);
+            return {ok: false, message: '项目权限规则禁止读取该路径（' + decision.rule + '）。'};
+        }
+        if (decision.decision === 'allow') {
+            if (!named && !covered) logPermission('read', abs, 'allow', decision.source, decision.rule);
+            return {ok: true, path: abs};
+        }
+        if (session && session.parentSessionId) {
+            return {ok: false, message: '该路径在工作区外且未获授权（权限档 ' + scope +
+                '）。子代理不弹审批卡：请通过 agent_send 向主代理说明需要读取的目录，' +
+                '由主代理发起授权；获准后重试本读取。'};
+        }
+        const answer = await requestReadApproval(ctx, toolName, abs, opts,
+            isAppDataAsk ? (verdict.reason || '') : '');
+        if (!answer || !answer.approved) {
+            return {ok: false, message: '用户未授权读取工作区外路径：' + abs +
+                '。不要重复尝试该路径；如确有必要，向用户说明需要读取该目录并等待其授权。'};
+        }
+        return {ok: true, path: abs};
+    }
+
+    function requestReadApproval(ctx: any, toolName: string, abs: string, opts: any, sensitiveHint: string) {
+        const session = ctx && ctx.session;
+        const toolMessage = ctx && ctx.toolMessage;
+        if (!session || !toolMessage) return Promise.resolve({approved: false});
+        const approval = {
+            state: 'pending',
+            kind: 'read',
+            tool: toolName || 'read_file',
+            path: abs,
+            relPath: abs,
+            // 扫描类工具的授权对象就是目录本身，记住它；单文件读取记住父目录。
+            // 应用数据目录敏感卡例外：rootDir 设为文件自身——父目录就是 appdata 根，
+            // 若按父目录记住，一次单文件批准会把整个 appdata 子树（含所有密钥/会话）放行。
+            rootDir: sensitiveHint ? normalizeReadRoot(abs)
+                : (opts && opts.scanRoot ? normalizeReadRoot(abs) : readRootDirOf(abs)),
+            isDir: !!(opts && opts.scanRoot),
+            remember: '',
+            // 应用数据目录审批卡带敏感提示，让用户看清批准的是密钥/会话数据目录
+            ...(sensitiveHint ? {sensitiveHint} : {}),
+        };
+        // scanRoot 只是「授权粒度记目录本身」；动词按工具名取——递归 list_dir 也走 scanRoot，
+        // 但它不是搜索（此前会误弹「想搜索工作区外…」）
+        const verb = toolName === 'list_dir' ? '列目录' : (opts && opts.scanRoot ? '搜索' : '读取');
+        const hint = sensitiveHint ? '（' + sensitiveHint + '）' : '工作区外';
+        return registerPendingApproval(session, toolMessage, approval,
+            (session.title || '会话') + ' · 想' + verb + hint + ' ' + abs + '，需要你确认');
+    }
+
+    return {resolveReadPathWithApproval};
+}
+
+// ── MCP 配置动作分发（B11 自 ai-panel.js 迁入，B16 自 tools-factory 移到本文件）────────
+//
+// app_control 的 MCP 代配动作（MCP_CONFIG_ACTIONS，常量留在 ai-panel.js——
+// ai-app-actions 三方对账按主文件源码取它，经 values 端口传入 app-bundle）。
+export type McpConfigRunnerPorts = {
+    backend: any;
+    flash: (text: string, error?: boolean) => void;
+    /** mcp 客户端模块（构造早于本工厂，ai-panel.js 侧先建）：getter 保活。 */
+    mcp: () => any;
+    /** MCP 设置页模块（原 `if (mcpSettingsMod)` 守卫语义保留：可能为 null）。 */
+    mcpSettings: () => any;
+    /** externalToolsConfig 是宿主 let 状态（用户改绑定立刻生效）：getter，不拍快照。 */
+    externalToolsConfig: () => any;
+    requestCommandApproval: (...args: any[]) => any;
+};
+
+/** MCP 配置动作成品（rest 形态理由同 ReadApprovalResolver：展开透传接线）。 */
+export type McpConfigRunner = {
+    runMcpConfigAction: (...args: any[]) => Promise<any>;
+};
+
+export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRunner {
+    const {backend, flash, mcp, mcpSettings, externalToolsConfig, requestCommandApproval} = ports;
+
+    // ---- MCP 配置桥（app_control：get_mcp_servers / set_mcp_server / delete_mcp_server）----
+    // 与生图条目同构，但边界更严：env 键可由 AI 登记（值留空）、env 值不可写、
+    // enabledTools 永远由用户勾选；新增/修改/删除每次都要用户确认本机命令。
+    async function runMcpConfigAction(action: string, params: any, ctx: any) {
+        if (action === 'list_mcp_samples') {
+            if (typeof backend.MCPSamplesList !== 'function') {
+                throw new Error('当前后端版本不支持内置 MCP 示例（请重新构建或更新应用）');
+            }
+            return {samples: await backend.MCPSamplesList()};
+        }
+        if (typeof backend.MCPGetConfig !== 'function' || typeof backend.MCPWriteConfig !== 'function') {
+            throw new Error('当前后端版本不支持 MCP 配置（请重新构建或更新应用）');
+        }
+        const current = await backend.MCPGetConfig();
+        if (action === 'get_mcp_servers') {
+            return mcpConfigView(current, mcp().getState(), externalToolsConfig().mcpBindings);
+        }
+        const session = ctx && ctx.session;
+        if (!session || !ctx.toolMessage) throw new Error('MCP 配置缺少会话上下文，无法请求确认');
+        if (session.planMode === true) throw new Error('计划模式不修改 MCP 配置；退出计划模式后再操作');
+        if (action === 'install_mcp_sample') {
+            if (typeof backend.MCPSamplesList !== 'function' || typeof backend.MCPInstallSample !== 'function') {
+                throw new Error('当前后端版本不支持内置 MCP 示例（请重新构建或更新应用）');
+            }
+            const id = aiTextOf(params.id).trim();
+            if (!id) throw new Error('install_mcp_sample 需要 id');
+            const list = await backend.MCPSamplesList();
+            const sample = (list || []).find((item: any) => item.id === id);
+            if (!sample) throw new Error('未知内置示例：' + id);
+            if (sample.installed) return {installed: false, note: '该示例已经安装（同名服务器已存在）。'};
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '安装内置 MCP 示例「' + sample.name + '」：\n' + sample.commandPreview +
+                    '\n将启用工具 ' + sample.toolName + '（本机执行）。',
+                cwd: 'MCP 内置示例',
+                tool: 'install_mcp_sample',
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，未安装示例。' : '用户未允许安装该内置示例。';
+            }
+            const result = await backend.MCPInstallSample(id);
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            // 必须走 render()（重读 mcp.json）而非 renderAll()：后者读的是模块内存里的旧 config，
+            // 装完新 server 列表不会出现，要重开页面才刷新（用户实测）。
+            mcpSettings()?.render();
+            flash('AI 已安装内置 MCP 示例「' + sample.name + '」');
+            return result;
+        }
+        if (action === 'set_mcp_server') {
+            const source = params.server && typeof params.server === 'object' ? params.server : params;
+            const plan = mergeMcpServerConfig(current, source);
+            const preview = mcpServerCommandPreview(plan.server);
+            const envKeys = Object.keys(plan.server.env || {}).sort();
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: (plan.created ? '新增' : '修改') + ' MCP 服务器「' + plan.name + '」\n' + preview +
+                    (envKeys.length ? '\n环境变量键（值由用户填写）：' + envKeys.join(', ') : '') +
+                    '\n该命令会在本机执行；工具授权仍需你在设置里勾选。',
+                cwd: 'MCP 服务器（本机）',
+                tool: 'set_mcp_server',
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，MCP 配置未修改。' : '用户未允许修改 MCP 配置。';
+            }
+            await backend.MCPWriteConfig(plan.config);
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            mcpSettings()?.renderAll();
+            flash('AI 已' + (plan.created ? '新增' : '修改') + ' MCP 服务器「' + plan.name + '」');
+            return {
+                ok: true,
+                created: plan.created,
+                name: plan.name,
+                command: plan.server.command,
+                argCount: plan.server.args.length,
+                envKeys,
+                note: '配置已保存。请让用户在 应用页面 → 外部工具 → MCP 服务器 → 该行「工具」里勾选要授权给 AI 的工具（默认全不勾）' +
+                    (envKeys.length ? '，并在「编辑」里填写环境变量的值' : '') +
+                    (plan.config.enabled === false ? '；MCP 客户端总开关当前是关闭的，需要用户开启' : '') + '。',
+            };
+        }
+        if (action === 'delete_mcp_server') {
+            const plan = planMcpServerDelete(current, params.name);
+            if (!plan.deleted) return {deleted: false, note: plan.note};
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '删除 MCP 服务器「' + plan.name + '」：' + mcpServerCommandPreview(plan.server) +
+                    '\n其进程会停止，配置将被删除。',
+                cwd: 'MCP 服务器（本机）',
+                tool: 'delete_mcp_server',
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，未删除。' : '用户未允许删除该 MCP 服务器。';
+            }
+            await backend.MCPWriteConfig(plan.config);
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            mcpSettings()?.renderAll();
+            flash('AI 已删除 MCP 服务器「' + plan.name + '」');
+            return {deleted: true, name: plan.name};
+        }
+        throw new Error('未知 MCP 配置动作：' + action);
+    }
+
+    return {runMcpConfigAction};
+}
+
+// ── 桌面控制进入前的输入闸（B16 自 ai-panel.js 迁入；安全路径）────────────────────
+//
+// 独立小工厂：deps 只有 backend（+ DESKTOP_MCP_SERVER 常量），行为测试
+// test/ai/tools/ai-tools-guards.test.mjs 直接构造它，不必拉起整个域。
+// 消费口：plan-bundle 的 desktop.inputGuard（request_desktop_control 进入控制模式前硬闸）。
+export type DesktopInputGuardDeps = {
+    backend: any;
+};
+
+export function createDesktopInputGuard(deps: DesktopInputGuardDeps) {
+    const {backend} = deps;
+
+    // 进入控制模式前的硬闸：桌面 server 的启动参数必须带 --no-control。
+    // 上游（windows-mcp 0.8.x）默认 --control，用 WH_KEYBOARD_LL / WH_MOUSE_LL 低级钩子做
+    // 「桌面所有权」：AI 操作期间吞掉全部物理键盘输入，且**只在 server 进程退出时释放**。
+    // 2026-11-22 用户实测：AI 主动退出控制模式后键盘仍然失效，必须关掉应用才恢复——
+    // 因为我们的 exit 只清了前端状态，server 进程与它的钩子还挂着。
+    // 因此：旧配置（缺 --no-control）一律不许进入控制模式，先让用户点「更新配置」；
+    // 退出时再强制重启该 server，确保钩子立即释放。
+    return async function desktopInputGuard() {
+        if (typeof backend.MCPGetConfig !== 'function') return {ok: true};
+        try {
+            const cfg = await backend.MCPGetConfig();
+            const row = cfg && cfg.mcpServers && cfg.mcpServers[DESKTOP_MCP_SERVER];
+            if (!row || !row.command) {
+                return {ok: false, message: '桌面控制尚未安装：请用户在 应用页面 → 外部工具 → 桌面控制 打开「启用桌面控制」开关（打开即安装内置组件）后再试。'};
+            }
+            const args = Array.isArray(row.args) ? row.args : [];
+            if (!args.includes('--no-control')) {
+                return {
+                    ok: false,
+                    message: '桌面 server 的启动参数缺 --no-control（旧配置）：上游会启用低级键盘钩子接管物理输入，'
+                        + 'AI 操作期间你的键盘会失效，且要等该进程退出才恢复。'
+                        + '请让用户在 应用页面 → 外部工具 → 桌面控制 点「更新配置」，之后重试 enter。',
+                };
+            }
+            return {ok: true};
+        } catch (e) {
+            return {ok: true}; // 读不到配置不阻塞（旧后端 / 权限异常），行为回退到上游默认
+        }
+    };
+}
+
+// ── tools 域长尾函数体（B16 自 ai-panel.js 迁入）────────────────────────────────
+//
+// 一族「tools / agent 域的薄实现」：外部能力来源判定、联网闸、扫描根、桌面可用性读口、
+// MCP 活动审计、会话消息化分发等。它们之间互调（gateWebTarget → externalModeOf、
+// resolveScanRoot → resolveReadPathWithApproval）走同一闭包，不需要 deps 键；
+// 主文件与 tools-factory 经返回值直接引用成品。
+export type ToolsFunctionsPorts = {
+    backend: any;
+    flash: (text: string, error?: boolean) => void;
+    /** mcp 客户端模块（构造早于本工厂）：getter 保活。 */
+    mcp: () => any;
+    /** MCP 设置页模块（可能为 null）：getter 保活。 */
+    mcpSettings: () => any;
+    /** externalToolsConfig 是宿主 let（用户改绑定立刻生效）：getter，不拍快照。 */
+    externalToolsConfig: () => any;
+    requestCommandApproval: (...args: any[]) => any;
+    currentScopeOf: (session: any) => any;
+    sessionById: (id: any) => any;
+    /** 工作区作用域路径解析（越界抛 {outOfWorkspace:true, absPath}）。 */
+    aiResolveScopePath: (value: any, session: any) => string;
+    /** 应用数据根（宿主缓存的 Promise）。 */
+    getAIAppDir: () => Promise<string>;
+    /** config.approvedReadRoots 活引用（读授权链用）。 */
+    approvedReadRoots: () => any;
+    /** 审批卡登记（读授权链用）。 */
+    registerPendingApproval: (...args: any[]) => any;
+    ensureProjectRules: (...args: any[]) => any;
+    logPermission: (...args: any[]) => void;
+    /** 会话作用域根（resolveScanRoot 的缺省起点）。 */
+    sessionScopeRoot: (session: any) => string;
+    /** 项目命令 / 域名规则（gateWebTarget 的会话规则）。 */
+    commandRulesFor: (...args: any[]) => any;
+    aiPathKey: (...args: any[]) => string;
+    /** 宿主活动审计对象（可能为 null）：mcpLogActivity 用。 */
+    activity: () => any;
+    /** desktopAvail 是宿主 let（refreshDesktopAvailability 的缓存结果）：getter 保活。 */
+    desktopAvail: () => any;
+    /** 桌面 MCP 工具数读口（desktopMod.installedCount()）。 */
+    desktopInstalledCount: () => number;
+    /** 会话信箱模块（构造晚于本工厂）：getter 保活（agentToolHandler 用）。 */
+    notices: () => any;
+    /** 子代理模块（构造晚于本工厂）：getter 保活（agentToolHandler 用）。 */
+    subagents: () => any;
+};
+
+export type ToolsFunctionsDomain = {
+    resolveReadPathWithApproval: (...args: any[]) => Promise<any>;
+    runMcpConfigAction: (...args: any[]) => Promise<any>;
+    externalMcpToolNames: (...args: any[]) => any;
+    externalModeOf: (...args: any[]) => any;
+    externalProviderHost: (...args: any[]) => any;
+    desktopInstalledForUI: (...args: any[]) => boolean;
+    getAIHomeDir: (...args: any[]) => Promise<string>;
+    getAIBuiltinSkillsDir: (...args: any[]) => Promise<string>;
+    readVideoFile: (...args: any[]) => Promise<any>;
+    resolveScanRoot: (...args: any[]) => Promise<any>;
+    gateWebTarget: (...args: any[]) => Promise<any>;
+    mcpLogActivity: (...args: any[]) => void;
+    fileNameOf: (...args: any[]) => any;
+    stringList: (...args: any[]) => any;
+    desktopInputGuard: (...args: any[]) => Promise<any>;
+    agentToolHandler: (...args: any[]) => any;
+};
+
+export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFunctionsDomain {
+    const {backend, flash, mcp, mcpSettings, externalToolsConfig, requestCommandApproval,
+        currentScopeOf, sessionById, aiResolveScopePath, getAIAppDir, approvedReadRoots,
+        registerPendingApproval, ensureProjectRules, logPermission, sessionScopeRoot,
+        commandRulesFor, aiPathKey, activity, desktopAvail, desktopInstalledCount,
+        notices, subagents} = ports;
+
+    // B11：读授权链与 MCP 配置动作的执行体在本工厂内（原 ai-panel.js 闭包函数迁入，
+    // 函数体逐字保持；宿主符号经端口）。
+    const readApproval = createReadApprovalResolver({
+        currentScopeOf, sessionById, aiResolveScopePath, getAIAppDir, approvedReadRoots,
+        registerPendingApproval, ensureProjectRules, logPermission,
+    });
+    const {resolveReadPathWithApproval} = readApproval;
+    const mcpConfigRunner = createMcpConfigRunner({
+        backend, flash, mcp, mcpSettings, externalToolsConfig, requestCommandApproval,
+    });
+    const {runMcpConfigAction} = mcpConfigRunner;
+    const desktopInputGuard = createDesktopInputGuard({backend});
+
+    // 外部能力来源的三个读口（B16 自 ai-panel.js 迁入）：externalToolsConfig 是宿主 let，
+    // 一律经 getter 读，用户的开关改动立刻生效。
+    function externalMcpToolNames() {
+        return mcp().mcpToolDefs().map((def: any) => def.name);
+    }
+
+    function externalModeOf(capability: any) {
+        return effectiveExternalMode(externalToolsConfig(), capability, externalMcpToolNames());
+    }
+
+    function externalProviderHost() {
+        try {
+            return new URL(externalToolsConfig().baseUrl || DEFAULT_PROVIDER_BASE_URL).host;
+        } catch (e) {
+            return 'api.deepseek.com';
+        }
+    }
+
+    // 同步读口（菜单 / 设置项置灰用）：判定还没跑过时退回旧口径（工具数 > 0）。
+    // 装了但没连上也返回 true——否则用户被置灰的开关挡住，没有入口去修。
+    // desktopAvail 的真身判定与缓存仍在宿主（refreshDesktopAvailability，B16 不迁）。
+    function desktopInstalledForUI() {
+        const avail = desktopAvail();
+        if (avail && avail.kind) return avail.kind !== DESKTOP_AVAILABILITY.NOT_INSTALLED;
+        return desktopInstalledCount() > 0;
+    }
+
+    // 技能来源目录的两次解析（各带 Promise 缓存；缓存随本域走，语义与宿主闭包版一致）。
+    let homeDirPromise: any = null;
+    function getAIHomeDir() {
+        if (!homeDirPromise) {
+            homeDirPromise = Promise.resolve(backend.AIHomeDir ? backend.AIHomeDir() : '')
+                .then((dir: any) => aiNormalizePath(dir || ''))
+                .catch(() => '');
+        }
+        return homeDirPromise;
+    }
+
+    let builtinSkillsDirPromise: any = null;
+    function getAIBuiltinSkillsDir() {
+        if (!builtinSkillsDirPromise) {
+            builtinSkillsDirPromise = Promise.resolve(backend.AIBuiltinSkillsDir ? backend.AIBuiltinSkillsDir() : '')
+                .then((dir: any) => aiNormalizePath(dir || ''))
+                .catch(() => '');
+        }
+        return builtinSkillsDirPromise;
+    }
+
+    function readVideoFile(path: any) {
+        if (!backend.ReadVideoAsDataURL) throw new Error('当前版本不支持读取视频');
+        return backend.ReadVideoAsDataURL(path);
+    }
+
+    // 扫描类工具（search_text / glob）的起点解析：缺省用范围根；显式 path 走 read_file
+    // 同一条授权链（点名 / 已批准根 / 按档审批），并额外要求是已存在目录——Go 扫描
+    // 会把文件路径静默改成父目录，实际范围会比模型预期的大。目录校验放在审批之前，
+    // 避免让用户批准一个不存在的路径。两条路径都先过 appDataAccessVerdict
+    //（full 放行 / read 硬拒 / edit·auto 弹卡；扫描起点包含应用数据目录同样按档分流）。
+    async function resolveScanRoot(ctx: any, toolName: string, inputPath: any, opts?: any) {
+        const start = aiTextOf(inputPath).trim();
+        if (!start) {
+            const scopeRoot = sessionScopeRoot(ctx && ctx.session) || '';
+            if (!scopeRoot) {
+                return {ok: false, message: '当前没有工作区范围，请先打开文件或文件夹，或用 path 指定目录'};
+            }
+            // 默认扫描根与显式 path 走同一条授权链，口径一致：工作区若覆盖应用数据目录，
+            // read 档硬拒 / edit·auto 弹审批卡 / full 放行（resolveReadPathWithApproval 内
+            // verdict=ask 时不提前返回、继续走审批）。此前这里直接拒绝不弹卡，与显式分支不一致。
+            return resolveReadPathWithApproval(ctx, toolName, scopeRoot, {scanRoot: true})
+                .then((r: any) => r.ok ? {ok: true, path: r.path} : r);
+        }
+        let abs = '';
+        try {
+            abs = aiResolveScopePath(start, ctx && ctx.session);
+        } catch (e) {
+            const err = e as any;
+            if (!err || !err.outOfWorkspace) throw e;
+            abs = err.absPath;
+        }
+        if (backend.GetPathInfo) {
+            let info = null;
+            try {
+                info = await backend.GetPathInfo(abs);
+            } catch (e) {
+                info = null;
+            }
+            if (!info) return {ok: false, message: '路径不存在或不可访问：' + abs};
+            if (!info.isDir) {
+                // search_text 允许直接传单个文件：授权粒度与 read_file 相同（父目录），
+                // 扫描根取父目录，调用方再把结果缩到这一个文件。
+                if (!(opts && opts.allowFile && toolName === 'search_text')) {
+                    return {ok: false, message: 'path 必须是目录：' + start + '（读单个文件请用 read_file）'};
+                }
+                const approved = await resolveReadPathWithApproval(ctx, toolName, start, {scanRoot: false});
+                if (!approved.ok) return approved;
+                // 后端支持 FileOnly 时直接以文件为根（只扫这一个文件）；
+                // 旧后端不支持该选项，退回父目录 + 文件名 pattern。
+                return {ok: true, path: approved.path, fileOnly: true, parent: readRootDirOf(approved.path)};
+            }
+        }
+        return resolveReadPathWithApproval(ctx, toolName, start, {scanRoot: true});
+    }
+
+    // gateWebTarget 联网工具共用的目标闸门：联网开关 → 项目域名规则（deny 直接拒绝、ask 弹审批）。
+    // 返回 null 表示放行，返回字符串表示本次调用要原样回给模型的说明。内网 / 保留地址不在这里判，
+    // 由 Go 侧 webValidateURL 兜底（两处入口都过它）。
+    async function gateWebTarget(target: any, ctx: any, toolName: string) {
+        const isImage = toolName === 'read_image';
+        const subject = isImage ? '读取网络图片' : '网页抓取';
+        if (externalModeOf('fetch') === 'off') {
+            throw new Error(isImage
+                ? '读取网络图片已被用户关闭（应用页面 → 外部工具：「网页抓取」为关闭时网图一并停用）'
+                : subject + '已被用户关闭（应用页面 → 外部工具）');
+        }
+        const hostSubject = webRuleSubject(target);
+        if (!hostSubject) return null;
+        const rules = await ensureProjectRules(false);
+        const session = ctx && ctx.session;
+        const sessionRule = session
+            ? matchCommandRule(commandRulesFor(session), target, aiPathKey('网络请求'))
+            : null;
+        const decision = decidePermission({
+            scope: currentScopeOf(session),
+            kind: 'web',
+            rules,
+            subject: hostSubject,
+            sessionAllow: !!sessionRule,
+        });
+        logPermission('web', hostSubject, decision.decision, decision.source, decision.rule);
+        if (decision.decision === 'deny') {
+            throw new Error('项目权限规则禁止访问该域名：' + hostSubject + '（规则 ' + decision.rule + '）');
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx.toolMessage) throw new Error(subject + '缺少会话上下文');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: target,
+                cwd: '网络请求',
+                tool: toolName,
+                web: true,
+            });
+            if (!answer.approved) {
+                return answer.cancelled
+                    ? '用户已停止生成，未抓取网页。'
+                    : (isImage ? '用户未允许读取该地址：' : '用户未允许抓取该网页：') + target;
+            }
+        }
+        return null;
+    }
+
+    // MCP 工具调用的活动审计（FNV-1a 8 位 hex 只用于比对「是不是同一个调用」，不接触原文）。
+    function mcpLogActivity(route: any, name: string, input: any, status: any, ms: any) {
+        const act = activity();
+        if (!act) return;
+        const keys = input && typeof input === 'object' ? Object.keys(input).sort() : [];
+        let bytes = 0;
+        let hash = '';
+        try {
+            const raw = JSON.stringify(input || {});
+            bytes = raw.length;
+            let h = 0x811c9dc5;
+            for (let i = 0; i < raw.length; i++) {
+                h ^= raw.charCodeAt(i);
+                h = Math.imul(h, 0x01000193) >>> 0;
+            }
+            hash = h.toString(16).padStart(8, '0');
+        } catch (e) {}
+        act.log('mcp.tool', (route ? route.server + '/' + route.rawName : name), {
+            keys, bytes, hash, openWorld: !!(route && route.openWorld), status, ms,
+        }, {actor: 'ai', noRel: true});
+    }
+
+    function fileNameOf(path: any) {
+        return String(path || '').split(/[\\/]/).pop() || '文件';
+    }
+
+    function stringList(value: any) {
+        return Array.isArray(value) ? value.map((item: any) => aiTextOf(item).trim()).filter(Boolean) : [];
+    }
+
+    // 会话消息化工具的执行分发（agent_send / agent_stop / wait_agent / agent_compact /
+    // session_list / session_send）：执行体按阶段落在 ai-subagents.js 与 ai-agent-notices.js，
+    // panel 只保留这一个薄分发。各工具在自己阶段才进 AI_TOOL_DEFS，未启用阶段模型调不到。
+    function agentToolHandler(name: string, input: any, ctx: any) {
+        // 会话间投递（阶段 H）：执行体在 ai-agent-notices.js（信箱的正式化）
+        if (name === 'session_list') return notices().sessionListText(input);
+        if (name === 'session_send') return notices().sendToSessions(input, ctx);
+        return subagents().handleAgentTool(name, input, ctx);
+    }
+
+    return {
+        resolveReadPathWithApproval,
+        runMcpConfigAction,
+        externalMcpToolNames,
+        externalModeOf,
+        externalProviderHost,
+        desktopInstalledForUI,
+        getAIHomeDir,
+        getAIBuiltinSkillsDir,
+        readVideoFile,
+        resolveScanRoot,
+        gateWebTarget,
+        mcpLogActivity,
+        fileNameOf,
+        stringList,
+        desktopInputGuard,
+        agentToolHandler,
+    };
+}

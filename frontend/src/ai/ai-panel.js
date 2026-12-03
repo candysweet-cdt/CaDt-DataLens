@@ -46,7 +46,7 @@ import {aiThinkLabel, askAnswerSummary, formatAskAnswers, formatWebFetchOutput, 
 // 纯工具函数（已迁出本文件，零依赖）
 import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, pinSessionModel, scopeDescription, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText, webToolLimit} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
-import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, readRootDirOf, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
+import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, generatedTitle, inferSessionWorkspace, lastUserIndex, paintQueueNote, sessionMetaMatches, sessionsPending, turnDurationMs, windowStartFrom} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
 import {replaySessionLog, isSilentInjection, turnStartAt, sessionActivityTs, normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, normalizeArchivedUsage, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
@@ -122,9 +122,7 @@ import {createSystemTakeoverHost} from './core/ai-system-takeover.ts';
 import {buildNotifyActivationPayload, desktopNotifyTargets} from './core/ai-notify-policy.ts';
 import {prepareImagePayload} from './tools/ai-image-encode.ts';
 import {
-    DEFAULT_PROVIDER_BASE_URL,
     defaultExternalToolsConfig,
-    effectiveExternalMode,
     externalCapabilityUsable,
     normalizeExternalToolsConfig,
 } from './tools/ai-external-tools.ts';
@@ -165,7 +163,6 @@ import {
     parseRuleLines,
     permissionAuditActor,
     scopeUpgradedToFull,
-    webRuleSubject,
     writeRuleSubject,
 } from './security/ai-permissions.ts';
 import {createAILocalClassifier} from './security/ai-local-classifier.ts';
@@ -199,6 +196,8 @@ import {
     createMcpModule, createWorktreeModule, createMcpSettingsModule, createExternalToolModule,
     createGitUiModule, createToolsDomain, createToolCardsModule,
 } from './compose/tools-factory.ts';
+// tools 域函数体工厂（读授权链 / MCP 配置动作 / 长尾实现，B16 拆出）
+import {createToolsFunctionsDomain} from './compose/tools-functions-factory.ts';
 // 新建会话命令（focus 抢占面板 / 后台新建两支路）
 // session 域「动作类」装配（导出 / 诊断 / 自省 / 自检 / 查询 / 命令 / 编排会话）
 import {createSessionActionsDomain} from './compose/session-actions-factory.ts';
@@ -3067,7 +3066,7 @@ export function createAIPanel(options) {
         },
         security: {
             confirmFullPermission, confirmDesktopControl,
-            desktopInstalled: () => desktopInstalledForUI(),
+            desktopInstalled: () => toolsFunctions.desktopInstalledForUI(),
             getPermissionAudit: () => permissionAudit,
         },
         ctx: {
@@ -4684,54 +4683,9 @@ export function createAIPanel(options) {
     // 行为测试见 test/ai/security/ai-read-approval.test.mjs。主文件的存量调用点
     // （resolveScanRoot / ocr / 转写等）经 toolsDomain 解构引用同名符号。
 
-    // 扫描类工具（search_text / glob）的起点解析：缺省用范围根；显式 path 走 read_file
-    // 同一条授权链（点名 / 已批准根 / 按档审批），并额外要求是已存在目录——Go 扫描
-    // 会把文件路径静默改成父目录，实际范围会比模型预期的大。目录校验放在审批之前，
-    // 避免让用户批准一个不存在的路径。两条路径都先过 appDataAccessVerdict
-    //（full 放行 / read 硬拒 / edit·auto 弹卡；扫描起点包含应用数据目录同样按档分流）。
-    async function resolveScanRoot(ctx, toolName, inputPath, opts) {
-        const start = aiTextOf(inputPath).trim();
-        if (!start) {
-            const scopeRoot = sessionScopeRoot(ctx && ctx.session) || '';
-            if (!scopeRoot) {
-                return {ok: false, message: '当前没有工作区范围，请先打开文件或文件夹，或用 path 指定目录'};
-            }
-            // 默认扫描根与显式 path 走同一条授权链，口径一致：工作区若覆盖应用数据目录，
-            // read 档硬拒 / edit·auto 弹审批卡 / full 放行（resolveReadPathWithApproval 内
-            // verdict=ask 时不提前返回、继续走审批）。此前这里直接拒绝不弹卡，与显式分支不一致。
-            return resolveReadPathWithApproval(ctx, toolName, scopeRoot, {scanRoot: true})
-                .then((r) => r.ok ? {ok: true, path: r.path} : r);
-        }
-        let abs = '';
-        try {
-            abs = aiResolveScopePath(start, ctx && ctx.session);
-        } catch (e) {
-            if (!e || !e.outOfWorkspace) throw e;
-            abs = e.absPath;
-        }
-        if (backend.GetPathInfo) {
-            let info = null;
-            try {
-                info = await backend.GetPathInfo(abs);
-            } catch (e) {
-                info = null;
-            }
-            if (!info) return {ok: false, message: '路径不存在或不可访问：' + abs};
-            if (!info.isDir) {
-                // search_text 允许直接传单个文件：授权粒度与 read_file 相同（父目录），
-                // 扫描根取父目录，调用方再把结果缩到这一个文件。
-                if (!(opts && opts.allowFile && toolName === 'search_text')) {
-                    return {ok: false, message: 'path 必须是目录：' + start + '（读单个文件请用 read_file）'};
-                }
-                const approved = await resolveReadPathWithApproval(ctx, toolName, start, {scanRoot: false});
-                if (!approved.ok) return approved;
-                // 后端支持 FileOnly 时直接以文件为根（只扫这一个文件）；
-                // 旧后端不支持该选项，退回父目录 + 文件名 pattern。
-                return {ok: true, path: approved.path, fileOnly: true, parent: readRootDirOf(approved.path)};
-            }
-        }
-        return resolveReadPathWithApproval(ctx, toolName, start, {scanRoot: true});
-    }
+    // 扫描类工具（search_text / glob）的起点解析（resolveScanRoot）已迁
+    // compose/tools-functions-factory.ts（B16），成品经 toolsFunctions 引用；
+    // 默认起点与显式 path 都走同一条读授权链（createReadApprovalResolver，B11）。
 
     function getAIAppDir() {
         if (!appDirPromise) {
@@ -4759,26 +4713,6 @@ export function createAIPanel(options) {
     // 技能扫描顺序对齐 dsh 的本地提供方：rank 越小越优先。
     // plugin=300：工作区(100/200) 之后、应用(400) 之前；插件不覆盖作者自带技能。
 
-    let homeDirPromise = null;
-    function getAIHomeDir() {
-        if (!homeDirPromise) {
-            homeDirPromise = Promise.resolve(backend.AIHomeDir ? backend.AIHomeDir() : '')
-                .then((dir) => aiNormalizePath(dir || ''))
-                .catch(() => '');
-        }
-        return homeDirPromise;
-    }
-
-    let builtinSkillsDirPromise = null;
-    function getAIBuiltinSkillsDir() {
-        if (!builtinSkillsDirPromise) {
-            builtinSkillsDirPromise = Promise.resolve(backend.AIBuiltinSkillsDir ? backend.AIBuiltinSkillsDir() : '')
-                .then((dir) => aiNormalizePath(dir || ''))
-                .catch(() => '');
-        }
-        return builtinSkillsDirPromise;
-    }
-
     // 技能来源目录：工作区两档按**会话根**扫（批次 E5），会话的仓库与当前窗口不同时
     // 读到的是本会话的技能；应用数据 / 用户目录 / 内置三档与工作区无关，照旧。
 
@@ -4801,12 +4735,6 @@ export function createAIPanel(options) {
     // 读不到文件时的自解释错误（纯逻辑在 ai-path-hints.js）：确认不存在 + 同名文件在
     // 工作区其它目录的位置，让模型一轮就改对路径（最常见：把 test/ 镜像位猜成 src/）。
     // 视频附件/ read_video 的读取通道：Go 侧 ReadVideoAsDataURL（mp4 白名单 + ftyp 魔数 + 16 MB 上限）
-    async function readVideoFile(path) {
-        if (!backend.ReadVideoAsDataURL) throw new Error('当前版本不支持读取视频');
-        return backend.ReadVideoAsDataURL(path);
-    }
-
-
     // 技能扫描缓存：按**会话根**分桶（批次 E5）。原来是一个单槽 {at, list}——harness 下
     // 两个会话的根不同，A 会话刚扫完，B 会话就会把 A 的技能表（含 A 的 workspace 技能）当成自己的。
     // 键 = 会话根 key（aiWorkspaceKey，空根单独一格），上限 8 格（超出丢最早插入的一格）。
@@ -4869,21 +4797,9 @@ export function createAIPanel(options) {
         return externalToolsConfigPending;
     }
 
-    function externalMcpToolNames() {
-        return mcpMod.mcpToolDefs().map((def) => def.name);
-    }
-
-    function externalModeOf(capability) {
-        return effectiveExternalMode(externalToolsConfig, capability, externalMcpToolNames());
-    }
-
-    function externalProviderHost() {
-        try {
-            return new URL(externalToolsConfig.baseUrl || DEFAULT_PROVIDER_BASE_URL).host;
-        } catch (e) {
-            return 'api.deepseek.com';
-        }
-    }
+    // 外部能力来源的三个读口（externalMcpToolNames / externalModeOf / externalProviderHost）
+    // 已迁 compose/tools-functions-factory.ts（B16）：externalToolsConfig 是 let，
+    // 工厂内仍经 getter 读，用户改绑定的开关立刻生效。
 
     // 桌面控制可用性的真身判定（2026-11-23 修正，来源 PR #1 jasonsac-hzau）：只看工具数会把
     // 「已安装但 server 启动失败」误报成「尚未安装」，用户照着提示去找安装按钮必然找不到（卡片自
@@ -4918,12 +4834,7 @@ export function createAIPanel(options) {
         return desktopAvail;
     }
 
-    // 同步读口（菜单 / 设置项置灰用）：判定还没跑过时退回旧口径（工具数 > 0）。
-    // 装了但没连上也返回 true——否则用户被置灰的开关挡住，没有入口去修。
-    function desktopInstalledForUI() {
-        if (desktopAvail && desktopAvail.kind) return desktopAvail.kind !== DESKTOP_AVAILABILITY.NOT_INSTALLED;
-        return desktopMod.installedCount() > 0;
-    }
+    // 同步读口 desktopInstalledForUI 已随可用性判定迁 compose/tools-functions-factory.ts（B16）。
     // MCP 设置页：装配在 compose/tools-factory.ts（B7），状态仍走 mcpMod 快照
     const mcpSettingsMod = createMcpSettingsModule({
         backend,
@@ -4955,8 +4866,8 @@ export function createAIPanel(options) {
         },
         dirs: {
             app: getAIAppDir,
-            home: getAIHomeDir,
-            builtinSkills: getAIBuiltinSkillsDir,
+            home: toolsFunctions.getAIHomeDir,
+            builtinSkills: toolsFunctions.getAIBuiltinSkillsDir,
         },
         pluginSkills: pluginSkillsMod,
         readText: readTextFile,
@@ -5000,7 +4911,7 @@ export function createAIPanel(options) {
             : null),
         // 外部工具：按能力的实际来源（off/provider/mcp/builtin）与权限档决定是否下发
         externalToolsOn: (capability, scope, planMode) =>
-            externalCapabilityUsable(capability, externalModeOf(capability), scope, planMode),
+            externalCapabilityUsable(capability, toolsFunctions.externalModeOf(capability), scope, planMode),
         // spawn_agent 的 per-call 模型档：勾了候选才把 model 参数拼进 def（见 buildSpawnAgentDef）
         subAgentModelChoices,
         // 设置里的子代理默认轮次：拼进工具描述，让模型看到真实默认值而不是写死的 50。
@@ -6123,11 +6034,11 @@ async function requestApproval(session, toolMessage, info) {
         },
         mcp: {
             mod: mcpMod,
-            logActivity: (...args) => mcpLogActivity(...args),
+            logActivity: toolsFunctions.mcpLogActivity,
             // externalToolsConfig 是 let（用户改绑定要立刻生效）：传 getter 保活引用，不拍快照。
             config: () => externalToolsConfig,
-            toolNames: (...args) => externalMcpToolNames(...args),
-            providerHost: (...args) => externalProviderHost(...args),
+            toolNames: toolsFunctions.externalMcpToolNames,
+            providerHost: toolsFunctions.externalProviderHost,
         },
         plugin: {toolsMod: pluginToolsMod, auth: (...args) => pluginToolAuth(...args)},
         desktop: {mod: desktopMod},
@@ -6140,10 +6051,6 @@ async function requestApproval(session, toolMessage, info) {
     const invokeExternalMcp = (...args) => externalToolMod.invokeExternalMcp(...args);
     const approveExternalProviderUpload = (...args) => externalToolMod.approveExternalProviderUpload(...args);
     const approveExternalWrite = (...args) => externalToolMod.approveExternalWrite(...args);
-
-    function fileNameOf(path) {
-        return String(path || '').split(/[\\/]/).pop() || '文件';
-    }
 
     // ---------- 生图/视频（generate_image / generate_video / check_gen，ai-gen-models.md §3.4） ----------
     // 执行体（参数归一 → 审批 → 提交/等待 → 回传）在 gen/ai-gen-tool.ts；
@@ -6178,27 +6085,6 @@ async function requestApproval(session, toolMessage, info) {
         rootSessionIdOf: (session) => rootSessionIdOf(session),
     });
 
-    function mcpLogActivity(route, name, input, status, ms) {
-        if (!activity) return;
-        const keys = input && typeof input === 'object' ? Object.keys(input).sort() : [];
-        let bytes = 0;
-        let hash = '';
-        try {
-            const raw = JSON.stringify(input || {});
-            bytes = raw.length;
-            // FNV-1a 8 位 hex：仅用于事后比对「是不是同一个调用」，不接触原文
-            let h = 0x811c9dc5;
-            for (let i = 0; i < raw.length; i++) {
-                h ^= raw.charCodeAt(i);
-                h = Math.imul(h, 0x01000193) >>> 0;
-            }
-            hash = h.toString(16).padStart(8, '0');
-        } catch (e) {}
-        activity.log('mcp.tool', (route ? route.server + '/' + route.rawName : name), {
-            keys, bytes, hash, openWorld: !!(route && route.openWorld), status, ms,
-        }, {actor: 'ai', noRel: true});
-    }
-
     // 工具执行期间产生的「图片消息」（read_image / generate_image review）不立即 push：
     // 直接插进去会落在 assistant(tool_calls) 与后续 tool 结果之间，OpenAI 侧会以
     // 「must be followed by tool messages」拒收整轮请求。统一排到工具批次结束再落盘，
@@ -6229,51 +6115,9 @@ async function requestApproval(session, toolMessage, info) {
     // ——ai-app-actions 三方对账按主文件源码取 MCP_CONFIG_ACTIONS，并经 values 端口传入工厂。
     const MCP_CONFIG_ACTIONS = ['get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server'];
 
-    // gateWebTarget 联网工具共用的目标闸门：联网开关 → 项目域名规则（deny 直接拒绝、ask 弹审批）。
-    // 返回 null 表示放行，返回字符串表示本次调用要原样回给模型的说明。内网 / 保留地址不在这里判，
-    // 由 Go 侧 webValidateURL 兜底（两处入口都过它）。
-    async function gateWebTarget(target, ctx, toolName) {
-        const isImage = toolName === 'read_image';
-        const subject = isImage ? '读取网络图片' : '网页抓取';
-        if (externalModeOf('fetch') === 'off') {
-            throw new Error(isImage
-                ? '读取网络图片已被用户关闭（应用页面 → 外部工具：「网页抓取」为关闭时网图一并停用）'
-                : subject + '已被用户关闭（应用页面 → 外部工具）');
-        }
-        const hostSubject = webRuleSubject(target);
-        if (!hostSubject) return null;
-        const rules = await ensureProjectRules(false);
-        const session = ctx && ctx.session;
-        const sessionRule = session
-            ? matchCommandRule(commandRulesFor(session), target, aiPathKey('网络请求'))
-            : null;
-        const decision = decidePermission({
-            scope: currentScopeOf(session),
-            kind: 'web',
-            rules,
-            subject: hostSubject,
-            sessionAllow: !!sessionRule,
-        });
-        logPermission('web', hostSubject, decision.decision, decision.source, decision.rule);
-        if (decision.decision === 'deny') {
-            throw new Error('项目权限规则禁止访问该域名：' + hostSubject + '（规则 ' + decision.rule + '）');
-        }
-        if (decision.decision === 'ask') {
-            if (!session || !ctx.toolMessage) throw new Error(subject + '缺少会话上下文');
-            const answer = await requestCommandApproval(session, ctx.toolMessage, {
-                command: target,
-                cwd: '网络请求',
-                tool: toolName,
-                web: true,
-            });
-            if (!answer.approved) {
-                return answer.cancelled
-                    ? '用户已停止生成，未抓取网页。'
-                    : (isImage ? '用户未允许读取该地址：' : '用户未允许抓取该网页：') + target;
-            }
-        }
-        return null;
-    }
+    // 联网目标闸门 gateWebTarget 已迁 compose/tools-functions-factory.ts（B16）：
+    // 联网开关（externalModeOf）→ 项目域名规则（deny 拒 / ask 弹审批）；行为测试
+    // test/ai/tools/ai-tools-guards.test.mjs（B16 新增）。
 
     // 计划模式纵深防御：名单 + mcp__ / plugin__ 前缀规则统一在 ai/tools/ai-plan-mode-guard.ts，
     // 这里只做「当前会话是否处于计划模式」的判断（避免名单与宿主判断两处漂移）。
@@ -6297,10 +6141,6 @@ async function requestApproval(session, toolMessage, info) {
             : await backend[method](ws, JSON.stringify(payload));
         return JSON.parse(raw);
     }
-    function stringList(value) {
-        return Array.isArray(value) ? value.map((item) => aiTextOf(item).trim()).filter(Boolean) : [];
-    }
-
     // 工具连续失败熔断：主对话与子代理都走 executeTool 这一个收口（子代理经 ctx 注入），
     // 所以在这里统一记账，覆盖所有工具而非只管补丁（propose_patch 的熔断表随执行体自持，见 tools/ai-patch-exec.ts）。
     // maxAttempts 传 getter：设置页改阈值后立即生效，无需重建 guard；0 = 关闭熔断。
@@ -7918,35 +7758,9 @@ async function requestApproval(session, toolMessage, info) {
         setDesktopControlEnabled(session, !desktopMod.enabledOn(session));
     }
 
-    // 进入控制模式前的硬闸：桌面 server 的启动参数必须带 --no-control。
-    // 上游（windows-mcp 0.8.x）默认 --control，用 WH_KEYBOARD_LL / WH_MOUSE_LL 低级钩子做
-    // 「桌面所有权」：AI 操作期间吞掉全部物理键盘输入，且**只在 server 进程退出时释放**。
-    // 2026-11-22 用户实测：AI 主动退出控制模式后键盘仍然失效，必须关掉应用才恢复——
-    // 因为我们的 exit 只清了前端状态，server 进程与它的钩子还挂着。
-    // 因此：旧配置（缺 --no-control）一律不许进入控制模式，先让用户点「更新配置」；
-    // 退出时再强制重启该 server，确保钩子立即释放。
-    async function desktopInputGuard() {
-        if (typeof backend.MCPGetConfig !== 'function') return {ok: true};
-        try {
-            const cfg = await backend.MCPGetConfig();
-            const row = cfg && cfg.mcpServers && cfg.mcpServers[DESKTOP_MCP_SERVER];
-            if (!row || !row.command) {
-                return {ok: false, message: '桌面控制尚未安装：请用户在 应用页面 → 外部工具 → 桌面控制 打开「启用桌面控制」开关（打开即安装内置组件）后再试。'};
-            }
-            const args = Array.isArray(row.args) ? row.args : [];
-            if (!args.includes('--no-control')) {
-                return {
-                    ok: false,
-                    message: '桌面 server 的启动参数缺 --no-control（旧配置）：上游会启用低级键盘钩子接管物理输入，'
-                        + 'AI 操作期间你的键盘会失效，且要等该进程退出才恢复。'
-                        + '请让用户在 应用页面 → 外部工具 → 桌面控制 点「更新配置」，之后重试 enter。',
-                };
-            }
-            return {ok: true};
-        } catch (e) {
-            return {ok: true}; // 读不到配置不阻塞（旧后端 / 权限异常），行为回退到上游默认
-        }
-    }
+    // 桌面控制进入前的输入闸 desktopInputGuard 已迁 compose/tools-functions-factory.ts
+    //（B16 createDesktopInputGuard；安全路径）：旧配置缺 --no-control 一律不许进入
+    // 控制模式；行为测试 test/ai/tools/ai-tools-guards.test.mjs（B16 新增）。
 
     // 退出控制模式：先清状态，再强制重启桌面 server。
     // 只清状态不够——上游低级键鼠钩子活在 server 进程里（见 desktopInputGuard 注释），
@@ -8347,7 +8161,7 @@ async function requestApproval(session, toolMessage, info) {
             togglePlanMode: () => togglePlanMode(),
             isSessionBusy: (id) => isSessionBusy(id),
             availability: () => desktopAvail,
-            installed: () => desktopInstalledForUI(),
+            installed: () => toolsFunctions.desktopInstalledForUI(),
             activeOn: (session) => desktopMod.activeOn(session),
             enabledOn: (session) => desktopMod.enabledOn(session),
             toggle: () => toggleDesktopControlForCurrent(),
@@ -9337,7 +9151,7 @@ async function requestApproval(session, toolMessage, info) {
             ? switchSession(id, 'bridge')
             : Promise.reject(new Error('会话桥不可用'))),
         mcp: {state: () => mcpMod.getState(), pluginErrors: () => getPluginLoadErrors()},
-        desktop: {installed: () => desktopInstalledForUI(), enabledOn: (target) => desktopMod.enabledOn(target),
+        desktop: {installed: () => toolsFunctions.desktopInstalledForUI(), enabledOn: (target) => desktopMod.enabledOn(target),
             activeOn: (target) => desktopMod.activeOn(target)},
         runtime: {panelOpen: () => isOpen(), appControlOn: () => appControlOn(),
             queueItems: () => currentQueueItems(), pendingCount: () => pendingRegistry.size()},
@@ -10607,7 +10421,7 @@ async function requestApproval(session, toolMessage, info) {
         listSkills,
         pickFiles,
         readTextFile,
-        readVideoFile,
+        readVideoFile: toolsFunctions.readVideoFile,
         settings,
         showContextMenu,
         showImagePreview,
@@ -10997,20 +10811,36 @@ async function requestApproval(session, toolMessage, info) {
     const bringBackToParent = (...args) => sidechatMod.bringBackToParent(...args);
     const promoteSideChat = (...args) => sidechatMod.promoteSideChat(...args);
 
-    // 会话消息化工具的执行分发（agent_send / agent_stop / wait_agent / agent_compact /
-    // session_list / session_send）：执行体按阶段落在 ai-subagents.js 与 ai-agent-notices.js，
-    // panel 只保留这一个薄分发。各工具在自己阶段才进 AI_TOOL_DEFS，未启用阶段模型调不到。
-    function agentToolHandler(name, input, ctx) {
-        // 会话间投递（阶段 H）：执行体在 ai-agent-notices.js（信箱的正式化）
-        if (name === 'session_list') return noticesMod.sessionListText(input);
-        if (name === 'session_send') return noticesMod.sendToSessions(input, ctx);
-        return subagentsMod.handleAgentTool(name, input, ctx);
-    }
-
-    // 工具执行注册表（tool-action-registry P1）：薄分发工具查表直达，case 热区停止生长。
-    // 新工具默认落域模块 bundle 后并入此处数组；switch case 仅用于存量工具。
-    // 原 switch 尾部两组薄分发（会话消息化 7 标签 → agentToolHandler、编排 4 标签 → orchestration.runTool）
-    // 迁出于此，各自 case 内的守卫随迁进 run 闭包，异常语义逐字保持。
+    // B16：tools 域**函数体**工厂（读授权链 / MCP 配置动作 / 外部模式判定 / 联网闸 /
+    // 扫描根 / 桌面闸 / agent 分发等实现都在这里）。构造先于 createToolsDomain：
+    // 工厂之间零 import（compose-boundary ①），成品经 `functions` 端口传进装配工厂。
+    const toolsFunctions = createToolsFunctionsDomain({
+        backend,
+        flash,
+        mcp: () => mcpMod,
+        mcpSettings: () => mcpSettingsMod,
+        // externalToolsConfig / desktopAvail 是 let（用户改动要立刻生效）：getter 保活，不拍快照
+        externalToolsConfig: () => externalToolsConfig,
+        desktopAvail: () => desktopAvail,
+        desktopInstalledCount: () => desktopMod.installedCount(),
+        requestCommandApproval: (...args) => requestCommandApproval(...args),
+        currentScopeOf: (...args) => currentScopeOf(...args),
+        sessionById: (...args) => sessionById(...args),
+        // 闭包函数，bare 引用即活引用（B11 口径沿用）
+        aiResolveScopePath,
+        getAIAppDir,
+        approvedReadRoots: () => config.approvedReadRoots,
+        registerPendingApproval,
+        ensureProjectRules,
+        logPermission,
+        sessionScopeRoot: (...args) => sessionScopeRoot(...args),
+        commandRulesFor: (...args) => commandRulesFor(...args),
+        aiPathKey,
+        activity: () => activity,
+        // 子代理 / 信箱模块构造在本调用之后：getter 保活，禁止构造期求值
+        notices: () => noticesMod,
+        subagents: () => subagentsMod,
+    });
     // 工具执行注册表（tool-action-registry P1）：bundles 与注册顺序在 compose/tools-factory.ts（B7），
     // executeToolInner 的五段插桩顺序不动；这里只把宿主能力交给工厂。
     const {toolRegistry, resolveReadPathWithApproval} = createToolsDomain({
@@ -11034,9 +10864,6 @@ async function requestApproval(session, toolMessage, info) {
             wipeguardRef: () => wipeguardRef(),
             aiRelPath: (...args) => aiRelPath(...args),
             aiProjectRoot: (...args) => aiProjectRoot(...args),
-            // B11：读授权链的宿主能力（闭包函数，bare 引用即活引用）
-            aiResolveScopePath,
-            getAIAppDir,
             readTextFile: (...args) => readTextFile(...args),
             readOptionalText: (...args) => readOptionalText(...args),
             assertNotCognitionPath: (...args) => assertNotCognitionPath(...args),
@@ -11045,10 +10872,9 @@ async function requestApproval(session, toolMessage, info) {
             applyDelete: (...args) => applyDelete(...args),
             resolveDeleteEntry: (...args) => resolveDeleteEntry(...args),
             sessionTitleById: (...args) => sessionTitleById(...args),
-            stringList: (...args) => stringList(...args),
+            stringList: toolsFunctions.stringList,
             aiNowId,
             syncRemindersUI,
-            logPermission,
             toolHalted: (...args) => toolHalted(...args),
             persistApprovalMutation: (...args) => persistApprovalMutation(...args),
             listSkillsRaw,
@@ -11066,7 +10892,7 @@ async function requestApproval(session, toolMessage, info) {
             terminalHostOf: () => terminalHostOf(),
             setPlanMode: (...args) => setPlanMode(...args),
             releaseDesktopControl: (...args) => releaseDesktopControl(...args),
-            desktopInputGuard: () => desktopInputGuard(),
+            desktopInputGuard: () => toolsFunctions.desktopInputGuard(),
             refreshDesktopAvailability: () => refreshDesktopAvailability(),
             prepareImagePayload: (...args) => prepareImagePayload(...args),
             queueSessionImage: (...args) => queueSessionImage(...args),
@@ -11075,7 +10901,7 @@ async function requestApproval(session, toolMessage, info) {
             cognitionToolGate: () => cognitionToolGate(),
             cognitionWorkspace: () => cognitionWorkspace(),
             cognitionCall: (...args) => cognitionCall(...args),
-            agentToolHandler,
+            agentToolHandler: toolsFunctions.agentToolHandler,
             // 偏好三件：写必须经宿主 mutate（落盘 + 重绘），模块拿不到 config 对象
             prefsList: () => config.preferences || [],
             prefsWorklogEnabled: () => config.worklogEnabled !== false,
@@ -11089,23 +10915,18 @@ async function requestApproval(session, toolMessage, info) {
         },
         fs: {
             resolveMemoryDir: (...args) => resolveMemoryDir(...args),
-            resolveScanRoot: (...args) => resolveScanRoot(...args),
+            resolveScanRoot: toolsFunctions.resolveScanRoot,
             formatOutlineText: (...args) => formatOutlineText(...args),
             redactToolText: (...args) => redactToolText(...args),
-            gateWebTarget: (...args) => gateWebTarget(...args),
+            gateWebTarget: toolsFunctions.gateWebTarget,
             videoCapableOf: (...args) => videoCapableOf(...args),
             imageLimits: (...args) => imageLimits(...args),
-            fileNameOf: (...args) => fileNameOf(...args),
+            fileNameOf: toolsFunctions.fileNameOf,
         },
         approval: {
             ensureProjectRules: (...args) => ensureProjectRules(...args),
             approveCommandForRun: (...args) => approveCommandForRun(...args),
             requestActionApproval: (...args) => requestActionApproval(...args),
-            // B11：MCP 配置动作与读授权链迁入工厂后的宿主能力（runMcpConfigAction /
-            // resolveReadPathWithApproval 的依赖，函数体在 compose/tools-factory.ts）
-            requestCommandApproval: (...args) => requestCommandApproval(...args),
-            approvedReadRoots: () => config.approvedReadRoots,
-            registerPendingApproval: (...args) => registerPendingApproval(...args),
             requestEnvCreation: (...args) => requestEnvCreation(...args),
             runAskQuestion: (...args) => runAskQuestion(...args),
         },
@@ -11115,20 +10936,17 @@ async function requestApproval(session, toolMessage, info) {
             appControlOn: () => appControlOn(),
             runRequestDesktopControl: (...args) => runRequestDesktopControl(...args),
             // 外部能力来源（B9 收编五工具）：config 是 let，getter 保活引用不拍快照。
-            externalModeOf: (...args) => externalModeOf(...args),
-            externalProviderHost: (...args) => externalProviderHost(...args),
+            externalModeOf: toolsFunctions.externalModeOf,
+            externalProviderHost: toolsFunctions.externalProviderHost,
             externalConfig: () => externalToolsConfig,
             loadExternalConfig: () => loadExternalToolsConfig(),
             invokeExternalMcp: (...args) => invokeExternalMcp(...args),
             approveProviderUpload: (...args) => approveExternalProviderUpload(...args),
             approveExternalWrite: (...args) => approveExternalWrite(...args),
         },
-        mcp: {
-            mod: () => mcpMod,
-            settings: () => mcpSettingsMod,
-            // externalToolsConfig 是 let（用户改绑定立刻生效）：getter 保活，不拍快照
-            externalConfig: () => externalToolsConfig,
-        },
+        // B16：tools 域函数体成品（读授权链 / MCP 配置动作 / 外部模式判定 / 联网闸 /
+        // 扫描根 / 桌面闸 / agent 分发……），实现在 compose/tools-functions-factory.ts。
+        functions: toolsFunctions,
         mods: {
             subagents: () => subagentsMod,
             todos: () => todosMod,

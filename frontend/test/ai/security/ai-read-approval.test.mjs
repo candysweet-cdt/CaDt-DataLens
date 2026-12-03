@@ -1,5 +1,6 @@
 // ai-read-approval.test.mjs —— 工作区外读授权链（B11 自 ai-panel.js 迁入
-// compose/tools-factory.ts 的 createReadApprovalResolver）的行为测试。
+// compose/tools-functions-factory.ts 的 createReadApprovalResolver）的行为测试。
+// （B16：函数体自 tools-factory 移到 tools-functions-factory，import 路径随之更新。）
 //
 // 这条链是安全路径（读授权），搬迁前 test/ai 下只有 read-bundle.test.mjs 对它的
 // **mock**（接线侧），实现本身零覆盖——按 B11 批次要求先补用例再搬。这里锁四类口径：
@@ -10,7 +11,7 @@
 // 它们有自己的纯函数测试；这里只 mock 宿主闭包能力（路径解析 / 读根 / 审批登记 / 审计）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createReadApprovalResolver} from '../../../src/ai/compose/tools-factory.ts';
+import {createReadApprovalResolver} from '../../../src/ai/compose/tools-functions-factory.ts';
 
 function setup(over = {}) {
     const calls = {approvals: [], logs: []};
