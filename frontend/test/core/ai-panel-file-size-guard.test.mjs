@@ -455,7 +455,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 转发、AI_ARCHIVE_SIDECAR_PAGE 常量（typecheck 不查 .js，smoke 抓到，已修）。
 // 7,714 → 7,599（2026-12-04 B48）：用户消息折叠直连 chat/ai-user-fold.ts（message-render
 // 删 3 个端口）；滚动与布局几何六函数 + 两个帧句柄状态搬进 chat/ai-scroll-layout.ts。
-const PANEL_BASELINE_LINES = 7599;
+// 7,599 → 8,000（2026-12-04，按用户裁定上调）：基线从「随批压到实际值」改为留余量——
+// 面板是组合根，加接口 / 加端口的正常迭代不该每次都顶红线。401 行余量留给真实功能；
+// 若连续靠上调过关，先回缩减标准（docs/unfinished-plans/ai-panel-reduction-standard.md）找归属迁移。
+const PANEL_BASELINE_LINES = 8000;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
