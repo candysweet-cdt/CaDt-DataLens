@@ -50,6 +50,8 @@ export type AIScheduleDeps = {
     openSettings: (...args: any[]) => any;
     opt: any;
     persistSessions: (...args: any[]) => any;
+    /** 权限档唯一写口（B37）：写 + 落盘 + 通知面板收敛胶囊。 */
+    writeScope: (session: any, scope: string) => boolean;
     pinSessionModel: (...args: any[]) => any;
     sendAppMessage: (...args: any[]) => any;
     sessionActivity: (...args: any[]) => any;
@@ -879,8 +881,8 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             const effectiveScope = resolveScheduleScope(
                 fire.scope, currentScopeOf(session), settingsDefault, bound);
             const beforeScope = currentScopeOf(session);
-            session.scope = effectiveScope;
-            persistSessions();
+            // 档位写口归 session/ai-session-permission：面板外地改档也要通知当前面板收敛胶囊
+            ctx.writeScope(session, effectiveScope);
             // full 告警：任务把会话从非 full 抬到 full 时，投一条非阻塞提醒（新文案，不复用子代理那版）。
             if (effectiveScope === 'full' && beforeScope !== 'full' && deliverAgentNotice) {
                 deliverAgentNotice(session, {

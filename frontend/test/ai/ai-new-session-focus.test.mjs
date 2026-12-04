@@ -89,7 +89,8 @@ test('focus 复用空会话：scope 无条件应用 resolvedScope（杜绝继承
     // scope 无条件应用（省略时 resolvedScope=调用方档位），不能让复用会话保留更宽档位
     assert.match(focusBranch, /const appliedScope = resolvedScope \|\| 'read';/);
     assert.match(focusBranch, /const scopeChanged = deps\.scopeOf\(session\) !== appliedScope;/);
-    assert.match(focusBranch, /if \(scopeChanged\) session\.scope = appliedScope;/);
+    assert.match(focusBranch, /if \(scopeChanged\) deps\.writeScope\(session, appliedScope\);/,
+        '改档必须经唯一写口（B37）：直接赋值会绕过通知与校验');
     // model 有 resolvedModel（显式或调用方在后台）时无条件 pin
     assert.match(focusBranch, /if \(resolvedModel\) deps\.pinModel\(session, resolvedModel\.account, resolvedModel\.entry\);/);
     // group 省略表示不改（复用空会话可能用户已归类）

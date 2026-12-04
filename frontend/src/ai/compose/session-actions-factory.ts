@@ -63,6 +63,8 @@ export type SessionActionsPorts = {
         workspaceKey: (session: any) => string;
         workspacePath: (session: any) => string;
         window: () => string;
+        /** 权限档唯一写口（B37）：校验 + 落盘 + 通知面板。 */
+        write: (session: any, scope: string) => boolean;
     };
     /** 上下文预算与请求体积（自省的「上下文」行 / 「体积」行）。 */
     context: {
@@ -352,6 +354,7 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         currentSession: () => ports.sessions.current(),
         sessionById: (id: string) => ports.sessions.byId(id),
         scopeOf: (session: any) => ports.scope.of(session),
+        writeScope: (session: any, scope: string) => ports.scope.write(session, scope),
         pickModel: (raw: unknown) => ports.models.pick(raw),
         modelRefOf,
         workspaceKeyOf: (session: any) => ports.scope.workspaceKey(session),

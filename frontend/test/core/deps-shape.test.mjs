@@ -114,10 +114,14 @@ const BASELINES = {
     // B36：/init 生成 AGENTS.md 的一次性流程。7 键全是分组端口（只读查询 / 在途闸 /
     // 工作区事实 / 只读文件 / 标准写闸 / 持久化 / 反馈）；渲染回调 0（重绘经 ui 组转出）。
     'agent/ai-init-agents-md.ts': {keys: 7, render: 0, sibling: 0},
+    // B37：权限档 / 计划模式的唯一写口。1 键（落盘出口）——校验、去重、通知都在模块里，
+    // 没有渲染回调（UI 收敛由面板订阅后自己做）。
+    'session/ai-session-permission.ts': {keys: 1, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）
-    'session/ai-session-create-command.ts': {keys: 21, render: 0, sibling: 0},
+    // 21 → 22（2026-12-04 B37）：+writeScope。权限档不再由本模块直接赋值，改走唯一写口。
+    'session/ai-session-create-command.ts': {keys: 22, render: 0, sibling: 0},
     // 编排执行会话生命周期（建 / 挂 / 弃 / 起轮 / 批量停）：19 键
     'session/ai-orchestration-sessions.ts': {keys: 19, render: 0, sibling: 0},
     // 消息原地编辑（交互 + 保存流程）：14 键，composer 端口收 6 项附件链能力
@@ -202,7 +206,8 @@ const BASELINES = {
     // 30 → 31（2026-12-04 B21）：补声明 draftOf——提问草稿已归窗口提问服务，接管模块要把它
     // 转给提问卡。此前这类键靠 `ctx as any` 蒙混，补声明是收口不是新增依赖。
     'chat/ai-takeover.ts': {keys: 31, render: 4, sibling: 0},
-    'settings/ai-schedule.ts': {keys: 36, render: 0, sibling: 0},
+    // 36 → 37（2026-12-04 B37）：+writeScope。定时任务改档后要通知面板收敛胶囊。
+    'settings/ai-schedule.ts': {keys: 37, render: 0, sibling: 0},
     'settings/ai-settings-dialog.ts': {keys: 74, render: 4, sibling: 2},
     'session/ai-session-list.ts': {keys: 51, render: 3, sibling: 1},
     'agent/ai-subagents.ts': {keys: 51, render: 1, sibling: 0},

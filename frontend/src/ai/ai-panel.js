@@ -50,6 +50,7 @@ import {createAISessionReload, createAISessionWatch} from './session/ai-session-
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
 import {createAISessionPersistence} from './session/ai-session-persistence.ts';
 import {createAIInitAgentsMd} from './agent/ai-init-agents-md.ts';
+import {createAISessionPermission} from './session/ai-session-permission.ts';
 // 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
 import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
@@ -2231,6 +2232,7 @@ export function createAIPanel(options) {
         dialogs: {open: openAIDialog, close: closeAIDialog, node: dialogNode, button: dialogButton},
         sessions: {
             isOpen, currentSession, persistSessions, switchSession, newSession,
+            writeScope: (session, scope) => permissionState.setScope(session, scope),
             createSessionData, makeSessionWithRoot, compactOf, streamOf, sendAppMessage,
             open, sessionActivity,
             sessionTitleById: (...args) => sessionTitleById(...args),
@@ -5386,11 +5388,22 @@ async function requestApproval(session, toolMessage, info) {
         }
     }
 
+    // 会话级权限档 / 计划模式的唯一写入口（B37）：面板外还有定时任务与后台新建两个写口，
+    // 它们改完没有 UI 出口。订阅后只在「当前查看的会话」上收敛胶囊，其他会话等切回来再刷
+    // （syncActiveSessionUI 会带 updateScopeUI）。
+    const permissionState = createAISessionPermission({persist: () => persistSessions()});
+    permissionState.onChange((change) => {
+        if (change.origin === 'panel' || !isOpen()) return;
+        const viewing = currentSession();
+        if (!viewing || viewing.id !== change.sessionId) return;
+        updateScopeUI();
+        updateSendState();
+    });
+
     function applyScope(scope) {
         const session = currentSession();
         if (!session) return;
-        session.scope = scope;
-        persistSessions();
+        permissionState.setScope(session, scope, 'panel');
         updateScopeUI();
         updateSendState();
         if (scope !== 'full' && !sessionScopeRoot(session)) {
@@ -5478,8 +5491,7 @@ async function requestApproval(session, toolMessage, info) {
             if (announce !== false) flash('生成中不能切换计划模式', true);
             return false;
         }
-        session.planMode = !!on;
-        persistSessions();
+        permissionState.setPlanMode(session, on, 'panel');
         // 面板 UI（权限 pill / 计划开关 / 消息区）只反映当前查看的会话：
         // 后台会话改自己的状态时只落盘，切回去时 syncActiveSessionUI → updateScopeUI 自会刷新。
         if (!isViewed) return true;
@@ -6203,7 +6215,8 @@ async function requestApproval(session, toolMessage, info) {
         sessions: {list: sessionList, current: currentSession, byId: sessionById, activeId: activeSessionId,
             load: ensureSessionLoaded, messageCount: sessionMessageCount},
         scope: {of: currentScopeOf, root: sessionScopeRoot, workspacePath: sessionWorkspacePath,
-            workspaceKey: (session) => aiWorkspaceKey(sessionWorkspacePath(session)), window: windowWorkspacePath},
+            workspaceKey: (session) => aiWorkspaceKey(sessionWorkspacePath(session)), window: windowWorkspacePath,
+            write: (session, scope) => permissionState.setScope(session, scope)},
         context: {windowOf: contextWindowOf, tools: (session) => toolsTokenEstimate(session),
             estimateCurrent: (...args) => estimateCurrentTokens(...args),
             estimateMessages: (...args) => estimateApiMessagesContext(...args)},

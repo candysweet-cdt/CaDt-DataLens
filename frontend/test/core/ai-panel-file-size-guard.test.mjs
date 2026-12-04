@@ -426,7 +426,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 历史叙事，保留约束 / 原因 / 事故结论；代码投影逐行比对一致，单独记账。
 // 8,229 → 8,203（2026-12-04 M5 第二批 + 死包装）：把两行注释并一行（不删内容），
 // 并删掉零调用的 renderSessionOf 宿主包装（视图方法本身仍在 transcriptView）。
-const PANEL_BASELINE_LINES = 8203;
+// 8,203 → 8,216（2026-12-04 B37，**上调**）：权限档 / 计划模式收成唯一写口
+// （session/ai-session-permission.ts）。面板 +13 全是订阅与两处写入改接——这是修「跨模块
+// 改档不通知 UI」这条不变量的成本；下一批把权限簇 UI 搬进模块时回收。
+const PANEL_BASELINE_LINES = 8216;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

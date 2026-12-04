@@ -67,6 +67,8 @@ export type SettingsPorts = {
         getSessions: () => any[];
         setSessions: (value: any) => void;
         persistSessions: () => void;
+        /** 权限档唯一写口（B37）。 */
+        writeScope: (session: any, scope: string) => boolean;
         switchSession: (...args: any[]) => any;
         newSession: (...args: any[]) => any;
         createSessionData: (...args: any[]) => any;
@@ -348,6 +350,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         open: ports.sessions.open,
         newSession: ports.sessions.newSession,
         persistSessions: ports.sessions.persistSessions,
+        writeScope: (session: any, scope: string) => ports.sessions.writeScope(session, scope),
         switchSession: ports.sessions.switchSession,
         streamOf: ports.sessions.streamOf,
         compactOf: ports.sessions.compactOf,

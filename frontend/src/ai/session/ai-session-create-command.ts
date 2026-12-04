@@ -49,6 +49,8 @@ export type AISessionCreateDeps = {
     writeTitle: (session: SessionLike, title: string) => void;
     /** 落盘会话表。 */
     persist: () => void;
+    /** 权限档唯一写口（B37）：校验 + 落盘 + 通知面板。 */
+    writeScope: (session: SessionLike, scope: string) => boolean;
     /** 模型 pin（focus 路径：省略 model 且调用方在后台时无条件 pin 调用方的）。 */
     pinModel: (session: SessionLike, account: any, entry: any) => void;
     /** 模型摘要文案（返回体的 model.label）。 */
@@ -146,7 +148,7 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
                 if (title) deps.writeTitle(session, title.slice(0, CREATE_TITLE_MAX));
                 const appliedScope = resolvedScope || 'read';
                 const scopeChanged = deps.scopeOf(session) !== appliedScope;
-                if (scopeChanged) session.scope = appliedScope;
+                if (scopeChanged) deps.writeScope(session, appliedScope);
                 // model：省略且调用方在后台时 resolvedModel 已带出调用方模型，无条件 pin；
                 // 省略且调用方在前台时 resolvedModel=null，newSession() 已按当前模型 pin，无需动。
                 if (resolvedModel) deps.pinModel(session, resolvedModel.account, resolvedModel.entry);

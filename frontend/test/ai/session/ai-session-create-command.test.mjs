@@ -33,6 +33,8 @@ function makeEnv(over = {}) {
         },
         writeTitle: (s, title) => { calls.push('writeTitle:' + title); s.title = title; },
         persist: () => calls.push('persist'),
+        // B37：权限档唯一写口的替身（写 + 落盘由模块负责，这里只记录调用）
+        writeScope: (s, scope) => { calls.push('writeScope:' + scope); s.scope = scope; return true; },
         pinModel: (s, account, entry) => { calls.push('pinModel:' + entry.id); s._ref = {account, entry}; },
         modelLabel: (account, entry) => (entry && entry.model) || '',
         openPanel: () => calls.push('openPanel'),
