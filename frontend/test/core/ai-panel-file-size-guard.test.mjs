@@ -385,7 +385,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 删的是宿主里的追加 / 结算 / 同步 / 对账四段（含自己读游标 Map），以及四张表经由 *Ref()
 // 泄露给外层的写路径；宿主与工具工厂只调窄方法。ai-subagents 也不再从宿主收
 // syncBgCardState / reconcileBgJobs 两个依赖。
-const PANEL_BASELINE_LINES = 9562;
+// 9,562 → 9,561（2026-12-04 B26）：回合装配勘察后只删掉两层纯转发包装
+// （startSessionTurnInner / handleToolRound），toolRound 的六个 deps 由箭头改直连（同实例、
+// 同签名、取值时机一致）。**没有端口被删除**——其余每一层都有 TDZ / 构造顺序 / 事件表枚举的
+// 硬理由，理由与守卫见 test/ai/turn/turn-assembly-wiring.test.mjs。
+const PANEL_BASELINE_LINES = 9561;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

@@ -5098,7 +5098,7 @@ async function requestApproval(session, toolMessage, info) {
             note: (id, t, e) => noteForSession(id, t, e),
             showNote: (t, e) => showNote(t, e),
             persist: () => persistSessions(),
-            inner: (...a) => startSessionTurnInner(...a),
+            inner: (...a) => turnStart.startSessionTurnInner(...a),
             flashTurnStartFailure: (r) => flashTurnStartFailure(r),
         },
         ui: {
@@ -5253,7 +5253,6 @@ async function requestApproval(session, toolMessage, info) {
         startRound: (...args) => startRound(...args),
         orchestration,
     });
-    const startSessionTurnInner = (...args) => turnStart.startSessionTurnInner(...args);
 
 
     // submitText / patchAssistantCard / isPlanApprovalDismissed / dismissPlanApproval /
@@ -5403,15 +5402,15 @@ async function requestApproval(session, toolMessage, info) {
         audit: toolRoundAudit,
         wipeguard: toolRoundWipeguard,
         ui: toolRoundUi,
-        executeTool: (...args) => executeTool(...args),
-        settleInterruptedTool: (...args) => settleInterruptedTool(...args),
-        startRound: (...args) => startRound(...args),
-        finishStream: (...args) => finishStream(...args),
-        persistSessions: (...args) => persistSessions(...args),
+        // B26：六个目标在本行之前已存在 → 直接引用；foldAgentNotices 靠后构造，必须惰性。
+        executeTool,
+        settleInterruptedTool,
+        startRound,
+        finishStream,
+        persistSessions,
         foldAgentNotices: (...args) => foldAgentNotices(...args),
-        newAssistantMessage: (...args) => newAssistantMessage(...args),
+        newAssistantMessage,
     });
-    const handleToolRound = (...args) => toolRound.handleToolRound(...args);
 
 
 
@@ -5783,7 +5782,7 @@ async function requestApproval(session, toolMessage, info) {
             scheduleRender: (stream) => scheduleStreamRender(stream),
             reportUsage: (id, assistant) => reportUsageFact(id, assistant),
             newAssistantMessage: (profile, entry) => newAssistantMessage(profile, entry),
-            handleToolRound: (stream, calls, argErrors) => handleToolRound(stream, calls, argErrors),
+            handleToolRound: (stream, calls, argErrors) => toolRound.handleToolRound(stream, calls, argErrors),
             retryTruncated: (stream, payload) => retryTruncatedRound(stream, payload),
             cancelLoopGuard: (stream, reason) => cancelLoopGuardPrompt(stream, reason),
             handleParamAdjust: (stream, payload, onScreen) => handleParamAdjust(stream, payload, onScreen),
