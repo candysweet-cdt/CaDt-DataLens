@@ -53,7 +53,7 @@ test('前端渲染排队提示，并在流有进展时收起', () => {
     assert.match(code, /function clearQueueNote/, '缺排队提示清除');
     // 四个「流已发出」的分支都要收提示，漏一个就会挂着一条过期的「排队中」。
     // 调用点现在分两处：宿主 deps 里的 clearQueue 接线 + handler 内的 notes.clearQueue()。
-    const clears = (code.match(/clearQueueNote\(\)/g) || []).length + (handlers.match(/clearQueue\(\)/g) || []).length;
+    const clears = (code.match(/clearQueueNote\(/g) || []).length + (handlers.match(/clearQueue\(/g) || []).length;
     assert.ok(clears >= 5, `clearQueueNote 调用点过少（${clears}），流有进展时可能残留提示`);
 });
 

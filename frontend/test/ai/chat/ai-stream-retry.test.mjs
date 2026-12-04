@@ -79,19 +79,20 @@ test('建 streaming bar 时按流状态重绘重试 / 排队提示', () => {
 test('事件按 roundId 路由后，提示的显示 / 清除针对命中的流', () => {
     const body = slice('    function handleEvent(name, payload) {', 'function settleInterruptedTool');
     assert.match(body, /candidate\.roundId === payload\.id/, '事件必须按 roundId 精确路由');
-    assert.match(body, /noteRouteTarget = current/, '路由命中的流必须交给提示函数，不能按当前会话兜底');
-    // B8：八个 name 的 case 体迁到 ai/chat/ai-stream-event-handlers.ts 的 handler 表，主文件只查表。
-    // 查表必须在上两行**之后**（提示条归属靠那条流），所以这里同时钉「查表位置 + 表项 + 宿主接线」。
-    assert.match(body, /noteRouteTarget = current;[\s\S]{0,400}streamHandlers\[name\][\s\S]{0,160}handler\(current, payload, onScreen\)/,
-        'handleEvent 必须在路由之后按 name 查表，并把命中的流与 onScreen 一起传下去');
+    // B45：归属靠「把 current 一起传下去」，不再有面板级的隐式路由变量
+    assert.doesNotMatch(body, /noteRouteTarget/, '不许再引入隐式路由变量（会与 handler 收到的流脱节）');
+    assert.doesNotMatch(panel, /noteRouteTarget/, '宿主也不许留着它');
+    assert.match(body, /streamHandlers\[name\][\s\S]{0,160}handler\(current, payload, onScreen\)/,
+        'handleEvent 必须按 name 查表，并把命中的流与 onScreen 一起传下去');
     const handlers = readFileSync(new URL('../../../src/ai/chat/ai-stream-event-handlers.ts', import.meta.url), 'utf8');
     assert.match(handlers, /'ai-retry': onRetry,/, 'ai-retry 必须登记在 handler 表里');
-    assert.match(handlers, /function onRetry\([\s\S]{0,160}notes\.showRetry\(payload\)/, 'ai-retry 未写流状态');
+    assert.match(handlers, /function onRetry\(current[\s\S]{0,160}notes\.showRetry\(current, payload\)/, 'ai-retry 必须把命中的流显式传给提示');
     assert.match(handlers, /'ai-queue': onQueue,/, 'ai-queue 必须登记在 handler 表里');
-    assert.match(handlers, /function onQueue\([\s\S]{0,160}notes\.showQueue\(payload\)/, 'ai-queue 未写流状态');
-    // 宿主侧接线：表里的 showRetry / showQueue 必须指向真正写 noteRouteTarget 的那条流的实现
-    assert.match(panel, /showRetry: \(payload\) => showRetryNote\(payload\)/, '宿主的 showRetry 端口接错了');
-    assert.match(panel, /showQueue: \(payload\) => showQueueNote\(payload\)/, '宿主的 showQueue 端口接错了');
+    assert.match(handlers, /function onQueue\(current[\s\S]{0,160}notes\.showQueue\(current, payload\)/, 'ai-queue 必须把命中的流显式传给提示');
+    // 宿主侧接线：端口把 handler 传来的流原样转给实现（少传一个参数就会写错流的提示）
+    assert.match(panel, /showRetry: \(stream, payload\) => showRetryNote\(stream, payload\)/, '宿主的 showRetry 端口接错了');
+    assert.match(panel, /showQueue: \(stream, payload\) => showQueueNote\(stream, payload\)/, '宿主的 showQueue 端口接错了');
+    assert.match(panel, /clearRetry: \(stream\) => clearRetryNote\(stream\)/, 'clearRetry 端口接错了');
 });
 
 // ---------- 抽取真实函数跑最小 DOM ----------
@@ -162,7 +163,6 @@ function createHarness(viewed) {
         return {
             showRetryNote, showQueueNote, clearRetryNote, clearQueueNote,
             paintRetryNote, paintQueueNote, tickRetryNote,
-            setRoute: (t) => { noteRouteTarget = t; },
         };`
     )(documentStub, iconSvgStub, formatWaitDuration, friendlyRetryReason, el, currentSession);
     const makeBar = () => {
@@ -184,8 +184,7 @@ test('重绘恢复：retryAt 是绝对时刻，重绘后倒计时接着走', () 
     Date.now = () => T0;
     try {
         const bar = makeBar();
-        api.setRoute(streamA);
-        api.showRetryNote({id: 'A#1-0', attempt: 1, max: 5, delayMs: 60000, reason: 'HTTP 429'});
+                api.showRetryNote(streamA, {id: 'A#1-0', attempt: 1, max: 5, delayMs: 60000, reason: 'HTTP 429'});
 
         assert.equal(streamA.retryNote.reason, '服务商限流');
         assert.equal(streamA.retryNote.retryAt, T0 + 60000, '状态里必须存绝对到点时刻');
@@ -219,21 +218,18 @@ test('多会话隔离：后台会话只写状态，不把提示画到当前会�
     const streamB = {sessionId: 'B', roundId: 'B#2-0', retryNote: null, queueNote: null};
     const bar = makeBar();
 
-    api.setRoute(streamB);
-    api.showRetryNote({id: 'B#2-0', attempt: 2, max: 5, delayMs: 30000, reason: 'HTTP 429'});
+        api.showRetryNote(streamB, {id: 'B#2-0', attempt: 2, max: 5, delayMs: 30000, reason: 'HTTP 429'});
     assert.ok(streamB.retryNote, '后台会话的状态要记下来');
     assert.equal(streamA.retryNote, null, '不能污染 A 会话的流');
     assert.equal(bar.querySelector('.ai-retry-note'), null, 'B 的提示不能画到 A 的 bar 上');
 
     // 权威事件清 B：A 的 DOM / 状态都不受影响
-    api.setRoute(streamB);
-    api.clearRetryNote();
+        api.clearRetryNote(streamB);
     assert.equal(streamB.retryNote, null);
     assert.equal(bar.querySelector('.ai-retry-note'), null);
 
     // 切回 B：重绘从状态恢复（这里 B 已被清，换成排队提示验证恢复路径）
-    api.setRoute(streamB);
-    api.showQueueNote({id: 'B#2-0', waitMs: 45000, kind: 'frozen'});
+        api.showQueueNote(streamB, {id: 'B#2-0', waitMs: 45000, kind: 'frozen'});
     assert.ok(streamB.queueNote);
     viewed.id = 'B';
     const rebuilt = makeBar();
@@ -251,20 +247,17 @@ test('权威清除：只有目标流的事件清它的状态，不误伤当前�
     const streamB = {sessionId: 'B', roundId: 'B#2-0', retryNote: null, queueNote: null};
     const bar = makeBar();
 
-    api.setRoute(streamA);
-    api.showRetryNote({id: 'A#1-0', attempt: 1, max: 5, delayMs: 60000, reason: 'HTTP 429'});
+        api.showRetryNote(streamA, {id: 'A#1-0', attempt: 1, max: 5, delayMs: 60000, reason: 'HTTP 429'});
     assert.ok(bar.querySelector('.ai-retry-note'));
 
     // B 的权威事件到达：只清 B 的状态，A 的提示留在屏幕上
-    api.setRoute(streamB);
-    api.clearRetryNote();
-    api.clearQueueNote();
+        api.clearRetryNote(streamB);
+    api.clearQueueNote(streamB);
     assert.ok(streamA.retryNote, 'A 的提示不能被 B 的事件清掉');
     assert.ok(bar.querySelector('.ai-retry-note'), 'A 的 DOM 提示不能被摘掉');
 
     // A 自己的权威事件才清
-    api.setRoute(streamA);
-    api.clearRetryNote();
+        api.clearRetryNote(streamA);
     assert.equal(streamA.retryNote, null);
     assert.equal(bar.querySelector('.ai-retry-note'), null);
 });
@@ -275,13 +268,11 @@ test('ai-queue waitMs=0 是清除信号：清状态而不只是摘 DOM', () => {
     const streamA = {sessionId: 'A', roundId: 'A#1-0', retryNote: null, queueNote: null};
     const bar = makeBar();
 
-    api.setRoute(streamA);
-    api.showQueueNote({id: 'A#1-0', waitMs: 30000, kind: 'rpm'});
+        api.showQueueNote(streamA, {id: 'A#1-0', waitMs: 30000, kind: 'rpm'});
     assert.ok(streamA.queueNote);
     assert.ok(bar.querySelector('.ai-queue-note'));
 
-    api.setRoute(streamA);
-    api.showQueueNote({id: 'A#1-0', waitMs: 0});
+        api.showQueueNote(streamA, {id: 'A#1-0', waitMs: 0});
     assert.equal(streamA.queueNote, null, '放行信号必须清流状态');
     assert.equal(bar.querySelector('.ai-queue-note'), null);
 });

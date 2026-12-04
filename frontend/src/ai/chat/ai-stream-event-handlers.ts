@@ -16,10 +16,11 @@ import {resolveTruncation, truncatedNotice} from './ai-truncation.ts';
 // 重试 / 排队提示条：**归属轮次由宿主在分发前写进 noteRouteTarget**（handleEvent 里那行
 // `noteRouteTarget = current`），模块只下指令，所以 show / clear 一律针对那条流而不是当前会话。
 export type StreamNotesPort = {
-    showRetry: (payload: any) => void;
-    showQueue: (payload: any) => void;
-    clearRetry: () => void;
-    clearQueue: () => void;
+    /** 归属流由 handler 显式传入（按 roundId 命中的那条），不靠宿主隐式路由变量。 */
+    showRetry: (stream: any, payload: any) => void;
+    showQueue: (stream: any, payload: any) => void;
+    clearRetry: (stream: any) => void;
+    clearQueue: (stream: any) => void;
 };
 
 // 会话事实读口（无写口）：当前查看会话 / 按 id 查 / 模型与条目解析 / 面板是否可见。
@@ -72,12 +73,12 @@ export type StreamEventHandler = (current: any, payload: any, onScreen: boolean)
 export type StreamEventHandlers = Record<string, StreamEventHandler>;
 
 export function createStreamEventHandlers(deps: StreamEventHandlersDeps): StreamEventHandlers {
-    function onRetry(_current: any, payload: any) {
-        deps.notes.showRetry(payload);
+    function onRetry(current: any, payload: any) {
+        deps.notes.showRetry(current, payload);
     }
 
-    function onQueue(_current: any, payload: any) {
-        deps.notes.showQueue(payload);
+    function onQueue(current: any, payload: any) {
+        deps.notes.showQueue(current, payload);
     }
 
     function onParamAdjust(current: any, payload: any, onScreen: boolean) {
@@ -86,7 +87,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
 
     function onChunk(current: any, payload: any) {
         if (!payload.delta) return;
-        deps.notes.clearRetry(); deps.notes.clearQueue();
+        deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         markFirstToken(current);
         current.assistant.content += payload.delta;
         deps.turn.scheduleRender(current);
@@ -94,7 +95,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
 
     function onThink(current: any, payload: any, onScreen: boolean) {
         if (!payload.delta) return;
-        deps.notes.clearRetry(); deps.notes.clearQueue();
+        deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         markFirstToken(current);
         if (!current.thinkStartedAt) current.thinkStartedAt = Date.now();
         current.assistant.reasoning += payload.delta;
@@ -118,7 +119,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     }
 
     function onDone(current: any, payload: any, onScreen: boolean) {
-        deps.notes.clearRetry(); deps.notes.clearQueue();
+        deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         // 本轮思考已结束：挂起的循环确认卡没有继续等待的意义。
         deps.turn.cancelLoopGuard(current, 'round-ended');
         if (current.renderTimer) {
@@ -235,7 +236,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
     }
 
     function onError(current: any, payload: any) {
-        deps.notes.clearRetry(); deps.notes.clearQueue();
+        deps.notes.clearRetry(current); deps.notes.clearQueue(current);
         if (deps.turn.retryTruncated(current, payload)) return;
         deps.turn.finishError(payload.message || '请求失败', current);
     }

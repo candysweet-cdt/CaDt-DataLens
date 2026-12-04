@@ -140,6 +140,9 @@ const BASELINES = {
     // B43：配置首次读取与热重读。5 个分组端口（writer 实例 / config 读写 / 后端读 / 会话查询 /
     // 刷新出口）。渲染回调 0——刷新清单收在 ui 组里；兄弟域 0。
     'config/ai-config-boot.ts': {keys: 5, render: 0, sibling: 0},
+    // B45：归档侧车分页读取。5 个分组端口（读页 / 页大小 / 能力判定 / 会话可见性 / 重绘）。
+    // 渲染回调 0——重绘在 ui 组里；兄弟域 0。
+    'session/ai-archive-pages.ts': {keys: 5, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

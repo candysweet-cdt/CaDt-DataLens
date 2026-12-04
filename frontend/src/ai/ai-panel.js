@@ -57,6 +57,7 @@ import {createAISessionNewData} from './session/ai-session-new-data.ts';
 import {createAIPlanIo} from './session/ai-plan-io.ts';
 import {createAIConfigBoot} from './config/ai-config-boot.ts';
 import {createAISessionVirgin} from './session/ai-session-virgin.ts';
+import {createAIArchivePages} from './session/ai-archive-pages.ts';
 // 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
 import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
@@ -1003,10 +1004,6 @@ export function createAIPanel(options) {
         persistence.notifyStoreError(error);
     }
 
-    // 归档侧车的分页缓存（sessionId → {messages, total, loading, error}）：vacuum 之后
-    // 归档正文只存 sidecar，归档卡展开时按页读回。onTidy / 手动整理会整键作废。
-    const archivedSidecarPages = new Map();
-
     const sessionStore = createSessionDiskStore({
         backend,
         genId: aiNowId,
@@ -1017,7 +1014,7 @@ export function createAIPanel(options) {
         onTidy: (id, result) => {
             onTidyToast(id, result);
             // 整理把归档搬进了 sidecar：本窗口旧的侧车分页缓存作废。
-            archivedSidecarPages.delete(id);
+            archivePages.drop(id);
         },
     });
     // 会话是否已就绪：loaded / ready 在 ai-session-list-state.ts，由持久化控制器在三条启动分支置位；控制器是读盘 / 写盘 /
@@ -1482,7 +1479,7 @@ export function createAIPanel(options) {
             tidyToast: (id, result) => onTidyToast(id, result),
         },
         flushNotices: (id) => flushAgentNotices(id),
-        dropSidecarPages: (id) => archivedSidecarPages.delete(id),
+        dropSidecarPages: (id) => archivePages.drop(id),
         ensureLoaded: (s) => ensureSessionLoaded(s),
     });
     function syncSessionWatch(sessionId) {
@@ -1817,8 +1814,8 @@ export function createAIPanel(options) {
             touchHydrated: (id) => touchHydrated(id),
             isSessionBusy: (sessionId) => isSessionBusy(sessionId),
             persistSessions: () => persistSessions(),
-            sidecarStateOf: (sessionId) => archivedSidecarPages.get(sessionId),
-            ensureArchivedSidecar: (session) => { void ensureArchivedSidecar(session); },
+            sidecarStateOf: (sessionId) => archivePages.stateOf(sessionId),
+            ensureArchivedSidecar: (session) => { void archivePages.ensure(session); },
             // B14：消息懒加载窗口表（宿主 Map，引用传入）与「正在补更早消息」的重入闸
             renderWindows,
             loadingEarlier: {get: () => loadingEarlier, set: (value) => { loadingEarlier = value; }},
@@ -2266,30 +2263,22 @@ export function createAIPanel(options) {
     // 侧车归档分页加载：归档卡展开时按页读回（cache 缺失时先载首页再重绘）。
     const AI_ARCHIVE_SIDECAR_PAGE = 100;
 
-    async function ensureArchivedSidecar(session) {
-        if (!session || !backend.AISessionReadArchive) return null;
-        const key = session.id;
-        let state = archivedSidecarPages.get(key);
-        if (state && (state.loading || state.messages.length >= state.total)) return state;
-        if (!state) {
-            state = {messages: [], total: Math.max(0, Number(session._archiveSidecarTotal) || 0), loading: false};
-            archivedSidecarPages.set(key, state);
-        }
-        state.loading = true;
-        try {
-            const page = await sessionStore.readArchivePage(key, state.messages.length, AI_ARCHIVE_SIDECAR_PAGE);
-            state.messages = state.messages.concat(page.messages || []);
-            state.total = Math.max(state.messages.length, Math.max(0, Number(page.total) || 0));
-            state.error = '';
-        } catch (e) {
-            state.error = String((e && e.message) || e);
-        } finally {
-            state.loading = false;
-        }
-        if (isOpen() && currentSession() === session) renderMessages(true);
-        return state;
-    }
+    // 归档分页的缓存与读取归 session/ai-archive-pages.ts（B45）：同一页的并发调用共享在途
+    // Promise——原先第二个调用会拿到「loading 且 0 条」的空快照，调用方据此以为没读到东西。
+    const archivePages = createAIArchivePages({
+        readPage: (id, offset, limit) => sessionStore.readArchivePage(id, offset, limit),
+        pageSize: AI_ARCHIVE_SIDECAR_PAGE,
+        canRead: () => !!backend.AISessionReadArchive,
+        sessions: {isOpen: () => isOpen(), currentId: () => {
+            const session = currentSession();
+            return session ? session.id : '';
+        }},
+        ui: {renderMessages: (keepScroll) => renderMessages(keepScroll)},
+    });
 
+    function ensureArchivedSidecar(session) {
+        return archivePages.ensure(session);
+    }
 
     // 拒载卡片（方案 §5.4）：「重试整理」与「临时加载」两个自救出口。
     function renderLoadFailureCard(session) {
@@ -4751,13 +4740,10 @@ async function requestApproval(session, toolMessage, info) {
     }
 
 
-    // handleEvent 按 roundId 路由后把命中的流放在这里；show / clear 一律针对它，
-    // 不用「当前查看会话」兜底——否则后台会话的权威事件会清掉前台会话的提示。
-    let noteRouteTarget = null;
-
+    // 提示的归属由调用方显式传入（handleEvent 按 roundId 命中的那条流）：不设隐式路由变量，
+    // 也不用「当前查看会话」兜底——否则后台会话的权威事件会清掉前台会话的提示。
     // 事件入口：先写流状态，DOM 投影只在目标会话正显示时做
-    function showRetryNote(payload) {
-        const current = noteRouteTarget;
+    function showRetryNote(current, payload) {
         if (!current) return;
         const attempt = Math.max(1, Math.round(Number(payload && payload.attempt) || 1));
         const max = Math.max(1, Math.round(Number(payload && payload.max) || 1));
@@ -4774,12 +4760,11 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     // waitMs=0 是 Go 侧「已放行」的清除信号，必须清状态而不只是摘 DOM
-    function showQueueNote(payload) {
-        const current = noteRouteTarget;
+    function showQueueNote(current, payload) {
         if (!current) return;
         const waitMs = Math.max(0, Number(payload && payload.waitMs) || 0);
         if (waitMs <= 0) {
-            clearQueueNote();
+            clearQueueNote(current);
             return;
         }
         current.queueNote = {
@@ -4791,8 +4776,7 @@ async function requestApproval(session, toolMessage, info) {
     }
 
     // 权威清除：状态无条件清（后台会话也要清），DOM 只在目标会话正显示时摘
-    function clearRetryNote() {
-        const current = noteRouteTarget;
+    function clearRetryNote(current) {
         if (current) current.retryNote = null;
         if (!viewedStream(current)) return;
         const bar = panelBar();
@@ -4800,8 +4784,7 @@ async function requestApproval(session, toolMessage, info) {
         if (note) note.remove();
     }
 
-    function clearQueueNote() {
-        const current = noteRouteTarget;
+    function clearQueueNote(current) {
         if (current) current.queueNote = null;
         if (!viewedStream(current)) return;
         const bar = panelBar();
@@ -4858,10 +4841,10 @@ async function requestApproval(session, toolMessage, info) {
             setStreaming: () => setStreamingUI(),
         },
         notes: {
-            showRetry: (payload) => showRetryNote(payload),
-            showQueue: (payload) => showQueueNote(payload),
-            clearRetry: () => clearRetryNote(),
-            clearQueue: () => clearQueueNote(),
+            showRetry: (stream, payload) => showRetryNote(stream, payload),
+            showQueue: (stream, payload) => showQueueNote(stream, payload),
+            clearRetry: (stream) => clearRetryNote(stream),
+            clearQueue: (stream) => clearQueueNote(stream),
         },
         turn: {
             finish: (stream) => finishStream(stream),
@@ -4947,10 +4930,8 @@ async function requestApproval(session, toolMessage, info) {
         if (!current) return;
         // 只更新「当前查看会话」可见的流式状态条 / 提示条
         const onScreen = !!(currentSession() && currentSession().id === current.sessionId);
-        // 提示的 show / clear 必须针对 roundId 命中的这条流，不能按当前查看会话兜底
-        noteRouteTarget = current;
-        // 处理体在 ai/chat/ai-stream-event-handlers.ts（B8 迁出），这里只查表分发；查表必须在「找 stream → 判 onScreen →
-        // 写 noteRouteTarget」之后（提示条归属靠那条流）。
+        // 处理体在 ai/chat/ai-stream-event-handlers.ts（B8 迁出），这里只查表分发。提示条归属靠
+        // 「把 current 一起传下去」而不是面板变量：handler 拿到哪条流，提示就写哪条流。
         const handler = streamHandlers[name];
         if (handler) {
             handler(current, payload, onScreen);

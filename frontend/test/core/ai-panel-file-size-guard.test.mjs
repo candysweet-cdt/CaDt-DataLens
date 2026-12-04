@@ -445,7 +445,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 九条数据风险分支（密文 / 损坏 / 首次升级 / 四道闸 / 视图保留）第一次能逐支跑。
 // 7,802 → 7,782（2026-12-04 B44）：批准时的落盘收进计划模块（写盘结果成为显式契约），
 // 修掉「补写失败仍打开路径」与「落盘失败仍开始执行」两条缺陷。
-const PANEL_BASELINE_LINES = 7782;
+// 7,782 → 7,763（2026-12-04 B45）：删掉提示条的隐式路由变量 noteRouteTarget（改由 handler
+// 显式传流）；归档侧车分页搬进 session/ai-archive-pages.ts，并发读同一页共享在途 Promise。
+const PANEL_BASELINE_LINES = 7763;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

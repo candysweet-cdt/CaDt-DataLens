@@ -27,6 +27,8 @@ function makeStream(extra = {}) {
 /** 全部端口换成记录器：断言只看「按什么顺序动了谁」。 */
 function setup(over = {}) {
     const calls = [];
+    // B45：提示端口改为显式收「命中的那条流」；单独记下来，断言不再依赖宿主隐式变量
+    const noteStreams = [];
     const note = (name, ...args) => calls.push([name, ...args]);
     const deps = {
         sessions: {
@@ -45,10 +47,10 @@ function setup(over = {}) {
             setStreaming: () => note('setStreaming'),
         },
         notes: {
-            showRetry: (p) => note('showRetry', p),
-            showQueue: (p) => note('showQueue', p),
-            clearRetry: () => note('clearRetry'),
-            clearQueue: () => note('clearQueue'),
+            showRetry: (stream, p) => { noteStreams.push(stream); note('showRetry', p); },
+            showQueue: (stream, p) => { noteStreams.push(stream); note('showQueue', p); },
+            clearRetry: (stream) => { noteStreams.push(stream); note('clearRetry'); },
+            clearQueue: (stream) => { noteStreams.push(stream); note('clearQueue'); },
         },
         turn: {
             finish: (s) => note('finish', s),
@@ -84,7 +86,7 @@ function setup(over = {}) {
     };
     const handlers = createStreamEventHandlers(deps);
     const names = () => calls.map((c) => c[0]);
-    return {handlers, calls, names};
+    return {handlers, calls, names, noteStreams};
 }
 
 test('表里只有已声明的八条事件，未知名不命中（默认分支等价于 break）', () => {
@@ -259,7 +261,7 @@ test('ai-error：retryTruncated 命中就不走错误收尾，否则 finishError
 });
 
 test('ai-retry / ai-queue / ai-param-adjust：只转调对应端口，按 roundId 命中的那条流给参', () => {
-    const {handlers, calls} = setup();
+    const {handlers, calls, noteStreams} = setup();
     const current = makeStream();
     handlers['ai-retry'](current, {attempt: 2}, true);
     handlers['ai-queue'](current, {waitMs: 800}, false);
@@ -269,4 +271,6 @@ test('ai-retry / ai-queue / ai-param-adjust：只转调对应端口，按 roundI
         ['showQueue', {waitMs: 800}],
         ['handleParamAdjust', {message: '降档'}, true],
     ]);
+    // 提示必须带着「命中的那条流」传下去：少传一个参数，宿主就会把提示写到别的会话上
+    assert.deepEqual(noteStreams, [current, current], 'ai-retry / ai-queue 都要把 current 传给提示端口');
 });
