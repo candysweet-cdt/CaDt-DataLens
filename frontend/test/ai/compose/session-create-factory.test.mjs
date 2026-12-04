@@ -51,7 +51,7 @@ function makeDomain(overrides = {}) {
             pathOf: (session) => (session && session.workspace) || '/repo',
             switchRootLight: overrides.switchRootLight,
         },
-        pending: {clearEdit: push('clearEdit'), invalidateSwitch: push('invalidateSwitch')},
+        pending: {clearEdit: push('clearEdit')},
         actions: {
             newSession: push('newSession'),
             switchSession: push('switchSession'),
@@ -80,8 +80,8 @@ test('newTempSession：transient 建会话 + 存草稿 + 不接工作区草稿 +
     assert.ok(names(calls).includes('saveConfig'), 'activeSessionId 立刻落盘，否则被别的工作区带回去');
     assert.ok(names(calls).includes('persist'));
     assert.ok(names(calls).includes('discardVirgin'), '离开的空会话要顺手清掉');
-    // 顺序约束：先作废在飞切换再登记，否则补水回调会把视图切回旧会话
-    assert.ok(names(calls).indexOf('invalidateSwitch') < names(calls).indexOf('registryAdd'));
+    // 旧意图作废已收进宿主的 setActive 提交口：登记后紧接着提交选择，回调才会看到新会话
+    assert.ok(names(calls).indexOf('registryAdd') < names(calls).indexOf('setActive'));
 });
 
 test('newTempSession：当前已是空临时会话时只复用，不新建', () => {

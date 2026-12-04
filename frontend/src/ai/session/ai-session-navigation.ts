@@ -32,8 +32,6 @@ export type AISessionSwitchPort = {
     /** 记为「最近使用」，并在下一拍把超额的冷会话回退成占位。 */
     touch: (id: string) => void;
     scheduleEvict: () => void;
-    /** 切换广播：支线标签页据此重新判定「在位 / 失联」。 */
-    notifySwitch: (id: string) => void;
 };
 
 /** 面板视图刷新口：切换后要跟着变的那批 UI。 */
@@ -244,9 +242,9 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         setTimeout(() => {
             try { deps.flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦切换 */ }
         }, 0);
-        // 面板切了会话：支线标签页据此重新判定「在位 / 失联」（统一收口在 notifySwitch：
-        // 其余改指入口也走同一处）
-        deps.session.notifySwitch(id);
+        // 选择变化的唯一发布口是宿主的 setActiveSessionId（只在 id 真变化时发布）。
+        // 这里不再二次广播：订阅者（支线标签页 / 多工作区视图）会对一次改选各收到一次。
+        // 同 id 重开时宿主改走显式刷新动作，不发布选择变化。
         // 会话沙盒预取（批次 F4）：切到 noWorkspace 会话时先把 backing workspace 目录拿回来，
         // 否则第一条消息里的工具路径会撞上「沙盒还没解析完」的空根。命中缓存时是纯 Map 查表。
         deps.sessionBackingWorkspace(target);

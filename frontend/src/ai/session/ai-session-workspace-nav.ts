@@ -41,8 +41,8 @@ export type AISessionWorkspaceNavDeps = {
         /** 切会话的唯一写入口（navigation 模块）。 */
         switchTo: (id: string, reason: string) => void;
         reveal: (id: string, session: any) => void;
+        /** 选择提交口（宿主统一在这里作废旧切换意图）。 */
         setActive: (id: string) => void;
-        invalidatePendingSwitch: () => void;
         saveConfig: () => void;
         renderList: () => void;
         syncActiveUi: () => void;
@@ -159,8 +159,7 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
             deps.actions.syncActiveUi();
             return true;
         }
-        deps.actions.invalidatePendingSwitch();
-        deps.actions.setActive(sess.id);
+        deps.actions.setActive(sess.id); // 选择提交口同时作废按旧工作区算的在飞意图
         deps.actions.saveConfig();
         deps.actions.renderList();
         deps.actions.syncActiveUi();

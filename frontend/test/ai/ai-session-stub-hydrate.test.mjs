@@ -48,7 +48,7 @@ test('S1：adoptWorkspaceSession 切会话时只改 active（渲染侧兜底）�
     const adopt = sliceFunction(panel, 'function adoptWorkspaceSession()');
     // 这条是背景说明：adopt 自身不做 IO，补正文的责任在渲染兜底（上一条测试）。
     // 若将来有人在 adopt 里补 ensureSessionLoaded 也可以，但必须至少有一处覆盖它。
-    assert.match(adopt, /setActiveSessionId\(next\.id\);/);
+    assert.match(adopt, /commitSessionSelection\(next\.id\);/, '改指走统一选择提交口，作废旧意图也在那里');
     const stubRender = sliceFunction(transcript, "function renderMessagesInner(");
     assert.match(stubRender, /ensureSessionLoaded\(session\)/);
 });

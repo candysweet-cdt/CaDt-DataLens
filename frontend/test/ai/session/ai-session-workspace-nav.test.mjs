@@ -40,7 +40,6 @@ function makeEnv(over = {}) {
             switchTo: (id, reason) => { calls.switch.push({id, reason}); },
             reveal: (id, session) => calls.reveal.push({id, title: session.title}),
             setActive: (id) => calls.setActive.push(id),
-            invalidatePendingSwitch: () => calls.invalidate += 1,
             saveConfig: () => { calls.save += 1; },
             renderList: () => { calls.renderList += 1; },
             syncActiveUi: () => { calls.syncUi += 1; },
@@ -152,7 +151,7 @@ test('保证可见：切到最近的一条；全无候选时建无工作区沙�
 
 // ── restoreActive ──────────────────────────────────────────────────────────
 
-test('恢复活动会话：已在槽位只刷列表；否则作废切换世代并落盘', () => {
+test('恢复活动会话：已在槽位只刷列表；否则经选择提交口作废切换世代并落盘', () => {
     const same = makeEnv({sessions: [session('a')], activeId: 'a'});
     assert.equal(same.mod.restoreActive('a'), true);
     assert.equal(same.calls.setActive.length, 0, '已在槽位不重复 setActive');
@@ -160,8 +159,8 @@ test('恢复活动会话：已在槽位只刷列表；否则作废切换世代�
 
     const move = makeEnv({sessions: [session('a')], activeId: 'b'});
     assert.equal(move.mod.restoreActive('a'), true);
-    assert.equal(move.calls.invalidate, 1, '在飞切换必须作废');
-    assert.deepEqual(move.calls.setActive, ['a']);
+    assert.equal(move.calls.invalidate, 0, '作废责任已收进宿主的 setActive 提交口');
+    assert.deepEqual(move.calls.setActive, ['a'], '改选统一走选择提交口');
     assert.equal(move.calls.save, 1);
     assert.equal(move.calls.syncUi, 1);
 });

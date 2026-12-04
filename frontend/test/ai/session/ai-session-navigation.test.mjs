@@ -77,7 +77,6 @@ function makeEnv(options = {}) {
             clearUnread: (session) => calls.push('clearUnread:' + session.id),
             touch: (id) => calls.push('touch:' + id),
             scheduleEvict: () => calls.push('evict'),
-            notifySwitch: (id) => calls.push('notifySwitch:' + id),
         },
         ui: {
             renderList: () => calls.push('renderList'),
@@ -230,7 +229,7 @@ test('收尾：收起头部弹层、异步冲消息队列与通知、预取沙�
     const {nav, calls} = makeEnv({currentId: 'a', chipsPopKind: 'team'});
     await nav.switchTo('b');
     assert.ok(calls.includes('hideChips'));
-    assert.ok(calls.includes('notifySwitch:b'));
+    assert.ok(!calls.some((c) => c.startsWith('notifySwitch')), '导航不再二次发布选择变化');
     assert.ok(calls.includes('backing:b'));
     assert.ok(calls.includes('touch:b'));
     assert.ok(calls.includes('evict'));

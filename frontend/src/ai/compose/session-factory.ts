@@ -164,7 +164,6 @@ export type SessionPorts = {
     queue: {message: (id: string) => void; clear: (id: string) => void};
     notify: {
         badge: (...args: any[]) => any;
-        switchListeners: (id: string) => void;
         sideChatHosts: (sessionId: string) => void;
     };
     /** 持久化出口：会话落盘 / 配置落盘 / 日志排队。 */
@@ -403,7 +402,6 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
             clearUnread: (session: any) => sessionListMod.clearSessionUnread(session),
             touch: (sid: string) => ports.lifecycle.touch(sid),
             scheduleEvict: () => ports.lifecycle.evict(),
-            notifySwitch: (sid: string) => ports.notify.switchListeners(sid),
         },
         ui: {
             renderList: () => sessionListMod.renderSessionList(),

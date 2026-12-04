@@ -1237,8 +1237,7 @@ export function createAIPanel(options) {
         const prev = activeSessionId();
         rememberActiveSession(config, activeSessionKey(getWorkspaceContext()), id);
         lastActiveId = aiTextOf(id);
-        // 当前会话改指 → 支线对话标签页的「在位 / 失联」要重算。通知原先只挂在 switchSession 末尾，另外几处改指入口
-        // （新建 / 删除兜底 / 工作区对齐 / 磁盘重读）全被漏掉，表现为标签页里按发送毫无反应（submit 因 inPlace=false 静默 return）。
+        // 选择变化的**唯一发布点**：A→B 时支线标签页与多工作区视图各收到一次。导航收尾的二次广播已删除。
         if (id !== prev) {
             notifySessionSwitchListeners(id);
             // 这些来源有自己的专项记录（op switch / create / branch），这里不再重复记 adopt；其余**静默改指**路径（工作区对齐 /
@@ -1247,6 +1246,9 @@ export function createAIPanel(options) {
             if (!hasOwnLog) {
                 logActivity('ai.session', id, {op: 'adopt', from: prev || ''}, {actor: 'system', source: 'system'});
             }
+        } else if (id) {
+            // 同 id 重开不发布选择变化；视图仍可能需要重算，走已有显式刷新动作（不是订阅通知）
+            notifySideChatHosts(id);
         }
     }
 
@@ -1290,9 +1292,8 @@ export function createAIPanel(options) {
         if (decision.action !== 'switch' && decision.action !== 'create') return false;
         const next = decision.session || makeSessionWithRoot();
         if (!decision.session) sessionRegistry.add(next);
-        // 工作区对齐也会改指当前会话：作废在飞的切换意图（它按旧工作区算，已经无意义）
-        invalidatePendingSwitch();
-        setActiveSessionId(next.id);
+        // 工作区对齐改指：commitSessionSelection 统一作废按旧工作区算的在飞意图
+        commitSessionSelection(next.id);
         cfgWriter.save();
         return true;
     }
@@ -2205,7 +2206,7 @@ export function createAIPanel(options) {
             ensureLoaded: (session) => ensureSessionLoaded(session),
             touch: (id) => touchHydrated(id),
             evict: () => scheduleEvict(),
-            setActive: (id, reason) => setActiveSessionId(id, reason),
+            setActive: (id, reason) => commitSessionSelection(id, reason, true), // 导航提交已核验意图
             syncWatch: (id) => syncSessionWatch(id),
             syncModel: (session) => syncActiveFromSession(session),
             discardVirgin: (session) => discardVirginOnLeave(session),
@@ -2263,7 +2264,6 @@ export function createAIPanel(options) {
         queue: {message: (sid) => flushMessageQueue(sid), clear: (sid) => clearQueueForSession(sid)},
         notify: {
             badge: (...args) => onSessionBadgeChange(...args),
-            switchListeners: (sid) => notifySessionSwitchListeners(sid),
             sideChatHosts: (sid) => notifySideChatHosts(sid),
         },
         // B28：访问表 / 保护集合 / 刷新定时器 / store / renderList 都已随淘汰与刷新归 hydration 控制器
@@ -6004,17 +6004,21 @@ async function requestApproval(session, toolMessage, info) {
     // 切换序号令牌：switchSession 在工作区对齐（syncWorkspaceToSession）处 await——复用探测最长等 2.5s，期间用户又点别的会话时以
     // 最后那次为准（并发交错守卫）。切换世代在 ai/session/ai-session-inflight.ts（S3）。
 
-    // 「当前会话不是由 switchSession 改的」入口（新建 / 新建临时会话 / 删除兜底 / 工作区对齐 / 磁盘重读兜底）必须调用它：否则
-    // 在飞的切换与补水回调会按**旧意图**继续落地，把用户刚新建的会话切走并顺手当成空会话删掉（实测：点开未加载的大会话后立刻点
-    // 「新建会话」，几秒后界面又跳回旧会话，新建的空会话也不见了）。
+    // 「当前会话不是由 switchSession 改的」入口必须作废在飞意图，否则补水回调按旧意图落地：
+    // 点开未加载的大会话后立刻新建，几秒后会跳回旧会话，新建的空会话还被当成「离开的空会话」删掉。
     function invalidatePendingSwitch() {
         nextSwitchSeq();
         pendingSwitchId = '';
     }
 
-    // 切会话。origin：调用来源，只进操作记录（detail.via），用于把「视图被谁切走」归因——列表点击 / 桥（AI 工具 · 深链 · 跨窗复用
-    // 事件）/ 补水重试 / 归档兜底等在日志里同形（actor 硬编码 user），不带来源就无法区分「用户点的」和「程序切的」。未传按 'user'。
-    // 前台会话切换（世代 / 草稿 / 支线重定向）实现在 session/ai-session-navigation.ts，装配在 compose/session-factory.ts（三个宿主状态走 getter/setter，各自搬一份就是两份真相）。
+    // 选择提交唯一规则：主动改选作废在飞意图；导航 / 生命周期已核验意图时传 keepIntent=true。
+    function commitSessionSelection(id, origin, keepIntent) {
+        if (!keepIntent) invalidatePendingSwitch();
+        setActiveSessionId(id, origin);
+    }
+
+    // origin 只进操作记录（detail.via）：列表 / 桥 / 补水重试 / 归档兜底同形，不带来源就无法区分用户点与程序切。
+    // 切换实现在 session/ai-session-navigation.ts，装配在 compose/session-factory.ts（三个宿主状态走 getter/setter）。
 
     // 六个切换入口都打这里：世代、草稿、支线重定向与刷新顺序实现在模块里。
     function switchSession(id, origin) {
@@ -6082,10 +6086,9 @@ async function requestApproval(session, toolMessage, info) {
         // 建到当前视图根（多工作区下 createSessionData 不猜根，由统一入口补）。
         const session = makeSessionWithRoot();
         pendingEdit = null;
-        // 用户显式新建：让在飞的会话切换 / 补水回调作废（否则几秒后会被切回旧会话， 这个新建的空会话还会被当成「离开的空会话」删掉）。
-        invalidatePendingSwitch();
+        // 用户显式新建：commitSessionSelection 同时作废在飞切换，避免几秒后被切回旧会话
         sessionRegistry.add(session);
-        setActiveSessionId(session.id, 'new-session');
+        commitSessionSelection(session.id, 'new-session');
         // 立刻落盘：不写的话磁盘上的 activeSessionId 还是别的工作区那条老会话，
         // 下一次配置重读（打开面板 / 窗口聚焦 / 2s 节流）就会把面板带回去。
         cfgWriter.save();
@@ -6117,7 +6120,7 @@ async function requestApproval(session, toolMessage, info) {
             list: () => sessionList(),
             reveal: (id, session) => sessionListMod.revealSession(id, session),
             activeUiSync: (...args) => syncActiveSessionUI(...args),
-            setActive: (...args) => setActiveSessionId(...args),
+            setActive: (...args) => commitSessionSelection(...args),
             registryAdd: (session) => sessionRegistry.add(session),
             // 有就冲、没有就算了：判定留在宿主（工厂只当它是「落盘后回调」）
             storeFlush: () => (sessionStore && sessionStore.flush ? sessionStore.flush() : null),
@@ -6141,7 +6144,6 @@ async function requestApproval(session, toolMessage, info) {
         },
         pending: {
             clearEdit: () => { pendingEdit = null; },
-            invalidateSwitch: () => invalidatePendingSwitch(),
         },
         actions: {
             newSession: () => newSession(),
@@ -6171,8 +6173,7 @@ async function requestApproval(session, toolMessage, info) {
             jumpToMessage: (index) => jumpToSessionMessage(index),
             switchTo: (id, reason) => switchSession(id, reason),
             reveal: (id, session) => sessionListMod.revealSession(id, session),
-            setActive: (id) => setActiveSessionId(id),
-            invalidatePendingSwitch: () => invalidatePendingSwitch(),
+            setActive: (id) => commitSessionSelection(id),
             saveConfig: () => cfgWriter.save(),
             renderList: () => renderSessionList(),
             syncActiveUi: () => syncActiveSessionUI(),
@@ -6252,7 +6253,7 @@ async function requestApproval(session, toolMessage, info) {
     });
     lifecycle.bind({
         switch: (id, reason) => switchSession(id, reason),
-        setActive: (id) => setActiveSessionId(id),
+        setActive: (id) => commitSessionSelection(id, undefined, true), // 生命周期改选前已显式作废旧意图
         isUnbound: (session) => isUnboundSession(session),
         saveDraft: (id) => saveComposerDraft(id),
         loadDraft: (id, session) => loadComposerDraft(id, session),
@@ -6815,9 +6816,8 @@ async function requestApproval(session, toolMessage, info) {
             && !next.some((item) => item.id === session.id));
         sessionRegistry.replaceAll(keptTransient.length ? next.concat(keptTransient) : next);
         if (!sessionList().some((session) => session.id === activeSessionId())) {
-            // 兜底改指（原会话已不在磁盘列表）：作废在飞切换，别让它把视图带回不存在的会话
-            invalidatePendingSwitch();
-            setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
+            // 兜底改指（原会话已不在磁盘列表）：统一作废在飞切换，别让它把视图带回不存在的会话
+            commitSessionSelection(sessionList()[0] ? sessionList()[0].id : '');
         }
         // 磁盘重读会把别处写下的「已完成未查看」带回来，而用户此刻正看着这个会话：
         // 不清掉就会出现「明明在看却一直挂绿点，点一下才恢复」的现象。

@@ -76,6 +76,7 @@ test('newTempSession 用 transient 造会话，且不接工作区草稿', () => 
     assert.match(fn, /sessionRegistry\.add\(session\)/);
     assert.match(panel, /registryAdd: \(session\) => sessionRegistry\.add\(session\)/);
     assert.match(fn, /persistSessions\(\)/, '仍要落盘（磁盘只作留档）');
+    // 工厂侧经 setActive 提交口；宿主把它接到 commitSessionSelection（作废在飞意图 + 发布一次）
     assert.match(fn, /setActiveSessionId\(session\.id, 'new-session'\)/);
     // 它归「未关联工作区」分组，该分组默认收起：revealSession 展开分组并滚到新会话
     assert.match(fn, /revealSession\(session\.id, session\)/);

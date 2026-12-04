@@ -75,10 +75,9 @@ export type SessionCreatePorts = {
         /** 单工作区的轻换根；多工作区下宿主侧本就是 undefined（判定留在本文件）。 */
         switchRootLight: any;
     };
-    /** 待生效状态：置空 pendingEdit、作废在飞的切换意图。 */
+    /** 待生效状态：置空 pendingEdit。切换意图由 sessions.setActive 的选择提交统一作废。 */
     pending: {
         clearEdit: () => void;
-        invalidateSwitch: () => void;
     };
     /** 新建 / 切换会话与配置落盘。 */
     actions: {
@@ -128,7 +127,6 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
     const viewRoot = () => ports.scope.viewRoot();
     const sessionWorkspacePath = (session: any) => ports.scope.pathOf(session);
     const clearPendingEdit = () => ports.pending.clearEdit();
-    const invalidatePendingSwitch = () => ports.pending.invalidateSwitch();
     const newSession = () => ports.actions.newSession();
     const switchSession = (...args: any[]) => ports.actions.switchSession(...args);
     const saveConfig = () => ports.actions.saveConfig();
@@ -154,8 +152,7 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         discardVirginOnLeave(current);
         const session = createSessionData(ports.tempSessionTitle, {transient: true});
         clearPendingEdit();
-        // 同 newSession：新建即作废在飞的切换意图
-        invalidatePendingSwitch();
+        // 同 newSession：setActive 是选择提交口，新建会在这里统一作废在飞的切换意图
         sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
         // 立刻落盘，理由同 newSession：别的工作区那条老会话不能把面板带回去
@@ -192,7 +189,6 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         // 标题留空 → createSessionData 回落「新会话」，首条消息与 AI 标题都能正常生成
         const session = createSessionData('', {noWorkspace: true});
         clearPendingEdit();
-        invalidatePendingSwitch();
         sessionRegistry.add(session);
         setActiveSessionId(session.id, 'new-session');
         saveConfig();

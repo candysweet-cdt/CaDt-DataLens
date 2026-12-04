@@ -47,7 +47,6 @@ function makeEnv() {
             switchTo: () => {},
             reveal: () => {},
             setActive: () => {},
-            invalidatePendingSwitch: () => {},
             saveConfig: () => {},
             renderList: () => {},
             syncActiveUi: () => {},
