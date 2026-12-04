@@ -124,7 +124,7 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
         /NotifySystemToast\(title, body, buildNotifyActivationPayload\(sessionId\),/.test(read('src/ai/notify/ai-desktop-notify.ts')),
         'notifyDesktop 发系统通知必须带 buildNotifyActivationPayload(sessionId)');
     // ③ main.js 监听 Go 转发的激活事件并按参数跳会话（实现下沉 shell/ai-session-focus.js，
-    // 2026-11-29 第 4 批：组合根只留工厂接线，面板未初始化时经 hook 创建再返回）
+    // 第 4 批：组合根只留工厂接线，面板未初始化时经 hook 创建再返回）
     const mainSrc = read('src/main.ts');
     const focusSrc = read('src/shell/sessions/ai-session-focus.ts');
     assert.ok(/(?:EventsOn|onWindow)\('ai-notify-activate'/.test(mainSrc), "main.js 必须监听 'ai-notify-activate'（控制命令走事件桥 onWindow）");
@@ -136,7 +136,7 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
     // ④ Go 侧接激活钩子 + 原样转发事件名；前端解析键与 Go 注释里的契约一致
     const goCore = readRepo('app_core.go');
     // 两种接线形式都接受：早期是赋值（notify.OnToastActivation = ...），
-    // 2026-12 Go 侧把回调收进 Deps 后改成结构体字段（OnToastActivation: func(...)）。
+    // Go 侧把回调收进 Deps 后改成结构体字段（OnToastActivation: func(...)）。
     // 这里只要求「钩子被接上」这个事实，不绑具体写法。
     assert.ok(/OnToastActivation\s*[:=]/.test(goCore), 'app_core 必须接 OnToastActivation 钩子');
     assert.ok(goCore.includes('"ai-notify-activate"'), 'Go 侧必须发 ai-notify-activate 事件');

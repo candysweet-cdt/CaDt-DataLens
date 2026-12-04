@@ -1,4 +1,4 @@
-// L3 快照告警的节流决策与错误收敛（2026-11-21 frontend\nul 连败 13 轮、只有调试日志的教训）：
+// L3 快照告警的节流决策与错误收敛（frontend\nul 连败 13 轮、只有调试日志的教训）：
 // 失败 / 跳过文件要升级进消息中心，同一车道 30 分钟最多打扰一次，连击计数进文案。
 import test from 'node:test';
 import assert from 'node:assert/strict';

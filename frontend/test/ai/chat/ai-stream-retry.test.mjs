@@ -10,12 +10,12 @@ import {AI_STREAM_RETRY_LIMIT, aiStreamRetryBudget, shouldAutoRetryStream} from 
 import {formatWaitDuration, friendlyRetryReason} from '../../../src/ai/tools/ai-terminal-tools.ts';
 import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
-// 指标 / 计时类已搬 ai/panel/pure-metrics.ts（2026-12 P2）；提示族的纯渲染 paintQueueNote
+// 指标 / 计时类已搬 ai/panel/pure-metrics.ts（P）；提示族的纯渲染 paintQueueNote
 // 随后又随 ai-panel 瘦身搬进 ai/panel/pure-imports.ts——三处拼起来才是完整的一套。
 const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
     + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
     + readFileSync(new URL('../../../src/ai/panel/pure-imports.ts', import.meta.url), 'utf8')
-    // 2026-12-03 提交 7：renderMessagesInner（建 streaming bar 那一段）搬进渲染器模块。
+    // 提交 7：renderMessagesInner（建 streaming bar 那一段）搬进渲染器模块。
     // 拼进来只为了让下面的 slice 找到唯一实现；断言本身仍按 marker 精确切段。
     + readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');
 
@@ -142,7 +142,7 @@ function makeNode(className) {
 }
 
 function createHarness(viewed) {
-    // 提示族在 2026-12 P2 被拆到两处：纯渲染/路由（noteRoundId / paintRetryNote /
+    // 提示族在 P2 被拆到两处：纯渲染/路由（noteRoundId / paintRetryNote /
     // tickRetryNote）已搬 ai/panel/pure-metrics.ts，碰闭包状态的 show*/clear*/paintQueueNote
     // 仍留在 ai/panel.js。两者拼起来才是完整的一套（new Function 里函数声明有提升，顺序无关）。
     // pure-metrics.ts 是 TS，签名带类型注解；new Function 执行前要剥掉

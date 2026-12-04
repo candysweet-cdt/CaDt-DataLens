@@ -45,7 +45,7 @@ test('编辑器改用 form-controls 工厂，不再裸建 input/select/textarea'
     assert.ok(!/node\('(input|select|textarea)'/.test(editorBody), '编辑器不得再裸建原生控件');
 });
 
-// 2026-11-22 用户截图：新建立项的输入框看起来「不是封装好的」。原因是工厂的 className 会
+// 用户截图：新建立项的输入框看起来「不是封装好的」。原因是工厂的 className 会
 // **覆盖**默认封装类（applyCommon 里 control.className = o.className），只传 ai-settings-input
 // 就丢掉了 .dlg-input 的 7px 圆角 / 12.5px 字号 / hover 边框 / focus 外发光。
 // 正确写法是两个类并列：dlg-input 给外观，ai-settings-input 给域内布局（flex/min-width）。
@@ -58,7 +58,7 @@ test('编辑器输入框必须带 dlg-input（不能只用域内 class 覆盖掉
     }
 });
 
-// 2026-11-23 用户截图：三个下拉「框中框」。enhanceSelect 的 wrap 会继承 select 的全部 class
+// 用户截图：三个下拉「框中框」。enhanceSelect 的 wrap 会继承 select 的全部 class
 // （settings-select.js），若 createSelect 传了 dlg-input/ai-settings-input 输入框外观类，外层 wrap
 // 就与内层 .set-select-btn 叠成双层边框。故这三个会被增强的 select 只能带纯布局类（或不传，走默认 opt-select）。
 test('弹窗里被增强的 select 不得带输入框外观类（避免框中框）', () => {

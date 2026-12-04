@@ -63,7 +63,7 @@ test('groupBackupEntries：空入参返回空数组', () => {
 // ---- formatBackupTime / humanBytes ----
 
 test('formatBackupTime：当年 MM-DD HH:mm，往年带年份，无效给占位', () => {
-    const now = new Date(2026, 10, 19).getTime(); // 2026-11-19
+    const now = new Date(2026, 10, 19).getTime();
     assert.equal(formatBackupTime(new Date(2026, 10, 19, 9, 5).getTime(), now), '11-19 09:05');
     assert.equal(formatBackupTime(new Date(2025, 0, 2).getTime(), now), '2025-01-02');
     assert.equal(formatBackupTime(0, now), '—');

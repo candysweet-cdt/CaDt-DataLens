@@ -278,7 +278,7 @@ test('startSessionTurn 同步抛错：内容回填且下一次尝试能成功', 
     assert.equal(second.woke, true, '清理干净后应当正常唤醒');
 });
 
-// 实测 bug（2026-11-27）：投递时判忙 → 消息退回队列 → **再没有任何事件触发投递**，
+// 实测 bug：投递时判忙 → 消息退回队列 → **再没有任何事件触发投递**，
 // 必须等用户手动发消息（foldBeforeTurn）才送达。用户原话：「要我给你发消息才会投递」。
 // 根源：队列非空这件事本身没有唤醒源——finishStream 只在有流结束时冲刷。
 // 修法：给非空队列配自带的重试触发器（退避，用尽即止）。
@@ -887,7 +887,7 @@ test('listPending：闲会话投递中可见，成功后不残留角标', async 
 
 test('接线：信箱胶囊自身显隐必须由 updateMailboxChip 摘除（setChipCount 只管角标数字）', () => {
     // 回归：index.html 里胶囊初始是 class="ai-chip hidden"，漏了 classList.toggle('hidden')
-    // 胶囊就永远看不见——信箱有数据也藏着（2026-11-20 实测）。
+    // 胶囊就永远看不见——信箱有数据也藏着。
     // B30b：信箱视图搬进 chat/ai-mailbox-view.ts，断言随实现走。
     const src = readFileSync(new URL('../../../src/ai/chat/ai-mailbox-view.ts', import.meta.url), 'utf8');
     assert.match(
@@ -941,7 +941,7 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
 
 test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身份', () => {
     const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
-    // 租约的实现已随 AP-16a 迁到 session/ai-session-lease.ts（2026-12）：这几条断言
+    // 租约的实现已随 AP-16a 迁到 session/ai-session-lease.ts：这几条断言
     // 关心的是「重试与分区守卫在不在」，不关心写在哪个文件，所以按新位置读。
     const lease = readFileSync(new URL('../../../src/ai/session/ai-session-lease.ts', import.meta.url), 'utf8');
     const flowMod = readFileSync(new URL('../../../src/ai/session/ai-compact-flow.ts', import.meta.url), 'utf8');
@@ -1009,7 +1009,7 @@ test('listSessionsForSend：workspace 参数按归一化 key 精确筛，优先�
 
 test('接线：session_search 传 workspace 给后端；session_list 的 workspaceKeyOf 兼容字符串', () => {
     const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
-    // session_search 的执行体已随 AP-15b 迁到 memory-bundle（2026-12）：断言该关心
+    // session_search 的执行体已随 AP-15b 迁到 memory-bundle：断言该关心
     // 「接线在不在」，所以按新位置读，且不绑形参注解写法（签名以后还会变）。
     const bundle = readFileSync(new URL('../../../src/ai/tools/bundles/memory-bundle.ts', import.meta.url), 'utf8');
     // 断言的是「语义」不是排版：E 类把宿主闭包收成 session 端口后，取值从

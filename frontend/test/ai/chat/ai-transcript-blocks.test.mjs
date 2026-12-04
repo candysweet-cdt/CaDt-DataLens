@@ -1,6 +1,6 @@
 // ai-transcript-blocks.test.mjs —— 轮次块与压缩摘要卡的行为测试。
 //
-// 2026-12-03 架构评估提交 6：`renderTurn` + `renderArchivedSummaryCard` 共约 333 行，
+// 架构评估提交 6：`renderTurn` + `renderArchivedSummaryCard` 共约 333 行，
 // 原零测试（只有「文件里有没有这段」式的源码断言）。搬成模块后可以在最小假 DOM 上真跑：
 //   ① 折叠头一轮只出一个（落在第一个可渲染段上），续段只出无头 body；
 //   ② 轮次结束后丢弃「流式中手动点过」的记忆；

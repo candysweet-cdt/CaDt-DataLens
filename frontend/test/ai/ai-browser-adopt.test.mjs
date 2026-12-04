@@ -38,7 +38,7 @@ test('adopt case 全档弹高危审批卡，无审批通道时拒绝', () => {
     const end = appBrowserMemo.indexOf('close_browser_tab: (p, ctx) =>', start);
     const body = appBrowserMemo.slice(start, end);
     assert.ok(body.includes("typeof ctx.requestActionApproval !== 'function'"), '没有审批通道必须确定性拒绝');
-    // 审批文案与风险在注册表里（P4 第 2 步），case 只传 vars
+    // 审批文案与风险在注册表里（P 第 2 步），case 只传 vars
     assert.ok(body.includes("buildActionApprovalSpec('adopt_browser_tab'"), '审批规格要经注册表构造');
     assert.ok(body.includes('adopted: true'), '批准后回执');
     assert.ok(body.includes('adopted: false'), '拒绝后回执');
@@ -58,7 +58,7 @@ test('close_browser_tab 有 protectedId 守卫，且在关闭之前', () => {
 });
 
 test('browser_close 工具拦截接管态标签，且在关闭调用之前', () => {
-    // 执行体已随 AP-15c 迁到 tools/bundles/browser-bundle.ts（2026-12）：断言关心的是
+    // 执行体已随 AP-15c 迁到 tools/bundles/browser-bundle.ts：断言关心的是
     // 「拦截在不在、顺序对不对」，不关心它写在哪个文件，所以按新位置读。
     const start = browserBundle.indexOf('browser_close: async (');
     assert.ok(start >= 0, '找不到 browser_close 的 handler');

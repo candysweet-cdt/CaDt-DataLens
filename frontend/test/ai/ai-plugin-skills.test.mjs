@@ -1,8 +1,8 @@
 // ai-plugin-skills.test.mjs —— 插件技能并入 AI 技能表的接线守卫 + 排序契约。
 //
 // ai-panel.ts 是组合根，listSkillsRaw 依赖大量宿主状态，难以脱离面板单测。这里做两件事：
-//   ① 用 plugin-skills 的产出验证「rank 300 排在 workspace 之后 / app 之前」的去重契约；
-//   ② 静态断言 ai-panel.ts 的关键接线确实存在（漏接线时红），这是守卫测试的常见做法。
+// ① 用 plugin-skills 的产出验证「rank 300 排在 workspace 之后 / app 之前」的去重契约；
+// ② 静态断言 ai-panel.ts 的关键接线确实存在（漏接线时红），这是守卫测试的常见做法。
 
 import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
@@ -16,7 +16,7 @@ import {stripTypes} from '../_helpers/source-normalize.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const panelSrc = stripTypes(readFileSync(resolve(here, '../../src/ai/ai-panel.ts'), 'utf8'));
 const pluginsSrc = readFileSync(resolve(here, '../../src/plugin/plugins.ts'), 'utf8');
-// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts，断言要连它一起读
 const mainSrc = readImpls(['main', 'ai-panel-deps', 'global-keydown']);
 
 // 模拟 ai-panel.ts 的合并排序（同一口径：rank → rootOrder → localOrder，先到先得）

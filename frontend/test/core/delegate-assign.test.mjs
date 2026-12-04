@@ -3,11 +3,11 @@
 // main.js 组合根给各工厂的 deps 全部用 getter-only 注入（`get K() { return K; }`）；
 // 兄弟模块内 `const xDeps = Object.create(deps)` 委托后再 `xDeps.K = ...` 普通赋值，
 // 只要 K 撞上原型链的 getter-only 访问器，ESM 严格模式直接 TypeError——而且炸的是
-// main.js 启动链（2026-11-19 实录：writing-ui plugDeps.openSettings / plugDeps.rt 两次
+// main.js 启动链（实录：writing-ui plugDeps.openSettings / plugDeps.rt 两次
 // 打断启动）。修复姿势是 Object.defineProperty 建自有属性；本护栏从静态扫两遍堵住：
-//   ① 映射表覆盖：凡有 Object.create(deps|opts|ctx) 委托的文件必须登记 DELEGATE_FILES
-//     （漏登记 = 扫描不到 = 悄悄炸启动）；
-//   ② 冲突对账：委托赋值的键不得落在对应工厂 deps 的 getter-only 键集里。
+// ① 映射表覆盖：凡有 Object.create(deps|opts|ctx) 委托的文件必须登记 DELEGATE_FILES
+// （漏登记 = 扫描不到 = 悄悄炸启动）；
+// ② 冲突对账：委托赋值的键不得落在对应工厂 deps 的 getter-only 键集里。
 // 新增委托文件 / 新加 getter 或赋值时，跑一次就知道炸不炸。
 import test from 'node:test';
 import assert from 'node:assert/strict';

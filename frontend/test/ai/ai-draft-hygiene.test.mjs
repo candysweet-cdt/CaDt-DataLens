@@ -1,7 +1,7 @@
-// ai-draft-hygiene：输入草稿与排队 / 冲刷的卫生守卫（2026-11-22 排队消息回流输入框实测）。
+// ai-draft-hygiene：输入草稿与排队 / 冲刷的卫生守卫（排队消息回流输入框实测）。
 // 根因：输入内容被「排队 / 发送」消费后，会话草稿（内存 Map + localStorage）不作废，
 // 而冲刷代发会把消息瞬态回填进输入区——期间切走会话会把回填文本沉淀成草稿，切回时
-// 复活出已发出的文本。代发路径已于 2026-11-27 删除（方案 B，冲刷统一走内核起轮），
+// 复活出已发出的文本。代发路径已删除（方案 B，冲刷统一走内核起轮），
 // 那条回填-沉淀链随之消失；这里只剩三个作废接线点，行为级断言在
 // ai-message-queue.test.mjs（冲刷不读写输入区两例）。
 import test from 'node:test';
@@ -53,8 +53,8 @@ test('submitText onStarted：起轮成功清输入区时同步作废会话草稿
 });
 
 test('switchSession：同 id 重复切换保持输入区现场（不保存也不用草稿覆盖）', () => {
-    // 2026-12-03：切换流程搬进 session/ai-session-navigation.ts（实现唯一）；
-    // 2026-12-04：补水 / 工作区 / 提交共用 runSwitch，switchTo 只负责取一个世代。
+    // 切换流程搬进 session/ai-session-navigation.ts（实现唯一）；
+    // 补水 / 工作区 / 提交共用 runSwitch，switchTo 只负责取一个世代。
     const nav = read('../../src/ai/session/ai-session-navigation.ts');
     const body = sliceFunction(nav, 'async function runSwitch(');
     assert.match(body, /const sameSession = !!\(previous && previous\.id === id\);/);
@@ -67,7 +67,7 @@ test('面板接线：dropComposerDraft 注入 composer 消费方', () => {
     // composerMod 从 let 改 const（它是句柄不是状态，S4 顺手纠的）
     const composerCtx = sliceFunction(panel, 'const composerMod = createAIComposer({');
     assert.match(composerCtx, /dropComposerDraft: \(sessionId\) => dropComposerDraft\(sessionId\)/);
-    // 队列冲刷自 2026-11-27（方案 B）不再经过输入区，队列模块也就不再需要草稿作废依赖：
+    // 队列冲刷自方案 B 起不再经过输入区，队列模块也就不再需要草稿作废依赖：
     // 少一个消费方是有意的，不是漏注入
     const queueCtxStart = panel.indexOf('const queueMod = createAIMessageQueue({');
     assert.notEqual(queueCtxStart, -1);

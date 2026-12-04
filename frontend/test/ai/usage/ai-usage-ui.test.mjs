@@ -146,7 +146,7 @@ test('sessionUsageTotals：空壳累加器不吞掉内存归档（审查 m2）',
 
 test('createAIUsageUI：返回对象暴露 sessionUsageTotals（面板别名依赖它）', () => {
     // ai-panel.ts 用 usageMod.sessionUsageTotals 转发；工厂漏返会启动即
-    // TypeError: usageMod.sessionUsageTotals is not a function（2026-11-17 实际事故）
+    // TypeError: usageMod.sessionUsageTotals is not a function（实际事故）
     const ui = createAIUsageUI({
         el: () => null,
         currentSession: () => null,

@@ -1,6 +1,6 @@
 // pending-registry.test.mjs —— 待审批登记簿（登记 / 裁定 / 取消）的行为测试。
 //
-// 2026-12-03 从 ai-panel.ts 搬出（148 行，此前这三段只有「文案层」被 approval/decide-result
+// 从 ai-panel.ts 搬出（148 行，此前这三段只有「文案层」被 approval/decide-result
 // 的测试覆盖，**表操作与授权落盘零测试**）。这里钉的是安全相关的顺序与分支：
 //   · 登记：先入表再刷接管区（接管区查找依赖表里已有条目）；
 //   · 裁定：先落授权再结算 Promise（调用方拿到 approved 时权限必须已生效）；

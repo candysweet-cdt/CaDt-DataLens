@@ -1,6 +1,6 @@
 // ai-transcript-view.test.mjs —— 消息区「绘制目标 + 全量重绘」的状态机测试。
 //
-// 2026-12-03 提交 7：renderTarget / lastRenderedId / renderMessages / renderSideChatInto /
+// 提交 7：renderTarget / lastRenderedId / renderMessages / renderSideChatInto /
 // renderMessagesInner 从 ai-panel.ts 搬进 chat/ai-transcript-view.ts（207 行，此前零测试）。
 // 这一组测的不是「消息画得对不对」（那是既有渲染测试的事），而是**画到哪、谁推进游标、
 // 异常后能不能复位**——这三条错了会表现成「支线把内容画到主面板」「切会话永远不贴底」，

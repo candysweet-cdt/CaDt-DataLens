@@ -1,5 +1,5 @@
 // session-restore.test.mjs：关标签空快照必须能落地的回归测试。
-// 背景（2026-11-17）：用户关掉两个 AI 产物标签（.cadt/gen 下的 wav/mp4）后重启，
+// 背景：用户关掉两个 AI 产物标签（.cadt/gen 下的 wav/mp4）后重启，
 // 标签又从 workspace 快照恢复出来。
 // 根因：关掉带 path 的标签后若还剩虚拟标签（AI 对话 / browser 等无 path），
 // serializeSession 产出 0 tabs；renderTabs 的无参 scheduleSessionSave 覆盖掉
@@ -99,7 +99,7 @@ test('allowEmpty 粘滞：后续无参调度不覆盖，空快照能落地', asy
     assert.equal(wsSnapshotPaths(globalThis.localStorage, WS).length, 0, 'workspace 快照也清空');
 });
 
-// 接线护栏（2026-11-17 事故）：editor-groups 的导出对象漏了 editorGroups getter，
+// 接线护栏（事故）：editor-groups 的导出对象漏了 editorGroups getter，
 // main.js 传给 session-restore 的就是 undefined；serializeSession 的 for...of 抛
 // TypeError 并被静默吞掉 → 之后每次保存都失败，旧快照原地残留，关掉的标签重启又回来。
 test('接线：editorGroups 必须是活引用导出，session-restore 才拿得到分组', () => {
@@ -131,7 +131,7 @@ test('保存失败不静默：序列化抛错时写 warn 日志并返回 false',
     assert.match(logs[0][1], /会话保存失败/);
 });
 
-// 调试台可见性（2026-11-17）：logFrontend 以前只写应用日志文件，模块里直接
+// 调试台可见性：logFrontend 以前只写应用日志文件，模块里直接
 // logFrontend('warn'/'error') 的失败在调试台里完全看不到。现在必须双写；console
 // 补丁与全局错误钩子带 fromConsole，避免同一条日志在调试台出现两次。
 test('诊断可见性：logFrontend 同时写调试台，console 补丁不重复入面板', () => {
@@ -142,7 +142,7 @@ test('诊断可见性：logFrontend 同时写调试台，console 补丁不重复
     assert.match(main, /logFrontend\('error', '未捕获异常：' \+ detail, \{fromConsole: true\}\);/);
 });
 
-// 跨工作区快照不恢复（2026-11-18 多窗口串台）：cadt.session.v1 存在共享 localStorage 里，
+// 跨工作区快照不恢复（多窗口串台）：cadt.session.v1 存在共享 localStorage 里，
 // 是「最后保存的那个窗口」的环境。本窗口已有工作区时，workspace 不匹配的快照必须整体拒绝，
 // 否则别的工作区的标签会被恢复进来，本窗口工作区也会被 openFolderWorkspace 换掉。
 test('跨工作区快照不恢复：快照 workspace 与本窗口不一致时整体跳过', async () => {
@@ -243,7 +243,7 @@ test('harness 窗口写独立槽：共享槽不被覆盖，读也读自己的槽
     assert.deepEqual(restore.readSession(), shared, '普通窗口仍读共享槽');
 });
 
-// 跨窗口会话复用（2026-11-29 第 4 批从 main.js 下沉）：单工作区按窗口工作区匹配；
+// 跨窗口会话复用（第 4 批从 main.js 下沉）：单工作区按窗口工作区匹配；
 // 匹配则强制展开面板 → 切会话 → 前置窗口，三步次序不能乱。
 test('跨窗口复用会话：工作区匹配 → 展开面板切会话并前置，返回 ok', async () => {
     globalThis.window = {addEventListener() {}};

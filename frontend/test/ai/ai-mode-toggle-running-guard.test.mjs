@@ -1,6 +1,6 @@
 // 会话运行中禁用「计划 / 隔离」用户入口的接线护栏。
 //
-// 需求（2026-11-24）：会话正在运行时，composer 的「计划」「隔离」两个 pill 与权限菜单里
+// 需求：会话正在运行时，composer 的「计划」「隔离」两个 pill 与权限菜单里
 // 对应的两项都不能给用户点（纯 UI 防误触）；AI 自己调工具进入两种模式不受影响——
 // 底层 setPlanMode 的 force / worktree.blockFor 的 allowRunning 守卫保持原样。
 // 依赖真实 DOM / 后端，只能在源码层面锁住这些接线点（同 ai-plan-worktree.test.mjs 惯例）。

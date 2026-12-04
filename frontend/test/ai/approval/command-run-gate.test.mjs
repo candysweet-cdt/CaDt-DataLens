@@ -1,6 +1,6 @@
 // command-run-gate.test.mjs —— 命令审批判定链（run_command / terminal 的执行前闸门）。
 //
-// 2026-12-03 从 ai-panel.ts 搬出（202 行，**安全路径**）。此前这条链路没有任何行为测试：
+// 从 ai-panel.ts 搬出（202 行，**安全路径**）。此前这条链路没有任何行为测试：
 // 只有 `command-bundle.test.mjs` 把 approveCommandForRun 当成一个可注入口来用。
 //
 // 测试策略：**判定链用真实现**（decidePermission / analyzeDangerousCommand / shellScriptPolicy

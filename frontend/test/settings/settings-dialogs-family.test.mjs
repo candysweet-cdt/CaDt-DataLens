@@ -1,4 +1,4 @@
-// 设置对话框家族的弹层栈护栏（2026-11-21）：删条目 / 确认框关闭后标题栏与工具栏被遮罩蒙住、
+// 设置对话框家族的弹层栈护栏：删条目 / 确认框关闭后标题栏与工具栏被遮罩蒙住、
 // 按 Esc 才恢复的回归。
 // 根因（留档）：overlay-stack 的 z-index 是 open 写内联、dispose 还原，遮罩 #dialog-mask 与
 // 设置窗共享同一条目池。旧 disposeFamilyHandlesExcept 无条件把所有兄弟出栈——包括 keepSettings

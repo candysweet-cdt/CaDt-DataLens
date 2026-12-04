@@ -138,7 +138,7 @@ test('wasInterrupted：只认进程退出时仍在 running 的快照', () => {
 
 test('接线：面板在启动补载后重建记录，且不自动续跑', () => {
     const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
-    // agentRuns 归一已随 normalizeAIConfig 迁到 ai/config/ai-config-normalize.ts（2026-12 拆分）
+    // agentRuns 归一已随 normalizeAIConfig 迁到 ai/config/ai-config-normalize.ts（拆分）
     const cfgNorm = readFileSync(new URL('../../../src/ai/config/ai-config-normalize.ts', import.meta.url), 'utf8');
     // saveAgentRun 的实现随组合工厂 B6 进城（compose/agent-factory.ts），panel 不再写字面量。
     // 守卫跟着搬家：两条断言分别钉「实现存在」与「实现确实被注入 createAISubagents」。

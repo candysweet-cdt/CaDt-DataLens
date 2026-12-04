@@ -1,6 +1,6 @@
 // ai-panel-popover-bindings.test.mjs —— 统计 / 上下文 / 额度弹层与两个 document 级监听。
 //
-// 2026-12-03 从 bindPanelInteractions 后段搬出（9 条绑定 + 2 个监听）。
+// 从 bindPanelInteractions 后段搬出（9 条绑定 + 2 个监听）。
 // 三件事错了都会在真机上表现为「点一下弹层就闪一下没了」或「点外面收不掉」：
 //   ① 统计 / 上下文 / 额度按钮必须 stopPropagation——否则同一次点击会冒到 document，
 //      被外点关闭逻辑当成「点在弹层外」立刻收起；

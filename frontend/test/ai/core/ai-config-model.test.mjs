@@ -453,11 +453,11 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     assert.match(syncBlock[0], /pluginAI/, '插件虚拟账号不能写进窗口默认（落盘就是悬空 id）');
     // 工作区分桶后 activeSessionId 经 setActiveSessionId 写（rememberActiveSession），不再直改 config；
     // 'switch-session' 来源标记让 switchSession 的改指不重复记 adopt（观测点收口在 setActiveSessionId）
-    // 2026-12-03：切换流程搬进 session/ai-session-navigation.ts（实现唯一），断言改指那里
+    // 切换流程搬进 session/ai-session-navigation.ts（实现唯一），断言改指那里
     const navSrc = readFileSync(new URL('../../../src/ai/session/ai-session-navigation.ts', import.meta.url), 'utf8');
     assert.match(navSrc, /deps\.session\.setActive\(id, 'switch-session'\);[\s\S]{0,400}?deps\.session\.syncModel\(target\);\s*\n\s*deps\.saveConfig\(\);/,
         'switchSession 里必须在保存配置前同步窗口默认');
-    // config 归一化已迁 ai/config/ai-config-normalize.ts（2026-12 拆分）
+    // config 归一化已迁 ai/config/ai-config-normalize.ts（拆分）
     const cfgNorm = readFileSync(new URL('../../../src/ai/config/ai-config-normalize.ts', import.meta.url), 'utf8');
     assert.match(cfgNorm, /out\.activeModelId = resolveModelId\(activeAccount, out\.activeModelId, activeAccount\.lastModelId\)/,
         '配置归一化的激活模型兜底必须走 resolveModelId');

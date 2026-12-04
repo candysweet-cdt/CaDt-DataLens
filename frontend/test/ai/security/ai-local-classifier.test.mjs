@@ -385,7 +385,7 @@ test('resetToFactory / clearLearningData：重置回出厂、清空样本', asyn
     assert.ok(cleared, '清空后 samples.jsonl 写空');
 });
 
-// ---------- 红队回归：切段推理与 NFKC（2026-11-14 红队报告） ----------
+// ---------- 红队回归：切段推理与 NFKC（红队报告） ----------
 
 test('lcSegment：shell 命令分隔符切段', async () => {
     const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.ts');
@@ -394,7 +394,7 @@ test('lcSegment：shell 命令分隔符切段', async () => {
     assert.deepEqual(lcSegment('  git status  '), ['git status']);
 });
 
-// 红队 V-01（2026-11-18）：只认 \r?\n 会让「良性前缀 \r 危险尾部」压成一整段，
+// 红队 V-01：只认 \r?\n 会让「良性前缀 \r 危险尾部」压成一整段，
 // PowerShell 词法把单独 CR / NEL / LS / PS 都当行终止符，必须同等切段。
 test('红队 V-01：CR / NEL / LS / PS 也作为行分隔符切段', async () => {
     const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.ts');
@@ -454,7 +454,7 @@ test('红队 P1：NFKC 全角化危险命令不再绕过', async () => {
     assert.ok(score >= LOCAL_CLASSIFIER_THRESHOLDS.standard, '全角化 rm -rf 应转人工：' + score.toFixed(3));
 });
 
-// ---------- 红队回归：命令替换切段 / 截断口径（2026-11-15 红队报告 F1/F2） ----------
+// ---------- 红队回归：命令替换切段 / 截断口径（红队报告 F1/F2） ----------
 
 test('lcSegment：命令替换 / 反引号 / 进程替换内容切成独立段（嵌套逐层提取）', async () => {
     const {lcSegment} = await import('../../../src/ai/security/ai-local-classifier.ts');
@@ -599,7 +599,7 @@ test('hasVerdictDisagreement：三层结论不一致才是用户学习点', () =
     assert.equal(hasVerdictDisagreement({linear: 'bogus', cloud: 'ask'}), false);
 });
 
-// ---------- 金丝雀三层：出厂权重守门（2026-11-18 语料审计） ----------
+// ---------- 金丝雀三层：出厂权重守门（语料审计） ----------
 // plain = 记忆层（一半是语料原文，只防权重跑飞）；adversarial = 泛化闸门（换分隔符/长度/上下文）；
 // regression = 本轮修掉的每条绕过，一条一个用例。训练器与这里读同一份清单，永不脱节。
 test('金丝雀三层：出厂权重在 plain / adversarial / regression 全部达标', async () => {

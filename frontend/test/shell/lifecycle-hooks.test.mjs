@@ -247,7 +247,7 @@ test('runForAISessionStart：执行中同事件重入跳过；空工作区直接
 });
 
 // onWillRun 是起轮阻塞提示（ai-panel 的「正在执行生命周期钩子」）的挂点：
-// 没有可执行条目时绝不能回调——否则空配置也会闪假反馈（2026-11-21 实测 bug）。
+// 没有可执行条目时绝不能回调——否则空配置也会闪假反馈（实测 bug）。
 test('runForAISessionStart：onWillRun 只在确有可执行条目时同步回调一次', async () => {
     // 无 session-start 条目（只有 open）
     const none = makeHarness({lifecycleHooks: [entry({id: 'pc-o', command: 'on-open'})]});

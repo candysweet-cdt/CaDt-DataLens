@@ -1,11 +1,11 @@
 // ai-orchestration-sessions.test.mjs —— 编排执行会话生命周期（建 / 挂 / 弃 / 起轮 / 批量停）。
 //
-// 2026-12-03 架构评估提交 4：五个桥共 88 行，原零测试。
+// 架构评估提交 4：五个桥共 88 行，原零测试。
 // 四条语义各一组：
-//   ① 权限只许更严（编排执行会话不能比发起会话宽）；
-//   ② 归属工作区是硬约束（opts.workspace 优先，不回落面板当前仓库）；
-//   ③ 只有 _orchestrationDiscardable 的会话能摘；
-//   ④ 批量停止逐条返回结果，一条失败不影响其它条。
+// ① 权限只许更严（编排执行会话不能比发起会话宽）；
+// ② 归属工作区是硬约束（opts.workspace 优先，不回落面板当前仓库）；
+// ③ 只有 _orchestrationDiscardable 的会话能摘；
+// ④ 批量停止逐条返回结果，一条失败不影响其它条。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

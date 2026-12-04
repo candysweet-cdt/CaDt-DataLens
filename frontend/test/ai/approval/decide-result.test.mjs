@@ -1,6 +1,6 @@
 // decide-result.test.mjs —— 审批裁定后的结果文案与审计参数（纯计算）。
 //
-// 2026-12-03 第二阶段切口：这两段原来埋在 decideApproval 的 173 行里，只有集成路径能碰到。
+// 第二阶段切口：这两段原来埋在 decideApproval 的 173 行里，只有集成路径能碰到。
 // 抽出来之后「六类审批 × 允许/拒绝 × 是否已停止」可以穷举，文案与留痕字段各自钉死。
 import test from 'node:test';
 import assert from 'node:assert/strict';

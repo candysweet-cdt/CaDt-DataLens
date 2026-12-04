@@ -1,5 +1,5 @@
 // 会话级模型解析（ai/session/ai-session-model-ref.ts）的行为测试。
-// 背景（2026-12-01 事故）：会话 session-mx22svlmnzrbw 绑的账号在配置里失效后，
+// 背景（事故）：会话 session-mx22svlmnzrbw 绑的账号在配置里失效后，
 // sessionModelRef 静默回落成窗口当前账号，起轮又无条件 pin —— 会话的
 // OpenCode/deepseek-v4.1-flash 被无声换成 Deepseek/deepseek-flash 并永久写进 meta。
 import test from 'node:test';

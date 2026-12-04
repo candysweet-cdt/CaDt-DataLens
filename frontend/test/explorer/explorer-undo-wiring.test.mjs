@@ -48,7 +48,7 @@ test('刷新走差量通知而非整树 refresh', () => {
 });
 
 test('Ctrl+Z/Y 在文件树焦点时改走 explorerOps，不让编辑器撤销', () => {
-    // 判定与统一入口已搬 shell/shortcut-router.ts（2026-12 P1），行为契约不变
+    // 判定与统一入口已搬 shell/shortcut-router.ts（P），行为契约不变
     const router = read('shell/palette/shortcut-router.ts');
     assert.match(router, /function isExplorerUndoTarget\(\)[\s\S]*?explorer\.hasFocus\(\)/);
     const handler = `function handleExplorerUndoKey(e: KeyboardEvent) {`;
@@ -72,7 +72,7 @@ test('右键菜单不放撤销/重做入口（2026-11-18 定：菜单只留操�
     assert.doesNotMatch(ops, /label: '重做' \+ \(history\.canRedo\(\) \? '：' \+ history\.peekRedo\(\) : ''\)/);
     // 快捷键路径仍走 explorerOps 的历史栈
     assert.match(ops, /async function undoExplorer\(\)/);
-    // 2026-11-29：同原则推广到编辑区与输入框右键菜单（原先只清了文件树）
+    // ：同原则推广到编辑区与输入框右键菜单（原先只清了文件树）
     for (const rel of ['editor/menus/editor-menus.ts', 'core/edit-menu.ts']) {
         const srcRead = read(rel);
         assert.doesNotMatch(srcRead, /label: '撤销'/, rel + ' 右键菜单不应有撤销（撤销走 Ctrl+Z）');

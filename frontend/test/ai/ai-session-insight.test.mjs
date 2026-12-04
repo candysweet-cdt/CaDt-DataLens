@@ -1,11 +1,11 @@
 // ai-session-insight.test.mjs —— 会话统计（get_session_stats）装配与读范围。
 //
 // 钉子（对应 docs/unfinished-plans/ai-session-stats-compact-tool.md §6）：
-//   ① read 档只能读本会话，别的档可读任意会话且不弹审批；
-//   ② 跨会话必须「保存/还原调用者锚点」，且不能把锚点传给估算（否则面板上下文环掉口径）；
-//   ③ 跨会话输出三处标注（其他会话/工作区、纯字符估算、别当自己的）；
-//   ④ _stub 先注水，注水失败降级 meta 级而不是报 0；
-//   ⑤ 不输出密钥，baseURL 只留 host。
+// ① read 档只能读本会话，别的档可读任意会话且不弹审批；
+// ② 跨会话必须「保存/还原调用者锚点」，且不能把锚点传给估算（否则面板上下文环掉口径）；
+// ③ 跨会话输出三处标注（其他会话/工作区、纯字符估算、别当自己的）；
+// ④ _stub 先注水，注水失败降级 meta 级而不是报 0；
+// ⑤ 不输出密钥，baseURL 只留 host。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

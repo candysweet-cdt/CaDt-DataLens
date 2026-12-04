@@ -1,6 +1,6 @@
 // global-search.js 的搜索范围回归测试。
 //
-// 2026-11-14 分类拆分时 openGlobalSearch 误写成 `const root = globalSearch.root`
+// 分类拆分时 openGlobalSearch 误写成 `const root = globalSearch.root`
 // （自赋值，字段初始为 ''），导致：面板顶部范围为空、runGlobalSearch 恒不调用
 // SearchWorkspace、默认又没勾 AI 会话 → 全局搜索永远「0 个结果」。
 // 这里用最小 DOM 桩锁住「打开时重新解析根目录」和实际发起后端搜索。

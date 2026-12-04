@@ -22,7 +22,7 @@ test('main.js 维护窗口列表缓存并按 target 跳转', () => {
     assert.match(quickEntriesSrc, /async function refreshWindowSwitchEntries/);
     assert.match(quickEntriesSrc, /deps\.backend\.WindowList/);
     assert.match(quickEntriesSrc, /deps\.backend\.WindowFocusByName/);
-    // 2026-11-21 用户裁定：当前窗口也列出（勾选标记 + 「（当前）」），点击自身 no-op
+    // 用户裁定：当前窗口也列出（勾选标记 + 「（当前）」），点击自身 no-op
     assert.match(quickEntriesSrc, /checked: !!w\.self/);
 });
 

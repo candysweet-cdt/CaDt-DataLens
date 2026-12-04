@@ -1,6 +1,6 @@
 // test/_helpers/source-normalize.mjs：给「按代码形状断言接线」的源码守卫用的类型擦除器。
 //
-// 背景（2026-12 ai-panel.js → ai-panel.ts）：ai-panel 是最后一个迁 .ts 的前端源码文件，
+// 背景（ai-panel.js → ai-panel.ts）：ai-panel 是最后一个迁 .ts 的前端源码文件，
 // 迁移时给参数补了 `: any` / `: any[]`、给端口加了 `as any` 断言、给可空链加了 `!`。
 // 这些是**类型层的噪声**，但一百多个守卫是拿正则读源码文本的，`(sessionId)` 变成
 // `(sessionId: any)` 就会让「接线还在」的断言误报成「功能没了」。
@@ -20,7 +20,7 @@ const VALUE_CAST = /\s+as\s+any(?=\s*[,}])/g;
 // `(foo.bar)(x)`（断言被剥掉后残留的括号）→ `foo.bar(x)`
 const REDUNDANT_PAREN = /\(([A-Za-z_$][\w$.]*)\)\(/g;
 
-// ---- 2026-12 补：迁 .ts 时除了 `: any` 还会出现「具体类型」，上面几条只认识 any，会漏 ----
+// ---- 补：迁 .ts 时除了 `: any` 还会出现「具体类型」，上面几条只认识 any，会漏 ----
 // `catch (e: unknown)` 收窄出来的异常变量（strict 下 catch 绑定就是 unknown）
 const UNKNOWN_PARAM = /([A-Za-z_$][\w$]*)\s*\??:\s*(?:unknown|never)(?=\s*[,)=])/g;
 // 裸的对象类型断言：`const coded = e as {code?: string};`（含 `;` 的话会干扰「截到第一个 }; 」的取函数体逻辑）

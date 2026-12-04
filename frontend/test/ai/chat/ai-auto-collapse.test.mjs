@@ -79,8 +79,8 @@ test('有未保存修改时不收（收起会把脏标记藏起来）', () => {
 });
 
 test('接线：main.js 用双原因位，AI 自动收起不得覆盖用户意图', () => {
-    // 编辑区收起的状态与副作用已搬 editor/editor-collapse.ts（2026-12 P2）
-    // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+    // 编辑区收起的状态与副作用已搬 editor/editor-collapse.ts（P）
+    // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts，断言要连它一起读
 const code = readImpls(['main', 'settings-normalize']) + read('src/core/format-settings.ts')
         + read('src/editor/engine/editor-collapse.ts') + read('src/shell/ai-panel-deps.ts');
     assert.match(code, /let editorCollapseReason = ''/, '缺少收起原因位');
@@ -94,7 +94,7 @@ const code = readImpls(['main', 'settings-normalize']) + read('src/core/format-s
 
 test('接线：有内容打开时解开收起态（含 AI 打开文件 / 浏览器与子代理标签页）', () => {
     const groups = read('src/editor/editor-groups.ts');
-    // revealEditorForContent / 粘性位已搬 editor/editor-collapse.ts（2026-12 P2）
+    // revealEditorForContent / 粘性位已搬 editor/editor-collapse.ts（P）
     const main = readImpls(['main', 'settings-normalize']) + read('src/editor/engine/editor-collapse.ts');
     // 唯一收敛点：activateDoc → updateDocChrome。挂在这里才能一网打尽
     // 用户点文件、AI 打开文件、浏览器标签、子代理标签、补丁预览。
@@ -161,7 +161,7 @@ test('新标签页展开：开关关、未收起、缺参数都不动', () => {
 });
 
 test('接线：新标签页展开的判定走进 revealEditorForContent（不再无条件展开）', () => {
-    // revealEditorForContent 已搬 editor/editor-collapse.ts（2026-12 P2）
+    // revealEditorForContent 已搬 editor/editor-collapse.ts（P）
     const code = readImpls(['main', 'settings-normalize']) + read('src/core/format-settings.ts')
         + read('src/editor/engine/editor-collapse.ts');
     const fn = code.slice(code.indexOf('function revealEditorForContent'));

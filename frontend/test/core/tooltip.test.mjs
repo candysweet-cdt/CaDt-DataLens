@@ -1,13 +1,13 @@
 // core/tooltip.test.mjs：全局 tooltip 显示时机的护栏（只测纯函数，不引 DOM）。
-// 产品规则（2026-11-16 用户反馈「鼠标一放上去就弹很打扰」）：
+// 产品规则（用户反馈「鼠标一放上去就弹很打扰」）：
 // 1) 普通 data-tip 必须「停留」才出现——鼠标扫过一排按钮时一个都不该弹；
 // 2) 设置页 ⓘ 说明点（.info-tip）必须立即出现——用户是明确来求解释的，等一秒像没反应；
 // 3) 气泡还在屏上时切到相邻锚点立即换内容，不在两个相邻图标之间空等；
 // 4) 气泡刚消失后的热窗口里再贴到别的锚点只等 RESHOW（Windows TTDT_RESHOW 语义）。
 // 5) data-tip-actions：坏数据整段丢弃不炸显示链路；气泡渲染绝不走 innerHTML（原始 HTML 不执行是硬要求）。
-// 6) 动态内容（2026-11-18 用户反馈「AI 对话里动态块一出现 tooltip 就消失/不出现」）：
-//    程序滚动（流式贴底）不掐 tooltip——指针还压在锚点上跟随重摆、锚点被换掉原地换锚；
-//    只有用户手势后的滚动才立即隐藏。滚动处置判定见 resolveScrollAction。
+// 6) 动态内容（用户反馈「AI 对话里动态块一出现 tooltip 就消失/不出现」）：
+// 程序滚动（流式贴底）不掐 tooltip——指针还压在锚点上跟随重摆、锚点被换掉原地换锚；
+// 只有用户手势后的滚动才立即隐藏。滚动处置判定见 resolveScrollAction。
 // 基准：Windows UX 指南 initial 0.5s / reshow 0.1s；macOS NSInitialToolTipDelay 1s。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -119,7 +119,7 @@ test('两段式气泡（data-tip-title）标题与描述都经 textContent 写�
     assert.match(block[0], /body\.textContent\s*=\s*tip/, '描述必须 textContent 写入');
 });
 
-// ---- 滚动处置（2026-11-18：AI 流式贴底滚动把 tooltip 反复掐灭的回归护栏） ----
+// ---- 滚动处置（：AI 流式贴底滚动把 tooltip 反复掐灭的回归护栏） ----
 
 test('用户手势后的滚动照旧立即隐藏——气泡不跟手滚动，别被动态内容改掉这条', () => {
     assert.equal(resolveScrollAction({userGesture: true, bubbleVisible: true, anchorConnected: true, pointerOverAnchor: true}), 'hide-user');

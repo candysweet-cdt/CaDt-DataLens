@@ -1,8 +1,8 @@
-// 后缀迁移护栏（2026-12 .js → .ts 渐进迁移方案，docs/unfinished-plans/frontend-ts-migration.md）。
+// 后缀迁移护栏（.js → .ts 渐进迁移方案，docs/unfinished-plans/frontend-ts-migration.md）。
 // 约定：新增前端源码文件一律 .ts；存量 .js 只减不增（迁移导致减少天然满足基线）。
 // 机制：基线文件记录迁移启动时 src/ 下全部 .js 相对路径；当前 .js 集合必须是基线的子集，
-//       出现任何「基线外的新 .js」即红，提示改用 .ts。另断言 .ts 文件确实能被收集，
-//       防止各护栏改后缀时漏掉 .ts 导致静默漏扫。
+// 出现任何「基线外的新 .js」即红，提示改用 .ts。另断言 .ts 文件确实能被收集，
+// 防止各护栏改后缀时漏掉 .ts 导致静默漏扫。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';

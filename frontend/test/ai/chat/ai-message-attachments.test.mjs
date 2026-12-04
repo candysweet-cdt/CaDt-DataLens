@@ -1,5 +1,5 @@
 // ai-message-attachments.test.mjs：用户消息三类附件渲染（AP-17c 拆出的 chat/ai-message-attachments.ts）。
-// 这段文案被用户直接看到，且 2026-11-27 有过「文本 N 字符被当成文件大小」的审查问题（Bug6），
+// 这段文案被用户直接看到，且有过「文本 N 字符被当成文件大小」的审查问题（Bug6），
 // 所以用纯行为测试钉住：类型/说明的推导规则、可预览判定、视频只出 chip 不出 <video>。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,5 +1,5 @@
 // ai-browser-tab-identity.test.mjs —— app_control 浏览器标签动作与 browser_* 工具
-// 共享会话标签页身份的接线护栏（2026-11-22 高频 bug）。
+// 共享会话标签页身份的接线护栏（高频 bug）。
 //
 // 根因：AI 用 app_control open_browser_tab 打开网页（新建标签页，但不写 session.browserTabId），
 // 随后 browser_screenshot 走 ensureBrowserTab 看不到 id，又开一个 about:blank「新标签页」并截到白图。

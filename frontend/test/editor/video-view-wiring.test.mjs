@@ -30,7 +30,7 @@ test('视图选项：视频文档给视频/二进制/文本三档，文案与禁
 });
 
 test('文档层：视频标记落到 createDoc 与首屏视图', () => {
-    // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
+    // createDoc 已搬 editor/editor-util.ts（P）
     const g = src('editor/editor-groups.ts') + src('editor/engine/editor-util.ts');
     assert.match(g, /format: data\.image \? formats\.image : \(data\.video \? formats\.video : \(data\.audio \? formats\.audio : formats\.bytes\)\)/);
     assert.match(g, /video: !!data\.video/);
@@ -44,7 +44,7 @@ test('文档层：视频标记落到 createDoc 与首屏视图', () => {
 });
 
 test('生命周期：切标签先暂停，关标签先断源再摘节点', () => {
-    // createDoc 已搬 editor/editor-util.ts（2026-12 P2）
+    // createDoc 已搬 editor/editor-util.ts（P）
     const g = src('editor/editor-groups.ts') + src('editor/engine/editor-util.ts');
     assert.match(g, /pauseVideoInDoc\(deps\.file\);/);
     assert.match(g, /releaseVideo\(doc\);/);

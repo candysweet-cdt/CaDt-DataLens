@@ -9,7 +9,7 @@ import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subRea
 
 // 源码静态守卫：const sub = { ... } 对象字面量求值期间，const sub 尚未初始化，
 // 块内任何 `sub.` 自引用都会抛 TDZ（Cannot access 'sub' before initialization，
-// 压缩后变量名形如 ur）。2026-11-27 实测事故：agentCtx: createAgentScope({owner: sub.id})
+// 压缩后变量名形如 ur）。实测事故：agentCtx: createAgentScope({owner: sub.id})
 // 让所有 spawn_agent 失败，纯函数测试与 tsc 都抓不到，只有打包运行才暴露。
 // 修法：id 先落到局部常量（subId），字面量里引用它。本守卫锁住这个不变量。
 test('startSubAgent：const sub 字面量块内不得自引用 sub.', () => {
@@ -72,7 +72,7 @@ test('canReviveRecord：done 可续，失败/停止/已回收都拒绝', () => {
 });
 
 test('isStaleRecord：唤醒前的记录算陈旧，唤醒后落账的不算', () => {
-    // wait_agent 用它挡住「冷唤醒后立刻拿到上一轮结论」的误报（2026-11-15 实测缺陷）
+    // wait_agent 用它挡住「冷唤醒后立刻拿到上一轮结论」的误报（实测缺陷）
     const cases = [
         ['无唤醒标记（普通终态记录）', {finishedAt: 1000}, false],
         ['空记录', null, false],
@@ -208,7 +208,7 @@ test('parentSessionIdOf：运行态优先，终态记录兜底', () => {
 
 test('resolveSubAgentRounds：配置缺省 → 内置 200；单次缺省 → 配置值；不许把「没给」当 3 轮', () => {
     // 与 resolveWaitTimeoutSec 同一个坑：aiClampInt(null) 会算成 0 再钳到下限
-    // 2026-11-18 默认 50 → 200：多层审计里中间层 50 轮先饿死，孤儿结论没处投
+    // 默认 50 → 200：多层审计里中间层 50 轮先饿死，孤儿结论没处投
     assert.equal(resolveSubAgentRounds(undefined, undefined), 200, '两者都缺省 = 内置默认');
     assert.equal(resolveSubAgentRounds(null, null), 200, 'null 要回落，不能变成 3');
     assert.equal(resolveSubAgentRounds('', ''), 200);
@@ -280,7 +280,7 @@ test('agentTranscriptBlocks：转录只收 assistant / tool，下标即 key', ()
 });
 
 // 收尾/唤醒必须共用同一套块（key 同为 m<i>）：换成「摘要 + 转录」会整段换模型，
-// 节点全删重建 → 滚动位置被钳走、图表卡片销毁（2026-11-16 实测缺陷）。
+// 节点全删重建 → 滚动位置被钳走、图表卡片销毁（实测缺陷）。
 test('agentRecordBlocks：终态沿用消息块，摘要只在「不是最后一条正文」时补一张卡', () => {
     const messages = [
         {role: 'user', content: '查看 sample.json'},

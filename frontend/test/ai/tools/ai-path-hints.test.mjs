@@ -1,4 +1,4 @@
-// ai-path-hints.test.mjs —— read_file「同名文件在哪」提示（2026-11-17 事故：
+// ai-path-hints.test.mjs —— read_file「同名文件在哪」提示（事故：
 // 模型被过期文档带偏把 test/ 猜成 src/，原始英文报错让它又花一轮 glob 才找回）。
 
 import test from 'node:test';

@@ -1,6 +1,6 @@
 // ai-ask-pause.test.mjs：提问的暂停 / 超时 / 草稿 / 竞态**行为**测试。
 //
-// 2026-12-04（B21）重写：原版靠源码切片在 ai-panel.ts 闭包里找 toggleAskPause / setupAskTimer /
+// （B21）重写：原版靠源码切片在 ai-panel.ts 闭包里找 toggleAskPause / setupAskTimer /
 // handleAskTimeout，这些函数已随状态一起搬进 state/ai-user-questions-service.ts
 // （docs/unfinished-plans/ai-panel-after-b20.md 的 B21 验收要求「用可运行的服务断言替代失效切片」）。
 // 现在能直接构造服务、喂假时钟，把「冻结剩余 / 重算 deadline / 超时合并草稿 / 只结算一次」
@@ -34,10 +34,8 @@ const fnBody = (src, startMark, endMark) => {
 };
 
 // ── 假时钟 ────────────────────────────────────────────────────────────────────
-//
 // 只实现服务用到的五个口。advance 按到期时间顺序触发 setTimeout（同一时刻按登记顺序），
-// 与真实事件循环的「最早到期先跑」一致；interval 不随 advance 自动重排（本测试只关心
-// timer 结算，tick 只负责刷 DOM）。
+// 与真实事件循环的「最早到期先跑」一致；interval 不随 advance 自动重排（本测试只关心 timer 结算，tick 只负责刷 DOM）。
 function makeClock(start = 1_000_000) {
     let now = start;
     let seq = 0;

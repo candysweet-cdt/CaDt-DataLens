@@ -1,15 +1,15 @@
 // 应用页面「按工作区开多份」的守卫。
 //
-// 背景（2026-11-26）：认知索引 / 补丁库的数据物理上在各工作区里（<ws>/.cadt/cognition、
+// 背景：认知索引 / 补丁库的数据物理上在各工作区里（<ws>/.cadt/cognition、
 // <ws>/.cadt/patches）。原先应用页面是**全局单例**——`docs.find(d => d.appPage === page.id)`
 // 不区分工作区，切走工作区后开着的那份仍按「当前根」取数，于是要么静默显示别的仓库的内容，
 // 要么必须手动点刷新才更新。改成 perWorkspace：同一页可以为不同仓库各开一个标签页，
 // 各绑各的固定根，页面内显示所属工作区路径。
 //
 // 本测试锁三件事：
-//   1. 哪几个页面是 perWorkspace（编排与认知索引 / 补丁库都是工作区级数据）；
-//   2. 标签页去重按 (pageId, 根) —— 不同根必须各开一份；
-//   3. 标签名在多工作区下带仓库名、单工作区不带。
+// 1. 哪几个页面是 perWorkspace（编排与认知索引 / 补丁库都是工作区级数据）；
+// 2. 标签页去重按 (pageId, 根) —— 不同根必须各开一份；
+// 3. 标签名在多工作区下带仓库名、单工作区不带。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -76,7 +76,7 @@ test('perWorkspace 页在 mount 时锁根，不随当前根漂移', () => {
 });
 
 test('每个标签页独立实例：共用单例会让两个标签互相覆盖', () => {
-    // perWorkspace 页工厂与实例表已搬 shell/app-pages-host.ts（2026-12 P2）
+    // perWorkspace 页工厂与实例表已搬 shell/app-pages-host.ts（P2）
     const main = read('src/main.ts') + read('src/shell/app-pages-host.ts');
     // 补丁库 / 认知索引都有模块级状态（els / allPatches / hostEl / snapshot），
     // 共用实例时第二个标签 mount 会把第一个的状态覆盖掉。

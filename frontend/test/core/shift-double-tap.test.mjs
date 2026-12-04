@@ -159,7 +159,7 @@ test('main.js：import + 每个 keydown 登记 + keyup 结算接线', () => {
     assert.match(main, /import \{createShiftDoubleTap\} from '\.\/core\/shift-double-tap\.ts';/);
     assert.match(main, /const shiftDoubleTap = createShiftDoubleTap\(\);/);
     // keydown 捕获层：无条件把事件喂给状态机，且注释点明"中间任意键清零"
-    // 事件参数现带类型注解；分发体自 2026-12 起在 shell/global-keydown.ts，
+    // 事件参数现带类型注解；分发体自 起在 shell/global-keydown.ts，
     // main.ts 只注册一个工厂返回的处理器。
     const kd = main.match(/window\.addEventListener\('keydown', (?:\(e[^)]*\) => \{[\s\S]*?\}|[A-Za-z_$][\w$]*), \{capture: true\}\);/);
     assert.ok(kd, 'keydown 捕获监听应存在');

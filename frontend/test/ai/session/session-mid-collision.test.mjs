@@ -1,11 +1,11 @@
-// session-mid-collision.test.mjs：重复 mid 不许再卡死落盘前缀（2026-11-28 事故护栏）。
+// session-mid-collision.test.mjs：重复 mid 不许再卡死落盘前缀（事故护栏）。
 // 事故链：两条消息共用一个 mid → mid 键指纹表里永远只剩后一条的指纹 → persist 的公共
 // 前缀在第一条上永假 → 每次落盘都 truncate + 整段重追加，追加式日志无界膨胀（300 MB）。
 // 四层防线各自有测试钉住：
-//   1. dedupeMessageMids：载入自愈，重复 mid 改配新 mid，消息一条不丢；
-//   2. hydrate 接线：载入路径真的跑了自愈并标记 _needsRewrite（物理收敛）；
-//   3. persist 收敛：重复 mid 的会话第一次落盘截断重追加，第二次必须零事件（循环已死）；
-//   4. 就地改写回归：位置键指纹仍能在消息被就地改写时截断重追加（原有语义不回退）。
+// 1. dedupeMessageMids：载入自愈，重复 mid 改配新 mid，消息一条不丢；
+// 2. hydrate 接线：载入路径真的跑了自愈并标记 _needsRewrite（物理收敛）；
+// 3. persist 收敛：重复 mid 的会话第一次落盘截断重追加，第二次必须零事件（循环已死）；
+// 4. 就地改写回归：位置键指纹仍能在消息被就地改写时截断重追加（原有语义不回退）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

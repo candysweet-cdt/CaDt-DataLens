@@ -1,7 +1,7 @@
 // 终端弹出窗口接线护栏：tab 菜单入口、事件归属切换与收回路径三处必须同时存在。
 // 机制（见 docs/finished-plans/window-geometry-memory.md 同批记录）：
-//   主窗口 PopOutTerminal → 弹出窗口 attachResumedTermSession（切 owner + 环形缓冲回放）
-//   → 弹出窗口关闭时 Go 广播 term-popout-closed 指定交还目标 → 主窗口接回页签。
+// 主窗口 PopOutTerminal → 弹出窗口 attachResumedTermSession（切 owner + 环形缓冲回放）
+// → 弹出窗口关闭时 Go 广播 term-popout-closed 指定交还目标 → 主窗口接回页签。
 import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const sessionsSrc = readFileSync(fileURLToPath(new URL('../../src/terminal/terminal-sessions.ts', import.meta.url)), 'utf8');
-// term-popout-closed 的订阅自 2026-12 起在 shell/terminal-events.ts
+// term-popout-closed 的订阅自 起在 shell/terminal-events.ts
 const mainSrc = readImpls(['main', 'terminal-events']);
 const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/dev-window-modes.ts', import.meta.url)), 'utf8');
 const bridgeSrc = readFileSync(fileURLToPath(new URL('../../src/bridge/bridge-ui.ts', import.meta.url)), 'utf8');
@@ -29,7 +29,7 @@ test('接回路径：切事件归属 + TermRead 快照回放，且不允许漏�
     assert.match(fn, /TermRead\(id, TERM_REPLAY_CHARS\)/);
     assert.match(fn, /discardPendingTermOut\(id\)/, '快照已覆盖暂存期，不清会双写');
     // 快照成功才跳过 flush（skipPendingFlush）；快照失败必须走 flushPendingTermOut
-    // 保住交接间隙的输出（2026-11-21 审查 P2-2）。
+    // 保住交接间隙的输出（审查 P2-2）。
     assert.match(fn, /skipPendingFlush: replayFailed \? false : true/);
     assert.match(fn, /if \(replayFailed\) \{\s*flushPendingTermOut\(id\);/);
 });

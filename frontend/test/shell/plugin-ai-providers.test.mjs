@@ -171,7 +171,7 @@ test('接线护栏：宿主 / 面板 / Go 侧 / 文档 / 测试清单五处齐�
     assert.match(panel, /mergePluginAIRequest\(cfg, \{/);
     assert.match(panel, /profiles\.filter\(\(p\) => !p\.pluginAI\)/);
     assert.match(panel, /cadt-plugins-loaded/);
-    // 分类器请求的 provider 补丁随状态簇搬进 security/ai-auto-classifier.ts（2026-12 分节搬）：
+    // 分类器请求的 provider 补丁随状态簇搬进 security/ai-auto-classifier.ts（分节搬）：
     // 断言跟着落到那边，免得「插件 provider 在分类器请求里拿不到每轮补丁」这条又静默失效。
     const autoClassifier = read('../../src/ai/security/ai-auto-classifier.ts');
     assert.match(panel, /configForModel|configForProfile\(target\.account, target\.entry\)/);

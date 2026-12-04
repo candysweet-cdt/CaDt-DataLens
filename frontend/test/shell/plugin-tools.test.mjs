@@ -247,7 +247,7 @@ test('countAuthorizedPluginTools：只数 allow + on 都开的', () => {
     assert.deepEqual(countAuthorizedPluginTools(all, groups), {enabled: 3, total: 3});
 });
 
-// 2026-11-29 长任务通道：longRunning 工具不套超时（超时只丢结果、不中断插件侧逻辑，
+// 长任务通道：longRunning 工具不套超时（超时只丢结果、不中断插件侧逻辑，
 // 副作用已经发生时静默丢结果比超时更危险）。
 test('longRunning：默认 false 且走默认超时；声明后 timeoutMs 归零（不参与超时保护）', () => {
     reset();

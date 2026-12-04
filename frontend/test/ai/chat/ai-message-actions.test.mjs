@@ -1,6 +1,6 @@
 // ai-message-actions.test.mjs —— 消息区操作按钮（渲染 + 点击分发）。
 //
-// 2026-12-03 从 ai-panel.ts 搬出（appendActions 92 行 + handleMessageClick 83 行）。
+// 从 ai-panel.ts 搬出（appendActions 92 行 + handleMessageClick 83 行）。
 // 两者必须成对：这里既断言「画了哪些按钮」，也断言「点了哪个按钮走到哪个出口」，
 // 因为按钮改名而点击分支没跟的失效表现是「点了没反应」，没有任何报错。
 //

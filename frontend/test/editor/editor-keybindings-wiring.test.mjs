@@ -13,7 +13,7 @@ const main = read('src/main.ts');
 const groups = read('src/editor/editor-groups.ts');
 const aceHooks = read('src/editor/engine/editor-ace-hooks.ts');
 const ui = read('src/settings/settings-ui.ts');
-// setKeyStyle 已搬 settings/settings-theme.ts（2026-12 P2 分节拆分）
+// setKeyStyle 已搬 settings/settings-theme.ts（P 分节拆分）
 const themeSrc = read('src/settings/controls/settings-theme.ts');
 const runtime = read('src/editor/engine/editor-keybindings.ts');
 
@@ -43,7 +43,7 @@ test('切风格时调用 applyToAll（已开编辑器即时换键位）', () => 
 
 test('设置页表格追加编辑器键位分组', () => {
     assert.match(ui, /import \{renderEditorShortcutsTable\} from '\.\.\/core\/editor-keybindings\.ts'/);
-    // renderShortcuts 已搬 settings/settings-dropdowns.ts（2026-12 P2）
+    // renderShortcuts 已搬 settings/settings-dropdowns.ts（P）
     assert.match(themeSrc.length ? read('src/settings/controls/settings-dropdowns.ts') : '', /renderShortcutsTable\(keymap\.style\)[\s\S]{0,120}renderEditorShortcutsTable\(keymap\.style\)/,
         '全局表下方要追加编辑器内键位表');
 });

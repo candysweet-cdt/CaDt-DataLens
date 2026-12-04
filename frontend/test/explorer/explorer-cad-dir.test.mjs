@@ -1,10 +1,10 @@
 // explorer-cad-dir.test.mjs —— 文件树/列表显示应用状态目录 .cadt 的开关护栏。
 //
-// 背景：2026-11-21 a72570a 为配合「临时草稿」节点，把 .cadt 在工作区根层硬编码隐藏，
+// 背景：a72570a 为配合「临时草稿」节点，把 .cadt 在工作区根层硬编码隐藏，
 // 用户无从得知也没有开关。本轮改为「默认显示 + 设置项可关」：
-//   - 纯函数 isCadDirEntry / visibleTreeEntries 决定根层过滤；
-//   - showCadDir 开关同步树的过滤与列表的跳过表（LIST_SKIP_DIRS）；
-//   - 设置项 showCadDir 走完 HTML → elsSettings → main.js 事件 → settings-ui 同步的全链路。
+// - 纯函数 isCadDirEntry / visibleTreeEntries 决定根层过滤；
+// - showCadDir 开关同步树的过滤与列表的跳过表（LIST_SKIP_DIRS）；
+// - 设置项 showCadDir 走完 HTML → elsSettings → main.js 事件 → settings-ui 同步的全链路。
 import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,7 +52,7 @@ test('explorer.js：列表跳过表不含 .cadt，setShowCadDir 同步增删并�
 test('全链路：设置项 showCadDir 从 HTML 到事件再到 explorer 同步', () => {
     const html = readSrc('index.html');
     const main = readImpls(['main', 'settings-normalize']) + readSrc('src/core/format-settings.ts') + readSrc('src/core/setting-rules.ts');
-    // elsSettings 表已搬 settings/settings-els.ts（2026-12 P2）；控件监听在 settings-bindings.ts
+    // elsSettings 表已搬 settings/settings-els.ts（P2）；控件监听在 settings-bindings.ts
     const ui = readSrc('src/settings/settings-ui.ts') + readSrc('src/settings/runtime/settings-els.ts');
     const bindings = readSrc('src/settings/runtime/settings-bindings.ts');
 

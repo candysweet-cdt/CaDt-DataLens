@@ -184,7 +184,7 @@ test('Worker 沙箱脚本：禁用表覆盖实例与原型链两层，消息协�
         assert.ok(script.includes("'" + name + "'"), '禁用表缺 ' + name);
     }
     // 只在 globalThis 遮挡会被 Object.getPrototypeOf(self).fetch 绕过（WebIDL 属性
-    // 定义在 WorkerGlobalScope.prototype 上）——必须对原型链 delete（2026-11-19 审查实锤）
+    // 定义在 WorkerGlobalScope.prototype 上）——必须对原型链 delete（审查实锤）
     assert.ok(script.includes('delete proto[name]'), 'prelude 缺原型链删除');
     assert.ok(script.includes('Object.getPrototypeOf(self)'), 'prelude 缺原型链处理');
     assert.ok(script.includes('Object.getPrototypeOf(navigator)'), 'prelude 缺 navigator.sendBeacon 原型链清理');

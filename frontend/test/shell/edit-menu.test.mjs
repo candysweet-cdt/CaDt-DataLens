@@ -20,7 +20,7 @@ test('openEditMenu：四项结构齐全，有选区时剪切/复制可用', () =
         {selectionStart: 2, selectionEnd: 5});
     assert.equal(captured.x, 11);
     assert.equal(captured.y, 22);
-    // 撤销/重做不放右键菜单（2026-11-18 定，2026-11-29 推广到编辑区与输入框）
+    // 撤销/重做不放右键菜单（定，推广到编辑区与输入框）
     assert.deepEqual(labelsOf(captured.items), ['剪切', '复制', '粘贴', '全选']);
     const cut = captured.items.find((item) => item.label === '剪切');
     const copy = captured.items.find((item) => item.label === '复制');

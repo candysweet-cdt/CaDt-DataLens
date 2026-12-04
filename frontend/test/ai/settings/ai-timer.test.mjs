@@ -152,7 +152,7 @@ test('createAITimer.start：会话内上限按归属会话计数，不误伤面�
 
 // secondsUntilClock：到点时刻 → 距现在的秒数（创建对话框选时刻替代手输秒）。
 test('secondsUntilClock：当天未到 / 已过按明天 / 非法格式', () => {
-    // 固定 now：2026-11-15 10:00:00 本地时间
+    // 固定 now：10:00:00 本地时间
     const now = new Date(2026, 10, 15, 10, 0, 0, 0).getTime();
     // 当天未到：14:30 → 4.5 小时
     assert.equal(secondsUntilClock('14:30', now), 4.5 * 3600);
@@ -171,7 +171,7 @@ test('secondsUntilClock：当天未到 / 已过按明天 / 非法格式', () => 
 
 // secondsUntilDatetime：自绘选择器的 'YYYY-MM-DD HH:mm' → 距现在的秒数（可选任意未来日期，不受 24h 限制）。
 test('secondsUntilDatetime：未来日期时间 / 跨月跨年 / 过去时刻 / 非法格式', () => {
-    // 固定 now：2026-11-15 10:00:00 本地时间
+    // 固定 now：10:00:00 本地时间
     const now = new Date(2026, 10, 15, 10, 0, 0, 0).getTime();
     // 当天未到：14:30 → 4.5 小时
     assert.equal(secondsUntilDatetime('2026-11-15 14:30', now), 4.5 * 3600);

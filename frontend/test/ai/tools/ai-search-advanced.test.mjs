@@ -133,7 +133,7 @@ test('工具定义 / Go 绑定 / mock 三处接线齐全', () => {
     assert.match(bundle, /backend\.SearchWorkspaceAdvanced\(searchRoot, query,/);
     // 群成员执行分支 execMemberTool 是第二处 search_text 执行体，必须同样下传 offset/limit。
     // 群成员复用同一份工具定义，漏接会导致模型按回报续取时永远拿到第一页（死循环）。
-    // 2026-12-03：该执行体搬进 group/ai-group-member-tools.ts
+    // ：该执行体搬进 group/ai-group-member-tools.ts
     const execMember = read('src/ai/group/ai-group-member-tools.ts');
     const memberSearch = execMember.slice(execMember.indexOf("name === 'search_text'"), execMember.indexOf("name === 'glob'"));
     assert.ok(memberSearch.length > 0, '应存在群成员 search_text 分支');

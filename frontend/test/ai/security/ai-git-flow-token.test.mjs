@@ -1,10 +1,10 @@
 // ai-git-flow-token.test.mjs —— Git 快捷操作一次性窄豁免的令牌表。
 //
-// 这块逻辑 2026-12-03 从 ai-panel.ts 搬出前只有源码级断言（有没有 set/get 这两个函数），
+// 这块逻辑 从 ai-panel.ts 搬出前只有源码级断言（有没有 set/get 这两个函数），
 // 没有一处行为测试。搬动的前提是先钉住：
-//   ① TTL 15 分钟且**惰性清理**（过期即删、不另起定时器）；
-//   ② 按会话归属（A 会话的令牌不给 B 用）；
-//   ③ 空 sessionId / 空 root 一律不落表（防「拿空串当键」把豁免发给所有人）。
+// ① TTL 15 分钟且**惰性清理**（过期即删、不另起定时器）；
+// ② 按会话归属（A 会话的令牌不给 B 用）；
+// ③ 空 sessionId / 空 root 一律不落表（防「拿空串当键」把豁免发给所有人）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

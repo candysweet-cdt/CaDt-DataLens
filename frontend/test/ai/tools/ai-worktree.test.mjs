@@ -123,7 +123,7 @@ test('formatWorktreeList：stats 参数给每个隔离区附改动统计（对�
 });
 
 test('worktree 写闸已迁能力快照：前缀判定由 writableRoots + subWriteVerdict 承担（此处只留主根闸）', () => {
-    // agentWorktreeWriteVerdict 随能力快照重构删除（2026-11-28）：子代理 worktree 前缀
+    // agentWorktreeWriteVerdict 随能力快照重构删除：子代理 worktree 前缀
     // 由派单快照的 writableRoots 注入，判定收口到 subWriteVerdict（agent-capabilities.js）
     // 与 Go 侧 WriteBoundaryCheck。这里钉住删除事实，防止旧特判回潮。
     const src = readFileSync(new URL('../../../src/ai/tools/ai-worktree.ts', import.meta.url), 'utf8');
@@ -152,7 +152,7 @@ test('mainRootWriteVerdict：隔离期间主根只读——只有自己的隔离
     // 范围外盘符绝对路径（full 档）不属于主根，放行
     assert.equal(mainRootWriteVerdict(wt, 'D:/elsewhere/tmp.log').verdict, 'allow');
     // 单斜杠开头（根相对 / UNC / \\?\ 归一后的形状）Win32 会解析到当前盘根，
-    // 可能正好命中主根：隔离期间一律拒绝（2026-11-17 复查实测）
+    // 可能正好命中主根：隔离期间一律拒绝（复查实测）
     assert.equal(mainRootWriteVerdict(wt, '/tmp/x.log').verdict, 'deny');
     assert.equal(mainRootWriteVerdict(wt, '/frontend/src/style.css').verdict, 'deny');
     assert.equal(mainRootWriteVerdict(wt, '\\\\server\\share\\x.txt').verdict, 'deny');
@@ -211,7 +211,7 @@ test('worktreeBlockText：主根只读与导出冲突指引（2026-11-17 真机�
     assert.ok(block.includes('绝不要直接编辑主根绕过审阅'));
 });
 
-// ---- worktree_manage AI 动作审批闸（2026-11-17 真机：AI 主动进出隔离区要接管 composer） ----
+// ---- worktree_manage AI 动作审批闸（真机：AI 主动进出隔离区要接管 composer） ----
 
 function makeWorktreeMod({scope = 'full', approval = {approved: true}, backend = {}, session = {id: 's1', title: '会话'}, calls = [], persistSessions = () => {}, logPermission = null} = {}) {
     const mod = createAIWorktree({
@@ -502,7 +502,7 @@ test('normalizeWorktreeState：lastExportReport / lastExportPreviewAt 透传（�
     assert.equal(normalizeWorktreeState({name: 'demo-ab12'}).lastExportPreviewAt, 0);
 });
 
-// ---- blockFor：登记自愈只认「明确不存在」（2026-12-01 事故：一次 stat 失败把会话的
+// ---- blockFor：登记自愈只认「明确不存在」（事故：一次 stat 失败把会话的
 // 隔离区归属永久写没了，目录与分支其实都还在，用户只看到胶囊消失、写闸失效）----
 const WT_STATE = {name: 'demo-ab12', branch: 'cadt/wt/demo-ab12', path: 'D:/repo/.cadt/worktree/demo-ab12', baseSha: 'abcdef1234', createdAt: 1};
 

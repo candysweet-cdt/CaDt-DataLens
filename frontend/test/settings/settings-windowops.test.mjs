@@ -1,4 +1,4 @@
-// 窗口操作接线护栏（2026-11-22 多窗闪烁事故）：applySettings 是所有设置写入的高频统一出口，
+// 窗口操作接线护栏（多窗闪烁事故）：applySettings 是所有设置写入的高频统一出口，
 // 跨窗口 settings-changed 同步 + 发送方回声让它在「没改任何东西」时也会被别的窗口触发。
 // applyAlwaysOnTop 是 applySettings 里唯一的 OS 窗口操作，而 Wails 的 SetAlwaysOnTop 落到
 // SetWindowPos(HWND_TOPMOST/NOTOPMOST) 时会无条件把窗口提到本档 Z 序最顶（值没变也一样，
@@ -15,7 +15,7 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('settings-ui.js：applyAlwaysOnTop 必须带「值未变不调用」守卫', () => {
-    // 已搬 settings/settings-window.ts（2026-12 P2 分节拆分），守卫语义不变
+    // 已搬 settings/settings-window.ts（P2 分节拆分），守卫语义不变
     const src = read('settings/runtime/settings-window.ts');
     const at = src.indexOf('function applyAlwaysOnTop');
     assert.ok(at >= 0, 'applyAlwaysOnTop 应存在');
@@ -51,7 +51,7 @@ test('settings-ui.js：跨窗合并入口必须先剥布局键（侧栏状态不
         '不得把未剥离的 payload 直并进内存——布局键会被远端快照覆盖');
 });
 
-// ---- 统一入口守卫（2026-11-22）：settings 持久化/跨窗同步只有三条通道，别开第四条 ----
+// ---- 统一入口守卫：settings 持久化/跨窗同步只有三条通道，别开第四条 ----
 // ① applySettings（全量重绘+落盘+广播）② persistSettingsLight（只落盘+广播）③ applyRemoteSettings
 // （唯一合并入口）。历史上 editor-split-preview / structure-panel / rememberScratchExt 直写
 // localStorage 不广播，别的窗口内存副本停在旧值——正是跨窗同步要修的病，靠扫描防复发。
@@ -100,7 +100,7 @@ test('统一出口：settings 落盘（localStorage.setItem）只允许发生在
         }
     }
     assert.deepEqual(offenders, [], 'settings-ui.ts 之外的直写点必须改走 persistSettingsLight / applySettings');
-    // 服务化回归护栏（2026-12）：key / applySidebarUI 是 SettingsService 的成员，
+    // 服务化回归护栏：key / applySidebarUI 是 SettingsService 的成员，
     // 挂在服务实例上而不是 settings.value 上；写成 value.xxx 会被 typeof 守卫静默跳过。
     assert.deepEqual(stray, [], 'deps.settings.value.<服务成员> 是失效写法（应为 deps.settings.<成员>）');
 });

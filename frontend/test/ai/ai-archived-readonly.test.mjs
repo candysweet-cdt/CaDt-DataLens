@@ -11,7 +11,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = panelSource();
 // B17：syncArchivedBanner 函数体迁进 compose/turn-factory.ts，切片改指实现体
 const turn = read('../../src/ai/compose/turn-factory.ts');
-// 2026-12-03：appendActions 搬进 chat/ai-message-actions.ts（实现唯一），切片改指那里
+// appendActions 搬进 chat/ai-message-actions.ts（实现唯一），切片改指那里
 const actionsSrc = read('../../src/ai/chat/ai-message-actions.ts');
 const html = read('../../index.html');
 const style = readAllStyles();
@@ -37,7 +37,7 @@ test('视觉：横幅由 updateSendState 统一驱动，textarea 只读、按钮
     assert.match(sync, /el\.archivedBanner\.classList\.toggle\('hidden', !on\)/);
     assert.match(sync, /el\.composer\.classList\.toggle\('is-archived', on\)/);
     assert.match(sync, /el\.input\.readOnly = on/);
-    // 2026-12-03：取消归档按钮的绑定搬进 panel/ai-panel-chip-bindings.ts（bindPanelInteractions 分批搬）
+    // 取消归档按钮的绑定搬进 panel/ai-panel-chip-bindings.ts（bindPanelInteractions 分批搬）
     const chip = read('../../src/ai/panel/ai-panel-chip-bindings.ts');
     assert.match(chip, /if \(el\.unarchiveBtn\) el\.unarchiveBtn\.addEventListener\('click'/);
     assert.match(chip, /archiveSession\(session, false\)/);
@@ -59,7 +59,7 @@ test('入口：归档会话的编辑动作收起，改写动作（重试/重新�
 });
 
 test('入口：canInlineEdit 与保存路径都挡住归档会话', () => {
-    // 2026-12-03 提交 5：实现搬进 chat/ai-inline-edit-controller.ts
+    // 提交 5：实现搬进 chat/ai-inline-edit-controller.ts
     const controller = readFileSync(new URL('../../src/ai/chat/ai-inline-edit-controller.ts', import.meta.url), 'utf8');
     const can = sliceFunction(controller, 'function canInlineEdit(');
     assert.match(can, /if \(owner && owner\.archivedAt\) return false;/);
@@ -83,8 +83,8 @@ test('兜底：archived 失败原因统一成中文文案，不露裸 reason 码
     const flash = sliceFunction(sessionFactory, 'function flashTurnStartFailure(');
     assert.match(flash, /turnStartFailureText\(result, opts\)/);
     assert.match(flash, /flash\(text, true\)/);
-    // 编辑保存（2026-11-27 收口）：不再自建 reason 表，整条失败链复用主表 + 编辑语境
-    // 2026-12-03 提交 5：保存流程搬进 chat/ai-inline-edit-controller.ts
+    // 编辑保存（收口）：不再自建 reason 表，整条失败链复用主表 + 编辑语境
+    // 提交 5：保存流程搬进 chat/ai-inline-edit-controller.ts
     const controller = readFileSync(new URL('../../src/ai/chat/ai-inline-edit-controller.ts', import.meta.url), 'utf8');
     const save = sliceFunction(controller, 'async function doSaveInlineEdit(');
     assert.match(save, /deps\.flashTurnStartFailure\(result, \{context: 'inline-edit'\}\)/, '编辑保存必须复用统一文案');

@@ -1,6 +1,6 @@
 // 「新建会话必须落在当前视图根」的守卫。
 //
-// 背景（2026-11-26，同一 bug 犯了两次）：
+// 背景（同一 bug 犯了两次）：
 // createSessionData 在多工作区下**刻意不猜根**——`windowWorkspacePath()` 会退化成
 // 「活动文件所在目录」，而那文件完全可能属于别的仓库。所以每个新建入口都得自己补根。
 // 漏了的那处，会话 workspace 为空 → 落到「未关联工作区」分组 → 用户在聚焦仓库的
@@ -35,7 +35,7 @@ test('存在 makeSessionWithRoot，且它才负责补根', () => {
 });
 
 test('bridgeNewSession 把调用方会话传给补根入口', () => {
-    // 2026-12-03 架构评估提交 2：实现搬进 session/ai-session-create-command.ts。
+    // 架构评估提交 2：实现搬进 session/ai-session-create-command.ts。
     // 「解析调用方会话」在模块，「传给补根入口」在宿主接线（createSession 一项）。
     // 行为断言（caller 失效回退、落在 caller 仓库）在 ai-session-create-command.test.mjs。
     const commands = readFileSync(join(here, '../../src/ai/session/ai-session-create-command.ts'), 'utf8');
@@ -44,7 +44,7 @@ test('bridgeNewSession 把调用方会话传给补根入口', () => {
     assert.match(commands, /deps\.createSession\(title \|\| undefined, \{[\s\S]{0,400}?\}, baseSession\)/,
         '补根时要传 baseSession：后台新建的会话应继承**调用方会话**的工作区，而不是当前视图根');
     // 宿主把「建会话」接到 makeSessionWithRoot（补根的唯一入口）。
-    // 2026-12-03 组合工厂 B4：新建命令的装配搬进 compose/session-actions-factory.ts，
+    // 组合工厂 B4：新建命令的装配搬进 compose/session-actions-factory.ts，
     // 因此这条钉子拆成两段——宿主端口必须接到 makeSessionWithRoot，工厂只是原样转发，
     // 不许在中间自己造会话（造会话绕过补根就是「新会话消失」那个 bug）。
     assert.match(panel, /create: \{session: \(title, sessionOpts, baseSession\) => makeSessionWithRoot\(title, sessionOpts, baseSession\)/,

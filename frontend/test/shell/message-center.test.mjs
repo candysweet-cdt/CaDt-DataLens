@@ -1,7 +1,7 @@
 // message-center.test.mjs —— 消息中心：
 // 1) 历史迁移纯函数：审批 / 待填写曾被标成 error（红叉图标），读取时统一改成 info（ⓘ），不动真正的错误消息。
 // 2) 工厂初始化回归：createMessageCenter 里 let messages = load() 早于 load 依赖的 const，
-//    曾因 TDZ 直接抛「Cannot access before initialization」，整个消息中心初始化失败（2026-11-23 运行日志）。
+// 曾因 TDZ 直接抛「Cannot access before initialization」，整个消息中心初始化失败（运行日志）。
 // 3) 清空消息的面板高度收缩动画：关键帧方向、只起一次、逐帧定位、关闭取消、竞态与新消息打断、减少动画。
 
 import test from 'node:test';

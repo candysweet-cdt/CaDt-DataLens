@@ -99,7 +99,7 @@ test('buildHeatmapWeeks 53 周、周日开头、按日期取数', () => {
     assert.equal(weeks.length, HEATMAP_WEEKS);
     const last = weeks[weeks.length - 1];
     assert.equal(last.days.length, 7);
-    assert.equal(last.days[0].date, '2026-11-15'); // 2026-11-15 是周日
+    assert.equal(last.days[0].date, '2026-11-15'); // 是周日
     assert.equal(last.days[4].date, '2026-11-19');
     assert.equal(last.days[4].tokens, 123);
     assert.equal(last.days[4].requests, 2);

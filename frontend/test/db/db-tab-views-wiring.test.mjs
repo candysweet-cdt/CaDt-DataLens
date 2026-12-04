@@ -1,6 +1,6 @@
 // db-tab-views-wiring.test.mjs —— 数据表标签页「插件视图切换」的接线守卫。
 //
-// 事故背景（2026-11-23）：视图切换用 .hidden 类藏表格面板，而 style.css 里后加的
+// 事故背景：视图切换用 .hidden 类藏表格面板，而 style.css 里后加的
 // `.db-tab-view-pane { display: flex }` 与 `.hidden { display: none }` 同特异性、位置更靠后，
 // 直接把 display:none 盖掉——结果切到「图」档时表格仍在、插件视图被挤成 0 高度，
 // 界面上表现为「点开图什么都没有」。

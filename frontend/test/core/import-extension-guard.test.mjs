@@ -1,6 +1,6 @@
 // import-extension-guard.test.mjs：相对 import 后缀一致性守卫。
 //
-// 背景（2026-12 全量 .js→.ts 迁移审查）：11 处 import 指向已迁到 .ts 的模块却仍写 .js。
+// 背景（全量 .js→.ts 迁移审查）：11 处 import 指向已迁到 .ts 的模块却仍写 .js。
 // tsc（moduleResolution: bundler）与 Vite 都容忍这种漂移，npm test / build 全绿也发现不了；
 // 但任何 Node 原生 ESM 直载（新单测、脚本、node --test 覆盖）都会 ERR_MODULE_NOT_FOUND。
 // 这里静态校验：src/ 下每个相对 import 说明符，若以 .js 结尾但目标 .js 不存在、同名 .ts 存在，

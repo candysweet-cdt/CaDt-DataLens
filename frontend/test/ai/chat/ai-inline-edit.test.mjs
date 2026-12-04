@@ -143,11 +143,11 @@ test('snapshotFromAttachments 与 normalizeMessageAttachments 往返稳定', () 
 });
 
 // ---- 编辑态保护：异步重绘不能打断消息原地编辑 ----
-// 2026-11-22 用户实测：第一次编辑几秒后莫名退出编辑态，第二次又不会。
+// 用户实测：第一次编辑几秒后莫名退出编辑态，第二次又不会。
 // 根因是 renderMessages 无条件 inlineEdit=null，而 handleResourceChange 的会话重读
 // （重试最多 ~6s）会在用户打字时触发重绘。修复：重绘前存编辑数据、重绘后恢复。
 
-// 2026-12-03 提交 7：renderMessages 外壳搬进 chat/ai-transcript-view.ts，
+// 提交 7：renderMessages 外壳搬进 chat/ai-transcript-view.ts，
 // 切片改指唯一实现（不拼 ai-panel 与模块，否则「旧文件里也有一份」会瞒过守卫）。
 const panelSrc = readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');
 
@@ -159,7 +159,7 @@ function panelFn(signature) {
     return signature + (next ? rest.slice(0, next.index) : rest);
 }
 
-// 2026-12-03 提交 5：交互与保存流程搬进 chat/ai-inline-edit-controller.ts。
+// 提交 5：交互与保存流程搬进 chat/ai-inline-edit-controller.ts。
 // 这两条断言护的是「快照/恢复的字段与定位方式」，跟着实现走。
 const controllerSrc = readFileSync(new URL('../../../src/ai/chat/ai-inline-edit-controller.ts', import.meta.url), 'utf8');
 function controllerFn(signature) {

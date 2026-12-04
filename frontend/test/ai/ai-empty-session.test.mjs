@@ -21,9 +21,9 @@ import {stripTypes} from '../_helpers/source-normalize.mjs';
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 const panel = stripTypes(readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8'));
-// 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
+// 前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
 const navSrc = readFileSync(join(SRC, 'ai', 'session', 'ai-session-navigation.ts'), 'utf8');
-// 2026-12-03 B3：五个 session 模块的**装配**搬进 compose/session-factory.ts——applyDraft /
+// B3：五个 session 模块的**装配**搬进 compose/session-factory.ts——applyDraft /
 // workspaceKeyOf 这些「宿主只提供能力」的接线现在在那里（按字面量扫主文件会静默失效，
 // 见 .cadt/memory/guard-text-scan-vs-di.md）。
 const sessionFactory = read('ai/compose/session-factory.ts');
@@ -46,9 +46,9 @@ test('空会话切走即删：只处理正在看的那个会话，且不碰支�
 
 test('空会话切走即删：switchSession 与 newSession 都先存草稿再删', () => {
     // E3（切会话）：previous 块里 save 必须在 discard 之前。sameSession（同 id 重复切换）
-    // 保持输入区现场、不走 save/discard——那是 2026-11-22 排队消息回流修复的一部分
+    // 保持输入区现场、不走 save/discard——那是排队消息回流修复的一部分
     //（见 ai-draft-hygiene.test.mjs），真实跨会话切换仍是「先存草稿再删空会话」。
-    // 2026-12-03：切换流程搬进 session/ai-session-navigation.ts（实现唯一），切片改指那里
+    // 切换流程搬进 session/ai-session-navigation.ts（实现唯一），切片改指那里
     const nav = read(join('ai', 'session', 'ai-session-navigation.ts'));
     const switchBlock = nav.match(/const previous = deps\.sessions\.current\(\);[\s\S]*?const sameSession = !!\(previous && previous\.id === id\);\s*if \(previous && !sameSession\) \{[\s\S]*?\n        \}/);
     assert.ok(switchBlock, 'switchSession 里应有 previous 处理块（含 sameSession 守卫）');
@@ -76,7 +76,7 @@ test('空会话切走即删：磁盘删目录，legacy 重写全量快照', () =
 });
 
 test('草稿按工作区暂存：槽键统一为归一化工作区路径', () => {
-    // 2026-12-03 第二阶段切口：两张草稿表与读写规则搬进 session/ai-composer-drafts.ts，
+    // 第二阶段切口：两张草稿表与读写规则搬进 session/ai-composer-drafts.ts，
     // 行为断言在同目录 ai-composer-drafts.test.mjs（15 例）；这里只钉接线与键名来源。
     const mod = read('ai/session/ai-composer-drafts.ts');
     assert.match(mod, /const workspaceDrafts = workspaceDraftMap\(\);/);

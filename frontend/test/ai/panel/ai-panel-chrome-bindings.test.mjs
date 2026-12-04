@@ -1,6 +1,6 @@
 // ai-panel-chrome-bindings.test.mjs —— 面板头部与新建会话操作条的点击绑定。
 //
-// 2026-12-03 从 ai-panel.ts 的 bindPanelInteractions 前两段搬出（69 行）。
+// 从 ai-panel.ts 的 bindPanelInteractions 前两段搬出（69 行）。
 // 断言重点是三条「看起来能简化、简化就出事故」的语义：
 //   ① 悬浮窗关闭**不走** runtime.Quit（走 ForceClose 或面板内确认框），空闲与繁忙分岔；
 //   ② ⌄ 嵌在新建按钮内部：命中它走「选工作区」并 stopPropagation，其余区域直接新建；

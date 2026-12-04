@@ -11,7 +11,7 @@ const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, impo
 const panelSrc = stripTypes(src('ai/ai-panel.ts'));
 // TE1/TE2：startRound 在 ai/turn/ai-round-runner.ts
 const runnerSrc = src('ai/turn/ai-round-runner.ts');
-// config 归一化已迁 ai/config/ai-config-normalize.ts（2026-12 拆分）
+// config 归一化已迁 ai/config/ai-config-normalize.ts（拆分）
 const cfgNormSrc = src('ai/config/ai-config-normalize.ts');
 const settingsSrc = src('ai/settings/ai-settings-dialog.ts');
 const htmlSrc = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8');

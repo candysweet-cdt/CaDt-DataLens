@@ -1,10 +1,10 @@
 // ai-transcript-bindings.test.mjs —— 消息区事件绑定的行为与判定接线。
 //
-// 2026-12-03 提交 9 第一步：消息区 8 个监听 + 两个观察者从 ai-panel.bindPanelInteractions
+// 提交 9 第一步：消息区 8 个监听 + 两个观察者从 ai-panel.bindPanelInteractions
 // 搬进 chat/ai-transcript-bindings.ts（86 行）。这里测两件事：
 //   ① 绑定本身齐不齐（漏一个 = 某个手势静默失效）；
 //   ② 「谁有权解除贴底」的接线对不对——判定函数已有自己的测试，这里只看它拿到的输入
-//      是不是来自正确的手势窗口（这是 2026-11-29「上翻后又被拽回底部」的根因面）。
+//      是不是来自正确的手势窗口（这是「上翻后又被拽回底部」的根因面）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

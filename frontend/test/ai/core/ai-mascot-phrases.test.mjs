@@ -63,7 +63,7 @@ test('phrasesForPhase：未知阶段回落 wait', () => {
 });
 
 test('接线：ai-panel.ts 只从新模块取文案逻辑，不在本地重复定义且不写回 phaseAt', () => {
-    // 2026-12-03 提交 7：文案逻辑的消费点随 renderMessagesInner 搬进 chat/ai-transcript-view.ts；
+    // 提交 7：文案逻辑的消费点随 renderMessagesInner 搬进 chat/ai-transcript-view.ts；
     // ai-panel 侧只保留「不重复定义」的反向断言。
     const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     const transcript = readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');

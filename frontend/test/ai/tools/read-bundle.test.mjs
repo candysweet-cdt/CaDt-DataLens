@@ -158,7 +158,7 @@ test('code_outline 读模式：走读授权链，并把 section/sectionsOnly/off
     assert.match(String(text), /OUTLINE/, '读模式要把大纲文本交回模型');
     assert.deepEqual(calls.approve[0].slice(0, 2), ['code_outline', 'a.ts']);
     assert.equal(calls.write.length, 0);
-    // 回归网（2026-12-01 审查 P0）：接线曾把第 3 个实参（opts）丢掉，
+    // 回归网（审查 P0）：接线曾把第 3 个实参（opts）丢掉，
     // 分页/过滤静默失效 → 模型按 offset 续取永远拿同一页
     const args = calls.outlineArgs[0];
     assert.equal(args.length, 3, 'formatOutlineText 必须收到 (srcPath, outline, opts) 三个实参');
@@ -174,7 +174,7 @@ test('search_text：搜单个文件时必须带 {allowFile:true}（丢了就只�
     const [ctx, tool, path, opts] = calls.scanned[0];
     assert.equal(tool, 'search_text');
     assert.equal(path, 'src/a.ts');
-    // 回归网（2026-12-01 审查 P0）：接线曾只转发 3 个实参，allowFile 丢失 →
+    // 回归网（审查 P0）：接线曾只转发 3 个实参，allowFile 丢失 →
     // 走 resolveScanRoot 的目录校验直接报「path 必须是目录」
     assert.deepEqual(opts, {allowFile: true});
 });

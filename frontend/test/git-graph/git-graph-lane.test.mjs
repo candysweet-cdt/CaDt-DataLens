@@ -206,7 +206,7 @@ test('clampPaneWidth 非法值与退化区间回落到 min', () => {
     assert.equal(clampPaneWidth(250, 120, 100), 120, 'max<min 的退化区间回落 min');
 });
 
-// 2026-11-20 实测回归：缓存命中路径（再次点同一提交）在首个 await 前同步调用
+// 实测回归：缓存命中路径（再次点同一提交）在首个 await 前同步调用
 // fillFiles / fillBody，而两个 const 声明在函数后半段——TDZ 直接炸出
 // 「Cannot access 'fillFiles' before initialization」的未处理 Promise 拒绝。
 test('loadCommitDetail：fillFiles / fillBody 声明先于缓存命中调用（TDZ 回归护栏）', () => {

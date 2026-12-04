@@ -207,7 +207,7 @@ function mcpActions(text) {
 }
 
 // 允许「已实现但刻意不给模型」的动作：{动作: 原因}。
-// 生命周期钩子 2026-11-21 改名（pre_command → lifecycle_hook）：旧名保留为静默别名，
+// 生命周期钩子改名（pre_command → lifecycle_hook）：旧名保留为静默别名，
 // 历史会话 / 记忆里的调用仍能命中同一分支，但技能表只下发新名——别再教模型旧词。
 const UNDOCUMENTED = {
     get_pre_commands: '生命周期钩子旧动作名（现 get_lifecycle_hooks），仅兼容历史调用',
@@ -355,7 +355,7 @@ test('生命周期钩子：技能表只发新名，旧名仅兼容', () => {
     }
 });
 
-// deps 注入形态守卫（2026-11-30 ai_new_session 崩溃）：bundle 内部统一写 `deps.aiPanel()`，
+// deps 注入形态守卫（ai_new_session 崩溃）：bundle 内部统一写 `deps.aiPanel()`，
 // 接线就必须传**函数**（`aiPanel: () => aiPanel`），不能传 getter 属性（`get aiPanel() {...}`）。
 // 传 getter 时 deps.aiPanel 直接是面板对象，「对象当函数调」→ TypeError；而三方对账 /
 // typecheck / node --check 全绿（它们都不真正执行这些函数），只有运行时调动作才崩。

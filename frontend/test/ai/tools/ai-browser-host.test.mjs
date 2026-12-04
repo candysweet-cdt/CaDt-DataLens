@@ -1,6 +1,6 @@
 // ai-browser-host.test.mjs —— 浏览器宿主能力的行为测试。
 //
-// 这个模块 2026-12 从 ai-panel.ts 搬出来（133 行）。它与 tools/bundles/browser-bundle
+// 这个模块 从 ai-panel.ts 搬出来（133 行）。它与 tools/bundles/browser-bundle
 // 的分工是「宿主能力 vs 工具编排」，两处都靠源码切片覆盖过一段时间。
 //
 // **本文件的存在理由是一次真实失误**：搬迁时我把 browserSnapshotText 的正文段写成了
@@ -118,7 +118,7 @@ test('页面快照：无文本的链接被跳过（不给空行占位置）', ()
     assert.match(text, /有 → h/);
 });
 
-// ---------- 脚本结果解包：2026-11-14 那次三处同时坏的根因 ----------
+// ---------- 脚本结果解包：那次三处同时坏的根因 ----------
 
 test('脚本结果解包：普通 JSON 对象直接返回', () => {
     const host = createBrowserHost(makeDeps().deps);

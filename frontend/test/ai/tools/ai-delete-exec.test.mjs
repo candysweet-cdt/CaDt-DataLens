@@ -1,9 +1,9 @@
 // ai-delete-exec.test.mjs —— delete_path 的删除执行协调（闸门链 + 逐条删除）。
 //
-// 2026-12-03 第二阶段切口：它与写入平行但**更严**，三条差异各有一组断言：
-//   ① 没有「记住」通道（decidePermission 不传 sessionAllow）；
-//   ② 子代理确定性拒绝；
-//   ③ 整单一张卡：任一 deny 整单拒、ask 与 allow 混合时整单弹卡。
+// 第二阶段切口：它与写入平行但**更严**，三条差异各有一组断言：
+// ① 没有「记住」通道（decidePermission 不传 sessionAllow）；
+// ② 子代理确定性拒绝；
+// ③ 整单一张卡：任一 deny 整单拒、ask 与 allow 混合时整单弹卡。
 // 执行侧两条硬约束也各有一组：默认进回收站（不退化成不可恢复直删）、单条失败不中断其余。
 import test from 'node:test';
 import assert from 'node:assert/strict';

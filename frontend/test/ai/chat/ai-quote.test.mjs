@@ -124,15 +124,15 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     // B14：消息区右键菜单（「引用所选到输入框」）已迁进 compose/chat-factory.ts
     const chatFactory = read('../../../src/ai/compose/chat-factory.ts');
     assert.ok(panel.includes('quoteMarkupFromAttachments(attached)'));
-    // 引用不进 <attachments> 的过滤已收口到 ai-quote.js 的 groupAttachmentsForTurn
-    // （2026-11-27），panel 只调共享函数；分组函数排除 message_quote 由上面的纯函数测试锁住
+    // 引用不进 <attachments> 的过滤已收口到 ai-quote.js 的 groupAttachmentsForTurn，
+    // panel 只调共享函数；分组函数排除 message_quote 由上面的纯函数测试锁住
     assert.ok(panel.includes('groupAttachmentsForTurn(attached)'));
     // TE4：「空输入 + 纯附件占位」的判定在起轮内核
     const turnSrc = read('../../../src/ai/turn/ai-turn-start.ts');
     assert.ok(turnSrc.includes('!value && !imageAttachments.length && !videoAttachments.length && !textAttachments.length'));
     assert.ok(panel.includes('!hasText && !hasImages && !hasVideos && !hasTextAttachments'));
     // 气泡 / 编辑重发 / 支线编辑三条路径：先剥开头的 <system-reminder> 环境块，再拆 <quote>
-    // 三条路径都要先剥环境块：编辑重发在 inline-edit-controller 里（2026-12-03 起旧入口
+    // 三条路径都要先剥环境块：编辑重发在 inline-edit-controller 里（旧入口
     // editLast 已删），气泡侧在 message-render 里
     const inlineEdit = read('../../../src/ai/chat/ai-inline-edit-controller.ts');
     assert.ok(inlineEdit.includes('splitTurnReminderPrefix(message.content'), '编辑重发路径');
@@ -168,7 +168,7 @@ test('接线护栏：气泡与输入区引用都能点击开只读全文虚拟�
     // 输入区 / 编辑区：openVirtualDoc 从主窗注入 composer，两个渲染点都传 onQuoteClick
     assert.ok(composer.includes('const openVirtualDoc = ctx.openVirtualDoc;'));
     assert.ok(composer.includes('quoteFullDoc(item)'));
-    // 输入区在 composer 内部、编辑区在 chat/ai-inline-edit-controller.ts（2026-12-03 提交 5 迁出），
+    // 输入区在 composer 内部、编辑区在 chat/ai-inline-edit-controller.ts（提交 5 迁出），
     // 两处都传了 onQuoteClick
     assert.ok(composer.includes('onQuoteClick: (item: any) =>'));
     const inlineEdit = read('../../../src/ai/chat/ai-inline-edit-controller.ts');

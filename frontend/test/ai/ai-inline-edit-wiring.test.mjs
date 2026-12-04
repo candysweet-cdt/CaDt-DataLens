@@ -1,6 +1,6 @@
 // ai-inline-edit 接线护栏：原地编辑的**接线点**与不在这条搬动线上的部分。
 //
-// **2026-12-03 架构评估提交 5 改造**：交互与保存流程搬进
+// **架构评估提交 5 改造**：交互与保存流程搬进
 // `chat/ai-inline-edit-controller.ts`，于是这个文件按两层重新分工：
 //   · **行为**（可编辑判定 / 保存截断 / _mid 定位 / 键盘 / 跳过确认 / 成功收口）由
 //     `test/ai/chat/ai-inline-edit-controller.test.mjs` 的 20 例真跑断言；
@@ -45,7 +45,7 @@ function sliceFunction(source, marker) {
 // ---------- 面板侧接线（不在这条搬动线上） ----------
 
 test('入口：任意一条用户消息都能原地编辑（不再只认最后一条）', () => {
-    // 2026-12-03：appendActions 搬进 chat/ai-message-actions.ts（实现唯一）
+    // appendActions 搬进 chat/ai-message-actions.ts（实现唯一）
     const actionsMod = read('../../src/ai/chat/ai-message-actions.ts');
     const actions = sliceFunction(actionsMod, 'function appendActions(wrap: any, message: MessageLike, index: number, session: SessionLike | null, target?: any): void {');
     assert.match(actions, /if \(!sessionBusy && deps\.canInlineEdit\(message, sessionNow\)\) add\('edit', '编辑'\);/);
@@ -59,15 +59,15 @@ test('入口：任意一条用户消息都能原地编辑（不再只认最后�
 });
 
 test('退出：整面重画与切会话都会释放编辑态', () => {
-    // 2026-12-03 提交 7：renderMessages 外壳搬进 chat/ai-transcript-view.ts。
+    // 提交 7：renderMessages 外壳搬进 chat/ai-transcript-view.ts。
     const transcript = read('../../src/ai/chat/ai-transcript-view.ts');
     const render = sliceFunction(transcript, 'function renderMessages(');
     assert.match(render, /if \(deps\.inlineEditOf\(\)\) deps\.setInlineEdit\(null\);/);
     // 重绘快照 → 恢复：面板的两个钩子必须还在（模块提供实现）
     assert.match(render, /deps\.snapshotInlineEdit\(deps\.inlineEditOf\(\)\)/);
     assert.match(render, /deps\.restoreInlineEdit\(editSnapshot\)/);
-    // 2026-12-03：切会话流程搬进 session/ai-session-navigation.ts（唯一实现）；
-    // 2026-12-04：实现体是 runSwitch（switchTo 只取世代），切片跟着指过去。
+    // 切会话流程搬进 session/ai-session-navigation.ts（唯一实现）；
+    // 实现体是 runSwitch（switchTo 只取世代），切片跟着指过去。
     const nav = read('../../src/ai/session/ai-session-navigation.ts');
     const pick = sliceFunction(nav, 'async function runSwitch(');
     assert.match(pick, /deps\.ui\.inlineEditOf\(\).sessionId !== id/);

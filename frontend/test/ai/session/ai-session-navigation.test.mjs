@@ -1,10 +1,10 @@
 // ai-session-navigation.test.mjs —— 前台会话切换的行为测试。
 //
-// 2026-12-03 从 ai-panel.ts 搬出（108 行，33 个宿主符号）。这段是六个切换入口的共同收口，
+// 从 ai-panel.ts 搬出（108 行，33 个宿主符号）。这段是六个切换入口的共同收口，
 // 三件事错了都会在真机上表现为「切换不对劲」，而且都不报错：
-//   ① 切换世代：await 期间又点了别的会话，旧的那次必须整体作废；
-//   ② 草稿：同 id 重复切换不许动输入区；跨会话必须存旧载新；
-//   ③ 支线重定向：支线不在面板里显示，要转成「切母会话 + 开标签页」。
+// ① 切换世代：await 期间又点了别的会话，旧的那次必须整体作废；
+// ② 草稿：同 id 重复切换不许动输入区；跨会话必须存旧载新；
+// ③ 支线重定向：支线不在面板里显示，要转成「切母会话 + 开标签页」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -35,7 +35,7 @@ function makeEnv(options = {}) {
         currentId: options.currentId === undefined ? 'a' : options.currentId,
     };
     let seqCounter = 0;
-    // 2026-12-03 端口收口：deps 从 39 个平铺键变成 18 个（会话状态 / UI 刷新 / 草稿各成端口）
+    // 端口收口：deps 从 39 个平铺键变成 18 个（会话状态 / UI 刷新 / 草稿各成端口）
     const deps = {
         seq: {
             next: () => {

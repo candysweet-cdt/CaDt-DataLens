@@ -25,7 +25,7 @@ function sliceFunction(source, marker, nextMarker) {
 }
 
 test('bridgeSetSessionGroup：目标解析优先级与归一', () => {
-    // 2026-12-03 架构评估提交 1：实现搬进 session/ai-session-commands.ts，
+    // 架构评估提交 1：实现搬进 session/ai-session-commands.ts，
     // 行为断言在同目录 ai-session-commands.test.mjs（16 例）；这里只钉宿主接线。
     const commands = read('../../src/ai/session/ai-session-commands.ts');
     // 目标解析优先级（模块内唯一实现）
@@ -68,7 +68,7 @@ test('技能表声明 ai_set_session_group（不传 id 改自己、空串移出�
 });
 
 test('get_ai 返回 session.group / callerSession / sessionGroups', () => {
-    // B23（2026-12-04）：getState 的完整投影已搬进 ai/session/ai-session-queries.ts，
+    // B23：getState 的完整投影已搬进 ai/session/ai-session-queries.ts，
     // 行为断言在同目录 ai-session-queries.test.mjs（真跑一遍，含 caller 与 viewing 分离、
     // 配置只出白名单字段）。这里只钉「宿主只转发」+「字段仍在模块里」。
     assert.match(panel, /bridgeGetState: \(callerSessionId\) => sessionQueries\.getState\(callerSessionId\)/,
@@ -82,7 +82,7 @@ test('get_ai 返回 session.group / callerSession / sessionGroups', () => {
     assert.match(fn, /deps\.view\.scopeOf\(callerSession\)/);
     // session 块（面板当前会话）也带 group
     assert.match(fn, /group: session\.group \|\| '',\n\s*messages:/);
-    // bridgeListSessions（get_state 用）也带 group —— 2026-12-03 实现搬进
+    // bridgeListSessions（get_state 用）也带 group —— 实现搬进
     // ai/session/ai-session-queries.ts，行为断言在同名行为测试里；这里只钉接线。
     assert.match(queries, /group: s\.group \|\| '',/, '全量列表字段仍是契约（编排页 / 窗口列表读它）');
     const forward = sliceFunction(panel, 'bridgeListSessions: (callerSessionId) => sessionQueries.listSessions(callerSessionId)', '\n        // get_state 专用');
@@ -109,7 +109,7 @@ test('get_state 用精简会话列表 + 工作区列表，不再下发全量会�
     assert.match(line, /session_list \/ get_ai/);
 });
 
-// bridgeListSessionsBrief / bridgeListWorkspaces 的实现 2026-12-03 搬进
+// bridgeListSessionsBrief / bridgeListWorkspaces 的实现搬进
 // ai/session/ai-session-queries.ts：容量与去重的**行为**断言搬到
 // test/ai/session/ai-session-queries.test.mjs（真跑一遍，比源码切片强），
 // 这里只留「宿主确实转发过去、没把逻辑写回主文件」的接线断言。

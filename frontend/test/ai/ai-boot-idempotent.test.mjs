@@ -85,7 +85,7 @@ test('交互绑定集中在 bindPanelInteractions，且由 init 调一次', () =
 });
 
 test('document 级 keydown 只有一处全局注册（Esc / 快捷键的地基）', () => {
-    // 2026-12-03 起面板内自管的小浮层 Esc 监听搬进 panel/ai-panel-popover-bindings.ts，
+    // 面板内自管的小浮层 Esc 监听搬进 panel/ai-panel-popover-bindings.ts，
     // 所以计数要**跨这两个文件合计**——只看主文件会让守卫在搬家后静默失效（计数从 1 变 0）。
     const popover = read('../../src/ai/panel/ai-panel-popover-bindings.ts');
     const hits = [...panel.matchAll(/document\.addEventListener\('keydown'/g)];

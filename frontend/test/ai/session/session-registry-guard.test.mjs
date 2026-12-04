@@ -2,15 +2,15 @@
 //
 // 背景：`sessions` 曾是 ai-panel.ts 里最散的可变状态之一——18 个业务写点，
 // 删除会话有四套写法（批量 filter / 单条 filter / 按 id filter / splice），
-// push 有 11 处各自实现。2026-12 的 P1–P3 把它们收口到 createSessionRegistry：
+// push 有 11 处各自实现。的 P1–P3 把它们收口到 createSessionRegistry：
 // 写一律经 `deps.set` 整体替换，读返回活引用，副作用不进模块。
 //
 // 这个守卫防的是**回潮**：新代码图省事直接 `sessions.push(x)` 或 `sessions = ...`，
 // 让写入口重新分裂。三条断言：
-//   ① 直接写 sessions 的地方只剩三处白名单（声明 / 注册表内部 set / 对外 setSessions）；
-//   ② 调用的 sessionRegistry 方法必须存在于模块导出上（拼错方法名不会静默变成 no-op；
-//      实际上会抛 TypeError，但早发现更好）；
-//   ③ 注册表本身仍是「写经 set、不原地改」的形态（防实现被改回 push）。
+// ① 直接写 sessions 的地方只剩三处白名单（声明 / 注册表内部 set / 对外 setSessions）；
+// ② 调用的 sessionRegistry 方法必须存在于模块导出上（拼错方法名不会静默变成 no-op；
+// 实际上会抛 TypeError，但早发现更好）；
+// ③ 注册表本身仍是「写经 set、不原地改」的形态（防实现被改回 push）。
 //
 // 白名单按**归一化行文本**匹配而不是行号——行号会随无关改动漂移，文本才有意义。
 // 改了那三行的写法会让这里变红，这是期望行为：改动写入口必须显式同步本守卫。

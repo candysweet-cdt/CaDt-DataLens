@@ -149,7 +149,7 @@ test('ai-workspaces 会话沙盒可读，密钥与会话目录仍拒', () => {
 
 // ---------- hardWriteDenyReason ----------
 
-// 写侧对称闸（2026-11-28 写工作区外放行时补）：判定与例外同读侧，文案换成写入。
+// 写侧对称闸（写工作区外放行时补）：判定与例外同读侧，文案换成写入。
 // full 档同样适用由调用方（resolveWritePath 先于档位判定）保证，纯函数层只管路径。
 test('hardWriteDenyReason：应用数据目录拒写入，产物 / 沙盒子树例外', () => {
     const appDir = 'C:/Users/admin/AppData/Roaming/CaDt-DataLens';
@@ -200,7 +200,7 @@ test('hardReadDenyReason：应用数据目录硬拒优先，扫描起点包含�
     assert.equal(hardReadDenyReason('D:/Novel', '', {scanRoot: true}), null);
 });
 
-// ---------- appDataAccessVerdict（档位分流，2026-11-29 作者裁定）----------
+// ---------- appDataAccessVerdict（档位分流，作者裁定）----------
 
 const verdictAppDir = 'C:/Users/admin/AppData/Roaming/CandySweet/CaDt-DataLens';
 const secretPath = verdictAppDir + '/ai-config.json';

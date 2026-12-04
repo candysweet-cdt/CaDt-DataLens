@@ -1,4 +1,4 @@
-// 弹层 Esc 护栏（2026-11-20 弹层栈落地时定）：页面级浮层的 Esc 一律归 core/overlay-stack.js
+// 弹层 Esc 护栏（弹层栈落地时定）：页面级浮层的 Esc 一律归 core/overlay-stack.js
 // 栈序分发，不许再自挂 window/document 级 Escape 监听——落地时已退役全部旧监听
 // （main.js 手写优先级链、AI 弹窗让路、envvars 抢跑、灯箱 DOM 反查、标题栏逐个点名等）。
 // 本护栏扫描 src/**.js 中 window/document 级 keydown 监听（向下 16 行 + 向上 4 行窗口内
@@ -23,7 +23,7 @@ const ESCAPE_LOCAL_WHITELIST = {
     // 气泡不进弹层栈（跟随指针的转瞬浮层）：任何 Esc 顺手隐藏且不消费事件
     'core/tooltip.ts': 'tooltip 非栈成员：任何 Esc 顺手藏气泡，不 preventDefault',
     // 面板层叠上下文内自管的小浮层（栈消费时被抢占、栈空时自关，见 AGENTS.md）
-    // 2026-12-03：这个 Esc 监听随 bindPanelInteractions 后段搬进独立模块
+    // ：这个 Esc 监听随 bindPanelInteractions 后段搬进独立模块
     'ai/panel/ai-panel-popover-bindings.ts': '面板内 ctx/changes pop：面板层叠上下文内自管（共用一次 pointerdown/keydown）',
     'ai/group/ai-group-view.ts': '群聊菜单/mention pop：挂群聊视图 shell 内自管',
     // 全屏视图 / 文档内浮层：非页面级弹层
@@ -52,7 +52,7 @@ test('window/document 级 Esc 监听只允许出现在豁免清单里（新弹�
         const lines = readFileSync(file, 'utf8').split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {
             // 注入式 document 也要扫：面板绑定模块把 document 当 deps 传（便于单测），
-            // 只认 `document.` 字面量会让搬进模块的 Esc 监听静默逃过（2026-12-03 实测）。
+            // 只认 `document.` 字面量会让搬进模块的 Esc 监听静默逃过（实测）。
             if (!/(window|document|doc)\.addEventListener\('keydown'/.test(lines[i])) continue;
             const around = lines.slice(Math.max(0, i - 4), i + 17).join('\n');
             if (/Escape/.test(around)) hits.push({file: toRel(file), line: i + 1});

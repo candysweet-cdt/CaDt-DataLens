@@ -40,7 +40,7 @@ test('设置页：删除与扫描都走绑定，且删除只传文件名 + mtime
     assert.match(pane, /api\.applyDeleted\(ids\)/, '删完要让面板收尾（清 activePlan + 写墓碑）');
 });
 
-// 事故护栏（2026-11-29 实机）：函数类 deps 走 resolveDep 会被「无参调一次」——
+// 事故护栏（实机）：函数类 deps 走 resolveDep 会被「无参调一次」——
 // confirmAction 变成打开关窗确认框（点确认直接 ForceClose 退出应用）、openVirtualDoc 拿到
 // undefined 正文抛 length 错。值类才用 resolveDep。
 test('函数类 deps（flash / confirmAction / openVirtualDoc）不得走 resolveDep', () => {

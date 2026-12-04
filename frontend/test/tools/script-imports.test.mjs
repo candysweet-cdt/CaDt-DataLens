@@ -1,10 +1,10 @@
 // script-imports.test.mjs：脚本可解析守卫。
 //
-// 背景（2026-11-27 审查 S9）：AI 源码按域拆到 ai/security、ai/core 之后，5 个脚本
+// 背景（审查 S9）：AI 源码按域拆到 ai/security、ai/core 之后，5 个脚本
 // 仍从旧路径 import，全部 ERR_MODULE_NOT_FOUND。`npm test` 与构建都不跑这些脚本，
 // CI 全绿也发现不了。这里做静态校验（不执行训练/评测）：
-//   1) 脚本里的相对 import 必须指向真实存在的文件；
-//   2) 已被迁移走的旧路径不许再出现在 import 里。
+// 1) 脚本里的相对 import 必须指向真实存在的文件；
+// 2) 已被迁移走的旧路径不许再出现在 import 里。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';

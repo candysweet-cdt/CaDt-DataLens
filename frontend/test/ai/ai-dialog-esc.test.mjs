@@ -1,4 +1,4 @@
-// ESC 弹层栈护栏（2026-11-20 起）：全局 Esc 归 core/overlay-stack.js 的栈序分发——
+// ESC 弹层栈护栏：全局 Esc 归 core/overlay-stack.js 的栈序分发——
 // 一次 Esc 只退栈顶层；旧「main.js 手写优先级链 + AI 弹窗让路 + env 编辑器抢跑」全部退役。
 // 历史根因（留档）：main.js 在 window 捕获阶段无条件 closeTopDialog()（只认设置对话框栈），
 // 比 ai-panel.ts 冒泡阶段的 closeAIDialog() 先执行，导致设置窗里以 top 方式打开的 AI 二级
@@ -26,7 +26,6 @@ test('main.js：Esc 分支先走弹层栈分发，兜底只在栈真空时执行
     assert.ok(fallbackAt > dispatchAt, 'closeTopDialog 只能是栈之后的兜底');
     assert.match(block.slice(dispatchAt, fallbackAt), /size\(\) === 0/,
         '兜底必须带 size 空栈守卫——栈让路（Shift+Esc / data-esc-local）时不能关设置窗');
-    // 旧让路 hack 已退役
     assert.ok(!block.includes('isAIDialogOpen'), '旧的 isAIDialogOpen 让路查询应已删除');
 });
 

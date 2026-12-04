@@ -1,6 +1,6 @@
 // AI 输入区「一次 Enter 发出两条消息」修复的接线护栏。
 //
-// 现象（2026-11 实测）：一次轻按 Enter 偶尔发出两条相同的用户消息，第一条 assistant 显示
+// 现象（实测）：一次轻按 Enter 偶尔发出两条相同的用户消息，第一条 assistant 显示
 // 「已停止生成」、第二条正常处理。根因是提交链路没有防重入——一次按键派发两次 keydown
 // （键盘重复 / 中文输入法确认候选词的双事件）时，submitText → startSessionTurn 从入口忙检查
 // 到 attachStream 注册流之间有一串 await（whenIdle / 回合租约 / 上下文组装），窗口内流还没

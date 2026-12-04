@@ -1,18 +1,18 @@
 // 同作用域同名 function 声明守卫。
 //
-// 背景（2026-11-26 实测事故）：给 explorer.js 的树加「展开态快照」时新写了
+// 背景（实测事故）：给 explorer.js 的树加「展开态快照」时新写了
 // `function collectExpanded()`（无参，返回 Set），而同一个 `createExplorer` 作用域里
 // 早已有 `function collectExpanded(node, out)`（按节点收集到数组，refreshTreeSilently 用）。
 // JS 里**后一个声明覆盖前一个**，于是 saveRootSnapshot 调到的是两参版本：
 // 传 undefined → 返回 undefined → `expanded.size` 抛
-//   TypeError: Cannot read properties of undefined (reading 'size')
+// TypeError: Cannot read properties of undefined (reading 'size')
 // 表现是「切换到此工作区」点了没反应、几秒后调试台报未捕获异常。
 //
 // `node --check` 与 `tsc` 都发现不了（同名 function 声明是合法 JS），所以需要这条守卫。
 //
 // 判定口径：按**花括号作用域路径**判断，不是按缩进——
-//   · 同一作用域链内同名 → 后者覆盖前者，红
-//   · 不同函数内同名（各自局部 helper）→ 合法，不报
+// · 同一作用域链内同名 → 后者覆盖前者，红
+// · 不同函数内同名（各自局部 helper）→ 合法，不报
 // 缩进不可靠：`ai-session-send.js` 里两个 `submit` 都是 8 空格缩进，但分属投递框与
 // 通知框两个不同闭包，是合法写法（早期用缩进判定的版本在这里误报过）。
 import test from 'node:test';

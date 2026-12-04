@@ -374,7 +374,7 @@ test('collectDeleteTargets: 单 path / paths 数组 / paths 优先 / 空数组�
     assert.deepEqual(collectDeleteTargets({path: 'x.txt', paths: []}, 20), {ok: true, rawList: ['x.txt']});
 });
 
-// 入参形态兜底（2026-11-29 真机实测）：schema 写了 path 是 string，模型仍会把数组
+// 入参形态兜底（真机实测）：schema 写了 path 是 string，模型仍会把数组
 // 塞进 path、或把单条字符串塞进 paths——宽容收下，绝不 String 化成垃圾路径
 test('collectDeleteTargets: 数组塞进 path / 字符串塞进 paths 都宽容收下', () => {
     assert.deepEqual(

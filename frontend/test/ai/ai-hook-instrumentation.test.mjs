@@ -7,7 +7,7 @@ import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
-// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts，断言要连它一起读
 const main = read('../../src/main.ts') + read('../../src/shell/ai-panel-deps.ts');
 // TE1/TE2：回合的「发请求 / 收尾」在 ai/turn/ai-round-runner.ts（事件分发仍在 panel）
 const runner = read('../../src/ai/turn/ai-round-runner.ts');
@@ -44,7 +44,7 @@ test('三个插桩点：agent/pre-step / agent/request / agent/request-error 都
 
 test('main.js 把 getPluginHookBus 以 getter 注入面板', () => {
     assert.match(main, /getPluginHookBus/);
-    // 注入值经 host 取（2026-12 装配参数搬迁），惰性要求不变
+    // 注入值经 host 取（装配参数搬迁），惰性要求不变
     assert.match(main, /hookBus: \(\) => (?:host\.)?getPluginHookBus\(\)/);
 });
 

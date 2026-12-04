@@ -117,7 +117,7 @@ test('buildPressKeyScript：把修饰符写进 KeyboardEvent 构造参数', () =
 
 test('resolveSessionBrowserTabId：open_browser_tab 登记 id，close 关当前才清空，其它动作保持', () => {
     // AI 用 app_control open_browser_tab 打开网页后必须把 id 登记到会话，
-    // 否则 browser_screenshot 会另开 about:blank 截到白图（2026-11-22 高频 bug）。
+    // 否则 browser_screenshot 会另开 about:blank 截到白图（高频 bug）。
     assert.equal(
         resolveSessionBrowserTabId('open_browser_tab', {url: 'https://x'}, {browserTab: {id: 'browser-abc'}}, ''),
         'browser-abc');

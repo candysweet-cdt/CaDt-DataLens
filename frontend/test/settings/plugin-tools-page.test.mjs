@@ -1,7 +1,7 @@
 // plugin-tools-page.test.mjs —— 「插件工具」从权限页拆为独立设置页的接线守卫。
 //
 // 背景：权限页原同时容纳命令审批 / 分类器 / 插件工具授权，内容过长拥挤。
-// 2026-12 把「插件工具」三层授权（全局总闸 / 插件级 / 工具级）拆到独立页，
+// 把「插件工具」三层授权（全局总闸 / 插件级 / 工具级）拆到独立页，
 // 挂在「安全与权限」section 的「权限」下方。控件 id 保持不变（ai-opt-plugin-tools /
 // ai-plugin-tools-list / ai-plugin-tools-empty），渲染逻辑仍在 ai-permission-settings.ts，
 // 只是 DOM 换了归属页。漏接线的代价是静默降级——切到新页列表不刷新、插件页跳转按钮
@@ -22,7 +22,7 @@ const htmlSrc = read('index.html');
 const uiSrc = read('src/settings/settings-ui.ts');
 const pluginsPaneSrc = read('src/settings/panes/settings-pane-plugins.ts');
 const panelSrc = stripTypes(read('src/ai/ai-panel.ts'));
-// 插件工具的执行端已随 AP-16c 迁到 tools/ai-external-tool-exec.ts（2026-12）：
+// 插件工具的执行端已随 AP-16c 迁到 tools/ai-external-tool-exec.ts：
 // 「未授权或当前档位不可用」这条用户可见文案跟过去了。
 const pluginExecSrc = read('src/ai/tools/ai-external-tool-exec.ts');
 const pluginsSrc = read('src/plugin/plugins.ts');

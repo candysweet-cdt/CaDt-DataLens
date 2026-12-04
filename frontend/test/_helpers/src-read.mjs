@@ -1,12 +1,12 @@
 // test/_helpers/src-read.mjs：源码守卫的统一读取入口。
 //
-// 背景（2026-12）：main.ts 瘦身期间，一批守卫因为硬编码 `read('main.ts')` 集体误报——
+// 背景：main.ts 瘦身期间，一批守卫因为硬编码 `read('main.ts')` 集体误报——
 // 代码搬走以后，它们的正则扫不到实现，而失败信息看起来像「功能没了」。这一轮改了
 // 十几个测试文件，每次搬迁都要重复一次。
 //
 // 用法：守卫按**逻辑单元**读，不写文件路径。
-//     readImpls(['main', 'global-keydown'])                     // 组合根 + 已迁出的实现
-//     readImpls(['main', 'settings-normalize']) + readSrc('core/format-settings.ts')
+// readImpls(['main', 'global-keydown']) // 组合根 + 已迁出的实现
+// readImpls(['main', 'settings-normalize']) + readSrc('core/format-settings.ts')
 //
 // 新增实现模块时只在 LOCATIONS 里加一行；守卫不必知道文件在哪。
 // 未登记的名字会直接抛错——静默回落到「读不到」会让守卫变成空转，比报错更糟。

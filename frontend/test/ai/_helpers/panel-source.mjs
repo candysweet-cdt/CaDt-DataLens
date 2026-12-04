@@ -1,13 +1,13 @@
 // panel-source.mjs：把「ai-panel.ts 闭包 + 已迁出的 pure-* / 面板域模块」拼成一份可用于源码断言的文本。
 //
-// 为什么需要：2026-12 的 ai-panel 瘦身把纯函数搬进 src/ai/panel/pure-*.ts，把面板菜单与浮层
+// 为什么需要：的 ai-panel 瘦身把纯函数搬进 src/ai/panel/pure-*.ts，把面板菜单与浮层
 // 构造器搬进 src/ai/settings/ai-settings-menus.ts，而一批「源码接线守卫」测试仍按
 // `function xxx(` 在 ai-panel.ts 里切片——搬走的函数就此从断言里消失，测试红得莫名其妙
 // （不是行为坏了，是切片锚点不在了）。
 //
 // 用法：
-//   import {panelSource} from './_helpers/panel-source.mjs';
-//   const panel = panelSource();          // 默认含 ai-panel.ts + 全部 pure-*（已剥 export）
+// import {panelSource} from './_helpers/panel-source.mjs';
+// const panel = panelSource(); // 默认含 ai-panel.ts + 全部 pure-*（已剥 export）
 //
 // 说明：剥掉行首 `export ` 是为了让 `function xxx(` 这种锚点同时命中 `export function xxx(`。
 // 只影响文本断言的匹配，不改任何真实代码。

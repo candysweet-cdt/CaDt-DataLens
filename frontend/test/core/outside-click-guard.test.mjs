@@ -1,4 +1,4 @@
-// 外点关闭护栏（2026-11-23 overlay-stack 支持 closeOnOutsideClick 后定）。
+// 外点关闭护栏（overlay-stack 支持 closeOnOutsideClick 后定）。
 // 背景：外点关闭浮层的 document 级 pointerdown/mousedown 监听曾在 ~14 个模块各写一遍，
 // 与 Esc/z-index 一起属「弹层三件套」，前两件已收口 overlay-stack，外点关闭也应走
 // overlayStack.open({closeOnOutsideClick: true, anchors})。
@@ -44,7 +44,7 @@ test('document 级外点关闭监听只允许在白名单里（新浮层请用 o
         const src = readFileSync(join(SRC, rel), 'utf8');
         // 只看 document 级监听（排除 el.addEventListener 的元素级监听）
         // 注入式 document 也得扫：面板绑定模块把 document 当 deps 传（便于单测），
-        // 若只认 `document.` 字面量，搬进模块的外点监听会**静默逃过**这条守卫（2026-12-03 实测）。
+        // 若只认 `document.` 字面量，搬进模块的外点监听会**静默逃过**这条守卫（实测）。
         const docListeners = src.match(/(?:document|doc)\.addEventListener\('(?:pointerdown|mousedown)'[\s\S]{0,700}?\}\);/g) || [];
         if (docListeners.some((chunk) => OUTSIDE_CLOSE_RE.test(chunk))) offenders.push(rel);
     }

@@ -125,7 +125,7 @@ test('分桶哈希向量与 Go 侧 WorkspaceBucketKey 一致', () => {
 });
 
 // ===== 按工作区记录当前会话 =====
-// 单值 activeSessionId 多窗口共享，各窗口会互相改写导致面板来回跳（2026-11-19 报告）。
+// 单值 activeSessionId 多窗口共享，各窗口会互相改写导致面板来回跳（报告）。
 // activeSessionByWorkspace 让每个工作区各记一条，窗口之间不再互相驱动。
 
 test('各工作区各记各的：写一个不影响另一个', () => {
@@ -161,7 +161,7 @@ test('id 为空时删掉该工作区记录（并同步清空全局回退值）',
 
 // noGlobalFallback：运行期读数不许吃全局值。全局 activeSessionId 是多窗口共享的
 // 「最后写入者」状态，且窗口没绑工作区时 ownKey 跟着活动文件目录变——运行期回退
-// 全局值会让解析结果随切文件标签静默翻到别的会话（2026-11-29 跳会话 bug 根因）。
+// 全局值会让解析结果随切文件标签静默翻到别的会话（跳会话 bug 根因）。
 // 全局回退只留给启动恢复窗口（缺省不传时保持老语义）。
 test('noGlobalFallback：ownKey 无条目返回空串，有条目行为不变', () => {
     const config = {activeSessionId: 's-legacy', activeSessionByWorkspace: {'d:/a': 's-a'}};
@@ -172,7 +172,7 @@ test('noGlobalFallback：ownKey 无条目返回空串，有条目行为不变', 
 });
 
 // activeSessionKey：activeSessionByWorkspace 的读写键只认窗口**绑定**工作区。
-// 2026-11-29 复查「看着 md 被跳会话」：未绑定窗口里活动文件目录曾被当成 key——
+// 复查「看着 md 被跳会话」：未绑定窗口里活动文件目录曾被当成 key——
 // 打开/切换 md 标签 → key 变成该文件目录 → 命中该目录曾记下的旧会话，面板被静默
 // 带走（上一轮粘滞修复只挡了「无条目回退全局」，有条目时照样命中）。
 // 复现路径锁死：活动文件目录不能参与 key，未绑定窗口必须恒为 ''（粘滞 lastActiveId）。

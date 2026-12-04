@@ -78,7 +78,7 @@ test('接线护栏：五动作三处清单 + 计划模式拦截 + quick-switch �
     assert.ok(quickSwitch.includes('openQuickSwitchAt'), 'quick-switch 缺按层级打开入口');
     assert.ok(keybindings.includes("'edit.bookmarkList'"), '键位表缺书签总览');
     assert.ok(main.includes("keymap.is(kb, 'edit.bookmarkList')"), '键位派发缺书签总览');
-    // openBookmarkList 已搬 editor/bookmark-ui.ts（2026-12 P1）
+    // openBookmarkList 已搬 editor/bookmark-ui.ts（P）
     const bookmarkUi = read('editor/bookmarks/bookmark-ui.ts');
     assert.ok(bookmarkUi.includes("openQuickSwitchAt('bookmarks')"), '书签总览未指向 quick-switch 书签层级');
     // app_control 常驻 description 点名书签动作族（可发现性，memo 先例）

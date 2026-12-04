@@ -1,11 +1,11 @@
 // ai-schedule-chip-wiring 接线守卫：头部「定时」胶囊的两个历史缺陷钉死。
 // ① 点击无反应：togglePop 注入了 createAISchedule 却从没绑到 chip 上——弹层机制
 //    （chips-pop kind=schedules）、renderSchedulePop 全就位，唯独差一行 addEventListener，
-//    用户点胶囊永远没反应（2026-11-20 实测，计时胶囊 ai-timer.js 有同款接线可对照）。
+//    用户点胶囊永远没反应（实测，计时胶囊 ai-timer.js 有同款接线可对照）。
 // ② 弹层内容口径：renderSchedulePop 只列绑定当前会话的任务，与胶囊角标同一口径。
 // ③ 弹层按钮点不了：renderSchedulePop 内曾调 refreshSchedulesUI，成功后经
 //    onSchedulesChanged → renderChipsPop → renderSchedulePop 无限递归，按钮在点击前
-//    被反复销毁重建，mousedown/mouseup 落不到同一元素，click 永不触发（2026-11-28 实测）。
+//    被反复销毁重建，mousedown/mouseup 落不到同一元素，click 永不触发（实测）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';

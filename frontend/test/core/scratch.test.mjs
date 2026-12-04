@@ -49,7 +49,7 @@ test('scratchDir / isScratchPath：草稿目录固定在工作区 .cadt/scratch 
 });
 
 test('scratchStamp / scratchDraftName：JetBrains 风格 scratch[-N].<ext>', () => {
-    const at = new Date(2026, 10, 21, 16, 46, 5); // 本地时间 2026-11-21 16:46:05
+    const at = new Date(2026, 10, 21, 16, 46, 5); // 本地时间 16:46:05
     assert.equal(scratchStamp(at), '20261121-164605');
     assert.equal(scratchDraftName('md'), 'scratch.md');
     assert.equal(scratchDraftName('.JSON'), 'scratch.json');

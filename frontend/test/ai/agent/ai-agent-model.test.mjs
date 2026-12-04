@@ -252,7 +252,7 @@ test('resolveAgentByKeyword：多命中报 ambiguous 给候选；未命中/空�
     assert.equal(resolveAgentByKeyword([], '甲').reason, 'not_found');
 });
 
-// ==================== 智能体分组（feature-evaluations 2026-11-18 §3） ====================
+// ==================== 智能体分组（feature-evaluations §3） ====================
 
 test('分组归一：无 group 落「默认」，trim/限长/NFC，roundtrip 稳定', () => {
     assert.equal(normalizeGroupName('  写作  '), '写作');

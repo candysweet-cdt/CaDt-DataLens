@@ -1,4 +1,4 @@
-// ai-bg-jobs.test.mjs —— 后台作业表的唯一写口（B25，2026-12-04 从 ai-panel + ai-subagents 收口）。
+// ai-bg-jobs.test.mjs —— 后台作业表的唯一写口（B25，从 ai-panel + ai-subagents 收口）。
 //
 // 三条最容易被「收口」改坏的老语义，直接对着实现跑：
 //   ① **完全没有输出的作业也要能结算**（如 `sleep 2; exit 0`）：live 表里没有它，必须退回

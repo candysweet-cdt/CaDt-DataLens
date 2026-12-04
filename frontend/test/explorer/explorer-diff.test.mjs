@@ -1,6 +1,6 @@
 // 文件树差量刷新的回归护栏。
 //
-// 2026-11-15：AI 每次 write_file / edit_file 成功后都会走
+// ：AI 每次 write_file / edit_file 成功后都会走
 // editor-groups.js 的 handleAIWorkspaceFileChanged，而它当时无条件调
 // explorer.refresh()（= 点击【刷新】按钮的同一函数）：tree=null 整树重建 →
 // 「加载中…」→ 逐级 loadNode 多次 renderTree → revealActive 抢滚动位置。
@@ -106,11 +106,11 @@ function fnBody(src, signature) {
 }
 
 test('接线护栏：AI 写盘 / 补丁应用都走 notifyFileChange，不再整树 refresh', () => {
-    // handleAIWorkspaceFileChanged 已搬 editor/editor-util.ts（2026-12 P2）
+    // handleAIWorkspaceFileChanged 已搬 editor/editor-util.ts（P2）
     const editorGroups = readFileSync(join(here, '..', '..', 'src', 'editor', 'editor-groups.ts'), 'utf8')
         + readFileSync(join(here, '..', '..', 'src', 'editor', 'engine', 'editor-util.ts'), 'utf8');
     const explorer = readFileSync(join(here, '..', '..', 'src', 'explorer', 'explorer.ts'), 'utf8');
-    // 装配参数已搬 shell/ai-panel-deps.ts（2026-12），onFileChanged 的注入在那边
+    // 装配参数已搬 shell/ai-panel-deps.ts，onFileChanged 的注入在那边
     const main = readFileSync(join(here, '..', '..', 'src', 'main.ts'), 'utf8')
         + readFileSync(join(here, '..', '..', 'src', 'shell', 'ai-panel-deps.ts'), 'utf8');
 
@@ -217,7 +217,7 @@ test('notifyFileChange：连续编辑已有文件零重建，新建文件才重�
 });
 
 // scratch 目录首次不存在是正常初始状态：GetFileAttributesEx 不该当错误显示。
-// 2026-11-22 别的机器实测：草稿目录不存在时展开节点报「无法读取：GetFileAttributesEx」，
+// 别的机器实测：草稿目录不存在时展开节点报「无法读取：GetFileAttributesEx」，
 // 且新建草稿后不显示。
 test('isMissingDirError：识别跨平台的「目录不存在」错误，不误判权限错误', () => {
     // Windows 英文 / 中文

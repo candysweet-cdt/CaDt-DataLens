@@ -57,7 +57,7 @@ test('接线：面板转发 attachPaths、main.js 处理群聊视图与自动开
     assert.match(panel, /const attachPaths = \(\.\.\.args\) => composerMod\.attachPaths\(\.\.\.args\);/, '经 composerMod 惰性转发');
     assert.match(panel, /\n        attachPaths,/, '对外暴露（main.js 的拖放路由要用）');
 
-    // 宿主桥已搬 shell/ai-panel-host.ts（2026-12 P2），行为契约不变
+    // 宿主桥已搬 shell/ai-panel-host.ts（P），行为契约不变
     const main = read('main.ts') + read('shell/ai-panel-host.ts');
     assert.match(main, /function attachPathsToAI\(paths/, '有拖放→附件的入口');
     assert.match(main, /panel\.open\(true\);/, '面板关着时先打开');

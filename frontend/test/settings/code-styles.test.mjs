@@ -90,7 +90,7 @@ test('旧界面主题迁移：9 条映射齐全、显式 codeStyle 不被覆盖�
     assert.equal(migrateLegacyTheme('dark', CODE_STYLE_AUTO), null);
     assert.equal(migrateLegacyTheme('light', CODE_STYLE_AUTO), null);
     assert.equal(migrateLegacyTheme('plugin-demo', CODE_STYLE_AUTO), null);
-    // 迁移逻辑自 2026-12 起在 settings/settings-normalize.ts（main.ts 只调用）
+    // 迁移逻辑自 起在 settings/settings-normalize.ts（main.ts 只调用）
     assert.ok(main.includes('migrateLegacyTheme(s.theme'), 'main.js 未接迁移');
     assert.ok(html.includes('window.__CADT_THEME_BOOTSTRAP__'), 'index.html 未消费生成的迁移数据');
     assert.ok(!html.includes("darcula: 'dark'"), 'index.html 不应再手写旧主题迁移表');
@@ -118,7 +118,7 @@ test('双通道接线：设置页、默认值、AI 白名单、主题菜单、ap
     // 主题菜单项已迁 shell/menu-items.ts（MB8）
     const menuSrc = readFileSync(join(frontend, 'src', 'shell', 'titlebar', 'menu-items.ts'), 'utf8');
     assert.ok(menuSrc.includes("{label: '代码主题', submenu: codeItems}"), '主题菜单缺少代码主题入口');
-    // applyCodeStyle 已搬 settings/settings-theme.ts（2026-12 P2 分节拆分）
+    // applyCodeStyle 已搬 settings/settings-theme.ts（P 分节拆分）
     const themeSrc = readFileSync(join(frontend, 'src', 'settings', 'controls', 'settings-theme.ts'), 'utf8');
     assert.ok(/delete [\s\S]{0,40}dataset[^;]*codeStyle/.test(themeSrc), 'auto 必须移除属性');
     assert.ok(themeSrc.includes('dataset.codeStyle = id'), '显式风格必须写属性');

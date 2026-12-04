@@ -164,7 +164,7 @@ test('统一决策链：写入与网络', () => {
     assert.equal(decidePermission({scope: 'edit', kind: 'web', rules: normalizePermissionRules({web: {ask: ['domain:example.com']}}), subject: 'domain:example.com'}).decision, 'ask');
 });
 
-// 工作区外写入（2026-11-28 写工具放行越界路径）：auto 档绝不自动应用，一律转人工；
+// 工作区外写入（写工具放行越界路径）：auto 档绝不自动应用，一律转人工；
 // 审批卡「记住」的精确路径（sessionAllow）是唯一免卡通道；full 档在更早分支直放。
 test('统一决策链：工作区外写入一律转人工（auto 也不例外）', () => {
     const ask = decidePermission({scope: 'auto', kind: 'write', subject: 'D:/notes/todo.md', outOfWorkspace: true});
@@ -182,7 +182,7 @@ test('统一决策链：工作区外写入一律转人工（auto 也不例外）
     assert.equal(decidePermission({scope: 'full', kind: 'write', subject: 'D:/notes/todo.md', outOfWorkspace: true}).decision, 'allow');
 });
 
-// 删除（delete_path 工具，2026-11-28）：独立 kind——授权写 ≠ 授权删，写侧「记住」
+// 删除（delete_path 工具，）：独立 kind——授权写 ≠ 授权删，写侧「记住」
 // 不外溢（调用方不传 sessionAllow）。auto 档口径与 write 分支对齐：风险合成（工作区外
 // / 展开超量级 / 风险路径 / 脏文件，调用方并入 risky）转人工，其余直删——删除有回收站
 // + 删除前 L1 快照双层兜底，可恢复性不低于 auto 档本来就直放的写；full 直删；

@@ -1,13 +1,13 @@
 // ai-session-lease.test.mjs —— 多实例回合租约的**行为**测试（不是源码切片）。
 //
-// 为什么单独补：这个模块是 2026-12 AP-16a 从 ai-panel.ts 搬出来的（141 行）。搬家前它的
+// 为什么单独补：这个模块是 AP-16a 从 ai-panel.ts 搬出来的（141 行）。搬家前它的
 // 行为只被 ai-agent-notices 的源码切片断言覆盖——那些断言验证「重试与分区守卫的代码还在」，
 // **不验证行为对不对**。搬完模块后可以直接 import 测，这是搬迁真正能拿到的收益。
 //
 // 覆盖的是三条最容易在搬迁中悄悄改坏的性质：
-//   ① 写盘失败时**保持租约**并按 3 秒退避重排（不是放弃、也不是忙等）
-//   ② 同一会话的释放循环只跑一个；后来的调用只登记回调，不重复启动
-//   ③ 收尾回调逐个隔离：一个抛错不影响其他回调，也不影响 flushAgentNotices
+// ① 写盘失败时**保持租约**并按 3 秒退避重排（不是放弃、也不是忙等）
+// ② 同一会话的释放循环只跑一个；后来的调用只登记回调，不重复启动
+// ③ 收尾回调逐个隔离：一个抛错不影响其他回调，也不影响 flushAgentNotices
 //
 // 计时器用 node:test 的 mock timers；Promise 链用 tick() 手工推进（两者互不影响）。
 
@@ -22,7 +22,7 @@ async function tick(rounds = 12) {
 
 // 依赖倒置后 deps 是嵌套端口（sessions.store / sessions.byId / sessions.flushNotices / ui.note）。
 // 测试的 overrides 仍按搬家前的平铺键书写，这里统一翻译，避免逐处改调用点。
-//   sessionStore → sessions.store（整组替换），其余三个是函数槽。
+// sessionStore → sessions.store（整组替换），其余三个是函数槽。
 const FLAT_TO_NESTED = {
     sessionStore: ['sessions', 'store'],
     sessionById: ['sessions', 'byId'],

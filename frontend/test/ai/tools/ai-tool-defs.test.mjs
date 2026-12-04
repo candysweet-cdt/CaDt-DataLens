@@ -242,7 +242,7 @@ test('read_video 按会话视频能力裁剪：不支持时工具与目录链一
 });
 
 test('网图走 read_image：描述里写明 URL 通道，web_fetch 把图片指向它', () => {
-    // web_fetch 遇到 image/* 只会报错，模型必须知道改投 read_image（否则就像 2026-11-17 那张
+    // web_fetch 遇到 image/* 只会报错，模型必须知道改投 read_image（否则就像 那张
     // picsum 链接：报一次失败后只能猜「URL 有效但看不了」）。
     assert.match(AI_TOOL_DEFS.read_image.description, /URL/, 'read_image 描述要写明接受公网图片 URL');
     assert.match(AI_TOOL_DEFS.read_image.parameters.properties.path.description, /URL/,
@@ -302,7 +302,7 @@ test('任务提醒与任务清单：描述里互相写清分工，避免把拆�
         'todo_write 描述要把零散备忘指向 reminder_add');
 });
 
-// 英文化护栏（2026-11-30）：工具描述已全部改为英文，允许保留的中文只剩界面专有名词
+// 英文化护栏：工具描述已全部改为英文，允许保留的中文只剩界面专有名词
 // （「快捷便签」「任务提醒」「应用页面 → 外部工具」等用户要照着找的词），总量按字符锁定。
 // 只许减不许增：新增工具写中文描述会让模型侧中英混排回归，这条会直接红。
 // 现网实测 645 字（工具级 + 参数级合计），基线留 55 字余量。

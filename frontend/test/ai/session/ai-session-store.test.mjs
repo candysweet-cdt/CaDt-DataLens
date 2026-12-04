@@ -124,7 +124,7 @@ test('isSilentInjection：按内容识别历史会话的机械提醒注入块', 
     // 修复前落盘的注入块没有 silent 字段，靠内容前缀回填
     assert.equal(isSilentInjection('<task_todos_check>任务清单尚未与实际进度对齐：1 项进行中、3 项待处理。</task_todos_check>'), true);
     assert.equal(isSilentInjection('  <task_todos_check>任务清单尚未与实际进度对齐：…</task_todos_check>  '), true);
-    // 新形态：包成 <system-reminder> 宿主块（2026-11-17 起），同样要隐藏
+    // 新形态：包成 <system-reminder> 宿主块（起），同样要隐藏
     assert.equal(isSilentInjection('<system-reminder>\n<task_todos_check>任务清单现状：共 2 项……</task_todos_check>\n</system-reminder>'), true);
     // 普通用户消息 / 系统注记 / 其他标签不命中
     assert.equal(isSilentInjection('帮我看看这个文件'), false);
@@ -232,7 +232,7 @@ test('truncate keeps prefix', () => {
 });
 
 test('replay folds old same-dedupeKey injections, keeps only the newest', () => {
-    // 节流失效期（2026-11-19 修复前）落盘了大量重复的 <task_todos_check>：读盘统一折叠，
+    // 节流失效期（修复前）落盘了大量重复的 <task_todos_check>：读盘统一折叠，
     // 只留最新一条（口径与 buildApiMessages 发送侧一致），droppedTransient 供加载方置重写。
     const injection = (text) => ({
         role: 'user', content: '<system-reminder>\n<task_todos_check>' + text + '</task_todos_check>\n</system-reminder>',
@@ -553,7 +553,7 @@ test('disk store: normalized-out messages trigger a rewrite before appending', a
 });
 
 test('disk store: folded duplicate injections trigger a rewrite that cleans the log', async () => {
-    // 2026-11-19 session-mwm2sdc1n4cs5 实测：节流失效让同一句 <task_todos_check> 落盘
+    // session-mwm2sdc1n4cs5 实测：节流失效让同一句 <task_todos_check> 落盘
     // 339 条。读盘折叠只清理内存，磁盘冗余要靠 droppedTransient → _needsRewrite 的
     // 整份重写才能清掉（该老会话被打开并再次持久化时生效）。
     const backend = fakeBackend();
@@ -877,7 +877,7 @@ test('sessionActivityTs：正文里没有用户回合时回落到写入时间', 
     assert.equal(sessionActivityTs(null), 0);
 });
 
-// ---- 会话列表排序口径：opencode 模式（2026-11-22 定）----
+// ---- 会话列表排序口径：opencode 模式（定）----
 // 取 max(最近一轮结束时间 finishedAt, 最近发问时间 turnStartedAt)：
 // 运行中冻结（工具/流式不推进），一轮结束才前移，用户发新一轮按发问时刻前移。
 test('sessionEndTs：只认已收尾 assistant 的 finishedAt，运行中流式回复不算', () => {
@@ -1012,7 +1012,7 @@ test('buildSessionMeta：browserScriptAllow 随 meta 落盘（脚本审批「本
     assert.notEqual(sig({id: 's4'}), sig({id: 's4', browserScriptAllow: ['bs-12345678']}));
 });
 
-// ---- 缺省兜底值不许覆盖磁盘旧值（2026-12-01 事故：同一会话的 scope / profileId /
+// ---- 缺省兜底值不许覆盖磁盘旧值（事故：同一会话的 scope / profileId /
 // modelId / worktree / archivedUsage 被一次读侧残缺一起写坏并永久固化）----
 test('preserveSuspiciousMeta：scope 非法才沿用磁盘值，合法档位照常写入', () => {
     const disk = {scope: 'full'};

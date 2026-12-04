@@ -1,6 +1,6 @@
 // test/_helpers/css.mjs：读取全局样式的合并文本。
 //
-// 背景（2026-12 P4）：`src/style.css`（16558 行）按原行序拆成了 `src/styles/*.css`
+// 背景（P）：`src/style.css`（16558 行）按原行序拆成了 `src/styles/*.css`
 // 八个文件，由 main.js 依序 import。测试里对 CSS 的断言（选择器存在、属性取值、
 // 主题覆盖顺序等）需要读"整个全局样式"，于是统一走这里。
 //

@@ -58,7 +58,7 @@ test('splitTurnReminderPrefix：轮末清单催促（task_todos_check）属于�
 
 test('splitTurnReminderPrefix：认知索引两块（cognition_index / cognition_nudge）是已知宿主子块', () => {
     // 其余环境块全空时认知块会排在 bundle 开头——PREFIX_RE 不认它就会把注入块当用户正文
-    // （2026-11-22 认知索引接线审查发现，回归用例）
+    // （认知索引接线审查发现，回归用例）
     for (const tag of ['cognition_index', 'cognition_nudge']) {
         const inner = '<' + tag + '>认知索引块正文</' + tag + '>';
         const parsed = splitTurnReminderPrefix(wrapTurnReminder(inner));
@@ -69,7 +69,7 @@ test('splitTurnReminderPrefix：认知索引两块（cognition_index / cognition
 
 test('splitTurnReminderPrefix：计划审批卡状态（plan_status）是已知宿主子块', () => {
     // 继续规划讨论轮：无 todos / reminders 时 plan_status 是 blocks 的第一个子块，
-    // PREFIX_RE 漏认会把整个 <system-reminder> 当用户正文显示进气泡（2026-11-22 实测 bug）。
+    // PREFIX_RE 漏认会把整个 <system-reminder> 当用户正文显示进气泡（实测 bug）。
     const inner = '<plan_status>\n审批卡已随用户点「继续规划」收起：当前没有待批准的计划卡片。\n</plan_status>';
     const content = wrapTurnReminder(inner) + '\n用户对计划的修订意见';
     const parsed = splitTurnReminderPrefix(content);
@@ -79,7 +79,7 @@ test('splitTurnReminderPrefix：计划审批卡状态（plan_status）是已知�
 });
 
 test('ai-panel：轮末催促必须包成 <system-reminder> 宿主块，不许裸 user 文本', () => {
-    // 2026-11-17 实证：裸 <task_todos_check> 会被弱模型当成「用户刚说的话」并据此反问。
+    // 实证：裸 <task_todos_check> 会被弱模型当成「用户刚说的话」并据此反问。
     // 回归护栏：注入内容必须走 wrapTurnReminder，角色仍是 user + systemNote + dedupeKey。
     // TE3：工具批次（含轮末催促）在 ai/turn/ai-tool-round.ts
     const panelSrc = stripTypes(readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8'))
@@ -91,13 +91,13 @@ test('ai-panel：轮末催促必须包成 <system-reminder> 宿主块，不许�
     // content（宿主块包装 / 裸块两种形态）还原，与 todosCheckText 输出同形、可直接 ===。
     // 旧实现取 splitTurnReminderPrefix().body——那是包装后的用户正文，纯注入消息里
     // 恒为空串，text === lastText 永不成立，相同文案每批工具重插一条
-    // （2026-11-19 session-mwm2sdc1n4cs5 实测 339 条、最长连续 69 条）。
+    // （session-mwm2sdc1n4cs5 实测 339 条、最长连续 69 条）。
     assert.match(panelSrc, /lastCheckText = todosCheckTextFromMessage\(session\.messages\[i\]\.content\)/);
 });
 
 test('splitTurnReminderPrefix：叠了两层注入块时逐层剥干净（重试叠加的历史形态）', () => {
     // 重试（重新生成）曾把已落盘 content 原样再发一遍，起轮又包一层新环境块：
-    // 「新块 + 旧块 + 正文」。只剥一块会把旧块当用户正文显示在气泡里（2026-11-24 实测）。
+    // 「新块 + 旧块 + 正文」。只剥一块会把旧块当用户正文显示在气泡里（实测）。
     const outer = wrapTurnReminder('<workspace_context>\n当前活动文件：b.md\n</workspace_context>');
     const inner = wrapTurnReminder('<cognition_index>\n工作区认知索引（scene=code）\n</cognition_index>');
     const parsed = splitTurnReminderPrefix(outer + '\n\n' + inner + '\n\n用户真正的问题');

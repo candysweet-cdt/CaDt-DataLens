@@ -2,8 +2,8 @@
 // 提醒徽标 / 计时胶囊 / 定时任务胶囊 / 隔离 worktree 芯片 / 系统提示词估算）统一走 syncActiveSessionUI，
 // 凡「当前会话可能变了」的路径都必须调它，不许手写清单。
 // 背景：switchSession 有一份完整清单，newSession 不走 switchSession 又手写了一份，
-// 漏了隔离芯片——从隔离区会话点「新建对话」会残留「隔离 · 开」（2026-11-18）。
-// 定时胶囊同理（2026-11-20）：syncActiveSessionUI 只刷计时不刷定时，绑定 A 会话的
+// 漏了隔离芯片——从隔离区会话点「新建对话」会残留「隔离 · 开」。
+// 定时胶囊同理：syncActiveSessionUI 只刷计时不刷定时，绑定 A 会话的
 // 任务数在 B 会话一直挂着，用户实测「定时 1 在哪个会话都显示」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ const cardSrc = readFileSync(fileURLToPath(new URL('../../src/ai/tools/ai-tool-c
 // AP-17d：消息分发渲染已下沉 chat/ai-message-render.ts，渲染会话透传改在该模块里断言
 const messageRenderSrc = readFileSync(fileURLToPath(new URL('../../src/ai/chat/ai-message-render.ts', import.meta.url)), 'utf8');
 
-// 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
+// 前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
 const navSrc = readFileSync(fileURLToPath(new URL('../../src/ai/session/ai-session-navigation.ts', import.meta.url)), 'utf8');
 // B39：setPlanMode 的判定与刷新次序搬进 session/ai-session-permission-actions.ts
 const permissionActionsSrc = readFileSync(fileURLToPath(new URL('../../src/ai/session/ai-session-permission-actions.ts', import.meta.url)), 'utf8');
@@ -114,7 +114,7 @@ test('plan_mode 工具按 ctx.session 切换，后台会话不刷新面板 UI', 
 
 // 支线对话标签页复用面板的渲染函数（withRenderTarget），此时「渲染目标会话」才是消息的主人。
 // 身份：卡内动作（查看计划）与助手操作按钮的「最后一条 / 该会话是否在生成」必须按它算，
-// 按面板 currentSession() 算会把动作落到别的会话（2026-11-19 计划模式串台的同一类）。
+// 按面板 currentSession() 算会把动作落到别的会话（计划模式串台的同一类）。
 test('工具卡 / 助手操作按钮按渲染会话取 owner，不直接落 currentSession', () => {
     assert.ok(cardSrc.includes('function renderToolMessage(wrap: any, message: any, options: any, session: any)'),
         'renderToolMessage 必须接受所属会话参数');

@@ -3,7 +3,7 @@
 // + 折叠标记原生 title tooltip 摘除（disableAceFoldWidgetTooltips）测试。
 // 背景：Ace cstyle 折叠范围起始在开括号后、结束在闭括号前，花括号块配默认占位符
 // 正好渲染成 {...}；Go 的 import ( ) 块需要把圆括号本体折进去，折叠后显示 import ...。
-// 染色部分：对齐 PyCharm（2026-11-22 对用户实机 PyCharm 新 Dark 截图像素采样定值）——
+// 染色部分：对齐 PyCharm（对用户实机 PyCharm 新 Dark 截图像素采样定值）——
 // dunder 方法名品红（PY.PREDEFINED_DEFINITION）、装饰器橄榄黄（DEFAULT_METADATA）、
 // class 名普通色、__name__ 等模块级 dunder 引用保持普通色；增强色是渲染后事后补染——
 // 补色必须发生在本帧绘制前（MutationObserver 微任务 / afterRender 同步执行），

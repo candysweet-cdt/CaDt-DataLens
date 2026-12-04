@@ -50,7 +50,7 @@ function sectionOf(text, tag) {
 // 多工作区下「工作区知识跟会话走」：同一个面板里 A 会话在 repo-a、B 会话在 repo-b，
 // 注入的 AGENTS.md 与记忆目录必须各读各的仓库。
 // 这条曾经是测试空白——测试桩把 aiProjectRoot 写成固定 `/w`，多工作区串仓库的 bug
-// 无论如何都测不出来（2026-11-26 补）。
+// 无论如何都测不出来。
 test('AGENTS.md 跟会话根走：不同会话读各自仓库的那份', async () => {
     const readPaths = [];
     const mod = createAISystemContext(makeCtx({
@@ -510,9 +510,9 @@ test('workspace_rules 按档位给守则，计划模式附加只读约束', asyn
     assert.ok(!sectionOf(plan.text, 'workspace_rules').includes('submit_plan'), 'workspace_rules 只留指路句，不重复计划流程');
     // P0-1：范围外路径与工具描述同口径（可授权，不是一律禁止）
     assert.ok(plan.text.includes('Paths outside it need authorization: reads are direct for named paths'), 'workspace_rules 应说明范围外路径可授权');
-    // 2026-11-28 写工作区外放行：写侧口径与读侧分开（一律弹卡，记住的文件免再问）
+    // 写工作区外放行：写侧口径与读侧分开（一律弹卡，记住的文件免再问）
     assert.ok(plan.text.includes('Writes outside the workspace always show an approval card first in every non-full tier'), 'workspace_rules 应说明写侧一律弹卡');
-    // 2026-11-28 delete_path 上线：引导模型用删除工具替代 shell 删除（全档生效）
+    // delete_path 上线：引导模型用删除工具替代 shell 删除（全档生效）
     assert.ok(plan.text.includes('- Prefer delete_path for deleting files or directories'), 'workspace_rules 应引导删除走 delete_path');
 });
 
@@ -771,7 +771,7 @@ test('workspace_rules：memory 守则与涉密引导在，env/spawn 重复行已
     assert.ok(rules.includes('Never modify version-control internals such as .git'), '.git 红线保留（写档守则）');
 });
 
-// 命令 shell 守则（2026-11-18）：模型习惯在默认 Git Bash 档里拼 powershell -Command，
+// 命令 shell 守则：模型习惯在默认 Git Bash 档里拼 powershell -Command，
 // 双引号内的 $变量 会被 bash 先展开成空串。守则必须写清「怎么用」与「别怎么写」，
 // 且只在提供 run_command 的档位出现（只读档没有该工具）。
 test('workspace_rules：指定 shell 的守则（写档有、只读档无）', async () => {

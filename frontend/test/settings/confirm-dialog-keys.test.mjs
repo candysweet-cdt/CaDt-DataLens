@@ -53,14 +53,14 @@ test('确认提交后清空本次绑定键，避免残留', () => {
 });
 
 test('重新发送确认框显式绑定 Enter', () => {
-    // 2026-12-03 提交 5：保存流程搬进 chat/ai-inline-edit-controller.ts
+    // 提交 5：保存流程搬进 chat/ai-inline-edit-controller.ts
     const controller = read('ai/chat/ai-inline-edit-controller.ts');
     const save = sliceFunction(controller, 'function saveInlineEdit(skipConfirm?: boolean) {');
     assert.match(save, /deps\.askConfirm\('重新发送这条消息？将丢弃它之后的 ' \+ tail \+ ' 条对话。',[\s\S]*?'重新发送', undefined, undefined, \{keys: \['Enter'\]\}\)/);
 });
 
 test('透传链完整：main.js 包装与补丁视图都转发第 6 参', () => {
-    // 群聊装配自 2026-12 起在 ai/group/ai-group-wiring.ts，第 6 参透传点跟着搬
+    // 群聊装配自 起在 ai/group/ai-group-wiring.ts，第 6 参透传点跟着搬
     const main = readImpls(['main', 'ai-group-wiring']);
     const forwards = [...main.matchAll(/(?:confirm:|openConfirmDialog:|return) \([^)]*variant[^)]*options[^)]*\)\s*=>\s*openConfirmDialog\([^)]*variant[^)]*options\)/g)];
     assert.ok(forwards.length >= 4, `main.js 的透传包装应全部带 options（实际 ${forwards.length} 处）`);

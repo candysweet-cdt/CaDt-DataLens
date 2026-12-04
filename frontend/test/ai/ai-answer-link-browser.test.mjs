@@ -1,6 +1,6 @@
 // ai-answer-link-browser.test.mjs —— AI 回答正文链接走内置浏览器的接线守卫。
 //
-// 背景（2026-11-22 用户实测）：点 AI 回答里的 https 链接，弹出一个裸 WebView2 窗口，
+// 背景（用户实测）：点 AI 回答里的 https 链接，弹出一个裸 WebView2 窗口，
 // 而不是应用的内置浏览器标签页。根因：markdown 渲染给外链加了 target="_blank"，
 // 而消息区点击委托没拦 <a>，于是走 WebView2 默认新窗口。
 // 修复：main.js 注入 openBrowserTab 给 AI 面板；handleMessageClick 拦 .ai-md a[href]
@@ -13,9 +13,9 @@ import {readFileSync} from 'node:fs';
 import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const panelSrc = stripTypes(readFileSync(new URL('../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
-// 2026-12-03：handleMessageClick 搬进 chat/ai-message-actions.ts（实现唯一），断言改指那里
+// handleMessageClick 搬进 chat/ai-message-actions.ts（实现唯一），断言改指那里
 const actionsSrc = readFileSync(new URL('../../src/ai/chat/ai-message-actions.ts', import.meta.url), 'utf8');
-// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts，断言要连它一起读
 const mainSrc = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8')
     + readFileSync(new URL('../../src/shell/ai-panel-deps.ts', import.meta.url), 'utf8');
 
@@ -30,7 +30,7 @@ function factoryHead() {
 test('main.js 给 createAIPanel 注入 openBrowserTab（箭头函数延迟求值避免 TDZ）', () => {
     const initStart = mainSrc.indexOf('function initAIPanel()');
     assert.ok(initStart >= 0, '找不到 initAIPanel');
-    // 装配参数已搬 shell/ai-panel-deps.ts（2026-12）：mainSrc 末尾拼接了该文件，
+    // 装配参数已搬 shell/ai-panel-deps.ts：mainSrc 末尾拼接了该文件，
     // 字符切片够不到，直接对整体断言（`openBrowserTab:` 全仓只此一处）。
     const init = mainSrc;
     assert.match(init, /openBrowserTab:\s*\(url(?:\s*:\s*[\w\[\]]+)?\)\s*=>\s*host\.openBrowserTab\(url/,

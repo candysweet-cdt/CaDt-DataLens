@@ -1,5 +1,5 @@
 // fileicons.test.mjs —— 文件图标解析护栏。
-// 2026-11-18 修：fileIconSpec 的 svg 此前固定返回 mono 文字徽章，右键菜单 / 标题栏 /
+// 修：fileIconSpec 的 svg 此前固定返回 mono 文字徽章，右键菜单 / 标题栏 /
 // 全局搜索与文件树（createFileIcon 走主题链）显示不一致；现要求两条链同源。
 import test from 'node:test';
 import assert from 'node:assert/strict';

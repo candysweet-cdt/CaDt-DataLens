@@ -339,7 +339,7 @@ test('serializeCapabilities / parseCapabilities：往返一致，坏数据拒绝
     assert.throws(() => { caps.fs.mode = 'danger-full-access'; }, TypeError);
 });
 
-// ---------- 2026-11-28 审查修复的回归钉 ----------
+// ---------- 审查修复的回归钉 ----------
 
 test('插件 preset 声明 followParent 不生效：按显式 mode 走父档校验（堵确认卡绕过口）', () => {
     // 实证过的提权口：插件声明 fs:{followParent:true} 曾绕过 §10.3 取交与 §6.3 确认卡，
@@ -450,7 +450,7 @@ test('源码钉住：spawn_agent 不再有 sandbox 参数，subToolsForScope 不
     assert.ok(!/if \(hasWorktree\) list\.push/.test(subs), 'worktree 写工具特判应已删除');
 });
 
-// 2026-11-29 插件工具进子代理面：快照 tools.pluginTools 是**独立维度**（默认 false），
+// 插件工具进子代理面：快照 tools.pluginTools 是**独立维度**（默认 false），
 // 不写进 allow 白名单——插件工具名是运行期动态注册的，写进 preset.tools 会触发
 // 「未知工具」派单校验失败（composeAgentCapabilities 的 knownTools 检查）。
 test('pluginTools：默认 false，声明 true 才进快照，且不污染 allow', () => {

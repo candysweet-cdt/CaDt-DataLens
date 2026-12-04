@@ -4,7 +4,7 @@
 // `.test.mjs` 忘了登记，测试就永远不会跑——本地绿、CI 绿，只有出错时才想起来它没跑过。
 // 这条守卫双向核对：目录里的每个测试文件都被某条 script 覆盖，script 里每条登记都真实存在。
 //
-// 2026-12-02：test:ai 从 208 个文件的硬编码清单换成目录参数（`node --test test/ai`）——
+// test:ai 从 208 个文件的硬编码清单换成目录参数（`node --test test/ai`）——
 // 那份清单已经两次把 `node --test` 命令行顶到 Windows cmd 8191 字符上限（见
 // docs/finished-plans/editor-completion.md），第三次就不再是改一行清单能收场的了。
 // 守卫随之升级：script 里出现**目录参数**（不以 .test.mjs 结尾的 test/ 路径）时，

@@ -86,7 +86,7 @@ test('服务操作：未绑定 backend 时 reject', async () => {
     await assert.rejects(() => startService('p', 's'), /不支持/);
 });
 
-// 2026-11-29 三原语：requires（运行时探测 + 版本下限）/ ports（宿主分配端口注入）/
+// 三原语：requires（运行时探测 + 版本下限）/ ports（宿主分配端口注入）/
 // pluginDir（自带 runtime 的查找根，cwd 可能已指向 server/ 子目录）。
 test('服务注册：requires / ports / pluginDir 透传', () => {
     clearPluginServices();
@@ -136,7 +136,7 @@ test('服务注册：requires / ports 非法声明报错', () => {
     );
 });
 
-// 2026-11-29 写盘归因：sidecar 是独立进程，宿主只能事后按「运行中的服务 × cwd 前缀」
+// 写盘归因：sidecar 是独立进程，宿主只能事后按「运行中的服务 × cwd 前缀」
 // 做启发式归因。这条只影响提示文案，不改任何重载 / 冲突判定。
 test('写盘归因：runningServicesFor 按 cwd 前缀命中运行中的服务', () => {
     clearPluginServices();
@@ -175,7 +175,7 @@ test('写盘归因：runningServicesFor 按 cwd 前缀命中运行中的服务',
 test('写盘归因接线（源码守卫）：main.js 在 workspace-changed 分支调用归因', () => {
     const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
     assert.match(main, /attributePluginServiceWrites\(payload\)/);
-    // 归因实现下沉 plugin-services.ts（2026-11-29 第 4 批）：组合根只留工厂接线
+    // 归因实现下沉 plugin-services.ts（第 4 批）：组合根只留工厂接线
     assert.match(main, /createServiceWriteAttribution\(\{/);
     const svc = readFileSync(new URL('../../src/plugin/registries/plugin-services.ts', import.meta.url), 'utf8');
     assert.match(svc, /runningServicesFor\(root \+ '\/' \+ rel, list\)/);

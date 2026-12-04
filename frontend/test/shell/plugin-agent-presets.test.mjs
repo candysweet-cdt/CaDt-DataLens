@@ -1,7 +1,7 @@
 // Agent preset 扩展点生命周期护栏（cadt.registerAgentPreset，能力快照方案 §4 / §10.4）。
-// 审查（2026-11-28）列出的五个缺口里钉四个：① 注册转发 owner 与错误包装；② 重放清空；
+// 审查列出的五个缺口里钉四个：① 注册转发 owner 与错误包装；② 重放清空；
 // ③ 半个插件失败时按 owner 撤（fail-closed，与命令「已成功的部分保留」契约的例外）；
-// ④ 未接线宿主桩的报错契约。host.* 命名空间占用单列一条（2026-11-28 审查定案）。
+// ④ 未接线宿主桩的报错契约。host.* 命名空间占用单列一条（审查定案）。
 // 真注册表直连（不走捕获桩）：注册结果用 ai-agent-preset-registry 的查询口断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';

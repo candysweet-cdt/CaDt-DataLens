@@ -7,7 +7,7 @@ import {patchStatusLabel, patchRowTitle, patchDeleteConfirmText} from '../../src
 
 const paneSrc = readFileSync(fileURLToPath(new URL('../../src/settings/panes/settings-pane-patches.ts', import.meta.url)), 'utf8');
 
-// 2026-11-22 P0：mount 里用了 createSelect 做排序下拉，但顶部只 import 了 createInput，
+// P0：mount 里用了 createSelect 做排序下拉，但顶部只 import 了 createInput，
 // 导致打开补丁库标签页就抛 `createSelect is not defined`，整页空白。钉死 import 接线。
 test('补丁库 mount 用到的 createSelect 必须已 import（防 ReferenceError 整页空白）', () => {
     const usesCreateSelect = /createSelect\s*\(/.test(paneSrc);

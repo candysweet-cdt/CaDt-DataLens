@@ -1,9 +1,9 @@
 // md-preview-anchor.test.mjs —— Markdown 预览文内锚点跳转的接线守卫。
 //
-// 背景（2026-11-22 用户实测）：内置教程.md 目录点击没反应；Ctrl+点击弹出 Edge
+// 背景（用户实测）：内置教程.md 目录点击没反应；Ctrl+点击弹出 Edge
 // 的 ERR_CONNECTION_REFUSED（wails.localhost 拒绝连接）。根因有两层：
-//   1) markdown-it 不给标题生成 id，#锚点找不到目标元素；
-//   2) 预览对 #href 直接 return，交给 WebView2 默认导航，Ctrl+点击被当外链新窗口打开。
+// 1) markdown-it 不给标题生成 id，#锚点找不到目标元素；
+// 2) 预览对 #href 直接 return，交给 WebView2 默认导航，Ctrl+点击被当外链新窗口打开。
 // 修复：标题生成 GitHub 风格 id（core/markdown.js）；预览一律 preventDefault，
 // #锚点在预览滚动容器内自行定位。这类回归靠源码守卫钉住。
 

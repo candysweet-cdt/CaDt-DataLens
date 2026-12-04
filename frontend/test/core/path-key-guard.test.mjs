@@ -1,14 +1,14 @@
 // 路径归一化「唯一实现」的守卫。
 //
-// 背景（2026-11-26 普查）：`replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()` 这个
+// 背景（普查）：`replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()` 这个
 // 完整三段式在 src/ 下出现 **19 处、11 个文件**，另有 45 处半截变体、112 处单独转斜杠。
 // 危险的不是重复本身，是**边界判定重复**：`startsWith(root + '/')` 少写那个 `/`，
 // 就会把 `D:/a/bc` 当成 `D:/a/b` 的子路径 —— 不报错，只在某个目录名恰好多两个字符时出错。
 //
 // 本守卫锁三件事：
-//   1. 完整三段式只允许出现在 core/path-key.js（唯一实现）；
-//   2. core/path-key.js 必须导出约定的 API；
-//   3. 「同形不同义」的实现必须留在各自位置（不能被误合并）——以白名单形式固定。
+// 1. 完整三段式只允许出现在 core/path-key.js（唯一实现）；
+// 2. core/path-key.js 必须导出约定的 API；
+// 3. 「同形不同义」的实现必须留在各自位置（不能被误合并）——以白名单形式固定。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';

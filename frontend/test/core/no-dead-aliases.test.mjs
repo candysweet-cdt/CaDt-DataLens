@@ -1,8 +1,8 @@
 // no-dead-aliases.test.mjs —— 转发别名不许「定义了没人用」。
 //
 // 背景：把方法从宿主搬进兄弟模块时，宿主留了一行转发壳
-//   const xxx = (...args) => mod.xxx(...args);
-// 234 个这样的壳里，2026-12-03 实测有 34 个从未被调用过（模块化过程中的残留）。
+// const xxx = (...args) => mod.xxx(...args);
+// 234 个这样的壳里，实测有 34 个从未被调用过（模块化过程中的残留）。
 // 它们无害但会积累：读代码时以为「这个能力宿主在用」，实际入口在别处；
 // 更糟的是壳可能指向错误的对象（renderProjectRuleTable 曾指向 settingsMod，
 // 而方法实际在 permMod —— 一旦有人调用就是 TypeError）。

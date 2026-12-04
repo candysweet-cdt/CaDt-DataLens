@@ -57,7 +57,7 @@ test('「新建会话」按钮内部右侧有 ⌄（选工作区），且是 spa
 
 test('⋯ 按钮绑定 showNewSessionMenu，菜单里给出临时会话入口', () => {
     assert.match(panel, /const sessionActionNewMoreBtn = document\.getElementById\('ai-session-action-more'\);/);
-    // 2026-12-03：⋯ 的点击绑定搬进 panel/ai-panel-chrome-bindings.ts（bindPanelInteractions 分批搬）
+    // ⋯ 的点击绑定搬进 panel/ai-panel-chrome-bindings.ts（bindPanelInteractions 分批搬）
     const chrome = read('../../src/ai/panel/ai-panel-chrome-bindings.ts');
     assert.match(chrome, /if \(nodes\.sessionActionNewMoreBtn\) \{\s*\n\s*nodes\.sessionActionNewMoreBtn\.addEventListener\('click', \(\) => \{\s*\n\s*deps\.ensureOpen\(\);\s*\n\s*deps\.sessionActions\.showMenu\(\);/);
     const menu = sliceFunction(sessionCreate, 'function showNewSessionMenu(): void {', '\n    // ');
@@ -73,7 +73,7 @@ test('newTempSession 用 transient 造会话，且不接工作区草稿', () => 
     assert.match(fn, /createSessionData\(ports\.tempSessionTitle, \{transient: true\}\)/);
     assert.match(panel, /tempSessionTitle: AI_TEMP_SESSION_TITLE/);
     assert.match(fn, /loadComposerDraft\(session\.id, null\)/, '临时会话不接管工作区草稿');
-    // 加进列表走会话注册表（2026-12 P2：sessions.push 收口到 createSessionRegistry.add）
+    // 加进列表走会话注册表（P：sessions.push 收口到 createSessionRegistry.add）
     assert.match(fn, /sessionRegistry\.add\(session\)/);
     assert.match(panel, /registryAdd: \(session\) => sessionRegistry\.add\(session\)/);
     assert.match(fn, /persistSessions\(\)/, '仍要落盘（磁盘只作留档）');
@@ -162,7 +162,7 @@ test('临时会话不被吸附到工作区：adopt / sync / 空会话复用三�
 test('磁盘重读不把临时会话弄丢、也不把它当「别处删了」', () => {
     const apply = sliceFunction(persistence, 'function applyLoaded(');
     assert.match(apply, /const keptTransient = memory\.filter\(\(session\) => isTransientSession\(session\)/);
-    // 整份替换走会话注册表（2026-12 P3：sessions = … 收口到 createSessionRegistry.replaceAll）
+    // 整份替换走会话注册表（P：sessions = … 收口到 createSessionRegistry.replaceAll）
     assert.match(apply, /deps\.registry\.replaceAll\(keptTransient\.length \? next\.concat\(keptTransient\) : next\)/);
 
     // B32：metasDiffer 已是 merge 模块的纯函数（sessions 经参数传入），断言随实现走。

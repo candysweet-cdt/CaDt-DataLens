@@ -1,12 +1,12 @@
 // ai-config-shape.test.mjs：`AIAppConfig` 与 `normalizeAIConfig` 的键集合一致性守卫。
 //
-// 背景（2026-12，AI 域 deps 契约 S0）：`AIAppConfig`（core/ai-contract-types.ts）是
+// 背景（，AI 域 deps 契约 S0）：`AIAppConfig`（core/ai-contract-types.ts）是
 // `normalizeAIConfig` 返回形状的**手写投影**。手写必然漂移——加了一个配置字段却忘了进
 // 接口，切片读它就会报「属性不存在」，而现场看起来像「类型写错了」，实际是漏登记。
 //
 // 这条守卫双向核对：
-//   · normalizeAIConfig 的返回字面量里有的键，接口必须有（漏登记 → 红）
-//   · 接口里有的键，字面量里必须有（字段被删/改名后接口没跟 → 红）
+// · normalizeAIConfig 的返回字面量里有的键，接口必须有（漏登记 → 红）
+// · 接口里有的键，字面量里必须有（字段被删/改名后接口没跟 → 红）
 // 只比**键集合**，不比类型——类型由 tsc 管，键集合是 tsc 看不见的那一半。
 //
 // 注意字面量里有**简写属性**（`defaultScopeExplicit,`），所以提取不能只认 `key:`。

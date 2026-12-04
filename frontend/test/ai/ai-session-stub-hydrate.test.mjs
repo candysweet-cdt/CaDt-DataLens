@@ -1,6 +1,6 @@
 // ai-session-stub-hydrate.test.mjs —— 懒加载会话（_stub）的「画到就补水」护栏。
 //
-// 事故场景（2026-11-24 实测）：打开 / 切换到某个仓库后，AI 面板一直停在「正在载入对话…」，
+// 事故场景（实测）：打开 / 切换到某个仓库后，AI 面板一直停在「正在载入对话…」，
 // 点「新建会话」毫无反应，只有在左侧会话列表里硬点一次别的会话才恢复。三处原因串成一条链：
 //   S1 把「当前会话」换成另一个会话的路径不止 switchSession 一种（工作区变更的
 //      adoptWorkspaceSession switch 分支 → refreshSessionUI、配置读盘后的工作区对齐、
@@ -19,7 +19,7 @@ import {panelSource} from './_helpers/panel-source.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const panel = panelSource();
-// 2026-12-03 提交 7：renderMessagesInner 搬进 chat/ai-transcript-view.ts。
+// 提交 7：renderMessagesInner 搬进 chat/ai-transcript-view.ts。
 // 源码切片改指**唯一实现**（不把两个文件拼起来断言——拼接会让「旧文件也有一份」瞒过守卫）。
 const transcript = readFileSync(join(SRC, 'ai', 'chat', 'ai-transcript-view.ts'), 'utf8');
 

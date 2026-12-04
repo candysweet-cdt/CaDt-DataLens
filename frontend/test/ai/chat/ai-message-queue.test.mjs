@@ -285,7 +285,7 @@ test('队列行抢占：改投 queue、移到队首、停轮并登记待冲刷',
 });
 
 test('队列行抢占：其它 steer 降级保留，不被 clearSteer 连带丢弃', () => {
-    // 2026-11-22 实测 bug：队列里两条插话，抢占其中一条后另一条消失。
+    // 实测 bug：队列里两条插话，抢占其中一条后另一条消失。
     // 根因是 stopGeneration / finishStream 的 clearSteer 清掉本会话所有 steer。
     let stopped = 0;
     const live = {sessionId: 's1', stopped: false, finished: false, roundId: 'r'};
@@ -350,7 +350,7 @@ test('formatSteerMessage：ZCode 文案合同（改文案要同步接线护栏�
 });
 
 // ---------- 排队冲刷：所有会话同一条路径（docs/finished-plans/ai-queue-background-flush.md
-// 方案 A 2026-11-19 → 方案 B 2026-11-27 统一） ----------
+// 方案 B 统一） ----------
 
 function shellCtx(over) {
     const calls = {start: [], flash: [], unread: [], submit: []};
@@ -520,7 +520,7 @@ test('当前会话：同样走内核起轮，不再经过输入区代发', async
     assert.equal(shell.itemsForSession('s1').length, 0);
 });
 
-// ---------- plan 模式抢占（2026-11-22 实测：抢占消息停在排队框发不出去） ----------
+// ---------- plan 模式抢占（实测：抢占消息停在排队框发不出去） ----------
 
 const planSession = () => ({id: 's1', title: '计划会话', planMode: true, messages: [],
     activePlan: {status: 'pending', markdown: '# 计划', ts: 1}});
@@ -683,7 +683,7 @@ test('model.restore：seq 基线续接，重启后新 steer 回滚不能插到�
 });
 
 
-// ---- 方案 B：冲刷不再经过输入区（2026-11-27）----
+// ---- 方案 B：冲刷不再经过输入区 ----
 // 代发路径会把消息瞬态回填进输入区、起轮成功后再清掉；`await` 窗口里用户切走会话，
 // 那段文字就留在**别的会话**的输入框里——「冲刷入口 + 失败收尾都要 dropComposerDraft」
 // 这套补偿正是为它存在。统一走内核后，队列侧对输入区**零读写**、草稿无需作废。

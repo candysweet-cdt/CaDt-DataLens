@@ -250,7 +250,7 @@ test('normalizeLifecycleHook：matchTools 去重 / 去空 / 上限 20', () => {
     assert.ok(!out.entry.matchTools.includes(''));
 });
 
-// 2026-11-21 改名（precommands → lifecycle-hooks）：id 前缀换新，但存量 pc- 条目
+// 改名（precommands → lifecycle-hooks）：id 前缀换新，但存量 pc- 条目
 // 必须原样保留——否则用户/AI 手里的 id 会在下一次保存时突然失效。
 test('normalizeLifecycleHook：新 id 用 lh- 前缀，存量 pc- id 不重生成', () => {
     assert.ok(normalizeLifecycleHook({command: 'ls'}).entry.id.startsWith('lh-'));

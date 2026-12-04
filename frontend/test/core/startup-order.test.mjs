@@ -14,7 +14,7 @@ const vite = readFileSync(join(frontend, 'vite.config.js'), 'utf8');
 test('打开方式同步走显式 setter，不赋值给 const 快照', () => {
     assert.ok(settingsUi.includes('function setSyncedOpenMode(value: string | null)'));
     assert.ok(settingsUi.includes('setSyncedOpenMode, setTheme'));
-    // main.js 的解构块自 2026-11-29 起是多行排版，不再钉单行相邻串；改为定位 settingsUI
+    // main.js 的解构块自 起是多行排版，不再钉单行相邻串；改为定位 settingsUI
     // 的解构块并要求同时出现这两个导出——契约是「显式 setter 经解构注入活引用」，与排版无关。
     const settingsUICase = main.slice(
         main.lastIndexOf('const {', main.indexOf('} = settingsUI;')),

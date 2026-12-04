@@ -54,7 +54,7 @@ test('桥注册的字面事件名必须已在 event-scope 分类', () => {
 });
 
 test('ai-* 动态注册列表与分类表一致', () => {
-    // ai-* 动态注册列表自 2026-12 起在 shell/ai-panel-events.ts
+    // ai-* 动态注册列表自 起在 shell/ai-panel-events.ts
     const main = readImpls(['main', 'ai-panel-events']);
     const m = main.match(/for \(const eventName of \[([^\]]+)\]\)/);
     assert.ok(m, 'main.js 里找不到 ai-* 事件列表');

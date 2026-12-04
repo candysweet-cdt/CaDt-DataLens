@@ -13,7 +13,7 @@ const modelSettingsSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/settings/ai-model-settings.ts', import.meta.url)), 'utf8');
 const panelSrc = stripTypes(readFileSync(
     fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
-// 2026-12-03 提交 7：空态绘制搬进 chat/ai-transcript-view.ts，断言指向唯一实现。
+// 提交 7：空态绘制搬进 chat/ai-transcript-view.ts，断言指向唯一实现。
 const transcriptSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/chat/ai-transcript-view.ts', import.meta.url)), 'utf8');
 
