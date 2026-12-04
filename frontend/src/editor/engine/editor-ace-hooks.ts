@@ -370,7 +370,7 @@ function applyPythonTokenClasses(ace?: any) {
 }
 
 // 补色必须发生在浏览器绘制前：击键会让 Ace 整行重建 DOM（py-* 类随重建丢失），
-// 30ms 去抖 setTimeout 晚于绘制，肉眼看到「白→紫」闪烁（2026-11-22 修复）。
+// 30ms 去抖 setTimeout 晚于绘制，肉眼看到「白→紫」闪烁。
 // MutationObserver 回调是微任务，在 Ace 渲染任务结束后、本帧绘制前同步执行；
 // 本 pass 只改 class（观察器不监听 attributes），不会自触发观察回调。
 function hookPythonTokenClasses(ace?: any) {

@@ -3,10 +3,6 @@
 // 口径说明：书签随会话快照只持久化「打开中的标签页」（serializeSession 会把 knownDocViews
 // 修剪到当前打开的文档），所以聚合只看打开中的 docs，与功能真实持久化语义一致。
 // @ts-check
-// bookmark-list.js：书签总览的数据聚合与 AI 文本格式（纯函数，无 DOM）。
-// 渲染复用 quick-switch 的 bookmarks 层级；app_control 的 list_bookmarks 走 formatBookmarkListText。
-// 口径说明：书签随会话快照只持久化「打开中的标签页」（serializeSession 会把 knownDocViews
-// 修剪到当前打开的文档），所以聚合只看打开中的 docs，与功能真实持久化语义一致。
 
 // 书签聚合用到的 doc 字段子集。
 type BookmarkDocLike = { path?: string; name?: string; content?: unknown; editor?: { getText?: () => string; }; bookmarks?: number[]; };

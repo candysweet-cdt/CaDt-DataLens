@@ -512,7 +512,7 @@ function openCreateEntryDialog(dirPath: any, isDir: any, suggestedName: any, tit
             if (deps.explorer) {
                 await deps.explorer.refreshDir(dirPath);
                 // 新建目录此刻必然为空：立即按「已加载空目录」落树（真实读一次），
-                // 不给用户一个点开才发现是空的假箭头（2026-11-29 反馈：点开闪一下、箭头消失）。
+                // 不给用户一个点开才发现是空的假箭头（反馈：点开闪一下、箭头消失）。
                 if (isDir) await deps.explorer.primeCreatedDir(target);
                 deps.explorer.selectPath(target, isDir);
             }

@@ -325,7 +325,6 @@ export function createReadingMode(deps: ReadingModeDeps) {
         els.reader.className = 'rd-reader';
         const located = locateUnit(book.chapters, saved, book.model);
         if (saved && saved.treeMode) treeMode = true;
-        if (saved && saved.matchedHint) { /* reserved */ }
         if (saved && located.matched !== 'id' && located.matched !== 'first' && deps.showFlash) {
             deps.showFlash('原位置已变化，已跳到最近章节');
         }

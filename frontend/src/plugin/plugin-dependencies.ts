@@ -82,7 +82,6 @@ export function orderByDependencies(sources: Array<{ id: string; name?: string; 
         // 按原始下标取最小者：只靠 FIFO 会让「刚就绪」的节点排到队尾，
         // 于是 [a, b(dep a), c] 会排成 [a, c, b]，与「无依赖关系的插件保持原顺序」不符。
         ready.sort((x, y) => (indexOf.get(x) || 0) - (indexOf.get(y) || 0));
-        // while (ready.length) 保证 shift 必有值
         const id =  (ready.shift()) as (string);
         placed.add(id);
         out.push(byId.get(id));
@@ -102,7 +101,6 @@ export function orderByDependencies(sources: Array<{ id: string; name?: string; 
             const seen = new Set();
             let hit = false;
             while (stack.length) {
-                // while (stack.length) 保证 pop 必有值
                 const next =  (stack.pop()) as (string);
                 if (next === id) { hit = true; break; }
                 if (seen.has(next)) continue;

@@ -265,7 +265,7 @@ async function restoreSession(sess?: any) {
         if (workspaceHidden) deps.logFrontend('info', '会话恢复跳过：工作区 ' + sess.workspace + ' 已关闭（隐藏）');
         if (sess.workspace && !deps.workspaceFolder && !workspaceHidden) {
             // 同一工作区禁止双开（v3 会话/监听/租约按单打开设计）：已被其他窗口
-            // 打开的工作区不再恢复，等用户回到那个窗口（2026-11-21 用户裁定）。
+            // 打开的工作区不再恢复，等用户回到那个窗口（用户裁定）。
             if (deps.backend && deps.backend.IsWorkspaceOpen) {
                 Promise.resolve(deps.backend.IsWorkspaceOpen(sess.workspace)).then((open?: any) => {
                     if (open) {

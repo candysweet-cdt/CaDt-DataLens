@@ -2,7 +2,7 @@
 // 动作审批规格 / 执行汇总。存储在 settings.lifecycleHooks（localStorage，AI 没有任何
 // 写通道——这是「AI 写入必审批不可绕过」的前提，方案见
 // docs/finished-plans/workspace-lifecycle-hooks.md §5）。
-// 2026-11-21 由 precommands.js 改名：旧名 pre-command 只表达「前置命令」，与 9 个事件
+// 由 precommands.js 改名：旧名 pre-command 只表达「前置命令」，与 9 个事件
 // （含 post-tool-use / stop 这类事后钩子）不符。
 
 import {newId as makeId} from './id.ts';

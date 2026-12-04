@@ -428,7 +428,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     }
 
     // ===== 桌面控制（Computer Use）卡片 =====
-    // 形态（2026-11-22 用户二次裁决，取代「开关 + 安装按钮」两件套）：
+    // 形态（用户二次裁决，取代「开关 + 安装按钮」两件套）：
     //   ① 开关即安装——打开开关就装依赖，首次在开关下面显示进度条 + 上游日志；
     //   ② 装好后在开关下面列出上游**全部工具**（Go 侧 internal/desktopmcp.AllTools），
     //      默认全选，用户可逐项取消。
@@ -515,7 +515,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             .then((ok: any) => flash(ok ? '已复制到剪贴板' : '复制失败：剪贴板不可用', !ok));
     }
 
-    // 写 mcp.json 前**重读一次**（2026-11-23 审查 H2）：桌面卡片与 ai-mcp-settings 管理同一份
+    // 写 mcp.json 前**重读一次**：桌面卡片与 ai-mcp-settings 管理同一份
     // 文件的不同 server 行，各自持有快照。用户在本页停留期间若从 MCP 列表增/删了别的 server，
     // 用陈旧快照整文件覆盖会丢掉那些改动。这里以最新磁盘内容为准，只替换 windows 行。
     // 读失败时退回内存快照（不阻塞用户操作），至少不比改动前更差。

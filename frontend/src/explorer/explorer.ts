@@ -155,7 +155,7 @@ export function verticalScrollFor(rowTop: any, rowBottom: any, viewTop: any, vie
 }
 
 // walkForFilter：文件名过滤的全局扫描计划（纯异步逻辑，抽出供测试）。
-// 背景：过滤原本只看已加载节点——树是懒加载的，从未展开过的目录永远搜不到（2026-11-29 反馈）。
+// 背景：过滤原本只看已加载节点——树是懒加载的，从未展开过的目录永远搜不到。
 // 过滤激活时按 BFS 把未加载目录逐层读进缓存，treeFilterHit 随缓存补全自然命中全局；
 // 命中目录「按展开渲染」沿用 appendTreeRows 既有链路。读进来的缓存与手动展开共用同一套节点，
 // 关掉过滤后展开这些目录零成本，不白读。
@@ -435,7 +435,7 @@ export function createExplorer(options: any) {
     }
 
     function emptyState(text: any, buttonText: any, action: any) {
-        // 空态收编 core/empty-state.js（2026-11-28）：保留签名、内部委托，调用点零改动
+        // 空态收编 core/empty-state.js：保留签名、内部委托，调用点零改动
         return renderEmptyState({
             icon: 'tray',
             title: text,
@@ -673,7 +673,7 @@ export function createExplorer(options: any) {
         const box = el('div', 'sb-children');
         if (node.loading) {
             // 首次加载（还没有任何子行）不渲染「加载中…」占位行：本地目录毫秒级完成，
-            // 而读出来是空目录时占位行「出现又消失」会让高度闪一下（2026-11-29 反馈）。
+            // 而读出来是空目录时占位行「出现又消失」会让高度闪一下。
             // 重载已有目录时子行还在原位，占位行照旧显示进度。
             if (node.children.length) box.appendChild(statusRow('加载中…'));
         } else if (node.error) {

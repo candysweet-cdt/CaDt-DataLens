@@ -12,7 +12,7 @@
 // 刻意不提供 run 动作：AI 要验证命令直接走 run_command（full 档直通更快、工具卡更详
 // 细），按条目执行没有独立价值；设置页列表行的「运行」按钮是用户手动验证入口（无审批）。
 //
-// 动作名 2026-11-21 由 get_pre_commands / add_pre_command / update_pre_command /
+// 动作名由 get_pre_commands / add_pre_command / update_pre_command /
 // remove_pre_command 改为 *_lifecycle_hook（旧名保留为静默别名：技能表不再下发，
 // 但老会话/记忆里的调用仍能命中同一分支）。
 import {

@@ -15,7 +15,7 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
             const doc = deps.openBrowserTab(p.url || 'about:blank', p.profileKey || '');
             // 必须等 Go 侧 WebView2 创建完成再返回：否则 AI 拿到 id 立刻 BrowserNavigate，
             // 两个绑定调用在 Go 侧并发排队，导航先到就报「浏览器标签页不存在或未就绪」，
-            // 模型只能重试一次，白烧一轮工具调用（2026-11-16）。失败会原样抛出。
+            // 模型只能重试一次，白烧一轮工具调用。失败会原样抛出。
             if (doc && doc.browserOpenPromise) await doc.browserOpenPromise;
             return {browserTab: {id: doc.id, name: doc.name, url: doc.browserUrl}};
         },

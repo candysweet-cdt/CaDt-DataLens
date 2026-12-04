@@ -2,7 +2,7 @@
 // 删除走 Go 的 PatchDelete：它把 .patch / backup / manifest / meta 送回收站，并从索引里
 // 摘掉该 id 的全部历史行；已应用的补丁删掉后无法再撤销，所以删除前二次确认。
 //
-// 宿主：2026-11-22 起本页是「应用页面」标签页（core/app-pages.js 的 patches），
+// 宿主：本页是「应用页面」标签页（core/app-pages.js 的 patches），
 // 由 mount(root) 在标签页容器里建骨架并绑定。原来的设置 → 开发者 内嵌位置已移除。
 //
 // 现代化重设计：卡片列表 + 状态筛选 + 搜索 + 排序 + 详情抽屉（复用 patch-view 的 diff

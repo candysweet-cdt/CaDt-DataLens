@@ -1,6 +1,6 @@
 // activity-pane.js：操作记录页（docs/unfinished-plans/operation-audit-log.md §6.4）。
 //
-// 宿主：2026-11-22 起本页是「应用页面」标签页（core/app-pages.js 的 activity），
+// 宿主：本页是「应用页面」标签页（core/app-pages.js 的 activity），
 // 由 mount(host) 建骨架并绑定；设置页原内嵌位置已移除，只留两个真·设置项
 // （启用开关 / 保留月数）供 settings-tree 反射。
 //
@@ -18,7 +18,7 @@ export function createActivityPane(deps?: any) {
 
 let hostEl: HTMLElement | null = null;
 
-// 分页状态（2026-11-22 改造：追加式「加载更早记录」→ 真分页）。
+// 分页状态（改造：追加式「加载更早记录」→ 真分页）。
 // 后端 Read 只支持 ts+seq 复合游标、没有 offset：第 N(>1) 页的游标 = 第 N-1 页最后一条，
 // 因此只允许顺序翻页（±1），不做任意跳页。翻过的页缓存在 pages 里，来回翻不重复读文件；
 // 筛选变化 / 刷新 / 改每页条数时整表清空并回到第 1 页。
@@ -203,7 +203,7 @@ function renderActivityList(listEl?: any, entries?: any) {
     listEl.appendChild(frag);
 }
 
-// 整条记录的 JSON 快照：复制按钮用它（2026-11-22 用户要求「复制整条」，而不是只复制参数）。
+// 整条记录的 JSON 快照：复制按钮用它（用户要求「复制整条」，而不是只复制参数）。
 // 字段与「导出 JSON」同源（ts / actor / action / target / detail），额外给一份可读时间，
 // 粘到别处既能直接读、也保留时间戳；内部字段 v / seq 不输出。
 function activityEntryJson(entry?: any) {
@@ -225,7 +225,7 @@ function activityEntryJson(entry?: any) {
 }
 
 // 展开区内容：对象全文 + 参数 JSON 分两段。对象列在窄内容区会被省略号截断，
-// 只靠 hover tooltip 读全文太别扭（2026-11-22 用户反馈），展开后两段都能读。
+// 只靠 hover tooltip 读全文太别扭（用户反馈），展开后两段都能读。
 function buildDetailBody(entry?: any, targetText?: any, detailText?: any) {
     const wrap = document.createElement('div');
     wrap.className = 'act-detail hidden';
@@ -273,14 +273,14 @@ function buildActivityRow(entry?: any) {
     row.append(time, badge, action, target);
 
     const detailText = formatDetail(entry.detail);
-    // 复制钮每行都有（2026-11-22 用户要求：没有参数、对象又短的行也要能复制整条记录）；
+    // 复制钮每行都有（用户要求：没有参数、对象又短的行也要能复制整条记录）；
     // 展开钮只在内容可能被截断时给——有参数，或对象长到基本必然被省略号截断（>32 字符）。
     // 操作按钮包进一个格子（grid 第 5 列），否则详情钮+复制钮各占一列会挤掉对齐：
     // 只有 5 个子元素的行，若直接 append 两个按钮会变成 7 个，复制钮掉到下一行。
     const ops = document.createElement('span');
     ops.className = 'act-ops';
     const copyBtn = copyButton(() => activityEntryJson(entry), {flash: deps.flash, tip: '复制整条记录（JSON）'});
-    // 详情钮**每行都渲染**（2026-11-23 用户要求）：行内结构一致，两个按钮才能在所有行
+    // 详情钮**每行都渲染**（用户要求）：行内结构一致，两个按钮才能在所有行
     // 落在同一列、同一水平位置。内容不会被截断的行把它留成占位（CSS .is-empty 隐形），
     // 既不参与交互也不造成参差——此前「有内容才给详情钮」会让复制钮在有/无详情钮的行
     // 之间左右跳动，窄容器下更明显。

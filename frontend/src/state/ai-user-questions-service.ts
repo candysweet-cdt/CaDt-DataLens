@@ -1,6 +1,6 @@
 // ai-user-questions-service.ts：窗口级「AI 向用户提问」服务（在途请求的唯一所有者）。
 //
-// 为什么要有它（2026-12-04，拆分工作单 B21 / docs/unfinished-plans/ai-panel-after-b20.md）：
+// 为什么要有它（拆分工作单 B21 / docs/unfinished-plans/ai-panel-after-b20.md）：
 // 提问的状态原本散在宿主闭包里——登记表在 approval/pending-requests.ts，计时器、暂停剩余、
 // 超时决策、草稿在 ai-panel.js 与 ai/chat/ai-ask-cards.ts 之间来回转发。于是同一个请求有
 // 四份"当前状态"：表里一条、toolMessage.ask 一份、卡片草稿一份、计时器闭包里的 entry 一份。

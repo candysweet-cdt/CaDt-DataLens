@@ -33,12 +33,12 @@ export function createTerminalSessions(deps: TerminalSessionsDeps) {
 // attachTermSession 注册后按序回放。
 const pendingTermOut = new Map(); // id -> {buf, at}
 // popoutLabels：弹出期间记住页签名（含用户自定义名），接回时原样恢复——
-// 否则接回按 shell 名重起标签，「本地」会变成「PowerShell 7」（2026-11-21 用户实测）。
+// 否则接回按 shell 名重起标签，「本地」会变成「PowerShell 7」（用户实测）。
 const popoutLabels = new Map(); // id -> {label, custom}
 const PENDING_TERM_OUT_MAX = 256 * 1024;
 // 广播兜底缓冲是**短命**的：owner 登记竞态期（Go 回退广播）每个窗口都会收到
 // 非，己会话的输出并暂存——该 id 永远不会被本窗口 attach，条目必须过期丢弃，
-// 否则弹几次终端就攒一份永不释放（2026-11-21 审查 P2-1）。
+// 否则弹几次终端就攒一份永不释放。
 const PENDING_TERM_OUT_TTL = 30 * 1000;
 const PENDING_TERM_OUT_MAX_KEYS = 8;
 

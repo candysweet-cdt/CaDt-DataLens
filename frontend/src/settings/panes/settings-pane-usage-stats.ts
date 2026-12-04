@@ -51,7 +51,7 @@ const LOG_TIPS = {
 };
 
 export function createSettingsPaneUsageStats(deps?: any) {
-    // 宿主：2026-11-22 起本页是「应用页面」标签页（core/app-pages.js 的 usage-stats），
+    // 宿主：本页是「应用页面」标签页（core/app-pages.js 的 usage-stats），
     // 由 mount(host) 在标签页容器里建骨架；设置页原内嵌位置已移除。
     // hostEl 为空时回落到旧的固定 id（保留给 dev mock 与将来的多宿主）。
     let hostEl: HTMLElement | null = null;

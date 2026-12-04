@@ -653,7 +653,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
         bar.setAttribute('role', 'separator');
         bar.setAttribute('aria-orientation', 'vertical');
         // hover/拖动「提交列 | 详情」分割条时，让头部那段静态竖线同步高亮，
-        // 否则 body 里拖动条变蓝、头部线仍是灰色，视觉上断成两截（2026-11-21 修复）。
+        // 否则 body 里拖动条变蓝、头部线仍是灰色，视觉上断成两截。
         // refs 那条分割条在头部没有对应竖线，不联动。
         /** @param {boolean} on */
         const syncHeadLine = (on: boolean) => {
@@ -1385,7 +1385,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
         if (!box) return;
         // fillFiles / fillBody 必须先声明再用：缓存命中路径（再次点同一提交）在首个 await
         // 之前就同步调用它们，声明放后面会踩 const TDZ（Cannot access 'fillFiles' before
-        // initialization → 未处理的 Promise 拒绝，2026-11-20 实测）。
+        // initialization → 未处理的 Promise 拒绝）。
         /** @param {GitGraphFileChange[]} files */
         const fillFiles = (files: GitGraphFileChange[]) => {
             title.textContent = '本次变动（' + files.length + '）';

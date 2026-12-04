@@ -298,7 +298,7 @@ function actRel(path: string): string {
 
 let lastSettingsSnapshot: Record<string, unknown> | null = null;
 
-// 跨窗口设置同步（2026-11-22）：本窗口 applySettings 写完 localStorage 后广播 settings-changed；
+// 跨窗口设置同步：本窗口 applySettings 写完 localStorage 后广播 settings-changed；
 // 收到别的窗口的广播时置 applyingRemote=true，原地合并内存 + 重绘，但不再广播（防环）。
 // 布局键（PER_WINDOW_LAYOUT_KEYS）每窗口独立：广播仍带全量快照，但接收方合并前剥掉——
 // 点侧边栏图标只属于当前窗口，不该镜像到别的窗口。
@@ -810,7 +810,7 @@ if (elsDialogs.settings) {
     });
     const {refreshThemeSelects, keyStyleSelect} = {refreshThemeSelects: settingsDropdowns.refreshThemeSelects, keyStyleSelect: settingsDropdowns.keyStyleSelect()};
     // init() 不能在这里调：它会经 refreshThemeSelects → currentCodeStyle 读到下方 settingsTheme
-    // 的解构结果，放在这里就是 TDZ（2026-12-01 实测启动即崩）。移到 settingsTheme 之后。
+    // 的解构结果，放在这里就是 TDZ。移到 settingsTheme 之后。
 
     // 系统集成与关于版本（settings-integration.ts）：版本号缓存随实现一起搬走
     const settingsIntegration = createSettingsIntegration({

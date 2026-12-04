@@ -62,7 +62,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
         }
     } catch (e) {}
 
-    // 2026-11-21 命名迁移：preCommands / preCommandsEnabled → lifecycleHooks / lifecycleHooksEnabled
+    // 命名迁移：preCommands / preCommandsEnabled → lifecycleHooks / lifecycleHooksEnabled
     // （旧名 pre-command 只表达「前置命令」，与 9 个生命周期事件不符）。只在旧键存在时搬一次，
     // 已写新键的配置不被覆盖；旧键一律删除，避免两套字段长期并存。
     if (Object.prototype.hasOwnProperty.call(s, 'preCommands')) {
@@ -79,7 +79,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.newFileMenu = deps.normalizeNewFileMenu(s.newFileMenu);
     // 临时草稿的默认扩展名：非法的旧值（含手工改坏的 localStorage）回落到 .md
     s.scratchExt = normalizeScratchExt(s.scratchExt);
-    // 2026-11-16 主题体系重构：旧版 9 套界面主题降级为代码主题 —— 迁移成 深色/浅色
+    // 主题体系重构：旧版 9 套界面主题降级为代码主题 —— 迁移成 深色/浅色
     // UI 主题 + 对应代码主题（映射单一来源 code-styles.js，index.html 启动脚本有同表副本）；
     // 未知主题（可能是已卸载插件注册的）先保留，等插件加载后 CSS 生效
     const legacyThemeMigration = migrateLegacyTheme(s.theme, s.codeStyle);
@@ -98,7 +98,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     if (!deps.cjkFonts.some((f) => f.id === s.editorCjkFont)) s.editorCjkFont = 'auto';
     s.autoSave = !!s.autoSave;
     // openMode 仅支持 tab：「一个文件一个窗口」在 v3 一进程多窗口下会造成同工作区
-    // 双开，轻量查看窗评估前禁用（2026-11-21 用户裁定）；旧配置里的 window 值回落。
+    // 双开，轻量查看窗评估前禁用（用户裁定）；旧配置里的 window 值回落。
     s.openMode = 'tab';
     // 关闭行为（ask 每次询问 / exit 直接退出 / tray 最小化到托盘）：非法值回落退出——藏窗口是不可见的坑，
     // 宁可退出也不要让用户找不到程序。真相在后端 config.json（见 SetCloseAction）。
@@ -179,7 +179,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiSendKey = s.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
     // 长文本粘贴模式（两档，非法值含存量 collapse 回落 off）
     s.aiLongPaste = ['off', 'attachment'].includes(s.aiLongPaste) ? s.aiLongPaste : 'off';
-    // 2026-11-25 出厂字号调整（编辑器 13 → 15、聊天 13 → 14）：存量配置里仍停在旧出厂值的各跟一次，
+    // 出厂字号调整（编辑器 13 → 15、聊天 13 → 14）：存量配置里仍停在旧出厂值的各跟一次，
     // 用户显式选过别的值不动；迁移只跑一次（flag 落进 localStorage，之后不再干预）。
     if (s.fontDefaults15Migrated !== true) {
         if (Number(s.editorFont) === 13) s.editorFont = 15;

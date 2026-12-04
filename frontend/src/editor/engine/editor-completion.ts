@@ -230,7 +230,7 @@ export function refreshCompletionSettings(entries: any, settings: any) {
     }
 }
 
-// ── 弹层重建存活（2026-11-29 实机反馈）──
+// ── 弹层重建存活 ──
 // renderEditorLayout 整段重建（textContent='' 把 pane 摘除插回）会让 Ace 隐藏 textarea 瞬时
 // blur——bundle completer 的 blurListener 见 blur 即把弹层永久 detach：保存/自动保存/后台重绘
 // 一到，弹层必没（旧失焦修复只把焦点抢回来，打字恢复但弹层在那一瞬已经没了）。

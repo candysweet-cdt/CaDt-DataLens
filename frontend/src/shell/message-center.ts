@@ -41,7 +41,7 @@ export function createMessageCenter(ctx: any) {
     // toast 图标 18px（.app-toast-icon 无 svg 尺寸规则，显式尺寸保持撑满）；面板行 CSS 统一 13px 覆盖
     const kindIcon = (kind: any) => iconSvg((KIND_ICONS as Record<string, string>)[kind] || (KIND_ICONS as Record<string, string>).info, 18);
 
-    // 历史遗留：2026-11-17 之前每轮结束都记一条「AI 任务完成」（标题固定），一轮一条会把列表刷成流水账。
+    // 历史遗留：早期每轮结束都记一条「AI 任务完成」（标题固定），一轮一条会把列表刷成流水账。
     // 口径已改（完成不进消息中心，见 ai/core/ai-notify-policy.js），读取时把这类旧条目一次性剔掉，
     // 免得改完之后列表里还留着上百行旧流水。只认「success + 标题完全相同」，
     // notify_send 发的自定义标题消息（哪怕内容与完成有关）一律保留。

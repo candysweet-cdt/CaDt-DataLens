@@ -87,7 +87,7 @@ export function createSettingsWindow(deps: SettingsWindowDeps) {
         }
     }
 
-    // 置顶值未变就不调用运行时（2026-11-22）：applySettings 是高频出口（侧边栏切换、跨窗口
+    // 置顶值未变就不调用运行时：applySettings 是高频出口（侧边栏切换、跨窗口
     // settings-changed 同步与发送方回声都会触发），而 Wails 的 SetAlwaysOnTop 落到
     // SetWindowPos(HWND_TOPMOST/NOTOPMOST, 无 SWP_NOACTIVATE/NOZORDER) 时会把窗口无条件提到
     // 本档 Z 序最顶——值没变也一样（win32 实测，非 MSDN 文档语义）。不设防的话，任何窗口点

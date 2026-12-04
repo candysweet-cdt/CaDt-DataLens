@@ -413,7 +413,7 @@ function openFindBar() {
     });
     // 活动栏高亮：index.html 里没有 id="ab-search" 的元素（历史上也没建过），
     // 这里不判空会在 Ctrl+F 时抛 TypeError —— 查找条刚显示出来就中断，
-    // 输入框不聚焦、runFind 不执行（2026-12-01 smoke 测试实测）。
+    // 输入框不聚焦、runFind 不执行。
     if (deps.els.abSearch) deps.els.abSearch.classList.add('active');
     const selected = selectedFindText();
     if (selected && selected.length <= 200 && !/[\r\n]/.test(selected)) {

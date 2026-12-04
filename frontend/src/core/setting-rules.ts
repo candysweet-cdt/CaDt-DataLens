@@ -29,5 +29,5 @@ export const APP_SETTING_RULES = {
     aiPanelWidth: {type: 'number', min: 280, max: 2000},
     // 面板显示形态（aiFloatMode：停靠/全屏/悬浮）与停靠侧（aiPanelSide）**故意不在白名单**：
     // 布局形态只能由用户手动切（面板 [...] 菜单 / 设置页 / 视图菜单），AI 与任何自动化都不得改
-    // （2026-11-17 用户硬规则；别为了「顺手」把 aiPanelSide 加回来）。
+    // （用户硬规则；别为了「顺手」把 aiPanelSide 加回来）。
 };

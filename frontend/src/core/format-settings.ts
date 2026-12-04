@@ -126,7 +126,7 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiShowEveryTurnMeta: false,
         aiContextSlim: true,
         // 认知索引（可选启用，默认关）：显式播种让 get_settings 能看到键——技能表教模型
-        // 用 get_settings 查当前状态，缺省不存在会被误读成「版本不支持」（2026-11-22 审查）
+        // 用 get_settings 查当前状态，缺省不存在会被误读成「版本不支持」。
         aiCognition: false,
         // 多会话编排默认策略（审批卡可逐次覆盖；模型白名单是单次授权，不做全局设置）。
         orchMaxParallel: 2,

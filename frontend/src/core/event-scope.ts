@@ -57,7 +57,7 @@ export const EVENT_SCOPES = Object.freeze({
     'orchestration-audit': 'workspace',
     // 注意：resource-changed 目前实际以 onApp 全窗广播消费（watch.Emit 未带 sender，
     // onResource 的 owns 谓词通道已建未接）——消费端有 kind/租约幂等兜底。改接线前
-    // 先给 Go 侧 watch 事件带上归属，不要只动这张表（2026-11-21 审查 P2-4）。
+    // 先给 Go 侧 watch 事件带上归属，不要只动这张表。
     'resource-changed': 'resource',
 
     // 窗口控制命令

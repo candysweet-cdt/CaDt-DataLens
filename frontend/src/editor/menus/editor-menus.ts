@@ -249,8 +249,7 @@ function showEditorMenu(x: any, y: any) {
     const runSupported = !!deps.runController && !readonly &&
         deps.runController.isSupported({name: deps.file.name, path: deps.file.path});
     deps.ctxMenu.open([
-        // 撤销/重做不放右键菜单（2026-11-18 既定原则：菜单只留操作，撤销走 Ctrl+Z/Y）；
-        // 2026-11-29 由文件树推广到编辑区与输入框右键菜单。
+        // 撤销/重做不放右键菜单（既定原则：菜单只留操作，撤销走 Ctrl+Z/Y）。
         {label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: !editable || readonly, action: ctxCut},
         {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !editable, action: ctxCopy},
         {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', disabled: !editable || readonly, action: ctxPaste},

@@ -1,4 +1,4 @@
-// settings-sync.js：跨窗口设置同步的纯逻辑（2026-11-22）。
+// settings-sync.js：跨窗口设置同步的纯逻辑。
 // 背景：设置存在共享 localStorage，但每个窗口只在启动时读一次到内存 settings 对象；
 // 任一窗口改设置后，其他窗口的内存副本不刷新，导致设置页 / 认知索引开关显示旧值。
 // 修复：写入方广播全量快照（settings-changed），接收方把快照**原地合并**进现有 settings 对象。
@@ -63,7 +63,7 @@ export function mergeSettingsInto(target: Record<string, unknown>, snapshot: unk
 // 描述**用户偏好与数据**的键（字体、主题、行为开关、配置表）→ 全局同步。
 // 点侧边栏 icon、拖侧栏/终端宽度、切 AI 面板形态、进写作模式、置顶窗口、选运行配置这类操作
 // 只属于当前窗口，镜像到别的窗口既没有意义，又会触发对端全量 applySettings 重绘。
-// AI 面板形态/停靠侧（aiFloatMode / aiPanelSide）按 2026-11-17 硬规则本来就是「只能用户手动切」
+// AI 面板形态/停靠侧（aiFloatMode / aiPanelSide）按用户硬规则本来就是「只能用户手动切」
 // 的窗口级状态，同理不跨窗；runActiveProfile 决定标题栏 ▶ 跑哪个配置，镜像过去会让 B 窗跑 A 窗
 // 选中的配置（绑定文件还是 A 的路径）。localStorage 仍是共享单槽：重启后取最后写入者的值——
 // 与引入同步之前的行为一致。
