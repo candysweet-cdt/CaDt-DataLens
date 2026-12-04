@@ -449,7 +449,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 显式传流）；归档侧车分页搬进 session/ai-archive-pages.ts，并发读同一页共享在途 Promise。
 // 7,763 → 7,761（2026-12-04 B46）：request_desktop_control 改走权限动作模块的唯一写口
 // （原先面板直写 desktopEnabled，绕过落盘 / 跨窗广播 / 胶囊刷新）。
-const PANEL_BASELINE_LINES = 7761;
+// 7,761 → 7,693（2026-12-04 B47）：空态与拒载卡搬进 chat/ai-chat-placeholders.ts，
+// 两种失败状态下给哪个自救出口第一次有了行为测试。
+// 7,693 → 7,714：恢复上一批范围替换误删的三样——archivePages 工厂、ensureArchivedSidecar
+// 转发、AI_ARCHIVE_SIDECAR_PAGE 常量（typecheck 不查 .js，smoke 抓到，已修）。
+const PANEL_BASELINE_LINES = 7714;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

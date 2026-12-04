@@ -58,6 +58,7 @@ import {createAIPlanIo} from './session/ai-plan-io.ts';
 import {createAIConfigBoot} from './config/ai-config-boot.ts';
 import {createAISessionVirgin} from './session/ai-session-virgin.ts';
 import {createAIArchivePages} from './session/ai-archive-pages.ts';
+import {createAIChatPlaceholders} from './chat/ai-chat-placeholders.ts';
 // 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
 import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
@@ -2226,45 +2227,27 @@ export function createAIPanel(options) {
         return wake.genDone(job);
     }
 
+    // 空态与拒载卡片归 chat/ai-chat-placeholders.ts（B47）：纯 DOM 构造，给定状态返回子树。
+    // 两个同名函数是提升转发（调用点在渲染路径里，按名取用）。
+    const chatPlaceholders = createAIChatPlaceholders({
+        dom: {create: (tag) => document.createElement(tag)},
+        ui: {openSettings: (pane) => openSettings(pane), assistantName: () => assistantName()},
+        recovery: {
+            retryTidy: (session) => sessionReload.retryTidy(session),
+            forceLoad: (session) => sessionReload.forceLoad(session),
+        },
+    });
+
     function emptyState(kind) {
-        const box = document.createElement('div');
-        box.className = 'ai-empty';
-        if (kind === 'no-profile') {
-            const title = document.createElement('strong');
-            title.textContent = '尚未配置 AI';
-            const text = document.createElement('span');
-            text.textContent = '未配置模型';
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'dlg-btn primary';
-            button.textContent = '打开 AI 设置';
-            button.addEventListener('click', () => openSettings('models'));
-            box.append(title, text, button);
-        } else {
-            // 看板娘默认形象（costume-midautumn，512px WebP 仅 20KB）。data-default-src
-            // 记录内置默认图，mascot-wardrobe 插件据此做点击换装与恢复。
-            const mascot = document.createElement('img');
-            mascot.className = 'ai-empty-mascot';
-            mascot.src = '/brand/mascot-empty.webp';
-            mascot.alt = '';
-            mascot.draggable = false;
-            mascot.dataset.defaultSrc = mascot.src;
-            const title = document.createElement('strong');
-            title.textContent = '开始新的对话';
-            const text = document.createElement('span');
-            // 空态副标题带助手名：克制、不随回复风格加梗（默认名时即「甜澄在这儿 · 输入问题开始对话」）
-            text.textContent = assistantName() + '在这儿 · 输入问题开始对话';
-            box.append(mascot, title, text);
-        }
-        return box;
+        return chatPlaceholders.emptyState(kind);
     }
-
-
-    // 侧车归档分页加载：归档卡展开时按页读回（cache 缺失时先载首页再重绘）。
-    const AI_ARCHIVE_SIDECAR_PAGE = 100;
 
     // 归档分页的缓存与读取归 session/ai-archive-pages.ts（B45）：同一页的并发调用共享在途
     // Promise——原先第二个调用会拿到「loading 且 0 条」的空快照，调用方据此以为没读到东西。
+    // （B47 曾误删：它恰好在两个占位块之间，恢复时改放在拒载卡之前。）
+    // 归档侧车每页条数（vacuum 后正文只存 sidecar，「更多」按钮就地追加）。
+    const AI_ARCHIVE_SIDECAR_PAGE = 100;
+
     const archivePages = createAIArchivePages({
         readPage: (id, offset, limit) => sessionStore.readArchivePage(id, offset, limit),
         pageSize: AI_ARCHIVE_SIDECAR_PAGE,
@@ -2280,38 +2263,8 @@ export function createAIPanel(options) {
         return archivePages.ensure(session);
     }
 
-    // 拒载卡片（方案 §5.4）：「重试整理」与「临时加载」两个自救出口。
     function renderLoadFailureCard(session) {
-        const box = document.createElement('div');
-        box.className = 'ai-empty';
-        const title = document.createElement('strong');
-        const detail = document.createElement('div');
-        detail.className = 'ai-note';
-        const buttons = document.createElement('div');
-        buttons.style.marginTop = '10px';
-        buttons.style.display = 'flex';
-        buttons.style.gap = '8px';
-        buttons.style.justifyContent = 'center';
-        const addBtn = (label, handler, primary) => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'dlg-btn' + (primary ? ' primary' : '');
-            btn.textContent = label;
-            btn.addEventListener('click', handler);
-            buttons.appendChild(btn);
-        };
-        if (session._tidyFailed) {
-            title.textContent = '会话正文超限，自动整理未完成';
-            detail.textContent = String(session._loadError || '');
-            addBtn('重试整理', () => sessionReload.retryTidy(session), true);
-        } else if (session._liveDominant) {
-            title.textContent = '会话当前消息（live 段）本身超过加载上限';
-            detail.textContent = '自动整理已完成，但未压缩的当前消息仍然过大（通常意味着上下文压缩长期被关闭）。' +
-                '可以临时整份载入（体积越大越慢），载入后执行 /compact 即可回归常态。';
-            addBtn('临时加载', () => sessionReload.forceLoad(session), true);
-        }
-        box.append(title, detail, buttons);
-        return box;
+        return chatPlaceholders.loadFailureCard(session);
     }
 
     // toast 出口收敛（onTidy 回调与重试整理共用同一文案与 key 去重）。
