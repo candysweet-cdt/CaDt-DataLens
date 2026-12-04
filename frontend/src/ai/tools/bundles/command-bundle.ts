@@ -19,60 +19,125 @@ import {formatTerminalList, formatTerminalRead, terminalSendLabel} from '../ai-t
 import {evaluatePermissionRules} from '../../security/ai-permissions.ts';
 import type {AIUiPort} from '../../core/ai-ui-port.ts';
 
+// backend.d.ts 里命令族返回仍是 unknown 档（Go 结构体未解析）；按本模块实际消费字段覆盖签名
+// （口径同 ai-worktree.ts 的 WorktreeBackend）。字段名以绑定 JSON 为准。
+type AICommandJobStatusLike = {
+    cursor?: number;
+    state?: string;
+    command?: string;
+    code?: number;
+    durationMs?: number;
+    truncated?: boolean;
+    sandboxDenied?: boolean;
+    output?: string;
+};
+type AICommandJobStartLike = {
+    jobId: string;
+    shell?: string;
+    sandboxMode?: string;
+    enforcement?: string;
+};
+type AIShellCommandResultLike = {
+    sandboxMode?: string;
+    sandboxDenied?: boolean;
+    durationMs?: number;
+    code?: number;
+    shell?: string;
+    timedOut?: boolean;
+    stdout?: string;
+    stderr?: string;
+    enforcement?: string;
+};
+type CommandBackend = Omit<import('../../../types/backend').Backend,
+    'AICommandStart' | 'AICommandStartConfined' | 'AICommandStatus' | 'AICommandStop' |
+    'AIRunShellCommand' | 'AIRunShellCommandConfined' | 'TermRead'> & {
+    // Go 绑定失败以 reject 表达，resolve 侧必是状态对象（不是 null）。
+    AICommandStart: (command: string, cwd: string, shell: string) => Promise<AICommandJobStartLike>;
+    AICommandStartConfined: (command: string, cwd: string, mode: string, workspaceRoot: string, shell: string) => Promise<AICommandJobStartLike>;
+    AICommandStatus: (jobId: string, since: number) => Promise<AICommandJobStatusLike>;
+    AICommandStop: (jobId: string) => Promise<AICommandJobStatusLike>;
+    AIRunShellCommand: (command: string, cwd: string, timeoutMs: number, runId: string, shell: string) => Promise<AIShellCommandResultLike>;
+    AIRunShellCommandConfined: (command: string, cwd: string, timeoutMs: number, runId: string, mode: string, workspaceRoot: string, shell: string) => Promise<AIShellCommandResultLike>;
+    TermRead: (id: string, maxChars: number) => Promise<{exited?: unknown; exitCode?: unknown; text?: unknown; truncated?: unknown} | null>;
+};
+
+/** 命令审批决定（run_command / background_command / terminal 共用）。 */
+type CommandApprovalDecision = {approved: boolean; denied?: boolean; cancelled?: boolean; rule?: string};
+
+/** 子代理沙箱策略（subSandboxPolicy 的产物；null = 主会话）。 */
+type SandboxPolicyLike = {mode: string; workspaceRoot: string};
+
+/** wipe-guard 实例的最小消费面（preCommand 取基线 / postCommand 对比）。 */
+type WipeGuardLike = {
+    preCommand: (root: unknown) => Promise<unknown>;
+    postCommand: (snapshot: unknown) => Promise<unknown>;
+};
+
+/** 内置终端宿主（ConPTY 持久会话；null = 当前版本不支持）。 */
+type TerminalHostLike = {
+    list: () => unknown;
+    open: (shell: string, opts: {sessionId: string}) => {id: string; shell: string} | Promise<{id: string; shell: string}>;
+    send: (id: string, text: string) => unknown;
+    close: (id: string) => unknown;
+};
+
 export type CommandBundleDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
     /** 后端绑定（AICommandStatus / AICommandStop 等）。 */
-    backend: any;
+    backend: CommandBackend;
     /** 后台作业登记与增量游标（作业索引由 subagents 自持，宿主只写不读）。 */
     jobs: {
         /** 作业登记项（归属校验用；没有该作业返回 undefined）。 */
-        ownerOf: (jobId: string) => any;
+        ownerOf: (jobId: string) => {rootSessionId?: string} | null | undefined;
         /** 会话 → 任务树根 id（归属校验用）。 */
-        rootSessionIdOf: (session: any) => string;
+        rootSessionIdOf: (session: unknown) => string;
         /** 读增量游标（0 = 从头读）。 */
         readCursor: (jobId: string) => number;
         /** 写回增量游标（下一次 check_command 只读增量）。 */
         writeCursor: (jobId: string, cursor: number) => void;
         /** 登记后台作业。 */
-        register: (jobId: string, entry: any) => void;
+        register: (jobId: string, entry: Record<string, unknown>) => void;
     };
     /** 后台作业的界面与实时输出。 */
     bgLive: {
         /** 后台作业卡片状态同步。 */
-        syncCard: (jobId: string, st: any) => void;
+        syncCard: (jobId: string, st: unknown) => void;
         /** 追加实时输出。 */
-        append: (session: any, toolMessage: any, kind: string, data: any) => void;
+        append: (session: unknown, toolMessage: unknown, kind: string, data: unknown) => void;
         /** 结束时收口。 */
-        finish: (jobId: string, code: any, opts: any) => void;
+        finish: (jobId: string, code: unknown, opts: {wake?: boolean}) => void;
         /** 提示有后台活动（状态灯）。 */
         notifyActivity: () => void;
-        /** 实时输出订阅（cmd-out 广播）。 */
-        output: any;
+        /** 实时输出订阅（cmd-out 广播）；缺省 = 宿主未接线。 */
+        output?: (jobId: string, handlers: {
+            onOut: (data: unknown) => void;
+            onErr: (data: unknown) => void;
+            onExit: (code: unknown) => void;
+        }) => void;
     };
     /** 沙箱：工作目录、作用域根、策略。 */
     sandbox: {
         /** 命令的工作目录（会话根优先，显式 cwd 覆盖）。 */
-        cwdOf: (session: any, cwd: any) => string;
+        cwdOf: (session: unknown, cwd: unknown) => string;
         /** 会话根（沙箱写根与 wipe-guard 基线都用它）。 */
-        scopeRoot: (session: any) => string;
+        scopeRoot: (session: unknown) => string;
         /** 子代理沙箱策略（null = 主会话，走审批链）。 */
-        policy: (session: any, root: string) => any;
+        policy: (session: unknown, root: string) => SandboxPolicyLike | null;
     };
     /** 审批链。 */
     approval: {
         /** 项目权限规则（deny 短路）。 */
-        projectRules: (force: boolean) => Promise<any>;
+        projectRules: (force: boolean) => Promise<Parameters<typeof evaluatePermissionRules>[0]>;
         /** 命令审批（主会话）。 */
-        approve: (...args: any[]) => Promise<any>;
+        approve: (session: unknown, toolMessage: unknown, command: string, cwd: string, tool: string, shell?: string) => Promise<CommandApprovalDecision>;
         /** await 期间用户按了停止 → 不许再拉起进程。 */
-        halted: (toolMessage: any) => boolean;
+        halted: (toolMessage: unknown) => boolean;
         /** 审批结果落盘（长期放行规则）。 */
-        persistMutation: (session: any, toolMessage: any) => void;
+        persistMutation: (session: unknown, toolMessage: unknown) => void;
     };
     /** wipe-guard 实例（可能为空）。 */
-    wipeguard: () => any;
-    /** 工具卡刷新。 */
+    wipeguard: () => WipeGuardLike | null;
     /** shell 常量与终端宿主。 */
     shell: {
         timeoutMaxMs: number;
@@ -80,7 +145,7 @@ export type CommandBundleDeps = {
         /** 命令 runId 序号（toolCallId 缺失时兜底）。 */
         nextRunSeq: () => number;
         /** 内置终端宿主（null = 当前版本不支持）。 */
-        terminalHostOf: () => any;
+        terminalHostOf: () => TerminalHostLike | null;
     };
 };
 
@@ -185,7 +250,8 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             if (deps.approval.halted(ctx.toolMessage)) return '用户已停止生成，命令未启动。';
             // wipe-guard 指纹保底：后台命令只取「前」基线（进程存活期间 / 结束后的变化由 watcher 覆盖）。
             // 根同 run_command：会话根（harness 下窗口根为空，传窗口根会让基线根本取不到）。
-            if (deps.wipeguard()) await deps.wipeguard().preCommand(deps.sandbox.scopeRoot(ctx.session));
+            const wipeguardBg = deps.wipeguard();
+            if (wipeguardBg) await wipeguardBg.preCommand(deps.sandbox.scopeRoot(ctx.session));
             ctx.toolMessage.status = 'running';
             ctx.toolMessage.content = '正在启动…';
             deps.ui.refreshToolWrap(ctx.session, ctx.toolMessage);
@@ -341,7 +407,8 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             // wipe-guard 指纹保底（方案 §5.3）：命令前后各取一次，大范围消失立刻判 critical。
             // 判定单一来源在 Go（WipeGuardCompare）；主信号仍是 watcher（存活的子进程只有它看得见）。
             // 根取会话根（不是窗口根）：harness 下窗口根为空，传窗口根等于整条兜底静默关闭。
-            const wgFpBefore = deps.wipeguard() ? await deps.wipeguard().preCommand(deps.sandbox.scopeRoot(ctx.session)) : null;
+            const wipeguardRun = deps.wipeguard();
+            const wgFpBefore = wipeguardRun ? await wipeguardRun.preCommand(deps.sandbox.scopeRoot(ctx.session)) : null;
             ctx.toolMessage.status = 'running';
             ctx.toolMessage.content = '执行中…';
             // runId 注册到 Go 取消注册表：用户停止会话时按 id 杀进程树（AIStopShellRun）
@@ -381,7 +448,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             if (result && result.sandboxDenied) ctx.toolMessage.activityStatus = 'sandbox-denied';
             // 卡片头部耗时徽标：Go 回传的 durationMs 暂存在消息上（随 JSONL 落盘，重启重放后
             // 徽标仍在）；模型可见文本里的「用时 X ms」保持精确毫秒，不改口径。
-            if (result && Number.isFinite(result.durationMs)) ctx.toolMessage.durationMs = Math.max(0, Math.round(result.durationMs));
+            if (result && result.durationMs != null && Number.isFinite(result.durationMs)) ctx.toolMessage.durationMs = Math.max(0, Math.round(result.durationMs));
             const clip = (text: any) => {
                 const value = aiTextOf(text).replace(/\r\n/g, '\n').trimEnd();
                 return value.length > 16000 ? value.slice(0, 16000) + '\n…（输出已截断）' : value;
@@ -409,7 +476,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             // wipe-guard：命令结束做前后指纹对比（早退路径交给 watcher 覆盖）。
             // 用 postCommand 的新形式（只传快照）：根取自快照本身，换手期间调用方现取的根
             // 已经变了也不会跨仓库比较（方案 §4.9.7 F3）。
-            if (deps.wipeguard()) await deps.wipeguard().postCommand(wgFpBefore);
+            if (wipeguardRun) await wipeguardRun.postCommand(wgFpBefore);
             return lines.join('\n');
         },
         stop_command: async (input: any, ctx: any) => {
