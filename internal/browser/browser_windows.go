@@ -77,10 +77,7 @@ var (
 	browserHostErr   error
 )
 
-// browserInitCOM 在当前线程把 COM 公寓初始化为 STA（WebView2 的硬要求）。
-// Go 的 OS 线程会被复用：系统通知等库可能已在线程上残留 MTA 初始化（RoInitialize），
-// 此时 CoInitializeEx(STA) 返回 RPC_E_CHANGED_MODE。宿主线程已经 LockOSThread 独占，
-// 这里把残留的 MTA 初始化逐个撤销后重试 STA。
+// browserInitCOM 在当前线程把 COM 公寓初始化为 STA（WebView2 的硬要求）。Go 的 OS 线程会被复用：系统通知等库可能已在线程上残留 MTA 初始化（RoInitialize），此时 CoInitializeEx(STA) 返回 RPC_E_CHANGED_MODE。宿主线程已经 LockOSThread 独占，这里把残留的 MTA 初始化逐个撤销后重试 STA。
 func browserInitCOM() error {
 	for attempt := 0; attempt < 8; attempt++ {
 		hr, _, _ := procBrowserCoInitializeEx.Call(0, 2) // COINIT_APARTMENTTHREADED
@@ -155,7 +152,7 @@ func browserHostLoop() {
 	close(browserHostReady)
 
 	// COM STA 标准泵：MsgWaitForMultipleObjects + PeekMessage（阻塞 GetMessage 下
-	// WebView2 的回调派发会异常终止进程，见 2026-11-11 调试记录）
+	// WebView2 的回调派发会异常终止进程，见调试记录）
 	var msg browserMsg
 	for {
 		for {
@@ -240,10 +237,7 @@ type browserInstance struct {
 	canGoFwd   bool
 	loading    bool
 	visible    bool
-	// 固定视口（与页面缩放）运行态，均只在宿主线程读写：
-	// vpWidth/vpHeight 为页面 CSS 视口，0 表示自适应；physWidth/physHeight 是最近
-	// 一次摆位的物理尺寸，导航后要按它重放缩放；zoom 是当前生效的 ZoomFactor
-	// （0 表示还没设过——页面缩放恒 > 0，用它当哨兵即可）。
+	// 固定视口（与页面缩放）运行态，均只在宿主线程读写：vpWidth/vpHeight 为页面 CSS 视口，0 表示自适应；physWidth/physHeight 是最近一次摆位的物理尺寸，导航后要按它重放缩放；zoom 是当前生效的 ZoomFactor（0 表示还没设过——页面缩放恒 > 0，用它当哨兵即可）。
 	vpWidth    int
 	vpHeight   int
 	physWidth  int
@@ -305,20 +299,14 @@ func browserRaiseControl(inst *browserInstance) {
 		browserSwpNoMove|browserSwpNoSize|browserSwpNoActivate)
 }
 
-// BrowserEnsureZ z 序幂等自检：主 WebView 重建/重排控件窗口时会重新抢占子窗口
-// z 顶，把内嵌控件盖回下面——用户看到内容区「黑屏」，点一下（触发重新同步 /
-// 一次 SetBounds）才恢复（2026-11-14 实测）。前端 250ms 兜底轮询无条件调用本方法；
-// 控件已在 z 顶（或上方只有隐藏兄弟）时零副作用。
+// BrowserEnsureZ z 序幂等自检：主 WebView 重建/重排控件窗口时会重新抢占子窗口 z 顶，把内嵌控件盖回下面——用户看到内容区「黑屏」，点一下（触发重新同步 / 一次 SetBounds）才恢复（实测）。前端 250ms 兜底轮询无条件调用本方法；控件已在 z 顶（或上方只有隐藏兄弟）时零副作用。
 func (h *Host) BrowserEnsureZ(id string) error {
 	jobErr := browserHostRun(func() {
 		inst := browserGet(id)
 		if inst == nil || inst.hwndCtl == 0 || !inst.visible {
 			return
 		}
-		// 沿 GW_HWNDPREV 往 z 序**上方**找：上方还有可见兄弟（主 WebView 抢回了 z 顶）
-		// 才提顶。方向必须是 PREV——GW_HWNDNEXT 是往下方走，控件被压到最底时
-		// GetWindow 立刻返回 0，上一版据此判成「已在最顶」，自愈其实一次都没提过顶
-		// （2026-11-15 复查：症状复发即此故）。
+		// 沿 GW_HWNDPREV 往 z 序**上方**找：上方还有可见兄弟（主 WebView 抢回了 z 顶）才提顶。方向必须是 PREV——GW_HWNDNEXT 是往下方走，控件被压到最底时 GetWindow 立刻返回 0，上一版据此判成「已在最顶」，自愈其实一次都没提过顶（复查：症状复发即此故）。
 		for h := inst.hwndCtl; ; {
 			above, _, _ := procBrowserGetWindow.Call(h, browserGwHwndPrev)
 			if above == 0 {
@@ -334,14 +322,10 @@ func (h *Host) BrowserEnsureZ(id string) error {
 	return jobErr
 }
 
-// browserParentHWND 是测试替换点：非 nil 时优先返回它；生产路径保持 nil，
-// 兜底解析走 Deps.FindParent（2026-12-01 起不再读包级钩子）。
+// browserParentHWND 是测试替换点：非 nil 时优先返回它；生产路径保持 nil，兜底解析走 Deps.FindParent（不再读包级钩子）。
 var browserParentHWND func() uintptr
 
-// browserParentFor 解析浏览器控件的宿主父窗口：优先绑定调用方窗口（v3 一进程
-// 多窗口，控件归属发起它的窗口——此前按 Z 序找「第一个 WailsWebviewWindow」，
-// 永远挂上当前最前台的窗口，后台窗口的浏览器就渲染到前台去了）；拿不到
-// （测试 / 非绑定路径）回退 FindParent。
+// browserParentFor 解析浏览器控件的宿主父窗口：优先绑定调用方窗口（v3 一进程多窗口，控件归属发起它的窗口——此前按 Z 序找「第一个 WailsWebviewWindow」，永远挂上当前最前台的窗口，后台窗口的浏览器就渲染到前台去了）；拿不到（测试 / 非绑定路径）回退 FindParent。
 func (h *Host) parentFor(ctx context.Context) uintptr {
 	if h.deps.ParentForCall != nil {
 		if hwnd := h.deps.ParentForCall(ctx); hwnd != 0 {
@@ -451,7 +435,7 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	c := edge.NewChromium()
 	// 库的 errorCallback 已本地补丁为「只回调、不退出」；这里把出错实例隔离掉，
 	// 绝不再 panic——panic 无法穿过 COM 回调的原生帧，以前表现为整个应用瞬间闪退
-	// （2026-11-16 定位：切视口预设 → 页面走 window.external/invoke →
+	// （定位：切视口预设 → 页面走 window.external/invoke →
 	// MessageReceived 解消息失败 → 回调里 panic → 进程直接没了）。
 	c.SetErrorCallback(func(err error) {
 		browserKillInstance(inst, "errorCallback", err)
@@ -507,7 +491,7 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	if err := wvInitScript(wv, browserNewWindowGuardScript); err != nil {
 		return err
 	}
-	// 创建即隐藏（2026-11-15）：Embed 到前端首次 SetBounds 之间，控件以库默认矩形
+	// 创建即隐藏：Embed 到前端首次 SetBounds 之间，控件以库默认矩形
 	// 裸露——最大化首开时用户看到整块黑屏（页面其实已在加载，状态栏有 URL）。
 	// 先 Hide，前端第一次 BrowserSetBounds 自带 Show（w/h>0 → Resize+Show），
 	// 控件直接以正确矩形出现，黑屏窗口变成标签页背景色的一瞬。
@@ -593,7 +577,7 @@ func (h *Host) BrowserNavigate(id string, url string) error {
 		inst := browserGet(id)
 		// webview 在 browserCreateOnHost 里晚于 chromium 赋值（355/376 行），
 		// 异步创建窗口期调导航会对 nil 解引用 panic——首次导航必崩、重试即过
-		// 的初始化竞态（2026-11-14）。守卫与 BrowserGoBack 对齐查 webview。
+		// 的初始化竞态。守卫与 BrowserGoBack 对齐查 webview。
 		if inst == nil || inst.webview == nil || inst.chromium == nil {
 			taskErr = fmt.Errorf("浏览器标签页不存在或未就绪：%s", id)
 			return
@@ -739,7 +723,7 @@ func (h *Host) BrowserEval(id string, script string) (string, error) {
 }
 
 // BrowserCallCDP 直连 DevTools Protocol 通道。CallDevToolsProtocolMethod（槽位 36）
-// 在部分 WebView2 环境调用即崩溃（2026-11-11 调试记录，与 handler 实现无关），暂不开放；
+// 在部分 WebView2 环境调用即崩溃（调试记录，与 handler 实现无关），暂不开放；
 // 截图走 BrowserCaptureScreenshot（CapturePreview），页面脚本走 BrowserEval（ExecuteScript）。
 func (h *Host) BrowserCallCDP(id string, method string, paramsJSON string) (string, error) {
 	if browserGet(id) == nil {
@@ -817,7 +801,7 @@ func (h *Host) BrowserSnapshot(id string) (string, error) {
 // 实现用页面缩放（ZoomFactor）：WebView2 的 CSS 视口 = 物理宽 /(窗口 DPI 比例 ×
 // ZoomFactor)，所以 ZoomFactor = 物理宽 /(DPI 比例 × 视口宽) 恰好让逻辑视口等于
 // 用户设定的宽高，同时画面按「物理宽 / 视口宽」缩小。**不要**改用
-// RasterizationScale：它只影响栅格化密度、不参与布局（2026-11-23 实测
+// RasterizationScale：它只影响栅格化密度、不参与布局（实测
 // innerWidth/devicePixelRatio 完全不变），旧实现用它做缩放，所以在真机上
 // 「选了分辨率却什么都没变」。
 func (*Host) BrowserSetBounds(id string, x int, y int, w int, h int, viewportWidth int, viewportHeight int) error {

@@ -326,7 +326,7 @@ func TestSQLiteEditableFlow(t *testing.T) {
 		t.Fatalf("ATTACH 未触发确认：%v / %+v", err, out)
 	}
 
-	// SQLite editable 会话 DDL 已开放（2026-11-22 作者拍板）：DROP 确认后真实执行
+	// SQLite editable 会话 DDL 已开放（作者拍板）：DROP 确认后真实执行
 	if _, err := Query(info.ID, "q5", "DROP TABLE logs", true, 100); err != nil {
 		t.Fatalf("确认后 DROP TABLE 失败（DDL 应放行）：%v", err)
 	}

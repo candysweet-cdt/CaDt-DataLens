@@ -67,7 +67,7 @@ func Open(path string) error {
 //
 // 注意：这里刻意不调用 executil.HideCommandWindow。explorer.exe 是 GUI 程序，本身不会闪黑窗；
 // HideWindow(SW_HIDE)/CREATE_NO_WINDOW 会把要打开的资源管理器窗口一并隐藏——进程启动成功、
-// 不报错，但窗口不出现，表现为「点了没反应」。2026-11-23 下沉时误加该调用导致所有入口失效。
+// 不报错，但窗口不出现，表现为「点了没反应」。下沉时误加该调用导致所有入口失效。
 func RevealInFolder(path string, isDir bool) error {
 	cmd := exec.Command("explorer.exe", revealArgs(path, isDir)...)
 	if err := cmd.Start(); err != nil {

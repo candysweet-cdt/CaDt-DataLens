@@ -3,7 +3,7 @@
 package desktopmcp
 
 // install_windows.go：桌面控制安装的平台执行体。
-// 用户打开开关就是明确授权跑安装命令（2026-11-22 用户裁决：连 uv / Python 依赖一起装）：
+// 用户打开开关就是明确授权跑安装命令（用户裁决：连 uv / Python 依赖一起装）：
 //   ① uv / uvx 都不在 PATH 与 ~\.local\bin 时，跑官方安装脚本（astral.sh，装到用户目录免管理员）；
 //   ② uvx --from <内置 wheel> 预热 windows-mcp（首次下载 Python 3.14 解释器与 21 个依赖）。
 // 两步都流式读输出：进度与上游日志逐行上报，前端据此画进度条（不吞日志、不静默等待）。
@@ -82,7 +82,7 @@ func installPlatform(ctx context.Context, wheelPath string, emit func(Progress))
 		if percent < 95 {
 			percent++
 		}
-		// 节流对所有行生效（2026-11-23 审查 M2）：此前 `&& percent < 95` 让 95% 之后
+		// 节流对所有行生效（审查 M2）：此前 `&& percent < 95` 让 95% 之后
 		// 每一行都 emit，而 splitAnyLine 正是为把 uv 的 \r 回写切成成百上千行而设计的
 		// ——两者叠加会把 WebView2 IPC 打满，恰恰是 emitThrottle 要防的情况。
 		if time.Since(last) < emitThrottle {

@@ -14,7 +14,7 @@ import (
 )
 
 // withTempDataDir 把应用数据根指到临时目录（改 %AppData%，appdata.Root() 自然落进去）。
-// 2026-12-01 起不再有 AppDataDir 钩子可改。
+// 没有 AppDataDir 钩子可改。
 func withTempDataDir(t *testing.T) string {
 	t.Helper()
 	t.Setenv("AppData", t.TempDir())

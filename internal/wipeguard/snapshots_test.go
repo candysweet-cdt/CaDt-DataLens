@@ -313,7 +313,7 @@ func mustRoot(t *testing.T, s *Service) string {
 	return root
 }
 
-// ---- L3 韧性：add -A 单个坏文件跳过重试（2026-11-21 frontend\nul 连败 13 轮的教训）----
+// ---- L3 韧性：add -A 单个坏文件跳过重试（frontend\nul 连败 13 轮的教训）----
 
 func TestParseUnindexable(t *testing.T) {
 	out := []byte("warning: in the working copy of 'LICENSE', CRLF will be replaced by LF\n" +

@@ -24,7 +24,7 @@ func TestPluginsConfigWiringRoundTrip(t *testing.T) {
 	if err := app.SetDataSource("github"); err != nil {
 		t.Fatal(err)
 	}
-	// openMode 已禁用 window（2026-11-21 用户裁定），写入后读取回落 tab；
+	// openMode 已禁用 window（用户裁定），写入后读取回落 tab；
 	// 这里验证的是合并写不丢字段：tab 恒定 + 插件两项照常落盘
 	if got := appconfig.OpenMode(); got != "tab" {
 		t.Fatalf("写插件配置后 openMode = %q，期望 tab（window 已禁用）", got)

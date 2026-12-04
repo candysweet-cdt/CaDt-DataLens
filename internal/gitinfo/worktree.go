@@ -1,6 +1,5 @@
 // worktree.go：AI 隔离工作区引擎——git worktree 的创建/列表/删除/清理与草稿 diff 导出。
-// worktree 一律建在 <主根>/.cadt/worktree/<slug> 下（工作区内，AI 写路径闸天然放行、
-// 不用切工作区），分支 cadt/wt/<slug>。slug 由 label + 会话 id 在 Go 侧派生，不信任前端路径。
+// worktree 一律建在 <主根>/.cadt/worktree/<slug> 下（工作区内，AI 写路径闸天然放行、不用切工作区），分支 cadt/wt/<slug>。slug 由 label + 会话 id 在 Go 侧派生，不信任前端路径。
 // 回灌不做在这里：WorktreeDiff 只出补丁文本，PatchSave/审批/应用仍走既有 patch 壳与前端。
 package gitinfo
 
@@ -65,9 +64,7 @@ type GitWorktreeAddResult struct {
 // junction（mklink /J）不需要管理员权限，删除 worktree 只删 reparse 点、不动目标目录。
 var junctionWhitelist = []string{"node_modules", ".venv", "venv"}
 
-// isReparsePoint / createJunction / junctionSupported 是 Windows 专属能力（目录联接
-// 与 FILE_ATTRIBUTE_REPARSE_POINT），实现分别在 worktree_platform_windows.go 与
-// worktree_platform_other.go。这里不放平台代码：gitinfo 的引擎部分要保持可交叉编译。
+// isReparsePoint / createJunction / junctionSupported 是 Windows 专属能力（目录联接与 FILE_ATTRIBUTE_REPARSE_POINT），实现分别在 worktree_platform_windows.go 与 worktree_platform_other.go。这里不放平台代码：gitinfo 的引擎部分要保持可交叉编译。
 
 // ===== 依赖目录与重解析点 =====
 // linkDepDirs 把主根的依赖目录 junction 进 worktree：worktree/<dep> → 主根/<dep>。
@@ -100,17 +97,13 @@ func linkDepDirs(root, wtPath string) (deps []string, depErrors []string) {
 
 // createJunction 见 worktree_platform_windows.go（mklink /J）与 _other.go（不支持）。
 
-// unlinkReparsePoints 递归摘掉 worktree 里的**所有** reparse point（junction / 目录或
-// 文件符号链接），只删链接本身、不动目标；返回没能摘除（或无法遍历）的路径。
-// WorktreeRemove 必须在 git 之前调用：
-// git 的递归删除在 Windows 上会跟进 junction，把主根依赖目录的内容删空——2026-11-17 真机：
-// AI 在隔离区 frontend/ 里手动 mklink /J node_modules → 主根 frontend/node_modules，
-// discard 后主根依赖被清空（老实现只摘 worktree 根一层的白名单名，扫不到嵌套 junction）。
+// unlinkReparsePoints 递归摘掉 worktree 里的**所有** reparse point（junction / 目录或文件符号链接），只删链接本身、不动目标；返回没能摘除（或无法遍历）的路径。
+// WorktreeRemove 必须在 git 之前调用：git 的递归删除在 Windows 上会跟进 junction，把主根依赖目录的内容删空——真机：AI 在隔离区 frontend/ 里手动 mklink /J node_modules → 主根 frontend/node_modules，discard 后主根依赖被清空（老实现只摘 worktree 根一层的白名单名，扫不到嵌套 junction）。
 // WalkDir 对 junction 不下钻（Go 1.27 Windows 实测），正好逐个发现并摘除；跳过 .git 目录。
 // 调用方拿到非空结果必须**中止删除**（fail-closed）：残留链接就是「git 会跟进删目标」的缺口。
 func unlinkReparsePoints(wtPath string) []string {
 	// 根节点本身是链接：绝不能交给 git（会跟进删目标）。不擅自摘除——fail-closed，
-	// 让用户确认后再处理（2026-11-17 复查：根被替换成 junction 时 git 会删空目标）。
+	// 让用户确认后再处理（复查：根被替换成 junction 时 git 会删空目标）。
 	if isReparsePoint(wtPath) {
 		return []string{wtPath}
 	}
@@ -144,7 +137,7 @@ func unlinkReparsePoints(wtPath string) []string {
 
 // reparseRelPaths 返回 worktree 内所有链接的相对路径（正斜杠），供 WorktreeDiff 的
 // git add -N 排除。junction 目标若没被 .gitignore 覆盖，git 会把主根依赖内容当新文件
-// 索引进补丁（2026-11-17 复查实测），导出结果会被污染。
+// 索引进补丁（复查实测），导出结果会被污染。
 func reparseRelPaths(wtPath string) []string {
 	var rels []string
 	_ = filepath.WalkDir(wtPath, func(path string, d fs.DirEntry, err error) error {
@@ -186,10 +179,8 @@ func pathUnderReparse(wtPath, rel string) bool {
 }
 
 // ===== 工作改动携带 =====
-// copyWorktreeInclude 按 <主根>/.worktreeinclude（gitignore 语法）把「被 git 忽略 且
-// 匹配清单」的文件从主根拷进刚检出的 worktree（.env 这类 dotfiles——junction 只能共享
-// 目录、覆盖不了它们；对齐 ZCode §3.4）。规则：只拷普通文件（符号链接跳过）、不覆盖
-// 已存在文件、junction 父目录下跳过（已共享）、并发 8；返回拷贝数与失败项（不致命）。
+// copyWorktreeInclude 按 <主根>/.worktreeinclude（gitignore 语法）把「被 git 忽略 且匹配清单」的文件从主根拷进刚检出的 worktree（.env 这类 dotfiles——junction 只能共享目录、覆盖不了它们；对齐 ZCode §3.4）。
+// 规则：只拷普通文件（符号链接跳过）、不覆盖已存在文件、junction 父目录下跳过（已共享）、并发 8；返回拷贝数与失败项（不致命）。
 func copyWorktreeInclude(root, wtPath string) (int, []string) {
 	data, err := os.ReadFile(filepath.Join(root, ".worktreeinclude"))
 	if err != nil {
@@ -662,7 +653,7 @@ func WorktreeAdd(root, label, sessionKey string, carry bool, mut func() func()) 
 // WorktreeRemove 删除隔离 worktree（--force：草稿区本来就该允许未提交改动）；
 // deleteBranch=true 时一并删隔离分支（默认语义：分支永不合并、不保留）。
 // 先递归摘掉所有 reparse 点（含 AI 手动建在子目录里的 junction；只删链接，目标绝不受影响），
-// 再交 git 删目录——Windows 上 git 的递归删除会跟进 junction 清空主根依赖（2026-11-17 实测）。
+// 再交 git 删目录——Windows 上 git 的递归删除会跟进 junction 清空主根依赖（实测）。
 func WorktreeRemove(root, name string, deleteBranch bool) error {
 	root = strings.TrimSpace(root)
 	path, err := worktreePathOf(root, name)

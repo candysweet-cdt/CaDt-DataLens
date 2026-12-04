@@ -17,7 +17,7 @@ import (
 )
 
 // Samples 内置 MCP 示例的列出与安装。
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)
@@ -53,7 +53,7 @@ type mcpSampleDef struct {
 var mcpSampleDefs = []mcpSampleDef{
 	// tts_sapi 的 Command 必须是 Win10/11 自带的 Windows PowerShell 5.1（powershell.exe），
 	// 不能写 pwsh：pwsh 是需另装的 PowerShell 7，干净系统上 exec 找不到它，server 直接
-	// state=failed、toolCount=0（2026-11-23 实测：装完即失败，改成 powershell 立刻 connected）。
+	// state=failed、toolCount=0（实测：装完即失败，改成 powershell 立刻 connected）。
 	// 脚本本身只用 System.Speech，5.1 下完全可用；与 ocr_windows 示例保持同一约定。
 	{
 		ID: "tts_sapi", Name: "Windows 语音合成（SAPI）",
@@ -108,7 +108,7 @@ func mcpSampleByID(id string) (mcpSampleDef, bool) {
 }
 
 // mcpSamplesRoot 示例释放根：与应用数据目录一致（mcp.json 就放在那里）。
-// 2026-12-01 起不再问 mcp 要路径——那要求 mcp 持有一个应用数据目录的全局钩子。
+// 不再问 mcp 要路径——那要求 mcp 持有一个应用数据目录的全局钩子。
 func mcpSamplesRoot() string { return appdata.Root() }
 
 func mcpSamplesDir(version string) string {

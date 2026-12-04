@@ -12,7 +12,7 @@ import (
 )
 
 // Skills 内置技能物化与 agent 技能注册。嵌入资源与版本由根壳注入。
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)
@@ -60,7 +60,6 @@ var appBuiltinSkillDirs = []string{
 	"cadt-file-layout",
 	"reverse-engineer-anything",
 	"chinese-formal-document-format",
-	"landing-page-design",
 	"cadt-datalens",
 	"code-review",
 	"json-toolkit",

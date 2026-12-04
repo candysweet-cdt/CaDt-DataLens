@@ -10,7 +10,7 @@ import (
 )
 
 // envTestApp 把应用数据根指到临时目录（改 %AppData%）。
-// 2026-12-01 起不再有 AppDataDir 钩子可改。
+// 不再有 AppDataDir 钩子可改。
 func envTestApp(t *testing.T) {
 	t.Helper()
 	t.Setenv("AppData", t.TempDir())

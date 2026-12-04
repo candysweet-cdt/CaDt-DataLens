@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// 2026-12-01 起自愈钩子不再是包级变量，而是 mcp.Deps.PrepareServer（NewApp 构造时注入）。
+// 自愈钩子不再是包级变量，而是 mcp.Deps.PrepareServer（NewApp 构造时注入）。
 // 守卫改成源码接线检查：漏了本文件就红，而不是等脚本被清理后服务器永久起不来。
 func TestMCPSampleHealHookWired(t *testing.T) {
 	src, err := os.ReadFile("app_core.go")

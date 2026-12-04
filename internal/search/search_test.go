@@ -569,7 +569,7 @@ func TestFindFilesSkipsWorktree(t *testing.T) {
 	}
 }
 
-// driftLine 复现 2026-11-23 全局搜索闪退的毒行：.cadt/tmp/webview-inspect 下 WebView2
+// driftLine 复现全局搜索闪退的毒行：.cadt/tmp/webview-inspect 下 WebView2
 // 「Subresource Filter」二进制规则文件的一行（无扩展名绕过二进制扩展名表，前 8KB 无 NUL
 // 绕过 NUL 预检），含两个非法 UTF-8 字节：37 字节、ToLower 后 41 字节。当时 5 字节查询词
 // 在降写串的 [35,40) 命中，套回原行触发 slice bounds out of range [:40] with length 37。

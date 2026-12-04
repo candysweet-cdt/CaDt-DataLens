@@ -14,7 +14,7 @@ import (
 )
 
 // newTestChat 构造测试用 Chat：Transport 用空依赖（真协议实现，只有宿主能力为空）。
-// 2026-12-01 起 Chat 自带 Deps，不再有包级 Emit/Logf 可改。
+// Chat 自带 Deps，不再有包级 Emit/Logf 可改。
 func newTestChat(deps Deps) *Chat {
 	if deps.Transport == nil {
 		deps.Transport = aitransport.New(aitransport.Deps{})
@@ -249,7 +249,7 @@ func TestAIHomeDir(t *testing.T) {
 // Emit 接线后失败请求必须发出 ai-error。这是 aichat.Emit 漏注入事故的回归守卫：
 // 曾因 startup 忘记注入导致 AI 流式事件（chunk/think/toolcall/done/error）全量静默丢失，
 // 且 emit 的 nil 守卫把接线缺失变成无声吞事件，go test 与构建都发现不了。
-// 2026-12-01 起 Emit 随 Deps 注入：接线是否齐全由 app_wiring / NewApp 断言，
+// Emit 随 Deps 注入：接线是否齐全由 app_wiring / NewApp 断言，
 // 这里只守「失败请求确实发出 ai-error」这条行为。
 func TestAISendChatEmitsErrorToWiredHook(t *testing.T) {
 	events := make(chan string, 8)

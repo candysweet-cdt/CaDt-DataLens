@@ -73,7 +73,7 @@ type memoLeaseEntry struct {
 	// holders 写权持有者计数，按归属者（v3 = 调用方窗口名）分桶：同窗口重入
 	// 计数 +1，跨窗口直接 Busy（v2 的「第二个窗口只读 + 横幅」语义——此前
 	// refs 是进程内重入计数，两个主窗口都会拿到 Acquired，双写只靠 mtime CAS
-	// 兜底，2026-11-21 审查第 2 项）。
+	// 兜底，审查第 2 项）。
 	holders map[string]int
 	owner   resourcelease.Owner
 }
@@ -194,7 +194,7 @@ func AcquireLease(scope, workspace, label, owner string) (LeaseStatus, error) {
 }
 
 // leaseOwnerLabel 把窗口名并进横幅 label：同进程多窗口下 PID 相同，
-// 只有窗口名能区分「谁在编辑」（2026-11-21 审查第 2 项口径）。
+// 只有窗口名能区分「谁在编辑」（审查第 2 项口径）。
 func leaseOwnerLabel(label, owner string) string {
 	label = strings.TrimSpace(label)
 	if owner == "" {

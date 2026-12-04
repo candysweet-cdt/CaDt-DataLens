@@ -372,7 +372,7 @@ func TestReplacePluginDirSwapsContent(t *testing.T) {
 }
 
 // 更新替换是「删旧目录 → 复制新目录」：必须打开静默门并成对收尾，否则工作区
-// watcher 会把这次批量删除当成大范围文件消失（2026-11-19 插件更新误报实录）。
+// watcher 会把这次批量删除当成大范围文件消失（插件更新误报实录）。
 func TestReplacePluginDirOpensBulkMutateGate(t *testing.T) {
 	root := t.TempDir()
 	dest := filepath.Join(root, "installed")

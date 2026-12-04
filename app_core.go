@@ -273,7 +273,7 @@ func NewApp() *App {
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher
-		// 看来是几十上百条删除，不声明会被工作区破坏防护误判（2026-11-19 实录）。
+		// 看来是几十上百条删除，不声明会被工作区破坏防护误判。
 		OnBulkMutate: func() func() {
 			watch.BeginQuiet()
 			return watch.EndQuiet

@@ -16,7 +16,7 @@ import (
 )
 
 // Store 编排持久化。进程内单写者由 Engine 的锁保证；多窗口共享同一 Engine。
-// 日志出口随 Deps 注入（2026-12-01 起不再有包级 Logf 可镜像）。
+// 日志出口随 Deps 注入（不再有包级 Logf 可镜像）。
 type Store struct {
 	deps Deps
 	root string

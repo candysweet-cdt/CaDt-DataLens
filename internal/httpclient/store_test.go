@@ -14,7 +14,7 @@ import (
 func dpapiSupported() bool { return dpapi.Supported() }
 
 // testAppRoot 是当前测试的应用数据根（由 withTempStore 设置）。
-// 2026-12-01 起 Service 自带 Deps，不再有包级 AppDataDir 可改；测试通过 newSvc() 组装。
+// Service 自带 Deps，不再有包级 AppDataDir 可改；测试通过 newSvc() 组装。
 var testAppRoot string
 
 // newSvc 返回指向当前测试根的 Service。

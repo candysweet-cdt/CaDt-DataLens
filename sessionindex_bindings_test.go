@@ -9,7 +9,7 @@ import (
 
 func TestAppSessionSearchEndToEnd(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
-	// 2026-12-01 起会话存储与索引实例随 Deps 注入，零值 App 不再自带实例，这里走完整装配。
+	// 会话存储与索引实例随 Deps 注入，零值 App 不再自带实例，这里走完整装配。
 	app := NewApp()
 	t.Cleanup(func() { app.sessionIndex.Reset() })
 	header := `{"v":1,"t":"header","id":"s1","title":"端到端会话"}` + "\n"

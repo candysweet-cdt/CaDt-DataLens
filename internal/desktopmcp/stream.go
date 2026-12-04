@@ -43,7 +43,7 @@ func runStreaming(cmd *exec.Cmd, onLine func(string)) error {
 		}
 		// 回调也在锁内：stdout / stderr 两条扫描 goroutine 都会调到这里，消费者
 		// （安装进度里的 last / percent 计数）本身没有锁，在锁外调用就是 data race
-		// ——实测会让节流时间互相干扰、percent 丢更新（2026-11-23 审查 M1）。
+		// ——实测会让节流时间互相干扰、percent 丢更新（审查 M1）。
 		if onLine != nil {
 			onLine(line)
 		}

@@ -56,7 +56,7 @@ func TestAIRunShellCommandConfinedReadOnly(t *testing.T) {
 }
 
 func TestAIRunShellCommandConfinedWorkspaceWrite(t *testing.T) {
-	// 2026-11-27 事故回归：workspace-write 的唯一写根是私有临时目录，
+	// 事故回归：workspace-write 的唯一写根是私有临时目录，
 	// 传入的 workspaceRoot 只是调用上下文，绝不能被打上 Low 标签。
 	root := t.TempDir()
 	app := &Bridge{}

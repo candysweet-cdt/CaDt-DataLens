@@ -35,11 +35,8 @@ const (
 	searchMaxContext     = 3
 )
 
-// defaultIgnoreNames 是「默认软忽略目录」的有序表：检索/展示四处（search_text / glob /
-// list_dir / 目录结构导出）经 LoadIgnoreRules 注入为默认规则，用户可在
-// .cadt/config/search-ignore 用 ! 前缀逐条覆盖（如 !node_modules 放行 node_modules）。
-// 顺序固定，保证 rg 的 --glob 输出与测试可预测。安全用途（wipeguard 结构指纹等）
-// 不用这张软表，仍走下面由它派生的 searchSkipDirs 硬编码 map。
+// defaultIgnoreNames 是「默认软忽略目录」的有序表：检索/展示四处（search_text / glob / list_dir / 目录结构导出）经 LoadIgnoreRules 注入为默认规则，用户可在 .cadt/config/search-ignore 用 ! 前缀逐条覆盖（如 !node_modules 放行 node_modules）。
+// 顺序固定，保证 rg 的 --glob 输出与测试可预测。安全用途（wipeguard 结构指纹等）不用这张软表，仍走下面由它派生的 searchSkipDirs 硬编码 map。
 var defaultIgnoreNames = []string{
 	".git", ".svn", ".hg",
 	".idea", ".vscode",
@@ -351,11 +348,8 @@ func indexFoldASCII(s, needle string) int {
 	return -1
 }
 
-// foldFindFrom 在原行上从 from 开始做大小写不敏感查找，返回命中区间 [start, end)。
-// 与「两侧各自 ToLower 再比对」同口径的逐 rune 折叠（unicode.ToLower 相等即命中），
-// 但偏移始终落在原行上。用于 ToLower 会改变字节长度的行（见 findMatches 的 foldRune）。
-// 匹配区域的字节宽度可能与 needle 不同（如 needle 里的 "i" 可折叠命中 2 字节的 İ），
-// end 必须按实际消耗的 rune 宽度算，不能取 start+len(needle)。
+// foldFindFrom 在原行上从 from 开始做大小写不敏感查找，返回命中区间 [start, end)。与「两侧各自 ToLower 再比对」同口径的逐 rune 折叠（unicode.ToLower 相等即命中），但偏移始终落在原行上。用于 ToLower 会改变字节长度的行（见 findMatches 的 foldRune）。
+// 匹配区域的字节宽度可能与 needle 不同（如 needle 里的 "i" 可折叠命中 2 字节的 İ），end 必须按实际消耗的 rune 宽度算，不能取 start+len(needle)。
 func foldFindFrom(line, needle string, from int) (int, int, bool) {
 	want := make([]rune, 0, len(needle))
 	for _, r := range needle {
@@ -536,7 +530,7 @@ func (spec *searchSpec) findMatches(line string) [][2]int {
 	}
 	// ToLower 个别 rune 会变长：非法 UTF-8 字节逐个替换成 3 字节 U+FFFD，
 	// U+023A Ⱥ / U+023E Ⱦ 小写后 2→3 字节。降写串上的命中偏移套回原行会越界
-	// （2026-11-23 全局搜索闪退根因，与 sessionindex 的 makeSearchSnippet 同款前科）。
+	// （全局搜索闪退根因，与 sessionindex 的 makeSearchSnippet 同款前科）。
 	// 长度漂移时放弃降写快路径，改在原行上逐 rune 折叠匹配，区间永远对原行有效。
 	foldRune := !spec.caseSensitive && !foldASCII && len(haystack) != len(line)
 	if foldRune {
@@ -700,13 +694,8 @@ func buildSearchNameHit(path, name, relDir string, spec *searchSpec) (SearchHit,
 	}, true
 }
 
-// appendWorkspaceNameHits 内容命中之外的文件名兜底：文件名含查询词（模糊模式按子序列）
-// 且没有内容命中的文件补一条 nameOnly 命中——搜 "icons.js" 也能找到 core/icons.js 本身，
-// 二进制文件（logo.png）同样能按名找到。过滤口径与内容扫描一致（skip 目录 / AI worktree /
-// 用户排除表 / filePattern / excludePattern），但不按二进制扩展名排除——文件名命中不读内容。
-// rg 路径不产出扫描文件清单，所以统一在两条路径之后走一次只读目录的快速遍历；
-// 追加在结果尾部（按路径排序、上限 nameHitMax），内容命中的既有排序与档位不受扰动。
-// 放在 applyOutputMode 之前，files/count 模式同样能看到文件名命中。
+// appendWorkspaceNameHits 内容命中之外的文件名兜底：文件名含查询词（模糊模式按子序列）且没有内容命中的文件补一条 nameOnly 命中——搜 "icons.js" 也能找到 core/icons.js 本身，二进制文件（logo.png）同样能按名找到。过滤口径与内容扫描一致（skip 目录 / AI worktree / 用户排除表 / filePattern / excludePattern），但不按二进制扩展名排除——文件名命中不读内容。
+// rg 路径不产出扫描文件清单，所以统一在两条路径之后走一次只读目录的快速遍历；追加在结果尾部（按路径排序、上限 nameHitMax），内容命中的既有排序与档位不受扰动。放在 applyOutputMode 之前，files/count 模式同样能看到文件名命中。
 func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
 	if res == nil || spec.needle == "" {
 		return

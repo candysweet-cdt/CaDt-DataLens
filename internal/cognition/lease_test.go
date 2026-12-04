@@ -17,7 +17,7 @@ type leaseOwnerCtxKey struct{}
 
 // leaseOwnerFromCtx 是测试用的归属解析：从 ctx 取窗口名。
 // 生产里根壳注入的是 callerWindowName（从 Wails 的 WindowKey 取），测试没有窗口对象，
-// 所以用同形状的函数代替——2026-12-01 起它是构造期依赖（Deps.OwnerForCall），
+// 所以用同形状的函数代替——它是构造期依赖（Deps.OwnerForCall），
 // 不再通过改包级变量切换。
 func leaseOwnerFromCtx(ctx context.Context) string {
 	if ctx == nil {

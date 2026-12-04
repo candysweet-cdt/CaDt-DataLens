@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 // Emit 未注入时静默——安装仍会完成，只是前端收不到进度（测试/无窗口场景）。
 type Deps struct {
 	Emit func(event string, data any)

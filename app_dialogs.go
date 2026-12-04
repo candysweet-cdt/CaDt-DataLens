@@ -2,7 +2,7 @@ package main
 
 // app_dialogs.go：文件系统对话框的 Wails 绑定（打开/保存/目录选择）。
 //
-// 由 app_dialogs.go + app_fs.go 合并而来（2026-11-24 三期结构化）：两者都是
+// 由 app_dialogs.go + app_fs.go 合并而来：两者都是
 // 文件对话框绑定，共用 dialogOwner / isDialogCancelled / dialogFilterOrAny 这组
 // 助手，本就该在一个文件里。目录/条目操作本身已下沉 internal/fsops。
 //
@@ -67,8 +67,8 @@ func dialogFilterOrAny(filter string) []dialogFilter {
 }
 
 // dialogOwner 解析对话框属主窗口：优先绑定调用方窗口（ctx），否则回落当前主窗。
-// 属主让对话框模态到对应窗口并跟随其位置（浮窗置顶时不再被压住——2026-11-21
-// 审查第 4 项）。拿不到窗口返回 nil = 维持无属主的旧行为。
+// 属主让对话框模态到对应窗口并跟随其位置（浮窗置顶时不再被压住）。
+// 拿不到窗口返回 nil = 维持无属主的旧行为。
 func dialogOwner(ctx context.Context) *application.WebviewWindow {
 	if w := callerWindow(ctx); w != nil {
 		return w

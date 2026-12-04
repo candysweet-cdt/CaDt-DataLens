@@ -1,7 +1,7 @@
 package main
 
 // patch_test.go：补丁 App 层的集成测试（原 patch_app_test.go + patch_bindings_test.go，
-// 2026-11-29 合并）。走 App 方法验证参数整理与副作用（落盘 / 索引 / 回收 / 审阅行结构）；
+// 合并）。走 App 方法验证参数整理与副作用（落盘 / 索引 / 回收 / 审阅行结构）；
 // 引擎纯函数与白盒断言在 internal/patch。
 //
 // 绑定方法本身已随 patch.Service 嵌入 App（app_core.go 别名），这里仍从 App 侧调用，
@@ -83,7 +83,7 @@ func simplePatch(rel string) string {
 	return "--- a/" + rel + "\n+++ b/" + rel + "\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
 }
 
-// patchTestApp 造一个只带补丁服务的 App：2026-12-01 起 patch.Service 需要 Deps
+// patchTestApp 造一个只带补丁服务的 App：patch.Service 需要 Deps
 // （日志 + 写前备份），零值 App 不再自带实例。
 func patchTestApp() *App { return &App{patchService: patch.New(patch.Deps{})} }
 

@@ -24,7 +24,7 @@ type ResourceWatcher struct {
 
 // resourceWatch 单条资源监听。owner 是归属者（v3 = 调用方窗口名）：两个窗口监听
 // 同一资源各自持有一条，先关窗口只摘自己的，不再把后开窗口依赖的推送拆掉
-// （2026-11-21 审查第 5 项）。key 保持裸值（OnEvent / 前端消费按它过滤）。
+// （审查第 5 项）。key 保持裸值（OnEvent / 前端消费按它过滤）。
 type resourceWatch struct {
 	owner string
 	kind  string
@@ -41,7 +41,7 @@ func resourceID(owner, kind, key string) string {
 	return kind + "|" + owner + "|" + key
 }
 
-// NewResourceWatcher 构造资源监听器（根壳持有一个实例；2026-12-01 起不再是包级单例）。
+// NewResourceWatcher 构造资源监听器（根壳持有一个实例；不再是包级单例）。
 func NewResourceWatcher(deps Deps) *ResourceWatcher {
 	return &ResourceWatcher{deps: deps, watches: map[string]*resourceWatch{}}
 }

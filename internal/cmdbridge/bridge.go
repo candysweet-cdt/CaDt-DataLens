@@ -2,7 +2,7 @@
 // 信任模型与插件一致：页面 JS（含插件）可以启动本机进程，只安装可信来源的插件。
 package cmdbridge
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Emit 前端事件推送（根壳注入按窗口路由的 cmd-* 事件出口）。
 	Emit func(event string, data any)

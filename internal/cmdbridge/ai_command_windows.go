@@ -248,7 +248,7 @@ func (b *Bridge) AICommandStartConfined(command, cwd, mode, workspaceRoot, shell
 	}
 	tempDir := ""
 	if parsed == sandbox.WorkspaceWrite {
-		// 2026-11-27 事故修复：Low 完整性标签绝不能落到真实工作区/仓库根，
+		// 事故修复：Low 完整性标签绝不能落到真实工作区/仓库根，
 		// 否则整棵树的 exe（含 node_modules 构建工具）都会以 Low 启动。
 		// workspace-write 的唯一写根改为本次调用的私有临时目录，删目录即无痕。
 		dir, mkErr := os.MkdirTemp("", "cadt-sandbox-")
@@ -348,7 +348,7 @@ func (b *Bridge) AIRunShellCommand(command, cwd string, timeoutMs int, runId, sh
 //
 //   - mode=read-only：不给任何写根；
 //   - mode=workspace-write：只授权每次调用新建的私有临时目录，Low 标签不落真实工作区
-//     （2026-11-27 事故修复，见 docs/reports/incident-2026-11-27-sandbox-low-label.md）；
+//     （事故修复，见 docs/reports/incident-2026-11-27-sandbox-low-label.md）；
 //   - mode=danger-full-access：不圈定，直接走 AIRunShellCommand（含 Git Bash）。
 //
 // 沙箱建不起来一律返回错误（fail-closed），绝不降级裸跑。私有目录由本函数创建并在

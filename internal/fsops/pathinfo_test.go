@@ -36,7 +36,7 @@ func TestGetPathInfo(t *testing.T) {
 }
 
 // 空路径与不存在的路径必须是「明确不存在」（ErrPathNotFound），调用方据此才敢清登记：
-// 隔离区自愈只认这一类错误，其它错误一律按「暂时读不到」处理（2026-12-01 事故）。
+// 隔离区自愈只认这一类错误，其它错误一律按「暂时读不到」处理（事故）。
 func TestGetPathInfoNotFoundIsDistinguishable(t *testing.T) {
 	dir := t.TempDir()
 	f := &FS{}

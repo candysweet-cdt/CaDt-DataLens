@@ -3,7 +3,7 @@
 package main
 
 // platform_other.go：非 Windows 平台的宿主 glue 桩，对应 platform_windows.go。
-// 由 4 个同 build tag 的文件合并而来（2026-11-24 三期结构化）：
+// 由 4 个同 build tag 的文件合并而来：
 // windowicon_other.go · trayhost_other.go · devtools_other.go · screenshot_app_other.go。
 //
 // ⚠️ 必须带 //go:build !windows：Windows 版在 platform_windows.go。

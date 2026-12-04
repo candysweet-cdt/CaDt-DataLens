@@ -1765,7 +1765,7 @@ func TestAIStreamErrorTextMarksUpstreamGatewayError(t *testing.T) {
 // 流中途连接被重置 / 管道断裂与 unexpected EOF 同属传输层断流（网关崩溃、LB 掐
 // 长连接的常见姿势）：必须标 ErrStreamTruncated 让前端整轮自动重发，而不是把
 // 裸系统错误摆给用户。Windows 的 WSAECONNRESET 文案里没有 "connection reset"
-// 字样，必须靠 errno 或完整文案兜住（2026-11-19 线上实测）。
+// 字样，必须靠 errno 或完整文案兜住（线上实测）。
 func TestAIStreamErrorTextMarksConnectionResetTruncated(t *testing.T) {
 	for _, raw := range []error{
 		errors.New("read tcp 192.168.1.2:52344->1.2.3.4:443: read: connection reset by peer"),
@@ -1784,7 +1784,7 @@ func TestAIStreamErrorTextMarksConnectionResetTruncated(t *testing.T) {
 }
 
 // ===== 截断与结束原因测试 =====
-// 断流的第三种形态（2026-11-19 线上实测）：连接被掐在一条 JSON 数据块中间——
+// 断流的第三种形态（线上实测）：连接被掐在一条 JSON 数据块中间——
 // bufio 把最后的不完整行当整块交上来，解析报「unexpected end of JSON input」。
 // 不是网关发了坏数据，是断流，必须同样标 ErrStreamTruncated 让前端整轮重发。
 func TestAIStreamTruncatedMidJSONMarkedRetryable(t *testing.T) {

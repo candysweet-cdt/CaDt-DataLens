@@ -1,7 +1,7 @@
 package dbclient
 
 // mysql.go：MySQL 驱动（github.com/go-sql-driver/mysql，纯 Go，+0.5 MB 体积增量
-// 已由作者批准——2026-11-22，见方案 §5.2）。
+// 已由作者批准，见方案 §5.2）。
 //
 // 只读会话：连接池限 1 连接并在建连后 SET SESSION TRANSACTION READ ONLY，作为 guard 之外的
 // 第二道（池内唯一连接死后重建会丢这条设置——guard 是主防线，这道只是加固）。

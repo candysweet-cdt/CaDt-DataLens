@@ -38,15 +38,11 @@ const (
 	// 都不可能接受」的请求，避免把几百 MB 的 base64 塞进 HTTP 客户端。
 	aiMaxRequestBytes = 128 << 20
 	aiMaxModels       = 500
-	// 图片三层阈值不在本包另写一份：唯一真源在 internal/aiimagepolicy（经 AIImageLimits 投影给前端）。
-	// 这里只做 Go 侧强制校验的引用，数值改在 aiimagepolicy 一处即可，前后端不会漂。
-	// 视频输入（OpenAI 兼容协议的 video_url 内容段）：不做降质/截帧，体积门禁放前端，
-	// 这里只兜底。Qwen-VL 系（DashScope / vLLM）实测可吃十几 MB 的 base64 视频。
+	// 图片三层阈值不在本包另写一份：唯一真源在 internal/aiimagepolicy（经 AIImageLimits 投影给前端）。这里只做 Go 侧强制校验的引用，数值改在 aiimagepolicy 一处即可，前后端不会漂。
+	// 视频输入（OpenAI 兼容协议的 video_url 内容段）：不做降质/截帧，体积门禁放前端，这里只兜底。Qwen-VL 系（DashScope / vLLM）实测可吃十几 MB 的 base64 视频。
 	aiMaxVideosPerMessage = 1
 	aiMaxVideoBase64      = 24 << 20
-	// aiChunkBatchWindow 合并 ai-think/ai-chunk 的时间窗：DeepSeek reasoning 每秒可达
-	// 上百个小块，逐块 EventsEmit 会造成 WebView2 IPC 洪泛、渲染进程主线程被压到流
-	// 结束才消化完（思考内容表现为「全部输出完才出现」）。窗口内的同类文本合并一次发出。
+	// aiChunkBatchWindow 合并 ai-think/ai-chunk 的时间窗：DeepSeek reasoning 每秒可达上百个小块，逐块 EventsEmit 会造成 WebView2 IPC 洪泛、渲染进程主线程被压到流结束才消化完（思考内容表现为「全部输出完才出现」）。窗口内的同类文本合并一次发出。
 	aiChunkBatchWindow = 30 * time.Millisecond
 )
 

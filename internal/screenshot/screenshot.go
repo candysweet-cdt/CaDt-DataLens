@@ -3,7 +3,7 @@ package screenshot
 
 import "context"
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// ParentForCall 返回绑定调用方窗口的原生句柄（根壳用 callerWindow+NativeWindow）。
 	// 截图目标归属发起调用的窗口——不再按 Z 序猜「当前主窗口」。

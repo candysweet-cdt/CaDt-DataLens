@@ -262,7 +262,7 @@ func TestSaveFileAtomic(t *testing.T) {
 	}
 }
 
-// ---- 保存冲突检测（原根 save_conflict_test.go，2026-11-29 测试归位）----
+// ---- 保存冲突检测（原根 save_conflict_test.go，测试归位）----
 
 func TestGetFileStat(t *testing.T) {
 	files := &Files{}

@@ -237,7 +237,7 @@ func TestAICommandStartValidation(t *testing.T) {
 	}
 }
 
-// cmd-out 事件载荷形状护栏（2026-11-17）：map 复合字面量的键是表达式，裸写 id:/stream:/data:
+// cmd-out 事件载荷形状护栏：map 复合字面量的键是表达式，裸写 id:/stream:/data:
 // 会把「变量值」当键名（实际发出 {"bg-1":"bg-1",...}），前端 EventsOn 按 payload.id 分发
 // 永远落空——后台终端标签页与插件命令的实时输出自 11-14 起从未工作过。这里锁死载荷形状。
 
@@ -250,7 +250,7 @@ func TestAICommandStartEmitsEventPayload(t *testing.T) {
 		mu     sync.Mutex
 		events []bridgeEvent
 	)
-	// 事件出口随 Deps 注入（2026-12-01 起没有包级 Emit 可改）。
+	// 事件出口随 Deps 注入（没有包级 Emit 可改）。
 	app := NewBridge(Deps{Emit: func(name string, data any) {
 		m, ok := data.(map[string]string)
 		if !ok {

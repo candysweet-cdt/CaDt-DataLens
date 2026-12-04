@@ -6,8 +6,8 @@ package main
 // 这样 Start/Shutdown 这类内部方法不会被 Wails 提升成前端可见绑定；前端要用的 6 个
 // 方法在这里逐条转发，绑定名保持 main.App.AISchedule*（基线 47-52 行）。
 //
-// 2026-12-02 改造前 Scheduler 以匿名嵌入挂在 App 上，因此 Start/Close 只能是包级函数
-// （注释原话「导出方法会被提升成绑定」）；改成具名字段后这个限制解除，启停回归实例方法。
+// Scheduler 以具名字段（非匿名嵌入）挂在 App 上，Start/Close 因此是实例方法而非包级函数——
+// 匿名嵌入会把导出方法提升成前端可见绑定。
 
 import (
 	"errors"

@@ -1,6 +1,6 @@
 package aiworklog
 
-// deps_contract_test.go：构造函数注入的行为契约（2026-12-01 deps 迁移的样板）。
+// deps_contract_test.go：构造函数注入的行为契约（deps 迁移的样板）。
 //
 // 迁移前 Logf 是包级变量：两个 Service 共用一份日志出口，测试之间还会互相串。
 // 现在每个 Service 自带 Deps，这里验证两件事：

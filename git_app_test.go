@@ -13,7 +13,7 @@ import (
 // TestGitRollbackForReal 在隔离的临时仓库里验证回滚：已跟踪还原到 HEAD、
 // 未跟踪删除、路径穿越拒绝。
 //
-// 2026-11-19 修正：原实现在本仓库真实工作区里改文件再 checkout——两个
+// 测试在隔离的临时仓库里跑，**不在本仓库真实工作区**里改文件再 checkout——两个
 // go test 实例并发（如 rebuild-exe.ps1 的测试门与手动全量测试同时跑）会互踩：
 // A 写入 "// modified" 后 B 把它读成 orig，B 回滚到 HEAD 再比较必然不等；
 // 且 defer 的 git checkout 会丢弃用户对该示例文件的未提交修改。

@@ -87,10 +87,7 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 		}
 		for _, choice := range chunk.Choices {
 			delta := choice.Delta
-			// DeepSeek/Qwen/GLM 系用 reasoning_content，OpenRouter 归一为 reasoning。
-			// 两者是同一内容的两种字段名：部分中转网关会同时填两个字段且值相同，
-			// 若各 emit 一次，思考链会逐字重复（表现为每个词连着出现两遍）。故二选一：
-			// 优先 reasoning_content，为空才回退 reasoning，每条 delta 只发一次。
+			// DeepSeek/Qwen/GLM 系用 reasoning_content，OpenRouter 归一为 reasoning。两者是同一内容的两种字段名：部分中转网关会同时填两个字段且值相同，若各 emit 一次，思考链会逐字重复（表现为每个词连着出现两遍）。故二选一：优先 reasoning_content，为空才回退 reasoning，每条 delta 只发一次。
 			// 注意：推理流的分块边界常带空格/换行，不能 TrimSpace，否则英文思考链会粘连。
 			think := delta.ReasoningContent
 			if think == "" {
@@ -437,8 +434,7 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 // ===== 流结束原因与错误文本 =====
 // aiFinishReason：把三家协议的结束原因归一成前端认识的三档：
 // tool（有工具调用）/ length（输出预算打满，内容被砍断）/ stop（其余）。
-// length 必须原样保留——归一成 stop 会让「被截断」与「模型写完了」在界面上无法区分，
-// 用户只看到话说到一半（2026-11-21 定位：hy4-flash-free 停在 SVG 围栏前）。
+// length 必须原样保留——归一成 stop 会让「被截断」与「模型写完了」在界面上无法区分，用户只看到话说到一半（定位案例：hy4-flash-free 停在 SVG 围栏前）。
 func aiFinishReason(reason string) string {
 	switch strings.ToLower(strings.TrimSpace(reason)) {
 	case "tool_calls", "tool_use", "function_call":
@@ -459,13 +455,9 @@ var aiStreamUpstreamRe = regexp.MustCompile(
 		`|\[\s*5\d{2}\s*\]` +
 		`|\b5\d{2}\s+(?:bad gateway|internal server error|service unavailable|gateway time-?out)`)
 
-// aiStreamErrorText 把「流中途被断开」翻成用户能看懂的文案。网关/代理在长生成中
-// 掐断 SSE 时，Go 只返回 io.ErrUnexpectedEOF（chunked 流缺终止块），原文冒到界面
-// 既看不出是网络问题，也给不出下一步。解析失败、业务错误体等已有明确文本的照原样返回。
+// aiStreamErrorText 把「流中途被断开」翻成用户能看懂的文案。网关/代理在长生成中掐断 SSE 时，Go 只返回 io.ErrUnexpectedEOF（chunked 流缺终止块），原文冒到界面既看不出是网络问题，也给不出下一步。解析失败、业务错误体等已有明确文本的照原样返回。
 //
-// 另一条路径：流已正常开启但网关在流中途发了 error 事件（如 502），HTTP 状态码
-// 层面的重试循环够不着——这里按文案特征包装成 ErrStreamUpstreamError，让前端
-// 整轮自动重发，而不是把「Streaming response failed: [502]」摆给用户手动点继续。
+// 另一条路径：流已正常开启但网关在流中途发了 error 事件（如 502），HTTP 状态码层面的重试循环够不着——这里按文案特征包装成 ErrStreamUpstreamError，让前端整轮自动重发，而不是把「Streaming response failed: [502]」摆给用户手动点继续。
 func aiStreamErrorText(err error) error {
 	if err == nil {
 		return nil

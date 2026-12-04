@@ -583,7 +583,6 @@ func SlugifyPatchSummary(summary string) string {
 				lastDash = true
 			}
 		case strings.ContainsRune(`\/:*?"<>|`, r) || r < 32:
-			// 丢弃
 		default:
 			b.WriteRune(r)
 			lastDash = false

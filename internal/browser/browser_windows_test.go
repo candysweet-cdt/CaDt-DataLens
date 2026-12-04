@@ -79,7 +79,7 @@ func TestBrowserEmbedAndCDP(t *testing.T) {
 	if !testing.Verbose() {
 		t.Skip("默认跳过；go test -v -run TestBrowserEmbedAndCDP 显式运行（本机 WebView2 冒烟）")
 	}
-	// 二分实验：emit 已禁用（inst.emit = nil）
+	// emit 已禁用（inst.emit = nil）
 
 	// 测试父窗口（WebView2 在不可见父窗口中暂停 JS，必须显示）
 	hinst, _, _ := procBrowserGetModuleHandle.Call(0)

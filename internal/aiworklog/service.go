@@ -3,7 +3,7 @@ package aiworklog
 // service.go：Wails 绑定承载类型（App 匿名嵌入后方法自动进 *App 方法集）。
 // 方法名与迁移前根壳（原 ai_worklog_app.go）一致，前端零改动。
 //
-// 依赖走构造函数注入（2026-12-01 deps 契约）：Service 自带 Deps，
+// 依赖走构造函数注入：Service 自带 Deps，
 // 不再有包级 Logf 变量——同进程两个实例（测试、未来的多工作区）互不干扰。
 
 // Service 是 AI 工作日志的绑定承载类型。

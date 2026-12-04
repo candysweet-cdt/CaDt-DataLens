@@ -214,7 +214,7 @@ func (a *App) ReadClipboardFiles() (clipboard.ClipboardFiles, error) {
 }
 
 // OpenInNewWindows 兼容入口：原「一个文件一个窗口」在 v3 一进程多窗口下会造成
-// 同工作区双开（会话/监听/租约按单打开语义设计），2026-11-21 用户裁定禁用——
+// 同工作区双开（会话/监听/租约按单打开语义设计），用户裁定禁用——
 // 退化为在主窗口以标签页打开（绑定名与前端调用面保留，行为变更）。
 func (a *App) OpenInNewWindows(paths []string) error {
 	_ = a.SetOpenMode("tab")

@@ -2,7 +2,7 @@ package plugins
 
 // testconfig_test.go：测试用的内存配置。
 //
-// 2026-12-01 迁移后不再有包级钩子可改：依赖随 Manager 走，所以这里提供一个
+// 迁移后不再有包级钩子可改：依赖随 Manager 走，所以这里提供一个
 // 内存 ConfigStore + newTestManager()。收益是测试之间不再共享全局状态——
 // 以前改 Logf/OnBulkMutate 要手动存旧值再恢复，现在各测各的实例。
 

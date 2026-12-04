@@ -38,7 +38,7 @@ const (
 	kindRedis           = "redis"
 )
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。沿 openSpec 传到建连与
+// Deps 是宿主注入的引擎依赖。沿 openSpec 传到建连与
 // 会话登记路径——连接池是进程级单例，但日志出口不必跟着变成包级变量。
 type Deps struct {
 	Logf func(level, format string, args ...any)

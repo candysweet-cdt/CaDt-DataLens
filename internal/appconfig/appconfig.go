@@ -94,7 +94,7 @@ func Read() Config {
 		return cfg
 	}
 	// openMode 只支持 tab：「一个文件一个窗口」在 v3 一进程多窗口下会造成同工作区
-	// 双开（会话/监听/租约按单打开语义设计），轻量查看窗评估前禁用（2026-11-21 用户裁定）。
+	// 双开（会话/监听/租约按单打开语义设计），用户裁定禁用。
 	// 旧配置里的 window 值一律回落 tab。
 	cfg.CloseAction = NormalizeCloseAction(stored.CloseAction)
 	// 两种合法模式都认，尊重老用户显式保存的 portable（exe 旁）；其余取值回落默认 appdata。

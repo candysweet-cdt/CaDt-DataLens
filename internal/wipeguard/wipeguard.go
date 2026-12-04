@@ -5,7 +5,7 @@
 //     （objects/<sha256 前 2 位>/<sha256>），追加式 index.jsonl 是唯一 manifest；
 //   - L2 检测：结构指纹（fingerprint.go）兜底与校准；主信号是工作区 watcher 事件
 //     （前端 ai-wipeguard.js 消费 workspace-changed 的滚动删除计数）。canary 诱饵已砍
-//     （2026-11-19 作者裁定：工作区零足迹，见方案 §5.2）；
+//     （作者裁定：工作区零足迹，见方案 §5.2）；
 //   - L3 定期状态快照（snapshots.go）：git archive 自足包 / 无 git 小工作区的增量 CAS。
 //
 // 备份根默认 <应用数据>/wipe-guard（活过整仓删除），可被 Settings.BackupRoot 覆盖。

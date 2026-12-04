@@ -11,7 +11,7 @@ import (
 //
 // 不能只用 OpenProcess 判定：进程退出后内核对象被 WER / 父进程 / 调试器持有期间，
 // OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) 照样成功，会把已死的会话误判为
-// 「另一实例还活着」，导致崩溃自愈永久跳过（2026-11-30 事故：旧标记滞留多日）。
+// 「另一实例还活着」，导致崩溃自愈永久跳过（事故：旧标记滞留多日）。
 // GetExitCodeProcess 对已退出进程返回真实退出码（≠ STILL_ACTIVE 259），据此排除；
 // 创建时间交给上层比对 StartedAt，防止 PID 被复用后再次误判。
 func processAlive(pid int) (bool, time.Time) {

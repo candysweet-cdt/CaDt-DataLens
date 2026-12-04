@@ -102,7 +102,7 @@ func (c *rpcConn) serve(r io.Reader) error {
 	sc.Buffer(make([]byte, 0, mcpReadBufSize), mcpMaxLineBytes)
 	garbage := 0
 	// 连续垃圾只记首行 + 结尾汇总：起不来的 server（banner / 用法说明）动辄十几行，
-	// 逐行记 WARN 会把真正的失败原因挤出日志（2026-11-17 实际事故：10 次重连刷了上百行）。
+	// 逐行记 WARN 会把真正的失败原因挤出日志（实际事故：10 次重连刷了上百行）。
 	flushGarbage := func() {
 		if garbage > 1 {
 			c.deps.logf("warn", "MCP stdout 连续丢弃 %d 行非 JSON（同类内容，首行见上一条）", garbage)

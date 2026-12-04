@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// runtime/requires/ports 三原语的单测（2026-11-29）。全部走 indirection，不真起进程、
+// runtime/requires/ports 三原语的单测。全部走 indirection，不真起进程、
 // 不依赖本机装没装 node。
 
 func TestResolveServiceExecutablePrefersBundledRuntime(t *testing.T) {

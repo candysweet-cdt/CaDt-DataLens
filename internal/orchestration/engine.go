@@ -2,7 +2,7 @@
 // 事件、通知、快照与验收执行只在锁外调用。supervisor 判定只用自己的时间戳，
 // 不向前端询问“还在跑吗”；前端只主动推送回合生命周期事实。
 //
-// 锁内 IO 是有意取舍（2026-11-27 审查确认）：设计文档 §5.3.4 要求“锁内只做内存读写”，
+// 锁内 IO 是有意取舍（审查确认）：设计文档 §5.3.4 要求“锁内只做内存读写”，
 // 但 tickAllInner / auditOnce 在持锁期间会调 store.Save 与 AppendLog。原因是状态与落盘
 // 必须同源（两阶段改成“锁内取快照、锁外写”会让读者在写完成前看到新状态，恢复路径会
 // 重放同一批事件）。atomfile 是原子换名写、单写者，正常情况下亚毫秒；慢盘或杀毒扫描
@@ -120,7 +120,7 @@ func NewEngine(root string, deps Deps) *Engine {
 	if deps.RunVerify == nil {
 		deps.RunVerify = RunVerifySpec
 	}
-	// 2026-12-01：不再镜像回包级 Logf——Store 持 deps，方法路径走 e.logf / s.logf。
+	// 不再镜像回包级 Logf——Store 持 deps，方法路径走 e.logf / s.logf。
 	return &Engine{
 		store: NewStore(root, deps), deps: deps,
 		items: make(map[string]*Orchestration), tickets: make(map[string]*ticket),

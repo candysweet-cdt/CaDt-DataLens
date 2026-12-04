@@ -2,7 +2,7 @@ package main
 
 // host.go：Wails v3 运行时兼容层 + 各引擎的宿主注入（init 阶段一次性接线）。
 //
-// 由两个文件合并而来（2026-11-29 保守档收口）：
+// 由两个文件合并而来（保守档收口）：
 //   - host_wails.go：根壳其它文件只依赖这里的应用/主窗口/事件/剪贴板/退出动作。
 //     P2 起多窗口共享一个 App 服务实例，窗口级状态经 window_host.go 的 windowState 归属。
 //   - host_wiring.go：各引擎包的 deps 注入（原本是每域一个 `*_app.go`）。
@@ -10,7 +10,7 @@ package main
 // **init 顺序纪律**：Go 的 init 先按文件名字典序、同一文件内按声明顺序。
 // 本文件（h）晚于 `embed_assets.go`（e，desktop MCP 注入点）——那边注入的
 // mcp.PrepareServer 闭包读取 mcp.Logf，刻意写成转发闭包而不是取函数值，
-// 就是为了避免捕获本文件赋值之前的 nil（2026-11-23 审查 M3）。新增接线时同样
+// 就是为了避免捕获本文件赋值之前的 nil（审查 M3）。新增接线时同样
 // 不要在同包 init 之间取函数值快照，一律转发。
 
 import (
@@ -141,8 +141,8 @@ func init() {
 	// 绑定方法由 App 匿名嵌入 *aigroups.GroupStore 提升（app_core.go）。
 
 	// ---- 系统通知（internal/notify）----
-	// 2026-12-01 补：此前只注入了 OnToastActivation（startup），Logf 漏了，
-	// 通知注册/激活失败的诊断日志一直静默丢弃。创建通知前的任何日志都走这里。
+	// 注入 OnToastActivation（startup）与 Logf：创建通知前的任何日志都走这里，
+	// 通知注册/激活失败的诊断不会静默丢弃。
 
 	// ---- 阅读模式（internal/reading）----
 	// 装配在 NewApp：事件出口 / 日志 / 调试开关随 Deps 注入。
@@ -313,7 +313,7 @@ func (a *App) applyPendingStorageCleanup() {
 //
 // 为什么这些不在 init() 里：init 运行时不存在的 App，闭包只能抓包级变量，
 // 于是 storage / wipe-guard 被迫做成包级单例，跨域钩子也只能指向全局。
-// 2026-12-01 起改为在 NewApp 里显式装配（composition root），闭包直接抓 a.<服务>。
+// 在 NewApp 里显式装配（composition root），闭包直接抓 a.<服务>。
 
 // wireServiceHooks 接需要 App 实例的跨域钩子：编排引擎的宿主能力、补丁写前备份。
 func (a *App) wireServiceHooks() {

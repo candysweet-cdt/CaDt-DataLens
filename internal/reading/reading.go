@@ -21,7 +21,7 @@ import (
 )
 
 // Reader 阅读模式引擎。零状态：扫描/解析均按入参进行，事件与日志经包级钩子注入。
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Emit 前端事件推送（根壳注入按窗口路由的 reading-* 事件出口）。
 	Emit func(event string, data any)

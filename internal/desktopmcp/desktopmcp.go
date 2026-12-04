@@ -1,6 +1,6 @@
 // desktopmcp：桌面控制（windows-mcp）的内嵌分发层——wheel 随 exe 携带，运行时按需释放。
 //
-// 体积口径（2026-11-22 用户裁决）：只内嵌 wheel（306 KB）；Python 3.14 解释器与 21 个
+// 体积口径（用户裁决）：只内嵌 wheel（306 KB）；Python 3.14 解释器与 21 个
 // 第三方依赖（约 197 MB）不内嵌，首次安装由 uv 下载——外部工具页的进度条盖的正是这一段。
 // 内嵌而不是让 uvx 从 PyPI 现拉，为的是三件事：版本可复现（sha256 固定）、离线可修、
 // 将来给上游打补丁（Snapshot 按窗口过滤等）时随 exe 一起走，见 docs/mcp-desktop/NOTICE.md。
@@ -263,7 +263,7 @@ func Install(ctx context.Context, report func(Progress)) ([]string, error) {
 
 // EnsureServerWheel 是 mcp.PrepareServer 的组合实现之一：每次 spawn 前自愈。
 //
-// 关键点（2026-11-23 审查 H1）：补回的是**配置里实际指向的那个路径**，不是当前版本
+// 关键点（审查 H1）：补回的是**配置里实际指向的那个路径**，不是当前版本
 // 的默认路径。spawn 时执行的是 cfg.Args（internal/mcp/mcp_client.go 的 exec.Command），
 // 而 PrepareServer 契约只读 cfg、不改配置；所以版本升级后 mcp.json 仍指旧目录时，
 // 只补「当前版本路径」是无用的——server 照旧按旧路径启动并失败。

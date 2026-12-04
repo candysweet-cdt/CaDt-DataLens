@@ -4,7 +4,7 @@ package aigroups
 
 import "context"
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// OwnerForCall 返回绑定调用方窗口名，用于租约按窗口分桶。
 	// 空串 = 兼容测试与非绑定路径（单桶语义）。

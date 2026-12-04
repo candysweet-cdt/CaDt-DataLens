@@ -2,7 +2,7 @@ package main
 
 // crossplatform_guard_test.go：平台无关文件里不许出现 Windows 专属 API。
 //
-// 为什么需要这条守卫：非 Windows 的坑不是「功能缺失」而是「整包编译不过」——2026-11-17
+// 为什么需要这条守卫：非 Windows 的坑不是「功能缺失」而是「整包编译不过」——
 // 第一次跑 GOOS=darwin/linux 交叉编译，三个包各自红：
 //   - internal/gitinfo     直接写了 syscall 的 HideWindow / CreationFlags 字段、
 //                          UTF16PtrFromString、GetFileAttributes

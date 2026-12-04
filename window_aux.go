@@ -3,9 +3,9 @@ package main
 // window_aux.go：辅助窗口的绑定与打开动作（终端弹窗 / AI 浮窗 / 全局热键 / 五类辅助窗 /
 // 调试控制台窗）。
 //
-// 多个来源合并而来：terminal_window.go + ai_float.go + global_hotkey.go（2026-11-24 二期），
+// 多个来源合并而来：terminal_window.go + ai_float.go + global_hotkey.go，
 // 其后 window_aux_bindings.go（便签 / 监控 / 对比 / 轻量查看 / 实时预览）与
-// app_debugconsole.go（调试控制台）也并入（2026-11-29，同属辅助窗域）。
+// app_debugconsole.go（调试控制台）也并入（同属辅助窗域）。
 // 共同点：都是「把某个已有资源换成独立窗口渲染」以及「窗口归属判定」，
 // 且都只是打开动作与启动上下文，不含窗口创建逻辑（在 window_factory.go）。
 //
@@ -154,7 +154,7 @@ func (a *App) focusPrimaryTerminal() {
 // 原 window_aux_bindings.go（更早的名字是 aux_windows.go）。**别把文件改回
 // aux_windows.go / window_aux_windows.go**：Go 把 `_windows` 后缀当作 GOOS=windows
 // 构建约束，一旦带上后缀，这些绑定在 linux/darwin 构建里会整块消失，只有交叉编译的
-// vet 才报 undefined（2026-11-24 二期结构化时据此修复）。
+// vet 才报 undefined（二期结构化时据此修复）。
 // 与终端独立窗口同构：数据源在进程内或磁盘，弹窗只是换一个窗口渲染。
 
 // PopOutMemo 把便签面板弹出为独立窗口。scope=workspace 时 workspace 必须给出

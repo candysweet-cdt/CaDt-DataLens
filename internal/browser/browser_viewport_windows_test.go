@@ -3,7 +3,7 @@
 package browser
 
 // 固定视口回归：分辨率（页面 CSS 视口）与显示比例必须解耦。
-// 事故背景（2026-11-23）：旧实现用 RasterizationScale 做缩放，而它只影响栅格化
+// 事故背景：旧实现用 RasterizationScale 做缩放，而它只影响栅格化
 // 密度、不参与布局——真机上选「375×812」页面照旧按可视框宽度布局，用户看到的是
 // 「分辨率选择完全不缩放」。现在改由 ZoomFactor 承担显示比例，本用例把契约钉死：
 //   - 固定视口时 window.innerWidth/innerHeight 恒等于设定值（与可视框大小无关）

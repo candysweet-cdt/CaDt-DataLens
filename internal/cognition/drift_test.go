@@ -140,7 +140,7 @@ func TestScanWorkspaceTruncates(t *testing.T) {
 }
 
 func TestScanWorkspaceRespectsIgnoreList(t *testing.T) {
-	// 作用域排除文件 .cadt/cognition/ignore.txt 收窄索引作用域（2026-11-22 用户反馈：不是所有
+	// 作用域排除文件 .cadt/cognition/ignore.txt 收窄索引作用域（用户反馈：不是所有
 	// 文件都该建条目，Missing 不该把生成物/产物都算进来）。每例独立 TempDir——规则按
 	// 「路径 + mtime」缓存，同目录内改写可能撞上 mtime 粒度，分目录彻底避开。
 	cases := []struct {

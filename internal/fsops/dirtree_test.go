@@ -65,7 +65,7 @@ func dirTreeDump(node *DirTreeNode) string {
 	return out
 }
 
-// ---- ReadDirTree 行为（原根 app_fs_test.go，2026-11-29 测试归位）----
+// ---- ReadDirTree 行为（原根 app_fs_test.go，测试归位）----
 
 func TestReadDirTreeBasicStructure(t *testing.T) {
 	dir := t.TempDir()

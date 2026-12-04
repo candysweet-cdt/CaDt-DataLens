@@ -529,7 +529,7 @@ func PatchID(diffText string) (string, error) {
 }
 
 // ===== L2 应用（WorktreeMergeApply）=====
-// 实测结论（2026-11-19，方案 L2 实施前验证）：git apply -3 在主根有未暂存改动时直接
+// 实测结论（方案 L2 实施前验证）：git apply -3 在主根有未暂存改动时直接
 // 失败——--3way 隐含 --index，要求「工作区文件与 index 一致」（"f.txt: does not match
 // index"），而脏主根正是隔离区回灌的常态场景，该路线不可用。
 // 改为 merge-tree 写回：L1 预检与 L2 应用共用 runMergeCore（同一引擎不会分叉），应用 =

@@ -95,7 +95,7 @@ func TestSyncRemovesAndRestarts(t *testing.T) {
 	}
 }
 
-// 多窗口（2026-11-29）：声明按 owner 分槽，生效集合取并集。以下四条是核心回归。
+// 多窗口：声明按 owner 分槽，生效集合取并集。以下四条是核心回归。
 func TestSyncSameOwnerReplacesOwnDecls(t *testing.T) {
 	r := New(Deps{})
 	if err := r.Sync("w", []Spec{{ID: "a", Exe: "one"}}); err != nil {

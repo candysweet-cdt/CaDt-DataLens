@@ -431,7 +431,7 @@ func readFP(t *testing.T, s *Service, ws string) string {
 }
 
 // ===== 编辑删除与告警测试 =====
-// 回归（2026-11-22 审查 P0）：同批升序多条 remove——旧实现按陈旧索引删除，会删错条目且报成功
+// 回归（审查 P0）：同批升序多条 remove——旧实现按陈旧索引删除，会删错条目且报成功
 func TestEditRemoveMultipleAscending(t *testing.T) {
 	s := newTestService()
 	ws := t.TempDir()
@@ -516,7 +516,7 @@ func TestReadOverviewCap(t *testing.T) {
 	}
 }
 
-// 作用域排除文件（.cadt/cognition/ignore.txt）的现场提示三态（2026-11-22 用户反馈
+// 作用域排除文件（.cadt/cognition/ignore.txt）的现场提示三态（用户反馈
 // 「如何提示 AI 可以创建」）：低于阈值不催 / 达阈值且无文件时 hint 随 status 响应出现 /
 // 文件存在（无论经 edit 通道还是用户手写）后排除生效且不再提示。
 func TestStatusHintsCogignore(t *testing.T) {

@@ -515,7 +515,7 @@ type PatchPlanOptions struct {
 
 // ===== 存储与索引 =====
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。两项都可为空：
+// Deps 是宿主注入的引擎依赖。两项都可为空：
 //   - Logf 空：诊断日志静默；
 //   - OnWriteBackup 空：不写写前备份（CLI / 测试环境）。
 //

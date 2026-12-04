@@ -497,7 +497,6 @@ func checkBatch(stmts []string, dialect string, editable, confirmed, ddlAllowed 
 			}
 			continue
 		}
-		// classWrite
 		if v.danger && !confirmed {
 			return confirmDanger, nil
 		}

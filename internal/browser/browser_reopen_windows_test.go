@@ -139,7 +139,7 @@ func TestBrowserControlRaisedAboveMainWebView(t *testing.T) {
 }
 
 // TestBrowserEnsureZRaisesCoveredControl 覆盖「主 WebView 抢回 z 顶 → 250ms 自检把控件提回去」。
-// 这条路径 2026-11-14 上线时把 GetWindow 方向写反了（GW_HWNDNEXT 是往 z 序下方走），
+// 这条路径上线时把 GetWindow 方向写反了（GW_HWNDNEXT 是往 z 序下方走），
 // 控件被压到最底时第一跳就返回 0，被当成「已在最顶」，自愈形同虚设——症状是内容区黑屏、
 // 点一下（触发一次 SetBounds）才恢复。本测试同时校验幂等：已在最顶时不动 z 序。
 func TestBrowserEnsureZRaisesCoveredControl(t *testing.T) {

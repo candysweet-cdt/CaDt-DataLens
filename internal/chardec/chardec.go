@@ -1,5 +1,5 @@
 // Package chardec：文本编解码纯函数（GBK/GB18030/ISO-8859-1/US-ASCII/UTF-8）。
-// 从 app_file.go 同包拆出（2026-11-16），app_file / reading / sqlview / webtools /
+// 从 app_file.go 同包拆出，app_file / reading / sqlview / webtools /
 // internal/patch 共用同一套实现，两侧不得各写一份。
 package chardec
 

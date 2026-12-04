@@ -261,7 +261,7 @@ func MergeEnv(base []string) []string {
 // childEnvBlockedPrefixes 不向子进程继承的应用私有环境变量前缀。
 // WAILS_MCP_* 是 MCP server 变体的连接凭据（js_eval/call_bound_method 等于全权
 // 驱动宿主），泄给终端/命令桥/沙箱子进程等于给受控进程开了反向操控宿主的通道
-// （2026-11-21 审查 P1-4）。注意只屏蔽 WAILS_MCP_：CADT_ 前缀里有测试辅助进程
+// （审查 P1-4）。注意只屏蔽 WAILS_MCP_：CADT_ 前缀里有测试辅助进程
 // 的握手变量（CADT_RUN_STDIN_HELPER 等）与用户可用环境（CADT_UNIQUE_ID），不能动。
 var childEnvBlockedPrefixes = []string{"WAILS_MCP_"}
 

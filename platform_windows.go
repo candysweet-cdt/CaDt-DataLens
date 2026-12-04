@@ -4,7 +4,7 @@ package main
 
 // platform_windows.go：所有依赖 Wails 窗口对象 / Win32 的宿主平台 glue。
 //
-// 由 5 个同 build tag 的文件合并而来（2026-11-24 三期结构化）：
+// 由 5 个同 build tag 的文件合并而来：
 // windowicon_windows.go（任务栏图标 + findWailsWindow）· trayhost_windows.go（托盘图标号
 // + 关机探测）· devtools_windows.go（反射打开 WebView2 DevTools）· browser_app_windows.go
 // （浏览器窗口归属注入）· screenshot_app_windows.go（截图窗口归属注入）。
@@ -62,7 +62,7 @@ func init() {
 	// 浏览器控件归属发起调用的窗口（原 browser_app_windows.go）。
 	// 浏览器的窗口解析（FindParent / ParentForCall）已随 browser.Deps 在 NewApp 注入。
 	// 截图目标归属发起调用的窗口（原 screenshot_app_windows.go，与浏览器同批，
-	// 2026-11-21 审查第 3 项）。
+	// 审查第 3 项）。
 }
 
 // parentForCall 从绑定 ctx 取调用方窗口的原生句柄（browser / screenshot 共用）。
@@ -80,7 +80,7 @@ func parentForCall(ctx context.Context) uintptr {
 
 // applyTaskbarIconTo 给指定窗口补上 ICON_BIG（逐窗补打：v3 一进程多窗口后按
 // Z 序找「第一个主窗口」会把图标补到别的窗口头上——第二主窗口的任务栏占位
-// 图标不再被换掉，2026-11-21 审查第 3 项）。
+// 图标不再被换掉，审查第 3 项）。
 // wails 只设置了 ICON_SMALL，而 Windows 11 任务栏按钮按 ICON_BIG 绘制，
 // 不补会先显示系统默认的空白占位图标，几十秒后才被替换成真实图标。
 func applyTaskbarIconTo(hwnd uintptr) {

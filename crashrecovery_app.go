@@ -1,8 +1,8 @@
 // crashrecovery_app.go：崩溃自愈的壳接线（crashrecovery 包只做检测，清理动作在这里）。
 //
 // 上次 GUI 会话异常退出（panic / 强杀 / 断电）时 session-alive 标记会遗留；本次启动取走
-// 标记，自动执行一轮「清除缓存」，把崩溃残留的脏状态在用户碰到之前收掉。起因：
-// 2026-11-23 全局搜索 panic 闪退，触发文件就躺在工作区 .cadt/tmp 里、下次一搜再崩，
+// 标记，自动执行一轮「清除缓存」，把崩溃残留的脏状态在用户碰到之前收掉。起因是
+// 全局搜索 panic 闪退：触发文件就躺在工作区 .cadt/tmp 里、下次一搜再崩，
 // 见 docs/reports/incident-2026-11-23-search-panic-crash.md。
 //
 // 分两段执行（app 段此刻工作区根还不知道，工作区段等登记）：
@@ -31,7 +31,7 @@ import (
 // crashCleanSkip 崩溃自愈不动的缓存条目。
 // 只有 app-logs：它是唯一「价值恰恰出现在崩溃之后」的缓存——applog.Start 用
 // debug.SetCrashOutput 把 panic 堆栈写进当次运行日志，自愈顺手删掉等于毁掉现场
-// （2026-11-25 那次闪退因此查不到堆栈，只能靠活动日志反推时间线）。
+// （闪退后查不到堆栈，只能靠活动日志反推时间线）。
 // 设置 → 存储与清理里手动清「运行日志」不受影响。
 var crashCleanSkip = map[string]bool{storage.LocAppLogs: true}
 

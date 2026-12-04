@@ -97,7 +97,7 @@ func TestWriteBoundaryCheckRejectsSymlink(t *testing.T) {
 		t.Fatal("中间节是链接应拒绝")
 	}
 	// 新建文件落在链接目录下（叶节不存在）：祖先节的链接同样要拒绝——
-	// 这里曾因「叶不存在提前返回」漏查祖先（2026-11-28 自检发现），用例钉住
+	// 这里曾因「叶不存在提前返回」漏查祖先（自检发现），用例钉住
 	if _, err := new(FS).WriteBoundaryCheck(mustJSON(t, []string{root}), filepath.Join(link, "new.txt")); err == nil {
 		t.Fatal("新建文件经过链接祖先应拒绝")
 	}

@@ -155,7 +155,7 @@ func TestWatchDirectoryReceivesCreate(t *testing.T) {
 // 关窗/换根时每个监听槽都要同步等 goroutine 退出（stopLocked / stopSlotLocked 串行
 // `<-done`）。旧实现靠 WaitForSingleObject(event, 300) 轮询 stop 通道才发现该退出，
 // 实测每次 200~300ms，几个槽叠起来就是用户能察觉的「点了 X 窗口要停一下才消失」
-// （2026-11-23 日志实测钩子内 806/855ms）。stop 现在走独立内核事件，应当即时唤醒。
+// （日志实测钩子内 806/855ms）。stop 现在走独立内核事件，应当即时唤醒。
 func TestWatchDirectoryStopIsPrompt(t *testing.T) {
 	dir := t.TempDir()
 	for i := 0; i < 3; i++ {
@@ -181,7 +181,7 @@ func TestWatchDirectoryStopIsPrompt(t *testing.T) {
 	}
 }
 
-// 静默门接线验证（2026-11-19 插件更新误报实录）：插件安装 / 更新 / 卸载期间
+// 静默门接线验证（插件更新误报实录）：插件安装 / 更新 / 卸载期间
 // workspace-changed 照常推 paths（UI 要刷新），但 removed / present 两个判定分组为空，
 // 破坏判定不会把这些应用自己发起的整目录增删当成大范围文件消失。
 func TestWatchWorkspaceQuietGateDropsRemovedGroup(t *testing.T) {

@@ -2,7 +2,7 @@ package main
 
 // sandbox_workspace_guard_test.go：沙箱测试/联调不得把真实工作区作为 workspace-write 写根。
 //
-// 2026-11-27 事故：对真实仓库执行 workspace-write，Low 完整性标签永久落到仓库根，
+// 事故：对真实仓库执行 workspace-write，Low 完整性标签永久落到仓库根，
 // 导致仓库内所有 exe（含 node_modules 构建工具）以 Low 启动，vite build 报 Access denied。
 // 本守卫是 P1「联调纪律」的机械代理：测试写根必须是 t.TempDir() 或明确的隔离目录。
 import (

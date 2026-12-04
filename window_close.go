@@ -21,7 +21,7 @@ import (
 //   - 系统关机时必须 false：否则 Windows 等不到进程退出，用户看到的是「关不掉」。
 //   - 托盘模式下主窗口一律藏：多主窗共用同一个托盘图标（单例），恢复时全部找回。
 //     旧口径「只有最后一个主窗口才藏」在多窗口下会出现「点 X 弹确认框」的反直觉
-//     行为（2026-11-21 用户实测裁定废弃）；附属窗口（浮窗/调试台/终端窗）从不藏，
+//     行为（用户实测裁定废弃）；附属窗口（浮窗/调试台/终端窗）从不藏，
 //     由调用方的 isMain 判定承担。
 func shouldHideOnClose(action string, portable bool, force, quitRequested, shuttingDown bool) bool {
 	if action != appconfig.CloseActionTray {
@@ -392,7 +392,7 @@ func (a *App) stopTray() {
 	a.tray.Close()
 	a.tray = nil
 	// 注意：这里不能清 quitRequested——ForceQuitAll 先置位再走 teardown→stopTray，
-	// 清掉会让退出流程里的窗口钩子丢失退出标记（2026-11-21 审查 P1-2）。
+	// 清掉会让退出流程里的窗口钩子丢失退出标记（审查 P1-2）。
 	// 重置只属于 restoreFromTray / secondInstanceShow（窗口回到前台语义）。
 }
 

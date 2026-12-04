@@ -1,6 +1,6 @@
 package sessionstore
 
-// deps.go：宿主注入与绑定层的构造入口（2026-12-01 deps 契约）。
+// deps.go：宿主注入与绑定层的构造入口。
 //
 // 此前 AppDataDir / OwnerForCall / 四个索引标脏钩子都是包级变量：同进程里只能有
 // 一份，测试之间互相串，且 sessionindex 只能靠 sessionstore.Default() 反过来拿

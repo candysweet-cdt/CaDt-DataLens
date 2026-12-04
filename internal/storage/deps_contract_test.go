@@ -2,7 +2,7 @@ package storage
 
 // deps_contract_test.go：Deps 必需项的 fail-fast 契约。
 //
-// 背景（2026-12-01）：Location 为 nil 时 location() 恒返回空串，Clear 会一路「成功」
+// 背景：Location 为 nil 时 location() 恒返回空串，Clear 会一路「成功」
 // 却一个字节都没删；调用方看不出异常，只有用户发现磁盘没腾出来。所以构造器直接 panic。
 // RemoveToRecycleBin 例外：空表示没有删除能力，Clear 一律拒绝，是可见降级。
 

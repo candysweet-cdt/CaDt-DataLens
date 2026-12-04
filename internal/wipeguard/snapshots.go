@@ -174,7 +174,7 @@ func (s *Service) snapshotDir(root string, ws string) (string, error) {
 // snapshotGit git 管道：GIT_INDEX_FILE 临时 index + add -A + write-tree + archive。
 // write-tree 会在 .git/objects 留无引用对象（git gc 自然回收，无害）；tar 自足、还原不需 .git。
 // add -A 对「单个无法索引的文件」（保留设备名/权限/被锁）按 pathspec exclude 跳过并重试，
-// 不再让一枚坏文件放弃整张快照（2026-11-21 frontend\nul 连败 13 轮的教训）；跳过清单
+// 不再让一枚坏文件放弃整张快照（frontend\nul 连败 13 轮的教训）；跳过清单
 // 写日志并放进 SnapshotResult.Excluded 由前端升级为用户可见提示。
 func (s *Service) snapshotGit(ws string) (SnapshotResult, error) {
 	root, err := s.ensureRoot()
@@ -324,7 +324,7 @@ func unquoteGitPath(p string) string {
 }
 
 // compactGitOutput 收敛 git 输出给日志/错误用：丢 warning 行（CRLF 提示一屏都是它）与空行，
-// 超长截断——2026-11-21 的快照失败日志一条就是 4KB，全是 CRLF warning。
+// 超长截断——快照失败日志一条就是 4KB，全是 CRLF warning。
 func compactGitOutput(out []byte) string {
 	var keep []string
 	for _, line := range strings.Split(string(out), "\n") {

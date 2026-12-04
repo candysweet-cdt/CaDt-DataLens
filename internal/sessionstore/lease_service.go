@@ -7,7 +7,7 @@
 //
 // v3 一进程多窗口：租约的进程内重入按「归属窗口名」分桶——同窗口重入计数，
 // 跨窗口 Busy（reason other_window：两个窗口各自 startSessionTurn 同一会话
-// 不再被 refcount 放行成双回合，2026-11-21 审查遗留 / multi-instance-sync
+// 不再被 refcount 放行成双回合，审查遗留 / multi-instance-sync
 // 收缩范围外的同进程缺口）。
 package sessionstore
 

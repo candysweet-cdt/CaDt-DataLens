@@ -104,7 +104,7 @@ func newService(spec Spec) *service {
 
 // Registry 是服务注册表。Sync 是前端唯一真源推送入口；Start/Stop 供设置页手动操作。
 //
-// 多窗口（2026-11-29）：声明按 **owner**（调用方窗口名）分槽存放，生效集合取所有
+// 多窗口：声明按 **owner**（调用方窗口名）分槽存放，生效集合取所有
 // owner 的并集——与 internal/watch 的 WatchWorkspaceFor(owner, root) 同构。原先的
 // 「后一次 Sync 覆盖前一次」会让第二个窗口的插件加载把第一个窗口在用的服务停掉
 // （启动竞态 / 两窗可见集合不同都触发）。owner 为空串时归入同一槽，退化为旧的
@@ -117,7 +117,7 @@ type Registry struct {
 	client   *http.Client
 }
 
-// New 构造注册表。依赖走构造函数注入（2026-12-01 deps 契约），不再有包级 Logf。
+// New 构造注册表。依赖走构造函数注入，不再有包级 Logf。
 func New(deps Deps) *Registry {
 	return &Registry{
 		deps:     deps,

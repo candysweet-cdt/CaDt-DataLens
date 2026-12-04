@@ -136,7 +136,7 @@ func wvControllerClose(ctrl *edge.ICoreWebView2Controller) error {
 // 繁忙或控件隐藏时会拖过超时；快照轮询用的正是 300ms 短超时）。若此时 Go 对象已被
 // GC 回收，回调会写进已释放内存（use-after-free），进程可能在随后的任意时刻被
 // 堆校验/野指针直接终止——无日志、无 WER，只表现为「网页一开程序就没了」
-// （2026-11-17 按此模式修复）。登记表把 handler 钉住，收到回调再释放；
+// （按此模式修复）。登记表把 handler 钉住，收到回调再释放；
 // 超时且回调永不到达时只留一个几十字节的登记项，代价可接受。
 var (
 	browserHandlerMu   sync.Mutex
@@ -482,7 +482,7 @@ func wvCaptureScreenshot(wv *edge.ICoreWebView2, timeout time.Duration) (string,
 
 const (
 	// browserCapturePaintScript 等两组 rAF：Show() 之后 webview 会先交出一个空白帧，
-	// 立刻 CapturePreview 拿到的就是整幅白图（2026-11-15 实测：首张空白，隔几秒再抓正常）。
+	// 立刻 CapturePreview 拿到的就是整幅白图（实测：首张空白，隔几秒再抓正常）。
 	// 双 rAF 落在「第一帧已提交」之后，比固定 sleep 稳，也不白等。
 	browserCapturePaintScript = `new Promise(function (resolve) {
   if (typeof requestAnimationFrame !== 'function') { resolve(1); return; }

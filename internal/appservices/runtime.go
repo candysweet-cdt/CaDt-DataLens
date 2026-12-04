@@ -1,6 +1,6 @@
 package appservices
 
-// 服务依赖的可执行探测与版本下限（registerService 的 requires）。2026-11-29。
+// 服务依赖的可执行探测与版本下限（registerService 的 requires）。
 //
 // 宿主只做**发现与诊断**：不下载、不安装运行时——与「单 exe、零依赖、系统提供引擎」
 // 的产品约束一致。解析顺序固定为「插件自带的 runtime/ 目录 → PATH」，两边都没有才报错，

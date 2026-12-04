@@ -444,7 +444,7 @@ func (s *Service) EditWithContext(ctx context.Context, ws string, req EditReq) (
 	}
 	// op 是每调用一个：add 逐条追加（byKey 同步长）；update 不改长度、索引稳定；
 	// remove 必须两阶段——先整批校验再一次性过滤重建，边删边移会让 byKey 索引失效，
-	// 同批升序多条 remove 会删错条目（2026-11-22 审查 P0，探针实证）。
+	// 同批升序多条 remove 会删错条目（审查 P0，探针实证）。
 	switch req.Op {
 	case "add":
 		for _, e := range normalized {
@@ -708,7 +708,7 @@ func (s *Service) StatusWithContext(ctx context.Context, ws string, verbose bool
 	res.Stale = driftListJSON(drift.Stale, verbose)
 	res.Unbaselined = driftListJSON(drift.Unbaselined, verbose)
 	// 数据驱动的现场提示：Missing 达到阈值且还没有作用域排除文件时，在模型正盯着 Missing 看的
-	// 时刻给出出口（2026-11-22 用户反馈「如何提示 AI 可以创建」）——写通道就是 cognition_edit
+	// 时刻给出出口（用户反馈「如何提示 AI 可以创建」）——写通道就是 cognition_edit
 	// 的 ignore 参数（落点由 Go 定，模型不用猜路径）。小工作区 Missing 少，逐个建档就完了，
 	// 不催；排除文件已存在说明作用域已收窄，不再重复提示。
 	if drift.Missing.Total >= cogIgnoreHintMissing {

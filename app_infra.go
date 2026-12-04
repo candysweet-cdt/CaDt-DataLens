@@ -2,7 +2,7 @@ package main
 
 // app_infra.go：应用级基础设施——应用数据目录约定 + 日志绑定。
 //
-// 由 appdata.go + logging.go 合并而来（2026-11-24 三期结构化）：两者都是应用级
+// 由 appdata.go + logging.go 合并而来：两者都是应用级
 // 基础设施，logging.go 本就 import appdata（OpenLogDir 的 ErrNoRoot），放一起减少
 // 一个文件且依赖更直观。路径拼装实现已下沉 internal/appdata，日志引擎在
 // internal/applog，这里只保留 main 包内的旧名与绑定壳。

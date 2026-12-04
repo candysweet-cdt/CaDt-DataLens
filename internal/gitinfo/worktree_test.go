@@ -299,7 +299,7 @@ func TestWorktreeJunctionDeps(t *testing.T) {
 
 // 嵌套 junction 保护：AI 可能在隔离区子目录里手动 mklink /J 借主根依赖（如
 // frontend/node_modules）。删除 worktree 前必须递归摘掉这些 reparse 点——否则 git 的
-// 递归删除会跟进 junction，把主根依赖目录清空（2026-11-17 真机事故）。
+// 递归删除会跟进 junction，把主根依赖目录清空（真机事故）。
 // .worktreeinclude：仓库声明的「被忽略文件」清单在创建时从主根拷进隔离区
 // （.env 这类 dotfiles——junction 只能共享目录、覆盖不了它们，对齐 ZCode §3.4）；
 // 被忽略但未列入清单的文件不拷。

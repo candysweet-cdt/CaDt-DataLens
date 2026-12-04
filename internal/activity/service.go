@@ -4,7 +4,7 @@ package activity
 // 方法名与迁移前根壳（原 activity_app.go）逐字一致，前端零改动。
 // 只放前端要调的方法；其余能力保持包级函数。
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)

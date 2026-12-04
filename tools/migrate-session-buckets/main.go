@@ -1,6 +1,6 @@
 // migrate-session-buckets：AI 会话存储平铺 → 工作区短哈希分桶 的一次性迁移工具。
 //
-// 背景：2026-11-19 起会话存储改为按工作区分桶（docs/unfinished-plans/session-workspace-buckets.md），
+// 背景：会话存储改为按工作区分桶（docs/unfinished-plans/session-workspace-buckets.md），
 // 桶名 = sessionstore.WorkspaceBucketKey(workspace)（归一 key 的 sha256 前 8 hex；无工作区落 _unbound）。
 // 迁移不进程序（不做启动迁移、不留双读兼容），由作者手动在**应用关闭后**执行本工具一次：
 //
@@ -106,7 +106,7 @@ func mode(apply bool) string {
 // verifyLayout 走真实引擎路径核对：NewBucketed().List() 应数出全部会话，
 // 且每个 meta 的 workspace 反算桶名与所在桶一致。
 func verifyLayout(root string) {
-	// 直接构造引擎实例（2026-12-01 起不再有 AppDataDir 全局与 Default()）。
+	// 直接构造引擎实例（不再有 AppDataDir 全局与 Default()）。
 	store := sessionstore.NewBucketed(root)
 	metas, err := store.List()
 	if err != nil {

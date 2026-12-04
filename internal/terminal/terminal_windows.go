@@ -217,7 +217,7 @@ func startTermSession(id, shell string, cols, rows int, cwd string, emit func(ev
 // termExitCode 取退出码。cmd.Wait() 已经把进程收掉并把结果放进 ProcessState，
 // 这里绝不能再调 cmd.Process.Wait()：那是对同一进程句柄的第二次回收，Windows 上
 // 等于重复 CloseHandle——句柄号被别处复用之后，踩空的是整个进程
-// （2026-11-16 实测：跑过终端会话再启目录监视，会把 go test 的二进制直接搞崩，
+// （实测：跑过终端会话再启目录监视，会把 go test 的二进制直接搞崩，
 // 崩溃点却落在完全无关的 watch_windows.go 上）。
 func termExitCode(cmd *pty.Cmd) int32 {
 	if cmd == nil || cmd.ProcessState == nil {

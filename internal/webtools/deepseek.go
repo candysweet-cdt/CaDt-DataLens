@@ -1,5 +1,5 @@
 // deepseek.go：服务提供商（DeepSeek 工具 API）适配层——搜索 / 抓取 / OCR / TTS / ASR。
-// 契约按官方文档 2026-11-16 核对（/v1/tools/*）。TTS 边读边写临时文件，失败清理半成品。
+// 契约按官方文档核对（/v1/tools/*）。TTS 边读边写临时文件，失败清理半成品。
 package webtools
 
 import (

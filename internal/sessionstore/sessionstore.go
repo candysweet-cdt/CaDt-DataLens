@@ -33,7 +33,7 @@ const (
 	VideosDir         = "videos"
 	aiSessionLockName = ".session.lock"
 	aiSessionLockWait = 5 * time.Second
-	// 单会话正文上限（256 MB，2026-11-22 由 64 MB 扩限并语义反转，方案 §5.2 S2）：
+	// 单会话正文上限（256 MB，由 64 MB 扩限并语义反转，方案 §5.2 S2）：
 	// 实测 180 MB 整份读入+重放仅 ~450 ms / 峰值 544 MB，64 MB 是未经测量的保守防线。
 	// 超过它不再「拒绝服务」——前端 loadOne 捕获 session-too-large: 前缀后自动触发
 	// AISessionVacuum 整理并重试，对话永不因体积被阻断。256 MB 也是加载内存峰值的

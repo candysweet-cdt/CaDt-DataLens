@@ -115,7 +115,7 @@ func TestIsOurConfig(t *testing.T) {
 }
 
 // 版本升级后 mcp.json 仍指旧目录：自愈必须按**配置里的路径**补回，而不是当前版本路径
-// （2026-11-23 审查 H1）。这里用可注入的临时根验证真实写盘行为。
+// （审查 H1）。这里用可注入的临时根验证真实写盘行为。
 func TestEnsureServerWheelUsesConfiguredPath(t *testing.T) {
 	dir := t.TempDir()
 	oldWheel := filepath.Join(dir, "builtin-desktop-mcp", "0.8.9", WheelName)

@@ -1,6 +1,6 @@
 package aitransport
 
-// deps.go：宿主注入（2026-12-01 deps 契约）。
+// deps.go：宿主注入。
 //
 // 此前是四个包级变量（Logf / Version / LogsDir / AttachWatchdog），由根壳 init
 // 逐个赋值。现在随 Transport 构造一次注入：协议构造是纯函数，宿主能力只在这里出现。

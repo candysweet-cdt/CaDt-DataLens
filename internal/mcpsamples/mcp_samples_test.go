@@ -17,7 +17,7 @@ func init() { Embedded = os.DirFS("../..") }
 // testDeps 测试用依赖：版本固定为 "test"（释放目录按版本隔离）。
 func testDeps() Deps { return Deps{Version: "test"} }
 
-// newTestSamples 构造绑定承载类型（2026-12-01 起 Samples 需要 Deps）。
+// newTestSamples 构造绑定承载类型（Samples 需要 Deps）。
 func newTestSamples() *Samples { return NewSamples(testDeps()) }
 
 func TestBuiltinMCPSamples(t *testing.T) {
@@ -133,7 +133,7 @@ func TestBuiltinSampleCommandsResolveOnCleanSystem(t *testing.T) {
 }
 
 // overrideAppData 把应用数据目录临时指到 temp：改 %AppData% 环境变量，
-// appdata.Root() 自然落进临时目录（2026-12-01 起不再有 mcp.AppDataDir 可改）。
+// appdata.Root() 自然落进临时目录（不再有 mcp.AppDataDir 可改）。
 func overrideAppData(t *testing.T) string {
 	t.Helper()
 	t.Setenv("AppData", t.TempDir())
@@ -141,7 +141,7 @@ func overrideAppData(t *testing.T) string {
 }
 
 // 设置 → 存储清理会把 builtin-mcp-samples 当缓存删掉，而 mcp.json 里留着绝对路径。
-// 没有自愈时服务器初始化失败十次后放弃，日志被 shell 启动横幅刷屏（2026-11-17 实际事故）。
+// 没有自愈时服务器初始化失败十次后放弃，日志被 shell 启动横幅刷屏（实际事故）。
 func TestEnsureServerScriptRepairsMissingScript(t *testing.T) {
 	appDir := overrideAppData(t)
 	script := filepath.Join(appDir, "builtin-mcp-samples", "v0.9.0", "tts-sapi.ps1")

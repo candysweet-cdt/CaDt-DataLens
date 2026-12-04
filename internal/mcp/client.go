@@ -17,7 +17,7 @@ type Client struct {
 	deps Deps
 }
 
-// NewClient 构造 MCP 宿主服务。依赖随实例走（2026-12-01 deps 契约）：
+// NewClient 构造 MCP 宿主服务。依赖随实例走：
 // 同一个进程里想开两个独立的管理器（测试、诊断）不再共用一份全局配置路径与日志。
 func NewClient(deps Deps) *Client { return &Client{deps: deps} }
 

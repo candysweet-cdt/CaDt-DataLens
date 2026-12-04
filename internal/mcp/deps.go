@@ -1,6 +1,6 @@
 package mcp
 
-// deps.go：宿主注入（2026-12-01 deps 契约）。
+// deps.go：宿主注入。
 //
 // 此前是五个包级变量——AppDataDir / Logf / Version / ImageSaver / PrepareServer，
 // 由根壳 init 逐个赋值，init 的字典序因此成了事实上的依赖顺序

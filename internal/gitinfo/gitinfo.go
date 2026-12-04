@@ -20,20 +20,15 @@ import (
 
 // gitProbeReason 把「探测仓库失败」翻译成用户能据此行动的原因。
 //
-// gitRun 的约定是：退出码非 0 走 code（err=nil），只有**进程没跑起来**才返回 err。
-// 而「进程没跑起来」至少有三种原因，用户要做的事完全不同：
+// gitRun 的约定是：退出码非 0 走 code（err=nil），只有**进程没跑起来**才返回 err。而「进程没跑起来」至少有三种原因，用户要做的事完全不同：
 //
 //	找不到可执行文件 → 去装 git          （exec.ErrNotFound）
 //	工作目录已被删/改名 → 重新打开目录     （进程创建失败）
 //	超时 / 其它启动失败 → 看具体错误
 //
-// 以前调用点一律写「未安装 git」：用户对着一个已被删除的目录（或别的启动失败）
-// 被指去装 git，装完照样不行。实测反馈就是「非 git 目录显示未安装 git」。
+// 以前调用点一律写「未安装 git」：用户对着一个已被删除的目录（或别的启动失败）被指去装 git，装完照样不行。实测反馈就是「非 git 目录显示未安装 git」。
 //
-// 为什么还要 stat 兜底：Windows 的进程创建失败只给一句
-// `fork/exec C:\...\git.exe: The directory name is invalid.`
-// —— 既不是 fs.ErrNotExist 也不含 chdir，纯文本匹配靠不住（实测这个用例就是红的）。
-// 所以先按 errno 判，判不出来再看**目录本身还在不在**。
+// 为什么还要 stat 兜底：Windows 的进程创建失败只给一句 `fork/exec C:\...\git.exe: The directory name is invalid.`——既不是 fs.ErrNotExist 也不含 chdir，纯文本匹配靠不住（实测这个用例就是红的）。所以先按 errno 判，判不出来再看**目录本身还在不在**。
 func gitProbeReason(dir string, err error) string {
 	if err == nil {
 		return ""
@@ -105,7 +100,7 @@ func gitSubcommand(args []string) string {
 	return ""
 }
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 // OnMutateWorktree 在会成批改写工作树的 git 子命令（切分支 / 丢弃 / 清理 / 合并变基 /
 // 拉取更新）前后调用，返回的 done 在命令结束时执行。根壳用它接 watcher 静默门：
 // 「切分支」会删掉当前分支独有文件，不静默会被工作区破坏防护当成大范围文件消失。
@@ -756,7 +751,7 @@ func CommitChanges(dir string, message string, paths []string, amend bool, push 
 
 // gitPathInRoot 校验 path 必须位于 root 之内（防穿越）。
 // path 支持两种形态：绝对路径，或相对 root 的路径——git status 输出的是
-// 相对仓库根的路径，前端原样传回（2026-11-19 修复：此前 Rel(root, 相对path)
+// 相对仓库根的路径，前端原样传回（修复：此前 Rel(root, 相对path)
 // 在 Windows 上直接报错，导致 git 面板的回滚恒被拒「路径越界」）。
 func gitPathInRoot(root, path string) bool {
 	p := path
@@ -838,7 +833,7 @@ func RollbackFor(dir string, paths []string, untracked []string, mut func() func
 	}
 	for _, p := range untracked {
 		// 相对路径以 dir 为基准解析：os.Remove 不会自己按 dir 走，
-		// 直接用相对路径会删到应用进程 cwd 下的同名文件（2026-11-19 修复）。
+		// 直接用相对路径会删到应用进程 cwd 下的同名文件（修复）。
 		full := p
 		if !filepath.IsAbs(full) {
 			full = filepath.Join(dir, full)

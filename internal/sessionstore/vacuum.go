@@ -671,7 +671,6 @@ func collectArchiveLines(mainPath string, plan *vacuumPlan) ([][]byte, error) {
 	return slots, nil
 }
 
-// appendSidecar 把归档事件追加进 sidecar（O_APPEND + fsync；append-only，永不整读重写）。
 // appendSidecarBatch 把归档事件追加进 sidecar（O_APPEND + fsync；append-only，永不整读重写）。
 // 幂等：sidecar 尾部与批次逐字节一致时跳过——崩溃恢复的模糊窗口里上一轮可能已完整追加过
 // 同一批（同一 archived 集的编码字节是确定的），不清尾也不能产生重复行。

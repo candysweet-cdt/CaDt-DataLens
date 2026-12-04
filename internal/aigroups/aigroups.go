@@ -45,7 +45,7 @@ func New(root string) *Store {
 	return &Store{sessions: sessionstore.New(root), root: root}
 }
 
-// Default 按应用数据目录建 Store。2026-12-01 起直接取 appdata.Root()，不再由宿主注入。
+// Default 按应用数据目录建 Store。直接取 appdata.Root()，不由宿主注入。
 func Default() (*Store, error) {
 	root := appdata.Root()
 	if root == "" {

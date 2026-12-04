@@ -1,7 +1,7 @@
 // Package notify 系统通知（Windows Toast + 任务栏提醒）。
 package notify
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)

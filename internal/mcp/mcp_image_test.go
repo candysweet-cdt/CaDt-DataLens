@@ -12,7 +12,7 @@ import (
 )
 
 func TestFormatImageContent(t *testing.T) {
-	// 2026-12-01：saver 随 Deps 注入，每个阶段换一个 client 实例（不再改包级变量）。
+	// saver 随 Deps 注入，每个阶段换一个 client 实例（不再改包级变量）。
 	withSaver := func(saver func(string, []byte) (string, error)) *mcpClient {
 		return &mcpClient{deps: Deps{ImageSaver: saver}}
 	}

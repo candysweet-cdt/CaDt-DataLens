@@ -392,7 +392,7 @@ func credentialFor(cfg ConnectionConfig) (string, bool, error) {
 	return plain, true, nil
 }
 
-// findConnection 按取清单。
+// findConnection 按 ID 从连接清单中查找，找不到返回错误。
 func findConnection(id string) (ConnectionConfig, error) {
 	list, err := ListConnections()
 	if err != nil {

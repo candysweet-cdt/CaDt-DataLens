@@ -276,7 +276,7 @@ func ensureHiddenConsole() error {
 
 // Env 在给定环境块上重写 TMP/TEMP 指向私有临时目录（大小写无关，对齐 ZCode 合同）。
 func (s *Sandbox) Env(base []string) []string {
-	// 2026-11-27 事故修复：workspace-write 的唯一写根可以是私有临时目录
+	// 事故修复：workspace-write 的唯一写根可以是私有临时目录
 	// （此时 tempDir 为空），TMP/TEMP 必须指向该写根，否则子进程仍往宿主 %TEMP%
 	// 写入并会被完整性/ACL 边界拒绝。
 	writableTemp := s.tempDir

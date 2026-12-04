@@ -41,7 +41,7 @@ const (
 )
 
 // 日志出口已上移到绑定层（Service.deps.Logf）：引擎只返回 error，
-// 「失败要不要记录、记在哪」由宿主决定（2026-12-01 deps 契约）。
+// 「失败要不要记录、记在哪」由宿主决定。
 
 // Event 一条 assistant 回复的用量事实（库表 usage_events 的一行）。
 type Event struct {

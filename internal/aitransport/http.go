@@ -90,10 +90,8 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 				return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
 			}
 			delay := aiRetryDelay(attempt, resp.Header.Get("Retry-After"), resp.StatusCode)
-			// 429 是配额类限流：把服务端要求的等待时间回灌给限流器，冻结期内同 key 的
-			// 其他请求（子代理、分类器、别的会话）一起排队，避免「一个请求在退避、
-			// 另外二十个还在往前撞」。5xx 不是配额问题，不冻结（退避时长是本端猜的
-			// 指数退避，回灌出去会让同 key 的无关请求跟着空等）。
+			// 429 是配额类限流：把服务端要求的等待时间回灌给限流器，冻结期内同 key 的其他请求（子代理、分类器、别的会话）一起排队，
+			// 避免「一个请求在退避、另外二十个还在往前撞」。5xx 不是配额问题，不冻结（退避时长是本端猜的指数退避，回灌出去会让同 key 的无关请求跟着空等）。
 			if resp.StatusCode == http.StatusTooManyRequests {
 				aiRateLimiter.freezeUntil(rateKey(cfg), time.Now().Add(delay))
 			}
@@ -106,8 +104,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			// 非 2xx：读错误体（含网关校验详情），并落一份**最小定位结构**到日志目录。
-			// 以前这里转储的是完整请求体（会话正文 + 图片 base64），401/403 也照落：
-			// 密钥填错时每点一次就写一份完整会话进日志，且从来没有清理。
+			// 以前这里转储的是完整请求体（会话正文 + 图片 base64），401/403 也照落：密钥填错时每点一次就写一份完整会话进日志，且从来没有清理。
 			// 现在只记定位所需的事实（provider/model/host/状态/规模/错误片段）。
 			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
 			_ = resp.Body.Close()
@@ -244,10 +241,8 @@ func aiRetryAttempts(retryMax, code int) int {
 // （429 还会把它灌进限流器冻结期）。超限一律按指数退避处理。
 const aiRetryAfterMax = 120 * time.Second
 
-// aiRetryDelay 计算第 attempt 次重试（从 0 计）前的等待：优先 Retry-After（秒数或
-// HTTP-date，超过 aiRetryAfterMax 时回落指数退避）；否则指数退避——
-// 429（分钟窗配额）2s→4s→8s…上限 60s，5xx/网络错误 1s→2s→4s…上限 30s，
-// 均附 ±15% 抖动避免同时重试踩踏。
+// aiRetryDelay 计算第 attempt 次重试（从 0 计）前的等待：优先 Retry-After（秒数或 HTTP-date，超过 aiRetryAfterMax 时回落指数退避）；
+// 否则指数退避——429（分钟窗配额）2s→4s→8s…上限 60s，5xx/网络错误 1s→2s→4s…上限 30s，均附 ±15% 抖动避免同时重试踩踏。
 func aiRetryDelay(attempt int, retryAfter string, code int) time.Duration {
 	if v := strings.TrimSpace(retryAfter); v != "" {
 		if seconds, err := strconv.ParseFloat(v, 64); err == nil && seconds >= 0 {
@@ -334,8 +329,7 @@ func aiStatusErrorBodyText(statusCode int, body []byte) string {
 //	max_tokens should be in [1, 65536]
 //	max_completion_tokens must be in [1, 8192]
 //
-// 必须同时出现 max token 字段名与 [下限, 上限]，避免把 temperature 之类的
-// 范围报错误判成输出窗口问题。JSON 错误体里的引号不影响匹配。
+// 必须同时出现 max token 字段名与 [下限, 上限]，避免把 temperature 之类的范围报错误判成输出窗口问题。JSON 错误体里的引号不影响匹配。
 var aiMaxTokensRangeRule = regexp.MustCompile(`(?i)max(?:[ _-]|_completion_)?tokens?[^\[\n]{0,120}\[\s*(\d+)\s*,\s*(\d+)\s*\]`)
 
 // aiMaxTokensLimitFromError 返回服务端允许的最大输出 token 数；无法解析返回 0。
@@ -472,9 +466,7 @@ func ForbiddenHeader(name string) bool {
 }
 
 // ===== Body 补丁与能力协商 =====
-// aiApplyBodyPatch 合并插件 provider 的请求体补丁。前端 applyPluginAIPatch 已按白名单与
-// 体积上限收过一遍，这里只做最后兜底：拒绝超量补丁，并强制 stream=true——
-// 关掉流式会让 SSE 解码拿不到事件，整轮对话挂住。
+// aiApplyBodyPatch 合并插件 provider 的请求体补丁。前端 applyPluginAIPatch 已按白名单与体积上限收过一遍，这里只做最后兜底：拒绝超量补丁，并强制 stream=true——关掉流式会让 SSE 解码拿不到事件，整轮对话挂住。
 func aiApplyBodyPatch(body, patch map[string]any) {
 	if len(body) == 0 || len(patch) == 0 || len(patch) > aiMaxExtraBodyKeys {
 		return
@@ -498,11 +490,8 @@ func aiRejectsStreamOptions(code int, body []byte) bool {
 	return strings.Contains(text, "stream_options") || strings.Contains(text, "include_usage")
 }
 
-// aiThinkingDisableParam 按模型名返回「关闭思考」的请求参数。关闭思考的字段名不是
-// OpenAI 规范的一部分，各家网关各认一套：智谱 GLM 用 thinking.type、阿里 Qwen 用
-// enable_thinking。同一模型在不同网关方言也可能不同（实测 sensenova 网关的 glm-5.3
-// 只认 enable_thinking，收到 thinking.type 直接 400），猜错时由 aiRejectsThinkingParam
-// 识别并摘掉参数重试；关不掉的思考模型靠调用方留足 max_tokens，不会饿死正文。
+// aiThinkingDisableParam 按模型名返回「关闭思考」的请求参数。关闭思考的字段名不是 OpenAI 规范的一部分，各家网关各认一套：智谱 GLM 用 thinking.type、阿里 Qwen 用 enable_thinking。
+// 同一模型在不同网关方言也可能不同（实测 sensenova 网关的 glm-5.3 只认 enable_thinking，收到 thinking.type 直接 400），猜错时由 aiRejectsThinkingParam 识别并摘掉参数重试；关不掉的思考模型靠调用方留足 max_tokens，不会饿死正文。
 func aiThinkingDisableParam(model string) (string, any) {
 	lower := strings.ToLower(model)
 	switch {
@@ -564,9 +553,7 @@ func aiRejectsCacheControl(code int, body []byte) bool {
 }
 
 // ===== 请求诊断 =====
-// aiDumpRequestDiagnostics 落一份最小定位结构：只记「哪个模型、发多大、服务端
-// 怎么回的」，绝不包含会话正文与图片 base64。同时做环形清理（只保留最近几份），
-// 避免每次失败都新建文件、无限增长。
+// aiDumpRequestDiagnostics 落一份最小定位结构：只记「哪个模型、发多大、服务端怎么回的」，绝不包含会话正文与图片 base64。同时做环形清理（只保留最近几份），避免每次失败都新建文件、无限增长。
 func (t *Transport) dumpRequestDiagnostics(cfg Config, messages []Message, tools []ToolDef, status int, errBody []byte) {
 	// 只在载荷校验类失败时落盘：鉴权失败（401/403）与限流错误没有载荷线索，
 	// 却最容易带出完整会话，直接跳过。
@@ -638,11 +625,8 @@ func aiBuildOpenAIBody(cfg Config, messages []Message, tools []ToolDef) (map[str
 		"stream":      true,
 		"temperature": cfg.Temperature,
 	}
-	// 流式 usage 必须显式索取：llama.cpp / LM Studio / vLLM 这类本地与开放服务
-	// 默认不在流里放 usage（OpenAI 官方也要求 include_usage），不带上这一项就一个
-	// token 数都拿不到——前端会话统计的 TPS、缓存命中、总 token 全是「—」。
-	// DeepSeek / DashScope / GLM 等网关无论有没有这个字段都会在末块回 usage，
-	// 带上只是统一口径；真被拒（400 提到 stream_options）时由重试逻辑摘掉重发。
+	// 流式 usage 必须显式索取：llama.cpp / LM Studio / vLLM 这类本地与开放服务默认不在流里放 usage（OpenAI 官方也要求 include_usage），不带上这一项就一个 token 数都拿不到——前端会话统计的 TPS、缓存命中、总 token 全是「—」。
+	// DeepSeek / DashScope / GLM 等网关无论有没有这个字段都会在末块回 usage，带上只是统一口径；真被拒（400 提到 stream_options）时由重试逻辑摘掉重发。
 	if !cfg.noStreamUsage {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
@@ -652,11 +636,8 @@ func aiBuildOpenAIBody(cfg Config, messages []Message, tools []ToolDef) (map[str
 	if effort := strings.TrimSpace(cfg.ReasoningEffort); effort != "" {
 		body["reasoning_effort"] = effort
 	}
-	// 思考关闭提示：Thinking=false 时按模型名给会「默认开思考」的国产兼容网下发关闭参数——
-	// 不发的话思考模型（GLM-4.5+/5.x 等）会把 reasoning_content 烧掉 max_tokens、正文为空
-	// （小预算请求如命令分类器 120 tok 首当其冲，表现为「分类器输出为空」）。
-	// 方言由 aiThinkingDisableParam 统一给出；猜错被网关 400 拒收时摘掉参数重试。
-	// 只对模型名明确的系列发：DeepSeek chat 本不思考、reasoner 关不掉，其他聚合网不发未知参数防 400。
+	// 思考关闭提示：Thinking=false 时按模型名给会「默认开思考」的国产兼容网下发关闭参数——不发的话思考模型（GLM-4.5+/5.x 等）会把 reasoning_content 烧掉 max_tokens、正文为空（小预算请求如命令分类器 120 tok 首当其冲，表现为「分类器输出为空」）。
+	// 方言由 aiThinkingDisableParam 统一给出；猜错被网关 400 拒收时摘掉参数重试。只对模型名明确的系列发：DeepSeek chat 本不思考、reasoner 关不掉，其他聚合网不发未知参数防 400。
 	if !cfg.Thinking && !cfg.noThinkingParam {
 		if key, value := aiThinkingDisableParam(cfg.Model); key != "" {
 			body[key] = value
@@ -804,11 +785,8 @@ func aiBuildAnthropicBody(cfg Config, messages []Message, tools []ToolDef) (map[
 	if maxTokens <= 0 {
 		maxTokens = aiDefaultMaxTokens
 	}
-	// 提示词缓存：Anthropic 是**显式**缓存——不打 cache_control 就每轮全量计费
-	// （OpenAI / DeepSeek 是自动缓存，不受影响）。断点最多 4 个，这里用 3 个：
-	// 系统提示词末尾、最后一个工具定义、最后一条消息的最后一个 block。
-	// 系统提示词与工具定义是稳定前缀（动态块已移出系统提示词，见 ai-system-context.js），
-	// 最后一条消息的断点让「上一轮末尾 → 这一轮开头」这段增量也能命中。
+	// 提示词缓存：Anthropic 是**显式**缓存——不打 cache_control 就每轮全量计费（OpenAI / DeepSeek 是自动缓存，不受影响）。断点最多 4 个，这里用 3 个：系统提示词末尾、最后一个工具定义、最后一条消息的最后一个 block。
+	// 系统提示词与工具定义是稳定前缀（动态块已移出系统提示词，见 ai-system-context.js），最后一条消息的断点让「上一轮末尾 → 这一轮开头」这段增量也能命中。
 	cache := !cfg.noPromptCache
 	body := map[string]any{
 		"model":      cfg.Model,
@@ -915,11 +893,8 @@ func aiOpenAIMessages(messages []Message, passReasoning bool) ([]map[string]any,
 				}
 				obj["tool_calls"] = calls
 			}
-			// deepseek 系思考模型要求多轮回传 reasoning_content（缺失时网关 400：
-			// "The reasoning_content in the thinking mode must be passed back"）。
-			// 网关逐条校验（2026-11-14 重放 4xx 转储实测）：tools 在场且 assistant
-			// 为末条（续写形态）或带 tool_calls 时字段必须存在，空串也必须写。
-			// 其他 OpenAI 兼容端点可能拒收未知字段，故按模型名门控。
+			// deepseek 系思考模型要求多轮回传 reasoning_content（缺失时网关 400："The reasoning_content in the thinking mode must be passed back"）。
+			// 网关逐条校验（重放 4xx 转储实测）：tools 在场且 assistant 为末条（续写形态）或带 tool_calls 时字段必须存在，空串也必须写。其他 OpenAI 兼容端点可能拒收未知字段，故按模型名门控。
 			if passReasoning {
 				obj["reasoning_content"] = m.Thinking
 			}

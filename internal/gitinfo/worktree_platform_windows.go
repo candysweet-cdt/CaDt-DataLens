@@ -70,7 +70,7 @@ func isReparsePoint(path string) bool {
 
 // createJunction 用 FSCTL_SET_REPARSE_POINT 原生建目录联接（免管理员权限）。
 // 不走 cmd.exe / mklink：路径里的 & ^ % ( ) 会被 cmd 当命令分隔符/变量展开——
-// 2026-11-17 复查实测 `x&echo` 会让 mklink 打印用法后把后半段当第二条命令执行，
+// 复查实测 `x&echo` 会让 mklink 打印用法后把后半段当第二条命令执行，
 // 且 CombinedOutput 返回 err=nil（假成功）。
 func createJunction(link, target string) error {
 	absTarget, err := filepath.Abs(target)

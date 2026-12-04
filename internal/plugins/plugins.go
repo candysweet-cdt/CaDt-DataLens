@@ -31,7 +31,7 @@ const (
 	pluginIconMaxSize  = int64(128 << 10) // 图标上限 128 KB
 	pluginAssetMaxSize = int64(16 << 20)  // 图片资产上限 16 MB
 	// 数据/模型类资产上限 512 MB（作者拍板）：命令分类器 ONNX 插件的 model_quantized.onnx
-	// ≈ 22MB（2026-11-16：原 16MB 图片上限把模型挡在 readAsset 之外，语义层静默熔断退化
+	// ≈ 22MB（原 16MB 图片上限把模型挡在 readAsset 之外，语义层静默熔断退化
 	// 为线性层）；给足余量避免下次换更大的模型又触顶。zip 总量上限 64MB 由安装侧兜底，
 	// 大模型只能走「首启按需下载到插件目录」路线，不受此限约束。
 	pluginDataAssetMaxSize = int64(512 << 20)
@@ -256,7 +256,7 @@ func readPluginManifest(dir string) (*pluginManifest, error) {
 }
 
 // ReadPluginAsset 读取插件目录内的资产并转为 data URL。
-// relPath 相对插件目录，支持图片（16MB 上限）与数据/模型文件（48MB 上限），
+// relPath 相对插件目录，支持图片（16MB 上限）与数据/模型文件（512MB 上限），
 // 且不允许越出插件目录。
 func (pm *Manager) ReadPluginAsset(id, relPath string) (string, error) {
 	id = strings.TrimSpace(id)

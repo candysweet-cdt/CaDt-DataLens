@@ -83,7 +83,7 @@ type activityReadResult struct {
 
 // Dir 返回操作记录目录；应用数据目录不可用时为空串。
 //
-// 2026-12-01 起直接取 appdata.Root()，不再由宿主注入：它是「OS 配置目录 + 固定产品名」
+// 直接取 appdata.Root()，不由宿主注入：它是「OS 配置目录 + 固定产品名」
 // 的纯函数，一个进程只有一个正确答案；测试用 t.Setenv("AppData", …) 照样隔离。
 func Dir() string {
 	root := appdata.Root()

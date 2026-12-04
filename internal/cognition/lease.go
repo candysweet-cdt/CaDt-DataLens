@@ -4,8 +4,8 @@ package cognition
 //
 // resourcelease 的进程内 refcount 是「同进程重入不自锁」——它刻意不区分窗口。
 // v2（一窗口一进程）不需要区分；v3 之后同一进程的两个窗口取同一把独占锁会被
-// refcount 直接放行成双写（与 memo / sessionstore 修过的是同一类缺口，2026-11-21
-// 审查遗留）。这里照抄那两处的模式：per-lock 的 holders 按「归属窗口名」分桶——
+// refcount 直接放行成双写（与 memo / sessionstore 修过的是同一类缺口，审查遗留）。
+// 这里照抄那两处的模式：per-lock 的 holders 按「归属窗口名」分桶——
 // 同窗口重入计数 +1，跨窗口直接 Busy，最后一个持有者退出才真正释放内核锁。
 //
 // 归属窗口名从绑定调用的 ctx 取（main 经 OwnerForCall 注入 callerWindowName）；

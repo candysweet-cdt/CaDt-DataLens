@@ -6,7 +6,7 @@ package usagestats
 // 事实库是派生 SQLite（ai-usage.db，可随时删除重建）；前端流结束静默上报，
 // 后台带游标增量回填会话 JSONL，查询只读库——打开面板不扫文件。
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Logf 诊断日志（根壳注入 writeAppLog）。
 	Logf func(level, format string, args ...any)

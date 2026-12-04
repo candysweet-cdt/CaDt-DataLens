@@ -16,7 +16,7 @@ type watchSlot struct {
 // Watcher 文件监听器：按归属者（v3 = 调用方窗口名）键控多槽。
 // v2 一窗一进程时单槽即够；v3 一进程多窗口后两个窗口各自监听自己的工作区，
 // 后开窗口不得顶掉先开窗口的槽位（否则先开窗口的自动刷新失效、wipe-guard L2
-// 对它的工作区静默失明——2026-11-21 审查第 1 项）。
+// 对它的工作区静默失明——审查第 1 项）。
 type Watcher struct {
 	deps           Deps
 	mu             sync.Mutex
@@ -61,7 +61,7 @@ func stopSlotLocked(slot *watchSlot) {
 	}
 }
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Emit 前端事件推送（根壳注入应用级广播）。
 	Emit func(event string, data any)

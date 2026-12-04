@@ -60,7 +60,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	//   原生 WM_CLOSE/Alt+F4 → Windows.WindowClosing →（默认事件映射）→ Common
 	//   JS WindowClose()（标题栏 X / 终端窗口收回）→ 直接发 Common
 	// 挂在 Windows.* 上会让 JS 关窗路径完全绕过 beforeCloseWindow（X 不弹确认、
-	// 终端窗口收回不发交还事件，2026-11-21 用户实测）。钩子先于 v3 内部关闭
+	// 终端窗口收回不发交还事件，用户实测）。钩子先于 v3 内部关闭
 	// 监听器执行，e.Cancel() 可以同时拦住两条路径。
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		writeAppLog("info", "WindowClosing 钩子触发：%s", st.Name())
@@ -366,7 +366,7 @@ func deliverOpenSession(st *windowState, reqID, workspace, sessionID string) {
 }
 
 // openMainWindow 新建一个主窗口（--new-window / 新目录 / 软切换）。
-// 同一工作区禁止双开（v3 会话/监听/租约按「一个工作区一个打开者」设计，2026-11-21
+// 同一工作区禁止双开（v3 会话/监听/租约按「一个工作区一个打开者」设计
 // 用户裁定）：目标工作区已有存活窗口时，前置该窗口并投递启动上下文（含会话 id），
 // 不再新建。
 func (a *App) openMainWindow(spec windowSpec) *application.WebviewWindow {

@@ -40,7 +40,7 @@ var goLeafPackages = map[string]bool{
 	"atomfile":  true, // 原子替换 + 残行修复
 	"chardec":   true, // GBK/GB18030 编解码
 	"executil":  true, // 防黑窗 / 杀进程树
-	"pathkey":   true, // 路径比对键（2026-12-01 新增，windowreg / cognition 共用）
+	"pathkey":   true, // 路径比对键（windowreg / cognition 共用）
 	"procctl":   true, // 进程取消表
 	"redact":    true, // 敏感串脱敏
 	"recycle":   true, // 回收站
@@ -353,7 +353,7 @@ func assertNoNewEntries(t *testing.T, kind string, actual, baseline []string, pa
 // scanRootGlobals 收集根壳（package main）的包级可变状态名。
 //
 // 为什么单独管：组合根的价值在于「只有一个地方装配」，根上升出一个新的
-// `var storageService` 之类，装配就会悄悄分裂成两处（2026-12-01 之前的状态）。
+// `var storageService` 之类，装配就会悄悄分裂成两处（组合根要避免的状态）。
 // 根壳允许的全局只剩宿主持有的运行时句柄（wailsApp / mainWin / winReg 等），
 // 其余一律登记在这里，只减不增。
 func scanRootGlobals(t *testing.T) []string {

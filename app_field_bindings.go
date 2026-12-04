@@ -2,7 +2,7 @@ package main
 
 // app_field_bindings.go：包装 App 已嵌入字段的绑定壳与生命周期接线。
 //
-// 由两个同族文件合并而来（2026-11-24 三期结构化）：
+// 由两个同族文件合并而来：
 //   - appservices_app.go：插件后台服务（a.AppServices = *appservices.Registry）
 //   - resource_watch_app.go：工作区/资源监听（a.Watcher = *watch.Watcher）
 //
@@ -24,8 +24,7 @@ import (
 // wireResourceWatch 接资源目录监听：ai-session 变更异步标脏派生索引
 // （MarkDirty 走 SQLite，回调必须快，所以丢 goroutine）。
 //
-// 2026-12-01 从包级 init 移到这里：标脏现在打到 App 持有的索引实例上，
-// init 里拿不到 a.sessionIndex。
+// 标脏打到 App 持有的索引实例上，包级 init 里拿不到 a.sessionIndex，因此接线放在这里。
 func (a *App) wireResourceWatch() {
 	a.resources.OnEvent = func(kind, key string, paths []string, overflow bool) {
 		if kind != "ai-session" {
@@ -95,7 +94,7 @@ func watchOwnerName(ctx context.Context) string {
 }
 
 // WatchWorkspace 监听调用方窗口的工作区根（v3 多窗口：槽位按窗口键控，后开窗口
-// 不再顶掉先开窗口的 workspace-changed——2026-11-21 审查第 1 项）。
+// 不再顶掉先开窗口的 workspace-changed）。
 func (a *App) WatchWorkspace(ctx context.Context, root string) error {
 	return a.Watcher.WatchWorkspaceFor(watchOwnerName(ctx), root)
 }

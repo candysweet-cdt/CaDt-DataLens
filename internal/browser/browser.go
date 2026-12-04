@@ -9,7 +9,7 @@ import (
 	"regexp"
 )
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Emit 前端事件推送（根壳注入按窗口路由的 browser-* 事件出口）。
 	Emit func(event string, data any)

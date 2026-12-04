@@ -16,7 +16,7 @@ package secondinstance
 //   - D（--open-settings/--memo + 文件组合）：文件目标随定点事件一起投给主窗口，不再被
 //     定点分支吞掉；回退浮窗时仍不投文件（浮窗不是文件容器，方案 §6 已知边界）。
 //
-// appconfig.OpenMode()=="window" 死分支移除：Read() 自 2026-11-21 起把 window 归一回
+// appconfig.OpenMode()=="window" 死分支移除：Read() 把 window 归一回
 // tab（同工作区双开会破坏单打开语义），比较恒假。
 
 import (

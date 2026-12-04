@@ -19,7 +19,7 @@ import (
 	"datalens/internal/appdata"
 )
 
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Transport 是协议与 SSE 引擎（根壳构造一次，本包只调用）。
 	Transport *aitransport.Transport

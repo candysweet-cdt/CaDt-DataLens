@@ -26,7 +26,7 @@ type sqliteDriver struct{}
 func (sqliteDriver) Kind() string { return kindSQLite }
 
 func (sqliteDriver) Capabilities() Capabilities {
-	// DDL 仅对「允许编辑」的本地 SQLite 会话开放（2026-11-22 作者拍板：支持从零建库建表）；
+	// DDL 仅对「允许编辑」的本地 SQLite 会话开放（作者拍板：支持从零建库建表）；
 	// 只读会话被 checkBatch 的 editable 门挡住，MySQL 驱动保持 DDL=false 恒拒。
 	return Capabilities{Transaction: true, Editable: true, DDL: true}
 }

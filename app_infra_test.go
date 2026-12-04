@@ -1,7 +1,7 @@
 package main
 
 // app_infra_test.go：应用级基础设施（app_infra.go：应用数据目录 + 日志绑定）的表驱动测试。
-// 由 appdata_test.go + logging_test.go 合并而来（源文件 2026-11-24 已合并）。
+// 由 appdata_test.go + logging_test.go 合并而来（源文件已合并）。
 
 import (
 	"os"

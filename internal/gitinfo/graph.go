@@ -1,5 +1,5 @@
 // graph.go：Git 图谱引擎——`git log --graph` 字形流的提交历史、分组 ref 列表与
-// 历史上的写操作（签出 / 重置 / cherry-pick）。布局布局交给 git 自己（graph.c 是权威实现），
+// 历史上的写操作（签出 / 重置 / cherry-pick）。布局交给 git 自己（graph.c 是权威实现），
 // Go 侧解析字形流并压缩成 flow 路径（graphglyph.go），前端只负责渲染。
 // 全部走 gitRun（gitinfo.go 唯一执行入口，已带防黑窗 / GIT_TERMINAL_PROMPT=0 / 超时）。
 package gitinfo

@@ -24,7 +24,7 @@ import (
 
 // ===== Runner 与 Shell 探测 =====
 // Runner 运行通道引擎。进程注册/取消与命令桥共用 internal/procctl。
-// Deps 是宿主注入的引擎依赖（2026-12-01 deps 契约）。
+// Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Emit 前端事件推送（根壳注入按窗口路由的 run-* 事件出口）。
 	Emit func(event string, data any)

@@ -56,7 +56,7 @@ func basePlan(ws string, id string) PlanRequest {
 //
 // 它只读状态、不推进状态：适合「另一个 goroutine 会推进」的场景。若推进只发生在
 // supervisor 巡检里（周期 5s > 这里的 4s 期限），光等一定会超时——所以超时后兜底
-// 主动驱动若干轮巡检再判一次（2026-12-01 修墙钟依赖：awaiting_user 回答后的重派发
+// 主动驱动若干轮巡检再判一次（修墙钟依赖：awaiting_user 回答后的重派发
 // 就是这类，曾以「偶发」形态出现在全量并发跑里）。要一开始就确定，用 tickUntil。
 func waitFor(t *testing.T, engine *Engine, id string, pred func(*Orchestration) bool) *Orchestration {
 	t.Helper()
@@ -87,7 +87,7 @@ func waitFor(t *testing.T, engine *Engine, id string, pred func(*Orchestration) 
 //
 // 为什么要它：有些状态推进（例如 awaiting_user 回答后重新派发）只发生在巡检里，
 // 而 waitFor 的 4s 期限比 supervisor 的 5s 周期还短——能不能过取决于别处是否恰好
-// 触发过一次 scheduleTick，属于典型的墙钟依赖（2026-12-01 全量并发时偶发超时）。
+// 触发过一次 scheduleTick，属于典型的墙钟依赖（全量并发时偶发超时）。
 // tickAll 与后台巡检走同一把锁、同一段判定，因此同步调用它得到的推进是确定的。
 func tickUntil(t *testing.T, engine *Engine, id string, pred func(*Orchestration) bool) *Orchestration {
 	t.Helper()

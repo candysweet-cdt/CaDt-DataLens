@@ -304,7 +304,7 @@ func TestRPCConnGarbageFlood(t *testing.T) {
 }
 
 // 连续垃圾只记首行 + 末尾汇总：起不来的 server 会连打十几行启动横幅，
-// 逐行 WARN 会把真正的失败原因挤出日志（2026-11-17 实际事故）。
+// 逐行 WARN 会把真正的失败原因挤出日志（实际事故）。
 func TestRPCConnGarbageLoggedOncePerRun(t *testing.T) {
 	var mu sync.Mutex
 	// 日志走 Deps 注入，不再改包级变量，也不需要 defer 恢复。

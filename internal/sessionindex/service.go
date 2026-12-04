@@ -3,7 +3,7 @@ package sessionindex
 // service.go：Wails 绑定承载类型（App 匿名嵌入后方法自动进 *App 方法集）。
 // 方法名与迁移前根壳（原 sessionindex_app.go）逐字一致，前端零改动。
 //
-// 2026-12-01：会话存储实例改由宿主注入（Deps.Sessions），不再内部调
+// 会话存储实例改由宿主注入（Deps.Sessions），不再内部调
 // sessionstore.Default()——那等于绕一圈去读全局的应用数据目录，也让本包
 // 无谓依赖 internal/sessionstore（本包只需要它的 List / Read 两个方法）。
 

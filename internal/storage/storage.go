@@ -84,7 +84,7 @@ type Service struct {
 }
 
 // New 构造 Service。Location 是必需项，缺了会 fail-fast——nil 时 location() 恒返回空串，
-// 清理会「成功但什么都没做」，这类静默失效比直接 panic 难查得多（2026-12-01 deps 契约）。
+// 清理会「成功但什么都没做」，这类静默失效比直接 panic 难查得多。
 // RemoveToRecycleBin 刻意允许为空：空表示「没有删除能力」，清除一律拒绝，
 // 是可见的降级而不是静默失效（见 Clear 的注释与 plancleanup_test.go）。
 func New(deps Deps) *Service {
