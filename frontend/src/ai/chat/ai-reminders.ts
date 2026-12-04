@@ -8,6 +8,7 @@
 import {aiTextOf, AI_REMINDER_LIMIT, AI_REMINDER_TITLE_MAX, AI_REMINDER_DETAIL_MAX} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createInput} from '../../core/form-controls.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 // ---------- 纯函数（可单测） ----------
 
@@ -117,19 +118,26 @@ const REMINDER_STYLE = `
 /**
  * createAIReminders 的依赖。
  *
- * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 弹窗三件套（openDialog / dialogNode / dialogButton）是宿主的居中对话框构件，
+ * 代码里对前两者有 `typeof … === 'function'` / 真值降级，故写成可缺省。
  */
 export type AIRemindersDeps = {
-    closeDialog: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    dialogButton: any;
-    dialogNode: any;
-    flash: (...args: any[]) => any;
-    openDialog: (...args: any[]) => any;
+    /** 关掉当前居中弹窗（重复打开前先收）。 */
+    closeDialog: () => void;
+    /** 面板当前会话（提醒随会话持久化）。 */
+    currentSession: () => SessionLike | null;
+    /** 弹窗按钮构件（label / className / onClick）。 */
+    dialogButton: (label: string, className?: string, onClick?: () => void) => HTMLElement;
+    /** 弹窗文本节点构件；未注入时退回 document.createElement('div')。 */
+    dialogNode: ((tag: string, className?: string, text?: string) => HTMLElement) | null;
+    flash: AIFlash;
+    /** 打开居中弹窗（标题 / 正文节点 / 底部按钮）；未注入时提示不支持。 */
+    openDialog: ((title: string, bodyNodes: HTMLElement[], footerNodes: HTMLElement[]) => void) | null;
+    /** 面板根节点（铃铛按钮与弹层挂在它里面）。 */
     panel: HTMLElement;
-    persistSessions: (...args: any[]) => any;
+    /** 会话落盘（提醒变更要跨重启读回）。 */
+    persistSessions: () => unknown;
 };
 
 export function createAIReminders(ctx: AIRemindersDeps) {
