@@ -5,6 +5,8 @@ import {AI_COMMANDS, aiClamp} from '../core/ai-constants.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIFlash} from '../core/ai-contract-types.ts';
 
 // 面板注入的宽 ctx 与命令/技能动态对象，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
@@ -65,30 +67,91 @@ export function findSkillBySlashToken(skills: Dict[] | null | undefined, token: 
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
+/** 技能条目里斜杠补全读的字段（其余字段由插件定义，本模块不看）。 */
+export type AISlashSkill = {
+    name: string;
+    description?: string;
+    /** 来源标签（工作区 / 应用 / 用户 / 内置），由宿主的 skillSourceLabel 渲染。 */
+    source?: string;
+    path?: string;
+    content?: string;
+};
+
+/** 斜杠补全挂到输入区附件条的载荷（`/技能名` 与技能菜单同一个 addAttachment）。 */
+export type AISlashAttachment = {
+    kind: string;
+    label: string;
+    path?: string;
+    content?: string;
+};
+
+/**
+ * 斜杠补全的共享状态（与 `ai-composer.ts` 是**同一只可变对象**：本模块写 open / index / items，
+ * 输入区读它做 Tab 补齐与方向键兜底）。`items` 的元素形状是建项方（补全表）的事，
+ * 这里只声明「可下标 + 有长度」。
+ */
+type AISlashStateRef = {
+    open: boolean;
+    /** 当前高亮下标。 */
+    index: number;
+    /** 补全项（斜杠命令 / 技能 / @ 引用…）。 */
+    items: Array<Record<string, unknown>>;
+};
+
+/**
+ * createAISlash 的依赖。
+ *
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
+ * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
+ * - 横切概念取 S0 类型（`el` → `AIDomRefs`、`showNote` → `AIFlash`）；
+ * - 可缺省的能力显式写 `X | null`（`openSchedulesPage` 在悬浮窗 / 测试桩里可能不注入，
+ *   代码里有 `typeof … === 'function'` 的降级分支）；
+ * - 参数是宿主的任意内建对象（会话、命令参数）时写 `string` / `unknown`，不写 `any`。
+ */
 export type AISlashDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    addAttachment: (...args: any[]) => any;
-    attachSkillByName: (...args: any[]) => any;
-    clearCurrentSession: (...args: any[]) => any;
-    contextSummaryText: (...args: any[]) => any;
-    createWorktree: any;
-    el: any;
-    exportSession: (...args: any[]) => any;
-    handlePlanCommand: (...args: any[]) => any;
-    listSkills: (...args: any[]) => any;
-    openSchedulesPage: (...args: any[]) => any;
-    openSettings: (...args: any[]) => any;
-    positionOverlays: (...args: any[]) => any;
-    resizeInput: (...args: any[]) => any;
-    runInitAgentsMd: (...args: any[]) => any;
-    sendComposerMessage: (...args: any[]) => any;
-    showMemoryDialog: (...args: any[]) => any;
-    showModelPicker: (...args: any[]) => any;
-    showNote: (...args: any[]) => any;
-    showSkillsDialog: (...args: any[]) => any;
-    slashState: any;
-    startCompact: (...args: any[]) => any;
+    /** 把技能挂到输入区附件条；返回是否真的挂上（false = 触上限 / 被拒）。 */
+    addAttachment: (item: AISlashAttachment) => boolean;
+    /** 按名字挂技能（`/技能名` 与技能菜单同一条路）。 */
+    attachSkillByName: (name: string) => Promise<unknown>;
+    /** `/clear`：清空当前会话。 */
+    clearCurrentSession: () => void;
+    /** `/context`：上下文占用摘要文案。 */
+    contextSummaryText: () => Promise<string>;
+    /** `/worktree`：按标签建隔离工作区（面板直连，不经模型回合）；null = 未创建。 */
+    createWorktree: (label: string) => Promise<{name?: string; branch?: string} | null>;
+    el: AIDomRefs;
+    /** `/export`：导出当前会话。 */
+    exportSession: () => unknown;
+    /** `/plan`：切换 / 提交计划模式的参数处理。 */
+    handlePlanCommand: (arg: string) => unknown;
+    /** 技能扫描（force = 强扫，跳过 TTL 缓存）。 */
+    listSkills: (force?: boolean) => Promise<AISlashSkill[]>;
+    /** `/schedule`：打开定时任务应用页面（未注入时降级为 openSettings('schedules')）。 */
+    openSchedulesPage: (() => void) | null;
+    /** 打开设置页（可指定 pane）。 */
+    openSettings: (pane?: string) => void;
+    /** 浮层重定位（补全列表展开 / 收起后要重算锚点）。 */
+    positionOverlays: () => void;
+    /** 输入框随内容重算高度（补齐 / 收起补全后调用）。 */
+    resizeInput: () => void;
+    /** `/init`：写 AGENTS.md 引导。 */
+    runInitAgentsMd: () => Promise<unknown>;
+    /** 直接发一条消息（技能直发）。 */
+    sendComposerMessage: (text: string) => unknown;
+    /** `/memory`：记忆弹层。 */
+    showMemoryDialog: () => Promise<unknown>;
+    /** `/model`：模型选择器。 */
+    showModelPicker: () => void;
+    /** 提示条（第二参 true = 错误态）。 */
+    showNote: AIFlash;
+    /** `/skills`：技能管理弹层。 */
+    showSkillsDialog: () => Promise<unknown>;
+    /** 斜杠补全的共享状态（与 ai-composer 同一只对象）。 */
+    slashState: AISlashStateRef;
+    /** `/compact`：手动压缩（可带指令）。 */
+    startCompact: (opts?: {instruction?: string}) => unknown;
 };
 
 export function createAISlash(ctx: AISlashDeps) {
