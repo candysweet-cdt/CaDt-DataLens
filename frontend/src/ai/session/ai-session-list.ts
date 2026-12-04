@@ -353,7 +353,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
     function revealSession(sessionId: any, session: any) {
         const id = String(sessionId || '');
         if (!id || !sessionListEl) return;
-        const target = session || ([] as Array<{id: string}>).find((item) => item.id === id);
+        const target = session || sessionById(id);
+        // 拿不到会话就没有「它属于哪个分组」这件事可做：滚到条目也只会停在折叠的分组里。
         if (!target) return;
         // 分组 key 与 buildWorkspaceGroups 同源：会话的 workspace（无 → '' = 未关联工作区）
         workspaceGroupOverrides.set(aiWorkspaceKey(sessionWorkspacePath(target)) || '', true);
