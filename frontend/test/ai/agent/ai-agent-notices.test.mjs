@@ -887,11 +887,12 @@ test('listPending：闲会话投递中可见，成功后不残留角标', async 
 test('接线：信箱胶囊自身显隐必须由 updateMailboxChip 摘除（setChipCount 只管角标数字）', () => {
     // 回归：index.html 里胶囊初始是 class="ai-chip hidden"，漏了 classList.toggle('hidden')
     // 胶囊就永远看不见——信箱有数据也藏着（2026-11-20 实测）。
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    // B30b：信箱视图搬进 chat/ai-mailbox-view.ts，断言随实现走。
+    const src = readFileSync(new URL('../../../src/ai/chat/ai-mailbox-view.ts', import.meta.url), 'utf8');
     assert.match(
         src,
-        /function updateMailboxChip\(\)[\s\S]{0,500}chipQueue\.classList\.toggle\('hidden', count <= 0\)/,
-        'updateMailboxChip 必须按 count 摘/挂胶囊自身的 hidden',
+        /function updateChip\(\)[\s\S]{0,600}chip\.classList\.toggle\('hidden', total <= 0\)/,
+        'updateChip 必须按条数摘/挂胶囊自身的 hidden',
     );
 });
 
@@ -911,7 +912,8 @@ test('接线：自动起轮门禁同源，压缩退出路径统一收口', () =>
     const turnSrc = readFileSync(new URL('../../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
     assert.match(turnSrc, /const cancelledBeforeMessage = await abortIfCancelled\(\);[\s\S]{0,900}session\.messages\.push\(userMessage\)/,
         '写消息前必须检查取消信号');
-    assert.match(src, /notice\.parkedReason/, '信箱弹层必须展示停泊原因');
+    const mailboxSrc = readFileSync(new URL('../../../src/ai/chat/ai-mailbox-view.ts', import.meta.url), 'utf8');
+    assert.match(mailboxSrc, /notice\.parkedReason/, '信箱弹层必须展示停泊原因');
 });
 
 test('接线：起轮单飞、准备态破坏性操作与异步输入快照保护', () => {

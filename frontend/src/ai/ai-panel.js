@@ -52,6 +52,7 @@ import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compa
 import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
 import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-model-actions.ts';
+import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
@@ -7851,103 +7852,25 @@ async function requestApproval(session, toolMessage, info) {
         onQueueOverBudget: (session) => { maybeAutoCompact(session); },
     });
     const renderMessageQueue = () => { queueMod.renderMessageQueue(); updateMailboxChip(); };
-    // ---------- 信箱胶囊（头部 #ai-chip-queue，类计时器胶囊）----------
-    // 只列「**已排入**信箱、等轮边界注入」的通知：子代理回执 / 提问、后台命令与终端退出、会话间投递、计时器**到点**后的唤醒通知
-    // （到点即走 deliverAgentNotice 入箱，出现在这里；**没到点的运行中计时器不算信箱**——它还没产生消息，且「计时」胶囊已有完整入口）。
-    // 角标 = **当前会话**的挂起通知数；点击弹 chips-pop（kind=mailbox），只列当前会话的通知。用户手动排队的消息不在这里——composer 队列条是它的地盘。
-    // 只显示当前会话（作者 2026-11-23 裁定）：别的会话（含后台会话）的通知不串到本面板，切到那个会话才看得到。切会话时 syncActiveSessionUI → updateMailboxChip 会重算。
-    function pendingMailboxGroups() {
-        const session = currentSession();
-        const id = session ? session.id : '';
-        if (!id) return [];
-        return noticesMod.listPending().filter((group) => group.sessionId === id);
-    }
-
-    function pendingMailboxCount() {
-        let count = 0;
-        for (const group of pendingMailboxGroups()) count += group.items.length;
-        return count;
-    }
-
+    // ---------- 信箱胶囊（头部 #ai-chip-queue）----------
+    // 视图在 chat/ai-mailbox-view.ts（B30b）：只列**当前会话**已排入信箱、等轮边界注入的通知
+    // （子代理回执 / 提问、后台命令与终端退出、会话间投递、计时器到点唤醒）。运行中但没到点的
+    // 计时器不算——它还没产生消息，由计时胶囊负责。角标与弹层同源，切会话时重算。
+    const mailboxView = createAIMailboxView({
+        el,
+        notices: {listPending: () => noticesMod.listPending()},
+        session: {current: () => currentSession(), byId: (id) => sessionById(id)},
+        setChipCount: (chip, count, level) => setChipCount(chip, count, level),
+        popKind: () => chipsPopKind,
+        renderPop: (kind) => renderChipsPop(kind),
+        hidePop: () => hideChipsPop(),
+        switchSession: (id, reason) => switchSession(id, reason),
+    });
     function updateMailboxChip() {
-        if (!el.chipQueue) return;
-        const count = pendingMailboxCount();
-        // setChipCount 只管角标数字，胶囊自身的显隐要在这里摘：初始是 hidden， 漏了这行胶囊就永远看不见（信箱有数据也藏着）。
-        el.chipQueue.classList.toggle('hidden', count <= 0);
-        setChipCount(el.chipQueue, count, 0);
-        // 弹层开着时后台冲刷消费了条目：内容与角标一起原位刷新
-        if (chipsPopKind === 'mailbox') renderChipsPop('mailbox');
+        return mailboxView.updateChip();
     }
-
-    // 信箱通知类别 → 短标签（弹层 meta 行的小徽标）。只认这里的白名单才上色，
-    // 未知 kind 落「通知」且不加类别 class——kind 来自外部数据，不直接拼进 class。
-    const MAILBOX_KIND_LABEL = {
-        bgjob: '后台命令', bgterm: '后台终端',
-        subagent: '子代理', 'subagent-ask': '待拍板', sidechat: '支线结论',
-        session: '会话消息', 'session-user': '用户消息', schedule: '定时任务',
-        wipeguard: '工作区防护', error: '错误',
-    };
-    // 单行构造：meta 行（会话名 + 类别徽标）+ 摘要独立占满宽，杜绝长命令被会话名挤成窄列竖排。
-    function mailboxRow(host, sessionId, notice) {
-        const owner = sessionById(sessionId);
-        const kind = notice.kind || '';
-        const knownKind = Object.prototype.hasOwnProperty.call(MAILBOX_KIND_LABEL, kind) ? kind : '';
-        const head = String(notice.content || '').split('\n')[0].trim().slice(0, 240);
-        const row = document.createElement('div');
-        row.className = 'ai-mailbox-row' + (knownKind ? ' ai-mailbox-' + knownKind : '');
-        const body = document.createElement('div');
-        body.className = 'ai-mailbox-body';
-        const meta = document.createElement('div');
-        meta.className = 'ai-mailbox-meta';
-        const session = document.createElement('span');
-        session.className = 'ai-mailbox-session';
-        session.textContent = (owner && owner.title) || '其他会话';
-        const kindEl = document.createElement('span');
-        kindEl.className = 'ai-mailbox-kind';
-        kindEl.textContent = knownKind ? MAILBOX_KIND_LABEL[knownKind] : '通知';
-        const state = notice.state || 'queued';
-        const stateText = state === 'in_flight' ? '投递中' : (state === 'parked' ? '已停泊' : '待投递');
-        const reasonText = state === 'parked' && notice.parkedReason
-            ? ({no_profile: '无模型', no_backend: '后端不可用', load_failed: '加载失败', too_long: '内容过长', over_budget: '上下文超阈'}[notice.parkedReason] || notice.parkedReason)
-            : '';
-        const stateEl = document.createElement('span');
-        stateEl.className = 'ai-mailbox-kind';
-        stateEl.textContent = reasonText ? stateText + ' · ' + reasonText : stateText;
-        if (state === 'queued' && notice.blockReason) stateEl.dataset.tip = '等待原因：' + notice.blockReason;
-        meta.append(session, kindEl, stateEl);
-        const text = document.createElement('div');
-        text.className = 'ai-mailbox-text';
-        text.textContent = head;
-        if (head.length > 60) text.dataset.tip = head; // 被 line-clamp 截断时悬停看全文
-        body.append(meta, text);
-        const go = document.createElement('span');
-        go.className = 'ai-chips-go';
-        go.innerHTML = iconSvg('chevron-right', 12);
-        row.append(body, go);
-        row.addEventListener('click', () => {
-            hideChipsPop();
-            switchSession(sessionId, 'mailbox-click');
-        });
-        host.appendChild(row);
-    }
-
     function renderMailboxPopInto(host) {
-        if (!host) return;
-        host.innerHTML = '';
-        let rows = 0;
-        // ① 信箱通知：只列当前会话的（与角标同源），content 首行做摘要，kind 决定 meta 行的小徽标与配色
-        for (const group of pendingMailboxGroups()) {
-            for (const notice of group.items) {
-                rows += 1;
-                mailboxRow(host, group.sessionId, notice);
-            }
-        }
-        if (!rows) {
-            const empty = document.createElement('div');
-            empty.className = 'ai-chips-empty';
-            empty.textContent = '信箱空：当前会话没有挂着待注入的消息';
-            host.appendChild(empty);
-        }
+        return mailboxView.renderInto(host);
     }
 
     if (el.chipQueue) {

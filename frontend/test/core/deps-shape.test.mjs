@@ -52,6 +52,9 @@ const BASELINES = {
     // B29：模型动作 + 留痕（同文件两个类型，键数合并计）。动作 10 键里 config 是只读 getter、
     // setWindowModel / rememberModel 是两个窄写口；留痕 2 键（当前会话 + 落记录）。
     'settings/ai-model-actions.ts': {keys: 12, render: 0, sibling: 0},
+    // B30b：信箱胶囊与弹层。8 键里 renderPop 是真重绘、setChipCount 是角标写口（都算渲染面）；
+    // 其余是通知只读记录、会话查询、弹层生命周期与点击跳转。
+    'chat/ai-mailbox-view.ts': {keys: 8, render: 2, sibling: 0},
     'settings/ai-settings-io.ts': {keys: 10, render: 0, sibling: 0},
     'usage/ai-usage-ui.ts': {keys: 3, render: 0, sibling: 0},
     'chat/ai-patch-card.ts': {keys: 12, render: 2, sibling: 0},

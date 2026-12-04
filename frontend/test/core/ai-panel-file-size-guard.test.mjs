@@ -403,7 +403,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 9,195 → 9,027（2026-12-04 B30a）：设置页的 165 键节点表（170 行字面量）搬进
 // ai/panel/ai-dom-refs.ts 的 createAISettingsDomRefs；查询范围仍是 document（浮窗宿主
 // 的节点在面板容器之外）。同时删掉一个暴露出来的死别名 subAgentMaxDepth。
-const PANEL_BASELINE_LINES = 9027;
+// 9,027 → 8,950（2026-12-04 B30b）：信箱胶囊与弹层（分组 / 计数 / 行构造 / 类别表）迁进
+// chat/ai-mailbox-view.ts；宿主只剩 updateMailboxChip / renderMailboxPopInto 两个转发。
+const PANEL_BASELINE_LINES = 8950;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
