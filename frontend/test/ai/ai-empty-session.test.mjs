@@ -28,17 +28,19 @@ const navSrc = readFileSync(join(SRC, 'ai', 'session', 'ai-session-navigation.ts
 const sessionFactory = read('ai/compose/session-factory.ts');
 
 test('空会话切走即删：只处理正在看的那个会话，且不碰支线/运行中/压缩中', () => {
+    // B42：实现搬进 session/ai-session-virgin.ts，主文件只剩一行转发
+    const virgin = read('ai/session/ai-session-virgin.ts');
     assert.match(panel, /function discardVirginOnLeave\(session\) \{/);
     // 身份守卫 + virgin 判定：不在内存表里的对象（磁盘重读已替换）一律不碰
-    assert.match(panel, /if \(!session \|\| !sessionList\(\)\.includes\(session\)\) return false;/);
-    assert.match(panel, /if \(!isVirginSession\(session\)\) return false;/);
+    assert.match(virgin, /if \(!session \|\| !deps\.sessions\.list\(\)\.includes\(session\)\) return false;/);
+    assert.match(virgin, /if \(!isVirgin\(session\)\) return false;/);
     // E1：activeSessionId 还没改，对不上就不是「离开」（工作区分桶后经 activeSessionId() 取本工作区条目）
-    assert.match(panel, /if \(session\.id !== activeSessionId\(\)\) return false;/);
+    assert.match(virgin, /if \(session\.id !== deps\.sessions\.activeId\(\)\) return false;/);
     // E2：支线有独立标签页承载；有流 / 正在起轮 / 正在压缩的不能删。
     // 附加守卫会随并发修复增加（startingTurns / compactStartingSessionId），只锁住 isSessionBusy
     // 这个核心判据与「return false」，不再逐个枚举附加项，避免追移动靶。
-    assert.match(panel, /if \(aiTextOf\(session\.sideOf\)\) return false;/);
-    assert.match(panel, /if \(isSessionBusy\(session\.id\)[^\n]*\) return false;/);
+    assert.match(virgin, /if \(aiTextOf\(session\.sideOf\)\) return false;/);
+    assert.match(virgin, /if \(deps\.busy\.isBusy\(session\.id\)[^\n]*\) return false;/);
 });
 
 test('空会话切走即删：switchSession 与 newSession 都先存草稿再删', () => {
@@ -65,10 +67,11 @@ test('空会话切走即删：switchSession 与 newSession 都先存草稿再删
 });
 
 test('空会话切走即删：磁盘删目录，legacy 重写全量快照', () => {
-    const discard = panel.match(/function discardVirginOnLeave\(session\) \{[\s\S]*?\n    \}/);
+    const virgin = read('ai/session/ai-session-virgin.ts');
+    const discard = virgin.match(/function discardIfVirgin\(session: any\)[\s\S]*?\n    \}/);
     assert.ok(discard);
-    assert.match(discard[0], /sessionStore\.removeSession\(session\.id\)\.catch\(notifySessionStoreError\)/);
-    assert.match(discard[0], /persistSessions\(\);/);
+    assert.match(discard[0], /deps\.store\.remove\(session\.id\)\.catch\(/);
+    assert.match(discard[0], /deps\.persist\.sessions\(\);/);
 });
 
 test('草稿按工作区暂存：槽键统一为归一化工作区路径', () => {

@@ -183,6 +183,9 @@ export function isWorkspaceEligibleSession(session?: any) {
 // 语义：默认只读、不绑定工作区、不注入 AGENTS.md / 记忆 / 认知索引等环境知识；
 // 磁盘只作为留档（meta.temp 标记），启动加载时一律滤掉——对用户来说关掉应用就没了。
 // 判定只认严格 true：读盘回来的老会话没有这个字段，缺省即普通会话。
+/** 临时会话的默认标题：创建时写、判定「没动过」时读，必须同一份（原先两处各写一份字面量）。 */
+export const AI_TEMP_SESSION_TITLE = '临时会话';
+
 export function isTransientSession(session?: any) {
     return !!(session && session.temp === true);
 }

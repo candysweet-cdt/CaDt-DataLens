@@ -59,15 +59,19 @@ test('预览：正文取 OpenFile 的 content 字段', () => {
 });
 
 test('openPlan：墓碑守卫在 status 分支之前（补写与预览都要拦）', () => {
-    const start = panel.indexOf('async function openPlan(');
-    assert.ok(start > 0, '找不到 openPlan');
-    const body = panel.slice(start, start + 1400);
-    const guard = body.indexOf('planCleanupMod.blocksOpen(');
+    // B41：分支搬进 session/ai-plan-io.ts 的 open()，宿主只留一行转发；守卫次序在模块里断言
+    const planIo = read('ai/session/ai-plan-io.ts');
+    const start = planIo.indexOf('async function open(');
+    assert.ok(start > 0, '找不到 open');
+    const body = planIo.slice(start, start + 1600);
+    const guard = body.indexOf('cleanup.blocksOpen(');
     const status = body.indexOf("plan.status === 'approved'");
-    assert.ok(guard > 0, 'openPlan 缺墓碑守卫');
+    assert.ok(guard > 0, 'open 缺墓碑守卫');
     assert.ok(status > 0, '找不到 approved 分支');
     assert.ok(guard < status, '守卫必须在 approved 分支之前——放在之后拦不住补写（附录 B7）');
     assert.match(body, /flash\('该计划已被清除/, '命中时必须提示并拒绝，不预览内存旧内容');
+    // 宿主必须把墓碑查询接到真实清理模块，别自己再判一次
+    assert.match(panel, /blocksOpen: \(clearedAt, plan\) => planCleanupMod\.blocksOpen\(clearedAt, plan\)/);
 });
 
 test('面板 API 暴露 planCleanup（设置页经 deps 调进来）', () => {

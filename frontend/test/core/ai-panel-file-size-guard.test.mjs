@@ -436,7 +436,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 提升转发与端口接线；权限簇至此拆完（B37 写口 + B38 渲染 + B39 动作）。
 // 8,023 → 7,954（2026-12-04 B40）：新会话数据形状（临时 / 无工作区 / 多工作区不猜根 /
 // 桌面默认）搬进 session/ai-session-new-data.ts，四条规则第一次有了行为测试。
-const PANEL_BASELINE_LINES = 7954;
+// 7,954 → 7,922（2026-12-04 B41）：计划文件的定位 / 原子写 / 打开搬进 session/ai-plan-io.ts，
+// 墓碑守卫、删后补写、写失败不打开三条分支第一次能在 node 里跑。
+// 7,922 → 7,888（2026-12-04 B42）：空会话判定 / 存量去重 / 切走即删搬进
+// session/ai-session-virgin.ts；临时会话标题常量同时收进 ai-session-scope.ts（原先两处各写一份）。
+const PANEL_BASELINE_LINES = 7888;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

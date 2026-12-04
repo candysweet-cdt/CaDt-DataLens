@@ -102,10 +102,15 @@ test('legacy / 回退存储模式也不把临时会话带回来', () => {
 });
 
 test('「没动过的临时会话」判定：默认标题就能算 virgin，切走才会被删', () => {
-    const fn = sliceFunction(panel, 'function isVirginSession(session)');
+    // B42：判定搬进 session/ai-session-virgin.ts；标题常量收进 scope 模块（原先前后面各写一份）
+    const virgin = read('../../src/ai/session/ai-session-virgin.ts');
+    const fn = sliceFunction(virgin, 'function isVirgin(');
     assert.match(fn, /if \(title === AI_TEMP_SESSION_TITLE\) return isTransientSession\(session\);/,
         '临时会话标题是「临时会话」而不是「新会话」，不放行则 discardVirginOnLeave 恒 false（死代码）');
-    assert.match(panel, /const AI_TEMP_SESSION_TITLE = '临时会话';/, '标题单一来源');
+    const scope = read('../../src/ai/session/ai-session-scope.ts');
+    assert.match(scope, /export const AI_TEMP_SESSION_TITLE = '临时会话';/, '标题单一来源');
+    assert.match(panel, /AI_TEMP_SESSION_TITLE/, '宿主必须用同一份常量创建会话');
+    assert.doesNotMatch(panel, /const AI_TEMP_SESSION_TITLE = '临时会话';/, '不许再在面板里复制一份字面量');
 });
 
 test('临时会话的派生（分支 / 支线）继承 temp 且不绑工作区', () => {

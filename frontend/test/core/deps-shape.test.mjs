@@ -129,6 +129,12 @@ const BASELINES = {
     // B40：新会话的数据形状。5 键（配置 / 当前会话模型 / 窗口工作区 / 多工作区 / 桌面已安装数）——
     // 全是宿主活事实的只读查询，模块不写任何状态；渲染回调 0，兄弟域 0。
     'session/ai-session-new-data.ts': {keys: 5, render: 0, sibling: 0},
+    // B41：计划文件的定位 / 落盘 / 打开。6 个分组端口（会话查询 / 路径 / 墓碑清理 / 后端文件 /
+    // 打开动作 / 反馈）。渲染回调 0——打开动作走 open 组，模块不碰 DOM；兄弟域 0。
+    'session/ai-plan-io.ts': {keys: 6, render: 0, sibling: 0},
+    // B42：空会话判定 / 存量去重 / 切走即删。9 个分组端口（会话读写 / 注册表 / 忙判 / 草稿 /
+    // 七项清理 / store / 落盘 / 重绘 / 工作区 key）。渲染回调 0，兄弟域 0。
+    'session/ai-session-virgin.ts': {keys: 9, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

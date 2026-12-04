@@ -154,7 +154,9 @@ test('两个新建菜单都给出「新建会话沙盒」入口', () => {
 });
 
 test('dedupe：无工作区空会话用独立 key，避免跨窗口误删', () => {
-    const fn = sliceFunction(panel, 'function dedupeVirginSessions()');
+    // B42：去重搬进 session/ai-session-virgin.ts
+    const virgin = read('../../src/ai/session/ai-session-virgin.ts');
+    const fn = sliceFunction(virgin, 'function dedupe(');
     assert.match(fn, /isNoWorkspaceSession\(session\)/);
     assert.match(fn, /'\\u0000no-workspace'/, '哨兵含不可能字符，避免与真实工作区 key 撞名');
 });

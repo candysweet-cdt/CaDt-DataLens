@@ -54,6 +54,8 @@ import {createAISessionPermission} from './session/ai-session-permission.ts';
 import {createAISessionPermissionView} from './session/ai-session-permission-view.ts';
 import {createAISessionPermissionActions} from './session/ai-session-permission-actions.ts';
 import {createAISessionNewData} from './session/ai-session-new-data.ts';
+import {createAIPlanIo} from './session/ai-plan-io.ts';
+import {createAISessionVirgin} from './session/ai-session-virgin.ts';
 // 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
 import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
@@ -71,7 +73,7 @@ import {createAITurnStart} from './turn/ai-turn-start.ts';
 import {createAISkillScan} from './skills/ai-skill-scan.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady} from './session/ai-session-list-state.ts';
 import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.ts';
-import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
+import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, AI_TEMP_SESSION_TITLE, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
 
 import {createAIContextEstimate} from './chat/ai-context-estimate.ts';
 
@@ -1054,9 +1056,6 @@ export function createAIPanel(options) {
         desktopInstalled: () => desktopMod.installedCount(),
     });
 
-    // 临时会话的默认标题（「没动过的临时会话」判定与创建处共用一份，见 isVirginSession）
-    const AI_TEMP_SESSION_TITLE = '临时会话';
-
     function inheritModelTarget() {
         return sessionNewData.inheritModelTarget();
     }
@@ -1297,83 +1296,48 @@ export function createAIPanel(options) {
         return persistence.whenReady();
     }
 
-    // 「完全没动过的空会话」：无消息、无任务/变更/提醒/摘要，标题还是默认。
-    // 用于新建会话前的复用判定与加载后的存量去重。
+    // 空会话的判定 / 存量去重 / 切走即删归 session/ai-session-virgin.ts（B42）：三条规则共享
+    // 同一个「没动过」定义与同一份连带清理清单。三个同名函数是提升转发（端口在前面按名取值）。
+    const sessionVirgin = createAISessionVirgin({
+        sessions: {
+            list: () => sessionList(),
+            current: () => currentSession(),
+            activeId: () => activeSessionId(),
+            setActiveId: (id) => setActiveSessionId(id),
+        },
+        registry: {
+            remove: (session) => sessionRegistry.remove(session),
+            removeWhere: (predicate) => sessionRegistry.removeWhere(predicate),
+        },
+        busy: {
+            isBusy: (id) => isSessionBusy(id),
+            turnStarting: (id) => startingTurns.has(id),
+            compactPreparing: (id) => compactPreparationSessionId() === id,
+        },
+        drafts: {stash: (session) => stashWorkspaceDraft(session), drop: (id) => dropComposerDraft(id)},
+        // 空会话只需这七项（没有桌面态与子代理），与生命周期模块的九项清理是同一族
+        cleanup: {
+            approvalRules: (id) => commandApprovalRules.delete(id), modelNotes: (id) => modelNotes.discard(id),
+            prompt: (id) => promptSvc.forget(id), queue: (id) => clearQueueForSession(id),
+            mailbox: (id) => noticesMod.dropSession(id), subAgentRecords: (id) => dropSubAgentRecordsOf(id),
+            composerDraft: (id) => dropComposerDraft(id),
+        },
+        store: {useDisk: () => sessionUseDisk(), remove: (id) => sessionStore.removeSession(id), onError: (error) => notifySessionStoreError(error)},
+        persist: {sessions: () => persistSessions()},
+        ui: {renderList: () => renderSessionList()},
+        workspace: {pathOf: (session) => sessionWorkspacePath(session), keyOf: (path) => aiWorkspaceKey(path)},
+    });
+
     function isVirginSession(session) {
-        if (!session || session.archivedAt) return false;
-        // 懒加载占位不能当「没动过」判：它的 messages 是空的只是因为正文还没读
-        if (session._stub) return false;
-        if ((session.messages || []).length) return false;
-        if ((session.todos || []).length || (session.changes || []).length || (session.reminders || []).length) return false;
-        if (session.summary) return false;
-        const title = aiTextOf(session.title).trim();
-        // 临时会话的默认标题是「临时会话」而不是「新会话」：同样算「没动过」，否则
-        // discardVirginOnLeave 对临时会话永远返回 false（空会话切走后一直挂在列表里）。
-        if (title === AI_TEMP_SESSION_TITLE) return isTransientSession(session);
-        return !title || title === '新会话';
+        return sessionVirgin.isVirgin(session);
     }
 
-    // 存量去重：主窗口与悬浮窗是两个进程，各自启动都会落一个占位空会话，磁盘上 可能攒下多个「新会话 · 0 条消息」。
-    // 按工作区分组，每组只留最新的一个空会话 （当前正在看的会话优先保留），其余静默剔除——空会话没有任何用户数据。
     function dedupeVirginSessions() {
-        const spare = sessionList().filter(isVirginSession);
-        if (spare.length < 2) return;
-        const current = currentSession();
-        const groups = new Map();
-        for (const session of spare) {
-            // 无工作区会话用独立哨兵 key：否则所有窗口新建的空无工作区会话都落进 '' 组， 去重会把别的窗口刚建的会话从内存表里剔掉。
-            // 哨兵含 \u0000（工作区 key 不可能含它）， 避免与名为 __no_workspace__ 的真实工作区撞名。
-            const key = isNoWorkspaceSession(session)
-                ? '\u0000no-workspace'
-                : aiWorkspaceKey(sessionWorkspacePath(session));
-            const list = groups.get(key) || [];
-            list.push(session);
-            groups.set(key, list);
-        }
-        const survivors = new Set();
-        for (const list of groups.values()) {
-            const sorted = list.slice().sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
-            survivors.add(current && sorted.includes(current) ? current : sorted[0]);
-        }
-        const dropped = spare.filter((session) => !survivors.has(session));
-        if (!dropped.length) return;
-        sessionRegistry.removeWhere((session) => dropped.includes(session));
-        if (activeSessionId() && !sessionList().some((session) => session.id === activeSessionId())) {
-            setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
-        }
-        persistSessions();
-        renderSessionList();
+        sessionVirgin.dedupe();
     }
 
-    // 空会话「切走即删」：新建后没发过消息就去了别的会话，它不该留在列表里占位——带着创建时间参与排序，会把刚用过的
-    // 活跃会话一路挤到下面。离开前先把输入框里的草稿（文字 + 附件）转存到所属工作区的草稿槽，下次在该工作区新建会话时回填
-    // （见 loadComposerDraft）。返回是否真的删了；渲染与 activeSessionId 由调用方收尾。
     function discardVirginOnLeave(session) {
-        // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组，手头这个空会话可能已被换成同 id 的新对象
-        // （另一窗口刚往它写过内容 / 本窗口刚发出消息）。按旧对象判「没动过」再去删磁盘，会把刚写下的历史删掉——不在内存表里的对象一律不碰。
-        if (!session || !sessionList().includes(session)) return false;
-        if (!isVirginSession(session)) return false;
-        // 只处理「正在看的那个会话被切走」：activeSessionId 还没改，对不上就不是离开
-        if (session.id !== activeSessionId()) return false;
-        // 支线有独立标签页承载：静默删掉会让那个标签页指向不存在的会话
-        if (aiTextOf(session.sideOf)) return false;
-        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) return false;
-        stashWorkspaceDraft(session);
-        sessionRegistry.remove(session);
-        commandApprovalRules.delete(session.id);
-        modelNotes.discard(session.id);
-        promptSvc.forget(session.id);
-        clearQueueForSession(session.id);
-        noticesMod.dropSession(session.id);
-        dropSubAgentRecordsOf(session.id);
-        dropComposerDraft(session.id);
-        if (sessionUseDisk()) {
-            sessionStore.removeSession(session.id).catch(notifySessionStoreError);
-        } else {
-            // legacy 模式的「列表」就是 localStorage 全量快照：删完得重写一次才真的消失
-            persistSessions();
-        }
-        return true;
+        return sessionVirgin.discardIfVirgin(session);
     }
 
     // 首次加载：数据部分在持久化控制器（读盘 / 迁移 / 回退 / 置位 loaded）；这里只留同名薄转发，外部调用点与「启动期不提前读盘」的约定不变。
@@ -2984,78 +2948,45 @@ export function createAIPanel(options) {
         flash: (message, isError) => flash(message, isError),
     });
 
+    // 计划文件的定位 / 落盘 / 打开归 session/ai-plan-io.ts（B41）：根优先会话记下的工作区、
+    // 原子写失败降级 SaveFile、被墓碑拦下的计划不复活。三个同名函数是提升转发——openPlan 还被
+    // 工具卡宿主按名取用，批准路径也用后两个。
+    const planIo = createAIPlanIo({
+        sessions: {current: () => currentSession()},
+        paths: {
+            projectRoot: (session) => aiProjectRoot(session),
+            join: (root, rel) => aiJoinPath(root, rel),
+            normalize: (path) => aiNormalizePath(path),
+        },
+        cleanup: {
+            blocksOpen: (clearedAt, plan) => planCleanupMod.blocksOpen(clearedAt, plan),
+            clearedAt: (id) => planCleanupMod.planClearedAt(id),
+        },
+        io: {
+            ensureDir: backend.AIEnsureDir ? (dir) => backend.AIEnsureDir(dir) : null,
+            save: (backend.SaveFileAtomic || backend.SaveFile)
+                ? (abs, body) => (backend.SaveFileAtomic || backend.SaveFile)(abs, body, 'lf', false, 'utf-8')
+                : null,
+            stat: backend.GetFileStat ? (abs) => backend.GetFileStat(abs) : null,
+        },
+        open: {
+            file: (abs) => openPath(abs),
+            virtualDoc: openVirtualDoc ? (name, text, opts) => openVirtualDoc(name, text, opts) : null,
+        },
+        ui: {flash: (text, isError) => flash(text, isError), fileChanged: (abs) => onFileChanged(abs)},
+    });
+
     function planFileTarget(sessionOverride) {
-        const session = sessionOverride || currentSession();
-        const plan = session && session.activePlan;
-        if (!plan || !String(plan.markdown || '').trim()) return null;
-        // 根优先取会话记下的工作区：用户后来换了工作区也不会把旧计划写到新目录去；会话根为空时才回落 aiProjectRoot(session)。
-        const root = aiTextOf(session.workspace) || aiProjectRoot(session);
-        if (!root) return null;
-        const rel = planFileRelPath(session.id || '');
-        return {
-            rel,
-            abs: aiNormalizePath(aiJoinPath(root, rel)),
-            dir: aiNormalizePath(aiJoinPath(root, PLAN_DIR_REL)),
-            body: planFileBody(plan.markdown, {ts: plan.ts, title: session.title || ''}),
-        };
+        return planIo.targetOf(sessionOverride);
     }
 
-    // 计划文件是应用内务文件（`.cadt/plan/`）：走 SaveFileAtomic（同目录临时文件 + 原子替换），
-    // 视图里正在预览计划时也不会读到半截正文。老宿主没有该绑定时退回 SaveFile。
     function writePlanFile(target) {
-        const save = backend.SaveFileAtomic || backend.SaveFile;
-        if (!target || !backend.AIEnsureDir || !save) return Promise.resolve(false);
-        return Promise.resolve()
-            .then(() => backend.AIEnsureDir(target.dir))
-            .then(() => save(target.abs, target.body, 'lf', false, 'utf-8'))
-            .then(() => {
-                if (typeof onFileChanged === 'function') onFileChanged(target.abs);
-                return true;
-            });
+        return planIo.write(target);
     }
 
-    // 打开计划（当前会话的 activePlan）。已批准（status=approved）→ 打开真文件，文件被删过则按同一份内容补写；
-    // 未批准 → 虚拟只读标签页预览（openVirtualDoc：内存文档、Markdown 渲染、不碰磁盘）。
-    async function openPlan(sessionOverride) {
-        const session = sessionOverride || currentSession();
-        const plan = session && session.activePlan;
-        if (!plan || !String(plan.markdown || '').trim()) {
-            flash('当前没有可查看的计划', true);
-            return false;
-        }
-        // 计划文件已被「计划文件清理」删过（墓碑时间不早于计划 ts）：两个分支都拦——
-        // 不再补写文件（附录 B7），也不拿内存里的旧内容做预览（正文 §3.4 已定）。
-        if (planCleanupMod.blocksOpen(await planCleanupMod.planClearedAt(session.id), plan)) {
-            flash('该计划已被清除（需要继续请重新提交计划）', true);
-            return false;
-        }
-        if (plan.status === 'approved') {
-            const target = planFileTarget(session);
-            if (target) {
-                try {
-                    const stat = backend.GetFileStat ? await backend.GetFileStat(target.abs).catch(() => null) : null;
-                    if (!stat || !stat.exists) {
-                        // 补写正文：与批准时落盘同一份内容（路径被删 / 上次写失败）
-                        await writePlanFile(target);
-                    }
-                } catch (e) {
-                    flash('计划文件写入失败：' + ((e && e.message) || e), true);
-                    return false;
-                }
-                openPath(target.abs);
-                return true;
-            }
-        }
-        if (typeof openVirtualDoc !== 'function') {
-            flash('当前版本不支持计划预览', true);
-            return false;
-        }
-        // 标题通常自带「计划：」前缀，直接用，避免「计划 · 计划：…」的重复观感
-        openVirtualDoc((plan.title || '计划') + '.md', plan.markdown, {readOnlyFixed: true, viewKind: 'plan'});
-        return true;
+    function openPlan(sessionOverride) {
+        return planIo.open(sessionOverride);
     }
-
-
 
     function windowWorkspacePath() {
         const context = getWorkspaceContext() || {};

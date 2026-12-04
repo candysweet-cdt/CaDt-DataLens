@@ -924,7 +924,9 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
     const turnSrc = readFileSync(new URL('../../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
     assert.match(src, /function beginStartingTurn\(sessionId: string\)[\s\S]{0,260}if \(startingTurns\.has\(sessionId\)\) return 0;/);
     assert.match(src, /const token = beginStartingTurn\(id\);\s*if \(!token\) return \{ok: false, reason: 'starting'\};/);
-    assert.match(src, /function discardVirginOnLeave\(session\)[\s\S]{0,900}startingTurns\.has\(session\.id\)/);
+    // B42：空会话切走即删搬进 session/ai-session-virgin.ts，忙判定走 busy 端口
+    const virginSrc = readFileSync(new URL('../../../src/ai/session/ai-session-virgin.ts', import.meta.url), 'utf8');
+    assert.match(virginSrc, /function discardIfVirgin\(session: any\)[\s\S]{0,900}deps\.busy\.turnStarting\(session\.id\)/);
     // B33：生命周期动作迁 session/ai-session-lifecycle.ts，忙判定经 busy 端口（含压缩准备）
     const lc = readFileSync(new URL('../../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8');
     assert.match(lc, /function archiveSession\(target: any, archived: boolean\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
