@@ -422,7 +422,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // session/ai-session-persistence.ts，五个策略位与三条启动分支收口到一处。
 // 8,382 → 8,302（2026-12-04 B36）：/init 生成 AGENTS.md 的流程迁进
 // agent/ai-init-agents-md.ts（可测缝；面板不再自带模板与 diff 统计）。
-const PANEL_BASELINE_LINES = 8302;
+// 8,302 → 8,229（2026-12-04 M5 注释治理第一批）：只压「批次号 + 搬去哪个文件」这类
+// 历史叙事，保留约束 / 原因 / 事故结论；代码投影逐行比对一致，单独记账。
+const PANEL_BASELINE_LINES = 8229;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
