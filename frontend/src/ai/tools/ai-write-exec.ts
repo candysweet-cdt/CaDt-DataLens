@@ -16,58 +16,114 @@
 //   ⑥ 子代理 workspace-write 的**落盘前权威判定**（Go 侧 Lstat/EvalSymlinks，前端只是快筛）；
 //   ⑦ 落盘（SaveFileChecked 优先，冲突/被删即拒绝覆盖）。
 
-type SessionLike = any;
-type ToolMessageLike = any;
+import type {SessionLike} from '../session/ai-session-normalize.ts';
+import type {AIPathFn} from '../core/ai-contract-types.ts';
+import type {
+    decidePermission as decidePermissionFn,
+    evaluatePermissionRules as evaluateRulesFn,
+} from '../security/ai-permissions.ts';
+
+// decidePermission 的入参/返回是本域权限链的真源——注入的 evaluateRules / decidePermission /
+// projectRules 必须与其对齐，别处再手写一份就会漂移。
+type DecideInput = NonNullable<Parameters<typeof decidePermissionFn>[0]>;
+type DecideResult = ReturnType<typeof decidePermissionFn>;
+type AIPermissionRules = NonNullable<DecideInput['rules']>;
+type PermissionKindInput = Parameters<typeof evaluateRulesFn>[1];
+
+// 会话运行态字段：子代理派生时挂在会话对象上（不进 normalizeSession 的持久化形状），
+// 写闸消费它们做子代理快筛——这里显式补齐，而不是回 any。
+type WriteSession = SessionLike & {
+    parentSessionId?: string;
+    capabilities?: {fs?: {mode?: string; writableRoots?: unknown} | null} | null;
+};
+
+/** 工具消息的最小消费面（闸门链改写状态 / 审批对象）。 */
+type ToolMessageLike = {
+    status?: string;
+    activityStatus?: string;
+    content?: string;
+    approval?: Record<string, unknown>;
+    [key: string]: unknown;
+};
+
+/** applyWorkspaceWrite 的第三个参数：写执行体与审批卡共用的载荷（read-bundle / file-write-bundle 同形）。 */
+type WorkspaceWriteInfo = {
+    tool: string;
+    path: string;
+    relPath: string;
+    content: string;
+    eol?: string;
+    hasBom?: boolean;
+    enc?: string;
+    expectMtime?: string;
+    newFile?: boolean;
+    added: number;
+    removed: number;
+    truncated?: boolean;
+    diff?: ReadonlyArray<unknown>;
+    outOfWorkspace?: boolean;
+    appDataSensitive?: boolean;
+    appInitiated?: boolean;
+};
+
+// 落盘路径只消费这四个方法（旧后端可能缺 SaveFileChecked / AIEnsureDir / WriteBoundaryCheck，
+// 逐个 typeof 守卫），按可选方法声明而不是整块 any。
+type WriteBackend = {
+    WriteBoundaryCheck?: (rootsJSON: string, path: string) => Promise<string>;
+    AIEnsureDir?: (dir: string) => Promise<void>;
+    SaveFileChecked?: (path: string, content: string, eol: string, hasBom: boolean, enc: string, expectMtime: string) => Promise<{conflict?: boolean; deleted?: boolean; mtime?: string}>;
+    SaveFile?: (path: string, content: string, eol: string, hasBom: boolean, enc: string) => Promise<void>;
+};
 
 export type AIWriteExecDeps = {
     /** 读会话权限档。 */
-    scopeOf: (session: SessionLike) => string;
+    scopeOf: (session: WriteSession) => NonNullable<DecideInput['scope']>;
     /** 该文件在本次会话里已被改脏（达阈值转人工）。 */
     isFileDirty: (path: string) => boolean;
     /** 自动写风险合成（路径敏感 / 体量等）。 */
-    isAutoWriteRisky: (path: string, session: SessionLike) => boolean;
+    isAutoWriteRisky: (path: string, session: WriteSession) => boolean;
     /** 项目权限规则（惰性读盘）。 */
-    projectRules: (force?: boolean) => Promise<any>;
+    projectRules: (force?: boolean) => Promise<AIPermissionRules>;
     /** 轮次是否已被用户停止 / 终止。 */
     toolHalted: (toolMessage: ToolMessageLike) => boolean;
     /** 相对会话根的路径。 */
-    relPathOf: (root: string, path: string) => string;
+    relPathOf: AIPathFn<'aiRelPath'>;
     /** 会话作用域根。 */
-    scopeRootOf: (session: SessionLike) => string;
+    scopeRootOf: (session: WriteSession) => string;
     /** 规则主体归一（写进规则的路径形态）。 */
     ruleSubject: (relPath: string) => string;
     /** 会话上的 worktree 状态归一。 */
-    normalizeWorktree: (value: any) => any;
+    normalizeWorktree: (value: unknown) => unknown;
     /** 主根只读判定（隔离期间）。 */
-    mainRootWriteVerdict: (worktree: any, relPath: string) => {verdict: string; message?: string};
-    logPermission: (kind: string, subject: string, decision: string, source: string, rule: string) => void;
-    refreshTool: (session: SessionLike, toolMessage: ToolMessageLike) => void;
-    evaluateRules: (rules: any, kind: string, subject: string) => {decision: string; rule: string};
+    mainRootWriteVerdict: (worktree: unknown, relPath: string) => {verdict: string; message?: string};
+    logPermission: (kind: string, subject: string, decision: string, source: string, rule?: string) => void;
+    refreshTool: (session: WriteSession, toolMessage: ToolMessageLike) => void;
+    evaluateRules: (rules: AIPermissionRules, kind: PermissionKindInput, subject: unknown) => ReturnType<typeof evaluateRulesFn>;
     /** 子代理能力快照的可写根判定。 */
-    subWriteVerdict: (caps: any, path: string) => {verdict: string; source?: string; reason?: string};
-    decidePermission: (input: any) => {decision: string; source: string; rule: string};
-    isPathApproved: (session: SessionLike, path: string) => boolean;
+    subWriteVerdict: (caps: unknown, path: string) => {verdict: string; source?: string; reason?: string};
+    decidePermission: (input: DecideInput) => DecideResult;
+    isPathApproved: (session: WriteSession, path: string) => boolean;
     /** 审批结果落盘（保住「已批准」这个事实不被排队写盘覆盖）。 */
-    persistApproval: (session: SessionLike, toolMessage: ToolMessageLike) => void;
+    persistApproval: (session: WriteSession, toolMessage: ToolMessageLike) => void;
     /** 弹审批卡。 */
-    requestApproval: (session: SessionLike, toolMessage: ToolMessageLike, info: any) => Promise<any>;
+    requestApproval: (session: WriteSession, toolMessage: ToolMessageLike, info: WorkspaceWriteInfo) => Promise<{approved: boolean; cancelled?: boolean}>;
     /** 编排写闸（可能未装配）。 */
-    orchestration: () => any;
+    orchestration: () => {authorizeWrite?: (session: unknown, path: string) => Promise<{allowed?: boolean; message?: string}>} | null;
     /** 后端（惰性）。 */
-    backend: () => any;
+    backend: () => WriteBackend | null;
     /** 取路径的目录部分（新文件要先建父目录）。 */
     pathDir: (path: string) => string;
     /** 回写读指纹（同会话后续写入不必重读）。 */
-    recordWrite: (session: SessionLike, path: string, mtime: any) => void;
+    recordWrite: (session: WriteSession, path: string, mtime: unknown) => void;
     /** 记一次改动（工具卡 / 变更汇总）。 */
-    recordChange: (session: SessionLike, info: any) => void;
+    recordChange: (session: WriteSession, info: WorkspaceWriteInfo) => void;
     /** 通知外部「文件变了」（编辑器 / 监听）。 */
     notifyFileChanged: (path: string) => void;
 };
 
 export function createAIWriteExec(deps: AIWriteExecDeps) {
     /** 拒绝收尾：状态、留痕、卡片、文案四处同时落定，避免「已拒绝」被显示成「完成」。 */
-    function deny(session: SessionLike, toolMessage: ToolMessageLike, info: any, content: string, message: string, extra?: any) {
+    function deny(session: WriteSession, toolMessage: ToolMessageLike, info: WorkspaceWriteInfo, content: string, message: string, extra?: Record<string, unknown>) {
         toolMessage.status = 'done';
         toolMessage.activityStatus = 'denied';
         toolMessage.content = content;
@@ -76,7 +132,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         return message;
     }
 
-    async function applyWorkspaceWrite(session: SessionLike, toolMessage: ToolMessageLike, info: any) {
+    async function applyWorkspaceWrite(session: WriteSession, toolMessage: ToolMessageLike, info: WorkspaceWriteInfo) {
         const scope = deps.scopeOf(session);
         const dirty = deps.isFileDirty(info.path);
         const risky = dirty || deps.isAutoWriteRisky(info.path, session);
@@ -110,7 +166,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         // 项目 deny 规则先于能力快照：子代理不能审批，ask 同样确定性拒绝——那是用户的明确禁令 /
         // 要求人工把关的项，写能力再大也不能越过（含 permissions.json 自改链）。
         // 前端快筛只做字符串规范化比对，落盘前的权威判定（符号链接 / TOCTOU）在 Go 侧。
-        let decision: any;
+        let decision: DecideResult;
         const subCaps = session.parentSessionId ? session.capabilities : null;
         if (subCaps) {
             const ruleHit = deps.evaluateRules(rules, 'write', rel);
@@ -135,7 +191,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
                 deps.logPermission('write', rel, 'deny', 'agent-caps', '');
                 return deny(session, toolMessage, info, '超出子代理可写范围', verdict.reason as string);
             }
-            decision = {decision: 'allow', source: verdict.source, rule: ''};
+            decision = {decision: 'allow', source: verdict.source || '', rule: ''};
         } else {
             decision = deps.decidePermission({
                 scope,
@@ -214,7 +270,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         // 子代理 workspace-write 写入的落盘前权威判定：Go 逐节 Lstat 拒绝 symlink/junction、
         // EvalSymlinks 归一化后可写根前缀比对——JS 不解析 reparse point，这一遍才是权威；
         // 前端 subWriteVerdict 只是快筛。full 档不设边界（用户显式授权完全权限）。
-        const backend = deps.backend() || {};
+        const backend: WriteBackend = deps.backend() || {};
         if (subCaps && subCaps.fs && subCaps.fs.mode === 'workspace-write'
             && typeof backend.WriteBoundaryCheck === 'function') {
             try {
@@ -244,7 +300,8 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
                 // 回写指纹：同会话对该文件的后续写入不需重读
                 deps.recordWrite(session, info.path, result && result.mtime);
             } else {
-                await backend.SaveFile(info.path, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8');
+                // 旧后端必有 SaveFile（SaveFileChecked 是后加的）：缺省走无校验旧通道。
+                await backend.SaveFile!(info.path, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8');
             }
         } catch (e: any) {
             if (toolMessage.approval) {
