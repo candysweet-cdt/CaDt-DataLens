@@ -161,20 +161,20 @@ test('多工作区下必须短路「跨工作区」判定（计时器 / 生成�
     // B5 起 isSessionLocal 装配在 compose/settings-factory.ts，扫描面跟上（与 deps-contract 同源）
     const aiPanelSrc = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8')
         + '\n' + readFileSync(join(here, '../../src/ai/compose/settings-factory.ts'), 'utf8');
-    // 三处：计时器到点、生成任务结束、isSessionLocal
-    const crossWs = aiPanelSrc.match(/session\.workspace\s*&&\s*aiWorkspaceKey\(session\.workspace\)\s*!==\s*aiWorkspaceKey\(windowWorkspacePath\(\)\)/g) || [];
-    assert.ok(crossWs.length >= 2, '预期至少两处跨工作区比较（计时器 / 生成任务），实际 ' + crossWs.length);
-    // 每一处都必须带 harness 短路：往前找最近的守卫
-    const lines = aiPanelSrc.split('\n');
-    let guarded = 0;
-    lines.forEach((line, i) => {
-        if (!/aiWorkspaceKey\(session\.workspace\)\s*!==\s*aiWorkspaceKey\(windowWorkspacePath\(\)\)/.test(line)) return;
-        const near = lines.slice(Math.max(0, i - 3), i + 1).join('\n');
-        if (/isMultiWorkspace\(\)/.test(near)) guarded++;
-    });
-    assert.equal(guarded, crossWs.length,
-        '这些跨工作区比较缺少 !isMultiWorkspace() 短路——多工作区下会恒真，'
+    // B24（2026-12-04）：计时器 / 生成任务那条跨工作区比较已收进 ai-session-wake.ts 的
+    // inOtherWorkspace（三份复制合成一份），短路从「每处内联写一遍」变成「helper 第一行」。
+    const wakeSrc = readFileSync(join(here, '../../src/ai/session/ai-session-wake.ts'), 'utf8');
+    const helper = wakeSrc.slice(wakeSrc.indexOf('function inOtherWorkspace('), wakeSrc.indexOf('async function countupStop('));
+    assert.ok(helper.length > 0, '找不到 inOtherWorkspace');
+    assert.match(helper, /if \(deps\.isMultiWorkspace\(\)\) return false;/,
+        'inOtherWorkspace 的第一行必须短路多工作区：windowWorkspace 多工作区下恒空，照判会恒真，'
         + '把本地会话全判成外区（计时器/生成任务永远送达不了）');
+    assert.match(helper, /deps\.workspaceKey\(session\.workspace\) !== deps\.workspaceKey\(deps\.windowWorkspace\(\)\)/,
+        '判定本身仍在 helper 里（唯一实现）');
+    // 面板 / 设置工厂里不许再有第二份裸比较（两份 = 迟早只改一处）
+    const bare = aiPanelSrc.match(/aiWorkspaceKey\(session\.workspace\)\s*!==\s*aiWorkspaceKey\(windowWorkspacePath\(\)\)/g) || [];
+    assert.equal(bare.length, 0,
+        '跨工作区比较应只在 ai-session-wake.ts 的 inOtherWorkspace 里；主文件又写了一份说明迁移漏了');
     assert.match(aiPanelSrc, /isSessionLocal:[\s\S]{0,260}?isMultiWorkspace\(\)/,
         'isSessionLocal 必须对多工作区返回 true（否则自动化弹层会把会话全折叠）');
 });

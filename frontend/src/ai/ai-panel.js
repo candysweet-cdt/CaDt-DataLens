@@ -18,10 +18,12 @@ import {kvGet, kvGetJson, kvSet} from '../core/kv-store.ts';
 
 import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
+// 三路后台唤醒的共享实现（找会话 / 恢复归档 / 跨工作区拦截 + 各自文案），B24 迁出
+import {createAISessionWake} from './session/ai-session-wake.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 
 import {createAIConfigWriter} from './config/ai-config-writer.ts';
-import {normalizeMessage, parseAskQuestions, normalizeClassifyInfo} from './chat/ai-message-normalize.ts';
+import {normalizeMessage, normalizeClassifyInfo} from './chat/ai-message-normalize.ts';
 import {normalizeSession} from './session/ai-session-normalize.ts';
 import {nextShellRunSeq, nextNoteSeq} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
@@ -2769,144 +2771,35 @@ export function createAIPanel(options) {
     // 2026-12 AP-15d：Set 连主人一起交给 timer-bundle 的 createCountupStopSuppressor()——工具侧（stop_timer）与事件侧（handleTimerEvent）共享**同一个实例**，不再是闭包里的裸 Set。
     const countupStopSuppressor = createCountupStopSuppressor();
 
-    // wakeSessionByCountupStop 正计时被停止（用户手动 / 到点自动）时给绑定会话投系统消息：AI 启动「盯耗时」的正计时后，
-    // 停止发生时 AI 就能拿到实际时长（与标记时间线）并接话分析——countup 与 countdown 一样的感知闭环。
-    async function wakeSessionByCountupStop(sessionId, info) {
-        const label = String((info && info.label) || '正计时');
-        const session = sessionList().find((s) => s.id === sessionId);
-        if (!session) return; // 会话已删除或不在本窗口：静默丢弃
-        try {
-            if (session.archivedAt) {
-                session.archivedAt = 0;
-                persistSessions();
-                renderSessionList();
-            }
-            const seconds = Math.max(0, Math.round(Number(info && info.startMs) ? (Date.now() - info.startMs) / 1000 : 0));
-            const desc = seconds >= 60 && seconds % 60 === 0 ? (seconds / 60) + ' 分钟' : seconds + ' 秒';
-            const marksText = timerMarksText(info);
-            const stopKind = info && info.auto ? '（到点自动停止）' : '';
-            // 必须投给绑定会话而不是面板当前会话：用户在别的对话里时，旧实现的 sendAppMessage
-            // 会落到可见会话上（同一会话归属漏洞）。走信箱：忙则排队，闲则静默起一轮。
-            const receipt = deliverAgentNotice(session, {
-                kind: 'timer',
-                label: '正计时 · ' + label,
-                content: '[正计时已停止' + stopKind + ' · ' + label + ']\n已计时长 ' + desc + '。' +
-                    (marksText ? '期间标记时间线：' + marksText + '。\n' : '') +
-                    '若此前在等待该事项的耗时结果，请基于时长与标记继续分析或简短向用户确认；无需展开无关内容。',
-            });
-            if (!receipt || !receipt.ok) {
-                const detail = String((receipt && receipt.reason) || '未知');
-                flash('正计时「' + label + '」停止但未能通知会话：' + detail, true);
-                notifyFailure('正计时停止通知失败', '「' + label + '」：' + detail, {key: 'timer-notify', kind: 'error'});
-                return;
-            }
-            flash('正计时「' + label + '」已停止' + stopKind + '，已计 ' + desc +
-                (receipt.woke ? '（已通知会话）' : '（已排入会话信箱）'));
-        } catch (e) {
-            const detail = String((e && e.message) || e);
-            flash('正计时「' + label + '」停止通知失败：' + detail, true);
-            notifyFailure('正计时停止通知失败', '「' + label + '」：' + detail, {key: 'timer-notify', kind: 'error'});
-        }
+    // 三路后台唤醒（正计时停止 / 计时器到点 / 生成完成）的共享实现已迁 session/ai-session-wake.ts（B24）：
+    // 「找会话 → 归档则恢复 → 跨工作区拦截」原本逐字复制三遍，现在只有一份；事件文案、回执提示、
+    // notifyFailure 的 key 仍按各路原样由模块产出（它们是产品语义，不是样板）。
+    // deps 全惰性箭头：deliverAgentNotice / renderSessionList 都是本闭包靠后的 const。
+    const wake = createAISessionWake({
+        sessionList: () => sessionList(),
+        persistSessions: () => persistSessions(),
+        renderSessionList: () => renderSessionList(),
+        deliverAgentNotice: (...args) => deliverAgentNotice(...args),
+        flash: (...args) => flash(...args),
+        notifyFailure: (...args) => notifyFailure(...args),
+        isMultiWorkspace: () => isMultiWorkspace(),
+        windowWorkspace: () => windowWorkspacePath(),
+        workspaceKey: (path) => aiWorkspaceKey(path),
+        marksText: (info) => timerMarksText(info),
+    });
+
+    // 三路唤醒保留**函数声明**：settings-factory 的 cross.wakeSessionByTimer 在更早的端口字面量里
+    // 按名取值，提升语义是它被提前引用的前提（改 const 会在那一行命中 TDZ）。
+    function wakeSessionByCountupStop(sessionId, info) {
+        return wake.countupStop(sessionId, info);
     }
 
-    // 计时器到点（§4.13.3 #6）：与定时任务走**同一份**静默注入——不 open、不 switchSession、
-    // 不忙等；目标空闲就起一轮，忙就排到它下一轮边界。
-    async function wakeSessionByTimer(payload) {
-        const label = String((payload && payload.label) || '计时器');
-        const sessionId = String((payload && payload.sessionId) || '');
-        // 本文件里会话列表就是 sessions（getSessions 只是给域模块的 ctx 访问器，此处不可用；
-        // 早期写成 getSessions() 会抛 ReferenceError，被 onFire 的 catch 吞掉 → 到点静默无反应）
-        const session = sessionList().find((s) => s.id === sessionId);
-        if (!session) return; // 会话已删除或不在本窗口：静默丢弃
-        try {
-            if (session.archivedAt) {
-                // 绑定会话被归档：自动取消归档再唤醒（与定时任务一致）
-                session.archivedAt = 0;
-                persistSessions();
-                renderSessionList();
-            }
-            // 跨工作区口径同定时任务（§4.13.4）：按本窗口工作区解析系统上下文，跨区目标保持失败。
-            // 多工作区窗口**不做这个判定**：它本来的职责就是管多个仓库的会话，每个会话按自己的 workspace 解析上下文（scopeRootOf）；
-            // 而 windowWorkspacePath 在这里恒为空，照判会 让所有绑定工作区的会话都被打成「属于其他工作区」——计时器到点永远送达不了。
-            if (!isMultiWorkspace() && session.workspace
-                && aiWorkspaceKey(session.workspace) !== aiWorkspaceKey(windowWorkspacePath())) {
-                const detail = '计时器「' + label + '」到点，但目标会话属于其他工作区，请到对应窗口处理';
-                flash(detail, true);
-                notifyFailure('计时器到点 · 需到其他窗口处理', detail, {key: 'timer-cross-ws', kind: 'info'});
-                return;
-            }
-            const seconds = Math.max(1, Math.round(Number(payload && payload.endMs && payload.startMs ? (payload.endMs - payload.startMs) / 1000 : 0)));
-            const desc = seconds >= 60 && seconds % 60 === 0 ? (seconds / 60) + ' 分钟' : seconds + ' 秒';
-            const marksText = timerMarksText(payload);
-            const receipt = deliverAgentNotice(session, {
-                kind: 'timer',
-                label: '计时器 · ' + label,
-                content: '[计时器到点 · ' + label + ']\n设定为 ' + desc + ' 的倒计时已结束。' +
-                    (marksText ? '期间标记时间线：' + marksText + '。\n' : '') +
-                    '请继续处理之前等待的事项；若已无可继续的步骤，简短告知用户计时结束即可。',
-            });
-            if (!receipt || !receipt.ok) {
-                const detail = String((receipt && receipt.reason) || '未知');
-                flash('计时器「' + label + '」到点但未能注入：' + detail, true);
-                notifyFailure('计时器到点注入失败', '「' + label + '」：' + detail, {key: 'timer-inject', kind: 'error'});
-                return;
-            }
-            flash('计时器「' + label + '」已到点' + (receipt.woke ? '并唤醒' : '，已排入会话信箱'));
-        } catch (e) {
-            const detail = String((e && e.message) || e);
-            flash('计时器「' + label + '」唤醒失败：' + detail, true);
-            notifyFailure('计时器唤醒失败', '「' + label + '」：' + detail, {key: 'timer-wake', kind: 'error'});
-        }
+    function wakeSessionByTimer(payload) {
+        return wake.timerFired(payload);
     }
 
-    // 生成任务完成/失败唤醒（异步 generate_image / generate_video）：对齐计时器到点的信箱投递。
     function wakeSessionByGenDone(job) {
-        const sessionId = String((job && job.sessionId) || '');
-        const session = sessionList().find((s) => s.id === sessionId);
-        if (!session) return; // 会话已删除或不在本窗口：静默丢弃
-        try {
-            if (session.archivedAt) {
-                // 归档会话自动恢复再唤醒（与计时器/定时任务一致）
-                session.archivedAt = 0;
-                persistSessions();
-                renderSessionList();
-            }
-            // 多工作区窗口不判「跨工作区」：理由同计时器那条（windowWorkspacePath 恒空，
-            // 照判会让所有绑定工作区的会话都被打成外区，生成任务结束时永远送不回来）。
-            if (!isMultiWorkspace() && session.workspace
-                && aiWorkspaceKey(session.workspace) !== aiWorkspaceKey(windowWorkspacePath())) {
-                const detail = '生成任务「' + (job && job.entryName || '任务') + '」已结束，但目标会话属于其他工作区，请到对应窗口处理';
-                flash(detail, true);
-                notifyFailure('生成任务结束 · 需到其他窗口处理', detail, {key: 'gen-cross-ws', kind: 'info'});
-                return;
-            }
-            const kindLabel = job.kind === 'video' ? '视频' : '图片';
-            let content;
-            if (job.status === 'done') {
-                const lines = (job.files || []).map((file) => '- ' + file.path + '（' + file.mime + '，' + file.bytes + ' 字节）').join('\n');
-                content = '[生成完成 · ' + kindLabel + ']\n「' + job.entryName + '」的任务已完成，产物：\n' + lines +
-                    '\n请把上述路径告知用户（可在回复中用 Markdown 图片语法引用），或继续后续步骤。';
-            } else {
-                content = '[生成失败 · ' + kindLabel + ']\n「' + job.entryName + '」的任务失败：' + (job.error || '未知原因') +
-                    '\n请向用户说明失败原因；如需重试请调整参数或检查生成条目配置。';
-            }
-            const receipt = deliverAgentNotice(session, {
-                kind: 'gen',
-                label: '生成任务 · ' + job.entryName,
-                content,
-            });
-            if (!receipt || !receipt.ok) {
-                const detail = String((receipt && receipt.reason) || '未知');
-                flash('生成任务已结束但未能注入：' + detail, true);
-                notifyFailure('生成任务注入失败', detail, {key: 'gen-inject', kind: 'error'});
-                return;
-            }
-            flash('生成任务已结束' + (receipt.woke ? '并唤醒会话' : '，已排入会话信箱'));
-        } catch (e) {
-            const detail = String((e && e.message) || e);
-            flash('生成任务唤醒失败：' + detail, true);
-            notifyFailure('生成任务唤醒失败', detail, {key: 'gen-notify', kind: 'error'});
-        }
+        return wake.genDone(job);
     }
 
     function emptyState(kind) {

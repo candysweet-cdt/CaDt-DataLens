@@ -378,7 +378,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // updateChangesUI 改直连工厂内实例，净 0 行、−2 依赖）；B23 把 bridgeGetState / bridgeSessionUsage /
 // bridgeSessionModelRef 三处内联实现整体迁进 session/ai-session-queries.ts（−96 行，
 // 依赖由「面板闭包」变为该模块的 4 组显式 deps，其中 config 刻意只收白名单字段）。
-const PANEL_BASELINE_LINES = 9765;
+// 9,765 → 9,658（2026-12-04 B24）：三路后台唤醒（正计时停止 / 计时器到点 / 生成完成）的
+// 「找会话 → 恢复归档 → 跨区拦截 → 投信箱 → 回执提示」整体迁进 session/ai-session-wake.ts，
+// 三份逐字复制的四步只剩一份；宿主保留三个 hoisted 同名包装（更早的端口字面量按名取值）。
+const PANEL_BASELINE_LINES = 9658;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

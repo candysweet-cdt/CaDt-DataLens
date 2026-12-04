@@ -66,6 +66,11 @@ const BASELINES = {
     // 生图/视频执行体（无状态，全是接线）：18 键，其中 jobs 是 3 方法的窄端口
     'gen/ai-gen-tool.ts': {keys: 18, render: 0, sibling: 0},
     // 会话 / 工作区三个只读查询（无状态）：9 键，全是事实来源，无写口
+    // B24：三路后台唤醒的共享实现。10 键里 3 个是副作用出口（落盘 / 刷列表 / 提示），
+    // 2 个是失败通知面（flash / notifyFailure），其余全是「找会话 + 投信箱」的读数口。
+    // render 1 = renderSessionList：归档自动恢复后必须让列表反映「已取消归档」，这是
+    // 本模块唯一直接指挥视图的地方（改用别名逃避棘轮没有意义，它就是一次真实重绘）。
+    'session/ai-session-wake.ts': {keys: 10, render: 1, sibling: 0},
     // 9 → 13（2026-12-04 B23）：+sessionById +view +models +config。前三项是 get_session_model /
     // get_session_usage / get_state 三个 bridge 的取值来源；config 刻意收成五个白名单字段的投影，
     // 整份 config 不进本模块（密钥不外传）。换来面板侧 −150 行内联实现。
