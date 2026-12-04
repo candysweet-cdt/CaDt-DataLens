@@ -33,6 +33,7 @@ import {modelRefLabel} from '../core/ai-config-model.ts';
 import {aiScopeOf as currentScopeOf} from '../core/ai-constants.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from '../session/ai-session-scope.ts';
+import type {AIAppConfig} from '../core/ai-contract-types.ts';
 
 /** 记忆文件名规则（原 ai-panel.js 顶层常量，唯一消费者是 manageDialogs 的装配，随批迁入）。 */
 const MEMORY_NAME_RULE = /^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i;
@@ -51,8 +52,8 @@ export type SettingsPorts = {
     flash: (text: string, error?: boolean) => void;
     askConfirm: (...args: any[]) => any;
     openSettings: (...args: any[]) => void;
-    /** 可变 let config 的只读访问（工厂不存副本）。 */
-    getConfig: () => any;
+    /** 可变 let config 的只读访问（工厂不存副本）：全量形状，见 core/ai-contract-types.ts。 */
+    getConfig: () => AIAppConfig;
     /** 对话框基建（宿主 hoisted 转发，引用稳定）。 */
     dialogs: {
         open: (...args: any[]) => any;
