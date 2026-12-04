@@ -12,7 +12,8 @@
 // 所有校验只返回结果、不 flash，提示文案与展示交给调用方（与 Go 侧 ValidateBatch 同序）。
 
 // 图片三层限制（Go internal/aiimagepolicy 投影的归一化形状）。
-type ImageLimits = {
+// export：bundle 的 deps 契约（read-bundle / app-bundle 的 imageLimits 端口）引用同一份形状。
+export type ImageLimits = {
     maxImagesPerMessage: number;
     maxSourceImageBytes: number;
     maxMessageSourceBytes: number;
