@@ -131,7 +131,9 @@ const BASELINES = {
     'session/ai-session-new-data.ts': {keys: 5, render: 0, sibling: 0},
     // B41：计划文件的定位 / 落盘 / 打开。6 个分组端口（会话查询 / 路径 / 墓碑清理 / 后端文件 /
     // 打开动作 / 反馈）。渲染回调 0——打开动作走 open 组，模块不碰 DOM；兄弟域 0。
-    'session/ai-plan-io.ts': {keys: 6, render: 0, sibling: 0},
+    // 6 → 7（2026-12-04 B44）：+persist。批准落盘成功后要置 approved 并落盘一次，
+    // 写盘结果成为显式契约（false = 仍是 pending，调用方不许交给执行入口）。
+    'session/ai-plan-io.ts': {keys: 7, render: 0, sibling: 0},
     // B42：空会话判定 / 存量去重 / 切走即删。9 个分组端口（会话读写 / 注册表 / 忙判 / 草稿 /
     // 七项清理 / store / 落盘 / 重绘 / 工作区 key）。渲染回调 0，兄弟域 0。
     'session/ai-session-virgin.ts': {keys: 9, render: 0, sibling: 0},

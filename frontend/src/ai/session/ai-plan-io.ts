@@ -42,12 +42,15 @@ export type AIPlanIoDeps = {
         flash: (text: string, isError?: boolean) => void;
         fileChanged: (abs: string) => void;
     };
+    persist: {sessions: () => void};
 };
 
 export type AIPlanIo = {
     targetOf: (sessionOverride?: any) => any;
     write: (target: any) => Promise<boolean>;
     open: (sessionOverride?: any) => Promise<boolean>;
+    /** 批准「执行计划」时落盘并置 approved；返回是否真的成功（false = 仍是 pending，可重试）。 */
+    writeForApproval: (session: any) => Promise<boolean>;
 };
 
 export function createAIPlanIo(deps: AIPlanIoDeps): AIPlanIo {
@@ -101,8 +104,13 @@ export function createAIPlanIo(deps: AIPlanIoDeps): AIPlanIo {
                 try {
                     const stat = deps.io.stat ? await deps.io.stat(target.abs).catch(() => null) : null;
                     if (!stat || !stat.exists) {
-                        // 补写正文：与批准时落盘同一份内容（路径被删 / 上次写失败）
-                        await write(target);
+                        // 补写正文：与批准时落盘同一份内容（路径被删 / 上次写失败）。
+                        // 补写失败时**不许**再打开路径——文件不存在，打开只会得到一次空操作或系统报错，
+                        // 而调用方会以为计划打开了（B44 修：原先忽略了这个返回值）。
+                        if (!await write(target)) {
+                            deps.ui.flash('计划文件不存在且无法补写（请检查工作区目录是否可写）', true);
+                            return false;
+                        }
                     }
                 } catch (e: any) {
                     deps.ui.flash('计划文件写入失败：' + ((e && e.message) || e), true);
@@ -121,5 +129,34 @@ export function createAIPlanIo(deps: AIPlanIoDeps): AIPlanIo {
         return true;
     }
 
-    return {targetOf, write, open};
+    // 批准「执行计划」时才落盘：写会话固定路径并把 activePlan 置为 approved；落盘失败（后端不可用 /
+    // 目录创建失败）保持 pending 并明确报错——绝不静默吞掉，否则审批卡消失而执行指令又没发出，
+    // 用户看到的就是「点了没反应」。返回布尔：调用方据此决定要不要把计划交给执行入口。
+    async function writeForApproval(session: any): Promise<boolean> {
+        if (!session || !session.activePlan || session.activePlan.status !== 'pending') {
+            // 没有待批准的计划：不拦（可能已被别的路径批准过）
+            return true;
+        }
+        const target = targetOf(session);
+        if (!target) {
+            deps.ui.flash('计划落盘失败：当前会话没有可用的工作区目录', true);
+            return false;
+        }
+        let ok = false;
+        try {
+            ok = await write(target) === true;
+        } catch (e: any) {
+            deps.ui.flash('计划文件写入失败：' + ((e && e.message) || e), true);
+        }
+        if (!ok) {
+            deps.ui.flash('计划文件写入失败（未批准生效），可重试或手动保存到 ' + target.rel, true);
+            return false;
+        }
+        session.activePlan.status = 'approved';
+        session.activePlan.fileRel = target.rel;
+        deps.persist.sessions();
+        return true;
+    }
+
+    return {targetOf, write, open, writeForApproval};
 }

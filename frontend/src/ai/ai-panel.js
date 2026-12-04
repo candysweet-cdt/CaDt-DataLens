@@ -2891,6 +2891,7 @@ export function createAIPanel(options) {
             virtualDoc: openVirtualDoc ? (name, text, opts) => openVirtualDoc(name, text, opts) : null,
         },
         ui: {flash: (text, isError) => flash(text, isError), fileChanged: (abs) => onFileChanged(abs)},
+        persist: {sessions: () => persistSessions()},
     });
 
     function planFileTarget(sessionOverride) {
@@ -7297,35 +7298,12 @@ async function requestApproval(session, toolMessage, info) {
     const updateAssistantElement = (...args) => toolCardsMod.updateAssistantElement(...args);
     // toolMeta / acceptPlan：随工具卡提取段带入的相邻函数（接管区审批卡与计划批准在用）
     const toolMeta = (...args) => toolCardsMod.toolMeta(...args);
-    // 批准（「执行计划」）时才落盘：写会话固定路径并把 activePlan 置为 approved；落盘失败（后端不可用 / 目录创建失败）保持 pending
-    // 并明确报错——绝不静默吞掉，否则审批卡消失而执行指令又没发出，用户看到的就是「点了没反应」。
-    async function writePlanFileForApproval(session) {
-        if (!session || !session.activePlan || session.activePlan.status !== 'pending') return;
-        const target = planFileTarget(session);
-        if (!target) {
-            flash('计划落盘失败：当前会话没有可用的工作区目录', true);
-            return;
-        }
-        let ok = false;
-        try {
-            ok = await writePlanFile(target) === true;
-        } catch (e) {
-            flash('计划文件写入失败：' + ((e && e.message) || e), true);
-        }
-        if (!ok) {
-            flash('计划文件写入失败（未批准生效），可重试或手动保存到 ' + target.rel, true);
-            return;
-        }
-        session.activePlan.status = 'approved';
-        session.activePlan.fileRel = target.rel;
-        persistSessions();
-    }
     const acceptPlan = async (session, grantItems, opts) => {
         // 批准意图明确：模型若还在收尾输出（提示词要求它提交后停轮，但可能没停干净），
         // 直接停掉再批准——否则用户点按钮无反应，只能干等或手动停止。
         const live = session && streamOf(session.id);
         if (live) stopGeneration(live);
-        // 「在隔离区中执行」：落盘前先建隔离区。放在写盘前是为了让失败可回滚——一旦 writePlanFileForApproval 把 activePlan 置成 approved，
+        // 「在隔离区中执行」：落盘前先建隔离区。放在写盘前是为了让失败可回滚——一旦 planIo.writeForApproval 把 activePlan 置成 approved，
         // 审批卡就消失、无法重试。批准卡本身已是一次确认，传 skipConfirm 免二次弹窗；流刚 stop、streams 尚未摘除，传 allowRunning。
         if (opts && opts.inWorktree) {
             const added = await worktreeMod.createForSession(session, 'plan', {skipConfirm: true, allowRunning: true});
@@ -7334,7 +7312,9 @@ async function requestApproval(session, toolMessage, info) {
                 return;
             }
         }
-        await writePlanFileForApproval(session);
+        // 落盘失败就到此为止：内层 acceptPlan 假定「已落盘且已置 approved」，会直接清 planMode 并
+        // 发出执行指令——放它进去就是「计划没写盘却开始执行」（B44 修）。
+        if (!await planIo.writeForApproval(session)) return false;
         return toolCardsMod.acceptPlan(session, grantItems, opts);
     };
     const askStateLabel = (...args) => toolCardsMod.askStateLabel(...args);

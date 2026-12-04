@@ -60,11 +60,15 @@ test('面板包装层：落盘前先建隔离区，失败即返回（审批卡�
     const fn = sliceFunction(panel, 'const acceptPlan = async (session, grantItems, opts) => {');
     assert.match(fn, /opts\.inWorktree/);
     assert.match(fn, /worktreeMod\.createForSession\(session, 'plan', \{skipConfirm: true, allowRunning: true\}\)/);
-    // 建区失败在 writePlanFileForApproval 之前返回——否则 activePlan 置 approved、审批卡消失无法重试
+    // 建区失败在落盘之前返回——否则 activePlan 置 approved、审批卡消失无法重试
     const createIdx = fn.indexOf('worktreeMod.createForSession');
-    const writeIdx = fn.indexOf('await writePlanFileForApproval(session)');
+    const writeIdx = fn.indexOf('await planIo.writeForApproval(session)');
     assert.ok(createIdx > 0 && writeIdx > createIdx, '建隔离区必须早于计划落盘');
     assert.match(fn, /if \(!added\) \{[\s\S]*?return;/);
+    // B44：落盘失败直接返回，不许把 pending 计划交给执行入口（内层假定已落盘并已置 approved）
+    assert.match(fn, /if \(!await planIo\.writeForApproval\(session\)\) return false;/);
+    const acceptIdx = fn.indexOf('toolCardsMod.acceptPlan(');
+    assert.ok(acceptIdx > writeIdx, '执行入口必须在落盘成功之后');
 });
 
 test('工具卡：批准指令按 inWorktree 差异化，且不再自建隔离区（已前移到包装层）', () => {

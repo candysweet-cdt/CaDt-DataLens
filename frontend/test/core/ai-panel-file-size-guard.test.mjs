@@ -443,7 +443,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 7888 → 7885：顺手把常量搬走后没再收紧，这里按实际值对齐。
 // 7,885 → 7,802（2026-12-04 B43）：配置首次读取与热重读搬进 config/ai-config-boot.ts，
 // 九条数据风险分支（密文 / 损坏 / 首次升级 / 四道闸 / 视图保留）第一次能逐支跑。
-const PANEL_BASELINE_LINES = 7802;
+// 7,802 → 7,782（2026-12-04 B44）：批准时的落盘收进计划模块（写盘结果成为显式契约），
+// 修掉「补写失败仍打开路径」与「落盘失败仍开始执行」两条缺陷。
+const PANEL_BASELINE_LINES = 7782;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

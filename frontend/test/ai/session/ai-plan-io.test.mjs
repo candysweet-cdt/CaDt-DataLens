@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {createAIPlanIo} from '../../../src/ai/session/ai-plan-io.ts';
 
 function makeEnv(overrides = {}) {
-    const calls = {ensureDir: [], save: [], stat: [], opened: [], virtual: [], flash: [], fileChanged: []};
+    const calls = {ensureDir: [], save: [], stat: [], opened: [], virtual: [], flash: [], fileChanged: [], persist: 0};
     const state = {
         session: {
             id: 's1',
@@ -55,6 +55,7 @@ function makeEnv(overrides = {}) {
             flash: (text, isError) => calls.flash.push({text, isError: !!isError}),
             fileChanged: (abs) => calls.fileChanged.push(abs),
         },
+        persist: {sessions: () => { calls.persist += 1; }},
     });
     return {io, calls, state};
 }
@@ -184,4 +185,53 @@ test('打开未批准的计划：宿主没有虚拟文档能力 → 提示且返
     const {io, calls} = makeEnv({hasVirtual: false});
     assert.equal(await io.open(), false);
     assert.match(calls.flash[0].text, /不支持计划预览/);
+});
+
+test('打开已批准的计划：文件缺失且补写不可用 → 不许打开空路径', async () => {
+    const {io, calls, state} = makeEnv({hasSave: false});
+    state.session.activePlan.status = 'approved';
+    state.statResult = {exists: false};
+    assert.equal(await io.open(), false, '补不出来就不该说「已打开」');
+    assert.equal(calls.opened.length, 0);
+    assert.match(calls.flash[0].text, /不存在且无法补写/);
+    assert.equal(calls.flash[0].isError, true);
+});
+
+test('批准落盘：没有待批准的计划时直接放行（可能已被别的路径批准过）', async () => {
+    const {io, calls, state} = makeEnv();
+    state.session.activePlan.status = 'approved';
+    assert.equal(await io.writeForApproval(state.session), true);
+    assert.equal(calls.save.length, 0);
+    assert.equal(calls.persist, 0);
+});
+
+test('批准落盘：没有工作区目录 → 失败且保持 pending', async () => {
+    const {io, state} = makeEnv({session: {id: 's9', title: 't', workspace: '', activePlan: {markdown: 'x', status: 'pending'}}});
+    const empty = createAIPlanIo({
+        sessions: {current: () => state.session},
+        paths: {projectRoot: () => '', join: (a, b) => a + b, normalize: (x) => x},
+        cleanup: {blocksOpen: () => false, clearedAt: async () => 0},
+        io: {ensureDir: null, save: null, stat: null},
+        open: {file: () => {}, virtualDoc: null},
+        ui: {flash: () => {}, fileChanged: () => {}},
+        persist: {sessions: () => {}},
+    });
+    assert.equal(await empty.writeForApproval(state.session), false);
+    assert.equal(state.session.activePlan.status, 'pending');
+});
+
+test('批准落盘：写盘抛错 → 失败且保持 pending，绝不置 approved', async () => {
+    const {io, calls, state} = makeEnv({saveThrows: new Error('磁盘满')});
+    assert.equal(await io.writeForApproval(state.session), false);
+    assert.equal(state.session.activePlan.status, 'pending', '没写盘就不许标批准（否则执行入口会以为已生效）');
+    assert.equal(calls.persist, 0);
+    assert.match(calls.flash[0].text, /计划文件写入失败/);
+});
+
+test('批准落盘：成功 → 置 approved + 记相对路径 + 落盘一次', async () => {
+    const {io, calls, state} = makeEnv();
+    assert.equal(await io.writeForApproval(state.session), true);
+    assert.equal(state.session.activePlan.status, 'approved');
+    assert.ok(state.session.activePlan.fileRel.endsWith('.md'));
+    assert.equal(calls.persist, 1);
 });
