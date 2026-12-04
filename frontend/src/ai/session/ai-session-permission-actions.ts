@@ -239,7 +239,10 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
             deps.broadcast.desktopState(target);
             deps.view.syncDesktop();
             deps.view.refreshScope();
-            deps.ui.flash('已为本会话启用桌面控制：AI 进入控制模式时，面板顶部会显示「AI 正在控制你的电脑」');
+            // announce:false 供工具通道使用（它自己向模型交代结果，不该再弹一条用户提示）
+            if (opts2.announce !== false) {
+                deps.ui.flash('已为本会话启用桌面控制：AI 进入控制模式时，面板顶部会显示「AI 正在控制你的电脑」');
+            }
         };
         if (opts2.skipConfirm) {
             apply();

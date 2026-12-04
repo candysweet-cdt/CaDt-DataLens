@@ -354,3 +354,14 @@ test('桌面控制确认框：三行能力说明都带图标', () => {
         assert.equal(row.children[1].children.length, 2, '每行有标题 + 说明');
     }
 });
+
+test('开启桌面控制：announce=false 不弹用户提示（工具通道自己向模型交代结果）', () => {
+    const quiet = makeEnv();
+    quiet.actions.setDesktopControlEnabled(quiet.sessions.viewed, true, {skipConfirm: true, announce: false});
+    assert.equal(quiet.sessions.viewed.desktopEnabled, true);
+    assert.equal(quiet.calls.flash.length, 0, '工具通道不该再弹「已为本会话启用…」');
+
+    const loud = makeEnv();
+    loud.actions.setDesktopControlEnabled(loud.sessions.viewed, true, {skipConfirm: true});
+    assert.match(loud.calls.flash[0].text, /已为本会话启用桌面控制/);
+});

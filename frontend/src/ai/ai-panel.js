@@ -3568,14 +3568,12 @@ export function createAIPanel(options) {
         if (!answer.approved) {
             return answer.cancelled ? '用户已停止生成，桌面控制未开启。' : '用户拒绝了桌面控制授权：本会话不会操作桌面。';
         }
-        // 写「内存里的真身」：ctx.session 可能是本轮开始时的对象副本，直接改它不会让
-        // windows_control_mode（按 id 重查会话）看到——这正是「审批通过却仍报未启用」的成因
-        const target = sessionById(session.id) || session;
-        target.desktopEnabled = true;
-        persistSessions();
-        broadcastDesktopState(target);
-        syncDesktopControlUI();
-        updateScopeUI();
+        // 走唯一写口（B46）：它内部按 id 取「内存里的真身」（ctx.session 可能是本轮开始时的副本，
+        // 直接改它会让 windows_control_mode 按 id 重查时看到旧值），并统一落盘 / 跨窗广播 / 刷新胶囊。
+        // skipConfirm：审批卡本身已是一次确认；announce:false：结果由本工具回给模型，不再弹用户提示。
+        if (!permissionActions.setDesktopControlEnabled(session, true, {skipConfirm: true, announce: false})) {
+            return '桌面控制当前不可用，未开启（可到 应用页面 → 外部工具 → 桌面控制 检查）。';
+        }
         return '用户已批准本会话的桌面控制。调用 windows_control_mode（action=enter）进入控制模式后即可使用桌面工具；任务结束请 action=exit。';
     }
 

@@ -109,6 +109,15 @@ test('接线：面板构造并订阅写口，自己的两处写入带 panel 来�
     assert.match(actions, /deps\.permission\.setPlanMode\(session, on, 'panel'\)/);
 });
 
+test('接线：面板不直接写 desktopEnabled，三条通道都走同一个写口', () => {
+    // B46：这块和 scope 是孪生标志——B37 收了 scope，却漏了工具通道里的桌面开关直写。
+    assert.doesNotMatch(panel, /\.desktopEnabled\s*=(?!=)/, '面板不许直写：绕过落盘 / 跨窗广播 / 胶囊刷新');
+    const actions = read('../../../src/ai/session/ai-session-permission-actions.ts');
+    assert.equal((actions.match(/\.desktopEnabled\s*=(?!=)/g) || []).length, 2, '写口模块里只该有开 / 关两处');
+    // 工具通道（request_desktop_control）必须走唯一写口，且不重复弹提示
+    assert.match(panel, /permissionActions\.setDesktopControlEnabled\(session, true, \{skipConfirm: true, announce: false\}\)/);
+});
+
 test('接线：定时任务与后台新建不再直接写 session.scope', () => {
     assert.doesNotMatch(schedule, /session\.scope\s*=(?!=)/, '定时任务改档必须经 setSessionScope');
     assert.match(schedule, /ctx\.writeScope\(session, effectiveScope\)/);
