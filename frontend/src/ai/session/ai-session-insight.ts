@@ -118,13 +118,14 @@ type AISessionInsightProfile = {
 /**
  * 模型条目里本模块读的字段（同样只读不写）。
  *
- * `maxTokens` 是**旧字段名**：`normalizeModelEntry` 已把它归一成 `outputWindow`，
- * 所以条目上这个键恒为 undefined——「单次输出上限」那段永远不打印。这是既存缺陷，
- * 本切片只把它标成可选（编不出来的字段不能假装存在），修不修由主线定，见 S4 回报。
+ * `outputWindow` 才是「单次输出上限」的真字段：`normalizeModelEntry` 把旧版的
+ * `maxTokens` 归一成了它（`outputWindow: windowValue(raw.outputWindow ?? raw.maxTokens, …)`），
+ * 所以读 `maxTokens` 永远拿不到值——2026-12 S4 修的就是这一处（曾长期不打印该行）。
  */
 type AISessionInsightModelEntry = {
     model?: string;
-    maxTokens?: number;
+    /** 单次输出上限（token）。 */
+    outputWindow?: number;
     thinking?: boolean;
     thinkingBudget?: number;
     reasoningEffort?: string;
@@ -211,14 +212,16 @@ export type AISessionInsightDeps = {
     estimateCurrentTokens: (session: SessionLike) => {tokens: number; windowSize: number; percent: number};
     flash: AIFlash;
     getBuildAnchor: () => unknown;
+    /** 读 AI 配置（ai-config.json 归一后的全量形状）：本模块只读 `autoCompactThreshold`。 */
+    getConfig: () => AIAppConfig;
     /**
-     * 读 AI 配置（ai-config.json 归一后的全量形状）。
+     * 读界面 / 格式设置（`core/format-settings.ts` 那份活对象，宿主 `settings`）。
      *
-     * `aiContextSlim` 是**交叉进来的可选键**：它是 core/format-settings 的键
-     * （设置页写的是 settings.aiContextSlim），不在 ai-config 里。原实现就读它，
-     * 于是「实时瘦身」恒报「开」（undefined !== false）。本片只如实标注，不改逻辑。
+     * 「实时瘦身」(`aiContextSlim`) 在这里，**不在** ai-config 里：设置页写的是
+     * `settings.aiContextSlim`（ai-settings-dialog），默认 true。2026-12 S4 之前
+     * 本模块从 `getConfig()` 上读它，那个键恒为 undefined，于是恒报「开」。
      */
-    getConfig: () => AIAppConfig & {aiContextSlim?: boolean};
+    getFormatSettings: () => {aiContextSlim?: boolean};
     getUsageSnapshot: (range: string) => Promise<AIUsageSnapshot | null>;
     isSessionIdle: (session: SessionLike) => boolean;
     logActivity: (action: string, target: string, detail: Record<string, unknown>) => void;
@@ -301,7 +304,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         const threshold = compactThresholdOf(deps.getConfig());
         const thresholdPct = Math.round(threshold * 100);
         const gap = Math.max(0, Math.round(windowSize * threshold) - tokens);
-        const slim = deps.getConfig().aiContextSlim !== false ? '开' : '关';
+        const slim = deps.getFormatSettings().aiContextSlim !== false ? '开' : '关';
         return '上下文：约 ' + fmtTokens(tokens) + ' / ' + fmtTokens(windowSize) + '（' + percent + '%，' + caliber + '）'
             + ' · 自动压缩阈值 ' + thresholdPct + '%（还差 ' + fmtTokens(gap) + '）· 实时瘦身=' + slim;
     }
@@ -315,7 +318,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
             + (baseURLHost(profile.baseURL) ? ' · ' + baseURLHost(profile.baseURL) : ''));
         parts.push('模型 ' + (textOf(entry.model) || '(未选)'));
         parts.push('窗口 ' + fmtTokens(windowSize));
-        if (entry.maxTokens) parts.push('单次输出上限 ' + fmtTokens(entry.maxTokens));
+        if (entry.outputWindow) parts.push('单次输出上限 ' + fmtTokens(entry.outputWindow));
         parts.push('思考=' + (entry.thinking ? '开' + (entry.thinkingBudget ? '(' + entry.thinkingBudget + ')' : '') : '关')
             + (entry.reasoningEffort ? ' · 推理档=' + entry.reasoningEffort : ''));
         if (target.ctxLimit) parts.push('本会话上限 ' + fmtTokens(target.ctxLimit) + '（生效 ' + fmtTokens(windowSize) + '）');

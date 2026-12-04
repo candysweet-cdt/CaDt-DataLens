@@ -43,7 +43,10 @@ const BASELINES = {
     // 会话自省（get_session_stats / compact_session / get_usage_stats）：2026-12-03 组合工厂 B4
     // 补齐五个一直漏声明的键（跨会话统计读的锚点与请求组装），18 → 23。
     // 补声明而非 `as any`：装配搬进 TS 工厂后被 excess-property 检查照出来的，不是新增依赖。
-    'session/ai-session-insight.ts': {keys: 23, render: 0, sibling: 0},
+    // 23 → 24（2026-12-05 S4 收尾）：+getFormatSettings。「实时瘦身」读的是 settings 的
+    // aiContextSlim（core/format-settings），不是 ai-config 的键——原来读 getConfig() 上不存在的
+    // 键，恒报「开」。这一键是**修缺陷**加的读口，不是把闭包搬进 deps。
+    'session/ai-session-insight.ts': {keys: 24, render: 0, sibling: 0},
     'chat/ai-slash.ts': {keys: 22, render: 0, sibling: 0},
     'gen/ai-gen-jobs.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},

@@ -94,6 +94,13 @@ export type SessionActionsPorts = {
     /** 宿主状态读口（config 与存储模式是 let 背后的访问器；anchor 是可变 let，必须成对读写）。 */
     state: {
         config: () => any;
+        /**
+         * 界面 / 格式设置（`core/format-settings.ts` 那份活对象）。
+         * 与 `config` 是**两份不同的东西**：`config` 是 ai-config.json（账号 / 模型 / 压缩阈值），
+         * `formatSettings` 是 settings（`aiContextSlim` / 面板宽度 / 主题…）。会话自省的
+         * 「实时瘦身」读后者——它曾经误读 `config.aiContextSlim`，那个键不存在，于是恒报「开」。
+         */
+        formatSettings: () => {aiContextSlim?: boolean};
         storageMode: () => string;
         anchor: {
             get: () => any;
@@ -273,6 +280,7 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         getBuildAnchor: () => ports.state.anchor.get(),
         setBuildAnchor: (value: any) => { ports.state.anchor.set(value); },
         getConfig: () => ports.state.config(),
+        getFormatSettings: () => ports.state.formatSettings(),
         getUsageSnapshot: (range: string) => usageSnapshot(range),
         requestActionApproval: (...args: any[]) => ports.turn.requestApproval(...args),
         persistSessions: () => ports.persist.sessions(),

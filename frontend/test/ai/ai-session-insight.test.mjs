@@ -33,7 +33,7 @@ function makeSession(id, over = {}) {
         ctxLimit: 0,
         agentRuns: [],
         _profile: {name: '主账号', provider: 'openai', baseURL: 'https://api.example.com/v1?key=SECRET'},
-        _entry: {model: 'deepseek-chat', contextWindow: 128000, maxTokens: 4096, thinking: true, thinkingBudget: 8000},
+        _entry: {model: 'deepseek-chat', contextWindow: 128000, outputWindow: 4096, thinking: true, thinkingBudget: 8000},
         _usage: {
             rounds: 12, steps: 38, prompt: 812000, completion: 96400, total: 908400, cached: 512000,
             turnMs: 372000, modelMs: 290000, toolMs: 82000, ttftAvg: 1200, speed: 42, speedKind: 'gen',
@@ -75,7 +75,9 @@ function makeDeps(over = {}) {
         sessionScopeRoot: (session) => session.workspace,
         getBuildAnchor: () => anchor.value,
         setBuildAnchor: (value) => { anchor.value = value; },
-        getConfig: () => ({aiContextSlim: true}),
+        // 两份设置是不同对象：ai-config（阈值）与 settings（界面 / 瘦身开关），别混
+        getConfig: () => ({autoCompactThreshold: 0.8}),
+        getFormatSettings: () => ({aiContextSlim: true}),
         aiFormatCompactTokens: (n) => String(n),
         aiFormatCompactDuration: (ms) => Math.round(ms / 1000) + 's',
         ...over,
@@ -125,6 +127,18 @@ test('本会话统计：分组齐全、不泄漏密钥', async () => {
     assert.ok(!text.includes('apiKey'), '不得出现 apiKey 字样');
     assert.ok(text.includes('api.example.com'));
     assert.ok(text.includes('口径=实测锚点+增量估算'));
+    // 读的是模型条目的 outputWindow（旧字段 maxTokens 已被 normalizeModelEntry 归一掉，
+    // 曾长期读不到 → 这一行整段不打印）
+    assert.ok(text.includes('单次输出上限'), '模型行应打印单次输出上限\n' + text);
+    assert.ok(text.includes('实时瘦身=开'), '瘦身开关读 settings.aiContextSlim\n' + text);
+});
+
+test('实时瘦身读的是 settings 的 aiContextSlim（关闭时显示「关」）', async () => {
+    const {deps, sessions} = makeDeps({getFormatSettings: () => ({aiContextSlim: false})});
+    const self = makeSession('s1');
+    sessions.set('s1', self);
+    const text = await createAISessionInsight(deps).sessionStatsText(self, {});
+    assert.ok(text.includes('实时瘦身=关'), text);
 });
 
 test('read 档：读别人被拒；读自己正常', async () => {
