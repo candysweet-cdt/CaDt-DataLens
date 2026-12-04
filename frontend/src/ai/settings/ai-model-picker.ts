@@ -5,6 +5,9 @@
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/overlay-stack.ts';
 import {createInput} from '../../core/form-controls.ts';
+import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
 import {ctxLimitTiersFor, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo} from '../core/ai-config-model.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota.ts';
@@ -15,17 +18,28 @@ import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIModelPickerDeps = {
-    applyCtxLimit: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    el: any;
-    entryOf: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
-    openSettings: (...args: any[]) => any;
-    sessionModelRef: (...args: any[]) => any;
-    setReasoningLevelFor: (...args: any[]) => any;
-    switchModel: (...args: any[]) => any;
-    usageQuota: (...args: any[]) => any;
+    /** 把上下文上限写到当前会话（会话级，不动模型条目）。 */
+    applyCtxLimit: (value: number) => void;
+    /** 当前会话（选择器展示 / 勾选的都是「当前会话」的模型）。 */
+    currentSession: () => SessionLike | null;
+    /** 面板 DOM 引用表（本模块只用 el.modelChip 作锚点）。 */
+    el: AIDomRefs;
+    /** 会话当前生效的模型条目（无会话 / 无条目时 null）。 */
+    entryOf: (session: SessionLike | null) => AISettingsModelEntry | null;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 全量 AI 配置（读 profiles / activeProfileId 与写会话模型）。 */
+    getConfig: () => AIAppConfig;
+    /** 跳设置页指定标签（无账号时引导去「模型」页）。 */
+    openSettings: (page?: string) => void;
+    /** 会话的模型引用：{profile, entry}（两者都可能为 null）。 */
+    sessionModelRef: (session: SessionLike | null) => {profile: AISettingsProfile | null; entry: AISettingsModelEntry | null};
+    /** 给某条模型设置推理强度档位。 */
+    setReasoningLevelFor: (profile: AISettingsProfile, entry: AISettingsModelEntry, level: string) => void;
+    /** 切到指定账号下的指定模型条目。 */
+    switchModel: (accountId: string, entryId: string) => unknown;
+    /** 账号用量快照源（分组头右侧的「最紧」单值）：peek 取缓存，不触发查询。 */
+    usageQuota: () => {peek: (accountId: string) => AIUsageSnapshotPort | null};
 };
 
 export function createAIModelPicker(ctx: AIModelPickerDeps) {
@@ -119,7 +133,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             const tokens = query.split(/\s+/).filter(Boolean);
             listBox.innerHTML = '';
             flatItems = [];
-            for (const account of getConfig().profiles) {
+            // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），按本域账号投影断言
+            for (const account of getConfig().profiles as AISettingsProfile[]) {
                 const entries = (account.models || []).filter((entry: any) => {
                     if (!tokens.length) return true;
                     const haystack = ((entry.model || '') + ' ' + (account.name || '')).toLowerCase();

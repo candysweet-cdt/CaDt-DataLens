@@ -16,6 +16,8 @@
 // - flash(msg, isErr): 用户可见提示（创建成功 / 校验失败）
 // - onFire(payload): 到点回调（payload 含 sessionId），由 ai-panel 注入并触发新一轮
 // - openDialog/closeDialog/dialogNode/dialogButton: 居中弹窗三件套（ai-panel openAIDialog）
+import type {AIFlash} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect} from '../../core/form-controls.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
@@ -134,22 +136,58 @@ export function snapshotTimersForTree(timers?: any, sessionIdOf?: any, sessionId
  * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
  * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
  */
+/**
+ * backend 计时器接口的返回结构投影。
+ *
+ * backend.d.ts 里这四个方法都标着「待补: StartResult / StopResult / Info」，生成器只给
+ * `unknown`；把 deps 的 backend 收窄到 Backend 后，`result.list` / `info.id` 必须显式投影。
+ * 只声明本模块读到的字段，Go 侧结构补全后应改为直接引用生成类型。
+ */
+interface AITimerStartResultPort {
+    list?: unknown[];
+    created?: {id?: string} & Record<string, unknown>;
+}
+
+interface AITimerStopResultPort {
+    list?: unknown[];
+    stopped?: unknown;
+    found?: boolean;
+}
+
+interface AITimerInfoPort {
+    id?: string;
+}
+
 export type AITimerDeps = {
-    closeDialog: (...args: any[]) => any;
-    dialogButton: any;
-    dialogNode: any;
-    enhanceSelect: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getBackend: (...args: any[]) => any;
-    getChip: (...args: any[]) => any;
-    getSessionId: (...args: any[]) => any;
-    onFire: (...args: any[]) => any;
-    onTimersChanged: (...args: any[]) => any;
-    openDialog: (...args: any[]) => any;
-    // 死键改可选（B5 实测）：类型由 ctx.xxx 用法反推时误留的占位——模块从不读
-    // ctx.session（会话口径走 getSessionId），宿主调用点也从未传过它。
-    session?: any;
-    togglePop: (...args: any[]) => any;
+    /** 关闭弹窗（取消按钮 / 提交后）。 */
+    closeDialog: () => void;
+    /** 弹窗按钮工厂。 */
+    dialogButton: (label: string, className?: string, onClick?: (...args: any[]) => void) => HTMLButtonElement;
+    /** 弹窗节点工厂（tag + 类名 + 文本）。 */
+    dialogNode: (tag: string, className?: string, text?: string) => HTMLElement;
+    /** 自绘下拉增强器（弹层里的原生 select 逐个增强）；未注入时为 null。 */
+    enhanceSelect: ((node: unknown) => void) | null;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 取后端代理（延迟取值：Go 绑定在面板构造后才就绪）。 */
+    getBackend: () => Backend;
+    /** 头部计时胶囊（index.html 的 #ai-chip-timers）；面板没这个节点时为 null。 */
+    getChip: () => HTMLElement | null;
+    /** 面板当前打开的会话 id（显示过滤口径 + 手动创建的缺省归属）；无会话时空串。 */
+    getSessionId: () => string;
+    /** 到点回调：payload 含 sessionId，宿主据此唤醒对应会话。 */
+    onFire: (payload: Record<string, unknown>) => void;
+    /** 计时器集合 / 视图变化通知（弹层开着时由宿主原位刷新）。 */
+    onTimersChanged: () => void;
+    /** 打开弹窗（title + 节点数组 + 页脚按钮 + 选项）。 */
+    openDialog: (title: string, bodyNodes: unknown[], footerNodes?: unknown[], options?: Record<string, unknown>) => void;
+    /**
+     * 死键（B5 实测）：类型由 `ctx.xxx` 用法反推时误留的占位——模块从不读它
+     * （会话口径走 getSessionId），宿主调用点也从未传过。留着只为不改注入面。
+     */
+    session?: unknown;
+    /** 开关 chips 弹层（宿主转发到 chips-pop 机制，kind 固定 'timers'）。 */
+    togglePop: (chip: HTMLElement | null) => void;
 };
 
 export function createAITimer(ctx: AITimerDeps) {
@@ -669,7 +707,7 @@ export function createAITimer(ctx: AITimerDeps) {
         }
         // Go 返回 AITimerStartResult {list, created}；应用总上限（30）由 Go 侧 aiTimerMaxActive 把关
         const result = await backend.StartTimer(mode === 'countup' ? 'countup' : 'countdown',
-            Math.max(0, Math.round(Number(seconds) || 0)), String(label || '').slice(0, 60));
+            Math.max(0, Math.round(Number(seconds) || 0)), String(label || '').slice(0, 60)) as AITimerStartResultPort | null;
         const list = (result && result.list) || [];
         const created = (result && result.created) || {};
         sessions.set(created.id, sid);
@@ -686,7 +724,7 @@ export function createAITimer(ctx: AITimerDeps) {
         // Go 返回 AITimerStopResult {list, stopped, found}。
         // 会话归属不在这里删：ai-timer-stopped 广播回来时 onStopped 统一读取并返回，
         // 正计时停止的会话通知（ai-panel）要靠它找到绑定会话。
-        const result = await backend.StopTimer(target);
+        const result = await backend.StopTimer(target) as AITimerStopResultPort | null;
         if (!result || !result.found) throw new Error('计时器不存在：' + target);
         sync(result.list || []);
         return result.stopped;
@@ -710,7 +748,7 @@ export function createAITimer(ctx: AITimerDeps) {
         if (!backend || typeof backend.MarkTimer !== 'function') throw new Error('当前版本不支持打标记');
         const target = id || onlyRunningId();
         if (!target) throw new Error(timers.size ? '有多个计时器在运行，请指定 id' : '没有运行中的计时器');
-        const info = await backend.MarkTimer(target, String(note || ''));
+        const info = await backend.MarkTimer(target, String(note || '')) as AITimerInfoPort | null;
         if (info && info.id) {
             timers.set(info.id, info); // 回读的 info 带全部标记，详情视图原位刷新
             render();

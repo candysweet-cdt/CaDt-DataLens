@@ -5,6 +5,8 @@ import {
 } from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIAppConfig, AIAppPrompt, AIFlash, AIPathFn} from '../core/ai-contract-types.ts';
+import type {AISettingsProfile} from './ai-settings-shapes.ts';
 
 // 宿主注入的宽配置对象（ctx / extras / opt / 配置项），逐字段在消费处收窄。
 type Dict = Record<string, any>;
@@ -17,14 +19,27 @@ type Dict = Record<string, any>;
 export type AIPreferenceSettingsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    aiPathKey: (...args: any[]) => any;
-    defaultProfile: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
+    /** 路径去尾斜杠 + 转小写作 Map 键（长期指令去重）。 */
+    aiPathKey: AIPathFn<'aiPathKey'>;
+    /** 窗口默认账号（「预设账号」一键加号时复制它）。 */
+    defaultProfile: () => AISettingsProfile | null;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 全量 AI 配置（本模块读写 preferences / prompts / activePromptId / profiles）。 */
+    getConfig: () => AIAppConfig;
+    /**
+     * 设置页节点表。
+     *
+     * **保持 any 是刻意的**：本模块读写 prefList / prompt / promptText 等约 20 个键，
+     * 元素类型各异且宿主表没有类型。与 ai-schedule / ai-settings-dialog 的 opt 同一口径。
+     */
     opt: any;
-    promptById: (...args: any[]) => any;
-    saveAIConfig: (...args: any[]) => any;
-    showNameDialog: (...args: any[]) => any;
+    /** 提示词模板按 id 查（找不到返回 null）。 */
+    promptById: (id: string) => AIAppPrompt | null;
+    /** 落盘 AI 配置。 */
+    saveAIConfig: () => void;
+    /** 新建命名对话框；宿主未注入时为 null（调用方回落 window.prompt）。 */
+    showNameDialog: ((options: {title: string; label: string; value?: string; okLabel?: string; onSubmit: (name: string) => void}) => void) | null;
 };
 
 export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras: Dict) {
@@ -104,7 +119,9 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
         if (opt.prefAdd) opt.prefAdd.disabled = prefs.length >= AI_PREF_LIMIT;
     }
 
-    function submitPreferenceText(title: unknown, value: unknown, okLabel: unknown,
+    // 三个展示参数由两个调用点以字面量给出（'编辑偏好' / '保存' …），故按 string 声明；
+    // value 是偏好正文（编辑时是既有文本，新增时空串）。
+    function submitPreferenceText(title: string, value: string, okLabel: string,
                                   onSubmit: (text: string) => void): void {
         const validate = (raw: unknown): string => {
             const text = String(raw || '').trim();
@@ -113,7 +130,7 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
             return text;
         };
         if (showNameDialog) {
-            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, onSubmit: (raw: unknown) => onSubmit(validate(raw))});
+            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, onSubmit: (raw: string) => onSubmit(validate(raw))});
             return;
         }
         const raw = window.prompt(String(title || ''), String(value || ''));
@@ -194,6 +211,8 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
         const preset = AI_PRESETS.find((item) => item.id === opt.preset.value);
         if (!preset) return;
         const profile = defaultProfile();
+        // 无默认账号可复制时直接退出（旧代码会拿到 null 再写 .name 崩掉）
+        if (!profile) return;
         profile.name = preset.name;
         profile.provider = preset.provider;
         profile.baseURL = preset.baseURL;

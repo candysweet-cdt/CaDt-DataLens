@@ -33,6 +33,7 @@ import {modelRefLabel} from '../core/ai-config-model.ts';
 import {aiScopeOf as currentScopeOf} from '../core/ai-constants.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from '../session/ai-session-scope.ts';
+import type {AIAppConfig} from '../core/ai-contract-types.ts';
 
 /** 记忆文件名规则（原 ai-panel.js 顶层常量，唯一消费者是 manageDialogs 的装配，随批迁入）。 */
 const MEMORY_NAME_RULE = /^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i;
@@ -51,8 +52,8 @@ export type SettingsPorts = {
     flash: (text: string, error?: boolean) => void;
     askConfirm: (...args: any[]) => any;
     openSettings: (...args: any[]) => void;
-    /** 可变 let config 的只读访问（工厂不存副本）。 */
-    getConfig: () => any;
+    /** 可变 let config 的只读访问（工厂不存副本）：全量形状，见 core/ai-contract-types.ts。 */
+    getConfig: () => AIAppConfig;
     /** 对话框基建（宿主 hoisted 转发，引用稳定）。 */
     dialogs: {
         open: (...args: any[]) => any;
@@ -85,7 +86,8 @@ export type SettingsPorts = {
     /** 面板 UI 刷新与设置页杂项出口。 */
     ui: {
         queueLogSave: (...args: any[]) => void;
-        emptyState: (kind: string) => any;
+        /** 空态占位块（kind 缺省 = 通用空态；返回已构造好的元素） */
+        emptyState: (kind?: string) => unknown;
         /** 自绘下拉增强（宿主注入，可能为 null）。 */
         enhanceSelect: any;
         setMode: (...args: any[]) => any;
@@ -130,10 +132,12 @@ export type SettingsPorts = {
     /** 路径与日志目录能力。 */
     paths: {
         openPath: (...args: any[]) => void;
-        aiPathKey: (path: string) => string;
+        /** 路径去尾斜杠 + 转小写作 Map 键（参数一律 unknown：调用点可能传会话字段 / IPC 值） */
+        aiPathKey: (path: unknown) => string;
         aiProjectRoot: (sessionOverride?: any) => string;
         resolveMemoryDir: (sessionOverride?: any) => any;
-        getAIAppDir: () => string;
+        /** 应用数据目录（异步：要等 app dir 解析） */
+        getAIAppDir: () => Promise<string>;
         getAILogRoot: () => any;
         openAILogDir: () => any;
     };
@@ -154,7 +158,8 @@ export type SettingsPorts = {
     };
     /** 上下文组装的宿主函数与锚点（buildApiMessages 一族留在主文件）。 */
     ctx: {
-        buildApiMessages: (session: any, endIndex: number, systemText: string) => any;
+        /** 组装请求消息（endIndex 为 null = 到末尾） */
+        buildApiMessages: (session: unknown, endIndex: number | null, systemText: string) => unknown;
         assembleSystemContext: (...args: any[]) => any;
         effectiveSystemPrompt: (session: any) => string;
         contextWindowOf: (session: any) => number;

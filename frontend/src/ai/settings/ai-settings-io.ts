@@ -4,6 +4,8 @@ import {
     findModelEntry, resolveModelId, resolveModelRef, subAgentModelChoicesFrom,
 } from '../core/ai-config-model.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIAppConfig, AIAppPrompt, AIFlash} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d.ts';
 import {
     AI_PREF_LIMIT, AI_PREF_TEXT_LIMIT, aiClamp, aiClampInt, aiNowId, aiTextOf,
 } from '../core/ai-constants.ts';
@@ -30,15 +32,29 @@ type Dict = Record<string, any>;
 export type AISettingsIODeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    backend: any;
-    flash: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
-    invalidateSkillsCache: (...args: any[]) => any;
-    isOpen: (...args: any[]) => any;
+    /** Wails 绑定面（本模块用 SaveFile / OpenFile 一类做导入导出）。 */
+    backend: Backend;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 全量 AI 配置（导入导出要读全量键集合，写回也走同一对象）。 */
+    getConfig: () => AIAppConfig;
+    /** 丢掉所有会话根的技能缓存（导入改了技能开关后）。 */
+    invalidateSkillsCache: () => void;
+    /** 面板是否打开（导入后决定要不要立刻重绘消息区）。 */
+    isOpen: () => boolean;
+    /**
+     * 设置页节点表。
+     *
+     * **保持 any 是刻意的**：本模块只碰 exportBtn / importBtn / modelExportBtn 一族
+     * 少数几个键，且宿主表没有类型。与 ai-schedule / ai-settings-dialog 的 opt 同一口径。
+     */
     opt: any;
-    promptById: (...args: any[]) => any;
-    readTextFile: (...args: any[]) => any;
-    saveAIConfig: (...args: any[]) => any;
+    /** 提示词模板按 id 查（找不到返回 null）。 */
+    promptById: (id: string) => AIAppPrompt | null;
+    /** 读文本文件（导入时读用户选中的 JSON）。 */
+    readTextFile: (path: string, maxChars?: number | null) => Promise<{text: string; data: unknown}>;
+    /** 落盘 AI 配置。 */
+    saveAIConfig: () => void;
 };
 
 export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
@@ -64,14 +80,15 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             version: 1,
             exportedAt: new Date().toISOString(),
             scope: all ? 'all' : 'accounts',
-            profiles: getConfig().profiles.map((profile: Dict) => ({
+            // 契约里 profiles / genModels 是 unknown[]（归一化函数返回 any），导出要逐字段脱敏，按 Dict 投影
+            profiles: (getConfig().profiles as Dict[]).map((profile: Dict) => ({
                 ...profile,
                 apiKey: includeKeys ? profile.apiKey : '',
                 // 额度查询的覆盖密钥与账号 apiKey 同一脱敏语义（随 includeKeys 开关）
                 usage: profile.usage ? {...profile.usage, apiKey: includeKeys ? profile.usage.apiKey : ''} : profile.usage,
             })),
             // 生成条目（生图/视频）：密钥与账号 apiKey 同一脱敏语义
-            genModels: (getConfig().genModels || []).map((entry: Dict) => ({
+            genModels: (getConfig().genModels as Dict[] || []).map((entry: Dict) => ({
                 ...entry,
                 apiKey: includeKeys ? entry.apiKey : '',
             })),
@@ -162,7 +179,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             for (const raw of Array.isArray(data.profiles) ? data.profiles : []) {
                 const profile = normalizeProfile(raw, getConfig().profiles.length);
                 if (!profile) continue;
-                const existing = getConfig().profiles.find((item: Dict) => item.id === profile.id);
+                const existing = (getConfig().profiles as Dict[]).find((item: Dict) => item.id === profile.id);
                 if (existing) {
                     const keepKey = existing.apiKey;
                     // 额度覆盖密钥与主 key 同语义：导入空值时保留本机旧值（脱敏导出的配置能无损回灌）
@@ -241,8 +258,10 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                     .filter(Boolean)
                     .slice(0, 3);
             }
-            for (const key of ['notifyInApp', 'notifySystem', 'notifyFinish', 'notifyError', 'notifyAsk', 'notifyApprove', 'notifySound']) {
-                if (typeof data[key] === 'boolean') getConfig()[key] = data[key];
+            // 7 个通知开关同族：键名写死成字面量数组（拼错即报错），写入处需一次索引断言
+            // ——联合键的写入类型 TS 推不出来。
+            for (const key of ['notifyInApp', 'notifySystem', 'notifyFinish', 'notifyError', 'notifyAsk', 'notifyApprove', 'notifySound'] as const) {
+                if (typeof data[key] === 'boolean') (getConfig() as unknown as Record<string, unknown>)[key] = data[key];
             }
             if (Number.isFinite(Number(data.askTimeout))) getConfig().askTimeout = aiClampInt(data.askTimeout, 0, 3600, 300);
             if (['recommended', 'wait', 'abort', 'ai_decide'].includes(data.askTimeoutAction)) {
@@ -261,7 +280,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             for (const raw of Array.isArray(data.genModels) ? data.genModels : []) {
                 if (!raw || typeof raw !== 'object') continue;
                 const entry = normalizeGenModel(raw, () => aiNowId('gen-'));
-                const existing = (getConfig().genModels || []).find((item: Dict) => item.id === entry.id);
+                const existing = (getConfig().genModels as Dict[] || []).find((item: Dict) => item.id === entry.id);
                 if (existing) {
                     const keepKey = existing.apiKey;
                     Object.assign(existing, entry);
@@ -272,10 +291,12 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 importedGenModels++;
             }
             if (importedGenModels) extras.refreshSettingsPane();
-            if (!getConfig().profiles.some((profile: Dict) => profile.id === getConfig().activeProfileId)) {
-                getConfig().activeProfileId = getConfig().profiles[0] ? getConfig().profiles[0].id : '';
+            // 导入后校正激活账号：profiles 在契约里是 unknown[]，按 Dict 投影后逐项读 id
+            const importedProfilesList = getConfig().profiles as Dict[];
+            if (!importedProfilesList.some((profile: Dict) => profile.id === getConfig().activeProfileId)) {
+                getConfig().activeProfileId = importedProfilesList[0] ? importedProfilesList[0].id : '';
             }
-            const activeAccount = getConfig().profiles.find((profile: Dict) => profile.id === getConfig().activeProfileId);
+            const activeAccount = importedProfilesList.find((profile: Dict) => profile.id === getConfig().activeProfileId);
             if (activeAccount) {
                 if (!findModelEntry(activeAccount, getConfig().activeModelId)) {
                     getConfig().activeModelId = resolveModelId(activeAccount, activeAccount.lastModelId, '');

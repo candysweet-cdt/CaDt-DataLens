@@ -12,6 +12,22 @@ import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {archivedTotalOf} from '../panel/pure-metrics.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIAppConfig, AIAppPrompt, AIFlash, AIPathFn, SessionLike} from '../core/ai-contract-types.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {Backend} from '../../types/backend.d.ts';
+
+/**
+ * backend.ReadDir / backend.OpenFile 的返回结构。
+ *
+ * backend.d.ts 里这两个方法标着「待补: DirListing / FileData」，生成器只给了 `unknown`
+ * ——收窄 deps 的 backend 到 Backend 之后，`listing.entries` / `info.size` 就必须显式投影。
+ * 只声明本模块读到的字段；Go 侧结构补全后应改为直接引用自动生成的类型。
+ */
+interface AIDirEntry {name?: string; path?: string; size?: number; isDir?: boolean}
+
+interface AIDirListing {entries?: AIDirEntry[]}
+
+interface AIFileData {size?: number; isDir?: boolean; binary?: boolean; large?: boolean; content?: unknown}
 
 /**
  * createAIManageDialogs 的依赖。
@@ -23,38 +39,70 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 export type AIManageDialogsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    MEMORY_NAME_RULE: any;
-    aiNormalizePath: (...args: any[]) => any;
-    askConfirm: (...args: any[]) => any;
-    assembleSystemContext: (...args: any[]) => any;
-    backend: any;
-    buildApiMessages: (...args: any[]) => any;
-    contextWindowOf: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    effectiveSystemPrompt: (...args: any[]) => any;
-    el: any;
-    flash: (...args: any[]) => any;
-    getAIAppDir: (...args: any[]) => any;
-    getAttachments: (...args: any[]) => any;
-    getBuildAnchor: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
-    getFloatCollapsed: (...args: any[]) => any;
-    injectionStatusText: (...args: any[]) => any;
-    invalidateSkillsCache: (...args: any[]) => any;
-    listSkillsRaw: (...args: any[]) => any;
-    loadArchivedSidecarPage: (...args: any[]) => any;
-    openPath: (...args: any[]) => any;
-    openSettings: (...args: any[]) => any;
-    persistSessions: (...args: any[]) => any;
-    positionOverlays: (...args: any[]) => any;
-    promptById: (...args: any[]) => any;
-    promptTextOf: (...args: any[]) => any;
-    resolveMemoryDir: (...args: any[]) => any;
-    saveAIConfig: (...args: any[]) => any;
-    setCtxGate: (...args: any[]) => any;
-    setFloatCollapsed: (...args: any[]) => any;
-    showNote: (...args: any[]) => any;
-    toolsTokenEstimate: (...args: any[]) => any;
+    /** 记忆文件名规则（`名字.md`，1–64 字符）；宿主在工厂顶层定义后注入。 */
+    MEMORY_NAME_RULE: RegExp;
+    /** 归一化分隔符 / 去尾斜杠（session/ai-session-scope.ts 的 normalizePath）。 */
+    aiNormalizePath: AIPathFn<'aiNormalizePath'>;
+    /** 通用确认框：action 只在用户确认后执行。 */
+    askConfirm: (message: string, action: () => void, okLabel?: string, title?: string) => void;
+    /** 组装系统上下文（记忆 / 工作区 / 认知索引）；回执里 `meta` 给 injectionStatusText 渲染状态行。 */
+    assembleSystemContext: (session: unknown, attachments: Array<{kind?: string; content?: unknown} & Record<string, unknown>>) => Promise<{meta?: unknown} & Record<string, unknown>>;
+    /** Wails 绑定面：本模块用 OpenFile / ShowInFolder / AIReadTextFile 一类。 */
+    backend: Backend;
+    /** 组装请求消息（endIndex 为 null = 到末尾），返回消息数组。 */
+    buildApiMessages: (session: unknown, endIndex: number | null, systemText: string) => unknown;
+    /** 会话的上下文窗口（token）。 */
+    contextWindowOf: (session: unknown) => number;
+    /** 当前会话（无会话时 null）。 */
+    currentSession: () => SessionLike | null;
+    /** 生效的系统提示词（会话自带 > 模板 > 内置默认）。 */
+    effectiveSystemPrompt: (session: unknown) => string;
+    /** 面板 DOM 引用表（对话框三件套与提示词/记忆/技能列表都挂在上面）。 */
+    el: AIDomRefs;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 应用数据目录（记忆与归档侧车的落点）；定位失败会 reject。 */
+    getAIAppDir: () => Promise<string>;
+    /** 当前会话的附件清单（拼进系统上下文前先取它）：kind 决定用图片/视频/token 估算。 */
+    getAttachments: () => Array<{kind?: string; content?: unknown} & Record<string, unknown>>;
+    /** 实测 usage 锚点（buildApiMessages 的侧信道）；拿不到返回 null/undefined，调用方退回纯估算。 */
+    getBuildAnchor: () => unknown;
+    /** 全量 AI 配置（本模块读写 prompts / activePromptId / approvedPaths 等键）。 */
+    getConfig: () => AIAppConfig;
+    /** 浮动窗是否已折叠（打开对话框前先展开，否则对话框被藏在折叠壳里）。 */
+    getFloatCollapsed: () => boolean;
+    /** 把注入 meta 渲染成一行人话（「已注入 N 条记忆」）。 */
+    injectionStatusText: (meta: unknown) => string;
+    /** 丢掉所有会话根的技能缓存（技能清单改动后）。 */
+    invalidateSkillsCache: () => void;
+    /** 扫技能清单（force = 强扫，跳过缓存）。 */
+    listSkillsRaw: (force?: boolean, sessionOverride?: unknown) => Promise<unknown[]>;
+    /** 归档侧车按页读回（vacuum 后归档正文只在 sidecar）：返回本页消息与总量。 */
+    loadArchivedSidecarPage: (session: unknown) => Promise<{messages?: unknown[]; total?: number} | null>;
+    /** 在系统文件管理器里打开路径。 */
+    openPath: (path: string) => void;
+    /** 跳设置页指定标签。 */
+    openSettings: (page?: string) => void;
+    /** 落盘会话（归档 / 记忆改动后）。 */
+    persistSessions: () => void;
+    /** 弹窗开合后重定位浮层（自绘下拉等）。 */
+    positionOverlays: () => void;
+    /** 提示词模板按 id 查（找不到返回 null）。 */
+    promptById: (id: string) => AIAppPrompt | null;
+    /** 会话当前生效的提示词正文（buildApiMessages 的 systemText）。 */
+    promptTextOf: (sessionId: string) => string;
+    /** 记忆目录解析（无根时返回 `{dir: '', mode: 'none'}`，不 reject）。 */
+    resolveMemoryDir: (sessionOverride?: unknown) => Promise<{dir: string; mode: string; project: string}>;
+    /** 落盘 AI 配置。 */
+    saveAIConfig: () => void;
+    /** 上下文门禁回写（宿主 updateSendState / submitText 读同一份状态）。 */
+    setCtxGate: (next: {blocked?: boolean; compactBlocked?: boolean; percent?: number} & Record<string, unknown>) => void;
+    /** 浮动窗折叠状态写入（打开对话框前展开）。 */
+    setFloatCollapsed: (next: boolean) => void;
+    /** 面板角标提示（与 flash 不同：不带错误色，用于「已复制」这类轻提示）。 */
+    showNote: (text: string, isError?: boolean) => void;
+    /** 工具定义占的 token 数（上下文估算的一部分）。 */
+    toolsTokenEstimate: (session: unknown) => number;
 };
 
 export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
@@ -347,7 +395,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             list.innerHTML = '';
             let entries: any[] = [];
             try {
-                const listing = await backend.ReadDir(mem.dir, 200);
+                const listing = await backend.ReadDir(mem.dir, 200) as AIDirListing | null;
                 entries = ((listing && listing.entries) || []).filter((entry: any) => !entry.isDir);
             } catch (e) {
                 entries = [];
@@ -364,7 +412,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
                 let size = Number(entry.size);
                 if (!Number.isFinite(size)) {
                     try {
-                        const info = await backend.OpenFile(entry.path, 'auto');
+                        const info = await backend.OpenFile(entry.path, 'auto') as AIFileData | null;
                         size = Number(info && info.size);
                     } catch (e) {
                         size = NaN;

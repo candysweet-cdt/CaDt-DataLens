@@ -11,6 +11,9 @@ import {normalizeScheduleScope, scheduleScopeOptions, resolveScheduleScope, reso
 import {sessionFilterHit} from '../session/ai-session-list.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {Backend} from '../../types/backend.d.ts';
 
 /**
  * createAISchedule 的依赖。
@@ -22,43 +25,95 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 export type AIScheduleDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    askConfirm: (...args: any[]) => any;
-    backend: any;
-    chipSchedules: any;
-    closeAIDialog: (...args: any[]) => any;
-    compactOf: any;
-    confirmFullPermission: (...args: any[]) => any;
-    currentScopeOf: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    deliverAgentNotice: (...args: any[]) => any;
-    dialogButton: (...args: any[]) => any;
-    el: any;
-    enhanceSelect: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
-    getSessionId: (...args: any[]) => any;
-    getSessions: (...args: any[]) => any;
-    hideChipsPop: any;
-    isSessionLocal: (...args: any[]) => any;
-    modelChoices: (...args: any[]) => any;
-    newSession: (...args: any[]) => any;
-    notifyFailure: (...args: any[]) => any;
-    onSchedulesChanged: (...args: any[]) => any;
-    open: (...args: any[]) => any;
-    openAIDialog: (...args: any[]) => any;
-    openSchedulesPage: (...args: any[]) => any;
-    openSettings: (...args: any[]) => any;
+    /** 通用确认框（删除任务时用）；action 只在确认后执行。 */
+    askConfirm: (message: string, action: () => void, okLabel?: string, title?: string) => void;
+    /** Wails 绑定面：AIScheduleList / Create / Update / Toggle / Delete / SetResult。 */
+    backend: Backend;
+    /** 头部「定时任务」胶囊（el.chipSchedules；面板没这个节点时为 null）。 */
+    chipSchedules: HTMLElement | null;
+    closeAIDialog: () => void;
+    /** 会话的压缩 oneShot（喂 createSessionBusyProbe / 忙判定）。 */
+    compactOf: (sessionId: string) => unknown;
+    /** full 档确认框（任务把权限抬到 full 时弹）。 */
+    confirmFullPermission: (onConfirm: () => void, options?: {top?: boolean; title?: string; intro?: string; note?: string}) => void;
+    /** 权限档口径归一（core/ai-constants.ts 的 aiScopeOf）：吃会话对象，返回档位 id。 */
+    currentScopeOf: (session: unknown) => string;
+    /** 当前会话（无会话时 null）。 */
+    currentSession: () => SessionLike | null;
+    /**
+     * 会话信箱投递（阶段 I：定时任务改走「一个通知发送方」）。
+     * 返回回执：`{ok: false, reason: 'gone'|'archived'|…}` 表示没投进去，
+     * `woke: true` 表示当场起了一轮（false = 排进目标会话的信箱等下一轮边界）。
+     */
+    deliverAgentNotice: ((session: unknown, notice: {kind: string; label: string; content: string})
+        => {ok?: boolean; woke?: boolean; reason?: string} | null) | null;
+    dialogButton: (label: string, className?: string, onClick?: (...args: any[]) => void) => HTMLButtonElement;
+    /** 面板 DOM 引用表（本模块只用 el.dialog 判「弹窗基建是否就绪」）。 */
+    el: AIDomRefs;
+    /**
+     * 自绘下拉增强器：弹窗挂在 body 上，扫描器扫不到，得逐个调（幂等）。
+     * 宿主没注入时为 null，调用点已有 `if (enhanceSelect)` 守卫。
+     */
+    enhanceSelect: ((node: unknown) => void) | null;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 全量 AI 配置（本模块只读 defaultScope，但走同一个 getter，见 ai-contract-types 的口径）。 */
+    getConfig: () => AIAppConfig;
+    /** 当前会话 id（胶囊口径：只统计绑定当前会话的启用任务），无会话时空串。 */
+    getSessionId: () => string;
+    /** 会话列表（按 id 找目标会话、按最近活动排序）。 */
+    getSessions: () => SessionLike[];
+    /** 收起 chips 弹层（打开编辑器 / 跳页面之前先收）。 */
+    hideChipsPop: () => void;
+    /** 该会话是否属于本窗口工作区（多工作区下自动化弹层只列本地会话）。 */
+    isSessionLocal: (session: unknown) => boolean;
+    /** 模型下拉选项：value = 'profileId|modelId'，空值 = 跟随会话默认。 */
+    modelChoices: () => Array<{value: string; label: string}>;
+    /** 新建会话并切过去（「每次新建会话」形态的任务触发时用）。 */
+    newSession: () => unknown;
+    /** 后台失败通知（定时任务触发失败必须进消息中心：无人在场看状态条）。 */
+    notifyFailure: (title: string, detail: string, options?: {key?: string; kind?: string}) => void;
+    /** 任务数据变化后原位重绘 chips 弹层（仅当弹层开着时宿主才重绘）。 */
+    onSchedulesChanged: () => void;
+    /** 打开面板（force = 无视当前状态）。 */
+    open: (force?: boolean) => void;
+    openAIDialog: (title: string, bodyNodes: unknown[], footerNodes?: unknown[], options?: Record<string, unknown>) => void;
+    /** 「全部管理」→ 定时任务应用页面标签页；宿主未注入时为 null（回落 openSettings）。 */
+    openSchedulesPage: (() => void) | null;
+    /** 跳设置页指定标签。 */
+    openSettings: (page?: string) => void;
+    /**
+     * 设置页节点表。
+     *
+     * **保持 any 是刻意的**：本模块只读 `opt.schedules`（且该节点在定时任务迁成应用页面
+     * 标签页后已从 index.html 移除，恒为 null —— 见 renderScheduleSettings 的注释）。
+     * 为这一个键给整张 165 键的表造类型不划算，等 settings 域统一收口时一起做。
+     */
     opt: any;
-    persistSessions: (...args: any[]) => any;
+    /** 落盘会话（取消归档后要立刻写回）。 */
+    persistSessions: () => void;
     /** 权限档唯一写口（B37）：写 + 落盘 + 通知面板收敛胶囊。 */
     writeScope: (session: any, scope: string) => boolean;
-    pinSessionModel: (...args: any[]) => any;
-    sendAppMessage: (...args: any[]) => any;
-    sessionActivity: (...args: any[]) => any;
-    sessionTitleById: (...args: any[]) => any;
-    streamOf: any;
-    switchSession: any;
-    togglePop: (...args: any[]) => any;
+    /**
+     * 触发时把模型钉到会话上（profileId / modelId 是 id 串，不是对象）。
+     * 宿主未注入时为 null（老版本无此能力）。
+     */
+    pinSessionModel: ((session: SessionLike, profileId: string, modelId: string) => void) | null;
+    /** 向会话投递应用侧消息。 */
+    sendAppMessage: (options: unknown) => unknown;
+    /**
+     * 会话最近活动时间（毫秒时间戳，**不是**日志对象）：
+     * 自动化弹层的分组排序用 `sessionActivity(b) - sessionActivity(a)` 做减法。
+     */
+    sessionActivity: (session: unknown) => number;
+    /** 会话标题（任务行展示；找不到时调用方自己回落）。 */
+    sessionTitleById: (sessionId: string) => string;
+    /** 会话的在飞流（无则 null）。 */
+    streamOf: (sessionId: string) => unknown;
+    /** 切到指定会话。 */
+    switchSession: (id: string, origin?: unknown) => unknown;
+    /** 开关 chips 弹层（kind 由本模块固定为 'schedules'）。 */
+    togglePop: (chip: unknown) => void;
 };
 
 export function createAISchedule(ctx: AIScheduleDeps) {
@@ -86,7 +141,9 @@ export function createAISchedule(ctx: AIScheduleDeps) {
     // 会话信箱（阶段 I）：定时任务改成「一个通知发送方」——与子代理结算走同一条注入管道
     const deliverAgentNotice = typeof ctx.deliverAgentNotice === 'function' ? ctx.deliverAgentNotice : null;
     // 权限档 / 模型：读设置默认档、会话权限，full 确认框，模型固定（触发时落值）。
-    const getConfig = typeof ctx.getConfig === 'function' ? ctx.getConfig : () => ({});
+    // 契约里 getConfig 是必填函数（宿主恒传 `() => config`），不再留 `() => ({})` 兜底——
+    // 那个兜底会返回空对象，读 defaultScope 得 undefined，静默退化成 read 档。
+    const getConfig = ctx.getConfig;
     const currentScopeOf = typeof ctx.currentScopeOf === 'function' ? ctx.currentScopeOf : (s: any) => (s && s.scope) || 'read';
     const confirmFullPermission = typeof ctx.confirmFullPermission === 'function' ? ctx.confirmFullPermission : null;
     const pinSessionModel = typeof ctx.pinSessionModel === 'function' ? ctx.pinSessionModel : null;
@@ -361,7 +418,8 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             countEl.textContent = String(mine.length);
             countEl.classList.toggle('hidden', !mine.length);
         }
-        const iconEl = chip.querySelector('.ai-chip-icon');
+        // querySelector 给的是 Element（没有 dataset），这里要的是带 dataset 的 HTMLElement
+        const iconEl = chip.querySelector<HTMLElement>('.ai-chip-icon');
         if (iconEl && !iconEl.dataset.ready) {
             iconEl.dataset.ready = '1';
             iconEl.innerHTML = iconSvg('clock', 12);
@@ -694,13 +752,15 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             if (ref && [...modelCtl.control.options].some((o: any) => o.value === ref)) modelCtl.control.value = ref;
         } else {
             // 新建默认权限档取设置值（绑定会话则继承）
-            const def = normalizeScheduleScope((getConfig() || {}).defaultScope);
+            const def = normalizeScheduleScope(getConfig().defaultScope);
             countdownCtl.control.value = '30';
         }
         syncKind();
 
         // 目标会话预选：编辑 = 已绑定会话；新建 = 当前会话；不在列表时补 option 兜底
-        const preselectId = isEdit ? (existing.sessionId || '') : (currentSession() ? currentSession().id : '');
+        // 一次取值再判空：连写两次 currentSession() TS 无法跨调用收窄
+        const curSession = currentSession();
+        const preselectId = isEdit ? (existing.sessionId || '') : (curSession ? curSession.id : '');
         if (preselectId && ![...targetSel.options].some((o: any) => o.value === preselectId)) {
             const opt = node('option');
             opt.value = preselectId;
@@ -714,7 +774,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             if ([...scopeCtl.control.options].some((o: any) => o.value === sc)) scopeCtl.control.value = sc;
         } else {
             // 新建默认：绑定会话=inherit；每次新建=设置默认档（若不在上限内则 inherit）
-            const def = normalizeScheduleScope((getConfig() || {}).defaultScope);
+            const def = normalizeScheduleScope(getConfig().defaultScope);
             const wanted = targetSel.value ? 'inherit' : def;
             if ([...scopeCtl.control.options].some((o: any) => o.value === wanted)) scopeCtl.control.value = wanted;
         }
@@ -771,7 +831,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
                 }
             }
             // full 确认：设置默认档非 full 时才弹（默认已是 full 视为用户已授权）
-            const settingsDefault = normalizeScheduleScope((getConfig() || {}).defaultScope);
+            const settingsDefault = normalizeScheduleScope(getConfig().defaultScope);
             if (input.scope === 'full' && settingsDefault !== 'full' && confirmFullPermission) {
                 confirmFullPermission(commit, {
                     top: true,
@@ -966,7 +1026,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             };
             // 组间按会话最近活动排序（最近用过的对话靠上）
             const orderedSessions = [...localGroups.keys()].map((id: any) => getSessions().find((x: any) => x.id === id))
-                .filter(Boolean)
+                .filter((s: SessionLike | undefined): s is SessionLike => !!s)
                 .sort((a: any, b: any) => sessionActivity(b) - sessionActivity(a));
             for (const session of orderedSessions) {
                 addGroup('会话「' + (session.title || '新会话') + '」', localGroups.get(session.id));

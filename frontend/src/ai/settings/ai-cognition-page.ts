@@ -4,6 +4,8 @@
 // 开关翻转后的刷新由 main.js 的 settings-changed 订阅驱动（refreshCognitionPageIfVisible）。
 
 import {pageHeader, statusBadge, commandBar, filterChips, stateBlock, detailDrawer, copyButton, iconButton} from '../../core/ui-kit.ts';
+import type {AIFlash} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 // drift 四态的页面措辞与解释（悬停提示）
@@ -20,11 +22,16 @@ const DRIFT_KINDS = [
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AICognitionPageDeps = {
-    backend: any;
-    flash: any;
-    getWorkspace: (...args: any[]) => any;
-    openCognitionSettings: (...args: any[]) => any;
-    settings: any;
+    /** Wails 绑定面：CognitionStatus / CognitionRead（都返回 JSON 串，本页只读）。 */
+    backend: Backend;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 本标签页绑定的工作区路径（perWorkspace：一个标签一个仓库）；空串 = 无工作区。 */
+    getWorkspace: () => string;
+    /** 打开「认知索引」设置项（空卷 / 关闭态时的引导入口）。 */
+    openCognitionSettings: () => void;
+    /** 宿主设置对象（本页只读 aiCognition 开关决定空态文案）。 */
+    settings: {aiCognition?: boolean};
 };
 
 export function createAICognitionPage(deps: AICognitionPageDeps) {
