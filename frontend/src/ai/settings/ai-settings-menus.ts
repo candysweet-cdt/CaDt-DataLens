@@ -25,28 +25,52 @@ import {DESKTOP_AVAILABILITY, desktopAvailabilitySummary} from '../tools/ai-desk
 import {normalizeWorktreeState, worktreeRelPath} from '../tools/ai-worktree.ts';
 import {formatUsageAge} from '../usage/ai-usage-quota.ts';
 import {paintUsageBody} from '../usage/ai-usage-render.ts';
+import type {AIAppConfig, SessionLike} from '../core/ai-contract-types.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIUsageSnapshotPort} from './ai-settings-shapes.ts';
+
+/**
+ * 浮层句柄：关闭时释放外点监听与定位钩子。
+ *
+ * dispose 声明成 Function 而不是 `() => void`，是因为真源（core/overlay-stack 的
+ * push 返回值）就是 `{dispose: Function; entry: OverlayEntry}`——写成精确签名会让
+ * 两处 setHandle 调用直接赋不过去，而改那边的签名不在本片范围。
+ */
+interface AIPopoverHandle {
+    dispose: Function;
+}
 
 export type AISettingsMenusDeps = {
-    /** 面板元素引用表（permission / moreBtn / gitBtn）。 */
-    el: any;
+    /** 面板元素引用表（本模块只用 permission / moreBtn / gitBtn 三个节点）。 */
+    el: AIDomRefs;
     /** 面板骨架（更多菜单里查头部紧凑档的类名）。 */
-    panel: any;
-    /** 宿主设置对象本体（活引用：aiAlwaysCollapse 改完立即落盘）。 */
-    settings: any;
-    /** 设置页的附件/模型锚点集合（models 是模型列表浮层的锚点）。 */
+    panel: HTMLElement;
+    /**
+     * 宿主设置对象本体（活引用：aiAlwaysCollapse 改完立即落盘）。
+     *
+     * 只投影本模块真正读写的那一个键；宿主对象还有几十个 ai* 设置项，本模块不碰，
+     * 所以不用索引签名（写错键名要当场报错）。
+     */
+    settings: {aiAlwaysCollapse?: boolean};
+    /**
+     * 设置页节点表（模型列表浮层的锚点）。
+     *
+     * **保持 any 是刻意的**：只为 `opt.models` 一个键给 165 键的表造类型不划算，
+     * 与 ai-schedule / ai-settings-dialog 的 opt 同一口径，等 settings 域统一收口。
+     */
     opt: any;
-    /** 模型目录（新增条目时顺手填窗口/能力）。 */
-    modelCatalog: any;
+    /** 模型目录（新增条目时顺手填窗口/能力）：本模块只调 fill。 */
+    modelCatalog: {fill: (entry: unknown, modelId: string) => unknown};
     /** 宿主上下文菜单（依赖注入；未提供时为 null，菜单静默不弹）。 */
-    showContextMenu: any;
+    showContextMenu: ((items: unknown[], x: number | null, y: number | null, options?: {anchor?: unknown; anchorAbove?: boolean}) => void) | null;
     /** 当前查看会话（活引用）。 */
-    currentSession: () => any;
+    currentSession: () => SessionLike | null;
     /** 可变 let config 的只读访问（权限菜单的 AI / 端侧分类器徽标）。 */
-    getConfig: () => any;
+    getConfig: () => AIAppConfig;
     /** 面板开合与刷新出口。 */
     view: {
         isOpen: () => boolean;
-        renderMessages: (keepScroll?: any) => void;
+        renderMessages: (keepScroll?: boolean) => void;
         saveSettings: () => void;
     };
     /** 显示方式（dock / fullscreen / 独立悬浮窗）。 */
@@ -59,22 +83,22 @@ export type AISettingsMenusDeps = {
     /** 权限档 / 计划模式 / 桌面控制。 */
     permission: {
         currentScope: () => string;
-        setScope: (scope: any) => void;
+        setScope: (scope: string) => void;
         togglePlanMode: () => void;
         isSessionBusy: (id: string) => boolean;
-        /** 桌面控制可用性快照（可变 let，getter 只读）。 */
-        availability: () => any;
+        /** 桌面控制可用性快照（可变 let，getter 只读）：kind 五态决定菜单描述文案。 */
+        availability: () => {kind?: string; state?: string} | null;
         installed: () => boolean;
-        activeOn: (session: any) => boolean;
-        enabledOn: (session: any) => boolean;
+        activeOn: (session: SessionLike) => boolean;
+        enabledOn: (session: SessionLike) => boolean;
         toggle: () => void;
     };
     /** 隔离工作区（tools 域）。 */
     worktree: {
-        normalize: (value: any) => any;
+        normalize: (value: unknown) => unknown;
         relPath: (name: string) => string;
         openChipDialog: () => void;
-        createForSession: (session: any, note: string) => any;
+        createForSession: (session: SessionLike, note: string) => unknown;
     };
     /** 会话动作（session 域）。 */
     sessionActions: {
@@ -82,16 +106,24 @@ export type AISettingsMenusDeps = {
         rename: () => void;
         remove: () => void;
         exportSession: () => void;
-        diagnostics: (session: any) => void;
+        diagnostics: (session: SessionLike) => void;
         notifyRunning: () => void;
     };
     /** 跨域入口（群聊 / 支线 / Git）：全部惰性，这些对象构造于本模块之后。 */
     cross: {
+        /** 群聊 hub 的句柄（本模块只探 list / create 两个动作，句柄形状归 group 域）。 */
         groupHub: any;
-        setPanelView: (kind: string, payload: any) => void;
-        openSideChat: (options: any) => void;
+        setPanelView: (kind: string, payload: unknown) => void;
+        /**
+         * 新建支线对话。
+         *
+         * 参数写 any 是刻意的：真实形状是 side-chat 域的 SideChatSession（`{session?, index?, quote?}`），
+         * 而参数位置是逆变的——写 `unknown` 会让宿主那个更窄的签名赋不过来，为一个转发点引入
+         * 跨域类型依赖也不划算。本模块只传 `{session}` 一个键。
+         */
+        openSideChat: (options?: any) => unknown;
         /** Git 快捷操作表（tools/ai-git.ts 的 GIT_ACTIONS，纯常量）。 */
-        gitActions: () => any[];
+        gitActions: () => unknown[];
         runGitAction: (id: string) => void;
     };
     /** 设置页与三个管理对话框（settings 域兄弟模块的转发别名）。 */
@@ -104,28 +136,28 @@ export type AISettingsMenusDeps = {
     };
     /** 模型列表多选弹层：锚点 + 新增条目落盘 + 三处刷新。 */
     modelList: {
-        anchor: () => any;
-        fill: (entry: any, id: string) => void;
+        anchor: () => HTMLElement | null;
+        fill: (entry: unknown, id: string) => void;
         save: () => void;
         refreshPane: () => void;
         renderList: () => void;
         status: (text: string, tone: string) => void;
     };
-    /** 账号用量查询（结果只消费 status 快照）与 composer 胶囊刷新。 */
+    /** 账号用量查询（结果只消费快照里的 at / state / error / items）与 composer 胶囊刷新。 */
     usage: {
-        query: (profile: any) => any;
+        query: (profile: unknown) => Promise<AIUsageSnapshotPort | null>;
         refreshPill: () => void;
     };
     /** 两个浮层的宿主句柄（let 留在主文件：本批不搬宿主状态）。 */
     handles: {
-        getUsageEl: () => any;
-        setUsageEl: (el: any) => void;
-        getUsageHandle: () => any;
-        setUsageHandle: (handle: any) => void;
-        getModelListEl: () => any;
-        setModelListEl: (el: any) => void;
-        getModelListHandle: () => any;
-        setModelListHandle: (handle: any) => void;
+        getUsageEl: () => HTMLElement | null;
+        setUsageEl: (el: HTMLElement | null) => void;
+        getUsageHandle: () => AIPopoverHandle | null;
+        setUsageHandle: (handle: AIPopoverHandle | null) => void;
+        getModelListEl: () => HTMLElement | null;
+        setModelListEl: (el: HTMLElement | null) => void;
+        getModelListHandle: () => AIPopoverHandle | null;
+        setModelListHandle: (handle: AIPopoverHandle | null) => void;
     };
 };
 

@@ -31,77 +31,20 @@ import {
 } from '../security/ai-permissions.ts';
 import {matchCommandRule, commandFamilySignature, commandText} from '../security/ai-command-rules.ts';
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
-// createModelCatalogStore 只用于 `ReturnType<typeof …>` 取型（模型配置表端口的真源）；
-// 与 canAutoFill 同模块，值导入不增加任何加载成本。
-import {canAutoFill, createModelCatalogStore} from '../core/model-catalog.ts';
+import {canAutoFill} from '../core/model-catalog.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {normalizeProfile} from '../config/ai-config-normalize.ts';
 import type {AIAppConfig, AIAppPrompt, AIFlash, AIPathFn, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {
+    AILocalClassifierHandle, AISettingsModelCatalogPort, AISettingsModelEntry, AISettingsProfile,
+} from './ai-settings-shapes.ts';
 import type {Backend} from '../../types/backend.d.ts';
 
-// ===== 本域读到的宿主对象最小形状 =====
-//
-// 账号 / 模型条目在宿主侧仍是 `any`（normalizeProfile / normalizeModelEntry 都返回 any，
-// 还没有类型），这里**只声明本模块实际读写的字段**，不是全量形状——真源仍是那两个归一化
-// 函数，本接口会随它们漂移，所以刻意写窄：多写一个字段就等于多一份需要维护的投影。
-//
-// 为什么不用 `unknown`：这两个对象在本文件里被逐字段读写（`profile.proxy = …`、
-// `entry.thinkingBudget = …`），`unknown` 会让每处访问都要断言，类型门退化成噪音。
-// 值类型按调用点实读定，宁宽勿错——例如 `provider` 是 string 而不是
-// `'openai' | 'anthropic' | 'responses'` 枚举：宿主允许自定义 provider 串（预设账号表里
-// 就有非三选一的取值），写死枚举会造出「代码能跑、类型报错」的假错。
-
-/** 账号（profile）在本模块的读写面。 */
-interface AISettingsProfile {
-    id: string;
-    name: string;
-    provider: string;
-    baseURL: string;
-    apiKey: string;
-    temperature: number;
-    /** 'system' | 'direct' | 自定义代理 URL（宿主允许任意串，见 refreshSettingsPane 的归一） */
-    proxy: string;
-    extraHeaders: Record<string, string>;
-    models: AISettingsModelEntry[];
-}
-
-/** 模型条目（entry）在本模块的读写面。 */
-interface AISettingsModelEntry {
-    id: string;
-    model: string;
-    /** 推理强度档位 id，空串 = 不设 */
-    reasoningEffort: string;
-    /** 扩展思考（仅 Anthropic 原生） */
-    thinking: boolean;
-    /** 思考预算（token，不是毫秒/秒；clampThinkingBudget 的上下界 1024–393215） */
-    thinkingBudget: number;
-    /** 上下文窗口（token） */
-    contextWindow: number;
-    /** 最大输出窗口（token） */
-    outputWindow: number;
-    /** 每分钟请求上限，0 = 不限 */
-    rpm: number;
-    /** 模态开关（键 = input[data-modality] 的 data 值） */
-    modalities: Record<string, boolean>;
-    /** 窗口 / 能力是否仍由配置表托管（false = 用户手改过，不再自动回填） */
-    autoFilled: boolean;
-}
-
-/**
- * 端侧分类器模块在本模块用到的三个动作（真源是 ai/local-classifier 的工厂返回值）。
- * 只列调用点用到的，其余成员不声明——本文件不 import 那个模块。
- */
-interface AILocalClassifierHandle {
-    /** 丢弃个性化修正，回到出厂权重（学习样本保留）。 */
-    resetToFactory: () => Promise<unknown>;
-    /** 清空学习数据（样本 + 修正），不可撤销。 */
-    clearLearningData: () => Promise<unknown>;
-    /** 导出数据到用户选定位置，返回目标路径（取消时为 null/空）。 */
-    exportData: () => Promise<string | null>;
-}
+// 本域共用的宿主对象投影在 ./ai-settings-shapes.ts（账号 / 模型条目 / 配置表 / 用量快照 /
+// 端侧分类器句柄）——多个 settings 模块都要用，放各自文件里会变成三份漂移的投影。
 
 /** 二次确认框的可选项（top = 盖在设置窗上）。 */
 interface AISettingsConfirmOptions {
@@ -120,29 +63,6 @@ interface AIShowNameDialogOptions {
     placeholder?: string;
     okLabel?: string;
     onSubmit?: (name: string) => void;
-}
-
-/** 模型配置表 store 的推导类型（成员逐个取，不手抄）。 */
-type AIModelCatalogStore = ReturnType<typeof createModelCatalogStore>;
-
-/**
- * 模型配置表在本模块的调用面。
- *
- * 为什么不直接写 `ReturnType<typeof createModelCatalogStore>`：store 的 `fill` / `sync`
- * 形参是**必填**（`(entry, modelId)` / `(options)`），而底层 `fillEntryFromCatalog` 的
- * modelId 与 `sync` 的 options 都是可选语义，宿主也确实是 `fill(entry)` / `sync()` 这样调
- * 的。那两处签名在 core/（不属本片范围），所以这里只对这两个成员按实际调用面放宽，
- * 其余成员仍用 `AIModelCatalogStore['xxx']` 直接取型，避免手抄漂移。
- */
-interface AISettingsModelCatalogPort {
-    status: AIModelCatalogStore['status'];
-    defaultUrl: AIModelCatalogStore['defaultUrl'];
-    support: AIModelCatalogStore['support'];
-    match: AIModelCatalogStore['match'];
-    /** 按配置表回填条目（modelId 省略 = 用 entry.model）。 */
-    fill: (entry: unknown, modelId?: unknown) => {changed: boolean};
-    /** 同步远端表；`{silent: true}` 时失败不抛、返回 `{ok: false, error}`。 */
-    sync: (options?: {silent?: boolean}) => Promise<{ok: boolean; version?: string; count?: number; error?: string; skipped?: boolean}>;
 }
 
 // ===== 设置对话框构建 =====

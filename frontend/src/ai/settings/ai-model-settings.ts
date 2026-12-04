@@ -9,6 +9,8 @@ import {
     resolveModelId,
 } from '../core/ai-config-model.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import type {AISettingsModelEntry, AISettingsProfile} from './ai-settings-shapes.ts';
 import {
     aiNowId,
 } from '../core/ai-constants.ts';
@@ -26,20 +28,40 @@ import {usageCompactLine} from '../usage/ai-usage-quota.ts';
 export type AIModelSettingsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    activeProfile: (...args: any[]) => any;
-    askConfirm: (...args: any[]) => any;
-    currentSession: any;
-    defaultModelEntry: (...args: any[]) => any;
-    defaultProfile: (...args: any[]) => any;
-    dialogButton: any;
-    enhanceSelect: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
-    isOpen: (...args: any[]) => any;
+    /** 当前激活账号（无账号时 null）。 */
+    activeProfile: () => AISettingsProfile | null;
+    /** 通用确认框：action 只在用户确认后执行。 */
+    askConfirm: (message: string, action: () => void, okLabel?: string, title?: string) => void;
+    /** 当前会话（余额行 / 模型胶囊按会话口径取模型）。 */
+    currentSession: () => SessionLike | null;
+    /** 窗口默认模型条目。 */
+    defaultModelEntry: () => AISettingsModelEntry | null;
+    /** 窗口默认账号。 */
+    defaultProfile: () => AISettingsProfile | null;
+    /** 弹窗按钮工厂。 */
+    dialogButton: (label: string, className?: string, onClick?: (...args: any[]) => void) => HTMLButtonElement;
+    /** 自绘下拉增强器（账号卡里的原生 select 逐个增强）；未注入时为 null。 */
+    enhanceSelect: ((node: unknown) => void) | null;
+    /** 状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /** 全量 AI 配置（本模块读写 profiles / activeProfileId / activeModelId 等键）。 */
+    getConfig: () => AIAppConfig;
+    /** 面板是否打开（改完配置决定要不要立刻重绘消息区）。 */
+    isOpen: () => boolean;
+    /**
+     * 设置页节点表。
+     *
+     * **保持 any 是刻意的**：本模块读写 modelList / modelCreate / modelEditor 一族约 40 个键，
+     * 元素类型各异（input / select / div），且宿主表没有类型。与 ai-schedule / ai-settings-dialog
+     * 的 opt 同一口径，等 settings 域统一收口时一起做。
+     */
     opt: any;
-    queryUsageForAccount: (...args: any[]) => any;
-    saveAIConfig: (...args: any[]) => any;
-    switchProfile: (...args: any[]) => any;
+    /** 账号用量查询（anchor 是用于定位卡片的 DOM 事件/锚点）。 */
+    queryUsageForAccount: (profile: AISettingsProfile | null, anchor?: unknown) => Promise<unknown>;
+    /** 落盘 AI 配置。 */
+    saveAIConfig: () => void;
+    /** 切到指定账号（id 为空 = 回落默认）。 */
+    switchProfile: (id: string) => unknown;
 };
 
 export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
@@ -161,7 +183,8 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             const after = card.classList.contains('drop-after');
             card.classList.remove('drop-before', 'drop-after');
             if (!dragProfileId || dragProfileId === profile.id) return;
-            const profiles = getConfig().profiles;
+            // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），这里按本域账号投影断言
+            const profiles = getConfig().profiles as AISettingsProfile[];
             const from = profiles.findIndex((item?: any) => item.id === dragProfileId);
             const to = profiles.findIndex((item?: any) => item.id === profile.id);
             dragProfileId = '';
@@ -385,7 +408,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
 // ===== 模型编辑器 =====
     function openModelEditor(id?: any) {
         if (!opt.modelEditor) return;
-        let profile = id ? getConfig().profiles.find((item?: any) => item.id === id) : null;
+        let profile = (id ? getConfig().profiles.find((item?: any) => item.id === id) : null) as AISettingsProfile | null;
         if (id && !profile) return;
         const previousActiveId = getConfig().activeProfileId;
         if (profile) {
@@ -399,7 +422,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
                 snapshot: JSON.parse(JSON.stringify(profile)),
             };
         } else {
-            profile = defaultProfile();
+            const fresh = defaultProfile();
+            // 无默认账号可复制时不该继续（旧代码这里会拿到 null 再读 profile.name 崩掉）
+            if (!fresh) return;
+            profile = fresh;
             profile.name = '账号 ' + (getConfig().profiles.length + 1);
             getConfig().profiles.push(profile);
             modelEditorState = {
@@ -487,7 +513,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             }
             if (state.isCreate) getConfig().activeProfileId = profile ? profile.id : getConfig().activeProfileId;
             else getConfig().activeProfileId = state.previousActiveId || (profile ? profile.id : '');
-            const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId);
+            const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId) as AISettingsProfile | undefined;
             if (activeAccount && !findModelEntry(activeAccount, getConfig().activeModelId)) {
                 getConfig().activeModelId = resolveModelId(activeAccount, activeAccount.lastModelId, '');
             }
@@ -505,14 +531,14 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         }
         if (state.isCreate) {
             getConfig().profiles = getConfig().profiles.filter((item?: any) => item.id !== state.newId);
-            getConfig().activeProfileId = state.previousActiveId ||
-                (getConfig().profiles[0] ? getConfig().profiles[0].id : '');
+            const rest = getConfig().profiles as AISettingsProfile[];
+            getConfig().activeProfileId = state.previousActiveId || (rest[0] ? rest[0].id : '');
         } else {
-            const editing = getConfig().profiles.find((item?: any) => item.id === state.editingId);
+            const editing = getConfig().profiles.find((item?: any) => item.id === state.editingId) as AISettingsProfile | undefined;
             if (editing && state.snapshot) Object.assign(editing, state.snapshot);
             getConfig().activeProfileId = state.previousActiveId || (editing ? editing.id : '');
         }
-        const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId);
+        const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId) as AISettingsProfile | undefined;
         if (activeAccount && !findModelEntry(activeAccount, getConfig().activeModelId)) {
             getConfig().activeModelId = resolveModelId(activeAccount, activeAccount.lastModelId, '');
         }
@@ -589,7 +615,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         // （空条目不画 chip，用户点新增就是想填一条）。只有确实没有空条目时才新建。
         let entry = (profile.models || []).find((item?: any) => !String(item.model || '').trim());
         if (!entry) {
-            entry = defaultModelEntry();
+            const fresh = defaultModelEntry();
+            // 拿不到默认条目就不往下走（旧代码会把 undefined push 进 models，随后读 entry.id 崩）
+            if (!fresh) return;
+            entry = fresh;
             profile.models.push(entry);
         }
         if (modelEditorState) modelEditorState.entryId = entry.id;
@@ -627,7 +656,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
     function duplicateModel(id?: any) {
-        const profile = getConfig().profiles.find((item?: any) => item.id === id);
+        const profile = getConfig().profiles.find((item?: any) => item.id === id) as AISettingsProfile | undefined;
         if (!profile) return;
         const copy = JSON.parse(JSON.stringify(profile));
         copy.id = aiNowId('profile-');
@@ -642,12 +671,13 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
     function deleteModel(id?: any) {
-        const profile = getConfig().profiles.find((item?: any) => item.id === id);
+        const profile = getConfig().profiles.find((item?: any) => item.id === id) as AISettingsProfile | undefined;
         if (!profile) return;
         askConfirm('删除模型账号「' + (profile.name || '未命名') + '」（含其全部模型）？', () => {
             getConfig().profiles = getConfig().profiles.filter((item?: any) => item.id !== id);
             if (getConfig().activeProfileId === id) {
-                getConfig().activeProfileId = getConfig().profiles[0] ? getConfig().profiles[0].id : '';
+                const rest = getConfig().profiles as AISettingsProfile[];
+                getConfig().activeProfileId = rest[0] ? rest[0].id : '';
                 const next = activeProfile();
                 getConfig().activeModelId = next ? modelEntryOf(next, next.lastModelId).id : '';
             }
