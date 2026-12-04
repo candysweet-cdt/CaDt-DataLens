@@ -76,8 +76,6 @@ export type ChatPorts = {
     /** 面板刷新出口（渲染委派给主文件，工厂不指挥 DOM 结构）。 */
     ui: {
         syncStreamView: () => void;
-        renderTodos: () => void;
-        updateChangesUI: () => void;
         notifyStructure: () => void;
         scheduleOutlineSync: () => void;
         refreshSessionRail: () => void;
@@ -312,8 +310,10 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         streamOf: ports.streamOf,
         closeTurnUsagePop: ports.usage.closePop,
         syncStreamView: ports.ui.syncStreamView,
-        renderTodos: ports.ui.renderTodos,
-        updateChangesUI: ports.ui.updateChangesUI,
+        // B22：待办与改动列表都是本工厂内更早创建的实例，直连即可——绕回宿主再调回来
+        // 只是多两次函数跳转，且让「谁决定重绘」看起来像宿主的职责。
+        renderTodos: todos.renderTodos,
+        updateChangesUI: changes.updateChangesUI,
         notifyStructure: ports.ui.notifyStructure,
         scheduleOutlineSync: ports.ui.scheduleOutlineSync,
         refreshSessionRail: ports.ui.refreshSessionRail,

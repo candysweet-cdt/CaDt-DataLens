@@ -2321,8 +2321,8 @@ export function createAIPanel(options) {
         },
         ui: {
             syncStreamView: () => syncStreamView(),
-            renderTodos: () => renderTodos(),
-            updateChangesUI: () => updateChangesUI(),
+            // B22：待办 / 改动列表由 chat 域自己的实例渲染（todos.renderTodos / changes.updateChangesUI），
+            // 这两条回环端口已删——宿主不再替它决定何时重绘。
             notifyStructure: () => notifyStructure(),
             scheduleOutlineSync: () => scheduleOutlineSync(),
             refreshSessionRail: () => refreshSessionRail(),

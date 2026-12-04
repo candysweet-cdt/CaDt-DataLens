@@ -10,8 +10,9 @@ const noop = () => {};
 // 这里只给最小桩，让被测的四个函数能在 node 里跑起来（不改任何源码行为）。
 globalThis.document ??= {addEventListener: noop, removeEventListener: noop};
 globalThis.window ??= {addEventListener: noop, removeEventListener: noop, matchMedia: () => ({matches: false})};
+// B22：renderTodos / updateChangesUI 已从 ports.ui 移除（工厂内直连 todos / changes 实例）。
 const noopUiKeys = [
-    'syncStreamView', 'renderTodos', 'updateChangesUI',
+    'syncStreamView',
     'notifyStructure', 'scheduleOutlineSync', 'refreshSessionRail', 'updateContextCount',
     'updateScrollButton', 'updateComposerTakeover', 'ensureProcessTicker',
     'renderLoadFailureCard', 'emptyState', 'profileOf',

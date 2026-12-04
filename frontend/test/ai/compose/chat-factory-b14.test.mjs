@@ -11,8 +11,10 @@ const noop = () => {};
 globalThis.document ??= {addEventListener: noop, removeEventListener: noop};
 globalThis.window ??= {addEventListener: noop, removeEventListener: noop, matchMedia: () => ({matches: false})};
 
+// B22 起 renderTodos / updateChangesUI 不在 ports.ui 里（工厂内部直连 todos / changes 实例），
+// 桩里保留它们只会让「端口已删」这件事看起来还没删。
 const noopUiKeys = [
-    'syncStreamView', 'renderTodos', 'updateChangesUI', 'notifyStructure', 'scheduleOutlineSync',
+    'syncStreamView', 'notifyStructure', 'scheduleOutlineSync',
     'refreshSessionRail', 'updateContextCount', 'updateScrollButton', 'updateComposerTakeover',
     'ensureProcessTicker', 'renderLoadFailureCard', 'emptyState', 'profileOf', 'groupTurns',
     'appendInterruptedTurnNotice', 'paintRetryNote', 'paintQueueNote', 'renderMessage',
@@ -206,4 +208,21 @@ test('showAIMessageContextMenu：菜单项顺序固定为 复制所选 → 引�
 test('showAIMessageContextMenu：宿主导出菜单出口缺失时静默返回（不抛、不开菜单）', () => {
     const {domain} = makeDomain({showContextMenu: null});
     assert.doesNotThrow(() => domain.showAIMessageContextMenu({target: {closest: () => null}, clientX: 0, clientY: 0}));
+});
+
+// B22：待办 / 改动列表的刷新不再经宿主端口绕回来。
+//
+// 这两条是「工厂内更早创建的实例 → 传给宿主 → 宿主再调回来」的典型回环：绕一圈之后
+// 「谁决定重绘」看起来像宿主的职责，实际上只有本域的 transcriptView 在调。
+// 断言的正是「直连 + 端口已删」两半；调用效果由 ai-transcript-view.test.mjs 的行为断言覆盖
+// （它已经在测 renderMessages 会调 renderTodos / updateChangesUI，且支线不刷面板外壳）。
+test('B22：renderTodos / updateChangesUI 由工厂内实例直连，ports.ui 不再有这两个键', async () => {
+    const {readFileSync} = await import('node:fs');
+    const src = readFileSync(new URL('../../../src/ai/compose/chat-factory.ts', import.meta.url), 'utf8');
+    assert.match(src, /renderTodos: todos\.renderTodos/, 'transcriptView 必须直连 todos 实例');
+    assert.match(src, /updateChangesUI: changes\.updateChangesUI/, 'transcriptView 必须直连 changes 实例');
+    assert.ok(!/ports\.ui\.renderTodos/.test(src), 'ports.ui.renderTodos 仍在：回环端口没删干净');
+    assert.ok(!/ports\.ui\.updateChangesUI/.test(src), 'ports.ui.updateChangesUI 仍在：回环端口没删干净');
+    assert.ok(!/^\s+renderTodos: \(\) => void;$/m.test(src), 'ChatPorts.ui 仍声明 renderTodos');
+    assert.ok(!/^\s+updateChangesUI: \(\) => void;$/m.test(src), 'ChatPorts.ui 仍声明 updateChangesUI');
 });
