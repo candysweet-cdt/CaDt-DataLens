@@ -38,8 +38,8 @@ test('renderScheduleSettings：刷新胶囊在 target 判空之前', () => {
 test('opt.schedules 指向的设置页容器确实已不存在（说明这条兜底是死值）', () => {
     // 正是这个失效兜底触发了上面那条 bug；容器若哪天回来了，这条会提醒重新审视判定。
     assert.ok(/schedules: document\.getElementById\('ai-opt-schedules'\)/.test(
-        readFileSync(join(here, '../../../src/ai/ai-panel.js'), 'utf8')),
-        'ai-panel 仍在用 #ai-opt-schedules 作兜底容器');
+        readFileSync(join(here, '../../../src/ai/panel/ai-dom-refs.ts'), 'utf8')),
+        '设置页节点表仍在用 #ai-opt-schedules 作兜底容器');
     assert.equal(html.includes('ai-opt-schedules'), false,
         '#ai-opt-schedules 已不在 index.html 里——任何依赖它存在的刷新路径都会被静默跳过');
 });

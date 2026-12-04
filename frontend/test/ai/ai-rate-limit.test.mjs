@@ -60,9 +60,11 @@ test('前端渲染排队提示，并在流有进展时收起', () => {
 test('模型编辑器提供频率上限输入并写回条目', () => {
     const html = read('index.html');
     const panel = read('src/ai/ai-panel.js');
+    // B30a：设置页节点表已搬进 ai/panel/ai-dom-refs.ts
+    const refs = read('src/ai/panel/ai-dom-refs.ts');
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(html, /id="ai-opt-rpm"/, '编辑器缺输入框');
-    assert.match(panel, /rpm:\s*document\.getElementById\('ai-opt-rpm'\)/, 'opt 表缺条目');
+    assert.match(refs, /rpm:\s*document\.getElementById\('ai-opt-rpm'\)/, 'opt 表缺条目');
     assert.match(dialog, /if \(opt\.rpm\) opt\.rpm\.value = Number\(entry\.rpm\) > 0/, '缺回填');
     assert.match(dialog, /entry\.rpm = Number\.isFinite\(raw\)/, '缺写回');
 });

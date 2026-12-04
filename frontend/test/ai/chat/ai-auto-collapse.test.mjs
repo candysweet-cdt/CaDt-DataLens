@@ -132,9 +132,11 @@ test('接线：AI 面板在流注册/注销处广播回合状态', () => {
 test('接线：设置页开关四处齐全', () => {
     const html = read('index.html');
     const panel = read('src/ai/ai-panel.js');
+    // B30a：设置页节点表已搬进 ai/panel/ai-dom-refs.ts
+    const refs = read('src/ai/panel/ai-dom-refs.ts');
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(html, /id="ai-opt-auto-collapse-editor"/, '设置页缺少开关 DOM');
-    assert.match(panel, /autoCollapseEditor:\s*document\.getElementById\('ai-opt-auto-collapse-editor'\)/, 'opt 表缺条目');
+    assert.match(refs, /autoCollapseEditor:\s*document\.getElementById\('ai-opt-auto-collapse-editor'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.autoCollapseEditor\.checked = settings\.aiAutoCollapseEditor === true/, '缺回填');
     assert.match(dialog, /opt\.autoCollapseEditor\.addEventListener\('change'/, '缺写入');
 });
@@ -171,10 +173,11 @@ test('接线：新标签页展开的判定走进 revealEditorForContent（不再
 
 test('接线：新标签页展开设置四处齐全', () => {
     const html = read('index.html');
-    const panel = read('src/ai/ai-panel.js');
+    // B30a：设置页节点表已搬进 ai/panel/ai-dom-refs.ts
+    const refs = read('src/ai/panel/ai-dom-refs.ts');
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(html, /id="ai-opt-expand-editor-on-tab"/, '设置页缺少开关 DOM');
-    assert.match(panel, /expandEditorOnTab:\s*document\.getElementById\('ai-opt-expand-editor-on-tab'\)/, 'opt 表缺条目');
+    assert.match(refs, /expandEditorOnTab:\s*document\.getElementById\('ai-opt-expand-editor-on-tab'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.expandEditorOnTab\.checked = settings\.editorExpandOnNewTab !== false/, '缺回填（缺省即开）');
     assert.match(dialog, /opt\.expandEditorOnTab\.addEventListener\('change'/, '缺写入');
 });

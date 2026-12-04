@@ -400,7 +400,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 9,318 → 9,195（2026-12-04 B29）：模型 chip 渲染、账号 / 模型切换、推理档、会话上下文上限
 // 迁进 settings/ai-model-actions.ts；对话内切换留痕的 pending 表归它的 notes 工厂，
 // 宿主的三个 delete 改调 discard。
-const PANEL_BASELINE_LINES = 9195;
+// 9,195 → 9,027（2026-12-04 B30a）：设置页的 165 键节点表（170 行字面量）搬进
+// ai/panel/ai-dom-refs.ts 的 createAISettingsDomRefs；查询范围仍是 document（浮窗宿主
+// 的节点在面板容器之外）。同时删掉一个暴露出来的死别名 subAgentMaxDepth。
+const PANEL_BASELINE_LINES = 9027;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

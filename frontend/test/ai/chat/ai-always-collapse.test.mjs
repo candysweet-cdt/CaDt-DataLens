@@ -96,9 +96,11 @@ test('接线：main.js 默认关 + 存量归一', () => {
 test('接线：设置页开关四处齐全', () => {
     const html = read('index.html');
     const panel = read('src/ai/ai-panel.js');
+    // B30a：设置页节点表已搬进 ai/panel/ai-dom-refs.ts
+    const refs = read('src/ai/panel/ai-dom-refs.ts');
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');
     assert.match(html, /id="ai-opt-always-collapse"/, '设置页缺少开关 DOM');
-    assert.match(panel, /alwaysCollapse:\s*document\.getElementById\('ai-opt-always-collapse'\)/, 'opt 表缺条目');
+    assert.match(refs, /alwaysCollapse:\s*document\.getElementById\('ai-opt-always-collapse'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.alwaysCollapse\.checked = settings\.aiAlwaysCollapse === true/, '缺回填');
     assert.match(dialog, /opt\.alwaysCollapse\.addEventListener\('change'/, '缺写入');
 });

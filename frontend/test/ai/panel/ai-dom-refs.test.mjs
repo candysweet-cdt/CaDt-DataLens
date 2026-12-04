@@ -105,3 +105,44 @@ test('键数落在合理区间（防止解析失效后静默变成 0）', () => 
     assert.ok(table.size > 80, '解析出的键只有 ' + table.size + ' 个，可能是正则失效了');
     assert.ok(table.size < 120, '键数 ' + table.size + ' 异常增长，确认是否真的加了这么多节点');
 });
+
+// ── B30a：设置页节点表 ─────────────────────────────────────────────────────
+//
+// 同一套风险：键名拼错 → `opt.xxx` 变 undefined（设置页少一个控件，不报错）。
+// 表已搬进 ai-dom-refs.ts，这里补上「引用 → 表」的正向断言。
+
+function settingsTableKeys() {
+    const start = REFS.indexOf('export function createAISettingsDomRefs');
+    assert.notEqual(start, -1, '找不到 createAISettingsDomRefs');
+    const end = REFS.indexOf('export function createAIDomRefs');
+    const body = REFS.slice(start, end < 0 ? undefined : end);
+    const keys = new Set();
+    for (const m of body.matchAll(/^\s{8}([a-zA-Z_][a-zA-Z0-9_]*)\s*:/gm)) keys.add(m[1]);
+    return keys;
+}
+
+test('设置页节点表：宿主与设置页引用的每个 opt.<键> 都在表里', () => {
+    const keys = settingsTableKeys();
+    assert.ok(keys.size > 140, '设置页节点表只解析出 ' + keys.size + ' 个键，解析口径可能失效');
+    const sources = {
+        'ai-panel.js': PANEL,
+        'settings/ai-settings-dialog.ts': read('../../../src/ai/settings/ai-settings-dialog.ts'),
+        'settings/ai-settings-menus.ts': read('../../../src/ai/settings/ai-settings-menus.ts'),
+        'settings/ai-model-settings.ts': read('../../../src/ai/settings/ai-model-settings.ts'),
+    };
+    const missing = [];
+    for (const [name, src] of Object.entries(sources)) {
+        for (const m of stripComments(src).matchAll(/\bopt\.([a-zA-Z_][a-zA-Z0-9_]*)/g)) {
+            if (!keys.has(m[1])) missing.push(name + '：opt.' + m[1]);
+        }
+    }
+    assert.deepEqual(missing, [], '这些 opt 键在表里没有对应节点（引用会是 undefined）：\n' + missing.join('\n'));
+});
+
+test('设置页节点表：查询范围仍是 document（浮窗里节点不在面板容器内）', () => {
+    const start = REFS.indexOf('export function createAISettingsDomRefs');
+    const end = REFS.indexOf('export function createAIDomRefs');
+    const body = REFS.slice(start, end);
+    assert.ok(!/panel\.querySelector/.test(body), '设置页节点不能用 panel.querySelector 查：浮窗宿主拿不到');
+    assert.match(body, /document\.getElementById\('ai-opt-model'\)/, '抽查一个真实节点');
+});
