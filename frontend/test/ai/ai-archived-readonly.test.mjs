@@ -41,7 +41,7 @@ test('视觉：横幅由 updateSendState 统一驱动，textarea 只读、按钮
     const chip = read('../../src/ai/panel/ai-panel-chip-bindings.ts');
     assert.match(chip, /if \(el\.unarchiveBtn\) el\.unarchiveBtn\.addEventListener\('click'/);
     assert.match(chip, /archiveSession\(session, false\)/);
-    assert.match(panel, /archiveSession: \(session, archived\) => archiveSession\(session, archived\)/, '宿主必须把取消归档接到真实实现');
+    assert.match(panel, /archiveSession: \(session, archived\) => lifecycle\.archiveSession\(session, archived\)/, '宿主必须把取消归档接到真实实现');
 });
 
 test('入口：归档会话的编辑动作收起，改写动作（重试/重新生成/回退/分支）全部禁用', () => {

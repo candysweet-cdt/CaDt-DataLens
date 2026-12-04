@@ -58,9 +58,11 @@ test('syncActiveSessionUI：包含全部会话级 chrome 刷新', () => {
 // 「当前会话可能变了」的路径：切会话 / 新建 / 删除兜底 / 跨窗口重载兜底 / 启动加载与 init
 test('当前会话可能变化的路径一律走 syncActiveSessionUI', () => {
     for (const name of ['switchSession', 'newSession', 'deleteSession', 'refreshSessionUI', 'applyLoadedSessions', 'init']) {
-        // 切会话的实现已搬进导航模块，其余仍在本文件
-        const body = name === 'switchSession' ? navBody() : fnBody(name);
-        const call = name === 'switchSession' ? 'deps.ui.syncActiveUi(' : 'syncActiveSessionUI(';
+        // 切会话的实现已搬进导航模块，删除的兜底切换已搬进 lifecycle 模块（B33），其余仍在本文件
+        const body = name === 'switchSession' ? navBody()
+            : name === 'deleteSession' ? readFileSync(new URL('../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8')
+            : fnBody(name);
+        const call = name === 'switchSession' || name === 'deleteSession' ? 'deps.ui.syncActiveUi(' : 'syncActiveSessionUI(';
         assert.ok(body.includes(call), name + ' 缺少 syncActiveSessionUI 调用');
     }
 });

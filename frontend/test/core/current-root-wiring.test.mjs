@@ -179,15 +179,16 @@ test('多工作区下必须短路「跨工作区」判定（计时器 / 生成�
         'isSessionLocal 必须对多工作区返回 true（否则自动化弹层会把会话全折叠）');
 });
 
-test('分组内新建会话用 viewRoot 判跨区，不用 windowWorkspacePath', () => {
-    const aiPanelSrc = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8');
-    const start = aiPanelSrc.indexOf('function newSessionInGroup(');
+test('分组内新建会话用 viewRoot 判跨区，不用窗口绑定的工作区 key', () => {
+    // B33：newSessionInGroup 迁 session/ai-session-lifecycle.ts，断言随实现走
+    const lc = readFileSync(join(here, '../../src/ai/session/ai-session-lifecycle.ts'), 'utf8');
+    const start = lc.indexOf('function newSessionInGroup(');
     assert.ok(start > 0, '找不到 newSessionInGroup');
-    const head = aiPanelSrc.slice(start, start + 700);
+    const head = lc.slice(start, start + 900);
     assert.ok(!/const now = windowWorkspacePath\(\);/.test(head),
-        'newSessionInGroup 不能用 windowWorkspacePath 判「是否跨工作区」：多工作区下它恒空，'
+        'newSessionInGroup 不能用窗口绑定的工作区 key 判「是否跨工作区」：多工作区下它恒空，'
         + '任何分组新建都会被判成跨区，从而不做立即激活（改用 viewRoot）');
-    assert.match(head, /const now = viewRoot\(\);/,
+    assert.match(head, /const now = deps\.create\.viewRoot\(\);/,
         '应与 newSessionInWorkspace 同口径，用 viewRoot()');
 });
 

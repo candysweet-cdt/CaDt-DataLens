@@ -108,9 +108,10 @@ test('「没动过的临时会话」判定：默认标题就能算 virgin，切�
 });
 
 test('临时会话的派生（分支 / 支线）继承 temp 且不绑工作区', () => {
-    const branchFn = sliceFunction(panel, 'function branchSessionAt(', '\n    function ');
-    assert.match(branchFn, /Object\.assign\(branch, forkSettings\(source\)\)/);
-    assert.match(branchFn, /isUnboundSession\(branch\)/,
+    // B33：branchSessionAt 迁 session/ai-session-lifecycle.ts
+    const branchFn = readFileSync(new URL('../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8');
+    assert.match(branchFn, /Object\.assign\(branch, deps\.create\.forkSettings\(source\)\)/);
+    assert.match(branchFn, /isUnbound\(branch\)/,
         '分支兜底绑定会把临时/无工作区会话变成工作区会话');
 
     const sidechat = read('../../src/ai/chat/ai-sidechat.ts');

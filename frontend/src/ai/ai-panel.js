@@ -52,6 +52,7 @@ import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compa
 import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
+import {createAISessionLifecycle} from './session/ai-session-lifecycle.ts';
 import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-model-actions.ts';
 import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
@@ -2105,7 +2106,7 @@ export function createAIPanel(options) {
             regenerateLast: (sessionOverride) => regenerateLast(sessionOverride),
             retryLast: (sessionOverride) => retryLast(sessionOverride),
             rewindToMessage: (session, index) => rewindToMessage(session, index),
-            branchSessionAt: (session, index) => branchSessionAt(session, index),
+            branchSessionAt: (session, index) => lifecycle.branchSessionAt(session, index),
             openSideChat: (opts) => openSideChat(opts),
             bringBackToParent: (session, content) => bringBackToParent(session, content),
             deliverMessageToSession: (session, message, button) => deliverMessageToSession(session, message, button),
@@ -2228,16 +2229,16 @@ export function createAIPanel(options) {
         },
         actions: {
             switchSession: (...args) => switchSession(...args),
-            toggleSessionPin: (...args) => toggleSessionPin(...args),
-            renameSession: (...args) => renameSession(...args),
+            toggleSessionPin: (...args) => lifecycle.toggleSessionPin(...args),
+            renameSession: (...args) => lifecycle.renameSession(...args),
             setSessionGroup: (...args) => setSessionGroup(...args),
             renameSessionGroup: (...args) => renameSessionGroup(...args),
             dissolveSessionGroup: (...args) => dissolveSessionGroup(...args),
-            newSessionInGroup: (...args) => newSessionInGroup(...args),
+            newSessionInGroup: (...args) => lifecycle.newSessionInGroup(...args),
             exportSession: (...args) => exportSession(...args),
             showSessionDiagnostics: (...args) => showSessionDiagnostics(...args),
-            archiveSession: (...args) => archiveSession(...args),
-            deleteSession: (...args) => deleteSession(...args),
+            archiveSession: (...args) => lifecycle.archiveSession(...args),
+            deleteSession: (...args) => lifecycle.deleteSession(...args),
             vacuumSessionArchive: (...args) => sessionReload.vacuumArchive(...args),
             newSession: (...args) => newSession(...args),
             newSessionInWorkspace: (...args) => newSessionInWorkspace(...args),
@@ -5796,8 +5797,8 @@ async function requestApproval(session, toolMessage, info) {
         },
         sessionActions: {
             newSession: () => newSession(),
-            rename: () => renameSession(),
-            remove: () => deleteSession(),
+            rename: () => lifecycle.renameSession(),
+            remove: () => lifecycle.deleteSession(),
             exportSession: () => exportSession(),
             diagnostics: (session) => showSessionDiagnostics(session),
             notifyRunning: () => notifyRunningSessions(),
@@ -5996,54 +5997,6 @@ async function requestApproval(session, toolMessage, info) {
 
     function rewindToMessage(session, index) {
         return sessionRewind.rewind(session, index);
-    }
-
-    // 在当前轮收尾处分叉出一条新对话：把 [0..index] 的历史复制过去，再切到新会话。
-    // 原会话完全不动（和「回退」相反），适合「从这里换条路试试」。
-    function branchSessionAt(session, index) {
-        const source = session || currentSession();
-        if (!source) return;
-        // 生成中 / 压缩中都不许分支（历史快照与在飞的写入会打架）。口径同 isSessionBusy；
-        // compactStarting 不算：分支不写原会话，只是读它当下的消息。
-        if (isSessionBusy(source.id)) {
-            flash(compactOf(source.id)
-                ? '该会话正在压缩上下文，请先停止'
-                : '请先停止当前会话的生成再分支', true);
-            return;
-        }
-        const messages = source.messages || [];
-        if (!Number.isInteger(index) || index < 0 || index >= messages.length) return;
-        if (!messages[index] || messages[index].role !== 'assistant') return;
-        // 快照与设置统一走 ai-session-fork（支线对话共用同一份）。顺带补上授权凭据：以前只拷消息与四个设置，approvedPaths /
-        // readRoots / modelId 全丢——分叉出来的会话第一次写文件要全部重新审批，模型也会回落到默认档。
-        const forked = forkMessages(source, index);
-        if (!forked.ok) {
-            flash('分支失败：消息快照无法深拷贝', true);
-            return;
-        }
-        // 标题派生自母会话（与支线对话「支线 · X」同一思路），别留成「新会话」——列表里
-        // 一眼看不出是哪条会话分出来的。母会话还没自动生成标题时退化为「分支」。
-        const sourceTitle = source.title && source.title !== '新会话' && source.title !== '会话'
-            ? source.title : '';
-        const branch = createSessionData(sourceTitle ? '分支 · ' + sourceTitle : '分支');
-        Object.assign(branch, forkSettings(source));
-        // 临时 / 无工作区会话的分支仍是同类：别让它悄悄变成会注入 AGENTS.md / 记忆、
-        // 绑定工作区的普通会话（forkSettings 已带 temp/noWorkspace，这里清掉兜底绑上的工作区）。
-        if (isUnboundSession(branch)) branch.workspace = '';
-        // 母会话本就带 workspace（forkSettings 已拷）时用它；否则**多工作区下保持无根**：这里的回落会取「活动文件所在目录」，
-        // 那文件完全可能属于别的仓库，分出来一条绑错仓库的分支会话比无根更难排查（工具根、记忆、AGENTS.md 全跟着错）。
-        else branch.workspace = branch.workspace || (isMultiWorkspace() ? '' : windowWorkspacePath());
-        branch.messages = forked.messages;
-        branch.updatedAt = Date.now();
-        saveComposerDraft(currentSession() && currentSession().id);
-        pendingEdit = null;
-        sessionRegistry.add(branch);
-        setActiveSessionId(branch.id, 'fork');
-        persistSessions();
-        logActivity('ai.session', branch.id, {op: 'branch', title: branch.title, from: source.id}, {actor: 'user', source: 'user'});
-        renderSessionList();
-        switchSession(branch.id, 'fork');
-        flash('已在新对话中分支（复制 ' + branch.messages.length + ' 条消息）');
     }
 
     // ---------- 用户消息原地编辑（正文 + 图片/视频/文件/引用附件就地增删） ----------
@@ -6295,40 +6248,90 @@ async function requestApproval(session, toolMessage, info) {
             newNoWorkspace: () => newNoWorkspaceSession(),
         },
     });
+    // 会话生命周期（B33）：改名 / 置顶 / 归档 / 删除 / 分组内新建 / 分支迁进
+    // session/ai-session-lifecycle.ts。删会话的九项连带清理收口成 cleanup 端口组（漏一项
+    // 就是内存残留）；切换本体仍走 sessionNav。busy 判定按压缩与否给专属文案。
+    const lifecycle = createAISessionLifecycle({
+        sessions: {
+            list: () => sessionList(),
+            current: () => currentSession(),
+            byId: (id) => sessionById(id),
+            activeId: () => activeSessionId(),
+            activityOf: (session) => sessionActivity(session),
+        },
+        busy: {
+            isBusy: (id, opts) => isSessionBusy(id, opts),
+            turnStarting: (id) => startingTurns.has(id),
+            compactPreparing: (id) => compactPreparationSessionId() === id,
+            compactLabel: (id) => compactOf(id),
+        },
+        registry: {
+            add: (session) => sessionRegistry.add(session),
+            removeById: (id) => sessionRegistry.removeById(id),
+        },
+        store: {
+            useDisk: () => sessionUseDisk(),
+            remove: (id) => sessionStore.removeSession(id),
+            onError: (error) => notifySessionStoreError(error),
+            flush: () => (sessionStore && sessionStore.flush ? sessionStore.flush() : null),
+        },
+        persist: {
+            sessions: () => persistSessions(),
+            saveConfig: () => cfgWriter.save(),
+            queueLog: (session) => queueLogSave(session),
+        },
+        cleanup: {
+            approvalRules: (id) => commandApprovalRules.delete(id),
+            modelNotes: (id) => modelNotes.discard(id),
+            composerDraft: (id) => dropComposerDraft(id),
+            prompt: (id) => promptSvc.forget(id),
+            subAgents: (id) => stopSubAgentsOf(id),
+            subAgentRecords: (id) => dropSubAgentRecordsOf(id),
+            desktop: (session) => releaseDesktopControl(session),
+            queue: (id) => clearQueueForSession(id),
+            mailbox: (id) => noticesMod.dropSession(id),
+        },
+        ui: {
+            flash: (message, isError) => flash(message, isError),
+            renderList: () => renderSessionList(),
+            syncActiveUi: () => syncActiveSessionUI(),
+            updateComposer: () => updateComposerState(),
+            confirm: (text, onOk, okLabel, title) => askConfirm(text, onOk, okLabel, title),
+            nameDialog: showNameDialog,
+            promptFallback: (title, value) => window.prompt(title, value),
+        },
+        create: {
+            makeWithRoot: () => makeSessionWithRoot(),
+            createData: (title, opts) => createSessionData(title, opts),
+            forkMessages: (session, index) => forkMessages(session, index),
+            forkSettings: (session) => forkSettings(session),
+            viewRoot: () => viewRoot(),
+        },
+        pending: {
+            clearEdit: () => { pendingEdit = null; },
+            invalidateSwitch: () => invalidatePendingSwitch(),
+        },
+        log: (channel, id, event, opts) => logActivity(channel, id, event, opts),
+        workspace: {
+            isMulti: () => isMultiWorkspace(),
+            windowPath: () => windowWorkspacePath(),
+            pathOf: (session) => sessionWorkspacePath(session),
+        },
+        notices: {flush: (id) => flushAgentNotices(id)},
+    });
+    lifecycle.bind({
+        switch: (id, reason) => switchSession(id, reason),
+        setActive: (id) => setActiveSessionId(id),
+        isUnbound: (session) => isUnboundSession(session),
+        saveDraft: (id) => saveComposerDraft(id),
+        loadDraft: (id, session) => loadComposerDraft(id, session),
+        discardVirgin: (session) => discardVirginOnLeave(session),
+    });
     function newNoWorkspaceSession() { return sessionCreateMod.newNoWorkspaceSession(); }
     function showNewSessionMenu() { return sessionCreateMod.showNewSessionMenu(); }
     function newSessionInWorkspace(group) { return sessionCreateMod.newSessionInWorkspace(group); }
     function requestNewSession() { return sessionCreateMod.requestNewSession(); }
     function requestNewSessionHere(anchor) { return sessionCreateMod.requestNewSessionHere(anchor); }
-
-    function renameSession(target) {
-        const session = target && target.id ? target : currentSession();
-        if (!session) return;
-        if (!showNameDialog) {
-            const next = window.prompt('重命名会话', session.title);
-            if (next && next.trim()) {
-                session.title = next.trim().slice(0, 60);
-                persistSessions();
-                renderSessionList();
-                queueLogSave(session);
-            }
-            return;
-        }
-        showNameDialog({
-            title: '重命名会话',
-            label: '会话名称',
-            value: session.title,
-            okLabel: '重命名',
-            onSubmit: (value) => {
-                const next = String(value || '').trim();
-                if (!next) throw new Error('会话名称不能为空');
-                session.title = next.slice(0, 60);
-                persistSessions();
-                renderSessionList();
-                queueLogSave(session);
-            },
-        });
-    }
 
     // 分组簿记（phase5 C3 拆到 session/ai-session-groups.js）：设置/筛选/重命名/解散，
     // 会话数组与持久化经 deps getter 注入；创建/切换会话的状态机流程留在宿主。
@@ -6349,152 +6352,6 @@ async function requestApproval(session, toolMessage, info) {
 
     // 分组头「⋯」→ 在此分组新建会话：建在分组所属工作区，并直接归入该分组。跨工作区分组走软切换（对齐 newSessionInWorkspace）：
     // 落盘前不写 activeSessionId，免得把外区会话登记到本窗口当前工作区的 active 记录里。
-    function newSessionInGroup(name, group) {
-        const path = group && group.path ? aiNormalizePath(group.path) : '';
-        // 用 viewRoot 而不是 windowWorkspacePath：后者是 activeSessionByWorkspace 的 key，多工作区下**恒空**，会让 `crossWorkspace` 对任何
-        // 分组都成立 → 在「当前仓库的分组」里新建也被当成跨工作区，不走立即激活而去做软切换（实测：分组内新建会话跑到别的窗口）。
-        // 同款逻辑见 newSessionInWorkspace（那里已经用 viewRoot）。
-        const now = viewRoot();
-        const crossWorkspace = !!path && (!now || aiWorkspaceKey(path) !== aiWorkspaceKey(now));
-        const current = currentSession();
-        // 与 newSession 同款三件套：先存当前草稿、丢掉刚离开的空会话，避免草稿丢失与空会话堆积
-        saveComposerDraft(current && current.id);
-        discardVirginOnLeave(current);
-        const session = createSessionData('', {group: name});
-        if (path) session.workspace = path;
-        pendingEdit = null;
-        invalidatePendingSwitch();
-        sessionRegistry.add(session);
-        // 同工作区 / 未关联：立即切过去并接回草稿（含工作区槽里的暂存）。
-        // 跨工作区：不写 active，靠 switchSession 在目标工作区落地（对齐 newSessionInWorkspace）。
-        if (!crossWorkspace) {
-            setActiveSessionId(session.id, 'new-session');
-            cfgWriter.save();
-        }
-        loadComposerDraft(session.id, session);
-        persistSessions();
-        logActivity('ai.session', session.id, {op: 'create', title: '', group: session.group}, {actor: 'user', source: 'user'});
-        renderSessionList();
-        if (crossWorkspace) {
-            Promise.resolve(sessionStore && sessionStore.flush ? sessionStore.flush() : null)
-                .catch(() => {})
-                .then(() => switchSession(session.id, 'new-session'));
-        } else {
-            syncActiveSessionUI();
-            if (el.input) el.input.focus();
-        }
-    }
-
-    function archiveSession(target, archived) {
-        const session = target && target.id ? target : currentSession();
-        if (!session) return;
-        // 生成中 / 压缩中都不许归档（归档会清队列、改指当前会话）。判定用统一构件，
-        // 压缩的提示更具体所以单列；compactStarting 不算——它是目标会话的准备窗口，归档不写会话正文。
-        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) {
-            flash(compactOf(session.id) || compactPreparationSessionId() === session.id
-                ? '该会话正在压缩上下文，请先停止'
-                : '请先停止当前会话的生成', true);
-            return;
-        }
-        session.archivedAt = archived ? Date.now() : 0;
-        if (archived) {
-            clearQueueForSession(session.id);
-            // 信箱一起清：归档后 deliverAgentNotice 会以 archived 拒收，已入队的通知
-            // 再也没有消费时机（compute 点只服务活跃会话），留着只是内存与角标噪音。
-            noticesMod.clearMailbox(session.id);
-        } else {
-            // 取消归档：归档期间攒下的通知（如果有）立刻投递
-            try { flushAgentNotices(session.id); } catch (e) { /* 运行 [] */ }
-        }
-        logActivity('ai.session', session.id, {op: archived ? 'archive' : 'unarchive', title: session.title || ''}, {actor: 'user', source: 'user'});
-        const isCurrent = currentSession() && currentSession().id === session.id;
-        if (archived && isCurrent) {
-            const next = sessionList()
-                .filter((item) => item.id !== session.id && !item.archivedAt)
-                .sort((a, b) => sessionActivity(b) - sessionActivity(a))[0];
-            if (!next) {
-                // 兜底新建要跟当前视图根：多工作区下 createSessionData 不猜根，不补的话这条兜底会话会落到「未关联工作区」，用户在一个会话都
-                // 没剩下的当前仓库分组里看不到它（同 bridgeNewSession 的回归）。
-                const fresh = makeSessionWithRoot();
-                sessionRegistry.add(fresh);
-                persistSessions();
-                switchSession(fresh.id, 'archive-fallback');
-            } else {
-                persistSessions();
-                switchSession(next.id, 'archive-fallback');
-            }
-            flash('已归档会话：' + (session.title || '新会话'));
-            return;
-        }
-        persistSessions();
-        renderSessionList();
-        updateComposerState();
-        flash((archived ? '已归档会话：' : '已取消归档：') + (session.title || '新会话'));
-    }
-
-    // 置顶会话：固定显示在会话列表最上方（工作区分组之前），随会话 meta 持久化。
-    // 已归档会话不允许置顶（归档本身就把会话移出活动列表）。
-    function toggleSessionPin(target) {
-        const session = target && target.id ? target : currentSession();
-        if (!session) return;
-        if (session.archivedAt) {
-            flash('已归档会话不能置顶，请先取消归档', true);
-            return;
-        }
-        session.pinned = session.pinned !== true;
-        logActivity('ai.session', session.id, {op: session.pinned ? 'pin' : 'unpin', title: session.title || ''}, {actor: 'user', source: 'user'});
-        persistSessions();
-        renderSessionList();
-        flash((session.pinned ? '已置顶会话：' : '已取消置顶：') + (session.title || '新会话'));
-    }
-
-    function deleteSession(target) {
-        const session = target && target.id ? target : currentSession();
-        if (!session) return;
-        // 与 archiveSession 同一口径（见那里的注释）：生成中 / 压缩中都不许删。
-        if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) {
-            flash(compactOf(session.id) || compactPreparationSessionId() === session.id
-                ? '该会话正在压缩上下文，请先停止'
-                : '请先停止当前会话的生成', true);
-            return;
-        }
-        askConfirm('删除会话「' + (session.title || '新会话') + '」及其全部消息？', () => {
-            // 确认框停留期间会话可能开始起轮/压缩，落地前必须重新校验。
-            if (isSessionBusy(session.id) || startingTurns.has(session.id) || compactPreparationSessionId() === session.id) {
-                flash('会话正在运行或准备发送，已取消删除', true);
-                return;
-            }
-            sessionRegistry.removeById(session.id);
-            commandApprovalRules.delete(session.id);
-            modelNotes.discard(session.id);
-            dropComposerDraft(session.id);
-            promptSvc.forget(session.id);
-            stopSubAgentsOf(session.id);
-            // 删会话必须释放桌面控制：否则控制模式状态残留在内存表，上游键盘钩子也没人解
-            releaseDesktopControl(session);
-            // clearQueueForSession 同时清该会话的排队消息与「插话待发」标记；信箱与子代理记录随会话删除丢弃
-            clearQueueForSession(session.id);
-            noticesMod.dropSession(session.id);
-            dropSubAgentRecordsOf(session.id);
-            logActivity('ai.session', session.id, {op: 'delete', title: session.title || ''}, {actor: 'user', source: 'user'});
-            // 删除的是当前会话：跳到**新建的空白会话**——此前 fallback 到 sessions[0]（数组头 = 最旧的会话，列表里看着像「跳到了最后一个
-            // 对话」）；删对话的意图通常是「从这里开新的」。删别的会话时当前选中不变。
-            if (!sessionList().some((s) => s.id === activeSessionId())) {
-                // 删会话也会改指当前会话：作废在飞的切换/补水回调，避免它把视图切回 一个刚被删掉的会话
-                invalidatePendingSwitch();
-                const fresh = makeSessionWithRoot();
-                sessionRegistry.add(fresh);
-                setActiveSessionId(fresh.id);
-            }
-            if (sessionUseDisk()) {
-                sessionStore.removeSession(session.id).catch(notifySessionStoreError);
-            }
-            persistSessions();
-            renderSessionList();
-            syncActiveSessionUI();
-        }, '删除', '删除会话');
-    }
-
     // 手动导出会话的实现随迁到 session/ai-session-export.ts（2026-12-03）；
     // 宿主只留这一行委托——菜单、命令面板与对外 API 的调用点全部不变。
     function exportSession(target) { return sessionExportMod.exportSession(target); }
@@ -7227,7 +7084,7 @@ async function requestApproval(session, toolMessage, info) {
             showSessionListMenu: () => showSessionListMenu(),
             startCompact: () => startCompact(),
             dismissCtxBanner: () => dialogsMod.dismissCtxBanner(),
-            archiveSession: (session, archived) => archiveSession(session, archived),
+            archiveSession: (session, archived) => lifecycle.archiveSession(session, archived),
             showGitMenu: () => showGitMenu(),
             onHeadSearch: typeof opts.onHeadSearch === 'function' ? () => opts.onHeadSearch() : undefined,
         },

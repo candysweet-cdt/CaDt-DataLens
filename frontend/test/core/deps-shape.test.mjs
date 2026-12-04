@@ -65,6 +65,9 @@ const BASELINES = {
     // B32：工作区导航桥。7 键：候选池谓词（排归档/支线/临时）与「最近活动」排序收口在模块内；
     // 切换本体仍走 navigation 模块，这里只决定「切到谁」。
     'session/ai-session-workspace-nav.ts': {keys: 7, render: 0, sibling: 0},
+    // B33：会话生命周期（改名/置顶/归档/删除/分组内新建/分支）。12 组端口里 cleanup 是
+    // 九项窄动作口（删会话的连带清理漏一项就是内存残留）；切换本体仍走 navigation。
+    'session/ai-session-lifecycle.ts': {keys: 12, render: 0, sibling: 0},
     'settings/ai-settings-io.ts': {keys: 10, render: 0, sibling: 0},
     'usage/ai-usage-ui.ts': {keys: 3, render: 0, sibling: 0},
     'chat/ai-patch-card.ts': {keys: 12, render: 2, sibling: 0},

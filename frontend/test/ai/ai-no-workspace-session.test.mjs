@@ -104,8 +104,9 @@ test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () 
 });
 
 test('派生：分支 / 支线继承 noWorkspace 且清空 workspace', () => {
-    const branchFn = sliceFunction(panel, 'function branchSessionAt(', '\n    function ');
-    assert.match(branchFn, /isUnboundSession\(branch\)\) branch\.workspace = ''/);
+    // B33：branchSessionAt 迁 session/ai-session-lifecycle.ts
+    const branchFn = readFileSync(new URL('../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8');
+    assert.match(branchFn, /isUnbound\(branch\)\) branch\.workspace = ''/);
     assert.match(fork, /noWorkspace: src\.noWorkspace === true,/);
     assert.match(sidechat, /isUnboundSession\(child\)\) child\.workspace = ''/);
 });

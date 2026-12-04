@@ -925,8 +925,10 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
     assert.match(src, /function beginStartingTurn\(sessionId: string\)[\s\S]{0,260}if \(startingTurns\.has\(sessionId\)\) return 0;/);
     assert.match(src, /const token = beginStartingTurn\(id\);\s*if \(!token\) return \{ok: false, reason: 'starting'\};/);
     assert.match(src, /function discardVirginOnLeave\(session\)[\s\S]{0,900}startingTurns\.has\(session\.id\)/);
-    assert.match(src, /function archiveSession\(target, archived\)[\s\S]{0,900}compactPreparationSessionId\(\) === session\.id/);
-    assert.match(src, /function deleteSession\(target\)[\s\S]{0,900}compactPreparationSessionId\(\) === session\.id/);
+    // B33：生命周期动作迁 session/ai-session-lifecycle.ts，忙判定经 busy 端口（含压缩准备）
+    const lc = readFileSync(new URL('../../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8');
+    assert.match(lc, /function archiveSession\(target: any, archived: boolean\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
+    assert.match(lc, /function deleteSession\(target: any\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,2200}canClearComposer\(\)/);
     // 会话身份判定用字符串比较（异步起轮期间对象可能被重读替换）；attachSeq 快照守卫仍在
     assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\)[\s\S]{0,160}attachSeq\(\) === attachmentSeq/);

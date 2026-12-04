@@ -413,7 +413,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // gen/ai-gen-model-bridge.ts（密钥不可读写、已填 Key 的条目 AI 不可删）。
 // 8,791 → 8,713（2026-12-04 B32）：工作区导航桥六入口迁进 session/ai-session-workspace-nav.ts
 // （候选池谓词与「最近活动」排序收口在模块内）；metasDiffer 改为 merge 模块的纯函数。
-const PANEL_BASELINE_LINES = 8713;
+// 8,713 → 8,570（2026-12-04 B33）：会话生命周期六动作（改名/置顶/归档/删除/分组内新建/分支）
+// 迁进 session/ai-session-lifecycle.ts。删会话的九项连带清理收口成 cleanup 端口组。
+const PANEL_BASELINE_LINES = 8570;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
