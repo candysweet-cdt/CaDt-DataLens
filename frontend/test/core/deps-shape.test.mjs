@@ -58,6 +58,10 @@ const BASELINES = {
     // B31a：桌面通知出口。投递目标仍是 core/ai-notify-policy.ts 的纯函数，这里只有
     // 「执行」需要的 7 个口（配置 / 会话可见性 / 前台回退 / 消息中心 / 计划判定 / 摘要）。
     'notify/ai-desktop-notify.ts': {keys: 7, render: 0, sibling: 0},
+    // B31c：生成条目桥（app_control）。5 键：列表活引用 + 写回 + 落盘 + 刷新 + 提示；
+    // render 1 = renderList（真刷设置页列表）；写口叫 replaceGenModels 而不是 setXxx——
+    // set 前缀会被棘轮误判成渲染回调，而它其实是配置写口。
+    'gen/ai-gen-model-bridge.ts': {keys: 5, render: 1, sibling: 0},
     'settings/ai-settings-io.ts': {keys: 10, render: 0, sibling: 0},
     'usage/ai-usage-ui.ts': {keys: 3, render: 0, sibling: 0},
     'chat/ai-patch-card.ts': {keys: 12, render: 2, sibling: 0},

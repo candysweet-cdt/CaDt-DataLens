@@ -55,6 +55,7 @@ import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-mode
 import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
 import {recordUsageFact} from './usage/ai-usage-record.ts';
+import {createAIGenModelBridge} from './gen/ai-gen-model-bridge.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
@@ -212,10 +213,6 @@ import {
     subAgentModelChoicesFrom,
     withOpencodeSessionHeader,
 } from './core/ai-config-model.ts';
-import {
-    genModelEcho,
-    mergeGenModelEntry,
-} from './gen/ai-gen-model.ts';
 import {createAIGenJobs} from './gen/ai-gen-jobs.ts';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
 import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
@@ -5121,6 +5118,15 @@ async function requestApproval(session, toolMessage, info) {
         return desktopNotify.notifyTurnFinished(session, assistant, stopped);
     }
 
+    // 生成条目桥（B31c）：配置只经 genModels 活引用 + setGenModels 写回，整份 config 不进模块。
+    const genModelBridge = createAIGenModelBridge({
+        genModels: () => config.genModels || [],
+        replaceGenModels: (list) => { config.genModels = list; },
+        saveConfig: () => cfgWriter.save(),
+        renderList: () => { if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList(); },
+        flash: (message, isError) => flash(message, isError),
+    });
+
     // 使用统计的静默上报（B31b）：写入在 usage/ai-usage-record.ts，幂等键 = 会话 + 消息时间戳；
     // 后台兜底扫 JSONL 会补崩溃 / 旧版本漏掉的部分，两条路径不会重复计数（后端按键去重）。
     function reportUsageFact(sessionId, assistant) {
@@ -8596,65 +8602,12 @@ async function requestApproval(session, toolMessage, info) {
         // app_control ai_set_session_group：改会话的自定义分组。不传 id 改调用者自己的会话
         //（与 ai_rename_session 同口径，后台会话不会误改前台）。空 group = 移出分组。
         bridgeSetSessionGroup: (id, group, callerSessionId) => sessionCommands.setGroup(id, group, callerSessionId),
-        // ---------- 生成条目桥（app_control：get_gen_models / set_gen_model / delete_gen_model） ----------
-        // AI 可代填除 API Key 外的全部字段（mergeGenModelEntry 保证密钥只来自 existing）；
-        // 新建后用户在设置里填 Key 并核对 baseURL。列表/返回值一律不带密钥。
-        bridgeGenModelsList: () => {
-            // 回显全部非密钥配置字段（含 bodyTemplate / resultPath / headers 等）：AI 改完能自检，
-            // 排查「条目缺字段」时不用盲改。字段清单在 genModelEcho 单一来源，密钥永不入内。
-            const models = (config.genModels || []).map((item) => ({
-                ...genModelEcho(item),
-                enabled: item.enabled !== false,
-                hasKey: !!item.apiKey,
-            }));
-            const firstEnabled = (kind) => {
-                const hit = models.find((item) => item.kind === kind && item.enabled);
-                return hit ? hit.name : '';
-            };
-            return {models, defaults: {image: firstEnabled('image'), video: firstEnabled('video')}};
-        },
-        bridgeGenModelUpsert: (entry) => {
-            const incoming = entry && typeof entry === 'object' ? entry : {};
-            const name = aiTextOf(incoming.name || incoming.id).trim();
-            if (!name) throw new Error('生成条目需要 name（建议直接用服务商的模型 id 命名）');
-            const list = config.genModels = config.genModels || [];
-            const lower = name.toLowerCase();
-            const existing = list.find((item) => item.id.toLowerCase() === lower || item.name.toLowerCase() === lower);
-            const merged = mergeGenModelEntry(existing, {...incoming, name}, () => aiNowId('gen-'));
-            if (existing) {
-                list[list.indexOf(existing)] = merged;
-            } else {
-                list.push(merged);
-            }
-            cfgWriter.save();
-            if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList();
-            flash('AI 已' + (existing ? '更新' : '新建') + '生成条目「' + name + '」，请核对 baseURL' +
-                (merged.apiKey ? '' : ' 并在设置里填写 API Key'));
-            return {
-                saved: {...genModelEcho(merged), enabled: merged.enabled !== false},
-                apiKeyFilled: !!merged.apiKey,
-                note: merged.apiKey
-                    ? 'API Key 已保留（AI 不可读写密钥）。'
-                    : 'API Key 留空：请提醒用户在 设置 → AI → 生图与视频 → 编辑 里填写，并核对 baseURL 是否与官方文档一致。',
-            };
-        },
-        bridgeGenModelDelete: (ref) => {
-            const key = aiTextOf(ref).trim().toLowerCase();
-            if (!key) throw new Error('delete_gen_model 需要 name 或 id');
-            const list = config.genModels || [];
-            const index = list.findIndex((item) =>
-                item.id.toLowerCase() === key || item.name.toLowerCase() === key);
-            if (index < 0) return {deleted: false, note: '没有找到该条目'};
-            // 已填密钥的条目是用户亲手配的资产：AI 不可删，让用户手动操作
-            if (list[index].apiKey) {
-                throw new Error('「' + list[index].name + '」已填写 API Key，不可由 AI 删除；请让用户在设置里手动删除');
-            }
-            const removed = list.splice(index, 1)[0];
-            cfgWriter.save();
-            if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList();
-            flash('AI 已删除生成条目「' + removed.name + '」');
-            return {deleted: true, name: removed.name};
-        },
+        // ---------- 生成条目桥（app_control）----------
+        // 实现在 gen/ai-gen-model-bridge.ts（B31c）：回显不含密钥、upsert 的密钥只来自 existing、
+        // 已填 Key 的条目 AI 不可删。写入顺序（改列表 → 落盘 → 刷新 → 提示）在模块里固定。
+        bridgeGenModelsList: () => genModelBridge.list(),
+        bridgeGenModelUpsert: (entry) => genModelBridge.upsert(entry),
+        bridgeGenModelDelete: (ref) => genModelBridge.remove(ref),
         // 全局搜索跳转：按 mid（优先）/ liveIndex 兜底定位当前会话里的消息并滚动高亮。
         // 返回 false 表示没定位到（索引滞后或消息已变），调用方自行提示。
         bridgeLocateMessage: (mid, liveIndex) => {
