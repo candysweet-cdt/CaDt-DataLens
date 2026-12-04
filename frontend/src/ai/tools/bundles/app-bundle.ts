@@ -28,47 +28,66 @@ import {normalizeFileUrlTarget} from '../ai-file-tools.ts';
 import {normalizeAppMessage} from '../../security/ai-app-message.ts';
 import {checkRequestBudget} from '../ai-image-policy.ts';
 import {resolveSessionBrowserTabId, resolveBrowserTabAdoption} from '../ai-browser-tools.ts';
+import type {ImageLimits} from '../ai-image-policy.ts';
+
+/** 宿主动作桥的返回：视觉 / 贴图两类后处理消费的字段 + 其余动作的透传载荷。 */
+type HostActionResult = {
+    image?: unknown;
+    mime?: unknown;
+    name?: unknown;
+    images?: unknown;
+    scope?: unknown;
+    text?: unknown;
+    missingImages?: unknown;
+} & Record<string, unknown>;
 
 export type AppBundleDeps = {
     /** 总开关（设置 → AI → 权限）。 */
     appControlOn: () => boolean;
     /** 宿主动作桥 + 已注册动作名。 */
     host: {
-        /** 执行宿主动作（不存在 = 当前宿主不支持）。 */
-        run: (...args: any[]) => Promise<any>;
+        /** 执行宿主动作（不存在 = 当前宿主不支持）；第 5 参是高危动作的审批发起口。 */
+        run: (action: string, params: Record<string, unknown>, scope: string, sessionId: string,
+            approve: (spec: unknown) => Promise<unknown>) => Promise<HostActionResult | string>;
         /** 已注册的动作名（错误提示里列可用动作）。 */
-        names: () => any;
+        names: () => string[];
     };
     /** 报告类模块（会话统计 / 环境自检 / 权限概览）。 */
     reports: {
-        insight: any;
-        health: any;
-        permissions: any;
+        insight: {
+            sessionStatsText: (session: unknown, params: Record<string, unknown>) => Promise<unknown> | unknown;
+            usageStatsText: (params: Record<string, unknown>) => Promise<unknown> | unknown;
+            requestCompactAction: (ctx: unknown, params: Record<string, unknown>) => Promise<unknown> | unknown;
+        };
+        health: {healthText: (session: unknown) => Promise<unknown> | unknown};
+        permissions: {permissionsText: (session: unknown, params: Record<string, unknown>, rules: unknown) => Promise<unknown> | unknown};
     };
     /** 权限链：项目规则、权限档、动作审批、读授权。 */
     permissions: {
-        projectRules: (force: boolean) => Promise<any>;
-        scopeOf: (session: any) => string;
-        requestAction: (...args: any[]) => Promise<any>;
-        readPath: (...args: any[]) => Promise<any>;
+        projectRules: (force: boolean) => Promise<unknown>;
+        scopeOf: (session: unknown) => string;
+        requestAction: (session: unknown, toolMessage: unknown, spec: unknown) => Promise<unknown>;
+        readPath: (ctx: unknown, toolName: string, path: unknown) => Promise<{ok: boolean; message?: string}>;
     };
     /** MCP 配置动作（应用页面 → 外部工具）。 */
     mcpConfig: {
         actions: string[];
-        run: (...args: any[]) => Promise<any>;
+        run: (action: string, params: Record<string, unknown>, ctx: unknown) => Promise<HostActionResult | string>;
     };
     /** 桌面控制申请。 */
-    requestDesktopControl: (...args: any[]) => Promise<any>;
+    requestDesktopControl: (ctx: unknown, params: Record<string, unknown>) => Promise<unknown>;
     /** 会话落盘。 */
     persistSessions: () => void;
     /** 会话条目。 */
-    entryOf: (session: any) => any;
+    entryOf: (session: unknown) => {modalities?: {image?: boolean}} | null | undefined;
     /** 图片链：上限、载荷准备、会话内排队投递。 */
     images: {
-        limits: () => any;
+        limits: () => ImageLimits;
         maxBase64: number;
-        preparePayload: (...args: any[]) => Promise<any>;
-        queueToSession: (session: any, message: any) => void;
+        preparePayload: (dataUrl: unknown, opts: {
+            maxDim?: number; maxPixels?: number; maxDimension?: number; maxBase64?: number; name?: string;
+        }) => Promise<unknown>;
+        queueToSession: (session: unknown, message: unknown) => void;
     };
 };
 
