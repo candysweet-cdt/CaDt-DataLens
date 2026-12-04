@@ -146,6 +146,9 @@ const BASELINES = {
     // B47：对话区的空态与拒载卡。3 个分组端口（DOM 创建 / 空态出口 / 超限自救）。
     // 渲染回调 0——它就是渲染器本身；兄弟域 0。
     'chat/ai-chat-placeholders.ts': {keys: 3, render: 0, sibling: 0},
+    // B48：滚动与布局几何（贴底 / 槽宽 / 留白补底 / 浮层定位）。2 个分组端口（el+panel 活引用 /
+    // 统计弹层出口）。渲染回调 0——positionStatsPop 在 overlay 组里，是定位出口不是渲染；兄弟域 0。
+    'chat/ai-scroll-layout.ts': {keys: 2, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

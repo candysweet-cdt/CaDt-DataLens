@@ -453,7 +453,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 两种失败状态下给哪个自救出口第一次有了行为测试。
 // 7,693 → 7,714：恢复上一批范围替换误删的三样——archivePages 工厂、ensureArchivedSidecar
 // 转发、AI_ARCHIVE_SIDECAR_PAGE 常量（typecheck 不查 .js，smoke 抓到，已修）。
-const PANEL_BASELINE_LINES = 7714;
+// 7,714 → 7,599（2026-12-04 B48）：用户消息折叠直连 chat/ai-user-fold.ts（message-render
+// 删 3 个端口）；滚动与布局几何六函数 + 两个帧句柄状态搬进 chat/ai-scroll-layout.ts。
+const PANEL_BASELINE_LINES = 7599;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

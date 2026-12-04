@@ -28,7 +28,7 @@ import {nextShellRunSeq, nextNoteSeq} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
 import {createArchiveNotice} from './session/ai-archive-notice.ts';
 import {isPlanModeDeniedTool} from './tools/ai-plan-mode-guard.ts';
-import {gutterIfChanged, noteSmoothScroll, stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
+import {stickBottomOn, setStickBottom} from './chat/ai-scroll-runtime.ts';
 import {setBuildSavedTokens, setBuildShrinkPressure, setBuildShrinkRatio} from './chat/ai-build-metrics.ts';
 import {skillSourceLabel} from './skills/ai-skill-scan.ts';
 import {assertNotCognitionPath} from './settings/ai-cognition.ts';
@@ -59,6 +59,7 @@ import {createAIConfigBoot} from './config/ai-config-boot.ts';
 import {createAISessionVirgin} from './session/ai-session-virgin.ts';
 import {createAIArchivePages} from './session/ai-archive-pages.ts';
 import {createAIChatPlaceholders} from './chat/ai-chat-placeholders.ts';
+import {createAIScrollLayout} from './chat/ai-scroll-layout.ts';
 // 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
 import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
@@ -273,7 +274,7 @@ import {createAICognition} from './settings/ai-cognition.ts';
 import {normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
 import {subWriteVerdict} from './agent/agent-capabilities.ts';
 
-import {createScrollGesture, createShrinkBurst, STRICT_BOTTOM_PX} from './chat/ai-scroll-follow.ts';
+import {createScrollGesture, createShrinkBurst} from './chat/ai-scroll-follow.ts';
 
 import {createAIUsageUI, turnUsageTotal} from './usage/ai-usage-ui.ts';
 import {createAIUsageQuota} from './usage/ai-usage-quota.ts';
@@ -645,52 +646,12 @@ export function createAIPanel(options) {
     let floatCollapsed = false;
     let floatSizeBeforeCollapse = null;
     // 贴底意图在 ai/chat/ai-scroll-runtime.ts（S4a）。
-    // 消息区上一次滚动位置：滚动监听靠它区分「向上滚」（解除贴底）与「向下滚 / 内容增长」
-    let scrollLastTop = 0;
     // 用户手势窗口：只有滚轮 / 触摸 / 滚动条拖拽 / 键盘翻页期间的变化才算「用户接管滚动」。任务清单 / 审批卡出现后
     // 消息区靠 padding-bottom 让位、底部 overlay 收起会把 scrollTop 钳小，这些布局变化会改 scrollTop 与距底距离，
     // 但都不是用户的意图（判定收在 ai-scroll-follow.js，切底 / 补底的口径见那里）。
     const scrollGesture = createScrollGesture();
     // 兜底：没有手势事件时凭「连续多次 scrollTop 减小」认出真实拖动（见 ai-scroll-follow.js）
     const shrinkBurst = createShrinkBurst();
-    // 用户超长消息默认折叠：手动展开/收起的状态按消息 key 记住（内存即可，重渲染不弹回）。
-    const userFoldExpanded = new Set();
-    const AI_USER_FOLD_LINES = 12;
-    const AI_USER_FOLD_CHARS = 800;
-    // 兜底：字符/行数没超阈值的消息，若实际渲染高度超过这个像素值也折叠
-    //（中文长段/窄面板下 400 字就能占十几行，只按字符判断会出现「视觉上已经很长的气泡」）。
-    const AI_USER_FOLD_PX = 240;
-
-    function isLongUserMessage(content) {
-        const text = aiTextOf(content);
-        return text.split('\n').length > AI_USER_FOLD_LINES || text.length > AI_USER_FOLD_CHARS;
-    }
-
-    // 用户超长消息的折叠 UI：加 foldable/folded（CSS 限高 + 尾部渐隐）+「展开全文 / 收起」按钮。
-    // 手动展开/收起按 foldKey 记住，重渲染不弹回。
-    function attachUserFold(bubble, text, foldKey) {
-        text.classList.add('foldable');
-        text.classList.toggle('folded', !userFoldExpanded.has(foldKey));
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'ai-user-fold-btn';
-        const syncToggle = () => {
-            const folded = text.classList.contains('folded');
-            toggle.innerHTML = iconSvg('chevron-down') + '<span>' + (folded ? '展开全文' : '收起') + '</span>';
-            // 折叠态翻转箭头：transform 留在 svg 上，css 的 .15s 过渡才作用于它
-            toggle.firstElementChild.style.transform = 'rotate(' + (folded ? '0' : '180') + 'deg)';
-        };
-        syncToggle();
-        toggle.addEventListener('click', () => {
-            const nextFolded = text.classList.contains('folded');
-            if (nextFolded) userFoldExpanded.add(foldKey);
-            else userFoldExpanded.delete(foldKey);
-            text.classList.toggle('folded', !nextFolded);
-            syncToggle();
-        });
-        bubble.appendChild(toggle);
-        return toggle;
-    }
     const thinkFoldState = new Map();
     // 思考链滚动跟随的每元素状态已随 aiThinkScrollState 迁走，见 ai/chat/ai-think-scroll.ts。
     // 消息懒加载：每会话记录当前渲染窗口起点；首屏至少覆盖约 1M tokens 上下文，上滑触顶再往前补。
@@ -1799,7 +1760,7 @@ export function createAIPanel(options) {
             setStickBottom: (value) => setStickBottom(value),
             scrollToBottom: (smooth) => scrollToBottom(smooth),
             tickRetryNote: (bar) => tickRetryNote(bar),
-            setScrollLastTop: (top) => { scrollLastTop = top; },
+            setScrollLastTop: (top) => scrollLayout.setLastTop(top),
             resetScrollGesture: () => scrollGesture.reset(),
             resetShrinkBurst: () => shrinkBurst.reset(),
         },
@@ -2467,10 +2428,7 @@ export function createAIPanel(options) {
         msgHost: () => msgHost(),
         // 直传（可能为 null）：模块里靠 typeof 判定，包成箭头会让「无主窗注入」变成运行时炸
         openVirtualDoc,
-        isLongUserMessage: (content) => isLongUserMessage(content),
-        attachUserFold: (bubble, text, foldKey) => attachUserFold(bubble, text, foldKey),
         settings,
-        AI_USER_FOLD_PX: AI_USER_FOLD_PX,
     });
     const renderMessage = (...args) => messageRenderMod.renderMessage(...args);
 
@@ -2566,110 +2524,37 @@ export function createAIPanel(options) {
         railMod.syncVisibility(settings.aiSessionRail === true, panel ? panel.clientWidth : 0);
     }
 
-    // 消息区滚动条槽宽交给 CSS：.ai-bottom-stack::before 用它让位。堆叠区 z-index 高于消息区，若铺底整块铺满就会把滚动条
-    // 下半截一起盖住——看不见也拖不动。滚动条有两种形态：经典（占布局宽度，实测 >0）与 Edge Fluent 式浮层（不占宽度，实测 0），
-    // 两种都得让位，所以取实测值与浮层宽度（12px）的较大者——多让出的几像素只是同色 --bg，看不出来。
-    // 值没变就不写、平滑滚动宽限期两块运行时缓存在 ai/chat/ai-scroll-runtime.ts。
+    // 滚动与布局几何归 chat/ai-scroll-layout.ts（B48）：贴底滚动 / 槽宽 / 留白补底 / 浮层定位
+    // 六个函数 + 两个帧句柄状态（scrollLastTop / underflowResyncRaf）整簇搬走，共用同一套贴底
+    // 口径（ai-scroll-runtime）。下面六个是提升转发——chat-factory 端口与十几处调用点按名取用；
+    // scrollLastTop 经 lastTop / setLastTop 读写，面板不再持有这份状态。
+    const scrollLayout = createAIScrollLayout({
+        nodes: () => ({el, panel}),
+        overlay: {statsPopKind: () => usageMod.openStatsPopKind(), positionStatsPop},
+    });
+
     function syncScrollbarGutter() {
-        if (!el.messages) return;
-        const measured = Math.round(el.messages.offsetWidth - el.messages.clientWidth);
-        const sbw = Math.max(12, measured);
-        if (!gutterIfChanged(sbw)) return;
-        panel.style.setProperty('--ai-sbw', sbw + 'px');
+        scrollLayout.syncScrollbarGutter();
     }
 
     function scrollToBottom(smooth) {
-        if (!el.messages) return;
-        const top = Math.max(0, el.messages.scrollHeight - el.messages.clientHeight);
-        // 平滑滚动的宽限期：动画中间的帧距底还很远，不能被当成「贴底态被布局挤离底部」 再补一次瞬时跳底（那动画就没了）
-        noteSmoothScroll(smooth ? performance.now() + 800 : 0);
-        if (smooth && el.messages.scrollTo) el.messages.scrollTo({top, behavior: 'smooth'});
-        else el.messages.scrollTop = top;
-        setStickBottom(true);
-        // 同步基准位置：scroll 事件是异步派发的，等它派发前若来了下一次判定（流式帧、补底），旧的基准会把这次程序贴底当成
-        // 「scrollTop 变大」，反过来把用户紧跟着的一次上滚吞掉。
-        scrollLastTop = el.messages.scrollTop;
-        updateScrollButton();
+        scrollLayout.scrollToBottom(smooth);
     }
 
-    // 距底距离（小于 0 的 overscroll 归零）：滚动跟随的所有判定共用这一个口径
     function messagesBottomGap() {
-        if (!el.messages) return 0;
-        const gap = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight;
-        return gap > 0 ? gap : 0;
+        return scrollLayout.messagesBottomGap();
     }
 
     function updateScrollButton() {
-        // 滚动条随内容增长才出现/消失：贴在这里同步槽宽，流式增长与重排都不会漏。
-        syncScrollbarGutter();
-        if (!el.scrollBtn || !el.messages) return;
-        el.scrollBtn.classList.toggle('hidden', messagesBottomGap() <= 200);
+        scrollLayout.updateScrollButton();
     }
 
     function positionOverlays() {
-        syncMessagesUnderflow();
-        if (!el.composer) return;
-        const panelRect = panel.getBoundingClientRect();
-        const composerRect = el.composer.getBoundingClientRect();
-        if (!panelRect.height) return;
-        // composer 下面还有统计行：以 composer 上方最靠上的可见覆盖物为基准
-        // （上下文警告条 → 任务清单 → composer），避免按钮/菜单压在它们上面。
-        const overlay = [el.ctxBanner, el.todos, el.composer].find((node) =>
-            node && !node.classList.contains('hidden') && node.getBoundingClientRect().height > 0);
-        const refRect = overlay ? overlay.getBoundingClientRect() : composerRect;
-        const bottom = Math.max(8, panelRect.bottom - refRect.top + 8);
-        if (el.slash) {
-            el.slash.style.bottom = bottom + 'px';
-            el.slash.style.left = Math.max(9, composerRect.left - panelRect.left) + 'px';
-            el.slash.style.right = Math.max(9, panelRect.right - composerRect.right) + 'px';
-        }
-        if (el.scrollBtn) {
-            el.scrollBtn.style.bottom = bottom + 'px';
-            // 居中挂在覆盖物正上方（CSS 里用 translateX(-50%) 对齐中心）。
-            const center = composerRect.left - panelRect.left + composerRect.width / 2;
-            el.scrollBtn.style.left = center + 'px';
-            el.scrollBtn.style.right = 'auto';
-        }
-            if (usageMod.openStatsPopKind()) positionStatsPop(usageMod.openStatsPopKind());
+        scrollLayout.positionOverlays();
     }
 
-    // 消息区占满面板全高（滚动条轨道随之占满），底部堆叠区浮在其上： 消息内容 padding-bottom 跟随堆叠区实际高度。
-    // 刷新统一走 positionOverlays （todos/警告条渲染、会话切换、窗口缩放都会调它），打字增行走 input 事件。
-    // 不用 ResizeObserver：部分宿主（IAB 节流渲染帧）不派发 RO 回调。
-    // 留白二次校准的帧句柄：底部浮层一次性长高（展开任务清单、审批卡首帧）时， 这一帧量到的盒高可能还没定型，下一帧再校一次
-    let underflowResyncRaf = 0;
-
     function syncMessagesUnderflow() {
-        // 头部实测高度写给面板：底部堆叠区的 max-height 以「头部工具行以下」为界，
-        // 面板极矮时堆叠区（输入区 + 铺底）不再压住头部（会话标题 / 智能体团队 / 终端）
-        if (el.head) {
-            const headH = Math.round(el.head.getBoundingClientRect().height);
-            panel.style.setProperty('--ai-head-h', headH + 'px');
-        }
-        if (!el.bottomStack || !el.messages) return;
-        const h = Math.round(el.bottomStack.getBoundingClientRect().height);
-        const pad = h > 0 ? (h + 12) + 'px' : '';
-        if (el.messages.style.paddingBottom !== pad) {
-            // 补底判定要在写留白之前取：写完 padding 就「不贴底」了
-            const gap = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight;
-            el.messages.style.paddingBottom = pad;
-            // 留白变化直接改「距底距离」（scrollHeight 变大），但 scrollTop 不动、也不派发 scroll 事件——贴底态就地补回去。
-            // 否则任务清单 / 审批卡出现后要等下一个流式帧 才跟到底，流已结束（正在等审批）时就永远停在被顶上去的位置。
-            // 严格贴底（gap ≈ 0）也算贴底并顺手把 stickBottom 修回来：旧版本被布局误判掉 的贴底态不必等用户手动再滚一次才恢复
-            if (stickBottomOn() || gap <= STRICT_BOTTOM_PX) {
-                setStickBottom(true);
-                scrollToBottom(false);
-            }
-            // 展开任务清单 / 审批卡首帧这类一次性长高，量到的可能还是展开前的盒高（子树这帧才建立、字体行高还没定型）：下一帧再校一次，
-            // 别让留白差一截、末条消息被浮层压住。校完没变化就不再排。
-            if (!underflowResyncRaf) {
-                underflowResyncRaf = requestAnimationFrame(() => {
-                    underflowResyncRaf = 0;
-                    syncMessagesUnderflow();
-                });
-            }
-        }
-        syncScrollbarGutter();
+        scrollLayout.syncMessagesUnderflow();
     }
     syncMessagesUnderflow();
 
@@ -6303,8 +6188,8 @@ async function requestApproval(session, toolMessage, info) {
             messagesBottomGap,
             scrollGesture,
             shrinkBurst,
-            getScrollLastTop: () => scrollLastTop,
-            setScrollLastTop: (top) => { scrollLastTop = top; },
+            getScrollLastTop: () => scrollLayout.lastTop(),
+            setScrollLastTop: (top) => scrollLayout.setLastTop(top),
         },
         showAIEditMenu: (event, target) => showAIEditMenu(event, target),
         // 窗口形态与几何（B15）：函数体在工厂里，主文件只给可变 let 的读写口与宿主重排出口。

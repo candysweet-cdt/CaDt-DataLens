@@ -49,6 +49,8 @@ function makeDom() {
                 }
                 return acc;
             },
+            // 真实 attachUserFold 会写 firstElementChild.style.transform（B48 直连后走真实现）
+            get firstElementChild() { return (el.lastChild && el.lastChild.style) ? el.lastChild : {style: {}}; },
         };
         return el;
     }
@@ -73,7 +75,7 @@ const byClass = (c) => (el) => String(el.className).split(' ').includes(c);
 
 function setup(over = {}) {
     const dom = makeDom();
-    const calls = {
+    const calls = {fold: [],
         summary: [], tool: [], assistant: [], app: [], actions: [], images: [], videos: [], attach: [],
         fold: [], unfolded: [], virtual: [],
     };
@@ -93,10 +95,7 @@ function setup(over = {}) {
         appendActions: (wrap, message, index, session, target) => calls.actions.push(index),
         msgHost: () => dom.host,
         openVirtualDoc: (name, content, options) => calls.virtual.push([name, options.readOnlyFixed, options.viewKind]),
-        isLongUserMessage: (content) => content.length > over.longAt,
-        attachUserFold: (bubble, text, foldKey) => calls.fold.push(foldKey),
         settings: {aiShowEveryTurnMeta: over.everyTurnMeta === true},
-        AI_USER_FOLD_PX: 240,
     };
     return {dom, calls, mod: createAIMessageRender(deps)};
 }
@@ -210,20 +209,22 @@ test('纯附件占位：有附件卡时不显示占位文本，无附件时照�
 });
 
 test('超长消息：达阈值直接折叠；未达阈值但超 200 字时进 DOM 后按实高补折', () => {
-    const direct = setup({longAt: 10});
-    direct.mod.renderMessage({role: 'user', content: 'x'.repeat(50)}, 0, SESSION, direct.dom.host, {});
-    assert.equal(direct.calls.fold.length, 1, '超过阈值立即折叠');
+    // B48：折叠实现直连 chat/ai-user-fold.ts，测试用真实阈值（12 行 / 800 字 / 240px）驱动
+    const foldBtns = (host) => host.findAll(byClass('ai-user-fold-btn'));
+    const direct = setup();
+    direct.mod.renderMessage({role: 'user', content: 'x'.repeat(900)}, 0, SESSION, direct.dom.host, {});
+    assert.equal(foldBtns(direct.dom.host).length, 1, '超过 800 字立即折叠');
 
     // 字符未达阈值：先不折；进 DOM 后按实际高度再判（窄面板里中文长段会很高）
-    const tall = setup({longAt: 10000});
+    const tall = setup();
     tall.dom.setHeight(300);
     tall.mod.renderMessage({role: 'user', content: 'y'.repeat(300)}, 0, SESSION, tall.dom.host, {});
-    assert.equal(tall.calls.fold.length, 1, '>200 字且实高超阈值 → 补折');
+    assert.equal(foldBtns(tall.dom.host).length, 1, '>200 字且实高超 240px → 补折');
 
-    const short = setup({longAt: 10000});
+    const short = setup();
     short.dom.setHeight(100);
     short.mod.renderMessage({role: 'user', content: 'z'.repeat(300)}, 0, SESSION, short.dom.host, {});
-    assert.equal(short.calls.fold.length, 0, '实高不高就不折（别把短消息也收起）');
+    assert.equal(foldBtns(short.dom.host).length, 0, '实高不高就不折（别把短消息也收起）');
 });
 
 test('shouldShowTurnMeta：设置全显 / 轮首 / 同模型连续回复 / 换模型', () => {

@@ -1,0 +1,155 @@
+// ai-scroll-layout.test.mjs —— 滚动与布局几何的行为（B48）。
+//
+// 六个函数搬进 chat/ai-scroll-layout.ts 后，四条此前只能靠源码切片断言的规则可以真跑：
+// 槽宽只在实际变化时写 CSS 变量、贴底态在留白变化后就地补回、浮层基准取「最靠上的可见
+// 覆盖物」、留白二次校准只排一帧。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {createAIScrollLayout} from '../../../src/ai/chat/ai-scroll-layout.ts';
+import {setStickBottom, stickBottomOn} from '../../../src/ai/chat/ai-scroll-runtime.ts';
+
+// node 没有 rAF：接住回调，测试里手动放帧
+const rafQueue = [];
+globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+function flushFrame() {
+    const fns = rafQueue.splice(0);
+    for (const fn of fns) fn();
+}
+
+function makeRect(top, bottom, height, left, width) {
+    return {top, bottom, height, left, width, right: (left || 0) + (width || 0)};
+}
+
+function makeNode(tag, rect) {
+    const node = {
+        tag,
+        style: {paddingBottom: '', setPropertyProps: {}, setProperty(name, value) { node.style.setPropertyProps[name] = value; }},
+        classList: {
+            _set: new Set(),
+            contains: (c) => node.classList._set.has(c),
+            toggle: (c, force) => {
+                const next = force === undefined ? !node.classList._set.has(c) : !!force;
+                if (next) node.classList._set.add(c); else node.classList._set.delete(c);
+                return next;
+            },
+        },
+        offsetWidth: 100,
+        clientWidth: 84,
+        scrollHeight: 500,
+        scrollTop: 0,
+        clientHeight: 300,
+        getBoundingClientRect: () => rect || makeRect(0, 0, 0, 0, 0),
+    };
+    return node;
+}
+
+function makeEnv(overrides = {}) {
+    const calls = {statsPop: []};
+    const st = {
+        head: makeNode('head', makeRect(0, 40, 40)),
+        bottomStack: makeNode('stack', makeRect(600, 760, 160)),
+        messages: makeNode('messages'),
+        composer: makeNode('composer', makeRect(560, 760, 200, 20, 400)),
+        ctxBanner: overrides.ctxBanner || null,
+        todos: overrides.todos || null,
+        slash: makeNode('slash'),
+        scrollBtn: makeNode('scrollBtn'),
+        panel: makeNode('panel', makeRect(0, 760, 760, 0, 440)),
+        ...overrides,
+    };
+    const layout = createAIScrollLayout({
+        nodes: () => ({el: st, panel: st.panel}),
+        overlay: {
+            statsPopKind: () => overrides.statsKind || '',
+            positionStatsPop: (kind) => calls.statsPop.push(kind),
+        },
+    });
+    return {layout, st, calls};
+}
+
+test('syncScrollbarGutter：实测槽宽写给面板，值没变就不重写', () => {
+    const {layout, st} = makeEnv();
+    layout.syncScrollbarGutter();
+    assert.equal(st.panel.style.setPropertyProps['--ai-sbw'], '16px', 'offsetWidth 100 − clientWidth 84');
+    st.panel.style.setPropertyProps = {};
+    layout.syncScrollbarGutter();
+    assert.equal(Object.keys(st.panel.style.setPropertyProps).length, 0, '值没变不重写');
+});
+
+test('syncScrollbarGutter：Fluent 浮层滚动条实测为 0 时按 12px 让位', () => {
+    const {layout, st} = makeEnv();
+    st.messages.offsetWidth = 84; // 实测 0
+    layout.syncScrollbarGutter();
+    assert.equal(st.panel.style.setPropertyProps['--ai-sbw'], '12px');
+});
+
+test('messagesBottomGap：距底距离共用一个口径，overscroll 归零', () => {
+    const {layout, st} = makeEnv();
+    assert.equal(layout.messagesBottomGap(), 200, '500 − 0 − 300');
+    st.messages.scrollTop = 900;
+    assert.equal(layout.messagesBottomGap(), 0, 'overscroll 不出负数');
+});
+
+test('updateScrollButton：距底 ≤200 才亮起「回到底部」', () => {
+    const {layout, st} = makeEnv();
+    layout.updateScrollButton();
+    assert.equal(st.scrollBtn.classList.contains('hidden'), true, '距底恰 200 不亮（阈值内）');
+    st.messages.scrollHeight = 800; // 最大距底 500，超出阈值
+    layout.updateScrollButton();
+    assert.equal(st.scrollBtn.classList.contains('hidden'), false, '距底 500 亮起');
+});
+
+test('syncMessagesUnderflow：写头部高度与留白；贴底态就地补回底部', () => {
+    setStickBottom(true);
+    const {layout, st} = makeEnv();
+    assert.equal(stickBottomOn(), true);
+    layout.syncMessagesUnderflow();
+    assert.equal(st.panel.style.setPropertyProps['--ai-head-h'], '40px');
+    assert.equal(st.messages.style.paddingBottom, '172px', '堆叠区 160 + 12');
+    assert.equal(st.messages.scrollTop, 200, '留白让 scrollHeight 变大后要就地贴回底部');
+    assert.equal(rafQueue.length, 1, '留白变化要排一帧二次校准');
+
+    flushFrame();
+    assert.equal(rafQueue.length, 0, '校准后没变化就不再排帧');
+});
+
+test('syncMessagesUnderflow：未贴底且距底远时不抢滚动位置', () => {
+    setStickBottom(false);
+    const {layout, st} = makeEnv();
+    st.messages.scrollTop = 50; // 距底 150，用户在读中间
+    layout.syncMessagesUnderflow();
+    assert.equal(st.messages.style.paddingBottom, '172px');
+    assert.equal(st.messages.scrollTop, 50, '不贴底就不动 scrollTop');
+});
+
+test('positionOverlays：浮层基准取最靠上的可见覆盖物，按钮/菜单位置随之走', () => {
+    const {layout, st} = makeEnv({
+        ctxBanner: makeNode('banner', makeRect(520, 560, 40, 0, 440)),
+    });
+    st.ctxBanner.classList._set.clear(); // 可见
+    layout.positionOverlays();
+    // 基准 = banner.top：bottom = panelRect.bottom(760) − refRect.top(520) + 8
+    assert.equal(st.slash.style.bottom, '248px');
+    assert.equal(st.slash.style.left, '20px');
+    assert.equal(st.slash.style.right, '20px');
+    assert.equal(st.scrollBtn.style.bottom, '248px');
+    assert.equal(st.scrollBtn.style.left, '220px', '挂在 composer 中心');
+    assert.equal(st.scrollBtn.style.right, 'auto');
+});
+
+test('positionOverlays：全部覆盖物隐藏时回落 composer；统计弹层跟着定位', () => {
+    const {layout, st, calls} = makeEnv({statsKind: 'session'});
+    st.composer.classList._set.clear();
+    layout.positionOverlays();
+    assert.equal(st.slash.style.bottom, '208px', '760 − 560 + 8');
+    assert.deepEqual(calls.statsPop, ['session'], '弹层开着时要跟着重定位');
+});
+
+test('lastTop / setLastTop：chat-factory 经宿主端口读写同一份基准位置', () => {
+    const {layout} = makeEnv();
+    layout.scrollToBottom(false);
+    assert.equal(layout.lastTop(), 200, 'scrollToBottom 后基准 = 新 scrollTop');
+    layout.setLastTop(42);
+    assert.equal(layout.lastTop(), 42);
+});

@@ -8,6 +8,8 @@
 // 支线标签页借用同一套渲染时不会误伤面板当前会话。
 import {iconSvg} from '../../core/icons.ts';
 import {aiTextOf, aiFormatTime} from '../core/ai-constants.ts';
+// 用户超长消息折叠：判定与 UI 在 chat/ai-user-fold.ts（B48），不再经宿主端口转手。
+import {AI_USER_FOLD_PX, attachUserFold, isLongUserMessage} from './ai-user-fold.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {quoteCardExcerpt, quoteFullDoc, quoteLabel, splitQuotePrefix} from './ai-quote.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
@@ -44,10 +46,7 @@ type AIMessageRenderDeps = {
     appendActions: (wrap: HTMLElement, message: ChatMessage, index: number, session: ChatSession, target: HTMLElement) => void;
     msgHost: () => HTMLElement;
     openVirtualDoc: OpenVirtualDoc | null;
-    isLongUserMessage: (content: string) => boolean;
-    attachUserFold: (bubble: HTMLElement, text: HTMLElement, foldKey: string) => void;
     settings: {aiShowEveryTurnMeta?: boolean} & Record<string, unknown>;
-    AI_USER_FOLD_PX: number;
 };
 
 // 纯文本附件占位：startSessionTurn 在「只有附件、没有输入」时用它保证 API 收到非空 content，
@@ -239,8 +238,8 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
                 // 超长消息默认折叠：只露出开头一段 + 渐隐，点「展开全文」看完整内容
                 //（展开后全文可选中复制）；手动展开/收起按消息 key 记住，重渲染不弹回。
                 const foldKey = (session ? session.id : '') + ':' + (Number(message.ts) || 0) + ':' + shownText.length;
-                if (deps.isLongUserMessage(shownText)) {
-                    deps.attachUserFold(bubble, text, foldKey);
+                if (isLongUserMessage(shownText)) {
+                    attachUserFold(bubble, text, foldKey);
                 } else if (shownText.length > 200) {
                     // 字符数没到阈值但可能已经很高（中文长段）：等元素进 DOM 后按实际渲染高度再判一次
                     pendingFold = {bubble, text, foldKey};
@@ -259,8 +258,8 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         }
         (parent || deps.msgHost()).appendChild(wrap);
         // 进 DOM 后按实际渲染高度补判一次：字符阈值没到、但中文长段在窄面板里已经很占屏幕时也折叠
-        if (pendingFold && pendingFold.text.offsetHeight > deps.AI_USER_FOLD_PX) {
-            deps.attachUserFold(pendingFold.bubble, pendingFold.text, pendingFold.foldKey);
+        if (pendingFold && pendingFold.text.offsetHeight > AI_USER_FOLD_PX) {
+            attachUserFold(pendingFold.bubble, pendingFold.text, pendingFold.foldKey);
         }
         return wrap;
     }
