@@ -274,11 +274,11 @@ export type AITakeoverDeps = {
  */
 type AISiblingHostActions = {
     /** 补丁卡：审批在等人时响一次的提醒（宿主 markWaitingOnUser）。 */
-    notifyWaiting: (toolMessage: unknown, reason?: string) => void;
+    notifyWaiting: (session: SessionLike, approval: unknown, title: string, body: string) => void;
     /** 补丁卡：打开 diff 里的文件（真路径）或虚拟预览。 */
-    openPath: (path: string, opts?: unknown) => unknown;
+    openPath: (path: string) => unknown;
     /** 补丁卡：会话落盘。 */
-    persistSessions: (opts?: unknown) => unknown;
+    persistSessions: () => unknown;
     /** 提问卡：倒计时文案（无 deadline 时返回空串）。 */
     askCountdownText: (entry: unknown) => string;
     /** 提问卡：env_create 的确认/取消（用户填完值后落到工具结果）。 */
