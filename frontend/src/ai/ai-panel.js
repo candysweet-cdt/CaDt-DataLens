@@ -54,6 +54,7 @@ import {createAISessionHydration} from './session/ai-session-hydration-controlle
 import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-model-actions.ts';
 import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
+import {recordUsageFact} from './usage/ai-usage-record.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
@@ -5120,46 +5121,11 @@ async function requestApproval(session, toolMessage, info) {
         return desktopNotify.notifyTurnFinished(session, assistant, stopped);
     }
 
-    // 使用统计的静默上报：流结束拿到 usage 时写一条事实（幂等键 = 会话 + 消息时间戳）。
-    // 后台兜底扫描会话 JSONL 会补上崩溃/旧版本漏掉的部分，两条路径不会重复计数。
+    // 使用统计的静默上报（B31b）：写入在 usage/ai-usage-record.ts，幂等键 = 会话 + 消息时间戳；
+    // 后台兜底扫 JSONL 会补崩溃 / 旧版本漏掉的部分，两条路径不会重复计数（后端按键去重）。
     function reportUsageFact(sessionId, assistant) {
-        if (!sessionId || !assistant || !assistant.usage) return;
-        const api = backend && backend.AIUsageStatsRecord;
-        if (typeof api !== 'function') return;
-        const usage = assistant.usage;
-        let payload = '';
-        try {
-            payload = JSON.stringify({
-                sessionId,
-                ts: Number(assistant.ts) || Date.now(),
-                model: assistant.model || '',
-                modelAccount: assistant.modelAccount || '',
-                turnMs: Number(assistant.turnMs) || 0,
-                modelMs: Number(assistant.modelMs) || 0,
-                ttftMs: Number(assistant.firstTokenMs) || 0,
-                statusCode: Number(assistant.statusCode) || 0,
-                usage: {
-                    promptTokens: Number(usage.promptTokens) || 0,
-                    completionTokens: Number(usage.completionTokens) || 0,
-                    totalTokens: Number(usage.totalTokens) || 0,
-                    cachedTokens: Number(usage.cachedTokens) || 0,
-                    cacheWriteTokens: Number(usage.cacheWriteTokens) || 0,
-                },
-            });
-        } catch (e) {
-            return;
-        }
-        try {
-            const result = api.call(backend, payload);
-            if (result && typeof result.then === 'function') {
-                result.then(() => {}).catch(() => {});
-            }
-        } catch (e) {
-        }
+        recordUsageFact(backend, sessionId, assistant);
     }
-
-
-
 
     // 请求重试 / 本地排队提示：元数据挂在所属 stream 上（按 sessionId 隔离），DOM 只是投影。重绘（切会话 / 换模型 / 资源变更）
     // 换掉 bar 节点时只按状态重画，绝不清除状态；只有收到数据 / 结束 / 错误等权威事件才清。retryAt 是绝对时刻，重绘后倒计时接着走。

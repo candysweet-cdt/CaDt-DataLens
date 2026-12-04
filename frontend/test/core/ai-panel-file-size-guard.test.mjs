@@ -407,7 +407,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // chat/ai-mailbox-view.ts；宿主只剩 updateMailboxChip / renderMailboxPopInto 两个转发。
 // 8,950 → 8,872（2026-12-04 B31a）：桌面通知出口（含前台判定）迁进 notify/ai-desktop-notify.ts；
 // 投递目标仍是 core/ai-notify-policy.ts 的纯函数，模块只负责执行与消息中心兜底。
-const PANEL_BASELINE_LINES = 8872;
+// 8,872 → 8,838（2026-12-04 B31b）：usage 事实上报迁进 usage/ai-usage-record.ts（纯函数，
+// 不判重——后端按「会话 + 消息时间戳」幂等键去重）。
+const PANEL_BASELINE_LINES = 8838;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
