@@ -46,7 +46,8 @@ type AISideChatBridgeDeps = {
     compactOf: (id: string) => unknown;
     startSessionTurn: (session: SideChatSession, text: string, options?: Record<string, unknown>) => Promise<SideChatResult>;
     stopGeneration: (live: unknown) => void;
-    bgJobIndex: () => Map<string, {session: SideChatSession}>;
+    /** 后台作业条目（查询方法；B25 起不再交出作业表 Map）。 */
+    bgJobEntries: () => Array<{session: SideChatSession}>;
     activeSubCount: () => number;
     timerMod: () => TimerModule;
     ensureOpen: () => void;
@@ -145,7 +146,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         const session = deps.sessionById(sessionId);
         let terms = 0;
         if (session) {
-            for (const entry of deps.bgJobIndex().values()) if (entry.session === session) terms += 1;
+            for (const entry of deps.bgJobEntries()) if (entry.session === session) terms += 1;
         }
         let timers = 0;
         try {

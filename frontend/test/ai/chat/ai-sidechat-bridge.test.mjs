@@ -21,7 +21,7 @@ function setup(over = {}) {
             return {ok: true};
         },
         stopGeneration: (live) => calls.stop.push(live),
-        bgJobIndex: () => bgIndex,
+        bgJobEntries: () => [...bgIndex.values()],
         activeSubCount: () => over.subCount || 0,
         timerMod: () => ({snapshot: over.snapshot || (() => [])}),
         ensureOpen: () => { calls.ensureOpen = true; },

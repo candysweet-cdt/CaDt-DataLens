@@ -248,7 +248,6 @@ import {
     aiImageSrc,
     aiFindAttachedImageByRef,
     aiMsgActionsStepMode,
-    AI_BG_LIVE_MAX_CHARS,
     aiScopeOf as currentScopeOf,
     aiEstimateToolsTokens,
 } from './core/ai-constants.ts';
@@ -300,7 +299,7 @@ import {estimateApiMessagesContext} from './chat/ai-token-estimate.ts';
 import {planApprovalKey} from './chat/ai-plan-approval.ts';
 // 子代理 / 信箱的装配在 compose/agent-factory.ts；这里只留仍被主文件直接使用的纯函数。
 import {subSandboxPolicy, resolveSubAgentRounds, agentViewTabName, agentViewRuntimeText} from './agent/ai-subagents.ts';
-import {buildBgJobExitNotice, buildTerminalExitNotice} from './agent/ai-agent-notices.ts';
+import {buildTerminalExitNotice} from './agent/ai-agent-notices.ts';
 import {createAgentDomain} from './compose/agent-factory.ts';
 import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
@@ -953,7 +952,6 @@ export function createAIPanel(options) {
     // Todolist 收起态（todoStates）已随 createAITodos 迁走，见 ai/chat/ai-todos.ts。后台命令作业的实时输出状态：
     // jobId -> {session, message, lines, text, timer}，cmd-out 广播驱动追加；面板不可见时只更新 message.bgLog，
     // 切回后由重渲恢复。check_command 的增量读取游标：jobId -> 上次读到的逻辑字节偏移。
-    const AI_BG_LIVE_MAX_LINES = 200;
     let dismissedPlanApproval = '';
     // 消息排队 / 插话状态已迁入 ai-message-queue.js（队列模块持有，panel 经 queueMod 的 hasInterject /
     // clearInterject / items 等 API 访问）。归档溢出提示的时刻与「自动压缩连触发」的提醒窗口都已随实现在
@@ -1782,7 +1780,7 @@ export function createAIPanel(options) {
         pendingRequests.forEachSessionOf((id) => { if (id) add(id); });
         askFacade.forEachPendingSession((id) => { if (id) add(id); });
         // 后台终端作业归属会话（输出还要追加回它的工具消息）
-        for (const entry of subagentsMod.bgJobIndexRef().values()) add(entry && entry.session && entry.session.id);
+        for (const id of subagentsMod.bgJobSessionIds()) add(id);
         // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
         for (const session of sessionList()) {
             if (!session || session._stub) continue;
@@ -3056,7 +3054,7 @@ export function createAIPanel(options) {
         compactOf: (id) => compactOf(id),
         startSessionTurn: (session, text, options) => startSessionTurn(session, text, options),
         stopGeneration: (live) => stopGeneration(live),
-        bgJobIndex: () => subagentsMod.bgJobIndexRef(),
+        bgJobEntries: () => subagentsMod.bgJobEntries(),
         activeSubCount: () => activeSubCount(),
         timerMod: () => timerMod,
         ensureOpen: () => ensureOpen(),
@@ -4447,113 +4445,25 @@ async function requestApproval(session, toolMessage, info) {
     // 薄别名在 applyDelete 前的 deletePathMod 构造区；applyDelete 闸门执行体留守（注入面红线）。
 
     // ---- 后台命令（background_command）----
-    // 实时输出：cmd-out 广播 → bgLog（限长）→ 节流重渲卡片；面板关闭时只更新数据。
+    // 实时输出 / 结算 / 对账的唯一写在 agent/ai-bg-jobs.ts（B25）：原先这四段在宿主里直接
+    // 操作作业表（含自己读游标 Map），与工具侧构成两条写路径、两张真相。宿主只剩薄转发。
 
     function bgLiveAppend(session, message, stream, data) {
-        if (!message || !message.bg) return;
-        let live = subagentsMod.bgJobLiveRef().get(message.bg.jobId);
-        if (!live) {
-            live = {session, message, lines: [], text: '', timer: 0};
-            subagentsMod.bgJobLiveRef().set(message.bg.jobId, live);
-        }
-        live.session = session;
-        live.message = message;
-        live.lines.push((stream === 'err' ? '[stderr] ' : '') + data);
-        if (live.lines.length > AI_BG_LIVE_MAX_LINES) live.lines.splice(0, live.lines.length - AI_BG_LIVE_MAX_LINES);
-        live.text = live.lines.join('\n');
-        if (live.text.length > AI_BG_LIVE_MAX_CHARS) live.text = '…（早期输出已省略）\n' + live.text.slice(-AI_BG_LIVE_MAX_CHARS);
-        message.bgLog = live.text;
-        if (!live.timer) {
-            live.timer = setTimeout(() => {
-                live.timer = 0;
-                refreshToolWrap(session, message);
-                notifyBgListeners(message.bg && message.bg.jobId);
-            }, 250);
-        }
+        return subagentsMod.bgJobsAppend(session, message, stream, data);
     }
 
     function bgLiveFinish(jobId, code, opts) {
-        const key = String(jobId || '');
-        const live = subagentsMod.bgJobLiveRef().get(key);
-        const entry = subagentsMod.bgJobIndexRef().get(key);
-        // bgJobLive 只在首次收到 cmd-out 时由 bgLiveAppend 创建；完全没有输出的作业（如 sleep 2; exit 0）从出生到结束都没有
-        // 该条目，旧实现直接 return 导致卡片永远停在 running。这里退回 bgJobIndex（作业启动时已登记）取消息对象。
-        const target = (live && live.message && live.message.bg)
-            ? live
-            : (entry && entry.message && entry.message.bg
-                ? {session: entry.session, message: entry.message}
-                : null);
-        if (!target) return;
-        const bg = target.message.bg;
-        // 退出码可能以字符串到达（cmd-exit 广播 / 后端返回值），统一换算成数字再判 -1
-        const codeNum = (code == null || code === '') ? null : Number(code);
-        const exitedNow = bg.state === 'running';
-        if (exitedNow) {
-            bg.state = codeNum === -1 ? 'stopped' : 'exited';
-            bg.code = codeNum;
-        } else {
-            bg.code = codeNum;
-        }
-        if (live && live.timer) {
-            clearTimeout(live.timer);
-            live.timer = 0;
-        }
-        refreshToolWrap(target.session, target.message);
-        notifyBackgroundActivity();
-        notifyBgListeners(key);
-        // 真实退出事件（cmd-exit）且状态刚刚翻转才唤醒：check_command 轮询 / 弹层对账（syncBgCardState / reconcileBgJobs）
-        // 走的是同一函数但没带 wake——模型已主动查询就不再打扰；code=-1 是被停止（用户点停止 / stop_command / 杀进程），同样不投递。
-        if (opts && opts.wake && exitedNow && codeNum !== -1 && entry) {
-            deliverBgExitNotice(entry, buildBgJobExitNotice({
-                jobId: key,
-                command: entry.command,
-                code: codeNum,
-                durationMs: entry.startedAt ? Date.now() - entry.startedAt : 0,
-            }));
-        }
+        return subagentsMod.bgJobsFinish(jobId, code, opts);
     }
 
     // check_command / stop_command 的结果同步回作业卡片状态
     function syncBgCardState(jobId, st) {
-        if (!st || st.state !== 'exited') return;
-        bgLiveFinish(jobId, st.code);
+        return subagentsMod.bgJobsSyncCardState(jobId, st);
     }
 
-    // 「后台终端」弹层对账：running 只来自内存里的 message.bg.state，靠 cmd-exit 事件推进。事件一旦错过（修复前结束的作业、
-    // 或事件早于登记到达），卡片会永久停在「后台运行中…」，而事件不会重放。打开弹层时按需向后端确认一次真实状态。
-    // 注意：不写 bgJobCursors —— 那是 check_command 的增量游标，读走会吞掉模型端未读输出。1 秒重入闸门在 ai/core/ai-throttle.ts（takeBgReconcileSlot）。
-    async function reconcileBgJobs() {
-        if (!backend.AICommandStatus) return;
-        const now = Date.now();
-        if (!takeBgReconcileSlot(now)) return;
-        const pending = [];
-        let changed = false;
-        for (const [jobId, entry] of subagentsMod.bgJobIndexRef()) {
-            if (bgJobStateOf(entry) === 'running') pending.push(jobId);
-        }
-        for (const jobId of pending) {
-            let st = null;
-            try {
-                st = await backend.AICommandStatus(jobId, subagentsMod.bgJobCursorsRef().get(jobId) || 0);
-            } catch (e) {
-                continue; // 查询失败保持原状，下次打开弹层再试
-            }
-            if (!st) continue;
-            if (st.state === 'exited') {
-                syncBgCardState(jobId, st);
-            } else if (st.state === 'notfound') {
-                // 应用重启后作业表已清空：收敛为已停止，避免永久转圈
-                const entry = subagentsMod.bgJobIndexRef().get(jobId);
-                const bg = entry && entry.message && entry.message.bg;
-                if (bg && bg.state === 'running') {
-                    bg.state = 'stopped';
-                    bg.code = -1;
-                    refreshToolWrap(entry.session, entry.message);
-                    changed = true;
-                }
-            }
-        }
-        if (changed) notifyBackgroundActivity();
+    // 「后台终端」弹层对账（1 秒重入闸门与「不消费输出游标」的口径都在 ai-bg-jobs.ts）
+    function reconcileBgJobs() {
+        return subagentsMod.bgJobsReconcile();
     }
 
     // ---------- Git 快捷操作一次性窄豁免（2026-11-16） ----------
@@ -8925,10 +8835,6 @@ async function requestApproval(session, toolMessage, info) {
     const subAgentMaxDepth = (...args) => subagentsMod.subAgentMaxDepth(...args);
     const activeSubCount = (...args) => subagentsMod.activeSubCount(...args);
     const sessionTitleById = (...args) => subagentsMod.sessionTitleById(...args);
-    const bgJobStateOf = (...args) => subagentsMod.bgJobStateOf(...args);
-    // 后台作业退出通知的投递路由（子代理收件箱 / 根会话信箱）：ai-subagents 内部持有
-    // subAgents 表，只有它知道发起者是否还是运行中的子代理
-    const deliverBgExitNotice = (...args) => subagentsMod.deliverBgExitNotice(...args);
     const rootSessionIdOf = (...args) => subagentsMod.rootSessionIdOf(...args);
     const sessionHasLiveBgJob = (...args) => subagentsMod.sessionHasLiveBgJob(...args);
     const setChipCount = (...args) => subagentsMod.setChipCount(...args);
@@ -8962,7 +8868,6 @@ async function requestApproval(session, toolMessage, info) {
     const handleSubCompactEvent = (...args) => subagentsMod.handleSubCompactEvent(...args);
     const subCompacts = subagentsMod.subCompacts;
     const bgJobSnapshot = (...args) => subagentsMod.bgJobSnapshot(...args);
-    const notifyBgListeners = (...args) => subagentsMod.notifyBgListeners(...args);
     const bridgeStopBgJob = (...args) => subagentsMod.bridgeStopBgJob(...args);
     const agentViewSnapshot = (...args) => subagentsMod.agentViewSnapshot(...args);
 
@@ -9562,8 +9467,7 @@ async function requestApproval(session, toolMessage, info) {
         },
         bridgeOnBgUpdate: (cb) => {
             if (typeof cb !== 'function') return () => {};
-            subagentsMod.bgUpdateListenersRef().add(cb);
-            return () => subagentsMod.bgUpdateListenersRef().delete(cb);
+            return subagentsMod.subscribeBgJobs(cb);
         },
         bridgeStopBgJob: async (jobId) => bridgeStopBgJob(String(jobId || '')),
         // 「切换到此工作区」后把面板会话也对齐：不切的话主区显示的是**别的仓库**的会话，

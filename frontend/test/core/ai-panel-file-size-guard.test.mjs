@@ -381,7 +381,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 9,765 → 9,658（2026-12-04 B24）：三路后台唤醒（正计时停止 / 计时器到点 / 生成完成）的
 // 「找会话 → 恢复归档 → 跨区拦截 → 投信箱 → 回执提示」整体迁进 session/ai-session-wake.ts，
 // 三份逐字复制的四步只剩一份；宿主保留三个 hoisted 同名包装（更早的端口字面量按名取值）。
-const PANEL_BASELINE_LINES = 9658;
+// 9,658 → 9,562（2026-12-04 B25）：后台作业的四张表与全部写口整体迁进 agent/ai-bg-jobs.ts。
+// 删的是宿主里的追加 / 结算 / 同步 / 对账四段（含自己读游标 Map），以及四张表经由 *Ref()
+// 泄露给外层的写路径；宿主与工具工厂只调窄方法。ai-subagents 也不再从宿主收
+// syncBgCardState / reconcileBgJobs 两个依赖。
+const PANEL_BASELINE_LINES = 9562;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

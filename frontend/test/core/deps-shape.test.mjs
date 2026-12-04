@@ -29,6 +29,9 @@ const BASELINES = {
     'gen/ai-gen-settings.ts': {keys: 9, render: 0, sibling: 0},
     'gen/ai-gen-model.ts': {keys: 1, render: 0, sibling: 0},
     'settings/ai-model-settings.ts': {keys: 15, render: 0, sibling: 0},
+    // B25：后台作业的四张表与全部写口。4 键全是「外部能给它什么」的最小面：
+    // 后端命令桥、单卡刷新、徽标刷新、退出唤醒。表本身不外传。
+    'agent/ai-bg-jobs.ts': {keys: 4, render: 0, sibling: 0},
     'agent/ai-head-hud.ts': {keys: 14, render: 1, sibling: 0},
     // 提问适配器（B21）：状态在 state/ai-user-questions-service.ts，这里只剩 AI 域语义——
     // 三个视图收敛口（接管区 / 会话列表 / 倒计时）是必需的，其余是持久化 / 通知 / 停流。

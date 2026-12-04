@@ -25,8 +25,6 @@ const SRC = join(here, '..', '..', 'src');
 // 逐条按「模块到底写不写它」标注：✅只读＝真例外，⚠待收编＝确实是宿主持有的状态表，
 // 收编方式是按域搬进模块自持（判据见 arch-policy「分节拆分」），登记只为不让它继续隐形。
 const BASELINE = new Map([
-    ['ai/chat/ai-sidechat-bridge.ts|AISideChatBridgeDeps|bgJobIndex',
-        '后台任务索引：宿主持有的只读查找表，模块不通过它写状态'],
     ['ai/chat/ai-stream-ticker.ts|AIStreamTickerDeps|pendingApprovals',
         '审批待办表：面板持有，ticker 只读它判断是否有挂起项（键分区，非所有权转移）'],
     ['ai/chat/ai-stream-ticker.ts|AIStreamTickerDeps|pendingEnvCreations',
@@ -38,8 +36,6 @@ const BASELINE = new Map([
     // ---- 2026-12-03 补登（类型收紧后可见）----
     ['ai/agent/ai-agent-view.ts|AIAgentViewDeps|agentRegistry',
         '✅只读：只 .get(view.toolCallId) 查归属，不写（注释见于本文件 505 行）'],
-    ['ai/agent/ai-head-hud.ts|AIHeadHudDeps|bgJobIndex',
-        '✅只读：只 .values() 遍历给 HUD 计数，不写'],
     ['ai/chat/ai-takeover.ts|AITakeoverDeps|pendingApprovals',
         '✅只读：只 .get(toolCallId) 判断审批是否还在，不写'],
     ['ai/session/ai-session-list.ts|AISessionListDeps|streams',

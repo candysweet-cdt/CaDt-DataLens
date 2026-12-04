@@ -624,17 +624,18 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
                 deletePathsLimit: AI_DELETE_PATHS_LIMIT,
             },
         }),
-        // T3-1：命令查询与停止（只读状态 / 停作业，无审批分支）。后台作业四张表由
-        // createAISubagents 自持，这里取活引用——归属校验与游标必须和事件侧是同一份。
+        // T3-1：命令查询与停止（只读状态 / 停作业，无审批分支）。后台作业的四张表由
+        // agent/ai-bg-jobs.ts 持有（B25），这里只调它的窄方法——归属校验与游标必须和事件侧
+        // 是同一份，所以不能自己存一份。
         createCommandToolHandlers({
             ui: uiPort,
             backend: backend,
             jobs: {
-                ownerOf: (id: string) => mods.subagents().bgJobIndexRef().get(id),
+                ownerOf: (id: string) => mods.subagents().bgJobEntryOf(id),
                 rootSessionIdOf: (...args: any[]) => rootSessionIdOf(...args),
-                readCursor: (id: string) => mods.subagents().bgJobCursorsRef().get(id) || 0,
-                writeCursor: (id: string, cursor: number) => { mods.subagents().bgJobCursorsRef().set(id, cursor); },
-                register: (id: string, entry: any) => { mods.subagents().bgJobIndexRef().set(id, entry); },
+                readCursor: (id: string) => mods.subagents().bgJobCursorOf(id),
+                writeCursor: (id: string, cursor: number) => { mods.subagents().setBgJobCursor(id, cursor); },
+                register: (id: string, entry: any) => { mods.subagents().registerBgJob(id, entry); },
             },
             bgLive: {
                 syncCard: (...args: any[]) => syncBgCardState(...args),

@@ -121,8 +121,6 @@ export type AgentPorts = {
         getConfig: () => any;
         contextWindowOf: (...args: any[]) => any;
         getBuildAnchor: () => any;
-        syncBgCardState: (...args: any[]) => any;
-        reconcileBgJobs: (...args: any[]) => any;
         /** 子代理正文与主消息区同一条增强链（代码复制钮 / 本地图片 / 可视化卡片）。 */
         enhanceAnswerBody: ((...args: any[]) => any) | null;
         /** 工具行动词+图标映射（主消息区同一份，缺省时详情视图回退裸工具名）。 */
@@ -252,8 +250,6 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
         flushToolImages: spawn.flushToolImages,
         buildApiMessages: spawn.buildApiMessages,
         aiDelay: tools.aiDelay,
-        syncBgCardState: hud.syncBgCardState,
-        reconcileBgJobs: hud.reconcileBgJobs,
         toolArgsErrorText,
         newAssistantMessage: spawn.newAssistantMessage,
         getSessions: session.getSessions,

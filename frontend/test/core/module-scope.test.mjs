@@ -312,7 +312,7 @@ test('AI 子代理域在 mock ctx 下可构造（捕获工厂执行期的 Refere
             'runSubAskQuestion', 'answerSubAsk', 'handleAgentTool',
             'updateHeadHud', 'refreshHeadChips', 'listAgentsForHud', 'renderChipsPop', 'initHud',
             'openAgentView', 'mountAgentView', 'unmountAgentView', 'renderAgentView',
-            'bgJobSnapshot', 'notifyBgListeners',
+            'bgJobSnapshot', 'registerBgJob', 'bgJobEntries', 'bgJobSessionIds', 'subscribeBgJobs',
             'subAgents', 'subAgentTranscripts', 'subAgentRecords', 'subCompacts',
         ];
         const missing = required.filter((key) => typeof api[key] === 'undefined');

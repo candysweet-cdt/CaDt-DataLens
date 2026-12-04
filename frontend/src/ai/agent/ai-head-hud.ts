@@ -33,7 +33,8 @@ export type AIHeadHudDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
     agentRegistry: any;
-    bgJobIndex: Map<any, any>;
+    /** 后台作业条目（查询方法；B25 起 HUD 不再持有作业表 Map）。 */
+    bgJobEntries: () => any[];
     currentSession: (...args: any[]) => any;
     el: any;
     flash: (...args: any[]) => any;
@@ -54,7 +55,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     const currentSession = ctx.currentSession;
     const sessionById = ctx.sessionById;
     const getSessions = ctx.getSessions;
-    const bgJobIndex = ctx.bgJobIndex;
+    const bgJobEntries = ctx.bgJobEntries;
     const agentRegistry = ctx.agentRegistry;
     const openTermTab = ctx.openTermTab;
     const reconcileBgJobs = ctx.reconcileBgJobs;
@@ -127,13 +128,13 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     }
 
     function hudBgEntries() {
-        return [...bgJobIndex.values()].filter(isBgEntryOfHud);
+        return bgJobEntries().filter(isBgEntryOfHud);
     }
 
     // 某个会话是否还有正在跑的后台命令（会话列表的运行中标记用）
     function sessionHasLiveBgJob(sessionId?: any) {
         if (!sessionId) return false;
-        for (const entry of bgJobIndex.values()) {
+        for (const entry of bgJobEntries()) {
             if (bgEntryOwnerId(entry) !== sessionId) continue;
             if (bgJobStateOf(entry) === 'running') return true;
         }

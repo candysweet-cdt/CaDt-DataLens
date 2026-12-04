@@ -5,6 +5,8 @@
 // （bridge-agent-view.js），悬浮窗退回面板内覆盖层 #ai-agent-view。
 import {createAIAgentView} from './ai-agent-view.ts';
 import {createAIHeadHud} from './ai-head-hud.ts';
+// 后台作业的四张表与全部写口（B25 从本文件与 ai-panel 收口到同域兄弟模块）
+import {createAIBgJobs} from './ai-bg-jobs.ts';
 import {createAITeamView} from '../group/ai-team-view.ts';
 import {agentTreeText} from '../group/ai-team-model.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
@@ -26,7 +28,7 @@ import {
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.ts';
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
-import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning} from './ai-agent-notices.ts';
+import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildBgJobExitNotice} from './ai-agent-notices.ts';
 import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -432,7 +434,6 @@ export type AISubagentsDeps = {
     pluginToolDefsForSubagent: any;
     profileOf: (...args: any[]) => any;
     queueLanesOf: any;
-    reconcileBgJobs: any;
     requestActionApproval: any;
     saveAgentRun: (...args: any[]) => any;
     session?: any;
@@ -443,7 +444,6 @@ export type AISubagentsDeps = {
     subAgentModelChoices: (...args: any[]) => any;
     subAgentModelPick: (...args: any[]) => any;
     subAgentModelTarget: (...args: any[]) => any;
-    syncBgCardState: (...args: any[]) => any;
     toolArgsErrorText: (...args: any[]) => any;
     toolMessage?: any;
     toolMeta: any;
@@ -493,18 +493,19 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const flushToolImages = typeof ctx.flushToolImages === 'function' ? ctx.flushToolImages : null;
     const buildApiMessages = ctx.buildApiMessages;
     const aiDelay = ctx.aiDelay;
-    const syncBgCardState = ctx.syncBgCardState;
-    const reconcileBgJobs = ctx.reconcileBgJobs;
     const toolArgsErrorText = ctx.toolArgsErrorText;
     // toolCallId -> 子代理元数据（本运行期，含已结束）。**本模块是唯一所有者**（S0-1 从宿主闭包迁入）：
     // 写入在本文件的派单路径，读取在归属迁移 / 视图快照，宿主原先只把 Map 传进来。
     const agentRegistry = new Map();
-    // 后台作业的四张表由本模块自持（S5a 从宿主闭包迁入）：它们只服务后台作业卡片与对账，
-    // 宿主原先只是把容器传进来。宿主若还要读写，取下面的 *Ref() 活引用。
-    const bgJobIndex = new Map<string, any>();      // jobId -> {session, message, command, cwd, startedAt}
-    const bgJobLive = new Map<string, any>();       // jobId -> {session, message, lines, text, timer}
-    const bgJobCursors = new Map<string, any>();    // jobId -> check_command 的增量读取游标
-    const bgUpdateListeners = new Set<(payload: any) => void>();
+    // 后台作业的四张表与写口在 agent/ai-bg-jobs.ts（B25）：原先表在本文件、写口散在宿主与
+    // 工具工厂（各自拿 *Ref() 活引用直接改）。现在宿主只能经本模块的窄方法读写。
+    // onExit 是惰性箭头：deliverBgExitNotice 是本闭包里的函数声明（提升），但 HUD 尚未创建。
+    const bgJobs = createAIBgJobs({
+        backend: ctx.backend,
+        refreshToolWrap: (session: any, message: any) => ctx.ui.refreshToolWrap(session, message),
+        notifyBackgroundActivity: () => hudMod.notifyBackgroundActivity(),
+        onExit: (entry: any, info: any) => deliverBgExitNotice(entry, buildBgJobExitNotice(info)),
+    });
     const getChipsPopKind = ctx.getChipsPopKind;
     const setChipsPopKind = ctx.setChipsPopKind;
     const getConfig = ctx.getConfig;
@@ -625,10 +626,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 与 HUD 互引：teamMod 先声明、后赋值，HUD 的 onAgentsChanged 经闭包延迟读取。
     let teamMod: any = null;
 
-    // HUD 与会话徽标读取子代理域持有的同一份注册表和后台作业索引。
+    // HUD 与会话徽标读取子代理域持有的同一份注册表；后台作业索引改经 bgJobs 的查询方法
+    // （B25：HUD 不再拿 Map，读不到也写不了）。
     const hudMod = createAIHeadHud({
-        ui: ctx.ui, agentRegistry, bgJobIndex, currentSession, el, flash, getChipsPopKind,
-        getSessions, openTermTab, panel, reconcileBgJobs, sessionById, setChipsPopKind,
+        ui: ctx.ui, agentRegistry, bgJobEntries: bgJobs.entries, currentSession, el, flash, getChipsPopKind,
+        getSessions, openTermTab, panel, reconcileBgJobs: () => bgJobs.reconcile(), sessionById, setChipsPopKind,
     }, {
         subAgents, subAgentRecords,
         unseenInboxCount,
@@ -874,25 +876,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // ---- 后台命令桥接（供 main.js 的内容区终端标签页读取/订阅/停止） ----
 
     function bgJobSnapshot(jobId: any) {
-        const entry = bgJobIndex.get(String(jobId || ''));
-        if (!entry) return null;
-        const live = bgJobLive.get(String(jobId || ''));
-        const bg = (entry.message && entry.message.bg) || {};
-        return {
-            jobId: String(jobId || ''),
-            command: entry.command,
-            cwd: entry.cwd,
-            startedAt: entry.startedAt,
-            state: bg.state || 'unknown',
-            code: bg.code == null ? null : bg.code,
-            log: (live && live.text) || String(entry.message.bgLog || ''),
-        };
-    }
-
-    function notifyBgListeners(jobId: any) {
-        for (const fn of bgUpdateListeners) {
-            try { fn(jobId); } catch (e) {}
-        }
+        return bgJobs.snapshot(jobId);
     }
 
     // ---- 子代理详情标签页桥接（供内容区标签页读取运行态、订阅状态变化） ----
@@ -931,11 +915,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     }
 
     async function bridgeStopBgJob(jobId: any) {
-        if (!backend.AICommandStop) throw new Error('当前版本不支持停止后台命令');
-        const st = await backend.AICommandStop(String(jobId || ''));
-        bgJobCursors.set(String(jobId || ''), Number(st && st.cursor) || 0);
-        syncBgCardState(String(jobId || ''), st);
-        return st || null;
+        // 停作业与「设游标 + 回写卡片」是同一件事，实现在 ai-bg-jobs.ts（唯一写口）。
+        return bgJobs.stop(jobId);
     }
 
     // 子代理的父会话（嵌套时取中间那层，否则取根）。
@@ -2907,12 +2888,20 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         subCompacts,
         subAgents, subAgentTranscripts, subAgentRecords,
         loadAgentTranscriptFromDisk,
-        bgJobSnapshot, notifyBgListeners, bridgeStopBgJob,
+        bgJobSnapshot, bridgeStopBgJob,
         agentViewSnapshot, agentViewListeners, notifyAgentViewListeners,
-        // 后台作业表（活引用）：宿主的事件处理与对账直接读写同一份容器
-        bgJobIndexRef: () => bgJobIndex,
-        bgJobLiveRef: () => bgJobLive,
-        bgJobCursorsRef: () => bgJobCursors,
-        bgUpdateListenersRef: () => bgUpdateListeners,
+        // 后台作业的唯一写口（B25）：宿主与工具工厂只经这些方法读写，不再拿 Map 活引用。
+        // 追加 / 结算 / 对账 / 登记 / 游标 / 订阅全在 ai-bg-jobs.ts，本模块只转发。
+        registerBgJob: bgJobs.register,
+        bgJobEntryOf: bgJobs.entryOf,
+        bgJobEntries: bgJobs.entries,
+        bgJobSessionIds: bgJobs.sessionIds,
+        bgJobCursorOf: bgJobs.cursorOf,
+        setBgJobCursor: bgJobs.setCursor,
+        subscribeBgJobs: bgJobs.subscribe,
+        bgJobsAppend: bgJobs.append,
+        bgJobsFinish: bgJobs.finish,
+        bgJobsSyncCardState: bgJobs.syncCardState,
+        bgJobsReconcile: bgJobs.reconcile,
     };
 }
