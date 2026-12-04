@@ -1,13 +1,13 @@
 // ai-config-reload-race.test.mjs：配置热重读与本地保存的并发回归。
-// 直接执行 ai-panel.js 中的真实 reload 函数（依赖用最小桩注入），锁定「迟到旧快照
-// 不得覆盖新会话 / 新设置」；另以源码接线守卫确认 saveAIConfig 会使在飞读取失效。
+//
+// B43 起 reload 的实现搬进 ai/config/ai-config-boot.ts，这里直接构造模块并注入桩
+//（不再用 new Function 执行切片源码）——断言意图不变：迟到旧快照不得覆盖新会话 / 新设置。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setImmediate} from 'node:timers/promises';
-import {rememberActiveSession as realRememberActiveSession, activeIdAfterConfigReload as realActiveIdAfterConfigReload, activeSessionKey as realActiveSessionKey} from '../../src/ai/session/ai-session-scope.ts';
-
-const panel = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+import {createAIConfigBoot} from '../../src/ai/config/ai-config-boot.ts';
+import {rememberActiveSession as realRememberActiveSession, activeSessionKey as realActiveSessionKey} from '../../src/ai/session/ai-session-scope.ts';
 
 function deferred() {
     let resolve;
@@ -15,103 +15,85 @@ function deferred() {
     return {promise, resolve};
 }
 
-function reloadFunctionSource() {
-    const start = panel.indexOf('    async function reloadAIConfigFromDisk() {');
-    const end = panel.indexOf('\n    // 浮窗是独立进程', start);
-    assert.ok(start >= 0 && end > start, '找不到 reloadAIConfigFromDisk');
-    return panel.slice(start, end);
-}
-
 function createHarness(options) {
     const opts = options || {};
     const state = {
         config: opts.config,
-        readCalls: 0,
         applied: 0,
         refreshed: 0,
         writeChain: opts.writeChain || Promise.resolve(),
-        // getLocalConfig：reload 函数体在替换 config 后暴露本地值给桩（见 new Function 前导）。
-        getLocalConfig: null,
+        // 世代号与读取序号：reload 必须在正确的时点去问它们
+        readSeq: 0,
+        mutationSeq: 0,
     };
-    const deps = {
-        initialConfig: opts.config,
-        whenConfigReady: async () => {},
-        configUseDisk: () => true,
+    // 预热：让 bootstrap 走「磁盘模式关闭」的早退分支（不读盘、不应用配置），
+    // 之后再把 useDisk 恢复——否则预热会污染 readCalls / applied 的计数。
+    let warming = true;
+    const boot = createAIConfigBoot({
+        writer: {
+            useDisk: () => !warming,
+            markLoaded: () => {},
+            markLoadAt: () => {},
+            isFresh: () => false,
+            beginRead: () => ++state.readSeq,
+            isReadCurrent: (seq) => seq === state.readSeq,
+            mutationVersion: () => state.mutationSeq,
+            waitForWrites: () => state.writeChain,
+            noteReloaded: () => {},
+            setSealedBroken: () => {},
+        },
+        config: {
+            get: () => state.config,
+            replace: (next) => { state.config = next; },
+            normalize: (value) => value,
+            snapshotForSave: () => state.config,
+        },
         backend: {
-            AIConfigRead: () => {
-                state.readCalls += 1;
+            readConfig: () => {
+                state.readCalls = (state.readCalls || 0) + 1;
                 return opts.read();
             },
         },
-        normalizeAIConfig: (value) => value,
-        // normalizeAIConfig 的 dev-mock 演示配置开关（宿主 createAIPanel 作用域里的同名常量）
-        isMock: false,
-        mockEmpty: false,
-        cloneConfig: (value) => JSON.parse(JSON.stringify(value)),
-        configForSave: () => state.config,
-        applyLoadedAIConfig: () => { state.applied += 1; },
-        syncPluginAIAccounts: () => {},
-        refreshSettingsPane: () => {},
-        refreshChatSettings: () => {},
-        refreshPromptSettings: () => {},
-        renderProfileSelect: () => {},
-        updateComposerState: () => {},
-        refreshSystemPromptEstimate: () => {},
-        modelCatalog: {autoSync: async () => {}},
-        imagePolicy: {load: async () => {}},
-        adoptWorkspaceSession: () => { state.refreshed += 1; return true; },
-        refreshSessionUI: () => {},
-        windowWorkspacePath: () => 'W',
-        aiWorkspaceKey: (value) => value,
-        // 热重读写回本工作区条目：键只认绑定工作区（activeSessionKey），活动文件不参与。
-        getWorkspaceContext: () => ({workspaceFolder: 'w', activeFile: null}),
-        activeSessionKey: realActiveSessionKey,
-        // 热重读视图保留（2026-11-29）：面板正在显示的会话（viewedId）与内存会话表。
-        // activeSessionId / rememberActiveSession / activeIdAfterConfigReload 用真实现，
-        // 只把「本地 config」经 getLocalConfig 暴露给读数桩。
-        // 2026-12-03 提交 7：游标随渲染器走（chat/ai-transcript-view.ts），这里给最小端口。
-        transcriptView: {lastRenderedId: () => opts.viewedId || ''},
-        sessions: opts.sessions || [],
-        sessionList: () => opts.sessions || [],
-        activeSessionId: () => {
-            const cfg = state.getLocalConfig ? state.getLocalConfig() : state.config;
-            if (!cfg) return '';
-            const map = (cfg.activeSessionByWorkspace && typeof cfg.activeSessionByWorkspace === 'object')
-                ? cfg.activeSessionByWorkspace : {};
-            return map.w || cfg.activeSessionId || '';
+        sessions: {
+            listLoaded: () => true,
+            isOpen: () => true,
+            current: () => null,
+            list: () => opts.sessions || [],
+            // 热重读视图保留：activeSessionId 从「本地 config」现算（替换后即新值）
+            activeId: () => {
+                const cfg = state.config;
+                if (!cfg) return '';
+                const map = (cfg.activeSessionByWorkspace && typeof cfg.activeSessionByWorkspace === 'object')
+                    ? cfg.activeSessionByWorkspace : {};
+                return map.w || cfg.activeSessionId || '';
+            },
+            // 游标随渲染器走（chat/ai-transcript-view.ts），这里给最小端口
+            lastRenderedId: () => opts.viewedId || '',
+            // 写回本工作区条目：键只认绑定工作区（activeSessionKey），活动文件不参与
+            workspaceKey: () => realActiveSessionKey({workspaceFolder: 'w', activeFile: null}),
+            rememberActive: (cfg, key, id) => realRememberActiveSession(cfg, key, id),
         },
-        rememberActiveSession: realRememberActiveSession,
-        activeIdAfterConfigReload: realActiveIdAfterConfigReload,
-        initialState: state,
+        ui: {
+            applyLoaded: () => { state.applied += 1; },
+            adopt: () => { state.refreshed += 1; return true; },
+            refreshSessionUI: () => {},
+            renderMessages: () => {},
+            composer: () => {},
+            stickBottom: () => {},
+            flash: () => {},
+        },
+    });
+    const ready = boot.whenReady();
+    warming = false;
+
+    const api = {
+        ready,
+        reload: () => boot.reload(),
+        setConfig: (next) => { state.config = next; },
+        markMutation: () => { state.mutationSeq += 1; },
+        setWriteChain: (next) => { state.writeChain = next; },
+        current: () => state.config,
     };
-    const names = Object.keys(deps);
-    const api = new Function(...names, `
-        let config = initialConfig;
-        // S1：世代号 / 基线 / 写链已迁进 ai/config/ai-config-writer.ts。这里保留它们的
-        // 最小实现，测试对象仍是 reload 函数体本身——它必须在正确的时点去问这些值。
-        initialState.readSeq = 0;
-        initialState.mutationSeq = 0;
-        const cfgWriter = {
-            beginRead: () => ++initialState.readSeq,
-            isReadCurrent: (seq) => seq === initialState.readSeq,
-            mutationVersion: () => initialState.mutationSeq,
-            waitForWrites: () => initialState.writeChain,
-            useDisk: () => true,
-            isFresh: () => false,
-            // noteReloaded 只记基线；UI 刷新是 applyLoadedAIConfig 的事，别在这里重复计数
-            noteReloaded: () => {},
-            setSealedBroken: () => {},
-        };
-        initialState.getLocalConfig = () => config;
-        ${reloadFunctionSource()}
-        return {
-            reload: reloadAIConfigFromDisk,
-            setConfig: (next) => { config = next; initialState.config = next; },
-            markMutation: () => { initialState.mutationSeq += 1; },
-            setWriteChain: (next) => { initialState.writeChain = next; },
-            current: () => config,
-        };
-    `)(...names.map((name) => deps[name]));
     return {api, state};
 }
 

@@ -123,9 +123,11 @@ test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     assert.ok(panel, 'SERVICE_TARGETS 里少了 ai/ai-panel.js');
     const actual = countHostState(readFileSync(join(SRC, panel.file), 'utf8'), join(SRC, panel.file));
     // 哨兵下限，不是指标：AST 口径实测 83（S0 前 137，S0 后 113，S1–S6 后 83），
-    // B27/B28 迁走 5 个顶层状态后 countHostState 口径为 57。门槛取 50——明显低于当前值、
-    // 又不可能由真实重构达到，只防「扫描失效数出 0 或个位数」。
-    assert.ok(actual >= 50,
+    // B27/B28 迁走 5 个顶层状态后 57；B35（持久化五位）/ B39（权限动作）/ B42（空会话）/
+    // B43（配置启动的 configReady）继续迁走宿主状态后为 49。
+    // 门槛从 50 调到 40：真实重构已经到过 49，再留 50 会误伤——但仍只防「扫描失效数出 0 或个位数」，
+    // 不许为了变绿继续下调。
+    assert.ok(actual >= 40,
         'ai-panel.js 只数出 ' + actual + ' 个宿主顶层声明（期望 ≥50）：R5 的统计口径失效了'
         + '（顶层工厂函数的缩进约定变了？），修扫描，不要下调期望值。');
 });

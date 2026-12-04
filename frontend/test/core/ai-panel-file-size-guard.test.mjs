@@ -441,7 +441,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 7,922 → 7,888（2026-12-04 B42）：空会话判定 / 存量去重 / 切走即删搬进
 // session/ai-session-virgin.ts；临时会话标题常量同时收进 ai-session-scope.ts（原先两处各写一份）。
 // 7888 → 7885：顺手把常量搬走后没再收紧，这里按实际值对齐。
-const PANEL_BASELINE_LINES = 7885;
+// 7,885 → 7,802（2026-12-04 B43）：配置首次读取与热重读搬进 config/ai-config-boot.ts，
+// 九条数据风险分支（密文 / 损坏 / 首次升级 / 四道闸 / 视图保留）第一次能逐支跑。
+const PANEL_BASELINE_LINES = 7802;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
