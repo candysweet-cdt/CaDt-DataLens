@@ -53,6 +53,7 @@ import {createAISessionReload, createAISessionWatch} from './session/ai-session-
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
 import {createAISessionLifecycle} from './session/ai-session-lifecycle.ts';
+import {createAIImageView} from './chat/ai-image-view.ts';
 import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-model-actions.ts';
 import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
@@ -2040,7 +2041,7 @@ export function createAIPanel(options) {
             // 思考体渲染的三个内容增强出口（渲染器由 opts 注入，后两个是后置 const）
             renderMarkdown: (text, options) => renderMarkdown(text, options),
             enhanceAICodeBlocks: (...args) => enhanceAICodeBlocks(...args),
-            resolveAIImages: (root) => resolveAIImages(root),
+            resolveAIImages: (root) => imageViews.resolve(root),
             msgHost: () => transcriptView.msgHost(),
             resetSlash: () => { slashState.open = false; },
             // B12 上下文/状态栏：多数指向本模块之后才构造的别名，一律惰性箭头。
@@ -2727,68 +2728,22 @@ export function createAIPanel(options) {
         return chatDomain.renderThinkBody(body, message, streaming);
     }
 
-    // resolveAIImages 把 AI 消息 Markdown 里的本地图片引用换成后端读取的 data URL。
-    // 路径规则与 read_file 一致：相对路径按范围根解析；绝对路径仅完全权限；越界/失败显示占位说明。
-    function resolveAIImages(scopeEl) {
-        if (!scopeEl) return;
-        for (const img of scopeEl.querySelectorAll('img')) {
-            if (img.dataset.aiZoomable !== '1') {
-                img.dataset.aiZoomable = '1';
-                img.addEventListener('click', () => openMarkdownImage(img));
-            }
-            if (!backend.ReadImageAsDataURL) continue;
-            // data-ai-src 由 markdown-it 图片渲染钩子写入（本地路径可能被 DOMPurify 从 src 删掉）
-            const raw = img.getAttribute('data-ai-src') || img.getAttribute('src') || '';
-            if (!raw || img.dataset.aiResolved === '1') continue;
-            if (/^(https?:|data:|blob:)/i.test(raw)) continue;
-            img.dataset.aiResolved = '1';
-            let abs;
-            try {
-                abs = aiResolveScopePath(raw, currentSession());
-            } catch (e) {
-                // 越界图片：已批准读根（会话/父会话/全局）则放行展示； 渲染时机没有轮次上下文， 不弹审批。
-                // 敏感目录判定只在读取链路（resolveReadPathWithApproval）做——这里 同步拿不到 appDir，且展示放行不产生读取面，不对称可接受。
-                const session = currentSession();
-                const parent = session && session.parentSessionId ? sessionById(session.parentSessionId) : null;
-                const covered = e && e.outOfWorkspace &&
-                    (readRootCoversAny(readRootsOf(session), raw) ||
-                        (parent ? readRootCoversAny(readRootsOf(parent), raw) : false) ||
-                        readRootCoversAny(config.approvedReadRoots, raw));
-                if (!covered) {
-                    img.classList.add('ai-img-broken');
-                    img.dataset.tip = '图片无法加载：' + ((e && e.message) || e);
-                    continue;
-                }
-                abs = aiNormalizePath(raw);
-            }
-            backend.ReadImageAsDataURL(abs).then((url) => {
-                if (url) {
-                    img.src = url;
-                    img.dataset.aiLocalName = String(abs).split(/[\\/]/).pop() || '';
-                } else {
-                    img.classList.add('ai-img-broken');
-                    img.dataset.tip = '图片无法加载（格式不支持或超过 30MB）：' + abs;
-                }
-            }).catch((e) => {
-                // 文件不在原位（工作区移动、.cadt/tmp / mcp-images 被清理）时，用会话附图的耐久副本兜底显示：同一张图模型多半已
-                // read_image 附过（真源在会话 images/，加载时已水合成 data），正文引用的临时路径没了不该连累已留档的画面。
-                // 只兜「读不到」；格式/体积问题（url 为空的分支）保持诚实报错。
-                const session = currentSession();
-                const fallback = session
-                    ? aiFindAttachedImageByRef((session.messages || []).concat(session.archived || []), abs || raw)
-                    : null;
-                if (fallback) {
-                    img.src = aiImageSrc(fallback);
-                    img.dataset.aiLocalName = fallback.name || String(abs).split(/[\\/]/).pop() || '';
-                    img.dataset.tip = '原文件已不在原位（' + abs + ((e && e.message) ? '：' + e.message : '') +
-                        '），显示的是会话附图留档';
-                    return;
-                }
-                img.classList.add('ai-img-broken');
-                img.dataset.tip = '图片无法加载：' + abs + ((e && e.message) ? '（' + e.message + '）' : '');
-            });
-        }
-    }
+    // 图片局部视图（B34）：Markdown 本地图片解析 + 会话附图缩略条迁进 chat/ai-image-view.ts。
+    // 越界图片的放行闸（已批准读根：会话 / 父会话 / 全局）收在模块内——渲染时机没有轮次
+    // 上下文，不弹审批；敏感目录判定只在读取链路做。
+    const imageViews = createAIImageView({
+        backend,
+        resolvePath: (value, session) => aiResolveScopePath(value, session),
+        sessions: {
+            current: () => currentSession(),
+            byId: (id) => sessionById(id),
+        },
+        readRootCovers: (roots, raw) => readRootCoversAny(roots, raw),
+        readRootsOf: (session) => readRootsOf(session),
+        approvedReadRoots: () => config.approvedReadRoots,
+        openMarkdownImage: (img) => openMarkdownImage(img),
+        showPreview: (image) => showImagePreview(image),
+    });
 
     // ---------- 文件引用链接 ----------
     // 执行体在 tools/ai-file-ref-enhance.ts（AP-17g 拆出）：形状判定 → 取根解析 →
@@ -2827,34 +2782,10 @@ export function createAIPanel(options) {
     const openMarkdownImage = (...args) => imagePreviewMod.openMarkdownImage(...args);
     const closeHostLightbox = (...args) => imagePreviewMod.closeHostLightbox(...args);
 
-    function buildImageStrip(images, stripClass, imgClass) {
-        if (!Array.isArray(images) || !images.length) return null;
-        const strip = document.createElement('div');
-        strip.className = stripClass;
-        for (const image of images) {
-            if (!image.data) {
-                if (!image.logFile) continue;
-                const missing = document.createElement('div');
-                missing.className = 'ai-user-image-missing';
-                missing.textContent = '图片已归档';
-                strip.appendChild(missing);
-                continue;
-            }
-            const img = document.createElement('img');
-            img.className = imgClass;
-            img.src = aiImageSrc(image);
-            img.alt = image.name || '图片';
-            img.loading = 'lazy';
-            img.addEventListener('click', () => showImagePreview(image));
-            strip.appendChild(img);
-        }
-        return strip.childNodes.length ? strip : null;
-    }
-
     // 用户消息的三类附件渲染（AP-17c 拆到 chat/ai-message-attachments.ts）：
     // 图片条 / 视频 chip / 文本附件卡，宿主只注入缩略图条与只读预览两个入口。
     const messageAttachMod = createAIMessageAttachments({
-        buildImageStrip: (images, stripClass, imgClass) => buildImageStrip(images, stripClass, imgClass),
+        buildImageStrip: (images, stripClass, imgClass) => imageViews.strip(images, stripClass, imgClass),
         openAttachmentDoc: (item) => openAttachmentDoc(item),
     });
     const appendUserImages = (...args) => messageAttachMod.appendUserImages(...args);
@@ -2891,7 +2822,7 @@ export function createAIPanel(options) {
     // 缓存都在模块里，三份内存态随模块走（宿主不读也不清）。
     const appMessageRenderMod = createAIAppMessageRender({
         appendUserVideos: (container, videos) => appendUserVideos(container, videos),
-        buildImageStrip: (images, stripClass, imgClass) => buildImageStrip(images, stripClass, imgClass),
+        buildImageStrip: (images, stripClass, imgClass) => imageViews.strip(images, stripClass, imgClass),
         renderMarkdown: (text) => renderMarkdown(text),
     });
     const renderAppMessage = (...args) => appMessageRenderMod.renderAppMessage(...args);
@@ -8035,7 +7966,7 @@ async function requestApproval(session, toolMessage, info) {
             submitText, streamOf, updateScopeUI,
             addCommandApprovalRule, appendActions,
             renderPatchApprovalBody, renderPendingApprovalPlaceholder, renderThinkBody,
-            aiThinkKey, aiThinkLabel, resolveAIImages, enhanceAIFileRefs, toggleThink,
+            aiThinkKey, aiThinkLabel, resolveAIImages: (root) => imageViews.resolve(root), enhanceAIFileRefs, toggleThink,
             toolArgsSummary, toolStateText, approvalTraceNote, renderMessageQueue,
             readOptionalText, computeLineDiff, thinkFoldState,
             // 宿主 let：setter 写回，工厂不存副本

@@ -415,7 +415,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // （候选池谓词与「最近活动」排序收口在模块内）；metasDiffer 改为 merge 模块的纯函数。
 // 8,713 → 8,570（2026-12-04 B33）：会话生命周期六动作（改名/置顶/归档/删除/分组内新建/分支）
 // 迁进 session/ai-session-lifecycle.ts。删会话的九项连带清理收口成 cleanup 端口组。
-const PANEL_BASELINE_LINES = 8570;
+// 8,570 → 8,501（2026-12-04 B34）：Markdown 本地图片解析 + 会话附图缩略条迁进
+// chat/ai-image-view.ts。越界放行闸（已批准读根）与「原文件不在原位时用附图留档兜底」
+// 两条语义都在模块内收口。
+const PANEL_BASELINE_LINES = 8501;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
