@@ -424,7 +424,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // agent/ai-init-agents-md.ts（可测缝；面板不再自带模板与 diff 统计）。
 // 8,302 → 8,229（2026-12-04 M5 注释治理第一批）：只压「批次号 + 搬去哪个文件」这类
 // 历史叙事，保留约束 / 原因 / 事故结论；代码投影逐行比对一致，单独记账。
-const PANEL_BASELINE_LINES = 8229;
+// 8,229 → 8,203（2026-12-04 M5 第二批 + 死包装）：把两行注释并一行（不删内容），
+// 并删掉零调用的 renderSessionOf 宿主包装（视图方法本身仍在 transcriptView）。
+const PANEL_BASELINE_LINES = 8203;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -609,7 +611,8 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['enhanceAIFileRefs', 'fileRefEnhanceMod.enhanceAIFileRefs('],
         ['exportSession', 'sessionExportMod.exportSession('],
         ['msgHost', 'transcriptView.msgHost('],
-        ['renderSessionOf', 'transcriptView.renderSessionOf('],
+        // renderSessionOf 的宿主包装已删（2026-12-04）：面板侧零调用点，视图本身的
+        // transcriptView.renderSessionOf 仍由 ai-transcript-view 的测试直接覆盖。
         ['renderMessages', 'transcriptView.renderMessages('],
         ['renderSideChatInto', 'transcriptView.renderSideChatInto('],
         ['registerPendingApproval', 'pendingRegistry.hold('],
