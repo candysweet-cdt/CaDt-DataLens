@@ -11,6 +11,8 @@ import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from './ai-
 import {planApprovalKey} from './ai-plan-approval.ts';
 import {planAwaitingUserReply} from '../core/ai-plan-file.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 // 队列条目 → startSessionTurn 的附件载荷：分组本体在 ai-quote.js 的 groupAttachmentsForTurn
 // （手动发送 / 排队冲刷 / 原地编辑三条路共用）。保留这个导出名给测试桩与旧调用方。
@@ -110,14 +112,33 @@ function copyQueueItem(item: any) {
 // 纯队列模型（无 DOM / 无 flash 依赖）：单一队列 + delivery 车道（'queue' | 'steer'）。
 // 单一队列是为了将来跨端整体同步：item 自带 delivery，合并按 id 去重即可。
 /**
+ * 队列条目：形状真源就是 `persistSafeItem`（内存条目与快照条目同形，只是快照剔掉媒体附件）。
+ * 用 `ReturnType` 取而不是手写第二份——加字段时两处不会漂移。
+ */
+export type QueueItem = ReturnType<typeof persistSafeItem>;
+
+/**
+ * 输入区捕获到的待发消息（composer 的 `captureComposerMessage` 产物，也是 `enqueue` 的入参）。
+ * 队列模型会补 id / ts / seq 并归一 delivery。
+ */
+export type ComposerMessagePayload = {
+    sessionId: string;
+    text: string;
+    attachments: unknown[];
+    /** 车道：`'steer'` = 插话（下一个工具边界注入），缺省按排队。 */
+    delivery?: 'queue' | 'steer';
+    roundId?: string;
+};
+
+/**
  * createQueueModel 的依赖。
  *
- * **类型由本模块内实际的 `options.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * 纯模型不认识会话与等待者：`onChange` 是唯一的对外出口（入队后通知，宿主用它唤醒
+ * wait_agent 的调用方），所以这里只有一个键、一个形状。
  */
 export type QueueModelDeps = {
-    onChange: (...args: any[]) => any;
+    /** 条目入队（含 enqueueFront）后的通知钩子。 */
+    onChange: (item: QueueItem) => void;
 };
 
 export function createQueueModel(options: QueueModelDeps) {
@@ -292,40 +313,71 @@ export function createQueueModel(options: QueueModelDeps) {
 /**
  * createAIMessageQueue 的依赖。
  *
- * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
+ * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
+ * - 横切概念取 S0 类型（`el` → `AIDomRefs`、`flash` → `AIFlash`、`currentSession` →
+ *   `SessionLike`）；
+ * - **可缺省的能力显式写成 `X | null`**：起轮内核 / 会话查询 / 未读标记 / 失败文案在测试桩里
+ *   可能不注入（代码里都有 `typeof … === 'function'` 的降级分支），把降级写进类型比留 `any` 诚实；
+ * - 参数确实是宿主的任意内建对象（起轮结果 / 计划对象 / 附件）时写 `unknown`，
+ *   由消费处自己收窄——`any` 会让拼错字段名一路静默到运行时。
  */
 export type AIMessageQueueDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    captureComposerMessage: (...args: any[]) => any;
-    compactOf: (...args: any[]) => any;
+    /** 输入区捕获；null = 输入区没内容（只带附件不算，由 composer 判定）。 */
+    captureComposerMessage: () => ComposerMessagePayload | null;
+    /** 会话 id → 压缩中的 oneShot（null = 没在压缩）；只喂忙探针。 */
+    compactOf: (sessionId: unknown) => unknown;
     /** 该会话是否有未结算的提问（存在性判断：队列只需要知道输入区是否被接管）。 */
     hasPendingAsk: (sessionId: string) => boolean;
-    currentQueueItems: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    describeTurnFailure: (...args: any[]) => any;
-    editQueuedMessage: (...args: any[]) => any;
-    el: any;
-    flash: (...args: any[]) => any;
-    getAttachments: (...args: any[]) => any;
-    getDismissedPlanApproval: (...args: any[]) => any;
-    getStream: (...args: any[]) => any;
-    handleSlashText: (...args: any[]) => any;
-    inboxWaiters: any;
-    notifyFailure: (...args: any[]) => any;
-    onQueueOverBudget: (...args: any[]) => any;
-    planApprovalMessage: (...args: any[]) => any;
-    positionOverlays: (...args: any[]) => any;
-    sessionById: (...args: any[]) => any;
-    setDismissedPlanApproval: (...args: any[]) => any;
-    setSessionUnread: (...args: any[]) => any;
-    startSessionTurn: (...args: any[]) => any;
-    stopGeneration: (...args: any[]) => any;
-    streams: Map<any, any>;
-    syncStreamView: (...args: any[]) => any;
-    videoSteerAllowed: (...args: any[]) => any;
+    /** 该会话的排队项（队列顺序）。 */
+    currentQueueItems: () => QueueItem[];
+    /** 面板当前会话；无当前会话时为 null。 */
+    currentSession: () => SessionLike | null;
+    /** 起轮失败的文案（与手动发送同一张表，queued 语境的措辞由宿主负责）。 */
+    describeTurnFailure: (result: unknown, session: SessionLike | null) => string;
+    /** 取回排队项到输入区编辑。 */
+    editQueuedMessage: (item: QueueItem) => void;
+    el: AIDomRefs;
+    flash: AIFlash;
+    /** 输入区已附加的附件（判「有内容可排」：文字或附件任一）。 */
+    getAttachments: () => unknown[];
+    /** 被「继续规划」忽略掉的计划 key。 */
+    getDismissedPlanApproval: () => string;
+    /** 当前查看会话的流（本模块只读 sessionId / roundId / stopped / finished 四个标记）。 */
+    getStream: () => {sessionId?: string; roundId?: string; stopped?: boolean; finished?: boolean} | null;
+    /** 输入框内容交给斜杠命令域处理；返回是否被当成命令吃掉。 */
+    handleSlashText: (text: string) => unknown;
+    /** 信箱等待者（wait_agent 的调用方）：只在插话入队时被唤醒，排队消息不打扰等待。 */
+    inboxWaiters: {notify: (sessionId: string, source: string) => void} | null;
+    /** 失败提醒（状态栏 + 系统通知）：排队消息没发出去时用户必须看得见。 */
+    notifyFailure: (title: string, body: string, opts: {key: string; kind: string; sessionId: string}) => void;
+    /** 内核预检拦下（over_budget）时的兜底钩子（宿主触发一次自动压缩）。 */
+    onQueueOverBudget: ((session: SessionLike) => void) | null;
+    /** 该会话待批准的计划（没有则 null；判定本体在 chat/ai-plan-approval）。 */
+    planApprovalMessage: (session: SessionLike) => unknown;
+    /** 浮层重定位（队列高度变化后要重算锚点）。 */
+    positionOverlays: () => void;
+    /** 按 id 查会话（后台会话冲刷用）；未注入时退回 currentSession。 */
+    sessionById: ((sessionId: string) => SessionLike | null) | null;
+    setDismissedPlanApproval: (key: string) => void;
+    /** 会话未读标记（内容仍留在队列，不能让用户漏掉）。 */
+    setSessionUnread: ((session: SessionLike, kind: 'done' | 'error') => void) | null;
+    /** 会话级起轮内核（所有会话同一条路径）；未注入时「不发送、留队」。 */
+    startSessionTurn: ((
+        session: SessionLike,
+        text: string,
+        opts: {attachments: unknown; allowPendingEdit: boolean; truncateAt: null; preserveScroll: boolean},
+    ) => Promise<{ok?: boolean; reason?: string; error?: string} | null>) | null;
+    /** 停当前流的生成。 */
+    stopGeneration: (stream?: unknown, byUser?: boolean) => unknown;
+    /** 会话 id → 在跑的流（`has` 判忙，`.get` 取流）。 */
+    streams: Map<string, unknown>;
+    /** 当前查看会话的流镜像（刷新队列壳时先同步一次）。 */
+    syncStreamView: () => unknown;
+    /** 视频 steer 的协议门禁（与正常发送同源：模型条目未勾选视频输入时不许插话）。 */
+    videoSteerAllowed: (session: SessionLike) => boolean;
 };
 
 export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
