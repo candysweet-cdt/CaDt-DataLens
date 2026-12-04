@@ -431,7 +431,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 改档不通知 UI」这条不变量的成本；下一批把权限簇 UI 搬进模块时回收。
 // 8,216 → 8,163（2026-12-04 B38）：权限胶囊 / 计划开关 / 桌面提示的渲染搬进
 // session/ai-session-permission-view.ts（单一 refresh 入口），B37 的 +13 已赚回。
-const PANEL_BASELINE_LINES = 8163;
+// 8,163 → 8,023（2026-12-04 B39）：同一簇的动作半（二次确认 / 可用性三态 / 计划切换 /
+// 每档提示只弹一次的记忆）搬进 session/ai-session-permission-actions.ts，宿主只留 9 个
+// 提升转发与端口接线；权限簇至此拆完（B37 写口 + B38 渲染 + B39 动作）。
+const PANEL_BASELINE_LINES = 8023;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

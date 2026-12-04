@@ -17,6 +17,8 @@ const messageRenderSrc = readFileSync(fileURLToPath(new URL('../../src/ai/chat/a
 
 // 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
 const navSrc = readFileSync(fileURLToPath(new URL('../../src/ai/session/ai-session-navigation.ts', import.meta.url)), 'utf8');
+// B39：setPlanMode 的判定与刷新次序搬进 session/ai-session-permission-actions.ts
+const permissionActionsSrc = readFileSync(fileURLToPath(new URL('../../src/ai/session/ai-session-permission-actions.ts', import.meta.url)), 'utf8');
 
 /** 取导航模块里 runSwitch 的函数体：switchTo 只取世代，提交逻辑全在这里。 */
 function navBody() {
@@ -34,6 +36,15 @@ function fnBody(name) {
     assert.ok(start >= 0, 'ai-panel.js 缺少 function ' + name + '(');
     const next = src.slice(start + marker.length).search(/\n    (?:async )?function /);
     return next < 0 ? src.slice(start) : src.slice(start, start + marker.length + next + 1);
+}
+
+/** 模块里 4 空格缩进的兄弟函数切片（与 fnBody 同口径，只是文件不同）。 */
+function sliceModuleFn(text, name) {
+    const marker = 'function ' + name + '(';
+    const start = text.indexOf(marker);
+    assert.ok(start >= 0, 'ai-session-permission-actions.ts 缺少 function ' + name + '(');
+    const next = text.slice(start + marker.length).search(/\n    (?:async )?function /);
+    return next < 0 ? text.slice(start) : text.slice(start, start + marker.length + next + 1);
 }
 
 // 统一入口必须覆盖全部会话级 chrome——以后给面板加新的会话级芯片时，这里的清单要同步补
@@ -86,14 +97,15 @@ test('plan_mode 工具按 ctx.session 切换，后台会话不刷新面板 UI', 
         'plan_mode 工具必须把 ctx.session 作为目标会话传给 setPlanMode');
     assert.ok(/function setPlanMode\(on, announce, force, target\)/.test(src),
         'setPlanMode 必须接受目标会话参数');
-    const body = fnBody('setPlanMode');
+    const body = sliceModuleFn(permissionActionsSrc, 'setPlanMode');
     assert.ok(body.includes('const isViewed = session === viewed'),
         'setPlanMode 要区分「目标会话」与「面板当前查看的会话」');
-    assert.ok(body.includes('isSessionBusy(session.id)'),
+    // B39：判定与刷新都经端口（deps.sessions.isBusy / deps.ui.*），语义不变
+    assert.ok(body.includes('deps.sessions.isBusy(session.id)'),
         '生成中判定要按目标会话的流，不能用面板镜像 stream');
     const earlyReturn = body.indexOf('if (!isViewed) return true;');
     assert.ok(earlyReturn > 0, '非当前会话改状态后必须早退，不刷面板 UI');
-    for (const call of ['updateScopeUI()', 'updateSendState()', 'renderMessages(', 'renderMessageQueue()']) {
+    for (const call of ['deps.view.refreshScope()', 'deps.ui.sendState()', 'deps.ui.renderMessages(', 'deps.ui.renderMessageQueue()']) {
         const at = body.indexOf(call);
         assert.ok(at > earlyReturn, call + ' 必须排在「非当前会话早退」之后（后台会话不许改前台 UI）');
     }

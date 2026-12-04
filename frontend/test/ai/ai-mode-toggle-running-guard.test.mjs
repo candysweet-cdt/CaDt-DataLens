@@ -16,6 +16,8 @@ const menus = read('../../src/ai/settings/ai-settings-menus.ts');
 // B17：syncModeTogglesRunning / setStreamingUI 函数体迁进 compose/turn-factory.ts
 const turn = read('../../src/ai/compose/turn-factory.ts');
 const worktree = read('../../src/ai/tools/ai-worktree.ts');
+// B39：setPlanMode 的函数体搬进 session/ai-session-permission-actions.ts（主文件只剩转发）
+const permissionActions = read('../../src/ai/session/ai-session-permission-actions.ts');
 const css = readAllStyles();
 
 function sliceFunction(source, marker) {
@@ -62,7 +64,7 @@ test('权限菜单「计划模式」「隔离工作区」两项运行中 disable
 });
 
 test('底层 AI 路径不受影响：force / allowRunning 两个绕过开关仍在', () => {
-    const setPlan = sliceFunction(panel, 'function setPlanMode(on, announce, force, target) {');
+    const setPlan = sliceFunction(permissionActions, 'function setPlanMode(');
     assert.match(setPlan, /force !== true/, 'AI 工具仍可用 force 切计划模式');
     const createForSession = sliceFunction(worktree, 'async function createForSession(');
     assert.match(createForSession, /opts && opts\.allowRunning/, 'AI 工具仍可用 allowRunning 建隔离区');

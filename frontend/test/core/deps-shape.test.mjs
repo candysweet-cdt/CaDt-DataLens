@@ -120,6 +120,12 @@ const BASELINES = {
     // B38：权限胶囊 / 计划开关 / 桌面提示的渲染。4 个分组端口（节点表 / DOM 能力 / 会话查询 /
     // 桌面只读判定）；渲染回调 0——它就是渲染器本身，不再回调宿主去画别的东西。
     'session/ai-session-permission-view.ts': {keys: 4, render: 0, sibling: 0},
+    // B39：权限档 / 计划模式 / 桌面控制的**动作半**。8 个分组端口（会话查询 / 唯一写口 /
+    // 桌面状态与释放 / 渲染刷新 / 对话框 / 反馈与视图 / 落盘 / 广播）。渲染回调 0——刷新出口
+    // 收在 view 与 ui 两组里，模块自己不碰 DOM（对话框节点由 dialog.node 造）；兄弟域 0。
+    // 键数停在 8 是因为它把「点完之后发生什么」整段收进来：二次确认、可用性三态、
+    // 提示只弹一次的记忆都成了自持逻辑，不是把闭包换个位置。
+    'session/ai-session-permission-actions.ts': {keys: 8, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

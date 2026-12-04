@@ -100,8 +100,13 @@ test('接线：面板构造并订阅写口，自己的两处写入带 panel 来�
     assert.match(panel, /createAISessionPermission\(\{persist: \(\) => persistSessions\(\)\}\)/);
     assert.match(panel, /permissionState\.onChange\(/, '面板必须订阅跨模块改档');
     assert.match(panel, /change\.origin === 'panel'/, '面板自己的写入已同步刷新，订阅里要跳过');
-    assert.match(panel, /permissionState\.setScope\(session, scope, 'panel'\)/);
-    assert.match(panel, /permissionState\.setPlanMode\(session, on, 'panel'\)/);
+    // B39：面板自己的两处写入改由端口透传（动作体搬进模块），字面量 'panel' 落到模块里——
+    // 两处都要钉住，否则「来源」会悄悄退成 external。
+    assert.match(panel, /setScope: \(session, scope, origin\) => permissionState\.setScope\(session, scope, origin\)/);
+    assert.match(panel, /setPlanMode: \(session, on, origin\) => permissionState\.setPlanMode\(session, on, origin\)/);
+    const actions = read('../../../src/ai/session/ai-session-permission-actions.ts');
+    assert.match(actions, /deps\.permission\.setScope\(session, scope, 'panel'\)/);
+    assert.match(actions, /deps\.permission\.setPlanMode\(session, on, 'panel'\)/);
 });
 
 test('接线：定时任务与后台新建不再直接写 session.scope', () => {

@@ -1,0 +1,325 @@
+// 权限档 / 计划模式 / 桌面控制的**动作半**（B39）。
+//
+// 渲染半在 ai-session-permission-view.ts，唯一写口在 ai-session-permission.ts；这里补上
+// 中间那层「点了之后发生什么」：二次确认、可用性闸、提示只弹一次的记忆、后台会话只落盘
+// 不刷前台 UI。它自持唯一一份状态（editHintShown），因此不是把闭包换个位置。
+//
+// 三个约束写在代码里而不是散在宿主：
+//   1. 一律改「内存里的真身」（sessionById 取活对象）——工具 ctx 与 currentSession() 可能给副本；
+//   2. 开启桌面控制要二次确认，关闭不要（点关闭就是明确意图）；
+//   3. 后台会话改计划模式只落盘，切回去时由 syncActiveSessionUI 统一刷新。
+//
+// DESKTOP_AVAILABILITY / desktopAvailabilitySummary 是纯常量与纯格式化函数，直接 import；
+// 其余全部经端口注入，DOM 与队列、流的真身都留在宿主。
+
+import {AI_SCOPES, aiScopeOf} from '../core/ai-constants.ts';
+import {DESKTOP_AVAILABILITY, desktopAvailabilitySummary} from '../tools/ai-desktop-control.ts';
+
+export type AISessionPermissionActionsDeps = {
+    /** 会话查询：当前查看的、按 id 取活对象、档位与根的只读判定、忙判定。 */
+    sessions: {
+        current: () => any;
+        byId: (id: string) => any;
+        scopeRoot: (session: any) => string;
+        isBusy: (id: string) => boolean;
+    };
+    /** 唯一写口（ai-session-permission.ts）：写 + 落盘 + 通知。 */
+    permission: {
+        setScope: (session: any, scope: string, origin: string) => boolean;
+        setPlanMode: (session: any, on: boolean, origin: string) => boolean;
+    };
+    /** 桌面控制的只读状态与释放动作。 */
+    desktop: {
+        enabledOn: (session: any) => boolean;
+        installedCount: () => number;
+        availability: () => any;
+        refreshAvailability: () => Promise<any>;
+        exit: (session: any) => any;
+        /** 重启桌面 server 释放上游键盘钩子；不可用（未注入后端）时返回 null。 */
+        restartServer: () => Promise<any> | null;
+    };
+    /** 渲染半的刷新出口（胶囊 / 计划开关 / 桌面提示）。 */
+    view: {
+        refreshScope: () => void;
+        syncDesktop: () => void;
+    };
+    /** 对话框基建：节点 / 按钮 / 开关 / 权限框外观。 */
+    dialog: {
+        node: (tag: string, className?: string, text?: string) => any;
+        button: (label: string, className: string, onClick: () => void) => any;
+        open: (title: string, nodes: any[], buttons: any[], options?: any) => void;
+        close: () => void;
+        decorate: (title: string) => void;
+        icon: (name: string, size?: number) => string;
+    };
+    /** 反馈与视图刷新。 */
+    ui: {
+        flash: (text: string, isError?: boolean) => void;
+        note: (text: string, isError?: boolean) => void;
+        sendState: () => void;
+        renderMessages: (keepScroll?: boolean) => void;
+        renderMessageQueue: () => void;
+        streaming: () => boolean;
+        syncStreamView: () => void;
+        focusInput: () => void;
+        submit: (text: string) => any;
+    };
+    persist: {
+        sessions: () => void;
+    };
+    /** 跨窗广播（desktop-grant-changed）；宿主决定走哪个频道。 */
+    broadcast: {
+        desktopState: (session: any) => void;
+    };
+};
+
+export type AISessionPermissionActions = {
+    setDesktopControlEnabled: (session: any, enabled: boolean, options?: any) => boolean;
+    toggleDesktopControlForCurrent: () => void;
+    releaseDesktopControl: (session: any) => any;
+    confirmDesktopControl: (onConfirm: () => void, options?: any) => void;
+    confirmFullPermission: (onConfirm: () => void, options?: any) => void;
+    setScope: (scope: string) => void;
+    setPlanMode: (on: boolean, announce?: boolean, force?: boolean, target?: any) => boolean;
+    togglePlanMode: () => void;
+    handlePlanCommand: (arg: string) => void;
+};
+
+export function createAISessionPermissionActions(deps: AISessionPermissionActionsDeps): AISessionPermissionActions {
+    // 提示只弹一次（按会话 + 档位记）。自持状态：宿主换人后不必重新解释「这条提示弹过没」。
+    const hintShown = new Set<string>();
+
+    // 权限框共用外观：标题图标 + 类名。内容与按钮由下面两个 confirm 各自拼。
+    function shell(title: string): void {
+        deps.dialog.decorate(title);
+    }
+
+    function applyScope(scope: string): void {
+        const session = deps.sessions.current();
+        if (!session) return;
+        deps.permission.setScope(session, scope, 'panel');
+        deps.view.refreshScope();
+        deps.ui.sendState();
+        // 除完全权限外都要有根：没有工作区范围时工具无处落地
+        if (scope !== 'full' && !deps.sessions.scopeRoot(session)) {
+            deps.ui.note('当前没有工作区范围：请先打开文件或文件夹，工具才能执行。', true);
+        }
+        if (scope === 'edit' && !hintShown.has(session.id)) {
+            hintShown.add(session.id);
+            deps.ui.flash('已切换为「每次询问」：AI 写文件前会显示 diff、执行命令前会请求确认');
+        }
+        if (scope === 'auto' && !hintShown.has('auto-' + session.id)) {
+            hintShown.add('auto-' + session.id);
+            deps.ui.flash('已启用「自动审批」：工作区写操作自动应用，低风险命令自动执行，风险操作仍会询问');
+        }
+        if (scope === 'full' && !hintShown.has('full-' + session.id)) {
+            hintShown.add('full-' + session.id);
+            deps.ui.flash('已启用「完全权限」：写操作与终端命令不再审批，且可访问工作区外路径');
+        }
+    }
+
+    // 完全权限确认框：会话级切换与设置页「新会话默认权限」共用同一份文案与外观。
+    // options.title / intro / note 可覆盖文案（设置页用自己的措辞），top=true 挂 body 盖在设置窗之上。
+    function confirmFullPermission(onConfirm: () => void, options?: any): void {
+        const opts = options || {};
+        const title = opts.title || '允许 AI 使用完全权限？';
+        const intro = deps.dialog.node('div', 'ai-perm-intro',
+            opts.intro || '开启后，AI 可以在当前设备上直接执行高权限操作，包括文件处理、命令执行和联网访问。主要范围包括：');
+        const list = deps.dialog.node('div', 'ai-perm-list');
+        const rows = [
+            {icon: 'folder', title: '文件和文件夹', desc: '查看、新建、更新、上传或移除设备上的文件与文件夹'},
+            {icon: 'terminal', title: '终端命令', desc: '执行终端命令、安装依赖，并调整必要的系统配置'},
+            {icon: 'globe', title: '互联网和已连接的应用', desc: '打开网页、传输数据，并调用用户已启用的插件或连接应用'},
+        ];
+        for (const item of rows) {
+            const row = deps.dialog.node('div', 'ai-perm-row');
+            const icon = deps.dialog.node('span', 'ai-perm-row-icon');
+            icon.innerHTML = deps.dialog.icon(item.icon, 18);
+            const text = deps.dialog.node('div', 'ai-perm-row-text');
+            text.append(
+                deps.dialog.node('div', 'ai-perm-row-title', item.title),
+                deps.dialog.node('div', 'ai-perm-row-desc', item.desc),
+            );
+            row.append(icon, text);
+            list.appendChild(row);
+        }
+        const note = deps.dialog.node('div', 'ai-perm-note',
+            opts.note || '请只在信任当前任务和上下文时开启；该权限可能增加敏感数据暴露、误操作或提示注入风险，可随时关闭。');
+        const cancel = deps.dialog.button('取消', 'dlg-btn', deps.dialog.close);
+        const enable = deps.dialog.button('确认', 'dlg-btn danger', () => {
+            deps.dialog.close();
+            onConfirm();
+        });
+        deps.dialog.open(title, [intro, list, note], [cancel, enable], opts.top ? {top: true} : undefined);
+        shell(title);
+    }
+
+    // 桌面控制确认框：与完全权限同一套外观（同一批 .ai-perm-* 类），内容按桌面能力重写。
+    function confirmDesktopControl(onConfirm: () => void, options?: any): void {
+        const o = options || {};
+        const title = o.title || '允许 AI 控制你的电脑？';
+        const intro = deps.dialog.node('div', 'ai-perm-intro',
+            '开启后，本会话的 AI 可以驱动 Windows 桌面上的其他应用（第三方原生窗口）。');
+        const list = deps.dialog.node('div', 'ai-perm-list');
+        const rows = [
+            {icon: 'eye', title: '读取界面', desc: '读取窗口的控件树（名称、结构、状态），用于定位按钮与输入框'},
+            {icon: 'cursor', title: '鼠标与键盘', desc: '在你指定的窗口里点击、输入文字、滚动页面'},
+            {icon: 'keyboard', title: '剪贴板与快捷键', desc: '读写剪贴板内容，发送组合键'},
+        ];
+        for (const item of rows) {
+            const row = deps.dialog.node('div', 'ai-perm-row');
+            const icon = deps.dialog.node('span', 'ai-perm-row-icon');
+            icon.innerHTML = deps.dialog.icon(item.icon, 18);
+            const text = deps.dialog.node('div', 'ai-perm-row-text');
+            text.append(
+                deps.dialog.node('div', 'ai-perm-row-title', item.title),
+                deps.dialog.node('div', 'ai-perm-row-desc', item.desc),
+            );
+            row.append(icon, text);
+            list.appendChild(row);
+        }
+        const note = deps.dialog.node('div', 'ai-perm-note',
+            '只在需要操作其他应用时开启。AI 真正动手前还要进入「控制模式」，此时面板顶部会显示跑马灯，'
+            + '你随时可以点它立即收回；10 秒内有你的键鼠输入时，AI 的操作会短暂让位给你。');
+        const cancel = deps.dialog.button('取消', 'dlg-btn', deps.dialog.close);
+        const enable = deps.dialog.button('确认', 'dlg-btn danger', () => {
+            deps.dialog.close();
+            onConfirm();
+        });
+        deps.dialog.open(title, [intro, list, note], [cancel, enable], o.top ? {top: true} : undefined);
+        shell(title);
+    }
+
+    // 退出控制模式：先清状态，再强制重启桌面 server。只清状态不够——上游低级键鼠钩子活在
+    // server 进程里，重启进程是唯一能让用户键盘立刻恢复的手段（不必关掉整个应用）。
+    function releaseDesktopControl(session: any): any {
+        const result = deps.desktop.exit(session);
+        if (result && result.wasActive) {
+            const restart = deps.desktop.restartServer();
+            // 尽力而为：server 已停 / 未启用时重启会失败，此时本就没有钩子需要释放
+            if (restart) Promise.resolve(restart).catch(() => {});
+        }
+        return result;
+    }
+
+    // 用户手动启停（权限面板 / 标题胶囊共用）：开启要二次确认，关闭不弹。
+    function setDesktopControlEnabled(session: any, enabled: boolean, options?: any): boolean {
+        if (!session) return false;
+        // 一律改「内存里的真身」（currentSession() / 工具 ctx 拿到的可能是副本）
+        const target = deps.sessions.byId(session.id) || session;
+        const opts2 = options || {};
+        if (!enabled) {
+            const had = deps.desktop.enabledOn(target);
+            target.desktopEnabled = false;
+            releaseDesktopControl(target); // 退出控制模式 + 重启 server 释放上游键盘钩子
+            deps.persist.sessions();
+            deps.broadcast.desktopState(target);
+            deps.view.syncDesktop();
+            deps.view.refreshScope();
+            if (had && opts2.announce !== false) deps.ui.flash('已关闭本会话的桌面控制');
+            return true;
+        }
+        if (deps.desktop.enabledOn(target)) return true;
+        // 装了但没连上（启动失败 / 启动中 / 未启用）也挡住：此刻授权也进不了控制模式。
+        // 文案按真因给短句，别一律说「尚未安装」——那会把用户引到一个不存在的安装按钮上。
+        const avail = deps.desktop.availability();
+        if (avail && avail.kind !== DESKTOP_AVAILABILITY.READY) {
+            deps.ui.flash(desktopAvailabilitySummary(avail) || '桌面控制当前不可用：请先到 应用页面 → 外部工具 → 桌面控制 检查', true);
+            void deps.desktop.refreshAvailability(); // 顺手刷新：下次点击看到的是最新状态
+            return false;
+        }
+        if (!avail && !deps.desktop.installedCount()) {
+            deps.ui.flash('桌面控制尚未安装：请到 应用页面 → 外部工具 → 桌面控制 打开「启用桌面控制」开关（打开即安装）', true);
+            void deps.desktop.refreshAvailability();
+            return false;
+        }
+        const apply = () => {
+            target.desktopEnabled = true;
+            deps.persist.sessions();
+            deps.broadcast.desktopState(target);
+            deps.view.syncDesktop();
+            deps.view.refreshScope();
+            deps.ui.flash('已为本会话启用桌面控制：AI 进入控制模式时，面板顶部会显示「AI 正在控制你的电脑」');
+        };
+        if (opts2.skipConfirm) {
+            apply();
+            return true;
+        }
+        confirmDesktopControl(apply);
+        return true;
+    }
+
+    function toggleDesktopControlForCurrent(): void {
+        const session = deps.sessions.current();
+        if (!session) return;
+        setDesktopControlEnabled(session, !deps.desktop.enabledOn(session));
+    }
+
+    function setScope(scope: string): void {
+        if (!AI_SCOPES.includes(scope)) return;
+        const session = deps.sessions.current();
+        if (!session) return;
+        if (scope === 'full') {
+            if (aiScopeOf(session) === 'full') return;
+            confirmFullPermission(() => applyScope('full'));
+            return;
+        }
+        applyScope(scope);
+    }
+
+    // target：要改的会话。省略 = 面板当前查看的会话（按钮 / 斜杠命令）。plan_mode 工具必须显式传
+    // ctx.session——后台会话调它时面板当前会话往往是另一条，按 currentSession() 改会开到别人头上。
+    function setPlanMode(on: boolean, announce?: boolean, force?: boolean, target?: any): boolean {
+        const viewed = deps.sessions.current();
+        const session = target || viewed;
+        if (!session) return false;
+        const isViewed = session === viewed;
+        if (isViewed) deps.ui.syncStreamView();
+        // 「生成中」按目标会话自己的流判定，不用面板镜像：后台会话切换不该看前台的脸
+        if (deps.sessions.isBusy(session.id) && force !== true) {
+            if (announce !== false) deps.ui.flash('生成中不能切换计划模式', true);
+            return false;
+        }
+        deps.permission.setPlanMode(session, on, 'panel');
+        // 面板 UI（权限 pill / 计划开关 / 消息区）只反映当前查看的会话：
+        // 后台会话改自己的状态时只落盘，切回去时 syncActiveSessionUI → updateScopeUI 自会刷新。
+        if (!isViewed) return true;
+        deps.view.refreshScope();
+        deps.ui.sendState();
+        if (!deps.ui.streaming()) deps.ui.renderMessages(true);
+        deps.ui.renderMessageQueue();
+        if (announce !== false) {
+            deps.ui.flash(session.planMode ? '已开启计划模式：AI 只读探索后给出计划' : '已关闭计划模式');
+        }
+        return true;
+    }
+
+    function togglePlanMode(): void {
+        const session = deps.sessions.current();
+        if (!session) return;
+        setPlanMode(!session.planMode);
+        deps.ui.focusInput();
+    }
+
+    function handlePlanCommand(arg: string): void {
+        const value = String(arg || '').trim();
+        if (value.toLowerCase() === 'off' || value === '关闭') {
+            setPlanMode(false);
+            return;
+        }
+        if (!setPlanMode(true, !value)) return;
+        if (value) void deps.ui.submit(value);
+    }
+
+    return {
+        setDesktopControlEnabled,
+        toggleDesktopControlForCurrent,
+        releaseDesktopControl,
+        confirmDesktopControl,
+        confirmFullPermission,
+        setScope,
+        setPlanMode,
+        togglePlanMode,
+        handlePlanCommand,
+    };
+}
