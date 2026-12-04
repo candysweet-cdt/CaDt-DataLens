@@ -1,3 +1,6 @@
+import type {AIAppConfig, SessionLike} from '../core/ai-contract-types.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AISettingsModelEntry, AISettingsProfile} from './ai-settings-shapes.ts';
 // ai-model-actions.ts：模型 chip 渲染、账号 / 模型切换、推理档与本次会话上下文上限（B29）。
 //
 // 两块都从 ai-panel.js 迁出：
@@ -31,19 +34,22 @@ function switchLabel(profile: any, entry: any): string {
 }
 
 export type AIModelSwitchNotesDeps = {
-    current: () => any;
-    /** 把分隔记录写进对话（在本次用户消息之前）。 */
-    appendNote: (session: any, note: any) => void;
+    /** 当前会话（无会话时 null；归档 / 读取失败 / 还没消息的会话不记留痕）。 */
+    current: () => SessionLike | null;
+    /** 把分隔记录写进对话（在本次用户消息之前）：note 形状由本模块自己产出。 */
+    appendNote: (session: SessionLike, note: {from: string; to: string; account: string; effort: string}) => void;
 };
 
 export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     /** sessionId -> {from, to, account, effort}：连续切换合并成「起点 → 最终选择」。 */
     const pendingModelSwitches = new Map<string, any>();
 
-    function record(fromProfile: any, fromEntry: any, toProfile: any, toEntry: any): void {
+    function record(fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null): void {
         const session = deps.current();
         // 归档 / 读取失败 / 还没消息的会话不记：那里没有「对话中途换模型」这回事。
-        if (!session || session.archivedAt || session._loadError || !session.messages.length) return;
+        // _loadError 是宿主读盘失败时的临时标记，normalizeSession 不产出它（故按可选读）
+        const loadError = (session as unknown as {_loadError?: boolean} | null)?._loadError;
+        if (!session || session.archivedAt || loadError || !session.messages.length) return;
         const from = switchLabel(fromProfile, fromEntry);
         const to = switchLabel(toProfile, toEntry);
         if (!from || !to || from === to) return;
@@ -80,17 +86,23 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
 }
 
 export type AIModelActionsDeps = {
-    el: any;
-    config: () => any;
-    session: {current: () => any; persist: () => void; isOpen: () => boolean};
+    /** 面板 DOM 引用表（本模块只用 el.modelChip）。 */
+    el: AIDomRefs;
+    /** 全量 AI 配置（读 profiles / activeProfileId / activeModelId）。 */
+    config: () => AIAppConfig;
+    /** 会话口径：当前会话 / 落盘 / 面板是否打开。 */
+    session: {current: () => SessionLike | null; persist: () => void; isOpen: () => boolean};
     /** 窗口默认（新会话继承）与当前会话一起写。 */
     applyWindowModel: (profileId: string, modelId: string) => void;
     /** 账号记住的条目（下次切回该账号时恢复）。 */
     rememberModel: (accountId: string, entryId: string) => void;
     saveConfig: () => void;
-    notes: {record: (fromProfile: any, fromEntry: any, toProfile: any, toEntry: any) => void};
-    clampThinkingBudget: (profile: any, entry: any, editedField: any) => void;
-    maybeAutoCompact: (session: any) => void;
+    /** 切换留痕（模型 / 账号切换时记「起点 → 最终选择」）。 */
+    notes: {record: (fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null) => void};
+    /** 思考预算与输出窗口的互校（editedField 是触发字段名）。 */
+    clampThinkingBudget: (profile: AISettingsProfile, entry: AISettingsModelEntry, editedField: string) => void;
+    /** 换模型后按阈值决定是否自动压缩上下文。 */
+    maybeAutoCompact: (session: SessionLike) => void;
     ui: {
         profileSelect: () => void;
         settingsPane: () => void;
@@ -154,7 +166,8 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     /** 切换账号：恢复该账号记住的模型条目（lastModelId）。 */
     function switchProfile(id: string): void {
         const config = deps.config();
-        const profile = (config.profiles || []).find((item: any) => item.id === id);
+        // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），按本域账号投影断言
+        const profile = (config.profiles as AISettingsProfile[] || []).find((item: any) => item.id === id);
         if (!profile) return;
         const session = deps.session.current();
         const prev = resolveSessionModelRef(session, config);
@@ -176,7 +189,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     /** 切换当前账号下的具体模型条目（模型菜单 / 设置页）。 */
     function switchModel(accountId: string, entryId: string): void {
         const config = deps.config();
-        const profile = (config.profiles || []).find((item: any) => item.id === accountId);
+        const profile = (config.profiles as AISettingsProfile[] || []).find((item: any) => item.id === accountId);
         if (!profile) return;
         const entry = (profile.models || []).find((item: any) => item.id === entryId);
         if (!entry) return;
