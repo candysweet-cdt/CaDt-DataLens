@@ -85,7 +85,8 @@ export type SettingsPorts = {
     /** 面板 UI 刷新与设置页杂项出口。 */
     ui: {
         queueLogSave: (...args: any[]) => void;
-        emptyState: (kind: string) => any;
+        /** 空态占位块（kind 缺省 = 通用空态；返回已构造好的元素） */
+        emptyState: (kind?: string) => unknown;
         /** 自绘下拉增强（宿主注入，可能为 null）。 */
         enhanceSelect: any;
         setMode: (...args: any[]) => any;

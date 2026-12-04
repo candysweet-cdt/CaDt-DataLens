@@ -103,6 +103,25 @@ interface AILocalClassifierHandle {
     exportData: () => Promise<string | null>;
 }
 
+/** 二次确认框的可选项（top = 盖在设置窗上）。 */
+interface AISettingsConfirmOptions {
+    top?: boolean;
+    title?: string;
+}
+
+/**
+ * 命名对话框的选项（宿主实现见 main.ts 的 nameDialog；`value` 是编辑既有名称时的初值）。
+ * 与 session/ai-session-groups.ts 的同名契约同形——那边也是「可空 + 回落 window.prompt」。
+ */
+interface AIShowNameDialogOptions {
+    title?: string;
+    label?: string;
+    value?: string;
+    placeholder?: string;
+    okLabel?: string;
+    onSubmit?: (name: string) => void;
+}
+
 /** 模型配置表 store 的推导类型（成员逐个取，不手抄）。 */
 type AIModelCatalogStore = ReturnType<typeof createModelCatalogStore>;
 
@@ -215,35 +234,109 @@ export type AISettingsDialogDeps = {
     localClassifier: () => AILocalClassifierHandle | null;
     /** app_control 是否开启（配置派生，不直接读 config 是为了与内核同口径）。 */
     appControlOn: () => boolean;
-    applyPanelSettings: (...args: any[]) => any;
-    applyTodosCollapseDefault: (...args: any[]) => any;
-    askConfirm: (...args: any[]) => any;
-    clearMessageQueue: (...args: any[]) => any;
-    closeAIDialog: (...args: any[]) => any;
-    compactOf: any;
-    confirmDesktopControl: (...args: any[]) => any;
-    confirmFullPermission: (...args: any[]) => any;
-    createSessionData: any;
-    currentSession: (...args: any[]) => any;
-    desktopInstalled: (...args: any[]) => any;
-    dialogButton: any;
-    el: any;
-    emptyState: any;
-    enhanceSelect: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    isOpen: (...args: any[]) => any;
-    makeSessionWithRoot: (...args: any[]) => any;
-    newSession: any;
-    onUsageQuotaUpdated: (...args: any[]) => any;
-    open: any;
-    openAIDialog: (...args: any[]) => any;
-    openScheduleEditor: (...args: any[]) => any;
-    openSettings: (...args: any[]) => any;
+    // ---- 弹窗基建（三件套：开 / 关 / 按钮）----
+    /** 居中弹窗（title + 节点数组 + 页脚按钮 + 选项）。`options.top` 让弹窗盖在设置窗之上。 */
+    openAIDialog: (title: string, bodyNodes: unknown[], footerNodes?: unknown[], options?: Record<string, unknown>) => void;
+    closeAIDialog: () => void;
+    /** 弹窗按钮工厂（返回已绑 click 的 <button>）。 */
+    dialogButton: (label: string, className?: string, onClick?: (...args: any[]) => void) => HTMLButtonElement;
+    // ---- 二次确认 ----
+    /** 通用确认框：action 只在用户确认后执行；okLabel / title 可定制。 */
+    askConfirm: (message: string, action: () => void, okLabel?: string, title?: string) => void;
+    /** 完全权限确认框（带 intro / note 正文段）。 */
+    confirmFullPermission: (onConfirm: () => void, options?: AISettingsConfirmOptions & {intro?: string; note?: string}) => void;
+    /** 桌面控制确认框。 */
+    confirmDesktopControl: (onConfirm: () => void, options?: AISettingsConfirmOptions) => void;
+    // ---- DOM 与界面设置对象 ----
+    /** 面板 DOM 引用表（ai/panel/ai-dom-refs.ts 的 94 个 querySelector 结果）。 */
+    el: AIDomRefs;
+    /**
+     * 设置页节点表（165 个 `document.getElementById` 结果）。
+     *
+     * **保持 any 是刻意的**：元素类型逐个不同（input / select / div），宿主表没有类型；
+     * 而 `AI_INJECT_OPTION_MAP` 循环要用动态键 `opt[optKey]` 访问（需要索引签名）。
+     * 写成 `AISettingsDomRefs` 会让 200 多处 `.value` / `.checked` 全部要断言，
+     * 写成 `& Record<string, any>` 又会让已知键退化成 any——两头都不划算。
+     */
     opt: any;
+    /**
+     * 界面设置对象（aiFloatMode / aiSendKey / aiChatFont … 约 60 个 ai* 键）。
+     *
+     * **保持 any 的理由同上**：本模块既按固定键读（`settings.aiShowUsage`），又按
+     * `AI_INJECT_OPTION_MAP` 的动态键写（`settings[settingKey] = …`）。宿主侧没有这个
+     * 对象的类型定义，给它造一份投影等于新增一份必然漂移的第二真相。
+     */
+    settings: any;
+    /** 面板容器（滚轮缩放字号的事件挂点）。 */
     panel: HTMLElement;
-    queueLogSave: (...args: any[]) => any;
-    sendAppMessage: (...args: any[]) => any;
-    sessionActivity: any;
+    /** 设置页状态条 / 提示出口（第二参 true = 错误态）。 */
+    flash: AIFlash;
+    /**
+     * 自绘下拉增强器（settings/settings-select 的 enhanceSelect）。
+     *
+     * **保持 any 是刻意的**：宿主注入是可选的（ai-panel 传 null），但 gen / agent 两个
+     * 兄弟模块的 deps 把它声明成非空函数（不在本片范围，不能一起改），可空类型会在这里
+     * 直接撞上它们。本文件一律 `typeof enhanceSelect === 'function'` 守卫后再调，
+     * 行为上安全；等那两个 deps 放开可空，这里再收成 `((node: unknown) => void) | null`。
+     */
+    enhanceSelect: any;
+    /** 空态占位块（返回已构造好的元素）。 */
+    emptyState: (kind?: string) => unknown;
+    /** 应用界面设置（字体 / 注入开关等落盘后的统一出口）。 */
+    applyPanelSettings: () => void;
+    /** 任务清单默认展开切换后，让既有会话的收起态立即跟随。 */
+    applyTodosCollapseDefault: () => void;
+    /** 聊天字号（number）与字体族（string）的落盘 + 重绘；deferSave 用于滚轮连续调节。 */
+    setAIChatFont: (value: string | number, options?: {deferSave?: boolean}) => void;
+    /** 面板显示方式（dock / fullscreen / float）。 */
+    setMode: (next: string) => unknown;
+    /** 跳设置页指定标签（'models' / 'persona' …）。 */
+    openSettings: (page?: string) => void;
+    /** 顶部通知：额度查询完成后刷新 composer 胶囊。 */
+    onUsageQuotaUpdated: () => void;
+    /** 写对话日志（切「自动对话日志」开关后立刻补一次）。 */
+    queueLogSave: (session: unknown) => void;
+    /** 清空排队消息（清空全部会话时用）。 */
+    clearMessageQueue: () => void;
+    // ---- 会话运行态（读 / 切 / 忙判定）----
+    /** 当前会话（无会话时 null）。 */
+    currentSession: () => SessionLike | null;
+    /** 面板是否打开。 */
+    isOpen: () => boolean;
+    /** 打开面板（force = 无视当前状态）。 */
+    open: (force?: boolean) => void;
+    /** 切到指定会话。 */
+    switchSession: (id: string, origin?: unknown) => unknown;
+    /** 新建会话并切过去。 */
+    newSession: () => unknown;
+    /** 会话的在飞流（无则 null）；与 compactOf 一起喂 createSessionBusyProbe。 */
+    streamOf: (sessionId: string) => unknown;
+    /** 会话的压缩 oneShot（无则 null）。 */
+    compactOf: (sessionId: string) => unknown;
+    /** 新建会话对象（不切换）。 */
+    createSessionData: (title?: string, sessionOpts?: unknown) => SessionLike;
+    /** 新建会话对象并补工作区根（多工作区下裸 createSessionData 会落到「未关联工作区」）。 */
+    makeSessionWithRoot: (title?: string, sessionOpts?: unknown, baseSession?: unknown) => SessionLike;
+    /** 会话标题（列表 / 弹层展示）。 */
+    sessionTitleById: (sessionId: string) => string;
+    /** 操作留痕（activity-log）：本模块只把它转给兄弟域。 */
+    sessionActivity: (session: unknown) => unknown;
+    /** 向会话投递应用侧消息。 */
+    sendAppMessage: (options: unknown) => unknown;
+    // ---- 兄弟域对话框（本域互引，工厂内惰性转发）----
+    /** 记忆对话框（top = 盖在设置窗上）。 */
+    showMemoryDialog: (options?: {top?: boolean}) => void;
+    /** 技能对话框（top = 盖在设置窗上）。 */
+    showSkillsDialog: (options?: {top?: boolean}) => void;
+    /** 新建命名对话框；宿主未注入时为 null（调用方回落 window.prompt）。 */
+    showNameDialog: ((options: AIShowNameDialogOptions) => void) | null;
+    /** 定时任务编辑器（task 为 null = 新建）。 */
+    openScheduleEditor: (task: unknown, options?: {top?: boolean}) => void;
+    // ---- 安全判定 ----
+    /** 桌面控制是否已安装（装了但 server 启动失败也算已安装）。 */
+    desktopInstalled: () => boolean;
+    /** 记忆模式切换的「回落已通知」闩（宿主已移除通知语义，注入的是 no-op）。 */
+    setMemoryFallbackNotified: (notified: boolean) => void;
     /** 会话磁盘存储（E 类兄弟域收成窄端口）：设置页只用到「清空全部 / 改写单个」。 */
     sessionStore: {
         /** 把在途写入刷完。 */
@@ -253,16 +346,6 @@ export type AISettingsDialogDeps = {
         /** 改写单个会话。 */
         rewriteSession: (session: any) => Promise<any>;
     };
-    sessionTitleById: any;
-    setAIChatFont: (...args: any[]) => any;
-    setMemoryFallbackNotified: (...args: any[]) => any;
-    setMode: (...args: any[]) => any;
-    settings: any;
-    showMemoryDialog: (...args: any[]) => any;
-    showNameDialog: (...args: any[]) => any;
-    showSkillsDialog: (...args: any[]) => any;
-    streamOf: any;
-    switchSession: any;
     /** 账号用量（E 类兄弟域收成窄端口）：取值是函数调用，返回值上只读 peek。 */
     usageQuota: () => {
         /** 取账号用量快照（可能为空）。 */

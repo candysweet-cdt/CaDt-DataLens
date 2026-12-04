@@ -24,7 +24,8 @@ export type AIPreferenceSettingsDeps = {
     opt: any;
     promptById: (...args: any[]) => any;
     saveAIConfig: (...args: any[]) => any;
-    showNameDialog: (...args: any[]) => any;
+    /** 新建命名对话框；宿主未注入时为 null（调用方回落 window.prompt）。 */
+    showNameDialog: ((options: {title: string; label: string; value?: string; okLabel?: string; onSubmit: (name: string) => void}) => void) | null;
 };
 
 export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras: Dict) {
@@ -104,7 +105,9 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
         if (opt.prefAdd) opt.prefAdd.disabled = prefs.length >= AI_PREF_LIMIT;
     }
 
-    function submitPreferenceText(title: unknown, value: unknown, okLabel: unknown,
+    // 三个展示参数由两个调用点以字面量给出（'编辑偏好' / '保存' …），故按 string 声明；
+    // value 是偏好正文（编辑时是既有文本，新增时空串）。
+    function submitPreferenceText(title: string, value: string, okLabel: string,
                                   onSubmit: (text: string) => void): void {
         const validate = (raw: unknown): string => {
             const text = String(raw || '').trim();
@@ -113,7 +116,7 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
             return text;
         };
         if (showNameDialog) {
-            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, onSubmit: (raw: unknown) => onSubmit(validate(raw))});
+            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, onSubmit: (raw: string) => onSubmit(validate(raw))});
             return;
         }
         const raw = window.prompt(String(title || ''), String(value || ''));
