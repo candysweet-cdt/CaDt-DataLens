@@ -36,26 +36,84 @@ import { prepareImagePayload } from '../ai-image-encode.ts';
 import { readWindowOf } from '../ai-file-tools.ts';
 import { recordRead } from '../../security/ai-write-guard.ts';
 import { renderDirTreeText } from '../ai-file-tools.ts';
+import type {AIPathFn} from '../../core/ai-contract-types.ts';
+// backend.d.ts 是自动生成的绑定面；本模块只读路径，消费的多数方法返回仍是 unknown 档，
+// 按本模块实际消费字段覆盖签名（口径同 ai-worktree.ts 的 WorktreeBackend）。
+type Backend = import('../../../types/backend').Backend;
+
+// ReadDirTree / ReadDir / FindFiles 的 Go 结构体在 backend.d.ts 未解析（unknown 档），
+// 这里按消费字段给出最小形状——不是第二份真相，Go 字段名以绑定 JSON 为准。
+type DirTreeListing = {
+    depth?: number;
+    root?: {children?: unknown} | null;
+    truncated?: boolean;
+    total?: number;
+};
+type DirListing = {
+    entries: Array<{name: string; isDir: boolean; size?: number}>;
+    truncated?: boolean;
+    total?: number;
+};
+type FindFilesResult = {
+    files: Array<{path: string; size?: number}>;
+    truncated?: boolean;
+};
+type ReadBackend = Omit<Backend,
+    'ReadDirTree' | 'ReadDir' | 'FindFiles' |
+    'SearchWorkspace' | 'SearchWorkspaceFiltered' | 'SearchWorkspaceAdvanced'> & {
+    ReadDirTree: (path: string, depth: number) => Promise<DirTreeListing | null>;
+    ReadDir: (path: string, limit: number) => Promise<DirListing | null>;
+    FindFiles: (root: string, pattern: string, maxResults: number) => Promise<FindFilesResult | null>;
+    SearchWorkspace: (root: string, query: string, caseSensitive: boolean, maxResults: number) => Promise<unknown>;
+    SearchWorkspaceFiltered: (root: string, query: string, caseSensitive: boolean, maxResults: number, pattern: string) => Promise<unknown>;
+    SearchWorkspaceAdvanced: (root: string, query: string, opts: unknown) => Promise<unknown>;
+};
+
+// readTextFile 宿主实现（ai-panel.js）：backend.OpenFile 的 {text, data} 投影；
+// data 的 mtime/size/eol/enc/hasBom 是 write-guard 指纹与落盘回灌消费的字段。
+type ReadTextResult = {
+    text: string;
+    data: {mtime?: string; size?: number; eol?: string; enc?: string; hasBom?: boolean};
+};
+
+// 读授权链的返回（tools-functions-factory.ts 的 resolveReadPathWithApproval）：
+// ok=false 带用户可见的拒绝文案；ok=true 带授权后的绝对路径。
+type ReadPathApproval = {ok: false; message: string} | {ok: true; path: string};
+// resolveScanRoot 在单文件起点（search_text 专属）额外带 fileOnly/parent 两个口径字段。
+type ScanRootApproval = {ok: false; message: string} | {ok: true; path: string; fileOnly?: boolean; parent?: string};
+
+// wipe-guard 实例的最小消费面（preCommand 取基线 / postCommand 对比 / backupWrite 写前备份）。
+type WipeGuardLike = {
+    preCommand: (root: unknown) => Promise<unknown>;
+    postCommand: (snapshot: unknown) => Promise<unknown>;
+    backupWrite: (call: {sessionId: string; tool: string; ws: unknown; relPath: string; absPath: string; content: string; existed: boolean}) => Promise<unknown>;
+};
 
 type ReadBundleDeps = {
-    aiRelPath: any;
-    applyWorkspaceWrite: (...args: any[]) => any;
-    assertNotCognitionPath: any;
-    backend: any;
-    currentScopeOf: any;
-    entryOf: any;
-    formatOutlineText: (...args: any[]) => any;
-    gateWebTarget: any;
-    imageLimits: any;
-    queueSessionImage: any;
-    readTextFile: (...args: any[]) => any;
-    redactToolText: any;
-    resolveReadPathWithApproval: (...args: any[]) => any;
-    resolveScanRoot: (...args: any[]) => any;
-    resolveWritePath: (...args: any[]) => any;
-    sessionScopeRoot: any;
-    videoCapableOf: any;
-    wipeguardRef: any;
+    aiRelPath: AIPathFn<'aiRelPath'>;
+    applyWorkspaceWrite: (session: unknown, toolMessage: unknown, info: {
+        tool: string; path: string; relPath: string; outOfWorkspace?: boolean; appDataSensitive?: boolean;
+        content: string; eol?: string; hasBom?: boolean; enc?: string; expectMtime?: string; newFile: boolean;
+        added: number; removed: number; truncated?: boolean; diff?: ReadonlyArray<unknown>;
+    }) => Promise<string>;
+    assertNotCognitionPath: (relPath: string) => void;
+    backend: ReadBackend;
+    currentScopeOf: (session: unknown) => string;
+    entryOf: (session: unknown) => {modalities?: {image?: boolean}} | null | undefined;
+    formatOutlineText: (shown: string, outline: unknown, opts?: {
+        sectionsOnly?: boolean; offset?: unknown; limit?: unknown; section?: unknown;
+    }) => string;
+    gateWebTarget: (target: unknown, ctx: unknown, toolName: string) => Promise<string>;
+    imageLimits: () => import('../ai-image-policy.ts').ImageLimits;
+    queueSessionImage: (session: unknown, message: unknown) => void;
+    readTextFile: (path: string, maxChars: number | null, allowLarge?: boolean) => Promise<ReadTextResult>;
+    redactToolText: (text: unknown, session: unknown) => string;
+    resolveReadPathWithApproval: (ctx: unknown, toolName: string, inputPath: unknown, opts?: {scanRoot?: boolean}) => Promise<ReadPathApproval>;
+    resolveScanRoot: (ctx: unknown, toolName: string, inputPath: unknown, opts?: {allowFile?: boolean}) => Promise<ScanRootApproval>;
+    resolveWritePath: (path: unknown, session: unknown) => Promise<{path: string; outOfWorkspace?: boolean; appDataSensitive?: boolean}>;
+    sessionScopeRoot: (session: unknown) => string;
+    videoCapableOf: (session: unknown) => boolean;
+    wipeguardRef: () => WipeGuardLike | null;
 };
 
 /**
@@ -141,8 +199,8 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                 }
                 const resolved = await resolveWritePath(input.path, ctx.session);
                 path = resolved.path;
-                outOfWorkspace = resolved.outOfWorkspace;
-                appDataSensitive = resolved.appDataSensitive;
+                outOfWorkspace = resolved.outOfWorkspace === true;
+                appDataSensitive = resolved.appDataSensitive === true;
             } else {
                 const resolved = await resolveReadPathWithApproval(ctx, 'code_outline', input.path);
                 if (!resolved.ok) return resolved.message;
@@ -184,8 +242,9 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             if (!edits.length) return '没有可写入的分节：符号名未匹配到任何函数/类，或分区为空。先用 read 拿准确符号名再试。';
             const next = applySectionEdits(read.text, edits);
             if (next === read.text) return '文件内容未变化：' + relPath;
-            if (wipeguardRef()) {
-                await wipeguardRef().backupWrite({
+            const wipeguard = wipeguardRef();
+            if (wipeguard) {
+                await wipeguard.backupWrite({
                     sessionId: ctx.session.id, tool: 'code_outline',
                     ws: sessionScopeRoot(ctx.session), relPath, absPath: path, content: read.text,
                     existed: true,

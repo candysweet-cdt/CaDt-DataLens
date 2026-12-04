@@ -23,46 +23,74 @@ import {decidePermission} from '../security/ai-permissions.ts';
 import {isDesktopToolName} from './ai-desktop-control.ts';
 import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/context/plugin-ctx.ts';
 
+// decidePermission 的入参是本域权限链的真源（scope 的四档联合 / rules 的桶结构）——
+// 注入的 scopeOf / projectRules 必须与其对齐，别处再手写一份就会漂移。
+type DecideInput = NonNullable<Parameters<typeof decidePermission>[0]>;
+type AIScope = NonNullable<DecideInput['scope']>;
+type AIPermissionRules = NonNullable<DecideInput['rules']>;
+
+/** 插件 AI 工具（plugin/registries/plugin-tools.ts 的注册项）最小消费面。 */
+type PluginToolLike = {
+    name: string;
+    pluginId: string;
+    pluginName: string;
+    longRunning?: boolean;
+    timeoutMs: number;
+    execute: (input: unknown, ctx: unknown) => unknown | Promise<unknown>;
+};
+
 export type ExternalToolExecDeps = {
     /** 权限判定、项目规则与命令审批（同一域，读写同源）。 */
     permissions: {
         /** 当前会话权限档。 */
-        scopeOf: (session: any) => any;
+        scopeOf: (session: unknown) => AIScope;
         /** 项目权限规则（带缓存，false = 不强制重读）。 */
-        projectRules: (force: boolean) => Promise<any>;
+        projectRules: (force: boolean) => Promise<AIPermissionRules>;
         /** 会话级命令规则表（命令族 / 精确匹配的来源）。 */
-        commandRulesFor: (session: any) => any;
+        commandRulesFor: (session: unknown) => unknown;
         /** 审批判定落留痕（allow/deny 才写活动日志，ask 只是弹窗）。 */
-        log: (kind: string, subject: string, decision: string, source: string, rule: string | undefined, extra?: any) => void;
+        log: (kind: string, subject: string, decision: string, source: string, rule: string | undefined, extra?: unknown) => void;
         /** 命令审批卡（MCP / 插件 / 外部上传共用）。 */
-        requestCommandApproval: (session: any, toolMessage: any, info: any) => Promise<any>;
+        requestCommandApproval: (session: unknown, toolMessage: unknown, info: {
+            command: string; cwd: string; tool: string;
+        }) => Promise<{approved: boolean; cancelled?: boolean}>;
     };
     /** MCP 域：模块句柄 + 留痕 + 外部工具配置/名称/来源。 */
     mcp: {
         /** MCP 模块（routeInfo / callTool）；未配置时为空。 */
-        mod: any;
+        mod: {
+            routeInfo: (publicName: string) => unknown;
+            callTool: (name: string, args: unknown) => Promise<string>;
+        };
         /** MCP 调用留痕（只记结构不记值）。 */
-        logActivity: (route: any, name: string, input: any, status: string, ms: number) => void;
-        config: () => any;
+        logActivity: (route: unknown, name: string, input: unknown, status: string, ms: number) => void;
+        /** 外部工具配置活引用（mcpBindings 是能力 → 公开工具名的绑定）。 */
+        config: () => {mcpBindings?: Record<string, string>};
         toolNames: () => string[];
         providerHost: () => string;
     };
     /** 插件域。 */
     plugin: {
         /** 插件工具模块；未装插件时为空。 */
-        toolsMod: any;
+        toolsMod: {
+            getPluginTool: (fullName: string) => PluginToolLike | null;
+            toolIsAvailable: (tool: PluginToolLike, auth: unknown, scope: string, planMode: boolean) => boolean;
+        } | null;
         /** 插件工具授权表（按插件 id 读配置）。 */
-        auth: () => any;
+        auth: () => unknown;
     };
     /** 桌面控制域。 */
     desktop: {
         /** 桌面控制模块（会话级启用 / 控制模式状态）。 */
-        mod: any;
+        mod: {
+            enabledOn: (session: unknown) => boolean;
+            activeOn: (session: unknown) => boolean;
+        };
     };
     /** 子代理通知投递。 */
-    deliverAgentNotice: (session: any, notice: any) => any;
+    deliverAgentNotice: (session: unknown, notice: unknown) => {ok?: boolean} | null | undefined;
     /** 会话作用域根。 */
-    sessionScopeRoot: (session: any) => string;
+    sessionScopeRoot: (session: unknown) => string;
     /** 路径归一（纯函数，依赖 session 域的 normalizePath，暂留注入）。 */
     aiPathKey: (path: string) => string;
 };
@@ -156,7 +184,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const scope = permissions.scopeOf(session);
         // 下发时已按授权过滤，这里再判一次：档位可能在回合中途变化、插件可能被卸载、
         // 授权也可能被用户改动——执行前重判是最后一道闸。
-        if (!plugin.toolsMod.toolIsAvailable(tool, plugin.auth(), scope, !!(session && session.planMode))) {
+        if (!plugin.toolsMod || !plugin.toolsMod.toolIsAvailable(tool, plugin.auth(), scope, !!(session && session.planMode))) {
             throw new Error('插件工具未授权或当前档位不可用：' + name + '（设置 → 安全与权限 → 插件工具）');
         }
         const rules = await permissions.projectRules(false);
@@ -258,7 +286,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
 
     // 能力来源=MCP：调用户绑定的 MCP 公开工具；调用前校验绑定仍在快照里。
     async function invokeExternalMcp(capability: string, input: any, ctx: any) {
-        const binding = String((mcp.config().mcpBindings || {})[capability] || '');
+        const binding = String(((mcp.config().mcpBindings || {}) as Record<string, string>)[capability] || '');
         if (!binding) throw new Error('未绑定 MCP 工具（应用页面 → 外部工具）');
         if (!mcp.toolNames().includes(binding)) {
             throw new Error('绑定的 MCP 工具不可用：' + binding + '（服务器被禁用 / 删除，或工具未勾选）');

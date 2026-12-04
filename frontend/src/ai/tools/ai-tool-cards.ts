@@ -19,6 +19,8 @@ import '../core/ai-plan-file.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {computeLineDiff} from '../chat/ai-diff-view.ts';
 import {toolArgsSummary} from './ai-tool-card-text.ts';
+import type {Backend} from '../../types/backend';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 // ===== 工具状态与实时摘要 =====
 // 解码可能未闭合的 JSON 字符串字面量：截掉不完整转义、补收尾引号再 parse；
@@ -187,36 +189,43 @@ export function toolFileOpenTarget(message: any, info: any, root: any) {
 export type AIToolCardsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    addCommandApprovalRule: any;
-    aiThinkKey: (...args: any[]) => any;
-    aiThinkLabel: (...args: any[]) => any;
-    appendActions: (...args: any[]) => any;
-    approvalTraceNote: (...args: any[]) => any;
-    assistantName: (...args: any[]) => any;
-    backend: any;
-    copyText: (...args: any[]) => any;
-    currentScopeOf: any;
-    currentSession: (...args: any[]) => any;
-    enhanceAIFileRefs: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    genStopJob: any;
-    getScopeRoot: (...args: any[]) => any;
-    openExternal: (...args: any[]) => any;
-    openPlan: (...args: any[]) => any;
-    openTargets: (...args: any[]) => any;
-    openWidgetFullscreen: (...args: any[]) => any;
-    persistSessions: any;
-    readOptionalText: (...args: any[]) => any;
-    resolveAIImages: (...args: any[]) => any;
-    scopeRootOf: any;
-    setDismissedPlanApproval: any;
-    settings: any;
-    streamOf: any;
-    subAgentTranscripts: Map<any, any>;
-    submitText: (...args: any[]) => any;
-    thinkFoldState: Map<any, any>;
-    toggleThink: (...args: any[]) => any;
-    toolStateText: (...args: any[]) => any;
+    /** 命令审批卡「记住规则」写口（family = 命令族 / exact = 精确命令）。 */
+    addCommandApprovalRule: (session: unknown, rule:
+        {mode: 'family'; signature: string; cwd: string} |
+        {mode: 'exact'; command: string; cwd: string}) => void;
+    aiThinkKey: (message: unknown, idx: number) => string;
+    aiThinkLabel: (message: unknown, streaming: boolean) => string;
+    appendActions: (wrap: HTMLElement, message: unknown, idx: number, session: unknown) => void;
+    approvalTraceNote: (approval: unknown) => string;
+    assistantName: () => string;
+    backend: Backend;
+    copyText: (text: string, label?: string) => unknown;
+    currentScopeOf: (session: unknown) => string;
+    currentSession: () => SessionLike | null;
+    enhanceAIFileRefs: (root: HTMLElement) => void;
+    flash: AIFlash;
+    genStopJob: (jobId: string) => boolean;
+    getScopeRoot: () => string;
+    openExternal: (url: string) => void;
+    openPlan: (session: unknown) => void;
+    openTargets: (targets: ReadonlyArray<{path: string; line?: number; column?: number}>) => void;
+    openWidgetFullscreen: (node: HTMLElement) => void;
+    persistSessions: () => void;
+    /** 读文件正文（不存在的文件返回 exists:false），流式 diff 预览的基线来源。 */
+    readOptionalText: (path: string) => Promise<{exists?: boolean; text?: string}>;
+    resolveAIImages: (root: HTMLElement) => void;
+    scopeRootOf: (session: unknown) => string;
+    /** 计划审批卡的「本轮不再提醒」开关（值是空串/会话键，不是布尔）。 */
+    setDismissedPlanApproval: (value: string) => void;
+    settings: {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean} & Record<string, unknown>;
+    streamOf: (session: unknown) => unknown;
+    /** 子代理转录（subagents 域持有的 Map；按 agent.key / toolCallId 取该卡片的轮次列表）。 */
+    subAgentTranscripts: Map<string, Array<{role: string; name?: string; text?: string}>>;
+    submitText: (text: string, images?: null, opts?: {preserveScroll?: boolean}) => Promise<boolean>;
+    /** 思考卡折叠状态（跨轮以 thinkKey 记忆；undefined = 用户还没点过）。 */
+    thinkFoldState: Map<string, boolean>;
+    toggleThink: (el: HTMLElement) => void;
+    toolStateText: (message: unknown) => string;
 };
 
 export function createAIToolCards(ctx: AIToolCardsDeps) {
@@ -242,7 +251,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     const copyText = ctx.copyText;
     const flash = ctx.flash;
     // 可视化卡片「另存为」用：AIEnsureDir + SaveFileChecked 落盘 .cadt/answers/
-    const backend = ctx.backend || null;
+    // （宿主必传 backend；gen 缩略图等消费点也未做空值兜底，与原行为一致）
+    const backend = ctx.backend;
     const openExternal = ctx.openExternal;
     // 可视化卡片「全屏」：复用 AI 面板图片灯箱放大 SVG（经 ai-panel 注入）
     const openWidgetFullscreen = typeof ctx.openWidgetFullscreen === 'function' ? ctx.openWidgetFullscreen : null;

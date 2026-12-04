@@ -13,6 +13,7 @@ import {SHELL_VALUES} from '../security/ai-command-rules.ts';
 // 桌面控制（Computer Use）的 server 名与 def 判定：MCP 快照里 windows server 的工具
 // 不走通用 MCP 注入分支，走下方「会话授权 + 懒加载揭示」双闸（desktop-mcp.md §5.2/§5.4）。
 import {isDesktopToolDef} from './ai-desktop-control.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
 
 export const AI_TOOL_DEFS = {
     list_dir: {
@@ -1429,21 +1430,34 @@ export const AI_TOOL_GROUPS = [
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
+/**
+ * 工具定义的最小形状：内置表（AI_TOOL_DEFS）、MCP 快照（ai-mcp.mcpToolDefs）、
+ * 桌面（ai-desktop-control.defsForSession）与插件工具（authorizedPluginToolDefs）
+ * 四路来源并进同一张下发列表，共用这个投影——扩展字段（mcpRawName 等）靠索引签名兜。
+ */
+type ToolDefLike = {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+    [key: string]: unknown;
+};
+
 export type AIToolDefsDeps = {
-    appControlOn: (...args: any[]) => any;
-    cognitionOn: (...args: any[]) => any;
-    desktopDefsForSession: any;
-    desktopEnabledOn: any;
-    desktopInstalledOn: any;
-    externalToolsOn: any;
-    genModelsOn: any;
-    mcpToolDefs: any;
-    orchestrationInfoOf: (...args: any[]) => any;
-    pluginToolCatalog: any;
-    pluginToolDefs: any;
-    subAgentModelChoices: any;
-    subAgentRounds: (...args: any[]) => any;
-    videoCapableOf: (...args: any[]) => any;
+    appControlOn: () => boolean;
+    /** 以下均为可缺省注入：模块体按缺省值降级（测试与无宿主上下文的调用走默认口径）。 */
+    cognitionOn?: () => boolean;
+    desktopDefsForSession?: (session: SessionLike) => ToolDefLike[];
+    desktopEnabledOn?: (session: SessionLike) => boolean;
+    desktopInstalledOn?: () => boolean;
+    externalToolsOn?: (capability: string, scope: string, planMode: boolean) => boolean;
+    genModelsOn?: () => boolean;
+    mcpToolDefs?: () => ToolDefLike[];
+    orchestrationInfoOf?: (session: SessionLike) => {role?: unknown; owns?: unknown} | null;
+    pluginToolCatalog?: () => Array<{pluginName: string; tools?: string[]}>;
+    pluginToolDefs?: (scope: string, planMode: boolean) => ToolDefLike[];
+    subAgentModelChoices?: () => string[];
+    subAgentRounds?: () => number;
+    videoCapableOf?: (session: SessionLike) => boolean;
 };
 
 export function createAIToolDefs(ctx: AIToolDefsDeps) {
@@ -1463,7 +1477,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         ? ctx.orchestrationInfoOf
         : () => null;
     function toolsForScope(scope: any, planMode: any, session: any) {
-        const list = [
+        const list: ToolDefLike[] = [
             AI_TOOL_DEFS.list_dir,
             AI_TOOL_DEFS.read_file,
             AI_TOOL_DEFS.read_image,
@@ -1619,7 +1633,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
                 'env_list', 'web_search', 'web_fetch', 'cognition_read', 'cognition_status',
                 'orchestration_report', 'orchestration_status', 'notify_send', 'timer_list',
             ]);
-            if (orcRole === 'work' && AI_WRITE_SCOPES.includes(scope) && Array.isArray(orc.owns) && orc.owns.length) {
+            if (orcRole === 'work' && orc && AI_WRITE_SCOPES.includes(scope) && Array.isArray(orc.owns) && orc.owns.length) {
                 allowed.add('write_file');
                 allowed.add('edit_file');
                 allowed.add('delete_path'); // 删除仍要过编排 owns 闸（fail-closed），通常仅限 owns 内清理
