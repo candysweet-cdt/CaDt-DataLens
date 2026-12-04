@@ -11,37 +11,48 @@
 // 「要不要动这个会话」与「动完之后回到哪个会话」。
 
 import {normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
+/**
+ * 生命周期动作的依赖（改名 / 置顶 / 归档 / 删除 / 分组内新建 / 分支）。
+ *
+ * 2026-12（S4 切片）把 18 个 `any` 收成精确形状：会话一律 `SessionLike`（结构真源是
+ * `normalizeSession`），回调的返回值按「有没有人用」定——没用到的返回 `unknown`
+ * 而不是 `any`，避免调用方以为拿到的是一份可读结构。
+ *
+ * 动作函数本身仍收 `target: any`：它们被列表右键 / 工具通道 / 按钮三处调用，
+ * 传进来的是会话对象、也可能被省略（省略=当前会话），签名不在本切片改。
+ */
 export type AISessionLifecycleDeps = {
     sessions: {
-        list: () => any[];
-        current: () => any;
-        byId: (id: string) => any;
+        list: () => SessionLike[];
+        current: () => SessionLike | null;
+        byId: (id: string) => SessionLike | null;
         activeId: () => string;
         /** 最近活动时间（归档兜底挑下一条用，与列表排序同源）。 */
-        activityOf: (session: any) => number;
+        activityOf: (session: SessionLike) => number;
     };
     busy: {
-        isBusy: (id: string, opts?: any) => boolean;
+        isBusy: (id: string, opts?: {includeCompactStarting?: boolean}) => boolean;
         turnStarting: (id: string) => boolean;
         compactPreparing: (id: string) => boolean;
         /** 正在压缩时的专属文案判定（压缩提示比「生成中」更具体）。 */
         compactLabel: (id: string) => string;
     };
     registry: {
-        add: (session: any) => void;
+        add: (session: SessionLike) => void;
         removeById: (id: string) => void;
     };
     store: {
         useDisk: () => boolean;
-        remove: (id: string) => Promise<any>;
-        onError: (error: any) => void;
-        flush: () => any;
+        remove: (id: string) => Promise<unknown>;
+        onError: (error: unknown) => void;
+        flush: () => unknown;
     };
     persist: {
         sessions: () => void;
         saveConfig: () => void;
-        queueLog: (session: any) => void;
+        queueLog: (session: SessionLike) => void;
     };
     /** 删会话的连带清理——九项窄动作口，一项都不能少。 */
     cleanup: {
@@ -51,37 +62,47 @@ export type AISessionLifecycleDeps = {
         prompt: (id: string) => void;
         subAgents: (id: string) => void;
         subAgentRecords: (id: string) => void;
-        desktop: (session: any) => void;
+        desktop: (session: SessionLike) => void;
         queue: (id: string) => void;
         mailbox: (id: string) => void;
     };
     ui: {
-        flash: (message: string, isError?: boolean) => void;
+        flash: AIFlash;
         renderList: () => void;
         syncActiveUi: () => void;
         updateComposer: () => void;
         /** 二次确认（删除）。 */
         confirm: (text: string, onOk: () => void, okLabel?: string, title?: string) => void;
-        /** 命名弹层（可能未注入：回退 window.prompt）。 */
-        nameDialog?: (opts: any) => void;
+        /** 命名弹层（可能未注入：回退 window.prompt）。形状与 ai-session-groups 的同名口一致。 */
+        nameDialog?: (opts: {
+            title: string;
+            label: string;
+            value: string;
+            okLabel: string;
+            onSubmit: (value: string) => void;
+        }) => void;
         promptFallback: (title: string, value: string) => string;
     };
     create: {
-        makeWithRoot: () => any;
-        createData: (title: string, opts?: any) => any;
-        forkMessages: (session: any, index: number) => any;
-        forkSettings: (session: any) => any;
+        /** 新建会话（跟当前视图根）：返回登记进注册表的活对象。 */
+        makeWithRoot: () => SessionLike;
+        createData: (title: string, opts?: {group: string}) => SessionLike;
+        /** 消息快照深拷贝：ok=false 表示快照失败（不抛，由调用方给文案）。 */
+        forkMessages: (session: SessionLike, index: number) => {ok: boolean; messages: unknown[]};
+        /** 分支要继承的设置（授权凭据 / 模型 / temp / noWorkspace 等），由 Object.assign 并入。 */
+        forkSettings: (session: SessionLike) => Record<string, unknown>;
         viewRoot: () => string;
     };
     pending: {
         clearEdit: () => void;
         invalidateSwitch: () => void;
     };
-    log: (channel: string, id: string, event: any, opts: any) => void;
+    /** 操作留痕（channel = 'ai.session'；event / opts 是各动作自己的形状）。 */
+    log: (channel: string, id: string, event: unknown, opts: unknown) => void;
     workspace: {
         isMulti: () => boolean;
         windowPath: () => string;
-        pathOf: (session: any) => string;
+        pathOf: (session: SessionLike) => string;
     };
     notices: {flush: (id: string) => void};
 };
@@ -158,7 +179,9 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
             deps.notices.flush(session.id);
         }
         deps.log('ai.session', session.id, {op: archived ? 'archive' : 'unarchive', title: session.title || ''}, {actor: 'user', source: 'user'});
-        const isCurrent = deps.sessions.current() && deps.sessions.current().id === session.id;
+        // 读口取一次：原写法调了两次同一个 getter，收窄后两次调用之间没有类型关联（值本来就相同）
+        const viewed = deps.sessions.current();
+        const isCurrent = !!(viewed && viewed.id === session.id);
         if (archived && isCurrent) {
             const next = deps.sessions.list()
                 .filter((item: any) => item.id !== session.id && !item.archivedAt)
@@ -312,7 +335,9 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         else branch.workspace = branch.workspace || (deps.workspace.isMulti() ? '' : deps.workspace.windowPath());
         branch.messages = forked.messages;
         branch.updatedAt = Date.now();
-        if (saveDraft) saveDraft(deps.sessions.current() && deps.sessions.current().id);
+        // 同上：取一次再判空，避免两次调用拼出 `SessionLike | null | string` 的联合
+        const leaving = deps.sessions.current();
+        if (saveDraft) saveDraft(leaving && leaving.id);
         deps.pending.clearEdit();
         deps.registry.add(branch);
         actionsSetActive(branch.id);

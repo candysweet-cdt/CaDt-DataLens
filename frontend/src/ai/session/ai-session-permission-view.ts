@@ -12,30 +12,51 @@
 import {aiScopeOf} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {scopeIcon, scopeLabel} from '../panel/pure-misc.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
 
+/**
+ * 三个胶囊 / 跑马灯的 DOM 节点表。
+ *
+ * 允许 null：部分窗口形态（悬浮窗 / 窄档）没有这些节点，渲染器按缺失静默跳过——
+ * 这正是 `if (nodes.permission)` 那几处判空存在的原因，类型上不能假装一定有。
+ */
+type AISessionPermissionNodes = {
+    /** 权限档胶囊（选择器：带下拉箭头）。 */
+    permission: HTMLElement | null;
+    /** 「计划」开关。 */
+    plan: HTMLElement | null;
+    /** 标题栏桌面控制胶囊。 */
+    chipDesktop: HTMLElement | null;
+    /** 面板顶部「AI 正在控制你的电脑」跑马灯。 */
+    desktopMarquee: HTMLElement | null;
+    /** 面板根节点（控制模式时置 desktop-active 给消息区留顶部空间）。 */
+    panel: HTMLElement | null;
+};
+
+/**
+ * createAISessionPermissionView 的依赖（B38 建立，2026-12 S4 收窄）。
+ *
+ * 本模块只读会话事实 + 写 DOM：会话参数一律 `SessionLike`，DOM 出口一律 `HTMLElement`
+ * （返回 `any` 时 `.classList` / `.dataset` / `replaceChildren` 的拼写错误都查不出来）。
+ */
 export type AISessionPermissionViewDeps = {
     /** DOM 节点表（活引用：面板 el 对象构造后不再替换，但按调用时取，避免拍快照）。 */
-    nodes: () => {
-        permission: any;
-        plan: any;
-        chipDesktop: any;
-        desktopMarquee: any;
-        panel: any;
-    };
+    nodes: () => AISessionPermissionNodes;
     /** 最小 DOM 能力（生产传 document.createElement / createTextNode）。 */
     dom: {
-        el: (tag: string) => any;
-        text: (value: string) => any;
+        el: (tag: string) => HTMLElement;
+        text: (value: string) => Node;
     };
     /** 只读查询：当前查看的会话（胶囊只反映它）。 */
     sessions: {
-        current: () => any;
+        current: () => SessionLike | null;
     };
     /** 桌面控制域的三个只读判定（动作不在这里）。 */
     desktop: {
-        enabledOn: (session: any) => boolean;
-        activeOn: (session: any) => boolean;
-        activeInfo: (session: any) => any;
+        enabledOn: (session: SessionLike) => boolean;
+        activeOn: (session: SessionLike) => boolean;
+        /** 控制中的补充信息（reason 进跑马灯文案）；不在控制中返回 null。 */
+        activeInfo: (session: SessionLike) => {reason?: string} | null;
     };
 };
 
@@ -48,7 +69,8 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
         const active = !!(session && deps.desktop.activeOn(session));
         if (nodes.chipDesktop) {
             // 图标只注入一次：compact 档隐藏 label 后，没有图标就只剩一个空红圈
-            const desktopIconEl = nodes.chipDesktop.querySelector('.ai-chip-icon');
+            // （querySelector 的泛型给的是元素类型：dataset 只在 HTMLElement 上，Element 没有）
+            const desktopIconEl = nodes.chipDesktop.querySelector<HTMLElement>('.ai-chip-icon');
             if (desktopIconEl && !desktopIconEl.dataset.ready) {
                 desktopIconEl.dataset.ready = '1';
                 desktopIconEl.innerHTML = iconSvg('cursor', 12);

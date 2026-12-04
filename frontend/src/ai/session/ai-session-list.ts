@@ -17,6 +17,9 @@ import {isTransientSession} from './ai-session-scope.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIFlash, AIPathFn, SessionLike} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d';
 import {
     aggregateSessionBadge,
     planPendingNeedsAttention,
@@ -60,11 +63,72 @@ export {
 } from './session-list-model.ts';
 
 /**
+ * 侧栏工作区分组（buildWorkspaceGroups 的产物）。
+ *
+ * 形状在这里定一次：会话列表内部渲染、分组右键菜单、子分组菜单都读同一批字段，
+ * 三个消费方各写一份就会漂移。`key` 是 `aiWorkspaceKey` 归一后的键，`path` 是原始路径
+ * （无工作区的会话归 key='' / path='' 那一组）。
+ */
+type AISessionGroup = {
+    key: string;
+    path: string;
+    sessions: SessionLike[];
+    latest: number;
+    current: boolean;
+};
+
+/**
+ * 渲染窗口：视口起点 + 长度。
+ * 表与宿主共管（宿主 renderWindowState / loadEarlierMessages / 大纲控制器都读写它），
+ * 所以这里只借「设一格」的写口，形状必须与宿主那份一致。
+ */
+type AISessionRenderWindow = {start: number; len: number};
+
+/**
+ * 定时任务域的最小面（会话条目上的定时胶囊）。
+ *
+ * 只借两个动作：按会话取它的定时任务、打开该会话的定时弹层。整份 schedule 模块不进
+ * 本域——那会把「定时任务的渲染与调度」也拖进来，而这里只画一个徽标。
+ */
+type AIScheduleModule = {
+    /** 绑定该会话的定时任务（未绑定返回空数组，不返回 null）。 */
+    tasksOf: (sessionId: string) => unknown[];
+    /** 打开该会话的定时任务弹层；anchor 是触发按钮（浮层定位用）。 */
+    openPopForSession: (session: SessionLike, anchor: unknown) => void;
+};
+
+/**
+ * 工作区管理菜单的宿主能力（`main` 侧注入）。
+ *
+ * 全部可选：宿主没提供的动作就不出现在菜单里（`buildWorkspaceMenuItems` 按缺省裁剪），
+ * 所以这里不能写成必填——必填会逼宿主造一堆空函数，菜单反而永远显示这些项。
+ */
+type AIWorkspaceMenuHost = {
+    reveal?: (path: string) => void;
+    openNewWindow?: (path: string) => void;
+    /** 多工作区：把视图（树 / 面包屑 / git / 便签）切到该仓库，不新建会话。 */
+    switchToWorkspace?: (path: string) => void;
+    openFolder?: () => void;
+    /** 打开最近目录：arg 由菜单项给（'folder' / 具体路径）。 */
+    openFolderSmart?: (arg: unknown) => void;
+    closeWorkspace?: (path: string) => void;
+    unhideWorkspace?: (path: string) => void;
+    /** 路径 → 末段名（菜单标题用）。 */
+    baseName?: (path: unknown) => string;
+    /** 最近打开的工作区列表（菜单「打开最近」子项的来源）。 */
+    recent?: () => unknown[];
+};
+
+/**
  * createAISessionList 的依赖。
  *
  * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。
+ *
+ * 2026-12（S4 切片）把值类型从 `any` 收成精确形状：会话一律走 `SessionLike`
+ * （结构真源在 `normalizeSession`），横切字段走 `ai-contract-types.ts` 的统一出口
+ * （`Backend` / `AIDomRefs` / `AIFlash` / `AIPathFn` / `SessionLike`）。
+ * 约定：**只收窄、不删键**——删键会让注入点报多余属性，收口由主线统一做。
  */
 export type AISessionListDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
@@ -74,56 +138,57 @@ export type AISessionListDeps = {
      * （宿主 renderWindowState / loadEarlierMessages / 大纲控制器都读写它），所以这里只收
      * 一个写口——2026-12-03 把原来的 `renderWindows: Map` 收成这个窄函数。
      */
-    setRenderWindow: (sessionId: any, state: any) => void;
-    aiWorkspaceKey: (...args: any[]) => any;
-    aiWorkspaceName: (...args: any[]) => any;
-    archiveSession: (...args: any[]) => any;
-    backend: any;
-    clearMailbox: (...args: any[]) => any;
-    copyText: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    deleteSession: (...args: any[]) => any;
-    dissolveSessionGroup: (...args: any[]) => any;
-    el: any;
-    ensureOpen: (...args: any[]) => any;
-    exportSession: (...args: any[]) => any;
-    flash: any;
-    focusedWorkspaceKey: (...args: any[]) => any;
-    getScheduleMod: (...args: any[]) => any;
-    getSessions: (...args: any[]) => any;
-    isOpen: (...args: any[]) => any;
-    messageCount: any;
-    newSession: (...args: any[]) => any;
-    newSessionInGroup: (...args: any[]) => any;
-    newSessionInWorkspace: (...args: any[]) => any;
-    onBadgeChange: (...args: any[]) => any;
-    openOrchestrationTab: (...args: any[]) => any;
-    openSideChat: (...args: any[]) => any;
-    pendingNoticeCount: any;
-    persistSessions: (...args: any[]) => any;
-    promoteSideChat: (...args: any[]) => any;
-    renameSession: (...args: any[]) => any;
-    renameSessionGroup: (...args: any[]) => any;
-    sessionById: any;
+    setRenderWindow: (sessionId: string, state: AISessionRenderWindow) => void;
+    aiWorkspaceKey: AIPathFn<'aiWorkspaceKey'>;
+    aiWorkspaceName: (path: unknown) => string;
+    archiveSession: (session: SessionLike, archived: boolean) => void;
+    backend: Backend;
+    clearMailbox: (sessionId: string) => number;
+    /** 复制到剪贴板并自己闪提示：label 是提示里的宾语（'会话ID' / '工作区路径'）。 */
+    copyText: (text: string, label: string) => Promise<unknown> | void;
+    currentSession: () => SessionLike | null;
+    deleteSession: (session: SessionLike) => void;
+    dissolveSessionGroup: (name: string, group: AISessionGroup, archived: boolean) => void;
+    el: AIDomRefs;
+    ensureOpen: () => void;
+    exportSession: (session: SessionLike) => void;
+    flash: AIFlash;
+    focusedWorkspaceKey: () => string;
+    getScheduleMod: () => AIScheduleModule | null;
+    getSessions: () => SessionLike[];
+    isOpen: () => boolean;
+    messageCount: (session: SessionLike) => number;
+    newSession: () => void;
+    newSessionInGroup: (name: string, group: AISessionGroup) => void;
+    newSessionInWorkspace: (group: AISessionGroup) => void;
+    onBadgeChange: (kind: string) => void;
+    openOrchestrationTab: (target: {id: string; title: string; workspace: string}) => void;
+    openSideChat: (opts: {session: SessionLike}) => void;
+    pendingNoticeCount: (sessionId: string) => number;
+    persistSessions: () => void;
+    promoteSideChat: (session: SessionLike) => void;
+    renameSession: (session: SessionLike) => void;
+    renameSessionGroup: (name: string, group: AISessionGroup, archived: boolean) => void;
+    sessionById: (id: string) => SessionLike | null;
     sessionFilterBtn: HTMLElement;
     sessionFilterInput: HTMLInputElement;
     sessionFilterRow: HTMLElement;
-    sessionHasLiveBgJob: (...args: any[]) => any;
+    sessionHasLiveBgJob: (sessionId: string) => boolean;
     sessionListEl: HTMLElement;
-    sessionUseDisk: (...args: any[]) => any;
-    sessionWorkspacePath: (...args: any[]) => any;
-    sessionsPending: (...args: any[]) => any;
-    setSessionGroup: (...args: any[]) => any;
-    setStickBottom: (...args: any[]) => any;
-    showContextMenu: (...args: any[]) => any;
-    showSessionDiagnostics: (...args: any[]) => any;
-    stopSessionTurn: (...args: any[]) => any;
-    streams: Map<any, any>;
-    switchSession: (...args: any[]) => any;
-    toggleSessionPin: (...args: any[]) => any;
-    vacuumSessionArchive: (...args: any[]) => any;
-    windowWorkspacePath: (...args: any[]) => any;
-    workspaceMenu: any;
+    sessionUseDisk: () => boolean;
+    sessionWorkspacePath: (session: SessionLike) => string;
+    sessionsPending: () => boolean;
+    setSessionGroup: (session: SessionLike) => void;
+    setStickBottom: (value: boolean) => void;
+    showContextMenu: (items: unknown[], x: number, y: number) => void;
+    showSessionDiagnostics: (session: SessionLike) => void;
+    stopSessionTurn: (sessionId: string) => void;
+    streams: Map<string, unknown>;
+    switchSession: (sessionId: string, reason: string) => Promise<unknown> | void;
+    toggleSessionPin: (session: SessionLike) => void;
+    vacuumSessionArchive: (session: SessionLike) => void;
+    windowWorkspacePath: () => string;
+    workspaceMenu: AIWorkspaceMenuHost;
 };
 
 export function createAISessionList(ctx: AISessionListDeps) {
@@ -288,7 +353,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
     function revealSession(sessionId: any, session: any) {
         const id = String(sessionId || '');
         if (!id || !sessionListEl) return;
-        const target = session || ([] as Array<{id: string}>).find((item) => item.id === id);
+        const target = session || sessionById(id);
+        // 拿不到会话就没有「它属于哪个分组」这件事可做：滚到条目也只会停在折叠的分组里。
         if (!target) return;
         // 分组 key 与 buildWorkspaceGroups 同源：会话的 workspace（无 → '' = 未关联工作区）
         workspaceGroupOverrides.set(aiWorkspaceKey(sessionWorkspacePath(target)) || '', true);
@@ -539,6 +605,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 badge.setAttribute('aria-label', tip.replace(/\n/g, '，'));
                 badge.addEventListener('click', (e: any) => {
                     e.stopPropagation();
+                    // schedTasks 非空即说明 getScheduleMod() 给过模块；闭包里重新判一次是因为
+                    // 收窄不跨闭包（schedMod 是 `AIScheduleModule | null`，S4 收窄后类型可见）。
+                    if (!schedMod) return;
                     schedMod.openPopForSession(session, e.currentTarget);
                 });
                 titleRow.appendChild(badge);

@@ -40,6 +40,7 @@ import {
     aiTextOf,
 } from '../core/ai-constants.ts';
 import {normalizeSession} from './ai-session-normalize.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import {isNoWorkspaceSession, isTransientSession} from './ai-session-scope.ts';
 import {buildSessionMeta, sessionActivityTs} from './ai-session-store.ts';
 import {mergeLoadedSessions, metasDiffer, overlayHydrated} from './ai-session-merge.ts';
@@ -55,35 +56,79 @@ import {
 /** 打开面板的读盘节流：同一窗口 2s 内重复打开只重画列表。 */
 const DISK_RELOAD_THROTTLE_MS = 2000;
 
+/**
+ * 持久化域看到的会话：落盘结构（`SessionLike`）+ 运行态的 `_` 前缀字段。
+ *
+ * 列表里两种形态混着放：`toStubs` 造的 meta 占位（`_stub` / `_msgCount` / `_mids` /
+ * `_metaDisk` …）与已水合的活对象。这些 `_` 字段**不进 SessionLike**——那个类型是
+ * `normalizeSession` 的返回值，只描述落盘结构；让内存态反向污染它，两边就都不准了。
+ * 所以这里做只读交叉扩展（全可选，`SessionLike` 可赋值给它，反之亦然）。
+ */
+type AISessionPersistenceRecord = SessionLike & {
+    _stub?: boolean;
+    _msgCount?: number;
+    _archivedCount?: number;
+    /** 已落盘消息的 mid（与 messages 同长同序；截断重写靠它定位）。 */
+    _mids?: string[];
+    _archivedMids?: string[];
+    /** 内存正文领先磁盘：下一次持久化整份重写。 */
+    _needsRewrite?: boolean;
+    _metaWrittenAt?: number;
+    _loadError?: unknown;
+    _logStat?: unknown;
+};
+
+/**
+ * createAISessionPersistence 的依赖。
+ *
+ * 2026-12（S4 切片）把 18 个 `any` 收成精确形状。
+ *
+ * ## 本模块的类型口径（改动前先读）
+ * 「落盘失败是静默的」在这里有两层意思，两层都影响取型：
+ *   ① store 的方法返回值**不能**当结构读：`persistSession` / `rewriteSession` 正常返回
+ *      ≠ 写成功（写队列把错误吞进 lastErrors），成功与否只能看 `whenIdle(id).ok`。
+ *      所以这两个收成 `Promise<unknown>`——写成 `Promise<void>` 会让人误以为「没抛就是成了」。
+ *   ② `kv` 是旧缓存路径（legacy），`getJson` 的返回是**来路不明的 JSON**：给 `unknown`
+ *      而不是 `any`，调用方必须先 `Array.isArray` 再往下走（本文件已经是这么写的）。
+ */
 export type AISessionPersistenceDeps = {
     /** 本窗口唯一的磁盘 store（正文 / 写队列 / 迁移重写都在它手里）。 */
     store: {
-        loadMetas: (opts?: any) => Promise<any[]>;
-        toStubs: (metas: any[], normalize: (raw: any, index: number) => any) => any[];
-        rewriteSession: (session: any) => Promise<any>;
-        flush: () => Promise<any>;
+        /** 只读 meta 列表（includeTemp 默认 false：临时会话不读回来）。meta 是 JSON 对象，形状未验。 */
+        loadMetas: (opts?: {includeTemp?: boolean}) => Promise<Record<string, unknown>[]>;
+        /** meta → 占位会话（normalize 由调用方给，保证与启动读盘同一套字段归一）。 */
+        toStubs: (
+            metas: unknown[],
+            normalize: (raw: unknown, index: number) => SessionLike | null,
+        ) => AISessionPersistenceRecord[];
+        /** 整份重写；返回值不表示成功（见上方 ①）。 */
+        rewriteSession: (session: AISessionPersistenceRecord) => Promise<unknown>;
+        flush: () => Promise<unknown>;
+        /** 等该会话的写队列真正排空，带回最后一次写盘错误——**唯一**可信的写盘结果。 */
         whenIdle: (id: string) => Promise<{ok: boolean; error?: string}>;
-        persistSession: (session: any) => Promise<any>;
-        invalidateMessage: (session: any, message: any) => void;
+        /** 排队写一条；返回值不表示成功（失败进 lastErrors，由 whenIdle / 提示出口兜）。 */
+        persistSession: (session: AISessionPersistenceRecord) => Promise<unknown>;
+        invalidateMessage: (session: AISessionPersistenceRecord, message: unknown) => void;
     };
     /** 列表唯一写口；读返回活引用（调用方不得修改）。 */
     registry: {
-        list: () => any[];
-        replaceAll: (next: any[]) => any;
+        list: () => AISessionPersistenceRecord[];
+        replaceAll: (next: AISessionPersistenceRecord[]) => void;
     };
     /** 旧缓存走现有 KV 接口（键名与格式在常量化模块里，不由调用方拼）。 */
     kv: {
-        get: (key: string) => any;
-        getJson: (key: string, fallback: any) => any;
+        get: (key: string) => string | null;
+        /** 旧缓存里的 JSON：来路不明（旧版本 / 手工改过 / 写到一半崩了），先验形再用。 */
+        getJson: (key: string, fallback: unknown) => unknown;
         set: (key: string, text: string) => boolean;
-        setJson: (key: string, value: any) => void;
+        setJson: (key: string, value: unknown) => void;
         remove: (key: string) => void;
     };
     /** 只读查询：活动 id / 按 id 取 / 当前会话 / 面板是否打开。 */
     sessions: {
         activeId: () => string;
-        byId: (id: string) => any;
-        current: () => any;
+        byId: (id: string) => AISessionPersistenceRecord | null;
+        current: () => AISessionPersistenceRecord | null;
         isOpen: () => boolean;
     };
     /** 在途保护（只读判定）：读盘前置闸、整份替换硬闸、会话是否正在起轮。 */
@@ -94,17 +139,18 @@ export type AISessionPersistenceDeps = {
     };
     /** 宿主收尾：空会话兜底、选择提交、启动/重读提交后的动作次序。 */
     host: {
-        makeSession: () => any;
+        makeSession: () => AISessionPersistenceRecord;
         commitSelection: (id: string) => void;
         /** 启动数据就绪：outcome.source 区分 disk / legacy / fallback，宿主据此排 UI 次序。 */
-        onBootLoaded: (outcome: {source: string; migrated: number}) => void;
+        onBootLoaded: (outcome: {source: 'disk' | 'legacy' | 'fallback'; migrated: number}) => void;
         /** 重读已提交：result.status === 'replaced' 时才需要重画与收尾。 */
         onReloadApplied: (result: AISessionLoadOutcome) => void;
     };
     /** 现有用户反馈出口（会话保存失败 / 磁盘不可用 / 旧缓存写失败）。 */
     ui: {
-        flash: (text: string, isError?: boolean) => void;
-        failure: (title: string, detail: string, opts: any) => void;
+        flash: AIFlash;
+        /** 消息中心条目：opts 带去重键与级别（key / kind）。 */
+        failure: (title: string, detail: string, opts: Record<string, unknown>) => void;
         showNote: (text: string, isError?: boolean) => void;
     };
     /** 旧缓存整包快照写完后的配置写入钩子（沿用原 persistLegacySessions 的次序）。 */
@@ -119,9 +165,9 @@ export type AISessionPersistenceDeps = {
     listState?: {
         isLoaded: () => boolean;
         markLoaded: () => void;
-        ready: () => Promise<any> | null;
-        armReady: (promise: Promise<any>) => Promise<any>;
-        list: () => any[];
+        ready: () => Promise<unknown> | null;
+        armReady: (promise: Promise<unknown>) => Promise<unknown>;
+        list: () => AISessionPersistenceRecord[];
     };
 };
 
@@ -294,14 +340,30 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
      * 会话写盘失败：session-busy / session-gone 是预期的跳过（另一窗口持有回合锁 /
      * 会话已删），不提示；其余按 30s 节流送 flash + 消息中心。
      */
-    function notifyStoreError(error: any): void {
-        const text = String((error && error.message) || error || '');
+    /**
+     * 拒因 → 文本。写盘失败不一定抛 Error：Go 侧返回的是字符串（`session-busy` 这类），
+     * 队列里存的也可能是裸值。所以按「先取 message，取不到退回整个拒因」的口径归一，
+     * 与收窄前 `String((error && error.message) || error || '')` 逐字等价。
+     */
+    function errorTextOf(error: unknown): string {
+        const message = error && typeof error === 'object' && 'message' in error
+            ? (error as {message: unknown}).message
+            : '';
+        return String(message || error || '');
+    }
+
+    /**
+     * 会话写盘失败：session-busy / session-gone 是预期的跳过（另一窗口持有回合锁 /
+     * 会话已删），不提示；其余按 30s 节流送 flash + 消息中心。
+     */
+    function notifyStoreError(error: unknown): void {
+        const text = errorTextOf(error);
         if (text.includes('session-busy') || text.includes('session-gone')) return;
         const now = Date.now();
         if (now - sessionStoreErrorAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return;
         sessionStoreErrorAt = now;
         try {
-            const detail = String((error && error.message) || error || '未知错误');
+            const detail = errorTextOf(error) || '未知错误';
             deps.ui.flash('会话保存失败：' + detail, true);
             // A 级：会话保存失败是数据风险，用户可能没盯着状态栏——送消息中心 + toast。
             deps.ui.failure('会话保存失败', detail, {key: 'session-save', kind: 'error'});
@@ -516,7 +578,8 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
         const active = deps.sessions.current();
         const diskActive = active ? next.find((session) => session.id === active.id) : null;
         let needsRewrite = false;
-        if (diskActive && Array.isArray(active.messages) && active.messages.length > diskActive.messages.length) {
+        // active 单独判一次：diskActive 非空是由 active 推出来的，但收窄不跨两个变量（S4 收窄后类型可见）。
+        if (diskActive && active && Array.isArray(active.messages) && active.messages.length > diskActive.messages.length) {
             diskActive.messages = active.messages;
             diskActive.archived = active.archived;
             diskActive._mids = active._mids;

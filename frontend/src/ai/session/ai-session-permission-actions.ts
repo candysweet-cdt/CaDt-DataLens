@@ -14,29 +14,47 @@
 
 import {AI_SCOPES, aiScopeOf} from '../core/ai-constants.ts';
 import {DESKTOP_AVAILABILITY, desktopAvailabilitySummary} from '../tools/ai-desktop-control.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
+/**
+ * 桌面控制的可用性快照（只读）。
+ *
+ * `kind` 取 `DESKTOP_AVAILABILITY` 的五个字面量，`state` 是 MCP 连接态（connecting /
+ * failed / …，字符串原因直接进文案）。这里不收紧成联合类型：字面量集合的真源是
+ * `ai-desktop-control.ts` 的 Object.freeze 表，抄一份就是第二份真相。
+ */
+type AIDesktopAvailability = {kind?: string; state?: string; detail?: unknown};
+
+/**
+ * 权限档 / 计划模式 / 桌面控制「动作半」的依赖（B39 建立，2026-12 S4 收窄）。
+ *
+ * 会话一律 `SessionLike`：本模块只改三个字段（scope 走唯一写口、planMode / desktopEnabled
+ * 直接赋值），不碰正文。`dialog.node` / `dialog.button` 收成 `HTMLElement`——宿主就是
+ * `document.createElement` 的包装，返回 `any` 会让 `.append` / `.innerHTML` 的拼写错误静默通过。
+ */
 export type AISessionPermissionActionsDeps = {
     /** 会话查询：当前查看的、按 id 取活对象、档位与根的只读判定、忙判定。 */
     sessions: {
-        current: () => any;
-        byId: (id: string) => any;
-        scopeRoot: (session: any) => string;
+        current: () => SessionLike | null;
+        byId: (id: string) => SessionLike | null;
+        scopeRoot: (session: SessionLike) => string;
         isBusy: (id: string) => boolean;
     };
     /** 唯一写口（ai-session-permission.ts）：写 + 落盘 + 通知。 */
     permission: {
-        setScope: (session: any, scope: string, origin: string) => boolean;
-        setPlanMode: (session: any, on: boolean, origin: string) => boolean;
+        setScope: (session: SessionLike, scope: string, origin: string) => boolean;
+        setPlanMode: (session: SessionLike, on: boolean, origin: string) => boolean;
     };
     /** 桌面控制的只读状态与释放动作。 */
     desktop: {
-        enabledOn: (session: any) => boolean;
+        enabledOn: (session: SessionLike) => boolean;
         installedCount: () => number;
-        availability: () => any;
-        refreshAvailability: () => Promise<any>;
-        exit: (session: any) => any;
+        availability: () => AIDesktopAvailability | null;
+        refreshAvailability: () => Promise<unknown>;
+        /** 退出控制模式：wasActive 表示刚才真的在控制中（只有它才需要重启 server）。 */
+        exit: (session: SessionLike) => {wasActive?: boolean} | null;
         /** 重启桌面 server 释放上游键盘钩子；不可用（未注入后端）时返回 null。 */
-        restartServer: () => Promise<any> | null;
+        restartServer: () => Promise<unknown> | null;
     };
     /** 渲染半的刷新出口（胶囊 / 计划开关 / 桌面提示）。 */
     view: {
@@ -45,31 +63,32 @@ export type AISessionPermissionActionsDeps = {
     };
     /** 对话框基建：节点 / 按钮 / 开关 / 权限框外观。 */
     dialog: {
-        node: (tag: string, className?: string, text?: string) => any;
-        button: (label: string, className: string, onClick: () => void) => any;
-        open: (title: string, nodes: any[], buttons: any[], options?: any) => void;
+        node: (tag: string, className?: string, text?: string) => HTMLElement;
+        button: (label: string, className: string, onClick: () => void) => HTMLElement;
+        open: (title: string, nodes: HTMLElement[], buttons: HTMLElement[], options?: {top?: boolean}) => void;
         close: () => void;
         decorate: (title: string) => void;
         icon: (name: string, size?: number) => string;
     };
     /** 反馈与视图刷新。 */
     ui: {
-        flash: (text: string, isError?: boolean) => void;
-        note: (text: string, isError?: boolean) => void;
+        flash: AIFlash;
+        note: AIFlash;
         sendState: () => void;
         renderMessages: (keepScroll?: boolean) => void;
         renderMessageQueue: () => void;
         streaming: () => boolean;
         syncStreamView: () => void;
         focusInput: () => void;
-        submit: (text: string) => any;
+        /** 走输入区发一条（返回值只用于 `void`：发没发出去由 composer 自己提示）。 */
+        submit: (text: string) => unknown;
     };
     persist: {
         sessions: () => void;
     };
     /** 跨窗广播（desktop-grant-changed）；宿主决定走哪个频道。 */
     broadcast: {
-        desktopState: (session: any) => void;
+        desktopState: (session: SessionLike) => void;
     };
 };
 

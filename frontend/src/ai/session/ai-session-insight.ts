@@ -18,6 +18,7 @@ function textOf(value: unknown): string {
 
 // baseURL 只留 host：userinfo 与 query 里可能带密钥（?key= / user:pass@）
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
+import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiFormatCompactDuration, aiFormatCompactTokens, sessionUsageTotals} from '../usage/ai-usage-ui.ts';
 import {compactThresholdOf} from '../chat/ai-compact.ts';
@@ -101,7 +102,84 @@ function firstLastTs(messages: unknown): {first: number, last: number} {
 const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai 请求', manual: '手动触发'};
 
 /**
- * createAISessionInsight 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ * 账号（服务商配置）里本模块读的三个字段。
+ *
+ * 只声明「自省要打印的那几项」而不是整份账号：整份形状的真源是
+ * `normalizeProfile`（config/ai-config-normalize.ts，返回仍是 any），在这里重写一份就是
+ * 第二份真相。多一个字段少一个字段都不影响本模块——它只拼字符串，不回写。
+ */
+type AISessionInsightProfile = {
+    name?: unknown;
+    provider?: unknown;
+    /** 完整 baseURL；显示前经 baseURLHost 只留 host（userinfo / query 可能带密钥）。 */
+    baseURL?: unknown;
+};
+
+/**
+ * 模型条目里本模块读的字段（同样只读不写）。
+ *
+ * `outputWindow` 才是「单次输出上限」的真字段：`normalizeModelEntry` 把旧版的
+ * `maxTokens` 归一成了它（`outputWindow: windowValue(raw.outputWindow ?? raw.maxTokens, …)`），
+ * 所以读 `maxTokens` 永远拿不到值——2026-12 S4 修的就是这一处（曾长期不打印该行）。
+ */
+type AISessionInsightModelEntry = {
+    model?: string;
+    /** 单次输出上限（token）。 */
+    outputWindow?: number;
+    thinking?: boolean;
+    thinkingBudget?: number;
+    reasoningEffort?: string;
+};
+
+/** 本机用量快照（Go 侧 ai-usage.db 的聚合结果）：读不到就是空态，不假装有账。 */
+type AIUsageSnapshotSummary = {
+    totalTokens?: number;
+    totalRequests?: number;
+    totalSessions?: number;
+    activeDays?: number;
+    currentStreakDays?: number;
+    longestStreakDays?: number;
+    peakDayTokens?: number;
+    peakDay?: string;
+    longestSessionMs?: number;
+    firstDay?: string;
+    lastDay?: string;
+};
+
+/** 按模型的用量行（share 是 0–1 的比例，不是百分数）。 */
+type AIUsageSnapshotRow = {model?: string; tokens?: number; requests?: number; share?: number};
+
+type AIUsageSnapshot = {
+    /** 统计库不可用时的原因（字符串，直接给人看）。 */
+    error?: string;
+    summary?: AIUsageSnapshotSummary;
+    models?: AIUsageSnapshotRow[];
+};
+
+/**
+ * 会话在自省域里的观察面。
+ *
+ * `SessionLike` 定住的是**落盘结构**（normalizeSession 的输出）；自省还要读两类只存在于
+ * 内存的东西：懒加载占位的 meta 缓存（`_stub` / `_msgCount` / `_archivedCount`）与
+ * 子代理运行态（`agentRuns`）。它们不进 SessionLike——那是 normalizeSession 的返回值，
+ * 结构真源不该为了读口反向污染。所以在这里做**只读的交叉扩展**，而不是手写第二份会话。
+ */
+type AISessionInsightSubject = SessionLike & {
+    /** 懒加载占位：正文没读过，messages 恒空。 */
+    _stub?: boolean;
+    /** 占位会话缓存的条数（meta 里带的，不必注水也能报）。 */
+    _msgCount?: unknown;
+    _archivedCount?: unknown;
+    /**
+     * 本会话起过的子代理（运行态快照，随会话对象挂）。
+     * 元素形状上游仍是 `any[]`（normalizeAgentRuns 的返回），这里沿用本文件的 Dict 口径——
+     * 自省只数 `state === 'running'`，编一份子代理结构出来只会是第二份真相。
+     */
+    agentRuns?: Dict[];
+};
+
+/**
+ * createAISessionInsight 的依赖（由模块内实际用法反推）。
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  *
@@ -112,31 +190,56 @@ const TRIGGER_LABELS: Record<string, string> = {auto: '自动触发', ai: 'ai �
  * 把它照出来了——补声明而不是加 `as any`，否则契约又回到看不见的状态。
  * 锚点必须是 get/set 成对：跨会话统计要「存 → 无锚点组装 → finally 还原」，
  * 少了任一端，用户上下文环会永久掉到字符口径。
+ *
+ * 2026-12（S4 切片）把 22 个 `any` 收成精确形状：会话一律 `SessionLike`，
+ * 配置/快照/账号/模型条目用本地窄结构（只声明本模块真正读的字段）。
+ *
+ * 注意 `getBuildAnchor / setBuildAnchor / buildApiMessages / promptTextOf /
+ * estimateApiMessagesContext` 这五个**只能做文档性收窄**：它们只被
+ * `estimateOtherSessionTokens(target, deps)` 消费，而那个导出函数的 deps 参数是 `Dict`
+ * （`Record<string, any>`），函数签名本次不动，所以类型检查器在这一段拿不到收窄收益。
  */
 export type AISessionInsightDeps = {
-    buildApiMessages: (session: any, endIndex: any, systemText: any) => any;
-    contextWindowOf: any;
-    currentScopeOf: any;
-    ensureSessionLoaded: (...args: any[]) => any;
-    entryOf: any;
-    estimateApiMessagesContext: (...args: any[]) => any;
-    estimateCurrentTokens: (...args: any[]) => any;
-    flash: any;
-    getBuildAnchor: () => any;
-    getConfig: any;
-    getUsageSnapshot: (...args: any[]) => any;
-    isSessionIdle: (...args: any[]) => any;
-    logActivity: (...args: any[]) => any;
-    persistSessions: any;
-    profileOf: any;
+    buildApiMessages: (session: SessionLike, endIndex: number | null, systemText: string) => unknown;
+    /** 该会话生效的上下文窗口（已取 min(会话上限, 模型窗口)）。 */
+    contextWindowOf: (session: SessionLike) => number;
+    /** 会话当前权限档（AI_SCOPES 之一：read / edit / auto / full）。 */
+    currentScopeOf: (session: SessionLike) => string;
+    /** 补水（懒加载会话读正文）：成功 true。 */
+    ensureSessionLoaded: (session: SessionLike) => Promise<boolean>;
+    entryOf: (session: SessionLike) => AISessionInsightModelEntry | null;
+    estimateApiMessagesContext: (built: unknown, anchor: unknown) => {tokens: number};
+    estimateCurrentTokens: (session: SessionLike) => {tokens: number; windowSize: number; percent: number};
+    flash: AIFlash;
+    getBuildAnchor: () => unknown;
+    /** 读 AI 配置（ai-config.json 归一后的全量形状）：本模块只读 `autoCompactThreshold`。 */
+    getConfig: () => AIAppConfig;
+    /**
+     * 读界面 / 格式设置（`core/format-settings.ts` 那份活对象，宿主 `settings`）。
+     *
+     * 「实时瘦身」(`aiContextSlim`) 在这里，**不在** ai-config 里：设置页写的是
+     * `settings.aiContextSlim`（ai-settings-dialog），默认 true。2026-12 S4 之前
+     * 本模块从 `getConfig()` 上读它，那个键恒为 undefined，于是恒报「开」。
+     */
+    getFormatSettings: () => {aiContextSlim?: boolean};
+    getUsageSnapshot: (range: string) => Promise<AIUsageSnapshot | null>;
+    isSessionIdle: (session: SessionLike) => boolean;
+    logActivity: (action: string, target: string, detail: Record<string, unknown>) => void;
+    persistSessions: () => void;
+    profileOf: (session: SessionLike) => AISessionInsightProfile | null;
     promptTextOf: (sessionId: string) => string;
-    requestActionApproval: any;
-    sessionById: any;
-    sessionScopeRoot: any;
-    setBuildAnchor: (value: any) => void;
-    startCompact: any;
-    streamOf: any;
-    toolsTokenEstimate: any;
+    requestActionApproval: (
+        session: SessionLike,
+        toolMessage: unknown,
+        spec: unknown,
+    ) => Promise<{approved?: boolean; cancelled?: boolean; error?: string} | null>;
+    sessionById: (id: string) => SessionLike | null;
+    sessionScopeRoot: (session: SessionLike) => string;
+    setBuildAnchor: (value: unknown) => void;
+    startCompact: (options: {session: SessionLike; instruction: string; byAI: boolean; force: boolean}) => unknown;
+    streamOf: (sessionId: string) => unknown;
+    /** 工具定义占用估算（纯函数）。 */
+    toolsTokenEstimate: (session: SessionLike) => number;
 };
 
 export function createAISessionInsight(deps: AISessionInsightDeps) {
@@ -154,7 +257,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
 
     // 读范围判定：read 档只允许本会话；其余档可读任意会话（只读、不弹审批）。
     // 判定必须先于任何数据装配——先算一遍再拒绝既浪费也有信息泄漏面。
-    function resolveStatsTarget(session: Dict | null | undefined, params: Dict | null | undefined): Dict {
+    function resolveStatsTarget(session: AISessionInsightSubject | null | undefined, params: Dict | null | undefined): Dict {
         if (!session) return {ok: false, message: '缺少会话上下文，无法读取统计。'};
         const wanted = textOf(params && params.sessionId).trim();
         if (!wanted || wanted === session.id) return {ok: true, target: session, isSelf: true};
@@ -176,7 +279,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         return {ok: true, target, isSelf: false};
     }
 
-    function headLine(isSelf: boolean, target: Dict): string {
+    function headLine(isSelf: boolean, target: AISessionInsightSubject): string {
         if (isSelf) return '会话统计（本会话，调用者自己）';
         const bits: string[] = ['会话统计（其他会话，非本会话'];
         const workspace = textOf(target.workspace) || '(无工作区)';
@@ -185,7 +288,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         return bits.join(' · ') + '）';
     }
 
-    function contextLine(target: Dict, isSelf: boolean): string {
+    function contextLine(target: AISessionInsightSubject, isSelf: boolean): string {
         const windowSize = deps.contextWindowOf(target);
         let tokens = 0;
         let caliber = '';
@@ -201,12 +304,12 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         const threshold = compactThresholdOf(deps.getConfig());
         const thresholdPct = Math.round(threshold * 100);
         const gap = Math.max(0, Math.round(windowSize * threshold) - tokens);
-        const slim = deps.getConfig().aiContextSlim !== false ? '开' : '关';
+        const slim = deps.getFormatSettings().aiContextSlim !== false ? '开' : '关';
         return '上下文：约 ' + fmtTokens(tokens) + ' / ' + fmtTokens(windowSize) + '（' + percent + '%，' + caliber + '）'
             + ' · 自动压缩阈值 ' + thresholdPct + '%（还差 ' + fmtTokens(gap) + '）· 实时瘦身=' + slim;
     }
 
-    function modelLine(target: Dict): string {
+    function modelLine(target: AISessionInsightSubject): string {
         const profile = deps.profileOf(target) || {};
         const entry = deps.entryOf(target) || {};
         const windowSize = deps.contextWindowOf(target);
@@ -215,14 +318,14 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
             + (baseURLHost(profile.baseURL) ? ' · ' + baseURLHost(profile.baseURL) : ''));
         parts.push('模型 ' + (textOf(entry.model) || '(未选)'));
         parts.push('窗口 ' + fmtTokens(windowSize));
-        if (entry.maxTokens) parts.push('单次输出上限 ' + fmtTokens(entry.maxTokens));
+        if (entry.outputWindow) parts.push('单次输出上限 ' + fmtTokens(entry.outputWindow));
         parts.push('思考=' + (entry.thinking ? '开' + (entry.thinkingBudget ? '(' + entry.thinkingBudget + ')' : '') : '关')
             + (entry.reasoningEffort ? ' · 推理档=' + entry.reasoningEffort : ''));
         if (target.ctxLimit) parts.push('本会话上限 ' + fmtTokens(target.ctxLimit) + '（生效 ' + fmtTokens(windowSize) + '）');
         return '模型：' + parts.join(' · ');
     }
 
-    function messageLine(target: Dict, counts: Dict): string {
+    function messageLine(target: AISessionInsightSubject, counts: Dict): string {
         const current = target._stub
             ? Math.max(0, Number(target._msgCount) || 0)
             : (Array.isArray(target.messages) ? target.messages.length : 0);
@@ -238,7 +341,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
             + (times.last ? ' · 最近 ' + formatShortTime(times.last) : '');
     }
 
-    function compressLine(target: Dict): string {
+    function compressLine(target: AISessionInsightSubject): string {
         const summary = target.summary && typeof target.summary === 'object' ? target.summary : null;
         if (!summary) return '压缩：本会话还没压缩过。';
         const trigger = summary.trigger && typeof summary.trigger === 'object' ? summary.trigger : {};
@@ -256,7 +359,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         return '压缩：' + bits.join(' · ') + ' · 摘要占比 ' + ratio + '%';
     }
 
-    function usageLine(target: Dict): string {
+    function usageLine(target: AISessionInsightSubject): string {
         const totals = sessionUsageTotals(target);
         const parts = [];
         if (!totals.total && !totals.prompt && !totals.completion) {
@@ -275,7 +378,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         return '用量（累计，含归档）：' + parts.join(' · ');
     }
 
-    function sizeLine(target: Dict, chars: Dict): string {
+    function sizeLine(target: AISessionInsightSubject, chars: Dict): string {
         const parts = [
             '正文 ' + fmtTokens(chars.body) + ' 字符',
             '思考 ' + fmtTokens(chars.reasoning) + ' 字符',
@@ -286,14 +389,14 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         return '体积：' + parts.join(' · ') + '（字符口径，非磁盘字节）';
     }
 
-    function agentLine(target: Dict): string {
+    function agentLine(target: AISessionInsightSubject): string {
         const runs = Array.isArray(target.agentRuns) ? target.agentRuns : [];
         if (!runs.length) return '子代理：本会话还没起过子代理。';
         const running = runs.filter((run: Dict) => run && (run.state === 'running')).length;
         return '子代理：运行中 ' + running + ' · 已结算 ' + (runs.length - running) + '（各自 token 见 agent_tree）';
     }
 
-    function hintLine(isSelf: boolean, target: Dict): string {
+    function hintLine(isSelf: boolean, target: AISessionInsightSubject): string {
         if (!isSelf) {
             return '提示：这是别的会话的统计，不能据此推断你自己的剩余上下文；查自己的请不传 sessionId。';
         }
@@ -301,7 +404,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         return '提示：占用 ≥' + threshold + '% 会自动压缩；要立刻压请调 compact_session（本轮结束后执行）。';
     }
 
-    function identityLine(target: Dict): string {
+    function identityLine(target: AISessionInsightSubject): string {
         const scope = deps.currentScopeOf(target);
         const group = textOf(target.group);
         const root = deps.sessionScopeRoot ? (deps.sessionScopeRoot(target) || '') : '';
@@ -319,7 +422,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
         return '身份：' + bits.join(' · ');
     }
 
-    async function sessionStatsText(session: Dict | null | undefined, params: Dict | null | undefined): Promise<string> {
+    async function sessionStatsText(session: AISessionInsightSubject | null | undefined, params: Dict | null | undefined): Promise<string> {
         const resolved = resolveStatsTarget(session, params);
         if (!resolved.ok) return resolved.message;
         const target = resolved.target;
@@ -440,7 +543,7 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
     }
 
     // 轮末消费：会话空闲才执行；忙则保留标记等下一次轮末（不抢 composer、不打断生成）。
-    function runPendingCompact(session: Dict | null | undefined): boolean {
+    function runPendingCompact(session: AISessionInsightSubject | null | undefined): boolean {
         const pending = session && session.pendingCompact;
         if (!pending) return false;
         if (!deps.isSessionIdle || !deps.isSessionIdle(session)) return false;

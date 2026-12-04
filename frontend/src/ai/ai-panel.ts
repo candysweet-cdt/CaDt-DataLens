@@ -5662,7 +5662,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         messages: {build: (...args: Parameters<typeof buildApiMessages>) => buildApiMessages(...args), promptTextOf: (id: any) => promptTextOf(id)},
         models: {profileOf, entryOf, pick: subAgentModelPick, pin: pinSessionModel, label: modelRefLabel,
             resolveRef: (ref: any) => resolveModelRefTarget(ref, config.profiles)},
-        state: {config: () => config, storageMode: () => persistence.effectiveMode(),
+        // config = ai-config.json（账号 / 模型 / 阈值）；formatSettings = settings（界面 / 瘦身开关）。
+        // 两者是不同对象，别合并：会话自省的「实时瘦身」读的是后者。
+        state: {config: () => config, formatSettings: () => settings, storageMode: () => persistence.effectiveMode(),
             anchor: {get: () => lastBuildAnchor, set: (value: any) => { lastBuildAnchor = value; }}},
         activity: () => (typeof opts.activityLog === 'function' ? opts.activityLog() : null),
         // queueLogSave 是函数声明（hoisted）：sessionListMod 构造期就把它当依赖传进来
