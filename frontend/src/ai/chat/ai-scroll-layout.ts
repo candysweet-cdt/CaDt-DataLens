@@ -4,10 +4,11 @@
 // 槽宽去重的运行时状态在 ai-scroll-runtime.ts，这里直接 import。
 import {gutterIfChanged, noteSmoothScroll, setStickBottom, stickBottomOn} from './ai-scroll-runtime.ts';
 import {STRICT_BOTTOM_PX} from './ai-scroll-follow.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 
 export type AIScrollLayoutDeps = {
     /** el 表与面板根元素：活引用，每次调用现取（渲染会重建节点）。 */
-    nodes: () => {el: any; panel: HTMLElement};
+    nodes: () => {el: AIDomRefs; panel: HTMLElement};
     /** 统计弹层在 settings 域：positionOverlays 要让弹层跟着底部浮层一起定位。 */
     overlay: {
         statsPopKind: () => string;
