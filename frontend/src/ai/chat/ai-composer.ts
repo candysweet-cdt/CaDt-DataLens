@@ -214,7 +214,7 @@ const FALLBACK_IMAGE_LIMITS = DEFAULT_IMAGE_LIMITS as unknown as ComposerImageLi
  * createAIComposer 的依赖。
  *
  * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
- * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）：
+ * deps 契约类型化 S5 把它收窄到真实签名）：
  * - 横切概念取 S0 类型：`el` → `AIDomRefs`、`flash` / `showNote` → `AIFlash`（两者同为
  *   `(text, isError?)`）、`currentSession` → `SessionLike`、`backend` → `Backend`；
  * - 参数确实是宿主的任意内建对象（附件 item、键盘事件、技能条目）时写 `unknown`，
@@ -345,7 +345,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // key 换成 Escape）。监听在输入框上（面板侧挂 keydown/keyup）——只有 composer 聚焦时才接收事件。
     const stopGeneration = ctx.stopGeneration;
     // 排队/插话/抢占消费输入内容后作废会话草稿（草稿槽在 ai-panel.js）：不drop的话，切走再
-    // 切回会从草稿复活出已排队的文本（2026-11-22 排队消息回流输入框实测）。未注入时跳过。
+    // 切回会从草稿复活出已排队的文本（排队消息回流输入框实测）。未注入时跳过。
     const dropComposerDraft = typeof ctx.dropComposerDraft === 'function' ? ctx.dropComposerDraft : null;
     const escDoubleTap = createShiftDoubleTap({key: 'Escape'});
 
@@ -574,10 +574,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         return true;
     }
 
-    // 降采样 / 压缩链在 ai-image-encode.js（与 read_image 工具共用单一实现），这里只补
-    // 「输入框口径」：体积上限、尺寸上限、像素门禁与默认名。
-    // 归一化长边 / 像素 / 边长走投影值（改 Go 的 aiimagepolicy 即可生效），
-    // 编码后体积仍用常量兜底——它与 ai-image-encode.js 的默认预算同源。
+    // 降采样 / 压缩链在 ai-image-encode.js（与 read_image 工具共用单一实现），这里只补「输入框口径」：体积上限、尺寸上限、
+    // 像素门禁与默认名。归一化长边 / 像素 / 边长走投影值（改 Go 的 aiimagepolicy 即可生效），编码后体积仍用常量兜底
+    // ——它与 ai-image-encode.js 的默认预算同源。
     function prepareImageAttachment(file: any): any {
         const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
         return prepareImagePayload(file, {
@@ -1010,11 +1009,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
         el.input.style.height = Math.min(max, Math.max(44, el.input.scrollHeight)) + 'px';
     }
 
-    // 提交防重入锁：一次轻按 Enter 可能派发两次 keydown（键盘重复 / 中文输入法确认候选词的双事件），
-    // 而 submitText → startSessionTurn 从入口忙检查到 attachStream 注册流之间有一串 await
-    // （whenIdle / 回合租约 / 上下文组装），窗口内流还没注册、输入框也还没清空（清空在 onStarted）。
-    // 不锁的话第二次会读到同样的文本再起一轮，两个 startSessionTurn 抢注册流——落败方在
-    // ai-panel.js 的守卫处把占位 assistant 标成 stopped，用户看到「一次回车发出两条，前一条已停止生成」。
+    // 提交防重入锁：一次轻按 Enter 可能派发两次 keydown（键盘重复 / 中文输入法确认候选词的双事件），而 submitText →
+    // startSessionTurn 从入口忙检查到 attachStream 注册流之间有一串 await（whenIdle / 回合租约 / 上下文组装），窗口内流还没
+    // 注册、输入框也还没清空（清空在 onStarted）。不锁的话第二次会读到同样的文本再起一轮，两个 startSessionTurn 抢注册流
+    // ——落败方在 ai-panel.js 的守卫处把占位 assistant 标成 stopped，用户看到「一次回车发出两条，前一条已停止生成」。
     // 锁必须覆盖异步提交全程，不能只挡同步重入。
     let submitInFlight = false;
 
@@ -1045,9 +1043,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
         })();
     }
 
-    // 直发/排队统一出口：submitFromComposer 与斜杠技能调用（ai-slash.js）共用。
-    // ev：来自输入区手势（Enter/发送按钮）时用于生成中的排队/插话/抢占分流；
-    // 斜杠技能调用传 null（只排队不抢占）。排队一律 plain: true——技能调用文本以 / 开头
+    // 直发/排队统一出口：submitFromComposer 与斜杠技能调用（ai-slash.js）共用。ev：来自输入区手势（Enter/发送按钮）时
+    // 用于生成中的排队/插话/抢占分流；斜杠技能调用传 null（只排队不抢占）。排队一律 plain: true——技能调用文本以 / 开头
     // 但已是待发消息，不能再转回 handleSlashText（会死循环）。
     async function sendComposerMessage(text: any, ev?: any) {
         if (!el.input) return false;

@@ -232,7 +232,7 @@ export function createAISkillScan(deps: AISkillScanDeps) {
      * 所有会话根的桶一起丢掉（技能新建 / 启停 / 隐藏 / 换根后由宿主调用），下次访问按需重建。
      *
      * 缓存随扫描迁出本模块后，宿主那句 `skillsCacheByRoot.clear()` 已够不到这张表——
-     * 必须由这里提供出口，否则宿主侧是 ReferenceError（2026-12-03 排查发现，见
+     * 必须由这里提供出口，否则宿主侧是 ReferenceError（排查发现，见
      * docs/reports/ 的检查记录；同类未定义引用靠 tsconfig.ai-panel.json 兜住）。
      */
     function clearSkillsCache() {

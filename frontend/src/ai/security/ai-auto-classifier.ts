@@ -1,6 +1,6 @@
 // ai-auto-classifier.ts：自动审批的 AI 分类器 —— 串行队列 + 判定缓存 + 在飞合并。
 //
-// 2026-12-03 依赖倒置「按分节搬」第 1 个（原 ai-panel.js:6809-6991 与 10171-10210）。
+// 依赖倒置「按分节搬」第 1 个（原 ai-panel.js:6809-6991 与 10171-10210）。
 // 搬的不是函数而是**状态簇**：classifierJob / classifierQueue / classifierCache /
 // classifierInflight 四个容器连同它们的方法一起进本模块，**状态归模块自持**——
 // 宿主不再持有这些表，只经由 classify / cancelSession / handleStreamEvent 三个入口使用。
@@ -265,7 +265,7 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
             resolveJob(job, verdict);
             // 云端蒸馏：端侧向大模型的判定学习（开启个性化学习且线性模型参与时）。
             // 只学模型结论，不学用户的允许 / 拒绝——审批是一次性授权语境，回流会把
-            // 临时授权学成永久放行（用户 2026-11-14 设计修正）。
+            // 临时授权学成永久放行（用户设计修正）。
             // 门禁（红队链A）：只在「端侧转险复核 + 云端放行」的**分歧**场景蒸馏
             // （线性误报修正）；两端一致 ask 无信息量，端侧未参与判定时无对照，都不学。
             const config = deps.getConfig() || {};

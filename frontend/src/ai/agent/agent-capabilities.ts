@@ -1,10 +1,9 @@
 // agent-capabilities.js：子代理能力快照（DelegatedCapabilities）的合成、收窄、校验与序列化。
 // 方案 docs/finished-plans/subagent-capabilities-redesign.md §3 / §4.2 / §10.3。
 //
-// 职责边界（§4.4）：本模块只做「preset × 派单参数 × 父级约束 → 不可变快照」的纯计算，
-// preset 的归一化在 ai-agent-preset.js（normalizeAgentPreset），运行时注册表在
-// ai-agent-preset-registry.js；消费方（ai-subagents.js）负责解析 preset 与落快照。
-// 纯函数无副作用：所有路径判定基于字符串规范化，Go 侧（WriteBoundaryCheck）才是权威判定，
+// 职责边界（§4.4）：本模块只做「preset × 派单参数 × 父级约束 → 不可变快照」的纯计算；preset 的归一化在
+// ai-agent-preset.js（normalizeAgentPreset），运行时注册表在 ai-agent-preset-registry.js；消费方（ai-subagents.js）
+// 负责解析 preset 与落快照。纯函数无副作用：所有路径判定基于字符串规范化，Go 侧（WriteBoundaryCheck）才是权威判定，
 // 这里的 writableRoots 前缀比对只是「前端快筛」（§5.5 / §7）。
 
 import {PRESET_FS_MODES, PRESET_COMMAND_EXECUTIONS} from './ai-agent-preset.ts';
@@ -39,15 +38,10 @@ function textOf(value: any) {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
-// 路径归一与包含判定：**containment 边界统一走 core/path-key.js 的 fsPathContains**
-//（唯一实现——「D:/a/bc 误判成 D:/a/b 子路径」这类 bug 正是那道守卫要焊死的）。
-// 大小写语义：本前端快筛沿用 Windows 口径（legacyPathKey 转小写，产品单平台）；Go 侧
-// 权威判定按平台条件化（fsCaseInsensitiveFS，writeboundary.go）——非 Windows 上前端
-// 放宽、Go 收紧，整体仍 fail-closed。
-// 本模块额外保留 collapseDotDot（点段折叠）：path-key.js 刻意不解析 `.`/`..`，
-// 而防穿越快筛必须在比对前把 `..` 折掉（与 ai-session-scope 的同类豁免口径一致）。
-// 注意：fsPathContains 不折叠点段，直接喂原始路径会把 `D:/ws/../x` 误判进 `D:/ws`——
-// 所以这里的顺序永远是「先折叠、再 fsPathContains」。
+// 路径归一与包含判定：containment 边界统一走 core/path-key.js 的 fsPathContains（唯一实现）。大小写：前端快筛沿用
+// Windows 口径（legacyPathKey 转小写）；Go 侧按平台条件化（fsCaseInsensitiveFS），非 Windows 上前端放宽、Go 收紧，
+// 整体 fail-closed。本模块额外保留 collapseDotDot（点段折叠）：path-key.js 刻意不解析 `.`/`..`，但防穿越快筛必须先
+// 折掉 `..`——fsPathContains 不折叠点段，直接喂原始路径会把 `D:/ws/../x` 误判进 `D:/ws`，故顺序永远是「先折叠、再 fsPathContains」。
 
 /** 路径是否落在 root 内（含 root 本身），分隔符边界对齐——`D:/a/bc` 不算在 `D:/a/b` 内。 */
 export function pathWithin(path: any, root: any) {
@@ -184,10 +178,9 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
         throw new Error('preset「' + textOf(preset.id) + '」不得声明 fs.mode=danger-full-access（完全权限只能由宿主内置 host.full-write 提供）');
     }
     const grantWrite = opt.grantPresetWrite !== false;
-    // followParent 是宿主内置 preset 专用语义（§10.4 host.default）：只对 owner='host' 生效。
-    // 插件声明它一律按「未声明」处理、走下方显式 mode 的 §10.3 父档校验——否则插件可以借道
-    // 跳过父档校验拿到 workspace-write（归一化后的 fs.mode 是 read-only，还会顺带绕过
-    // ai-subagents 的能力确认闸：2026-11-28 审查实证的提权口）。
+    // followParent 是宿主内置 preset 专用语义（§10.4 host.default）：只对 owner='host' 生效。插件声明它一律按「未声明」
+    // 处理、走下方显式 mode 的 §10.3 父档校验——否则插件可以借道跳过父档校验拿到 workspace-write（归一化后的 fs.mode
+    // 是 read-only，还会顺带绕过 ai-subagents 的能力确认闸）。
     const followParent = fsDecl.followParent === true && owner === 'host';
     if (!followParent) {
         const rank = (FS_MODE_RANK as Record<string, number>)[fsMode];
@@ -211,16 +204,12 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
     const face = Array.isArray(opt.parentToolFace) ? new Set(opt.parentToolFace) : null;
     const allow = declaredTools.filter((name: any) => !face || face.has(name));
 
-    // —— 隔离 worktree（§7 / §10.1 语义纯化）：只表达隔离方式——
-    // **替换语义**（§11.1「worktree 子代理仍只能写隔离前缀」）：writableRoots 一律收敛为
-    // 前缀本身——preset 自身声明的根与 host.default 的默认工作区根都不带入（否则
-    // host.default + auto 父档会拿到 [前缀 + 整个工作区]，旧 agentWorktreeWriteVerdict 的
-    // 前缀外确定性拒绝就丢了：2026-11-28 审查实证的隔离击穿）。写边界收窄到前缀内
-    // （连 danger-full-access 也被它收窄——现状 sandbox:'full' + worktree 即如此），
-    // 改动经 worktree_manage(export) 人工审批回灌主根。
-    // 父档上限取交：preset **显式声明**的写边界照常在上方校验（read/edit 父档拿不到
-    // workspace-write，前缀写 ≠ 工作区写）；只有 followParent 的 host.default 例外——
-    // 它经这条车道在任意父档（含 read / 计划模式）获得前缀写（现状等价）。
+    // —— 隔离 worktree（§7 / §10.1 语义纯化）：只表达隔离方式——**替换语义**（§11.1「worktree 子代理仍只能写隔离前缀」）：
+    // writableRoots 一律收敛为前缀本身——preset 自身声明的根与 host.default 的默认工作区根都不带入（否则 host.default + auto
+    // 父档会拿到 [前缀 + 整个工作区]，旧 agentWorktreeWriteVerdict 的前缀外确定性拒绝就丢了）。写边界收窄到前缀内（连
+    // danger-full-access 也被它收窄——现状 sandbox:'full' + worktree 即如此），改动经 worktree_manage(export) 人工审批回灌主根。
+    // 父档上限取交：preset **显式声明**的写边界照常在上方校验（read/edit 父档拿不到 workspace-write，前缀写 ≠ 工作区写）；
+    // 只有 followParent 的 host.default 例外——它经这条车道在任意父档（含 read / 计划模式）获得前缀写（现状等价）。
     if (worktreePath) {
         if (fsDecl.mode !== 'read-only') {
             fsMode = 'workspace-write';
@@ -229,7 +218,7 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
             }
         }
         // host.read-only（声明只读）+ worktree：preset 声明赢——不挂写工具、fs 保持只读，
-        // worktree 只是空隔离区（§10.1「写工具与否由 preset 决定」，2026-11-28 审查定案）。
+        // worktree 只是空隔离区（§10.1「写工具与否由 preset 决定」）。
         writableRoots = [worktreePath];
     }
     if (!grantWrite && !worktreePath) {
@@ -264,7 +253,7 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
     // tools/fs 的数组）在 ESM 严格模式下直接 TypeError，而不是悄悄造成授权漂移。
     return deepFreezeCapabilities({
         preset: textOf(preset.id),
-        // pluginTools 是「这类来源要不要」的独立维度（2026-11-29）：插件工具名在运行期动态注册，
+        // pluginTools 是「这类来源要不要」的独立维度：插件工具名在运行期动态注册，
         // 不能写进 allow（preset 的 tools 会走「未知工具」派单校验，动态名必然不在 known 里）；
         // 具体哪些工具仍由用户的工具级授权 + 档位在拼装时决定。
         tools: {allow, deny: [], pluginTools: preset.pluginTools === true},

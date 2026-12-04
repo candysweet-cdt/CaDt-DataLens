@@ -1,9 +1,7 @@
-// ai-agent-settings.js：智能体（群聊成员）管理页——原 设置 → AI → 智能体 pane，
-// 已迁为应用页面标签页（core/app-pages.js 的 agents）。DOM 常驻 index.html 尾部
-// #agents-park 停靠区，mountAgentsPane 搬进 / 搬出标签页容器保持节点身份（本模块
-// 创建期按 id 捕获 listEl / createBtn，不能重建 DOM）。
-// 编辑器用居中动态弹窗（openAIDialog 三件套，仿生成条目编辑器），表单控件一律走
-// core/form-controls.js 工厂（表单控件硬规范）。数据层在 ai-agent-model.js；
+// ai-agent-settings.js：智能体（群聊成员）管理页——原 设置 → AI → 智能体 pane，已迁为应用页面标签页
+// （core/app-pages.js 的 agents）。DOM 常驻 index.html 尾部 #agents-park 停靠区，mountAgentsPane 搬进 / 搬出标签页容器
+// 保持节点身份（本模块创建期按 id 捕获 listEl / createBtn，不能重建 DOM）。编辑器用居中动态弹窗（openAIDialog 三件套，
+// 仿生成条目编辑器），表单控件一律走 core/form-controls.js 工厂（表单控件硬规范）。数据层在 ai-agent-model.js；
 // agents[] 存 ai-config.json（panel 归一化后即真源，本模块就地改 + saveAIConfig）。
 
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';

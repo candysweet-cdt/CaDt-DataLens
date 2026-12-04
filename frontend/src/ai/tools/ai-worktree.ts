@@ -49,7 +49,7 @@ export function pathInsideWorkspace(root: any, path: any) {
     return full === base || full.startsWith(base + '/');
 }
 
-// 旧「子代理隔离写闸」已随能力快照重构删除（2026-11-28）：worktree 现在是 writableRoots
+// 旧「子代理隔离写闸」已随能力快照重构删除：worktree 现在是 writableRoots
 // 的一种来源——子代理派单时快照注入前缀（composeAgentCapabilities），写判定统一走
 // ai-panel 的 subWriteVerdict（快筛）+ Go 侧 WriteBoundaryCheck（权威，§5.5）。
 
@@ -81,7 +81,7 @@ export function predictWorktreeSlug(label: any, sessionKey: any) {
 
 // 主会话隔离写闸（纯函数）：隔离区开启期间主根只读——只允许写自己的隔离前缀与 .cadt/tmp
 // 临时区；其余主根路径确定性拒绝（全档生效，含完全权限）。回灌必须走 worktree_manage(export)
-// 的补丁审批卡，否则模型会在导出预检冲突时「直接改主根对齐」，绕过人工审阅（2026-11-17 真机）。
+// 的补丁审批卡，否则模型会在导出预检冲突时「直接改主根对齐」，绕过人工审阅（真机）。
 // 范围外的绝对路径（full 档）不在主根，不属于隔离边界，放行。
 export function mainRootWriteVerdict(wt: any, relPath: any) {
     if (!wt || !wt.name) return {verdict: 'allow'};
@@ -352,7 +352,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
     const worktreeBusy = new Set();
 
     // 审批裁定后失败/取消的落定：只改 approval.state 不够——工具卡与状态文字会继续按
-    // approved 显示「已创建/已丢弃」，与错误正文矛盾（2026-11-17 复查）。
+    // approved 显示「已创建/已丢弃」，与错误正文矛盾（复查）。
     function settleWorktreeApproval(session: any, toolMessage: any, state: any, message: any) {
         const approval = toolMessage && toolMessage.approval;
         if (!approval) return;
@@ -409,7 +409,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
     // ---------- 确认弹窗（Promise 化；Esc / 关闭 / 取消都按放弃处理） ----------
     // message 可传字符串或 Promise<string>（如信息卡先取改动统计再渲染文案）。
     // 按钮回调必须先 closeDialog 再落定（仓库惯例，见 ai-reminders / ai-schedule）：漏掉这步
-    // 会出现「动作已执行但弹层不消失、再点按钮被 settled 守卫吞掉」的假死（2026-11-17 实测）。
+    // 会出现「动作已执行但弹层不消失、再点按钮被 settled 守卫吞掉」的假死（实测）。
     function confirmDialog({title, message, messagePromise, cancelLabel, confirmLabel, danger}: any) {
         return new Promise((resolve: any) => {
             let settled = false;
@@ -688,7 +688,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             if (backend.GetPathInfo) await backend.GetPathInfo(probe);
         } catch (e) {
             // 只有「明确不存在」才清登记：瞬时 IO / 权限 / 桥接异常一律按「暂时读不到」处理，
-            // 不动会话字段（2026-12-01 事故：一次 stat 失败把会话的隔离区归属永久写没了，
+            // 不动会话字段（事故：一次 stat 失败把会话的隔离区归属永久写没了，
             // 目录与分支其实都还在，用户只看到胶囊消失、写闸失效）。
             const msg = String(((e as Error)?.message) || e || '');
             missing = /^path-not-found:/i.test(msg);
@@ -867,7 +867,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             return null;
         }
         // 运行中一律不许切换（写效应正在产生）：此前的守卫只挂在输入区 pill 上，
-        // /worktree 与权限菜单直连这里会绕过（2026-11-17 复查）。
+        // /worktree 与权限菜单直连这里会绕过（复查）。
         if (isRunning(session.id) && !(opts && opts.allowRunning)) {
             flash('当前轮次运行中：结束或停止后再切换隔离区', true);
             return null;

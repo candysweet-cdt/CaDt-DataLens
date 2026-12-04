@@ -13,7 +13,7 @@ export const AI_SUSPECT_LINE_LIMIT = 256;
 
 // 归一化读取窗口参数：字符模式（offset/limit）与行号模式（startLine/endLine）互斥。
 // 不变量不满足时 throw，错误消息会作为工具结果回给模型。
-// 例外（2026-11-30，均为静默/半静默兜底，不写进工具描述以防模型滥用）：
+// 例外（均为静默/半静默兜底，不写进工具描述以防模型滥用）：
 // ① 完整 startLine+endLine 又多带「单个」offset 或 limit（多为 30000 兜底）——行范围已
 //    完整，那一个字符参数纯属冗余，忽略它，仅带一条 warning 提示下次别带。
 //    但若 offset 和 limit 两个都带（四参数全填），两套窗口都给全了，直接报错让模型纠正。
@@ -402,7 +402,7 @@ export function resolveWithinRoot(root?: any, rel?: any) {
 // 从工具入参收集删除目标清单：paths 数组优先（多路径批量），否则回退单条 path；
 // 空数组视为未传。逐条 trim、拒空串与通配符（批量删除的影响面必须在卡上逐条可见，
 // glob 让模型先查出具体路径再显式传入）、钳上限（超过让模型分批发起）。
-// 入参形态兜底（2026-11-29 真机实测）：schema 写了 path 是 string，模型仍会把数组
+// 入参形态兜底（真机实测）：schema 写了 path 是 string，模型仍会把数组
 // 塞进 path、或把单条字符串塞进 paths——谁是数组用谁，别把它 String 化成垃圾路径
 // （那样 GetPathInfo 只会报「不存在」，模型查 glob 又明明都在，来回打转）。
 // 返回 {ok:true, rawList} 或 {ok:false, error}（错误点名问题条目，模型可自行修正）。

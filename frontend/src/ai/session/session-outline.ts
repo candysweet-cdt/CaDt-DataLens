@@ -145,7 +145,7 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     const OUTLINE_MAX_ITEMS = 400;
     let activeIndex = -1;
     // activeIndex 归属的会话：它是「某一份快照里第 N 轮」的游标，换会话后对新会话毫无
-    // 意义——不复位的话，切换瞬间滑轨高亮与轨道滚动位置还停在旧会话的刻度上（2026-11-29
+    // 意义——不复位的话，切换瞬间滑轨高亮与轨道滚动位置还停在旧会话的刻度上（
     // 「跳会话后滑轨没变」的观感来源之一），下一帧视口判定才会重新定位。
     let activeIndexSessionId = '';
     let frame = 0;

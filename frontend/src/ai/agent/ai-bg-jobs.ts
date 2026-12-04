@@ -1,25 +1,21 @@
-// ai-bg-jobs.ts：后台命令作业的四张表与全部写口（B25，2026-12-04）。
+// ai-bg-jobs.ts：后台命令作业的四张表与全部写口（B25）。
 //
-// 为什么单独成模块：这三张表 + 监听集合原本住在 ai-subagents.ts，而**写操作**（追加输出 /
-// 结算 / 对账 / 登记 / 游标）散在 ai-panel.js 与 compose/tools-factory.ts 里，各自经
-// `bgJobLiveRef()` / `bgJobIndexRef()` / `bgJobCursorsRef()` 拿活引用直接改。那是「表有主人、
-// 但没有唯一写口」：面板与工具两侧都能造 / 改 / 删条目，对账还得自己读游标 Map。
-// ai-subagents.ts 已接近 3,000 行硬限，把操作搬回去会越线，故按工作单把表与操作整体提到这里。
+// 为什么单独成模块：三张表 + 监听集合原住 ai-subagents.ts，而**写操作**（追加输出 / 结算 / 对账 / 登记 / 游标）
+// 散在 ai-panel.js 与 compose/tools-factory.ts 里，各自经 `bgJobLiveRef()` / `bgJobIndexRef()` / `bgJobCursorsRef()`
+// 拿活引用直接改——「表有主人、但没有唯一写口」，面板与工具两侧都能造 / 改 / 删条目，对账还得自己读游标 Map。
+// ai-subagents.ts 已接近 3,000 行硬限，搬回去会越线，故按工作单把表与操作整体提到这里。
 //
-// 收口后的写入面只有本文件：
-//   · register / setCursor —— 作业启动与 check_command 的增量游标（工具侧唯一入口）；
-//   · append —— cmd-out 追加（限长 + 250ms 节流重渲）；
-//   · finish —— 状态翻转、刷新、通知监听者，并在**满足原条件时**唤醒模型；
-//   · syncCardState —— check_command / 停止命令的结果回写；
-//   · reconcile —— 「后台终端」弹层对账（1 秒重入闸门，不消费输出游标）；
-//   · stop —— 停止作业（设游标 + 回写卡片）。
+// 收口后的写入面只有本文件：register / setCursor（作业启动与 check_command 的增量游标，工具侧唯一入口）、
+// append（cmd-out 追加，限长 + 250ms 节流重渲）、finish（状态翻转、刷新、通知监听者，并在**满足原条件时**唤醒模型）、
+// syncCardState（check_command / 停止命令的结果回写）、reconcile（「后台终端」弹层对账，1 秒重入闸门，不消费输出游标）、
+// stop（停止作业，设游标 + 回写卡片）。
 //
-// 一条必须守住的旧语义：**reconcile 不写 bgJobCursors**。那是 check_command 的增量游标，
-// 读走会吞掉模型端未读输出；对账只是问「真实状态如何」，拿到的 cursor 不落地。
+// 必须守住的旧语义：**reconcile 不写 bgJobCursors**——那是 check_command 的增量游标，读走会吞掉模型端未读输出；
+// 对账只是问「真实状态如何」，拿到的 cursor 不落地。
 //
-// 唤醒只在该投时发一次：finish 里 `opts.wake && 状态刚翻转 && code !== -1 && 有作业条目`
-// 四个条件同时成立才调 `onExit`（由 ai-subagents 用它拼通知并投信箱）。check_command 轮询与
-// 弹层对账走同一函数但不带 wake——模型已主动查询就不再打扰；code=-1 是被停止，也不投。
+// 唤醒只在该投时发一次：finish 里 `opts.wake && 状态刚翻转 && code !== -1 && 有作业条目` 四个条件同时成立才调
+// `onExit`（由 ai-subagents 用它拼通知并投信箱）。check_command 轮询与弹层对账走同一函数但不带 wake——模型已主动
+// 查询就不再打扰；code=-1 是被停止，也不投。
 
 import {AI_BG_LIVE_MAX_CHARS} from '../core/ai-constants.ts';
 import {takeBgReconcileSlot} from '../core/ai-throttle.ts';

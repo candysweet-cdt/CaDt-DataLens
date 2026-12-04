@@ -32,7 +32,7 @@ export function todosCheckText(todos: any) {
 // 与 todosCheckText 的输出同形、可直接 === 比较。落盘 content 有两种形态都要认：
 // 宿主块包装（<system-reminder> 包裹，新）与裸块（旧数据）。提取不到（非提醒消息 /
 // 空内容）返回空串——按「从未注入过」处理，最多多催一次，无副作用。
-// 教训（2026-11-19）：此前在 ai-panel.js 取 splitTurnReminderPrefix().body 当比较文本——
+// 教训：此前在 ai-panel.js 取 splitTurnReminderPrefix().body 当比较文本——
 // body 是包装块之后的用户正文，纯注入消息里恒为空串，text === lastText 永不成立，
 // 节流第一道闸门（相同文案不重复催）完全失效，相同文案每批工具结束都重插一条
 // （session-mwm2sdc1n4cs5 实测 339 条、最长连续 69 条，模型每轮被迫在思考链里
@@ -67,7 +67,7 @@ export function shouldSendTodosCheck({text, lastText, toolNames, minToolCalls = 
 /**
  * createAITodos 的依赖。
  *
- * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（deps 契约类型化 S5 收窄）。
  */
 export type AITodosDeps = {
     /** 面板当前会话（任务清单按会话从消息里现算）。 */

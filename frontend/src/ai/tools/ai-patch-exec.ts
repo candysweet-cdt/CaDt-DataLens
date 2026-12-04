@@ -1,6 +1,6 @@
 // ai-patch-exec.ts：`propose_patch` 的执行体（预检 → 保存 .patch → 审批 → 应用 → 熔断记账）。
 //
-// 2026-12-03 从 ai-panel.js 的 `case 'propose_patch'` 整体迁出（157 行）。
+// 从 ai-panel.js 的 `case 'propose_patch'` 整体迁出（157 行）。
 //
 // **留在宿主、不许跟着搬的两件事**：
 //   ① `executeToolInner` 的插桩顺序（计划模式闸 → mcp__/plugin__ 旁路 → deny-only 兜底 →
@@ -68,7 +68,7 @@ export type AIPatchExec = {
 /**
  * 补丁应用结果文本（AI 面向）。`okTotal` = 预检可应用的文件总数：部分应用（partial /
  * 用户取消勾选冲突文件）时，未勾选的文件不在 PatchApply 结果里，但必须写进 unselected=，
- * 否则 AI 会以为那些文件也改过了（2026-11-18 真机事故）。
+ * 否则 AI 会以为那些文件也改过了（真机事故）。
  */
 export function patchResultText(res: any, extras?: {okTotal?: number | null; inWorktree?: boolean}): string {
     const statusFiles = (res && res.files) || [];

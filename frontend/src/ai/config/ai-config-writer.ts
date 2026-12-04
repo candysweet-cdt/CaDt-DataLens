@@ -9,7 +9,7 @@
 //      绝不允许直接覆盖（否则那份「解不开但可能是唯一一份」的配置就没了）；
 //   ③ 镜像去密钥：localStorage 永远留一份镜像给回退路径，但**绝不写密钥**——
 //      磁盘那份是 DPAPI 密文，镜像再存明文等于绕过加密；
-//   ④ 世代号：写入推进 mutationSeq，让在飞的读盘结果整份作废（2026-11-27 实测竞态）。
+//   ④ 世代号：写入推进 mutationSeq，让在飞的读盘结果整份作废（实测竞态）。
 //
 // 状态边界（arch-policy R7）：模块只持有自己的持久化元数据，不碰 DOM、不碰会话；
 // 配置对象的读写经 getConfig / replaceConfig 注入，UI 刷新经 onReplaced 回调。
@@ -191,7 +191,7 @@ export function createAIConfigWriter(deps: ConfigWriterDeps) {
         // 去掉这条的话，发第一条消息触发的 persistSessions 就会把镜像覆写上去。
         if (!text || text === lastText) return;
         // 先使在飞的配置读取失效，再排队写盘。否则读取可能先拿到旧快照，却等本地写盘
-        // 完成后才返回，把用户刚切到的新会话覆盖回老会话（2026-11-27 实测竞态）。
+        // 完成后才返回，把用户刚切到的新会话覆盖回老会话（实测竞态）。
         mutationSeq += 1;
         if (sealedBroken) {
             // 旧文件是当前环境解不开的密文：先把原文件改名留档，再写新配置。

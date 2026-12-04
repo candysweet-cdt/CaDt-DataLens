@@ -1,6 +1,6 @@
 // ai-message-actions.ts：消息区操作按钮（渲染 + 点击分发）。
 //
-// 2026-12-03 架构评估提交 8（原 ai-panel.js 的 appendActions 92 行 + handleMessageClick 83 行）。
+// 架构评估提交 8（原 ai-panel.js 的 appendActions 92 行 + handleMessageClick 83 行）。
 // 两者必须成对存在：`appendActions` 决定每个 `.ai-msg` 上挂哪些 `data-ai-act` 按钮，
 // `handleClick` 就是这些按钮（外加审批卡 / 环境变量卡 / 用量徽标 / 正文外链）的唯一事件出口。
 // 分开搬会让「画按钮」与「认按钮」漂移——按钮改名而点击分支没跟，表现为点了没反应。

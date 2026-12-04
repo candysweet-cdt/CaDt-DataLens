@@ -1,6 +1,6 @@
 // ai-delete-exec.ts：`delete_path` 的**删除执行协调**（闸门链 → 审批 → 逐条删除）。
 //
-// 2026-12-03 架构评估第二阶段切口（原 ai-panel.js:7129-7294，166 行）。
+// 架构评估第二阶段切口（原 ai-panel.js:7129-7294，166 行）。
 // 与写入平行但**更严**，这三条差异是本模块存在的理由：
 //   ① **没有「记住」通道**：授权写 ≠ 授权删，`decidePermission` 不传 sessionAllow；
 //   ② **子代理确定性拒绝**：工具面本就不下发，幻觉调用在这里兜住；
@@ -90,7 +90,7 @@ export function createAIDeleteExec(deps: AIDeleteExecDeps) {
         // auto 档直删的风险合成（与 write 的 risky 同源口径）：工作区外 / 风险路径 / 脏文件 /
         // 应用数据目录敏感子树 / 展开超量级 / 文件总大小超阈 / 模型请求彻底删除，任一命中整单转人工。
         // appDataSensitive 必须计入——否则 auto 档删 appdata 密钥文件静默放行，
-        // 与工具描述承诺的「edit/auto 弹卡」不符（2026-11-30 审查发现）。
+        // 与工具描述承诺的「edit/auto 弹卡」不符。
         const risky = entries.some((e: any) => e.riskyPath || e.dirty || e.outOfWorkspace || e.appDataSensitive) ||
             totalEntries > AI_DELETE_BULK_WARN || anyTruncated ||
             totalSize >= AI_DELETE_SIZE_ASK || permanent;

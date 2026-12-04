@@ -166,7 +166,7 @@ export function buildPressKeyScript(key: unknown, modifiers: unknown): string {
 
 // app_control 的浏览器标签动作与 browser_* 工具共享会话标签页身份。
 //
-// 背景（2026-11-22 高频 bug）：AI 可能用 app_control open_browser_tab 打开网页，
+// 背景（高频 bug）：AI 可能用 app_control open_browser_tab 打开网页，
 // 而不是 browser_navigate。若这里不把标签页 id 登记到会话，随后 browser_screenshot /
 // browser_snapshot / browser_navigate 走 ensureBrowserTab 时看不到 id，就会另开一个
 // about:blank「新标签页」并截到白图——正是「打开网页后标签栏多出空标签、截图为空」的根因。

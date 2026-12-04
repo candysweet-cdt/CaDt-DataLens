@@ -6,7 +6,7 @@
 // 任何人想改 MCP 审批都找不到。搬完之后「改审批语义要动哪几处」打开一个文件就能看全。
 //
 // 三条**改动时必须逐字保留**的不变量（都有事故/审查背景）：
-//   ① 桌面闸在审批链**之前**：未启用时连审批卡都不该弹（2026-11-21 审查 P1-1——
+//   ① 桌面闸在审批链**之前**：未启用时连审批卡都不该弹（审查 P1-1——
 //      能力路由曾绕过派发闸直达审批链）。收口放在 invokeMcpToolWithApproval 开头，
 //      executeMcpTool 与 invokeExternalMcp 两个调用方共用这一处。
 //   ② 插件工具「下发时过滤 + 执行前重判」双闸：档位可能回合中途变、插件可能被卸载、
@@ -120,7 +120,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
     async function invokeMcpToolWithApproval(name: string, input: any, ctx: any, approvalText?: string) {
         const session = ctx && ctx.session;
         // 桌面闸先行（收口在此：executeMcpTool 主路径与 invokeExternalMcp 能力来源绑定两个
-        // 调用方共用，2026-11-21 审查 P1-1——能力路由曾绕过派发闸直达审批链）；denied 形状
+        // 调用方共用，审查 P1-1——能力路由曾绕过派发闸直达审批链）；denied 形状
         // 让能力来源路由「不回退、直接作答」，与用户拒绝同车道
         const gate = desktopDispatchGate(name, session);
         if (gate) return {ok: false, denied: true, message: gate};
@@ -217,7 +217,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         // 超时保护：插件可能卡在外部请求上。超时只丢弃结果、不强制中断插件侧逻辑
         //（插件可能在做不可中断的外部调用），与设计稿 D7 一致。
         //
-        // 长任务（2026-11-29）：声明 longRunning 的工具**不套超时**——正因为「超时只丢结果、
+        // 长任务：声明 longRunning 的工具**不套超时**——正因为「超时只丢结果、
         // 不中断插件」，跑满上限时副作用已经发生而结果被静默扔掉，比超时本身更危险。
         // 这类工具立刻返回任务句柄文本，完成后经 ctx.taskDone 投回会话（见 notifyPluginTaskDone）。
         const pluginCtx = withCtx(pluginCtxBase({

@@ -30,7 +30,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         if (state.deletedShown) return;
         state.deletedShown = true;
         state.shell.textContent = '';
-        // 空态收编 core/empty-state.js（2026-11-28）：与其它域的空态同一套观感
+        // 空态收编 core/empty-state.js：与其它域的空态同一套观感
         state.shell.appendChild(renderEmptyState({
             title: '群聊已删除或不可用',
             hint: '共享对话与成员私有过程已进回收站。',

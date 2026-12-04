@@ -131,7 +131,7 @@ type TurnInboxWaitersRef = {cancel?: (sessionId: string) => void};
 /**
  * turn 域组合工厂的端口。
  *
- * 值类型按**工厂体内实际的 `ports.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收尾收窄）。
+ * 值类型按**工厂体内实际的 `ports.xxx` 用法**写（deps 契约类型化 S5 收尾收窄）。
  * 三条口径与 chat 域一致：
  * - 横切概念取 S0/共享类型（`el` → `AIDomRefs`、`flash`/`showNote` → `AIFlash`、
  *   `backend` → `Backend`、会话 → `SessionLike`）；
@@ -419,7 +419,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         const session = currentSession();
         const running = !!(session && isSessionBusy(session.id));
         // 用 disabled 完整禁用（鼠标 / 键盘 Tab+Enter / 读屏都拦），外观由 CSS 覆盖成不灰显——
-        // 用户 2026-11-27 反馈的是「灰显难看」，不是要放开键盘。只用 pointer-events:none 的
+        // 用户反馈的是「灰显难看」，不是要放开键盘。只用 pointer-events:none 的
         // mode-locked 会让键盘绕过，且丢失 disabled 语义，故不采用。
         if (el.plan) el.plan.disabled = running;
         if (el.worktreeToggle) el.worktreeToggle.disabled = running;

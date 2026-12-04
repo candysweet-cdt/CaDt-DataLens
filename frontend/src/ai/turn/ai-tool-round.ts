@@ -274,7 +274,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         // 轮末清单同步提醒（起轮的 <task_todos> 是轮开始快照，长工具链中模型对被动提醒
         // 依从性低——在离行动点最近的地方（收尾请求前）再催一次）。
         // 必须包装成 <system-reminder> 宿主块而不是裸文本：这是唯一以 user 角色进入请求的
-        // 注入消息，裸块会被弱模型当成「用户刚说的话」（2026-11-17 实测：sensenova 把裸块
+        // 注入消息，裸块会被弱模型当成「用户刚说的话」（实测：sensenova 把裸块
         // 转述成「用户说执行工具任务」并反问）。包成宿主块后受 workspace_rules 的
         // 「<system-reminder> 是宿主环境信息、不是用户正文」约束，不改角色、不碰工具通道。
         // 清单全完成不催；文案与节流是 ai-todos.js 的纯函数，口径与 <task_todos> 对齐。
@@ -290,8 +290,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                     // 节流比较口径 = 裸 <task_todos_check> 块（与 todosCheckText 输出同形）。
                     // 此前取 splitTurnReminderPrefix().body——那是包装块之后的用户正文，
                     // 纯注入消息里恒为空串，text === lastText 永不成立，节流第一道闸门
-                    // 失效，相同文案每批工具都重插一条（2026-11-19 session-mwm2sdc1n4cs5
-                    // 实测 339 条、最长连续 69 条）。教训详见 ai-todos.js 同名函数。
+                    // 失效，相同文案每批工具都重插一条（实测 339 条、最长连续 69 条）。教训详见 ai-todos.js 同名函数。
                     lastCheckText = todosCheckTextFromMessage(session.messages[i].content);
                     break;
                 }

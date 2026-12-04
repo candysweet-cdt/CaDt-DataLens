@@ -52,7 +52,7 @@ export function browserEvalObject(raw: any) {
     // Runtime.evaluate 的 {result:{value}} 包装（CallCDP 通道已禁用，见
     // browser_windows.go BrowserEval 上方注释）。此前按 CDP 形态解包导致
     // 恒为 undefined：browser_evaluate 的 .slice、browser_click 的「点击失败」
-    // browser_snapshot 的 reading 'title' 都是这一个根因（2026-11-14）。
+    // browser_snapshot 的 reading 'title' 都是这一个根因。
     // 脚本若 return JSON.stringify(...) 会得到二次编码的字符串，这里再解一层。
     let outer;
     try {

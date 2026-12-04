@@ -370,7 +370,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
 
         if (approval.outOfWorkspace) {
-            // 工作区外提示（2026-11-28）：写卡可记住、删除卡不提供记住，文案分开
+            // 工作区外提示：写卡可记住、删除卡不提供记住，文案分开
             const note = document.createElement('div');
             note.className = 'ai-approval-more';
             note.textContent = approval.kind === 'delete'
@@ -424,7 +424,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             const result = document.createElement('div');
             result.className = 'ai-approval-result ' + approval.state;
             // 读类审批（read_file / 列目录 / 搜索起点）没有「更改」可应用，文案按读取措辞；
-            // 删除审批按回收站措辞（2026-11-28 delete_path）
+            // 删除审批按回收站措辞（delete_path）
             const readKind = approval.kind === 'read';
             const deleteKind = approval.kind === 'delete';
             const approvedText = toolIsLive(message)
@@ -1348,7 +1348,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     if (enhanceAIFileRefs) enhanceAIFileRefs(md);
                     if (streaming) restoreParkedWidgets(parked, md);
                     // 重建/重新插入会重置 widget loading 的 CSS 动画对象，按消息起点补负 delay 相位，
-                    // 让扫光 / 转环 / 呼吸接着走而不是每帧回弹（用户 2026-11-27 反馈「转一点又被重置」）。
+                    // 让扫光 / 转环 / 呼吸接着走而不是每帧回弹（用户反馈「转一点又被重置」）。
                     if (streaming) syncWidgetLoadingPhase(md, message);
                     // svg / html / mermaid / echarts 围栏 → 可视化卡片；流式期间只占位，整轮结束后再挂载
                     enhanceWidgets(md, {
@@ -1381,7 +1381,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             }
             // 截断提示条：打满输出预算（length）或上游没给结束原因且正文悬空（suspect）时，
             // 在回复末尾给一条「继续」出口——否则用户只看到话说到一半，分不清是模型没写完
-            // 还是软件断了（2026-11-21 那次「莫名其妙停下来」）。只在收尾后显示。
+            // 还是软件断了（那次「莫名其妙停下来」）。只在收尾后显示。
             let truncBox = wrap.querySelector('.ai-truncated-box');
             const truncKind = !streaming && message.truncated ? String(message.truncated) : '';
             if (truncKind && content) {

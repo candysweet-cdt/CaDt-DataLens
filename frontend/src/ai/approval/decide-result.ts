@@ -1,11 +1,11 @@
 // decide-result.ts：审批裁定后的**两段纯计算**——给用户看的结果文案 + 写进操作留痕的审计参数。
 //
-// 2026-12-03 架构评估第二阶段切口（从 ai-panel.js 的 decideApproval 抽出，约 60 行）。
+// 架构评估第二阶段切口（从 ai-panel.js 的 decideApproval 抽出，约 60 行）。
 //
-// 为什么只抽这两段：`decideApproval` 其余部分是副作用（记住策略落配置、结算 promise、
-// 重绘接管区），而那些已经有 planRemember 等纯策略守着。真正**没有可穷举测试**的是这两段：
-// 六类审批 × 允许/拒绝 × 是否已停止 = 18 种组合的文案，以及每条审计记录的 kind / subject / rule。
-// 文案错了用户会看到「正在执行命令…」停在拒绝之后；subject 错了留痕里查不到是谁批的。
+// 为什么只抽这两段：`decideApproval` 其余部分是副作用（记住策略落配置、结算 promise、重绘接管区），
+// 而那些已经有 planRemember 等纯策略守着。真正**没有可穷举测试**的是这两段：六类审批 × 允许/拒绝 × 是否已停止
+// = 18 种组合的文案，以及每条审计记录的 kind / subject / rule。文案错了用户会看到「正在执行命令…」停在拒绝之后；
+// subject 错了留痕里查不到是谁批的。
 import {isWebApproval, webRuleSubject} from '../security/ai-permissions.ts';
 
 type ApprovalLike = Record<string, any>;

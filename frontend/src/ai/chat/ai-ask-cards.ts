@@ -17,7 +17,7 @@ const ASK_PLAY_SVG = iconSvg('play');
 /**
  * createAIAskCards 的依赖。
  *
- * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（deps 契约类型化 S5 收窄）。
  * 草稿用窗口提问服务的 `AIAskAnswer`（`state/ai-user-questions-service.ts` 是真源，
  * approval 域注入时也是这个类型）——提问卡只写它，不拥有它。
  */
@@ -43,7 +43,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
     const el = ctx.el;
     const decideEnvCreation = ctx.decideEnvCreation;
     // 导航态（题号 / 收起态 / 键盘焦点）归卡片；**答案草稿归窗口提问服务**
-    // （2026-12-04 B21：状态的唯一所有者在 state/ai-user-questions-service.ts）。
+    // （B21：状态的唯一所有者在 state/ai-user-questions-service.ts）。
     // 卡片每次渲染现取草稿活引用，输入直接写它——两个视图（主面板 / 支线）因此天然一致。
     const askNav = new Map();
     // 缺失时显式失败：静默退回空草稿会让「填了答案却提交不上去」变成一个无迹可查的软故障。

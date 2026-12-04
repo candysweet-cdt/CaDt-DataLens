@@ -1,14 +1,12 @@
 // ai-init-agents-md.ts：/init —— 生成 AGENTS.md 模板并走标准写闸（B36）。
 //
-// 为什么独立：这是一段「一次性流程」，没有自持状态，却整段躺在 ai-panel.js 闭包里，
-// 只能靠源码切片断言「写了哪几行」；同时它是面板**唯一**用到 diff 格式化的地方
-// （computeLineDiff / diffStats / buildDiffPreview）。搬出来之后：
-//   · 面板不再 import chat/ai-diff-view（依赖面缩小）；
-//   · 忙拒绝 / 无工作区 / 已存在 / 首次创建 / 写后收尾五条分支可在 node 里跑（可测缝）。
+// 为什么独立：这是一段「一次性流程」，没有自持状态，却整段躺在 ai-panel.js 闭包里，只能靠源码切片断言「写了哪几行」；
+// 同时它是面板**唯一**用到 diff 格式化的地方（computeLineDiff / diffStats / buildDiffPreview）。搬出来之后：
+// 面板不再 import chat/ai-diff-view（依赖面缩小）；忙拒绝 / 无工作区 / 已存在 / 首次创建 / 写后收尾五条分支可在
+// node 里跑（可测缝）。
 //
-// 边界：**写盘仍走宿主注入的 applyWorkspaceWrite**（含审批卡、隔离写闸与落盘），
-// 本模块只负责「消息如何落成一轮、文件内容是什么、写闸怎么被调用」。不要在这里
-// 自己写文件——那条路绕过了审批与工作区归属。
+// 边界：**写盘仍走宿主注入的 applyWorkspaceWrite**（含审批卡、隔离写闸与落盘），本模块只负责「消息如何落成一轮、
+// 文件内容是什么、写闸怎么被调用」。不要在这里自己写文件——那条路绕过了审批与工作区归属。
 import {aiNowId} from '../core/ai-constants.ts';
 import {buildDiffPreview, computeLineDiff, diffStats} from '../chat/ai-diff-view.ts';
 

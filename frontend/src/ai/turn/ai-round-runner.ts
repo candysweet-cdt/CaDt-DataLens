@@ -123,7 +123,7 @@ export type RoundBuildPort = {
 // 依赖形状的归并口径见 docs/unfinished-plans/ai-module-dependency-inversion.md §2：
 //   A 真端口（模块无法自己实现的能力）｜B 状态读口（读宿主闭包状态）｜
 //   D UI 通知（宿主渲染点）｜E 兄弟域句柄（别的域的编排入口）。
-// C 类纯函数不在此列——它们已下沉成 L0 模块，本文件直接 import（R1，2026-12-02）。
+// C 类纯函数不在此列——它们已下沉成 L0 模块，本文件直接 import（R1）。
 export type AIRoundRunnerDeps = {
     // —— A 真端口（3）——
     backend: any;                             // A 后端 IPC
@@ -173,7 +173,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         if (s.roundNo > 0 && s.roundNo % AI_TOOL_ROUND_LIMIT === 0 && s.lastRoundNote !== s.roundNo) {
             s.lastRoundNote = s.roundNo;
             // 只进数据层（随请求发给模型 + 回合切分口径），对话区不渲染（msg-silent），
-            // 也不再弹 transient 提示——2026-11-19 作者裁定：这是模型的内部维护信息，不是对话内容
+            // 也不再弹 transient 提示——作者裁定：这是模型的内部维护信息，不是对话内容
             session.messages.push({
                 role: 'user',
                 content: '（系统提示）工具调用轮次已达 ' + s.roundNo + '。长任务可以继续执行；如已接近完成，建议适时总结收尾。',

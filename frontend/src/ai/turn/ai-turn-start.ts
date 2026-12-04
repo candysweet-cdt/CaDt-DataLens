@@ -485,7 +485,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         deps.ui.notify({type: 'session-list-dirty'});
         // 这条消息用哪个模型，就把它固定成该会话自己的选择（其他会话不受影响）。
         // 回落值（会话绑定的账号/条目已失效）不 pin：那会把一次「读不到」永久改写成窗口当前
-        // 账号（2026-12-01 事故：会话的 OpenCode 账号被静默换成 Deepseek，且无任何留痕）。
+        // 账号（事故：会话的 OpenCode 账号被静默换成 Deepseek，且无任何留痕）。
         if (!modelRef.fallback) deps.requestCfg.pinModel(session, profile, entry);
         deps.persist.logSave(session);
         const scope = aiScopeOf(session);

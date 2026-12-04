@@ -1,17 +1,14 @@
 // ai-wipeguard.ts：工作区破坏防护的检测控制器（docs/finished-plans/workspace-wipe-guard.md §5）。
 //
-// 两信号（canary 诱饵已砍——2026-11-19 作者裁定工作区零足迹，方案 §5.2）：
-//   ① 主信号：workspace-changed 事件（watcher 内核级——AI 工具、run_command 子进程、
-//      工具返回后存活的进程、用户的删除全部可见）→ 10s 滚动窗口的**净消失**计数
-//      （删除后又重建同路径 = 替换，不计）；
-//   ② 兜底：结构指纹（run_command / background_command 前后保底 + 10 分钟周期校准 +
-//      overflow 重扫）。指纹的阈值判定单一来源在 Go（WipeGuardCompare），前端不复制。
+// 两信号（canary 诱饵已砍——作者裁定工作区零足迹，方案 §5.2）：
+//   ① 主信号：workspace-changed 事件（watcher 内核级，AI 工具 / run_command 子进程 / 工具返回后存活的进程 /
+//      用户的删除全部可见）→ 10s 滚动窗口的**净消失**计数（删除后又重建同路径 = 替换，不计）；
+//   ② 兜底：结构指纹（run_command / background_command 前后保底 + 10 分钟周期校准 + overflow 重扫）。
+//      指纹阈值判定单一来源在 Go（WipeGuardCompare），前端不复制。
 //
-// critical 只提醒、不打断（2026-11-19 作者裁定）：早先的做法是停会话 + 熔断本轮写命令，
-// 但合法批量删除（插件更新、切分支、安装依赖）与真破坏在 watcher 眼里同形，误判一次就把
-// 正在干活的会话打断。现在改为把告警**插队投递给被告警工作区里正在跑的会话**，由模型
-// 自己判断「跟我有没有关系」——它知道自己刚才在做什么，用户不在场也能自纠。停会话的
-// 决定权交回用户（状态栏红条 + 消息中心）。
+// critical 只提醒、不打断（作者裁定）：合法批量删除（插件更新 / 切分支 / 装依赖）与真破坏在 watcher 眼里同形，
+// 误判一次就会打断正在干活的会话。故把告警**插队投递给被告警工作区里正在跑的会话**，由模型自判「跟我有没有关系」
+// ——它知道自己刚在做什么，用户不在场也能自纠；停会话的决定权交回用户（状态栏红条 + 消息中心）。
 // 备份 / L3 快照的触发不在本模块（ai-panel 写路径 + 设置页定时器）。
 
 import {createLogger} from '../../core/logger.ts';
@@ -24,7 +21,7 @@ export const WIPEGUARD_WINDOW_MS = 10 * 1000;       // 滚动窗口
 export const WIPEGUARD_DELETE_THRESHOLD = 40;        // 窗口内「净消失」阈值
 export const WIPEGUARD_SETTLE_MS = 1200;             // 超阈值后的确认延迟（等重建事件落地）
 export const WIPEGUARD_NOTIFY_COOLDOWN_MS = 2 * 60 * 1000; // 向会话投递告警的冷却（防刷屏 + 护上下文）
-export const WIPEGUARD_AI_ACTIVE_MS = 60 * 1000;     // AI 活跃窗口（宿主 ai-panel 的 wipeguardIsAIActive 消费；2026-12-03 前那里写的是字面量 60000）
+export const WIPEGUARD_AI_ACTIVE_MS = 60 * 1000;     // AI 活跃窗口（宿主 ai-panel 的 wipeguardIsAIActive 消费；原先那里写的是字面量 60000）
 export const WIPEGUARD_FINGERPRINT_DEBOUNCE_MS = 3 * 1000; // 指纹去抖
 export const WIPEGUARD_FINGERPRINT_INTERVAL_MS = 10 * 60 * 1000; // 周期校准
 // L3 定期状态快照的节拍（main.js 的 setInterval）：与 Go 侧 internal/wipeguard 的
@@ -57,7 +54,7 @@ export const WIPEGUARD_SKIP_DIRS = [
 // 名字带点号或形态唯一，不会和源码目录撞名；dist / build / bin 三个常见源码目录名
 // 刻意留在两段表里，避免把主信号弄瞎。
 //
-// 起因两件（2026-11-19）：插件更新时 plugins/<id>/.git 下的删除落在第三段被计数；
+// 起因两件：插件更新时 plugins/<id>/.git 下的删除落在第三段被计数；
 // 举一反三排查发现 monorepo 的 packages/*/node_modules、Python .venv 重建同理。
 export const WIPEGUARD_SKIP_ANY_DIRS = [
     '.git', '.cadt', '.svn', '.hg', '.bzr',
@@ -75,7 +72,7 @@ export const WIPEGUARD_SKIP_ANY_DIRS = [
 //   · 任意层级的版本控制元数据 / 内务目录（.git 等，见 WIPEGUARD_SKIP_ANY_DIRS）；
 //   · 前两段（顶层 / 二级）命中构建产物与依赖目录表——二级覆盖 frontend/dist 这类
 //     「产物挂在源码目录下」的布局；三级及以下不排除，避免把主信号弄瞎。
-// 目录口径之外再排**临时文件形态**（2026-11-19 补丁应用误报实录）：原子写（atomfile
+// 目录口径之外再排**临时文件形态**（补丁应用误报实录）：原子写（atomfile
 // `<name>.<pid>.<nanos>.tmp` / `<name>.tmp.<pid>.<hash>`）、补丁写入（`.cadt-patch-*.tmp`）、
 // 各类锁文件——它们的「消失」是写入流程的正常半程（temp→rename），不是文件被删；一次
 // 7 文件的补丁应用能堆出 40+ 条删除事件直接爆阈值。
@@ -101,7 +98,7 @@ const WIPEGUARD_SKIP_BASE_RE = /(\.tmp($|\.))|(^\.cadt-patch-)|(\.lock$)|(\.gate
 
 // registerDeleteEvents：把一批 watcher 事件路径并入滚动窗口（丢弃窗外旧条目）。
 // 同一路径在窗口内只计一次——ReadDirectoryChangesW 对一次 rename 会推多条 action
-// （temp 消失 + 目标出现 + 父目录变更），重复计数会把量级抬高 3-5 倍（2026-11-19
+// （temp 消失 + 目标出现 + 父目录变更），重复计数会把量级抬高 3-5 倍（
 // 补丁应用误报实录：41 条事件去重后其实只有 ~10 个文件）。
 //
 // 第四参数 presentPaths 是同一批里的「出现/修改」路径（Go 侧 payload.present）。
@@ -204,7 +201,7 @@ export function humanAgo(at: any, now: any) {
     return Math.floor(diff / 86400000) + ' 天前';
 }
 
-// ---- L3 快照告警（2026-11-21 定）：失败 / 跳过文件升级进消息中心，不再只写调试日志 ----
+// ---- L3 快照告警：失败 / 跳过文件升级进消息中心，不再只写调试日志 ----
 // 事故背景：frontend\nul 让快照连败 13 轮（约 2 小时），安全网断档没有任何用户可见表象。
 
 export const WIPEGUARD_SNAPSHOT_ALARM_COOLDOWN_MS = 30 * 60 * 1000; // 同车道 30 分钟最多打扰一次
@@ -551,7 +548,7 @@ export function createAIWipeguard(deps: AIWipeguardDeps) {
         }
         // 只计「消失」类事件（payload.removed 由 Go 侧按 FILE_ACTION_REMOVED / RENAMED_OLD_NAME
         // 分组）：原子写与补丁回灌产生的是 added/renamed_new/modified，几十个文件的合法写入
-        // 不该计入破坏判定（2026-11-19 补丁应用误报实录）。
+        // 不该计入破坏判定（补丁应用误报实录）。
         // payload.present 是同一批的「出现/修改」路径，用于把「删了又建」的替换抵掉
         // （插件更新删旧目录再复制：旧文件消失半程不该算破坏）。
         const removedPaths = (payload && Array.isArray(payload.removed)) ? payload.removed : [];
@@ -563,7 +560,7 @@ export function createAIWipeguard(deps: AIWipeguardDeps) {
         // 用机械判据区分「换根后窗口清零」与「窗口延续」——只能靠告警 reason 里的 N 猜。
         // 判据必须是「新增未排除的删除事件」：seq 也会被 present（修改 / 重建）推进，
         // git status、构建写 dist、应用写 .cadt 因而能刷出 `events=0 removed=0 delta=1`
-        // （2026-11-29 实录）。被排除的路径与同路径重复删除同样不进窗口，不能因为原批
+        // （实录）。被排除的路径与同路径重复删除同样不进窗口，不能因为原批
         // removed 非空就打日志；再叠同根 2s 节流防真实删除洪峰刷屏。
         const deletedDelta = entry.watchWindow.events.length - prevWindow.events.length;
         // 这条日志只服务演练 D1（批量删 ≥40 文件，判据靠 seq 单调递增）。工作区里低频
@@ -638,7 +635,7 @@ export function createAIWipeguard(deps: AIWipeguardDeps) {
 
     // ---- L3 定期快照（设置页 / main.js 的 10 分钟定时器调用）----
     // 失败 / 跳过文件升级进消息中心（30 分钟节流，见 snapshotAlarmDecide）：
-    // 2026-11-21 frontend\nul 让快照连败 13 轮约 2 小时，只有调试日志、没有任何用户可见表象。
+    // frontend\nul 让快照连败 13 轮约 2 小时，只有调试日志、没有任何用户可见表象。
     // 只对**当前根**做一拍（一个窗口一份快照，避免磁盘占用随根数线性增长）；
     // 失败连击状态按根记在条目里，切根回来不会把「已连续 N 次」串到别的仓库上。
     async function snapshotTick() {
@@ -707,7 +704,7 @@ export function createAIWipeguard(deps: AIWipeguardDeps) {
         return recoveryHintText(rows, {snapshotsEnabled: true});
     }
 
-    // ---- 熔断已取消（2026-11-19 作者裁定）----
+    // ---- 熔断已取消（作者裁定）----
     // 早先 critical 会熔断本轮写命令（写工具直接返回拒绝文案）。现在改为插队投递应用
     // 消息让模型自己判断，写路径不再拦截——`isWriteBlocked` 恒 false、`clearBlocked`
     // 空操作，保留导出只为不破坏既有调用点与测试夹具。

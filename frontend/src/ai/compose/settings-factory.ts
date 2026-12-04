@@ -305,7 +305,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         clearMessageQueue: () => ports.cross.clearMessageQueue(),
         getSessions: () => ports.sessions.getSessions(),
         // 惰性转发：updateCtxBanner 原在主文件 dialogs 模块装配点才定义，直传会在构造期
-        // 求值触发 TDZ（2026-12-02 启动阻断的根因之一）；现在工厂内直转兄弟模块。
+        // 求值触发 TDZ（启动阻断的根因之一）；现在工厂内直转兄弟模块。
         // 设置页切「任务清单默认展开」后，让既有会话的收起态立即跟随
         applyTodosCollapseDefault: () => ports.cross.applyTodosCollapseDefault(),
         getConfig: ports.getConfig,

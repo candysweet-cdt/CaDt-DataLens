@@ -132,9 +132,8 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
     const saveConfig = () => ports.actions.saveConfig();
     const groupBridge = {getPanelView: () => ports.view.kind()};
 
-    // 临时会话（侧栏「新建会话」右侧「⋯」→ 新建临时会话）：一次性对话。
-    // 语义：默认只读、不绑定工作区、不注入 AGENTS.md / 记忆 / 认知索引等工作区知识；
-    // 落盘只作留档（meta.temp），重启后启动加载一律滤掉——对用户来说关掉应用就没了。
+    // 临时会话（侧栏「新建会话」右侧「⋯」→ 新建临时会话）：一次性对话。语义：默认只读、不绑定工作区、不注入 AGENTS.md /
+    // 记忆 / 认知索引等工作区知识；落盘只作留档（meta.temp），重启后启动加载一律滤掉——对用户来说关掉应用就没了。
     // 不复用空会话、不接管工作区草稿：它就该是一张干净的白纸。
     function newTempSession(): void {
         if (groupBridge.getPanelView() !== 'session') setPanelView('session');
@@ -167,9 +166,8 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         if (el.input) el.input.focus();
     }
 
-    // 会话沙盒（侧栏「新建会话」右侧「⋯」→ 新建会话沙盒）：持久会话。
-    // 语义：不绑定工作区，根是应用数据下的会话沙盒目录（批次 F4 的 backing workspace）；
-    // 不注入 AGENTS.md / 记忆 / 认知索引等工作区知识，默认只读（用户可自行提权）。
+    // 会话沙盒（侧栏「新建会话」右侧「⋯」→ 新建会话沙盒）：持久会话。语义：不绑定工作区，根是应用数据下的会话沙盒目录
+    // （批次 F4 的 backing workspace）；不注入 AGENTS.md / 记忆 / 认知索引等工作区知识，默认只读（用户可自行提权）。
     // 与临时会话的区别：标题正常生成、不显示「临时」徽标、重启后仍留在会话列表里。
     function newNoWorkspaceSession(): void {
         if (groupBridge.getPanelView() !== 'session') setPanelView('session');

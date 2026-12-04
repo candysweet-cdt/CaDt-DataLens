@@ -114,7 +114,7 @@ export function isTurnBoundaryMessage(message: any) {
 // turnStartedAt（缺省 ts）。边界判定必须与 groupTurns / 会话列表排序键同一套——
 // steer、systemNote、信箱 notice、轮中自动附加的截图都不是回合起点，否则 turnMs
 // 会从注入时刻起算，末尾显示的耗时被截短。
-// 原为 ai-panel.js 闭包内的 turnStartAt（2026-12-02 依赖倒置 R1 下沉）。
+// 原为 ai-panel.js 闭包内的 turnStartAt（依赖倒置 R1 下沉）。
 export function turnStartAt(session: any, assistantIndex: any) {
     const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
     for (let i = Math.min(assistantIndex, messages.length - 1); i >= 0; i--) {
@@ -126,7 +126,7 @@ export function turnStartAt(session: any, assistantIndex: any) {
 
 // 最近一条「用户发起」的消息下标（重新生成 / 编辑重发要回到原始问题）。
 // 边界判定必须与 groupTurns / turnStartAt 同一套：steer、systemNote、信箱 notice 都不是新回合。
-// 原为 ai-panel.js 闭包内的 lastUserIndex（2026-12-02 依赖倒置 R6 下沉）。
+// 原为 ai-panel.js 闭包内的 lastUserIndex（依赖倒置 R6 下沉）。
 export function lastUserIndex(session: any) {
     const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -195,7 +195,7 @@ export function accumulateUsage(acc: any, message: any) {
 }
 
 // 归档用量累加器：压缩后归档消息会被 vacuum 搬进 sidecar、离开内存，统计行若只累加
-// session.archived + session.messages 就会「压缩一次总量掉一截」（用户 2026-11-27 反馈）。
+// session.archived + session.messages 就会「压缩一次总量掉一截」（用户反馈）。
 // 累加器存完整累加快照（含耗时 / TPS 采样），随会话 meta 持久化；统计行把它与当前消息的
 // 累加结果合并，于是无论归档是否还在内存、是否跨重启，总量与耗时都不回退。
 export function addArchivedUsage(acc: any, messages: any) {
@@ -430,7 +430,7 @@ export function encodeSessionLines(events: any) {
 
 // 载入自愈：同一 mid 只许一条消息持有，重复者改配新 mid（newMidFn 注入，保持本模块纯函数）。
 // 历史 mid 键指纹表下，重复 mid 会让 persist 公共前缀在首条上永假，每次落盘都 truncate +
-// 整段重追加（2026-11-28 事故：一个会话 300 MB，其中九成是复印）。返回改配数量，0 = 无重复。
+// 整段重追加（事故：一个会话 300 MB，其中九成是复印）。返回改配数量，0 = 无重复。
 // 消息一条不丢，只动后出现者的 _mid；先到先得，与「重放按位置追加」的口径一致。
 export function dedupeMessageMids(messages: any, newMidFn: any) {
     if (!Array.isArray(messages)) return 0;
@@ -551,7 +551,7 @@ export function replaySessionLog(text: any) {
         }
     }
     // 同类 dedupeKey 的机械注入只保留最新一条（口径与 buildApiMessages 发送侧一致：
-    // 同 key 旧条目本就不会发给模型，读盘再留着纯属冗余）。节流失效期（2026-11-19
+    // 同 key 旧条目本就不会发给模型，读盘再留着纯属冗余）。节流失效期（
     // 修复前）每批工具都重插一条 <task_todos_check>，单会话落盘过 339 条——这里统一
     // 折叠掉，丢弃数交给加载方置 _needsRewrite，下次持久化整份重写把磁盘也清掉。
     // 必须在事件重放完成后做：truncate 的 keep 语义基于完整重放序列，中途剔除会错位。
@@ -743,7 +743,7 @@ export function buildSessionMeta(session: any) {
 // 写盘前置：把「缺省兜底值」与「用户真的这么设」区分开。
 // buildSessionMeta 对每个字段都做缺省兜底，于是任何一次读侧残缺（懒加载占位、读盘失败、
 // 重读替换、字段不全的副本）都会在下一次 persistSessions 被写成"合法值"并永久固化。
-// 2026-12-01 实测同一会话四个字段一起被写坏：scope→read、profileId/modelId→窗口默认、
+// 实测同一会话四个字段一起被写坏：scope→read、profileId/modelId→窗口默认、
 // worktree→null（隔离区目录还在）、archivedUsage→null（用量统计从 1.33B 掉到 176M）。
 // 这里只处理「不可重建」的字段：内存值是缺省形态、磁盘有可用旧值时沿用旧值。
 // 显式清空（/clear 抹掉压缩累计、discard 丢弃隔离区）由调用方打标记放行。

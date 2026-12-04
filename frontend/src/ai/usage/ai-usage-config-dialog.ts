@@ -161,7 +161,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
     }
 
     function numberInput(value: unknown, min: unknown, max: unknown, onInput: (value: string) => void): HTMLElement {
-        // 收编 core/form-controls.js 的 createNumber（2026-11-28）：步进/钳制/非法回退内建
+        // 收编 core/form-controls.js 的 createNumber：步进/钳制/非法回退内建
         const {element, control} = createNumber({
             value,
             min,

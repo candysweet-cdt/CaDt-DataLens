@@ -214,7 +214,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             {
                 label: '桌面控制',
                 // 描述按可用性五态给（未安装 / 已装未启用 / 启动中 / 启动失败），不能只用
-                // 工具数判「未安装」——server 启动失败时工具数也是 0（2026-11-23 实测）。
+                // 工具数判「未安装」——server 启动失败时工具数也是 0（实测）。
                 description: (desktopAvail && desktopAvail.kind !== DESKTOP_AVAILABILITY.READY)
                     ? (desktopAvailabilitySummary(desktopAvail) || '不可用：请到 应用页面 → 外部工具 → 桌面控制 检查')
                     : (session && deps.permission.activeOn(session)

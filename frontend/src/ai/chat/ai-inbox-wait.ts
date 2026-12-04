@@ -1,18 +1,15 @@
 // ai-inbox-wait.js：等待原语（对齐 dsh 的 wait_agent 语义）——等「我自己下一步的新输入」，
 // 不消费输入、不指向具体代理。
 //
-// 为什么这么设计（2026-11-17 五层嵌套实测教训）：
-//   旧实现等的是「某个子代理出终态」，于是必须靠守卫补三类坑——子代理把自己算进候选
-//   （自等满超时）、跨支定向等被拒、终态记录被 LRU 回收后结论取不到。等自己的收件箱
-//   从定义上就没有这三个问题：收件箱是消息流，谁完成谁入队，入队即唤醒。
+// 为什么这么设计（五层嵌套实测教训）：旧实现等的是「某个子代理出终态」，于是必须靠守卫补三类坑——子代理把自己算进候选
+// （自等满超时）、跨支定向等被拒、终态记录被 LRU 回收后结论取不到。等自己的收件箱从定义上就没有这三个问题：收件箱是消息流，
+// 谁完成谁入队，入队即唤醒。
 //
-// 只做两件事：
-//   1) 有 waiter 时被 notify 唤醒（事件驱动，不轮询等待条件）；
-//   2) 心跳只用来检查「调用方已被停止」（用户点停止 / agent_stop / 代理卸载），
-//      保证停止后立刻返回，而不是干等到超时。
+// 只做两件事：1) 有 waiter 时被 notify 唤醒（事件驱动，不轮询等待条件）；2) 心跳只用来检查「调用方已被停止」
+// （用户点停止 / agent_stop / 代理卸载），保证停止后立刻返回，而不是干等到超时。
 //
-// 竞态闭合顺序：调用方先 onWait 注册，再问 hasPending；注册之前的入队由 hasPending 兜住，
-// 注册之后的入队由 notify 兜住——两边都不漏（DSH 的 wait-agent.ts 同样「先订阅再读」）。
+// 竞态闭合顺序：调用方先 onWait 注册，再问 hasPending；注册之前的入队由 hasPending 兜住，注册之后的入队由 notify 兜住
+// ——两边都不漏（DSH 的 wait-agent.ts 同样「先订阅再读」）。
 
 const DEFAULT_TICK_MS = 250;
 
@@ -65,12 +62,9 @@ export function createInboxWaiters(opts?: { setTimeout?: (fn: () => void, ms: nu
         return true;
     }
 
-    // 等下一次新输入。
-    //   timeoutMs：最长等待毫秒数，0 = 不限时
-    //   hasPending()：调用方判断「现在有没有待消费输入」（主代理查信箱、子代理查收件箱）
-    //   isStopped()：调用方是否已被停止（用户停止 / agent_stop）
-    // 返回 {timedOut, source?}：false = 有新输入可消费（经 notify 唤醒时 source 标明来源）；
-    // true = 超时或被停止（stopped 标记区分）。
+    // 等下一次新输入。timeoutMs：最长等待毫秒数，0 = 不限时；hasPending()：调用方判断「现在有没有待消费输入」
+    // （主代理查信箱、子代理查收件箱）；isStopped()：调用方是否已被停止（用户停止 / agent_stop）。
+    // 返回 {timedOut, source?}：false = 有新输入可消费（经 notify 唤醒时 source 标明来源）；true = 超时或被停止（stopped 标记区分）。
     function wait(ownerId: unknown, config: { hasPending?: () => boolean; isStopped?: () => boolean; timeoutMs?: unknown; } | null | undefined): Promise<InboxWaitResult> {
         const cfg = config || {};
         const hasPending = typeof cfg.hasPending === 'function' ? cfg.hasPending : () => false;
@@ -108,11 +102,10 @@ export function createInboxWaiters(opts?: { setTimeout?: (fn: () => void, ms: nu
         });
     }
 
-    // 有新输入入队：唤醒该 owner 的全部 waiter（多个 waiter 同时等同一会话是合法的）。
-    // 注意语义：notify 只表示「有新东西排队」，真正的注入仍在轮边界做——
-    // 若把 notify 当成「立即注入」，会破坏轮次模型（消息在工具调用中间插进上下文）。
-    // source：唤醒来源（'steer' 用户插话 / 'notice' 代理通知 / 'agent' 子代理收件箱），
-    // 随结果带回给调用方分文案；排队车道（queue）不打扰等待，不走 notify。
+    // 有新输入入队：唤醒该 owner 的全部 waiter（多个 waiter 同时等同一会话是合法的）。注意语义：notify 只表示
+    // 「有新东西排队」，真正的注入仍在轮边界做——若把 notify 当成「立即注入」，会破坏轮次模型（消息在工具调用中间插进上下文）。
+    // source：唤醒来源（'steer' 用户插话 / 'notice' 代理通知 / 'agent' 子代理收件箱），随结果带回给调用方分文案；
+    // 排队车道（queue）不打扰等待，不走 notify。
     function notify(ownerId: unknown, source?: string | undefined): number {
         const set = waiters.get(String(ownerId || ''));
         if (!set || !set.size) return 0;

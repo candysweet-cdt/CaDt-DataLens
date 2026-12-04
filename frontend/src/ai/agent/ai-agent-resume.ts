@@ -1,18 +1,17 @@
 // ai-agent-resume.js：子代理运行态快照与跨进程续跑（纯函数，S6）。
 //
-// 要解决的问题：子代理的四个运行态容器（subAgents / transcripts / records / compacts）全在内存，
-// 进程退出即失。原来的兜底是「载入时把 running 收敛成 stopped」——记录还在，但**续不上**：
-// 冷唤醒（reviveSubAgent）依赖 record.session / profile / entry 三个活引用，重启后全没了。
+// 要解决的问题：子代理的四个运行态容器（subAgents / transcripts / records / compacts）全在内存，进程退出即失。
+// 原来的兜底是「载入时把 running 收敛成 stopped」——记录还在，但**续不上**：冷唤醒（reviveSubAgent）依赖
+// record.session / profile / entry 三个活引用，重启后全没了。
 //
-// 本模块负责「把这三样变成可落盘的东西」：快照里存 session 的可序列化外壳（含转录、范围档、
-// worktree）、profileId / modelId，以及续跑所需的轮次与预算。真正的重建在 ai-subagents 里做
-// （它才知道怎么按 id 找回 profile/entry、怎么造 flow）。
+// 本模块负责「把这三样变成可落盘的东西」：快照里存 session 的可序列化外壳（含转录、范围档、worktree）、
+// profileId / modelId，以及续跑所需的轮次与预算。真正的重建在 ai-subagents 里做（它才知道怎么按 id 找回
+// profile/entry、怎么造 flow）。
 //
-// 三条纪律：
-//   · **只存必要**：转录保留最近 N 条（首条 task 必留），否则一次长调研就能把 meta.json 撑爆。
-//   · **宁缺勿脏**：字段逐个校验，坏数据整条丢弃（快照是缓存，丢了最多续不上，不能污染会话）。
-//   · **不自动续跑**：载入只把状态标成 interrupted 并标记可续。自动起轮会在用户不知情时
-//     消耗 token，且可能重复执行上次未完成的写操作——续跑必须由用户/主代理显式触发。
+// 三条纪律：**只存必要**——转录保留最近 N 条（首条 task 必留），否则一次长调研就能把 meta.json 撑爆；
+// **宁缺勿脏**——字段逐个校验，坏数据整条丢弃（快照是缓存，丢了最多续不上，不能污染会话）；**不自动续跑**——
+// 载入只把状态标成 interrupted 并标记可续，自动起轮会在用户不知情时消耗 token，且可能重复执行上次未完成的
+// 写操作——续跑必须由用户/主代理显式触发。
 
 import {serializeCapabilities, parseCapabilities} from './agent-capabilities.ts';
 

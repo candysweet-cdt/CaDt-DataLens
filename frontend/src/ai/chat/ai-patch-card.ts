@@ -11,7 +11,7 @@ import type {SessionLike} from '../core/ai-contract-types.ts';
 /**
  * createAIPatchCard 的依赖。
  *
- * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（deps 契约类型化 S5 收窄）。
  * 本模块是 propose_patch 审批卡的宿主：只碰接管区 DOM、审批登记口与落盘，不持有审批表。
  */
 export type AIPatchCardDeps = {
@@ -31,7 +31,7 @@ export type AIPatchCardDeps = {
     openPath: (path: string) => unknown;
     /**
      * 登记一条待审批（真实现是宿主 `pendingApprovals.set(key, entry)`）。
-     * 2026-12-03 收成函数：审批表是宿主的审批通道（写 / 命令 / 动作 / worktree / 编排共用，
+     * 收成函数：审批表是宿主的审批通道（写 / 命令 / 动作 / worktree / 编排共用，
      * 20 处读写），补丁卡只是其中一个登记方，不该拿到整张表。
      */
     registerPending: (key: string, entry: unknown) => void;
@@ -60,7 +60,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
 
     function requestPatchApproval(session?: any, toolMessage?: any, preview?: any, allowApply?: any) {
         // 停止竞态：PatchSave / 导出等 await 期间用户可能已停止本工具；此时再注册 pending
-        // 卡会永久挂起并顶掉下一轮的审批（2026-11-17 复查）。
+        // 卡会永久挂起并顶掉下一轮的审批（复查）。
         if (toolMessage && toolMessage.interrupted) {
             return Promise.resolve({approved: false, cancelled: true});
         }

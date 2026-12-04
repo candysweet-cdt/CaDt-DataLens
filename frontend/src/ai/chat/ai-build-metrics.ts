@@ -1,17 +1,13 @@
 // ai-build-metrics.ts：最近一次 buildApiMessages 的产出指标与应急瘦身留痕。S0-5 迁出自 ai-panel 闭包。
 //
-// 三块指标都由 ai-context-estimate 在组装过程中通过 setter 写回，读者散布在统计浮层
-// （savedTokens）与发送点（shrinkPressure / shrinkRatio / 留痕冷却）：
-//   · savedTokens：本次瘦身省下多少 token（分类记账，浮层展示）；
-//   · shrinkPressure：本次是否触发过应急收缩（≥窗口 90% 的放宽修剪）；
-//   · shrinkRatio：触发时的估算占用百分比（注记文案用）。
+// 三块指标都由 ai-context-estimate 在组装过程中通过 setter 写回，读者散布在统计浮层（savedTokens）与发送点
+// （shrinkPressure / shrinkRatio / 留痕冷却）：savedTokens 是本次瘦身省下多少 token（分类记账，浮层展示）；
+// shrinkPressure 是本次是否触发过应急收缩（≥窗口 90% 的放宽修剪）；shrinkRatio 是触发时的估算占用百分比（注记文案用）。
 //
-// 「留痕冷却」原来是一个 WeakMap（会话 → 上次落留痕的时间），它和上面三个指标是同一件事的
-// 两个面：都描述「这一次组装发生了什么」。放一起后，发送点只需要问一句
-// shouldMarkShrinkNote，不必自己保管时间戳。
+// 「留痕冷却」原来是一个 WeakMap（会话 → 上次落留痕的时间），它和上面三个指标是同一件事的两个面：都描述
+// 「这一次组装发生了什么」。放一起后，发送点只需要问一句 shouldMarkShrinkNote，不必自己保管时间戳。
 //
-// 单例假设：一个 JS 上下文只有一个面板（main.ts 只 createAIPanel 一次）。
-// 若同上下文出现第二个面板，这里要改成工厂按实例持有。
+// 单例假设：一个 JS 上下文只有一个面板（main.ts 只 createAIPanel 一次）。若同上下文出现第二个面板，这里要改成工厂按实例持有。
 
 import {shouldInsertShrinkNote} from './ai-context-slim.ts';
 

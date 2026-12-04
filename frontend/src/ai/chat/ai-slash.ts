@@ -102,7 +102,7 @@ type AISlashStateRef = {
  * createAISlash 的依赖。
  *
  * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
- * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
+ * deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
  * - 横切概念取 S0 类型（`el` → `AIDomRefs`、`showNote` → `AIFlash`）；
  * - 可缺省的能力显式写 `X | null`（`openSchedulesPage` 在悬浮窗 / 测试桩里可能不注入，
  *   代码里有 `typeof … === 'function'` 的降级分支）；
@@ -177,13 +177,12 @@ export function createAISlash(ctx: AISlashDeps) {
     const addAttachment = ctx.addAttachment;
     const sendComposerMessage = ctx.sendComposerMessage;
 
-    // 技能列表缓存：面板构造即预热（listSkills 自带 5s 缓存），输入 / 时基本已就位，
-    // 补全可以全同步渲染、不闪烁；首载在途时 updateSlash 才走异步补渲染兜底。
+    // 技能列表缓存：面板构造即预热（listSkills 自带 5s 缓存），输入 / 时基本已就位，补全可以全同步渲染、不闪烁；
+    // 首载在途时 updateSlash 才走异步补渲染兜底。
     //
-    // 缓存必须能过期：早先这里「命中一次就永不刷新」，面板若在打开工作区之前预热
-    // （启动时 AI 面板本就是开着的），工作区里的技能（.cadt/skills、.agents/skills）
-    // 就被永久漏掉——补全与 /技能名 判未知命令，而 skill_use / /skill / 技能菜单走
-    // listSkills(true) 强扫又能加载。TTL 与面板缓存同口径，另给显式 invalidateSkills。
+    // 缓存必须能过期：早先这里「命中一次就永不刷新」，面板若在打开工作区之前预热（启动时 AI 面板本就是开着的），
+    // 工作区里的技能（.cadt/skills、.agents/skills）就被永久漏掉——补全与 /技能名 判未知命令，而 skill_use / /skill /
+    // 技能菜单走 listSkills(true) 强扫又能加载。TTL 与面板缓存同口径，另给显式 invalidateSkills。
     const SKILLS_TTL_MS = 5000;
     let skillsCache: Dict[] | null = null;
     let skillsAt = 0;

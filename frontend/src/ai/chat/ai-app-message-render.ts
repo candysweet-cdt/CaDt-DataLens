@@ -1,10 +1,8 @@
-// ai-app-message-render.ts：应用注入消息卡的渲染（AP-17a 自 ai-panel.js 拆出）——
-// Git 快捷操作 / 定时任务 / 浏览器截图 / 会话投递等「不是用户手打」的消息用全宽卡片展示：
-// 来源标识 + 指令全文默认收起 + 「查看指令 / 查看渲染」切换 + 长卡片懒渲染。
-// 三份内存态（展开集合 / 原文视图集合 / Markdown HTML 缓存）随模块走：它们只服务本渲染器，
-// 宿主不读也不清（按消息 key 记住，重渲染后不弹回；重放时直接取缓存、不重跑 markdown）。
-// deps：appendUserVideos / buildImageStrip（宿主里与用户消息共用的媒体挂载）/
-// renderMarkdown（宿主构造期注入的渲染器，懒加载 mermaid 等由它自己管）。
+// ai-app-message-render.ts：应用注入消息卡的渲染（AP-17a 自 ai-panel.js 拆出）——Git 快捷操作 / 定时任务 / 浏览器截图 /
+// 会话投递等「不是用户手打」的消息用全宽卡片展示：来源标识 + 指令全文默认收起 + 「查看指令 / 查看渲染」切换 + 长卡片懒渲染。
+// 三份内存态（展开集合 / 原文视图集合 / Markdown HTML 缓存）随模块走：它们只服务本渲染器，宿主不读也不清（按消息 key 记住，
+// 重渲染后不弹回；重放时直接取缓存、不重跑 markdown）。
+// deps：appendUserVideos / buildImageStrip（宿主里与用户消息共用的媒体挂载）/ renderMarkdown（宿主构造期注入的渲染器，懒加载 mermaid 等由它自己管）。
 import {iconSvg} from '../../core/icons.ts';
 import {aiTextOf, aiFormatTime} from '../core/ai-constants.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';

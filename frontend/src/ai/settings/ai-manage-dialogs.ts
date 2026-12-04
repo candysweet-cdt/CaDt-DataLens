@@ -634,7 +634,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     // ---------- 上下文压缩 / 超限提示 / init ----------
 
     // 请求体积估算（estimateMessageTokens / estimateApiMessagesTokens / usageContextTokens /
-    // estimateApiMessagesContext）2026-12-02 下沉到 chat/ai-token-estimate.ts：回合执行器也要用，
+    // estimateApiMessagesContext）下沉到 chat/ai-token-estimate.ts：回合执行器也要用，
     // 而它本来就是纯函数。四个名字仍从本工厂返回，调用点零改动。
 
     // sessionOverride：支线标签页的统计行按指定会话估算（附件只属于面板输入框，不计入）；

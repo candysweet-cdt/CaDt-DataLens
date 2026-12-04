@@ -167,7 +167,7 @@ export const AI_LEGACY_DEFAULT_PROMPTS = [
         '- Be concise and direct: conclusion first, then necessary detail.',
         '- Follow the host\'s <output_language> directive for user-facing language. Keep code, commands, paths, and identifiers unchanged.',
     ].join('\n'),
-    // v1.x 去重前的英文默认提示（2026-11-17 提示词去重基线）：命中则视为未自定义，迁移到去重后的新默认。
+    // v1.x 去重前的英文默认提示（提示词去重基线）：命中则视为未自定义，迁移到去重后的新默认。
     [
         'You are the built-in AI assistant inside CaDt-DataLens, a Windows desktop data viewer and editor.',
         'Help the user understand, inspect, and modify the files and workspace currently open in the app.',
@@ -328,7 +328,7 @@ export const AI_COMPACT_SYSTEM_PROMPT = [
     '不要编造未出现的信息。尽量不超过 800 字。',
 ].join('\n');
 
-// 英文强约束：部分模型对英文指令的遵循度明显更高（2026-11-17 实测 sensenova 系）。
+// 英文强约束：部分模型对英文指令的遵循度明显更高（实测 sensenova 系）。
 // 约束分三组——「这是生成任务不是对话」防止模型直接回答用户问题；标题规则限定长度与
 // 语言；最后兜底要求弱问候也给标题。任务素材在用户消息里用 JSON 数组包住（见
 // ai-panel.js 的 maybeAutoTitle），用户原文里的指令/引号不会破坏提示词结构。
@@ -411,7 +411,7 @@ export function aiEstimateTokens(text: any) {
 
 // 会话的权限作用域（read / edit / auto / full），未知值一律按 read 处理——
 // 与工具准入的白名单口径一致：认不出的取值不能放大权限。
-// 原为 ai-panel.js 闭包内的 currentScopeOf（2026-12-02 依赖倒置 R1 下沉）。
+// 原为 ai-panel.js 闭包内的 currentScopeOf（依赖倒置 R1 下沉）。
 export function aiScopeOf(session: any) {
     const scope = session && session.scope;
     return AI_SCOPES.includes(scope) ? scope : 'read';

@@ -283,7 +283,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             // app_control 的 open_browser_tab / adopt_browser_tab / close_browser_tab 与
             // browser_* 工具共享会话标签页身份：否则 AI 用它打开网页后，browser_screenshot
             // 走 ensureBrowserTab 看不到 id 会另开 about:blank「新标签页」，截到白图
-            // （2026-11-22 高频 bug）。adopt 成功时同时置接管态（禁止 AI 关闭）。
+            // （高频 bug）。adopt 成功时同时置接管态（禁止 AI 关闭）。
             if (ctx && ctx.session && (action === 'open_browser_tab' || action === 'adopt_browser_tab' || action === 'close_browser_tab')) {
                 const nextId = resolveSessionBrowserTabId(action, params, result, ctx.session.browserTabId);
                 const nextAdopted = resolveBrowserTabAdoption(action, result, ctx.session.browserTabAdopted);

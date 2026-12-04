@@ -29,11 +29,10 @@ type BgJobEntry = {
  */
 type AgentRegistryMeta = Record<string, any>;
 
-// 子代理 HUD 条目的双维度判重器：key（agent-*）与 toolCallId（模型 call.id）任一命中即视为同一条。
-// 为什么两个维度：正常数据两者都有；历史会话的 spawn_agent meta 被旧版 normalizeMessage 剥掉了
-// agent.key，兜底源只能回退到 toolCallId——若只按 key 去重就会与运行期 Map 的 agent-* 判为不同、
-// 同一个已完成子代理显示两次（5 → 10）。两个维度都登记，新数据与历史数据都能去重。
-// 纯函数，无 DOM / Wails 依赖，供 listAgentsForHud 与回归测试共用。
+// 子代理 HUD 条目的双维度判重器：key（agent-*）与 toolCallId（模型 call.id）任一命中即视为同一条。为什么两个维度：
+// 正常数据两者都有；历史会话的 spawn_agent meta 被旧版 normalizeMessage 剥掉了 agent.key，兜底源只能回退到 toolCallId
+// ——若只按 key 去重就会与运行期 Map 的 agent-* 判为不同、同一个已完成子代理显示两次（5 → 10）。两个维度都登记，
+// 新数据与历史数据都能去重。纯函数，无 DOM / Wails 依赖，供 listAgentsForHud 与回归测试共用。
 export function makeHudDeduper() {
     const keys = new Set();
     const calls = new Set();

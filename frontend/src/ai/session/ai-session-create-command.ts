@@ -1,6 +1,6 @@
 // ai-session-create-command.ts：新建会话（面板对外 `bridgeNewSession` 的实现）。
 //
-// 2026-12-03 架构评估提交 2 第二步（原 ai-panel.js:16022-16130，109 行）。
+// 架构评估提交 2 第二步（原 ai-panel.js:16022-16130，109 行）。
 //
 // 两支路，语义完全不同，别合并：
 //   · **focus**（opts.focus=true）：抢占面板——打开面板 → newSession()（可能复用当前空会话）

@@ -26,8 +26,8 @@ export const CATALOG_STALE_MS = 7 * 24 * 3600 * 1000;
 //   node scripts/export-model-catalog.mjs > catalog.json
 // 把远端仓库（cadt-datalens-data/model-catalog）那份一起提交，否则两边会漂。
 //
-// 出处（2026-11-17 核对）：
-//   ZCode     https://zcode.z.ai 下发的 builtin 配置（revision 48，2026-11-29 同步）：
+// 出处（核对）：
+//   ZCode     https://zcode.z.ai 下发的 builtin 配置（revision 48 同步）：
 //             补 36 个新模型 ID（服务端权威值优先），不覆盖已逐条核对的既有条目。
 //   OpenCode  https://opencode.ai/inference/v1/models（官方元数据端点，覆盖 Anthropic /
 //             OpenAI / Google / DeepSeek / GLM / Kimi / MiniMax / Qwen / Grok / Mistral /
@@ -121,7 +121,7 @@ export const BUILTIN_CATALOG = {
         {id: 'qwen4-max', aliases: ['qwen4-max-preview'], vendor: 'qwen', contextWindow: 1048576, outputWindow: 393216, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen4-flash', vendor: 'qwen', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3.8-flash', vendor: 'qwen', contextWindow: 1000000, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
-        // qwen3.8-27b：阿里云百炼官方（help.aliyun.com/zh/model-studio/qwen3-8-27b，2026-11-05）——输出 131072、输入 Image/Text/Video；窗口按 256K（开源原生上下文）
+        // qwen3.8-27b：阿里云百炼官方（help.aliyun.com/zh/model-studio/qwen3-8-27b）——输出 131072、输入 Image/Text/Video；窗口按 256K（开源原生上下文）
         {id: 'qwen3.8-27b', vendor: 'qwen', contextWindow: 262144, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
         {id: 'qwen3.8-max', vendor: 'qwen', contextWindow: 262144, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: false},
         {id: 'qwen3.7-plus', vendor: 'qwen', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true, video: true}, reasoningEffort: false},
@@ -214,7 +214,7 @@ export const BUILTIN_CATALOG = {
         {id: 'mimo-v2.6-pro-ultraspeed', vendor: 'xiaomi', contextWindow: 1048576, modalities: {text: true}},
         // 小米 MiMo Flash 付费版：官网 https://mimo.mi.com 1M 上下文 / 128K 输出，全模态
         {id: 'mimo-v2.6-flash', vendor: 'xiaomi', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true, video: true, audio: true}},
-        // MiMo-V2.6-Pro 旗舰：官网 1M 上下文 / 128K 输出，全模态（V2.5/V2.5-Pro 已于 2026-10-21 下线，故不收录）
+        // MiMo-V2.6-Pro 旗舰：官网 1M 上下文 / 128K 输出，全模态（V2.5/V2.5-Pro 已下线，故不收录）
         {id: 'mimo-v2.6-pro', vendor: 'xiaomi', contextWindow: 1048576, outputWindow: 131072, modalities: {text: true, image: true, video: true, audio: true}},
         // 文心：千帆未明确标注输出上限，只记上下文
         {id: 'ernie-4.5-turbo-128k', vendor: 'ernie', contextWindow: 131072, modalities: {text: true}},
@@ -240,12 +240,12 @@ export const BUILTIN_CATALOG = {
         {id: 'glm-4-long', vendor: 'glm', contextWindow: 1000000, outputWindow: 4096, modalities: {text: true}},
 
         // ================= 小米 MiMo（已下线，自部署仍可用）=================
-        // V2.5 / V2.5-Pro 已于 2026-10-21 下线（https://mimo.mi.com 公告），云 API 失效；
+        // V2.5 / V2.5-Pro 已下线（https://mimo.mi.com 公告），云 API 失效；
         // 按用户要求收录以覆盖自部署场景，窗口留空走兜底。
         {id: 'mimo-v2.5', vendor: 'xiaomi', modalities: {text: true, image: true}},
         {id: 'mimo-v2.5-pro', vendor: 'xiaomi', modalities: {text: true, image: true}},
 
-        // ================= 以下 36 条来自 ZCode 智能配置（revision 48，2026-11-29 同步）=================
+        // ================= 以下 36 条来自 ZCode 智能配置（revision 48 同步）=================
         // 来源：zcode.z.ai 下发的 builtin 配置规则展开；厂商前缀变体用 aliases 归并。
         // 服务端已解析的权威值优先（如 GLM-5-Turbo 输出取 131072）；内部/测试型号、已下线型号已排除。
         // ---- 智谱 GLM ----

@@ -12,7 +12,7 @@ const OPEN_TAG = '<system-reminder>';
 // 其余块全空时会成为开头子块——不认它会把注入块当用户正文拆不回去）。
 // plan_status：计划审批卡真实状态（ai-system-context.js，继续规划讨论轮注入）——无 todos /
 // reminders 时它排在 blocks 开头，漏认会把整个 <system-reminder> 当用户正文显示在气泡里
-// （2026-11-22 实测 bug）。
+// （实测 bug）。
 const PREFIX_RE = /^<system-reminder>\n<(?:workspace_context|task_todos|task_todos_check|task_reminders|plan_status|attachments|cognition_index|cognition_nudge)>[\s\S]*?\n<\/system-reminder>[ \t]*\n*/;
 
 // 注入内容里的 </system-reminder> 会提前闭合包装；换成全角斜杠，内容基本原样保留
@@ -32,7 +32,7 @@ export function wrapTurnReminder(inner: unknown): string {
 // 不匹配时 reminder 为空、body 原样返回。
 // 循环剥离而不是只剥一块：重试（重新生成）曾把已落盘的 content 原样再发一遍，起轮又包一层
 // 新的环境块 → 历史消息里叠成「新块 + 旧块 + 正文」，只剥一块会把旧块当用户正文显示
-// （2026-11-24 实测：重试后气泡露出 <system-reminder><cognition_index>…）。
+// （实测：重试后气泡露出 <system-reminder><cognition_index>…）。
 export function splitTurnReminderPrefix(content: unknown): { reminder: string; body: string; } {
     const text = aiTextOf(content);
     const first = PREFIX_RE.exec(text);

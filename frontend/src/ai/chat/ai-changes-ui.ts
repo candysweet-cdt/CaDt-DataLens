@@ -8,11 +8,10 @@ import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
 
-// 审阅 diff 块归一：GitDiffFor 的输出**不能整串 trim**——git 的空上下文行是「单个空格」
-// 的行，hunk 恰好以空上下文行结尾时（markdown 等文档极常见），整串 trim 会把它连同
-// 换行整行吃掉，hunk 实际行数便与 @@ 头对不上（PatchParseText 报 PATCH_PARSE：
-// 头部声明 -141,7 +141,7，实际数出 -6 +6）。只裁首尾的换行；空上下文行原样保留，
-// 解析端对传输吃尾空格的空行已有兜底（patch_parse.go 的空行按上下文补计）。
+// 审阅 diff 块归一：GitDiffFor 的输出**不能整串 trim**——git 的空上下文行是「单个空格」的行，hunk 恰好以空上下文行结尾时
+// （markdown 等文档极常见），整串 trim 会把它连同换行整行吃掉，hunk 实际行数便与 @@ 头对不上（PatchParseText 报 PATCH_PARSE：
+// 头部声明 -141,7 +141,7，实际数出 -6 +6）。只裁首尾的换行；空上下文行原样保留，解析端对传输吃尾空格的空行已有兜底
+// （patch_parse.go 的空行按上下文补计）。
 export function normalizeGitDiffBlock(diff: any) {
     return String(diff == null ? '' : diff)
         .replace(/^(?:\r?\n)+/, '')
@@ -46,7 +45,7 @@ type GitDiffLike = {diff?: string};
 /**
  * createAIChangesUI 的依赖。
  *
- * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（deps 契约类型化 S5 收窄）。
  * 三条口径：横切概念取 S0 类型（`el` → `AIDomRefs`、`flash` → `AIFlash`、`backend` →
  * `Backend`、`currentSession` → `SessionLike`）；可缺省的能力写 `X | null`（代码里都有
  * `typeof … === 'function'` 的降级分支）；宿主内建对象（改动记录）写 `unknown`。
@@ -364,9 +363,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         return wrap;
     }
 
-    // 「审阅」：逐文件取 Git 差异拼成一份**只读的 .diff 虚拟文档**，复用 patch 视图的
-    // 文件卡 / hunk 高亮。走 PatchParseText 纯解析：不预检、不生成计划、没有应用 / 撤销入口；
-    // 撤销仍走汇总卡文件行的「撤销」按钮（gitRollbackPaths）。
+    // 「审阅」：逐文件取 Git 差异拼成一份**只读的 .diff 虚拟文档**，复用 patch 视图的文件卡 / hunk 高亮。走 PatchParseText
+    // 纯解析：不预检、不生成计划、没有应用 / 撤销入口；撤销仍走汇总卡文件行的「撤销」按钮（gitRollbackPaths）。
     // 没有 Git 差异的文件（未跟踪 / 与 HEAD 一致）单独列在视图顶部的说明里。
     async function reviewChangesSummary(changes: any) {
         if (!openVirtualDoc) {

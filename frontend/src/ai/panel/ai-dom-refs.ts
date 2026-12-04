@@ -1,9 +1,9 @@
 // ai-dom-refs.ts：AI 面板的 DOM 引用表。
 //   · createAIDomRefs：94 个 `panel.querySelector` 结果 + panel 本身（宿主读作 `el.xxx`）
 //   · createAISettingsDomRefs：设置页的 165 个 `document.getElementById` 结果（宿主读作 `opt.xxx`，
-//     2026-12-04 B30a 从 ai-panel.js 的 170 行字面量搬入；查询范围必须是 document，见该函数注释）
+//     B30a 从 ai-panel.js 的 170 行字面量搬入；查询范围必须是 document，见该函数注释）
 //
-// 2026-12-03 从 ai-panel.js:684-779 搬出（96 行）。搬它的理由不是「减行数」（只有 96 行），
+// 从 ai-panel.js:684-779 搬出（96 行）。搬它的理由不是「减行数」（只有 96 行），
 // 而是让「面板认哪些 DOM 节点」有一处可读的单一清单：
 //   · 原来这 94 行埋在 1.5 万行文件的第 684 行，改一个 id 要翻到文件顶部；
 //   · 现在键名与选择器集中在此，`ai-dom-refs.test.mjs` 直接解析它做守卫。
@@ -159,7 +159,7 @@ export function createAISettingsDomRefs() {
         importBtn: document.getElementById('ai-opt-import'),
         modelExportBtn: document.getElementById('ai-model-export'),
         modelImportBtn: document.getElementById('ai-model-import'),
-        // 已知缺陷（2026-12-04 搬迁时发现，未修）：选择器写成了 'ai-opt-clear-sessionList()'，
+        // 已知缺陷（搬迁时发现，未修）：选择器写成了 'ai-opt-clear-sessionList()'，
         // index.html 里的真实 id 是 'ai-opt-clear-sessions' —— 这个引用恒为 null，
         // 「清空全部会话」按钮从未接线。修它会启用一条从未被真实用户走过的路径（含磁盘删除），
         // 属于独立批次的验证范围，这里按要求原样搬。
@@ -271,7 +271,7 @@ export function createAIDomRefs(panel: any) {
         statsTokenBtn: panel.querySelector('#ai-stats-token'),
         statsSep: panel.querySelector('#ai-stats-sep'),
         quotaPill: panel.querySelector('#ai-quota-pill'),
-        // quotaPillRing 已删（2026-12-03）：#ai-quota-pill-ring 元素还在 index.html 里，
+        // quotaPillRing 已删：#ai-quota-pill-ring 元素还在 index.html 里，
         // 但全仓没有任何一处读 el.quotaPillRing —— 环形指示改走别的渲染，这个查询是残留。
         quotaPillText: panel.querySelector('#ai-quota-pill-text'),
         sessionPop: panel.querySelector('#ai-session-pop'),

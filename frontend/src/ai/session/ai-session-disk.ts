@@ -146,7 +146,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         return genId('m-');
     }
 
-    // 已落盘消息的指纹表。**按下标存，不按 mid**（2026-11-28 事故）：两条消息共用一个
+    // 已落盘消息的指纹表。**按下标存，不按 mid**：两条消息共用一个
     // mid 时，mid 键 Map 里永远只剩后一条的指纹，前缀比对在第一条上永假 → 每次落盘都
     // truncate + 整段重追加，日志无界膨胀（实测一个会话涨到 300 MB）。按下标存不会错位：
     // 前缀循环在 mid 或指纹的第一处失配就断，错位只可能发生在断点之后，而断点之后会
@@ -365,7 +365,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
     async function writeMetaIfChanged(session: any, force: any) {
         // 缺省兜底值不许覆盖磁盘旧值：会话对象可能来自残缺副本（占位 / 读盘失败 / 重读替换），
         // 而 buildSessionMeta 对每个字段都兜底，直接写会把 scope/profileId/modelId/worktree/
-        // archivedUsage 一起写成"合法缺省值"并永久固化（2026-12-01 事故，四个字段同时丢）。
+        // archivedUsage 一起写成"合法缺省值"并永久固化（四个字段同时丢）。
         const meta = preserveSuspiciousMeta(buildSessionMeta(session), session._metaDisk, {
             session,
             worktreeCleared: session._worktreeCleared === true,
@@ -774,7 +774,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         // 磁盘 meta 快照：写盘兜底用（缺省兜底值不许覆盖它，见 writeMetaIfChanged）
         session._metaDisk = meta;
         // 载入自愈：重复 mid 改配新 mid（历史脏数据就地收敛），并标记整份重写把磁盘上的
-        // 冗余复印行物理清掉——不标记的话日志永远瘦不回来（2026-11-28 事故，300 MB 会话）。
+        // 冗余复印行物理清掉——不标记的话日志永远瘦不回来（事故，300 MB 会话）。
         const midDupes = dedupeMessageMids(session.messages, newMid);
         // 归一化可能丢掉无效消息，_mids 必须按归一化后的消息顺序重建，否则索引错位会触发重复追加。
         session._mids = (session.messages || []).map((message: any) => textOf(message && message._mid));
@@ -1019,7 +1019,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 appendAuditEvent(session.id, encodeTurnEvent(turnId, 'close', 'crash')).catch(() => {});
             }
         }
-        // 载入自愈：重复 mid 改配新 mid 并标记重写（同 loadOne，2026-11-28 事故收敛）。
+        // 载入自愈：重复 mid 改配新 mid 并标记重写（同 loadOne，事故收敛）。
         const midDupes = dedupeMessageMids(messages, newMid);
         // 归一化可能丢掉无效消息，_mids 必须按归一化后的顺序重建，否则索引错位会重复追加。
         session._mids = messages.map((message: any) => textOf(message && message._mid));
@@ -1192,7 +1192,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 appendAuditEvent(session.id, encodeTurnEvent(turnId, 'close', 'crash')).catch(() => {});
             }
         }
-        // 载入自愈：重复 mid 改配新 mid 并标记重写（同 loadOne，2026-11-28 事故收敛）。
+        // 载入自愈：重复 mid 改配新 mid 并标记重写（同 loadOne，事故收敛）。
         const midDupes = dedupeMessageMids(messages, newMid);
         // 归一化可能丢掉无效消息，_mids 必须按归一化后的顺序重建。
         session._mids = messages.map((message: any) => textOf(message && message._mid));

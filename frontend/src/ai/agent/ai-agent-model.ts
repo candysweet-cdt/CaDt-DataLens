@@ -13,7 +13,7 @@ export const AGENT_NAME_MAX = 32;
 export const AGENT_ROLE_MAX = 120;
 export const AGENT_MODELREF_MAX = 200;
 // 分组：agents[].group 的必有值字段（不选归「默认」），组列表 = 字段去重集合；
-// 无独立存储实体，空组随最后一个成员离开而消失（feature-evaluations 2026-11-18 §3）。
+// 无独立存储实体，空组随最后一个成员离开而消失（feature-evaluations §3）。
 export const AGENT_GROUP_MAX = 12;
 export const AGENT_GROUP_NAME_MAX = 16;
 export const AGENT_DEFAULT_GROUP = '默认';

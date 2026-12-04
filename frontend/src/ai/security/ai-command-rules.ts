@@ -390,7 +390,7 @@ function gitSegmentIsReadOnly(tokens: any) {
     }
 }
 
-// ---------- Git 快捷操作一次性窄豁免（2026-11-16） ----------
+// ---------- Git 快捷操作一次性窄豁免 ----------
 // auto 档下点「Git 快捷操作」后，AI 经 run_command 执行常规 git 写命令时不再逐条弹审批卡。
 // 令牌由 ai-panel.js 管理（点快捷操作时打、15 分钟过期、按会话 + git 根限定），这里只做
 // 命令本身的静态判定：安全写子命令放行，危险变体 / 复合命令 / 全局旗标 / cwd 越界一律不放行。
@@ -900,7 +900,7 @@ export function shellScriptPolicy(shell: any, command: any) {
     return {script: true, danger: danger.dangerous ? danger : null};
 }
 
-// ---------- 环境变量值泄漏（作者拍板口径，2026-11-16） ----------
+// ---------- 环境变量值泄漏（作者拍板口径） ----------
 // AI 系统上下文明确告知模型「要用某个变量就在命令里引用 $名称 / %名称%」，而 env_list
 // 存的正是密钥类变量：`echo $OPENAI_API_KEY` 曾被只读白名单与 AI 分类器接连放行。
 // 口径：只硬拦**软件 env_list 存储（启用中）的变量名**——命令引用这些名字或整表 dump
@@ -1153,7 +1153,7 @@ export function mergePlanGrantItems(declared: any, scrapedSignatures: any) {
     return items;
 }
 
-// 删除类命令的引导提示（2026-11-28 delete_path 上线）：不改判定语义——dangerous / risky
+// 删除类命令的引导提示（delete_path 上线）：不改判定语义——dangerous / risky
 // 分类与 ai-shell-choice 三通道完全不动，只在命令审批卡上追加一句「建议改用 delete_path」。
 // 识别面刻意比危险特征表宽（含已知的 Remove-Item 漏标形态），漏报只损失一次引导，无安全面。
 const DELETION_HINT_PATTERNS = [

@@ -1,6 +1,6 @@
 // ai-sandbox-startup-check.js：启动后的异步沙箱残留自检。
 //
-// 2026-11-27 事故修复：workspace-write 的 Low 完整性标签若残留在真实工作区，
+// 事故修复：workspace-write 的 Low 完整性标签若残留在真实工作区，
 // 会让仓库内所有 exe（含 node_modules 构建工具）以 Low 启动，导致构建失败。
 // 本模块在首屏完成后延迟执行只读 Scan；发现残留只提示，由用户确认后才 Revoke。
 // 绝不参与启动 await 链，失败静默，不影响启动性能。

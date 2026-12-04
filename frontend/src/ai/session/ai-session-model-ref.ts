@@ -1,5 +1,5 @@
 // ai-session-model-ref.ts：会话级模型解析（单一来源）。
-// 从 ai-panel.js 的 sessionModelRef 搬出（2026-12-01 事故：账号失效时静默回落窗口默认，
+// 从 ai-panel.js 的 sessionModelRef 搬出（事故：账号失效时静默回落窗口默认，
 // 起轮又无条件把回落值 pin 回会话，把一次「读不到」永久改写成另一个账号）。
 //
 // fallback=true 表示「会话自己绑定的账号/条目已经不存在，本结果只是回落值」：
@@ -62,7 +62,7 @@ export function resolveSessionModelRef(session: any, config: SessionModelRefConf
 
 // 会话自己的上下文窗口（预算 / 压缩估算用）：模型条目窗口被「本次会话上下文上限」
 // 收窄（取 min，永不放大）。用量百分比 / auto-compact / 发送预检等消费方全部经此单点。
-// 原为 ai-panel.js 闭包内的 contextWindowOf（2026-12-02 依赖倒置 R1 下沉）；
+// 原为 ai-panel.js 闭包内的 contextWindowOf（依赖倒置 R1 下沉）；
 // 闭包那份只剩「session 缺省取 currentSession()」的薄转发，config 由调用方传入。
 export function sessionContextWindow(session: any, config: SessionModelRefConfig) {
     const entry = resolveSessionModelRef(session, config).entry;
@@ -71,7 +71,7 @@ export function sessionContextWindow(session: any, config: SessionModelRefConfig
 
 // 输出预留：模型条目自己的 outputWindow 优先，否则用配置的 maxTokens。
 // 压缩时它决定「给回答留多少」，算错会把窗口让给回复或让给历史——两头都会炸。
-// 原为 ai-panel.js 闭包内的 outputReserveOf（2026-12-02 依赖倒置 R6 下沉）。
+// 原为 ai-panel.js 闭包内的 outputReserveOf（依赖倒置 R6 下沉）。
 export function outputReserveOf(session: any, config: SessionModelRefConfig & {maxTokens?: any}) {
     const entry = resolveSessionModelRef(session, config).entry;
     const entryOutput = Number(entry && entry.outputWindow) || 0;

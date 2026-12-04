@@ -831,10 +831,9 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         return 'idle';
     }
 
-    // 可投递会话列表：默认只列同工作区（跨工作区标题不进当前上下文，防串味）。
-    // 排除对象：默认是面板当前会话（模型工具面的「不能投给自己」语境）。
-    // 用户选择器显式传 excludeSessionId 覆盖它：会话发起（消息操作条 / 支线标签页）传发起方 id，
-    // 这样面板当前会话仍是合法目标；全局入口（侧栏 / ＋菜单）传 null 表示不排除任何人。
+    // 可投递会话列表：默认只列同工作区（跨工作区标题不进当前上下文，防串味）。排除对象默认是面板当前会话
+    // （模型工具面的「不能投给自己」语境）；用户选择器显式传 excludeSessionId 覆盖它——会话发起（消息操作条 / 支线标签页）
+    // 传发起方 id，这样面板当前会话仍是合法目标；全局入口（侧栏 / ＋菜单）传 null 表示不排除任何人。
     function listSessionsForSend(options: any) {
         const opts = options || {};
         const current = currentSession();
@@ -885,11 +884,9 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         return lines.join('\n');
     }
 
-    // 结构化投递（工具面与用户选择器共用）：逐目标校验与回执，部分失败允许。
-    // sender 由运行时填充，模型参数不可伪造。三种身份，卡片文案不同（§4.12.3）：
-    //   · broadcast —— 用户广播给运行中的会话；
-    //   · byUser    —— 用户本人在投递面板里写的内容（是用户指令，不是「另一会话的参考信息」）；
-    //   · 默认       —— 模型用 session_send 投的，属于参考信息，明确不当作指令。
+    // 结构化投递（工具面与用户选择器共用）：逐目标校验与回执，部分失败允许。sender 由运行时填充，模型参数不可伪造。
+    // 三种身份，卡片文案不同（§4.12.3）：broadcast——用户广播给运行中的会话；byUser——用户本人在投递面板里写的内容
+    // （是用户指令，不是「另一会话的参考信息」）；默认——模型用 session_send 投的，属于参考信息，明确不当作指令。
     // 身份一律以**会话 id** 为准：标题会改（自动标题 / 手动改名），id 不会。
     function deliverToSessions(ids: any, message: any, opts: any) {
         const options = opts || {};

@@ -1,6 +1,6 @@
 // ai-panel-chrome-bindings.ts：面板头部与新建会话操作条的点击绑定。
 //
-// 2026-12-03 架构评估提交 12（原 ai-panel.js 的 bindPanelInteractions 前两段，共 69 行）。
+// 架构评估提交 12（原 ai-panel.js 的 bindPanelInteractions 前两段，共 69 行）。
 //
 // `bindPanelInteractions` 本身不是「一个职责」，而是四十来条互不相干的绑定的清单——按一个
 // 模块整体搬只会造出四十多个 deps 键、却没有名字能概括它。所以按 UI 区块切开，一批一组：

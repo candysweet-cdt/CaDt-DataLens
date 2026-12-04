@@ -1,17 +1,14 @@
 // ai-image-view.ts：AI 消息里的图片局部视图（B34 自 ai-panel.js 迁出）。
 //
-// 两件事：
-//   · resolve —— 把 Markdown 里的本地图片引用换成后端读取的 data URL，并挂点击放大。
-//   · strip   —— 会话附图（用户消息 / 归档）的缩略图条。
+// 两件事：resolve——把 Markdown 里的本地图片引用换成后端读取的 data URL，并挂点击放大；strip——会话附图
+// （用户消息 / 归档）的缩略图条。
 //
-// 越界图片的放行闸在这里收口：已批准读根（会话 / 父会话 / 全局）则放行展示——
-// 渲染时机没有轮次上下文，不弹审批；敏感目录判定只在读取链路
-// （resolveReadPathWithApproval）做，展示放行不产生读取面，不对称可接受。
+// 越界图片的放行闸在这里收口：已批准读根（会话 / 父会话 / 全局）则放行展示——渲染时机没有轮次上下文，不弹审批；
+// 敏感目录判定只在读取链路（resolveReadPathWithApproval）做，展示放行不产生读取面，不对称可接受。
 //
-// 原文件不在原位（工作区移动、.cadt/tmp / mcp-images 被清理）时，用会话附图的耐久副本
-// 兜底显示：同一张图模型多半已 read_image 附过（真源在会话 images/，加载时已水合成 data），
-// 正文引用的临时路径没了不该连累已留档的画面。只兜「读不到」；格式 / 体积问题
-// （url 为空的分支）保持诚实报错。
+// 原文件不在原位（工作区移动、.cadt/tmp / mcp-images 被清理）时，用会话附图的耐久副本兜底显示：同一张图模型多半已
+// read_image 附过（真源在会话 images/，加载时已水合成 data），正文引用的临时路径没了不该连累已留档的画面。
+// 只兜「读不到」；格式 / 体积问题（url 为空的分支）保持诚实报错。
 
 import {aiImageSrc, aiFindAttachedImageByRef} from '../core/ai-constants.ts';
 import type {Backend} from '../../types/backend.d.ts';

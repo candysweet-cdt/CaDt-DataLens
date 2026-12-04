@@ -1,6 +1,6 @@
 // ai-path.ts：AI 域的路径拼接与判定（纯函数，零依赖宿主）。
 //
-// 为什么单独成模块（2026-12-02 依赖倒置 R1）：
+// 为什么单独成模块（依赖倒置 R1）：
 // 这三个函数原本定义在 ai-panel 的闭包里，然后靠 deps/ctx 注入给
 // memory-bundle、ai-personalization-ui、ai-permission-settings、ai-manage-dialogs
 // 等六七个模块——每个模块都拿到同样的三行纯逻辑，却都通过依赖传递。

@@ -3,7 +3,7 @@
 // 工具目录、守则、输出语言拼成系统提示词，返回 {text, meta, turnBlock}）。每轮变化的动态块
 // （工作区状态 / 任务清单 / 任务提醒 / 附件）由 turnContextBundle 单独产出，随起轮的用户消息
 // 以 <system-reminder> 落盘（系统提示词保持每轮一致，前缀缓存可整段命中）。
-// 2026-11-15 从 ai-panel.js 迁出（提示词组装域收敛，ai-panel 只减不增）；面板闭包状态经 ctx getter 注入。
+// 从 ai-panel.js 迁出（提示词组装域收敛，ai-panel 只减不增）；面板闭包状态经 ctx getter 注入。
 import {AI_SCOPES, AI_WRITE_SCOPES, aiTextOf} from './ai-constants.ts';
 import {escapeXmlText, normalizePersona, personaSegments} from './ai-persona.ts';
 import {remindersForPrompt} from '../chat/ai-reminders.ts';
@@ -35,7 +35,7 @@ const AGENT_DOC_NAMES = ['AGENTS.md', 'CLAUDE.md'];
 // 各自只追加本模式的执行差异（立即创建 / 写进计划），避免三份措辞漂移。
 const WORKTREE_RULE_TEXT = 'When the user asks to work in an isolated worktree (「基于 worktree」「用隔离区」「在 worktree 里开发」) — that is a development-environment request, not a request to read the worktree plan document —';
 
-// 计划模式块：纯常量拼装，不读 ctx / session（2026-12-02 依赖倒置 R1 从工厂闭包提到模块级，
+// 计划模式块：纯常量拼装，不读 ctx / session（依赖倒置 R1 从工厂闭包提到模块级，
 // 让回合执行器直接 import 而不是把「提示词域」当依赖传）。
 export function planModeBlock() {
     return [

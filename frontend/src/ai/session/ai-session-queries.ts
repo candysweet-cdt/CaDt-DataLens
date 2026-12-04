@@ -1,6 +1,6 @@
 // ai-session-queries.ts：面板对外暴露的三个「会话 / 工作区」只读查询。
 //
-// 2026-12-03 按架构评估第一批拆出（原 ai-panel.js:16372-16462，90 行）。
+// 按架构评估第一批拆出（原 ai-panel.js:16372-16462，90 行）。
 //
 // 为什么先拆这三个：
 //   · 调用方稳定且跨域——主窗口商品条（窗口列表）、编排页、工作区面包屑、`get_state` 都在用；
@@ -194,7 +194,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
     /**
      * 会话当前模型的标识（`app_control` 的 get_session_model 用）。
      *
-     * B23（2026-12-04）从 ai-panel.js 的 bridgeSessionModelRef 内联实现迁来，逐字保持
+     * B23 从 ai-panel.js 的 bridgeSessionModelRef 内联实现迁来，逐字保持
      * 「无会话 / 未选模型都返回 null」的语义——编排页按 null 判「还没配模型」。
      */
     function sessionModelRef(sessionId?: any) {
@@ -241,7 +241,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
     /**
      * `get_state`（app_control）的完整投影。
      *
-     * B23（2026-12-04）从 ai-panel.js 迁来，两个语义必须原样保留：
+     * B23 从 ai-panel.js 迁来，两个语义必须原样保留：
      *   ① **caller 与 viewing 是两个会话**——用户切走后，`session` 块是面板正在看的那个，
      *      `callerSessionId` 才是「模型自己」；`callerIsBackground` 提示它别把 session 当自己。
      *   ② **配置只出白名单字段**：id / name / provider / models(id, model)、memoryMode、

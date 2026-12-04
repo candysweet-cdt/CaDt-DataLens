@@ -1,6 +1,6 @@
 // ai-panel-popover-bindings.ts：统计 / 上下文 / 额度弹层与两个 document 级监听的绑定。
 //
-// 2026-12-03 架构评估提交 12 第 2 组（原 ai-panel.js 的 bindPanelInteractions 后段，9 条 + 2 个监听）。
+// 架构评估提交 12 第 2 组（原 ai-panel.js 的 bindPanelInteractions 后段，9 条 + 2 个监听）。
 //
 // **这两个 document 级监听为什么还在面板内自管、没进 overlay-stack**（写在这里免得下次被
 // 当成"漏改"）：

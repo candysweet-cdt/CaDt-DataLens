@@ -762,7 +762,7 @@ export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
             const count = (state.failures.get(id) || 0) + 1;
             state.failures.set(id, count);
             if (count >= LOCAL_CLASSIFIER_FAIL_LIMIT) state.disabled.add(id);
-            // 失败必须可见（2026-11-16：ONNX 模型被资产 mime 白名单拦掉后静默熔断，
+            // 失败必须可见（ONNX 模型被资产 mime 白名单拦掉后静默熔断，
             // 调试控制台只有 degraded=yes 没有原因，排查无门）。落到 debug-console。
             log.info(id + ' 失败 ' + count + '/' + LOCAL_CLASSIFIER_FAIL_LIMIT
                 + (count >= LOCAL_CLASSIFIER_FAIL_LIMIT ? '，本会话已熔断' : '')

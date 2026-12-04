@@ -1,6 +1,6 @@
 // ai-session-diagnostics.ts：会话数据诊断对话框（会话日志的体检报告）。
 //
-// 2026-12-03 架构评估提交 10（原 ai-panel.js 的 showSessionDiagnostics，95 行）。
+// 架构评估提交 10（原 ai-panel.js 的 showSessionDiagnostics，95 行）。
 //
 // 它自己不做任何记录，只是把「磁盘上那条 JSONL 现在长什么样」翻译成人能读的一页：
 // 字节 / 行数 / 事件直方图 / 重放结果（live、archived、issues、撕裂尾）/ 归档侧车条数 /

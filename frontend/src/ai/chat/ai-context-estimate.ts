@@ -57,10 +57,9 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         const slim = deps.getSettings().aiContextSlim !== false;
         const recentStart = slim ? recentTurnStart(session.messages, limit) : -1; // -1 = 全部视为「当轮」，各剔除点自然全跳过
         let savedTokens = {reasoning: 0, transient: 0, notes: 0, toolPrune: 0, argsPrune: 0}; // 本次组装剔除的 token，分类记账
-        // 应急收缩：窗口占用 ≥ 90% 时把「按龄修剪」放宽成「除最近 5 个工具结果外全修剪」。
-        // 只影响发出去的内容（会话历史原样），比直接调模型做摘要便宜得多。
-        // 估算必须与提醒条同口径（aiEstimateTokens 对 CJK 有加权，chars/3.2 会把中文
-        // 低估一倍以上，压力档就永远不触发）；也不能调 estimateCurrentTokens——那条路会回调进来。
+        // 应急收缩：窗口占用 ≥ 90% 时把「按龄修剪」放宽成「除最近 5 个工具结果外全修剪」。只影响发出去的内容
+        // （会话历史原样），比直接调模型做摘要便宜得多。估算必须与提醒条同口径（aiEstimateTokens 对 CJK 有加权，
+        // chars/3.2 会把中文低估一倍以上，压力档就永远不触发）；也不能调 estimateCurrentTokens——那条路会回调进来。
         // 系统提示词与工具参数（整批提交类 MCP 的 args 动辄几十万字符）都要算上。
         let shrinkPressure = false;
         let shrinkRatio = 0; // 触发时的估算占用（整数百分比，注记展示用）
@@ -110,12 +109,10 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
                 if (!pendingCalls.has(message.toolCallId)) continue;
                 pendingCalls.delete(message.toolCallId);
                 let toolContent = message.content || '';
-                // 过时的大工具结果修剪（阈值与头尾预算在 ai-context-slim.js，
-                // 参数对齐 dsh tool-result-pruner；命令类尾部预算放宽到 2048）。
-                // 常规按龄修剪（倒数第 2 轮以前）；窗口吃紧时放宽到「除最近 N 个结果外全部」，
+                // 过时的大工具结果修剪（阈值与头尾预算在 ai-context-slim.js，参数对齐 dsh tool-result-pruner；
+                // 命令类尾部预算放宽到 2048）。常规按龄修剪（倒数第 2 轮以前）；窗口吃紧时放宽到「除最近 N 个结果外全部」，
                 // 最近 N 个不动——模型正在用的数据被清掉，它得重跑一遍工具，那比省 token 更贵。
-                // S3 落盘预算化后的消息（persistBudgeted）本身已是「头尾 + 指针」形态，
-                // 直接透传——二次修剪只会把指针注记剪烂。
+                // S3 落盘预算化后的消息（persistBudgeted）本身已是「头尾 + 指针」形态，直接透传——二次修剪只会把指针注记剪烂。
                 const prunable = slim && !message.persistBudgeted &&
                     (i < recentStart || (keepToolIndexes && !keepToolIndexes.has(i)));
                 if (prunable) {

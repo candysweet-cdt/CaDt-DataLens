@@ -3,7 +3,7 @@
 //   {version:1, command:{allow:[],ask:[],deny:[]}, write:{...}, delete:{...}, web:{...}, read:{...}}
 // 设置页用行语法编辑：一行一条 Bash(...) / Write(...) / Delete(...) / Web(...) / Read(...)，空行与 # 注释忽略。
 // read 桶：工作区外读取的项目级授权（Read(D:/xxx/**) 目录树 glob），判定链见 decidePermission。
-// delete 桶：AI delete_path 工具的项目级授权（2026-11-28 新增）——授权写 ≠ 授权删，独立成桶。
+// delete 桶：AI delete_path 工具的项目级授权——授权写 ≠ 授权删，独立成桶。
 import {AI_SCOPES} from '../core/ai-constants.ts';
 
 export const PERMISSION_VERSION = 1;
@@ -297,7 +297,7 @@ export function decidePermission(input?: DecidePermissionInput | null | undefine
     if (hit.decision === 'allow') return {decision: 'allow', source: 'project', rule: hit.rule};
     if (scope === 'full') return {decision: 'allow', source: 'full'};
     if (kind === 'write') {
-        // 工作区外写入一律转人工（2026-11-28 写工具放行越界路径时定）：auto 档绝不自动
+        // 工作区外写入一律转人工（写工具放行越界路径时定）：auto 档绝不自动
         // 应用工作区外写入——写比读危险，读侧 auto 直放的「命令通道本就能绕行」理由在
         // 写侧只支持「弹卡可过」，不支持「免卡直写」。sessionAllow（审批卡记住的精确
         // 路径）/ 项目 allow 规则已在上方放行，是唯一免卡通道。
@@ -313,7 +313,7 @@ export function decidePermission(input?: DecidePermissionInput | null | undefine
     // ≠ 授权删）。auto 档口径与 write 对齐：风险合成（工作区外 / 展开超量级 / 风险
     // 路径 / 脏文件，由调用方并入 risky）转人工，其余直接删——删除有回收站 + 删除前
     // L1 快照双层兜底，小范围工作区内删除的可恢复性不低于 auto 档本来就直放的写
-    // （2026-11-28 定）。full 档在上方通用分支已直放；项目 Delete(...) deny/ask/allow
+    // （定）。full 档在上方通用分支已直放；项目 Delete(...) deny/ask/allow
     // 规则在上方照常生效。
     if (kind === 'delete') {
         if (scope === 'auto') {
@@ -345,7 +345,7 @@ export function decidePermission(input?: DecidePermissionInput | null | undefine
 // 审批卡等待期间档位可能被提升到完全权限（分类器最长 12s）：卡片发起前按当前档位重判。
 // 项目 ask 规则有意压过 full（用户显式要求该命令必问），其余来源（scope / dangerous /
 // classifier）在 full 下都应直接放行——否则会出现「已经开了完全权限还弹卡」的竞态
-// （2026-11-17 实测：auto 下发起的 sed 判定在切到 full 后返回 ask，卡片照弹）。
+// （实测：auto 下发起的 sed 判定在切到 full 后返回 ask，卡片照弹）。
 export function scopeUpgradedToFull(scope: string, source: unknown): boolean {
     return scope === 'full' && String(source || '') !== 'project';
 }

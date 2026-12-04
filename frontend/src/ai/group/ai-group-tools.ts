@@ -1,4 +1,4 @@
-// ai-group-tools.js：群成员只读文件工具（G5 遗留项落地，2026-11-19）。
+// ai-group-tools.js：群成员只读文件工具（G5 遗留项落地）。
 // 成员发言请求带上 read_file / list_dir / search_text / glob 四个只读工具，
 // 执行回路在 ai-group-runtime（ai-done finishReason='tool' → 执行 → 同 roundId 续发）；
 // 实际执行体在 ai-panel 的 execMemberTool（复用面板的读取/搜索/格式化闭包），

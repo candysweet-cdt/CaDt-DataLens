@@ -1,6 +1,6 @@
 // ai-panel-chip-bindings.ts：面板头部一排气片 / 图标按钮的点击绑定。
 //
-// 2026-12-03 架构评估提交 12 第 2 组（原 ai-panel.js 的 bindPanelInteractions 中段，12 条）。
+// 架构评估提交 12 第 2 组（原 ai-panel.js 的 bindPanelInteractions 中段，12 条）。
 // 与第 1 组（chrome）分开的理由一样：`bindPanelInteractions` 是四十来条独立绑定的清单，
 // 整块搬会造出一个四十多键、却没有名字能概括的 deps。这里只收「头顶那排气片」：
 // 放大镜 / 更多 / 附件 / 权限 / 桌面控制（两处入口）/ 计划模式 / 模型 / 上下文压缩 /
@@ -56,7 +56,7 @@ export function createAIPanelChipBindings(deps: AIPanelChipBindingsDeps): AIPane
         if (el.modelChip) el.modelChip.addEventListener('click', () => deps.showModelPicker());
         // 这里原有 promptsBtn / memoryBtn / skillsBtn 三行绑定：对应的 #ai-prompts-btn 等元素
         // 与 showPromptDialog / showMemoryDialog / showSkillsDialog 三个函数**都不存在**，
-        // `if (el.xxx)` 恒假，从未执行。相关入口早已收进设置页。2026-12-03 删除。
+        // `if (el.xxx)` 恒假，从未执行。相关入口早已收进设置页。已删除。
         if (el.ctxCompact) el.ctxCompact.addEventListener('click', () => deps.startCompact());
         if (el.ctxBannerClose) el.ctxBannerClose.addEventListener('click', () => deps.dismissCtxBanner());
         if (el.unarchiveBtn) el.unarchiveBtn.addEventListener('click', () => {

@@ -1,5 +1,5 @@
 // ai-token-estimate.ts：请求体积估算（纯函数，无 DOM / 无闭包状态）。
-// 原在 settings/ai-manage-dialogs.ts（对话框工厂内），2026-12-02 依赖倒置 R1 下沉——
+// 原在 settings/ai-manage-dialogs.ts（对话框工厂内），依赖倒置 R1 下沉——
 // 它被回合执行器（ai/turn/ai-round-runner.ts）当成 deps 传，但它本来就不是「能力」：
 // 同样的 messages + anchor 永远得到同样的数字。
 //
@@ -34,9 +34,8 @@ export function estimateApiMessagesTokens(messages: any) {
     return tokens;
 }
 
-// 上下文占用的**实测锚点**：最近一条已成功发送的 assistant 的 usage。
-// 六个参照 harness（opencode/pi/ZCode/cline/codex/dsh）都优先用 provider 返回的用量，
-// 缺失时才退回字符估算——纯字符估算在工具 schema / 思考链 / CJK 场景系统性偏低，
+// 上下文占用的**实测锚点**：最近一条已成功发送的 assistant 的 usage。六个参照 harness（opencode/pi/ZCode/cline/codex/dsh）
+// 都优先用 provider 返回的用量，缺失时才退回字符估算——纯字符估算在工具 schema / 思考链 / CJK 场景系统性偏低，
 // 会出现「估算没到阈值、实际早已超窗」。Anthropic 的 promptTokens 已含 cache 读写。
 export function usageContextTokens(usage: any) {
     if (!usage) return 0;

@@ -1,6 +1,6 @@
 // ai-desktop-control.js：桌面控制（Computer Use）——会话级启用 + 控制模式声明。
 //
-// 2026-11-22 用户重设计（取代 desktop-mcp.md §5.2 的「应用级单飞 + 懒加载揭示」）：
+// 用户重设计（取代 desktop-mcp.md §5.2 的「应用级单飞 + 懒加载揭示」）：
 //   ① 安装（应用级）：外部工具页一个「启用桌面控制」开关，安装按钮一键写入 mcp.json 行
 //      并勾选白名单工具（未安装时开关呈禁用态）；
 //   ② 会话启用（session.desktopEnabled，与 planMode / worktree 同族的会话字段）：用户点
@@ -42,7 +42,7 @@ export const DESKTOP_ALL_TOOLS = Object.freeze([
 ]);
 
 // 高风险工具：能执行命令、改系统、批量写或弹系统级提示。
-// 2026-11-22 用户裁决：默认**全部勾选**（装好即可用），所以风险不靠默认值兜，
+// 用户裁决：默认**全部勾选**（装好即可用），所以风险不靠默认值兜，
 // 而是靠设置页逐项开关 + 一句标注，让「取消勾选」这件事可发现。
 export const DESKTOP_HIGH_RISK_TOOLS = Object.freeze([
     'PowerShell', 'FileSystem', 'Registry', 'Process', 'App', 'Clipboard', 'MultiEdit', 'Notification',
@@ -58,12 +58,12 @@ export const DESKTOP_SERVER_ENV = Object.freeze({
     ANONYMIZED_TELEMETRY: 'false',
 });
 
-// 写入 mcp.json 的服务器行（2026-11-22 二次改造：内置 wheel + 默认全选）。
+// 写入 mcp.json 的服务器行（二次改造：内置 wheel + 默认全选）。
 // 命令用 uvx --from <内置 wheel>：代码来源固定为随 exe 分发的 0.8.9 wheel，
 // 依赖仍由 uv 解析下载（首次约 100–190 MB）；--from 的实现见 internal/desktopmcp。
 // plan 来自后端 MCPDesktopPlan()（含真实 wheel 绝对路径、上游工具清单与 notes）；
 // 没拿到 plan 时（浏览器 mock / 首帧预览）用 DESKTOP_ALL_TOOLS 与占位路径降级。
-// --no-control（2026-11-22 实机裁决）：上游 --control 用 WH_KEYBOARD_LL/WH_MOUSE_LL
+// --no-control（实机裁决）：上游 --control 用 WH_KEYBOARD_LL/WH_MOUSE_LL
 // 低级钩子做「桌面所有权」，AI 操作期间吞全部物理输入，实测会把 Alt+Tab /
 // Win+Shift+S 等系统组合键卡死到 server 进程退出；授权语义由本应用的会话开关承担。
 // 不再传 --tools：工具可见性统一由 enabledTools（应用侧勾选）控制，用户才能逐项开关。
@@ -98,12 +98,12 @@ const DESKTOP_SERVER_NOTES = '桌面控制（Computer Use）：第三方原生�
 // desktopConfigNeedsUpgrade：已有 mcp.json 行是否是旧形态，需要就地升级。
 // 触发条件（任一）：
 //   · args 缺 --no-control —— 上游 --control 的 LL 键鼠钩子会吞系统组合键，且会弹
-//     「AI is about to take control of this computer」接管确认窗（2026-11-22 用户实测）；
+//     「AI is about to take control of this computer」接管确认窗（用户实测）；
 //   · args 缺 --from —— 旧形态从 PyPI 现拉 windows-mcp，而不是用随 exe 分发的内置 wheel；
 //   · command 不是 uvx；
 //   · enabledTools 为空 —— 空数组语义是「一个都不给」，等于装了却不能用；
 //   · --from 指向的 wheel 与后端 plan 给的当前版本路径不一致 —— 版本升级后配置没跟上
-//     （2026-11-23 审查：只靠 Go 侧自愈补不回旧路径，必须引导用户更新配置）。
+//     （审查：只靠 Go 侧自愈补不回旧路径，必须引导用户更新配置）。
 // 注意：**不**拿「是否等于全量清单」当升级条件——用户逐项取消勾选是正常操作，不能被反复判脏。
 export function desktopConfigNeedsUpgrade(row?: any, plan?: any) {
     if (!row || typeof row !== 'object') return false;
@@ -123,12 +123,12 @@ export function desktopConfigNeedsUpgrade(row?: any, plan?: any) {
     return false;
 }
 
-// ===== 可用性五态（2026-11-23 修正）=====
+// ===== 可用性五态 =====
 // 旧代码用 `installedCount()`（快照里 windows 工具数 > 0）当「装了没」的判据。这只对
 // 一半情况成立：server 启动失败（uv 缺失 / 依赖下载失败 / wheel 被存储清理删掉）时
 // 工具数同样是 0，于是一台「已安装 + 开关已开 + 工具全勾」的机器被回成
 // 「桌面控制尚未安装：请点『安装』」——用户照着做，界面上根本没有安装按钮（卡片自
-// 2026-11-22 起是「开关即安装」，只在旧配置时才出现「更新配置」）。
+// 是「开关即安装」，只在旧配置时才出现「更新配置」）。
 // 真身要看两处：mcp.json 里有没有 windows 行，以及 MCP 快照里该 server 的 state/工具数。
 export const DESKTOP_AVAILABILITY = Object.freeze({
     // mcp.json 没有 windows 行：真的没装
@@ -205,7 +205,7 @@ export function desktopAvailability(input?: any) {
 // 一个不存在的按钮。
 // 修复指引只指向「一定存在」的入口：外部工具页的「启用桌面控制」开关始终在，关掉再
 // 打开会重试安装；「更新配置」按钮只在旧配置（needsUpgrade）时才渲染，启动失败时通常
-// 配置本身是好的、按钮并不存在，指过去又是一条死路（2026-11-23 审查）。MCPDesktopDoctor
+// 配置本身是好的、按钮并不存在，指过去又是一条死路（审查）。MCPDesktopDoctor
 // 是 Wails 绑定、不是 AI 可调用工具，也不写进指引。
 export function desktopAvailabilityMessage(avail?: any) {
     const kind = String((avail && avail.kind) || '');

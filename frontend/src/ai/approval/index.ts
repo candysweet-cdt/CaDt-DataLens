@@ -22,7 +22,7 @@ export type {RememberInput} from './remember-plan.ts';
 export {setPermissionLifecycleHook, notifyPermissionLifecycle} from './permission-lifecycle.ts';
 export type {PermissionLifecycleHook} from './permission-lifecycle.ts';
 
-// 裁定后的结果文案与审计参数（纯计算，2026-12-03 从 decideApproval 抽出）。
+// 裁定后的结果文案与审计参数（纯计算，从 decideApproval 抽出）。
 export {
     approvalResultText,
     approvalAuditKind,

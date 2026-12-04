@@ -91,11 +91,11 @@ export function scopeRootOf(session?: any, env?: any) {
 
 // 当前会话的「按工作区」归属：config.activeSessionByWorkspace[workspaceKey] = sessionId。
 // 多窗口共享同一份 ai-config.json，单值 activeSessionId 会被各窗口互相改写——A 窗口写盘、
-// B 窗口读到后按自己的工作区改回再写盘，面板就在两个会话之间来回跳（2026-11-19 报告）。
+// B 窗口读到后按自己的工作区改回再写盘，面板就在两个会话之间来回跳（报告）。
 // 每个工作区各记一条：切工作区时自然读到该工作区上次的会话，窗口之间不再互相驱动。
 // 老配置只有 activeSessionId：没有本工作区条目时回退到它（保持既有恢复语义）。
 // opts.noGlobalFallback：运行期读数用。全局值是多窗口共享的「最后写入者」状态，运行期
-// ownKey 没有条目时吃它会跟着别的窗口翻（2026-11-29「看着 md 被跳会话」根因之一），
+// ownKey 没有条目时吃它会跟着别的窗口翻（「看着 md 被跳会话」根因之一），
 // 该场景由调用方粘滞在最近一次有效指向；全局回退只留给启动恢复窗口。
 export function activeSessionIdFor(config?: any, ownKey?: any, opts: any = {}) {
     const map = (config && config.activeSessionByWorkspace) || {};
@@ -117,7 +117,7 @@ export function activeIdAfterConfigReload(viewedId?: any, hasSession?: any) {
 
 // activeSessionByWorkspace 的**读键 / 写键唯一来源**：只认窗口**绑定**的工作区目录。
 // 活动文件目录不能参与——未绑定窗口（多工作区 / 只开了文件）里活动文件一换目录 key 就变，
-// 若该目录恰有旧条目，面板当前会话会被静默带到那条会话上（2026-11-29 复查：「看着 md 被
+// 若该目录恰有旧条目，面板当前会话会被静默带到那条会话上（复查：「看着 md 被
 // 跳会话」除全局回退外的第二条路径；上一轮只挡住了「无条目时回退全局」，有条目照样命中）。
 // context 即宿主 getWorkspaceContext() 的返回值（只需要 workspaceFolder）。
 export function activeSessionKey(context?: any) {

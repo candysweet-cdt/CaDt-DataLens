@@ -5,35 +5,31 @@
 // 一份分组端口，端口按宿主能力分成六个对象（session / inbox / spawn / tree / hud / tools）。
 //
 // ## 为什么这两个模块进同一个工厂
-// 子代理到终态要经信箱投递结算通知（`getNotices`），信箱又要按子代理运行态决定投递路由，
-// 两者共用同一批会话与信箱能力（currentSession / sessionById / streamOf / compactOf /
-// inboxWaiters / persistSessions / getSessions / flash）。拆成两个工厂会让这 8 个键各付一遍，
-// 还多一条横跨两家的 `getNotices` 接线——「一个域一个工厂」在这里不是审美，是省 8 个键。
+// 子代理到终态要经信箱投递结算通知（`getNotices`），信箱又要按子代理运行态决定投递路由，两者共用同一批会话与信箱能力
+// （currentSession / sessionById / streamOf / compactOf / inboxWaiters / persistSessions / getSessions / flash）。
+// 拆成两个工厂会让这 8 个键各付一遍，还多一条横跨两家的 `getNotices` 接线——「一个域一个工厂」在这里不是审美，是省 8 个键。
 //
 // ## 三条与宿主的约定（写在这里免得下次当成 bug「修」掉）
-//   ① **构造点跟着子代理走**：信箱原本在它之前 370 行构造，两个模块共用一份端口后必须合成
-//      一次调用，于是信箱随之挪到子代理的位置。那 370 行里对 noticesMod 的引用全是惰性箭头
-//      （`deliverAgentNotice` 一族 / sessionSend 的 `listSessions` / `agentToolHandler`），
-//      推后构造不触发 TDZ；反过来把子代理提前则会撞上「构造在它之后的 host 单例」。
-//   ② **端口里不传数据快照**：可变宿主状态（`pendingEdit` / 配置对象 / 会话存储）一律经
-//      getter 箭头读活值——`pendingEdit` 是 `let`，快照会让「编辑态」判定永远停在构造那一刻。
-//   ③ **工厂之间不 import**：本域要别域能力时由主文件经端口传进来（`enhanceAnswerBody` /
-//      `toolMeta` 就是主文件对 toolCardsMod 做的惰性转发，不是本文件 import 的）。
+//   ① **构造点跟着子代理走**：信箱原本在它之前 370 行构造，两个模块共用一份端口后必须合成一次调用，于是信箱随之挪到
+//      子代理的位置。那 370 行里对 noticesMod 的引用全是惰性箭头（`deliverAgentNotice` 一族 / sessionSend 的 `listSessions` /
+//      `agentToolHandler`），推后构造不触发 TDZ；反过来把子代理提前则会撞上「构造在它之后的 host 单例」。
+//   ② **端口里不传数据快照**：可变宿主状态（`pendingEdit` / 配置对象 / 会话存储）一律经 getter 箭头读活值——`pendingEdit`
+//      是 `let`，快照会让「编辑态」判定永远停在构造那一刻。
+//   ③ **工厂之间不 import**：本域要别域能力时由主文件经端口传进来（`enhanceAnswerBody` / `toolMeta` 就是主文件对
+//      toolCardsMod 做的惰性转发，不是本文件 import 的）。
 //
 // ## 四个小适配体也在本文件（不在主文件里逐行写）
-// 审计事件、运行态快照、两车道快照、插件工具面这四段原来都是主文件里的内联箭头（共 ~22 行），
-// 本质是「把宿主能力拼成模块要的形状」，属装配而不是 domain 逻辑——留在主文件只会让每次
-// 调用点搬家都要重写一遍。纯函数直接用 import（`mergeAgentRun` / `toolArgsErrorText`），
-// 与模块内既有的 import 方向一致（compose → 域模块 / 纯函数）。
+// 审计事件、运行态快照、两车道快照、插件工具面这四段原来都是主文件里的内联箭头（共 ~22 行），本质是「把宿主能力拼成模块
+// 要的形状」，属装配而不是 domain 逻辑——留在主文件只会让每次调用点搬家都要重写一遍。纯函数直接用 import
+// （`mergeAgentRun` / `toolArgsErrorText`），与模块内既有的 import 方向一致（compose → 域模块 / 纯函数）。
 //
 // ## 两类「键名与模块类型不一致」的现状（本批只搬装配，未改任何运行时行为）
-//   · **不再传 10 个模块从未读过的键**：renderMarkdown / renderSessionList / renderChipsPopExtra /
-//     refreshToolWrap / outputReserveOf / estimateApiMessagesTokens / estimateApiMessagesContext /
-//     openAgentTeamTab（外加 notices 侧重复的 renderMessages / renderSessionList）。实测
-//     `grep -c 'ctx.<键>'` 全为 0——模块读的是 `ctx.ui.*` 或直接 import 纯函数，这些键是历史上
-//     重复注入的残留（类型面本来就没有它们，传了也到不了模块手里）。
-//   · **工具 ctx 的四个键标成可选**：`AISubagentsDeps` 的 session / stream / toolMessage /
-//     agentDepth 来自 `startSubAgent(ctx, input)` 一类函数的形参遮蔽，宿主从来没传过。
+//   · **不再传 10 个模块从未读过的键**：renderMarkdown / renderSessionList / renderChipsPopExtra / refreshToolWrap /
+//     outputReserveOf / estimateApiMessagesTokens / estimateApiMessagesContext / openAgentTeamTab（外加 notices 侧重复的
+//     renderMessages / renderSessionList）。实测 `grep -c 'ctx.<键>'` 全为 0——模块读的是 `ctx.ui.*` 或直接 import 纯函数，
+//     这些键是历史上重复注入的残留（类型面本来就没有它们，传了也到不了模块手里）。
+//   · **工具 ctx 的四个键标成可选**：`AISubagentsDeps` 的 session / stream / toolMessage / agentDepth 来自
+//     `startSubAgent(ctx, input)` 一类函数的形参遮蔽，宿主从来没传过。
 import {createAIAgentNotices} from '../agent/ai-agent-notices.ts';
 import type {AIAgentNoticesDeps} from '../agent/ai-agent-notices.ts';
 import {createAISubagents} from '../agent/ai-subagents.ts';
@@ -178,9 +174,8 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
         };
     }
 
-    // 插件工具（2026-11-29）：只有快照 tools.pluginTools=true 的 preset 才会被问到。这里沿用
-    // 主代理同一份三层授权（用户勾过的天然继承），档位由**快照的只读性**决定——子代理的权限
-    // 由 preset 定死，不看父会话档：只读快照只放 readOnly 工具，可写快照走非只读档。
+    // 插件工具：只有快照 tools.pluginTools=true 的 preset 才会被问到。这里沿用主代理同一份三层授权（用户勾过的天然继承），
+    // 档位由**快照的只读性**决定——子代理的权限由 preset 定死，不看父会话档：只读快照只放 readOnly 工具，可写快照走非只读档。
     // 计划模式恒 false（子代理没有计划模式）。
     function pluginToolDefsForSubagent(sub: any): any[] {
         const mod = tools.pluginTools();

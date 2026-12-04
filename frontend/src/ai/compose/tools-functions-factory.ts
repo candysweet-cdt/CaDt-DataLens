@@ -68,7 +68,7 @@ export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprov
     }
 
     // 工作区外读取的授权链（各读类工具共用）。按「谁想读」分流：
-    // ⓪ 应用数据目录按档位分流（appDataAccessVerdict，2026-11-29 作者裁定）：full 放行
+    // ⓪ 应用数据目录按档位分流（appDataAccessVerdict，作者裁定）：full 放行
     //    （命令通道本就能读，硬拒只是纸面约束）；read 硬拒（只读档没有命令通道，这是唯一
     //    防线，连审批卡都不给）；edit/auto 强制弹审批卡交用户审核（auto 本会静默放行，
     //    这里拦下转成 ask）。产物/沙盒子树不敏感，照常走。
@@ -316,7 +316,7 @@ export function createDesktopInputGuard(deps: DesktopInputGuardDeps) {
     // 进入控制模式前的硬闸：桌面 server 的启动参数必须带 --no-control。
     // 上游（windows-mcp 0.8.x）默认 --control，用 WH_KEYBOARD_LL / WH_MOUSE_LL 低级钩子做
     // 「桌面所有权」：AI 操作期间吞掉全部物理键盘输入，且**只在 server 进程退出时释放**。
-    // 2026-11-22 用户实测：AI 主动退出控制模式后键盘仍然失效，必须关掉应用才恢复——
+    // 用户实测：AI 主动退出控制模式后键盘仍然失效，必须关掉应用才恢复——
     // 因为我们的 exit 只清了前端状态，server 进程与它的钩子还挂着。
     // 因此：旧配置（缺 --no-control）一律不许进入控制模式，先让用户点「更新配置」；
     // 退出时再强制重启该 server，确保钩子立即释放。

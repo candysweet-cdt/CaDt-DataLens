@@ -52,11 +52,9 @@ function compareQueueItemOrder(a: any, b: any) {
 }
 
 // ---------- 重启恢复（localStorage 轻量快照） ----------
-// 队列本体是纯内存，重启即丢。排队消息虽是秒级缓冲，但「被 over_budget 拦下等压缩」
-// 「后台会话挂着」的条目可能活很久，丢了用户无从察觉。读写时机：每次队列渲染后全量
-// 覆盖（队列变更必然触发渲染，见 renderMessageQueue）；启动读盘完成后恢复一次。
-// 局限：多窗口双开时各自恢复同一批条目（队列本就 per-window、互不同步），只有窗口
-// 主动消费才会发送，风险面与恢复前一致。
+// 队列本体是纯内存，重启即丢。排队消息虽是秒级缓冲，但「被 over_budget 拦下等压缩」「后台会话挂着」的条目可能活很久，
+// 丢了用户无从察觉。读写时机：每次队列渲染后全量覆盖（队列变更必然触发渲染，见 renderMessageQueue）；启动读盘完成后恢复一次。
+// 局限：多窗口双开时各自恢复同一批条目（队列本就 per-window、互不同步），只有窗口主动消费才会发送，风险面与恢复前一致。
 
 const QUEUE_STORAGE_KEY = AI_MSG_QUEUE_KEY;
 // 序列化超过这个体积就整体放弃（恢复后重写同样守它）：localStorage 配额 5MB，快照
@@ -316,7 +314,7 @@ export function createQueueModel(options: QueueModelDeps) {
  * createAIMessageQueue 的依赖。
  *
  * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
- * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
+ * deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
  * - 横切概念取 S0 类型（`el` → `AIDomRefs`、`flash` → `AIFlash`、`currentSession` →
  *   `SessionLike`）；
  * - **可缺省的能力显式写成 `X | null`**：起轮内核 / 会话查询 / 未读标记 / 失败文案在测试桩里
@@ -384,17 +382,13 @@ export type AIMessageQueueDeps = {
 
 export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     const el = ctx.el;
-    // 队列所有权在本模块（阶段 A 迁移）：panel / composer / 设置页一律经下面这组 API 访问，
-    // 不再各自持有数组引用——历史上所有权在 panel、flush 调用点散布在三处，容易漏刷。
-    // 入队即唤醒 wait_agent 的调用方：主代理可能在等「用户插话 / 排队消息」。
-    // 只唤醒不注入——真正注入仍在轮边界（flushMessageQueue / steer 边界），
-    // 在工具调用中间插消息会破坏轮次模型。
+    // 队列所有权在本模块（阶段 A 迁移）：panel / composer / 设置页一律经下面这组 API 访问，不再各自持有数组引用
+    // ——历史上所有权在 panel、flush 调用点散布在三处，容易漏刷。入队即唤醒 wait_agent 的调用方：主代理可能在等
+    // 「用户插话 / 排队消息」。只唤醒不注入——真正注入仍在轮边界（flushMessageQueue / steer 边界），在工具调用中间插消息会破坏轮次模型。
     const model = createQueueModel({
         onChange: (item: any) => {
-            // 只有插话（steer）唤醒 wait_agent：排队消息（queue）不打扰等待——它按排队
-            // 语义在本轮结束后由 flushMessageQueue 送达，唤醒只会让等待白醒一轮
-            //（注入仍只在轮边界，wait 拿不到排队消息的内容）。来源随 notify 带回，
-            // 供 waitForInbox 按来源分文案。
+            // 只有插话（steer）唤醒 wait_agent：排队消息（queue）不打扰等待——它按排队语义在本轮结束后由 flushMessageQueue
+            // 送达，唤醒只会让等待白醒一轮（注入仍只在轮边界，wait 拿不到排队消息的内容）。来源随 notify 带回，供 waitForInbox 按来源分文案。
             const waiter = ctx.inboxWaiters;
             if (waiter && typeof waiter.notify === 'function' && item && item.sessionId
                 && item.delivery === 'steer') {
@@ -889,10 +883,9 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         const index = model.indexOf(item);
         if (index < 0) return;
         model.setDelivery(item, 'queue');
-        // 抢占 = 让这一条立即发出，其它消息必须保留。stopGeneration / finishStream 会
-        // clearSteer 丢弃本会话所有 steer，所以提前把「除本条外」的 steer 降级为 queue
-        //（本条已 setDelivery 成 queue，不受影响）——clearSteer 清不到它们，它们会在本条
-        // 发出后按 FIFO 依次冲刷。否则用户排队的多条插话会随抢占一起消失（2026-11-22 实测）。
+        // 抢占 = 让这一条立即发出，其它消息必须保留。stopGeneration / finishStream 会 clearSteer 丢弃本会话所有 steer，
+        // 所以提前把「除本条外」的 steer 降级为 queue（本条已 setDelivery 成 queue，不受影响）——clearSteer 清不到它们，
+        // 它们会在本条发出后按 FIFO 依次冲刷。否则用户排队的多条插话会随抢占一起消失（实测）。
         model.fallbackSteerToQueue(sessionId);
         model.remove(item);
         model.insert(0, item);
@@ -917,15 +910,14 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         if (!sessionId || sessionBusy(sessionId)) return null;
         const session = sessionOf(sessionId);
         if (!session) return null;
-        // 归档 / 正文读取失败与起轮内核同一判定（canStartTurn）：改造前这里只判归档，
-        // _loadError 的会话会把条目取走再被内核拒收，然后每 2.5s 自愈重试一次（永远发不出去）。
-        // _stub 刻意不算拦截理由：正文还没读上来时内核会先 ensureSessionLoaded，
+        // 归档 / 正文读取失败与起轮内核同一判定（canStartTurn）：改造前这里只判归档，_loadError 的会话会把条目取走再被内核拒收，
+        // 然后每 2.5s 自愈重试一次（永远发不出去）。_stub 刻意不算拦截理由：正文还没读上来时内核会先 ensureSessionLoaded，
         // 「投递到没点开过的会话」正是靠这条路径工作的。
         if (!canStartTurn(session, {busy: false}).ok) return null;
         // 待回答：输入区被接管卡占着，队列不动（与手动发送同一口径）
         if (typeof hasPendingAsk === 'function' && hasPendingAsk(sessionId)) return null;
         // 计划待批准只在审批卡「正显示」时拦队列：被「继续规划」或抢占收起后输入区已空闲、
-        // 手动发送可行，冲刷同一口径放行——否则 pending 计划会把队列永远钉住（2026-11-22
+        // 手动发送可行，冲刷同一口径放行——否则 pending 计划会把队列永远钉住（
         // plan 模式抢占实测：抢占消息变成排队后发不出去）。
         const pendingPlan = typeof planApprovalMessage === 'function' ? planApprovalMessage(session) : null;
         if (pendingPlan && typeof planApprovalKey === 'function' &&
@@ -962,12 +954,10 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         setTimeout(() => { flushMessageQueue(sessionId, {fromRetry: true}); }, 2500);
     }
 
-    // 排队项 → 内核起轮：**所有会话只有这一条发送路径**（当前会话与后台会话完全等价）。
-    // 历史上这里分两条：当前会话先把文字灌回输入区再 submitText 代发，后台会话直接起轮
-    // （方案 A，2026-11-19）。代发没提供任何发送语义——视图渲染在内核里按 viewed 判定
-    // （ai-panel.js startSessionTurnInner），它只多做了「写 UI → 发 → 自己擦掉」的自偿还，
-    // 并留下「await 窗口里切走会话 → 文字留在别的会话输入框」的隐患。已按方案 B 统一，
-    // 依据 docs/finished-plans/ai-queue-background-flush.md §4.2 / §10。
+    // 排队项 → 内核起轮：**所有会话只有这一条发送路径**（当前会话与后台会话完全等价）。历史上这里分两条：当前会话先把文字灌回
+    // 输入区再 submitText 代发，后台会话直接起轮（方案 A）。代发没提供任何发送语义——视图渲染在内核里按 viewed 判定
+    // （ai-panel.js startSessionTurnInner），它只多做了「写 UI → 发 → 自己擦掉」的自偿还，并留下「await 窗口里切走会话 →
+    // 文字留在别的会话输入框」的隐患。已按方案 B 统一，依据 docs/finished-plans/ai-queue-background-flush.md §4.2 / §10。
     async function dispatchQueuedItem(session: any, item: any, opts: any) {
         if (!startSessionTurn) {
             // 没接内核（测试桩 / 旧装配）：不发送也不丢，留队等下次触发

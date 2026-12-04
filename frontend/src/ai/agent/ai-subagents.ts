@@ -62,10 +62,8 @@ export function parseTranscriptLines(text: any) {
 }
 
 // target 是否在 ancestorSessionId 的后代里（`agent_send` 的方向守卫）。
-// 从 lookup(target) 的**上级**开始追，因此天然排除自身——`agentUnderSessionBy` 当年从 target
-// 起点追，「起点就是祖先」也命中，才引出子代理自等的坑（2026-11-17 实测），这里不再重演。
-// lookup(id) 返回该代理的 parentSessionId，查不到返回空串（记录被 LRU 回收即如此）；
-// 查不到一律当「不是我的下级」——宁可让模型重派，也不让它把消息投进别人的树。
+// 从 lookup(target) 的**上级**开始追，因此天然排除自身。lookup(id) 返回该代理的 parentSessionId，
+// 查不到返回空串（记录被 LRU 回收即如此）；查不到一律当「不是我的下级」——宁可让模型重派，也不让它把消息投进别人的树。
 export function agentDescendsFrom(agentId: any, ancestorSessionId: any, lookup: any) {
     if (!ancestorSessionId) return false;
     const self = String(agentId || '');
@@ -94,10 +92,8 @@ export const AI_INBOX_WAIT_DEFAULT_SEC = 300;
 export const AI_INBOX_WAIT_MIN_SEC = 5;
 export const AI_INBOX_WAIT_MAX_SEC = 1800;
 
-// 子代理轮次预算：一轮 = 一次模型请求（一轮里可并行多个工具调用）。
-// 默认值可在 设置 → AI 助手 → 子代理 → 默认轮次 调整；单次派单用 spawn_agent 的 maxRounds 覆盖。
-// 2026-11-18 默认 50 → 200：bug-hunt 实测多层审计里中间层 50 轮先耗尽自动收尾，
-// 还在跑的下级成孤儿，结论没地方投（配合嵌套预算继承与孤儿接管一起收口）。
+// 子代理轮次预算：一轮 = 一次模型请求（一轮里可并行多个工具调用）。默认值可在 设置 → AI 助手 → 子代理 调整，
+// 单次派单用 spawn_agent 的 maxRounds 覆盖。
 export const AI_SUB_ROUNDS_MIN = 3;
 export const AI_SUB_ROUNDS_MAX = 200;
 export const AI_SUB_ROUNDS_DEFAULT = 200;
@@ -113,10 +109,9 @@ export function resolveSubAgentRounds(explicit: any, configured: any) {
     return aiClampInt(explicit, AI_SUB_ROUNDS_MIN, AI_SUB_ROUNDS_MAX, base);
 }
 
-// wait_agent 的 timeoutSec 解析（导出供单测——这里是「永久悬挂」的唯一入口）。
-// 不能用裸 aiClampInt：它走 Math.round(Number(x))，null / '' / false 全部变成 0 且都是
-// finite（不会走 fallback），而 0 是不限时。2026-11-17 审查实测：模型传 "timeoutSec": null
-// 就会让工具调用永不返回（没有 deadline，只能等 notify 或停止）。
+// wait_agent 的 timeoutSec 解析（导出供单测——这里是「永久悬挂」的唯一入口）。不能用裸 aiClampInt：
+// 它走 Math.round(Number(x))，null / '' / false 全变 0 且都 finite（不走 fallback），而 0 是不限时——
+// 模型传 "timeoutSec": null 会让工具调用永不返回（没 deadline，只能等 notify 或停止）。
 export function resolveWaitTimeoutSec(value: any) {
     if (value === null || value === undefined || value === '') return AI_INBOX_WAIT_DEFAULT_SEC;
     return aiClampInt(value, AI_INBOX_WAIT_MIN_SEC, AI_INBOX_WAIT_MAX_SEC, AI_INBOX_WAIT_DEFAULT_SEC);
@@ -130,10 +125,9 @@ export function pendingInboxCount(sub: any) {
 }
 
 // wait_agent 唤醒文案（导出供单测）。结果是一句话说明，模型读的是文案不是 JSON。
-// 来源语义（2026-11-19 重设计，方案 docs/finished-plans/ai-wait-input-gestures.md）：
-// 排队消息不打扰等待——只有插话（steer）与代理通知会唤醒，两种来源给不同的行动指令；
-// 排队消息只在超时检查点提示（waitTimeoutText）。无来源（心跳 hasPending 兜底结算）时
-// 按通用通知文案处理——排队车道不会走到这里。
+// 来源语义（方案 docs/finished-plans/ai-wait-input-gestures.md）：排队消息不打扰等待——
+// 只有插话（steer）与代理通知会唤醒，两种来源给不同行动指令；排队消息只在超时检查点提示（waitTimeoutText）。
+// 无来源（心跳 hasPending 兜底结算）时按通用通知文案处理——排队车道不会走到这里。
 export function waitWakeText(source: any) {
     if (source === 'steer') {
         return '用户插话了一条消息（不打断你的任务）：它会在下一条请求的轮边界注入你的上下文，'
@@ -162,10 +156,9 @@ export function takeInboxBatch(inbox: any) {
     return [...(inbox.step || []).splice(0), ...(inbox.turn || []).splice(0)];
 }
 
-// 来源前缀：三方来源在子代理上下文里必须能区分（agentView 输入行）——
-// user = 用户插话；subagent = 下级代理的结算/提问回报（嵌套第 2 层起走这条）；
-// 其余（agent）= 派我的那个代理。**不写「主代理」**：嵌套时父是子代理，第 3 层看到
-// 「主代理消息」会认错来源（2026-11-17 审查）。
+// 来源前缀：三方来源在子代理上下文里必须能区分（agentView 输入行）——user = 用户插话；
+// subagent = 下级代理的结算/提问回报（嵌套第 2 层起走这条）；其余（agent）= 派我的那个代理。
+// **不写「主代理」**：嵌套时父是子代理，第 3 层看到「主代理消息」会认错来源。
 export function inboxMessageText(item: any) {
     const source = item && item.from;
     const prefix = source === 'user' ? '［用户插话］'
@@ -227,10 +220,9 @@ export function subTreeIdsOf(subs: any, rootId: any) {
     return out;
 }
 
-// 子代理会话 scope（纯读边界，§0.3 第 3 条）：工作区外读授权沿用父会话档的实时判定链
-// （ai-read-roots.js 判定时回查父会话，不快照复制），full 封顶 auto——decidePermission 的
-// read 分支对 auto 直接放行工作区外，读能力与 full 档等价。这个字段**不再参与沙箱 / 工具面 /
-// 写判定**（那是能力快照 fs/tools 的事），沙箱模式见 subSandboxPolicy。
+// 子代理会话 scope（纯读边界，§0.3 第 3 条）：工作区外读授权沿用父会话档的实时判定链（ai-read-roots.js
+// 判定时回查父会话，不快照复制），full 封顶 auto——decidePermission 的 read 分支对 auto 直接放行工作区外，
+// 读能力与 full 档等价。此字段**不再参与沙箱 / 工具面 / 写判定**（那是能力快照 fs/tools 的事），沙箱模式见 subSandboxPolicy。
 export function subReadScopeOf(parentScope: any) {
     if (parentScope === 'full') return 'auto';
     return AI_SCOPES.includes(parentScope) ? parentScope : 'read';
@@ -238,8 +230,8 @@ export function subReadScopeOf(parentScope: any) {
 
 // 会话停止时是否要停掉某个子代理（纯函数，供 stopSubAgentsOf 与测试共用，单一判定来源）。
 // 归属口径与 stopSubAgentsOf 一致：rootSessionId || parentSessionId 命中目标会话，且只停 running。
-// keepBackground=true（停止按钮 popover 的「仅停止主会话」）时保留 background 模式的子代理，
-// 只停 blocking——blocking 是主回合同步等待的依赖，主会话停后留着就是没人收结论的孤儿。
+// keepBackground=true（「仅停止主会话」）时保留 background 模式子代理，只停 blocking——blocking 是主
+// 回合同步等待的依赖，主会话停后留着就是没人收结论的孤儿。
 export function shouldStopSubOnSessionStop(sub: any, sessionId: any, keepBackground: any) {
     if (!sub || sub.state !== 'running') return false;
     const owner = sub.rootSessionId || sub.parentSessionId;
@@ -267,10 +259,10 @@ export function commandAuditSummary(toolName: any, input: any) {
     return Object.keys(detail).length ? detail : null;
 }
 
-// 子代理的命令沙箱策略；**主会话返回 null**（主会话的边界是审批链，不是沙箱）。
-// 沙箱档来自能力快照 fs.mode（派出时定死），不再从 scope 反推（§5.4）；workspaceRoot 由
-// 快照在派单时解析定死（worktree 优先、其次会话工作区）。快照缺失（异常 / 旧数据）按最窄
-// read-only 处理，绝不在这里悄悄降级成「不沙箱」；取不到根留空 → Go 侧 fail-closed 拒绝。
+// 子代理的命令沙箱策略；**主会话返回 null**（主会话的边界是审批链，不是沙箱）。沙箱档来自能力快照
+// fs.mode（派出时定死），不再从 scope 反推（§5.4）；workspaceRoot 由快照在派单时解析定死（worktree 优先、
+// 其次会话工作区）。快照缺失（异常 / 旧数据）按最窄 read-only 处理，绝不悄悄降级成「不沙箱」；
+// 取不到根留空 → Go 侧 fail-closed 拒绝。
 export function subSandboxPolicy(session: any, fallbackRoot?: any) {
     if (!session || !session.parentSessionId) return null;
     const fs = session.capabilities && session.capabilities.fs ? session.capabilities.fs : READ_ONLY_CAPABILITIES.fs;
@@ -335,10 +327,10 @@ export function agentTranscriptBlocks(transcript: any) {
 }
 
 // 终态记录的块：**沿用运行态那套消息块**（key 同样是 m<i>），末尾补一张结论摘要卡。
-// 为什么不能换成「摘要 + 转录」：done → 唤醒（agent_send / 用户插话）→ done 是子代理最常见的
-// 交互形态，两套模型交替会让块 key 从 m<i> 变成 t<i>，正文节点整批删除重建——滚动位置被钳走、
-// 图表卡片的 Shadow DOM 全毁，视图看起来就是「每来一条消息就跳回顶部」（2026-11-16 实测）。
-// 摘要是本轮 assistant 正文的拷贝时不再重复挂：重复会多出一块，收尾瞬间高度又抖一次。
+// 为什么不能换成「摘要 + 转录」：done → 唤醒（agent_send / 用户插话）→ done 是子代理最常见的交互形态，
+// 两套模型交替会让块 key 从 m<i> 变成 t<i>，正文节点整批删除重建——滚动位置被钳走、图表卡片 Shadow DOM
+// 全毁，视图看起来就是「每来一条消息就跳回顶部」。摘要是本轮 assistant 正文的拷贝时不再
+// 重复挂：重复会多出一块，收尾瞬间高度又抖一次。
 export function agentRecordBlocks(messages: any, summary: any) {
     const blocks = agentMessageBlocks(messages);
     const text = String(summary == null ? '' : summary).trim();
@@ -504,10 +496,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const flash = ctx.flash;
     const notifyFailure = typeof ctx.notifyFailure === 'function' ? ctx.notifyFailure : () => {};
     const openTermTab = ctx.openTermTab;
-    // 能力确认卡（§6.3）与隔离 worktree 的工作区根：**必须从工厂 deps ctx 解构**——
-    // startSubAgent(ctx, input) 的形参 ctx 是工具 ctx（只有 session/toolMessage/stream），
-    // 会遮蔽工厂 ctx；曾因直接读 ctx.requestActionApproval / ctx.getScopeRoot 导致确认卡
-    // 永不弹、worktree 派单恒抛「没有工作区范围」（2026-11-28 审查实证）。
+    // 能力确认卡（§6.3）与隔离 worktree 的工作区根：**必须从工厂 deps ctx 解构**——startSubAgent(ctx, input)
+    // 的形参 ctx 是工具 ctx（只有 session/toolMessage/stream），会遮蔽工厂 ctx；曾因直接读
+    // ctx.requestActionApproval / ctx.getScopeRoot 导致确认卡永不弹、worktree 派单恒抛「没有工作区范围」。
     const requestActionApproval = typeof ctx.requestActionApproval === 'function' ? ctx.requestActionApproval : null;
     const getScopeRoot = typeof ctx.getScopeRoot === 'function' ? ctx.getScopeRoot : null;
     // 详情视图的宿主出口：主窗口在内容区开标签页（bridge-agent-view.js），悬浮窗退回面板覆盖层
@@ -584,24 +575,21 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const AI_SUB_LIMIT_MAX = 20;
     const AI_SUB_DEPTH_MAX = 20;
     // wait_agent 的默认 / 最短 / 最长时长在模块级（AI_INBOX_WAIT_DEFAULT_SEC / _MIN_SEC / _MAX_SEC），
-    // 因为 resolveWaitTimeoutSec 是导出的纯函数，三者必须同一来源。
-    // 主对话没有逐轮硬上限（靠 auto-compact 控体量）；子代理的轮次预算可在设置里调
-    // （AI_SUB_ROUNDS_DEFAULT 是内置默认），撞顶时由强制收尾轮产出结论（见 runSubRound）。
+    // 因为 resolveWaitTimeoutSec 是导出的纯函数，三者必须同一来源。主对话没有逐轮硬上限（靠 auto-compact
+    // 控体量）；子代理轮次预算可在设置里调（AI_SUB_ROUNDS_DEFAULT 是内置默认），撞顶时由强制收尾轮产出结论。
     // AI_SUB_MESSAGES_MAX 是第二道闸门：工具调用多时可能先撞消息数而不是轮次。
     const AI_SUB_MESSAGES_MAX = 400;
-    // 终态记录保留上限（LRU）：超出先降级为「仅状态 + 结论摘要、不可续」，再超就删最早的。
-    // 冷唤醒与子代理压缩都需要活引用（sub.session / profile / entry），不能 done 即删。
+    // 终态记录保留上限（LRU）：超出先降级为「仅状态 + 结论摘要、不可续」，再超就删最早的。冷唤醒与子代理
+    // 压缩都需要活引用（sub.session / profile / entry），不能 done 即删。
     const AI_SUB_RECORDS_MAX = 20;
-    // 只留摘要（不可续）的记录上限：降级本身不再占用"活跃记录"配额，
-    // 但也不能无限留壳，超出后从最旧的降级记录开始真删。
+    // 只留摘要（不可续）的记录上限：降级本身不再占用"活跃记录"配额，但也不能无限留壳，超出后从最旧的降级记录开始真删。
     const AI_SUB_DEGRADED_MAX = 8;
-    // 子代理系统提示（§12.1）：只读 / 写授权两套开场白 + 公共尾部，按能力快照拼装；
-    // preset 的 promptSections（persona / 角色文案）追加在末尾。越权防护话术（工具面派出时
-    // 固定）是公共的——写授权只改变「能不能写」，不改变「不能从会话内升权」。
-    // 三套开场白按**实际工具面**（tools.allow 里有没有写工具）选择，不是按 fs.mode：
-    // host.default 在 auto 父档下 fs.mode=workspace-write 但没有写工具（写效应只经沙箱命令），
-    // 按 mode 选会让提示词承诺工具面没有的能力（2026-11-28 审查指出的三处失真）。
-    // commandOn：只读头的「不要执行命令」与命令通道段落自相矛盾，按 execution.command 联动。
+    // 子代理系统提示（§12.1）：只读 / 写授权两套开场白 + 公共尾部，按能力快照拼装；preset 的 promptSections
+    // （persona / 角色文案）追加在末尾。越权防护话术（工具面派出时固定）是公共的——写授权只改变「能不能写」，
+    // 不改变「不能从会话内升权」。三套开场白按**实际工具面**（tools.allow 里有没有写工具）选择，不是按 fs.mode：
+    // host.default 在 auto 父档下 fs.mode=workspace-write 但没有写工具（写效应只经沙箱命令），按 mode 选会让
+    // 提示词承诺工具面没有的能力。commandOn：只读头的「不要执行命令」与
+    // 命令通道段落自相矛盾，按 execution.command 联动。
     const AI_SUB_PROMPT_HEADER_READONLY = (commandOn: any) => [
         '你是主代理派出的只读子代理：独立完成任务后输出最终结论，不与用户直接交互。',
         '约束：只做只读探索（列目录 / 读文件 / 看图片（本地文件或公网图片 URL）/ 搜索 / 联网检索 / 记忆读取 / 技能加载）'
@@ -632,10 +620,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const subCompacts = new Map();
     let subCompactSeq = 0;
 
-    // 详情视图（phase3 A4a 拆出的同域兄弟模块）：ctx 同源直传；块模型纯函数与运行态注册表
-    // （const Map 活引用）、运行时动作经 extras 注入（运行时函数在后文定义，惰性箭头延迟解析）。
-    // 留守侧调用点（subThrottleRender / subTranscriptPush / 运行时刷新）与返回面经同名别名零改动。
-    // agentStateBadge 来自 hudMod（在 viewMod 之后创建），只能惰性转发；用显式签名保留类型。
+    // 详情视图（phase3 A4a 拆出的同域兄弟模块）：ctx 同源直传；块模型纯函数与运行态注册表（const Map 活引用）、
+    // 运行时动作经 extras 注入（运行时函数在后文定义，惰性箭头延迟解析）。留守侧调用点（subThrottleRender /
+    // subTranscriptPush / 运行时刷新）与返回面经同名别名零改动。agentStateBadge 来自 hudMod（在 viewMod 之后
+    // 创建），只能惰性转发；用显式签名保留类型。
     const agentStateBadgeLazy = (state?: any): HTMLElement => agentStateBadge(state);
     // TODO(依赖倒置 P1)：createAIAgentView 需要的 agentRegistry
     // 不在本模块的 Deps 里——agent-view 用 ctx.agentRegistry 且**无兜底**（ai-agent-view.ts:38 直接取用），而 ai-subagents 的 agentRegistry 是它自己 new Map() 创建的、没放进 ctx。若 view.toolCallId 有值会崩（ai-agent-view.ts:504）。
@@ -738,9 +726,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return resolveSubAgentRounds(undefined, getConfig().subAgentRounds);
     }
 
-    // 层级上限含主代理：3 = 主代理 + 2 层子代理（子代理能派孙代理，孙代理不能再派）。
-    // 0 仍在钳制范围内表示「不设限」，保留给显式选择放宽的用户；缺字段时回落 3
-    // （与 ai-panel 的 config 默认一致）。层数比「子代理嵌套层数」大 1，因为主代理占第 1 层。
+    // 层级上限含主代理：3 = 主代理 + 2 层子代理（子代理能派孙代理，孙代理不能再派）。0 仍在钳制范围内表示
+    // 「不设限」，保留给显式选择放宽的用户；缺字段时回落 3（与 ai-panel 的 config 默认一致）。
+    // 层数比「子代理嵌套层数」大 1，因为主代理占第 1 层。
     function subAgentMaxDepth() {
         return aiClampInt(getConfig().subAgentMaxDepth, 0, AI_SUB_DEPTH_MAX, 3);
     }
@@ -848,20 +836,19 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             && (!caps.interaction || caps.interaction.askParent !== false)) list.push(AI_TOOL_DEFS.ask_user);
         if (canSpawn) {
             list.push(buildSpawnAgentDef(subAgentModelChoices(), subAgentRoundsDefault()), AI_TOOL_DEFS.wait_agent);
-            // agent_send 与 spawn/wait 同批挂：能派单就必须能收回报、也能回答下级的提问。
-            // 此前只有主代理有它，于是嵌套提问（层3 问 → 层2 答）在层2 手里没有作答工具，
-            // 只能等 120s 超时按 ai_decide 放行（2026-11-17 审查发现，方案文档 §5）。
-            // 只有「还能派单的层」才可能有下级，到层级上限的层给了也没对象；方向限死为自己的下级。
+            // agent_send 与 spawn/wait 同批挂：能派单就必须能收回报、也能回答下级的提问。此前只有主代理有它，
+            // 于是嵌套提问（层3 问 → 层2 答）在层2 手里没有作答工具，只能等 120s 超时按 ai_decide 放行
+            // （方案文档 §5）。只有「还能派单的层」才可能有下级，到层级上限的层给了也没对象；
+            // 方向限死为自己的下级。
             list.push(AI_TOOL_DEFS.agent_send);
         }
         // 写工具：只由快照 tools.allow 决定（§5.3）——worktree 是隔离方式，不再是写工具开关；
         // worktree 子代理的快照在派单时已注入 write_file / edit_file 与前缀 writableRoots。
         if (has('write_file')) list.push(AI_TOOL_DEFS.write_file);
         if (has('edit_file')) list.push(AI_TOOL_DEFS.edit_file);
-        // 命令通道：快照 execution.command='sandboxed' 才挂（'denied' = 不挂载，§5.4），写效应
-        // 圈在快照 fs 的沙箱根内，子代理永不弹审批。沙箱不可用时工具直接报错，不降级裸跑。
-        // 后台三件套必须一起挂：只给 background_command 而不给 check/stop，模型起了作业
-        // 也读不到、停不掉（等于把进程扔在后台自生自灭）。
+        // 命令通道：快照 execution.command='sandboxed' 才挂（'denied' = 不挂载，§5.4），写效应圈在快照 fs 的
+        // 沙箱根内，子代理永不弹审批。沙箱不可用时工具直接报错，不降级裸跑。后台三件套必须一起挂：只给
+        // background_command 而不给 check/stop，模型起了作业也读不到、停不掉（等于把进程扔在后台自生自灭）。
         if (caps.execution && caps.execution.command === 'sandboxed') {
             for (const def of [AI_TOOL_DEFS.run_command, AI_TOOL_DEFS.background_command,
                 AI_TOOL_DEFS.check_command, AI_TOOL_DEFS.stop_command]) {
@@ -875,10 +862,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 : (list.includes(AI_TOOL_DEFS.read_image) ? list.indexOf(AI_TOOL_DEFS.read_image) : -1);
             list.splice(anchor >= 0 ? anchor + 1 : 0, 0, AI_TOOL_DEFS.read_video);
         }
-        // 插件工具（2026-11-29）：快照 tools.pluginTools 决定「这类来源要不要」，具体哪些由
-        // 用户的工具级授权 + 能力快照的只读性共同决定——**不走 allow 白名单**，因为插件工具名
-        // 是运行期动态注册的，写进 preset 的 tools 会触发「未知工具」派单校验失败。
-        // deny 里显式点名的仍然拦（deny 表达「我明确不要这个」）。
+        // 插件工具：快照 tools.pluginTools 决定「这类来源要不要」，具体哪些由用户的工具级授权 +
+        // 能力快照的只读性共同决定——**不走 allow 白名单**，因为插件工具名是运行期动态注册的，写进 preset 的
+        // tools 会触发「未知工具」派单校验失败。deny 里显式点名的仍然拦（deny 表达「我明确不要这个」）。
         if (caps.tools && caps.tools.pluginTools === true && typeof ctx.pluginToolDefsForSubagent === 'function') {
             for (const def of ctx.pluginToolDefsForSubagent(sub)) {
                 if (!def || !def.name || deny.has(def.name)) continue;
@@ -983,11 +969,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     }
 
     // 建记录 + 注册 + 启动首轮，**不等待终态**（阶段 B 把 spawn 拆成 start / await 两段）。
-    // mode='background'：超限直接报错、立即返回 agentId，主代理继续自己的回合；
-    // mode='blocking'（默认）：等待空位后阻塞——行为与旧实现逐字一致，工具结果仍是唯一出口。
-    // 旧 sandbox 参数已删除（能力快照方案 §11.3）：不做静默兼容，直接报错并给新用法指引——
-    // 依赖旧行为的提示词 / 技能必须有失败信号，否则旧逃生舱（sandbox:'full'）静默失效。
-    // inspectToolArguments 不校验参数键名，旧键会原样透传到这里，执行分支是唯一拦截点。
+    // mode='background'：超限直接报错、立即返回 agentId，主代理继续自己的回合；mode='blocking'（默认）：
+    // 等待空位后阻塞——行为与旧实现逐字一致，工具结果仍是唯一出口。旧 sandbox 参数已删除（能力快照方案
+    // §11.3）：不做静默兼容，直接报错并给新用法指引——依赖旧行为的提示词 / 技能必须有失败信号，否则旧逃生舱
+    // （sandbox:'full'）静默失效。inspectToolArguments 不校验参数键名，旧键会原样透传到这里，执行分支是唯一拦截点。
     function rejectLegacySandboxArg(input: any) {
         const legacy = aiTextOf(input && input.sandbox).trim();
         if (legacy) {
@@ -996,11 +981,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
     }
 
-    // preset 解析（§4 / §10.5 阶段零）：编排会话（Worker / 审查者 / 仲裁者）派生的一切子代理
-    // 强制收窄为只读 preset——宿主侧注入，不信任派单参数（阶段零硬前置：owns 写闸对子代理
-    // 会话 fail-open，见 orchestration-ui.js authorizeWrite；「写闸认子代理 + fail-closed」
-    // 是独立后续项，修好前强制收窄是唯一防线）。未注册的 preset 直接失败，错误信息带
-    // 合法候选清单（§4.2）。放在并发等待之前调用：fail-fast，没理由等空位等完再报错。
+    // preset 解析（§4 / §10.5 阶段零）：编排会话（Worker / 审查者 / 仲裁者）派生的一切子代理强制收窄为只读
+    // preset——宿主侧注入，不信任派单参数（阶段零硬前置：owns 写闸对子代理会话 fail-open，见 orchestration-ui.js
+    // authorizeWrite；「写闸认子代理 + fail-closed」是独立后续项，修好前强制收窄是唯一防线）。未注册的 preset 直接
+    // 失败，错误信息带合法候选清单（§4.2）。放在并发等待之前调用：fail-fast，没理由等空位等完再报错。
     function resolveSpawnPreset(input: any, parentSession: any) {
         const orcRole = parentSession.orchestration && parentSession.orchestration.role
             ? String(parentSession.orchestration.role) : '';
@@ -1017,12 +1001,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return presetEntry;
     }
 
-    // 能力确认（§6.3）：涉工作区写入的插件 preset，首次派单时走主会话审批卡一次性确认——
-    // 不是每次操作弹卡；确认记录按「插件 + preset + 工作区 + 声明摘要」保存，插件把
-    // writableRoots 改宽后旧确认自动失效、重新弹卡。审批通道读**工厂闭包**的
-    // requestActionApproval（工厂 deps 解构，见上方遮蔽注释）。嵌套派单（父是子代理）没有
-    // 审批通道，未确认一律降级只读。worktree 隔离不受此闸约束：它是隔离车道（改动经
-    // export 人工审批回灌），不是 preset 写能力。返回 grantPresetWrite（是否放行 preset 写能力）。
+    // 能力确认（§6.3）：涉工作区写入的插件 preset，首次派单时走主会话审批卡一次性确认——不是每次操作弹卡；
+    // 确认记录按「插件 + preset + 工作区 + 声明摘要」保存，插件把 writableRoots 改宽后旧确认自动失效、重新弹卡。
+    // 审批通道读**工厂闭包**的 requestActionApproval（工厂 deps 解构，见上方遮蔽注释）。嵌套派单（父是子代理）
+    // 没有审批通道，未确认一律降级只读。worktree 隔离不受此闸约束：它是隔离车道（改动经 export 人工审批回灌），
+    // 不是 preset 写能力。返回 grantPresetWrite（是否放行 preset 写能力）。
     async function confirmPresetWriteGrant(parentSession: any, parentLiveSub: any, toolMessage: any, presetEntry: any) {
         if (isHostPresetId(presetEntry.preset.id)) return true;
         const decl = presetEntry.preset.fs || {};
@@ -1062,7 +1045,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const task = aiTextOf(input.task).trim();
         if (!task) throw new Error('task 不能为空');
         rejectLegacySandboxArg(input);
-        // 预算继承（2026-11-18 bug-hunt 实测缺陷）：嵌套派单（派出方本身是子代理）未点名
+        // 预算继承：嵌套派单（派出方本身是子代理）未点名
         // maxRounds 时继承派出方自己的轮次上限，而不是每层都落回设置默认——否则中间层
         // 预算先耗尽强制收尾，还在跑的下级成孤儿，结论投递两头落空（见 adoptOrphanChildren）。
         // 主代理派单不继承（主会话不是子代理，走设置默认）；显式点名永远优先。
@@ -1150,8 +1133,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             session: null,
             flow: null,
             inbox: newSubInbox(),
-            // 注意：这里**没有** per-agent 注册层（createAgentScope / agentCtx）——2026-11-28
-            // 审查确认它是零读者的空转层后拆除。子代理的工具面 / 提示面只认两个真源：
+            // 注意：这里**没有** per-agent 注册层（createAgentScope / agentCtx）——
+            // 它是零读者的空转层，已拆除。子代理的工具面 / 提示面只认两个真源：
             // 能力快照（tools.allow → subToolsForCapabilities）与 preset 注册表
             // （subSystemPromptFor 按 caps.preset 直读 promptSections）；别再往 sub 上挂
             // 第三份工具集。
@@ -1330,7 +1313,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         ctx.ui.refreshToolWrap(parentSession, toolMessage);
         // 先挂 resolve 再启动子代理轮：runSubRound 的同步失败路径（请求抛错/轮次上限/
         // 消息越限/索引丢失）会立刻 finalizeSubAgent，若此时 resolve 尚未挂上，主代理的
-        // await 会永远悬挂（实测：子代理失败后主代理卡死无反馈）。见 2026-11-14 修复。
+        // await 会永远悬挂（实测：子代理失败后主代理卡死无反馈）。
         const outcomePromise = new Promise<{ok: boolean; text: string; state?: string}>((resolve) => { sub.resolve = resolve; });
         sub.settled = outcomePromise;
         runSubRound(sub);
@@ -1362,12 +1345,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 压进摘要；预算已尽（wrapUp 在即）不再压缩，把剩余轮次留给收尾。
         if (!s.wrapUp && s.roundNo < sub.maxRounds && maybeStartSubCompact(sub)) return;
         if (!s.wrapUp && (s.roundNo >= sub.maxRounds || sub.session.messages.length > AI_SUB_MESSAGES_MAX)) {
-            // 预算用尽不再直接收尾：先跑一轮「无工具强制总结」——探索成果不能扔，
-            // 占位符只会让主代理拿不到任何可用结论（2026-11-14 实测）。
-            // 收尾轮不下发任何工具：模型只能输出文本（工具表的选择见 runSubRound 里的 tools；
-            // Go 侧空数组不下发 tools 字段）。万一模型仍幻觉出工具调用，runSubToolRound
-            // 直接拒绝并立即收尾——否则「拒绝 → 再请求 → 再幻觉」在收尾轮会没有轮次上限兜底。
-            // roundId 继续递增保唯一。
+            // 预算用尽不再直接收尾：先跑一轮「无工具强制总结」——探索成果不能扔，占位符只会让主代理拿不到任何
+            // 可用结论。收尾轮不下发任何工具：模型只能输出文本（Go 侧空数组不下发 tools 字段）。
+            // 万一模型仍幻觉出工具调用，runSubToolRound 直接拒绝并立即收尾——否则「拒绝 → 再请求 → 再幻觉」在收尾轮
+            // 会没有轮次上限兜底。roundId 继续递增保唯一。
             s.wrapUp = true;
             sub.session.messages.push({
                 role: 'user',
@@ -1409,11 +1390,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
     }
 
-    // 流中途被网关掐断 / 流内网关 5xx（ai-error.retryable）的自动重试：与主会话
-    // retryTruncatedRound 同语义——半截 assistant 整条作废、换空 assistant 重发
-    // （runSubRound 会换新 roundId、清 toolCalls 与循环守卫）。预算见 ai-stream-retry.js
-    // （retryMax=0 视为关闭）。当前轮的工具尚未执行（工具轮在 done 后才跑），作废无副作用；
-    // 收尾轮（wrapUp）同样受益：传输故障先重试，重试耗尽才回退「转录摘录」。
+    // 流中途被网关掐断 / 流内网关 5xx（ai-error.retryable）的自动重试：与主会话 retryTruncatedRound 同语义——
+    // 半截 assistant 整条作废、换空 assistant 重发（runSubRound 会换新 roundId、清 toolCalls 与循环守卫）。
+    // 预算见 ai-stream-retry.js（retryMax=0 视为关闭）。当前轮的工具尚未执行（工具轮在 done 后才跑），作废无
+    // 副作用；收尾轮（wrapUp）同样受益：传输故障先重试，重试耗尽才回退「转录摘录」。
     function retrySubAgentRound(sub: any, payload: any) {
         const s = sub.flow;
         if (sub.state !== 'running' || s.stopped) return false;
@@ -1522,10 +1502,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 toolMessage.status = 'done';
                 toolMessage.content = String(result);
             }
-            // 操作留痕：子代理工具执行摘要（不记返回正文）。activityStatus 是工具给出的
-            // 「留痕状态覆盖」——沙箱拒绝 / 沙箱不可用 / 作业归属拒绝各自成一种 status，
-            // 优先于 done / error；子代理的命令无人可问，留痕是唯一的审计面。
-            // 路 B 轻量版：命令类工具带命令族 + cwd（不含正文 / 参数，防密钥泄露），
+            // 操作留痕：子代理工具执行摘要（不记返回正文）。activityStatus 是工具给出的「留痕状态覆盖」——
+            // 沙箱拒绝 / 沙箱不可用 / 作业归属拒绝各自成一种 status，优先于 done / error；子代理的命令无人可问，
+            // 留痕是唯一的审计面。路 B 轻量版：命令类工具带命令族 + cwd（不含正文 / 参数，防密钥泄露），
             // full 档标 sandbox:'danger-full-access' 让「未沙箱裸跑」在留痕里可见。
             const audit = commandAuditSummary(call.name, parsed);
             logActivity('ai.tool', call.name, {
@@ -1547,10 +1526,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 工具批次结束才挂 read_image 的图片消息（批次中途 push 会拆开 assistant(tool_calls)
         // 与 tool 结果，下一轮请求会被服务商拒收）。
         if (flushToolImages) flushToolImages(sub.session);
-        // 队列里的投递必须先消费成 user 消息、再 push 空的 assistant 续写目标。
-        // 顺序反了（assistant 在前）时，runSubRound 用 buildApiMessages(sub.session,
-        // indexOf(assistant)) 组装请求，只取 assistant 之前的历史，这条投递被整体排除，
-        // 模型要再等一轮才看到（2026-11-16 实测：投递后仍按原任务多跑一轮）。
+        // 队列里的投递必须先消费成 user 消息、再 push 空的 assistant 续写目标。顺序反了（assistant 在前）时，
+        // runSubRound 用 buildApiMessages(sub.session, indexOf(assistant)) 组装请求，只取 assistant 之前的历史，
+        // 这条投递被整体排除，模型要再等一轮才看到。
         // wrapUp 收尾轮不消费（与 runSubRound 同口径，残余随终态进 records）。
         if (!s.wrapUp) consumeSubInbox(sub);
         const assistant = newAssistantMessage(sub.profile || profileOf(parentSessionOfSub(sub)), sub.entry || entryOf(parentSessionOfSub(sub)));
@@ -1683,7 +1661,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     if (s.assistant && s.assistant.status === 'streaming') s.assistant.status = 'done';
                     // 插队消息先消费成 user 消息，再 push 空的 assistant——顺序反了会被
                     // buildApiMessages 的 index 截断排除，插队指令要再等一轮才生效（同
-                    // runSubToolRound 的 2026-11-16 实测）。
+                    // runSubToolRound）。
                     if (!s.wrapUp) consumeSubInbox(sub);
                     const nextAssistant = newAssistantMessage(
                         sub.profile || profileOf(parentSessionOfSub(sub)),
@@ -1707,11 +1685,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     });
                 s.toolCalls.clear();
                 if (payload.finishReason === 'tool' && calls.length) {
-                    // 写回 assistant 消息（镜像主路径）：buildApiMessages 只带
-                    // 「assistant 自带 toolCalls 且有配对 tool 响应」的轮次，不写回
-                    // 会把 tool 结果整条丢出历史，下一轮请求还会落进
-                    // 「assistant 末条续写」形态，触发网关 reasoning_content 校验
-                    // 400（2026-11-14 实测）。
+                    // 写回 assistant 消息（镜像主路径）：buildApiMessages 只带「assistant 自带 toolCalls 且有配对
+                    // tool 响应」的轮次，不写回会把 tool 结果整条丢出历史，下一轮请求还会落进「assistant 末条续写」
+                    // 形态，触发网关 reasoning_content 校验 400。
                     s.assistant.toolCalls = calls;
                     s.assistant.status = 'done';
                     runSubToolRound(sub, calls, argErrors);
@@ -1763,7 +1739,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             sandboxMode: sub.sandboxMode || '',
             preset: sub.capabilities ? sub.capabilities.preset : '',
             capabilities: sub.capabilities || null,
-            // 隔离区随记录登记（2026-11-28 实机验证 P1）：终态后 worktreeNamesForSession
+            // 隔离区随记录登记：终态后 worktreeNamesForSession
             // 读 record.worktree——漏了它，子代理结算后隔离区变孤儿（export/discard 都够不着）
             worktree: sub.worktree || null,
             parentSessionId: sub.parentSessionId,
@@ -1811,16 +1787,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return record;
     }
 
-    // 投向「发起方」的唯一入口（结算与提问共用）。
-    // 关键：子代理会话**不进 sessions 表**（见 ai-panel.js 的子会话判据），所以
-    // sessionById(parentSessionId) 对嵌套代理恒为 null——第 2 层起的结算 / 提问通知
-    // 曾因此全部静默丢失（2026-11-17 五层嵌套实测：层5-A2a 的结论没回到层4-A2）。
-    // 父是运行中的子代理时投它的收件箱（下一轮边界消费），否则按下面两级解析：
-    //   ① 真实会话（父是主会话，或孤儿已改挂根会话）→ 会话信箱；
-    //   ② 父 id 是已终态的子代理且没被接管（防御：接管前后的竞态、旧记录）→
-    //      按它的终态记录回落 rootSessionId 投根会话信箱（2026-11-18 bug-hunt 实测：
-    //      四个孤儿结算曾在此两头落空，只留 flash）。
-    // 返回是否投出，供调用方决定要不要降级提示。
+    // 投向「发起方」的唯一入口（结算与提问共用）。关键：子代理会话**不进 sessions 表**（见 ai-panel.js 的子会话判据），
+    // 所以 sessionById(parentSessionId) 对嵌套代理恒为 null——第 2 层起的结算 / 提问通知曾因此全部静默丢失。
+    // 父是运行中的子代理时投它的收件箱（下一轮边界消费），
+    // 否则按下面两级解析：① 真实会话（父是主会话，或孤儿已改挂根会话）→ 会话信箱；② 父 id 是已终态的子代理且没被
+    // 接管（防御：接管前后的竞态、旧记录）→ 按它的终态记录回落 rootSessionId 投根会话信箱（孤儿结算曾在此两头落空，只留 flash）。返回是否投出，供调用方决定要不要降级提示。
     function deliverToParent(sub: any, notice: any) {
         if (!sub || !sub.parentSessionId) return false;
         const parentSub = subAgents.get(sub.parentSessionId);
@@ -1838,12 +1809,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return !!(receipt && receipt.ok);
     }
 
-    // 孤儿接管（2026-11-18 bug-hunt 实测缺陷）：父代理走到终态**不级联**停运行中的下级
-    // （done 的下级结论可能还有价值；agent_stop 才显式级联，见 stopSubTree），但父结死后
-    // 下级结算时 deliverToParent 会两头落空。终态时把仍在运行的直属下级改挂到最近的
-    // 运行中祖先（祖父，收件箱投递可达）；没有运行中祖先就挂根会话（信箱投递可达）。
-    // 孙代理挂在直属下级身上，直属下级活着，子树自然保持成树，无需递归改写。
-    // 返回接管摘要（null = 没有运行中的下级，无需接管）。
+    // 孤儿接管：父代理走到终态**不级联**停运行中的下级（done 的下级结论可能还有
+    // 价值；agent_stop 才显式级联，见 stopSubTree），但父结死后下级结算时 deliverToParent 会两头落空。终态时把仍在
+    // 运行的直属下级改挂到最近的运行中祖先（祖父，收件箱投递可达）；没有运行中祖先就挂根会话（信箱投递可达）。
+    // 孙代理挂在直属下级身上，直属下级活着，子树自然保持成树，无需递归改写。返回接管摘要（null = 没有运行中的下级，无需接管）。
     function adoptOrphanChildren(sub: any) {
         const kids = [...subAgents.values()].filter((item: any) =>
             item.state === 'running' && item.parentSessionId === sub.id);
@@ -1860,9 +1829,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return {count: kids.length, target: target};
     }
 
-    // 后台命令作业退出：把「已结束」通知投给发起方。
-    // 发起者还是运行中的子代理 → 进它的收件箱（下一轮边界消费，runSubRound 开头唯一消费点）；
-    // 已结算 / 主会话发起 → 投根会话信箱（deliverAgentNotice 三态投递：忙排队、闲唤醒）。
+    // 后台命令作业退出：把「已结束」通知投给发起方。发起者还是运行中的子代理 → 进它的收件箱（下一轮边界消费，
+    // runSubRound 开头唯一消费点）；已结算 / 主会话发起 → 投根会话信箱（deliverAgentNotice 三态投递：忙排队、闲唤醒）。
     // 目标都不在（会话已删等）返回 false，调用方静默放弃——作业卡片状态本身已收敛。
     function deliverBgExitNotice(entry: any, notice: any) {
         if (!entry || !notice) return false;
@@ -1883,10 +1851,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return !!(receipt && receipt.ok);
     }
 
-    // 子代理生命周期落日志（S6 切片）：spawn / 终态各记一条 agent 审计事件。
-    // 边界要写清楚：这是「**持久可查**」，不是「**可续跑**」——重启后仍按 stopped 收敛，
-    // 恢复运行需要运行态快照（方案 S6 的剩余部分）。价值在于：日志能回答「这次崩溃时
-    // 派出了几个子代理、它们最后到哪个状态」，而不是只剩界面上的已消失卡片。
+    // 子代理生命周期落日志（S6 切片）：spawn / 终态各记一条 agent 审计事件。边界要写清楚：这是「**持久可查**」，
+    // 不是「**可续跑**」——重启后仍按 stopped 收敛，恢复运行需要运行态快照（方案 S6 的剩余部分）。价值在于：日志能
+    // 回答「这次崩溃时派出了几个子代理、它们最后到哪个状态」，而不是只剩界面上的已消失卡片。
     function auditAgent(sub: any, phase: any, state?: any) {
         if (!sub || !ctx.auditEvent) return;
         const parentSessionId = sub.parentSessionId || (sub.session && sub.session.id);
@@ -2154,7 +2121,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     function reviveSubAgent(record: any, text: any, opts: any) {
         if (!record || record.continuable === false || !record.session || !record.profile) return null;
         // 唤醒时间戳：新一轮落账前，wait_agent 靠它识别「手上这份是唤醒前的旧结论」，
-        // 不把上一轮结果当成本轮结果返回（2026-11-15 实测缺陷）。
+        // 不把上一轮结果当成本轮结果返回。
         record.revivedAt = Date.now();
         const parent = sessionById(record.parentSessionId);
         const toolMessage = parent
@@ -2184,7 +2151,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             inbox: newSubInbox(),
         };
         // 能力快照随记录恢复（v2 快照带全绝对路径，§8.2）；缺快照按最窄只读兜底。
-        // 沙箱档与隔离区也一并重建（存量缺口，2026-11-28 审查补）：复活前 sub.sandboxMode
+        // 沙箱档与隔离区也一并重建：复活前 sub.sandboxMode
         // 为空 → HUD 档位徽标退化、终态留痕丢 sandbox 标记；worktree 只存在于
         // record.session.worktree → systemPrompt 丢 worktree 段、worktreeNamesForSession
         // 收集不到该隔离区（export/discard 看不见它）。
@@ -2234,8 +2201,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 投递消息必须先消费成 user 消息、再 push 空的 assistant 续写目标。
         // 顺序反了（assistant 在前）时，runSubRound 用 buildApiMessages(sub.session,
         // indexOf(assistant)) 组装请求，只会取到 assistant 之前的消息，这条投递被整体排除，
-        // 模型只能续写唤醒前的旧上下文，产出上一轮的答案（2026-11-16 实测：last=0、
-        // len≈上一轮长度）。runSubRound 开头的 consumeSubInbox 此时收件箱已空，是 no-op。
+        // 模型只能续写唤醒前的旧上下文，产出上一轮的答案。runSubRound 开头的 consumeSubInbox 此时收件箱已空，是 no-op。
         queueSubAgentMessage(sub, text, {from: (opts && opts.from) || 'agent'});
         if (opts && opts.urgent) sub.inbox.step.unshift(sub.inbox.turn.pop());
         consumeSubInbox(sub);
@@ -2550,7 +2516,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
 
     // wait_agent 执行体（对齐 dsh：等「我自己下一步的新输入」，不指向具体代理）。
     // 工具结果是一句话说明（模型读的是文案，不是 JSON）。
-    // 为什么不再等「某个子代理的终态」（2026-11-17 五层嵌套实测）：旧实现必须靠守卫补
+    // 为什么不再等「某个子代理的终态」：旧实现必须靠守卫补
     // 自等超时 / 跨支误拒 / 记录被 LRU 回收后结论取不到三类坑；等自己的收件箱从定义上没有这些。
     //
     // reportedPending：同一轮内「已经报告过有新输入」的记录（对齐 dsh wait-agent 的 seen 集合）。

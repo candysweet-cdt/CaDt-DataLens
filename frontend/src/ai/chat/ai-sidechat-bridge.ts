@@ -3,7 +3,7 @@
 // 不复制任何状态：状态查询 / 发送 / 停止 / 胶囊 / 统计 / slash 子集 / 消息点击代理 /
 // 接管区渲染 / 失联横幅动作。失联态靠宿主的 sessionSwitchListeners 通知各标签页重新判定。
 // 唯一的内存态 sideChatEditMedia（编辑重发时的媒体附件暂存）只服务本桥，随迁。
-// deps 26 键全是函数/对象直传（getter 活引用），模块内不写宿主状态（AP-4b 按 2026-12-01
+// deps 26 键全是函数/对象直传（getter 活引用），模块内不写宿主状态（AP-4b 按
 // 修订的 deps 判据放行：形状合规 + 调用点受 test/core/ai-panel-deps-contract 对账）。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {splitQuotePrefix} from './ai-quote.ts';

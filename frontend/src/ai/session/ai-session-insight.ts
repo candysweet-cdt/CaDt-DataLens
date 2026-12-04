@@ -183,7 +183,7 @@ type AISessionInsightSubject = SessionLike & {
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  *
- * 2026-12-03（组合工厂 B4）补齐五个漏声明的键：`estimateOtherSessionTokens`（跨会话统计）
+ * （组合工厂 B4）补齐五个漏声明的键：`estimateOtherSessionTokens`（跨会话统计）
  * 一直读 `getBuildAnchor / setBuildAnchor / buildApiMessages / promptTextOf /
  * estimateApiMessagesContext`，只是原调用点在 `ai-panel.js`（JS，checkJs:false）里，
  * 类型缺键不会报错，于是长期「能用但没声明」。装配搬进 TS 工厂后 excess-property 检查

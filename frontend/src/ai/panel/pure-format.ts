@@ -119,7 +119,7 @@ export function toolArgsErrorText(name: any, raw: any) {
 // opts.queued：消息已退回队列——措辞要带「留在队列」的语境，用户才不会以为消息丢了；
 // opts.sessionTitle：非当前会话时带上会话名，让用户认出是哪个会话的队列；
 // opts.context: 'inline-edit'：原地编辑保存的语境——只有 busy / empty 两条文案不同
-//   （「稍后再保存」/「消息不能为空」），其余 reason 全部复用主表（2026-11-27 收口）。
+//   （「稍后再保存」/「消息不能为空」），其余 reason 全部复用主表（收口）。
 // 返回空串表示这条失败不产文案（no_backend / no_profile 由调用方各自处理）。
 export function turnStartFailureText(result: any, opts: any) {
     if (!result || result.ok) return '';

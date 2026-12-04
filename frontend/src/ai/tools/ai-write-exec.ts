@@ -1,6 +1,6 @@
 // ai-write-exec.ts：`write_file` / `edit_file` 的**写入执行协调**（权限闸门链 → 审批 → 落盘）。
 //
-// 2026-12-03 架构评估第二阶段切口（原 ai-panel.js:7074-7277，226 行）。
+// 架构评估第二阶段切口（原 ai-panel.js:7074-7277，226 行）。
 //
 // 为什么这一块比「渲染调度」值得搬：它有**顺序语义**——哪一道闸先拦，决定了用户看到什么、
 // 留痕记成什么、以及会不会把一个本该拒绝的写请求落到盘上。这套顺序以前只能靠人读代码确认，
@@ -148,7 +148,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         const rel = deps.ruleSubject(relRaw);
         // 主会话隔离写闸：隔离区开启期间主根只读（全档生效，含完全权限）——回灌只能走
         // worktree_manage(export) 的补丁审批卡。否则导出预检冲突时模型会「直接改主根对齐」
-        // 把未审阅内容写进主根（2026-11-17 真机）。/init 是应用代发的用户动作，不在此列。
+        // 把未审阅内容写进主根（真机）。/init 是应用代发的用户动作，不在此列。
         const ownWorktree = (!session.parentSessionId && !info.appInitiated)
             ? deps.normalizeWorktree(session.worktree)
             : null;

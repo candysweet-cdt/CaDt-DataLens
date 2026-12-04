@@ -1,18 +1,16 @@
 // ai-pending-registry.ts：待审批登记簿（登记 / 裁定 / 取消）。
 //
-// 2026-12-03 架构评估提交 3 余项（原 ai-panel.js:5605-5637 登记 + 6229-6350 裁定 + 6352-6377 取消，
-// 共 148 行）。此前这三段都直接摸宿主闭包里的 `pendingApprovals` Map：表在宿主、逻辑在宿主，
-// 审批域（approval/）只能算「文案与纯策略」，算不上「请求生命周期」。
+// 架构评估提交 3 余项（原 ai-panel.js:5605-5637 登记 + 6229-6350 裁定 + 6352-6377 取消，共 148 行）。
+// 此前这三段都直接摸宿主闭包里的 `pendingApprovals` Map：表在宿主、逻辑在宿主，审批域（approval/）只能算
+// 「文案与纯策略」，算不上「请求生命周期」。
 //
-// 收口后这张表的写口只剩三个，且都在本文件：`hold`（发起）、`decide`（用户裁定）、`cancel`
-// （停止 / 会话删除 / 全清）。`register` / `get` / `table()` 是给两个既有消费方的**窄门面**：
-//   · 补丁审批卡（chat/ai-takeover.ts）自己登记一条，再用 get 找回同一条；
-//   · 流式状态条（chat/ai-stream-ticker.ts）只读 `.values()` 判断「这个会话是否在等审批」。
+// 收口后这张表的写口只剩三个，且都在本文件：`hold`（发起）、`decide`（用户裁定）、`cancel`（停止 / 会话删除 / 全清）。
+// `register` / `get` / `table()` 是给两个既有消费方的**窄门面**：补丁审批卡（chat/ai-takeover.ts）自己登记一条，再用 get
+// 找回同一条；流式状态条（chat/ai-stream-ticker.ts）只读 `.values()` 判断「这个会话是否在等审批」。
 //
 // 三条不可动的顺序（改了就改语义，不是重构）：
 //   ① 先登记表、再刷接管区：接管区的查找逻辑依赖表里已有条目；
-//   ② 裁定里先落授权（config / 会话字段 / 项目规则）再结算 Promise：调用方拿到 approved
-//      时授权必须已经生效，否则后续工具会按旧权限跑；
+//   ② 裁定里先落授权（config / 会话字段 / 项目规则）再结算 Promise：调用方拿到 approved 时授权必须已经生效，否则后续工具会按旧权限跑；
 //   ③ 取消时先结案再失效消息：sessionStore.invalidateMessage 读到的是已改写的 status。
 import {planRemember} from './remember-plan.ts';
 import {notifyPermissionLifecycle} from './permission-lifecycle.ts';
@@ -228,10 +226,9 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         // 用户裁定也进审批记录：来源标 user，避免只看到「待审批」看不到结果。
         deps.logPermission(approvalAuditKind(approval), approvalAuditSubject(approval),
             approved ? 'allow' : 'deny', 'user', approvalAuditRule(approval), approvalAuditDetail(approval));
-        // 用户裁定的唯一学习点 = **三层结论分歧**（线性 / 语义 / 云端 AI 放行结论不一致）：
-        // 此时不一致的是模型之间，用户的允许 / 拒绝是在裁决「谁对谁错」，值得回流；
-        // 结论一致时（如写文件场景端侧与云端都转人工，用户允许只是执行预期行为）不学——
-        // 否则一次性授权会被学成永久放行。模型蒸馏路径不变（云端结论 / 语义结论随时可学）。
+        // 用户裁定的唯一学习点 = **三层结论分歧**（线性 / 语义 / 云端 AI 放行结论不一致）：此时不一致的是模型之间，
+        // 用户的允许 / 拒绝是在裁决「谁对谁错」，值得回流；结论一致时（如写文件场景端侧与云端都转人工，用户允许只是执行
+        // 预期行为）不学——否则一次性授权会被学成永久放行。模型蒸馏路径不变（云端结论 / 语义结论随时可学）。
         const classifier = deps.localClassifier ? deps.localClassifier() : null;
         // 开关关闭时不回流：个性化学习是显式开启的能力，默认关（2026-11 作者口径）。
         if (approval.kind === 'command' && deps.config().localClassifierPersonalize === true && classifier) {

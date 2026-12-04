@@ -1,23 +1,19 @@
 // ai-transcript-blocks.ts：一轮对话的块级渲染（轮次外壳 + 压缩摘要卡）。
 //
-// 2026-12-03 架构评估提交 6（原 ai-panel.js:3522-3640 + 4172-4211 + 4391-4564，约 333 行）。
+// 架构评估提交 6（原 ai-panel.js:3522-3640 + 4172-4211 + 4391-4564，约 333 行）。
 //
 // 「块」指的是比单条消息大的单位：**一轮**（user + 过程折叠 + 最终回答 + 改动汇总卡）
 // 与**压缩摘要卡**（常驻消息流顶部）。单条消息的渲染仍在 ai-message-render.ts。
 //
-// 边界（为什么 renderProcessThinking 没搬）：它依赖 renderThinkBody →
-// enhanceAICodeBlocks / resolveAIImages 整链（图片解析、代码高亮、文件引用增强），
-// 那是「消息内容增强」域，不是「块」域。搬块的时候把整条链一起拖进来只会让模块失焦，
+// 边界（为什么 renderProcessThinking 没搬）：它依赖 renderThinkBody → enhanceAICodeBlocks / resolveAIImages 整链
+// （图片解析、代码高亮、文件引用增强），那是「消息内容增强」域，不是「块」域。搬块的时候把整条链一起拖进来只会让模块失焦，
 // 所以它留在宿主、经 deps 注入。
 //
 // 四条语义（改动按行为变化评审）：
-//   ① 折叠头**一轮只出一个**（落在第一个真正渲染出来的 items 段上），续段只出无头 body；
-//      段号不进 key——否则一轮会被切成好几个开关；
+//   ① 折叠头**一轮只出一个**（落在第一个真正渲染出来的 items 段上），续段只出无头 body；段号不进 key——否则一轮会被切成好几个开关；
 //   ② 轮次结束后丢弃「处理中点过折叠条」的记忆，回到完成后的默认值；
-//   ③ 折叠开合要**锚定**：量锚点在视口的位置，开合后把滚动位置补偿回去（否则正在看的那行被顶走）；
-//      量不到布局（后台宿主 display:none）就跳过，不许乱跳；
-//   ④ 已答的提问卡**不切段**（切段会把一条折叠流劈成「body｜卡｜body」，展开时过程被打断，
-//      2026-11-19 作者裁定）；只有插话（steer）切段——它是用户说过的话，不能被过程折叠藏起来。
+//   ③ 折叠开合要**锚定**：量锚点在视口的位置，开合后把滚动位置补偿回去（否则正在看的那行被顶走）；量不到布局（后台宿主 display:none）就跳过，不许乱跳；
+//   ④ 已答的提问卡**不切段**（切段会把一条折叠流劈成「body｜卡｜body」，展开时过程被打断，作者裁定）；只有插话（steer）切段——它是用户说过的话，不能被过程折叠藏起来。
 import {aiFormatDuration} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {turnDurationMs} from '../panel/pure-imports.ts';
@@ -157,9 +153,8 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         const duration = turnRunning && live
             ? Math.max(0, Date.now() - (Number(live.startedAt) || turnStartMs(group)))
             : turnDurationMs(group, finalItem, false);
-        // 已答（含超时/跳过/取消）提问卡不再切段，直接留在过程流里按时间序渲染：
-        // 切段会把一条折叠流劈成「body｜卡｜body」，展开时过程被打断（2026-11-19 作者裁定）。
-        // 卡片随过程一起开合、默认收起——宁可点开看问答，也不要长轮次一直铺开。
+        // 已答（含超时/跳过/取消）提问卡不再切段，直接留在过程流里按时间序渲染：切段会把一条折叠流劈成「body｜卡｜body」，
+        // 展开时过程被打断（作者裁定）。卡片随过程一起开合、默认收起——宁可点开看问答，也不要长轮次一直铺开。
         // 只剩插话（steer）切段：它是用户说过的话，整条渲染在折叠区外，不能被过程折叠藏起来。
         // **折叠状态与折叠头仍是轮级唯一的**，续段只出无头 body 容器。
         const segments: Array<{items?: ItemLike[]; steer?: ItemLike}> = [];
@@ -181,7 +176,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         if (!segments.length) segments.push({items: []});
         // 注入卡（计时器到点 / 定时任务 / 会话投递）本身就是本轮轮首 user 消息，直接渲染全宽卡。
         // 不要再做「整轮外壳 + 过程开关」：外壳会把用户自己的消息一起折叠，且与内部过程条
-        // 形成两级折叠（2026-11-16 实测后回滚，方案见 docs/finished-plans/turn-fold-redesign.md）。
+        // 形成两级折叠（实测后回滚，方案见 docs/finished-plans/turn-fold-redesign.md）。
         if (group.user) deps.blocks.message(group.user, group.startIndex, session, host, turnOptions);
         // 完成后默认收起；但最终回答没有正文时（如工具轮收尾、以工具调用结束），
         // 过程行是唯一信息载体，默认展开以免「全部折叠」看起来没有任何输出。

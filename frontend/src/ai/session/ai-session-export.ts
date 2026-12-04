@@ -1,6 +1,6 @@
 // ai-session-export.ts：手动导出会话为 Markdown（保存对话框 → 归档全量读回 → 文档构建）。
 //
-// 2026-12-03 从 ai-panel.js:11222-11343 整体迁出（三段声明体 118 行）。
+// 从 ai-panel.js:11222-11343 整体迁出（三段声明体 118 行）。
 // 与自动对话日志（ai-session-disk.ts 的 buildConversationLogMarkdown）是两套语义，不要合并：
 // 自动日志按轮追加、有归档截断与图片落盘规则；手动导出是一次性文档，含变更记录与归档全文。
 //

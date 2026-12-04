@@ -86,7 +86,7 @@ export function normalizeMessageAttachments(raw: unknown): InlineEditItem[] {
 
 // 保存载荷：与输入区 submitText 的口径逐条对齐——
 // 引用 chip 拼回正文前缀（不进 <attachments>），媒体/文本分组走 ai-quote.js 的
-// groupAttachmentsForTurn（三条发送路径共用，2026-11-27 收口）。
+// groupAttachmentsForTurn（三条发送路径共用）。
 /** items text 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） text 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） 返回含 value 与引用分组字段（ai-quote 组装，unchecked 侧） */
 export function inlineEditPayload(items: ReadonlyArray<unknown> | null | undefined, text: unknown): { value: string; images: any[]; videos: any[]; texts: any[]; } {
     const list = (Array.isArray(items) ? items : []).filter((item) => item && typeof item === 'object');

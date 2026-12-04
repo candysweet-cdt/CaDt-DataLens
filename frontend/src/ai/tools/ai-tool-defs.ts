@@ -1,7 +1,7 @@
 // ai-tool-defs.js：AI 工具的单一声明处——定义表（AI_TOOL_DEFS）、权限档清单（toolsForScope）、
 // 工具目录数据（AI_TOOL_CATALOG / AI_TOOL_GROUPS）与 <tool_catalog> 渲染（toolCatalogText）。
 // 定义表逐字搬移自 ai-panel.js（docs/unfinished-plans/structure-cleanup.md 阶段 3）；
-// 目录数据 2026-11-15 迁入并统一为单一来源（作者规则：新增工具必须同步写进目录，漏了测试会红）。
+// 目录数据迁入并统一为单一来源（作者规则：新增工具必须同步写进目录，漏了测试会红）。
 // 新增工具的完整接线清单见 AGENTS.md「AI 工具增删改」；漏接线的守卫是
 // frontend/test/ai/ai-tool-wiring.test.mjs（目录 ↔ 档位下发 ↔ executeTool 分支 ↔ 工具卡元数据 ↔ 图标注册）。
 // appControlOn（设置 → AI → 权限 → AI 工具权限开关）与 mcpToolDefs（ai-mcp.js 缓存快照）经 ctx 注入。
@@ -1024,7 +1024,7 @@ export const AI_TOOL_DEFS = {
             required: ['action'],
         },
     },
-    // 桌面控制的「控制模式」声明（2026-11-22 用户重设计）：进出都不审批，只是把会话
+    // 桌面控制的「控制模式」声明（用户重设计）：进出都不审批，只是把会话
     // 明确切到「正在控制用户电脑」的状态——进入后白名单桌面工具（mcp__windows__*）才
     // 全量注入工具表，面板顶部同时挂跑马灯；退出即移除，跑马灯同步消失。
     // 前置：用户在权限面板开启桌面控制（或经 app_control 申请批准）。未启用时工具不下发。
@@ -1281,7 +1281,7 @@ export function buildSpawnAgentDef(choices: any, defaultRounds: any) {
     const base = AI_TOOL_DEFS.spawn_agent;
     const rounds = Math.round(Number(defaultRounds));
     // 静态基线里写的是「default 200」，有设置值时替换掉——模型只信这段文字，不能让它看到旧默认。
-    // 2026-11-30：描述改英文后锚点同步改为 default 200（原先匹配中文「默认 200」，改语言会让替换静默失效）。
+    // 描述改英文后锚点同步改为 default 200（原先匹配中文「默认 200」，改语言会让替换静默失效）。
     const withRounds = (desc: any) => (Number.isFinite(rounds) && rounds > 0)
         ? desc.replace('default 200', 'default ' + rounds)
         : desc;
@@ -1313,7 +1313,7 @@ export function buildSpawnAgentDef(choices: any, defaultRounds: any) {
 // 与 AI_TOOL_DEFS 按 name 一一对应，key 顺序即各组内的展示顺序；同组内文案相同的相邻条目
 // 渲染时合并成一行「name1 / name2：文案」。独立成表而不是内联进 def：def 对象会被原样发给
 // API（toolsForScope 与 ai-subagents 的 subToolsForCapabilities 都是直接 push def），内联字段会漏进
-// 请求载荷。作者规则（2026-11-15）：新增工具必须同步写进目录，漏了 ai-tool-defs.test.mjs 会红。
+// 请求载荷。作者规则：新增工具必须同步写进目录，漏了 ai-tool-defs.test.mjs 会红。
 export const AI_TOOL_CATALOG = {
     list_dir: {group: 'read', blurb: 'List directory entries and file sizes; depth 2-8 recurses into a tree'},
     read_file: {group: 'read', blurb: 'Read file text (optionally a line range); always read before editing'},
@@ -1593,7 +1593,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         }
         // 桌面控制（Computer Use）：
         //   · 入口 windows_control_mode —— 只要桌面 server 已安装就下发（**不看会话是否启用**）。
-        //     2026-11-22 实测：不下发时模型既从 MCP notes 知道有这能力、又在工具表里找不到，
+        //     实测：不下发时模型既从 MCP notes 知道有这能力、又在工具表里找不到，
         //     于是改用 run_command 跑 PowerShell SendKeys 绕过去——既没有跑马灯提示，也绕开了授权。
         //     给入口后 enter 会明确回「未启用 → 用 app_control 的 request_desktop_control 申请」。
         //   · 白名单桌面工具（mcp__windows__*）—— 仍只在「已启用 + 已进入控制模式」时注入，

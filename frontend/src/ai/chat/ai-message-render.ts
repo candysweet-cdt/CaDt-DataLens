@@ -50,7 +50,7 @@ type AIMessageRenderDeps = {
 };
 
 // 纯文本附件占位：startSessionTurn 在「只有附件、没有输入」时用它保证 API 收到非空 content，
-// 但它是发给模型的提示，不该在用户气泡里显示（用户 2026-11-27 反馈：消息显示成这句占位）。
+// 但它是发给模型的提示，不该在用户气泡里显示（用户反馈：消息显示成这句占位）。
 export const AI_ATTACH_PLACEHOLDER = '（已附加引用/文件，见 <attachments>）';
 
 /**

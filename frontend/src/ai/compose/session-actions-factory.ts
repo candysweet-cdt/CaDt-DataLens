@@ -8,15 +8,14 @@
 //
 // 三条分工（改动前先读）：
 //   ① 本文件只做**装配**：函数体仍在 `session/*.ts`（及主文件的 hoisted 声明），一行逻辑都没搬。
-//   ② 端口按「借来做什么」分组，不按键平铺——平铺 70 个键与「继续在主文件里逐键写死」没有区别，
-//      只是换了个文件写。每组都有名字，键数按顶层组算（deps-shape 的口径）。
-//   ③ 宿主状态（`config` / `lastBuildAnchor` / 会话列表）一律 getter/setter：工厂里**不留副本**。
-//      `ai-session-insight` 的跨会话统计要在「存锚点 → 无锚点组装 → finally 还原」之间来回读写，
-//      工厂若缓存了锚点，用户上下文环会永久掉到字符口径（见该模块 estimateOtherSessionTokens）。
+//   ② 端口按「借来做什么」分组，不按键平铺——平铺 70 个键与「继续在主文件里逐键写死」没有区别，只是换了个文件写。
+//      每组都有名字，键数按顶层组算（deps-shape 的口径）。
+//   ③ 宿主状态（`config` / `lastBuildAnchor` / 会话列表）一律 getter/setter：工厂里**不留副本**。`ai-session-insight` 的
+//      跨会话统计要在「存锚点 → 无锚点组装 → finally 还原」之间来回读写，工厂若缓存了锚点，用户上下文环会永久掉到字符口径
+//      （见该模块 estimateOtherSessionTokens）。
 //
-// 派生在工厂里的四个窄口（不是状态，是同一口径只写一次）：
-//   modelRefOf（三处装配同款）/ writeTitle（两处同款）/ existingGroupsOf（同工作区既有分组）
-//   / usageSnapshot 与 appVersion（原主文件里逐字复制了两份的 backend 能力探测）。
+// 派生在工厂里的四个窄口（不是状态，是同一口径只写一次）：modelRefOf（三处装配同款）/ writeTitle（两处同款）/
+// existingGroupsOf（同工作区既有分组）/ usageSnapshot 与 appVersion（原主文件里逐字复制了两份的 backend 能力探测）。
 import {createAISessionExport} from '../session/ai-session-export.ts';
 import {createAISessionDiagnostics} from '../session/ai-session-diagnostics.ts';
 import {createAISessionInsight} from '../session/ai-session-insight.ts';

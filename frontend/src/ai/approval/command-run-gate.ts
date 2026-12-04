@@ -1,19 +1,18 @@
 // command-run-gate.ts：命令审批判定链（run_command / terminal 的执行前闸门）。
 //
-// 2026-12-03 架构评估提交 3（原 ai-panel.js:5883-6084，202 行）。这段是**安全路径**：
-// 它决定一条命令是直接执行、还是必须弹审批卡、还是被项目规则直接拒绝。
+// 架构评估提交 3（原 ai-panel.js:5883-6084，202 行）。这段是**安全路径**：它决定一条命令是直接执行、
+// 还是必须弹审批卡、还是被项目规则直接拒绝。
 //
 // 三层顺序不可调换（改顺序等于改安全语义）：
-//   ① 静态判定（`decidePermission`，纯函数）：项目规则 deny 一票否决 → 只读 / 会话规则 /
-//      命令族 / Git 快捷豁免 → 否则 classify；
-//   ② 端侧分类器（离线）：**脚本档只拦不放**——PowerShell 安全样本极少、别名追不全，
-//      端侧判「安全」不能作为放行依据（放行只由 AI 分类器做，它读得懂别名）；
+//   ① 静态判定（`decidePermission`，纯函数）：项目规则 deny 一票否决 → 只读 / 会话规则 / 命令族 / Git 快捷豁免 → 否则 classify；
+//   ② 端侧分类器（离线）：**脚本档只拦不放**——PowerShell 安全样本极少、别名追不全，端侧判「安全」不能作为放行依据
+//      （放行只由 AI 分类器做，它读得懂别名）；
 //   ③ 远程 AI 分类器 / 转人工（fail-closed：远程未启用就直接转人工）。
 //
 // 环境变量泄漏（引用 env_list 里存过的变量名）并入 dangerous 通道，端侧与 AI 分类器均无权放行。
 //
-// 判定全部用 ai/security 的纯函数（可穷举测试），本模块只负责编排与副作用：
-// 通知胶囊、审计日志、审批卡、结果落盘。所以本文件的测试用**真**判定链、只桩副作用。
+// 判定全部用 ai/security 的纯函数（可穷举测试），本模块只负责编排与副作用：通知胶囊、审计日志、审批卡、结果落盘。
+// 所以本文件的测试用**真**判定链、只桩副作用。
 import {
     analyzeDangerousCommand,
     analyzeEnvValueExposure,
@@ -68,16 +67,15 @@ export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
         const note = (text: string) => deps.note(session && session.id, text);
         const scope = deps.scopeOf(session);
         const rules = await deps.ensureProjectRules();
-        // 显式 shell（pwsh / powershell / cmd）：命令是那个 shell 的脚本，argv 级分析看不见内容。
-        // 与「解释器 + 内联代码」同口径：只读判定作废、不套会话与命令族授权、不走 Git 快捷豁免，
-        // 否则等于用一个新参数换来更松的审批。危险与否先由脚本特征表判（命中即单次确认），
-        // 没命中才交分类器——且端侧分类器对脚本档只拦不放（见下方 classify 分支）。
+        // 显式 shell（pwsh / powershell / cmd）：命令是那个 shell 的脚本，argv 级分析看不见内容。与「解释器 + 内联代码」
+        // 同口径：只读判定作废、不套会话与命令族授权、不走 Git 快捷豁免，否则等于用一个新参数换来更松的审批。
+        // 危险与否先由脚本特征表判（命中即单次确认），没命中才交分类器——且端侧分类器对脚本档只拦不放（见下方 classify 分支）。
         const shellPolicy = shellScriptPolicy(shell, command);
         const readOnly = !shellPolicy.script && analyzeReadOnlyCommand(command).readOnly;
         const dangerBase = shellPolicy.script
             ? (shellPolicy.danger || {dangerous: false, ruleId: '', label: ''})
             : analyzeDangerousCommand(command);
-        // 作者拍板（2026-11-16）：命令引用 env_list 存储的变量名或整表 dump 环境变量时
+        // 作者拍板：命令引用 env_list 存储的变量名或整表 dump 环境变量时
         // 强制人工审批——并入 dangerous 通道，decidePermission 在会话/项目授权与分类器
         // 之前直接 ask singleUse，端侧与 AI 分类器均无权放行；没存在软件里的变量走正常流程。
         // 脚本档同样适用（规则本身已覆盖 $env:NAME / Env: NAME 写法）：脚本里 echo 密钥一样要拦。

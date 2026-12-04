@@ -1,6 +1,6 @@
 // ai-group-member-tools.ts：群聊成员的**只读**工具执行体。
 //
-// 2026-12-03 架构评估第二阶段切口（原 ai-panel.js:14627-14756，130 行）。
+// 架构评估第二阶段切口（原 ai-panel.js:14627-14756，130 行）。
 //
 // 为什么先做它：成员工具是「另一个执行上下文」——群聊成员不是主代理，没有审批链、
 // 没有写工具，只有四个只读工具，且**一律限制在群工作区内**。这套规则原来埋在面板里，
@@ -23,7 +23,7 @@ export type AIGroupMemberToolsDeps = {
     /**
      * 应用数据目录的准入判定（返回 {verdict}）。群成员一律按只读档且**没有审批通道**，
      * 敏感路径确定性拒绝——否则群工作区若是用户主目录，成员模型能绕过主会话的档位闸
-     * 直接读到 ai-config.json（2026-11-30 审查发现）。
+     * 直接读到 ai-config.json（审查发现）。
      */
     appDataAccessVerdict: (kind: string, path: string, appDir: string, scope: string, opts: any) => {verdict: string};
     /** 应用数据目录（惰性）。 */

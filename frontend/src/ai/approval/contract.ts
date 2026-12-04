@@ -1,17 +1,14 @@
 // contract.ts：审批域的契约层——纯类型与常量，**零运行时依赖**。
 //
-// 这一层的存在理由，取自四个开源项目的共同做法（codex / deepseek-harness / opencode / ZCode）：
-// 模块先声明「我是谁、我要什么、我给什么」，实现再去依附它。ZCode 的 session-control 包
-// 把 contract 单独成目录（含 CONTRACT.md 与 contract.test.ts），deepseek 则把每个能力
-// （标题 / 持久化 / 投影）切成独立包，各有自己的契约。
+// 这一层的存在理由，取自四个开源项目的共同做法（codex / deepseek-harness / opencode / ZCode）：模块先声明
+// 「我是谁、我要什么、我给什么」，实现再去依附它。ZCode 的 session-control 包把 contract 单独成目录
+// （含 CONTRACT.md 与 contract.test.ts），deepseek 则把每个能力（标题 / 持久化 / 投影）切成独立包，各有自己的契约。
 //
-// 我们原来的做法是反的：ai-panel 用 deps 对象把二十几个 getter 喂给模块，
-// 模块因此永远依赖于宿主。这里的 contract 是倒过来的一头——
-// **审批域自己定义它需要什么，宿主去实现 `ApprovalHost`**。
+// 我们原来的做法是反的：ai-panel 用 deps 对象把二十几个 getter 喂给模块，模块因此永远依赖于宿主。
+// 这里的 contract 是倒过来的一头——**审批域自己定义它需要什么，宿主去实现 `ApprovalHost`**。
 //
-// 纪律（由 boundaries.test.mjs 强制）：
-//   · 本文件不得 import 任何实现模块，不得出现 document / window / localStorage；
-//   · 类型若要新增字段，先问它属于「契约」还是「某个实现的细节」。
+// 纪律（由 boundaries.test.mjs 强制）：本文件不得 import 任何实现模块，不得出现 document / window / localStorage；
+// 类型若要新增字段，先问它属于「契约」还是「某个实现的细节」。
 
 /** 审批种类。与 normalizeApproval 的 kind 归一保持一致。 */
 export type ApprovalKind = 'command' | 'read' | 'write' | 'delete' | 'action' | 'worktree' | 'orchestration';

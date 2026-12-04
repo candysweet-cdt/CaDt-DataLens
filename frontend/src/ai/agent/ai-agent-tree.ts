@@ -96,8 +96,7 @@ export function buildAgentTree(agents: unknown): AgentTreeNode[] {
 // 展开成显示行序（深度优先）。isCollapsed(key) 返回真且该节点有子级时不展开后代。
 // 行：{agent, level, key, guides, isLast, childCount, descendantCount, collapsed}
 //   key    —— 折叠态标识（与 isCollapsed 入参同一口径）
-//   guides —— 祖先列的「是否还有后续兄弟」布尔数组（长度 = level - 1，根层为空）；
-//             渲染树形连线时，guides[i] 为真表示第 i 列竖线要贯穿到下一行。
+//   guides —— 祖先列的「是否还有后续兄弟」布尔数组（长度 = level - 1，根层为空）；渲染树形连线时，guides[i] 为真表示第 i 列竖线要贯穿到下一行。
 //   isLast —— 本节点是否为父的最后一个孩子；决定自己那列竖线是止于本行中心还是贯穿。
 // 只描述结构、不含 DOM/CSS，团队协作视图据此画连线（层级封顶由视图侧处理）。
 export function flattenAgentTree(roots: unknown, isCollapsed?: unknown): AgentTreeRow[] {

@@ -133,7 +133,7 @@ function usageErrorSnippet(body: any) {
 // 沙箱脚本（prelude + 消息处理）。网络原语必须从**实例与原型链两层摘除**：
 // WebIDL 把 fetch/XHR 等定义在 DedicatedWorkerGlobalScope.prototype 上，只写
 // `self[name] = undefined` 是在 globalThis 建 own property 遮蔽，恶意脚本经
-// `Object.getPrototypeOf(self).fetch` 能拿回原生函数（2026-11-19 审查在 Chromium
+// `Object.getPrototypeOf(self).fetch` 能拿回原生函数（审查在 Chromium
 // 实测复现）。原型属性是 configurable 的，delete 生效；被摘引用不保留，用户代码
 // 无法还原。prelude 先于消息处理运行，用户代码拿不到未摘除的窗口期。
 // 返回值是字符串方便测试断言禁用表；实际由 Blob URL 加载。
@@ -243,7 +243,7 @@ export function usageTone(item: any) {
 
 // 单条目的展示文案（余额行主句 + 弹层行共用）。
 // 百分比条目（unit === '%'）一律显示「已用 X%」——remaining 是原始额度数（token 数），
-// 不能套 % 单位（2026-11-19 修复「112911.76%」）。
+// 不能套 % 单位（修复「112911.76%」）。
 export function usageItemText(item: any) {
     if (!item) return '';
     if (item.isValid === false) return item.invalidMessage || '已失效';
@@ -314,7 +314,7 @@ export function usageHeadlineParts(snapshot: any, now: any = Date.now()) {
     return {segments};
 }
 
-// ── 显示规范 v1（2026-11-20 定稿，全文见 docs/finished-plans/ai-quota-display.md §11）──
+// ── 显示规范 v1（全文见 docs/finished-plans/ai-quota-display.md §11）──
 // 账号卡外显与选择器分组头的唯一口径：币种只留符号（¥48.47，不写 CNY/USD）；
 // 窗口短名 5 小时→5h / 每周→7d / 每月→30d；百分比最多 1 位小数；倒计时 ⏱ + 两单位；
 // 段间「 · 」；只有数值上色，按剩余比例 ≤0 红 / <20% 橙 / 其余绿，币种数值不上色。

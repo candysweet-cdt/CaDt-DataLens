@@ -8,13 +8,11 @@
 // B3 起再按域逐步下沉。判据是「一次只动一个变量」——先证明装配搬家不失真。
 //
 // 三条与宿主约定（写在这里免得下次当成 bug「修」掉）：
-//   ① 端口里传的多数是**宿主函数引用**（`flash` / `renderTurn`…）与**宿主对象**（`el` /
-//      `settings` / 几个 Map）。它们都是 `const`，引用稳定；内容变化时读到的就是最新值。
-//      唯一例外是 `scrollLastTop`（`let`）——它走 getter/setter，不在工厂里存副本。
-//   ② 所有依赖仍是**惰性箭头**：原实现里很多依赖指向「本模块之后才构造」的别名
-//      （`renderMessage` / `composerMod` 一族），提前求值会撞 TDZ。
-//   ③ 工厂内部不 import 其他 compose 工厂（`compose-boundary.test.mjs` ①）；
-//      需要别的域能力时由主文件经第二实参 `cross` 传入。
+//   ① 端口里传的多数是**宿主函数引用**（`flash` / `renderTurn`…）与**宿主对象**（`el` / `settings` / 几个 Map）。它们都是
+//      `const`，引用稳定；内容变化时读到的就是最新值。唯一例外是 `scrollLastTop`（`let`）——它走 getter/setter，不在工厂里存副本。
+//   ② 所有依赖仍是**惰性箭头**：原实现里很多依赖指向「本模块之后才构造」的别名（`renderMessage` / `composerMod` 一族），
+//      提前求值会撞 TDZ。
+//   ③ 工厂内部不 import 其他 compose 工厂（`compose-boundary.test.mjs` ①）；需要别的域能力时由主文件经第二实参 `cross` 传入。
 import {createAITodos} from '../chat/ai-todos.ts';
 import {createAIChangesUI} from '../chat/ai-changes-ui.ts';
 import {createAIReminders} from '../chat/ai-reminders.ts';
@@ -762,11 +760,9 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         ports.stats.renderQuotaPill();
     }
 
-    // 上下文弹层渲染：
-    // 打开瞬间先用「当前会话」的缓存同步画一帧（paintCtxPop），消除异步 assemble 期间
-    // 复用同一个弹层 DOM 而残留的上一个会话数据——这正是切会话后点开「先闪几帧旧信息、
-    // 再一闪刷成当前会话」的根因。随后异步精修系统提示词，再画一帧精确值；两帧之间用
-    // seq + 会话 id 双重校验，防止异步返回时弹层已关 / 已切到别的会话导致串台。
+    // 上下文弹层渲染：打开瞬间先用「当前会话」的缓存同步画一帧（paintCtxPop），消除异步 assemble 期间复用同一个弹层 DOM
+    // 而残留的上一个会话数据——这正是切会话后点开「先闪几帧旧信息、再一闪刷成当前会话」的根因。随后异步精修系统提示词，
+    // 再画一帧精确值；两帧之间用 seq + 会话 id 双重校验，防止异步返回时弹层已关 / 已切到别的会话导致串台。
     async function renderCtxPopover(refreshSystem?: boolean): Promise<void> {
         const seq = nextCtxPopGeneration();
         const session = ports.currentSession();

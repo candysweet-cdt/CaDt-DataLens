@@ -1,11 +1,10 @@
 // permission-lifecycle.ts：模块级审批生命周期钩子的回填点（S0-6 自 ai-panel.js 迁出）。
 //
-// 所有审批最终汇入 registerPendingApproval（在 createAIPanel 闭包内），面板创建时把
-// runLifecycle 装进这里，PermissionRequest 事件在审批卡出现前**阻塞**执行。
-// 未注入（mock / 旧宿主 / 单测）时是 no-op，零影响。
+// 所有审批最终汇入 registerPendingApproval（在 createAIPanel 闭包内），面板创建时把 runLifecycle 装进这里，
+// PermissionRequest 事件在审批卡出现前**阻塞**执行。未注入（mock / 旧宿主 / 单测）时是 no-op，零影响。
 //
-// 为什么放在审批域：它是「审批发生前要不要先跑工作区钩子」这一策略的宿主侧插座，
-// 和 remember-plan 同属审批的决策链；留在 ai-panel 顶层会让这条链在文件头就断开。
+// 为什么放在审批域：它是「审批发生前要不要先跑工作区钩子」这一策略的宿主侧插座，和 remember-plan 同属审批的决策链；
+// 留在 ai-panel 顶层会让这条链在文件头就断开。
 //
 // 状态边界（arch-policy R7）：模块只持有注入的函数引用，不碰 DOM、不碰会话。
 

@@ -1,18 +1,17 @@
 // ai-inline-edit-controller.ts：用户消息的原地编辑（正文 + 图片/视频/文件/引用附件就地增删）。
 //
-// 2026-12-03 架构评估提交 5（原 ai-panel.js:11336-11699，约 364 行）。
+// 架构评估提交 5（原 ai-panel.js:11336-11699，约 364 行）。
 // 数据层早就拆好了（ai-inline-edit.ts 的归一/快照纯函数、ai-inline-edit-state.ts 的编辑态），
 // 这次搬的是**交互与保存流程**——它一直是面板里最长的一段「读 DOM → 改数据 → 起轮」。
 //
 // 五条语义（都是踩过的坑，改动按行为变化评审）：
-//   ① **按 _mid 定位，不按 index**：整面重绘 / 磁盘重读会换掉消息序列，index 会指到别的消息上。
-//      恢复与保存都用 mid 现算下标，找不到就放弃（宁可让用户重选，也不能截断错位置）；
-//   ② **进编辑与保存都过同一个起轮闸门**（canStartTurn）：改造前保存只判「归档 + 忙」，
-//      漏了 _loadError，用户先被问「将丢弃 N 条」才被告知发不出去；
+//   ① **按 _mid 定位，不按 index**：整面重绘 / 磁盘重读会换掉消息序列，index 会指到别的消息上。恢复与保存都用 mid 现算下标，
+//      找不到就放弃（宁可让用户重选，也不能截断错位置）；
+//   ② **进编辑与保存都过同一个起轮闸门**（canStartTurn）：改造前保存只判「归档 + 忙」，漏了 _loadError，用户先被问
+//      「将丢弃 N 条」才被告知发不出去；
 //   ③ **注入类消息不可编辑**：截断重发会把系统注记 / 信箱通知 / 插话 / 应用消息的语义一起砍掉；
-//   ④ 起轮成功后的编辑态收口要处理**「重绘恢复出的副本」**：startSessionTurn 内部的
-//      renderMessages 会快照并恢复编辑态，inlineEdit 已换成新对象，按对象身份比对恒失配，
-//      编辑框会挂在流式回复上不退——所以按「同会话同位置」命中即走统一收口；
+//   ④ 起轮成功后的编辑态收口要处理**「重绘恢复出的副本」**：startSessionTurn 内部的 renderMessages 会快照并恢复编辑态，
+//      inlineEdit 已换成新对象，按对象身份比对恒失配，编辑框会挂在流式回复上不退——所以按「同会话同位置」命中即走统一收口；
 //   ⑤ 起轮失败时编辑态**原样保留**（busy 复位、按钮复原），改完还能再试。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {AI_QUOTE_KIND, quoteChipLabel, quoteFullDoc, splitQuotePrefix} from './ai-quote.ts';
@@ -448,12 +447,10 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
             attachments: {images: payload.images, videos: payload.videos, texts: payload.texts},
         });
         if (result && result.ok) {
-            // 起轮成功：编辑态作废。不能只按对象身份清——startSessionTurn 内部的
-            // renderMessages 会把编辑态快照并在重画后的新消息节点上原样恢复
-            // （防异步重读丢内容的机制），inlineEdit 已换成恢复出的新对象，身份
-            // 比对恒失配，编辑框就会挂在流式回复上不退。恢复出的态与原态同会话
-            // 同位置（截断重发后新消息恰好落回原 index），命中即走 endInlineEdit
-            // 统一收口：摘 .editing 类 + 整面重画还原正文（.ai-edit 不靠类显隐）。
+            // 起轮成功：编辑态作废。不能只按对象身份清——startSessionTurn 内部的 renderMessages 会把编辑态快照并在重画后的
+            // 新消息节点上原样恢复（防异步重读丢内容的机制），inlineEdit 已换成恢复出的新对象，身份比对恒失配，编辑框就会挂在
+            // 流式回复上不退。恢复出的态与原态同会话同位置（截断重发后新消息恰好落回原 index），命中即走 endInlineEdit 统一收口：
+            // 摘 .editing 类 + 整面重画还原正文（.ai-edit 不靠类显隐）。
             if (inlineEditOf() && inlineEditOf().sessionId === state.sessionId && inlineEditOf().index === state.index) {
                 endInlineEdit();
             } else if (inlineEditOf() === state) {

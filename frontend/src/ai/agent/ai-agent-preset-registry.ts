@@ -1,13 +1,10 @@
 // ai-agent-preset-registry.js：Agent Preset 运行时注册表 + 宿主内置 preset（§4 / §10.4）。
 //
-// 注册表是唯一的运行时入口：插件经 cadt.registerAgentPreset 声明业务角色（写作插件的
-// drafting / review 等），宿主内置三个 preset 承载旧派单参数的语义（§10.4）。归一化统一走
-// normalizeAgentPreset（§4.4：不另立第二套 preset 归一化）；本模块只做注册、查找、按 owner
-// 撤销与能力确认记录（§6.3）。跨域消费经组合根接线：shell/plugins.js 经 initPluginRuntime
+// 注册表是唯一的运行时入口：插件经 cadt.registerAgentPreset 声明业务角色（写作插件的 drafting / review 等），宿主内置
+// 三个 preset 承载旧派单参数的语义（§10.4）。归一化统一走 normalizeAgentPreset（§4.4：不另立第二套 preset 归一化）；
+// 本模块只做注册、查找、按 owner 撤销与能力确认记录（§6.3）。跨域消费经组合根接线：shell/plugins.js 经 initPluginRuntime
 // 的 host 钩子拿注册函数（shell 不直接 import ai/ 域），ai/ 域内部直接 import 本模块。
-//
-// 注意（§10.4）：未传 preset 参数时用 host.default——这不是兼容层，默认 preset 是新模型的
-// 第一等公民，只是其能力面恰好等于现状默认派单。
+// 注意（§10.4）：未传 preset 参数时用 host.default——这不是兼容层，默认 preset 是新模型的第一等公民，只是其能力面恰好等于现状默认派单。
 
 import {normalizeAgentPreset, PRESET_NAME_MAX} from './ai-agent-preset.ts';
 import {AI_TOOL_DEFS} from '../tools/ai-tool-defs.ts';

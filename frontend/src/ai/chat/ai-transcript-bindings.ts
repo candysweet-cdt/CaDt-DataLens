@@ -1,18 +1,17 @@
 // ai-transcript-bindings.ts：消息区（el.messages）的事件绑定。
 //
-// 2026-12-03 架构评估提交 9 第一步（原 ai-panel.js:12152-12238，86 行）。
+// 架构评估提交 9 第一步（原 ai-panel.js:12152-12238，86 行）。
 //
-// 为什么先拆这一段：它是 bindPanelInteractions 里**最重**的一组监听（8 个事件 + 一个
-// ResizeObserver + 一个 MutationObserver），而且只服务一个节点。留在宿主里意味着
-// 「谁拥有消息区」永远说不清；搬出来后面板只剩一句 `bindTranscriptInteractions(el.messages, …)`。
+// 为什么先拆这一段：它是 bindPanelInteractions 里**最重**的一组监听（8 个事件 + 一个 ResizeObserver + 一个 MutationObserver），
+// 而且只服务一个节点。留在宿主里意味着「谁拥有消息区」永远说不清；搬出来后面板只剩一句 `bindTranscriptInteractions(el.messages, …)`。
 //
 // 三条事故级语义（都是这里独有的）：
-//   ① 贴底跟随只在「用户手势里的上滚」时解除：任务清单 / 审批卡出现会让消息区变矮，
-//      overlay 收起又会把 scrollTop 钳小——这些都不是用户在滚，照旧判上翻就再也不跟随了；
-//   ② 非手势的「单发减小」要先观望再决定补不补底，否则补底立刻把 scrollTop 顶回去、
-//      连续减小的兜底永远攒不起来（无 wheel 环境上翻失效）；
-//   ③ 内容异步长高（工具卡展开 / 图片 onload / widget 出图）不产生 scroll 事件，必须靠
-//      ResizeObserver 补一次贴底，否则滚动条卡在半空、「定死」。
+//   ① 贴底跟随只在「用户手势里的上滚」时解除：任务清单 / 审批卡出现会让消息区变矮，overlay 收起又会把 scrollTop 钳小
+//      ——这些都不是用户在滚，照旧判上翻就再也不跟随了；
+//   ② 非手势的「单发减小」要先观望再决定补不补底，否则补底立刻把 scrollTop 顶回去、连续减小的兜底永远攒不起来
+//      （无 wheel 环境上翻失效）；
+//   ③ 内容异步长高（工具卡展开 / 图片 onload / widget 出图）不产生 scroll 事件，必须靠 ResizeObserver 补一次贴底，
+//      否则滚动条卡在半空、「定死」。
 import {nextStickState, shouldRefollowGrowth} from './ai-scroll-follow.ts';
 import {setStickBottom, smoothScrollActive, stickBottomOn} from './ai-scroll-runtime.ts';
 
@@ -69,11 +68,10 @@ function bindInto(host: HostLike, deps: AITranscriptBindingsDeps): void {
     host.addEventListener('scroll', () => {
         const top = host.scrollTop;
         const distance = host.scrollHeight - top - host.clientHeight;
-        // 判定收在 ai-scroll-follow.js：只有用户手势里的上滚才解除贴底。
-        // 任务清单 / 审批卡出现后底部留白变高（.ai-bottom-stack 是 overlay，消息区靠
-        // padding-bottom 让位），滚动条 thumb 被顶上去；overlay 收起 / 面板缩放还会把
-        // scrollTop 钳小。这些都不是用户在滚——照旧按「距底 > 80 或 scrollTop 变小」
-        // 判上翻就再也不跟随触底了。贴底态被挤离底部时这里直接补回去。
+        // 判定收在 ai-scroll-follow.js：只有用户手势里的上滚才解除贴底。任务清单 / 审批卡出现后底部留白变高
+        // （.ai-bottom-stack 是 overlay，消息区靠 padding-bottom 让位），滚动条 thumb 被顶上去；overlay 收起 / 面板缩放还会把
+        // scrollTop 钳小。这些都不是用户在滚——照旧按「距底 > 80 或 scrollTop 变小」判上翻就再也不跟随触底了。
+        // 贴底态被挤离底部时这里直接补回去。
         const shrunk = top < deps.getScrollLastTop() - 0.5;
         let byUser = deps.scrollGesture.active();
         // observing：非手势的单发减小——先观望再决定是不是补底，否则「补底」会立刻

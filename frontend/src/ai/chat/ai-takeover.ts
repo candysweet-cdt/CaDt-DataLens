@@ -171,7 +171,7 @@ type AIOrchestrationApprovalRecord = {
  * createAITakeover 的依赖。
  *
  * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
- * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
+ * deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
  * - 跨模块概念的字段用 S0 的横切类型（`el` → `AIDomRefs`、`flash` → `AIFlash`、
  *   `currentSession` → `SessionLike`）；
  * - 本模块只读一两个属性的对象（待审批表 / 系统接管宿主）写**最小结构接口**，
@@ -245,7 +245,7 @@ export type AITakeoverDeps = {
     /**
      * 透传位：宿主把整个面板 ctx 原样传进来，其中 14 个键**不属于本模块的契约**。
      *
-     * ## 为什么这一轮删不掉（2026-12-04 实测的三条约束）
+     * ## 为什么这一轮删不掉（实测的三条约束）
      * 兄弟模块需要的键其实是**可枚举的 8 个**：
      *   - 补丁卡（`ai-patch-card.ts`）：`notifyWaiting` / `openPath` / `persistSessions`
      *   - 提问卡（`ai-ask-cards.ts`）：`askCountdownText` / `decideEnvCreation` /
@@ -301,7 +301,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const currentScopeOf = ctx.currentScopeOf;
     const decideApproval = ctx.decideApproval;
     const pendingApprovals = ctx.pendingApprovals;
-    // 补丁卡只借「登记一条」这个写口，不拿整张审批表（2026-12-03 收编）：
+    // 补丁卡只借「登记一条」这个写口，不拿整张审批表（收编）：
     // 表是宿主审批通道（写 / 命令 / 动作 / worktree / 编排共用），本模块只用 .get 查一条。
     const registerPendingApproval = (key: any, entry: any) => { pendingApprovals.set(key, entry); };
     const currentPendingApprovalEntry = ctx.currentPendingApprovalEntry;
@@ -336,7 +336,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     // 8 个宿主动作（`AISiblingHostActions`）都写明了，未来兄弟加键时这两个目标先红。
     // 提问卡**原样收 ctx**（不 spread）：构造期 mock 用的是只有 `get` 陷阱的 Proxy，spread 会
     // 把整只 ctx 收成空对象，缺 draftOf 直接抛错。补丁卡原本就是 spread + 补登记口，保持不变。
-    // 审批登记口单独补：patch-card 不再持有审批表（2026-12-03 收编），只借这一个写口。
+    // 审批登记口单独补：patch-card 不再持有审批表（收编），只借这一个写口。
     const patchCards = createAIPatchCard(
         {...ctx, registerPending: registerPendingApproval} as unknown as Parameters<typeof createAIPatchCard>[0] & AISiblingHostActions,
         {updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args)},
@@ -504,7 +504,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             line.textContent = approval.command || '';
             body.appendChild(line);
             if (approval.classifyInfo && !(approval.danger || approval.singleUse)) {
-                // 结构化判定区（2026-11-14 提案）：端侧引擎行 + AI 复核行，取代拼接文案；
+                // 结构化判定区：端侧引擎行 + AI 复核行，取代拼接文案；
                 // 旧会话恢复的审批对象没有该字段，走下方 classifyNote 纯文本回退
                 body.appendChild(buildClassifyVerdict(approval.classifyInfo));
             } else {
@@ -599,7 +599,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             }
         } else if (approval.diff && approval.diff.length) {
             if (approval.outOfWorkspace) {
-                // 写审批的工作区外提示（2026-11-28 写工具放行越界路径）：diff 上方一句话
+                // 写审批的工作区外提示（写工具放行越界路径）：diff 上方一句话
                 // 说清批准范围——记住只对这一个文件生效，不像读授权那样记目录树。
                 const note = document.createElement('div');
                 note.className = 'ai-approval-more';
@@ -941,7 +941,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     }
 
     // 计划审批卡的可见性 = 「本会话空闲」+ 纯判定（判定本体在 ai-plan-approval.ts，
-    // 2026-12-02 依赖倒置 R1 抽出：回合执行器收尾也要用它，不该为此依赖整块接管域）。
+    // 依赖倒置 R1 抽出：回合执行器收尾也要用它，不该为此依赖整块接管域）。
     function planApprovalMessage(session: any) {
         if (!session || isSessionBusy(session.id)) return null;
         return pendingPlanOf(session);

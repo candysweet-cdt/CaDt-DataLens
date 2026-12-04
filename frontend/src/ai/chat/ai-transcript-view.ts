@@ -1,19 +1,17 @@
 // ai-transcript-view.ts：消息区的「绘制目标 + 全量重绘」。
 //
-// 2026-12-03 架构评估提交 7（原 ai-panel.js:3613-3859，207 行）。
+// 架构评估提交 7（原 ai-panel.js:3613-3859，207 行）。
 //
-// 为什么把这几个函数放在一起：它们是**同一个状态的读写面**——`renderTarget`（这次画到哪）
-// 决定 `msgHost()` 落点、`renderSessionOf()` 取哪个会话、`forPanel` 要不要顺手刷面板外壳
-// （todos / 改动汇总 / 用量计数 / 滚动钮 / 接管区 / 结构面板 / 滑轨），以及
-// `lastRenderedId` 这个「面板上次画的是谁」的游标。支线对话标签页借用同一套渲染把内容
-// 画进自己的容器，于是这个游标**只能由面板推进**——支线不能改它，否则切回主面板时
-// 会话变更判定会失真。
+// 为什么把这几个函数放在一起：它们是**同一个状态的读写面**——`renderTarget`（这次画到哪）决定 `msgHost()` 落点、
+// `renderSessionOf()` 取哪个会话、`forPanel` 要不要顺手刷面板外壳（todos / 改动汇总 / 用量计数 / 滚动钮 / 接管区 /
+// 结构面板 / 滑轨），以及 `lastRenderedId` 这个「面板上次画的是谁」的游标。支线对话标签页借用同一套渲染把内容画进自己的容器，
+// 于是这个游标**只能由面板推进**——支线不能改它，否则切回主面板时会话变更判定会失真。
 //
 // 三条硬约束（都来自真实故障）：
-//   ① 全量渲染是**同步**的：`withRenderTarget` 用 try/finally 复位，作用域内不许出现 await
-//      （哪怕一次微任务，别的会话的流式事件也可能挤进来画到错误宿主）；
-//   ② 会话变了就贴底：`keepScroll` 只对「同一会话的重绘」有意义，程序化改指路径传 true 时
-//      若会话已变，旧 scrollTop 会写到新会话 DOM 上（2026-11-29 跳会话 bug 的第二个症状）；
+//   ① 全量渲染是**同步**的：`withRenderTarget` 用 try/finally 复位，作用域内不许出现 await（哪怕一次微任务，别的会话的
+//      流式事件也可能挤进来画到错误宿主）；
+//   ② 会话变了就贴底：`keepScroll` 只对「同一会话的重绘」有意义，程序化改指路径传 true 时若会话已变，旧 scrollTop 会写到
+//      新会话 DOM 上（跳会话 bug 的第二个症状）；
 //   ③ 面板外壳单例只在 `forPanel` 时刷新；外部宿主自己管滚动与状态条。
 import {aiFormatLiveDuration} from '../core/ai-constants.ts';
 import {phrasesForPhase, mascotPhraseIndex, randomMascotSalt} from '../core/ai-mascot-phrases.ts';
@@ -167,11 +165,10 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             deps.syncStreamView();
         }
         const session = renderSessionOf();
-        // 会话是否真的换了（相对上次画进面板的）。keepScroll 只对「同一会话的重绘」有意义：
-        // 程序化改指路径（工作区对齐 / 磁盘重读兜底 / 后台会话事件的兜底重绘）传
-        // keepScroll=true 时若会话已变，旧会话的 scrollTop 会被原样写到新会话的 DOM 上——
-        // 视口停在工具卡 / 助手消息中部，「滑轨没变、看不到用户消息」（2026-11-29 跳会话
-        // bug 的第二个症状）。会话变了就与 switchSession 同口径：贴底 + 复位贴底跟随。
+        // 会话是否真的换了（相对上次画进面板的）。keepScroll 只对「同一会话的重绘」有意义：程序化改指路径（工作区对齐 /
+        // 磁盘重读兜底 / 后台会话事件的兜底重绘）传 keepScroll=true 时若会话已变，旧会话的 scrollTop 会被原样写到新会话的 DOM 上
+        // ——视口停在工具卡 / 助手消息中部，「滑轨没变、看不到用户消息」（跳会话 bug 的第二个症状）。会话变了就与 switchSession
+        // 同口径：贴底 + 复位贴底跟随。
         const sessionChanged = forPanel && lastRenderedId !== (session ? session.id : '');
         // 面板视图落点：配置从磁盘读回后据此判断要不要把视图切到真正的当前会话
         //（支线标签页借用同一套渲染，不能覆盖这个标记）
@@ -189,13 +186,11 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             deps.updateChangesUI();
         }
         if (!session) return;
-        // 懒加载会话：正文还没从磁盘读上来。宁可先显示「正在载入」，也不能把「空 messages」
-        // 当成「这个会话没有消息」画出来——同时这里必须**顺手补水**：把「当前会话」换成
-        // 另一个会话的路径不止 switchSession 一种（工作区变更的 adoptWorkspaceSession 的
-        // switch 分支、配置读盘后的工作区对齐、删除会话兜底），那些路径不经过 switchSession，
-        // 漏一处面板就永久停在「正在载入对话…」（2026-11-24 实测：打开/切到某个仓库后当前会话
-        // 是未水合的 stub，点「新建会话」还被当成空会话复用，只能去列表里硬点一下才恢复）。
-        // 并发由 ensureSessionLoaded 的 hydrateJobs 去重；补水完成时它的回调自己重绘面板。
+        // 懒加载会话：正文还没从磁盘读上来。宁可先显示「正在载入」，也不能把「空 messages」当成「这个会话没有消息」画出来
+        // ——同时这里必须**顺手补水**：把「当前会话」换成另一个会话的路径不止 switchSession 一种（工作区变更的
+        // adoptWorkspaceSession 的 switch 分支、配置读盘后的工作区对齐、删除会话兜底），那些路径不经过 switchSession，
+        // 漏一处面板就永久停在「正在载入对话…」（实测：打开/切到某个仓库后当前会话是未水合的 stub，点「新建会话」还被当成
+        // 空会话复用，只能去列表里硬点一下才恢复）。并发由 ensureSessionLoaded 的 hydrateJobs 去重；补水完成时它的回调自己重绘面板。
         if (session._stub) {
             const box = document.createElement('div');
             box.className = 'ai-empty';

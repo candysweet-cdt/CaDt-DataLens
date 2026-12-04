@@ -136,7 +136,7 @@ export type AISessionListDeps = {
     /**
      * 设置某个会话的渲染窗口（{start, len}）。**不是表**：窗口状态与宿主 re-render 共管
      * （宿主 renderWindowState / loadEarlierMessages / 大纲控制器都读写它），所以这里只收
-     * 一个写口——2026-12-03 把原来的 `renderWindows: Map` 收成这个窄函数。
+     * 一个写口——把原来的 `renderWindows: Map` 收成这个窄函数。
      */
     setRenderWindow: (sessionId: string, state: AISessionRenderWindow) => void;
     aiWorkspaceKey: AIPathFn<'aiWorkspaceKey'>;
@@ -507,7 +507,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         }
         const ordered = orderSessionsWithOrchestration(orderSessionsWithSides(getSessions().slice().sort((a: any, b: any) => sessionActivity(b) - sessionActivity(a))));
         if (!ordered.length) {
-            // 空态收编 core/empty-state.js（2026-11-28）：统一 icon 圈 + 标题 + 弱化动作按钮
+            // 空态收编 core/empty-state.js：统一 icon 圈 + 标题 + 弱化动作按钮
             sessionListEl.appendChild(renderEmptyState({
                 icon: 'tray',
                 title: '还没有会话',

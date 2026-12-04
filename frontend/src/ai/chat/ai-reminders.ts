@@ -118,7 +118,7 @@ const REMINDER_STYLE = `
 /**
  * createAIReminders 的依赖。
  *
- * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（deps 契约类型化 S5 收窄）。
  * 弹窗三件套（openDialog / dialogNode / dialogButton）是宿主的居中对话框构件，
  * 代码里对前两者有 `typeof … === 'function'` / 真值降级，故写成可缺省。
  */

@@ -8,7 +8,7 @@
 //    模型派单 task（from:'agent'）都不算点名——注入能改文件内容与模型输出，改不了真用户消息。
 // ② 已批准读根——session.readRoots（审批卡「本会话记住」）/ config.approvedReadRoots
 //    （「总是」）/ 项目规则 Read(...)（「本项目」），目录树语义（批准目录即批准其子树）。
-// ③ 应用数据目录按档位分流（appDataAccessVerdict，2026-11-29 作者裁定）——含
+// ③ 应用数据目录按档位分流（appDataAccessVerdict，作者裁定）——含
 //    ai-config.json（API 密钥）与会话数据：full 放行（命令通道本就能读，硬拒无实际意义）；
 //    read 硬拒（只读档没有命令通道，硬拒是它唯一的安全防线）；edit/auto 弹审批卡交用户审核。
 //    产物子树与会话沙盒两个例外始终可读（AI 自己的落盘区，不含密钥与会话正文）。
@@ -167,7 +167,7 @@ export function hardReadDenyReason(path: string, appDir: string, opts?: { scanRo
     return opts && opts.scanRoot ? scanRootDenyReason(path, appDir) : null;
 }
 
-// 写类工具的应用数据目录敏感性判定（2026-11-28 写工作区外放行时补的对称闸）。判定与
+// 写类工具的应用数据目录敏感性判定（写工作区外放行时补的对称闸）。判定与
 // 例外同 sensitiveReadDenyReason：产物子树是「AI 自己落盘的工具结果」，会话沙盒是未绑定
 // 工作区会话的作用域根，两者照常可写；其余子树含 ai-config.json（API 密钥）与会话正文。
 // 本函数只判「路径是否敏感」，不看档位；档位分流由 appDataAccessVerdict 负责。
@@ -184,7 +184,7 @@ export function sensitiveWriteDenyReason(path: string, appDir: string): string |
 export const hardWriteDenyReason = sensitiveWriteDenyReason;
 
 /**
- * 应用数据目录访问的档位裁决（2026-11-29 作者裁定，取代「任何档位硬拒」）。
+ * 应用数据目录访问的档位裁决（作者裁定，取代「任何档位硬拒」）。
  * 背景：full 档本就能用 run_command 直读任意文件，硬拒只是纸面约束；read 档没有
  * 命令通道，硬拒是它唯一的安全防线；edit/auto 介于两者之间，交用户审批卡决定。
  *

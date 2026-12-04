@@ -390,7 +390,7 @@ export function createAIPanel(options: AIPanelOptions) {
     });
     const flash = typeof opts.flash === 'function' ? opts.flash : () => {};
     // 诊断日志（宿主 main.js 注入的 logFrontend）：busy 退回队列这类「预期内的等待」只留痕不打扰用户。**不要**在本模块裸用
-    // logFrontend——它不在这个作用域里（2026-11-27 裸用让面板构造阶段抛 ReferenceError）；未注入时退化到 console。
+    // logFrontend——它不在这个作用域里（裸用会让面板构造阶段抛 ReferenceError）；未注入时退化到 console。
     const logFrontend = typeof opts.logFrontend === 'function'
         ? opts.logFrontend
         : (level: any, message: any) => console.debug('[ai][' + level + '] ' + message);
@@ -1084,7 +1084,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 本窗口的当前会话 id：按**窗口绑定**工作区各记一条（config.activeSessionByWorkspace），单值 activeSessionId
     // 只在启动恢复窗口兜底。不要直接动 config.activeSessionId——多窗口会互相把对方的视图切走。key 只认绑定工作区；
-    // 运行期无条目时粘滞 lastActiveId、不回退全局值（全局是别的窗口最后写入的指向）。两条都是 2026-11-29 跳会话的根因。
+    // 运行期无条目时粘滞 lastActiveId、不回退全局值（全局是别的窗口最后写入的指向）。两条都是跳会话的根因。
     function activeSessionId() {
         const ownKey = activeSessionKey(getWorkspaceContext());
         const keyed = activeSessionIdFor(config, ownKey, {noGlobalFallback: true});
@@ -1168,7 +1168,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 当前查看会话的 chrome 统一刷新：消息区 / 输入区 / 发送停止 / 提醒徽标 / 计时胶囊 / 隔离芯片 / 提示词估算
     // 全是「跟着当前会话走」的显示状态。凡是当前会话可能变化的路径一律走这里，不许各自手写清单——漏一项就
-    // 残留上一个会话的显示（2026-11-18 隔离芯片残留即此因：newSession 不走 switchSession，芯片漏刷一行）。
+    // 残留上一个会话的显示（隔离芯片残留即此因：newSession 不走 switchSession，芯片漏刷一行）。
     // renderSessionList 不在这里（面板关闭也要刷，见 refreshSessionUI）；timerMod / worktreeMod / scheduleMod 构造在后，调用都发生在构造完成以后。
     function syncActiveSessionUI(keepScroll?: any) {
         const session = currentSession();
@@ -3415,7 +3415,7 @@ export function createAIPanel(options: AIPanelOptions) {
             return '本会话已启用桌面控制：调用 windows_control_mode（action=enter）进入控制模式即可使用桌面工具。';
         }
         // 先拉一次最新状态再判定：工具数为 0 有两种原因——「没装」与「装了但 server 启动失败」；旧代码一律回「尚未安装…点安装」，
-        // 而后者界面上没有安装按钮（2026-11-23 实测：已安装 + 开关已开 + 工具全勾，仍被这么说）。
+        // 而后者界面上没有安装按钮（已安装 + 开关已开 + 工具全勾，仍被这么说）。
         await Promise.resolve(mcpMod.refresh()).catch(() => {});
         const avail = await refreshDesktopAvailability();
         if (avail.kind !== DESKTOP_AVAILABILITY.READY) {
@@ -3513,7 +3513,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         return subagentsMod.bgJobsReconcile();
     }
 
-    // ---------- Git 快捷操作一次性窄豁免（2026-11-16） ----------
+    // ---------- Git 快捷操作一次性窄豁免 ----------
     // 令牌表随 security/ai-git-flow-token.ts 自持（TTL 15 分钟、按会话、不持久化），宿主只有 set / get 两个口。
     const gitFlowTokens = createGitFlowTokens();
     const setGitFlowToken = (sessionId: any, root: any) => gitFlowTokens.set(sessionId, root);
@@ -4664,7 +4664,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         const model = String((payload && payload.model) || '').trim();
         const entry = current && current.modelEntry;
         // #dlg-model-editor 是全局对话框（不在 ai-panel 内），不经 el 表查。曾按 el.modelEditor 判 editorOpen（该键从未进表、
-        // 保护恒失效）；2026-12-03 改为按真实元素判断。
+        // 保护恒失效）；改为按真实元素判断。
         const modelEditorEl = document.getElementById('dlg-model-editor');
         const editorOpen = !!(modelEditorEl && !modelEditorEl.classList.contains('hidden'));
         // 编辑器开着时用户可能有在途输入，别把旧值写回去覆盖编辑；条目被删掉同理。
@@ -5224,7 +5224,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         const userIndex = lastUserIndex(session);
         if (userIndex < 0) return;
         const userMessage = session.messages[userIndex];
-        // 重发的必须是用户正文：已落盘 content 的前缀是上一轮环境块（<system-reminder>），原样带上会叠成两层（2026-11-24 重试实测）；与编辑重发 / 复制一致。
+        // 重发的必须是用户正文：已落盘 content 的前缀是上一轮环境块（<system-reminder>），原样带上会叠成两层；与编辑重发 / 复制一致。
         const userText = splitTurnReminderPrefix(userMessage.content).body;
         const media = attachmentsFromImages(userMessage.images).concat(attachmentsFromVideos(userMessage.videos));
         // 文本类附件（文件 / 技能 / 引用 / 选区）快照随消息落盘：重发时要一并带回，
@@ -7172,7 +7172,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const askResultText = (...args: Parameters<typeof toolCardsMod.askResultText>) => toolCardsMod.askResultText(...args);
     const enhanceAICodeBlocks = (...args: Parameters<typeof toolCardsMod.enhanceAICodeBlocks>) => toolCardsMod.enhanceAICodeBlocks(...args);
 
-    // 构造期零副作用：首屏渲染、读盘、订阅一律等宿主调 boot()（2026-12-02 TDZ 修复：装配期同步渲染读到未声明的 const 直接崩启动）。
+    // 构造期零副作用：首屏渲染、读盘、订阅一律等宿主调 boot()（装配期同步渲染读到未声明的 const 会直接崩启动）。
     const bootState = {done: false};
     function boot() {
         if (bootState.done) return;
@@ -7268,7 +7268,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             }
             return false;
         },
-        // wipe-guard critical 处置（2026-11-19 裁定：不自动停会话）：以应用消息插队投递给挂在该工作区、正在运行的会话，让它自己判断相关性；
+        // wipe-guard critical 处置（不自动停会话）：以应用消息插队投递给挂在该工作区、正在运行的会话，让它自己判断相关性；
         // 空闲会话不唤醒（白烧 token）。正文由 buildGuardNotice 拼：只带截断样例 + 快照/备份恢复提示；返回实际投递数。
         wipeguardNotifyForWorkspace: async (root: any, info: any) => {
             const key = root ? aiWorkspaceKey(root) : '';

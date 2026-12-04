@@ -129,7 +129,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         commitRoundTiming(current);
         current.assistant.statusCode = Number(payload.statusCode) || 0;
         // 结束原因随消息落盘：没有它，「被截断」与「模型写完了」事后完全无法区分
-        // （2026-11-21 排查 hy4-flash-free 停在 SVG 围栏前时的直接障碍）。
+        // （排查 hy4-flash-free 停在 SVG 围栏前时的直接障碍）。
         current.assistant.finishReason = aiTextOf(payload.finishReason) || 'stop';
         if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
         if (payload.usage) {

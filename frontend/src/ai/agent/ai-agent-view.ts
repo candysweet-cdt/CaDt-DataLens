@@ -94,10 +94,9 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
     let overlayView: any = null;           // 悬浮窗覆盖层上的那个挂载点（最多一个）
 
     // ---- 子代理详情视图（内容区标签页；悬浮窗退回面板内覆盖层） ----
-    // 视图不再占满 AI 面板：主窗口点开「智能体团队」的一行 → 内容区标签页（可与主对话并排、
-    // 输入框不被遮挡）；悬浮窗没有内容区，仍用 #ai-agent-view 覆盖层。
-    // 正文按「块 + 内容签名」增量渲染：子代理流式输出时只重写变化的块——整段重建会销毁
-    // mermaid / echarts / svg 卡片的 Shadow DOM，并把滚动位置拉回底部（实测每 300ms 一次）。
+    // 视图不再占满 AI 面板：主窗口点开「智能体团队」的一行 → 内容区标签页（可与主对话并排、输入框不被遮挡）；
+    // 悬浮窗没有内容区，仍用 #ai-agent-view 覆盖层。正文按「块 + 内容签名」增量渲染：子代理流式输出时只重写变化的块
+    // ——整段重建会销毁 mermaid / echarts / svg 卡片的 Shadow DOM，并把滚动位置拉回底部（实测每 300ms 一次）。
 
     function agentBlock(className: any, contentText: any, markdown: any) {
         const div = document.createElement('div');
@@ -380,11 +379,10 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         // 标签页在后台（display:none）时布局盒为 0：此时任何 scrollTop 写入都会被压成 0，
         // 等切回前台再看就「到顶了」。没有布局盒就只更新 DOM，不碰滚动。
         const measurable = body.clientHeight > 0 && body.scrollHeight > 0;
-        // 首帧一律跟到底部：刚打开详情时正文常常一屏放不下（长派单提示词），此时 scrollTop=0
-        // 会被误算成「用户在上翻」，于是整轮都不再跟随——表现就是滚动条一直卡在顶部，
-        // 内容却还在下面长。落地之后才交由用户的真实位置决定。
-        // 后续帧用通用手势判定（ai-scroll-follow）：只有用户手势里的上滚才解除贴底，
-        // 工具卡展开/内容重排导致的 scrollTop 变化不算上翻（旧的手写「距底<60」会被骗）。
+        // 首帧一律跟到底部：刚打开详情时正文常常一屏放不下（长派单提示词），此时 scrollTop=0 会被误算成「用户在上翻」，
+        // 于是整轮都不再跟随——表现就是滚动条一直卡在顶部，内容却还在下面长。落地之后才交由用户的真实位置决定。
+        // 后续帧用通用手势判定（ai-scroll-follow）：只有用户手势里的上滚才解除贴底，工具卡展开/内容重排导致的 scrollTop
+        // 变化不算上翻（旧的手写「距底<60」会被骗）。
         const pinned = !view.scrollReady || !measurable || view.stick.stickBottom;
         const blocks = state.blocks;
         const seen = new Set();
