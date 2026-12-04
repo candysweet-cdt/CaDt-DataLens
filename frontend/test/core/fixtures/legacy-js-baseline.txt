@@ -10,7 +10,6 @@ src/ai/agent/ai-agent-view.js
 src/ai/agent/ai-head-hud.js
 src/ai/agent/ai-monitor-view.js
 src/ai/agent/ai-subagents.js
-src/ai/ai-panel.js
 src/ai/ai-plugin-context-merge.js
 src/ai/chat/ai-always-collapse.js
 src/ai/chat/ai-ask-cards.js

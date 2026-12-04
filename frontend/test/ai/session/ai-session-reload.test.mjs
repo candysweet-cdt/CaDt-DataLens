@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAISessionReload, createAISessionWatch} from '../../../src/ai/session/ai-session-reload.ts';
 import {beginSessionReload, isSessionReloading, forEachSessionReloading} from '../../../src/ai/session/ai-session-inflight.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 /** 推进 Promise 微任务链（mock 掉的 setTimeout 不在此列）。 */
 async function tick(rounds = 16) {
@@ -418,13 +419,13 @@ test('watch：后端没有 watch 能力时只记 id、不抛', () => {
 // 行为由上面的用例保证；这里钉的是「面板不许再自己管重读状态」——
 // 一旦有人图省事把 `sessionReloading.add` 加回来，第二张表就出现了。
 
-const PANEL = new URL('../../../src/ai/ai-panel.js', import.meta.url);
+const PANEL = new URL('../../../src/ai/ai-panel.ts', import.meta.url);
 const INFLIGHT = new URL('../../../src/ai/session/ai-session-inflight.ts', import.meta.url);
 const COMPACT = new URL('../../../src/ai/session/ai-compact-flow.ts', import.meta.url);
 
 test('B27 接线：面板不再持有可写重读表，四条入口都经同域模块', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(PANEL, 'utf8');
+    const panel = stripTypes(readFileSync(PANEL, 'utf8'));
     assert.ok(!/\bsessionReloading\b/.test(panel),
         '面板里又出现 sessionReloading：重读状态必须只由 inflight 模块的租约表达');
     assert.ok(!/\breloadingSessions\s*\(/.test(panel), 'reloadingSessions 暴露口已删，不许再取容器');

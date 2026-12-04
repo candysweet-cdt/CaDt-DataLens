@@ -1,6 +1,6 @@
 // pending-requests.test.mjs —— 环境变量填写待办表的所有权语义测试。
 //
-// 2026-12-03 从 ai-panel.js 的宿主闭包搬出（state-ownership B18）：审批表早已交进
+// 2026-12-03 从 ai-panel.ts 的宿主闭包搬出（state-ownership B18）：审批表早已交进
 // pending-registry，这些却留在宿主里，形成「一张交了、其余没交」的半截状态。
 //
 // 2026-12-04（B21）：**提问表已搬进 state/ai-user-questions-service.ts**（提问还有计时器、

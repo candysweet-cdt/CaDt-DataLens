@@ -10,6 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIImageView} from '../../../src/ai/chat/ai-image-view.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 let DOC = null;
 
@@ -225,7 +226,7 @@ test('strip：非数组 / 空数组 / 全空槽位返回 null（调用方不挂�
 
 test('B34 接线：面板只留装配与转发，两个实现都在模块里', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.match(panel, /createAIImageView\(\{/, '面板必须装配图片视图');
     assert.ok(!/function resolveAIImages|function buildImageStrip/.test(panel), '两个实现已迁出');
     assert.match(panel, /resolveAIImages: \(root\) => imageViews\.resolve\(root\)/, '只许转发');

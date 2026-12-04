@@ -6,7 +6,7 @@
 // 后端）、真的开一个 Chromium、真的点按钮打字，然后读 DOM 断言。
 //
 // 为什么值得有它（docs/reports/architecture-benchmark-2026-12.md §2.6）：
-// 「Verify the world, not the self-report」。main.js / ai-panel.js 正在拆模块 + 迁 .ts，
+// 「Verify the world, not the self-report」。main.js / ai-panel.ts 正在拆模块 + 迁 .ts，
 // 期间大量「源码切片」型断言会让路——只有真跑一遍能当迁移的安全网。
 //
 // 怎么跑：`npm run -s test:smoke`（不在 `npm test` 里，理由见 package.json 该脚本上方的注释）。

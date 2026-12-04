@@ -10,6 +10,7 @@ import {TAB_KINDS, tabKindByName} from '../../src/core/tab-kinds.ts';
 import {EVENT_SCOPES} from '../../src/core/event-scope.ts';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS} from '../../src/ai/tools/ai-tool-defs.ts';
 import {ICONS} from '../../src/core/icons.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL('../../src/' + rel, import.meta.url), 'utf8');
 
@@ -63,7 +64,7 @@ test('四个编排工具定义、目录、分组与执行分支齐全', () => {
     }
     assert.equal(AI_TOOL_CATALOG.orchestration_report.group, 'orchestration');
     // B7：构造区 forwardEntries 搬进 tools-factory.ts；两处一起扫，编排四工具仍须有执行分支
-    const panel = read('ai/ai-panel.js') + read('ai/compose/tools-factory.ts');
+    const panel = stripTypes(read('ai/ai-panel.ts')) + read('ai/compose/tools-factory.ts');
     // tool-action-registry P1：编排四工具已迁出 switch，走构造区 forwardEntries labels——
     // 两种承载（switch case 或注册表键）都算接线齐全，两边都不在才算缺。
     for (const name of names) {
@@ -83,7 +84,7 @@ test('Worker 工具裁剪与写闸都在宿主接线里，不靠 prompt', () => 
     const defs = read('ai/tools/ai-tool-defs.ts');
     assert.match(defs, /orcRole === 'work' \|\| orcRole === 'review'/, '缺 Worker/审查者工具裁剪');
     assert.match(defs, /orchestration_report/, 'Worker 必须能拿到 report');
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     // TE2：回合收尾在 ai/turn/ai-round-runner.ts（起轮事实仍在 panel 的 startSessionTurnInner）
     const runner = read('ai/turn/ai-round-runner.ts');
     // 2026-12-03：写闸与删闸都搬进 tools/ai-write-exec.ts / ai-delete-exec.ts（受控写入前必须调它）
@@ -106,7 +107,7 @@ test('审批卡回归：mock this / audit 阈值 / 提交中关闭 / 跨工作�
     assert.match(domain, /sessionWs \|\| windowWs/, '计划工作区必须优先取会话所属工作区');
     assert.match(domain, /workspace: \(o\.workspaces && o\.workspaces\[0\]\)/, '派发时必须显式绑定编排工作区');
     assert.match(domain, /d\.timeoutSec > 0[\s\S]{0,120}'wait'/, 'ask 不限时应转成 timeoutAction=wait');
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.match(panel, /refreshProjections/, '磁盘重读后必须重放编排投影');
     // 2026-12-03：裁定的收尾顺序随审批登记簿搬进 approval/pending-registry.ts
     assert.match(read('ai/approval/pending-registry.ts'), /!deps\.toolHalted\(toolMessage\)/,
@@ -165,7 +166,7 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
         '窄宽度目录必须改成横向选择器，不能竖着堆在详情上方');
     assert.match(domain, /\]\.includes\(b\.status\)[\s\S]{0,80}formatElapsed/,
         '已完成批次不应残留“剩余：0s”');
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     // 2026-12-03 提交 3：投影计算搬进 ai/session/ai-orchestration-projection.ts，
     // 行为断言在 test/ai/session/ai-orchestration-projection.test.mjs（21 例）；
     // 这里钉「规则没丢 + 宿主确实把结果应用回会话对象」。
@@ -195,6 +196,6 @@ test('仲裁者上下文使用量取最后一次 API 用量，不能累加整会
     assert.match(body, /promptTokens/, '取 prompt+completion 才是当前上下文窗口占用的近似');
     assert.match(body, /contextWindow/, '窗口必须取模型条目/账号的 contextWindow');
     // 宿主只转发，不许把实现写回主文件
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.match(panel, /bridgeSessionUsage: \(sessionId\) => sessionQueries\.sessionUsage\(sessionId\)/);
 });

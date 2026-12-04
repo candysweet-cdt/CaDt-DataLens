@@ -42,8 +42,8 @@ test('门不误红：属性访问噪音不在判定范围内', () => {
     assert.equal(code, 1, '该夹具本身应当红（有 TS2304/TS2305）');
 });
 
-test('干净文件通过：ai-panel.js 当前为 0 处', () => {
-    const {code, out} = runOn('src/ai/ai-panel.js');
-    assert.equal(code, 0, 'ai-panel.js 应当无未定义标识符，实际：' + out);
+test('干净文件通过：ai-panel.ts 当前为 0 处', () => {
+    const {code, out} = runOn('src/ai/ai-panel.ts');
+    assert.equal(code, 0, 'ai-panel.ts 应当无未定义标识符，实际：' + out);
     assert.match(out, /0 处/);
 });

@@ -2699,7 +2699,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return '';
     }
 
-    function stopSubAgentsOf(sessionId: any, options: any) {
+    // options 可省：函数体用 `!!(options && options.keepBackground)` 兜底（省 = 不保留后台），
+    // 面板停止路径只传 sessionId。声明成必填会让该调用点报 TS2554。
+    function stopSubAgentsOf(sessionId: any, options?: any) {
         const keepBackground = !!(options && options.keepBackground);
         for (const sub of [...subAgents.values()]) {
             if (!shouldStopSubOnSessionStop(sub, sessionId, keepBackground)) continue;

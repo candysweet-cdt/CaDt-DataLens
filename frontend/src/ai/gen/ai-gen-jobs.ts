@@ -34,7 +34,8 @@ const GEN_POLL_ERROR_BUDGET = 3; // 连续轮询失败容忍（瞬时网络错�
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
 export type AIGenJobsDeps = {
-    backend: any;
+    /** 通道兜底：只在 getBackend 缺省时读它（ai-panel 只注入 getBackend，故为可选）。 */
+    backend?: any;
     getBackend: (...args: any[]) => any;
     onJobDone: (...args: any[]) => any;
     onJobUpdate: (...args: any[]) => any;

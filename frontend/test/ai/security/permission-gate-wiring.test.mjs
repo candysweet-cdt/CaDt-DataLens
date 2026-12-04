@@ -10,10 +10,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../../src/' + rel, import.meta.url)), 'utf8');
 
-const panel = src('ai/ai-panel.js');
+const panel = stripTypes(src('ai/ai-panel.ts'));
 const toolDefs = src('ai/tools/ai-tool-defs.ts');
 const card = src('ai/security/ai-action-approval-card.ts');
 

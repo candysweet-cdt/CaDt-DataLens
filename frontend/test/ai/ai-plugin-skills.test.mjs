@@ -1,8 +1,8 @@
 // ai-plugin-skills.test.mjs —— 插件技能并入 AI 技能表的接线守卫 + 排序契约。
 //
-// ai-panel.js 是组合根，listSkillsRaw 依赖大量宿主状态，难以脱离面板单测。这里做两件事：
+// ai-panel.ts 是组合根，listSkillsRaw 依赖大量宿主状态，难以脱离面板单测。这里做两件事：
 //   ① 用 plugin-skills 的产出验证「rank 300 排在 workspace 之后 / app 之前」的去重契约；
-//   ② 静态断言 ai-panel.js 的关键接线确实存在（漏接线时红），这是守卫测试的常见做法。
+//   ② 静态断言 ai-panel.ts 的关键接线确实存在（漏接线时红），这是守卫测试的常见做法。
 
 import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
@@ -11,14 +11,15 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve} from 'node:path';
 import {registerPluginSkill, clearPluginSkills, getPluginSkillList} from '../../src/plugin/registries/plugin-skills.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const panelSrc = readFileSync(resolve(here, '../../src/ai/ai-panel.js'), 'utf8');
+const panelSrc = stripTypes(readFileSync(resolve(here, '../../src/ai/ai-panel.ts'), 'utf8'));
 const pluginsSrc = readFileSync(resolve(here, '../../src/plugin/plugins.ts'), 'utf8');
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
 const mainSrc = readImpls(['main', 'ai-panel-deps', 'global-keydown']);
 
-// 模拟 ai-panel.js 的合并排序（同一口径：rank → rootOrder → localOrder，先到先得）
+// 模拟 ai-panel.ts 的合并排序（同一口径：rank → rootOrder → localOrder，先到先得）
 function mergeSkills(candidates) {
     candidates.sort((a, b) => a.rank - b.rank || a.rootOrder - b.rootOrder || a.localOrder - b.localOrder);
     const merged = new Map();
@@ -51,7 +52,7 @@ test('去重契约：工作区同名技能压过插件技能（rank 小者先到
     clearPluginSkills();
 });
 
-test('接线守卫：ai-panel.js 有 rank 300 / source label / 合并 / 缓存失效订阅', () => {
+test('接线守卫：ai-panel.ts 有 rank 300 / source label / 合并 / 缓存失效订阅', () => {
     // TE-SKILLS：rank 表与技能扫描在 ai/skills/ai-skill-scan.ts（source label / 失效订阅仍在面板）
     const skillSrc = readFileSync(new URL('../../src/ai/skills/ai-skill-scan.ts', import.meta.url), 'utf8');
     assert.match(skillSrc, /plugin:\s*300/, 'AI_SKILL_RANKS 需要 plugin=300');

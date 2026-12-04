@@ -7,10 +7,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const composer = read('../../src/ai/chat/ai-composer.ts');
-const panel = read('../../src/ai/ai-panel.js');
+const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 // B17：submitText 函数体迁进 compose/turn-factory.ts，onStarted 断言跟着实现走
 const turn = read('../../src/ai/compose/turn-factory.ts');
 

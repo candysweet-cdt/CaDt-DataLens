@@ -1,4 +1,4 @@
-// ai-read-approval.test.mjs —— 工作区外读授权链（B11 自 ai-panel.js 迁入
+// ai-read-approval.test.mjs —— 工作区外读授权链（B11 自 ai-panel.ts 迁入
 // compose/tools-functions-factory.ts 的 createReadApprovalResolver）的行为测试。
 // （B16：函数体自 tools-factory 移到 tools-functions-factory，import 路径随之更新。）
 //

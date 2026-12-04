@@ -279,7 +279,7 @@ test('normalizeFileUrlTarget: UNC 分享与非法形式', () => {
 test('renderDirTreeText: ├──/└── 前缀、目录 / 后缀、文件带大小', () => {
     const nodes = [
         {name: 'ai', isDir: true, children: [
-            {name: 'ai-panel.js', isDir: false, size: 524288},
+            {name: 'ai-panel.ts', isDir: false, size: 524288},
             {name: 'defs.js', isDir: false, size: 300},
         ]},
         {name: 'core', isDir: true, children: []},
@@ -287,7 +287,7 @@ test('renderDirTreeText: ├──/└── 前缀、目录 / 后缀、文件�
     ];
     assert.deepEqual(renderDirTreeText(nodes), [
         '├── ai/',
-        '│   ├── ai-panel.js（512KB）',
+        '│   ├── ai-panel.ts（512KB）',
         '│   └── defs.js（300B）',
         '├── core/',
         '└── README.md（2KB）',

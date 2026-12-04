@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAISessionLifecycle} from '../../../src/ai/session/ai-session-lifecycle.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 function makeEnv(over = {}) {
     const calls = {
@@ -344,7 +345,7 @@ test('分支：多工作区下非无根会话不回落窗口工作区（绑错�
 
 test('B33 接线：六个生命周期动作只许委托，九项清理在装配里可数', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.match(panel, /createAISessionLifecycle\(\{/, '面板必须装配生命周期模块');
     for (const fn of ['renameSession', 'toggleSessionPin', 'archiveSession', 'deleteSession', 'newSessionInGroup', 'branchSessionAt']) {
         assert.ok(!new RegExp('function ' + fn + '\\(').test(panel), fn + ' 的实现已迁出，宿主不许再定义');

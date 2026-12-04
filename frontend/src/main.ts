@@ -77,7 +77,7 @@ import {createDbAppActions} from './db/views/db-app-actions.ts';
 import {iconSvg, renderMenuIcon} from './core/icons.ts';
 import {createPalette} from './shell/palette/palette.ts';
 import {flattenPaletteMenuActions} from './shell/palette/palette-model.ts';
-import {createAIPanel} from './ai/ai-panel.js';
+import {createAIPanel} from './ai/ai-panel.ts';
 import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.ts';
 import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.ts';
 import {createReadingMode} from './reading/reading.ts';

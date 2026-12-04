@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 import {
     AI_QUOTE_KIND, AI_QUOTE_EXCERPT_LIMIT,
     buildQuoteMarkup, quoteMarkupFromAttachments, groupAttachmentsForTurn, splitQuotePrefix,
@@ -115,7 +116,7 @@ test('quoteFullDoc：标题含角色索引 scope，content 兼容 content/text �
 
 test('接线护栏：引用只进 user content，气泡截断 + title 全文，纯文本附件可空文本发送', () => {
     // B17：submitText / updateSendState 迁 compose/turn-factory.ts，断言源并入实现体
-    const panel = read('../../../src/ai/ai-panel.js') + read('../../../src/ai/compose/turn-factory.ts');
+    const panel = stripTypes(read('../../../src/ai/ai-panel.ts')) + read('../../../src/ai/compose/turn-factory.ts');
     // AP-17d：用户气泡里的引用块渲染已下沉 chat/ai-message-render.ts
     const messageRender = read('../../../src/ai/chat/ai-message-render.ts');
     const composer = read('../../../src/ai/chat/ai-composer.ts');
@@ -155,7 +156,7 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
 });
 
 test('接线护栏：气泡与输入区引用都能点击开只读全文虚拟标签', () => {
-    const panel = read('../../../src/ai/ai-panel.js');
+    const panel = stripTypes(read('../../../src/ai/ai-panel.ts'));
     const composer = read('../../../src/ai/chat/ai-composer.ts');
     // AP-17d：气泡侧引用块渲染在 chat/ai-message-render.ts（点击 → quoteFullDoc → openVirtualDoc）
     const bubble = read('../../../src/ai/chat/ai-message-render.ts');
@@ -194,7 +195,7 @@ test('接线护栏：三条发送路径都复用 groupAttachmentsForTurn，不�
     const queue = read('../../../src/ai/chat/ai-message-queue.ts');
     const inline = read('../../../src/ai/chat/ai-inline-edit.ts');
     // B17：submitText / updateSendState 迁 compose/turn-factory.ts，断言源并入实现体
-    const panel = read('../../../src/ai/ai-panel.js') + read('../../../src/ai/compose/turn-factory.ts');
+    const panel = stripTypes(read('../../../src/ai/ai-panel.ts')) + read('../../../src/ai/compose/turn-factory.ts');
     for (const [name, src] of [['queue', queue], ['inline', inline], ['panel', panel]]) {
         assert.match(src, /groupAttachmentsForTurn\(/, name + ' 必须复用单一分组函数');
     }

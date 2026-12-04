@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
@@ -35,8 +36,8 @@ test('ai-composer.js：keyup 结算触发停止，与停止按钮同一条路径
     assert.match(src, /\n        handleComposerKeyUp,/, 'handleComposerKeyUp 必须导出供面板挂监听');
 });
 
-test('ai-panel.js：输入框 keyup 监听 + composerMod 转发 + ctx 注入 stopGeneration', () => {
-    const src = read('ai/ai-panel.js');
+test('ai-panel.ts：输入框 keyup 监听 + composerMod 转发 + ctx 注入 stopGeneration', () => {
+    const src = stripTypes(read('ai/ai-panel.ts'));
     assert.match(src, /el\.input\.addEventListener\('keyup', handleComposerKeyUp\);/,
         'keyup 与 keydown 同挂输入框——只有 composer 聚焦时手势才生效');
     assert.match(src, /const handleComposerKeyUp = \(\.\.\.args\) => composerMod\.handleComposerKeyUp\(\.\.\.args\);/,

@@ -10,9 +10,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 import {createAISessionPermission} from '../../../src/ai/session/ai-session-permission.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const panel = read('../../../src/ai/ai-panel.js');
+const panel = stripTypes(read('../../../src/ai/ai-panel.ts'));
 const schedule = read('../../../src/ai/settings/ai-schedule.ts');
 const createCommand = read('../../../src/ai/session/ai-session-create-command.ts');
 

@@ -7,6 +7,7 @@ import {
     AI_AGENT_RUN_MAX, AI_AGENT_RUN_MSG_MAX, AI_AGENT_RUN_VERSION,
 } from '../../../src/ai/agent/ai-agent-resume.ts';
 import {serializeCapabilities} from '../../../src/ai/agent/agent-capabilities.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 // v2 快照必带的能力快照（§8.1）：缺它 resumePlanOf 拒绝续跑（§8.2）
 const CAPS = {
@@ -136,7 +137,7 @@ test('wasInterrupted：只认进程退出时仍在 running 的快照', () => {
 });
 
 test('接线：面板在启动补载后重建记录，且不自动续跑', () => {
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     // agentRuns 归一已随 normalizeAIConfig 迁到 ai/config/ai-config-normalize.ts（2026-12 拆分）
     const cfgNorm = readFileSync(new URL('../../../src/ai/config/ai-config-normalize.ts', import.meta.url), 'utf8');
     // saveAgentRun 的实现随组合工厂 B6 进城（compose/agent-factory.ts），panel 不再写字面量。

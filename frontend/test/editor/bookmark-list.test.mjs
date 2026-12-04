@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {bookmarkOverview, formatBookmarkListText, linePreview} from '../../src/editor/bookmarks/bookmark-list.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
@@ -60,7 +61,7 @@ test('接线护栏：五动作三处清单 + 计划模式拦截 + quick-switch �
     // 书签五动作分发已迁 shell/app-action-view.ts（MB7c）
     const appView = read('shell/actions/app-action-view.ts');
     // T5 起 app_control（含计划模式拦截）在 tools/bundles/app-bundle.ts
-    const panel = read('ai/ai-panel.js') + read('ai/tools/bundles/app-bundle.ts');
+    const panel = stripTypes(read('ai/ai-panel.ts')) + read('ai/tools/bundles/app-bundle.ts');
     const quickSwitch = read('shell/palette/quick-switch.ts');
     const keybindings = read('core/keybindings.ts');
     const actions = ['list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark'];

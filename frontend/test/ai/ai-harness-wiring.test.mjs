@@ -9,9 +9,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
-const panelSrc = src('ai/ai-panel.js');
+const panelSrc = stripTypes(src('ai/ai-panel.ts'));
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
 const mainSrc = src('main.ts') + src('shell/ai-panel-deps.ts');
 const bridgeUiSrc = src('bridge/bridge-ui.ts');
@@ -24,11 +25,13 @@ const createSrc = panelSrc + '\n' + src('ai/compose/session-create-factory.ts');
 test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫嗅探）', () => {
     // 两条都要：ctx getter 供内部注入用；**面板 return 对象上的属性**才是 main.js 真正调到的那个。
     // 只断言 getter 会假绿——这正是本轮踩过的坑（getter 有、return 对象没有，测试却通过）。
-    assert.ok(/get currentSessionScopeRoot\(\) \{ return currentSessionScopeRoot; \}/.test(panelSrc),
-        'ai-panel.js 需要 ctx getter（内部注入用）');
+    // 2026-12 迁移 .ts 时，注入给 ai-system-context 的 ctx getter 被删（该模块自带 import，
+    // Deps 也不声明这个键——多传只是死键）。面板侧契约只剩「闭包里有这个函数 + return 对象上有这个属性」。
+    assert.ok(/function currentSessionScopeRoot\(\)/.test(panelSrc),
+        'ai-panel.ts 闭包里必须有 currentSessionScopeRoot 函数');
     const returnBlock = panelSrc.slice(panelSrc.lastIndexOf('\n    return {'));
     assert.ok(/\n\s+currentSessionScopeRoot,\s*\n/.test(returnBlock),
-        'ai-panel.js 的面板 return 对象必须带 currentSessionScopeRoot 属性——'
+        'ai-panel.ts 的面板 return 对象必须带 currentSessionScopeRoot 属性——'
         + '只定义函数不算，main.js 的 typeof aiPanel.currentSessionScopeRoot 会恒假、'
         + 'currentWatchRoot() 回落树根，harness 下树根为空 ⇒ wipe-guard 监听与周期校准全部不注册');
     assert.ok(src('shell/workspace/workspace-open.ts').includes("typeof deps.aiPanel.currentSessionScopeRoot !== 'function'"),

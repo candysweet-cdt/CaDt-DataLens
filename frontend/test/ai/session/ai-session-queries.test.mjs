@@ -1,4 +1,4 @@
-// ai-session-queries.test.mjs —— 三个只读查询的行为测试（2026-12-03 从 ai-panel.js 搬出时补）。
+// ai-session-queries.test.mjs —— 三个只读查询的行为测试（2026-12-03 从 ai-panel.ts 搬出时补）。
 //
 // 这三组断言直接对着拆分最容易改坏的语义（原实现埋在 90 行闭包里，无任何测试）：
 //   ① caller / active 是两个不同概念——后台会话调用时 caller 才是自己；
@@ -242,7 +242,7 @@ test('简表字段瘦身：只给最小集（不含 scope / group / messages / u
     assert.deepEqual(Object.keys(s).sort(), ['active', 'caller', 'id', 'state', 'title', 'workspace']);
 });
 
-// ---------- B23：三个 bridge 投影（2026-12-04 从 ai-panel.js 内联实现迁入） ----------
+// ---------- B23：三个 bridge 投影（2026-12-04 从 ai-panel.ts 内联实现迁入） ----------
 //
 // 这三个是 app_control 的模型可见返回值，语义比行数重要：
 //   · sessionModelRef / sessionUsage 的「无会话 / 未选模型」必须是 null / 零值，不能抛；

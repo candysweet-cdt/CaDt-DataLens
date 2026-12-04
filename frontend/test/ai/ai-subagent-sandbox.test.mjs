@@ -278,7 +278,7 @@ test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威�
 });
 
 test('P6 background_command 分支：沙箱档走 AICommandStartConfined，且先过项目 deny 规则', () => {
-    const text = sourceOf('ai/ai-panel.js');
+    const text = sourceOf('ai/ai-panel.ts');
     // T3-1 起 check_command/stop_command 已迁 command-bundle，background_command 的下一支是 spawn_agent
     // T3-2：background_command 已迁 command-bundle，按 handler 边界取
     const branch = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
@@ -301,7 +301,7 @@ test('P6 background_command 分支：沙箱档走 AICommandStartConfined，且�
 test('P7 留痕：沙箱拒绝 / 不可用各自成 status，主循环与子代理循环都按它记', () => {
     // T3 起 run_command / background_command / check_command 的 status 写入点在 command-bundle
     // TE3：主循环的留痕判定在 ai/turn/ai-tool-round.ts（命令 bundle 仍写 activityStatus）
-    const panel = sourceOf('ai/ai-panel.js') + sourceOf('ai/tools/bundles/command-bundle.ts')
+    const panel = sourceOf('ai/ai-panel.ts') + sourceOf('ai/tools/bundles/command-bundle.ts')
         + sourceOf('ai/turn/ai-tool-round.ts');
     assert.ok(panel.includes("activityStatus = 'sandbox-denied'"), '命令被沙箱拦住要标 sandbox-denied');
     assert.ok(panel.includes("activityStatus = 'sandbox-unavailable'"), '沙箱建不起来要标 sandbox-unavailable');
@@ -354,7 +354,7 @@ test('P9 HUD 档位标签、后台拒绝分类与作业归属校验', () => {
     assert.ok(hud.includes('appendBit(agentSandboxBadge(agent.sandboxMode))'), '档位胶囊要嵌在副标题原「沙箱 …」文本的位置');
     assert.ok(!hud.includes("'沙箱 ' + sandboxModeLabel"), '副标题不再拼「沙箱 …」文本（胶囊已承载）');
 
-    const panel = sourceOf('ai/ai-panel.js');
+    const panel = sourceOf('ai/ai-panel.ts');
     // T3-1：两个 case 已迁 tools/bundles/command-bundle.ts，断言改读 bundle
     const check = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
         'check_command: async (input: any, ctx: any) => {', 'stop_command: async (input: any, ctx: any) => {');
@@ -384,7 +384,7 @@ test('P17 复活重建沙箱档与隔离区登记（2026-11-28 审查补的存�
 });
 
 test('P5 run_command 分支：沙箱时跳过审批并调 AIRunShellCommandConfined', () => {
-    const text = sourceOf('ai/ai-panel.js');
+    const text = sourceOf('ai/ai-panel.ts');
     // T3-2 起 background_command 已迁出，run_command 的下一支是 spawn_agent
     const branch = sliceBetween(sourceOf('ai/tools/bundles/command-bundle.ts'),
         'run_command: async (input: any, ctx: any) => {', 'stop_command: async (input: any, ctx: any) => {');
@@ -413,7 +413,7 @@ test('P18 续跑接线补全 + 终态记录带隔离区登记（2026-11-28 实�
     // restoreAgentRuns 只在启动 hydrate 窗口跑，懒加载会话永不重建可续记录。
     const sub = sourceOf('ai/agent/ai-subagents.ts');
     const view = sourceOf('ai/agent/ai-agent-view.ts');
-    const panel = sourceOf('ai/ai-panel.js');
+    const panel = sourceOf('ai/ai-panel.ts');
     // ① 视图 extras 注入 + 详情视图按钮
     assert.ok(/\n\s*resumeAgentRun,\n/.test(sub),
         'resumeAgentRun 必须注入详情视图 extras');

@@ -1,4 +1,4 @@
-// ai-session-wake.test.mjs —— 三路后台唤醒的共享语义（B24，2026-12-04 从 ai-panel.js 迁出）。
+// ai-session-wake.test.mjs —— 三路后台唤醒的共享语义（B24，2026-12-04 从 ai-panel.ts 迁出）。
 //
 // 三路原本各写一遍同样的四步，差别只在文案。这里锁的是「共享的那四步」是否对：
 //   ① 目标会话已删除 → 静默丢弃（不投递、不提示、不抛）；
@@ -14,8 +14,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 import {createAISessionWake} from '../../../src/ai/session/ai-session-wake.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
-const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
 
 function makeEnv({sessions = [], multiWorkspace = false, windowWs = 'D:/ws', receipt = {ok: true, woke: true}, throwOnDeliver = false} = {}) {
     const log = {notices: [], flashes: [], failures: [], persisted: 0, rendered: 0};

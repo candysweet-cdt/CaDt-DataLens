@@ -19,8 +19,9 @@ import {parseClassifierVerdict} from './ai-classifier-verdict.ts';
 import {normalizeLocalClassifierStrictness} from './ai-permissions.ts';
 
 export type AIAutoClassifierDeps = {
-    /** 发一轮聊天（真实现是 backend.AISendChat）：返回 Promise 或原样结果都可。 */
-    sendChat: (id: string, cfg: any, messages: any[]) => any;
+    /** 发一轮聊天（真实现是 backend.AISendChat）：返回 Promise 或原样结果都可。
+     *  通道缺省时为 null——模块内 `typeof deps.sendChat !== 'function'` 走 fail-closed 兜底。 */
+    sendChat?: ((id: string, cfg: any, messages: any[]) => any) | null;
     /** 撤在飞请求（真实现是 backend.AIStop）；缺省时超时/取消只做本地结算，不真停。 */
     stopChat?: (id: string) => void;
     /** 判定中的状态栏提示（真实现是 noteForSession）。 */
@@ -120,7 +121,7 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
             // 测试里未结案的 job 不该把 node --test 拖住 12 秒（浏览器侧无 unref，判一下即可）
             if (job.timer && typeof job.timer.unref === 'function') job.timer.unref();
             try {
-                Promise.resolve(deps.sendChat(job.id, job.cfg, job.messages)).catch(() => {
+                Promise.resolve(deps.sendChat!(job.id, job.cfg, job.messages)).catch(() => {
                     settle(job, {allow: false, reason: '分类器请求失败'});
                 });
             } catch (e) {

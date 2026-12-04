@@ -16,10 +16,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
-const SRC = new URL('../../src/ai/ai-panel.js', import.meta.url);
+const SRC = new URL('../../src/ai/ai-panel.ts', import.meta.url);
 const raw = readFileSync(SRC, 'utf8');
-const lines = raw.split('\n');
+// 迁移 .ts 后转发壳变成 `const x = (...args: any[]) => (mod.m as any)(...args);`，
+// 别名正则按「无标注」的形状写的，先擦掉类型语法再解析（见 test/_helpers/source-normalize.mjs）。
+const lines = stripTypes(raw).split('\n');
 
 function stripComments(all) {
     const out = [];
@@ -61,7 +64,9 @@ function aliases() {
 }
 
 test('金丝雀：剥注释不许吞代码（历史教训：字符串里的 /** 会误开块注释）', () => {
-    const before = (raw.match(/aiAddUnique/g) || []).length;
+    // 基准必须取「同一管道的前一步」：stripTypes 会擦掉 `Parameters<typeof aiAddUnique>`，
+    // 拿原文 raw 当基准会让擦除本身被误报成「剥注释吞了代码」。
+    const before = (lines.join('\n').match(/aiAddUnique/g) || []).length;
     const after = (stripped.match(/aiAddUnique/g) || []).length;
     assert.equal(after, before,
         '剥注释后 aiAddUnique 从 ' + before + ' 处变成 ' + after + ' 处——剥注释失效，本门结论不可信');

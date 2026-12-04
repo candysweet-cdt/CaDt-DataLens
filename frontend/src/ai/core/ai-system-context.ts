@@ -74,7 +74,8 @@ export type AISystemContextDeps = {
     getWorkspaceContext: (...args: any[]) => any;
     listEnvVarsForAI: any;
     listSkills: any;
-    logFrontend: any;
+    /** 诊断日志：调用点自己 `typeof` 兜底（面板未注入时静默）。 */
+    logFrontend?: any;
     mcpServerNotes: any;
     planApprovalCardVisible: any;
     pluginContextText: any;

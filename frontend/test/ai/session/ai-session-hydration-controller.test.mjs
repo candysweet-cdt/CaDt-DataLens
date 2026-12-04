@@ -334,7 +334,7 @@ test('dispose：清掉两处定时器，之后不再重绘 / 淘汰', async (t) 
 
 // ── 接线守卫（B28）─────────────────────────────────────────────────────────
 
-const PANEL = new URL('../../../src/ai/ai-panel.js', import.meta.url);
+const PANEL = new URL('../../../src/ai/ai-panel.ts', import.meta.url);
 const FACTORY = new URL('../../../src/ai/compose/session-factory.ts', import.meta.url);
 
 test('B28 接线：面板不再持有补水 / 淘汰的任何一块状态', async () => {

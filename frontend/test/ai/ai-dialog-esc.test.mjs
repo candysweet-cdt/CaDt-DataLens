@@ -1,7 +1,7 @@
 // ESC 弹层栈护栏（2026-11-20 起）：全局 Esc 归 core/overlay-stack.js 的栈序分发——
 // 一次 Esc 只退栈顶层；旧「main.js 手写优先级链 + AI 弹窗让路 + env 编辑器抢跑」全部退役。
 // 历史根因（留档）：main.js 在 window 捕获阶段无条件 closeTopDialog()（只认设置对话框栈），
-// 比 ai-panel.js 冒泡阶段的 closeAIDialog() 先执行，导致设置窗里以 top 方式打开的 AI 二级
+// 比 ai-panel.ts 冒泡阶段的 closeAIDialog() 先执行，导致设置窗里以 top 方式打开的 AI 二级
 // 弹层被 Esc 连带误关。无法在 node 里派发真实键盘事件，按项目惯例用源码断言钉住接线。
 import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
@@ -39,12 +40,12 @@ test('main.js：弹层栈监听先于一切弹层工厂安装', () => {
     assert.ok(firstFactoryAt > installAt, 'install 必须先于第一个弹层工厂（createSettingsUI）');
 });
 
-test('ai-panel.js：AI 弹窗经 openAIDialog 进栈，旧让路查询已移除', () => {
+test('ai-panel.ts：AI 弹窗经 openAIDialog 进栈，旧让路查询已移除', () => {
     const manage = read('ai/settings/ai-manage-dialogs.ts');
     assert.match(manage, /overlayStack\.open\(\{[\s\S]*?id: 'ai-dialog'/,
         'openAIDialog 要把 AI 弹窗注册进全局弹层栈');
     assert.match(manage, /id: 'ai-dialog', kind: 'modal'/, 'AI 弹窗归 modal 档');
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.ok(!panel.includes('isAIDialogOpen'), 'isAIDialogOpen 查询已随栈退役');
     // 面板自己的 Esc 监听只收面板内小浮层，不再关 AI 弹窗本体
     assert.ok(!/if \(e\.key === 'Escape'\)[\s\S]{0,200}closeAIDialog\(\)/.test(panel),

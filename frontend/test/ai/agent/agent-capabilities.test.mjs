@@ -33,6 +33,7 @@ import {
     HOST_PRESET_FULL_WRITE,
 } from '../../../src/ai/agent/ai-agent-preset-registry.ts';
 import {normalizeAgentPreset} from '../../../src/ai/agent/ai-agent-preset.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 // 已知工具全集（真实工具表）：未知名拒绝的判定来源
 const KNOWN = knownAgentToolNames();
@@ -495,7 +496,7 @@ test('pluginTools：投影层接线（源码守卫）', () => {
 
     // 装配随组合工厂 B6 进城：注入点搬到 compose/agent-factory.ts，panel 只给插件工具模块与
     // 授权快照。守卫跟着搬家——否则这条「源码守卫」会在装配搬走后静默失守。
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.match(panel, /pluginTools: \(\) => pluginToolsMod/, '面板应注入插件工具模块读口');
     assert.match(panel, /pluginToolAuth: \(\) => pluginToolAuth\(\)/, '面板应注入插件工具授权快照');
     const factory = readFileSync(new URL('../../../src/ai/compose/agent-factory.ts', import.meta.url), 'utf8');

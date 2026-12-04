@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const PANEL = fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url));
+const PANEL = fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url));
 
 // port 类型名 → deps 上的键名
 const MODULES = [

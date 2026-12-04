@@ -50,7 +50,7 @@ test('根本身（不带子路径）→ 记号；根尾随斜杠容错', () => {
 });
 
 test('不误伤 URL 与普通文本', () => {
-    const text = '见 https://example.com/docs/x 和 frontend/src/ai/ai-panel.js:4512';
+    const text = '见 https://example.com/docs/x 和 frontend/src/ai/ai-panel.ts:4512';
     assert.equal(redactScopePaths(text, ROOT, 'read'), text);
 });
 

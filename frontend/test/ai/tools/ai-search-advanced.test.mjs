@@ -14,6 +14,7 @@ import {
     SEARCH_OUTPUT_CHAR_BUDGET,
 } from '../../../src/ai/tools/ai-search-advanced.ts';
 import {AI_TOOL_DEFS} from '../../../src/ai/tools/ai-tool-defs.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 const simpleGlob = (pattern, rel, name) => {
     const target = String(pattern).includes('/') ? rel : (name || rel.split('/').pop());
@@ -127,7 +128,7 @@ test('工具定义 / Go 绑定 / mock 三处接线齐全', () => {
     assert.match(read('../internal/search/search.go'), /func \(s \*Searcher\) SearchWorkspaceAdvanced\(root, query string, opts SearchOptions\)/);
     assert.match(read('src/dev/mock-backend.ts'), /async SearchWorkspaceAdvanced\(/);
     // AP-15a：search_text 执行体已下沉 tools/bundles/read-bundle.ts
-    const panel = read('src/ai/ai-panel.js');
+    const panel = stripTypes(read('src/ai/ai-panel.ts'));
     const bundle = read('src/ai/tools/bundles/read-bundle.ts');
     assert.match(bundle, /backend\.SearchWorkspaceAdvanced\(searchRoot, query,/);
     // 群成员执行分支 execMemberTool 是第二处 search_text 执行体，必须同样下传 offset/limit。

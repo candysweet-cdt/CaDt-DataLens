@@ -1,4 +1,4 @@
-// ai-stream-event-handlers.test.mjs：流式事件 case 体的行为（B8 从 ai-panel.js 的 handleEvent 迁出）。
+// ai-stream-event-handlers.test.mjs：流式事件 case 体的行为（B8 从 ai-panel.ts 的 handleEvent 迁出）。
 //
 // 这层是「一条流的事实落地」：谁先清提示条、谁记首 token、什么时候交给工具批次、什么时候收尾。
 // 顺序错了不会报错，只会让下一轮请求读到上一条已完成的 assistant（正文追加进旧消息）——

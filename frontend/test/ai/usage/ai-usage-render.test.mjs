@@ -1,4 +1,4 @@
-// ai-usage-render.test.mjs —— 用量渲染纯函数（phase5 C1 自 ai-panel.js 拆出）。
+// ai-usage-render.test.mjs —— 用量渲染纯函数（phase5 C1 自 ai-panel.ts 拆出）。
 // 覆盖 usageItemVisual 的四条分支与 formatCountCompact 的缩写档位；
 // renderQuotaPill 是 DOM 绘制 + 面板状态注入，接线由 ai-panel-file-size-guard 与
 // module-scope 裸用扫描守着，这里不重复。

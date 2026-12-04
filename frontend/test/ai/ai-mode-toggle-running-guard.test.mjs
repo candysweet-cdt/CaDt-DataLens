@@ -8,9 +8,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const panel = read('../../src/ai/ai-panel.js');
+const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 // B10：权限菜单构造器搬进 settings/ai-settings-menus.ts（菜单项本体在那，主文件只剩端口接线）
 const menus = read('../../src/ai/settings/ai-settings-menus.ts');
 // B17：syncModeTogglesRunning / setStreamingUI 函数体迁进 compose/turn-factory.ts

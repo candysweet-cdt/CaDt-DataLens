@@ -152,6 +152,12 @@ export type AITakeoverDeps = {
     streamOf: any;
     systemTakeoverHost: any;
     toolMeta: (...args: any[]) => any;
+    /**
+     * 额外键透传：本模块把整个 ctx 原样展开给同域兄弟（patch-card / ask-cards，见 `{...ctx} as any`），
+     * 兄弟需要的宿主动作（openPath / persistSessions / skipAsk …）暂时挂在这里，属待收敛的依赖倒置 P1 债务。
+     * 显式声明索引签名，让宿主的透传写法保留必填键校验、只放行多余键。
+     */
+    [extra: string]: any;
 };
 
 export function createAITakeover(ctx: AITakeoverDeps) {

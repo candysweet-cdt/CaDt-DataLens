@@ -258,7 +258,7 @@ test('session_history：缺会话上下文抛错', async () => {
 // ---------- 内联函数的行为保真 ----------
 
 test('memoryFileName：允许中文名（内联时必须保留原正则的中文区间）', async () => {
-    // 原实现在 ai-panel.js:6285：/^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i
+    // 原实现在 ai-panel.ts:6285：/^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}\.md$/i
     // 若简化成 [^\w.-] 会把中文判成非法 —— 这是迁移最容易引入的静默行为变更。
     const {deps} = makeDeps();
     const text = await createMemoryToolHandlers(deps).memory_write({name: '中文记忆.md', content: 'x'}, {});

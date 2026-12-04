@@ -19,6 +19,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {DocService} from '../../src/state/doc-service.ts';
 import {WorkspaceService} from '../../src/state/workspace-service.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC = join(here, '..', '..', 'src');
@@ -191,7 +192,7 @@ test('main.ts 装配：提问服务注册进容器，且经 ai-panel-deps 注入
 });
 
 test('面板把提问服务当必需项：缺注入直接抛错，不退回闭包内自建', () => {
-    const panel = readSrc('ai/ai-panel.js');
+    const panel = stripTypes(readSrc('ai/ai-panel.ts'));
     assert.match(panel, /const askService = opts\.userQuestions;/);
     assert.match(panel, /if \(!askService\) throw new Error\('提问服务未注入/,
         '缺注入时静默降级 = 第二份在途请求表，必须显式失败');

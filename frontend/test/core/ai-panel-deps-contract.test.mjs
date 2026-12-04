@@ -1,6 +1,6 @@
-// ai-panel-deps-contract.test.mjs：ai-panel.js 的工厂调用点 × 模块 deps 类型契约对账。
+// ai-panel-deps-contract.test.mjs：ai-panel.ts 的工厂调用点 × 模块 deps 类型契约对账。
 //
-// 为什么需要它（2026-12-01）：`ai-panel.js` 是 JS（`checkJs: false`），工厂调用点传的键**不参与**
+// 为什么需要它（2026-12-01）：`ai-panel.ts` 是 JS（`checkJs: false`），工厂调用点传的键**不参与**
 // 类型检查——键名抄错（`chipAgents` → `chipAgent`）、漏传必填键，都不会在构建期报错，只在运行到
 // 那个调用点时才 `undefined`，表现为「某个面板功能静默失灵」或 `main-file-size-guard` 记着的
 // 「对象当函数调用导致启动即崩」。这也是「注入面 >15 不搬」那条数字门槛想拦的主要风险——
@@ -24,9 +24,9 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
-const PANEL = join(SRC, 'ai', 'ai-panel.js');
+const PANEL = join(SRC, 'ai', 'ai-panel.ts');
 const AI_DIR = join(SRC, 'ai');
-// 组合工厂改造（2026-12）：工厂调用点从「只在 ai-panel.js」扩到「ai-panel.js + compose/*.ts」。
+// 组合工厂改造（2026-12）：工厂调用点从「只在 ai-panel.ts」扩到「ai-panel.ts + compose/*.ts」。
 // 若仍只扫主文件，搬进工厂的调用点会整片逃过对账——主文件的受检数会掉，而下限只是下限、
 // 不是覆盖面，掉到下限之上就静默放过了。新增工厂文件不需要改这里（按目录扫）。
 const COMPOSE_DIR = join(AI_DIR, 'compose');
@@ -84,7 +84,7 @@ function strip(text) {
             continue;
         }
         // 正则字面量必须整体吃掉：`/["`~]/` 里的引号若按字符串处理，会把后面几万字符一起吞掉
-        //（实测 ai-panel.js:14377 处的 `/["`~]/g` 曾让本守卫静默漏掉 20 个调用点）
+        //（实测 ai-panel.ts:14377 处的 `/["`~]/g` 曾让本守卫静默漏掉 20 个调用点）
         if (ch === '/' && isRegexStart(text, i)) {
             out += ' ';
             i += 1;
@@ -166,7 +166,7 @@ function collectFactories(file) {
     const out = [];
     // 组合工厂的签名是 `createXxxDomain(ports: XxxPorts)`：参数名不同、类型后缀不同，
     // 但对账口径完全一样（都是「调用点必须给全必填键」）。只认 Deps 会让新工厂整片裸奔——
-    // 而 ai-panel.js 是 JS（checkJs:false），键名抄错连 typecheck 都不报。
+    // 而 ai-panel.ts 是 JS（checkJs:false），键名抄错连 typecheck 都不报。
     for (const m of raw.matchAll(/export function ((?:create|install)[A-Za-z0-9_]+)\s*\(\s*(deps|ports)\s*:\s*([A-Za-z0-9_]+)\s*\)/g)) {
         const name = m[1];
         const typeName = m[3];
@@ -273,7 +273,7 @@ function objectBody(code, openIdx) {
 }
 
 test('bundle 工厂的 deps 必须展开透传（固定参数箭头会静默丢实参）', () => {
-    // B7：read-bundle 的接线从 ai-panel.js 搬进 compose/tools-factory.ts。
+    // B7：read-bundle 的接线从 ai-panel.ts 搬进 compose/tools-factory.ts。
     // 主文件 + 工厂一起扫——只扫主文件会让它整片逃过对账（与第一层同款口径）。
     const sources = callSiteFiles().map((f) => ({label: relOf(f), code: strip(readFileSync(f, 'utf8'))}));
     const problems = [];

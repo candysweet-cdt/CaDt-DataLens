@@ -7,13 +7,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildActionApprovalSpec} from '../../src/core/action-approval-spec.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const main = read('../../src/main.ts');
 // appAction* 已拆到 shell/app-action-context.ts（超线治理第 3 批）
 const appAction = read('../../src/shell/actions/app-action-context.ts');
 // T5 起 app_control 执行体在 tools/bundles/app-bundle.ts，合并取源
-const panel = read('../../src/ai/ai-panel.js') + read('../../src/ai/tools/bundles/app-bundle.ts');
+const panel = stripTypes(read('../../src/ai/ai-panel.ts')) + read('../../src/ai/tools/bundles/app-bundle.ts');
 // 浏览器工具族执行体（AP-15c）：browser_close 等分支的接线断言读这里
 const browserBundle = read('../../src/ai/tools/bundles/browser-bundle.ts');
 // 浏览器宿主能力（AP-16b）：闸、标签页生命周期、快照文本

@@ -1,6 +1,6 @@
 // ai-auto-title-guards.test.mjs —— 自动标题的「跨文件契约」护栏。
 //
-// 2026-12-03 之前这里叫 ai-auto-title.test.mjs，全是针对 ai-panel.js 闭包的源码切片断言。
+// 2026-12-03 之前这里叫 ai-auto-title.test.mjs，全是针对 ai-panel.ts 闭包的源码切片断言。
 // 标题状态簇搬进 session/ai-auto-title.ts 后，行为断言搬去同目录的 ai-auto-title.test.mjs
 // （真跑一遍：发起 / 封顶 / 改名优先 / 排队 / 事件归属），这个文件**只留搬不走的**：
 //   · Go 侧 AIStop 的前缀取消规则（本模块 id 命名的依据，改它要重新评估命名）；

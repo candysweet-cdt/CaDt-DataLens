@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 import {
     mcpConfigView,
     mcpServerCommandPreview,
@@ -101,10 +102,10 @@ test('planMcpServerDelete：env-free 可删，env-bearing 拒绝，缺失返回 
 
 test('接线护栏：app_control 拦截 MCP 动作，写操作必须走命令确认', () => {
     // B11：runMcpConfigAction 的函数体迁 compose 工厂——扫描范围随之加上工厂
-    // （MCP_CONFIG_ACTIONS 常量仍留在 ai-panel.js，三方对账按主文件取它）。
+    // （MCP_CONFIG_ACTIONS 常量仍留在 ai-panel.ts，三方对账按主文件取它）。
     // B16：函数体再移 compose/tools-functions-factory.ts（tools-factory 只留装配），
     // 两份 compose 源码都进扫描，拆文件不许让接线断言静默失效。
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
         + readFileSync(new URL('../../../src/ai/tools/bundles/app-bundle.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/compose/tools-factory.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/compose/tools-functions-factory.ts', import.meta.url), 'utf8');

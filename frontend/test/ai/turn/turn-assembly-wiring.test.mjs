@@ -1,6 +1,6 @@
 // turn-assembly-wiring.test.mjs —— 回合装配的「取值时机」守卫（B26，2026-12-04）。
 //
-// 三个回合模块都在 ai-panel.js 里按固定顺序构造：
+// 三个回合模块都在 ai-panel.ts 里按固定顺序构造：
 //   turnStart（起轮） → roundRunner（一轮） → toolRound（工具批次）
 // 这个顺序不是排版偏好：turnStart 的 deps 里要 `startRound`，而 `startRound` 来自 roundRunner
 // ——所以**那一处必须是惰性箭头**，改成直接引用会在构造期命中 TDZ（表现为面板创建即崩）。
@@ -17,8 +17,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
-const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
 
 const indexOf = (needle) => {
     const at = panel.indexOf(needle);

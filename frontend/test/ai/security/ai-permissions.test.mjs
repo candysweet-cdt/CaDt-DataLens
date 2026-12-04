@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 import {
     classifierModelOptionLabel,
     countPermissionRules,
@@ -201,9 +202,9 @@ test('统一决策链：删除 auto 档干净清单直删、风险转人工，fu
 });
 
 test('接线护栏：.cadt/tmp 是 auto 档写入免审批的唯一 .cadt 豁免', () => {
-    // isAutoWriteRisky 在 ai-panel.js 闭包里，这里钉源码形态：
+    // isAutoWriteRisky 在 ai-panel.ts 闭包里，这里钉源码形态：
     // 豁免必须精确到 .cadt/tmp 前缀且排在 .cadt 整树 risky 判定之前，防止将来被放宽成通配。
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.ok(
         panel.includes("if (rel === '.cadt/tmp' || rel.startsWith('.cadt/tmp/')) return false;"),
         '.cadt/tmp 免审批豁免必须精确到 tmp/ 前缀',

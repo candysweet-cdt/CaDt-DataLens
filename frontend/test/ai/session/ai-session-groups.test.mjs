@@ -1,4 +1,4 @@
-// ai-session-groups.test.mjs —— 会话自定义分组簿记（phase5 C3 自 ai-panel.js 拆出）：
+// ai-session-groups.test.mjs —— 会话自定义分组簿记（phase5 C3 自 ai-panel.ts 拆出）：
 // 设置单会话分组（user/ai 两种 actor）、按组筛会话（工作区 + 归档双重限定）、
 // 重命名（近义名拒绝）、解散。创建/切换会话的状态机流程留守宿主，不在本文件。
 import test from 'node:test';

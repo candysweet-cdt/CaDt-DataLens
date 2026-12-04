@@ -16,10 +16,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
-const panel = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
+const panel = stripTypes(readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8'));
 // 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
 const navSrc = readFileSync(join(SRC, 'ai', 'session', 'ai-session-navigation.ts'), 'utf8');
 // 2026-12-03 B3：五个 session 模块的**装配**搬进 compose/session-factory.ts——applyDraft /
@@ -116,7 +117,7 @@ test('图片附件随草稿走：stash 复制附件，回填时恢复', () => {
     const mod = read('ai/session/ai-composer-drafts.ts');
     assert.match(mod, /const attachments = Array\.isArray\(draft\.attachments\) \? draft\.attachments\.slice\(\) : \[\];/);
     // 「灌回输入区」由宿主 applyDraft 实现（附件要 copy 一份，避免编辑区改动反写草稿）；
-    // B3 起 applyDraft 的接线在 compose/session-factory.ts（ai-panel.js 只剩一次性装配调用）
+    // B3 起 applyDraft 的接线在 compose/session-factory.ts（ai-panel.ts 只剩一次性装配调用）
     assert.match(sessionFactory, /setAttachments\(draft \? draft\.attachments\.slice\(\) : \[\]\);/);
 });
 

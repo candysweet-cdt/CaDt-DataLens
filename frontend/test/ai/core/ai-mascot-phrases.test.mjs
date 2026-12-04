@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 import {
     AI_MASCOT_PHRASES, AI_MASCOT_PHRASE_ROTATE_MS, MASCOT_PHRASE_PHASES,
     mascotPhraseIndex, phrasesForPhase, randomMascotSalt,
@@ -61,10 +62,10 @@ test('phrasesForPhase：未知阶段回落 wait', () => {
     assert.equal(phrasesForPhase('think'), AI_MASCOT_PHRASES.think);
 });
 
-test('接线：ai-panel.js 只从新模块取文案逻辑，不在本地重复定义且不写回 phaseAt', () => {
+test('接线：ai-panel.ts 只从新模块取文案逻辑，不在本地重复定义且不写回 phaseAt', () => {
     // 2026-12-03 提交 7：文案逻辑的消费点随 renderMessagesInner 搬进 chat/ai-transcript-view.ts；
     // ai-panel 侧只保留「不重复定义」的反向断言。
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     const transcript = readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');
     assert.match(transcript, /from '\.\.\/core\/ai-mascot-phrases\.ts'/);
     assert.doesNotMatch(src + transcript, /const AI_MASCOT_PHRASES\s*=/);

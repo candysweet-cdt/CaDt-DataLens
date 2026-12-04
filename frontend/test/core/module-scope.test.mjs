@@ -129,23 +129,23 @@ const HOSTS = [
     },
     {
         // 用量渲染（phase5 C1）：额度胶囊 / 弹层 body 绘制拆到 usage 域，状态经 deps 注入
-        host: 'ai/ai-panel.js',
+        host: 'ai/ai-panel.ts',
         modules: ['ai/usage/ai-usage-render.ts'],
     },
     {
         // 删除前置域（phase5 C2）：清单解析 + 审批卡组装拆到 tools 域；闸门执行体留在宿主
-        host: 'ai/ai-panel.js',
+        host: 'ai/ai-panel.ts',
         modules: ['ai/tools/ai-delete-path.ts'],
     },
     {
         // 会话沙盒根缓存 + 分组簿记（phase5 C3）；创建/切换会话状态机留在宿主
-        host: 'ai/ai-panel.js',
+        host: 'ai/ai-panel.ts',
         modules: ['ai/session/ai-backing-workspace.ts', 'ai/session/ai-session-groups.ts'],
     },
     {
         // 工具执行注册表（tool-action-registry P1）：纯参数化模块，扫不出裸用，
         // 登记后未来域 bundle 落在同文件时自动受查
-        host: 'ai/ai-panel.js',
+        host: 'ai/ai-panel.ts',
         modules: ['ai/tools/ai-tool-registry.ts'],
     },
     {
@@ -153,7 +153,7 @@ const HOSTS = [
         // 两者宿主符号一律走 deps（persistSessions / resumeInterruptedTurn / backend /
         // sessionUseDisk），纯函数（iconSvg、aiTextOf、aiClampInt、replaySessionLog、
         // AI_SESSION_HISTORY_*）都是模块自己 import——登记进来是防「以后有人图省事改成裸用」。
-        host: 'ai/ai-panel.js',
+        host: 'ai/ai-panel.ts',
         modules: ['ai/chat/ai-interrupt-banner.ts', 'ai/session/ai-session-history.ts', 'ai/chat/ai-app-message-render.ts', 'ai/tools/ai-tool-card-text.ts', 'ai/chat/ai-message-attachments.ts', 'ai/chat/ai-sidechat-bridge.ts', 'ai/chat/ai-message-render.ts', 'ai/chat/ai-image-preview.ts', 'ai/chat/ai-stream-ticker.ts', 'ai/tools/ai-file-ref-enhance.ts', 'ai/tools/bundles/read-bundle.ts'],
     },
     {
@@ -270,7 +270,7 @@ test('AI 接管卡域在 mock ctx 下可构造（捕获工厂执行期的 Refere
     try {
         const mod = await import(new URL('../../src/ai/chat/ai-takeover.ts', import.meta.url).href);
         const api = mod.createAITakeover(new Proxy({}, {get: () => anyFn}));
-        // 返回面 9 键 = ai-panel.js 转发层的全部取用面，缺一即面板接管区失灵
+        // 返回面 9 键 = ai-panel.ts 转发层的全部取用面，缺一即面板接管区失灵
         const required = [
             'requestPatchApproval', 'planApprovalMessage', 'planApprovalKey',
             'renderPatchTakeover', 'renderPatchApprovalBody', 'renderApprovalTakeover',

@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'ai');
-const PANEL = readFileSync(join(SRC, 'ai-panel.js'), 'utf8');
+const PANEL = stripTypes(readFileSync(join(SRC, 'ai-panel.ts'), 'utf8'));
 // N1 起消息读回归一化在 chat/ai-message-normalize.ts：*_LOST_TEXT 的使用与导入都在那里
 const NORMALIZE = readFileSync(join(SRC, 'chat', 'ai-message-normalize.ts'), 'utf8');
 

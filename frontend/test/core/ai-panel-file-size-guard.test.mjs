@@ -1,4 +1,4 @@
-// ai-panel.js 拆分守卫：行数基线只减不增 + 已迁出域回流锚点。
+// ai-panel.ts 拆分守卫：行数基线只减不增 + 已迁出域回流锚点。
 //
 // 背景（2026-11-29）：phase4（docs/finished-plans/frontend-split-phase4.md）2026-11-24 收口时
 // 19,474 行，收口后 5 天涨到 22,876 行（+17.5%）——收口后的 11 个新特性无一例外内联进主文件，
@@ -8,7 +8,7 @@
 // 主文件只留接线与薄转发。
 //
 // 与 main-file-size-guard 的差异：main.js 是无 export 的组合根，拆出模块的 deps 契约错误
-// （getter 属性 vs 函数形状）曾致启动即崩，所以那边必须有「运行时」那一半。ai-panel.js 的
+// （getter 属性 vs 函数形状）曾致启动即崩，所以那边必须有「运行时」那一半。ai-panel.ts 的
 // 兄弟模块全部有独立行为测试（ai-turn-steer-wiring / ai-group-model 等），运行时契约在各自
 // 模块的测试里，本文件只管「行数 + 回流」。被锚定函数的既有薄转发（如 buildApiMessages）
 // 按「只许薄转发」锚定，不误伤 phase4 批准的委托层。
@@ -16,9 +16,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const panel = readFileSync(here + '../../src/ai/ai-panel.js', 'utf8');
+const panel = stripTypes(readFileSync(here + '../../src/ai/ai-panel.ts', 'utf8'));
 // 与 `wc -l` 同口径：末尾换行不算一行（split 会多出一个空元素）
 const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 
@@ -315,7 +316,7 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // **规律：搬函数体（这一波）比搬装配（上一波 −701/5 批）净减率高 1.6 倍**——
 // 装配批的上限是「deps 行数 − 端口定义」，函数体批则整段搬走、只留回调端口。
 // 12,051 → 11,340（2026-12-03 第 3 波第 1 轮：B13 + B15 + B16 按行区间隔离并行）：
-// 三批同时跑，ai-panel.js 的 hunk **全部自动合并**（九处接壤一处都没打架），只有
+// 三批同时跑，ai-panel.ts 的 hunk **全部自动合并**（九处接壤一处都没打架），只有
 // deps-shape 的 BASELINES 一处文本冲突。净减 −711，比第 2 波（−829/5 批）的单批均值高：
 // 长尾小函数搬进工厂后彼此互调不再需要 deps 键，几乎没有端口成本。
 //   · B13 session 长尾 −195（落 session-factory + session-actions-factory）
@@ -489,15 +490,15 @@ function findFunction(source, name) {
     return body ? {start: m.index, text: body} : null;
 }
 
-test('ai-panel.js 行数只减不增', () => {
+test('ai-panel.ts 行数只减不增', () => {
     assert.ok(panelLines <= PANEL_BASELINE_LINES,
-        'ai-panel.js 现有 ' + panelLines + ' 行，超过基线 ' + PANEL_BASELINE_LINES + ' 行。\n'
+        'ai-panel.ts 现有 ' + panelLines + ' 行，超过基线 ' + PANEL_BASELINE_LINES + ' 行。\n'
         + 'AGENTS.md 规定：存量超线文件「只减不增」。新增逻辑请放进 ai/<域>/ 兄弟模块'
         + '（factory + 显式 deps 注入、getter 活引用），主文件只留接线与薄转发；'
         + '确需上调基线必须在 ai-panel-file-size-guard.test.mjs 的 PANEL_BASELINE_LINES 上方写明原因。');
 });
 
-test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 声明锚定，排除注释）', () => {
+test('已整体迁出的函数不得在 ai-panel.ts 重新声明（按 function 声明锚定，排除注释）', () => {
     const movedOut = [
         // phase4 P3：内容视图切换（会话 | 群聊）的 5 状态 + 4 函数
         ['applyPanelViewDom', 'ai/group/ai-group-bridge.ts'],
@@ -605,7 +606,7 @@ test('已整体迁出的函数不得在 ai-panel.js 重新声明（按 function 
         .filter(([name]) => findFunction(panelCode, name) || redeclaredAsBlockArrow(name))
         .map(([name, target]) => name + '  ← 应留在 ' + target);
     assert.deepEqual(offenders, [],
-        '这些实现已迁到独立兄弟模块，不要再写回 ai-panel.js（主文件只做接线与薄转发）：\n'
+        '这些实现已迁到独立兄弟模块，不要再写回 ai-panel.ts（主文件只做接线与薄转发）：\n'
         + offenders.join('\n'));
 });
 

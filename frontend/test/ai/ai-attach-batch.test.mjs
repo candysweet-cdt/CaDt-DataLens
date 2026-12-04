@@ -9,6 +9,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {dedupeAttachPaths, attachSummary} from '../../src/ai/chat/ai-attach-batch.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
@@ -52,7 +53,7 @@ test('接线：composer 提供 attachPaths（顺序附加 / 触上限后同类�
 });
 
 test('接线：面板转发 attachPaths、main.js 处理群聊视图与自动开面板', () => {
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.match(panel, /const attachPaths = \(\.\.\.args\) => composerMod\.attachPaths\(\.\.\.args\);/, '经 composerMod 惰性转发');
     assert.match(panel, /\n        attachPaths,/, '对外暴露（main.js 的拖放路由要用）');
 

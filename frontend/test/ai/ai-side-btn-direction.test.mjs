@@ -1,6 +1,6 @@
 // 换侧按钮箭头方向护栏：AI 面板停靠右侧时箭头显示 <，停靠左侧时显示 >。
 // 用纯 CSS 水平镜像实现（默认 scaleX(-1)，#top-row.ai-left 时恢复），方向状态与停靠侧
-// 共用同一个 .ai-left 类（ai-panel.js 的 applyPanelSide 设置），天然同步，不碰 ai-panel.js。
+// 共用同一个 .ai-left 类（ai-panel.ts 的 applyPanelSide 设置），天然同步，不碰 ai-panel.ts。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';

@@ -52,7 +52,7 @@ test('wipeGuardSkipPath：忽略表顶层子树不计入（与 Go skipFingerprin
     for (const p of ['.git/HEAD', '.git\\objects\\ab\\cd', '.cadt/tmp/x.txt', 'node_modules/pkg/i.js', '.cache/d']) {
         assert.ok(wipeGuardSkipPath(p), `${p} 应被排除`);
     }
-    for (const p of ['frontend/src/ai/ai-panel.js', 'README.md', 'docs/a.md', 'internal/x/y.go']) {
+    for (const p of ['frontend/src/ai/ai-panel.ts', 'README.md', 'docs/a.md', 'internal/x/y.go']) {
         assert.ok(!wipeGuardSkipPath(p), `${p} 不应被排除`);
     }
     assert.ok(wipeGuardSkipPath(''), '空路径排除');

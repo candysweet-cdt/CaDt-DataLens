@@ -1,6 +1,6 @@
 // ai-temp-session.test.mjs —— 「新建临时会话」的接线守卫。
 //
-// 临时会话横跨四处：侧栏分体按钮（index.html）、面板大闭包（ai-panel.js：创建 / 归一 /
+// 临时会话横跨四处：侧栏分体按钮（index.html）、面板大闭包（ai-panel.ts：创建 / 归一 /
 // 不绑工作区的三处守卫 / 磁盘重读不丢）、会话列表徽标（ai-session-list.js）、读盘过滤
 // （ai-session-disk.js 的 keepMeta，已由 ai-session-disk.test.mjs 覆盖行为）。
 // ai-panel 的大闭包 node 里实例化不了（依赖 Wails 后端与 DOM），所以这里按项目 wiring
@@ -8,9 +8,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const panel = read('../../src/ai/ai-panel.js');
+const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 // B35：旧存储（legacy 加载 / 写盘）与磁盘结果合并已迁进 session/ai-session-persistence.ts，按新落点断言。
 const persistence = read('../../src/ai/session/ai-session-persistence.ts');
 // N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）

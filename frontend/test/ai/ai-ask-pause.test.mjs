@@ -1,6 +1,6 @@
 // ai-ask-pause.test.mjs：提问的暂停 / 超时 / 草稿 / 竞态**行为**测试。
 //
-// 2026-12-04（B21）重写：原版靠源码切片在 ai-panel.js 闭包里找 toggleAskPause / setupAskTimer /
+// 2026-12-04（B21）重写：原版靠源码切片在 ai-panel.ts 闭包里找 toggleAskPause / setupAskTimer /
 // handleAskTimeout，这些函数已随状态一起搬进 state/ai-user-questions-service.ts
 // （docs/unfinished-plans/ai-panel-after-b20.md 的 B21 验收要求「用可运行的服务断言替代失效切片」）。
 // 现在能直接构造服务、喂假时钟，把「冻结剩余 / 重算 deadline / 超时合并草稿 / 只结算一次」
@@ -11,6 +11,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.mjs';
 import {askCountdownText} from '../../src/ai/panel/pure-imports.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 import {
     AIUserQuestionsService,
     askTimeoutAction,
@@ -18,7 +19,7 @@ import {
 } from '../../src/state/ai-user-questions-service.ts';
 
 const root = new URL('../../', import.meta.url);
-const panel = readFileSync(fileURLToPath(new URL('src/ai/ai-panel.js', root)), 'utf8');
+const panel = stripTypes(readFileSync(fileURLToPath(new URL('src/ai/ai-panel.ts', root)), 'utf8'));
 const normSrc = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-message-normalize.ts', root)), 'utf8');
 const cards = readFileSync(fileURLToPath(new URL('src/ai/chat/ai-ask-cards.ts', root)), 'utf8');
 const adapter = readFileSync(fileURLToPath(new URL('src/ai/approval/ai-user-questions.ts', root)), 'utf8');

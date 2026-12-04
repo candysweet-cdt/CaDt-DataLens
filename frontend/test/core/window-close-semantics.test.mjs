@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const devSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/dev-window-modes.ts', import.meta.url)), 'utf8');
-const aiPanelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
+const aiPanelSrc = stripTypes(readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
 const closeSrc = readFileSync(fileURLToPath(new URL('../../src/shell/windows/window-close.ts', import.meta.url)), 'utf8');
 const appActionsSrc = readFileSync(fileURLToPath(new URL('../../src/shell/actions/app-actions.ts', import.meta.url)), 'utf8');
 

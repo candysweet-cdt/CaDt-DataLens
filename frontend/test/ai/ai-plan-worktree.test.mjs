@@ -4,12 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {planApprovalInstruction} from '../../src/ai/tools/ai-tool-cards.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const takeover = read('../../src/ai/chat/ai-takeover.ts');
 // 审批体渲染已搬 ai-tool-card-parts.ts（2026-12 P2）
 const toolCards = read('../../src/ai/tools/ai-tool-cards.ts') + read('../../src/ai/tools/ai-tool-card-parts.ts');
-const panel = read('../../src/ai/ai-panel.js');
+const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 const worktree = read('../../src/ai/tools/ai-worktree.ts');
 
 function sliceFunction(source, marker) {

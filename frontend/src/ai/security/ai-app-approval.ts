@@ -100,7 +100,10 @@ export function browserScriptApprovalGuard(script: any) {
 }
 
 // 动作审批规格归一：面板只认这些字段，非法输入返回错误（不静默兜底）。
-export function normalizeActionApprovalSpec(raw: any) {
+// 返回类型写成判别联合（ok 为字面量、失败分支 spec 为 undefined），调用方 `if (!normalized.ok) return`
+// 之后才能把 spec 收窄成必存在——否则 spec 是可选，面板侧 14 处字段读取全报 possibly undefined。
+export function normalizeActionApprovalSpec(raw: any):
+    {ok: false; error: string; spec?: undefined} | {ok: true; spec: any} {
     if (!raw || typeof raw !== 'object') return {ok: false, error: '审批规格为空'};
     const title = clampText(raw.title, 160);
     if (!title) return {ok: false, error: '审批规格缺少 title'};

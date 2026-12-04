@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
@@ -80,7 +81,7 @@ test('ai-composer.js：异步附件准备与提交带会话亲和性，切会话
     assert.match(src, /for \(const path of paths\) \{[\s\S]{0,700}if \(!sameComposerSession\(sessionId\)\) break;/);
 });
 
-test('ai-panel.js：异步提交只清理提交时的输入与附件快照', () => {
+test('ai-panel.ts：异步提交只清理提交时的输入与附件快照', () => {
     // B17：submitText 函数体迁进 compose/turn-factory.ts，断言跟着实现走
     const src = read('ai/compose/turn-factory.ts');
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,500}const canClearComposer =/);
@@ -88,8 +89,8 @@ test('ai-panel.js：异步提交只清理提交时的输入与附件快照', () 
     assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\) && ports\.editState\.attachSeq\(\) === attachmentSeq/);
 });
 
-test('ai-panel.js：输入框 keydown 只绑定一处，不做重复接线', () => {
-    const src = read('ai/ai-panel.js');
+test('ai-panel.ts：输入框 keydown 只绑定一处，不做重复接线', () => {
+    const src = stripTypes(read('ai/ai-panel.ts'));
     const hits = [...src.matchAll(/el\.input\.addEventListener\('keydown'/g)];
     assert.equal(hits.length, 1, '输入框 keydown 只能挂一处——重复绑定本身就是双发来源');
     assert.match(src, /el\.input\.addEventListener\('keydown', handleComposerKey\)/,

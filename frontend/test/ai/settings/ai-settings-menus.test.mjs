@@ -1,4 +1,4 @@
-// ai-settings-menus.test.mjs —— settings 域四个菜单 / 浮层构造器（B10 从 ai-panel.js 搬出）。
+// ai-settings-menus.test.mjs —— settings 域四个菜单 / 浮层构造器（B10 从 ai-panel.ts 搬出）。
 //
 // 搬家的失效模式不是崩溃，而是「点开菜单少一项」「浮层关不掉」「句柄泄漏」这类静默失灵，
 // 所以这里既断言菜单项结构与转调目标，也断言两个浮层的收口（弹层栈注册 + 句柄 dispose）。

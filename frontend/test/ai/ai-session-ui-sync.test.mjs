@@ -9,8 +9,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
-const src = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
+const src = stripTypes(readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
 const cardSrc = readFileSync(fileURLToPath(new URL('../../src/ai/tools/ai-tool-cards.ts', import.meta.url)), 'utf8');
 // AP-17d：消息分发渲染已下沉 chat/ai-message-render.ts，渲染会话透传改在该模块里断言
 const messageRenderSrc = readFileSync(fileURLToPath(new URL('../../src/ai/chat/ai-message-render.ts', import.meta.url)), 'utf8');
@@ -33,7 +34,7 @@ function navBody() {
 function fnBody(name) {
     const marker = 'function ' + name + '(';
     const start = src.indexOf(marker);
-    assert.ok(start >= 0, 'ai-panel.js 缺少 function ' + name + '(');
+    assert.ok(start >= 0, 'ai-panel.ts 缺少 function ' + name + '(');
     const next = src.slice(start + marker.length).search(/\n    (?:async )?function /);
     return next < 0 ? src.slice(start) : src.slice(start, start + marker.length + next + 1);
 }

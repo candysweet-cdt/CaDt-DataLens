@@ -19,6 +19,7 @@ import {fileURLToPath} from 'node:url';
 import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
 import {ICONS} from '../../src/core/icons.ts';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -26,7 +27,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const htmlSrc = read('index.html');
 const agentSrc = read('src/ai/agent/ai-agent-settings.ts');
 const dlgSrc = read('src/ai/settings/ai-settings-dialog.ts');
-const panelSrc = read('src/ai/ai-panel.js');
+const panelSrc = stripTypes(read('src/ai/ai-panel.ts'));
 const mainSrc = read('src/main.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
 const sidebarSrc = read('src/ai/group/ai-group-sidebar.ts');

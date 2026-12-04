@@ -5,7 +5,7 @@
 //      一旦 A 工厂 import B 工厂，就会形成隐式环、单测要连带构造整条链，且想单独替换一个
 //      域变难——这正是「搬代码但耦合没动」那类假拆分。
 //   ② `ai/` 下的域模块不许 import `compose/`：那是反向依赖（组合根 → 工厂 → 域模块是单向的）。
-//      唯一例外是 `ai-panel.js` 自己（它就是组合根）。
+//      唯一例外是 `ai-panel.ts` 自己（它就是组合根）。
 //   ③ 工厂文件不许自持可变状态（顶层 `let` / 容器 `new Map()` 等）：宿主状态留在主文件，
 //      工厂自持一份就是两份真相。允许 `const` 常量与函数声明。
 //
@@ -19,7 +19,7 @@ import {fileURLToPath} from 'node:url';
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 const AI_DIR = join(SRC, 'ai');
 const COMPOSE_DIR = join(AI_DIR, 'compose');
-const COMPOSE_ROOT_FILE = 'ai-panel.js';
+const COMPOSE_ROOT_FILE = 'ai-panel.ts';
 
 function composeFiles() {
     if (!existsSync(COMPOSE_DIR)) return [];
@@ -61,11 +61,11 @@ test('① 组合工厂之间零互相 import（跨域能力经 cross 传入，�
         }
     }
     assert.deepEqual(offenders, [],
-        '组合工厂之间不许互相 import——需要别的域的能力时，由 ai-panel.js 把该域返回的能力经 cross 传进来：\n'
+        '组合工厂之间不许互相 import——需要别的域的能力时，由 ai-panel.ts 把该域返回的能力经 cross 传进来：\n'
         + offenders.join('\n'));
 });
 
-test('② ai/ 下的域模块不许 import compose/（反向依赖）；唯一例外是组合根 ai-panel.js', () => {
+test('② ai/ 下的域模块不许 import compose/（反向依赖）；唯一例外是组合根 ai-panel.ts', () => {
     const offenders = [];
     for (const file of aiFiles()) {
         if (file.startsWith(COMPOSE_DIR)) continue;   // 工厂内部引用自己目录是允许的
@@ -95,7 +95,7 @@ test('③ 工厂文件不自持可变状态（宿主状态留主文件，工厂�
         });
     }
     assert.deepEqual(offenders, [],
-        '工厂文件不许自持可变状态（宿主状态在 ai-panel.js，模块内自持副本就是两份真相）：\n'
+        '工厂文件不许自持可变状态（宿主状态在 ai-panel.ts，模块内自持副本就是两份真相）：\n'
         + offenders.join('\n'));
 });
 

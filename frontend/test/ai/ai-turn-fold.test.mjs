@@ -24,6 +24,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
@@ -42,7 +43,7 @@ test('轮次折叠：key 只到轮，段号不进折叠状态', () => {
     // 同一个 key 同时用于状态记忆、DOM 标记与点击同步
     assert.match(mod, /const key = turnFoldKey;/);
     // B14：转录视图与上滑分页都在 chat-factory 内部直调模块，主文件不再留 renderTurn 转发
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     const factory = read('ai/compose/chat-factory.ts');
     assert.doesNotMatch(panel, /const renderTurn = \(\.\.\.args\) => transcriptBlocksMod\.renderTurn/);
     assert.match(factory, /transcriptBlocks\.renderTurn\(group, session/,

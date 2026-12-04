@@ -10,6 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIMailboxView} from '../../../src/ai/chat/ai-mailbox-view.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 function makeEl(tag = 'div') {
     const el = {
@@ -208,7 +209,7 @@ test('类别标签：已知类别给短标签，未知回「通知」', () => {
 
 test('B30b 接线：面板只留两个薄转发，视图与类别表都在模块里', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.ok(!/function pendingMailboxGroups|function pendingMailboxCount/.test(panel),
         '信箱分组与计数已迁出，宿主不该再自己算');
     assert.ok(!/MAILBOX_KIND_LABEL/.test(panel), '类别标签表已迁进模块');

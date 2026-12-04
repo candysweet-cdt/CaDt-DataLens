@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
-const panelSrc = src('ai/ai-panel.js');
+const panelSrc = stripTypes(src('ai/ai-panel.ts'));
 // TE1/TE2：startRound 在 ai/turn/ai-round-runner.ts
 const runnerSrc = src('ai/turn/ai-round-runner.ts');
 // config 归一化已迁 ai/config/ai-config-normalize.ts（2026-12 拆分）

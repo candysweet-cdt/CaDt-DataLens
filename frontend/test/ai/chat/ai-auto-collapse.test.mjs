@@ -10,6 +10,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {decideAutoCollapse, shouldExpandEditorOnTab} from '../../../src/ai/chat/ai-auto-collapse.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -120,7 +121,7 @@ test('接线：同一文档重新激活也要解开收起态（单例虚拟文�
 });
 
 test('接线：AI 面板在流注册/注销处广播回合状态', () => {
-    const code = read('src/ai/ai-panel.js');
+    const code = stripTypes(read('src/ai/ai-panel.ts'));
     assert.match(code, /const onTurnStateChange = typeof opts\.onTurnStateChange/, '未接宿主回调');
     // B13：attachStream / detachStream 函数体已迁进 compose/session-factory.ts。
     const factory = read('src/ai/compose/session-factory.ts');
@@ -131,7 +132,7 @@ test('接线：AI 面板在流注册/注销处广播回合状态', () => {
 
 test('接线：设置页开关四处齐全', () => {
     const html = read('index.html');
-    const panel = read('src/ai/ai-panel.js');
+    const panel = stripTypes(read('src/ai/ai-panel.ts'));
     // B30a：设置页节点表已搬进 ai/panel/ai-dom-refs.ts
     const refs = read('src/ai/panel/ai-dom-refs.ts');
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');

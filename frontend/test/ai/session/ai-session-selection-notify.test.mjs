@@ -1,6 +1,6 @@
 // ai-session-selection-notify.test.mjs：第二批「选择变化只发布一次」的生产接线回归。
 //
-// 发布点、作废规则直接取自 ai-panel.js 的函数体（不是复刻实现），订阅走与
+// 发布点、作废规则直接取自 ai-panel.ts 的函数体（不是复刻实现），订阅走与
 // bridgeOnSessionSwitch 同一个 sessionSwitchListeners 集合；切换由真实
 // createAISessionNavigation 驱动。重复通知线若还在，本文件的 A→B 用例会收到两条。
 import test from 'node:test';
@@ -10,8 +10,9 @@ import {readFileSync} from 'node:fs';
 import {createAISessionNavigation} from '../../../src/ai/session/ai-session-navigation.ts';
 import {nextSwitchSeq, isSwitchCurrent} from '../../../src/ai/session/ai-session-inflight.ts';
 import {aiTextOf} from '../../../src/ai/core/ai-constants.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
-const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
 const navSrc = readFileSync(new URL('../../../src/ai/session/ai-session-navigation.ts', import.meta.url), 'utf8');
 const factorySrc = readFileSync(new URL('../../../src/ai/compose/session-factory.ts', import.meta.url), 'utf8');
 

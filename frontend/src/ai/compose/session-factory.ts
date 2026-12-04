@@ -55,7 +55,6 @@ export type SessionPorts = {
         hasLiveBgJob: (...args: any[]) => any;
         /** B13：本地会话表与活动 id（只经端口现取，不存快照）。 */
         list: () => any[];
-        readyCount: () => number;
         armReady: (p: Promise<any>) => void;
     };
     /** 工作区归属与存储模式（`useDisk` 是「磁盘模式」判定，回退的写权租约靠它）。 */

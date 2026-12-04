@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIGenModelBridge} from '../../../src/ai/gen/ai-gen-model-bridge.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 function makeEnv(over = {}) {
     const calls = {saves: 0, renders: 0, flashes: [], order: []};
@@ -128,7 +129,7 @@ test('delete 后默认条目自动顺延（list 反映新顺序）', () => {
 
 test('B31c 接线：面板三个公开键原样委托，实现只在模块里', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.ok(!/mergeGenModelEntry\(existing/.test(panel), 'upsert 实现在已迁出');
     assert.match(panel, /createAIGenModelBridge\(\{/, '面板必须装配生成条目桥');
     assert.match(panel, /bridgeGenModelsList: \(\) => genModelBridge\.list\(\)/, 'list 只许委托');

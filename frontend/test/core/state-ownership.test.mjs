@@ -1,7 +1,7 @@
 // state-ownership.test.mjs：R5「服务化射程」的守卫（登记 + 只减不增）。
 //
 // 为什么需要它（2026-12）：arch-policy.mjs 的「状态服务化判据」原本只写了
-// 「main.js 顶层的裸 let」，而实际最大的状态簇在 ai-panel.js 的**闭包**里（142 个）。
+// 「main.js 顶层的裸 let」，而实际最大的状态簇在 ai-panel.ts 的**闭包**里（142 个）。
 // 字面口径不在射程内 → 第 0 刀扩射程会被当成"临时加规矩"。本守卫把那句判据变成
 // 可执行的东西：登记一张 ≥20 的最大簇表，实际值超过登记值即红，服务化落地后必须下调。
 //
@@ -37,7 +37,7 @@ const CONTAINER = /^(?:export\s+)?const\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*new\
  * （缩进 0），它们的函数体也在缩进 4，于是几十个**函数内部局部 let** 被当成宿主状态：
  * 前者数出 26（真实 18），后者数出 24（真实 11）。
  *
- * 更危险的是反例：`ai/ai-panel.js` 里 `requestActionApproval` / `requestApproval` 两个
+ * 更危险的是反例：`ai/ai-panel.ts` 里 `requestActionApproval` / `requestApproval` 两个
  * 内层函数被写成了**缩进 0**（JS 不依赖缩进，它们仍在 createAIPanel 内）。缩进口径在这种
  * 文件上凑巧算对（113），但只要有人把某个内层函数改回缩进 4，数字就会莫名变化。
  *
@@ -119,8 +119,8 @@ test('R5 宿主顶层可变状态只减不增', () => {
 // 没有这条，正则漂移（比如顶层工厂从 create 改名成 make）会让所有文件都数出 0，
 // 守卫变成永远绿的空转——这比没有守卫更糟。
 test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
-    const panel = SERVICE_TARGETS.find((t) => t.file === 'ai/ai-panel.js');
-    assert.ok(panel, 'SERVICE_TARGETS 里少了 ai/ai-panel.js');
+    const panel = SERVICE_TARGETS.find((t) => t.file === 'ai/ai-panel.ts');
+    assert.ok(panel, 'SERVICE_TARGETS 里少了 ai/ai-panel.ts');
     const actual = countHostState(readFileSync(join(SRC, panel.file), 'utf8'), join(SRC, panel.file));
     // 哨兵下限，不是指标：AST 口径实测 83（S0 前 137，S0 后 113，S1–S6 后 83），
     // B27/B28 迁走 5 个顶层状态后 57；B35（持久化五位）/ B39（权限动作）/ B42（空会话）/
@@ -128,6 +128,6 @@ test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     // 门槛从 50 调到 40：真实重构已经到过 49，再留 50 会误伤——但仍只防「扫描失效数出 0 或个位数」，
     // 不许为了变绿继续下调。
     assert.ok(actual >= 40,
-        'ai-panel.js 只数出 ' + actual + ' 个宿主顶层声明（期望 ≥50）：R5 的统计口径失效了'
+        'ai-panel.ts 只数出 ' + actual + ' 个宿主顶层声明（期望 ≥50）：R5 的统计口径失效了'
         + '（顶层工厂函数的缩进约定变了？），修扫描，不要下调期望值。');
 });

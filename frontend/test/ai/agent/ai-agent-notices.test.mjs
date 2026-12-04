@@ -5,6 +5,7 @@ import test, {mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildBgJobExitNotice, buildTerminalExitNotice, formatBgDuration, createAIAgentNotices, NOTICE_DEPTH_MAX, NOTICE_RETRY_DELAYS} from '../../../src/ai/agent/ai-agent-notices.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 test('buildFullScopeWarning：完全权限子代理警告文案带 id 与风险提示，前缀可归类', () => {
     const notice = buildFullScopeWarning({name: '跨目录调查', agentId: 'sub-123'});
@@ -898,7 +899,7 @@ test('接线：信箱胶囊自身显隐必须由 updateMailboxChip 摘除（setC
 
 test('接线：自动起轮门禁同源，压缩退出路径统一收口', () => {
     // B17：canAutoStartTurn 迁 compose/turn-factory.ts，断言源并入实现体
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+    const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
         + readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
     assert.match(src, /function canAutoStartTurn\(sessionId: any\)[\s\S]{0,700}reloading\(id\)[\s\S]{0,300}startingTurns\.has\(id\)/);
     // S7：压缩生命周期在 ai/session/ai-compact-flow.ts——宿主断接线、模块断实现，不合并源。
@@ -918,7 +919,7 @@ test('接线：自动起轮门禁同源，压缩退出路径统一收口', () =>
 
 test('接线：起轮单飞、准备态破坏性操作与异步输入快照保护', () => {
     // B17：beginStartingTurn / startSessionTurn / submitText 迁 compose/turn-factory.ts，断言源并入实现体
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+    const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
         + readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
     // TE4：cutAnchor 等起轮细节在 ai/turn/ai-turn-start.ts
     const turnSrc = readFileSync(new URL('../../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
@@ -930,7 +931,7 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
     // B33：生命周期动作迁 session/ai-session-lifecycle.ts，忙判定经 busy 端口（含压缩准备）
     const lc = readFileSync(new URL('../../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8');
     assert.match(lc, /function archiveSession\(target: any, archived: boolean\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
-    assert.match(lc, /function deleteSession\(target: any\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
+    assert.match(lc, /function deleteSession\(target\?: any\)[\s\S]{0,500}deps\.busy\.compactPreparing\(session\.id\)/);
     assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,2200}canClearComposer\(\)/);
     // 会话身份判定用字符串比较（异步起轮期间对象可能被重读替换）；attachSeq 快照守卫仍在
     assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\)[\s\S]{0,160}attachSeq\(\) === attachmentSeq/);
@@ -939,7 +940,7 @@ test('接线：起轮单飞、准备态破坏性操作与异步输入快照保�
 });
 
 test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身份', () => {
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     // 租约的实现已随 AP-16a 迁到 session/ai-session-lease.ts（2026-12）：这几条断言
     // 关心的是「重试与分区守卫在不在」，不关心写在哪个文件，所以按新位置读。
     const lease = readFileSync(new URL('../../../src/ai/session/ai-session-lease.ts', import.meta.url), 'utf8');
@@ -1007,7 +1008,7 @@ test('listSessionsForSend：workspace 参数按归一化 key 精确筛，优先�
 });
 
 test('接线：session_search 传 workspace 给后端；session_list 的 workspaceKeyOf 兼容字符串', () => {
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     // session_search 的执行体已随 AP-15b 迁到 memory-bundle（2026-12）：断言该关心
     // 「接线在不在」，所以按新位置读，且不绑形参注解写法（签名以后还会变）。
     const bundle = readFileSync(new URL('../../../src/ai/tools/bundles/memory-bundle.ts', import.meta.url), 'utf8');

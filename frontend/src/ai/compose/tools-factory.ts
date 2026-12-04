@@ -352,7 +352,9 @@ export type ToolsPorts = {
         addMessage: (...args: any[]) => any;
     };
     fs: {
-        resolveMemoryDir: (...args: any[]) => string;
+        // 实现侧是 async（ai-panel 的 resolveMemoryDir 要读盘定根），所有消费方都 await / .then；
+        // 早先声明成 `=> string` 是过时契约，被 ai-panel 的 Parameters<typeof> 转发照出来后修正。
+        resolveMemoryDir: (...args: any[]) => Promise<any>;
         resolveScanRoot: (...args: any[]) => any;
         formatOutlineText: (...args: any[]) => string;
         redactToolText: (...args: any[]) => string;

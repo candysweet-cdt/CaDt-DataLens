@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAISessionWorkspaceNav} from '../../../src/ai/session/ai-session-workspace-nav.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 function makeEnv(over = {}) {
     const calls = {
@@ -198,7 +199,7 @@ test('展开当前会话：无 id / 找不到 false，命中则 reveal', () => {
 
 test('B32 接线：六个桥只许一行转发，候选池谓词不再散在两处', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.match(panel, /createAISessionWorkspaceNav\(\{/, '面板必须装配导航桥');
     for (const bridge of ['LocateMessage', 'SetDraft', 'SwitchToWorkspaceSession', 'EnsureVisibleSession', 'RestoreActiveSession', 'RevealActiveSession']) {
         assert.match(panel, new RegExp('bridge' + bridge + ': [^\\n]*workspaceNav\\.'),
@@ -211,7 +212,7 @@ test('B32 接线：六个桥只许一行转发，候选池谓词不再散在两�
 
 test('B32 接线：metasDiffer 的实现落在 merge 模块', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.ok(!/function metasDiffer/.test(panel), '宿主不再自己判差');
     const merge = readFileSync(new URL('../../../src/ai/session/ai-session-merge.ts', import.meta.url), 'utf8');
     assert.match(merge, /export function metasDiffer\(metas: Array<any>, sessions: Array<any>\)/,

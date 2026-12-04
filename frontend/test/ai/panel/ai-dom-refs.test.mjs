@@ -1,7 +1,7 @@
 // ai-dom-refs.test.mjs —— 面板 DOM 引用表的守卫。
 //
 // 这张表是「宿主读 DOM 的唯一入口」（94 个键、405 处 `el.xxx` 引用）。
-// 2026-12-03 从 ai-panel.js:684-779 搬出，**引用点一处没改**——所以唯一的风险是：
+// 2026-12-03 从 ai-panel.ts:684-779 搬出，**引用点一处没改**——所以唯一的风险是：
 // 表里漏一个键 / 键名拼错 → 那处读取变成 undefined，不报错、静默失效。
 //
 // 三道断言：
@@ -13,9 +13,10 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-const PANEL = read('../../../src/ai/ai-panel.js');
+const PANEL = stripTypes(read('../../../src/ai/ai-panel.ts'));
 const REFS = read('../../../src/ai/panel/ai-dom-refs.ts');
 
 /**
@@ -97,7 +98,7 @@ test('宿主一行构造、不再就地写 querySelector 表（防止表又在�
     // 面板里若再出现成规模的 el 字面量（连续 5 行 querySelector + 键名），说明表长回去了
     const inline = [...PANEL.matchAll(/^\s{8}[a-zA-Z_][a-zA-Z0-9_]*:\s*panel\.querySelector\(/gm)];
     assert.equal(inline.length, 0,
-        'ai-panel.js 里还有 ' + inline.length + ' 行就地 querySelector 键行（表应只在 ai-dom-refs.ts）');
+        'ai-panel.ts 里还有 ' + inline.length + ' 行就地 querySelector 键行（表应只在 ai-dom-refs.ts）');
 });
 
 test('键数落在合理区间（防止解析失效后静默变成 0）', () => {
@@ -125,7 +126,7 @@ test('设置页节点表：宿主与设置页引用的每个 opt.<键> 都在表
     const keys = settingsTableKeys();
     assert.ok(keys.size > 140, '设置页节点表只解析出 ' + keys.size + ' 个键，解析口径可能失效');
     const sources = {
-        'ai-panel.js': PANEL,
+        'ai-panel.ts': PANEL,
         'settings/ai-settings-dialog.ts': read('../../../src/ai/settings/ai-settings-dialog.ts'),
         'settings/ai-settings-menus.ts': read('../../../src/ai/settings/ai-settings-menus.ts'),
         'settings/ai-model-settings.ts': read('../../../src/ai/settings/ai-model-settings.ts'),

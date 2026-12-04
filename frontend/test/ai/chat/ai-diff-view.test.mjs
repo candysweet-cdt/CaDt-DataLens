@@ -1,4 +1,4 @@
-// ai-diff-view.test.mjs —— 行级 diff 纯函数（V4 从 ai-panel.js 收编）：
+// ai-diff-view.test.mjs —— 行级 diff 纯函数（V4 从 ai-panel.ts 收编）：
 // LCS 输出形状 / CRLF 归一 / 超限降级 / preview 裁剪与省略号。
 
 import test from 'node:test';

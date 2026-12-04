@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {configForModel} from '../../src/ai/core/ai-config-model.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 import {
     AI_PROVIDER_ACCOUNT_PREFIX,
     AI_PROVIDER_MAX_HEADERS,
@@ -154,7 +155,7 @@ test('Responses 协议：插件可声明并一路透传到 AIConfig', () => {
 test('接线护栏：宿主 / 面板 / Go 侧 / 文档 / 测试清单五处齐全', () => {
     const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
     const plugins = read('../../src/plugin/plugins.ts');
-    const panel = read('../../src/ai/ai-panel.js');
+    const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
     const goTypes = read('../../../internal/aitransport/types.go');
     const goHttp = read('../../../internal/aitransport/http.go');
     const goValidate = read('../../../internal/aitransport/validate.go');

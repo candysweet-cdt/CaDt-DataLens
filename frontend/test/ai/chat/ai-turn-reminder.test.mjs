@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {wrapTurnReminder, splitTurnReminderPrefix, neutralizeTurnReminderText} from '../../../src/ai/chat/ai-turn-reminder.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src');
 
@@ -81,7 +82,7 @@ test('ai-panel：轮末催促必须包成 <system-reminder> 宿主块，不许�
     // 2026-11-17 实证：裸 <task_todos_check> 会被弱模型当成「用户刚说的话」并据此反问。
     // 回归护栏：注入内容必须走 wrapTurnReminder，角色仍是 user + systemNote + dedupeKey。
     // TE3：工具批次（含轮末催促）在 ai/turn/ai-tool-round.ts
-    const panelSrc = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8')
+    const panelSrc = stripTypes(readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8'))
         + readFileSync(join(SRC, 'ai', 'turn', 'ai-tool-round.ts'), 'utf8');
     const block = panelSrc.match(/session\.messages\.push\(\{\s*role: 'user',\s*content: wrapTurnReminder\(checkText\),[\s\S]*?dedupeKey: 'task_todos_check'[\s\S]*?\}\);/);
     assert.ok(block, '找到轮末催促注入块');
@@ -107,7 +108,7 @@ test('splitTurnReminderPrefix：叠了两层注入块时逐层剥干净（重试
 test('ai-panel：重新生成（重试）重发的是用户正文，不是带环境块的 content', () => {
     // 根因护栏：regenerateLast 直接把 message.content 交给起轮 → 起轮再包一层新环境块，
     // 历史消息越重试块越多、气泡露出旧块。必须经 splitTurnReminderPrefix 取 body。
-    const panelSrc = readFileSync(join(SRC, 'ai', 'ai-panel.js'), 'utf8');
+    const panelSrc = stripTypes(readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8'));
     assert.match(panelSrc, /const userText = splitTurnReminderPrefix\(userMessage\.content\)\.body;/);
     assert.doesNotMatch(panelSrc, /const userText = userMessage\.content;/);
     // 剥掉旧环境块后 <attachments> 块会按空清单重建：文本附件快照必须一并带回，

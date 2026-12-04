@@ -5,10 +5,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const mod = read('../../src/ai/chat/ai-stop-options.ts');
-const panel = read('../../src/ai/ai-panel.js');
+const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
 // B17：stopGeneration 函数体迁进 compose/turn-factory.ts，切片改指实现体
 const turn = read('../../src/ai/compose/turn-factory.ts');
 const subagents = read('../../src/ai/agent/ai-subagents.ts');
@@ -47,7 +48,7 @@ test('ai-stop-options.js：悬浮期间摘掉 data-tip，关闭后恢复（避�
     assert.match(mod, /stopBtn\.setAttribute\('data-tip', savedTip\)/, '关闭后恢复');
 });
 
-test('ai-panel.js：停止按钮默认点击行为零变化 + 创建悬浮选项（依赖走 getter）', () => {
+test('ai-panel.ts：停止按钮默认点击行为零变化 + 创建悬浮选项（依赖走 getter）', () => {
     assert.match(panel, /el\.stop\.addEventListener\('click', \(\) => stopGeneration\(undefined, true\)\)/,
         '默认点击仍是 stopGeneration(undefined, true)，不传第三参');
     assert.match(panel, /createStopOptions\(\{/, '创建悬浮选项');
@@ -56,14 +57,15 @@ test('ai-panel.js：停止按钮默认点击行为零变化 + 创建悬浮选项
     assert.match(panel, /hasLiveStream: \(\) =>/, '在飞流判定走 getter');
 });
 
-test('ai-panel.js：stopGeneration 透传 options 给 stopSubAgentsOf，缺省行为不变', () => {
+test('ai-panel.ts：stopGeneration 透传 options 给 stopSubAgentsOf，缺省行为不变', () => {
     const fn = turn.match(/function stopGeneration\(target\?: any, byUser\?: boolean, options\?: any\): void \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'stopGeneration 应接受第三参 options');
     assert.match(fn[0], /stopSubAgentsOf\(sessionId, options\)/, 'options 透传给子代理域');
 });
 
 test('ai-subagents.js：stopSubAgentsOf 支持 keepBackground，runningBackgroundCountOf 已导出', () => {
-    const fn = subagents.match(/function stopSubAgentsOf\(sessionId: any, options: any\) \{[\s\S]*?\n    \}/);
+    // options 声明为可选：面板停止路径只传 sessionId（函数体 `!!(options && ...)` 兜底）
+    const fn = subagents.match(/function stopSubAgentsOf\(sessionId: any, options\?: any\) \{[\s\S]*?\n    \}/);
     assert.ok(fn, 'stopSubAgentsOf 应支持 options');
     assert.match(fn[0], /shouldStopSubOnSessionStop\(sub, sessionId, keepBackground\)/, '判定走纯函数单一来源');
     assert.match(subagents, /function runningBackgroundCountOf\(sessionId: any\) \{/, '计数函数存在');

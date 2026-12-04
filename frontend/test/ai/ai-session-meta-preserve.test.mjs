@@ -11,9 +11,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
-const panelSrc = readFileSync(
-    fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
+const panelSrc = stripTypes(readFileSync(
+    fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
 const diskSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/session/ai-session-disk.ts', import.meta.url)), 'utf8');
 const refSrc = readFileSync(
@@ -24,11 +25,11 @@ test('sessionModelRef：账号/条目失效时返回 fallback 标记，而不是
     assert.ok(/missingProfileId/.test(refSrc), '账号被删时要能报出失效的账号 id（供提示/诊断）');
     assert.ok(/!findModelEntry\(pinnedProfile/.test(refSrc),
         '条目 id 失效必须判为回落（modelEntryOf 找不到会静默回落首条，不能当有效）');
-    // 面板侧只留薄转发：解析逻辑不许回流 ai-panel.js
+    // 面板侧只留薄转发：解析逻辑不许回流 ai-panel.ts
     const panelRef = panelSrc.match(/function sessionModelRef\(session\)\s*\{([\s\S]*?)\n    \}/);
     assert.ok(panelRef, '应能定位面板侧的 sessionModelRef');
     assert.ok(/resolveSessionModelRef\(/.test(panelRef[1]), '面板侧必须是薄转发');
-    assert.ok(!/config\.profiles\.find/.test(panelRef[1]), '账号查找逻辑不许回流 ai-panel.js（只减不增）');
+    assert.ok(!/config\.profiles\.find/.test(panelRef[1]), '账号查找逻辑不许回流 ai-panel.ts（只减不增）');
 });
 
 test('起轮：回落值不 pin 到会话，非法权限档不写回字段', () => {

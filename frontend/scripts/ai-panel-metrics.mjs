@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ai-panel-metrics.mjs：ai-panel.js 的结构度量（缩减方案的可执行口径）。
+// ai-panel-metrics.mjs：ai-panel.ts 的结构度量（缩减方案的可执行口径）。
 //
 // 为什么要有它：批次方案若只看总行数，会逼出「为了拆而拆」——把代码搬进新模块，
 // 主文件小了、仓库没小、风险还多了。本脚本按**结构成分**出账，让每个批次先回答
@@ -13,14 +13,14 @@
 //   · 行数按源码行计（含注释与空行），与 wc -l 一致；
 //   · 「语句」按 createAIPanel 函数体**直接子级**统计，互不重叠；
 //   · 注释/空行按内容统计，与语句跨度有重叠（注释在函数体内），不要相加；
-//   · 公开成员的外部引用扫 src/ 下除 ai-panel.js 外的 .ts/.js（属性访问与裸标识符都算）。
+//   · 公开成员的外部引用扫 src/ 下除 ai-panel.ts 外的 .ts/.js（属性访问与裸标识符都算）。
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const PANEL = join(ROOT, 'src', 'ai', 'ai-panel.js');
+const PANEL = join(ROOT, 'src', 'ai', 'ai-panel.ts');
 const AS_JSON = process.argv.includes('--json');
 
 const src = readFileSync(PANEL, 'utf8');

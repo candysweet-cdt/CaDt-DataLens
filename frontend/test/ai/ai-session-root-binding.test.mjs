@@ -17,9 +17,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const panel = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8');
+const panel = stripTypes(readFileSync(join(here, '../../src/ai/ai-panel.ts'), 'utf8'));
 
 test('存在 makeSessionWithRoot，且它才负责补根', () => {
     const start = panel.indexOf('function makeSessionWithRoot(');

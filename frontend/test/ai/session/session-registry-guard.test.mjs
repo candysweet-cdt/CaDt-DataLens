@@ -1,6 +1,6 @@
 // session-registry-guard.test.mjs —— 会话列表写入口的守卫。
 //
-// 背景：`sessions` 曾是 ai-panel.js 里最散的可变状态之一——18 个业务写点，
+// 背景：`sessions` 曾是 ai-panel.ts 里最散的可变状态之一——18 个业务写点，
 // 删除会话有四套写法（批量 filter / 单条 filter / 按 id filter / splice），
 // push 有 11 处各自实现。2026-12 的 P1–P3 把它们收口到 createSessionRegistry：
 // 写一律经 `deps.set` 整体替换，读返回活引用，副作用不进模块。
@@ -20,8 +20,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {createSessionRegistry} from '../../../src/ai/session/ai-session-registry.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
-const src = readFileSync(fileURLToPath(new URL('../../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
+const src = stripTypes(readFileSync(fileURLToPath(new URL('../../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
 const lines = src.split('\n');
 
 /** 允许改会话列表的三行：初始化、注册表内部 setter、对外注入通道。

@@ -12,12 +12,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('形态切换只剩菜单一条路：没有标题栏双击，也没有自动调用', () => {
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     // B5 起设置页装配在 compose/settings-factory.ts：setMode 的 deps 注入随之迁入工厂；
     // B10 起「显示方式」三个菜单项随 showMoreMenu 搬进 settings/ai-settings-menus.ts。
     // B15 起形态落地（applyMode / setMode / 悬浮窗打开）搬进 compose/panel-factory.ts。
@@ -35,7 +36,7 @@ test('形态切换只剩菜单一条路：没有标题栏双击，也没有自�
 });
 
 test('标签页出口不按面板形态改行为（全屏 / 停靠都照常打开）', () => {
-    const panel = read('ai/ai-panel.js');
+    const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.match(panel, /sideChatTabOutlet = !openSideChatTab \|\| window\.__aiFloatWindow \? null : \(spec\) => openSideChatTab\(spec\);/);
     assert.match(panel, /openAgentTab: !openAgentTab \|\| window\.__aiFloatWindow \? null : \(spec\) => openAgentTab\(spec\)/);
     assert.doesNotMatch(panel, /mode === 'fullscreen' \? null/, '不许再按形态改成面板内展示');

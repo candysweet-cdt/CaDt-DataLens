@@ -1,6 +1,6 @@
 // ai-session-diagnostics.test.mjs —— 会话数据诊断对话框。
 //
-// 2026-12-03 从 ai-panel.js 搬出（showSessionDiagnostics，95 行）。
+// 2026-12-03 从 ai-panel.ts 搬出（showSessionDiagnostics，95 行）。
 // 这一页是排查「会话为什么少了几条 / 为什么搜索不到」的第一现场，所以断言的重点是
 // 「报告是否如实」而不是排版：缺绑定要写「不可用」、读失败要写错误、坏行不能静默消失。
 import test from 'node:test';

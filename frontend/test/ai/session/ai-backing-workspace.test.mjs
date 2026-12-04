@@ -1,4 +1,4 @@
-// ai-backing-workspace.test.mjs —— 会话沙盒根缓存（phase5 C3 自 ai-panel.js 拆出）：
+// ai-backing-workspace.test.mjs —— 会话沙盒根缓存（phase5 C3 自 ai-panel.ts 拆出）：
 // 成功值缓存、inflight 防重、失败 5 秒重试、失败不永久缓存。
 import test from 'node:test';
 import assert from 'node:assert/strict';

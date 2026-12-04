@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {liveToolSummary, liveToolParts, liveToolStateText, planLiveRowOrder, toolIsLive, toolShowsFileLink, toolFileOpenTarget} from '../../../src/ai/tools/ai-tool-cards.ts';
 import {readAllStyles} from '../../_helpers/css.mjs';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 test('liveToolSummary：能从未闭合的参数 JSON 里捞出 path 与已接收体积', () => {
     // write_file 流式中途：content 字符串尚未闭合，path 已完整
@@ -136,7 +137,7 @@ test('工具卡折叠动画：refreshToolWrap 在整卡重建时补收缩，且�
     // B17：refreshToolWrap / sendAppMessage 迁 compose/turn-factory.ts，切片先找实现体再退回主文件
     const turn = readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
     const panel = turn
-        + readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+        + stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
         + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/tools/bundles/command-bundle.ts', import.meta.url), 'utf8');
     const fn = panel.slice(panel.indexOf('function refreshToolWrap'), panel.indexOf('function sendAppMessage'));
@@ -186,7 +187,7 @@ test('工具卡渲染统一走 toolIsLive：不再用裸 status === \'running\' 
 
 test('停止闸门接线：审批 / 分类器回调不许把已停止的卡片点回 running', () => {
     // toolHalted 已搬 ai/panel/pure-metrics.ts（2026-12 P2）
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8')
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
         + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
         // T3 起 run_command / background_command / terminal 的闸门在 tools/bundles/command-bundle.ts
         + readFileSync(new URL('../../../src/ai/tools/bundles/command-bundle.ts', import.meta.url), 'utf8');

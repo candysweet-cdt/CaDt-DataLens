@@ -9,6 +9,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {configForModel, normalizeModelEntry} from '../../src/ai/core/ai-config-model.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -45,8 +46,8 @@ test('Go 侧 Config 接收 rpmLimit，并在发请求前取名额', () => {
 
 test('前端渲染排队提示，并在流有进展时收起', () => {
     // B8：八个 name 的处理体迁进 ai/chat/ai-stream-event-handlers.ts，提示的渲染 / 清除仍在
-    // ai-panel.js。两个文件拼起来才是完整的一套（与 ai-stream-retry.test.mjs 同口径）。
-    const code = read('src/ai/ai-panel.js');
+    // ai-panel.ts。两个文件拼起来才是完整的一套（与 ai-stream-retry.test.mjs 同口径）。
+    const code = stripTypes(read('src/ai/ai-panel.ts'));
     const handlers = read('src/ai/chat/ai-stream-event-handlers.ts');
     assert.match(handlers, /'ai-queue': onQueue,/, '未处理 ai-queue 事件');
     assert.match(code, /function showQueueNote/, '缺排队提示渲染');
@@ -59,7 +60,7 @@ test('前端渲染排队提示，并在流有进展时收起', () => {
 
 test('模型编辑器提供频率上限输入并写回条目', () => {
     const html = read('index.html');
-    const panel = read('src/ai/ai-panel.js');
+    const panel = stripTypes(read('src/ai/ai-panel.ts'));
     // B30a：设置页节点表已搬进 ai/panel/ai-dom-refs.ts
     const refs = read('src/ai/panel/ai-dom-refs.ts');
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');

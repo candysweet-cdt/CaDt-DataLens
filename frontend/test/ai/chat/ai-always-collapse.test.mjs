@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 import {
     turnProcessDefaultExpanded,
     answerThinkingDefaultCollapsed,
@@ -95,7 +96,7 @@ test('接线：main.js 默认关 + 存量归一', () => {
 
 test('接线：设置页开关四处齐全', () => {
     const html = read('index.html');
-    const panel = read('src/ai/ai-panel.js');
+    const panel = stripTypes(read('src/ai/ai-panel.ts'));
     // B30a：设置页节点表已搬进 ai/panel/ai-dom-refs.ts
     const refs = read('src/ai/panel/ai-dom-refs.ts');
     const dialog = read('src/ai/settings/ai-settings-dialog.ts');
@@ -107,7 +108,7 @@ test('接线：设置页开关四处齐全', () => {
 
 test('接线：ai-panel 两处判定走纯函数 + 显示方式菜单有开关', () => {
     // B10：showMoreMenu 搬进 settings/ai-settings-menus.ts，菜单项的断言要跟着搬（拼成一份扫）。
-    const code = read('src/ai/ai-panel.js') + '\n' + read('src/ai/settings/ai-settings-menus.ts')
+    const code = stripTypes(read('src/ai/ai-panel.ts')) + '\n' + read('src/ai/settings/ai-settings-menus.ts')
         + '\n' + read('src/ai/compose/chat-factory.ts');
     // 提交 6：renderTurn 搬进 chat/ai-transcript-blocks.ts，这两条判定随它走
     const blocksCode = read('src/ai/chat/ai-transcript-blocks.ts');

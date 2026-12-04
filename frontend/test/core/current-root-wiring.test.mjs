@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const mainPath = join(here, '../../src/main.ts');
@@ -138,7 +139,7 @@ test('currentRoot 在多工作区下优先于 workspaceFolder（防脏值凌驾�
 // 而多工作区下它恒为空 → available 恒 false → 头部 Git 按钮（「快捷操作」）永久消失。
 test('Git 快捷操作的根跟会话，不能注入裸 windowWorkspacePath', () => {
     // B7：构造搬进 compose/tools-factory.ts，主文件只留 createGitUiModule 接线
-    const aiPanelSrc = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8');
+    const aiPanelSrc = stripTypes(readFileSync(join(here, '../../src/ai/ai-panel.ts'), 'utf8'));
     const factorySrc = readFileSync(join(here, '../../src/ai/compose/tools-factory.ts'), 'utf8');
     assert.ok(/createGitUiModule\(\{/.test(aiPanelSrc), '主文件未接 Git UI 工厂');
     const start = factorySrc.indexOf('createAIGitUi({');
@@ -159,7 +160,7 @@ test('Git 快捷操作的根跟会话，不能注入裸 windowWorkspacePath', ()
 //   · 自动化弹层把除沙盒外的会话全折叠掉。
 test('多工作区下必须短路「跨工作区」判定（计时器 / 生成任务 / 自动化弹层）', () => {
     // B5 起 isSessionLocal 装配在 compose/settings-factory.ts，扫描面跟上（与 deps-contract 同源）
-    const aiPanelSrc = readFileSync(join(here, '../../src/ai/ai-panel.js'), 'utf8')
+    const aiPanelSrc = stripTypes(readFileSync(join(here, '../../src/ai/ai-panel.ts'), 'utf8'))
         + '\n' + readFileSync(join(here, '../../src/ai/compose/settings-factory.ts'), 'utf8');
     // B24（2026-12-04）：计时器 / 生成任务那条跨工作区比较已收进 ai-session-wake.ts 的
     // inOtherWorkspace（三份复制合成一份），短路从「每处内联写一遍」变成「helper 第一行」。

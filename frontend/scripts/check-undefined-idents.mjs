@@ -1,16 +1,16 @@
-// check-undefined-idents.mjs —— ai-panel.js 的「未定义标识符」门（2026-12-03）。
+// check-undefined-idents.mjs —— ai-panel.ts 的「未定义标识符」门（2026-12-03）。
 //
 // 为什么需要它（不是理论风险，是三次实测事故）：
 //   1. renderChipsPopExtra 收进 aiUiPort 后引用了不存在的变量 —— typecheck 不查 .js、
 //      build 只查语法、测试没覆盖那条 UI 路径，三道门全漏。
-//   2. ai-panel.js:5883 `skillsCacheByRoot.clear()` —— 缓存表已随 TE-SKILLS 迁进
+//   2. ai-panel.ts:5883 `skillsCacheByRoot.clear()` —— 缓存表已随 TE-SKILLS 迁进
 //      ai-skill-scan.ts 且是模块私有，宿主那句是 ReferenceError（技能新建/启停时触发）。
-//   3. ai-panel.js:9656 / 10366 `notify(...)` —— 这个标识符从文件第一版起就不存在，
+//   3. ai-panel.ts:9656 / 10366 `notify(...)` —— 这个标识符从文件第一版起就不存在，
 //      一处抛 ReferenceError，一处被空 catch 吞掉（错误静默丢失）。
 // 已有的 import-symbol-guard 判据是「裸用名 = 某个被 import 模块的导出名却没导入」，
 // 对「谁都不拥有这个名字」天然不覆盖 —— 所以需要这一道。
 //
-// 做法：用 tsc 的宽松模式（strict / noImplicitAny 全关）只看 ai-panel.js，只认五类错误：
+// 做法：用 tsc 的宽松模式（strict / noImplicitAny 全关）只看 ai-panel.ts，只认五类错误：
 //   TS2304 Cannot find name          —— 裸用未声明标识符（上面三例都是它）
 //   TS2459 模块声明了但没导出         —— import {x} 但对方是同文件内的私有（运行时 undefined）
 //   TS2551 属性名疑似拼错             —— 「是否要写成 xxx?」
@@ -31,8 +31,8 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-// 默认为 ai-panel.js；传参可指向别的文件（自测用，见 scripts/check-undefined-idents.selftest.mjs）
-const TARGET = process.argv[2] || 'src/ai/ai-panel.js';
+// 默认为 ai-panel.ts；传参可指向别的文件（自测用，见 scripts/check-undefined-idents.selftest.mjs）
+const TARGET = process.argv[2] || 'src/ai/ai-panel.ts';
 // TS2305 / TS2724：模块没有这个导出（运行时拿到 undefined，调它就是 TypeError）。
 // 2026-12-03 补：一次 `import {dirTreeLines as renderDirTreeText}` 写反了（对方导出的是
 // renderDirTreeText），四道门里只有 build 抓到——typecheck 不查 .js、测试没覆盖那条路径。

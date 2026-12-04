@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join, relative} from 'node:path';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcRoot = join(here, '../../src');
@@ -44,13 +45,13 @@ const MULTI_MARK_ALLOWED = {
 // 它只表示**窗口绑定**的工作区，多工作区下恒空；拿它当「当前根」用必然失效。
 // 合法用途只有两类：activeSessionByWorkspace 的 key、单工作区分支。
 const WINDOW_PATH_ALLOWED = {
-    'ai/ai-panel.js': 'activeSession key / 单工作区分支（已在每条路径上加 isMultiWorkspace 早退）',
+    'ai/ai-panel.ts': 'activeSession key / 单工作区分支（已在每条路径上加 isMultiWorkspace 早退）',
     'ai/session/ai-session-list.ts': '会话列表的「当前工作区分组」判定（窗口级语义，单工作区才用）',
     'main.ts': '注释引用（说明面板内部语义）',
     'ai/turn/ai-turn-start.ts': '起轮的单工作区回填分支（TE4 从 ai-panel 迁出，原处已在豁免表内）',
     'ai/compose/session-factory.ts': '会话列表装配的 windowWorkspacePath 端口（B3 从 ai-panel 迁出，'
         + '用途仍是 activeSession key / 当前工作区分组；原实现本就在豁免表内）',
-    // B5 从 ai-panel.js 随 isSessionLocal 装配迁入（经 cross 端口转发）：自动化弹层的
+    // B5 从 ai-panel.ts 随 isSessionLocal 装配迁入（经 cross 端口转发）：自动化弹层的
     // 「本工作区会话」判定，多工作区短路语义与原处一致（见 settings-factory 注释）
     'ai/compose/settings-factory.ts': '定时任务弹层的会话归属判定（多工作区短路，经 cross 端口）',
 };
@@ -116,8 +117,8 @@ test('ai-git-ui 的根来自会话作用域，不是窗口绑定', () => {
     assert.match(ui, /const scopeRoot = ctx\.scopeRoot;/, '参数名必须是 scopeRoot（自带语义，防误传窗口根）');
     assert.doesNotMatch(ui, /windowWorkspacePath/,
         'ai-git-ui 不能用窗口绑定根：多工作区下恒空 → 头部 Git 按钮永久隐藏（实测）');
-    // B7：注入点从 ai-panel.js 搬进 compose/tools-factory.ts，两处一起扫
-    const panel = readFileSync(join(srcRoot, 'ai/ai-panel.js'), 'utf8')
+    // B7：注入点从 ai-panel.ts 搬进 compose/tools-factory.ts，两处一起扫
+    const panel = stripTypes(readFileSync(join(srcRoot, 'ai/ai-panel.ts'), 'utf8'))
         + readFileSync(join(srcRoot, 'ai/compose/tools-factory.ts'), 'utf8');
     assert.match(panel, /scopeRoot: \(\) => sessionScopeRoot\(currentSession\(\)\)/,
         '注入处必须给会话作用域根');

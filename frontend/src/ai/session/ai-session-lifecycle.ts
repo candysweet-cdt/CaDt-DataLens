@@ -92,7 +92,7 @@ function pick(deps: AISessionLifecycleDeps, target: any): any {
 }
 
 export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
-    function renameSession(target: any): void {
+    function renameSession(target?: any): void {
         const session = pick(deps, target);
         if (!session) return;
         const save = (next: string) => {
@@ -183,7 +183,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         deps.ui.flash((archived ? '已归档会话：' : '已取消归档：') + (session.title || '新会话'));
     }
 
-    function deleteSession(target: any): void {
+    function deleteSession(target?: any): void {
         const session = pick(deps, target);
         if (!session) return;
         // 与 archiveSession 同一口径：生成中 / 压缩中都不许删。

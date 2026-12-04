@@ -1,4 +1,4 @@
-// ai-delete-path.test.mjs —— delete_path 前置域（phase5 C2 自 ai-panel.js 拆出）：
+// ai-delete-path.test.mjs —— delete_path 前置域（phase5 C2 自 ai-panel.ts 拆出）：
 // 清单解析（存在性 / 影响面 / wipeguard 快照 / 风险标记）与审批卡组装（无 diff 无「记住」）。
 // 闸门与执行（applyDelete）留守宿主，其行为由权限域测试覆盖。
 import test from 'node:test';

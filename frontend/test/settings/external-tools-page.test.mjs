@@ -17,6 +17,7 @@ import {fileURLToPath} from 'node:url';
 import {APP_PAGES, appPageOf} from '../../src/core/app-pages.ts';
 import {ICONS} from '../../src/core/icons.ts';
 import {readAllStyles} from '../_helpers/css.mjs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
@@ -78,7 +79,7 @@ test('外部工具页打开时按 mcp.json 渲染 MCP 服务器组（开关 / �
         'mount 必须触发 ai-panel 的 renderMcpSettings（漏了 = 开关停在 index.html 未勾态、服务器列表空白）');
     assert.ok(/ensureAiPanel/.test(paneSrc),
         '取面板必须经 ensureAiPanel（AI 面板惰性初始化时直接读 aiPanel 会拿到 null）');
-    const panelSrc = read('src/ai/ai-panel.js');
+    const panelSrc = stripTypes(read('src/ai/ai-panel.ts'));
     assert.ok(/renderMcpSettings:\s*\(\)\s*=>\s*mcpSettingsMod\.render\(\)/.test(panelSrc),
         'ai-panel 必须暴露 renderMcpSettings，且内部走 mcpSettingsMod.render（含 loadConfig，不是 renderAll）');
     assert.ok(/get ensureAiPanel\(\)/.test(mainSrc),
@@ -186,7 +187,7 @@ test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩�
     // 键盘被吞的根因：上游 --control 的低级钩子只在 server 进程退出时释放。
     // B16：desktopInputGuard 的实现迁 compose/tools-functions-factory.ts（createDesktopInputGuard），
     // 护栏按字面量扫描会静默失效（guard-text-scan-vs-di 的教训）——扫描范围随之加上工厂文件。
-    const panelSrc = read('src/ai/ai-panel.js');
+    const panelSrc = stripTypes(read('src/ai/ai-panel.ts'));
     const guardSrc = panelSrc + read('src/ai/compose/tools-functions-factory.ts');
     assert.ok(/function desktopInputGuard/.test(guardSrc),
         '进入控制模式前必须校验 args 含 --no-control（缺失会吞掉用户键盘）');
@@ -203,7 +204,7 @@ test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩�
 
 test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式工具接线', () => {
     // B10：权限菜单构造器搬进 settings/ai-settings-menus.ts，「桌面控制」行随它走（拼成一份扫）
-    const panelSrc = read('src/ai/ai-panel.js') + '\n' + read('src/ai/settings/ai-settings-menus.ts');
+    const panelSrc = stripTypes(read('src/ai/ai-panel.ts')) + '\n' + read('src/ai/settings/ai-settings-menus.ts');
     assert.ok(/label: '桌面控制'/.test(panelSrc), '权限面板必须有「桌面控制」行');
     assert.ok(/function confirmDesktopControl/.test(panelSrc), '用户手动开启必须二次确认（完全权限同款）');
     assert.ok(/request_desktop_control/.test(panelSrc), 'AI 申请通道必须在 app_control 里拦截处理');

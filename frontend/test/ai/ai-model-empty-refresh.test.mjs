@@ -1,17 +1,18 @@
 // 守卫：在设置里新建/保存/删除模型账号后，AI 面板主区的「尚未配置 AI / 未配置模型」空态
 // 必须立即刷新，而不是要关掉重开才消失。
-// 根因：空态在 ai-panel.js 的 renderMessagesInner 里按 profileOf(session) 画到 DOM 上，
+// 根因：空态在 ai-panel.ts 的 renderMessagesInner 里按 profileOf(session) 画到 DOM 上，
 // 账号增删改的是内存 config.profiles，不重绘就停在旧空态。switchProfile / importAIConfig
 // 收尾都调了 renderMessages(true)，唯独模型账号的增删只调了 updateComposerState（只刷发送按钮/hint）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const modelSettingsSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/settings/ai-model-settings.ts', import.meta.url)), 'utf8');
-const panelSrc = readFileSync(
-    fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8');
+const panelSrc = stripTypes(readFileSync(
+    fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
 // 2026-12-03 提交 7：空态绘制搬进 chat/ai-transcript-view.ts，断言指向唯一实现。
 const transcriptSrc = readFileSync(
     fileURLToPath(new URL('../../src/ai/chat/ai-transcript-view.ts', import.meta.url)), 'utf8');

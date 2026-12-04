@@ -1,7 +1,7 @@
 // import-symbol-guard.test.mjs —— 跨模块「裸用未导入导出」静态扫描（守卫）。
 //
 // 背景：2026-11-24 运行期报 `ReferenceError: formatUsageAge is not defined`——
-// ai-panel.js 的用量弹层裸用了 ai/usage/ai-usage-quota.js 的导出，却漏在 import 列表里。
+// ai-panel.ts 的用量弹层裸用了 ai/usage/ai-usage-quota.js 的导出，却漏在 import 列表里。
 // import/link/vite 构建全都通过（ESM 里未声明的标识符不是语法错误），只有真正打开弹层才炸。
 // module-scope.test.mjs 只覆盖「宿主 → 登记在 HOSTS 里的兄弟模块」这一对手工维护的配对，
 // 看不见 ai-panel 这种没有登记的大型宿主，也看不见别名导入（`x as y`）。

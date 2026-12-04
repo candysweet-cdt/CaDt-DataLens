@@ -5,13 +5,14 @@
 // 而消息区点击委托没拦 <a>，于是走 WebView2 默认新窗口。
 // 修复：main.js 注入 openBrowserTab 给 AI 面板；handleMessageClick 拦 .ai-md a[href]
 // 的 http(s) 链接，preventDefault 后改走内置浏览器（未注入时降级系统浏览器）。
-// ai-panel.js 顶层依赖庞大无法在 Node 直接执行，按仓库惯例做源码接线断言。
+// ai-panel.ts 顶层依赖庞大无法在 Node 直接执行，按仓库惯例做源码接线断言。
 
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
-const panelSrc = readFileSync(new URL('../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+const panelSrc = stripTypes(readFileSync(new URL('../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
 // 2026-12-03：handleMessageClick 搬进 chat/ai-message-actions.ts（实现唯一），断言改指那里
 const actionsSrc = readFileSync(new URL('../../src/ai/chat/ai-message-actions.ts', import.meta.url), 'utf8');
 // ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
@@ -20,7 +21,8 @@ const mainSrc = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf
 
 // 截取 createAIPanel 工厂开头一段（读 opts 注入能力的地方）。
 function factoryHead() {
-    const start = panelSrc.indexOf('export function createAIPanel(options)');
+    // 锚点只认到参数表左括号：签名带具名 options 类型（AIPanelOptions）后不能依赖 `(options)` 字面。
+    const start = panelSrc.indexOf('export function createAIPanel(');
     assert.ok(start >= 0, '找不到 createAIPanel 工厂');
     return panelSrc.slice(start, start + 30000);
 }

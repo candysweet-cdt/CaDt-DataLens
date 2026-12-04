@@ -1,6 +1,6 @@
 // migration-fidelity.test.mjs —— 域搬迁的**保真度**守卫：核对迁出的函数与搬迁前的实现逐字等价。
 //
-// 为什么需要它（2026-12 的真实教训）：把 ai-panel.js 拆成模块的六批里，有一处搬坏了——
+// 为什么需要它（2026-12 的真实教训）：把 ai-panel.ts 拆成模块的六批里，有一处搬坏了——
 // browserSnapshotText 的正文段被改写成「固定三行 / 上限 4000 / 不压平空白 / 空正文也输出」，
 // 而原实现是「压平空白 / 1500 字截断并标注已截断 / 空正文不输出」。后果是上下文预算变大、
 // 模型误以为读到全文、`if (lines.length === 1)` 兜底变成死代码。
@@ -32,7 +32,7 @@ const SRC = REPO + '/frontend/';
 /**
  * 搬迁登记表。
  * - name：函数名（仅用于报错定位）
- * - rev：**搬迁那个提交的父提交**（原实现最后一次出现在 ai-panel.js 的版本）
+ * - rev：**搬迁那个提交的父提交**（原实现最后一次出现在 ai-panel.ts 的版本）
  * - from：搬迁前所在文件（相对仓库根）
  * - before / after：两边的函数签名，用来在文本里定位函数体
  * - afterFile：搬迁后的模块（相对 frontend/）
@@ -250,7 +250,7 @@ function hasGit() {
     }
 }
 
-// 同一份历史文件只读一次（ai-panel.js 有 1.2 MB，15 个函数各读一次太浪费）
+// 同一份历史文件只读一次（ai-panel.ts 有 1.2 MB，15 个函数各读一次太浪费）
 const historyCache = new Map();
 function historyOf(rev, path) {
     const key = rev + ':' + path;

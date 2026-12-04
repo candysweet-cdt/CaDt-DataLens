@@ -2,6 +2,7 @@ import test from 'node:test';
 import {readImpls} from '../../_helpers/src-read.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 import {
     applyOutputWindowLimit,
     clampNumber,
@@ -357,20 +358,20 @@ test('applyOutputWindowLimit：只降不升，超限时同步压低思考预算'
     assert.equal(clamped.outputWindow, 2097152, '超过 UI 上限时夹到 OUTPUT_WINDOW_MAX');
 });
 
-// 流式事件处理体的两个位置（B8）：ai-panel.js 只保留前置认领链与查表分发，八个 name 的 case 体
+// 流式事件处理体的两个位置（B8）：ai-panel.ts 只保留前置认领链与查表分发，八个 name 的 case 体
 // 在 ai/chat/ai-stream-event-handlers.ts 的 handler 表里。护栏按「case 分支 ∪ 表键」对账——
 // 只扫主文件会让搬家后的接线整片逃过检查（见 .cadt/memory/guard-text-scan-vs-di.md）。
 const readEventHandlers = () => readFileSync(new URL('../../../src/ai/chat/ai-stream-event-handlers.ts', import.meta.url), 'utf8');
 const hasEventBranch = (panel, handlers, name) => panel.includes(`case '${name}':`) || handlers.includes(`'${name}':`);
 
-test('接线护栏：max_tokens 自动降档事件跨 Go / main.js / ai-panel.js 一致', () => {
+test('接线护栏：max_tokens 自动降档事件跨 Go / main.js / ai-panel.ts 一致', () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
     assert.match(read('../../../../internal/aitransport/types.go'), /EventParamAdjust\s*=\s*"ai-param-adjust"/);
     assert.match(readImpls(['main', 'ai-panel-events']), /'ai-param-adjust'/,
         'main.js 必须订阅降档事件，否则 Go 侧 emit 无人接收');
-    assert.ok(hasEventBranch(read('../../../src/ai/ai-panel.js'), readEventHandlers(), 'ai-param-adjust'),
-        'ai-panel.js（case 分支）或 ai-stream-event-handlers.ts（handler 表）缺 ai-param-adjust 的处理体');
-    assert.match(read('../../../src/ai/ai-panel.js'), /applyOutputWindowLimit\(/,
+    assert.ok(hasEventBranch(stripTypes(read('../../../src/ai/ai-panel.ts')), readEventHandlers(), 'ai-param-adjust'),
+        'ai-panel.ts（case 分支）或 ai-stream-event-handlers.ts（handler 表）缺 ai-param-adjust 的处理体');
+    assert.match(stripTypes(read('../../../src/ai/ai-panel.ts')), /applyOutputWindowLimit\(/,
         '输出窗口回写必须走单一纯函数');
 });
 
@@ -382,12 +383,12 @@ test('接线护栏：Go 侧每个 AI 流式事件都有 main.js 订阅与面板�
     const main = readImpls(['main', 'ai-panel-events']);
     const list = /for \(const eventName of \[([^\]]+)\]\)\s*\{\s*(?:rt\.EventsOn|(?:deps\.)?appEvents\.onApp)\(eventName/.exec(main);
     assert.ok(list, 'main.js 的 AI 事件订阅数组应存在');
-    const panel = read('../../../src/ai/ai-panel.js');
+    const panel = stripTypes(read('../../../src/ai/ai-panel.ts'));
     const handlers = readEventHandlers();
     for (const name of names) {
         assert.ok(list[1].includes(`'${name}'`), `main.js 未订阅 ${name}，Go 侧 emit 无人接收`);
         assert.ok(hasEventBranch(panel, handlers, name),
-            `ai-panel.js 的 case 分支与 ai-stream-event-handlers.ts 的 handler 表都没有 ${name}`);
+            `ai-panel.ts 的 case 分支与 ai-stream-event-handlers.ts 的 handler 表都没有 ${name}`);
     }
 });
 
@@ -443,7 +444,7 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     assert.match(inheritBlock[0], /aiTextOf\(config\.activeModelId\)/, '无会话时回落窗口默认模型');
     // 切会话把窗口默认同步成该会话的模型，否则下一次新建又拿到旧值
     // syncActiveFromSession 仍在面板里（它写 config 的窗口默认），与上面两块不同源
-    const panelSrc = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panelSrc = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     const syncBlock = /function syncActiveFromSession\(session\)[\s\S]*?\n    \}/.exec(panelSrc);
     assert.ok(syncBlock, 'syncActiveFromSession 应存在');
     assert.match(syncBlock[0], /sessionModelRef\(session\)/);

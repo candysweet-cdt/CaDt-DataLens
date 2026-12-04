@@ -129,7 +129,7 @@ export function createAISessionSend(ctx: AISessionSendDeps) {
     //   b) 全局入口（侧栏按钮 / 列表头部图标 / composer「+」菜单）——options.senderless：
     //      不挂会话身份，当前会话也能勾，内容由用户自己写。
     // options.picked：预选目标（会话行图标进入时用它把该会话先勾上）。
-    function openDeliver(message: any, session: any, options: any) {
+    function openDeliver(message: any, session?: any, options?: any) {
         const opts = options || {};
         const sender = opts.senderless ? null : (session || null);
         const sourceText = String((message && message.content) || '').trim();

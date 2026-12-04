@@ -4,6 +4,21 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 构建（前端源码全量 TypeScript 化收尾）
+
+- `frontend/src/ai/ai-panel.js` 迁为 `ai-panel.ts`（7,587 行）：导出的 `createAIPanel` 与全部行为不变，只补类型标注（参数 / 局部可空 / catch 变量 / 端口断言），`npm run -s typecheck` 从 1,342 条诊断归零。至此 `src/` 下已无业务 `.js`。
+- 迁移过程中类型门顺带暴露并修掉三处既有问题：① 十余个已迁入 `ctx.ui` 端口的旧扁平键仍在 deps 字面量里多传（模块已改为自行 import / 走 ui 端口，属死键，已删）；② 头部收起时「Git 操作」子菜单用的 `cross.gitActions` 从未接线，调用即抛错（改为接 `ai-git.ts` 的 `GIT_ACTIONS`）；③ `aiUiPort.renderWindows` 指向的是同名 `Map`（消息渲染窗口状态表）而非函数（该端口键当前无消费方，保留原形态并加注释）。
+- 一百多个「按代码形状断言接线」的源码守卫改用类型擦除（新增 `frontend/test/_helpers/source-normalize.mjs`，`ai/_helpers/panel-source.mjs` 已默认接入），不再逐条放宽正则；`source-syntax` 守卫的扫描范围从 `.js` 扩到 `.js + .ts`（按扩展名选 esbuild loader）。
+
+#### 类型质量收口（`as any` 269 → 15）
+
+- `catch (x: any)` 46 → 0：33 处体内不引用异常变量的降级为 `catch {`，9 处真用到的改 `catch (e)`（strict 下即 `unknown`）+ `errText(e)` 收窄，不再绕过 `useUnknownInCatchVariables`。
+- 非空断言 `compactRun()!.` 4 → 0：提为局部 `const compacting = compactRun()`，同步块内引用不会失效。
+- 端口透传 `(...args: any[]) => (fn as any)(...args)` 259 处改 `(...args: Parameters<typeof fn>) => fn(...args)`（共 389 处类型查询），连带暴露并修正三处声明与实现不一致：`resolveMemoryDir` 声明返回 `string` 实为 `async`、`stopSubAgentsOf` 第二参声明必填实为可省、`renderWindows` 端口键实为 `Map`（唯一知情保留）。
+- `createAIPanel(options: any)` → 具名 `AIPanelOptions`（已知键 + 索引签名兜底），导出签名不再对调用方失明。
+- `stripTypes()` 补齐 `unknown` / `never` / 裸对象断言 / 语句级具名断言 / 具名返回类型 / `interface`·`type` 块 / `Parameters<typeof>` 六类擦除规则；`no-dead-aliases` 金丝雀基准改取擦除后的文本。详见 `docs/finished-plans/frontend-any-debt.md` §7。
+
+
 ### 修复（命令行转换输出）
 
 - 修复 Windows 下 `--convert --stdout` 重定向到文件或管道时可能只生成空输出的问题。

@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -22,7 +23,7 @@ const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
  * 为什么不用「indexOf + N 字符窗口」：那个写法把断言的正确性绑在**文件长度**上。
  * 注释被精简或扩写、前面的代码被搬走，同一个窗口就会滑到相邻函数里，于是
  * 要么误报（把别人的问题算成这个函数的），要么漏报（窗口没覆盖到真正的 catch）。
- * 2026-12-03 精简 ai-panel.js 注释时实测撞过一次。
+ * 2026-12-03 精简 ai-panel.ts 注释时实测撞过一次。
  */
 function fnBodyFrom(text, signature) {
     const at = text.indexOf(signature);
@@ -72,7 +73,7 @@ test('清空全部会话后的兜底会话要补根', () => {
     assert.match(dialog, /setSessions\(\[makeSessionWithRoot\(\)\]\)/,
         '清空后的那条会话必须走统一入口补根，否则落到「未关联工作区」用户看不到');
     // 注入方要提供它（B5 起装配在 compose/settings-factory.ts：端口在主文件提供，工厂注入模块）
-    const wiring = read('src/ai/ai-panel.js') + '\n' + read('src/ai/compose/settings-factory.ts');
+    const wiring = stripTypes(read('src/ai/ai-panel.ts')) + '\n' + read('src/ai/compose/settings-factory.ts');
     assert.match(wiring, /createSessionData, makeSessionWithRoot,/,
         '端口必须同时提供 createSessionData 与 makeSessionWithRoot');
     assert.match(wiring, /makeSessionWithRoot: ports\.sessions\.makeSessionWithRoot/,
@@ -91,7 +92,7 @@ test('跨窗口复用会话：多工作区窗口不拿窗口根硬比', () => {
 });
 
 test('深链不得裸取 .size（缺对象时抛 TypeError）', () => {
-    const panel = read('src/ai/ai-panel.js');
+    const panel = stripTypes(read('src/ai/ai-panel.ts'));
     assert.doesNotMatch(panel, /(^|[^&\s.])read\.data\.size/m,
         'read.data 可能是 undefined（readTextFile 的返回形状不保证），裸取 .size 会抛 '
         + 'Cannot read properties of undefined（与项目历史 .size 事故同类）');
@@ -101,7 +102,7 @@ test('深链不得裸取 .size（缺对象时抛 TypeError）', () => {
 });
 
 test('用户显式操作的失败不许静默', () => {
-    const panel = read('src/ai/ai-panel.js');
+    const panel = stripTypes(read('src/ai/ai-panel.ts'));
     // 取函数体要按花括号配对，不能用「起始偏移 + N 字符」——那个窗口在注释被精简/扩写后
     // 会越界到下一个函数，把别人的空 catch 算进来（2026-12-03 精简注释时就撞过：
     // resumeInterruptedTurn 自己没问题，但窗口伸进了 settleForShutdown 的 catch (e) {}）。
@@ -140,11 +141,11 @@ test('Git 图谱加载必须校验目录未变（切工作区竞态）', () => {
 });
 
 test('AI 面板传给通知模块的 ctx 必须自备符号（裸简写会构造期崩）', () => {
-    // 2026-11-27 实测：createAIAgentNotices 的 ctx 里写了 `logFrontend,` 简写，但 ai-panel.js
+    // 2026-11-27 实测：createAIAgentNotices 的 ctx 里写了 `logFrontend,` 简写，但 ai-panel.ts
     // 作用域内从来没有这个名字 → 面板构造时抛 ReferenceError，玩家看到的是「AI 面板打不开」，
     // 运行日志里只有一行「未捕获异常：ReferenceError: logFrontend is not defined」。
     // 单测/类型检查都看不见：它们不构造面板，也不会为自由变量报错。
-    const panel = read('src/ai/ai-panel.js');
+    const panel = stripTypes(read('src/ai/ai-panel.ts'));
     assert.match(panel, /const logFrontend = typeof opts\.logFrontend === 'function'/,
         'ai-panel 必须自己持有 logFrontend（宿主注入 or console 兜底），不能裸引用');
     // 宿主侧接线：缺了它，通知模块的 busy 退队诊断就退化成 console.debug

@@ -10,12 +10,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const scheduleSrc = readFileSync(fileURLToPath(new URL('../../src/ai/settings/ai-schedule.ts', import.meta.url)), 'utf8');
 // B5 起定时任务装配在 compose/settings-factory.ts：接线字符串的扫描面必须跟上，
 // 否则搬进工厂的接线会整片逃过守卫（与 deps-contract 扩到 compose/ 同源）。
 const settingsFactorySrc = readFileSync(fileURLToPath(new URL('../../src/ai/compose/settings-factory.ts', import.meta.url)), 'utf8');
-const panelSrc = readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.js', import.meta.url)), 'utf8')
+const panelSrc = stripTypes(readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'))
     + '\n' + settingsFactorySrc;
 
 test('定时胶囊必须在工厂时绑 click → ctx.togglePop（与计时胶囊同款）', () => {
@@ -24,7 +25,7 @@ test('定时胶囊必须在工厂时绑 click → ctx.togglePop（与计时胶�
     assert.ok(/schedChip\.addEventListener\('click'/.test(scheduleSrc),
         '定时胶囊的 click 监听丢失');
     assert.ok(panelSrc.includes("toggleChipsPop('schedules', chip)"),
-        'ai-panel.js / settings-factory.ts 必须把 schedules 弹层开关注入 createAISchedule');
+        'ai-panel.ts / settings-factory.ts 必须把 schedules 弹层开关注入 createAISchedule');
 });
 
 test('定时胶囊显隐与角标都是「绑定当前会话」口径', () => {

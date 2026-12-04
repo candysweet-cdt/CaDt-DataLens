@@ -7,12 +7,12 @@
 //   1. AI_TOOL_CATALOG + AI_TOOL_GROUPS：漏目录 → <tool_catalog> 里没有它，模型不知道有这个工具；
 //      group 写成未注册的 key 同样会静默丢（渲染按 AI_TOOL_GROUPS 遍历）。
 //   2. toolsForScope：定义了却一次都没 push → 永不下发（四档 × 计划模式取并集判断）。
-//   3. executeTool 分支（ai-panel.js：存量工具 case 在包装层 executeToolInner，新工具走构造区
+//   3. executeTool 分支（ai-panel.ts：存量工具 case 在包装层 executeToolInner，新工具走构造区
 //      toolRegistry 注册表，tool-action-registry P1）：两边都不在 → 模型调用时拿到「未知工具」。
 //   4. 工具卡 toolMeta（ai-tool-cards.js）：漏了 → 卡头显示 `glob` 这种英文名 + 通用 doc 图标。
 //   5. 图标名必须在 core/icons.js 注册：iconSvg 对未知名返回空串，图标位静默留白。
 //
-// 允许「执行不在 ai-panel.js」的工具显式登记到 EXECUTED_ELSEWHERE（要写文件与原因）；
+// 允许「执行不在 ai-panel.ts」的工具显式登记到 EXECUTED_ELSEWHERE（要写文件与原因）；
 // 除此外任何缺口都直接红——守卫的意义就是逼人做一次明确决定，而不是靠记性。
 
 import test from 'node:test';
@@ -35,11 +35,12 @@ import {createAppControlToolHandlers} from '../../src/ai/tools/bundles/app-bundl
 import {createExternalServiceToolHandlers} from '../../src/ai/tools/bundles/external-service-bundle.ts';
 import {createGenToolHandlers} from '../../src/ai/tools/bundles/gen-bundle.ts';
 import {createSpawnToolHandlers} from '../../src/ai/tools/bundles/spawn-bundle.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const toolNames = Object.keys(AI_TOOL_DEFS);
 const groupKeys = new Set(AI_TOOL_GROUPS.map((group) => group.key));
 
-// 执行分支不在 ai-panel.js 的工具：{工具名: '文件 · 原因'}。目前没有——新增时补理由，
+// 执行分支不在 ai-panel.ts 的工具：{工具名: '文件 · 原因'}。目前没有——新增时补理由，
 // 不要为了让测试变绿而把分支写进别的 switch 里。
 const EXECUTED_ELSEWHERE = {};
 
@@ -54,9 +55,9 @@ function sliceTopFunction(text, signature) {
     return signature + (next ? rest.slice(0, next.index) : rest);
 }
 
-const panelSrc = read('ai/ai-panel.js');
+const panelSrc = stripTypes(read('ai/ai-panel.ts'));
 // B7：执行体注册表的 bundles 数组搬进 tools-factory.ts；守卫改扫工厂源码，
-// 但**接线仍在 ai-panel.js**（下方单独断言 createToolsDomain 调用 + executeToolInner 查表），
+// 但**接线仍在 ai-panel.ts**（下方单独断言 createToolsDomain 调用 + executeToolInner 查表），
 // 所以删掉接线、或把 bundles 搬去别处而未登记，依然会红。
 const registrySrc = read('ai/compose/tools-factory.ts');
 // toolMeta / toolPrimary 已搬 ai-tool-card-parts.ts（2026-12 P2）
@@ -312,7 +313,7 @@ test('每个工具至少在一个权限档下发（四档 × 计划模式取并�
 test('每个工具有 executeTool 分支或在 toolRegistry 注册（或在 EXECUTED_ELSEWHERE 登记）', () => {
     const missing = toolNames.filter((name) => !executeCases.has(name) && !registryKeys.has(name) && !EXECUTED_ELSEWHERE[name]);
     assert.deepEqual(missing, [],
-        '这些工具没有执行分支：在 ai-panel.js 的 executeToolInner 加 case（异步要 await；executeTool 只是钩子包装层），' +
+        '这些工具没有执行分支：在 ai-panel.ts 的 executeToolInner 加 case（异步要 await；executeTool 只是钩子包装层），' +
         '或在构造区注册进 toolRegistry（域模块 bundle 并入 bundles 数组；switch case 仅用于存量工具），' +
         '或登记到本文件的 EXECUTED_ELSEWHERE 并写明文件与原因');
 });
@@ -335,7 +336,7 @@ test('B7 接线：主文件构造注册表并交给 executeToolInner 查表', ()
     // B11：解构里多了 resolveReadPathWithApproval（读授权链函数体迁进工厂后，主文件
     // 存量调用点经解构引用同名符号），只钉「构造 createToolsDomain 且解构出 toolRegistry」。
     assert.match(panelSrc, /const \{toolRegistry[^}]*\} = createToolsDomain\(\{/,
-        'ai-panel.js 未构造 createToolsDomain：工厂里的 bundles 没接进宿主');
+        'ai-panel.ts 未构造 createToolsDomain：工厂里的 bundles 没接进宿主');
     assert.match(executeBody, /toolRegistry\.get\(name\)/,
         'executeToolInner 不再查表：注册表接线断了');
 });

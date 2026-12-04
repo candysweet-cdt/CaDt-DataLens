@@ -7,7 +7,7 @@
 //   2. `APP_ACTIONS`（`shell/app-action-context.ts`，tool-action-registry P2 迁家）：
 //      错误提示与可用性提示列的是它；
 //   3. `runAppAction` 的 switch（`main.js`）+ 构造区 `appActionRegistry` 注册表（同一文件）+
-//      MCP 代配的 `MCP_CONFIG_ACTIONS`（`ai-panel.js`）：真正执行的分发。
+//      MCP 代配的 `MCP_CONFIG_ACTIONS`（`ai-panel.ts`）：真正执行的分发。
 //
 // 本守卫三者对账。动作描述逐字保存在 APP_ACTION_SPECS 的 detail 字段里（模型行为依据），
 // 本文件另有若干断言钉住关键动作的文案细节。
@@ -28,11 +28,12 @@ import {createAppSettingsActions} from '../../src/shell/actions/app-action-setti
 import {createAppSessionActivityActions} from '../../src/shell/actions/app-action-session-activity.ts';
 import {createAppPluginAgentActions} from '../../src/shell/actions/app-action-plugin-agent.ts';
 import {createAppMiscActions} from '../../src/shell/actions/app-action-misc.ts';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const srcRoot = new URL('../../src/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, srcRoot), 'utf8');
 
-const panelSrc = read('ai/ai-panel.js');
+const panelSrc = stripTypes(read('ai/ai-panel.ts'));
 const mainSrc = read('main.ts');
 // activate_tab 的参数整形已下沉到域模块（组合根超线治理），断言改在域模块里核对。
 const appActionCtxSrc = read('shell/actions/app-action-context.ts');
@@ -274,7 +275,7 @@ test('动作清单无重复', () => {
     }
 });
 
-// 内置技能在 listSkillsRaw 里的接线（ai-panel.js）：正文直取内置 content、app-operations 按 appControlOn() 隐藏。
+// 内置技能在 listSkillsRaw 里的接线（ai-panel.ts）：正文直取内置 content、app-operations 按 appControlOn() 隐藏。
 // 这两处只有运行时路径，删掉 / 改回替换函数都不会让其他守卫变红——用静态断言钉住。
 test('listSkillsRaw 接线：content 直取内置正文，app-operations 按开关隐藏', () => {
     // TE-SKILLS：扫描在 ai/skills/ai-skill-scan.ts
@@ -314,7 +315,7 @@ test('open_app_page：纯 id 导航、宿主按当前工作区解析、计划模
     const caseSrc = appSettingsSrc.slice(appSettingsSrc.indexOf('open_app_page: (p, ctx) => {'), appSettingsSrc.indexOf('set_setting: (p, ctx) => {'));
     assert.ok(/openAppPageTab\(pageId\)/.test(caseSrc), '宿主应调 openAppPageTab(pageId) 且只传纯 id（不传 root）');
     assert.ok(/APP_PAGES\.map/.test(caseSrc), '未知 id 的错误提示应列 APP_PAGES 可用 id');
-    // 计划模式拦截名单（ai-panel.js app_control 分支）不得含 open_app_page——只读导航应放行
+    // 计划模式拦截名单（ai-panel.ts app_control 分支）不得含 open_app_page——只读导航应放行
     const appControlCase = panelSrc.slice(panelSrc.indexOf("case 'app_control':"), panelSrc.indexOf("const params = (input.params"));
     assert.ok(!/open_app_page/.test(appControlCase), 'open_app_page 是只读导航，不应进计划模式拦截名单');
 });

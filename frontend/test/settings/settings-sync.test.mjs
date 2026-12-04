@@ -5,7 +5,7 @@ import {mergeSettingsInto, stripPerWindowLayout, PER_WINDOW_LAYOUT_KEYS} from '.
 
 test('mergeSettingsInto：原地合并，保持持有者引用有效', () => {
     const settings = {aiCognition: false, theme: 'dark', nested: {a: 1}};
-    const heldRef = settings; // 模拟 ai-panel.js:327 `const settings = opts.settings`
+    const heldRef = settings; // 模拟 ai-panel.ts:327 `const settings = opts.settings`
     const changed = mergeSettingsInto(settings, {aiCognition: true, theme: 'dark', added: 42});
     assert.deepEqual(changed.sort(), ['added', 'aiCognition']);
     assert.equal(settings, heldRef, '引用不能被替换');

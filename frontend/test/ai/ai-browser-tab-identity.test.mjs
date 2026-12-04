@@ -7,15 +7,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 // T5 起 app_control 执行体在 tools/bundles/app-bundle.ts，合并取源
-const panel = read('../../src/ai/ai-panel.js') + read('../../src/ai/tools/bundles/app-bundle.ts');
+const panel = stripTypes(read('../../src/ai/ai-panel.ts')) + read('../../src/ai/tools/bundles/app-bundle.ts');
 const browserTools = read('../../src/ai/tools/ai-browser-tools.ts');
 
 test('ai-panel 从 ai-browser-tools 导入 resolveSessionBrowserTabId', () => {
     // B19：import 随实现走。app_control 执行体早已搬到 tools/bundles/app-bundle.ts（见第 12 行），
-    // 它从 '../ai-browser-tools.ts' 导入；原先只认 ai-panel.js 的 './tools/...' 写法，
+    // 它从 '../ai-browser-tools.ts' 导入；原先只认 ai-panel.ts 的 './tools/...' 写法，
     // 等长尾批把这两行 import 从主文件清掉后就误报了。断言的是「这个纯函数被导入并使用」，
     // 不是「import 必须写在主文件里」——所以相对路径两种形态都接受。
     assert.match(panel, /import\s*\{[\s\S]*?resolveSessionBrowserTabId[\s\S]*?\}\s*from\s*['"](?:\.\/tools\/|\.\.\/)ai-browser-tools\.ts['"]/);

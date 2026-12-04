@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIModelActions, createAIModelSwitchNotes} from '../../../src/ai/settings/ai-model-actions.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 function makeDoc() {
     return {
@@ -308,11 +309,11 @@ test('chip：显示模型名 / 档位 / 上下文上限徽标与 tooltip', () =>
 
 // ── 接线守卫（B29）─────────────────────────────────────────────────────────
 
-const PANEL = new URL('../../../src/ai/ai-panel.js', import.meta.url);
+const PANEL = new URL('../../../src/ai/ai-panel.ts', import.meta.url);
 
 test('B29 接线：面板不再持留痕表，五个入口全是薄转发', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(PANEL, 'utf8');
+    const panel = stripTypes(readFileSync(PANEL, 'utf8'));
     assert.ok(!/\bpendingModelSwitches\b/.test(panel), '留痕表必须只由 notes 工厂持有');
     assert.ok(!/function recordModelSwitch/.test(panel), 'record 实现已迁出');
     assert.match(panel, /createAIModelSwitchNotes\(\{/, '面板必须装配留痕工厂');

@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIDesktopNotify} from '../../../src/ai/notify/ai-desktop-notify.ts';
+import {stripTypes} from '../../_helpers/source-normalize.mjs';
 
 async function tick(rounds = 8) {
     for (let i = 0; i < rounds; i += 1) await Promise.resolve();
@@ -215,7 +216,7 @@ test('回合收尾：完成通知不进消息中心，后台时仍有系统卡�
 
 test('B31a 接线：面板只留三个转发，判定与投递都在模块里', async () => {
     const {readFileSync} = await import('node:fs');
-    const panel = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.ok(!/function notifyDesktop\(options\) \{\s*\n\s*const inApp = config\.notifyInApp/.test(panel),
         'notifyDesktop 的实现已迁出，宿主不该再读这些开关');
     assert.match(panel, /createAIDesktopNotify\(\{/, '面板必须装配通知出口');
