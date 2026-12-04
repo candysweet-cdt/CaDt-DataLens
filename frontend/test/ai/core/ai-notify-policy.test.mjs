@@ -56,7 +56,9 @@ test('消息中心读取时剔除旧的「AI 任务完成」流水，标题与 a
     assert.ok(/const LEGACY_DONE_TITLE = 'AI 任务完成';/.test(center), 'message-center 必须保留旧完成条目标题常量');
     assert.ok(/m\.kind === 'success' && m\.title === LEGACY_DONE_TITLE/.test(center),
         '只剔「success + 标题完全相同」的条目，自定义标题的 notify_send 消息不能误删');
-    assert.ok(/title: 'AI 任务完成'/.test(read('src/ai/ai-panel.js')), 'ai-panel 的完成通知标题必须与清理口径一致');
+    // B31a：通知出口搬进 notify/ai-desktop-notify.ts，断言随实现走。
+    assert.ok(/title: 'AI 任务完成'/.test(read('src/ai/notify/ai-desktop-notify.ts')),
+        '通知出口的完成标题必须与清理口径一致');
 });
 
 test('开关全关 / 缺字段：一律不弹，不因字段缺失误开', () => {
@@ -116,8 +118,9 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
     const ret = panelSrc.slice(retStart.index);
     assert.ok(/switchSession,/.test(ret), 'ai-panel 的对外 return 必须导出 switchSession');
     // ② 发系统通知时必须带激活参数（第四参前的 payload）
+    // B31a：出口已迁 notify/ai-desktop-notify.ts
     assert.ok(
-        /NotifySystemToast\(title, body, buildNotifyActivationPayload\(sessionId\),/.test(panelSrc),
+        /NotifySystemToast\(title, body, buildNotifyActivationPayload\(sessionId\),/.test(read('src/ai/notify/ai-desktop-notify.ts')),
         'notifyDesktop 发系统通知必须带 buildNotifyActivationPayload(sessionId)');
     // ③ main.js 监听 Go 转发的激活事件并按参数跳会话（实现下沉 shell/ai-session-focus.js，
     // 2026-11-29 第 4 批：组合根只留工厂接线，面板未初始化时经 hook 创建再返回）
@@ -152,13 +155,14 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
 // notifyDesktop 有三条出口（开关全关的早退、前台判定后、completion 透传），
 // 任何一条漏看 centerRecord 都会让完成通知重新漏进消息中心。
 test('notifyDesktop 的每条出口都尊重 centerRecord', () => {
-    const panelSrc = read('src/ai/ai-panel.js');
+    // B31a：出口已迁 notify/ai-desktop-notify.ts（deps.addMessage）
+    const notifySrc = read('src/ai/notify/ai-desktop-notify.ts');
     assert.ok(
-        /if \(targets\.centerRecord !== false && typeof opts\.addMessage === 'function'\)/.test(panelSrc),
+        /if \(targets\.centerRecord !== false && typeof deps\.addMessage === 'function'\)/.test(notifySrc),
         'addMessage 必须先看 targets.centerRecord');
     assert.ok(
-        /deliver\(\{centerRecord: !completion, systemToast: false, inAppToast: false, taskbarFlash: false\}\)/.test(panelSrc),
+        /deliver\(\{centerRecord: !completion, systemToast: false, inAppToast: false, taskbarFlash: false\}\)/.test(notifySrc),
         '开关全关的早退出口也要算 centerRecord（否则失败/审批会连消息都不留）');
-    assert.ok(/const completion = options\.completion === true;/.test(panelSrc), 'completion 只能有一处判定');
-    assert.ok(/^\s*completion,\s*$/m.test(panelSrc), 'completion 必须原样传给策略函数');
+    assert.ok(/const completion = options\.completion === true;/.test(notifySrc), 'completion 只能有一处判定');
+    assert.ok(/^\s*completion,\s*$/m.test(notifySrc), 'completion 必须原样传给策略函数');
 });

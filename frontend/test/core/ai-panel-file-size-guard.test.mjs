@@ -405,7 +405,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 的节点在面板容器之外）。同时删掉一个暴露出来的死别名 subAgentMaxDepth。
 // 9,027 → 8,950（2026-12-04 B30b）：信箱胶囊与弹层（分组 / 计数 / 行构造 / 类别表）迁进
 // chat/ai-mailbox-view.ts；宿主只剩 updateMailboxChip / renderMailboxPopInto 两个转发。
-const PANEL_BASELINE_LINES = 8950;
+// 8,950 → 8,872（2026-12-04 B31a）：桌面通知出口（含前台判定）迁进 notify/ai-desktop-notify.ts；
+// 投递目标仍是 core/ai-notify-policy.ts 的纯函数，模块只负责执行与消息中心兜底。
+const PANEL_BASELINE_LINES = 8872;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
