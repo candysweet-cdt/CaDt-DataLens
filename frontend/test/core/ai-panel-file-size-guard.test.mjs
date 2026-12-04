@@ -429,7 +429,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 8,203 → 8,216（2026-12-04 B37，**上调**）：权限档 / 计划模式收成唯一写口
 // （session/ai-session-permission.ts）。面板 +13 全是订阅与两处写入改接——这是修「跨模块
 // 改档不通知 UI」这条不变量的成本；下一批把权限簇 UI 搬进模块时回收。
-const PANEL_BASELINE_LINES = 8216;
+// 8,216 → 8,163（2026-12-04 B38）：权限胶囊 / 计划开关 / 桌面提示的渲染搬进
+// session/ai-session-permission-view.ts（单一 refresh 入口），B37 的 +13 已赚回。
+const PANEL_BASELINE_LINES = 8163;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

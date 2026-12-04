@@ -39,7 +39,11 @@ export function pureSources() {
  * settings/ai-settings-menus.ts。源码断言若只读 ai-panel.js，这四个构造器会从断言里
  * 消失——红得不是行为坏了，而是切片锚点搬了家（与 pure-* 那次同因）。
  */
-const MOVED_DOMAIN_MODULES = ['settings/ai-settings-menus.ts'];
+const MOVED_DOMAIN_MODULES = [
+    'settings/ai-settings-menus.ts',
+    // B38：权限胶囊 / 计划开关 / 桌面提示的渲染整块搬进 session/，源码断言随锚点走。
+    'session/ai-session-permission-view.ts',
+];
 
 export function movedDomainSources() {
     return MOVED_DOMAIN_MODULES

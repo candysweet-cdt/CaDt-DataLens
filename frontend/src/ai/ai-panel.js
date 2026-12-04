@@ -51,6 +51,7 @@ import {createAISessionHydration} from './session/ai-session-hydration-controlle
 import {createAISessionPersistence} from './session/ai-session-persistence.ts';
 import {createAIInitAgentsMd} from './agent/ai-init-agents-md.ts';
 import {createAISessionPermission} from './session/ai-session-permission.ts';
+import {createAISessionPermissionView} from './session/ai-session-permission-view.ts';
 // 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
 import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
@@ -5192,43 +5193,21 @@ async function requestApproval(session, toolMessage, info) {
 
 
 
+    // 渲染归 session/ai-session-permission-view.ts（B38）：对外只有 refresh（内部顺手同步
+    // 桌面提示），下面两个同名函数是提升转发——15 个调用点与端口都还按原名取用。
+    const permissionView = createAISessionPermissionView({
+        nodes: () => el,
+        dom: {el: (tag) => document.createElement(tag), text: (value) => document.createTextNode(value)},
+        sessions: {current: () => currentSession()},
+        desktop: {
+            enabledOn: (session) => desktopMod.enabledOn(session),
+            activeOn: (session) => desktopMod.activeOn(session),
+            activeInfo: (session) => desktopMod.activeInfo(session),
+        },
+    });
+
     function updateScopeUI() {
-        const session = currentSession();
-        if (el.permission) {
-            const scope = currentScope();
-            // 权限档图标必须外显：菜单里认得出的四档，胶囊上也一眼可见
-            const icon = document.createElement('span');
-            icon.className = 'ai-permission-icon';
-            icon.setAttribute('aria-hidden', 'true');
-            icon.innerHTML = iconSvg(scopeIcon(scope), 12);
-            const label = document.createElement('span');
-            label.className = 'ai-permission-label';
-            label.textContent = scopeLabel(scope);
-            // 这是「选择器」而不是开关：文字后带下拉箭头，避免被当成和「计划」一样的点亮态开关
-            const chev = document.createElement('span');
-            chev.className = 'ai-chip-chev';
-            chev.setAttribute('aria-hidden', 'true');
-            chev.innerHTML = iconSvg('chevron-down', 12);
-            el.permission.replaceChildren(icon, label, chev);
-            el.permission.setAttribute('aria-label', '权限：' + scopeLabel(scope));
-            el.permission.classList.toggle('active', scope === 'auto' || scope === 'full');
-            // 完全权限是高危档：胶囊用警告红（而非 accent 蓝），与权限菜单里的 danger 项一致
-            el.permission.classList.toggle('danger', scope === 'full');
-            // 窄档「计划」pill 会被收起：用圆点让「计划已开」仍可见（宽档不显示，见 CSS）
-            el.permission.classList.toggle('plan-on', !!(session && session.planMode));
-        }
-        if (el.plan) {
-            const plan = !!(session && session.planMode);
-            el.plan.classList.toggle('active', plan);
-            el.plan.setAttribute('aria-pressed', String(plan));
-            el.plan.textContent = plan ? '计划 · 开' : '计划';
-            el.plan.dataset.tip = plan
-                ? '计划模式已开启：AI 只读探索并给出计划，批准后再执行'
-                : '计划模式：先只读探索并给出计划，批准后执行';
-        }
-        // 桌面控制不再有 composer 胶囊（2026-11-22 用户要求）：入口收进权限面板，
-        // 运行态提示改为标题红色胶囊 + 面板顶部跑马灯，两者都由 syncDesktopControlUI 驱动
-        syncDesktopControlUI();
+        permissionView.refresh();
     }
 
     // ---- 桌面控制：会话级启用 + 控制模式提示（跑马灯 / 标题胶囊）----
@@ -5236,39 +5215,7 @@ async function requestApproval(session, toolMessage, info) {
     // 标题胶囊与跑马灯：只在「本会话已启用」/「正在控制模式」时显示。
     // 控制模式是易失状态（ai-desktop-control.js 只存内存），退出或重启即自动消失。
     function syncDesktopControlUI() {
-        const session = currentSession();
-        const enabled = !!(session && desktopMod.enabledOn(session));
-        const active = !!(session && desktopMod.activeOn(session));
-        if (el.chipDesktop) {
-            // 图标只注入一次：compact 档隐藏 label 后，没有图标就只剩一个空红圈
-            const desktopIconEl = el.chipDesktop.querySelector('.ai-chip-icon');
-            if (desktopIconEl && !desktopIconEl.dataset.ready) {
-                desktopIconEl.dataset.ready = '1';
-                desktopIconEl.innerHTML = iconSvg('cursor', 12);
-            }
-            el.chipDesktop.classList.toggle('hidden', !enabled);
-            el.chipDesktop.classList.toggle('active', active);
-            const tip = active
-                ? 'AI 正在控制你的电脑 · 点此关闭桌面控制并立即收回'
-                : '本会话已启用桌面控制（AI 尚未进入控制模式）· 点此关闭';
-            el.chipDesktop.dataset.tip = tip;
-            el.chipDesktop.setAttribute('aria-label', tip);
-            const label = el.chipDesktop.querySelector('.ai-chip-label');
-            if (label) label.textContent = active ? '桌面控制中' : '桌面控制';
-        }
-        if (el.desktopMarquee) {
-            el.desktopMarquee.classList.toggle('hidden', !active);
-            // 悬浮胶囊压在消息区上沿：给消息区留出顶部空间，避免遮住第一条消息的头一行
-            if (el.panel) el.panel.classList.toggle('desktop-active', active);
-            if (active) {
-                const info = desktopMod.activeInfo(session);
-                const text = el.desktopMarquee.querySelector('.ai-marquee-text');
-                if (text) {
-                    const reason = info && info.reason ? '：' + info.reason : '';
-                    text.textContent = 'AI 正在控制你的电脑' + reason + ' · 点此立即收回';
-                }
-            }
-        }
+        permissionView.syncDesktop();
     }
 
     function broadcastDesktopState(session) {

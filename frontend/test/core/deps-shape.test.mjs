@@ -117,6 +117,9 @@ const BASELINES = {
     // B37：权限档 / 计划模式的唯一写口。1 键（落盘出口）——校验、去重、通知都在模块里，
     // 没有渲染回调（UI 收敛由面板订阅后自己做）。
     'session/ai-session-permission.ts': {keys: 1, render: 0, sibling: 0},
+    // B38：权限胶囊 / 计划开关 / 桌面提示的渲染。4 个分组端口（节点表 / DOM 能力 / 会话查询 /
+    // 桌面只读判定）；渲染回调 0——它就是渲染器本身，不再回调宿主去画别的东西。
+    'session/ai-session-permission-view.ts': {keys: 4, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）
