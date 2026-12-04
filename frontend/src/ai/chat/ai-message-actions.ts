@@ -19,18 +19,20 @@ type MessageLike = any;
 export type AIMessageActionsDeps = {
     currentSession: () => SessionLike | null;
     /** 设置（aiMsgActions 颗粒度 / aiShowUsage）：**函数**读，配置对象会被整体替换。 */
-    settings: () => any;
-    streamOf: (sessionId: string) => any;
+    settings: () => {aiMsgActions?: string; aiShowUsage?: boolean};
+    /** 会话当前在跑的流（只判真值：有流 = 忙）。 */
+    streamOf: (sessionId: string) => unknown;
     lastAssistantIndex: (session: SessionLike) => number;
     lastUserIndex: (session: SessionLike) => number;
     canInlineEdit: (message: MessageLike, session: SessionLike | null) => boolean;
     isSessionBusy: (sessionId: string) => boolean;
     turnUsageTotal: (message: MessageLike) => number;
-    turnUsageChip: (message: MessageLike, icons: Record<string, string>) => any;
+    /** 回合用量胶囊节点（直接 append 进操作行）。 */
+    turnUsageChip: (message: MessageLike, icons: Record<string, string>) => Node;
     turnClockLabel: (message: MessageLike, session: SessionLike | null, index: number) => string;
-    stepMode: (setting: any, isLast: boolean) => 'none' | 'basic' | 'full';
+    stepMode: (setting: string | undefined, isLast: boolean) => 'none' | 'basic' | 'full';
     sessionSend: {openDeliver: (message: MessageLike, session: SessionLike) => void};
-    usage: {matchesAnchor: (el: any) => boolean; closePop: () => void; showPop: (el: any, message: MessageLike) => void};
+    usage: {matchesAnchor: (el: unknown) => boolean; closePop: () => void; showPop: (el: unknown, message: MessageLike) => void};
     /** 正文外链出口（内置浏览器标签页；未注入时宿主降级到系统浏览器）。 */
     openLink: (href: string) => void;
     /** 审批卡 / 环境变量卡的裁定出口。 */
@@ -39,14 +41,14 @@ export type AIMessageActionsDeps = {
     /** 八个消息动作的出口；`rewind` 仍留在宿主（涉及写权与磁盘截断，单独一批）。 */
     actions: {
         copy: (message: MessageLike) => void;
-        edit: (wrap: any, session: SessionLike, index: number) => void;
+        edit: (wrap: unknown, session: SessionLike, index: number) => void;
         regenerate: (sessionOverride: SessionLike | null) => void;
         retry: (sessionOverride: SessionLike | null) => void;
         rewind: (session: SessionLike, index: number) => void;
         branch: (session: SessionLike, index: number) => void;
         openSideChat: (opts: {session: SessionLike; quote: string}) => void;
         bringBack: (session: SessionLike, content: string) => void;
-        deliver: (session: SessionLike, message: MessageLike, button: any) => void;
+        deliver: (session: SessionLike, message: MessageLike, button: unknown) => void;
     };
 };
 

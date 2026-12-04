@@ -41,22 +41,23 @@ export type AITranscriptBlocksDeps = {
      */
     blocks: {
         /** 渲染单条消息到指定容器（ai-message-render.ts 的成品）。 */
-        message: (message: any, index: number, session: SessionLike, parent: Element, options?: any) => void;
+        message: (message: unknown, index: number, session: SessionLike, parent: Element, options?: unknown) => void;
         /** 过程折叠里的思考链块（依赖消息内容增强链，留在宿主）。 */
-        thinking: (message: any, index: number) => Node;
+        thinking: (message: unknown, index: number) => Node;
         /** 改动汇总卡（ai-changes-ui.ts 的成品）。 */
-        changesSummary: (message: any, session: SessionLike) => Node;
+        changesSummary: (message: unknown, session: SessionLike) => Node;
     };
     /** 消息区宿主（多宿主：主面板 / 支线标签页）。 */
     msgHost: () => Element | null;
-    /** 会话当前在跑的流（没有则 falsy）。 */
-    streamOf: (sessionId: string) => any;
+    /** 会话当前在跑的流（没有则 null；本模块只读「有没有」与 assistant/startedAt 两个标记）。 */
+    streamOf: (sessionId: string) => {assistant?: unknown; startedAt?: number} | null;
     /** 面板当前查看的会话（思考体的 key 用它的 id）。 */
     currentSession: () => SessionLike | null;
     /** 实时设置（aiShowThinking / aiAlwaysCollapse）。 */
-    settings: any;
+    /** 实时设置（两项折叠偏好；别的键本模块不读）。 */
+    settings: {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean};
     /** 思考体折叠记忆（宿主持有：别处也读）。 */
-    thinkFoldState: Map<any, any>;
+    thinkFoldState: Map<string, unknown>;
     /**
      * 程序化滚动后同步「上一次滚动位置」基准 + 清手势/连缩判定。
      * 收成一个方法而不是把 scrollLastTop / scrollGesture / shrinkBurst 传进来：
@@ -64,7 +65,15 @@ export type AITranscriptBlocksDeps = {
      */
     noteProgrammaticScroll: (host: Element, scrollTop: number) => void;
     /** 侧车归档分页态（宿主域：读回逻辑不在这里）。 */
-    sidecarStateOf: (sessionId: string) => any;
+    sidecarStateOf: (sessionId: string) => {
+        /** 已读回的侧车消息（按页追加）。 */
+        messages: unknown[];
+        /** 侧车里的总条数（分页入口据此显示「另有 N 条」并算剩余）。 */
+        total: number;
+        loading?: boolean;
+        /** 读回失败的文案（渲染成红字说明）。 */
+        error?: string;
+    } | null;
     /** 按页读回侧车归档（宿主域）。 */
     ensureArchivedSidecar: (session: SessionLike) => void;
 };
@@ -394,7 +403,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             archivedFlowOpen.set(session.id, !open);
             deps.ui.renderMessages(true);
             // 展开时若历史在侧车（vacuum 后内存归档为空）：先按页读回再重绘。
-            if (!open && sidecarTotal && !(deps.sidecarStateOf(session.id) || {}).messages?.length) {
+            if (!open && sidecarTotal && !(deps.sidecarStateOf(session.id) || {messages: []}).messages.length) {
                 deps.ensureArchivedSidecar(session);
             }
         });
