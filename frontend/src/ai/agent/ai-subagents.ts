@@ -17,6 +17,11 @@ import {encodeAgentEvent} from '../session/ai-session-store.ts';
 import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resume.ts';
 import {presetPromptSections} from './ai-agent-preset.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIAppConfig, AIFlash} from '../core/ai-contract-types.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {SessionLike} from '../session/ai-session-normalize.ts';
+import type {Backend} from '../../types/backend.d.ts';
+import type {createInboxWaiters} from '../chat/ai-inbox-wait.ts';
 import {
     composeAgentCapabilities, subWriteVerdict, subToolDenyText, READ_ONLY_CAPABILITIES,
 } from './agent-capabilities.ts';
@@ -28,7 +33,7 @@ import {
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.ts';
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
-import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildBgJobExitNotice} from './ai-agent-notices.ts';
+import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
 import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -383,11 +388,7 @@ export function agentViewRuntimeText(snapshot: any) {
 }
 
 /**
- * createAISubagents 的依赖。
- *
- * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * createAISubagents 的依赖（S2 契约收口：any → 具体形状）。
  *
  * 五个键标成可选（组合工厂 B6 标注，运行时行为未变）：
  *   · agentDepth / session / stream / toolMessage 是**工具 ctx** 的键——
@@ -396,58 +397,104 @@ export function agentViewRuntimeText(snapshot: any) {
  *   · openAgentTab / openTermTab 也是五个之一：悬浮窗没有内容区时宿主传 null，
  *     模块内用 `typeof === 'function'` 兜底。
  */
+/** 子代理模型档目标：账号配置 + 模型条目（选择器在 ai-panel，这里只认这两个键；null = 跟随派出方）。 */
+type SubAgentModelTarget = {account: Record<string, any>; entry: Record<string, any>} | null;
+
 export type AISubagentsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    agentDepth?: any;
-    aiDelay: (...args: any[]) => any;
-    auditEvent: any;
-    backend: any;
-    buildApiMessages: (...args: any[]) => any;
-    cognitionOn: any;
-    configForProfile: any;
-    contextWindowOf: (...args: any[]) => any;
-    currentSession: any;
-    el: any;
-    enhanceAnswerBody: any;
-    ensureSessionLoaded: (...args: any[]) => any;
-    entryOf: (...args: any[]) => any;
-    executeTool: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    flushToolImages: (...args: any[]) => any;
-    getBuildAnchor: (...args: any[]) => any;
-    getChipsPopKind: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
-    getNotices: (...args: any[]) => any;
-    getScopeRoot: (...args: any[]) => any;
-    getSessions: any;
-    inboxWaiters: any;
-    isFloatWindow: (...args: any[]) => any;
-    logActivity: (...args: any[]) => any;
-    newAssistantMessage: (...args: any[]) => any;
-    notifyFailure: (...args: any[]) => any;
-    /** 可缺省：悬浮窗没有内容区时宿主传 null，模块内 `typeof === 'function'` 兜底。 */
-    openAgentTab?: ((...args: any[]) => any) | null;
-    openTermTab?: ((...args: any[]) => any) | null;
-    panel: any;
-    persistSessions: (...args: any[]) => any;
-    pluginToolDefsForSubagent: any;
-    profileOf: (...args: any[]) => any;
-    queueLanesOf: any;
-    requestActionApproval: any;
-    saveAgentRun: (...args: any[]) => any;
-    session?: any;
-    sessionById: (...args: any[]) => any;
-    setChipsPopKind: any;
-    stream?: any;
-    subAgentConfigFor: (...args: any[]) => any;
-    subAgentModelChoices: (...args: any[]) => any;
-    subAgentModelPick: (...args: any[]) => any;
-    subAgentModelTarget: (...args: any[]) => any;
-    toolArgsErrorText: (...args: any[]) => any;
-    toolMessage?: any;
-    toolMeta: any;
-    videoCapableOf: (...args: any[]) => any;
+    /** 工具 ctx 的键（宿主从不注入）。 */
+    agentDepth?: unknown;
+    /** 延时原语（空位等待 / 限流）。 */
+    aiDelay: (ms: number) => Promise<unknown>;
+    /** 子代理生命周期审计事件（S6 切片；事件正文由调用方组装）。 */
+    auditEvent: (sessionId: string, event: unknown) => void;
+    /** Wails 绑定面（起轮 / 停止 / 作业 / 转录落盘的出口）。 */
+    backend: Backend;
+    /** 组装 API 消息（与主会话同一条链）。 */
+    buildApiMessages: (session: unknown, index: unknown, systemPrompt: unknown) => unknown[];
+    /** 认知索引开关（工具面裁剪）。 */
+    cognitionOn: () => boolean;
+    /** 按模型档取请求配置（subAgentConfigFor 的缺省回落）。 */
+    configForProfile: (profile: unknown, entry?: unknown) => unknown;
+    /** 会话上下文窗口大小（压缩判定，与主会话同口径）。 */
+    contextWindowOf: (session: unknown) => number;
+    /** 面板当前会话（无会话时为 null）。 */
+    currentSession: () => SessionLike | null;
+    /** 面板 DOM 引用表。 */
+    el: AIDomRefs;
+    /** 正文增强链（缺省 null：子代理围栏只剩源码占位）。 */
+    enhanceAnswerBody: ((node: HTMLElement, options?: {streaming?: boolean}) => void) | null;
+    /** 懒加载会话补正文（详情头部状态兜底；缺省恒 true）。 */
+    ensureSessionLoaded: (session: SessionLike) => Promise<boolean> | boolean;
+    /** 会话的模型条目（请求组装 / read_video 裁剪）。 */
+    entryOf: (source: unknown, modelId?: unknown) => Record<string, any>;
+    /** 工具执行体（主面板 executeToolInner 出口；返回值只判空与转字符串）。 */
+    executeTool: (name: unknown, args: unknown, toolCtx: Record<string, unknown>) => unknown;
+    /** 用户可见提示：第二参 true 表示错误态（红色）。 */
+    flash: AIFlash;
+    /** 工具批次结束后的图片落盘（null = 宿主不提供）。 */
+    flushToolImages: ((session: SessionLike) => unknown) | null;
+    /** usage 锚点（上下文估算的侧信道；缺省 null 兜底）。 */
+    getBuildAnchor: () => unknown;
+    /** 头部弹层当前种类（'' = 关闭）。 */
+    getChipsPopKind: () => string;
+    /** 实时读配置（子代理限额 / 重试预算 / 自动压缩开关）。 */
+    getConfig: () => AIAppConfig;
+    /** 会话信箱（惰性取；结算 / 提问通知的投递出口）。 */
+    getNotices: () => ReturnType<typeof createAIAgentNotices>;
+    /** 隔离 worktree 的工作区根（缺省 null 兜底）。 */
+    getScopeRoot: () => string;
+    getSessions: () => SessionLike[];
+    /** 收件箱等待原语（wait_agent / 入队唤醒；真源 chat/ai-inbox-wait.ts）。 */
+    inboxWaiters: ReturnType<typeof createInboxWaiters>;
+    /** 悬浮窗判定（缺省 () => false）。 */
+    isFloatWindow: () => boolean;
+    /** 操作留痕（子代理工具拒绝 / 执行摘要落盘；activity 缺省时静默降级）。 */
+    logActivity: (route: string, name: string, data: Record<string, unknown>) => void;
+    /** 新建 assistant 消息（续写目标）。 */
+    newAssistantMessage: (profile: unknown, entry: unknown) => Record<string, any>;
+    /** 失败上报（消息中心；缺省静默兜底）。 */
+    notifyFailure: (title: string, detail: string, options?: {key?: string; kind?: string}) => void;
+    /** 详情视图标签页入口（悬浮窗为 null，退回面板覆盖层）。 */
+    openAgentTab?: ((spec: Record<string, any>) => unknown) | null;
+    /** 后台终端标签页入口（悬浮窗为 null）。 */
+    openTermTab?: ((spec: {jobId?: string; command?: string; cwd?: string; state?: string}) => unknown) | null;
+    panel: HTMLElement;
+    persistSessions: () => void;
+    /** 插件工具面（按快照只读性裁剪；无授权返回空表）。 */
+    pluginToolDefsForSubagent: (sub: Record<string, any>) => Array<Record<string, any>>;
+    /** 模型档查表（会话 / profileId → 档）。 */
+    profileOf: (source: unknown) => Record<string, any>;
+    /** wait_agent 的两条车道快照 {queue, steer}。 */
+    queueLanesOf: (sessionId: string) => {queue: boolean; steer: boolean};
+    /** 能力确认卡（写档 preset 授权；null 兜底 = 跳过询问按拒绝处理）。 */
+    requestActionApproval: (session: SessionLike, toolMessage: unknown, info: Record<string, any>) => Promise<{approved?: boolean; cancelled?: boolean} | null>;
+    /** 运行态快照落盘（session.agentRuns 随 meta 持久化）。 */
+    saveAgentRun: (snapshot: unknown) => void;
+    /** 工具 ctx 的键（宿主从不注入）。 */
+    session?: unknown;
+    sessionById: (id: string) => SessionLike | null;
+    /** 头部弹层种类写口。 */
+    setChipsPopKind: (kind: string) => void;
+    /** 工具 ctx 的键（宿主从不注入）。 */
+    stream?: unknown;
+    /** 子代理请求配置（专用模型档；缺省回落 configForProfile）。 */
+    subAgentConfigFor: (profile: unknown, entry?: unknown) => unknown;
+    /** 自选模型候选清单（spawn_agent 的 def 动态生成）。 */
+    subAgentModelChoices: () => unknown[];
+    /** 本次派单点名的模型（缺省 () => null = 跟随默认）。 */
+    subAgentModelPick: (model: unknown) => SubAgentModelTarget | null;
+    /** 子代理模型档目标（null = 跟随派出方；缺省 () => null）。 */
+    subAgentModelTarget: () => SubAgentModelTarget;
+    /** 工具参数错误文案（与主面板同一份）。 */
+    toolArgsErrorText: (name: unknown, raw: unknown) => string;
+    /** 工具 ctx 的键（宿主从不注入）。 */
+    toolMessage?: unknown;
+    /** 工具行动词+图标映射（缺省 null，详情视图回退裸工具名）。 */
+    toolMeta: ((name: string, message: unknown) => Record<string, any>) | null;
+    /** 会话视频能力（read_video 下发裁剪；缺省恒 true）。 */
+    videoCapableOf: (session: unknown) => boolean;
 };
 
 export function createAISubagents(ctx: AISubagentsDeps) {
@@ -835,7 +882,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if (caps.tools && caps.tools.pluginTools === true && typeof ctx.pluginToolDefsForSubagent === 'function') {
             for (const def of ctx.pluginToolDefsForSubagent(sub)) {
                 if (!def || !def.name || deny.has(def.name)) continue;
-                list.push(def);
+                // 插件工具 def 是运行期动态注册的宽形状（与 AI_TOOL_DEFS 的静态字面量不同构）
+                list.push(def as (typeof list)[number]);
             }
         }
         return list;
@@ -1203,7 +1251,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             if (!root) throw new Error('当前没有工作区范围：隔离 worktree 建在主根的 .cadt/worktree/ 下，请先打开文件夹');
             let added;
             try {
-                added = await backend.GitWorktreeAdd(root, sub.name, sub.id, false);
+                // Backend 声明里 GitWorktreeAdd 返回 unknown（待补 GitWorktreeAddResult），这里按实际字段收窄
+                added = await backend.GitWorktreeAdd(root, sub.name, sub.id, false) as
+                    {name: string; branch: string; path: string; baseSha: string};
             } catch (e) {
                 throw new Error('创建子代理隔离 worktree 失败：' + (((e as Error)?.message) || e));
             }
