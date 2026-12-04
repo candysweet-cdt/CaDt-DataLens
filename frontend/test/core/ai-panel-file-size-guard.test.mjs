@@ -440,7 +440,8 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 墓碑守卫、删后补写、写失败不打开三条分支第一次能在 node 里跑。
 // 7,922 → 7,888（2026-12-04 B42）：空会话判定 / 存量去重 / 切走即删搬进
 // session/ai-session-virgin.ts；临时会话标题常量同时收进 ai-session-scope.ts（原先两处各写一份）。
-const PANEL_BASELINE_LINES = 7888;
+// 7888 → 7885：顺手把常量搬走后没再收紧，这里按实际值对齐。
+const PANEL_BASELINE_LINES = 7885;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
