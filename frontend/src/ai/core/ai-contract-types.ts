@@ -29,12 +29,13 @@ export type AIFlash = (message: string, isError?: boolean) => void;
  * 给模型看的路径口径。
  *
  * 注意这是**形状接口**，不是可以 import 的模块：`aiDisplayPath` / `aiDisplayRootLabel` /
- * `aiPathKey` / `aiProjectRoot` 是 ai-panel 闭包内的函数，宿主以 deps 注入；只有
- * `aiNormalizePath`（session/ai-session-scope.ts）与 `aiRelPath`（panel/pure-imports.ts）
- * 是模块导出。所以这里描述签名，不要去 import 它们。
+ * `aiPathKey` / `aiProjectRoot` 是 ai-panel 闭包内的函数，宿主以 deps 注入；`aiNormalizePath`
+ * （session/ai-session-scope.ts 的 normalizePath）、`aiWorkspaceKey`（同文件的 workspaceKey）
+ * 与 `aiRelPath`（panel/pure-imports.ts）在源头是模块导出，但 deps 里同样以注入形态出现。
+ * 所以这里统一描述签名，不要去 import 它们。
  *
  * 参数一律 `unknown`（调用点传进来的可能是会话对象字段、IPC 返回值、用户输入），
- * 但**返回值全部是 string**——这 6 个函数都做了空值归一，不会返回 undefined。
+ * 但**返回值全部是 string**——这 7 个函数都做了空值归一，不会返回 undefined。
  */
 export interface AIPathHelpers {
     /** 归一化分隔符 / 去尾斜杠，不解析 .. —— session/ai-session-scope.ts 的 normalizePath */
@@ -47,22 +48,28 @@ export interface AIPathHelpers {
     aiProjectRoot: (sessionOverride?: unknown) => string;
     /** panel/pure-imports.ts 的 aiRelPath */
     aiRelPath: (root: unknown, path: unknown) => string;
-    /** 路径去尾斜杠 + 转小写，用作 Map 键 */
+    /** 路径去尾斜杠 + 转小写，用作 Map 键（参数必填） */
     aiPathKey: (path: unknown) => string;
+    /**
+     * 工作区键：与 `aiPathKey` 实现接近但**不等价**——参数可省（缺省当空串，归一成 ''），
+     * 且先经 `aiTextOf(...).trim()` 去掉首尾空白。用于 Go 侧分桶哈希与会话归属判定，
+     * 别拿 `aiPathKey` 顶替它（空值行为不同）。
+     */
+    aiWorkspaceKey: (value?: unknown) => string;
 }
 
 /**
  * 单个路径函数的类型。`AIPathFn<'aiRelPath'>` === `AIPathHelpers['aiRelPath']`。
  *
  * ## 统一取型口径（五个切片共同遵守）
- * 实际 deps 里这 6 个函数**是扁平注入的**（字段名就是函数名，宿主用 getter 逐个给），
+ * 实际 deps 里这 7 个函数**是扁平注入的**（字段名就是函数名，宿主用 getter 逐个给），
  * 不是塞在一个 `paths` 对象里。所以两种用法都合法，但同一域内只能挑一种：
  *
  *   1. **扁平（默认）**：deps 保留原字段名，类型写 `AIPathFn<'aiRelPath'>`
  *      —— 不动 deps 形状，只把 `(...args: any[]) => any` 换掉，切片成本最低。
  *   2. **整块**：子模块一次需要 3 个以上路径函数（典型是渲染层要 displayPath +
  *      displayRootLabel + relPath）时，整块传 `paths: AIPathHelpers`，别在子模块里
- *      再拆成 6 个参数。
+ *      再拆成 7 个参数。
  *
  * 判据是「消费方要几个」：只要 1 个就扁平传；要 3 个以上就整块传。同一个域里不要
  * 一半扁平一半整块。
