@@ -14,6 +14,7 @@
 //   · 不做排序以外的加工：字段就是对外契约，`shell/*.ts` 与 `get_state` 依赖它的形状；
 //   · 新建 / 重命名 / 删除会话属于「会话命令」，另一批迁（见
 //     docs/unfinished-plans/ai-module-dependency-inversion.md）。
+import {aiTextOf} from '../core/ai-constants.ts';
 import {aiWorkspaceName} from '../panel/pure-imports.ts';
 import {workspaceKey} from './ai-session-scope.ts';
 
@@ -31,6 +32,8 @@ export type AISessionQueryDeps = {
     activeSessionId: () => string;
     /** 面板当前查看的会话对象。 */
     currentSession: () => any;
+    /** 按 id 取会话（含未水合的桩；查不到返回 null）。 */
+    sessionById: (sessionId: string) => any;
     /** 会话是否正在流式生成。 */
     streaming: (sessionId: string) => boolean;
     /** 会话是否正在压缩上下文。 */
@@ -42,6 +45,34 @@ export type AISessionQueryDeps = {
     workspacePathOf: (session: any) => string;
     /** 本窗口绑定的工作区（只用于标 `current`；多工作区下可能为空，别拿它当会话根）。 */
     windowWorkspace: () => string;
+    /**
+     * 视图态（get_state 的 open / mode / scope 字段）。
+     * `mode` 是面板形态（dock / float），随浮窗折叠变化，必须活取。
+     */
+    view: {
+        open: () => boolean;
+        mode: () => string;
+        scopeOf: (session: any) => string;
+    };
+    /** 模型取值（账号 / 条目 / 展示名）——ref / label / contextWindow 的单一来源。 */
+    models: {
+        profileOf: (session: any) => any;
+        entryOf: (session: any) => any;
+        label: (account: any, entry: any) => string;
+    };
+    /**
+     * 配置的只读投影。**整份 config 不进本模块**：密钥（apiKey / extraHeaders / 代理
+     * userinfo）留在宿主，这里只取五个可对外的字段，避免「顺手 return config」时把密钥
+     * 漏给模型——`get_state` 是模型可见的返回值。
+     */
+    config: {
+        activeProfileId: () => string;
+        activeModelId: () => string;
+        profiles: () => any[];
+        memoryMode: () => string;
+        /** 自定义偏好条数（只给数量，不给内容）。 */
+        preferenceCount: () => number;
+    };
 };
 
 export function createAISessionQueries(deps: AISessionQueryDeps) {
@@ -160,5 +191,131 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
             }));
     }
 
-    return {listSessions, listSessionsBrief, listWorkspaces, stateOf};
+    /**
+     * 会话当前模型的标识（`app_control` 的 get_session_model 用）。
+     *
+     * B23（2026-12-04）从 ai-panel.js 的 bridgeSessionModelRef 内联实现迁来，逐字保持
+     * 「无会话 / 未选模型都返回 null」的语义——编排页按 null 判「还没配模型」。
+     */
+    function sessionModelRef(sessionId?: any) {
+        const session = deps.sessionById(String(sessionId || ''));
+        const profile = session ? deps.models.profileOf(session) : null;
+        const entry = session ? deps.models.entryOf(session) : null;
+        if (!profile || !entry) return null;
+        return {
+            ref: (aiTextOf(profile.id) || '') + '|' + (aiTextOf(entry.id) || ''),
+            label: deps.models.label(profile, entry),
+            model: aiTextOf(entry.model),
+            contextWindow: Number(entry.contextWindow) || 0,
+        };
+    }
+
+    /**
+     * 会话当前上下文占用量（仲裁者预判式交接用）。
+     *
+     * 取**最近一次 API 实际用量**，不是整会话 token 累加：累加 totalTokens 会把历史每轮的
+     * 输入输出再乘一遍（227 条消息很容易算出 1207%，触发假的交接）。取最后一条带 usage 的
+     * prompt+completion 才是当前上下文窗口的近似。无会话返回 `{used:0, window:0}`。
+     */
+    function sessionUsage(sessionId?: any) {
+        const session = deps.sessionById(String(sessionId || ''));
+        if (!session) return {used: 0, window: 0};
+        let used = 0;
+        try {
+            const messages = session.messages || [];
+            for (let i = messages.length - 1; i >= 0; i -= 1) {
+                const usage = messages[i] && messages[i].usage;
+                if (!usage) continue;
+                const prompt = Number(usage.promptTokens) || 0;
+                const completion = Number(usage.completionTokens) || 0;
+                used = prompt + completion > 0 ? prompt + completion : (Number(usage.totalTokens) || 0);
+                break;
+            }
+        } catch (e) { /* 老会话的消息形态异常：按未用量处理，不阻断 get_state */ }
+        const profile = deps.models.profileOf(session);
+        const entry = deps.models.entryOf(session);
+        const window = Number(entry && entry.contextWindow) || Number(profile && profile.contextWindow) || 0;
+        return {used, window};
+    }
+
+    /**
+     * `get_state`（app_control）的完整投影。
+     *
+     * B23（2026-12-04）从 ai-panel.js 迁来，两个语义必须原样保留：
+     *   ① **caller 与 viewing 是两个会话**——用户切走后，`session` 块是面板正在看的那个，
+     *      `callerSessionId` 才是「模型自己」；`callerIsBackground` 提示它别把 session 当自己。
+     *   ② **配置只出白名单字段**：id / name / provider / models(id, model)、memoryMode、
+     *      偏好条数。apiKey / extraHeaders / 代理 userinfo 一律不出现——这是模型可见的返回值。
+     */
+    function getState(callerSessionId?: any) {
+        const session = deps.currentSession();
+        const profile = deps.models.profileOf(session);
+        const entry = deps.models.entryOf(session);
+        const caller = String(callerSessionId || '').trim();
+        const callerIsBackground = !!(caller && session && caller !== session.id);
+        // 「我自己所在的会话」：后台会话被用户切走时 session 块是别人，callerSession 才是自己。
+        const callerSession = caller
+            ? ((deps.sessionList() || []).find((s: any) => s && s.id === caller) || null)
+            : session;
+        // 调用方工作区的既有分组名（供模型复用，避免拼出近义分组）。
+        const baseForGroups = callerSession || session;
+        const baseKey = workspaceKey(deps.workspacePathOf(baseForGroups));
+        const sessionGroups: string[] = [];
+        for (const s of deps.sessionList() || []) {
+            if (s.group && workspaceKey(deps.workspacePathOf(s)) === baseKey && !sessionGroups.includes(s.group)) {
+                sessionGroups.push(s.group);
+            }
+        }
+        sessionGroups.sort((a: string, b: string) => a.localeCompare(b, 'zh'));
+        return {
+            open: deps.view.open(),
+            mode: deps.view.mode(),
+            scope: session ? deps.view.scopeOf(session) : '',
+            planMode: !!(session && session.planMode),
+            callerSessionId: caller || (session ? session.id : ''),
+            viewingSessionId: session ? session.id : '',
+            callerIsBackground,
+            sessionGroups,
+            callerSession: callerSession ? {
+                id: callerSession.id,
+                title: callerSession.title,
+                group: callerSession.group || '',
+                scope: deps.view.scopeOf(callerSession),
+                planMode: !!callerSession.planMode,
+            } : null,
+            profile: profile ? {
+                id: profile.id,
+                name: profile.name,
+                provider: profile.provider,
+                model: entry && entry.model ? entry.model : '',
+                contextWindow: entry ? entry.contextWindow : 0,
+            } : null,
+            activeProfileId: deps.config.activeProfileId() || '',
+            activeModelId: deps.config.activeModelId() || '',
+            profiles: (deps.config.profiles() || []).map((item: any) => ({
+                id: item.id,
+                name: item.name,
+                provider: item.provider,
+                models: (item.models || []).map((model: any) => ({
+                    id: model.id,
+                    model: model.model,
+                })),
+            })),
+            memoryMode: deps.config.memoryMode() === 'app' ? 'app' : 'workspace',
+            preferences: deps.config.preferenceCount(),
+            // session 块是「面板当前查看的会话」：调用者在后台时它与 callerSessionId 不同，
+            // 模型要改自己的标题应看 callerSessionId，别拿这里的 id。
+            session: session ? {
+                id: session.id,
+                title: session.title,
+                workspace: session.workspace || '',
+                group: session.group || '',
+                messages: deps.messageCount(session),
+                round: Number(session.round) || 0,
+                archived: !!session.archivedAt,
+            } : null,
+        };
+    }
+
+    return {listSessions, listSessionsBrief, listWorkspaces, stateOf, sessionModelRef, sessionUsage, getState};
 }

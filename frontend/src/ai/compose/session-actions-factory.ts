@@ -163,6 +163,8 @@ export type SessionActionsPorts = {
     /** 运行态快照（环境自检的「运行环境」行与会话态）。 */
     runtime: {
         panelOpen: () => boolean;
+        /** 面板形态（dock / float）：get_state 的 mode 字段，浮窗折叠会改它，必须活取。 */
+        mode: () => string;
         appControlOn: () => boolean;
         queueItems: () => any[];
         pendingCount: () => number;
@@ -308,12 +310,24 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         sessionList: () => ports.sessions.list(),
         activeSessionId: () => ports.sessions.activeId(),
         currentSession: () => ports.sessions.current(),
+        sessionById: (sessionId: string) => ports.sessions.byId(sessionId),
         streaming: (sessionId: string) => !!ports.turn.stream(sessionId),
         compacting: (sessionId: string) => !!ports.turn.compactingOf(sessionId),
         canStartTurn: (sessionId: string) => ports.turn.canStart(sessionId),
         messageCount: (session: any) => ports.sessions.messageCount(session),
         workspacePathOf: (session: any) => ports.scope.workspacePath(session),
         windowWorkspace: () => ports.scope.window(),
+        // 视图态 / 模型取值 / 配置投影：get_state 与 get_session_model 的成组依赖（B23）。
+        view: {open: () => ports.runtime.panelOpen(), mode: () => ports.runtime.mode(), scopeOf: (session: any) => ports.scope.of(session)},
+        models: {profileOf: (session: any) => ports.models.profileOf(session), entryOf: (session: any) => ports.models.entryOf(session),
+            label: (account: any, entry: any) => ports.models.label(account, entry)},
+        config: {
+            activeProfileId: () => ports.state.config().activeProfileId,
+            activeModelId: () => ports.state.config().activeModelId,
+            profiles: () => ports.state.config().profiles,
+            memoryMode: () => ports.state.config().memoryMode,
+            preferenceCount: () => (ports.state.config().preferences || []).length,
+        },
     });
 
     // 会话命令面（改名 / 改分组 / 切会话）：目标选择规则在模块里，宿主只给能力。

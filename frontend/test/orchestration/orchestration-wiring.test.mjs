@@ -183,13 +183,18 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
 test('仲裁者上下文使用量取最后一次 API 用量，不能累加整会话 token', () => {
     // 2026-11-28 实测：累加每条消息的 totalTokens 把历史每轮的输入输出重复计了多遍，
     // 227 条消息的会话算出 1207%，触发假的仲裁者交接、把编排甩给新会话。
-    const panel = read('ai/ai-panel.js');
-    const start = panel.indexOf('bridgeSessionUsage:');
-    assert.ok(start > 0, '缺 bridgeSessionUsage');
-    const next = panel.indexOf('bridgeNewSession:', start);
-    const body = panel.slice(start, next > 0 ? next : start + 2000);
+    // B23（2026-12-04）：实现已迁 ai/session/ai-session-queries.ts 的 sessionUsage，
+    // 行为断言在同目录 ai-session-queries.test.mjs；这里对着真实实现钉三条不变式。
+    const queries = read('ai/session/ai-session-queries.ts');
+    const start = queries.indexOf('function sessionUsage(');
+    assert.ok(start > 0, '缺 sessionUsage');
+    const next = queries.indexOf('function getState(', start);
+    const body = queries.slice(start, next > 0 ? next : start + 2000);
     assert.doesNotMatch(body, /used \+=/, '不能累加 token：会把历史每轮重复计入，算出 >100% 的假占用');
     assert.match(body, /messages\.length - 1/, '必须从最后一条往前找最近一次 usage');
     assert.match(body, /promptTokens/, '取 prompt+completion 才是当前上下文窗口占用的近似');
     assert.match(body, /contextWindow/, '窗口必须取模型条目/账号的 contextWindow');
+    // 宿主只转发，不许把实现写回主文件
+    const panel = read('ai/ai-panel.js');
+    assert.match(panel, /bridgeSessionUsage: \(sessionId\) => sessionQueries\.sessionUsage\(sessionId\)/);
 });

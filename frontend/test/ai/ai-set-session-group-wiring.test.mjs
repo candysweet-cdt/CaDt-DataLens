@@ -67,17 +67,22 @@ test('技能表声明 ai_set_session_group（不传 id 改自己、空串移出�
 });
 
 test('get_ai 返回 session.group / callerSession / sessionGroups', () => {
-    const fn = sliceFunction(panel, 'bridgeGetState: (callerSessionId) => {', '\n    };');
+    // B23（2026-12-04）：getState 的完整投影已搬进 ai/session/ai-session-queries.ts，
+    // 行为断言在同目录 ai-session-queries.test.mjs（真跑一遍，含 caller 与 viewing 分离、
+    // 配置只出白名单字段）。这里只钉「宿主只转发」+「字段仍在模块里」。
+    assert.match(panel, /bridgeGetState: \(callerSessionId\) => sessionQueries\.getState\(callerSessionId\)/,
+        '宿主必须把 get_state 转发给查询模块，不许把实现写回主文件');
+    const queries = read('../../src/ai/session/ai-session-queries.ts');
+    const fn = sliceFunction(queries, 'function getState(callerSessionId?: any) {', '\n    return {listSessions');
     assert.match(fn, /sessionGroups/);
     assert.match(fn, /callerSession: callerSession \? \{/);
     // callerSession 块含分组与权限档
     assert.match(fn, /callerSession\.group \|\| ''/);
-    assert.match(fn, /currentScopeOf\(callerSession\)/);
+    assert.match(fn, /deps\.view\.scopeOf\(callerSession\)/);
     // session 块（面板当前会话）也带 group
-    assert.match(fn, /session\.group \|\| '',\n\s*messages:/);
+    assert.match(fn, /group: session\.group \|\| '',\n\s*messages:/);
     // bridgeListSessions（get_state 用）也带 group —— 2026-12-03 实现搬进
     // ai/session/ai-session-queries.ts，行为断言在同名行为测试里；这里只钉接线。
-    const queries = read('../../src/ai/session/ai-session-queries.ts');
     assert.match(queries, /group: s\.group \|\| '',/, '全量列表字段仍是契约（编排页 / 窗口列表读它）');
     const forward = sliceFunction(panel, 'bridgeListSessions: (callerSessionId) => sessionQueries.listSessions(callerSessionId)', '\n        // get_state 专用');
     assert.ok(forward.length > 0, '宿主必须转发到 sessionQueries.listSessions');

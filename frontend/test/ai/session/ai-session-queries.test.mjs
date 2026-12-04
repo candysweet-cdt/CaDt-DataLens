@@ -13,12 +13,22 @@ import {
 } from '../../../src/ai/session/ai-session-queries.ts';
 
 /** 造一个会话 + 一套 deps；over 覆盖任意字段。 */
-function makeEnv({sessions = [], activeId = '', currentId = '', busy = {}, windowPath = 'D:/ws'} = {}) {
+function makeEnv({sessions = [], activeId = '', currentId = '', busy = {}, windowPath = 'D:/ws', config = {}, models = {}, mode = 'dock'} = {}) {
     const byId = new Map(sessions.map((s) => [s.id, s]));
+    const cfg = {
+        activeProfileId: 'acc-1',
+        activeModelId: 'm-1',
+        profiles: [{id: 'acc-1', name: '账号一', provider: 'deepseek', apiKey: 'sk-secret', extraHeaders: {authorization: 'Bearer x'},
+            models: [{id: 'm-1', model: 'deepseek-chat', apiKey: 'sk-model-secret'}]}],
+        memoryMode: 'app',
+        preferences: ['a', 'b'],
+        ...config,
+    };
     const deps = {
         sessionList: () => sessions,
         activeSessionId: () => activeId,
         currentSession: () => byId.get(currentId) || null,
+        sessionById: (id) => byId.get(id) || null,
         streaming: (id) => !!busy[id]?.streaming,
         compacting: (id) => !!busy[id]?.compacting,
         canStartTurn: (id) => {
@@ -27,8 +37,26 @@ function makeEnv({sessions = [], activeId = '', currentId = '', busy = {}, windo
         },        messageCount: (s) => (s.messages || []).length,
         workspacePathOf: (s) => (s && s.workspace) || '',
         windowWorkspace: () => windowPath,
+        view: {
+            open: () => true,
+            mode: () => mode,
+            scopeOf: (s) => (s && s.scope) || 'read',
+        },
+        models: {
+            profileOf: (s) => (s && s.account) || null,
+            entryOf: (s) => (s && s.modelEntry) || null,
+            label: (account, entry) => account.name + ' · ' + entry.model,
+        },
+        config: {
+            activeProfileId: () => cfg.activeProfileId,
+            activeModelId: () => cfg.activeModelId,
+            profiles: () => cfg.profiles,
+            memoryMode: () => cfg.memoryMode,
+            preferenceCount: () => (cfg.preferences || []).length,
+        },
+        ...models,
     };
-    return {mod: createAISessionQueries(deps), deps, sessions};
+    return {mod: createAISessionQueries(deps), deps, sessions, cfg};
 }
 
 const session = (id, over = {}) => ({
@@ -212,4 +240,106 @@ test('简表字段瘦身：只给最小集（不含 scope / group / messages / u
     const {mod} = makeEnv({sessions: [session('A', {scope: 'full', group: 'g', unread: true})], activeId: 'A'});
     const [s] = mod.listSessionsBrief('A');
     assert.deepEqual(Object.keys(s).sort(), ['active', 'caller', 'id', 'state', 'title', 'workspace']);
+});
+
+// ---------- B23：三个 bridge 投影（2026-12-04 从 ai-panel.js 内联实现迁入） ----------
+//
+// 这三个是 app_control 的模型可见返回值，语义比行数重要：
+//   · sessionModelRef / sessionUsage 的「无会话 / 未选模型」必须是 null / 零值，不能抛；
+//   · getState 的 caller 与 viewing 是两个会话，配置只出白名单字段（密钥永不出现）。
+
+const account = {id: 'acc-1', name: '账号一', provider: 'deepseek', contextWindow: 0};
+const modelEntry = {id: 'm-1', model: 'deepseek-chat', contextWindow: 128000};
+
+test('sessionModelRef：无会话 / 未选模型都返回 null（编排页按 null 判未配置）', () => {
+    const {mod} = makeEnv({sessions: [session('A'), session('B', {account, modelEntry})], currentId: 'A'});
+    assert.equal(mod.sessionModelRef('missing'), null, '查不到会话');
+    assert.equal(mod.sessionModelRef('A'), null, '有会话但没配模型');
+    assert.deepEqual(mod.sessionModelRef('B'), {
+        ref: 'acc-1|m-1',
+        label: '账号一 · deepseek-chat',
+        model: 'deepseek-chat',
+        contextWindow: 128000,
+    });
+});
+
+test('sessionUsage：取最后一条带 usage 的实际用量，不累加整会话；窗口回退到账号配置', () => {
+    const withUsage = session('A', {
+        usage: null,
+        messages: [
+            {role: 'user', usage: {promptTokens: 1000, completionTokens: 500}},
+            {role: 'assistant', usage: {promptTokens: 3000, completionTokens: 700}},
+            {role: 'user'},
+        ],
+        modelEntry: {id: 'm-1', model: 'x', contextWindow: 0},
+        account: {id: 'acc-1', name: 'n', contextWindow: 64000},
+    });
+    const env = makeEnv({sessions: [withUsage], currentId: 'A'});
+    assert.deepEqual(env.mod.sessionUsage('A'), {used: 3700, window: 64000},
+        '最后一条 3000+700；累加会得到 5200（错误口径）');
+    assert.deepEqual(env.mod.sessionUsage('missing'), {used: 0, window: 0});
+
+    // totalTokens 兜底：prompt+completion 都为 0 时用 totalTokens
+    const fallback = session('B', {messages: [{usage: {totalTokens: 999}}]});
+    const env2 = makeEnv({sessions: [fallback], currentId: 'B'});
+    assert.equal(env2.mod.sessionUsage('B').used, 999);
+});
+
+test('getState：调用者 A 正在看 B——caller 与 viewing 分开，A 不是后台', () => {
+    const env = makeEnv({
+        sessions: [session('A', {workspace: 'D:/ws', group: 'alpha'}), session('B', {workspace: 'D:/ws', group: 'beta'})],
+        activeId: 'B',
+        currentId: 'B',
+    });
+    const state = env.mod.getState('A');
+    assert.equal(state.callerSessionId, 'A');
+    assert.equal(state.viewingSessionId, 'B');
+    assert.equal(state.callerIsBackground, true, 'A 在后台看 B 的面板');
+    assert.equal(state.callerSession.id, 'A', 'callerSession 是调用者自己');
+    assert.equal(state.session.id, 'B', 'session 块是面板在看的那个');
+    assert.deepEqual(state.sessionGroups, ['alpha', 'beta'], '同一工作区的分组去重排序');
+});
+
+test('getState：不传 caller 时 caller 就是当前会话（前台调用）', () => {
+    const env = makeEnv({sessions: [session('A', {workspace: 'D:/ws'})], currentId: 'A'});
+    const state = env.mod.getState();
+    assert.equal(state.callerSessionId, 'A');
+    assert.equal(state.callerIsBackground, false);
+    assert.equal(state.callerSession.id, 'A');
+});
+
+test('getState：调用者已删除——callerSession 为 null，但 callerSessionId 仍回报 caller', () => {
+    const env = makeEnv({sessions: [session('B', {workspace: 'D:/ws'})], currentId: 'B'});
+    const state = env.mod.getState('deleted-A');
+    assert.equal(state.callerSession, null, '已删除的调用者查不到对象');
+    assert.equal(state.callerSessionId, 'deleted-A', '仍把 caller 原样回报，模型才能认出自己已失效');
+    assert.equal(state.callerIsBackground, true);
+    assert.equal(state.viewingSessionId, 'B');
+});
+
+test('getState：未选模型时 profile 为 null，字段仍是空值而不是省略', () => {
+    const env = makeEnv({sessions: [session('A')], currentId: 'A'});
+    const state = env.mod.getState();
+    assert.equal(state.profile, null);
+    assert.equal(state.scope, 'read');
+    assert.equal(state.planMode, false);
+    assert.equal(state.mode, 'dock');
+    assert.equal(state.open, true);
+});
+
+test('getState：配置只出白名单字段——apiKey / extraHeaders / 模型密钥一律不出现', () => {
+    const env = makeEnv({sessions: [session('A', {account, modelEntry})], currentId: 'A'});
+    const state = env.mod.getState();
+    assert.equal(state.activeProfileId, 'acc-1');
+    assert.equal(state.activeModelId, 'm-1');
+    assert.deepEqual(state.profiles, [
+        {id: 'acc-1', name: '账号一', provider: 'deepseek', models: [{id: 'm-1', model: 'deepseek-chat'}]},
+    ], '每个账号只投影 id / name / provider / models(id, model)');
+    assert.equal(state.memoryMode, 'app');
+    assert.equal(state.preferences, 2);
+    const json = JSON.stringify(state);
+    assert.ok(!json.includes('sk-secret'), 'apiKey 泄漏到 get_state 返回值');
+    assert.ok(!json.includes('sk-model-secret'), '模型级密钥泄漏');
+    assert.ok(!json.includes('extraHeaders'), '额外请求头泄漏');
+    assert.ok(!json.includes('apiKey'));
 });

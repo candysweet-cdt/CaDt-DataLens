@@ -66,7 +66,10 @@ const BASELINES = {
     // 生图/视频执行体（无状态，全是接线）：18 键，其中 jobs 是 3 方法的窄端口
     'gen/ai-gen-tool.ts': {keys: 18, render: 0, sibling: 0},
     // 会话 / 工作区三个只读查询（无状态）：9 键，全是事实来源，无写口
-    'session/ai-session-queries.ts': {keys: 9, render: 0, sibling: 0},
+    // 9 → 13（2026-12-04 B23）：+sessionById +view +models +config。前三项是 get_session_model /
+    // get_session_usage / get_state 三个 bridge 的取值来源；config 刻意收成五个白名单字段的投影，
+    // 整份 config 不进本模块（密钥不外传）。换来面板侧 −150 行内联实现。
+    'session/ai-session-queries.ts': {keys: 13, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

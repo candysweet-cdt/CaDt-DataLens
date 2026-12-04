@@ -374,7 +374,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // cancelPendingAsks / runAskQuestion 及其超时设置解析，净减 198 行；同时减少 2 条宿主依赖
 // （chatDomain 的 pending.asks 整张表、排队模块的整条记录交付）与 1 张宿主待办表。
 // 真搬代码，不是注释瘦身：行数下降与业务依赖减少在同一批发生。
-const PANEL_BASELINE_LINES = 9861;
+// 9,861 → 9,765（2026-12-04 B22+B23）：B22 删掉 chatDomain 的两条视图回环端口（renderTodos /
+// updateChangesUI 改直连工厂内实例，净 0 行、−2 依赖）；B23 把 bridgeGetState / bridgeSessionUsage /
+// bridgeSessionModelRef 三处内联实现整体迁进 session/ai-session-queries.ts（−96 行，
+// 依赖由「面板闭包」变为该模块的 4 组显式 deps，其中 config 刻意只收白名单字段）。
+const PANEL_BASELINE_LINES = 9765;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

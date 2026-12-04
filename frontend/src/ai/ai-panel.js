@@ -7380,7 +7380,7 @@ async function requestApproval(session, toolMessage, info) {
         mcp: {state: () => mcpMod.getState(), pluginErrors: () => getPluginLoadErrors()},
         desktop: {installed: () => toolsFunctions.desktopInstalledForUI(), enabledOn: (target) => desktopMod.enabledOn(target),
             activeOn: (target) => desktopMod.activeOn(target)},
-        runtime: {panelOpen: () => isOpen(), appControlOn: () => appControlOn(),
+        runtime: {panelOpen: () => isOpen(), mode: () => mode, appControlOn: () => appControlOn(),
             queueItems: () => currentQueueItems(), pendingCount: () => pendingRegistry.size()},
         normalizeOrchestration: (value) => normalizeSessionOrchestration(value),
         // 放在 conversationLog 之后：appendAskMarkdown 是 ask 文案的宿主实现，随日志工厂可见
@@ -9492,18 +9492,8 @@ async function requestApproval(session, toolMessage, info) {
                 return [];
             }
         },
-        bridgeSessionModelRef: (sessionId) => {
-            const session = sessionById(String(sessionId || ''));
-            const p = session ? profileOf(session) : null;
-            const e = session ? entryOf(session) : null;
-            if (!p || !e) return null;
-            return {
-                ref: (aiTextOf(p.id) || '') + '|' + (aiTextOf(e.id) || ''),
-                label: modelRefLabel(p, e),
-                model: aiTextOf(e.model),
-                contextWindow: Number(e.contextWindow) || 0,
-            };
-        },
+        // 模型标识投影（B23）：实现在 session/ai-session-queries.ts，宿主只转发。
+        bridgeSessionModelRef: (sessionId) => sessionQueries.sessionModelRef(sessionId),
         // 编排 L2 事件：进信箱并唤醒当前仲裁者；正文自带批次上下文与可执行动作。
         bridgeDeliverOrchestrationEvent: (sessionId, text, eventId) => {
             const session = sessionById(String(sessionId || ''));
@@ -9519,29 +9509,9 @@ async function requestApproval(session, toolMessage, info) {
         // 统一停止：停的是会话当前回合；子代理子树 / 命令进程树由宿主停止接口另接。
         // 逐条返回结果（一条失败不影响其它条）——实现随生命周期一起进了模块。
         bridgeStopOrchestrationSessions: (sessionIds) => orchestrationSessions.stopSessions(sessionIds),
-        // 仲裁者上下文使用量（用于预判式交接）：由宿主按 usage 事实 + 当前模型窗口计算。
-        bridgeSessionUsage: (sessionId) => {
-            const session = sessionById(String(sessionId || ''));
-            if (!session) return {used: 0, window: 0};
-            // 上下文占用取**最近一次 API 实际用量**，不是整会话 token 累加。累加 totalTokens 会把历史每轮的输入输出再乘一遍，
-            // 227 条消息很容易算出 1207%，触发假的仲裁者交接。取最后一条带 usage 的 prompt+completion 才是当前上下文窗口的近似。
-            let used = 0;
-            try {
-                const messages = session.messages || [];
-                for (let i = messages.length - 1; i >= 0; i -= 1) {
-                    const u = messages[i] && messages[i].usage;
-                    if (!u) continue;
-                    const prompt = Number(u.promptTokens) || 0;
-                    const completion = Number(u.completionTokens) || 0;
-                    used = prompt + completion > 0 ? prompt + completion : (Number(u.totalTokens) || 0);
-                    break;
-                }
-            } catch (e) {}
-            const profile = profileOf(session);
-            const entry = entryOf(session);
-            const window = Number(entry && entry.contextWindow) || Number(profile && profile.contextWindow) || 0;
-            return {used, window};
-        },
+        // 仲裁者上下文使用量（用于预判式交接）：实现在 session/ai-session-queries.ts（B23），
+        // 「取最近一次 API 用量而不是整会话累加」的理由也记在那边。
+        bridgeSessionUsage: (sessionId) => sessionQueries.sessionUsage(sessionId),
         // 新建会话的实现搬进 session/ai-session-create-command.ts（2026-12-03 提交 2）；
         // 两支路（抢占面板 vs 后台）、权限只许更严、落在 caller 仓库都在那边。
         bridgeNewSession: (opts2) => createCommand.createSession(opts2),
@@ -9788,74 +9758,8 @@ async function requestApproval(session, toolMessage, info) {
         bridgeListWorkspaces: () => sessionQueries.listWorkspaces(),
         // AI 弹窗已进全局弹层栈（openAIDialog/closeAIDialog 注册），Esc 层序由栈分发，
         // 旧的顶层弹窗让路查询已随栈退役（main.js 不再需要知道 AI 域的弹窗）。
-        bridgeGetState: (callerSessionId) => {
-            const session = currentSession();
-            const profile = profileOf(session);
-            const entry = entryOf(session);
-            const caller = String(callerSessionId || '').trim();
-            // 区分「调用者自己的会话」与「面板当前查看的会话」：用户切到别的会话时两者会不一致，
-            // 此时 callerIsBackground=true，提示模型「你不在前台」——别把 session 块当成自己的会话。
-            const callerIsBackground = !!(caller && session && caller !== session.id);
-            // 「我自己所在的会话」：后台会话被用户切走时 session 块是别人，callerSession 才是自己。
-            const callerSession = caller ? (sessionList().find((s) => s.id === caller) || null) : session;
-            // 调用方工作区的既有分组名（供模型复用，避免拼出近义分组）。
-            const baseForGroups = callerSession || session;
-            const baseKey = aiWorkspaceKey(sessionWorkspacePath(baseForGroups));
-            const sessionGroups = [];
-            for (const s of sessionList()) {
-                if (s.group && aiWorkspaceKey(sessionWorkspacePath(s)) === baseKey && !sessionGroups.includes(s.group)) {
-                    sessionGroups.push(s.group);
-                }
-            }
-            sessionGroups.sort((a, b) => a.localeCompare(b, 'zh'));
-            return {
-                open: isOpen(),
-                mode,
-                scope: session ? currentScopeOf(session) : '',
-                planMode: !!(session && session.planMode),
-                callerSessionId: caller || (session ? session.id : ''),
-                viewingSessionId: session ? session.id : '',
-                callerIsBackground,
-                sessionGroups,
-                callerSession: callerSession ? {
-                    id: callerSession.id,
-                    title: callerSession.title,
-                    group: callerSession.group || '',
-                    scope: currentScopeOf(callerSession),
-                    planMode: !!callerSession.planMode,
-                } : null,
-                profile: profile ? {
-                    id: profile.id,
-                    name: profile.name,
-                    provider: profile.provider,
-                    model: entry && entry.model ? entry.model : '',
-                    contextWindow: entry ? entry.contextWindow : 0,
-                } : null,
-                activeProfileId: config.activeProfileId || '',
-                activeModelId: config.activeModelId || '',
-                profiles: (config.profiles || []).map((item) => ({
-                    id: item.id,
-                    name: item.name,
-                    provider: item.provider,
-                    models: (item.models || []).map((model) => ({
-                        id: model.id,
-                        model: model.model,
-                    })),
-                })),
-                memoryMode: config.memoryMode === 'app' ? 'app' : 'workspace',
-                preferences: (config.preferences || []).length,
-                // session 块是「面板当前查看的会话」：调用者在后台时它与 callerSessionId 不同，
-                // 模型要改自己的标题应看 callerSessionId，别拿这里的 id。
-                session: session ? {
-                    id: session.id,
-                    title: session.title,
-                    workspace: session.workspace || '',
-                    group: session.group || '',
-                    messages: sessionMessageCount(session),
-                    round: Number(session.round) || 0,
-                    archived: !!session.archivedAt,
-                } : null,
-            };
-        },
+        // get_state 的完整投影（B23）：实现在 session/ai-session-queries.ts。「caller 与 viewing
+        // 是两个会话」与「配置只出白名单字段」两条语义都记在那边，宿主只转发。
+        bridgeGetState: (callerSessionId) => sessionQueries.getState(callerSessionId),
     };
 }
