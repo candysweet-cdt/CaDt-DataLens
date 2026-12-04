@@ -418,7 +418,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 8,570 → 8,501（2026-12-04 B34）：Markdown 本地图片解析 + 会话附图缩略条迁进
 // chat/ai-image-view.ts。越界放行闸（已批准读根）与「原文件不在原位时用附图留档兜底」
 // 两条语义都在模块内收口。
-const PANEL_BASELINE_LINES = 8501;
+// 8,501 → 8,382（2026-12-04 B35）：读盘 / 写盘 / 回退 / 旧缓存迁移迁进
+// session/ai-session-persistence.ts，五个策略位与三条启动分支收口到一处。
+// 8,382 → 8,302（2026-12-04 B36）：/init 生成 AGENTS.md 的流程迁进
+// agent/ai-init-agents-md.ts（可测缝；面板不再自带模板与 diff 统计）。
+const PANEL_BASELINE_LINES = 8302;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

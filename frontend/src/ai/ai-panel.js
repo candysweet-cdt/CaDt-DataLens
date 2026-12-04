@@ -51,6 +51,9 @@ import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compa
 import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
 import {createAISessionPersistence} from './session/ai-session-persistence.ts';
+import {createAIInitAgentsMd} from './agent/ai-init-agents-md.ts';
+// 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
+import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
 import {createAISessionLifecycle} from './session/ai-session-lifecycle.ts';
 import {createAIImageView} from './chat/ai-image-view.ts';
@@ -268,7 +271,6 @@ import {createScrollGesture, createShrinkBurst, STRICT_BOTTOM_PX} from './chat/a
 import {createAIUsageUI, turnUsageTotal} from './usage/ai-usage-ui.ts';
 import {createAIUsageQuota} from './usage/ai-usage-quota.ts';
 import {createAIUsageRender} from './usage/ai-usage-render.ts';
-import {computeLineDiff, diffStats, buildDiffPreview} from './chat/ai-diff-view.ts';
 import {commandCwdHint, missingFileHint} from './tools/ai-path-hints.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from './chat/ai-stream-retry.ts';
 import {createStreamEventHandlers} from './chat/ai-stream-event-handlers.ts';
@@ -6485,102 +6487,20 @@ async function requestApproval(session, toolMessage, info) {
         persistSessions();
     }
 
-    async function runInitAgentsMd() {
-        if (syncStreamView() || compactOf((currentSession() || {}).id)) {
-            showNote('请先停止当前生成，再生成 AGENTS.md。', true);
-            return;
-        }
-        const project = aiProjectRoot();
-        if (!project) {
-            showNote('没有工作区，无法生成 AGENTS.md。', true);
-            return;
-        }
-        const path = aiJoinPath(project, 'AGENTS.md');
-        try {
-            const read = await readTextFile(path, 1024);
-            if (read && read.text != null) {
-                showNote('AGENTS.md 已存在：' + path + '\n如需修改请直接在编辑器中打开。', true);
-                return;
-            }
-        } catch (e) {
-            // 文件不存在时继续创建。
-        }
-        const session = currentSession();
-        if (!session) return;
-        const content = [
-            '# AGENTS.md',
-            '',
-            '## 项目概述',
-            '（一句话说明这个项目/目录是做什么的。）',
-            '',
-            '## 目录结构',
-            '- `src/`：',
-            '- `docs/`：',
-            '',
-            '## 约定',
-            '- 回答使用中文；代码注明语言。',
-            '- 修改文件前先读取确认；不要改动与任务无关的内容。',
-            '- 新增依赖或改变目录结构时说明原因。',
-            '',
-            '## 常用命令',
-            '```bash',
-            '# 构建 / 测试命令',
-            '```',
-        ].join('\n');
-        const ops = computeLineDiff('', content);
-        const stats = diffStats(ops);
-        const preview = buildDiffPreview(ops);
-        const callId = aiNowId('call_init_');
-        // /init 是用户主动发起的回合：必须带 user 消息开新组，否则 groupTurns 会把它
-        // 并进上一回合（组尾是 tool 消息 → turnFinalItem 为空 → 显示「未完成」）。
-        session.messages.push({
-            role: 'user',
-            content: '/init（生成 AGENTS.md 模板）',
-            ts: Date.now(),
-        });
-        const assistantMessage = {
-            role: 'assistant',
-            content: '',
-            reasoning: '',
-            thinkingSignature: '',
-            toolCalls: [{id: callId, name: 'write_file', arguments: JSON.stringify({path: 'AGENTS.md'})}],
-            model: '',
-            status: 'done',
-            ts: Date.now(),
-        };
-        const toolMessage = {
-            role: 'tool',
-            toolCallId: callId,
-            name: 'write_file',
-            arguments: JSON.stringify({path: 'AGENTS.md'}),
-            content: '',
-            status: 'pending',
-            ts: Date.now(),
-        };
-        session.messages.push(assistantMessage, toolMessage);
-        if (isOpen() && currentSession() === session) renderMessages(true);
-        const result = await applyWorkspaceWrite(session, toolMessage, {
-            tool: 'write_file',
-            // /init 是用户显式命令触发、由应用代发的写入：不受隔离会话「主根只读」约束
-            // （隔离写闸只拦 AI 工具调用，不拦用户自己点出来的命令）。
-            appInitiated: true,
-            path,
-            relPath: 'AGENTS.md',
-            content,
-            eol: 'lf',
-            hasBom: false,
-            enc: 'utf-8',
-            newFile: true,
-            added: stats.added,
-            removed: stats.removed,
-            truncated: preview.truncated,
-            diff: preview.lines,
-        });
-        toolMessage.status = 'done';
-        toolMessage.content = result;
-        persistSessions();
-        queueLogSave(session);
-        if (isOpen() && currentSession() === session) renderMessages(true);
+    // /init 的流程体在 agent/ai-init-agents-md.ts（B36）：忙拒绝 / 无工作区 / 已存在 /
+    // 首次创建 / 写后收尾五条分支可在 node 里跑；面板只给工作区事实、标准写闸与持久化出口。
+    const initAgentsMd = createAIInitAgentsMd({
+        sessions: {current: () => currentSession(), isOpen: () => isOpen()},
+        // syncStreamView 仍在这里调用：它顺带把镜像 stream 对齐到当前会话（读之前必须对齐）
+        guard: {busy: () => syncStreamView() || compactOf((currentSession() || {}).id)},
+        workspace: {projectRoot: () => aiProjectRoot(), join: (root, rel) => aiJoinPath(root, rel)},
+        files: {readText: (path, limit) => readTextFile(path, limit)},
+        write: {apply: (session, toolMessage, info) => applyWorkspaceWrite(session, toolMessage, info)},
+        persist: {sessions: () => persistSessions(), log: (session) => queueLogSave(session)},
+        ui: {note: (text, isError) => showNote(text, isError), renderMessages: (keepScroll) => renderMessages(keepScroll)},
+    });
+    function runInitAgentsMd() {
+        return initAgentsMd.run();
     }
 
     // 斜杠命令（阶段 3 拆出：ai-slash.ts；slashState 与输入区共享同一对象）
