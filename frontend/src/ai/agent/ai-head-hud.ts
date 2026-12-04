@@ -6,7 +6,28 @@ import {iconSvg} from '../../core/icons.ts';
 import {sandboxModeLabel} from '../security/ai-sandbox-grant.ts';
 import {buildAgentTree, flattenAgentTree} from './ai-agent-tree.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
+import type {AIFlash} from '../core/ai-contract-types.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {SessionLike} from '../session/ai-session-normalize.ts';
+
+/**
+ * 后台作业条目（真源是 agent/ai-bg-jobs.ts 的 index 表；HUD 只读这几个键）。
+ */
+type BgJobEntry = {
+    rootSessionId?: string;
+    session?: {id?: string; title?: string};
+    message?: {bg?: {state?: string; code?: number; jobId?: string}};
+    command?: string;
+    cwd?: string;
+    startedAt?: number;
+};
+
+/**
+ * spawn_agent 持久化元数据（toolCallId → meta）。形状随历史版本演进、键集合不收敛，
+ * 用索引签名兜底；HUD 只读 toolCallId / rootSessionId / parentSessionId 等展示键。
+ */
+type AgentRegistryMeta = Record<string, any>;
 
 // 子代理 HUD 条目的双维度判重器：key（agent-*）与 toolCallId（模型 call.id）任一命中即视为同一条。
 // 为什么两个维度：正常数据两者都有；历史会话的 spawn_agent meta 被旧版 normalizeMessage 剥掉了
@@ -25,27 +46,34 @@ export function makeHudDeduper() {
 }
 
 /**
- * createAIHeadHud 的依赖（由模块内实际用法反推，值类型暂标 any）。
- *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ * createAIHeadHud 的依赖（S2 契约收口：any → 具体形状）。
  */
 export type AIHeadHudDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    agentRegistry: any;
+    /** spawn_agent 持久化元数据（toolCallId → meta；本运行期，含已结束）。 */
+    agentRegistry: Map<string, AgentRegistryMeta>;
     /** 后台作业条目（查询方法；B25 起 HUD 不再持有作业表 Map）。 */
-    bgJobEntries: () => any[];
-    currentSession: (...args: any[]) => any;
-    el: any;
-    flash: (...args: any[]) => any;
-    getChipsPopKind: (...args: any[]) => any;
-    getSessions: (...args: any[]) => any;
-    openAgentTeamTab?: (...args: any[]) => any;
-    openTermTab?: ((...args: any[]) => any) | null;
+    bgJobEntries: () => BgJobEntry[];
+    /** 面板当前会话（无会话时为 null）。 */
+    currentSession: () => SessionLike | null;
+    /** 面板 DOM 引用表。 */
+    el: AIDomRefs;
+    /** 用户可见提示：第二参 true 表示错误态（红色）。 */
+    flash: AIFlash;
+    /** 头部弹层当前种类（'' = 关闭，'agents' / 'terms'）。 */
+    getChipsPopKind: () => string;
+    getSessions: () => SessionLike[];
+    /** 团队详情标签页的打开入口（悬浮窗不提供内容区，宿主不注入）。 */
+    openAgentTeamTab?: (spec: {sessionId: string; title: string}) => unknown;
+    /** 后台终端标签页入口（悬浮窗为 null，调用方提示降级）。 */
+    openTermTab?: ((spec: {jobId?: string; command?: string; cwd?: string; state?: string}) => unknown) | null;
     panel: HTMLElement;
-    reconcileBgJobs: (...args: any[]) => any;
-    sessionById: (...args: any[]) => any;
-    setChipsPopKind: (...args: any[]) => any;
+    /** 后台作业对账（弹层打开时补齐错过的 cmd-exit）。 */
+    reconcileBgJobs: () => Promise<unknown>;
+    sessionById: (id: string) => SessionLike | null;
+    /** 头部弹层种类写口（'' 表示收起）。 */
+    setChipsPopKind: (kind: string) => void;
 };
 
 export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
@@ -363,7 +391,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 const sessionId = session ? session.id : '';
                 if (!sessionId) return;
                 hideChipsPop();
-                openAgentTeamTab({sessionId, title: session.title || ''});
+                openAgentTeamTab({sessionId, title: session ? (session.title || '') : ''});
             });
             title.appendChild(detail);
         }

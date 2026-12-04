@@ -5,6 +5,7 @@
 // ctx.onJobUpdate 刷新工具卡。轮询不跨重启：normalizeMessage 恢复时运行中任务收敛为失败。
 import {aiNowId} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json-safe.ts';
+import type {Backend} from '../../types/backend.d.ts';
 import {
     buildGenMultipart,
     buildGenVars,
@@ -29,16 +30,20 @@ const GEN_MAX_PER_SESSION = 4;  // 单会话运行中任务上限
 const GEN_POLL_ERROR_BUDGET = 3; // 连续轮询失败容忍（瞬时网络错误不杀死任务）
 
 /**
- * createAIGenJobs 的依赖（由模块内实际用法反推，值类型暂标 any）。
- *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ * createAIGenJobs 的依赖（S2 契约收口：any → 具体形状）。
  */
+/** 生成任务运行时记录（轮询状态机就地改写，字段随阶段增减，索引签名兜底）。 */
+type GenJob = Record<string, any>;
+
 export type AIGenJobsDeps = {
     /** 通道兜底：只在 getBackend 缺省时读它（ai-panel 只注入 getBackend，故为可选）。 */
-    backend?: any;
-    getBackend: (...args: any[]) => any;
-    onJobDone: (...args: any[]) => any;
-    onJobUpdate: (...args: any[]) => any;
+    backend?: Backend;
+    /** 后端通道活读（真实现 () => backend；哑通道 AIGenHTTPRequest / AIGenSaveProducts）。 */
+    getBackend: () => Backend;
+    /** 任务终态回调（done / failed；停止与轮询中间态不走它）。 */
+    onJobDone: (job: GenJob) => void;
+    /** 任务进度回调（提交 / 轮询 / 取产物；就地改写后刷新工具卡）。 */
+    onJobUpdate: (job: GenJob) => void;
 };
 
 export function createAIGenJobs(ctx: AIGenJobsDeps) {

@@ -5,25 +5,39 @@ import {iconSvg} from '../../core/icons.ts';
 import {createTextarea} from '../../core/form-controls.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
+import type {AIFlash} from '../core/ai-contract-types.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {SessionLike} from '../session/ai-session-normalize.ts';
 
 /**
- * createAIAgentView 的依赖（由模块内实际用法反推，值类型暂标 any）。
- *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ * spawn_agent 持久化元数据（toolCallId → meta）。形状随历史版本演进、键集合不收敛，
+ * 用索引签名兜底；详情视图只读归属与展示键。
+ */
+type AgentRegistryMeta = Record<string, any>;
+
+/**
+ * createAIAgentView 的依赖（S2 契约收口：any → 具体形状）。
  */
 export type AIAgentViewDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    agentRegistry: Map<any, any>;
-    el: any;
-    enhanceAnswerBody: (...args: any[]) => any;
-    ensureSessionLoaded: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getSessions: (...args: any[]) => any;
-    isFloatWindow: (...args: any[]) => any;
-    openAgentTab: (...args: any[]) => any;
-    sessionById: (...args: any[]) => any;
+    /** spawn_agent 持久化元数据（toolCallId → meta；只读查归属，不写）。 */
+    agentRegistry: Map<string, AgentRegistryMeta>;
+    /** 面板 DOM 引用表（覆盖层挂载点 el.agentView）。 */
+    el: AIDomRefs;
+    /** 正文增强链（缺省 null：围栏只剩源码占位）。 */
+    enhanceAnswerBody: ((node: HTMLElement, options?: {streaming?: boolean}) => void) | null;
+    /** 懒加载会话补正文（详情头部状态兜底；缺省恒 true）。 */
+    ensureSessionLoaded: (session: SessionLike) => Promise<boolean> | boolean;
+    /** 用户可见提示：第二参 true 表示错误态（红色）。 */
+    flash: AIFlash;
+    getSessions: () => SessionLike[];
+    /** 悬浮窗判定（缺省 () => false）。 */
+    isFloatWindow: () => boolean;
+    /** 内容区标签页入口（null / 缺省时退回面板内覆盖层）。 */
+    openAgentTab: ((spec: Record<string, any>) => unknown) | null;
+    sessionById: (id: string) => SessionLike | null;
 };
 
 export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
@@ -510,7 +524,8 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         const order: any[] = [];
         if (owner) order.push(owner);
         for (const session of getSessions()) {
-            if (session !== owner && !session._stub) order.push(session);
+            // _stub 是宿主懒加载时挂在会话对象上的运行时标记（不在 normalizeSession 形状里）
+            if (session !== owner && !((session as {_stub?: boolean})._stub)) order.push(session);
         }
         for (const session of order) {
             for (const m of session.messages) {
@@ -520,7 +535,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         }
         // 所属会话还是占位（启动后没点开过它）：只补这一个会话，补完重画一次头部。
         // 一次单文件读，不会变成「为了一个徽标扫全部会话」。
-        if (owner && owner._stub) requestAgentRecordHydrate(view, owner);
+        if (owner && (owner as {_stub?: boolean})._stub) requestAgentRecordHydrate(view, owner);
         return null;
     }
 

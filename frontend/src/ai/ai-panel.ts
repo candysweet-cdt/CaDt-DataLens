@@ -3943,7 +3943,10 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         matchRule: (rules: any, subject: any, key: any) => matchCommandRule(rules, subject, key),
         pathKey: (path: any) => aiPathKey(path),
         logPermission: (kind: any, subject: any, decision: any, source: any, rule: any) => logPermission(kind, subject, decision, source, rule),
-        requestApproval: (session: any, toolMessage: any, info: any) => requestCommandApproval(session, toolMessage, info),
+        requestApproval: (session: any, toolMessage: any, info: any) =>
+            // requestCommandApproval 的挂起分支是 new Promise((resolve: any) => ...)（推成 Promise<unknown>），
+            // 实际 resolve 的都是 {approved, cancelled?} 形状——在注入点收窄，模块侧契约才有据可查。
+            requestCommandApproval(session, toolMessage, info) as Promise<{approved?: boolean; cancelled?: boolean} | null>,
         jobs: {
             submit: (workspace: any, sessionId: any, entry: any, params: any, toolMessage: any) => genJobsMod.submitJob(workspace, sessionId, entry, params, toolMessage),
             runSync: (workspace: any, entry: any, params: any) => genJobsMod.runSync(workspace, entry, params),

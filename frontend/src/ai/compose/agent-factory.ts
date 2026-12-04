@@ -41,6 +41,7 @@ import type {AISubagentsDeps} from '../agent/ai-subagents.ts';
 import {mergeAgentRun} from '../agent/ai-agent-resume.ts';
 import {toolArgsErrorText} from '../panel/pure-format.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {SessionLike} from '../session/ai-session-normalize.ts';
 
 export type AgentPorts = {
     /** 面板骨架：DOM 引用表与面板根节点（详情视图 / 头部 HUD 直接用引用，不复制）。 */
@@ -60,7 +61,8 @@ export type AgentPorts = {
         isOpen: () => boolean;
         streamOf: (id: string) => any;
         compactOf: (id: string) => any;
-        setSessionUnread: (id: string, unread: boolean) => void;
+        /** 未读标记写口（真源 ai-session-list 的 setSessionUnread(session, kind)）。 */
+        setSessionUnread: (session: SessionLike, kind: string) => void;
         /** 会话间投递的选址列表（按工作区过滤）。 */
         getSessions: () => any[];
         /** 消息原地编辑态（`let`，必须经 getter 读活值）。 */

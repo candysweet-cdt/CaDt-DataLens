@@ -20,50 +20,59 @@ import {
 import {aiTextOf, aiNormalizeImage, AI_IMAGE_MAX_BASE64} from '../core/ai-constants.ts';
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
 import {decidePermission} from '../security/ai-permissions.ts';
+import type {AIAppConfig, AIPathFn} from '../core/ai-contract-types.ts';
+import type {SessionLike} from '../session/ai-session-normalize.ts';
+
+/** decidePermission 输入里的规则表形状（真源 security/ai-permissions.ts，未导出，从函数签名推导）。 */
+type PermissionRulesInput = NonNullable<Parameters<typeof decidePermission>[0]>['rules'];
 
 /** 生图 / 视频的类目人话（响应文案与审批卡共用）。 */
 export function genKindLabel(kind: string) {
     return kind === 'video' ? '视频' : '图片';
 }
 
+/** 生成条目与请求参数的动态字段（归一化函数返回 any，键集合随服务商配置漂移，索引签名兜底）。 */
+type GenEntryLike = Record<string, any>;
+
 export type AIGenToolDeps = {
     /** 实时读配置（只取 genModels）。 */
-    getConfig: () => any;
+    getConfig: () => AIAppConfig;
     /** 会话根（产物保存位置 + 展示基准）。 */
-    scopeRootOf: (session: any) => string;
-    sessionById: (id: string) => any;
+    scopeRootOf: (session: SessionLike) => string;
+    sessionById: (id: string) => SessionLike | null;
     /** 会话的模型条目（回传评审要看它的 modalities）。 */
-    modelEntryOf: (session: any) => any;
-    /** 项目权限规则（写入侧）。 */
-    projectRules: (force?: boolean) => Promise<any>;
-    scopeOf: (session: any) => string;
+    modelEntryOf: (session: SessionLike) => Record<string, any>;
+    /** 项目权限规则（写入侧；形状即 decidePermission 的 rules 输入）。 */
+    projectRules: (force?: boolean) => Promise<PermissionRulesInput>;
+    scopeOf: (session: SessionLike) => string;
     /** 会话级命令授权规则（生成请求按 baseURL 匹配）。 */
-    commandRulesFor: (session: any) => any;
-    /** 匹配一条命令/请求授权规则。 */
-    matchRule: (rules: any, subject: string, key: string) => any;
+    commandRulesFor: (session: SessionLike) => unknown;
+    /** 匹配一条命令/请求授权规则（结果只做真值判定）。 */
+    matchRule: (rules: unknown, subject: string, key: string) => unknown;
     /** 路径键归一（规则匹配用）。 */
-    pathKey: (path: any) => string;
+    pathKey: AIPathFn<'aiPathKey'>;
     logPermission: (kind: string, subject: string, decision: string, source: string, rule: string) => void;
     /** 弹审批卡（真实现是 requestCommandApproval）。 */
-    requestApproval: (session: any, toolMessage: any, info: any) => Promise<any>;
+    requestApproval: (session: SessionLike, toolMessage: unknown, info: {command: string; cwd: string; tool: string}) => Promise<{approved?: boolean; cancelled?: boolean} | null>;
     /** 生成任务的提交 / 同步执行 / 查询。 */
     jobs: {
-        submit: (workspace: string, sessionId: string, entry: any, params: any, toolMessage: any) => Promise<string>;
-        runSync: (workspace: string, entry: any, params: any) => Promise<any[]>;
-        check: (jobId: string) => any;
+        submit: (workspace: string, sessionId: string, entry: GenEntryLike, params: GenEntryLike, toolMessage: unknown) => Promise<string>;
+        runSync: (workspace: string, entry: GenEntryLike, params: GenEntryLike) => Promise<unknown[]>;
+        /** 查询结果 {job, snapshot}（形状由 gen-jows 的 checkJob 决定，索引签名兜底）。 */
+        check: (jobId: string) => Record<string, any> | null;
     };
     /** 把图片消息排到工具批次结束后再落盘（见主文件的 pendingToolImages 说明）。 */
-    queueImage: (session: any, message: any) => void;
+    queueImage: (session: SessionLike, message: Record<string, unknown>) => void;
     /** 刷新工具卡。 */
-    refreshTool: (session: any, toolMessage: any) => void;
+    refreshTool: (session: SessionLike, toolMessage: unknown) => void;
     /** 读本地图片为 Data URL（真实现是 backend.ReadImageAsDataURL）。 */
     readImageDataURL: (path: string) => Promise<string>;
     /** 本地图片读取的授权链（与 read_file 同一条）。 */
-    readPathWithApproval: (ctx: any, toolName: string, path: any) => Promise<any>;
+    readPathWithApproval: (ctx: unknown, toolName: string, path: unknown) => Promise<{ok: boolean; path: string; message?: string}>;
     /** 活动留痕（真实现是 activity.log）。 */
-    logActivity: (route: string, name: string, data: any) => void;
+    logActivity: (route: string, name: string, data: Record<string, unknown>) => void;
     /** 根会话 id（子代理里查父会话的任务）。 */
-    rootSessionIdOf: (session: any) => string;
+    rootSessionIdOf: (session: SessionLike) => string;
 };
 
 export function createAIGenTool(deps: AIGenToolDeps) {
@@ -211,8 +220,8 @@ export function createAIGenTool(deps: AIGenToolDeps) {
                 cwd: '生成请求',
                 tool: toolName,
             });
-            if (!answer.approved) {
-                return answer.cancelled
+            if (!answer || !answer.approved) {
+                return (answer && answer.cancelled)
                     ? '用户已停止生成，未执行。'
                     : '用户未允许' + genKindLabel(kind) + '生成：' + brief;
             }

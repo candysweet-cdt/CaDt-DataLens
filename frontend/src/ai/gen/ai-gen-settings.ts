@@ -9,6 +9,8 @@ import {iconSvg} from '../../core/icons.ts';
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json-safe.ts';
+import type {AIAppConfig} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d.ts';
 import {
     buildGenConfigExport,
     buildGenVars,
@@ -30,20 +32,28 @@ import {
 type Dict = Record<string, any>;
 
 /**
- * createAIGenSettings 的依赖（由模块内实际用法反推，值类型暂标 any）。
- *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ * createAIGenSettings 的依赖（S2 契约收口：any → 具体形状）。注入方是设置页
+ * （ai-settings-dialog.ts），这里只认生图 pane 用得到的 9 个键。
  */
 export type AIGenSettingsDeps = {
-    askConfirm: (...args: any[]) => any;
-    backend: any;
-    closeAIDialog: (...args: any[]) => any;
-    dialogButton: any;
-    enhanceSelect: any;
-    getConfig: (...args: any[]) => any;
-    openAIDialog: (...args: any[]) => any;
-    readTextFile: (...args: any[]) => any;
-    saveAIConfig: (...args: any[]) => any;
+    /** 确认对话框（删除条目 / 覆盖导入的二次确认）。 */
+    askConfirm: (message: string, onConfirm: () => void, okLabel?: string, title?: string) => void;
+    /** Wails 绑定面（测试连接 HTTP / 导入导出对话框 / 落盘）。 */
+    backend: Backend;
+    /** 关闭 AI 弹窗（编辑器保存 / 取消）。 */
+    closeAIDialog: () => void;
+    /** 弹窗按钮工厂（真实现 dialogsMod.dialogButton）。 */
+    dialogButton: (label: string, className?: string, onClick?: () => void) => HTMLButtonElement;
+    /** 行式下拉增强（原生 select 会露出系统下拉；未提供时跳过增强）。 */
+    enhanceSelect: (select: HTMLSelectElement) => void;
+    /** 实时读配置（只读写 genModels）。 */
+    getConfig: () => AIAppConfig;
+    /** 打开 AI 弹窗（编辑器三件套：标题 / 正文 / 底栏）。 */
+    openAIDialog: (title: string, body: HTMLElement[], foot: HTMLElement[], options?: {top?: boolean; wide?: boolean}) => void;
+    /** 读文件为文本（导入条目用，只读 text 字段）。 */
+    readTextFile: (path: string, maxBytes?: number) => Promise<{text: string}>;
+    /** 配置落盘（genModels 写回后调用）。 */
+    saveAIConfig: () => void;
 };
 
 export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
@@ -61,7 +71,8 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
     let genEditorControls: Dict | null = null; // 弹窗打开期间的控件表（collectDraft 读取）
 
     function entries(): Dict[] {
-        return getConfig().genModels || [];
+        // AIAppConfig.genModels 是 unknown[]（归一化函数返回 any，元素形状待收紧），本模块按 Dict 消费
+        return (getConfig().genModels || []) as Dict[];
     }
 
     // ---------- 列表 ----------
@@ -538,6 +549,7 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
             const url = genJoinURL(entry.baseURL, useAsync ? entry.submitPath : entry.path);
             if (!url) throw new Error(useAsync ? '提交端点为空' : '生成端点为空');
             const vars = buildGenVars(entry, {prompt: 'a small red circle on a white background'});
+            // Backend 声明里 AIGenHTTPRequest 返回 unknown（待补 HTTPResult），按 Go 哑通道的实际字段收窄
             const resp = await backend.AIGenHTTPRequest(JSON.stringify({
                 url,
                 method: 'POST',
@@ -546,19 +558,19 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
                 proxy: entry.proxy,
                 timeoutSec: entry.timeoutSec,
                 maxBytes: 8 << 20,
-            }));
+            })) as {error?: string; body?: string; status?: number} | null;
             if (resp && resp.error) throw new Error(resp.error);
             const parsed = parseJson(resp && resp.body, null);
             if (parsed && entry.errorPath) {
                 const errors = extractGenPath(parsed, entry.errorPath);
                 if (errors.length && String(errors[0]).trim()) throw new Error('服务端返回错误：' + String(errors[0]).trim());
             }
-            if (resp && resp.status >= 400) throw new Error('HTTP ' + resp.status + '：' + String(resp.body || '').slice(0, 200));
+            if (resp && resp.status && resp.status >= 400) throw new Error('HTTP ' + resp.status + '：' + String(resp.body || '').slice(0, 200));
             let hit = 0;
             if (parsed && entry.resultPath) hit = extractGenPath(parsed, entry.resultPath).length;
             statusLine.textContent = hit > 0
-                ? '测试通过：HTTP ' + resp.status + '，提取到 ' + hit + ' 个产物' + (useAsync ? '（任务型接口请再跑一次真实生成验证轮询）' : '')
-                : 'HTTP ' + resp.status + '，但产物提取路径未命中' + (useAsync ? '（任务型接口提交成功，轮询段请用真实生成验证）' : '——请检查 resultPath');
+                ? '测试通过：HTTP ' + (resp && resp.status) + '，提取到 ' + hit + ' 个产物' + (useAsync ? '（任务型接口请再跑一次真实生成验证轮询）' : '')
+                : 'HTTP ' + (resp && resp.status) + '，但产物提取路径未命中' + (useAsync ? '（任务型接口提交成功，轮询段请用真实生成验证）' : '——请检查 resultPath');
         } catch (e) {
             statusLine.textContent = '测试失败：' + String((e as Error | null)?.message || e);
         } finally {

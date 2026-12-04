@@ -5,7 +5,9 @@
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
 import {newId} from '../../core/id.ts';
 import {AI_CHAT_INPUT_LIMIT} from '../core/ai-constants.ts';
+import type {AIFlash, AIPathFn} from '../core/ai-contract-types.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {SessionLike} from '../session/ai-session-normalize.ts';
 
 // 信箱深度（pending 条数）上限：满则拒收回执——会话投递可丢，结算 / 提问只合并不丢弃（§4.12.4）。
 export const NOTICE_DEPTH_MAX = 10;
@@ -146,35 +148,46 @@ export function formatBgDuration(ms: any) {
 }
 
 /**
- * createAIAgentNotices 的依赖。
- *
- * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * createAIAgentNotices 的依赖（S2 契约收口：any → 具体形状）。
  */
 export type AIAgentNoticesDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    canAutoStartTurn: (...args: any[]) => any;
-    compactOf: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getPendingEdit: (...args: any[]) => any;
-    getSessions: (...args: any[]) => any;
-    inboxWaiters: any;
-    isOpen: (...args: any[]) => any;
-    logFrontend: (...args: any[]) => any;
-    notifyDesktop: (...args: any[]) => any;
-    onChanged: (...args: any[]) => any;
-    onOverBudget: (...args: any[]) => any;
-    persistSessions: (...args: any[]) => any;
+    /** 后台自动起轮的唯一门禁（流 / 压缩 / 起轮占位同源）；拒绝时带 reason。 */
+    canAutoStartTurn: (sessionId: string) => {ok: boolean; reason?: string};
+    /** 压缩在飞标记（只做真值判定，不读载荷）。 */
+    compactOf: (sessionId: string) => unknown;
+    /** 面板当前会话（无会话时为 null）。 */
+    currentSession: () => SessionLike | null;
+    /** 用户可见提示：第二参 true 表示错误态（红色）。 */
+    flash: AIFlash;
+    /** 消息原地编辑态（宿主 `let`，getter 读活值；无编辑时为 null）。 */
+    getPendingEdit: () => {index?: number | null} | null;
+    /** 全部会话（会话间投递的选址列表）。 */
+    getSessions: () => SessionLike[];
+    /** 收件箱等待原语（通知入队即唤醒挂在该代理上的 wait_agent；真源 chat/ai-inbox-wait.ts）。 */
+    inboxWaiters: {notify?: (sessionId: unknown, reason: string) => void} | null;
+    isOpen: () => boolean;
+    /** 诊断日志（可缺省）：只在投递状态变化时留痕。 */
+    logFrontend: (level: string, message: string) => void;
+    /** 桌面通知（投递失败的用户兜底）。 */
+    notifyDesktop: (payload: {kind: string; title: string; body: string; sessionId?: string}) => void;
+    /** 信箱增减回调（头部「信箱」胶囊角标刷新）。 */
+    onChanged: () => void;
+    /** 上下文超阈时触发一次自动压缩；返回是否已成功起压缩。 */
+    onOverBudget: (session: SessionLike) => boolean;
+    persistSessions: () => void;
     /** 工具 ctx 的键，不由宿主注入（`sendToSessions(input, ctx)` 的形参遮蔽，组合工厂 B6 标注）。 */
-    session?: any;
-    sessionById: (...args: any[]) => any;
-    setSessionUnread: (...args: any[]) => any;
-    startSessionTurn: (...args: any[]) => any;
-    streamOf: (...args: any[]) => any;
-    workspaceKeyOf: (...args: any[]) => any;
+    session?: unknown;
+    sessionById: (id: string) => SessionLike | null;
+    /** 未读标记写口（投递失败回填「未查看」圆点）。 */
+    setSessionUnread: (session: SessionLike, kind: string) => void;
+    /** 后台起轮入口：返回值经 Promise.resolve 结算（result.ok / result.reason）。 */
+    startSessionTurn: (session: SessionLike, text: string, options: Record<string, unknown>) => unknown;
+    /** 流在飞标记（只做真值判定）。 */
+    streamOf: (sessionId: string) => unknown;
+    /** 工作区归一化键（会话间投递按工作区过滤）。 */
+    workspaceKeyOf: AIPathFn<'aiWorkspaceKey'>;
 };
 
 export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
@@ -570,7 +583,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             return {ok: true, accepted: true, state: 'in_flight', reason: 'waking', woke: false};
         }
 
-        let gate = {ok: false, reason: 'gate_error'};
+        let gate: {ok: boolean; reason?: string} = {ok: false, reason: 'gate_error'};
         try { gate = canAutoStartTurn(id); } catch (e) { gate = {ok: false, reason: 'gate_error'}; }
         if (!gate || !gate.ok) {
             const reason = (gate && gate.reason) || 'busy';
