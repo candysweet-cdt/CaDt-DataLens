@@ -31,78 +31,217 @@ import {
 } from '../security/ai-permissions.ts';
 import {matchCommandRule, commandFamilySignature, commandText} from '../security/ai-command-rules.ts';
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
-import {canAutoFill} from '../core/model-catalog.ts';
+// createModelCatalogStore 只用于 `ReturnType<typeof …>` 取型（模型配置表端口的真源）；
+// 与 canAutoFill 同模块，值导入不增加任何加载成本。
+import {canAutoFill, createModelCatalogStore} from '../core/model-catalog.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {normalizeProfile} from '../config/ai-config-normalize.ts';
+import type {AIAppConfig, AIAppPrompt, AIFlash, AIPathFn, SessionLike} from '../core/ai-contract-types.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {Backend} from '../../types/backend.d.ts';
+
+// ===== 本域读到的宿主对象最小形状 =====
+//
+// 账号 / 模型条目在宿主侧仍是 `any`（normalizeProfile / normalizeModelEntry 都返回 any，
+// 还没有类型），这里**只声明本模块实际读写的字段**，不是全量形状——真源仍是那两个归一化
+// 函数，本接口会随它们漂移，所以刻意写窄：多写一个字段就等于多一份需要维护的投影。
+//
+// 为什么不用 `unknown`：这两个对象在本文件里被逐字段读写（`profile.proxy = …`、
+// `entry.thinkingBudget = …`），`unknown` 会让每处访问都要断言，类型门退化成噪音。
+// 值类型按调用点实读定，宁宽勿错——例如 `provider` 是 string 而不是
+// `'openai' | 'anthropic' | 'responses'` 枚举：宿主允许自定义 provider 串（预设账号表里
+// 就有非三选一的取值），写死枚举会造出「代码能跑、类型报错」的假错。
+
+/** 账号（profile）在本模块的读写面。 */
+interface AISettingsProfile {
+    id: string;
+    name: string;
+    provider: string;
+    baseURL: string;
+    apiKey: string;
+    temperature: number;
+    /** 'system' | 'direct' | 自定义代理 URL（宿主允许任意串，见 refreshSettingsPane 的归一） */
+    proxy: string;
+    extraHeaders: Record<string, string>;
+    models: AISettingsModelEntry[];
+}
+
+/** 模型条目（entry）在本模块的读写面。 */
+interface AISettingsModelEntry {
+    id: string;
+    model: string;
+    /** 推理强度档位 id，空串 = 不设 */
+    reasoningEffort: string;
+    /** 扩展思考（仅 Anthropic 原生） */
+    thinking: boolean;
+    /** 思考预算（token，不是毫秒/秒；clampThinkingBudget 的上下界 1024–393215） */
+    thinkingBudget: number;
+    /** 上下文窗口（token） */
+    contextWindow: number;
+    /** 最大输出窗口（token） */
+    outputWindow: number;
+    /** 每分钟请求上限，0 = 不限 */
+    rpm: number;
+    /** 模态开关（键 = input[data-modality] 的 data 值） */
+    modalities: Record<string, boolean>;
+    /** 窗口 / 能力是否仍由配置表托管（false = 用户手改过，不再自动回填） */
+    autoFilled: boolean;
+}
+
+/**
+ * 端侧分类器模块在本模块用到的三个动作（真源是 ai/local-classifier 的工厂返回值）。
+ * 只列调用点用到的，其余成员不声明——本文件不 import 那个模块。
+ */
+interface AILocalClassifierHandle {
+    /** 丢弃个性化修正，回到出厂权重（学习样本保留）。 */
+    resetToFactory: () => Promise<unknown>;
+    /** 清空学习数据（样本 + 修正），不可撤销。 */
+    clearLearningData: () => Promise<unknown>;
+    /** 导出数据到用户选定位置，返回目标路径（取消时为 null/空）。 */
+    exportData: () => Promise<string | null>;
+}
+
+/** 模型配置表 store 的推导类型（成员逐个取，不手抄）。 */
+type AIModelCatalogStore = ReturnType<typeof createModelCatalogStore>;
+
+/**
+ * 模型配置表在本模块的调用面。
+ *
+ * 为什么不直接写 `ReturnType<typeof createModelCatalogStore>`：store 的 `fill` / `sync`
+ * 形参是**必填**（`(entry, modelId)` / `(options)`），而底层 `fillEntryFromCatalog` 的
+ * modelId 与 `sync` 的 options 都是可选语义，宿主也确实是 `fill(entry)` / `sync()` 这样调
+ * 的。那两处签名在 core/（不属本片范围），所以这里只对这两个成员按实际调用面放宽，
+ * 其余成员仍用 `AIModelCatalogStore['xxx']` 直接取型，避免手抄漂移。
+ */
+interface AISettingsModelCatalogPort {
+    status: AIModelCatalogStore['status'];
+    defaultUrl: AIModelCatalogStore['defaultUrl'];
+    support: AIModelCatalogStore['support'];
+    match: AIModelCatalogStore['match'];
+    /** 按配置表回填条目（modelId 省略 = 用 entry.model）。 */
+    fill: (entry: unknown, modelId?: unknown) => {changed: boolean};
+    /** 同步远端表；`{silent: true}` 时失败不抛、返回 `{ok: false, error}`。 */
+    sync: (options?: {silent?: boolean}) => Promise<{ok: boolean; version?: string; count?: number; error?: string; skipped?: boolean}>;
+}
 
 // ===== 设置对话框构建 =====
 /**
  * createAISettingsDialog 的依赖。
  *
  * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。本轮（S1）把「路径 / 配置 /
+ * 账号模型 / 会话集合」这一组收窄到真类型，弹窗与渲染回调那组见下一批。
+ *
+ * 横切概念（backend / el / flash / getConfig / 路径函数）一律套 core/ai-contract-types.ts
+ * 的统一出口，不在本文件重写。
  */
 export type AISettingsDialogDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    activeProfile: (...args: any[]) => any;
-    aiNormalizePath: any;
-    aiPathKey: any;
-    aiProjectRoot: any;
-    aiWorkspaceKey: any;
-    appControlOn: (...args: any[]) => any;
+    // ---- 路径（扁平注入：本模块每个只要 1–2 个，不整块传 AIPathHelpers）----
+    /** 归一化分隔符 / 去尾斜杠（session/ai-session-scope.ts 的 normalizePath） */
+    aiNormalizePath: AIPathFn<'aiNormalizePath'>;
+    /** 路径去尾斜杠 + 转小写，作 Map 键 */
+    aiPathKey: AIPathFn<'aiPathKey'>;
+    /** 当前生效的会话根；无根 / 多工作区时 '' */
+    aiProjectRoot: AIPathFn<'aiProjectRoot'>;
+    /** 工作区键（Go 侧分桶哈希与会话归属判定用，空值行为与 aiPathKey 不同） */
+    aiWorkspaceKey: AIPathFn<'aiWorkspaceKey'>;
+    // ---- 后端与配置读写 ----
+    /** Wails 绑定面（自动生成，464 方法）：本模块用 AITestConnection / AIListModels / AIAppDir 等。 */
+    backend: Backend;
+    /**
+     * 全量 AI 配置（**不是** `AIConfig` 最小面）：本模块读写 20+ 个顶层键
+     * （autoTitle / askTimeout / subAgentModelChoices / prompts …），必须用无索引签名的
+     * `AIAppConfig` 才能让 `getConfig().autoTitel` 这类拼写错误当场报错。
+     */
+    getConfig: () => AIAppConfig;
+    /** 落盘 AI 配置（config 对象是原地改的，本函数只负责写）。 */
+    saveAIConfig: () => void;
+    /** 落盘界面设置（非 AI 配置：字体 / 显示方式 / 注入开关都在 settings 对象里）。 */
+    saveSettings: () => void;
+    /** 读文本文件（allowLarge 仅供结构化摘要类调用放开 10 MB 闸，本模块不传）。 */
+    readTextFile: (path: string, maxChars?: number | null) => Promise<{text: string; data: unknown}>;
+    /**
+     * 记忆目录解析：**不会 reject 出「没有目录」**——无会话根时返回 `{dir: '', mode: 'none'}`，
+     * 只有定位应用数据目录失败才 throw。调用方（refreshMemoryPath）两种都要处理。
+     */
+    resolveMemoryDir: (sessionOverride?: unknown) => Promise<{dir: string; mode: string; project: string}>;
+    /** 对话日志根目录（应用数据目录下 ai-logs）；定位失败会 reject。 */
+    getAILogRoot: () => Promise<string>;
+    /** 打开日志目录（内部已 catch 并 flash，不向调用方抛）。 */
+    openAILogDir: () => Promise<void>;
+    // ---- 会话集合（读 / 替换 / 落盘）----
+    /** 当前会话列表（按工作区分组的展示顺序）。 */
+    getSessions: () => SessionLike[];
+    /** 整表替换（清空全部会话时用；内部走 replaceSessionList）。 */
+    setSessions: (sessions: SessionLike[]) => void;
+    /** 落盘会话（内存模式 / 磁盘模式各自处理）。 */
+    persistSessions: () => void;
+    /** 会话是否落磁盘（false = 纯内存，清空时不必走 sessionStore）。 */
+    sessionUseDisk: () => boolean;
+    // ---- 账号 / 模型 / 提示词 ----
+    /** 当前激活账号（无账号时 null）。 */
+    activeProfile: () => AISettingsProfile | null;
+    /** 窗口默认账号（新建会话的回落）。 */
+    defaultProfile: () => AISettingsProfile | null;
+    /** 窗口默认模型条目（默认账号下的激活条目）。 */
+    defaultModelEntry: () => AISettingsModelEntry | null;
+    /** 组装请求配置（连接字段取账号、模型字段取条目）；返回值直接给 backend 的 AI* 方法。 */
+    configForProfile: (profile: AISettingsProfile | null, entry?: AISettingsModelEntry | null, session?: unknown) => unknown;
+    /** 切到指定账号（id 为空 = 回落默认）。 */
+    switchProfile: (id: string) => unknown;
+    /** 「获取列表」后的多选弹层：profile 用于回写，list 是模型 id 串数组。 */
+    showModelListPicker: (profile: AISettingsProfile | null, list: string[]) => void;
+    /** 账号用量查询（anchor 是用于定位卡片的 DOM 锚点）。 */
+    queryUsageForAccount: (profile: unknown, anchor?: unknown) => Promise<unknown>;
+    /** 提示词模板按 id 查（找不到返回 null）。 */
+    promptById: (id: string) => AIAppPrompt | null;
+    /** 模型配置表（内置 + 远端合并）：support / match / fill / status / sync / defaultUrl。 */
+    modelCatalog: AISettingsModelCatalogPort;
+    /** 技能扫描缓存槽（设置页拿它 `.at = 0` 就地失效）。 */
+    getSkillsCache: () => {at: number; list?: unknown};
+    /** 丢掉所有会话根的技能缓存（app_control 开关影响全桶）。 */
+    invalidateSkillsCache: () => void;
+    /** 权限审计记录（只读快照）。 */
+    getPermissionAudit: () => unknown[];
+    /** 插件注册的命令分类器列表。 */
+    getPluginCommandClassifiers: () => unknown[];
+    /** 插件加载错误（状态行区分「未安装」与「加载失败」）。 */
+    getPluginLoadErrors: () => unknown[];
+    /** 端侧命令分类器模块（未启用时 null）。 */
+    localClassifier: () => AILocalClassifierHandle | null;
+    /** app_control 是否开启（配置派生，不直接读 config 是为了与内核同口径）。 */
+    appControlOn: () => boolean;
     applyPanelSettings: (...args: any[]) => any;
     applyTodosCollapseDefault: (...args: any[]) => any;
     askConfirm: (...args: any[]) => any;
-    backend: any;
     clearMessageQueue: (...args: any[]) => any;
     closeAIDialog: (...args: any[]) => any;
     compactOf: any;
-    configForProfile: (...args: any[]) => any;
     confirmDesktopControl: (...args: any[]) => any;
     confirmFullPermission: (...args: any[]) => any;
     createSessionData: any;
     currentSession: (...args: any[]) => any;
-    defaultModelEntry: any;
-    defaultProfile: any;
     desktopInstalled: (...args: any[]) => any;
     dialogButton: any;
     el: any;
     emptyState: any;
     enhanceSelect: (...args: any[]) => any;
     flash: (...args: any[]) => any;
-    getAILogRoot: (...args: any[]) => any;
-    getConfig: (...args: any[]) => any;
-    getPermissionAudit: (...args: any[]) => any;
-    getPluginCommandClassifiers: (...args: any[]) => any;
-    getPluginLoadErrors: (...args: any[]) => any;
-    getSessions: (...args: any[]) => any;
-    getSkillsCache: (...args: any[]) => any;
-    invalidateSkillsCache: (...args: any[]) => any;
     isOpen: (...args: any[]) => any;
-    localClassifier: (...args: any[]) => any;
     makeSessionWithRoot: (...args: any[]) => any;
-    modelCatalog: any;
     newSession: any;
     onUsageQuotaUpdated: (...args: any[]) => any;
     open: any;
     openAIDialog: (...args: any[]) => any;
-    openAILogDir: (...args: any[]) => any;
     openScheduleEditor: (...args: any[]) => any;
     openSettings: (...args: any[]) => any;
     opt: any;
     panel: HTMLElement;
-    persistSessions: (...args: any[]) => any;
-    promptById: (...args: any[]) => any;
-    queryUsageForAccount: any;
     queueLogSave: (...args: any[]) => any;
-    readTextFile: (...args: any[]) => any;
-    resolveMemoryDir: (...args: any[]) => any;
-    saveAIConfig: (...args: any[]) => any;
-    saveSettings: (...args: any[]) => any;
     sendAppMessage: (...args: any[]) => any;
     sessionActivity: any;
     /** 会话磁盘存储（E 类兄弟域收成窄端口）：设置页只用到「清空全部 / 改写单个」。 */
@@ -115,18 +254,14 @@ export type AISettingsDialogDeps = {
         rewriteSession: (session: any) => Promise<any>;
     };
     sessionTitleById: any;
-    sessionUseDisk: (...args: any[]) => any;
     setAIChatFont: (...args: any[]) => any;
     setMemoryFallbackNotified: (...args: any[]) => any;
     setMode: (...args: any[]) => any;
-    setSessions: (...args: any[]) => any;
     settings: any;
     showMemoryDialog: (...args: any[]) => any;
-    showModelListPicker: (...args: any[]) => any;
     showNameDialog: (...args: any[]) => any;
     showSkillsDialog: (...args: any[]) => any;
     streamOf: any;
-    switchProfile: any;
     switchSession: any;
     /** 账号用量（E 类兄弟域收成窄端口）：取值是函数调用，返回值上只读 peek。 */
     usageQuota: () => {
@@ -447,7 +582,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 共用同一份条目，只是首项是「（不使用）」。refreshChatSettings 打开设置时就会跑，
     // 用签名比对避免重建下拉打断交互。
     function renderSubAgentModelOptions() {
-        const profiles = getConfig().profiles || [];
+        // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any，元素形状待收紧），
+        // 本模块把它当账号表用，故就地断言到本域声明的读写面；真源仍是 normalizeProfile。
+        const profiles = (getConfig().profiles || []) as AISettingsProfile[];
         const signature = profiles.map((account: any) =>
             account.id + ':' + (account.models || []).map((entry: any) =>
                 entry.id + ':' + (modelRefLabel(account, entry) || '')).join(',')).join('|');
@@ -583,10 +720,11 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         });
     }
 
-    function updateProfileField(field: any, value: any) {
+    function updateProfileField(field: keyof AISettingsProfile, value: any) {
         const profile = activeProfile();
         if (!profile) return;
-        profile[field] = value;
+        // 键由调用点以字面量传入（keyof 收口拼写错误）；联合键的写入类型是 never，故断言一次。
+        (profile as unknown as Record<string, unknown>)[field] = value;
         saveAIConfig();
         if (field === 'name' || field === 'provider') ctx.ui.renderProfileSelect();
         if (field === 'provider') refreshThinkingVisibility();
@@ -1028,10 +1166,12 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             }
             apply();
         });
-        const bindNotifyToggle = (node: any, key: any, label: any) => {
+        const bindNotifyToggle = (node: any, key: keyof AIAppConfig, label: any) => {
             if (!node) return;
             node.addEventListener('change', () => {
-                getConfig()[key] = !!node.checked;
+                // 键名由 7 个调用点以字面量传入（keyof 收口拼写错误）；写入处仍需一次索引断言
+                // ——联合键的写入类型 TS 推不出来。
+                (getConfig() as unknown as Record<string, unknown>)[key] = !!node.checked;
                 saveAIConfig();
                 setSettingsStatus(label + (node.checked ? '：已开启' : '：已关闭'), 'ok');
             });
@@ -1511,7 +1651,13 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     //    → io（要 renderModelList/refreshPromptSettings/aiAddUnique）→ perm（无外部依赖，自注册插件广播监听）
     // 额度查询配置弹窗在 model 之前建：卡片入口按钮要它的 openUsageConfigDialog；
     // 查询管线（testUsageConfig / sweep）在 ai-panel 构造，经 ctx.usageQuota 惰性触达。
-    const usageMod = createAIUsageConfigDialog(ctx, {
+    //
+    // 断言说明：usage / personalization 两个兄弟模块的 deps 把 getConfig 声明成各自的最小面
+    // （UsageConfig 的 profiles 是 UsageProfile[]、AIConfig 带索引签名），而 AIAppConfig 是
+    // interface（profiles 是 unknown[]、无索引签名），结构上赋不过去。这两处此前也没有任何
+    // 检查（ctx 字段全是 any），断言不降低实际安全性；要真正对齐得改那两个模块的 deps
+    // （不属本片范围），留给后续批次。
+    const usageMod = createAIUsageConfigDialog(ctx as unknown as Parameters<typeof createAIUsageConfigDialog>[0], {
         refreshSettingsPane,
         renderModelList: () => modelMod.renderModelList(),
         onUsageQuotaUpdated: ctx.onUsageQuotaUpdated,
@@ -1561,7 +1707,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const permMod = createAIPermissionSettings(ctx as any, {});
     // 个性化（称呼 / 名字 / 风格 / 人设 / 长期指令）：自管 DOM 与绑定，
     // 首次 render 时幂等 bind，之后由 refreshSettingsPane / 导航点击驱动
-    const personaMod = createAIPersonalizationSettings(ctx, {setSettingsStatus});
+    const personaMod = createAIPersonalizationSettings(ctx as unknown as Parameters<typeof createAIPersonalizationSettings>[0], {setSettingsStatus});
     refreshPersonaPane = personaMod.refreshPersonalizationPane;
 
     return {

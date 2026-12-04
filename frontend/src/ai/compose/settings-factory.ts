@@ -130,7 +130,8 @@ export type SettingsPorts = {
     /** 路径与日志目录能力。 */
     paths: {
         openPath: (...args: any[]) => void;
-        aiPathKey: (path: string) => string;
+        /** 路径去尾斜杠 + 转小写作 Map 键（参数一律 unknown：调用点可能传会话字段 / IPC 值） */
+        aiPathKey: (path: unknown) => string;
         aiProjectRoot: (sessionOverride?: any) => string;
         resolveMemoryDir: (sessionOverride?: any) => any;
         getAIAppDir: () => string;
