@@ -32,14 +32,52 @@ import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
 
-/** 宿主流的形状：本文件只读 sessionId / profileCfg，`stopGeneration` 会写 stopped。 */
+/** 宿主流的形状：本文件读 sessionId / profileCfg / renderTimer / assistant / toolCalls，写 stopped。 */
 type TurnStreamRef = {
     /** 这条流属于哪个会话（停止时按它清各域在飞的副作用）。 */
     sessionId: string;
     /** 已停止标记（stopGeneration 写，收尾读）。 */
     stopped?: boolean;
+    /** 流式渲染的帧句柄（0 = 没排队）。 */
+    renderTimer?: number;
+    /** 本轮正在写的 assistant 消息（渲染定位与就地更新用）。 */
+    assistant?: unknown;
+    /** 工具调用占位（key = toolCalls 序号，渲染占位行用）。 */
+    toolCalls: Map<string, {name?: string; arguments?: unknown}>;
+    /** 本轮 id（思考循环守卫的接管 key 用它）。 */
+    roundId?: string;
+    /** 思考循环守卫的静默截止时刻（守卫自己往流上挂）。 */
+    loopGuardDisarmedUntil?: number;
     /** 本轮实际生效的模型（提示行显示「生成中 · 模型名」）。 */
     profileCfg?: {model?: string} | null;
+};
+
+/**
+ * 会话在运行期被宿主挂上的下划线字段（**不进** `normalizeSession` 的读盘形状）。
+ *
+ * 目前只有编排执行票据：`session/ai-orchestration-sessions.ts` 写入，ai-panel 的
+ * `bridgeOrchestrationTokenOf` 读出。`sessionById` 的返回值会在面板里一路带下去，
+ * 不在这里声明就会让那道「未定义标识符」门把 `session._orchestrationToken` 报成疑似拼错。
+ */
+type TurnSessionRuntimeFields = {_orchestrationToken?: string};
+
+/** 对外给出的会话形状：读盘形状 + 运行期挂上的下划线字段。 */
+type TurnSessionRef = SessionLike & TurnSessionRuntimeFields;
+
+/** 新建的 assistant 消息（渲染链按这些字段读；形状随起轮内核写入）。 */
+type TurnAssistantMessage = {
+    role: string;
+    content: string;
+    reasoning: string;
+    thinkingSignature: string;
+    model: string;
+    modelAccount: string;
+    ts: number;
+    status: string;
+    usage: unknown;
+    statusCode: number;
+    error: string;
+    toolCalls: unknown[];
 };
 
 /** 系统接管宿主的一个引用（`core/ai-system-takeover.ts` 的返回值，只取本文件用到的三个口）。 */
@@ -197,41 +235,49 @@ export type TurnPorts = {
     };
 };
 
+/**
+ * turn 域的返回面（who：ai-panel 经薄转发调用的 34 个入口）。
+ *
+ * 与 `TurnPorts` 同口径：会话/流用 `SessionLike` / `TurnStreamRef`，宿主任意对象用
+ * `unknown`。这里**不是** deps 契约（守卫不管它），但返回面同样是「拼错了运行时才炸」的
+ * 地方，所以一并收窄。`newAssistantMessage` 的产物给渲染链读，故用 `TurnAssistantMessage`。
+ */
 export type TurnDomain = {
-    streamOf: (sessionId: any) => any;
-    compactOf: (sessionId: any) => any;
-    sessionById: (id: any) => any;
+    streamOf: (sessionId?: string) => TurnStreamRef | null;
+    compactOf: (sessionId?: string) => unknown;
+    sessionById: (id?: string) => TurnSessionRef | null;
     syncSendStopButtons: (busy: boolean) => void;
     syncCtxCompactButton: () => void;
     syncModeTogglesRunning: () => void;
     setStreamingUI: () => void;
-    setCtxGate: (next: any) => void;
-    syncArchivedBanner: (archived: any) => void;
+    /** 回写上下文门禁两档（percent 供展示）。 */
+    setCtxGate: (next: {blocked?: unknown; compactBlocked?: unknown; percent?: unknown} | null) => void;
+    syncArchivedBanner: (archived: boolean) => void;
     updateSendState: () => void;
-    scheduleStreamRender: (target?: any) => void;
-    newAssistantMessage: (profile: any, entry?: any) => any;
-    appendToolCard: (session: any, toolMessage: any) => void;
-    refreshToolWrap: (session: any, toolMessage: any) => void;
-    sendAppMessage: (options: any) => Promise<boolean>;
+    scheduleStreamRender: (target?: TurnStreamRef) => void;
+    newAssistantMessage: (profile: {name?: string} | null, entry?: {model?: string} | null) => TurnAssistantMessage;
+    appendToolCard: (session: SessionLike, toolMessage: unknown) => void;
+    refreshToolWrap: (session: SessionLike, toolMessage: unknown) => void;
+    sendAppMessage: (options: unknown) => Promise<boolean>;
     beginStartingTurn: (sessionId: string) => number;
     endStartingTurn: (sessionId: string, token: number) => void;
     cancelStartingTurn: (sessionId: string) => number;
-    canAutoStartTurn: (sessionId: any) => {ok: boolean; reason: string};
-    startSessionTurn: (session: any, text: string, options?: any) => Promise<any>;
+    canAutoStartTurn: (sessionId?: string) => {ok: boolean; reason: string};
+    startSessionTurn: (session: SessionLike, text: string, options?: unknown) => Promise<unknown>;
     clearPendingEdit: () => void;
-    submitText: (text: any, truncateAt?: any, extra?: any) => Promise<boolean>;
-    patchAssistantCard: (session: any, assistant: any, streaming: any) => void;
+    submitText: (text: string, truncateAt?: number | null, extra?: unknown) => Promise<boolean>;
+    patchAssistantCard: (session: SessionLike, assistant: unknown, streaming: boolean) => void;
     isPlanApprovalDismissed: (key: string) => boolean;
     dismissPlanApproval: (key: string) => void;
     clearCompactLoopCounts: (sessionId: string) => void;
-    requestLoopGuardTakeover: (s: any, assistant: any, stats: any, onScreen: any) => void;
-    applyLoopGuardOutcome: (s: any, assistant: any, outcome: any) => void;
-    cancelLoopGuardPrompt: (s: any, reason: any) => void;
-    handleThinkLoopGuard: (s: any, delta: string, onScreen: any) => void;
-    settleInterruptedTool: (session: any, toolMessage: any) => void;
+    requestLoopGuardTakeover: (stream: TurnStreamRef, assistant: unknown, stats: unknown, onScreen: boolean) => void;
+    applyLoopGuardOutcome: (stream: TurnStreamRef, assistant: unknown, outcome: unknown) => void;
+    cancelLoopGuardPrompt: (stream: TurnStreamRef, reason: unknown) => void;
+    handleThinkLoopGuard: (stream: TurnStreamRef, delta: string, onScreen: boolean) => void;
+    settleInterruptedTool: (session: SessionLike, toolMessage: unknown) => void;
     stopRunningToolMessages: (sessionId: string, reason?: string) => void;
-    stopGeneration: (target?: any, byUser?: boolean, options?: any) => void;
-    retryLast: (sessionOverride?: any) => void;
+    stopGeneration: (target?: TurnStreamRef | null, byUser?: boolean, options?: unknown) => void;
+    retryLast: (sessionOverride?: TurnSessionRef | null) => void;
 };
 
 export function createTurnDomain(ports: TurnPorts): TurnDomain {
