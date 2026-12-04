@@ -30,7 +30,14 @@ export type AITranscriptViewDeps = {
     /** 首次读盘未完成：任何来源的重绘都压成加载态。 */
     sessionsPending: () => boolean;
     renderSessionsLoading: () => void;
-    streamOf: (id: string) => any;
+    streamOf: (id: string) => {
+        startedAt?: number;
+        roundId?: string;
+        /** 限流提示（属当前轮时才会重画）。 */
+        retryNote?: {roundId?: string} | null;
+        /** 排队提示（同上）。 */
+        queueNote?: {roundId?: string} | null;
+    } | null;
     /** 面板外壳单例刷新（外部宿主渲染时一律跳过）。 */
     closeTurnUsagePop: () => void;
     syncStreamView: () => void;
@@ -46,23 +53,23 @@ export type AITranscriptViewDeps = {
     /** 消息内容渲染（这些是「画什么」，本模块只管「画到哪」）。 */
     renderLoadFailureCard: (session: SessionLike) => HostLike;
     emptyState: (kind: string) => HostLike;
-    profileOf: (session: SessionLike) => any;
+    profileOf: (session: SessionLike) => unknown;
     renderWindowState: (session: SessionLike) => {start: number};
     renderArchivedSummaryCard: (session: SessionLike) => void;
     renderLoadEarlier: (start: number) => void;
-    groupTurns: (session: SessionLike, start: number) => any[];
-    renderTurn: (group: any, session: SessionLike, isLast: boolean) => void;
+    groupTurns: (session: SessionLike, start: number) => unknown[];
+    renderTurn: (group: unknown, session: SessionLike, isLast: boolean) => void;
     appendInterruptedTurnNotice: (host: HostLike, session: SessionLike) => void;
-    paintRetryNote: (bar: HostLike, note: any) => void;
-    paintQueueNote: (bar: HostLike, note: any) => void;
+    paintRetryNote: (bar: HostLike, note: {roundId?: string} | null) => void;
+    paintQueueNote: (bar: HostLike, note: {roundId?: string} | null) => void;
     /** 滚动与编辑态（外壳才有意义）。 */
     stickBottomOn: () => boolean;
     setStickBottom: (value: boolean) => void;
     scrollToBottom: (smooth: boolean) => void;
-    inlineEditOf: () => any;
-    setInlineEdit: (edit: any) => void;
-    snapshotInlineEdit: (edit: any) => any;
-    restoreInlineEdit: (snap: any) => void;
+    inlineEditOf: () => unknown;
+    setInlineEdit: (edit: unknown) => void;
+    snapshotInlineEdit: (edit: unknown) => unknown;
+    restoreInlineEdit: (snap: unknown) => void;
     /** 懒加载会话的补水（渲染期顺手触发，完成回调自己重绘）。 */
     ensureSessionLoaded: (session: SessionLike) => Promise<boolean>;
     touchHydrated: (id: string) => void;
