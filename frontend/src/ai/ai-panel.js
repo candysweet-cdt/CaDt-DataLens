@@ -50,6 +50,7 @@ import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.t
 import {compactRun} from './session/ai-compact-run.ts';
 import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compactPreparationAborts, nextSwitchSeq} from './session/ai-session-inflight.ts';
 import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
+import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
@@ -1652,158 +1653,67 @@ export function createAIPanel(options) {
         return sessionList();
     }
 
-    // 启动补正文的范围：当前会话 + 最近若干条（正好覆盖列表首页，再多也没有意义）。
-    // 与 dsh 一致：列表永不打开冷日志，只有「要用」的才读正文。
-    const AI_STARTUP_HYDRATE = 12;
-
-    async function hydrateStartupSessions() {
-        const targets = startupHydrateTargets();
-        if (!targets.length) return;
-        try {
-            // store 内部 6 路并发；单条失败只会打 _loadError，不影响其余会话
-            await sessionStore.hydrateSessions(targets);
-        } catch (e) {
-            return;
-        }
-        renderSessionList();
-        if (isOpen()) {
-            setStickBottom(true);
-            renderMessages(true);
-            updateComposerState();
-            refreshSystemPromptEstimate(true);
-        }
-        // 补完才算「真知道」哪些会话是空的：启动时的去重跳过占位，这里补一次
-        dedupeVirginSessions();
-        // 子代理跨进程续跑（S6）：把上次没跑完的子代理重建成「可续」记录。只重建不启动——
-        // 自动起轮会在用户不知情时消耗 token，也可能重复上次未完成的写操作。
-        for (const session of targets) {
-            if (!session) continue;
-            try { subagentsMod.restoreAgentRuns(session); } catch (e) {}
-        }
-        // 上次进程在生成/工具执行中被杀过：正文补上后尽早把收尾状态写回（等价 dsh 的 recovery closer）
-        for (const session of targets) {
-            // 对象身份守卫：dedupeVirginSessions 可能刚把它从内存表剔除（空会话去重只剔内存、
-            // 不删磁盘）。对已淘汰对象整份重写会让它下次读盘又复活。
-            if (session && session._needsRewrite && sessionList().includes(session)) sessionStore.persistSession(session);
-        }
-        const failed = targets.filter((session) => session._loadError);
-        if (failed.length) {
-            const detail = String(failed[0]._loadError || '未知错误');
-            // 点名会话（列表上同批会有「超限」胶囊可对号）：最多列 3 个，多了给省略提示。live 主导（真空角落）的失败也照常通知
-            // ——这是用户得知「有个 270 MB 会话」的唯一主动信号；胶囊与拒载卡片是被动出口，两者并存。
-            const names = failed.slice(0, 3).map((session) => session.title || session.id).join('、');
-            const namesSuffix = '（共 ' + failed.length + ' 个会话' +
-                (names ? '：' + names + (failed.length > 3 ? ' 等' : '') : '') + '）';
-            if (typeof flash === 'function') flash('部分会话读取失败：' + detail + namesSuffix, true);
-            // A 级：会话正文读取失败可能丢历史，需用户回来处理。
-            notifyFailure('部分会话读取失败', detail + namesSuffix, {key: 'session-load', kind: 'error'});
-        }
-        // 启动补水的 12 个会话里超过上限的部分立刻回落（其余等首次切换 / 重读时再收）
-        touchHydrated(activeSessionId());
-        scheduleEvict();
+    // ---------- 会话补水与 LRU 淘汰（B28）----------
+    // 补水任务、访问表、淘汰与列表刷新两处定时器都归 session/ai-session-hydration-controller.ts；
+    // 宿主只给活的保护来源（遍历口）与视图出口，不再持有访问表与两处定时器。
+    const hydration = createAISessionHydration({
+        store: {
+            hydrateSessions: (targets) => sessionStore.hydrateSessions(targets),
+            hydrateSession: (session) => sessionStore.hydrateSession(session),
+            canStub: (session) => sessionStore.canStub(session),
+            stubSession: (session) => sessionStore.stubSession(session),
+            persist: (session) => sessionStore.persistSession(session),
+        },
+        useDisk: () => sessionUseDisk(),
+        sessions: {
+            list: () => sessionList(),
+            activeId: () => activeSessionId(),
+            current: () => currentSession(),
+            isOpen: () => isOpen(),
+        },
+        protect: {
+            current: () => { const viewing = currentSession(); return viewing ? viewing.id : ''; },
+            forEachStream: (cb) => { for (const id of streams.keys()) cb(id); },
+            forEachStartingTurn: (cb) => { for (const id of startingTurns) cb(id); },
+            forEachCompacting: (cb) => {
+                const preparing = compactPreparationSessionId();
+                if (preparing) cb(preparing);
+                for (const id of compactPreparationAborts().keys()) cb(id);
+            },
+            forEachReloading: (cb) => forEachSessionReloading(cb),
+            forEachSideChat: (cb) => { for (const id of sideChatHosts.keys()) cb(id); },
+            forEachApproval: (cb) => { for (const entry of pendingRegistry.values()) cb(entry); },
+            forEachPendingRequest: (cb) => pendingRequests.forEachSessionOf(cb),
+            forEachPendingAsk: (cb) => askFacade.forEachPendingSession(cb),
+            bgJobSessionIds: () => subagentsMod.bgJobSessionIds(),
+            runningSubAgentCount: (id) => subagentsMod.runningBackgroundCountOf(id),
+        },
+        ui: {
+            renderList: () => renderSessionList(),
+            renderMessages: (keepScroll) => renderMessages(keepScroll),
+            updateComposer: () => updateComposerState(),
+            stickBottom: (value) => setStickBottom(value),
+            refreshPromptEstimate: (force) => refreshSystemPromptEstimate(force),
+        },
+        notify: {
+            flash: (message, isError) => flash(message, isError),
+            failure: (title, detail, opts) => notifyFailure(title, detail, opts),
+        },
+        dedupeVirgins: () => dedupeVirginSessions(),
+        notifySideChats: (sessionId) => notifySideChatHosts(sessionId),
+        restoreAgentRuns: (session) => subagentsMod.restoreAgentRuns(session),
+    });
+    function hydrateStartupSessions() {
+        return hydration.hydrateStartup();
     }
-
-    // 按需补正文（用户点开 / 要发消息 / 桥切会话时）：同一个会话并发只读一次。
-    const hydrateJobs = new Map();
-
     function ensureSessionLoaded(session) {
-        if (!session || !session._stub) return Promise.resolve(true);
-        const running = hydrateJobs.get(session.id);
-        if (running) return running;
-        const job = Promise.resolve()
-            .then(() => sessionStore.hydrateSession(session))
-            .then((ok) => {
-                // 对象身份守卫：磁盘重读（applyLoadedSessions）会整体替换 sessions 数组， 手头这个对象可能已被淘汰。
-                // 它代表的是**更早**的磁盘快照，_needsRewrite 补写会把别人其后写入的内容回滚——对象不在内存表时只补内存、绝不写盘。
-                if (ok && session._needsRewrite && sessionList().includes(session)) {
-                    sessionStore.persistSession(session);
-                }
-                return ok;
-            })
-            .catch(() => false)
-            .then((ok) => {
-                hydrateJobs.delete(session.id);
-                scheduleSessionListRefresh();
-                if (ok) {
-                    // 支线对话标签页共用同一套渲染：它们的 DOM 还停在「正在载入对话…」，正文补上后必须叫它们重画（面板自己的重绘是
-                    // 下一行，两边互不重复——notifySideChatHosts 只遍历支线宿主，面板不登记在表里）。
-                    notifySideChatHosts(session.id);
-                    // 子代理运行态快照的恢复不只在启动 hydrate 窗口（2026-11-28 实机验证 P6）： 懒加载会话（点开才补正文）此前永远不重建可续记录。
-                    // restoreAgentRuns 幂等 （已登记的 id 跳过），重复调用安全。
-                    try { subagentsMod.restoreAgentRuns(session); } catch (e) {}
-                    if (isOpen() && currentSession() === session) {
-                        renderMessages(true);
-                        updateComposerState();
-                    }
-                    // 刚水合的会话记为「最近使用」，并在下一拍把超额的冷会话回退成占位
-                    touchHydrated(session.id);
-                    scheduleEvict();
-                }
-                return ok;
-            });
-        hydrateJobs.set(session.id, job);
-        return job;
+        return hydration.ensureLoaded(session);
     }
-
-    // 补水会改变列表上的「待审批 / 计划待批准」徽标：攒一下再画，别每条都整树重建
-    let listRefreshTimer = 0;
-    // ---------- 已水合会话的 LRU 淘汰 ----------
-    // 正文（messages / archived + 图片 base64 + _mids / _fps 索引）水合后原本永久驻留：点开过 / 被后台唤醒过 / 子代理或
-    // 编排会话跑过的会话全留在内存里，磁盘 638 MB 的数据能驻留成 3 GB JS 对象（WebView2 renderer 实测 3.13 GB）。
-    // 这里保留最近看过的若干个，其余回退成占位（store.stubSession），下次点开走既有懒加载重读——与当前行为一致。
-    // 淘汰是尽力而为的内存优化：抛错只吞掉，绝不影响切换 / 渲染主流程。
-    const AI_HYDRATED_MAX = 8;
-    // sessionId -> 最近一次「正在看 / 正在渲染」的时间戳
-    const hydratedAccess = new Map();
-    let evictTimer = 0;
-
     function touchHydrated(id) {
-        if (id) hydratedAccess.set(String(id), Date.now());
+        hydration.touch(id);
     }
-
-    // 不可淘汰的会话：只要有任何一处还拿着它的正文，回退就等于把这些视图的内容抽空。
-    function evictProtectedIds() {
-        const ids = new Set();
-        const add = (value) => { if (value) ids.add(String(value)); };
-        const viewing = currentSession();
-        if (viewing) add(viewing.id);
-        for (const id of streams.keys()) add(id);
-        for (const id of startingTurns) add(id);
-        const preparing = compactPreparationSessionId();
-        if (preparing) add(preparing);
-        for (const id of compactPreparationAborts().keys()) add(id);
-        for (const id of sessionReloading) add(id);
-        // 支线对话标签页正在显示的会话（面板外的另一份视图，正文被抽空会白屏）
-        for (const id of sideChatHosts.keys()) add(id);
-        // 待审批 / 待提问 / 待建环境变量：审批卡引用着会话里的工具消息
-        for (const entry of pendingRegistry.values()) add(entry && entry.session && entry.session.id);
-        pendingRequests.forEachSessionOf((id) => { if (id) add(id); });
-        askFacade.forEachPendingSession((id) => { if (id) add(id); });
-        // 后台终端作业归属会话（输出还要追加回它的工具消息）
-        for (const id of subagentsMod.bgJobSessionIds()) add(id);
-        // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
-        for (const session of sessionList()) {
-            if (!session || session._stub) continue;
-            try {
-                if (subagentsMod.runningBackgroundCountOf(session.id) > 0) add(session.id);
-            } catch (e) {
-                // 子代理模块尚未就绪（初始化早期）：判不出就按「不能淘汰」处理，宁可不省内存
-                add(session.id);
-            }
-        }
-        return ids;
-    }
-
-    // 攒到下一拍执行：switchSession 里 await 期间 renderTarget / 临时态已恢复，
-    // 不会把「正在切的会话」误判成冷会话。
     function scheduleEvict() {
-        if (evictTimer) return;
-        evictTimer = setTimeout(() => {
-            evictTimer = 0;
-            try {
-                evictColdSessions();
-            } catch (e) { /* 内存优化尽力而为，失败不影响主流程 */ }
-        }, 0);
+        hydration.scheduleEvict();
     }
 
     // 归档入栈：超过 AI_ARCHIVE_LIMIT 会丢弃最旧的归档，这里主动提示，避免静默。
@@ -2519,7 +2429,8 @@ export function createAIPanel(options) {
             switchListeners: (sid) => notifySessionSwitchListeners(sid),
             sideChatHosts: (sid) => notifySideChatHosts(sid),
         },
-        persist: {hydratedAccess, store: sessionStore, evictProtectedIds: () => evictProtectedIds(), refreshTimer: {get: () => listRefreshTimer, set: (v) => { listRefreshTimer = v; }}, renderList: () => renderSessionList(), sessions: () => persistSessions(), config: () => cfgWriter.save(), queueLogSave: (session) => queueLogSave(session), storageFailed: () => notifyStorageFailed(), fallback: {get: () => storageFallback}, failedAt: {get: () => storageFailAt, set: (v) => { storageFailAt = v; }}, showNote: (text, isError) => showNote(text, isError)},
+        // B28：hydratedAccess / evictProtectedIds / refreshTimer / store / renderList 都已随淘汰与刷新归 hydration 控制器
+        persist: {sessions: () => persistSessions(), config: () => cfgWriter.save(), queueLogSave: (session) => queueLogSave(session), storageFailed: () => notifyStorageFailed(), fallback: {get: () => storageFallback}, failedAt: {get: () => storageFailAt, set: (v) => { storageFailAt = v; }}, showNote: (text, isError) => showNote(text, isError)},
         isBusy: (sessionId, opts) => isSessionBusy(sessionId, opts),
         backend,
         schedule: () => scheduleMod,
@@ -2531,7 +2442,7 @@ export function createAIPanel(options) {
     const {composerDrafts, sessionNavigation: sessionNav} = sessionDomain;
     // B13：长尾函数体从 sessionDomain 解构沿用原名（下游调用点零改动）。
     const {defaultModelEntry, defaultProfile, storageMode, legacySessionsRaw, loadLegacySessions, migratedSessionIDs, markMigratedSessionIDs, cleanupLegacySessions, pickSessionToDrop, persistLegacySessions} = sessionDomain;
-    const {effectiveStorageMode, pushArchivedMessages, evictColdSessions, scheduleSessionListRefresh, notifyTurnState, attachStream, detachStream, flashTurnStartFailure, startupHydrateTargets} = sessionDomain;
+    const {effectiveStorageMode, pushArchivedMessages, notifyTurnState, attachStream, detachStream, flashTurnStartFailure} = sessionDomain;
     const renderProfileSelect = () => sessionListMod.renderProfileSelect();
     const sessionActivity = (...args) => sessionListMod.sessionActivity(...args);
     const setSessionUnread = (...args) => sessionListMod.setSessionUnread(...args);
@@ -2950,6 +2861,7 @@ export function createAIPanel(options) {
     // 收口：工具卡标中断、终态落盘、释放租约），等写队列排空后由 main.js ack 给 Go。
     async function settleForShutdown() {
         try { sessionWatch.dispose(); } catch (e) {}
+        try { hydration.dispose(); } catch (e) {}
         try { cancelOneShot(); } catch (e) {}
         // 未结算的提问先归还：工具 Promise 不能悬空，消息里也不能留「等待用户回答…」——
         // 退出后这些请求不会再有人回答，留着只会变成重启后的过期卡。

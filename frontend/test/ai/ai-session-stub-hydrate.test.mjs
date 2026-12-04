@@ -75,15 +75,19 @@ test('会话就绪判定：初值 false，legacy 直通也要画真内容', () =
     assert.match(panel, /if \(storageMode\(\) === 'legacy'\) \{[\s\S]{0,260}?refreshSessionUI\(\);/);
 });
 
-test('ensureSessionLoaded 仍是唯一的按需补水入口，且有并发去重', () => {
+test('ensureSessionLoaded 仍是唯一的按需补水入口，实现落在 hydration 控制器', () => {
+    // B28：宿主只剩转发，并发去重与对象身份守卫在 session/ai-session-hydration-controller.ts。
     const fn = sliceFunction(panel, 'function ensureSessionLoaded(session)');
-    assert.match(fn, /if \(!session \|\| !session\._stub\) return Promise\.resolve\(true\);/);
-    assert.match(fn, /const running = hydrateJobs\.get\(session\.id\);/);
-    assert.match(fn, /hydrateJobs\.set\(session\.id, job\);/);
+    assert.match(fn, /return hydration\.ensureLoaded\(session\);/,
+        '宿主必须转发到控制器——自己再实现一份就会出现第二个 hydrateJobs');
+    const hyd = readFileSync(join(SRC, 'ai', 'session', 'ai-session-hydration-controller.ts'), 'utf8');
+    assert.match(hyd, /if \(!session \|\| !session\._stub\) return Promise\.resolve\(true\);/);
+    assert.match(hyd, /hydrateJobs\.get\(String\(session\.id\)\)/);
+    assert.match(hyd, /hydrateJobs\.set\(String\(session\.id\), job\)/);
     // 补成功后：支线标签页宿主也要重画（它们共用同一套渲染，DOM 还停在占位载入态）
-    assert.match(fn, /notifySideChatHosts\(session\.id\);/);
+    assert.match(hyd, /deps\.notifySideChats\(session\.id\);/);
     // 面板自己只在这个会话仍是当前查看对象时重绘
-    assert.match(fn, /if \(isOpen\(\) && currentSession\(\) === session\) \{/);
+    assert.match(hyd, /if \(deps\.sessions\.isOpen\(\) && deps\.sessions\.current\(\) === session\) \{/);
     // 对象被磁盘重读淘汰后不再补写（旧快照重写会回滚别人刚写入的内容）
-    assert.match(fn, /sessionList\(\)\.includes\(session\)/);
+    assert.match(hyd, /deps\.sessions\.list\(\)\.includes\(session\)/);
 });

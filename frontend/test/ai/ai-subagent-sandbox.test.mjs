@@ -421,8 +421,9 @@ test('P18 续跑接线补全 + 终态记录带隔离区登记（2026-11-28 实�
     assert.ok(view.includes("resume.className = 'ai-agv-resume hidden'"), '详情视图必须有续跑按钮（默认隐藏）');
     assert.ok(view.includes('record.resumeAvailable === true'), '续跑按钮必须按 resumeAvailable 门控');
     // ② 懒加载会话也恢复可续记录（不再只限启动 hydrate 窗口）
-    const ensureFn = sliceBetween(panel, 'function ensureSessionLoaded(', 'function touchHydrated(');
-    assert.ok(ensureFn.includes('restoreAgentRuns(session)'), '懒加载 hydrate 后必须恢复可续记录（幂等）');
+    // B28：按需补水的实现搬进 session/ai-session-hydration-controller.ts，断言随实现走。
+    const hydration = readFileSync(new URL('../../src/ai/session/ai-session-hydration-controller.ts', import.meta.url), 'utf8');
+    assert.ok(hydration.includes('deps.restoreAgentRuns(session)'), '懒加载 hydrate 后必须恢复可续记录（幂等）');
     // ③ interrupted 态要有可读文案（曾落进空字符串）
     assert.ok(view.includes("interrupted: '已中断（进程重启）'"), '状态表必须包含 interrupted');
     // P1：终态记录与恢复记录都要带 worktree（否则结算后隔离区变孤儿，export/discard 够不着）

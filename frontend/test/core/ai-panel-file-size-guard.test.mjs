@@ -393,7 +393,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 瘦身归档）与目录 watch 迁进 session/ai-session-reload.ts。同时把 sessionReloading 的
 // 可写 Set 换成 in-flight 模块发的租约（beginSessionReload / isSessionReloading /
 // forEachSessionReloading），面板不再持有可 add/delete 的重读表。
-const PANEL_BASELINE_LINES = 9406;
+// 9,406 → 9,318（2026-12-04 B28）：补水任务 / LRU 访问表 / 淘汰与列表刷新定时器迁进
+// session/ai-session-hydration-controller.ts。session-factory 交还 evictColdSessions /
+// scheduleSessionListRefresh / startupHydrateTargets 三处实现，ports.persist 删掉
+// hydratedAccess / evictProtectedIds / refreshTimer 三个读写器（以及失去读者的 store / renderList）。
+const PANEL_BASELINE_LINES = 9318;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

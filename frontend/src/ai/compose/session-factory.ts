@@ -41,8 +41,6 @@ import {isTransientSession, isNoWorkspaceSession} from '../session/ai-session-sc
 import {inferSessionWorkspace} from '../panel/pure-imports.ts';
 // B13 批二：归档上限 / hydration 上限 / 失败文案等纯常量与纯函数直连。
 import {AI_ARCHIVE_LIMIT} from '../core/ai-constants.ts';
-import {pickEvictable} from '../session/ai-session-hydration.ts';
-import {sessionActivityTs} from '../session/ai-session-store.ts';
 
 export type SessionPorts = {
     /** 面板骨架（DOM 引用表）。 */
@@ -171,12 +169,7 @@ export type SessionPorts = {
     };
     /** 持久化出口：会话落盘 / 配置落盘 / 日志排队。 */
     persist: {
-        /** B13：hydrated LRU 的访问表 / 会话存储器 / 列表重画定时。 */
-        hydratedAccess: Map<string, number>;
-        store: {canStub: (s: any) => boolean; stubSession: (s: any) => boolean};
-        evictProtectedIds: () => Set<string>;
-        refreshTimer: {get: () => number; set: (v: number) => void};
-        renderList: () => void;
+        /** B28：淘汰 / 补水定时器 / 列表重绘都归 ai-session-hydration-controller，这里只剩落盘出口。 */
         sessions: () => void;
         config: () => void;
         queueLogSave: (session: any) => void;
@@ -212,13 +205,10 @@ export type SessionDomain = {
     persistLegacySessions: () => void;
     effectiveStorageMode: () => string;
     pushArchivedMessages: (session: any, moved: any[]) => number;
-    evictColdSessions: () => void;
-    scheduleSessionListRefresh: () => void;
     notifyTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
     attachStream: (next: any) => any;
     detachStream: (next: any) => void;
     flashTurnStartFailure: (result: any, opts?: any) => void;
-    startupHydrateTargets: () => any[];
     sessionList: any;
     sessionNavigation: any;
     sessionRewind: any;
@@ -593,9 +583,6 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
     }
 
 // ---------- B13 长尾函数体（批二：淘汰 / 流注册表 / hydration / 归档）----------
-    // 这两个上限原本是 ai-panel.js 的局部 const，随本批迁入（仅本闭包读者）。
-    const AI_STARTUP_HYDRATE = 12;
-    const AI_HYDRATED_MAX = 8;
     function effectiveStorageMode() {
         return ports.persist.fallback.get() ? 'legacy' : storageMode();
     }
@@ -612,29 +599,6 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         }
         if (overflow) ports.host.archiveNotice.notifyArchiveOverflow(overflow);
         return overflow;
-    }
-
-    function evictColdSessions() {
-        // legacy 模式的「列表」就是 localStorage 全量快照，没有懒加载这一层，不参与淘汰。
-        if (!ports.workspace.useDisk()) return;
-        const victims = pickEvictable({
-            sessions: ports.sessions.list(),
-            max: AI_HYDRATED_MAX,
-            protectedIds: ports.persist.evictProtectedIds(),
-            accessOf: (id) => Number(ports.persist.hydratedAccess.get(String(id))) || 0,
-            canEvict: (session) => ports.persist.store.canStub(session),
-        });
-        for (const session of victims) {
-            if (ports.persist.store.stubSession(session)) ports.persist.hydratedAccess.delete(String(session.id));
-        }
-    }
-
-    function scheduleSessionListRefresh() {
-        if (ports.persist.refreshTimer.get()) return;
-        ports.persist.refreshTimer.set(setTimeout(() => {
-            ports.persist.refreshTimer.set(0);
-            ports.persist.renderList();
-        }, 150));
     }
 
     function notifyTurnState(running: boolean, sessionId: string, isCurrent: boolean): void {
@@ -667,21 +631,9 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         if (text) ports.host.flash(text, true);
     }
 
-    function startupHydrateTargets() {
-        const out: any[] = [];
-        const active = ports.sessions.list().find((session) => session.id === ports.sessions.activeId());
-        if (active && active._stub) out.push(active);
-        const recent = ports.sessions.list().slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
-        for (const session of recent) {
-            if (out.length >= AI_STARTUP_HYDRATE) break;
-            if (session._stub && !out.includes(session)) out.push(session);
-        }
-        return out;
-    }
-
     return {sessionList: sessionListMod, sessionNavigation: sessionNav, sessionRewind, composerDrafts, sessionHistory,
         defaultModelEntry, defaultProfile, storageMode, legacySessionsRaw, loadLegacySessions,
         migratedSessionIDs, markMigratedSessionIDs, cleanupLegacySessions, pickSessionToDrop, persistLegacySessions,
-        effectiveStorageMode, pushArchivedMessages, evictColdSessions, scheduleSessionListRefresh,
-        notifyTurnState, attachStream, detachStream, flashTurnStartFailure, startupHydrateTargets};
+        effectiveStorageMode, pushArchivedMessages,
+        notifyTurnState, attachStream, detachStream, flashTurnStartFailure};
 }
