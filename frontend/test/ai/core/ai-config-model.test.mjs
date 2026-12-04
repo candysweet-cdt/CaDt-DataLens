@@ -426,8 +426,9 @@ test('resolveModelId：preferred → fallback → 首条目，失效 id 不写�
 });
 
 test('新会话模型继承接线：继承当前会话在用的模型，切会话同步窗口默认', () => {
-    const src = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
-    const createBlock = /function createSessionData\(title, sessionOpts\)[\s\S]*?ctxLimit:/.exec(src);
+    // B40：数据构造与模型继承搬进 session/ai-session-new-data.ts，按新落点断言
+    const src = readFileSync(new URL('../../../src/ai/session/ai-session-new-data.ts', import.meta.url), 'utf8');
+    const createBlock = /function build\(title: string, sessionOpts\?: any\)[\s\S]*?ctxLimit:/.exec(src);
     assert.ok(createBlock, 'createSessionData 应存在');
     // 省略 model 覆盖（modelTarget 为空）时仍走 inherited；显式指定才用调用方给的账号/条目。
     assert.match(createBlock[0], /profileId: modelTarget \? .* : inherited\.profileId/, '新会话默认继承继承出来的账号');
@@ -441,7 +442,9 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     assert.match(inheritBlock[0], /aiTextOf\(config\.activeProfileId\)/, '无会话时回落窗口默认账号');
     assert.match(inheritBlock[0], /aiTextOf\(config\.activeModelId\)/, '无会话时回落窗口默认模型');
     // 切会话把窗口默认同步成该会话的模型，否则下一次新建又拿到旧值
-    const syncBlock = /function syncActiveFromSession\(session\)[\s\S]*?\n    \}/.exec(src);
+    // syncActiveFromSession 仍在面板里（它写 config 的窗口默认），与上面两块不同源
+    const panelSrc = readFileSync(new URL('../../../src/ai/ai-panel.js', import.meta.url), 'utf8');
+    const syncBlock = /function syncActiveFromSession\(session\)[\s\S]*?\n    \}/.exec(panelSrc);
     assert.ok(syncBlock, 'syncActiveFromSession 应存在');
     assert.match(syncBlock[0], /sessionModelRef\(session\)/);
     assert.match(syncBlock[0], /config\.activeProfileId = ref\.profile\.id/);

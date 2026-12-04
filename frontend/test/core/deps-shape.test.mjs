@@ -126,6 +126,9 @@ const BASELINES = {
     // 键数停在 8 是因为它把「点完之后发生什么」整段收进来：二次确认、可用性三态、
     // 提示只弹一次的记忆都成了自持逻辑，不是把闭包换个位置。
     'session/ai-session-permission-actions.ts': {keys: 8, render: 0, sibling: 0},
+    // B40：新会话的数据形状。5 键（配置 / 当前会话模型 / 窗口工作区 / 多工作区 / 桌面已安装数）——
+    // 全是宿主活事实的只读查询，模块不写任何状态；渲染回调 0，兄弟域 0。
+    'session/ai-session-new-data.ts': {keys: 5, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

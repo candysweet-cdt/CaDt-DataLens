@@ -1,0 +1,128 @@
+// 新会话的数据形状（B40）。
+//
+// `createSessionData` 原先在 ai-panel.js 闭包里，但它只读配置与工作区事实、不写任何宿主状态，
+// 却因为「在哪定义」而只能靠源码切片断言：临时会话是否只读、无工作区是否留空、多工作区下
+// 是否刻意不猜根、桌面控制默认值是否被临时会话挡掉——这些规则一条都跑不起来。
+//
+// 三类会话（普通 / 临时 / 无工作区）的差异只在这一处收口；模型继承也在这里，因为「新会话
+// 用哪个账号哪个条目」与「空会话被复用时重新 pin」必须同一口径。
+
+import {AI_SCOPES, aiTextOf, aiNowId} from '../core/ai-constants.ts';
+import {modelEntryOf, newOpencodeSessionId} from '../core/ai-config-model.ts';
+import {normalizeDefaultScope} from '../security/ai-permissions.ts';
+import {normalizeSessionGroup} from './ai-session-store.ts';
+
+export type AISessionNewDataDeps = {
+    /** 当前配置（活引用，读，不写）。 */
+    config: () => any;
+    /** 当前会话实际在用的模型 ref；取不到时抛错或返回 null 都行，模块负责回落。 */
+    sessionModelRef: () => any;
+    /** 本窗口工作区路径（单工作区下的默认根）。 */
+    workspace: () => string;
+    /** 多工作区模式（此时**不猜根**）。 */
+    multiWorkspace: () => boolean;
+    /** 已安装的桌面控制 server 数（决定新会话的桌面默认值）。 */
+    desktopInstalled: () => number;
+};
+
+export type AISessionNewData = {
+    inheritModelRef: () => {profileId: string; modelId: string};
+    inheritModelTarget: () => {profile: any; entry: any};
+    build: (title: string, sessionOpts?: any) => any;
+};
+
+export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNewData {
+    // 新会话要继承的模型：优先「当前这个会话实际在用的」账号+条目，没有才回落窗口默认。只看 config.active*
+    // （上次显式切换的结果）会与实际脱节——切到一个 pin 着别的模型的旧会话、或点开设置页里另一个账号的模型
+    // 编辑器（openModelEditor 会把窗口默认改成该账号），config.active* 都能停在首条目上，于是新会话莫名回到第一个模型。
+    function inheritModelRef(): {profileId: string; modelId: string} {
+        const config = deps.config();
+        let ref = null;
+        try {
+            ref = deps.sessionModelRef();
+        } catch (e) {
+            // 取不到当前会话的模型时，沿用窗口默认值。
+            ref = null;
+        }
+        return {
+            profileId: aiTextOf(ref && ref.profile && ref.profile.id) || aiTextOf(config.activeProfileId),
+            modelId: aiTextOf(ref && ref.entry && ref.entry.id) || aiTextOf(config.activeModelId),
+        };
+    }
+
+    // 新会话要继承的模型对象（账号 + 条目）：复用空会话时要按它重新 pin。
+    function inheritModelTarget(): {profile: any; entry: any} {
+        const config = deps.config();
+        const ids = inheritModelRef();
+        const profile = config.profiles.find((item: any) => item.id === ids.profileId) || null;
+        return {profile, entry: profile ? modelEntryOf(profile, ids.modelId) : null};
+    }
+
+    function build(title: string, sessionOpts?: any): any {
+        const config = deps.config();
+        // 继承而不是留空等回落——留空会让 sessionModelRef 走「无 pin」分支，chip 直接吃到 models[0]。
+        // 分支会话随后会被 forkSettings 覆盖成母会话的选择，不受此处影响。
+        const inherited = inheritModelRef();
+        // 临时会话（侧栏新建会话右侧「⋯」）：不绑定工作区、默认只读，落盘只作留档
+        //（meta.temp），启动加载时滤掉。opts 只在这里用，其余入口不传即普通会话。
+        const transient = !!(sessionOpts && sessionOpts.transient === true);
+        // 无工作区会话：同样不绑工作区、默认只读，但持久保留（不设 temp），标题正常生成。
+        const noWorkspace = !!(sessionOpts && sessionOpts.noWorkspace === true);
+        // app_control ai_new_session 的可选覆盖：scope/model/group 都由调用方（bridge）校验过，
+        // 这里只落值。model 是 {account, entry}（与 subAgentModelPick 同款），没传走继承值。
+        const modelTarget = sessionOpts && sessionOpts.model;
+        const scopeOverride = sessionOpts && sessionOpts.scope;
+        const groupOverride = sessionOpts && sessionOpts.group;
+        return {
+            id: aiNowId('session-'),
+            title: title || '新会话',
+            // 还没落过盘：打开面板时的 meta 对账据此区分「磁盘上没有」是新建还是别处删了
+            _unsaved: true,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            pinned: false,
+            unread: '',
+            // 新会话取「设置 → AI → 权限 → 新会话默认读写权限」；缺省回退每次询问（edit）。临时 / 无工作区会话固定只读
+            // （无工作区、不注入工作区知识）。scopeOverride 由 ai_new_session 传入（已校验「不比调用方宽」），只在这里落值。
+            scope: (transient || noWorkspace) ? 'read' : (AI_SCOPES.includes(scopeOverride) ? scopeOverride : normalizeDefaultScope(config.defaultScope)),
+            // 多工作区下**不猜根**：窗口绑定工作区此时为空，或退化成「活动文件所在目录」（那个文件可能属于别的仓库）。
+            // 猜出来的根比空更难排查——工具根、记忆、AGENTS.md 全跟着错。真正的根由调用方补（newSession /
+            // newSessionInWorkspace 都用 viewRoot）；兜底新建（删光会话后）保持无根，这与 noWorkspace 会话的合法状态一致。
+            workspace: (transient || noWorkspace || deps.multiWorkspace()) ? '' : deps.workspace(),
+            // 临时会话标记（见 ai-session-scope.js 的 isTransientSession）
+            temp: transient,
+            // 无工作区会话标记（持久、不绑工作区；见 isNoWorkspaceSession）
+            noWorkspace,
+            profileId: modelTarget ? (modelTarget.account ? modelTarget.account.id : '') : inherited.profileId,
+            modelId: modelTarget ? (modelTarget.entry ? modelTarget.entry.id : '') : inherited.modelId,
+            ctxLimit: 0,
+            systemPrompt: '',
+            promptTemplateId: '',
+            messages: [],
+            summary: null,
+            archived: [],
+            archivedAt: 0,
+            // 会话自定义分组（工作区内归类）：空 = 未分组
+            group: normalizeSessionGroup(groupOverride),
+            planMode: false,
+            // 新会话的桌面控制默认值（设置 → AI → 权限 → 新会话）：默认关；只有用户在设置里开启且桌面服务器已安装时才置真。
+            // AI 仍要 windows_control_mode 才动手。临时 / 无工作区会话是只读会话：桌面控制一律从关开始（用户仍可自己点亮「桌面」）。
+            desktopEnabled: !transient && !noWorkspace && config.defaultDesktopControl === true && deps.desktopInstalled() > 0,
+            round: 0,
+            todos: [],
+            reminders: [],
+            changes: [],
+            approvedPaths: [],
+            browserScriptAllow: [],
+            readRoots: [],
+            sideOf: '',
+            // 编排归属（Worker / 审查者 / 仲裁者）；票据只存内存，不落盘。
+            orchestration: null,
+            _orchestrationToken: '',
+            // OpenCode（Zen/Go）的稳定会话标识：整会话复用，用于 x-opencode-session 头。
+            opencodeSessionId: newOpencodeSessionId(),
+        };
+    }
+
+    return {inheritModelRef, inheritModelTarget, build};
+}

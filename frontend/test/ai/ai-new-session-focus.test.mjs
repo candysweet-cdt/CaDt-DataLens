@@ -98,10 +98,14 @@ test('focus 复用空会话：scope 无条件应用 resolvedScope（杜绝继承
 });
 
 test('createSessionData 接受 scope/model/group 覆盖，省略仍走继承', () => {
-    const create = sliceFunction(panel, 'function createSessionData(title, sessionOpts) {', '\n    function ');
+    // B40：数据构造搬进 session/ai-session-new-data.ts（主文件只剩一行转发）
+    const newData = read('../../src/ai/session/ai-session-new-data.ts');
+    const create = sliceFunction(newData, 'function build(', '\n    function ');
     assert.match(create, /const modelTarget = sessionOpts && sessionOpts\.model;/);
     assert.match(create, /const scopeOverride = sessionOpts && sessionOpts\.scope;/);
     assert.match(create, /const inherited = inheritModelRef\(\);/);
+    // 宿主只留一行转发，不许把实现写回来（写回来就会出现两份形状）
+    assert.match(panel, /function createSessionData\(title, sessionOpts\) \{\n        return sessionNewData\.build\(title, sessionOpts\);/);
     assert.match(create, /profileId: modelTarget \? /);
     assert.match(create, /scope: \(transient \|\| noWorkspace\) \? 'read' : \(AI_SCOPES\.includes\(scopeOverride\)/);
     assert.match(create, /group: normalizeSessionGroup\(groupOverride\),/);

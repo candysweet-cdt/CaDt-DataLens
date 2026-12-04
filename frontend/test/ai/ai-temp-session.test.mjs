@@ -122,11 +122,16 @@ test('临时会话的派生（分支 / 支线）继承 temp 且不绑工作区',
 });
 
 test('createSessionData：临时会话 = 只读 + 不绑工作区 + temp 标记 + 桌面控制默认关', () => {
-    const fn = sliceFunction(panel, 'function createSessionData(title, sessionOpts)');
+    // B40：数据构造搬进 session/ai-session-new-data.ts（主文件只剩一行转发）
+    const newData = read('../../src/ai/session/ai-session-new-data.ts');
+    const fn = sliceFunction(newData, 'function build(');
     assert.match(fn, /const transient = !!\(sessionOpts && sessionOpts\.transient === true\);/);
     assert.match(fn, /scope: \(transient \|\| noWorkspace\) \? 'read' : \(AI_SCOPES\.includes\(scopeOverride\)/);
     // 多工作区下默认 workspace 也留空（不猜根），见 ai-no-workspace-session.test.mjs 同款断言
-    assert.match(fn, /workspace: \(transient \|\| noWorkspace \|\| isMultiWorkspace\(\)\) \? '' : windowWorkspacePath\(\)/);
+    assert.match(fn, /workspace: \(transient \|\| noWorkspace \|\| deps\.multiWorkspace\(\)\) \? '' : deps\.workspace\(\)/);
+    // 端口必须接宿主的真事实，别在模块里另造一份
+    assert.match(panel, /workspace: \(\) => windowWorkspacePath\(\)/);
+    assert.match(panel, /multiWorkspace: \(\) => isMultiWorkspace\(\)/);
     assert.match(fn, /temp: transient,/);
     assert.match(fn, /desktopEnabled: !transient && !noWorkspace && /);
 });

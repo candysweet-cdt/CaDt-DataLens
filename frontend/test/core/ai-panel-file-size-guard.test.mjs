@@ -434,7 +434,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 8,163 → 8,023（2026-12-04 B39）：同一簇的动作半（二次确认 / 可用性三态 / 计划切换 /
 // 每档提示只弹一次的记忆）搬进 session/ai-session-permission-actions.ts，宿主只留 9 个
 // 提升转发与端口接线；权限簇至此拆完（B37 写口 + B38 渲染 + B39 动作）。
-const PANEL_BASELINE_LINES = 8023;
+// 8,023 → 7,954（2026-12-04 B40）：新会话数据形状（临时 / 无工作区 / 多工作区不猜根 /
+// 桌面默认）搬进 session/ai-session-new-data.ts，四条规则第一次有了行为测试。
+const PANEL_BASELINE_LINES = 7954;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
