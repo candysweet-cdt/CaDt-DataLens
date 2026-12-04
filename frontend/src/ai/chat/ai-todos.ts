@@ -5,6 +5,8 @@ import {aiTextOf} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {AI_TODOS_BADGE_KEY} from '../../core/storage-keys.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
 
 // 新建会话状态时的默认收起态：默认收起（只看一行进度摘要），
 // 设置页「任务清单默认展开」打开后为展开。纯函数便于单测。
@@ -62,11 +64,19 @@ export function shouldSendTodosCheck({text, lastText, toolNames, minToolCalls = 
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
+/**
+ * createAITodos 的依赖。
+ *
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ */
 export type AITodosDeps = {
-    currentSession: (...args: any[]) => any;
-    el: any;
-    positionOverlays: (...args: any[]) => any;
-    settings: any;
+    /** 面板当前会话（任务清单按会话从消息里现算）。 */
+    currentSession: () => SessionLike | null;
+    el: AIDomRefs;
+    /** 浮层重定位（清单展开 / 收起改变底部堆叠区高度）。 */
+    positionOverlays: () => void;
+    /** 面板设置（只读 `aiTodosDefaultExpanded` 一项）。 */
+    settings: {aiTodosDefaultExpanded?: boolean};
 };
 
 export function createAITodos(ctx: AITodosDeps) {
@@ -223,7 +233,8 @@ export function createAITodos(ctx: AITodosDeps) {
         if (allDone && !state.collapsed && !state.timer && !state.doneCollapsed) {
             state.timer = setTimeout(() => {
                 state.timer = 0;
-                if (currentSession() && currentSession().id === session.id) {
+                const live = currentSession();
+                if (live && live.id === session.id) {
                     state.collapsed = true;
                     state.doneCollapsed = true;
                     renderTodos();

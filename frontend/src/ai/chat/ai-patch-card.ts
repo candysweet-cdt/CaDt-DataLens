@@ -5,31 +5,40 @@
 import {iconSvg} from '../../core/icons.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
 
 /**
- * createAIPatchCard 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ * createAIPatchCard 的依赖。
  *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 本模块是 propose_patch 审批卡的宿主：只碰接管区 DOM、审批登记口与落盘，不持有审批表。
  */
 export type AIPatchCardDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    AI_CHEVRON_SVG: any;
-    decideApproval: (...args: any[]) => any;
-    el: any;
-    getApprovalTakeoverCollapsed: (...args: any[]) => any;
-    getApprovalTakeoverKey: (...args: any[]) => any;
-    notifyWaiting: (...args: any[]) => any;
-    openPath: (...args: any[]) => any;
+    /** 折叠态箭头 SVG 字面量（直接赋 `innerHTML`）。 */
+    AI_CHEVRON_SVG: string;
+    /** 审批决定；补丁卡不给授权粒度（第三参恒为 ''，即仅本次）。 */
+    decideApproval: (toolMessage: unknown, approved: boolean, remember?: string) => unknown;
+    el: AIDomRefs;
+    getApprovalTakeoverCollapsed: () => boolean;
+    /** 当前接管卡的 key（换卡时据此复位收起态）。 */
+    getApprovalTakeoverKey: () => string;
+    /** 审批在等人时响一次的提醒（宿主 markWaitingOnUser）；未注入时静默跳过。 */
+    notifyWaiting: ((session: SessionLike, approval: unknown, title: string, body: string) => void) | null;
+    /** 打开补丁文件（真路径）或虚拟预览。 */
+    openPath: (path: string) => unknown;
     /**
      * 登记一条待审批（真实现是宿主 `pendingApprovals.set(key, entry)`）。
      * 2026-12-03 收成函数：审批表是宿主的审批通道（写 / 命令 / 动作 / worktree / 编排共用，
      * 20 处读写），补丁卡只是其中一个登记方，不该拿到整张表。
      */
-    registerPending: (key: any, entry: any) => void;
-    persistSessions: (...args: any[]) => any;
-    setApprovalTakeoverCollapsed: (...args: any[]) => any;
-    setApprovalTakeoverKey: (...args: any[]) => any;
+    registerPending: (key: string, entry: unknown) => void;
+    /** 会话落盘（补丁待审批状态要能跨重启读到）。 */
+    persistSessions: () => unknown;
+    setApprovalTakeoverCollapsed: (collapsed: boolean) => void;
+    setApprovalTakeoverKey: (key: string) => void;
 };
 
 export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {

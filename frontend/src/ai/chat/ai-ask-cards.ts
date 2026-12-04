@@ -3,6 +3,8 @@
 // askNavAction 纯函数（宿主留守，ai-takeover.test.mjs 覆盖）与宿主分发器经 extras 注入。
 import {aiClampInt, aiNowId} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIAskAnswer} from '../../state/ai-user-questions-service.ts';
 
 // 问号圆圈图标：展开态头部与收起态细条共用（.ai-ask-icon 无 svg 尺寸规则，显式 16 保持撑满）
 const ASK_ICON_SVG = iconSvg('question', 16);
@@ -13,20 +15,28 @@ const ASK_PLAY_SVG = iconSvg('play');
 
 // ===== 询问卡片入口与草稿 =====
 /**
- * createAIAskCards 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ * createAIAskCards 的依赖。
  *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 草稿用窗口提问服务的 `AIAskAnswer`（`state/ai-user-questions-service.ts` 是真源，
+ * approval 域注入时也是这个类型）——提问卡只写它，不拥有它。
  */
 export type AIAskCardsDeps = {
-    AI_CHEVRON_SVG: any;
-    askCountdownText: (...args: any[]) => any;
-    decideEnvCreation: (...args: any[]) => any;
+    /** 折叠态箭头 SVG 字面量（直接赋 `innerHTML`）。 */
+    AI_CHEVRON_SVG: string;
+    /** 倒计时文案（无 deadline / wait 档返回空串，整块不渲染）。 */
+    askCountdownText: (ask: unknown) => string;
+    /** env_create 的确认 / 取消（用户填完值后落到工具结果）。 */
+    decideEnvCreation: (toolMessage: unknown, approved: boolean, values?: string) => unknown;
     /** 未提交草稿（活引用，归窗口提问服务；主面板与支线共享同一份）。 */
-    draftOf: (entry: any) => any[];
-    el: any;
-    skipAsk: (...args: any[]) => any;
-    submitAskAnswers: (...args: any[]) => any;
-    toggleAskPause: (...args: any[]) => any;
+    draftOf: (entry: unknown) => AIAskAnswer[];
+    el: AIDomRefs;
+    /** 跳过提问（记为 skipped，模型看得到「用户跳过」）。 */
+    skipAsk: (entry: unknown) => unknown;
+    /** 提交答案；宿主只在「一题都没答」时 flash 提示。 */
+    submitAskAnswers: (entry: unknown, answers: AIAskAnswer[]) => unknown;
+    /** 倒计时暂停 / 继续。 */
+    toggleAskPause: (entry: unknown) => unknown;
 };
 
 export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {

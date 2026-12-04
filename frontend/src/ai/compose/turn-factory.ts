@@ -21,6 +21,7 @@ import {loopGuardStatsText, loopGuardRecord} from '../panel/pure-metrics.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
 import {quoteMarkupFromAttachments, groupAttachmentsForTurn} from '../chat/ai-quote.ts';
+import type {TakeoverSpec} from '../core/ai-system-takeover.ts';
 import {compactRun, compactRunOf} from '../session/ai-compact-run.ts';
 import {sessionList} from '../session/ai-session-list-state.ts';
 import {sessionsPending} from '../panel/pure-imports.ts';
@@ -28,72 +29,193 @@ import {stickBottomOn} from '../chat/ai-scroll-runtime.ts';
 import {canSendMessage} from '../session/ai-session-scope.ts';
 import {nextStartingTurnSeq} from '../session/ai-session-inflight.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../chat/ai-layout-motion.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d.ts';
 
+/** 宿主流的形状：本文件读 sessionId / profileCfg / renderTimer / assistant / toolCalls，写 stopped。 */
+type TurnStreamRef = {
+    /** 这条流属于哪个会话（停止时按它清各域在飞的副作用）。 */
+    sessionId: string;
+    /** 已停止标记（stopGeneration 写，收尾读）。 */
+    stopped?: boolean;
+    /** 流式渲染的帧句柄（0 = 没排队）。 */
+    renderTimer?: number;
+    /** 本轮正在写的 assistant 消息（渲染定位与就地更新用）。 */
+    assistant?: unknown;
+    /** 工具调用占位（key = toolCalls 序号，渲染占位行用）。 */
+    toolCalls: Map<string, {name?: string; arguments?: unknown}>;
+    /** 本轮 id（思考循环守卫的接管 key 用它）。 */
+    roundId?: string;
+    /** 思考循环守卫的静默截止时刻（守卫自己往流上挂）。 */
+    loopGuardDisarmedUntil?: number;
+    /** 本轮实际生效的模型（提示行显示「生成中 · 模型名」）。 */
+    profileCfg?: {model?: string} | null;
+};
+
+/**
+ * 会话在运行期被宿主挂上的下划线字段（**不进** `normalizeSession` 的读盘形状）。
+ * 挂在这里而不是往 `SessionLike` 里塞：SessionLike 是 ai-config.json / 磁盘读回的持久形状，
+ * 混进运行期标记会让「读盘能不能有这字段」失去判据。
+ */
+type TurnSessionRuntimeFields = {
+    /**
+     * 编排执行票据：`session/ai-orchestration-sessions.ts` 写入，ai-panel 的
+     * `bridgeOrchestrationTokenOf` 读出。`sessionById` 的返回值会在面板里一路带下去，
+     * 不在这里声明就会让那道「未定义标识符」门把 `session._orchestrationToken` 报成疑似拼错。
+     */
+    _orchestrationToken?: string;
+    /** 会话日志已建（ai/session/ai-session-disk.ts 写入；审计事件据此判断能否 append）。 */
+    _logCreated?: boolean;
+    /** 会话被编排取代（归档路径写入，抑制后续落盘）。 */
+    _orchestrationSuperseded?: boolean;
+};
+
+/**
+ * 起轮结果。实现内部返回 `any`（`startSessionTurnInner` 是注入的，形状随起轮内核），
+ * 但消费面只读这几个字段：`ok` / `reason` 决定是否闪失败提示、`message` 是给用户看的细节、
+ * `edit` 表示这是编辑重发。声明成 `unknown` 会逼每个消费方各写一份断言，
+ * 所以在这里收敛：**允许多带字段（结构化子类型），但保证这四个读得到**。
+ */
+export type TurnStartOutcome = {
+    ok: boolean;
+    reason?: string;
+    message?: string;
+    edit?: unknown;
+};
+
+/** 对外给出的会话形状：读盘形状 + 运行期挂上的下划线字段。 */
+type TurnSessionRef = SessionLike & TurnSessionRuntimeFields;
+
+/** 新建的 assistant 消息（渲染链按这些字段读；形状随起轮内核写入）。 */
+type TurnAssistantMessage = {
+    role: string;
+    content: string;
+    reasoning: string;
+    thinkingSignature: string;
+    model: string;
+    modelAccount: string;
+    ts: number;
+    status: string;
+    usage: unknown;
+    statusCode: number;
+    error: string;
+    toolCalls: unknown[];
+};
+
+/** 系统接管宿主的一个引用（`core/ai-system-takeover.ts` 的返回值，只取本文件用到的三个口）。 */
+type TurnSystemTakeoverHostRef = {
+    /** 登记一次接管；返回 key 与结算 Promise（key 冲突会抛）。 */
+    // spec 不能写 unknown：实参来自 createSystemTakeoverHost，它要求 TakeoverSpec | null。
+    // 声明成 unknown 会让「实现只接受 TakeoverSpec」无法赋值（参数逆变），与实际契约相反。
+    request: (spec: TakeoverSpec | null) => {key: string; done: Promise<unknown>};
+    /** 结算单条；重复结算返回 false。 */
+    cancel: (key: unknown, reason: unknown) => boolean;
+    /** 撤销某会话的全部挂起接管，返回撤销条数。 */
+    cancelBySession: (sessionId: unknown, reason: unknown) => number;
+};
+
+/** 上下文门禁的两档状态（ai-manage-dialogs 的 ctxGate，宿主 const 引用稳定）。 */
+type TurnCtxGateRef = {
+    /** 估算超窗（≥90%）：发送按钮禁用、起轮预检拒绝。 */
+    blocked?: unknown;
+    /** 估算 ≥100%：压缩请求也发不出去。 */
+    compactBlocked?: unknown;
+    /** 当前上下文占比（0–100，展示用）。 */
+    percent?: unknown;
+};
+
+/** 信箱等待者（wait_agent 的调用方）：停止时放行它们，别等 250ms 心跳兜底。 */
+type TurnInboxWaitersRef = {cancel?: (sessionId: string) => void};
+
+/**
+ * turn 域组合工厂的端口。
+ *
+ * 值类型按**工厂体内实际的 `ports.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收尾收窄）。
+ * 三条口径与 chat 域一致：
+ * - 横切概念取 S0/共享类型（`el` → `AIDomRefs`、`flash`/`showNote` → `AIFlash`、
+ *   `backend` → `Backend`、会话 → `SessionLike`）；
+ * - 宿主内建对象（流 / 接管宿主 / 门禁）写**最小结构接口**，只声明本文件真读写的字段；
+ * - 参数确实是宿主的任意对象（消息、工具卡载荷、起轮选项）时写 `unknown`，由消费处收窄。
+ *
+ * 未收的：`TurnDomain`（工厂的返回面）仍是 any 一组——那不是 deps 契约，属另一轮。
+ */
 export type TurnPorts = {
     /** DOM 引用表（宿主单例，引用稳定）。 */
-    el: any;
+    el: AIDomRefs;
     /** 宿主镜像流 let：syncStreamView() 刷新后指向「当前查看会话」的流。 */
-    mirror: {stream: () => any};
+    mirror: {stream: () => TurnStreamRef | null};
     /** 会话级流注册表（宿主 Map，引用稳定）。 */
-    streams: {get: (sessionId: any) => any; size: () => number};
+    streams: {get: (sessionId: string) => TurnStreamRef | null; size: () => number};
     session: {
-        current: () => any;
+        current: () => SessionLike | null;
         isOpen: () => boolean;
-        profileOf: (session: any) => any;
-        entryOf: (session: any) => any;
-        busy: (sessionId: string, options?: any) => boolean;
+        /** 会话选中的账号/模型条目（只判存在性与取 model）。 */
+        profileOf: (session: SessionLike | null) => unknown;
+        /** 会话的模型条目（提示行要 model）。 */
+        entryOf: (session: SessionLike | null) => {
+            model?: string;
+            /** 能力位（附件门禁按它判「未勾选图像/视频输入」）。 */
+            modalities?: {image?: boolean; video?: boolean};
+        } | null;
+        /** 生成 / 压缩 / 起轮中（`includeCompactStarting` 把「准备压缩」也算忙）。 */
+        busy: (sessionId?: string, options?: {includeCompactStarting?: boolean}) => boolean;
+        /** 该会话正在资源重读（重读期间不许起轮）。 */
         reloading: (sessionId: string) => boolean;
         /** 把镜像流对齐到当前查看会话（宿主函数）。 */
-        syncView: () => any;
+        syncView: () => TurnStreamRef | null;
         /** 会话级提示条（chat 域能力，B12 起在 chat-factory，主文件解构沿用原名）。 */
-        note: (sessionId: any, text: string, isError?: boolean) => void;
+        note: (sessionId: string, text: string, isError?: boolean) => void;
         /** 面板级提示条（ai-manage-dialogs 一族的能力）。 */
-        showNote: (text: string, isError?: boolean) => void;
+        showNote: AIFlash;
         persist: () => void;
         /** 起轮内核（TE4 装配之后才存在，惰性箭头）。 */
-        inner: (...args: any[]) => Promise<any>;
-        flashTurnStartFailure: (result: any) => void;
+        inner: (session: SessionLike, text: string, options?: unknown, token?: number) => Promise<unknown>;
+        /** 起轮失败的统一文案（与手动发送 / 排队冲刷同一张表）。 */
+        flashTurnStartFailure: (result: unknown) => void;
     };
     /** 宿主刷新出口（一律惰性箭头：多数是主文件靠后才构造的 const）。 */
     ui: {
-        composerTakeover: (...args: any[]) => void;
+        /** 重画 composer 接管区（force = 忽略 key 去重）。 */
+        composerTakeover: (force?: boolean) => void;
         renderMessageQueue: () => void;
         renderMessages: (keepScroll?: boolean) => void;
-        assistant: (wrap: any, message: any, streaming: boolean, extra: any) => void;
+        /** 就地更新一条 assistant 卡片（extra 目前只有 {session} 与 {liveTools, session}）。 */
+        assistant: (wrap: Element, message: unknown, streaming: boolean, extra: {liveTools?: unknown[]; session: SessionLike}) => void;
         overlays: () => void;
         scrollBottom: (smooth: boolean) => void;
         scrollBtn: () => void;
         structure: () => void;
         outline: () => void;
-        hostScroll: (host: any) => void;
+        hostScroll: (host: Element) => void;
     };
     /** composer 能力（composerMod 一族，全是惰性箭头）。 */
     composer: {
-        attachments: () => any[];
-        setAttachments: (value: any) => void;
+        attachments: () => unknown[];
+        setAttachments: (value: unknown[]) => void;
         renderAttachments: () => void;
         resizeInput: () => void;
         hideSlash: () => void;
-        dropDraft: (sessionId: any) => void;
+        dropDraft: (sessionId: string) => void;
     };
     /** oneShot 压缩流（compactRun / compactRunOf 是纯函数，工厂直接 import，不占端口）。 */
     compact: {
         cancelOneShot: () => void;
         autoOnGateBlocked: () => void;
         /** 两个计数 Map 是宿主 let：getter 取引用，不在工厂存副本。 */
-        counts: {auto: () => Map<string, any>; overflow: () => Map<string, any>};
+        counts: {auto: () => Map<string, number>; overflow: () => Map<string, number>};
     };
     /** 发送门禁（宿主 const 对象，引用稳定，内容实时变化）。 */
-    gate: any;
+    gate: TurnCtxGateRef;
     /** 起轮门禁的两张表（宿主 const 容器，引用稳定）。 */
     turnStart: {
         startingTurns: Set<string>;
         tokens: Map<string, number>;
-        flushNotices: (sessionId: any) => void;
+        flushNotices: (sessionId: string) => void;
     };
     /** 宿主 let 的读写口（pendingEdit / attachSeq / dismissedPlanApproval）。 */
     editState: {
-        pending: () => any;
+        pending: () => unknown;
         clear: () => void;
         attachSeq: () => number;
         setAttachSeq: (value: number) => void;
@@ -102,73 +224,91 @@ export type TurnPorts = {
     };
     /** 停止链：一轮被打断时要撤掉的所有在飞副作用。 */
     stop: {
-        subAgents: (sessionId: string, options?: any) => void;
+        /** 停子代理（`options.keepBackground` 时只停 blocking）。 */
+        subAgents: (sessionId: string, options?: unknown) => void;
+        /** 撤销在飞的自动审批分类请求（工具会转人工确认）。 */
         classifierJobs: (sessionId: string) => void;
         approvals: (reason: string, sessionId?: string) => void;
         asks: (reason: string, sessionId?: string) => void;
         envCreations: (reason: string, sessionId?: string) => void;
         /** 系统接管宿主（引用稳定）。 */
-        takeover: any;
+        takeover: TurnSystemTakeoverHostRef;
         /** 信箱等待者（主文件后段构造，惰性 getter）。 */
-        inbox: () => any;
-        lifecycle: (event: string, opts?: any) => void;
+        inbox: () => TurnInboxWaitersRef | null;
+        /** 权限生命周期的统一出口（目前只发 'stop'）。 */
+        lifecycle: (event: string, opts?: {session?: unknown}) => void;
         queueClearSteer: (sessionId: string) => void;
-        flash: (text: string, error?: boolean) => void;
+        flash: AIFlash;
     };
     /** 消息动作（retryLast 转调的重生成）。 */
-    actions: {regenerateLast: (sessionOverride?: any) => void};
-    backend: any;
+    actions: {regenerateLast: (sessionOverride?: unknown) => void};
+    /** Wails 绑定面（本文件只用 AIStop / AIStopShellRun 两个口）。 */
+    backend: Backend;
     /** 回合收尾与桌面通知（finishStream 在 roundRunner 装配后才有，惰性）。 */
     round: {
-        finishStream: (stream: any) => void;
-        notifyDesktop: (options: any) => void;
+        finishStream: (stream: unknown) => void;
+        notifyDesktop: (options: {kind: string; title: string; body: string; sessionId?: string}) => void;
     };
     /** 思考循环守卫的两个常量（宿主 const 数值，构造期快照安全）。 */
     guardCfg: {timeoutSec: number; recheckMs: number};
     /** 工具卡渲染与多宿主落点（宿主能力）。 */
     cards: {
-        toolMessage: (host: any, message: any, options: any, session: any) => void;
-        sideChatInto: (root: any, sessionId: any, keepScroll: boolean) => void;
-        hostOf: (sessionId: any) => any;
-        hasHost: (sessionId: any) => boolean;
+        toolMessage: (host: Element, message: unknown, options: unknown, session: SessionLike) => void;
+        sideChatInto: (root: Element, sessionId: string, keepScroll: boolean) => void;
+        hostOf: (sessionId: string) => Element | null;
+        hasHost: (sessionId: string) => boolean;
     };
 };
 
+/**
+ * turn 域的返回面（who：ai-panel 经薄转发调用的 34 个入口）。
+ *
+ * 与 `TurnPorts` 同口径：会话/流用 `SessionLike` / `TurnStreamRef`，宿主任意对象用
+ * `unknown`。这里**不是** deps 契约（守卫不管它），但返回面同样是「拼错了运行时才炸」的
+ * 地方，所以一并收窄。`newAssistantMessage` 的产物给渲染链读，故用 `TurnAssistantMessage`。
+ */
 export type TurnDomain = {
-    streamOf: (sessionId: any) => any;
-    compactOf: (sessionId: any) => any;
-    sessionById: (id: any) => any;
+    streamOf: (sessionId?: string) => TurnStreamRef | null;
+    compactOf: (sessionId?: string) => unknown;
+    sessionById: (id?: string) => TurnSessionRef | null;
     syncSendStopButtons: (busy: boolean) => void;
     syncCtxCompactButton: () => void;
     syncModeTogglesRunning: () => void;
     setStreamingUI: () => void;
-    setCtxGate: (next: any) => void;
-    syncArchivedBanner: (archived: any) => void;
+    /** 回写上下文门禁两档（percent 供展示）。 */
+    setCtxGate: (next: {blocked?: unknown; compactBlocked?: unknown; percent?: unknown} | null) => void;
+    syncArchivedBanner: (archived: boolean) => void;
     updateSendState: () => void;
-    scheduleStreamRender: (target?: any) => void;
-    newAssistantMessage: (profile: any, entry?: any) => any;
-    appendToolCard: (session: any, toolMessage: any) => void;
-    refreshToolWrap: (session: any, toolMessage: any) => void;
-    sendAppMessage: (options: any) => Promise<boolean>;
+    scheduleStreamRender: (target?: TurnStreamRef) => void;
+    newAssistantMessage: (profile: {name?: string} | null, entry?: {model?: string} | null) => TurnAssistantMessage;
+    appendToolCard: (session: SessionLike, toolMessage: unknown) => void;
+    refreshToolWrap: (session: SessionLike, toolMessage: unknown) => void;
+    sendAppMessage: (options: unknown) => Promise<boolean>;
     beginStartingTurn: (sessionId: string) => number;
     endStartingTurn: (sessionId: string, token: number) => void;
     cancelStartingTurn: (sessionId: string) => number;
-    canAutoStartTurn: (sessionId: any) => {ok: boolean; reason: string};
-    startSessionTurn: (session: any, text: string, options?: any) => Promise<any>;
+    canAutoStartTurn: (sessionId?: string) => {ok: boolean; reason: string};
+    /**
+     * 起轮结果。实现内部返回 `any`（`startSessionTurnInner` 是注入的，形状随起轮内核），
+     * 但消费面只读这几个字段（`ok` / `reason` 决定是否闪失败提示，`message` 是给用户看的
+     * 细节，`edit` 为 true 表示这是编辑重发）。声明成 unknown 会让每个消费方各写一份断言，
+     * 所以在这里收敛：**允许实现多带字段（结构化子类型），但保证这四个读得到**。
+     */
+    startSessionTurn: (session: SessionLike, text: string, options?: unknown) => Promise<TurnStartOutcome>;
     clearPendingEdit: () => void;
-    submitText: (text: any, truncateAt?: any, extra?: any) => Promise<boolean>;
-    patchAssistantCard: (session: any, assistant: any, streaming: any) => void;
+    submitText: (text: string, truncateAt?: number | null, extra?: unknown) => Promise<boolean>;
+    patchAssistantCard: (session: SessionLike, assistant: unknown, streaming: boolean) => void;
     isPlanApprovalDismissed: (key: string) => boolean;
     dismissPlanApproval: (key: string) => void;
     clearCompactLoopCounts: (sessionId: string) => void;
-    requestLoopGuardTakeover: (s: any, assistant: any, stats: any, onScreen: any) => void;
-    applyLoopGuardOutcome: (s: any, assistant: any, outcome: any) => void;
-    cancelLoopGuardPrompt: (s: any, reason: any) => void;
-    handleThinkLoopGuard: (s: any, delta: string, onScreen: any) => void;
-    settleInterruptedTool: (session: any, toolMessage: any) => void;
+    requestLoopGuardTakeover: (stream: TurnStreamRef, assistant: unknown, stats: unknown, onScreen: boolean) => void;
+    applyLoopGuardOutcome: (stream: TurnStreamRef, assistant: unknown, outcome: unknown) => void;
+    cancelLoopGuardPrompt: (stream: TurnStreamRef, reason: unknown) => void;
+    handleThinkLoopGuard: (stream: TurnStreamRef, delta: string, onScreen: boolean) => void;
+    settleInterruptedTool: (session: SessionLike, toolMessage: unknown) => void;
     stopRunningToolMessages: (sessionId: string, reason?: string) => void;
-    stopGeneration: (target?: any, byUser?: boolean, options?: any) => void;
-    retryLast: (sessionOverride?: any) => void;
+    stopGeneration: (target?: TurnStreamRef | null, byUser?: boolean, options?: unknown) => void;
+    retryLast: (sessionOverride?: TurnSessionRef | null) => void;
 };
 
 export function createTurnDomain(ports: TurnPorts): TurnDomain {
@@ -631,7 +771,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                     resizeInput();
                 }
                 hideSlash();
-                dropComposerDraft(sessionId);
+                if (sessionId) dropComposerDraft(sessionId);
             },
         });
         if (!result.ok) {
@@ -735,7 +875,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 answeredAt,
             });
             persistSessions();
-            if (isOpen() && currentSession() && currentSession().id === s.sessionId) scheduleStreamRender(s);
+            const curCancelled = currentSession();
+            if (isOpen() && curCancelled && curCancelled.id === s.sessionId) scheduleStreamRender(s);
             return;
         }
         if (outcome.value === 'continue') {
@@ -748,7 +889,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             s.loopGuardDisarmedUntil = answeredAt + LOOP_GUARD_RECHECK_MS;
             persistSessions();
             noteForSession(s.sessionId, '已继续观察；2 分钟后仍在重复思考将自动停止本轮');
-            if (isOpen() && currentSession() && currentSession().id === s.sessionId) scheduleStreamRender(s);
+            const curContinued = currentSession();
+            if (isOpen() && curContinued && curContinued.id === s.sessionId) scheduleStreamRender(s);
             return;
         }
         assistant.guard = Object.assign({}, guard, {

@@ -14,24 +14,33 @@
 // （url 为空的分支）保持诚实报错。
 
 import {aiImageSrc, aiFindAttachedImageByRef} from '../core/ai-constants.ts';
+import type {Backend} from '../../types/backend.d.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
 import {normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
 
+/**
+ * 会话对象在 `normalizeSession` 之外还挂一层**运行期派生字段**：`parentSessionId`（支线 / 子代理
+ * 指回母会话）。它不该进 `SessionLike`（那不是读盘形状），在这里按需拓宽一次。
+ */
+type SessionWithParent = SessionLike & {parentSessionId?: string};
+
 export type AIImageViewDeps = {
-    backend: any;
+    /** Wails 绑定面（只用 ReadImageAsDataURL 一个口）。 */
+    backend: Backend;
     /** 会话路径解析（越界抛 outOfWorkspace 标记的错误）。 */
-    resolvePath: (value: any, session: any) => string;
+    resolvePath: (value: string, session: SessionLike | null) => string;
     sessions: {
-        current: () => any;
-        byId: (id: string) => any;
+        current: () => SessionLike | null;
+        byId: (id: string) => SessionLike | null;
     };
     /** 已批准读根覆盖判定（越界图片放行的唯一闸）。 */
-    readRootCovers: (roots: any, raw: string) => boolean;
-    readRootsOf: (session: any) => any;
-    approvedReadRoots: () => any;
+    readRootCovers: (roots: unknown, raw: string) => boolean;
+    readRootsOf: (session: SessionLike | null) => unknown;
+    approvedReadRoots: () => unknown;
     /** Markdown 图片的点击放大。 */
-    openMarkdownImage: (img: any) => void;
+    openMarkdownImage: (img: HTMLElement) => void;
     /** 会话附图的预览。 */
-    showPreview: (image: any) => void;
+    showPreview: (image: unknown) => void;
 };
 
 export function createAIImageView(deps: AIImageViewDeps) {
@@ -54,7 +63,9 @@ export function createAIImageView(deps: AIImageViewDeps) {
                 abs = deps.resolvePath(raw, deps.sessions.current());
             } catch (e: any) {
                 const session = deps.sessions.current();
-                const parent = session && session.parentSessionId ? deps.sessions.byId(session.parentSessionId) : null;
+                const parent = session && (session as SessionWithParent).parentSessionId
+                    ? deps.sessions.byId((session as SessionWithParent).parentSessionId as string)
+                    : null;
                 const covered = e && e.outOfWorkspace &&
                     (deps.readRootCovers(deps.readRootsOf(session), raw) ||
                         (parent ? deps.readRootCovers(deps.readRootsOf(parent), raw) : false) ||

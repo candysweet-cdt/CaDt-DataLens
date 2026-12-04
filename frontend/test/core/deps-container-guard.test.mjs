@@ -34,10 +34,11 @@ const BASELINE = new Map([
     ['editor/tools/json-query.ts|JsonQueryDeps|lineMap',
         '行号映射：调用方算好后传入的只读索引，模块只查不写'],
     // ---- 2026-12-03 补登（类型收紧后可见）----
+    // 2026-12-04：`ai/chat/ai-takeover.ts|AITakeoverDeps|pendingApprovals` 已从本表删除——
+    // 该字段不再是容器（原 `Map` → 显式 `{set, get}` 写/读口），守卫判据不再命中；
+    // 顺带纠正原注释「不写」的不实：takeover 确实经 `registerPendingApproval` 写它。
     ['ai/agent/ai-agent-view.ts|AIAgentViewDeps|agentRegistry',
         '✅只读：只 .get(view.toolCallId) 查归属，不写（注释见于本文件 505 行）'],
-    ['ai/chat/ai-takeover.ts|AITakeoverDeps|pendingApprovals',
-        '✅只读：只 .get(toolCallId) 判断审批是否还在，不写'],
     ['ai/session/ai-session-list.ts|AISessionListDeps|streams',
         '✅只读：只 .has(id) 判「这条会话在不在生成」，流注册归宿主'],
     ['ai/chat/ai-message-queue.ts|AIMessageQueueDeps|streams',

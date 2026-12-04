@@ -62,7 +62,7 @@ test('生成中手势：Enter 排队 / Ctrl+Enter 插话 / Ctrl+Shift+Enter 抢�
 
 test('点击发送：Ctrl+点击 = 插话，Ctrl+Shift+点击 = 抢占', () => {
     // Ctrl 分流已收口到 sendComposerMessage（submitFromComposer 与斜杠技能调用共用）
-    const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev: any) {');
+    const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev?: any) {');
     assert.match(send, /if \(ctrl && ev\.shiftKey\) \{\s*preemptComposerMessage\(\{plain: true\}\);/);
     assert.match(send, /else if \(ctrl\) \{\s*interjectComposerMessage\(\{plain: true\}\);/);
     // 斜杠命令仍从 submitFromComposer 短路进 handleSlashText
@@ -76,7 +76,7 @@ test('斜杠技能调用排队走 plain 旁路：/ 开头的待发消息不再�
         const body = sliceFunction(queue, fn);
         assert.match(body, /!\(opts && opts\.plain\) && text\.startsWith\('\/'\)/, fn + ' 缺少 plain 旁路');
     }
-    const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev: any) {');
+    const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev?: any) {');
     assert.match(send, /enqueueComposerMessage\(\{plain: true\}\)/);
 });
 

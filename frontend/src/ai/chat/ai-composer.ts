@@ -7,10 +7,13 @@ import {aiTextOf, aiImageSrc, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_INPUT_BYTES,
     AI_VIDEO_LIMIT, AI_VIDEO_MAX_INPUT_BYTES, AI_VIDEO_MAX_BASE64, AI_VIDEO_MIMES, aiVideoFromSrc, bufferToBase64, isReadableVideoPath} from '../core/ai-constants.ts';
 import {prepareImagePayload, isReadableImagePath} from '../tools/ai-image-encode.ts';
 import {attachmentPathHint} from '../tools/ai-file-tools.ts';
-import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS} from '../tools/ai-image-policy.ts';
+import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS, normalizeImageLimits} from '../tools/ai-image-policy.ts';
 import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './ai-quote.ts';
 import {dedupeAttachPaths, attachSummary} from './ai-attach-batch.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d.ts';
 import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
     pasteOverflowPlaceholder, countPasteLines,
     PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.ts';
@@ -130,53 +133,169 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
 }
 
 /**
+ * 输入区读的会话选区（`getSelection` 的返回；没有选区 / 没有文件时调用方得 null）。
+ *
+ * 形状按本模块的读点写：`text` / `name` / `path` + 行列范围 `selection`。
+ */
+export type ComposerSelectionRef = {
+    /** 选中正文。 */
+    text?: string;
+    /** 文件名 / 标题（附件 chip 的标签兜底）。 */
+    name?: string;
+    /** 选区所在的绝对路径（引用用）。 */
+    path?: string;
+    /** 行列范围（引用附件要带）。 */
+    selection?: {start?: unknown; end?: unknown};
+};
+
+/** 工作区上下文里本模块读的一项：当前打开的编辑器文件。 */
+type ComposerWorkspaceContextRef = {
+    activeFile?: {path?: string};
+};
+
+/** 排队消息的读写口（实参是 `ai-message-queue` 的四个函数；id / ts / delivery 由队列模型生成）。 */
+type ComposerQueuePort = {
+    /** 排到该会话队列尾；输入区内容已被取走，故只传 payload。 */
+    enqueue: (item: {sessionId: string; text: string; attachments: unknown[]}) => unknown;
+    /** 该会话的排队项（队列顺序）。 */
+    itemsForSession: (sessionId: string) => unknown[];
+    /** 某项在队列里的下标；不在队列时 -1。 */
+    indexOfItem: (item: unknown) => number;
+    /** 从队列摘掉一项。 */
+    removeItem: (item: unknown) => unknown;
+};
+
+/**
+ * 斜杠补全的共享状态（与 `ai/chat/ai-slash.ts` 是**同一只可变对象**：补全域写、输入区读，
+ * 用 Tab / 方向键在补全列表里走位）。`items` 只按 name 补齐输入框，其余字段输入区不看。
+ */
+type ComposerSlashStateRef = {
+    open: boolean;
+    /** 当前高亮下标（补全域维护，输入区在方向键兜底分支里也改它）。 */
+    index: number;
+    /** 补全项（斜杠命令 / 技能 / @ 引用…）。 */
+    items: Array<{name: string}>;
+};
+
+/** 输入区只读的两项设置（写侧与其他键归设置域；脏值在各自消费处归一）。 */
+type ComposerSettingsRef = {
+    /** 长文本粘贴策略（`normalizePasteMode` 把脏值归成 off）。 */
+    aiLongPaste?: unknown;
+    /** 发送键：`'ctrl-enter'` 时 Ctrl/Cmd+Enter 才发送。 */
+    aiSendKey?: string;
+};
+
+/** 模型条目里本模块读的两个字段（未勾选图像/视频输入时拒绝附加）。 */
+type ComposerModelEntryRef = {
+    /** 条目名（拒绝提示里带出来，让人知道是哪个模型）。 */
+    model?: string;
+    modalities?: {image?: boolean; video?: boolean};
+};
+
+/** 图片三层限制的投影形状（源头是 `tools/ai-image-policy` 的 normalizeImageLimits，不另写一份）。 */
+type ComposerImageLimits = ReturnType<typeof normalizeImageLimits>;
+
+/** 技能条目里本模块读的四项（附加要 content，菜单要 name / description）。 */
+type ComposerSkillRef = {
+    name: string;
+    description?: string;
+    path?: string;
+    content?: string;
+};
+
+/**
+ * 内置兜底快照的取型投影：与 `DEFAULT_IMAGE_LIMITS` 是**同一只冻结对象**，只是那边声明成
+ * `Record<string, number | ReadonlyArray<string>>`（含 mediaTypes 数组），而本模块按
+ * `normalizeImageLimits` 的数值形状读它并与投影值互换使用。
+ */
+const FALLBACK_IMAGE_LIMITS = DEFAULT_IMAGE_LIMITS as unknown as ComposerImageLimits;
+
+/**
  * createAIComposer 的依赖。
  *
- * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
+ * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）：
+ * - 横切概念取 S0 类型：`el` → `AIDomRefs`、`flash` / `showNote` → `AIFlash`（两者同为
+ *   `(text, isError?)`）、`currentSession` → `SessionLike`、`backend` → `Backend`；
+ * - 参数确实是宿主的任意内建对象（附件 item、键盘事件、技能条目）时写 `unknown`，
+ *   由消费处自己收窄——`any` 会让拼错字段名一路静默到运行时。
  */
 export type AIComposerDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    backend: any;
-    compactOf: any;
-    currentSession: (...args: any[]) => any;
-    dropComposerDraft: (...args: any[]) => any;
-    el: any;
-    enqueueComposerMessage: (...args: any[]) => any;
-    entryOf: (...args: any[]) => any;
-    flash: (...args: any[]) => any;
-    getScopeRoot: (...args: any[]) => any;
-    getSelection: (...args: any[]) => any;
-    getWorkspaceContext: (...args: any[]) => any;
-    handleSlashText: (...args: any[]) => any;
-    hideSlash: (...args: any[]) => any;
-    imageLimits: (...args: any[]) => any;
-    interjectComposerMessage: (...args: any[]) => any;
-    listSkills: (...args: any[]) => any;
-    moveSlashSelection: (...args: any[]) => any;
-    nextAttachSeq: (...args: any[]) => any;
-    openAttachmentDoc: (...args: any[]) => any;
-    openVirtualDoc: (...args: any[]) => any;
-    pickFiles: (...args: any[]) => any;
-    preemptComposerMessage: (...args: any[]) => any;
-    queue: any;
-    readTextFile: (...args: any[]) => any;
-    readVideoFile: (...args: any[]) => any;
-    runSlashCommand: (...args: any[]) => any;
-    settings: any;
-    showContextMenu: (...args: any[]) => any;
-    showImagePreview: (...args: any[]) => any;
-    showNote: (...args: any[]) => any;
-    slashState: any;
-    stopGeneration: (...args: any[]) => any;
-    submitText: (...args: any[]) => any;
-    syncStreamView: (...args: any[]) => any;
+    /** Wails 绑定面（本模块只用 SaveFile / SaveFileAtomic / AIEnsureDir 三个口）。 */
+    backend: Backend;
+    /** 会话 id → 压缩中的 oneShot（null = 没在压缩）；只喂忙探针。 */
+    compactOf: (sessionId: unknown) => unknown;
+    /** 面板当前会话；无当前会话时为 null。 */
+    currentSession: () => SessionLike | null;
+    /** 排队/插话/抢占消费掉输入内容后作废会话草稿（防止切回会话复活已排队文本）。 */
+    dropComposerDraft: (sessionId: string) => void;
+    el: AIDomRefs;
+    /** 排队（生成中按 Enter）：把输入区内容排到队列尾。 */
+    enqueueComposerMessage: (opts?: {plain?: boolean}) => unknown;
+    /** 会话 → 模型条目（读 modalities 判能不能附加图片 / 视频）。 */
+    entryOf: (session: SessionLike | null) => ComposerModelEntryRef | null;
+    flash: AIFlash;
+    /** 当前会话根（超长粘贴落盘用）；空串 = 没有工作区（退化为截断附件）。 */
+    getScopeRoot: () => string;
+    /** 编辑器选区（「引用选区」入口）；没有选区得 null。 */
+    getSelection: () => ComposerSelectionRef | null;
+    /** 工作区上下文（「引用当前文件」入口读 activeFile.path）。 */
+    getWorkspaceContext: () => ComposerWorkspaceContextRef | null;
+    /** 输入框内容交给斜杠命令域处理；返回是否被当成命令吃掉。 */
+    handleSlashText: (text: string) => unknown;
+    /** 收起斜杠补全列表。 */
+    hideSlash: () => void;
+    /** 图片三层限制的当前投影（未注入时回落内置快照，dev mock 也能跑）。 */
+    imageLimits: () => ComposerImageLimits;
+    /** 插话（生成中 Ctrl+Enter）：不打断当前轮，把这段并进去。 */
+    interjectComposerMessage: (opts?: {plain?: boolean}) => unknown;
+    /** 技能扫描（force = 强扫，跳过 TTL 缓存）。 */
+    listSkills: (force?: boolean) => Promise<ComposerSkillRef[]>;
+    /** 补全列表里移动高亮（不重建列表，避免 scrollTop 归零）；返回是否真的动了。 */
+    moveSlashSelection: (delta: number) => boolean;
+    /** 附件 id 取号（attachSeq 留宿主：executeTool / clear 会重置它）。 */
+    nextAttachSeq: () => number;
+    /** 附件 chip 的只读预览（与已发送卡片共用同一实现）。 */
+    openAttachmentDoc: (item: unknown) => void;
+    /** 开只读虚拟文档标签（引用卡片点开全文）。 */
+    openVirtualDoc: (name: string, content: string, opts: {readOnlyFixed?: boolean; viewKind?: string}) => void;
+    /** 弹系统文件对话框，返回选中的路径（取消时 null / 空）。 */
+    pickFiles: () => Promise<string[] | null | undefined>;
+    /** 抢占（生成中 Ctrl+Shift+Enter）：停掉当前轮重来。 */
+    preemptComposerMessage: (opts?: {plain?: boolean}) => unknown;
+    /** 排队消息读写（所有权在 ai-message-queue，宿主只转发四个口）。 */
+    queue: ComposerQueuePort;
+    /** 读文本文件（maxChars 截断；返回 text + 后端 OpenFile 的元数据）。 */
+    readTextFile: (path: string, maxChars?: number, allowLarge?: boolean) => Promise<{text: string; data?: {name?: string} | null}>;
+    /** 读 mp4 为 data URL（白名单与大小门禁在 Go 侧）。 */
+    readVideoFile: (path: string) => Promise<string>;
+    /** 执行一条斜杠命令 / 补全项。 */
+    runSlashCommand: (item: unknown) => unknown;
+    settings: ComposerSettingsRef;
+    /** 上下文菜单出口（右键编辑菜单由 core/edit-menu 统一构造 items）。 */
+    showContextMenu: (items: unknown[], x: number, y: number) => void;
+    /** 附件图片的只读预览。 */
+    showImagePreview: (item: unknown) => void;
+    /** 输入区上方的提示条（第二参 true = 错误态）。 */
+    showNote: AIFlash;
+    /** 斜杠补全的共享状态（与 ai-slash 域同一只对象）。 */
+    slashState: ComposerSlashStateRef;
+    /** 停当前流的生成（byUser = 用户手动停，压缩中则取消一次性压缩）。 */
+    stopGeneration: (stream?: unknown, byUser?: boolean) => unknown;
+    /** 把输入区正文提交成一轮（拼 quote / 附件后走 host 的发送链）。 */
+    submitText: (text: string) => Promise<unknown>;
+    /** 当前查看会话的流镜像（忙探针按 sessionId 比对，避免误判别的会话）。 */
+    syncStreamView: () => {sessionId?: string} | null;
 };
 
 export function createAIComposer(ctx: AIComposerDeps) {
     const el = ctx.el;
+    // `el.attachSkill` 是从未存在的 DOM 引用：ai-dom-refs 里没有这个键，index.html 里也没有
+    // 对应节点（附件按钮是 `#ai-attach`）。所以技能菜单的锚点一直走 200/200 兜底。
+    // 收窄 `el` 时用显式断言保留原样——把锚点改到 `el.attach` 属 UI 行为变化，另开一批。
+    const attachSkillEl = (el as AIDomRefs & {attachSkill?: HTMLElement | null}).attachSkill;
     const backend = ctx.backend || {};
     const compactOf = ctx.compactOf;
     // 会话「忙」判定：与面板同一套构件（ai-session-scope.js）。composer 只服务当前查看会话，
@@ -214,7 +333,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const entryOf = ctx.entryOf;
     const readVideoFile = ctx.readVideoFile;
     // 图片三层限制：经 ctx 取当前投影（未注入时回落内置快照，dev mock 也能跑）。
-    const imageLimits = typeof ctx.imageLimits === 'function' ? ctx.imageLimits : () => DEFAULT_IMAGE_LIMITS;
+    const imageLimits = typeof ctx.imageLimits === 'function' ? ctx.imageLimits : () => FALLBACK_IMAGE_LIMITS;
     // 排队消息的读写经队列模块 API（所有权在 ai-message-queue.js，阶段 A 迁移）
     const queue = ctx.queue;
     const slashState = ctx.slashState;
@@ -362,7 +481,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             }
             if (!item.data) return false;
             // 张数 + 请求预算走 ai-image-policy（单一真源经 ctx 投影，未注入时回落内置快照）。
-            const limits = imageLimits() || DEFAULT_IMAGE_LIMITS;
+            const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
             const currentImages = attachments.filter((current: any) => current.kind === 'image');
             if (currentImages.length >= limits.maxImagesPerMessage) {
                 flash('每条消息最多附加 ' + limits.maxImagesPerMessage + ' 张图片', true);
@@ -370,7 +489,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             }
             const budget = checkRequestBudget(limits, currentImages.concat([{data: item.data}]));
             if (!budget.ok) {
-                flash(budget.reason, true);
+                flash(budget.reason!, true);
                 return false;
             }
             item.id = 'att-' + (nextAttachSeq());
@@ -460,7 +579,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 归一化长边 / 像素 / 边长走投影值（改 Go 的 aiimagepolicy 即可生效），
     // 编码后体积仍用常量兜底——它与 ai-image-encode.js 的默认预算同源。
     function prepareImageAttachment(file: any): any {
-        const limits = imageLimits() || DEFAULT_IMAGE_LIMITS;
+        const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
         return prepareImagePayload(file, {
             maxInputBytes: AI_IMAGE_MAX_INPUT_BYTES,
             maxDim: limits.maxNormalizedDimension,
@@ -525,7 +644,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
         const out: any[] = [];
         if (files.length) {
-            const limits = imageLimits() || DEFAULT_IMAGE_LIMITS;
+            const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
             const currentImages = (opts && Array.isArray(opts.currentImages))
                 ? opts.currentImages
                 : attachments.filter((item: any) => item.kind === 'image');
@@ -533,7 +652,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             // 注意只跳过图片循环——同一次粘贴里的视频不该被图片的问题连累。
             const sourceCheck = checkSourceBatch(limits, currentImages, files);
             if (!sourceCheck.ok) {
-                flash(sourceCheck.reason, true);
+                flash(sourceCheck.reason!, true);
             } else {
                 for (const file of files) {
                     try {
@@ -627,13 +746,13 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (!file) throw new Error('读到的图片数据无法解析');
         // 与粘贴同一条源准入：整批拒收 + 点名上限。
         // 编辑区没有 composer 的 attachments，调用方可传 currentImages 走同一份预算。
-        const limits = imageLimits() || DEFAULT_IMAGE_LIMITS;
+        const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
         const current = (opts && Array.isArray(opts.currentImages))
             ? opts.currentImages
             : attachments.filter((item: any) => item.kind === 'image');
         const sourceCheck = checkSourceBatch(limits, current, [file]);
         if (!sourceCheck.ok) {
-            const err: any = new Error(sourceCheck.reason);
+            const err: any = new Error(sourceCheck.reason!);
             err.sourceCheck = true;
             throw err;
         }
@@ -850,7 +969,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (!showContextMenu) {
             return;
         }
-        const rect = el.attachSkill ? el.attachSkill.getBoundingClientRect() : {right: 200, bottom: 200};
+        const rect = attachSkillEl ? attachSkillEl.getBoundingClientRect() : {right: 200, bottom: 200};
         showContextMenu(skills.map((skill: any) => ({
             label: skill.name + ' — ' + skill.description,
             action: () => {
@@ -930,7 +1049,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // ev：来自输入区手势（Enter/发送按钮）时用于生成中的排队/插话/抢占分流；
     // 斜杠技能调用传 null（只排队不抢占）。排队一律 plain: true——技能调用文本以 / 开头
     // 但已是待发消息，不能再转回 handleSlashText（会死循环）。
-    async function sendComposerMessage(text: any, ev: any) {
+    async function sendComposerMessage(text: any, ev?: any) {
         if (!el.input) return false;
         const sessionId = composerSessionId();
         // 超长兜底：正文超过单条消息上限（手打过长）时整段转附件，正文换成一句占位。

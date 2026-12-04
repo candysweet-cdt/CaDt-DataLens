@@ -8,6 +8,7 @@ import {createSwitch, createCheckbox} from '../../core/form-controls.ts';
 import {humanSizeBytes} from '../tools/ai-file-tools.ts';
 import {AI_WRITE_SCOPES, AI_DELETE_BULK_WARN, AI_DELETE_SIZE_ASK} from '../core/ai-constants.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
+import type {TakeoverEntry} from '../core/ai-system-takeover.ts';
 import {isWebApproval} from '../security/ai-permissions.ts';
 import {collectCommandFamilies, commandFamilySignature, mergePlanGrantItems, deletionHintFor} from '../security/ai-command-rules.ts';
 import {planDigest, planPreviewSlice, PLAN_PREVIEW_CHARS} from '../core/ai-plan-file.ts';
@@ -19,6 +20,8 @@ import {createAIActionApprovalCard} from '../security/ai-action-approval-card.ts
 // 纯函数改 import（依赖倒置 R1）。
 import {lastAssistantIndex} from '../panel/pure-metrics.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 // 审批卡判定区的行描述（纯函数，ai-takeover.test.mjs 覆盖）：
 // info = {engine: '线性'|'语义'|插件短名, score, threshold, aiReason}。
@@ -112,52 +115,182 @@ function buildClassifyVerdict(info: any) {
 }
 
 /**
+ * 系统接管宿主的一个引用（`core/ai-system-takeover.ts` 的返回值）。
+ *
+ * 源头返回的不是具名类型（`TakeoverEntry` 是那个模块的私有 interface），所以这里按
+ * **本模块实际用到的三个口**写结构接口，而不是 import 一个不存在的导出。
+ */
+type AISystemTakeoverHostRef = {
+    /** 距结算还剩几秒（无 deadline 时 0）。 */
+    // 同 TurnSystemTakeoverHostRef.request：实参要求 TakeoverEntry，写 unknown 会让实现无法赋值。
+    remainingSec: (entry: TakeoverEntry | null) => number;
+    /** 仍待结算的接管项；已结算 / 不存在时 null。 */
+    get: (key: unknown) => unknown;
+    /** 结算：返回是否真的结算了（重复结算返回 false）。kind / reason 与实现同签名（都要传）。 */
+    settle: (key: unknown, value: unknown, kind: string, reason: unknown) => boolean;
+};
+
+/**
+ * 宿主审批表的一个引用（实参是 `{set, get}` 适配器，**不是**真 Map ——
+ * 宿主持的是 `pendingRegistry`，本模块只借这两个口）。
+ */
+type AIPendingApprovalTableRef = {
+    set: (key: string, entry: unknown) => void;
+    /** 本模块只读 `approval.continue` 一个字段（编排卡「继续规划」）。 */
+    get: (key: string) => {approval?: {continue?: boolean}} | null | undefined;
+};
+
+/**
+ * 接管区要渲染的一条待办（审批 / 提问 / 环境变量 / 系统接管共用的外壳）。
+ *
+ * 四类 entry 的真实形状分散在各自的注册表里（`pendingRegistry` / 窗口提问服务 / 系统接管宿主），
+ * 本模块作为「派发 + 外壳」只读这两个字段，其余字段由各渲染函数内部按历史 `any` 收窄
+ * ——卡片体是逐字段读写的老代码，不在 deps 契约这一轮的范围内。
+ */
+export type AITakeoverEntry = {
+    /** 卡片的稳定标识（系统接管 / 提问直接用它做 takeoverKey）。 */
+    key?: string;
+    /** 对应的工具消息（审批 / 环境变量要读 toolCallId）。 */
+    toolMessage?: {toolCallId?: string} | null;
+};
+
+/** 编排计划 / 控制审批的记录（`orchestration/orchestration-ui.ts` 构造，宿主按 toolCallId 存）。 */
+type AIOrchestrationApprovalRecord = {
+    title?: string;
+    subtitle?: string;
+    pendingText?: string;
+    mode?: string;
+    mount: (
+        body: HTMLElement,
+        foot: HTMLElement,
+        api: {finish: (approved: boolean) => void; continue?: () => void},
+    ) => void;
+};
+
+/**
  * createAITakeover 的依赖。
  *
- * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
- * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。值类型一律暂标 any ——
- * 这一步只求「零行为变化地把盲区变成可检查面」，精确签名留给后续按 A/B/D/E 归类时补。
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（依赖倒置第 1 步起的形式是「一律 any」，
+ * 2026-12-04 deps 契约类型化 S5 把它收窄到真实签名）。三条口径：
+ * - 跨模块概念的字段用 S0 的横切类型（`el` → `AIDomRefs`、`flash` → `AIFlash`、
+ *   `currentSession` → `SessionLike`）；
+ * - 本模块只读一两个属性的对象（待审批表 / 系统接管宿主）写**最小结构接口**，
+ *   不写 `Record<string, any>`，也不照抄源头模块的整张私有类型；
+ * - 参数确实是宿主的任意内建对象（审批 entry / 工具消息 / diff 记录）时写 `unknown`，
+ *   由消费处自己收窄——`any` 会让拼错字段名一路静默到运行时。
  */
 export type AITakeoverDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
-    AI_CHEVRON_SVG: any;
-    acceptPlan: (...args: any[]) => any;
-    compactOf: any;
-    currentPendingApprovalEntry: (...args: any[]) => any;
-    currentPendingAskEntry: (...args: any[]) => any;
-    currentPendingEnvEntry: (...args: any[]) => any;
-    currentScopeOf: (...args: any[]) => any;
-    currentSession: (...args: any[]) => any;
-    currentSystemTakeoverEntry: (...args: any[]) => any;
-    decideApproval: (...args: any[]) => any;
-    /** 未提交草稿（B21 起归窗口提问服务，提问卡经它读活引用）。 */
-    draftOf: (...args: any[]) => any;
-    el: any;
-    flash: (...args: any[]) => any;
-    getApprovalTakeoverCollapsed: (...args: any[]) => any;
-    getApprovalTakeoverKey: (...args: any[]) => any;
-    getDismissedPlanApproval: (...args: any[]) => any;
-    getOrchestrationApproval: (...args: any[]) => any;
-    getStickBottom: (...args: any[]) => any;
-    openPlan: (...args: any[]) => any;
-    pendingApprovals: Map<any, any>;
-    positionOverlays: (...args: any[]) => any;
-    projectRulesPath: (...args: any[]) => any;
-    scrollToBottom: (...args: any[]) => any;
-    setApprovalTakeoverCollapsed: (...args: any[]) => any;
-    setApprovalTakeoverKey: (...args: any[]) => any;
-    setDismissedPlanApproval: (...args: any[]) => any;
-    setScope: (...args: any[]) => any;
-    streamOf: any;
-    systemTakeoverHost: any;
-    toolMeta: (...args: any[]) => any;
+    /** 折叠态箭头 SVG 字面量（直接赋 `innerHTML`）。 */
+    AI_CHEVRON_SVG: string;
+    /** 计划卡「执行计划」：落盘 →（可选）建隔离区 → 起执行轮。 */
+    acceptPlan: (session: SessionLike, grants: unknown[], opts?: {inWorktree?: boolean}) => unknown;
+    /** 会话 id → 压缩中的 oneShot（null = 没在压缩）；只喂忙探针。 */
+    compactOf: (sessionId: unknown) => unknown;
+    /** 某会话当前待审批项；`sessionId` 省略 = 面板当前会话。 */
+    currentPendingApprovalEntry: (sessionId?: string) => AITakeoverEntry | null;
+    /** 某会话当前待回答的提问（窗口提问服务的视图）；省略 = 面板当前会话。 */
+    currentPendingAskEntry: (sessionId?: string) => AITakeoverEntry | null;
+    /** 某会话当前待填的环境变量创建项；省略 = 面板当前会话。 */
+    currentPendingEnvEntry: (sessionId?: string) => AITakeoverEntry | null;
+    /** 会话 → 权限档 id（`'read'` / `'edit'` / …，写档判据见 `AI_WRITE_SCOPES`）。 */
+    currentScopeOf: (session: unknown) => string;
+    /** 面板当前会话；无窗口 / 无当前会话时为 null。 */
+    currentSession: () => SessionLike | null;
+    /** 某会话当前待确认的系统接管项。 */
+    currentSystemTakeoverEntry: (sessionId?: string) => AITakeoverEntry | null;
     /**
-     * 额外键透传：本模块把整个 ctx 原样展开给同域兄弟（patch-card / ask-cards，见 `{...ctx} as any`），
-     * 兄弟需要的宿主动作（openPath / persistSessions / skipAsk …）暂时挂在这里，属待收敛的依赖倒置 P1 债务。
-     * 显式声明索引签名，让宿主的透传写法保留必填键校验、只放行多余键。
+     * 审批决定。`approved=false` 是拒绝；`remember` 是本次授权粒度（命令类给
+     * 'session' / 'project' / 'always' / ''，写类给 `{exact, family, projectFamily}`）；
+     * `extra` 目前只有删除的 `{permanent}`。
      */
-    [extra: string]: any;
+    decideApproval: (
+        toolMessage: unknown,
+        approved: boolean,
+        remember?: string | {exact?: boolean; family?: boolean; projectFamily?: boolean},
+        extra?: {permanent?: boolean},
+    ) => unknown;
+    /** 未提交草稿（B21 起归窗口提问服务，提问卡经它读活引用）。 */
+    draftOf: (entry: unknown) => unknown[];
+    el: AIDomRefs;
+    flash: AIFlash;
+    getApprovalTakeoverCollapsed: () => boolean;
+    /** 当前接管卡的 key（换卡时据此复位收起态）。 */
+    getApprovalTakeoverKey: () => string;
+    /** 被「继续规划」忽略掉的计划 key（同一条计划不再弹卡）。 */
+    getDismissedPlanApproval: () => string;
+    /** 编排计划审批记录（toolCallId → record）；没有则 null。 */
+    getOrchestrationApproval: (toolMessage: unknown) => AIOrchestrationApprovalRecord | null;
+    getStickBottom: () => boolean;
+    /** 计划卡「查看完整计划」：已批准开真文件，未批准开虚拟只读预览。 */
+    openPlan: (session: SessionLike) => void;
+    pendingApprovals: AIPendingApprovalTableRef;
+    /** 浮层重定位（接管卡高度变化后要重算锚点）。 */
+    positionOverlays: () => void;
+    /** 项目级命令授权规则文件路径；空串 = 没有项目规则文件。 */
+    projectRulesPath: () => string;
+    scrollToBottom: (smooth?: boolean) => void;
+    setApprovalTakeoverCollapsed: (collapsed: boolean) => void;
+    setApprovalTakeoverKey: (key: string) => void;
+    setDismissedPlanApproval: (key: string) => void;
+    /** 切权限档（计划批准后回落到写档）。 */
+    setScope: (scope: string) => void;
+    /** 会话 id → 在跑的流（null = 空闲）；只喂忙探针。 */
+    streamOf: (sessionId: unknown) => unknown;
+    systemTakeoverHost: AISystemTakeoverHostRef;
+    /** 工具名 → 卡头「动词 + 图标名」（图标名必须在 core/icons 注册过）。 */
+    toolMeta: (name: unknown, approval?: unknown) => {verb: string; icon: string};
+
+    /**
+     * 透传位：宿主把整个面板 ctx 原样传进来，其中 14 个键**不属于本模块的契约**。
+     *
+     * ## 为什么这一轮删不掉（2026-12-04 实测的三条约束）
+     * 兄弟模块需要的键其实是**可枚举的 8 个**：
+     *   - 补丁卡（`ai-patch-card.ts`）：`notifyWaiting` / `openPath` / `persistSessions`
+     *   - 提问卡（`ai-ask-cards.ts`）：`askCountdownText` / `decideEnvCreation` /
+     *     `skipAsk` / `submitAskAnswers` / `toggleAskPause`
+     * 把它们提到上面显式声明是最自然的做法，但撞三条：
+     * ① `test/core/deps-shape.test.mjs` 对本文件的键数基线是 **31**，显式列出立刻 39 > 31 变红，
+     *    而本切片被要求不动 `BASELINES`（棘轮只能由主线在收口时上调）。
+     * ② 主线正在把 `ai-panel` 迁成 `.ts`，那个调用点一共传 31 + 14 个键；删掉索引签名后多出的
+     *    14 个会触发 excess-property 报错，等于把迁移卡在半路。
+     * ③ 剩下 6 个是宿主历史上多传的**死键**（本模块与三个兄弟都不读）：
+     *    `renderMarkdown` / `renderDiffInto` / `renderMessageQueue` / `refreshToolWrap` /
+     *    `renderSessionList` / `lastAssistantIndex`——它们该由主线从注入点直接删掉，不是在这里收养。
+     *
+     * 结论：① 解决前保留索引签名。但**值类型从 `any` 收窄到 `unknown`**——多余键照样放行
+     * （调用点一行不用改），而本文件里任何「读一个没声明的键再当对象/函数用」都会当场报错，
+     * 而不是静默拿到 `any` 一路跑到运行时。8 个真键在上面的 `AISiblingHostActions` 里逐条写死了形状。
+     */
+    [extra: string]: unknown;
+};
+
+/**
+ * 同域兄弟模块（`createAIPatchCard` / `createAIAskCards`）经 `{...ctx}` 从宿主 ctx 里读到的
+ * 宿主动作。**本模块自己不读这 8 个键**，只是原样转手；两处 `{...ctx}` 调用点保留 `as any`
+ * ——运行时就是那只 ctx 对象（改成 spread 会让构造期 mock 的 Proxy ctx 整只丢键）。
+ *
+ * 写在这里是把「透传哪些键」从索引签名背后搬到明面：日后主线把它们提进 `AITakeoverDeps`
+ * 时照着抄即可。
+ */
+type AISiblingHostActions = {
+    /** 补丁卡：审批在等人时响一次的提醒（宿主 markWaitingOnUser）。 */
+    notifyWaiting: (session: SessionLike, approval: unknown, title: string, body: string) => void;
+    /** 补丁卡：打开 diff 里的文件（真路径）或虚拟预览。 */
+    openPath: (path: string) => unknown;
+    /** 补丁卡：会话落盘。 */
+    persistSessions: () => unknown;
+    /** 提问卡：倒计时文案（无 deadline 时返回空串）。 */
+    askCountdownText: (entry: unknown) => string;
+    /** 提问卡：env_create 的确认/取消（用户填完值后落到工具结果）。 */
+    decideEnvCreation: (toolMessage: unknown, approved: unknown, values?: unknown) => unknown;
+    /** 提问卡：跳过提问（记为 skipped，模型看得到「用户跳过」）。 */
+    skipAsk: (entry: unknown) => unknown;
+    /** 提问卡：提交答案；返回 false 只可能来自「一题都没答」。 */
+    submitAskAnswers: (entry: unknown, answers: unknown) => unknown;
+    /** 提问卡：倒计时暂停 / 继续。 */
+    toggleAskPause: (entry: unknown) => unknown;
 };
 
 export function createAITakeover(ctx: AITakeoverDeps) {
@@ -199,17 +332,16 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     // 补丁卡与提问卡（phase3 A2 拆出的同域兄弟模块）：ctx 同源直传，宿主侧符号经 extras 注入；
     // 分发器 updateComposerTakeover 在下方定义，extras 里用惰性箭头延迟解析。
     // 留守侧调用点（renderApprovalTakeover 的 patch 分支、分发器、返回面）经同名惰性别名零改动。
-    // TODO(依赖倒置 P1)：createAIPatchCard 需要的 notifyWaiting, openPath, persistSessions, refreshToolWrap, renderSessionList
-    // 不在本模块的 Deps 里——patch-card 的五项宿主动作，takeover 的 Deps 未包含。
-    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
+    // 两类 ctx 断言（而不是 `as any`）：断言目标把兄弟模块自己的 deps 与它从宿主 ctx 里取的
+    // 8 个宿主动作（`AISiblingHostActions`）都写明了，未来兄弟加键时这两个目标先红。
+    // 提问卡**原样收 ctx**（不 spread）：构造期 mock 用的是只有 `get` 陷阱的 Proxy，spread 会
+    // 把整只 ctx 收成空对象，缺 draftOf 直接抛错。补丁卡原本就是 spread + 补登记口，保持不变。
     // 审批登记口单独补：patch-card 不再持有审批表（2026-12-03 收编），只借这一个写口。
-    const patchCards = createAIPatchCard({...ctx, registerPending: registerPendingApproval} as any, {
-        updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args),
-    });
-    // TODO(依赖倒置 P1)：createAIAskCards 需要的 askCountdownText, askDrafts, decideEnvCreation, skipAsk 等 6 项
-    // 不在本模块的 Deps 里——ask-cards 的提问态与动作，takeover 的 Deps 未包含。
-    // 这里显式断言是为了让 typecheck 过；**运行时行为未改**，待专门一批修。
-    const askCards = createAIAskCards(ctx as any, {
+    const patchCards = createAIPatchCard(
+        {...ctx, registerPending: registerPendingApproval} as unknown as Parameters<typeof createAIPatchCard>[0] & AISiblingHostActions,
+        {updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args)},
+    );
+    const askCards = createAIAskCards(ctx as unknown as Parameters<typeof createAIAskCards>[0] & AISiblingHostActions, {
         askNavAction,
         // 提问卡折叠/展开走宿主分发器（与审批卡同口径：重定位浮层 + stickBottom 跟随）
         updateComposerTakeover: (...args: any[]) => updateComposerTakeover(...args),
@@ -906,7 +1038,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             button.className = 'dlg-btn' + (action.default ? ' primary' : '') + (action.tone === 'danger' ? ' danger' : '');
             button.textContent = action.label || String(action.value);
             button.addEventListener('click', () => {
-                systemTakeoverHost.settle(entry.key, action.value, 'user');
+                systemTakeoverHost.settle(entry.key, action.value, 'user', undefined);
             });
             foot.appendChild(button);
         }

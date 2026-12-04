@@ -9,6 +9,8 @@
 // 本模块只读通知记录，不持有任何队列：弹层生命周期仍归宿主（toggleChipsPop / 弹层栈）。
 
 import {iconSvg} from '../../core/icons.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
 
 /** 信箱通知类别 → 短标签（弹层 meta 行的小徽标）。只认白名单才上色。 */
 const MAILBOX_KIND_LABEL: Record<string, string> = {
@@ -25,11 +27,12 @@ const PARKED_REASON: Record<string, string> = {
 };
 
 export type AIMailboxViewDeps = {
-    el: any;
-    notices: {listPending: () => Array<{sessionId: string; items: any[]}>};
-    session: {current: () => any; byId: (sessionId: string) => any};
+    el: AIDomRefs;
+    /** 信箱里等轮边界注入的通知（按会话分组）。 */
+    notices: {listPending: () => Array<{sessionId: string; items: unknown[]}>};
+    session: {current: () => SessionLike | null; byId: (sessionId: string) => SessionLike | null};
     /** 头部胶囊角标（只管数字；显隐由本模块 toggle）。 */
-    setChipCount: (chip: any, count: number, level: number) => void;
+    setChipCount: (chip: Element | null, count: number, level: number) => void;
     /** 当前展开的弹层类别（不是 mailbox 时不重绘）。 */
     popKind: () => string;
     renderPop: (kind: string) => void;

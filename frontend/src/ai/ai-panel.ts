@@ -288,6 +288,7 @@ import {createStreamEventHandlers} from './chat/ai-stream-event-handlers.ts';
 
 import {createAISlash} from './chat/ai-slash.ts';
 import {createAIMessageQueue} from './chat/ai-message-queue.ts';
+import type {QueueItem} from './chat/ai-message-queue.ts';
 import {getHiddenKeys, visibleSessions} from './session/hidden-workspaces.ts';
 import {createAIComposer, renderAttachmentChips} from './chat/ai-composer.ts';
 import {createStopOptions} from './chat/ai-stop-options.ts';
@@ -2988,7 +2989,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // force=true 强扫；sessionOverride 可选（按会话根取缓存与工作区技能目录）。
     // 兼容把会话当第一参的写法（listSkillsRaw(session)）：对象首参按会话处理，不强扫。
 
-    async function listSkills(force: any, sessionOverride: any) {
+    async function listSkills(force?: any, sessionOverride?: any) {
         return (await listSkillsRaw(force, sessionOverride)).filter((skill: any) => !skill.disabled);
     }
 
@@ -5904,7 +5905,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 斜杠技能补全与调用：listSkills（5s 缓存）、来源标签、附件与直发/排队出口
         listSkills: (...args: Parameters<typeof listSkills>) => listSkills(...args),
         addAttachment: (...args: Parameters<typeof addAttachment>) => addAttachment(...args),
-        sendComposerMessage: (...args: Parameters<typeof composerMod.sendComposerMessage>) => composerMod.sendComposerMessage(...args),
+        // 斜杠命令只发正文（第二参 ev 是键盘事件，命令路径没有）——deps 声明也只收 text。
+        sendComposerMessage: (text: any) => composerMod.sendComposerMessage(text),
         // /worktree：面板直连创建（不依赖模型回合；确认卡 → GitWorktreeAdd → 胶囊）
         createWorktree: (label: any) => worktreeMod.createForSession(currentSession(), label),
     });
@@ -6589,7 +6591,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         readVideoFile: (...args: Parameters<typeof toolsFunctions.readVideoFile>) => toolsFunctions.readVideoFile(...args),
         settings,
         showContextMenu,
-        showImagePreview,
+        showImagePreview: (item: any) => showImagePreview(item),
         showNote,
         syncStreamView,
         // 双击 Esc 停止生成（ai-composer.js）：惰性转发，与停止按钮同一条路径
@@ -6677,7 +6679,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         compactOf,
         currentSession,
         syncStreamView,
-        currentQueueItems,
+        currentQueueItems: (): QueueItem[] => currentQueueItems() as QueueItem[],
         planApprovalMessage,
         editQueuedMessage,
         captureComposerMessage,

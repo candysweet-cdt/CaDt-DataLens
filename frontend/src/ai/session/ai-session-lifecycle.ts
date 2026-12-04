@@ -37,7 +37,8 @@ export type AISessionLifecycleDeps = {
         turnStarting: (id: string) => boolean;
         compactPreparing: (id: string) => boolean;
         /** 正在压缩时的专属文案判定（压缩提示比「生成中」更具体）。 */
-        compactLabel: (id: string) => string;
+        /** 该会话在压缩时返回压缩上下文对象（宿主注入 compactOf），调用方只做真值判断，不是文案。 */
+        compactLabel: (id: string) => unknown;
     };
     registry: {
         add: (session: SessionLike) => void;

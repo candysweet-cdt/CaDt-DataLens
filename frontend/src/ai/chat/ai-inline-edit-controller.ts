@@ -20,51 +20,94 @@ import {inlineEditPayload, normalizeMessageAttachments} from './ai-inline-edit.t
 import {inlineEditOf, setInlineEdit} from './ai-inline-edit-state.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
-/** 会话 / 消息（值类型暂标 any：会话模型尚未收口到单一类型）。 */
-type SessionLike = any;
-type MessageLike = any;
+/** 消息形状从会话模型取（normalizeSession 的 messages 元素），不在这里另写一份。 */
+type MessageLike = SessionLike['messages'][number];
+
+/**
+ * 宿主的会话对象在 `normalizeSession` 之外还挂一层**运行期派生字段**：`_mids`（已落盘消息的
+ * mid 序列，ai-panel 的渲染链路写入、ai-session-disk 维护）。它不该进 `SessionLike`
+ * （那不是读盘形状），所以在这里按需拓宽一次，而不是回头改共享类型。
+ */
+type SessionWithDerivedMids = SessionLike & {_mids?: unknown[]};
+
+/** 取会话的 mid 序列（没有 / 形状不对时当空表：恢复编辑态会静默放弃，不会挂错消息）。 */
+function midsOf(session: SessionLike): unknown[] {
+    const mids = (session as SessionWithDerivedMids)._mids;
+    return Array.isArray(mids) ? mids : [];
+}
+
+/** 编辑区附件条的渲染回调（与输入区同一组 handler）。 */
+type InlineAttachHandlers = {
+    onRemove?: (item: unknown) => void;
+    onImageClick?: (item: unknown) => void;
+    onQuoteClick?: (item: unknown) => void;
+    onFileClick?: (item: unknown) => void;
+};
+
+/** 编辑态附件项的来源数据（已发送消息里的图片 / 视频，或剪贴板 / 拖放载荷）。 */
+type InlineAttachSources = unknown;
+
+/** 起轮选项：本模块只给这四个（截断到原位、不截断用户正在编辑的那条、保滚动、带附件）。 */
+type InlineTurnOptions = {
+    truncateAt: number | null;
+    allowPendingEdit: boolean;
+    preserveScroll: boolean;
+    attachments: {images: unknown[]; videos: unknown[]; texts: unknown[]};
+};
 
 export type AIInlineEditDeps = {
     /** 宿主界面重绘出口（D 类共享端口）：本模块只用 renderMessages。 */
     ui: AIUiPort;
-    flash: (text: string, isError?: boolean) => void;
+    flash: AIFlash;
     /** 二次确认（真实现是宿主的 askConfirm；Enter 确认）。 */
-    askConfirm: (message: string, onOk: () => void, okText: string, extra?: any, extra2?: any, opts?: any) => void;
+    askConfirm: (
+        message: string,
+        onOk: () => void,
+        okText: string,
+        extra?: unknown,
+        extra2?: unknown,
+        opts?: unknown,
+    ) => void;
     sessionById: (id: string) => SessionLike | null;
     currentSession: () => SessionLike | null;
     /** 会话是否正在生成 / 压缩 / 起轮中。 */
     isSessionBusy: (sessionId: string) => boolean;
     /** 起轮闸门：返回 {ok, reason}（archived / load_failed / busy）。 */
-    canStartTurn: (session: SessionLike, opts: any) => {ok: boolean; reason?: string};
+    canStartTurn: (session: SessionLike, opts: {busy?: boolean}) => {ok: boolean; reason?: string};
     /** 起一轮（会话级内核）。 */
-    startSessionTurn: (session: SessionLike, text: string, opts: any) => Promise<any>;
+    startSessionTurn: (
+        session: SessionLike,
+        text: string,
+        opts: InlineTurnOptions,
+    ) => Promise<{ok?: boolean; reason?: string; error?: string} | null>;
     /** 起轮失败的统一文案（与手动发送 / 排队冲刷同一张表）。 */
-    flashTurnStartFailure: (result: any, opts: any) => void;
+    flashTurnStartFailure: (result: unknown, opts: {context: string}) => void;
     /** 消息区宿主节点（多宿主：主面板 / 支线标签页）。 */
     msgHost: () => HTMLElement | null;
     /**
-     * 借用输入区（composer）的附件链与编辑器工具——**一端口四项**，不是四个平铺回调：
+     * 借用输入区（composer）的附件链与编辑器工具——**一端口六项**，不是六个平铺回调：
      * 它们共同表达「编辑区复用输入区那套附件能力」，收在一起也让将来换实现只需改一处。
      */
     composer: {
         /** 渲染附件 chip（与输入区同一份实现）。 */
-        renderChips: (container: Element, items: any[], handlers: any) => void;
+        renderChips: (container: Element, items: unknown[], handlers: InlineAttachHandlers) => void;
         /** textarea 自适应高度。 */
         autoGrow: (input: HTMLTextAreaElement) => void;
         /** 走文件选择框取附件（图片降采样 / 视频校验 / 文本读取降级）。 */
-        pickFiles: (opts: any) => Promise<any[]>;
+        pickFiles: (opts: unknown) => Promise<unknown[]>;
         /** 从剪贴板 / 拖放数据取附件。 */
-        fromDataTransfer: (data: any, opts: any) => Promise<any[]>;
+        fromDataTransfer: (data: InlineAttachSources, opts: unknown) => Promise<unknown[]>;
         /** 已发送消息里的图片 → 编辑区附件项。 */
-        fromImages: (images: any) => any[];
+        fromImages: (images: InlineAttachSources) => unknown[];
         /** 已发送消息里的视频 → 编辑区附件项。 */
-        fromVideos: (videos: any) => any[];
+        fromVideos: (videos: InlineAttachSources) => unknown[];
     };
     // ---- 只读预览出口 ----
-    openVirtualDoc: (name: string, content: string, opts: any) => void;
-    openAttachmentDoc: (item: any) => void;
-    showImagePreview: (item: any) => void;
+    openVirtualDoc: (name: string, content: string, opts?: {readOnlyFixed?: boolean; viewKind?: string}) => void;
+    openAttachmentDoc: (item: unknown) => void;
+    showImagePreview: (item: unknown) => void;
 };
 
 export function createAIInlineEditController(deps: AIInlineEditDeps) {
@@ -306,7 +349,7 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
         if (!snap) return;
         const session = deps.sessionById(snap.sessionId);
         if (!session || session !== deps.currentSession()) return;
-        const mids = Array.isArray(session._mids) ? session._mids : [];
+        const mids = midsOf(session);
         const index = snap.mid ? mids.indexOf(snap.mid) : snap.index;
         if (!(index >= 0) || index >= session.messages.length) return;
         const message = session.messages[index];
@@ -367,7 +410,7 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
         if (!gateOrFlash(session, true)) return;
         // 编辑期间可能发生过磁盘重读（另一窗口写入）：按 mid 现算目标下标。
         // 找不到说明这条消息已被换掉——宁可让用户重新选择，也不能按错位下标截断历史。
-        const mids = Array.isArray(session._mids) ? session._mids : [];
+        const mids = midsOf(session);
         const targetIndex = state.mid ? mids.indexOf(state.mid) : state.index;
         if (!(targetIndex >= 0) || targetIndex >= session.messages.length) {
             deps.flash('这条消息已不在会话里（可能被另一窗口改写），请重新选择要编辑的消息', true);

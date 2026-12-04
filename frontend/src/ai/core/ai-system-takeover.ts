@@ -5,11 +5,11 @@
 // 注入的时钟 / 计时器与动态接管规格，逐字段在消费处收窄。
 type Dict = Record<string, any>;
 interface TakeoverAction {value: unknown; default?: boolean; [key: string]: unknown}
-interface TakeoverSpec {
+export interface TakeoverSpec {
     key?: unknown; actions?: unknown; timeoutValue?: unknown; timeoutSec?: unknown;
     sessionId?: unknown; priority?: unknown; [key: string]: unknown;
 }
-interface TakeoverEntry {
+export interface TakeoverEntry {
     key: string; spec: Dict; sessionId: string; priority: number;
     state: string; requestedAt: number; deadline: number; timer: number;
     resolve: ((value: Dict) => void) | null;

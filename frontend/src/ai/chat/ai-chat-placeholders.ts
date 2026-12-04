@@ -10,9 +10,12 @@
 //
 // 文案与优先级是产品语义，原样保留；节点创建走 dom 端口，宿主不在这里被引用。
 
+import type {SessionLike} from '../core/ai-contract-types.ts';
+
 export type AIChatPlaceholdersDeps = {
     dom: {
-        create: (tag: string) => any;
+        /** 节点构造（真实现是 document.createElement；按标签取具体元素类型，img/button 才有 src/type）。 */
+        create: <K extends keyof HTMLElementTagNameMap>(tag: K) => HTMLElementTagNameMap[K];
     };
     ui: {
         /** 「打开 AI 设置」的跳转（空态按钮）。 */
@@ -22,9 +25,9 @@ export type AIChatPlaceholdersDeps = {
     };
     recovery: {
         /** 超限会话的自动整理重试。 */
-        retryTidy: (session: any) => void;
+        retryTidy: (session: SessionLike) => void;
         /** 整份载入（明知超限，用户主动选择）。 */
-        forceLoad: (session: any) => void;
+        forceLoad: (session: SessionLike) => void;
     };
 };
 

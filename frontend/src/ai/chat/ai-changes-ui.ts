@@ -4,6 +4,9 @@
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {iconSvg} from '../../core/icons.ts';
+import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
+import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import type {Backend} from '../../types/backend.d.ts';
 
 // 审阅 diff 块归一：GitDiffFor 的输出**不能整串 trim**——git 的空上下文行是「单个空格」
 // 的行，hunk 恰好以空上下文行结尾时（markdown 等文档极常见），整串 trim 会把它连同
@@ -16,23 +19,59 @@ export function normalizeGitDiffBlock(diff: any) {
         .replace(/(?:\r?\n)+$/, '');
 }
 
+/** 文件改动汇总卡的「审阅」虚拟文档选项（只读快照，连解锁入口都不给）。 */
+type ChangesReviewOptions = {
+    patchReview?: boolean;
+    readOnly?: boolean;
+    readOnlyFixed?: boolean;
+    /** 顶部说明：未跟踪 / 与 HEAD 一致 / 被截断的文件。 */
+    reviewNotes?: string[];
+};
+
 /**
- * createAIChangesUI 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ * `GitStatusFor` 的返回。
  *
- * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
+ * `Backend` 上这两个 Git 方法仍是 `unknown`（生成器没把握 Go 侧结构体，`backend.d.ts`
+ * 里 172 个方法如此），所以在消费处按用到的字段收窄一次——**不要**改生成物，那是
+ * `scripts/gen-backend-types.mjs` 与 Go 结构体注释的活。
+ */
+type GitStatusLike = {
+    available?: boolean;
+    entries?: Array<{state?: string; path?: string}>;
+};
+
+/** `GitDiffFor` 的返回（同上：Backend 侧是 unknown）。 */
+type GitDiffLike = {diff?: string};
+
+/**
+ * createAIChangesUI 的依赖。
+ *
+ * 值类型按**本模块内实际的 `ctx.xxx` 用法**写（2026-12-04 deps 契约类型化 S5 收窄）。
+ * 三条口径：横切概念取 S0 类型（`el` → `AIDomRefs`、`flash` → `AIFlash`、`backend` →
+ * `Backend`、`currentSession` → `SessionLike`）；可缺省的能力写 `X | null`（代码里都有
+ * `typeof … === 'function'` 的降级分支）；宿主内建对象（改动记录）写 `unknown`。
  */
 export type AIChangesUIDeps = {
-    askConfirm: (...args: any[]) => any;
-    backend: any;
-    currentSession: (...args: any[]) => any;
-    el: any;
-    flash: any;
-    getScopeRoot: (...args: any[]) => any;
-    openPath: (...args: any[]) => any;
-    openVirtualDoc: (...args: any[]) => any;
-    panel: any;
-    rollbackGitPaths: (...args: any[]) => any;
-    scopeRootOf: (...args: any[]) => any;
+    /** 二次确认（真实现是宿主的 askConfirm）；未注入时直接执行。 */
+    askConfirm: ((message: string, onOk: () => void) => void) | null;
+    /** Wails 绑定面（本模块只用 GitStatusFor / GitDiffFor 两个口）。 */
+    backend: Backend;
+    /** 面板当前会话（改动汇总按会话算）。 */
+    currentSession: () => SessionLike | null;
+    el: AIDomRefs;
+    flash: AIFlash;
+    /** 窗口工作区根（会话根为空时的回退）。 */
+    getScopeRoot: () => string;
+    /** 打开改动文件（真路径）。 */
+    openPath: (path: string) => unknown;
+    /** 开只读虚拟文档标签（本轮改动审阅）；未注入时降级为逐个 openPath。 */
+    openVirtualDoc: ((name: string, content: string, opts?: ChangesReviewOptions) => void) | null;
+    /** 面板根节点（弹层相对它定位与夹边）。 */
+    panel: HTMLElement;
+    /** 回滚路径到 HEAD（`gitRollbackPaths(paths, untracked, root)`）；未注入时不给撤销入口。 */
+    rollbackGitPaths: ((paths: string[], untracked: string[], root: string) => unknown) | null;
+    /** 会话根（回滚与审阅的 diff 基准，harness 下与窗口根不同）；未注入时回退窗口根。 */
+    scopeRootOf: ((session: SessionLike | null) => string) | null;
 };
 
 export function createAIChangesUI(ctx: AIChangesUIDeps) {
@@ -62,7 +101,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         const root = (scopeRootOf ? scopeRootOf(currentSession()) : '') || getScopeRoot();
         let untrackedSet: any = null;
         try {
-            const status = root && backend.GitStatusFor ? await backend.GitStatusFor(root) : null;
+            const status = root && backend.GitStatusFor ? (await backend.GitStatusFor(root)) as GitStatusLike | null : null;
             if (status && status.available) {
                 untrackedSet = new Set((status.entries || [])
                     .filter((entry: any) => entry.state === 'untracked')
@@ -146,7 +185,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     function showChangesPopover() {
         if (!el.changesPop || !el.changesBtn) return;
         renderChangesPopover();
-        if (!currentSession() || !currentSession().changes.length) return;
+        const session = currentSession();
+        if (!session || !session.changes.length) return;
         el.changesPop.classList.remove('hidden');
         const panelRect = panel.getBoundingClientRect();
         const btnRect = el.changesBtn.getBoundingClientRect();
@@ -344,7 +384,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             let body = '';
             try {
                 const result = root && backend.GitDiffFor
-                    ? await backend.GitDiffFor(root, file.relPath)
+                    ? (await backend.GitDiffFor(root, file.relPath)) as GitDiffLike | null
                     : null;
                 if (result && result.diff && String(result.diff).trim()) body = normalizeGitDiffBlock(result.diff);
             } catch (e) {
