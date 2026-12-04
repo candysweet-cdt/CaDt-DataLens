@@ -118,3 +118,10 @@ export function normalizeSession(raw: any, index: any) {
         opencodeSessionId: aiTextOf(raw.opencodeSessionId) || newOpencodeSessionId(),
     };
 }
+
+/**
+ * 会话的最小形状：以 normalizeSession 的输出为准。
+ * 全仓只有 normalizeSession 一处收敛会话结构（readUser 时逐字段归一），
+ * 所以任何「会话长什么样」的 deps 字段都应该用它，而不是 any。
+ */
+export type SessionLike = NonNullable<ReturnType<typeof normalizeSession>>;

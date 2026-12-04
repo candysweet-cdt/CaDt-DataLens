@@ -25,7 +25,9 @@ interface PersonaCfg {
 }
 
 // AI 配置的最小面（本模块只读 outputLanguage / persona，其余透传给 saveAIConfig）。
-interface AIConfig {
+// 导出供 AI 域 deps 契约统一引用（core/ai-contract-types.ts re-export）；字段保持最小面，
+// 真实全量形状由 config/ai-config-normalize.ts 的 normalizeAIConfig 决定。
+export interface AIConfig {
     outputLanguage?: string;
     persona?: PersonaCfg;
     [key: string]: unknown;
