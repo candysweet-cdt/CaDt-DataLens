@@ -62,6 +62,9 @@ const BASELINES = {
     // render 1 = renderList（真刷设置页列表）；写口叫 replaceGenModels 而不是 setXxx——
     // set 前缀会被棘轮误判成渲染回调，而它其实是配置写口。
     'gen/ai-gen-model-bridge.ts': {keys: 5, render: 1, sibling: 0},
+    // B32：工作区导航桥。7 键：候选池谓词（排归档/支线/临时）与「最近活动」排序收口在模块内；
+    // 切换本体仍走 navigation 模块，这里只决定「切到谁」。
+    'session/ai-session-workspace-nav.ts': {keys: 7, render: 0, sibling: 0},
     'settings/ai-settings-io.ts': {keys: 10, render: 0, sibling: 0},
     'usage/ai-usage-ui.ts': {keys: 3, render: 0, sibling: 0},
     'chat/ai-patch-card.ts': {keys: 12, render: 2, sibling: 0},

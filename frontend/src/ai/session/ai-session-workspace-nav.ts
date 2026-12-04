@@ -1,0 +1,177 @@
+// ai-session-workspace-nav.ts：工作区导航桥（B32 自 ai-panel.js 迁出）。
+//
+// 六个入口都是「外部 / 应用页面要把面板带到某个会话」的路由：
+//   · locateMessage          全局搜索跳转（mid 优先 / liveIndex 兜底）
+//   · setDraft               只把文本放进输入框（运行面板「发给 AI 分析」）
+//   · switchToWorkspace      「切换到此工作区」后把面板会话也对齐
+//   · ensureVisible          关闭工作区后保证当前会话可见
+//   · restoreActive          把「当前会话」带到切换模式后的槽位
+//   · revealActive           让当前会话在列表里可见（切模式后排序变了）
+//
+// 两条跨入口共用的语义在这里收口：
+//   ① 候选池谓词 `eligible`（isWorkspaceEligibleSession：**排归档、排支线、排临时/沙盒**）——
+//     switchToWorkspace 与 restoreActive 曾各写一套条件，各漏一截（一处漏归档与支线、
+//     一处漏临时/沙盒）。同一语义两套条件，漏的那一侧就是静默错误。
+//   ② 排序口径：都取「最近活动」（updatedAt 降序），与列表排序同源。
+//
+// 切换本体仍走 session/ai-session-navigation.ts 的 switchTo（切会话的唯一写入口），
+// 本模块只决定「切到谁」。
+
+import {aiTextOf} from '../core/ai-constants.ts';
+import {isWorkspaceEligibleSession, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
+
+export type AISessionWorkspaceNavDeps = {
+    el: any;
+    /** 打开面板（setDraft 用：外部塞草稿时面板要可见）。 */
+    open: (force?: boolean) => void;
+    sessions: {
+        list: () => any[];
+        activeId: () => string;
+        current: () => any;
+        /** 过滤器后的可见会话（工作区 / 收起状态已应用）。 */
+        visible: () => any[];
+    };
+    /** 会话归属的工作区路径（无归属空串）。 */
+    workspacePath: (session: any) => string;
+    windowWorkspace: () => string;
+    isMultiWorkspace: () => boolean;
+    actions: {
+        /** 全局搜索定位：滚动到该下标并高亮；false = 没定位到。 */
+        jumpToMessage: (index: number) => boolean;
+        /** 切会话的唯一写入口（navigation 模块）。 */
+        switchTo: (id: string, reason: string) => void;
+        reveal: (id: string, session: any) => void;
+        setActive: (id: string) => void;
+        invalidatePendingSwitch: () => void;
+        saveConfig: () => void;
+        renderList: () => void;
+        syncActiveUi: () => void;
+        newNoWorkspace: () => void;
+    };
+};
+
+/** 最近活动在前（与列表排序同源）。 */
+function byRecent(a: any, b: any): number {
+    return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+}
+
+export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
+    /**
+     * 全局搜索跳转：按 mid（优先）/ liveIndex 兜底定位当前会话里的消息并滚动高亮。
+     * 返回 false 表示没定位到（索引滞后或消息已变），调用方自行提示。
+     */
+    function locateMessage(mid: any, liveIndex: any): boolean {
+        const session = deps.sessions.current();
+        if (!session || !Array.isArray(session.messages)) return false;
+        let index = -1;
+        const midText = String(mid || '');
+        if (midText) {
+            index = session.messages.findIndex((message: any) => message && message._mid === midText);
+        }
+        if (index < 0) {
+            const fallback = Math.round(Number(liveIndex));
+            if (Number.isFinite(fallback) && fallback >= 0 && fallback < session.messages.length &&
+                (!session.messages[fallback] || !session.messages[fallback]._mid || session.messages[fallback]._mid === midText)) {
+                index = fallback;
+            }
+        }
+        if (index < 0) return false;
+        return deps.actions.jumpToMessage(index);
+    }
+
+    /** 只把文本放进输入框，不自动发送；触发原生 input 事件让自动高度 / 提示跟着更新。 */
+    function setDraft(text: any): boolean {
+        if (!deps.el.input) return false;
+        deps.open(true);
+        deps.el.input.value = String(text || '');
+        deps.el.input.dispatchEvent(new Event('input', {bubbles: true}));
+        try {
+            deps.el.input.focus();
+            const end = deps.el.input.value.length;
+            if (typeof deps.el.input.setSelectionRange === 'function') deps.el.input.setSelectionRange(end, end);
+        } catch (e) {
+            // 焦点不可用时草稿仍已填入。
+        }
+        return true;
+    }
+
+    /** 「切换到此工作区」：主区显示的仓库与树/面包屑必须一致。只在该工作区确有会话时才切。 */
+    function switchToWorkspace(path: any): boolean {
+        const key = aiWorkspaceKey(aiTextOf(path));
+        if (!key) return false;
+        // 用统一的候选池谓词：**排归档、排支线、排临时/沙盒**。早先这里只排了 transient/noWorkspace
+        // （且因为 workspace 恒空，那两句本来就是冗余的），漏了归档与支线——可能切到一条已归档的
+        // 会话，或切到支线（支线有独立标签页承载，不该当主会话）。
+        const pool = (deps.sessions.list() || []).filter((s: any) =>
+            isWorkspaceEligibleSession(s) && aiWorkspaceKey(deps.workspacePath(s)) === key);
+        if (!pool.length) return false;
+        pool.sort(byRecent);
+        const target = pool[0];
+        if (target.id !== deps.sessions.activeId()) deps.actions.switchTo(target.id, 'workspace-menu');
+        // 切过去的会话可能在那组的很下面、或整组收着：展开分组并滚进视野，否则用户点了
+        // 「切换到此工作区」却在列表里找不到它（主区已经换了，列表没跟）。
+        deps.actions.reveal(target.id, target);
+        return true;
+    }
+
+    /**
+     * 关闭工作区后：若当前会话归属被隐藏的工作区，切到第一条可见会话；一条可见会话都没有
+     * 就新建一条「无工作区沙盒」——绝不 newSession()，否则它的根可能仍是刚隐藏的目录，
+     * 建出来立刻又被过滤掉。
+     */
+    function ensureVisible(): boolean {
+        const visible = deps.sessions.visible();
+        const current = deps.sessions.current();
+        if (current && visible.some((s: any) => s.id === current.id)) return false;
+        const pool = visible.filter((s: any) => isWorkspaceEligibleSession(s)).sort(byRecent);
+        if (pool.length) {
+            deps.actions.switchTo(pool[0].id, 'ensure-visible');
+            return true;
+        }
+        deps.actions.newNoWorkspace();
+        return true;
+    }
+
+    /**
+     * 把「当前会话」带到切换后的槽位。切模式会换 activeSession 的 key（多工作区用全局回退
+     * config.activeSessionId，单工作区用 map[工作区hash]），不搬运的话两边各读各的历史值：
+     * 多→单 会跳回「上次单工作区的会话」，再切回多又跳回多工作区那条。校验：单工作区下只恢复
+     * 属于本工作区的会话，避免面板停在别的仓库的对话上。
+     */
+    function restoreActive(id: any): boolean {
+        const sid = String(id || '');
+        if (!sid) return false;
+        const sess = (deps.sessions.list() || []).find((s: any) => s.id === sid);
+        // 与「切换到此工作区」共用同一个候选池谓词。早先这里排了归档与支线、漏了临时/沙盒，
+        // 两处条件各缺一截（同一语义两套条件正是「判定散落」的典型——漏的那一侧就是静默错误）。
+        if (!sess || !isWorkspaceEligibleSession(sess)) return false;
+        if (!deps.isMultiWorkspace()) {
+            const own = aiWorkspaceKey(deps.windowWorkspace());
+            const sw = aiWorkspaceKey(deps.workspacePath(sess));
+            if (own && sw && own !== sw) return false;
+        }
+        if (sess.id === deps.sessions.activeId()) {
+            deps.actions.renderList();
+            deps.actions.syncActiveUi();
+            return true;
+        }
+        deps.actions.invalidatePendingSwitch();
+        deps.actions.setActive(sess.id);
+        deps.actions.saveConfig();
+        deps.actions.renderList();
+        deps.actions.syncActiveUi();
+        return true;
+    }
+
+    /** 让**当前会话**在列表里可见（切模式后排序规则变了，当前会话可能被排出滚动区）。 */
+    function revealActive(): boolean {
+        const id = deps.sessions.activeId();
+        if (!id) return false;
+        const sess = (deps.sessions.list() || []).find((s: any) => s.id === id);
+        if (!sess) return false;
+        deps.actions.reveal(sess.id, sess);
+        return true;
+    }
+
+    return {locateMessage, setDraft, switchToWorkspace, ensureVisible, restoreActive, revealActive};
+}

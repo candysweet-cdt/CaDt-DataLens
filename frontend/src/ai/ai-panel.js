@@ -45,12 +45,13 @@ import {normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, encode
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
 import {resolveSessionModelRef, sessionContextWindow} from './session/ai-session-model-ref.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
-import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
+import {mergeLoadedSessions, metasDiffer as metasDifferOf, overlayHydrated} from './session/ai-session-merge.ts';
 
 import {compactRun} from './session/ai-compact-run.ts';
 import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compactPreparationAborts, nextSwitchSeq} from './session/ai-session-inflight.ts';
 import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
+import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
 import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-model-actions.ts';
 import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
@@ -6267,6 +6268,33 @@ async function requestApproval(session, toolMessage, info) {
         tempSessionTitle: AI_TEMP_SESSION_TITLE,
     });
     function newTempSession() { return sessionCreateMod.newTempSession(); }
+    // 工作区导航桥（B32）：六个「把面板带到某个会话」的路由迁进 session/ai-session-workspace-nav.ts。
+    // 候选池谓词（排归档 / 支线 / 临时）与「最近活动」排序在模块内收口——switchToWorkspace 与
+    // restoreActive 曾各写一套条件、各漏一截；切换本体仍走 sessionNav（切会话的唯一写入口）。
+    const workspaceNav = createAISessionWorkspaceNav({
+        el,
+        open: (force) => open(force),
+        sessions: {
+            list: () => sessionList(),
+            activeId: () => activeSessionId(),
+            current: () => currentSession(),
+            visible: () => getVisibleSessions(),
+        },
+        workspacePath: (session) => sessionWorkspacePath(session),
+        windowWorkspace: () => windowWorkspacePath(),
+        isMultiWorkspace: () => isMultiWorkspace(),
+        actions: {
+            jumpToMessage: (index) => jumpToSessionMessage(index),
+            switchTo: (id, reason) => switchSession(id, reason),
+            reveal: (id, session) => sessionListMod.revealSession(id, session),
+            setActive: (id) => setActiveSessionId(id),
+            invalidatePendingSwitch: () => invalidatePendingSwitch(),
+            saveConfig: () => cfgWriter.save(),
+            renderList: () => renderSessionList(),
+            syncActiveUi: () => syncActiveSessionUI(),
+            newNoWorkspace: () => newNoWorkspaceSession(),
+        },
+    });
     function newNoWorkspaceSession() { return sessionCreateMod.newNoWorkspaceSession(); }
     function showNewSessionMenu() { return sessionCreateMod.showNewSessionMenu(); }
     function newSessionInWorkspace(group) { return sessionCreateMod.newSessionInWorkspace(group); }
@@ -7020,24 +7048,6 @@ async function requestApproval(session, toolMessage, info) {
     }
 
 
-    function metasDiffer(metas) {
-        const diskIds = new Set();
-        for (const meta of metas || []) {
-            diskIds.add(meta.id);
-            const session = sessionList().find((item) => item.id === meta.id);
-            // 两边都有：只看列表看得见的字段（内存里正文可能领先磁盘，那不是「变了」）
-            if (session && !sessionMetaMatches(meta, session)) return true;
-        }
-        for (const session of sessionList()) {
-            if (diskIds.has(session.id)) continue;
-            // 临时会话本来就不在磁盘列表里（读盘按 meta.temp 滤掉），不是「别处删了它」
-            if (isTransientSession(session)) continue;
-            // 磁盘上没有：还没落过盘的新会话不算差异；其余说明别处删了它，得重读
-            if (!session._unsaved) return true;
-        }
-        return false;
-    }
-
     function reloadStoredAIState() {
         if (floatWindow) return;
         if (!cfgWriter.useDisk()) {
@@ -7062,7 +7072,7 @@ async function requestApproval(session, toolMessage, info) {
         sessionStore.loadMetas()
             .then((metas) => {
                 lastDiskLoadAt = Date.now();
-                if (!metasDiffer(metas)) {
+                if (!metasDifferOf(metas, sessionList())) {
                     renderSessionList();
                     return null;
                 }
@@ -8610,38 +8620,10 @@ async function requestApproval(session, toolMessage, info) {
         bridgeGenModelDelete: (ref) => genModelBridge.remove(ref),
         // 全局搜索跳转：按 mid（优先）/ liveIndex 兜底定位当前会话里的消息并滚动高亮。
         // 返回 false 表示没定位到（索引滞后或消息已变），调用方自行提示。
-        bridgeLocateMessage: (mid, liveIndex) => {
-            const session = currentSession();
-            if (!session || !Array.isArray(session.messages)) return false;
-            let index = -1;
-            const midText = String(mid || '');
-            if (midText) {
-                index = session.messages.findIndex((message) => message && message._mid === midText);
-            }
-            if (index < 0) {
-                const fallback = Math.round(Number(liveIndex));
-                if (Number.isFinite(fallback) && fallback >= 0 && fallback < session.messages.length &&
-                    (!session.messages[fallback] || !session.messages[fallback]._mid || session.messages[fallback]._mid === midText)) {
-                    index = fallback;
-                }
-            }
-            if (index < 0) return false;
-            return jumpToSessionMessage(index);
-        },
+        bridgeLocateMessage: (mid, liveIndex) => workspaceNav.locateMessage(mid, liveIndex),
         // 只把文本放进输入框，不自动发送：外部功能（如运行面板「发给 AI 分析」）用。
         // 触发原生 input 事件让自动高度 / 发送按钮 / 斜杠命令提示跟着更新。
-        bridgeSetDraft: (text) => {
-            if (!el.input) return false;
-            open(true);
-            el.input.value = String(text || '');
-            el.input.dispatchEvent(new Event('input', {bubbles: true}));
-            try {
-                el.input.focus();
-                const end = el.input.value.length;
-                if (typeof el.input.setSelectionRange === 'function') el.input.setSelectionRange(end, end);
-            } catch (e) { /* 焦点不可用时草稿仍已填入 */ }
-            return true;
-        },
+        bridgeSetDraft: (text) => workspaceNav.setDraft(text),
         // 后台终端标签页（内容区）用的桥：快照 / 输出订阅 / 停止
         bridgeBgJob: (jobId) => bgJobSnapshot(String(jobId || '')),
         // 子代理详情标签页（内容区）用的桥：挂载/卸载视图根节点。正文渲染留在面板内，
@@ -8702,77 +8684,17 @@ async function requestApproval(session, toolMessage, info) {
         // 「切换到此工作区」后把面板会话也对齐：不切的话主区显示的是**别的仓库**的会话，
         // 而树/面包屑已经换到新仓库，两处不一致（用户实测觉得歧义）。
         // 只在该工作区确有会话时才切；没有就返回 false，由调用方提示，不擅自新建。
-        bridgeSwitchToWorkspaceSession: (path) => {
-            const key = aiWorkspaceKey(aiTextOf(path));
-            if (!key) return false;
-            // 用统一的候选池谓词：**排归档、排支线、排临时/沙盒**。早先这里只排了 transient/noWorkspace（且因为 workspace 恒空，那两句
-            // 本来就是冗余的），漏了归档与支线——「切换到此工作区」可能切到一条已归档的会话，或切到支线（支线有独立标签页承载，
-            // 不该当主会话）。
-            const pool = (sessionList() || []).filter((s) =>
-                isWorkspaceEligibleSession(s) &&
-                aiWorkspaceKey(sessionWorkspacePath(s)) === key);
-            if (!pool.length) return false;
-            // 取最近活动的一条（与列表排序同源），避免切到一条很早以前的旧对话
-            pool.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
-            const target = pool[0];
-            if (target.id !== activeSessionId()) switchSession(target.id, 'workspace-menu');
-            // 切过去的会话可能在那组的很下面、或整组收着：展开分组并滚进视野，
-            // 否则用户点了「切换到此工作区」却在列表里找不到它（主区已经换了，列表没跟）。
-            sessionListMod.revealSession(target.id, target);
-            return true;
-        },
+        bridgeSwitchToWorkspaceSession: (path) => workspaceNav.switchToWorkspace(path),
         // 关闭工作区后：若当前会话归属被隐藏的工作区，切到第一条可见会话；一条可见会话都没有就新建一条「无工作区沙盒」
         // ——绝不 newSession()，否则它的根可能仍是刚隐藏的目录（活动文件父目录 / 多工作区焦点根），建出来立刻又被过滤掉。
-        bridgeEnsureVisibleSession: () => {
-            const visible = getVisibleSessions();
-            const current = currentSession();
-            if (current && visible.some((s) => s.id === current.id)) return false;
-            const pool = visible.filter((s) => isWorkspaceEligibleSession(s))
-                .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
-            if (pool.length) {
-                switchSession(pool[0].id, 'ensure-visible');
-                return true;
-            }
-            newNoWorkspaceSession();
-            return true;
-        },
+        bridgeEnsureVisibleSession: () => workspaceNav.ensureVisible(),
         // 把「当前会话」带到切换后的槽位。切模式会换 activeSession 的 key（多工作区用全局回退 config.activeSessionId，
         // 单工作区用 map[工作区hash]），不搬运的话两边各读各的历史值：多→单 会跳回「上次单工作区的会话」，再切回多又跳回
         // 多工作区那条（用户实测的「很抽象的 Bug」）。校验：单工作区下只恢复属于本工作区的会话，避免面板停在别的仓库的对话上。
-        bridgeRestoreActiveSession: (id) => {
-            const sid = String(id || '');
-            if (!sid) return false;
-            const sess = (sessionList() || []).find((s) => s.id === sid);
-            // 与「切换到此工作区」共用同一个候选池谓词：排归档、排支线、排临时/沙盒。
-            // 早先这里排了归档与支线、漏了临时/沙盒，两处条件各缺一截（同一语义两套条件 正是「判定散落」的典型——漏的那一侧就是静默错误）。
-            if (!sess || !isWorkspaceEligibleSession(sess)) return false;
-            if (!isMultiWorkspace()) {
-                const own = aiWorkspaceKey(windowWorkspacePath());
-                const sw = aiWorkspaceKey(sessionWorkspacePath(sess));
-                if (own && sw && own !== sw) return false;
-            }
-            if (sess.id === activeSessionId()) {
-                renderSessionList();
-                syncActiveSessionUI();
-                return true;
-            }
-            invalidatePendingSwitch();
-            setActiveSessionId(sess.id);
-            cfgWriter.save();
-            renderSessionList();
-            syncActiveSessionUI();
-            return true;
-        },
+        bridgeRestoreActiveSession: (id) => workspaceNav.restoreActive(id),
         // 让**当前会话**在列表里可见（切模式后排序规则变了，当前会话可能被排出滚动区）。
         // 与 revealSession 同源：展开它所在分组 + 滚进视野，已在视野内则不动。
-        bridgeRevealActiveSession: () => {
-            const id = activeSessionId();
-            if (!id) return false;
-            const sess = (sessionList() || []).find((s) => s.id === id);
-            if (!sess) return false;
-            sessionListMod.revealSession(sess.id, sess);
-            return true;
-        },
+        bridgeRevealActiveSession: () => workspaceNav.revealActive(),
         // 三个「会话 / 工作区」只读查询的实现已搬进 ai/session/ai-session-queries.ts（2026-12-03 架构评估第一批）：宿主只提供事实来源，
         // 方法名与返回结构保持不变，主窗口商品条 / 编排页 / 工作区面包屑 / get_state 的调用点零改动。
         bridgeListSessions: (callerSessionId) => sessionQueries.listSessions(callerSessionId),

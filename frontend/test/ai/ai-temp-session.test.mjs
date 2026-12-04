@@ -152,8 +152,9 @@ test('磁盘重读不把临时会话弄丢、也不把它当「别处删了」',
     // 整份替换走会话注册表（2026-12 P3：sessions = … 收口到 createSessionRegistry.replaceAll）
     assert.match(apply, /sessionRegistry\.replaceAll\(keptTransient\.length \? next\.concat\(keptTransient\) : next\)/);
 
-    const differ = sliceFunction(panel, 'function metasDiffer(metas)');
-    assert.match(differ, /if \(isTransientSession\(session\)\) continue;/);
+    // B32：metasDiffer 已是 merge 模块的纯函数（sessions 经参数传入），断言随实现走。
+    const merge = readFileSync(new URL('../../src/ai/session/ai-session-merge.ts', import.meta.url), 'utf8');
+    assert.match(merge, /if \(isTransientSession\(session\)\) continue;/);
 });
 
 test('临时会话不预取认知索引；会话列表给「临时」徽标', () => {

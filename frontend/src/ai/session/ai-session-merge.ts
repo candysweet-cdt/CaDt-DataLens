@@ -14,6 +14,8 @@
 // 内存正文当成新版写回去。
 
 import {BODY_DERIVED_KEYS} from './ai-session-hydration.ts';
+import {isTransientSession} from './ai-session-scope.ts';
+import {sessionMetaMatches} from '../panel/pure-imports.ts';
 
 // 回退成占位（stub）后不该被磁盘 meta 覆盖的会话内部键：它们描述「已经水合的正文」，
 // 而 overlayHydrated 的语义正是「保留内存正文、只同步 meta」。
@@ -70,6 +72,29 @@ export function mergeLoadedSessions(memory: Array<Record<string, any>> | null, n
  *   readStartedAt：本轮读盘起点（这段时间内本窗口写过的 meta 保留内存版本）
  * 对齐后的新列表（顺序以 stubs 为准）
  */
+/**
+ * 判断磁盘 meta 列表与内存表是否已经分叉（决定要不要走全量读 + 合并的重路）。
+ * B32 自 ai-panel.js 迁出：内存里正文可能领先磁盘，那不算「变了」；临时会话本来就不在
+ * 磁盘列表里，也不是「别处删了它」。
+ */
+export function metasDiffer(metas: Array<any>, sessions: Array<any>): boolean {
+    const diskIds = new Set<string>();
+    for (const meta of metas || []) {
+        diskIds.add(meta.id);
+        const session = sessions.find((item) => item.id === meta.id);
+        // 两边都有：只看列表看得见的字段（内存里正文可能领先磁盘，那不是「变了」）
+        if (session && !sessionMetaMatches(meta, session)) return true;
+    }
+    for (const session of sessions) {
+        if (diskIds.has(session.id)) continue;
+        // 临时会话本来就不在磁盘列表里（读盘按 meta.temp 滤掉），不是「别处删了它」
+        if (isTransientSession(session)) continue;
+        // 磁盘上没有：还没落过盘的新会话不算差异；其余说明别处删了它，得重读
+        if (!session._unsaved) return true;
+    }
+    return false;
+}
+
 export function overlayHydrated(memory: Array<Record<string, any>> | null, stubs: Array<Record<string, any>>, opts: { readStartedAt?: number } = {}): Array<Record<string, any>> {
     const next = Array.isArray(stubs) ? stubs : [];
     const memoryById = new Map<string, Record<string, any>>();
