@@ -1,21 +1,21 @@
 // usage-stats-pane.test.mjs —— 使用统计面板布局的接线守卫。
 //
-// 背景（2026-11-22 用户实测）：使用统计作为「应用页面」标签页打开后，
+// 背景（用户实测）：使用统计作为「应用页面」标签页打开后，
 // 各板块（Token 活动 / 趋势 / 模型用量 / 请求日志）上下紧贴、没有间距。
 // 根因：板块间距靠 .us-root 的 flex gap，但骨架只往 host 里塞 .us-card，
 // 没给 host 加 .us-root——应用页面宿主是 .apppage-root（无此 class），设置页旧宿主
 // 是 #usage-stats-root（也无此 class），两处都拿不到 gap 布局。
 //
 // 修复契约：
-//   · mountSkeleton 必须给 host 加 .us-root（组件自带样式，不依赖宿主 class）；
-//   · 卸载函数必须移除 .us-root（关标签后不留残留 class）；
-//   · .us-root CSS 必须有 flex column + gap 提供板块间距。
+// · mountSkeleton 必须给 host 加 .us-root（组件自带样式，不依赖宿主 class）；
+// · 卸载函数必须移除 .us-root（关标签后不留残留 class）；
+// · .us-root CSS 必须有 flex column + gap 提供板块间距。
 //
-// 2026-11-22 追加：趋势/环形图宽度变化不重建。根因是只监听 window.resize，
+// 追加：趋势/环形图宽度变化不重建。根因是只监听 window.resize，
 // 而侧栏展开/收起、编辑器分栏拖动、标签页宽度变化都不派发 window.resize。
 // 修复用 ResizeObserver 直接观察两个图表容器，window.resize 仅作宿主不派发 RO 的兜底。
 // 守卫：mountSkeleton 必须 observe 两个容器 + 保留 window.resize；
-//       卸载必须 disconnect RO + removeEventListener（对称解绑，避免重挂重复绑定）。
+// 卸载必须 disconnect RO + removeEventListener（对称解绑，避免重挂重复绑定）。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,7 +27,7 @@ import {readAllStyles} from '../_helpers/css.mjs';
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const paneSrc = readFileSync(join(srcRoot, 'settings/panes/settings-pane-usage-stats.ts'), 'utf8');
 const cssSrc = readAllStyles();
-// 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
+// 应用页面宿主已搬 shell/app-pages-host.ts（P）
 const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8')
     + readFileSync(join(srcRoot, 'shell/app-pages-host.ts'), 'utf8');
 
@@ -65,7 +65,7 @@ test('.us-root CSS 提供 flex column + gap 板块间距', () => {
     assert.ok(/flex-direction:\s*column/.test(m[1]), '.us-root 必须是纵向排列');
     assert.ok(/gap:\s*\d+px/.test(m[1]), '.us-root 必须有 gap 提供板块间距');
     // 负向断言：us-root 加在宿主 .apppage-root 身上（同节点合并），自带 padding 会在同特异性
-    // 下因声明更晚压掉宿主内边距，整页贴边（2026-11-22 用户实测）。留白统一由宿主给。
+    // 下因声明更晚压掉宿主内边距，整页贴边（用户实测）。留白统一由宿主给。
     assert.ok(!/padding/.test(m[1]), '.us-root 不得自带 padding（会压掉 .apppage-root 的内边距，整页贴边）');
 });
 
@@ -99,7 +99,7 @@ test('.apppage-root 宿主统一给内边距、宽度收住并整体居中', () 
     assert.ok(/margin:\s*0\s+auto/.test(m[1]), '宿主必须 margin auto 整体居中（2026-11-22 用户反馈：左对齐难看）');
 });
 
-// 2026-11-22 追加：请求日志「每页条数」下拉露出浏览器原生菜单（白底 10/20/50）。
+// 追加：请求日志「每页条数」下拉露出浏览器原生菜单（白底 10/20/50）。
 // 根因：该 select 经 createSelect 建成原生控件，但使用统计作为「应用页面」标签页不走
 // settings-ui 的 enhanceSetSelects 扫描（只扫 .settings-pane / .apppage-root 里已存在的），
 // 且骨架是 mount 后异步建的，扫描时机也赶不上。修复：给 pane 注入 enhanceSelect，

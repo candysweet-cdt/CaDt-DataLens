@@ -1,17 +1,17 @@
 // 子代理命令沙箱的接线护栏（能力快照方案 docs/unfinished-plans/subagent-capabilities-redesign.md，
 // 取代旧 subagent-sandbox.md 的 scope→沙箱映射护栏）。
 //
-// 不变量（2026-11-28 能力快照重构后）：
-//   P1 沙箱档来自能力快照 fs.mode（派出时定死）：主会话返回 null（主会话边界是审批链）；
-//      快照缺失按最窄 read-only，绝不降级成「不沙箱」
-//   P2 写根优先取快照 fs.workspaceRoot（派单时解析定死，worktree 优先）；缺失时回退
-//      worktree → 会话工作区 → 范围根，取不到交给 Go 侧 fail-closed
-//   P3 父档 → 快照的映射在 composeAgentCapabilities 合成（见 agent-capabilities.test.mjs），
-//      这里只锁面板消费侧
-//   P4 host.default 子代理工具表挂命令四件套（run / background / check / stop）
-//   P5 run_command 分支：沙箱时跳过审批、调 AIRunShellCommandConfined
-//   P6 background_command 分支：沙箱档走 AICommandStartConfined，且先过项目 deny 规则
-//   P7+ 嵌套投递 / 收件箱 / 收尾轮等编排不变量随原护栏保留
+// 不变量（能力快照重构后）：
+// P1 沙箱档来自能力快照 fs.mode（派出时定死）：主会话返回 null（主会话边界是审批链）；
+// 快照缺失按最窄 read-only，绝不降级成「不沙箱」
+// P2 写根优先取快照 fs.workspaceRoot（派单时解析定死，worktree 优先）；缺失时回退
+// worktree → 会话工作区 → 范围根，取不到交给 Go 侧 fail-closed
+// P3 父档 → 快照的映射在 composeAgentCapabilities 合成（见 agent-capabilities.test.mjs），
+// 这里只锁面板消费侧
+// P4 host.default 子代理工具表挂命令四件套（run / background / check / stop）
+// P5 run_command 分支：沙箱时跳过审批、调 AIRunShellCommandConfined
+// P6 background_command 分支：沙箱档走 AICommandStartConfined，且先过项目 deny 规则
+// P7+ 嵌套投递 / 收件箱 / 收尾轮等编排不变量随原护栏保留
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -134,7 +134,7 @@ test('read_video 下发按会话视频能力裁剪，执行守卫用同一判定
 test('P7 子代理挂 wait_agent，且等的是自己的收件箱（不指向具体代理）', () => {
     const text = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
-    // 2026-11-17 实测：子代理工具表没有 wait_agent，用 background 派单后结果只能靠结算通知回流，
+    // 实测：子代理工具表没有 wait_agent，用 background 派单后结果只能靠结算通知回流，
     // 那条路对子代理会话不可靠（B 支一条支线的第 5 层汇报丢失）。能派单就必须能收。
     // spawn/wait/agent_send 三件套都在同一个 canSpawn 条件块里（层级 + 快照双闸）。
     const spawnBlock = sliceBetween(tools, 'if (canSpawn) {', '\n        }');
@@ -151,11 +151,11 @@ test('P7 子代理挂 wait_agent，且等的是自己的收件箱（不指向具
     assert.ok(!waitFn.includes('aiDelay('), '不许退化成轮询等待');
     // 收尾轮不消费收件箱（runSubRound 的 !s.wrapUp）：此时必须立即返回，否则空等满超时。
     assert.ok(waitFn.includes('wrapUp'), '收尾轮守卫必须在，否则最后一步改进程会白等');
-    // 2026-11-17 审查抓到：车道快照曾从**工具 ctx** 取（那里只有 session/toolMessage/stream），
+    // 审查抓到：车道快照曾从**工具 ctx** 取（那里只有 session/toolMessage/stream），
     // 恒为 undefined ⇒ 判定等于关掉。它必须来自模块 ctx。
     assert.ok(!waitFn.includes('ctx.queueLanesOf'), 'queueLanesOf 不能从工具 ctx 取（那里没有）');
     assert.ok(text.includes('const queueLanesOf = ctx.queueLanesOf'), '要从模块 ctx 解包一次供闭包使用');
-    // 2026-11-19 排队语义重设计：排队车道不算待消费输入（不打扰等待，唤醒也读不到内容），
+    // 排队语义重设计：排队车道不算待消费输入（不打扰等待，唤醒也读不到内容），
     // 只有 steer 算；queue 只在超时检查点提示「输入框有排队消息」。
     assert.ok(waitFn.includes('lanesOf(viewer.id).steer'), 'countPending 只认 steer 车道');
     assert.ok(waitFn.includes('lanesOf(viewer.id).queue'), '超时检查点要提示排队消息');
@@ -167,7 +167,7 @@ test('P7 子代理挂 wait_agent，且等的是自己的收件箱（不指向具
 });
 
 test('P10 嵌套投递：结算与提问都经 deliverToParent，不只看 sessions 表', () => {
-    // 2026-11-17 五层嵌套实测：层5 的结论没回到层4。根因是 sessionById(parentSessionId)
+    // 五层嵌套实测：层5 的结论没回到层4。根因是 sessionById(parentSessionId)
     // 对子代理会话恒为 null（子会话不进 sessions 表），于是第 2 层起的通知全部静默丢失。
     const text = sourceOf('ai/agent/ai-subagents.ts');
     assert.ok(text.includes('function deliverToParent('), '必须有统一的父级投递入口');
@@ -190,7 +190,7 @@ test('P11 收件箱来源前缀三方可辨：用户插话 / 主代理消息 / �
 });
 
 test('P12 嵌套提问可作答：能派单的层同时挂 agent_send，且方向限死自己的下级', () => {
-    // 2026-11-17 审查发现：buildAskNotice 教父代理用 agent_send(askId=…) 作答，但子代理工具表
+    // 审查发现：buildAskNotice 教父代理用 agent_send(askId=…) 作答，但子代理工具表
     // 里没有它 —— 嵌套时父是子代理，收得到提问却答不了，只能等 120s 放行。
     const text = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
@@ -223,7 +223,7 @@ test('P13 收尾轮真的不下发工具，幻觉调用直接收尾（不死循�
 });
 
 test('P14 孤儿接管与投递兜底：父终态不级联，但下级必须有归处', () => {
-    // 2026-11-18 bug-hunt 实测：层3「工具动作接线审查」50 轮预算耗尽自动 done（终态不级联，
+    // bug-hunt 实测：层3「工具动作接线审查」50 轮预算耗尽自动 done（终态不级联，
     // 下级结论可能还有价值，agent_stop 才显式级联），它派出的三个层4 对账子代理还在跑；
     // 结算时 deliverToParent 两头落空——父不在 subAgents、sessionById(子代理会话 id) 恒 null，
     // 四条「结论未能投递」flash，结论就地蒸发。
@@ -246,7 +246,7 @@ test('P14 孤儿接管与投递兜底：父终态不级联，但下级必须有�
 });
 
 test('P15 嵌套预算继承：子代理再派单未点名 maxRounds 时继承派出方的上限', () => {
-    // 2026-11-18 bug-hunt 实测诱因：主代理派层2给了 maxRounds 80，层2 派层3没传 → 落回
+    // bug-hunt 实测诱因：主代理派层2给了 maxRounds 80，层2 派层3没传 → 落回
     // 设置默认 50 → 中间层先饿死自动收尾，下级成孤儿。显式点名永远优先，主代理派单不继承。
     const text = sourceOf('ai/agent/ai-subagents.ts');
     const fn = sliceBetween(text, 'async function startSubAgent(', 'async function runSubAgent(');
@@ -257,7 +257,7 @@ test('P15 嵌套预算继承：子代理再派单未点名 maxRounds 时继承�
 });
 
 test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威判定在落盘前（§5.2/§5.5）', () => {
-    // 2026-12-03：执行协调搬进 tools/ai-write-exec.ts，断言对象换成模块（行为测试在
+    // 执行协调搬进 tools/ai-write-exec.ts，断言对象换成模块（行为测试在
     // test/ai/tools/ai-write-exec.test.mjs 的 18 例）。
     const write = sourceOf('ai/tools/ai-write-exec.ts');
     const branch = sliceBetween(write, 'let decision', "deps.logPermission('write', rel, decision.decision");

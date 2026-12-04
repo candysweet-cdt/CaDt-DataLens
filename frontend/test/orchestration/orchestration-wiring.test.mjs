@@ -39,7 +39,7 @@ test('六个编排事件都登记为 workspace 范围', () => {
 });
 
 test('main.js：常驻订阅、应用页面挂载器、桥视图工厂与 AI 适配器都接上', () => {
-    // 装配参数已搬 shell/ai-panel-deps.ts（2026-12）
+    // 装配参数已搬 shell/ai-panel-deps.ts
     const main = read('main.ts') + read('shell/ai-panel-deps.ts');
     assert.match(main, /ensureOrchestrationHost\(\)\.subscribe\(appEvents/, '主组合根没有登记编排常驻订阅');
     // 挂载器签名现带类型注解 (root: any, workspace: any)
@@ -73,7 +73,7 @@ test('四个编排工具定义、目录、分组与执行分支齐全', () => {
             name + ' 缺执行分支（switch case 或 toolRegistry labels）',
         );
     }
-    // toolMeta 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    // toolMeta 已搬 ai-tool-card-parts.ts（P2）
     const cards = read('ai/tools/ai-tool-cards.ts') + read('ai/tools/ai-tool-card-parts.ts');
     for (const name of names) {
         assert.match(cards, new RegExp("case '" + name + "'"), name + ' 缺工具卡元数据');
@@ -87,7 +87,7 @@ test('Worker 工具裁剪与写闸都在宿主接线里，不靠 prompt', () => 
     const panel = stripTypes(read('ai/ai-panel.ts'));
     // TE2：回合收尾在 ai/turn/ai-round-runner.ts（起轮事实仍在 panel 的 startSessionTurnInner）
     const runner = read('ai/turn/ai-round-runner.ts');
-    // 2026-12-03：写闸与删闸都搬进 tools/ai-write-exec.ts / ai-delete-exec.ts（受控写入前必须调它）
+    // ：写闸与删闸都搬进 tools/ai-write-exec.ts / ai-delete-exec.ts（受控写入前必须调它）
     const writeExec = read('ai/tools/ai-write-exec.ts');
     const deleteExec = read('ai/tools/ai-delete-exec.ts');
     assert.match(writeExec, /orchestration\.authorizeWrite/, '受控写入前没有调用编排写闸');
@@ -109,7 +109,7 @@ test('审批卡回归：mock this / audit 阈值 / 提交中关闭 / 跨工作�
     assert.match(domain, /d\.timeoutSec > 0[\s\S]{0,120}'wait'/, 'ask 不限时应转成 timeoutAction=wait');
     const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.match(panel, /refreshProjections/, '磁盘重读后必须重放编排投影');
-    // 2026-12-03：裁定的收尾顺序随审批登记簿搬进 approval/pending-registry.ts
+    // ：裁定的收尾顺序随审批登记簿搬进 approval/pending-registry.ts
     assert.match(read('ai/approval/pending-registry.ts'), /!deps\.toolHalted\(toolMessage\)/,
         '用户停止后不得再发回合恢复事实');
 });
@@ -147,7 +147,7 @@ test('编排审批复用 composer 接管卡，首屏批次只留标题+描述，
     assert.match(domain, /留空 = 继承母会话/, '模型留空必须写明继承母会话');
     assert.match(domain, /isMultiWorkspace\(\)/, '多工作区派发必须跨当前聚焦根接收');
     assert.match(domain, /cancelFromHost/, '停止生成必须让在飞的创建请求收口');
-    // 2026-12-03：取消路径（含编排编辑器收尾）随审批登记簿搬进 approval/pending-registry.ts
+    // ：取消路径（含编排编辑器收尾）随审批登记簿搬进 approval/pending-registry.ts
     assert.match(read('ai/approval/pending-registry.ts'), /cancelFromHost/, 'AI 面板停止审批时要通知编排编辑器');
 });
 
@@ -167,7 +167,7 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
     assert.match(domain, /\]\.includes\(b\.status\)[\s\S]{0,80}formatElapsed/,
         '已完成批次不应残留“剩余：0s”');
     const panel = stripTypes(read('ai/ai-panel.ts'));
-    // 2026-12-03 提交 3：投影计算搬进 ai/session/ai-orchestration-projection.ts，
+    // 提交 3：投影计算搬进 ai/session/ai-orchestration-projection.ts，
     // 行为断言在 test/ai/session/ai-orchestration-projection.test.mjs（21 例）；
     // 这里钉「规则没丢 + 宿主确实把结果应用回会话对象」。
     const projection = read('ai/session/ai-orchestration-projection.ts');
@@ -182,9 +182,9 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
 });
 
 test('仲裁者上下文使用量取最后一次 API 用量，不能累加整会话 token', () => {
-    // 2026-11-28 实测：累加每条消息的 totalTokens 把历史每轮的输入输出重复计了多遍，
+    // 实测：累加每条消息的 totalTokens 把历史每轮的输入输出重复计了多遍，
     // 227 条消息的会话算出 1207%，触发假的仲裁者交接、把编排甩给新会话。
-    // B23（2026-12-04）：实现已迁 ai/session/ai-session-queries.ts 的 sessionUsage，
+    // B23：实现已迁 ai/session/ai-session-queries.ts 的 sessionUsage，
     // 行为断言在同目录 ai-session-queries.test.mjs；这里对着真实实现钉三条不变式。
     const queries = read('ai/session/ai-session-queries.ts');
     const start = queries.indexOf('function sessionUsage(');

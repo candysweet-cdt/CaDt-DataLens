@@ -1,13 +1,13 @@
 // 跨模块符号泄漏扫描（拆分后的第一道静态防线）。
 //
 // 背景：把函数体从宿主搬到兄弟模块时，「函数体搬走了、它依赖的符号没跟着走」只会在运行时炸
-// ——import/link/vite/单元测试全都看不见。2026-11-14 拆设置页时连续踩了三次：
-//   elsSettings 未注入 → 整个设置页打不开；RECIPES/SELF_TEST 没 import → 启动即 ReferenceError；
-//   initPluginRuntime({ flash }) 对象简写裸引用 → 同上。
+// ——import/link/vite/单元测试全都看不见。拆设置页时连续踩了三次：
+// elsSettings 未注入 → 整个设置页打不开；RECIPES/SELF_TEST 没 import → 启动即 ReferenceError；
+// initPluginRuntime({ flash }) 对象简写裸引用 → 同上。
 //
 // 规则：对每个被拆出来的模块，收集两处符号
-//   R1 宿主文件的顶层定义（function/const/let/var）
-//   R2 宿主文件 import 进来的名字（子模块往往也需要，但没人 import）
+// R1 宿主文件的顶层定义（function/const/let/var）
+// R2 宿主文件 import 进来的名字（子模块往往也需要，但没人 import）
 // 若模块里裸用（前面不是 . 或标识符字符）其中某个名字，本文件又没定义/import，则报错。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,7 +37,7 @@ function code(text) {
 }
 
 // 宿主多为 factory：内部声明缩进 4 空格。旧版正则用行首 ^ 匹配，把整片 ctx 解包与
-// 内部函数声明全漏掉，导致扫描形同虚设（2026-11-15 拆 A3 时发现）。这里放到 0–4 空格，
+// 内部函数声明全漏掉，导致扫描形同虚设（拆 A3 时发现）。这里放到 0–4 空格，
 // 8 空格以上的函数内局部变量仍排除，避免 row/entry 这类通用名制造误报。
 function decls(text) {
     const src = code(text);

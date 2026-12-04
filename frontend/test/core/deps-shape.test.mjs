@@ -4,11 +4,11 @@
 // 这个文件补的是第三个维度：**一个模块到底收了多少依赖、收的是哪一类**。
 //
 // 三条不变量（对 src/ai 下每个 `export type *Deps = {` 生效）：
-//   ① 键数不超过登记基线（只减不增）；
-//   ② 名字命中 /^(render|update|patch|set)[A-Z]/ 的键数不超过基线。
-//      这类键是渲染回调——出现即说明模块在指挥宿主改 DOM，而不是报告「发生了什么」；
-//   ③ 名字命中 /Mod$|Guard$|Quota$|Store$/ 的键数不超过基线——兄弟域对象当依赖传，
-//      说明模块没有自己的契约，只是在借用别人的闭包。
+// ① 键数不超过登记基线（只减不增）；
+// ② 名字命中 /^(render|update|patch|set)[A-Z]/ 的键数不超过基线。
+// 这类键是渲染回调——出现即说明模块在指挥宿主改 DOM，而不是报告「发生了什么」；
+// ③ 名字命中 /Mod$|Guard$|Quota$|Store$/ 的键数不超过基线——兄弟域对象当依赖传，
+// 说明模块没有自己的契约，只是在借用别人的闭包。
 //
 // ②③ 对「已完成依赖倒置」的模块应为 0（ai-round-runner 在 R2 后已是 0）；
 // 其余模块保留现状计数，作为**棘轮**：改动只能让它变小，不能变大。
@@ -40,10 +40,10 @@ const BASELINES = {
     'chat/ai-ask-cards.ts': {keys: 8, render: 0, sibling: 0},
     'agent/ai-agent-settings.ts': {keys: 8, render: 0, sibling: 0},
     'settings/ai-cognition-page.ts': {keys: 5, render: 0, sibling: 0},
-    // 会话自省（get_session_stats / compact_session / get_usage_stats）：2026-12-03 组合工厂 B4
+    // 会话自省（get_session_stats / compact_session / get_usage_stats）：组合工厂 B4
     // 补齐五个一直漏声明的键（跨会话统计读的锚点与请求组装），18 → 23。
     // 补声明而非 `as any`：装配搬进 TS 工厂后被 excess-property 检查照出来的，不是新增依赖。
-    // 23 → 24（2026-12-05 S4 收尾）：+getFormatSettings。「实时瘦身」读的是 settings 的
+    // 23 → 24（S4 收尾）：+getFormatSettings。「实时瘦身」读的是 settings 的
     // aiContextSlim（core/format-settings），不是 ai-config 的键——原来读 getConfig() 上不存在的
     // 键，恒报「开」。这一键是**修缺陷**加的读口，不是把闭包搬进 deps。
     'session/ai-session-insight.ts': {keys: 24, render: 0, sibling: 0},
@@ -99,7 +99,7 @@ const BASELINES = {
     // render 1 = renderSessionList：归档自动恢复后必须让列表反映「已取消归档」，这是
     // 本模块唯一直接指挥视图的地方（改用别名逃避棘轮没有意义，它就是一次真实重绘）。
     'session/ai-session-wake.ts': {keys: 10, render: 1, sibling: 0},
-    // 9 → 13（2026-12-04 B23）：+sessionById +view +models +config。前三项是 get_session_model /
+    // 9 → 13（B23）：+sessionById +view +models +config。前三项是 get_session_model /
     // get_session_usage / get_state 三个 bridge 的取值来源；config 刻意收成五个白名单字段的投影，
     // 整份 config 不进本模块（密钥不外传）。换来面板侧 −150 行内联实现。
     'session/ai-session-queries.ts': {keys: 13, render: 0, sibling: 0},
@@ -134,7 +134,7 @@ const BASELINES = {
     'session/ai-session-new-data.ts': {keys: 5, render: 0, sibling: 0},
     // B41：计划文件的定位 / 落盘 / 打开。6 个分组端口（会话查询 / 路径 / 墓碑清理 / 后端文件 /
     // 打开动作 / 反馈）。渲染回调 0——打开动作走 open 组，模块不碰 DOM；兄弟域 0。
-    // 6 → 7（2026-12-04 B44）：+persist。批准落盘成功后要置 approved 并落盘一次，
+    // 6 → 7（B44）：+persist。批准落盘成功后要置 approved 并落盘一次，
     // 写盘结果成为显式契约（false = 仍是 pending，调用方不许交给执行入口）。
     'session/ai-plan-io.ts': {keys: 7, render: 0, sibling: 0},
     // B42：空会话判定 / 存量去重 / 切走即删。9 个分组端口（会话读写 / 注册表 / 忙判 / 草稿 /
@@ -155,7 +155,7 @@ const BASELINES = {
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）
-    // 21 → 22（2026-12-04 B37）：+writeScope。权限档不再由本模块直接赋值，改走唯一写口。
+    // 21 → 22（B37）：+writeScope。权限档不再由本模块直接赋值，改走唯一写口。
     'session/ai-session-create-command.ts': {keys: 22, render: 0, sibling: 0},
     // 编排执行会话生命周期（建 / 挂 / 弃 / 起轮 / 批量停）：19 键
     'session/ai-orchestration-sessions.ts': {keys: 19, render: 0, sibling: 0},
@@ -198,7 +198,7 @@ const BASELINES = {
     // 面板头部与新建会话操作条的点击绑定：12 键。渲染回调 0（只挂监听），兄弟域 0
     // （dialogs / sideWindow / sessionActions 是三个窄口对象，名字不撞 Mod$|Guard$|Quota$|Store$）
     'panel/ai-panel-chrome-bindings.ts': {keys: 12, render: 0, sibling: 0},
-    // 组合工厂（2026-12 B1/B2）：端口是分组对象（el / nodes / windowCtl / dialogs / menus…），
+    // 组合工厂（B1/B2）：端口是分组对象（el / nodes / windowCtl / dialogs / menus…），
     // 键数按顶层算。渲染回调 0——工厂只把宿主刷新出口原样传给子模块，自己不指挥 DOM；
     // 兄弟域 0——端口里的对象名字是 windowCtl / sessionActions / popovers 这类动作组，
     // 不是整域对象（不撞 Mod$|Guard$|Quota$|Store$）
@@ -238,10 +238,10 @@ const BASELINES = {
     'chat/ai-message-queue.ts': {keys: 28, render: 2, sibling: 0},
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
     'chat/ai-composer.ts': {keys: 35, render: 0, sibling: 0},
-    // 30 → 31（2026-12-04 B21）：补声明 draftOf——提问草稿已归窗口提问服务，接管模块要把它
+    // 30 → 31（B21）：补声明 draftOf——提问草稿已归窗口提问服务，接管模块要把它
     // 转给提问卡。此前这类键靠 `ctx as any` 蒙混，补声明是收口不是新增依赖。
     'chat/ai-takeover.ts': {keys: 31, render: 4, sibling: 0},
-    // 36 → 37（2026-12-04 B37）：+writeScope。定时任务改档后要通知面板收敛胶囊。
+    // 36 → 37（B37）：+writeScope。定时任务改档后要通知面板收敛胶囊。
     'settings/ai-schedule.ts': {keys: 37, render: 0, sibling: 0},
     'settings/ai-settings-dialog.ts': {keys: 74, render: 4, sibling: 2},
     'session/ai-session-list.ts': {keys: 51, render: 3, sibling: 1},
@@ -283,7 +283,7 @@ const BASELINES = {
     // 子模块；兄弟域 0——hostUi 是宿主 aiUiPort 对象本体（不撞 Mod$ 口径），其余组都是
     // 动作/查询/路径端口，不撞 Mod$|Guard$|Quota$|Store$。
     'compose/settings-factory.ts': {keys: 21, render: 0, sibling: 0},
-    // 组合工厂（2026-12 B6）：agent 域 = 子代理 + 会话信箱。端口按宿主能力分组，键数按顶层算
+    // 组合工厂（B6）：agent 域 = 子代理 + 会话信箱。端口按宿主能力分组，键数按顶层算
     // （el / panel / backend / ui / flash + session / inbox / spawn / tree / hud / tools）。
     // 渲染回调 0——刷新出口全在 ui 端口里，工厂自己不指挥 DOM；兄弟域 0——组名不撞 Mod|Guard|Quota|Store。
     'compose/agent-factory.ts': {keys: 11, render: 0, sibling: 0},
@@ -340,9 +340,9 @@ const BASELINES = {
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;
 // 命中渲染前缀但**不是**渲染回调的例外（逐个人工确认，不按模块放水）：
-//   updateSessionTitleFromText —— 从首条消息推断并写回会话标题，属标题域状态变更。
-//   setBuildAnchor —— 写宿主「实测 usage 锚点」这个变量（自省跨会话统计的存 / 还原），
-//     不碰 DOM；组合工厂 B4 补声明时暴露出来的（名字撞棘轮口径，语义是状态写口）。
+// updateSessionTitleFromText —— 从首条消息推断并写回会话标题，属标题域状态变更。
+// setBuildAnchor —— 写宿主「实测 usage 锚点」这个变量（自省跨会话统计的存 / 还原），
+// 不碰 DOM；组合工厂 B4 补声明时暴露出来的（名字撞棘轮口径，语义是状态写口）。
 const NOT_RENDER_CALLBACK = new Set(['updateSessionTitleFromText', 'setBuildAnchor']);
 const SIBLING_DOMAIN = /(Mod|Guard|Quota|Store)$/;
 
@@ -416,7 +416,7 @@ function scan() {
         const keys = [];
         // 组合工厂的端口类型是 `XxxPorts`（签名 `createXxx(ports: XxxPorts)`）：与 Deps 是同一类
         // 契约（键数 / 渲染回调 / 兄弟域对象都该被棘轮管）。只认 Deps 会让新工厂整片裸奔——
-        // 与 deps-contract 那次扩口径同源（2026-12-03 组合工厂 B1/B2）。
+        // 与 deps-contract 那次扩口径同源（组合工厂 B1/B2）。
         for (const m of text.matchAll(/export type [A-Za-z]+(?:Deps|Ports) = \{/g)) {
             keys.push(...depsKeys(text, m.index + m[0].length - 1));
         }

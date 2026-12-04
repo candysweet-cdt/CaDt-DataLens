@@ -1,12 +1,12 @@
 // ai-new-session-focus.test.mjs —— app_control 的 ai_new_session 动作「后台新建 / focus 抢占」合同，
 // 以及 scope / model / group 三个可选参数的接线（继承、越宽报错、分组归一）。
 //
-// **2026-12-03 架构评估提交 2 改造**：`bridgeNewSession` 的实现搬进了
+// **架构评估提交 2 改造**：`bridgeNewSession` 的实现搬进了
 // `session/ai-session-create-command.ts`，于是这个文件按两层重新分工：
-//   · **行为**（focus 支路做什么、后台支路不做什么、越宽报错、继承、归一）由
-//     `test/ai/session/ai-session-create-command.test.mjs` 的 17 例真跑断言；
-//   · **接线**（技能表 / main.js 分发 / bundle 透传 / createSessionData 的覆盖语义 /
-//     宿主一行转发且没把实现写回来）继续留在这里做源码断言。
+// · **行为**（focus 支路做什么、后台支路不做什么、越宽报错、继承、归一）由
+// `test/ai/session/ai-session-create-command.test.mjs` 的 17 例真跑断言；
+// · **接线**（技能表 / main.js 分发 / bundle 透传 / createSessionData 的覆盖语义 /
+// 宿主一行转发且没把实现写回来）继续留在这里做源码断言。
 // 判据与前几批一致：问「这条断言在实现搬走后还红不红」——不红却重要的留下，红的搬去行为测试。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,7 +56,7 @@ test('后台支路：不碰抢占三件套，经统一入口建会话 + 注册�
     assert.doesNotMatch(bg, /deps\.sendFromComposer/);
     // 建会话走统一入口（多工作区下补视图根，见 ai-session-root-binding.test.mjs）
     assert.match(bg, /deps\.createSession\(title \|\| undefined, \{/);
-    // 加进列表走会话注册表（2026-12 P2：sessions.push 收口到 createSessionRegistry.add）
+    // 加进列表走会话注册表（P：sessions.push 收口到 createSessionRegistry.add）
     assert.match(bg, /deps\.registerSession\(session\);/);
     assert.match(bg, /deps\.persist\(\);/);
     assert.match(bg, /deps\.startTurn\(session, message\)/);

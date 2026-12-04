@@ -107,7 +107,7 @@ test('spinner 相位接线：CSS 周期与 JS 常量一致，且接受 --ai-spin
 
 test('可视化 loading 相位接线：三条动画周期与 JS 常量一致，接受负 delay 变量', () => {
     const css = readAllStyles();
-    // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（P2）
     const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     // 三条动画各自的周期（扫光 1.9s / 转环 0.9s / 呼吸 1.7s）与负 delay 变量必须接线
@@ -132,7 +132,7 @@ test('工具卡折叠动画：refreshToolWrap 在整卡重建时补收缩，且�
     // 工具卡 run_command / search_text 等 running 展开、done 折叠；状态更新走整卡重建
     // （wrap.innerHTML=''），新节点一出生就折叠，纯 CSS transition 不会触发。试点用 Web Animations
     // 从旧高度补一段收缩，避免跑完瞬间矮一截的闪。这里断言接线没被后续重构碰掉。
-    // toolHalted 已搬 ai/panel/pure-metrics.ts（2026-12 P2）
+    // toolHalted 已搬 ai/panel/pure-metrics.ts（P2）
     // T3 起 run_command / background_command 在 tools/bundles/command-bundle.ts，一并计入
     // B17：refreshToolWrap / sendAppMessage 迁 compose/turn-factory.ts，切片先找实现体再退回主文件
     const turn = readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
@@ -153,7 +153,7 @@ test('工具卡折叠动画：refreshToolWrap 在整卡重建时补收缩，且�
 test('审批正文：低优先级项被 flex 压缩时不能压成「一行都看不见」', () => {
     // .ai-tool-body.ai-tool-approval-body 是 max-height + overflow:hidden 的纵向 flex，
     // 命令块与结果输出是 flex: 0 1 auto（可缩）。不设 min-height 时，长 diff 会把它们
-    // 压到几 px —— 表现为卡片底部「已应用更改…」只剩半行（2026-11-19 用户报告）。
+    // 压到几 px —— 表现为卡片底部「已应用更改…」只剩半行（用户报告）。
     const css = readAllStyles();
     for (const sel of ['.ai-tool-approval-body .ai-command-line', '.ai-tool-approval-body .ai-approval-output']) {
         const rule = css.match(new RegExp(sel.replace(/\./g, '\\.') + '\\s*\\{[^}]*\\}'));
@@ -186,7 +186,7 @@ test('工具卡渲染统一走 toolIsLive：不再用裸 status === \'running\' 
 });
 
 test('停止闸门接线：审批 / 分类器回调不许把已停止的卡片点回 running', () => {
-    // toolHalted 已搬 ai/panel/pure-metrics.ts（2026-12 P2）
+    // toolHalted 已搬 ai/panel/pure-metrics.ts（P2）
     const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
         + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
         // T3 起 run_command / background_command / terminal 的闸门在 tools/bundles/command-bundle.ts
@@ -254,7 +254,7 @@ test('生成卡正文渲染完整提示词：头部只有 60 字摘要，全文�
 
 test('代码块工具条：思考链走 noBar 不建「语言 + 复制」栏，主回答区仍建', () => {
 
-    // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（P2）
     const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     const fn = cards.slice(cards.indexOf('function enhanceAICodeBlocks'));
@@ -365,7 +365,7 @@ test('按行读取卡支持展开折叠，字符模式读取卡不展开', () =>
 // read_file 展开区与 edit_file diff 视觉语义统一：同款「背景框 + 行号列 + 代码列」结构，
 // 行号独立成列（不是内嵌在文本里），四位数行号不折行。
 test('读取展开区用 diff 同款背景框结构，行号独立成列', () => {
-    // renderReadLinesInto 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    // renderReadLinesInto 已搬 ai-tool-card-parts.ts（P2）
     const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function renderReadLinesInto'), src.indexOf('function renderToolMessage'));
     assert.ok(fn.length > 100, 'renderReadLinesInto 源码切片失效');
@@ -385,7 +385,7 @@ test('读取展开区用 diff 同款背景框结构，行号独立成列', () =>
 
 // （截图里就是「等待新输入 {"timeoutSec":300}」），各自给一句人话。
 test('等待 / 协作 / 会话类工具卡头给人话，不摆原始参数 JSON', () => {
-    // toolPrimary 已搬 ai-tool-card-parts.ts（2026-12 P2）
+    // toolPrimary 已搬 ai-tool-card-parts.ts（P2）
     const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     assert.match(src, /case 'wait_agent': \{[\s\S]{0,200}?最多 ' \+ Math\.max\(1, Math\.round\(sec \/ 60\)\) \+ ' 分钟'/,

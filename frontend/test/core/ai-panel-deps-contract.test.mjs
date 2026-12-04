@@ -1,6 +1,6 @@
 // ai-panel-deps-contract.test.mjs：ai-panel.ts 的工厂调用点 × 模块 deps 类型契约对账。
 //
-// 为什么需要它（2026-12-01）：`ai-panel.ts` 是 JS（`checkJs: false`），工厂调用点传的键**不参与**
+// 为什么需要它：`ai-panel.ts` 是 JS（`checkJs: false`），工厂调用点传的键**不参与**
 // 类型检查——键名抄错（`chipAgents` → `chipAgent`）、漏传必填键，都不会在构建期报错，只在运行到
 // 那个调用点时才 `undefined`，表现为「某个面板功能静默失灵」或 `main-file-size-guard` 记着的
 // 「对象当函数调用导致启动即崩」。这也是「注入面 >15 不搬」那条数字门槛想拦的主要风险——
@@ -8,15 +8,15 @@
 //
 // 口径（与 AGENTS.md 一致）：
 // - 只核对 deps 契约**可静态解析**的工厂：签名 `createXxx(deps: XxxDeps)`，且同文件有
-//   `type XxxDeps = {…}` / `interface XxxDeps {…}` 对象字面量声明；`ctx: any` 这类共享 ctx、
-//   `Dict` / `Record<…>` / 交叉联合类型一律跳过（不是契约，硬解析只会误报）。
+// `type XxxDeps = {…}` / `interface XxxDeps {…}` 对象字面量声明；`ctx: any` 这类共享 ctx、
+// `Dict` / `Record<…>` / 交叉联合类型一律跳过（不是契约，硬解析只会误报）。
 // - **缺必填键 → 失败**（可选键 `?` 不算）。这条能同时抓住「漏传」和「键名拼错」——拼错的键
-//   表现为缺一个必填键 + 多一个未声明键。
+// 表现为缺一个必填键 + 多一个未声明键。
 // - **多余键不判失败**：宿主常把更大的 ctx 透传进来（实测 `createModelCatalogStore` 多传
-//   `getSettings`/`now`、`createAIPlanCleanup` 多传 `persistSessions`/`backend`/`flash`），
-//   多传在 JS 里无害，判死会逼着改模块类型去容纳宿主的整包 ctx。
+// `getSettings`/`now`、`createAIPlanCleanup` 多传 `persistSessions`/`backend`/`flash`），
+// 多传在 JS 里无害，判死会逼着改模块类型去容纳宿主的整包 ctx。
 // - 自检断言：核对到的调用点数必须 ≥ MIN_CHECKED，否则说明解析退化了（正则漂移 / 目录改名），
-//   守卫会变成静默空转——那比没有守卫更糟。
+// 守卫会变成静默空转——那比没有守卫更糟。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync, existsSync} from 'node:fs';
@@ -26,11 +26,11 @@ import {fileURLToPath} from 'node:url';
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 const PANEL = join(SRC, 'ai', 'ai-panel.ts');
 const AI_DIR = join(SRC, 'ai');
-// 组合工厂改造（2026-12）：工厂调用点从「只在 ai-panel.ts」扩到「ai-panel.ts + compose/*.ts」。
+// 组合工厂改造：工厂调用点从「只在 ai-panel.ts」扩到「ai-panel.ts + compose/*.ts」。
 // 若仍只扫主文件，搬进工厂的调用点会整片逃过对账——主文件的受检数会掉，而下限只是下限、
 // 不是覆盖面，掉到下限之上就静默放过了。新增工厂文件不需要改这里（按目录扫）。
 const COMPOSE_DIR = join(AI_DIR, 'compose');
-// 2026-12-03 实测：主文件 72 个受检调用点。低于 60 说明扫描坏了或调用点被搬到扫描范围外。
+// 实测：主文件 72 个受检调用点。低于 60 说明扫描坏了或调用点被搬到扫描范围外。
 const MIN_CHECKED = 60;
 
 /** 需要扫描调用点的文件：主文件 + 组合工厂（目录不存在时只有主文件）。 */
@@ -247,7 +247,7 @@ test('main.ts 必须给全标题栏窗口按钮的安装依赖', () => {
 });
 
 // ── 第二层：bundle 透传必须用展开形式 ────────────────────────────────────────────────
-// 缘起（2026-12-01 审查实测，两处 P0）：只读工具 bundle 的 deps 在宿主侧写成固定参数箭头
+// 缘起（审查实测，两处 P0）：只读工具 bundle 的 deps 在宿主侧写成固定参数箭头
 // `(outline, lang) => formatOutlineText(outline, lang)`，而模块里实际调用是三个实参
 // `formatOutlineText(path, outline, {section, sectionsOnly, offset, limit})` → 第三个实参被
 // 静默截断，code_outline 的分页/过滤整条失效；`(ctx, tool, path) => resolveScanRoot(ctx, tool,

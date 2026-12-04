@@ -1,15 +1,15 @@
 // 窗口「当前根」接线守卫：多工作区模式下，注入给各域模块的 workspaceFolder 必须是
 // 「当前根」（单工作区=窗口绑定，多工作区=聚焦会话的仓库），而不是裸窗口变量。
 //
-// 背景（2026-11-26）：多工作区窗口的 workspaceFolder 必须恒为空（它是 activeSessionByWorkspace
+// 背景：多工作区窗口的 workspaceFolder 必须恒为空（它是 activeSessionByWorkspace
 // 的 key / 会话快照槽 / scopeRootOf 兜底的判据），但绝大多数模块只想知道「我在哪」。
 // 添加 currentRoot() 单一来源后，靠**注入层**统一（main.js 把 get workspaceFolder 改成
 // return currentRoot()），而不是逐个模块打补丁——逐处补的后果是「改了这里忘了那里」：
 // git / 便签 / 全局搜索 / 终端 / Maven / 草稿 全部静默失效，用户逐个撞见。
 //
 // 本测试锁两件事：
-//   1. 注入层的 workspaceFolder 默认返回 currentRoot()（不是裸变量）；
-//   2. 真值例外只有白名单里的两处，新增例外必须在这里登记并写明原因。
+// 1. 注入层的 workspaceFolder 默认返回 currentRoot()（不是裸变量）；
+// 2. 真值例外只有白名单里的两处，新增例外必须在这里登记并写明原因。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -41,7 +41,7 @@ test('裸 workspaceFolder 注入只允许白名单模块', () => {
     // 找到每个裸注入点，回溯最近的 `const X = createY(` 声明，核对 X 是否在白名单里。
     // 两种形态都要认：① getter `get workspaceFolder() { return workspaceFolder; }`；
     // ② 上下文工厂简写 `createX(() => ({ ..., workspaceFolder, ... }))`（命名会话用这种，
-    //    早先扫描器只认 getter，导致白名单条目空转、形同虚设）。
+    // 早先扫描器只认 getter，导致白名单条目空转、形同虚设）。
     const lines = src.split('\n');
     const offenders = [];
     let currentFactory = '';
@@ -81,7 +81,7 @@ test('currentRoot 的单一来源存在且语义正确', () => {
 });
 
 test('switchRootLight 在多工作区下不写 workspaceFolder', () => {
-    // switchRootLight 已搬 shell/root-switch.ts（2026-12 P1）
+    // switchRootLight 已搬 shell/root-switch.ts（P1）
     const rsSrc = readFileSync(join(here, '../../src/shell/windows/root-switch.ts'), 'utf8');
     const start = rsSrc.indexOf('function switchRootLight(dir');
     assert.ok(start > 0, '找不到 switchRootLight');
@@ -96,7 +96,7 @@ test('switchRootLight 在多工作区下不写 workspaceFolder', () => {
         'harness 守卫必须在 `workspaceFolder = dir` 之前');
 });
 
-// 入口侧守卫（2026-11-26 实测 bug）：
+// 入口侧守卫（实测 bug）：
 // 多工作区下从标题栏「打开…」选目录 → openFolderSmart 没分支 → openFolderWorkspace 把
 // workspaceFolder 写成新目录；而它末尾的 refreshSessionList 触发 adoptWorkspaceSession，
 // 又把文件树改回会话所属仓库。结果**顶部徽标显示新目录、树显示旧仓库**，两个值打架。
@@ -135,7 +135,7 @@ test('currentRoot 在多工作区下优先于 workspaceFolder（防脏值凌驾�
 });
 
 // 域模块直接吃裸 workspaceFolder 的另一种形态：把函数本身注入进去。
-// 实测 bug（2026-11-26）：ai-git-ui 的 refreshGitEntry 用 windowWorkspacePath() 算按钮可用性，
+// 实测 bug：ai-git-ui 的 refreshGitEntry 用 windowWorkspacePath() 算按钮可用性，
 // 而多工作区下它恒为空 → available 恒 false → 头部 Git 按钮（「快捷操作」）永久消失。
 test('Git 快捷操作的根跟会话，不能注入裸 windowWorkspacePath', () => {
     // B7：构造搬进 compose/tools-factory.ts，主文件只留 createGitUiModule 接线
@@ -156,13 +156,13 @@ test('Git 快捷操作的根跟会话，不能注入裸 windowWorkspacePath', ()
 // 「跨工作区」判定在多工作区窗口里必须被短路。
 // windowWorkspacePath 多工作区下恒为空，任何 `aiWorkspaceKey(session.workspace) !== aiWorkspaceKey(windowWorkspacePath())`
 // 都会恒真 —— 后果是「所有绑定工作区的会话都被判成外区」：
-//   · 计时器 / 生成任务到点永远报「请到对应窗口处理」，功能静默失效；
-//   · 自动化弹层把除沙盒外的会话全折叠掉。
+// · 计时器 / 生成任务到点永远报「请到对应窗口处理」，功能静默失效；
+// · 自动化弹层把除沙盒外的会话全折叠掉。
 test('多工作区下必须短路「跨工作区」判定（计时器 / 生成任务 / 自动化弹层）', () => {
     // B5 起 isSessionLocal 装配在 compose/settings-factory.ts，扫描面跟上（与 deps-contract 同源）
     const aiPanelSrc = stripTypes(readFileSync(join(here, '../../src/ai/ai-panel.ts'), 'utf8'))
         + '\n' + readFileSync(join(here, '../../src/ai/compose/settings-factory.ts'), 'utf8');
-    // B24（2026-12-04）：计时器 / 生成任务那条跨工作区比较已收进 ai-session-wake.ts 的
+    // B24：计时器 / 生成任务那条跨工作区比较已收进 ai-session-wake.ts 的
     // inOtherWorkspace（三份复制合成一份），短路从「每处内联写一遍」变成「helper 第一行」。
     const wakeSrc = readFileSync(join(here, '../../src/ai/session/ai-session-wake.ts'), 'utf8');
     const helper = wakeSrc.slice(wakeSrc.indexOf('function inOtherWorkspace('), wakeSrc.indexOf('async function countupStop('));

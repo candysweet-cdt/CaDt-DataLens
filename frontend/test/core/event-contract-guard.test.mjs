@@ -2,17 +2,17 @@
 //
 // 已有的 event-bridge-guard 只管两件前端内部的事：EventsOn 只许出现在桥里、订阅的事件名必须已
 // 在 event-scope.js 分类。它管不到最常坏的那一侧——**Go 发射的名字与前端订阅的名字对不对得上**：
-//   · 前端订阅了、Go 从来不发射 → 那条 UI 永远不响应（而且不报错，最难查）；
-//   · Go 发射了、前端没人订阅 → 白算一次序列化与广播（或名字拼错，真实消费者永远收不到）。
+// · 前端订阅了、Go 从来不发射 → 那条 UI 永远不响应（而且不报错，最难查）；
+// · Go 发射了、前端没人订阅 → 白算一次序列化与广播（或名字拼错，真实消费者永远收不到）。
 // 这里从两侧源码抽集合做双向差集：Go 侧认 `emit(` / `emitAppEvent(` / `emitWindowEventTo(` /
 // `x.emit(` / `x.EmitEvent(` 等调用点（含 aitransport.Event* 常量解析），前端侧认事件桥的
 // 字面量订阅 + main.js 里 ai-* 的动态注册列表 + 前端自己的 EventsEmit。
 //
 // 已知边界（写清楚免得后来者以为漏了）：
-//   · Go 侧用**变量**传事件名的调用点抽不出来（如 `emitEvent(ev, payload)` 的包装层），
-//     这类点被静默跳过——所以本守卫保证的是「抽出来的都成对」，不是「所有发射都成对」；
-//   · 事件名约定 kebab-case（`ai-chunk` / `app-open-memo`），不符合这个形状的字面量不参与比对
-//     （避免把 payload 里的 "running" 之类误当事件名）。
+// · Go 侧用**变量**传事件名的调用点抽不出来（如 `emitEvent(ev, payload)` 的包装层），
+// 这类点被静默跳过——所以本守卫保证的是「抽出来的都成对」，不是「所有发射都成对」；
+// · 事件名约定 kebab-case（`ai-chunk` / `app-open-memo`），不符合这个形状的字面量不参与比对
+// （避免把 payload 里的 "running" 之类误当事件名）。
 import {readImpls} from '../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -107,7 +107,7 @@ function goEmittedEvents() {
 
 // main.js 里 ai-* 的动态注册列表（8 条流式事件走 for 循环注册，不是字面量调用点）。
 function dynamicSubscribedNames() {
-    // ai-* 动态注册列表自 2026-12 起在 shell/ai-panel-events.ts
+    // ai-* 动态注册列表自 起在 shell/ai-panel-events.ts
     const main = readImpls(['main', 'ai-panel-events']);
     const m = main.match(/for \(const eventName of \[([^\]]+)\]\)/);
     if (!m) return [];

@@ -43,3 +43,44 @@ test('handleNotifyActivation：ai-session= 参数解析会话 id（URL 解码）
     handleNotifyActivation(null);
     assert.equal(jumps.length, 1, '无 ai-session= 参数只享受「窗口已拉回前台」');
 });
+
+test('openAISessionHit：面板未初始化时明确报错，且不触发面板创建', async () => {
+    let hookCalls = 0;
+    const {openAISessionHit} = createAiSessionFocus({
+        aiPanel: () => { hookCalls += 1; return {open() {}}; },
+        getPanel: () => null,
+        flash: () => {},
+    });
+    await assert.rejects(() => openAISessionHit({sessionId: 's'}), /AI 面板未初始化/,
+        '搜索入口不许悄悄把面板建出来——未初始化是调用方的错，要当场暴露');
+    assert.equal(hookCalls, 0, '会话定位族只读槽位原值，不走创建 hook');
+});
+
+test('activeSessionIdNow：取活动会话 id；面板缺失 / 无桥 / 无活动会话都返回空串', () => {
+    const list = (sessions) => createAiSessionFocus({aiPanel: () => null, getPanel: () => ({bridgeListSessions: () => sessions}), flash: () => {}})
+        .activeSessionIdNow;
+    assert.equal(list([{id: 'a'}, {id: 'b', active: true}])(), 'b');
+    assert.equal(list([{id: 'a'}])(), '', '没有活动会话时为空串');
+    assert.equal(createAiSessionFocus({aiPanel: () => null, getPanel: () => null, flash: () => {}}).activeSessionIdNow(), '');
+    assert.equal(createAiSessionFocus({aiPanel: () => null, getPanel: () => ({open() {}}), flash: () => {}}).activeSessionIdNow(), '',
+        '面板没有 bridgeListSessions 桥时按无会话处理');
+});
+
+test('切模式前后的会话保留：有 id 才写回新槽，无论有无都重新定位到列表位置', () => {
+    const calls = [];
+    const make = (keepId) => createAiSessionFocus({
+        aiPanel: () => null,
+        getPanel: () => ({
+            bridgeRestoreActiveSession: (id) => calls.push(['restore', id]),
+            bridgeRevealActiveSession: () => calls.push(['reveal']),
+        }),
+        flash: () => {},
+    }).restoreActiveSessionAfterModeSwitch(keepId);
+    make('s1');
+    make('');
+    assert.deepEqual(calls, [['restore', 's1'], ['reveal'], ['reveal']],
+        '空 id 不写回（否则把空会话当成当前会话），但切完总要让当前会话在列表里可见');
+    // 面板未初始化：安全空操作
+    assert.doesNotThrow(() => createAiSessionFocus({aiPanel: () => null, getPanel: () => null, flash: () => {}})
+        .restoreActiveSessionAfterModeSwitch('s1'));
+});

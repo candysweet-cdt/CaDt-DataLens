@@ -1,12 +1,12 @@
 // agents-page.test.mjs —— 「智能体」迁为应用页面的接线守卫。
 //
-// 背景（2026-11-23）：设置 → AI → 智能体 迁为「应用页面」内容区标签页（与外部工具同族）。
+// 背景：设置 → AI → 智能体 迁为「应用页面」内容区标签页（与外部工具同族）。
 // 迁移形态：
-//   · DOM 常驻 index.html 尾部 #agents-park 停靠区（隐藏），mountAgentsPane 搬进搬出标签页；
-//   · 搬运保持节点身份——ai-agent-settings.js 创建期按 id 捕获 agents-list / ai-agent-create，
-//     编辑器中间态与分组折叠记忆都在模块闭包里，不能重建 DOM；
-//   · pane 不带 .settings-pane 类（settings-tree / settings-search 不再扫到），停靠区在 #dlg-settings 之外；
-//   · 设置导航不再有 agents 子页；AI 指引口径统一为「应用页面 → 智能体」。
+// · DOM 常驻 index.html 尾部 #agents-park 停靠区（隐藏），mountAgentsPane 搬进搬出标签页；
+// · 搬运保持节点身份——ai-agent-settings.js 创建期按 id 捕获 agents-list / ai-agent-create，
+// 编辑器中间态与分组折叠记忆都在模块闭包里，不能重建 DOM；
+// · pane 不带 .settings-pane 类（settings-tree / settings-search 不再扫到），停靠区在 #dlg-settings 之外；
+// · 设置导航不再有 agents 子页；AI 指引口径统一为「应用页面 → 智能体」。
 //
 // 漏接线的代价同样是静默降级——标签页开着却渲染进隐藏停靠区、AI create_agent 后列表陈旧、
 // 建群齿轮跳到不存在的设置页。都不会报错，所以必须有守卫。

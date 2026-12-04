@@ -148,8 +148,8 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
     // 目录短暂被占，补一次重试（约 0.8s），别让「记住登录」的入口动辄弹打开失败。
     // browserOpenPromise：把创建完成暴露给等待方（AI 的 open_browser_tab 宿主动作）。
     // 之前完全 fire-and-forget，AI 拿到 id 立刻 BrowserNavigate——两个绑定调用在 Go 侧
-    // 并发排队，导航任务先到就命中「不存在或未就绪」守卫，模型只能重试一次白烧 token
-    // （2026-11-16）。约定：promise resolve ⇒ Go 侧 BrowserOpen 已返回、webview 已就绪。
+    // 并发排队，导航任务先到就命中「不存在或未就绪」守卫，模型只能重试一次白烧 token。
+    // 约定：promise resolve ⇒ Go 侧 BrowserOpen 已返回、webview 已就绪。
     const runOpen = (retryLeft: any) => deps.backend.BrowserOpen(doc.id, target, profileForOpen).then(onOpened).catch((e: any) => {
         if (doc.browserPersist && retryLeft > 0 && deps.docs.includes(doc)) {
             return new Promise((resolve: any) => setTimeout(resolve, 800)).then(() => runOpen(retryLeft - 1));
@@ -327,7 +327,7 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
         }
     }
     // AI 面板第二段启动：装配期只构造对象，启动文件恢复完成后再渲染。
-    // 此前由终端 UI 在 main.ts 装配中段代为调用，会读到尚未初始化的依赖并打断启动（2026-12-02）。
+    // 此前由终端 UI 在 main.ts 装配中段代为调用，会读到尚未初始化的依赖并打断启动。
     try { deps.initAIPanel(); } catch (e: any) {
         deps.logFrontend('warn', 'AI 面板启动失败：' + ((e as Error)?.stack || (e as Error)?.message || e));
     }
@@ -347,7 +347,7 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
         if (deps.aiPanel) deps.aiPanel.open(true);
     } else {
         setTimeout(() => deps.autoCheckUpdateOnStart(), 2000);
-        // 沙箱残留自检（2026-11-27 事故修复）：与自动更新同款延迟异步，
+        // 沙箱残留自检：与自动更新同款延迟异步，
         // 不 await、不阻塞首屏；只读 Scan，发现残留由用户确认后才 Revoke。
         if (!harnessWindow) {
             setTimeout(() => sandboxStartupCheck.check(), 2000);

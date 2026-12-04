@@ -1,10 +1,10 @@
 // ai-desktop-control.test.mjs —— 桌面控制（Computer Use）新模型：会话级启用 +
-// 控制模式声明（2026-11-22 用户重设计）。旧模型的「应用级单飞」与「windows_desktop
+// 控制模式声明（用户重设计）。旧模型的「应用级单飞」与「windows_desktop
 // 懒加载揭示」已被移除，这里按新契约断言：
-//   · 启用是会话字段（session.desktopEnabled），模块只做判定；
-//   · 控制模式只存内存（重启即清空），进入要求「已启用 + 桌面 server 有工具」；
-//   · 工具注入 = 仅控制模式期间；退出即移除；
-//   · 配置行一步到位（enabled + 白名单勾选），供「安装…」按钮直接写。
+// · 启用是会话字段（session.desktopEnabled），模块只做判定；
+// · 控制模式只存内存（重启即清空），进入要求「已启用 + 桌面 server 有工具」；
+// · 工具注入 = 仅控制模式期间；退出即移除；
+// · 配置行一步到位（enabled + 白名单勾选），供「安装…」按钮直接写。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -171,7 +171,7 @@ test('desktopConfigNeedsUpgrade：只认结构性旧形态，不因用户取消�
     assert.equal(desktopConfigNeedsUpgrade(latest), false);
     assert.equal(desktopConfigNeedsUpgrade(null), false);
 
-    // 旧形态①：有 --from，但缺 --no-control（上游会弹接管确认窗，2026-11-22 用户实测）
+    // 旧形态①：有 --from，但缺 --no-control（上游会弹接管确认窗，用户实测）
     assert.equal(desktopConfigNeedsUpgrade(Object.assign({}, latest, {
         args: ['--from', 'C:/x/windows_mcp-0.8.9-py3-none-any.whl', 'windows-mcp', 'serve'],
     })), true);
@@ -248,9 +248,9 @@ test('desktopServerConfigRow：内置 wheel（--from）+ 默认全选 + 超时�
     assert.deepEqual(desktopServerConfigRow(plan).enabledTools, ['Snapshot', 'Click']);
 });
 
-// 2026-11-23 用户实测缺陷：mcp.json 有 windows 行、开关开着、工具全勾，但 server 启动失败
+// 用户实测缺陷：mcp.json 有 windows 行、开关开着、工具全勾，但 server 启动失败
 // （uv 缺失 / 依赖没下完）时工具数是 0，旧代码据此回「桌面控制尚未安装…点『安装』」，
-// 而卡片自 2026-11-22 起是「开关即安装」——界面上根本没有安装按钮，用户被指向死路。
+// 而卡片自 起是「开关即安装」——界面上根本没有安装按钮，用户被指向死路。
 // 四态判定必须把「没装」与「装了没起来」分开，并带上 state 与失败原因。
 test('desktopAvailability：配置行 + 快照 state 区分未安装 / 未启用 / 启动中 / 启动失败 / 可用', () => {
     const row = (extra) => Object.assign({command: 'uvx', args: ['--from', 'x.whl', 'windows-mcp'], enabledTools: ['Snapshot']}, extra || {});

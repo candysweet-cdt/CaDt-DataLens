@@ -1,20 +1,14 @@
 // ai-session-search-locate.test.mjs：全局搜索跳转的真实入口回归（第一批）。
 //
-// 入口是 main.ts 的 openAISessionHit —— 搜索实际调用的就是它，不是某个复刻的辅助函数。
-// 这里从源码取出该函数体，在最小桩上执行；定位动作直接用生产模块
+// 入口是 shell/sessions/ai-session-focus.ts 的 openAISessionHit —— 搜索实际调用的就是它，
+// 不是某个复刻的辅助函数（从 main.ts 下沉后改为直接 import 生产实现）。
+// 这里在最小桩上执行；定位动作直接用生产模块
 // createAISessionWorkspaceNav.locateMessage，才能证明「另一会话也有相同下标」时不会跨会话高亮。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 
+import {createAiSessionFocus} from '../../../src/shell/sessions/ai-session-focus.ts';
 import {createAISessionWorkspaceNav} from '../../../src/ai/session/ai-session-workspace-nav.ts';
-
-const mainSource = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8');
-const start = mainSource.indexOf('async function openAISessionHit(');
-const end = mainSource.indexOf('\nconst jsonQuery = createJsonQuery(', start);
-assert.ok(start >= 0 && end > start, '找不到 openAISessionHit');
-// Node 原生类型剥离不适用于 new Function 的字符串，签名上的 : any 就地去掉。
-const entrySource = mainSource.slice(start, end).replace('hit: any', 'hit');
 
 function deferred() {
     let resolve;
@@ -71,10 +65,11 @@ function makeEnv() {
             return workspaceNav.locateMessage(mid, liveIndex, sessionId);
         },
     };
-    const openAISessionHit = new Function('aiPanel', 'flash', entrySource + '\nreturn openAISessionHit;')(
-        aiPanel,
-        (message, isError) => flashes.push([message, !!isError]),
-    );
+    const {openAISessionHit} = createAiSessionFocus({
+        aiPanel: () => aiPanel,
+        getPanel: () => aiPanel,
+        flash: (message, isError) => flashes.push([message, !!isError]),
+    });
     return {openAISessionHit, aiPanel, state, byId, current, target, jumps, flashes, opened, workspaceNav};
 }
 

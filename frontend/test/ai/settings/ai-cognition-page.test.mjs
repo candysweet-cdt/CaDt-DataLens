@@ -1,11 +1,11 @@
 // ai-cognition-page.test.mjs —— 「认知索引」应用页面的接线守卫。
 //
-// 背景（2026-11-23 用户需求）：开启认知索引（settings.aiCognition）后，「应用页面」出现
+// 背景（用户需求）：开启认知索引（settings.aiCognition）后，「应用页面」出现
 // 「认知索引」页，浏览 .cadt/cognition/ 卷；关闭后入口消失。它是 APP_PAGES 第一个
 // **条件可见页**（visibleWhen 机制），漏接线都是静默降级：
-//   · 漏登记 appPageMounters → 标签页只显示「界面尚未就绪」且不自愈；
-//   · 入口调用点漏传 settings → visibleWhen 过滤永远不生效（或全藏）；
-//   · settings-changed 不刷新 → 开关翻转后侧栏/已开标签停在旧状态。
+// · 漏登记 appPageMounters → 标签页只显示「界面尚未就绪」且不自愈；
+// · 入口调用点漏传 settings → visibleWhen 过滤永远不生效（或全藏）；
+// · settings-changed 不刷新 → 开关翻转后侧栏/已开标签停在旧状态。
 import {readImpls} from '../../_helpers/src-read.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ import {readAllStyles} from '../../_helpers/css.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
-// 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
+// 应用页面宿主已搬 shell/app-pages-host.ts（P2）
 const mainSrc = readImpls(['main', 'ai-panel-events']) + read('src/shell/app-pages-host.ts');
 const navSrc = read('src/shell/app-pages-nav.ts');
 const pageSrc = read('src/ai/settings/ai-cognition-page.ts');
@@ -76,8 +76,13 @@ test('四个入口全部传 settings 给 appPageGroups（visibleWhen 的统一�
     // tools 菜单那处已迁 shell/menu-items.ts（MB8），按 deps.appPageGroups(deps.settings()) 形态核对。
     const menuSrc = read('src/shell/titlebar/menu-items.ts');
     const menuWithSettings = /appPageGroups\(deps\.settings\(\)\)/.test(menuSrc) ? 1 : 0;
-    assert.ok(withSettings.length + menuWithSettings >= 2,
-        'ab-more / tools 菜单两处都要传 settings，实得 ' + (withSettings.length + menuWithSettings));
+    // ab-more「更多」弹层的条目组装已迁 shell/titlebar/activity-bar.ts（buildMoreMenuItems）：
+    // 模块内按 appPageGroups(deps.settings) 调，组合根在点击时把**当前** settings 传进去。
+    const barSrc = read('src/shell/titlebar/activity-bar.ts');
+    const barPassesSettings = /appPageGroups\(deps\.settings\)/.test(barSrc)
+        && /buildMoreMenuItems\(\{[^}]*\bsettings,/.test(mainSrc);
+    assert.ok(withSettings.length + menuWithSettings + (barPassesSettings ? 1 : 0) >= 2,
+        'ab-more / tools 菜单两处都要传 settings，实得 ' + (withSettings.length + menuWithSettings + (barPassesSettings ? 1 : 0)));
     assert.ok(/appPageGroups\(deps\.settings\(\)\)/.test(navSrc),
         '侧栏「应用页面」面板必须传 deps.settings()（拆出去后漏斗在这里）');
     assert.ok(/settings: \(\) => settings,/.test(mainSrc),

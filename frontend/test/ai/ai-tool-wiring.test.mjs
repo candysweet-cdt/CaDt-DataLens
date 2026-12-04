@@ -4,13 +4,13 @@
 // 卡头显示英文工具名和通用图标。人眼很难在 70 个工具里发现少了一个，所以由测试兜住。
 //
 // 覆盖五处（每处都对应一次真实踩坑）：
-//   1. AI_TOOL_CATALOG + AI_TOOL_GROUPS：漏目录 → <tool_catalog> 里没有它，模型不知道有这个工具；
-//      group 写成未注册的 key 同样会静默丢（渲染按 AI_TOOL_GROUPS 遍历）。
-//   2. toolsForScope：定义了却一次都没 push → 永不下发（四档 × 计划模式取并集判断）。
-//   3. executeTool 分支（ai-panel.ts：存量工具 case 在包装层 executeToolInner，新工具走构造区
-//      toolRegistry 注册表，tool-action-registry P1）：两边都不在 → 模型调用时拿到「未知工具」。
-//   4. 工具卡 toolMeta（ai-tool-cards.js）：漏了 → 卡头显示 `glob` 这种英文名 + 通用 doc 图标。
-//   5. 图标名必须在 core/icons.js 注册：iconSvg 对未知名返回空串，图标位静默留白。
+// 1. AI_TOOL_CATALOG + AI_TOOL_GROUPS：漏目录 → <tool_catalog> 里没有它，模型不知道有这个工具；
+// group 写成未注册的 key 同样会静默丢（渲染按 AI_TOOL_GROUPS 遍历）。
+// 2. toolsForScope：定义了却一次都没 push → 永不下发（四档 × 计划模式取并集判断）。
+// 3. executeTool 分支（ai-panel.ts：存量工具 case 在包装层 executeToolInner，新工具走构造区
+// toolRegistry 注册表，tool-action-registry P1）：两边都不在 → 模型调用时拿到「未知工具」。
+// 4. 工具卡 toolMeta（ai-tool-cards.js）：漏了 → 卡头显示 `glob` 这种英文名 + 通用 doc 图标。
+// 5. 图标名必须在 core/icons.js 注册：iconSvg 对未知名返回空串，图标位静默留白。
 //
 // 允许「执行不在 ai-panel.ts」的工具显式登记到 EXECUTED_ELSEWHERE（要写文件与原因）；
 // 除此外任何缺口都直接红——守卫的意义就是逼人做一次明确决定，而不是靠记性。
@@ -60,7 +60,7 @@ const panelSrc = stripTypes(read('ai/ai-panel.ts'));
 // 但**接线仍在 ai-panel.ts**（下方单独断言 createToolsDomain 调用 + executeToolInner 查表），
 // 所以删掉接线、或把 bundles 搬去别处而未登记，依然会红。
 const registrySrc = read('ai/compose/tools-factory.ts');
-// toolMeta / toolPrimary 已搬 ai-tool-card-parts.ts（2026-12 P2）
+// toolMeta / toolPrimary 已搬 ai-tool-card-parts.ts（P）
 const cardSrc = read('ai/tools/ai-tool-cards.ts') + read('ai/tools/ai-tool-card-parts.ts');
 const subSrc = read('ai/agent/ai-subagents.ts');
 
@@ -222,7 +222,7 @@ test('桌面控制：装了就给入口，未启用不给桌面工具；启用 +
     const noneNames = notInstalled.toolsForScope('full', false, {id: 's'}).map((t) => t.name);
     assert.ok(!noneNames.includes('windows_control_mode'), '未安装时不应下发入口');
 
-    // 已安装 + 会话未启用：**入口下发**（2026-11-22 实测：不下发时模型改用 PowerShell SendKeys 绕过），
+    // 已安装 + 会话未启用：**入口下发**（实测：不下发时模型改用 PowerShell SendKeys 绕过），
     // 但一个桌面工具都不给
     const disabled = createAIToolDefs(Object.assign({}, base, {
         desktopInstalledOn: () => true,
@@ -388,7 +388,7 @@ test('子代理白名单只引用已定义的工具', () => {
     assert.deepEqual(unknown, [], 'ai-subagents.js 引用了不存在的工具定义');
 });
 
-// 描述里「参数样」的 token 识别方式（2026-11-30 调整）：描述语言改为英文后，
+// 描述里「参数样」的 token 识别方式（调整）：描述语言改为英文后，
 // 「中文描述里出现英文裸标识符 = 提到参数」这一假设失效——name / text / path / context
 // 这类普通英文名词在每个句子里都会出现，裸词检测会误报上百条。
 // 改为只校验**反引号标注**的标识符：写 `depth` 就是在声明「这是本工具入参」，

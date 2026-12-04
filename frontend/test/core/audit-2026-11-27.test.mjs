@@ -1,12 +1,12 @@
-// 全面审查（2026-11-27）发现的缺陷守卫。
+// 全面审查发现的缺陷守卫。
 //
 // 这批问题来自 4 个只读子代理的分领域普查，共同特点是「不会报错、只是功能静默不对」：
-//   · tooltip 提示写进了没人读的属性 → 提示从来没显示过
-//   · 手写路径包含漏分隔符 → D:/a/bc 被当成 D:/a/b 的子路径
-//   · 清空会话后裸建会话 → 落到「未关联工作区」，用户找不到
-//   · 跨窗口复用会话拿窗口根硬比 → 多工作区下永远 mismatch
-//   · 深链 read.data.size → 缺 data 时抛 TypeError（与项目历史 .size 事故同类）
-//   · 空 catch 吞掉用户显式操作失败（恢复生成 / CLI 参数）
+// · tooltip 提示写进了没人读的属性 → 提示从来没显示过
+// · 手写路径包含漏分隔符 → D:/a/bc 被当成 D:/a/b 的子路径
+// · 清空会话后裸建会话 → 落到「未关联工作区」，用户找不到
+// · 跨窗口复用会话拿窗口根硬比 → 多工作区下永远 mismatch
+// · 深链 read.data.size → 缺 data 时抛 TypeError（与项目历史 .size 事故同类）
+// · 空 catch 吞掉用户显式操作失败（恢复生成 / CLI 参数）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -81,7 +81,7 @@ test('清空全部会话后的兜底会话要补根', () => {
 });
 
 test('跨窗口复用会话：多工作区窗口不拿窗口根硬比', () => {
-    // 实现下沉 shell/session-restore.js（2026-11-29 第 4 批）：组合根只留工厂接线
+    // 实现下沉 shell/session-restore.js（第 4 批）：组合根只留工厂接线
     const src = read('src/shell/sessions/session-restore.ts');
     const start = src.indexOf('async function handleReuseSessionRequest(');
     assert.ok(start > 0, '找不到 handleReuseSessionRequest');
@@ -104,7 +104,7 @@ test('深链不得裸取 .size（缺对象时抛 TypeError）', () => {
 test('用户显式操作的失败不许静默', () => {
     const panel = stripTypes(read('src/ai/ai-panel.ts'));
     // 取函数体要按花括号配对，不能用「起始偏移 + N 字符」——那个窗口在注释被精简/扩写后
-    // 会越界到下一个函数，把别人的空 catch 算进来（2026-12-03 精简注释时就撞过：
+    // 会越界到下一个函数，把别人的空 catch 算进来（精简注释时就撞过：
     // resumeInterruptedTurn 自己没问题，但窗口伸进了 settleForShutdown 的 catch (e) {}）。
     const body = fnBodyFrom(panel, 'async function resumeInterruptedTurn(');
     assert.ok(body, '找不到 resumeInterruptedTurn');
@@ -141,7 +141,7 @@ test('Git 图谱加载必须校验目录未变（切工作区竞态）', () => {
 });
 
 test('AI 面板传给通知模块的 ctx 必须自备符号（裸简写会构造期崩）', () => {
-    // 2026-11-27 实测：createAIAgentNotices 的 ctx 里写了 `logFrontend,` 简写，但 ai-panel.ts
+    // 实测：createAIAgentNotices 的 ctx 里写了 `logFrontend,` 简写，但 ai-panel.ts
     // 作用域内从来没有这个名字 → 面板构造时抛 ReferenceError，玩家看到的是「AI 面板打不开」，
     // 运行日志里只有一行「未捕获异常：ReferenceError: logFrontend is not defined」。
     // 单测/类型检查都看不见：它们不构造面板，也不会为自由变量报错。
@@ -150,7 +150,7 @@ test('AI 面板传给通知模块的 ctx 必须自备符号（裸简写会构造
         'ai-panel 必须自己持有 logFrontend（宿主注入 or console 兜底），不能裸引用');
     // 宿主侧接线：缺了它，通知模块的 busy 退队诊断就退化成 console.debug
     const main = read('src/main.ts');
-    // 装配参数已搬 shell/ai-panel-deps.ts（2026-12）：createAIPanel({...}) 现在在那边。
+    // 装配参数已搬 shell/ai-panel-deps.ts：createAIPanel({...}) 现在在那边。
     const deps = read('src/shell/ai-panel-deps.ts');
     const callBody = deps;
     assert.match(callBody, /logFrontend: \(\.\.\.args(?:\s*:\s*[\w\[\]]+)?\)\s*=>\s*(?:host\.)?logFrontend\(\.\.\.args\)/,

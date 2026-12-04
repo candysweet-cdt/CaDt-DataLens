@@ -416,8 +416,8 @@ function browserSurfaceRect(doc?: any) {
 }
 
 // WebView2 是独立 HWND，永远盖在主 WebView 之上。旧逻辑只要页面里「有」浮层就隐藏
-// 整个控件——哪怕菜单在右侧 AI 面板里、完全没压住网页，用户也会看到整页变空白
-// （2026-11-15 反馈）。现在只对**实际与网页区域相交**的浮层隐藏控件；相交时把
+// 整个控件——哪怕菜单在右侧 AI 面板里、完全没压住网页，用户也会看到整页变空白。
+// 现在只对**实际与网页区域相交**的浮层隐藏控件；相交时把
 // 最近一帧网页截图铺在区域上，内容看上去是「定格」而不是消失。
 // 全屏遮罩 / 覆盖整窗的面板也在这里，它们的矩形天然与网页区域相交。
 const BROWSER_POPUP_SELECTORS = [
@@ -432,7 +432,7 @@ const BROWSER_POPUP_SELECTORS = [
     '.ctx-menu:not(.hidden)',
     '#menubar .menu.open',
     // 下拉面板是 absolute、从菜单条往下展开的，父级 .menu 的矩形盖不住它，
-    // 必须单独按面板矩形判定（2026-11-15 全量排查）
+    // 必须单独按面板矩形判定
     '#menubar .menu > .dropdown:not(.hidden)',
     '.tb-pop:not(.hidden)',
     '.msg-center-pop',

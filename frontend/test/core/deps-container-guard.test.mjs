@@ -20,7 +20,7 @@ const SRC = join(here, '..', '..', 'src');
 // 允许在 deps 类型里出现可变容器的位置（只减不增）。
 // 每条都要能回答「为什么它是只读索引 / 表，而不是状态所有权」。
 //
-// 2026-12-03 补登 10 条：这批不是新增的所有权转移，而是「类型收紧把原来写成 any 的字段
+// 补登 10 条：这批不是新增的所有权转移，而是「类型收紧把原来写成 any 的字段
 // 变成了 Map」（ed6f925c / 3e463f86 的 Deps 补型），本守卫因此第一次看见它们。
 // 逐条按「模块到底写不写它」标注：✅只读＝真例外，⚠待收编＝确实是宿主持有的状态表，
 // 收编方式是按域搬进模块自持（判据见 arch-policy「分节拆分」），登记只为不让它继续隐形。
@@ -33,8 +33,8 @@ const BASELINE = new Map([
         '纯文本扩展名集合：常量配置，不是可变状态'],
     ['editor/tools/json-query.ts|JsonQueryDeps|lineMap',
         '行号映射：调用方算好后传入的只读索引，模块只查不写'],
-    // ---- 2026-12-03 补登（类型收紧后可见）----
-    // 2026-12-04：`ai/chat/ai-takeover.ts|AITakeoverDeps|pendingApprovals` 已从本表删除——
+    // ---- 补登（类型收紧后可见）----
+    // ：`ai/chat/ai-takeover.ts|AITakeoverDeps|pendingApprovals` 已从本表删除——
     // 该字段不再是容器（原 `Map` → 显式 `{set, get}` 写/读口），守卫判据不再命中；
     // 顺带纠正原注释「不写」的不实：takeover 确实经 `registerPendingApproval` 写它。
     ['ai/agent/ai-agent-view.ts|AIAgentViewDeps|agentRegistry',
@@ -55,12 +55,12 @@ const BASELINE = new Map([
     ['ai/chat/ai-transcript-blocks.ts|AITranscriptBlocksDeps|thinkFoldState',
         '✅只读：过程折叠里的思考体只 .get(thinkKey) 恢复折叠态，写入在宿主 toggleThink'],
     // ai-agent-view 的 subAgentTranscripts 走 extras（不是 AIAgentViewDeps 字段），故不登记
-    // ---- 2026-12-03 收编：三条 ⚠ 全部落地，只留下面这些说明作为决策记录 ----
+    // ---- 收编：三条 ⚠ 全部落地，只留下面这些说明作为决策记录 ----
     // · askDrafts：表搬进 ai/chat/ai-ask-cards.ts 自持，宿主经 draftAnswersOf / dropDraft 读写。
     // · patch-card 的 pendingApprovals：表仍归宿主（审批通道 20 处读写），但补丁卡不再拿到整张表，
-    //   只借 `registerPending(key, entry)` 一个写口——它本来也只做 .set。
+    // 只借 `registerPending(key, entry)` 一个写口——它本来也只做 .set。
     // · session-list 的 renderWindows：同款处理，收成 `setRenderWindow(sessionId, state)` 写口；
-    //   表与宿主 re-render（renderWindowState / loadEarlierMessages / 大纲控制器）共管，不归模块。
+    // 表与宿主 re-render（renderWindowState / loadEarlierMessages / 大纲控制器）共管，不归模块。
     // 判据：**模块要的是「登记一条 / 设置一格」，不是「整张表」时，收成函数而不是搬表。**
 ]);
 

@@ -108,5 +108,31 @@ async function copyExternalIntoDir(paths: any, destDir: any) {
     if (failed) deps.flash(failed + ' 项复制失败', true);
 }
 
-    return {copyExternalIntoDir, exitApp, parentDirOf, readRecentOpen, recentOpenMenuItems, rememberRecentOpen};
+// ---- 新建窗口 ----
+async function openNewWindow() {
+    try {
+        await deps.backend.OpenNewWindow();
+    } catch (e) {
+        deps.flash('新建窗口失败：' + e, true);
+    }
+}
+
+// 新建 harness 窗口：不绑定工作区、不恢复上次环境，AI 面板里的会话各自带着自己的根。
+// 唯一的其它入口是命令行 `--harness`（`launchargs.ParseHarness`），菜单/命令面板走这里。
+async function openHarnessWindow() {
+    try {
+        if (typeof deps.backend.OpenHarnessWindow !== 'function') {
+            deps.flash('当前版本不支持多工作区窗口', true);
+            return;
+        }
+        await deps.backend.OpenHarnessWindow();
+    } catch (e) {
+        deps.flash('新建多工作区窗口失败：' + e, true);
+    }
+}
+
+    return {
+        copyExternalIntoDir, exitApp, parentDirOf, readRecentOpen, recentOpenMenuItems, rememberRecentOpen,
+        openNewWindow, openHarnessWindow,
+    };
 }

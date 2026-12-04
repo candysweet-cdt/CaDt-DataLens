@@ -1,12 +1,12 @@
 // browser-tab-restore.test.mjs：个人浏览器标签页的关闭保存与启动恢复。
 //
 // 覆盖（docs/finished-plans/browser-tab-restore.md §7）：
-//   · 地址列表归一化 / 序列化往返 / 坏数据容错
-//   · owner 租约：无 owner 获取并恢复、未过期跳过、过期接管、释放后他人可接管
-//   · 写权判据：只有持有过个人浏览器实例的窗口才写 key（其它窗口退出不覆盖）
-//   · 开 / 导航 / 关生命周期与退出兜底冲刷；悬浮窗不写
-//   · 接线护栏：main.js getter 注入、browser-nav 通知、bridge-ui 恢复调用点、
-//     editor-groups 关标签通知点必须存在（参照 session-restore.test.mjs 的护栏写法）
+// · 地址列表归一化 / 序列化往返 / 坏数据容错
+// · owner 租约：无 owner 获取并恢复、未过期跳过、过期接管、释放后他人可接管
+// · 写权判据：只有持有过个人浏览器实例的窗口才写 key（其它窗口退出不覆盖）
+// · 开 / 导航 / 关生命周期与退出兜底冲刷；悬浮窗不写
+// · 接线护栏：main.js getter 注入、browser-nav 通知、bridge-ui 恢复调用点、
+// editor-groups 关标签通知点必须存在（参照 session-restore.test.mjs 的护栏写法）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -294,7 +294,7 @@ test('接线：main.js 注入 getter、browser-nav 通知、bridge-ui 恢复调�
     assert.ok(getters.length >= 2, 'main.js 必须把 browserTabRestore 以 getter 注入 editor-groups 与 bridge-ui 两处 deps');
     assert.match(main, /import \{createBrowserTabRestore\} from '\.\/shell\/sessions\/browser-tab-restore\.ts';/,
         'main.js 必须引入 browser-tab-restore 模块');
-    // browser-nav 的订阅自 2026-12 起在 shell/browser-events.ts
+    // browser-nav 的订阅自 起在 shell/browser-events.ts
     const browserEvents = src('shell/browser-events.ts');
     assert.match(browserEvents, /if \(doc\.browserPersist && restore\) restore\.notePersonalNav\(data\.url\);/,
         'browser-nav 事件必须把个人浏览器地址变化通知恢复模块');

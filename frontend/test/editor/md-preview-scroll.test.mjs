@@ -1,16 +1,16 @@
 // md-preview-scroll.test.mjs —— Markdown 预览滚动持久化的接线守卫。
 //
-// 背景（2026-11-22 用户实测）：切标签切回来，md 预览的浏览进度没了、跳回顶部；
+// 背景（用户实测）：切标签切回来，md 预览的浏览进度没了、跳回顶部；
 // 分屏视图还有滚动条 / 不对齐。根因是预览滚动只存在 DOM（doc.previewScroll.scrollTop），
 // 而切标签 / 自动保存触发的 renderEditorLayout 会把 pane 整段摘除插回，DOM scrollTop 归零。
 //
 // 修复契约：
-//   · 预览滚动的持久真源是 doc.previewScrollTop（存在 doc 上，不依赖 DOM）；
-//   · renderMarkdownPreview 恢复时读 doc.previewScrollTop，不读当前 DOM；
-//   · createMarkdownPreview 挂 scroll 监听，纯预览滚动写入 doc.previewScrollTop；
-//   · snapshotActiveDoc（切走）/ renderEditorLayout（重建前）capture；
-//   · activateDoc（切回，布局就绪后）/ renderEditorLayout（重建后）restore；
-//   · 分屏时以 Ace 滚动为真源对齐（mdSyncScrollFromAce），并同步写回持久值。
+// · 预览滚动的持久真源是 doc.previewScrollTop（存在 doc 上，不依赖 DOM）；
+// · renderMarkdownPreview 恢复时读 doc.previewScrollTop，不读当前 DOM；
+// · createMarkdownPreview 挂 scroll 监听，纯预览滚动写入 doc.previewScrollTop；
+// · snapshotActiveDoc（切走）/ renderEditorLayout（重建前）capture；
+// · activateDoc（切回，布局就绪后）/ renderEditorLayout（重建后）restore；
+// · 分屏时以 Ace 滚动为真源对齐（mdSyncScrollFromAce），并同步写回持久值。
 //
 // 这类回归静默——dev 单标签、无自动保存时复现不出，必须有源码守卫。
 
@@ -22,7 +22,7 @@ import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const splitSrc = readFileSync(join(srcRoot, 'editor/views/editor-split-preview.ts'), 'utf8');
-// snapshotActiveDoc 等已搬 editor/editor-util.ts（2026-12 P2）
+// snapshotActiveDoc 等已搬 editor/editor-util.ts（P2）
 const groupsSrc = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8')
     + readFileSync(join(srcRoot, 'editor/engine/editor-util.ts'), 'utf8');
 
@@ -79,7 +79,7 @@ test('mdSyncScrollFromAce 同步时回写持久值', () => {
 
 test('snapshotActiveDoc 切走时 capture 预览滚动', () => {
     const body = sliceTopFunction(groupsSrc, 'function snapshotActiveDoc()');
-    // capturePreviewScroll 现经 deps 注入（util 已与原宿主分离，2026-12 P2）
+    // capturePreviewScroll 现经 deps 注入（util 已与原宿主分离，P2）
     assert.ok(/capturePreviewScroll\??\.?\(deps\.file\)/.test(body),
         '切标签前必须 capture 当前 doc 的预览滚动');
 });

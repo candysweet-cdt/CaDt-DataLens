@@ -1,12 +1,12 @@
 // ai-patch-exec.test.mjs —— propose_patch 执行体的行为测试。
 //
-// 2026-12-03 从 ai-panel.ts 的 `case 'propose_patch'` 整体迁出（157 行，此前零测试）。
+// 从 ai-panel.ts 的 `case 'propose_patch'` 整体迁出（157 行，此前零测试）。
 // 这一段是「AI 能写文件」的主要通道之一，所以每条契约都钉住：
-//   ① 计划模式 / dry_run 零副作用（只预检，不落 .patch、不弹卡）；
-//   ② 根按会话取，没有工作区直接拒；
-//   ③ 熔断：同一补丁连续失败 3 次停手，**确定性失败不计入**（否则模型照着"可重试"白试）；
-//   ④ 完全权限档默认只产出 .patch，不弹审批卡；带 apply:true 才进审批；
-//   ⑤ 审批通过后仍要过停止闸门，应用结果要落 approval.result / 记变更 / 通知编辑器。
+// ① 计划模式 / dry_run 零副作用（只预检，不落 .patch、不弹卡）；
+// ② 根按会话取，没有工作区直接拒；
+// ③ 熔断：同一补丁连续失败 3 次停手，**确定性失败不计入**（否则模型照着"可重试"白试）；
+// ④ 完全权限档默认只产出 .patch，不弹审批卡；带 apply:true 才进审批；
+// ⑤ 审批通过后仍要过停止闸门，应用结果要落 approval.result / 记变更 / 通知编辑器。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

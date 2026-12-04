@@ -3,16 +3,16 @@
 // 参考 opencode `packages/session-ui/src/import-boundaries.test.ts` 的做法：
 // 边界靠测试强制，不靠文档约定。它那份只有 90 行，却能保证整个包的边界不被破坏。
 //
-// 本文件覆盖 2026-12 切出的 8 个模块。先说明一个容易被误解的事实：
+// 本文件覆盖 切出的 8 个模块。先说明一个容易被误解的事实：
 // **它们已经符合「端口适配器」范式**——依赖通过 factory 注入（lease 0 键、registry 3 键、
 // browser-host 3 键、timer-bundle 1 键、memory-bundle 2 键、browser-bundle 4 键、
 // external-tool-exec 7 键），没有一个直接 import ai-panel 或摸真实 DOM。
 // 缺的不是重写，而是**让边界可执行**：没有守卫，下一个改动随时能把它们变回宿主的碎片。
 //
 // 三条断言（都对所有包生效）：
-//   ① 不得反向依赖宿主：不许 import ai-panel（那等于绕回整张闭包图）；
-//   ② 不得操作真实 DOM：浏览器内执行的脚本字符串不算（先剥字符串再判）；
-//   ③ 不得直接读写宿主全局存储：localStorage / sessionStorage。
+// ① 不得反向依赖宿主：不许 import ai-panel（那等于绕回整张闭包图）；
+// ② 不得操作真实 DOM：浏览器内执行的脚本字符串不算（先剥字符串再判）；
+// ③ 不得直接读写宿主全局存储：localStorage / sessionStorage。
 //
 // 新增一个包时把它加进 PACKAGES 即可。这样「按能力切」这件事就不再是一次性动作，
 // 而是有守卫维持的状态。
@@ -34,14 +34,14 @@ const PACKAGES = [
     {name: 'approval', files: ['ai/approval']},
     {name: 'session-lease', files: ['ai/session/ai-session-lease.ts']},
     {name: 'session-registry', files: ['ai/session/ai-session-registry.ts']},
-    // 2026-12：从 ai-session-list.ts 拆出的决策层（18 个纯函数 / 零 DOM / 零注入）
+    // ：从 ai-session-list.ts 拆出的决策层（18 个纯函数 / 零 DOM / 零注入）
     {name: 'session-list-model', files: ['ai/session/session-list-model.ts']},
     {name: 'browser-host', files: ['ai/tools/ai-browser-host.ts']},
     {name: 'external-tool-exec', files: ['ai/tools/ai-external-tool-exec.ts']},
     {name: 'memory-bundle', files: ['ai/tools/bundles/memory-bundle.ts']},
     {name: 'browser-bundle', files: ['ai/tools/bundles/browser-bundle.ts']},
     {name: 'timer-bundle', files: ['ai/tools/bundles/timer-bundle.ts']},
-    // 2026-12 普查发现：下面这些**本来就是纯函数库**（零 DOM / 零注入 / 零反向依赖），
+    // 普查发现：下面这些**本来就是纯函数库**（零 DOM / 零注入 / 零反向依赖），
     // 只是从来没被守卫登记过——也就是说，任何一次改动都能悄悄把它们变回宿主碎片。
     // 登记进来后它们的边界才算真正固定住。全部由本次普查实测确认（见提交说明）。
     {name: 'group-model', files: ['ai/group/ai-group-model.ts']},
@@ -50,7 +50,7 @@ const PACKAGES = [
     {name: 'config-model', files: ['ai/core/ai-config-model.ts']},
     {name: 'usage-templates', files: ['ai/usage/ai-usage-templates.ts']},
     {name: 'ai-constants', files: ['ai/core/ai-constants.ts']},
-    // 2026-12 二次普查（判据改为「工厂之外的独立顶层函数」）补登记的纯函数库
+    // 二次普查（判据改为「工厂之外的独立顶层函数」）补登记的纯函数库
     {name: 'model-catalog', files: ['ai/core/model-catalog.ts']},
     {name: 'gen-model', files: ['ai/gen/ai-gen-model.ts']},
     {name: 'permissions', files: ['ai/security/ai-permissions.ts']},
@@ -155,7 +155,7 @@ test('① 包不得反向依赖宿主（import ai-panel）', () => {
 test('② 包不得操作真实 DOM（注入页面的脚本字符串不算）', () => {
     const offenders = [];
     // 判据要求 `.` 后紧跟标识符：`document.getElementById` 命中，而正则字面量里的
-    // `/context window.*(exceed)/` 不命中（`. 后面是 *`）——后者是 2026-12 普查时
+    // `/context window.*(exceed)/` 不命中（`. 后面是 *`）——后者是 普查时
     // 误报出来的：ai-constants 的上下文超窗正则被当成了 DOM 访问。
     for (const pkg of PACKAGES) {
         for (const f of filesOf(pkg)) {

@@ -1,10 +1,10 @@
 // 表单控件封装的测试 + 「禁止新增裸原生控件」静态防线。
 // 规范见 docs/frontend-form-controls.md / AGENTS.md「前端侧」。
 //
-// BASELINE 是 2026-11-15 的存量快照，按文件记录裸原生控件数：
-//   - 新增任何一处裸 <input>/<select>/<textarea> 或 createElement 表单控件都会让计数超基线而失败；
-//   - 迁移存量后把对应数字调小，**永远不要调大**；
-//   - 新文件里出现裸用法直接失败（基线里没有该文件）。
+// BASELINE 是 的存量快照，按文件记录裸原生控件数：
+// - 新增任何一处裸 <input>/<select>/<textarea> 或 createElement 表单控件都会让计数超基线而失败；
+// - 迁移存量后把对应数字调小，**永远不要调大**；
+// - 新文件里出现裸用法直接失败（基线里没有该文件）。
 // 用 `PRINT_FORM_BASELINE=1 node --test test/core/form-controls-factory.test.mjs` 可重新打印当前快照。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -167,7 +167,7 @@ test('createCheckbox 生成紧凑行内勾选（label 内带文字），control 
     assert.deepEqual(control.listeners.change, [onChange]);
 });
 
-// ---- 数字步进 / 滑杆 / 路径输入（fc- 工厂，2026-11-28 起） ----
+// ---- 数字步进 / 滑杆 / 路径输入（fc- 工厂，起） ----
 
 test('stepNumber / normalizeNumberInput / formatNumberValue 纯函数', () => {
     // 步进：对齐与边界
@@ -314,7 +314,7 @@ test('createPathInput：dlg-input + 浏览按钮，onBrowse 收到 control；无
 
 // ---- 静态防线 ----
 
-// 2026-11-15 存量快照。迁移一处就把对应数字减一；新增一处会让测试失败。
+// 存量快照。迁移一处就把对应数字减一；新增一处会让测试失败。
 const BASELINE = {
     'index.html': 19, // palette-input 已改用 .dlg-input 封装
     'src/ai/settings/ai-manage-dialogs.ts': 1,
@@ -328,7 +328,7 @@ const BASELINE = {
     // 文案节点，换过来会改掉 .ai-model-list-pop-item 的样式与「（已添加）」回显，属视觉改动，
     // 本批只做零行为变化的搬运。
     'src/ai/settings/ai-settings-menus.ts': 1,
-    // 2026-12-03 提交 5：原地编辑的编辑器 textarea 随域迁进 controller（1 处），
+    // 提交 5：原地编辑的编辑器 textarea 随域迁进 controller（1 处），
     // 宿主同额减少（2 → 1）——**总量不变、非新增债务**，与 ask-cards / patch-card 同例。
     // 是否改用 createTextarea 工厂另说：工厂会带 fc-textarea 基础样式 + Tab 填充行为，
     // 属视觉/交互改动，本批只做零行为变化的搬运，留待能在真实窗口验证时再动。

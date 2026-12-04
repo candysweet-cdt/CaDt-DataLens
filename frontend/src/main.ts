@@ -42,15 +42,16 @@ import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/formats.ts';
 import {allFormatDefs, defaultFormatSettings, createDefaultSettings} from './core/format-settings.ts';
-import {MD_PREVIEW_WIDTH_OPTIONS} from './core/md-preview-width.ts';
 import {installTooltip, setTooltipActionHandler} from './core/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
 import {createSidebarFilter} from './explorer/sidebar-filter.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure/structure.ts';
 import {createDocSave} from './editor/doc-save.ts';
+import {createDocCreate} from './editor/tools/doc-create.ts';
+import {installEditorZoom} from './editor/tools/editor-zoom.ts';
 import {installUndoGuard} from './editor/undo-guard.ts';
 import {createDocOpen} from './shell/workspace/doc-open.ts';
-import {createWorkspaceCrumbs} from './shell/workspace/workspace-crumbs.ts';
+import {createWorkspaceCrumbs, projectBadgeText} from './shell/workspace/workspace-crumbs.ts';
 import {createWorkspaceOpen} from './shell/workspace/workspace-open.ts';
 import {createContextMenu, inSubmenuCone, pointInRect, SUBMENU_CONE_CLOSE_DELAY_MS} from './core/contextmenu.ts';
 import {bindEditableContextMenuFallback} from './core/edit-menu.ts';
@@ -76,7 +77,7 @@ import {configureDbSessions} from './db/model/db-sessions.ts';
 import {createDbAppActions} from './db/views/db-app-actions.ts';
 import {iconSvg, renderMenuIcon} from './core/icons.ts';
 import {createPalette} from './shell/palette/palette.ts';
-import {flattenPaletteMenuActions} from './shell/palette/palette-model.ts';
+import {createPaletteActions} from './shell/palette/palette-actions.ts';
 import {createAIPanel} from './ai/ai-panel.ts';
 import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.ts';
 import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.ts';
@@ -85,12 +86,11 @@ import {repairJson} from './core/jsonrepair.ts';
 import {fileIconSpec} from './core/fileicons.ts';
 import {themeRegistry} from './core/theme-registry.ts';
 import {BUILTIN_FILE_TYPES, defaultNewFileMenu, fileTypeMenuItem, normalizeNewFileMenu, newFileTypeMenuItems, createRememberScratchExt} from './explorer/new-file-menu.ts';
-import {RECIPES, activeRunConfig, extOf, SELF_TEST} from './terminal/run.ts';
 import {queryJsonPath} from './core/jsonpath.ts';
 import {unifiedDiff} from './core/diff.ts';
 import {validateJsonSchema} from './core/jsonschema.ts';
 import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './plugin/plugins.ts';
-import {commandAppliesTo, commandCategoryLabel, evalCommandWhen, matchCommandShortcut} from './plugin/commands/plugin-commands-model.ts';
+import {commandAppliesTo, evalCommandWhen, matchCommandShortcut} from './plugin/commands/plugin-commands-model.ts';
 import * as pluginToolsMod from './plugin/registries/plugin-tools.ts';
 import {createServiceWriteAttribution} from './plugin/registries/plugin-services.ts';
 import * as pluginHostWiring from './plugin/plugin-host-wiring.ts';
@@ -166,7 +166,8 @@ import {createStorageAutoClean} from './settings/runtime/storage-autoclean.ts';
 import {createSettingsPaneExternalTools} from './settings/panes/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/titlebar/menu-bar.ts';
 import {installTitlebarWindowControls} from './shell/titlebar/window-controls.ts';
-import {installActivityBarBindings} from './shell/titlebar/activity-bar.ts';
+import {applySessionBadge, buildMoreMenuItems, installActivityBarBindings} from './shell/titlebar/activity-bar.ts';
+import {createRunButtonSync} from './shell/titlebar/run-button.ts';
 import {createShortcutRouter} from './shell/palette/shortcut-router.ts';
 import {createGlobalKeydown} from './shell/global-keydown.ts';
 import {subscribeTerminalEvents} from './shell/terminal-events.ts';
@@ -301,7 +302,7 @@ const workspaceHiddenCtl = createWorkspaceHiddenCtl(() => ({
 
 // ===== 快捷便签：启动期事件（focus / workspace-changed / pagehide / initAIPanel）
 // 可能早于 bridgeUI 的解构（约 5100 行）执行，一律先经这些早期 let 间接层，
-// 解构完成后再绑真钩子——直接引用解构出的 const 会 TDZ（2026-11-18 实测未捕获异常）。
+// 解构完成后再绑真钩子——直接引用解构出的 const 会 TDZ。
 let memoFocusHook: any = null;          // 窗口聚焦 → 全局便签静默对账
 let memoWorkspaceEventHook: any = null; // workspace-changed → 工作区便签重读
 let memoResourceEventHook: any = null;  // resource-changed → 全局便签目录监听重读
@@ -391,7 +392,7 @@ async function exportDebugConsoleLog(name: any, text: any) {
 // 独立调试控制台 / 终端窗口启动编排（MB5）：shell/dev-window-modes.ts。
 // 这个 deps 字面量在主文件顶部求值，而 applySettings（createSettingsUI 返回，约 1100 行）、
 // terminalMod（约 4590 行）与从它解构的 toggleTerminalPanel（约 4655 行）都在后面才定义——
-// 裸标识符会在这里立即求值 → 模块顶层 TDZ，整个应用启动即崩（2026-12-01 dcf6cc7c 实测）。
+// 裸标识符会在这里立即求值 → 模块顶层 TDZ，整个应用启动即崩。
 // 与同文件其它 deps（main.js:507 / 1222 / 1355）一致，晚绑定的能力一律走 getter 延迟求值。
 const devWindowModes = createDevWindowModes({
   backend, createContextMenu, createDebugConsole, iconSvg,
@@ -468,7 +469,7 @@ function syncDevConsoleVisibility() {
 
 // ===== 标题栏 logo 加载竞态兜底 =====
 // 多窗口/高负载下 /icon.png 偶发加载失败，<img> 失败不重试 → 图标就此永久缺失
-// （任务栏图标走 exe 资源不受影响，2026-11-21 用户实测）。失败后重赋 src 重新
+// （任务栏图标走 exe 资源不受影响）。失败后重赋 src 重新
 // 请求，最多 3 次 600ms 间隔；图片自然加载成功则一个字节都不多花。
 (function patchAppLogoRetry() {
     const logo = document.getElementById('app-logo');
@@ -499,9 +500,9 @@ const aiFloatWindowMode = (async () => {
 
 // ===== 辅助独立窗（便签 / 会话监控 / 文件对比）=====
 // 与终端独立窗口同构（bridge-ui 启动编排按 auxWindowKind 分派到这里）：
-// 跳过正常启动流程，全屏渲染单一视图。数据源磁盘/进程内共享——便签走租约
-// （多窗口单写者）、监控窗只读镜像（会话归属与回合租约留在原窗口）、对比窗
-// 读完即渲。三类窗口都不注册工作区打开者（Go findByWorkspace 只认主窗口）。
+// 跳过正常启动流程，全屏渲染单一视图。数据源磁盘/进程内共享——便签走租约（多窗口单写者）、
+// 监控窗只读镜像（会话归属与回合租约留在原窗口）、对比窗读完即渲。
+// 三类窗口都不注册工作区打开者（Go findByWorkspace 只认主窗口）。
 const auxWindowKind = (async () => {
     try {
         if (!(backend && backend.GetAuxWindowKind)) return '';
@@ -535,9 +536,8 @@ async function refreshLogPath() {
 
 // 服务容器（core/container.ts）：状态的所有者按依赖顺序装配、反向销毁。
 // 每完成一个域的服务化，就在这里注册一行；服务间依赖写在 deps 上。
-// 服务 id → 实例类型：只有真正注册到容器的服务才能登记。
-// settings / notify / ui 三个服务由 createSettingsUI 手工装配、不经容器，
-// 登记它们会让 get('settings') 类型通过而运行时报「未注册」。
+// 服务 id → 实例类型：只有真正注册到容器的服务才能登记；settings / notify / ui 三个服务由
+// createSettingsUI 手工装配、不经容器，登记它们会让 get('settings') 类型通过而运行时报「未注册」。
 // 新增服务时这里加一行，下面的 get('xxx') 就自动拿到真实类型而非 any。
 type AppServiceMap = {
     doc: DocService;
@@ -559,7 +559,7 @@ const structureCache = new Map();
 const STRUCTURE_CACHE_LIMIT = 12;
 services.register({id: 'workspace', create: () => new WorkspaceService()});
 const wsSvc = services.get('workspace');
-// 窗口级提问服务（2026-12-04，B21）：AI 向用户提问的在途请求 / resolve / 计时器 / 暂停剩余 /
+// 窗口级提问服务（拆分工作单 B21）：AI 向用户提问的在途请求 / resolve / 计时器 / 暂停剩余 /
 // 未提交草稿 / 终态归它所有（state/ai-user-questions-service.ts）。懒创建，面板构造时经
 // buildAIPanelDeps 注入**同一实例**；容器销毁时 dispose 会把未结算请求按「窗口已关闭」归还。
 services.register({
@@ -593,8 +593,6 @@ const sidebarFilterUi = createSidebarFilter({
 // deps **一律传箭头函数**（不是 getter 属性）：模块内部统一写 `deps.explorer()`，
 // 契约是「调我，我给你当前值」。传 getter 属性会让 deps.explorer 直接是对象，
 // 模块里 deps.explorer() 就变成 `对象()` → TypeError。
-// （2026-11-27 实测踩过：npm test 全绿、typecheck 通过，但重建后 currentRoot() 首次调用即崩——
-// 因为没有任何测试真正执行过这些模块。守卫已补运行时断言。）
 // 传函数的另一个好处：这些依赖（explorer / aiPanel / mavenUi / refreshGitStatus…）在本文件
 // 之后才创建，延迟求值才不会踩 TDZ，也不会被拍成 null 快照。
 const viewRootMod = createViewRoot({
@@ -1692,16 +1690,7 @@ async function openDialog() {
     }
 }
 
-// 项目徽标：取目录名前两个词的首字母（CaDt-DataLens → CD）
-function projectBadgeText(name: any) {
-    const words = String(name || '')
-        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-        .split(/[^A-Za-z0-9\u4e00-\u9fa5]+/)
-        .filter(Boolean);
-    if (!words.length) return '?';
-    if (words.length === 1) return words[0].slice(0, 1).toUpperCase();
-    return (words[0][0] + words[1][0]).toUpperCase();
-}
+// 项目徽标 projectBadgeText 在 shell/workspace/workspace-crumbs.ts（纯函数，面包屑与标题栏弹层共用）。
 
 // 标题栏工作区面包屑（MB3）：域逻辑在 shell/workspace-crumbs.ts，宿主状态经 getter 延迟求值。
 const workspaceCrumbs = createWorkspaceCrumbs({
@@ -1790,32 +1779,20 @@ const {
   syncExplorerActive, currentSessionScopeRoot, workspaceMarkOpened,
 } = workspaceOpen;
 
-function syncRunButtonState() {
-    if (!els.tbRun) return;
-    const cfg = activeRunConfig(settings);
-    if (cfg && cfg.file) {
-        const targetName = String(cfg.file).replace(/\\/g, '/').split('/').pop();
-        const supported = !!RECIPES[extOf(targetName)];
-        els.tbRun.disabled = !supported;
-        els.tbRun.dataset.tip = supported ? '运行配置「' + cfg.name + '」 (F5)'
-            : '配置目标文件不支持运行：' + (targetName || cfg.file);
-    } else {
-        const ro = isDocReadOnly(docSvc.file, settings);
-        const supported = !!docSvc.file && !docSvc.file.binary && !docSvc.file.large &&
-            !!RECIPES[extOf(docSvc.file.name || docSvc.file.path)] && !ro;
-        els.tbRun.disabled = !supported;
-        els.tbRun.dataset.tip = supported || !docSvc.file ? '运行当前文件 (F5)'
-            : ro ? (isTabReadOnlyLocked(docSvc.file) ? '本标签已只读，不执行代码' : '只读模式下不执行代码')
-                : '当前文件不支持运行';
-    }
-    if (syncRunConfigWidget) syncRunConfigWidget();
-}
+// 运行按钮可用状态（shell/titlebar/run-button.ts）：绑定了配置看配方，否则看当前文件与只读
+const syncRunButtonState = createRunButtonSync({
+    button: () => els.tbRun,
+    getSettings: () => settings,
+    getFile: () => docSvc.file,
+    // syncRunConfigWidget 由 titlebarPopovers 解构、晚于这里定义：薄箭头延迟到同步时取
+    syncRunConfigWidget: () => syncRunConfigWidget(),
+});
 
 function initActivityBar() {
     syncRunButtonState();
     if (!els.activityBar) return;
     // 普通按钮（侧栏 / 底部面板 / 便签 / 折叠 / 应用页面 / 设置 / 关于）的绑定在
-    // shell/titlebar/activity-bar.ts；运行按钮、运行配置菜单与「更多」菜单留在组合根。
+    // shell/titlebar/activity-bar.ts；运行按钮、运行配置菜单与「更多」菜单的点击绑定留在组合根。
     // 不同元素上的监听注册先后不影响行为，故统一在活动栏就绪后一次装配。
     installActivityBarBindings({
         elements: els,
@@ -1834,27 +1811,11 @@ function initActivityBar() {
     if (els.tbRunConfig) els.tbRunConfig.addEventListener('click', () => showRunConfigMenu(els.tbRunConfig));
     // 浏览器入口已从活动栏移到「应用页面」侧栏面板与文件菜单：
     // 活动栏只留面板开关，一次性动作不该和开关抢位置。
+    // 「更多」= 视图菜单 + 应用页面（条目组装在 activity-bar.ts 的 buildMoreMenuItems；点击绑定留组合根）
     if (els.abMore) els.abMore.addEventListener('click', () => {
         if (!ctxMenu) return;
         const rect = els.abMore.getBoundingClientRect();
-        // 「视图与工具窗口」：视图菜单 + 应用页面（使用统计 / 外部工具 / 定时任务 / 操作记录 / 补丁库）。
-        // 应用页面是内容区标签页，这里给鼠标党一个直达入口（菜单「工具」与命令面板另有入口）。
-        ctxMenu.open([
-            ...menuItems('view'),
-            {sep: true},
-            {
-                label: '应用页面',
-                icon: 'list',
-                submenu: appPageGroups(settings).flatMap((group: any, index: any) => [
-                    ...(index ? [{sep: true}] : []),
-                    ...group.pages.map((page: any) => ({
-                        label: page.label,
-                        icon: page.icon,
-                        action: () => openAppPageTab(page.id),
-                    })),
-                ]),
-            },
-        ], rect.right + 6, rect.top - 4);
+        ctxMenu.open(buildMoreMenuItems({viewMenuItems: () => menuItems('view'), settings, openAppPageTab}), rect.right + 6, rect.top - 4);
     });
     applySidebarUI();
     updateLockButton();
@@ -1864,9 +1825,15 @@ function initActivityBar() {
 // 例行「任务完成」不进——会刷屏，见 ai/core/ai-notify-policy.js）。
 // toast 点击与消息行点击：带 actionId 的分派动作（如打开更新对话框），否则跳转到对应 AI 会话。
 // 跳转逻辑被 focusAISession 收口：系统通知点击（ai-notify-activate 事件）走同一条路。
-// 两者实现在 shell/ai-session-focus.js；面板未初始化时经 hook 创建（惰性求值避开 TDZ）。
-const {focusAISession, handleNotifyActivation} = createAiSessionFocus({
+// 两者与会话定位族（openAISessionHit / 窗口模式切换前后的会话保留）都在
+// shell/sessions/ai-session-focus.ts；面板未初始化时经 hook 创建（惰性求值避开 TDZ）。
+const {
+    focusAISession, handleNotifyActivation, openAISessionHit,
+    activeSessionIdNow, restoreActiveSessionAfterModeSwitch,
+} = createAiSessionFocus({
     aiPanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
+    getPanel: () => aiPanel,
+    flash,
 });
 
 const messageCenter = createMessageCenter({
@@ -1912,9 +1879,8 @@ const storageAutoClean = createStorageAutoClean({
 storageAutoClean.start();
 
 // 工作区破坏防护控制器（ai/security/ai-wipeguard.ts，方案 docs/finished-plans/workspace-wipe-guard.md）：
-// 两信号检测（watcher 滚动净消失计数为主 + 指纹兜底）→ critical 时**不停会话**，只出
-// 状态栏红条并向活跃会话插队投递应用消息（2026-11-19 作者裁定）。写前备份与恢复出口
-// 不在本处（ai-panel 写路径 + 设置页）。
+// 两信号检测（watcher 滚动净消失计数为主 + 指纹兜底）→ critical 时**不停会话**，只出状态栏红条
+// 并向活跃会话插队投递应用消息。写前备份与恢复出口不在本处（ai-panel 写路径 + 设置页）。
 // 状态一律按根分组（方案 §4.9.7 F1/F5）：窗口在同一进程里可能先后服务多个工作区，
 // 单值状态机换根就清零会把「切走期间的破坏」整批漏掉。
 wipeguardCtrl = createAIWipeguard({
@@ -1928,7 +1894,7 @@ wipeguardCtrl = createAIWipeguard({
     // 条目建回来，淘汰永远压不下去）
     onRootEvicted: (root: any) => releaseWipeguardWatch(root),
     onCritical: (info: any) => {
-        // 不停会话、不熔断写命令（2026-11-19 作者裁定）：合法批量删除（插件更新、切分支、
+        // 不停会话、不熔断写命令：合法批量删除（插件更新、切分支、
         // 装依赖）与真破坏在 watcher 眼里同形，误判一次就把正在干活的会话打断。改为把
         // 告警**插队投递**给挂在本工作区、正在运行的会话，由模型自己判断「跟我有没有关系」；
         // 用户侧只留状态栏红条 + 消息中心，中止与否由用户决定。
@@ -1969,14 +1935,7 @@ const wipeguardSnapshotTimer = setInterval(() => wipeguardCtrl.snapshotTick(), W
 window.__lens.wipeguard = wipeguardCtrl;
 void wipeguardSnapshotTimer;
 
-// 活动栏「AI 会话」图标状态点：由会话列表域算好后推送（error>pending>done），
-// 这里只负责把 kind 映射成按钮上的颜色 class，与 Git 图标的 .ab-dot 同一视觉语言。
-function applySessionBadge(kind: any) {
-    const btn = els.abChats;
-    if (!btn) return;
-    btn.classList.remove('dot-error', 'dot-pending', 'dot-done');
-    if (kind === 'error' || kind === 'pending' || kind === 'done') btn.classList.add('dot-' + kind);
-}
+// 活动栏「AI 会话」图标状态点的映射在 shell/titlebar/activity-bar.ts 的 applySessionBadge。
 
 // 编排域唯一创建点（域实现与 AI 适配器都在 orchestration/）。
 function ensureOrchestrationHost() {
@@ -2000,7 +1959,7 @@ function initAIPanel() {
         get aiGroupRuntime() { return aiGroupRuntime; },
         get aiGroupSidebar() { return aiGroupSidebar; },
         get aiGroupView() { return aiGroupView; },
-        get applySessionBadge() { return applySessionBadge; },
+        get applySessionBadge() { return (kind: any) => applySessionBadge(els.abChats, kind); },
         get backend() { return backend; },
         get cjkFonts() { return cjkFonts; },
         get copyText() { return copyText; },
@@ -2090,7 +2049,7 @@ function initAIPanel() {
     });
     if (!deps) return;
     aiPanel = createAIPanel(deps);
-    // 第二段启动：构造期不渲染、不读盘、不订阅（2026-12-02 启动 TDZ 修复）。
+    // 第二段启动：构造期不渲染、不读盘、不订阅。
     // initAIPanel 只在启动序列或用户交互路径触发，此组合根已装配完毕，可安全驱动。
     aiPanel.boot();
     // 播种一次：面板刚建好时会话可能已读完盘，别等下一次列表刷新才出点
@@ -2213,57 +2172,15 @@ const structureTreeActions = createStructureTreeActions({
 });
 const {copyText, copyStructureTree, exportStructureTree, showInFolder, copyStructuredDir, exportStructuredDir} = structureTreeActions;
 
-let untitledSeq = 0;
+// 新建未命名文档（editor/tools/doc-create.ts）：未命名序号随工厂走
+const {newDocumentWith, newDocument} = createDocCreate({
+    docs: () => docSvc.docs,
+    createDoc,
+    activityLog,
+    activateDoc,
+});
 
-function newDocumentWith(baseName: any, content: any) {
-    untitledSeq += 1;
-    const dot = baseName.lastIndexOf('.');
-    const stem = dot > 0 ? baseName.slice(0, dot) : baseName;
-    const ext = dot > 0 ? baseName.slice(dot) : '';
-    const name = untitledSeq === 1 ? stem + ext : stem + ' ' + untitledSeq + ext;
-    const text = content != null ? content : '';
-    const doc = createDoc({
-        path: null,
-        name,
-        content: text,
-        size: new TextEncoder().encode(text).length,
-        eol: 'lf',
-        hasBom: false,
-        large: false,
-        enc: 'utf-8',
-    });
-    doc.untitled = true;
-    doc.dirty = true;
-    docSvc.docs.push(doc);
-    activityLog.log('tab.open', name, {format: (doc.format && doc.format.id) || ''});
-    activateDoc(doc);
-}
-
-function newDocument() {
-    newDocumentWith('未命名.json', '{}');
-}
-
-async function openNewWindow() {
-    try {
-        await backend.OpenNewWindow();
-    } catch (e) {
-        flash('新建窗口失败：' + e, true);
-    }
-}
-
-// 新建 harness 窗口：不绑定工作区、不恢复上次环境，AI 面板里的会话各自带着自己的根。
-// 唯一的其它入口是命令行 `--harness`（`launchargs.ParseHarness`），菜单/命令面板走这里。
-async function openHarnessWindow() {
-    try {
-        if (typeof backend.OpenHarnessWindow !== 'function') {
-            flash('当前版本不支持多工作区窗口', true);
-            return;
-        }
-        await backend.OpenHarnessWindow();
-    } catch (e) {
-        flash('新建多工作区窗口失败：' + e, true);
-    }
-}
+// 新建普通窗口 / 多工作区（harness）窗口的两个入口在 shell/actions/app-actions.ts。
 
 // ---- 窗口模式（工作区 / 多工作区）----
 // 单一真相是 isMultiWorkspace()（bridge-ui 启动时按 --harness 置位，这里运行时改写）。
@@ -2277,36 +2194,8 @@ async function openHarnessWindow() {
 // 取舍：切换不迁移标签页、不重建窗口（编辑器按路径寻址，跨目录标签本来就能留）。
 // 只切「标记 + 工作区绑定 + 快照槽」。重启后回到命令行参数决定的形态（不在设置里持久化）。
 
-// 让当前会话在会话列表里可见。切模式后排序规则变了（单工作区当前组置顶 / 多工作区名称序），
-// 当前会话可能被挤出滚动区——用户会觉得「我一直在看的那个会话不见了」。
-// 面板未初始化 / 未打开时是安全空操作。
-function revealActiveSessionInList() {
-    try {
-        if (aiPanel && typeof aiPanel.bridgeRevealActiveSession === 'function') {
-            aiPanel.bridgeRevealActiveSession();
-        }
-    } catch (e) { /* 定位失败不影响模式切换本身 */ }
-}
-
-// 切换模式会换 activeSession 的 key（多工作区=全局回退值，单工作区=工作区槽），
-// 不搬运就会两边各读各的旧值。切前记下当前会话，切后写进新槽。
-function activeSessionIdNow() {
-    try {
-        if (!aiPanel || typeof aiPanel.bridgeListSessions !== 'function') return '';
-        const hit = aiPanel.bridgeListSessions().find((s: any) => s.active);
-        return hit ? hit.id : '';
-    } catch (e) { return ''; }
-}
-
-// 把切换前的当前会话恢复到切换后的槽位，并定位到它在列表里的位置。
-function restoreActiveSessionAfterModeSwitch(keepId: any) {
-    try {
-        if (keepId && aiPanel && typeof aiPanel.bridgeRestoreActiveSession === 'function') {
-            aiPanel.bridgeRestoreActiveSession(keepId);
-        }
-    } catch (e) { /* 恢复失败不影响模式切换本身 */ }
-    revealActiveSessionInList();
-}
+// 切模式前后的会话保留（activeSessionIdNow / restoreActiveSessionAfterModeSwitch）
+// 在 shell/sessions/ai-session-focus.ts，与通知聚焦同属会话定位族。
 
 // 保存族（MB1）：域逻辑在 editor/doc-save.ts，宿主状态经 getter/setter 延迟求值。
 const docSave = createDocSave({
@@ -2585,29 +2474,19 @@ const settingsPaneExternalTools = createSettingsPaneExternalTools({
 const debugConsoleBtn = document.getElementById('opt-debug-console');
 if (debugConsoleBtn) debugConsoleBtn.addEventListener('click', () => toggleDockView('debug'));
 
-window.addEventListener('wheel', (e: any) => {
-    if (!e.ctrlKey) return;
-    e.preventDefault();
-    if (!els.editor.contains(e.target)) return;
-    if (docSvc.currentMode === 'table' && docSvc.file && docSvc.file.format.table) {
-        zoomCsvTable(docSvc.file, e.deltaY);
-        return;
-    }
-    if (docSvc.currentMode === 'image' && docSvc.file && docSvc.file.image) {
-        zoomImageBy(docSvc.file, e.deltaY);
-        return;
-    }
-    if (docSvc.currentMode === 'render' && docSvc.file && isSvgDoc(docSvc.file)) {
-        zoomSvgRenderBy(docSvc.file, e.deltaY);
-        return;
-    }
-    const dir = e.deltaY < 0 ? 1 : -1;
-    const next = Math.min(24, Math.max(9, settings.editorFont + dir));
-    if (next === settings.editorFont) return;
-    settings.editorFont = next;
-    applySettings();
-    flash('编辑器字号 ' + next);
-}, {passive: false, capture: true});
+// 编辑区 Ctrl+滚轮缩放（editor/tools/editor-zoom.ts）：表格 / 图片 / SVG / 字号依次分派
+installEditorZoom({
+    editorEl: () => els.editor,
+    getMode: () => docSvc.currentMode,
+    getFile: () => docSvc.file,
+    isSvgDoc,
+    zoomCsvTable,
+    zoomImageBy,
+    zoomSvgRenderBy,
+    getEditorFont: () => settings.editorFont,
+    // 宿主写入口：改设置 + 重绘 + 提示（模块不直接改 settings）
+    setEditorFont: (size: number) => { settings.editorFont = size; applySettings(); flash('编辑器字号 ' + size); },
+});
 
 installTitlebarWindowControls({rt, window, document});
 
@@ -2709,29 +2588,8 @@ const {isGlobalSearchOpen, openGlobalSearch} = globalSearch;
 // 触发在 keyup 结算，见下方 keydown / keyup 两个捕获监听。
 const shiftDoubleTap = createShiftDoubleTap();
 
-// 全局搜索「搜索 AI 会话」命中跳转：打开 AI 面板 → 切到该会话 → 按 mid 定位消息并高亮。
-// mid 在面板里找不到时（索引滞后）退回按 liveIndex 兜底，找不到就只切会话。
-async function openAISessionHit(hit: any) {
-    if (!aiPanel || !aiPanel.bridgeSwitchSession) throw new Error('AI 面板未初始化');
-    aiPanel.open(true);
-    // 取本次操作的判别结果：补水统一在导航里等，桥不再预补水。
-    // 老面板桩没有 detailed 时退回兼容形状，仍按实际落点比对。
-    const legacy = async () => {
-        const res = await aiPanel.bridgeSwitchSession(hit.sessionId);
-        return res ? {outcome: 'local', id: String(res.id || ''), title: String(res.title || '')} : null;
-    };
-    const detail = typeof aiPanel.bridgeSwitchSessionDetailed === 'function'
-        ? await aiPanel.bridgeSwitchSessionDetailed(hit.sessionId)
-        : await legacy();
-    const wanted = String(hit.sessionId || '');
-    // 只有本次操作确实在本窗口打开了命中的会话才定位。被抢占、交给外窗、支线重定向到
-    // 母会话或补水失败时，当前会话是另一条：既不跨会话高亮，也不报「已打开」。
-    if (!detail || detail.outcome !== 'local' || detail.id !== wanted) return;
-    if (hit.mid && typeof aiPanel.bridgeLocateMessage === 'function') {
-        const located = aiPanel.bridgeLocateMessage(hit.mid, hit.liveIndex, wanted);
-        if (!located) flash('已打开会话「' + (hit.title || '') + '」，未能定位到该消息（会话可能在此期间有变更）');
-    }
-}
+// 全局搜索「搜索 AI 会话」命中跳转的入口 openAISessionHit 在
+// shell/sessions/ai-session-focus.ts（搜索命中 → 切会话 → 按 mid 定位消息）。
 const jsonQuery = createJsonQuery({
     get copyText() { return copyText; },
     get docs() { return docSvc.docs; },
@@ -2822,7 +2680,10 @@ const appActions = createAppActions({
     get openPath() { return openPath; },
     get rt() { return rt; },
 });
-const {copyExternalIntoDir, exitApp, parentDirOf, readRecentOpen, recentOpenMenuItems, rememberRecentOpen} = appActions;
+const {
+    copyExternalIntoDir, exitApp, parentDirOf, readRecentOpen, recentOpenMenuItems, rememberRecentOpen,
+    openNewWindow, openHarnessWindow,
+} = appActions;
 const sessionRestore = createSessionRestore({
     get setFocusedGroupId() { return setFocusedGroupId; },
     get setSplitRoot() { return setSplitRoot; },
@@ -3006,80 +2867,30 @@ const cmdHostDeps = {
     markDocDirty: (d: any) => markDocDirty(d),
     updateStatus: () => updateStatus(),
 };
-const {pluginCommandEnv, runPluginCommand} = createPluginCommandHost(cmdHostDeps as any);
-// 编辑器右键菜单里的插件命令：本函数组装好菜单项交给 editor-menus.js 展开，
-// 保持 editor 域不依赖插件域。分隔线只在确有命令时插入。
-function pluginEditorMenuItems() {
-    const list = getPluginCommands().filter((cmd: any) => commandAppliesTo(cmd, 'editorContext'));
-    if (!list.length) return [];
-    const items: any[] = [];
-    for (const cmd of list) {
-        // env 按命令现算：when() 要能读到 env.plugin（身份），共用一份快照就拿不到。
-        if (!evalCommandWhen(cmd, pluginCommandEnv(cmd))) continue;
-        items.push({
-            label: cmd.label,
-            description: cmd.description || undefined,
-            icon: cmd.icon || undefined,
-            // run 时重算一次：菜单开着的时候选区 / 焦点可能已经变了；写回走统一包装
-            action: () => runPluginCommand(cmd),
-        });
-    }
-    return items.length ? [{sep: true}, ...items] : [];
-}
+const {pluginCommandEnv, runPluginCommand, pluginEditorMenuItems} = createPluginCommandHost(cmdHostDeps as any);
+// 编辑器右键菜单里的插件命令项 pluginEditorMenuItems 也在上面这个宿主里组装，交给 editor-menus 展开
+// （编辑器域不依赖插件域；分隔线只在确有命令时插入）。
 
-// ---- 命令面板动作注册表 ----
-function paletteActions() {
-    const actions: any[] = [];
-    const kinds = [['file', '文件'], ['edit', '编辑'], ['format', '格式'], ['view', '视图'], ['tools', '工具'], ['theme', '主题'], ['help', '帮助']];
-    for (const [kind, prefix] of kinds) {
-        let items = [];
-        try { items = menuItems(kind) || []; } catch (e) { items = []; }
-        for (const action of flattenPaletteMenuActions(prefix, items)) actions.push(action);
-    }
-    // 菜单外的高频动作
-    actions.push({label: 'AI： 打开 / 关闭助手面板', shortcut: 'Alt+9', action: () => toggleAIPanel()});
-    if (aiPanel && typeof aiPanel.paletteActions === 'function') {
-        try {
-            actions.push(...aiPanel.paletteActions());
-        } catch (e) {}
-    }
-    actions.push({label: '书签： 切换当前行书签', shortcut: 'F11', action: toggleBookmark});
-    if (readingMode) {
-        actions.push(
-            {label: '阅读： 打开书籍…', action: () => readingMode.openBookshelf()},
-            {label: '阅读： 添加书签', shortcut: 'Ctrl+D', action: () => readingMode.addBookmark()},
-            {label: '阅读： 阅读统计', action: () => readingMode.openStatsDialog()},
-            {label: '阅读： 专注模式', action: () => readingMode.toggleFocus()},
-        );
-    }
-    actions.push({label: '书签： 跳到下一个书签', shortcut: 'F2', action: () => jumpBookmark(1)});
-    actions.push({label: '书签： 跳到上一个书签', shortcut: 'Shift+F2', action: () => jumpBookmark(-1)});
-    actions.push({label: '书签： 清除当前文档书签', action: clearDocBookmarksCurrent});
-    actions.push({label: '数据： JSONPath 查询…', shortcut: 'Ctrl+Shift+J', action: openJsonQuery});
-    actions.push({label: '数据： 比较两个已打开的文件…', action: () => (openDiffDialog as any)()});
-    actions.push({label: '数据： JSON Schema 校验…', action: openSchemaValidation});
-    for (const [value, label] of MD_PREVIEW_WIDTH_OPTIONS) {
-        actions.push({label: '设置： Markdown 预览宽度 ' + label, action: () => {
-            settings.mdPreviewWidth = value;
-            applySettings();
-            updateStatus();
-        }});
-    }
-    // 插件命令：按 category 分组进面板（面板对全部插件命令开放，不看 contexts）。
-    // when 不满足的直接不出现（与内置动作 disabled 即跳过同一口径）。
-    const pluginCmds = getPluginCommands();
-    if (pluginCmds.length) {
-        for (const cmd of pluginCmds) {
-            if (!evalCommandWhen(cmd, pluginCommandEnv(cmd))) continue;
-            actions.push({
-                label: commandCategoryLabel(cmd) + '： ' + cmd.label,
-                shortcut: cmd.shortcut ? cmd.shortcut.label : '',
-                action: () => runPluginCommand(cmd),
-            });
-        }
-    }
-    return actions;
-}
+// ---- 命令面板动作注册表（shell/palette/palette-actions.ts）：菜单展平 + 菜单外高频动作 + 插件命令 ----
+const paletteActions = createPaletteActions({
+    // menuItems 在下方 createMenuItems 才解构：薄箭头延迟到面板打开时解析
+    menuItems: (kind: any) => menuItems(kind),
+    getAiPanel: () => aiPanel,
+    toggleAIPanel,
+    toggleBookmark,
+    getReadingMode: () => readingMode,
+    jumpBookmark,
+    clearCurrentDocBookmarks: clearDocBookmarksCurrent,
+    openJsonQuery,
+    // 面板无参调用 action：比较对话框签名带两个可选路径（不传则让用户选），保持原来的无参调用
+    openDiffDialog: () => (openDiffDialog as any)(),
+    openSchemaValidation,
+    // 宿主写入口：改设置 + 重绘 + 刷状态栏（模块不直接改 settings）
+    setMdPreviewWidth: (value: any) => { settings.mdPreviewWidth = value; applySettings(); updateStatus(); },
+    getPluginCommands,
+    pluginCommandEnv,
+    runPluginCommand,
+});
 
 // ===== 菜单栏构造（menuItems 各分类 + renderDropdown + 下拉浮层开关）=====
 // 菜单条各下拉的菜单项清单（MB8）：shell/menu-items.ts。
@@ -3254,7 +3065,7 @@ if (rt) {
         const tree = currentExplorer();
         if (tree && typeof tree.handleExternalChanges === 'function') tree.handleExternalChanges(payload);
         handleExternalDocChanges(payload);
-        // 写盘归因（2026-11-29）：补一句「插件 X 的后台服务改的」，不改变任何刷新行为
+        // 写盘归因：补一句「插件 X 的后台服务改的」，不改变任何刷新行为
         attributePluginServiceWrites(payload);
         // 快捷便签：其他窗口/外部改了 .cadt/memo/memo.json 时重读（面板开着才生效）
         if (memoWorkspaceEventHook) memoWorkspaceEventHook(payload);

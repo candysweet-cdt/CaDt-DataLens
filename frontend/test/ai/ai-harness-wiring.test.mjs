@@ -1,10 +1,10 @@
 // ai-harness-wiring 接线守卫（agent-host-platform 批次 F-核心）。
 // 背景：A–F 的独立审查抓到的三个 🔴 全是「约定写了、接线漏了」——harness 下 wipe-guard
 // 既不报警也不投递，而单看每个文件都「看起来对」。这里把每条接线钉成源码断言：
-//   ① 面板返回对象必须真的导出 currentSessionScopeRoot（main.js 有 typeof 守卫，漏了静默回落）；
-//   ② wipeguardIsAIActive 必须按根扫描在跑的会话（不是拿当前会话去比对）；
-//   ③ 指纹兜底的 preCommand / postCommand 必须用会话根与新形式；
-//   ④ bridge-ui 的 harness 分支、⑤ 独立快照槽、⑥ WindowRegister 的 seq、⑦ switchRootLight 换手。
+// ① 面板返回对象必须真的导出 currentSessionScopeRoot（main.js 有 typeof 守卫，漏了静默回落）；
+// ② wipeguardIsAIActive 必须按根扫描在跑的会话（不是拿当前会话去比对）；
+// ③ 指纹兜底的 preCommand / postCommand 必须用会话根与新形式；
+// ④ bridge-ui 的 harness 分支、⑤ 独立快照槽、⑥ WindowRegister 的 seq、⑦ switchRootLight 换手。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -13,7 +13,7 @@ import {stripTypes} from '../_helpers/source-normalize.mjs';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 const panelSrc = stripTypes(src('ai/ai-panel.ts'));
-// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts（2026-12），断言要连它一起读
+// ai-panel 的装配参数已搬 shell/ai-panel-deps.ts，断言要连它一起读
 const mainSrc = src('main.ts') + src('shell/ai-panel-deps.ts');
 const bridgeUiSrc = src('bridge/bridge-ui.ts');
 const restoreSrc = src('shell/sessions/session-restore.ts');
@@ -25,7 +25,7 @@ const createSrc = panelSrc + '\n' + src('ai/compose/session-create-factory.ts');
 test('① 面板必须导出 currentSessionScopeRoot（main.js 靠 typeof 守卫嗅探）', () => {
     // 两条都要：ctx getter 供内部注入用；**面板 return 对象上的属性**才是 main.js 真正调到的那个。
     // 只断言 getter 会假绿——这正是本轮踩过的坑（getter 有、return 对象没有，测试却通过）。
-    // 2026-12 迁移 .ts 时，注入给 ai-system-context 的 ctx getter 被删（该模块自带 import，
+    // 迁移 .ts 时，注入给 ai-system-context 的 ctx getter 被删（该模块自带 import，
     // Deps 也不声明这个键——多传只是死键）。面板侧契约只剩「闭包里有这个函数 + return 对象上有这个属性」。
     assert.ok(/function currentSessionScopeRoot\(\)/.test(panelSrc),
         'ai-panel.ts 闭包里必须有 currentSessionScopeRoot 函数');
@@ -74,7 +74,7 @@ test('④ bridge-ui：读 GetWindowHarness、置 window.__harnessWindow、只跳
     assert.ok(bridgeUiSrc.includes('backend.GetWindowHarness'), 'bridge-ui 必须探测 --harness 窗口');
     assert.ok(bridgeUiSrc.includes('window.__harnessWindow = true'), 'harness 标记是 scopeRootOf 第 3 步与独立快照槽的依据');
     // 跳过的是「窗口工作区 / 目标目录的环境」，不是「任何标签」：readSession() 走
-    // sessionKeyOf 的独立槽，读自己的快照是安全的（中央指挥 2026-11-26 裁定，代改 bridge-ui）。
+    // sessionKeyOf 的独立槽，读自己的快照是安全的（中央指挥裁定，代改 bridge-ui）。
     assert.ok(/if \(!floatWindow && !harnessWindow && deps\.backend\.GetPathInfo\)/.test(bridgeUiSrc),
         'harness 下不读目标目录的 workspaceSession 快照（那份会把上个工作区拉回来）');
     assert.ok(!/else if \(!harnessWindow\) \{/.test(bridgeUiSrc),
@@ -125,7 +125,7 @@ test('⑧ 新建会话选择器：浮层走 overlayStack，无裸表单控件', 
         assert.ok(!pickerSrc.includes(tag), '选择器里不许出现裸 ' + tag + '（仓库硬规范：表单控件走 core/form-controls.js）');
     }
     assert.ok(createSrc.includes('showNewSessionPicker('), 'ai-panel（含 B15 迁入的工厂）必须接上选择器');
-    // 2026-11-26 改口径：「新建会话」**始终直接建在当前根**（单/多工作区一致，无根则建会话沙盒），
+    // 改口径：「新建会话」**始终直接建在当前根**（单/多工作区一致，无根则建会话沙盒），
     // 选择器降级为按钮右侧 ⌄ 的入口——挑工作区是例外，不该成为每次新建的必经步骤。
     // B15 起这两段函数体在 compose/session-create-factory.ts（createSrc = 主文件 + 工厂）。
     assert.ok(/function requestNewSession\(\): void \{\s*if \(!viewRoot\(\)\) \{\s*newNoWorkspaceSession\(\);/.test(createSrc),

@@ -1,10 +1,10 @@
 // permission-gate-wiring.test.mjs —— 权限档位能力表的接线守卫（源码级）。
 //
 // 表本身的行为在 permission-policy.test.mjs 里；这里钉「真的接上了、且没接漏」：
-//   ① 执行侧 deny-only 兜底存在（executeToolInner 入口，读目录 group → 查表 → 只拦 deny）；
-//   ② 工具表末端按表过滤（toolsForScope 的两个返回点都过 filterByScopePolicy）；
-//   ③ 六个页面交互分支都调用 browserActGate（漏一个 = 该工具在 read 档能直接执行）；
-//   ④ 动作审批卡支持通用 rememberLabel，decideApproval 会把站点记进会话。
+// ① 执行侧 deny-only 兜底存在（executeToolInner 入口，读目录 group → 查表 → 只拦 deny）；
+// ② 工具表末端按表过滤（toolsForScope 的两个返回点都过 filterByScopePolicy）；
+// ③ 六个页面交互分支都调用 browserActGate（漏一个 = 该工具在 read 档能直接执行）；
+// ④ 动作审批卡支持通用 rememberLabel，decideApproval 会把站点记进会话。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,10 +35,10 @@ test('工具表末端过滤：两个返回点都过 filterByScopePolicy', () => 
 });
 
 test('六个页面交互分支都过 browserActGate（漏一个就是 read 档可直接执行）', () => {
-    // 六个分支的执行体已随 AP-15c 迁到 tools/bundles/browser-bundle.ts（2026-12）；
+    // 六个分支的执行体已随 AP-15c 迁到 tools/bundles/browser-bundle.ts；
     // 闸本身（browserActGate）仍在主文件，所以下面两条关于闸内部实现的断言仍读 panel。
     const browserBundle = src('ai/tools/bundles/browser-bundle.ts');
-    // 闸本身已随 AP-16b 迁到 tools/ai-browser-host.ts（2026-12）：闸内实现断言读那边。
+    // 闸本身已随 AP-16b 迁到 tools/ai-browser-host.ts：闸内实现断言读那边。
     const browserHost = src('ai/tools/ai-browser-host.ts');
     for (const tool of ['browser_click', 'browser_type', 'browser_press_key', 'browser_hover', 'browser_select', 'browser_resize']) {
         // 依赖倒置后闸经 deps 注入（gate.act / deps.browserActGate），两种形式都认
@@ -59,9 +59,9 @@ test('「记住」链路：卡片画勾选框、规格透传字段、decideAppro
     assert.ok(card.includes("'data-ai-action-remember': 'session'"));
     assert.ok(panel.includes('rememberLabel: spec.rememberLabel,'), 'requestActionApproval 必须把 rememberLabel 带进 approval');
     assert.ok(panel.includes('rememberPayload: spec.rememberPayload,'));
-    // 记住策略已迁到 ai/approval（2026-12）：断言「面板把决定权交给它」，
+    // 记住策略已迁到 ai/approval：断言「面板把决定权交给它」，
     // 分支细节由 test/ai/approval/remember-plan.test.mjs 逐条覆盖（含 browser_act）。
-    // 2026-12-03 审批登记簿搬迁后，落点从 ai-panel 换到 approval/pending-registry.ts。
+    // 审批登记簿搬迁后，落点从 ai-panel 换到 approval/pending-registry.ts。
     const registry = src('ai/approval/pending-registry.ts');
     assert.ok(registry.includes('planRemember({'), 'decideApproval 必须经 ai/approval 计算记住策略');
     assert.ok(src('ai/approval/remember-plan.ts').includes("actionName === 'browser_act'"),

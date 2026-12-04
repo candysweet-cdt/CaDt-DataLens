@@ -17,6 +17,17 @@ type WorkspaceCrumbsDeps = {
   viewRootMod: any;
 };
 
+/** 项目徽标：取目录名前两个词的首字母（CaDt-DataLens → CD）。只有一个词取首字母，空名给「?」。 */
+export function projectBadgeText(name: any): string {
+    const words = String(name || '')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .split(/[^A-Za-z0-9\u4e00-\u9fa5]+/)
+        .filter(Boolean);
+    if (!words.length) return '?';
+    if (words.length === 1) return words[0].slice(0, 1).toUpperCase();
+    return (words[0][0] + words[1][0]).toUpperCase();
+}
+
 export function createWorkspaceCrumbs(deps: WorkspaceCrumbsDeps) {
 const displayRoot = () => {
     return deps.currentRoot();

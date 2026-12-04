@@ -1,14 +1,14 @@
 // 定时任务胶囊的刷新链路守卫。
 //
-// 背景（2026-11-26 实测）：多工作区下定时任务能正常触发，但头部胶囊始终不显示当前会话的任务。
+// 背景（实测）：多工作区下定时任务能正常触发，但头部胶囊始终不显示当前会话的任务。
 // 两个叠加的根因：
 //
-//  1. `renderScheduleSettings()` 里 `refreshSchedulesUI()` 写在 `if (!target) return` **之后**。
-//     而 target 的兜底 `opt.schedules` 指向的设置页容器（#ai-opt-schedules）在定时任务迁成
-//     应用页面标签页后已从 index.html 移除 → 恒为 null。于是只要定时任务页没开着，刷新就被
-//     整段跳过，缓存永不更新，胶囊永不显示（AI 用 schedule_create 建完任务也一样）。
-//  2. `syncChip()`（切会话时调）只按缓存重算。面板初始化那次 renderChip 可能早于会话恢复，
-//     sid 还是空 → mine 为空 → 隐藏；之后再没人拿新 sid 重算过，胶囊就永久隐藏。
+// 1. `renderScheduleSettings()` 里 `refreshSchedulesUI()` 写在 `if (!target) return` **之后**。
+// 而 target 的兜底 `opt.schedules` 指向的设置页容器（#ai-opt-schedules）在定时任务迁成
+// 应用页面标签页后已从 index.html 移除 → 恒为 null。于是只要定时任务页没开着，刷新就被
+// 整段跳过，缓存永不更新，胶囊永不显示（AI 用 schedule_create 建完任务也一样）。
+// 2. `syncChip()`（切会话时调）只按缓存重算。面板初始化那次 renderChip 可能早于会话恢复，
+// sid 还是空 → mine 为空 → 隐藏；之后再没人拿新 sid 重算过，胶囊就永久隐藏。
 //
 // 本测试锁这两条：缓存/胶囊刷新不得依赖容器存在；未成功拉过列表时 syncChip 要补一次拉取。
 import test from 'node:test';

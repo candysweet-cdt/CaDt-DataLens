@@ -1,24 +1,24 @@
 // tabstrip-scroll.test.mjs —— 标签条横向滚动位置的接线守卫。
 //
-// 背景（2026-11-21 用户实测）：renderEditorLayout 整段重建标签条会把横向滚动位置清零，
+// 背景（用户实测）：renderEditorLayout 整段重建标签条会把横向滚动位置清零，
 // 随后 revealActiveTabs 无条件把激活标签滚回可视区。任何后台重绘（外部修改标记 /
 // AI 写已打开文件 / 保存脏标 / 后台标签关闭）都会把用户手动滚到一半的标签条弹回
 // 激活标签的定位点，标签多时表现为「怎么都滚不到末尾，末尾被工具区盖住」。
 //
-// 背景（2026-11-22 用户实测）：编辑区收起时 #main-pane 是 display:none，此时打开文件
+// 背景（用户实测）：编辑区收起时 #main-pane 是 display:none，此时打开文件
 // （AI 面板点文件链接）会在隐藏态重建标签条，右侧工具区（.tb-tools 绝对定位覆盖层）
 // 的 offsetWidth 量出来恒为 0，末尾 spacer 被记成 0px；展开后 spacer 无人重量，
 // 标签条滚到头末尾标签仍被工具区盖住——表现为「横滚条滚不到最后，像被盖住」。
 //
 // 修复契约：
-//   · renderEditorLayout 重建前按组记录 .etabs 的 scrollLeft，重建后原样恢复；
-//   · 只有首次构建（此前不存在该组的标签条）才做激活标签定位（reveal）；
-//   · 切换标签（activateDoc 换 doc 分支）显式补发定位；
-//   · scheduleRevealActiveTabs / revealActiveTabs 支持按组过滤，同帧调度合并时
-//     「无条件定位」（null）吞掉组过滤，绝不能让组过滤把无条件定位挤掉；
-//   · spacer 宽度测量收敛到 syncTabSpacer（buildGroup 现场量一次）；编辑区展开瞬间
-//     main.js 的 setEditorCollapsed 只在「收起→展开」真实过渡时调 refreshTabStripSpacers
-//     重量全部组，且只对 spacer 确实被修正的情形补发定位（不拽用户手动滚出的位置）。
+// · renderEditorLayout 重建前按组记录 .etabs 的 scrollLeft，重建后原样恢复；
+// · 只有首次构建（此前不存在该组的标签条）才做激活标签定位（reveal）；
+// · 切换标签（activateDoc 换 doc 分支）显式补发定位；
+// · scheduleRevealActiveTabs / revealActiveTabs 支持按组过滤，同帧调度合并时
+// 「无条件定位」（null）吞掉组过滤，绝不能让组过滤把无条件定位挤掉；
+// · spacer 宽度测量收敛到 syncTabSpacer（buildGroup 现场量一次）；编辑区展开瞬间
+// main.js 的 setEditorCollapsed 只在「收起→展开」真实过渡时调 refreshTabStripSpacers
+// 重量全部组，且只对 spacer 确实被修正的情形补发定位（不拽用户手动滚出的位置）。
 //
 // 历史教训：这类回归全部静默——不会报错、dev 单标签场景复现不了，必须有源码守卫。
 
@@ -29,10 +29,10 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-// syncTabSpacer 等已搬 editor/editor-util.ts（2026-12 P2）
+// syncTabSpacer 等已搬 editor/editor-util.ts（P）
 const src = readFileSync(join(srcRoot, 'editor/editor-groups.ts'), 'utf8')
     + readFileSync(join(srcRoot, 'editor/engine/editor-util.ts'), 'utf8');
-// setEditorCollapsed 已搬 editor/editor-collapse.ts（2026-12 P2）
+// setEditorCollapsed 已搬 editor/editor-collapse.ts（P）
 const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8')
     + readFileSync(join(srcRoot, 'editor/engine/editor-collapse.ts'), 'utf8');
 const ctxSrc = readFileSync(join(srcRoot, 'shell/actions/app-action-context.ts'), 'utf8');

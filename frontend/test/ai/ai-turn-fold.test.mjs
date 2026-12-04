@@ -1,23 +1,23 @@
 // 轮次过程折叠的结构护栏：一轮只能有一条折叠条（一个头 + 一个折叠状态）。
 //
-// 背景：过程内容曾按「已回答的提问卡」切成多段以守住时间序，2026-11-17 先把折叠头
+// 背景：过程内容曾按「已回答的提问卡」切成多段以守住时间序，先把折叠头
 // 收到轮级（否则同一轮里「已完成 · 用时 13 分 9 秒」重复出现三次，看起来像跑了三轮）；
-// 2026-11-19 起提问卡不再切段——「body｜卡｜body」展开时过程被打断，改由
+// 提问卡不再切段——「body｜卡｜body」展开时过程被打断，改由
 // 「含已答提问的轮完成后默认展开」兜住问答记录的可见性（turn-fold-redesign.md §5）。
 //
-// **2026-12-03 提交 6 改造**：renderTurn 搬进 `chat/ai-transcript-blocks.ts`，
+// **提交 6 改造**：renderTurn 搬进 `chat/ai-transcript-blocks.ts`，
 // 于是本文件按两层重新分工：
-//   · **行为**（key 只到轮 / 折叠头只出一个 / 插话整条渲染 / 点头同步各段 / 锚定补偿）
-//     由 `test/ai/chat/ai-transcript-blocks.test.mjs` 的 13 例在最小假 DOM 上真跑；
-//   · **结构不变量**（本文件的源码断言）继续钉住几条「一旦回退就静默出错」的写法，
-//     断言对象换成模块。
+// · **行为**（key 只到轮 / 折叠头只出一个 / 插话整条渲染 / 点头同步各段 / 锚定补偿）
+// 由 `test/ai/chat/ai-transcript-blocks.test.mjs` 的 13 例在最小假 DOM 上真跑；
+// · **结构不变量**（本文件的源码断言）继续钉住几条「一旦回退就静默出错」的写法，
+// 断言对象换成模块。
 // 判据与前几批一致：问「这条断言在实现搬走后还红不红」。
 //
-//   R1 折叠状态 key 不带段号（带段号就等于每段一个开关）
-//   R2 折叠头只在 isFoldHead 段创建，续段只出无头 body 容器
-//   R3 点头后同一轮所有段同步开合
-//   R4 续段收起时不占位（否则空容器把卡片间距翻倍）
-//   R5 已答提问卡不切段，留在过程流里按时间序渲染
+// R1 折叠状态 key 不带段号（带段号就等于每段一个开关）
+// R2 折叠头只在 isFoldHead 段创建，续段只出无头 body 容器
+// R3 点头后同一轮所有段同步开合
+// R4 续段收起时不占位（否则空容器把卡片间距翻倍）
+// R5 已答提问卡不切段，留在过程流里按时间序渲染
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -121,13 +121,13 @@ test('轮次折叠：点头开合后以折叠头为锚补偿 scrollTop，视图�
 });
 
 test('消息操作栏：纯图标按钮必须挂 data-tip，否则悬停无气泡', () => {
-    // 2026-12-03：appendActions 搬进 chat/ai-message-actions.ts（实现唯一）
+    // appendActions 搬进 chat/ai-message-actions.ts（实现唯一）
     const panel = read('ai/chat/ai-message-actions.ts');
     const append = panel.slice(panel.indexOf('function appendActions'));
     assert.ok(append.length > 100, 'appendActions 源码切片失效');
     const addFn = append.match(/const add = \(act: string, label: string, disabled\?: boolean\) => \{[\s\S]*?\n        \};/);
     assert.ok(addFn, '找不到 appendActions 里的 add() 按钮工厂');
-    // tooltip 运行时只认 data-tip；只设 aria-label 不会弹气泡（2026-11-17 用户反馈「分不清按钮干啥的」）
+    // tooltip 运行时只认 data-tip；只设 aria-label 不会弹气泡（用户反馈「分不清按钮干啥的」）
     assert.match(addFn[0], /button\.dataset\.tip = label/, 'add() 必须把 label 同时写进 data-tip');
     // 文案与无障碍名同源：两处都还留着，别顾此失彼
     assert.match(addFn[0], /setAttribute\('aria-label', label\)/, '无障碍名不能因为加了 tooltip 就丢');

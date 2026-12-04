@@ -122,10 +122,12 @@ test('main.js 真实绑定与注册表对账（源码断言）', () => {
     assert.match(main, /keymap\.is\(kb, 'edit\.nextBookmark'\)[\s\S]{0,120}?jumpBookmark\(1\)/);
     assert.match(main, /keymap\.is\(kb, 'edit\.prevBookmark'\)[\s\S]{0,120}?jumpBookmark\(-1\)/);
     assert.match(main, /keymap\.is\(kb, 'edit\.toggleBookmark'\)[\s\S]{0,160}?toggleBookmark\(\)/);
-    // 注册表的动作在菜单里也有对应入口（F11 / F2 / Shift+F2 的 shortcut 文案）
-    assert.match(main, /label: '书签： 切换当前行书签', shortcut: 'F11'/);
-    assert.match(main, /label: '书签： 跳到下一个书签', shortcut: 'F2'/);
-    assert.match(main, /label: '书签： 跳到上一个书签', shortcut: 'Shift\+F2'/);
+    // 注册表的动作在菜单里也有对应入口（F11 / F2 / Shift+F2 的 shortcut 文案）。
+    // 命令面板的动作清单已迁 shell/palette/palette-actions.ts（胶水尾巴），文案随之下沉。
+    const paletteActions = read('src/shell/palette/palette-actions.ts');
+    assert.match(paletteActions, /label: '书签： 切换当前行书签', shortcut: 'F11'/);
+    assert.match(paletteActions, /label: '书签： 跳到下一个书签', shortcut: 'F2'/);
+    assert.match(paletteActions, /label: '书签： 跳到上一个书签', shortcut: 'Shift\+F2'/);
 });
 
 test('表与行为不漂移：风格间有差异的动作必须真的被 keymap 分发', () => {
@@ -147,13 +149,13 @@ test('表与行为不漂移：风格间有差异的动作必须真的被 keymap 
 test('设置页表格由注册表渲染，index.html 不再手抄快捷键条目', () => {
     const html = read('index.html');
     const ui = read('src/settings/settings-ui.ts');
-    // setKeyStyle（切换键位风格）已搬 settings/settings-theme.ts（2026-12 P2 分节拆分）
+    // setKeyStyle（切换键位风格）已搬 settings/settings-theme.ts（P 分节拆分）
     const themeSrc = read('src/settings/controls/settings-theme.ts');
     assert.match(html, /<div class="popover-shortcuts" id="shortcuts-table"><\/div>/);
     assert.ok(!/F2 \/ Shift\+F6/.test(html), 'index.html 不得残留旧的重命名文案');
     assert.ok(!/全屏 \/ 退出全屏<\/span><span class="kbd">F11/.test(html), 'index.html 不得残留旧的全屏文案');
     assert.match(ui, /from '\.\.\/core\/keybindings\.ts';/);
-    // renderShortcuts 已搬 settings/settings-dropdowns.ts（2026-12 P2）
+    // renderShortcuts 已搬 settings/settings-dropdowns.ts（P）
     const dropSrc = read('src/settings/controls/settings-dropdowns.ts');
     assert.match(dropSrc, /renderShortcutsTable\(keymap\.style\)/, '表格必须按当前风格渲染');
     // 风格切换控件与落盘

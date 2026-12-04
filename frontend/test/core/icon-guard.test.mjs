@@ -1,15 +1,15 @@
-// 图标护栏（icon-consolidation 方案 P0，2026-11-21 定）：core/icons.js 是全项目唯一
+// 图标护栏（icon-consolidation 方案 P0，定）：core/icons.js 是全项目唯一
 // 通用 UI 图标注册表（规范见 docs/icon-guidelines.md），本护栏把「规范存在、执行失效」
 // 变成「靠机制」，五条规则：
-//   ① 业务代码禁止内联 <svg> 字面量——图标一律 iconSvg()；合理例外域直接豁免，
-//      其余存量进按文件计数的基线，只许减不许增；
-//   ② 菜单数据禁止遗留 Segoe MDL2 码位——任何带引号的 'E8C8' 一类字面量都算
-//      （含 icon: / 三元式 / 点赋值 / case 标签 / iconSvg() 实参），一律写命名图标；
-//   ③ iconHtml 只允许 iconSvg() 来源；其他来源必须带 // iconHtml-exception: 原因注释；
-//   ④ 注册表自身规范：图形不得含硬编码颜色（currentColor 着色是硬要求）、不得嵌套 <svg>；
-//   ⑤ 字面量键引用必须已注册：iconSvg('x') / icon: 'x' 里的键名要在 ICONS 中——
-//      未知键 iconSvg 静默返回空串、图标无声消失（2026-11-22 复审：explorer 的 tree 键
-//      漏登记导致树视图按钮渲染为空，npm test 全绿也看不见，靠这条守）。
+// ① 业务代码禁止内联 <svg> 字面量——图标一律 iconSvg()；合理例外域直接豁免，
+// 其余存量进按文件计数的基线，只许减不许增；
+// ② 菜单数据禁止遗留 Segoe MDL2 码位——任何带引号的 'E8C8' 一类字面量都算
+// （含 icon: / 三元式 / 点赋值 / case 标签 / iconSvg() 实参），一律写命名图标；
+// ③ iconHtml 只允许 iconSvg() 来源；其他来源必须带 // iconHtml-exception: 原因注释；
+// ④ 注册表自身规范：图形不得含硬编码颜色（currentColor 着色是硬要求）、不得嵌套 <svg>；
+// ⑤ 字面量键引用必须已注册：iconSvg('x') / icon: 'x' 里的键名要在 ICONS 中——
+// 未知键 iconSvg 静默返回空串、图标无声消失（复审：explorer 的 tree 键
+// 漏登记导致树视图按钮渲染为空，npm test 全绿也看不见，靠这条守）。
 // 基线机制仿 form-controls-factory.test.mjs：迁移一处就把对应数字调小，**永远不要调大**；
 // 新文件出现命中直接失败（基线里没有该文件）。
 // 用 `PRINT_ICON_BASELINE=1 node --test test/core/icon-guard.test.mjs` 重新打印当前快照。
@@ -77,7 +77,7 @@ function countMatches(lines, re) {
     return n;
 }
 
-// ---- 存量基线（2026-11-22 收编后）：只许减不许增 ----
+// ---- 存量基线（收编后）：只许减不许增 ----
 
 // 内联 <svg> 字面量。git-graph 剩的 1 处是泳道画布 <svg class="gg-lane-svg">（图表产物，
 // 同 layout-render 性质），不是图标。
@@ -85,7 +85,7 @@ const INLINE_SVG_BASELINE = {
     'git-graph/git-graph.ts': 1,
 };
 
-// 遗留码位基线：2026-11-22 已全仓清零（162 处迁移 + 4 处三元式补迁），空表 = 任何文件出现即红。
+// 遗留码位基线：已全仓清零（162 处迁移 + 4 处三元式补迁），空表 = 任何文件出现即红。
 const LEGACY_CODE_BASELINE = {};
 
 // iconHtml 非 iconSvg() 来源且无例外注释：已清零。永久合规的两处
@@ -146,7 +146,7 @@ test('扫描器自测：抓得到内联 svg / 码位 / 未注册键、放得过�
     assert.equal(countMatches(["msg = '缺少 <svg> 根元素'"], INLINE_SVG_RE), 0);
     assert.equal(countMatches(['// 返回 <svg> 的 innerHTML'], INLINE_SVG_RE), 0);
     assert.equal(countMatches(["{icon: 'E8C8'}", "iconSvg('E70D')"], LEGACY_CODE_RE), 2);
-    // 三元式 / 点赋值 / case 标签的码位也要抓（2026-11-22 复审补的盲区；三元一行两个码位）
+    // 三元式 / 点赋值 / case 标签的码位也要抓（复审补的盲区；三元一行两个码位）
     assert.equal(countMatches(["x = cond ? 'E70D' : 'E70E'", "item.icon = 'E8C8'", "case 'E74D':"], LEGACY_CODE_RE), 4);
     assert.equal(countMatches(["{icon: 'copy'}", "iconSvg('check')"], LEGACY_CODE_RE), 0);
     // LEGACY_ICONS 键形态 'E8C8': 'copy' 会被抓到——但它在豁免文件 core/icons.js 里，不参与扫描

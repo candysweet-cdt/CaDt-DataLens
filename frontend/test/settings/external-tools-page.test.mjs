@@ -1,10 +1,10 @@
 // external-tools-page.test.mjs —— 「外部工具」迁为应用页面的接线守卫。
 //
-// 背景（2026-11-22 用户需求）：设置 → AI → 外部工具 迁为「应用页面」内容区标签页
+// 背景（用户需求）：设置 → AI → 外部工具 迁为「应用页面」内容区标签页
 // （与使用统计 / 定时任务同族）。迁移形态：
-//   · DOM 常驻 index.html 的 #extcap-park 停靠区（隐藏），mount/unmount 搬进搬出标签页；
-//   · 搬运保持节点身份——ai-mcp-settings.ts 启动时按 id 捕获的引用与事件绑定始终有效；
-//   · 设置弹层不再有 external-tools 子页；设置目录页「应用页面」一行可直达。
+// · DOM 常驻 index.html 的 #extcap-park 停靠区（隐藏），mount/unmount 搬进搬出标签页；
+// · 搬运保持节点身份——ai-mcp-settings.ts 启动时按 id 捕获的引用与事件绑定始终有效；
+// · 设置弹层不再有 external-tools 子页；设置目录页「应用页面」一行可直达。
 //
 // 漏接线的代价是**静默降级**——标签页开着却渲染到隐藏停靠区、关标签后 DOM 丢失、
 // MCP 绑定失效、AI 指引用户去不存在的设置页。都不会报错，所以必须有守卫。
@@ -25,7 +25,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const htmlSrc = read('index.html');
 const paneSrc = read('src/settings/panes/settings-pane-external-tools.ts');
 const dirPaneSrc = read('src/settings/panes/settings-pane-app-pages.ts');
-// 应用页面宿主已搬 shell/app-pages-host.ts（2026-12 P2）
+// 应用页面宿主已搬 shell/app-pages-host.ts（P2）
 const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
 const selectSrc = read('src/settings/controls/settings-select.ts');
@@ -71,7 +71,7 @@ test('settings-pane-external-tools.js：mount 搬运停靠区、卸载搬回', (
 });
 
 test('外部工具页打开时按 mcp.json 渲染 MCP 服务器组（开关 / 列表不停在静态初值）', () => {
-    // 症状（2026-11-22 用户实测）：页面里的总开关显示为关、服务器行与「工具」按钮全无，
+    // 症状（用户实测）：页面里的总开关显示为关、服务器行与「工具」按钮全无，
     // 点开关像是打开了，重开页面又弹回。根因是该组已迁出设置弹层，refreshSettings()
     // （含 mcpSettingsMod.render()）只在设置页触发，本页 mount 谁都没按配置渲染一次。
     const mountBody = paneSrc.slice(paneSrc.indexOf('function mount(root: any)'), paneSrc.indexOf('return {mount, renderExternalToolsPane}'));
@@ -168,7 +168,7 @@ test('桌面控制：开关即安装 + 进度条 + 工具逐项开关，MCP 列�
 });
 
 test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩子有两道护栏', () => {
-    // 用户 2026-11-22：要悬浮胶囊框，不是流内横幅；也不要那道流光动画
+    // 用户 ：要悬浮胶囊框，不是流内横幅；也不要那道流光动画
     const marqueeCss = cssSrc.slice(cssSrc.indexOf('.ai-marquee {'), cssSrc.indexOf('.ai-scroll-btn {'));
     assert.ok(/position:\s*absolute/.test(marqueeCss), '跑马灯必须是悬浮定位（上一版流内一行变成了横幅）');
     assert.ok(/top:\s*100%/.test(marqueeCss), '必须锚在标题栏下沿（top:100%），不写死偏移');

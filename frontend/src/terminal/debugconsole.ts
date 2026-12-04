@@ -4,9 +4,7 @@
 //     全窗口渲染，日志通过 remote 轮询跨进程中继文件获取。
 // 只做采集与展示，不阻塞主界面：日志进入环形缓冲，rAF 批量追加，DOM 节点有上限。
 //
-// 用法（main.js）：
-//   const dc = createDebugConsole({mount: document.getElementById('debug-view'), relay, onDetach, onClose});
-//   console[level] 补丁里调用 dc.push(level, args)
+// 用法（main.js）：console[level] 补丁里调用 dc.push(level, args)
 import {iconSvg} from '../core/icons.ts';
 
 const MAX_ENTRIES = 600;       // 缓冲条数上限

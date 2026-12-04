@@ -46,7 +46,7 @@ test('操作记录应用页：复合游标 ts+seq 真分页（页码 + 上一页
     assert.ok(/\.act-pager\s*\{/.test(cssSrc), 'style.css 必须定义 .act-pager');
 });
 
-// 2026-11-22：每页条数下拉是 createSelect 建的（.opt-select），应用页面标签页挂载后由
+// ：每页条数下拉是 createSelect 建的（.opt-select），应用页面标签页挂载后由
 // bridge-app-page-view 统一调 enhanceSetSelects 增强成自绘浮层。增强后原生 select 隐藏、
 // wrap 继承布局类，触发器默认 30px 高会与 24px 分页按钮错位，必须给紧凑样式。
 test('操作记录：每页条数下拉走封装 + 增强后触发器紧凑（与分页按钮齐平）', () => {
@@ -65,9 +65,9 @@ test('操作记录应用页：设置项留设置页 + 页内「去设置」跳�
         '跳转必须定位到设置页的 opt-activity-log（settings-tree 反射契约不破）');
 });
 
-// 2026-11-22：有详情的行原本把「详情钮 + 复制钮」直接 append，grid 5 列塞 7 个子元素，
+// ：有详情的行原本把「详情钮 + 复制钮」直接 append，grid 5 列塞 7 个子元素，
 // 复制钮掉到下一行且因 .dlg-icon-btn 无 CSS 定义变成裸方块。修复：操作按钮包进 .act-ops 一格。
-// 2026-11-22 用户反馈：详情展开只显示参数，对象列被省略号截断时只能 hover 看 tooltip。
+// 用户反馈：详情展开只显示参数，对象列被省略号截断时只能 hover 看 tooltip。
 // 现在展开区分「对象 / 详情」两段；复制按钮复制整条记录（见下一条用例）。
 // 长对象即使没有参数也挂展开钮。
 test('操作记录：展开区同时显示对象与参数（对象不再只靠 tooltip）', () => {
@@ -80,7 +80,7 @@ test('操作记录：展开区同时显示对象与参数（对象不再只靠 t
     assert.ok(/\.act-detail-text\s*\{/.test(cssSrc), 'style.css 必须有 .act-detail-text（字体与滚动在它身上）');
 });
 
-// 2026-11-22 用户要求：复制按钮要复制**整条记录**（时间 / 来源 / 动作 / 对象 / 详情）成一个
+// 用户要求：复制按钮要复制**整条记录**（时间 / 来源 / 动作 / 对象 / 详情）成一个
 // JSON，而不是只复制参数或两段拼接文本。
 test('操作记录：复制按钮复制整条记录 JSON（时间 / 来源 / 动作 / 对象 / 详情）', () => {
     const body = paneSrc.slice(paneSrc.indexOf('function activityEntryJson'), paneSrc.indexOf('function buildDetailBody'));
@@ -107,7 +107,7 @@ test('操作记录：复制钮每行都有，详情钮每行都占位（按钮�
     assert.ok(/className = 'act-ops'/.test(paneSrc), '必须有 .act-ops 操作列容器');
     assert.ok(/const copyBtn = copyButton\(\(\) => activityEntryJson\(entry\)/.test(paneSrc),
         '复制钮必须在分支外创建——短对象无参数的行也要能复制整条记录');
-    // 2026-11-23 用户反馈：详情钮按条件渲染会让复制钮在有/无它的行之间左右跳动，
+    // 用户反馈：详情钮按条件渲染会让复制钮在有/无它的行之间左右跳动，
     // 窄容器下更明显。改为每行都渲染，内容不可截断时带 .is-empty 隐形占位。
     assert.ok(/ops\.append\(toggle, copyBtn\)/.test(paneSrc),
         '详情钮与复制钮必须一起进 .act-ops，且顺序固定（否则列内位置会跳）');
@@ -123,9 +123,9 @@ test('操作记录：复制钮每行都有，详情钮每行都占位（按钮�
         '占位态用 visibility（保留宽度），不能用 display:none（会把复制钮推回左边）');
 });
 
-// 2026-11-22 用户反馈：每行一个复制图标看着花眼 → hover / 聚焦 / 详情已展开时显形。
+// 用户反馈：每行一个复制图标看着花眼 → hover / 聚焦 / 详情已展开时显形。
 // 必须用 opacity（不占位变化），用 display/visibility 会让列宽跳动、复制钮位置左右晃。
-// 2026-11-23 用户截图：对象列看着空、右侧详情/复制按钮看不见。根因不是渲染丢数据，而是
+// 用户截图：对象列看着空、右侧详情/复制按钮看不见。根因不是渲染丢数据，而是
 // `.activity-list { width: max-content }` 让行宽等于最长对象的固有宽度，整个表格比容器宽几百
 // 像素 → 对象列和操作列被推出视野（用户只能横向滚动或根本不知道）。
 test('操作记录：列表不得横向溢出（行宽跟容器，对象列可收缩）', () => {
