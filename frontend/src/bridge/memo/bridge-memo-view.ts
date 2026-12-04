@@ -755,7 +755,9 @@ function startTagInlineEdit(view: any, itemId: any) {
     editor.element.className = 'dlg-input memo-tag-input';
     const commit = () => {
         const value = editor.control.value.trim().slice(0, MEMO_LIMITS.tagMax);
-        editor.element.remove();
+        // 整段重渲染（正文提交走 render）可能已把本 input 连带祖先 detach；此时 blur 才迟到触发，
+        // 无条件 remove() 会抛 NotFoundError——加 isConnected 守卫，与 ai-datetime-picker 同口径。
+        if (editor.element.isConnected) editor.element.remove();
         if (!value) return;
         const doc2 = store.cached(view.scope);
         const item = findItemIn(doc2, itemId);
@@ -768,7 +770,7 @@ function startTagInlineEdit(view: any, itemId: any) {
     };
     editor.element.addEventListener('keydown', (e: any) => {
         if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
-        else if (e.key === 'Escape') { e.preventDefault(); editor.element.remove(); }
+        else if (e.key === 'Escape') { e.preventDefault(); if (editor.element.isConnected) editor.element.remove(); }
     });
     editor.element.addEventListener('blur', commit);
     editor.element.addEventListener('click', (e: any) => e.stopPropagation());

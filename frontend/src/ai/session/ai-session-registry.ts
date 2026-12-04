@@ -6,7 +6,7 @@
 //
 // 本模块只做一件事：把数组的增删改收成方法，让「怎么改」只有一份实现。
 //
-// 三条设计约定（方案见 docs/unfinished-plans/ai-panel-session-registry.md）：
+// 三条设计约定（方案见 docs/finished-plans/ai-panel-session-registry.md）：
 //   ① **读返回活引用**。19 处调用点把整个数组传出去（renderSessionList(sessions)），
 //      返回副本会改变它们的身份比较语义，且每次渲染都产生新数组。约定调用方不得修改
 //      返回值——由守卫 `session-registry-guard.test.mjs` 扫使用点兜底。

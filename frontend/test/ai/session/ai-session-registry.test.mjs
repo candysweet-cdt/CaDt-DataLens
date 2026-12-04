@@ -1,7 +1,7 @@
 // ai-session-registry.test.mjs —— 会话注册表的行为测试。
 //
 // 这个模块是「sessions 数组的唯一写入口」的第一块砖（方案见
-// docs/unfinished-plans/ai-panel-session-registry.md）。它的价值全在语义细节上：
+// docs/finished-plans/ai-panel-session-registry.md）。它的价值全在语义细节上：
 // 「没命中就不写」「不自动去重」「读返回活引用」这三条如果实现走样，
 // 现有 21 个写点的行为就会跟着变，而那种变化在源码切片断言里看不见。
 //
