@@ -136,7 +136,8 @@ export type SettingsPorts = {
         aiPathKey: (path: unknown) => string;
         aiProjectRoot: (sessionOverride?: any) => string;
         resolveMemoryDir: (sessionOverride?: any) => any;
-        getAIAppDir: () => string;
+        /** 应用数据目录（异步：要等 app dir 解析） */
+        getAIAppDir: () => Promise<string>;
         getAILogRoot: () => any;
         openAILogDir: () => any;
     };
@@ -157,7 +158,8 @@ export type SettingsPorts = {
     };
     /** 上下文组装的宿主函数与锚点（buildApiMessages 一族留在主文件）。 */
     ctx: {
-        buildApiMessages: (session: any, endIndex: number, systemText: string) => any;
+        /** 组装请求消息（endIndex 为 null = 到末尾） */
+        buildApiMessages: (session: unknown, endIndex: number | null, systemText: string) => unknown;
         assembleSystemContext: (...args: any[]) => any;
         effectiveSystemPrompt: (session: any) => string;
         contextWindowOf: (session: any) => number;
