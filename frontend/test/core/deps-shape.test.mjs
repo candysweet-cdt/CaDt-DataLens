@@ -78,6 +78,10 @@ const BASELINES = {
     // get_session_usage / get_state 三个 bridge 的取值来源；config 刻意收成五个白名单字段的投影，
     // 整份 config 不进本模块（密钥不外传）。换来面板侧 −150 行内联实现。
     'session/ai-session-queries.ts': {keys: 13, render: 0, sibling: 0},
+    // B27：四条正文重读入口 + watch 控制器（同文件两个类型，键数合并计）。
+    // 顶层 9 键里 4 个是分组端口（sessions / store / ui / 后端），其余是忙判与三个单方法出口；
+    // render 0 —— 重绘全部经 ui 组转出去，本模块不直接指挥 DOM。
+    'session/ai-session-reload.ts': {keys: 11, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

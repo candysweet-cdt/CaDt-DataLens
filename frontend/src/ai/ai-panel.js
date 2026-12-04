@@ -48,7 +48,8 @@ import {createAISessionGroups} from './session/ai-session-groups.ts';
 import {mergeLoadedSessions, overlayHydrated} from './session/ai-session-merge.ts';
 
 import {compactRun} from './session/ai-compact-run.ts';
-import {reloadingSessions, startingTurnSessions, compactPreparationAborts, nextSwitchSeq} from './session/ai-session-inflight.ts';
+import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compactPreparationAborts, nextSwitchSeq} from './session/ai-session-inflight.ts';
+import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
@@ -759,7 +760,7 @@ export function createAIPanel(options) {
 
     let config = loadAIConfig();
 
-    // 2026-12：会话列表的唯一写入口（方案 docs/unfinished-plans/ai-panel-session-registry.md）。
+    // 2026-12：会话列表的唯一写入口（方案 docs/finished-plans/ai-panel-session-registry.md）。
     // get 传箭头函数而不是 sessions 本身：注册表要与宿主共享同一个 let，不能拍快照。
     const sessionRegistry = createSessionRegistry({
         get: () => sessionList(),
@@ -786,7 +787,6 @@ export function createAIPanel(options) {
     // 按 sessionId 隔离，避免多工作区下 A 压缩准备时误阻塞 B 的后台通知。宿主只读，写点在模块里。
     // 压缩准备态的世代与取消收尾在 ai/session/ai-session-inflight.ts（S3）。资源 watch 正在整份重读的会话：
     // 重读期间禁止起新轮/压缩，避免覆盖刚 push 的消息。
-    const sessionReloading = reloadingSessions(); // 容器由 inflight 模块创建（S3）
     // 会话「忙不忙」（生成中 / 压缩中）的唯一口径：原先 20+ 处逐字重复 `streamOf(id) || compactOf(id)`（有的写 streams.has）。
     // 判定本体在 ai-session-scope.js，这里只把三个闭包状态注入进去。compactStarting 默认不判——只有起轮内核与
     // 同源守卫显式传 {includeCompactStarting: true}，且只阻塞正在准备压缩的那个会话。
@@ -1965,95 +1965,45 @@ export function createAIPanel(options) {
         }
     }
 
-    // ---------- 多实例：当前会话的目录 watch ----------
-    let sessionWatchId = '';
-    let sessionWatchReady = false;
-
+    // ---------- 多实例：目录 watch + 正文重读（B27）----------
+    // watch 的订阅 id / 就绪态与四条重读入口的编排都在 session/ 域；这里只给后端与视图出口。
+    // 「重读中」本身归 ai-session-inflight——本文件不再持有可写 Set，只读查询。
+    const sessionWatch = createAISessionWatch({backend: backend, useDisk: () => sessionUseDisk()});
+    const sessionReload = createAISessionReload({
+        backend: backend,
+        useDisk: () => sessionUseDisk(),
+        sessions: {
+            byId: (id) => sessionById(id),
+            activeId: () => activeSessionId(),
+            current: () => currentSession(),
+            isOpen: () => isOpen(),
+        },
+        store: {
+            ready: () => !!(sessionStore && sessionStore.sameLogStat),
+            sameLogStat: (a, b) => sessionStore.sameLogStat(a, b),
+            reload: (s) => sessionStore.reloadSession(s),
+            reloadForce: (s) => sessionStore.reloadSessionForce(s),
+            vacuumArchive: (s) => sessionStore.vacuumSessionArchive(s),
+        },
+        isBusy: (id) => isSessionBusy(id),
+        ui: {
+            flash: (msg, isError) => flash(msg, isError),
+            renderList: () => renderSessionList(),
+            renderMessages: (keepScroll) => renderMessages(keepScroll),
+            updateComposer: () => updateComposerState(),
+            updateContextCount: () => updateContextCount(),
+            showNote: (text) => showNote(text),
+            tidyToast: (id, result) => onTidyToast(id, result),
+        },
+        flushNotices: (id) => flushAgentNotices(id),
+        dropSidecarPages: (id) => archivedSidecarPages.delete(id),
+        ensureLoaded: (s) => ensureSessionLoaded(s),
+    });
     function syncSessionWatch(sessionId) {
-        const id = String(sessionId || '').trim();
-        if (!sessionUseDisk()) {
-            if (sessionWatchId && backend.AISessionUnwatch) {
-                Promise.resolve(backend.AISessionUnwatch(sessionWatchId)).catch(() => {});
-            }
-            sessionWatchId = '';
-            sessionWatchReady = false;
-            return;
-        }
-        if (!id) {
-            if (sessionWatchId && backend.AISessionUnwatch) {
-                Promise.resolve(backend.AISessionUnwatch(sessionWatchId)).catch(() => {});
-            }
-            sessionWatchId = '';
-            sessionWatchReady = false;
-            return;
-        }
-        if (sessionWatchId === id && sessionWatchReady) return;
-        if (sessionWatchId && sessionWatchId !== id && backend.AISessionUnwatch) {
-            Promise.resolve(backend.AISessionUnwatch(sessionWatchId)).catch(() => {});
-        }
-        sessionWatchId = id;
-        sessionWatchReady = false;
-        if (!backend.AISessionWatch) return;
-        Promise.resolve(backend.AISessionWatch(id)).then(() => {
-            if (sessionWatchId === id) sessionWatchReady = true;
-        }).catch(() => {
-            // 新会话目录还没建：等首轮落盘后由 finishStream 再试。
-        });
+        sessionWatch.sync(sessionId);
     }
-
-    // handleResourceChange：别的窗口写了当前会话的日志/meta 时，等租约释放后重读。
-    // 自己的写入（本进程持有回合租约）不重读；流式消息不落盘，所以中途不整份重载。
     function handleResourceChange(payload) {
-        if (!sessionUseDisk()) return;
-        if (!payload || payload.kind !== 'ai-session') return;
-        const id = String(payload.key || '').trim();
-        if (!id) return;
-        const session = sessionById(id);
-        if (!session) return;
-        if (activeSessionId() !== id) {
-            renderSessionList();
-            return;
-        }
-        // 只关心日志/meta；图片/视频等附件写入不触发重放。
-        const paths = Array.isArray(payload.paths) ? payload.paths : [];
-        if (paths.length && !paths.some((p) => /(^|[\\/])(session\.v1\.jsonl|meta\.json)$/i.test(String(p)))) return;
-        if (isSessionBusy(id) || sessionReloading.has(id)) return;
-        if (!backend.AISessionStat || !sessionStore || !sessionStore.sameLogStat) return;
-        const check = (retries) => {
-            if (isSessionBusy(id) || sessionReloading.has(id)) return;
-            const status = backend.AISessionLeaseStatus
-                ? backend.AISessionLeaseStatus(id)
-                : Promise.resolve({busy: false});
-            Promise.resolve(status).then((st) => {
-                // acquired = 本进程持有回合租约（自己的写入 / 释放尚未完成），不重读。
-                if (st && (st.busy || st.acquired)) {
-                    if (retries > 0) setTimeout(() => check(retries - 1), 1500);
-                    return;
-                }
-                return Promise.resolve(backend.AISessionStat(id)).then((stat) => {
-                    if (stat && !stat.exists && session._logCreated) {
-                        // 会话已被另一窗口删除：绝不能 reload（空日志会清 _logCreated， 随后的 Append 会把目录重建出来）。
-                        flash('该会话已被删除', true);
-                        renderSessionList();
-                        return;
-                    }
-                    // 基线在 stat 返回后重取：入口捕获的 before 可能已被本轮 refreshStat 推进。
-                    const baseline = session._logStat || null;
-                    if (sessionStore.sameLogStat(baseline, stat)) return;
-                    // reload 会整份替换 messages：再查一次忙，避免覆盖刚起的新一轮。
-                    if (isSessionBusy(id) || sessionReloading.has(id)) return;
-                    sessionReloading.add(id);
-                    return sessionStore.reloadSession(session).then(() => {
-                        if (isOpen() && currentSession() === session) renderMessages(true);
-                        renderSessionList();
-                    }).finally(() => {
-                        sessionReloading.delete(id);
-                        try { flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦重读收尾 */ }
-                    });
-                });
-            }).catch(() => {});
-        };
-        check(4);
+        return sessionReload.handleResourceChange(payload);
     }
 
 
@@ -2543,7 +2493,7 @@ export function createAIPanel(options) {
             showSessionDiagnostics: (...args) => showSessionDiagnostics(...args),
             archiveSession: (...args) => archiveSession(...args),
             deleteSession: (...args) => deleteSession(...args),
-            vacuumSessionArchive: (...args) => vacuumSessionArchiveAction(...args),
+            vacuumSessionArchive: (...args) => sessionReload.vacuumArchive(...args),
             newSession: (...args) => newSession(...args),
             newSessionInWorkspace: (...args) => newSessionInWorkspace(...args),
             getVisibleSessions: () => getVisibleSessions(),
@@ -2889,82 +2839,15 @@ export function createAIPanel(options) {
         if (session._tidyFailed) {
             title.textContent = '会话正文超限，自动整理未完成';
             detail.textContent = String(session._loadError || '');
-            addBtn('重试整理', () => retrySessionTidy(session), true);
+            addBtn('重试整理', () => sessionReload.retryTidy(session), true);
         } else if (session._liveDominant) {
             title.textContent = '会话当前消息（live 段）本身超过加载上限';
             detail.textContent = '自动整理已完成，但未压缩的当前消息仍然过大（通常意味着上下文压缩长期被关闭）。' +
                 '可以临时整份载入（体积越大越慢），载入后执行 /compact 即可回归常态。';
-            addBtn('临时加载', () => forceLoadSession(session), true);
+            addBtn('临时加载', () => sessionReload.forceLoad(session), true);
         }
         box.append(title, detail, buttons);
         return box;
-    }
-
-    // 「重试整理」：再走一次自动整理（ vacuum → 重读 → 恢复会话视图）。
-    async function retrySessionTidy(session) {
-        if (!session || !backend.AISessionVacuum) return;
-        // 整份重读会把在飞回合的 assistant 占位从 messages 里甩掉：与右键「瘦身归档」同一套
-        // 守卫（回合/压缩中拒绝、登记 sessionReloading 防并发的 resource-change 重读）。
-        if (isSessionBusy(session.id)) {
-            flash('该会话正在运行，请先停止再重试整理', true);
-            return;
-        }
-        if (sessionReloading.has(session.id)) return;
-        sessionReloading.add(session.id);
-        try {
-            const result = await backend.AISessionVacuum(session.id, false);
-            if (result && result.liveDominant) {
-                session._tidyFailed = false;
-                session._liveDominant = true;
-                renderMessages(true);
-                return;
-            }
-            await sessionStore.reloadSession(session);
-            session._tidyFailed = false;
-            if (result && result.changed) archivedSidecarPages.delete(session.id);
-            renderSessionList();
-            renderMessages(true);
-            updateComposerState();
-            if (result && result.changed && result.movedArchived) {
-                onTidyToast(session.id, result);
-            }
-        } catch (e) {
-            const msg = String((e && e.message) || e);
-            if (msg.startsWith('session-too-large:')) {
-                session._tidyFailed = false;
-                session._liveDominant = true;
-                renderMessages(true);
-                return;
-            }
-            flash('重试整理失败：' + msg, true);
-        } finally {
-            sessionReloading.delete(session.id);
-            try { flushAgentNotices(session.id); } catch (e) { /* 投递尽力而为，不拦整理收尾 */ }
-        }
-    }
-
-    // 「临时加载」：真空角落整份读入（用户自担慢），载入后可正常对话与压缩。
-    async function forceLoadSession(session) {
-        if (!session || !backend.AISessionReadForce) return;
-        if (isSessionBusy(session.id)) {
-            flash('该会话正在运行，请先停止再临时加载', true);
-            return;
-        }
-        if (sessionReloading.has(session.id)) return;
-        sessionReloading.add(session.id);
-        try {
-            const ok = await sessionStore.reloadSessionForce(session);
-            if (!ok) return;
-            renderSessionList();
-            renderMessages(true);
-            updateComposerState();
-            showNote('已临时载入超限会话：建议尽快 /compact 回归常态。');
-        } catch (e) {
-            flash('临时加载失败：' + String((e && e.message) || e), true);
-        } finally {
-            sessionReloading.delete(session.id);
-            try { flushAgentNotices(session.id); } catch (e) { /* 投递尽力而为，不拦加载收尾 */ }
-        }
     }
 
     // toast 出口收敛（onTidy 回调与重试整理共用同一文案与 key 去重）。
@@ -2980,45 +2863,6 @@ export function createAIPanel(options) {
                 mb(before) + '→' + mb(after) + ' MB；可正常继续对话。',
                 {key: 'session-tidy:' + id, kind: 'info'});
         } catch (e) {}
-    }
-
-    // 右键「瘦身归档」（≥16 MB 显示）：手动触发 vacuum，归档出栈、主文件瘦身。回合在跑时拒绝（流式消息不落盘，整理后的
-    // 整份重读会把它从内存里甩掉）；重读期间登记 sessionReloading，避免 resource-change 触发的并发整份重读。
-    function vacuumSessionArchiveAction(session) {
-        if (!session) return;
-        if (isSessionBusy(session.id)) {
-            flash('该会话正在运行，请先停止再整理', true);
-            return;
-        }
-        if (session._stub) {
-            ensureSessionLoaded(session).then((ok) => {
-                if (ok) vacuumSessionArchiveAction(session);
-            });
-            return;
-        }
-        if (!backend.AISessionVacuum) {
-            flash('当前版本不支持会话整理', true);
-            return;
-        }
-        sessionReloading.add(session.id);
-        sessionStore.vacuumSessionArchive(session).then((result) => {
-            archivedSidecarPages.delete(session.id);
-            renderSessionList();
-            if (isOpen() && currentSession() === session) {
-                renderMessages(true);
-                updateContextCount();
-            }
-            const moved = Math.max(0, Number(result && result.movedArchived) || 0);
-            const before = Math.max(0, Number(result && result.beforeBytes) || 0);
-            const after = Math.max(0, Number(result && result.afterBytes) || 0);
-            const mb = (bytes) => Math.max(1, Math.round(bytes / (1024 * 1024)));
-            flash('已瘦身归档：' + moved + ' 条移入侧车，正文 ' + mb(before) + '→' + mb(after) + ' MB');
-        }).catch((e) => {
-            flash('瘦身归档失败：' + String((e && e.message) || e), true);
-        }).finally(() => {
-            sessionReloading.delete(session.id);
-            try { flushAgentNotices(session.id); } catch (e) { /* 投递尽力而为，不拦归档收尾 */ }
-        });
     }
 
     // 「↑ 上方还有 N 条更早消息」的入口与上滑触顶的分页补载（renderLoadEarlier / loadEarlierMessages）已迁进
@@ -3105,6 +2949,7 @@ export function createAIPanel(options) {
     // 优雅退出（--quit）的窗口侧结算：停掉本窗口全部在飞回合与压缩（走既有 stopGeneration
     // 收口：工具卡标中断、终态落盘、释放租约），等写队列排空后由 main.js ack 给 Go。
     async function settleForShutdown() {
+        try { sessionWatch.dispose(); } catch (e) {}
         try { cancelOneShot(); } catch (e) {}
         // 未结算的提问先归还：工具 Promise 不能悬空，消息里也不能留「等待用户回答…」——
         // 退出后这些请求不会再有人回答，留着只会变成重启后的过期卡。
@@ -5093,7 +4938,7 @@ async function requestApproval(session, toolMessage, info) {
             profileOf: (s) => profileOf(s),
             entryOf: (s) => entryOf(s),
             busy: (id, o) => isSessionBusy(id, o),
-            reloading: (id) => sessionReloading.has(id),
+            reloading: (id) => isSessionReloading(id),
             syncView: () => syncStreamView(),
             note: (id, t, e) => noteForSession(id, t, e),
             showNote: (t, e) => showNote(t, e),
@@ -5206,7 +5051,7 @@ async function requestApproval(session, toolMessage, info) {
 
     // 起轮模块的同域端口（R5-3）：只露模块实际调用的方法；一行一个端口，便于和契约类型对照。
     const turnStartLease = {busy: (id, o) => isSessionBusy(id, o), ownerLabel: () => leaseOwnerLabel(), releaseNow: (id) => releaseLeaseNow(id), releaseTurn: (id) => releaseTurnLease(id)};
-    const turnStartStore = {ready: () => sessionUseDisk(), whenIdle: (id) => sessionStore.whenIdle(id), persist: (x) => sessionStore.persistSession(x), sameLogStat: (a, b) => sessionStore.sameLogStat(a, b), reload: (x) => sessionStore.reloadSession(x), reloading: (id) => sessionReloading.has(id), ensureLoaded: (x) => ensureSessionLoaded(x)};
+    const turnStartStore = {ready: () => sessionUseDisk(), whenIdle: (id) => sessionStore.whenIdle(id), persist: (x) => sessionStore.persistSession(x), sameLogStat: (a, b) => sessionStore.sameLogStat(a, b), reload: (x) => sessionStore.reloadSession(x), reloading: (id) => isSessionReloading(id), ensureLoaded: (x) => ensureSessionLoaded(x)};
     const turnStartLifecycle = {aiStart: lifecycleAIStart, markStarted: (id) => markLifecycleStarted(id), run: (n, pl) => runLifecycle(n, pl)};
     const turnStartStreams = {get: (id) => streamOf(id), attach: (init) => attachStream(init)};
 

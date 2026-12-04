@@ -3,18 +3,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    reloadingSessions, startingTurnSessions, nextStartingTurnSeq,
-    nextCompactPreparationSeq, isCompactPreparationCurrent,
+    beginSessionReload, isSessionReloading, forEachSessionReloading, startingTurnSessions,
+    nextStartingTurnSeq, nextCompactPreparationSeq, isCompactPreparationCurrent,
     compactPreparationAborts, nextSwitchSeq, isSwitchCurrent,
 } from '../../../src/ai/session/ai-session-inflight.ts';
 
-test('两个登记表是同一份容器（活引用，不是每次新建）', () => {
-    const a = reloadingSessions();
-    assert.equal(reloadingSessions(), a, '同一次运行必须拿到同一个 Set');
-    a.add('s-x');
-    assert.equal(reloadingSessions().has('s-x'), true);
-    a.delete('s-x');
-    assert.equal(startingTurnSessions() instanceof Set, true);
+test('重读登记只交租约（B27）：进入 / 查询 / 遍历三个口，不再外泄可写 Set', () => {
+    const release = beginSessionReload('s-x');
+    assert.equal(typeof release, 'function');
+    assert.equal(isSessionReloading('s-x'), true, '换一个调用方也读得到「正在重读」');
+    const seen = [];
+    forEachSessionReloading((id) => seen.push(id));
+    assert.deepEqual(seen, ['s-x']);
+    assert.equal(beginSessionReload('s-x'), null, '同一会话不能有两个重读者');
+    release();
+    assert.equal(isSessionReloading('s-x'), false);
+    assert.equal(startingTurnSessions() instanceof Set, true, '起轮登记仍是活引用（另一个议题）');
 });
 
 test('起轮令牌单调递增', () => {

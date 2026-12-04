@@ -31,12 +31,11 @@ export type CompactUiEvent =
     | {type: 'send-state-dirty'}
     | {type: 'context-count-dirty'}
     | {type: 'composer-takeover-dirty'};
-import {compactPreparationAborts, isCompactPreparationCurrent, nextCompactPreparationSeq, reloadingSessions} from './ai-session-inflight.ts';
+import {compactPreparationAborts, isCompactPreparationCurrent, isSessionReloading, nextCompactPreparationSeq} from './ai-session-inflight.ts';
 import {nextCompactId} from '../core/ai-seq.ts';
 
 // 准备闸的按会话读法在宿主有 15 处调用点（忙判定、会话列表登记、发送门禁），所以除了
 // 整体 getter 还给一个按会话的判定——语义与登记时的 `compactStartingSessionId === id` 一致。
-const sessionReloading = reloadingSessions();
 
 // 槽位读取统一走 any 包装：原代码是「判空后立刻再取一次」的写法（`compactRun() && compactRun().id`），
 // 直接拿到 `CompactRun | null` 会让每条这样的判断都变成 TS 报错，而改成局部快照会改变语义
@@ -223,7 +222,7 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             if (!auto) notify('请先配置 AI 并创建会话。', true);
             return false;
         }
-        if (sessionReloading.has(session.id)) {
+        if (isSessionReloading(session.id)) {
             if (!auto) notify('正在读取会话变更，稍后再压缩。', true);
             return false;
         }

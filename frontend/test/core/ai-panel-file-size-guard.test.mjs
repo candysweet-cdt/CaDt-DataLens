@@ -183,7 +183,7 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //       每批按**实际需要**上调并在此处追加一行记录，**不预先放水**（不一次抬到某个
 //       宽裕的上限——那等于这几批的守卫失效）。
 //       **P6 完成后必须重新评估并把基线压回去**：那时依赖 sessions 的业务逻辑已搬走，
-//       行数才该降。方案与分批见 docs/unfinished-plans/ai-panel-session-registry.md。
+//       行数才该降。方案与分批见 docs/finished-plans/ai-panel-session-registry.md。
 //       **P3 上调 +2（2026-12，会话注册表 P3）**：bridgeDiscardOrchestrationSession 处加了
 //       两行注释，说明「查找保持 findIndex、只把删除收口到注册表」的理由（byId 对空 id 短路，
 //       换掉会改变空 id 的语义）。这是最小改动原则的记账，不是新逻辑。
@@ -389,7 +389,11 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // （startSessionTurnInner / handleToolRound），toolRound 的六个 deps 由箭头改直连（同实例、
 // 同签名、取值时机一致）。**没有端口被删除**——其余每一层都有 TDZ / 构造顺序 / 事件表枚举的
 // 硬理由，理由与守卫见 test/ai/turn/turn-assembly-wiring.test.mjs。
-const PANEL_BASELINE_LINES = 9561;
+// 9,561 → 9,406（2026-12-04 B27）：四条正文重读入口（资源变更 / 重试整理 / 临时加载 /
+// 瘦身归档）与目录 watch 迁进 session/ai-session-reload.ts。同时把 sessionReloading 的
+// 可写 Set 换成 in-flight 模块发的租约（beginSessionReload / isSessionReloading /
+// forEachSessionReloading），面板不再持有可 add/delete 的重读表。
+const PANEL_BASELINE_LINES = 9406;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
