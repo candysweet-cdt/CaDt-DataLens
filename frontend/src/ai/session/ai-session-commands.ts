@@ -13,9 +13,18 @@
 //   · 改名是**异步**（要先补懒加载会话的正文），分组是**同步**（立即落盘并返回）
 //     ——这个异步/同步的差别是对外契约，别「顺手统一」。
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import type {AISessionSwitchResult} from './ai-session-navigation.ts';
 
 /** 会话对象（值类型暂标 any：会话模型在 session-list-model.ts 与 store 之间尚未收口）。 */
 type SessionLike = any;
+
+/** 切换桥给内部调用方（搜索定位）的判别结果：本次操作是否真的在本窗口打开了目标。 */
+export type AISessionBridgeSwitchDetail = {
+    outcome: AISessionSwitchResult['outcome'];
+    id: string;
+    title: string;
+    reason?: string;
+};
 
 /** 一句话说明改名的标题上限；与面板里的旧实现一致，改这里等于改对外契约。 */
 export const AI_SESSION_TITLE_MAX = 60;
@@ -46,10 +55,11 @@ export type AISessionCommandsDeps = {
     /** 应用分组（groupsMod.setSessionGroup(target, value, 'ai')：内含「值相同不改」+ 落盘 + 留痕）。 */
     applyGroup: (target: SessionLike, value: string) => void;
     /**
-     * 切到某个会话（真实现是宿主的 `switchSession(id, 'bridge')`，它管草稿 / 订阅 / 焦点）。
+     * 切到某个会话（真实现是宿主的 `switchSession(id, 'bridge')` → navigation.switchTo）。
      * 可选：缺了就是「会话桥不可用」，与原来的 `typeof switchSession !== 'function'` 同义。
+     * 返回判别结果；旧桩只返回 void 时按「已落到当前会话」兼容。
      */
-    switchTo?: (id: string) => Promise<void>;
+    switchTo?: (id: string) => Promise<AISessionSwitchResult | void>;
 };
 
 /**
@@ -112,28 +122,33 @@ export function createAISessionCommands(deps: AISessionCommandsDeps) {
     }
 
     /**
-     * 切到指定会话（面板对外 `bridgeSwitchSession` 的实现）。
+     * 切到指定会话的**判别结果**：内部调用方（全局搜索定位）据此判定「本次操作是否真的
+     * 在本窗口打开了目标」。补水统一交给 navigation；这里只把结果收敛成 {outcome,id,title}。
      *
      * 与 rename / setGroup 不同，这里**没有**「调用者自己」的兜底：切会话一定要点名，
      * 省略 id 就按空串交给下面的 switchSession（它自己会决定软切换 / 重定向）。
-     *
-     * 返回值是**实际落到的会话**，不是请求的那个 —— `switchSession` 对「会话已删 /
-     * 软切换短路 / 支线重定向到母会话」都不报错，调用方（shell/session-restore.ts）
-     * 正是靠 `res.id !== 请求的 id` 判 mismatch 才不会假装切成功。别把这里改成返回 target。
      */
-    async function switchTo(id?: unknown) {
+    async function switchToDetailed(id?: unknown): Promise<AISessionBridgeSwitchDetail> {
         if (typeof deps.switchTo !== 'function') throw new Error('会话桥不可用');
         const wanted = String(id || '');
-        const target = deps.sessionList().find((s) => s && s.id === wanted);
-        // 懒加载会话要先补正文：切完再返回，调用方（全局搜索命中 / app_control）拿到的
-        // 一定是「已打开」的会话，紧接着的按 mid 定位消息才不会落空。
-        if (target && target._stub && !(await deps.loadSession(target))) {
-            throw new Error('会话正文读取失败：' + (target._loadError || '未知原因'));
-        }
-        await deps.switchTo(wanted);
-        const now = deps.currentSession();
-        return now ? {id: now.id, title: now.title} : null;
+        const raw = await deps.switchTo(wanted) as AISessionSwitchResult | undefined;
+        const outcome = raw && typeof raw === 'object' ? raw.outcome : 'local';
+        // 实际落点优先取导航提交的对象；外窗 / 未完成时才回读当前视图（本地选择没变）。
+        const landed = raw && 'session' in raw ? raw.session : deps.currentSession();
+        const reason = raw && 'reason' in raw ? String(raw.reason || '') : '';
+        return {outcome, id: landed ? String(landed.id) : '', title: landed ? String(landed.title || '') : '', reason};
     }
 
-    return {rename, setGroup, switchTo};
+    /**
+     * 面板对外 `bridgeSwitchSession` 的实现。保持兼容形状 `{id, title} | null`
+     * 与「补水失败抛错」的既有异常：调用方（shell/session-restore.ts）靠 `res.id !== 请求的 id`
+     * 判 mismatch，跨窗回执必须按**实际落点**校验。
+     */
+    async function switchTo(id?: unknown) {
+        const detail = await switchToDetailed(id);
+        if (detail.outcome === 'hydrate') throw new Error('会话正文读取失败：' + (detail.reason || '未知原因'));
+        return detail.id ? {id: detail.id, title: detail.title} : null;
+    }
+
+    return {rename, setGroup, switchTo, switchToDetailed};
 }

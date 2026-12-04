@@ -206,32 +206,51 @@ test('分组遇到不存在的显式 id：同步抛错（不是 rejected promise
 
 // ---------- ④ 切会话（bridgeSwitchSession） ----------
 
-test('切会话：先补正文、再委派、返回**实际落到的**会话', async () => {
+test('切会话：桥不再预补水，补水由导航统一完成，仍返回**实际落到的**会话', async () => {
     const env = makeEnv({sessions: [session('A'), session('B', {_stub: true})], activeId: 'A'});
     const switched = [];
     env.deps.switchTo = async (id) => {
         switched.push(id);
-        // 模拟宿主 switchSession：切成功后 currentSession 跟着变
-        env.deps.currentSession = () => env.byId.get(id) || null;
+        const landed = env.byId.get(id);
+        landed._stub = false; // 导航内部完成补水
+        env.deps.currentSession = () => landed;
+        return {outcome: 'local', id: landed.id, session: landed};
     };
     const mod = createAISessionCommands(env.deps);
     const out = await mod.switchTo('B');
     assert.deepEqual(out, {id: 'B', title: '标题 B'});
-    assert.deepEqual(env.rec.calls, ['load:B'], '切之前先补了懒加载会话的正文');
+    assert.deepEqual(env.rec.calls, [], '桥不许再自己 loadSession');
     assert.deepEqual(switched, ['B'], '委派给宿主的 switchSession');
 });
 
-test('切会话：正文加载失败 → 抛错且**不委派**（不许切到读不出正文的会话）', async () => {
-    const env = makeEnv({
-        sessions: [session('A'), session('B', {_stub: true, _loadError: '磁盘坏了'})],
-        activeId: 'A',
-        loadResult: false,
-    });
-    const switched = [];
-    env.deps.switchTo = async (id) => { switched.push(id); };
+test('切会话：导航报告补水失败 → 桥抛原有异常（文案由导航给出的理由）', async () => {
+    const env = makeEnv({sessions: [session('A'), session('B', {_stub: true})], activeId: 'A'});
+    env.deps.switchTo = async () => ({outcome: 'hydrate', id: 'B', reason: '磁盘坏了'});
     const mod = createAISessionCommands(env.deps);
     await assert.rejects(() => mod.switchTo('B'), /会话正文读取失败：磁盘坏了/);
-    assert.deepEqual(switched, [], '没补成正文就不许切');
+});
+
+test('切会话：外窗交接 / 被抢占时按本地实际落点回执', async () => {
+    const env = makeEnv({sessions: [session('A'), session('B')], activeId: 'A'});
+    env.deps.switchTo = async () => ({outcome: 'window', id: 'B', session: env.byId.get('A')});
+    const mod = createAISessionCommands(env.deps);
+    assert.deepEqual(await mod.switchTo('B'), {id: 'A', title: '标题 A'}, '交给外窗，本地选择不动');
+});
+
+test('switchToDetailed：把本次操作是否在本窗口落地交给搜索定位', async () => {
+    const env = makeEnv({sessions: [session('A'), session('B'), session('owner')], activeId: 'A'});
+    const mod = createAISessionCommands(env.deps);
+    env.deps.switchTo = async () => ({outcome: 'local', id: 'B', session: env.byId.get('B')});
+    assert.deepEqual(await mod.switchToDetailed('B'), {outcome: 'local', id: 'B', title: '标题 B', reason: ''});
+    env.deps.switchTo = async () => ({outcome: 'window', id: 'B', session: env.byId.get('A')});
+    assert.equal((await mod.switchToDetailed('B')).outcome, 'window');
+    env.deps.switchTo = async () => ({outcome: 'stale', id: 'B'});
+    assert.equal((await mod.switchToDetailed('B')).outcome, 'stale');
+    env.deps.switchTo = async () => ({outcome: 'missing', id: 'B'});
+    assert.equal((await mod.switchToDetailed('B')).outcome, 'missing');
+    env.deps.switchTo = async () => ({outcome: 'local', id: 'owner', session: env.byId.get('owner')});
+    const side = await mod.switchToDetailed('side');
+    assert.equal(side.id, 'owner', '支线重定向后实际落点是母会话');
 });
 
 test('切会话：软切换短路时返回原会话 —— 调用方靠 id 比对判 mismatch', async () => {

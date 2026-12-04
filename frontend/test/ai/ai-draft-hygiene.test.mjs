@@ -52,9 +52,10 @@ test('submitText onStarted：起轮成功清输入区时同步作废会话草稿
 });
 
 test('switchSession：同 id 重复切换保持输入区现场（不保存也不用草稿覆盖）', () => {
-    // 2026-12-03：切换流程搬进 session/ai-session-navigation.ts（实现唯一），切片改指那里
+    // 2026-12-03：切换流程搬进 session/ai-session-navigation.ts（实现唯一）；
+    // 2026-12-04：补水 / 工作区 / 提交共用 runSwitch，switchTo 只负责取一个世代。
     const nav = read('../../src/ai/session/ai-session-navigation.ts');
-    const body = sliceFunction(nav, 'async function switchTo(');
+    const body = sliceFunction(nav, 'async function runSwitch(');
     assert.match(body, /const sameSession = !!\(previous && previous\.id === id\);/);
     assert.match(body, /if \(previous && !sameSession\) \{\s*deps\.drafts\.save\(previous\.id\);/);
     // loadComposerDraft 必须在 sameSession 守卫下：同 id 切换不复活旧草稿、不打断正在敲的内容

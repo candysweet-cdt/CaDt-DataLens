@@ -66,9 +66,10 @@ test('退出：整面重画与切会话都会释放编辑态', () => {
     // 重绘快照 → 恢复：面板的两个钩子必须还在（模块提供实现）
     assert.match(render, /deps\.snapshotInlineEdit\(deps\.inlineEditOf\(\)\)/);
     assert.match(render, /deps\.restoreInlineEdit\(editSnapshot\)/);
-    // 2026-12-03：切会话流程搬进 session/ai-session-navigation.ts（唯一实现）
+    // 2026-12-03：切会话流程搬进 session/ai-session-navigation.ts（唯一实现）；
+    // 2026-12-04：实现体是 runSwitch（switchTo 只取世代），切片跟着指过去。
     const nav = read('../../src/ai/session/ai-session-navigation.ts');
-    const pick = sliceFunction(nav, 'async function switchTo(');
+    const pick = sliceFunction(nav, 'async function runSwitch(');
     assert.match(pick, /deps\.ui\.inlineEditOf\(\).sessionId !== id/);
 });
 

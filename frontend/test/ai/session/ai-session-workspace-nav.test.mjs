@@ -67,6 +67,19 @@ test('定位消息：mid 优先，liveIndex 兜底，找不到返回 false', () 
     assert.equal(none.mod.locateMessage('m1', 0), false, '无会话时 false');
 });
 
+test('定位消息：命中会话与本窗口当前会话不一致时不跨会话高亮（同一 liveIndex 也不跳）', () => {
+    // A 与 B 都有下标 1；搜索命中的是 B，但当前视图已被 C 抢占。
+    const current = {id: 'C', messages: [{_mid: 'x'}, {_mid: 'm2'}, {}]};
+    const {mod, calls} = makeEnv({current});
+    assert.equal(mod.locateMessage('m2', 1, 'B'), false, '不在本窗口就不定位');
+    assert.deepEqual(calls.jump, []);
+    assert.equal(mod.locateMessage('m2', 1, 'C'), true, '仍是命中会话才按 mid 定位');
+    assert.deepEqual(calls.jump, [1]);
+    assert.equal(mod.locateMessage('gone', 1, 'B'), false, '被抢占时连 liveIndex 兜底也不可用');
+    assert.deepEqual(calls.jump, [1], '没有新增跳转');
+    assert.equal(mod.locateMessage('m2', 1, ''), true, '未传 expectedId 时沿用旧规则');
+});
+
 test('定位消息：fallback 槽已被别的消息占住（带别的 mid）时不误跳', () => {
     const current = {id: 's1', messages: [{_mid: 'a'}, {_mid: 'b'}]};
     const {mod, calls} = makeEnv({current});

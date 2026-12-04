@@ -8390,12 +8390,12 @@ async function requestApproval(session, toolMessage, info) {
         // 仲裁者上下文使用量（用于预判式交接）：实现在 session/ai-session-queries.ts（B23），
         // 「取最近一次 API 用量而不是整会话累加」的理由也记在那边。
         bridgeSessionUsage: (sessionId) => sessionQueries.sessionUsage(sessionId),
-        // 新建会话的实现搬进 session/ai-session-create-command.ts（2026-12-03 提交 2）；
-        // 两支路（抢占面板 vs 后台）、权限只许更严、落在 caller 仓库都在那边。
+        // 新建会话实现在 session/ai-session-create-command.ts：两支路、权限、归属都在那边。
         bridgeNewSession: (opts2) => createCommand.createSession(opts2),
         bridgeSwitchSession: (id) => sessionCommands.switchTo(id),
-        // 会话命令（改名 / 改分组 / 切会话）的实现已搬进 session/ai-session-commands.ts（2026-12-03 架构评估提交 1/2）：
-        // 「显式 id > 调用者自己 > 当前查看」这条目标选择规则从此有唯一实现 + 行为测试；宿主只提供十项能力。
+        // 搜索专用判别结果；公共桥形状与补水异常不变
+        bridgeSwitchSessionDetailed: (id) => sessionCommands.switchToDetailed(id),
+        // 会话命令实现在 session/ai-session-commands.ts：目标选择规则唯一实现 + 行为测试。
         bridgeRenameSession: (id, title, callerSessionId) => sessionCommands.rename(id, title, callerSessionId),
         // app_control ai_set_session_group：改会话的自定义分组。不传 id 改调用者自己的会话
         //（与 ai_rename_session 同口径，后台会话不会误改前台）。空 group = 移出分组。
@@ -8408,7 +8408,7 @@ async function requestApproval(session, toolMessage, info) {
         bridgeGenModelDelete: (ref) => genModelBridge.remove(ref),
         // 全局搜索跳转：按 mid（优先）/ liveIndex 兜底定位当前会话里的消息并滚动高亮。
         // 返回 false 表示没定位到（索引滞后或消息已变），调用方自行提示。
-        bridgeLocateMessage: (mid, liveIndex) => workspaceNav.locateMessage(mid, liveIndex),
+        bridgeLocateMessage: (mid, liveIndex, sessionId) => workspaceNav.locateMessage(mid, liveIndex, sessionId),
         // 只把文本放进输入框，不自动发送：外部功能（如运行面板「发给 AI 分析」）用。
         // 触发原生 input 事件让自动高度 / 发送按钮 / 斜杠命令提示跟着更新。
         bridgeSetDraft: (text) => workspaceNav.setDraft(text),

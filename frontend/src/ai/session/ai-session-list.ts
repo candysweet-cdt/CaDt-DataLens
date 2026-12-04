@@ -166,6 +166,14 @@ export function createAISessionList(ctx: AISessionListDeps) {
     const sessionById = ctx.sessionById;
     const sessionHasLiveBgJob = ctx.sessionHasLiveBgJob;
     const switchSession = ctx.switchSession;
+    // 切换现在返回 Promise：列表点击不等它，但意外 rejection 不能变成 unhandled rejection
+    // 静默消失（导航里的可判定失败已经自己 flash 过，这里只兜住实现异常）。
+    const switchFromList = (sessionId: string) => {
+        const pending = switchSession(sessionId, 'list-click');
+        if (pending && typeof pending.catch === 'function') {
+            pending.catch((e: any) => listFlash('切换会话失败：' + ((e && e.message) || e), true));
+        }
+    };
     const toggleSessionPin = ctx.toggleSessionPin;
     const renameSession = ctx.renameSession;
     // 会话自定义分组：缺省空操作，保证浮窗/测试不报错
@@ -679,14 +687,14 @@ export function createAISessionList(ctx: AISessionListDeps) {
             item.addEventListener('click', () => {
                 ensureOpen();
                 clearSessionUnread(session);
-                if (!current || current.id !== session.id) switchSession(session.id, 'list-click');
+                if (!current || current.id !== session.id) switchFromList(session.id);
             });
             item.addEventListener('keydown', (e: any) => {
                 if (e.target !== item) return;
                 if (e.key !== 'Enter' && e.key !== ' ') return;
                 e.preventDefault();
                 ensureOpen();
-                switchSession(session.id, 'list-click');
+                switchFromList(session.id);
             });
             item.addEventListener('contextmenu', (e: any) => {
                 e.preventDefault();

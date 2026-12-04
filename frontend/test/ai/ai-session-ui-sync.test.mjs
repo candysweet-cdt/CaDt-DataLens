@@ -18,10 +18,10 @@ const messageRenderSrc = readFileSync(fileURLToPath(new URL('../../src/ai/chat/a
 // 2026-12-03：前台会话切换的实现搬进 session/ai-session-navigation.ts（唯一实现）
 const navSrc = readFileSync(fileURLToPath(new URL('../../src/ai/session/ai-session-navigation.ts', import.meta.url)), 'utf8');
 
-/** 取导航模块里 switchTo 的函数体（切片口径同上，只是换文件与函数名）。 */
+/** 取导航模块里 runSwitch 的函数体：switchTo 只取世代，提交逻辑全在这里。 */
 function navBody() {
-    const start = navSrc.indexOf('async function switchTo(');
-    assert.ok(start >= 0, 'ai-session-navigation.ts 缺少 async function switchTo(');
+    const start = navSrc.indexOf('async function runSwitch(');
+    assert.ok(start >= 0, 'ai-session-navigation.ts 缺少 async function runSwitch(');
     const next = navSrc.slice(start).search(/\n    \}/);
     return next < 0 ? navSrc.slice(start) : navSrc.slice(start, start + next);
 }

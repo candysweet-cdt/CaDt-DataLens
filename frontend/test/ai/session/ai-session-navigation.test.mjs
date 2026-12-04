@@ -13,6 +13,13 @@ import {setStickBottom} from '../../../src/ai/chat/ai-scroll-runtime.ts';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+function deferred() {
+    let resolve;
+    let reject;
+    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+    return {promise, resolve, reject};
+}
+
 function makeSession(id, extra = {}) {
     return Object.assign({id, title: '会话 ' + id, messages: [], createdAt: 1000}, extra);
 }
@@ -20,20 +27,28 @@ function makeSession(id, extra = {}) {
 function makeEnv(options = {}) {
     const calls = [];
     const sessions = options.sessions || [makeSession('a'), makeSession('b')];
-    const state = {pendingSwitchId: '', pendingEdit: 'x', chipsPopKind: options.chipsPopKind || ''};
+    const state = {
+        pendingSwitchId: '',
+        pendingEdit: 'x',
+        chipsPopKind: options.chipsPopKind || '',
+        // 活动选择跟着 setActive 走，才能验证「迟到的旧意图没改选择」
+        currentId: options.currentId === undefined ? 'a' : options.currentId,
+    };
+    let seqCounter = 0;
     // 2026-12-03 端口收口：deps 从 39 个平铺键变成 18 个（会话状态 / UI 刷新 / 草稿各成端口）
     const deps = {
         seq: {
             next: () => {
                 calls.push('seq');
-                return 1;
+                seqCounter += 1;
+                return seqCounter;
             },
-            isCurrent: (seq) => (options.staleAfterAwait ? false : seq === 1),
+            isCurrent: (seq) => (options.staleAfterAwait ? false : seq === seqCounter),
         },
         sessions: {
             list: () => sessions,
             byId: (id) => sessions.find((s) => s.id === id) || null,
-            current: () => (options.currentId === undefined ? sessions[0] : sessions.find((s) => s.id === options.currentId) || null),
+            current: () => sessions.find((s) => s.id === state.currentId) || null,
         },
         hydrate: async (session) => {
             calls.push('hydrate:' + session.id);
@@ -56,7 +71,7 @@ function makeEnv(options = {}) {
             discardVirgin: (session) => calls.push('discardVirgin:' + session.id),
         },
         session: {
-            setActive: (id, reason) => calls.push('active:' + id + ':' + reason),
+            setActive: (id, reason) => { state.currentId = id; calls.push('active:' + id + ':' + reason); },
             syncWatch: (id) => calls.push('watch:' + id),
             syncModel: (session) => calls.push('syncModel:' + session.id),
             clearUnread: (session) => calls.push('clearUnread:' + session.id),
@@ -91,7 +106,8 @@ function makeEnv(options = {}) {
         flushMessageQueue: (id) => calls.push('flushQueue:' + id),
         flushAgentNotices: (id) => calls.push('flushNotices:' + id),
     };
-    return {calls, deps, state, sessions, nav: createAISessionNavigation(deps)};
+    const invalidate = () => { deps.seq.next(); state.pendingSwitchId = ''; };
+    return {calls, deps, state, sessions, nav: createAISessionNavigation(deps), invalidate};
 }
 
 test('目标会话不存在：一个副作用都不发生', async () => {
@@ -143,14 +159,22 @@ test('懒加载会话：先补正文，补完再走整条切换流程', async ()
     assert.ok(calls.includes('pendingSwitch:') && calls.includes('pendingSwitch:b'), '期间要记下用户点的是谁');
 });
 
-test('补水期间点了别的会话：旧的那次不再切（以最后那次为准）', async () => {
+test('补水期间点了别的会话：B 迟到不改选择、不覆盖 C 的草稿（以最后那次为准）', async () => {
+    const gate = deferred();
     const sessions = [makeSession('a'), makeSession('b', {_stub: true}), makeSession('c')];
-    const {nav, calls, state} = makeEnv({sessions, currentId: 'a'});
-    const pending = nav.switchTo('b');
-    state.pendingSwitchId = 'c'; // 模拟用户又点了 c
-    await pending;
-    await tick();
+    const {nav, deps, calls, state} = makeEnv({sessions, currentId: 'a'});
+    deps.hydrate = async (session) => { await gate.promise; session._stub = false; return true; };
+    const first = nav.switchTo('b');
+    await tick(); // 让 B 先进入补水等待
+    const second = nav.switchTo('c');
+    await second;
+    assert.equal(state.currentId, 'c', 'C 已落地');
+    gate.resolve();
+    const late = await first;
+    assert.equal(late.outcome, 'stale', 'B 的结果是过期，不是本地完成');
+    assert.equal(state.currentId, 'c', 'B 迟到不许改选择');
     assert.ok(!calls.includes('active:b:switch-session'), '迟到的补水结果不许把界面切回去');
+    assert.ok(!calls.includes('loadDraft:b'), 'B 迟到不许覆盖草稿');
 });
 
 test('补水失败：报正文读取失败并停在这里', async () => {
@@ -221,4 +245,170 @@ test('通知冲刷抛错不拦切换（投递尽力而为）', async () => {
     await nav.switchTo('b');
     await tick();
     assert.ok(calls.includes('evict'), '后面的收尾步骤照常执行');
+});
+
+// ---------- 第一批：受控时序复现 ----------
+
+test('受控补水：hydrate 未完成时切换 Promise 不返回，界面仍停在 A', async () => {
+    const gate = deferred();
+    const sessions = [makeSession('a'), makeSession('b', {_stub: true})];
+    const {nav, deps, calls} = makeEnv({sessions, currentId: 'a'});
+    deps.hydrate = async (session) => {
+        await gate.promise;
+        session._stub = false;
+        return true;
+    };
+    let settled = false;
+    const pending = nav.switchTo('b').then((result) => { settled = true; return result; });
+    await tick();
+    assert.equal(settled, false, '旧实现在这里就已经返回——正是本批要修的行为');
+    assert.ok(!calls.includes('active:b:switch-session'), '等待期间不许提交 B');
+    gate.resolve();
+    await pending;
+    assert.ok(calls.includes('active:b:switch-session'), '补水完成后继续这次操作');
+});
+
+test('受控顺序：B → C → B 由最后一个意图完成，前两个都只报过期', async () => {
+    const gates = {b1: deferred(), b2: deferred(), c: deferred()};
+    const sessions = [makeSession('a'), makeSession('b', {_stub: true}), makeSession('c', {_stub: true})];
+    const {nav, deps, calls, state} = makeEnv({sessions, currentId: 'a'});
+    deps.hydrate = async (session) => {
+        if (session.id === 'b') {
+            if (session.__round === undefined) session.__round = 0;
+            session.__round += 1;
+            await (session.__round === 1 ? gates.b1.promise : gates.b2.promise);
+        } else {
+            await gates.c.promise;
+        }
+        session._stub = false;
+        return true;
+    };
+    const first = nav.switchTo('b');
+    const middle = nav.switchTo('c');
+    await tick();
+    const last = nav.switchTo('b');
+    // 故意倒序完成：最后一次发起的 B 先完成，另外两次迟到
+    gates.b2.resolve();
+    assert.equal((await last).outcome, 'local', '最后那次 B 获胜');
+    assert.equal(state.currentId, 'b');
+    gates.b1.resolve();
+    assert.equal((await first).outcome, 'stale');
+    gates.c.resolve();
+    assert.equal((await middle).outcome, 'stale');
+    assert.equal(state.currentId, 'b', '两次迟到都不许改选择');
+    assert.equal(calls.filter((c) => c === 'active:b:switch-session').length, 1, 'B 只提交一次');
+    assert.ok(!calls.includes('active:c:switch-session'), 'C 从未提交');
+});
+
+test('补水等待期间被「新建 D」作废：B 迟到不改选择、不覆盖草稿', async () => {
+    const gate = deferred();
+    const sessions = [makeSession('a'), makeSession('b', {_stub: true})];
+    const {nav, deps, calls, state, invalidate} = makeEnv({sessions, currentId: 'a'});
+    deps.hydrate = async (session) => { await gate.promise; session._stub = false; return true; };
+    const first = nav.switchTo('b');
+    await tick();
+    invalidate(); // 新会话入口：nextSwitchSeq() + 清 pendingSwitch
+    state.currentId = 'd';
+    gate.resolve();
+    assert.equal((await first).outcome, 'stale');
+    assert.equal(state.currentId, 'd');
+    assert.ok(!calls.includes('active:b:switch-session'));
+    assert.ok(!calls.includes('loadDraft:b'));
+});
+
+test('目标在补水期间被删除：旧对象不提交', async () => {
+    const gate = deferred();
+    const sessions = [makeSession('a'), makeSession('b', {_stub: true})];
+    const {nav, deps, calls, state} = makeEnv({sessions, currentId: 'a'});
+    deps.hydrate = async (session) => { await gate.promise; session._stub = false; return true; };
+    const pending = nav.switchTo('b');
+    await tick();
+    sessions.splice(1, 1); // 等待期间被删
+    gate.resolve();
+    assert.equal((await pending).outcome, 'missing');
+    assert.equal(state.currentId, 'a');
+    assert.ok(!calls.includes('active:b:switch-session'));
+});
+
+test('补水期间同 id 被新对象替换：新对象仍是占位时继续补它，提交的是新对象', async () => {
+    const oldStub = makeSession('b', {_stub: true});
+    const newStub = makeSession('b', {_stub: true, title: '重读后的 B'});
+    const sessions = [makeSession('a'), oldStub];
+    const {nav, deps, calls, state} = makeEnv({sessions, currentId: 'a'});
+    deps.hydrate = async (session) => {
+        calls.push('hydrate:' + session.id);
+        if (session === oldStub) {
+            oldStub._stub = false;
+            sessions[1] = newStub; // 旧对象补完，注册表里换成同 id 的新占位
+        } else {
+            session._stub = false; // 现有补水能力处理当前对象
+        }
+        return true;
+    };
+    const result = await nav.switchTo('b');
+    assert.equal(result.outcome, 'local');
+    assert.equal(result.session, newStub, '提交的是注册表里的最新对象');
+    assert.equal(state.currentId, 'b');
+    assert.equal(calls.filter((c) => c === 'hydrate:b').length, 2, '新占位被再补一次');
+});
+
+test('补水失败可重试：第二次点击进入后正常落地', async () => {
+    const sessions = [makeSession('a'), makeSession('b', {_stub: true, _loadError: '第一次失败'})];
+    const {nav, deps, calls, state} = makeEnv({sessions, currentId: 'a'});
+    deps.hydrate = async (session) => {
+        calls.push('hydrate:' + session.id);
+        if (session._loadError) return false;
+        session._stub = false;
+        return true;
+    };
+    const first = await nav.switchTo('b');
+    assert.equal(first.outcome, 'hydrate');
+    assert.equal(state.currentId, 'a');
+    sessions[1]._loadError = '';
+    const second = await nav.switchTo('b');
+    assert.equal(second.outcome, 'local', '失败不是终态，可以重试');
+    assert.equal(state.currentId, 'b');
+    assert.ok(calls.some((c) => c.startsWith('flash:会话正文读取失败：第一次失败')));
+});
+
+test('完成结果区分本地落点 / 外窗交接 / 支线母会话 / 浮窗 / 缺失', async () => {
+    const run = async (options, sessions, id) => {
+        const env = makeEnv({...options, sessions});
+        return {env, result: await env.nav.switchTo(id)};
+    };
+    const local = await run({}, [makeSession('a'), makeSession('b')], 'b');
+    assert.equal(local.result.outcome, 'local');
+    assert.equal(local.result.id, 'b');
+
+    const win = await run({sync: 'window'}, [makeSession('a'), makeSession('b')], 'b');
+    assert.equal(win.result.outcome, 'window');
+    assert.equal(win.env.state.currentId, 'a', '外窗交接保留本地选择');
+
+    const side = await run({}, [makeSession('a'), makeSession('owner'), makeSession('side', {sideOf: 'owner'})], 'side');
+    assert.equal(side.result.outcome, 'local');
+    assert.equal(side.result.id, 'owner', '支线重定向后实际落点是母会话');
+
+    const float = await run({noSideChatOutlet: true}, [makeSession('a'), makeSession('side', {sideOf: 'owner'})], 'side');
+    assert.equal(float.result.outcome, 'local');
+    assert.equal(float.result.id, 'side', '浮窗无标签页出口时不重定向');
+
+    const missing = await run({}, [makeSession('a')], 'gone');
+    assert.equal(missing.result.outcome, 'missing');
+});
+
+test('工作区副作用已经发生后被抢占：仍按新工作区对齐补偿', async () => {
+    const gate = deferred();
+    const {nav, deps, calls} = makeEnv({currentId: 'a'});
+    deps.workspace.syncTo = async (session) => {
+        if (session.id === 'b') await gate.promise; // 只卡住第一次，让 C 先落地
+        return 'current';
+    };
+    const first = nav.switchTo('b');
+    await tick();
+    const last = nav.switchTo('c');
+    await last;
+    gate.resolve();
+    assert.equal((await first).outcome, 'stale');
+    assert.ok(calls.includes('adopt'), '过期的同步仍要做对齐补偿');
+    assert.ok(calls.includes('refreshUI'));
 });

@@ -2714,9 +2714,21 @@ const shiftDoubleTap = createShiftDoubleTap();
 async function openAISessionHit(hit: any) {
     if (!aiPanel || !aiPanel.bridgeSwitchSession) throw new Error('AI 面板未初始化');
     aiPanel.open(true);
-    await aiPanel.bridgeSwitchSession(hit.sessionId);
+    // 取本次操作的判别结果：补水统一在导航里等，桥不再预补水。
+    // 老面板桩没有 detailed 时退回兼容形状，仍按实际落点比对。
+    const legacy = async () => {
+        const res = await aiPanel.bridgeSwitchSession(hit.sessionId);
+        return res ? {outcome: 'local', id: String(res.id || ''), title: String(res.title || '')} : null;
+    };
+    const detail = typeof aiPanel.bridgeSwitchSessionDetailed === 'function'
+        ? await aiPanel.bridgeSwitchSessionDetailed(hit.sessionId)
+        : await legacy();
+    const wanted = String(hit.sessionId || '');
+    // 只有本次操作确实在本窗口打开了命中的会话才定位。被抢占、交给外窗、支线重定向到
+    // 母会话或补水失败时，当前会话是另一条：既不跨会话高亮，也不报「已打开」。
+    if (!detail || detail.outcome !== 'local' || detail.id !== wanted) return;
     if (hit.mid && typeof aiPanel.bridgeLocateMessage === 'function') {
-        const located = aiPanel.bridgeLocateMessage(hit.mid, hit.liveIndex);
+        const located = aiPanel.bridgeLocateMessage(hit.mid, hit.liveIndex, wanted);
         if (!located) flash('已打开会话「' + (hit.title || '') + '」，未能定位到该消息（会话可能在此期间有变更）');
     }
 }

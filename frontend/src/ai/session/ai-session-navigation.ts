@@ -3,6 +3,8 @@
 // 2026-12-03 架构评估提交 2 的导航部分（原 ai-panel.js:10158-10265，108 行）。
 // 2026-12-03 端口收口：deps 从 39 个平铺键收成 18 个（会话状态 / UI 刷新 / 草稿各成端口），
 // 目的是让后续同类搬迁不再为「一堆 set* 写口」付 39 键的接线成本。
+// 2026-12-04 第一批完成契约：补水 / 工作区对齐 / 本地提交共享一次切换意图（同一个 seq），
+// 每次 await 后核查最新意图并重取会话对象；Promise 在可判定的落点返回，不再早于补水。
 //
 // 为什么单独成模块：这段是**所有会话切换入口的收口处**（会话列表点击、投递跳转、重启恢复、
 // 工具跳转、跨工作区软切换之后、通知唤醒六个入口）。它同时管三件容易被拆散的事：
@@ -13,7 +15,7 @@
 //   ③ 支线重定向——支线会话不在面板里显示，要转成「切母会话 + 开/激活支线标签页」。
 //
 // 宿主状态（pendingSwitchId / pendingEdit / chipsPopKind）走 getter/setter，模块内不自持副本：
-// 它们还有别的读者，各自搬一份就是两份真相。
+// 它们还有别的读者，各自搬一份就是两份真相。世代令牌由宿主 `seq` 持有，本模块只持有本次调用的编号。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {setStickBottom} from '../chat/ai-scroll-runtime.ts';
 
@@ -80,15 +82,74 @@ export type AISessionNavigationDeps = {
     flushAgentNotices: (id: string) => void;
 };
 
+/**
+ * 切换完成结果——内部调用方据此分辨「本次操作把窗口落到了哪里」。
+ *
+ * `local` 带实际提交的会话（支线重定向时是母会话，不是请求的支线）；
+ * `window` 是交给别的窗口，本地活动选择保持原值；其余是可判定的未完成原因。
+ * 消息队列与信箱冲刷本来就在 0ms 定时器里，不属于完成条件。
+ */
+export type AISessionSwitchResult =
+    | {outcome: 'local'; id: string; session: SessionLike}
+    | {outcome: 'window'; id: string; session: SessionLike}
+    | {outcome: 'missing'; id: string}
+    | {outcome: 'hydrate'; id: string; reason: string}
+    | {outcome: 'stale'; id: string}
+    | {outcome: 'error'; id: string; reason: string};
+
 export type AISessionNavigation = {
-    switchTo: (id: string, origin?: string) => Promise<void>;
+    switchTo: (id: string, origin?: string) => Promise<AISessionSwitchResult>;
 };
 
+/** 补水结果：成功带最新对象；失败 / 删除 / 被抢占都明确返回，绝不拿旧对象继续提交。 */
+type HydrateOutcome =
+    | {session: SessionLike}
+    | {stale: true}
+    | {missing: true}
+    | {failed: true; reason: string};
+
 export function createAISessionNavigation(deps: AISessionNavigationDeps): AISessionNavigation {
-    async function switchTo(id: string, origin?: string): Promise<void> {
-        const mySeq = deps.seq.next();
+    /**
+     * 补一次正文，并在每次 await 后重取对象。
+     *
+     * 同 id 也可能被磁盘重读换成新对象：旧对象补完时新对象可能仍是占位，
+     * 此时继续用现有补水能力处理新对象（有上限，避免 stub 不翻转时无限重试）。
+     */
+    async function hydrateIntent(id: string, seq: number, first: SessionLike): Promise<HydrateOutcome> {
+        let current = first;
+        for (let attempt = 0; attempt < 4 && current && current._stub; attempt++) {
+            deps.pendingSwitch.set(id);
+            let ok = false;
+            let thrown = '';
+            try {
+                ok = await deps.hydrate(current);
+            } catch (e: any) {
+                thrown = String((e && (e.message || e)) || '未知原因');
+            }
+            // 每次异步返回后先核查意图：被新请求取代时连 flash 都不发（用户看的是新会话）
+            if (!deps.seq.isCurrent(seq)) return {stale: true};
+            const fresh = deps.sessions.list().find((s) => s.id === id);
+            if (!fresh) return {missing: true};
+            if (deps.pendingSwitch.get() === id) deps.pendingSwitch.set('');
+            if (!ok) {
+                const reason = thrown || String(fresh._loadError || current._loadError || '未知原因');
+                deps.flash('会话正文读取失败：' + reason, true);
+                return {failed: true, reason};
+            }
+            current = fresh;
+        }
+        if (current && current._stub) {
+            const reason = String(current._loadError || '正文仍未载入');
+            deps.flash('会话正文读取失败：' + reason, true);
+            return {failed: true, reason};
+        }
+        return {session: current};
+    }
+
+    /** 一次切换意图的实际执行体；支线重定向复用同一个 seq，避免重定向晚到时盖掉更新的请求。 */
+    async function runSwitch(id: string, origin: string | undefined, seq: number): Promise<AISessionSwitchResult> {
         let target = deps.sessions.list().find((s) => s.id === id);
-        if (!target) return;
+        if (!target) return {outcome: 'missing', id};
         // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
         if (deps.ui.inlineEditOf() && deps.ui.inlineEditOf().sessionId !== id) {
             deps.ui.setInlineEdit(null);
@@ -99,36 +160,38 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         // 懒加载会话：正文还没读上来（启动只补了当前会话 + 最近若干条）。先补正文再走切换流程，
         // 界面永远看不到「空对话」；同时避免任何一次写盘把还没读完的历史当成空内容写出去。
         if (target._stub) {
-            deps.pendingSwitch.set(id);
-            deps.hydrate(target).then((ok) => {
-                if (deps.pendingSwitch.get() !== id) return; // 期间又点了别的会话，以最后那次为准
-                deps.pendingSwitch.set('');
-                if (!ok) {
-                    deps.flash('会话正文读取失败：' + (target._loadError || '未知原因'), true);
-                    return;
-                }
-                switchTo(id, origin || 'hydrate-retry');
-            });
-            return;
+            const loaded = await hydrateIntent(id, seq, target);
+            if ('stale' in loaded) return {outcome: 'stale', id};
+            if ('missing' in loaded) return {outcome: 'missing', id};
+            if ('failed' in loaded) return {outcome: 'hydrate', id, reason: loaded.reason};
+            target = loaded.session;
+        } else if (deps.pendingSwitch.get() === id) {
+            deps.pendingSwitch.set('');
         }
-        deps.pendingSwitch.set('');
-        const sync = await deps.workspace.syncTo(target);
+        let sync: string;
+        try {
+            sync = await deps.workspace.syncTo(target);
+        } catch (e: any) {
+            const reason = String((e && (e.message || e)) || '未知原因');
+            deps.flash('切换工作区失败：' + reason, true);
+            return {outcome: 'error', id, reason};
+        }
         // await 期间又触发了别的切换（连点/软切换/新建会话）：以最后那次为准，本半段作废。
         // 工作区切换是 sync 的既成副作用（openFolderWorkspace 已落地），这里按新工作区
         // 再对齐一次，避免「面板会话属于 A 仓、工具却按 B 仓解析」的错配。
-        if (!deps.seq.isCurrent(mySeq)) {
+        if (!deps.seq.isCurrent(seq)) {
             if (deps.workspace.adopt()) deps.ui.refreshUi();
-            return;
+            return {outcome: 'stale', id};
         }
         // await 期间目标会话可能被删除、或被磁盘重读换成了同 id 的新对象：
         // 按 id 重新解析（stale 对象会让后续 syncModel / clearUnread
         // 作用在已淘汰的副本上，并把已删 id 写进 activeSessionId）。
         const fresh = deps.sessions.list().find((s) => s.id === id);
-        if (!fresh) return;
+        if (!fresh) return {outcome: 'missing', id};
         target = fresh;
         // 软切换：目标会话属于另一个工作区，新窗口会带着该会话启动，本窗口保持原状态；
         // 'reused'（复用别的窗口）已在 syncTo 里映射成 'window' 同样短路。
-        if (sync === 'window') return;
+        if (sync === 'window') return {outcome: 'window', id, session: target};
         if (sync === 'assigned') deps.persistSessions();
         // 不变量：支线对话不在面板里显示。目标是支线时重定向为「切母会话 + 在内容区
         // 开/激活支线标签页」——六个入口（列表、投递跳转、重启恢复、工具跳转、跨工作区
@@ -144,7 +207,7 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
                     ownerTitle: owner.title || '',
                     snapAt: Number(target.createdAt) || Date.now(),
                 });
-                return switchTo(owner.id, origin);
+                return runSwitch(owner.id, origin, seq);
             }
             target.sideOf = '';
             deps.persistSessions();
@@ -190,6 +253,14 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         // 切到的会话记为「最近使用」，并把超额的冷会话回退成占位（当前会话在保护名单里）
         deps.session.touch(id);
         deps.session.scheduleEvict();
+        return {outcome: 'local', id: target.id, session: target};
+    }
+
+    async function switchTo(id: string, origin?: string): Promise<AISessionSwitchResult> {
+        // 一个请求一个世代；补水重试与支线重定向都复用它，不另取新号。
+        // 同 id 的两次点击也会拿到不同世代，旧请求 await 回来后无权提交。
+        const seq = deps.seq.next();
+        return runSwitch(id, origin, seq);
     }
 
     return {switchTo};

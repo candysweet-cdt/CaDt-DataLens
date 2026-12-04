@@ -58,10 +58,14 @@ function byRecent(a: any, b: any): number {
 export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
     /**
      * 全局搜索跳转：按 mid（优先）/ liveIndex 兜底定位当前会话里的消息并滚动高亮。
-     * 返回 false 表示没定位到（索引滞后或消息已变），调用方自行提示。
+     * `expectedId` 是搜索命中的会话 id：切换被抢占 / 交给外窗 / 支线重定向到母会话时，
+     * 当前会话已经不是命中对象，必须直接返回 false，不能拿 same-index 在别的会话里高亮。
+     * 返回 false 表示没定位到（索引滞后、消息已变或目标已不在本窗口），调用方自行提示。
      */
-    function locateMessage(mid: any, liveIndex: any): boolean {
+    function locateMessage(mid: any, liveIndex: any, expectedId?: any): boolean {
         const session = deps.sessions.current();
+        const wanted = String(expectedId || '');
+        if (wanted && (!session || session.id !== wanted)) return false;
         if (!session || !Array.isArray(session.messages)) return false;
         let index = -1;
         const midText = String(mid || '');

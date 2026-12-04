@@ -10,7 +10,11 @@
 
 // createAiSessionFocus 依赖（main.js 组合根传 getter）。
 type AiSessionFocusDeps = {
-    aiPanel: () => { open: (force?: boolean) => void; switchSession?: (sessionId: string, source?: string) => void; } | null;
+    /** switchSession 自本批起返回切换完成 Promise；通知聚焦发起后不等待，但要接住意外 rejection。 */
+    aiPanel: () => {
+        open: (force?: boolean) => void;
+        switchSession?: (sessionId: string, source?: string) => void | Promise<unknown>;
+    } | null;
 };
 
 /** @param {AiSessionFocusDeps} deps */
@@ -21,7 +25,16 @@ export function createAiSessionFocus(deps: AiSessionFocusDeps) {
         const panel = deps.aiPanel();
         if (!panel || !panel.switchSession) return;
         panel.open(true); // 强制打开：面板已开时无参 open() 是 toggle 关闭语义，会把面板关掉
-        try { panel.switchSession(sessionId, 'notify-activate'); } catch (e) {}
+        try {
+            const pending = panel.switchSession(sessionId, 'notify-activate');
+            // 可判定失败在导航内已 flash；这里兜住意外 rejection，避免 fire-and-forget 变成
+            // unhandled rejection（诊断走 stderr，不弹窗打断用户）。
+            if (pending && typeof (pending as Promise<unknown>).catch === 'function') {
+                (pending as Promise<unknown>).catch((e: unknown) => {
+                    console.warn('通知聚焦切会话失败：' + ((e && (e as Error).message) || e));
+                });
+            }
+        } catch (e) {}
     }
 
     /** @param {unknown} payload */
