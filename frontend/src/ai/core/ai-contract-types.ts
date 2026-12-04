@@ -14,8 +14,13 @@
 // 本文件**不改任何 `*Deps` 字段**——替换字段是各切片自己的事。
 //
 // ## 为什么 `SessionLike` / `AIConfig` 是 re-export 而不是在这里定义
-// 它们各自的源头已经是真源（`normalizeSession` 的返回值 / 个性化模块的私有 interface），
+// 它们各自的源头已经是真源（`normalizeSession` 的返回值 / 个性化模块的 interface），
 // 在这里重写一份就是第二份真相，会随功能演进漂移。所以这里只转发。
+//
+// `import type` 只为 `ReturnType<typeof …>` 取形状，编译期擦除，无运行时依赖。
+
+import type {normalizePersona} from './ai-persona.ts';
+import type {normalizeAgents} from '../agent/ai-agent-model.ts';
 
 /** 面板角标提示：第二参为 true 表示错误态（红色）。 */
 export type AIFlash = (message: string, isError?: boolean) => void;
@@ -46,7 +51,137 @@ export interface AIPathHelpers {
     aiPathKey: (path: unknown) => string;
 }
 
+/**
+ * 单个路径函数的类型。`AIPathFn<'aiRelPath'>` === `AIPathHelpers['aiRelPath']`。
+ *
+ * ## 统一取型口径（五个切片共同遵守）
+ * 实际 deps 里这 6 个函数**是扁平注入的**（字段名就是函数名，宿主用 getter 逐个给），
+ * 不是塞在一个 `paths` 对象里。所以两种用法都合法，但同一域内只能挑一种：
+ *
+ *   1. **扁平（默认）**：deps 保留原字段名，类型写 `AIPathFn<'aiRelPath'>`
+ *      —— 不动 deps 形状，只把 `(...args: any[]) => any` 换掉，切片成本最低。
+ *   2. **整块**：子模块一次需要 3 个以上路径函数（典型是渲染层要 displayPath +
+ *      displayRootLabel + relPath）时，整块传 `paths: AIPathHelpers`，别在子模块里
+ *      再拆成 6 个参数。
+ *
+ * 判据是「消费方要几个」：只要 1 个就扁平传；要 3 个以上就整块传。同一个域里不要
+ * 一半扁平一半整块。
+ */
+export type AIPathFn<K extends keyof AIPathHelpers> = AIPathHelpers[K];
+
+/** 配置里的提示词模板（normalizeAIConfig 的 prompts[] 元素）。 */
+export interface AIAppPrompt {
+    id: string;
+    name: string;
+    content: string;
+    builtin: boolean;
+}
+
+/** 配置里的长期偏好（normalizeAIConfig 的 preferences[] 元素）。 */
+export interface AIAppPreference {
+    id: string;
+    text: string;
+    source: 'ai' | 'user';
+    createdAt: number;
+    updatedAt: number;
+}
+
+/**
+ * AI 配置（ai-config.json 读回归一后的**全量**形状）。
+ *
+ * ## 与 `AIConfig` 的分工（别混用）
+ * - `AIConfig`（re-export 自 core/ai-personalization-ui.ts）是**最小面**：只声明
+ *   `outputLanguage` + `persona`，其余靠索引签名兜 `unknown`。用途是「本模块只读这两个键」
+ *   的窄契约，给个性化设置那种只关心局部的地方用。
+ * - `AIAppConfig` 是**全量形状**：52 个顶层键逐个声明，**没有索引签名**——写错键名
+ *   （`autoTitel`）会当场报错。`getConfig: () => AIAppConfig` 这类跨域字段应该用这个。
+ *
+ * 为什么另立而不是扩 `AIConfig`：`getConfig` 有 22 处调用，把 52 个键塞进那个「只读
+ * outputLanguage / persona」的最小面里，等于让每个读者都要面对全量字段，而且索引签名
+ * 会把拼写错误吞掉。两者用途不同，就分成两个类型。
+ *
+ * ## 形状的真源与守卫
+ * 真源是 `config/ai-config-normalize.ts` 的 `normalizeAIConfig`（逐字段归一）。这里是
+ * 一份**手写投影**——手写必然漂移，所以配了机器守卫：
+ * `test/ai/core/ai-config-shape.test.mjs` 双向核对「本接口的键集合 == normalizeAIConfig
+ * 返回字面量的键集合」，多一个少一个都红。加字段时两边一起改，不要只改一边。
+ *
+ * ## 为什么有 4 个字段是 unknown[]
+ * `profiles` / `genModels` / `agentRuns` / `approvedPaths` 的归一化函数本身返回 `any`
+ * （`normalizeProfile(...): any`、`normalizeGenModels(): any[]`、`normalizeAgentRuns(): any[]`；
+ * `approvedPaths` 只兜了 `Array.isArray`、没逐项过滤）。**不在这里手写它们的元素形状**——
+ * 那会变成第二份真相且必然漂移。要收紧就先给对应的归一化函数加返回类型（各自切片的事），
+ * 这里的 `unknown[]` 只是如实反映「现在拿到的是 any[]」。
+ */
+export interface AIAppConfig {
+    /** 服务商账号（normalizeProfile 产物；其返回类型仍是 any，元素形状待收紧） */
+    profiles: unknown[];
+    activeProfileId: string;
+    activeModelId: string;
+    activeSessionId: string;
+    /** 工作区键 → 上次打开的会话 id（normalizeActiveSessionMap：只留非空字符串对） */
+    activeSessionByWorkspace: Record<string, string>;
+    memoryMode: 'app' | 'workspace';
+    /** resolveStoredDefaultScope 的产物（权限档 id，当前归一为 string） */
+    defaultScope: string;
+    defaultScopeExplicit: boolean;
+    defaultDesktopControl: boolean;
+    /** 未逐项过滤（归一化只兜 Array.isArray），存量数据可能含非字符串 */
+    approvedPaths: unknown[];
+    approvedReadRoots: string[];
+    /** 同上：未逐项过滤 */
+    disabledSkills: unknown[];
+    /** 同上：未逐项过滤 */
+    hiddenSkills: unknown[];
+    skillIndexMaxUser: number;
+    prompts: AIAppPrompt[];
+    preferences: AIAppPreference[];
+    activePromptId: string;
+    autoCompactThreshold: number;
+    autoCompact: boolean;
+    autoTitle: boolean;
+    outputLanguage: 'zh' | 'en' | 'auto';
+    logEnabled: boolean;
+    worklogEnabled: boolean;
+    appControlEnabled: boolean;
+    retryMax: number;
+    toolFailureMax: number;
+    subAgentMax: number;
+    subAgentMaxDepth: number;
+    subAgentRounds: number;
+    /** '账号id|模型id'；空串 = 跟随派出它的会话 */
+    subAgentModel: string;
+    subAgentModelChoices: string[];
+    autoClassifier: boolean;
+    autoClassifierModel: string;
+    localClassifierEnabled: boolean;
+    localClassifierLinear: 'off' | 'builtin';
+    localClassifierSemantic: string;
+    localClassifierStrictness: 'loose' | 'standard' | 'strict';
+    localClassifierPersonalize: boolean;
+    notifyInApp: boolean;
+    notifySystem: boolean;
+    notifyFinish: boolean;
+    notifyError: boolean;
+    notifyAsk: boolean;
+    notifyApprove: boolean;
+    notifySound: boolean;
+    askTimeout: number;
+    askTimeoutAction: 'recommended' | 'wait' | 'abort' | 'ai_decide';
+    idleTimeoutSec: number;
+    /** 派生自 core/ai-persona.ts 的 normalizePersona（形状随功能演进，不手写） */
+    persona: ReturnType<typeof normalizePersona>;
+    /** 生图/视频条目（normalizeGenModels 返回 any[]，元素形状待收紧） */
+    genModels: unknown[];
+    /** 派生自 agent/ai-agent-model.ts 的 normalizeAgents（AgentModelLike 是私有类型，用推导） */
+    agents: ReturnType<typeof normalizeAgents>;
+    /** 子代理运行态快照（normalizeAgentRuns 返回 any[]，元素形状待收紧） */
+    agentRuns: unknown[];
+}
+
 // 会话的最小形状：源头是 normalizeSession 的返回值（不手写，避免第二份真相）。
+// 注意它定住的是**结构**（有哪些键），不是每个键的类型——normalizeSession 内部仍有 any
+// （如 changes 的元素）。字段级收紧留给各域自己，不要回头改 SessionLike。
 export type {SessionLike} from '../session/ai-session-normalize.ts';
-// AI 配置的最小面：源头是个性化设置模块的私有 interface（已提升为 export）。
+// AI 配置的最小面：源头是个性化设置模块的 interface（已提升为 export）。
 export type {AIConfig} from './ai-personalization-ui.ts';
