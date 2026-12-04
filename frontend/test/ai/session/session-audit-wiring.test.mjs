@@ -50,7 +50,7 @@ test('finishStream：收尾写 turn/close，并区分 stop / error / done', () =
 });
 
 test('auditEventOf 走 appendAuditEvent 且吞错不打断对话；三类事件共用它', () => {
-    const helper = sliceBetween(panel, 'function auditEventOf(', 'function notifyStorageFailed(');
+    const helper = sliceBetween(panel, 'function auditEventOf(', 'function currentSession(');
     assert.match(helper, /sessionStore\.appendAuditEvent\(/);
     assert.match(helper, /catch/);
     // turn / tool / approval 三类编码器都经统一口追加，不再各自直写。

@@ -14,7 +14,7 @@ import {formatOutlineText} from '../core/file-outline.ts';
 import {mergePluginAIRequest, pluginAIAccounts} from '../plugin/registries/plugin-ai-providers.ts';
 import {mergePluginContextText} from './ai-plugin-context-merge.ts';
 
-import {kvGet, kvGetJson, kvSet} from '../core/kv-store.ts';
+import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.ts';
 
 import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
@@ -41,16 +41,16 @@ import {appInForeground, appToastPreview, appendModelSwitchNote, attachmentsFrom
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, lastUserIndex, paintQueueNote, sessionMetaMatches, sessionsPending} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
-import {normalizeSessionGroup, resolveSessionGroupName, buildSessionMeta, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
+import {normalizeSessionGroup, resolveSessionGroupName, encodeTurnEvent, encodeToolEvent, encodeApprovalEvent, normalizeSessionOrchestration} from './session/ai-session-store.ts';
 import {createAIBackingWorkspace} from './session/ai-backing-workspace.ts';
 import {resolveSessionModelRef, sessionContextWindow} from './session/ai-session-model-ref.ts';
 import {createAISessionGroups} from './session/ai-session-groups.ts';
-import {mergeLoadedSessions, metasDiffer as metasDifferOf, overlayHydrated} from './session/ai-session-merge.ts';
 
 import {compactRun} from './session/ai-compact-run.ts';
 import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compactPreparationAborts, nextSwitchSeq} from './session/ai-session-inflight.ts';
 import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
+import {createAISessionPersistence} from './session/ai-session-persistence.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
 import {createAISessionLifecycle} from './session/ai-session-lifecycle.ts';
 import {createAIImageView} from './chat/ai-image-view.ts';
@@ -242,7 +242,6 @@ import {
 import {
     AI_CONFIG_KEY,
     AI_CONFIG_MODE_KEY,
-    AI_SESSION_MIGRATED_AT_KEY,
     AI_ARCHIVE_LIMIT,
     AI_FAILURE_NOTICE_COOLDOWN_MS,
     AI_CHANGES_LIMIT,
@@ -1157,32 +1156,12 @@ export function createAIPanel(options) {
         return session;
     }
 
-    // ---------- 存储模式与会话加载 ----------
+    // ---------- 存储模式与会话加载（B35：策略归 session/ai-session-persistence.ts） ----------
 
-    let storageFallback = false;
-    function loadAISessions() {
-        const out = loadLegacySessions();
-        if (!out.length) out.push(makeSessionWithRoot());
-        return out;
-    }
-
-    // 旧 localStorage 数据保留 30 天供回退；到期后清理（回退开关置 legacy 时不清理）。
-    let sessionStoreErrorAt = 0;
+    // 写盘失败提示的唯一出口：节流位与文案随控制器走，这里只保留一个提升函数名
+    // （createSessionDiskStore 的 onError 在构造期按值引用它）。
     function notifySessionStoreError(error) {
-        const text = String((error && error.message) || error || '');
-        // 另一窗口持有回合锁时写路径返回 session-busy；会话已被删除时返回 session-gone。
-        // 两者都是预期的跳过，不提示“保存失败”。
-        if (text.includes('session-busy') || text.includes('session-gone')) return;
-        const now = Date.now();
-        if (now - sessionStoreErrorAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return;
-        sessionStoreErrorAt = now;
-        try {
-            const detail = String((error && error.message) || error || '未知错误');
-            if (typeof flash === 'function') flash('会话保存失败：' + detail, true);
-            // A 级：会话保存失败是数据风险，用户可能没盯着状态栏——送消息中心 + toast。
-            // 这里已有 30s 局部节流（sessionStoreErrorAt），notifyFailure 再按 key 兜一层。
-            notifyFailure('会话保存失败', detail, {key: 'session-save', kind: 'error'});
-        } catch (e) {}
+        persistence.notifyStoreError(error);
     }
 
     // 归档侧车的分页缓存（sessionId → {messages, total, loading, error}）：vacuum 之后
@@ -1202,12 +1181,81 @@ export function createAIPanel(options) {
             archivedSidecarPages.delete(id);
         },
     });
-    // 会话是否已就绪：初值一律 false，由 bootstrapSessionStorage 三条路径（legacy 直通 / 磁盘读成功 / 读盘失败回退）
-    // 显式置位。原实现让 legacy 模式初值就是 true，于是 init() 会在「占位会话」上写 activeSessionId、
-    // adoptWorkspaceSession 也会按占位表绑定工作区——模式翻转（另一窗口改了存储开关）时这会写进配置。
-    // 加载完成标记与首次加载 promise 在 ai/session/ai-session-list-state.ts（S2）。
-    let pendingPersist = false;
-    let lastDiskLoadAt = 0;
+    // 会话是否已就绪：加载完成标记与首次加载 promise 在 ai/session/ai-session-list-state.ts（S2），
+    // 由持久化控制器在三条启动分支（legacy 直通 / 磁盘读成功 / 读盘失败回退）显式置位。
+    // 会话持久化控制器（B35）：读盘 / 写盘 / 失败回退 / 旧缓存迁移的唯一判断处。
+    // 五个策略位（storageFallback / pendingPersist / lastDiskLoadAt / sessionStoreErrorAt /
+    // storageFailAt）与三条启动分支都在模块里；宿主只保留窗口入口与 UI 收尾。
+    // 依赖全是惰性箭头：多数别名（commitSessionSelection / renderSessionList / startingTurns）
+    // 构造在本声明之后，提前求值会撞 TDZ。
+    const persistence = createAISessionPersistence({
+        store: {
+            loadMetas: (opts) => sessionStore.loadMetas(opts),
+            toStubs: (metas, normalize) => sessionStore.toStubs(metas, normalize),
+            rewriteSession: (session) => sessionStore.rewriteSession(session),
+            flush: () => sessionStore.flush(),
+            whenIdle: (id) => sessionStore.whenIdle(id),
+            persistSession: (session) => sessionStore.persistSession(session),
+            invalidateMessage: (session, message) => sessionStore.invalidateMessage(session, message),
+        },
+        registry: {
+            list: () => sessionList(),
+            replaceAll: (next) => { sessionRegistry.replaceAll(next); },
+        },
+        kv: {
+            get: (key) => kvGet(key),
+            getJson: (key, fallback) => kvGetJson(key, fallback),
+            set: (key, text) => kvSet(key, text),
+            setJson: (key, value) => kvSetJson(key, value),
+            remove: (key) => kvRemove(key),
+        },
+        sessions: {
+            activeId: () => activeSessionId(),
+            byId: (id) => sessionById(id),
+            current: () => currentSession(),
+            isOpen: () => isOpen(),
+        },
+        guard: {
+            // 读盘前置闸：生成 / 压缩 / 原地编辑期间不发起整份重读
+            blockReload: () => anyStreaming() || !!compactRun() || !!pendingEdit,
+            // 整份替换硬闸：起轮中的会话流还没注册，替换会让这一轮写进被淘汰的对象
+            blockReplace: () => anyStreaming() || !!compactRun() || !!compactPreparationSessionId(),
+            isStartingTurn: (id) => startingTurns.has(id),
+        },
+        host: {
+            makeSession: () => makeSessionWithRoot(),
+            // 选择兜底与旧意图作废都走第二批的提交口（唯一发布点仍是 setActiveSessionId）
+            commitSelection: (id) => commitSessionSelection(id),
+            // 启动数据就绪后的宿主动作次序（原 bootstrapSessionStorage 尾部，顺序不许换）：
+            // 磁盘 → 空会话去重 → 工作区对齐 → 画 UI → 启动补水 → 编排投影重放
+            // legacy → 只对齐 + 画；失败回退 → 只画（加载态必须退出，不猜工作区）
+            onBootLoaded: (outcome) => {
+                if (outcome.source === 'disk') {
+                    dedupeVirginSessions();
+                    adoptWorkspaceSession();
+                    refreshSessionUI();
+                    hydrateStartupSessions();
+                    if (orchestration && typeof orchestration.refreshProjections === 'function') {
+                        setTimeout(() => { try { orchestration.refreshProjections(); } catch (e) {} }, 0);
+                    }
+                } else if (outcome.source === 'legacy') {
+                    adoptWorkspaceSession();
+                    refreshSessionUI();
+                } else {
+                    refreshSessionUI();
+                }
+            },
+            // 重读结果已同步提交：只剩视图收尾（未读、列表、会话级 chrome、淘汰）
+            onReloadApplied: (result) => applyLoadedSessions(result),
+        },
+        ui: {
+            flash: (text, isError) => flash(text, isError),
+            failure: (title, detail, opts) => notifyFailure(title, detail, opts),
+            showNote: (text, isError) => showNote(text, isError),
+        },
+        config: {save: () => cfgWriter.save()},
+    });
+
     // 上一次真正画进面板的会话 id 随渲染器走（chat/ai-transcript-view.ts）：
     // 配置从磁盘读回后用它判断「视图是不是还留在旧会话上」。
 
@@ -1331,8 +1379,8 @@ export function createAIPanel(options) {
     }
 
     function whenSessionsReady() {
-        if (!sessionListReady()) armSessionListReady(bootstrapSessionStorage());
-        return sessionListReady();
+        // 共用首次加载 Promise（唯一状态在 ai-session-list-state）；控制器负责 arm 与置位
+        return persistence.whenReady();
     }
 
     // 「完全没动过的空会话」：无消息、无任务/变更/提醒/摘要，标题还是默认。
@@ -1414,81 +1462,10 @@ export function createAIPanel(options) {
         return true;
     }
 
-    async function bootstrapSessionStorage() {
-        if (storageMode() === 'legacy') {
-            markSessionListLoaded();
-            // 初值改成 false 之后（见 isSessionListLoaded() 声明处），init() 画的是加载态：
-            // legacy 直通这条也要把真内容画出来，否则面板永远停在「正在读取会话…」。
-            adoptWorkspaceSession();
-            refreshSessionUI();
-            return sessionList();
-        }
-        try {
-            // 列表只要 meta：meta.json 里有标题/时间/条数/未读/置顶/待办/摘要，一次 IPC 全拿到。
-            // 正文（整份 JSONL 重放）留到「真的要看这个会话」时再读——见 ensureSessionLoaded。
-            let metas = await sessionStore.loadMetas();
-            // 只有磁盘读取成功后才允许清理旧缓存；磁盘不可用时保留 localStorage 作为最后一份数据。
-            cleanupLegacySessions();
-            const legacy = legacySessionsRaw();
-            if (legacy.length) {
-                const known = new Set(metas.map((meta) => meta.id));
-                const migrated = migratedSessionIDs();
-                const pending = [];
-                for (const raw of legacy) {
-                    const session = normalizeSession(raw, pending.length);
-                    if (!session || known.has(session.id) || migrated.has(session.id)) continue;
-                    pending.push(session);
-                }
-                for (const session of pending) await sessionStore.rewriteSession(session);
-                if (pending.length) {
-                    await sessionStore.flush();
-                    // 迁移后按磁盘重新读一遍 meta：多窗口同时迁移时以落盘结果为准，避免 mids 各写各的。
-                    metas = await sessionStore.loadMetas();
-                }
-                markMigratedSessionIDs(metas.map((meta) => meta.id));
-                if (!kvGet(AI_SESSION_MIGRATED_AT_KEY)) {
-                    kvSet(AI_SESSION_MIGRATED_AT_KEY, String(Date.now()));
-                }
-            }
-            if (metas.length) {
-                sessionRegistry.replaceAll(sessionStore.toStubs(metas, normalizeSession));
-            } else {
-                // 磁盘为空就是真的空（包括用户删光）：不能把启动时用于占位的 legacy 会话再写回去。
-                sessionRegistry.replaceAll([makeSessionWithRoot()]);
-            }
-            if (!sessionList().some((session) => session.id === activeSessionId())) {
-                setActiveSessionId(sessionList()[0] ? sessionList()[0].id : '');
-            }
-            markSessionListLoaded();
-            lastDiskLoadAt = Date.now();
-            if (pendingPersist) {
-                pendingPersist = false;
-                persistSessions();
-            }
-            // 空会话去重只看已载体的（占位不能当「没动过」判，见 isVirginSession）
-            dedupeVirginSessions();
-            // 会话读完盘后先对齐工作区，再画 UI：否则新窗口会先闪一下上一个工作区那个会话
-            adoptWorkspaceSession();
-            refreshSessionUI();
-            // 列表已经画出来了：正文只补「当前会话 + 最近若干条」，其余等点开/被唤醒时再读
-            hydrateStartupSessions();
-            // 磁盘重读会整体替换 sessions，内存里的编排进度投影随之丢失；延后一拍重放。
-            if (orchestration && typeof orchestration.refreshProjections === 'function') {
-                setTimeout(() => { try { orchestration.refreshProjections(); } catch (e) {} }, 0);
-            }
-        } catch (e) {
-            storageFallback = true;
-            markSessionListLoaded();
-            notifySessionStoreError(e);
-            try {
-                if (typeof flash === 'function') flash('会话磁盘存储不可用，已回退到本地缓存', true);
-                // A 级：磁盘存储整体不可用，后续会话可能都存不住——必须让用户知道。
-                notifyFailure('会话磁盘存储不可用', '已回退到本地缓存，新消息可能无法持久保存，请检查应用数据目录是否可写', {key: 'storage-fallback', kind: 'error'});
-            } catch (e2) {}
-            // 启动时渲染被「读盘中」的加载态挡掉了：失败回退也要把面板画出来，不能一直停在加载态
-            refreshSessionUI();
-        }
-        return sessionList();
+    // 首次加载：数据部分在持久化控制器（读盘 / 迁移 / 回退 / 置位 loaded），
+    // 这里只留同名薄转发——外部调用点与「启动期不提前读盘」的构造约定都不变。
+    function bootstrapSessionStorage() {
+        return persistence.whenReady();
     }
 
     // ---------- 会话补水与 LRU 淘汰（B28）----------
@@ -1567,39 +1544,19 @@ export function createAIPanel(options) {
         },
     });
 
-    // 仅 legacy 回退路径使用：旧 localStorage 整包容量有限，需要淘汰。
-    // 优先已归档里最久没动的，其次最久没动的非归档会话。
-    let storageFailAt = 0;
+    // 存储模式 / 写路径 / 失败节流都在 `session/ai-session-persistence.ts`（B35）。下面四个是
+    // 提升转发：几十处调用点与构造期按值传参的端口都还按原名取用，改成 const 会撞 TDZ。
     function sessionUseDisk() {
-        return isSessionListLoaded() && effectiveStorageMode() === 'disk';
+        return persistence.useDisk();
     }
 
     function persistSessions() {
-        if (!isSessionListLoaded()) {
-            pendingPersist = true;
-            return;
-        }
-        if (effectiveStorageMode() === 'legacy') {
-            persistLegacySessions();
-            return;
-        }
-        for (const session of sessionList()) {
-            if (!session || !session.id) continue;
-            sessionStore.persistSession(session).catch(notifySessionStoreError);
-        }
-        cfgWriter.save();
+        persistence.persist();
     }
 
-    // 会话日志是追加式的：工具消息首次落盘后再就地改审批对象（自动放行 / 用户裁定 / 失败 / 取消）不会被覆盖。这里先标记
-    // 该消息待截断重写（store.invalidateMessage），再触发持久化，保证 JSONL 与内存一致——否则分类器放行来源、用户裁定
-    // 结果等会永远留在旧状态（如「pending」或根本没有 approval）。
+    // 审批正文变更：先 invalidate 再持久化（顺序在控制器里，注释与原因见 persistApproval）。
     function persistApprovalMutation(session, toolMessage) {
-        if (sessionStore && session && toolMessage) {
-            try {
-                sessionStore.invalidateMessage(session, toolMessage);
-            } catch (e) {}
-        }
-        persistSessions();
+        persistence.persistApproval(session, toolMessage);
     }
 
     // 审计事件（S5）：回合边界往会话日志追加一条 turn 事件，让日志本身能回答「这一轮是正常结束、被停止、报错还是崩溃」。
@@ -1649,16 +1606,6 @@ export function createAIPanel(options) {
                 : approval.state === 'approved' ? 'allow' : '';
         if (!verdict) return;
         auditEventOf(session.id, encodeApprovalEvent(callId, verdict, toolName || approval.tool));
-    }
-
-    function notifyStorageFailed() {        const now = Date.now();
-        if (now - storageFailAt < AI_FAILURE_NOTICE_COOLDOWN_MS) return;
-        storageFailAt = now;
-        try {
-            if (typeof showNote === 'function') {
-                showNote('会话保存失败。请检查应用数据目录是否可写，或导出 Markdown 留存当前会话；未写盘的消息仅存在于内存中。', true);
-            }
-        } catch (e) {}
     }
 
     function currentSession() {
@@ -2267,7 +2214,8 @@ export function createAIPanel(options) {
             sideChatHosts: (sid) => notifySideChatHosts(sid),
         },
         // B28：访问表 / 保护集合 / 刷新定时器 / store / renderList 都已随淘汰与刷新归 hydration 控制器
-        persist: {sessions: () => persistSessions(), config: () => cfgWriter.save(), queueLogSave: (session) => queueLogSave(session), storageFailed: () => notifyStorageFailed(), fallback: {get: () => storageFallback}, failedAt: {get: () => storageFailAt, set: (v) => { storageFailAt = v; }}, showNote: (text, isError) => showNote(text, isError)},
+        // B35：fallback / failedAt / storageFailed 三个旧存储端口随策略一起移交持久化控制器
+        persist: {sessions: () => persistSessions(), config: () => cfgWriter.save(), queueLogSave: (session) => queueLogSave(session)},
         isBusy: (sessionId, opts) => isSessionBusy(sessionId, opts),
         backend,
         schedule: () => scheduleMod,
@@ -2278,8 +2226,9 @@ export function createAIPanel(options) {
     const {sessionList: sessionListMod, sessionHistory: sessionHistoryMod, sessionRewind} = sessionDomain;
     const {composerDrafts, sessionNavigation: sessionNav} = sessionDomain;
     // B13：长尾函数体从 sessionDomain 解构沿用原名（下游调用点零改动）。
-    const {defaultModelEntry, defaultProfile, storageMode, legacySessionsRaw, loadLegacySessions, migratedSessionIDs, markMigratedSessionIDs, cleanupLegacySessions, pickSessionToDrop, persistLegacySessions} = sessionDomain;
-    const {effectiveStorageMode, pushArchivedMessages, notifyTurnState, attachStream, detachStream, flashTurnStartFailure} = sessionDomain;
+    // B35：存储模式与 legacy 加载不再经工厂返回，改由持久化控制器提供。
+    const {defaultModelEntry, defaultProfile} = sessionDomain;
+    const {pushArchivedMessages, notifyTurnState, attachStream, detachStream, flashTurnStartFailure} = sessionDomain;
     const renderProfileSelect = () => sessionListMod.renderProfileSelect();
     const sessionActivity = (...args) => sessionListMod.sessionActivity(...args);
     const setSessionUnread = (...args) => sessionListMod.setSessionUnread(...args);
@@ -6336,7 +6285,7 @@ async function requestApproval(session, toolMessage, info) {
         messages: {build: (...args) => buildApiMessages(...args), promptTextOf: (id) => promptTextOf(id)},
         models: {profileOf, entryOf, pick: subAgentModelPick, pin: pinSessionModel, label: modelRefLabel,
             resolveRef: (ref) => resolveModelRefTarget(ref, config.profiles)},
-        state: {config: () => config, storageMode: () => effectiveStorageMode(),
+        state: {config: () => config, storageMode: () => persistence.effectiveMode(),
             anchor: {get: () => lastBuildAnchor, set: (value) => { lastBuildAnchor = value; }}},
         activity: () => (typeof opts.activityLog === 'function' ? opts.activityLog() : null),
         // queueLogSave 是函数声明（hoisted）：sessionListMod 构造期就把它当依赖传进来
@@ -6778,47 +6727,11 @@ async function requestApproval(session, toolMessage, info) {
     function setFloatCollapsed(next) { return panelWindow.setFloatCollapsed(next); }
 
 
-    function applyLoadedSessions(next, readStartedAt) {
-        if (!next || !next.length) return;
-        // 生成中绝不替换 sessions 数组：新会话的 user/占位 assistant 只存在内存里（磁盘可能还是空会话），替换后 stream 指向被丢弃的
-        // 对象，后续 ai-chunk/ai-done 全部落空，消息丢失。典型触发：定时任务 open() 触发的磁盘重读恰好在 submitText 之后完成。
-        if (anyStreaming() || compactRun() || compactPreparationSessionId()) return;
-        // 读盘期间用户改过的元数据（改名 / 置顶 / 归档 / 分组 / 未读 / 待办）不能被更早的磁盘快照回滚：只把「本轮读盘开始之后被本窗口
-        // 写过 meta」的会话按 meta 字段保留内存版本，正文基线仍用磁盘的（见 ai-session-merge.js）。
-        mergeLoadedSessions(sessionList(), next, {readStartedAt, metaOf: buildSessionMeta});
-        // 起轮中（已进 startSessionTurn，流还没注册）的会话：anyStreaming 守卫看不见它，但它内存里的 user 消息 + assistant 占位只存在
-        // 这个对象上（磁盘还是旧的）。整体替换会让这一轮写进被淘汰的对象——界面看不见、persistSessions 也遍历不到，等于丢一轮。
-        // 处理：next 里同 id 的项换成内存对象；next 里没有（磁盘已无此会话）也补回来。
-        for (const session of sessionList()) {
-            if (!startingTurns.has(session.id)) continue;
-            const index = next.findIndex((item) => item.id === session.id);
-            if (index >= 0) next[index] = session;
-            else next.push(session);
-        }
-        // 磁盘可能落后于内存（上一轮收尾追加的消息还在写盘队列里）：此时用磁盘覆盖内存会让「本轮文件改动汇总卡」这类轮尾追加的内容
-        // 在重开面板后凭空消失。只对当前会话做保护，且仅在内存消息更全时保留内存版本，并把差异补写回磁盘。
-        const active = currentSession();
-        const diskActive = active ? next.find((session) => session.id === active.id) : null;
-        if (diskActive && Array.isArray(active.messages) && active.messages.length > diskActive.messages.length) {
-            diskActive.messages = active.messages;
-            diskActive.archived = active.archived;
-            diskActive._mids = active._mids;
-            diskActive._archivedMids = active._archivedMids;
-            diskActive.changes = active.changes;
-            diskActive.todos = active.todos;
-            diskActive.summary = active.summary;
-            // 让下一次持久化整份重写，把内存里领先磁盘的消息补齐。
-            diskActive._needsRewrite = true;
-        }
-        // 临时会话只在本次运行的内存里：读盘按 meta.temp 把它们滤掉了，整份替换时必须补回来，
-        // 否则「打开面板 / 别的窗口写过东西」触发一次重读就把用户正在用的临时会话弄丢了。
-        const keptTransient = sessionList().filter((session) => isTransientSession(session)
-            && !next.some((item) => item.id === session.id));
-        sessionRegistry.replaceAll(keptTransient.length ? next.concat(keptTransient) : next);
-        if (!sessionList().some((session) => session.id === activeSessionId())) {
-            // 兜底改指（原会话已不在磁盘列表）：统一作废在飞切换，别让它把视图带回不存在的会话
-            commitSessionSelection(sessionList()[0] ? sessionList()[0].id : '');
-        }
+    // 重读结果的**宿主收尾**：数据部分（合并 / 起轮对象 / 内存领先正文 / 临时会话 /
+    // 选择兜底 / 补写）已在持久化控制器里同步完成，这里只做视图与内存治理：
+    // 未读清零 → 列表 → 模型下拉 → 会话级 chrome → 顺带淘汰超额水合。
+    function applyLoadedSessions(result) {
+        if (!result || result.status !== 'replaced') return;
         // 磁盘重读会把别处写下的「已完成未查看」带回来，而用户此刻正看着这个会话：
         // 不清掉就会出现「明明在看却一直挂绿点，点一下才恢复」的现象。
         if (isOpen()) {
@@ -6829,9 +6742,7 @@ async function requestApproval(session, toolMessage, info) {
         renderProfileSelect();
         // 兜底改指后当前会话已换人：会话级 chrome（流式按钮 / 提醒 / 计时 / 隔离芯片）一并统一刷新
         syncActiveSessionUI(true);
-        // 上一步保留了内存里更全的会话时，立刻补写磁盘，避免下次读盘又回到旧内容。
-        if (diskActive && diskActive._needsRewrite) persistSessions();
-        // 重读不再全量水合正文（走 toStubs + overlayHydrated），但内存里残留的已水合 会话仍可能超额：顺带收一次。
+        // 重读不再全量水合正文（走 toStubs + overlayHydrated），但内存里残留的已水合会话仍可能超额：顺带收一次。
         scheduleEvict();
     }
 
@@ -6843,40 +6754,13 @@ async function requestApproval(session, toolMessage, info) {
         } else if (cfgWriter.isLoaded()) {
             reloadAIConfigFromDisk();
         }
-        if (effectiveStorageMode() === 'legacy') {
-            applyLoadedSessions(loadAISessions());
-            return;
-        }
-        if (!isSessionListLoaded()) return; // 首次磁盘加载还没完成，bootstrap 结束后会自行刷新
-        // 磁盘是唯一真源：打开面板时按节流重读，顺便合并其他窗口的写入。
-        if (Date.now() - lastDiskLoadAt < 2000) {
-            renderSessionList();
-            return;
-        }
-        if (anyStreaming() || compactRun() || pendingEdit) return;
-        // 先只读 meta（一次 IPC）：没有变化就到此为止；只有真变了（别的窗口写了东西 / 会话被增删）才走全量读+合并那条重路。记下读盘起点：
-        // 这段时间里用户对任何会话做的 meta 改动，合并时按「本窗口写得更晚」保留内存版本（见 ai-session-merge.js）。
-        const readStartedAt = Date.now();
-        sessionStore.loadMetas()
-            .then((metas) => {
-                lastDiskLoadAt = Date.now();
-                if (!metasDifferOf(metas, sessionList())) {
-                    renderSessionList();
-                    return null;
-                }
-                return sessionStore.flush()
-                    // flush 之后重读一次 meta：本窗口排队的 meta 写盘此刻已落盘，避免
-                    // 用「自己还没写完」的旧快照判差（原先 loadAll 内部也是重列一次）。
-                    .then(() => sessionStore.loadMetas())
-                    .then((fresh) => {
-                        // 只读 meta（toStubs）+ 保留已水合会话的正文（overlayHydrated）。原先这里 loadAll 会把所有会话正文全量重放——638 MB 磁盘
-                        // 数据驻留成约 3 GB JS 对象（WebView2 renderer 吃满）。正文同步仍由 handleResourceChange → reloadSession 单会话负责，语义不变。
-                        const stubs = sessionStore.toStubs(fresh, normalizeSession);
-                        if (stubs.length) applyLoadedSessions(overlayHydrated(sessionList(), stubs, {readStartedAt}), readStartedAt);
-                        return null;
-                    });
-            })
-            .catch(() => {});
+        // 会话侧的读盘策略（节流 / 模式 / 保护闸 / meta 快速比较 / flush 后重读 / overlay 合并）
+        // 全在持久化控制器；这里只按结果决定要不要重画。
+        persistence.reloadOnOpen().then((result) => {
+            if (!result) return;
+            if (result.status === 'replaced') applyLoadedSessions(result);
+            else if (result.status === 'unchanged') renderSessionList();
+        }).catch(() => {});
     }
 
     function open(force) {
@@ -7090,11 +6974,8 @@ async function requestApproval(session, toolMessage, info) {
         // 关窗 / 重载前把还没落盘的会话再冲一次：工具结果、轮次收尾这些消息都是异步追加的，用户刚看到结果就退出时不能只留在内存里
         // （磁盘模式才有意义，legacy 走 localStorage）。留在主文件而不进 panel 工厂：它读的是存储模式与会话加载状态，属持久化策略而非面板绑定。
         window.addEventListener('pagehide', () => {
-            if (!isSessionListLoaded() || effectiveStorageMode() !== 'disk') return;
-            try {
-                persistSessions();
-                if (sessionStore && sessionStore.flush) sessionStore.flush();
-            } catch (e) { /* 关窗路径尽力而为：冲刷失败也不能拦住退出 */ }
+            // 磁盘模式的尽力冲刷（模式判定与 flush 都在控制器内；失败不拦退出）
+            persistence.flushOnPageHide();
         });
         if (el.input) {
             el.input.addEventListener('input', () => {
@@ -8030,8 +7911,8 @@ async function requestApproval(session, toolMessage, info) {
     function boot() {
         if (bootState.done) return;
         bootState.done = true;
-        // 首批会话依赖 sessionDomain 的旧存储加载器，空列表也会走会话创建逻辑。
-        initSessionList(loadAISessions());
+        // 首批会话由持久化控制器同步准备（旧缓存 + 空列表兜底），磁盘真源随后由 whenSessionsReady 替换。
+        initSessionList(persistence.loadInitialSessions());
         init();
         whenConfigReady();
         // 排队消息快照恢复：读盘完成后一次（会话 id 校验过滤已删/归档的条目）。

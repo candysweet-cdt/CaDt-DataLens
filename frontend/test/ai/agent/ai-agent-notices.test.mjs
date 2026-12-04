@@ -957,7 +957,12 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(lease, /Promise\.resolve\(\)\.then\(\(\) => backend\.AISessionLeaseRelease\(id\)\)/);
     assert.match(lease, /function releaseTurnLease\(sessionId: string, onReleased\?: \(\) => void\)/);
     assert.match(flowMod, /(?:deps\.)?lease\.releaseTurn\(current\.sessionId, resumeTarget\)/);
-    assert.match(src, /if \(anyStreaming\(\) \|\| compactRun\(\) \|\| compactPreparationSessionId\(\)\) return;/);
+    // B35：整份替换的硬闸从 applyLoadedSessions 迁进持久化控制器——宿主只给判定，
+    // 控制器在 overlay 之前再校验一次（原地改写前挡住生成 / 压缩 / 准备中）。
+    assert.match(src, /blockReplace: \(\) => anyStreaming\(\) \|\| !!compactRun\(\) \|\| !!compactPreparationSessionId\(\)/);
+    const persistenceSrc = readFileSync(new URL('../../../src/ai/session/ai-session-persistence.ts', import.meta.url), 'utf8');
+    assert.match(persistenceSrc, /async function reloadOnOpen\(\)[\s\S]{0,4000}?if \(deps\.guard\.blockReplace\(\)\) return \{status: 'skipped'/);
+    assert.match(persistenceSrc, /function applyLoaded\(next: any\[\], readStartedAt: number\)[\s\S]{0,300}?if \(deps\.guard\.blockReplace\(\)\) return/);
     assert.match(flowMod, /if \((?:deps\.)?sessions\.byId\(session\.id\) !== session\) \{[\s\S]{0,300}abortPreparation/);
     // S3：Map 迁进 ai/session/ai-session-inflight.ts，宿主改取活引用
     assert.match(src, /compactPreparationAborts\(\)/);

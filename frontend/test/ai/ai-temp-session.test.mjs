@@ -11,8 +11,8 @@ import {readFileSync} from 'node:fs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = read('../../src/ai/ai-panel.js');
-// B13：loadLegacySessions 函数体已迁进 compose/session-factory.ts，按新落点断言。
-const sessionFactory = read('../../src/ai/compose/session-factory.ts');
+// B35：旧存储（legacy 加载 / 写盘）与磁盘结果合并已迁进 session/ai-session-persistence.ts，按新落点断言。
+const persistence = read('../../src/ai/session/ai-session-persistence.ts');
 // N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）
 const normSessionSrc = readFileSync(new URL('../../src/ai/session/ai-session-normalize.ts', import.meta.url), 'utf8');
 const list = read('../../src/ai/session/ai-session-list.ts');
@@ -96,7 +96,7 @@ test('起轮路径不回绑工作区（临时会话发第一条消息也不能�
 });
 
 test('legacy / 回退存储模式也不把临时会话带回来', () => {
-    const fn = sliceFunction(sessionFactory, 'function loadLegacySessions(rawList');
+    const fn = sliceFunction(persistence, 'function loadLegacySessions(rawList');
     assert.match(fn, /if \(isTransientSession\(session\)\) return;/,
         'legacy 读盘不过滤 = 临时会话跨重启存活（磁盘侧 keepMeta 挡不住 localStorage）');
 });
@@ -149,10 +149,10 @@ test('临时会话不被吸附到工作区：adopt / sync / 空会话复用三�
 });
 
 test('磁盘重读不把临时会话弄丢、也不把它当「别处删了」', () => {
-    const apply = sliceFunction(panel, 'function applyLoadedSessions(next, readStartedAt)');
-    assert.match(apply, /const keptTransient = sessionList\(\)\.filter\(\(session\) => isTransientSession\(session\)/);
+    const apply = sliceFunction(persistence, 'function applyLoaded(');
+    assert.match(apply, /const keptTransient = memory\.filter\(\(session\) => isTransientSession\(session\)/);
     // 整份替换走会话注册表（2026-12 P3：sessions = … 收口到 createSessionRegistry.replaceAll）
-    assert.match(apply, /sessionRegistry\.replaceAll\(keptTransient\.length \? next\.concat\(keptTransient\) : next\)/);
+    assert.match(apply, /deps\.registry\.replaceAll\(keptTransient\.length \? next\.concat\(keptTransient\) : next\)/);
 
     // B32：metasDiffer 已是 merge 模块的纯函数（sessions 经参数传入），断言随实现走。
     const merge = readFileSync(new URL('../../src/ai/session/ai-session-merge.ts', import.meta.url), 'utf8');

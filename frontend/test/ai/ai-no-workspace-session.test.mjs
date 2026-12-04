@@ -11,8 +11,8 @@ import {readFileSync} from 'node:fs';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const scope = read('../../src/ai/session/ai-session-scope.ts');
 const panel = read('../../src/ai/ai-panel.js');
-// B13：loadLegacySessions 函数体已迁进 compose/session-factory.ts，按新落点断言。
-const sessionFactory = read('../../src/ai/compose/session-factory.ts');
+// B35：loadLegacySessions 已随旧存储策略迁进 session/ai-session-persistence.ts，按新落点断言。
+const persistence = read('../../src/ai/session/ai-session-persistence.ts');
 // N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）
 const normSessionSrc = readFileSync(new URL('../../src/ai/session/ai-session-normalize.ts', import.meta.url), 'utf8');
 const store = read('../../src/ai/session/ai-session-store.ts');
@@ -96,7 +96,7 @@ test('newSession 空会话复用排除 noWorkspace（当前 + 列表两处）', 
 });
 
 test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () => {
-    const legacy = sliceFunction(sessionFactory, 'function loadLegacySessions(rawList');
+    const legacy = sliceFunction(persistence, 'function loadLegacySessions(rawList');
     assert.match(legacy, /!session\.workspace && !isNoWorkspaceSession\(session\)/, 'legacy 回填不能收养无工作区会话');
     // TE4：认知预取在起轮内核
     const turnSrc2 = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');

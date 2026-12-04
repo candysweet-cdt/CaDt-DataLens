@@ -34,11 +34,8 @@ import {inlineEditOf, setInlineEdit} from '../chat/ai-inline-edit-state.ts';
 // B13 长尾函数迁入：纯函数与存储常量直连（与 `ai-panel.js` 用的是同一份实现）。
 import {aiNowId, aiTextOf} from '../core/ai-constants.ts';
 import {normalizeModelEntry, normalizeUsageConfig} from '../core/ai-config-model.ts';
-import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../../core/kv-store.ts';
-import {AI_SESSIONS_KEY, AI_STORAGE_MODE_KEY, AI_SESSION_MIGRATED_AT_KEY, AI_SESSION_MIGRATED_IDS_KEY, AI_LEGACY_KEEP_DAYS, AI_LEGACY_SESSION_LIMIT} from '../core/ai-constants.ts';
-import {normalizeSession} from '../session/ai-session-normalize.ts';
-import {isTransientSession, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
-import {inferSessionWorkspace} from '../panel/pure-imports.ts';
+// B35：旧存储（storageMode / legacy 加载 / 迁移记录 / 到期清理 / 整包写盘）已整体迁入
+// `session/ai-session-persistence.ts`——本工厂只剩「装配」，不再持有任何存储策略。
 // B13 批二：归档上限 / hydration 上限 / 失败文案等纯常量与纯函数直连。
 import {AI_ARCHIVE_LIMIT} from '../core/ai-constants.ts';
 
@@ -172,12 +169,6 @@ export type SessionPorts = {
         sessions: () => void;
         config: () => void;
         queueLogSave: (session: any) => void;
-        /** B13：legacy 快照写失败的用户提示。 */
-        storageFailed: () => void;
-        /** B13：存储回退标记与写失败节流（活引用，不自持副本）。 */
-        fallback: {get: () => boolean};
-        failedAt: {get: () => number; set: (v: number) => void};
-        showNote: (text: string, isError?: boolean) => void;
     };
     /** 生成 / 压缩忙判定（回退的前置闸）。 */
     isBusy: (sessionId: string, opts: {includeCompactStarting?: boolean}) => boolean;
@@ -194,15 +185,6 @@ export type SessionDomain = {
     // B13 长尾函数（从 ai-panel.js 迁入，调用点沿用原名）。
     defaultModelEntry: () => any;
     defaultProfile: () => any;
-    storageMode: () => string;
-    legacySessionsRaw: () => any[];
-    loadLegacySessions: (rawList?: any) => any[];
-    migratedSessionIDs: () => Set<string>;
-    markMigratedSessionIDs: (ids: any[]) => void;
-    cleanupLegacySessions: () => void;
-    pickSessionToDrop: (list: any[], protectedId: string) => number;
-    persistLegacySessions: () => void;
-    effectiveStorageMode: () => string;
     pushArchivedMessages: (session: any, moved: any[]) => number;
     notifyTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
     attachStream: (next: any) => any;
@@ -443,7 +425,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         sessionUseDisk: () => ports.workspace.useDisk(),
     });
 
-// ---------- B13 长尾函数体（配置默认 / 存储模式 / legacy 会话加载与淘汰）----------
+// ---------- B13 长尾函数体（配置默认；存储模式与 legacy 加载已迁 B35 控制器）----------
     function defaultModelEntry() {
         // autoFilled=true：新条目还没被手改，填模型 ID 时允许配置表接管窗口/能力
         return normalizeModelEntry({autoFilled: true}, () => aiNowId('model-'));
@@ -473,118 +455,10 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         };
     }
 
-    function storageMode() {
-        return kvGet(AI_STORAGE_MODE_KEY) === 'legacy' ? 'legacy' : 'disk';
-    }
-
-    function legacySessionsRaw() {
-        const raw = kvGetJson(AI_SESSIONS_KEY, []);
-        return Array.isArray(raw) ? raw : [];
-    }
-
-    function loadLegacySessions(rawList?: any): any[] {
-        const raw: any[] = Array.isArray(rawList) ? rawList : legacySessionsRaw();
-        const out: any[] = [];
-        const seen = new Set<string>();
-        raw.forEach((item, index) => {
-            const session = normalizeSession(item, index);
-            if (!session) return;
-            // 临时会话只在本次运行内可见（磁盘侧由 ai-session-disk 的 keepMeta 滤掉）：
-            // legacy / 磁盘不可用回退模式同样不能把它们带回来，否则「关掉应用就没了」不成立
-            // （而且下面会把空 workspace 的会话回填成工作区，等于把它收养进工作区）。
-            if (isTransientSession(session)) return;
-            let id = session.id;
-            let suffix = 2;
-            while (seen.has(id)) id = session.id + '-' + suffix++;
-            session.id = id;
-            seen.add(id);
-            out.push(session);
-        });
-        while (out.length > AI_LEGACY_SESSION_LIMIT) {
-            out.splice(pickSessionToDrop(out, ports.sessions.activeId()), 1);
-        }
-        // 老会话没有 workspace：用其他会话已知的工作区 + 本会话的变更路径做一次温和回填。
-        const knownWorkspaces: string[] = [];
-        for (const session of out) {
-            if (session.workspace && !knownWorkspaces.includes(session.workspace)) knownWorkspaces.push(session.workspace);
-        }
-        for (const session of out) {
-            // 无工作区会话要持久保留，但不能在 legacy 回填里被收养进工作区（临时会话已在上面滤掉）
-            if (!session.workspace && !isNoWorkspaceSession(session)) {
-                session.workspace = inferSessionWorkspace(session, knownWorkspaces);
-            }
-        }
-        return out;
-    }
-
-    function migratedSessionIDs() {
-        const raw = kvGetJson(AI_SESSION_MIGRATED_IDS_KEY, []);
-        return new Set(Array.isArray(raw) ? raw.map((id) => aiTextOf(id)).filter(Boolean) : []);
-    }
-
-    function markMigratedSessionIDs(ids: any[]): void {
-        const set = migratedSessionIDs();
-        for (const id of ids || []) if (id) set.add(aiTextOf(id));
-        // 只留最近 2000 条：迁移标记是尽力而为的去重辅助，写不进不影响迁移本身
-        kvSetJson(AI_SESSION_MIGRATED_IDS_KEY, Array.from(set).slice(-2000));
-    }
-
-    function cleanupLegacySessions() {
-        if (storageMode() === 'legacy') return;
-        const at = Number(kvGet(AI_SESSION_MIGRATED_AT_KEY)) || 0;
-        if (!at || Date.now() - at < AI_LEGACY_KEEP_DAYS * 86400000) return;
-        kvRemove(AI_SESSIONS_KEY);
-        kvRemove(AI_SESSION_MIGRATED_IDS_KEY);
-    }
-
-    function pickSessionToDrop(list: any[], protectedId: string): number {
-        if (!list.length) return -1;
-        const oldest = (pool: any[]): number => {
-            let best = -1;
-            let bestAt = Infinity;
-            pool.forEach((session, index) => {
-                const at = sessionListMod.sessionActivity(session) || Number(session.createdAt) || 0;
-                if (at < bestAt) {
-                    bestAt = at;
-                    best = index;
-                }
-            });
-            return best;
-        };
-        const archivedIndexes: number[] = [];
-        const liveIndexes: number[] = [];
-        list.forEach((session, index) => {
-            (session && session.archivedAt ? archivedIndexes : liveIndexes).push(index);
-        });
-        const archivedPick = oldest(archivedIndexes.map((index) => list[index]));
-        if (archivedPick >= 0) return archivedIndexes[archivedPick];
-        const safeLive = liveIndexes.filter((index) => !protectedId || list[index].id !== protectedId);
-        const pick = oldest(safeLive.map((index) => list[index]));
-        if (pick >= 0) return safeLive[pick];
-        return safeLive.length ? safeLive[0] : (liveIndexes[0] ?? 0);
-    }
-
-    function persistLegacySessions() {
-        let payload;
-        try {
-            // 下划线开头的字段是内存态的临时字段，不进整包快照（replacer 不能丢，kvSetJson 不支持）
-            payload = JSON.stringify(ports.sessions.list(), (key, value) => (
-                key && key.startsWith('_') ? undefined : value
-            ));
-        } catch (e) {
-            ports.persist.storageFailed(); // 序列化失败：退化为只留内存态，并提示用户
-            ports.persist.config();
-            return;
-        }
-        if (!kvSet(AI_SESSIONS_KEY, payload)) ports.persist.storageFailed(); // 配额满 / 隐私模式
-        ports.persist.config();
-    }
+    // B35：旧存储（storageMode / legacy 加载 / 迁移记录 / 到期清理 / 整包写盘）整体迁入
+    // `session/ai-session-persistence.ts`。本工厂只保留「装配」，不再持有任何存储策略位。
 
 // ---------- B13 长尾函数体（批二：淘汰 / 流注册表 / hydration / 归档）----------
-    function effectiveStorageMode() {
-        return ports.persist.fallback.get() ? 'legacy' : storageMode();
-    }
-
     function pushArchivedMessages(session: any, moved: any[]): number {
         if (!session || !moved || !moved.length) return 0;
         const list = (session.archived || []).concat(moved);
@@ -630,8 +504,6 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
     }
 
     return {sessionList: sessionListMod, sessionNavigation: sessionNav, sessionRewind, composerDrafts, sessionHistory,
-        defaultModelEntry, defaultProfile, storageMode, legacySessionsRaw, loadLegacySessions,
-        migratedSessionIDs, markMigratedSessionIDs, cleanupLegacySessions, pickSessionToDrop, persistLegacySessions,
-        effectiveStorageMode, pushArchivedMessages,
+        defaultModelEntry, defaultProfile, pushArchivedMessages,
         notifyTurnState, attachStream, detachStream, flashTurnStartFailure};
 }

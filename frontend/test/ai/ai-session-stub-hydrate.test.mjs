@@ -71,8 +71,11 @@ test('会话就绪判定：初值 false，legacy 直通也要画真内容', () =
     assert.equal(/let sessionsLoaded = false;/.test(panel), false, '宿主不该再有这个 let');
     const pending = sliceFunction(panel, 'function sessionsPending()');
     assert.match(pending, /return !isSessionListLoaded\(\);/);
-    // 三条 bootstrap 路径都要置位；legacy 直通分支还必须刷新 UI，否则初值改 false 后永远停在加载态
-    assert.match(panel, /if \(storageMode\(\) === 'legacy'\) \{[\s\S]{0,260}?refreshSessionUI\(\);/);
+    // 三条 bootstrap 路径都要置位（B35：分支在持久化控制器里）；legacy 直通分支还必须刷新 UI，
+    // 否则初值改 false 后永远停在加载态——UI 侧在宿主的 onBootLoaded 分支里。
+    const persistenceSrc = readFileSync(new URL('../../src/ai/session/ai-session-persistence.ts', import.meta.url), 'utf8');
+    assert.match(persistenceSrc, /if \(storageMode\(\) === 'legacy'\) \{[\s\S]{0,220}?listState\.markLoaded\(\);/);
+    assert.match(panel, /else if \(outcome\.source === 'legacy'\) \{[\s\S]{0,200}?refreshSessionUI\(\);/);
 });
 
 test('ensureSessionLoaded 仍是唯一的按需补水入口，实现落在 hydration 控制器', () => {

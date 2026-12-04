@@ -107,6 +107,10 @@ const BASELINES = {
     // B28：补水任务 / LRU 访问表 / 淘汰与列表刷新定时器。顶层 9 键，protect 是 11 个
     // 「活的保护来源」遍历口（根不再算保护集合），ui 组承担全部重绘（render 0）。
     'session/ai-session-hydration-controller.ts': {keys: 9, render: 0, sibling: 0},
+    // B35：会话持久化控制器。9 键全是分组端口（store / registry / kv / sessions / guard /
+    // host / ui / config / 可选的 listState）——渲染回调 0（UI 刷新经 host.onReloadApplied 转交），
+    // 兄弟域 0（store 是小写键名，不是整域对象；registry 只给 list + replaceAll 两个方法）。
+    'session/ai-session-persistence.ts': {keys: 9, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）

@@ -27,7 +27,7 @@ const lines = src.split('\n');
 /** 允许改会话列表的三行：初始化、注册表内部 setter、对外注入通道。
  *  S2 起数组本体迁到 ai/session/ai-session-list-state.ts，宿主只剩这三处写口。 */
 const ALLOWED_WRITES = [
-    'initSessionList(loadAISessions());',
+    'initSessionList(persistence.loadInitialSessions());',
     'set: (next) => { replaceSessionList(next); },',
     'setSessions: (value) => { replaceSessionList(value); },',
 ];

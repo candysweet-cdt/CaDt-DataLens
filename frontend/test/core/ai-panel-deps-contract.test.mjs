@@ -304,3 +304,22 @@ test('bundle 工厂的 deps 必须展开透传（固定参数箭头会静默丢�
     assert.deepEqual(problems, [], 'bundle 透传丢实参：\n' + problems.join('\n'));
     assert.ok(checked >= 10, '只检查到 ' + checked + ' 个 bundle dep，扫描可能失效');
 });
+
+// ── 第三层：B35 会话持久化控制器必须被主文件真实构造一次 ──────────────────────────────
+// 通用对账已按目录扫到它，这里再钉一遍「构造点在哪、构造几次」：控制器是本批所有
+// 读/写/回退策略的唯一入口，一旦它被搬出扫描范围或改成按需惰性构造，通用对账会
+// 静默变绿（下限只是下限），而启动期的读盘顺序会悄悄退回旧写口。
+test('会话持久化控制器：主文件只构造一次，必填端口逐个到位', () => {
+    const file = join(SRC, 'ai', 'session', 'ai-session-persistence.ts');
+    const contract = collectFactories(file).find((factory) => factory.name === 'createAISessionPersistence');
+    assert.ok(contract, 'ai-session-persistence.ts 应声明可核对的 deps 契约');
+
+    const sites = callSitesOf(strip(readFileSync(PANEL, 'utf8')), contract.name);
+    assert.equal(sites.length, 1, '面板应只构造一次持久化控制器（两个实例就是两份策略位）');
+    const missing = contract.keys.filter((key) => !contract.optional.has(key) && !sites[0].keys.includes(key));
+    assert.deepEqual(missing, [], '控制器调用点缺必填端口：' + missing.join(', '));
+    // 三个「只在控制器里做」的分组：磁盘 store、列表注册表、在途保护
+    for (const key of ['store', 'registry', 'guard']) {
+        assert.ok(sites[0].keys.includes(key), '控制器调用点缺少 ' + key + ' 端口');
+    }
+});
