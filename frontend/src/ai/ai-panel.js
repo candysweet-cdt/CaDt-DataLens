@@ -33,9 +33,9 @@ import {skillSourceLabel} from './skills/ai-skill-scan.ts';
 import {assertNotCognitionPath} from './settings/ai-cognition.ts';
 // annotateSandboxError / cloneConfig 两条 import 已删（fec7dd98 删掉本地副本时留下的死导入：
 // 这两个函数在各自模块里是模块内私有、从未导出，rollup 只会警告、运行时拿到 undefined）。纯格式化函数（零依赖）
-import {aiThinkLabel, askAnswerSummary, formatAskAnswers, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
+import {aiThinkLabel, turnClockLabel, turnStartFailureText} from './panel/pure-format.ts';
 // 纯工具函数（已迁出本文件，零依赖）
-import {appInForeground, appToastPreview, appendModelSwitchNote, askTimeoutActionOf, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, clearAskTimers, normalizeFloatMode, pinSessionModel, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText} from './panel/pure-misc.ts';
+import {appInForeground, appToastPreview, appendModelSwitchNote, attachmentsFromImages, attachmentsFromVideos, autoGrowInline, normalizeFloatMode, pinSessionModel, scopeIcon, scopeLabel, sessionMessageCount, updateSessionTitleFromText} from './panel/pure-misc.ts';
 // 纯函数（已迁出本文件，仅依赖少量 import）
 import {aiPathInside, aiRelPath, aiWorkspaceName, askCountdownText, lastUserIndex, paintQueueNote, sessionMetaMatches, sessionsPending} from './panel/pure-imports.ts';
 import {createModelCatalogStore} from './core/model-catalog.ts';
@@ -167,8 +167,8 @@ import {createAIDeleteExec} from './tools/ai-delete-exec.ts';
 import {createAIPatchExec, patchResultText} from './tools/ai-patch-exec.ts';
 // 面板 DOM 引用表（94 个节点，构造搬出后引用点一处未改）
 import {createAIDomRefs} from './panel/ai-dom-refs.ts';
-// 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）
-import {createAICommandGate, createAIPendingRegistry, createAIPendingRequests} from './approval/index.ts';
+// 待审批登记簿（登记 / 裁定 / 取消的唯一所有者）+ 提问适配器（状态在窗口提问服务里，B21）
+import {createAICommandGate, createAIPendingRegistry, createAIPendingRequests, createAIUserQuestions} from './approval/index.ts';
 // 消息区操作按钮（渲染 + 点击分发）：两者必须成对，故同模块
 
 // 生图 / 视频工具的执行体（switch 与插桩顺序仍留在本文件）。
@@ -911,11 +911,34 @@ export function createAIPanel(options) {
     // ai/ 只负责把 pendingApprovals 通道与 composer 接管区借给它，不反向 import 编排域。
     const orchestrationApprovals = new Map();
     // 工具卡折叠偏好与文件改动汇总卡的展开记忆已随各自渲染模块迁走（ai/tool-cards 的 toolFoldState、
-    // ai-changes-ui 的 changesSummaryFold）。提问 / 环境变量填写两张表已交进 approval/pending-requests.ts
+    // ai-changes-ui 的 changesSummaryFold）。环境变量填写表已交进 approval/pending-requests.ts
     // （与审批表同族）：宿主不再持 Map，登记 / 取回 / 取消 / 「哪些会话在等」都改走它的方法。
     const pendingRequests = createAIPendingRequests();
-    // 提问草稿表已随提问卡迁进 ai/chat/ai-ask-cards.ts 自持（2026-12-03 收编）：宿主结算时经
-    // takeoverMod.askDraftAnswersOf / dropAskDraft 两个方法读写，不再持有 Map。系统接管（应用发起、模型不可见）：
+    // 提问（B21）：在途请求 / resolve / 计时器 / 暂停剩余 / 未提交草稿 / 终态归窗口服务
+    // （state/ai-user-questions-service.ts，main.ts 注册、经 ai-panel-deps 注入）。本文件只留
+    // 视图侧接线——接管卡按会话查、状态条判存在、停止回合、退出收尾与每秒倒计时刷新。
+    // 旧实现把这张表、计时器和草稿分放在宿主与提问卡两处，同一个请求有四份「当前状态」。
+    const askService = opts.userQuestions;
+    if (!askService) throw new Error('提问服务未注入：main.ts 的 ai-user-questions 经 ai-panel-deps 传入');
+    const askFacade = createAIUserQuestions({
+        service: askService,
+        getAskSettings: () => ({timeoutSec: config.askTimeout, timeoutAction: config.askTimeoutAction}),
+        persistSessions: () => persistSessions(),
+        refreshTool: (session, toolMessage) => refreshToolWrap(session, toolMessage),
+        // 新请求出现：当前会话整区重渲，其余会话只刷那一条（与旧 runAskQuestion 末尾同一判据）。
+        refreshOpen: (session, toolMessage) => {
+            if (isOpen() && currentSession() === session) renderMessages(true);
+            else refreshToolWrap(session, toolMessage);
+        },
+        updateComposerTakeover: (...args) => updateComposerTakeover(...args),
+        renderSessionList: () => renderSessionList(),
+        notifyAsked: (session, toolMessage) => notifyAskRequested(session, toolMessage),
+        stopStream: (stream) => stopGeneration(stream),
+        updateCountdown: (entry) => updateAskCountdown(entry),
+        flash: (...args) => flash(...args),
+    });
+    // 提问草稿与在途请求已随 B21 交给窗口提问服务（state/ai-user-questions-service.ts）：
+    // 卡片经 ctx.draftOf 读活引用、写口走 askFacade，宿主不再持有草稿表。系统接管（应用发起、模型不可见）：
     // 与 ask / 审批共用 composer 位置，但结算只回给调用方，不生成任何喂回模型的消息。onChange 只做 UI 收敛，运行时才取后面的渲染函数。
     const systemTakeoverHost = createSystemTakeoverHost({
         onChange: () => {
@@ -1755,6 +1778,7 @@ export function createAIPanel(options) {
         // 待审批 / 待提问 / 待建环境变量：审批卡引用着会话里的工具消息
         for (const entry of pendingRegistry.values()) add(entry && entry.session && entry.session.id);
         pendingRequests.forEachSessionOf((id) => { if (id) add(id); });
+        askFacade.forEachPendingSession((id) => { if (id) add(id); });
         // 后台终端作业归属会话（输出还要追加回它的工具消息）
         for (const entry of subagentsMod.bgJobIndexRef().values()) add(entry && entry.session && entry.session.id);
         // 子代理还在后台跑：它的记录挂在会话上，正文抽空会丢转写
@@ -2279,7 +2303,7 @@ export function createAIPanel(options) {
         positionOverlays,
         pending: {
             approvals: () => pendingRegistry.table(),
-            asks: () => pendingRequests.askTable(),
+            hasAsk: (id) => askFacade.hasPending(id),
             envCreations: () => pendingRequests.envCreationTable(),
         },
         files: {
@@ -3191,6 +3215,9 @@ export function createAIPanel(options) {
     // 收口：工具卡标中断、终态落盘、释放租约），等写队列排空后由 main.js ack 给 Go。
     async function settleForShutdown() {
         try { cancelOneShot(); } catch (e) {}
+        // 未结算的提问先归还：工具 Promise 不能悬空，消息里也不能留「等待用户回答…」——
+        // 退出后这些请求不会再有人回答，留着只会变成重启后的过期卡。
+        try { askFacade.cancelAll('应用正在退出，未回答的提问已取消'); } catch (e) {}
         const ids = [];
         for (const stream of Array.from(streams.values())) {
             ids.push(stream.sessionId);
@@ -4864,22 +4891,18 @@ async function requestApproval(session, toolMessage, info) {
         renderSessionList();
     }
 
+    // 倒计时进入最后 N 秒时高亮提醒（CSS .ai-ask-countdown.urgent）
+    const ASK_URGENT_MS = 10000;
 
-
-
-    function removeAskDraft(key) {
-        takeoverMod.dropAskDraft(key);
-    }
-
-
+    // 每秒 tick 与暂停/继续都走这里：只改可见节点的文案与 urgent 类，不重建卡片。
+    // 状态（deadline / paused / remainingMs）由提问服务写进 entry.ask，本函数只读。
     function updateAskCountdown(entry) {
         if (!entry) return;
         const sessionId = entry.session && entry.session.id;
         if (!hasHost(sessionId)) return;
         const key = entry.toolMessage.toolCallId || entry.key;
         const text = askCountdownText(entry.ask);
-        // 快超时高亮：未暂停且剩余 ≤10 秒时给倒计时挂 urgent 类（CSS 变红 + 轻微脉冲）；
-        // 暂停时移除，避免暂停中还在闪。
+        // 快超时高亮：未暂停且剩余 ≤10 秒时给倒计时挂 urgent 类（CSS 变红）；暂停时移除，避免暂停中还在闪。
         const ask = entry.ask;
         const leftMs = ask.paused ? ask.remainingMs : Math.max(0, ask.deadline - Date.now());
         const urgent = !!ask.deadline && !ask.paused && leftMs > 0 && leftMs <= ASK_URGENT_MS;
@@ -4896,174 +4919,6 @@ async function requestApproval(session, toolMessage, info) {
     }
 
 
-    function settleAsk(key, data) {
-        const entry = pendingRequests.takeAsk(key);
-        if (!entry) return;
-        clearAskTimers(entry);
-        removeAskDraft(key);
-        const ask = entry.ask;
-        ask.state = data.state;
-        ask.answers = Array.isArray(data.answers) ? data.answers : (ask.answers || []);
-        ask.answer = data.answer || askAnswerSummary(ask, ask.answers);
-        ask.source = data.source || '';
-        ask.answeredAt = Date.now();
-        ask.deadline = 0;
-        entry.toolMessage.status = 'done';
-        entry.toolMessage.content = data.result;
-        persistSessions();
-        refreshToolWrap(entry.session, entry.toolMessage);
-        updateComposerTakeover();
-        renderSessionList();
-        entry.resolve(data.result);
-        if (data.stop && entry.stream) {
-            entry.stream.stopped = true;
-            setTimeout(() => {
-                if (streams.get(entry.stream.sessionId) === entry.stream) stopGeneration(entry.stream);
-            }, 0);
-        }
-    }
-
-    // 超时前用户可能已点选/自填了部分题但没点「提交回答」。草稿只存在提问卡模块内部，
-    // 结算时先取回：已答的题保留用户答案，未答的题才交给推荐项/AI，避免整卡覆盖。
-    function askDraftAnswersOf(entry) {
-        return takeoverMod.askDraftAnswersOf(entry);
-    }
-
-    function handleAskTimeout(entry) {
-        if (!entry || !pendingRequests.hasAsk(entry.key)) return;
-        const action = askTimeoutActionOf(entry.ask);
-        if (action === 'abort') {
-            settleAsk(entry.key, {
-                state: 'timeout_abort',
-                result: '用户未在时限内回答（超时），已停止本轮。',
-                stop: true,
-            });
-            return;
-        }
-        const draftAnswers = askDraftAnswersOf(entry);
-        if (action === 'recommended') {
-            const answers = entry.ask.questions.map((question, qi) => {
-                if (draftAnswers[qi]) return draftAnswers[qi];
-                const recommended = question.options.filter((option) => option.recommended).map((option) => option.label);
-                return {
-                    id: question.id,
-                    selected: question.multiSelect ? recommended : recommended.slice(0, 1),
-                    custom: '',
-                };
-            });
-            if (answers.some((answer) => answer.selected.length || answer.custom)) {
-                settleAsk(entry.key, {
-                    state: 'timeout',
-                    answers,
-                    answer: askAnswerSummary(entry.ask, answers),
-                    source: 'timeout_recommended',
-                    result: formatAskAnswers(entry.ask, answers, '用户未在时限内回答（超时），已按已选答案与推荐项继续：'),
-                });
-                return;
-            }
-        }
-        // ai_decide（及推荐项为空的 recommended）：把用户已答部分一并交给模型，未答的题让它自行决定。
-        const answered = draftAnswers.filter(Boolean);
-        const result = answered.length
-            ? formatAskAnswers(entry.ask, draftAnswers, '用户未在时限内回答（超时），以下是超时前已选答案，其余问题请根据上下文自行决定并继续执行：')
-            : '用户未在时限内回答（超时）。请根据上下文自行决定每个问题的答案，并继续执行。';
-        settleAsk(entry.key, {
-            state: 'timeout',
-            answers: answered,
-            answer: askAnswerSummary(entry.ask, answered),
-            source: 'timeout_ai',
-            result,
-        });
-    }
-
-    function setupAskTimer(entry) {
-        if (!entry || !entry.ask.deadline || entry.ask.paused) return;
-        const delay = Math.max(0, entry.ask.deadline - Date.now());
-        entry.timer = setTimeout(() => handleAskTimeout(entry), delay);
-        entry.ticker = setInterval(() => updateAskCountdown(entry), 1000);
-    }
-
-    // 暂停/继续倒计时：暂停时冻结剩余毫秒并清掉 timer/ticker，继续时用剩余时间重算 deadline。
-    // 只改本次 ask 的内存态并持久化，不写用户设置；无倒计时的 ask（wait / 0 秒）不可暂停。
-    function toggleAskPause(entry) {
-        if (!entry || !entry.ask || entry.ask.state !== 'pending' || !entry.ask.deadline) return;
-        const ask = entry.ask;
-        if (!ask.paused) {
-            ask.remainingMs = Math.max(0, ask.deadline - Date.now());
-            ask.paused = true;
-            clearAskTimers(entry);
-        } else {
-            ask.deadline = Date.now() + ask.remainingMs;
-            ask.paused = false;
-            ask.remainingMs = 0;
-            setupAskTimer(entry);
-        }
-        persistSessions();
-        updateAskCountdown(entry);
-        updateComposerTakeover(true);
-    }
-
-    function submitAskAnswers(entry, answers) {
-        if (!entry || !entry.ask || entry.ask.state !== 'pending') return;
-        const normalized = entry.ask.questions.map((question, index) => {
-            const source = answers && answers[index] ? answers[index] : {};
-            let selected = Array.isArray(source.selected)
-                ? source.selected.map((label) => aiTextOf(label)).filter((label) => question.options.some((option) => option.label === label))
-                : [];
-            selected = [...new Set(selected)];
-            if (!question.multiSelect) selected = selected.slice(0, 1);
-            let custom = aiTextOf(source.custom).trim().slice(0, 500);
-            if (!question.multiSelect && custom) selected = [];
-            return {id: question.id, selected, custom};
-        });
-        if (!normalized.some((answer) => answer.selected.length || answer.custom)) {
-            flash('请至少回答一个问题', true);
-            return;
-        }
-        settleAsk(entry.key, {
-            state: 'answered',
-            answers: normalized,
-            answer: askAnswerSummary(entry.ask, normalized),
-            source: 'user',
-            result: formatAskAnswers(entry.ask, normalized, '用户回答：'),
-        });
-    }
-
-    // 跳过：不回答问题，但也不中断本轮，把「用户选择不回答」作为工具结果交还给模型。
-    function skipAsk(entry) {
-        if (!entry || !entry.ask || entry.ask.state !== 'pending') return;
-        settleAsk(entry.key, {
-            state: 'skipped',
-            source: 'skip',
-            answers: entry.ask.questions.map((question) => ({id: question.id, selected: [], custom: ''})),
-            answer: '',
-            result: '用户跳过了提问（选择不回答）。请基于现有上下文继续执行，不要重复追问同一问题；确实缺少关键信息时，可换更简单的方式再问一次，或做出合理假设并在结果中说明。',
-        });
-    }
-
-    function cancelPendingAsks(reason, sessionId) {
-        for (const [key, entry] of pendingRequests.askEntries()) {
-            if (sessionId && !(entry.session && entry.session.id === sessionId)) continue;
-            clearAskTimers(entry);
-            removeAskDraft(key);
-            entry.ask.state = 'cancelled';
-            entry.ask.answers = [];
-            entry.ask.answer = '';
-            entry.ask.source = 'cancelled';
-            entry.ask.answeredAt = Date.now();
-            entry.ask.deadline = 0;
-            entry.toolMessage.status = 'done';
-            entry.toolMessage.content = reason || '用户未回答';
-            pendingRequests.takeAsk(key);
-            entry.resolve(reason || '用户未回答');
-            refreshToolWrap(entry.session, entry.toolMessage);
-        }
-        if (!sessionId && pendingRequests.askSize()) pendingRequests.clearAsks();
-        persistSessions();
-        updateComposerTakeover();
-        renderSessionList();
-    }
-
     function notifyAskRequested(session, toolMessage) {
         if (config.notifyAsk === false || !toolMessage.ask) return;
         const ask = toolMessage.ask;
@@ -5074,70 +4929,6 @@ async function requestApproval(session, toolMessage, info) {
             title: 'AI 需要你的回答',
             body: (session.title || '会话') + ' · ' + prefix + appToastPreview(first ? first.question : '', 80),
             sessionId: session.id,
-        });
-    }
-
-    const ASK_TIMEOUT_ACTIONS = ['recommended', 'wait', 'abort', 'ai_decide'];
-    // 倒计时进入最后 N 秒时高亮提醒（CSS .ai-ask-countdown.urgent）
-    const ASK_URGENT_MS = 10000;
-
-    // 本次提问的超时设置：工具可传 timeoutSec / timeoutAction 逐次覆盖，不写回 config。
-    // 未传（undefined/null/空串）才回落到设置里的默认值；0 表示本次不限时。
-    function resolveAskTimeout(input) {
-        const rawSec = input ? input.timeoutSec : undefined;
-        const hasOwnSec = rawSec !== undefined && rawSec !== null && String(rawSec).trim() !== '';
-        const timeoutSec = hasOwnSec
-            ? aiClampInt(rawSec, 0, 3600, config.askTimeout)
-            : aiClampInt(config.askTimeout, 0, 3600, 300);
-        const rawAction = input ? timeoutActionOf(input) : '';
-        const timeoutAction = ASK_TIMEOUT_ACTIONS.includes(rawAction)
-            ? rawAction
-            : (ASK_TIMEOUT_ACTIONS.includes(config.askTimeoutAction) ? config.askTimeoutAction : 'recommended');
-        return {timeoutSec, timeoutAction, custom: hasOwnSec || !!rawAction};
-    }
-
-    function timeoutActionOf(input) {
-        const value = String((input && (input.timeoutAction || input.timeout_action)) || '').trim();
-        return value;
-    }
-
-    async function runAskQuestion(input, ctx) {
-        if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('ask_user 缺少会话上下文');
-        const questions = parseAskQuestions(input);
-        if (!questions.length) throw new Error('ask_user 至少需要一个有效问题');
-        const {timeoutSec, timeoutAction, custom} = resolveAskTimeout(input);
-        const useTimer = timeoutSec > 0 && timeoutAction !== 'wait';
-        const ask = {
-            questions,
-            answers: questions.map((question) => ({id: question.id, selected: [], custom: ''})),
-            state: 'pending',
-            answer: '',
-            source: '',
-            deadline: useTimer ? Date.now() + timeoutSec * 1000 : 0,
-            answeredAt: 0,
-            timeoutSec,
-            timeoutAction,
-            timeoutCustom: custom,
-            // wait 时不启动计时器：记住被忽略的秒数（数据层保留，面板不展示）
-            ignoredSec: useTimer ? 0 : timeoutSec,
-            paused: false,
-            remainingMs: 0,
-        };
-        const toolMessage = ctx.toolMessage;
-        toolMessage.ask = ask;
-        toolMessage.status = 'pending';
-        toolMessage.content = '等待用户回答…';
-        persistSessions();
-        return new Promise((resolve) => {
-            const key = toolMessage.toolCallId || aiNowId('ask-');
-            const entry = {key, session: ctx.session, toolMessage, ask, resolve, stream: ctx.stream, timer: 0, ticker: 0};
-            pendingRequests.registerAsk(key, entry);
-            setupAskTimer(entry);
-            if (isOpen() && currentSession() === ctx.session) renderMessages(true);
-            else refreshToolWrap(ctx.session, toolMessage);
-            updateComposerTakeover();
-            renderSessionList();
-            notifyAskRequested(ctx.session, toolMessage);
         });
     }
 
@@ -5546,7 +5337,7 @@ async function requestApproval(session, toolMessage, info) {
             subAgents: (...a) => stopSubAgentsOf(...a),
             classifierJobs: (id) => cancelClassifierJobs(id),
             approvals: (r, id) => cancelPendingApprovals(r, id),
-            asks: (r, id) => cancelPendingAsks(r, id),
+            asks: (r, id) => askFacade.cancelSession(r, id),
             envCreations: (r, id) => cancelPendingEnvCreations(r, id),
             takeover: systemTakeoverHost,
             inbox: () => inboxWaiters,
@@ -8463,11 +8254,16 @@ async function requestApproval(session, toolMessage, info) {
         return systemTakeoverHost.pick(session.id);
     }
 
+    // 提问的在途请求归窗口服务；这里只保留旧的查询口径——无参取当前会话、显式 id 按
+    // **存活会话对象**匹配（同 id 的 stub 与已水合对象不是同一个宿主），同一会话取第一条。
     function currentPendingAskEntry(sessionId) {
         const session = pendingSessionOf(sessionId);
         if (!session) return null;
-        for (const entry of pendingRequests.askValues()) {
-            if (entry.session === session && entry.ask && entry.ask.state === 'pending') return entry;
+        for (const record of askFacade.records()) {
+            const subject = record.subject || {};
+            if (subject.session === session && record.ask && record.ask.state === 'pending') {
+                return askFacade.viewOf(record);
+            }
         }
         return null;
     }
@@ -8546,10 +8342,16 @@ async function requestApproval(session, toolMessage, info) {
         lastAssistantIndex,
         scrollToBottom,
         setScope,
-        skipAsk,
-        submitAskAnswers,
+        // 提问的三个写口已归窗口服务（B21），宿主只交薄转发；卡片调用形态不变。
+        // submit 返回 false 只可能来自「一题都没答」（已结算的请求卡片不会再调它）。
+        skipAsk: (entry) => askFacade.skip(entry),
+        submitAskAnswers: (entry, answers) => {
+            if (!askFacade.submit(entry, answers)) flash('请至少回答一个问题', true);
+        },
         askCountdownText,
-        toggleAskPause,
+        toggleAskPause: (entry) => askFacade.togglePause(entry),
+        // 未提交草稿归服务（主面板与支线共享同一份），卡片只读活引用。
+        draftOf: (entry) => askFacade.draftOf(entry),
         streamOf,
         positionOverlays,
         pendingApprovals: {set: (key, entry) => pendingRegistry.register(key, entry), get: (key) => pendingRegistry.get(key)},
@@ -8753,7 +8555,7 @@ async function requestApproval(session, toolMessage, info) {
         captureComposerMessage,
         handleSlashText,
         stopGeneration,
-        currentPendingAskEntry,
+        hasPendingAsk: (id) => askFacade.hasPending(id),
         getAttachments: () => composerMod.getAttachments(),
         getDismissedPlanApproval: () => dismissedPlanApproval,
         setDismissedPlanApproval: (value) => { dismissedPlanApproval = value; },
@@ -9144,7 +8946,7 @@ async function requestApproval(session, toolMessage, info) {
             approveCommandForRun: (...args) => approveCommandForRun(...args),
             requestActionApproval: (...args) => requestActionApproval(...args),
             requestEnvCreation: (...args) => requestEnvCreation(...args),
-            runAskQuestion: (...args) => runAskQuestion(...args),
+            runAskQuestion: (...args) => askFacade.ask(...args),
         },
         actions: {
             runHostAppAction: (...args) => runHostAppAction(...args),

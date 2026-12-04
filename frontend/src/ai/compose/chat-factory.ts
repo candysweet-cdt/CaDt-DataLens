@@ -57,10 +57,10 @@ export type ChatPorts = {
     isOpen: () => boolean;
     /** 浮层定位（面板内自管，不进 overlay-stack）。 */
     positionOverlays: (...args: any[]) => void;
-    /** 审批/提问/环境变量的待处理表（宿主持有，工厂只读或用端口写）。 */
+    /** 审批/提问/环境变量的待处理状态（审批与环境变量给表，提问只问存在性）。 */
     pending: {
         approvals: () => Map<string, any>;
-        asks: () => Map<any, any>;
+        hasAsk: (sessionId: string) => boolean;
         envCreations: () => Map<any, any>;
     };
     /** 文件与后端能力。 */
@@ -349,7 +349,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
 
     const streamTicker = createAIStreamTicker({
         pendingApprovals: ports.pending.approvals,
-        pendingAsks: ports.pending.asks,
+        hasAsk: ports.pending.hasAsk,
         pendingEnvCreations: ports.pending.envCreations,
         sessionById: ports.sessionById,
         currentSession: ports.currentSession,

@@ -9,6 +9,7 @@
 //
 // host 用 any：它装的是 main.js 的顶层状态与函数，那些本身还没有类型。
 // 收紧顺序是先给 host 定义接口，再逐个消 any——但那要在所有域边界清晰之后。
+import type {AIUserQuestionsService} from '../state/ai-user-questions-service.ts';
 
 /**
  * buildAIPanelDeps 实际读取的宿主能力清单。
@@ -103,6 +104,8 @@ export interface AIPanelHost {
     terminalUI: any;
     uiFonts: any;
     updateAiWidthWidget: any;
+    /** 窗口提问服务（state/ai-user-questions-service.ts）：B21 起是在途提问的唯一所有者。 */
+    userQuestions: AIUserQuestionsService;
     viewRootMod: any;
     wipeguardCtrl: any;
     workspaceHiddenCtl: any;
@@ -147,6 +150,9 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         // 每会话系统提示词缓存（state/ai-prompt-cache-service.ts）：状态有唯一所有者，
         // 面板只调方法。必需项——面板构造时缺它会直接抛错，不退回闭包内自建（两套状态更糟）。
         promptCacheService: host.aiPromptCacheService,
+        // 窗口提问服务（state/ai-user-questions-service.ts）：在途提问的唯一所有者。
+        // 同样是必需项——面板构造时缺它直接抛错，避免退回「宿主自己再存一张表」。
+        userQuestions: host.userQuestions,
         orchestration: host.ensureOrchestrationHost().adapter,
         settings: host.settings,
         // 工作区破坏防护（ai-wipeguard.ts）：写路径备份 / run_command 指纹保底 / 熔断判定

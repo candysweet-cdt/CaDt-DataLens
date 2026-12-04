@@ -30,7 +30,11 @@ const BASELINES = {
     'gen/ai-gen-model.ts': {keys: 1, render: 0, sibling: 0},
     'settings/ai-model-settings.ts': {keys: 15, render: 0, sibling: 0},
     'agent/ai-head-hud.ts': {keys: 14, render: 1, sibling: 0},
-    'chat/ai-ask-cards.ts': {keys: 7, render: 0, sibling: 0},
+    // 提问适配器（B21）：状态在 state/ai-user-questions-service.ts，这里只剩 AI 域语义——
+    // 三个视图收敛口（接管区 / 会话列表 / 倒计时）是必需的，其余是持久化 / 通知 / 停流。
+    'approval/ai-user-questions.ts': {keys: 11, render: 3, sibling: 0},
+    // 提问卡：草稿随 B21 交给窗口服务，新增 1 个 draftOf 读口（7 → 8）。
+    'chat/ai-ask-cards.ts': {keys: 8, render: 0, sibling: 0},
     'agent/ai-agent-settings.ts': {keys: 8, render: 0, sibling: 0},
     'settings/ai-cognition-page.ts': {keys: 5, render: 0, sibling: 0},
     // 会话自省（get_session_stats / compact_session / get_usage_stats）：2026-12-03 组合工厂 B4
@@ -148,7 +152,9 @@ const BASELINES = {
     'chat/ai-message-queue.ts': {keys: 28, render: 2, sibling: 0},
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
     'chat/ai-composer.ts': {keys: 35, render: 0, sibling: 0},
-    'chat/ai-takeover.ts': {keys: 30, render: 4, sibling: 0},
+    // 30 → 31（2026-12-04 B21）：补声明 draftOf——提问草稿已归窗口提问服务，接管模块要把它
+    // 转给提问卡。此前这类键靠 `ctx as any` 蒙混，补声明是收口不是新增依赖。
+    'chat/ai-takeover.ts': {keys: 31, render: 4, sibling: 0},
     'settings/ai-schedule.ts': {keys: 36, render: 0, sibling: 0},
     'settings/ai-settings-dialog.ts': {keys: 74, render: 4, sibling: 2},
     'session/ai-session-list.ts': {keys: 51, render: 3, sibling: 1},

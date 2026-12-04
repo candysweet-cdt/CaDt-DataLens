@@ -37,6 +37,11 @@ export {createAIPendingRequests} from './pending-requests.ts';
 export type {AIPendingRequests, PendingRequestEntry} from './pending-requests.ts';
 export type {AIPendingApprovalEntry, AIPendingRegistry, AIPendingRegistryDeps} from './pending-registry.ts';
 
+// 普通会话提问适配器（B21）：状态在 state/ai-user-questions-service.ts，本模块只留
+// 解析 / 结果文案 / 持久化 / 通知 / 停流这些 AI 域语义。
+export {createAIUserQuestions} from './ai-user-questions.ts';
+export type {AIUserQuestions, AIUserQuestionsDeps, AIAskEntryView} from './ai-user-questions.ts';
+
 // 命令审批判定链（run_command / terminal 的执行前闸门，安全路径）。
 export {createAICommandGate} from './command-run-gate.ts';
 export type {AICommandGate, AICommandGateDeps} from './command-run-gate.ts';

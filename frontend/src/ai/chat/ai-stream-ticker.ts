@@ -20,7 +20,8 @@ type PendingEntry = {session?: {id?: string} | null};
 type TickerElements = {messages?: HTMLElement | null} & Record<string, unknown>;
 type AIStreamTickerDeps = {
     pendingApprovals: () => Map<string, PendingEntry>;
-    pendingAsks: () => Map<string, PendingEntry>;
+    /** 该会话是否还在等用户回答（提问在途请求归窗口服务，只问存在性，不交整张表）。 */
+    hasAsk: (sessionId: string) => boolean;
     pendingEnvCreations: () => Map<string, PendingEntry>;
     sessionById: (id: string) => NamedSession | null | undefined;
     currentSession: () => NamedSession | null;
@@ -50,7 +51,7 @@ export function createAIStreamTicker(deps: AIStreamTickerDeps) {
             return false;
         };
         if (pendingHere(deps.pendingApprovals())) return 'approval';
-        if (pendingHere(deps.pendingAsks())) return 'ask';
+        if (deps.hasAsk(sessionId)) return 'ask';
         if (pendingHere(deps.pendingEnvCreations())) return 'env';
         if (live.toolCalls && live.toolCalls.size > 0) return 'tool';
         const session = deps.sessionById(sessionId);

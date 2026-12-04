@@ -168,8 +168,9 @@ test('takeQueuedItem：计划审批卡「正显示」才拦队列，收起后与
     // 2026-11-22 实测：pending 计划曾把队列冲刷永远钉住（plan 模式抢占消息停在排队框）
     const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any) {');
     assert.match(guard, /getDismissedPlanApproval\(\) !== planApprovalKey\(session, pendingPlan\)/);
-    // 待回答（ask 卡）仍然无条件拦：它必须被回答或取消，没有「收起」语义
-    assert.match(guard, /currentPendingAskEntry\(sessionId\)/);
+    // 待回答（ask 卡）仍然无条件拦：它必须被回答或取消，没有「收起」语义。
+    // B21 起提问归窗口服务，队列只要存在性判断（不再交付整条记录）。
+    assert.match(guard, /hasPendingAsk\(sessionId\)/);
 });
 
 test('队列行提供点击抢占（⚡ 图标，仅当前轮活着时显示）', () => {

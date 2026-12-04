@@ -131,6 +131,8 @@ export type AITakeoverDeps = {
     currentSession: (...args: any[]) => any;
     currentSystemTakeoverEntry: (...args: any[]) => any;
     decideApproval: (...args: any[]) => any;
+    /** 未提交草稿（B21 起归窗口提问服务，提问卡经它读活引用）。 */
+    draftOf: (...args: any[]) => any;
     el: any;
     flash: (...args: any[]) => any;
     getApprovalTakeoverCollapsed: (...args: any[]) => any;
@@ -223,10 +225,6 @@ export function createAITakeover(ctx: AITakeoverDeps) {
     const askTakeoverKey: typeof askCards.askTakeoverKey = (...args) => askCards.askTakeoverKey(...args);
     const renderEnvAskTakeover: typeof askCards.renderEnvAskTakeover = (...args) => askCards.renderEnvAskTakeover(...args);
     const renderAskTakeover: typeof askCards.renderAskTakeover = (...args) => askCards.renderAskTakeover(...args);
-    // 提问草稿表在 ask-cards 自持（2026-12-03 收编）：宿主结算时要读已答、清草稿，
-    // 走这两个方法而不是拿 Map。
-    const askDraftAnswersOf: typeof askCards.draftAnswersOf = (...args) => askCards.draftAnswersOf(...args);
-    const dropAskDraft: typeof askCards.dropDraft = (...args) => askCards.dropDraft(...args);
 
     function renderApprovalTakeover(entry: any) {
         if (entry && entry.approval && entry.approval.kind === 'orchestration') {
@@ -1172,8 +1170,5 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         renderAskTakeover,
         renderPlanTakeover,
         updateComposerTakeover,
-        // 提问草稿（ask-cards 自持）的两个口：结算时取已答 / 清草稿
-        askDraftAnswersOf,
-        dropAskDraft,
     };
 }

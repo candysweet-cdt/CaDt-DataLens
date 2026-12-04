@@ -77,9 +77,10 @@ test('接线：ai-panel.js 只从新模块取文案逻辑，不在本地重复�
 test('状态机：approval 拆成 approval/ask/env 三个独立分支，不再合并判定', () => {
     // AP-17f：阶段判定已下沉 chat/ai-stream-ticker.ts，断言照旧、只换读取文件
     const src = readFileSync(new URL('../../../src/ai/chat/ai-stream-ticker.ts', import.meta.url), 'utf8');
-    // 三个 pending Map 各自独立判定，不合并成 || 链
+    // 三个待办各自独立判定，不合并成 || 链。提问（B21）只问存在性：在途请求归窗口服务，
+    // 状态条不需要整张表。
     assert.match(src, /pendingHere\(deps\.pendingApprovals\(\)\)\) return 'approval'/);
-    assert.match(src, /pendingHere\(deps\.pendingAsks\(\)\)\) return 'ask'/);
+    assert.match(src, /deps\.hasAsk\(sessionId\)\) return 'ask'/);
     assert.match(src, /pendingHere\(deps\.pendingEnvCreations\(\)\)\) return 'env'/);
     // 旧的合并判定不应再出现
     assert.doesNotMatch(src, /pendingHere\([^)]*Approvals[^)]*\) \|\| pendingHere/);

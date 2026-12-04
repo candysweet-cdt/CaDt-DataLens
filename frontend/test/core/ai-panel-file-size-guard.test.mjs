@@ -369,7 +369,12 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 //      标识符、事故的具体表现、handleEvent 的认领链与 executeToolInner 五段插桩顺序一字未动。
 //      逐块做关键词守恒自检（标识符 / 数字 / 反引号 / 引号内容），实质信息 0 处丢失。
 // 62 个分节标题与 `浮窗是独立进程` 那行（ai-config-reload-race 的切片锚点）逐字未动。
-const PANEL_BASELINE_LINES = 10059;
+// 10,059 → 9,861（2026-12-04 B21：提问状态机整体搬进 state/ai-user-questions-service.ts）——
+// 删掉 settleAsk / handleAskTimeout / setupAskTimer / toggleAskPause / submitAskAnswers / skipAsk /
+// cancelPendingAsks / runAskQuestion 及其超时设置解析，净减 198 行；同时减少 2 条宿主依赖
+// （chatDomain 的 pending.asks 整张表、排队模块的整条记录交付）与 1 张宿主待办表。
+// 真搬代码，不是注释瘦身：行数下降与业务依赖减少在同一批发生。
+const PANEL_BASELINE_LINES = 9861;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

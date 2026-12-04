@@ -29,8 +29,6 @@ const BASELINE = new Map([
         '后台任务索引：宿主持有的只读查找表，模块不通过它写状态'],
     ['ai/chat/ai-stream-ticker.ts|AIStreamTickerDeps|pendingApprovals',
         '审批待办表：面板持有，ticker 只读它判断是否有挂起项（键分区，非所有权转移）'],
-    ['ai/chat/ai-stream-ticker.ts|AIStreamTickerDeps|pendingAsks',
-        '同上：提问待办表'],
     ['ai/chat/ai-stream-ticker.ts|AIStreamTickerDeps|pendingEnvCreations',
         '同上：环境变量创建待办表'],
     ['editor/editor-groups.ts|EditorGroupsDeps|plainTextExtensions',

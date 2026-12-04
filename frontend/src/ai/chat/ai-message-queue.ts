@@ -301,7 +301,8 @@ export type AIMessageQueueDeps = {
     ui: AIUiPort;
     captureComposerMessage: (...args: any[]) => any;
     compactOf: (...args: any[]) => any;
-    currentPendingAskEntry: (...args: any[]) => any;
+    /** 该会话是否有未结算的提问（存在性判断：队列只需要知道输入区是否被接管）。 */
+    hasPendingAsk: (sessionId: string) => boolean;
     currentQueueItems: (...args: any[]) => any;
     currentSession: (...args: any[]) => any;
     describeTurnFailure: (...args: any[]) => any;
@@ -364,7 +365,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     const captureComposerMessage = ctx.captureComposerMessage;
     const handleSlashText = ctx.handleSlashText;
     const stopGeneration = ctx.stopGeneration;
-    const currentPendingAskEntry = ctx.currentPendingAskEntry;
+    const hasPendingAsk = ctx.hasPendingAsk;
     const getAttachments = ctx.getAttachments;
     const getDismissedPlanApproval = ctx.getDismissedPlanApproval;
     const setDismissedPlanApproval = ctx.setDismissedPlanApproval;
@@ -868,7 +869,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         // 「投递到没点开过的会话」正是靠这条路径工作的。
         if (!canStartTurn(session, {busy: false}).ok) return null;
         // 待回答：输入区被接管卡占着，队列不动（与手动发送同一口径）
-        if (typeof currentPendingAskEntry === 'function' && currentPendingAskEntry(sessionId)) return null;
+        if (typeof hasPendingAsk === 'function' && hasPendingAsk(sessionId)) return null;
         // 计划待批准只在审批卡「正显示」时拦队列：被「继续规划」或抢占收起后输入区已空闲、
         // 手动发送可行，冲刷同一口径放行——否则 pending 计划会把队列永远钉住（2026-11-22
         // plan 模式抢占实测：抢占消息变成排队后发不出去）。

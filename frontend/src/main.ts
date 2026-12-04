@@ -10,6 +10,7 @@ import {SettingsService} from './state/settings-service.ts';
 import {NotifyService} from './state/notify-service.ts';
 import {UiShellService} from './state/ui-shell-service.ts';
 import {AIPromptCacheService} from './state/ai-prompt-cache-service.ts';
+import {AIUserQuestionsService} from './state/ai-user-questions-service.ts';
 import {createMenuItems} from './shell/titlebar/menu-items.ts';
 import {createAppMiscActions} from './shell/actions/app-action-misc.ts';
 import {createAppPluginAgentActions} from './shell/actions/app-action-plugin-agent.ts';
@@ -541,6 +542,7 @@ async function refreshLogPath() {
 type AppServiceMap = {
     doc: DocService;
     workspace: WorkspaceService;
+    'ai-user-questions': AIUserQuestionsService;
 };
 const services = new Container<AppServiceMap>();
 services.register({id: 'doc', create: () => new DocService()});
@@ -557,6 +559,14 @@ const structureCache = new Map();
 const STRUCTURE_CACHE_LIMIT = 12;
 services.register({id: 'workspace', create: () => new WorkspaceService()});
 const wsSvc = services.get('workspace');
+// 窗口级提问服务（2026-12-04，B21）：AI 向用户提问的在途请求 / resolve / 计时器 / 暂停剩余 /
+// 未提交草稿 / 终态归它所有（state/ai-user-questions-service.ts）。懒创建，面板构造时经
+// buildAIPanelDeps 注入**同一实例**；容器销毁时 dispose 会把未结算请求按「窗口已关闭」归还。
+services.register({
+    id: 'ai-user-questions',
+    create: () => new AIUserQuestionsService(),
+    dispose: (instance) => instance.dispose(),
+});
 
 // 文件树实例归 WorkspaceService 所有（bindExplorer 是唯一写入口），组合根不再留第二份 let。
 // 具体工厂类型只有组合根知道，向下转型只在这一处发生；其余入口一律经 currentExplorer()
@@ -2072,6 +2082,8 @@ function initAIPanel() {
         get updateAiWidthWidget() { return updateAiWidthWidget; },
         get openTargets() { return openTargets; },
         get aiPromptCacheService() { return aiPromptCacheSvc; },
+        // 窗口提问服务（B21）：get 在组合根这一处发生，域模块只收实例（R6）。
+        get userQuestions() { return services.get('ai-user-questions'); },
         get getPluginCommandClassifiers() { return getPluginCommandClassifiers; },
         get getPluginLoadErrors() { return getPluginLoadErrors; },
         get renderMermaidBlocks() { return renderMermaidBlocks; },

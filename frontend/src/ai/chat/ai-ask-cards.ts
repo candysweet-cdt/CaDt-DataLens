@@ -21,6 +21,8 @@ export type AIAskCardsDeps = {
     AI_CHEVRON_SVG: any;
     askCountdownText: (...args: any[]) => any;
     decideEnvCreation: (...args: any[]) => any;
+    /** 未提交草稿（活引用，归窗口提问服务；主面板与支线共享同一份）。 */
+    draftOf: (entry: any) => any[];
     el: any;
     skipAsk: (...args: any[]) => any;
     submitAskAnswers: (...args: any[]) => any;
@@ -30,11 +32,15 @@ export type AIAskCardsDeps = {
 export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
     const el = ctx.el;
     const decideEnvCreation = ctx.decideEnvCreation;
-    // 提问草稿（序号 / 收起态 / 焦点 / 已选答案）由本模块自持：
-    // 2026-12-03 从宿主搬进来（deps-container-guard 的「待收编」清单）。宿主仍需要一个
-    // 「结算时取已答、清草稿」的口，所以对外暴露 draftAnswersOf / dropDraft 两个方法，
-    // 而不是把 Map 传进传出的——表只属于提问卡，别的域要读就走方法。
-    const askDrafts = new Map();
+    // 导航态（题号 / 收起态 / 键盘焦点）归卡片；**答案草稿归窗口提问服务**
+    // （2026-12-04 B21：状态的唯一所有者在 state/ai-user-questions-service.ts）。
+    // 卡片每次渲染现取草稿活引用，输入直接写它——两个视图（主面板 / 支线）因此天然一致。
+    const askNav = new Map();
+    // 缺失时显式失败：静默退回空草稿会让「填了答案却提交不上去」变成一个无迹可查的软故障。
+    const draftOf = ctx.draftOf;
+    if (typeof draftOf !== 'function') {
+        throw new Error('提问卡缺少 draftOf：草稿归窗口提问服务，经 takeover ctx 注入');
+    }
     const askCountdownText = ctx.askCountdownText;
     const toggleAskPause = ctx.toggleAskPause;
     const skipAsk = ctx.skipAsk;
@@ -71,43 +77,29 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
 
     function askDraftFor(entry: any) {
         const key = askTakeoverKey(entry);
-        let draft = askDrafts.get(key);
-        if (draft) return draft;
-        draft = {
-            idx: 0,
-            // 收起态：整卡折成单行细条（保留倒计时、不放决策按钮），方便先看上方消息；
-            // 草稿与题目进度不丢，点击细条恢复
-            collapsed: false,
-            // 键盘焦点落在第几个导航项（选项 + 可选「自己输入」框）；整卡重建后据此回焦，保证连续按键不中断。
-            focusOi: 0,
-            // 推荐项只显示「推荐」角标不预选：预选会和「点选自动下一题」冲突（点推荐=取消选中）。
-            answers: entry.ask.questions.map(() => ({selected: [], custom: ''})),
-        };
-        askDrafts.set(key, draft);
-        return draft;
-    }
-
-    /** 结算时取回草稿里「用户实际已作答」的题（超时保留草稿的唯一入口）。 */
-    function draftAnswersOf(entry: any) {
-        const key = askTakeoverKey(entry);
-        const draft = askDrafts.get(key);
-        const draftAnswers = draft && Array.isArray(draft.answers) ? draft.answers : [];
-        return entry.ask.questions.map((question: any, qi: number) => {
-            const picked = draftAnswers[qi];
-            const hasDraft = picked && ((Array.isArray(picked.selected) && picked.selected.length)
-                || (picked.custom && String(picked.custom).trim()));
-            if (!hasDraft) return null;
-            return {
-                id: question.id,
-                selected: Array.isArray(picked.selected) ? [...picked.selected] : [],
-                custom: picked.custom || '',
+        let nav = askNav.get(key);
+        if (!nav) {
+            nav = {
+                idx: 0,
+                // 收起态：整卡折成单行细条（保留倒计时、不放决策按钮），方便先看上方消息；
+                // 草稿与题目进度不丢，点击细条恢复
+                collapsed: false,
+                // 键盘焦点落在第几个导航项（选项 + 可选「自己输入」框）；整卡重建后据此回焦，保证连续按键不中断。
+                focusOi: 0,
             };
-        });
+            askNav.set(key, nav);
+        }
+        // 每次渲染现取草稿活引用：请求结算后服务已释放草稿，这里补一份空答案防渲染崩。
+        const answers = draftOf(entry);
+        nav.answers = Array.isArray(answers) && answers.length
+            ? answers
+            : (entry.ask && Array.isArray(entry.ask.questions) ? entry.ask.questions : []).map((question: any) => ({id: question.id, selected: [], custom: ''}));
+        return nav;
     }
 
-    /** 结算 / 取消 / 跳过时丢弃草稿（避免同一 toolCallId 复用旧进度）。 */
-    function dropDraft(key: string) {
-        askDrafts.delete(key);
+    /** 终态时释放卡片自己的导航记录（草稿由服务释放）。 */
+    function dropNav(key: string) {
+        askNav.delete(key);
     }
 
 // ===== env 询问接管 =====
@@ -177,6 +169,11 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
 // ===== 询问接管渲染 =====
     function renderAskTakeover(entry: any) {
         const ask = entry.ask;
+        // 已结算 / 非在途：释放导航记录并放弃渲染（服务已把草稿清空，画出来只会是空卡）。
+        if (!ask || ask.state !== 'pending') {
+            dropNav(askTakeoverKey(entry));
+            return;
+        }
         const draft = askDraftFor(entry);
         const key = askTakeoverKey(entry);
         const multi = ask.questions.length > 1;
@@ -481,5 +478,5 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         el.takeover.appendChild(bar);
     }
 
-    return {askTakeoverKey, renderEnvAskTakeover, renderAskTakeover, draftAnswersOf, dropDraft};
+    return {askTakeoverKey, renderEnvAskTakeover, renderAskTakeover};
 }

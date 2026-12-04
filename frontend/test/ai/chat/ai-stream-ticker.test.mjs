@@ -29,7 +29,7 @@ function setup(over = {}) {
     const phases = [];
     const deps = {
         pendingApprovals: () => over.approvals || new Map(),
-        pendingAsks: () => over.asks || new Map(),
+        hasAsk: (sessionId) => (over.askSessions || []).includes(sessionId),
         pendingEnvCreations: () => over.envs || new Map(),
         sessionById: (id) => (over.sessions || {})[id] || null,
         currentSession: () => over.current || null,
@@ -53,14 +53,14 @@ const live = (extra = {}) => ({toolCalls: null, assistant: null, ...extra});
 test('streamPhaseOf：待办表优先于工具/回复，且有明确优先级', () => {
     const {mod, restore} = setup({
         approvals: new Map([['a', {session: {id: 's1'}}]]),
-        asks: new Map([['q', {session: {id: 's1'}}]]),
+        askSessions: ['s1'],
         envs: new Map([['e', {session: {id: 's1'}}]]),
     });
     try {
         // 三张表都有 → 审批最优先
         assert.equal(mod.streamPhaseOf('s1', live({toolCalls: {size: 1}, assistant: {content: 'x'}})), 'approval');
     } finally { restore(); }
-    const ask = setup({asks: new Map([['q', {session: {id: 's1'}}]]), envs: new Map([['e', {session: {id: 's1'}}]])});
+    const ask = setup({askSessions: ['s1'], envs: new Map([['e', {session: {id: 's1'}}]])});
     try {
         assert.equal(ask.mod.streamPhaseOf('s1', live()), 'ask');
     } finally { ask.restore(); }

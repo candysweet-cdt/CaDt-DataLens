@@ -172,3 +172,29 @@ test('消费点走服务的窄能力（防绕回实例字段）', () => {
     assert.ok(!/explorer && explorer\.setFilter/.test(main),
         '过滤框不得再判实例并直调 setFilter：应走 wsSvc.applyTreeFilter');
 });
+
+// ── B21：窗口提问服务（在途提问的唯一所有者）──────────────────────────────────
+//
+// 这条钉的是「注册 + 注入 + 必需项」三处，与 DocService 那类占位默认值同源故障：
+// 服务注册了但没注入面板 → 面板构造时抛错（显式失败，好过静默退回宿主再存一张表）；
+// 反过来面板自己 new 一份 → 两张表各持一半写点，比没有服务更难查。
+
+test('main.ts 装配：提问服务注册进容器，且经 ai-panel-deps 注入面板', () => {
+    const main = readSrc('main.ts');
+    assert.match(main, /services\.register\(\{\s*id: 'ai-user-questions',\s*create: \(\) => new AIUserQuestionsService\(\)/,
+        'main.ts 没有注册 ai-user-questions：面板拿不到服务会直接抛错');
+    assert.match(main, /get userQuestions\(\) \{ return services\.get\('ai-user-questions'\); \}/,
+        'main.ts 没有把提问服务交给 buildAIPanelDeps（容器 get 只许出现在组合根）');
+    const deps = readSrc('shell/ai-panel-deps.ts');
+    assert.match(deps, /userQuestions: host\.userQuestions/,
+        'ai-panel-deps 没有透传 userQuestions：面板的 opts.userQuestions 会是 undefined');
+});
+
+test('面板把提问服务当必需项：缺注入直接抛错，不退回闭包内自建', () => {
+    const panel = readSrc('ai/ai-panel.js');
+    assert.match(panel, /const askService = opts\.userQuestions;/);
+    assert.match(panel, /if \(!askService\) throw new Error\('提问服务未注入/,
+        '缺注入时静默降级 = 第二份在途请求表，必须显式失败');
+    assert.ok(!/createAIUserQuestions\(\{\s*service: opts/.test(panel),
+        '服务实例不能由面板自建（R6：new *Service 只许在组合根）');
+});
