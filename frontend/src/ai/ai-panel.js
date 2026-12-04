@@ -51,6 +51,7 @@ import {compactRun} from './session/ai-compact-run.ts';
 import {isSessionReloading, forEachSessionReloading, startingTurnSessions, compactPreparationAborts, nextSwitchSeq} from './session/ai-session-inflight.ts';
 import {createAISessionReload, createAISessionWatch} from './session/ai-session-reload.ts';
 import {createAISessionHydration} from './session/ai-session-hydration-controller.ts';
+import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-model-actions.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
@@ -1561,7 +1562,7 @@ export function createAIPanel(options) {
         stashWorkspaceDraft(session);
         sessionRegistry.remove(session);
         commandApprovalRules.delete(session.id);
-        pendingModelSwitches.delete(session.id);
+        modelNotes.discard(session.id);
         promptSvc.forget(session.id);
         clearQueueForSession(session.id);
         noticesMod.dropSession(session.id);
@@ -5963,184 +5964,60 @@ async function requestApproval(session, toolMessage, info) {
         if (value) void submitText(value);
     }
 
-    // 思考等级推导统一走数据层 reasoningLevelInfo（单一来源：档位表 / 中文标签 / 徽标 tone）
-    function effortLabel(account, entry) {
-        if (!account) return '';
-        return reasoningLevelInfo(account, entry).label;
-    }
-
     // 折叠箭头（ctx 共享给 action-approval-card / ask-cards / patch-card / takeover 兄弟模块）
     const AI_CHEVRON_SVG = iconSvg('chevron-down');
 
-    // 单行模型 chip：图标 + 模型名 + 推理等级 + 展开箭头（不显示「模型 / 推理等级」文字标签）
+    // ---------- 模型选择与留痕（B29）----------
+    // 动作与 chip 渲染在 settings/ai-model-actions.ts，pending 留痕表归它的 notes 工厂；
+    // 面板不再自己 add/delete 那张表。五个包装仍是 hoisted 声明——settingsDomain 与
+    // session-list 的端口在更早的字面量里按名取值。
+    const modelNotes = createAIModelSwitchNotes({
+        current: () => currentSession(),
+        appendNote: (session, note) => appendModelSwitchNote(session, note),
+    });
+    const modelActions = createAIModelActions({
+        el,
+        config: () => config,
+        session: {current: () => currentSession(), persist: () => persistSessions(), isOpen: () => isOpen()},
+        // 两个窄写口：只碰窗口默认与「账号记住的条目」，整份 config 不进模块。
+        applyWindowModel: (profileId, modelId) => { config.activeProfileId = profileId; config.activeModelId = modelId; },
+        rememberModel: (accountId, entryId) => {
+            const account = (config.profiles || []).find((item) => item.id === accountId);
+            if (account) account.lastModelId = entryId;
+        },
+        saveConfig: () => cfgWriter.save(),
+        notes: modelNotes,
+        clampThinkingBudget: (profile, entry, field) => clampThinkingBudget(profile, entry, field),
+        maybeAutoCompact: (session) => maybeAutoCompact(session),
+        ui: {
+            profileSelect: () => renderProfileSelect(),
+            settingsPane: () => refreshSettingsPane(),
+            composer: () => updateComposerState(),
+            modelList: () => renderModelList(),
+            messages: (keepScroll) => renderMessages(keepScroll),
+            stats: () => renderStats(),
+            ctxBanner: () => updateCtxBanner(),
+            closePicker: () => closeModelPicker(),
+            flash: (message, isError) => flash(message, isError),
+        },
+    });
     function renderModelChip() {
-        if (!el.modelChip) return;
-        // chip 是「这个会话」的模型，不是窗口默认
-        const profile = profileOf(currentSession());
-        if (!profile) {
-            el.modelChip.textContent = '选择模型';
-            return;
-        }
-        const entry = entryOf(currentSession());
-        const model = (entry && entry.model) || profile.name || '未命名模型';
-        const effort = effortLabel(profile, entry);
-        // 本次会话上下文上限生效中（低于模型窗口）时在等级旁挂一枚档位徽标
-        const session = currentSession();
-        const baseWindow = (entry && entry.contextWindow) || 128000;
-        const capActive = session && session.ctxLimit > 0 && session.ctxLimit < baseWindow ? session.ctxLimit : 0;
-        el.modelChip.innerHTML = '';
-        const icon = document.createElement('span');
-        icon.className = 'ai-model-ico';
-        icon.innerHTML = iconSvg('sparkles', 12);
-        const name = document.createElement('b');
-        name.className = 'ai-model-name';
-        name.textContent = model;
-        const level = document.createElement('span');
-        level.className = 'ai-model-effort';
-        level.textContent = effort;
-        const chev = document.createElement('span');
-        chev.className = 'ai-chip-chev';
-        chev.innerHTML = AI_CHEVRON_SVG;
-        el.modelChip.append(icon, name, level);
-        if (capActive) {
-            const cap = document.createElement('span');
-            cap.className = 'ai-model-cap';
-            cap.textContent = formatTokenAmount(capActive);
-            el.modelChip.append(cap);
-        }
-        el.modelChip.append(chev);
-        // 窄档只显示单图标（容器查询隐藏 name/effort/cap）——把模型名放进 tooltip / aria-label， 否则图标形态下当前模型不可发现
-        const tipText = '模型：' + model + (effort ? ' · ' + effort : '');
-        el.modelChip.dataset.tip = tipText;
-        el.modelChip.setAttribute('aria-label', tipText);
+        return modelActions.renderModelChip();
     }
-
-    // 对话内切换模型 / 账号的留痕：切换只在下一条消息发出时生效， 分隔记录也在那一刻落到对话里（不进入模型上下文，重放后仍在）。
-    const pendingModelSwitches = new Map();
-
-    function modelSwitchLabel(profile, entry) {
-        return (entry && entry.model) || (profile && profile.name) || '';
-    }
-
-
-    function recordModelSwitch(fromProfile, fromEntry, toProfile, toEntry) {
-        const session = currentSession();
-        if (!session || session.archivedAt || session._loadError || !session.messages.length) return;
-        const from = modelSwitchLabel(fromProfile, fromEntry);
-        const to = modelSwitchLabel(toProfile, toEntry);
-        if (!from || !to || from === to) return;
-        // 连续多次切换合并成「起点 → 最终选择」；切回起点则不留记录。
-        const pending = pendingModelSwitches.get(session.id);
-        const note = {
-            from: pending ? pending.from : from,
-            to,
-            account: (toProfile && toProfile.name) || '',
-            effort: toProfile ? effortLabel(toProfile, toEntry) : '',
-        };
-        if (note.from === note.to) pendingModelSwitches.delete(session.id);
-        else pendingModelSwitches.set(session.id, note);
-    }
-
-    // 发送下一条消息时把挂起的切换记录落进对话（在本条用户消息之前）。
-    function flushModelSwitchNote(session) {
-        if (!session) return false;
-        const note = pendingModelSwitches.get(session.id);
-        if (!note) return false;
-        pendingModelSwitches.delete(session.id);
-        appendModelSwitchNote(session, note);
-        return true;
-    }
-
-    // 切换账号：恢复该账号记住的模型条目（lastModelId）
     function switchProfile(id) {
-        const profile = config.profiles.find((item) => item.id === id);
-        if (!profile) return;
-        const session = currentSession();
-        const prev = sessionModelRef(session);
-        const prevProfile = prev.profile;
-        const prevEntry = prev.entry;
-        const entry = modelEntryOf(profile, profile.lastModelId);
-        // 窗口默认（新会话继承）与当前会话的选择一起写
-        config.activeProfileId = id;
-        config.activeModelId = entry ? entry.id : '';
-        pinSessionModel(session, profile, entry);
-        cfgWriter.save();
-        if (session) persistSessions();
-        renderProfileSelect();
-        refreshSettingsPane();
-        updateComposerState();
-        renderModelChip();
-        closeModelPicker();
-        recordModelSwitch(prevProfile, prevEntry, profile, entry);
-        if (isOpen()) renderMessages(true);
+        return modelActions.switchProfile(id);
     }
-
-    // 切换当前账号下的具体模型条目（模型菜单 / 设置页）
     function switchModel(accountId, entryId) {
-        const profile = config.profiles.find((item) => item.id === accountId);
-        if (!profile) return;
-        const entry = (profile.models || []).find((item) => item.id === entryId);
-        if (!entry) return;
-        const session = currentSession();
-        const prev = sessionModelRef(session);
-        const prevProfile = prev.profile;
-        const prevEntry = prev.entry;
-        // 只改当前会话 + 记成窗口默认；其他会话各自保留自己的模型
-        config.activeProfileId = accountId;
-        config.activeModelId = entry.id;
-        profile.lastModelId = entry.id;
-        pinSessionModel(session, profile, entry);
-        cfgWriter.save();
-        if (session) persistSessions();
-        renderProfileSelect();
-        refreshSettingsPane();
-        updateComposerState();
-        renderModelChip();
-        renderModelList();
-        closeModelPicker();
-        recordModelSwitch(prevProfile, prevEntry, profile, entry);
-        if (isOpen()) renderMessages(true);
-        flash('已切换模型：' + (entry.model || profile.name || '未命名'));
+        return modelActions.switchModel(accountId, entryId);
     }
-
-    // 写入指定模型条目的思考等级（模型选择器行内档位条点档）：非 Anthropic 写 reasoningEffort；Anthropic 把档位换算成思考预算。
-    // 弹层内改档不关闭选择器，写完刷新配置、设置页与 chip；提示由调用方带模型名给出。
     function setReasoningLevelFor(profile, entry, level) {
-        if (!profile || !entry) return;
-        if (profile.provider !== 'anthropic') {
-            entry.reasoningEffort = ['low', 'medium', 'high'].includes(level) ? level : '';
-        } else if (level === 'off') {
-            entry.thinking = false;
-        } else {
-            entry.thinking = true;
-            entry.thinkingBudget = level === 'low' ? 1024 : (level === 'high' ? 16000 : 8000);
-            clampThinkingBudget(profile, entry, 'thinking');
-        }
-        cfgWriter.save();
-        refreshSettingsPane();
-        renderModelChip();
+        return modelActions.setReasoningLevelFor(profile, entry, level);
     }
-
-    // 本次会话上下文上限（模型选择器档位）：只写当前会话并随会话持久化，不动模型条目配置；
-    // 生效值 = min(上限, 模型窗口)（contextWindowOf 单点消费）。value = 0 恢复默认。
     function applyCtxLimit(value) {
-        const session = currentSession();
-        if (!session) return;
-        const entry = entryOf(session);
-        const base = (entry && entry.contextWindow) || 128000;
-        session.ctxLimit = normalizeCtxLimit(value);
-        persistSessions();
-        renderModelChip();
-        renderStats();
-        updateCtxBanner();
-        const applied = effectiveContextWindow(base, session.ctxLimit);
-        if (applied < base) {
-            flash('本次会话上下文上限：' + formatTokenAmount(applied));
-            // 调低上限当场生效：占用已过阈值就不用等下一轮，直接尝试压缩（内部有流式/连压守卫）
-            maybeAutoCompact(session);
-        } else {
-            flash('本次会话上下文上限：默认（' + formatTokenAmount(base) + '）');
-        }
+        return modelActions.applyCtxLimit(value);
+    }
+    function flushModelSwitchNote(session) {
+        return modelNotes.flush(session);
     }
 
     // ---------- 双层级模型选择器（搜索 + 按账号分组 + 推理等级） ----------
@@ -6833,7 +6710,7 @@ async function requestApproval(session, toolMessage, info) {
             }
             sessionRegistry.removeById(session.id);
             commandApprovalRules.delete(session.id);
-            pendingModelSwitches.delete(session.id);
+            modelNotes.discard(session.id);
             dropComposerDraft(session.id);
             promptSvc.forget(session.id);
             stopSubAgentsOf(session.id);
@@ -7269,7 +7146,7 @@ async function requestApproval(session, toolMessage, info) {
             const doClear = () => {
                 session.messages = [];
                 commandApprovalRules.delete(session.id);
-                pendingModelSwitches.delete(session.id);
+                modelNotes.discard(session.id);
                 session.summary = null;
                 session.archived = [];
                 // 清空会话也要抹掉压缩累计用量，否则统计行残留旧 token（审查 M1）
@@ -8612,7 +8489,7 @@ async function requestApproval(session, toolMessage, info) {
         const streaming = !!streamOf(session.id);
         return {
             title: session.title || '新会话',
-            modelLabel: ref && ref.profile ? modelSwitchLabel(ref.profile, ref.entry) : '',
+            modelLabel: ref && ref.profile ? modelNotes.label(ref.profile, ref.entry) : '',
             scopeLabel: scopeLabel(session.scope),
             state: compacting ? 'compacting' : (streaming ? 'streaming' : 'idle'),
         };

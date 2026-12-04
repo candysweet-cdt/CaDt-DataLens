@@ -49,6 +49,9 @@ const BASELINES = {
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},
     'tools/ai-desktop-control.ts': {keys: 2, render: 0, sibling: 0},
     'settings/ai-model-picker.ts': {keys: 11, render: 1, sibling: 1},
+    // B29：模型动作 + 留痕（同文件两个类型，键数合并计）。动作 10 键里 config 是只读 getter、
+    // setWindowModel / rememberModel 是两个窄写口；留痕 2 键（当前会话 + 落记录）。
+    'settings/ai-model-actions.ts': {keys: 12, render: 0, sibling: 0},
     'settings/ai-settings-io.ts': {keys: 10, render: 0, sibling: 0},
     'usage/ai-usage-ui.ts': {keys: 3, render: 0, sibling: 0},
     'chat/ai-patch-card.ts': {keys: 12, render: 2, sibling: 0},

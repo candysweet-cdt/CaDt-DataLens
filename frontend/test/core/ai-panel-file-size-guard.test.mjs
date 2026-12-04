@@ -397,7 +397,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // session/ai-session-hydration-controller.ts。session-factory 交还 evictColdSessions /
 // scheduleSessionListRefresh / startupHydrateTargets 三处实现，ports.persist 删掉
 // hydratedAccess / evictProtectedIds / refreshTimer 三个读写器（以及失去读者的 store / renderList）。
-const PANEL_BASELINE_LINES = 9318;
+// 9,318 → 9,195（2026-12-04 B29）：模型 chip 渲染、账号 / 模型切换、推理档、会话上下文上限
+// 迁进 settings/ai-model-actions.ts；对话内切换留痕的 pending 表归它的 notes 工厂，
+// 宿主的三个 delete 改调 discard。
+const PANEL_BASELINE_LINES = 9195;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')

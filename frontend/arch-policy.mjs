@@ -110,7 +110,10 @@ export const SERVICE_CONSTRUCTOR_FILE = 'main.ts';
 export const SERVICE_TARGETS = [
     {
         file: 'ai/ai-panel.js',
-        mutable: 63,
+        // 63 → 56（2026-12-04 B27–B29）：重读表改租约（−1），补水任务 / 访问表 /
+        // 两处定时器迁进 session/ai-session-hydration-controller（−4），保护集合函数随所有权走（−1），
+        // 模型切换留痕表迁进 settings/ai-model-actions.ts（−1）。
+        mutable: 56,
         decision: 'planned',
         note: '第 0 刀：拆 5 个服务（ai-config / ai-session / ai-stream / ai-tools / ai-ui），'
             + '25 个 Map/Set 容器随服务走。这是全仓最大的状态簇，也是唯一在闭包里的。'
