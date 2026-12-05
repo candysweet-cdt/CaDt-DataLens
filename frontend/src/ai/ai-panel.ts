@@ -7063,6 +7063,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             subAgentModelChoices,
             // 详情开内容区标签页；悬浮窗没有内容区 → null，调用方退回面板内覆盖层
             openAgentTab: !openAgentTab || window.__aiFloatWindow ? null : (spec: any) => openAgentTab(spec),
+            // 团队详情同样只在有内容区时开标签页（HUD 弹层「智能体团队 → 查看详情」）
+            openAgentTeamTab: !openAgentTeamTab || window.__aiFloatWindow ? null : (spec: {sessionId: string; title: string}) => openAgentTeamTab(spec),
             isFloatWindow: () => !!window.__aiFloatWindow,
         },
         tree: {

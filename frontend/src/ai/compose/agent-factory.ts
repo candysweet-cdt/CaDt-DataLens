@@ -24,10 +24,13 @@
 // （`mergeAgentRun` / `toolArgsErrorText`），与模块内既有的 import 方向一致（compose → 域模块 / 纯函数）。
 //
 // ## 两类「键名与模块类型不一致」的现状（本批只搬装配，未改任何运行时行为）
-//   · **不再传 10 个模块从未读过的键**：renderMarkdown / renderSessionList / renderChipsPopExtra / refreshToolWrap /
-//     outputReserveOf / estimateApiMessagesTokens / estimateApiMessagesContext / openAgentTeamTab（外加 notices 侧重复的
+//   · **不再传 9 个模块从未读过的键**：renderMarkdown / renderSessionList / renderChipsPopExtra / refreshToolWrap /
+//     outputReserveOf / estimateApiMessagesTokens / estimateApiMessagesContext（外加 notices 侧重复的
 //     renderMessages / renderSessionList）。实测 `grep -c 'ctx.<键>'` 全为 0——模块读的是 `ctx.ui.*` 或直接 import 纯函数，
 //     这些键是历史上重复注入的残留（类型面本来就没有它们，传了也到不了模块手里）。
+//     **openAgentTeamTab 不在此列**：子代理模块自己不读它，但 ai-subagents 把 ctx 的这个键交给 createAIHeadHud，
+//     HUD 弹层「智能体团队 → 查看详情」靠它开内容区标签页。判定「死键」只 grep 本模块的 `ctx.<键>` 会漏掉这类
+//     经本模块透传给兄弟工厂的键——曾因此把它当残留删掉，入口随之消失。
 //   · **工具 ctx 的四个键标成可选**：`AISubagentsDeps` 的 session / stream / toolMessage / agentDepth 来自
 //     `startSubAgent(ctx, input)` 一类函数的形参遮蔽，宿主从来没传过。
 import {createAIAgentNotices} from '../agent/ai-agent-notices.ts';
@@ -92,6 +95,8 @@ export type AgentPorts = {
         requestActionApproval: (session: any, toolMessage: any, info: any) => any;
         /** 子代理详情开内容区标签页（悬浮窗里为 null，调用方退回面板内覆盖层）。 */
         openAgentTab: ((spec: any) => any) | null;
+        /** 团队详情标签页入口：ai-subagents 不自己读，转交给 createAIHeadHud（悬浮窗里为 null，入口不渲染）。 */
+        openAgentTeamTab: ((spec: {sessionId: string; title: string}) => unknown) | null;
         isFloatWindow: () => boolean;
         configForProfile: (...args: any[]) => any;
         subAgentConfigFor: (...args: any[]) => any;
@@ -225,6 +230,7 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
         cognitionOn: tools.cognitionOn,
         pluginToolDefsForSubagent,
         openAgentTab: spawn.openAgentTab,
+        openAgentTeamTab: spawn.openAgentTeamTab,
         isFloatWindow: spawn.isFloatWindow,
         enhanceAnswerBody: hud.enhanceAnswerBody,
         toolMeta: hud.toolMeta,

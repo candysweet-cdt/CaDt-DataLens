@@ -226,6 +226,11 @@ const BASELINES = {
     'session/ai-session-navigation.ts': {keys: 18, render: 0, sibling: 0},
     // 群成员只读工具执行体：15 键，全是成品函数 + 后端（无状态）
     'group/ai-group-member-tools.ts': {keys: 15, render: 0, sibling: 0},
+    // 群聊视图纯渲染片段：6 键（flash / getAIConfig / openMemberTab / runtime / showSessions /
+    // notifyFailure）。这 6 个此前就在读，只是藏在 `GroupViewPartsDeps = any` 里——补真类型是收口
+    // 不是新增依赖（外提时被误写成 deps 键的 buildRichHtml / memberColorHex / memberInitial
+    // 已改回 import 纯函数，不在这 6 个里）。
+    'group/ai-group-view-parts.ts': {keys: 6, render: 0, sibling: 0},
     // 写入执行协调（闸门链 → 审批 → 落盘）：24 键，全是成品判定器 / 执行器（无状态）
     'tools/ai-write-exec.ts': {keys: 24, render: 0, sibling: 0},
     // 删除执行协调（闸门链 → 审批 → 逐条删除）：17 键（无状态）

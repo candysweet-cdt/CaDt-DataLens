@@ -63,8 +63,8 @@ export type AIHeadHudDeps = {
     /** 头部弹层当前种类（'' = 关闭，'agents' / 'terms'）。 */
     getChipsPopKind: () => string;
     getSessions: () => SessionLike[];
-    /** 团队详情标签页的打开入口（悬浮窗不提供内容区，宿主不注入）。 */
-    openAgentTeamTab?: (spec: {sessionId: string; title: string}) => unknown;
+    /** 团队详情标签页的打开入口（悬浮窗不提供内容区，宿主注入 null，「查看详情」入口不渲染）。 */
+    openAgentTeamTab?: ((spec: {sessionId: string; title: string}) => unknown) | null;
     /** 后台终端标签页入口（悬浮窗为 null，调用方提示降级）。 */
     openTermTab?: ((spec: {jobId?: string; command?: string; cwd?: string; state?: string}) => unknown) | null;
     panel: HTMLElement;

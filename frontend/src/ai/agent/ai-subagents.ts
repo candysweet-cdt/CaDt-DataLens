@@ -450,6 +450,9 @@ export type AISubagentsDeps = {
     notifyFailure: (title: string, detail: string, options?: {key?: string; kind?: string}) => void;
     /** 详情视图标签页入口（悬浮窗为 null，退回面板覆盖层）。 */
     openAgentTab?: ((spec: Record<string, any>) => unknown) | null;
+    /** 团队详情标签页入口。本模块不直接用，转交给 createAIHeadHud（HUD 弹层「查看详情」）；
+     *  悬浮窗没有内容区时宿主传 null，HUD 不渲染该入口。 */
+    openAgentTeamTab?: ((spec: {sessionId: string; title: string}) => unknown) | null;
     /** 后台终端标签页入口（悬浮窗为 null）。 */
     openTermTab?: ((spec: {jobId?: string; command?: string; cwd?: string; state?: string}) => unknown) | null;
     panel: HTMLElement;
@@ -663,9 +666,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
 
     // HUD 与会话徽标读取子代理域持有的同一份注册表；后台作业索引改经 bgJobs 的查询方法
     // （B25：HUD 不再拿 Map，读不到也写不了）。
+    // openAgentTeamTab 是给 HUD 的（本模块不读）：HUD 弹层「智能体团队 → 查看详情」靠它开标签页，
+    // 手写字面量时漏掉它不会报错，入口只是静默不渲染。
     const hudMod = createAIHeadHud({
         ui: ctx.ui, agentRegistry, bgJobEntries: bgJobs.entries, currentSession, el, flash, getChipsPopKind,
-        getSessions, openTermTab, panel, reconcileBgJobs: () => bgJobs.reconcile(), sessionById, setChipsPopKind,
+        getSessions, openAgentTeamTab: ctx.openAgentTeamTab, openTermTab, panel, reconcileBgJobs: () => bgJobs.reconcile(), sessionById, setChipsPopKind,
     }, {
         subAgents, subAgentRecords,
         unseenInboxCount,

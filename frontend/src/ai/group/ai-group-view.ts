@@ -55,11 +55,33 @@ interface GroupViewDeps {
     showSessions?: (() => void) | null;
     groupHub?: GroupHub | null;
     openGroupSettings?: ((groupId: string) => void) | null;
+    notifyFailure?: ((...args: any[]) => void) | null;
 }
 
 export function createAIGroupView(deps: GroupViewDeps) {
-    // 纯渲染片段（ai-group-view-parts.ts）：state 当参数，不读闭包
-    const parts = createGroupViewParts(deps);
+    const runtime = deps.runtime;
+    const getAIConfig = deps.getAIConfig || (() => null);
+    const renderMarkdown = typeof deps.renderMarkdown === 'function' ? deps.renderMarkdown : null;
+    const enhanceAnswerBody = typeof deps.enhanceAnswerBody === 'function' ? deps.enhanceAnswerBody : null;
+    const flash = deps.flash || ((message: any) => console.warn('[group]', message));
+    // 成员详情标签页（像子代理）：main 注入；不可用时点头像只提示
+    const openMemberTab = typeof deps.openMemberTab === 'function' ? deps.openMemberTab : null;
+    // 返回会话视图 / 群列表 / 新建群聊 / 群设置（main 注入，指向 panel bridge 与侧栏弹窗）
+    const showSessions = typeof deps.showSessions === 'function' ? deps.showSessions : null;
+    const groupHub = (deps.groupHub && typeof deps.groupHub === 'object') ? deps.groupHub : null;
+    const openGroupSettings = typeof deps.openGroupSettings === 'function' ? deps.openGroupSettings : null;
+
+    // 纯渲染片段（ai-group-view-parts.ts）：state 当参数，不读闭包。
+    // 传的是上面**已兜底**的宿主能力，不是原始 deps——parts 里 flash / getAIConfig 是无守卫直调的，
+    // 原始 deps 上这两个键都可能缺失。
+    const parts = createGroupViewParts({
+        runtime,
+        getAIConfig,
+        flash,
+        openMemberTab,
+        showSessions,
+        notifyFailure: deps.notifyFailure,
+    });
     const {
         renderDeleted,
         rebuildAvatars,
@@ -82,17 +104,6 @@ export function createAIGroupView(deps: GroupViewDeps) {
         scrollToBottom,
         renderBoard,
     } = parts;
-    const runtime = deps.runtime;
-    const getAIConfig = deps.getAIConfig || (() => null);
-    const renderMarkdown = typeof deps.renderMarkdown === 'function' ? deps.renderMarkdown : null;
-    const enhanceAnswerBody = typeof deps.enhanceAnswerBody === 'function' ? deps.enhanceAnswerBody : null;
-    const flash = deps.flash || ((message: any) => console.warn('[group]', message));
-    // 成员详情标签页（像子代理）：main 注入；不可用时点头像只提示
-    const openMemberTab = typeof deps.openMemberTab === 'function' ? deps.openMemberTab : null;
-    // 返回会话视图 / 群列表 / 新建群聊 / 群设置（main 注入，指向 panel bridge 与侧栏弹窗）
-    const showSessions = typeof deps.showSessions === 'function' ? deps.showSessions : null;
-    const groupHub = (deps.groupHub && typeof deps.groupHub === 'object') ? deps.groupHub : null;
-    const openGroupSettings = typeof deps.openGroupSettings === 'function' ? deps.openGroupSettings : null;
 
     const views = new Set();
 

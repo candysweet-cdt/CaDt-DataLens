@@ -5,22 +5,32 @@ import {el} from '../../core/dom.ts';
 import {renderEmptyState} from '../../core/empty-state.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
+import {buildRichHtml, memberColorHex, memberInitial} from './ai-group-ui-model.ts';
 
 const COMPOSER_MAX_PX = 132;
 
 // ── 本文件内容 ──
 // 从宿主文件机器筛选外提：不碰任何可变状态、不调用其他工厂内函数。
-// 共 20 个函数。对外只经 createXxx 工厂暴露，与宿主保持同一套 deps 形态。
+// 共 20 个函数。对外只经 createXxx 工厂暴露。
 
-export type GroupViewPartsDeps = any;
+// deps 只放**宿主能力**（提示 / 配置 / 运行时 / 跳转入口）。memberInitial / memberColorHex /
+// buildRichHtml 是 ai-group-ui-model.ts 的纯函数，直接 import——外提时它们曾被误写成
+// deps 键，而宿主的 deps 里从来没有这三个，群聊视图一挂载就抛 TypeError。
+// flash 与 getAIConfig 在本文件里是无守卫直调的，所以是必填：由 createAIGroupView 传**已兜底**
+// 的版本（原始 deps 上这两个键都可能缺失）。
+export type GroupViewPartsDeps = {
+    flash: (message: string, error?: boolean) => void;
+    getAIConfig: () => any;
+    openMemberTab?: ((spec: {groupId: string; agentId: string; name?: string; groupTitle?: string}) => void) | null;
+    runtime: any;
+    showSessions?: (() => void) | null;
+    notifyFailure?: ((...args: any[]) => void) | null;
+};
 
 export function createGroupViewParts(deps: GroupViewPartsDeps) {
     // 宿主 deps 上的能力（与原宿主同名）
-    const buildRichHtml = deps.buildRichHtml;
     const flash = deps.flash;
     const getAIConfig = deps.getAIConfig;
-    const memberColorHex = deps.memberColorHex;
-    const memberInitial = deps.memberInitial;
     const openMemberTab = deps.openMemberTab;
     const runtime = deps.runtime;
     const showSessions = deps.showSessions;

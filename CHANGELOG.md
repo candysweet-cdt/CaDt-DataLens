@@ -56,6 +56,12 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **注入方式收敛（内部）**：`memo` / `structuredir` 从包级 `SetDeps` 改为 `New(Deps)` 构造期注入，并把 arch-policy 的钩子判据扩到「结构体类型 / selector 初值 / 导出 `SetDeps`」——旧判据下这三类是隐形的（`patch.PatchRecycle` 作为测试接缝登记在基线并写明理由）。
 - **新增护栏**：dev mock 必须覆盖整条绑定面（`backend-mock-parity`）、deps 契约对账从 96/121 个调用点扩到 **194 个**（扫描根扩到 `src/` 全域 + `main.ts` 调用点）、空 catch 必须写明忽略原因（`empty-catch-guard`，存量按文件记基线只减不增）、`import-symbol-guard` 补齐 `export class/type/interface`、re-export 与 `import type` 口径、`arch-check` 收动态 `import()`。旧基线的失效条目（405 条已不存在的 `.js` 路径、1 条已删除的跨域边）一并清掉。
 
+### 修复（重构后逐项对账：群聊视图与团队详情入口）
+
+- **群聊视图可以打开**：一切到群聊就抛 `TypeError: buildRichHtml is not a function`，视图挂不上。成因：把一批渲染函数外提到 `ai-group-view-parts.ts` 时，`buildRichHtml` / `memberColorHex` / `memberInitial` 这三个纯函数被误写成从宿主 `deps` 读，而宿主的依赖里从来没有这三个键。三个纯函数改回直接 `import`；`parts` 的依赖类型从 `any` 收成真类型（6 个宿主能力），`createAIGroupView` 交给它的是**已兜底**的 `flash` / `getAIConfig`（原始依赖上这两个键可能缺失，而 `parts` 里是无守卫直调）。
+- **AI 面板「智能体团队 → 查看详情」入口恢复**：HUD 弹层里的这个按钮不再渲染。成因：子代理模块原本把整个 `ctx` 透传给 HUD，组合工厂改造时改成手写字面量、漏掉了 `openAgentTeamTab`；而它曾被判定为「模块从未读过的键」——那个判定只 grep 了本模块的 `ctx.<键>`，没覆盖「经本模块转交给兄弟工厂」的键。现在沿透传链四处补回（类型声明 → 组合工厂端口 → HUD 调用点 → 面板调用点），悬浮窗仍为 `null` 不渲染入口；并纠正了那段会诱导再次误删的注释。
+- **新增护栏**：群聊视图挂载（4 条，真实驱动 `mountPanel` 首帧与流式行渲染）与「查看详情」透传链（7 条，四环各一断言 + 注释口径）；`ai-group-view-parts.ts` 的依赖类型登记进 deps 形状基线。两处护栏都做过「回退修复 → 变红 → 还原 → 变绿」验证。
+
 ### 修复（多窗口工作区防护）
 
 - 多个窗口监听同一个目录时，关闭窗口或切走工作区只移除该窗口的订阅。最后一个订阅退出时才停止目录监听。
