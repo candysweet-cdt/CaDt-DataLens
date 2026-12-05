@@ -35,7 +35,7 @@
 - **内置浏览器标签页**：打通 harness 式的浏览器操作体验。
 - **创新点**：按依赖图调度的多会话编排生产线（分波派发 + 文件所有权隔离 + 独立审查）；基于 linear / ONNX 的端侧自动分类器（低分转人工审批，模型与阈值可重训）。
 
-详见 [Agent 宿主能力](docs/features/agent-host.md)；方案另见 [生命周期钩子](docs/finished-plans/workspace-lifecycle-hooks.md)、[多会话编排](docs/finished-plans/orchestration.md)、[MCP 客户端](docs/finished-plans/mcp-client.md)、[桌面 MCP](docs/finished-plans/desktop-mcp.md)。
+详见 [Agent 宿主能力](docs/features/agent-host.md)。
 
 ### 数据查看与开发
 
@@ -168,7 +168,7 @@ powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 - `tools/rebuild-exe.ps1` 先跑 Go + 前端测试门，再构建 `build/bin/CaDt-DataLens.exe` 并替换仓库根目录的便携副本 `datalens.exe`；`wails3 doctor` 可检查环境。
 - 提交前的全量门禁是 `powershell -NoProfile -File tools/check.ps1`（双击入口 `tools/check.cmd`）。
 - 安装包：`tools\build-installer.cmd`（需 NSIS 3 与 signtool），产物 `build/bin/CaDt-DataLens-amd64-installer.exe`。
-- 构建变体：加 `-IncludeMCP` 会编译进 v3 内置 MCP server（外部 agent 经 Streamable HTTP 驱动应用界面，含 `js_eval` 等重权能工具），令牌与端点写入 `<应用数据目录>\mcp-server.json`；**标准构建完全不含该端点**，详见 [docs/finished-plans/app-mcp-server.md](docs/finished-plans/app-mcp-server.md)。
+- 构建变体：加 `-IncludeMCP` 会编译进 v3 内置 MCP server（外部 agent 经 Streamable HTTP 驱动应用界面，含 `js_eval` 等重权能工具），令牌与端点写入 `<应用数据目录>\mcp-server.json`；**标准构建完全不含该端点**。
 - 只调前端时可用 mock 数据在浏览器里跑：`cd frontend && npm run dev`，打开 `http://localhost:5173/`，mock 场景参数如 `?jsonl` `?yaml` `?csv` `?large` `?gbk`（走 `mock://samples/`，不读写真实磁盘）。
 
 ## 项目结构
@@ -189,8 +189,7 @@ CaDt-DataLens/
 │                       零 Wails 框架依赖，依赖只走 New(Deps) 构造注入
 ├── frontend/          原生 TypeScript 前端：src/main.ts 是组合根，其余按域进
 │                       core/ editor/ ai/ shell/ settings/ bridge/ terminal/ explorer/ reading/ …
-├── docs/              功能文档、参考表、方案存档（finished-plans / unfinished-plans）、报告、
-│                       插件与技能、示例数据、截图
+├── docs/              功能文档、参考表、插件与技能、示例数据、截图
 ├── tools/  scripts/   门禁、一键重建、安装包与签名、跨 harness 命令守卫、模型训练脚本
 ├── build/             Wails 构建资源、NSIS 脚本、build/bin 产物
 └── testdata/  third_party/   守卫基线与本地补丁依赖（go-webview2）

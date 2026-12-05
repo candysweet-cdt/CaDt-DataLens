@@ -35,7 +35,7 @@ Developers routinely bounce between a data viewer, an IDE, a database client and
 - **Built-in browser tab**: harness-style browser automation.
 - **Novel parts**: a dependency-graph-scheduled multi-session orchestration pipeline (waves + file ownership + independent review), and an on-device classifier based on linear / ONNX (low scores fall back to human approval; model and threshold can be retrained).
 
-Details: [Agent host capabilities](docs/features/agent-host.md) (Chinese). Design docs: [lifecycle hooks](docs/finished-plans/workspace-lifecycle-hooks.md), [orchestration](docs/finished-plans/orchestration.md), [MCP client](docs/finished-plans/mcp-client.md), [desktop MCP](docs/finished-plans/desktop-mcp.md).
+Details: [Agent host capabilities](docs/features/agent-host.md) (Chinese).
 
 ### Data viewing and development
 
@@ -170,7 +170,7 @@ powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 - `tools/rebuild-exe.ps1` runs the Go and frontend test gates first, then builds `build/bin/CaDt-DataLens.exe` and replaces the portable copy `datalens.exe` in the repository root; `wails3 doctor` checks the environment.
 - The pre-commit gate is `powershell -NoProfile -File tools/check.ps1` (double-click entry: `tools/check.cmd`).
 - Installer: `tools\build-installer.cmd` (needs NSIS 3 and signtool), output `build/bin/CaDt-DataLens-amd64-installer.exe`.
-- Build variant: `-IncludeMCP` compiles in the v3 built-in MCP server (external agents drive the app UI over Streamable HTTP, including heavyweight tools such as `js_eval`), writing the token and endpoint to `<app data dir>\mcp-server.json`; **the standard build does not contain that endpoint at all** — see [docs/finished-plans/app-mcp-server.md](docs/finished-plans/app-mcp-server.md).
+- Build variant: `-IncludeMCP` compiles in the v3 built-in MCP server (external agents drive the app UI over Streamable HTTP, including heavyweight tools such as `js_eval`), writing the token and endpoint to `<app data dir>\mcp-server.json`; **the standard build does not contain that endpoint at all**.
 - Frontend-only work can run against mock data in a browser: `cd frontend && npm run dev`, open `http://localhost:5173/`, with mock scenario parameters such as `?jsonl` `?yaml` `?csv` `?large` `?gbk` (uses `mock://samples/`, never touches real files).
 
 ## Project structure
@@ -191,8 +191,7 @@ CaDt-DataLens/
 │                       zero Wails framework dependency, dependencies injected only via New(Deps)
 ├── frontend/          native TypeScript frontend: src/main.ts is the composition root, everything else is grouped by domain —
 │                       core/ editor/ ai/ shell/ settings/ bridge/ terminal/ explorer/ reading/ …
-├── docs/              feature docs, reference tables, plan archives (finished-plans / unfinished-plans), reports,
-│                       plugins and skills, sample data, screenshots
+├── docs/              feature docs, reference tables, plugins and skills, sample data, screenshots
 ├── tools/  scripts/   gates, one-shot rebuild, installer and signing, cross-harness command guard, model training scripts
 ├── build/             Wails build resources, NSIS scripts, build/bin output
 └── testdata/  third_party/   guard baselines and locally patched dependency (go-webview2)
