@@ -92,11 +92,18 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
     // KaTeX 的 strict 默认 'warn'：数学模式里出现非 ASCII 字符（中文）时**逐字符**打一条
     // console warning。中文 markdown 里 `$` 往往根本不是公式（价格、"$HOME"、两处无关的 $
     // 被规则配成一对），于是控制台被刷屏、真警告被淹没（实测一次渲染几十行）。
-    // 只对 unicodeTextInMathMode 降级为 ignore，其余（真正的公式语法错误）仍保留 warn。
+    // 只对 unicodeTextInMathMode 降级为 ignore 还不够：散文里的两个 `$` 仍会把一大段中文/符号
+    // 当成公式，于是 `\r` 触发 mathVsTextAccents、`—` 触发 unknownSymbol，控制台继续逐字符刷屏
+    // （2026-12-05 实机走查：AI 回复里成片 warn）。判据改为「看这段源码像不像公式」——
+    // 含 LaTeX 命令（\\cmd）或上下标（^ _）才保留 warn，纯散文一律 ignore。
+    const looksLikeMathSource = (source: any) => /\\[a-zA-Z]+|\^|_/.test(String(source == null ? '' : source));
     markdownRenderer.use(markdownItKatex, {
         throwOnError: false,
         errorColor: '#f75464',
-        strict: (errorCode: any) => (errorCode === 'unicodeTextInMathMode' ? 'ignore' : 'warn'),
+        strict: (errorCode: any, _errorMsg: any, source: any) => {
+            if (errorCode === 'unicodeTextInMathMode') return 'ignore';
+            return looksLikeMathSource(source) ? 'warn' : 'ignore';
+        },
     });
     // validateLink 默认把 C:/ 开头的本地图片/链接路径当未知协议丢掉 src；
     // 放行后危险协议（javascript:/vbscript:/data:）仍由 DOMPurify 的 URI 白名单兜底过滤。
