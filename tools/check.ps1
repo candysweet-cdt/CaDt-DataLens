@@ -3,13 +3,13 @@
     [switch]$Skip,
     # 跳过原因（≥8 字符、不得是占位词）；会打印成 gate-skip footer 供写进提交信息
     [string]$Reason = "",
-    # 首个失败即停（只想确认第一步时用；默认四步全跑，一次给出全局红灯面）
+    # 首个失败即停（只想确认第一步时用；默认五步全跑，一次给出全局红灯面）
     [switch]$FailFast
 )
 
 # check.ps1：提交前全量门禁（双击入口 tools\check.cmd；AI 用 powershell -NoProfile -File tools\check.ps1）。
 # 契约的唯一真源是 docs/collaboration/gates.md（命令 / 退出码 / 输出格式 / 红灯四分类）——改本脚本必须同步
-# 改那份文档，反之亦然。与 tools/rebuild-exe.ps1 的分工：本脚本答「这次改动能不能提交」（四步，含 arch:check），
+# 改那份文档，反之亦然。与 tools/rebuild-exe.ps1 的分工：本脚本答「这次改动能不能提交」（五步：类型生成 / 前端分层 / Go 测试 / 前端测试 / 交叉编译），
 # rebuild-exe 答「能不能产出一个可运行的 exe」（三步 + 构建替换）；两者并列、互不调用。
 # 只判定不修复：缺依赖只打印修复命令，绝不自动 install / build（否则门禁变成顺手构建器）。
 # 不接管道（不把子进程输出 tee 到文件、不用 2>&1 管道、不把输出转成字符串对象再打印）：日志由 Start-Transcript 在宿主层
@@ -82,7 +82,7 @@ try {
     }
 
     # ---------- 第 0 步：前置自举检查（缺件退出码 2，不进入后续步骤）----------
-    Write-Title "[0/4] 自举检查（缺件直接中止，退出码 2；这不是测试红灯）"
+    Write-Title "[0/5] 自举检查（缺件直接中止，退出码 2；这不是测试红灯）"
     $missing = New-Object System.Collections.ArrayList
 
     $nodeText = ""
@@ -97,23 +97,23 @@ try {
     if (-not $nodeOk) {
         $shown = "未找到"
         if ($nodeText) { $shown = $nodeText }
-        $null = $missing.Add("[0/4] 缺少 Node.js ≥ 22.18（原生类型剥离，跑 .ts 测试所需）。当前：$shown")
+        $null = $missing.Add("[0/5] 缺少 Node.js ≥ 22.18（原生类型剥离，跑 .ts 测试所需）。当前：$shown")
         $null = $missing.Add("       修复：安装 Node.js 22.18+ 并加入 PATH")
     }
 
     $goText = ""
     try { $goText = (& go version) } catch { $goText = "" }
     if (-not $goText) {
-        $null = $missing.Add("[0/4] 找不到 go。需要 Go 1.26+。")
+        $null = $missing.Add("[0/5] 找不到 go。需要 Go 1.26+。")
         $null = $missing.Add("       修复：安装 Go 1.26+ 并加入 PATH")
     }
 
     if (-not (Test-Path (Join-Path $frontend "node_modules"))) {
-        $null = $missing.Add("[0/4] 缺 frontend/node_modules（前端依赖未安装）。")
+        $null = $missing.Add("[0/5] 缺 frontend/node_modules（前端依赖未安装）。")
         $null = $missing.Add("       修复：cd frontend && npm install")
     }
     if (-not (Test-Path (Join-Path $frontend "dist\index.html"))) {
-        $null = $missing.Add('[0/4] 缺 frontend/dist（被 .gitignore 排除，但 main.go:24 以 //go:embed all:frontend/dist 编入根包——缺它 go test 会以 "pattern all:frontend/dist: no matching files found" 失败，这不是测试红灯）。')
+        $null = $missing.Add('[0/5] 缺 frontend/dist（被 .gitignore 排除，但 main.go:24 以 //go:embed all:frontend/dist 编入根包——缺它 go test 会以 "pattern all:frontend/dist: no matching files found" 失败，这不是测试红灯）。')
         $null = $missing.Add("       修复：cd frontend && npm run build")
     }
 
@@ -128,12 +128,15 @@ try {
     }
     Write-Note "自举 OK（node $nodeText · go OK · node_modules · dist）"
 
-    # ---------- 第 1–4 步 ----------
+    # ---------- 第 1–5 步 ----------
     $steps = @(
         @{Index = 1; Label = "绑定类型"; CmdText = "node scripts/gen-backend-types.mjs --check"; Dir = $root },
         @{Index = 2; Label = "前端分层"; CmdText = "node scripts/arch-check.mjs"; Dir = $frontend },
         @{Index = 3; Label = "Go 测试"; CmdText = "go test ./... -timeout 300s"; Dir = $root },
-        @{Index = 4; Label = "前端测试"; CmdText = "npm test"; Dir = $frontend }
+        @{Index = 4; Label = "前端测试"; CmdText = "npm test"; Dir = $frontend },
+        # 交叉编译：Windows 上永远是绿的，只有它能把「平台无关文件引用了 *_windows.go 的符号」照出来
+        # （2026-12 事故：appIconID 缺桩，三目标全红却带着四步全绿合入）。~6s。
+        @{Index = 5; Label = "交叉编译"; CmdText = "tools/check-crossbuild.ps1（linux/darwin 三目标）"; Dir = $root }
     )
 
     # 步骤执行器：不返回值（native stdout 会落到函数输出流，返回值会被污染），退出码经 $script:stepCode 传出。
@@ -149,6 +152,8 @@ try {
                 2 { & node scripts/arch-check.mjs; $script:stepCode = $LASTEXITCODE }
                 3 { & go test ./... -timeout 300s; $script:stepCode = $LASTEXITCODE }
                 4 { & npm test; $script:stepCode = $LASTEXITCODE }
+                # 子进程跑，避免交叉编译脚本里的 exit 影响本脚本作用域
+                5 { & powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-crossbuild.ps1'); $script:stepCode = $LASTEXITCODE }
             }
         } catch {
             Write-Bad ("[步骤异常] " + $_.Exception.Message)
@@ -159,7 +164,7 @@ try {
         $watch.Stop()
         $verdict = "PASS"
         if ($script:stepCode -ne 0) { $verdict = "FAIL" }
-        $line = ("[{0}/4] {1,-8} {2,-46} ... {3} ({4}s)" -f $Index, $Label, $CmdText, $verdict, $watch.Elapsed.TotalSeconds.ToString("0.0"))
+        $line = ("[{0}/5] {1,-8} {2,-46} ... {3} ({4}s)" -f $Index, $Label, $CmdText, $verdict, $watch.Elapsed.TotalSeconds.ToString("0.0"))
         if ($script:stepCode -ne 0) { Write-Bad $line } else { Write-Host $line -ForegroundColor Green }
     }
 
@@ -172,7 +177,7 @@ try {
         $ranCount = $ranCount + 1
         if ($script:stepCode -ne 0) {
             $null = $failures.Add($step)
-            if ($FailFast) { Write-Warn "已按 -FailFast 停在 [$($step.Index)/4]。" ; break }
+            if ($FailFast) { Write-Warn "已按 -FailFast 停在 [$($step.Index)/5]。" ; break }
         }
     }
     $totalWatch.Stop()
@@ -193,16 +198,16 @@ try {
     if ($exitCode -eq 0) { Write-Host $summary -ForegroundColor Green } else { Write-Bad $summary }
 
     if ($failures.Count -eq 0) {
-        Write-Host "四步全绿。" -ForegroundColor Green
+        Write-Host "五步全绿。" -ForegroundColor Green
     } else {
         $ids = @()
         foreach ($item in $failures) { $ids += [string]$item.Index }
         Write-Host ("失败步骤：" + ($ids -join " / "))
         foreach ($item in $failures) {
-            $lineNo = Get-LogLineOf ("\[" + $item.Index + "/4\] ")
-            $head = "  · [" + $item.Index + "/4] " + $item.Label + " → 日志：" + $logPath
+            $lineNo = Get-LogLineOf ("\[" + $item.Index + "/5\] ")
+            $head = "  · [" + $item.Index + "/5] " + $item.Label + " → 日志：" + $logPath
             if ($lineNo -gt 0) { Write-Host ($head + "（第 " + $lineNo + " 行起）") }
-            else { Write-Host ($head + '（定位：grep -n "\[' + $item.Index + '/4\]" ' + $logPath + "）") }
+            else { Write-Host ($head + '（定位：grep -n "\[' + $item.Index + '/5\]" ' + $logPath + "）") }
         }
         Write-Host ""
         Write-Host "分诊提示（S8，分类见 docs/collaboration/gates.md）："

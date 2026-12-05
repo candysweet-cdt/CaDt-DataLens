@@ -1,4 +1,4 @@
-> 真源边界：本文是 `tools/check.ps1` 的**契约**（参数 / 四步命令与 cwd / 退出码 / 输出格式 / 红灯四分类 / 跳过留痕 / 已知限制）；脚本行为本身以 `tools/check.ps1` 代码为准，本文与脚本不一致时先改脚本再同步本文。`rebuild-exe.ps1` 的语义见其脚本头注释与 [release.md](release.md)（本文不改它）。
+> 真源边界：本文是 `tools/check.ps1` 的**契约**（参数 / 五步命令与 cwd / 退出码 / 输出格式 / 红灯四分类 / 跳过留痕 / 已知限制）；脚本行为本身以 `tools/check.ps1` 代码为准，本文与脚本不一致时先改脚本再同步本文。`rebuild-exe.ps1` 的语义见其脚本头注释与 [release.md](release.md)（本文不改它）。
 
 # 门禁（`tools/check.ps1`）
 
@@ -8,10 +8,10 @@
 
 | 入口 | 回答的问题 | 步骤 | 谁用 |
 |---|---|---|---|
-| `tools/check.ps1`（+ 双击入口 `tools/check.cmd`） | **这次改动能不能提交 / 能不能合入** | 4 步（含 `arch:check`） | 提交前、合入后、发版前；AI 会话自检 |
+| `tools/check.ps1`（+ 双击入口 `tools/check.cmd`） | **这次改动能不能提交 / 能不能合入** | 5 步（含 `arch:check` 与交叉编译） | 提交前、合入后、发版前；AI 会话自检 |
 | `tools/rebuild-exe.ps1` | **能不能产出一个可运行的 exe** | 3 步（不含 `arch:check`）+ 构建替换 | 想双击就能用时 |
 
-**权威口径**：`check.ps1` 是 `rebuild-exe.ps1` 测试门的**超集**（多一步 `arch:check`）；两者**并列、互不调用**，`rebuild-exe.ps1` 保持原样。所以：
+**权威口径**：`check.ps1` 是 `rebuild-exe.ps1` 测试门的**超集**（多 `arch:check` 与交叉编译两步）；两者**并列、互不调用**，`rebuild-exe.ps1` 保持原样。所以：
 
 - 门禁红了要判定「能不能提交」→ 只看 `check.ps1`；
 - `check.ps1` 绿了但想造 exe → 再跑 `rebuild-exe.ps1`，它会重跑自己的三步（重复是刻意的：构建失败不能归因到「门禁绿过」）。
@@ -26,20 +26,23 @@ powershell -NoProfile -File tools/check.ps1      # 双击入口：tools/check.cm
 
 | 参数 | 作用 | 约束 |
 |---|---|---|
-| （无） | 全量四步，**收集全部失败**后汇总 | 默认行为 |
+| （无） | 全量五步，**收集全部失败**后汇总 | 默认行为 |
 | `-FailFast` | 首个失败即停，汇总里标注剩余未执行步数 | 只想确认第一步（绑定类型）时用 |
 | `-Skip -Reason "<原因>"` | 跳过整个门禁（仅维护者） | 两个参数必须同时给；`-Reason` **先判占位词（忽略大小写）、再判 ≥8 字符**；需二次确认输入 `skip` |
 | `-Skip`（不带 `-Reason`） | —— | 退出码 **3**，不跳过 |
 
-## 2. 四步：命令、cwd、超时、判定
+## 2. 五步：命令、cwd、超时、判定
 
 | 步 | 标签 | 命令（逐字） | cwd | 超时 | 判定 |
 |---|---|---|---|---|---|
-| 0 | 自举 | 见 §3 | 根 | — | 缺件即**中止**，退出码 2，不进入第 1–4 步 |
-| 1 | `[1/4] 绑定类型` | `node scripts/gen-backend-types.mjs --check` | 仓库根 | 无内建（实测 0.2–1.8s） | 退出码 0 |
-| 2 | `[2/4] 前端分层` | `node scripts/arch-check.mjs` | `frontend/` | 无内建（实测 0.3s） | 退出码 0 |
-| 3 | `[3/4] Go 测试` | `go test ./... -timeout 300s` | 仓库根 | 300s（go 自带硬超时，超时由 go 打印 goroutine 栈后非 0） | 退出码 0 |
-| 4 | `[4/4] 前端测试` | `npm test`（`Push-Location frontend` 后执行） | `frontend/` | **无内建超时**（见 §7） | 退出码 0 |
+| 0 | 自举 | 见 §3 | 根 | — | 缺件即**中止**，退出码 2，不进入第 1–5 步 |
+| 1 | `[1/5] 绑定类型` | `node scripts/gen-backend-types.mjs --check` | 仓库根 | 无内建（实测 0.2–1.8s） | 退出码 0 |
+| 2 | `[2/5] 前端分层` | `node scripts/arch-check.mjs` | `frontend/` | 无内建（实测 0.3s） | 退出码 0 |
+| 3 | `[3/5] Go 测试` | `go test ./... -timeout 300s` | 仓库根 | 300s（go 自带硬超时，超时由 go 打印 goroutine 栈后非 0） | 退出码 0 |
+| 4 | `[4/5] 前端测试` | `npm test`（`Push-Location frontend` 后执行） | `frontend/` | **无内建超时**（见 §7） | 退出码 0 |
+| 5 | `[5/5] 交叉编译` | `powershell -NoProfile -File tools/check-crossbuild.ps1`（子进程跑，避免脚本内 `exit` 影响门禁作用域） | 仓库根 | 交叉编译脚本自身逐目标无超时（实测 6s） | 退出码 0（linux/amd64、darwin/arm64、darwin/amd64 三目标全过） |
+
+**为什么第 5 步必须在**：`crossplatform_guard_test.go` 只扫固定 Windows API 符号表，结构性看不见「平台无关文件引用了只在 `*_windows.go` 定义的**仓库自有标识符**」——2026-12 的 `app_core.go` 引用 `appIconID`/`parentForCall`/`findWailsWindow` 就是三目标全红却带着四步全绿合入的（Windows 上 `go build` 永远无感）。详见 `AGENTS.md`「Go 侧」平台成对那条。
 
 ### 为什么是这个顺序（与直觉不同的三点）
 
@@ -57,15 +60,15 @@ powershell -NoProfile -File tools/check.ps1      # 双击入口：tools/check.cm
 
 | 检查 | 判定 | 报错文案（与脚本逐字一致） | 修复命令 |
 |---|---|---|---|
-| Node.js | `node -v` 解析为 ≥ 22.18 | `[0/4] 缺少 Node.js ≥ 22.18（原生类型剥离，跑 .ts 测试所需）。当前：<版本或"未找到">` | `修复：安装 Node.js 22.18+ 并加入 PATH` |
-| Go | `go version` 有输出 | `[0/4] 找不到 go。需要 Go 1.26+。` | `修复：安装 Go 1.26+ 并加入 PATH` |
-| 前端依赖 | `frontend/node_modules/` 存在 | `[0/4] 缺 frontend/node_modules（前端依赖未安装）。` | `修复：cd frontend && npm install` |
-| 前端产物 | `frontend/dist/index.html` 存在 | `[0/4] 缺 frontend/dist（被 .gitignore 排除，但 main.go:24 以 //go:embed all:frontend/dist 编入根包——缺它 go test 会以 "pattern all:frontend/dist: no matching files found" 失败，这不是测试红灯）。` | `修复：cd frontend && npm run build` |
+| Node.js | `node -v` 解析为 ≥ 22.18 | `[0/5] 缺少 Node.js ≥ 22.18（原生类型剥离，跑 .ts 测试所需）。当前：<版本或"未找到">` | `修复：安装 Node.js 22.18+ 并加入 PATH` |
+| Go | `go version` 有输出 | `[0/5] 找不到 go。需要 Go 1.26+。` | `修复：安装 Go 1.26+ 并加入 PATH` |
+| 前端依赖 | `frontend/node_modules/` 存在 | `[0/5] 缺 frontend/node_modules（前端依赖未安装）。` | `修复：cd frontend && npm install` |
+| 前端产物 | `frontend/dist/index.html` 存在 | `[0/5] 缺 frontend/dist（被 .gitignore 排除，但 main.go:24 以 //go:embed all:frontend/dist 编入根包——缺它 go test 会以 "pattern all:frontend/dist: no matching files found" 失败，这不是测试红灯）。` | `修复：cd frontend && npm run build` |
 
 缺件时的输出（以缺 `frontend/dist` 为例，逐字）：
 
 ```text
-[0/4] 缺 frontend/dist（被 .gitignore 排除，但 main.go:24 以 //go:embed all:frontend/dist 编入根包——缺它 go test 会以 "pattern all:frontend/dist: no matching files found" 失败，这不是测试红灯）。
+[0/5] 缺 frontend/dist（被 .gitignore 排除，但 main.go:24 以 //go:embed all:frontend/dist 编入根包——缺它 go test 会以 "pattern all:frontend/dist: no matching files found" 失败，这不是测试红灯）。
        修复：cd frontend && npm run build
 环境未自举：未进入任何测试步骤（不要把上面的编译错误当成测试红灯）。
 结果：UNBOOTSTRAPPED   退出码：2   用时：0.0s
@@ -82,15 +85,15 @@ powershell -NoProfile -File tools/check.ps1      # 双击入口：tools/check.cm
 每步固定一行，末尾固定汇总块。样例（文本逐字照抄脚本输出格式）：
 
 ```text
-[1/4] 绑定类型     node scripts/gen-backend-types.mjs --check     ... PASS (0.2s)
-[2/4] 前端分层     node scripts/arch-check.mjs                    ... PASS (0.3s)
-[3/4] Go 测试    go test ./... -timeout 300s                    ... FAIL (67.3s)
-[4/4] 前端测试     npm test                                       ... PASS (63.0s)
+[1/5] 绑定类型     node scripts/gen-backend-types.mjs --check     ... PASS (0.2s)
+[2/5] 前端分层     node scripts/arch-check.mjs                    ... PASS (0.3s)
+[3/5] Go 测试    go test ./... -timeout 300s                    ... FAIL (67.3s)
+[4/5] 前端测试     npm test                                       ... PASS (63.0s)
 
 ──────── 门禁汇总 ────────
 结果：FAIL   退出码：1   用时：130.8s
 失败步骤：3
-  · [3/4] Go 测试 → 日志：<仓库根>\.cadt\tmp\check-20261203-002229.log（第 26 行起）
+  · [3/5] Go 测试 → 日志：<仓库根>\.cadt\tmp\check-20261203-002229.log（第 26 行起）
 分诊提示（S8，分类见 docs/collaboration/gates.md）：
   · 若报 "no matching files found" / "cannot find package" → 环境未自举（退出码应为 2；若为 1 请检查 dist）
   · 若报 "新增 N 条" / "基线" → 基线漂移，按基线纪律处理，不要直接改数字
@@ -162,7 +165,7 @@ gate-skip-who: <user.name>
 | **假定 Windows 桌面会话** | `go test ./...` 含无 build tag 守卫的集成用例（`envvars_integration_test.go`、`sandbox_workspace_guard_test.go` 均在根包），需要桌面 / WebView2 环境——与 `rebuild-exe.ps1` 是同一前提。 | 加 `-short` 会悄悄降低覆盖面；上 CI 是另一个方案 |
 | **两入口 timeout 不一致** | `check.ps1` 用 300s（4 步里的第 3 步），`rebuild-exe.ps1` 用 4m（240s）。 | `rebuild-exe.ps1` 不改（本方案硬约束）；差异登记在此，两边都够用 |
 | **`rebuild-exe.ps1` 用 `Tee-Object` 落日志** | 既有行为，本方案不改。**新入口不复制这一手法**：`check.ps1` 全程不接管道，日志由 `Start-Transcript` 在宿主层记录到 `.cadt/tmp/check-<yyyyMMdd-HHmmss>.log`。 | 改它会动到构建产线的既有行为 |
-| **首次落地时 `npm test` 全绿耗时未实测** | 本门禁落地时工作区有其他并行会话的未提交改动，`[4/4]` 在 `typecheck` 阶段即红（22.0s 处失败）。干净树上的全量耗时需首次全绿时回填此表。 | 不能为了「测出绿灯」去动别人的未提交改动 |
+| **首次落地时 `npm test` 全绿耗时未实测** | 本门禁落地时工作区有其他并行会话的未提交改动，`[4/5]` 在 `typecheck` 阶段即红（22.0s 处失败）。干净树上的全量耗时需首次全绿时回填此表。 | 不能为了「测出绿灯」去动别人的未提交改动 |
 
 **为什么全程不接管道**（这是硬约束不是风格偏好）：① 测试/构建命令接管道会把子进程 stdout 变成块缓冲，失败信息顺序错乱、剪贴板内容被污染；② 本机 Node 22.23.x 的 stdout 帧解析缺陷（`Unable to deserialize cloned data`）经管道会显著抬高触发概率；③ 退出码要直接取自 `$LASTEXITCODE`，管道会插一层中间进程。日志改用 `Start-Transcript`，它记录的是宿主层输出，不改变子进程句柄类型。
 
@@ -187,14 +190,14 @@ gate-skip-who: <user.name>
 
 | 场景 | 怎么跑 | 实测结果 |
 |---|---|---|
-| 全量（当前工作区有其他会话未提交改动） | `powershell -NoProfile -File tools/check.ps1` | 退出码 **1**：`[1/4]` FAIL（`frontend/src/types/backend.d.ts 与生成结果不一致`——并行会话改了后端绑定面未重跑生成器）、`[2/4]` PASS、`[3/4]` PASS、`[4/4]` FAIL（**受并行会话的未提交改动影响**）。**本行的具体失败项与错误条数会随并行会话变化，不要拿条数对账**——判据只看「退出码 + 四步红灯分布」，其余以你复跑的输出为准；干净树复跑后回填本节 |
-| 缺 `frontend/dist` | 把 `frontend/dist` 移走后运行 | 退出码 **2**，打印 `[0/4] 缺 frontend/dist…` 与 `修复：cd frontend && npm run build`，不进入任何测试步骤 |
-| `-FailFast` | `… -FailFast` | 停在 `[1/4]`，汇总含「（-FailFast：剩余 3 步未执行）」，退出码 **1** |
+| 全量（当前工作区有其他会话未提交改动） | `powershell -NoProfile -File tools/check.ps1` | 退出码 **1**：`[1/5]` FAIL（`frontend/src/types/backend.d.ts 与生成结果不一致`——并行会话改了后端绑定面未重跑生成器）、`[2/5]` PASS、`[3/5]` PASS、`[4/5]` FAIL（**受并行会话的未提交改动影响**）。**本行的具体失败项与错误条数会随并行会话变化，不要拿条数对账**——判据只看「退出码 + 五步红灯分布」，其余以你复跑的输出为准；干净树复跑后回填本节 |
+| 缺 `frontend/dist` | 把 `frontend/dist` 移走后运行 | 退出码 **2**，打印 `[0/5] 缺 frontend/dist…` 与 `修复：cd frontend && npm run build`，不进入任何测试步骤 |
+| `-FailFast` | `… -FailFast` | 停在 `[1/5]`，汇总含「（-FailFast：剩余 4 步未执行）」，退出码 **1** |
 | 跳过参数不合法 | `… -Skip` | 退出码 **3**，`[跳过参数不合法] -Skip 必须同时给出 -Reason "<原因>"。` |
 | 跳过二次确认中止 | `… -Skip -Reason "<≥8 字的原因>"` 后直接回车 | 退出码 **3** |
 | 合法跳过 | 同上，确认时输入 `skip` | 退出码 **0**，打印 `gate-skip: <原因>` 与 `gate-skip-who: OraSkyC` |
 
-**必须诚实登记的空白**：「全绿退出 0」这条在本次落地时**无法验证**——当前工作区有其他并行会话的未提交改动，`[1/4]` 与 `[4/4]` 的红都指向那些改动，不是门禁本身。干净树上首次全绿时，把总耗时回填到 §7 的「首次落地时 `npm test` 全绿耗时未实测」一行。
+**必须诚实登记的空白**：「全绿退出 0」这条在本次落地时**无法验证**——当前工作区有其他并行会话的未提交改动，`[1/5]` 与 `[4/5]` 的红都指向那些改动，不是门禁本身。干净树上首次全绿时，把总耗时回填到 §7 的「首次落地时 `npm test` 全绿耗时未实测」一行。
 
 ## 11. 红了一步，怎么最快定位
 
