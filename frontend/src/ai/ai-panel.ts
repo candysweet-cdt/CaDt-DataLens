@@ -1623,10 +1623,10 @@ export function createAIPanel(options: AIPanelOptions) {
         getConfig: () => config,
         // 后端 AISendChat 是 5 参绑定（…, tools, retryMax），Wails 调用按实参个数精确匹配：
         // 直接透传后端函数会让标题流拿到 "AISendChat expects 5 arguments, got 3" 而全部失败（实测事故）。
-        // 标题流不需要工具也不重试，所以在这里补成 5 参；缺通道时传 null（模块按「没有后端」跳过）。
+        // 标题流不需要工具也不重试，所以在这里补成 5 参；缺通道时传 undefined（模块按「没有后端」跳过）。
         sendChat: backend.AISendChat
             ? (id: any, cfg: any, messages: any) => backend.AISendChat(id, cfg, messages, [], 0)
-            : null,
+            : undefined,
         sessionById: (id: any) => sessionById(id),
         sessionModelRef: (session: any) => sessionModelRef(session),
         configForProfile: (account: any, entry: any) => configForProfile(account, entry),

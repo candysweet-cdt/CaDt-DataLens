@@ -41,3 +41,16 @@ test('标题解析：先剥内联思考块再取首行（部分网关把思维�
     assert.match(fn[0], /<think\(\?:ing\)\?>\[\\s\\S\]\*\?<\\\/think/);
     assert.match(fn[0], /<\\\/think/);
 });
+
+test('sendChat 接线：AISendChat 是 5 参绑定，自动标题必须补齐 tools / retryMax', () => {
+    // 实测事故：标题流全部失败，日志报 "main.App.AISendChat expects 5 arguments, got 3"——
+    // 曾把 backend.AISendChat 直接当成 3 参的 sendChat 透传。Wails 绑定按实参个数精确匹配，
+    // 而 deps 的 3 参签名接受 5 参函数（TS 参数逆变允许多余形参），tsc 抓不到，只能在这里守。
+    const src = readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8');
+    const call = src.match(/const autoTitle = createAIAutoTitle\(\{([\s\S]*?)\n {4}\}\);/);
+    assert.ok(call, '找到 createAIAutoTitle 的调用点');
+    assert.doesNotMatch(call[1], /sendChat:\s*backend\.AISendChat\s*,/,
+        '不能把 5 参的 backend.AISendChat 裸透传给 3 参的 sendChat');
+    assert.match(call[1], /sendChat:[\s\S]*?backend\.AISendChat\(id, cfg, messages, \[\], 0\)/,
+        '要显式补齐 tools=[] / retryMax=0（标题流不带工具、不重试）');
+});
