@@ -104,10 +104,12 @@ let lightboxCtx: any = null;
 const itemFoldExpanded = new Set();
 
 // ===== doc 工厂（虚拟文档，守卫要求创建点在 bridge 里）=====
+// 宿主可能没有分组 / 激活能力（便签独立窗复用本视图，那里没有编辑器分组）：
+// 两个能力都按 typeof 守卫取用，缺了就是「建了标签但没处显示」，不能抛错。
 function openMemoTab() {
     const existing = deps.docs.find((d: any) => d.memo);
     if (existing) {
-        deps.activateDoc(existing);
+        if (typeof deps.activateDoc === 'function') deps.activateDoc(existing);
         return existing;
     }
     const doc = createVirtualTabDoc({
@@ -119,8 +121,8 @@ function openMemoTab() {
         key: 'panel',
     });
     deps.docs.push(doc);
-    deps.addDocToFocusedGroup(doc);
-    deps.activateDoc(doc);
+    if (typeof deps.addDocToFocusedGroup === 'function') deps.addDocToFocusedGroup(doc);
+    if (typeof deps.activateDoc === 'function') deps.activateDoc(doc);
     return doc;
 }
 
@@ -431,18 +433,27 @@ function hintBox(text: any) {
     return empty;
 }
 
-function loadAndRender(view: any) {
+async function loadAndRender(view: any) {
     if (view.loading) return;
+    const scope = view.scope;
     view.loading = true;
-    store.load(view.scope, {acquire: true}).then((res: any) => {
-        if (view.disposed) return;
-        if (res.error) {
-            view.root.textContent = '';
-            view.root.appendChild(hintBox('加载失败：' + res.error));
-            return;
-        }
-        if (view.scope === currentScope()) render(view);
-    }).catch(() => {}).finally(() => { view.loading = false; });
+    let error: string | undefined;
+    try {
+        const result = await store.load(scope, {acquire: true});
+        error = result.error;
+    } catch (e) {
+        error = e instanceof Error ? e.message : String(e);
+    } finally {
+        view.loading = false;
+    }
+    if (view.disposed) return;
+    if (error && view.scope === scope) {
+        view.root.textContent = '';
+        view.root.appendChild(hintBox('加载失败：' + error));
+        return;
+    }
+    // 浮窗的启动作用域由窗口参数指定。加载期间切换时也要刷新当前作用域。
+    render(view);
 }
 
 function readOnlyBanner(owner: any) {
@@ -1983,7 +1994,7 @@ return {
 
 // normalizeMemoRel 便签贴图相对引用归一：去 ./ 前缀、反斜杠转正斜杠，只认 img/ 开头
 // （拼 memo 根时不允许 ../ 之类逃出作用域目录）。不是贴图引用时返回 ''。
-// 放在 createBridgeMemoView 之外是为了可直接单测（frontend/test/bridge/memo-image.test.mjs）。
+// 放在 createBridgeMemoView 之外是为了可直接单测（frontend/test/bridge/memo-image.test.ts）。
 export function normalizeMemoRel(rel: any) {
     const raw = String(rel || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
     return raw.indexOf('img/') === 0 ? raw : '';
