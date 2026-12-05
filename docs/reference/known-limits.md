@@ -42,4 +42,4 @@
 
 - 不要以为加了规则就防住了脚本逃逸；
 - 红队 / 渗透 / 批量文件操作类任务必须把探针沙箱固定到 `.cadt/tmp/sandbox-*` 并在脚本头断言 `pwd`；
-- 工作区完整性兜底靠 wipeguard（写前快照 + watcher 检测 + 定期快照），事故记录见 [`docs/reports/incident-2026-11-18-workspace-wipe.md`](../reports/incident-2026-11-18-workspace-wipe.md)。
+- 工作区完整性兜底靠 wipeguard（写前快照 + watcher 检测 + 定期快照）：被删文件可从快照找回，异常退出后也有一轮兜底清理。

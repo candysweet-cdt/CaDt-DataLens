@@ -131,7 +131,7 @@ const text = await cadt.readTextAsset('skills/webnovel-write/SKILL.md');
 
 ### 平台扩展接口（编辑器 / 工作区 / 导航 / 任务）
 
-以下接口都遵循 §5 契约（声明式、返回撤销函数、owner 整体撤销、上限校验、ctx 基座）。完整设计见 `docs/unfinished-plans/plugin-platform-extension-catalog.md`。
+以下接口都遵循 §5 契约（声明式、返回撤销函数、owner 整体撤销、上限校验、ctx 基座）。
 
 > **实现状态**：`registerContextProvider` / `onWorkspaceEvent` / `registerPage` / `registerFileAction` 与命令写回已接宿主消费点，可直接使用。下表后四项（`registerFileDecorator` / `registerEditorDecoration` / `registerInlineSuggestProvider` / 任务与作业类）**注册表已就绪，但宿主消费点待 P2 立项**——现在注册不会报错、也不会产生可见效果，等真实插件需求再接 UI（见 catalog §6）。
 
@@ -467,7 +467,7 @@ cadt.registerTool({
 - **返回值**：`string` 直接作为工具结果；`{text, images}` 取 `text`（当前版本不把 images 注入对话，会在正文里注明）。
 - **长任务**：`longRunning: true` 的工具**不套超时**（普通工具上限 5 分钟）。超时只丢弃结果、不中断插件侧逻辑，所以跑满上限时副作用已经发生而结果被扔掉。这类工具应立刻返回任务句柄文本，完成后调 `ctx.taskDone(text)` 把结果投回会话（与计时器到点同一份信箱投递：忙则排队、闲则唤醒一轮）。
 
-> **必须知道的限制**：审批只约束「**AI 调用插件工具**」这一条路径，**约束不了插件代码自己干活**。插件以 `new Function` 在主文档执行，加载那一刻就拥有与本应用相同的权限（可 `cadt.runCommand` 起进程、可读写本机文件）。所以插件工具授权的作用是**收窄 AI 的能力面**，不是把插件关进沙箱——真正的防线仍然是「只安装可信来源的插件」。详见 `docs/finished-plans/plugin-tool-security.md`。
+> **必须知道的限制**：审批只约束「**AI 调用插件工具**」这一条路径，**约束不了插件代码自己干活**。插件以 `new Function` 在主文档执行，加载那一刻就拥有与本应用相同的权限（可 `cadt.runCommand` 起进程、可读写本机文件）。所以插件工具授权的作用是**收窄 AI 的能力面**，不是把插件关进沙箱——真正的防线仍然是「只安装可信来源的插件」。
 
 ### `cadt.registerViewer(spec)`
 

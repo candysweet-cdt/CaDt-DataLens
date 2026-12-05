@@ -9,7 +9,7 @@
 >
 > **引用提示**：大量源文件头注释写的仍是迁移前的 `.js` 后缀（TS 迁移未逐条回改注释），引用时以磁盘上的 `.ts` 为准。
 >
-> 背景：制度对照见 `docs/reports/architecture-benchmark-2026-12.md` §2.5（ZCode 用 `CONTEXT.md`、deepseek-harness 用 `glossary.md` 作术语裁决，本仓库此前没有）。
+> 背景：制度对照来自一次架构对标评估（ZCode 用 `CONTEXT.md`、deepseek-harness 用 `glossary.md` 作术语裁决，本仓库此前没有）。
 
 ## 1. 内容区的呈现单位（最高频误解）
 
@@ -78,7 +78,7 @@
 
 | 项 | 现状 | 为什么不确定 |
 |---|---|---|
-| ~~视图型标签页是 **7 类**还是 **12 类**~~<br>✅ 已裁决（2026-12-05） | 按「不写死数字」处理：`frontend/src/core/tab-kinds.ts:7` 的注释已改为「本表登记的那几类」并注明「类数以 `TAB_KINDS` 数组长度为准，写数字必过期」。当前 `TAB_KINDS` 共 12 项（browser / memo / terminal / agent / team / sidechat / groupmember / orchestration / appPage / dbTable / dbConsole / dbRedisKey） | 两种口径（过期注释 / 刻意只算早期那一族）都能自圆其说，于是绕开口径之争：注释不再声明类数，需要数字时以数组长度为唯一真源。`docs/finished-plans/tab-registry.md` 里的「7 类」是当时方案的历史记载，按存档保留不改 |
+| ~~视图型标签页是 **7 类**还是 **12 类**~~<br>✅ 已裁决（2026-12-05） | 按「不写死数字」处理：`frontend/src/core/tab-kinds.ts:7` 的注释已改为「本表登记的那几类」并注明「类数以 `TAB_KINDS` 数组长度为准，写数字必过期」。当前 `TAB_KINDS` 共 12 项（browser / memo / terminal / agent / team / sidechat / groupmember / orchestration / appPage / dbTable / dbConsole / dbRedisKey） | 两种口径（过期注释 / 刻意只算早期那一族）都能自圆其说，于是绕开口径之争：注释不再声明类数，需要数字时以数组长度为唯一真源。当时的标签页方案存档里写的「7 类」只是历史记载，不再作为口径 |
 | `frontend/src/core/service.ts` 指向的 `shell/services.ts` | 该文件第 26 行注释说「具体有哪些服务由 `shell/services.ts` 的 `Services` 类型声明」，但 `frontend/src/shell/services.ts` **不存在**；同文件导出的 `pickService`（`:34`）与 `ServiceRegistry`（`:28`）全仓无引用 | 可能是「计划中未建」的文件，也可能是试点后遗留的死代码。没有 commit 说明可查，不猜 |
 | 「标签」是否收敛 | AI 动作文案固定用「标签」（`close_tab` / 「关闭标签」，`frontend/src/ai/core/app-action-catalog.ts:49`），文档与 UI 长文案用「标签页」 | 动作名属于对外契约（模型已按此训练出习惯），改名有成本；本表暂按「两处合法」处理，是否统一需维护者定 |
 | `Feature` 的两处注释 | `core/service.ts:32`（「仅供 Feature / 组合根使用」）与 `settings/settings-wordcount.ts:5`（「分节即 Feature 边界」） | 都是从 dsh/Cordis 借来的词，但两处所指不同（前者≈消费方，后者≈模块边界），且仓库没有这一层。改写方向需确认（本表已把它列为禁用词） |
