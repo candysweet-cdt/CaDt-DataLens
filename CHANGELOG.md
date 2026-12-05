@@ -2,7 +2,7 @@
 
 CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与 Gitee Release 的 tag 对应。
 
-## 未发布
+## v1.3.6 — 2026-12-06
 
 ### 交互（切换模型留痕加说明点 · 定时任务可暂停 / 继续 / 立即执行一次）
 
