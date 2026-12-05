@@ -1301,18 +1301,19 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         });
         if (opt.openLogs) opt.openLogs.addEventListener('click', openAILogDir);
         if (opt.approvedClear) opt.approvedClear.addEventListener('click', () => {
-            // 「总是允许」有两个作用域：全局写路径（config）与会话级压缩授权（session.compactAllowAlways）
-            const compactSessions = getSessions().filter((session: any) => session && session.compactAllowAlways === true);
-            if (!getConfig().approvedPaths.length && !compactSessions.length) return;
-            askConfirm('清除全部「总是允许」的授权（文件写操作 + AI 主动压缩）？清除后恢复逐次审批。', () => {
-                getConfig().approvedPaths = [];
-                for (const session of compactSessions) session.compactAllowAlways = false;
+            // 「总是允许」有三个作用域：全局写路径 / 全局读根（工作区外读）/ 会话级压缩授权。
+            // 判据与清空都走 pane 的同一组纯函数——读根曾经只写不撤，别让新增一类授权再漏一处。
+            if (!permMod.hasApprovedGrants(getConfig(), getSessions())) return;
+            askConfirm('清除全部「总是允许」的授权（文件写操作 / 工作区外读取 / AI 主动压缩）？清除后恢复逐次审批。', () => {
+                const cleared = permMod.clearApprovedGrants(getConfig(), getSessions());
                 saveAIConfig();
-                if (compactSessions.length) persistSessions();
+                if (cleared.compact) persistSessions();
                 permMod.renderApprovedSettings();
-                flash(compactSessions.length
-                    ? '已清除授权（含 ' + compactSessions.length + ' 个会话的压缩授权）'
-                    : '已清除全部写操作授权');
+                const parts = [];
+                if (cleared.writePaths) parts.push('写路径 ' + cleared.writePaths);
+                if (cleared.readRoots) parts.push('读根 ' + cleared.readRoots);
+                if (cleared.compact) parts.push('压缩授权 ' + cleared.compact + ' 个会话');
+                flash('已清除授权：' + parts.join('、'));
             }, '清除', '清除授权');
         });
         if (opt.permissionClassifier) opt.permissionClassifier.addEventListener('change', () => {

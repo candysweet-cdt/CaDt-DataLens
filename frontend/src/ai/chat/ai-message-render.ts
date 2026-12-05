@@ -57,8 +57,8 @@ export const AI_ATTACH_PLACEHOLDER = '（已附加引用/文件，见 <attachmen
  * deps
  */
 export function createAIMessageRender(deps: AIMessageRenderDeps) {
-    // 对话内模型切换记录：分隔线 + 文案。原先末尾挂了个 info 图标想显示账号/推理等级/
-    // 切换时间，但悬停 tooltip 实际不弹出、图标成了摆设，按用户反馈去掉，只留文案。
+    // 对话内模型切换记录：分隔线 + 文案 + 影响说明 ⓘ。原先那个 info 图标用的是原生 title，
+    // 悬停不弹出成了摆设；现在改挂 data-tip（tooltip 运行时唯一认的属性）并立即显示。
     /**
      * 消息外层节点
      * 消息
@@ -69,7 +69,16 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         const text = document.createElement('span');
         text.className = 'ai-model-switch-text';
         text.textContent = (message.content as string) || '模型已切换';
-        row.appendChild(text);
+        const info = document.createElement('span');
+        info.className = 'ai-model-switch-info';
+        info.innerHTML = iconSvg('info', 12);
+        info.setAttribute('aria-label', '切换模型的影响');
+        // 只说本应用真实存在的代价：缓存失效与上下文压缩；不提积分 / 计费（本应用没有）。
+        info.dataset.tip = '对话中途切换模型会使上下文缓存失效，历史信息可能被自动压缩，' +
+            '新模型对这一轮的理解可能短暂下降。';
+        // 明确来求解释的 ⓘ：不等 1 秒停留窗口，悬停即出。
+        info.dataset.tipDelay = '0';
+        row.append(text, info);
         wrap.appendChild(row);
     }
 

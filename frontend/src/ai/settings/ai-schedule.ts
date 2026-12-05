@@ -205,6 +205,37 @@ export function createAISchedule(ctx: AIScheduleDeps) {
     let schedFilter = {status: 'all', keyword: ''};
     let schedCache: any[] = []; // 最近一次 AIScheduleList 结果，供前端筛选复用
 
+    // 立即执行一次：不经过调度器的 nextRunAt，也不改下次触发时间/启用状态——按任务当前配置
+    // 当场投递给目标会话（空闲起一轮，忙则排进信箱）。停用中的任务同样可以手动跑一次，
+    // 这正是「先试跑再启用」的用法。与自动触发同一条注入管道（runScheduledTurn），
+    // 权限档 / full 告警 / 归档唤醒 / 结果回写的语义完全一致。
+    async function runScheduleNow(s: any, afterChange?: any): Promise<void> {
+        if (!s || !s.id) return;
+        const name = aiTextOf(s.name) || s.id;
+        const prompt = aiTextOf(s.prompt);
+        if (!prompt) {
+            flash('任务没有触发指令，无法立即执行：' + name, true);
+            return;
+        }
+        const target = s.sessionId ? getSessions().find((x: any) => x.id === s.sessionId) : null;
+        if (s.sessionId && !target) {
+            flash('目标会话不存在，无法立即执行：' + s.sessionId, true);
+            return;
+        }
+        await runScheduledTurn({
+            scheduleId: s.id,
+            sessionId: s.sessionId || '',
+            name: s.name,
+            prompt: s.prompt,
+            // 只用于提示文案（「第 N 次」）：手动执行不占触发次数，调度器那边不会推进 runCount。
+            runNo: (Number(s.runCount) || 0) + 1,
+            scope: s.scope,
+            profileId: s.profileId || '',
+            modelId: s.modelId || '',
+        }, target, '[定时任务 · ' + name + ']', prompt);
+        if (typeof afterChange === 'function') afterChange();
+    }
+
     // 应用页表格行：列对齐（任务 / 类型+排程 / 下次触发 / 目标会话 / 状态 / 操作），
     // 与弹层/对话框共用的 renderScheduleRow 分开——那行是窄列表，本行是宽表格。
     function renderScheduleTableRow(s: any) {
@@ -267,6 +298,17 @@ export function createAISchedule(ctx: AIScheduleDeps) {
                 flash((s.enabled ? '已停用：' : '已启用：') + s.name);
             }).catch((e: any) => flash('操作失败：' + ((e && e.message) || e), true));
         });
+        const runNow = document.createElement('button');
+        runNow.type = 'button';
+        runNow.className = 'dlg-icon-btn';
+        runNow.dataset.tip = '立即执行一次（不改下次触发时间）';
+        runNow.setAttribute('aria-label', runNow.dataset.tip);
+        runNow.innerHTML = iconSvg('zap', 13);
+        runNow.addEventListener('click', () => {
+            // runScheduledTurn 内部已 try/catch 并把失败 flash + 送消息中心，这里不会再拒；
+            // 用 void 明确「不等结果」，也不写空的 .catch 掩盖可能的意外。
+            void runScheduleNow(s, () => renderScheduleSettings());
+        });
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.className = 'dlg-icon-btn';
@@ -288,7 +330,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
                 }).catch((e: any) => flash('删除失败：' + ((e && e.message) || e), true));
             });
         });
-        actions.append(toggle, edit, remove);
+        actions.append(toggle, runNow, edit, remove);
         row.appendChild(actions);
         return row;
     }
@@ -579,6 +621,8 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         const toggle = document.createElement('button');
         toggle.type = 'button';
         toggle.className = 'ai-pref-btn';
+        toggle.dataset.tip = s.enabled ? '暂停任务' : '继续任务';
+        toggle.setAttribute('aria-label', toggle.dataset.tip);
         toggle.innerHTML = iconSvg(s.enabled ? 'pause' : 'play', 12);
         toggle.addEventListener('click', () => {
             Promise.resolve(backend.AIScheduleToggle(s.id, !s.enabled)).then(() => {
@@ -586,14 +630,28 @@ export function createAISchedule(ctx: AIScheduleDeps) {
                 flash((s.enabled ? '已停用：' : '已启用：') + s.name);
             }).catch((e: any) => flash('操作失败：' + ((e && e.message) || e), true));
         });
+        const runNow = document.createElement('button');
+        runNow.type = 'button';
+        runNow.className = 'ai-pref-btn';
+        runNow.dataset.tip = '立即执行一次（不改下次触发时间）';
+        runNow.setAttribute('aria-label', runNow.dataset.tip);
+        runNow.innerHTML = iconSvg('zap', 12);
+        runNow.addEventListener('click', () => {
+            // 同上：失败由 runScheduledTurn 自己呈现，这里只发起。
+            void runScheduleNow(s, afterChange);
+        });
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.className = 'ai-pref-btn';
+        edit.dataset.tip = '编辑任务';
+        edit.setAttribute('aria-label', '编辑任务');
         edit.innerHTML = iconSvg('rename', 12);
         edit.addEventListener('click', () => openScheduleEditor(s));
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'ai-pref-btn';
+        remove.dataset.tip = '删除任务';
+        remove.setAttribute('aria-label', '删除任务');
         remove.innerHTML = iconSvg('close', 12);
         remove.addEventListener('click', () => {
             askConfirm('删除定时任务「' + s.name + '」？', () => {
@@ -603,7 +661,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
                 }).catch((e: any) => flash('删除失败：' + ((e && e.message) || e), true));
             });
         });
-        actions.append(toggle, edit, remove);
+        actions.append(toggle, runNow, edit, remove);
         row.append(main, actions);
         return row;
     }

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {AI_BUILTIN_SKILLS, aiCtxBannerShow, aiCtxBannerState, aiEstimateToolsTokens, aiFindAttachedImageByRef, aiFormatBytes, aiFormatDuration, aiFormatLiveDuration, aiImageExt, aiImageFromSrc, aiImageSrc, aiIsContextOverflowError, aiMsgActionsStepMode, aiScopeOf, APPROVAL_LOST_TEXT, ASK_LOST_TEXT, ENV_ASK_LOST_TEXT, TOOL_INTERRUPTED_TEXT} from '../../../src/ai/core/ai-constants.ts';
+import {AI_BUILTIN_SKILLS, aiCtxBannerShow, aiCtxBannerState, aiEstimateToolsTokens, aiFindAttachedImageByRef, aiFormatBytes, aiFormatDuration, aiFormatIsoOffset, aiFormatLiveDuration, aiImageExt, aiImageFromSrc, aiImageSrc, aiIsContextOverflowError, aiLocalTimeZone, aiMsgActionsStepMode, aiScopeOf, APPROVAL_LOST_TEXT, ASK_LOST_TEXT, ENV_ASK_LOST_TEXT, TOOL_INTERRUPTED_TEXT} from '../../../src/ai/core/ai-constants.ts';
 import {VISUAL_RULES} from '../../../src/core/visual-spec.ts';
 import {appActionSkillText} from '../../../src/ai/core/app-action-catalog.ts';
 
@@ -186,6 +186,27 @@ test('aiFormatDuration: 天/小时/分/秒四档，显示到整数秒，0 值单
     // 非法输入兜底
     assert.equal(aiFormatDuration(NaN), '不到 1 秒');
     assert.equal(aiFormatDuration(-1000), '不到 1 秒');
+});
+
+// 时间快照块（<time_context>）的格式化底座：本地 ISO 必须含时区偏移且可无损解析回
+// 同一时刻（偏移写错模型就会把「现在」算错）；时区名是 IANA 形态，解析不到给空串。
+test('aiFormatIsoOffset / aiLocalTimeZone: 本地 ISO 含偏移且可逆解析，时区为 IANA 名', () => {
+    const ms = Date.UTC(2026, 11, 5, 17, 7, 46); // 2026-12-06T01:07:46+08:00
+    const text = aiFormatIsoOffset(ms);
+    assert.match(text, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    assert.equal(Date.parse(text), ms, '偏移必须写对：解析回去要还是同一时刻');
+    // 时区偏移与 Date 本身口径一致（半小时时区也覆盖）
+    const date = new Date(ms);
+    const offsetMin = -date.getTimezoneOffset();
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const abs = Math.abs(offsetMin);
+    const pad = (n) => String(n).padStart(2, '0');
+    assert.ok(text.endsWith(sign + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60)), '偏移段与机器时区一致：' + text);
+    // 非法输入回落当前时间，不抛错
+    assert.match(aiFormatIsoOffset(NaN), /^\d{4}-\d{2}-\d{2}T/);
+    const tz = aiLocalTimeZone();
+    assert.ok(typeof tz === 'string');
+    if (tz) assert.match(tz, /^[A-Za-z_+-]+(\/[A-Za-z_0-9+-]+)+$/, 'IANA 形态（如 Asia/Shanghai）：' + tz);
 });
 
 test('aiFormatLiveDuration: 不到 1 小时带十分位小数，小时/天档整数秒', () => {

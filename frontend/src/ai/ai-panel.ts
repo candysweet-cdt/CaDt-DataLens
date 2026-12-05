@@ -5245,6 +5245,10 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 重发的必须是用户正文：已落盘 content 的前缀是上一轮环境块（<system-reminder>），原样带上会叠成两层；与编辑重发 / 复制一致。
         const userText = splitTurnReminderPrefix(userMessage.content).body;
         const media = attachmentsFromImages(userMessage.images).concat(attachmentsFromVideos(userMessage.videos));
+        // 重发保留「这条用户消息是不是应用注入」：定时任务 / Git 快捷操作 / 计划批准等卡片
+        // 重试一次若只带正文，会退化成普通用户气泡（卡片身份丢失，页脚与指令折叠都没了）。
+        // 与新起轮的 opts.app 同一口径，只在原消息确实有 app 元数据时透传。
+        const app = userMessage.app && typeof userMessage.app === 'object' ? userMessage.app : undefined;
         // 文本类附件（文件 / 技能 / 引用 / 选区）快照随消息落盘：重发时要一并带回，
         // 否则剥掉旧环境块后 <attachments> 块按空清单重建，模型看不到用户当初附的内容。
         const texts = normalizeMessageAttachments(userMessage.attachments);
@@ -5253,6 +5257,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         if (sessionOverride) {
             startSessionTurn(session, userText, {
                 truncateAt: userIndex,
+                app,
                 attachments: {
                     images: media.filter((item: any) => item.kind === 'image'),
                     videos: media.filter((item: any) => item.kind === 'video'),
@@ -5265,7 +5270,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         }
         setAttachments(media.concat(texts));
         renderAttachments();
-        submitText(userText, userIndex);
+        submitText(userText, userIndex, {app});
     }
 
     // retryLast 已迁 compose/turn-factory.ts（B17）；chat-factory 的 actions 端口引用它，

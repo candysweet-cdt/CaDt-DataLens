@@ -1,10 +1,10 @@
 // ai-system-context.js：AI 系统提示词组装域——<workspace_rules> 守则、<plan_mode>、<output_language>、
 // 以及 assembleSystemContext（把「稳定」块与个性化、AGENTS.md、记忆、偏好、技能、提醒、环境变量、
 // 工具目录、守则、输出语言拼成系统提示词，返回 {text, meta, turnBlock}）。每轮变化的动态块
-// （工作区状态 / 任务清单 / 任务提醒 / 附件）由 turnContextBundle 单独产出，随起轮的用户消息
+// （时间快照 / 工作区状态 / 任务清单 / 任务提醒 / 附件）由 turnContextBundle 单独产出，随起轮的用户消息
 // 以 <system-reminder> 落盘（系统提示词保持每轮一致，前缀缓存可整段命中）。
 // 从 ai-panel.js 迁出（提示词组装域收敛，ai-panel 只减不增）；面板闭包状态经 ctx getter 注入。
-import {AI_SCOPES, AI_WRITE_SCOPES, aiTextOf} from './ai-constants.ts';
+import {AI_SCOPES, AI_WRITE_SCOPES, aiTextOf, aiFormatDuration, aiFormatIsoOffset, aiLocalTimeZone} from './ai-constants.ts';
 import {escapeXmlText, normalizePersona, personaSegments} from './ai-persona.ts';
 import {remindersForPrompt} from '../chat/ai-reminders.ts';
 import {isReadableImagePath} from '../tools/ai-image-encode.ts';
@@ -457,6 +457,38 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 blocks.push(cog.nudge);
                 meta.cognitionNudge = {chars: cog.nudge.length};
             }
+        }
+
+        // 时间快照（dsh 同款）：模型对「现在」一无所知——「今天几号 / 文件名带日期 / 明早 9 点的
+        // 定时任务」全靠猜。每轮起轮冻结一份：绝对时刻 + 本机时区 + 距上一条模型可见消息的间隔。
+        // 历史旧快照**不做**请求侧折叠（见实时搜身的账：折叠点在上一轮起轮处，会击穿整段前缀
+        // 缓存，省的字符远小于赔的缓存），靠首行「取代」语义保证只认最新；压缩裁掉历史块后
+        // 本块随起轮重注，自动恢复。
+        {
+            const nowMs = Date.now();
+            const tz = aiLocalTimeZone();
+            const timeLines = [
+                '本块取代历史消息中先前的同类时间快照：当前时间一律以本块为准。',
+                '采样于本轮准备时：' + aiFormatIsoOffset(nowMs) + (tz ? '[' + tz + ']' : '') + '。',
+                '无时区限定的日期与时间均按' + (tz || '本机时区') + '解释。',
+            ];
+            // 间隔锚点：bundle 在用户消息落盘**前**调用，session.messages 尾部就是上一条消息；
+            // model-switch / slim-note / changes-summary 只是可视注记，不进模型上下文，跳过。
+            const noteKinds = ['model-switch', 'slim-note', 'changes-summary'];
+            let gapMs = 0;
+            const messages = session && Array.isArray(session.messages) ? session.messages : [];
+            for (let i = messages.length - 1; i >= 0; i--) {
+                const m = messages[i];
+                if (m && noteKinds.indexOf(m.kind) >= 0) continue;
+                const lastTs = m ? Number(m.ts) || 0 : 0;
+                if (lastTs > 0) gapMs = Math.max(0, nowMs - lastTs);
+                break;
+            }
+            if (gapMs > 0) {
+                timeLines.push('距上一条模型可见消息：' + aiFormatDuration(gapMs) + '；间隔较长时不要假设此前的上下文状态仍然有效。');
+            }
+            blocks.push(['<time_context>', ...timeLines, '</time_context>'].join('\n'));
+            meta.time = {ts: nowMs, tz, ...(gapMs > 0 ? {gapMs} : {})};
         }
 
         return {text: wrapTurnReminder(blocks.join('\n')), meta};

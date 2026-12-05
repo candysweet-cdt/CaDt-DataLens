@@ -490,6 +490,28 @@ export function aiFormatLiveDuration(ms: any) {
     return minutes + ' 分 ' + seconds.toFixed(1) + ' 秒';
 }
 
+// 本地墙钟的 ISO 形态（含时区偏移）：2026-12-06T01:07:46+08:00。
+// 时间快照块（<time_context>）用：模型需要可解析的绝对时刻，本地时间比 UTC 直观。
+export function aiFormatIsoOffset(ms: any) {
+    const date = new Date(Number(ms) || Date.now());
+    const pad = (n: any) => String(n).padStart(2, '0');
+    const offsetMin = -date.getTimezoneOffset();
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const abs = Math.abs(offsetMin);
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+        'T' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds()) +
+        sign + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
+}
+
+// IANA 时区名（Asia/Shanghai）：解析不到 / 环境不支持时返回空串，调用方按「本机时区」表述兜底。
+export function aiLocalTimeZone() {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch (e) {
+        return '';
+    }
+}
+
 export function aiFormatSessionTime(ts: any) {
     const date = new Date(Number(ts) || Date.now());
     const now = new Date();

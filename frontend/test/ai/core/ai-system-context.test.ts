@@ -674,12 +674,49 @@ test('范围根只在 workspace_rules 注入一次；aiInjectRoot 关闭时不�
     assert.ok(!t2.text.includes('范围根：/w（工具路径相对此根）'));
 });
 
-test('无工作区 / 无清单 / 无提醒 / 无附件：不生成环境块', async () => {
+test('无工作区 / 无清单 / 无提醒 / 无附件：环境块只剩时间快照（不再有全空形态）', async () => {
     const mod = createAISystemContext(makeCtx());
     const {turnBlock, meta} = await mod.assembleSystemContext({todos: []}, []);
-    assert.equal(turnBlock, '');
+    const time = sectionOf(turnBlock, 'time_context');
+    assert.ok(time, '时间快照每轮必注（空会话首轮它是唯一子块）');
+    for (const tag of ['workspace_context', 'task_todos', 'task_reminders', 'attachments', 'plan_status']) {
+        assert.equal(sectionOf(turnBlock, tag), null, tag + ' 不该注入：' + tag);
+    }
+    assert.ok(!turnBlock.includes('距上一条'), '首条消息（无历史）没有间隔行');
     assert.equal(meta.workspace.loaded, false);
     assert.equal(meta.attachments.count, 0);
+});
+
+// ---- <time_context>：起轮时间快照（dsh 同款） ----
+// 模型对「现在」一无所知：日期 / 时区 / 距上一条消息的间隔全部注入；历史旧快照不做
+// 请求侧折叠（实时搜身的账：折叠点在上一轮起轮处会击穿前缀缓存），靠「取代」语义兜底。
+test('time_context：绝对时刻可解析、带取代语义，间隔行按上一条真实消息算', () => {
+    const mod = createAISystemContext(makeCtx());
+    const now = Date.now();
+    const session = {todos: [], messages: [
+        {role: 'user', ts: now - 3500e3},
+        {role: 'assistant', ts: now - 3500e3 + 60e3},
+        {kind: 'model-switch', ts: now - 1000}, // 可视注记：不进模型上下文，不能当间隔锚点
+    ]};
+    const time = sectionOf(mod.turnContextBundle(session, []).text, 'time_context');
+    assert.ok(time, '应注入 <time_context>');
+    assert.ok(time.includes('取代'), '首行必须有取代语义，历史旧快照才不误导');
+    assert.match(time, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}/, '采样时刻必须是含时区偏移的 ISO');
+    assert.ok(time.includes('距上一条模型可见消息'), '有历史时应注入间隔行：' + time);
+    assert.ok(time.includes('57 分'), '间隔按上一条真实消息（约 57 分钟前）算，不是注记的 1 秒：' + time);
+    assert.ok(!time.includes('1 秒'), '注记（model-switch）不得被当成间隔锚点');
+});
+
+test('time_context：历史全是可视注记 / 无 ts 时不出间隔行，不报错', () => {
+    const mod = createAISystemContext(makeCtx());
+    const onlyNotes = mod.turnContextBundle({todos: [], messages: [{kind: 'slim-note', ts: Date.now() - 500}]}, []).text;
+    assert.ok(sectionOf(onlyNotes, 'time_context'));
+    assert.ok(!onlyNotes.includes('距上一条'), '没有真实锚点就不出间隔行');
+    const noTs = mod.turnContextBundle({todos: [], messages: [{role: 'user'}]}, []).text;
+    assert.ok(sectionOf(noTs, 'time_context'));
+    assert.ok(!noTs.includes('距上一条'));
+    const legacy = mod.turnContextBundle({todos: []}, []).text; // 旧宿主：session 没有 messages 字段
+    assert.ok(sectionOf(legacy, 'time_context'));
 });
 
 test('turnContextBundle 可直接调用（起轮路径，同步产出 turnBlock）', () => {

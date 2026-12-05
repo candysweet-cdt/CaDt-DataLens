@@ -78,6 +78,16 @@ test('splitTurnReminderPrefix：计划审批卡状态（plan_status）是已知�
     assert.equal(parsed.body, '用户对计划的修订意见', '气泡只显示用户正文，不显示注入块');
 });
 
+test('splitTurnReminderPrefix：起轮时间快照（time_context）是已知宿主子块', () => {
+    // 空会话首轮：无 todos / reminders / 工作区 / 附件时 time_context 是 blocks 的唯一子块，
+    // PREFIX_RE 漏认会把整个 <system-reminder> 当用户正文显示进气泡（plan_status 同款坑）。
+    const inner = '<time_context>\n本块取代历史消息中先前的同类时间快照：当前时间一律以本块为准。\n</time_context>';
+    const content = wrapTurnReminder(inner) + '\n现在几点了';
+    const parsed = splitTurnReminderPrefix(content);
+    assert.ok(parsed.reminder.startsWith('<system-reminder>\n<time_context>'), 'time_context 应被识别为宿主子块');
+    assert.equal(parsed.body, '现在几点了', '气泡只显示用户正文，不显示注入块');
+});
+
 test('ai-panel：轮末催促必须包成 <system-reminder> 宿主块，不许裸 user 文本', () => {
     // 实证：裸 <task_todos_check> 会被弱模型当成「用户刚说的话」并据此反问。
     // 回归护栏：注入内容必须走 wrapTurnReminder，角色仍是 user + systemNote + dedupeKey。
