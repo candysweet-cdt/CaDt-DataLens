@@ -4,6 +4,38 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 交互（切换模型留痕加说明点 · 定时任务可暂停 / 继续 / 立即执行一次）
+
+- **「模型已从 X 更改为 Y」后面补 ⓘ**（`frontend/src/ai/chat/ai-message-render.ts`）：说明文案是「对话中途切换模型会使上下文缓存失效，历史信息可能被自动压缩，新模型对这一轮的理解可能短暂下降」——只写本应用真实存在的代价，不提积分 / 计费（本应用没有这套东西）。图标改挂 `data-tip` + `data-tip-delay="0"`：早先那版用原生 `title`，悬停根本不弹，成了摆设。
+- **定时任务「立即执行一次」**（`frontend/src/ai/settings/ai-schedule.ts` 的 `runScheduleNow`）：不经过调度器的 `nextRunAt`，也不改下次触发时间与启用状态，按任务当前配置当场走 `runScheduledTurn` 投递给目标会话（空闲起一轮、忙则排进信箱）。停用中的任务同样能手动跑一次（先试跑再启用），权限档 / full 告警 / 归档唤醒 / 结果回写与自动触发完全同一条管道。入口在应用页面「定时任务」表格行与「自动化」对话框行（闪电图标）。
+- **暂停 / 继续把语义写进 tooltip**：这两枚操作一直存在，但对话框行是纯图标、没有 `data-tip`，标准按钮的说明也不区分状态。现在两处都写「暂停任务 / 继续任务」，编辑 / 删除同样补上说明。
+
+### 修复（应用消息卡重试退化成用户气泡 · 灯箱浅色遮罩 · md 预览不渲染 HTML）
+
+- **重试后应用卡片变普通用户消息**（`frontend/src/ai/ai-panel.ts` 的 `regenerateLast`）：重新生成 / 重试是把最后一条用户消息按正文重发，此前不带 `app` 元数据——定时任务、Git 快捷操作、计划批准、子代理通知这些卡片重试一次就退化成用户气泡（来源标识、页脚语义、指令折叠全丢）。现在面板路径与支线标签页路径都把原消息的 `app` 透传给 `startSessionTurn` 的 `opts.app`，与新起轮时 `sendAppMessage` 的口径一致。
+- **可视化全屏的「灯罩」在浅色模式下是黑的**（`frontend/src/styles/ai.css` 的 `.img-lightbox`）：遮罩、头部条、提示 / 缩放 / 关闭按钮与图片底色全部写死近黑（`rgba(12,12,13,.94)`、`#000`）。ECharts / mermaid 的静态 SVG 背景透明，浅色主题下打开全屏就是「黑底 + 深色字」，标题与数值标签直接看不见。改为跟随界面主题变量（`--bg` / `--panel` / `--muted` / `--hover` / `--text` / `--panel2`），深色主题观感不变。
+- **主题切换时关掉全屏查看层**（`frontend/src/core/image-lightbox.ts`）：层里是打开那一刻的静态 SVG 快照，不会随 `data-theme` 重渲染，继续开着就会得到「浅色遮罩 + 深色图」的错配。监听 `data-theme` 变化时关闭，用户重开一次即得新主题的图，比在查看层里再复制一套 SSR 重渲染管线简单且不会与 widget 的主题逻辑漂移。
+- **md 视图不渲染 HTML**（`frontend/src/core/markdown.ts` + 编辑器预览 / 阅读模式 / 预览窗 / 导出）：渲染器把 `html` 关死，README 的 `<div align="center">`、徽章 `<img>` 全被当文本转义，整页是一行行源码。`html` 选项改为开启，但由 `html_block` / `html_inline` 两条规则按渲染环境裁决：`env.allowHtml` 才输出原始标签，其余上下文照旧整体转义——AI 回复与应用消息是不可信内容，维持「HTML 不执行」的边界；用户自己打开的文档（分屏 / 整页预览、阅读模式、预览窗、HTML 导出）放行，并且仍整页过 DOMPurify。预览的分段 sanitize 与失效回退同口径补 `ADD_URI_PROTOCOL: ['c']`（原始 HTML 里的 Windows 盘符图片路径）。回归钉：`frontend/test/core/markdown.test.ts` 的「env.allowHtml 才渲染原始 HTML；默认仍整体转义」（块级 + 行内两条规则都断言）。
+
+### 交互（版本更新：程序内一键下载安装 + 状态栏常驻提示）
+
+改造前更新只有半条链：检查完把安装包地址丢给系统浏览器，用户自己下载、双击安装包、**手动关掉正在运行的程序**再点下一步；新版本提示只走右下角 toast 与消息徽标，实际经常被忽略。
+
+- **安装包主动让程序退出**（`build/windows/installer/project.nsi` 的 `ensure_app_closed`）：检测到 `datalens.exe` 在跑时先发 `--quit`——单实例 ID 固定，即使正在运行的是便携副本，转发也会落到真正的主实例，它先结算 AI 回合再退出；最多轮询 15 秒（安装目录里没有可用的启动器时只等 3 秒），仍未退出才进强制分支：交互安装问一句「是否强制结束」，静默安装（`/S`）直接结束，`taskkill` 也失败则报错退出而不是假装装好。
+- **内置下载器**（`internal/update/download.go`，新增绑定 `DownloadUpdate` / `GetUpdateDownload` / `CancelUpdateDownload` / `InstallUpdate`）：安装包流式写到 `%APPDATA%\CandySweet\CaDt-DataLens\updates\`，先写 `.part` 再校验改名，可取消、幂等（同版本重试复用已下副本）。安全面收在引擎侧：只接受 `gitee.com` 域名的 https 直链（地址来自 Release 元数据，属外部数据）、体积区间 1 MB–512 MB、落盘后必须能通过 PE 头校验；进度经 `app-update-progress` 事件按 250 ms / 512 KB 节流推送。
+- **下载完自动进安装向导**：更新对话框里的主按钮从「下载安装包」（打开浏览器）改成「下载并安装」，下载完成 1.2 秒后自动启动安装程序，随后由程序侧发起的优雅退出收尾（`installUpdate` 经注入的 `Deps.RequestQuit` 调 `beginGracefulQuit`，先结算 AI 回合再退出）；用户只用在向导里点几下，不必再开浏览器、也不必手动关程序。
+- **提示搬到视觉主动线**：状态栏**左侧**（文件侧边栏按钮右边）常驻「新版本 vX.Y.Z」胶囊，点击直接打开更新面板；每个版本**首次发现**时还会自动弹出更新对话框（`cadt.update.promptedVersion.v1` 按版本记忆，不重复打断），消息中心只留一条历史记录、不再依赖 toast 提醒。
+- 测试：`internal/update/download_test.go`（文件名净化 / 下载域名与协议白名单 / PE 与体积校验 / 端到端落盘与进度回调 / HTTP 失败与过小内容拒绝）、`frontend/test/shell/update-check.test.ts`（胶囊文案、每版本只自动弹一次、进度文案与百分比回算，已登记 `npm test`）。
+- **失败也有出口**：更新面板左下角常驻一个「在浏览器中打开 ↗」文字链接（不是右侧按钮、也不是只在失败时才出现），指向发布页 / tag 页——用户看得到本次更新说明、历史版本与全部附件，也顺手解决了内置下载走不通（老版本、域名被拦、磁盘写不进）时的手动更新。
+
+### 修复（AI 审批的「总是允许」读根只写不撤）
+
+审批卡上点一次「总是允许读此目录」，路径就写进 `ai-config.json` 的 `approvedReadRoots`，此后该目录树下的读取直接放行（`security/ai-read-roots.ts` 的判定链）。但设置页从来没有这一项的出口：授权清单只画 `approvedPaths`（写路径），「清除全部授权」也只清它与会话级压缩授权——用户既看不到自己批准过哪些读根，也撤不掉，只能手改配置文件。
+
+- **「已授权路径」分两组**（`ai/security/ai-permission-settings.ts`）：写路径与「工作区外读根」各自成组、每条带 `×` 撤销；只有一组非空时只出那一组，两组都空才显示一条合并空态（「所有写操作与工作区外读取每次询问」）。读根的删除比较走 `normalizeReadRoot`，与放行判定同一实现——反斜杠 / 尾分隔符的写法也能删掉自己，不会误删别的条目。
+- **清除按钮覆盖三处**：确认文案改为「文件写操作 / 工作区外读取 / AI 主动压缩」，清空逻辑与按钮可用态收进同一组纯函数 `approvedGrantsOf` / `hasApprovedGrants` / `clearApprovedGrants`；「只有会话级压缩授权时按钮仍可用」这条旧行为随之保住，以后再加一类授权走同一入口，不会再漏某一处。
+- 回归钉：`frontend/test/ai/security/ai-permission-approved.test.ts`（9 例：脏数据归一、只有读根 / 只有压缩授权也算有、清空覆盖三类且不动会话内容、两组渲染与 `×` 撤销、反斜杠写法、撤销写路径不误删读根、按钮禁用判据）。
+
 ### 性能（Git 状态从「定时轮询」改为「按变化刷新」· Gitee #IL0NFQ 后续）
 
 上一条修复止住了 `git.exe` 堆积，但每个周期的成本没变：仓库一个字没改也每 3 秒扫一遍。本仓库实测（热缓存，一轮状态查询）：**577 ms / 5 次 git 调用 / 15 个进程 → 177 ms / 3 次 / 6 个**，仓库无变化时不再拉起任何 git 进程。
