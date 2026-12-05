@@ -123,22 +123,6 @@ CaDt-DataLens.exe --ai-session=<id>
 
 Supports open-and-locate (`path[:line[:column]]`, `--line` / `--column` / `--goto`), targeted opening (`--open-settings` / `--ai-session` / `--memo`), window shapes (`--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit`) and headless subcommands (`--convert`, `--check-patch` / `--apply-patch` / `--revert-patch`, `--integrate` / `--unintegrate`). Full reference and exit codes: [CLI reference](docs/reference/cli.md).
 
-### Keyboard shortcuts
-
-The ones you will use most:
-
-| Action | Shortcut |
-| --- | --- |
-| Command palette | `Ctrl+Shift+P` |
-| Global search | double-tap `Shift` |
-| Toggle AI panel | `Alt+9` |
-| Run current file | `F5` |
-| File sidebar / structure view / group chat sidebar | `Ctrl+B` / `Alt+7` / `Alt+8` |
-| Terminal / debug console | `Alt+F12` / `F12` |
-| AI float window / terminal panel / debug console (global hotkeys) | `Ctrl+Alt+A` / `Ctrl+Alt+T` / `Ctrl+Alt+D` |
-
-Three key styles can be switched in settings (CandySweet default / IDEA / VS Code). Full tables: [keyboard shortcuts](docs/reference/shortcuts.md).
-
 ### Supported file types
 
 JSON / JSONL, YAML, XML / SVG, CSV / TSV, TOML, INI / Properties, Markdown, patches, dozens of programming languages, images / video / audio and binary; unrecognized binary is shown as plain text or read-only hex. Full extension list and available views: [supported file types](docs/reference/file-types.md).
@@ -185,7 +169,7 @@ powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 
 - `tools/rebuild-exe.ps1` runs the Go and frontend test gates first, then builds `build/bin/CaDt-DataLens.exe` and replaces the portable copy `datalens.exe` in the repository root; `wails3 doctor` checks the environment.
 - The pre-commit gate is `powershell -NoProfile -File tools/check.ps1` (double-click entry: `tools/check.cmd`).
-- Installer: `tools\build-installer.cmd` (needs NSIS 3 and signtool), output `build/bin/CaDt-DataLens-amd64-installer.exe`. Signing, version sync and the release checklist are in [packaging and release](docs/packaging.md).
+- Installer: `tools\build-installer.cmd` (needs NSIS 3 and signtool), output `build/bin/CaDt-DataLens-amd64-installer.exe`.
 - Build variant: `-IncludeMCP` compiles in the v3 built-in MCP server (external agents drive the app UI over Streamable HTTP, including heavyweight tools such as `js_eval`), writing the token and endpoint to `<app data dir>\mcp-server.json`; **the standard build does not contain that endpoint at all** — see [docs/finished-plans/app-mcp-server.md](docs/finished-plans/app-mcp-server.md).
 - Frontend-only work can run against mock data in a browser: `cd frontend && npm run dev`, open `http://localhost:5173/`, with mock scenario parameters such as `?jsonl` `?yaml` `?csv` `?large` `?gbk` (uses `mock://samples/`, never touches real files).
 
@@ -228,7 +212,7 @@ Full list and details: [known limitations](docs/reference/known-limits.md).
 
 ## Contributing
 
-Issues and PRs are welcome. Please read [collaboration and delivery](docs/collaboration/README.md) first.
+Issues and PRs are welcome.
 
 - **Issues**: use the templates in [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE). Bug reports must include reproduction steps, version and environment, and **a repository-wide scan for the same pattern** (so a fix is not applied to one spot only); feature requests must state which layer is touched, whether a new dependency is needed, and the acceptance criteria.
 - **Pull requests**:

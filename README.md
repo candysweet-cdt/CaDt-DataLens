@@ -123,22 +123,6 @@ CaDt-DataLens.exe --ai-session=<id>
 
 支持打开定位（`路径[:行[:列]]`、`--line` / `--column` / `--goto`）、定点打开（`--open-settings` / `--ai-session` / `--memo`）、窗口形态（`--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit`），以及 headless 子命令（`--convert` 格式互转、`--check-patch` / `--apply-patch` / `--revert-patch` 补丁、`--integrate` / `--unintegrate` 系统集成）。完整参数与退出码见 [命令行参考](docs/reference/cli.md)。
 
-### 快捷键
-
-最常用的几条：
-
-| 操作 | 快捷键 |
-| --- | --- |
-| 命令面板 | `Ctrl+Shift+P` |
-| 全局搜索 | 双击 `Shift` |
-| 打开 / 关闭 AI 面板 | `Alt+9` |
-| 运行当前文件 | `F5` |
-| 文件侧边栏 / 结构视图 / 群聊侧栏 | `Ctrl+B` / `Alt+7` / `Alt+8` |
-| 终端 / 调试控制台 | `Alt+F12` / `F12` |
-| 呼出 AI 浮窗 / 终端面板 / 调试控制台（全局热键） | `Ctrl+Alt+A` / `Ctrl+Alt+T` / `Ctrl+Alt+D` |
-
-键位可在设置里切换三套风格（CandySweet 默认 / IDEA / VS Code）。完整表格见 [快捷键参考](docs/reference/shortcuts.md)。
-
 ### 支持的文件类型
 
 JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI / Properties、Markdown、补丁、几十种代码语言、图片 / 视频 / 音频与二进制；未识别的二进制按纯文本或只读十六进制展示。完整扩展名与可用视图见 [支持的文件类型](docs/reference/file-types.md)。
@@ -183,7 +167,7 @@ powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 
 - `tools/rebuild-exe.ps1` 先跑 Go + 前端测试门，再构建 `build/bin/CaDt-DataLens.exe` 并替换仓库根目录的便携副本 `datalens.exe`；`wails3 doctor` 可检查环境。
 - 提交前的全量门禁是 `powershell -NoProfile -File tools/check.ps1`（双击入口 `tools/check.cmd`）。
-- 安装包：`tools\build-installer.cmd`（需 NSIS 3 与 signtool），产物 `build/bin/CaDt-DataLens-amd64-installer.exe`。签名、版本号同步与发布检查清单见 [打包与发布流程](docs/packaging.md)。
+- 安装包：`tools\build-installer.cmd`（需 NSIS 3 与 signtool），产物 `build/bin/CaDt-DataLens-amd64-installer.exe`。
 - 构建变体：加 `-IncludeMCP` 会编译进 v3 内置 MCP server（外部 agent 经 Streamable HTTP 驱动应用界面，含 `js_eval` 等重权能工具），令牌与端点写入 `<应用数据目录>\mcp-server.json`；**标准构建完全不含该端点**，详见 [docs/finished-plans/app-mcp-server.md](docs/finished-plans/app-mcp-server.md)。
 - 只调前端时可用 mock 数据在浏览器里跑：`cd frontend && npm run dev`，打开 `http://localhost:5173/`，mock 场景参数如 `?jsonl` `?yaml` `?csv` `?large` `?gbk`（走 `mock://samples/`，不读写真实磁盘）。
 
@@ -226,7 +210,7 @@ CaDt-DataLens/
 
 ## 贡献
 
-欢迎提 Issue 与 PR。开始前请先读 [协作与交付流程](docs/collaboration/README.md)。
+欢迎提 Issue 与 PR。
 
 - **提 Issue**：用 [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE) 里的模板。缺陷报告要求写清复现步骤、版本与环境，并**对同款模式做全仓扫描**（避免只修一处）；功能请求要求说明触碰哪一层、是否新增依赖与验收标准。
 - **提 PR**：
