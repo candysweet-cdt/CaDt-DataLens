@@ -4,8 +4,9 @@
 // 占一个标签页。doc 分两类——
 //   1. 文件标签页：path ≠ null（磁盘文件 / 未保存新文档）
 //   2. 虚拟标签页：path === null，又分两族
-//      · 视图型（本表登记的 7 类）：doc 上有标记位，createDocEditor 建自定义面板，
+//      · 视图型（本表登记的那几类）：doc 上有标记位，createDocEditor 建自定义面板，
 //        没有 doc.editor；本模块只回答「这是哪一类」，视图实现仍在各域（避免反向依赖）
+//        （别在此处写死类数：类数以下面 TAB_KINDS 的数组长度为准，写数字必过期）
 //      · 文本型：openVirtualDoc 产出（untitled + viewKind），复用通用编辑器
 //
 // 放在 core/ 而不是 editor/：editor/ 与 bridge/ 是同级的两个域、互相不 import

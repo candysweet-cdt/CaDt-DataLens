@@ -59,7 +59,7 @@
 | **组合根** | 唯一持有全局状态、唯一 import 一切、只装配不实现的那一层：前端 `frontend/src/main.js`、Go 根包 `main` | ✅ 「composition root」（引用外部说法时）<br>❌ 「入口文件」「主文件」 | `frontend/src/main.js`；Go 侧 `app_core.go`（`NewApp` 装配）；分层口径 `frontend/arch-policy.mjs:67` 的 `TIERS` 第 4 档 |
 | **分区**（AREA）/ **tier** | arch-policy 的可校验单位：21 个 `AREAS`，tier 0–4 决定谁能 import 谁（R1 方向、R2 同层隔离） | ✅ 「arch 分区」<br>❌ 与「域」混用（域是自然语言的职责组，分区是机器校验的单位，多数情况一一对应但不等价） | `frontend/arch-policy.mjs:79`（`AREAS`）、`:67`（`TIERS`）；检查器 `frontend/scripts/arch-check.mjs`（`npm run arch:check`） |
 | **服务** | 「一组状态的唯一所有者 + 一个稳定接口」的实例（`state/*-service.ts`，实现 `Service` 接口）。是否进容器是实现细节 | ✅ 「状态服务」<br>❌ 「Service 类」（Go 侧的 Service 是另一回事，见 §3） | 接口 `frontend/src/core/service.ts:17`；实例 `frontend/src/state/doc-service.ts`、`workspace-service.ts`、`settings-service.ts`、`notify-service.ts`、`ui-shell-service.ts` |
-| **服务容器** | 按依赖顺序创建、按反向顺序销毁的最小容器（`register` / `get` / `dispose`）。当前**只装了 2 个服务**：`doc`、`workspace` | ✅ 「container」 | `frontend/src/core/container.ts:50`；注册点 `frontend/src/main.js:528`、`:541`；其余三个服务直接 new（`main.js:1084` / `:1095` / `:1096`），不进容器 |
+| **服务容器** | 按依赖顺序创建、按反向顺序销毁的最小容器（`register` / `get` / `dispose`）。当前**装了 3 个服务**：`doc`、`workspace`、`ai-user-questions`（注册点 `frontend/src/main.ts:554-575`，每完成一个域的服务化就注册一行） | ✅ 「container」<br>❌ 与插件能力容器混用——那是 `plugin/plugin-container.ts`（插件能力注册表，另一回事） | `frontend/src/core/container.ts:50`；注册点 `frontend/src/main.ts:548-575`；其余三个服务（settings / notify / ui）由 `createSettingsUI` 手工装配、不进容器 |
 | **状态服务化** | 把 `main.js` 顶层的裸 `let` 收进服务实例的动作，有明确「该做 / 不该做」判据（身份型状态、状态簇、多写点 → 该做；配置快照、单例槽位、重 deps 模块 → 不该做） | ✅ 「服务化」 | `frontend/arch-policy.mjs:18-37`（判据正文）、`frontend/src/core/service.ts:5-15`（同一份判据的副本，改一处要同步另一处） |
 | **Feature** | **本仓库没有这个层级**。只有两处注释借用：一处在说「消费方 / 组合根侧」，一处在说「模块（分节）边界」——两处所指还不一样 | ❌ 不要用它指代任何东西；说「域模块 / 分区 / 组合根 / 分节」 | `frontend/src/core/service.ts:32`、`frontend/src/settings/settings-wordcount.ts:5`（两处都待改写，见 §4） |
 
@@ -78,7 +78,7 @@
 
 | 项 | 现状 | 为什么不确定 |
 |---|---|---|
-| 视图型标签页是 **7 类**还是 **12 类** | `frontend/src/core/tab-kinds.ts:7` 的注释写「本表登记的 7 类」，但同一个 `TAB_KINDS`（`:32`）现有 **12 项**（browser / memo / terminal / agent / team / sidechat / groupmember / orchestration / appPage / dbTable / dbConsole / dbRedisKey） | 无法从代码判断「7」是**过期注释**（新增 5 类时漏改），还是作者刻意只算「第一族（具体业务对象）」+ 2 个早期项的口径。两个解释都能自圆其说，需维护者裁 |
+| ~~视图型标签页是 **7 类**还是 **12 类**~~<br>✅ 已裁决（2026-12-05） | 按「不写死数字」处理：`frontend/src/core/tab-kinds.ts:7` 的注释已改为「本表登记的那几类」并注明「类数以 `TAB_KINDS` 数组长度为准，写数字必过期」。当前 `TAB_KINDS` 共 12 项（browser / memo / terminal / agent / team / sidechat / groupmember / orchestration / appPage / dbTable / dbConsole / dbRedisKey） | 两种口径（过期注释 / 刻意只算早期那一族）都能自圆其说，于是绕开口径之争：注释不再声明类数，需要数字时以数组长度为唯一真源。`docs/finished-plans/tab-registry.md` 里的「7 类」是当时方案的历史记载，按存档保留不改 |
 | `frontend/src/core/service.ts` 指向的 `shell/services.ts` | 该文件第 26 行注释说「具体有哪些服务由 `shell/services.ts` 的 `Services` 类型声明」，但 `frontend/src/shell/services.ts` **不存在**；同文件导出的 `pickService`（`:34`）与 `ServiceRegistry`（`:28`）全仓无引用 | 可能是「计划中未建」的文件，也可能是试点后遗留的死代码。没有 commit 说明可查，不猜 |
 | 「标签」是否收敛 | AI 动作文案固定用「标签」（`close_tab` / 「关闭标签」，`frontend/src/ai/core/app-action-catalog.ts:49`），文档与 UI 长文案用「标签页」 | 动作名属于对外契约（模型已按此训练出习惯），改名有成本；本表暂按「两处合法」处理，是否统一需维护者定 |
 | `Feature` 的两处注释 | `core/service.ts:32`（「仅供 Feature / 组合根使用」）与 `settings/settings-wordcount.ts:5`（「分节即 Feature 边界」） | 都是从 dsh/Cordis 借来的词，但两处所指不同（前者≈消费方，后者≈模块边界），且仓库没有这一层。改写方向需确认（本表已把它列为禁用词） |
