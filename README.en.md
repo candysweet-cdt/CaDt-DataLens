@@ -161,10 +161,7 @@ The documentation is written in Chinese.
 | [Plugin development guide](docs/plugins/README.md) | Plugin contract, trust model, bundled examples |
 | [Bundled Agent Skills](docs/skills/README.md) | Skills shipped with the repository |
 | [Sample data](docs/samples/README.md) | Synthetic samples per format, ready to open |
-| [Packaging and release](docs/packaging.md) | Version rules, installer, signing, releases and update checks |
-| [Collaboration and delivery](docs/collaboration/README.md) | Role boundaries, git discipline, gates, releases, incident reviews, external PRs |
 | [Repository layout](docs/repo-layout.md) | Per-file / per-package responsibilities and hidden constraints |
-| [Finished plans](docs/finished-plans/) | Design docs and decision records (index: [INDEX.md](docs/finished-plans/INDEX.md)) |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 
 ## Building from source

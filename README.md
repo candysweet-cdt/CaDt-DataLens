@@ -159,10 +159,7 @@ JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI / Properties、Markdown
 | [插件开发指南](docs/plugins/README.md) | 插件契约、信任模型、随仓库分发的样例 |
 | [内置 Agent Skill](docs/skills/README.md) | 随仓库分发的技能清单 |
 | [示例数据](docs/samples/README.md) | 按格式提供的合成示例，可直接打开 |
-| [打包与发布流程](docs/packaging.md) | 版本号规则、安装包、签名、Release 与检查更新 |
-| [协作与交付流程](docs/collaboration/README.md) | 角色写边界、git 纪律、门禁、发版、事故复盘、外部 PR 收口 |
 | [仓库目录地图](docs/repo-layout.md) | 逐文件 / 逐包职责与暗约束 |
-| [已实施方案存档](docs/finished-plans/) | 设计方案与决策记录（按主题索引见 [INDEX.md](docs/finished-plans/INDEX.md)） |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 
 ## 从源码构建
