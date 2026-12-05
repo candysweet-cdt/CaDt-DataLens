@@ -56,7 +56,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   - 实现：`tools/hooks/git-guard.mjs`（PreToolUse → 退出码 2 + stderr；Cursor 的 `beforeShellExecution` → `{"permission":"deny"}`），四份配置分别覆盖 WorkBuddy / CodeBuddy（`.workbuddy/settings.json`，另含 `permissions.deny`）、Claude Code 系（`.claude/settings.json`）、Cursor（`.cursor/hooks.json`）、ZCode（仓库根 `zcode.json`：`hooks.enabled:true` + PreToolUse `process` 型挂 node，免 shell 引号问题；**项目钩子要在 ZCode 客户端信任工作区后才注册**，未信任时日志报 `config_project_hooks_pending_trust` 且静默放行）。**新增 harness 就在它自己的配置里挂同一个脚本**（PreToolUse 事件、matcher `Bash`）。
   - 判定口径：只认**命令位置**的 `git`——`grep "git checkout"`、`git log --grep=…`、提交信息里出现这个词都不拦；`Write`/`Edit` 正文不经过这条判定。
   - 边界：护栏不是沙箱（换别名、改配置都能绕）。真正的纪律是「**未提交的改动不是可丢的东西**」：同文件多会话叠加改动时，任何整文件回退都必须先备份 + 用户确认。要再加同类命令（`reset --hard`、`clean -fd`、`stash drop`…）在脚本的 `BLOCKED_SUBCOMMANDS` 表里加一条即可，`--check` 可当场验证。
-- **`.workbuddy/` 下只有 `settings.json` 可以入库**（hook / 权限规则要对所有会话生效），其余是本机状态（见 `.gitignore` 的 `.workbuddy/*` + `!.workbuddy/settings.json`）。
+- **`.claude/` / `.cursor/` / `.workbuddy/` / `zcode.json` 一律不入库**：这些是各 AI 助手 / IDE 的本地配置（hook / 权限规则属本机状态，不随仓库分发），已在 `.gitignore` 整目录忽略。**新增 harness 的配置也照此办理**——本地配置只放本机，不进版本库。
 - **沙箱联调禁止打真实工作区**：workspace-write 会在写根上落下能力 SID allow ACE、Everyone `FILE_DELETE_CHILD` deny 与 Low 完整性标签；Low 标签会继承给整棵树，使仓库内所有 exe（含 `node_modules` 构建工具）以 Low 启动，导致构建工具无法删除 Medium 临时文件。自动化测试一律用 `t.TempDir()`；人工联调用 `.cadt/tmp/sandbox-*` 下的隔离目录并在脚本头断言 `pwd`。**确需真实工作区时必须先 `sandbox.Scan` 记录基线、事后 `sandbox.Revoke`，且只限维护者明确授权**。起因：2026-11-27 提权联调把 Low 标签贴到仓库根，`vite build` 报 Access denied，见 `docs/reports/incident-2026-11-27-sandbox-low-label.md`。
 
 ### 代码规模与质量红线（写码必读）
