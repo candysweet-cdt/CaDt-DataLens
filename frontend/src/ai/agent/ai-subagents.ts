@@ -2151,7 +2151,12 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             key: record.key,
             toolCallId: record.toolCallId,
             depth: record.depth,
-            mode: record.mode || 'background',
+            // 冷唤醒 / 重启续跑一律按 background 结算：原来的阻塞调用（spawn_agent 的 await）
+            // 早已返回，结论不可能再塞回那条工具结果——只能走收件箱通知。沿用 record.mode
+            // 会让 finalizeSubAgent 的 mode==='background' 闸门把结算通知吞掉，父代理的
+            // wait_agent 永远等不到（2026-12-05 实机复现：blocking 派单 → agent_send 唤醒 →
+            // 完成任务却零通知，只能 agent_stop 收回结论）。
+            mode: 'background',
             parentSessionId: record.parentSessionId,
             rootSessionId: record.rootSessionId,
             parentToolMessage: toolMessage,
@@ -2194,7 +2199,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             wrapUp: false,
             toolCalls: new Map(),
             profileCfg: subAgentConfigFor(record.profile, record.entry),
-            systemPrompt: subSystemPromptFor(record.depth, record.mode, (record.session && record.session.capabilities) || null, !!sub.worktree),
+            // 与上面的 mode 一致：复活即后台语义，系统提示词也必须按 background 生成
+            // （想用 record.mode 会让「你是被阻塞等待的子代理，不能提问」那套措辞跟着回来）
+            systemPrompt: subSystemPromptFor(record.depth, 'background', (record.session && record.session.capabilities) || null, !!sub.worktree),
             usage: null,
         };
         // 终态记录移出（重新变 live）：事件路由、HUD、LRU 都以 subAgents 为准

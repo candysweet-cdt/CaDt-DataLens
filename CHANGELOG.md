@@ -59,6 +59,10 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - `.gitattributes` 给 `frontend/public/vendor/**` 标 `linguist-vendored`、`docs/samples|plugins` 标 `linguist-documentation`——第三方库（mermaid / echarts / elk 等约 8 MB）不再盖住自写代码在 GitHub 语言统计里的占比。
 
 
+### 修复（子代理 · 冷唤醒后收不到完成通知）
+
+- 已经用 `agent_send` 唤醒过的子代理跑完后，父代理现在能收到完成通知：冷唤醒一律按后台语义复活（`reviveSubAgent` 的 `mode` 与系统提示词都置为 `background`，`frontend/src/ai/agent/ai-subagents.ts`）。此前沿用原记录的 `blocking` 模式，而结算通知只发给后台模式——那次 `spawn_agent` 的 await 早已返回，结论无处可去，父代理的 `wait_agent` 只能等到超时、必须 `agent_stop` 手动收回。副作用是复活后的代理会拿到后台工具面（可 `ask_user`、计入后台任务 HUD），与原语义一致。
+
 ### 修复（状态栏 · 视图型虚拟标签页）
 
 - 应用页面 / 快捷便签 / 子代理详情 / 数据表这类**视图型虚拟标签**占着内容区时，状态栏不再显示上一个文件遗留的「· 树视图」后缀与尺寸 / 编码 / 行尾 / 字数 / 行列，只显示标签自己的类型名（浏览器标签仍显示 URL）。成因：`updateStatus` 一律按文件形态拼「格式名 · 视图名」，而 `currentMode` 停在切走前那个文件的模式。改为用 `core/tab-kinds.ts` 的 `tabMetaOf(doc)` 判族并统一清空文件专属字段（`frontend/src/editor/editor-groups.ts`），切回文件标签时全部原样恢复。

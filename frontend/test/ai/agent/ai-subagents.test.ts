@@ -470,3 +470,25 @@ test('startSubAgent：工厂 ctx.ui 必须先解构，函数体内不得写 ctx.
     assert.doesNotMatch(codeOnly, /ctx\.ui\./,
         '发现 ctx.ui.xxx：startSubAgent(ctx, input) 的形参 ctx 会遮蔽工厂 ctx，运行期会崩，应改用 ui.xxx');
 });
+
+// 源码静态守卫：冷唤醒的代理一律按 background 结算。
+// 2026-12-05 实机复现：blocking 派单 → 完成后 agent_send 唤醒 → 子代理跑完却零通知，
+// 父代理的 wait_agent 一直等到超时，只能 agent_stop 收回结论。
+// 成因两条互为前提：① 复活沿用 record.mode（blocking），② finalizeSubAgent 只给
+// mode === 'background' 发结算通知——而那次 spawn_agent 的 await 早就返回了，
+// 结论根本不可能再塞回工具结果。修法是复活即后台语义（mode + 系统提示词一起改）。
+test('reviveSubAgent：冷唤醒一律按 background 结算，否则父代理收不到完成通知', () => {
+    const srcPath = fileURLToPath(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url));
+    const src = readFileSync(srcPath, 'utf8');
+    const start = src.indexOf('function reviveSubAgent(');
+    const end = src.indexOf('// agent_send 执行体', start);
+    assert.ok(start >= 0 && end > start, '应能截出 reviveSubAgent 的函数体');
+    const revive = src.slice(start, end);
+    assert.match(revive, /mode: 'background',/, '复活必须把 mode 置为 background（沿用 record.mode 会吞掉结算通知）');
+    assert.doesNotMatch(revive, /mode: record\.mode/, '不许再沿用 record.mode');
+    assert.match(revive, /subSystemPromptFor\(record\.depth, 'background'/,
+        '系统提示词也要按 background 生成，否则措辞仍按「有人在阻塞等你」写');
+    // 结算闸门本身不变（阻塞模式的结论确实已作为工具结果交出）：两条要一起成立
+    assert.match(src, /if \(sub\.mode === 'background' && \(state === 'done' \|\| state === 'error'\)\) \{/,
+        '结算通知仍只发给后台模式——所以复活必须是后台模式');
+});
