@@ -242,7 +242,9 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
 // renderMarkdownBlocks 按顶层块渲染 Markdown，并用 data-md-start/end
 // 标注每块对应的源码行区间（0 基，含头不含尾），供预览选区反向取 md 源码。
 function renderMarkdownBlocks(text: string): Dict[] {
-    const env = {};
+    // 用户文档预览：放行原始 HTML（README 的 <div align="center"> / 徽章 <img>）。
+    // 渲染结果仍整页过一遍 DOMPurify，脚本 / 事件属性照旧被剥。
+    const env: Dict = {allowHtml: true};
     const tokens = deps.markdownRenderer.parse(text || '', env);
     const blocks: Dict[] = [];
     let i = 0;
@@ -276,10 +278,18 @@ function markdownBlockHash(html: string): string {
     return hash.toString(36) + ':' + html.length.toString(36);
 }
 
+// DOMPurify 3.4 的 d.ts 未登记 ADD_URI_PROTOCOL（运行时已支持）：统一从这里收敛断言，
+// 调用点保持「字符串进、字符串出」，不必各写一次 as any / TrustedHTML 断言。
+function sanitizeHtml(html: string, config: Record<string, unknown>): string {
+    return (DOMPurify.sanitize as unknown as (input: string, cfg: unknown) => string)(html, config);
+}
+
 function sanitizeMarkdownSegment(html: string): string {
-    return DOMPurify.sanitize(html, {
+    return sanitizeHtml(html, {
         USE_PROFILES: {html: true, mathMl: true, svg: true},
         ADD_ATTR: ['target', 'rel', 'id'],
+        // 与共享渲染器同口径：放行 Windows 盘符路径（原始 HTML 里的 <img src="C:/...">）
+        ADD_URI_PROTOCOL: ['c'],
     });
 }
 
@@ -288,7 +298,7 @@ function renderMarkdownBlocksHtml(text: string): string {
     try {
         blocks = renderMarkdownBlocks(text);
     } catch (e) {
-        return deps.renderMarkdownHtml(text);
+        return deps.renderMarkdownHtml(text, {allowHtml: true});
     }
     let html = '';
     for (const block of blocks) {
@@ -301,9 +311,12 @@ function renderMarkdownBlocksHtml(text: string): string {
         }
     }
     // 整页只净化一次：逐块 sanitize 会为每个顶层块各建一个 document 并全量遍历
-    return DOMPurify.sanitize(html, {
+    return sanitizeHtml(html, {
         USE_PROFILES: {html: true, mathMl: true, svg: true},
         ADD_ATTR: ['target', 'rel', 'id', 'data-md-start', 'data-md-end', 'data-md-hash'],
+        // 与共享渲染器同口径：放行 Windows 盘符路径（原始 HTML 里的 <img src="C:/...">），
+        // javascript:/data: 等危险协议仍被默认白名单拦截。
+        ADD_URI_PROTOCOL: ['c'],
     });
 }
 

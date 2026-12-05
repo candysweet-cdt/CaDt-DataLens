@@ -141,6 +141,14 @@ export function createImageLightbox(host: any, options: any = {}) {
             if (!opened || !naturalW) return;
             if (Math.abs(scale - fitScale) < 0.01) computeFit();
         });
+        // 主题切换：查看层里的图是打开那一刻的快照（可视化卡片是静态 SVG data URL），
+        // 不会随主题重渲染——继续开着就是「浅色遮罩上的深色图」。关掉让用户重开一次，
+        // 比在查看层里复制一套 SSR 重渲染管线简单且不会与 widget 的主题逻辑漂移。
+        if (typeof MutationObserver !== 'undefined') {
+            new MutationObserver(() => {
+                if (opened) close();
+            }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+        }
     }
 
     function applyScale() {

@@ -145,7 +145,8 @@ export function createReadingRender(deps: ReadingRenderDeps) {
     // ---- Markdown ----
 
     function renderMarkdownUnit(text: string, rel: string | undefined, unit: ReadingUnit): string {
-        const html = renderMarkdownHtml(text);
+        // 阅读模式下用户在看自己的文档：与编辑器预览同口径放行原始 HTML（仍过 DOMPurify）。
+        const html = renderMarkdownHtml(text, {allowHtml: true});
         const tpl = document.createElement('template');
         tpl.innerHTML = html;
         postProcess(tpl.content, rel, unit);

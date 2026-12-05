@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {decodeMermaidSource, encodeMermaidSource, slugifyHeading} from '../../src/core/markdown.ts';
+import {decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer} from '../../src/core/markdown.ts';
 
 test('mermaid 源码 base64 往返无损（含中文与特殊符号）', () => {
     const cases = [
@@ -45,4 +45,20 @@ test('slugifyHeading 去标点、空白转连字符、保留中文与 Unicode �
     assert.equal(slugifyHeading('  Hello, World!  '), 'hello-world');
     assert.equal(slugifyHeading('A/B: C'), 'ab-c');
     assert.equal(slugifyHeading(''), '');
+});
+
+// 原始 HTML 的渲染开关按上下文分：用户文档（编辑器预览 / 阅读 / 导出）放行，
+// AI 回复与应用消息继续转义（不可信内容不执行标签）。README 的徽章块靠这条才能显示。
+test('env.allowHtml 才渲染原始 HTML；默认仍整体转义', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const block = '<div align="center"><img src="https://x/y.svg" alt="logo"></div>';
+    assert.match(md.render(block, {allowHtml: true}), /<div align="center">/);
+    assert.match(md.render(block, {allowHtml: true}), /<img src="https:\/\/x\/y.svg"/);
+    assert.ok(!md.render(block, {}).includes('<div'), '未放行时不应产出标签');
+    assert.match(md.render(block, {}), /&lt;div align=&quot;center&quot;&gt;/);
+    // 行内 HTML 走另一条规则：只改块级规则会让它在正文里漏出来
+    const inline = '状态 <b>通过</b> 与 <span class="x">标记</span>';
+    assert.match(md.render(inline, {allowHtml: true}), /<b>通过<\/b>/);
+    assert.ok(!md.render(inline, {}).includes('<b>'));
+    assert.match(md.render(inline, {}), /&lt;b&gt;通过&lt;\/b&gt;/);
 });

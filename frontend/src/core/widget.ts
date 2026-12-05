@@ -374,6 +374,21 @@ const asyncCards = new Set<HTMLElement>(); // 已挂载的异步卡片节点，�
 const asyncOpts = new Map<HTMLElement, any>();  // node → enhanceWidgets opts（重渲染时复用 openExternal 等）
 const asyncSvg = new Map<HTMLElement, string>();   // node → 最近一次渲染的 SVG（另存为导出用）
 
+// 流式期间可提前挂载的语言：只有 echarts。它的源码是纯 JSON，JSON 解析通过即视为围栏
+// 已写完——半截 JSON 解析失败 → 保持 pending 占位；渲染失败也退回 pending（见 mountAsyncCard）。
+// svg / html / mermaid 等半截源码也能渲染出无意义内容，挂上去只会每帧重渲染，仍等整轮结束再挂。
+const STREAM_MOUNT_LANGS = new Set(['echarts']);
+
+function streamMountable(lang: any, code: any): boolean {
+    if (!STREAM_MOUNT_LANGS.has(lang)) return false;
+    try {
+        const parsed = JSON.parse(String(code || ''));
+        return !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
+    } catch {
+        return false;
+    }
+}
+
 // 消息整段重渲染会销毁旧节点：三张登记表以 node 为键，断连节点在下次 enhanceWidgets 清掉，
 // 避免长会话里持有已销毁 DOM。
 function sweepAsyncMaps() {
@@ -429,6 +444,13 @@ async function mountAsyncCard(node: any, body: any, lang: any, code: any, opts: 
             asyncOpts.delete(node);
             return;
         }
+        if (opts && opts.streaming) {
+            // 流式挂载后的渲染失败（vendor 未就绪等）：退回 pending 占位，
+            // 等轮结束的全量重渲染给出真实结果——不在半轮中间甩错误卡。
+            node.classList.add('ai-widget-pending');
+            body.innerHTML = '<div class="ai-widget-loading">正在渲染可视化…</div>';
+            return;
+        }
         // 失败降级：放出源码，与超限卡片的处理一致。
         body.innerHTML = '';
         node.classList.add('ai-widget-error');
@@ -468,8 +490,10 @@ async function rerenderAsyncCards() {
 }
 
 // 把 markdown 渲染出的 .ai-widget 占位升级成卡片。
-// streaming 为真时只标记「生成中」，等整轮结束再挂载——流式期间每次增量都会整段重渲染，
-// 此时建卡片会被反复销毁重建（闪烁且浪费）。返回实际挂载的数量。
+// streaming 为真时默认只标「生成中」，等整轮结束再挂载——流式期间每次增量都会整段重渲染，
+// 此时建卡片会被反复销毁重建（闪烁且浪费）。例外：echarts 的源码是纯 JSON，解析通过即视为
+// 围栏已写完，可以提前挂载（streamMountable），让图表在模型还在写后续文字时就出现在会话里。
+// 返回实际挂载的数量。
 export function enhanceWidgets(root: any, opts: any = {}) {
     if (!root || typeof root.querySelectorAll !== 'function') return 0;
     sweepAsyncMaps();
@@ -490,7 +514,7 @@ export function enhanceWidgets(root: any, opts: any = {}) {
             return;
         }
         node.classList.remove('ai-widget-oversize');
-        if (opts.streaming) {
+        if (opts.streaming && !streamMountable(lang, code)) {
             node.classList.add('ai-widget-pending');
             return;
         }
@@ -501,44 +525,80 @@ export function enhanceWidgets(root: any, opts: any = {}) {
     return mounted;
 }
 
-// ---------- 重渲染保活（流式 loading 不卡帧） ----------
+// ---------- 重渲染保活（流式 loading 不卡帧 / 已挂载卡片跨帧存活） ----------
 // 流式期间 markdown 整段重建（md.innerHTML 覆盖）会把 .ai-widget 占位节点整只销毁，
 // ::before/::after 的 CSS loading 动画时钟随之归零——上方思考链 / 工具卡每帧更新时，
 // loading 就永远停在前几帧，看着就是「正在生成可视化…」一直闪。
 //
-// 保活做法：重建前把未挂载占位按文档顺序摘出（innerHTML 覆盖销毁不到），重建后按同序
-// 移植回新槽位——保住节点对象与源码，避免每帧全新 DOM。注意 remove + insert 仍会重置 CSS
-// 动画对象（currentTime 归零，Chrome 实测），故 loading 相位由 ai-tool-cards.js 的
-// syncWidgetLoadingPhase 用负 animation-delay 补回，转环 / 扫光才看着连续。
-// 已挂载（data-widget-ready）的卡带事件与异步任务，不参与。
+// 保活做法：重建前把全部 widget 节点（未挂载占位 + 已挂载卡片）按文档顺序摘出
+// （innerHTML 覆盖销毁不到），重建后按同序移植回新槽位：
+// - 未挂载占位：流式期间无条件复用（保住节点对象，CSS 动画连续），源码经 syncWidgetSource
+//   同步到当前帧（echarts 的流式挂载要读最新源码）；轮结束不复用——
+//   新占位带最终源码，供 mountCard 渲染完整图（复用旧节点会拿到半截源码、画出半张图）。
+// - 已挂载卡片：源码没变（data-widget-key 相同）才复用——省一次重渲染，流式挂载的
+//   echarts 卡因此能跨帧存活；源码变了（流式围栏继续增长）留给带新源码的新占位重新挂。
+// 注意 remove + insert 仍会重置 CSS 动画对象（currentTime 归零，Chrome 实测），故 loading
+// 相位由 ai-tool-cards.js 的 syncWidgetLoadingPhase 用负 animation-delay 补回。
 //
-// 为什么按文档顺序、不按 data-widget-key（源码 hash）匹配：流式期间围栏内容每帧增长，
+// 为什么按文档顺序、不按 data-widget-key（源码 hash）匹配占位：流式期间围栏内容每帧增长，
 // hash 每帧都变，按 hash 匹配永远对不上——旧节点被丢弃、新节点每帧重建，等于没保活。
-// 围栏的数量与先后顺序在流式期间是稳定的，按序匹配才靠得住。源码内容以轮结束那次
-// 全新渲染为准（轮结束不 park/restore），所以复用旧节点上的旧源码不影响最终卡片。
+// 围栏的数量与先后顺序在流式期间是稳定的，按序匹配才靠得住。
 //
-// park：摘出所有未挂载占位，返回按文档顺序排列的数组。
-export function parkPendingWidgets(root: any) {
+// park：摘出所有 widget 节点，返回按文档顺序排列的数组。
+export function parkWidgetsForRerender(root: any) {
     const parked: any[] = [];
     if (!root || typeof root.querySelectorAll !== 'function') return parked;
     for (const node of root.querySelectorAll('.ai-widget[data-widget-lang]')) {
-        if (!node || node.dataset.widgetReady === '1') continue;
+        if (!node) continue;
         parked.push(node);
         if (typeof node.remove === 'function') node.remove();
     }
     return parked;
 }
 
-// restore：把摘出的占位按同序移植回新槽位，返回移植数。多出来的新槽位（围栏数增加）与
-// 多出来的旧节点（围栏数减少）自然淘汰——末帧会带完整源码重新渲染，不心疼这一帧。
-export function restoreParkedWidgets(parked: any, newRoot: any) {
+function widgetKeyOf(node: any) {
+    if (!node) return null;
+    if (typeof node.getAttribute === 'function') return node.getAttribute('data-widget-key');
+    return node.attrs ? (node.attrs['data-widget-key'] || null) : null;
+}
+
+// syncWidgetSource 流式复用 pending 占位时，把节点内部存的源码同步到当前帧（新占位带最新源码）。
+// 节点身份保留（CSS loading 动画连续），源码以当前帧为准——echarts 的流式挂载靠
+// streamMountable 读这份源码判断 JSON 是否已写完，冻结在首帧的旧源码会让它永远挂不上。
+function syncWidgetSource(kept: any, slot: any) {
+    const slotCode = slot && slot.querySelector ? slot.querySelector('.ai-widget-src code') : null;
+    const keptCode = kept && kept.querySelector ? kept.querySelector('.ai-widget-src code') : null;
+    if (!slotCode || !keptCode) return;
+    const text = slotCode.textContent || '';
+    if ((keptCode.textContent || '') === text) return;
+    keptCode.textContent = text;
+    const key = widgetKeyOf(slot);
+    if (key && typeof kept.setAttribute === 'function') kept.setAttribute('data-widget-key', key);
+}
+
+// restore：把摘出的节点按同序移植回新槽位，返回移植数。多出来的新槽位（围栏数增加）与
+// 多出来的旧节点（围栏数减少 / key 变化的已挂载卡）自然淘汰。opts.streaming 决定 pending
+// 占位是否复用（见上）。已挂载的槽（新渲染不会产出）跳过，不占用配对序号。
+export function restoreParkedWidgets(parked: any, newRoot: any, opts: any = {}) {
     if (!parked || !parked.length || !newRoot || typeof newRoot.querySelectorAll !== 'function') return 0;
+    const streaming = !!opts.streaming;
     let moved = 0;
     let i = 0;
     for (const node of newRoot.querySelectorAll('.ai-widget[data-widget-lang]')) {
         if (!node || node.dataset.widgetReady === '1') continue;
         const kept = parked[i++];
         if (!kept) break;
+        const keptReady = kept.dataset && kept.dataset.widgetReady === '1';
+        if (keptReady) {
+            // 已挂载的卡只在源码没变时复用：省一次重渲染；变了丢弃旧卡，保留带新源码的新占位
+            if (widgetKeyOf(kept) !== widgetKeyOf(node)) continue;
+        } else if (!streaming) {
+            // 轮结束不复用 pending 占位：让带最终源码的新占位留下供 mountCard 渲染
+            continue;
+        } else {
+            // 流式复用 pending 占位：源码同步到当前帧（见 syncWidgetSource）
+            syncWidgetSource(kept, node);
+        }
         if (typeof node.replaceWith === 'function') {
             node.replaceWith(kept);
             moved += 1;

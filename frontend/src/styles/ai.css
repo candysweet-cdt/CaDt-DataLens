@@ -756,7 +756,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     color: var(--faint);
     cursor: help;
 }
-.ai-model-switch-info:hover { color: var(--fg); }
+.ai-model-switch-info:hover { color: var(--text); }
 .ai-user-bubble {
     max-width: 100%;
     padding: 7px 10px;
@@ -3160,6 +3160,9 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     cursor: zoom-in;
 }
 /* ===== 容器内图片查看层（image-lightbox.js，铺满宿主容器） ===== */
+/* 遮罩与卡头都跟界面主题走：此前这里写死 near-black，浅色主题下打开可视化全屏
+   （ECharts / mermaid 的静态 SVG 背景透明）会得到「黑底 + 深色字」——标题与数值标签
+   直接看不见，观感像一张黑灯罩。变量由界面主题提供，深色主题仍是原来的近黑观感。 */
 .img-lightbox {
     position: absolute;
     inset: 0;
@@ -3168,8 +3171,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: rgba(12, 12, 13, .94);
-    color: #e8e8ea;
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
+    color: var(--text);
 }
 .img-lightbox.hidden { display: none; }
 .img-lightbox-head {
@@ -3179,8 +3182,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     gap: 10px;
     min-height: 34px;
     padding: 4px 6px 4px 12px;
-    background: rgba(0, 0, 0, .28);
-    border-bottom: 1px solid rgba(255, 255, 255, .08);
+    background: color-mix(in srgb, var(--panel) 55%, transparent);
+    border-bottom: 1px solid var(--border);
 }
 .img-lightbox-title {
     flex: 1;
@@ -3198,14 +3201,14 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: rgba(232, 232, 234, .5);
+    color: var(--muted);
     font-size: 10.5px;
 }
 .img-lightbox-zoom {
     flex: none;
     min-width: 38px;
     text-align: right;
-    color: rgba(232, 232, 234, .72);
+    color: var(--muted);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
 }
@@ -3218,10 +3221,10 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     border: none;
     border-radius: 4px;
     background: none;
-    color: rgba(232, 232, 234, .72);
+    color: var(--muted);
     cursor: pointer;
 }
-.img-lightbox-close:hover { background: rgba(255, 255, 255, .14); color: #fff; }
+.img-lightbox-close:hover { background: var(--hover); color: var(--text); }
 .img-lightbox-close svg { width: 14px; height: 14px; display: block; }
 .img-lightbox-stage {
     flex: 1;
@@ -3244,7 +3247,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .img-lightbox-img {
     flex: none;
     border-radius: 4px;
-    background: #000;
+    /* 图片自带底色；SVG 全屏（可视化卡片）背景透明，底色必须跟卡片走，不能再写死黑。 */
+    background: var(--panel2);
     user-select: none;
     -webkit-user-drag: none;
 }
@@ -3862,6 +3866,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 
 .ai-approved-list { flex: 1; min-width: 0; max-height: 90px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .ai-approved-empty { color: var(--muted); font-size: 11px; }
+/* 授权清单的分组标题（写路径 / 工作区外读根）：两类授权语义不同，混在一列里分不出来 */
+.ai-approved-group { color: var(--muted); font-size: 10.5px; font-weight: 600; margin-top: 4px; }
 .ai-approved-row { display: flex; align-items: center; gap: 4px; font-family: var(--editor-font-family); font-size: 10.5px; }
 .ai-approved-path { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .ai-perm-grid { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }

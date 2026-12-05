@@ -28,9 +28,17 @@ test('validateEchartsOption 拒绝非 JSON / 非对象 / 超限', () => {
     assert.equal(validateEchartsOption(JSON.stringify(huge)).ok, false);
 });
 
-test('validateEchartsOption 拒绝 formatter / rich 字段（任意层级）', () => {
-    assert.equal(validateEchartsOption('{"series":[{"type":"bar","formatter":"function(x){return x}"}]}').ok, false);
+test('validateEchartsOption 放行字符串模板 formatter，拒绝 rich 与函数形态', () => {
+    // 字符串模板是纯数据：ECharts 只做 {a}/{b}/{c} 占位符替换，不执行代码
+    assert.equal(validateEchartsOption('{"xAxis":{"type":"category","axisLabel":{"formatter":"{value} 个"}}}').ok, true);
+    assert.equal(validateEchartsOption('{"tooltip":{"formatter":"{b}: {c} 行"}}').ok, true);
+    // rich 仍是 HTML 富文本入口，整禁
     assert.equal(validateEchartsOption('{"label":{"rich":{"a":{"b":1}}}}').ok, false);
+    // 函数进不了 JSON，但模型常把函数源码当字符串塞进来（渲染出来也是乱文本）：拦下并给明确报错
+    assert.equal(validateEchartsOption('{"series":[{"type":"bar","formatter":"function(x){return x}"}]}').ok, false);
+    assert.equal(validateEchartsOption('{"series":[{"type":"bar","formatter":"(x)=>x"}]}').ok, false);
+    assert.equal(validateEchartsOption('{"series":[{"type":"bar","formatter":"x => x"}]}').ok, false);
+    assert.equal(validateEchartsOption('{"series":[{"type":"bar","formatter":123}]}').ok, false);
     assert.equal(validateEchartsOption('{"tooltip":{"valueFormatter":"()=>x"}}').ok, true);
 });
 

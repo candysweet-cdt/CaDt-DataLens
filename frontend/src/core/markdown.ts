@@ -85,7 +85,11 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         : null;
 
     const markdownRenderer = new MarkdownIt({
-        html: false,
+        // 原始 HTML 的最终开关在下方 html_block / html_inline 两条规则：这里必须为 true，
+        // 否则 markdown-it 直接把它当文本、没有「按环境决定」的余地。默认仍整体转义——
+        // AI 回复 / 应用消息是不可信内容，维持「HTML 不执行」；只有用户自己打开的文档
+        // （env.allowHtml，编辑器预览 / 阅读模式 / 导出）才真正放行，且仍过 DOMPurify。
+        html: true,
         linkify: true,
         breaks: false,
     });
@@ -97,7 +101,10 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
     // （2026-12-05 实机走查：AI 回复里成片 warn）。判据改为「看这段源码像不像公式」——
     // 含 LaTeX 命令（\\cmd）或上下标（^ _）才保留 warn，纯散文一律 ignore。
     const looksLikeMathSource = (source: any) => /\\[a-zA-Z]+|\^|_/.test(String(source == null ? '' : source));
-    markdownRenderer.use(markdownItKatex, {
+    // @vscode/markdown-it-katex 在 Node ESM 下导出的是命名空间（默认导出包在 .default 里），
+    // vite 打包后是函数本体：两种形态都认，测试与运行时才共用同一个渲染器。
+    const katexPlugin: any = (markdownItKatex as any).default || markdownItKatex;
+    markdownRenderer.use(katexPlugin, {
         throwOnError: false,
         errorColor: '#f75464',
         strict: (errorCode: any, _errorMsg: any, source: any) => {
@@ -165,6 +172,16 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         renderMarkdownCodeBlock(tokens[idx].content, tokens[idx].info, env);
     markdownRenderer.renderer.rules.code_block = (tokens: any, idx: any, options: any, env: any) =>
         renderMarkdownCodeBlock(tokens[idx].content, '', env);
+    // 原始 HTML：env.allowHtml 才渲染（README 的 <div align="center"> / <img> 徽章），
+    // 其余上下文一律按原样转义——与 html:false 时的可见结果一致，AI 回复不会突然执行模型给的标签。
+    // 块级与行内两条规则都要覆盖：只改一条时另一条仍会把原始标签漏出来。
+    const rawHtmlRule = (tokens: any, idx: any, options: any, env: any) => {
+        const content = tokens[idx].content;
+        if (env && env.allowHtml) return content;
+        return markdownRenderer.utils.escapeHtml(content);
+    };
+    markdownRenderer.renderer.rules.html_block = rawHtmlRule;
+    markdownRenderer.renderer.rules.html_inline = rawHtmlRule;
     // 标题生成 GitHub 风格 id，供文内 [x](#slug) 目录锚点跳转（内置教程.md 就靠它）。
     // 用 Map 去重，重复标题追加 -1/-2，避免 id 冲突。
     markdownRenderer.renderer.rules.heading_open = (tokens: any, idx: any, options: any, env: any, self: any) => {

@@ -8,7 +8,7 @@ import {
     buildWidgetPlaceholder,
     escapeWidgetText,
     extractWidgetCss,
-    parkPendingWidgets,
+    parkWidgetsForRerender,
     preserveLocalImageSrc,
     restoreParkedWidgets,
     sanitizeWidgetCss,
@@ -269,7 +269,8 @@ test('preserveLocalImageSrc 给本地图片补 data-ai-src，外链不动', () =
 // ---------- 重渲染保活（park / restore：流式 loading 不卡帧） ----------
 // 最小 DOM stub：选择器过滤在函数内以 dataset / getAttribute 判定，stub 容器直接返回预置节点。
 
-function stubWidgetNode(lang, key, ready) {
+function stubWidgetNode(lang, key, ready, source?: string) {
+    const codeEl = {textContent: source != null ? source : 'src:' + key};
     return {
         attrs: ready
             ? {'data-widget-lang': lang, 'data-widget-key': key, 'data-widget-ready': '1'}
@@ -278,8 +279,10 @@ function stubWidgetNode(lang, key, ready) {
         removed: false,
         replacedWith: null,
         getAttribute(name) { return this.attrs[name] || null; },
+        setAttribute(name, value) { this.attrs[name] = value; },
         remove() { this.removed = true; },
         replaceWith(other) { this.replacedWith = other; },
+        querySelector(sel) { return sel === '.ai-widget-src code' ? codeEl : null; },
     };
 }
 
@@ -287,27 +290,26 @@ function stubRoot(nodes) {
     return {querySelectorAll: () => nodes};
 }
 
-test('parkPendingWidgets：未挂载占位按文档顺序摘出，已挂载的卡不动', () => {
+test('parkWidgetsForRerender：全部 widget 节点按文档顺序摘出（含已挂载卡片）', () => {
     const a = stubWidgetNode('mermaid', 'k1', false);
     const b = stubWidgetNode('svg', 'k2', false);
-    const c = stubWidgetNode('mermaid', 'k3', false);
-    const ready = stubWidgetNode('html', 'k4', true);
-    const parked = parkPendingWidgets(stubRoot([a, b, c, ready]));
-    assert.deepEqual(parked, [a, b, c], '按文档顺序摘出（不再依赖内容 hash）');
+    const c = stubWidgetNode('echarts', 'k3', true);
+    const parked = parkWidgetsForRerender(stubRoot([a, b, c]));
+    assert.deepEqual(parked, [a, b, c], '按文档顺序摘出（已挂载卡也摘，innerHTML 重建后按 key 复用）');
     assert.equal(a.removed && b.removed && c.removed, true, '摘出文档（innerHTML 覆盖销毁不到）');
-    assert.equal(ready.removed, false, '已挂载的卡带事件与异步任务，不摘');
+    assert.deepEqual(parkWidgetsForRerender(null), []);
 });
 
-test('restoreParkedWidgets：按序移植回新槽位，key 变了也能对上（流式内容每帧变）', () => {
+test('restoreParkedWidgets：流式期间 pending 占位无条件复用（保住 loading 动画）', () => {
     const old1 = stubWidgetNode('mermaid', 'k1', false);
     const old2 = stubWidgetNode('svg', 'k2', false);
-    const parked = parkPendingWidgets(stubRoot([old1, old2]));
-    // 新槽位 key 全不同——模拟流式期间源码增长导致 hash 变化；按序匹配不受影响
+    const parked = parkWidgetsForRerender(stubRoot([old1, old2]));
+    // 新槽位 key 全不同——模拟流式期间源码增长导致 hash 变化；pending 按序匹配不受影响
     const slotA = stubWidgetNode('mermaid', 'k-new1', false);
     const slotB = stubWidgetNode('svg', 'k-new2', false);
     const slotC = stubWidgetNode('html', 'k-new3', false);
     const ready = stubWidgetNode('html', 'kr', true);
-    const moved = restoreParkedWidgets(parked, stubRoot([slotA, slotB, slotC, ready]));
+    const moved = restoreParkedWidgets(parked, stubRoot([slotA, slotB, slotC, ready]), {streaming: true});
     assert.equal(moved, 2);
     assert.equal(slotA.replacedWith, old1, '按序：第一块回第一槽');
     assert.equal(slotB.replacedWith, old2, '第二块回第二槽');
@@ -315,26 +317,68 @@ test('restoreParkedWidgets：按序移植回新槽位，key 变了也能对上�
     assert.equal(ready.replacedWith, null, '已挂载的槽不参与');
 });
 
+test('restoreParkedWidgets：已挂载卡只在 key 没变时复用，key 变了让位给新占位', () => {
+    const keptCard = stubWidgetNode('echarts', 'k-stable', true);
+    const grownCard = stubWidgetNode('echarts', 'k-old', true);
+    const parked = parkWidgetsForRerender(stubRoot([keptCard, grownCard]));
+    // 槽 1 源码没变（模型在围栏外继续写字）→ 复用卡片免重渲染；
+    // 槽 2 源码变了（流式围栏继续增长）→ 旧卡丢弃，保留带新源码的新占位
+    const stableSlot = stubWidgetNode('echarts', 'k-stable', false);
+    const grownSlot = stubWidgetNode('echarts', 'k-new', false);
+    const moved = restoreParkedWidgets(parked, stubRoot([stableSlot, grownSlot]), {streaming: true});
+    assert.equal(moved, 1);
+    assert.equal(stableSlot.replacedWith, keptCard, 'key 相同：卡片跨帧存活');
+    assert.equal(grownSlot.replacedWith, null, 'key 变了：新占位留下供重新挂载');
+});
+
+test('restoreParkedWidgets：轮结束只复用 key 没变的已挂载卡，pending 占位让位给最终源码', () => {
+    const keptCard = stubWidgetNode('echarts', 'k-final', true);
+    const oldPending = stubWidgetNode('mermaid', 'k1', false);
+    const parked = parkWidgetsForRerender(stubRoot([keptCard, oldPending]));
+    const stableSlot = stubWidgetNode('echarts', 'k-final', false);
+    const freshSlot = stubWidgetNode('mermaid', 'k-new', false);
+    const moved = restoreParkedWidgets(parked, stubRoot([stableSlot, freshSlot]), {streaming: false});
+    assert.equal(moved, 1);
+    assert.equal(stableSlot.replacedWith, keptCard, 'key 相同的卡片直接留下，不重渲染');
+    assert.equal(freshSlot.replacedWith, null, 'pending 占位不复用：新占位带最终源码供 mountCard');
+});
+
 test('restoreParkedWidgets：多出的旧节点被丢弃，空 parked / 非法输入安全返回 0', () => {
     const old1 = stubWidgetNode('svg', 'k1', false);
     const old2 = stubWidgetNode('svg', 'k2', false);
-    const parked = parkPendingWidgets(stubRoot([old1, old2]));
+    const parked = parkWidgetsForRerender(stubRoot([old1, old2]));
     const onlySlot = stubWidgetNode('svg', 'k-new', false);
-    assert.equal(restoreParkedWidgets(parked, stubRoot([onlySlot])), 1, '只移植一个');
+    assert.equal(restoreParkedWidgets(parked, stubRoot([onlySlot]), {streaming: true}), 1, '只移植一个');
     assert.equal(onlySlot.replacedWith, old1);
     assert.equal(restoreParkedWidgets([], stubRoot([stubWidgetNode('svg', 'k', false)])), 0);
     assert.equal(restoreParkedWidgets(null, null), 0);
 });
 
-test('接线：流式重渲染按 park → innerHTML → restore → enhanceWidgets 保活，轮结束跳过 restore', () => {
+test('restoreParkedWidgets：流式复用 pending 占位时源码同步到当前帧（echarts 流式挂载的读源）', () => {
+    // 旧占位冻结在首帧半截源码会让 streamMountable 永远读不到完整 JSON
+    const oldPending = stubWidgetNode('echarts', 'k-first', false, '{"series":[{"type":"bar"');
+    const parked = parkWidgetsForRerender(stubRoot([oldPending]));
+    const freshSlot = stubWidgetNode('echarts', 'k-full', false, '{"series":[{"type":"bar","data":[1]}]}');
+    const moved = restoreParkedWidgets(parked, stubRoot([freshSlot]), {streaming: true});
+    assert.equal(moved, 1);
+    assert.equal(freshSlot.replacedWith, oldPending, '节点身份保留（loading 动画连续）');
+    assert.equal(
+        oldPending.querySelector('.ai-widget-src code').textContent,
+        '{"series":[{"type":"bar","data":[1]}]}',
+        '源码同步到当前帧',
+    );
+    assert.equal(oldPending.getAttribute('data-widget-key'), 'k-full', 'key 随源码一起更新');
+});
+
+test('接线：流式重渲染按 park → innerHTML → restore(带 streaming) → enhanceWidgets 保活', () => {
     const src = readFileSync(new URL('../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
-    const parkAt = src.indexOf('const parked = parkPendingWidgets(md);');
+    const parkAt = src.indexOf('const parked = parkWidgetsForRerender(md);');
     assert.ok(parkAt > 0, '摘出在 innerHTML 覆盖之前');
     // D 类收口后渲染走 ui 端口：md.innerHTML = ctx.ui.renderMarkdown(content)
     const writeAt = src.indexOf('md.innerHTML = ctx.ui.renderMarkdown(content);', parkAt);
     assert.ok(writeAt > parkAt, 'innerHTML 覆盖在摘出之后');
-    const restoreAt = src.indexOf('if (streaming) restoreParkedWidgets(parked, md);', writeAt);
-    assert.ok(restoreAt > writeAt, '移植在覆盖之后，且只在流式期间（轮结束让新占位带完整源码留下）');
+    const restoreAt = src.indexOf('restoreParkedWidgets(parked, md, {streaming: !!streaming});', writeAt);
+    assert.ok(restoreAt > writeAt, '移植在覆盖之后；streaming 决定 pending 占位是否复用');
     const enhanceAt = src.indexOf('enhanceWidgets(md, {', restoreAt);
     assert.ok(enhanceAt > restoreAt, '统一增强在移植之后（mountCard 作用于占位）');
 });

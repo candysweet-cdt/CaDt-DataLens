@@ -78,7 +78,8 @@ export function createPreviewWindowView(deps: PreviewWindowViewDeps) {
         if (result.kind === 'markdown') {
             const wrap = document.createElement('div');
             wrap.className = 'preview-view-md';
-            try { wrap.innerHTML = markdownRenderer(result.text); } catch (e) { wrap.textContent = result.text; }
+            // 预览窗显示的是用户自己的文档：与编辑器预览同口径放行原始 HTML（仍过 DOMPurify）。
+            try { wrap.innerHTML = markdownRenderer(result.text, {allowHtml: true}); } catch (e) { wrap.textContent = result.text; }
             bodyEl!.appendChild(wrap);
             return;
         }

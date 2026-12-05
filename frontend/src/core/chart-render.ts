@@ -1,6 +1,6 @@
 // @ts-check
 // chart-render.ts：ECharts option JSON → SSR 静态 SVG（方案 L2，+1.07 MiB 懒加载）。
-// 模型给的是数据不是代码：纯 JSON、禁 formatter / rich、强制 animation:false、背景透明、禁外链。
+// 模型给的是数据不是代码：纯 JSON、禁 rich、formatter 只许字符串模板、强制 animation:false、背景透明、禁外链。
 // 库在应用侧跑、renderToSVGString 产出静态 SVG 后仍走 sanitizeWidgetHtml → Shadow DOM 管线，
 // 卡片里从头到尾没有可执行代码，禁脚本边界不变。静态 SVG 不支持 CSS 变量，
 // 主题色在渲染时经 resolveChartColors 注入具体色值；主题切换由 widget.ts 触发重渲染。
@@ -30,8 +30,13 @@ type EChartsLib = {
 // 白名单校验阈值：防止极端 JSON 拖住渲染进程。
 const MAX_OPTION_NODES = 20000;
 const MAX_OPTION_DEPTH = 12;
-// 禁字段：formatter 是可执行字符串入口，rich 是 HTML 富文本入口（方案 §3.5）。
-const FORBIDDEN_KEYS = new Set(['formatter', 'rich']);
+// 禁字段：rich 是 HTML 富文本入口（方案 §3.5）。formatter 之前与 rich 一起整禁，
+// 但纯 JSON 里 formatter 只能是字符串，而 ECharts 对字符串只做 {a}/{b}/{c} 占位符替换、
+// 不执行代码——字符串模板（'{b}: {c}'）是纯数据，放开；函数形态进不了 JSON，
+// 模型把函数源码当字符串塞进来的写法单独拦下（渲染出来也是乱文本，拒绝后模型会改）。
+const FORBIDDEN_KEYS = new Set(['rich']);
+// formatter 字符串里长得像函数源码的形态：function(...) 与箭头函数。
+const FUNCTION_LIKE_RE = /^\s*(?:function\b|[\w$]+\s*=>|\([^)]*\)\s*=>)/;
 
 // SSR 画布尺寸：显式给 width/height，输出带 viewBox，由卡片 CSS 缩放。
 const SSR_WIDTH = 640;
@@ -87,7 +92,11 @@ export function validateEchartsOption(text: unknown): ValidateResult {
     const walk = (value: unknown, key: string | null, depth: number): void => {
         if (nodes++ > MAX_OPTION_NODES) throw new Error('option 过大');
         if (depth > MAX_OPTION_DEPTH) throw new Error('option 嵌套过深');
-        if (key && FORBIDDEN_KEYS.has(key)) throw new Error('禁止使用 ' + key + ' 字段（可执行 / 富文本入口）');
+        if (key && FORBIDDEN_KEYS.has(key)) throw new Error('禁止使用 ' + key + ' 字段（富文本 HTML 入口）');
+        if (key === 'formatter') {
+            if (typeof value !== 'string') throw new Error('formatter 只支持字符串模板（JSON 里写不了函数）');
+            if (FUNCTION_LIKE_RE.test(value)) throw new Error('formatter 要写 "{a}/{b}/{c}" 字符串模板，不是函数源码');
+        }
         if (typeof value === 'string') {
             if (/^(https?:)?\/\//i.test(value.trim())) throw new Error('禁止外链资源：' + value.slice(0, 80));
             return;
