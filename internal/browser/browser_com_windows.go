@@ -4,7 +4,7 @@ package browser
 
 // go-webview2 的 ICoreWebView2 wrapper 只覆盖了部分方法；这里按 COM vtable 槽位
 // （官方 IDL 顺序，与库内 iCoreWebView2Vtbl 字段顺序一致）直接调用缺失的方法，
-// 并用 combridge 提供 CallDevToolsProtocolMethod 的完成回调对象。
+// 并管理脚本与截图的异步完成回调。
 
 import (
 	"encoding/base64"
@@ -132,27 +132,50 @@ func wvControllerClose(ctrl *edge.ICoreWebView2Controller) error {
 
 // ---- 完成回调 handler 存活登记 ----
 
-// 超时返回后 handler 仍可能被原生侧**晚到**的回调触发（CapturePreview 在页面渲染
-// 繁忙或控件隐藏时会拖过超时；快照轮询用的正是 300ms 短超时）。若此时 Go 对象已被
-// GC 回收，回调会写进已释放内存（use-after-free），进程可能在随后的任意时刻被
-// 堆校验/野指针直接终止——无日志、无 WER，只表现为「网页一开程序就没了」
-// （按此模式修复）。登记表把 handler 钉住，收到回调再释放；
-// 超时且回调永不到达时只留一个几十字节的登记项，代价可接受。
+// WebView2 异步持有回调的 COM 指针，超时或 Invoke 返回后仍可能调用 Release。
+// 登记表让 Go 对象在最后一个原生引用归还之前保持可达。
+type browserHandlerRef struct {
+	handler any
+	refs    uint32
+}
+
 var (
 	browserHandlerMu   sync.Mutex
-	browserHandlerLive = map[uintptr]any{}
+	browserHandlerLive = map[uintptr]browserHandlerRef{}
 )
 
-func browserHandlerRetain(h any, ptr uintptr) {
+func browserHandlerRegister(h any, ptr uintptr) {
 	browserHandlerMu.Lock()
-	browserHandlerLive[ptr] = h
+	browserHandlerLive[ptr] = browserHandlerRef{handler: h, refs: 1}
 	browserHandlerMu.Unlock()
 }
 
-func browserHandlerRelease(ptr uintptr) {
+func browserHandlerAddRef(ptr uintptr) uintptr {
 	browserHandlerMu.Lock()
-	delete(browserHandlerLive, ptr)
-	browserHandlerMu.Unlock()
+	defer browserHandlerMu.Unlock()
+	ref, ok := browserHandlerLive[ptr]
+	if !ok {
+		return 0
+	}
+	ref.refs++
+	browserHandlerLive[ptr] = ref
+	return uintptr(ref.refs)
+}
+
+func browserHandlerRelease(ptr uintptr) uintptr {
+	browserHandlerMu.Lock()
+	defer browserHandlerMu.Unlock()
+	ref, ok := browserHandlerLive[ptr]
+	if !ok {
+		return 0
+	}
+	ref.refs--
+	if ref.refs == 0 {
+		delete(browserHandlerLive, ptr)
+	} else {
+		browserHandlerLive[ptr] = ref
+	}
+	return uintptr(ref.refs)
 }
 
 // ---- CallDevToolsProtocolMethod 完成回调 ----
@@ -178,15 +201,15 @@ type browserCDPHandler struct {
 }
 
 var browserCDPHandlerVtblStatic = browserCDPHandlerVtbl{
-	queryInterface: windows.NewCallback(browserCDPQueryInterface),
-	addRef:         windows.NewCallback(browserCDPAddRef),
-	release:        windows.NewCallback(browserCDPRelease),
+	queryInterface: windows.NewCallback(browserHandlerQueryInterface),
+	addRef:         windows.NewCallback(browserHandlerAddRef),
+	release:        windows.NewCallback(browserHandlerRelease),
 	invoke:         windows.NewCallback(browserCDPInvoke),
 }
 
 func newBrowserCDPHandler() *browserCDPHandler {
 	h := &browserCDPHandler{vtbl: &browserCDPHandlerVtblStatic, resultCh: make(chan browserCDPResult, 1)}
-	browserHandlerRetain(h, uintptr(unsafe.Pointer(h)))
+	browserHandlerRegister(h, uintptr(unsafe.Pointer(h)))
 	return h
 }
 
@@ -197,25 +220,20 @@ var browserIUnknownGUID = windows.GUID{
 	Data4: [8]byte{0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46},
 }
 
-func browserCDPQueryInterface(this, refiid, object uintptr) uintptr {
+func browserHandlerQueryInterface(this, refiid, object uintptr) uintptr {
 	// 只认 IUnknown；对其他 IID 必须 E_NOINTERFACE，否则原生会把 this 当成
 	// 它请求的接口调用（这正是此前 ExecuteScript 永不回调 / CDP 崩溃的根因）。
 	if refiid == 0 || object == 0 {
 		return 0x80004003 // E_POINTER
 	}
-	if *(*windows.GUID)(unsafe.Pointer(refiid)) != browserIUnknownGUID {
-		if object != 0 {
-			*(*uintptr)(unsafe.Pointer(object)) = 0
-		}
+	result := (*uintptr)(unsafe.Pointer(object))
+	*result = 0
+	if *(*windows.GUID)(unsafe.Pointer(refiid)) != browserIUnknownGUID || browserHandlerAddRef(this) == 0 {
 		return 0x80004002 // E_NOINTERFACE
 	}
-	*(*uintptr)(unsafe.Pointer(object)) = this
-	return browserCDPAddRef(this)
+	*result = this
+	return 0 // S_OK；引用数由 AddRef 返回，QueryInterface 返回 HRESULT
 }
-
-func browserCDPAddRef(this uintptr) uintptr { return 1 }
-
-func browserCDPRelease(this uintptr) uintptr { return 1 }
 
 func browserCDPInvoke(this, errorCode, returnObjectAsJson uintptr) uintptr {
 	handler := (*browserCDPHandler)(unsafe.Pointer(this))
@@ -229,7 +247,6 @@ func browserCDPInvoke(this, errorCode, returnObjectAsJson uintptr) uintptr {
 	default: // 重复派发：只留第一份结果，不能阻塞原生回调线程
 	}
 	atomic.StoreUint32(&handler.done, 1)
-	browserHandlerRelease(this)
 	return 0
 }
 
@@ -292,9 +309,9 @@ func wvCallExecScriptStart(wv *edge.ICoreWebView2, script string) (*browserCDPHa
 		uintptr(unsafe.Pointer(wv)),
 		uintptr(unsafe.Pointer(scriptPtr)),
 		uintptr(unsafe.Pointer(handler)))
-	if hr != 0 {
-		// 调用没发出去就不会有回调：释放存活登记，避免每失败一次泄漏一项
-		browserHandlerRelease(uintptr(unsafe.Pointer(handler)))
+	// 提交结束后，WebView2 为异步操作保留的引用由它归还。
+	browserHandlerRelease(uintptr(unsafe.Pointer(handler)))
+	if int32(hr) < 0 {
 		return nil, fmt.Errorf("ExecuteScript 0x%08x", hr)
 	}
 	return handler, nil
@@ -354,35 +371,22 @@ type browserCaptureHandler struct {
 }
 
 var browserCaptureHandlerVtblStatic = browserCaptureHandlerVtbl{
-	queryInterface: windows.NewCallback(browserCaptureQueryInterface),
-	addRef:         windows.NewCallback(browserCDPAddRef),
-	release:        windows.NewCallback(browserCDPRelease),
+	queryInterface: windows.NewCallback(browserHandlerQueryInterface),
+	addRef:         windows.NewCallback(browserHandlerAddRef),
+	release:        windows.NewCallback(browserHandlerRelease),
 	invoke:         windows.NewCallback(browserCaptureInvoke),
 }
 
 func newBrowserCaptureHandler() *browserCaptureHandler {
 	h := &browserCaptureHandler{vtbl: &browserCaptureHandlerVtblStatic}
-	browserHandlerRetain(h, uintptr(unsafe.Pointer(h)))
+	browserHandlerRegister(h, uintptr(unsafe.Pointer(h)))
 	return h
-}
-
-func browserCaptureQueryInterface(this, refiid, object uintptr) uintptr {
-	if refiid == 0 || object == 0 {
-		return 0x80004003
-	}
-	if *(*windows.GUID)(unsafe.Pointer(refiid)) != browserIUnknownGUID {
-		*(*uintptr)(unsafe.Pointer(object)) = 0
-		return 0x80004002
-	}
-	*(*uintptr)(unsafe.Pointer(object)) = this
-	return browserCDPAddRef(this)
 }
 
 func browserCaptureInvoke(this, errorCode uintptr) uintptr {
 	handler := (*browserCaptureHandler)(unsafe.Pointer(this))
 	handler.errCode = errorCode
 	atomic.StoreUint32(&handler.done, 1)
-	browserHandlerRelease(this)
 	return 0
 }
 
@@ -395,7 +399,7 @@ func streamReadAll(stream uintptr) ([]byte, error) {
 		readProc := (*wvRaw)(unsafe.Pointer(stream)).vtbl[3]
 		hr, _, _ := syscall.SyscallN(readProc, stream,
 			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&got)))
-		if hr < 0 {
+		if int32(hr) < 0 {
 			return nil, fmt.Errorf("IStream::Read 0x%08x", hr)
 		}
 		if got == 0 {
@@ -431,10 +435,10 @@ func wvCaptureScreenshot(wv *edge.ICoreWebView2, timeout time.Duration) (string,
 	hr, _, _ := syscall.SyscallN(wvProc(wv, wvSlotCapturePreview),
 		uintptr(unsafe.Pointer(wv)), 0 /* COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG */, stream,
 		uintptr(unsafe.Pointer(handler)))
+	browserHandlerRelease(uintptr(unsafe.Pointer(handler)))
 	// handler 地址已交给原生回调，函数返回前保持存活
 	defer runtime.KeepAlive(handler)
-	if hr != 0 {
-		browserHandlerRelease(uintptr(unsafe.Pointer(handler)))
+	if int32(hr) < 0 {
 		streamRelease(stream)
 		return "", fmt.Errorf("CapturePreview 0x%08x", hr)
 	}
@@ -465,7 +469,7 @@ func wvCaptureScreenshot(wv *edge.ICoreWebView2, timeout time.Duration) (string,
 	// 流指针在写入后的末尾，Seek 回开头（IStream::Seek 槽位 5，STREAM_SEEK_SET=0）
 	var newPos uint64
 	seekProc := (*wvRaw)(unsafe.Pointer(stream)).vtbl[5]
-	if hr, _, _ := syscall.SyscallN(seekProc, stream, 0, 0, uintptr(unsafe.Pointer(&newPos))); hr < 0 {
+	if hr, _, _ := syscall.SyscallN(seekProc, stream, 0, 0, uintptr(unsafe.Pointer(&newPos))); int32(hr) < 0 {
 		return "", fmt.Errorf("IStream::Seek 0x%08x", hr)
 	}
 	png, err := streamReadAll(stream)
