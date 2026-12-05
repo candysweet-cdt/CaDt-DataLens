@@ -119,12 +119,33 @@ func gitRunMut(mut func() func(), dir string, args []string, timeoutMs int) (str
 	return gitRun(dir, args, timeoutMs)
 }
 
+// gitKillGrace 是「取消后强制关闭输出管道」的兜底等待。
+const gitKillGrace = 3 * time.Second
+
+// applyGitCancel 让 ctx 到期/取消时杀**整棵** git 进程树，并兜底关闭输出管道。
+//
+// 为什么必须有这一对（Gitee issue IL0NFQ，P0 生产事故）：
+// Git for Windows 的 git.exe 是 launcher，真正的 git 是它的子进程（实测 status 会套两层）。
+// exec.CommandContext 默认只 Kill 直接子进程，子进程成为孤儿后仍握着 stdout/stderr 的写端
+// （cmd.Stdout 是 strings.Builder，标准库走 os.Pipe + 拷贝 goroutine），于是 cmd.Wait 永不返回：
+// 超时形同失效，gitRun → StatusFor 一直挂着，而前端状态轮询照样按间隔再发一次，
+// 于是 git.exe 越堆越多（实测一次 taskkill 干掉 38 个，另有采样到 200+），CPU 打满。
+// 杀整棵树后超时才真的生效；WaitDelay 兜住「杀完之后管道仍未关」的极端情况。
+//
+// 不 import internal/procctl（那会新增一条跨域边，且 procctl 的取消表与这里无关），
+// 直接用 executil 的两个原语，与 procctl.ApplyCancel 同款语义。
+func applyGitCancel(cmd *exec.Cmd) {
+	cmd.Cancel = func() error { return executil.KillProcessTree(cmd) }
+	cmd.WaitDelay = gitKillGrace
+}
+
 func gitRun(dir string, args []string, timeoutMs int) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	executil.HideCommandWindow(cmd) // CREATE_NO_WINDOW，防 GUI 进程拉起 git 时闪黑窗；非 Windows 空实现
+	applyGitCancel(cmd)             // 超时/取消杀整棵进程树，别留孤儿握住管道（见 applyGitCancel 注释）
 	// 环境隔离（对齐 ZCode managed-worktree §6.5）：GUI 进程继承的环境里可能残留
 	// GIT_DIR / GIT_WORK_TREE 等重定向变量（用户从带这些变量的终端拉起应用、或在
 	// 别的仓库里设置了它们），它们会让 cmd.Dir 失效——git 跑到别的仓库去。

@@ -4,6 +4,16 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 修复（Git 状态轮询把 `git.exe` 堆到吃满 CPU · Gitee #IL0NFQ · P0）
+
+- **后端 `gitRun` 接入进程树取消**（`internal/gitinfo/gitinfo.go`、`worktree_preview.go` 的 `gitRunEnv`）：补 `cmd.Cancel = executil.KillProcessTree` + `cmd.WaitDelay = 3s`。Git for Windows 的 `git.exe` 是 launcher、真 git 是它的子进程，超时只 Kill 直接子进程会留下孤儿，而孤儿仍握着 stdout/stderr 写端，`cmd.Wait` 便永不返回——超时形同失效，调用方（状态轮询）一直挂着，下一轮又发一次。实测探针：同一命令在无这对设置时 300ms 超时要 59.5 秒才返回，加上后 0.87 秒收口。
+- **轮询改成自调度 + 在飞去重**（`frontend/src/bridge/views/bridge-git.ts`）：`setInterval` 换成自调度 `setTimeout`，一次只排一轮，上一轮没返回就跳过本轮；用户动作触发的显式 `refreshGitStatus()` 不受限制（回滚后必须拿到动作之后的状态）。
+- **「关闭」真的关闭**：`deps.settings.treeRefreshInterval || 3` 把 `0` 当 falsy 吞回 3 秒，设置页把刷新间隔设为「关闭」照样每 3 秒扫全仓库。改为区分「缺省 3 秒」与「0 = 关闭」，并且设置变更（含跨窗广播来的）立即重排。
+- **慢仓库自适应退避**（新增纯函数模块 `frontend/src/bridge/views/git-poll-cadence.ts`）：上一轮耗时超过间隔时按 2 倍耗时退避、封顶 30 秒（3s → 10s → 30s）。
+- **可见性与窗口形态感知**：窗口不可见 / 最小化时暂停轮询、恢复可见立刻补一次；调试台、终端独立窗、便签 / 对比 / 预览 / 监控等辅助窗不再各自每 3 秒扫同一个仓库（它们同样跑组合根，此前进程数 = 窗口数 × 轮询）。
+- 回归钉：`internal/gitinfo/git_cancel_windows_test.go`（超时必须杀整棵进程树，2 秒内返回）、`frontend/test/bridge/git-poll-cadence.test.ts`（0 = 关闭、缺省 3 秒、退避与封顶）。
+- 有意缓办：`StatusFor` 的 `git status --ignored` 仍每次全取（结果只用于文件树灰显 ignored 行）。慢仓库的单次成本大头仍在这一次调用，现在由退避兜住；再降需要把 ignored 列表改成按需通道（动绑定签名，另开一条）。
+
 ### 构建（前端源码全量 TypeScript 化收尾）
 
 - `frontend/src/ai/ai-panel.js` 迁为 `ai-panel.ts`（7,587 行）：导出的 `createAIPanel` 与全部行为不变，只补类型标注（参数 / 局部可空 / catch 变量 / 端口断言），`npm run -s typecheck` 从 1,342 条诊断归零。至此 `src/` 下已无业务 `.js`。

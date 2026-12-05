@@ -146,6 +146,7 @@ func gitRunEnv(dir string, args []string, extraEnv map[string]string, stdin stri
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	executil.HideCommandWindow(cmd)
+	applyGitCancel(cmd) // 与 gitRun 同款：超时杀整棵进程树，别留孤儿握住输出管道
 	cmd.Env = sanitizeGitEnv(os.Environ())
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)

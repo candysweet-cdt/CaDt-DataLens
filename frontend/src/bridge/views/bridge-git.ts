@@ -1,6 +1,9 @@
 // git 浅集成：状态缓存、徽标、最近提交/文件历史/diff、回滚。
 // 从 bridge-ui.js 拆出；gitStateCache、gitGroupCollapsed 与 gitUncheckedFiles 是跨模块共享的活引用（原地变更，非快照）。
 
+import {onAppEvent} from '../../core/app-events.ts';
+import {gitPollIntervalMs, nextGitPollDelayMs} from './git-poll-cadence.ts';
+
 // git 状态缓存（原地变更的活引用，跨模块共享，非快照）。
 type BridgeGitState = {
     dir: string;
@@ -44,7 +47,17 @@ const gitGroupCollapsed = {changes: false, untracked: false};
 
 const gitUncheckedFiles: Set<string> = new Set();
 
-let gitTimer: number | null = null;
+let gitTimer: ReturnType<typeof setTimeout> | null = null;
+// 轮询在飞去重：上一轮没返回就跳过本轮。慢仓库上 setInterval 会叠出十几个并发
+// git status（进程与 CPU 一起堆积——Gitee issue IL0NFQ，P0）。
+// 守卫放在**轮询入口**而不是 refreshGitStatus 内部：用户动作（回滚后重取、面板刷新按钮）
+// 调 refreshGitStatus 时必须能发起一次新查询，否则会读到动作之前的状态。
+let gitPollBusy = false;
+// 上一轮实测耗时：慢仓库据此退避（见 views/git-poll-cadence.ts）。
+let gitPollLastCostMs = 0;
+// 已生效的间隔（毫秒；0 = 关闭）：settings-changed 只在间隔真的变了时才重排定时器，
+// 否则拖分割线这类高频广播会把下一次轮询一直往后推。
+let gitPollAppliedMs = -1;
 
 // git 状态的根：读 deps.workspaceFolder——main.js 注入的这一层已经是「当前根」
 // （单工作区=窗口工作区，多工作区=聚焦会话的仓库），所以这里不需要再分辨窗口模式。
@@ -139,10 +152,76 @@ function applyGitBadges() {
 
 const gitBadgeObserver = new MutationObserver(() => applyGitBadges());
 
-function restartGitTimer() {
-    if (gitTimer) clearInterval(gitTimer);
-    const sec = Math.max(1, deps.settings.treeRefreshInterval || 3);
-    gitTimer = setInterval(refreshGitStatus, sec * 1000);
+// ===== 轮询调度 =====
+// 自调度 setTimeout 而不是 setInterval：间隔每轮现取设置值（设成「关闭」时下一轮就停），
+// 且一次只排一轮——setInterval 不等上一轮返回，慢仓库上请求会无限叠加。
+
+function gitPollInterval(): number {
+    return gitPollIntervalMs(deps.settings.treeRefreshInterval);
+}
+
+// 辅助窗（调试台 / 终端窗 / 便签·对比·预览·监控等）没有文件树也没有 git 面板，
+// 却同样跑组合根：不排掉的话每个这样的窗口都各自扫一遍同一个仓库（进程数 = 窗口数 × 轮询）。
+// AI 浮窗**不**在此列：它的面板上有 Git 快捷操作，图标与分支名读的就是这份缓存。
+function gitPollSkipForWindow(): boolean {
+    const w = window;
+    return !!(w.__consoleWindowMode || w.__terminalWindowMode || w.__auxWindowMode);
+}
+
+// 排下一轮；不传 delay 时按设置间隔 + 上一轮耗时退避（间隔 0 = 关闭 = 不再排）。
+function scheduleGitPoll(delayOverride?: number): void {
+    if (gitTimer !== null) {
+        clearTimeout(gitTimer);
+        gitTimer = null;
+    }
+    const delay = typeof delayOverride === 'number'
+        ? delayOverride
+        : nextGitPollDelayMs(deps.settings.treeRefreshInterval, gitPollLastCostMs);
+    if (delay <= 0) return;
+    gitTimer = setTimeout(gitPollTick, delay);
+}
+
+async function gitPollTick(): Promise<void> {
+    gitTimer = null;
+    if (gitPollSkipForWindow()) return; // 本窗口不需要 git 状态：彻底停掉，不再排下一轮
+    // 不可见（最小化 / 被遮挡）时不做全仓库扫描：恢复可见时 visibilitychange 会立刻补一次
+    if (gitPollBusy || document.visibilityState === 'hidden') {
+        scheduleGitPoll();
+        return;
+    }
+    gitPollBusy = true;
+    const startedAt = Date.now();
+    try {
+        await refreshGitStatus();
+    } catch (e) {
+        // 忽略原因：轮询失败保留上一次状态，下一轮自会重试（不弹窗打断用户）
+    } finally {
+        gitPollLastCostMs = Date.now() - startedAt;
+        gitPollBusy = false;
+    }
+    scheduleGitPoll();
+}
+
+// 启动 / 设置变更：按当前间隔重新起跑（并清掉上一轮留下的退避）。
+function restartGitTimer(): void {
+    gitPollAppliedMs = gitPollInterval();
+    gitPollLastCostMs = 0;
+    scheduleGitPoll();
+}
+
+// 设置 → 刷新间隔：只在间隔真的变了时重排（拖分割线这类广播不值得重排定时器）。
+// 「0 = 关闭」也在这里落地：旧代码 `treeRefreshInterval || 3` 把 0 吞成 3 秒，关闭形同虚设。
+function syncGitPollSetting(): void {
+    if (gitPollInterval() !== gitPollAppliedMs) restartGitTimer();
+}
+
+// 窗口重新可见：隐藏期间暂停了轮询，等自然到期可能还要 30 秒，立刻补一次。
+function onGitVisibilityChange(): void {
+    if (document.visibilityState !== 'visible') return;
+    if (gitPollSkipForWindow() || gitPollInterval() <= 0) return;
+    // 忽略原因：恢复可见时的补刷失败保留上一次状态，下一轮轮询自会重试
+    refreshGitStatus().catch(() => {});
+    scheduleGitPoll();
 }
 
 function applyGitDot() {
@@ -231,6 +310,11 @@ try {
     if (deps.els.sbBody) gitBadgeObserver.observe(deps.els.sbBody, {childList: true, subtree: false});
     restartGitTimer();
     refreshGitStatus();
+    // 设置变了要换节奏（含别的窗口广播过来的 changes）。微任务里再读：跨窗合并
+    // （applyRemoteSettings）也挂在同一次 settings-changed 分发上，直接读会拿到合并前的值。
+    onAppEvent('settings-changed', () => { queueMicrotask(syncGitPollSetting); });
+    // 窗口最小化 / 恢复：隐藏期间不扫仓库，恢复时立刻补一次
+    document.addEventListener('visibilitychange', onGitVisibilityChange);
     if (deps.settings.sidebarView === 'git') deps.switchSidebarView('git');
 } catch (e) {
     ( (window) as ({ __gitInitErr?: string; })).__gitInitErr = String((e &&  (e as ({ stack?: string; })).stack) || e);
