@@ -108,7 +108,7 @@ func (a *App) UnwatchWorkspace(ctx context.Context) error {
 // MemoWatch 监听一个便签作用域目录（按调用方窗口键控；工作区作用域已有
 // workspace-changed，前端只需对全局作用域调用）。
 func (a *App) MemoWatch(ctx context.Context, scope, workspace string) error {
-	root, err := memo.RootPath(scope, workspace)
+	root, err := memo.RootPath(a.memoDeps, scope, workspace)
 	if err != nil {
 		return err
 	}

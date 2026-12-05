@@ -134,7 +134,9 @@ func scanInternalImports(t *testing.T) map[string]*goPkgImports {
 // 判据（AST，不是正则——分组 var (...) 里的钩子也要算）：
 //   - 包级 var 且类型是 func（宿主注入的能力）；
 //   - 包级 var 且初值是空串（`var Version = ""` 这种「等宿主填」的哑变量）；
-//   - 包级 var 且初值是函数字面量。
+//   - 包级 var 且初值是函数字面量；
+//   - 包级 var 且类型是本包的结构体、初值是 selector（var deps Deps / var PatchRecycle = recycle.Move）；
+//   - 包级导出函数 SetDeps（包级单例的注入入口，与上面的 var 是同一件事的两半）。
 //
 // Err* 哨兵错误、表驱动常量、*Engine 这类单例指针都不算钩子。
 func scanPackageHooks(t *testing.T) []string {
@@ -172,6 +174,18 @@ func scanPackageHooks(t *testing.T) []string {
 					}
 				}
 			}
+			// 包级 SetDeps(func) 是「包级单例 + 注入」的另一半：变量本身不导出，
+			// 导出的是这个 setter，所以按函数名单独判一次（memo/structuredir 的旧形态）。
+			for _, decl := range af.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil || fn.Body == nil {
+					continue
+				}
+				if fn.Name == nil || fn.Name.Name != "SetDeps" {
+					continue
+				}
+				out = append(out, e.Name()+".SetDeps")
+			}
 		}
 	}
 	sort.Strings(out)
@@ -191,6 +205,23 @@ func isInjectionHook(vs *ast.ValueSpec) bool {
 	}
 	if lit, ok := vs.Values[0].(*ast.BasicLit); ok && lit.Kind == token.STRING && lit.Value == `""` {
 		return true
+	}
+	// 以下两类是 2026-12 审查实测逃过旧判据的形态（「钩子已清零」因此名不副实）：
+	//   var deps Deps            —— 显式类型是「注入用的结构体」（memo / structuredir 的 SetDeps）
+	//   var PatchRecycle = recycle.Move —— 初值是 selector，等价于函数值注入面（测试会整体替换它）
+	// 判据保持窄：只认「本包内定义的类型」与「selector 初值」，免得把 *Engine 单例指针、
+	// 常量结构体也误记（它们不可被宿主替换，不是注入面）。
+	if _, ok := vs.Type.(*ast.SelectorExpr); ok {
+		return false
+	}
+	if _, ok := vs.Type.(*ast.StarExpr); ok {
+		return false // 指针单例（*Engine / *Store）不是注入面
+	}
+	if _, ok := vs.Type.(*ast.Ident); ok {
+		return true // var deps Deps / var hooks Hooks
+	}
+	if _, ok := vs.Values[0].(*ast.SelectorExpr); ok {
+		return true // var PatchRecycle = recycle.Move
 	}
 	return false
 }

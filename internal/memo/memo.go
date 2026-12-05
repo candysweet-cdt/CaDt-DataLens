@@ -45,11 +45,6 @@ type Deps struct {
 	OwnerForCall func(ctx context.Context) string
 }
 
-var deps Deps
-
-// SetDeps 注入依赖（根壳启动时调用一次）。
-func SetDeps(d Deps) { deps = d }
-
 // SaveResult 保存结果：Conflict 为真表示别的窗口先写了，前端应重载后重试；
 // Busy 为真表示写权被另一个窗口持有（前端应保留 dirty，不要当冲突重载）；
 // MtimeMs 是写入后文件的新修改时间，前端直接更新缓存，省一次 Load。
@@ -96,8 +91,8 @@ func defaultDoc() string {
 
 // Load 读 memo.json。文件缺失返回空文档；坏 JSON 兜底成默认结构（不动原文件，
 // 等 CAS 保存自然覆盖），避免用户手改坏后面板永远打不开。
-func Load(scope, workspace string) (string, error) {
-	root, err := resolveRoot(scope, workspace)
+func Load(d Deps, scope, workspace string) (string, error) {
+	root, err := resolveRoot(d, scope, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -118,8 +113,8 @@ func Load(scope, workspace string) (string, error) {
 	}
 	data := string(raw)
 	if !json.Valid(raw) {
-		if deps.Logf != nil {
-			deps.Logf("memo: %s 不是合法 JSON，返回默认结构（原文件未动）", path)
+		if d.Logf != nil {
+			d.Logf("memo: %s 不是合法 JSON，返回默认结构（原文件未动）", path)
 		}
 		data = defaultDoc()
 	}
@@ -127,15 +122,15 @@ func Load(scope, workspace string) (string, error) {
 }
 
 // RootPath 返回作用域根目录（Worktree/资源监听用）；scope/workspace 校验与 Load/Save 共用 resolveRoot。
-func RootPath(scope, workspace string) (string, error) {
-	return resolveRoot(scope, workspace)
+func RootPath(d Deps, scope, workspace string) (string, error) {
+	return resolveRoot(d, scope, workspace)
 }
 
 // LeasePath 返回作用域对应的写权租约文件路径。
 // 锁文件在被保护的 memo 目录之外（<root>.lock）：目录被移动/回收时不失效，
 // 新写者仍会撞同一把锁。
-func LeasePath(scope, workspace string) (string, error) {
-	root, err := resolveRoot(scope, workspace)
+func LeasePath(d Deps, scope, workspace string) (string, error) {
+	root, err := resolveRoot(d, scope, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -145,8 +140,8 @@ func LeasePath(scope, workspace string) (string, error) {
 // ===== 租约管理 =====
 // AcquireLease 取便签写权（面板打开期间持有；同窗口重入走计数，跨窗口 Busy）。
 // owner 是归属者（v3 = 调用方窗口名；空串 = 兼容测试的单桶语义）。
-func AcquireLease(scope, workspace, label, owner string) (LeaseStatus, error) {
-	path, err := LeasePath(scope, workspace)
+func AcquireLease(d Deps, scope, workspace, label, owner string) (LeaseStatus, error) {
+	path, err := LeasePath(d, scope, workspace)
 	if err != nil {
 		return LeaseStatus{}, err
 	}
@@ -210,8 +205,8 @@ func leaseOwnerLabel(label, owner string) string {
 }
 
 // ReleaseLease 释放指定归属者对便签写权的引用；最后一个持有者退出才真正解锁。
-func ReleaseLease(scope, workspace, owner string) error {
-	path, err := LeasePath(scope, workspace)
+func ReleaseLease(d Deps, scope, workspace, owner string) error {
+	path, err := LeasePath(d, scope, workspace)
 	if err != nil {
 		return err
 	}
@@ -270,8 +265,8 @@ func ReleaseLeaseByOwner(owner string) int {
 
 // LeaseStatusFor 探测便签写权：本进程持有 -> Acquired；别的进程持有 -> Busy + Owner；
 // 空闲 -> 两者都 false。只用于 UI 提示，不用于写决策。
-func LeaseStatusFor(scope, workspace string) (LeaseStatus, error) {
-	path, err := LeasePath(scope, workspace)
+func LeaseStatusFor(d Deps, scope, workspace string) (LeaseStatus, error) {
+	path, err := LeasePath(d, scope, workspace)
 	if err != nil {
 		return LeaseStatus{}, err
 	}
@@ -291,8 +286,8 @@ func LeaseStatusFor(scope, workspace string) (LeaseStatus, error) {
 
 // LockForClear 供存储清理取便签独占写权；同进程面板持有时直接报忙（不能因为
 // refcount 共享就把面板正在编辑的目录删掉）。返回的 release 必须 defer 执行。
-func LockForClear(scope, workspace string) (func(), error) {
-	path, err := LeasePath(scope, workspace)
+func LockForClear(d Deps, scope, workspace string) (func(), error) {
+	path, err := LeasePath(d, scope, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -322,8 +317,8 @@ func LockForClear(scope, workspace string) (func(), error) {
 // Save 整份写 memo.json。baseMtimeMs>0 时做 CAS：文件比读入时新（哪怕毫秒级）
 // 即视为其他窗口先写，返回 Conflict 让前端重载；「文件更旧」只在超出时间戳粒度
 // 放宽时才算冲突。baseMtimeMs==0 表示载入时还没有文件，此时若文件已存在也报冲突。
-func Save(scope, workspace, doc string, baseMtimeMs int64) SaveResult {
-	root, err := resolveRoot(scope, workspace)
+func Save(d Deps, scope, workspace, doc string, baseMtimeMs int64) SaveResult {
+	root, err := resolveRoot(d, scope, workspace)
 	if err != nil {
 		return SaveResult{Error: err.Error()}
 	}
@@ -387,8 +382,8 @@ func Save(scope, workspace, doc string, baseMtimeMs int64) SaveResult {
 
 // SaveImage 把贴图 data URL 解码落盘到 <root>/img/，返回相对 doc 的引用路径
 // （img/xxx.png）。类型只信魔数嗅探，命名用纳秒时间戳天然防覆盖。
-func SaveImage(scope, workspace, dataURL string) (string, error) {
-	root, err := resolveRoot(scope, workspace)
+func SaveImage(d Deps, scope, workspace, dataURL string) (string, error) {
+	root, err := resolveRoot(d, scope, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -423,13 +418,13 @@ func SaveImage(scope, workspace, dataURL string) (string, error) {
 
 // ===== 路径与图片工具 =====
 // resolveRoot 解析作用域根目录：workspace → <ws>/.cadt/memo，global → <appdata>/memo。
-func resolveRoot(scope, workspace string) (string, error) {
+func resolveRoot(d Deps, scope, workspace string) (string, error) {
 	switch scope {
 	case scopeGlobal:
-		if deps.AppDataDir == nil {
+		if d.AppDataDir == nil {
 			return "", fmt.Errorf("应用数据目录未就绪")
 		}
-		base := strings.TrimSpace(deps.AppDataDir())
+		base := strings.TrimSpace(d.AppDataDir())
 		if base == "" {
 			return "", fmt.Errorf("应用数据目录不可用")
 		}

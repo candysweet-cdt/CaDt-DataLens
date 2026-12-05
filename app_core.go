@@ -203,6 +203,9 @@ type App struct {
 	resources       *watch.ResourceWatcher // 资源目录监听（memo / ai-session 共用）
 	storage         *storage.Service       // 存储与清理引擎（组合根装配，Bindings 只做转发）
 	wipeGuard       *wipeguard.Service     // 工作区破坏防护引擎（同上）
+	// memoDeps 是便签的构造期依赖：包级 API（RootPath / LockForClear）要用同一份，
+	// 内部能力因此不必挂到 *Service 上（挂上去就等于新增前端可调绑定）。
+	memoDeps        memo.Deps
 	sessionStore    *sessionstore.Store    // 会话存储实例（Service 与 sessionindex 共用）
 	sessionIndex    *sessionindex.Index    // 派生搜索索引（SQLite 句柄随实例走）
 	*aiTimerService                        // AI 计时器（internal/aitimer）
@@ -265,6 +268,10 @@ func NewApp() *App {
 		Emit: func(event string, data any) { emitAppEvent(event, data) },
 		Logf: writeAppLog,
 	}
+	// 便签服务：依赖在构造期注入（不再是 SetDeps 包级单例）；storage 的门闩闭包
+	// 与绑定方法共用同一份 deps（包级函数式 API 收 Deps，不把内部能力提升成绑定）。
+	memoDeps := memo.Deps{AppDataDir: appDataRoot, Logf: func(format string, args ...any) { applog.Write("info", format, args...) }, OwnerForCall: callerWindowName}
+	memoSvc := memo.New(memoDeps)
 	a := &App{Reader: reading.NewReader(reading.Deps{
 		Emit:         func(event string, data any) { routeOwnedEvent(winReg, "reading", event, data) },
 		Logf:         writeAppLog,
@@ -288,10 +295,17 @@ func NewApp() *App {
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
 			prepareMCPServers(cfg, sampleDeps, mcpDesktopDeps)
 		},
-	}), memoService: &memo.Service{}, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
+	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,
-	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: &structuredir.Service{}, dbclientService: dbclient.New(dbclient.Deps{Logf: writeAppLog}), gitinfoService: gitinfo.New(gitinfo.Deps{OnMutateWorktree: func() func() {
+	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: structuredir.New(structuredir.Deps{
+		SaveFileDialog: func(title, defaultName, filter string) (string, error) {
+			return (&App{}).ShowSaveFileDialog(nil, title, defaultName, filter)
+		},
+		WriteText: func(path, text string) error {
+			return (&fileio.Files{}).SaveFile(path, text, "lf", false, "utf-8")
+		},
+	}), dbclientService: dbclient.New(dbclient.Deps{Logf: writeAppLog}), gitinfoService: gitinfo.New(gitinfo.Deps{OnMutateWorktree: func() func() {
 		watch.BeginQuiet()
 		return watch.EndQuiet
 	}}), desktopmcpService: desktopmcp.NewService(mcpDesktopDeps), winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
@@ -300,6 +314,7 @@ func NewApp() *App {
 	// 再建 storage（它的 BeforeClear 里挂着指向 wipe-guard 的闭包），最后把
 	// 两个绑定承载类型接上——顺序是真实的依赖顺序，写在这里而不是靠 init 字典序。
 	a.wipeGuard = wipeguard.New(wipeguard.Deps{Root: appDataRoot, Logf: writeAppLog})
+	a.memoDeps = memoDeps
 	a.storage = storage.New(storage.Deps{
 		Location:              a.storageLocation,
 		RemoveToRecycleBin:    fsops.RemoveToRecycleBin,
@@ -310,8 +325,8 @@ func NewApp() *App {
 			"ai-schedule":   func(string) (func(), error) { a.scheduler.CloseForWipe(); return nil, nil },
 			"ai-usage":      func(string) (func(), error) { usagestats.Close(); return nil, nil },
 			"ai-sessions":   func(string) (func(), error) { return a.lockSessionsForClear() },
-			"memo":          func(string) (func(), error) { return memo.LockForClear("global", "") },
-			"ws-memo":       func(ws string) (func(), error) { return memo.LockForClear("workspace", ws) },
+			"memo":          func(string) (func(), error) { return memo.LockForClear(memoDeps, "global", "") },
+			"ws-memo":       func(ws string) (func(), error) { return memo.LockForClear(memoDeps, "workspace", ws) },
 			"ws-cognition":  func(ws string) (func(), error) { return cognition.LockForClear(ws) },
 			"wipe-guard":    func(string) (func(), error) { return a.wipeGuard.PrepareClear() },
 		},

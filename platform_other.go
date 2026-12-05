@@ -19,6 +19,11 @@ import (
 
 // ---- 任务栏图标 / 窗口显示（原 windowicon_other.go）----
 
+// appIconID 是 exe 内嵌图标组编号。非 Windows 没有 rsrc 图标资源，能力为假（0）。
+// 必须与 Windows 版同名：NewApp 的 notify.Deps.IconID 是平台无关代码，直接读它
+// （2026-12 交叉编译红过一次：只留了 appTrayIconID 函数，漏了这个符号本身）。
+const appIconID = 0
+
 func showWindowWhenReady(win *application.WebviewWindow, maximised bool) {
 	if win == nil {
 		return
@@ -38,6 +43,14 @@ func appTrayIconID() uintptr { return 0 }
 func traySupported() bool { return tray.Supported() }
 
 func systemShuttingDown() bool { return false }
+
+// ---- 本进程窗口解析（原 windowicon_other.go 的 fork）----
+// 浏览器 / 截图的 ParentForCall 与 FindParent 是 NewApp 里按 Deps 注入的平台无关代码，
+// 这两个符号必须两平台都在（同上：漏一个就是整包编译不过）。
+
+func parentForCall(ctx context.Context) uintptr { return 0 }
+
+func findWailsWindow() uintptr { return 0 }
 
 // ---- 开发者工具（原 devtools_other.go）----
 

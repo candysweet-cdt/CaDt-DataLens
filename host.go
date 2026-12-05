@@ -34,15 +34,12 @@ import (
 	"datalens/internal/browser"
 	"datalens/internal/debugconsole"
 	"datalens/internal/envvars"
-	"datalens/internal/fileio"
 	"datalens/internal/mcp"
-	"datalens/internal/memo"
 	"datalens/internal/orchestration"
 	"datalens/internal/plugins"
 	"datalens/internal/run"
 	"datalens/internal/sessionstore"
 	"datalens/internal/storage"
-	"datalens/internal/structuredir"
 	"datalens/internal/usagestats"
 )
 
@@ -126,9 +123,10 @@ func clipboardGetText() (string, error) {
 	return text, nil
 }
 
-// ---- 各引擎宿主注入（原 host_wiring.go）----
-
-func init() {
+// ---- 各引擎宿主注入（原 host_wiring.go）的接线地图 ----
+// 2026-12 起所有引擎依赖都走 New(Deps) 在 NewApp 里构造期注入，包级 init 注入已全部退场；
+// 下面这份清单保留为「某个域该在哪注入、以及为什么」的读法，不再是可执行代码。
+//
 	// ---- AI 传输与对话（internal/aitransport + internal/aichat）----
 	// 装配在 NewApp：Transport 与 Chat 随 Deps 注入（日志 / 版本 / 日志目录 / 看门狗）。
 
@@ -160,8 +158,7 @@ func init() {
 
 	// ---- 快捷便签 / 会话搜索索引 / 操作留痕 / 使用统计 ----
 	// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），
-	// 这里只注入它们需要的应用数据目录、日志与窗口归属。
-	memo.SetDeps(memo.Deps{AppDataDir: appDataRoot, OwnerForCall: callerWindowName})
+	// 依赖在 NewApp 里经 New(Deps) 构造期注入；这里不再有 SetDeps 包级注入。
 
 	// ---- 接口调试（HTTP 请求发送）----
 	// 绑定方法随 Service 嵌入 App（app_core.go 别名）；这里只注入大响应落盘
@@ -181,15 +178,7 @@ func init() {
 	// ---- 开发者工具的宿主注入 ----
 	// 目录结构导出的保存对话框与写盘是宿主动作（引擎不碰 Wails 与 App）：
 	// 对话框走 wailsApp（App 零值也能用，只要 wailsApp 已创建）；写盘走 fileio。
-	structuredir.SetDeps(structuredir.Deps{
-		SaveFileDialog: func(title, defaultName, filter string) (string, error) {
-			return (&App{}).ShowSaveFileDialog(nil, title, defaultName, filter)
-		},
-		WriteText: func(path, text string) error {
-			return (&fileio.Files{}).SaveFile(path, text, "lf", false, "utf-8")
-		},
-	})
-}
+	// 2026-12 起改为构造期注入（structuredir.New），装配在 NewApp——这里不再有包级 SetDeps。
 
 // mcpCloseAll 应用退出前全量关闭（总预算 8s）。beforeClose 与 ForceClose 都走这里。
 func (a *App) mcpCloseAll() {
