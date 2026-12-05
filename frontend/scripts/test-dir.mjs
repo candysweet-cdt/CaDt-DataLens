@@ -9,6 +9,9 @@
 //
 // 用法：node scripts/test-dir.mjs test/ai [test/xxx ...]
 // 退出码透传子进程状态（npm test 的「失败即停」语义不变）。
+//
+// 2026-12：测试统一改 .ts（Node 24 原生类型擦除直跑），收集后缀随之从 .test.mjs
+// 改为 .test.ts——漏改这一行会让 test:ai 静默收集到 0 个文件、npm test 假绿。
 
 import {readdirSync} from 'node:fs';
 import {join} from 'node:path';
@@ -26,7 +29,7 @@ for (const dir of dirs) {
         for (const entry of readdirSync(d, {withFileTypes: true})) {
             const full = join(d, entry.name);
             if (entry.isDirectory()) walk(full);
-            else if (entry.name.endsWith('.test.mjs')) files.push(full);
+            else if (entry.name.endsWith('.test.ts')) files.push(full);
         }
     })(dir);
 }

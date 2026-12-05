@@ -3455,9 +3455,7 @@ const mockBackend: any = {
         return 'img/img-' + Date.now().toString(36) + '.png';
     },
     // mock：便签写权租约。window.__mockMemoLeaseBusy=true 可模拟另一窗口正在编辑。
-    
-    
-    
+
     // mock：认知索引三件（CognitionRead / CognitionEdit / CognitionStatus）。dev 浏览器调试
     // 用——卷是 3 条样例条目（含目录条目），让「认知索引」应用页面在 dev 下有东西可看；
     // 指纹按工作区稳定（CAS base 自洽），edit 模拟成功。
@@ -4763,7 +4761,229 @@ const mockBackend: any = {
     async OrchestrationDelete(id: any) { this._orch = this._orch.filter((o: any) => o.id !== id); },
     async OrchestrationSetArbiter() {},
     async OrchestrationReportArbiterUsage() {},
+
+    // ==================== 审查补齐族（2026-12 全量审查 P1） ====================
+    // dev mock 曾缺 54 个绑定，缺失者在浏览器 dev 模式触达即 `undefined is not a function`
+    // （main.ts 的 backend 是裸对象，没有 Proxy 兜底）。下面逐个补同名 stub：
+    // 能给可信模拟的给数据，需要真实资源（网络 / git / 服务商）的显式报错。
+    // 护栏：test/core/backend-mock-parity.test.ts 断言绑定基线里每个方法这里都有同名实现。
+
+    // ---- 文件状态（写前冲突检测链）----
+    async GetFileStat(path: any) {
+        const writes = window.__mockWrites || {};
+        const known = Object.prototype.hasOwnProperty.call(writes, path);
+        return {exists: !!String(path || ''), mtime: 'mock-mtime', size: known ? String(writes[path] || '').length : 0};
+    },
+    async SaveFileChecked(path: any, content: any, eol: any, hasBom: any, enc: any, expectMtime: any) {
+        await this.SaveFile(path, content, eol, hasBom, enc);
+        return {ok: true, conflict: false, mtime: 'mock-mtime'};
+    },
+    // ---- 运行目录 / 调试台 ----
+    async GetRunTempDir() { return 'mock://temp/run'; },
+    async DebugConsoleAppend(entries: any) {
+        window.__mockDebugConsole = (window.__mockDebugConsole || []).concat(Array.isArray(entries) ? entries : [entries]);
+    },
+    // ---- AI 会话状态 / 租约 / 定时器 ----
+    async SetAIRunning(running: any) { window.__mockAiRunning = !!running; },
+    async RunningSessionCount() { return 0; },
+    async ResolveSessionWorkspace(id: any) { return String((window.__mockSessionWorkspace || '') || ''); },
+    async AISessionIndexPath() { return 'mock://appdata/ai-index.db'; },
+    async AISessionWatch(id: any) {
+        window.__mockSessionWatched = window.__mockSessionWatched || new Set();
+        window.__mockSessionWatched.add(id);
+    },
+    async AISessionUnwatch(id: any) {
+        if (window.__mockSessionWatched) window.__mockSessionWatched.delete(id);
+    },
+    async AISessionLeaseReleaseByOwner(owner: any) { return 0; },
+    async GroupLeaseReleaseByOwner(owner: any) { return 0; },
+    async AIStopShellRun(id: any) { return null; },
+    async MarkTimer(id: any, note: any) { return {id, note, at: Date.now()}; },
+    // ---- 工作区 / 便签监听（dev 只记账，不真起 watcher）----
+    async WatchWorkspaceFor(owner: any, root: any) {
+        window.__mockWatchFor = Object.assign(window.__mockWatchFor || {}, {[String(owner)]: String(root || '')});
+    },
+    async UnwatchWorkspaceFor(owner: any) {
+        if (window.__mockWatchFor) delete window.__mockWatchFor[String(owner)];
+    },
+    async UnwatchAll() { window.__mockWatchFor = {}; },
+    async MemoWatch(scope: any, workspace: any) {
+        window.__mockMemoWatch = Object.assign(window.__mockMemoWatch || {}, {[String(scope) + '|' + String(workspace || '')]: true});
+    },
+    async MemoUnwatch(scope: any, workspace: any) {
+        if (window.__mockMemoWatch) delete window.__mockMemoWatch[String(scope) + '|' + String(workspace || '')];
+    },
+    // ---- AI 产物 / 工作日志 / 配置备份 ----
+    async AIArtifactWrite(sessionID: any, name: any, content: any) {
+        const key = String(sessionID) + '/' + String(name);
+        window.__mockArtifacts = window.__mockArtifacts || {};
+        window.__mockArtifacts[key] = String(content == null ? '' : content);
+        return 'mock://artifacts/' + key;
+    },
+    async AIArtifactRead(sessionID: any, name: any) {
+        return ((window.__mockArtifacts || {})[String(sessionID) + '/' + String(name)]) || '';
+    },
+    async AIArtifactClear(sessionID: any) {
+        const store = window.__mockArtifacts || {};
+        const prefix = String(sessionID) + '/';
+        Object.keys(store).filter((k) => k.indexOf(prefix) === 0).forEach((k) => { delete store[k]; });
+    },
+    async AIArtifactClearAll() { window.__mockArtifacts = {}; },
+    async AIWorklogAppend(root: any, title: any, summary: any) {
+        return 'mock://logs/' + String(root || '') + '/' + String(title || '');
+    },
+    async AIConfigBackupSealed() { return ''; },
+    // ---- 生图 / 视频：需要真实服务商与密钥，mock 明确拒绝而不是假装成功 ----
+    async AIGenHTTPRequest(specJSON: any) {
+        throw new Error('dev mock 不发起真实生成请求（需要配置服务商与密钥）');
+    },
+    async AIGenSaveProducts(specJSON: any) {
+        throw new Error('dev mock 不落盘生成物（没有真实生成结果）');
+    },
+    // ---- 截图 / 浏览器归属 ----
+    async CaptureAppScreenshot() { return MOCK_PIXEL_PNG; },
+    async CaptureAppScreenshotRegion(x: any, y: any, width: any, height: any) { return MOCK_PIXEL_PNG; },
+    async BrowserCloseByOwner(hwnd: any) { return 0; },
+    async BrowserEnsureZ(id: any) { return null; },
+    // ---- 补丁族：内存表模拟「保存 → 列出 → 预览 → 应用 / 回滚 / 删除」----
+    async PatchStoreDir(root: any) { return String(root || '') + '\\.cadt\\patches'; },
+    async PatchPreviewText(text: any, root: any) { return mockPatchPreview(text, root); },
+    async PatchParseText(text: any) { return mockPatchPreview(text, ''); },
+    async PatchPreviewFile(path: any, root: any) { return mockPatchPreview('+++ b/' + String(path || '') + '\n', root); },
+    async PatchRepreview(planID: any, allowOffset: any, ignoreWhitespace: any) {
+        const entry = (window.__mockPatchStore || {})[String(planID)];
+        return mockPatchPreview(entry ? entry.text : '', entry ? entry.root : '', entry ? entry.summary : '');
+    },
+    async PatchSave(root: any, summary: any, text: any) {
+        const preview = mockPatchPreview(text, root, summary);
+        window.__mockPatchStore = window.__mockPatchStore || {};
+        window.__mockPatchStore[preview.planId] = {text, root, summary, patchId: preview.patchId};
+        window.__mockPatchText = window.__mockPatchText || {};
+        window.__mockPatchText[preview.patchId] = String(text || '');
+        window.__mockPatches = (window.__mockPatches || []).concat([{
+            id: preview.patchId,
+            summary: preview.summary,
+            fileName: preview.patchId + '.patch',
+            createdAt: preview.createdAt,
+            root: String(root || ''),
+            files: preview.files.map((f: any) => f.relPath),
+            added: preview.added,
+            removed: preview.removed,
+            status: 'saved',
+        }]);
+        return preview;
+    },
+    async PatchList(root: any, limit: any) {
+        return (window.__mockPatches || []).slice(0, Number(limit) > 0 ? Number(limit) : 50);
+    },
+    async PatchReadText(path: any) {
+        const store = window.__mockPatchText || {};
+        const hit = Object.keys(store).find((id) => id && String(path || '').indexOf(id) >= 0);
+        return hit ? store[hit] : '';
+    },
+    async PatchApply(planID: any, files: any, hunks: any, mode: any) {
+        const list = Array.isArray(files) ? files : [];
+        // 把补丁库里的对应记录标成已应用（真实后端同样会更新 status）
+        const entry = (window.__mockPatchStore || {})[String(planID)];
+        if (entry && window.__mockPatches) {
+            window.__mockPatches.forEach((p: any) => { if (p.id === entry.patchId) p.status = 'applied'; });
+        }
+        return {
+            ok: true, mode: String(mode || 'apply'), applied: list.length, skipped: 0,
+            added: list.length, removed: 0,
+            files: list.map((relPath: any) => ({relPath, status: 'applied', added: 1, removed: 0})),
+        };
+    },
+    async PatchRevert(patchID: any, root: any, onConflict: any) {
+        if (window.__mockPatches) {
+            window.__mockPatches.forEach((p: any) => { if (p.id === patchID) p.status = 'reverted'; });
+        }
+        return {ok: true, message: 'mock 已回滚', files: []};
+    },
+    async PatchDelete(id: any, root: any) {
+        window.__mockPatches = (window.__mockPatches || []).filter((p: any) => p.id !== id);
+    },
+    // ---- MCP：接真实服务器的通道一律显式报错，其余给可信空壳 ----
+    async MCPCallTool(publicName: any, args: any) {
+        return {text: '(mock) ' + String(publicName) + ' 已收到调用参数：' + String(args || '{}')};
+    },
+    async MCPListServerTools(name: any) { return []; },
+    async MCPProbeServer(name: any, cfg: any) {
+        return {stage: 'connect', error: 'dev mock 不连真实 MCP 服务器', tools: [], toolCount: 0, durationMs: 0, closeConfirmed: true};
+    },
+    async MCPRestartServer(name: any) { return null; },
+    async MCPSetServerEnabled(name: any, enabled: any) { return null; },
+    async MCPWriteConfig(cfg: any) { return null; },
+    async MCPDesktopDoctor() {
+        return {ok: false, message: 'dev mock 不检查桌面控制安装状态', items: []};
+    },
+    // ---- git 隔离区回灌（需真实仓库，按 gitmock 场景开关）----
+    async GitPatchID(diffText: any) { return 'mock' + String(diffText || '').length; },
+    async GitWorktreeDiffSinceBase(dir: any, baseSha: any, path: any, maxLines: any) {
+        if (!mockScenario.has('gitmock')) throw new Error('mock 无 git');
+        const p = String(path || 'sample.js');
+        return 'diff --git a/' + p + ' b/' + p + '\n--- a/' + p + '\n+++ b/' + p + '\n@@ -1,1 +1,2 @@\n old line\n+since base\n';
+    },
+    async GitWorktreeMergePreview(dir: any, name: any, baseSha: any) {
+        if (!mockScenario.has('gitmock')) {
+            return {supported: false, reason: 'mock 无 git', clean: true, applicable: [], alreadyApplied: [], conflicted: [], messages: []};
+        }
+        return {supported: true, clean: true, applicable: ['sample.js'], alreadyApplied: [], conflicted: [], messages: ['mock: 预检通过（无冲突）']};
+    },
+    async GitWorktreeMergeApply(dir: any, name: any, baseSha: any, paths: any) {
+        if (!mockScenario.has('gitmock')) throw new Error('mock 无 git');
+        const list = Array.isArray(paths) ? paths : [];
+        return {
+            supported: true, mode: 'apply', applied: list.length, skipped: 0,
+            added: list.length, removed: 0,
+            files: list.map((relPath: any) => ({relPath, status: 'applied', added: 1, removed: 0})),
+            message: 'mock 已回灌',
+        };
+    },
+    async GitWorktreeSnapshotPatch(dir: any, name: any, baseSha: any) {
+        if (!mockScenario.has('gitmock')) throw new Error('mock 无 git');
+        return 'diff --git a/sample.js b/sample.js\n--- a/sample.js\n+++ b/sample.js\n@@ -1,1 +1,2 @@\n old line\n+snapshot\n';
+    },
 };
+
+// 1×1 透明 PNG：截图类 mock 的占位返回值（前端只关心「有没有图」）。
+const MOCK_PIXEL_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+
+// 补丁预览的 mock 构造：从 unified diff 文本里数出文件与增删行，形状对齐
+// internal/patch 的 PatchPreview（planId/patchId/summary/files[].relPath/added/removed）。
+function mockPatchPreview(text: any, root: any, summary?: any) {
+    const body = String(text == null ? '' : text);
+    const relPaths: string[] = [];
+    const re = /^\+\+\+ (?:b\/)?(.+)$/gm;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(body))) {
+        const rel = String(m[1] || '').trim();
+        if (rel && rel !== '/dev/null' && relPaths.indexOf(rel) < 0) relPaths.push(rel);
+    }
+    let added = 0;
+    let removed = 0;
+    for (const line of body.split('\n')) {
+        if (line.indexOf('+++') === 0 || line.indexOf('---') === 0) continue;
+        if (line.indexOf('+') === 0) added++;
+        else if (line.indexOf('-') === 0) removed++;
+    }
+    const stamp = relPaths.length + '-' + added + '-' + removed;
+    const patchId = 'mockpatch-' + stamp;
+    return {
+        planId: 'mockplan-' + stamp,
+        patchId,
+        summary: String(summary || ('改动 ' + relPaths.length + ' 个文件')),
+        root: String(root || ''),
+        patchPath: 'mock://patches/' + patchId + '.patch',
+        files: relPaths.map((relPath) => ({
+            relPath, kind: 'modify', status: 'ok', added, removed, offset: 0, hunks: [],
+        })),
+        added, removed,
+        applicable: relPaths.length > 0,
+        createdAt: Date.now(),
+        defaultMode: 'apply',
+    };
+}
 
 
 
