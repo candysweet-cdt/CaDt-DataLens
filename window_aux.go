@@ -24,6 +24,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"datalens/internal/launchargs"
 	"datalens/internal/windowreg"
@@ -111,10 +113,12 @@ func (a *App) OpenSettingsInMainWindow(pane string) error {
 // ---- 全局热键 ----
 
 // registerGlobalHotkeys 注册全局热键（v3 GlobalShortcutManager，Windows 走 RegisterHotKey）。
-// Run 之前注册的项由 v3 排队，消息循环起来后生效；组合键被其他程序占用时 Register
-// 报错，只记日志不重试。退出时 v3 的 cleanup 会 UnregisterAll，无需手动摘除。
+// Run 之前注册的项由 v3 排队，消息循环起来后生效；退出时 v3 的 cleanup 会 UnregisterAll。
 //
-// 固定键位、无设置开关：组合键冲突时由 Register 报错兜底（用户改用托盘/任务栏入口）。
+// 组合键被别的程序占用时注册必然失败，代码抢不回来——能做的是**别让它静默失效**：
+// 启动瞬间的冲突多半是瞬时的（上一个实例刚退出 / 系统助手正好在抢），1.5s 后重试一次，
+// 仍失败才给一条系统通知，用户至少知道「按了没反应」不是程序坏了（2026-12-05 实机走查：
+// 两条热键长期被占，用户只能在启动日志里看到 ERROR）。
 func (a *App) registerGlobalHotkeys() {
 	if wailsApp == nil || wailsApp.GlobalShortcut == nil {
 		return
@@ -128,13 +132,40 @@ func (a *App) registerGlobalHotkeys() {
 		{"Ctrl+Alt+T", "主窗口终端面板", a.focusPrimaryTerminal},
 		{"Ctrl+Alt+D", "调试控制台", func() { a.ensureDebugWindow() }},
 	}
-	for _, hk := range hotkeys {
-		if err := wailsApp.GlobalShortcut.Register(hk.accel, hk.fn); err != nil {
-			writeAppLog("warn", "全局热键注册失败 %s（%s）：%v", hk.accel, hk.desc, err)
-			continue
+	var mu sync.Mutex
+	register := func(accel, desc string, fn func()) bool {
+		if err := wailsApp.GlobalShortcut.Register(accel, fn); err != nil {
+			writeAppLog("warn", "全局热键注册失败 %s（%s）：%v", accel, desc, err)
+			return false
 		}
-		writeAppLog("info", "全局热键：%s → %s", hk.accel, hk.desc)
+		writeAppLog("info", "全局热键：%s → %s", accel, desc)
+		return true
 	}
+	var pending []int
+	for idx, hk := range hotkeys {
+		if !register(hk.accel, hk.desc, hk.fn) {
+			pending = append(pending, idx)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	mu.Lock()
+	time.AfterFunc(1500*time.Millisecond, func() {
+		var still []string
+		for _, idx := range pending {
+			hk := hotkeys[idx]
+			if !register(hk.accel, hk.desc, hk.fn) {
+				still = append(still, hk.accel+"（"+hk.desc+"）")
+			}
+		}
+		if len(still) == 0 || a.Notifier == nil {
+			return
+		}
+		_ = a.Notifier.NotifySystemToast("全局热键不可用",
+			strings.Join(still, "、")+" 已被其他程序占用，请改用托盘菜单或任务栏入口；结束占用方后重启本程序可恢复。", "", false)
+	})
+	mu.Unlock()
 }
 
 // focusPrimaryTerminal 把主窗口带到前台并打开终端面板；没有主窗口（浮窗/终端独立

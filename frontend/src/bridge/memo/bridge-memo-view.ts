@@ -1825,6 +1825,10 @@ async function jumpToLocator(locator: any) {
 // 面板内定位统一走 jumpToLocator（含折叠展开 + 滚动高亮），CLI / AI 的 cadt-memo:// 链路不变。
 
 // memoApi：AI 工具（memo 动作）的执行通道。改完即防抖保存并广播刷新。
+// AI 的四个写动作一律传 temporary: true —— 面板没打开时前端缓存没有 writer，
+// mutate 的非临时分支会直接判「另一窗口编辑」（2026-12-06 实测：锁由本进程持有、
+// 内核锁空闲，AI 仍写不进去）。临时租约取锁→落盘→释放，由 store.mutate 自己收口；
+// 面板开着时 cache.writer 已为 true，临时分支自动跳过，行为不变。
 const memoApi = {
     normalizeScope(scope: any) { return scope === 'global' ? 'global' : 'workspace'; },
     // list(scope, filter)：filter {blockId?, tag?, q?} 可选——按分组/标签/文本过滤。
@@ -1856,24 +1860,24 @@ const memoApi = {
     async add(scope: any, kind: any, blockId: any, text: any, tags: any, title: any) {
         const s = this.normalizeScope(scope);
         if (kind === 'block') {
-            const res = await store.mutate(s, (doc: any) => addBlock(doc, text)) as any;
+            const res = await store.mutate(s, (doc: any) => addBlock(doc, text), {temporary: true}) as any;
             if (!res?.ok) throw new Error(res!.error);
             return '已新建分组，id：' + res!.id + '。' + countsText(res!.doc);
         }
         if (kind !== 'item') throw new Error('kind 只支持 item（条目）或 block（分组）');
-        const res = await store.mutate(s, (doc: any) => addItem(doc, blockId || '', text, {tags, title})) as any;
+        const res = await store.mutate(s, (doc: any) => addItem(doc, blockId || '', text, {tags, title}), {temporary: true}) as any;
         if (!res?.ok) throw new Error(res!.error);
         return '已添加条目，id：' + res!.id + '（所在块 ' + res!.blockId + '）。' + countsText(res!.doc);
     },
     async update(scope: any, id: any, patch: any) {
         const s = this.normalizeScope(scope);
-        const res = await store.mutate(s, (doc: any) => updateById(doc, id, patch || {})) as any;
+        const res = await store.mutate(s, (doc: any) => updateById(doc, id, patch || {}), {temporary: true}) as any;
         if (!res?.ok) throw new Error(res!.error);
         return '已更新 ' + id + (res!.kind === 'block' ? '（块，text 即标题）' : '（条目）') + '。' + countsText(res!.doc);
     },
     async remove(scope: any, id: any) {
         const s = this.normalizeScope(scope);
-        const res = await store.mutate(s, (doc: any) => removeById(doc, id)) as any;
+        const res = await store.mutate(s, (doc: any) => removeById(doc, id), {temporary: true}) as any;
         if (!res?.ok) throw new Error(res!.error);
         return '已删除 ' + id + (res!.removedItems > 1 ? '（连带 ' + res!.removedItems + ' 条条目）' : '') + '。' + countsText(res!.doc);
     },

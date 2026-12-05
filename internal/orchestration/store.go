@@ -96,7 +96,10 @@ func (s *Store) LoadAll() ([]*Orchestration, error) {
 	}
 	out := make([]*Orchestration, 0, 16)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		// 只认 orch- 前缀：状态真源与 ai-config.json / config.json / model-catalog.json 等同处
+		// <应用数据> 根目录，按后缀全收会把加密配置当编排解析，每次启动刷一条「状态损坏」WARN
+		// （2026-12-05 实机走查命中）。名字里带前缀是 newToken("orch-") 的唯一产出形状。
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") || !strings.HasPrefix(entry.Name(), "orch-") {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".json")

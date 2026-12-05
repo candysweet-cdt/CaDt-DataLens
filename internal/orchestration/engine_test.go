@@ -967,3 +967,42 @@ func TestWorkFinishesWithoutPerBatchReviewBatch(t *testing.T) {
 		}
 	}
 }
+
+// LoadAll 只认 orch- 前缀：状态真源与应用配置同处 <应用数据> 根目录（host.go 传的 root
+// 就是 appdata 根本身），按 *.json 全收会把 ai-config.json / oauth-*.json 这类加密配置
+// 当编排解析，每次启动刷「状态损坏」WARN（2026-12-05 实机走查命中）。
+func TestStoreLoadAllIgnoresNonOrchJSON(t *testing.T) {
+	root := t.TempDir()
+	deps := Deps{Emit: func(string, any) {}}
+	store := NewStore(root, deps)
+
+	// 同胞配置：名字能通过 idSafe 校验，但前缀不是 orch-
+	for name, body := range map[string]string{
+		"ai-config.json":                   "enc:v1:AQAAANCMnd8BF",
+		"oauth-sensenova-credentials.json": "enc:v1:AQAAANCMnd8BF",
+		"config.json":                      "{}",
+		"orch-not-json.json.txt":           "not-json",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 真编排：能被读出来
+	want := &Orchestration{ID: "orch-" + strings.Repeat("a", 8), Title: "真编排", UpdatedAt: 1}
+	if err := store.Save(want); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := store.LoadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != want.ID {
+		ids := make([]string, 0, len(got))
+		for _, o := range got {
+			ids = append(ids, o.ID)
+		}
+		t.Fatalf("LoadAll 只该读出 orch- 前缀的编排，实得 %d 条：%v", len(got), ids)
+	}
+}

@@ -3,6 +3,8 @@
 // 视图与 AI 动作都经这套 store，任何一条被改坏都是丢用户数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
 import {createMemoStore} from '../../src/bridge/memo/memo-store.ts';
 import {addBlock, addItem, attachImage, removeById, removeImageById, updateById} from '../../src/bridge/memo/memo-model.ts';
 
@@ -315,4 +317,20 @@ test('并发 retryAcquire 单飞，不会多占一次租约', async () => {
     assert.equal(a.ok || (b && b.retry), true);
     await store.releaseLease('workspace');
     assert.equal(backend.leaseRefs, 0);
+});
+// 源码静态守卫（2026-12-06 实机走查）：AI 的四个便签写动作必须传 {temporary: true}。
+// 不传时 mutate 走「非临时」分支——面板没打开（前端缓存没有 writer）就直接判
+// 「快捷便签正在另一窗口编辑」，而此时 Go 侧内核锁其实是空闲的（本进程持有、无非同伴）。
+// 表现是「面板关着 AI 写不进便签、打开面板才行」，纯函数测试与 tsc 都抓不到。
+test('memoApi 的 AI 写动作必须走临时短租约（temporary: true）', () => {
+    const src = readFileSync(new URL('../../src/bridge/memo/bridge-memo-view.ts', import.meta.url), 'utf8');
+    const start = src.indexOf('const memoApi = {');
+    assert.ok(start >= 0, '找不到 memoApi 定义（改名了？同步更新本守卫）');
+    const block = src.slice(start);
+    const calls = block.match(/store\.mutate\([^;]*?;/g) || [];
+    assert.ok(calls.length >= 4, 'memoApi 里应有 add/update/remove 等 mutate 调用，实得 ' + calls.length);
+    for (const call of calls) {
+        assert.match(call, /\{temporary: true\}/,
+            'AI 写动作缺 {temporary: true}（面板关着时会被误判另一窗口编辑）：' + call.replace(/\s+/g, ' ').slice(0, 120));
+    }
 });

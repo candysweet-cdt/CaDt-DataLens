@@ -22,7 +22,7 @@ orchestration      4
 plugin             6                   commands,context,registries
 reading            7
 settings           1                   panes,controls,runtime
-shell              15                  actions,titlebar,palette,sessions,windows,drop,workspace
+shell              14                  actions,titlebar,palette,sessions,update,windows,drop,workspace
 state              7                   # 6 → 7（2026-12-04）：+ai-user-questions-service.ts——B21 窗口提问服务（在途请求/计时器/草稿的唯一所有者）
 styles             8
 terminal           7
