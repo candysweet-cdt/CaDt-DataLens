@@ -87,8 +87,8 @@ const windowId = 'w-' + Date.now().toString(36) + '-' + Math.floor(Math.random()
 let heldPersonal = false;
 let lastUrls: string[] = [];
 let lastNavUrl = '';
-let saveTimer = 0;
-let heartbeatTimer = 0;
+let saveTimer: ReturnType<typeof setTimeout> | 0 = 0;
+let heartbeatTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
 function log(level: any, message: any) {
     if (typeof deps.logFrontend === 'function') deps.logFrontend(level, message);

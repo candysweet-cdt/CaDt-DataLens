@@ -102,7 +102,7 @@ function mergeByIdArray(base: any, mine: any, theirs: any) {
  * [opts] 本窗口的工作区 key（activeSessionByWorkspace 专用）
  * conflicts 只用于给用户一条提示，不阻断合并
  */
-export function mergeAIConfig(base: object, mine: object, theirs: object, opts: { ownWorkspaceKey?: string; } = {}): { config: object; conflicts: string[]; } {
+export function mergeAIConfig(base: object, mine: object, theirs: object, opts: { ownWorkspaceKey?: string; } = {}): { config: Record<string, any>; conflicts: string[]; } {
     const baseObj = (isPlainObject(base) ? base : {}) as Record<string, any>;
     const mineObj = (isPlainObject(mine) ? mine : {}) as Record<string, any>;
     const theirsObj = (isPlainObject(theirs) ? theirs : {}) as Record<string, any>;

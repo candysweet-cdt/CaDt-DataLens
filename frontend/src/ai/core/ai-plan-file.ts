@@ -102,7 +102,7 @@ export function planPreviewSlice(text: any, budget: any) {
 }
 
 // 落盘正文：原文 + 一行 HTML 注释（Markdown 预览不显示，纯文本编辑可见），便于回查来源。
-export function planFileBody(text: any, meta: any) {
+export function planFileBody(text: any, meta?: any) {
     const raw = String(text == null ? '' : text).replace(/\s+$/, '');
     const info = meta || {};
     const parts: any[] = [];

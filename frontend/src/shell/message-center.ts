@@ -184,7 +184,7 @@ export function createMessageCenter(ctx: any) {
         close.dataset.tip = '关闭提示';
         close.textContent = '×';
         toast.append(icon, main, close);
-        let timer = 0;
+        let timer: ReturnType<typeof setTimeout> | 0 = 0;
         const dismiss = () => {
             if (timer) clearTimeout(timer);
             timer = 0;

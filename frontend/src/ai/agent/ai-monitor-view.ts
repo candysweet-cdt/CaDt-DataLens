@@ -14,7 +14,7 @@ export const MONITOR_STREAM_EVENTS = [
 ];
 // 为什么没有 ai-param-adjust：它的 payload 只有 `id`（**roundId**，不是 sessionId），而监控按 `payload.sessionId === 本会话`
 // 归属，加进来只会让匹配恒假；它由 ai-panel.handleEvent 单独按 roundId 路由（含非会话流的状态栏兜底提示）。
-// 覆盖范围见 frontend/test/ai/ai-monitor-view.test.mjs 的 MONITOR 断言。
+// 覆盖范围见 frontend/test/ai/ai-monitor-view.test.ts 的 MONITOR 断言。
 
 // 边界动态数据（流事件 payload / 重放行 / 渲染行）按读写字段收窄。
 type Dict = Record<string, any>;
@@ -25,7 +25,7 @@ interface StreamState {
 }
 interface MonitorRow {role: string; name: string; text: string; reasoning?: string; live?: boolean}
 
-// ---- 纯函数（配 frontend/test/ai/ai-monitor-view.test.mjs）----
+// ---- 纯函数（配 frontend/test/ai/ai-monitor-view.test.ts）----
 
 // createMonitorStreamState 流式尾随状态：sessionId 认领键 + 增量缓冲。
 export function createMonitorStreamState(sessionId: unknown): StreamState {
@@ -160,7 +160,7 @@ export function createAIMonitorView(deps: MonitorViewDeps) {
     let disposed = false;
     let pinned = true; // 贴底跟随：用户向上滚动即让位，回到底部恢复
     let unsubs: Array<() => void> = [];
-    let reloadTimer = 0;
+    let reloadTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
     function rowsEl(): HTMLElement | null { return bodyEl; }
 

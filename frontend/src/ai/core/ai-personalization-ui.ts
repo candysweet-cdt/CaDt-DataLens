@@ -94,7 +94,7 @@ export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras:
     };
 
     let bound = false;
-    let saveTimer = 0;
+    let saveTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let memorySeq = 0;
 
     function personaOf(): PersonaCfg {

@@ -139,7 +139,7 @@ export function resolveWritableRoots(roots: string[], workspaceRoot: string): st
  *        worktree 写是隔离车道，改动经 export 人工审批回灌，不构成越权写入。
  * DelegatedCapabilities（全部绝对路径，运行期不可变约定由调用方保证）
  */
-export function composeAgentCapabilities(options: { preset: Record<string, any>; owner: string; parentScope: string; parentSessionId: string; workspaceRoot: string; worktreePath?: string; parentToolFace?: string[] | null; knownTools: Set<string> | string[]; globalMaxDepth: number; grantPresetWrite?: boolean; projectableTools?: string[] | null; parentCapsMaxDepth?: number }): object {
+export function composeAgentCapabilities(options: { preset: Record<string, any>; owner: string; parentScope: string; parentSessionId?: string; workspaceRoot: string; worktreePath?: string; parentToolFace?: string[] | null; knownTools: Set<string> | string[]; globalMaxDepth?: number; grantPresetWrite?: boolean; projectableTools?: string[] | null; parentCapsMaxDepth?: number }): any {
     const opt: typeof options = options && typeof options === 'object' ? options : ({} as typeof options);
     const preset = (opt.preset && typeof opt.preset === 'object' ? opt.preset : {}) as Record<string, any>;
     const owner = textOf(opt.owner) || 'host';

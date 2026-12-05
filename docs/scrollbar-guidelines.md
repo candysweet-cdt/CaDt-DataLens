@@ -53,7 +53,7 @@
 
 ## 护栏
 
-`frontend/test/core/scrollbar-guard.test.mjs`（已登记 `npm test`）强制：
+`frontend/test/core/scrollbar-guard.test.ts`（已登记 `npm test`）强制：
 
 - 三级令牌定义齐全且语义令牌都基于 `--sb-unit`；
 - `style.css` 里 `::-webkit-scrollbar` 的尺寸不得出现裸 `px` 字面量（只能 `var(--scrollbar-*)`）；

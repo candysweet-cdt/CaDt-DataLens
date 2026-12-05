@@ -105,4 +105,4 @@
 - `cadt-file-layout`：改 `SKILL.md` 时同步 `reference/paths.md`、路径清单（第 4、7、8 节）与脚本规范（第 6 节）；规则要与 `ai-panel.js` 的实际落盘逻辑一致，避免文档与实现打架。
 - 内置技能：以适配应用为主（例如补一句"用 `run_command` 执行脚本""产物写到工作区"），其余内容尽量与上游保持一致，方便后续同步。
 - 新增内置技能：在 `docs/skills/` 下建目录（至少含一个 `SKILL.md`），把目录名加进 `skills.go` 的 `appBuiltinSkillDirs`；版本标记包含清单，清单变化会自动触发重新释放。`TestBuiltinSkillAssetsPresent` 校验 frontmatter 的 `name:` 与目录名一致、且目录内至少一个文件。
-- 技能文案与源码：历史上一批技能正文硬编码在 `ai-constants.js` 的 `AI_BUILTIN_SKILLS`，现已全部文件化；只剩 `cadt-ui`（动作表被四方对账守卫静态解析）、`inline-visual`（正文取自 `core/visual-spec.js` 单一来源）、`orchestrate`（被单测按名断言）三项留在源码。同一技能**不能既硬编码又文件化**——rank 相同时硬编码恒胜出，md 改了不生效；`ai-constants.test.mjs` 有护栏拦这种情况。
+- 技能文案与源码：历史上一批技能正文硬编码在 `ai-constants.js` 的 `AI_BUILTIN_SKILLS`，现已全部文件化；只剩 `cadt-ui`（动作表被四方对账守卫静态解析）、`inline-visual`（正文取自 `core/visual-spec.js` 单一来源）、`orchestrate`（被单测按名断言）三项留在源码。同一技能**不能既硬编码又文件化**——rank 相同时硬编码恒胜出，md 改了不生效；`ai-constants.test.ts` 有护栏拦这种情况。

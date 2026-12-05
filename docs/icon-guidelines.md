@@ -63,7 +63,7 @@ renderMenuIcon(iconSpan, item);          // item.icon 传命名图标，如 'era
 
 ## 护栏（规范靠机制不靠自觉）
 
-`frontend/test/core/icon-guard.test.mjs`（已登记 `npm test`）扫 `src/**.js` 四条规则：
+`frontend/test/core/icon-guard.test.ts`（已登记 `npm test`）扫 `src/**.js` 四条规则：
 
 1. 业务代码禁止内联 `<svg>` 字面量——例外域直接豁免，其余存量进按文件计数基线，
    **只减不增**（仿 `form-controls-factory` 基线；`PRINT_ICON_BASELINE=1` 可重印快照）；

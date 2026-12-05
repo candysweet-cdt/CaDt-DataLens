@@ -18,6 +18,18 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - `createAIPanel(options: any)` → 具名 `AIPanelOptions`（已知键 + 索引签名兜底），导出签名不再对调用方失明。
 - `stripTypes()` 补齐 `unknown` / `never` / 裸对象断言 / 语句级具名断言 / 具名返回类型 / `interface`·`type` 块 / `Parameters<typeof>` 六类擦除规则；`no-dead-aliases` 金丝雀基准改取擦除后的文本。详见 `docs/finished-plans/frontend-any-debt.md` §7。
 
+### 构建（前端测试全量 TypeScript 化）
+
+- `frontend/test/**` 下 564 个测试文件（561 个 `*.test.mjs` + 3 个新增 + 4 个 `_helpers`）统一迁为 `.ts`：`node --test` 靠 Node ≥22.18 的原生类型擦除直跑，**不引 vitest / jest / tsx**。至此 `frontend/src` 与 `frontend/test` 两侧均无 `.mjs` 业务文件。
+- 测试的类型检查走**独立**的 `frontend/tsconfig.test.json`（`npm run typecheck:test`，已前置进 `npm test`），与管 `src/` 的 `tsconfig.check.json` 互不重叠。测试侧刻意松弛（`strict` / `noImplicitAny` / `strictNullChecks` 全关）：测试里大量是 duck-typed 桩（`fakeEl` / 假 backend / 手写事件对象），按 strict 收窄只会产出数千条噪音；这条门的目标是抓硬错（语法、TS2305 导出不存在、TS2307 模块找不到、TS2554 实参个数）。
+- 新增 `frontend/scripts/typecheck-test.mjs` 作为测试门执行器：它只对 `test/` 下的诊断判失败。原因是测试 program 会把被 import 的 `src/**/*.ts` 一并纳入检查，而测试门的 `types: ["node"]`（`setTimeout` 返回 `NodeJS.Timeout`）与 `strictNullChecks: false`（`const s = state || {}` 推断成 `{}`、判别式联合不收窄）会让同一份 src 报出 src 门不报的 41 条——src 的正确性以 strict 的 `npm run typecheck` 为唯一权威，不该为迁就测试门的松弛口径去改生产代码。
+- 新增 devDependency `@types/node`（仅类型，不进 `dist` / 不进 `datalen.exe`）。
+- `frontend/tsconfig.test.json` 的 `include` 除 `test/**/*.ts` 外补 `src/**/*.d.ts`：那 6 个全局声明文件（`Window` 上的 `ace` / `go` / `Terminal`、`papaparse`、`vite-raw` 等）不进 program 时，测试读宿主标记会误报「属性不存在」。
+- 收口过程中顺带修掉 11 处 **src 签名与实现漂移**（签名标必填、函数体却容错 `undefined`）：`composeAgentCapabilities` 的 `parentSessionId`/`globalMaxDepth`、`configForModel` 的 `idleTimeoutSec`、`planFileBody` 的 `meta`、`aiImageFromSrc` 的 `name`、`providerIconSvg` 的 `key`、`lcSanitizeCommand` 的 `limit`、`lcExtractDims` 的 `cfg` 与返回类型、`registerDeleteEvents` 的 `presentPaths`、`buildLifecycleHookApprovalSpec` 的 `oldEntry`、`flushAllPending`/`listSessionsForSend`/`sessionListText` 的 `options`、`shouldStopSubOnSessionStop` 的 `keepBackground`；另把 `mergeAIConfig` / `decodeJwt` / `sanitizeDetail` 的返回 `object` 收窄成 `Record<string, any>`、`hook-bus` 六个方法的 `payload` 标可选、`ReadOnlyDoc` 放开其余键。全部改动后 `npm run typecheck` 仍为零诊断。
+- 34 个文件的定时器句柄从 `= 0`（推断 `number`）改为 `ReturnType<typeof setTimeout>`，使浏览器与 Node 两种类型口径下都正确。
+- 收集测试的脚本与守卫（`scripts/test-dir.mjs`、`test-manifest`、`no-src-tests`、`arch-check.mjs`）同步改认 `.test.ts`；`no-src-tests` 同时拦两种后缀，防回落。
+- `.gitattributes` 给 `frontend/public/vendor/**` 标 `linguist-vendored`、`docs/samples|plugins` 标 `linguist-documentation`——第三方库（mermaid / echarts / elk 等约 8 MB）不再盖住自写代码在 GitHub 语言统计里的占比。
+
 
 ### 修复（命令行转换输出）
 
@@ -26,6 +38,19 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 ### 新功能（AI 额度查询可切换是否走系统代理）
 
 - 额度查询与 OAuth 登录默认**不走**系统代理：SenseCore 是国内服务，直连更稳；且 refresh token 绑定签发时的网络环境，走代理（Clash 等改出口 IP）会被服务端判成凭据盗用并吊销 token。企业内网等必须走代理的场景，可在额度配置里按服务商打开「走系统代理」开关。
+
+### 修复（重构后全量审查：静默失效与平台桩）
+
+- **非 Windows 平台恢复可编译**：平台无关的 `app_core.go` 直接引用了只在 `platform_windows.go` 定义的 `appIconID` / `parentForCall` / `findWailsWindow`，导致 linux/darwin 三个目标全部编译失败（Windows 上 `go build` 完全无感）。已在 `platform_other.go` 补齐同名桩，并把交叉编译挂成门禁第 5 步——此前它不在门禁里，静态符号守卫也看不见「仓库自有标识符缺桩」。
+- **设置页搜索框可用**：输入任意字符都会抛 `TypeError`（`allFormatDefs` / `LANG_DEFS` / `APP_PAGES` / `openAppPageTab` 四项住在 `deps.host` 下，`Object.create` 委托只继承原型、不会把它们搬平）。现已显式搬平，并补一条 deps 接线对账护栏防止再退化。
+- **便签独立窗口**：弹出、Markdown 条目渲染、右键删除 / 复制定位点、粘贴图片不再因缺依赖报错（该窗口此前只注入了 8 个依赖，视图要读 19 个）。
+- **冷启动会话恢复遵守「同一工作区禁止双开」**：恢复路径漏传 `backend`，`IsWorkspaceOpen` 守卫恒假，会重复打开别的窗口已占用的工作区；同时 `--ai-session` 转发切会话后的窗口置前恢复生效。
+- **关窗 / 退出前便签落盘真正执行**：关窗处理器拿到的是 `null` 快照（赋值发生在装配之后），三条强退路径此前都跳过了 flush。
+- **AI 额度「走系统代理」开关真正生效**：OAuth 登录导航此前固定直连（企业内网第一步就连不上），登录回写与登出又会把偏好覆盖 / 删除；现在登录全链路按开关选传输、偏好跨登录与登出保留。
+- **工作区防护与外部通道的健壮性**：备份索引 / 快照清单里的 blob 名写坏时拒绝恢复而不是切片 panic；Redis 应答长度加上限（避免异常服务端触发不可 recover 的 OOM）；浏览器宿主任务队列满时给出超时错误，不再让调用方永久悬挂。
+- **并发与判据口径（内部）**：应用日志不再持全局锁做磁盘 IO（整块拼好一次写，`os.File` 并发安全）；会话追加改按路径分条带锁，不同会话落盘不再互相排队；MCP 单次 stdin 写入加上限、重同步循环改为「每代一条、换代替换」不再叠加；工作区防护的指纹加了 `valid` 位，基线没取到不再被当成「看见了一切正常」；快照扫描根不可读按失败返回，不再写出空 manifest。
+- **注入方式收敛（内部）**：`memo` / `structuredir` 从包级 `SetDeps` 改为 `New(Deps)` 构造期注入，并把 arch-policy 的钩子判据扩到「结构体类型 / selector 初值 / 导出 `SetDeps`」——旧判据下这三类是隐形的（`patch.PatchRecycle` 作为测试接缝登记在基线并写明理由）。
+- **新增护栏**：dev mock 必须覆盖整条绑定面（`backend-mock-parity`）、deps 契约对账从 96/121 个调用点扩到 **194 个**（扫描根扩到 `src/` 全域 + `main.ts` 调用点）、空 catch 必须写明忽略原因（`empty-catch-guard`，存量按文件记基线只减不增）、`import-symbol-guard` 补齐 `export class/type/interface`、re-export 与 `import type` 口径、`arch-check` 收动态 `import()`。旧基线的失效条目（405 条已不存在的 `.js` 路径、1 条已删除的跨域边）一并清掉。
 
 ### 修复（多窗口工作区防护）
 

@@ -32,7 +32,7 @@ const RUN_POP_ICONS = {
 // 「所有配置」组默认折叠（JetBrains 同款），展开状态只活在本模块内存里
 let allCollapsed = true;
 let lastAnchor: HTMLElement | null = null;
-let recencyTimer = 0;
+let recencyTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
 // 下拉面板的数据模型：widget 标签 + 最近的配置 + 全量配置。纯函数便于单测。
 export function runConfigMenuModel(settings: unknown, docName: unknown) {

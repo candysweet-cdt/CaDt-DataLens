@@ -57,7 +57,7 @@ export function createReadingState(storage?: ReadingStorage | null) {
     const ls: ReadingStorage = maybeLs;
 
     let state = loadState(ls);
-    let saveTimer = 0;
+    let saveTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
     function loadState(store: ReadingStorage): ReadingState {
         try {

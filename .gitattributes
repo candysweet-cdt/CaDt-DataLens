@@ -2,3 +2,11 @@
 # 避免 git diff 整文件波动，以及依赖 size/mtime 的派生状态（如认知索引 baseline）误判。
 # 二进制靠 text=auto 自动识别保持原样。
 * text=auto eol=lf
+
+# ── GitHub 语言统计口径（只影响展示，不影响构建）────────────────────────────
+# 第三方库原样分发、不做改动，按 vendored 排除出语言条：否则 mermaid / echarts /
+# elk / jsoneditor / xterm 合计 ~8 MB 的 .js 会盖住自写代码的真实占比。
+frontend/public/vendor/** linguist-vendored
+# 文档里的示例代码与插件样例同理，按 documentation 排除。
+docs/samples/** linguist-documentation
+docs/plugins/** linguist-documentation

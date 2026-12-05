@@ -17,7 +17,7 @@
 // - 滚动分两类：用户手势（滚轮/触摸/翻页键）之后的滚动照旧立即隐藏——气泡不跟手滚动；
 //   程序滚动（流式贴底、布局补偿）不掐 tooltip：指针还压在锚点上就跟着锚点重摆（follow），
 //   锚点已被重渲染整只换掉就原地换到指针下的新锚点（retether），被挪出指针下才隐藏且进热窗口。
-//   处置判定是纯函数 resolveScrollAction（tooltip.test.mjs 有护栏）。
+//   处置判定是纯函数 resolveScrollAction（tooltip.test.ts 有护栏）。
 // - 待显示期间同文案的元素被替换（innerHTML 重建），不重置停留窗口：mouseover 每帧对
 //   新元素重来会把 1 秒等待无限顺延，永远弹不出来——文案没变就接续原来的定时器。
 // - 定时器到点后再验证一次：按指针当前位置（elementFromPoint）重新认锚，认不到才撤——
@@ -52,9 +52,9 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 
 let bubble: any = null;
 let anchor: any = null;
-let showTimer = 0;
+let showTimer: ReturnType<typeof setTimeout> | 0 = 0;
 let showTimerTarget: any = null; // 待显示的锚点（同文案替换时换绑，定时器闭包读它而不是捕获旧元素）
-let hideTimer = 0;
+let hideTimer: ReturnType<typeof setTimeout> | 0 = 0;
 let lastHiddenAt = 0; // 上一枚气泡真正消失的时刻（热窗口起点）
 let lastPointer: any = null; // 最近一次指针位置：滚动/重渲染后用 elementFromPoint 判断锚点是否还压在指针下
 let lastUserScrollGestureAt = 0; // 最近一次用户滚动手势（wheel/touchmove/翻页键）
@@ -238,7 +238,7 @@ function showFor(target: any) {
 }
 
 // ===== 动作解析 =====
-// 延迟判定（纯函数，tooltip.test.mjs 有护栏）：显式 data-tip-delay 优先，其次 ⓘ 说明点立即，
+// 延迟判定（纯函数，tooltip.test.ts 有护栏）：显式 data-tip-delay 优先，其次 ⓘ 说明点立即，
 // 气泡还在屏上换内容不留空档，热窗口内只等 reshow，其余一律走「停留」窗口。
 export function resolveTipDelay({
     delayAttr = null,
@@ -258,7 +258,7 @@ export function resolveTipDelay({
     return baseDelay;
 }
 
-// 滚动时的气泡处置（纯函数，tooltip.test.mjs 有护栏）。AI 面板流式输出每帧贴底滚动，
+// 滚动时的气泡处置（纯函数，tooltip.test.ts 有护栏）。AI 面板流式输出每帧贴底滚动，
 // 一刀切「滚动即隐藏」会把正看着的气泡反复掐灭、把待显示永远摁到不了点，所以分五类：
 // - 'hide-user'：用户手势（滚轮/触摸/翻页键）后的滚动——照旧立即隐藏，不开热窗口；
 // - 'keep-pending'：气泡不在屏上——待显示交给到点后的再验证，不在滚动里抢先取消；
@@ -278,7 +278,7 @@ export function resolveScrollAction({
     return 'hide';
 }
 
-// data-tip-actions 解析（纯函数，tooltip.test.mjs 有护栏）：JSON 数组 [{label, action}]，
+// data-tip-actions 解析（纯函数，tooltip.test.ts 有护栏）：JSON 数组 [{label, action}]，
 // label/action 均非空才收；形状不对整段丢弃——显示链路不为坏数据中断，也不 console 噪音。
 export function parseTipActions(raw: any, {maxActions = 3, maxLabelLength = 24}: any = {}) {
     if (!raw || typeof raw !== 'string') return [];

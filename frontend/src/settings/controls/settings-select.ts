@@ -126,7 +126,7 @@ let popEl: HTMLElement | null = null;
 let active: SettingsSelectInst | null = null;
 let activeIndex = -1;
 let typeahead = '';
-let typeaheadTimer = 0;
+let typeaheadTimer: ReturnType<typeof setTimeout> | 0 = 0;
 let rafId = 0;
 // 浮层的弹层栈条目（openInstance/setSelectCloseAll 收口）
 

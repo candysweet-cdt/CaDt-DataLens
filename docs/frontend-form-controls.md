@@ -66,7 +66,7 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 ## 4. 存量与执行
 
-- 存量裸控件允许保留，按文件登记在 `frontend/test/core/form-controls-factory.test.mjs` 的 `BASELINE` 里。
+- 存量裸控件允许保留，按文件登记在 `frontend/test/core/form-controls-factory.test.ts` 的 `BASELINE` 里。
 - 该测试扫描 `index.html` 与 `src/**/*.js`，任何新增裸用法都会让计数超过基线而失败。**BASELINE 只允许调小（迁移存量后），绝不允许调大。** 新增文件里出现裸用法同样失败。
 - 新增 UI 与提交前都跑 `npm test`（见 `AGENTS.md`「验证与提交」）。
 - 迁移存量优先从动态创建点下手：`ai/ai-panel.js`、`ai/ai-takeover.js`、`ai/ai-tool-cards.js`、`editor/patch-view.js`、`explorer/global-search.js`、`settings/settings-pane-envvars.js`、`settings/settings-pane-plugins.js`、`terminal/terminal-ui.js` 等；每迁一处把对应基线数字减一。
@@ -85,7 +85,7 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 ## 6. fc- 组合控件（2026-11-28 起）
 
-三个带结构与交互的控件同样走工厂（样式在 `style.css` 的「core/form-controls.js 的 fc- 工厂控件」段，测试在 `test/core/form-controls-factory.test.mjs`）：
+三个带结构与交互的控件同样走工厂（样式在 `style.css` 的「core/form-controls.js 的 fc- 工厂控件」段，测试在 `test/core/form-controls-factory.test.ts`）：
 
 - `createNumber({value, min, max, step, unit, ...})`：`[- 输入 +]` 一体数字步进。按钮 / 键盘 ↑↓ / 手输三条路收敛到导出的纯函数 `stepNumber` / `normalizeNumberInput`（失焦钳制、非法回退上次有效值）；按钮长按连发（400ms 延迟后 110ms 一步）。返回 `{element, control, value}`：control 是中间的原生 input（字符串真源），`value` getter 返回数值。
 - `createSlider({value, min, max, step, segments, format, ...})`：原生 `<input type=range>` + `.opt-range`（accent-color 跟主题，与设置页字号/温度滑杆同款），可选右侧等宽读数（`.fc-slider-value`，tabular-nums）。`segments: N` 把轨道分成 N 段只能停 N+1 档——内部 0..N 整数步进（原生 step 锁死拖动与键盘），读取映射回真实区间，轨道下自动加 N+1 个点标位；onChange / onInput 收到的都是映射后的数值。

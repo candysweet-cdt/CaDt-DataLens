@@ -262,7 +262,7 @@ export function reasoningLevelInfo(account: any, entry: any) {
 
 // 组装发请求用的 AIConfig：连接类字段取账号，模型类字段取条目。
 // idleTimeoutSec 为全局「响应空闲超时」（秒），缺省 300；Go 侧会再钳到 [30, 3600]。
-export function configForModel(account: any, entry: any, idleTimeoutSec: any) {
+export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
     const provider = ['anthropic', 'responses'].includes(account && account.provider) ? account.provider : 'openai';
     return {
         provider,

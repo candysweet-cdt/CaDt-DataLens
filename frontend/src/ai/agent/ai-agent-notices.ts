@@ -782,7 +782,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     }
 
     // 全局恢复事件（压缩结束、回前台等）即时冲刷所有尚未送达的会话。
-    function flushAllPending(options: any) {
+    function flushAllPending(options?: any) {
         const opts = options || {};
         const ids = Array.from(deliveries.keys());
         let flushed = 0;
@@ -834,7 +834,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     // 可投递会话列表：默认只列同工作区（跨工作区标题不进当前上下文，防串味）。排除对象默认是面板当前会话
     // （模型工具面的「不能投给自己」语境）；用户选择器显式传 excludeSessionId 覆盖它——会话发起（消息操作条 / 支线标签页）
     // 传发起方 id，这样面板当前会话仍是合法目标；全局入口（侧栏 / ＋菜单）传 null 表示不排除任何人。
-    function listSessionsForSend(options: any) {
+    function listSessionsForSend(options?: any) {
         const opts = options || {};
         const current = currentSession();
         const hasExclude = Object.prototype.hasOwnProperty.call(opts, 'excludeSessionId');
@@ -867,7 +867,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             .slice(0, 50);
     }
 
-    function sessionListText(options: any) {
+    function sessionListText(options?: any) {
         const rows = listSessionsForSend(options);
         if (!rows.length) {
             return '没有符合条件的会话（默认只列同工作区、未归档、不含当前会话；可传 allWorkspaces=true 跨工作区，或用 workspace 指定某个工作区，或放宽 state / unreadOnly / titleContains 过滤）。';

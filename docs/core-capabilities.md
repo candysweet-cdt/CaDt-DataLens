@@ -25,7 +25,7 @@
 | 窗口模式 / 会话根判定 | `core/root-scope.js` `isMultiWorkspace` / `sessionHasWorkspace` | 判断单/多工作区窗口、会话是否有工作区归属（三态） | 直接读 `window.__harnessWindow`（护栏 `root-scope-guard` 拦） |
 | 会话状态判定 | `ai/session/ai-session-scope.js` `isArchived/isSideChat/isUnboundSession/isWorkspaceEligibleSession` | 单个维度的会话谓词（归档 / 支线 / 不绑工作区 / 可作候选） | 手写 `isTransientSession(x) \|\| isNoWorkspaceSession(x)`、裸真值判 `archivedAt` / `sideOf` |
 | 会话忙 / 起轮门禁 | `ai/session/ai-session-scope.js` `createSessionBusyProbe` / `canStartTurn` / `canSendMessage` | 任何「这个会话忙不忙 / 现在能不能起一轮 / 发送按钮该不该禁用」 | 手写 `streamOf(id) \|\| compactOf(id)`；四处各写一套发送门禁（UI / 内核 / 编辑重发 / 队列冲刷口径必须同源） |
-| 附件 → 起轮载荷分组 | `ai/chat/ai-quote.js` `groupAttachmentsForTurn` | 把附件拆成 `images` / `videos` / `texts`（媒体分组、引用与 null 不进文本附件），喂给 `startSessionTurn` | 手动发送 / 排队冲刷 / 原地编辑各写一份 `filter(kind === 'image')` 分组（2026-11-27 收口，护栏 `ai-quote.test.mjs`） |
+| 附件 → 起轮载荷分组 | `ai/chat/ai-quote.js` `groupAttachmentsForTurn` | 把附件拆成 `images` / `videos` / `texts`（媒体分组、引用与 null 不进文本附件），喂给 `startSessionTurn` | 手动发送 / 排队冲刷 / 原地编辑各写一份 `filter(kind === 'image')` 分组（2026-11-27 收口，护栏 `ai-quote.test.ts`） |
 | 可过滤下拉 | `core/combo-select.js` `createComboSelect` | 输入过滤 + 候选面板的 combobox（过滤复用 `completion.js` 的 `scoreMatch`、副标题降权；面板 body 挂载 + placePopover；外点/Esc 归 overlay-stack） | 复制 settings-select 的 Portal DOM、自挂外点/Esc 监听、再写一份过滤打分 |
 | 胶囊徽标 | `core/badge.js` `createBadge` | 五档语义色小标记（`.mi-badge` + tone 类，基类即 accent 档） | 新写一份同形异名徽标 CSS 类；业务代码手拼 `mi-badge` 加色值 |
 | 空状态占位 | `core/empty-state.js` `renderEmptyState` | 「无会话/无文件/无结果/无记录」占位（icon 圈 + 标题 + 提示 + 可选动作按钮） | 各域手绘空态 DOM、新写一份 empty 样式类 |
@@ -53,14 +53,14 @@
 
 | 护栏 | 管什么 |
 |---|---|
-| `test/core/utility-duplication-guard.test.mjs` | escapeHtml / formatBytes 只在 core 定义 |
-| `test/core/outside-click-guard.test.mjs` | document 级外点关闭走 overlayStack |
-| `test/core/overlay-esc-guard.test.mjs` | 全局 Esc 走 overlayStack |
-| `test/core/icon-guard.test.mjs` | 图标走 iconSvg |
-| `test/core/form-controls-factory.test.mjs` | 控件走 form-controls 工厂 |
-| `test/core/test-manifest.test.mjs` | 新测试必须登记进 `npm test` |
-| `test/core/storage-key-guard.test.mjs` | 持久化键名只在 `core/storage-keys.js` 定义（同前缀但非键的字面量逐条登记原因，只减不增） |
-| `test/core/backend-constants-parity.test.mjs` | 前后端同一件事的阈值逐项相等（run_command 超时 / MCP 超时 / 补丁上限 / 会话读取 / DB 行数 / 快照节拍 / 视频 / search 分页） |
-| `test/core/event-contract-guard.test.mjs` | 事件契约双向对账：前端订阅的必须有发射方、Go 发射的必须有消费者（预留项逐条登记原因，有发射方后自动红） |
+| `test/core/utility-duplication-guard.test.ts` | escapeHtml / formatBytes 只在 core 定义 |
+| `test/core/outside-click-guard.test.ts` | document 级外点关闭走 overlayStack |
+| `test/core/overlay-esc-guard.test.ts` | 全局 Esc 走 overlayStack |
+| `test/core/icon-guard.test.ts` | 图标走 iconSvg |
+| `test/core/form-controls-factory.test.ts` | 控件走 form-controls 工厂 |
+| `test/core/test-manifest.test.ts` | 新测试必须登记进 `npm test` |
+| `test/core/storage-key-guard.test.ts` | 持久化键名只在 `core/storage-keys.js` 定义（同前缀但非键的字面量逐条登记原因，只减不增） |
+| `test/core/backend-constants-parity.test.ts` | 前后端同一件事的阈值逐项相等（run_command 超时 / MCP 超时 / 补丁上限 / 会话读取 / DB 行数 / 快照节拍 / 视频 / search 分页） |
+| `test/core/event-contract-guard.test.ts` | 事件契约双向对账：前端订阅的必须有发射方、Go 发射的必须有消费者（预留项逐条登记原因，有发射方后自动红） |
 
 **基线规则**：存量豁免按文件计数，只允许调小、不许调大；新文件出现命中直接失败。想让护栏变绿的正确做法是**用对的 core 能力**，不是加豁免。

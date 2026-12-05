@@ -225,9 +225,9 @@ export function createExplorer(options: any) {
     let treeSeq = 0;
     let revealSeq = 0;
     let autoRefreshSeconds = -1;
-    let autoRefreshTimer = 0;
+    let autoRefreshTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let autoRefreshBusy = false;
-    let externalTimer = 0;
+    let externalTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let externalOverflow = false;
     const externalDirs = new Set();
     let dragState: any = null;

@@ -83,7 +83,7 @@ export function commandBar(o: { placeholder?: string; debounceMs?: number; onSea
     searchWrap.appendChild(input);
     bar.appendChild(searchWrap);
 
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | 0 = 0;
     const debounceMs = Number(o.debounceMs) >= 0 ? Number(o.debounceMs) : 200;
     control.addEventListener('input', () => {
         clearTimeout(timer);

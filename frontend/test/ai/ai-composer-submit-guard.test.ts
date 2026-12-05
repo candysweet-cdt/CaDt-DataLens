@@ -1,0 +1,98 @@
+// AI 输入区「一次 Enter 发出两条消息」修复的接线护栏。
+//
+// 现象（实测）：一次轻按 Enter 偶尔发出两条相同的用户消息，第一条 assistant 显示
+// 「已停止生成」、第二条正常处理。根因是提交链路没有防重入——一次按键派发两次 keydown
+// （键盘重复 / 中文输入法确认候选词的双事件）时，submitText → startSessionTurn 从入口忙检查
+// 到 attachStream 注册流之间有一串 await（whenIdle / 回合租约 / 上下文组装），窗口内流还没
+// 注册、输入框也还没清空（清空在 onStarted），第二次会读到同样的文本再起一轮；两个
+// startSessionTurn 抢注册流，落败方的占位 assistant 被守卫标成 stopped。
+//
+// composer 是闭包 + DOM，node 里派发不了按键，按项目惯例（见 ai-composer-esc.test.ts）用
+// 源码断言钉住三处接线：submitInFlight 锁覆盖异步全程 / 直发分支交回 submitText 的 Promise / Enter 挡 repeat。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {stripTypes} from '../_helpers/source-normalize.ts';
+
+const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
+const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
+
+test('ai-composer.js：submitFromComposer 有 submitInFlight 防重入锁，且在取文本前就拦下', () => {
+    const src = read('ai/chat/ai-composer.ts');
+    assert.match(src, /let submitInFlight = false;/,
+        '必须有 submitInFlight 锁——只靠忙检查挡不住 await 窗口内的第二次提交');
+    const fn = src.match(/function submitFromComposer\(ev\?: any\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'submitFromComposer 应存在');
+    const guardAt = fn[0].indexOf('if (submitInFlight) return;');
+    const sendAt = fn[0].indexOf('sendComposerMessage(text');
+    assert.ok(guardAt > 0, '入口必须检查 submitInFlight');
+    assert.ok(sendAt > 0, '直发分支应调用 sendComposerMessage');
+    assert.ok(guardAt < sendAt, '锁检查必须先于提交调用');
+});
+
+test('ai-composer.js：锁在 finally 里释放，同步抛错也不能把输入区永久卡死', () => {
+    const src = read('ai/chat/ai-composer.ts');
+    const fn = src.match(/function submitFromComposer\(ev\?: any\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'submitFromComposer 应存在');
+    // 锁必须包在 try/finally 里：await 抛错也要走 finally 置回 false，否则下一次提交永远进不来。
+    assert.match(fn[0], /try \{[\s\S]*?await sendComposerMessage\(text, ev\);[\s\S]*?\} finally \{[\s\S]*?submitInFlight = false;/,
+        '锁释放要在 finally 中，覆盖正常与异常两条路径');
+    assert.match(fn[0], /submitInFlight = true;/, '提交前上锁');
+});
+
+test('ai-composer.js：直发分支交回 submitText 的 Promise，锁才能持有到起轮清空输入区', () => {
+    const src = read('ai/chat/ai-composer.ts');
+    const fn = src.match(/async function sendComposerMessage\(text: any, ev\?: any\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'sendComposerMessage 应为 async 函数');
+    // 关键不变量：submitText 的 Promise 必须被 await 或 return，submitFromComposer 的防重入锁
+    // 才能持有到起轮落定、清空输入区。既不 await 也不 return 的话 Promise 立刻 resolve，
+    // 锁在 startSessionTurn 的 await 窗口里就放了，双发照样能发生——这是修复的关键一半。
+    // 不写死 `return submitText(text)`：粘贴胶囊改动后直发分支演进成
+    // `const ok = await submitText(expanded.text); …; return ok;`，语义等价（await 交回 Promise）。
+    assert.match(fn[0], /(?:return|await)\s+submitText\(/,
+        '直发分支必须 await 或 return submitText 的 Promise，把锁持有到异步提交落定');
+});
+
+test('ai-composer.js：Enter 处理挡掉键盘重复（e.repeat），先于发送判定', () => {
+    const src = read('ai/chat/ai-composer.ts');
+    const fn = src.match(/function handleComposerKey\(e: any\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'handleComposerKey 应存在');
+    const repeatAt = fn[0].indexOf('if (e.repeat) return;');
+    const enterAt = fn[0].indexOf("if (e.key !== 'Enter') return;");
+    const sendAt = fn[0].indexOf('submitFromComposer();');
+    assert.ok(repeatAt > 0, '必须挡 e.repeat——按住 Enter 的重复事件不是新的发送意图');
+    assert.ok(enterAt > 0, 'Enter 分支应存在');
+    assert.ok(sendAt > 0, '发送调用应存在');
+    assert.ok(enterAt < repeatAt, 'repeat 判定应在确认是 Enter 之后');
+    assert.ok(repeatAt < sendAt, 'repeat 判定必须先于发送');
+});
+
+test('ai-composer.js：异步附件准备与提交带会话亲和性，切会话后不落到新会话', () => {
+    const src = read('ai/chat/ai-composer.ts');
+    assert.match(src, /function composerSessionId\(\)/);
+    assert.match(src, /function sameComposerSession\(sessionId: any\)/);
+    assert.match(src, /async function sendComposerMessage\(text: any, ev\?: any\) \{\s*if \(!el\.input\) return false;\s*const sessionId = composerSessionId\(\);[\s\S]{0,700}if \(!sameComposerSession\(sessionId\)\) return false;/);
+    assert.match(src, /async function attachPastedText\(text: any, opts\?: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,900}if \(!sameComposerSession\(sessionId\)\) return false;/);
+    assert.match(src, /async function attachFilesDialog\(\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,900}!sameComposerSession\(sessionId\)/);
+    assert.match(src, /async function attachPaths\(paths: any, opts: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,1200}if \(!sameComposerSession\(sessionId\)\) break;/);
+    assert.match(src, /const item = await attachmentFromPath\(path, opts\);\s*if \(!sameComposerSession\(sessionId\)\) break;/);
+    assert.match(src, /for \(const path of paths\) \{[\s\S]{0,700}if \(!sameComposerSession\(sessionId\)\) break;/);
+});
+
+test('ai-panel.ts：异步提交只清理提交时的输入与附件快照', () => {
+    // B17：submitText 函数体迁进 compose/turn-factory.ts，断言跟着实现走
+    const src = read('ai/compose/turn-factory.ts');
+    assert.match(src, /const inputSnapshot = el\.input[\s\S]{0,500}const canClearComposer =/);
+    assert.match(src, /if \(!canClearComposer\(\)\) return;/);
+    assert.match(src, /String\(\(currentSession\(\) \|\| \{\}\)\.id \|\| ''\) === String\(sessionId \|\| ''\) && ports\.editState\.attachSeq\(\) === attachmentSeq/);
+});
+
+test('ai-panel.ts：输入框 keydown 只绑定一处，不做重复接线', () => {
+    const src = stripTypes(read('ai/ai-panel.ts'));
+    const hits = [...src.matchAll(/el\.input\.addEventListener\('keydown'/g)];
+    assert.equal(hits.length, 1, '输入框 keydown 只能挂一处——重复绑定本身就是双发来源');
+    assert.match(src, /el\.input\.addEventListener\('keydown', handleComposerKey\)/,
+        'keydown 直接交给 composer（胶囊删除包装层已随胶囊移除）');
+});

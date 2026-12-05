@@ -260,7 +260,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
 
     // 弹层开着时的实时刷新：状态变化只重绘弹层内容，不丢折叠态 / 滚动位置 / 键盘焦点。
     // 节流 120ms，连续事件（多代理同时跑到轮边界）合并成一次重建。
-    let agentsPopRefreshTimer = 0;
+    let agentsPopRefreshTimer: ReturnType<typeof setTimeout> | 0 = 0;
     function scheduleAgentsPopRefresh() {
         if (agentsPopRefreshTimer) return;
         agentsPopRefreshTimer = setTimeout(() => {

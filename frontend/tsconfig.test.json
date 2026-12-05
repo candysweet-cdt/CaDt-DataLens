@@ -1,0 +1,28 @@
+// 测试专用类型配置（2026-12，测试 .mjs → .ts 迁移）。
+//
+// 为什么不复用 tsconfig.check.json：src/ 是 strict 的业务代码，测试是 560 个
+// duck-typed 桩（fakeEl / 假 backend / 手写事件对象），按 strict 检查会产出数千条
+// TS7006 / TS2339，而其中绝大多数是「桩本来就该是 any」——收窄它们买不到安全，
+// 只买到噪音。这里的目标是**抓得住硬错**：语法错、拼错的导出（TS2305）、
+// 不存在的模块（TS2307）、实参个数对不上（TS2554）。
+//
+// 与 tsconfig.check.json 的分工：那条门管 src/，这条门管 test/，互不重叠。
+// 两者都进 `npm test` 前置（typecheck + typecheck:test）。
+{
+    "extends": "./tsconfig.check.json",
+    "compilerOptions": {
+        // 测试要 import node:test / node:fs / node:path；基类 `types: []` 会把这些
+        // 全部判成 TS2307，必须显式放开。@types/node 是 devDependency，不进 dist / exe。
+        "types": ["node"],
+        // 松弛：只抓硬错，不逼 560 个桩补类型（理由见文件头）。
+        "strict": false,
+        "noImplicitAny": false,
+        "strictNullChecks": false
+    },
+    // 只收 .ts：写成 test/**/* 会让基类的 allowJs 把 fixtures/*.js（故意写坏的探针）
+    // 一并拉进来检查——那两个文件就是用来验证「检查器能抓到错误」的。
+    // 外加 src 的全局 .d.ts：它们是 Window / papaparse / vite-raw 等环境声明，
+    // 测试会读 `window.ace` 这类宿主标记——不 include 就报「属性不存在」，
+    // 而 src 侧（tsconfig.check.json 收 src/**）是正常的，属纯配置缺口。
+    "include": ["test/**/*.ts", "src/**/*.d.ts"]
+}

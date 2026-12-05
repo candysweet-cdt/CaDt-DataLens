@@ -27,7 +27,7 @@ export function createNavHistory(deps: { get getCurrent(): Function; get jumpTo(
     const forwardStack: Array<{ docId: number; path: string; line: number; col: number; }> = [];
     const dwellMs = Number(deps && deps.dwellMs) > 0 ? Number(deps.dwellMs) : DWELL_MS;
     let navigating = false;
-    let dwellTimer = 0;
+    let dwellTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
     /**   a   b */
     function sameSpot(a: { docId: number; path: string; line: number; col: number; } | null, b: any) {

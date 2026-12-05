@@ -128,8 +128,8 @@ const codeFoldLanguages: Record<string, any> = {
 let codeFoldHoverEl: any = null;
 let codeFoldHoverGutter: any = null;
 let codeFoldHoverCode: any = null;
-let codeFoldHoverShowTimer = 0;
-let codeFoldHoverHideTimer = 0;
+let codeFoldHoverShowTimer: ReturnType<typeof setTimeout> | 0 = 0;
+let codeFoldHoverHideTimer: ReturnType<typeof setTimeout> | 0 = 0;
 let codeFoldHoverTarget: any = null;
 
 // ===== 代码折叠悬停 =====

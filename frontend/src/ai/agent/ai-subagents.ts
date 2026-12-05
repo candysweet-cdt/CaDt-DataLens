@@ -1,7 +1,7 @@
 // ai-subagents.js：子代理域宿主（spawn_agent 运行时 / 收件箱 / 压缩 / 提问 / 后台命令桥 + 块模型纯函数）。
 // 详情视图与头部 HUD 已拆至 ai-agent-view.js / ai-head-hud.js（phase3 A4 同域兄弟模块：
 // ctx 同源、extras 注入，函数体逐字搬移）；本文件是三域共享状态的持有者与运行时核心。
-// 块模型纯函数留守（ai-subagents.test.mjs）。详情视图挂载点：主窗口是内容区标签页
+// 块模型纯函数留守（ai-subagents.test.ts）。详情视图挂载点：主窗口是内容区标签页
 // （bridge-agent-view.js），悬浮窗退回面板内覆盖层 #ai-agent-view。
 import {createAIAgentView} from './ai-agent-view.ts';
 import {createAIHeadHud} from './ai-head-hud.ts';
@@ -232,7 +232,7 @@ export function subReadScopeOf(parentScope: any) {
 // 归属口径与 stopSubAgentsOf 一致：rootSessionId || parentSessionId 命中目标会话，且只停 running。
 // keepBackground=true（「仅停止主会话」）时保留 background 模式子代理，只停 blocking——blocking 是主
 // 回合同步等待的依赖，主会话停后留着就是没人收结论的孤儿。
-export function shouldStopSubOnSessionStop(sub: any, sessionId: any, keepBackground: any) {
+export function shouldStopSubOnSessionStop(sub: any, sessionId: any, keepBackground?: any) {
     if (!sub || sub.state !== 'running') return false;
     const owner = sub.rootSessionId || sub.parentSessionId;
     if (owner !== sessionId) return false;

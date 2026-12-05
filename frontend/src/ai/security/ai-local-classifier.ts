@@ -44,7 +44,7 @@ export function lcNormalize(text: any) {
     return String(text || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-export function lcExtractDims(command: any, cfg: any) {
+export function lcExtractDims(command: any, cfg?: any): number[] {
     const c = cfg || LC_FEATURES;
     const text = lcNormalize(command).slice(0, LC_TEXT_LIMIT);
     if (!text) return [];
@@ -76,7 +76,7 @@ export function lcExtractDims(command: any, cfg: any) {
     for (const bucket of buckets) {
         set.add(lcHash(bucket, LC_BUCKET_SEED) % c.dims);
     }
-    return [...set].sort((a: any, b: any) => a - b);
+    return [...set].sort((a: any, b: any) => a - b) as number[];
 }
 
 // base64（Node 无 atob、浏览器无 Buffer，双路径）→ 字节数组。
@@ -181,7 +181,7 @@ export function lcSegment(command: any) {
 }
 
 // 语义模型位选择：'' = 全部已装（默认，保守合并取 max）；'off' = 全关；否则只取指定 fullId。
-// 纯函数（过滤合法分类器），测试见 ai-local-classifier.test.mjs。
+// 纯函数（过滤合法分类器），测试见 ai-local-classifier.test.ts。
 export function selectSemanticClassifiers(list: any, setting: any) {
     const all = Array.isArray(list) ? list.filter((item: any) => item && typeof item.classify === 'function') : [];
     if (setting === 'off') return [];
@@ -189,7 +189,7 @@ export function selectSemanticClassifiers(list: any, setting: any) {
     return all.filter((item: any) => item.id === setting);
 }
 
-// 三层（线性 / 语义 / 云端 AI）放行结论是否存在**分歧**（纯函数，ai-local-classifier.test.mjs 覆盖）。
+// 三层（线性 / 语义 / 云端 AI）放行结论是否存在**分歧**（纯函数，ai-local-classifier.test.ts 覆盖）。
 // 用户裁定的唯一学习点：结论不一致时，用户的允许 / 拒绝是在裁决「谁对谁错」，值得学；
 // 一致时（如写文件场景端侧与云端都转人工）用户允许只是执行预期行为，回流会把一次性授权学成永久放行。
 export function hasVerdictDisagreement(verdicts: any) {
@@ -386,7 +386,7 @@ export function lcApplyDelta(weights: any, delta: any) {
 
 // 命令文本脱敏（样本落盘前）：常见秘密赋值打码 + 空白归一 + 截断。
 // 与 activity-log 的键级脱敏互补（这里是字符串内联形态），不存密钥与敏感参数。
-export function lcSanitizeCommand(text: any, limit: any) {
+export function lcSanitizeCommand(text: any, limit?: any) {
     const max = Number(limit) > 0 ? Number(limit) : 300;
     let out = String(text == null ? '' : text);
     // 先打键值形态：api_key=xxx / --token xxx / Authorization: Bearer xxx（冒号、等号、空格分隔都覆盖），
@@ -733,7 +733,7 @@ export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
     // 分类器调用超时包装（红队 F5：插件挂起曾永久阻塞审批链——await 无超时）。
     // 超时按失败计数进熔断；被弃的原 promise 无法取消，结果丢弃即可。
     function lcWithTimeout(promise: any, ms: any) {
-        let timer = 0;
+        let timer: ReturnType<typeof setTimeout> | 0 = 0;
         const timeout = new Promise((resolve: any, reject: any) => {
             timer = setTimeout(() => reject(new Error('分类器超时（' + ms + 'ms）')), ms);
         });

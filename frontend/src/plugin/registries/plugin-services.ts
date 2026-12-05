@@ -225,7 +225,7 @@ type ServiceAttributionDeps = {
 };
 
 export function createServiceWriteAttribution(deps: ServiceAttributionDeps) {
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | 0 = 0;
     return function attributeServiceWrites(payload: any) {
         if (!payload || payload.overflow) return;
         const paths = Array.isArray(payload.paths) ? payload.paths : [];

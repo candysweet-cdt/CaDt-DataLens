@@ -1,0 +1,125 @@
+// settings-normalize.test.ts：设置初始化「旧键迁移 + 归一化」的行为契约。
+//
+// 为什么需要它：这段逻辑原先在 main.ts 的模块顶层（883–1073），只能整体跑、
+// 无法单测。它做的全是「把坏配置修好」的静默修正，出错的表现是「某个设置
+// 莫名其妙回到默认」而不是报错——没有断言就等于没有保护。
+//
+// 两个最要紧的契约：
+//   1. 幂等：对已归一化的结果再归一化一次，必须逐字段相同。否则每次启动都在
+//      悄悄改用户配置（历史上 fontDefaults15Migrated 这类一次性迁移最容易踩）。
+//   2. 迁移只搬不盖：用户已写新键时不能被旧键覆盖，旧键迁移后必须删除。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeSettings} from '../../src/settings/runtime/settings-normalize.ts';
+
+/** 最小依赖集：字体表 + 跨区归一化 + 键位副作用 + 视口宽度。 */
+function makeDeps(overrides = {}) {
+    const keyStyleCalls = [];
+    const deps = {
+        defaults: {
+            formatSettings: {},
+            newFileMenu: {items: [], hidden: []},
+            theme: 'dark',
+            codeStyle: 'dark',
+        },
+        stored: {},
+        uiFonts: [{id: 'inter'}, {id: 'system'}],
+        editorFonts: [{id: 'jetbrains'}, {id: 'fira'}],
+        cjkFonts: [{id: 'auto'}, {id: 'simsun'}],
+        normalizeNewFileMenu: (v) => (v && Array.isArray(v.items) ? v : {items: [], hidden: []}),
+        setKeyStyle: (id) => keyStyleCalls.push(id),
+        viewportWidth: 1920,
+        ...overrides,
+    };
+    return {deps, keyStyleCalls};
+}
+
+test('幂等：归一化两次与一次逐字段相同', () => {
+    const {deps} = makeDeps({
+        stored: {
+            preCommands: [{id: 'a'}],
+            preCommandsEnabled: true,
+            editorLineHeight: 99,
+            closeAction: 'bogus',
+            sidebarView: 'nope',
+            theme: 'darcula',
+            codeStyle: 'darcula',
+            openMode: 'window',
+            aiInjectContext: false,
+            fontDefaults15Migrated: undefined,
+        },
+    });
+    const once = normalizeSettings(deps);
+    const twice = normalizeSettings({...deps, stored: JSON.parse(JSON.stringify(once))});
+    assert.deepEqual(twice, once, '第二次归一化改动了字段：每次启动都在悄悄改用户配置');
+});
+
+test('旧键迁移：preCommands → lifecycleHooks，旧键删除且不覆盖新键', () => {
+    const {deps} = makeDeps({stored: {preCommands: [{id: 'old'}], preCommandsEnabled: true}});
+    const s = normalizeSettings(deps);
+    assert.deepEqual(s.lifecycleHooks, [{id: 'old'}]);
+    assert.equal(s.lifecycleHooksEnabled, true);
+    assert.ok(!('preCommands' in s), '旧键必须删除，否则两套字段长期并存');
+    assert.ok(!('preCommandsEnabled' in s));
+
+    // 已写新键时不覆盖
+    const {deps: deps2} = makeDeps({stored: {preCommands: [{id: 'old'}], lifecycleHooks: [{id: 'new'}]}});
+    assert.deepEqual(normalizeSettings(deps2).lifecycleHooks, [{id: 'new'}]);
+});
+
+test('数值夹取：editorLineHeight 超出 1.2–2 被夹回', () => {
+    const {deps} = makeDeps({stored: {editorLineHeight: 99}});
+    assert.equal(normalizeSettings(deps).editorLineHeight, 2);
+    const {deps: d2} = makeDeps({stored: {editorLineHeight: -5}});
+    assert.equal(normalizeSettings(d2).editorLineHeight, 1.2);
+    const {deps: d3} = makeDeps({stored: {editorLineHeight: 'x'}});
+    assert.equal(normalizeSettings(d3).editorLineHeight, 1.5, '非数字回落 1.5');
+});
+
+test('白名单回落：closeAction / sidebarView / openMode', () => {
+    const {deps} = makeDeps({stored: {closeAction: 'bogus', sidebarView: 'nope', openMode: 'window'}});
+    const s = normalizeSettings(deps);
+    assert.equal(s.closeAction, 'exit', '未知关闭行为回落退出（藏窗口是不可见的坑）');
+    assert.equal(s.sidebarView, 'files');
+    assert.equal(s.openMode, 'tab', 'openMode 只支持 tab');
+});
+
+test('主题迁移：旧 9 套主题 → 新 UI 主题 + 代码主题', () => {
+    const {deps} = makeDeps({stored: {theme: 'darcula', codeStyle: 'darcula'}});
+    const s = normalizeSettings(deps);
+    assert.equal(s.theme, 'dark', 'darcula 必须迁移到 dark');
+    assert.equal(s.codeStyle, 'darcula');
+});
+
+test('细粒度注入开关：aiInjectContext=false 且无细粒度键时全部置 false', () => {
+    const {deps} = makeDeps({stored: {aiInjectContext: false}});
+    const s = normalizeSettings(deps);
+    assert.equal(s.aiInjectRoot, false);
+    assert.equal(s.aiInjectActiveFile, false);
+
+    // 用户已显式设置过细粒度键 → 不覆盖
+    const {deps: d2} = makeDeps({stored: {aiInjectContext: false, aiInjectRoot: true}});
+    assert.equal(normalizeSettings(d2).aiInjectRoot, true, '用户显式值不得被迁移覆盖');
+});
+
+test('formatSettings：保留用户自定义并补齐每个格式的默认键', () => {
+    const {deps} = makeDeps({stored: {formatSettings: {csv: {view: 'text'}}}});
+    const s = normalizeSettings(deps);
+    assert.equal(s.formatSettings.csv.view, 'table', 'csv view 白名单只有 table/tree/text，历史迁移到 table');
+    assert.ok(s.formatSettings.json, 'json 默认键必须补齐');
+});
+
+test('键位副作用：生效风格被推给 keymap，非法值回落默认', () => {
+    const {deps, keyStyleCalls} = makeDeps({stored: {keyStyle: 'not-a-style'}});
+    const s = normalizeSettings(deps);
+    assert.equal(keyStyleCalls.length, 1, 'setKeyStyle 必须调用且只调用一次');
+    assert.equal(keyStyleCalls[0], s.keyStyle);
+});
+
+test('不修改入参：stored 对象保持原样', () => {
+    const stored = {preCommands: [{id: 'a'}], editorLineHeight: 99};
+    const snapshot = JSON.parse(JSON.stringify(stored));
+    const {deps} = makeDeps({stored});
+    normalizeSettings(deps);
+    assert.deepEqual(stored, snapshot, '归一化会就地改写调用方的配置对象');
+});

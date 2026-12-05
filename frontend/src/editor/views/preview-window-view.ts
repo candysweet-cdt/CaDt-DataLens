@@ -52,7 +52,7 @@ export function createPreviewWindowView(deps: PreviewWindowViewDeps) {
     let metaEl: HTMLElement | null = null;
     let disposed = false;
     let lastMtime = -1;
-    let pollTimer = 0;
+    let pollTimer: ReturnType<typeof setTimeout> | 0 = 0;
     const markdownRenderer = createMarkdownRenderer().renderMarkdownHtml;
 
     async function readSource() {

@@ -32,7 +32,7 @@ const DEFAULT_DEBOUNCE_MS = 150;
 
 export function createSidebarFilter(deps: SidebarFilterDeps): SidebarFilterUi {
     const {row, input, button, getTree, debounceMs = DEFAULT_DEBOUNCE_MS} = deps;
-    let debounceTimer = 0;
+    let debounceTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
     function toggle(force?: boolean): void {
         if (!row || !input) return;

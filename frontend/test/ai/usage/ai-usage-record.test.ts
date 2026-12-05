@@ -1,0 +1,95 @@
+// ai-usage-record.test.ts：usage 事实的单条上报（B31b）。
+//
+// 这层只负责「打包 + 调用 + 吞错」：去重在后端按幂等键（会话 + 消息时间戳）做，
+// 所以本层重复调用两次就是两次调用——不能在这里自己判重（会漏掉崩溃补扫的合法重放）。
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {recordUsageFact} from '../../../src/ai/usage/ai-usage-record.ts';
+
+function makeBackend(over: any = {}) {
+    const calls = [];
+    const backend = {
+        AIUsageStatsRecord: over.api || function (payload) {
+            calls.push(payload);
+            return Promise.resolve(true);
+        },
+    };
+    return {backend, calls};
+}
+
+const usage = (extra = {}) => ({
+    promptTokens: 1200, completionTokens: 300, totalTokens: 1500,
+    cachedTokens: 200, cacheWriteTokens: 50, ...extra,
+});
+
+test('完整一轮：字段按契约打包，缺的可选字段补 0', () => {
+    const {backend, calls} = makeBackend();
+    const before = Date.now();
+    recordUsageFact(backend, 's1', {
+        usage: usage(), ts: 1700000000000, model: 'deepseek-chat', modelAccount: '账号一',
+        turnMs: 4200, modelMs: 3100, firstTokenMs: 800, statusCode: 200,
+    });
+    assert.equal(calls.length, 1);
+    const payload = JSON.parse(calls[0]);
+    assert.deepEqual(payload, {
+        sessionId: 's1',
+        ts: 1700000000000,
+        model: 'deepseek-chat',
+        modelAccount: '账号一',
+        turnMs: 4200,
+        modelMs: 3100,
+        ttftMs: 800,
+        statusCode: 200,
+        usage: {promptTokens: 1200, completionTokens: 300, totalTokens: 1500, cachedTokens: 200, cacheWriteTokens: 50},
+    });
+    assert.ok(before <= Date.now());
+});
+
+test('缺字段：ts 回退当前时间，其余补 0，不产生 undefined', () => {
+    const {backend, calls} = makeBackend();
+    recordUsageFact(backend, 's1', {usage: {promptTokens: 10}});
+    const payload = JSON.parse(calls[0]);
+    assert.ok(typeof payload.ts === 'number' && payload.ts > 0);
+    assert.equal(payload.model, '');
+    assert.equal(payload.turnMs, 0);
+    assert.equal(payload.ttftMs, 0);
+    assert.deepEqual(payload.usage, {
+        promptTokens: 10, completionTokens: 0, totalTokens: 0, cachedTokens: 0, cacheWriteTokens: 0,
+    });
+});
+
+test('没有用量 / 没有助手消息 / 没有会话 id：一律不调后端', () => {
+    const {backend, calls} = makeBackend();
+    recordUsageFact(backend, 's1', {usage: null});
+    recordUsageFact(backend, 's1', null);
+    recordUsageFact(backend, '', {usage: usage()});
+    assert.equal(calls.length, 0);
+});
+
+test('后端不支持用量统计（旧构建）：静默返回', () => {
+    recordUsageFact({}, 's1', {usage: usage()});
+    recordUsageFact(null, 's1', {usage: usage()});
+});
+
+test('后端同步抛错：吞掉，不影响流式收尾', () => {
+    const backend = {AIUsageStatsRecord() { throw new Error('ipc-down'); }};
+    recordUsageFact(backend, 's1', {usage: usage()});
+});
+
+test('后端返回 reject 的 Promise：吞掉，不产生未处理拒绝', async () => {
+    let captured = null;
+    const backend = {AIUsageStatsRecord() { return {then() { return this; }, catch(fn) { captured = fn; return this; }}; }};
+    recordUsageFact(backend, 's1', {usage: usage()});
+    assert.equal(typeof captured, 'function', '必须挂 catch');
+    captured(new Error('nope'));
+});
+
+test('同一轮重复上报：本层不判重（去重由后端按幂等键做）', () => {
+    const {backend, calls} = makeBackend();
+    const assistant = {usage: usage(), ts: 1700000000000};
+    recordUsageFact(backend, 's1', assistant);
+    recordUsageFact(backend, 's1', assistant);
+    assert.equal(calls.length, 2, '崩溃补扫会重放同一条，本层拦掉就漏数据');
+    assert.equal(JSON.parse(calls[0]).ts, JSON.parse(calls[1]).ts, '幂等键一致，后端据此去重');
+});

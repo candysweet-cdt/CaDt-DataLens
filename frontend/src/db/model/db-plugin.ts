@@ -63,7 +63,7 @@ function credKey(entryId: unknown, fieldKey: unknown): string {
 
 // 合并密文字段：工作区清单里的 config 不含密文，connect 前从凭据库取回补进
 function withTimeout<T>(promise: T | PromiseLike<T>, label: string): Promise<Awaited<T>> {
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | 0 = 0;
     const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(label + '超时（' + (PLUGIN_CALL_TIMEOUT / 1000) + 's）——插件驱动应在 connect/query 里自行设超时')), PLUGIN_CALL_TIMEOUT);
     });

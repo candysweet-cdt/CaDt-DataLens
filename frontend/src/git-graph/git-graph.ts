@@ -444,7 +444,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
     let resizeWatched = false;
     
     let inflightReload: Promise<unknown> | null = null; // 进行中的 reload()：并发 show() 复用它，避免后一次被 loading 守卫吞掉
-    let dirRetryTimer = 0;     // 目录未就绪时的重试定时器
+    let dirRetryTimer: ReturnType<typeof setTimeout> | 0 = 0;     // 目录未就绪时的重试定时器
     let dirRetry = 0;          // 已重试次数（有上限，避免永久空转）
 
     // 栏宽持久化：读用 try/catch 兜底（隐私模式 / 损坏值），写尽力而为

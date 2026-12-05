@@ -66,7 +66,7 @@ export const WIPEGUARD_SKIP_ANY_DIRS = [
     'target', 'obj',
 ];
 
-// ---- 纯函数（测试见 test/ai/ai-wipeguard.test.mjs）----
+// ---- 纯函数（测试见 test/ai/ai-wipeguard.test.ts）----
 
 // wipeGuardSkipPath：路径命中排除表 → 不计入删除窗口。
 //   · 任意层级的版本控制元数据 / 内务目录（.git 等，见 WIPEGUARD_SKIP_ANY_DIRS）；
@@ -108,7 +108,7 @@ const WIPEGUARD_SKIP_BASE_RE = /(\.tmp($|\.))|(^\.cadt-patch-)|(\.lock$)|(\.gate
 // 已知边界：同一路径窗口内只留首次删除，所以「删→建→再删」只按 1 个路径计且被
 // 复活抵消（偏向少报 1 条），量级无关紧要。
 // 纯函数：返回新窗口，不改动入参。
-export function registerDeleteEvents(win: any, removedPaths: any, now: any, presentPaths: any) {
+export function registerDeleteEvents(win: any, removedPaths: any, now: any, presentPaths?: any) {
     const events = ((win && win.events) || [])
         .filter((e: any) => now - e.at < WIPEGUARD_WINDOW_MS);
     const presents = ((win && win.presents) || [])

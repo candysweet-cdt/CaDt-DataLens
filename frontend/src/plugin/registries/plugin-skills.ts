@@ -153,7 +153,7 @@ export async function getPluginSkillList(runtimeCtx: any): Promise<Array<{ name:
  * @returns {Promise<{text: string, description: string}>}
  */
 function readContent(record: any, ctx: any): Promise<{ text: string; description: string; }> {
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | 0 = 0;
     const timeout = new Promise<{ text: string; description: string }>((_, reject) => {
         timer = setTimeout(() => reject(new Error('content 超时（1 s）')), 1000);
     });

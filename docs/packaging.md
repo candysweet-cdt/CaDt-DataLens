@@ -36,7 +36,7 @@ node scripts/sync-version.mjs --check  # 只检查（不一致退出码 1）
 ```
 
 - `wails.json` 的 `info.productVersion` 决定 exe 文件属性与安装包版本，必须与 `appVersion` 一致（去掉 `v` 前缀）。
-- 单测 `TestVersionFilesInSync` 逐处校验全部 7 个版本字段（`wails.json` 1 处、`info.json` 4 处、`wails_tools.nsh` 1 处、`config.yml` 1 处）；前端 `frontend/test/tools/sync-version.test.mjs` 另验脚本口径，两处都会在版本漂移时红。
+- 单测 `TestVersionFilesInSync` 逐处校验全部 7 个版本字段（`wails.json` 1 处、`info.json` 4 处、`wails_tools.nsh` 1 处、`config.yml` 1 处）；前端 `frontend/test/tools/sync-version.test.ts` 另验脚本口径，两处都会在版本漂移时红。
 - NSIS 要求四段数字，Wails 会自动把 `1.0.0` 补成 `1.0.0.0`。
 - 发新版本时改动真源再跑一次同步脚本，然后跑测试。
 

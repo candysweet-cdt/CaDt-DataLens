@@ -55,7 +55,7 @@ export function isShortcutMessage(message: SessionOutlineMsg | null | undefined)
 // 从 userIndex + 1 向后扫：跳过 tool 结果与注入类消息（systemNote/silent/app/model-switch），
 // 遇到下一条真正的用户轮次（含插话 steer）即停——避免把下一轮的回复错配到本轮；
 // 找到第一条有效 assistant 就取 content 正文，压成一行并截断（与用户预览同款口径）。
-// 末尾待回复（无后续助手）返回空串。纯函数，配 session-outline.test.mjs 表驱动测试。
+// 末尾待回复（无后续助手）返回空串。纯函数，配 session-outline.test.ts 表驱动测试。
 export function assistantPreviewAfter(messages: ReadonlyArray<SessionOutlineMsg | null | undefined>, userIndex: unknown): string {
     const list = Array.isArray(messages) ? messages : [];
     const from = Number(userIndex);
@@ -149,7 +149,7 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     // 「跳会话后滑轨没变」的观感来源之一），下一帧视口判定才会重新定位。
     let activeIndexSessionId = '';
     let frame = 0;
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | 0 = 0;
 
     function snapshot() {
         const session = currentSession();

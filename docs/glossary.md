@@ -50,7 +50,7 @@
 |---|---|---|---|
 | **域模块** | `frontend/src/<域>/` 下的一个源码文件，对外只暴露一个 `createXxx(...)` 工厂 | ✅ 「域」（"这属于 editor 域"）<br>❌ 「Feature」「组件」「类」 | 例：`frontend/src/bridge/bridge-ui.ts:21` 的 `createBridgeUI`；域目录清单见 `frontend/arch-policy.mjs:79` 的 `AREAS` |
 | **工厂** | 域模块的唯一出口形态：`export function createXxx(deps/ctx)`，返回一个对象面（不导出可变状态） | ✅ 「工厂函数」<br>❌ 「构造函数」「Service 工厂」（Go 侧才叫 New） | 全仓实测：187 个文件出现 `createXxx(deps)` 形态、47 个出现 `createXxx(ctx)`（`search_text` 按文件计数） |
-| **deps** | 工厂的依赖注入对象：宿主传 getter 活引用，模块内一律 `deps.X` 延迟求值 | ✅ 「依赖」「注入对象」<br>❌ 「配置」「参数」 | 例：`frontend/src/bridge/bridge-ui.ts:21`；约定见 `AGENTS.md`「前端侧」；契约守卫 `frontend/test/core/ai-panel-deps-contract.test.mjs` |
+| **deps** | 工厂的依赖注入对象：宿主传 getter 活引用，模块内一律 `deps.X` 延迟求值 | ✅ 「依赖」「注入对象」<br>❌ 「配置」「参数」 | 例：`frontend/src/bridge/bridge-ui.ts:21`；约定见 `AGENTS.md`「前端侧」；契约守卫 `frontend/test/core/ai-panel-deps-contract.test.ts` |
 | **ctx** | ①`ai/` 域从组合根拆出的兄弟模块沿用原 `ctx` 名，语义与 deps 相同；②工具执行体拿到的**工具 ctx**（只有 `session` / `toolMessage` / `stream`，**没有** `requestActionApproval` / `getScopeRoot`） | ⚠️ 两个所指必须看上下文；写新代码优先用 deps，沿用 ctx 的存量模块不要顺手改名（改名会让既有注释与方案文档的指代全部失效） | ①`frontend/src/ai/chat/ai-changes-ui.ts:19`；②遮蔽教训见 `frontend/src/ai/agent/ai-subagents.ts:386-391`；另见 `actx`（app_control 动作 ctx：`scope` / `callerSessionId` / `requestActionApproval`），`frontend/src/ai/session/ai-session-app-actions.ts:6` |
 | **extras** | 少数兄弟模块的第二注入参数（在 `ctx` 之外单独传的一小组额外能力） | ✅ 「额外注入」 | `frontend/src/ai/agent/ai-agent-view.ts` 第 9 行 `createAIAgentView(ctx, extras)` |
 | **options / opts** | **调用方选项**（本次调用的开关，如 `readOnly` / `viewKind` / `patchReview`），与「宿主注入面」是两件事 | ✅ 「选项」「opts」<br>❌ 把 deps 叫 options | `frontend/src/bridge/bridge-ui.ts:46-49`（`openVirtualDoc(name, content, opts)`） |

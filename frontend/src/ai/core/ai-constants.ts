@@ -560,7 +560,7 @@ export function aiImageSrc(image: any) {
 }
 
 // aiImageFromSrc：aiImageSrc 的反向，让正文图片也能走全屏查看的复制/另存；外链图返回 null。
-export function aiImageFromSrc(src: any, name: any) {
+export function aiImageFromSrc(src: any, name?: any) {
     const m = /^data:([^;,]+);base64,([\s\S]+)$/i.exec(String(src || '').trim());
     if (!m) return null;
     const mime = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();

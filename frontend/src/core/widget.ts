@@ -90,7 +90,7 @@ export function svgToDataUrl(svg: any) {
 
 // 占位 HTML：由 markdown.js 的 fence 规则插入，增强阶段再从 .ai-widget-src 读回源码。
 // 源码放在 pre/code 里（已转义），即使增强失败也能看到原始内容。
-export function buildWidgetPlaceholder(code: any, lang: any, kind: any) {
+export function buildWidgetPlaceholder(code: any, lang?: any, kind?: any) {
     const text = String(code || '');
     const safeLang = normalizeWidgetLang(lang) || 'html';
     const safeKind = WIDGET_KINDS.has(kind) ? kind : (LANG_DEFAULT_KIND[safeLang] || 'card');
@@ -191,7 +191,7 @@ function hasDeclaredSize(value: any) {
 
 // 纯函数：返回需要内联的尺寸，不需要兜底时返回 null。抽出来给 node 测试覆盖
 // （DOM 桩只测接线，尺寸算法本身不依赖浏览器）。
-export function tinySvgSize(viewBox: any, width: any, height: any) {
+export function tinySvgSize(viewBox: any, width?: any, height?: any) {
     if (hasDeclaredSize(width) || hasDeclaredSize(height)) return null;
     const parts = String(viewBox || '').trim().split(/[\s,]+/);
     if (parts.length !== 4) return null;

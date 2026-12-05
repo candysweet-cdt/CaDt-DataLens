@@ -228,8 +228,8 @@ let iconRenderSeq = 0;
 
 // 图标的完整 <svg> 字符串；fill 默认 currentColor（随主题文字色），Kimi 等自带品牌色
 // path 保留其 fill 属性原样输出。未注册返回 ''。
-export function providerIconSvg(key: string, size: unknown): string {
-    const icon = PROVIDER_ICONS[key];
+export function providerIconSvg(key?: string, size?: unknown): string {
+    const icon = PROVIDER_ICONS[key as string];
     if (!icon) return '';
     const px = Number(size) > 0 ? Math.round(Number(size)) : 18;
     let body = icon.body;
