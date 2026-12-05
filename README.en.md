@@ -3,7 +3,7 @@
   <p><b>A lightweight multi-format data viewer and editor for Windows — and a locally runnable AI agent host</b></p>
   <p>Single file · Zero dependencies · Fully local</p>
   <p><a href="https://gitee.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/repo-Gitee-C71D23" alt="Gitee"></a> <a href="https://github.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/mirror-GitHub-181717?logo=github" alt="GitHub"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a> <a href="https://gitee.com/candysweet-cdt/CaDt-DataLens/releases"><img src="https://img.shields.io/badge/download-Gitee_Releases-C71D23" alt="Download"></a> <a href="#system-requirements"><img src="https://img.shields.io/badge/platform-Windows-0078D6?logo=windows" alt="Platform"></a> <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go" alt="Go"></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22.18%2B-339933?logo=nodedotjs" alt="Node.js"></a></p>
-  <p><a href="README.md">中文</a> | English</p>
+  <p><a href="README.md">简体中文</a> | English · <a href="CHANGELOG.md">Changelog</a></p>
   <p><a href="#overview">Overview</a> · <a href="#repository">Repository</a> · <a href="#features">Features</a> · <a href="#quick-start">Quick start</a> · <a href="#usage">Usage</a> · <a href="#documentation">Documentation</a> · <a href="#building-from-source">Building from source</a> · <a href="#project-structure">Project structure</a> · <a href="#known-limitations">Known limitations</a> · <a href="#contributing">Contributing</a> · <a href="#license">License</a> · <a href="#third-party-components">Third-party components</a></p>
 </div>
 
@@ -28,19 +28,20 @@ Developers routinely bounce between a data viewer, an IDE, a database client and
 
 ### Agent host
 
+- **App pages**: usage stats, multi-session orchestration, external tools, agents, activity log, scheduled tasks, patch library, HTTP client and toolbox are ordinary tabs in the content area — side by side with file tabs, not modal dialogs.
 - **Tools and infrastructure**: multi-terminal design (one terminal per session, so concurrent coding does not clash), built-in search tools, cognition index and automatic file outlines.
-- **MCP and desktop control**: built-in MCP client and desktop control; plugins can register AI tools (up to 50 per plugin, 200 globally, handed out after per-layer authorization).
+- **MCP and desktop control**: built-in MCP client (with one-click local OCR / TTS / ASR samples) and desktop control — the AI can drive third-party native windows (screenshot / click / type / scroll / clipboard) with per-tool grants and a persistent banner while control mode is on; plugins can register AI tools (up to 50 per plugin, 200 globally, handed out after per-layer authorization).
 - **Aligned with mainstream harnesses**: lifecycle hooks, sub-agent sandbox, worktree isolation, multi-agent group chat roundtable, scheduled tasks and timers, session fork / rewind, explicit model configuration.
 - **Built-in browser tab**: harness-style browser automation.
-- **Novel parts**: a dependency-graph-scheduled multi-session orchestration pipeline, and an on-device classifier based on linear / ONNX.
+- **Novel parts**: a dependency-graph-scheduled multi-session orchestration pipeline (waves + file ownership + independent review), and an on-device classifier based on linear / ONNX (low scores fall back to human approval; model and threshold can be retrained).
 
 Details: [Agent host capabilities](docs/features/agent-host.md) (Chinese). Design docs: [lifecycle hooks](docs/finished-plans/workspace-lifecycle-hooks.md), [orchestration](docs/finished-plans/orchestration.md), [MCP client](docs/finished-plans/mcp-client.md), [desktop MCP](docs/finished-plans/desktop-mcp.md).
 
 ### Data viewing and development
 
 - **Formats**: JSON / JSONL, YAML, XML / SVG, CSV / TSV, TOML, INI, Markdown, dozens of programming languages, images / video / audio and binary — full list in [supported file types](docs/reference/file-types.md).
-- **Views**: switch freely between tree view, code view (Ace: syntax highlighting / folding / bracket matching), plain text, structure outline, preview, million-row virtual-scrolling table and SQL query — all on the same file.
-- **Editing and windows**: code completion, code screenshots, multiple windows and tabs, Git graph, writing / reading modes.
+- **Views**: switch freely between tree view, code view (Ace: syntax highlighting / folding / bracket matching), plain text, structure outline (code outline by function / section, click to jump), preview, million-row virtual-scrolling table and SQL query — all on the same file.
+- **Editing and windows**: code completion, code screenshots, multiple windows and tabs, scratch files (New → Scratch file: pick the language, get the extension, auto-saved under `.cadt/scratch/`), Git graph, writing / reading modes.
 - **Dev tools**: data toolbox (timestamp / Base64 / URL / Hex / Unicode / JWT / Cron / JSON↔YAML), HTTP request page (collections / environment variables / cURL import / response diff), regex tester (Worker-isolated against catastrophic backtracking), batch conversion queue, CSV / TSV column-level masking export, file hashes (MD5 / SHA family), copy JSON path at cursor and cursor navigation history (`Alt+←` / `Alt+→`), image info and color picker.
 - **Extensible**: plugins can register new formats, views and themes.
 
@@ -49,8 +50,8 @@ Details: [Data viewing and development](docs/features/data-viewing.md) (Chinese)
 ### Run and database
 
 - Scans local interpreters and compilers, then runs Python / Node / Go / Java / C / C++ and a dozen other languages with `F5`.
-- Supports stdin interaction, click-to-jump on error paths and GBK transcoding.
-- Built-in Maven tool window, plus SQLite / MySQL / Redis clients (read-only by default, controlled writes).
+- Supports stdin interaction, click-to-jump on error paths, ANSI colors, exit code and elapsed time, plus GBK transcoding.
+- Built-in Maven tool window (lifecycles / dependencies / plugins / modules, run any goal, effective-pom and effective-settings), plus SQLite / MySQL / MariaDB / Redis clients (read-only by default, controlled writes, two-step confirmation for DDL).
 
 Details: [Run and database](docs/features/run-and-database.md) (Chinese).
 
@@ -58,6 +59,7 @@ Details: [Run and database](docs/features/run-and-database.md) (Chinese).
 
 - **Patch mechanism**: changes are reviewable and revertible; environment variables are injected automatically so secrets never land in plain text.
 - **Permissions and sandbox**: four permission tiers with an approval chain; sub-agent commands run in a Windows restricted-token sandbox and fail closed.
+- **Activity log**: opens / saves / deletes / settings changes / tab and view switches / AI tool runs and approvals are recorded monthly under `activity/*.jsonl` — filterable and exportable, never containing file bodies or secrets.
 - **Databases**: read-only by default, two-step confirmation for dangerous statements.
 - **Multiple windows**: when several windows share one workspace, closing one of them keeps directory change notifications flowing to the rest.
 
@@ -65,15 +67,27 @@ Details: [Data safety and permissions](docs/features/security.md) (Chinese).
 
 ### Screenshots
 
-> The gallery is incomplete: drop images into `docs/screenshots/` and replace the placeholders below (PNG, ideally 1600×1000 or smaller).
+> All screenshots come from a real Windows 11 machine (mostly the dark theme, plus one light-theme shot). Click an image to see it full size.
 
-| Main window (dark) | AI assistant panel |
+| Main window (light theme) | AI assistant + built-in browser tab |
 | --- | --- |
-| ![Main window](docs/screenshots/main-dark.png) | TODO · `docs/screenshots/ai-panel.png` |
-| **Table view (million-row virtual scrolling)** | **Structure outline** |
-| TODO · `docs/screenshots/table-view.png` | TODO · `docs/screenshots/structure-outline.png` |
-| **Run panel** | **Git graph** |
-| TODO · `docs/screenshots/run-panel.png` | TODO · `docs/screenshots/git-graph.png` |
+| ![Main window (light)](docs/screenshots/main-light.png) | ![AI assistant + browser](docs/screenshots/ai-browser.png) |
+| **AI sessions / group chats**: one independent generation stream per session, with groups, queueing, interjection and delivery | **Table view**: million-row virtual scrolling, per-column filters and column stats |
+| ![AI assistant panel](docs/screenshots/ai-panel.png) | ![Table view](docs/screenshots/table-view.png) |
+| **Database client**: SQLite / MySQL / MariaDB / Redis, read-only by default plus controlled writes | **Maven tool window**: lifecycles, dependencies, plugins, modules and build output |
+| ![Database](docs/screenshots/database.png) | ![Maven](docs/screenshots/maven.png) |
+| **Run panel**: run with `F5`, ANSI colors, GBK transcoding, clickable errors | **Git graph**: swimlane topology, ref tree, commit details and diff |
+| ![Run panel](docs/screenshots/run-panel.png) | ![Git graph](docs/screenshots/git-graph.png) |
+| **HTTP client**: any method, environments, cURL import, collections and history | **Multi-session orchestration**: dependency waves, file-ownership isolation, independent review |
+| ![HTTP client](docs/screenshots/api-client.png) | ![Orchestration](docs/screenshots/orchestration.png) |
+| **Usage stats**: token heatmap, daily trend, model share | **Activity log**: state-changing operations from the user and the AI |
+| ![Usage stats](docs/screenshots/usage-stats.png) | ![Activity log](docs/screenshots/activity-log.png) |
+| **External tools**: search / fetch / OCR / speech, each with a selectable source | **Desktop control**: the AI drives third-party windows, one grant per tool |
+| ![External tools](docs/screenshots/external-tools.png) | ![Desktop control](docs/screenshots/desktop-control.png) |
+| **On-device classifier**: ONNX semantic score + threshold, low scores go to human approval | **Code outline**: structure view listing functions and sections, click to jump |
+| ![On-device classifier](docs/screenshots/local-classifier.png) | ![Code outline](docs/screenshots/code-outline.png) |
+| **Scratch files**: New → Scratch file, language = extension, no naming, auto-saved | **Editor only**: the full-width code view with the AI panel collapsed |
+| ![Scratch file menu](docs/screenshots/new-file-menu.png) | ![Editor](docs/screenshots/editor.png) |
 
 ## Quick start
 

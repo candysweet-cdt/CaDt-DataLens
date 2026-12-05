@@ -3,7 +3,7 @@
   <p><b>面向 Windows 的轻量多格式数据查看与编辑器，也是可本地运行的 AI Agent 宿主</b></p>
   <p>单文件 · 零依赖 · 全本地</p>
   <p><a href="https://gitee.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/repo-Gitee-C71D23" alt="Gitee"></a> <a href="https://github.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/mirror-GitHub-181717?logo=github" alt="GitHub"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a> <a href="https://gitee.com/candysweet-cdt/CaDt-DataLens/releases"><img src="https://img.shields.io/badge/download-Gitee_Releases-C71D23" alt="Download"></a> <a href="#系统要求"><img src="https://img.shields.io/badge/platform-Windows-0078D6?logo=windows" alt="Platform"></a> <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go" alt="Go"></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22.18%2B-339933?logo=nodedotjs" alt="Node.js"></a></p>
-  <p>中文 | <a href="README.en.md">English</a></p>
+  <p>简体中文 | <a href="README.en.md">English</a> · <a href="CHANGELOG.md">更新日志</a></p>
   <p><a href="#简介">简介</a> · <a href="#仓库地址">仓库地址</a> · <a href="#特性">特性</a> · <a href="#快速开始">快速开始</a> · <a href="#使用">使用</a> · <a href="#文档">文档</a> · <a href="#从源码构建">从源码构建</a> · <a href="#项目结构">项目结构</a> · <a href="#已知限制">已知限制</a> · <a href="#贡献">贡献</a> · <a href="#许可证">许可证</a> · <a href="#第三方组件">第三方组件</a></p>
 </div>
 
@@ -28,19 +28,20 @@
 
 ### Agent 宿主
 
+- **应用页面**：使用统计、多会话编排、外部工具、智能体、操作记录、定时任务、补丁库、接口调试、工具箱都是内容区的普通标签页，与文件标签页并列——不弹对话框、不抢焦点、可长期停留。
 - **工具与基础设施**：多终端设计（多会话独立终端，避免编码打架）、内置搜索工具、认知索引与文件大纲自动建立。
-- **MCP 与桌面控制**：内置 MCP 客户端与桌面控制能力；插件可注册 AI 工具（单插件最多 50 个、全局最多 200 个，逐层授权后下发）。
+- **MCP 与桌面控制**：内置 MCP 客户端（含可一键安装的本地 OCR / TTS / ASR 示例）与桌面控制能力——AI 可操作第三方原生窗口（截图 / 点击 / 输入 / 滚动 / 剪贴板），工具逐个授权，进入控制模式时面板顶部有常驻提示；插件可注册 AI 工具（单插件最多 50 个、全局最多 200 个，逐层授权后下发）。
 - **对齐主流 harness**：生命周期钩子、子代理沙盒、worktree 隔离、多智能体群聊圆桌、定时任务与计时器、会话分叉 / 回退、模型配额外显。
 - **内置浏览器标签页**：打通 harness 式的浏览器操作体验。
-- **创新点**：按依赖图调度的多会话编排生产线；基于 linear / ONNX 的端侧自动分类器。
+- **创新点**：按依赖图调度的多会话编排生产线（分波派发 + 文件所有权隔离 + 独立审查）；基于 linear / ONNX 的端侧自动分类器（低分转人工审批，模型与阈值可重训）。
 
 详见 [Agent 宿主能力](docs/features/agent-host.md)；方案另见 [生命周期钩子](docs/finished-plans/workspace-lifecycle-hooks.md)、[多会话编排](docs/finished-plans/orchestration.md)、[MCP 客户端](docs/finished-plans/mcp-client.md)、[桌面 MCP](docs/finished-plans/desktop-mcp.md)。
 
 ### 数据查看与开发
 
 - **格式**：JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI、Markdown、几十种代码语言、图片 / 视频 / 音频与二进制，完整清单见 [支持的文件类型](docs/reference/file-types.md)。
-- **视图**：同一文件可在树视图、代码视图（Ace：语法高亮 / 折叠 / 括号匹配）、纯文本、结构大纲、预览、百万行级虚拟滚动表格、SQL 查询之间自由切换。
-- **编辑与窗口**：代码补全、代码截图、多窗口多标签、Git 图谱、写作 / 阅读模式。
+- **视图**：同一文件可在树视图、代码视图（Ace：语法高亮 / 折叠 / 括号匹配）、纯文本、结构大纲（代码大纲按函数 / 分节列出，点击跳转）、预览、百万行级虚拟滚动表格、SQL 查询之间自由切换。
+- **编辑与窗口**：代码补全、代码截图、多窗口多标签、临时文件（新建 → 临时文件：选语言即选扩展名、免起名、自动落 `.cadt/scratch/` 并持续保存）、Git 图谱、写作 / 阅读模式。
 - **开发工具**：数据工具箱（时间戳 / Base64 / URL / Hex / Unicode / JWT / Cron / JSON↔YAML）、接口调试页（收藏集 / 环境变量 / cURL 导入 / 响应对比）、正则测试器（Worker 隔离防回溯卡死）、批量转换队列、CSV / TSV 列级脱敏导出、文件哈希（MD5 / SHA 系）、JSON 光标路径复制与光标导航历史（`Alt+←` / `Alt+→`）、图片信息与取色器。
 - **可扩展**：插件可注册新格式、新视图与主题。
 
@@ -49,8 +50,8 @@
 ### 一键运行与数据库
 
 - 智能扫描本机解释器与编译器，`F5` 直接运行 Python / Node / Go / Java / C / C++ 等十余种语言。
-- 支持 stdin 交互、报错路径点击跳行与 GBK 转码。
-- 内置 Maven 工具窗口，以及 SQLite / MySQL / Redis 数据库客户端（默认只读、受控写入）。
+- 支持 stdin 交互、报错路径点击跳行、ANSI 颜色、退出码与耗时显示，以及 GBK 转码。
+- 内置 Maven 工具窗口（生命周期 / 依赖 / 插件 / 模块树，执行任意 goal，解析 effective-pom 与生效 settings），以及 SQLite / MySQL / MariaDB / Redis 数据库客户端（默认只读、受控写入、DDL 两阶段确认）。
 
 详见 [一键运行与数据库](docs/features/run-and-database.md)。
 
@@ -58,6 +59,7 @@
 
 - **patch 补丁机制**：改动可审阅、可回滚；环境变量自动注入，敏感值不落明文。
 - **权限与沙箱**：四档权限配审批链；子代理命令跑在 Windows 受限令牌沙箱中，失败即拒。
+- **操作留痕**：打开 / 保存 / 删除 / 设置变更 / 标签与视图切换 / AI 工具执行与审批摘要按月落本机 `activity/*.jsonl`，可筛选、导出，不记文件正文与密钥。
 - **数据库**：默认只读，危险语句两阶段确认。
 - **多窗口**：多个窗口共享同一工作区时，关闭其中一个窗口，其余窗口继续接收目录变更。
 
@@ -65,15 +67,27 @@
 
 ### 截图
 
-> 截图组待补全：把图放进 `docs/screenshots/` 后替换下表占位即可（建议统一 1600×1000 以内、PNG）。
+> 全部为本机 Windows 11 实机截图（暗色为主，含一套浅色主题）；点击图片可看原图。
 
-| 主界面（暗色） | AI 助手面板 |
+| 主界面（浅色主题） | AI 助手 + 内置浏览器标签页 |
 | --- | --- |
-| ![主界面](docs/screenshots/main-dark.png) | 待补 · `docs/screenshots/ai-panel.png` |
-| **表格视图（百万行虚拟滚动）** | **结构大纲** |
-| 待补 · `docs/screenshots/table-view.png` | 待补 · `docs/screenshots/structure-outline.png` |
-| **一键运行面板** | **Git 图谱** |
-| 待补 · `docs/screenshots/run-panel.png` | 待补 · `docs/screenshots/git-graph.png` |
+| ![主界面（浅色）](docs/screenshots/main-light.png) | ![AI 助手 + 内置浏览器](docs/screenshots/ai-browser.png) |
+| **AI 会话 / 群聊侧栏**：每个会话一条独立生成流，可分组、排队、插话与投递 | **表格视图**：百万行级虚拟滚动，逐列筛选与列统计 |
+| ![AI 助手面板](docs/screenshots/ai-panel.png) | ![表格视图](docs/screenshots/table-view.png) |
+| **数据库客户端**：SQLite / MySQL / MariaDB / Redis，默认只读 + 受控写入 | **Maven 工具窗口**：生命周期、依赖、插件、模块与运行输出 |
+| ![数据库](docs/screenshots/database.png) | ![Maven](docs/screenshots/maven.png) |
+| **代码运行面板**：`F5` 直接跑，ANSI 颜色、GBK 转码、报错可点 | **Git 图谱**：泳道拓扑、ref 树、提交详情与差异 |
+| ![代码运行](docs/screenshots/run-panel.png) | ![Git 图谱](docs/screenshots/git-graph.png) |
+| **接口调试**：多方法、环境变量、cURL 导入、收藏与历史 | **多会话编排**：按依赖分波调度、文件所有权隔离、独立审查 |
+| ![接口调试](docs/screenshots/api-client.png) | ![多会话编排](docs/screenshots/orchestration.png) |
+| **使用统计**：Token 热力图 / 每日趋势 / 模型占比 | **操作记录**：用户与 AI 的状态改变类操作留痕 |
+| ![使用统计](docs/screenshots/usage-stats.png) | ![操作记录](docs/screenshots/activity-log.png) |
+| **外部工具**：搜索 / 抓取 / OCR / 语音，逐项选择来源 | **桌面控制**：AI 操作第三方原生窗口，工具逐个授权 |
+| ![外部工具](docs/screenshots/external-tools.png) | ![桌面控制](docs/screenshots/desktop-control.png) |
+| **端侧自动分类器**：ONNX 语义判定 + 阈值，低分转人工审批 | **代码大纲**：结构视图列出函数与分节，点击跳转 |
+| ![端侧自动分类器](docs/screenshots/local-classifier.png) | ![代码大纲](docs/screenshots/code-outline.png) |
+| **临时文件**：新建 → 临时文件，选语言即选扩展名，免起名自动保存 | **纯编辑区**：收起 AI 面板后的全宽代码视图 |
+| ![临时文件](docs/screenshots/new-file-menu.png) | ![纯编辑区](docs/screenshots/editor.png) |
 
 ## 快速开始
 
