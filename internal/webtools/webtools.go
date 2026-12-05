@@ -3,6 +3,7 @@
 package webtools
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/xml"
@@ -59,20 +60,20 @@ var (
 		regexp.MustCompile(`(?is)<object\b[^>]*>.*?</object\s*>`),
 		regexp.MustCompile(`(?is)<canvas\b[^>]*>.*?</canvas\s*>`),
 	}
-	webReBr         = regexp.MustCompile(`(?is)<br\s*/?>`)
-	webReBlockClose = regexp.MustCompile(`(?is)</(p|div|section|article|header|footer|li|tr|h[1-6]|blockquote|pre|table|ul|ol)\s*>`)
-	webReCellClose  = regexp.MustCompile(`(?is)</t[dh]\s*>`)
-	webReLiOpen     = regexp.MustCompile(`(?is)<li\b[^>]*>`)
-	webReTrOpen     = regexp.MustCompile(`(?is)<tr\b[^>]*>`)
-	webReHeadOpen   = regexp.MustCompile(`(?is)<h[1-6]\b[^>]*>`)
-	webReTag        = regexp.MustCompile(`(?s)<[^>]+>`)
-	webReTitle      = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title\s*>`)
-	webReAnchor     = regexp.MustCompile(`(?is)<a\b[^>]*href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a\s*>`)
-	webReSpaces     = regexp.MustCompile(`[ \t\f\v\x{00a0}]+`)
-	webReMetaChars  = regexp.MustCompile(`(?is)<meta\b[^>]+charset\s*=\s*["']?\s*([a-zA-Z0-9._-]+)`)
-	webReClassAttr  = regexp.MustCompile(`(?is)\bclass\s*=\s*("([^"]*)"|'([^']*)'|([^\s">]+))|\bid\s*=\s*("([^"]*)"|'([^']*)'|([^\s">]+))`)
-	webReRoleMain   = regexp.MustCompile(`(?i)\brole\s*=\s*("main"|'main'|main\b)`)
-	webReHOpen      = regexp.MustCompile(`(?is)<h([1-6])\b[^>]*>`)
+	webReBr           = regexp.MustCompile(`(?is)<br\s*/?>`)
+	webReBlockClose   = regexp.MustCompile(`(?is)</(p|div|section|article|header|footer|li|tr|h[1-6]|blockquote|pre|table|ul|ol)\s*>`)
+	webReCellClose    = regexp.MustCompile(`(?is)</t[dh]\s*>`)
+	webReLiOpen       = regexp.MustCompile(`(?is)<li\b[^>]*>`)
+	webReTrOpen       = regexp.MustCompile(`(?is)<tr\b[^>]*>`)
+	webReHeadOpen     = regexp.MustCompile(`(?is)<h[1-6]\b[^>]*>`)
+	webReTag          = regexp.MustCompile(`(?s)<[^>]+>`)
+	webReTitle        = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title\s*>`)
+	webReAnchor       = regexp.MustCompile(`(?is)<a\b[^>]*href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a\s*>`)
+	webReSpaces       = regexp.MustCompile(`[ \t\f\v\x{00a0}]+`)
+	webReMetaChars    = regexp.MustCompile(`(?is)<meta\b[^>]+charset\s*=\s*["']?\s*([a-zA-Z0-9._-]+)`)
+	webReClassAttr    = regexp.MustCompile(`(?is)\bclass\s*=\s*("([^"]*)"|'([^']*)'|([^\s">]+))|\bid\s*=\s*("([^"]*)"|'([^']*)'|([^\s">]+))`)
+	webReRoleMain     = regexp.MustCompile(`(?i)\brole\s*=\s*("main"|'main'|main\b)`)
+	webReHOpen        = regexp.MustCompile(`(?is)<h([1-6])\b[^>]*>`)
 	webReInlineBold   = regexp.MustCompile(`(?is)<(?:strong|b)\b[^>]*>([^<]*)</(?:strong|b)\s*>`)
 	webReInlineItalic = regexp.MustCompile(`(?is)<(?:em|i)\b[^>]*>([^<]*)</(?:em|i)\s*>`)
 	webReInlineCode   = regexp.MustCompile(`(?is)<code\b[^>]*>([^<]*)</code\s*>`)
@@ -83,6 +84,21 @@ var (
 	webReTrClose      = regexp.MustCompile(`(?is)</tr\s*>`)
 	webReBlockCloseMD = regexp.MustCompile(`(?is)</(p|div|section|article|blockquote|li|h[1-6]|table|ul|ol|dl|dd|dt|thead|tbody|tfoot|figure|figcaption|address|pre|main|footer|header|nav|aside|form)\s*>`)
 )
+
+// 搜索体解析的重试参数：上游偶发空 body 才重试，重试一次足够。
+const (
+	webSearchBodyAttempts = 2
+	webSearchRetryDelay   = 300 * time.Millisecond
+)
+
+// searchBodyRetryable 判断一次 RSS 解析失败是否值得重试：
+// 空 body（Bing 偶发 200 空响应）或 EOF 视为上游抖动；HTML 错误页这类语法错误重试也没用。
+func searchBodyRetryable(body []byte, err error) bool {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return true
+	}
+	return errors.Is(err, io.EOF)
+}
 
 type webResponse struct {
 	Body        []byte
@@ -110,16 +126,30 @@ func Search(query string, maxResults int) (map[string]interface{}, error) {
 		n = webSearchMaxResults
 	}
 	endpoint := "https://www.bing.com/search?format=rss&count=" + strconv.Itoa(n) + "&q=" + url.QueryEscape(q)
-	resp, err := webRequest(endpoint, webSearchMaxBytes, "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.5")
-	if err != nil {
-		return nil, err
+	// Bing RSS 上游会偶发「HTTP 200 + 空 body」（2026-12-05 实测三次里两次），xml.Unmarshal 直接报 EOF。
+	// 这类抖动重试一次即可，不必把失败甩给模型；空两次基本是真故障，此时如实报错。
+	var resp *webResponse
+	var err error
+	var results []map[string]string
+	var parseErr error
+	for attempt := 0; attempt < webSearchBodyAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(webSearchRetryDelay)
+		}
+		resp, err = webRequest(endpoint, webSearchMaxBytes, "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.5")
+		if err != nil {
+			return nil, err
+		}
+		if resp.Status < 200 || resp.Status >= 300 {
+			return nil, fmt.Errorf("搜索服务返回 HTTP %d", resp.Status)
+		}
+		results, parseErr = webParseBingRSS(resp.Body, n)
+		if parseErr == nil || !searchBodyRetryable(resp.Body, parseErr) {
+			break
+		}
 	}
-	if resp.Status < 200 || resp.Status >= 300 {
-		return nil, fmt.Errorf("搜索服务返回 HTTP %d", resp.Status)
-	}
-	results, err := webParseBingRSS(resp.Body, n)
-	if err != nil {
-		return nil, fmt.Errorf("搜索结果解析失败：%w", err)
+	if parseErr != nil {
+		return nil, fmt.Errorf("搜索结果解析失败（已重试 %d 次）：%w", webSearchBodyAttempts, parseErr)
 	}
 	return map[string]interface{}{
 		"query":     q,

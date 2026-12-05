@@ -2,6 +2,8 @@ package webtools
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -61,6 +63,29 @@ func TestWebValidateURL(t *testing.T) {
 		if (err != nil) != tt.wantErr {
 			t.Fatalf("webValidateURL(%q) err = %v, wantErr %v", tt.raw, err, tt.wantErr)
 		}
+	}
+}
+
+// searchBodyRetryable：只有「空 body / EOF」才值得重试（Bing 会偶发 200 空响应）。
+func TestSearchBodyRetryable(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		err  error
+		want bool
+	}{
+		{"空 body", "", io.EOF, true},
+		{"只有空白", " \r\n\t", io.EOF, true},
+		{"EOF 但 body 非空", "<rss>", io.EOF, true},
+		{"HTML 错误页", "<html>busy</html>", errors.New("syntax error"), false},
+		{"正常 RSS", "<rss><channel/></rss>", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := searchBodyRetryable([]byte(tc.body), tc.err); got != tc.want {
+				t.Fatalf("searchBodyRetryable(%q, %v) = %v, want %v", tc.body, tc.err, got, tc.want)
+			}
+		})
 	}
 }
 
