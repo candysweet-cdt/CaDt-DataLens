@@ -33,7 +33,6 @@ export function createChatDomain(
 
 | 文件 | 域 | 承载 | 行数 |
 |---|---|---|---:|
-| `host-ports.ts` | — | 跨域共享的公共端口类型（纯类型） | 38 |
 | `agent-factory.ts` | agent | subagents、agentView、headHud、notices、monitor、teamView | 272 |
 | `session-create-factory.ts` | session | 新建会话六个入口（常规 / 临时 / 沙盒 / 指定工作区 / 分组内 / ⌄ 选择器） | 356 |
 | `session-actions-factory.ts` | session | 导出 / 诊断 / 自省 / 环境自检 / 只读查询 / 会话命令 / 编排会话 | 383 |

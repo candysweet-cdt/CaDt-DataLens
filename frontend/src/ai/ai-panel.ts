@@ -546,7 +546,7 @@ export function createAIPanel(options: AIPanelOptions) {
     let lastActiveId = '';
 
     // 面板 DOM 引用表（94 个节点）：构造在 panel/ai-dom-refs.ts，本处之外一处未改。
-    // 键名与选择器集中在那份文件里，加/改节点的同时跑 test/ai/panel/ai-dom-refs.test.mjs。
+    // 键名与选择器集中在那份文件里，加/改节点的同时跑 test/ai/panel/ai-dom-refs.test.ts。
     const el = createAIDomRefs(panel);
     if (el.gitBtn) el.gitBtn.innerHTML = iconSvg('git', 14);
 
@@ -2665,7 +2665,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // ---------- 路径 / 记忆 / 技能 ----------
 
     // aiNormalizePath / aiWorkspaceKey 已移到 ai-session-scope.js（经上方 import 别名沿用原名）：会话工作区归一与 Go 侧分桶哈希
-    // （WorkspaceBucketKey）共用同一语义，哈希向量测试两端各锁一遍（test/ai/ai-session-scope.test.mjs ↔ sessionstore_test.go）。
+    // （WorkspaceBucketKey）共用同一语义，哈希向量测试两端各锁一遍（test/ai/ai-session-scope.test.ts ↔ sessionstore_test.go）。
 
     function aiPathDir(value: any) {
         return aiTextOf(value).replace(/[\\/][^\\/]*$/, '');
@@ -2932,7 +2932,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 工作区外读取的授权链（resolveReadPathWithApproval / requestReadApproval）已迁 compose/tools-factory.ts（B11
     // createReadApprovalResolver，安全路径）：判定层直取 security 纯函数，宿主闭包能力（路径解析 / 已批准读根 / 审批登记 / 审计）
-    // 走端口；行为测试见 test/ai/security/ai-read-approval.test.mjs。主文件的存量调用点（resolveScanRoot / ocr / 转写等）
+    // 走端口；行为测试见 test/ai/security/ai-read-approval.test.ts。主文件的存量调用点（resolveScanRoot / ocr / 转写等）
     // 经 toolsDomain 解构引用同名符号。
 
     // 扫描类工具（search_text / glob）的起点解析（resolveScanRoot）已迁 compose/tools-functions-factory.ts（B16），
@@ -3991,7 +3991,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const MCP_CONFIG_ACTIONS = ['get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server'];
 
     // 联网目标闸门 gateWebTarget 已迁 compose/tools-functions-factory.ts（B16）：联网开关（externalModeOf）→ 项目域名规则
-    // （deny 拒 / ask 弹审批）；行为测试 test/ai/tools/ai-tools-guards.test.mjs（B16 新增）。
+    // （deny 拒 / ask 弹审批）；行为测试 test/ai/tools/ai-tools-guards.test.ts（B16 新增）。
 
     // 计划模式纵深防御：名单 + mcp__ / plugin__ 前缀规则统一在 ai/tools/ai-plan-mode-guard.ts，这里只做「当前会话是否处于计划模式」
     // 的判断（避免名单与宿主判断两处漂移）。认知索引工具的公共前置（§5.2 可选启用默认关）：开关 + 后端绑定；工作区按调用现取。
@@ -4312,7 +4312,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 会撞 TDZ；函数依赖都是声明（提升），不受位置影响。
     // 回合执行器的 UI 出口（R2）：模块只报「发生了什么」（RoundUiEvent），这张表决定「谁去改」。表本身也是价值——19 个通知点从散在模块里
     // 各调一次，变成一处可枚举的清单；以后想知道「回合结束会动哪些 UI」，看这里就够。新增事件必须两边同时登记，守卫在
-    // test/ai/turn/round-ui-events.test.mjs（表与联合类型对账，漏一条就红）。表里的函数都是箭头惰性引用：renderMessageQueue /
+    // test/ai/turn/round-ui-events.test.ts（表与联合类型对账，漏一条就红）。表里的函数都是箭头惰性引用：renderMessageQueue /
     // updateComposerTakeover 等是 const，定义在本行之后，构造期只存引用不会撞 TDZ。
     const roundUiDispatch = {
         'messages-dirty': () => renderMessages(true),
@@ -4926,7 +4926,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     }
 
     // 桌面控制进入前的输入闸 desktopInputGuard 已迁 compose/tools-functions-factory.ts（B16 createDesktopInputGuard；安全路径）：旧配置
-    // 缺 --no-control 一律不许进入控制模式；行为测试 test/ai/tools/ai-tools-guards.test.mjs（B16 新增）。
+    // 缺 --no-control 一律不许进入控制模式；行为测试 test/ai/tools/ai-tools-guards.test.ts（B16 新增）。
 
     function releaseDesktopControl(session: any) {
         return permissionActions.releaseDesktopControl(session);

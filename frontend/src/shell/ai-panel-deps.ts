@@ -179,7 +179,8 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         openTargets: host.openTargets,
         fonts: {latin: host.uiFonts, cjk: host.cjkFonts, mono: host.editorFonts},
         saveSettings: host.applySettings,
-        activity: host.activityLog,
+        // 活引用：activityLog 在本文件之后才构造，构造期取值会拍成 undefined 快照
+        get activity() { return host.activityLog; },
         // 插件注册的命令分类器（plugins.js 域状态，端侧分类器聚合时读取）
         getPluginCommandClassifiers: host.getPluginCommandClassifiers,
         // 行式下拉增强器：设置页弹窗（生图条目编辑器）里的 select 也要同样的浮层

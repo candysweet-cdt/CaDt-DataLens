@@ -520,6 +520,12 @@ const auxWindowModes = createAuxWindowModes({
     get appEvents() { return appEvents; },
     get applySettings() { return applySettings; },
     get baseNameOf() { return baseNameOf; },
+    // 便签辅助窗自带的宿主能力（都在本文件后半段定义/解构，getter 延迟求值避开 TDZ）
+    get renderMarkdownHtml() { return renderMarkdownHtml; },
+    get copyText() { return copyText; },
+    get openConfirmDialog() { return openConfirmDialog; },
+    get prepareImagePayload() { return prepareImagePayload; },
+    get docs() { return docSvc.docs; },
 });
 
 async function refreshLogPath() {
@@ -661,7 +667,7 @@ let openGroupMemberTabHook: any = null;
 // 设置项 schema 白名单（MB12）：core/setting-rules.ts
 
 // APP_ACTIONS 动作清单已迁 shell/app-action-context.js 导出（tool-action-registry P2）：
-// 加动作不再必碰 main.js 的清单区，三方对账守卫 ai-app-actions.test.mjs 改读新位置。
+// 加动作不再必碰 main.js 的清单区，三方对账守卫 ai-app-actions.test.ts 改读新位置。
 // main.js 经顶部 import 引用（错误提示 hostAppActions 处零改动）。
 
 const APP_SCREENSHOT_AREAS = {
@@ -2685,6 +2691,7 @@ const {
     openNewWindow, openHarnessWindow,
 } = appActions;
 const sessionRestore = createSessionRestore({
+    get backend() { return backend; },   // IsWorkspaceOpen / WindowActivate（同一工作区禁止双开 + 切会话后置前）
     get setFocusedGroupId() { return setFocusedGroupId; },
     get setSplitRoot() { return setSplitRoot; },
     get activateDoc() { return activateDoc; },
@@ -3160,7 +3167,8 @@ if (rt) {
     });
 // 关窗/退出确认（MB10）：shell/window-close.ts，安装三个窗口事件订阅。
 installWindowCloseHandlers({
-  appEvents, backend, flushCsvCellEditor, memoFlushHook, openCloseConfirmDialog, openConfirmDialog, applySettings,
+  appEvents, backend, flushCsvCellEditor, openCloseConfirmDialog, openConfirmDialog, applySettings,
+  get memoFlushHook() { return memoFlushHook; },   // 活引用：赋值在 3694 行（装配之后），裸传会拍到 null
   get settings() { return settings; },
 });
     // 外部优雅退出（--quit 经单实例转发，重建脚本在替换 exe 前调用）：每个窗口结算
@@ -3689,7 +3697,6 @@ const appActionRegistry = createAIToolRegistry([
 memoFocusHook = () => { if (memoOnWindowFocus) memoOnWindowFocus(); };
 memoJumpHook = (locator: any) => { if (memoApi && memoApi.jumpToLocator) memoApi.jumpToLocator(locator); };
 memoWorkspaceEventHook = (payload: any) => { if (memoOnWorkspaceEvent) memoOnWorkspaceEvent(payload); };
-memoResourceEventHook = (payload: any) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
 memoResourceEventHook = (payload: any) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
 memoFlushHook = () => { if (memoApi && memoApi.flushAll) memoApi.flushAll().catch(() => {}); };
 

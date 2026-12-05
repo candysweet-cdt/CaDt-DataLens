@@ -12,7 +12,7 @@
 //      `const`，引用稳定；内容变化时读到的就是最新值。唯一例外是 `scrollLastTop`（`let`）——它走 getter/setter，不在工厂里存副本。
 //   ② 所有依赖仍是**惰性箭头**：原实现里很多依赖指向「本模块之后才构造」的别名（`renderMessage` / `composerMod` 一族），
 //      提前求值会撞 TDZ。
-//   ③ 工厂内部不 import 其他 compose 工厂（`compose-boundary.test.mjs` ①）；需要别的域能力时由主文件经第二实参 `cross` 传入。
+//   ③ 工厂内部不 import 其他 compose 工厂（`compose-boundary.test.ts` ①）；需要别的域能力时由主文件经第二实参 `cross` 传入。
 import {createAITodos} from '../chat/ai-todos.ts';
 import {createAIChangesUI} from '../chat/ai-changes-ui.ts';
 import {createAIReminders} from '../chat/ai-reminders.ts';

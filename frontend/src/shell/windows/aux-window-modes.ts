@@ -16,6 +16,14 @@ type AuxWindowModesDeps = {
     backend: any;
     baseNameOf: (path: string) => string;
     rt: Record<string, any>;
+    // 便签视图在本窗口内要用的宿主能力（主窗口走 bridge-ui 注入，辅助窗必须自带）：
+    // 渲染 Markdown 条目 / 复制定位点 / 删除确认 / 粘贴图片编码 / 文档表。
+    // 缺任何一个都会在交互时抛 TypeError（2026-12 审查 P1：原先只传 8 键，这里读 19 键）。
+    renderMarkdownHtml: any;
+    copyText: any;
+    openConfirmDialog: (...args: any[]) => void;
+    prepareImagePayload: (source: any, opts: any) => Promise<any>;
+    docs: any[];
 };
 export function createAuxWindowModes(deps: AuxWindowModesDeps) {
     // 辅助窗的轻提示：没有状态栏，走底部浮动条（自管超时，不进弹层栈）。
@@ -107,6 +115,11 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
             get ctxMenu() { return menu; },
             get workspaceFolder() { return wsRoot; },
             get rt() { return deps.rt; },
+            get docs() { return deps.docs; },
+            get renderMarkdownHtml() { return deps.renderMarkdownHtml; },
+            get copyText() { return deps.copyText; },
+            get openConfirmDialog() { return deps.openConfirmDialog; },
+            get prepareImagePayload() { return deps.prepareImagePayload; },
             normalizeTermText,
             initialScope: () => scope,
         });

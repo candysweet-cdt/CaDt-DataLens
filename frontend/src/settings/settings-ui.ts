@@ -190,7 +190,8 @@ export type SettingsPanesApi = {
 export type SettingsHostExtra = {
     readingMode?: any;
     newFileMenuPane?: any;
-    allFormatDefs: any[];
+    /** 格式定义表（main.ts 传的是 allFormatDefs 函数本体，不是调用结果）。 */
+    allFormatDefs(): any[];
     appPages: any[];
     langDefs: any[];
     applyWritingMode(): void;
@@ -750,6 +751,19 @@ const selMod = createSettingsSelect({iconSvg: (icon: string, size?: number) => d
 const searchDeps = Object.create(deps);
 searchDeps.selectSettingsPane = selectSettingsPane;
 searchDeps.elsSettings = elsSettings;
+// 三项目录数据在宿主 deps 的 host 分组下（main.ts 的 host.*），工厂按平铺读，
+// 必须显式搬平——Object.create 只继承原型，不会把 deps.host.xxx 变成本层的 deps.xxx
+// （settings-service-deps-regression 教训：漏搬就是搜索框一输入即 TypeError）。
+// 用 defineProperty 建自有属性：委托赋值撞上原型链 getter-only 会在启动链 TypeError，
+// 这是本仓既有护栏（test/core/delegate-assign.test.ts）要求的姿势。
+Object.defineProperty(searchDeps, 'allFormatDefs', {value: () => deps.host.allFormatDefs()});
+Object.defineProperty(searchDeps, 'LANG_DEFS', {get: () => deps.host.langDefs});
+Object.defineProperty(searchDeps, 'APP_PAGES', {get: () => deps.host.appPages});
+// 应用页面命中项的跳转同理在 host 下：漏搬时 typeof 守卫会把「点了没反应」变成静默降级。
+Object.defineProperty(searchDeps, 'openAppPageTab', {get: () => deps.host.openAppPageTab});
+// visibleWhen 过滤读的是设置值本体，不是 SettingsService 本身（漏 .value 条件恒假，
+// 「认知索引」这类条件页在搜索里永远搜不到）。getter 保证设置对象整体替换后仍然新鲜。
+Object.defineProperty(searchDeps, 'settings', {get: () => deps.settings.value});
 // 应用页面命中后收掉设置弹层，避免标签页被模态挡住（同 settings-pane-app-pages 的行为）
 searchDeps.closeSettings = () => dlgMod.closeDialogs();
 const searchMod = createSettingsSearch(searchDeps);

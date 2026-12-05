@@ -14,8 +14,8 @@
 //      appdata 敏感路径点名不算授权等），一行没改；
 //   ② 宿主状态（externalToolsConfig / desktopAvail / activity 等 let）只经 getter 读写，
 //      不在本文件存副本（compose-boundary ③）；
-//   ③ 安全路径的搬迁有行为测试兜底：读授权链 test/ai/security/ai-read-approval.test.mjs
-//      （B11 起），桌面输入闸与联网闸 test/ai/tools/ai-tools-guards.test.mjs（本批新增）。
+//   ③ 安全路径的搬迁有行为测试兜底：读授权链 test/ai/security/ai-read-approval.test.ts
+//      （B11 起），桌面输入闸与联网闸 test/ai/tools/ai-tools-guards.test.ts（本批新增）。
 import {
     appDataAccessVerdict,
     isArtifactPath,
@@ -37,7 +37,7 @@ import {aiTextOf} from '../core/ai-constants.ts';
 //
 // 判定层（appDataAccessVerdict / decidePermission / userNamedPath / readRootCoversAny）
 // 是安全模块的单一来源，直接 import；宿主闭包能力（路径解析 / 已批准读根 / 审批登记 /
-// 审计）走端口。行为测试：frontend/test/ai/security/ai-read-approval.test.mjs。
+// 审计）走端口。行为测试：frontend/test/ai/security/ai-read-approval.test.ts。
 export type ReadApprovalPorts = {
     currentScopeOf: (session: any) => any;
     sessionById: (id: any) => any;
@@ -304,7 +304,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
 // ── 桌面控制进入前的输入闸（B16 自 ai-panel.js 迁入；安全路径）────────────────────
 //
 // 独立小工厂：deps 只有 backend（+ DESKTOP_MCP_SERVER 常量），行为测试
-// test/ai/tools/ai-tools-guards.test.mjs 直接构造它，不必拉起整个域。
+// test/ai/tools/ai-tools-guards.test.ts 直接构造它，不必拉起整个域。
 // 消费口：plan-bundle 的 desktop.inputGuard（request_desktop_control 进入控制模式前硬闸）。
 export type DesktopInputGuardDeps = {
     backend: any;
