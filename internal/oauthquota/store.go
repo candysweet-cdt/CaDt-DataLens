@@ -99,11 +99,16 @@ func SaveCredential(providerID string, stored storedGrant) error {
 	return atomfile.WriteFileAtomicMode(path, []byte(text), 0o600)
 }
 
-// ClearCredential 删除本地凭据（登出）。
+// ClearCredential 删除本地凭据（登出）。代理偏好是「环境」设置而非凭据本身，
+// 登出后保留：写成只含 UseProxy 的记录（与 SetProxy 未登录时的落盘形态一致），
+// 否则企业内网用户每次重新登录都要再开一次开关。
 func ClearCredential(providerID string) error {
 	path := credentialsPath(providerID)
 	if path == "" {
 		return nil
+	}
+	if prev, err := LoadCredential(providerID); err == nil && prev.UseProxy {
+		return SaveCredential(providerID, storedGrant{UseProxy: true})
 	}
 	err := os.Remove(path)
 	if os.IsNotExist(err) {

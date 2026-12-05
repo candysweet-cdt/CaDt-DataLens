@@ -7,8 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
+	"net/http"
 	"strings"
 	"testing"
+
+	"datalens/internal/appdata"
 )
 
 func TestProviderTable(t *testing.T) {
@@ -163,5 +166,77 @@ func TestFetchURLGuardPrefixBypass(t *testing.T) {
 		if !sameOrigin(target, "https://platform.sensenova.cn") {
 			t.Fatalf("%s 应通过同源校验", target)
 		}
+	}
+}
+
+// 代理偏好（UseProxy）必须跨「登录回写 / 登出」存活：它是环境设置，不是凭据。
+// 走 AppData 临时目录，绝不碰真实应用数据。
+func TestProxyPreferenceSurvivesGrantRewriteAndLogout(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const id = "test-proxy-pref"
+
+	// 1. 未登录也能先开代理偏好（SetProxy 允许写入无 token 的记录）
+	if err := SetProxy(id, true); err != nil {
+		t.Fatalf("SetProxy: %v", err)
+	}
+	// 2. 登录成功回写新 token 时必须保留偏好（原先漏传字段会把它覆盖回 false）
+	if err := saveGrantKeepingProxy(id, storedGrant{
+		Username:     "tester",
+		AccessToken:  "at",
+		RefreshToken: "rt",
+		ExpiresAt:    1,
+	}); err != nil {
+		t.Fatalf("saveGrantKeepingProxy: %v", err)
+	}
+	stored, err := LoadCredential(id)
+	if err != nil {
+		t.Fatalf("LoadCredential: %v", err)
+	}
+	if !stored.UseProxy {
+		t.Fatal("登录回写把代理偏好覆盖掉了")
+	}
+	if stored.RefreshToken != "rt" {
+		t.Fatalf("token 没写进去：%+v", stored)
+	}
+	// 3. 登出只清 token，偏好保留
+	if err := Logout(id); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	after, err := LoadCredential(id)
+	if err != nil {
+		t.Fatalf("登出后读取：%v", err)
+	}
+	if !after.UseProxy {
+		t.Fatal("登出把代理偏好一起删了")
+	}
+	if after.RefreshToken != "" || after.AccessToken != "" {
+		t.Fatalf("登出应清空 token：%+v", after)
+	}
+}
+
+// 登录导航的 client 必须按 useProxy 选 transport：企业内网只开代理时，
+// 若导航硬走直连，第一步（authorize）就失败，开关等于没有。
+func TestLoginClientFollowsProxySwitch(t *testing.T) {
+	p, ok := ProviderByID("sensenova")
+	if !ok {
+		t.Fatal("sensenova provider 缺失")
+	}
+	plain, err := newClient(p, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Transport != http.RoundTripper(noProxyTransport) {
+		t.Fatal("useProxy=false 时应直连")
+	}
+	proxied, err := newClient(p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proxied.Transport != http.RoundTripper(systemProxyTransport) {
+		t.Fatal("useProxy=true 时应走系统代理")
 	}
 }

@@ -30,15 +30,21 @@ type tokenReply struct {
 
 // client 带共享 cookie jar：authorize → IAM login → callback 的世界跳需要同一份
 // CSRF cookie；用 jar 自动带 cookie，手工处理重定向（跨主机 + 部分跳转写在 body 里）。
-func newClient(p Provider) (*http.Client, error) {
+// useProxy 必须与后续 exchangeToken / fetchJWKS 取同一口径：企业内网只开了代理却让
+// 登录导航直连时，第一步（authorize）就连不上，后面的开关等于没有。
+func newClient(p Provider, useProxy bool) (*http.Client, error) {
 	jar, err := newCookieJar()
 	if err != nil {
 		return nil, err
 	}
+	transport := noProxyTransport
+	if useProxy {
+		transport = systemProxyTransport
+	}
 	return &http.Client{
 		Jar:        jar,
 		Timeout:    requestTimeout,
-		Transport:  noProxyTransport,
+		Transport:  transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse // 手工跟，跨主机且要扫 body
 		},
@@ -167,7 +173,7 @@ func Login(p Provider, username, password string) (grant, error) {
 	if err != nil {
 		return grant{}, err
 	}
-	client, err := newClient(p)
+	client, err := newClient(p, useProxy)
 	if err != nil {
 		return grant{}, err
 	}

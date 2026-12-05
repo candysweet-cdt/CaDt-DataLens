@@ -128,16 +128,27 @@ func LoginAndSave(providerID, username, password string) (LoginResult, error) {
 	if err != nil {
 		return LoginResult{Error: err.Error()}, nil
 	}
+	// 代理偏好属于用户设置，不属于这次登录：不复用会把「已开启系统代理」覆盖回 false，
+	// 前端按 status.useProxy 回填的开关自己跳回关闭，之后的 fetch / refresh 全走直连。
 	stored := storedGrant{
 		Username:     strings.TrimSpace(username),
 		AccessToken:  granted.AccessToken,
 		RefreshToken: granted.RefreshToken,
 		ExpiresAt:    granted.ExpiresAt.Unix(),
 	}
-	if err := SaveCredential(p.ID, stored); err != nil {
+	if err := saveGrantKeepingProxy(p.ID, stored); err != nil {
 		return LoginResult{Error: "凭据保存失败：" + err.Error()}, nil
 	}
 	return LoginResult{OK: true, Username: stored.Username, ExpiresAt: stored.ExpiresAt}, nil
+}
+
+// saveGrantKeepingProxy 写入新 token 时保留用户既有的代理偏好。
+// 代理开关属于「环境设置」，登录/续期写凭据时不能顺手把它清掉。
+func saveGrantKeepingProxy(providerID string, next storedGrant) error {
+	if prev, err := LoadCredential(providerID); err == nil {
+		next.UseProxy = prev.UseProxy
+	}
+	return SaveCredential(providerID, next)
 }
 
 // Status 读登录状态（不回 token）。
