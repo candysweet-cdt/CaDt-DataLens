@@ -1,6 +1,6 @@
 // ai-user-questions.ts：普通会话的提问适配器（工具 ←→ 窗口提问服务）。
 //
-// B21（docs/unfinished-plans/ai-panel-after-b20.md）：提问的**状态**搬进了
+// B21（docs/finished-plans/ai-panel-after-b20.md）：提问的**状态**搬进了
 // state/ai-user-questions-service.ts（在途请求 / resolve / 计时器 / 草稿 / 终态），本文件只留
 // **AI 域的语义**——解析工具入参、归一化本次超时设置、把结算结果写回工具消息、持久化与通知、
 // 按结算要求停本轮。两者之间只有 `open(request, effects)` 一条边，服务不认识 session / stream / DOM。

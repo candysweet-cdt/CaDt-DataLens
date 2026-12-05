@@ -9,7 +9,7 @@
 // `take()`，宿主不再直接 delete；「哪些会话在等用户」这条判断（LRU 淘汰要保护它们）由 `forEachSessionOf` 给出。
 //
 // B21：**提问表已搬进 state/ai-user-questions-service.ts**。提问不只是「一张表」，它还有计时器、暂停剩余、超时决策与草稿，
-// 继续留在这里会让本模块涨到要 20 个 deps；按 docs/unfinished-plans/ai-panel-after-b20.md 的归属表，它是窗口服务而不是
+// 继续留在这里会让本模块涨到要 20 个 deps；按 docs/finished-plans/ai-panel-after-b20.md 的归属表，它是窗口服务而不是
 // 登记面。本文件从此只剩环境变量填写（明文值只经 resolver 交给执行器，从不落盘、不进消息）。
 //
 // 三条与审批表一致的约定：① **先登记、再刷接管区**——接管区的查找逻辑依赖表里已有条目（调用点的顺序由宿主保证，本模块

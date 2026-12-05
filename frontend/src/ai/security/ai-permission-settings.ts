@@ -13,6 +13,9 @@ import {
     writeRuleSubject,
 } from './ai-permissions.ts';
 import {describeSandboxGrant, sandboxHasResidue} from './ai-sandbox-grant.ts';
+// 读根列表的比较口径（斜杠归一 + 去尾分隔 + 大小写不敏感）与判定侧同一实现，
+// 否则清单里删掉的那条与实际放行的那条可能不是同一个字符串。
+import {normalizeReadRoot} from './ai-read-roots.ts';
 import {createSwitch} from '../../core/form-controls.ts';
 import {parseJson} from '../../core/json-safe.ts';
 // 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权
@@ -24,6 +27,42 @@ import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 type RuleKind = 'command' | 'write' | 'delete' | 'web' | 'read';
 type RuleBehavior = 'allow' | 'ask' | 'deny';
 type RulesTable = ReturnType<typeof normalizePermissionRules>;
+
+// 「总是允许」的授权清单横跨三个作用域：全局写路径（config.approvedPaths）、全局读根
+// （config.approvedReadRoots，审批卡点「总是允许此目录」记住的，凭它放行工作区外读取）、
+// 会话级压缩授权（session.compactAllowAlways）。清单渲染、清除按钮和按钮可用态都读这一组
+// 函数——读根此前只写不撤：用户点过「总是」之后，设置页既看不到它、也没有删除路径，
+// 只能手改 ai-config.json。以后再加一类授权也走这里，别让某一处再漏。
+type ApprovedGrants = {
+    writePaths: any[];
+    readRoots: any[];
+    compactSessions: any[];
+};
+
+export function approvedGrantsOf(config: any, sessions: any[] | null | undefined): ApprovedGrants {
+    const cfg = config || {};
+    return {
+        writePaths: Array.isArray(cfg.approvedPaths) ? cfg.approvedPaths : [],
+        readRoots: Array.isArray(cfg.approvedReadRoots) ? cfg.approvedReadRoots : [],
+        compactSessions: (Array.isArray(sessions) ? sessions : []).filter((session: any) => session && session.compactAllowAlways === true),
+    };
+}
+
+export function hasApprovedGrants(config: any, sessions: any[] | null | undefined): boolean {
+    const grants = approvedGrantsOf(config, sessions);
+    return !!(grants.writePaths.length || grants.readRoots.length || grants.compactSessions.length);
+}
+
+// 三处一次清空并回报各清掉多少：调用方据此决定要不要 persistSessions、提示怎么写。
+export function clearApprovedGrants(config: any, sessions: any[] | null | undefined) {
+    const grants = approvedGrantsOf(config, sessions);
+    if (config) {
+        config.approvedPaths = [];
+        config.approvedReadRoots = [];
+    }
+    for (const session of grants.compactSessions) session.compactAllowAlways = false;
+    return {writePaths: grants.writePaths.length, readRoots: grants.readRoots.length, compact: grants.compactSessions.length};
+}
 
 // 沙箱授权残留的可读描述来自 ai-sandbox-grant.js（纯模块：本文件顶层挂了 window 监听，
 // 测试不能直接 import 这里的纯函数）。
@@ -87,39 +126,68 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         localClassifierTestTimer = setTimeout(runLocalClassifierTest, 250);
     }
 
+    // 授权清单：写路径与工作区外读根分两组画，各自带 × 撤销。只有一组非空时只出那一组
+    // （空组不占一行）；两组都空才给一条合并空态。删除比较口径：写路径走 aiPathKey，
+    // 读根走 normalizeReadRoot（与放行判定同一实现）。
     function renderApprovedSettings() {
         if (!opt.approved) return;
         opt.approved.innerHTML = '';
-        const paths = getConfig().approvedPaths || [];
-        if (!paths.length) {
-            const empty = document.createElement('span');
-            empty.className = 'ai-approved-empty';
-            empty.textContent = '（无，所有写操作每次询问）';
-            opt.approved.appendChild(empty);
-        } else {
-            for (const path of paths) {
+        const grants = approvedGrantsOf(getConfig(), getSessions());
+        const groups = [
+            {
+                title: '写路径',
+                rows: grants.writePaths,
+                removedLabel: '已移除授权：',
+                removeOne: (path: any) => {
+                    getConfig().approvedPaths = (getConfig().approvedPaths || [])
+                        .filter((item: any) => aiPathKey(item) !== aiPathKey(path));
+                },
+            },
+            {
+                title: '工作区外读根',
+                rows: grants.readRoots,
+                removedLabel: '已移除读根授权：',
+                removeOne: (path: any) => {
+                    getConfig().approvedReadRoots = (getConfig().approvedReadRoots || [])
+                        .filter((item: any) => normalizeReadRoot(item) !== normalizeReadRoot(path));
+                },
+            },
+        ];
+        if (!grants.writePaths.length && !grants.readRoots.length) {
+            appendApprovedNote('（无，所有写操作与工作区外读取每次询问）');
+        }
+        for (const group of groups) {
+            if (!group.rows.length) continue;
+            appendApprovedNote(group.title, 'ai-approved-group');
+            for (const path of group.rows) {
                 const row = document.createElement('div');
                 row.className = 'ai-approved-row';
                 const text = document.createElement('span');
                 text.className = 'ai-approved-path';
-                text.textContent = path;
+                text.textContent = String(path);
                 const remove = document.createElement('button');
                 remove.type = 'button';
                 remove.className = 'ai-approved-remove';
                 remove.textContent = '×';
                 remove.addEventListener('click', () => {
-                    getConfig().approvedPaths = getConfig().approvedPaths.filter((item: any) => aiPathKey(item) !== aiPathKey(path));
+                    group.removeOne(path);
                     saveAIConfig();
                     renderApprovedSettings();
-                    flash('已移除授权：' + path);
+                    flash(group.removedLabel + path);
                 });
                 row.append(text, remove);
                 opt.approved.appendChild(row);
             }
         }
-        // 会话级压缩授权也算「总是允许」：只有它、没有写路径时按钮仍要可用，否则用户无处撤销
-        const compactGrants = getSessions().filter((session: any) => session && session.compactAllowAlways === true).length;
-        if (opt.approvedClear) opt.approvedClear.disabled = !(getConfig().approvedPaths || []).length && !compactGrants;
+        // 可用态与清除按钮共用同一判据：只有会话级压缩授权时按钮仍要可用，否则用户无处撤销。
+        if (opt.approvedClear) opt.approvedClear.disabled = !hasApprovedGrants(getConfig(), getSessions());
+    }
+
+    function appendApprovedNote(text: string, className = 'ai-approved-empty') {
+        const el = document.createElement('span');
+        el.className = className;
+        el.textContent = text;
+        opt.approved.appendChild(el);
     }
 
     // 插件 AI 工具授权：三层开关（全局总闸 / 插件级 / 工具级）。
@@ -879,12 +947,15 @@ return {
         PROJECT_RULES_TTL,
         addCommandApprovalRule,
         addProjectRule,
+        approvedGrantsOf,
         auditRulePattern,
+        clearApprovedGrants,
         commandApprovalRules,
         commandRulesFor,
         currentProjectRules,
         enqueueProjectRulesMutation,
         ensureProjectRules,
+        hasApprovedGrants,
         isPathApproved,
         localClassifierTestTimer,
         matchCommandApproval,

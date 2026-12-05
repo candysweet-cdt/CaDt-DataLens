@@ -2,7 +2,7 @@
 //
 // （B21）重写：原版靠源码切片在 ai-panel.ts 闭包里找 toggleAskPause / setupAskTimer /
 // handleAskTimeout，这些函数已随状态一起搬进 state/ai-user-questions-service.ts
-// （docs/unfinished-plans/ai-panel-after-b20.md 的 B21 验收要求「用可运行的服务断言替代失效切片」）。
+// （docs/finished-plans/ai-panel-after-b20.md 的 B21 验收要求「用可运行的服务断言替代失效切片」）。
 // 现在能直接构造服务、喂假时钟，把「冻结剩余 / 重算 deadline / 超时合并草稿 / 只结算一次」
 // 这些易断的契约钉在真正的实现上；只剩纯渲染与 CSS 仍用源码断言。
 import test from 'node:test';
