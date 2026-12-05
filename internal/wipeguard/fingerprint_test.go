@@ -3,6 +3,7 @@ package wipeguard
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -31,7 +32,8 @@ func TestShouldWarn(t *testing.T) {
 		for _, name := range markers {
 			m[name] = true
 		}
-		return Fingerprint{RootEntries: rootEntries, FileCount: files, Markers: m}
+		// 表驱动用例模拟「真的取到了指纹」：Valid=false 是「没看见」，一律不判定
+		return Fingerprint{RootEntries: rootEntries, FileCount: files, Markers: m, Valid: true}
 	}
 	cases := []struct {
 		name           string
@@ -181,10 +183,13 @@ func TestTake(t *testing.T) {
 	}
 }
 
-// Take 空目录 / 不存在的根：零值不炸。
+// Take 空目录 / 不存在的根：零值不炸，但 Valid 必须区分「空工作区」与「没读到」。
 func TestTakeDegenerate(t *testing.T) {
 	empty := t.TempDir()
 	fp := Take(empty)
+	if !fp.Valid {
+		t.Fatalf("空目录读得到，Valid 应为 true：%+v", fp)
+	}
 	if fp.RootEntries != 0 || fp.FileCount != 0 {
 		t.Fatalf("空目录指纹异常：%+v", fp)
 	}
@@ -192,9 +197,18 @@ func TestTakeDegenerate(t *testing.T) {
 	if fp.RootEntries != 0 || fp.FileCount != -1 {
 		t.Fatalf("不存在根的指纹异常：%+v", fp)
 	}
+	if fp.Valid {
+		t.Fatalf("根不可读时 Valid 必须为 false（否则零值基线会让告警全静默）：%+v", fp)
+	}
+	// 两边都取不到：无从判定，不打扰
 	level, _ := ShouldWarn(fp, fp)
 	if level != "" {
-		t.Fatalf("不存在根不应告警")
+		t.Fatalf("两侧都取不到指纹时不应告警，得到 %q", level)
+	}
+	// 基线瞎、这次看得见：必须说出来（这正是原先静默失明的形态）
+	level, reason := ShouldWarn(fp, Take(empty))
+	if level != "warn" || !strings.Contains(reason, "基线未取到") {
+		t.Fatalf("基线未取到时应给 warn，得到 %q / %q", level, reason)
 	}
 }
 

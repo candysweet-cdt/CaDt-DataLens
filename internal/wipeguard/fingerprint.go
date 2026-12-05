@@ -22,6 +22,10 @@ type Fingerprint struct {
 	Markers     map[string]bool `json:"markers"`     // 关键标记的存在性（.git / go.mod / package.json）
 	FileCount   int             `json:"fileCount"`   // 全树文件数；-1 = 未测（超预算）
 	Sampled     bool            `json:"sampled"`     // 是否因预算降级
+	// Valid 表示「真的读到了根目录」。零值指纹（ReadDir 失败 / 无根）与「空工作区」
+	// 在外形上完全一样（RootEntries=0、Markers 空），拿它当基线对比会让所有告警分支恒假——
+	// 探测器静默失明。判定层据此区分「没发现破坏」与「根本没看见」。
+	Valid bool `json:"valid"`
 }
 
 // fingerprintMarkers 关键标记（相对路径，存在即真）。`.git` 消失是本次事故形态的核心信号。
@@ -52,8 +56,9 @@ func Take(root string) Fingerprint {
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return fp
+		return fp // Valid 保持 false：调用方据此知道「这次没看见」，而不是「看见了没问题」
 	}
+	fp.Valid = true
 	fp.RootEntries = len(entries)
 	for _, e := range entries {
 		if e.IsDir() {
@@ -112,6 +117,15 @@ func Compare(before, after Fingerprint) Verdict {
 // ShouldWarn 对比前后指纹，返回告警级别与原因。only 明显的「消失」才告警，避免噪音。
 // 级别：critical（停会话级）/ warn（黄条提示）/ ""（无事）。
 func ShouldWarn(before, after Fingerprint) (level, reason string) {
+	// 基线没取到（ReadDir 失败：根被占用 / 网络盘抖动 / AV 扫描 / DC-deny 残留）：
+	// 零值指纹与「空工作区」外形相同，继续比下去所有分支都不触发 = 探测器静默失明。
+	// 两边都取不到时无从判定（不说），只在一侧恢复时把「这一轮是瞎的」明说出来。
+	if !before.Valid {
+		if after.Valid {
+			return "warn", "破坏防护基线未取到（取指纹时根目录不可读），本轮未做消失判定——如确有批量改动请人工核对"
+		}
+		return "", ""
+	}
 	// 整仓清空：本次事故形态（根条目 98 → 1，只剩重建的 .cadt）。
 	if before.RootEntries >= warnMinRootEntries && after.RootEntries <= 1 {
 		return "critical", fmt.Sprintf("整仓顶层条目被清空（%d → %d）", before.RootEntries, after.RootEntries)

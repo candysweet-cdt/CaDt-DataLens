@@ -67,20 +67,12 @@ type cachedMode struct {
 	until time.Time
 }
 
-// New 构造服务。deps 可以后补（SetDeps）——根壳在应用数据目录就绪后注入。
-// Root 是必需项：nil 时备份根解析不出目录，快照会「成功」但落在空路径上。
+// New 构造服务。Root 是必需项：nil 时备份根解析不出目录，快照会「成功」但落在空路径上。
 func New(deps Deps) *Service {
 	if deps.Root == nil {
 		panic("wipeguard: Deps.Root 未注入（应用数据根目录）")
 	}
 	return &Service{deps: deps, settings: DefaultSettings(), modeCache: map[string]cachedMode{}}
-}
-
-// SetDeps 注入依赖（幂等）。
-func (s *Service) SetDeps(deps Deps) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deps = deps
 }
 
 // Configure 应用设置开关；备份根变化时重置保护状态（新根会在下次使用时重新套 ACL）。

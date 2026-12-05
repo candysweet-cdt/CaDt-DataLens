@@ -192,6 +192,44 @@ func TestRestoreRejectsTraversal(t *testing.T) {
 	}
 }
 
+// TestRestoreRejectsMalformedBlob 索引里的 blob 名被截断/写坏时拒绝恢复而不是 panic。
+// 起因：hit.Blob[:2] 只判了空串，长度不足就 slice out of range（索引是磁盘上的宽容输入）。
+func TestRestoreRejectsMalformedBlob(t *testing.T) {
+	for _, blob := range []string{"a", "sha", strings.Repeat("a", 63), strings.Repeat("Z", 64), strings.Repeat("a", 65)} {
+		s := newTestService(t)
+		ws := t.TempDir()
+		root, err := s.ensureRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := IndexRow{ID: "bad-blob", WS: WorkspaceKey(ws), Session: "x", Tool: "write_file",
+			Rel: "a.txt", Blob: blob, At: time.Now().UnixMilli()}
+		if err := appendIndexRow(root, row); err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Restore("bad-blob", ws)
+		if err == nil {
+			t.Fatalf("blob=%q 应被拒绝", blob)
+		}
+		if !strings.Contains(fmt.Sprint(err), "blob 名不合法") {
+			t.Fatalf("blob=%q 的报错应说明 blob 名不合法，得到 %v", blob, err)
+		}
+	}
+}
+
+// TestIsBlobName isBlobName 是恢复路径的切片前置校验，边界逐条钉住。
+func TestIsBlobName(t *testing.T) {
+	good := strings.Repeat("0", 63) + "f"
+	if !isBlobName(good) {
+		t.Fatalf("64 位十六进制应通过：%q", good)
+	}
+	for _, bad := range []string{"", "0", strings.Repeat("0", 63), strings.Repeat("0", 65), strings.Repeat("G", 64), strings.ToUpper(good)} {
+		if isBlobName(bad) {
+			t.Fatalf("%q 不该被当成合法 blob 名", bad)
+		}
+	}
+}
+
 // TestConcurrentAppend 多窗口并发追加 1000 行不丢不少（方案 §9）。
 func TestConcurrentAppend(t *testing.T) {
 	s := newTestService(t)

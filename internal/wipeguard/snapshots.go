@@ -378,8 +378,14 @@ func (s *Service) snapshotCas(ws string) (SnapshotResult, error) {
 	now := time.Now()
 	manifest := casManifest{At: now.UnixMilli(), Mode: "cas", Entries: []manifestEntry{}}
 	skippedFiles := 0
-	_ = filepath.WalkDir(ws, func(path string, d os.DirEntry, err error) error {
+	// 根不可读要当成**失败**（返回 err），不能静默写出一份空 manifest：
+	// 空 manifest 看起来「一切正常」，还原能力却是 0，而且事后连一条日志都没有。
+	walkErr := filepath.WalkDir(ws, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
+			if path == ws {
+				return err // 根都进不去：整份快照没有意义
+			}
+			skippedFiles++ // 子项竞态删除 / 不可读：跳过并计数（下面 warn）
 			return nil
 		}
 		if d.IsDir() {
@@ -416,6 +422,9 @@ func (s *Service) snapshotCas(ws string) (SnapshotResult, error) {
 			Rel: rel, Blob: sum, Size: info.Size(), Mtime: info.ModTime().UnixMilli()})
 		return nil
 	})
+	if walkErr != nil {
+		return SnapshotResult{}, fmt.Errorf("快照扫描工作区失败（根或子目录不可读）：%w", walkErr)
+	}
 	if skippedFiles > 0 {
 		s.logf("warn", "CAS 快照跳过 %d 个无法读取/超限的文件（不进本份 manifest）", skippedFiles)
 	}
@@ -555,6 +564,10 @@ func (s *Service) SnapshotRestore(ws, name string) (string, error) {
 			abs := filepath.Join(ws, filepath.FromSlash(e.Rel))
 			if !withinDir(ws, abs) {
 				return "", fmt.Errorf("manifest 目标路径越界（%s），拒绝恢复", e.Rel)
+			}
+			// manifest 同样可能是手改/写坏的落盘文件：blob 名形状先验，免得 e.Blob[:2] panic
+			if !isBlobName(e.Blob) {
+				return "", fmt.Errorf("manifest 的 blob 名不合法（%s：%q），拒绝恢复", e.Rel, e.Blob)
 			}
 			data, err := os.ReadFile(filepath.Join(root, "objects", e.Blob[:2], e.Blob))
 			if err != nil {

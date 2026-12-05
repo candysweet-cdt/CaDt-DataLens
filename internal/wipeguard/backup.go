@@ -82,6 +82,22 @@ func newEntryID() string {
 	return fmt.Sprintf("b-%d-%s", time.Now().UnixMilli(), hex.EncodeToString(b[:]))
 }
 
+// isBlobName 校验 blob 名形状：sha256 的 64 位小写十六进制。
+// 恢复路径要按 objects/<前 2 位>/<全名> 拼路径，长度不足会让切片 panic——
+// index.jsonl / manifest 都是磁盘上的宽容输入，必须先验再用。
+func isBlobName(name string) bool {
+	if len(name) != 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // Backup 写前快照入口：存原文本进 CAS、追加索引行。返回 error 时调用方应当继续写入。
 func (s *Service) Backup(call BackupCall) (BackupResult, error) {
 	if !s.current().Enabled {
@@ -303,6 +319,11 @@ func (s *Service) Restore(entryID, ws string) (string, error) {
 			return "", fmt.Errorf("该记录没有备份内容（文件超过 %d MB 被跳过）", backupMaxBytes>>20)
 		}
 		return "", fmt.Errorf("该记录是新建文件的占位记录，没有原内容可恢复")
+	}
+	// index.jsonl 是磁盘上的宽容输入（写坏/截断/手改都可能），切片前必须校验形状：
+	// Blob 是 64 位十六进制 sha256，长度不足时 hit.Blob[:2] 直接 panic。
+	if !isBlobName(hit.Blob) {
+		return "", fmt.Errorf("备份记录的 blob 名不合法（%q），拒绝恢复", hit.Blob)
 	}
 	blobPath := filepath.Join(root, "objects", hit.Blob[:2], hit.Blob)
 	data, err := os.ReadFile(blobPath)
