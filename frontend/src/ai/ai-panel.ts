@@ -271,7 +271,8 @@ import {
     aiEstimateToolsTokens,
 } from './core/ai-constants.ts';
 import {recordWrite} from './security/ai-write-guard.ts';
-import {createAIToolDefs, AI_TOOL_CATALOG} from './tools/ai-tool-defs.ts';
+import {createAIToolDefs, AI_TOOL_CATALOG, AI_TOOL_DEFS} from './tools/ai-tool-defs.ts';
+import {missingRequiredParams} from './tools/ai-tool-args.ts';
 import {createAISystemContext} from './core/ai-system-context.ts';
 import {createAICognition} from './settings/ai-cognition.ts';
 import {normalizeWorktreeState, worktreeRelPath, mainRootWriteVerdict} from './tools/ai-worktree.ts';
@@ -1620,7 +1621,12 @@ export function createAIPanel(options: AIPanelOptions) {
     const autoTitle = createAIAutoTitle({
         ui: aiUiPort,
         getConfig: () => config,
-        sendChat: backend.AISendChat,
+        // 后端 AISendChat 是 5 参绑定（…, tools, retryMax），Wails 调用按实参个数精确匹配：
+        // 直接透传后端函数会让标题流拿到 "AISendChat expects 5 arguments, got 3" 而全部失败（实测事故）。
+        // 标题流不需要工具也不重试，所以在这里补成 5 参；缺通道时传 null（模块按「没有后端」跳过）。
+        sendChat: backend.AISendChat
+            ? (id: any, cfg: any, messages: any) => backend.AISendChat(id, cfg, messages, [], 0)
+            : null,
         sessionById: (id: any) => sessionById(id),
         sessionModelRef: (session: any) => sessionModelRef(session),
         configForProfile: (account: any, entry: any) => configForProfile(account, entry),
@@ -4020,12 +4026,24 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         maxAttempts: () => config.toolFailureMax,
     });
 
+    // 必填参数白名单（先只开写入/派单三个工具，其余工具有意容忍缺参，观察一轮再扩面）。
+    const REQUIRED_PARAM_CHECK_TOOLS = new Set(['write_file', 'edit_file', 'spawn_agent']);
+
+    /** 缺必填参数就抛错，绝不带着 undefined 进执行体（否则按零值跑：edit_file 曾静默删行）。 */
+    function assertRequiredToolParams(name: any, args: any) {
+        if (!REQUIRED_PARAM_CHECK_TOOLS.has(String(name))) return;
+        const missing = missingRequiredParams((AI_TOOL_DEFS as any)[name], args);
+        if (!missing.length) return;
+        throw new Error('缺少必填参数：' + missing.join('、') + '（参数名区分大小写，按 camelCase 传，例如 newString）。工具未执行。');
+    }
+
     /**
      * 工具执行包装层（生命周期钩子）：PreToolUse 前阻塞、PostToolUse / PostToolUseFailure 后触发。
      * 原 executeTool 的所有 case 零侵入改名成 executeToolInner 由本层调用。
      * 钩子失败一律不阻断真实工具执行（控制器已兜错，这里再兜一层）。
      */
     async function executeTool(name: any, args: any, ctx: any) {
+        assertRequiredToolParams(name, args);
         const sessionId = ctx && ctx.session && ctx.session.id;
         // 熔断命中：不再执行工具，直接把强提示作为「成功结果」回给模型，引导换策略。
         // 不 throw——throw 会被调用方记成工具失败，模型更容易照着错误再试一次。

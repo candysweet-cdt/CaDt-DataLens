@@ -495,6 +495,10 @@ export type AISubagentsDeps = {
 export function createAISubagents(ctx: AISubagentsDeps) {
     const el = ctx.el;
     const panel = ctx.panel;
+    // 界面重绘端口：**必须在这里从工厂 ctx 解构**——startSubAgent(ctx, input) 的形参 ctx 是工具 ctx
+    // （只有 session/toolMessage/stream），会遮蔽工厂 ctx；曾因函数体内直接写 ctx.ui.refreshToolWrap
+    // 让 spawn_agent 一律崩「Cannot read properties of undefined (reading 'refreshToolWrap')」（2026-12-05 实机走查命中）。
+    const ui = ctx.ui;
     const backend = ctx.backend;
     const flash = ctx.flash;
     const notifyFailure = typeof ctx.notifyFailure === 'function' ? ctx.notifyFailure : () => {};
@@ -543,7 +547,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // onExit 是惰性箭头：deliverBgExitNotice 是本闭包里的函数声明（提升），但 HUD 尚未创建。
     const bgJobs = createAIBgJobs({
         backend: ctx.backend,
-        refreshToolWrap: (session: any, message: any) => ctx.ui.refreshToolWrap(session, message),
+        refreshToolWrap: (session: any, message: any) => ui.refreshToolWrap(session, message),
         notifyBackgroundActivity: () => hudMod.notifyBackgroundActivity(),
         onExit: (entry: any, info: any) => deliverBgExitNotice(entry, buildBgJobExitNotice(info)),
     });
@@ -904,7 +908,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sub.renderTimer = setTimeout(() => {
             sub.renderTimer = 0;
             const session = sessionById(sub.parentSessionId);
-            if (session && sub.parentToolMessage) ctx.ui.refreshToolWrap(session, sub.parentToolMessage);
+            if (session && sub.parentToolMessage) ui.refreshToolWrap(session, sub.parentToolMessage);
             // 子代理详情视图开着时同步实时刷新（docs/finished-plans/ai-head-agents-terminal.md）
             for (const view of agentViews) {
                 if (view.subId ? view.subId === sub.id : view.toolCallId === sub.key) scheduleAgentViewRender(view);
@@ -1303,26 +1307,36 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             systemPrompt: subSystemPromptFor(depth, mode, sub.capabilities, !!sub.worktree),
             usage: null,
         };
-        subAgents.set(sub.id, sub);
-        auditAgent(sub, 'spawn');
-        agentRegistry.set(sub.key, {
-            subId: sub.id, key: sub.key, toolCallId: sub.toolCallId, depth,
-            parentSessionId: sub.parentSessionId, rootSessionId,
-            name: sub.name, task: sub.task, state: 'running', startedAt: sub.startedAt,
-            mode, rounds: 0, ms: 0, tokens: 0, summary: '',
-            sandboxMode: sub.sandboxMode,
-            preset: sub.capabilities.preset,
-        });
-        notifyBackgroundActivity();
-        persistSessions();
-        ctx.ui.refreshToolWrap(parentSession, toolMessage);
-        // 先挂 resolve 再启动子代理轮：runSubRound 的同步失败路径（请求抛错/轮次上限/
-        // 消息越限/索引丢失）会立刻 finalizeSubAgent，若此时 resolve 尚未挂上，主代理的
-        // await 会永远悬挂（实测：子代理失败后主代理卡死无反馈）。
-        const outcomePromise = new Promise<{ok: boolean; text: string; state?: string}>((resolve) => { sub.resolve = resolve; });
-        sub.settled = outcomePromise;
-        runSubRound(sub);
-        return {sub, outcome: outcomePromise};
+        // 注册之后到起轮之间的任何异常都必须回收已登记的子代理：否则调用方看到派单失败，
+        // 子代理却在后台继续跑（2026-12-05 实机走查：ctx.ui 遮蔽导致这里抛错，僵尸子代理要 agent_stop 才收）。
+        try {
+            subAgents.set(sub.id, sub);
+            auditAgent(sub, 'spawn');
+            agentRegistry.set(sub.key, {
+                subId: sub.id, key: sub.key, toolCallId: sub.toolCallId, depth,
+                parentSessionId: sub.parentSessionId, rootSessionId,
+                name: sub.name, task: sub.task, state: 'running', startedAt: sub.startedAt,
+                mode, rounds: 0, ms: 0, tokens: 0, summary: '',
+                sandboxMode: sub.sandboxMode,
+                preset: sub.capabilities.preset,
+            });
+            notifyBackgroundActivity();
+            persistSessions();
+            ui.refreshToolWrap(parentSession, toolMessage);
+            // 先挂 resolve 再启动子代理轮：runSubRound 的同步失败路径（请求抛错/轮次上限/
+            // 消息越限/索引丢失）会立刻 finalizeSubAgent，若此时 resolve 尚未挂上，主代理的
+            // await 会永远悬挂（实测：子代理失败后主代理卡死无反馈）。
+            const outcomePromise = new Promise<{ok: boolean; text: string; state?: string}>((resolve) => { sub.resolve = resolve; });
+            sub.settled = outcomePromise;
+            runSubRound(sub);
+            return {sub, outcome: outcomePromise};
+        } catch (e) {
+            // 尽量回滚到「没派过」：表里摘除 + 落盘一次，异常原样上抛给调用方。
+            try { subAgents.delete(sub.id); } catch { /* 回滚失败不影响原始异常 */ }
+            try { agentRegistry.delete(sub.key); } catch { /* 同上 */ }
+            try { persistSessions(); } catch { /* 落盘失败不掩盖原始异常 */ }
+            throw e;
+        }
     }
 
     // 阻塞模式：派单即等待终态（调用方拿到结论文本作为工具结果）。
@@ -1969,7 +1983,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 接管守卫：toolMessage 只属于派出它的那个会话。孤儿改挂根会话后 session 是根会话、
         // toolMessage 却在已死父代理的转录里，indexOf 落空会退化成整屏重渲染——先验证归属。
         if (session && sub.parentToolMessage && session.messages.includes(sub.parentToolMessage)) {
-            ctx.ui.refreshToolWrap(session, sub.parentToolMessage);
+            ui.refreshToolWrap(session, sub.parentToolMessage);
         }
         // 孤儿接管：先于本代理自己的结算投递无所谓（两者独立），但要在 subAgents.delete
         // 之后跑——找下级按 parentSessionId === sub.id，子代理条目还在表里。
@@ -2202,7 +2216,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
         notifyBackgroundActivity();
         persistSessions();
-        if (toolMessage && parent) ctx.ui.refreshToolWrap(parent, toolMessage);
+        if (toolMessage && parent) ui.refreshToolWrap(parent, toolMessage);
         // 投递消息必须先消费成 user 消息、再 push 空的 assistant 续写目标。
         // 顺序反了（assistant 在前）时，runSubRound 用 buildApiMessages(sub.session,
         // indexOf(assistant)) 组装请求，只会取到 assistant 之前的消息，这条投递被整体排除，

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {firstJsonObject, inspectToolArguments, safeToolArguments, detectFenceToolMisuse, fenceToolMisuseMessage} from '../../../src/ai/tools/ai-tool-args.ts';
+import {detectFenceToolMisuse, fenceToolMisuseMessage, firstJsonObject, inspectToolArguments, missingRequiredParams, safeToolArguments} from '../../../src/ai/tools/ai-tool-args.ts';
 
 const isObject = (text) => {
     const value = JSON.parse(text);
@@ -96,4 +96,16 @@ test('fenceToolMisuseMessage 给出可纠正的正文围栏指引', () => {
     assert.ok(msg.includes('正文'));
     assert.ok(msg.includes('围栏'));
     assert.ok(msg.includes('不是可调用工具'));
+});
+
+// 执行侧必填参数校验（2026-12-05 实机走查：edit_file 参数名写成 new_string 时按空串删行）。
+test('missingRequiredParams：只把 undefined / null 算缺失，显式空串合法', () => {
+    const def = {parameters: {required: ['path', 'oldString', 'newString']}};
+    assert.deepEqual(missingRequiredParams(def, {path: 'a', oldString: 'x', newString: ''}), []);
+    assert.deepEqual(missingRequiredParams(def, {path: 'a', oldString: 'x', new_string: 'y'}), ['newString']);
+    assert.deepEqual(missingRequiredParams(def, {path: 'a', oldString: null, newString: 0}), ['oldString']);
+    assert.deepEqual(missingRequiredParams(def, null), ['path', 'oldString', 'newString']);
+    // 没有 required 的定义（或空数组）不校验
+    assert.deepEqual(missingRequiredParams({parameters: {}}, {a: 1}), []);
+    assert.deepEqual(missingRequiredParams(undefined, {a: 1}), []);
 });

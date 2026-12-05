@@ -455,3 +455,18 @@ test('后台作业表交给同域兄弟模块：本文件不再持表，也不�
     assert.match(src, /registerBgJob: bgJobs\.register,/);
     assert.match(src, /bgJobSessionIds: bgJobs\.sessionIds,/);
 });
+
+// 源码静态守卫：startSubAgent(ctx, input) 的形参 ctx 是**工具 ctx**（只有 session/toolMessage/stream），
+// 会遮蔽工厂 deps 的 ctx。函数体内写 ctx.ui.xxx 就是「undefined 上读属性」，运行期直接崩——
+// 2026-12-05 实机走查命中：spawn_agent 一律抛
+// 「Cannot read properties of undefined (reading 'refreshToolWrap')」，纯函数测试与 tsc 全绿。
+// 守法：ui 必须先 const ui = ctx.ui 落到工厂作用域，函数体只调 ui.xxx。
+test('startSubAgent：工厂 ctx.ui 必须先解构，函数体内不得写 ctx.ui.', () => {
+    const srcPath = fileURLToPath(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url));
+    const src = readFileSync(srcPath, 'utf8');
+    assert.match(src, /const ui = ctx\.ui;/, '缺少 const ui = ctx.ui（工厂作用域解构）');
+    // 注释里会提到这个陷阱本身（"ctx.ui.xxx"），比对前先剥掉行注释，否则守卫会被注释误伤。
+    const codeOnly = src.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
+    assert.doesNotMatch(codeOnly, /ctx\.ui\./,
+        '发现 ctx.ui.xxx：startSubAgent(ctx, input) 的形参 ctx 会遮蔽工厂 ctx，运行期会崩，应改用 ui.xxx');
+});

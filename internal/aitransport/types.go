@@ -251,5 +251,7 @@ type aiChunkBatcher struct {
 	think   strings.Builder
 	content strings.Builder
 	timer   *time.Timer
-	emit    Emitter
+	// generation 用于识别已被同步 flush 作废的定时器回调。
+	generation uint64
+	emit       Emitter
 }

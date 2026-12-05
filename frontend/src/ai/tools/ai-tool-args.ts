@@ -92,6 +92,20 @@ export function inspectToolArguments(raw: string | null | undefined): { text: st
     return {text: '{}', valid: false, repaired: false};
 }
 
+/**
+ * 必填参数缺失清单（执行侧校验用，2026-12-05 实机走查教训）。
+ *
+ * schema 的 `required` 以前只发给模型、执行侧零校验：参数名写错（`newString` → `new_string`）
+ * 时执行体读到 undefined，按零值继续跑——`edit_file` 曾因此把匹配文本当成「替换成空」删掉。
+ * 只把 undefined / null 算缺失：显式 `''` 是合法值（`newString: ''` 表示删除匹配文本）。
+ */
+export function missingRequiredParams(def: any, args: any): string[] {
+    const required = def && def.parameters && def.parameters.required;
+    if (!Array.isArray(required) || !required.length) return [];
+    const given = args && typeof args === 'object' ? args : {};
+    return required.filter((key: any) => given[key] === undefined || given[key] === null).map((k: any) => String(k));
+}
+
 export function safeToolArguments(raw: string | null | undefined): string {
     return inspectToolArguments(raw).text;
 }

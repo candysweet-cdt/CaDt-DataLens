@@ -1,12 +1,16 @@
 package aichat
 
-// AI 流注册表：按 sessionId 记录取消句柄与空闲看门狗（Wails 绑定 AISendChat /
-// AIStop / AITouchStream 的宿主状态）。协议构造与 SSE 解码在 internal/aitransport。
+// AI 流的宿主状态与故障边界：按 sessionId 记录取消句柄和空闲看门狗，捕获请求及投递异常。
+// 协议构造与 SSE 解码在 internal/aitransport。
 
 import (
 	"context"
+	"errors"
+	"runtime/debug"
 	"sync"
 	"time"
+
+	"datalens/internal/aitransport"
 )
 
 type aiStreamEntry struct {
@@ -30,4 +34,33 @@ func AttachWatchdog(id string, watchdog *time.Timer, idle time.Duration) {
 		entry.idle = idle
 	}
 	aiStreams.Unlock()
+}
+
+var errStreamPanic = errors.New("AI 请求内部异常，请查看运行日志")
+
+// recoverStream 隔离请求协程的异常，让失败回合走现有的 ai-error 收尾。
+func (c *Chat) recoverStream(id string) {
+	if failure := recover(); failure != nil {
+		c.logf("error", "AI 流 panic（会话=%q，阶段=请求协程）：%v\n%s", id, failure, debug.Stack())
+		c.emitPanickedStream(id)
+	}
+}
+
+func (c *Chat) emitPanickedStream(id string) {
+	c.emit(id, aitransport.EventError, aitransport.ErrorPayload{Id: id, Message: errStreamPanic.Error()})
+}
+
+// emit 在执行投递的协程里恢复。增量可能从 time.AfterFunc 发出，
+// 请求协程的 recover 无法捕获这条路径，也需要在错误通知再次失败时保留堆栈。
+func (c *Chat) emit(id, event string, payload any) (ok bool) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			c.logf("error", "AI 流 panic（会话=%q，事件=%s）：%v\n%s", id, event, failure, debug.Stack())
+			ok = false
+		}
+	}()
+	if c.deps.Emit != nil {
+		c.deps.Emit(event, payload)
+	}
+	return true
 }

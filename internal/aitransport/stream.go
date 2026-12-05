@@ -16,26 +16,35 @@ func (b *aiChunkBatcher) add(event, delta string) {
 		return
 	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if event == EventThink {
 		b.think.WriteString(delta)
 	} else {
 		b.content.WriteString(delta)
 	}
 	if b.timer == nil {
-		b.timer = time.AfterFunc(aiChunkBatchWindow, b.flush)
+		b.generation++
+		generation := b.generation
+		b.timer = time.AfterFunc(aiChunkBatchWindow, func() { b.flushTimer(generation) })
 	}
-	b.mu.Unlock()
 }
 
-// flush 取出窗口内缓冲并按 think→content 顺序发出（由 AfterFunc 或 flushNow 调用）。
-func (b *aiChunkBatcher) flush() {
+func (b *aiChunkBatcher) flushTimer(generation uint64) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.timer == nil || b.generation != generation {
+		return
+	}
+	b.timer = nil
+	b.flushLocked()
+}
+
+// flushLocked 在单个请求内串行投递，终态须等已取出的增量发送完毕。
+func (b *aiChunkBatcher) flushLocked() {
 	think := b.think.String()
 	content := b.content.String()
 	b.think.Reset()
 	b.content.Reset()
-	b.timer = nil
-	b.mu.Unlock()
 	if think != "" {
 		b.emit(EventThink, ChunkPayload{Id: b.id, Delta: think})
 	}
@@ -47,12 +56,19 @@ func (b *aiChunkBatcher) flush() {
 // flushNow 流结束前同步清空缓冲，done/error 随后发出，保证内容完整先于终态。
 func (b *aiChunkBatcher) flushNow() {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.timer != nil {
 		b.timer.Stop()
 		b.timer = nil
 	}
-	b.mu.Unlock()
-	b.flush()
+	b.flushLocked()
+}
+
+// send 立即投递非增量事件，与正在发送的增量共用同一把锁。
+func (b *aiChunkBatcher) send(event string, payload any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.emit(event, payload)
 }
 
 // ProviderKind 是一家服务商的协议形状；同一 BaseURL 下按协议分别构造与解码。

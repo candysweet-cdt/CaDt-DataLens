@@ -150,6 +150,74 @@ func TestAISendChatStopCancels(t *testing.T) {
 	t.Fatalf("stream entry did not clean up")
 }
 
+func TestAISendChatContainsStreamPanic(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		event string
+	}{
+		{name: "transport"},
+		{name: "terminal event", event: aitransport.EventDone},
+		{name: "timer callback", event: aitransport.EventChunk},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const marker = "injected stream panic"
+			id := "panic-test-" + test.name + "#0"
+			failureEvents := make(chan aitransport.ErrorPayload, 1)
+			logged := make(chan string, 1)
+			transport := aitransport.New(aitransport.Deps{AttachWatchdog: func(string, *time.Timer, time.Duration) {
+				if test.event == "" {
+					panic(marker)
+				}
+			}})
+			chat := New(Deps{Transport: transport, Emit: func(event string, payload any) {
+				if event == test.event {
+					panic(marker)
+				}
+				if event == aitransport.EventError {
+					failureEvents <- payload.(aitransport.ErrorPayload)
+				}
+			}, Logf: func(level, format string, args ...any) {
+				if level == "error" {
+					logged <- fmt.Sprintf(format, args...)
+				}
+			}})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"chunk\"}}]}\n\n")
+				w.(http.Flusher).Flush()
+				if test.event == aitransport.EventChunk {
+					// 不发终态，让增量由 AfterFunc 发送。主请求必须在异步 panic 后取消读取。
+					<-r.Context().Done()
+					return
+				}
+				_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer server.Close()
+			defer chat.AIStop(id)
+			cfg := aitransport.Config{BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
+			if err := chat.AISendChat(id, cfg, []aitransport.Message{{Role: "user", Content: "hi"}}, nil, 0); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case payload := <-failureEvents:
+				if payload.Id != id || payload.Retryable || payload.Message != errStreamPanic.Error() {
+					t.Fatalf("内部错误的终态不正确：%+v", payload)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("panic 后未收到 ai-error")
+			}
+			select {
+			case line := <-logged:
+				if !strings.Contains(line, marker) || !strings.Contains(line, id) || !strings.Contains(line, "goroutine ") {
+					t.Fatalf("日志缺少上下文或堆栈：%s", line)
+				}
+			default:
+				t.Fatal("panic 堆栈未在终态前记录")
+			}
+		})
+	}
+}
+
 // 流中途被网关掐断时，ai-error 必须带 retryable 标记——前端据此整轮自动重发；
 // 普通接口错误（401/400 等）不得带，避免把确定性失败重试成死循环。
 func TestAISendChatMarksTruncatedStreamRetryable(t *testing.T) {

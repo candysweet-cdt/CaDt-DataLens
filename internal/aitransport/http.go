@@ -189,7 +189,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 					batcher.add(event, p.Delta)
 					return
 				}
-				emit(event, payload)
+				batcher.send(event, payload)
 			case EventDone, EventError:
 				batcher.flushNow()
 				if event == EventDone {
@@ -199,9 +199,9 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 						payload = p
 					}
 				}
-				emit(event, payload)
+				batcher.send(event, payload)
 			default:
-				emit(event, payload)
+				batcher.send(event, payload)
 			}
 		}
 		var streamErr error

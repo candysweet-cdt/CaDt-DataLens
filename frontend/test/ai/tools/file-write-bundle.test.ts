@@ -108,3 +108,15 @@ test('delete_path：任一条解析失败 → 整单拒绝并点名该条', asyn
     assert.match(out, /删除清单未发起（整单拒绝）：bad\.txt —— 不存在/);
     assert.equal(log.deletes.length, 0, '部分有效也不该发卡');
 });
+
+test('edit_file：缺 newString 明确拒绝（不能按空串静默删掉旧文本）', async () => {
+    // 2026-12-05 实机走查命中：模型把参数名写成 new_string，执行体读到 undefined → 按空串
+    // 把 oldString 从文件里删掉，工具还回「已应用更改（+1 −1）」。缺参数必须拒绝。
+    const {handlers, log} = make({file: {exists: true, text: 'alpha beta', data: {eol: 'lf', enc: 'utf-8'}}});
+    await assert.rejects(() => handlers.edit_file({path: 'a.txt', oldString: 'alpha'}, ctx()), /缺少 newString/);
+    assert.equal(log.writes.length, 0, '缺参数不该落盘');
+    // 显式空串仍是合法的「删除匹配文本」
+    const out = await handlers.edit_file({path: 'a.txt', oldString: 'alpha', newString: ''}, ctx());
+    assert.equal(out, '已应用更改');
+    assert.equal(log.writes[0].content, ' beta');
+});

@@ -37,12 +37,6 @@ type Chat struct {
 // New 构造对话引擎。
 func New(deps Deps) *Chat { return &Chat{deps: deps} }
 
-func (c *Chat) emit(event string, payload any) {
-	if c.deps.Emit != nil {
-		c.deps.Emit(event, payload)
-	}
-}
-
 func (c *Chat) logf(level, format string, args ...any) {
 	if c.deps.Logf != nil {
 		c.deps.Logf(level, format, args...)
@@ -96,25 +90,35 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 			aiStreams.Unlock()
 			cancel(context.Canceled)
 		}()
+		defer c.recoverStream(sessionId)
 
 		started := time.Now()
 		c.logf("info", "AI 请求：provider=%s host=%s model=%s messages=%d tools=%d",
 			aitransport.ProviderName(cfg), aitransport.BaseHost(cfg.BaseURL), cfg.Model, len(messages), len(tools))
-		err := c.deps.Transport.StreamResponse(ctx, cancel, sessionId, cfg, messages, tools, c.emit, retryMax)
+		emit := func(event string, payload any) {
+			if !errors.Is(context.Cause(ctx), errStreamPanic) && !c.emit(sessionId, event, payload) {
+				cancel(errStreamPanic)
+			}
+		}
+		err := c.deps.Transport.StreamResponse(ctx, cancel, sessionId, cfg, messages, tools, emit, retryMax)
 		cause := context.Cause(ctx)
 
 		switch {
+		case errors.Is(cause, errStreamPanic):
+			c.emitPanickedStream(sessionId)
 		case errors.Is(cause, aitransport.ErrIdleTimeout):
 			// cause 是带实际秒数的 idleTimeoutError；用户看到的文案要说清具体阈值。
-			c.emit(aitransport.EventError, aitransport.ErrorPayload{Id: sessionId, Message: cause.Error()})
+			c.emit(sessionId, aitransport.EventError, aitransport.ErrorPayload{Id: sessionId, Message: cause.Error()})
 			c.logf("error", "AI 流中断：%v", cause)
 		case errors.Is(cause, context.Canceled):
-			c.emit(aitransport.EventDone, aitransport.DonePayload{Id: sessionId, FinishReason: "stopped"})
+			if !c.emit(sessionId, aitransport.EventDone, aitransport.DonePayload{Id: sessionId, FinishReason: "stopped"}) {
+				c.emitPanickedStream(sessionId)
+			}
 			c.logf("info", "AI 请求已停止（%s）", time.Since(started).Round(time.Millisecond))
 		case err != nil:
 			// 流中途被掐断（EOF）与流内收到网关 5xx 错误（如 502）都是「整轮重发
 			// 即可恢复」的传输故障：标记 retryable 让前端自动重发；其余错误如实上抛。
-			c.emit(aitransport.EventError, aitransport.ErrorPayload{
+			c.emit(sessionId, aitransport.EventError, aitransport.ErrorPayload{
 				Id:        sessionId,
 				Message:   err.Error(),
 				Retryable: errors.Is(err, aitransport.ErrStreamTruncated) || errors.Is(err, aitransport.ErrStreamUpstreamError),
