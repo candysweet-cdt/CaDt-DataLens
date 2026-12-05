@@ -39,6 +39,17 @@ function Wait-AnyKey {
     }
 }
 
+# 原生命令输出经 2>&1 进管道时，5.1 会把 stderr 的每一行包成 ErrorRecord；这些记录被 Tee
+# 透传到控制台后按「错误」格式渲染，于是 npm 的「ℹ test/ 零诊断…」这类提示会膨胀成一整块
+# NativeCommandError（含 所在位置 / CategoryInfo / FullyQualifiedErrorId），看着像报错。
+# 这里逐条还原成纯文本再 tee：控制台与日志都只剩原始行（内容不变、顺序不变），退出码仍由
+# $LASTEXITCODE 提供——$LASTEXITCODE 只在原生调用处被写入，ForEach-Object / Tee 不会改写它。
+# 注意：不经 2>&1 的原生调用（下方 npm install / run build / wails3 / go build）stderr 直通
+# 控制台，本来就没有这层包装，不要给它们加管道。
+function Invoke-Logged([string]$LogPath, [scriptblock]$Command) {
+    & $Command 2>&1 | ForEach-Object { [string]$_ } | Tee-Object -FilePath $LogPath -Append
+}
+
 function Notify-ShellFile([string]$Path, [int]$EventId) {
     try {
         Add-Type -Namespace CaDtShell32 -Name Native -MemberDefinition @'
@@ -229,7 +240,7 @@ try {
         Write-Host "—— 绑定类型一致性（gen-backend-types --check）——" -ForegroundColor DarkGray
         Push-Location $root
         try {
-            & node scripts/gen-backend-types.mjs --check 2>&1 | Tee-Object -FilePath $testLog -Append
+            Invoke-Logged $testLog { & node scripts/gen-backend-types.mjs --check }
             $typesFail = $LASTEXITCODE -ne 0
         } finally {
             Pop-Location
@@ -244,7 +255,7 @@ try {
                 Write-Host ""
                 Write-Host "—— Go 测试（编译阶段无输出属正常；挂死测试 4 分钟自动终止）——" -ForegroundColor DarkGray
                 # -timeout 4m：卡死的测试由 go 强杀并输出 goroutine 堆栈，而不是无限等待
-                & go test ./... -timeout 4m 2>&1 | Tee-Object -FilePath $testLog -Append
+                Invoke-Logged $testLog { & go test ./... -timeout 4m }
                 $goFail = $LASTEXITCODE -ne 0
             } finally {
                 Pop-Location
@@ -254,7 +265,7 @@ try {
         try {
             Write-Host ""
             Write-Host "—— 前端测试（npm test）——" -ForegroundColor DarkGray
-            & npm test 2>&1 | Tee-Object -FilePath $testLog -Append
+            Invoke-Logged $testLog { & npm test }
             $feFail = $LASTEXITCODE -ne 0
         } finally {
             Pop-Location

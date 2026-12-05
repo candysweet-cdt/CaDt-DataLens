@@ -29,3 +29,19 @@ test('rebuild-exe 通知 Shell 删除旧项并刷新新项图标缓存', () => {
     assert.ok(script.includes('Notify-ShellFile $Path 0x00002000'));
     assert.ok(script.includes('Notify-ShellFile $Path 0x00000002'));
 });
+
+test('rebuild-exe 的测试步骤经 Invoke-Logged 归一化，不把 stderr 渲染成 NativeCommandError 噪声', () => {
+    // PS 5.1 下 `& native 2>&1 | Tee-Object` 会把 stderr 每一行包成 ErrorRecord，控制台再按
+    // 错误格式打印整块「所在位置 / CategoryInfo / FullyQualifiedErrorId」——npm 的「ℹ test/ 零诊断」
+    // 这类提示明明只是信息却看着像报错。真源是 Invoke-Logged（逐条 [string] 还原成纯文本）。
+    assert.ok(script.includes('function Invoke-Logged([string]$LogPath, [scriptblock]$Command)'));
+    const bare = script.split(/\r?\n/).filter((line) => /2>&1\s*\|\s*Tee-Object/.test(line));
+    assert.deepEqual(bare, [], '只有 Invoke-Logged 内部可以合并 2>&1 后 tee，步骤处不要裸接管道');
+    for (const step of [
+        'Invoke-Logged $testLog { & node scripts/gen-backend-types.mjs --check }',
+        'Invoke-Logged $testLog { & go test ./... -timeout 4m }',
+        'Invoke-Logged $testLog { & npm test }',
+    ]) {
+        assert.ok(script.includes(step), '测试步骤应走 Invoke-Logged：' + step);
+    }
+});
