@@ -50,16 +50,34 @@ func Start() {
 	}
 	devMode.Store(appconfig.Read().DeveloperMode)
 	if f := currentFile(); f != nil {
-		log.SetOutput(io.MultiWriter(os.Stderr, f))
+		log.SetOutput(standardLogWriter{file: f, stderr: os.Stderr})
 		log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 		// 未恢复的 panic / 致命错误默认只写 stderr；GUI 进程没有控制台，症状是
 		// 「进程瞬间消失、日志一行不剩」（打开网页闪退就查不到死因）。
 		// 让 runtime 把崩溃报告复制进本次运行日志；all 档带上全部 goroutine 栈。
-		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+		if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+			Write("warn", "启用 Go 崩溃堆栈落盘失败：%v", err)
+		}
 		debug.SetTraceback("all")
 	}
 	Write("info", "日志文件：%s", path)
 	Write("info", "开发者模式：%s", OnOff(devMode.Load()))
+}
+
+// standardLogWriter 始终尝试写日志文件和控制台。Windows GUI 无控制台时 stderr
+// 的句柄可能无效，只要日志文件写入成功就可以确认这条诊断信息已保留。
+type standardLogWriter struct {
+	file   io.Writer
+	stderr io.Writer
+}
+
+func (w standardLogWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	_, stderrErr := w.stderr.Write(p)
+	if err != nil {
+		return n, errors.Join(err, stderrErr)
+	}
+	return n, nil
 }
 
 // Stop 写入退出标记并关闭当前日志文件。

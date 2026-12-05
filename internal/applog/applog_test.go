@@ -1,8 +1,10 @@
 package applog
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +12,56 @@ import (
 	"sync"
 	"testing"
 )
+
+func TestStandardLogWriter(t *testing.T) {
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		fileDown   bool
+		stderrDown bool
+	}{
+		{name: "两个输出可用"},
+		{name: "GUI 标准错误流不可用", stderrDown: true},
+		{name: "文件不可用仍写控制台", fileDown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var file, stderr bytes.Buffer
+			var wantErr error
+			writer := standardLogWriter{file: &file, stderr: &stderr}
+			if tc.fileDown {
+				writer.file = closed
+				wantErr = os.ErrClosed
+			}
+			if tc.stderrDown {
+				writer.stderr = closed
+			}
+			const message = "WebView2 diagnostic"
+			err := log.New(writer, "", 0).Output(1, message)
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("标准日志返回错误：%v，期望 %v", err, wantErr)
+			}
+			assertLogOutput(t, "文件", file.String(), message, tc.fileDown)
+			assertLogOutput(t, "控制台", stderr.String(), message, tc.stderrDown)
+		})
+	}
+}
+
+func assertLogOutput(t *testing.T, name, got, message string, unavailable bool) {
+	t.Helper()
+	want := message + "\n"
+	if unavailable {
+		want = ""
+	}
+	if got != want {
+		t.Fatalf("%s日志 = %q，期望 %q", name, got, want)
+	}
+}
 
 func TestWritesAndPrunes(t *testing.T) {
 	dir := t.TempDir()
