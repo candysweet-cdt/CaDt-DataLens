@@ -9,11 +9,17 @@ type AppViewDeps = {
     toggleDockView: AnyFn; getDockView: () => string; setDockView: AnyFn; applyDockView: AnyFn;
     toggleTerminalPanel: AnyFn;
     file: () => any; editor: () => any; settings: () => Record<string, any>;
-    terminalUI: () => any; currentMode: () => string; bookmarkActions: any;
+    terminalUI: () => any; currentMode: () => string;
+    // getter 活引用（main.ts 传 `() => bookmarkActions`）：对象直传会让五个书签动作在调用那一刻才炸
+    bookmarkActions: () => any;
     setShowSidebar: (v: boolean) => void;
 };
 
 export function createAppViewActions(deps: AppViewDeps): Record<string, (p: any, ctx: any) => any> {
+    // 构造期 fail-fast：把对象当 getter 传进来时五个书签动作会同时静默失效（2026-12-05 实机走查命中）
+    if (typeof deps.bookmarkActions !== 'function') {
+        throw new Error('createAppViewActions: deps.bookmarkActions 必须是 getter（() => bookmarkActions），不能直传对象');
+    }
     return {
         set_view: (p) => {
             const mode = String(p.mode || '').trim();

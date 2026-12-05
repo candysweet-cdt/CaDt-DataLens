@@ -6,10 +6,15 @@ type AnyFn = (...args: any[]) => any;
 type AppBrowserMemoDeps = {
     openBrowserTab: AnyFn; appActionFindBrowserDoc: AnyFn; buildActionApprovalSpec: AnyFn;
     memoListResultOf: AnyFn; memoListFilterOf: AnyFn; closeDocNow: AnyFn;
-    memoApi: any; docs: () => any[];
+    // getter 活引用（main.ts 传 `() => memoApi`）：写成对象直传时五个便签动作只在调用那一刻才炸
+    memoApi: () => any; docs: () => any[];
 };
 
 export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<string, (p: any, ctx: any) => any> {
+    // 构造期 fail-fast：把对象当 getter 传进来时五个便签动作会同时静默失效（2026-12-05 实机走查命中）
+    if (typeof deps.memoApi !== 'function') {
+        throw new Error('createAppBrowserMemoActions: deps.memoApi 必须是 getter（() => memoApi），不能直传对象');
+    }
     return {
         open_browser_tab: async (p, ctx) => {
             const doc = deps.openBrowserTab(p.url || 'about:blank', p.profileKey || '');

@@ -150,7 +150,7 @@ const registryKeys = new Set(
             ? Object.keys(createAppBrowserMemoActions({
                 openBrowserTab: () => ({}), appActionFindBrowserDoc: () => ({}), buildActionApprovalSpec: () => ({}),
                 memoListResultOf: () => ({}), memoListFilterOf: () => ({}), closeDocNow: () => {},
-                memoApi: {}, docs: () => [],
+                memoApi: () => ({}), docs: () => [],
             }))
             : [])
         .concat(appActionRegistryBlock.includes('createAppViewActions(')
@@ -161,7 +161,7 @@ const registryKeys = new Set(
                 applySettings: () => {}, toggleDockView: () => {}, getDockView: () => '', setDockView: () => {},
                 applyDockView: () => {}, toggleTerminalPanel: () => {},
                 file: () => null, editor: () => null, settings: () => ({}),
-                terminalUI: () => ({open: false}), currentMode: () => '', bookmarkActions: {},
+                terminalUI: () => ({open: false}), currentMode: () => '', bookmarkActions: () => ({}),
             }))
             : [])
         .concat(appActionRegistryBlock.includes('createAppTabActions(')
@@ -371,4 +371,16 @@ test('appActionRegistry 的 bundle deps 必须传函数，不是 getter 属性',
     assert.deepEqual(getters, [],
         'appActionRegistry 里传了 getter 属性：' + getters.join(', ') +
         '；bundle 内部写 deps.xxx() 会「对象当函数调」崩溃，应改成 xxx: () => xxx');
+});
+
+// deps 形态回归钉（2026-12-05 实机走查命中）：main.ts 曾把对象直传给 getter 形参
+// （bookmarkActions / memoApi），10 个 app_control 动作全在调用那一刻抛 TypeError
+// 「e.bookmarkActions is not a function」，而三方对账 / typecheck / 上面的 getter 静态检查全绿。
+// bundle 侧已加构造期 fail-fast；这里再钉死接线形态，防止改回对象直传。
+test('书签 / 便签动作的 deps 必须传 getter，不能直传对象', () => {
+    const block = appActionRegistryBlock;
+    assert.match(block, /bookmarkActions:\s*\(\)\s*=>\s*bookmarkActions\b/,
+        'bookmarkActions 必须以 `() => bookmarkActions` 传入：直传对象时 deps.bookmarkActions() 会 TypeError');
+    assert.match(block, /memoApi:\s*\(\)\s*=>\s*memoApi\b/,
+        'memoApi 必须以 `() => memoApi` 传入：直传对象时 deps.memoApi() 会 TypeError');
 });

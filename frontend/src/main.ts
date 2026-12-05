@@ -3649,7 +3649,7 @@ const appActionRegistry = createAIToolRegistry([
     createAppViewActions({
         switchMode, appActionDocInfo, selectLineInDoc, toggleSidebarView, currentSidebarView,
         switchSidebarView, applySettings, toggleDockView, getDockView, setDockView, applyDockView,
-        toggleTerminalPanel, bookmarkActions,
+        toggleTerminalPanel, bookmarkActions: () => bookmarkActions,
         file: () => docSvc.file, editor: () => docSvc.editor, settings: () => settings,
         terminalUI: () => terminalUI, currentMode: () => docSvc.currentMode,
         setShowSidebar: (v: any) => { settings.showSidebar = v; },
@@ -3658,7 +3658,7 @@ const appActionRegistry = createAIToolRegistry([
     createAppBrowserMemoActions({
         openBrowserTab, appActionFindBrowserDoc, buildActionApprovalSpec,
         memoListResultOf, memoListFilterOf, closeDocNow,
-        memoApi, docs: () => docSvc.docs,
+        memoApi: () => memoApi, docs: () => docSvc.docs,
     }),
     // 面板/主题/设置十一动作（MB7e）：bundle 落 shell/app-action-settings.ts
     createAppSettingsActions({
