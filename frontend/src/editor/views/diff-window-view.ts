@@ -36,7 +36,7 @@ interface DiffWindowViewDeps {
 
 const DIFF_LINE_LIMIT = 8000;
 
-// formatDiffSummary 比较结果 → 摘要行（纯函数，配 diff-window-view.test.mjs）。
+// formatDiffSummary 比较结果 → 摘要行（纯函数，配 diff-window-view.test.ts）。
 export function formatDiffSummary(result: DiffResult | null | undefined, semanticCount: number, hasParser: boolean): string {
     if (!result || (!result.added && !result.removed)) return '文本内容相同';
     let summary = '文本差异：+' + result.added + ' 行 / -' + result.removed + ' 行';

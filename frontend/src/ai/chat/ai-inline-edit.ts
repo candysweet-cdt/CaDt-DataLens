@@ -1,5 +1,5 @@
 // ai-inline-edit.js：用户消息原地编辑的纯数据层（快照归一 / 保存载荷组装）。
-// DOM 与控制器在 ai-panel.js；这里不碰 DOM，便于单测（test/ai/ai-inline-edit.test.mjs）。
+// DOM 与控制器在 ai-panel.js；这里不碰 DOM，便于单测（test/ai/ai-inline-edit.test.ts）。
 // 方案见 docs/finished-plans/inline-message-edit.md。
 import {quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts';
 

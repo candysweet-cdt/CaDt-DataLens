@@ -24,7 +24,7 @@ import {canStartTurn, isUnboundSession} from '../session/ai-session-scope.ts';
 // 起轮对 UI 的全部影响（R5-2）：模块报事件，宿主分派到具体渲染。
 // 与回合执行器的 RoundUiEvent 是两个独立清单——两边的 messages-dirty 语义不同
 // （这里 keepScroll 可缺省，收尾时按 preserveScroll 分支），强行合并会把差异藏进参数。
-// 守卫：test/ai/turn/turn-start-ui-events.test.mjs 对账两边。
+// 守卫：test/ai/turn/turn-start-ui-events.test.ts 对账两边。
 export type TurnStartUiEvent =
     | {type: 'messages-dirty'; keepScroll?: boolean}
     | {type: 'todos-dirty'}

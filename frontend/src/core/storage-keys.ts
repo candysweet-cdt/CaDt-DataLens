@@ -13,7 +13,7 @@
 //   - 只有名字长得像键的东西更不登记：技能名（cadt-gen-models）、CSS 类
 //     （cadt-cmpl-icon）、对话框默认文件名（cadt-ai-config.json）、窗口事件名
 //     （cadt-plugins-loaded）、插件组织名（cadt-datalens-plugins）、id 前缀（newId('datalens-')）。
-//     守卫 test/core/storage-key-guard.test.mjs 逐条列了这些同前缀但不同语义的字面量。
+//     守卫 test/core/storage-key-guard.test.ts 逐条列了这些同前缀但不同语义的字面量。
 //
 // 命名约定：新键写成 `cadt.<域>.<名称>.v<版本>`。**存量键不改名**——改名等于清空用户本地
 // 数据，要动必须配迁移（参考 ai-session-store 的 migrated-at / migrated-ids 那对键）。
@@ -91,7 +91,7 @@ export const MOCK_SAVE_KEY = 'datalens-mock-save';
 // 定时任务某次触发的认领标记键（多窗口去重：广播各窗口都收到，只有一个能写成功）。
 export const SCHED_FIRE_KEY_PREFIX = 'datalens-sched-fire-';
 
-// 守卫 test/core/storage-key-guard.test.mjs 用这张表判断「拼接出来的键是从哪个前缀来的」，
+// 守卫 test/core/storage-key-guard.test.ts 用这张表判断「拼接出来的键是从哪个前缀来的」，
 // 新增构造器时一并登记，否则守卫认不出它的前缀。
 
 export const DYNAMIC_KEY_PREFIXES: readonly string[] = Object.freeze([

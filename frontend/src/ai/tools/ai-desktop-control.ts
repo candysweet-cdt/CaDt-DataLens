@@ -34,7 +34,7 @@ export function isDesktopToolDef(def?: any) {
 // windows-mcp 0.8.9 的 21 个工具 + 本地补丁（0.8.9+p3）新增的 Find，共 22 个。
 // 权威清单在 Go 侧 internal/desktopmcp.AllTools（安装时按它写 enabledTools），这里保留一份
 // 只用于「还没拿到后端 plan 时的预览 / 浏览器 mock 降级」；两侧一致性由
-// internal/desktopmcp/desktopmcp_test.go 与 test/ai/ai-desktop-control.test.mjs 对账。
+// internal/desktopmcp/desktopmcp_test.go 与 test/ai/ai-desktop-control.test.ts 对账。
 export const DESKTOP_ALL_TOOLS = Object.freeze([
     'Snapshot', 'Screenshot', 'DisplayInventory', 'Click', 'Type', 'Scroll', 'Move',
     'Shortcut', 'Wait', 'WaitFor', 'Find', 'Clipboard', 'Scrape', 'MultiSelect', 'MultiEdit',

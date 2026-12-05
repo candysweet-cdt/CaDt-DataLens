@@ -229,7 +229,7 @@ export function unicodeUnescape(text: string): string | null {
  * @param token JWT 文本
  */
 export function decodeJwt(token: string):
-    {ok: true, header: object, payload: object, signaturePresent: boolean} | {ok: false, error: string} {
+    {ok: true, header: Record<string, any>, payload: Record<string, any>, signaturePresent: boolean} | {ok: false, error: string} {
     const parts = String(token ?? '').trim().split('.');
     if (parts.length < 2 || parts.length > 3) {
         return {ok: false, error: `JWT 应为 2–3 段（收到 ${parts.length} 段）`};

@@ -156,7 +156,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
 
     // 视图型虚拟标签页的图标：图标名来自 core/tab-kinds.js 的注册表（单一来源），
     // 这里只负责把名字变成 span。漏注册的图标名会得到空图标而不报错，
-    // 所以 virtual-doc-wiring.test.mjs 还额外核对「注册表里的 icon 都在 core/icons.js 注册过」。
+    // 所以 virtual-doc-wiring.test.ts 还额外核对「注册表里的 icon 都在 core/icons.js 注册过」。
     function virtualTabIcon(name: any) {
     const span = document.createElement('span');
     span.className = 'tab-icon';

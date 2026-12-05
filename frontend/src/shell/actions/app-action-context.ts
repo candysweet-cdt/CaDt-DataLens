@@ -18,7 +18,7 @@ import {listModelOptions} from '../../ai/agent/ai-agent-model.ts';
 
 // ===== 动作清单（tool-action-registry P2 迁家）=====
 // 错误提示与可用性提示列的是它（main.js 经 hostAppActions 引用）；三方对账守卫
-// ai-app-actions.test.mjs 改读本文件。加动作先在这里登记，再落分发（switch case
+// ai-app-actions.test.ts 改读本文件。加动作先在这里登记，再落分发（switch case
 // 或 main.js 构造区 appActionRegistry bundle）。
 export const APP_ACTIONS = [
     'get_state', 'screenshot', 'open_file', 'open_folder', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'move_tab',

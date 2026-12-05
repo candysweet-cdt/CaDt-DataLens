@@ -56,7 +56,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
     const ensureSessionLoaded = typeof ctx.ensureSessionLoaded === 'function'
         ? ctx.ensureSessionLoaded
         : () => Promise.resolve(true);
-    // 块模型纯函数（宿主留守，ai-subagents.test.mjs 覆盖）
+    // 块模型纯函数（宿主留守，ai-subagents.test.ts 覆盖）
     const agentMessageBlocks = extras.agentMessageBlocks;
     const agentRecordBlocks = extras.agentRecordBlocks;
     const agentTranscriptBlocks = extras.agentTranscriptBlocks;

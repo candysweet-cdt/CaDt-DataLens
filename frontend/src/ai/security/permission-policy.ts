@@ -12,7 +12,7 @@
 // 三条硬约束：
 //   · 表**只表达档位语义**，不复制 decidePermission 的 ask 细则（避免两处一起漂）；
 //   · 未知工具（MCP / 插件 / 未来新增）返回 null，**不拦**——不能让未登记的东西被误杀；
-//   · 新增能力/工具必须登记，否则 test/ai/security/permission-policy.test.mjs 会红。
+//   · 新增能力/工具必须登记，否则 test/ai/security/permission-policy.test.ts 会红。
 
 export const AI_SCOPE_KEYS = ['read', 'edit', 'auto', 'full'];
 

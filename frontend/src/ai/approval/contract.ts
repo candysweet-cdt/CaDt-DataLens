@@ -7,7 +7,7 @@
 // 我们原来的做法是反的：ai-panel 用 deps 对象把二十几个 getter 喂给模块，模块因此永远依赖于宿主。
 // 这里的 contract 是倒过来的一头——**审批域自己定义它需要什么，宿主去实现 `ApprovalHost`**。
 //
-// 纪律（由 boundaries.test.mjs 强制）：本文件不得 import 任何实现模块，不得出现 document / window / localStorage；
+// 纪律（由 boundaries.test.ts 强制）：本文件不得 import 任何实现模块，不得出现 document / window / localStorage；
 // 类型若要新增字段，先问它属于「契约」还是「某个实现的细节」。
 
 /** 审批种类。与 normalizeApproval 的 kind 归一保持一致。 */

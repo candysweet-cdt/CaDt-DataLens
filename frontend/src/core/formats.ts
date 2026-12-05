@@ -527,7 +527,7 @@ const fileNameAceModes = {
  * @param {object|null} driver detectFormat 返回的格式驱动，可含 aceMode 字段
  * @returns {string} 完整 Ace 模式串，如 'ace/mode/json'
  */
-export function aceModeFor(fileName: string, driver: FormatDriverShape | null): string {
+export function aceModeFor(fileName: string, driver?: FormatDriverShape | null): string {
     const base = (String(fileName || '').split(/[\\/]/).pop() || '').toLowerCase();
     const nameMode = (fileNameAceModes as Record<string, string>)[base] || (fileNameAceModes as Record<string, string>)[base.replace(/\.[^.]*$/, '')];
     const dot = base.lastIndexOf('.');

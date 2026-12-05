@@ -38,7 +38,7 @@ function decodePartialJsonString(frag: any) {
 // 流式工具卡的增量解析：路径（可能未闭合）拆成 文件名 / 目录，附已接收体积，
 // write_file 另带 content-so-far；edit_file 另带 oldString（**闭合才算完整**，open 收尾引号匹配）
 // 与 new_string-so-far（未闭合匹配，闭不闭合都能取到值）——供流式 ± 行数估算。
-// 模块级导出纯函数，ai-tool-cards.test.mjs 覆盖。
+// 模块级导出纯函数，ai-tool-cards.test.ts 覆盖。
 export function liveToolParts(args: any) {
     const raw = String(args || '');
     const size = raw.length >= 1024 ? (raw.length / 1024).toFixed(1) + ' KB' : raw.length + ' B';
@@ -74,7 +74,7 @@ export function liveToolSummary(args: any) {
 // （实测 sensenova-6.8-flash 走 token.sensenova.cn）把整段工具参数憋完再回放，
 // 中间十几秒零字节——这段时间显示「接收中 0 B」看着像卡死 / 计数器坏了。
 // 零字节统一显示「等待参数…」，收到首块后才报体积。
-// 导出供 ai-tool-cards.test.mjs 防回归。
+// 导出供 ai-tool-cards.test.ts 防回归。
 export function liveToolStateText(parts: any) {
     if (!parts || !(parts.chars > 0)) return '等待参数…';
     return '接收中 ' + parts.size;
@@ -135,7 +135,7 @@ function makeToolSpinner(reg: any, key: any) {
 }
 
 // 流式占位行的顺序对齐：只在顺序真的不同时返回最小的 insertBefore 操作。
-// 纯函数（无 DOM），供 ai-tool-cards.test.mjs 防回归；顺序不变必须返回空 moves，
+// 纯函数（无 DOM），供 ai-tool-cards.test.ts 防回归；顺序不变必须返回空 moves，
 // 否则每 80ms 一次的 appendChild 会重启 spinner 动画。
 // 执行方式：先 row.remove() 再 box.insertBefore(row, box.children[i] || null)。
 export function planLiveRowOrder(current: any, desired: any) {

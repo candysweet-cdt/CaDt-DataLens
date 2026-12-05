@@ -7,7 +7,7 @@ import {formatBytes} from '../../core/humanize.ts';
 import {kvGet} from '../../core/kv-store.ts';
 import {AUTO_CLEAN_LAST_KEY} from '../../core/storage-keys.ts';
 
-// ---- 纯函数（测试见 settings-pane-storage.test.mjs）----
+// ---- 纯函数（测试见 settings-pane-storage.test.ts）----
 
 // formatBytes 已统一到 core/humanize.js，这里 re-export 供测试与旧调用方沿用。
 export {formatBytes};

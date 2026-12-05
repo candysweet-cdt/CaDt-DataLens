@@ -1,5 +1,5 @@
 // db-model.ts：数据库连接页的纯函数——行键编解码、筛选算子、状态文案、修改摘要。
-// 无 DOM、无依赖（core 层纯函数模块），测试在 frontend/test/db/db-model.test.mjs。
+// 无 DOM、无依赖（core 层纯函数模块），测试在 frontend/test/db/db-model.test.ts。
 
 // 结果行数的默认值与硬上限：与 Go 侧 internal/dbclient 的 rowDefault / rowMax 以及
 // internal/sqlview 的 sqlQueryRowDefault / sqlQueryRowMax 同值。前端只用它做档位与输入钳制，

@@ -73,7 +73,7 @@ export function secondsUntilDatetime(text?: any, nowMs?: any) {
     return delta > 0 ? Math.round(delta / 1000) : 0;
 }
 
-// 计时器会话隔离（纯函数，ai-timer.test.mjs 覆盖）。
+// 计时器会话隔离（纯函数，ai-timer.test.ts 覆盖）。
 // 显示与上限都按会话隔离：胶囊 / 弹层 / 数量角标只算「归属当前会话」的计时器；
 // 归属不明（跨窗同步来的外部计时器，本实例没记过归属）保持可见可停，避免另一窗口
 // 关闭后计时器在本窗口失联。done（到点 / 停止）的计时器已从注册表移除，天然不计入。
@@ -99,7 +99,7 @@ export function countSessionTimers(timers?: any, sessionIdOf?: any, currentSessi
     return n;
 }
 
-// timer_list 只读快照（纯函数，ai-timer.test.mjs 覆盖）。
+// timer_list 只读快照（纯函数，ai-timer.test.ts 覆盖）。
 // 与 UI 的 filterTimersForSession 口径不同：UI 为避免跨窗计时器失联会放行「归属不明」的条目，
 // 但共享给子代理时必须严格按会话树过滤——归属不明（别的窗口同步来的）一律不外泄。
 // sessionIds 传入调用方所在会话链（自身 / 父 / 根），只暴露这条链上启动的计时器。
@@ -196,7 +196,7 @@ export function createAITimer(ctx: AITimerDeps) {
     // 弹窗里的下拉交给设置页同款自绘增强器（原生 select 展开是系统菜单，与周边控件两套观感）
     const enhanceSelect = typeof ctx.enhanceSelect === 'function' ? ctx.enhanceSelect : null;
     let styleInjected = false;
-    let tickTimer = 0;
+    let tickTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let detailId = '';          // 弹层当前展示的详情计时器 id（空 = 列表视图）
 
     // 当前会话可见的计时器（显示隔离的统一口径，见文件头 filterTimersForSession 注释）

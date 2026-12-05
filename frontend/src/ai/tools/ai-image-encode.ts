@@ -3,7 +3,7 @@
 // 输入框附加图片（ai-composer.prepareImageAttachment）与 read_image 工具共用同一条
 // 降采样 / 压缩链：阈值与降质策略保持一份实现，两处行为不可能走偏。
 // 纯函数（fitImageSize / encodeCanvasPayload / isReadableImagePath）与 DOM 相关的
-// 解码（createImageBitmap / Image / canvas）分开，便于 ai-image-encode.test.mjs 用假画布测。
+// 解码（createImageBitmap / Image / canvas）分开，便于 ai-image-encode.test.ts 用假画布测。
 import {AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_DIM} from '../core/ai-constants.ts';
 
 // 后端 ReadImageAsDataURL 认的扩展名（internal/fileio/fileio.go 的 imageMimeByExtension）：png / jpg / jpeg / gif / webp / bmp / svg。

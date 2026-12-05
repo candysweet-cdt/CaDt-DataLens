@@ -11,7 +11,7 @@ import type {AIFlash} from '../core/ai-contract-types.ts';
 // 面板注入的宽 ctx 与命令/技能动态对象，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
 
-// ---------- 纯函数（测试见 frontend/test/ai/ai-slash.test.mjs） ----------
+// ---------- 纯函数（测试见 frontend/test/ai/ai-slash.test.ts） ----------
 
 // 指令按前缀过滤（历史口径）；技能名用 includes（/err 也能命中 app-error-log）；均大小写不敏感
 export function filterSlashCommands(commands: Dict[], query: unknown): Dict[] {

@@ -26,7 +26,7 @@
 //   · 42 处直接读意味着「模式怎么判」有 42 个副本在脑子里；
 //   · 将来换成「多根窗口 / 部分工作区」等新形态时，要改 42 个地方。
 //
-// 守卫：test/core/root-scope-guard.test.mjs 禁止 core/ 之外直接读 __harnessWindow。
+// 守卫：test/core/root-scope-guard.test.ts 禁止 core/ 之外直接读 __harnessWindow。
 
 
 let multiProbe: () => boolean = () => {

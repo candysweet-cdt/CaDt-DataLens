@@ -2,7 +2,7 @@
 //
 // 与 ZCode 的 `module.ts` 同构：模块声明自己只通过这几个符号对外，
 // 内部文件（contract / remember-plan）不直接被人 import。
-// 由 boundaries.test.mjs 强制——`approval/` 之外只许 import 本文件。
+// 由 boundaries.test.ts 强制——`approval/` 之外只许 import 本文件。
 
 export type {
     ApprovalKind,

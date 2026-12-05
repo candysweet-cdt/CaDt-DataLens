@@ -8,7 +8,7 @@
 //
 // **字符串形态是对外契约**：id 会写进消息、日志与 Go 侧的取消注册表
 // （AIStop 按 `<sessionId>#` 前缀匹配取消），所以每个函数产出的形态与搬迁前逐字一致。
-// 改之前先看 test/ai/core/ai-seq.test.mjs 与 test/ai/ai-auto-title.test.mjs。
+// 改之前先看 test/ai/core/ai-seq.test.ts 与 test/ai/ai-auto-title.test.ts。
 
 let titleJobSeq = 0;
 let compactSeq = 0;

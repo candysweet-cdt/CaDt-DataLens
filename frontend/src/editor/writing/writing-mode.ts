@@ -618,7 +618,7 @@ const openConfirmDialog: ConfirmDialogFn = (message, action, okLabel, title, var
 };
 
 // openCloseConfirmDialog：关窗三选一（取消 / 退出应用 / 最小化到托盘）+「不再询问」复选框。
-// 与 openConfirmDialog 分开，避免动它 6 参契约（confirm-dialog-keys.test.mjs 依赖）。
+// 与 openConfirmDialog 分开，避免动它 6 参契约（confirm-dialog-keys.test.ts 依赖）。
 // handlers = {cancel, exit, tray}，三者都收到同一个「不再询问」布尔值。
 function openCloseConfirmDialog(detailText: any, handlers: any) {
     closeConfirmHandlers = handlers || {};

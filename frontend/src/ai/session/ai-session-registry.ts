@@ -9,7 +9,7 @@
 // 三条设计约定（方案见 docs/finished-plans/ai-panel-session-registry.md）：
 //   ① **读返回活引用**。19 处调用点把整个数组传出去（renderSessionList(sessions)），
 //      返回副本会改变它们的身份比较语义，且每次渲染都产生新数组。约定调用方不得修改
-//      返回值——由守卫 `session-registry-guard.test.mjs` 扫使用点兜底。
+//      返回值——由守卫 `session-registry-guard.test.ts` 扫使用点兜底。
 //   ② **写一律经 deps.set 整体替换**，不原地改。`push` 也走 `[...current, x]`：
 //      两种写风格混用正是当初散乱的根源。会话量级是个位到几十，复制成本可忽略。
 //   ③ **副作用不进本模块**。它只管数组，不碰 activeSessionId、不触发渲染；

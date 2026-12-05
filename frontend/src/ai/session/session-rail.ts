@@ -17,7 +17,7 @@ export const RAIL_RESERVED_WIDTH = 50;
 export const RAIL_MIN_WIDTH = RAIL_TEXT_WIDTH + RAIL_RESERVED_WIDTH;
 const TICK_GAP_PX = 8; // 短横线之间的固定间距；超出可视高度时由滑轨自身滚动浏览
 
-// 显隐判定（纯函数，配 session-rail.test.mjs）：开关开启且面板够宽才显示。
+// 显隐判定（纯函数，配 session-rail.test.ts）：开关开启且面板够宽才显示。
 export function shouldShowRail(enabled?: any, panelWidth?: any, minWidth: any = RAIL_MIN_WIDTH) {
     return enabled === true && Number(panelWidth) >= minWidth;
 }

@@ -12,7 +12,7 @@ import {el} from '../../core/dom.ts';
 import {legacyPathKey} from '../../core/path-key.ts';
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
-// ---- 纯函数（测试见 test/settings/settings-pane-wipeguard.test.mjs）----
+// ---- 纯函数（测试见 test/settings/settings-pane-wipeguard.test.ts）----
 
 // humanBytes：字节数人可读化，实现统一到 core/humanize.js 的 formatBytes（保留旧名）。
 export const humanBytes = formatBytes;

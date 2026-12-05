@@ -118,7 +118,7 @@ export function createHookBus(options: { logf?: (message: string) => void; } = {
      * 观察模式：同步串行，忽略返回值，单点失败不影响其他监听器。
      * @returns {number} 实际被调用的监听器数
      */
-    function emit(name: string, payload: any): number {
+    function emit(name: string, payload?: any): number {
         const key = assertName(name);
         const list = listOf(key);
         let called = 0;
@@ -140,7 +140,7 @@ export function createHookBus(options: { logf?: (message: string) => void; } = {
      * 环绕中间件：值依次穿过监听器，返回 undefined 表示不接管。
      * @returns {any} 处理后的值
      */
-    function waterfall(name: string, value: any, payload: any): any {
+    function waterfall(name: string, value: any, payload?: any): any {
         const key = assertName(name);
         let current = value;
         for (const entry of listOf(key)) {
@@ -164,7 +164,7 @@ export function createHookBus(options: { logf?: (message: string) => void; } = {
      * 并行：全部监听器并发，等 allSettled；失败项记为 undefined。
      * @returns {Promise<any[]>}
      */
-    async function parallel(name: string, payload: any): Promise<any[]> {
+    async function parallel(name: string, payload?: any): Promise<any[]> {
         const key = assertName(name);
         const list = listOf(key);
         if (!list.length) return [];
@@ -187,7 +187,7 @@ export function createHookBus(options: { logf?: (message: string) => void; } = {
      * 有序：顺序 await，任一抛错即中断并向上抛。
      * @returns {Promise<any[]>}
      */
-    async function serial(name: string, payload: any): Promise<any[]> {
+    async function serial(name: string, payload?: any): Promise<any[]> {
         const key = assertName(name);
         const out = [];
         for (const entry of listOf(key)) {
@@ -201,7 +201,7 @@ export function createHookBus(options: { logf?: (message: string) => void; } = {
      * 首个返回值：顺序调用，第一个返回非 undefined 的监听器终止整条链。
      * @returns {any} 命中值，未命中为 undefined
      */
-    function bail(name: string, payload: any): any {
+    function bail(name: string, payload?: any): any {
         const key = assertName(name);
         for (const entry of listOf(key)) {
             if (entry.once) detach(key, entry);

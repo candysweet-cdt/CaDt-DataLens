@@ -1,7 +1,7 @@
 // batch-convert.js：批量转换队列（docs/unfinished-plans/batch-convert-queue.md）。
 //
 // 结构：上半部是**队列纯函数**（planBatchItems 预检 / createBatchJob / advanceJob / retryItems /
-// jobStats / outputNameFor，表驱动测试锁「编排 + 命名 + 护栏」；转换正确性由 formats.test.mjs 锁）；
+// jobStats / outputNameFor，表驱动测试锁「编排 + 命名 + 护栏」；转换正确性由 formats.test.ts 锁）；
 // 下半部是 createBatchConvert(deps) 工厂——队列对话框（overlay-stack modal）。
 //
 // 关键口径（方案 §1.1 / §3.3）：

@@ -209,7 +209,7 @@ function entrySummary(entry: any) {
  * 刻意没有 run 动作：AI 验证命令走 run_command（full 档直通更快、工具卡更详细），
  * 按条目执行没有独立价值；用户手动验证走设置页列表行的「运行」按钮。
  */
-export function buildLifecycleHookApprovalSpec(op: any, entry: any, wsName: any, oldEntry: any) {
+export function buildLifecycleHookApprovalSpec(op: any, entry: any, wsName: any, oldEntry?: any) {
     const name = String(wsName || '当前工作区');
     const when = eventLabel(entry && entry.event) || '默认时机';
     // 审批卡必须给命令**全文**（含多行）：用户批准的与他批准后每次自动执行的必须是同一段

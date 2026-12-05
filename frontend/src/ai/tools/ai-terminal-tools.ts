@@ -1,6 +1,6 @@
 // ai-terminal-tools.js：terminal 工具（内置终端读写）的纯函数——ANSI 清洗、read 结果整形、
 // send 文本的审批展示。工具执行在 ai-panel.js，这里只做无副作用的数据整形，
-// 配套测试见 ai-terminal-tools.test.mjs。
+// 配套测试见 ai-terminal-tools.test.ts。
 
 // ANSI / OSC 控制序列：ConPTY 输出里带颜色、光标移动、标题设置等，模型不需要
 const ANSI_RE = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g;

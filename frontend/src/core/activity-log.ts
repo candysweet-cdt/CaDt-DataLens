@@ -60,7 +60,7 @@ function sanitizeValue(value: unknown, depth: number) {
  * @returns {object|undefined} 脱敏后的 detail；原始值为 null/undefined 时返回 undefined；
  *   非对象原始值包成 {value}；超尺寸返回 {truncated: true}
  */
-export function sanitizeDetail(detail: unknown): object | undefined {
+export function sanitizeDetail(detail: unknown): Record<string, any> | undefined {
     if (detail == null) return undefined;
     if (typeof detail !== 'object') {
         return {value: sanitizeValue(detail, 0)};
@@ -105,7 +105,7 @@ export function createActivityLog({backend, settings, relativize}: {
     const conf = typeof settings === 'function' ? settings : () => settings || {};
     
     let pending: Record<string, any>[] = [];
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | 0 = 0;
     let seq = 0;
 
     function isEnabled() {

@@ -17,7 +17,7 @@ const OVERVIEW_LINE_MAX = 160;
 const INDEX_BLOCK_MARK = '<cognition_index>';
 const NUDGE_BLOCK_MARK = '<cognition_nudge>';
 
-// ---------- 纯函数（导出供 ai-cognition.test.mjs） ----------
+// ---------- 纯函数（导出供 ai-cognition.test.ts） ----------
 
 // resolveNeedsReread：会话登记的指纹 ≠ 当前卷指纹（登记缺失也算不一致——保守方向，
 // 误报一次重读的代价远小于基于脏指纹改卷，§4.4）。

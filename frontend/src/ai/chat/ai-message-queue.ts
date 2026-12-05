@@ -21,7 +21,7 @@ export function queuedAttachmentsPayload(attachments: any) {
 }
 
 // 插话（steer）请求模板：只作用于发给模型的请求，落盘与气泡仍是用户原文（见 ai-panel.js buildApiMessages）。
-// 文案与 ZCode 的 user_steer 对齐——改文案要同步 test/ai/ai-turn-steer-wiring.test.mjs。
+// 文案与 ZCode 的 user_steer 对齐——改文案要同步 test/ai/ai-turn-steer-wiring.test.ts。
 export function formatSteerMessage(text: any) {
     return 'The user sent a new message while you were working:\n' + String(text == null ? '' : text) + '\n\n' +
         'This is a mid-turn message. Address it as you continue your current task, ' +

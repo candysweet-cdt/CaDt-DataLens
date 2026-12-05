@@ -1,6 +1,6 @@
 // db-app-actions.js：app_control 的数据库动作——AI 代配数据库连接的入口。
 //
-// 四个动作（动作目录见 core/app-action-catalog.ts；三处对账守卫 ai-app-actions.test.mjs）：
+// 四个动作（动作目录见 core/app-action-catalog.ts；三处对账守卫 ai-app-actions.test.ts）：
 //   db_list_connections：已保存连接清单（不含密码）
 //   db_save_connection：新建/更新连接（必弹审批卡；addToWorkspace 默认 true = 加入当前工作区）
 //   db_delete_connection：删除连接（必弹审批卡；配置 + 加密凭据 + 工作区引用一并清）

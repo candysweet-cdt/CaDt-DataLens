@@ -29,7 +29,7 @@ import {turnStartAt} from '../session/ai-session-store.ts';
 // 回合对 UI 的全部影响（R2）：模块只报「发生了什么」，宿主那张分派表决定「谁去改哪个 DOM」。
 // 18 个通知点收成一个出口——以后想知道「回合结束会动哪些 UI」，看这个联合类型 + 那张表就够。
 // 新增事件必须同时在 ai-panel 的 roundUiDispatch 里落一条，否则事件被静默丢弃
-// （守卫：test/ai/turn/round-ui-events.test.mjs 对账两边）。
+// （守卫：test/ai/turn/round-ui-events.test.ts 对账两边）。
 export type RoundUiEvent =
     | {type: 'messages-dirty'}
     | {type: 'message-queue-dirty'}

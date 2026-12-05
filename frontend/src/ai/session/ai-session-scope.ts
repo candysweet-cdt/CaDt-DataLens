@@ -11,7 +11,7 @@ import {aiTextOf} from '../core/ai-constants.ts';
 // 与 Go 侧 normalizeWorkspacePath（internal/sessionstore/sessionstore.go）语义一致：
 // 反斜杠归一为正斜杠、叠斜杠与 . / .. 段清理、协议或盘符前缀保留。
 // 从 ai-panel.js 移出：ai-panel 35 处引用经 import 别名沿用原名，会话工作区归一
-// 的哈希向量测试两端各锁一遍（frontend/test/ai/ai-session-scope.test.mjs ↔
+// 的哈希向量测试两端各锁一遍（frontend/test/ai/ai-session-scope.test.ts ↔
 // internal/sessionstore/sessionstore_test.go 的 TestWorkspaceBucketKeyVectors）。
 export function normalizePath(value?: any) {
     const raw = aiTextOf(value).replace(/\\/g, '/');

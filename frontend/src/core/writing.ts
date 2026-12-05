@@ -1,5 +1,5 @@
 // 写作模式纯函数：中文排版整理、起名器、场景分隔符。
-// 无 DOM 依赖，可独立 node 测试（参照 ai-command-rules.test.mjs 的模式）。
+// 无 DOM 依赖，可独立 node 测试（参照 ai-command-rules.test.ts 的模式）。
 
 // 写作字体：family 为中日韩字体族，拉丁部分跟随编辑器主字体（main.js 拼接）
 export const WRITING_FONTS = [

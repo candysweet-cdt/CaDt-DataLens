@@ -205,7 +205,7 @@ const rawIcons: Record<string, string> = {
 export const ICONS = Object.freeze({...rawIcons});
 
 // 遗留映射：旧菜单数据里的 Segoe MDL2 码位 -> 注册表命名图标。
-// 图标收编后本仓 src 已零码位（护栏 test/core/icon-guard.test.mjs 强制），
+// 图标收编后本仓 src 已零码位（护栏 test/core/icon-guard.test.ts 强制），
 // 这张表只为外部插件菜单数据的兼容保留；新代码一律直接写命名图标。
 
 const LEGACY_ICONS: Record<string, string> = {

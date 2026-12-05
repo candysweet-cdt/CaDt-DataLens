@@ -2,7 +2,7 @@
 // 两档模式（off / attachment）：off 原样键入、attachment 转文本附件。折叠胶囊已移除。
 // 另有粘贴分派（decidePasteAction）：粘贴文本超过单条消息上限时无论哪一档都转附件——
 // 超过 10 万字符必被内核以 too_long 拒发，只能落盘转附件。
-// 配套测试：test/ai/chat/ai-paste.test.mjs。
+// 配套测试：test/ai/chat/ai-paste.test.ts。
 
 import {AI_CHAT_INPUT_LIMIT} from '../core/ai-constants.ts';
 

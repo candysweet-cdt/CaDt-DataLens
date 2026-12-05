@@ -5,7 +5,7 @@
 // shell 跟随内置终端默认：pwsh → powershell 兜底（normalizeTermShell 同语义）；
 // 命令字符串 → argv 的拼接是本模块纯函数 buildShellArgv。运行 id 固定 `memo-<itemId>`
 // 前缀，与 F5 的 run-N-build/run 互不干扰（run.js 对未知 id 静默忽略）。
-// 顶部纯函数不依赖 DOM/Wails，node:test 直接导入（memo-term.test.mjs）。
+// 顶部纯函数不依赖 DOM/Wails，node:test 直接导入（memo-term.test.ts）。
 import {iconSvg} from '../../core/icons.ts';
 import {whenAppEvents} from '../../core/app-events.ts';
 

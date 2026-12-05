@@ -1,7 +1,7 @@
 // ai-takeover.js：输入区接管卡宿主（工具审批 / 系统接管 / 计划批准 + 分发器与计数徽标折叠）。
 // 从 ai-panel.js 拆出（structure-cleanup 阶段 3）；phase3 A2 再拆同域兄弟模块 ai-patch-card.js /
 // ai-ask-cards.js（ctx 同源直传、宿主符号经 extras 注入），函数体逐字搬移。
-// classifyVerdictRows/askNavAction 纯函数留守（ai-takeover.test.mjs）；
+// classifyVerdictRows/askNavAction 纯函数留守（ai-takeover.test.ts）；
 // approvalTakeoverKey/Collapsed、dismissedPlanApproval、stickBottom 经访问器读写（核心域他处亦写）。
 import {iconSvg} from '../../core/icons.ts';
 import {createSwitch, createCheckbox} from '../../core/form-controls.ts';
@@ -23,7 +23,7 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
-// 审批卡判定区的行描述（纯函数，ai-takeover.test.mjs 覆盖）：
+// 审批卡判定区的行描述（纯函数，ai-takeover.test.ts 覆盖）：
 // info = {engine: '线性'|'语义'|插件短名, score, threshold, aiReason}。
 // 端侧引擎行只在 engine 有值时输出（分数按危险度着色：≥0.7 红，否则黄）；
 // AI 复核行只在 aiReason 非空时输出。旧会话没有结构化字段时调用方回退拼接文案。
@@ -44,7 +44,7 @@ export function classifyVerdictRows(info: any) {
     return rows;
 }
 
-// ask 接管卡的键盘导航决策（纯函数，ai-takeover.test.mjs 覆盖）。
+// ask 接管卡的键盘导航决策（纯函数，ai-takeover.test.ts 覆盖）。
 // 左右 = 在多个问题间前后切换（仅多题、且焦点不在输入框时；输入框里的左右要留给光标）；
 // 上下 = 在当前题的「选项 + 自己输入」之间移动焦点，回车/空格由原生 button 触发选中。
 // 返回 null 表示不拦截，交还浏览器默认行为。
@@ -251,7 +251,7 @@ export type AITakeoverDeps = {
      *   - 提问卡（`ai-ask-cards.ts`）：`askCountdownText` / `decideEnvCreation` /
      *     `skipAsk` / `submitAskAnswers` / `toggleAskPause`
      * 把它们提到上面显式声明是最自然的做法，但撞三条：
-     * ① `test/core/deps-shape.test.mjs` 对本文件的键数基线是 **31**，显式列出立刻 39 > 31 变红，
+     * ① `test/core/deps-shape.test.ts` 对本文件的键数基线是 **31**，显式列出立刻 39 > 31 变红，
      *    而本切片被要求不动 `BASELINES`（棘轮只能由主线在收口时上调）。
      * ② 主线正在把 `ai-panel` 迁成 `.ts`，那个调用点一共传 31 + 14 个键；删掉索引签名后多出的
      *    14 个会触发 excess-property 报错，等于把迁移卡在半路。

@@ -60,7 +60,7 @@ export const SHADOW_STYLE = [
 //   必须声明 HTML_INTEGRATION_POINTS 让子元素按 HTML 规则处理；
 // - USE_PROFILES 要带 html，否则 div/span 根本不在标签白名单里。
 // 放宽的只是「允许 foreignObject 内的 HTML 标签存在」：script / 事件属性 / javascript: / FORBID_TAGS
-// 里的标签照旧被剥（前端有对应断言，见 core/visual-spec.test.mjs）。
+// 里的标签照旧被剥（前端有对应断言，见 core/visual-spec.test.ts）。
 /** @param {Record<string, unknown> | null | undefined} [extra] 追加的 DOMPurify 配置键（三个消费方目前都无参调用） */
 export function svgSanitizeConfig(extra?: Record<string, unknown> | null | undefined) {
     return Object.assign({

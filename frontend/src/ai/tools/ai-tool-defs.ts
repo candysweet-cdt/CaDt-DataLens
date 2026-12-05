@@ -3,7 +3,7 @@
 // 定义表逐字搬移自 ai-panel.js（docs/unfinished-plans/structure-cleanup.md 阶段 3）；
 // 目录数据迁入并统一为单一来源（作者规则：新增工具必须同步写进目录，漏了测试会红）。
 // 新增工具的完整接线清单见 AGENTS.md「AI 工具增删改」；漏接线的守卫是
-// frontend/test/ai/ai-tool-wiring.test.mjs（目录 ↔ 档位下发 ↔ executeTool 分支 ↔ 工具卡元数据 ↔ 图标注册）。
+// frontend/test/ai/ai-tool-wiring.test.ts（目录 ↔ 档位下发 ↔ executeTool 分支 ↔ 工具卡元数据 ↔ 图标注册）。
 // appControlOn（设置 → AI → 权限 → AI 工具权限开关）与 mcpToolDefs（ai-mcp.js 缓存快照）经 ctx 注入。
 import {AI_WRITE_SCOPES} from '../core/ai-constants.ts';
 import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.ts';
@@ -1313,7 +1313,7 @@ export function buildSpawnAgentDef(choices: any, defaultRounds: any) {
 // 与 AI_TOOL_DEFS 按 name 一一对应，key 顺序即各组内的展示顺序；同组内文案相同的相邻条目
 // 渲染时合并成一行「name1 / name2：文案」。独立成表而不是内联进 def：def 对象会被原样发给
 // API（toolsForScope 与 ai-subagents 的 subToolsForCapabilities 都是直接 push def），内联字段会漏进
-// 请求载荷。作者规则：新增工具必须同步写进目录，漏了 ai-tool-defs.test.mjs 会红。
+// 请求载荷。作者规则：新增工具必须同步写进目录，漏了 ai-tool-defs.test.ts 会红。
 export const AI_TOOL_CATALOG = {
     list_dir: {group: 'read', blurb: 'List directory entries and file sizes; depth 2-8 recurses into a tree'},
     read_file: {group: 'read', blurb: 'Read file text (optionally a line range); always read before editing'},

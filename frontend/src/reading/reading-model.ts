@@ -1,6 +1,6 @@
 // 阅读模式纯函数模型（docs/finished-plans/reading-mode.md §2/§4/§5/§8）：
 // TOC 构建、排序、单元 ID、进度算法、joinSoftLines、失效恢复。
-// 无 DOM 依赖，Node --test 可直接跑（reading-model.test.mjs）。
+// 无 DOM 依赖，Node --test 可直接跑（reading-model.test.ts）。
 
 // 卷/章关键词：与 Go 侧 reading.go 正则镜像，改动需两边同步。
 const CN_NUM = '0-9零〇一二三四五六七八九十百千万两';

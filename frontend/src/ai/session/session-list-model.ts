@@ -10,7 +10,7 @@
 // 渲染层只能集成测。混在一个文件里，决策逻辑只能靠「跑整个列表渲染」间接验证。
 //
 // 依赖方向：本文件只 import L0 纯函数模块，不认识 ai-panel、不认识 DOM。
-// 由 test/core/packages-boundary.test.mjs 强制。
+// 由 test/core/packages-boundary.test.ts 强制。
 
 import {iconSvg} from '../../core/icons.ts';
 import {renderEmptyState} from '../../core/empty-state.ts';
@@ -127,7 +127,7 @@ export function orderSessionsWithOrchestration(list: any) {
     return out;
 }
 
-// 会话过滤命中（纯函数，配 ai-session-list.test.mjs）：按标题或会话 ID 子串匹配，
+// 会话过滤命中（纯函数，配 ai-session-list.test.ts）：按标题或会话 ID 子串匹配，
 // 大小写不敏感、去首尾空白；空串 = 不过滤（全命中）。标题取列表里实际显示的文案
 //（无标题会话显示「新会话」，输入「新」也要能命中它们）。
 export function sessionFilterHit(session: any, text: any) {
@@ -138,7 +138,7 @@ export function sessionFilterHit(session: any, text: any) {
     return title.includes(needle) || id.includes(needle);
 }
 
-// 工作区分组默认展开判定（纯函数，配 ai-session-list.test.mjs）：
+// 工作区分组默认展开判定（纯函数，配 ai-session-list.test.ts）：
 // - 用户手动切换过该分组（override 有布尔值）→ 尊重显式选择；
 // - 否则默认只展开当前工作区，其余收起；
 // - 未打开工作区（currentKey 为空）时展开第一个分组，避免所有会话都藏在收起的分组里。
@@ -159,7 +159,7 @@ export function workspaceGroupExpanded(key: any, group: any, env: any) {
     return key === (env && env.firstKey);
 }
 
-// 工作区内的自定义分组桶（纯函数，配 ai-session-list.test.mjs）：
+// 工作区内的自定义分组桶（纯函数，配 ai-session-list.test.ts）：
 // 把某工作区的 sessions 按 session.group 切成子分组。空分组名归「未分组」并置底，
 // 其余按组名排序（中文用 localeCompare 的 zh 排序），保证同一批会话的分组顺序稳定。
 // 每个桶带 name（'' = 未分组）/ sessions / latest（桶内最近活动时间，供渲染排序用）。
@@ -191,7 +191,7 @@ export function subgroupPageKey(archived: any, groupKey: any, subName: any) {
     return (archived ? 'archived:' : 'active:') + String(groupKey || '') + ':' + String(subName || '');
 }
 
-// 会话是否挂「超限」胶囊（纯函数，配 ai-session-list.test.mjs）：判定线 = 新版读取上限
+// 会话是否挂「超限」胶囊（纯函数，配 ai-session-list.test.ts）：判定线 = 新版读取上限
 // 256 MB（严格超限，与 session-too-large: 的产出口径一致）。
 // 三类可判定来源：① hydrate/打开时自动整理失败（_tidyFailed）；② live 段自身超限
 // （_liveDominant，真空角落）；③ 已载入会话的 stat 体积越过 256 MB 线（运行中长出来的）。
@@ -217,7 +217,7 @@ export function sessionOverLimitTip(session: any) {
     return '正文 ' + aiFormatBytes(size) + '，超过 256 MB 读取上限：下次打开自动整理归档';
 }
 
-// 会话右键菜单项组装（纯函数，配 ai-session-list.test.mjs）：act 是符号动作键，
+// 会话右键菜单项组装（纯函数，配 ai-session-list.test.ts）：act 是符号动作键，
 // showSessionMenu 负责映射成真实闭包。显隐规则——不适用的项直接不出现：
 // 支线才有「提升为独立会话」、信箱有积压才有「清空信箱」、
 // 磁盘存储才有「复制会话路径」（内存/legacy 模式没有磁盘路径可复制）、
@@ -255,7 +255,7 @@ export function buildSessionMenuItems(session: any, env: any) {
     return items;
 }
 
-// 工作区分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.mjs）：act 是符号动作键，
+// 工作区分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.ts）：act 是符号动作键，
 // showWorkspaceMenu 负责映射成真实闭包。有 path 的分组给「资源管理器显示 / 复制路径 /
 // 新窗口打开 / 在此新建会话 / 关闭此工作区」；未关联工作区的分组只给「打开文件夹 / 最近打开」。
 // 关闭工作区对所有带 path 的分组出现（隐藏是全局语义，不只当前工作区）；已隐藏的分组
@@ -305,7 +305,7 @@ export function buildWorkspaceMenuItems(group: any, env: any) {
     return items;
 }
 
-// 自定义子分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.mjs）：act 是符号动作键，
+// 自定义子分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.ts）：act 是符号动作键，
 // showSubgroupMenu 负责映射成真实闭包。命名分组才有「重命名 / 解散」；未分组只有新建；
 // 归档区的桶不给「在此分组新建会话」（归档会话不该被新建出来）。解散把组内会话移入未分组。
 // env.groupKey 为空（未关联工作区）时不给新建——那条桶没有工作区归属，新建会错绑当前工作区。
@@ -324,13 +324,13 @@ export function buildSubgroupMenuItems(sub: any, env: any) {
     return items;
 }
 
-// 子分组折叠判定（纯函数，配 ai-session-list.test.mjs）：默认展开；只有用户显式折叠过
+// 子分组折叠判定（纯函数，配 ai-session-list.test.ts）：默认展开；只有用户显式折叠过
 //（folded.has(key)）才收起。过滤时渲染层强制展开，不经过这里。
 export function subgroupFolded(key: any, env: any) {
     return !!(env && env.folded && typeof env.folded.has === 'function' && env.folded.has(key));
 }
 
-// 会话条目副标题文案（纯函数，配 ai-session-list.test.mjs）：条数经 core/humanize 的 formatCount
+// 会话条目副标题文案（纯函数，配 ai-session-list.test.ts）：条数经 core/humanize 的 formatCount
 // 加千分位，只作用于 UI 展示；给模型看的 session.messages 数字字段保持原值，不经这里。
 export function sessionMetaText(count: any, archived: any, timeText: any) {
     return (archived ? '已归档 · ' : '') + formatCount(count) + ' 条消息 · ' + timeText;
@@ -338,7 +338,7 @@ export function sessionMetaText(count: any, archived: any, timeText: any) {
 
 // 会话的「定时」胶囊：只统计绑定该会话且仍启用的任务（与头部定时胶囊同源口径，
 // 只是从「当前会话」换成「每条会话各自」）。停用的任务不显示——胶囊表达的是
-// 「这个会话还会被定时唤醒」，停用即不再是。纯函数，配 ai-session-list.test.mjs。
+// 「这个会话还会被定时唤醒」，停用即不再是。纯函数，配 ai-session-list.test.ts。
 export function sessionScheduleTasksOf(tasks: any, sessionId: any) {
     const id = String(sessionId || '');
     if (!id || !Array.isArray(tasks)) return [];

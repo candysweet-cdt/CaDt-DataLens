@@ -4,7 +4,7 @@
 // 于是复核环节长期 fail-closed 转人工（表现为审批卡「分类器输出无法解析」）。
 // 这里改为：括号配对扫描取全部顶层对象 → 从后往前逐个尝试 → 短答复纯文本兜底。
 // 安全边界：只有明确的 allow 才放行，任何异常 / 歧义一律转人工（fail-closed）。
-// 纯函数、无 DOM 依赖，测试见 ai-classifier-verdict.test.mjs。
+// 纯函数、无 DOM 依赖，测试见 ai-classifier-verdict.test.ts。
 import {aiTextOf} from '../core/ai-constants.ts';
 
 const MAX_CANDIDATES = 12;

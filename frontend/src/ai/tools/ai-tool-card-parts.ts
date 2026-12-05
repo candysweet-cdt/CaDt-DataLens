@@ -635,7 +635,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
 // 而 status 可能被迟到回来的审批 / 分类器回调改回 running（executeTool 里的早期放行路径），
 // 于是出现「头部已停止、正文写正在执行命令…、spinner 一直转」的自相矛盾卡片。
 // 头部状态（toolStateText）本来就先看 interrupted，渲染其余部分必须同一口径。
-// 导出供 ai-tool-cards.test.mjs 防回归。
+// 导出供 ai-tool-cards.test.ts 防回归。
 export function toolIsLive(message: any) {
     if (!message || message.interrupted) return false;
     return message.status === 'running';

@@ -7,7 +7,7 @@
 //
 // 另一条更容易漏的路径：底部 overlay 收起 / 面板缩放 / 重绘会把 scrollTop 钳小，监听里
 // 「scrollTop 比上一帧小 → 用户上滚」的判定同样会被骗。所以判定与手势状态都收在这里，
-// 供 ai-panel 的滚动监听与留白刷新共用，并有 ai-scroll-follow.test.mjs 作护栏。
+// 供 ai-panel 的滚动监听与留白刷新共用，并有 ai-scroll-follow.test.ts 作护栏。
 
 // 距底多少像素以内算「在底部」（恢复贴底 / 判定贴底态）
 export const BOTTOM_SLACK = 80;

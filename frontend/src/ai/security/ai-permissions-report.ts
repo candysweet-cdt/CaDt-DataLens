@@ -10,7 +10,7 @@
 //
 // 探针只传字符串，不解析真实路径、不读文件、不触发任何审批通道。
 
-// 代表场景（与 test/ai/security/permission-policy.test.mjs 的方向性断言同源）
+// 代表场景（与 test/ai/security/permission-policy.test.ts 的方向性断言同源）
 export const PERMISSION_PROBES = [
     {label: '工作区内写', capability: 'fs_write', input: {kind: 'write', subject: 'src/a.js'}},
     {label: '工作区外写', capability: 'fs_write_outside', input: {kind: 'write', subject: 'D:/other/a.js', outOfWorkspace: true}},

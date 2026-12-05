@@ -16,6 +16,9 @@ type ReadOnlyDoc = {
     readOnlyLocked?: boolean;
     large?: boolean;
     binary?: boolean;
+    // 真实文档对象还带 name / path / id 等字段；判定只用上面四个，这里放开其余键，
+    // 免去调用方（含测试桩）为「结构类型多余属性」报错。
+    [key: string]: any;
 };
 
 // 只读判定用到的设置子集。

@@ -110,7 +110,7 @@ export interface AIAppPreference {
  * ## 形状的真源与守卫
  * 真源是 `config/ai-config-normalize.ts` 的 `normalizeAIConfig`（逐字段归一）。这里是
  * 一份**手写投影**——手写必然漂移，所以配了机器守卫：
- * `test/ai/core/ai-config-shape.test.mjs` 双向核对「本接口的键集合 == normalizeAIConfig
+ * `test/ai/core/ai-config-shape.test.ts` 双向核对「本接口的键集合 == normalizeAIConfig
  * 返回字面量的键集合」，多一个少一个都红。加字段时两边一起改，不要只改一边。
  *
  * ## 为什么有 4 个字段是 unknown[]
