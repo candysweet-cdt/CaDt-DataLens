@@ -55,6 +55,11 @@ export const EVENT_SCOPES = Object.freeze({
     'orchestration-arbiter-event': 'workspace',
     'orchestration-arbiter-handoff': 'workspace',
     'orchestration-audit': 'workspace',
+    // git 仓库根监听（Go internal/watch/gitroot.go）：工作区是仓库子目录时，窗口自己的
+    // workspace-changed 看不到仓库根上的提交 / 切分支。payload.root = 仓库根，消费端（只有
+    // bridge/views/bridge-git.ts）onApp 收后按 root 自行路由。独立事件名是为了不往
+    // workspace-changed 里灌第二路——破坏防护按它计数，会重复。
+    'git-changed': 'workspace',
     // 注意：resource-changed 目前实际以 onApp 全窗广播消费（watch.Emit 未带 sender，
     // onResource 的 owns 谓词通道已建未接）——消费端有 kind/租约幂等兜底。改接线前
     // 先给 Go 侧 watch 事件带上归属，不要只动这张表。

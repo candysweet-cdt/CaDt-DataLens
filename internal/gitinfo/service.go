@@ -3,17 +3,40 @@ package gitinfo
 // service.go：Wails 绑定承载类型（原根 gitinfo_app.go，37 条 Git 绑定）。
 // App 匿名嵌入 *Service 后方法自动进 *App 方法集，前端 FQN 仍是 main.App.Git<x>。
 // 工作树写静默钩子随 Deps 在构造期注入（不再是包级变量）。
+// 状态缓存（在飞合并 / 上一份好结果）与 HEAD 文本缓存随 Service 构造，见 statuscache.go / headtext.go。
 
 // Service 是 Git 浅集成的绑定承载类型。
 type Service struct {
-	deps Deps
+	deps     Deps
+	status   *statusCache
+	headText *headTextCache
+	// run 是执行 git 的入口（gitRunOut 形态）；测试替换它来断言「命中缓存时不再拉起 git 进程」。
+	run func(dir string, args []string, timeoutMs int) (stdout, stderr string, code int, err error)
 }
 
 // New 构造绑定承载类型。
-func New(deps Deps) *Service { return &Service{deps: deps} }
+func New(deps Deps) *Service {
+	return &Service{deps: deps, status: newStatusCache(), headText: newHeadTextCache(), run: gitRunOut}
+}
 
+// touch 标记一次会改动仓库状态的操作：前后各让状态缓存失效一次。
+//
+//	前：之后到达的轮询 / 事件刷新不再并入动作前就在飞的那次；
+//	后：动作期间才起跑的那次可能读到动作中途的状态，动作后的显式刷新不能并入它。
+//
+// 两次都不能省——少了后一次，「动作期间起跑的轮询」正好被「动作后的显式刷新」并入，
+// 面板就会闪回动作之前的状态。
+func (s *Service) touch(dir string) {
+	s.status.invalidate(dir)
+}
+
+// GitStatusFor 经状态缓存返回：同一目录的在飞调用合并成一次，失败时换入上一份好结果。
 func (s *Service) GitStatusFor(dir string) (*GitTreeStatus, error) {
-	return StatusFor(dir)
+	st := s.status.get(dir, func() *GitTreeStatus {
+		out, _ := StatusFor(dir)
+		return out
+	})
+	return st, nil
 }
 
 func (s *Service) GitBranchesFor(dir string, includeRemote bool) (*GitBranchesResult, error) {
@@ -21,18 +44,26 @@ func (s *Service) GitBranchesFor(dir string, includeRemote bool) (*GitBranchesRe
 }
 
 func (s *Service) GitCheckoutBranch(dir string, name string, remote bool) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return CheckoutBranch(dir, name, remote, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitCreateBranch(dir string, name string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return CreateBranch(dir, name, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitCheckoutRefFor(dir string, ref string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return CheckoutRef(dir, ref, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitPullFor(dir string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return Pull(dir, s.deps.OnMutateWorktree)
 }
 
@@ -49,10 +80,14 @@ func (s *Service) GitCloneRepository(url string, target string) (*GitOperationRe
 }
 
 func (s *Service) GitCommitChanges(dir string, message string, paths []string, amend bool, push bool) (*GitCommitResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return CommitChanges(dir, message, paths, amend, push)
 }
 
 func (s *Service) GitRollbackFor(dir string, paths []string, untracked []string) error {
+	s.touch(dir)
+	defer s.touch(dir)
 	return RollbackFor(dir, paths, untracked, s.deps.OnMutateWorktree)
 }
 
@@ -66,10 +101,6 @@ func (s *Service) GitRecentLogFor(dir string, limit int) (string, error) {
 
 func (s *Service) GitDiffFor(dir string, path string) (*GitDiffResult, error) {
 	return DiffFor(dir, path)
-}
-
-func (s *Service) GitLineMarksFor(dir string, path string, content string) (*GitLineMarks, error) {
-	return LineMarksFor(dir, path, content)
 }
 
 // ===== AI 隔离 worktree（引擎在 internal/gitinfo/worktree.go；回灌审批仍走 patch 壳与前端） =====
@@ -137,26 +168,38 @@ func (s *Service) GitGraphRefs(dir string) (*GitGraphRefsResult, error) {
 }
 
 func (s *Service) GitGraphCheckout(dir, ref string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return GraphCheckout(dir, ref, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphReset(dir, sha, mode string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return GraphReset(dir, sha, mode, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphCherryPick(dir, sha string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return GraphCherryPick(dir, sha, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphCreateBranch(dir, name, sha string, checkout bool) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return GraphCreateBranch(dir, name, sha, checkout)
 }
 
 func (s *Service) GitGraphCheckoutForce(dir, ref string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return GraphCheckoutForce(dir, ref, s.deps.OnMutateWorktree)
 }
 
 func (s *Service) GitGraphCheckoutSmart(dir, ref string) (*GitOperationResult, error) {
+	s.touch(dir)
+	defer s.touch(dir)
 	return GraphCheckoutSmart(dir, ref, s.deps.OnMutateWorktree)
 }
 

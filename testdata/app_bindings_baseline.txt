@@ -436,6 +436,7 @@ UnwatchWipeguardRoot
 UnwatchWorkspace
 UnwatchWorkspaceFor
 UpdatePluginFromUrl
+WatchGitRoot
 WatchWipeguardRoot
 WatchWorkspace
 WatchWorkspaceFor

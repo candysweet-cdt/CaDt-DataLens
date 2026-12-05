@@ -143,7 +143,7 @@ func reparseRelPathsSkipHeavy(dir string) []string {
 func gitRunEnv(dir string, args []string, extraEnv map[string]string, stdin string, timeoutMs int) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, gitExe(), args...)
 	cmd.Dir = dir
 	executil.HideCommandWindow(cmd)
 	applyGitCancel(cmd) // 与 gitRun 同款：超时杀整棵进程树，别留孤儿握住输出管道

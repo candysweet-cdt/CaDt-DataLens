@@ -81,14 +81,18 @@ func (w *Watcher) WatchWorkspaceFor(owner, root string) error {
 		w.setSlotLocked(owner, nil)
 	}
 	if root == "" {
+		// 工作区槽撤了：登记过仓库根的窗口要为它单开一路，否则 git 刷新立刻失明
+		w.reconcileGitRootLocked(owner)
 		w.mu.Unlock()
 		return nil
 	}
 	if err := validateWorkspaceRoot(root); err != nil {
+		w.reconcileGitRootLocked(owner)
 		w.mu.Unlock()
 		return err
 	}
 	w.setSlotLocked(owner, w.startWorkspaceWatch(owner, root))
+	w.reconcileGitRootLocked(owner)
 	w.mu.Unlock()
 	return nil
 }
@@ -166,6 +170,7 @@ func (w *Watcher) UnwatchWorkspaceFor(owner string) {
 	w.mu.Lock()
 	old := w.slotLocked(owner)
 	w.setSlotLocked(owner, nil)
+	w.reconcileGitRootLocked(owner)
 	w.mu.Unlock()
 	stopSlotLocked(old)
 }
@@ -173,15 +178,21 @@ func (w *Watcher) UnwatchWorkspaceFor(owner string) {
 // UnwatchAll 停掉全部监听槽（应用退出收口用）。
 func (w *Watcher) UnwatchAll() {
 	w.mu.Lock()
-	slots := make([]*watchSlot, 0, len(w.slots)+len(w.wipeguardRoots))
+	slots := make([]*watchSlot, 0, len(w.slots)+len(w.wipeguardRoots)+len(w.gitRoots))
 	for _, s := range w.slots {
 		slots = append(slots, s)
 	}
 	for _, subscription := range w.wipeguardRoots {
 		slots = append(slots, subscription.slot)
 	}
+	for _, g := range w.gitRoots {
+		if g.slot != nil {
+			slots = append(slots, g.slot)
+		}
+	}
 	w.slots = map[string]*watchSlot{}
 	w.wipeguardRoots = nil
+	w.gitRoots = nil
 	w.mu.Unlock()
 	for _, s := range slots {
 		stopSlotLocked(s)

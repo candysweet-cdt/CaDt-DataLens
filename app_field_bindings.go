@@ -154,6 +154,16 @@ func (a *App) UnwatchWipeguardRoot(ctx context.Context, root string) error {
 	return nil
 }
 
+// ==================== git 仓库根监听 ====================
+// 工作区是仓库子目录时，窗口自己的 workspace-changed 看不到仓库根上的提交 / 切分支（gitdir 在
+// 监听根之外）。前端拿到仓库根后登记这一槽；事件走独立的 git-changed，只供 git 状态刷新消费。
+
+// WatchGitRoot 给调用方窗口登记 git 仓库根的监听（一窗一槽，重复调用换根；传空串 = 停掉）。
+// 窗口的工作区监听恰好盯着同一个根时不重复开路；平台不支持目录监听时返回错误（调用方退回轮询）。
+func (a *App) WatchGitRoot(ctx context.Context, root string) error {
+	return watch.WatchGitRoot(a.Watcher, watchOwnerName(ctx), root)
+}
+
 // releaseWindowOwnedState 窗口关闭时摘掉该窗口名下的一切监听与租约（工作区监听
 // 槽 / 资源监听 / memo 写权租约）。浏览器实例的回收单独走 BrowserCloseByOwner
 // （见 window_factory.go 的 WindowClosing 钩子）。
@@ -162,6 +172,8 @@ func (a *App) releaseWindowOwnedState(owner string) {
 		return
 	}
 	a.Watcher.UnwatchWorkspaceFor(owner)
+	// git 仓库根监听同属这个窗口：工作区槽一撤它会补开一路，紧接着在这里一并摘掉
+	watch.UnwatchGitRoot(a.Watcher, owner)
 	// 插件后台服务声明按窗口分槽：窗口没了就撤掉自己那份，别的窗口还在声明的继续跑。
 	if err := a.AppServices.DropOwner(owner); err != nil {
 		writeAppLog("warn", "窗口关闭撤销后台服务声明失败：%s（%v）", owner, err)

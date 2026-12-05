@@ -197,7 +197,9 @@ function renderGitPanel() {
         deps.els.gitCommitPushBtn.disabled = true;
         return;
     }
-    deps.els.gitHint.textContent = '';
+    // 状态没取到时界面保留着上一份结果（见 bridge-git.ts 的 stale）：说明白，别让它看着像现状
+    const stale = !!deps.gitStateCache.stale;
+    deps.els.gitHint.textContent = stale ? '状态暂时取不到，显示的是上一次的结果' : '';
     deps.els.gitCommitBtn.disabled = false;
     deps.els.gitCommitPushBtn.disabled = false;
     const changes: any[] = [];
@@ -210,7 +212,7 @@ function renderGitPanel() {
     if (!changes.length && !untracked.length) {
         const empty = document.createElement('div');
         empty.className = 'git-empty';
-        empty.textContent = '（工作区干净，没有变更）';
+        empty.textContent = stale ? '（暂时取不到工作区状态，稍后自动重试）' : '（工作区干净，没有变更）';
         deps.els.gitChanges.appendChild(empty);
         return;
     }

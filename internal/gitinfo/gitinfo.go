@@ -50,19 +50,7 @@ func gitProbeReason(dir string, err error) string {
 
 // git 浅集成：调系统 git（VS Code 同款做法），只读查询。
 // git 未安装或目录不在仓库内时优雅降级（Available=false）。
-
-type GitFileState struct {
-	Path  string `json:"path"`
-	State string `json:"state"` // new / modified / deleted / renamed / conflict
-}
-
-type GitTreeStatus struct {
-	Available bool           `json:"available"`
-	Reason    string         `json:"reason,omitempty"`
-	Root      string         `json:"root,omitempty"`
-	Branch    string         `json:"branch,omitempty"`
-	Entries   []GitFileState `json:"entries"`
-}
+// 状态查询（StatusFor / GitTreeStatus）在 status.go，行级色条在 headtext.go。
 
 type GitDiffResult struct {
 	HasChanges bool   `json:"hasChanges"`
@@ -140,9 +128,29 @@ func applyGitCancel(cmd *exec.Cmd) {
 }
 
 func gitRun(dir string, args []string, timeoutMs int) (string, int, error) {
+	out, stderr, code, err := gitRunOut(dir, args, timeoutMs)
+	if err != nil {
+		return "", -1, err
+	}
+	// 失败时把 stderr 并入返回文本：git 把错误与冲突清单写到 stderr
+	//（"error: Your local changes ... would be overwritten by checkout:" + 文件列表），
+	// 只返回 stdout 会让 parseCheckoutConflictFiles 恒空，前端三选一冲突对话框
+	// 永远无法触发，用户没法从 UI 处理脏工作树签出。
+	if code != 0 && stderr != "" {
+		if out != "" && !strings.HasSuffix(out, "\n") {
+			out += "\n"
+		}
+		out += stderr
+	}
+	return out, code, nil
+}
+
+// gitRunOut 是 gitRun 的原始形态：stdout / stderr 分开返回，退出码非 0 时也不合并。
+// 给需要按行解析 stdout 的调用点用（repoProbe）——并进 stderr 之后行号就对不上了。
+func gitRunOut(dir string, args []string, timeoutMs int) (stdout, stderr string, code int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, gitExe(), args...)
 	cmd.Dir = dir
 	executil.HideCommandWindow(cmd) // CREATE_NO_WINDOW，防 GUI 进程拉起 git 时闪黑窗；非 Windows 空实现
 	applyGitCancel(cmd)             // 超时/取消杀整棵进程树，别留孤儿握住管道（见 applyGitCancel 注释）
@@ -151,33 +159,21 @@ func gitRun(dir string, args []string, timeoutMs int) (string, int, error) {
 	// 别的仓库里设置了它们），它们会让 cmd.Dir 失效——git 跑到别的仓库去。
 	// 逐个剔除而不是整体换空环境，保留 PATH / HOME / 代理等正常配置。
 	cmd.Env = sanitizeGitEnv(os.Environ())
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	var out, errb strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
 	runErr := cmd.Run()
-	code := 0
 	if runErr != nil {
 		if exitErr, ok := runErr.(*exec.ExitError); ok {
 			code = exitErr.ExitCode()
 		} else {
-			return "", -1, runErr
+			return "", "", -1, runErr
 		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", -1, fmt.Errorf("git 命令超时")
+		return "", "", -1, fmt.Errorf("git 命令超时")
 	}
-	out := stdout.String()
-	// 失败时把 stderr 并入返回文本：git 把错误与冲突清单写到 stderr
-	//（"error: Your local changes ... would be overwritten by checkout:" + 文件列表），
-	// 只返回 stdout 会让 parseCheckoutConflictFiles 恒空，前端三选一冲突对话框
-	// 永远无法触发，用户没法从 UI 处理脏工作树签出。
-	if code != 0 && stderr.Len() > 0 {
-		if out != "" && !strings.HasSuffix(out, "\n") {
-			out += "\n"
-		}
-		out += stderr.String()
-	}
-	return out, code, nil
+	return out.String(), errb.String(), code, nil
 }
 
 // gitEnvRedirectKeys 会重定向 git 仓库位置的变量：一律剔除，保证 cmd.Dir 就是 git 眼中的仓库。
@@ -208,105 +204,6 @@ func sanitizeGitEnv(environ []string) []string {
 	}
 	// GUI 进程没有可用终端：禁止 git 等待终端输入，网络操作失败时直接返回输出
 	return append(out, "GIT_TERMINAL_PROMPT=0")
-}
-
-// gitBadgeState 返回细分状态：untracked/added/modified/deleted/renamed/conflict/ignored。
-func gitBadgeState(x, y byte) string {
-	if x == '!' || y == '!' {
-		return "ignored"
-	}
-	if x == '?' || y == '?' {
-		return "untracked"
-	}
-	if x == 'U' || y == 'U' {
-		return "conflict"
-	}
-	if x == 'D' || y == 'D' {
-		return "deleted"
-	}
-	if x == 'R' || y == 'R' {
-		return "renamed"
-	}
-	if x == 'A' || x == 'C' {
-		return "added"
-	}
-	if y == 'M' || y == 'T' || x == 'M' || x == 'T' {
-		return "modified"
-	}
-	return "modified"
-}
-
-// StatusFor 返回 dir 所在仓库的文件状态（供文件树角标）。
-func StatusFor(dir string) (*GitTreeStatus, error) {
-	status := &GitTreeStatus{Entries: []GitFileState{}}
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		status.Reason = "没有打开的目录"
-		return status, nil
-	}
-	out, code, err := gitRun(dir, []string{"rev-parse", "--is-inside-work-tree"}, 5000)
-	if err != nil {
-		status.Reason = gitProbeReason(dir, err)
-		return status, nil
-	}
-	if code != 0 || strings.TrimSpace(out) != "true" {
-		status.Reason = "不在 git 仓库内"
-		return status, nil
-	}
-	status.Available = true
-	if root, _, _ := gitRun(dir, []string{"rev-parse", "--show-toplevel"}, 5000); err == nil {
-		status.Root = strings.TrimSpace(root)
-	}
-	if branch, bcode, _ := gitRun(dir, []string{"rev-parse", "--abbrev-ref", "HEAD"}, 5000); bcode == 0 {
-		status.Branch = strings.TrimSpace(branch)
-	}
-	raw, code, err := gitRun(dir, []string{"status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored"}, 10000)
-	if err != nil || code != 0 {
-		return status, nil
-	}
-	parts := strings.Split(raw, "\x00")
-	for i := 0; i < len(parts); i++ {
-		part := parts[i]
-		if len(part) < 4 {
-			continue
-		}
-		x, y := part[0], part[1]
-		path := part[3:]
-		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
-			i++ // 重命名的旧路径占一个 NUL 字段
-		}
-		// 未跟踪项在 normal 模式下是折叠的目录（?? dir/）：跳过，下面用
-		// ls-files --others 展开到文件级，避免列表里出现「目录伪装成文件」的条目。
-		if x == '?' || y == '?' {
-			continue
-		}
-		// 忽略目录在 porcelain 输出中带尾斜杠（!! dir/），去掉以匹配文件树行路径
-		path = strings.TrimSuffix(path, "/")
-		status.Entries = append(status.Entries, GitFileState{
-			Path:  filepath.ToSlash(filepath.Join(status.Root, filepath.FromSlash(path))),
-			State: gitBadgeState(x, y),
-		})
-	}
-	// 未跟踪文件另取：--untracked-files=all 会把 --ignored 也展开成上千条
-	//（本仓库实测 10 → 2917），而 git 面板每 3 秒轮询一次，不能这么换。
-	// ls-files --others --exclude-standard 天然不含 ignored 条目，输出恒为文件级；
-	// 从仓库根跑让路径口径与 status 一致（dir 可能是仓库子目录）。
-	lsRoot := status.Root
-	if lsRoot == "" {
-		lsRoot = dir
-	}
-	if out, code, err := gitRun(lsRoot, []string{"ls-files", "--others", "--exclude-standard", "-z"}, 10000); err == nil && code == 0 {
-		for _, p := range strings.Split(out, "\x00") {
-			if p == "" {
-				continue
-			}
-			status.Entries = append(status.Entries, GitFileState{
-				Path:  filepath.ToSlash(filepath.Join(lsRoot, filepath.FromSlash(p))),
-				State: "untracked",
-			})
-		}
-	}
-	return status, nil
 }
 
 // ===== 分支弹窗（IDEA 式分支管理） =====
@@ -987,28 +884,6 @@ type GitLineMarks struct {
 	Added     []int `json:"added"`
 	Modified  []int `json:"modified"`
 	DelBefore []int `json:"delBefore"`
-}
-
-// LineMarksFor 对比 HEAD 中的版本与传入的编辑器内容，产出行级标记。
-// path 为仓库内文件的绝对路径；文件不在 HEAD 中时视为空基线（全部算新增）。
-func LineMarksFor(dir string, path string, content string) (*GitLineMarks, error) {
-	dir = strings.TrimSpace(dir)
-	path = strings.TrimSpace(path)
-	if dir == "" || path == "" {
-		return nil, fmt.Errorf("缺少目录或文件路径")
-	}
-	rootOut, _, err := gitRun(dir, []string{"rev-parse", "--show-toplevel"}, 5000)
-	if err != nil {
-		return nil, err
-	}
-	root := strings.TrimSpace(rootOut)
-	headText := ""
-	if rel := repoRelPath(root, path); rel != "" {
-		if out, code, _ := gitRun(dir, []string{"show", "HEAD:" + rel}, 10000); code == 0 {
-			headText = out
-		}
-	}
-	return computeLineMarks(headText, content), nil
 }
 
 // repoRelPath 把仓库内绝对路径转成仓库相对路径（正斜杠；Windows 下按大小写不敏感匹配仓库根）。

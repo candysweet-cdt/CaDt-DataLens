@@ -118,7 +118,9 @@ function dynamicSubscribedNames() {
 function frontendEvents() {
     const subscribed = new Map();
     const selfEmitted = new Map();
-    const SUB_RE = /(?:__appEvents\.[a-zA-Z]+|appEvents\.[a-zA-Z]+|bridge\.[a-zA-Z]+)\(\s*'([^']+)'/g;
+    // onAppEvent('x') 是 core/app-events.ts 给域模块的简写（仍走桥）：漏了它，只经简写订阅的
+    // 事件会被误判成「Go 在发射但没人消费」。
+    const SUB_RE = /(?:__appEvents\.[a-zA-Z]+|appEvents\.[a-zA-Z]+|bridge\.[a-zA-Z]+|onAppEvent)\(\s*'([^']+)'/g;
     const EMIT_RE = /EventsEmit\(\s*'([^']+)'/g;
     for (const file of walkJs(FRONTEND_SRC)) {
         const rel = relative(FRONTEND_SRC, file).split(sep).join('/');
@@ -158,6 +160,9 @@ test('抽取器健全：两侧都能看见已知事件，且 ai-* 常量被解�
     // 前端侧：字面量订阅与动态注册各取一个已知的
     assert.ok(subscribed.has('settings-changed'), '前端侧认不出事件桥订阅（抽取器坏了）');
     assert.ok(subscribed.has('ai-chunk'), '前端侧认不出 ai-* 动态注册列表（抽取器坏了）');
+    // 域模块简写 onAppEvent('x')：bridge-git.ts 对 settings-changed 的订阅只有这一种写法
+    assert.ok((subscribed.get('settings-changed') || []).some((p) => p.startsWith('bridge/views/bridge-git.ts:')),
+        '前端侧认不出 onAppEvent 简写订阅（抽取器坏了）');
     // 前端自发射：settings-changed 是前端广播的（Go 不发射它）
     assert.ok(selfEmitted.has('settings-changed'), '前端侧认不出自己的 EventsEmit');
     assert.ok(emitted.size >= 20, 'Go 发射集合小得不像话（' + emitted.size + '），正则或跳过规则被改坏了');

@@ -22,6 +22,7 @@ type Watcher struct {
 	mu             sync.Mutex
 	slots          map[string]*watchSlot
 	wipeguardRoots map[string]*wipeguardRootWatch
+	gitRoots       map[string]*gitRootWatch // git 刷新用的仓库根登记（见 gitroot.go）
 }
 
 func (w *Watcher) logf(level, format string, args ...any) { w.deps.logf(level, format, args...) }

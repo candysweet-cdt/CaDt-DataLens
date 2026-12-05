@@ -1,8 +1,15 @@
 // git 浅集成：状态缓存、徽标、最近提交/文件历史/diff、回滚。
 // 从 bridge-ui.js 拆出；gitStateCache、gitGroupCollapsed 与 gitUncheckedFiles 是跨模块共享的活引用（原地变更，非快照）。
+//
+// 状态怎么保持新鲜（节奏的纯函数计算在 views/git-poll-cadence.ts）：
+//   主信号 = 文件监听事件（workspace-changed / git-changed）：仓库一变，防抖后刷；
+//   兜底   = 慢轮询：监听覆盖仓库根时 60 秒一次，只防监听失灵；
+//   退路   = 监听覆盖不到时（平台不支持、仓库根监听没登记成），按「设置间隔 + 耗时退避」轮询。
+// 以前是纯轮询：仓库一个字没变也每 3 秒扫一遍（实测一轮 577 ms / 15 个进程）。
 
 import {onAppEvent} from '../../core/app-events.ts';
-import {gitPollIntervalMs, nextGitPollDelayMs} from './git-poll-cadence.ts';
+import {pathKey} from '../../core/event-scope.ts';
+import {GIT_FOCUS_MAX_AGE_MS, gitEventFlushDelayMs, gitEventsAllIgnored, gitFallbackDelayMs, gitPollIntervalMs} from './git-poll-cadence.ts';
 
 // git 状态缓存（原地变更的活引用，跨模块共享，非快照）。
 type BridgeGitState = {
@@ -14,9 +21,16 @@ type BridgeGitState = {
     reason: string;
     untrackedSet: Set<string>;
     ignoredSet: Set<string>;
+    // HEAD 提交 oid：变了 = 行级色条的对比基线变了。
+    head: string;
+    // 最近一次没取到状态：界面保留着上一份结果。提交面板据此提示「显示的是上一次的结果」。
+    stale: boolean;
 };
 // git 状态行（GitTreeStatus.entries 的值；d.ts 尚为待补 unknown，本地收窄）。
 type BridgeGitEntry = { path: string; state: string; };
+// GitTreeStatus（后端 internal/gitinfo/status.go）：head = HEAD 提交；rev = 内容指纹，
+// 两份结果指纹相同 ⇔ 仓库状态没变；stale = 这次没取到、entries 是上一份好结果。
+type BridgeGitStatus = { available?: boolean; branch?: string; reason?: string; root?: string; head?: string; rev?: string; stale?: boolean; entries?: BridgeGitEntry[]; };
 // createBridgeGit 依赖（bridge-ui.js 的 git 分域；main.js 组合根传 getter）。
 type BridgeGitDeps = {
     backend: import('../../types/backend.d').Backend;
@@ -41,16 +55,16 @@ export function createBridgeGit(deps: BridgeGitDeps) {
 
 // ===== git 浅集成 =====
 
-const gitStateCache: BridgeGitState = {dir: '', repoRoot: '', map: new Map(), branch: '', available: false, reason: '', untrackedSet: new Set(), ignoredSet: new Set()};
+const gitStateCache: BridgeGitState = {dir: '', repoRoot: '', map: new Map(), branch: '', available: false, reason: '', untrackedSet: new Set(), ignoredSet: new Set(), head: '', stale: false};
 const gitGroupCollapsed = {changes: false, untracked: false};
 // 提交面板里被取消勾选的文件（归一化路径）。跨轮询重渲染保留，随文件消失（提交/回滚/外部还原）与工作区切换自动清理
 
 const gitUncheckedFiles: Set<string> = new Set();
 
 let gitTimer: ReturnType<typeof setTimeout> | null = null;
-// 轮询在飞去重：上一轮没返回就跳过本轮。慢仓库上 setInterval 会叠出十几个并发
+// 刷新在飞去重：上一轮没返回就跳过本轮。慢仓库上 setInterval 会叠出十几个并发
 // git status（进程与 CPU 一起堆积——Gitee issue IL0NFQ，P0）。
-// 守卫放在**轮询入口**而不是 refreshGitStatus 内部：用户动作（回滚后重取、面板刷新按钮）
+// 守卫放在**调度入口**而不是 refreshGitStatus 内部：用户动作（回滚后重取、面板刷新按钮）
 // 调 refreshGitStatus 时必须能发起一次新查询，否则会读到动作之前的状态。
 let gitPollBusy = false;
 // 上一轮实测耗时：慢仓库据此退避（见 views/git-poll-cadence.ts）。
@@ -58,6 +72,21 @@ let gitPollLastCostMs = 0;
 // 已生效的间隔（毫秒；0 = 关闭）：settings-changed 只在间隔真的变了时才重排定时器，
 // 否则拖分割线这类高频广播会把下一次轮询一直往后推。
 let gitPollAppliedMs = -1;
+// 已应用到界面的那份结果的指纹：下一份指纹相同就整轮跳过（不重贴角标、不重算色条）。
+let gitRevApplied = '';
+// 已忽略条目，相对仓库根、小写、正斜杠：落在它们之下的文件事件不可能改变 git 状态，不触发刷新。
+const gitIgnoredRel: Set<string> = new Set();
+// 事件驱动：gitEventDirty = 有一阵改动还没被刷新消费；first / last 是这阵改动的首末事件时刻。
+let gitEventTimer: ReturnType<typeof setTimeout> | null = null;
+let gitEventDirty = false;
+let gitEventFirstAt = 0;
+let gitEventLastAt = 0;
+// 上次刷新的发起时刻：事件刷新的最小间隔、切回窗口的补刷门槛都以它为基准。
+let gitLastRefreshAt = 0;
+// 仓库根监听：gitRepoWatched = 文件监听覆盖了仓库根（兜底轮询随之降到 60 秒一次）。
+let gitRepoWatched = false;
+let gitRepoWatchPending = false;
+let gitRepoWatchRoot = '';
 
 // git 状态的根：读 deps.workspaceFolder——main.js 注入的这一层已经是「当前根」
 // （单工作区=窗口工作区，多工作区=聚焦会话的仓库），所以这里不需要再分辨窗口模式。
@@ -75,6 +104,11 @@ async function refreshGitStatus() {
         gitUncheckedFiles.clear();
         gitStateCache.available = false;
         gitStateCache.branch = '';
+        gitStateCache.head = '';
+        gitStateCache.stale = false;
+        gitRevApplied = '';
+        gitIgnoredRel.clear();
+        releaseGitRepoWatch();
         applyGitBadges();
         deps.renderWorkspaceCrumbs();
         notifyAIGitEntry();
@@ -85,33 +119,61 @@ async function refreshGitStatus() {
         gitStateCache.repoRoot = '';
         gitStateCache.map.clear();
         gitUncheckedFiles.clear();
+        gitRevApplied = ''; // 换了目录：已应用到界面的那份指纹作废
     }
     try {
-        // d.ts 的 GitTreeStatus 尚为待补 unknown，按 Go 侧形状收窄
-        const status =  (await deps.backend.GitStatusFor(root)) as ({ available?: boolean; branch?: string; reason?: string; root?: string; entries?: BridgeGitEntry[]; });
+        const status = (await deps.backend.GitStatusFor(root)) as BridgeGitStatus;
         if (!status || !status.available) {
             gitStateCache.map.clear();
             gitStateCache.branch = '';
             gitStateCache.available = !!status.available;
-            gitStateCache.reason = status.reason || '';
+            gitStateCache.reason = (status && status.reason) || '';
+            gitStateCache.head = '';
+            gitStateCache.stale = false;
+            gitStateCache.repoRoot = ''; // 这个目录不再是仓库：事件过滤与回滚都不该再认旧的仓库根
+            gitRevApplied = '';
+            gitIgnoredRel.clear();
+            releaseGitRepoWatch();
         } else {
+            if (status.rev && status.rev === gitRevApplied) {
+                // 仓库状态与已应用到界面的那份完全一致（后端指纹）：不重贴角标、
+                // 不重渲面包屑、不重算色条、不打扰 AI 面板。
+                setGitStale(!!status.stale);
+                ensureGitRepoWatch();
+                return;
+            }
+            if (status.stale && gitRevApplied && !(status.entries && status.entries.length)) {
+                // 这次没取到、后端也没有上一份可顶：保留现有显示，只把「可能过期」标出来。
+                // 「不知道」不能显示成「工作区干净」——否则面板与活动栏圆点都在说谎。
+                setGitStale(true);
+                ensureGitRepoWatch();
+                return;
+            }
+            const prevMap = new Map(gitStateCache.map);
+            const prevHead = gitStateCache.head;
             gitStateCache.available = true;
             gitStateCache.branch = status.branch || '';
+            gitStateCache.stale = !!status.stale;
             // entries 的 path 相对仓库根，回滚要以仓库根为 dir 传后端
             //（工作区可能是仓库子目录）；老后端无 root 时退回工作区目录。
             gitStateCache.repoRoot = status.root || root;
             gitStateCache.map.clear();
             gitStateCache.untrackedSet.clear();
             gitStateCache.ignoredSet.clear();
+            gitIgnoredRel.clear();
             for (const entry of status.entries || []) {
                 const p = entry.path.replace(/\\/g, '/').replace(/\/+$/, '');
                 if (entry.state === 'ignored') {
                     gitStateCache.ignoredSet.add(p);
+                    addIgnoredRel(p);
                     continue;
                 }
                 gitStateCache.map.set(p, entry.state);
                 if (entry.state === 'untracked') gitStateCache.untrackedSet.add(p);
             }
+            gitStateCache.head = status.head || '';
+            gitRevApplied = status.rev || '';
+            scheduleGutterForChanges(prevMap, prevHead);
         }
     } catch (e) {}
     // 文件已不在变更列表（提交/回滚/外部还原）时同步清理取消勾选记忆
@@ -121,12 +183,44 @@ async function refreshGitStatus() {
     applyGitBadges();
     applyGitDot();
     deps.renderWorkspaceCrumbs();
-    // git 状态变化（提交/回滚/外部改动被定时器捕捉）后刷新已打开文件的行级标记
-    for (const d of deps.docs) deps.scheduleGitGutter(d, 400);
+    renderGitPanelIfVisible();
+    notifyAIGitEntry();
+    ensureGitRepoWatch();
+}
+
+function renderGitPanelIfVisible(): void {
     if (deps.currentSidebarView() === 'git' && deps.settings.showSidebar && deps.els.gitChanges) {
         deps.renderGitPanel();
     }
-    notifyAIGitEntry();
+}
+
+// 过期标记变了才重渲面板（提示位的「显示的是上一次的结果」随之出现 / 消失）。
+function setGitStale(stale: boolean): void {
+    if (gitStateCache.stale === stale) return;
+    gitStateCache.stale = stale;
+    renderGitPanelIfVisible();
+}
+
+// 行级色条只给「这个文件的状态变了」或「HEAD 变了（对比基线变了）且它本来就是修改态」的文档重排。
+// 以前每轮都给所有打开文档排一遍：数据没变也重算，每个已修改的文档再拉两条 git。
+function scheduleGutterForChanges(prevMap: ReadonlyMap<string, string>, prevHead: string): void {
+    const headChanged = gitStateCache.head !== prevHead;
+    for (const d of deps.docs) {
+        const p = (d as {path?: string}).path;
+        if (!p) continue;
+        const key = p.replace(/\\/g, '/');
+        const before = prevMap.get(key);
+        const after = gitStateCache.map.get(key);
+        if (before !== after || (headChanged && !!(before || after))) deps.scheduleGitGutter(d, 400);
+    }
+}
+
+// 已忽略条目另存一份「相对仓库根、小写」的形态，供事件过滤比对
+//（事件路径相对监听根，而事件只在监听根 == 仓库根时才被采纳，所以口径一致）。
+function addIgnoredRel(absolute: string): void {
+    const root = pathKey(gitStateCache.repoRoot);
+    const key = pathKey(absolute);
+    gitIgnoredRel.add(root && key.startsWith(root + '/') ? key.slice(root.length + 1) : key);
 }
 
 // AI 面板头顶的 Git 图标是否出现，取决于当前工作区是不是 git 仓库。
@@ -152,9 +246,10 @@ function applyGitBadges() {
 
 const gitBadgeObserver = new MutationObserver(() => applyGitBadges());
 
-// ===== 轮询调度 =====
-// 自调度 setTimeout 而不是 setInterval：间隔每轮现取设置值（设成「关闭」时下一轮就停），
+// ===== 调度：事件为主，轮询兜底 =====
+// 兜底轮询用自调度 setTimeout 而不是 setInterval：间隔每轮现取设置值（设成「关闭」时下一轮就停），
 // 且一次只排一轮——setInterval 不等上一轮返回，慢仓库上请求会无限叠加。
+// 监听覆盖仓库时它是 60 秒的慢兜底；覆盖不到时才是「设置间隔 + 耗时退避」。
 
 function gitPollInterval(): number {
     return gitPollIntervalMs(deps.settings.treeRefreshInterval);
@@ -168,38 +263,46 @@ function gitPollSkipForWindow(): boolean {
     return !!(w.__consoleWindowMode || w.__terminalWindowMode || w.__auxWindowMode);
 }
 
-// 排下一轮；不传 delay 时按设置间隔 + 上一轮耗时退避（间隔 0 = 关闭 = 不再排）。
-function scheduleGitPoll(delayOverride?: number): void {
+// 排下一轮兜底轮询（间隔 0 = 关闭 = 不再排；覆盖状态变了就按新节奏重排）。
+function scheduleGitPoll(): void {
     if (gitTimer !== null) {
         clearTimeout(gitTimer);
         gitTimer = null;
     }
-    const delay = typeof delayOverride === 'number'
-        ? delayOverride
-        : nextGitPollDelayMs(deps.settings.treeRefreshInterval, gitPollLastCostMs);
+    const delay = gitFallbackDelayMs(deps.settings.treeRefreshInterval, gitPollLastCostMs, gitRepoWatched);
     if (delay <= 0) return;
     gitTimer = setTimeout(gitPollTick, delay);
+}
+
+// 一次刷新：设忙锁、计耗时。结束后这阵事件被消费掉了；事件又来了就接着排一轮，并重排兜底轮询。
+async function runGitRefresh(): Promise<void> {
+    gitEventDirty = false;
+    gitEventFirstAt = 0;
+    gitLastRefreshAt = Date.now();
+    gitPollBusy = true;
+    try {
+        await refreshGitStatus();
+    } catch (e) {
+        // 忽略原因：刷新失败保留上一次状态，下一轮自会重试（不弹窗打断用户）
+    } finally {
+        gitPollLastCostMs = Date.now() - gitLastRefreshAt;
+        gitPollBusy = false;
+        scheduleGitEventFlush();
+        scheduleGitPoll();
+    }
 }
 
 async function gitPollTick(): Promise<void> {
     gitTimer = null;
     if (gitPollSkipForWindow()) return; // 本窗口不需要 git 状态：彻底停掉，不再排下一轮
-    // 不可见（最小化 / 被遮挡）时不做全仓库扫描：恢复可见时 visibilitychange 会立刻补一次
-    if (gitPollBusy || document.visibilityState === 'hidden') {
+    // 不可见（最小化 / 被遮挡）时不做全仓库扫描：恢复可见时会立刻补一次。
+    // 在飞或有事件在等：都交给事件刷新收尾，这里只续排下一轮。
+    if (gitPollBusy || document.visibilityState === 'hidden' || gitEventDirty) {
+        scheduleGitEventFlush();
         scheduleGitPoll();
         return;
     }
-    gitPollBusy = true;
-    const startedAt = Date.now();
-    try {
-        await refreshGitStatus();
-    } catch (e) {
-        // 忽略原因：轮询失败保留上一次状态，下一轮自会重试（不弹窗打断用户）
-    } finally {
-        gitPollLastCostMs = Date.now() - startedAt;
-        gitPollBusy = false;
-    }
-    scheduleGitPoll();
+    runGitRefresh();
 }
 
 // 启动 / 设置变更：按当前间隔重新起跑（并清掉上一轮留下的退避）。
@@ -211,17 +314,128 @@ function restartGitTimer(): void {
 
 // 设置 → 刷新间隔：只在间隔真的变了时重排（拖分割线这类广播不值得重排定时器）。
 // 「0 = 关闭」也在这里落地：旧代码 `treeRefreshInterval || 3` 把 0 吞成 3 秒，关闭形同虚设。
+// 关的是兜底轮询；事件刷新不归它管——和文件树一样，关了自动刷新也照常响应文件变化。
 function syncGitPollSetting(): void {
     if (gitPollInterval() !== gitPollAppliedMs) restartGitTimer();
 }
 
-// 窗口重新可见：隐藏期间暂停了轮询，等自然到期可能还要 30 秒，立刻补一次。
+// ===== 事件驱动 =====
+// 文件一变就刷，仓库没变时一个 git 进程都不拉。只认「监听根 == 仓库根」的事件：
+// 多工作区下别的根的 workspace-changed 也会广播到本窗口，那些仓库与本窗口无关。
+//   workspace-changed：窗口自己的工作区监听（工作区就是仓库根时走这条）；
+//   git-changed：仓库根监听（工作区是仓库子目录时由 ensureGitRepoWatch 登记）。
+function onGitWorkspaceEvent(payload: any): void {
+    if (!payload || typeof payload.root !== 'string' || gitPollSkipForWindow()) return;
+    if (!gitStateCache.repoRoot || pathKey(payload.root) !== pathKey(gitStateCache.repoRoot)) return;
+    // 全落在被忽略条目之下的变化不可能改变 git 状态（构建产物、应用自己的日志），不扫。
+    // overflow 是「内核丢了事件、不知道丢了什么」，必须扫。
+    if (payload.overflow !== true && gitEventsAllIgnored(payload.paths, gitIgnoredRel)) return;
+    markGitEvent();
+    scheduleGitEventFlush();
+}
+
+// 记下「有一阵改动还没被刷新消费」：first 是这阵改动的首个事件（最大等待按它算），last 是末次。
+function markGitEvent(): void {
+    const now = Date.now();
+    gitEventDirty = true;
+    if (gitEventFirstAt === 0) gitEventFirstAt = now;
+    gitEventLastAt = now;
+}
+
+function scheduleGitEventFlush(): void {
+    if (gitEventTimer !== null || !gitEventDirty) return;
+    const wait = gitEventFlushDelayMs(Date.now(), gitEventFirstAt, gitEventLastAt, gitLastRefreshAt, gitPollLastCostMs);
+    gitEventTimer = setTimeout(gitEventFlush, wait);
+}
+
+function gitEventFlush(): void {
+    gitEventTimer = null;
+    if (!gitEventDirty) return;
+    if (gitPollSkipForWindow()) {
+        gitEventDirty = false;
+        gitEventFirstAt = 0;
+        return;
+    }
+    // 在飞 / 不可见：留着脏标记，上一次结束时 / 恢复可见时补刷
+    if (gitPollBusy || document.visibilityState === 'hidden') return;
+    // 定时器是按「排它时的末次事件」算的；之后又来了事件就按新的末次事件重排（真正的防抖），
+    // 否则事件持续时第一个到点的定时器就把刷新放出去了。
+    const wait = gitEventFlushDelayMs(Date.now(), gitEventFirstAt, gitEventLastAt, gitLastRefreshAt, gitPollLastCostMs);
+    if (wait > 0) {
+        gitEventTimer = setTimeout(gitEventFlush, wait);
+        return;
+    }
+    runGitRefresh();
+}
+
+// 恢复可见 / 切回窗口时要不要补刷一次：
+//   · 监听覆盖了仓库根：变化本来就会由事件送来，只在状态太旧（超过 10 秒）时补——
+//     正常情况下监听已经刷过，不必每次 alt-tab 回来都扫一遍；
+//   · 覆盖不到（纯轮询兜底）且轮询开着：立刻补，沿用「隐藏期间没扫、恢复就刷」的旧行为。
+function gitRefreshDueOnReturn(): boolean {
+    if (!gitRepoWatched && gitPollInterval() > 0) return true;
+    return Date.now() - gitLastRefreshAt > GIT_FOCUS_MAX_AGE_MS;
+}
+
+// 窗口重新可见：隐藏期间暂停了刷新，等自然到期可能要 60 秒，立刻补一次。
+// 轮询设成「关闭」且监听覆盖时只补「事件欠下的」那一笔——没有事件、状态也不旧就没有理由扫。
 function onGitVisibilityChange(): void {
-    if (document.visibilityState !== 'visible') return;
-    if (gitPollSkipForWindow() || gitPollInterval() <= 0) return;
-    // 忽略原因：恢复可见时的补刷失败保留上一次状态，下一轮轮询自会重试
-    refreshGitStatus().catch(() => {});
+    if (document.visibilityState !== 'visible' || gitPollSkipForWindow()) return;
+    const due = gitEventDirty || gitRefreshDueOnReturn();
+    if (gitPollBusy) {
+        if (due) markGitEvent();
+    } else if (due) {
+        runGitRefresh();
+    }
+    scheduleGitEventFlush();
     scheduleGitPoll();
+}
+
+// 切回窗口：状态太旧就补一次。监听万一失灵，这是比 60 秒兜底更快的补救。
+function onGitWindowFocus(): void {
+    if (gitPollSkipForWindow() || gitPollBusy || document.visibilityState !== 'visible') return;
+    if (gitEventDirty || gitRefreshDueOnReturn()) runGitRefresh();
+}
+
+// ===== 仓库根监听 =====
+// 工作区是仓库子目录时，窗口自己的 workspace-changed 看不到仓库根上的提交 / 切分支
+//（gitdir 在监听根之外，实测 0 条事件）。给仓库根再登记一路；它恰好与工作区同根时后端
+// 不会重复开路（事件照走 workspace-changed，本模块两个名字都认）。
+// 登记成功 = 仓库根被文件监听覆盖，兜底轮询随之降到 60 秒一次。
+function ensureGitRepoWatch(): void {
+    if (gitPollSkipForWindow()) return;
+    const repo = gitStateCache.repoRoot;
+    const watch = deps.backend && deps.backend.WatchGitRoot;
+    if (!repo || typeof watch !== 'function') return;
+    const key = pathKey(repo);
+    if ((gitRepoWatched || gitRepoWatchPending) && gitRepoWatchRoot === key) return;
+    gitRepoWatchRoot = key;
+    gitRepoWatched = false;
+    gitRepoWatchPending = true;
+    Promise.resolve(watch.call(deps.backend, repo)).then(() => {
+        if (gitRepoWatchRoot !== key) return; // 期间换了仓库：这次登记已被取代
+        gitRepoWatchPending = false;
+        gitRepoWatched = true;
+        scheduleGitPoll(); // 覆盖状态变了：兜底从「设置间隔」切到 60 秒
+    }, () => {
+        // 忽略原因：登记失败（老后端 / 平台不支持 / 目录已没了）就保留设置间隔的轮询兜底，不弹窗
+        if (gitRepoWatchRoot === key) {
+            gitRepoWatchPending = false;
+            gitRepoWatched = false;
+        }
+    });
+}
+
+function releaseGitRepoWatch(): void {
+    if (!gitRepoWatchRoot) return;
+    gitRepoWatchRoot = '';
+    gitRepoWatched = false;
+    gitRepoWatchPending = false;
+    const watch = deps.backend && deps.backend.WatchGitRoot;
+    if (typeof watch === 'function') {
+        // 忽略原因：工作区已关闭，退订失败也只是让后端多盯一阵到窗口关闭
+        Promise.resolve(watch.call(deps.backend, '')).catch(() => {});
+    }
 }
 
 function applyGitDot() {
@@ -309,12 +523,17 @@ async function showGitDiff(path: string): Promise<void> {
 try {
     if (deps.els.sbBody) gitBadgeObserver.observe(deps.els.sbBody, {childList: true, subtree: false});
     restartGitTimer();
-    refreshGitStatus();
+    runGitRefresh();
     // 设置变了要换节奏（含别的窗口广播过来的 changes）。微任务里再读：跨窗合并
     // （applyRemoteSettings）也挂在同一次 settings-changed 分发上，直接读会拿到合并前的值。
     onAppEvent('settings-changed', () => { queueMicrotask(syncGitPollSetting); });
-    // 窗口最小化 / 恢复：隐藏期间不扫仓库，恢复时立刻补一次
+    // 文件变化 → 刷新 git 状态（主信号）：workspace-changed 来自窗口自己的工作区监听，
+    // git-changed 来自仓库根监听（工作区是仓库子目录时由 ensureGitRepoWatch 登记）
+    onAppEvent('workspace-changed', onGitWorkspaceEvent);
+    onAppEvent('git-changed', onGitWorkspaceEvent);
+    // 窗口最小化 / 恢复 / 切回：隐藏期间不扫仓库，恢复时立刻补一次；切回时状态太旧也补
     document.addEventListener('visibilitychange', onGitVisibilityChange);
+    window.addEventListener('focus', onGitWindowFocus);
     if (deps.settings.sidebarView === 'git') deps.switchSidebarView('git');
 } catch (e) {
     ( (window) as ({ __gitInitErr?: string; })).__gitInitErr = String((e &&  (e as ({ stack?: string; })).stack) || e);

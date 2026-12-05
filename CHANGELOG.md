@@ -4,6 +4,24 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 性能（Git 状态从「定时轮询」改为「按变化刷新」· Gitee #IL0NFQ 后续）
+
+上一条修复止住了 `git.exe` 堆积，但每个周期的成本没变：仓库一个字没改也每 3 秒扫一遍。本仓库实测（热缓存，一轮状态查询）：**577 ms / 5 次 git 调用 / 15 个进程 → 177 ms / 3 次 / 6 个**，仓库无变化时不再拉起任何 git 进程。
+
+- **仓库变了才刷新**（`frontend/src/bridge/views/bridge-git.ts`）：主信号改为文件监听事件——工作区监听已有的 `workspace-changed`，加上新增的 `git-changed`（见下）。一阵改动先防抖 400 ms 再刷；事件一直不停时从首个事件起最多等 3 秒必刷一次；慢仓库上两次刷新间隔不小于 2 倍上次耗时，不会背靠背地扫。全落在**被忽略条目**之下的变化（构建产物写进 `node_modules/`、应用自己的 `.cadt/logs`）不触发刷新；监听溢出（`overflow`，不知道丢了什么）必刷。
+- **兜底轮询降频**（`git-poll-cadence.ts` 的 `gitFallbackDelayMs`）：监听覆盖仓库根时 60 秒一次，只防监听失灵；覆盖不到时（平台不支持目录监听、仓库根监听登记失败）仍是「设置间隔 + 耗时退避」；设置里的「关闭」仍然优先——关掉后只剩事件刷新，和文件树关掉自动刷新仍响应文件变化是同一个口径。
+- **补刷时机**：窗口隐藏期间不扫，恢复可见时补刷欠下的事件；切回窗口时状态超过 10 秒才补（监听覆盖时不再每次 alt-tab 回来都扫一遍）。
+- **工作区是仓库子目录的盲区**：窗口自己的工作区监听看不到仓库根上的提交 / 切分支（gitdir 在监听根之外，实测 0 条事件）。新增绑定 `WatchGitRoot(root)`（Go `internal/watch/gitroot.go`）给仓库根再登记一路，事件走独立的 `git-changed`——不复用 `workspace-changed`，因为破坏防护按它逐条计数，灌第二路会把同一次删除数两遍。工作区监听恰好盯着同一个根时后端不重复开路；窗口关闭一并摘除。
+- **单轮查询 5 次调用压到 3 次**（Go `internal/gitinfo/status.go`，输出与原口径逐项对账一致）：三条 `rev-parse` 合成一次；`status --porcelain=v2 --branch --untracked-files=all` 一次拿到已跟踪变更、未跟踪文件逐文件清单与 HEAD 提交（原来另跑的 `ls-files --others` 与它重复）；`--ignored` 移出 status，改由 `ls-files --others --ignored --directory` 单独取——`status --ignored` 会把被忽略目录逐个走一遍：本仓库实测 258 ms，去掉 `--ignored` 只要 86 ms，差值几乎全在遍历被忽略目录（其中约 158 ms 花在应用自己的 `.cadt/` 上，且随目录体积增长）；单独的 `ls-files --directory` 拿到同一集合只要 93 ms，灰显范围是原来的超集。
+- **行级色条不再反复拉 git**（`internal/gitinfo/headtext.go`）：对比基线「HEAD 里的文件」按（仓库、路径、提交）缓存——打字停顿时每次现算要 2 次 git 调用（约 160 ms），现在同一 HEAD 下 0.2 ms、不起进程；HEAD 变了（提交 / 切分支）才重新取。前端也只在某文件的状态变了、或 HEAD 变了且它本来就是修改态时才重排色条，不再每轮给所有打开的文档各算一遍。
+- **结果没变就整轮跳过**：`GitTreeStatus` 新增 `head` / `rev`（内容指纹）/ `stale`；指纹与上一份相同就不重贴角标、不重渲面包屑与提交面板、不打扰 AI 面板。
+- **多窗口不再各算各的**（`internal/gitinfo/statuscache.go`）：同一仓库的在飞查询合并成一次；回滚 / 提交 / 切分支这类变更动作前后让缓存失效，动作后的刷新不会并入「动作前就在飞」的那次。
+- **超时不再冒充「工作区干净」**：`git status` 超时原来返回「可用 + 空列表」，面板随之清空、活动栏圆点消失。现在带 `stale` 标记并整份沿用同一仓库的上一份好结果，界面保留现有显示，提交面板的提示位写明「状态暂时取不到，显示的是上一次的结果」；首次加载就超时的写「暂时取不到工作区状态，稍后自动重试」，不写「工作区干净」。
+- **只读查询加 `--no-optional-locks`**：后台 `git status` 默认会把刷新过的索引写回 `.git/index`，期间持有 `index.lock`，与用户或 AI 代理同时跑的 `add` / `commit` 相撞就是「index.lock exists」。关掉它稳态零成本；代价是「mtime 变了但内容没变」的文件每次多一次重哈希，直到下一次真正的 git 命令刷新索引。
+- **直接调用真 git**（`internal/gitinfo/gitexe.go`）：Git for Windows 的 `Git\cmd\git.exe` 只是 launcher，每次调用多一个进程、约 25 ms。识别从严——PATH 解析到的确实是 `<根>\cmd\git.exe`、经它问到的 exec-path 正是 `<根>\mingw64\libexec\git-core`、两边 `--version` 一致——才直接调 `mingw64\bin\git.exe`，任何一步拿不准都照旧走 PATH。临时仓库实测 shell 别名、sh 钩子、stash、`ls-remote http/ssh`、中文 / emoji / 空格路径、失败路径的退出码与 stderr 两种方式逐项一致。环境变量 `CADT_GIT_USE_LAUNCHER=1` 可强制走 launcher。
+- 没有改用户仓库的任何配置（`core.fsmonitor` / `core.untrackedCache` 等），没有常驻 git 进程，没有新增依赖。
+- 测试：`internal/gitinfo/status_test.go`（新口径与改造前的管线在临时仓库里逐项对账、不写回索引、解析表驱动）、`statuscache_test.go`、`headtext_test.go`、`gitexe_test.go`；`internal/watch/gitroot_test.go`（归属簿记 + 真实目录通知）；`frontend/test/bridge/git-poll-cadence.test.ts`（兜底节奏、防抖 / 最大等待 / 最小间隔、事件过滤）与 `bridge-git-refresh.test.ts`（把工厂跑起来：事件触发、过滤、指纹跳过、stale 保留显示、隐藏 / 切回、兜底回退）。事件契约守卫补认 `onAppEvent('x')` 这种域模块简写（此前只认 `appEvents.onX`，经简写订阅的事件会被误判成没人消费）。
+
 ### 修复（Git 状态轮询把 `git.exe` 堆到吃满 CPU · Gitee #IL0NFQ · P0）
 
 - **后端 `gitRun` 接入进程树取消**（`internal/gitinfo/gitinfo.go`、`worktree_preview.go` 的 `gitRunEnv`）：补 `cmd.Cancel = executil.KillProcessTree` + `cmd.WaitDelay = 3s`。Git for Windows 的 `git.exe` 是 launcher、真 git 是它的子进程，超时只 Kill 直接子进程会留下孤儿，而孤儿仍握着 stdout/stderr 写端，`cmd.Wait` 便永不返回——超时形同失效，调用方（状态轮询）一直挂着，下一轮又发一次。实测探针：同一命令在无这对设置时 300ms 超时要 59.5 秒才返回，加上后 0.87 秒收口。
@@ -12,7 +30,7 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **慢仓库自适应退避**（新增纯函数模块 `frontend/src/bridge/views/git-poll-cadence.ts`）：上一轮耗时超过间隔时按 2 倍耗时退避、封顶 30 秒（3s → 10s → 30s）。
 - **可见性与窗口形态感知**：窗口不可见 / 最小化时暂停轮询、恢复可见立刻补一次；调试台、终端独立窗、便签 / 对比 / 预览 / 监控等辅助窗不再各自每 3 秒扫同一个仓库（它们同样跑组合根，此前进程数 = 窗口数 × 轮询）。
 - 回归钉：`internal/gitinfo/git_cancel_windows_test.go`（超时必须杀整棵进程树，2 秒内返回）、`frontend/test/bridge/git-poll-cadence.test.ts`（0 = 关闭、缺省 3 秒、退避与封顶）。
-- 有意缓办：`StatusFor` 的 `git status --ignored` 仍每次全取（结果只用于文件树灰显 ignored 行）。慢仓库的单次成本大头仍在这一次调用，现在由退避兜住；再降需要把 ignored 列表改成按需通道（动绑定签名，另开一条）。
+- 有意缓办（已在上一节处理）：`StatusFor` 的 `git status --ignored` 当时仍每次全取；现在 `--ignored` 已移出 status，轮询本身也降为兜底。
 
 ### 构建（前端源码全量 TypeScript 化收尾）
 

@@ -1731,6 +1731,9 @@ const mockBackend: any = {
         return all.slice(Number(offset) || 0);
     },
     async WatchWorkspace() { return null; },
+    // git 仓库根监听（真实后端 internal/watch/gitroot.go，事件 git-changed）。mock 没有文件监听，
+    // 只回成功：让前端走「监听覆盖 → 60 秒兜底」分支，与真实后端在 Windows 上的行为一致。
+    async WatchGitRoot() { return null; },
     // wipe-guard 多根监听（真实后端用合成工作区槽，事件仍是 workspace-changed 带
     // removed/present）。mock 只记订阅表，供 dev 下核对前端有没有多订/漏退。
     async WatchWipeguardRoot(root: any) {
@@ -2980,10 +2983,15 @@ const mockBackend: any = {
         if (!mockScenario.has('gitmock')) {
             return {available: false, reason: 'mock 无 git', entries: []};
         }
+        const branch = window.__mockBranch || 'mock/main';
         return {
             available: true,
             root: dir,
-            branch: window.__mockBranch || 'mock/main',
+            branch,
+            // 与真实后端同形（internal/gitinfo/status.go）：head 供色条判断对比基线是否变了；
+            // rev 是内容指纹，没变时前端跳过整轮重贴。mock 的条目固定，指纹只随分支变。
+            head: 'mock-head',
+            rev: 'mock:' + branch,
             entries: [
                 {path: dir + '\\sample.json', state: 'modified'},
                 {path: dir + '\\sample.yaml', state: 'added'},
