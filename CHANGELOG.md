@@ -31,6 +31,10 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - `.gitattributes` 给 `frontend/public/vendor/**` 标 `linguist-vendored`、`docs/samples|plugins` 标 `linguist-documentation`——第三方库（mermaid / echarts / elk 等约 8 MB）不再盖住自写代码在 GitHub 语言统计里的占比。
 
 
+### 修复（状态栏 · 视图型虚拟标签页）
+
+- 应用页面 / 快捷便签 / 子代理详情 / 数据表这类**视图型虚拟标签**占着内容区时，状态栏不再显示上一个文件遗留的「· 树视图」后缀与尺寸 / 编码 / 行尾 / 字数 / 行列，只显示标签自己的类型名（浏览器标签仍显示 URL）。成因：`updateStatus` 一律按文件形态拼「格式名 · 视图名」，而 `currentMode` 停在切走前那个文件的模式。改为用 `core/tab-kinds.ts` 的 `tabMetaOf(doc)` 判族并统一清空文件专属字段（`frontend/src/editor/editor-groups.ts`），切回文件标签时全部原样恢复。
+
 ### 修复（命令行转换输出）
 
 - 修复 Windows 下 `--convert --stdout` 重定向到文件或管道时可能只生成空输出的问题。

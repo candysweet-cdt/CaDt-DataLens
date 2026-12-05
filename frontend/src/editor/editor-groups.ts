@@ -22,7 +22,7 @@ import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMo
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
 
-import {tabKindOf, tabIconName} from '../core/tab-kinds.ts';
+import {tabKindOf, tabMetaOf, tabIconName} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 // 宿主注入的宽 deps：只列工厂体实际读取的键；函数键统一签名，值键按实际形态标注。
@@ -1277,6 +1277,25 @@ function doRedo() {
 // 因此外部编辑器 / git 造成的改动不会点亮它。
 // 显隐沿用状态栏既有做法（切换 display），自动隐藏时长与 flash() 的 5s 对齐。
 
+// 状态栏的文件专属字段（尺寸 / 缩放 / 编码 / 行尾 / 行列 / 字数 / 路径 / 写作徽标）。
+// 视图型虚拟标签页没有文件形态，这些字段一律清空——留着就是上一个文件的值，属于明显的错信息。
+function clearFileStatusFields() {
+    deps.els.stSize.textContent = '';
+    deps.els.stZoom.textContent = '';
+    deps.els.stZoom.dataset.tip = '';
+    deps.els.stMdWidth.style.display = 'none';
+    deps.els.stMdWidth.textContent = '';
+    deps.els.stEol.textContent = '';
+    deps.els.stEnc.textContent = '';
+    deps.els.stPos.textContent = '';
+    const stCount = document.getElementById('st-count');
+    if (stCount) stCount.textContent = '';
+    // st-path 不进 main.js 的 els（超线组合根只减不增），同上 st-count 先例直接取
+    const stPath = document.getElementById('st-path');
+    if (stPath) stPath.textContent = '';
+    if (deps.els.stWriting) deps.els.stWriting.style.display = 'none';
+}
+
 function updateStatus() {
     if (deps.aiPanel && deps.aiPanel.refreshContext) {
         try { deps.aiPanel.refreshContext(); } catch (e) {}
@@ -1284,29 +1303,30 @@ function updateStatus() {
     if (!deps.file) return;
     deps.scheduleSessionSave();
     syncTabViewTools();
+    // 视图型虚拟标签页（core/tab-kinds.js 登记的那几类：浏览器 / 便签 / 应用页面 / 子代理详情 /
+    // 数据表 / 查询控制台 …）不是文件：状态栏只报类型名，不再拼「· 树视图」这种文件视图后缀
+    // （currentMode 停在切走前那个文件的模式，拼上去是错信息）。浏览器单独显示 URL——比类型名有用。
+    const virtualMeta = tabMetaOf(deps.file);
+    if (virtualMeta) {
+        if (deps.file.browser) {
+            const url = String(deps.file.browserUrl || '');
+            deps.els.stMode.textContent = '网页 · ' + (url === 'about:blank' ? '空白页' : (url.length > 60 ? url.slice(0, 60) + '…' : url));
+        } else {
+            deps.els.stMode.textContent = virtualMeta.label;
+        }
+        // 写作模式 / 写作统计的清理仍要走一遍：虚拟标签没有 Ace 也没有正文，
+        // 这两处会把「写作模式」的观感从上一个文档身上收回来（浏览器标签以前也漏了这一步）。
+        deps.updateWritingStats();
+        deps.applyWritingMode();
+        clearFileStatusFields();
+        return;
+    }
     const fmt = deps.file.format;
     const view = deps.file.splitActive ? deps.viewLabel('split') : deps.viewLabel(deps.file.sqlActive ? 'sql' : deps.currentMode);
     const roSuffix = !isDocReadOnly(deps.file, deps.settings) ? ''
         : isTabReadOnlyFixed(deps.file) ? ' · 只读快照'
             : isTabReadOnlyLocked(deps.file) ? ' · 本标签只读' : ' · 只读';
     deps.els.stMode.textContent = deps.formatDisplayName(deps.file) + ' · ' + view + roSuffix;
-    if (deps.file.browser) {
-        const url = String(deps.file.browserUrl || '');
-        deps.els.stMode.textContent = '网页 · ' + (url === 'about:blank' ? '空白页' : (url.length > 60 ? url.slice(0, 60) + '…' : url));
-        deps.els.stSize.textContent = '';
-        deps.els.stZoom.textContent = '';
-        deps.els.stMdWidth.style.display = 'none';
-        deps.els.stEol.textContent = '';
-        deps.els.stEnc.textContent = '';
-        const stCount = document.getElementById('st-count');
-        if (stCount) stCount.textContent = '';
-        if (deps.els.stWriting) deps.els.stWriting.style.display = 'none';
-        deps.els.stPos.textContent = '';
-        // st-path 不进 main.js 的 els（超线组合根只减不增），同上 st-count 先例直接取
-        const stPath = document.getElementById('st-path');
-        if (stPath) stPath.textContent = '';
-        return;
-    }
     deps.els.stSize.textContent = deps.fmtSize(deps.file.size);
     const tableZoom = deps.currentMode === 'table' && deps.file.format && deps.file.format.table;
     const svgScale = deps.file.svgRenderScale && (deps.currentMode === 'render' || (deps.file.splitActive && deps.file.splitKind === 'svg'));

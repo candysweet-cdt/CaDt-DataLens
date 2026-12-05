@@ -203,3 +203,17 @@ test('命名会话 codec 覆盖所有 TAB_KINDS，且快照不含运行时对象
             'VirtualSpec 不应写运行时字段 ' + banned);
     }
 });
+
+test('状态栏：视图型虚拟标签只报类型名，不拼文件视图后缀', () => {
+    // 曾经的错信息：切到「操作记录」这类虚拟标签后，状态栏仍显示「操作记录 · 树视图」，
+    // 尺寸 / 编码 / 行尾 / 字数也停在上一个文件上——currentMode 与文件字段都还是旧文件的。
+    const start = groupsSrc.indexOf('function updateStatus()');
+    assert.ok(start >= 0, 'editor-groups 里找不到 updateStatus');
+    const body = groupsSrc.slice(start, groupsSrc.indexOf('\nfunction ', start + 1));
+    assert.match(body, /tabMetaOf\(deps\.file\)/, 'updateStatus 必须用 core/tab-kinds 的 tabMetaOf 判族');
+    assert.match(body, /clearFileStatusFields\(\)/, '视图型虚拟标签要清空尺寸 / 编码 / 行尾 / 字数等文件字段');
+    const metaAt = body.indexOf('tabMetaOf(deps.file)');
+    const composeAt = body.indexOf('deps.viewLabel(');
+    assert.ok(composeAt > metaAt,
+        '判族必须早于按文件形态拼「格式名 · 视图名」，否则后缀照旧会漏给虚拟标签');
+});
