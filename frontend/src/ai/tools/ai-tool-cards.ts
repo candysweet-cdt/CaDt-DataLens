@@ -7,7 +7,7 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 export {planApprovalInstruction, toolIsLive};
 import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
-import {enhanceWidgets, parkPendingWidgets, restoreParkedWidgets} from '../../core/widget.ts';
+import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/widget.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.ts';
@@ -1338,19 +1338,20 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 } else if (content) {
                     // 流式期间整段重建会销毁可视化占位 → CSS loading 动画时钟归零（上方
                     // 思考链 / 工具卡每帧更新时「正在生成可视化…」永远停在前几帧，看着一直闪）。
-                    // 占位先按文档顺序摘出，写完移植回同序槽位，复用同一节点让动画连续。
-                    // 轮结束（streaming=false）不移植：让带最终源码的新占位留下供 mountCard 渲染，
-                    // 复用旧节点会拿到半截源码、画出半张图。
-                    const parked = parkPendingWidgets(md);
+                    // 占位先按文档顺序摘出（已挂载卡片也摘，key 没变的卡片跨帧复用免重渲染），
+                    // 写完移植回同序槽位。流式期间复用 pending 占位；轮结束只复用 key 没变的
+                    // 已挂载卡，pending 占位让位给带最终源码的新占位供 mountCard 渲染。
+                    const parked = parkWidgetsForRerender(md);
                     md.innerHTML = ctx.ui.renderMarkdown(content);
                     enhanceAICodeBlocks(md);
                     resolveAIImages(md);
                     if (enhanceAIFileRefs) enhanceAIFileRefs(md);
-                    if (streaming) restoreParkedWidgets(parked, md);
+                    restoreParkedWidgets(parked, md, {streaming: !!streaming});
                     // 重建/重新插入会重置 widget loading 的 CSS 动画对象，按消息起点补负 delay 相位，
                     // 让扫光 / 转环 / 呼吸接着走而不是每帧回弹（用户反馈「转一点又被重置」）。
                     if (streaming) syncWidgetLoadingPhase(md, message);
-                    // svg / html / mermaid / echarts 围栏 → 可视化卡片；流式期间只占位，整轮结束后再挂载
+                    // svg / html / mermaid / echarts 围栏 → 可视化卡片；流式期间只占位，
+                    // echarts 例外（JSON 解析通过即提前挂载），其余整轮结束后再挂载
                     enhanceWidgets(md, {
                         streaming: !!streaming,
                         copyText,

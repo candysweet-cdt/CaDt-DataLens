@@ -2,7 +2,7 @@
 
 import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
-import {enhanceWidgets, parkPendingWidgets, restoreParkedWidgets} from '../../core/widget.ts';
+import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/widget.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.ts';
