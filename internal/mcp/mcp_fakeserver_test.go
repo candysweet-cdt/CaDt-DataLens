@@ -118,6 +118,10 @@ func runFakeMCPServer(mode string) {
 			_ = json.Unmarshal(msg.Params, &p)
 			tools, next := toolsPage(p.Cursor)
 			writeResult(msg.ID, map[string]any{"tools": tools, "nextCursor": next})
+			if mode == "stop-reading" {
+				time.Sleep(30 * time.Second)
+				return
+			}
 		case "tools/call":
 			switch mode {
 			case "toolerr":

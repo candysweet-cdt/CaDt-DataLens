@@ -22,7 +22,9 @@ import (
 )
 
 const (
-	// ai-usage.db：与 ai-index.db / ai-schedule.db 同级的派生库，删了按会话 JSONL 重建。
+	// ai-usage.db：与 ai-index.db / ai-schedule.db 同级的派生库。主会话 / 群聊的事实可从
+	// 会话 JSONL 回填，但**子代理用量只存在这里**（不可重建，见 AGENTS.md 的 SQLite 例外条），
+	// 所以它不进「一键清缓存」，只出现在数据条目里单独删除。
 	usageDBFileName = "ai-usage.db"
 	sessionsDirName = "ai-sessions"
 	groupsDirName   = "ai-groups"

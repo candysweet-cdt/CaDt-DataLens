@@ -3,7 +3,8 @@ package usagestats
 // service.go：Wails 绑定承载类型（App 匿名嵌入后方法自动进 *App 方法集）。
 // 方法名与迁移前根壳（原 usage_stats_app.go）逐字一致，前端零改动。
 //
-// 事实库是派生 SQLite（ai-usage.db，可随时删除重建）；前端流结束静默上报，
+// 事实库是派生 SQLite（ai-usage.db）。主会话 / 群聊事实可从会话 JSONL 回填，但子代理用量
+// 只存在这个库里（不可重建，也不进「一键清缓存」）；前端流结束静默上报，
 // 后台带游标增量回填会话 JSONL，查询只读库——打开面板不扫文件。
 
 // Deps 是宿主注入的引擎依赖。

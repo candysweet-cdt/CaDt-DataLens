@@ -28,7 +28,7 @@ type rpcTestPeer struct {
 func newRPCConnForTest(onNotify func(*rpcMessage)) (*rpcTestPeer, func()) {
 	fromServerR, fromServerW := io.Pipe()
 	requestsR, requestsW := io.Pipe()
-	conn := newRPCConn(requestsW, onNotify, Deps{})
+	conn := newRPCConn(requestsW, onNotify, Deps{}, nil)
 	serveErr := make(chan error, 1)
 	go func() {
 		err := conn.serve(fromServerR)
@@ -324,7 +324,7 @@ func TestRPCConnGarbageLoggedOncePerRun(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/b"}`,
 	}, "\n") + "\n"
 
-	if err := newRPCConn(io.Discard, nil, deps).serve(strings.NewReader(payload)); err != nil {
+	if err := newRPCConn(nil, nil, deps, nil).serve(strings.NewReader(payload)); err != nil {
 		t.Fatalf("垃圾行应被容忍：%v", err)
 	}
 

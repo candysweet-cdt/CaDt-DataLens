@@ -132,7 +132,7 @@ func (c *mcpClient) connect(ctx context.Context) error {
 		c.jobClose = closeJob
 	}
 
-	c.conn = newRPCConn(stdin, c.onNotification, c.deps)
+	c.conn = newRPCConn(stdin, c.onNotification, c.deps, c.procCancel)
 	go func() {
 		if err := c.conn.serve(stdout); err != nil {
 			c.deps.logf("warn", "MCP %s 连接读取结束：%v", c.name, err)
@@ -181,7 +181,7 @@ func (c *mcpClient) connect(ctx context.Context) error {
 	c.instructions = initResp.Instructions
 	c.mu.Unlock()
 
-	if err := c.conn.notify("notifications/initialized", map[string]any{}); err != nil {
+	if err := c.conn.notify(hsCtx, "notifications/initialized", map[string]any{}); err != nil {
 		return fmt.Errorf("发送 initialized 通知失败：%w", err)
 	}
 

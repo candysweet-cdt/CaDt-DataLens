@@ -3,6 +3,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -76,6 +77,26 @@ func TestMCPClientConnectListCall(t *testing.T) {
 	}
 	if result.IsError {
 		t.Fatal("带参调用不应 isError")
+	}
+}
+
+func TestMCPClientWriteTimeoutStopsServer(t *testing.T) {
+	client := mcpConnectForTest(t, "stop-reading", func(cfg *MCPServerConfig) {
+		cfg.CallTimeoutMs = 300
+	})
+	// 真子进程读完握手后停读，用超过管道缓冲的请求走到阻塞写。
+	args := []byte(`{"value":"` + strings.Repeat("x", 1<<20) + `"}`)
+	_, err := client.CallTool(context.Background(), "alpha", args)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "写入已中断") {
+		t.Fatalf("应在写入阶段超时，实际：%v", err)
+	}
+	if _, err := client.CallTool(context.Background(), "beta", nil); !errors.Is(err, errConnClosed) {
+		t.Fatalf("超时后旧连接应立即拒绝请求，实际：%v", err)
+	}
+	select {
+	case <-client.waitDone:
+	case <-time.After(6 * time.Second):
+		t.Fatal("写入超时后子进程未退出")
 	}
 }
 

@@ -83,7 +83,27 @@ func (s *Store) bodyReadLimit() int64 {
 }
 
 // 同进程内所有 App 方法各建一个 store，追加互斥必须是包级的。
-var appendMu sync.Mutex
+// 用**按路径分条**的锁而不是一把全局锁：临界区里包含 RepairTornTail 读盘、
+// 写入与 fsync，一把全局锁会让所有会话（多窗口 + 后台子代理）的落盘串行穿过磁盘 IO——
+// 那正是 docs/reports 里 B 类「静默停摆」的候选形态（磁盘/杀软卡顿 → 全部写盘线程排队）。
+// 同一路径仍严格串行（repair + append 是复合操作），不同路径互不阻塞。
+const appendLockStripes = 64
+
+var (
+	appendMuStripes [appendLockStripes]sync.Mutex
+)
+
+// appendLock 取某个会话日志路径对应的条带锁，返回解锁函数。
+func appendLock(path string) func() {
+	h := uint32(2166136261)
+	for i := 0; i < len(path); i++ {
+		h ^= uint32(path[i])
+		h *= 16777619
+	}
+	m := &appendMuStripes[h%appendLockStripes]
+	m.Lock()
+	return m.Unlock
+}
 
 func New(root string) *Store {
 	return &Store{Root: root, DeleteFn: recycle.Move}
@@ -675,8 +695,8 @@ func (s *Store) AppendWithCreate(id string, payload string, allowCreate bool) er
 	}
 	return s.withSessionLock(id, workspace, allowCreate, func(dir string) error {
 		path := filepath.Join(dir, aiSessionLogName)
-		appendMu.Lock()
-		defer appendMu.Unlock()
+		unlock := appendLock(path)
+		defer unlock()
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 		if err != nil {
 			return err

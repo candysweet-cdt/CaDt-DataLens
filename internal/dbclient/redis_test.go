@@ -71,6 +71,37 @@ func TestRESPReadReplyError(t *testing.T) {
 	}
 }
 
+// TestRESPReadReplyRejectsOversized 长度前缀离谱时拒绝读取，而不是 make([]byte, n) OOM。
+// 起因：远处 server（或异常实现）回 `$9223372036854775806` 会让 runtime 直接 out of memory
+// fatal（不可 recover，进程直接没），此前只判了 n < 0。
+func TestRESPReadReplyRejectsOversized(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+	}{
+		{"巨大 bulk", "$" + strconv.Itoa(redisMaxBulkBytes+1) + "\r\n"},
+		{"int 上界的 bulk", "$9223372036854775806\r\n"},
+		{"巨大数组", "*" + strconv.Itoa(redisMaxArrayItems+1) + "\r\n"},
+		{"int 上界的数组", "*9223372036854775806\r\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &redisClient{br: bufio.NewReader(strings.NewReader(tc.in))}
+			if _, err := c.readReply(); err == nil || !strings.Contains(err.Error(), "超限") {
+				t.Fatalf("应报超限，得到 %v", err)
+			}
+		})
+	}
+	// 边界内仍然照常解析（上限不是把正常回复也拦了）
+	in := "$3\r\nabc\r\n"
+	c := &redisClient{br: bufio.NewReader(strings.NewReader(in))}
+	got, err := c.readReply()
+	if err != nil {
+		t.Fatalf("边界内 bulk 应正常解析：%v", err)
+	}
+	assertReplyEqual(t, got, []byte("abc"))
+}
+
 func assertReplyEqual(t *testing.T, got, want any) {
 	t.Helper()
 	switch w := want.(type) {

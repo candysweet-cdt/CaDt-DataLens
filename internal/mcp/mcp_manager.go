@@ -65,9 +65,11 @@ type mcpServerEntry struct {
 	failedAttempts int
 	connectedAt    time.Time
 	retryTimer     *time.Timer
-	quit           chan struct{}
-	quitOnce       sync.Once
-	resyncCh       chan struct{} // tools/list_changed 合并信号（容量 1：连推 N 次合并为一次）
+	// resyncStop 是**当前这一代**重同步循环的停止信号：每次成功连接换一条，
+	// 换的时候关掉上一条（否则崩溃重连每成功一次就多一条消费者，一次
+	// tools/list_changed 会并发跑 N 次 resyncEntry）。stopEntry 关掉当前这条。
+	resyncStop chan struct{}
+	resyncCh   chan struct{} // tools/list_changed 合并信号（容量 1：连推 N 次合并为一次）
 }
 
 func (entry *mcpServerEntry) setStatusLocked(mutate func(*mcpStatus)) {
@@ -212,7 +214,6 @@ func (m *Manager) newEntryLocked(name string, cfg MCPServerConfig) *mcpServerEnt
 	entry := &mcpServerEntry{
 		name:     name,
 		cfg:      cfg,
-		quit:     make(chan struct{}),
 		resyncCh: make(chan struct{}, 1),
 	}
 	entry.status.State = "closed" // §9.1：closed = 未启动或已正常关闭
@@ -350,12 +351,22 @@ func (m *Manager) rebuildRoutesLocked() {
 }
 
 // startResyncLoop 单 server 的串行重同步消费者：容量 1 的信号 channel 天然合并通知风暴。
+// 每个 server **同时只有一条**消费者：成功连接后换一条新的停止信号并关掉上一条。
+// 这样「崩溃 → 重连 → 再连上」不会把循环叠起来（否则一次 list_changed 会并发跑 N 次）。
 func (m *Manager) startResyncLoop(entry *mcpServerEntry) {
+	stop := make(chan struct{})
+	m.mu.Lock()
+	prev := entry.resyncStop
+	entry.resyncStop = stop
+	m.mu.Unlock()
+	if prev != nil {
+		close(prev) // 上一代循环退出
+	}
 	go func() {
 		for {
 			select {
 			case <-entry.resyncCh:
-			case <-entry.quit:
+			case <-stop:
 				return
 			}
 			m.resyncEntry(entry.name)
@@ -510,10 +521,14 @@ func (m *Manager) stopEntry(entry *mcpServerEntry) {
 		entry.retryTimer.Stop()
 		entry.retryTimer = nil
 	}
+	stop := entry.resyncStop
+	entry.resyncStop = nil
 	entry.setStatusLocked(func(s *mcpStatus) { s.State = "closed" })
 	m.mu.Unlock()
 
-	entry.quitOnce.Do(func() { close(entry.quit) })
+	if stop != nil {
+		close(stop) // 终止本代重同步循环（connect 时会再发一条新的）
+	}
 
 	if client == nil {
 		return

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -21,6 +22,8 @@ const (
 	mcpReadBufSize     = 64 << 10
 	mcpMaxGarbageLines = 20 // 连续非 JSON 行容忍上限：超过判定协议错乱
 	mcpStderrRingMax   = 64 << 10
+	// 单次 stdin 写入的上限：server 挂起不读时靠它把「不可中断的写」变成可诊断的失败。
+	mcpWriteTimeout = 15 * time.Second
 )
 
 var errConnClosed = errors.New("MCP 连接已关闭")
@@ -72,8 +75,9 @@ func (r *mcpRingBuffer) String() string {
 }
 
 type rpcConn struct {
-	writeMu sync.Mutex // stdin 写必须串行
-	stdin   io.Writer
+	writeSlot    chan struct{} // 帧串行写入，等待写权也受 context 限制
+	stdin        io.WriteCloser
+	abortProcess func()
 
 	mu        sync.Mutex
 	pending   map[int64]chan *rpcMessage
@@ -85,13 +89,15 @@ type rpcConn struct {
 	deps     Deps              // 宿主依赖（当前只用到日志）
 }
 
-func newRPCConn(stdin io.Writer, onNotify func(*rpcMessage), deps Deps) *rpcConn {
+func newRPCConn(stdin io.WriteCloser, onNotify func(*rpcMessage), deps Deps, abortProcess func()) *rpcConn {
 	return &rpcConn{
-		stdin:    stdin,
-		deps:     deps,
-		pending:  map[int64]chan *rpcMessage{},
-		closed:   make(chan struct{}),
-		onNotify: onNotify,
+		stdin:        stdin,
+		abortProcess: abortProcess,
+		writeSlot:    make(chan struct{}, 1),
+		deps:         deps,
+		pending:      map[int64]chan *rpcMessage{},
+		closed:       make(chan struct{}),
+		onNotify:     onNotify,
 	}
 }
 
@@ -185,7 +191,7 @@ func (c *rpcConn) deliverResponse(msg *rpcMessage) error {
 
 func (c *rpcConn) respondError(id json.RawMessage, code int, message string) error {
 	resp := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "error": map[string]any{"code": code, "message": message}}
-	if err := c.writeMsg(resp); err != nil {
+	if err := c.writeMsg(context.Background(), resp); err != nil {
 		// 尽力而为的礼节性响应：写失败（进程已死）不值得中断读循环。
 		c.deps.logf("warn", "MCP 回写 -32601 失败：%v", err)
 	}
@@ -215,7 +221,7 @@ func (c *rpcConn) call(ctx context.Context, method string, params any) (json.Raw
 	if params != nil {
 		req["params"] = params
 	}
-	if err := c.writeMsg(req); err != nil {
+	if err := c.writeMsg(ctx, req); err != nil {
 		return nil, err
 	}
 	select {
@@ -232,25 +238,61 @@ func (c *rpcConn) call(ctx context.Context, method string, params any) (json.Raw
 }
 
 // notify 发送通知（无 id，不等响应）。
-func (c *rpcConn) notify(method string, params any) error {
-	return c.writeMsg(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+func (c *rpcConn) notify(ctx context.Context, method string, params any) error {
+	return c.writeMsg(ctx, map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 }
 
-func (c *rpcConn) writeMsg(msg any) error {
+func (c *rpcConn) writeMsg(ctx context.Context, msg any) error {
+	ctx, cancel := context.WithTimeout(ctx, mcpWriteTimeout)
+	defer cancel()
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("MCP 请求序列化失败：%w", err)
 	}
 	data = append(data, '\n')
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
 	select {
+	case c.writeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.closed:
+		return errConnClosed
+	}
+	defer func() { <-c.writeSlot }()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-c.closed:
 		return errConnClosed
 	default:
 	}
-	_, err = c.stdin.Write(data)
-	return err
+	// Windows 的匿名 stdin 管道不支持写截止时间，关闭管道可中断正在进行的写。
+	// 帧可能已写出一部分，此时结束该连接并让进程退出，交给管理器按原有规则重连。
+	interrupted := make(chan struct{})
+	stopInterrupt := context.AfterFunc(ctx, func() {
+		c.failWrite()
+		close(interrupted)
+	})
+	n, err := c.stdin.Write(data)
+	if !stopInterrupt() {
+		<-interrupted
+		return fmt.Errorf("MCP 写入已中断：%w", ctx.Err())
+	}
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		c.failWrite()
+		return fmt.Errorf("MCP 写入失败：%w", err)
+	}
+	return nil
+}
+
+func (c *rpcConn) failWrite() {
+	c.shutdown()
+	if c.abortProcess != nil {
+		c.abortProcess()
+	}
+	_ = c.stdin.Close() // 进程可能已退出或管道已被关闭。
 }
 
 // shutdown 关闭连接：唤醒所有 pending 调用（返回 errConnClosed）。幂等。

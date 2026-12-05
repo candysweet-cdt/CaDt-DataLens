@@ -23,8 +23,8 @@ import (
 const keep = 20
 
 var (
-	mu       sync.Mutex
-	file     *os.File
+	mu       sync.Mutex // 只保护 filePath 这类短字符串状态
+	fileRef  atomic.Pointer[os.File]
 	filePath string
 	devMode  atomic.Bool
 )
@@ -69,6 +69,9 @@ func Stop() {
 }
 
 // OpenAt 在指定目录创建本次运行日志文件并轮转旧文件，返回文件路径。
+//
+// 只应由 Start 调用一次：崩溃报告（debug.SetCrashOutput）绑定的是**第一次**打开的
+// 文件描述符，重复调用会让后续 panic 的堆栈写进已经 close 的旧 fd 而丢失。
 func OpenAt(dir string) (string, error) {
 	if dir == "" {
 		return "", errors.New("无法定位日志目录")
@@ -88,9 +91,8 @@ func OpenAt(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	old := fileRef.Swap(f)
 	mu.Lock()
-	old := file
-	file = f
 	filePath = path
 	mu.Unlock()
 	if old != nil {
@@ -102,9 +104,8 @@ func OpenAt(dir string) (string, error) {
 
 // Close 关闭当前日志文件并清空路径（Close 后 GetLogPath 返回空串）。
 func Close() {
+	f := fileRef.Swap(nil)
 	mu.Lock()
-	f := file
-	file = nil
 	filePath = ""
 	mu.Unlock()
 	if f != nil {
@@ -113,9 +114,7 @@ func Close() {
 }
 
 func currentFile() *os.File {
-	mu.Lock()
-	defer mu.Unlock()
-	return file
+	return fileRef.Load()
 }
 
 func prune(dir string, keep int) {
@@ -142,6 +141,12 @@ func prune(dir string, keep int) {
 }
 
 // Write 写一条分级日志；多行消息按行加时间戳。文件未打开时静默丢弃。
+//
+// **不持全局锁做磁盘 IO**：日志是全应用（含 Wails、各引擎）的公共出口，持锁写盘时
+// 一次杀软扫描 / 网络盘抖动就会让所有写日志的 goroutine 排队——那正是
+// docs/reports 里 B 类「静默停摆」的候选形态（memory: crash-silent-exit-signatures）。
+// 做法：整块先拼成一个 []byte，再一次 Write 出去。os.File 的并发安全由内部 fdmu 保证，
+// 单次 Write 不会被别的块切断（只可能整块重排，行不会串），所以不需要外层互斥。
 func Write(level, format string, args ...any) {
 	message := strings.TrimRight(fmt.Sprintf(format, args...), "\r\n")
 	if message == "" {
@@ -154,15 +159,21 @@ func Write(level, format string, args ...any) {
 	if tag == "" {
 		tag = "INFO"
 	}
-	stamp := time.Now().Format("2006-01-02 15:04:05.000")
-	mu.Lock()
-	defer mu.Unlock()
-	if file == nil {
+	f := fileRef.Load()
+	if f == nil {
 		return
 	}
+	stamp := time.Now().Format("2006-01-02 15:04:05.000")
+	var b strings.Builder
 	for _, line := range strings.Split(message, "\n") {
-		_, _ = fmt.Fprintf(file, "%s [%s] %s\n", stamp, tag, line)
+		b.WriteString(stamp)
+		b.WriteString(" [")
+		b.WriteString(tag)
+		b.WriteString("] ")
+		b.WriteString(line)
+		b.WriteByte('\n')
 	}
+	_, _ = f.WriteString(b.String())
 }
 
 // FilePath 返回本次运行日志文件路径（未打开时为空串）。

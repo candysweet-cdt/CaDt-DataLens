@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -119,5 +121,51 @@ func TestPreserveCrashedLogAtErrors(t *testing.T) {
 	// 失败时不留半截文件。
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) != 0 {
 		t.Fatalf("失败路径不应留下归档文件：%v", entries)
+	}
+}
+
+// TestConcurrentWriteKeepsLinesIntact 并发写入不得把行切断、不得丢行。
+// 写路径已去掉全局锁（整块拼好后一次 Write，靠 os.File 内部的并发安全），
+// 这条钉住「不持锁也不会串行」——行内容必须整行完整。
+func TestConcurrentWriteKeepsLinesIntact(t *testing.T) {
+	dir := t.TempDir()
+	path, err := OpenAt(dir)
+	if err != nil {
+		t.Fatalf("OpenAt: %v", err)
+	}
+	defer Close()
+
+	const goroutines, perG = 8, 60
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < perG; i++ {
+				Write("info", "g%d-line%d", g, i)
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取日志：%v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	// 首行是 OpenAt 之后 Start 类调用可能写的横幅；这里只按「以 [INFO] 开头」的行核对
+	seen := 0
+	re := regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[INFO\] g\d+-line\d+$`)
+	for _, line := range lines {
+		if !strings.Contains(line, "[INFO]") {
+			continue
+		}
+		if !re.MatchString(line) {
+			t.Fatalf("日志行被切断或串行：%q", line)
+		}
+		seen++
+	}
+	if seen != goroutines*perG {
+		t.Fatalf("写入行数 = %d，期望 %d（掉行说明写路径丢数据）", seen, goroutines*perG)
 	}
 }

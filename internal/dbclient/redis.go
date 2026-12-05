@@ -166,6 +166,13 @@ func (c *redisClient) writeLine(s string) error {
 	return err
 }
 
+// Redis 回复的解析上限：远端（或异常 server）回一个巨大的长度前缀时，
+// 不设上限就是 `make([]byte, n)` 直接 OOM —— runtime 直接 fatal，recover 不了。
+const (
+	redisMaxBulkBytes  = 256 << 20 // 单条 bulk 回复最多 256 MB
+	redisMaxArrayItems = 1 << 20   // 数组元素最多 1M 个
+)
+
 // readReply 解析一个 RESP2 回复：+simple / -error / :integer / $bulk / *array（$-1 / *-1 → nil）。
 func (c *redisClient) readReply() (any, error) {
 	line, err := c.readLine()
@@ -196,6 +203,9 @@ func (c *redisClient) readReply() (any, error) {
 		if n < 0 {
 			return nil, nil
 		}
+		if n > redisMaxBulkBytes {
+			return nil, fmt.Errorf("Redis bulk 回复长度超限（%d 字节 > %d），拒绝读取", n, redisMaxBulkBytes)
+		}
 		buf := make([]byte, n+2) // 数据 + CRLF
 		if _, err := ioReadFull(c.br, buf); err != nil {
 			return nil, fmt.Errorf("Redis bulk 回复不完整：%w", err)
@@ -208,6 +218,9 @@ func (c *redisClient) readReply() (any, error) {
 		}
 		if n < 0 {
 			return nil, nil
+		}
+		if n > redisMaxArrayItems {
+			return nil, fmt.Errorf("Redis 数组回复元素数超限（%d > %d），拒绝读取", n, redisMaxArrayItems)
 		}
 		out := make([]any, n)
 		for i := range out {

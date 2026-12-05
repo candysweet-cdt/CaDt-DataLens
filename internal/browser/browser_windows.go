@@ -193,7 +193,11 @@ func browserHostRun(task func()) error {
 		return fmt.Errorf("浏览器宿主窗口未就绪")
 	}
 	done := make(chan error, 1)
-	browserHostTasks <- func() {
+	// 入队也要有超时：宿主线程真卡死时队列（64 槽）会填满，裸 `<-` 会让调用方
+	// 永远停在发送上，连后面那只看门狗都到不了（Wails 绑定 goroutine 悬挂、
+	// 前端 Promise 永不 resolve）。队列满 ⇒ 同一条「宿主卡住」的诊断。
+	select {
+	case browserHostTasks <- func() {
 		defer func() {
 			if r := recover(); r != nil {
 				select {
@@ -207,6 +211,9 @@ func browserHostRun(task func()) error {
 		case done <- nil:
 		default:
 		}
+	}:
+	case <-time.After(browserJobTimeout):
+		return fmt.Errorf("浏览器宿主任务队列已满（%.0fs 未出队），宿主线程可能已卡住", browserJobTimeout.Seconds())
 	}
 	r, _, _ := procBrowserPostMessageW.Call(browserHostHWND, browserDispatchMsg, 0, 0)
 	if r == 0 {
