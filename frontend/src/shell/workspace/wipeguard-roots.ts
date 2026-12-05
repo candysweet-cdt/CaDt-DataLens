@@ -17,6 +17,8 @@
 // · 退订只走 release/unwatch 两个出口，不要在别处 delete 登记表——否则后端 watcher 会
 //   继续盯着但前端不再认它，条目被下一次事件建回来，LRU 淘汰永远压不下去。
 
+import {createNotifyThrottle} from '../../core/notify-throttle.ts';
+
 // 破坏防护控制器最小形状（真实控制器在 main.js 构造，本层只认这两个方法）。
 type WipeguardCtrlLike = {
     trackRoot: (root: string) => void;
@@ -42,12 +44,12 @@ export function createWipeguardRoots(deps: { backend: () => import('../../types/
     // 本窗口正在防扩的根（多根 watcher）：wsKey -> root。切走后旧根留在这里继续盯。
     
     const roots: Map<string, string> = new Map();
-    // 告警投递冷却表：wsKey -> 上次投递时间。
-    // 按根计而不是全局（方案 §4.9.7 F5）：A 根报过警不该让 B 根的真破坏静默 2 分钟。
-    // 它原先只增不减（根被 LRU 淘汰后键仍留着），随历史工作区单调增长，所以在
-    // release 时一并回收。
+    // 告警投递冷却表：按根计而不是全局（方案 §4.9.7 F5）：A 根报过警不该让 B 根的真破坏
+    // 静默 2 分钟。归属键随监听槽一起回收（release 时 forget），否则会随历史工作区单调增长。
+    // 实现直接复用 core/notify-throttle.ts——「同 key + 时间窗口」是同一套逻辑，
+    // 不要再在这里写第二份（原先的内联 Map 比较是测试保护不到的重复实现）。
     
-    const notifyAt: Map<string, number> = new Map();
+    const notifyThrottle = createNotifyThrottle();
 
     // 本窗口「当前根」：会话根优先（harness / 会话换手后），否则树根，否则视图根。
     // 兜底用 currentRoot() 而不是裸窗口绑定根——多工作区下后者恒空，会让前两级没命中时
@@ -89,7 +91,7 @@ export function createWipeguardRoots(deps: { backend: () => import('../../types/
         if (!key || !roots.has(key)) return;
         roots.delete(key);
         // 投递冷却表同源清理：与监听槽一起回收，否则键随历史工作区单调增长。
-        try { notifyAt.delete(key); } catch (e) { /* 尽力而为 */ }
+        try { notifyThrottle.forget(key); } catch (e) { /* 尽力而为 */ }
         const backend = deps.backend();
         if (!backend) return;
         try {
@@ -143,9 +145,7 @@ export function createWipeguardRoots(deps: { backend: () => import('../../types/
     // 返回 true = 在冷却期内（调用方应当直接 return，不要投递）。
     /** @param {string} key @param {number} now @param {number} cooldownMs @returns {boolean} */
     function tryMarkNotify(key: string, now: number, cooldownMs: number): boolean {
-        if (now - (notifyAt.get(key) || 0) < cooldownMs) return true;
-        notifyAt.set(key, now);
-        return false;
+        return !notifyThrottle(key, now, cooldownMs);
     }
 
     // 窗口关闭：本窗口挂的多根监听一并退订。后端按窗口名收口只摘窗口自己的槽位，

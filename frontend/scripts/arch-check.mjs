@@ -20,18 +20,21 @@ function walk(dir, out = []) {
     const p = join(dir, e.name);
     if (e.isDirectory()) {
       if (!SKIP_DIRS.includes(e.name)) walk(p, out);
-    } else if (SOURCE_EXTS.some((x) => e.name.endsWith(x)) && !e.name.endsWith('.test.mjs')) {
+    } else if (SOURCE_EXTS.some((x) => e.name.endsWith(x)) && !e.name.endsWith('.test.ts') && !e.name.endsWith('.test.mjs')) {
       out.push(p);
     }
   }
   return out;
 }
 
-/** 抽 import 说明符（含 export ... from）。 */
+/** 抽 import 说明符（含 export ... from、动态 import('…')）。 */
 export function importsOf(src) {
   const out = [];
   for (const m of src.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?[^;]*?from\s+['"]([^'"]+)['"]/g)) out.push(m[1]);
   for (const m of src.matchAll(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g)) out.push(m[1]);
+  // 动态 import('…')：懒加载重型库（ensureMermaidScript 等）是本仓明文鼓励的写法，
+  // 不解析它等于把「懒加载绕开分层」留在守卫视野之外。只认字符串字面量。
+  for (const m of src.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) out.push(m[1]);
   return out;
 }
 

@@ -43,13 +43,6 @@
       "reason": "同层跨区：写作模式读设置项，待改经 deps 注入"
     },
     {
-      "key": "editor/writing/writing-ui.ts|../../terminal/run.ts",
-      "rule": "R2",
-      "from": "editor",
-      "to": "terminal",
-      "reason": "存量：待收窄"
-    },
-    {
       "key": "settings/panes/settings-pane-external-tools.ts|../../ai/tools/ai-desktop-control.ts",
       "rule": "R1",
       "from": "settings",

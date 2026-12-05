@@ -7,7 +7,6 @@ import DOMPurify from 'dompurify';
 import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../../core/writing.ts';
 import {isDocReadOnly} from '../../core/readonly.ts';
 import {suppressesViewOptions} from '../../core/tab-kinds.ts';
-import {RECIPES, SELF_TEST} from '../../terminal/run.ts';
 import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../../plugin/registries/plugin-viewers.ts';
 import {iconSvg} from '../../core/icons.ts';
