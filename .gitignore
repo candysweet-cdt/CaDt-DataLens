@@ -34,6 +34,14 @@ __pycache__/
 .workbuddy/
 zcode.json
 
+# 工作过程性文档：评估/复盘/审查/事故报告、未实施方案与一次性交接笔记
+# 不入库（仓库正式文档见 docs/features、docs/collaboration、docs/reference、
+# docs/repo-layout 与 docs/skills 等）
+docs/reports/
+docs/unfinished-plans/
+docs/finished-plans/
+docs/ai-panel-refactor-handoff.md
+
 # 运行中替换 exe 时重命名留下的旧映像
 *.running-old*.exe
 
