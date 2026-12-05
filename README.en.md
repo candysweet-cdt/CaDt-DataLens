@@ -79,7 +79,7 @@ Details: [Data safety and permissions](docs/features/security.md) (Chinese).
 
 ### Download and install
 
-The latest release is **v1.3.2**, available from [Gitee Releases](https://gitee.com/candysweet-cdt/CaDt-DataLens/releases) (GitHub mirror: [candysweet-cdt/CaDt-DataLens](https://github.com/candysweet-cdt/CaDt-DataLens)). The source tree is already at **v1.3.5** and has not been released yet; the in-app "check for updates" also reads Gitee Releases.
+Download the latest release from [Gitee Releases](https://gitee.com/candysweet-cdt/CaDt-DataLens/releases) (GitHub mirror: [candysweet-cdt/CaDt-DataLens](https://github.com/candysweet-cdt/CaDt-DataLens)). The source tree may be ahead of the latest release; for stable use, refer to Releases. The in-app "check for updates" also reads Gitee Releases.
 
 | Form | Notes |
 | --- | --- |
