@@ -397,7 +397,7 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">启动时自动检查更新<button type="button" class="info-tip" data-tip="默认开启；每次启动在后台检查一次，结果在右下角状态栏短暂显示，发现新版本会一直保留并可点击查看。" aria-label="自动检查更新说明"></button></div><div class="set-desc">后台检查一次，结果在状态栏显示</div></div>
+                                <div class="set-main"><div class="set-title">启动时自动检查更新<button type="button" class="info-tip" data-tip="默认开启；每次启动在后台检查一次。发现新版本时，状态栏左侧（文件侧边栏按钮右边）会常驻一个版本胶囊，且该版本首次发现时会自动弹出更新对话框；点胶囊可直接下载安装，不需要去浏览器下载。" aria-label="自动检查更新说明"></button></div><div class="set-desc">后台检查一次，新版本在状态栏左侧常驻提示并可直接安装</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="opt-auto-update"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
@@ -1556,7 +1556,7 @@
                         <div class="set-group-title">写操作审批</div>
                         <div class="set-card">
                             <div class="set-row-top">
-                                <div class="set-main"><div class="set-title">已授权文件</div><div class="set-desc">「总是允许此文件」的授权清单；移除后恢复逐次审批</div></div>
+                                <div class="set-main"><div class="set-title">已授权路径</div><div class="set-desc">审批卡里点「总是允许」记住的写路径与工作区外读根；移除后恢复逐次审批</div></div>
                                 <div id="ai-opt-approved" class="ai-approved-list"></div>
                             </div>
                             <div class="set-row">
@@ -2457,10 +2457,20 @@
             </div>
                 <div class="dialog-body">
                     <div id="dlg-update-status" class="update-status">正在检查更新…</div>
+                    <!-- 下载进度：内置下载器流式写盘，Go 侧按 250ms/512KB 节流推 app-update-progress -->
+                    <div id="dlg-update-progress" class="update-progress hidden">
+                        <div class="update-progress-track"><div id="dlg-update-progress-bar" class="update-progress-bar"></div></div>
+                        <div id="dlg-update-progress-text" class="update-progress-text"></div>
+                    </div>
                     <div id="dlg-update-notes" class="update-notes hidden"></div>
                     <div class="dialog-footer">
-                        <button type="button" id="btn-update-download" class="dlg-btn primary hidden">下载安装包</button>
-                        <button type="button" id="btn-update-page" class="dlg-btn hidden">打开发布页</button>
+                        <!-- 外链做成左侧文字链接（不是右侧按钮）：常驻，任何一步失败时都能自己下；
+                             ↗ 箭头提示「会离开本程序去浏览器」 -->
+                        <button type="button" id="btn-update-page" class="update-browser-link hidden">
+                            <span id="btn-update-page-text">在浏览器中打开</span>
+                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.6 9.4 13.2 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.4 2.8h4.8v4.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
+                        <button type="button" id="btn-update-download" class="dlg-btn primary hidden">下载并安装</button>
                         <button type="button" id="btn-update-close" class="dlg-btn">关闭</button>
                     </div>
                 </div>
@@ -3087,6 +3097,12 @@
     <footer id="statusbar">
         <button type="button" id="btn-sidebar" class="sb-toggle" data-tip="文件侧边栏 (Ctrl+B)" aria-label="文件侧边栏 (Ctrl+B)" aria-pressed="false">
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6.2 2.8v10.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <!-- 新版本胶囊（常驻到更新完）：放在侧栏按钮右边而不是右端——右侧图标区用户根本不看，
+             左侧紧跟常用的侧栏开关才是视觉主动线 -->
+        <button type="button" id="btn-update-pill" class="status-update-pill hidden" data-tip="发现新版本，点击查看并安装" aria-label="发现新版本">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.4V3.6M4.7 6.9 8 3.6l3.3 3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.4 13.2h9.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span id="btn-update-pill-text"></span>
         </button>
         <div id="breadcrumb"></div>
         <span id="st-dirty"></span>

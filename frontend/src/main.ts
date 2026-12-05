@@ -121,7 +121,7 @@ import {aiNowId, AI_DEFAULT_SYSTEM_PROMPT} from './ai/core/ai-constants.ts';
 import {createCursorThemes} from './shell/cursor-themes.ts';
 import {createTerminalUI} from './terminal/terminal-ui.ts';
 import {createFormatConvert} from './editor/tools/format-convert.ts';
-import {createUpdateCheck} from './shell/update-check.ts';
+import {createUpdateCheck} from './shell/update/update-check.ts';
 import {createAppLinks} from './shell/workspace/app-links.ts';
 import {createPropertiesUI} from './shell/properties-ui.ts';
 import {createSessionRestore} from './shell/sessions/session-restore.ts';

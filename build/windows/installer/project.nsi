@@ -88,8 +88,8 @@ LangString SEC_DESKTOP_NAME   ${LANG_SIMPCHINESE} "创建桌面快捷方式（�
 LangString SEC_DESKTOP_DESC   ${LANG_ENGLISH}     "Creates a CaDt-DataLens shortcut on the desktop."
 LangString SEC_DESKTOP_DESC   ${LANG_SIMPCHINESE} "在桌面创建 CaDt-DataLens 快捷方式。"
 
-LangString RUNNING_PROMPT     ${LANG_ENGLISH}     "CaDt-DataLens is running. Please close it, then click OK to continue."
-LangString RUNNING_PROMPT     ${LANG_SIMPCHINESE} "CaDt-DataLens 正在运行，请先关闭程序，再点击“确定”继续。"
+LangString RUNNING_PROMPT     ${LANG_ENGLISH}     "CaDt-DataLens is still running after being asked to quit. Force close it and continue?"
+LangString RUNNING_PROMPT     ${LANG_SIMPCHINESE} "CaDt-DataLens 未能在 15 秒内自动退出。是否强制结束它并继续安装？"
 LangString PLUGINS_PROMPT     ${LANG_ENGLISH}     "Also delete the plugins folder in the install directory? Choose No to keep your plugins."
 LangString PLUGINS_PROMPT     ${LANG_SIMPCHINESE} "是否同时删除安装目录下的 plugins 文件夹？选择“否”将保留已安装的插件。"
 
@@ -136,18 +136,57 @@ ShowInstDetails show
   !endif
 !macroend
 
-# 覆盖安装/卸载前要求关闭程序；静默模式下直接失败，避免卡在对话框
-!macro ensure_app_closed
-  check_running:
-  nsExec::Exec 'cmd /c tasklist /FI "IMAGENAME eq ${PRODUCT_EXECUTABLE}" /NH | findstr /I /C:"${PRODUCT_EXECUTABLE}"'
+# 判断程序是否在运行：设置 $0 = "0" 表示有实例存活。
+# 只看安装后的名字 ${PRODUCT_EXECUTABLE}；构建产物 CaDt-DataLens.exe 也可能在跑，
+# 两个都查一遍（同一次 tasklist 里 findstr 交替匹配）。
+!macro app_is_running
+  nsExec::Exec 'cmd /c tasklist /NH | findstr /I /C:"${PRODUCT_EXECUTABLE}" | findstr /V /I /C:"installer.exe"'
   Pop $0
+!macroend
+
+# 覆盖安装/卸载前让运行中的实例自己退出，不再要求用户手动关程序。
+#
+# 步骤：
+#   1) 用已安装目录里的 exe 发 `--quit`。单实例 ID 是固定的（"cadt-datalens-…"），
+#      所以即使正在跑的是便携副本，转发也会落到真正的主实例上；它收到后先结算
+#      AI 回合（工具卡标中断、写队列落盘、释放租约），6 秒内退出。
+#   2) 最多轮询 15 秒（结算上限 6 秒 + 启动/退出的余量）。
+#   3) 仍未退出才强制结束：交互模式先问一句，静默模式（/S）直接结束。
+#   4) 强制结束也失败就报错退出，"安装成功"的假象比失败更糟。
+!macro ensure_app_closed
+  !insertmacro app_is_running
   ${If} $0 == "0"
-    IfSilent silent_running
-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(RUNNING_PROMPT)" IDOK check_running
+    # 先请求优雅退出（旧版 exe 不识别该开关时退化成普通转发，下面的等待会兜住）
+    StrCpy $3 6
+    ${If} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
+      Exec '"$INSTDIR\${PRODUCT_EXECUTABLE}" --quit'
+      StrCpy $3 30
+    ${EndIf}
+    StrCpy $2 0
+    wait_exit:
+      Sleep 500
+      IntOp $2 $2 + 1
+      !insertmacro app_is_running
+      ${If} $0 != "0"
+        Goto app_closed
+      ${EndIf}
+      ${If} $2 < $3
+        Goto wait_exit
+      ${EndIf}
+    # 15 秒还没退：交互模式让用户决定，静默模式直接结束
+    IfSilent force_kill
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(RUNNING_PROMPT)" IDYES force_kill
     Abort
-    silent_running:
-    SetErrorLevel 66
-    Abort
+    force_kill:
+      nsExec::Exec 'cmd /c taskkill /F /IM "${PRODUCT_EXECUTABLE}"'
+      Pop $0
+      Sleep 1000
+      !insertmacro app_is_running
+      ${If} $0 == "0"
+        SetErrorLevel 66
+        Abort
+      ${EndIf}
+    app_closed:
   ${EndIf}
 !macroend
 

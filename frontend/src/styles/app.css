@@ -1357,6 +1357,27 @@ select,
 .update-status { font-size: 12.5px; line-height: 1.6; color: var(--text); }
 .update-status.muted { color: var(--muted); }
 .update-status.error { color: var(--red); }
+/* 内置下载进度：细轨道 + 渐变填充，文案给「已下载 / 总量」而不是只有一个百分比
+   （未知总量时 percent = -1，前端改显已下载字节数） */
+.update-progress { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.update-progress-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--hover);
+    overflow: hidden;
+}
+.update-progress-bar {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 0.2s linear;
+}
+.update-progress-text {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
 .update-notes {
     max-height: 300px;
     overflow: auto;
@@ -1453,6 +1474,28 @@ html.about-night .about-banner-img.is-dark { display: block; }
     gap: 8px;
     margin-top: 6px;
 }
+/* 更新对话框左下角的「在浏览器中打开」外链：文字链接造型（不是右侧按钮），
+   margin-right:auto 把它推到 footer 最左侧，后面的按钮仍靠右成组。 */
+.update-browser-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: auto;
+    align-self: center;
+    padding: 2px 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.4;
+    cursor: pointer;
+}
+.update-browser-link:hover { text-decoration: underline; }
+.update-browser-link:focus { outline: none; }
+.update-browser-link:focus-visible { text-decoration: underline; }
+.update-browser-link svg { width: 12px; height: 12px; flex: none; }
+.update-browser-link.hidden { display: none; }
 .dlg-btn {
     min-width: 84px;
     padding: 5px 14px;
@@ -3326,6 +3369,30 @@ html.tree-guides .sb-children { border-left: 1px solid var(--border); }
 .sb-toggle svg { width: 14px; height: 14px; }
 .sb-toggle:hover { background: var(--hover); color: var(--text); }
 .sb-toggle.active { background: var(--accent-weak); color: var(--accent); }
+/* 状态栏左侧的「有新版本」胶囊：紧跟侧栏开关，常驻到更新完。
+   右下角图标区（消息中心 / 只读锁）用户基本不看，而状态栏左端跟着最常用的
+   侧栏按钮，是视觉主动线；实心 accent 底色让它成为状态栏里唯一的实心块。 */
+.status-update-pill {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 18px;
+    padding: 0 8px 0 6px;
+    border: none;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-size: 11.5px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.status-update-pill svg { width: 12px; height: 12px; }
+.status-update-pill:hover { filter: brightness(1.08); }
+.status-update-pill:focus { outline: none; }
+.status-update-pill.hidden { display: none; }
     @media (max-width: 900px) { #sidebar { width: 220px; } }
 
 #welcome {

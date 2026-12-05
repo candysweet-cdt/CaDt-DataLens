@@ -3157,6 +3157,41 @@ const mockBackend: any = {
             publishedAt: '2026-11-20T10:00:00+08:00',
         };
     },
+    // 内置更新下载（真实实现在 internal/update/download.go）：dev 模式用计时器模拟进度，
+    // 不写盘、不启动安装程序，只把 app-update-progress 事件按真实形状推给前端。
+    async DownloadUpdate() {
+        if (mockScenario.has('updateerror')) throw new Error('模拟下载失败');
+        const state = {state: 'downloading', version: 'v1.1.0', fileName: 'CaDt-DataLens-amd64-installer.exe', received: 0, total: 41943040, percent: 0};
+        window.__mockUpdateDownload = state;
+        if (window.__mockUpdateTimer) clearInterval(window.__mockUpdateTimer);
+        window.__mockUpdateTimer = setInterval(() => {
+            const cur = window.__mockUpdateDownload;
+            if (!cur || cur.state !== 'downloading') return;
+            cur.received = Math.min(cur.total, cur.received + cur.total / 20);
+            cur.percent = Math.round(cur.received * 100 / cur.total);
+            if (cur.received >= cur.total) {
+                cur.state = 'done';
+                cur.percent = 100;
+                clearInterval(window.__mockUpdateTimer);
+                window.__mockUpdateTimer = 0;
+            }
+            rt.EventsEmit('app-update-progress', {...cur});
+        }, 150);
+        setTimeout(() => rt.EventsEmit('app-update-progress', {...state}), 0);
+        return {...state};
+    },
+    async GetUpdateDownload() {
+        return window.__mockUpdateDownload || {state: 'idle'};
+    },
+    async CancelUpdateDownload() {
+        if (window.__mockUpdateTimer) { clearInterval(window.__mockUpdateTimer); window.__mockUpdateTimer = 0; }
+        window.__mockUpdateDownload = {state: 'canceled'};
+        return {...window.__mockUpdateDownload};
+    },
+    async InstallUpdate() {
+        if (!window.__mockUpdateDownload || window.__mockUpdateDownload.state !== 'done') throw new Error('还没有下载完成的安装包');
+        window.__mockUpdateInstalled = true;
+    },
     async OpenDevTools() {
         window.__mockDevTools = true;
     },

@@ -52,6 +52,17 @@ type updateAsset struct {
 type Deps struct {
 	// Version 当前编译版本（根 app_core.go 的 appVersion），用于比较新旧与 User-Agent。
 	Version string
+	// DataDir 应用数据根（appdata.Root()）：安装包下载到 <DataDir>/updates/。
+	// 为空时下载类绑定返回 appdata.ErrNoRoot（只读检查更新不受影响）。
+	DataDir string
+	// Emit 应用级事件出口（根壳注入 emitAppEvent），下载进度经它广播给所有窗口。
+	Emit func(name string, payload any)
+	// Logf 诊断日志（根壳注入 writeAppLog）。
+	Logf func(level, format string, args ...any)
+	// RequestQuit 请求本程序优雅退出（根壳注入 App.beginGracefulQuit）。
+	// installUpdate 拉起安装程序后延迟调用它：退出时机归窗口侧（先结算 AI 回合），
+	// 引擎只负责「启动安装程序 → 请宿主退出」这两步。
+	RequestQuit func()
 }
 
 // check 读取 Gitee 最新 Release，并与当前编译版本比较。

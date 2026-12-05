@@ -272,6 +272,9 @@ func NewApp() *App {
 	// 与绑定方法共用同一份 deps（包级函数式 API 收 Deps，不把内部能力提升成绑定）。
 	memoDeps := memo.Deps{AppDataDir: appDataRoot, Logf: func(format string, args ...any) { applog.Write("info", format, args...) }, OwnerForCall: callerWindowName}
 	memoSvc := memo.New(memoDeps)
+	// 更新引擎的「请求退出」回环：Deps 必须在 App 字面量里构造，而退出方法挂在 App 上，
+	// 所以先声明闭包变量、等 a 建好再接线（运行期才调用，不是构造期依赖）。
+	var requestUpdateQuit func()
 	a := &App{Reader: reading.NewReader(reading.Deps{
 		Emit:         func(event string, data any) { routeOwnedEvent(winReg, "reading", event, data) },
 		Logf:         writeAppLog,
@@ -298,7 +301,11 @@ func NewApp() *App {
 	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,
-	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: structuredir.New(structuredir.Deps{
+	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion, DataDir: appDataRoot(), Emit: func(event string, data any) { emitAppEvent(event, data) }, Logf: writeAppLog, RequestQuit: func() {
+		if requestUpdateQuit != nil {
+			requestUpdateQuit()
+		}
+	}}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: structuredir.New(structuredir.Deps{
 		SaveFileDialog: func(title, defaultName, filter string) (string, error) {
 			return (&App{}).ShowSaveFileDialog(nil, title, defaultName, filter)
 		},
@@ -309,6 +316,9 @@ func NewApp() *App {
 		watch.BeginQuiet()
 		return watch.EndQuiet
 	}}), desktopmcpService: desktopmcp.NewService(mcpDesktopDeps), winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+
+	// App 已建好：把更新引擎的「安装后请本程序退出」接到窗口侧的优雅退出。
+	requestUpdateQuit = a.beginGracefulQuit
 
 	// 组合根：先建 wipe-guard（供 storage 的门闩与 patch 的写前备份用），
 	// 再建 storage（它的 BeforeClear 里挂着指向 wipe-guard 的闭包），最后把

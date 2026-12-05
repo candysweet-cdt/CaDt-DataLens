@@ -66,6 +66,8 @@ export const HIDDEN_WORKSPACES_KEY = 'cadt.hiddenWorkspaces.v1';
 export const MESSAGE_CENTER_KEY = 'datalens-message-center';
 // 最近打开的文件（欢迎页 / 菜单入口）。
 export const RECENT_FILES_KEY = 'datalens-recent';
+// 已经自动弹过更新对话框的版本号（每个版本只自动弹一次，避免每次启动都打断用户）。
+export const UPDATE_PROMPT_VERSION_KEY = 'cadt.update.promptedVersion.v1';
 
 // ---------------- 各视图的局部状态 ----------------
 // 便签面板的 scope 选择（工作区 / 全局）。

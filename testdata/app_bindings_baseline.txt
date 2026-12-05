@@ -126,6 +126,7 @@ BrowserSnapshot
 BrowserState
 BrowserStop
 CancelReadingSearch
+CancelUpdateDownload
 CaptureAppScreenshot
 CaptureAppScreenshotRegion
 CheckEncoding
@@ -177,6 +178,7 @@ DeletePlugin
 DetectRunProject
 DetectToolchain
 DirMtime
+DownloadUpdate
 ExportDebugConsoleLog
 ExportStructureDir
 ExportStructureText
@@ -221,6 +223,7 @@ GetStartupPreview
 GetStartupTargets
 GetStartupTermID
 GetSystemCursors
+GetUpdateDownload
 GetWindowHarness
 GitBranchesFor
 GitCheckoutBranch
@@ -265,6 +268,7 @@ GroupLeaseReleaseByOwner
 GroupLeaseStatus
 ImportPluginFromZip
 InstallPluginFromUrl
+InstallUpdate
 IsAIFloatWindow
 IsDebugConsoleWindow
 IsTerminalWindow

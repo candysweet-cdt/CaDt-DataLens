@@ -43,6 +43,9 @@ export const EVENT_SCOPES = Object.freeze({
     'term-popout-closed': 'app',
     // --quit 优雅退出（外部重建脚本）：每个窗口结算自己的 AI 回合后 ack
     'app-graceful-quit': 'app',
+    // 版本更新下载进度（Go 侧 internal/update 的 UpdateProgressEvent）：全局事件——
+    // 所有窗口的更新面板都该看到同一份进度，别在多窗口下各说一套
+    'app-update-progress': 'app',
 
     // 工作区 / 资源
     'workspace-changed': 'workspace',
