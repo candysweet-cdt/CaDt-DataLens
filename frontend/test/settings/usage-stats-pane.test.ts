@@ -27,9 +27,6 @@ import {readAllStyles} from '../_helpers/css.ts';
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
 const paneSrc = readFileSync(join(srcRoot, 'settings/panes/settings-pane-usage-stats.ts'), 'utf8');
 const cssSrc = readAllStyles();
-// 应用页面宿主已搬 shell/app-pages-host.ts（P）
-const mainSrc = readFileSync(join(srcRoot, 'main.ts'), 'utf8')
-    + readFileSync(join(srcRoot, 'shell/app-pages-host.ts'), 'utf8');
 
 function sliceFunction(text, signature) {
     const start = text.indexOf(signature);
@@ -99,20 +96,10 @@ test('.apppage-root 宿主统一给内边距、宽度收住并整体居中', () 
     assert.ok(/margin:\s*0\s+auto/.test(m[1]), '宿主必须 margin auto 整体居中（2026-11-22 用户反馈：左对齐难看）');
 });
 
-// 追加：请求日志「每页条数」下拉露出浏览器原生菜单（白底 10/20/50）。
-// 根因：该 select 经 createSelect 建成原生控件，但使用统计作为「应用页面」标签页不走
-// settings-ui 的 enhanceSetSelects 扫描（只扫 .settings-pane / .apppage-root 里已存在的），
-// 且骨架是 mount 后异步建的，扫描时机也赶不上。修复：给 pane 注入 enhanceSelect，
-// bindLogPager 建好下拉并入 DOM 后手动增强成自绘浮层。
-test('请求日志「每页条数」下拉经 enhanceSelect 增强（去掉原生菜单）', () => {
+test('请求日志「每页条数」挂载统一下拉的完整控件', () => {
     const body = sliceFunction(paneSrc, 'function bindLogPager()');
-    assert.ok(/deps\.enhanceSelect/.test(body),
-        'bindLogPager 必须调用 deps.enhanceSelect 增强「每页条数」下拉，否则露浏览器原生菜单');
-    // 增强必须在 append 之后（增强器要读触发器布局算浮层位置）
-    const appendAt = body.indexOf('host.append(prefix, element, suffix)');
-    const enhanceAt = body.indexOf('deps.enhanceSelect');
-    assert.ok(appendAt >= 0 && enhanceAt > appendAt,
-        'enhanceSelect 必须在 host.append 之后调用（增强器依赖已入 DOM 的布局）');
+    assert.match(body, /const \{element\} = createSelect\(/);
+    assert.match(body, /host\.append\(prefix, element, suffix\)/);
 });
 
 test('热力图整体居中（safe center，溢出仍可靠左滚动）', () => {
@@ -120,14 +107,5 @@ test('热力图整体居中（safe center，溢出仍可靠左滚动）', () => 
     assert.ok(m, 'style.css 必须有 .us-heatmap 规则');
     assert.ok(/align-items:\s*safe\s+center/.test(m[1]),
         '热力图须用 align-items: safe center 居中：空间够时居中，溢出时靠左不裁切首列（普通 center 会裁掉左侧且滚不到）');
-});
-
-test('main.js 给 usage-stats pane 注入 enhanceSelect', () => {
-    // 从 createSettingsPaneUsageStats( 起到匹配的 }); 为止，确认 deps 里有 enhanceSelect
-    const start = mainSrc.indexOf('createSettingsPaneUsageStats({');
-    assert.ok(start >= 0, 'main.js 必须创建 createSettingsPaneUsageStats');
-    const chunk = mainSrc.slice(start, start + 500);
-    assert.ok(/get enhanceSelect\(\)/.test(chunk),
-        '必须给 usage-stats pane 注入 enhanceSelect（惰性 getter），否则下拉无法增强');
 });
 

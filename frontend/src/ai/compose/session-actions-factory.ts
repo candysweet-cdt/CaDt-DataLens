@@ -283,7 +283,6 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         getUsageSnapshot: (range: string) => usageSnapshot(range),
         requestActionApproval: (...args: any[]) => ports.turn.requestApproval(...args),
         persistSessions: () => ports.persist.sessions(),
-        streamOf: (sessionId: string) => ports.turn.stream(sessionId),
         isSessionIdle: (target: any) => ports.turn.isIdle(target),
         startCompact: (options: any) => ports.turn.startCompact(options),
         flash: (text: string, isError?: boolean) => ports.notices.flash(text, isError),

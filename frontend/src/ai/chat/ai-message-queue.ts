@@ -397,6 +397,9 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         },
     });
     const interjectPending = new Set();  // sessionId：该会话有一条「抢占」消息待优先发送
+    // 停止后队列暂停：用户点停止后排队消息不再自动冲刷，等用户点【继续】才发
+    // （对齐 ZCode：stop 保留队列 + autoDrain=false + pauseReason=stopped + 显式 resume）。
+    const queuePaused = new Set();      // sessionId：该会话的队列处于「停止后暂停」态
     const flushingSessions = new Set();  // sessionId：该会话正在冲刷，重入直接返回，避免并发取队首
     let draggingQueueId = '';            // 队列行拖动排序中的 item id（仅本模块内使用）
     let queueHeightAnim: any = null;          // 当前队列高度补间动画：新渲染先 cancel 旧的，避免状态竞态
@@ -546,6 +549,33 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             row.append(badge, text, view);
             el.queue.appendChild(row);
         }
+        // 停止后暂停横幅：队列里有排队项且该会话处于「停止后暂停」态时，在队列顶部
+        // 出现【继续】按钮——不点它队列就停着不发（用户对停止后「排队消息秒发」的
+        // 预期错位修正）。点击 = 解除暂停并立即冲刷队首。
+        const paused = !!(session && queuePaused.has(session.id) && items.length);
+        if (paused) {
+            const row = document.createElement('div');
+            row.className = 'ai-queue-row ai-queue-paused';
+            const badge = document.createElement('span');
+            badge.className = 'ai-queue-badge';
+            badge.textContent = '已停止';
+            const text = document.createElement('span');
+            text.className = 'ai-queue-text';
+            text.textContent = '队列已暂停：排队消息不会自动发送';
+            const resume = document.createElement('button');
+            resume.type = 'button';
+            resume.className = 'ai-queue-action';
+            resume.textContent = '继续';
+            resume.dataset.tip = '继续发送排队消息';
+            resume.setAttribute('aria-label', '继续发送排队消息');
+            resume.addEventListener('click', () => {
+                queuePaused.delete(session.id);
+                renderMessageQueue();
+                flushMessageQueue(session.id);
+            });
+            row.append(badge, text, resume);
+            el.queue.appendChild(row);
+        }
         for (const item of items) {
             const row = document.createElement('div');
             row.className = 'ai-queue-row';
@@ -616,7 +646,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             const edit = document.createElement('button');
             edit.type = 'button';
             edit.className = 'ai-queue-action ai-queue-icon';
-            edit.innerHTML = iconSvg('rename', 11);
+            edit.innerHTML = iconSvg('rename', 12);
             edit.dataset.tip = '编辑：取回输入区重新编辑，附件一并带回';
             edit.setAttribute('aria-label', '编辑排队消息');
             edit.addEventListener('click', () => editQueuedMessage(item));
@@ -658,7 +688,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             const preempt = document.createElement('button');
             preempt.type = 'button';
             preempt.className = 'ai-queue-action ai-queue-icon';
-            preempt.innerHTML = iconSvg('zap', 11);
+            preempt.innerHTML = iconSvg('zap', 12);
             preempt.dataset.tip = '抢占：停止当前回复并立即发送这条消息';
             preempt.setAttribute('aria-label', '抢占发送');
             // 只有当前轮还活着（含停止收尾窗口）时才有抢占语义；空闲时队列会自行冲刷。
@@ -829,6 +859,11 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     function preemptComposerMessage(opts: any) {
         const session = currentSession();
         if (!session) return;
+        // 抢占 = 立即发出 + 后续自动冲刷，不该被暂停：清掉可能遗留的暂停态与 pauseOnce
+        // 标记（用户先停止再抢占时，stopGeneration 置的 pauseOnce 会让抢占后的轮也暂停）。
+        queuePaused.delete(session.id);
+        const preemptStream = streams.get(session.id) as any;
+        if (preemptStream) preemptStream.pauseOnce = false;
         const text = el.input ? String(el.input.value || '').trim() : '';
         if (!(opts && opts.plain) && text.startsWith('/')) {
             handleSlashText(text);
@@ -860,8 +895,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             flash('当前轮正在停止，消息将随后发送');
             return;
         }
-        // stopGeneration 会 clearSteer 丢弃本会话所有 steer：先把其它 steer 降级为 queue
-        // 保留（本条 payload 是 queue，不受影响），它们会在本条发出后按 FIFO 依次冲刷。
+        // 抢占 = 放弃当前任务：steer 统一降级为 queue 保留（本条 payload 是 queue，不受影响），
+        // 它们会在本条发出后按 FIFO 依次冲刷。stopGeneration 现在同样降级不丢弃，这里是双保险。
         model.fallbackSteerToQueue(session.id);
         model.enqueueFront(payload);
         renderMessageQueue();
@@ -880,6 +915,9 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         }
         // 轮已空闲且计划卡正显示时先收起让路（后续直冲刷分支才不会被计划守卫静默拦下）
         dismissPendingPlanCard(sessionOf(sessionId));
+        // 暂停态下抢占 = 用户显式「立即发」，绕过暂停（对齐 composer 直发）；否则 takeQueuedItem
+        // 的暂停守卫会静默吞掉这次点击（流已注销 → flushMessageQueue → null → 无提示）。
+        queuePaused.delete(sessionId);
         const index = model.indexOf(item);
         if (index < 0) return;
         model.setDelivery(item, 'queue');
@@ -908,6 +946,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     // 后台会话与当前会话共用这一套守卫——输入区草稿保护只对「用户正看着的那个输入区」有意义。
     function takeQueuedItem(sessionId: any) {
         if (!sessionId || sessionBusy(sessionId)) return null;
+        // 停止后暂停态：不取队首（队列停着，等用户点【继续】）。所有冲刷路径都汇到这一个守卫。
+        if (queuePaused.has(sessionId)) return null;
         const session = sessionOf(sessionId);
         if (!session) return null;
         // 归档 / 正文读取失败与起轮内核同一判定（canStartTurn）：改造前这里只判归档，_loadError 的会话会把条目取走再被内核拒收，
@@ -1024,6 +1064,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     function clearQueueForSession(sessionId: any) {
         model.clearForSession(sessionId);
         interjectPending.delete(sessionId);
+        queuePaused.delete(sessionId);
         renderMessageQueue();
     }
     // ---- 队列所有权 API（供 panel / composer / 设置页消费；不暴露可变数组本体）----
@@ -1057,6 +1098,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     function clearAll() {
         model.clearAll();
         interjectPending.clear();
+        queuePaused.clear();
         persistQueueSnapshot();
     }
 
@@ -1070,6 +1112,42 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     function clearInterject(sessionId: any) {
         interjectPending.delete(sessionId);
+    }
+
+    // 停止后暂停态：panel stopGeneration 置位，队列渲染出【继续】横幅，
+    // takeQueuedItem 在暂停态一律不取队首（队列停着）。resumeQueue 解除并立即冲刷。
+    function pauseQueue(sessionId: any) {
+        if (!sessionId) return;
+        queuePaused.add(sessionId);
+        renderMessageQueue();
+    }
+
+    function resumeQueue(sessionId: any) {
+        if (!sessionId) return;
+        queuePaused.delete(sessionId);
+        // 清流上的 pauseOnce 标记：否则 1.2s 收尾窗口内 finishStream 会据 pauseOnce 重新
+        // 暂停（current.stopped 仍为 true），这次点击完全无效。
+        const stream = streams.get(sessionId) as any;
+        if (stream) stream.pauseOnce = false;
+        // 收尾窗口（流还登记着、1.2s 兜底 finishStream 还没跑）：此刻 sessionBusy 会拦下
+        // takeQueuedItem，直接冲刷是空操作。登记 interjectPending 让 finishStream 的
+        // shouldFlush 自动冲刷（对齐 enqueueComposerMessage 的收尾窗口兜底），否则这次
+        // 点击完全无效、横幅会在 finishStream 里重现。
+        if (sessionBusy(sessionId)) interjectPending.add(sessionId);
+        renderMessageQueue();
+        flushMessageQueue(sessionId);
+    }
+
+    function isQueuePaused(sessionId: any) {
+        return !!sessionId && queuePaused.has(sessionId);
+    }
+
+    // 只解除暂停标记，不触发冲刷（composer 直发成功起轮后调用——直发已起了新轮，
+    // 不需要再冲排队消息；不解除的话该会话的排队/插话手势会永久失效）。
+    function clearPause(sessionId: any) {
+        if (!sessionId) return;
+        queuePaused.delete(sessionId);
+        renderMessageQueue();
     }
 
     return {
@@ -1092,6 +1170,10 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         hasInterject,
         addInterject,
         clearInterject,
+        pauseQueue,
+        resumeQueue,
+        clearPause,
+        isQueuePaused,
         // steer 车道（ai-panel.js 轮边界 drain / 收尾兜底；第二期跨端同步从这里接）
         hasSteer: (sessionId: any) => model.hasSteer(sessionId),
         drainSteer: (sessionId: any) => model.drainSteer(sessionId),

@@ -358,7 +358,9 @@ test('收起态细条改 div + role=button，避免内嵌暂停按钮形成嵌�
 
 test('CSS：暂停按钮样式存在且收起态不伸缩', () => {
     assert.match(css, /\.ai-ask-pause \{/, '暂停按钮基础样式');
-    assert.match(css, /\.ai-takeover-bar \.ai-ask-pause \{[^}]*width: 18px/, '收起态尺寸');
+    // P3c：收起态尺寸从字面 18px 上调到 --ctl-h-xs（20px，方案 §3.0 的 20×20 最小值）；
+    // 契约仍在，只是换成令牌断言。
+    assert.match(css, /\.ai-takeover-bar \.ai-ask-pause \{[^}]*width: var\(--ctl-h-xs\)/, '收起态尺寸');
 });
 
 test('快超时高亮：≤10 秒且未暂停时挂 urgent，暂停时移除', () => {

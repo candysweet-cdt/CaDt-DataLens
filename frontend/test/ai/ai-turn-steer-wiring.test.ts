@@ -285,13 +285,22 @@ test('ai-done：stop + pending steer 时新建 assistant 续轮，不复用已�
     assert.match(done, /!current\.stopped && payload\.finishReason === 'stop'/);
 });
 
-test('finishStream / stopGeneration：自然结束降级排队，停止或抢占丢弃 steer', () => {
+test('finishStream / stopGeneration：停止与自然结束统一降级排队（不丢插话），停止后队列暂停', () => {
     const finish = sliceFunction(roundRunner, 'function finishStream(target: any) {').replace(/deps\./g, '');
-    assert.match(finish, /if \(current\.stopped\) queue\.clearSteer\(current\.sessionId\);/);
-    assert.match(finish, /else queue\.fallbackSteerToQueue\(current\.sessionId\);/);
-    assert.ok(finish.indexOf('queue.clearSteer') < finish.indexOf('const shouldFlush'));
+    // 停止路径不再 clearSteer（物理删除 = 插话随停止消失的 bug）；两条路径统一降级为排队保留
+    assert.match(finish, /queue\.fallbackSteerToQueue\(current\.sessionId\);/);
+    assert.equal(finish.includes('queue.clearSteer'), false, '停止路径不得物理删除 steer');
+    // shouldFlush 尊重暂停态：停止后队列停着，等用户点【继续】
+    assert.match(finish, /const shouldFlush = !queue\.isPaused\(current\.sessionId\) &&/);
+    // pauseOnce 是「只暂停用户停掉的那一轮」标记：resume 后起的新轮 / 抢占轮不暂停
+    assert.match(finish, /if \(current\.stopped && current\.pauseOnce\) \{/);
+    assert.match(finish, /current\.pauseOnce = false;/);
+    assert.match(finish, /queue\.pause\(current\.sessionId\);/);
+    assert.ok(finish.indexOf('queue.pause') < finish.indexOf('const shouldFlush'));
     // 只有本会话确实有排队项时才跳过信箱即时冲刷；自然完成但队列为空时必须冲通知。
-    assert.match(finish, /const shouldFlush = queue\.hasInterject\(current\.sessionId\) \|\|\s*queue\.itemsForSession\(current\.sessionId\)\.length > 0;/);
+    assert.match(finish, /const shouldFlush = !queue\.isPaused\(current\.sessionId\) \(&&|\|\|/);
+    assert.match(finish, /queue\.hasInterject\(current\.sessionId\) \|\|/);
+    assert.match(finish, /queue\.itemsForSession\(current\.sessionId\)\.length > 0\)/);
     assert.ok(finish.indexOf('const shouldFlush') < finish.indexOf('queue.flush(session.id)'),
         '冲刷必须在 shouldFlush 判定之后');
     // plan 模式抢占：冲刷前收起待批准的计划卡，否则 takeQueuedItem 静默拦下、
@@ -302,8 +311,14 @@ test('finishStream / stopGeneration：自然结束降级排队，停止或抢占
     assert.match(finish, /planApproval\.dismiss\(planKey\)/);
 
     const stop = sliceFunction(turn, 'function stopGeneration(target?: any, byUser?: boolean, options?: any): void {');
-    assert.match(stop, /queueClearSteer\(sessionId\)/, '抢占要作废挂着的 pending steer（经 stop 端口）');
-    assert.ok(stop.indexOf('queueClearSteer') < stop.indexOf('stopSubAgentsOf'));
+    // 停止不再丢弃 steer：降级为排队保留（插话是用户说过的话）
+    assert.match(stop, /queueFallbackSteerToQueue\(sessionId\)/, '停止降级 steer 为排队，不丢弃');
+    assert.ok(stop.indexOf('queueFallbackSteerToQueue') < stop.indexOf('stopSubAgentsOf'));
+    // 用户主动停止才暂停队列（内部守卫 / 计划 / 后台停止不算）：置 pauseOnce 标记 + 立即置暂停
+    assert.match(stop, /if \(byUser === true\) \{/);
+    assert.match(stop, /current\.pauseOnce = true;/);
+    assert.match(stop, /ports\.stop\.queuePause\(sessionId\);/);
+    assert.ok(stop.indexOf('queuePause') < stop.indexOf('stopSubAgentsOf'));
     // 「仅停止主会话」：options 透传给 stopSubAgentsOf，缺省时行为不变
     assert.match(stop, /stopSubAgentsOf\(sessionId, options\)/);
 });
@@ -328,15 +343,25 @@ test('formatSteerMessage：文案合同（while you were working / mid-turn）',
     assert.match(queue, /This is a mid-turn message/);
 });
 
-test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + 全局压缩任务禁用（与 startCompact 门禁同源）', () => {
+test('上下文弹层「压缩上下文」按钮：生成中改为排队态，只有 oneShot 全局压缩任务禁用', () => {
     const sync = sliceFunction(turn, 'function syncCtxCompactButton(): void {');
-    // 生成判断按「当前查看会话」自己的流，不再用全局 anyStreaming()；oneShot 是全局单例仍全局拦
+    // 生成中不再禁用（登记排队、轮末执行）；oneShot 是全局单例仍全局拦
     assert.match(sync, /const viewing = currentSession\(\);/);
-    assert.match(sync, /!!\(viewing && streamOf\(viewing\.id\)\) \|\| !!compactRun\(\)/);
+    assert.match(sync, /const oneShot = !!compactRun\(\);/);
     assert.doesNotMatch(sync, /anyStreaming\(\)/);
-    assert.match(sync, /el\.ctxPopCompact\.disabled = busy/);
+    assert.match(sync, /el\.ctxPopCompact\.disabled = oneShot/);
+    assert.match(sync, /queuedCompactOf\(viewing\)/);
     assert.match(sync, /'已有压缩任务在进行中'/);
-    assert.match(sync, /'请先停止当前生成，再压缩上下文'/);
+    assert.match(sync, /'已排队 · 点击取消'/);
+    assert.match(sync, /is-queued/);
+    assert.doesNotMatch(sync, /'请先停止当前生成，再压缩上下文'/, '生成中不再报「先停止」');
+    // 手动压缩统一入口：已排队再点 = 取消；生成中登记；空闲立即执行（都经 insight 域的单一槽位）
+    const smart = sliceFunction(turn, 'function requestCompactSmart(');
+    assert.match(smart, /if \(queuedCompactOf\(session\)\)/);
+    assert.match(smart, /cancelManualCompact\(session\)/);
+    assert.match(smart, /queueManualCompact\(options, session\)/);
+    assert.match(smart, /if \(streamOf\(session\.id\)\)/);
+    assert.match(smart, /startCompact\(startOptions\)/);
     // 流开始/结束（setStreamingUI）与弹层打开（paintCtxPop）两处都要同步，覆盖弹层开着时别的会话起轮
     const streaming = sliceFunction(turn, 'function setStreamingUI(): void {');
     assert.match(streaming, /syncCtxCompactButton\(\)/);
@@ -349,9 +374,45 @@ test('上下文弹层「压缩上下文」按钮：只按当前会话的流 + �
     assert.match(compact, /if \(session && (?:deps\.)?streams\.get\(session\.id\)\)/);
     assert.doesNotMatch(compact, /if \(anyStreaming\(\)\)/);
     assert.match(compact, /if \(compactRun\(\)\)/);
-    // 视觉：禁用态压暗（.dlg-btn:disabled 只改 cursor，看不出来）
+    // 视觉：禁用态压暗（.dlg-btn:disabled 只改 cursor，看不出来）；排队态另有强调色
     const css = readAllStyles();
     assert.match(css, /\.ai-ctx-compact:disabled \{ opacity: \.45; \}/);
+    assert.match(css, /\.ai-ctx-compact\.is-queued/);
+    assert.match(css, /\.ai-ctx-banner-btn\.is-queued/);
+});
+
+test('停止后暂停队列：横幅 + 【继续】按钮 + composer 直发绕过队列', () => {
+    // 队列渲染：暂停态横幅（已停止 badge + 继续按钮），点击解除暂停并冲刷
+    const render = sliceBetween(queue, 'function renderMessageQueue() {', 'function enqueueComposerMessage(opts: any) {');
+    assert.match(render, /queuePaused\.has\(session\.id\)/);
+    assert.match(render, /ai-queue-paused/);
+    assert.match(render, /resume\.textContent = '继续'/);
+    assert.match(render, /queuePaused\.delete\(session\.id\)/);
+    assert.match(render, /flushMessageQueue\(session\.id\)/);
+    // takeQueuedItem：暂停态一律不取队首（所有冲刷路径共用这一个守卫）
+    const guard = sliceFunction(queue, 'function takeQueuedItem(sessionId: any) {');
+    assert.match(guard, /if \(queuePaused\.has\(sessionId\)\) return null;/);
+    // 队列 API 导出暂停三件套 + clearPause（composer 直发成功后解除暂停用）
+    for (const api of ['pauseQueue', 'resumeQueue', 'clearPause', 'isQueuePaused']) {
+        assert.match(queue, new RegExp(api + '[,:]'), '队列壳缺少导出：' + api);
+    }
+    // resume 清 pauseOnce 标记：否则 1.2s 收尾窗口内 finishStream 会重新暂停（点击无效）
+    assert.match(queue, /stream\.pauseOnce = false;/);
+    // resume 在收尾窗口登记 interjectPending，让 finishStream 的 shouldFlush 自动冲刷
+    assert.match(queue, /if \(sessionBusy\(sessionId\)\) interjectPending\.add\(sessionId\);/);
+    // 抢占绕过暂停：清 pauseOnce + 清暂停态（抢占 = 立即发出 + 后续自动冲刷）
+    assert.match(queue, /preemptStream\.pauseOnce = false;/);
+    assert.match(queue, /queuePaused\.delete\(session\.id\);/);
+    // composer 直发成功后解除暂停（否则该会话排队/插话手势永久失效）
+    assert.match(composer, /if \(sent\) clearPause\(String\(\(busySession \|\| \{\}\)\.id\)\);/);
+    assert.match(composer, /clearPause: \(sessionId: string\) => void;/);
+    // composer：忙 + 暂停态 → 直发（绕过排队 / 插话 / 抢占三手势）
+    const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev?: any) {');
+    assert.match(send, /isSessionBusy\(\(busySession \|\| \{\}\)\.id\) && !isQueuePaused\(String\(\(busySession \|\| \{\}\)\.id\)\)/);
+    const key = sliceBetween(composer, 'function handleComposerKey(e: any) {', 'function currentQueueItems()');
+    assert.match(key, /isSessionBusy\(\(busySession \|\| \{\}\)\.id\) && !isQueuePaused\(String\(\(busySession \|\| \{\}\)\.id\)\)/);
+    // composer deps 契约带 isQueuePaused
+    assert.match(composer, /isQueuePaused: \(sessionId: string\) => boolean;/);
 });
 
 test('接线：composer 拿到 preempt，队列壳导出 steer 车道与手势 API', () => {

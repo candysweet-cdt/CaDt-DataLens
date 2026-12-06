@@ -98,7 +98,9 @@ test('pendingCompact：形状不完整一律当没有（避免半截意图被消
     assert.equal(normalizeSession(base({pendingCompact: 'yes'}), 0).pendingCompact, null);
     const ok = normalizeSession(base({pendingCompact: {instruction: '压一下', reason: 'r', requestedAt: 123}}), 0);
     assert.deepEqual(ok.pendingCompact, {instruction: '压一下', reason: 'r', requestedAt: 123, trigger: 'ai'});
-    assert.equal(ok.pendingCompact.trigger, 'ai', 'trigger 固定为 ai（区别于手动压缩）');
+    assert.equal(ok.pendingCompact.trigger, 'ai', '旧数据没有 trigger：当时只有 AI 能登记，认作 ai');
+    const manual = normalizeSession(base({pendingCompact: {instruction: '压一下', reason: 'r', requestedAt: 123, trigger: 'manual'}}), 0);
+    assert.equal(manual.pendingCompact.trigger, 'manual', '手动排队（按钮 / /compact）的 trigger 要保留，轮末据此不标成 AI 发起');
 });
 
 test('时间与计数：缺 createdAt 补当前、round/archivedAt 归零', () => {

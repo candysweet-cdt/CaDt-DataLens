@@ -95,14 +95,16 @@ export function normalizeSession(raw: any, index: any) {
             : [],
         // 会话级「AI 可压缩」开关（审批卡勾选后置真；随会话 meta 持久化）
         compactAllowAlways: raw.compactAllowAlways === true,
-        // AI 登记的压缩意图（轮末消费）：只认形状完整的对象，其余按无处理
+        // AI / 手动登记的压缩意图（轮末消费）：只认形状完整的对象，其余按无处理
         pendingCompact: (raw.pendingCompact && typeof raw.pendingCompact === 'object'
             && typeof raw.pendingCompact.requestedAt === 'number')
             ? {
                 instruction: typeof raw.pendingCompact.instruction === 'string' ? raw.pendingCompact.instruction.slice(0, 500) : '',
                 reason: typeof raw.pendingCompact.reason === 'string' ? raw.pendingCompact.reason.slice(0, 200) : '',
                 requestedAt: raw.pendingCompact.requestedAt,
-                trigger: 'ai',
+                // 手动排队（按钮 / /compact）记 'manual'，轮末执行时按它决定 byAI；
+                // 旧数据没有这个字段，当时只有 AI 能登记 → 认作 'ai'。
+                trigger: raw.pendingCompact.trigger === 'manual' ? 'manual' : 'ai',
             }
             : null,
         // 已批准的工作区外读根（读审批卡「本会话记住」；目录树语义，判定见 ai-read-roots.js）

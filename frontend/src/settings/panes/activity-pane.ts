@@ -40,6 +40,7 @@ const ACTIVITY_ACTION_LABEL: Record<string, any> = {
 const ACTIVITY_ACTION_NAME_LABEL: Record<string, any> = {
     'ai.session-stats': '读取会话统计',
     'ai.compact-request': '请求压缩上下文',
+    'ai.compact-cancel': '取消压缩排队',
     'ai.compact-run': '执行压缩',
 };
 

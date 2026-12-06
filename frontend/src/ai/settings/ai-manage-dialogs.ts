@@ -223,7 +223,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         const session = currentSession();
         if (!session) return;
         const status = dialogNode('div', 'ai-dialog-hint', '注入状态：统计中…');
-        const {control: select} = createSelect();
+        const {element: templateDropdown, control: select} = createSelect({title: '模板'});
         const currentOption = document.createElement('option');
         currentOption.value = '';
         currentOption.textContent = '（当前生效值）';
@@ -244,7 +244,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             textarea.value = prompt ? prompt.content : effectiveSystemPrompt(session);
         });
         const selectRow = dialogNode('div', 'ai-dialog-field');
-        selectRow.append(dialogNode('span', '', '模板'), select);
+        selectRow.append(dialogNode('span', '', '模板'), templateDropdown);
         const textRow = dialogNode('div', 'ai-dialog-field');
         textRow.append(dialogNode('span', '', '系统提示词'), textarea);
         const footer = [
@@ -671,13 +671,21 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         if (setCtxGate) setCtxGate({blocked: view.blocked, compactBlocked: view.compactBlocked, percent});
         // ≥100% 时整体压缩请求发不出去，但 startCompact 有超窗兜底（按窗口比例截断转录），
         // 压缩仍可用、只是摘要略粗。按钮保持「压缩上下文」可点，仅补一句预期说明。
+        // 已排队优先：生成中点过压缩后，banner 与弹层按钮保持同一个可见态（再点 = 取消）。
         if (el.ctxCompact) {
-            el.ctxCompact.textContent = '压缩上下文';
+            const queued = !!(session && session.pendingCompact);
+            el.ctxCompact.classList.toggle('is-queued', queued);
             el.ctxCompact.removeAttribute('aria-disabled');
-            if (view.compactBlocked) {
-                el.ctxCompact.dataset.tip = '已超过模型上限：本次压缩只喂入最近的转录，摘要会略粗';
+            if (queued) {
+                el.ctxCompact.textContent = '已排队 · 点击取消';
+                el.ctxCompact.dataset.tip = '本轮结束后自动压缩，点击取消';
             } else {
-                delete el.ctxCompact.dataset.tip;
+                el.ctxCompact.textContent = '压缩上下文';
+                if (view.compactBlocked) {
+                    el.ctxCompact.dataset.tip = '已超过模型上限：本次压缩只喂入最近的转录，摘要会略粗';
+                } else {
+                    delete el.ctxCompact.dataset.tip;
+                }
             }
         }
         const wasHidden = el.ctxBanner.classList.contains('hidden');

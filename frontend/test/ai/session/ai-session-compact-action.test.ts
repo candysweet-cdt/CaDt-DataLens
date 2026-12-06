@@ -1,15 +1,17 @@
 // ai-session-compact-action.test.ts —— compact_session 的登记语义与轮末消费。
 //
-// 钉子（docs/unfinished-plans/ai-session-stats-compact-tool.md §3.2 / §4.3）：
+// 钉子（docs/unfinished-plans/ai-session-stats-compact-tool.md §3.2 / §4.3、
+// docs/unfinished-plans/compact-queue.md）：
 //   ① read 拒绝、子代理拒绝、归档拒绝、消息过少拒绝，各有可执行建议；
 //   ② edit/auto 弹审批（勾过「本会话总是允许」免问），full 直通；
-//   ③ 轮内**只登记** `session.pendingCompact`，不在轮内真压；
-//   ④ 轮末消费：会话忙则保留标记；空闲才执行并清标记；执行失败也要清标记并提示。
+//   ③ 轮内**只登记** `session.pendingCompact`，不在轮内真压；生成中不再拒绝，改为排队登记；
+//   ④ 轮末消费：会话忙则保留标记；空闲才执行并清标记；执行失败也要清标记并提示；
+//   ⑤ 手动排队与 AI 登记共用单个槽位（重复请求覆盖合并），trigger 决定 byAI。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAISessionInsight} from '../../../src/ai/session/ai-session-insight.ts';
+import {createAISessionInsight, queuedCompactOf} from '../../../src/ai/session/ai-session-insight.ts';
 import {buildActionApprovalSpec} from '../../../src/core/action-approval-spec.ts';
 
 function makeSession(over: any = {}): any {
@@ -81,17 +83,66 @@ test('子代理拒绝并指向 agent_compact', async () => {
     assert.equal(byParent.pendingCompact, null);
 });
 
-test('归档 / 消息过少 / 正在生成：三种拒绝各有建议', async () => {
+test('归档 / 消息过少：拒绝且不登记', async () => {
     const archived = makeSession({archivedAt: 1764400000000});
     assert.ok((await run(archived)).text.includes('已归档'));
+    assert.equal(archived.pendingCompact, null);
 
     const few = makeSession({messages: [{role: 'user', content: 'a'}]});
     assert.ok((await run(few)).text.includes('消息太少'));
+    assert.equal(few.pendingCompact, null);
+});
 
-    const streaming = makeSession();
-    const busy = await run(streaming, {}, {streamOf: () => ({id: 'stream'})});
-    assert.ok(busy.text.includes('正在生成'), busy.text);
-    assert.equal(streaming.pendingCompact, null, '生成中不登记，避免与自动压缩抢 oneShot');
+test('正在生成：不再拒绝，改为登记排队（轮末执行，不抢 oneShot）', async () => {
+    const session = makeSession();
+    const busy = await run(session, {instruction: '压一下'}, {streamOf: () => ({id: 'stream'})});
+    assert.ok(busy.text.includes('已登记压缩'), busy.text);
+    assert.ok(busy.text.includes('点击取消'), '要告诉用户怎么撤销排队');
+    assert.equal(session.pendingCompact.trigger, 'ai');
+    assert.equal(session.pendingCompact.instruction, '压一下');
+});
+
+test('手动排队：trigger=manual、重复请求合并、可取消', () => {
+    const world = makeDeps();
+    const insight = createAISessionInsight(world.deps);
+    const session = makeSession();
+
+    assert.equal(queuedCompactOf(session), null);
+    const first = insight.queueCompact(session, {instruction: 'a'});
+    assert.equal(first.ok, true);
+    assert.equal(first.merged, false);
+    assert.equal(session.pendingCompact.trigger, 'manual');
+    assert.equal(session.pendingCompact.instruction, 'a');
+    assert.ok(world.calls.persisted >= 1);
+    assert.equal(world.calls.compact.length, 0, '登记本身不执行压缩');
+
+    const second = insight.queueCompact(session, {instruction: 'b'});
+    assert.equal(second.merged, true, '单个待办：重复请求覆盖合并');
+    assert.equal(session.pendingCompact.instruction, 'b');
+
+    const cancelled = insight.cancelQueuedCompact(session);
+    assert.equal(cancelled.ok, true);
+    assert.equal(session.pendingCompact, null);
+    assert.equal(insight.cancelQueuedCompact(session).ok, false, '没有排队项时取消不报成功');
+
+    // 取消后再排队：槽位已清，merged 必须回到 false（否则 UI 会把一次新排队说成合并）
+    const again = insight.queueCompact(session, {instruction: 'c'});
+    assert.equal(again.ok, true);
+    assert.equal(again.merged, false);
+    assert.equal(session.pendingCompact.instruction, 'c');
+});
+
+test('手动排队：read 档 / 归档 / 消息过少拒绝，不写标记', () => {
+    const insight = createAISessionInsight(makeDeps().deps);
+    const read = makeSession({scope: 'read'});
+    assert.equal(insight.queueCompact(read, {}).ok, false);
+    assert.equal(read.pendingCompact, null);
+    const archived = makeSession({archivedAt: 1});
+    assert.equal(insight.queueCompact(archived, {}).ok, false);
+    assert.equal(archived.pendingCompact, null);
+    const few = makeSession({messages: []});
+    assert.equal(insight.queueCompact(few, {}).ok, false);
+    assert.equal(few.pendingCompact, null);
 });
 
 test('edit/auto 档：弹审批；批准后登记，拒绝则不登记', async () => {
@@ -175,6 +226,19 @@ test('轮末消费：无标记不动作；忙则保留；空闲才执行并清�
     assert.equal(world.calls.compact[0].session, idle);
 });
 
+test('轮末消费：byAI 按 trigger 决定（手动压缩不冒充 AI 发起）', () => {
+    const world = makeDeps();
+    const insight = createAISessionInsight(world.deps);
+
+    const manual = makeSession({pendingCompact: {instruction: '', reason: '', requestedAt: 1, trigger: 'manual'}});
+    assert.equal(insight.runPendingCompact(manual), true);
+    assert.equal(world.calls.compact[0].byAI, false);
+
+    const ai = makeSession({pendingCompact: {instruction: '', reason: '', requestedAt: 1, trigger: 'ai'}});
+    assert.equal(insight.runPendingCompact(ai), true);
+    assert.equal(world.calls.compact[1].byAI, true);
+});
+
 test('轮末消费：startCompact 失败要清标记并提示，不无限重试', async () => {
     const world = makeDeps();
     const insight = createAISessionInsight(world.deps);
@@ -218,7 +282,7 @@ test('留痕：登记与执行各记一行（含焦点摘要，不含正文）',
     assert.deepEqual(logs[0], {
         action: 'ai.compact-request',
         target: 's1',
-        detail: {messages: 8, focus: '保住补丁库', reason: '上下文要满了'},
+        detail: {trigger: 'ai', messages: 8, focus: '保住补丁库', reason: '上下文要满了'},
     });
 
     insight.runPendingCompact(session);

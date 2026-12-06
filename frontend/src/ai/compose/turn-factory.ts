@@ -39,6 +39,8 @@ type TurnStreamRef = {
     sessionId: string;
     /** 已停止标记（stopGeneration 写，收尾读）。 */
     stopped?: boolean;
+    /** 用户主动停止时置位：finishStream 收尾据此暂停队列（排队消息不再自动冲刷）。 */
+    pauseOnce?: boolean;
     /** 流式渲染的帧句柄（0 = 没排队）。 */
     renderTimer?: number;
     /** 本轮正在写的 assistant 消息（渲染定位与就地更新用）。 */
@@ -204,6 +206,14 @@ export type TurnPorts = {
         autoOnGateBlocked: () => void;
         /** 两个计数 Map 是宿主 let：getter 取引用，不在工厂存副本。 */
         counts: {auto: () => Map<string, number>; overflow: () => Map<string, number>};
+        /** 读会话上待执行的压缩意图（纯读，不清除；insight 域的 queuedCompactOf）。 */
+        queuedOf: (session: SessionLike | null) => unknown;
+        /** 登记排队（insight 域 queueCompact）：{ok, merged, message}。 */
+        queue: (session: SessionLike, options?: unknown) => {ok?: boolean; merged?: boolean; message?: string};
+        /** 取消排队（insight 域 cancelQueuedCompact）。 */
+        cancelQueue: (session: SessionLike) => {ok?: boolean; message?: string};
+        /** 立即执行一次压缩（compactFlow.startCompact，宿主薄转发）。 */
+        start: (options?: unknown) => unknown;
     };
     /** 发送门禁（宿主 const 对象，引用稳定，内容实时变化）。 */
     gate: TurnCtxGateRef;
@@ -237,7 +247,15 @@ export type TurnPorts = {
         inbox: () => TurnInboxWaitersRef | null;
         /** 权限生命周期的统一出口（目前只发 'stop'）。 */
         lifecycle: (event: string, opts?: {session?: unknown}) => void;
-        queueClearSteer: (sessionId: string) => void;
+        /**
+         * 停止链对队列的三动作（ai-message-queue 的 steer 车道 + 暂停态）：
+         * - queueFallbackSteerToQueue：停止不再丢弃 steer，降级为排队保留（bug 修复）。
+         * - queuePause：用户主动停止后队列暂停自动冲刷，等用户点【继续】。
+         * - queueResume：用户点【继续】解除暂停并立即冲刷队首。
+         */
+        queueFallbackSteerToQueue: (sessionId: string) => void;
+        queuePause: (sessionId: string) => void;
+        queueResume: (sessionId: string) => void;
         flash: AIFlash;
     };
     /** 消息动作（retryLast 转调的重生成）。 */
@@ -273,6 +291,17 @@ export type TurnDomain = {
     sessionById: (id?: string) => TurnSessionRef | null;
     syncSendStopButtons: (busy: boolean) => void;
     syncCtxCompactButton: () => void;
+    /**
+     * 手动压缩的统一入口（按钮 / 右键菜单 / /compact / 支线）。
+     * 已排队再点 = 取消（toggle 默认 true）；生成中 = 登记排队；空闲 = 立即压缩。
+     * `opts.session` 让支线标签页指定自己的会话，`opts.toggle:false` 让 /compact 只合并不取消。
+     * 返回 true = 已受理（立即执行 / 排队 / 取消），false = 被 oneShot 或校验拒绝。
+     */
+    requestCompactSmart: (options?: unknown, opts?: {session?: SessionLike | null; toggle?: boolean}) => boolean;
+    /** 登记一次手动压缩排队（重复请求覆盖合并）。 */
+    queueManualCompact: (options?: unknown, sessionOverride?: SessionLike | null) => void;
+    /** 取消已排队的手动压缩。 */
+    cancelManualCompact: (sessionOverride?: SessionLike | null) => void;
     syncModeTogglesRunning: () => void;
     setStreamingUI: () => void;
     /** 回写上下文门禁两档（percent 供展示）。 */
@@ -344,6 +373,10 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const dropComposerDraft = ports.composer.dropDraft;
     const cancelOneShot = ports.compact.cancelOneShot;
     const autoCompactOnGateBlocked = ports.compact.autoOnGateBlocked;
+    const queuedCompactOf = ports.compact.queuedOf;
+    const queueCompact = ports.compact.queue;
+    const cancelQueuedCompact = ports.compact.cancelQueue;
+    const startCompact = ports.compact.start;
     const ctxGate = ports.gate;
     const startingTurns = ports.turnStart.startingTurns;
     const startingTurnTokens = ports.turnStart.tokens;
@@ -396,19 +429,86 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             : '发送';
     }
 
-    // 上下文弹层的「压缩上下文」按钮：只在「当前会话自己正在生成」或「已有压缩任务在跑」时禁用。
-    // 别的会话在生成不拦当前会话压缩——每会话一条独立流、租约按 sessionId 隔离，全局 anyStreaming()
-    // 是旧单流时代的口径。oneShot 是全局单例，压缩任务本身只能有一个，仍按全局判断。
+    // 上下文弹层的「压缩上下文」按钮：只在「已有压缩任务在跑」时禁用（oneShot 全局单例，
+    // 第二个压缩排不进去）。生成中不再禁用：改显示排队态，点一下登记 / 再点取消，
+    // 由轮末统一执行（docs/finished-plans/compact-queue.md）。
+    // 别的会话在生成不拦当前会话压缩——每会话一条独立流、租约按 sessionId 隔离。
     // 弹层是常驻 DOM，流开始/结束（setStreamingUI）与弹层打开（paintCtxPop）都要同步。
     function syncCtxCompactButton(): void {
         if (!el.ctxPopCompact) return;
         const viewing = currentSession();
-        const busy = !!(viewing && streamOf(viewing.id)) || !!compactRun();
-        el.ctxPopCompact.disabled = busy;
-        if (busy) el.ctxPopCompact.dataset.tip = compactRun()
-            ? '已有压缩任务在进行中'
-            : '请先停止当前生成，再压缩上下文';
-        else delete el.ctxPopCompact.dataset.tip;
+        const oneShot = !!compactRun();
+        // oneShot 期间不显示排队态（按钮已禁用 + 「进行中」）：已知取舍——oneShot 单例，
+        // 残留的 pendingCompact 会在它结束后的下一次轮末被消费，不会丢，也不该在这时引导取消。
+        const queued = !oneShot && queuedCompactOf(viewing);
+        el.ctxPopCompact.disabled = oneShot;
+        el.ctxPopCompact.classList.toggle('is-queued', !!queued);
+        if (oneShot) {
+            el.ctxPopCompact.textContent = '压缩上下文';
+            el.ctxPopCompact.dataset.tip = '已有压缩任务在进行中';
+        } else if (queued) {
+            el.ctxPopCompact.textContent = '已排队 · 点击取消';
+            el.ctxPopCompact.dataset.tip = '本轮结束后自动压缩，点击取消';
+        } else {
+            el.ctxPopCompact.textContent = '压缩上下文';
+            delete el.ctxPopCompact.dataset.tip;
+        }
+    }
+
+    // ---------- 手动压缩：生成中排队、轮末执行 ----------
+    // 单个待办、重复请求覆盖合并；按钮 / 附件菜单 → 指令 / /compact / 支线走同一套入口。
+    // 提示走面板底部提示条；支线标签页（面板当前会话不是它）走全局 toast。
+
+    // noteForSession 对「没在看的会话」直接 return（chat-factory 的防串台守卫），
+    // 用它会让支线的排队提示凭空消失，所以跨会话一律降级 flash。
+    function compactNotice(session: SessionLike | null, text: string, isError?: boolean): void {
+        const viewing = currentSession();
+        if (session && (!viewing || viewing.id !== session.id)) flash(text, !!isError);
+        else showNote(text, !!isError);
+    }
+
+    function queueManualCompact(options: unknown = {}, sessionOverride?: SessionLike | null): void {
+        const session = sessionOverride || currentSession();
+        if (!session) return;
+        const result = queueCompact(session, {...((options as any) || {}), trigger: 'manual'}) || {};
+        syncCtxCompactButton();
+        compactNotice(session, result.message || '已登记压缩：本轮结束后自动执行。', result.ok === false);
+    }
+
+    function cancelManualCompact(sessionOverride?: SessionLike | null): void {
+        const session = sessionOverride || currentSession();
+        if (!session) return;
+        const result = cancelQueuedCompact(session) || {};
+        syncCtxCompactButton();
+        compactNotice(session, result.message || '已取消排队的压缩。', result.ok === false);
+    }
+
+    /**
+     * 手动压缩的统一入口：oneShot 在跑只提示；已排队按 toggle 取消或覆盖合并；
+     * 生成中登记排队；空闲立即执行。返回是否已受理。
+     */
+    function requestCompactSmart(options: unknown = {}, opts?: {session?: SessionLike | null; toggle?: boolean}): boolean {
+        const session = (opts && opts.session) || currentSession();
+        if (!session) return false;
+        if (compactRun()) {
+            compactNotice(session, '已有压缩任务在进行中，等它结束再请求。', true);
+            return false;
+        }
+        if (queuedCompactOf(session)) {
+            // 按钮语义：再点 = 取消；/compact 传 toggle:false，只覆盖刷新不取消。
+            if (!opts || opts.toggle !== false) cancelManualCompact(session);
+            else queueManualCompact(options, session);
+            return true;
+        }
+        if (streamOf(session.id)) {
+            queueManualCompact(options, session);
+            return true;
+        }
+        const startOptions: any = (options && typeof options === 'object') ? {...(options as any)} : {};
+        if (opts && opts.session) startOptions.session = opts.session;
+        startCompact(startOptions);
+        syncCtxCompactButton();
+        return true;
     }
 
     // 会话运行中禁用「计划」「隔离」两个用户入口（纯 UI 防误触）：
@@ -1002,13 +1102,21 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         }
         const sessionId = current.sessionId;
         current.stopped = true;
+        // 用户主动停止：标记 pauseOnce，finishStream 收尾时据此暂停队列（排队消息不再自动
+        // 冲刷，等用户点【继续】）。内部停止（守卫 / 计划 / 后台）不算用户停止，不暂停。
+        // 立即置暂停（横幅即时出现，不等 1.2s 收尾）；finishStream 据 pauseOnce 幂等重置。
+        if (byUser === true) {
+            current.pauseOnce = true;
+            ports.stop.queuePause(sessionId);
+        }
         // Stop：仅 byUser=true（用户主动点停止）才触发；内部守卫/计划/后台停止不算
         if (byUser === true) runLifecycle('stop', {session: sessionById(sessionId)});
         // 放行这个会话上挂着的 wait_agent：停止必须立刻生效，不能等 250ms 心跳兜底。
         const waiters = inboxWaitersOf();
         if (waiters && typeof waiters.cancel === 'function') waiters.cancel(sessionId);
-        // 抢占 = 放弃当前任务：挂着的 pending steer 一并作废（排队消息照旧保留）。
-        ports.stop.queueClearSteer(sessionId);
+        // 停止不再丢弃 steer：插话是用户说过的话，随停止一起消失是 bug（实测）。
+        // 与 finishStream 的停止路径统一走降级为排队——排队语义（轮结束后发送）不变。
+        ports.stop.queueFallbackSteerToQueue(sessionId);
         renderMessageQueue();
         // keepBackground=true（停止按钮 popover「仅停止主会话」）时保留后台子代理，只停 blocking。
         // 缺省 undefined 时行为完全不变——所有存量调用点都不传第三参。
@@ -1054,6 +1162,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     return {
         streamOf, compactOf, sessionById,
         syncSendStopButtons, syncCtxCompactButton, syncModeTogglesRunning,
+        requestCompactSmart, queueManualCompact, cancelManualCompact,
         setStreamingUI, setCtxGate, syncArchivedBanner, updateSendState,
         scheduleStreamRender, newAssistantMessage, appendToolCard, refreshToolWrap,
         sendAppMessage,
